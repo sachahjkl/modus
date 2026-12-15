@@ -12,8 +12,9 @@ foundation :: #import "../foundation"
 // outside its code spans, with the byte where it starts.
 comment_links :: proc(text: string) -> (targets: []string, starts: []int) {
 	target_list := rt.arr_make(string)
-	start_list := rt.arr_make(int)
-	index := 0
+	start_list  := rt.arr_make(int)
+	index       := 0
+
 	for index < len(text) {
 		switch text[index] {
 		case '`':
@@ -34,6 +35,7 @@ comment_links :: proc(text: string) -> (targets: []string, starts: []int) {
 		}
 		index += 1
 	}
+
 	return rt.arr_slice(&target_list), rt.arr_slice(&start_list)
 }
 
@@ -57,20 +59,20 @@ Declaration_Kind :: enum {
 
 declaration_kind_names := [Declaration_Kind]string {
 	.Procedure = "procedure",
-	.Type      = "type",
-	.Constant  = "constant",
-	.Variable  = "global variable",
+	.Type = "type",
+	.Constant = "constant",
+	.Variable = "global variable",
 }
 
 // One declaration at the top of a package of the sources.
 Indexed_Declaration :: struct {
-	name:           string,
-	package_name:   string, // The name after "module" / "package" in its file.
-	folder:         string, // The folder of its file: "src/library/modus/graphics".
-	file:           string,
-	line:           int,
-	kind:           Declaration_Kind,
-	signature:      string, // One line, with no body and no comment.
+	name:         string,
+	package_name: string, // The name after "module" / "package" in its file.
+	folder:       string, // The folder of its file: "src/library/modus/graphics".
+	file:         string,
+	line:         int,
+	kind:         Declaration_Kind,
+	signature:    string, // One line, with no body and no comment.
 	first_sentence: string, // Of the comment above it, or of its line; or "".
 	comment:        string, // The Markdown of the comment above it, or of its line; or "".
 }
@@ -78,17 +80,17 @@ Indexed_Declaration :: struct {
 // The declaration index: each declaration, the declarations of each name,
 // and the folders that hold one.
 Declaration_Index :: struct {
-	declarations:          collections.Array(Indexed_Declaration),
-	by_name:               collections.Map(string, collections.Array(int)),
-	folders:               collections.Map(string, bool),
-	packages:              collections.Map(string, bool),
+	declarations: collections.Array(Indexed_Declaration),
+	by_name:      collections.Map(string, collections.Array(int)),
+	folders:      collections.Map(string, bool),
+	packages:     collections.Map(string, bool),
 	files_not_parsed:      int,
 	first_file_not_parsed: string,
 }
 
 // declaration_index_make gives an empty index.
 declaration_index_make :: proc() -> Declaration_Index {
-	return Declaration_Index{
+	return Declaration_Index {
 		declarations = rt.arr_make(Indexed_Declaration),
 		by_name      = rt.map_str_make(collections.Array(int)),
 		folders      = rt.map_str_make(bool),
@@ -99,7 +101,7 @@ declaration_index_make :: proc() -> Declaration_Index {
 // declaration_index_add adds one declaration to an index.
 declaration_index_add :: proc(index: ^Declaration_Index, declaration: Indexed_Declaration) {
 	rt.arr_push(&index.declarations, declaration)
-	place := len(rt.arr_slice(&index.declarations)) - 1
+	place       := len(rt.arr_slice(&index.declarations)) - 1
 	list, found := rt.map_str_get(&index.by_name, declaration.name)
 	if !found {
 		list = rt.arr_make(int)
@@ -120,15 +122,16 @@ declaration_one_line :: proc(text: string) -> string {
 		words := rt.str_fields(text)
 		return rt.str_join(words, " ")
 	}
-	parts := rt.arr_make(string)
+	parts        := rt.arr_make(string)
 	previous_end := -1
 	previous_tok := ""
+
 	for token in tokens {
 		if token.kind == .Comment {
 			continue
 		}
 		tok_text := text[token.start:token.end]
-		closing := tok_text == ")" || tok_text == "]" || tok_text == "}"
+		closing  := tok_text == ")" || tok_text == "]" || tok_text == "}"
 		if closing {
 			s := rt.arr_slice(&parts)
 			if len(s) > 0 && s[len(s) - 1] == "," {
@@ -143,6 +146,7 @@ declaration_one_line :: proc(text: string) -> string {
 		previous_end = token.end
 		previous_tok = tok_text
 	}
+
 	return rt.str_concat(rt.arr_slice(&parts))
 }
 
@@ -152,11 +156,13 @@ declaration_first_brace :: proc(text: string) -> int {
 	if !ok {
 		return -1
 	}
+
 	for token in tokens {
 		if token.kind == .Punct && text[token.start:token.end] == "{" {
 			return token.start
 		}
 	}
+
 	return -1
 }
 
@@ -199,13 +205,14 @@ declaration_signature_of_fm :: proc(decl: rt.Fm_Decl) -> string {
 	// Tokenize procedure bodies and signatures in scratch memory so large
 	// ephemeral token arrays do not accumulate in `site_arena`.
 	prev := rt.scratch_enter()
-	sig := ""
+	sig  := ""
 	if decl.kind == .Proc {
 		// Cut before the procedure body `{` (skipping any `{` inside `()` / `[]`).
 		tokens, ok := odin_tokens(text)
 		if ok {
 			d_p := 0
 			d_b := 0
+
 			for tok in tokens {
 				if tok.kind == .Comment {
 					continue
@@ -236,9 +243,10 @@ declarations_of_file :: proc(p, source: string) -> (found: []Indexed_Declaration
 	if parsed_file.module_name == "" {
 		return nil, false
 	}
-	list := rt.arr_make(Indexed_Declaration)
-	slash := rt.str_last_index_byte(p, '/')
-	folder := slash > 0 ? p[:slash] : ""
+	list   := rt.arr_make(Indexed_Declaration)
+	slash  := rt.str_last_index_byte(p, '/')
+	folder := slash > 0 ?p[:slash]: ""
+
 	for decl in parsed_file.decls {
 		if decl.name == "" || decl.name == "_" {
 			continue
@@ -248,18 +256,19 @@ declarations_of_file :: proc(p, source: string) -> (found: []Indexed_Declaration
 			description = markdown_of(decl.line_comment)
 		}
 		first := about_of(description, "")
-		rt.arr_push(&list, Indexed_Declaration{
-			name           = decl.name,
-			package_name   = parsed_file.module_name,
-			folder         = folder,
-			file           = p,
-			line           = decl.line,
-			kind           = declaration_kind_of_fm(decl),
-			signature      = declaration_signature_of_fm(decl),
-			first_sentence = first,
-			comment        = description,
-		})
+		rt.arr_push(&list, Indexed_Declaration {
+				name         = decl.name,
+				package_name = parsed_file.module_name,
+				folder       = folder,
+				file         = p,
+				line         = decl.line,
+				kind         = declaration_kind_of_fm(decl),
+				signature    = declaration_signature_of_fm(decl),
+				first_sentence = first,
+				comment        = description,
+			})
 	}
+
 	return rt.arr_slice(&list), true
 }
 
@@ -267,11 +276,13 @@ declarations_of_file :: proc(p, source: string) -> (found: []Indexed_Declaration
 // to an index. With non-empty names, it parses only files whose text holds one
 // of them.
 declaration_index_fill :: proc(index: ^Declaration_Index, names: []string) -> bool {
-	paths := rt.arr_make(string)
+	paths   := rt.arr_make(string)
 	folders := DECLARATION_INDEX_FOLDERS
+
 	for folder in folders {
 		odin_files_under(folder, &paths)
 	}
+
 	for p in rt.arr_slice(&paths) {
 		source, read_ok := foundation.read_text_file_quiet(p)
 		if !read_ok {
@@ -289,10 +300,12 @@ declaration_index_fill :: proc(index: ^Declaration_Index, names: []string) -> bo
 			}
 			continue
 		}
+
 		for declaration in found {
 			declaration_index_add(index, declaration)
 		}
 	}
+
 	return true
 }
 
@@ -303,6 +316,7 @@ text_holds_one_of :: proc(text: string, names: []string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -319,24 +333,26 @@ Declaration_Span :: struct {
 declaration_span_read :: proc(code: string) -> (span: Declaration_Span, is_name: bool) {
 	text := code
 	if rt.str_has_suffix(text, "()") {
-		text = text[:len(text) - 2]
+		text        = text[:len(text) - 2]
 		span.called = true
 	}
 	if period := rt.str_index_byte(text, '.'); period >= 0 {
 		span.qualifier = text[:period]
-		text = text[period + 1:]
+		text        = text[period + 1:]
 		extensions := SPAN_FILE_EXTENSIONS
+
 		for extension in extensions {
 			if text == extension {
-				return Declaration_Span{}, false
+				return Declaration_Span {}, false
 			}
 		}
+
 		if !foundation.is_odin_identifier(span.qualifier) {
-			return Declaration_Span{}, false
+			return Declaration_Span {}, false
 		}
 	}
 	if !foundation.is_odin_identifier(text) || is_odin_word(text) {
-		return Declaration_Span{}, false
+		return Declaration_Span {}, false
 	}
 	span.name = text
 	return span, true
@@ -344,11 +360,12 @@ declaration_span_read :: proc(code: string) -> (span: Declaration_Span, is_name:
 
 // is_plain_word tells whether a name is lowercase letters only.
 is_plain_word :: proc(name: string) -> bool {
-	for character in transmute([]u8)name {
+	for character in transmute([]u8) name {
 		if character < 'a' || character > 'z' {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -367,18 +384,20 @@ declaration_in_context :: proc(declaration: Indexed_Declaration, context_folders
 			return true
 		}
 	}
+
 	return false
 }
 
 // declaration_resolve finds the declaration that a span names.
 declaration_resolve :: proc(index: ^Declaration_Index, span: Declaration_Span, context_folders: []string) -> (place: int, resolution: Declaration_Resolution) {
 	list, found := rt.map_str_get(&index.by_name, span.name)
-	list_slice := rt.arr_slice(&list)
+	list_slice  := rt.arr_slice(&list)
 	if !found || len(list_slice) == 0 {
 		return -1, .Not_Found
 	}
-	decls := rt.arr_slice(&index.declarations)
+	decls      := rt.arr_slice(&index.declarations)
 	candidates := rt.arr_make(int)
+
 	for candidate in list_slice {
 		declaration := decls[candidate]
 		if span.qualifier != "" && declaration.package_name != span.qualifier && declaration.folder[rt.str_last_index_byte(declaration.folder, '/') + 1:] != span.qualifier {
@@ -389,16 +408,19 @@ declaration_resolve :: proc(index: ^Declaration_Index, span: Declaration_Span, c
 		}
 		rt.arr_push(&candidates, candidate)
 	}
+
 	cand_slice := rt.arr_slice(&candidates)
 	if len(cand_slice) == 0 {
 		return -1, .Not_Found
 	}
 	placed := rt.arr_make(int)
+
 	for candidate in cand_slice {
 		if declaration_in_context(decls[candidate], context_folders) {
 			rt.arr_push(&placed, candidate)
 		}
 	}
+
 	placed_slice := rt.arr_slice(&placed)
 	if len(placed_slice) == 1 {
 		return placed_slice[0], .Linked

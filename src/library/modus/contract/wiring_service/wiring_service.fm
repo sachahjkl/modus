@@ -67,7 +67,7 @@ RESOLVED_CONNECTED_LIMIT :: 2 * output.WIRING_LIST_ROW_LIMIT
 // Each member names one narrow class of authority; attenuated_rights_of
 // returns the exact maximal kernel rights for that class.
 Attenuated_Grant_Kind :: enum u32 {
-	None                 = 0, // Refused.
+	None = 0, // Refused.
 	Asker_Wiring_Budget  = 1, // Child wiring budget of an asker: Spend only.
 	Stream_Process_Token = 2, // Process handle for a stream process: Give only.
 	Process_Wiring_Ring  = 3, // Wiring ring memory of a process: Read and Write.
@@ -122,8 +122,8 @@ Process_Flag :: enum u32 {
 	Is_Service         = 0, // Process serves isolated calls.
 	Is_Start_Policy    = 1, // Process holds Start_Policy.
 	Acts_For_Principal = 2, // Process acts for its principal.
-	Can_Wire           = 3, // Process can ask for wirings.
-	Has_Wiring_Ring    = 4, // Process has a wiring ring handle attached.
+	Can_Wire        = 3, // Process can ask for wirings.
+	Has_Wiring_Ring = 4, // Process has a wiring ring handle attached.
 }
 
 Process_Flags :: bit_set[Process_Flag; u32]
@@ -142,28 +142,28 @@ process_flags_from_word :: proc "contextless" (word: u64) -> (flags: Process_Fla
 	if word &~ PROCESS_FLAGS_KNOWN_MASK != 0 {
 		return {}, false
 	}
-	return transmute(Process_Flags)u32(word), true
+	return transmute(Process_Flags) u32(word), true
 }
 
 // Commands sent by the root core to `wiring` over SERVICE_RING.
 // The values cross the ring border, so every value is explicit.
 Command_Kind :: enum u32 {
-	None                 = 0, // Refused.
-	Register_Process     = 1, // Register a process with its attenuated token, wiring ring, module slice, and flags.
-	Grant_Asker_Budget   = 2, // Supply an asker's Spend-only child wiring budget handle.
-	List_Page            = 3, // Create or return the asker's list page (and wiring ring if absent).
-	Wire                 = 4, // Apply a 1-row Wire list staged in SERVICE_REGION.
+	None = 0, // Refused.
+	Register_Process   = 1, // Register a process with its attenuated token, wiring ring, module slice, and flags.
+	Grant_Asker_Budget = 2, // Supply an asker's Spend-only child wiring budget handle.
+	List_Page = 3, // Create or return the asker's list page (and wiring ring if absent).
+	Wire      = 4, // Apply a 1-row Wire list staged in SERVICE_REGION.
 	Prepare_Start_Wiring = 5, // Validate and allocate a Start wiring list staged in SERVICE_REGION.
 	Commit_Start_Wiring  = 6, // Deliver peer ends of a prepared Start batch after Process_Start succeeded.
 	Abort_Start_Wiring   = 7, // Destroy a prepared Start batch after Process_Start failed.
-	Unwire               = 8, // End one wiring owned by an asker with a chosen End_Word.
-	Revoke_Asker         = 9, // End every wiring asked by an asker with End_Word.Revoked.
-	Query                = 10, // Read active counts for the machine, an asker, or a process.
+	Unwire       = 8, // End one wiring owned by an asker with a chosen End_Word.
+	Revoke_Asker = 9, // End every wiring asked by an asker with End_Word.Revoked.
+	Query        = 10, // Read active counts for the machine, an asker, or a process.
 }
 
 // Query kind for Command_Kind.Query.
 Query_Kind :: enum u32 {
-	None           = 0, // Refused.
+	None = 0, // Refused.
 	Machine_Totals = 1, // values[0]: active wirings, values[1]: registered processes, values[2]: list page holders.
 	Asker_Count    = 2, // values[0]: active wirings asked by (target_slot, target_serial).
 	Process_Ends   = 3, // values[0]: ends_given, values[1]: log_ends_given for (target_slot, target_serial).
@@ -176,26 +176,26 @@ Query_Kind :: enum u32 {
 // place where it refuses. A record with the tag 0 answers no command: its
 // kind is a Notice.
 Notice :: enum u32 {
-	None                = 0, // Refused.
+	None = 0, // Refused.
 	Asker_Wirings_Empty = 1, // An asker's active wirings dropped to 0.
 }
 
 // Decoded command record from SERVICE_RING.
 Command :: struct {
-	kind:               Command_Kind,
-	tag:                u32,
-	process:            Process_Identity, // Target process or asker identity.
-	flags:              Process_Flags,
+	kind:    Command_Kind,
+	tag:     u32,
+	process: Process_Identity, // Target process or asker identity.
+	flags:   Process_Flags,
 	module_offset:      u64, // Offset of module bytes in SERVICE_IMAGE.
 	module_size:        u64, // Byte size of module bytes in SERVICE_IMAGE.
 	process_handle:     op.Handle, // Register_Process: Give-only process handle.
 	wiring_ring_handle: op.Handle, // Register_Process: wiring ring memory handle (0 if none).
 	budget_handle:      op.Handle, // Grant_Asker_Budget: Spend-only child wiring budget handle.
-	batch_id:           u32, // Commit_Start_Wiring / Abort_Start_Wiring.
-	wiring_number:      u32, // Unwire: target wiring number.
-	end_word:           output.End_Word, // Unwire: end word to write (non-None).
-	query_kind:         Query_Kind, // Query: which counters to return.
-	principal:          u64, // Register_Process: the principal of the session of the process.
+	batch_id:      u32, // Commit_Start_Wiring / Abort_Start_Wiring.
+	wiring_number: u32, // Unwire: target wiring number.
+	end_word:      output.End_Word, // Unwire: end word to write (non-None).
+	query_kind:    Query_Kind, // Query: which counters to return.
+	principal:     u64, // Register_Process: the principal of the session of the process.
 }
 
 // Register_Process carries the principal of the process in bits 32 to 46
@@ -207,7 +207,7 @@ REGISTER_PRINCIPAL_LIMIT :: u64(1) << 15 // The numbers of principals of a grant
 
 // command_to_record encodes a typed Command into a 64-byte ring.Record.
 command_to_record :: proc "contextless" (cmd: Command) -> ring.Record {
-	record := ring.Record{kind = u32(cmd.kind), tag = cmd.tag}
+	record := ring.Record {kind = u32(cmd.kind), tag = cmd.tag}
 	switch cmd.kind {
 	case .None:
 	case .Register_Process:
@@ -217,7 +217,7 @@ command_to_record :: proc "contextless" (cmd: Command) -> ring.Record {
 		record.values[3] = cmd.module_size
 		record.values[4] = u64(cmd.process_handle)
 		record.values[5] = u64(cmd.wiring_ring_handle)
-		record.values[6] = u64(transmute(u32)cmd.flags) | (cmd.principal & (REGISTER_PRINCIPAL_LIMIT - 1)) << REGISTER_PRINCIPAL_SHIFT
+		record.values[6] = u64(transmute(u32) cmd.flags) | (cmd.principal & (REGISTER_PRINCIPAL_LIMIT - 1)) << REGISTER_PRINCIPAL_SHIFT
 	case .Grant_Asker_Budget:
 		record.values[0] = cmd.process.slot
 		record.values[1] = cmd.process.serial
@@ -228,11 +228,11 @@ command_to_record :: proc "contextless" (cmd: Command) -> ring.Record {
 	case .Wire:
 		record.values[0] = cmd.process.slot
 		record.values[1] = cmd.process.serial
-		record.values[2] = u64(transmute(u32)cmd.flags)
+		record.values[2] = u64(transmute(u32) cmd.flags)
 	case .Prepare_Start_Wiring:
 		record.values[0] = cmd.process.slot
 		record.values[1] = cmd.process.serial
-		record.values[2] = u64(transmute(u32)cmd.flags)
+		record.values[2] = u64(transmute(u32) cmd.flags)
 		record.values[3] = cmd.module_offset
 		record.values[4] = cmd.module_size
 	case .Commit_Start_Wiring:
@@ -259,11 +259,12 @@ command_to_record :: proc "contextless" (cmd: Command) -> ring.Record {
 
 @(private = "file")
 trailing_zeros :: proc "contextless" (values: [7]u64, from: int) -> bool {
-	for index in from ..< len(values) {
+	for index in from..<len(values) {
 		if values[index] != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -276,14 +277,14 @@ command_from_record :: proc "contextless" (record: ring.Record) -> (cmd: Command
 	if !kind_known || kind == .None {
 		return {}, false
 	}
-	v := record.values
+	v       := record.values
 	cmd.kind = kind
-	cmd.tag = record.tag
+	cmd.tag  = record.tag
 	switch kind {
 	case .None:
 		return {}, false
 	case .Register_Process:
-		id := Process_Identity{slot = v[0], serial = v[1]}
+		id := Process_Identity {slot = v[0], serial = v[1]}
 		if !process_identity_valid(id) {
 			return {}, false
 		}
@@ -307,66 +308,66 @@ command_from_record :: proc "contextless" (record: ring.Record) -> (cmd: Command
 		if (.Has_Wiring_Ring in flags) != (v[5] != 0) {
 			return {}, false
 		}
-		cmd.process = id
-		cmd.module_offset = v[2]
-		cmd.module_size = v[3]
+		cmd.process        = id
+		cmd.module_offset  = v[2]
+		cmd.module_size    = v[3]
 		cmd.process_handle = op.Handle(v[4])
 		cmd.wiring_ring_handle = op.Handle(v[5])
 		cmd.flags = flags
 	case .Grant_Asker_Budget:
-		id := Process_Identity{slot = v[0], serial = v[1]}
+		id := Process_Identity {slot = v[0], serial = v[1]}
 		if !process_identity_valid(id) || v[2] == 0 || v[2] > u64(max(u32)) || !trailing_zeros(v, 3) {
 			return {}, false
 		}
-		cmd.process = id
+		cmd.process       = id
 		cmd.budget_handle = op.Handle(v[2])
 	case .List_Page:
-		id := Process_Identity{slot = v[0], serial = v[1]}
+		id := Process_Identity {slot = v[0], serial = v[1]}
 		if !process_identity_valid(id) || !trailing_zeros(v, 2) {
 			return {}, false
 		}
 		cmd.process = id
 	case .Wire:
-		id := Process_Identity{slot = v[0], serial = v[1]}
+		id := Process_Identity {slot = v[0], serial = v[1]}
 		flags, flags_ok := process_flags_from_word(v[2])
 		if !process_identity_valid(id) || !flags_ok || !trailing_zeros(v, 3) {
 			return {}, false
 		}
 		cmd.process = id
-		cmd.flags = flags
+		cmd.flags   = flags
 	case .Prepare_Start_Wiring:
-		id := Process_Identity{slot = v[0], serial = v[1]}
+		id := Process_Identity {slot = v[0], serial = v[1]}
 		flags, flags_ok := process_flags_from_word(v[2])
 		if !process_identity_valid(id) || !flags_ok || v[3] == 0 || v[4] == 0 || !trailing_zeros(v, 5) {
 			return {}, false
 		}
-		cmd.process = id
-		cmd.flags = flags
+		cmd.process       = id
+		cmd.flags         = flags
 		cmd.module_offset = v[3]
-		cmd.module_size = v[4]
+		cmd.module_size   = v[4]
 	case .Commit_Start_Wiring:
-		id := Process_Identity{slot = v[1], serial = v[2]}
+		id := Process_Identity {slot = v[1], serial = v[2]}
 		if v[0] == 0 || v[0] > u64(max(u32)) || !process_identity_valid(id) || !trailing_zeros(v, 3) {
 			return {}, false
 		}
 		cmd.batch_id = u32(v[0])
-		cmd.process = id
+		cmd.process  = id
 	case .Abort_Start_Wiring:
 		if v[0] == 0 || v[0] > u64(max(u32)) || !trailing_zeros(v, 1) {
 			return {}, false
 		}
 		cmd.batch_id = u32(v[0])
 	case .Unwire:
-		id := Process_Identity{slot = v[0], serial = v[1]}
+		id := Process_Identity {slot = v[0], serial = v[1]}
 		end_word, end_ok := enum_word.member_of_word(output.End_Word, v[3])
 		if !process_identity_valid(id) || v[2] == 0 || v[2] > u64(max(u32)) || !end_ok || end_word == .None || !trailing_zeros(v, 4) {
 			return {}, false
 		}
-		cmd.process = id
+		cmd.process       = id
 		cmd.wiring_number = u32(v[2])
-		cmd.end_word = end_word
+		cmd.end_word      = end_word
 	case .Revoke_Asker:
-		id := Process_Identity{slot = v[0], serial = v[1]}
+		id := Process_Identity {slot = v[0], serial = v[1]}
 		if !process_identity_valid(id) || !trailing_zeros(v, 2) {
 			return {}, false
 		}
@@ -385,7 +386,7 @@ command_from_record :: proc "contextless" (record: ring.Record) -> (cmd: Command
 				return {}, false
 			}
 		case .Asker_Count, .Process_Ends:
-			id := Process_Identity{slot = v[1], serial = v[2]}
+			id := Process_Identity {slot = v[1], serial = v[2]}
 			if !process_identity_valid(id) {
 				return {}, false
 			}
@@ -397,9 +398,9 @@ command_from_record :: proc "contextless" (record: ring.Record) -> (cmd: Command
 
 // Decoded response record from SERVICE_RING.
 Response :: struct {
-	outcome:       call_outcome.Call_Outcome,
-	tag:           u32,
-	error_record:  errors.Error_Record, // Valid when outcome != .Succeeded.
+	outcome: call_outcome.Call_Outcome,
+	tag:     u32,
+	error_record: errors.Error_Record, // Valid when outcome != .Succeeded.
 	// Valid when outcome == .Succeeded, depending on the answered command:
 	list_page:     op.Handle, // List_Page: handle of list page given through SERVICE_RING.
 	wiring_ring:   op.Handle, // List_Page: handle of new wiring ring (0 if asker already had one).
@@ -413,13 +414,13 @@ Response :: struct {
 // response_to_record encodes a typed Response into a 64-byte ring.Record.
 response_to_record :: proc "contextless" (resp: Response, command: Command_Kind) -> ring.Record {
 	if resp.outcome != .Succeeded {
-		return ring.Record{
+		return ring.Record {
 			kind   = u32(resp.outcome),
 			tag    = resp.tag,
 			values = errors.completion_values(resp.error_record),
 		}
 	}
-	record := ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded), tag = resp.tag}
+	record := ring.Record {kind = u32(call_outcome.Call_Outcome.Succeeded), tag = resp.tag}
 	switch command {
 	case .None, .Register_Process, .Grant_Asker_Budget, .Abort_Start_Wiring:
 	case .List_Page:
@@ -456,7 +457,7 @@ response_from_record :: proc "contextless" (record: ring.Record, command: Comman
 		return {}, false
 	}
 	resp.outcome = outcome
-	resp.tag = record.tag
+	resp.tag     = record.tag
 	if outcome != .Succeeded {
 		resp.error_record = refusal
 		return resp, true
@@ -473,14 +474,14 @@ response_from_record :: proc "contextless" (record: ring.Record, command: Comman
 		if v[0] == 0 || v[0] > u64(max(u32)) || v[1] > u64(max(u32)) || !trailing_zeros(v, 2) {
 			return {}, false
 		}
-		resp.list_page = op.Handle(v[0])
+		resp.list_page   = op.Handle(v[0])
 		resp.wiring_ring = op.Handle(v[1])
 	case .Wire:
 		if v[0] == 0 || v[0] > u64(max(u32)) || !trailing_zeros(v, 2) {
 			return {}, false
 		}
 		resp.wiring_number = u32(v[0])
-		resp.asker_active = v[1]
+		resp.asker_active  = v[1]
 	case .Prepare_Start_Wiring:
 		if v[0] == 0 || v[0] > u64(max(u32)) || !trailing_zeros(v, 1) {
 			return {}, false
@@ -534,7 +535,7 @@ asker_wirings_empty_from_record :: proc "contextless" (record: ring.Record) -> (
 
 // Kind of a notice emitted on the core's `stops` record output.
 Stop_Notice_Kind :: enum u32 {
-	None              = 0, // Refused.
+	None = 0, // Refused.
 	Process_Stopped   = 1, // Kernel recorded the process stop with a valid cause and outcome.
 	Process_Abandoned = 2, // Core released the process with no recorded kernel stop; outputs end as Revoked.
 }
@@ -546,10 +547,10 @@ Stop_Notice_Kind :: enum u32 {
 Process_Stop_Notice :: struct {
 	process_slot:   u64,
 	process_serial: u64,
-	kind:           Stop_Notice_Kind,
-	cause:          op.Stop_Cause,
-	outcome:        op.Stop_Outcome,
-	reserved:       u32,
+	kind:     Stop_Notice_Kind,
+	cause:    op.Stop_Cause,
+	outcome:  op.Stop_Outcome,
+	reserved: u32,
 }
 #assert(size_of(Process_Stop_Notice) == 32)
 
@@ -557,7 +558,7 @@ Process_Stop_Notice :: struct {
 stop_notice_to_record :: proc "contextless" (notice: Process_Stop_Notice) -> ring.Record {
 	return ring.Record {
 		kind = u32(notice.kind),
-		tag = 0,
+		tag  = 0,
 		values = {
 			0 = notice.process_slot,
 			1 = notice.process_serial,
@@ -580,7 +581,7 @@ stop_notice_from_record :: proc "contextless" (record: ring.Record) -> (notice: 
 	if !kind_known || kind == .None {
 		return {}, false
 	}
-	id := Process_Identity{slot = record.values[0], serial = record.values[1]}
+	id := Process_Identity {slot = record.values[0], serial = record.values[1]}
 	if !process_identity_valid(id) {
 		return {}, false
 	}
@@ -595,9 +596,9 @@ stop_notice_from_record :: proc "contextless" (record: ring.Record) -> (notice: 
 		return {
 			process_slot   = id.slot,
 			process_serial = id.serial,
-			kind           = .Process_Stopped,
-			cause          = cause,
-			outcome        = outcome,
+			kind    = .Process_Stopped,
+			cause   = cause,
+			outcome = outcome,
 		}, true
 	case .Process_Abandoned:
 		if record.values[2] != 0 || record.values[3] != 0 {
@@ -606,9 +607,9 @@ stop_notice_from_record :: proc "contextless" (record: ring.Record) -> (notice: 
 		return {
 			process_slot   = id.slot,
 			process_serial = id.serial,
-			kind           = .Process_Abandoned,
-			cause          = .None,
-			outcome        = .None,
+			kind    = .Process_Abandoned,
+			cause   = .None,
+			outcome = .None,
 		}, true
 	}
 	return {}, false
@@ -619,16 +620,16 @@ stop_notice_from_record :: proc "contextless" (record: ring.Record) -> (notice: 
 // recorded its process identity and ownership facts, and closed the lent
 // handle before sending the command to `wiring`.
 Resolved_Lent_End :: struct {
-	process_slot:            u64,
-	process_serial:          u64,
-	started_by_asker:        u8,
+	process_slot:     u64,
+	process_serial:   u64,
+	started_by_asker: u8,
 	started_by_start_policy: u8,
-	present:                 u8,
+	present: u8,
 	// 1: the core names this process as a writer of the act records of a
 	// wide grant (output.End_Facts.audit_wired_by_root). An asker list never
 	// sets it: the core writes the request whole.
-	audit_wired_by_root:     u8,
-	reserved:                [4]u8,
+	audit_wired_by_root: u8,
+	reserved: [4]u8,
 }
 #assert(size_of(Resolved_Lent_End) == 24)
 
@@ -636,30 +637,30 @@ Resolved_Lent_End :: struct {
 // Because a connected service's process handle carries no Give, the core
 // resolves the caller's connection number against its connection table.
 Resolved_Connected_End :: struct {
-	process_slot:             u64,
-	process_serial:           u64,
-	handle_number:            u32,
+	process_slot:   u64,
+	process_serial: u64,
+	handle_number:  u32,
 	asker_acts_for_principal: u8,
 	process_is_a_service:     u8,
 	asker_holds_a_connection: u8,
-	present:                  u8,
+	present: u8,
 }
 #assert(size_of(Resolved_Connected_End) == 24)
 
 // Structured request staged by the core at REGION_REQUEST_OFFSET for Wire
 // and Prepare_Start_Wiring.
 Resolved_Wiring_Request :: struct {
-	form:                  u32, // output.Wiring_List_Form.
-	list_bytes:            u32, // Valid byte count at REGION_LIST_OFFSET.
+	form:       u32, // output.Wiring_List_Form.
+	list_bytes: u32, // Valid byte count at REGION_LIST_OFFSET.
 	asker_is_start_policy: u8,
-	reserved_0:            [3]u8,
-	lent_count:            u32,
-	connected_count:       u32,
-	reserved_1:            u32,
-	child_module_offset:   u64, // Prepare_Start_Wiring: offset in SERVICE_IMAGE.
-	child_module_size:     u64, // Prepare_Start_Wiring: size in SERVICE_IMAGE.
-	lent:                  [output.WIRING_LIST_HANDLE_LIMIT]Resolved_Lent_End,
-	connected:             [RESOLVED_CONNECTED_LIMIT]Resolved_Connected_End,
+	reserved_0:      [3]u8,
+	lent_count:      u32,
+	connected_count: u32,
+	reserved_1:      u32,
+	child_module_offset: u64, // Prepare_Start_Wiring: offset in SERVICE_IMAGE.
+	child_module_size:   u64, // Prepare_Start_Wiring: size in SERVICE_IMAGE.
+	lent:      [output.WIRING_LIST_HANDLE_LIMIT]Resolved_Lent_End,
+	connected: [RESOLVED_CONNECTED_LIMIT]Resolved_Connected_End,
 }
 #assert(size_of(Resolved_Wiring_Request) <= REGION_REQUEST_SIZE)
 
@@ -674,7 +675,7 @@ resolved_request_check :: proc "contextless" (req: ^Resolved_Wiring_Request) -> 
 	if req.list_bytes < size_of(output.Wiring_List_Head) || req.list_bytes > REGION_LIST_SIZE {
 		return {}, false
 	}
-	if req.asker_is_start_policy > 1 || req.reserved_0 != ([3]u8{}) || req.reserved_1 != 0 {
+	if req.asker_is_start_policy > 1 || req.reserved_0 != ([3]u8 {}) || req.reserved_1 != 0 {
 		return {}, false
 	}
 	if req.lent_count > output.WIRING_LIST_HANDLE_LIMIT || req.connected_count > RESOLVED_CONNECTED_LIMIT {
@@ -690,24 +691,27 @@ resolved_request_check :: proc "contextless" (req: ^Resolved_Wiring_Request) -> 
 			return {}, false
 		}
 	}
-	for index in 0 ..< req.lent_count {
+
+	for index in 0..<req.lent_count {
 		entry := &req.lent[index]
-		if entry.present > 1 || entry.started_by_asker > 1 || entry.started_by_start_policy > 1 || entry.audit_wired_by_root > 1 || entry.reserved != ([4]u8{}) {
+		if entry.present > 1 || entry.started_by_asker > 1 || entry.started_by_start_policy > 1 || entry.audit_wired_by_root > 1 || entry.reserved != ([4]u8 {}) {
 			return {}, false
 		}
-		if entry.present == 1 && !process_identity_valid({entry.process_slot, entry.process_serial}) {
+		if entry.present == 1 && !process_identity_valid({ entry.process_slot, entry.process_serial }) {
 			return {}, false
 		}
 	}
-	for index in 0 ..< req.connected_count {
+
+	for index in 0..<req.connected_count {
 		entry := &req.connected[index]
 		if entry.handle_number == 0 || entry.present > 1 || entry.asker_acts_for_principal > 1 || entry.process_is_a_service > 1 || entry.asker_holds_a_connection > 1 {
 			return {}, false
 		}
-		if entry.present == 1 && !process_identity_valid({entry.process_slot, entry.process_serial}) {
+		if entry.present == 1 && !process_identity_valid({ entry.process_slot, entry.process_serial }) {
 			return {}, false
 		}
 	}
+
 	return form_val, true
 }
 
@@ -731,14 +735,14 @@ Prepared_Start_End :: struct {
 // Response payload written by `wiring` at REGION_RESPONSE_OFFSET for
 // Prepare_Start_Wiring and Commit_Start_Wiring.
 Prepared_Start_Ends :: struct {
-	batch_id:           u32,
-	child_end_count:    u32,
+	batch_id:        u32,
+	child_end_count: u32,
 	asker_wiring_count: u32,
-	log_ring:           u32, // Log output ring handle (0 if log not wired).
-	log_end_words:      u32, // Log end page handle (0 if log not wired).
-	reserved:           u32,
-	asker_numbers:      [output.WIRING_ASKER_ROWS_OF_A_START]u32,
-	child_ends:         [output.WIRING_LIST_ROW_LIMIT]Prepared_Start_End,
+	log_ring:      u32, // Log output ring handle (0 if log not wired).
+	log_end_words: u32, // Log end page handle (0 if log not wired).
+	reserved:      u32,
+	asker_numbers: [output.WIRING_ASKER_ROWS_OF_A_START]u32,
+	child_ends:    [output.WIRING_LIST_ROW_LIMIT]Prepared_Start_End,
 }
 #assert(size_of(Prepared_Start_Ends) <= REGION_RESPONSE_SIZE)
 
@@ -820,11 +824,13 @@ prepared_start_ends_check :: proc "contextless" (payload: ^Prepared_Start_Ends, 
 	if (payload.log_ring == 0) != (payload.log_end_words == 0) {
 		return 0, false
 	}
-	for index in 0 ..< payload.child_end_count {
+
+	for index in 0..<payload.child_end_count {
 		given := prepared_end_to_given(payload.child_ends[index]) or {
 			return 0, false
 		}
 		out_ends[index] = given
 	}
+
 	return int(payload.child_end_count), true
 }

@@ -24,8 +24,8 @@ EVENT_ERROR_CODE_SHIFT :: 32
 Event_Type :: enum u64 {
 	External_Interrupt     = 0,
 	Non_Maskable_Interrupt = 2,
-	Exception              = 3,
-	Software_Interrupt     = 4,
+	Exception = 3,
+	Software_Interrupt = 4,
 }
 
 GUEST_VECTOR_BREAKPOINT :: 3 // int3: an instruction, which runs again.
@@ -65,7 +65,7 @@ event_to_deliver_again :: proc "contextless" (event: u64) -> u64 {
 	if event & EVENT_VALID == 0 {
 		return 0
 	}
-	type := event >> EVENT_TYPE_SHIFT & 0b111
+	type   := event >> EVENT_TYPE_SHIFT & 0b111
 	vector := event & 0xFF
 	switch {
 	case type == u64(Event_Type.External_Interrupt) || type == u64(Event_Type.Non_Maskable_Interrupt):
@@ -101,7 +101,7 @@ event_needs_next_instruction :: proc "contextless" (event: u64) -> bool {
 	if event & EVENT_VALID == 0 {
 		return false
 	}
-	type := event >> EVENT_TYPE_SHIFT & 0b111
+	type   := event >> EVENT_TYPE_SHIFT & 0b111
 	vector := event & 0xFF
 	return type == u64(Event_Type.Software_Interrupt) || type == u64(Event_Type.Exception) && (vector == GUEST_VECTOR_BREAKPOINT || vector == GUEST_VECTOR_OVERFLOW)
 }
@@ -248,13 +248,13 @@ EXIT_VIRTUAL_INTERRUPT :: u64(0x64) // VMEXIT_VINTR.
 // the other intercepts and the interrupt masking of the kernel stay.
 interrupt_window_write :: proc "contextless" (block: []u8, open: bool) {
 	intercepts := byte_order.read_u32_little_endian(block, CONTROL_INTERCEPT_INSTRUCTIONS)
-	control := byte_order.read_u32_little_endian(block, CONTROL_VIRTUAL_INTERRUPT)
+	control    := byte_order.read_u32_little_endian(block, CONTROL_VIRTUAL_INTERRUPT)
 	if open {
 		intercepts |= INTERCEPT_VIRTUAL_INTERRUPT
-		control |= VIRTUAL_INTERRUPT_WINDOW
+		control    |= VIRTUAL_INTERRUPT_WINDOW
 	} else {
 		intercepts &~= INTERCEPT_VIRTUAL_INTERRUPT
-		control &~= VIRTUAL_INTERRUPT_WINDOW
+		control    &~= VIRTUAL_INTERRUPT_WINDOW
 	}
 	byte_order.write_u32_little_endian(block, CONTROL_INTERCEPT_INSTRUCTIONS, intercepts)
 	byte_order.write_u32_little_endian(block, CONTROL_VIRTUAL_INTERRUPT, control)
@@ -295,9 +295,9 @@ event_service :: proc "contextless" (registers: op.Guest_Registers, kind: op.Gue
 		if event_held {
 			return .Wait_Then_Window
 		}
-		return op.guest_external_interrupt_taken(registers) ? .Inject : .Open_Window
+		return op.guest_external_interrupt_taken(registers) ? .Inject: .Open_Window
 	case .Non_Maskable_Interrupt, .Exception, .Software_Interrupt:
-		return event_held ? .Wait : .Inject
+		return event_held ? .Wait: .Inject
 	}
 	return .None
 }
@@ -318,7 +318,7 @@ switched_entry_bits :: proc "contextless" (write: bool, execute: bool) -> (bits:
 	if write == execute {
 		return 0, false
 	}
-	return write ? ENTRY_WRITE | ENTRY_NO_EXECUTE : 0, true
+	return write ?ENTRY_WRITE | ENTRY_NO_EXECUTE: 0, true
 }
 
 // switching_page_of gives the page of an address in a mapping of
@@ -405,17 +405,17 @@ Fault_Facts :: struct {
 	has_entry:      bool, // The page table holds a 4 KiB entry of the page.
 	present:        bool, // The entry is present.
 	allows:         bool, // The present entry already allows the access of the fault.
-	write:          bool, // The fault is a write.
-	execute:        bool, // The fault is a fetch.
+	write:   bool, // The fault is a write.
+	execute: bool, // The fault is a fetch.
 }
 
 // What the kernel does at a nested page fault.
 Fault_Answer :: enum u8 {
-	Refused        = 0, // The run ends with the exit Memory.
-	Page_Give      = 1, // The rule of a process: page_give gives a page on first use, or refuses.
-	Allowed        = 2, // The entry allows the access: a translation that a switch removed. Run again.
-	Give_Switched  = 3, // A page on first use of a switching mapping gets its frame with the access of the fault.
-	Switch         = 4, // A present page of a switching mapping gets the other access.
+	Refused       = 0, // The run ends with the exit Memory.
+	Page_Give     = 1, // The rule of a process: page_give gives a page on first use, or refuses.
+	Allowed       = 2, // The entry allows the access: a translation that a switch removed. Run again.
+	Give_Switched = 3, // A page on first use of a switching mapping gets its frame with the access of the fault.
+	Switch        = 4, // A present page of a switching mapping gets the other access.
 }
 
 // fault_answer decides the answer of a nested page fault from its facts.
@@ -436,15 +436,15 @@ fault_answer :: proc "contextless" (facts: Fault_Facts) -> Fault_Answer {
 	if facts.present && facts.allows {
 		return .Allowed
 	}
-	return facts.present ? .Switch : .Give_Switched
+	return facts.present ? .Switch: .Give_Switched
 }
 
 // The exit codes of the intercepted instructions whose exit gives the
 // process the address of the next instruction, in the exit Other (the AMD
 // manual, volume 2, appendix C, "SVM Intercept Exit Codes").
 Instruction_Exit :: enum u64 {
-	Time_Stamp_Counter               = 0x6E, // rdtsc: 0F 31.
-	Model_Specific_Register          = 0x7C, // rdmsr and wrmsr: 0F 32 and 0F 30.
+	Time_Stamp_Counter      = 0x6E, // rdtsc: 0F 31.
+	Model_Specific_Register = 0x7C, // rdmsr and wrmsr: 0F 32 and 0F 30.
 	Time_Stamp_Counter_And_Processor = 0x87, // rdtscp: 0F 01 F9.
 }
 
@@ -480,11 +480,11 @@ system_registers_write :: proc "contextless" (block: []u8, registers: op.Guest_R
 // pass it back: the addresses in their canonical form, the reserved bits of
 // SFMASK cleared.
 system_registers_read :: proc "contextless" (block: []u8, registers: ^op.Guest_Registers) {
-	five_level := registers.cr4 & op.GUEST_CONTROL_4_FIVE_LEVEL_PAGING != 0
+	five_level       := registers.cr4 & op.GUEST_CONTROL_4_FIVE_LEVEL_PAGING != 0
 	registers.fs_base = op.guest_address_canonical_of(byte_order.read_u64_little_endian(block, STATE_FS_BASE), five_level)
 	registers.gs_base = op.guest_address_canonical_of(byte_order.read_u64_little_endian(block, STATE_GS_BASE), five_level)
-	registers.star = byte_order.read_u64_little_endian(block, STATE_SYSTEM_CALL_TARGET)
-	registers.lstar = op.guest_address_canonical_of(byte_order.read_u64_little_endian(block, STATE_LONG_SYSTEM_CALL_TARGET), five_level)
-	registers.sfmask = byte_order.read_u64_little_endian(block, STATE_SYSTEM_CALL_FLAGS_MASK) & op.GUEST_SYSTEM_CALL_MASK_DEFINED
+	registers.star    = byte_order.read_u64_little_endian(block, STATE_SYSTEM_CALL_TARGET)
+	registers.lstar   = op.guest_address_canonical_of(byte_order.read_u64_little_endian(block, STATE_LONG_SYSTEM_CALL_TARGET), five_level)
+	registers.sfmask  = byte_order.read_u64_little_endian(block, STATE_SYSTEM_CALL_FLAGS_MASK) & op.GUEST_SYSTEM_CALL_MASK_DEFINED
 	registers.kernel_gs_base = op.guest_address_canonical_of(byte_order.read_u64_little_endian(block, STATE_KERNEL_GS_BASE), five_level)
 }

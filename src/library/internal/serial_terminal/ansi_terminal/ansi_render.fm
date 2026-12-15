@@ -42,9 +42,11 @@ sink_text :: proc "contextless" (sink: ^Byte_Sink, text: string) {
 		sink.overflow = true
 		return
 	}
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		sink.bytes[sink.count + index] = text[index]
 	}
+
 	sink.count += len(text)
 }
 
@@ -55,12 +57,14 @@ sink_unsigned :: proc "contextless" (sink: ^Byte_Sink, value: u64) {
 	}
 	digits: [20]u8
 	count := 0
-	n := value
+	n     := value
+
 	for n > 0 {
 		digits[count] = u8('0' + n % 10)
-		n /= 10
+		n     /= 10
 		count += 1
 	}
+
 	for index := count - 1; index >= 0; index -= 1 {
 		sink_byte(sink, digits[index])
 	}
@@ -93,16 +97,16 @@ tone_color :: proc "contextless" (tone: terminal_records.Tone, appearance: graph
 // style_colors resolves foreground and background 24-bit RGB colors for a
 // terminal Style in the chosen appearance.
 style_colors :: proc "contextless" (style: terminal_records.Style, appearance: graphics.Appearance) -> (foreground, background: graphics.Color) {
-	palette := graphics.colors_for_contrast_mode(.Standard, appearance == .Dark)
+	palette   := graphics.colors_for_contrast_mode(.Standard, appearance == .Dark)
 	background = palette.background
 	if .Color in style.flags {
 		foreground = graphics.Color(style.color & 0x00FF_FFFF)
 	} else if kind, kind_ok := code_runs.code_kind_of(style.code); kind_ok && kind != .None {
-		class := terminal_records.code_kind_classes[kind]
-		foreground = class == .None ? palette.text : graphics.code_class_color(class, appearance)
+		class     := terminal_records.code_kind_classes[kind]
+		foreground = class == .None ?palette.text: graphics.code_class_color(class, appearance)
 	} else {
-		tone, ok := terminal_records.tone_of_byte(style.tone)
-		foreground = tone_color(ok ? tone : .Default, appearance)
+		tone, ok  := terminal_records.tone_of_byte(style.tone)
+		foreground = tone_color(ok ?tone: .Default, appearance)
 	}
 	if .Reverse in style.flags {
 		foreground, background = background, foreground
@@ -162,6 +166,7 @@ SANITIZED_MARK :: '?'
 // this renderer writes sequences.
 sink_sanitized_characters :: proc "contextless" (sink: ^Byte_Sink, text: []u8, character_limit: int) -> (written: int) {
 	place := 0
+
 	for place < len(text) && written < character_limit {
 		character, length, valid := text_encoding.character_decode(text, place)
 		length = max(length, 1)
@@ -173,9 +178,10 @@ sink_sanitized_characters :: proc "contextless" (sink: ^Byte_Sink, text: []u8, c
 		case:
 			sink_byte(sink, SANITIZED_MARK)
 		}
-		place += length
+		place   += length
 		written += 1
 	}
+
 	return written
 }
 
@@ -243,7 +249,7 @@ emit_edit_line :: proc "contextless" (
 	{
 		for run in runs {
 			start := int(run.start)
-			end := min(start + int(run.length), len(text))
+			end   := min(start + int(run.length), len(text))
 			if start > pos && start <= len(text) {
 				emit_sgr_rgb(sink, palette.text, palette.background)
 				sink_sanitized(sink, text[pos:start])
@@ -251,7 +257,7 @@ emit_edit_line :: proc "contextless" (
 			}
 			if start >= pos && end > start {
 				kind, ok := code_runs.code_kind_of(run.kind)
-				color := palette.text
+				color    := palette.text
 				if ok && kind != .None {
 					class := terminal_records.code_kind_classes[kind]
 					if class != .None {
@@ -317,60 +323,66 @@ emit_completion_popup :: proc "contextless" (
 	if list == nil || list.row_count <= 0 {
 		emit_sgr_rgb(sink, palette.text, palette.background)
 		top := popup_top_row(anchor_row_1based, terminal_records.LIST_ROWS, screen_rows)
-		for offset in 0 ..< terminal_records.LIST_ROWS + 2 {
+
+		for offset in 0..<terminal_records.LIST_ROWS + 2 {
 			row := top + offset
 			if row != anchor_row_1based && row >= 1 && row <= max(screen_rows, 1) {
 				emit_cursor_move(sink, row, 1)
 				sink_text(sink, "\x1b[2K")
 			}
 		}
+
 		return
 	}
 	if columns < POPUP_LEAST_WIDTH {
 		return
 	}
-	rows := min(list.row_count, terminal_records.LIST_ROWS)
-	box_col := clamp(list.anchor + 1, 1, max(columns - 24, 1))
+	rows      := min(list.row_count, terminal_records.LIST_ROWS)
+	box_col   := clamp(list.anchor + 1, 1, max(columns - 24, 1))
 	box_width := min(clamp(columns - box_col + 1, 20, 56), columns - box_col + 1)
-	inner := box_width - 2
-	top := popup_top_row(anchor_row_1based, rows, screen_rows)
+	inner     := box_width - 2
+	top       := popup_top_row(anchor_row_1based, rows, screen_rows)
 
 	// Top border.
 	emit_cursor_move(sink, top, box_col)
 	emit_sgr_rgb(sink, palette.edge, palette.card_top)
 	sink_text(sink, "┌")
-	for _ in 0 ..< inner {
+
+	for _ in 0..<inner {
 		sink_text(sink, "─")
 	}
+
 	sink_text(sink, "┐")
 
 	// Candidate rows.
-	for row_index in 0 ..< rows {
-		row := &list.rows[row_index]
+	for row_index in 0..<rows {
+		row      := &list.rows[row_index]
 		selected := row_index == list.chosen
-		row_bg := selected ? palette.chosen : palette.card_bottom
-		name_fg := selected ? graphics.COLOR_WHITE : palette.text_strong
-		desc_fg := selected ? graphics.COLOR_WHITE : palette.dim
+		row_bg   := selected ?palette.chosen: palette.card_bottom
+		name_fg  := selected ?graphics.COLOR_WHITE: palette.text_strong
+		desc_fg  := selected ?graphics.COLOR_WHITE: palette.dim
 
 		emit_cursor_move(sink, top + 1 + row_index, box_col)
 		emit_sgr_rgb(sink, palette.edge, palette.card_bottom)
 		sink_text(sink, "│")
 		emit_sgr_rgb(sink, name_fg, row_bg)
 		sink_byte(sink, ' ')
-		written := 1
-		length := clamp(row.length, 0, len(row.text))
+		written  := 1
+		length   := clamp(row.length, 0, len(row.text))
 		name_len := clamp(row.name_length, 0, length)
-		written += sink_sanitized_characters(sink, row.text[:name_len], inner - written)
+		written  += sink_sanitized_characters(sink, row.text[:name_len], inner - written)
 		if length > name_len && written + 2 < inner {
 			sink_text(sink, "  ")
 			written += 2
 			emit_sgr_rgb(sink, desc_fg, row_bg)
 			written += sink_sanitized_characters(sink, row.text[name_len:length], inner - written)
 		}
+
 		for written < inner {
 			sink_byte(sink, ' ')
 			written += 1
 		}
+
 		emit_sgr_rgb(sink, palette.edge, palette.card_bottom)
 		sink_text(sink, "│")
 	}
@@ -379,9 +391,11 @@ emit_completion_popup :: proc "contextless" (
 	emit_cursor_move(sink, top + 1 + rows, box_col)
 	emit_sgr_rgb(sink, palette.edge, palette.card_bottom)
 	sink_text(sink, "└")
-	for _ in 0 ..< inner {
+
+	for _ in 0..<inner {
 		sink_text(sink, "─")
 	}
+
 	sink_text(sink, "┘")
 	emit_reset(sink)
 }

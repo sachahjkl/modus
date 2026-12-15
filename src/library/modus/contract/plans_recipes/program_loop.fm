@@ -89,7 +89,6 @@ c_build_module_refusal :: proc "contextless" (bytes: []u8) -> errors.Error_Recor
 	return {}
 }
 
-
 // c_build_module_room_refusal checks that the memory object of
 // memory_bytes that the caller lends holds the module.
 c_build_module_room_refusal :: proc "contextless" (module_bytes: int, memory_bytes: u64) -> errors.Error_Record {
@@ -104,7 +103,7 @@ c_build_module_room_refusal :: proc "contextless" (module_bytes: int, memory_byt
 // new compiler or a new assembler is a new builder, so a new recipe.
 c_builder_hash :: proc "contextless" (compiler_hash, assembler_hash: blake3.Hash) -> blake3.Hash {
 	parts: [2 * blake3.HASH_SIZE]u8
-	compiler := compiler_hash
+	compiler  := compiler_hash
 	assembler := assembler_hash
 	copy(parts[:blake3.HASH_SIZE], compiler[:])
 	copy(parts[blake3.HASH_SIZE:], assembler[:])
@@ -119,10 +118,10 @@ c_build_recipe :: proc "contextless" (compiler_hash, assembler_hash: blake3.Hash
 	// Field by field: a literal of the whole record would be a value of
 	// about 90 KiB on the stack.
 	spec^ = {}
-	spec.builder_hash = c_builder_hash(compiler_hash, assembler_hash)
-	spec.output_kind = .Blob
+	spec.builder_hash       = c_builder_hash(compiler_hash, assembler_hash)
+	spec.output_kind        = .Blob
 	spec.output_block_limit = C_BUILD_OUTPUT_BLOCK_LIMIT
-	spec.input_count = 1
+	spec.input_count        = 1
 	if len(source_name) == 0 || len(source_name) > MAX_ENTRY_NAME_BYTES {
 		spec^ = {}
 		return .Invalid_Input_Name
@@ -130,8 +129,8 @@ c_build_recipe :: proc "contextless" (compiler_hash, assembler_hash: blake3.Hash
 	input := &spec.inputs[0]
 	copy(input.name_bytes[:], source_name)
 	input.name_length = u8(len(source_name))
-	input.kind = object_cache.Cache_Object_Kind.Blob
-	input.hash = source_hash
+	input.kind        = object_cache.Cache_Object_Kind.Blob
+	input.hash        = source_hash
 	if refusal, _ := recipe_validate(spec); refusal != .None {
 		spec^ = {}
 		return refusal

@@ -22,9 +22,9 @@ page_loop :: #foreign "modus_page"
 @(default_calling_convention = "contextless")
 #foreign page_loop {
 	// Throws to the worker: the end of each path that does not return.
-	page_processor_loop_unwind :: proc() -> ! ---
+	page_processor_loop_unwind :: proc() -> !---
 	// Ends the worker of this processor for good: the machine stopped.
-	page_processor_stop :: proc() -> ! ---
+	page_processor_stop :: proc() -> !---
 	// Suspends the worker until a message of the page or the bound.
 	page_idle_wait :: proc(bound_nanoseconds: i64) ---
 }
@@ -39,7 +39,7 @@ Processor_Loop_Next :: enum u32 {
 // What modus_processor_loop_run gives the worker. The values cross to the
 // page, so they are fixed.
 Processor_Loop_Result :: enum u32 {
-	Idle            = 0, // Nothing to run: the worker waits for a message or a deadline.
+	Idle = 0, // Nothing to run: the worker waits for a message or a deadline.
 	Kernel_Returned = 1, // The kernel path of an exit returned: call again.
 	Budget_Refused  = 2, // A step budget of 0, or past STEP_BUDGET_LIMIT.
 	Slice_Ended     = 3, // The slice ended and no interrupt waits: call again, the thread goes on.
@@ -78,27 +78,27 @@ model_specific_register_trial_write_instruction: u8
 model_specific_register_trial_refused: u8
 
 // resume runs the process of the frame at the next call of the loop.
-resume :: proc "c" (frame: ^Frame) -> ! {
+resume :: proc "c" (frame: ^Frame) -> !{
 	processor_loop_frame = frame^
-	processor_loop_next = .Run_Frame
+	processor_loop_next  = .Run_Frame
 	page_processor_loop_unwind()
 }
 
 // stack_switch calls the entry at the next call of the loop, on the fresh
 // shadow stack that the worker sets: the top of the kernel stack is not a
 // stack of WebAssembly.
-stack_switch :: proc "c" (top: u64, entry: rawptr) -> ! {
+stack_switch :: proc "c" (top: u64, entry: rawptr) -> !{
 	processor_loop_entry = (proc "c" () -> !)(entry)
-	processor_loop_next = .Call_Entry
+	processor_loop_next  = .Call_Entry
 	page_processor_loop_unwind()
 }
 
-processor_stop :: proc "c" () -> ! {
+processor_stop :: proc "c" () -> !{
 	page_processor_stop()
 }
 
 @(private = "file")
-idle_reenter_schedule :: proc "c" () -> ! {
+idle_reenter_schedule :: proc "c" () -> !{
 	schedule()
 }
 
@@ -111,6 +111,7 @@ idle_reenter_schedule :: proc "c" () -> ! {
 // processors as workers").
 idle_wait :: proc "c" () {
 	word := &pending_vector_words[apic_id()]
+
 	for {
 		// The word is cleared before the vectors are read: a sender sets
 		// its vector first, so a vector that comes after the read wakes
@@ -133,7 +134,7 @@ idle_wait :: proc "c" () {
 			cpu := processor_self()
 			intrinsics.atomic_store(&cpu.idle, false)
 			processor_loop_entry = idle_reenter_schedule
-			processor_loop_next = .Call_Entry
+			processor_loop_next  = .Call_Entry
 			page_idle_wait(i64(bound))
 			processor_loop_next = .None
 			intrinsics.atomic_store(&cpu.idle, true)
@@ -170,7 +171,8 @@ EXTENDED_STATE_XMM_OFFSET :: software.FXSAVE_XMM_OFFSET
 
 extended_state_save :: proc "c" (area: ^Extended_State_Area, form: Extended_State_Form) {
 	(^u32le)(&area.bytes[EXTENDED_STATE_MXCSR_OFFSET])^ = u32le(software_processor.mxcsr)
-	for index in 0 ..< len(software_processor.xmm) {
+
+	for index in 0..<len(software_processor.xmm) {
 		start := EXTENDED_STATE_XMM_OFFSET + index * 16
 		copy(area.bytes[start:start + 16], software_processor.xmm[index][:])
 	}
@@ -181,6 +183,7 @@ extended_state_save :: proc "c" (area: ^Extended_State_Area, form: Extended_Stat
 // fault on any other bit.
 extended_state_restore :: proc "c" (area: ^Extended_State_Area, form: Extended_State_Form) {
 	software_processor.mxcsr = u32((^u32le)(&area.bytes[EXTENDED_STATE_MXCSR_OFFSET])^)
+
 	for &register, index in software_processor.xmm {
 		start := EXTENDED_STATE_XMM_OFFSET + index * 16
 		copy(register[:], area.bytes[start:start + 16])
@@ -192,9 +195,9 @@ extended_state_restore :: proc "c" (area: ^Extended_State_Area, form: Extended_S
 extended_state_restore_and_read :: proc "c" (area: ^Extended_State_Area, read: ^[4]u64, with_avx: bool, form: Extended_State_Form) {
 	extended_state_restore(area, form)
 	control_word := (^u16le)(&area.bytes[EXTENDED_STATE_CONTROL_WORD_OFFSET])^
-	mxcsr := (^u32le)(&area.bytes[EXTENDED_STATE_MXCSR_OFFSET])^
-	xmm0_low := (^u64le)(&software_processor.xmm[0][0])^
-	read^ = {u64(control_word), u64(mxcsr), u64(xmm0_low), 0}
+	mxcsr        := (^u32le)(&area.bytes[EXTENDED_STATE_MXCSR_OFFSET])^
+	xmm0_low     := (^u64le)(&software_processor.xmm[0][0])^
+	read^         = {u64(control_word), u64(mxcsr), u64(xmm0_low), 0}
 }
 
 // No path reaches it: the answer of cpuid names no SVM, so the support of
@@ -238,10 +241,10 @@ frame_to_software_processor :: proc "contextless" (frame: ^Frame) {
 		frame.rax, frame.rcx, frame.rdx, frame.rbx, frame.rsp, frame.rbp, frame.rsi, frame.rdi,
 		frame.r8, frame.r9, frame.r10, frame.r11, frame.r12, frame.r13, frame.r14, frame.r15,
 	}
-	cpu.rip = frame.rip
-	cpu.rflags = frame.rflags
+	cpu.rip     = frame.rip
+	cpu.rflags  = frame.rflags
 	cpu.outcome = .Running
-	cpu.timestamp_disable = processor_self().tsd_loaded
+	cpu.timestamp_disable  = processor_self().tsd_loaded
 	cpu.cycle_counter_read = software_processor_cycle_counter_read
 	cpu.blocks = &software_processor_blocks
 	#if !intrinsics.has_target_feature("atomics") {
@@ -251,8 +254,8 @@ frame_to_software_processor :: proc "contextless" (frame: ^Frame) {
 	// in it the ports of the process of the thread, as for the processor.
 	cpu.ports = {
 		permission_map = processor_self().task_state.ports[:],
-		read           = software_processor_port_read,
-		write          = software_processor_port_write,
+		read  = software_processor_port_read,
+		write = software_processor_port_write,
 	}
 }
 
@@ -261,15 +264,16 @@ frame_to_software_processor :: proc "contextless" (frame: ^Frame) {
 // a bus of 8 bits splits it.
 @(private = "file")
 software_processor_port_read :: proc "contextless" (port: u16, width: software.Operand_Width) -> (value: u32) {
-	for offset in 0 ..< u32(width) {
+	for offset in 0..<u32(width) {
 		value |= u32(port_read_8(port + u16(offset))) << (8 * offset)
 	}
+
 	return value
 }
 
 @(private = "file")
 software_processor_port_write :: proc "contextless" (port: u16, width: software.Operand_Width, value: u32) {
-	for offset in 0 ..< u32(width) {
+	for offset in 0..<u32(width) {
 		port_write_8(port + u16(offset), u8(value >> (8 * offset)))
 	}
 }
@@ -284,15 +288,15 @@ software_processor_cycle_counter_read :: proc "contextless" () -> u64 {
 @(private = "file")
 software_processor_to_frame :: proc "contextless" (frame: ^Frame) {
 	cpu := &software_processor
-	r := &cpu.registers
+	r   := &cpu.registers
 	frame.rax, frame.rcx, frame.rdx, frame.rbx = r[0], r[1], r[2], r[3]
 	frame.rsp, frame.rbp, frame.rsi, frame.rdi = r[4], r[5], r[6], r[7]
-	frame.r8, frame.r9, frame.r10, frame.r11 = r[8], r[9], r[10], r[11]
+	frame.r8, frame.r9, frame.r10, frame.r11   = r[8], r[9], r[10], r[11]
 	frame.r12, frame.r13, frame.r14, frame.r15 = r[12], r[13], r[14], r[15]
-	frame.rip = cpu.rip
+	frame.rip    = cpu.rip
 	frame.rflags = cpu.rflags
-	frame.cs = SELECTOR_USER_CODE
-	frame.ss = SELECTOR_USER_DATA
+	frame.cs     = SELECTOR_USER_CODE
+	frame.ss     = SELECTOR_USER_DATA
 }
 
 // process_interrupt gives the kernel the frame of the thread with an
@@ -314,9 +318,9 @@ interrupt_to_process :: proc "contextless" () -> (result: Processor_Loop_Result,
 	vector := interrupt_take_for_process() or {
 		return .Slice_Ended, false
 	}
-	frame := processor_loop_frame
+	frame       := processor_loop_frame
 	frame.vector = u64(vector)
-	frame.error = 0
+	frame.error  = 0
 	return process_interrupt(&frame), true
 }
 
@@ -341,7 +345,7 @@ modus_processor_loop_run :: proc "c" (step_budget: u64) -> Processor_Loop_Result
 		return result
 	}
 	frame_to_software_processor(&processor_loop_frame)
-	outcome := software.processor_run(&software_processor, linear_memory(), step_budget)
+	outcome       := software.processor_run(&software_processor, linear_memory(), step_budget)
 	exit, is_exit := software_exit.exit_of(&software_processor, outcome)
 	if !is_exit {
 		// The software processor stopped with no exit: a fault of the
@@ -359,14 +363,13 @@ modus_processor_loop_run :: proc "c" (step_budget: u64) -> Processor_Loop_Result
 		return result
 	case .Kernel_Enter:
 		exit_frame.vector = VECTOR_KERNEL_ENTER
-		exit_frame.error = 0
+		exit_frame.error  = 0
 	case .Exception:
 		exit_frame.vector = u64(exit.vector)
-		exit_frame.error = exit.error_code
+		exit_frame.error  = exit.error_code
 		if exit.vector == .Page_Fault {
 			software_processor_registers.control_register_2 = exit.fault_address
 		}
 	}
 	return process_interrupt(&exit_frame)
 }
-

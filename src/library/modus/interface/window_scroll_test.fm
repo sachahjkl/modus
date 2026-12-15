@@ -94,13 +94,13 @@ Scroll_Test_Window :: struct {
 
 @(private = "file")
 scroll_test_window :: proc(test: ^Scroll_Test_Window, pixels: []graphics.Color, scale: scale_factor.Scale) -> (drawing: ^Window_Drawing, canvas: graphics.Canvas) {
-	width := int(scale_factor.screen_pixel_of_logical_pixel(VIEW_WIDTH, scale))
+	width  := int(scale_factor.screen_pixel_of_logical_pixel(VIEW_WIDTH, scale))
 	height := int(scale_factor.screen_pixel_of_logical_pixel(VIEW_HEIGHT, scale))
-	canvas = {pixels = raw_data(pixels), width = width, height = height, stride = width}
+	canvas  = {pixels = raw_data(pixels), width = width, height = height, stride = width}
 	window := &test.window
 	window.ring.commands = {counters = &test.counters, records = raw_data(test.records[:]), mask = 7}
-	window.pictures = {canvas, canvas}
-	window.canvas = canvas
+	window.pictures      = {canvas, canvas}
+	window.canvas        = canvas
 	window.width, window.height = LAYOUT_WIDTH, LAYOUT_HEIGHT
 	window.view_width, window.view_height = VIEW_WIDTH, VIEW_HEIGHT
 	window.rescale = {phase = .Steady, scale = scale, wanted = scale, serial = 1}
@@ -117,7 +117,7 @@ scroll_test_window :: proc(test: ^Scroll_Test_Window, pixels: []graphics.Color, 
 a_press_reaches_the_element_that_a_scrolled_view_shows :: proc(t: ^testing.T) {
 	process_drawing_begin()
 	defer process_drawing_end()
-	ELEMENT :: Area{10, 70, 40, 20}
+	ELEMENT :: Area {10, 70, 40, 20}
 	PRESS_X :: 20
 	PRESS_Y :: 30
 	SCROLL_Y :: 50
@@ -126,6 +126,7 @@ a_press_reaches_the_element_that_a_scrolled_view_shows :: proc(t: ^testing.T) {
 	pixels := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (SURFACE_LIMIT * SURFACE_LIMIT)))[:SURFACE_LIMIT * SURFACE_LIMIT]
 	defer _rt.heap_free(raw_data(pixels))
 	scales := scale_factor.Scale.[.Ten_Eighths, .Sixteen_Eighths]
+
 	for scale in scales {
 		test := (^Scroll_Test_Window)(_rt.heap_alloc(size_of(Scroll_Test_Window)))
 		defer _rt.heap_free(test)
@@ -169,13 +170,14 @@ the_pointer_over_a_bar_strip_belongs_to_the_bar :: proc(t: ^testing.T) {
 	pixels := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (SURFACE_LIMIT * SURFACE_LIMIT)))[:SURFACE_LIMIT * SURFACE_LIMIT]
 	defer _rt.heap_free(raw_data(pixels))
 	view := window_scroll_view_of(LAYOUT_WIDTH, LAYOUT_HEIGHT, VIEW_WIDTH, VIEW_HEIGHT)
-	xs := int.[view.inner_width, VIEW_WIDTH - 1, view.inner_width - 1]
+	xs   := int.[view.inner_width, VIEW_WIDTH - 1, view.inner_width - 1]
+
 	for x in xs {
 		test := (^Scroll_Test_Window)(_rt.heap_alloc(size_of(Scroll_Test_Window)))
 		defer _rt.heap_free(test)
 		drawing, _ := scroll_test_window(test, pixels, .Sixteen_Eighths)
 		testing.expect(t, input_add(&drawing.input, {kind = .Pointer, x = x, y = 30, buttons = display.BUTTON_LEFT}))
-		frame := window_frame_begin_at(drawing, &test.window, nil, 0)
+		frame  := window_frame_begin_at(drawing, &test.window, nil, 0)
 		result := element_interact(&frame, identity("the whole layout"), {0, 0, LAYOUT_WIDTH, LAYOUT_HEIGHT}, .Button)
 		window_scroll_end(drawing, &frame, &test.window, true)
 		frame_end(&frame)
@@ -202,9 +204,10 @@ the_page_keys_move_the_view_of_a_window_that_scrolls :: proc(t: ^testing.T) {
 	defer _rt.heap_free(test)
 	drawing, _ := scroll_test_window(test, pixels, .Ten_Eighths)
 	press_keys :: proc(drawing: ^Window_Drawing, window: ^display.Window, code: u32, count: int, taken: bool) {
-		for _ in 0 ..< count {
+		for _ in 0..<count {
 			_ = input_add(&drawing.input, {kind = .Key, code = code, pressed = true})
 		}
+
 		frame := window_frame_begin_at(drawing, window, nil, 0)
 		if taken {
 			for &key in frame.input.keys[:frame.input.key_count] {
@@ -243,11 +246,11 @@ a_focus_below_the_view_comes_into_it :: proc(t: ^testing.T) {
 	test := (^Scroll_Test_Window)(_rt.heap_alloc(size_of(Scroll_Test_Window)))
 	defer _rt.heap_free(test)
 	drawing, _ := scroll_test_window(test, pixels, .Sixteen_Eighths)
-	LOW :: Area{10, 250, 40, 20}
+	LOW :: Area {10, 250, 40, 20}
 	build :: proc(drawing: ^Window_Drawing, window: ^display.Window) {
 		frame := window_frame_begin_at(drawing, window, nil, 0)
-		_ = element_interact(&frame, identity("high"), {10, 10, 40, 20}, .Button)
-		_ = element_interact(&frame, identity("low"), LOW, .Button)
+		_      = element_interact(&frame, identity("high"), {10, 10, 40, 20}, .Button)
+		_      = element_interact(&frame, identity("low"), LOW, .Button)
 		window_scroll_end(drawing, &frame, window, true)
 		frame_end(&frame)
 		window_scroll_move(drawing)
@@ -272,7 +275,7 @@ a_second_begin_moves_the_input_once :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(pixels))
 	test := (^Scroll_Test_Window)(_rt.heap_alloc(size_of(Scroll_Test_Window)))
 	defer _rt.heap_free(test)
-	drawing, _ := scroll_test_window(test, pixels, .Ten_Eighths)
+	drawing, _      := scroll_test_window(test, pixels, .Ten_Eighths)
 	drawing.scroll_y = 50
 	_ = input_add(&drawing.input, {kind = .Pointer, x = 20, y = 30})
 	_ = window_frame_begin_at(drawing, &test.window, nil, 0)
@@ -312,7 +315,7 @@ a_raw_event_maps_to_the_layout :: proc(t: ^testing.T) {
 	drawing.scroll_y = 10_000
 	_, y, _ = window_layout_point(drawing, &test.window, 0, 0)
 	testing.expect_value(t, y, view.most_y)
-	drawing.scroll_y = 50
+	drawing.scroll_y       = 50
 	event, in_layout, due := window_scroll_event(drawing, &test.window, {kind = .Pointer, x = 20, y = 30})
 	testing.expect(t, in_layout && event.x == 25 && event.y == 80 && !due && drawing.input.pointer_y == 30)
 	event, in_layout, due = window_scroll_event(drawing, &test.window, {kind = .Pointer, x = VIEW_WIDTH - 1, y = 30})
@@ -340,8 +343,8 @@ a_raw_event_maps_to_the_layout :: proc(t: ^testing.T) {
 the_points_of_a_path_move_in_the_text_table :: proc(t: ^testing.T) {
 	words: [12]u32
 	records: [4]Draw_Record
-	table := Draw_Table{records = records[:], text = ([^]u8)(raw_data(words[:]))[:len(words) * 4]}
-	points := ([^]draw_record.Path_Point_Record)(raw_data(words[:]))[:3]
+	table    := Draw_Table {records = records[:], text = ([^]u8)(raw_data(words[:]))[:len(words) * 4]}
+	points   := ([^]draw_record.Path_Point_Record)(raw_data(words[:]))[:3]
 	points[0] = {command = 0, x = 64, y = 640}
 	points[1] = {command = 1, x = 128, y = 1280}
 	points[2] = {command = 1, x = 192, y = 640}
@@ -370,30 +373,30 @@ the_move_of_a_frame_hides_each_record_past_the_limit :: proc(t: ^testing.T) {
 	test := (^Scroll_Test_Window)(_rt.heap_alloc(size_of(Scroll_Test_Window)))
 	defer _rt.heap_free(test)
 	drawing, _ := scroll_test_window(test, pixels, .Ten_Eighths)
-	table := &drawing.now
+	table      := &drawing.now
 	draw_table_clear(table)
 	LIMIT :: draw_record.COORDINATE_UNIT_LIMIT
 	records := Draw_Record.[
-		draw_record.record_of(draw_record.Draw_Rectangle{color = 0xFF102030}, 0, 0, 6400, 640, 7040),
-		draw_record.record_of(draw_record.Draw_Clip_Push{}, 0, 0, -LIMIT + 64, 640, 640),
-		draw_record.record_of(draw_record.Draw_Rectangle{color = 0xFF102030}, 0, 0, -LIMIT + 64, 640, 640),
-		draw_record.record_of(draw_record.Draw_Clip_Pop{}, 0, 0, 0, 0, 0),
-		draw_record.record_of(draw_record.Draw_Path{first = 0, count = 2 * draw_record.PATH_POINT_SIZE, fill_color = 0xFF102030}, 0, 0, 0, 640, 640),
-		draw_record.record_of(draw_record.Draw_Rectangle{color = 0xFF405060}, 0, 0, 0, 640, 640),
+		draw_record.record_of(draw_record.Draw_Rectangle {color = 0xFF102030}, 0, 0, 6400, 640, 7040),
+		draw_record.record_of(draw_record.Draw_Clip_Push {}, 0, 0, -LIMIT + 64, 640, 640),
+		draw_record.record_of(draw_record.Draw_Rectangle {color = 0xFF102030}, 0, 0, -LIMIT + 64, 640, 640),
+		draw_record.record_of(draw_record.Draw_Clip_Pop {}, 0, 0, 0, 0, 0),
+		draw_record.record_of(draw_record.Draw_Path {first = 0, count = 2 * draw_record.PATH_POINT_SIZE, fill_color = 0xFF102030}, 0, 0, 0, 640, 640),
+		draw_record.record_of(draw_record.Draw_Rectangle {color = 0xFF405060}, 0, 0, 0, 640, 640),
 	]
 	copy(table.records, records[:])
 	table.record_count = len(records)
-	points := [2]draw_record.Path_Point_Record{{command = 0, x = 0, y = 640}, {command = 1, x = 640, y = -LIMIT + 64}}
+	points := [2]draw_record.Path_Point_Record {{command = 0, x = 0, y = 640}, {command = 1, x = 640, y = -LIMIT + 64}}
 	copy(table.text, ([^]u8)(&points)[:size_of(points)])
-	table.text_count = size_of(points)
-	drawing.scroll_y = 2
+	table.text_count  = size_of(points)
+	drawing.scroll_y  = 2
 	drawing.bar_first = len(records) - 1
 	window_scroll_move(drawing)
 	testing.expect_value(t, table.records[0].top, 6400 - 128)
-	testing.expect(t, table.records[1] == draw_record.record_of(draw_record.Draw_Clip_Push{}, 0, 0, 0, 0, 0))
-	testing.expect(t, table.records[2] == draw_record.record_of(draw_record.Draw_Nothing{}, 0, 0, 0, 0, 0))
+	testing.expect(t, table.records[1] == draw_record.record_of(draw_record.Draw_Clip_Push {}, 0, 0, 0, 0, 0))
+	testing.expect(t, table.records[2] == draw_record.record_of(draw_record.Draw_Nothing {}, 0, 0, 0, 0, 0))
 	testing.expect(t, table.records[3] == records[3])
-	testing.expect(t, table.records[4] == draw_record.record_of(draw_record.Draw_Nothing{}, 0, 0, 0, 0, 0))
+	testing.expect(t, table.records[4] == draw_record.record_of(draw_record.Draw_Nothing {}, 0, 0, 0, 0, 0))
 	// No point of the path moved.
 	moved_points := ([^]draw_record.Path_Point_Record)(raw_data(table.text))[:2]
 	testing.expect(t, moved_points[0] == points[0] && moved_points[1] == points[1])
@@ -436,6 +439,7 @@ a_drag_from_the_layout_ends_in_the_layout_over_a_bar :: proc(t: ^testing.T) {
 	view := window_scroll_view_of(LAYOUT_WIDTH, LAYOUT_HEIGHT, VIEW_WIDTH, VIEW_HEIGHT)
 	BAR_X :: VIEW_WIDTH - 5
 	buttons := u32.[display.BUTTON_RIGHT, display.BUTTON_LEFT]
+
 	for button in buttons {
 		test := (^Scroll_Test_Window)(_rt.heap_alloc(size_of(Scroll_Test_Window)))
 		defer _rt.heap_free(test)
@@ -458,6 +462,7 @@ a_drag_from_the_layout_ends_in_the_layout_over_a_bar :: proc(t: ^testing.T) {
 		event, in_layout, _ = window_scroll_event(drawing, &test.window, {kind = .Pointer, x = view.inner_width, y = 30})
 		testing.expect(t, !in_layout)
 	}
+
 	test := (^Scroll_Test_Window)(_rt.heap_alloc(size_of(Scroll_Test_Window)))
 	defer _rt.heap_free(test)
 	drawing, _ := scroll_test_window(test, pixels, .Ten_Eighths)
@@ -479,7 +484,7 @@ the_pointer_reaches_the_input_by_the_choice_of_the_process :: proc(t: ^testing.T
 	defer _rt.heap_free(test)
 	drawing, _ := scroll_test_window(test, pixels, .Ten_Eighths)
 	test.window.width, test.window.height = VIEW_WIDTH, VIEW_HEIGHT
-	press := display.Event{kind = .Pointer, x = 20, y = 30, buttons = display.BUTTON_LEFT, wheel = 1}
+	press  := display.Event {kind = .Pointer, x = 20, y = 30, buttons = display.BUTTON_LEFT, wheel = 1}
 	_, _, _ = window_scroll_event(drawing, &test.window, press)
 	testing.expect(t, !drawing.input.pointer_known && !drawing.input.pressed && drawing.input.wheel == 0)
 	_, _, _ = window_scroll_event(drawing, &test.window, press, .Every_Event)

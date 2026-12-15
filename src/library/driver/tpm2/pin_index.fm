@@ -124,7 +124,7 @@ pin_read_answer :: proc "contextless" (answer: []u8, size: int, out: []u8) -> (c
 		return 0, code, .Malformed
 	}
 	parameters_end := reader.place + parameters_size
-	_, data := take_sized(&reader)
+	_, data        := take_sized(&reader)
 	if reader.failed || reader.place != parameters_end || len(data) != size {
 		return 0, code, .Malformed
 	}

@@ -28,8 +28,8 @@ TAG_SIZE :: poly1305.TAG_SIZE
 _P_MAX :: 64 * 0xffffffff // 64 * (2^32-1)
 
 @(private)
-_validate_common_slice_sizes :: proc (tag, iv, aad, text: []byte, is_xchacha: bool) {
-	expected_iv_len := is_xchacha ? XIV_SIZE : IV_SIZE
+_validate_common_slice_sizes :: proc(tag, iv, aad, text: []byte, is_xchacha: bool) {
+	expected_iv_len := is_xchacha ?XIV_SIZE: IV_SIZE
 	ensure(len(tag) == TAG_SIZE, "crypto/chacha20poly1305: invalid destination tag size")
 	ensure(len(iv) == expected_iv_len, "crypto/chacha20poly1305: invalid IV size")
 
@@ -49,17 +49,17 @@ _validate_common_slice_sizes :: proc (tag, iv, aad, text: []byte, is_xchacha: bo
 _PAD: [16]byte
 
 @(private)
-_update_mac_pad16 :: #force_inline proc (ctx: ^poly1305.Context, x_len: int) {
-	if pad_len := 16 - (x_len & (16-1)); pad_len != 16 {
+_update_mac_pad16 :: #force_inline proc(ctx: ^poly1305.Context, x_len: int) {
+	if pad_len := 16 - (x_len & (16 - 1)); pad_len != 16 {
 		poly1305.update(ctx, _PAD[:pad_len])
 	}
 }
 
 // Context is a keyed (X)Chacha20Poly1305 instance.
 Context :: struct {
-	_key:            [KEY_SIZE]byte,
-	_impl:           chacha20.Implementation,
-	_is_xchacha:     bool,
+	_key:        [KEY_SIZE]byte,
+	_impl:       chacha20.Implementation,
+	_is_xchacha: bool,
 	_is_initialized: bool,
 }
 
@@ -68,7 +68,7 @@ init :: proc(ctx: ^Context, key: []byte, impl := chacha20.DEFAULT_IMPLEMENTATION
 	ensure(len(key) == KEY_SIZE, "crypto/chacha20poly1305: invalid key size")
 
 	copy(ctx._key[:], key)
-	ctx._impl = impl
+	ctx._impl       = impl
 	ctx._is_xchacha = false
 	ctx._is_initialized = true
 }
@@ -95,7 +95,7 @@ seal :: proc(ctx: ^Context, dst, tag, iv, aad, plaintext: []byte) {
 	ensure(len(ciphertext) == len(plaintext), "crypto/chacha20poly1305: invalid destination ciphertext size")
 
 	stream_ctx: chacha20.Context = ---
-	chacha20.init(&stream_ctx, ctx._key[:],iv, ctx._impl)
+	chacha20.init(&stream_ctx, ctx._key[:], iv, ctx._impl)
 	stream_ctx._state._is_ietf_flavor = true
 
 	// otk = poly1305_key_gen(key, iv)
@@ -203,6 +203,6 @@ open :: proc(ctx: ^Context, dst, iv, aad, ciphertext, tag: []byte) -> bool {
 // re-initialized to be used again.
 reset :: proc "contextless" (ctx: ^Context) {
 	crypto.zero_explicit(&ctx._key, len(ctx._key))
-	ctx._is_xchacha = false
+	ctx._is_xchacha     = false
 	ctx._is_initialized = false
 }

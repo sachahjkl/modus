@@ -20,17 +20,17 @@ Wiring_Reservation :: struct {
 }
 
 Wiring_Tables :: struct {
-	reservation:    Wiring_Reservation,
-	processes:      system.Arena,
-	handles:        system.Arena,
-	wirings:        system.Arena,
-	end_memory:     system.Arena,
-	ring_memory:    system.Arena,
-	ring_capacity:  system.Arena,
-	actions:        system.Arena,
-	process_count:  int,
-	wiring_count:   int,
-	reserved:       bool, // The arenas exist: the first growth reserved them.
+	reservation:   Wiring_Reservation,
+	processes:     system.Arena,
+	handles:       system.Arena,
+	wirings:       system.Arena,
+	end_memory:    system.Arena,
+	ring_memory:   system.Arena,
+	ring_capacity: system.Arena,
+	actions:       system.Arena,
+	process_count: int,
+	wiring_count:  int,
+	reserved:      bool, // The arenas exist: the first growth reserved them.
 }
 
 wiring_tables := Wiring_Tables {
@@ -73,14 +73,16 @@ wiring_tables_reserve :: proc "contextless" (tables: ^Wiring_Tables) -> bool {
 	if read != .Succeeded || budget_pages == 0 {
 		return false
 	}
-	pages := system.arena_reservation_pages(budget_pages)
+	pages  := system.arena_reservation_pages(budget_pages)
 	arenas := (^system.Arena).[&tables.processes, &tables.handles, &tables.wirings, &tables.end_memory, &tables.ring_memory, &tables.ring_capacity, &tables.actions]
+
 	for arena, index in arenas {
 		made, status := tables.reservation.arena_create(pages)
 		if status != .Succeeded {
 			for made_before in arenas[:index] {
 				_ = system.arena_end(made_before)
 			}
+
 			return false
 		}
 		// Exact commits keep each of the seven small tables to one page per
@@ -88,6 +90,7 @@ wiring_tables_reserve :: proc "contextless" (tables: ^Wiring_Tables) -> bool {
 		made.exact_commits = true
 		arena^ = made
 	}
+
 	tables.reserved = true
 	return true
 }
@@ -124,7 +127,7 @@ processes_grow :: proc "contextless" (user: rawptr, count: int) -> []wiring_core
 			return nil
 		}
 		tables.process_count = count
-		process_handles = ([^]Process_Handles)(tables.handles.base)[:count]
+		process_handles      = ([^]Process_Handles)(tables.handles.base)[:count]
 		// The wait of the loop holds the wiring ring of each process. A
 		// growth that the budget does not pay keeps its places.
 		_ = system.wait_set_grow(&wiring_wait, wiring_wait_words(count))
@@ -144,22 +147,24 @@ wirings_grow :: proc "contextless" (user: rawptr, count: int, payer: int) -> []w
 		}
 		arenas := (^system.Arena).[&tables.wirings, &tables.end_memory, &tables.ring_memory, &tables.ring_capacity, &tables.actions]
 		before := tables.wiring_count
-		grown := arena_extend(&tables.wirings, wiring_core.Wiring_Entry, before, count) && arena_extend(&tables.end_memory, system.Handle, before, count) && arena_extend(&tables.ring_memory, system.Handle, before, count) && arena_extend(&tables.ring_capacity, u32, before, count) && arena_extend(&tables.actions, wiring_core.Stop_Action, before, count)
+		grown  := arena_extend(&tables.wirings, wiring_core.Wiring_Entry, before, count) && arena_extend(&tables.end_memory, system.Handle, before, count) && arena_extend(&tables.ring_memory, system.Handle, before, count) && arena_extend(&tables.ring_capacity, u32, before, count) && arena_extend(&tables.actions, wiring_core.Stop_Action, before, count)
 		if !grown {
 			// The tables that grew give their entries back: they keep one
 			// length.
 			sizes := u64.[size_of(wiring_core.Wiring_Entry), size_of(system.Handle), size_of(system.Handle), size_of(u32), size_of(wiring_core.Stop_Action)]
+
 			for arena, index in arenas {
 				pushed := arena.used_bytes - u64(before) * sizes[index]
-				_ = system.arena_pop(arena, pushed)
+				_       = system.arena_pop(arena, pushed)
 			}
+
 			return nil
 		}
-		tables.wiring_count = count
-		wiring_end_memory = ([^]system.Handle)(tables.end_memory.base)[:count]
-		wiring_ring_memory = ([^]system.Handle)(tables.ring_memory.base)[:count]
+		tables.wiring_count  = count
+		wiring_end_memory    = ([^]system.Handle)(tables.end_memory.base)[:count]
+		wiring_ring_memory   = ([^]system.Handle)(tables.ring_memory.base)[:count]
 		wiring_ring_capacity = ([^]u32)(tables.ring_capacity.base)[:count]
-		stop_actions = ([^]wiring_core.Stop_Action)(tables.actions.base)[:count]
+		stop_actions         = ([^]wiring_core.Stop_Action)(tables.actions.base)[:count]
 	}
 	return ([^]wiring_core.Wiring_Entry)(tables.wirings.base)[:tables.wiring_count]
 }

@@ -39,13 +39,13 @@ add_round_key :: proc "contextless" (q: ^[8]u64, sk: []u64) #no_bounds_check {
 shift_rows :: proc "contextless" (q: ^[8]u64) {
 	for x, i in q {
 		q[i] =
-			(x & 0x000000000000FFFF) |
-			((x & 0x00000000FFF00000) >> 4) |
-			((x & 0x00000000000F0000) << 12) |
-			((x & 0x0000FF0000000000) >> 8) |
-			((x & 0x000000FF00000000) << 8) |
-			((x & 0xF000000000000000) >> 12) |
-			((x & 0x0FFF000000000000) << 4)
+		(x & 0x000000000000FFFF) |
+		((x & 0x00000000FFF00000) >> 4) |
+		((x & 0x00000000000F0000) << 12) |
+		((x & 0x0000FF0000000000) >> 8) |
+		((x & 0x000000FF00000000) << 8) |
+		((x & 0xF000000000000000) >> 12) |
+		((x & 0x0FFF000000000000) << 4)
 	}
 }
 
@@ -80,12 +80,14 @@ mix_columns :: proc "contextless" (q: ^[8]u64) {
 @(private)
 _encrypt :: proc "contextless" (q: ^[8]u64, skey: []u64, num_rounds: int) {
 	add_round_key(q, skey)
-	for u in 1 ..< num_rounds {
+
+	for u in 1..<num_rounds {
 		sub_bytes(q)
 		shift_rows(q)
 		mix_columns(q)
 		add_round_key(q, skey[u << 3:])
 	}
+
 	sub_bytes(q)
 	shift_rows(q)
 	add_round_key(q, skey[num_rounds << 3:])

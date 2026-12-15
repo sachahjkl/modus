@@ -213,7 +213,7 @@ Measures_Done :: struct {}
 // wrong_mark_field gives the mark of a wrong answer after the answer of a
 // case.
 wrong_mark_field :: proc "contextless" (right: bool) -> [WRONG_MARK_FIELD_BYTES]u8 {
-	return value_kinds.text_field(right ? "" : " (WRONG)", WRONG_MARK_FIELD_BYTES)
+	return value_kinds.text_field(right ?"": " (WRONG)", WRONG_MARK_FIELD_BYTES)
 }
 
 // The bytes of the Text field of a problem row of the network service: the

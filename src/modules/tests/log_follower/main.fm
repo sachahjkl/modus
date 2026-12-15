@@ -82,14 +82,14 @@ hang_deadline :: proc "contextless" () -> u64 {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 @(private = "file")
-wrong_refused :: proc "contextless" (text: string, status: call_outcome.Call_Outcome, answer: [7]u64) -> ! {
-	system.log_fact(.Error, Wrong_Refused{status = u64(status), error_kind = answer[0], error_unit = answer[1], error_operation = answer[2], error_argument = answer[3], error_value = answer[4], error_limit = answer[5], error_found = answer[6]}, text)
+wrong_refused :: proc "contextless" (text: string, status: call_outcome.Call_Outcome, answer: [7]u64) -> !{
+	system.log_fact(.Error, Wrong_Refused {status = u64(status), error_kind = answer[0], error_unit = answer[1], error_operation = answer[2], error_argument = answer[3], error_value = answer[4], error_limit = answer[5], error_found = answer[6]}, text)
 	system.stop(.Failed)
 }
 
@@ -97,12 +97,13 @@ wrong_refused :: proc "contextless" (text: string, status: call_outcome.Call_Out
 // completion, within the hang bound.
 @(private = "file")
 root_call :: proc "contextless" (command: root_ring.Root_Command, values: [7]u64) -> (outcome: call_outcome.Call_Outcome, answer: [7]u64) {
-	tag := next_tag
+	tag      := next_tag
 	next_tag += 1
-	if !system.send(&requests.commands, ring.Record{kind = u32(command), tag = tag, values = values}) {
+	if !system.send(&requests.commands, ring.Record { kind = u32(command), tag = tag, values = values }) {
 		wrong("the root ring is full", 0)
 	}
 	deadline := hang_deadline()
+
 	for {
 		wait := system.wait_begin()
 		if record, received := system.receive(&requests.completions); received {
@@ -151,6 +152,7 @@ list_page_take :: proc "contextless" () {
 @(private = "file")
 next_second_wait :: proc "contextless" () {
 	next := (system.time() / 1000 + 1) * 1000
+
 	for system.time() < next {
 		wait := system.wait_begin()
 		system.wait_end(&wait, next)
@@ -165,18 +167,20 @@ flood :: proc "contextless" (refused_before: u64) -> (written: u64) {
 	// The flood takes some seconds of the log budget; a kernel that takes
 	// none of its lines ends it at the hang bound, never in a loop.
 	deadline := hang_deadline()
+
 	for {
 		_, refused := system.budget_used(0)
 		if written >= refused - refused_before && written - (refused - refused_before) >= FLOOD_TARGET {
 			return written
 		}
 		if system.time() >= deadline {
-			system.log_fact(.Error, Wrong_Flood_Not_Taken{target = FLOOD_TARGET, written = written, bound_milliseconds = system.TEST_HANG_BOUND_MILLISECONDS})
+			system.log_fact(.Error, Wrong_Flood_Not_Taken {target = FLOOD_TARGET, written = written, bound_milliseconds = system.TEST_HANG_BOUND_MILLISECONDS})
 			system.stop(.Failed)
 		}
 		next_second_wait()
-		for _ in 0 ..< FLOOD_BATCH {
-			system.log_fact(.Info, Flood_Record{})
+
+		for _ in 0..<FLOOD_BATCH {
+			system.log_fact(.Info, Flood_Record {})
 			written += 1
 		}
 	}
@@ -187,15 +191,15 @@ flood :: proc "contextless" (refused_before: u64) -> (written: u64) {
 read_one :: proc "contextless" (number: u32, row: ^Follow_Row) -> system.Input_Item {
 	item, status := system.asker_read(number, row, hang_deadline())
 	if status != .Ok {
-		system.log_fact(.Error, Wrong_Read{status_word = u64(status), kind_word = u64(item.kind), end_word = u64(item.end_word)})
+		system.log_fact(.Error, Wrong_Read {status_word = u64(status), kind_word = u64(item.kind), end_word = u64(item.end_word)})
 		system.stop(.Failed)
 	}
 	return item
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	requests_memory = ctx.handles[system.GRANT_ROOT]
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	requests_memory      = ctx.handles[system.GRANT_ROOT]
 	opened, ring_status := system.ring_open(requests_memory, receive_handles = true)
 	if ring_status != .Succeeded {
 		wrong("no root ring; the status", u64(ring_status))
@@ -210,10 +214,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// log.follow to this process: the end Connected names the service of
 	// the connection, which only a caller that acts for the principal may
 	// name.
-	rows := [1]output.Wiring{{writer_end = u32(output.Wiring_End.Connected), writer_handle = u32(connection.process), writer_stream = u32(output.Writer_Stream.Record_Output), writer_index = FOLLOW_INDEX, reader_end = u32(output.Wiring_End.Asker), pace = u32(output.Wiring_Pace.Writer_Chooses), capacity = FOLLOW_CAPACITY}}
+	rows := [1]output.Wiring {{writer_end = u32(output.Wiring_End.Connected), writer_handle = u32(connection.process), writer_stream = u32(output.Writer_Stream.Record_Output), writer_index = FOLLOW_INDEX, reader_end = u32(output.Wiring_End.Asker), pace = u32(output.Wiring_Pace.Writer_Chooses), capacity = FOLLOW_CAPACITY}}
+
 	for &value in list_page {
 		value = 0
 	}
+
 	if !output.wiring_list_write(list_page, rows[:], nil) {
 		wrong("the list does not fit the list page; rows:", 1)
 	}
@@ -238,35 +244,36 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	last: Follow_Row
 	last_serial := joined.serial
 	rows_before := 0
-	for compartments := 0; ; compartments += 1 {
+
+	for compartments := 0;; compartments += 1 {
 		if compartments > FOLLOW_CAPACITY + 1 {
 			wrong("no gap record in log.follow after the compartments of a whole ring:", u64(compartments))
 		}
 		item := read_one(number, &row)
 		if item.kind == .Gap {
 			if rows_before == 0 || item.serial != last_serial + 1 || item.gap_count == 0 {
-				system.log_fact(.Error, Wrong_Gap{serial = u64(item.serial), gap_count = u64(item.gap_count), rows_before = u64(rows_before), last_serial = u64(last_serial)})
+				system.log_fact(.Error, Wrong_Gap {serial = u64(item.serial), gap_count = u64(item.gap_count), rows_before = u64(rows_before), last_serial = u64(last_serial)})
 				system.stop(.Failed)
 			}
 			after := read_one(number, &row)
 			if after.kind != .Record || after.serial != item.serial + item.gap_count || row.number != last.number + i64(item.gap_count) + 1 {
-				system.log_fact(.Error, Wrong_After_Gap{gap_count = u64(item.gap_count), gap_serial = u64(item.serial), kind_word = u64(after.kind), serial = u64(after.serial), row_number = row.number, last_row_number = last.number})
+				system.log_fact(.Error, Wrong_After_Gap {gap_count = u64(item.gap_count), gap_serial = u64(item.serial), kind_word = u64(after.kind), serial = u64(after.serial), row_number = row.number, last_row_number = last.number})
 				system.stop(.Failed)
 			}
 			system.asker_close(number)
 			system.call_connection_end(&connection)
-			system.log_fact(.Info, Gap_Read{rows_before = u64(rows_before), gap_count = u64(item.gap_count), written = written})
+			system.log_fact(.Info, Gap_Read {rows_before = u64(rows_before), gap_count = u64(item.gap_count), written = written})
 			system.stop(.Done)
 		}
-		if item.kind != .Record || item.serial != last_serial + (rows_before == 0 ? 0 : 1) || (rows_before > 0 && row.number != last.number + 1) {
-			system.log_fact(.Error, Wrong_Before_Gap{kind_word = u64(item.kind), serial = u64(item.serial), row_number = row.number, last_serial = u64(last_serial), last_row_number = last.number})
+		if item.kind != .Record || item.serial != last_serial + (rows_before == 0 ?0: 1) || (rows_before > 0 && row.number != last.number + 1) {
+			system.log_fact(.Error, Wrong_Before_Gap {kind_word = u64(item.kind), serial = u64(item.serial), row_number = row.number, last_serial = u64(last_serial), last_row_number = last.number})
 			system.stop(.Failed)
 		}
 		last, last_serial = row, item.serial
-		rows_before += 1
+		rows_before      += 1
 	}
 }
 
 // Wiring budget for the list page and follow ring; the tool counts the
 // module, its load and its thread.
-MODULE_BUDGET :: system.Stated_Budget{wiring_pages = 256}
+MODULE_BUDGET :: system.Stated_Budget {wiring_pages = 256}

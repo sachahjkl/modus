@@ -12,23 +12,25 @@ MANAGEMENT_BYTES :: 24 + 4 + 2 + 32 + 2 + 8 + 22
 
 @(private)
 management_peer :: proc "contextless" (station: [6]u8, network: Network) -> bool {
-	if station == ([6]u8{}) || station[0] & 1 != 0 || station == network.bssid ||
-	   network.bssid == ([6]u8{}) || network.bssid[0] & 1 != 0 || !network.infrastructure ||
-	   network.privacy != network.wpa2 ||
-	   network.length <= 0 || network.length > len(network.ssid) ||
-	   network.channel == 0 || network.channel > u16(max(u8)) do return false
+	if station == ([6]u8 {}) || station[0] & 1 != 0 || station == network.bssid ||
+	network.bssid == ([6]u8 {}) || network.bssid[0] & 1 != 0 || !network.infrastructure ||
+	network.privacy != network.wpa2 ||
+	network.length <= 0 || network.length > len(network.ssid) ||
+	network.channel == 0 || network.channel > u16(max(u8)) do return false
+
 	// A hidden name can also be padded with zeroes.
 	for value in network.ssid[:network.length] {
 		if value != 0 do return true
 	}
+
 	return false
 }
 
 management_request :: proc "contextless" (buffer: []u8, step: Management_Step, station: [6]u8, network: Network) -> (frame: []u8, ok: bool) {
 	if !management_peer(station, network) do return nil, false
 	rates := u8.[0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c]
-	size := 30
-	rsn := wpa2.wpa2_element()
+	size  := 30
+	rsn   := wpa2.wpa2_element()
 	switch step {
 	case .Authenticate:
 	case .Associate:
@@ -37,26 +39,33 @@ management_request :: proc "contextless" (buffer: []u8, step: Management_Step, s
 	}
 	if len(buffer) < size do return nil, false
 	frame = buffer[:size]
+
 	for &value in frame do value = 0
+
 	for value, index in network.bssid {
-		frame[4 + index] = value
+		frame[4 + index]  = value
 		frame[10 + index] = station[index]
 		frame[16 + index] = value
 	}
+
 	switch step {
 	case .Authenticate:
-		frame[0] = 0xb0
+		frame[0]  = 0xb0
 		frame[26] = 1 // Open system, first transaction.
 	case .Associate:
 		frame[22] = 16 // Sequence one, fragment zero.
 		frame[24] = 1 // ESS.
 		frame[26] = 10 // Simulated station listens every ten beacon intervals.
 		frame[29] = u8(network.length)
+
 		for value, index in network.ssid[:network.length] do frame[30 + index] = value
-		offset := 30 + network.length
+
+		offset       := 30 + network.length
 		frame[offset] = 1
 		frame[offset + 1] = u8(len(rates))
+
 		for value, index in rates do frame[offset + 2 + index] = value
+
 		if network.wpa2 {
 			frame[24] |= 0x10
 			copy(frame[offset + 2 + len(rates):], rsn[:])
@@ -68,42 +77,48 @@ management_request :: proc "contextless" (buffer: []u8, step: Management_Step, s
 management_reply :: proc "contextless" (frame: []u8, step: Management_Step, station: [6]u8, network: Network) -> (aid: u16, ok: bool) {
 	// Both responses have six fixed bytes after the management header.
 	if !management_peer(station, network) || len(frame) < 30 ||
-	   frame[1] & 0xc7 != 0 || frame[22] & 0x0f != 0 do return 0, false
+	frame[1] & 0xc7 != 0 || frame[22] & 0x0f != 0 do return 0, false
+
 	for value, index in network.bssid {
 		if frame[4 + index] != station[index] || frame[10 + index] != value ||
-		   frame[16 + index] != value do return 0, false
+		frame[16 + index] != value do return 0, false
 	}
-	elements := frame[30:]
-	rates := false
+
+	elements  := frame[30:]
+	rates     := false
 	found_rsn := false
+
 	for len(elements) > 0 {
 		if len(elements) < 2 || int(elements[1]) > len(elements) - 2 do return 0, false
 		value := elements[2:2 + int(elements[1])]
 		if protected_element(elements[0], value) {
 			if step != .Associate || !network.wpa2 || found_rsn ||
-			   !wpa2.matches_wpa2(elements[:2 + len(value)]) do return 0, false
+			!wpa2.matches_wpa2(elements[:2 + len(value)]) do return 0, false
 			found_rsn = true
 		}
 		if elements[0] == 1 {
 			// Supported Rates contains one to eight nonzero half-Mbit units.
 			if rates || len(value) == 0 || len(value) > 8 do return 0, false
+
 			for rate in value {
 				if rate & 0x7f == 0 do return 0, false
 			}
+
 			rates = true
 		}
 		elements = elements[2 + int(elements[1]):]
 	}
+
 	switch step {
 	case .Authenticate:
 		if frame[0] != 0xb0 || byte_order.read_u16_little_endian(frame, 24) != 0 ||
-		   byte_order.read_u16_little_endian(frame, 26) != 2 ||
-		   byte_order.read_u16_little_endian(frame, 28) != 0 do return 0, false
+		byte_order.read_u16_little_endian(frame, 26) != 2 ||
+		byte_order.read_u16_little_endian(frame, 28) != 0 do return 0, false
 	case .Associate:
 		// Infrastructure AIDs run from 1 to 2007 with both high bits set.
 		if !rates || frame[0] != 0x10 || frame[24] & 3 != 1 ||
-		   (frame[24] & 0x10 != 0) != network.wpa2 ||
-		   byte_order.read_u16_little_endian(frame, 26) != 0 do return 0, false
+		(frame[24] & 0x10 != 0) != network.wpa2 ||
+		byte_order.read_u16_little_endian(frame, 26) != 0 do return 0, false
 		word := byte_order.read_u16_little_endian(frame, 28)
 		if word < 0xc001 || word > 0xc000 + 2007 do return 0, false
 		aid = word & 0x3fff

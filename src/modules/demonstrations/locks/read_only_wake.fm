@@ -16,7 +16,7 @@ op :: #import "modus:contract/operation"
 read_only_waiter_word: ^u32
 read_only_waiter_ended: u32
 
-read_only_waiter :: proc "c" (parameter: rawptr) -> ! {
+read_only_waiter :: proc "c" (parameter: rawptr) -> !{
 	system.word_wait(read_only_waiter_word, 0, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
 	intrinsics.atomic_store(&read_only_waiter_ended, 1)
 	system.thread_stop()
@@ -27,7 +27,7 @@ read_only_wake_case :: proc "contextless" () {
 	record: errors.Error_Record
 	still_waits, woken: u64
 	right := false
-	defer system.log_fact(.Info, Read_Only_Wake_Refused{status = call_outcome.Call_Outcome_Word(refused_status), still_waits = still_waits, woken = woken, verdict = verdict_field(right)})
+	defer system.log_fact(.Info, Read_Only_Wake_Refused { status = call_outcome.Call_Outcome_Word(refused_status), still_waits = still_waits, woken = woken, verdict = verdict_field(right) })
 	memory, memory_status := system.memory_create(1)
 	if memory_status != .Succeeded {
 		return
@@ -41,7 +41,7 @@ read_only_wake_case :: proc "contextless" () {
 	defer system.memory_unmap(writable)
 	defer system.memory_unmap(readable)
 	read_only_waiter_word = (^u32)(writable)
-	waiter, started := system.thread_start(read_only_waiter, nil)
+	waiter, started      := system.thread_start(read_only_waiter, nil)
 	if started != .Succeeded {
 		return
 	}
@@ -51,12 +51,14 @@ read_only_wake_case :: proc "contextless" () {
 		states, _ := system.call(.Thread_State, u64(thread.handle))
 		return op.Process_State(states[0]) == .Waiting
 	}
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; !waiting(waiter) && system.time() < deadline; {
 		system.sleep(system.time() + 1)
 	}
+
 	_, refused_status = system.call_with_error(&record, .Word_Wake, u64(uintptr(readable)), system.WAKE_ALL)
-	still_waits = u64(waiting(waiter) && intrinsics.atomic_load(&read_only_waiter_ended) == 0)
-	record_right := record.kind == i64(errors.Kind.Refused) && record.unit == i64(errors.Unit.Kernel_Status) && record.operation == i64(op.Operation.Word_Wake) && record.found == i64(call_outcome.Call_Outcome.Argument_Refused)
+	still_waits       = u64(waiting(waiter) && intrinsics.atomic_load(&read_only_waiter_ended) == 0)
+	record_right     := record.kind == i64(errors.Kind.Refused) && record.unit == i64(errors.Unit.Kernel_Status) && record.operation == i64(op.Operation.Word_Wake) && record.found == i64(call_outcome.Call_Outcome.Argument_Refused)
 	woken = system.word_wake(read_only_waiter_word, system.WAKE_ALL)
 	right = refused_status == .Argument_Refused && record_right && still_waits == 1 && woken == 1
 }

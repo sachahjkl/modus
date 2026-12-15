@@ -99,11 +99,13 @@ origin_detach :: proc "contextless" (holding: Holding) {
 	lock_take(&origin_lock, .Origin)
 	defer lock_free(&origin_lock, .Origin)
 	origin_changes += 1
+
 	for child := link.first; child != 0; {
 		next := origins[child].next
 		reattach(child, link.origin)
 		child = next
 	}
+
 	if link.previous != 0 {
 		origins[link.previous].next = link.next
 	} else if link.origin != 0 {
@@ -137,20 +139,24 @@ origin_next :: proc "contextless" (top: Holding, holding: Holding) -> Holding {
 	if origins[holding].first != 0 {
 		return origins[holding].first
 	}
+
 	for at := holding; at != top && at != 0; at = origins[at].origin {
 		if origins[at].next != 0 {
 			return origins[at].next
 		}
 	}
+
 	return 0
 }
 
 // origin_count gives the count of the holdings that came from a handle.
 origin_count :: proc "contextless" (top: Holding) -> (count: u64) {
 	lock_take(&origin_lock, .Origin)
+
 	for at := origin_next(top, top); at != 0; at = origin_next(top, at) {
 		count += 1
 	}
+
 	lock_free(&origin_lock, .Origin)
 	return count
 }
@@ -174,9 +180,9 @@ End :: enum {
 
 @(private = "file")
 holding_end :: proc "contextless" (holding: Holding, changes: u64) -> End {
-	index := holding_process(holding)
+	index   := holding_process(holding)
 	process := &processes[index]
-	taken := process_lock(index)
+	taken   := process_lock(index)
 	defer process_unlock(index, taken)
 	lock_take(&origin_lock, .Origin)
 	same := origin_changes == changes
@@ -206,7 +212,7 @@ holding_end :: proc "contextless" (holding: Holding, changes: u64) -> End {
 		// for each word. Each frame of the object counts: the unmap can end
 		// the object, and then each of its frames leaves.
 		region := &regions[mapping.region]
-		whole := [1]op.Page_Range{{first = 0, page_count = region.page_count}}
+		whole  := [1]op.Page_Range {{first = 0, page_count = region.page_count}}
 		waiters_on_frames_wake(process, region, whole[:])
 		unmap(process, mapping)
 	}
@@ -224,30 +230,35 @@ holding_end :: proc "contextless" (holding: Holding, changes: u64) -> End {
 @(private = "file")
 revoke_under :: proc "contextless" (top: Holding, caller: u32, changes: u64) -> (count: u64) {
 	changes := changes
-	cursor := top
+	cursor  := top
+
 	for {
 		lock_take(&origin_lock, .Origin)
 		if origin_changes != changes {
 			lock_free(&origin_lock, .Origin)
 			return count
 		}
+
 		for {
 			child := origins[cursor].first
+
 			for child != 0 && stays(child, caller) {
 				child = origins[child].next
 			}
+
 			if child == 0 {
 				break
 			}
 			cursor = child
 		}
+
 		origin := origins[cursor].origin
-		last := cursor == top
+		last   := cursor == top
 		lock_free(&origin_lock, .Origin)
 		if holding_end(cursor, changes) != .Ended {
 			return count
 		}
-		count += 1
+		count   += 1
 		changes += 1 // The end of this holding is one change: its detach.
 		if last {
 			return count
@@ -265,15 +276,18 @@ revoke :: proc "contextless" (top: Holding, caller: u32, only: u32) -> (count: u
 	lock_take(&origin_lock, .Origin)
 	revoking = true
 	lock_free(&origin_lock, .Origin)
+
 	for {
 		found: Holding
 		lock_take(&origin_lock, .Origin)
+
 		for at := origin_next(top, top); at != 0; at = origin_next(top, at) {
 			if !stays(at, caller) && (only == 0 || holding_process(at) == only) {
 				found = at
 				break
 			}
 		}
+
 		changes := origin_changes
 		lock_free(&origin_lock, .Origin)
 		if found == 0 {
@@ -281,14 +295,17 @@ revoke :: proc "contextless" (top: Holding, caller: u32, only: u32) -> (count: u
 		}
 		count += revoke_under(found, caller, changes)
 	}
+
 	lock_take(&origin_lock, .Origin)
 	revoking = false
 	lock_free(&origin_lock, .Origin)
+
 	// Each process that lost a holding gets an event.
 	for index in slot_set.take(&revoke_lost) {
 		if index != caller {
 			process_event(index)
 		}
 	}
+
 	return count
 }

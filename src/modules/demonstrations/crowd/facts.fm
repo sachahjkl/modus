@@ -11,14 +11,14 @@
 // A run of a measure run: its rate in one second.
 @(log_fact = "crowd: {queue}, {writers} writers, {readers} readers: {records_in_one_second} records in one second, {kernel_entries} kernel entries for one million records, {written_records} written, {read_records} read, {wrong_records} wrong")
 Run_Measured :: struct {
-	writers:               u64,
-	readers:               u64,
+	writers: u64,
+	readers: u64,
 	records_in_one_second: u64,
 	kernel_entries:        u64,
 	written_records:       u64,
-	read_records:          u64,
-	wrong_records:         u64,
-	queue:                 [24]u8,
+	read_records:  u64,
+	wrong_records: u64,
+	queue:         [24]u8,
 }
 
 // A run of a check, outside a measure run.
@@ -30,7 +30,7 @@ Run_Checked :: struct {
 	read_records:    u64,
 	wrong_records:   u64,
 	kernel_entries:  u64,
-	queue:           [24]u8,
+	queue: [24]u8,
 }
 
 // A run lost a record, read one in disorder or read one two times.

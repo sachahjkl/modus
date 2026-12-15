@@ -57,7 +57,7 @@ wrong_cases: int
 // number_name writes a name of a prefix and a number of three digits, so
 // that the order of the names is the order of the numbers.
 number_name :: proc "contextless" (buffer: []u8, prefix: string, number: int) -> string {
-	count := copy(buffer[:], prefix)
+	count        := copy(buffer[:], prefix)
 	buffer[count] = u8('0' + number / 100 % 10)
 	buffer[count + 1] = u8('0' + number / 10 % 10)
 	buffer[count + 2] = u8('0' + number % 10)
@@ -66,13 +66,15 @@ number_name :: proc "contextless" (buffer: []u8, prefix: string, number: int) ->
 
 // scrambled_name writes the name of a number of five digits.
 scrambled_name :: proc "contextless" (buffer: []u8, number: int) -> string {
-	count := copy(buffer[:], "s_")
+	count   := copy(buffer[:], "s_")
 	divisor := 10000
-	for _ in 0 ..< 5 {
+
+	for _ in 0..<5 {
 		buffer[count] = u8('0' + number / divisor % 10)
-		count += 1
-		divisor /= 10
+		count        += 1
+		divisor      /= 10
 	}
+
 	return string(buffer[:count])
 }
 
@@ -88,7 +90,8 @@ count_entries :: proc "contextless" (connection: ^storage.Client, place: storage
 	names: [PAGE_ROWS * 64]u8
 	last: [64]u8
 	last_count := 0
-	in_order = true
+	in_order    = true
+
 	for {
 		page: []storage.Listed
 		page, status = storage.list(connection, place, string(last[:last_count]), rows[:], names[:])
@@ -98,6 +101,7 @@ count_entries :: proc "contextless" (connection: ^storage.Client, place: storage
 		if len(page) == 0 {
 			return
 		}
+
 		for row in page {
 			name := names[row.name_offset:][:row.name_count]
 			if last_count != 0 && !name_after(name, last[:last_count]) {
@@ -126,11 +130,12 @@ count_entries :: proc "contextless" (connection: ^storage.Client, place: storage
 }
 
 name_after :: proc "contextless" (name, before: []u8) -> bool {
-	for index in 0 ..< min(len(name), len(before)) {
+	for index in 0..<min(len(name), len(before)) {
 		if name[index] != before[index] {
 			return name[index] > before[index]
 		}
 	}
+
 	return len(name) > len(before)
 }
 
@@ -139,12 +144,14 @@ add_names :: proc "contextless" (place: storage.Place, prefix: string, count: in
 	rows: [OBJECTS_IN_PART]storage.Add_Row
 	names: [OBJECTS_IN_PART * 16]u8
 	used := 0
-	for number in 0 ..< count {
+
+	for number in 0..<count {
 		buffer: [16]u8
-		name := number_name(buffer[:], prefix, number)
+		name        := number_name(buffer[:], prefix, number)
 		rows[number] = {name_offset = i64(used), name_count = i64(len(name)), kind = i64(kind)}
-		used += copy(names[used:], name)
+		used        += copy(names[used:], name)
 	}
+
 	error: errors.Error_Record
 	generation, status := storage.add(&client, place, rows[:count], names[:used], &error)
 	return status, generation
@@ -154,51 +161,55 @@ first_run :: proc "contextless" () {
 	start := system.time()
 	if status, _ := add_names(storage.ROOT, "tree_", TOP_TREES, .Tree); status != .Ok {
 		verdict := outcome(false)
-		system.log_fact(verdict.level, Top_Trees_Refused{status = storage_status.Status_Word(status), verdict = verdict.words})
+		system.log_fact(verdict.level, Top_Trees_Refused {status = storage_status.Status_Word(status), verdict = verdict.words})
 		return
 	}
 	commits: u64 = 1
-	for top in 0 ..< TOP_TREES {
+
+	for top in 0..<TOP_TREES {
 		buffer: [16]u8
 		top_place, status := storage.open_tree(&client, storage.ROOT, number_name(buffer[:], "tree_", top))
 		if status != .Ok {
 			verdict := outcome(false)
-			system.log_fact(verdict.level, Top_Tree_Open_Refused{status = storage_status.Status_Word(status), verdict = verdict.words})
+			system.log_fact(verdict.level, Top_Tree_Open_Refused {status = storage_status.Status_Word(status), verdict = verdict.words})
 			return
 		}
 		add_names(top_place, "part_", PARTS, .Tree)
 		commits += 1
-		for part in 0 ..< PARTS {
+
+		for part in 0..<PARTS {
 			part_buffer: [16]u8
 			part_place, part_status := storage.open_tree(&client, top_place, number_name(part_buffer[:], "part_", part))
 			if part_status != .Ok {
 				verdict := outcome(false)
-				system.log_fact(verdict.level, Part_Open_Refused{status = storage_status.Status_Word(part_status), verdict = verdict.words})
+				system.log_fact(verdict.level, Part_Open_Refused {status = storage_status.Status_Word(part_status), verdict = verdict.words})
 				return
 			}
 			if add_status, _ := add_names(part_place, "object_", OBJECTS_IN_PART, .Object); add_status != .Ok {
 				verdict := outcome(false)
-				system.log_fact(verdict.level, Part_Objects_Refused{status = storage_status.Status_Word(add_status), verdict = verdict.words})
+				system.log_fact(verdict.level, Part_Objects_Refused {status = storage_status.Status_Word(add_status), verdict = verdict.words})
 				return
 			}
 			commits += 1
 			storage.close_tree(&client, part_place)
 		}
+
 		content_name: [32]u8
 		content: [32]u8
-		text := number_name(content_name[:], "content of tree_", top)
+		text  := number_name(content_name[:], "content of tree_", top)
 		count := copy(content[:], text)
 		storage.write(&client, top_place, "content", content[:count])
 		commits += 1
 		storage.close_tree(&client, top_place)
 		if (top + 1) % 10 == 0 {
-			system.log_fact(.Info, Objects_Made{objects = i64((top + 1) * PARTS * OBJECTS_IN_PART), commits = commits, elapsed = elapsed_since(start)})
+			system.log_fact(.Info, Objects_Made {objects = i64((top + 1) * PARTS * OBJECTS_IN_PART), commits = commits, elapsed = elapsed_since(start)})
 		}
 	}
+
 	counts, _ := storage.usage(&client)
 	{
 		verdict := outcome(counts.objects == MADE_OBJECTS + TOP_TREES && counts.trees == TOP_TREES + TOP_TREES * PARTS)
-		system.log_fact(verdict.level, Trees_Made{objects = counts.objects, trees = counts.trees, commits = commits, elapsed = elapsed_since(start), blocks = counts.blocks, verdict = verdict.words})
+		system.log_fact(verdict.level, Trees_Made {objects = counts.objects, trees = counts.trees, commits = commits, elapsed = elapsed_since(start), blocks = counts.blocks, verdict = verdict.words})
 	}
 
 	// The listing: the root in pages, one part, then every part.
@@ -206,26 +217,30 @@ first_run :: proc "contextless" () {
 	objects, trees, in_order, status := count_entries(&client, storage.ROOT)
 	{
 		verdict := outcome(status == .Ok && trees == TOP_TREES && objects == 0 && in_order)
-		system.log_fact(verdict.level, Root_Listed{trees = i64(trees), verdict = verdict.words})
+		system.log_fact(verdict.level, Root_Listed {trees = i64(trees), verdict = verdict.words})
 	}
-	all_objects := 0
+	all_objects  := 0
 	all_in_order := true
-	for top in 0 ..< TOP_TREES {
+
+	for top in 0..<TOP_TREES {
 		buffer: [16]u8
 		top_place, _ := storage.open_tree(&client, storage.ROOT, number_name(buffer[:], "tree_", top))
-		for part in 0 ..< PARTS {
+
+		for part in 0..<PARTS {
 			part_buffer: [16]u8
 			part_place, _ := storage.open_tree(&client, top_place, number_name(part_buffer[:], "part_", part))
 			part_objects, _, part_in_order, _ := count_entries(&client, part_place)
-			all_objects += part_objects
+			all_objects   += part_objects
 			all_in_order &&= part_in_order
 			storage.close_tree(&client, part_place)
 		}
+
 		storage.close_tree(&client, top_place)
 	}
+
 	{
 		verdict := outcome(all_objects == MADE_OBJECTS && all_in_order)
-		system.log_fact(verdict.level, Parts_Listed{objects = i64(all_objects), trees = i64(TOP_TREES * PARTS), elapsed = elapsed_since(listing_start), verdict = verdict.words})
+		system.log_fact(verdict.level, Parts_Listed {objects = i64(all_objects), trees = i64(TOP_TREES * PARTS), elapsed = elapsed_since(listing_start), verdict = verdict.words})
 	}
 
 	// Rename: an object up two trees, and a tree with all under it.
@@ -234,44 +249,45 @@ first_run :: proc "contextless" () {
 	error: errors.Error_Record
 	_, status = storage.rename(&client, part_0, "object_000", storage.ROOT, "moved", &error)
 	moved_objects, _, _, _ := count_entries(&client, part_0)
-	_, found_moved, _ := storage.read(&client, storage.ROOT, "moved", nil)
+	_, found_moved, _      := storage.read(&client, storage.ROOT, "moved", nil)
 	{
 		verdict := outcome(status == .Ok && moved_objects == OBJECTS_IN_PART - 1 && found_moved)
-		system.log_fact(verdict.level, Object_Renamed{objects = i64(moved_objects), verdict = verdict.words})
+		system.log_fact(verdict.level, Object_Renamed {objects = i64(moved_objects), verdict = verdict.words})
 	}
 	_, status = storage.rename(&client, storage.ROOT, "tree_001", tree_0, "tree_001_moved", &error)
 	moved_tree, tree_status := storage.open_tree(&client, tree_0, "tree_001_moved")
-	_, moved_parts, _, _ := count_entries(&client, moved_tree)
+	_, moved_parts, _, _    := count_entries(&client, moved_tree)
 	{
 		verdict := outcome(status == .Ok && tree_status == .Ok && moved_parts == PARTS)
-		system.log_fact(verdict.level, Tree_Renamed{trees = i64(PARTS), objects = i64(PARTS * OBJECTS_IN_PART), verdict = verdict.words})
+		system.log_fact(verdict.level, Tree_Renamed {trees = i64(PARTS), objects = i64(PARTS * OBJECTS_IN_PART), verdict = verdict.words})
 	}
 	storage.close_tree(&client, moved_tree)
-	error = {}
+	error     = {}
 	_, status = storage.rename(&client, storage.ROOT, "tree_000", part_0, "inside", &error)
 	{
 		verdict := outcome(refused_with(status, &error, .Bad_Value))
-		system.log_fact(verdict.level, Move_Inside_Refused{verdict = verdict.words})
+		system.log_fact(verdict.level, Move_Inside_Refused {verdict = verdict.words})
 	}
-	error = {}
+	error     = {}
 	_, status = storage.rename(&client, storage.ROOT, "moved", storage.ROOT, "tree_003", &error)
 	{
 		verdict := outcome(refused_with(status, &error, .Exists))
-		system.log_fact(verdict.level, Rename_Onto_Name_Refused{verdict = verdict.words})
+		system.log_fact(verdict.level, Rename_Onto_Name_Refused {verdict = verdict.words})
 	}
 	storage.close_tree(&client, part_0)
 	storage.close_tree(&client, tree_0)
 
 	// The removal of a tree: one commit, then steps while no call waits.
-	before, _ := storage.usage(&client)
+	before, _     := storage.usage(&client)
 	removal_start := system.time()
-	_, status = storage.remove(&client, storage.ROOT, "tree_002", &error)
-	after, _ := storage.usage(&client)
+	_, status      = storage.remove(&client, storage.ROOT, "tree_002", &error)
+	after, _      := storage.usage(&client)
 	_, top_trees, _, _ := count_entries(&client, storage.ROOT)
 	{
 		verdict := outcome(status == .Ok && top_trees == TOP_TREES - 2)
-		system.log_fact(verdict.level, Tree_Removed{removing = after.removing, verdict = verdict.words})
+		system.log_fact(verdict.level, Tree_Removed {removing = after.removing, verdict = verdict.words})
 	}
+
 	for {
 		counts, _ = storage.usage(&client)
 		if counts.removing == 0 || system.time() - removal_start > system.TEST_HANG_BOUND_MILLISECONDS {
@@ -279,9 +295,10 @@ first_run :: proc "contextless" () {
 		}
 		system.sleep(system.time() + 1)
 	}
+
 	{
 		verdict := outcome(counts.removing == 0 && counts.objects == before.objects - (PARTS * OBJECTS_IN_PART + 1) && counts.trees == before.trees - (1 + PARTS) && counts.blocks < before.blocks)
-		system.log_fact(verdict.level, Removal_Freed{objects = before.objects - counts.objects, trees = before.trees - counts.trees, blocks = before.blocks - counts.blocks, elapsed = elapsed_since(removal_start), verdict = verdict.words})
+		system.log_fact(verdict.level, Removal_Freed {objects = before.objects - counts.objects, trees = before.trees - counts.trees, blocks = before.blocks - counts.blocks, elapsed = elapsed_since(removal_start), verdict = verdict.words})
 	}
 
 	scrambled_case()
@@ -289,7 +306,7 @@ first_run :: proc "contextless" () {
 	counts, _ = storage.usage(&client)
 	{
 		verdict := outcome(counts.objects == OBJECTS_LEFT && counts.trees == TREES_LEFT)
-		system.log_fact(verdict.level, First_Run_Left{objects = counts.objects, trees = counts.trees, verdict = verdict.words})
+		system.log_fact(verdict.level, First_Run_Left {objects = counts.objects, trees = counts.trees, verdict = verdict.words})
 	}
 }
 
@@ -299,44 +316,51 @@ first_run :: proc "contextless" () {
 // order, so that leaves and branches merge and take records from their
 // siblings.
 scrambled_case :: proc "contextless" () {
-	start := system.time()
-	tree_row := [1]storage.Add_Row{{name_offset = 0, name_count = 9, kind = i64(storage.Entry_Kind.Tree)}}
+	start     := system.time()
+	tree_row  := [1]storage.Add_Row {{name_offset = 0, name_count = 9, kind = i64(storage.Entry_Kind.Tree)}}
 	tree_name := "scrambled"
-	_, status := storage.add(&client, storage.ROOT, tree_row[:], transmute([]u8)tree_name)
+	_, status := storage.add(&client, storage.ROOT, tree_row[:], transmute([]u8) tree_name)
 	place, open_status := storage.open_tree(&client, storage.ROOT, "scrambled")
 	if status != .Ok || open_status != .Ok {
 		verdict := outcome(false)
-		system.log_fact(verdict.level, Scrambled_Tree_Refused{status = storage_status.Status_Word(status), open_status = storage_status.Status_Word(open_status), verdict = verdict.words})
+		system.log_fact(verdict.level, Scrambled_Tree_Refused {status = storage_status.Status_Word(status), open_status = storage_status.Status_Word(open_status), verdict = verdict.words})
 		return
 	}
 	rows: [250]storage.Add_Row
 	names: [250 * 8]u8
 	commits: u64
+
 	for first := 0; first < SCRAMBLED_NAMES; first += len(rows) {
-		used := 0
+		used  := 0
 		count := min(len(rows), SCRAMBLED_NAMES - first)
-		for row in 0 ..< count {
+
+		for row in 0..<count {
 			buffer: [8]u8
-			name := scrambled_name(buffer[:], ((first + row) * ADD_STEP + 17) % SCRAMBLED_NAMES)
+			name     := scrambled_name(buffer[:], ((first + row) * ADD_STEP + 17) % SCRAMBLED_NAMES)
 			rows[row] = {name_offset = i64(used), name_count = i64(len(name)), kind = i64(storage.Entry_Kind.Object)}
-			used += copy(names[used:], name)
+			used     += copy(names[used:], name)
 		}
+
 		if _, add_status := storage.add(&client, place, rows[:count], names[:used]); add_status != .Ok {
 			verdict := outcome(false)
-			system.log_fact(verdict.level, Scrambled_Adds_Refused{status = storage_status.Status_Word(add_status), verdict = verdict.words})
+			system.log_fact(verdict.level, Scrambled_Adds_Refused {status = storage_status.Status_Word(add_status), verdict = verdict.words})
 			return
 		}
 		commits += 1
 	}
+
 	objects, _, in_order, _ := count_entries(&client, place)
 	found_all := true
-	for number in 0 ..< SCRAMBLED_NAMES {
+
+	for number in 0..<SCRAMBLED_NAMES {
 		buffer: [8]u8
 		_, found, _ := storage.read(&client, place, scrambled_name(buffer[:], number), nil)
-		found_all &&= found
+		found_all  &&= found
 	}
+
 	removed := 0
-	for step in 0 ..< SCRAMBLED_NAMES {
+
+	for step in 0..<SCRAMBLED_NAMES {
 		number := step * REMOVE_STEP % SCRAMBLED_NAMES
 		if number % 2 != 0 {
 			continue
@@ -346,13 +370,14 @@ scrambled_case :: proc "contextless" () {
 			removed += 1
 		}
 	}
+
 	left, _, left_in_order, _ := count_entries(&client, place)
 	even_buffer, odd_buffer: [8]u8
 	_, even_found, _ := storage.read(&client, place, scrambled_name(even_buffer[:], 2), nil)
-	_, odd_found, _ := storage.read(&client, place, scrambled_name(odd_buffer[:], 3), nil)
+	_, odd_found, _  := storage.read(&client, place, scrambled_name(odd_buffer[:], 3), nil)
 	storage.close_tree(&client, place)
 	verdict := outcome(objects == SCRAMBLED_NAMES && in_order && found_all && removed == SCRAMBLED_LEFT && left == SCRAMBLED_LEFT && left_in_order && !even_found && odd_found)
-	system.log_fact(verdict.level, Scrambled_Names_Checked{added = i64(objects), commits = commits, removed = i64(removed), left = i64(left), elapsed = elapsed_since(start), verdict = verdict.words})
+	system.log_fact(verdict.level, Scrambled_Names_Checked {added = i64(objects), commits = commits, removed = i64(removed), left = i64(left), elapsed = elapsed_since(start), verdict = verdict.words})
 }
 
 // The bytes that the holder of a writable share of a tree writes, and that
@@ -376,25 +401,26 @@ share_and_same_bytes :: proc "contextless" (writable: ^storage.Client, maker_pla
 	for &byte, index in guess_bytes {
 		byte = u8(index % 251 + 1)
 	}
+
 	tree_before, tree_status := storage.usage(writable)
-	_, share_write := storage.write(writable, storage.ROOT, "guess", guess_bytes[:])
+	_, share_write      := storage.write(writable, storage.ROOT, "guess", guess_bytes[:])
 	tree_after_share, _ := storage.usage(writable)
 	store_after_share, store_status := storage.usage(&client)
-	_, maker_write := storage.write(&client, maker_place, "same_bytes", guess_bytes[:])
-	tree_after_maker, _ := storage.usage(writable)
+	_, maker_write       := storage.write(&client, maker_place, "same_bytes", guess_bytes[:])
+	tree_after_maker, _  := storage.usage(writable)
 	store_after_maker, _ := storage.usage(&client)
-	_, share_remove := storage.remove(writable, storage.ROOT, "guess")
+	_, share_remove      := storage.remove(writable, storage.ROOT, "guess")
 	tree_after_remove, _ := storage.usage(writable)
-	_, maker_remove := storage.remove(&client, maker_place, "same_bytes")
-	_, kept_write := storage.write(writable, storage.ROOT, "kept_guess", guess_bytes[:])
-	statuses := tree_status == .Ok && store_status == .Ok && share_write == .Ok && maker_write == .Ok && share_remove == .Ok && maker_remove == .Ok && kept_write == .Ok
+	_, maker_remove      := storage.remove(&client, maker_place, "same_bytes")
+	_, kept_write        := storage.write(writable, storage.ROOT, "kept_guess", guess_bytes[:])
+	statuses   := tree_status == .Ok && store_status == .Ok && share_write == .Ok && maker_write == .Ok && share_remove == .Ok && maker_remove == .Ok && kept_write == .Ok
 	share_took := tree_after_share.blocks - tree_before.blocks
 	maker_took := store_after_maker.blocks - store_after_share.blocks
-	share_saw := tree_after_maker.blocks - tree_after_share.blocks
-	freed := tree_after_maker.blocks - tree_after_remove.blocks
-	counted := tree_before.blocks != storage.USAGE_NOT_COUNTED && tree_before.removing == 0
-	verdict := outcome(statuses && counted && share_took == GUESS_HELD && maker_took == GUESS_HELD && share_saw == 0 && freed == GUESS_HELD)
-	system.log_fact(verdict.level, Share_Count_Checked{share_took = share_took, maker_took = maker_took, share_saw = share_saw, freed = freed, verdict = verdict.words})
+	share_saw  := tree_after_maker.blocks - tree_after_share.blocks
+	freed      := tree_after_maker.blocks - tree_after_remove.blocks
+	counted    := tree_before.blocks != storage.USAGE_NOT_COUNTED && tree_before.removing == 0
+	verdict    := outcome(statuses && counted && share_took == GUESS_HELD && maker_took == GUESS_HELD && share_saw == 0 && freed == GUESS_HELD)
+	system.log_fact(verdict.level, Share_Count_Checked {share_took = share_took, maker_took = maker_took, share_saw = share_saw, freed = freed, verdict = verdict.words})
 }
 
 // guess_hidden_after_unshare: the guess that the holder wrote while its
@@ -403,13 +429,13 @@ share_and_same_bytes :: proc "contextless" (writable: ^storage.Client, maker_pla
 // it, so that the counts of the first run stay.
 guess_hidden_after_unshare :: proc "contextless" (share_place: storage.Place, maker_place: storage.Place) {
 	before, before_status := storage.usage(&client)
-	_, maker_write := storage.write(&client, maker_place, "same_bytes", guess_bytes[:])
-	after, _ := storage.usage(&client)
+	_, maker_write        := storage.write(&client, maker_place, "same_bytes", guess_bytes[:])
+	after, _        := storage.usage(&client)
 	_, maker_remove := storage.remove(&client, maker_place, "same_bytes")
 	_, guess_remove := storage.remove(&client, share_place, "kept_guess")
-	took := after.blocks - before.blocks
+	took    := after.blocks - before.blocks
 	verdict := outcome(before_status == .Ok && maker_write == .Ok && maker_remove == .Ok && guess_remove == .Ok && took == GUESS_HELD)
-	system.log_fact(verdict.level, Guess_Hidden{maker_took = took, verdict = verdict.words})
+	system.log_fact(verdict.level, Guess_Hidden {maker_took = took, verdict = verdict.words})
 }
 
 // confinement: a share reaches the tree of its place and nothing outside
@@ -420,7 +446,7 @@ confinement :: proc "contextless" () {
 	shared, number, status := storage.share(&client, tree_3, true)
 	{
 		verdict := outcome(status == .Ok)
-		system.log_fact(verdict.level, Read_Only_Share_Made{verdict = verdict.words})
+		system.log_fact(verdict.level, Read_Only_Share_Made {verdict = verdict.words})
 	}
 	if status != .Ok {
 		return
@@ -428,61 +454,63 @@ confinement :: proc "contextless" () {
 	_, parts, _, _ := count_entries(&shared, storage.ROOT)
 	{
 		verdict := outcome(parts == PARTS)
-		system.log_fact(verdict.level, Share_Listed{trees = i64(parts), verdict = verdict.words})
+		system.log_fact(verdict.level, Share_Listed {trees = i64(parts), verdict = verdict.words})
 	}
-	for name in ([]string{"..", ".", "/tree_004", "part_000/../..", "../tree_004"}) {
+
+	for name in ([]string { "..", ".", "/tree_004", "part_000/../..", "../tree_004" }) {
 		error: errors.Error_Record
 		_, _, read_status := storage.read(&shared, storage.ROOT, name, nil, &error)
 		verdict := outcome(refused_with(read_status, &error, .Bad_Byte))
-		system.log_fact(verdict.level, Name_Refused{name = name_field(name), verdict = verdict.words})
+		system.log_fact(verdict.level, Name_Refused {name = name_field(name), verdict = verdict.words})
 	}
+
 	error: errors.Error_Record
 	_, _, read_status := storage.read(&shared, tree_4, "content", nil, &error)
 	{
 		verdict := outcome(refused_with(read_status, &error, .Absent) && errors.Unit(error.unit) == .Places)
-		system.log_fact(verdict.level, Foreign_Place_Refused{verdict = verdict.words})
+		system.log_fact(verdict.level, Foreign_Place_Refused {verdict = verdict.words})
 	}
 	// Another store: a share does not act for a principal.
 	error = {}
 	_, store_status := storage.open_store(&shared, "notes", &error)
 	{
 		verdict := outcome(refused_with(store_status, &error, .No_Grant) && errors.Unit(error.unit) == .Acts_For_Principal)
-		system.log_fact(verdict.level, Foreign_Store_Refused{verdict = verdict.words})
+		system.log_fact(verdict.level, Foreign_Store_Refused {verdict = verdict.words})
 	}
 	error = {}
-	_, write_status := storage.write(&shared, storage.ROOT, "written", transmute([]u8)string("no"), &error)
+	_, write_status := storage.write(&shared, storage.ROOT, "written", transmute([]u8) string("no"), &error)
 	{
 		verdict := outcome(refused_with(write_status, &error, .No_Grant) && errors.Unit(error.unit) == .Changes)
-		system.log_fact(verdict.level, Read_Only_Write_Refused{verdict = verdict.words})
+		system.log_fact(verdict.level, Read_Only_Write_Refused {verdict = verdict.words})
 	}
 	error = {}
 	_, remove_status := storage.remove(&shared, storage.ROOT, "part_000", &error)
 	{
 		verdict := outcome(refused_with(remove_status, &error, .No_Grant))
-		system.log_fact(verdict.level, Read_Only_Remove_Refused{verdict = verdict.words})
+		system.log_fact(verdict.level, Read_Only_Remove_Refused {verdict = verdict.words})
 	}
 	storage.unshare(&client, number)
 	_, _, ended_status := storage.read(&shared, storage.ROOT, "content", nil)
 	{
 		verdict := outcome(ended_status == .Gone)
-		system.log_fact(verdict.level, Share_Handles_Revoked{verdict = verdict.words})
+		system.log_fact(verdict.level, Share_Handles_Revoked {verdict = verdict.words})
 	}
 
 	tree_5, _ := storage.open_tree(&client, storage.ROOT, "tree_005")
 	writable, writable_number, writable_status := storage.share(&client, tree_5, false)
-	_, written_status := storage.write(&writable, storage.ROOT, "written_through_a_share", transmute([]u8)string("kept"))
+	_, written_status := storage.write(&writable, storage.ROOT, "written_through_a_share", transmute([]u8) string("kept"))
 	text: [8]u8
 	bytes, found, _ := storage.read(&client, tree_5, "written_through_a_share", text[:])
 	{
 		verdict := outcome(writable_status == .Ok && written_status == .Ok && found && string(bytes) == "kept")
-		system.log_fact(verdict.level, Writable_Share_Written{verdict = verdict.words})
+		system.log_fact(verdict.level, Writable_Share_Written {verdict = verdict.words})
 	}
 	// A share of a tree never gets a place on the root of its store.
 	error = {}
 	_, own_status := storage.open_store(&writable, STORE_NAME, &error)
 	{
 		verdict := outcome(refused_with(own_status, &error, .No_Grant) && errors.Unit(error.unit) == .Acts_For_Principal)
-		system.log_fact(verdict.level, Share_Root_Refused{verdict = verdict.words})
+		system.log_fact(verdict.level, Share_Root_Refused {verdict = verdict.words})
 	}
 	// part_000 of tree_004 is outside tree_005 and its rightmost leaf has room for one more name without a split.
 	part_4_0, _ := storage.open_tree(&client, tree_4, "part_000")
@@ -501,26 +529,29 @@ second_run :: proc "contextless" (counts: storage.Usage) {
 	start := system.time()
 	{
 		verdict := outcome(counts.objects == OBJECTS_LEFT && counts.trees == TREES_LEFT && counts.removing == 0)
-		system.log_fact(verdict.level, Remount_Counted{objects = counts.objects, trees = counts.trees, verdict = verdict.words})
+		system.log_fact(verdict.level, Remount_Counted {objects = counts.objects, trees = counts.trees, verdict = verdict.words})
 	}
 	total_objects := 0
 	contents_good := 0
-	for top in 0 ..< TOP_TREES {
+
+	for top in 0..<TOP_TREES {
 		buffer: [16]u8
 		top_place, status := storage.open_tree(&client, storage.ROOT, number_name(buffer[:], "tree_", top))
 		if status != .Ok {
 			continue
 		}
-		for part in 0 ..< PARTS {
+
+		for part in 0..<PARTS {
 			part_buffer: [16]u8
 			part_place, part_status := storage.open_tree(&client, top_place, number_name(part_buffer[:], "part_", part))
 			if part_status != .Ok {
 				continue
 			}
 			part_objects, _, _, _ := count_entries(&client, part_place)
-			total_objects += part_objects
+			total_objects         += part_objects
 			storage.close_tree(&client, part_place)
 		}
+
 		content: [32]u8
 		bytes, found, _ := storage.read(&client, top_place, "content", content[:])
 		expected_buffer: [32]u8
@@ -529,23 +560,24 @@ second_run :: proc "contextless" (counts: storage.Usage) {
 		}
 		storage.close_tree(&client, top_place)
 	}
+
 	// The odd half of the scrambled names, in order.
 	scrambled, _ := storage.open_tree(&client, storage.ROOT, "scrambled")
 	scrambled_left, _, scrambled_in_order, _ := count_entries(&client, scrambled)
 	{
 		verdict := outcome(scrambled_left == SCRAMBLED_LEFT && scrambled_in_order)
-		system.log_fact(verdict.level, Remount_Scrambled_Left{left = i64(scrambled_left), verdict = verdict.words})
+		system.log_fact(verdict.level, Remount_Scrambled_Left {left = i64(scrambled_left), verdict = verdict.words})
 	}
 	// tree_001 is inside tree_000 now, with its parts.
 	tree_0, _ := storage.open_tree(&client, storage.ROOT, "tree_000")
-	moved, _ := storage.open_tree(&client, tree_0, "tree_001_moved")
+	moved, _  := storage.open_tree(&client, tree_0, "tree_001_moved")
 	_, moved_parts, _, _ := count_entries(&client, moved)
-	_, found_moved, _ := storage.read(&client, storage.ROOT, "moved", nil)
+	_, found_moved, _    := storage.read(&client, storage.ROOT, "moved", nil)
 	// The parts of the 98 top trees, less the object that moved to the root.
 	expected := (TOP_TREES - 2) * PARTS * OBJECTS_IN_PART - 1
 	{
 		verdict := outcome(total_objects == expected && contents_good == TOP_TREES - 2 && moved_parts == PARTS && found_moved)
-		system.log_fact(verdict.level, Remount_Parts_Listed{objects = i64(total_objects), contents = i64(contents_good), elapsed = elapsed_since(start), verdict = verdict.words})
+		system.log_fact(verdict.level, Remount_Parts_Listed {objects = i64(total_objects), contents = i64(contents_good), elapsed = elapsed_since(start), verdict = verdict.words})
 	}
 }
 
@@ -557,15 +589,15 @@ second_run :: proc "contextless" (counts: storage.Usage) {
 // With no store or no usage, it writes `hierarchy: WRONG: no store` (or `no
 // usage`) at the level error, and stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	ok: bool
 	if client, ok = storage.open(ctx); !ok {
-		system.log_fact(.Error, Wrong_No_Store{})
+		system.log_fact(.Error, Wrong_No_Store {})
 		system.stop(.Failed)
 	}
 	counts, status := storage.usage(&client)
 	if status != .Ok {
-		system.log_fact(.Error, Wrong_No_Usage{})
+		system.log_fact(.Error, Wrong_No_Usage {})
 		system.stop(.Failed)
 	}
 	// The quota fixture fits the store root and two tree nodes exactly.
@@ -578,12 +610,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		full, measured := storage.usage(&client)
 		if measured != .Ok || full.blocks != full.limit do system.stop(.Failed)
 		error: errors.Error_Record
-		_, written := storage.write(&client, storage.ROOT, "extra", transmute([]u8)string("x"), &error)
+		_, written := storage.write(&client, storage.ROOT, "extra", transmute([]u8) string("x"), &error)
 		if !refused_with(written, &error, .Over_Limit) || error.limit != full.limit || error.value != full.limit + 1 do system.stop(.Failed)
 		unchanged, checked := storage.usage(&client)
 		if checked != .Ok || unchanged.blocks != full.blocks || unchanged.objects != full.objects do system.stop(.Failed)
 		if _, removed := storage.remove(&client, storage.ROOT, "tree_000"); removed != .Ok do system.stop(.Failed)
 		start := system.time()
+
 		for system.time() - start < system.TEST_HANG_BOUND_MILLISECONDS {
 			after, read := storage.usage(&client)
 			if read != .Ok do system.stop(.Failed)
@@ -592,16 +625,17 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				system.stop(.Done)
 			}
 		}
+
 		system.stop(.Failed)
 	}
 	if counts.objects == 0 {
-		system.log_fact(.Info, First_Run{})
+		system.log_fact(.Info, First_Run {})
 		first_run()
 	} else {
-		system.log_fact(.Info, Store_Remounted{objects = counts.objects})
+		system.log_fact(.Info, Store_Remounted {objects = counts.objects})
 		second_run(counts)
 	}
-	system.log_fact(.Info, Run_Done{wrong_cases = u64(wrong_cases)})
+	system.log_fact(.Info, Run_Done {wrong_cases = u64(wrong_cases)})
 	if wrong_cases != 0 {
 		system.stop(.Failed)
 	}

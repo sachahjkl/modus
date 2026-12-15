@@ -89,14 +89,14 @@ source_open :: proc "contextless" (tag: u32) -> (opened: ^wide_grants.Source_Lin
 		link: ^wide_grants.Source_Link
 		link, refusal = wide_grants.link_open(&source_links, &space_service.store, tag, names.source[:source_length], names.output[:output_length], terms, description.size)
 		if refusal == .None {
-			system.log_fact(.Info, Source_Opened{space = u64(link.space), wiring_number = u64(tag), source = names.source, output = names.output})
+			system.log_fact(.Info, Source_Opened {space = u64(link.space), wiring_number = u64(tag), source = names.source, output = names.output})
 			return link, false
 		}
 		if refusal == .Space_Held {
 			return nil, true
 		}
 	}
-	system.log_fact(.Warning, Source_Refused{wiring_number = u64(tag), refusal_code = u64(refusal)})
+	system.log_fact(.Warning, Source_Refused {wiring_number = u64(tag), refusal_code = u64(refusal)})
 	system.input_close(&sources, tag)
 	// A pair of this source that came already ends with the refusal; one
 	// that comes later has no source, and pairs_orphaned_close closes it.
@@ -121,7 +121,7 @@ source_end_error :: proc "contextless" (item: system.Input_Item) -> errors.Error
 // records, and stops at a record that its space holds pending.
 @(private = "file")
 source_read :: proc "contextless" (link: ^wide_grants.Source_Link) {
-	for _ in 0 ..< SOURCE_READS_PER_PASS {
+	for _ in 0..<SOURCE_READS_PER_PASS {
 		if link.state != .Open {
 			return
 		}
@@ -154,7 +154,7 @@ source_read :: proc "contextless" (link: ^wide_grants.Source_Link) {
 					case .Held:
 						return
 					case .Refused:
-						system.log_fact(.Warning, Act_Source_Refused{wiring_number = u64(link.tag), act_refusal_code = u64(act_refusal), space_refusal_code = u64(space_refusal)})
+						system.log_fact(.Warning, Act_Source_Refused {wiring_number = u64(link.tag), act_refusal_code = u64(act_refusal), space_refusal_code = u64(space_refusal)})
 						system.input_close(&sources, link.tag)
 						act_ring_closed(system.time()) // main.odin
 						return
@@ -166,7 +166,7 @@ source_read :: proc "contextless" (link: ^wide_grants.Source_Link) {
 				case .Held:
 					return
 				case .Refused:
-					system.log_fact(.Warning, Source_Refused{wiring_number = u64(link.tag), refusal_code = u64(refusal)})
+					system.log_fact(.Warning, Source_Refused {wiring_number = u64(link.tag), refusal_code = u64(refusal)})
 					system.input_close(&sources, link.tag)
 					wide_grants.link_close(link, errors.error_make(.Bad_Value, .Records, 0, i64(refusal), i64(link.record_size), i64(link.tag)))
 					return
@@ -202,17 +202,19 @@ sources_pass :: proc "contextless" () -> (pending: bool) {
 	link_tables_follow_the_ends() // link_tables.odin
 	act_sources_of_ended_grant_close()
 	count := system.input_tags(&sources, source_tags[:])
+
 	for tag in source_tags[:count] {
 		link := wide_grants.link_of(&source_links, tag)
 		if link == nil {
 			held: bool
 			link, held = source_open(tag)
-			pending ||= held
+			pending  ||= held
 		}
 		if link != nil {
 			source_read(link)
 		}
 	}
+
 	// A source that ended keeps its pending record until its space keeps
 	// it: its pair ends after it.
 	for &link in source_links.links {
@@ -220,13 +222,16 @@ sources_pass :: proc "contextless" () -> (pending: bool) {
 			_, _ = wide_grants.link_retry(&space_service.store, &link)
 		}
 	}
+
 	port := forward_port()
 	wide_grants.forward_pass(&space_service.store, &source_links, port)
 	wide_grants.links_settle(&space_service.store, &source_links, port)
 	pairs_orphaned_close()
+
 	for &link in source_links.links {
 		pending ||= link.active && (link.pending || link.state == .Ended)
 	}
+
 	// An end that arrived after link_tables_follow_the_ends needs another pass once the tag tables grow.
 	if system.stream_end_places() > link_tables.count {
 		pending = true
@@ -240,6 +245,7 @@ sources_pass :: proc "contextless" () -> (pending: bool) {
 // (wide_grants.act_links_close_ended).
 act_sources_of_ended_grant_close :: proc "contextless" () {
 	closed_count := wide_grants.act_links_close_ended(&grant_act_router, &source_links, closed_tags)
+
 	for tag in closed_tags[:closed_count] {
 		system.input_close(&sources, tag)
 	}
@@ -249,6 +255,7 @@ act_sources_of_ended_grant_close :: proc "contextless" () {
 // of a grant that a newer one replaces (wide_grants.act_links_close_replaced).
 act_sources_of_replaced_grant_close :: proc "contextless" () {
 	closed_count := wide_grants.act_links_close_replaced(&grant_act_router, &source_links, closed_tags)
+
 	for tag in closed_tags[:closed_count] {
 		system.input_close(&sources, tag)
 	}
@@ -283,8 +290,9 @@ act_link_ended :: proc "contextless" (link: ^wide_grants.Source_Link) {
 // that came between the two, and close a pair that is new.
 @(private = "file")
 pairs_orphaned_close :: proc "contextless" () {
-	count := system.output_pairs(&forward, pair_tags[:])
+	count        := system.output_pairs(&forward, pair_tags[:])
 	source_count := system.input_tags(&sources, pair_source_tags[:])
+
 	for pair in pair_tags[:count] {
 		if wide_grants.pair_orphaned(&source_links, pair, pair_source_tags[:source_count]) {
 			_ = system.output_pair_close(&forward, pair)
@@ -316,27 +324,29 @@ collector_wait: system.Growing_Wait_Set
 // PENDING_RETRY_MILLISECONDS.
 sources_wait :: proc "contextless" (waiting: ^system.Wait) -> (not_waited: bool) {
 	system.wait_wiring(waiting)
-	room := system.wait_room_left(waiting) - COLLECTOR_WAIT_WORDS_KEPT
+	room  := system.wait_room_left(waiting) - COLLECTOR_WAIT_WORDS_KEPT
 	rings := max(room, 0) / system.INPUT_RECORDS_WAIT_WORDS
 	// Give full output rings room first while keeping half of the slots (or
 	// all open sources when fewer) for sources, then give sources whatever
 	// slots remain so unused room on either side serves the other.
-	source_count := system.input_tags(&sources, pair_source_tags[:])
-	source_reserve := source_count < len(pair_source_tags) ? min(source_count, rings / 2) : rings / 2
-	pair_rings := rings - source_reserve
-	not_waited = system.wait_output_room(waiting, &forward, pair_rings) > 0
-	room_after := system.wait_room_left(waiting) - COLLECTOR_WAIT_WORDS_KEPT
-	source_rings := max(room_after, 0) / system.INPUT_RECORDS_WAIT_WORDS
-	not_waited ||= system.wait_input_records(waiting, &sources, source_rings) > 0
+	source_count   := system.input_tags(&sources, pair_source_tags[:])
+	source_reserve := source_count < len(pair_source_tags) ?min(source_count, rings / 2): rings / 2
+	pair_rings     := rings - source_reserve
+	not_waited      = system.wait_output_room(waiting, &forward, pair_rings) > 0
+	room_after     := system.wait_room_left(waiting) - COLLECTOR_WAIT_WORDS_KEPT
+	source_rings   := max(room_after, 0) / system.INPUT_RECORDS_WAIT_WORDS
+	not_waited    ||= system.wait_input_records(waiting, &sources, source_rings) > 0
 	return not_waited
 }
 
 @(private = "file")
 wide_grants_name_slice :: proc "contextless" (field: ^[wide_grants.SPACE_NAME_BYTES]u8) -> []u8 {
 	length := 0
+
 	for length < len(field) && field[length] != 0 {
 		length += 1
 	}
+
 	return field[:length]
 }
 

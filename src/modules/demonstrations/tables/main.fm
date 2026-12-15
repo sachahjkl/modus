@@ -62,7 +62,7 @@ MODULE_START_OBJECTS :: system.Start_Object.[LARGE_TABLE_PAGES]
 MODULE_START_BUDGETS :: system.Start_Budget.[CALL_HOST_BUDGET_PAGES, CALL_HOST_BUDGET_PAGES]
 // Itself and two call hosts; the tool counts the module, its threads, its
 // window at the largest scale, its start objects and its child budgets.
-MODULE_BUDGET :: system.Stated_Budget{processes = 3, threads = 3, window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {processes = 3, threads = 3, window_width = WIDTH, window_height = HEIGHT}
 
 // Plan value: draw table record and text capacities, sized for the three cards,
 // all case rows, and long error sentences with headroom.
@@ -95,9 +95,9 @@ Way :: enum {
 
 @(rodata)
 way_names := [Way]string {
-	.Direct    = "direct call",
+	.Direct = "direct call",
 	.Call_Host = "call host",
-	.Service   = "service",
+	.Service = "service",
 }
 
 ANSWER_SIZE :: 240 // The sentence of an error record fits: the window shows it whole, on the lines that it needs.
@@ -120,7 +120,7 @@ cases: [CASE_CAPACITY]Case
 case_count: int
 
 answer_set :: proc "contextless" (answer: ^Answer, right: bool, parts: ..system.Part) {
-	written := system.format(answer.text[:], ..parts)
+	written     := system.format(answer.text[:], ..parts)
 	answer.count = len(written)
 	answer.right, answer.done = right, true
 }
@@ -148,17 +148,17 @@ large_memory: system.Handle
 large: []Reading
 
 export_of :: proc "contextless" (name: string) -> (index: u32, function: module.Function, address: uintptr) {
-	index = module.export_find(sample_file, name)
+	index       = module.export_find(sample_file, name)
 	function, _ = module.function(sample_file, index)
-	address, _ = module.export_address(sample_file, uintptr(sample_base), index)
+	address, _  = module.export_address(sample_file, uintptr(sample_base), index)
 	return
 }
 
 // call_hostile runs one export of hostile_exports in one way.
 call_hostile :: proc "contextless" (way: Way, name: string, arguments: []isolated.Argument) -> (result: i64, outcome: call_outcome.Call_Outcome) {
-	index := module.export_find(hostile_file, name)
+	index       := module.export_find(hostile_file, name)
 	function, _ := module.function(hostile_file, index)
-	address, _ := module.export_address(hostile_file, uintptr(hostile_base), index)
+	address, _  := module.export_address(hostile_file, uintptr(hostile_base), index)
 	switch way {
 	case .Direct:
 		return system.call_direct(hostile_file, address, function, arguments)
@@ -207,87 +207,91 @@ guard_holds :: proc "contextless" (bytes: []u8) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
 readings_four :: proc "contextless" (memory: ^[8]Reading) {
 	memory^ = {}
-	for index in 0 ..< 4 {
-		value := i64(index + 1) * 10
+
+	for index in 0..<4 {
+		value        := i64(index + 1) * 10
 		memory[index] = {sensor = i64(index), time = i64(index), value = value, minimum = value, maximum = value}
 	}
 }
 
 case_add :: proc "contextless" (name: string) -> ^Case {
-	item := &cases[case_count]
-	item.name = name
+	item       := &cases[case_count]
+	item.name   = name
 	case_count += 1
 	return item
 }
 
 run_cases :: proc "contextless" () {
-	sum := case_add("sum_values  Read, 4 rows")
-	scale := case_add("scale_values  Change, x3")
+	sum      := case_add("sum_values  Read, 4 rows")
+	scale    := case_add("scale_values  Change, x3")
 	appended := case_add("append_readings  5 after 2, cap 6")
-	empty := case_add("append_readings  capacity 0")
-	words := case_add("sum_words  offsets into Bytes")
-	outside := case_add("sum_words  a word past the text")
-	upper := case_add("upper_case  Bytes(Change)")
-	past := case_add("a callee writes past capacity")
+	empty    := case_add("append_readings  capacity 0")
+	words    := case_add("sum_words  offsets into Bytes")
+	outside  := case_add("sum_words  a word past the text")
+	upper    := case_add("upper_case  Bytes(Change)")
+	past     := case_add("a callee writes past capacity")
+
 	for way in Way {
 		if !ways_ready[way] {
 			for &item in cases[:case_count] {
 				answer_set(&item.answers[way], false, "not reached")
 			}
+
 			continue
 		}
 		memory: [8]Reading
 		readings_four(&memory)
-		arguments := [3]isolated.Argument{}
+		arguments         := [3]isolated.Argument {}
 		arguments[0].table = {records = bytes_of(&memory, 4 * 40), count = 4}
-		result, outcome := call(way, "sum_values", arguments[:1])
+		result, outcome   := call(way, "sum_values", arguments[:1])
 		answer_set(&sum.answers[way], outcome == .Succeeded && result == 100, result)
 
 		readings_four(&memory)
 		arguments[0].table = {records = bytes_of(&memory, 4 * 40), count = 4}
-		arguments[1] = {integer = 3}
-		result, outcome = call(way, "scale_values", arguments[:2])
+		arguments[1]       = {integer = 3}
+		result, outcome    = call(way, "scale_values", arguments[:2])
 		answer_set(&scale.answers[way], outcome == .Succeeded && result == 4 && memory[3].value == 120 && memory[0].maximum == 30 && memory[4] == {}, result, " rows; row 4: ", memory[3].value)
 
 		// 8 places: the table has a capacity of 6, then a guard of 2 records.
 		readings_four(&memory)
 		guard_fill(bytes_of(&memory[6], 2 * 40))
-		arguments[0] = {integer = 5}
-		arguments[1] = {integer = 100}
+		arguments[0]       = {integer = 5}
+		arguments[1]       = {integer = 100}
 		arguments[2].table = {records = bytes_of(&memory, 6 * 40), count = 2}
-		result, outcome = call(way, "append_readings", arguments[:3])
+		result, outcome    = call(way, "append_readings", arguments[:3])
 		answer_set(&appended.answers[way], outcome == .Succeeded && result == 4 && arguments[2].table.count == 7 && memory[2].value == 100 && memory[5].value == 103 && memory[1].value == 20 && guard_holds(bytes_of(&memory[6], 80)), result, " written, count ", arguments[2].table.count)
 
 		arguments[2].table = {count = 0}
-		arguments[0] = {integer = 3}
-		result, outcome = call(way, "append_readings", arguments[:3])
+		arguments[0]       = {integer = 3}
+		result, outcome    = call(way, "append_readings", arguments[:3])
 		answer_set(&empty.answers[way], outcome == .Succeeded && result == 0 && arguments[2].table.count == 3, result, " written, count ", arguments[2].table.count)
 
 		text := "tables go in"
-		list := [3]Word{{0, 6, 0}, {7, 2, 0}, {10, 2, 0}}
+		list := [3]Word {{0, 6, 0}, {7, 2, 0}, {10, 2, 0}}
 		arguments[0].table = {records = bytes_of(&list, size_of(list)), count = 3}
-		arguments[1] = {}
-		arguments[1].table = {records = transmute([]u8)text, count = u64(len(text))}
+		arguments[1]       = {}
+		arguments[1].table = {records = transmute([]u8) text, count = u64(len(text))}
 		error: errors.Error_Record
 		result, outcome = call(way, "sum_words", arguments[:2], &error)
 		answer_set(&words.answers[way], outcome == .Succeeded && result == 1064 && list[0].sum == 635 && list[1].sum == 214, result, "; words ", list[0].sum, " ", list[1].sum, " ", list[2].sum)
 
 		list[1] = {7, 9, 0}
-		error = {}
+		error   = {}
 		result, outcome = call(way, "sum_words", arguments[:2], &error)
 		// The first word holds its sum: a change that the outcome states.
 		answer_set(&outside.answers[way], outcome == .Stopped_After_A_Partial_Change && result == 0 && errors.Kind(error.kind) == .Out_Of_Range && error.found == 2 && error.value == 16 && error.limit == 12, "Out_Of_Range: word ", error.found, ", ", error.value)
 
 		changed: [12]u8
 		copy(changed[:], "tables go in")
-		arguments[0] = {}
+		arguments[0]       = {}
 		arguments[0].table = {records = changed[:], count = 12}
-		result, outcome = call(way, "upper_case", arguments[:1])
+		result, outcome    = call(way, "upper_case", arguments[:1])
 		answer_set(&upper.answers[way], outcome == .Succeeded && result == 10 && string(changed[:]) == "TABLES GO IN", result, " letters: ", string(changed[:]))
 
 		// The export writes 4 records after the capacity, against the rule.
@@ -295,7 +299,7 @@ run_cases :: proc "contextless" () {
 		// isolated call: the caller copies up to the capacity only.
 		memory = {}
 		guard_fill(bytes_of(&memory[2], 6 * 40))
-		arguments[0] = {}
+		arguments[0]       = {}
 		arguments[0].table = {records = bytes_of(&memory, 2 * 40), count = 0}
 		// No service holds such an export (a network host could name it).
 		if way == .Service {
@@ -308,7 +312,7 @@ run_cases :: proc "contextless" () {
 		}
 		result, outcome = call_hostile(way, "append_past_capacity", arguments[:1])
 		holds := guard_holds(bytes_of(&memory[2], 6 * 40))
-		answer_set(&past.answers[way], way == .Direct ? !holds : holds && outcome == .Succeeded, holds ? "the guard holds" : "guard written: one space")
+		answer_set(&past.answers[way], way == .Direct ?!holds: holds && outcome == .Succeeded, holds ?"the guard holds": "guard written: one space")
 	}
 }
 
@@ -324,7 +328,7 @@ hostile: [12]Hostile
 hostile_count: int
 
 hostile_add :: proc "contextless" (name: string, right: bool, parts: ..system.Part) {
-	item := &hostile[hostile_count]
+	item     := &hostile[hostile_count]
 	item.name = name
 	answer_set(&item.answer, right, ..parts)
 	hostile_count += 1
@@ -335,15 +339,18 @@ hostile_add :: proc "contextless" (name: string, right: bool, parts: ..system.Pa
 // record, through the border of the completion.
 raw_call :: proc "contextless" (connection: ^system.Call_Connection, export: u32, size: u64) -> (outcome: call_outcome.Call_Outcome, refusal: errors.Error_Record) {
 	connection.tag += 1
-	system.send(&connection.calls.commands, ring.Record{kind = export, tag = connection.tag, values = {0 = 0, 1 = size}})
+	system.send(&connection.calls.commands, ring.Record {kind = export, tag = connection.tag, values = {0 = 0, 1 = size}})
+
 	for {
 		wait := system.wait_begin()
+
 		for record in system.receive(&connection.calls.completions) {
 			if record.tag == connection.tag {
 				_, outcome, refusal = isolated.answer_of_completion(record)
 				return outcome, refusal
 			}
 		}
+
 		if state, _, _ := system.process_state(connection.process); state == .Stopped {
 			return .Callee_Stopped_During_The_Call, {}
 		}
@@ -355,11 +362,11 @@ raw_call :: proc "contextless" (connection: ^system.Call_Connection, export: u32
 // refusal_add adds a case whose answer is the sentence of an error record.
 refusal_add :: proc "contextless" (name: string, right: bool, refusal: ^errors.Error_Record, export: string, parameter: string, refusal_case: Refusal_Case) {
 	buffer: [ANSWER_SIZE]u8
-	writer := system.Writer{buffer = buffer[:]}
+	writer := system.Writer {buffer = buffer[:]}
 	system.error_text(&writer, refusal, export, parameter)
 	hostile_add(name, right, system.written(&writer))
 	hostile[hostile_count - 1].refusal_case = refusal_case
-	hostile[hostile_count - 1].refusal = refusal^
+	hostile[hostile_count - 1].refusal      = refusal^
 }
 
 run_hostile :: proc "contextless" () {
@@ -368,11 +375,11 @@ run_hostile :: proc "contextless" () {
 		return
 	}
 	index, function, _ := export_of("sum_values")
-	arguments := [2]isolated.Argument{}
+	arguments         := [2]isolated.Argument {}
 	arguments[0].table = {records = bytes_of(raw_data(large), LARGE_COUNT * 40), count = LARGE_COUNT}
 	room_refusal: errors.Error_Record
 	_, room_outcome := system.call_isolated(&host, sample_file, index, arguments[:1], &room_refusal)
-	missing := isolated.room_missing(sample_file, function, arguments[:1], u64(len(host.region)))
+	missing         := isolated.room_missing(sample_file, function, arguments[:1], u64(len(host.region)))
 	hostile_add("65536 rows in the call region", room_outcome == .Argument_Refused && errors.Kind(room_refusal.kind) == .Too_Long && missing.needed == LARGE_COUNT * 40, "refused: ", missing.needed, " bytes, ", missing.free, " free")
 
 	arguments[0].table.memory_handle = u64(large_memory)
@@ -392,13 +399,13 @@ run_hostile :: proc "contextless" () {
 	// A Change table in a memory object that this process lends with Read
 	// only: the receiver proves the rights of the direction.
 	scale_index, scale_function, _ := export_of("scale_values")
-	copy_handle, give_status := system.give(0, large_memory, {.Read, .Give})
+	copy_handle, give_status       := system.give(0, large_memory, {.Read, .Give})
 	receiver: system.Handle
 	if give_status == .Succeeded {
 		receiver, give_status = system.give(host.ring_memory, copy_handle, {.Read})
 	}
-	arguments[0].table = {records = bytes_of(raw_data(large), 64 * 40), count = 64, memory_handle = u64(receiver)}
-	arguments[1] = {integer = 2}
+	arguments[0].table   = {records = bytes_of(raw_data(large), 64 * 40), count = 64, memory_handle = u64(receiver)}
+	arguments[1]         = {integer = 2}
 	_, size, _, encoded := isolated.encode(sample_file, scale_function, arguments[:2], host.region)
 	refused := call_outcome.Call_Outcome.Succeeded
 	refusal: errors.Error_Record
@@ -415,9 +422,9 @@ run_hostile :: proc "contextless" () {
 	if budget_status == .Succeeded {
 		receiver, budget_status = system.give(host.ring_memory, budget_copy, {.Read})
 	}
-	arguments[0].table = {records = bytes_of(raw_data(large), 64 * 40), count = 64, memory_handle = u64(receiver)}
+	arguments[0].table  = {records = bytes_of(raw_data(large), 64 * 40), count = 64, memory_handle = u64(receiver)}
 	_, size, _, encoded = isolated.encode(sample_file, function, arguments[:1], host.region)
-	refused, refusal = .Succeeded, {}
+	refused, refusal    = .Succeeded, {}
 	if encoded && budget_status == .Succeeded {
 		refused, refusal = raw_call(&host, index, size)
 	}
@@ -427,9 +434,9 @@ run_hostile :: proc "contextless" () {
 
 	// A count larger than the call region, written by hand: the refusal is
 	// an error record, so that the caller learns which argument and why.
-	arguments[0].table = {records = bytes_of(raw_data(large), 64 * 40), count = 64}
+	arguments[0].table  = {records = bytes_of(raw_data(large), 64 * 40), count = 64}
 	_, size, _, encoded = isolated.encode(sample_file, function, arguments[:1], host.region)
-	field := (^isolated.Table_Field)(raw_data(host.region))
+	field      := (^isolated.Table_Field)(raw_data(host.region))
 	field.count = 1 << 40
 	refused, refusal = .Succeeded, {}
 	if encoded {
@@ -439,8 +446,8 @@ run_hostile :: proc "contextless" () {
 
 	// A start that wraps.
 	_, size, _, encoded = isolated.encode(sample_file, function, arguments[:1], host.region)
-	field.start = max(u64) - 7
-	refused, refusal = .Succeeded, {}
+	field.start         = max(u64) - 7
+	refused, refusal    = .Succeeded, {}
 	if encoded {
 		refused, refusal = raw_call(&host, index, size)
 	}
@@ -458,7 +465,7 @@ run_hostile :: proc "contextless" () {
 
 // The measures: the least time of several runs, for one call of sum_values
 // over 64, 1024 and 65536 readings.
-SIZES :: [3]int{64, 1024, LARGE_COUNT}
+SIZES :: [3]int {64, 1024, LARGE_COUNT}
 Measure_Way :: enum {
 	Direct,
 	Region,
@@ -467,61 +474,72 @@ Measure_Way :: enum {
 }
 @(rodata)
 measure_names := [Measure_Way]string {
-	.Direct         = "direct call",
-	.Region         = "call host, call region",
-	.Memory_Object  = "call host, memory object",
+	.Direct = "direct call",
+	.Region = "call host, call region",
+	.Memory_Object = "call host, memory object",
 	.Service_Region = "service, call region",
 }
 measures: [Measure_Way][3]u64 // Nanoseconds for one call. 0: refused.
 
 measure :: proc "contextless" () {
 	index, function, address := export_of("sum_values")
-	direct := cast(proc "c" (readings: ^system.Table_To_Read(Reading)) -> i64)rawptr(address)
-	sizes := SIZES
+	direct := cast(proc "c" (readings: ^system.Table_To_Read(Reading)) -> i64) rawptr(address)
+	sizes  := SIZES
+
 	for size, column in sizes {
 		repeat := max(4, 262144 / size)
-		table := system.Table_To_Read(Reading){records = raw_data(large), count = u64(size), capacity = u64(size)}
-		least := max(u64)
-		for _ in 0 ..< 5 {
+		table  := system.Table_To_Read(Reading) {records = raw_data(large), count = u64(size), capacity = u64(size)}
+		least  := max(u64)
+
+		for _ in 0..<5 {
 			start := system.nanoseconds()
-			for _ in 0 ..< repeat {
+
+			for _ in 0..<repeat {
 				intrinsics.volatile_store(&sink, direct(&table))
 			}
+
 			least = min(least, (system.nanoseconds() - start) / u64(repeat))
 		}
+
 		measures[.Direct][column] = max(least, 1)
-		for way in ([3]Measure_Way{.Region, .Memory_Object, .Service_Region}) {
-			connection := way == .Service_Region ? &service : &host
-			if !ways_ready[way == .Service_Region ? .Service : .Call_Host] {
+
+		for way in ([3]Measure_Way { .Region, .Memory_Object, .Service_Region }) {
+			connection := way == .Service_Region ? & service: &host
+			if !ways_ready[way == .Service_Region ? .Service: .Call_Host] {
 				continue
 			}
-			arguments := [1]isolated.Argument{}
+			arguments         := [1]isolated.Argument {}
 			arguments[0].table = {records = bytes_of(raw_data(large), size * 40), count = u64(size)}
 			if way == .Memory_Object {
 				arguments[0].table.memory_handle = u64(large_memory)
 			}
-			calls := way == .Memory_Object ? max(4, repeat / 16) : max(4, repeat / 4)
-			least = max(u64)
-			for _ in 0 ..< 3 {
+			calls := way == .Memory_Object ?max(4, repeat / 16): max(4, repeat / 4)
+			least  = max(u64)
+
+			for _ in 0..<3 {
 				start := system.nanoseconds()
-				ok := true
-				for call_number in 0 ..< calls {
+				ok    := true
+
+				for call_number in 0..<calls {
 					result, outcome := system.call_isolated(connection, sample_file, index, arguments[:], nil, way == .Memory_Object)
 					intrinsics.volatile_store(&sink, result)
 					if outcome != .Succeeded && ok {
-						system.log_fact(.Info, Measure_Call_Refused{rows = u64(size), call = u64(call_number), outcome = call_outcome.Call_Outcome_Word(outcome), way = value_kinds.text_field(measure_names[way], MEASURE_WAY_FIELD_BYTES)})
+						system.log_fact(.Info, Measure_Call_Refused {rows = u64(size), call = u64(call_number), outcome = call_outcome.Call_Outcome_Word(outcome), way = value_kinds.text_field(measure_names[way], MEASURE_WAY_FIELD_BYTES)})
 					}
 					ok &&= outcome == .Succeeded
 				}
+
 				if !ok {
 					least = 0
 					break
 				}
 				least = min(least, (system.nanoseconds() - start) / u64(calls))
 			}
+
 			measures[way][column] = least
 		}
 	}
+
 	_ = function
 }
 sink: i64
@@ -590,11 +608,11 @@ tables_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height, case
 		return {}, false
 	}
 	margin := i32(graphics.MARGIN)
-	if layout.tree_begin(tree, i32(width), i32(height), {child_axis = .Y, padding = {.X = margin, .Y = margin}, gap = margin}) != .Done {
+	if layout.tree_begin(tree, i32(width), i32(height), { child_axis = .Y, padding = { .X = margin, .Y = margin }, gap = margin }) != .Done {
 		return {}, false
 	}
 	cases_box, s0 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(i32(cases_height))}})
-	_, s1 := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.fill()}, child_axis = .Y, overflow = {.X = .Visible, .Y = .Clip}})
+	_, s1         := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.fill()}, child_axis = .Y, overflow = {.X = .Visible, .Y = .Clip}})
 	hostile_box, s2 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(i32(hostile_height), 0)}})
 	sc0 := layout.box_close(tree)
 	measures_box, s3 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(MEASURES_HEIGHT)}})
@@ -602,11 +620,11 @@ tables_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height, case
 		return {}, false
 	}
 
-	places.cases_card = area_of(tree, cases_box)
-	places.hostile_card = area_of(tree, hostile_box)
-	places.measures_card = area_of(tree, measures_box)
-	places.cases_content = card_content_of(places.cases_card)
-	places.hostile_content = card_content_of(places.hostile_card)
+	places.cases_card       = area_of(tree, cases_box)
+	places.hostile_card     = area_of(tree, hostile_box)
+	places.measures_card    = area_of(tree, measures_box)
+	places.cases_content    = card_content_of(places.cases_card)
+	places.hostile_content  = card_content_of(places.hostile_card)
 	places.measures_content = card_content_of(places.measures_card)
 
 	cases_spec := [CASES_COLUMN_COUNT]layout.Table_Column {
@@ -615,7 +633,7 @@ tables_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height, case
 		{weight = 1, least = CASES_ANSWER_COLUMN_LEAST},
 		{weight = 1, least = CASES_ANSWER_COLUMN_LEAST},
 	}
-	cases_rect := layout.Rect{i32(places.cases_content.x), i32(places.cases_content.y), i32(places.cases_content.width), i32(places.cases_content.height)}
+	cases_rect := layout.Rect {i32(places.cases_content.x), i32(places.cases_content.y), i32(places.cases_content.width), i32(places.cases_content.height)}
 	if layout.table_columns(cases_spec[:], places.cases_columns[:], cases_rect, 0) != .Done {
 		return {}, false
 	}
@@ -624,7 +642,7 @@ tables_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height, case
 		{width = HOSTILE_NAME_COLUMN},
 		{weight = 1, least = HOSTILE_ANSWER_COLUMN_LEAST},
 	}
-	hostile_rect := layout.Rect{i32(places.hostile_content.x), i32(places.hostile_content.y), i32(places.hostile_content.width), i32(places.hostile_content.height)}
+	hostile_rect := layout.Rect {i32(places.hostile_content.x), i32(places.hostile_content.y), i32(places.hostile_content.width), i32(places.hostile_content.height)}
 	if layout.table_columns(hostile_spec[:], places.hostile_columns[:], hostile_rect, 0) != .Done {
 		return {}, false
 	}
@@ -635,7 +653,7 @@ tables_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height, case
 		{weight = 1, least = MEASURES_VALUE_COLUMN_LEAST},
 		{weight = 1, least = MEASURES_VALUE_COLUMN_LEAST},
 	}
-	measures_rect := layout.Rect{i32(places.measures_content.x), i32(places.measures_content.y), i32(places.measures_content.width), i32(places.measures_content.height)}
+	measures_rect := layout.Rect {i32(places.measures_content.x), i32(places.measures_content.y), i32(places.measures_content.width), i32(places.measures_content.height)}
 	if layout.table_columns(measures_spec[:], places.measures_columns[:], measures_rect, 0) != .Done {
 		return {}, false
 	}
@@ -656,29 +674,32 @@ row_height :: proc "contextless" (lines: int) -> int {
 // case_row_lines gives the lines of the row of a case: its longest answer.
 case_row_lines :: proc "contextless" (table: ^interface.Draw_Table, item: ^Case, answer_room: int) -> (lines: int) {
 	lines = 1
+
 	for way in Way {
 		lines = max(lines, line_count(table, answer_text(&item.answers[way]), answer_room))
 	}
+
 	return lines
 }
 
 draw :: proc "contextless" (window: ^display.Window) {
-	frame := interface.window_frame_start(&window_memory, window)
-	table := frame.table
+	frame         := interface.window_frame_start(&window_memory, window)
+	table         := frame.table
 	width, height := window.width, window.height
 	interface.background(&frame, {0, 0, width, height})
 
 	// Match the column widths that tables_layout assigns so wrapped row heights
 	// agree with the drawn boxes.
-	content_width := max(width - 4 * graphics.MARGIN, 0)
+	content_width       := max(width - 4 * graphics.MARGIN, 0)
 	answer_column_width := max((content_width - CASES_NAME_COLUMN) / len(Way), CASES_ANSWER_COLUMN_LEAST)
-	answer_room := max(answer_column_width - MARK_OFFSET - graphics.GAP, graphics.CELL_WIDTH)
+	answer_room         := max(answer_column_width - MARK_OFFSET - graphics.GAP, graphics.CELL_WIDTH)
 	hostile_answer_room := max(content_width - HOSTILE_NAME_COLUMN, HOSTILE_ANSWER_COLUMN_LEAST)
 
 	// The cases: one row for each, one column for each way. An answer has
 	// the box of its column, and a row the height of its longest answer:
 	// the card is as high as its rows.
 	cases_height := CARD_HEAD + LINE
+
 	for &item in cases[:case_count] {
 		cases_height += row_height(case_row_lines(table, &item, answer_room))
 	}
@@ -689,51 +710,60 @@ draw :: proc "contextless" (window: ^display.Window) {
 	// cases that fit, and counts the others on its last line.
 	room := max(height - 4 * graphics.MARGIN - cases_height - MEASURES_HEIGHT - CARD_HEAD, 0)
 	shown, rows_height := 0, 0
+
 	for &item in hostile[:hostile_count] {
 		next := row_height(line_count(table, answer_text(&item.answer), hostile_answer_room))
-		kept := shown == hostile_count - 1 ? 0 : LINE // The line of the count, when a case is left.
+		kept := shown == hostile_count - 1 ?0: LINE // The line of the count, when a case is left.
 		if rows_height + next > room - kept {
 			break
 		}
 		rows_height += next
-		shown += 1
+		shown       += 1
 	}
-	hostile_height := CARD_HEAD + rows_height + (shown < hostile_count ? LINE : 0)
+
+	hostile_height := CARD_HEAD + rows_height + (shown < hostile_count ?LINE: 0)
 
 	if places, layout_ok := tables_layout(&tables_layout_tree, width, height, cases_height, hostile_height); layout_ok {
 		// Card 1: one description, three ways to call.
 		cases_inside := interface.card(&frame, places.cases_card, "one description, three ways to call", "module sample, the same arguments", graphics.colors.kernel)
 		y := cases_inside.y
 		interface.draw_text(table, int(places.cases_columns[0].x), y, "export  table", graphics.colors.dim, interface.FONT_INTERFACE)
+
 		for way in Way {
 			interface.draw_text(table, int(places.cases_columns[1 + int(way)].x), y, way_names[way], graphics.colors.dim, interface.FONT_INTERFACE)
 		}
+
 		y += LINE
+
 		for &item in cases[:case_count] {
 			interface.draw_text(table, int(places.cases_columns[0].x), y, item.name, graphics.colors.text)
+
 			for way in Way {
-				answer := &item.answers[way]
-				col := places.cases_columns[1 + int(way)]
-				x := int(col.x)
+				answer   := &item.answers[way]
+				col      := places.cases_columns[1 + int(way)]
+				x        := int(col.x)
 				col_room := max(int(col.width) - MARK_OFFSET - graphics.GAP, graphics.CELL_WIDTH)
-				interface.mark(&frame, x, y + 4, MARK_SIZE, answer.right ? graphics.colors.process : graphics.colors.failed)
-				interface.draw_text_wrapped(table, x + MARK_OFFSET, y, col_room, answer_text(answer), answer.right ? graphics.colors.text : graphics.colors.failed)
+				interface.mark(&frame, x, y + 4, MARK_SIZE, answer.right ?graphics.colors.process: graphics.colors.failed)
+				interface.draw_text_wrapped(table, x + MARK_OFFSET, y, col_room, answer_text(answer), answer.right ?graphics.colors.text: graphics.colors.failed)
 			}
+
 			y += row_height(case_row_lines(table, &item, answer_room))
 		}
 
 		// Card 2: a hostile caller, through the call host.
 		hostile_inside := interface.card(&frame, places.hostile_card, "a hostile caller, through the call host", "isolated.decode, export_serve", graphics.colors.failed)
-		row := hostile_inside.y
+		row       := hostile_inside.y
 		hostile_x := int(places.hostile_columns[0].x)
-		hostile_ans_x := int(places.hostile_columns[1].x)
+		hostile_ans_x    := int(places.hostile_columns[1].x)
 		hostile_ans_room := max(int(places.hostile_columns[1].width), graphics.CELL_WIDTH)
+
 		for &item in hostile[:shown] {
-			interface.mark(&frame, hostile_x, row + 4, MARK_SIZE, item.answer.right ? graphics.colors.process : graphics.colors.failed)
+			interface.mark(&frame, hostile_x, row + 4, MARK_SIZE, item.answer.right ?graphics.colors.process: graphics.colors.failed)
 			interface.draw_text(table, hostile_x + MARK_OFFSET, row, item.name, graphics.colors.text)
-			lines := max(interface.draw_text_wrapped(table, hostile_ans_x, row, hostile_ans_room, answer_text(&item.answer), item.answer.right ? graphics.colors.text : graphics.colors.failed), 1)
-			row += row_height(lines)
+			lines := max(interface.draw_text_wrapped(table, hostile_ans_x, row, hostile_ans_room, answer_text(&item.answer), item.answer.right ?graphics.colors.text: graphics.colors.failed), 1)
+			row   += row_height(lines)
 		}
+
 		if shown < hostile_count {
 			rest_buffer: [64]u8
 			interface.draw_text(table, hostile_x, row, system.format(rest_buffer[:], "and ", u64(hostile_count - shown), " cases more: the window has no line for them"), graphics.colors.dim, interface.FONT_INTERFACE)
@@ -745,16 +775,21 @@ draw :: proc "contextless" (window: ^display.Window) {
 		interface.draw_text(table, int(places.measures_columns[0].x), row, "the way", graphics.colors.dim, interface.FONT_INTERFACE)
 		sizes := SIZES
 		buffer: [24]u8
+
 		for size, column in sizes {
 			interface.draw_text(table, int(places.measures_columns[1 + column].x), row, system.format(buffer[:], u64(size), " rows"), graphics.colors.dim, interface.FONT_INTERFACE)
 		}
+
 		row += LINE
+
 		for way in Measure_Way {
 			interface.draw_text(table, int(places.measures_columns[0].x), row, measure_names[way], graphics.colors.text, interface.FONT_INTERFACE)
-			for column in 0 ..< len(SIZES) {
+
+			for column in 0..<len(SIZES) {
 				value := measures[way][column]
-				interface.draw_text(table, int(places.measures_columns[1 + column].x), row, value == 0 ? "does not fit" : system.format(buffer[:], value), value == 0 ? graphics.colors.dim : graphics.colors.text)
+				interface.draw_text(table, int(places.measures_columns[1 + column].x), row, value == 0 ?"does not fit": system.format(buffer[:], value), value == 0 ?graphics.colors.dim: graphics.colors.text)
 			}
+
 			row += LINE
 		}
 	}
@@ -776,9 +811,9 @@ process_generator: random.Generator
 // `hostile_exports`, with no service. Then it fills a table of 65536
 // readings for the measures, runs everything, and writes the result.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	if !random.generator_from_context(&process_generator, ctx) {
-		system.log_fact(.Info, No_Random_Seed{})
+		system.log_fact(.Info, No_Random_Seed {})
 		system.stop(.Refused)
 	}
 	window, opened := display.open(ctx, WIDTH, HEIGHT, "tables")
@@ -795,7 +830,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	space = {source = {image = image}, next = op.MODULE_BASE}
 	load_error: module.Load_Error
 	if place, loaded := system.module_space_load(&space, sample_file, &load_error); loaded {
-		sample_base = space.modules[place].base
+		sample_base         = space.modules[place].base
 		ways_ready[.Direct] = true
 	}
 	// The call host: the module in a process of its own.
@@ -803,14 +838,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if host, status = system.call_host_start(image, image_memory, sample_file, "sample host", random.values_with_seed(&process_generator, {}), &load_error); status == .Succeeded {
 		ways_ready[.Call_Host] = true
 	} else {
-		system.log_fact(.Info, Call_Host_Not_Started{status = call_outcome.Call_Outcome_Word(status)})
+		system.log_fact(.Info, Call_Host_Not_Started {status = call_outcome.Call_Outcome_Word(status)})
 		call_host_load_error_log(&load_error)
 	}
 	// The service: the root service starts sample as a process.
 	if ring_handle := ctx.handles[system.GRANT_ROOT]; ring_handle != 0 {
 		if requests, status = system.ring_open(ring_handle, receive_handles = true); status == .Succeeded {
 			connected: call_outcome.Call_Outcome
-			service, connected = system.service_connection(&requests, 1, "sample")
+			service, connected   = system.service_connection(&requests, 1, "sample")
 			ways_ready[.Service] = connected == .Succeeded
 		}
 	}
@@ -823,13 +858,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if hostile_host, status = system.call_host_start(image, image_memory, hostile_file, "hostile host", random.values_with_seed(&process_generator, {}), &load_error); status == .Succeeded {
 		hostile_ready[.Call_Host] = true
 	}
-	system.log_fact(.Info, Ways_Ready{direct = way_state_field(ways_ready[.Direct]), call_host = way_state_field(ways_ready[.Call_Host]), service = way_state_field(ways_ready[.Service])})
+	system.log_fact(.Info, Ways_Ready {direct = way_state_field(ways_ready[.Direct]), call_host = way_state_field(ways_ready[.Call_Host]), service = way_state_field(ways_ready[.Service])})
 
 	// The table of the measures: 65536 readings in a memory object.
 	pages := u64(LARGE_COUNT * size_of(Reading) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	if large_memory, status = system.memory_create(pages); status == .Succeeded {
 		if address, map_status := system.memory_map(large_memory); map_status == .Succeeded {
 			large = ([^]Reading)(address)[:LARGE_COUNT]
+
 			for &reading, index in large {
 				reading = {sensor = i64(index), value = i64(index)}
 			}
@@ -842,28 +878,33 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		measure()
 	}
 	wrong := 0
+
 	for &item in cases[:case_count] {
 		for way in Way {
 			if !item.answers[way].right {
 				wrong += 1
-				system.log_fact(.Info, Answer_Wrong{case_name = case_field(item.name), call_way = value_kinds.text_field(way_names[way], WAY_FIELD_BYTES), answer = answer_field(&item.answers[way])})
+				system.log_fact(.Info, Answer_Wrong {case_name = case_field(item.name), call_way = value_kinds.text_field(way_names[way], WAY_FIELD_BYTES), answer = answer_field(&item.answers[way])})
 			}
 		}
 	}
+
 	for &item in hostile[:hostile_count] {
 		if !item.answer.right {
 			wrong += 1
 			hostile_log(&item, true)
 		}
 	}
+
 	for &item in hostile[:hostile_count] {
 		hostile_log(&item, false)
 	}
+
 	for way in Measure_Way {
-		system.log_fact(.Info, Sum_Values_Measured{small_table = value_kinds.Time_In_Nanoseconds(measures[way][0]), medium_table = value_kinds.Time_In_Nanoseconds(measures[way][1]), large_table = value_kinds.Time_In_Nanoseconds(measures[way][2]), way = value_kinds.text_field(measure_names[way], MEASURE_WAY_FIELD_BYTES)})
+		system.log_fact(.Info, Sum_Values_Measured {small_table = value_kinds.Time_In_Nanoseconds(measures[way][0]), medium_table = value_kinds.Time_In_Nanoseconds(measures[way][1]), large_table = value_kinds.Time_In_Nanoseconds(measures[way][2]), way = value_kinds.text_field(measure_names[way], MEASURE_WAY_FIELD_BYTES)})
 	}
+
 	if wrong == 0 {
-		system.log_fact(.Info, Cases_Passed{cases = u64(case_count), hostile_cases = u64(hostile_count)})
+		system.log_fact(.Info, Cases_Passed {cases = u64(case_count), hostile_cases = u64(hostile_count)})
 	}
 
 	for {

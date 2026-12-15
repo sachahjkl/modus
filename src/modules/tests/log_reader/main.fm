@@ -140,7 +140,7 @@ op :: #import "modus:contract/operation"
 MODULE_START_BUDGETS :: system.Start_Budget.[CHILD_PAGES, CHILD_PAGES, STORM_PAGES]
 // Four processes and four threads: the test process, two children and the
 // storm child; the tool counts the module, its threads and the child budgets.
-MODULE_BUDGET :: system.Stated_Budget{processes = 4, threads = 4}
+MODULE_BUDGET :: system.Stated_Budget {processes = 4, threads = 4}
 
 // The children: the same module, with the value VALUE_CHILD of the
 // context. The root service writes no value there, so a process that it
@@ -150,15 +150,15 @@ CHILD_TAG :: u64(0x4C4F_4752_0000_0000) // "LOGR" in the high half, the number o
 CHILD_TAG_MASK :: u64(0xFFFF_FFFF_0000_0000)
 CHILD_COUNT :: 2
 CHILD_PAGES :: 256
-CHILD_AMOUNTS :: system.Budget_Amounts{pages = CHILD_PAGES, processes = 1, threads = 1, processor = 200_000, log_records = 10}
+CHILD_AMOUNTS :: system.Budget_Amounts {pages = CHILD_PAGES, processes = 1, threads = 1, processor = 200_000, log_records = 10}
 CHILD_TEXT :: "log_reader child: the record that the starter reads back, with the value "
 
 // The name and the whole text of the record of each child: its value is
 // its number, from 1.
 @(rodata)
-child_names := [CHILD_COUNT]string{"log_reader child 1", "log_reader child 2"}
+child_names := [CHILD_COUNT]string {"log_reader child 1", "log_reader child 2"}
 @(rodata)
-child_lines := [CHILD_COUNT]string{CHILD_TEXT + "1", CHILD_TEXT + "2"}
+child_lines := [CHILD_COUNT]string {CHILD_TEXT + "1", CHILD_TEXT + "2"}
 
 // The value of the context, which the root service never sets, that names
 // the run of a child that is not one of the two children: the storm, or
@@ -190,7 +190,7 @@ STORM_PAGES :: 512
 // (op.LOG_RECORDS_OF_A_PROCESS): the storm takes 900, and this process
 // keeps 100 for its lines.
 STORM_LOG_RECORDS :: 900
-STORM_AMOUNTS :: system.Budget_Amounts{pages = STORM_PAGES, processes = 1, threads = 1, processor = 1_000_000, log_records = STORM_LOG_RECORDS}
+STORM_AMOUNTS :: system.Budget_Amounts {pages = STORM_PAGES, processes = 1, threads = 1, processor = 1_000_000, log_records = STORM_LOG_RECORDS}
 // The log limit of a budget counts the records of each second.
 MILLISECONDS_OF_A_SECOND :: 1000
 
@@ -274,7 +274,7 @@ run_rows: [ROWS]Value_Run
 own_numbers: [ROWS]i64
 own_count: int
 
-bytes_of :: proc "contextless" (rows: []$T) -> []u8 {
+bytes_of :: proc "contextless" (rows: [] $T) -> []u8 {
 	return ([^]u8)(raw_data(rows))[:len(rows) * size_of(T)]
 }
 
@@ -294,6 +294,7 @@ is_own_number :: proc "contextless" (number: i64) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -304,17 +305,17 @@ check :: proc "contextless" (ctx: ^system.Context) -> string {
 	if mapped != .Succeeded {
 		return "the boot image does not map"
 	}
-	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	image       := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	mapped_image = image
-	file := system.image_find(image, "log")
+	file        := system.image_find(image, "log")
 	if file == nil {
 		return "the boot image has no module log"
 	}
-	records_export := module.export_find(file, "records")
-	value_runs_export := module.export_find(file, "value_runs")
+	records_export         := module.export_find(file, "records")
+	value_runs_export      := module.export_find(file, "value_runs")
 	process_records_export := module.export_find(file, "process_records")
 	process_value_runs_export := module.export_find(file, "process_value_runs")
-	fact_records_export := module.export_find(file, "fact_records")
+	fact_records_export       := module.export_find(file, "fact_records")
 	if !row_size_holds(file, records_export, size_of(Record)) || !row_size_holds(file, value_runs_export, size_of(Value_Run)) || !row_size_holds(file, process_records_export, size_of(Record)) || !row_size_holds(file, process_value_runs_export, size_of(Value_Run)) || !row_size_holds(file, fact_records_export, size_of(Fact_Row)) {
 		return "a row of the log service has another size than in this module"
 	}
@@ -324,7 +325,7 @@ check :: proc "contextless" (ctx: ^system.Context) -> string {
 	if own_file == nil {
 		return "the boot image has no module log_reader"
 	}
-	own_module_hash := blake3.hash(own_file)
+	own_module_hash  := blake3.hash(own_file)
 	own, read_status := system.budget_read()
 	if read_status != .Succeeded {
 		return "the budget of this process does not read"
@@ -357,16 +358,17 @@ check :: proc "contextless" (ctx: ^system.Context) -> string {
 	// storm child would have pushed the record of this process out (`lost`
 	// 1, and no row). This process wrote one record before it connected, so
 	// it must receive exactly that one: the own number 0, with nothing lost.
-	other_rows := 0
+	other_rows       := 0
 	found_own_record := false
-	own_number: i64 = -1
+	own_number: i64   = -1
 	first_number: i64 = -1
-	first_lost: i64 = -1
-	slot: i64 = 0
-	slots_differ := false
-	after: u64 = 0
-	for _ in 0 ..< CALL_LIMIT {
-		arguments := [1]isolated.Argument{{integer = after}}
+	first_lost: i64   = -1
+	slot: i64         = 0
+	slots_differ     := false
+	after: u64        = 0
+
+	for _ in 0..<CALL_LIMIT {
+		arguments      := [1]isolated.Argument {{integer = after}}
 		count, outcome := system.call_isolated(&connection, file, records_export, arguments[:], nil, false, bytes_of(record_rows[:]))
 		if outcome != .Succeeded {
 			return "the call of log.records did not come back"
@@ -378,6 +380,7 @@ check :: proc "contextless" (ctx: ^system.Context) -> string {
 		if first_number < 0 {
 			first_number, first_lost = record_rows[0].number, record_rows[0].lost
 		}
+
 		for &row in record_rows[:given] {
 			if system.name_of(row.process[:]) != PROCESS_NAME {
 				other_rows += 1
@@ -394,24 +397,26 @@ check :: proc "contextless" (ctx: ^system.Context) -> string {
 			}
 			if system.name_of(row.text[:]) == OWN_LINE {
 				found_own_record = true
-				own_number = row.number
+				own_number       = row.number
 			}
 		}
+
 		after = u64(record_rows[given - 1].number + 1)
 	}
+
 	if other_rows != 0 {
-		system.log_fact(.Info, Wrong_Other_Rows{other_rows = u64(other_rows)})
+		system.log_fact(.Info, Wrong_Other_Rows {other_rows = u64(other_rows)})
 		return "the log service gave records of other processes"
 	}
 	if !found_own_record {
-		system.log_fact(.Info, Wrong_Own_Record_Missing{own_rows = u64(own_count), first_lost = first_lost})
+		system.log_fact(.Info, Wrong_Own_Record_Missing {own_rows = u64(own_count), first_lost = first_lost})
 		return "the log service did not give the record of this process"
 	}
 	if slot == 0 || slots_differ {
 		return "the rows of this process name the kernel, or two slots"
 	}
 	if own_count != 1 || first_number != 0 || own_number != 0 || first_lost != 0 {
-		system.log_fact(.Info, Wrong_Own_Rows{rows = u64(own_count), first = first_number, lost = first_lost, own_number = own_number})
+		system.log_fact(.Info, Wrong_Own_Rows {rows = u64(own_count), first = first_number, lost = first_lost, own_number = own_number})
 		return "the log service gave a row before the first record of this process, or of an earlier run"
 	}
 
@@ -419,14 +424,15 @@ check :: proc "contextless" (ctx: ^system.Context) -> string {
 	// process, and the run of the value of its record. This process writes
 	// no line before this call, so each run of its own is of a record that
 	// records() gave.
-	run_arguments := [1]isolated.Argument{{integer = 0}}
+	run_arguments := [1]isolated.Argument {{integer = 0}}
 	run_count, run_outcome := system.call_isolated(&connection, file, value_runs_export, run_arguments[:], nil, false, bytes_of(run_rows[:]))
 	if run_outcome != .Succeeded {
 		return "the call of log.value_runs did not come back"
 	}
-	runs_given := min(max(int(run_count), 0), ROWS)
-	other_runs := 0
+	runs_given    := min(max(int(run_count), 0), ROWS)
+	other_runs    := 0
 	found_own_run := false
+
 	for &row in run_rows[:runs_given] {
 		if !is_own_number(row.number) {
 			other_runs += 1
@@ -436,23 +442,25 @@ check :: proc "contextless" (ctx: ^system.Context) -> string {
 			found_own_run = true
 		}
 	}
+
 	if other_runs != 0 {
-		system.log_fact(.Info, Wrong_Other_Runs{other_runs = u64(other_runs)})
+		system.log_fact(.Info, Wrong_Other_Runs {other_runs = u64(other_runs)})
 		return "the log service gave value runs of other records"
 	}
 	if !found_own_run {
 		return "the log service did not give the value run of the record of this process"
 	}
-	system.log_fact(.Info, Own_Records_Read{own_rows = u64(own_count), slot = slot})
-	system.log_fact(.Info, Own_Value_Runs_Read{runs = u64(runs_given), own_value = u64(OWN_VALUE)})
+	system.log_fact(.Info, Own_Records_Read {own_rows = u64(own_count), slot = slot})
+	system.log_fact(.Info, Own_Value_Runs_Read {runs = u64(runs_given), own_value = u64(OWN_VALUE)})
 
-	for index in 0 ..< CHILD_COUNT {
+	for index in 0..<CHILD_COUNT {
 		if problem := child_records_check(&connection, file, process_records_export, process_value_runs_export, index); problem != "" {
 			return problem
 		}
 	}
-	system.log_fact(.Info, Own_Log_Rings_Kept{storm_records = u64(STORM_RECORDS), whole_log_capacity = u64(op.LOG_RECORD_CAPACITY)})
-	system.log_fact(.Info, Storm_Log_Records_Taken{storm_log_records = u64(STORM_LOG_RECORDS), whole_log_records = whole_log_records, kept_log_records = storm_log_records_kept})
+
+	system.log_fact(.Info, Own_Log_Rings_Kept {storm_records = u64(STORM_RECORDS), whole_log_capacity = u64(op.LOG_RECORD_CAPACITY)})
+	system.log_fact(.Info, Storm_Log_Records_Taken {storm_log_records = u64(STORM_LOG_RECORDS), whole_log_records = whole_log_records, kept_log_records = storm_log_records_kept})
 	if problem := lent_memory_refused(&connection, file, process_records_export); problem != "" {
 		return problem
 	}
@@ -532,9 +540,11 @@ Fact_Refusal :: struct {
 // "".
 log_fact_check :: proc "contextless" (connection: ^system.Call_Connection, file: []u8, records_export: u32, fact_records_export: u32, own_module_hash: [32]u8) -> string {
 	fact_body = {key = FACT_BODY_KEY}
+
 	for &byte_value, index in fact_body.values {
 		byte_value = u8(index + 1)
 	}
+
 	// One page with no mapping after it: a fact from its last byte passes
 	// the end of what the process can read.
 	page_memory, created := system.memory_create(1)
@@ -549,14 +559,14 @@ log_fact_check :: proc "contextless" (connection: ^system.Call_Connection, file:
 	defer system.memory_unmap(page_address)
 	last_byte_of_page := u64(uintptr(page_address)) + op.PAGE_SIZE - 1
 
-	log := u64(system.context_record().handles[op.CONTEXT_LOG])
-	body := u64(uintptr(&fact_body))
-	head := u64(op.LOG_FACT_HEAD_BYTES)
-	whole := u64(size_of(op.Log_Fact))
+	log       := u64(system.context_record().handles[op.CONTEXT_LOG])
+	body      := u64(uintptr(&fact_body))
+	head      := u64(op.LOG_FACT_HEAD_BYTES)
+	whole     := u64(size_of(op.Log_Fact))
 	call_most := u64(op.LOG_FACT_CALL_BYTES_MOST)
-	info := u64(op.Log_Level.Info)
-	fact := u64(op.Log_Record_Form.Fact)
-	refusals := Fact_Refusal .[
+	info      := u64(op.Log_Level.Info)
+	fact      := u64(op.Log_Record_Form.Fact)
+	refusals := Fact_Refusal.[
 		{"the form one past the last member", body, head, info, 0, u64(max(op.Log_Record_Form)) + 1, .Argument_Refused, .Bad_Value, LOG_ARGUMENT_FORM, u64(max(op.Log_Record_Form)) + 1},
 		{"a form word whose low byte names a member", body, head, info, 0, 1 << 8 | fact, .Argument_Refused, .Bad_Value, LOG_ARGUMENT_FORM, 1 << 8 | fact},
 		{"the largest form word", body, head, info, 0, max(u64), .Argument_Refused, .Bad_Value, LOG_ARGUMENT_FORM, max(u64)},
@@ -575,23 +585,25 @@ log_fact_check :: proc "contextless" (connection: ^system.Call_Connection, file:
 	if !read || amounts_read != .Succeeded {
 		return "the own records or the budget of this process do not read"
 	}
+
 	for refusal in refusals {
 		record: errors.Error_Record
-		_, status := system.call_with_error(&record, .Log, log, refusal.address, refusal.length, refusal.level, refusal.runs, refusal.form)
+		_, status        := system.call_with_error(&record, .Log, log, refusal.address, refusal.length, refusal.level, refusal.runs, refusal.form)
 		kind, kind_named := errors.kind_of_word(record.kind)
 		if status != refusal.status || !kind_named || kind != refusal.kind || record.argument != refusal.argument || record.value != i64(refusal.value) {
-			system.log_fact(.Error, Wrong_Fact_Refusal{error_kind = record.kind, argument = record.argument, value = record.value, status = status, refusal = refusal_name_field(refusal.name)})
+			system.log_fact(.Error, Wrong_Fact_Refusal {error_kind = record.kind, argument = record.argument, value = record.value, status = status, refusal = refusal_name_field(refusal.name)})
 			return "the operation Log did not refuse a wrong fact with its status and its error record"
 		}
 	}
+
 	after, read_after := own_record_count(connection, file, records_export)
 	amounts_after, amounts_read_after := system.budget_read()
 	_, refused_after := system.budget_used()
 	if !read_after || after != before || amounts_read_after != .Succeeded || amounts_after.log_records != amounts_before.log_records || refused_after != refused_before {
-		system.log_fact(.Error, Wrong_Refused_Facts_Changed{records_before = before, records_after = after})
+		system.log_fact(.Error, Wrong_Refused_Facts_Changed {records_before = before, records_after = after})
 		return "a refused fact of Log wrote a record or changed the budget"
 	}
-	system.log_fact(.Info, Refused_Facts_Checked{refusals = u64(len(refusals)), own_records = u64(before)})
+	system.log_fact(.Info, Refused_Facts_Checked {refusals = u64(len(refusals)), own_records = u64(before)})
 
 	// The edges that the kernel takes, then the fact of system.log_fact:
 	// each is one record of the own log ring. The reserved bytes that the
@@ -599,29 +611,32 @@ log_fact_check :: proc "contextless" (connection: ^system.Call_Connection, file:
 	for &byte_value in fact_body.reserved {
 		byte_value = FACT_BODY_RESERVED_BYTE
 	}
+
 	fact_body.part, fact_body.part_count = FACT_BODY_RESERVED_BYTE, FACT_BODY_RESERVED_BYTE
 	counted_before := own_record_count(connection, file, records_export) or {
 		return "log.records did not give the count of the own records"
 	}
-	edges := [2]u64{head, whole}
+	edges := [2]u64 {head, whole}
+
 	for length in edges {
 		if _, status := system.call(.Log, log, body, length, info, 0, fact); status != .Succeeded {
-			system.log_fact(.Error, Wrong_Fact_Edge_Refused{length = u64(length), status = status})
+			system.log_fact(.Error, Wrong_Fact_Edge_Refused {length = u64(length), status = status})
 			return "the operation Log refused a fact at an edge that it takes"
 		}
 	}
-	system.log_fact(.Info, Fact_Probe{value = FACT_VALUE, mark = FACT_MARK, probe_number = FACT_NUMBER})
+
+	system.log_fact(.Info, Fact_Probe {value = FACT_VALUE, mark = FACT_MARK, probe_number = FACT_NUMBER})
 	written, read_written := own_record_count(connection, file, records_export)
 	amounts_written, amounts_read_written := system.budget_read()
 	_, refused_written := system.budget_used()
 	if !read_written || written != counted_before + i64(len(edges)) + 1 {
-		system.log_fact(.Error, Wrong_Fact_Records{records_taken = written - counted_before, records_expected = i64(len(edges)) + 1})
+		system.log_fact(.Error, Wrong_Fact_Records {records_taken = written - counted_before, records_expected = i64(len(edges)) + 1})
 		return "a fact took another count of records than one"
 	}
 	// The amount of the budget is what it holds for each second, not what
 	// it spent: it stays, and no fact was refused.
 	if amounts_read_written != .Succeeded || amounts_written.log_records != amounts_before.log_records || refused_written != refused_before {
-		system.log_fact(.Error, Wrong_Facts_Changed_Budget{})
+		system.log_fact(.Error, Wrong_Facts_Changed_Budget {})
 		return "a fact changed the log records of the budget"
 	}
 	// The own number of the first fact at an edge is the count of the own
@@ -630,7 +645,7 @@ log_fact_check :: proc "contextless" (connection: ^system.Call_Connection, file:
 	if problem := fact_rows_check(connection, file, fact_records_export, own_module_hash, counted_before); problem != "" {
 		return problem
 	}
-	system.log_fact(.Info, Facts_Written{head_bytes = head, whole_bytes = whole})
+	system.log_fact(.Info, Facts_Written {head_bytes = head, whole_bytes = whole})
 	return ""
 }
 
@@ -651,41 +666,45 @@ FACT_BODY_RESERVED_BYTE :: 0xA5
 // process, which its loader wrote at its own-hash place. It gives the
 // reason of the first check that fails, or "".
 fact_rows_check :: proc "contextless" (connection: ^system.Call_Connection, file: []u8, fact_records_export: u32, own_module_hash: [32]u8, first: i64) -> string {
-	arguments := [1]isolated.Argument{{integer = u64(first)}}
+	arguments      := [1]isolated.Argument {{integer = u64(first)}}
 	count, outcome := system.call_isolated(connection, file, fact_records_export, arguments[:], nil, false, bytes_of(fact_rows[:]))
 	if outcome != .Succeeded {
 		return "the call of log.fact_records did not come back"
 	}
 	if count != 3 {
-		system.log_fact(.Error, Wrong_Fact_Count{facts = count})
+		system.log_fact(.Error, Wrong_Fact_Count {facts = count})
 		return "log.fact_records gave another count of facts than the three of this process"
 	}
 	expected := &expected_fact_rows
 	expected^ = {
 		{form = .Fact, key = FACT_BODY_KEY, value_count = 0},
 		{form = .Fact, key = FACT_BODY_KEY, value_count = op.LOG_FACT_VALUE_CAPACITY, values = fact_body.values},
-		{form = .Fact, key = transmute(u64)typeid_of(Fact_Probe), module_hash = own_module_hash, value_count = size_of(Fact_Probe)},
+		{form = .Fact, key = transmute(u64) typeid_of(Fact_Probe), module_hash = own_module_hash, value_count = size_of(Fact_Probe)},
 	}
-	probe := Fact_Probe{value = FACT_VALUE, mark = FACT_MARK, probe_number = FACT_NUMBER}
+	probe := Fact_Probe {value = FACT_VALUE, mark = FACT_MARK, probe_number = FACT_NUMBER}
 	copy(expected[2].values[:], ([^]u8)(&probe)[:size_of(Fact_Probe)])
 	zero_hash: [32]u8
 	if own_module_hash == zero_hash {
 		return "the hash of the module of this process is zero"
 	}
+
 	for &row, index in fact_rows[:3] {
 		wanted := &expected[index]
 		// The kernel writes the part and the count of the parts of a fact
 		// of one record, over the bytes that this process gave there.
 		if row.form != wanted.form || row.continues != 0 || row.part != 0 || row.part_count != 1 || row.key != wanted.key || row.value_count != wanted.value_count || row.values != wanted.values || row.module_hash != wanted.module_hash {
 			first_values: u64
-			for place in 0 ..< 8 {
+
+			for place in 0..<8 {
 				first_values |= u64(row.values[place]) << (8 * u64(place))
 			}
-			system.log_fact(.Error, Wrong_Fact_Row{index = u64(index), form = op.Log_Record_Form_Word(row.form), continues = row.continues, part = u64(row.part), part_count = u64(row.part_count), key = value_kinds.Hexadecimal_Sixteen_Digits(row.key), value_count = row.value_count, first_values = value_kinds.Hexadecimal_Sixteen_Digits(first_values), last_value = u64(row.values[len(row.values) - 1])})
+
+			system.log_fact(.Error, Wrong_Fact_Row {index = u64(index), form = op.Log_Record_Form_Word(row.form), continues = row.continues, part = u64(row.part), part_count = u64(row.part_count), key = value_kinds.Hexadecimal_Sixteen_Digits(row.key), value_count = row.value_count, first_values = value_kinds.Hexadecimal_Sixteen_Digits(first_values), last_value = u64(row.values[len(row.values) - 1])})
 			return "a fact record does not hold what the kernel must write"
 		}
 	}
-	system.log_fact(.Info, Facts_Read_Back{whole_value_bytes = u64(op.LOG_FACT_VALUE_CAPACITY), probe_value_bytes = u64(size_of(Fact_Probe))})
+
+	system.log_fact(.Info, Facts_Read_Back {whole_value_bytes = u64(op.LOG_FACT_VALUE_CAPACITY), probe_value_bytes = u64(size_of(Fact_Probe))})
 	return ""
 }
 // The records of a text of LOG_TEXT_BYTES_MOST bytes of ASCII: no character
@@ -730,7 +749,7 @@ Log_Refusal :: struct {
 // log.records(0). It holds each record of this process while it has
 // written fewer than the ring keeps.
 own_record_count :: proc "contextless" (connection: ^system.Call_Connection, file: []u8, records_export: u32) -> (count: i64, ok: bool) {
-	arguments := [1]isolated.Argument{{integer = 0}}
+	arguments       := [1]isolated.Argument {{integer = 0}}
 	result, outcome := system.call_isolated(connection, file, records_export, arguments[:], nil, false, bytes_of(record_rows[:]))
 	return result, outcome == .Succeeded && result >= 0
 }
@@ -756,12 +775,15 @@ log_operation_check :: proc "contextless" (connection: ^system.Call_Connection, 
 	for &byte_value in bound_text {
 		byte_value = 'x'
 	}
+
 	for &byte_value in text_with_runs.text {
 		byte_value = RUNS_TEXT_BYTE
 	}
+
 	for &run, index in text_with_runs.runs {
 		run = {start = u16(2 * index), length = 1, kind = u8(value_kinds.Value_Kind.Number)}
 	}
+
 	// One page that the kernel maps with no mapping after it: its last
 	// byte can be read, and the byte after it cannot.
 	page_memory, created := system.memory_create(1)
@@ -777,11 +799,11 @@ log_operation_check :: proc "contextless" (connection: ^system.Call_Connection, 
 	last_byte_of_page := u64(uintptr(page_address)) + op.PAGE_SIZE - 1
 	(^u8)(uintptr(last_byte_of_page))^ = 'x'
 
-	log := u64(system.context_record().handles[op.CONTEXT_LOG])
+	log  := u64(system.context_record().handles[op.CONTEXT_LOG])
 	text := u64(uintptr(&bound_text[0]))
 	info := u64(op.Log_Level.Info)
 	end_of_addresses := u64(op.USER_END - 1)
-	refusals := Log_Refusal .[
+	refusals := Log_Refusal.[
 		{"the level one past the last member", text, 1, u64(max(op.Log_Level)) + 1, 0, .Argument_Refused, .Bad_Value, LOG_ARGUMENT_LEVEL, u64(max(op.Log_Level)) + 1},
 		{"a level word whose low byte names a member", text, 1, 1 << 8, 0, .Argument_Refused, .Bad_Value, LOG_ARGUMENT_LEVEL, 1 << 8},
 		{"the largest level word", text, 1, max(u64), 0, .Argument_Refused, .Bad_Value, LOG_ARGUMENT_LEVEL, max(u64)},
@@ -804,27 +826,29 @@ log_operation_check :: proc "contextless" (connection: ^system.Call_Connection, 
 	if amounts_read != .Succeeded {
 		return "the budget of this process does not read"
 	}
+
 	for refusal in refusals {
 		record: errors.Error_Record
-		_, status := system.call_with_error(&record, .Log, log, refusal.address, refusal.length, refusal.level, refusal.runs)
+		_, status        := system.call_with_error(&record, .Log, log, refusal.address, refusal.length, refusal.level, refusal.runs)
 		kind, kind_named := errors.kind_of_word(record.kind)
 		if status != refusal.status || !kind_named || kind != refusal.kind || record.argument != refusal.argument || record.value != i64(refusal.value) {
-			system.log_fact(.Error, Wrong_Text_Refusal{error_kind = record.kind, argument = record.argument, value = record.value, status = status, refusal = refusal_name_field(refusal.name)})
+			system.log_fact(.Error, Wrong_Text_Refusal {error_kind = record.kind, argument = record.argument, value = record.value, status = status, refusal = refusal_name_field(refusal.name)})
 			return "the operation Log did not refuse a wrong call with its status and its error record"
 		}
 	}
+
 	after, read_after := own_record_count(connection, file, records_export)
 	amounts_after, amounts_read_after := system.budget_read()
 	_, refused_after := system.budget_used()
 	if !read_after || after != before {
-		system.log_fact(.Error, Wrong_Refused_Calls_Wrote{records_before = before, records_after = after})
+		system.log_fact(.Error, Wrong_Refused_Calls_Wrote {records_before = before, records_after = after})
 		return "a refused call of Log wrote a record"
 	}
 	if amounts_read_after != .Succeeded || amounts_after.log_records != amounts_before.log_records || refused_after != refused_before {
-		system.log_fact(.Error, Wrong_Refused_Calls_Changed_Budget{log_records_before = amounts_before.log_records, refused_before = refused_before, log_records_after = amounts_after.log_records, refused_after = refused_after})
+		system.log_fact(.Error, Wrong_Refused_Calls_Changed_Budget {log_records_before = amounts_before.log_records, refused_before = refused_before, log_records_after = amounts_after.log_records, refused_after = refused_after})
 		return "a refused call of Log changed the log records of the budget"
 	}
-	system.log_fact(.Info, Refused_Calls_Checked{refusals = u64(len(refusals)), own_records = u64(before)})
+	system.log_fact(.Info, Refused_Calls_Checked {refusals = u64(len(refusals)), own_records = u64(before)})
 
 	// The edges that the kernel takes. Each is one call of Log.
 	Accepted :: struct {
@@ -835,7 +859,7 @@ log_operation_check :: proc "contextless" (connection: ^system.Call_Connection, 
 		runs:    u64,
 		records: i64, // The records that the text takes.
 	}
-	accepted := Accepted .[
+	accepted := Accepted.[
 		{"a text of 0 bytes", text, 0, info, 0, 1},
 		{"a text of 1 byte", text, 1, info, 0, 1},
 		{"a text of the most bytes", text, op.LOG_TEXT_BYTES_MOST, info, 0, BOUND_TEXT_RECORDS},
@@ -844,32 +868,36 @@ log_operation_check :: proc "contextless" (connection: ^system.Call_Connection, 
 		{"one byte on the last byte of a mapped page", last_byte_of_page, 1, info, 0, 1},
 	]
 	before, read = own_record_count(connection, file, records_export)
-	expected := before
+	expected    := before
+
 	for edge in accepted {
 		if _, status := system.call(.Log, log, edge.address, edge.length, edge.level, edge.runs); status != .Succeeded {
-			system.log_fact(.Error, Wrong_Edge_Refused{status = status, edge = edge_name_field(edge.name)})
+			system.log_fact(.Error, Wrong_Edge_Refused {status = status, edge = edge_name_field(edge.name)})
 			return "the operation Log refused a call at an edge that it takes"
 		}
 		expected += edge.records
 	}
+
 	after, read_after = own_record_count(connection, file, records_export)
 	if !read || !read_after || after != expected {
-		system.log_fact(.Error, Wrong_Edge_Records{records_taken = after - before, records_expected = expected - before})
+		system.log_fact(.Error, Wrong_Edge_Records {records_taken = after - before, records_expected = expected - before})
 		return "the operation Log wrote another count of records for a call at an edge"
 	}
 	// The record of the text with runs keeps the runs that one record
 	// holds: the call gave more, and each was right.
 	runs_kept: i64 = -1
+
 	for &row in record_rows[:min(int(after), ROWS)] {
 		if string(row.text[:RUNS_TEXT_BYTES]) == string(text_with_runs.text[:]) && row.text[RUNS_TEXT_BYTES] == 0 {
 			runs_kept = row.runs
 		}
 	}
+
 	if runs_kept != op.LOG_RUN_CAPACITY {
-		system.log_fact(.Error, Wrong_Runs_Kept{call_runs = u64(op.LOG_CALL_RUN_LIMIT), kept_runs = runs_kept})
+		system.log_fact(.Error, Wrong_Runs_Kept {call_runs = u64(op.LOG_CALL_RUN_LIMIT), kept_runs = runs_kept})
 		return "the record of a text with the most runs did not keep the runs of one record"
 	}
-	system.log_fact(.Info, Texts_Written{text_bytes = u64(op.LOG_TEXT_BYTES_MOST), text_records = u64(BOUND_TEXT_RECORDS), call_runs = u64(op.LOG_CALL_RUN_LIMIT), kept_runs = u64(op.LOG_RUN_CAPACITY)})
+	system.log_fact(.Info, Texts_Written {text_bytes = u64(op.LOG_TEXT_BYTES_MOST), text_records = u64(BOUND_TEXT_RECORDS), call_runs = u64(op.LOG_CALL_RUN_LIMIT), kept_runs = u64(op.LOG_RUN_CAPACITY)})
 	return ""
 }
 
@@ -882,22 +910,22 @@ lent_service_handle_refused :: proc "contextless" (connection: ^system.Call_Conn
 	function := module.function(file, records_export) or {
 		return "log.process_records has no description"
 	}
-	arguments := [2]isolated.Argument{{integer = u64(connection.process)}, {integer = 0}}
+	arguments := [2]isolated.Argument {{integer = u64(connection.process)}, {integer = 0}}
 	lending: system.Lending
 	status := system.lend(file, function, arguments[:], connection.ring_memory, &lending)
 	system.lend_end(&lending)
 	if status != .Grant_Or_Right_Missing {
-		system.log_fact(.Info, Wrong_Service_Handle_Lent{status = status})
+		system.log_fact(.Info, Wrong_Service_Handle_Lent {status = status})
 		return "the process handle of the log service, with no Give, was lent"
 	}
-	call_arguments := [2]isolated.Argument{{integer = u64(connection.process)}, {integer = 0}}
+	call_arguments := [2]isolated.Argument {{integer = u64(connection.process)}, {integer = 0}}
 	// The lend fails in this process: the call never leaves.
 	_, lend_outcome := system.call_isolated(connection, file, records_export, call_arguments[:], nil, false, bytes_of(record_rows[:]))
 	if lend_outcome != .Grant_Or_Right_Missing {
-		system.log_fact(.Info, Wrong_Service_Handle_Call{outcome = call_outcome_word(lend_outcome)})
+		system.log_fact(.Info, Wrong_Service_Handle_Call {outcome = call_outcome_word(lend_outcome)})
 		return "the call with the process handle of the log service was not refused"
 	}
-	system.log_fact(.Info, Service_Handle_Not_Lent{})
+	system.log_fact(.Info, Service_Handle_Not_Lent {})
 	return ""
 }
 
@@ -913,36 +941,39 @@ children_start :: proc "contextless" (ctx: ^system.Context, image: []u8) -> stri
 	if !random.generator_from_context(&process_generator, ctx) {
 		return "the context has no random seed"
 	}
-	for index in 0 ..< CHILD_COUNT {
+
+	for index in 0..<CHILD_COUNT {
 		// The log with the right Write only: a child gives it to nobody.
 		grants: [op.CONTEXT_HANDLES]system.Grant
 		grants[op.CONTEXT_LOG] = {ctx.handles[op.CONTEXT_LOG], {.Write}}
 		values: [op.CONTEXT_VALUES]u64
 		values[VALUE_CHILD] = CHILD_TAG | u64(index + 1)
-		process, status := system.process_start(file, child_names[index], grants, random.values_with_seed(&process_generator, values), CHILD_AMOUNTS, nil, nil, {image = image})
+		process, status    := system.process_start(file, child_names[index], grants, random.values_with_seed(&process_generator, values), CHILD_AMOUNTS, nil, nil, {image = image})
 		if status != .Succeeded {
-			system.log_fact(.Info, Wrong_Child_Not_Started{status = status, child = value_kinds.module_name_field(child_names[index])})
+			system.log_fact(.Info, Wrong_Child_Not_Started {status = status, child = value_kinds.module_name_field(child_names[index])})
 			return "a child did not start"
 		}
 		children[index] = process
 	}
-	for index in 0 ..< CHILD_COUNT {
+
+	for index in 0..<CHILD_COUNT {
 		cause, outcome, stopped := system.process_stop_wait(children[index], system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
 		if !stopped {
-			system.log_fact(.Info, Wrong_Child_Not_Stopped{child = value_kinds.module_name_field(child_names[index])})
+			system.log_fact(.Info, Wrong_Child_Not_Stopped {child = value_kinds.module_name_field(child_names[index])})
 			return "a child did not stop"
 		}
 		if outcome != .Done {
 			// The words of a stop, as system.stop_write writes them: the
 			// cause, and the outcome when the child stopped itself.
 			if cause == .Itself {
-				system.log_fact(.Info, Wrong_Child_Stopped{cause = cause, outcome = outcome, child = value_kinds.module_name_field(child_names[index])})
+				system.log_fact(.Info, Wrong_Child_Stopped {cause = cause, outcome = outcome, child = value_kinds.module_name_field(child_names[index])})
 			} else {
-				system.log_fact(.Info, Wrong_Child_Stopped_Without_Outcome{cause = cause, child = value_kinds.module_name_field(child_names[index])})
+				system.log_fact(.Info, Wrong_Child_Stopped_Without_Outcome {cause = cause, child = value_kinds.module_name_field(child_names[index])})
 			}
 			return "a child did not write its record"
 		}
 	}
+
 	return ""
 }
 
@@ -972,13 +1003,15 @@ storm_write :: proc "contextless" (log: u64, text: string) -> bool {
 // storm is the storm child: it writes STORM_RECORDS records, then its last
 // line, and stops with Done; with Failed when the kernel refused a record
 // for another reason than the log limit.
-storm :: proc "contextless" (ctx: ^system.Context) -> ! {
+storm :: proc "contextless" (ctx: ^system.Context) -> !{
 	log := u64(ctx.handles[op.CONTEXT_LOG])
-	for _ in 0 ..< STORM_RECORDS {
+
+	for _ in 0..<STORM_RECORDS {
 		if !storm_write(log, STORM_LINE) {
 			system.stop(.Failed)
 		}
 	}
+
 	if !storm_write(log, STORM_LAST_LINE) {
 		system.stop(.Failed)
 	}
@@ -991,6 +1024,7 @@ storm :: proc "contextless" (ctx: ^system.Context) -> ! {
 // bound only ends a hang.
 log_records_wait :: proc "contextless" (amount: u64) -> (held: u64, reached: bool) {
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for {
 		own, _ := system.budget_read()
 		if own.log_records == amount {
@@ -1013,7 +1047,7 @@ storm_run :: proc "contextless" (ctx: ^system.Context, image: []u8) -> string {
 		return "the boot image has no module log_reader"
 	}
 	if held, reached := log_records_wait(whole_log_records); !reached {
-		system.log_fact(.Info, Wrong_Children_Records_Held{held_log_records = held, whole_log_records = whole_log_records})
+		system.log_fact(.Info, Wrong_Children_Records_Held {held_log_records = held, whole_log_records = whole_log_records})
 		return "the two children did not give their log records back"
 	}
 	grants: [op.CONTEXT_HANDLES]system.Grant
@@ -1022,7 +1056,7 @@ storm_run :: proc "contextless" (ctx: ^system.Context, image: []u8) -> string {
 	values[VALUE_CHILD_RUN] = u64(Child_Run.Storm)
 	child, status := system.process_start(file, STORM_NAME, grants, random.values_with_seed(&process_generator, values), STORM_AMOUNTS, nil, nil, {image = image})
 	if status != .Succeeded {
-		system.log_fact(.Info, Wrong_Child_Not_Started{status = status, child = value_kinds.module_name_field(STORM_NAME)})
+		system.log_fact(.Info, Wrong_Child_Not_Started {status = status, child = value_kinds.module_name_field(STORM_NAME)})
 		return "the storm child did not start"
 	}
 	defer system.close(child)
@@ -1031,7 +1065,7 @@ storm_run :: proc "contextless" (ctx: ^system.Context, image: []u8) -> string {
 	during, _ := system.budget_read()
 	storm_log_records_kept = during.log_records
 	if whole_log_records < STORM_LOG_RECORDS || storm_log_records_kept != whole_log_records - STORM_LOG_RECORDS {
-		system.log_fact(.Info, Wrong_Storm_Records_Kept{kept_log_records = storm_log_records_kept, whole_log_records = whole_log_records})
+		system.log_fact(.Info, Wrong_Storm_Records_Kept {kept_log_records = storm_log_records_kept, whole_log_records = whole_log_records})
 		return "the storm child did not take its log records from the budget of this process"
 	}
 	_, outcome, stopped := system.process_stop_wait(child, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
@@ -1042,7 +1076,7 @@ storm_run :: proc "contextless" (ctx: ^system.Context, image: []u8) -> string {
 		return "the storm child did not stop itself with Done"
 	}
 	if held, reached := log_records_wait(whole_log_records); !reached {
-		system.log_fact(.Info, Wrong_Storm_Records_Held{held_log_records = held, whole_log_records = whole_log_records})
+		system.log_fact(.Info, Wrong_Storm_Records_Held {held_log_records = held, whole_log_records = whole_log_records})
 		return "the storm child did not give its log records back"
 	}
 	return ""
@@ -1057,16 +1091,17 @@ storm_run :: proc "contextless" (ctx: ^system.Context, image: []u8) -> string {
 // storm child pushed that record out of the whole log: the own log ring of
 // the child keeps it.
 child_records_check :: proc "contextless" (connection: ^system.Call_Connection, file: []u8, records_export: u32, value_runs_export: u32, index: int) -> string {
-	name := child_names[index]
-	arguments := [2]isolated.Argument{{integer = u64(children[index])}, {integer = 0}}
+	name      := child_names[index]
+	arguments := [2]isolated.Argument {{integer = u64(children[index])}, {integer = 0}}
 	count, outcome := system.call_isolated(connection, file, records_export, arguments[:], nil, false, bytes_of(record_rows[:]))
 	if outcome != .Succeeded {
-		system.log_fact(.Info, Wrong_Child_Records_Call{outcome = call_outcome_word(outcome), child = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Wrong_Child_Records_Call {outcome = call_outcome_word(outcome), child = value_kinds.module_name_field(name)})
 		return "the call of log.process_records did not come back"
 	}
-	given := min(max(int(count), 0), ROWS)
+	given      := min(max(int(count), 0), ROWS)
 	other_rows := 0
 	found_child_record := false
+
 	for &row in record_rows[:given] {
 		if system.name_of(row.process[:]) != name {
 			other_rows += 1
@@ -1076,28 +1111,29 @@ child_records_check :: proc "contextless" (connection: ^system.Call_Connection, 
 			found_child_record = true
 		}
 	}
+
 	if other_rows != 0 {
-		system.log_fact(.Info, Wrong_Child_Other_Rows{other_rows = u64(other_rows), child = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Wrong_Child_Other_Rows {other_rows = u64(other_rows), child = value_kinds.module_name_field(name)})
 		return "the log service gave a child the records of another process"
 	}
 	if given != 1 || !found_child_record || record_rows[0].lost != 0 {
-		system.log_fact(.Info, Wrong_Child_Rows{rows = u64(given), child = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Wrong_Child_Rows {rows = u64(given), child = value_kinds.module_name_field(name)})
 		return "the log service did not give exactly the record of the child"
 	}
 
-	run_arguments := [2]isolated.Argument{{integer = u64(children[index])}, {integer = 0}}
+	run_arguments := [2]isolated.Argument {{integer = u64(children[index])}, {integer = 0}}
 	run_count, run_outcome := system.call_isolated(connection, file, value_runs_export, run_arguments[:], nil, false, bytes_of(run_rows[:]))
 	if run_outcome != .Succeeded {
-		system.log_fact(.Info, Wrong_Child_Runs_Call{outcome = call_outcome_word(run_outcome), child = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Wrong_Child_Runs_Call {outcome = call_outcome_word(run_outcome), child = value_kinds.module_name_field(name)})
 		return "the call of log.process_value_runs did not come back"
 	}
 	runs_given := min(max(int(run_count), 0), ROWS)
 	if runs_given != 1 || run_rows[0].number != 0 || run_rows[0].start != i64(len(CHILD_TEXT)) || system.name_of(run_rows[0].kind[:]) != value_kinds.VALUE_KIND_NAMES[.Number] {
-		system.log_fact(.Info, Wrong_Child_Runs{runs = u64(runs_given), child = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Wrong_Child_Runs {runs = u64(runs_given), child = value_kinds.module_name_field(name)})
 		return "the log service did not give exactly the value run of the record of the child"
 	}
-	system.log_fact(.Info, Child_Records_Read{rows = u64(given), child = value_kinds.module_name_field(name)})
-	system.log_fact(.Info, Child_Value_Runs_Read{runs = u64(runs_given), child_value = u64(index + 1), child = value_kinds.module_name_field(name)})
+	system.log_fact(.Info, Child_Records_Read {rows = u64(given), child = value_kinds.module_name_field(name)})
+	system.log_fact(.Info, Child_Value_Runs_Read {runs = u64(runs_given), child_value = u64(index + 1), child = value_kinds.module_name_field(name)})
 	return ""
 }
 
@@ -1111,14 +1147,14 @@ lent_memory_refused :: proc "contextless" (connection: ^system.Call_Connection, 
 		return "the memory object of the refusal was not created"
 	}
 	defer system.close(memory)
-	arguments := [2]isolated.Argument{{integer = u64(memory)}, {integer = 0}}
+	arguments := [2]isolated.Argument {{integer = u64(memory)}, {integer = 0}}
 	refusal: errors.Error_Record
 	_, outcome := system.call_isolated(connection, file, records_export, arguments[:], &refusal, false, bytes_of(record_rows[:]))
 	if outcome != .Argument_Refused || refusal.kind != i64(errors.Kind.Handle_Kind) || refusal.argument != LENT_PROCESS_ARGUMENT || refusal.limit != i64(op.Object_Kind.Process) || refusal.found != i64(op.Object_Kind.Memory) {
-		system.log_fact(.Info, Wrong_Memory_Lent{outcome = call_outcome_word(outcome), kind = errors.Kind_Word(refusal.kind), argument = refusal.argument, found_kind = op.Object_Kind_Word(refusal.found)})
+		system.log_fact(.Info, Wrong_Memory_Lent {outcome = call_outcome_word(outcome), kind = errors.Kind_Word(refusal.kind), argument = refusal.argument, found_kind = op.Object_Kind_Word(refusal.found)})
 		return "the log service did not refuse a memory object in place of a process handle"
 	}
-	system.log_fact(.Info, Memory_Lent_Refused{})
+	system.log_fact(.Info, Memory_Lent_Refused {})
 	return ""
 }
 
@@ -1133,7 +1169,7 @@ child_number_of :: proc "contextless" (value: u64) -> (number: u64, is_child: bo
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	// A child writes its one record, which its starter reads back with the
 	// handle of the child, and stops.
 	if number, is_child := child_number_of(ctx.values[VALUE_CHILD]); is_child {
@@ -1153,17 +1189,17 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	system.log(.Info, OWN_TEXT, u64(OWN_VALUE))
 	if problem := check(ctx); problem != "" {
-		system.log_fact(.Info, Wrong_Check{problem = problem_field(problem)})
+		system.log_fact(.Info, Wrong_Check {problem = problem_field(problem)})
 		system.stop(.Failed)
 	}
 	// The measures time calls: a measure run only, where no other process
 	// of the test runs (measures.odin).
 	if system.measure_run() {
 		if problem := log_measures(ctx); problem != "" {
-			system.log_fact(.Info, Wrong_Check{problem = problem_field(problem)})
+			system.log_fact(.Info, Wrong_Check {problem = problem_field(problem)})
 			system.stop(.Failed)
 		}
 	}
-	system.log_fact(.Info, Checked{})
+	system.log_fact(.Info, Checked {})
 	system.stop(.Done)
 }

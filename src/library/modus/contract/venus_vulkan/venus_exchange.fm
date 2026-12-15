@@ -28,11 +28,11 @@ Reply_Stream :: struct {
 
 // One command sent through the ring, whose reply waits in the reply stream.
 Ring_Submission :: struct {
-	seqno:          u32,
-	command_type:   Command_Type,
+	seqno:        u32,
+	command_type: Command_Type,
 	reply_position: u64,
 	reply_bytes:    u64,
-	read:           bool,
+	read: bool,
 }
 
 // The bytes of the seek and of vkSetReplyCommandStreamMESA that a
@@ -54,7 +54,7 @@ reply_stream_init :: proc "contextless" (shared: []u8, resource_id: u32, offset:
 	if uintptr(raw_data(shared)) % 4 != 0 {
 		return {}, .Ring_Memory_Misaligned
 	}
-	return Reply_Stream{shared = shared, resource_id = resource_id, offset = offset}, .None
+	return Reply_Stream {shared = shared, resource_id = resource_id, offset = offset}, .None
 }
 
 // venus_ring_submit_command sends one command whose reply the driver waits
@@ -104,11 +104,11 @@ venus_ring_submit_command :: proc "contextless" (ring: ^Ring, stream: ^Reply_Str
 		return {}, .Buffer_Too_Short
 	}
 	copy(staging[room:room + len(command)], command)
-	seqno := ring_write(ring, encoder_bytes(&encoder)) or_return
+	seqno       := ring_write(ring, encoder_bytes(&encoder)) or_return
 	stream.bound = true
 	stream.reserved = position + reply_bytes
 	stream.pending += 1
-	return Ring_Submission{seqno = seqno, command_type = decoded.command_type, reply_position = position, reply_bytes = reply_bytes}, .None
+	return Ring_Submission {seqno = seqno, command_type = decoded.command_type, reply_position = position, reply_bytes = reply_bytes}, .None
 }
 
 // venus_ring_poll_reply gives the reply of a submission once the renderer
@@ -135,7 +135,7 @@ venus_ring_poll_reply :: proc "contextless" (ring: ^Ring, stream: ^Reply_Stream,
 	}
 	// The head was loaded with acquire order: the bytes that the renderer
 	// wrote before it stored the head are visible here.
-	reply = destination[:submission.reply_bytes]
+	reply   = destination[:submission.reply_bytes]
 	source := stream.shared[submission.reply_position:][:submission.reply_bytes]
 	intrinsics.mem_copy_non_overlapping(raw_data(reply), raw_data(source), len(reply))
 	submission.read = true
@@ -147,13 +147,13 @@ venus_ring_poll_reply :: proc "contextless" (ring: ^Ring, stream: ^Reply_Stream,
 
 result_reply_bytes :: proc "contextless" (command_type: Command_Type) -> u64 {
 	encoder := encoder_measure()
-	_ = encode_result_reply(&encoder, command_type, .Success)
+	_        = encode_result_reply(&encoder, command_type, .Success)
 	return u64(encoder.used_bytes)
 }
 
 create_object_reply_bytes :: proc "contextless" (command_type: Command_Type) -> u64 {
 	encoder := encoder_measure()
-	_ = encode_create_object_reply(&encoder, command_type, .Success, 1)
+	_        = encode_create_object_reply(&encoder, command_type, .Success, 1)
 	return u64(encoder.used_bytes)
 }
 
@@ -163,13 +163,13 @@ enumerate_physical_devices_reply_bytes :: proc "contextless" (device_count: u32)
 	}
 	ids: [MAX_ARRAY_ELEMENTS]Object_Id
 	encoder := encoder_measure()
-	_ = encode_enumerate_physical_devices_reply(&encoder, .Success, device_count, ids[:device_count])
+	_        = encode_enumerate_physical_devices_reply(&encoder, .Success, device_count, ids[:device_count])
 	return u64(encoder.used_bytes)
 }
 
 physical_device_properties_reply_bytes :: proc "contextless" () -> u64 {
 	properties: Physical_Device_Properties
 	encoder := encoder_measure()
-	_ = encode_get_physical_device_properties_reply(&encoder, &properties)
+	_        = encode_get_physical_device_properties_reply(&encoder, &properties)
 	return u64(encoder.used_bytes)
 }

@@ -14,7 +14,7 @@
 @(test)
 a_page_left_in_a_change :: proc(t: ^testing.T) {
 	page: Page
-	written := Choice{font = .Spleen, subpixel_order = .None, pointer_theme = .Of_The_System, grid_fit = .Off, keyboard_layout = .French, appearance = .Light, scale = .Eleven_Eighths, repeat_delay = 1}
+	written := Choice {font = .Spleen, subpixel_order = .None, pointer_theme = .Of_The_System, grid_fit = .Off, keyboard_layout = .French, appearance = .Light, scale = .Eleven_Eighths, repeat_delay = 1}
 	write(&page, written, 330, .Light)
 	choice, ok := read(&page)
 	testing.expect(t, ok)
@@ -25,7 +25,7 @@ a_page_left_in_a_change :: proc(t: ^testing.T) {
 	testing.expect_value(t, choice.zone_offset_minutes, i32(330))
 	testing.expect_value(t, choice.change_count, u32(2))
 	testing.expect_value(t, values_of(choice), values_of(written))
-	page.change_count = 3
+	page.change_count    = 3
 	stopped, stopped_ok := read(&page)
 	testing.expect(t, !stopped_ok)
 	testing.expect_value(t, values_of(stopped), values_of(choice_default()))
@@ -50,11 +50,13 @@ the_text_of_a_zone :: proc(t: ^testing.T) {
 	testing.expect_value(t, zone_text(buffer[:], 7), "+00:00")
 	testing.expect_value(t, zone_text(buffer[:ZONE_TEXT_SIZE - 1], 60), "")
 	count := 0
+
 	for minutes := ZONE_OFFSET_MINUTES_LEAST; minutes <= ZONE_OFFSET_MINUTES_MOST; minutes += ZONE_OFFSET_MINUTES_STEP {
 		read_back, ok := zone_parse(zone_text(buffer[:], minutes))
 		testing.expect(t, ok && read_back == minutes, "zone round-trip failed")
 		count += 1
 	}
+
 	testing.expect_value(t, count, 105)
 }
 
@@ -63,10 +65,12 @@ the_text_of_a_zone :: proc(t: ^testing.T) {
 @(test)
 a_text_that_is_not_a_zone :: proc(t: ^testing.T) {
 	refused := string.["", "+8:00", "+08", "08:00", "UTC", "+08:10", "+15:00", "-12:15", "+08:60", "+0a:00", "+08-00", "+08:000", " +08:00"]
+
 	for text in refused {
 		_, ok := zone_parse(text)
 		testing.expect(t, !ok, "invalid zone text was accepted")
 	}
+
 	minutes, ok := zone_parse("-00:00")
 	testing.expect(t, ok && minutes == 0)
 
@@ -134,7 +138,7 @@ refused_words_of :: proc(setting: Setting, words: ^[16]u32) -> int {
 	count := 0
 	add :: proc(words: ^[16]u32, count: ^int, word: u32) {
 		words[count^] = word
-		count^ += 1
+		count^       += 1
 	}
 	if setting == .Scale {
 		for word in (u32.[0, 1, scale_factor.EIGHTHS_OF_ONE - 1, u32(scale_factor.Scale.Sixteen_Eighths) + 1]) {
@@ -171,20 +175,22 @@ a_value_out_of_its_setting :: proc(t: ^testing.T) {
 	for setting in Setting {
 		words: [16]u32
 		count := refused_words_of(setting, &words)
+
 		for word in words[:count] {
 			testing.expect(t, !value_valid(setting, word), "invalid word was accepted")
-			values := values_of(choice_default())
+			values         := values_of(choice_default())
 			values[setting] = word
 			_, refused, ok := choice_of_values(values)
 			testing.expect(t, !ok && refused == setting, "invalid word did not report expected setting")
 			page: Page
 			page_defaults_write(&page)
 			page.values[setting] = word
-			choice, page_ok := read(&page)
+			choice, page_ok     := read(&page)
 			testing.expect(t, !page_ok, "page with invalid word was accepted")
 			testing.expect_value(t, values_of(choice), values_of(choice_default()))
 		}
 	}
+
 	page: Page
 	page_defaults_write(&page)
 	page.appearance_in_force = u32(max(Appearance_In_Force)) + 1
@@ -193,14 +199,15 @@ a_value_out_of_its_setting :: proc(t: ^testing.T) {
 	page.appearance_in_force = max(u32)
 	_, in_force_ok = read(&page)
 	testing.expect(t, !in_force_ok)
+
 	// The success case last: each value that the border takes.
 	for setting in Setting {
-		for place in 0 ..< int(descriptions[setting].value_count) {
+		for place in 0..<int(descriptions[setting].value_count) {
 			word := word_of_value(setting, place)
 			testing.expect(t, value_valid(setting, word), "valid word was refused")
-			values := values_of(choice_default())
+			values         := values_of(choice_default())
 			values[setting] = word
-			choice, _, ok := choice_of_values(values)
+			choice, _, ok  := choice_of_values(values)
 			testing.expect(t, ok)
 			testing.expect_value(t, values_of(choice), values)
 			testing.expect_value(t, value_name_of(setting, word), descriptions[setting].value_names[place])
@@ -238,19 +245,19 @@ the_place_of_a_word :: proc(t: ^testing.T) {
 // value changed makes them differ, for each setting.
 @(test)
 values_differ_compares_the_values_only :: proc(t: ^testing.T) {
-	first := Choice{font = .Spleen, subpixel_order = .None, grid_fit = .Off, keyboard_layout = .French, appearance = .Auto, scale = .Ten_Eighths, repeat_delay = REPEAT_DELAY_DEFAULT_MS, change_count = 2}
+	first  := Choice {font = .Spleen, subpixel_order = .None, grid_fit = .Off, keyboard_layout = .French, appearance = .Auto, scale = .Ten_Eighths, repeat_delay = REPEAT_DELAY_DEFAULT_MS, change_count = 2}
 	second := first
 	second.change_count = 1_000_002
 	testing.expect(t, !values_differ(first, second))
 	testing.expect(t, !values_differ(first, first))
-	other := Choice{
-		font             = .Vector,
-		subpixel_order   = .Red_Green_Blue,
-		pointer_theme    = .Of_The_System,
-		grid_fit         = .On,
-		keyboard_layout  = .United_States,
-		appearance       = .Dark,
-		scale            = .Eleven_Eighths,
+	other := Choice {
+		font = .Vector,
+		subpixel_order  = .Red_Green_Blue,
+		pointer_theme   = .Of_The_System,
+		grid_fit        = .On,
+		keyboard_layout = .United_States,
+		appearance      = .Dark,
+		scale = .Eleven_Eighths,
 		tiling_modifier  = .Alt,
 		contrast_mode    = .High,
 		motion_mode      = .Reduced,
@@ -268,16 +275,18 @@ values_differ_compares_the_values_only :: proc(t: ^testing.T) {
 		master_volume    = 50,
 	}
 	other_values := values_of(other)
+
 	for setting in Setting {
-		values := values_of(first)
+		values         := values_of(first)
 		values[setting] = other_values[setting]
 		changed, _, ok := choice_of_values(values)
 		testing.expect(t, ok)
-		changed.change_count = first.change_count
+		changed.change_count  = first.change_count
 		changed.master_volume = first.master_volume
 		testing.expect(t, values_differ(first, changed), "changed setting not detected")
 		testing.expect(t, values_differ(changed, first), "changed setting not detected in reverse")
 	}
+
 	// Master volume alone makes two choices differ.
 	vol_changed := first
 	vol_changed.master_volume = 50
@@ -351,39 +360,45 @@ the_arguments_of_set_refuse_a_value_past_the_enum :: proc(t: ^testing.T) {
 	past_count := 0
 	push_case :: proc(cases: ^[32]Case, count: ^int, item: Case) {
 		cases[count^] = item
-		count^ += 1
+		count^       += 1
 	}
+
 	for word in (u32.[u32(max(Font)) + 1, max(u32) - 1, max(u32), 1 << 16]) {
 		arguments := nothing_given()
 		arguments.font_presence, arguments.font = .Given, Font(word)
-		push_case(&past, &past_count, Case{arguments, .Font, .Bad_Value})
+		push_case(&past, &past_count, Case {arguments, .Font, .Bad_Value})
 	}
+
 	for word in (u32.[u32(max(Keyboard_Layout)) + 1, max(u32) - 1]) {
 		arguments := nothing_given()
 		arguments.keyboard_layout_presence, arguments.keyboard_layout = .Given, Keyboard_Layout(word)
-		push_case(&past, &past_count, Case{arguments, .Keyboard_Layout, .Bad_Value})
+		push_case(&past, &past_count, Case {arguments, .Keyboard_Layout, .Bad_Value})
 	}
+
 	for word in (u8.[0, scale_factor.EIGHTHS_OF_ONE - 1, u8(max(scale_factor.Scale)) + 1, max(u8) - 1, max(u8)]) {
 		arguments := nothing_given()
 		arguments.scale_presence, arguments.scale = .Given, scale_factor.Scale(word)
-		push_case(&past, &past_count, Case{arguments, .Scale, .Bad_Value})
+		push_case(&past, &past_count, Case {arguments, .Scale, .Bad_Value})
 	}
+
 	for presence in (u64.[2, max(u64)]) {
 		wrong := nothing_given()
 		wrong.grid_fit_presence, wrong.grid_fit = module.Presence(presence), .Off
-		push_case(&past, &past_count, Case{wrong, .Grid_Fit, .Bad_Value})
+		push_case(&past, &past_count, Case {wrong, .Grid_Fit, .Bad_Value})
 	}
 
 	// A good value before a bad one changes nothing either.
 	mixed := nothing_given()
 	mixed.font_presence, mixed.font, mixed.appearance_presence, mixed.appearance = .Given, .Spleen, .Given, Appearance(3)
-	push_case(&past, &past_count, Case{mixed, .Appearance, .Bad_Value})
-	push_case(&past, &past_count, Case{nothing_given(), Setting(0), .Nothing_Given})
+	push_case(&past, &past_count, Case {mixed, .Appearance, .Bad_Value})
+	push_case(&past, &past_count, Case {nothing_given(), Setting(0), .Nothing_Given})
+
 	for item in past[:past_count] {
 		changed, refused, problem := choice_of_arguments(current, item.arguments)
 		testing.expect(t, problem == item.problem && refused == item.refused, "unexpected set argument refusal")
 		testing.expect(t, changed == current, "refused call changed choice")
 	}
+
 	// The successes come last: one setting, the others kept, and the count,
 	// the zone and the appearance in force kept.
 	mono := nothing_given()
@@ -397,7 +412,7 @@ the_arguments_of_set_refuse_a_value_past_the_enum :: proc(t: ^testing.T) {
 	expected := current
 	expected.keyboard_layout = .French
 	testing.expect_value(t, changed, expected)
-	each := Set_Arguments{.Given, .Spleen, .Given, .None, .Given, .Of_The_System, .Given, .Off, .Given, .French, .Given, .Light, .Given, .Eleven_Eighths}
+	each := Set_Arguments {.Given, .Spleen, .Given, .None, .Given, .Of_The_System, .Given, .Off, .Given, .French, .Given, .Light, .Given, .Eleven_Eighths}
 	changed, _, problem = choice_of_arguments(current, each)
 	testing.expect_value(t, problem, Set_Problem.None)
 	testing.expect(t, changed.font == .Spleen && changed.subpixel_order == .None && changed.scale == .Eleven_Eighths && changed.zone_offset_minutes == 60 && changed.change_count == 8)
@@ -413,14 +428,16 @@ locale_of :: proc(t: ^testing.T, text: string) -> language_tag.Locale {
 
 // The tags of a full list: LANGUAGE_LIST_CAPACITY distinct languages.
 @(private = "file")
-FULL_TAGS :: [LANGUAGE_LIST_CAPACITY]string{"fr-CA", "fr", "en", "de", "es", "ja", "ar-EG-u-nu-latn", "zh-Hant-TW"}
+FULL_TAGS :: [LANGUAGE_LIST_CAPACITY]string {"fr-CA", "fr", "en", "de", "es", "ja", "ar-EG-u-nu-latn", "zh-Hant-TW"}
 
 @(private = "file")
 full_locales :: proc(t: ^testing.T) -> (locales: [LANGUAGE_LIST_CAPACITY + 1]language_tag.Locale) {
 	tags := FULL_TAGS
+
 	for tag, index in tags {
 		locales[index] = locale_of(t, tag)
 	}
+
 	locales[LANGUAGE_LIST_CAPACITY] = locale_of(t, "it")
 	return locales
 }
@@ -435,32 +452,35 @@ a_language_list_out_of_its_border :: proc(t: ^testing.T) {
 	list, problem, place, _ := language_list_of_locales(locales[:])
 	testing.expect_value(t, problem, Language_List_Problem.Too_Many)
 	testing.expect_value(t, place, LANGUAGE_LIST_CAPACITY)
-	testing.expect(t, list == Language_List{}, "a refused list is the empty list")
+	testing.expect(t, list == Language_List {}, "a refused list is the empty list")
+
 	for count in (u32.[LANGUAGE_LIST_CAPACITY + 1, 0x100, max(u32)]) {
-		damaged := Language_List{count = count}
+		damaged      := Language_List {count = count}
 		problem, _, _ = language_list_valid(damaged)
 		testing.expect(t, problem == .Too_Many, "over-capacity count was not refused")
 	}
+
 	// A damaged record at each place of a full list.
-	for at in 0 ..< LANGUAGE_LIST_CAPACITY {
+	for at in 0..<LANGUAGE_LIST_CAPACITY {
 		damaged, _, _, _ := language_list_of_locales(locales[:LANGUAGE_LIST_CAPACITY])
 		damaged.locales[at].reserved = 1
 		locale_problem: language_tag.Locale_Problem
 		problem, place, locale_problem = language_list_valid(damaged)
 		testing.expect(t, problem == .Bad_Locale && place == at && locale_problem == .Reserved_Not_Zero, "damaged reserved field not caught")
-		damaged.locales[at].reserved = 0
+		damaged.locales[at].reserved    = 0
 		damaged.locales[at].language[0] = 'X'
-		problem, place, locale_problem = language_list_valid(damaged)
+		problem, place, locale_problem  = language_list_valid(damaged)
 		testing.expect(t, problem == .Bad_Locale && place == at && locale_problem == .Bad_Language, "uppercase language not caught")
 	}
-	root := [2]language_tag.Locale{locale_of(t, "fr"), {}}
+
+	root := [2]language_tag.Locale {locale_of(t, "fr"), {}}
 	_, problem, place, _ = language_list_of_locales(root[:])
 	testing.expect(t, problem == .No_Language && place == 1, "the root locale is taken in a list")
-	twice := [3]language_tag.Locale{locale_of(t, "fr"), locale_of(t, "en"), locale_of(t, "FR")}
+	twice := [3]language_tag.Locale {locale_of(t, "fr"), locale_of(t, "en"), locale_of(t, "FR")}
 	_, problem, place, _ = language_list_of_locales(twice[:])
 	testing.expect(t, problem == .Duplicate && place == 2, "a language twice is taken")
 	// The same language with another region is another language.
-	regions := [2]language_tag.Locale{locale_of(t, "fr"), locale_of(t, "fr-CA")}
+	regions         := [2]language_tag.Locale {locale_of(t, "fr"), locale_of(t, "fr-CA")}
 	_, problem, _, _ = language_list_of_locales(regions[:])
 	testing.expect_value(t, problem, Language_List_Problem.None)
 	past, _, _, _ := language_list_of_locales(locales[:2])
@@ -469,7 +489,7 @@ a_language_list_out_of_its_border :: proc(t: ^testing.T) {
 	testing.expect(t, problem == .Record_Past_Count && place == LANGUAGE_LIST_CAPACITY - 1, "a record past the count is taken")
 	past.locales[LANGUAGE_LIST_CAPACITY - 1] = {}
 	past.locales[2].reserved = 1
-	problem, place, _ = language_list_valid(past)
+	problem, place, _        = language_list_valid(past)
 	testing.expect(t, problem == .Record_Past_Count && place == 2, "a byte past the count is taken")
 }
 
@@ -477,14 +497,17 @@ a_language_list_out_of_its_border :: proc(t: ^testing.T) {
 @(test)
 a_language_list_of_0_1_and_8_languages :: proc(t: ^testing.T) {
 	locales := full_locales(t)
+
 	for count in (int.[0, 1, LANGUAGE_LIST_CAPACITY]) {
 		list, problem, _, _ := language_list_of_locales(locales[:count])
 		testing.expect(t, problem == .None, "valid language list count refused")
 		testing.expect_value(t, list.count, u32(count))
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			testing.expect(t, list.locales[index] == locales[index], "the list keeps the order")
 		}
 	}
+
 	empty: Language_List
 	problem, _, _ := language_list_valid(empty)
 	testing.expect_value(t, problem, Language_List_Problem.None)
@@ -505,16 +528,19 @@ a_language_list_changed_by_the_window :: proc(t: ^testing.T) {
 	testing.expect(t, problem == .Duplicate && same == list, "a language twice is added")
 	same, problem = language_list_add(list, {})
 	testing.expect(t, problem == .No_Language && same == list, "the root locale is added")
-	damaged := locale_of(t, "de")
+	damaged         := locale_of(t, "de")
 	damaged.reserved = 1
-	same, problem = language_list_add(list, damaged)
+	same, problem    = language_list_add(list, damaged)
 	testing.expect(t, problem == .Bad_Locale && same == list, "a damaged record is added")
+
 	for place in (int.[-1, 0, 2, 3, max(int)]) {
 		testing.expect(t, language_list_move_up(list, place) == list, "invalid move up changed list")
 	}
+
 	for place in (int.[-1, 2, max(int)]) {
 		testing.expect(t, language_list_remove(list, place) == list, "invalid remove changed list")
 	}
+
 	moved := language_list_move_up(list, 1)
 	testing.expect(t, moved.locales[0] == locale_of(t, "fr") && moved.locales[1] == locale_of(t, "en"), "fr moves before en")
 	removed := language_list_remove(moved, 0)
@@ -522,9 +548,9 @@ a_language_list_changed_by_the_window :: proc(t: ^testing.T) {
 	testing.expect(t, removed.locales[0] == locale_of(t, "en") && removed.locales[1] == {}, "en moves up, and the place after it is zero")
 	problem, _, _ = language_list_valid(removed)
 	testing.expect_value(t, problem, Language_List_Problem.None)
-	locales := full_locales(t)
+	locales       := full_locales(t)
 	full, _, _, _ := language_list_of_locales(locales[:LANGUAGE_LIST_CAPACITY])
-	same, problem = language_list_add(full, locale_of(t, "it"))
+	same, problem  = language_list_add(full, locale_of(t, "it"))
 	testing.expect(t, problem == .Too_Many && same == full, "a ninth language is added")
 }
 
@@ -547,12 +573,14 @@ the_language_list_on_the_page :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect(t, choice.languages == written.languages, "the page gives back the list")
 	testing.expect(t, values_differ(defaults, choice), "a change of the list alone")
+
 	for count in (u32.[LANGUAGE_LIST_CAPACITY + 1, max(u32)]) {
-		page.language_count = count
+		page.language_count  = count
 		refused, refused_ok := read(&page)
 		testing.expect(t, !refused_ok, "over-capacity language page was accepted")
-		testing.expect(t, refused.languages == Language_List{} && values_of(refused) == values_of(choice_default()), "a refused page gives the defaults")
+		testing.expect(t, refused.languages == Language_List {} && values_of(refused) == values_of(choice_default()), "a refused page gives the defaults")
 	}
+
 	page.language_count = LANGUAGE_LIST_CAPACITY
 	page.languages[3].numbering_system = language_tag.Numbering_System(255)
 	_, ok = read(&page)
@@ -578,6 +606,7 @@ the_pass_of_a_word :: proc(t: ^testing.T) {
 		_, ok := pass_of_word(word)
 		testing.expect(t, !ok, "invalid pass word was accepted")
 	}
+
 	for pass in Pass {
 		read_pass, ok := pass_of_word(u64(pass))
 		testing.expect(t, ok && read_pass == pass)
@@ -597,16 +626,19 @@ the_answer_to_a_start_of_settings :: proc(t: ^testing.T) {
 			testing.expect(t, start_answer(asked, true, running_pass) != .Start, "second process started while one runs")
 		}
 	}
+
 	for running_pass in (Pass.[.Boot, .Appearance_Next, .Keyboard_Layout_Set]) {
 		testing.expect_value(t, start_answer(.Window, true, running_pass), Start_Answer.Wait_For_Pass)
 		testing.expect_value(t, start_answer(.Boot, true, running_pass), Start_Answer.Refuse)
 		testing.expect_value(t, start_answer(.Appearance_Next, true, running_pass), Start_Answer.Refuse)
 		testing.expect_value(t, start_answer(.Keyboard_Layout_Set, true, running_pass), Start_Answer.Refuse)
 	}
+
 	testing.expect_value(t, start_answer(.Window, true, .Window), Start_Answer.Raise_Window)
 	testing.expect_value(t, start_answer(.Appearance_Next, true, .Window), Start_Answer.Raise_Window_At_Appearance)
 	testing.expect_value(t, start_answer(.Boot, true, .Window), Start_Answer.Refuse)
 	testing.expect_value(t, start_answer(.Keyboard_Layout_Set, true, .Window), Start_Answer.Refuse)
+
 	for asked in Pass {
 		for running_pass in Pass {
 			testing.expect_value(t, start_answer(asked, false, running_pass), Start_Answer.Start)
@@ -621,6 +653,7 @@ the_next_appearance_cycles :: proc(t: ^testing.T) {
 	testing.expect_value(t, appearance_next(.Auto), Appearance.Dark)
 	testing.expect_value(t, appearance_next(.Dark), Appearance.Light)
 	testing.expect_value(t, appearance_next(.Light), Appearance.Auto)
+
 	for appearance in Appearance {
 		testing.expect(t, appearance_next(appearance) != appearance)
 		testing.expect_value(t, appearance_next(appearance_next(appearance_next(appearance))), appearance)
@@ -637,59 +670,67 @@ a_kept_word_that_its_border_refuses_holds_as_no_choice :: proc(t: ^testing.T) {
 	empty_choice, empty_zone, empty_layers := choice_of_kept({}, nil, false)
 	testing.expect(t, !values_differ(empty_choice, choice_default()))
 	testing.expect_value(t, empty_zone, i32(0))
+
 	for setting in Setting {
 		testing.expect_value(t, empty_layers.values[setting], chosen_values.Layer.Contract_Default)
 	}
+
 	buffer: [chosen_values.HEADER_SIZE + 8 * chosen_values.ENTRY_SIZE]u8
+
 	for refused in (u64.[u64(max(Font)) + 1, 255, u64(max(u32)), u64(max(u32)) + 1, max(u64)]) {
-		entries := [2]chosen_values.Change{{name = "font", kind = .Choose, value = refused}, {name = "appearance", kind = .Choose, value = u64(Appearance.Light)}}
+		entries := [2]chosen_values.Change {{name = "font", kind = .Choose, value = refused}, {name = "appearance", kind = .Choose, value = u64(Appearance.Light)}}
 		written, problem := chosen_values.write_record({}, entries[:], buffer[:])
 		testing.expect_value(t, problem, chosen_values.Record_Problem.None)
-		record, _ := chosen_values.read_record(buffer[:written])
+		record, _         := chosen_values.read_record(buffer[:written])
 		choice, _, layers := choice_of_kept(record, nil, false)
 		testing.expect(t, choice.font == .Vector && layers.values[.Font] == .Contract_Default, "invalid font word was accepted")
 		testing.expect_value(t, choice.appearance, Appearance.Light)
 		testing.expect_value(t, layers.values[.Appearance], chosen_values.Layer.Chosen)
 	}
+
 	for scale_word in (u64.[0, 7, 17, max(u64)]) {
-		entries := [1]chosen_values.Change{{name = "scale", kind = .Choose, value = scale_word}}
+		entries    := [1]chosen_values.Change {{name = "scale", kind = .Choose, value = scale_word}}
 		written, _ := chosen_values.write_record({}, entries[:], buffer[:])
-		record, _ := chosen_values.read_record(buffer[:written])
+		record, _  := chosen_values.read_record(buffer[:written])
 		choice, _, layers := choice_of_kept(record, nil, false)
 		testing.expect(t, choice.scale == scale_factor.DEFAULT && layers.values[.Scale] == .Contract_Default, "invalid scale word was accepted")
 	}
+
 	minus_fifteen := word_of_minutes(-15)
+
 	for zone_word in (u64.[word_of_minutes(i64(ZONE_OFFSET_MINUTES_LEAST) - 15), word_of_minutes(i64(ZONE_OFFSET_MINUTES_MOST) + 15), 7, minus_fifteen + 1, max(u64) - 100]) {
-		entries := [1]chosen_values.Change{{name = TIME_ZONE_NAME, kind = .Choose, value = zone_word}}
-		written, _ := chosen_values.write_record({}, entries[:], buffer[:])
-		record, _ := chosen_values.read_record(buffer[:written])
+		entries         := [1]chosen_values.Change {{name = TIME_ZONE_NAME, kind = .Choose, value = zone_word}}
+		written, _      := chosen_values.write_record({}, entries[:], buffer[:])
+		record, _       := chosen_values.read_record(buffer[:written])
 		_, zone, layers := choice_of_kept(record, nil, false)
 		testing.expect(t, zone == 0 && layers.time_zone == .Contract_Default, "invalid zone word was accepted")
 	}
+
 	for zone in (i32.[ZONE_OFFSET_MINUTES_LEAST, -15, 0, 345, ZONE_OFFSET_MINUTES_MOST]) {
-		entries := [1]chosen_values.Change{{name = TIME_ZONE_NAME, kind = .Choose, value = word_of_minutes(i64(zone))}}
+		entries    := [1]chosen_values.Change {{name = TIME_ZONE_NAME, kind = .Choose, value = word_of_minutes(i64(zone))}}
 		written, _ := chosen_values.write_record({}, entries[:], buffer[:])
-		record, _ := chosen_values.read_record(buffer[:written])
+		record, _  := chosen_values.read_record(buffer[:written])
 		_, read_zone, layers := choice_of_kept(record, nil, false)
 		testing.expect(t, read_zone == zone && layers.time_zone == .Chosen, "valid zone was refused")
 	}
+
 	// A language list: whole, cut by one byte, with a count past 8, with a
 	// language twice.
-	locales := full_locales(t)
+	locales       := full_locales(t)
 	list, _, _, _ := language_list_of_locales(locales[:2])
-	list_bytes := transmute([size_of(Language_List)]u8)list
+	list_bytes    := transmute([size_of(Language_List)]u8) list
 	choice, _, layers := choice_of_kept({}, list_bytes[:], true)
 	testing.expect(t, choice.languages == list && layers.languages == .Chosen)
 	_, _, cut_layers := choice_of_kept({}, list_bytes[:len(list_bytes) - 1], true)
 	testing.expect_value(t, cut_layers.languages, chosen_values.Layer.Contract_Default)
-	past := list
-	past.count = LANGUAGE_LIST_CAPACITY + 1
-	past_bytes := transmute([size_of(Language_List)]u8)past
+	past       := list
+	past.count  = LANGUAGE_LIST_CAPACITY + 1
+	past_bytes := transmute([size_of(Language_List)]u8) past
 	past_choice, _, past_layers := choice_of_kept({}, past_bytes[:], true)
-	testing.expect(t, past_choice.languages == Language_List{} && past_layers.languages == .Contract_Default)
+	testing.expect(t, past_choice.languages == Language_List {} && past_layers.languages == .Contract_Default)
 	twice := list
-	twice.locales[1] = twice.locales[0]
-	twice_bytes := transmute([size_of(Language_List)]u8)twice
+	twice.locales[1]    = twice.locales[0]
+	twice_bytes        := transmute([size_of(Language_List)]u8) twice
 	_, _, twice_layers := choice_of_kept({}, twice_bytes[:], true)
 	testing.expect_value(t, twice_layers.languages, chosen_values.Layer.Contract_Default)
 	_, _, absent_layers := choice_of_kept({}, list_bytes[:], false)
@@ -703,7 +744,7 @@ a_kept_word_that_its_border_refuses_holds_as_no_choice :: proc(t: ^testing.T) {
 @(test)
 a_change_records_what_changed_and_what_the_act_names :: proc(t: ^testing.T) {
 	before := choice_default()
-	same := kept_changes_of(before, 0, before, 0)
+	same   := kept_changes_of(before, 0, before, 0)
 	testing.expect_value(t, same.count, 0)
 	testing.expect(t, !same.languages_changed)
 	// The default font, named: one choice, of the default, which reads back
@@ -714,8 +755,8 @@ a_change_records_what_changed_and_what_the_act_names :: proc(t: ^testing.T) {
 	testing.expect_value(t, explicit.count, 1)
 	testing.expect(t, explicit.changes[0].name == descriptions[.Font].name && explicit.changes[0].value == u64(values_of(before)[.Font]))
 	explicit_buffer: [chosen_values.HEADER_SIZE + 8 * chosen_values.ENTRY_SIZE]u8
-	explicit_written, _ := chosen_values.write_record({}, explicit.changes[:explicit.count], explicit_buffer[:])
-	explicit_record, _ := chosen_values.read_record(explicit_buffer[:explicit_written])
+	explicit_written, _   := chosen_values.write_record({}, explicit.changes[:explicit.count], explicit_buffer[:])
+	explicit_record, _    := chosen_values.read_record(explicit_buffer[:explicit_written])
 	_, _, explicit_layers := choice_of_kept(explicit_record, nil, false)
 	testing.expect_value(t, explicit_layers.values[.Font], chosen_values.Layer.Chosen)
 	testing.expect_value(t, explicit_layers.values[.Scale], chosen_values.Layer.Contract_Default)
@@ -727,10 +768,10 @@ a_change_records_what_changed_and_what_the_act_names :: proc(t: ^testing.T) {
 	testing.expect(t, given_not_chosen({time_zone = true}, explicit_layers))
 	zone_named := kept_changes_of(before, 0, before, 0, {time_zone = true})
 	testing.expect(t, zone_named.count == 1 && zone_named.changes[0].name == TIME_ZONE_NAME && zone_named.changes[0].value == 0)
-	after := before
-	after.font = .Spleen
+	after      := before
+	after.font  = .Spleen
 	after.scale = .Eleven_Eighths
-	changed := kept_changes_of(before, 0, after, -210)
+	changed    := kept_changes_of(before, 0, after, -210)
 	testing.expect_value(t, changed.count, 3)
 	buffer: [chosen_values.HEADER_SIZE + 8 * chosen_values.ENTRY_SIZE]u8
 	written, problem := chosen_values.write_record({}, changed.changes[:changed.count], buffer[:])
@@ -767,40 +808,46 @@ a_presentation_record_is_read_at_its_border :: proc(t: ^testing.T) {
 	refused_count := 0
 	push_words :: proc(items: ^[16][PRESENTATION_WORDS]u64, count: ^int, words: [PRESENTATION_WORDS]u64) {
 		items[count^] = words
-		count^ += 1
+		count^       += 1
 	}
+
 	for shift in (u64.[0, 8, 16, 24]) {
-		words := good
+		words   := good
 		words[0] = (words[0] &~ (0xFF << shift)) | (0xFE << shift)
 		push_words(&refused, &refused_count, words)
 	}
-	past := good
+
+	past    := good
 	past[0] |= u64(1) << 32
 	push_words(&refused, &refused_count, past)
+
 	for zone in (i64.[7, i64(ZONE_OFFSET_MINUTES_LEAST) - 15, i64(ZONE_OFFSET_MINUTES_MOST) + 15, min(i64)]) {
-		words := good
+		words   := good
 		words[1] = u64(zone)
 		push_words(&refused, &refused_count, words)
 	}
+
 	no_language := good
 	no_language[2], no_language[3] = 0, 1
 	push_words(&refused, &refused_count, no_language)
-	upper := good
-	upper_bytes := [8]u8{'F', 'R', 0, 0, 0, 0, 0, 0}
-	upper[2] = transmute(u64)upper_bytes
+	upper       := good
+	upper_bytes := [8]u8 {'F', 'R', 0, 0, 0, 0, 0, 0}
+	upper[2]     = transmute(u64) upper_bytes
 	push_words(&refused, &refused_count, upper)
-	long := good
+	long   := good
 	long[2] = max(u64)
 	push_words(&refused, &refused_count, long)
+
 	for words in refused[:refused_count] {
 		choice, ok := presentation_of_words(words, .Ten_Eighths)
 		testing.expect(t, !ok && !values_differ(choice, choice_default()), "invalid presentation words were accepted")
 	}
+
 	zeros, zeros_ok := presentation_of_words({}, .Ten_Eighths)
 	testing.expect(t, zeros_ok && zeros.languages.count == 0 && zeros.zone_offset_minutes == 0)
 	chosen := choice_default()
 	chosen.font, chosen.grid_fit, chosen.subpixel_order = .Spleen, .Off, .None
-	chosen.pointer_theme, chosen.keyboard_layout = .Of_The_System, .French
+	chosen.pointer_theme, chosen.keyboard_layout        = .Of_The_System, .French
 	chosen.appearance_in_force, chosen.zone_offset_minutes = .Light, ZONE_OFFSET_MINUTES_MOST
 	locales := full_locales(t)
 	chosen.languages, _, _, _ = language_list_of_locales(locales[:3])
@@ -821,10 +868,10 @@ Plan_Storage :: struct {
 // plan_of writes the defaults and the locks of a plan of one owner.
 @(private = "file")
 plan_of :: proc(storage: ^Plan_Storage, defaults, locks: []chosen_values.Change) -> (plan: plan_values.Owner_Values) {
-	written, _ := chosen_values.write_record({}, defaults, storage.defaults_bytes[:])
+	written, _      := chosen_values.write_record({}, defaults, storage.defaults_bytes[:])
 	plan.defaults, _ = chosen_values.read_record(storage.defaults_bytes[:written])
-	written, _ = chosen_values.write_record({}, locks, storage.locks_bytes[:])
-	plan.locks, _ = chosen_values.read_record(storage.locks_bytes[:written])
+	written, _       = chosen_values.write_record({}, locks, storage.locks_bytes[:])
+	plan.locks, _    = chosen_values.read_record(storage.locks_bytes[:written])
 	return plan
 }
 
@@ -835,12 +882,12 @@ plan_of :: proc(storage: ^Plan_Storage, defaults, locks: []chosen_values.Change)
 @(test)
 a_lock_hides_a_choice_and_a_plan_default_holds_under_none :: proc(t: ^testing.T) {
 	buffer: [chosen_values.HEADER_SIZE + 8 * chosen_values.ENTRY_SIZE]u8
-	chosen_entries := [2]chosen_values.Change{{name = "font", kind = .Choose, value = u64(Font.Spleen)}, {name = "appearance", kind = .Choose, value = u64(Appearance.Light)}}
-	written, _ := chosen_values.write_record({}, chosen_entries[:], buffer[:])
-	record, _ := chosen_values.read_record(buffer[:written])
+	chosen_entries := [2]chosen_values.Change {{name = "font", kind = .Choose, value = u64(Font.Spleen)}, {name = "appearance", kind = .Choose, value = u64(Appearance.Light)}}
+	written, _     := chosen_values.write_record({}, chosen_entries[:], buffer[:])
+	record, _      := chosen_values.read_record(buffer[:written])
 	storage: Plan_Storage
-	plan_defaults := [3]chosen_values.Change{{name = "grid_fit", kind = .Choose, value = u64(Grid_Fit.Off)}, {name = "appearance", kind = .Choose, value = u64(Appearance.Dark)}, {name = "scale", kind = .Choose, value = 99}}
-	plan_locks := [2]chosen_values.Change{{name = "font", kind = .Choose, value = u64(Font.Vector)}, {name = TIME_ZONE_NAME, kind = .Choose, value = 7}}
+	plan_defaults := [3]chosen_values.Change {{name = "grid_fit", kind = .Choose, value = u64(Grid_Fit.Off)}, {name = "appearance", kind = .Choose, value = u64(Appearance.Dark)}, {name = "scale", kind = .Choose, value = 99}}
+	plan_locks    := [2]chosen_values.Change {{name = "font", kind = .Choose, value = u64(Font.Vector)}, {name = TIME_ZONE_NAME, kind = .Choose, value = 7}}
 	plan := plan_of(&storage, plan_defaults[:], plan_locks[:])
 	choice, zone, layers := choice_of_kept(record, nil, false, plan)
 	testing.expect(t, choice.font == .Vector && layers.values[.Font] == .Locked)
@@ -858,25 +905,27 @@ a_lock_hides_a_choice_and_a_plan_default_holds_under_none :: proc(t: ^testing.T)
 @(test)
 a_call_that_gives_a_locked_setting_is_named :: proc(t: ^testing.T) {
 	storage: Plan_Storage
-	plan_locks := [2]chosen_values.Change{{name = "appearance", kind = .Choose, value = u64(Appearance.Dark)}, {name = "scale", kind = .Choose, value = 16}}
-	plan := plan_of(&storage, nil, plan_locks[:])
+	plan_locks := [2]chosen_values.Change {{name = "appearance", kind = .Choose, value = u64(Appearance.Dark)}, {name = "scale", kind = .Choose, value = 16}}
+	plan       := plan_of(&storage, nil, plan_locks[:])
 	presences: [Setting]module.Presence
 	_, found := first_locked(plan, presences)
 	testing.expect(t, !found)
-	presences[.Font] = .Given
+	presences[.Font]       = .Given
 	presences[.Appearance] = module.Presence(2)
-	presences[.Scale] = module.Presence(max(u64))
+	presences[.Scale]      = module.Presence(max(u64))
 	_, found = first_locked(plan, presences)
 	testing.expect(t, !found)
-	presences[.Scale] = .Given
+	presences[.Scale]     = .Given
 	setting, scale_found := first_locked(plan, presences)
 	testing.expect(t, scale_found && setting == .Scale)
 	presences[.Appearance] = .Given
-	setting, found = first_locked(plan, presences)
+	setting, found         = first_locked(plan, presences)
 	testing.expect(t, found && setting == .Appearance)
+
 	for &presence in presences {
 		presence = .Given
 	}
+
 	_, found = first_locked({}, presences)
 	testing.expect(t, !found)
 }
@@ -889,13 +938,13 @@ a_call_that_gives_a_locked_setting_is_named :: proc(t: ^testing.T) {
 a_change_that_meets_a_lock_is_refused_at_every_door :: proc(t: ^testing.T) {
 	before := choice_default()
 	bytes: [chosen_values.HEADER_SIZE + 4 * chosen_values.ENTRY_SIZE]u8
-	font_word := u64(values_of(before)[.Font])
-	locks := [3]chosen_values.Change{{name = descriptions[.Font].name, kind = .Choose, value = font_word}, {name = TIME_ZONE_NAME, kind = .Choose, value = 60}, {name = descriptions[.Grid_Fit].name, kind = .Choose, value = 99}}
+	font_word  := u64(values_of(before)[.Font])
+	locks      := [3]chosen_values.Change {{name = descriptions[.Font].name, kind = .Choose, value = font_word}, {name = TIME_ZONE_NAME, kind = .Choose, value = 60}, {name = descriptions[.Grid_Fit].name, kind = .Choose, value = 99}}
 	written, _ := chosen_values.write_record({}, locks[:], bytes[:])
-	record, _ := chosen_values.read_record(bytes[:written])
-	plan := plan_values.Owner_Values{locks = record}
-	after := before
-	after.font = .Spleen
+	record, _  := chosen_values.read_record(bytes[:written])
+	plan       := plan_values.Owner_Values {locks = record}
+	after      := before
+	after.font  = .Spleen
 	setting, zone, locked := change_locked(plan, before, 0, after, 0, {})
 	testing.expect(t, locked && !zone && setting == .Font)
 	named: Given
@@ -906,12 +955,12 @@ a_change_that_meets_a_lock_is_refused_at_every_door :: proc(t: ^testing.T) {
 	testing.expect(t, moved && zone_locked)
 	_, _, zone_named := change_locked(plan, before, 0, before, 0, {time_zone = true})
 	testing.expect(t, zone_named)
-	other := before
+	other      := before
 	other.scale = .Eleven_Eighths
 	_, _, other_locked := change_locked(plan, before, 0, other, 0, {})
 	testing.expect(t, !other_locked)
-	grid := before
-	grid.grid_fit = grid.grid_fit == .On ? .Off : .On
+	grid         := before
+	grid.grid_fit = grid.grid_fit == .On ? .Off: .On
 	_, _, grid_locked := change_locked(plan, before, 0, grid, 0, {})
 	testing.expect(t, !grid_locked)
 	_, _, none_locked := change_locked({}, before, 0, after, -210, {time_zone = true})
@@ -952,16 +1001,19 @@ keyboard_layout_requests :: proc(t: ^testing.T) {
 		_, valid := keyboard_layout_request({word, 1})
 		testing.expect(t, !valid)
 	}
+
 	for word in (u64.[2, 1 << 32, max(u64)]) {
 		_, valid := keyboard_layout_request({0, word})
 		testing.expect(t, !valid)
 	}
-	for index in 2 ..< 7 {
-		values := [7]u64{1, 1}
+
+	for index in 2..<7 {
+		values       := [7]u64 {1, 1}
 		values[index] = 1
-		_, valid := keyboard_layout_request(values)
+		_, valid     := keyboard_layout_request(values)
 		testing.expect(t, !valid)
 	}
+
 	request_page: Page
 	request_layout(&request_page, .French)
 	reading, started := pending_layout(&request_page)
@@ -972,11 +1024,13 @@ keyboard_layout_requests :: proc(t: ^testing.T) {
 	testing.expect(t, queued && replacement == .Dvorak)
 	layout_applied(&request_page, replacement)
 	testing.expect(t, request_page.requested_layout == 0)
+
 	for word in (u32.[0, 17, max(u32)]) {
 		request_page.requested_layout = word
 		_, valid := take_requested_layout(&request_page)
 		testing.expect(t, !valid && request_page.requested_layout == 0)
 	}
+
 	for target in Keyboard_Layout {
 		hint, allowed := keyboard_layout_request({u64(target), 0})
 		testing.expect(t, allowed == (target == .United_States || target == .French))
@@ -997,10 +1051,12 @@ keyboard_layout_requests :: proc(t: ^testing.T) {
 @(test)
 desktop_settings_defaults_and_persistence :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(Keyboard_Layout), 16)
+
 	for layout in Keyboard_Layout {
 		testing.expect(t, value_valid(.Keyboard_Layout, u32(layout)), "keyboard layout should be valid")
 		testing.expect(t, len(value_name_of(.Keyboard_Layout, u32(layout))) > 0, "keyboard layout should have a name")
 	}
+
 	testing.expect(t, !value_valid(.Keyboard_Layout, 16))
 	testing.expect_value(t, value_name_of(.Keyboard_Layout, 16), "")
 
@@ -1035,19 +1091,19 @@ desktop_settings_defaults_and_persistence :: proc(t: ^testing.T) {
 
 	// Page round-trip with non-default desktop settings and master volume.
 	custom := defaults
-	custom.keyboard_layout = .Dvorak
-	custom.contrast_mode = .High
-	custom.motion_mode = .Reduced
-	custom.pointer_size = .Extra_Large
+	custom.keyboard_layout  = .Dvorak
+	custom.contrast_mode    = .High
+	custom.motion_mode      = .Reduced
+	custom.pointer_size     = .Extra_Large
 	custom.scroll_direction = .Natural
-	custom.primary_button = .Right
-	custom.focus_policy = .Follow_Pointer
-	custom.window_gap = 24
-	custom.pointer_speed = .Very_Fast
-	custom.sticky_keys = .On
-	custom.slow_keys_ms = .Medium
-	custom.audio_muted = .On
-	custom.master_volume = 42
+	custom.primary_button   = .Right
+	custom.focus_policy     = .Follow_Pointer
+	custom.window_gap       = 24
+	custom.pointer_speed    = .Very_Fast
+	custom.sticky_keys      = .On
+	custom.slow_keys_ms     = .Medium
+	custom.audio_muted      = .On
+	custom.master_volume    = 42
 
 	page: Page
 	write(&page, custom, 0, .Dark)
@@ -1059,7 +1115,7 @@ desktop_settings_defaults_and_persistence :: proc(t: ^testing.T) {
 
 	// Master volume > 100 refuses the page.
 	page.master_volume = 101
-	_, bad_vol_ok := read(&page)
+	_, bad_vol_ok     := read(&page)
 	testing.expect(t, !bad_vol_ok)
 
 	// Kept record persistence for all new settings + master_volume.
@@ -1077,8 +1133,8 @@ desktop_settings_defaults_and_persistence :: proc(t: ^testing.T) {
 	testing.expect_value(t, layers.master_volume, chosen_values.Layer.Chosen)
 
 	// Invalid master_volume in kept record falls back to default.
-	bad_entries := [1]chosen_values.Change{{name = MASTER_VOLUME_NAME, kind = .Choose, value = 101}}
-	written, _ = chosen_values.write_record({}, bad_entries[:], buffer[:])
+	bad_entries   := [1]chosen_values.Change {{name = MASTER_VOLUME_NAME, kind = .Choose, value = 101}}
+	written, _     = chosen_values.write_record({}, bad_entries[:], buffer[:])
 	bad_record, _ := chosen_values.read_record(buffer[:written])
 	bad_choice, _, bad_layers := choice_of_kept(bad_record, nil, false)
 	testing.expect_value(t, bad_choice.master_volume, MASTER_VOLUME_DEFAULT)
@@ -1089,15 +1145,15 @@ desktop_settings_defaults_and_persistence :: proc(t: ^testing.T) {
 // bytes, and a new read of those bytes gives the same choice.
 chosen_settings_survive_a_record_round_trip :: proc(t: ^testing.T) {
 	defaults := choice_default()
-	chosen := defaults
+	chosen   := defaults
 	chosen.keyboard_layout = .French
-	chosen.window_gap = 24
-	chosen.focus_policy = .Follow_Pointer
-	chosen.pointer_speed = .Fast
-	chosen.master_volume = 65
-	chosen.audio_muted = .On
-	chosen.repeat_delay = 327
-	chosen.repeat_rate = 37
+	chosen.window_gap      = 24
+	chosen.focus_policy    = .Follow_Pointer
+	chosen.pointer_speed   = .Fast
+	chosen.master_volume   = 65
+	chosen.audio_muted     = .On
+	chosen.repeat_delay    = 327
+	chosen.repeat_rate     = 37
 	kept := kept_changes_of(defaults, 0, chosen, 0)
 	testing.expect_value(t, kept.count, 8)
 
@@ -1150,8 +1206,8 @@ continuous_window_gap_and_open_category :: proc(t: ^testing.T) {
 	}
 
 	// Out-of-range window_gap (> 64) in kept record falls back to default 0.
-	bad_entries := [1]chosen_values.Change{{name = WINDOW_GAP_NAME, kind = .Choose, value = 65}}
-	written, _ := chosen_values.write_record({}, bad_entries[:], buffer[:])
+	bad_entries   := [1]chosen_values.Change {{name = WINDOW_GAP_NAME, kind = .Choose, value = 65}}
+	written, _    := chosen_values.write_record({}, bad_entries[:], buffer[:])
 	bad_record, _ := chosen_values.read_record(buffer[:written])
 	bad_choice, _, bad_layers := choice_of_kept(bad_record, nil, false)
 	testing.expect_value(t, bad_choice.window_gap, WINDOW_GAP_DEFAULT)
@@ -1162,6 +1218,7 @@ continuous_window_gap_and_open_category :: proc(t: ^testing.T) {
 		parsed, ok := open_category_of_word(u64(cat))
 		testing.expect(t, ok && parsed == cat)
 	}
+
 	for bad_word in (u64.[u64(max(Open_Category)) + 1, 255, max(u64)]) {
 		_, ok := open_category_of_word(bad_word)
 		testing.expect(t, !ok)
@@ -1189,10 +1246,11 @@ repeat_number_edges :: proc(t: ^testing.T) {
 	testing.expect(t, choice.repeat_delay == 200 && choice.repeat_rate == 50)
 	testing.expect(t, !setting_borders[.Repeat_Delay](u64(max(u32)) + 1))
 	testing.expect(t, !setting_borders[.Repeat_Rate](max(u64)))
+
 	for delay in (u32.[1, 257, max(u32)]) {
 		for rate in (u32.[0, 1, 256, REPEAT_RATE_MAX]) {
 			choice.repeat_delay = delay
-			choice.repeat_rate = rate
+			choice.repeat_rate  = rate
 			page: Page
 			write(&page, choice, 0, .Dark)
 			read_back, ok := read(&page)

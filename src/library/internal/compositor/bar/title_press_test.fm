@@ -10,9 +10,10 @@ _ft :: #import "std:testing"
 @(test)
 a_double_press_ends_at_its_time_bound :: proc(t: ^testing.T) {
 	cases := (struct {
-		second:   u64,
-		expected: bool,
-	}).[{1000, true}, {1000 + DOUBLE_PRESS_MILLISECONDS, true}, {1000 + DOUBLE_PRESS_MILLISECONDS + 1, false}, {999, false}, {max(u64), false}]
+			second:   u64,
+			expected: bool,
+		}).[{1000, true}, {1000 + DOUBLE_PRESS_MILLISECONDS, true}, {1000 + DOUBLE_PRESS_MILLISECONDS + 1, false}, {999, false}, {max(u64), false}]
+
 	for item in cases {
 		state: Double_Press
 		testing.expect(t, !double_press_take(&state, 1000, 50, 10, 3))
@@ -25,9 +26,9 @@ a_double_press_ends_at_its_time_bound :: proc(t: ^testing.T) {
 @(test)
 a_double_press_ends_at_its_distance_bound :: proc(t: ^testing.T) {
 	cases := (struct {
-		dx, dy:   int,
-		expected: bool,
-	}).[
+			dx, dy:   int,
+			expected: bool,
+		}).[
 		{0, 0, true},
 		{PRESS_STILL_DISTANCE, 0, true},
 		{-PRESS_STILL_DISTANCE, PRESS_STILL_DISTANCE, true},
@@ -35,6 +36,7 @@ a_double_press_ends_at_its_distance_bound :: proc(t: ^testing.T) {
 		{0, -PRESS_STILL_DISTANCE - 1, false},
 		{-PRESS_STILL_DISTANCE - 1, -PRESS_STILL_DISTANCE - 1, false},
 	]
+
 	for item in cases {
 		state: Double_Press
 		testing.expect(t, !double_press_take(&state, 0, 100, 100, 1))

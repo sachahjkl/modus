@@ -39,13 +39,14 @@ a_replacement_in_another_unit_fails_the_check :: proc(t: ^testing.T) {
 	bytes := value_kinds.integer_unit_detail(value_kinds.size_in(.Bytes))
 	imported_storage, same_storage, other_storage, plain_storage: [1024]u8
 	imported := module_with_one_integer(imported_storage[:], pages)
-	same := module_with_one_integer(same_storage[:], pages)
-	other := module_with_one_integer(other_storage[:], bytes)
-	plain := module_with_one_integer(plain_storage[:], 0)
+	same     := module_with_one_integer(same_storage[:], pages)
+	other    := module_with_one_integer(other_storage[:], bytes)
+	plain    := module_with_one_integer(plain_storage[:], 0)
 
 	difference, _, _, _ := module.functions_compare(imported, 1, same, 1)
 	testing.expect_value(t, difference, module.Difference.None)
-	replacements := [2][]u8{other, plain}
+	replacements := [2][]u8 {other, plain}
+
 	for replacement in replacements {
 		parameter: u32
 		difference, parameter, _, _ = module.functions_compare(imported, 1, replacement, 1)
@@ -54,7 +55,7 @@ a_replacement_in_another_unit_fails_the_check :: proc(t: ^testing.T) {
 	}
 
 	// The sentence of the loader names the two units.
-	error := module.Load_Error{stage = u32(module.Load_Stage.Check)}
+	error := module.Load_Error {stage = u32(module.Load_Stage.Check)}
 	diff: module.Difference
 	diff, error.parameter, error.expected, error.found = module.functions_compare(imported, 1, other, 1)
 	error.difference = u32(diff)
@@ -63,7 +64,7 @@ a_replacement_in_another_unit_fails_the_check :: proc(t: ^testing.T) {
 	module.name_set(&error.replacement.name, "pager_in_bytes")
 	module.name_set(&error.export, "reserve")
 	buffer: [512]u8
-	writer := Writer{buffer = buffer[:]}
+	writer := Writer {buffer = buffer[:]}
 	load_error_text(&writer, &error)
 	text := written(&writer)
 	testing.expect(t, strings.contains(text, "export reserve of pager_in_bytes: parameter 1 is Integer in bytes, pager has Integer in pages"), "sentence did not name both units")

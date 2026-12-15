@@ -46,27 +46,27 @@ DEVELOPMENT_MODULE_NAME_DIGITS :: 16
 // number of the part in value_word, from 0 (plan_rows_of_entry). The border
 // joins them into one entry (plan_of_rows).
 Plan_Entry_Row :: struct {
-	kind_word:            i64,
-	role_word:            i64,
-	start_grants_mask:    i64,
-	store_rights_word:    i64,
-	module_hash:          value_kinds.Hash_Field,
+	kind_word:         i64,
+	role_word:         i64,
+	start_grants_mask: i64,
+	store_rights_word: i64,
+	module_hash:       value_kinds.Hash_Field,
 	interposed_over_hash: value_kinds.Hash_Field,
-	recipe_hash:          value_kinds.Hash_Field,
-	name:                 [64]u8,
-	value_word:           i64, // A Value of the kind Word: the word of the field. Of the kind Text: the number of the part of the text in this row, from 0.
-	value_layer_word:     i64, // A Value: Plan_Default (1) or Locked (3).
-	value_kind_word:      i64, // A Value: Word (1) or Text (2) (chosen_values.Entry_Kind); 0 for another kind of entry.
-	value_text:           [40]u8, // A Value of the kind Text: one part of its text, PLAN_ROW_TEXT_BYTES bytes but in its last part, then zero bytes.
+	recipe_hash: value_kinds.Hash_Field,
+	name:        [64]u8,
+	value_word:  i64, // A Value of the kind Word: the word of the field. Of the kind Text: the number of the part of the text in this row, from 0.
+	value_layer_word: i64, // A Value: Plan_Default (1) or Locked (3).
+	value_kind_word:  i64, // A Value: Word (1) or Text (2) (chosen_values.Entry_Kind); 0 for another kind of entry.
+	value_text:       [40]u8, // A Value of the kind Text: one part of its text, PLAN_ROW_TEXT_BYTES bytes but in its last part, then zero bytes.
 }
 
 // The bytes of the text of a value in one row.
 PLAN_ROW_TEXT_BYTES :: 40
 #assert(size_of(Plan_Entry_Row) == 256) // module.RECORD_SIZE_LIMIT: a call carries the row.
-#assert(len(Plan_Entry_Row{}.value_text) == PLAN_ROW_TEXT_BYTES)
+#assert(len(Plan_Entry_Row {} .value_text) == PLAN_ROW_TEXT_BYTES)
 // The rows of the longest text.
 PLAN_TEXT_ROWS_MOST :: (PLAN_VALUE_TEXT_BYTES + PLAN_ROW_TEXT_BYTES - 1) / PLAN_ROW_TEXT_BYTES
-#assert(len(Plan_Entry_Row{}.name) == MAX_ENTRY_NAME_BYTES)
+#assert(len(Plan_Entry_Row {} .name) == MAX_ENTRY_NAME_BYTES)
 
 // Re-exported closed status enums and borders from plans_recipes_status.
 Plan_Consent :: plans_recipes_status.Plan_Consent
@@ -78,21 +78,21 @@ generation_standing_of_word :: plans_recipes_status.generation_standing_of_word
 
 // One row of a difference, as plans.difference gives it.
 Plan_Diff_Row :: struct {
-	change_word:           i64,
-	entry_kind_word:       i64,
-	role_word:             i64,
-	added_grants_mask:     i64,
+	change_word:       i64,
+	entry_kind_word:   i64,
+	role_word:         i64,
+	added_grants_mask: i64,
 	removed_grants_mask:   i64,
 	old_store_rights_word: i64,
 	new_store_rights_word: i64,
 	old_module_hash:       value_kinds.Hash_Field,
 	new_module_hash:       value_kinds.Hash_Field,
-	name:                  [64]u8,
-	old_value_word:        i64, // A Value: the word before, 0 for an added one.
-	new_value_word:        i64, // A Value: the word after, 0 for a removed one.
-	old_value_layer_word:  i64,
-	new_value_layer_word:  i64,
-	new_value_kind_word:   i64, // A Value: the kind after, Word (1) or Text (2); 0 for a removed one. A text is not in the row: the trusted display shows it.
+	name: [64]u8,
+	old_value_word:       i64, // A Value: the word before, 0 for an added one.
+	new_value_word:       i64, // A Value: the word after, 0 for a removed one.
+	old_value_layer_word: i64,
+	new_value_layer_word: i64,
+	new_value_kind_word:  i64, // A Value: the kind after, Word (1) or Text (2); 0 for a removed one. A text is not in the row: the trusted display shows it.
 }
 
 #assert(size_of(Plan_Diff_Row) == 224)
@@ -101,22 +101,22 @@ Plan_Diff_Row :: struct {
 // current_plan_hash, so an apply of a difference that another apply made
 // stale is refused.
 Plan_Difference_Summary :: struct {
-	change_count:       i64,
-	added_roles:        i64,
-	removed_roles:      i64,
-	changed_roles:      i64,
-	added_modules:      i64,
-	removed_modules:    i64,
-	changed_modules:    i64,
-	added_stores:       i64,
-	removed_stores:     i64,
-	changed_stores:     i64,
-	added_values:       i64,
-	removed_values:     i64,
-	changed_values:     i64,
-	added_grants:       i64,
-	removed_grants:     i64,
-	consent:            plans_recipes_status.Plan_Consent,
+	change_count:    i64,
+	added_roles:     i64,
+	removed_roles:   i64,
+	changed_roles:   i64,
+	added_modules:   i64,
+	removed_modules: i64,
+	changed_modules: i64,
+	added_stores:    i64,
+	removed_stores:  i64,
+	changed_stores:  i64,
+	added_values:    i64,
+	removed_values:  i64,
+	changed_values:  i64,
+	added_grants:    i64,
+	removed_grants:  i64,
+	consent:         plans_recipes_status.Plan_Consent,
 	current_plan_hash:  value_kinds.Hash_Field,
 	proposed_plan_hash: value_kinds.Hash_Field,
 }
@@ -132,10 +132,10 @@ Plan_Expected :: struct {
 // One generation of the applied plans of a principal, as plans.generations,
 // plans.apply and plans.rollback give it.
 Plan_Generation_Row :: struct {
-	generation:         i64,
-	timestamp_ms:       i64,
-	standing:           plans_recipes_status.Generation_Standing,
-	plan_hash:          value_kinds.Hash_Field,
+	generation:   i64,
+	timestamp_ms: i64,
+	standing:     plans_recipes_status.Generation_Standing,
+	plan_hash:    value_kinds.Hash_Field,
 	previous_plan_hash: value_kinds.Hash_Field,
 }
 
@@ -162,19 +162,19 @@ Recipe_Input_Row :: struct {
 #assert(size_of(Recipe_Input_Row) == 104)
 
 Git_Reference :: struct {
-	commit: [40]u8,
+	commit:    [40]u8,
 	tree_hash: value_kinds.Hash_Field,
 }
 
-#assert(len(Git_Reference{}.commit) == lexicon_pins.COMMIT_LENGTH)
+#assert(len(Git_Reference {} .commit) == lexicon_pins.COMMIT_LENGTH)
 
 Git_Resolution :: struct {
-	commit: [40]u8,
+	commit:    [40]u8,
 	tree_hash: value_kinds.Hash_Field,
 	submodules, lfs_pointers: i64,
 }
 
-#assert(len(Git_Resolution{}.commit) == lexicon_pins.COMMIT_LENGTH)
+#assert(len(Git_Resolution {} .commit) == lexicon_pins.COMMIT_LENGTH)
 
 Archive_Reference :: struct {
 	archive_hash, tree_hash: value_kinds.Hash_Field,
@@ -203,10 +203,10 @@ Recipe_Build_Row :: struct {
 
 // One realisation of the cache of the recipes service.
 Realisation_Row :: struct {
-	origin:            plans_recipes_status.Provenance_Origin_Word,
-	output_kind:       plans_recipes_status.Recipe_Object_Kind_Word,
-	recipe_hash:       value_kinds.Hash_Field,
-	output_hash:       value_kinds.Hash_Field,
+	origin:      plans_recipes_status.Provenance_Origin_Word,
+	output_kind: plans_recipes_status.Recipe_Object_Kind_Word,
+	recipe_hash: value_kinds.Hash_Field,
+	output_hash: value_kinds.Hash_Field,
 	signer_public_key: value_kinds.Hash_Field,
 }
 
@@ -241,8 +241,8 @@ Lexicon_Search_Row :: struct {
 	deprecated: bool,
 }
 
-#assert(len(Lexicon_Search_Row{}.path) == lexicon_metadata.OUTPUT_NAME_BYTES_MOST)
-#assert(len(Lexicon_Search_Row{}.keyword) == lexicon_metadata.KEYWORD_BYTES_MOST)
+#assert(len(Lexicon_Search_Row {} .path) == lexicon_metadata.OUTPUT_NAME_BYTES_MOST)
+#assert(len(Lexicon_Search_Row {} .keyword) == lexicon_metadata.KEYWORD_BYTES_MOST)
 #assert(size_of(Lexicon_Search_Row) <= 256)
 
 // One pin of a lexicon, as lexicons.pins gives it: its name, the tree that
@@ -258,8 +258,8 @@ Pin_Row :: struct {
 }
 
 #assert(size_of(Pin_Row) == 176)
-#assert(len(Pin_Row{}.name) == lexicon_pins.NAME_BYTES_MOST)
-#assert(len(Pin_Row{}.commit) == lexicon_pins.COMMIT_LENGTH)
+#assert(len(Pin_Row {} .name) == lexicon_pins.NAME_BYTES_MOST)
+#assert(len(Pin_Row {} .commit) == lexicon_pins.COMMIT_LENGTH)
 
 // Counts describe the import. They do not form part of the stored pin.
 Pin_Resolution :: struct {
@@ -295,7 +295,7 @@ Lexicon_About_Row :: struct {
 }
 
 #assert(size_of(Lexicon_About_Row) == 224)
-#assert(len(Lexicon_About_Row{}.about) == lexicon_metadata.ABOUT_BYTES_MOST)
+#assert(len(Lexicon_About_Row {} .about) == lexicon_metadata.ABOUT_BYTES_MOST)
 
 // One input row returned by lexicons.inputs: its name, pinned tree hash,
 // git commit or archive hash, source provenance, and lexicon license.
@@ -320,24 +320,27 @@ Lexicon_Output_Row :: struct {
 }
 
 #assert(size_of(Lexicon_Output_Row) == 256)
-#assert(len(Lexicon_Output_Row{}.about) == lexicon_metadata.ABOUT_BYTES_MOST)
+#assert(len(Lexicon_Output_Row {} .about) == lexicon_metadata.ABOUT_BYTES_MOST)
 
 // text_field_length gives the length of a Text field: its bytes up to the
 // first zero. ok is false when a byte after that zero is not zero, as a
 // Text holds zeros past its length and a hidden tail would change no hash.
 text_field_length :: proc "contextless" (field: []u8) -> (length: int, ok: bool) {
 	length = len(field)
+
 	for value, index in field {
 		if value == 0 {
 			length = index
 			break
 		}
 	}
+
 	for value in field[length:] {
 		if value != 0 {
 			return 0, false
 		}
 	}
+
 	return length, true
 }
 
@@ -355,12 +358,14 @@ plan_of_rows :: proc "contextless" (principal: u64, rows: []Plan_Entry_Row, out:
 		return .Empty_Plan, 0
 	}
 	out.principal = principal
-	for index in 0 ..< len(rows) {
+
+	for index in 0..<len(rows) {
 		plan_row_add(out, &rows[index]) or row_refusal {
 			plan_clear(out)
 			return row_refusal, u32(index)
 		}
 	}
+
 	refusal, bad_index = plan_validate(out)
 	if refusal != .None {
 		plan_clear(out)
@@ -388,8 +393,8 @@ plan_row_add :: proc "contextless" (out: ^Plan_Spec, row: ^Plan_Entry_Row) -> Pl
 		return .Bad_Value
 	}
 	if is_text && row.value_word != 0 {
-		before := count > 0 ? &out.entries[count - 1] : nil
-		parts := before == nil ? 0 : (int(before.value_text_length) + PLAN_ROW_TEXT_BYTES - 1) / PLAN_ROW_TEXT_BYTES
+		before       := count > 0 ? & out.entries[count - 1]: nil
+		parts        := before == nil ?0: (int(before.value_text_length) + PLAN_ROW_TEXT_BYTES - 1) / PLAN_ROW_TEXT_BYTES
 		whole_before := before != nil && int(before.value_text_length) == parts * PLAN_ROW_TEXT_BYTES
 		if before == nil || before.value_kind_word != u64(chosen_values.Entry_Kind.Text) || string(before.name_bytes[:before.name_length]) != string(row.name[:length]) || before.value_layer_word != u64(row.value_layer_word) || row.value_word != i64(parts) || !whole_before || part_length == 0 || int(before.value_text_length) + part_length > PLAN_VALUE_TEXT_BYTES {
 			return .Bad_Value
@@ -408,19 +413,19 @@ plan_row_add :: proc "contextless" (out: ^Plan_Spec, row: ^Plan_Entry_Row) -> Pl
 	entry.kind_word = u64(row.kind_word)
 	copy(entry.name_bytes[:length], row.name[:length])
 	entry.name_length = u8(length)
-	entry.role_word = u64(row.role_word)
+	entry.role_word   = u64(row.role_word)
 	entry.module_hash = blake3.Hash(row.module_hash)
 	entry.interposed_over_hash = blake3.Hash(row.interposed_over_hash)
-	entry.recipe_hash = blake3.Hash(row.recipe_hash)
+	entry.recipe_hash       = blake3.Hash(row.recipe_hash)
 	entry.start_grants_mask = u64(row.start_grants_mask)
 	entry.store_rights_word = u64(row.store_rights_word)
-	entry.value_layer_word = u64(row.value_layer_word)
-	entry.value_kind_word = u64(row.value_kind_word)
+	entry.value_layer_word  = u64(row.value_layer_word)
+	entry.value_kind_word   = u64(row.value_kind_word)
 	// A text keeps the word 0; its first part is its first bytes.
-	entry.value_word = is_text ? 0 : cast(u64)row.value_word
+	entry.value_word = is_text ?0: cast(u64) row.value_word
 	copy(entry.value_text[:], row.value_text[:part_length])
 	entry.value_text_length = u16(part_length)
-	out.entry_count = u32(count + 1)
+	out.entry_count         = u32(count + 1)
 	return .None
 }
 
@@ -431,16 +436,16 @@ plan_rows_of_entry :: proc "contextless" (entry: ^Plan_Entry, out: []Plan_Entry_
 	row: Plan_Entry_Row
 	length := min(int(entry.name_length), MAX_ENTRY_NAME_BYTES)
 	copy(row.name[:length], entry.name_bytes[:length])
-	row.kind_word = i64(entry.kind_word)
-	row.role_word = i64(entry.role_word)
+	row.kind_word         = i64(entry.kind_word)
+	row.role_word         = i64(entry.role_word)
 	row.start_grants_mask = i64(entry.start_grants_mask)
 	row.store_rights_word = i64(entry.store_rights_word)
-	row.module_hash = value_kinds.Hash_Field(entry.module_hash)
+	row.module_hash       = value_kinds.Hash_Field(entry.module_hash)
 	row.interposed_over_hash = value_kinds.Hash_Field(entry.interposed_over_hash)
-	row.recipe_hash = value_kinds.Hash_Field(entry.recipe_hash)
-	row.value_word = cast(i64)entry.value_word
+	row.recipe_hash      = value_kinds.Hash_Field(entry.recipe_hash)
+	row.value_word       = cast(i64) entry.value_word
 	row.value_layer_word = i64(entry.value_layer_word)
-	row.value_kind_word = i64(entry.value_kind_word)
+	row.value_kind_word  = i64(entry.value_kind_word)
 	if entry.value_kind_word != u64(chosen_values.Entry_Kind.Text) {
 		if len(out) < 1 {
 			return 0
@@ -448,17 +453,19 @@ plan_rows_of_entry :: proc "contextless" (entry: ^Plan_Entry, out: []Plan_Entry_
 		out[0] = row
 		return 1
 	}
-	text := plan_value_text(entry)
+	text  := plan_value_text(entry)
 	parts := max(1, (len(text) + PLAN_ROW_TEXT_BYTES - 1) / PLAN_ROW_TEXT_BYTES)
 	if len(out) < parts {
 		return 0
 	}
-	for part in 0 ..< parts {
+
+	for part in 0..<parts {
 		out[part] = row
 		out[part].value_word = i64(part)
 		start := part * PLAN_ROW_TEXT_BYTES
 		copy(out[part].value_text[:], text[start:min(len(text), start + PLAN_ROW_TEXT_BYTES)])
 	}
+
 	return parts
 }
 
@@ -466,16 +473,16 @@ plan_rows_of_entry :: proc "contextless" (entry: ^Plan_Entry, out: []Plan_Entry_
 plan_diff_row_of_item :: proc "contextless" (item: ^Plan_Diff_Item) -> (row: Plan_Diff_Row) {
 	length := min(int(item.name_length), MAX_ENTRY_NAME_BYTES)
 	copy(row.name[:length], item.name_bytes[:length])
-	row.change_word = i64(item.change)
-	row.entry_kind_word = i64(item.entry_kind)
-	row.role_word = i64(item.role)
+	row.change_word       = i64(item.change)
+	row.entry_kind_word   = i64(item.entry_kind)
+	row.role_word         = i64(item.role)
 	row.added_grants_mask = i64(item.added_grants_mask)
-	row.removed_grants_mask = i64(item.removed_grants_mask)
+	row.removed_grants_mask   = i64(item.removed_grants_mask)
 	row.old_store_rights_word = i64(item.old_store_rights)
 	row.new_store_rights_word = i64(item.new_store_rights)
-	row.old_module_hash = value_kinds.Hash_Field(item.old_module_hash)
-	row.new_module_hash = value_kinds.Hash_Field(item.new_module_hash)
-	row.old_value_word, row.new_value_word = cast(i64)item.old_value_word, cast(i64)item.new_value_word
+	row.old_module_hash       = value_kinds.Hash_Field(item.old_module_hash)
+	row.new_module_hash       = value_kinds.Hash_Field(item.new_module_hash)
+	row.old_value_word, row.new_value_word = cast(i64) item.old_value_word, cast(i64) item.new_value_word
 	row.old_value_layer_word, row.new_value_layer_word = i64(item.old_value_layer_word), i64(item.new_value_layer_word)
 	row.new_value_kind_word = i64(item.new_value_kind_word)
 	return row
@@ -488,22 +495,22 @@ plan_difference_summary_of :: proc "contextless" (difference: ^Plan_Difference) 
 		consent = .Needed
 	}
 	return {
-		change_count       = i64(difference.change_count),
-		added_roles        = i64(difference.added_roles),
-		removed_roles      = i64(difference.removed_roles),
-		changed_roles      = i64(difference.changed_roles),
-		added_modules      = i64(difference.added_modules),
-		removed_modules    = i64(difference.removed_modules),
-		changed_modules    = i64(difference.changed_modules),
-		added_stores       = i64(difference.added_stores),
-		removed_stores     = i64(difference.removed_stores),
-		changed_stores     = i64(difference.changed_stores),
-		added_values       = i64(difference.added_values),
-		removed_values     = i64(difference.removed_values),
-		changed_values     = i64(difference.changed_values),
-		added_grants       = i64(difference.added_grants_count),
-		removed_grants     = i64(difference.removed_grants_count),
-		consent            = consent,
+		change_count    = i64(difference.change_count),
+		added_roles     = i64(difference.added_roles),
+		removed_roles   = i64(difference.removed_roles),
+		changed_roles   = i64(difference.changed_roles),
+		added_modules   = i64(difference.added_modules),
+		removed_modules = i64(difference.removed_modules),
+		changed_modules = i64(difference.changed_modules),
+		added_stores    = i64(difference.added_stores),
+		removed_stores  = i64(difference.removed_stores),
+		changed_stores  = i64(difference.changed_stores),
+		added_values    = i64(difference.added_values),
+		removed_values  = i64(difference.removed_values),
+		changed_values  = i64(difference.changed_values),
+		added_grants    = i64(difference.added_grants_count),
+		removed_grants  = i64(difference.removed_grants_count),
+		consent         = consent,
 		current_plan_hash  = value_kinds.Hash_Field(difference.current_plan_hash),
 		proposed_plan_hash = value_kinds.Hash_Field(difference.proposed_plan_hash),
 	}
@@ -519,10 +526,10 @@ plan_generation_row_of :: proc "contextless" (record: ^Applied_Plan_Record, curr
 		standing = .Later
 	}
 	return {
-		generation         = i64(min(record.generation, u64(max(i64)))),
-		timestamp_ms       = i64(min(record.timestamp_ms, u64(max(i64)))),
-		standing           = standing,
-		plan_hash          = value_kinds.Hash_Field(record.plan_hash),
+		generation   = i64(min(record.generation, u64(max(i64)))),
+		timestamp_ms = i64(min(record.timestamp_ms, u64(max(i64)))),
+		standing     = standing,
+		plan_hash    = value_kinds.Hash_Field(record.plan_hash),
 		previous_plan_hash = value_kinds.Hash_Field(record.previous_plan_hash),
 	}
 }
@@ -549,10 +556,11 @@ recipe_spec_of_parts :: proc "contextless" (head: ^Recipe_Head, rows: []Recipe_I
 		out^ = {}
 		return .Bad_Output_Kind, 0
 	}
-	out.output_kind = output_kind
-	out.source_date_unix = u64(head.source_date_unix)
+	out.output_kind        = output_kind
+	out.source_date_unix   = u64(head.source_date_unix)
 	out.output_block_limit = u64(head.output_block_limit)
-	for index in 0 ..< len(rows) {
+
+	for index in 0..<len(rows) {
 		row := &rows[index]
 		length, text_ok := text_field_length(row.name[:])
 		if !text_ok || length == 0 {
@@ -566,13 +574,14 @@ recipe_spec_of_parts :: proc "contextless" (head: ^Recipe_Head, rows: []Recipe_I
 		input := &out.inputs[index]
 		copy(input.name_bytes[:length], row.name[:length])
 		input.name_length = u8(length)
-		input.kind = input_kind
-		input.hash = blake3.Hash(row.hash)
+		input.kind        = input_kind
+		input.hash        = blake3.Hash(row.hash)
 	}
+
 	out.input_count = u32(len(rows))
 	copy(out.arguments[:len(arguments)], arguments)
 	out.arguments_length = u32(len(arguments))
-	refusal, bad_index = recipe_validate(out)
+	refusal, bad_index   = recipe_validate(out)
 	if refusal != .None {
 		out^ = {}
 	}
@@ -638,7 +647,8 @@ inputs_tree_build :: proc "contextless" (sandbox: ^Builder_Sandbox_Spec, output:
 		return 0, .Too_Many_Inputs
 	}
 	entries: [MAX_RECIPE_INPUTS]tree_hash.Tree_Entry
-	for index in 0 ..< int(sandbox.input_count) {
+
+	for index in 0..<int(sandbox.input_count) {
 		input := &sandbox.inputs[index]
 		// A sandbox made by hand can hold the zero value, which names no kind.
 		if _, kind_ok := object_cache.cache_object_kind_of_word(u64(input.kind)); !kind_ok {
@@ -656,6 +666,7 @@ inputs_tree_build :: proc "contextless" (sandbox: ^Builder_Sandbox_Spec, output:
 		}
 		entries[index] = entry
 	}
+
 	encoded := tree_hash.tree_encode(entries[:sandbox.input_count], output) or {
 		return 0, .Malformed_Output
 	}
@@ -665,10 +676,10 @@ inputs_tree_build :: proc "contextless" (sandbox: ^Builder_Sandbox_Spec, output:
 // realisation_row_of gives the row of one realisation and its origin word.
 realisation_row_of :: proc "contextless" (record: ^object_cache.Realisation_Record, origin_word: u64) -> Realisation_Row {
 	return {
-		origin            = Provenance_Origin_Word(origin_word),
-		output_kind       = Recipe_Object_Kind_Word(record.output_kind),
-		recipe_hash       = value_kinds.Hash_Field(record.recipe_hash),
-		output_hash       = value_kinds.Hash_Field(record.output_hash),
+		origin      = Provenance_Origin_Word(origin_word),
+		output_kind = Recipe_Object_Kind_Word(record.output_kind),
+		recipe_hash = value_kinds.Hash_Field(record.recipe_hash),
+		output_hash = value_kinds.Hash_Field(record.output_hash),
 		signer_public_key = value_kinds.Hash_Field(record.signer_public_key),
 	}
 }
@@ -677,7 +688,7 @@ realisation_row_of :: proc "contextless" (record: ^object_cache.Realisation_Reco
 pin_row_of_pin :: proc "contextless" (pin: ^lexicon_pins.Pin) -> (row: Pin_Row) {
 	copy(row.name[:], lexicon_pins.pin_name(pin))
 	if bytes, archive := pin.bytes.?; archive {
-		row.source_kind = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Archive)
+		row.source_kind  = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Archive)
 		row.archive_hash = value_kinds.Hash_Field(bytes)
 	} else {
 		row.source_kind = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Git)
@@ -688,12 +699,12 @@ pin_row_of_pin :: proc "contextless" (pin: ^lexicon_pins.Pin) -> (row: Pin_Row) 
 }
 
 lexicon_input_row_of_pin :: proc "contextless" (pin: ^lexicon_pins.Pin, provenance, license: string) -> (row: Lexicon_Input_Row) {
-	identity := pin_row_of_pin(pin)
-	row.name = identity.name
-	row.source_kind = identity.source_kind
-	row.tree_hash = identity.tree_hash
+	identity        := pin_row_of_pin(pin)
+	row.name         = identity.name
+	row.source_kind  = identity.source_kind
+	row.tree_hash    = identity.tree_hash
 	row.archive_hash = identity.archive_hash
-	row.commit = identity.commit
+	row.commit       = identity.commit
 	copy(row.provenance[:], provenance)
 	copy(row.license[:], license)
 	return row
@@ -706,6 +717,7 @@ lexicon_input_row_of_pin :: proc "contextless" (pin: ^lexicon_pins.Pin, provenan
 pins_lex_line_difference :: proc "contextless" (old_text, new_text: []u8) -> (changed_lines: int, line_number: int, old_line, new_line: []u8) {
 	old_rest, new_rest := old_text, new_text
 	number := 0
+
 	for len(old_rest) > 0 || len(new_rest) > 0 {
 		number += 1
 		old_current, old_after := line_split(old_rest)
@@ -718,6 +730,7 @@ pins_lex_line_difference :: proc "contextless" (old_text, new_text: []u8) -> (ch
 		}
 		old_rest, new_rest = old_after, new_after
 	}
+
 	if changed_lines != 1 {
 		return changed_lines, 0, nil, nil
 	}
@@ -731,6 +744,7 @@ line_split :: proc "contextless" (text: []u8) -> (line, rest: []u8) {
 			return text[:index], text[index + 1:]
 		}
 	}
+
 	return text, nil
 }
 
@@ -785,10 +799,11 @@ lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_
 	field_count := declaration_eval.output_read_u32(&reader) or {
 		return .Bad_Evaluation
 	}
-	has_source := false
-	has_about := false
+	has_source  := false
+	has_about   := false
 	has_license := false
-	for _ in 0 ..< field_count {
+
+	for _ in 0..<field_count {
 		field_name := declaration_eval.output_read_string(&reader) or {
 			return .Bad_Evaluation
 		}
@@ -838,6 +853,7 @@ lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_
 			}
 		}
 	}
+
 	if !has_source {
 		detail_set(detail, .None, "source")
 		return .Missing_Field
@@ -865,7 +881,8 @@ lexicon_development_read :: proc "contextless" (reader: ^declaration_eval.Output
 		return .Bad_Evaluation
 	}
 	out.has_development_field = true
-	for _ in 0 ..< field_count {
+
+	for _ in 0..<field_count {
 		field_name := declaration_eval.output_read_string(reader) or {
 			return .Bad_Evaluation
 		}
@@ -882,6 +899,7 @@ lexicon_development_read :: proc "contextless" (reader: ^declaration_eval.Output
 			return .Unknown_Field
 		}
 	}
+
 	if out.development_module_count == 0 && out.development_store_count == 0 {
 		return .Empty_Development
 	}
@@ -899,7 +917,8 @@ development_modules_read :: proc "contextless" (reader: ^declaration_eval.Output
 	if count > MAX_DEVELOPMENT_MODULES {
 		return .Too_Many_Modules
 	}
-	for index in 0 ..< int(count) {
+
+	for index in 0..<int(count) {
 		tag, tag_refusal := declaration_eval.output_read_tag(reader)
 		if tag_refusal != .None || (tag != .Module_Ref && tag != .Entry_Ref) {
 			return .Invalid_Module_Name
@@ -910,31 +929,34 @@ development_modules_read :: proc "contextless" (reader: ^declaration_eval.Output
 		if hash_is_zero(hash) {
 			return .Zero_Hash
 		}
-		reference := &out.development_modules[index]
+		reference     := &out.development_modules[index]
 		reference.hash = hash
 		if tag == .Entry_Ref {
 			entry := declaration_eval.output_read_string(reader) or {
 				return .Bad_Evaluation
 			}
-			if tree_hash.tree_name_validate(transmute([]u8)entry) != .None {
+			if tree_hash.tree_name_validate(transmute([]u8) entry) != .None {
 				return .Invalid_Module_Name
 			}
-			reference.kind = .Entry_Ref
+			reference.kind        = .Entry_Ref
 			reference.name_length = u8(len(entry))
 			copy(reference.name_bytes[:], entry)
 		} else {
 			name := development_module_name(hash)
-			reference.kind = .Module_Ref
+			reference.kind        = .Module_Ref
 			reference.name_length = u8(len(name))
 			copy(reference.name_bytes[:], name[:])
 		}
+
 		for &earlier in out.development_modules[:index] {
 			if earlier.kind == reference.kind && earlier.hash == hash && earlier.name_bytes == reference.name_bytes {
 				return .Duplicate_Module
 			}
 		}
+
 		out.development_module_count = u32(index + 1)
 	}
+
 	return .None
 }
 
@@ -943,11 +965,13 @@ development_module_name :: proc "contextless" (module_hash: blake3.Hash) -> (nam
 	prefix := DEVELOPMENT_MODULE_NAME_PREFIX
 	copy(name[:len(prefix)], prefix)
 	digits := "0123456789abcdef"
-	for index in 0 ..< DEVELOPMENT_MODULE_NAME_DIGITS / 2 {
+
+	for index in 0..<DEVELOPMENT_MODULE_NAME_DIGITS / 2 {
 		value := module_hash[index]
-		name[len(prefix) + index * 2] = digits[value >> 4]
+		name[len(prefix) + index * 2]     = digits[value >> 4]
 		name[len(prefix) + index * 2 + 1] = digits[value & 0x0F]
 	}
+
 	return name
 }
 
@@ -962,7 +986,8 @@ development_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_
 	if count > MAX_DEVELOPMENT_STORES {
 		return .Too_Many_Stores
 	}
-	for index in 0 ..< int(count) {
+
+	for index in 0..<int(count) {
 		tag, tag_refusal := declaration_eval.output_read_tag(reader)
 		if tag_refusal != .None || tag != .Store_Ref {
 			return .Invalid_Store_Name
@@ -974,7 +999,8 @@ development_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_
 			return .Bad_Evaluation
 		}
 		reads, writes := false, false
-		for _ in 0 ..< right_count {
+
+		for _ in 0..<right_count {
 			right := declaration_eval.output_read_string(reader) or {
 				return .Bad_Evaluation
 			}
@@ -993,6 +1019,7 @@ development_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_
 				return .Bad_Store_Rights
 			}
 		}
+
 		// A store that writes and does not read is no right of the plan.
 		rights := Plan_Store_Rights.None
 		if reads && writes {
@@ -1005,13 +1032,16 @@ development_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_
 		store := lexicon_development_store_make(store_name, rights) or store_refusal {
 			return store_refusal
 		}
+
 		for &earlier in out.development_stores[:index] {
 			if bytes_equal(earlier.name_bytes[:earlier.name_length], store.name_bytes[:store.name_length]) {
 				return .Duplicate_Store
 			}
 		}
+
 		out.development_stores[index] = store
-		out.development_store_count = u32(index + 1)
+		out.development_store_count   = u32(index + 1)
 	}
+
 	return .None
 }

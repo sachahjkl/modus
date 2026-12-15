@@ -26,7 +26,7 @@ Running_Key_Action :: enum u8 {
 
 // One read of the state of the line, for one key.
 Running_Line :: struct {
-	runs:           bool, // A line runs.
+	runs: bool, // A line runs.
 	call_stoppable: bool, // The line waits in a call that Escape can stop.
 	stop_asked:     bool, // An Escape already asked that call to stop.
 }
@@ -54,11 +54,11 @@ running_key_action :: proc "contextless" (escape: bool, line: Running_Line, wait
 	if escape && line.call_stoppable {
 		return .Stop_Call
 	}
-	return waiting < capacity ? .Wait : .Drop
+	return waiting < capacity ? .Wait: .Drop
 }
 
 // The keys that wait for the end of a line, in the order of the keys.
-Waiting_Keys :: struct($Key: typeid, $CAPACITY: int) {
+Waiting_Keys :: struct ($Key: typeid, $CAPACITY: int) {
 	keys:  [CAPACITY]Key,
 	count: int,
 }
@@ -89,7 +89,7 @@ Line_Thread_Work :: enum u8 {
 	Run_Line        = 0, // A line waits: it runs first.
 	Palette_Getters = 1, // No line waits, and the getters of the palette were asked.
 	History_Save    = 2, // No line waits, and the line history has a line whose commit no save tried.
-	Wait            = 3, // Nothing to do: the thread waits for a line or a request.
+	Wait = 3, // Nothing to do: the thread waits for a line or a request.
 }
 
 // line_thread_work_choose chooses the next work of the thread that runs

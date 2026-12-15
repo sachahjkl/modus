@@ -16,7 +16,7 @@
 test_tree_make :: proc() -> ^Dom_Tree {
 	raw, ok := os.memory_allocate(size_of(Dom_Tree))
 	assert(ok)
-	tree := (^Dom_Tree)(raw_data(raw))
+	tree     := (^Dom_Tree)(raw_data(raw))
 	tree.grow = test_dom_grow
 	return tree
 }
@@ -33,7 +33,7 @@ test_tree_free :: proc(tree: ^Dom_Tree) {
 test_sheet_make :: proc() -> ^Css_Stylesheet {
 	raw, ok := os.memory_allocate(size_of(Css_Stylesheet))
 	assert(ok)
-	sheet := (^Css_Stylesheet)(raw_data(raw))
+	sheet     := (^Css_Stylesheet)(raw_data(raw))
 	sheet.grow = test_css_grow
 	return sheet
 }
@@ -48,7 +48,7 @@ test_sheet_free :: proc(sheet: ^Css_Stylesheet) {
 test_layout_make :: proc() -> ^Layout_Tree {
 	raw, ok := os.memory_allocate(size_of(Layout_Tree))
 	assert(ok)
-	layout := (^Layout_Tree)(raw_data(raw))
+	layout     := (^Layout_Tree)(raw_data(raw))
 	layout.grow = test_layout_grow
 	return layout
 }
@@ -71,7 +71,7 @@ TEST_RESERVE_BYTES :: 32 << 20
 // each one after it takes more of that reserve, so each entry keeps its
 // place, as Dom_Grow asks. Past the reserve, it refuses.
 @(private = "file")
-test_grown :: proc(old: []$T, wanted: int) -> (grown: []T, ok: bool) {
+test_grown :: proc(old: [] $T, wanted: int) -> (grown: []T, ok: bool) {
 	reserve := TEST_RESERVE_BYTES / size_of(T)
 	if wanted > reserve {
 		return old, false
@@ -137,7 +137,7 @@ test_layout_grow :: proc "contextless" (layout: ^Layout_Tree, part: Layout_Part,
 }
 
 @(private = "file")
-slice_to_bytes :: proc(s: []$T) -> []u8 {
+slice_to_bytes :: proc(s: [] $T) -> []u8 {
 	if len(s) == 0 do return nil
 	return ([^]u8)(raw_data(s))[:len(s) * size_of(T)]
 }
@@ -149,6 +149,7 @@ all_zero :: proc(bytes: []u8) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -158,11 +159,13 @@ none_past :: proc(bytes: []u8, from: int) -> bool {
 	if start > len(bytes) {
 		start = len(bytes)
 	}
+
 	for b in bytes[start:] {
 		if b != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -179,7 +182,7 @@ a_clear_wipes_the_last_document :: proc(t: ^testing.T) {
 	defer test_layout_free(layout)
 	SECRET :: "zq-secret-of-a"
 	html := "<style>." + SECRET + " { color: red }</style><p class=" + SECRET + " title=" + SECRET + ">" + SECRET + "</p>"
-	parse_html(tree, {principal_id = 1, scheme = .Https, port = 443}, transmute([]u8)string(html))
+	parse_html(tree, {principal_id = 1, scheme = .Https, port = 443}, transmute([]u8) string(html))
 	parse_document_styles(tree, sheet)
 	compute_layout(tree, sheet, 640, 480, layout)
 	testing.expect(t, tree.node_count > 0 && sheet.rule_count == 1 && layout.box_count > 0)
@@ -218,15 +221,17 @@ a_small_page_after_a_cut_large_page_holds_no_byte_of_it :: proc(t: ^testing.T) {
 	defer _ = os.memory_free(backing)
 	arena := memory.arena_make(backing)
 	large := strings.builder_make(0, memory.arena_allocator(&arena))
-	for i in 0 ..< 400 {
+
+	for i in 0..<400 {
 		_, werr := format.write(&large, "<p class={} id=n{}>{} {}</p>", SECRET, i, SECRET, i)
 		assert(werr == .None)
 	}
-	origin := Document_Origin{principal_id = 1, scheme = .Https, port = 443}
-	parse_html(tree, origin, transmute([]u8)strings.to_string(&large))
+
+	origin := Document_Origin {principal_id = 1, scheme = .Https, port = 443}
+	parse_html(tree, origin, transmute([]u8) strings.to_string(&large))
 	testing.expect(t, tree.truncated && tree.node_count == 1, "the order was cut")
 	testing.expect(t, tree.nodes_written > 400, "the nodes were written before the cut")
-	parse_html(tree, origin, transmute([]u8)string("<p>x</p>"))
+	parse_html(tree, origin, transmute([]u8) string("<p>x</p>"))
 	testing.expect(t, !tree.truncated && tree.node_count > 1)
 	count := int(tree.node_count)
 	testing.expect(t, none_past(slice_to_bytes(tree.nodes), count * size_of(Dom_Node)), "no node of the large page")
@@ -252,18 +257,21 @@ a_node_gives_one_box_at_most :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	defer _ = os.memory_free(backing)
 	arena := memory.arena_make(backing)
-	page := strings.builder_make(0, memory.arena_allocator(&arena))
-	{ _, _werr := strings.builder_write_string(&page, "<style>td { padding: 1px } span { color: red } .f { display: flex }</style>"); assert(_werr == .None) }
-	for i in 0 ..< 20 {
+	page  := strings.builder_make(0, memory.arena_allocator(&arena))
+	{_, _werr := strings.builder_write_string(&page, "<style>td { padding: 1px } span { color: red } .f { display: flex }</style>"); assert(_werr == .None)}
+
+	for i in 0..<20 {
 		_, werr1 := format.write(&page, "<table><thead><tr><th>h{}</th><th>h</th></tr></thead><tbody>", i)
 		assert(werr1 == .None)
 		_, werr2 := format.write(&page, "<tr><td>a long text that wraps in a narrow view {}</td><td><table><tr><td>inner</td></tr></table></td></tr>", i)
 		assert(werr2 == .None)
-		{ _, _werr := strings.builder_write_string(&page, "<td>a cell outside a row</td><caption>c</caption></tbody><tfoot><tr><td><span>s</span><b>b</b> t</td></tr></tfoot></table>"); assert(_werr == .None) }
-		{ _, _werr := strings.builder_write_string(&page, "<div class=f><span>one</span><span>two</span> text <em>em</em></div><ul><li>a<li>b</ul>"); assert(_werr == .None) }
+		{_, _werr := strings.builder_write_string(&page, "<td>a cell outside a row</td><caption>c</caption></tbody><tfoot><tr><td><span>s</span><b>b</b> t</td></tr></tfoot></table>"); assert(_werr == .None)}
+		{_, _werr := strings.builder_write_string(&page, "<div class=f><span>one</span><span>two</span> text <em>em</em></div><ul><li>a<li>b</ul>"); assert(_werr == .None)}
 	}
-	parse_html(tree, {principal_id = 1, scheme = .Https, port = 443}, transmute([]u8)strings.to_string(&page))
+
+	parse_html(tree, {principal_id = 1, scheme = .Https, port = 443}, transmute([]u8) strings.to_string(&page))
 	parse_document_styles(tree, sheet)
+
 	for width in (i32.[40, 320, 1920]) {
 		compute_layout(tree, sheet, width, 600, layout)
 		testing.expect(t, !layout.truncated && layout.box_count > 0)
@@ -271,10 +279,12 @@ a_node_gives_one_box_at_most :: proc(t: ^testing.T) {
 		mark := memory.arena_mark(&arena)
 		seen, seen_ok := memory.arena_allocate_slice(&arena, bool, int(tree.node_count))
 		testing.expect(t, seen_ok)
+
 		for box in layout.boxes[:layout.box_count] {
 			testing.expect(t, !seen[box.node_index], "node has two boxes")
 			seen[box.node_index] = true
 		}
+
 		memory.arena_reset(&arena, mark)
 	}
 }

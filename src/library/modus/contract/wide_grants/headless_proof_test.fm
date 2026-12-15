@@ -9,7 +9,7 @@
 
 @(private = "file")
 test_headless_hash :: proc(label: string) -> blake3.Hash {
-	raw := transmute([]u8)label
+	raw := transmute([]u8) label
 	return blake3.hash(raw)
 }
 
@@ -37,15 +37,15 @@ test_sign_headless_proof :: proc(
 	host_pub = ed25519.public_key(seed)
 
 	proof = Headless_Wide_Grant_Proof {
-		version          = format_header.identity(.Headless_Proof).version,
-		machine_id       = machine_id,
-		principal_id     = principal_id,
-		client_key       = client_key,
+		version      = format_header.identity(.Headless_Proof).version,
+		machine_id   = machine_id,
+		principal_id = principal_id,
+		client_key   = client_key,
 		authorities_word = wide_authorities_to_word(authorities),
-		nonce            = nonce,
-		duration_ms      = duration_ms,
-		issued_at_ms     = issued_at_ms,
-		host_public_key  = host_pub,
+		nonce        = nonce,
+		duration_ms  = duration_ms,
+		issued_at_ms = issued_at_ms,
+		host_public_key = host_pub,
 	}
 	signing_buf: [HEADLESS_PROOF_SIGNING_BYTES]u8
 	written, refusal := headless_proof_signing_bytes(&proof, signing_buf[:])
@@ -63,6 +63,7 @@ test_headless_proof_refusal_border_parser :: proc(t: ^testing.T) {
 	if _, ok := headless_proof_refusal_from_word(max(u64)); ok {
 		testing.fail_now(t, "headless_proof_refusal_from_word accepted max(u64)")
 	}
+
 	for expected in Headless_Proof_Refusal {
 		parsed, ok := headless_proof_refusal_from_word(u64(expected))
 		testing.expect(t, ok && parsed == expected)
@@ -71,10 +72,10 @@ test_headless_proof_refusal_border_parser :: proc(t: ^testing.T) {
 
 @(test)
 test_headless_proof_wire_roundtrip_and_refusals :: proc(t: ^testing.T) {
-	seed := test_headless_hash("host-seed-1")
+	seed       := test_headless_hash("host-seed-1")
 	machine_id := test_headless_hash("machine-id-1")
 	client_key := test_headless_hash("client-key-1")
-	nonce := test_headless_hash("nonce-1")
+	nonce      := test_headless_hash("nonce-1")
 
 	proof, host_pub := test_sign_headless_proof(
 		t,
@@ -98,28 +99,32 @@ test_headless_proof_wire_roundtrip_and_refusals :: proc(t: ^testing.T) {
 
 	wire_buf: [HEADLESS_PROOF_WIRE_BYTES]u8
 	written, ok_enc := headless_proof_encode(&proof, wire_buf[:])
+
 	// The format header: a changed byte of the magic, version 0, the next
 	// version and the largest u32 are refused at the border.
 	for place in (int.[0, format_header.MAGIC_SIZE - 1]) {
-		changed := wire_buf
+		changed        := wire_buf
 		changed[place] ~= 0x20
 		_, magic_refusal := headless_proof_decode(changed[:])
 		testing.expect_value(t, magic_refusal, Headless_Proof_Refusal.Bad_Version)
 	}
+
 	for version in (u32.[0, format_header.identity(.Headless_Proof).version + 1, max(u32)]) {
 		changed := wire_buf
 		changed[8], changed[9], changed[10], changed[11] = u8(version), u8(version >> 8), u8(version >> 16), u8(version >> 24)
 		_, version_refusal := headless_proof_decode(changed[:])
 		testing.expect_value(t, version_refusal, Headless_Proof_Refusal.Bad_Version)
 	}
+
 	testing.expect_value(t, ok_enc, Headless_Proof_Refusal.None)
 	testing.expect_value(t, written, HEADLESS_PROOF_WIRE_BYTES)
 
 	for header_case in format_header.Header_Case {
-		changed := wire_buf
+		changed         := wire_buf
 		_, case_refusal := headless_proof_decode(format_header.header_case_write(changed[:], .Headless_Proof, header_case))
 		testing.expect(t, case_refusal != .None, "header_case was accepted")
 	}
+
 	decoded, ok_dec := headless_proof_decode(wire_buf[:])
 	testing.expect_value(t, ok_dec, Headless_Proof_Refusal.None)
 	testing.expect_value(t, decoded, proof)
@@ -131,7 +136,7 @@ test_headless_proof_wire_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, verified.origin, Proof_Origin.Local_Host_Key)
 	testing.expect_value(t, verified.kind, Proof_Kind.Host_Key_Signed)
 	testing.expect_value(t, verified.principal_id, u64(2))
-	testing.expect_value(t, verified.authorities, Wide_Authorities{.View_Screen, .Send_Input})
+	testing.expect_value(t, verified.authorities, Wide_Authorities {.View_Screen, .Send_Input})
 	testing.expect_value(t, verified.host_key_hash, blake3.hash(host_pub[:]))
 
 	// Replaying the same proof is refused.
@@ -141,12 +146,12 @@ test_headless_proof_wire_roundtrip_and_refusals :: proc(t: ^testing.T) {
 
 @(test)
 test_headless_proof_verify_refuses_every_forgery_and_edge :: proc(t: ^testing.T) {
-	seed := test_headless_hash("host-seed-2")
+	seed       := test_headless_hash("host-seed-2")
 	wrong_seed := test_headless_hash("wrong-host-seed")
 	machine_id := test_headless_hash("machine-id-2")
 	other_machine := test_headless_hash("machine-id-other")
-	client_key := test_headless_hash("client-key-2")
-	nonce := test_headless_hash("nonce-2")
+	client_key    := test_headless_hash("client-key-2")
+	nonce         := test_headless_hash("nonce-2")
 
 	base, host_pub := test_sign_headless_proof(
 		t,
@@ -171,9 +176,9 @@ test_headless_proof_verify_refuses_every_forgery_and_edge :: proc(t: ^testing.T)
 
 	// Bad version refused.
 	{
-		bad := base
+		bad        := base
 		bad.version = 0
-		_, r = headless_wide_grant_proof_verify(&bad, machine_id, 1, host_pub, now_ms, &cache, test_ed25519_verify)
+		_, r        = headless_wide_grant_proof_verify(&bad, machine_id, 1, host_pub, now_ms, &cache, test_ed25519_verify)
 		testing.expect_value(t, r, Headless_Proof_Refusal.Bad_Version)
 	}
 
@@ -217,9 +222,9 @@ test_headless_proof_verify_refuses_every_forgery_and_edge :: proc(t: ^testing.T)
 
 	// Zero nonce, zero duration, and duration past bound refused.
 	{
-		bad := base
+		bad      := base
 		bad.nonce = {}
-		_, r = headless_wide_grant_proof_verify(&bad, machine_id, 1, host_pub, now_ms, &cache, test_ed25519_verify)
+		_, r      = headless_wide_grant_proof_verify(&bad, machine_id, 1, host_pub, now_ms, &cache, test_ed25519_verify)
 		testing.expect_value(t, r, Headless_Proof_Refusal.Zero_Nonce)
 
 		bad = base
@@ -307,15 +312,16 @@ test_headless_proof_verify_refuses_every_forgery_and_edge :: proc(t: ^testing.T)
 	testing.expect_value(t, cache.count, u32(1))
 
 	// Evicting base's nonce past HEADLESS_NONCE_CACHE_CAPACITY still refuses replaying base.
-	for index in u64(0) ..< u64(HEADLESS_NONCE_CACHE_CAPACITY + 2) {
-		fresh_nonce := nonce
+	for index in u64(0)..<u64(HEADLESS_NONCE_CACHE_CAPACITY + 2) {
+		fresh_nonce    := nonce
 		fresh_nonce[0] ~= u8(index + 1)
-		fresh_nonce[1] = u8((index + 1) >> 8)
-		ts := now_ms + index + 1
-		fresh, _ := test_sign_headless_proof(t, seed, machine_id, 1, client_key, {.View_Screen}, fresh_nonce, DEFAULT_WIDE_GRANT_DURATION_MS, ts)
+		fresh_nonce[1]  = u8((index + 1) >> 8)
+		ts         := now_ms + index + 1
+		fresh, _   := test_sign_headless_proof(t, seed, machine_id, 1, client_key, {.View_Screen}, fresh_nonce, DEFAULT_WIDE_GRANT_DURATION_MS, ts)
 		_, fresh_r := headless_wide_grant_proof_verify(&fresh, machine_id, 1, host_pub, ts, &cache, test_ed25519_verify)
 		testing.expect_value(t, fresh_r, Headless_Proof_Refusal.None)
 	}
+
 	_, evicted_replay_r := headless_wide_grant_proof_verify(&base, machine_id, 1, host_pub, now_ms + 100, &cache, test_ed25519_verify)
 	testing.expect_value(t, evicted_replay_r, Headless_Proof_Refusal.Proof_Expired)
 }
@@ -369,7 +375,7 @@ test_session_lock_terminates_principal_grants_and_emits_end_records :: proc(t: ^
 		testing.expect_value(t, wide_grant_session_active_count(&table, 2), 1)
 		testing.expect_value(t, table.count, u32(1))
 
-		for index in 0 ..< ended {
+		for index in 0..<ended {
 			producer, kind, valid_r := act_stream_record_validate(&records[index])
 			testing.expect_value(t, valid_r, Act_Wiring_Refusal.None)
 			testing.expect_value(t, producer, Act_Producer.Root_Service)
@@ -378,6 +384,7 @@ test_session_lock_terminates_principal_grants_and_emits_end_records :: proc(t: ^
 			testing.expect_value(t, records[index].timestamp_ms, u64(5000))
 			testing.expect_value(t, records[index].detail_word_0, u64(Revocation_Reason.Session_Locked))
 		}
+
 		testing.expect_value(t, records[0].grant_serial, u64(101))
 		testing.expect_value(t, records[1].grant_serial, u64(102))
 	}
@@ -393,8 +400,9 @@ test_session_lock_terminates_principal_grants_and_emits_end_records :: proc(t: ^
 	// Repeated register+lock cycles past ACTIVE_WIDE_GRANT_TABLE_CAPACITY reclaim slots cleanly.
 	{
 		records: [1]Act_Stream_Record
-		for cycle in u64(0) ..< u64(ACTIVE_WIDE_GRANT_TABLE_CAPACITY * 2 + 3) {
-			serial := u64(1000) + cycle
+
+		for cycle in u64(0)..<u64(ACTIVE_WIDE_GRANT_TABLE_CAPACITY * 2 + 3) {
+			serial   := u64(1000) + cycle
 			start_ts := u64(10_000) + cycle * 10
 			testing.expect_value(t, wide_grant_session_register(&table, serial, 1, {.View_Screen}, start_ts, DEFAULT_WIDE_GRANT_DURATION_MS), Headless_Proof_Refusal.None)
 			ended, lock_r := wide_grant_session_lock_end(&table, 1, start_ts + 5, records[:])
@@ -402,6 +410,7 @@ test_session_lock_terminates_principal_grants_and_emits_end_records :: proc(t: ^
 			testing.expect_value(t, ended, 1)
 			testing.expect_value(t, records[0].grant_serial, serial)
 		}
+
 		testing.expect_value(t, wide_grant_session_active_count(&table, 1), 0)
 		testing.expect_value(t, wide_grant_session_active_count(&table, 2), 1)
 		testing.expect_value(t, table.count, u32(1))

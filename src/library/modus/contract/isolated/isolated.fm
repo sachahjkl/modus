@@ -242,7 +242,7 @@ Service_Command :: enum u32 {
 	Principal_Storage_Key = 5, // values[0..3]: the storage key of the principal, after its identity.
 	Principal_Locked      = 6, // The session of the principal ended: the service erases its keys.
 	Principal_Reclaim     = 7, // values[0..3]: removed principal identifier, values[4]: slot. Mark its stores for keyless reclamation and reply on service completions.
-	Tree_Grant            = 8, // Storage only: values[0] is the call ring handle; values[1..6] hold a 48-byte NUL-padded read-only image subtree path (max 47 bytes).
+	Tree_Grant = 8, // Storage only: values[0] is the call ring handle; values[1..6] hold a 48-byte NUL-padded read-only image subtree path (max 47 bytes).
 	Publish_Public_Object = 9, // Storage only: values[0] is a read-only Give+Read memory handle; values[1] is the exact byte size; values[2..5] hold the 32-byte BLAKE3 hash; values[6] holds a Public_Object_Kind word.
 }
 
@@ -267,7 +267,7 @@ CALL_CLOSE :: u32(max(u32))
 // Service-to-root notification kinds on a service's names.completions ring
 // (sent with tag == 0 so they never collide with tagged Principal_Reclaim replies).
 Service_Completion :: enum u32 {
-	None          = 0,
+	None = 0,
 	Client_Closed = 0xFFFF_FFFE, // values[0]: ring handle in service; values[1]: region handle in service; values[2]: connection serial.
 }
 
@@ -285,20 +285,22 @@ tree_grant_pack :: proc "contextless" (path: string) -> (words: [6]u64, ok: bool
 	}
 	bytes: [TREE_GRANT_PATH_STORAGE]u8
 	copy(bytes[:len(path)], path)
-	return transmute([6]u64)bytes, true
+	return transmute([6]u64) bytes, true
 }
 
 // tree_grant_unpack reads the NUL-terminated subtree path from values[1..6] of
 // a Service_Command.Tree_Grant record into out and returns its length.
 tree_grant_unpack :: proc "contextless" (values: ^[7]u64, out: ^[TREE_GRANT_PATH_STORAGE]u8) -> int {
-	words := [6]u64{values[1], values[2], values[3], values[4], values[5], values[6]}
-	out^ = transmute([TREE_GRANT_PATH_STORAGE]u8)words
+	words := [6]u64 {values[1], values[2], values[3], values[4], values[5], values[6]}
+	out^   = transmute([TREE_GRANT_PATH_STORAGE]u8) words
 	out[TREE_GRANT_PATH_LIMIT] = 0
-	for index in 0 ..< TREE_GRANT_PATH_STORAGE {
+
+	for index in 0..<TREE_GRANT_PATH_STORAGE {
 		if out[index] == 0 {
 			return index
 		}
 	}
+
 	return TREE_GRANT_PATH_LIMIT
 }
 
@@ -317,10 +319,10 @@ Slice :: struct {
 // says which field has the value.
 Argument :: struct {
 	presence: module.Presence, // An optional parameter: Absent (0) leaves it out, and encode writes 0 for its value.
-	integer: u64, // An Integer. A Handle: the handle, as the receiver names it.
-	text:    []u8, // A Text: the bytes, which `encode` copies into the call region.
-	record:  []u8, // The bytes of a Record: the size of its description.
-	table:   Table_Argument, // A Table or Bytes.
+	integer:  u64, // An Integer. A Handle: the handle, as the receiver names it.
+	text:     []u8, // A Text: the bytes, which `encode` copies into the call region.
+	record:   []u8, // The bytes of a Record: the size of its description.
+	table:    Table_Argument, // A Table or Bytes.
 }
 
 // A handle that the caller lent for a call, as the argument record names
@@ -334,17 +336,17 @@ Lent :: struct {
 // memory that they name. export_call puts the first 6 in registers and the
 // others on the stack.
 Call :: struct {
-	arguments:  [module.CALL_WORD_CAPACITY]u64, // Word n of the call form: the words of each parameter (a Presence word then the value for an optional one), then the buffer or the place of a result, then the error record.
+	arguments: [module.CALL_WORD_CAPACITY]u64, // Word n of the call form: the words of each parameter (a Presence word then the value for an optional one), then the buffer or the place of a result, then the error record.
 	// slices[n] and records[n]: the slice record of a Text and the copy of a
 	// Record, of the parameter n, or of a result at the word of its buffer,
 	// which can be past the parameters.
-	slices:     [module.CALL_WORD_CAPACITY]Slice,
-	records:    [module.CALL_WORD_CAPACITY][module.RECORD_SIZE_LIMIT / 8]u64,
-	lent:       [module.HANDLE_CAPACITY]Lent, // The handles to prove before the call, and to close after it.
-	lent_count: int, // The entries of `lent` in use.
-	result:     Slice, // A Record result: its place in the call region, as offsets.
+	slices:       [module.CALL_WORD_CAPACITY]Slice,
+	records:      [module.CALL_WORD_CAPACITY][module.RECORD_SIZE_LIMIT / 8]u64,
+	lent:         [module.HANDLE_CAPACITY]Lent, // The handles to prove before the call, and to close after it.
+	lent_count:   int, // The entries of `lent` in use.
+	result:       Slice, // A Record result: its place in the call region, as offsets.
 	error_record: errors.Error_Record, // The record that the export writes when it fails: private to the receiver, which copies it into the completion.
-	places:        [module.PARAMETER_CAPACITY]module.Table_Place, // places[n]: the table place of a Table or Bytes, in memory of the receiver.
+	places:       [module.PARAMETER_CAPACITY]module.Table_Place, // places[n]: the table place of a Table or Bytes, in memory of the receiver.
 	count_offsets: [module.PARAMETER_CAPACITY]u64, // An Append place: the offset of its count in the call region.
 	mappings:      [module.PARAMETER_CAPACITY]Table_Mapping, // The memory objects to map before the call.
 	mapping_count: int, // The entries of `mappings` in use.
@@ -408,16 +410,18 @@ record_size :: proc "contextless" (function: module.Function) -> (size: u64, ok:
 	if _, needs_valid := module.function_needs_check(function); !needs_valid {
 		return 0, false
 	}
+
 	for word, index in function.parameters[:function.parameter_count] {
 		field := field_size(word)
 		if field == 0 {
 			return 0, false
 		}
 		// An optional parameter: its Presence word comes first.
-		size += field + (module.parameter_optional(function, index) ? 8 : 0)
+		size += field + (module.parameter_optional(function, index) ?8: 0)
 	}
+
 	result_field := result_field_size(function.result) or_return
-	size += result_field
+	size         += result_field
 	return size, true
 }
 
@@ -450,12 +454,13 @@ load :: proc "contextless" (region: []u8, offset: u64, $T: typeid) -> (value: T)
 // in the argument: keep the arguments for tables_return.
 encode :: proc "contextless" (file: []u8, function: module.Function, arguments: []Argument, region: []u8) -> (offset, size: u64, result: Slice, ok: bool) {
 	function := function
-	size = record_size(function) or_return
+	size      = record_size(function) or_return
 	if len(arguments) != int(function.parameter_count) || size > u64(len(region)) {
 		return 0, 0, {}, false
 	}
 	field := u64(0)
-	next := size // Where the bytes of the next Text go.
+	next  := size // Where the bytes of the next Text go.
+
 	for word, index in function.parameters[:function.parameter_count] {
 		// record_size refused each byte that names no type; the border
 		// reads the byte again.
@@ -473,6 +478,7 @@ encode :: proc "contextless" (file: []u8, function: module.Function, arguments: 
 				for zero := u64(0); zero < field_size(word); zero += 8 {
 					store(region, field + zero, u64(0))
 				}
+
 				field += field_size(word)
 				continue
 			}
@@ -491,12 +497,12 @@ encode :: proc "contextless" (file: []u8, function: module.Function, arguments: 
 				return 0, 0, {}, false
 			}
 			intrinsics.mem_copy_non_overlapping(raw_data(region[next:]), raw_data(text), len(text))
-			store(region, field, Slice{start = next, count = u64(len(text))})
+			store(region, field, Slice {start = next, count = u64(len(text))})
 			next += u64(len(text))
 		case .Record:
 			described := module.record_type(file, function.parameter_details[index]) or_return
-			bytes := arguments[index].record
-			next = (next + 7) &~ 7
+			bytes     := arguments[index].record
+			next       = (next + 7) &~ 7
 			if len(bytes) != int(described.size) || next > u64(len(region)) || u64(len(bytes)) > u64(len(region)) - next {
 				return 0, 0, {}, false
 			}
@@ -516,6 +522,7 @@ encode :: proc "contextless" (file: []u8, function: module.Function, arguments: 
 		}
 		field += field_size(word)
 	}
+
 	result_type := module.function_result_type(function) or {
 		return 0, 0, {}, false
 	}
@@ -530,7 +537,7 @@ encode :: proc "contextless" (file: []u8, function: module.Function, arguments: 
 		field += size_of(Slice)
 	case .Table:
 		described := module.record_type(file, function.result_detail) or_return
-		next = (next + 7) &~ 7
+		next       = (next + 7) &~ 7
 		if next > u64(len(region)) || described.size == 0 {
 			return 0, 0, {}, false
 		}
@@ -539,7 +546,7 @@ encode :: proc "contextless" (file: []u8, function: module.Function, arguments: 
 		field += size_of(Slice)
 	case .Record:
 		described := module.record_type(file, function.result_detail) or_return
-		next = (next + 7) &~ 7
+		next       = (next + 7) &~ 7
 		if next > u64(len(region)) || u64(described.size) > u64(len(region)) - next {
 			return 0, 0, {}, false
 		}
@@ -615,9 +622,9 @@ decode :: proc "contextless" (file: []u8, function: module.Function, offset, siz
 	if offset > limit || size > limit - offset {
 		return refuse(refusal, .Out_Of_Range, .Region, 0, offset + min(size, limit), limit)
 	}
-	call.lent_count = 0
+	call.lent_count    = 0
 	call.mapping_count = 0
-	call.result = {}
+	call.result        = {}
 	ranges: Region_Ranges
 	// The receiver writes the counts of Append places back into the
 	// argument record: no table of the call region overlaps it.
@@ -626,6 +633,7 @@ decode :: proc "contextless" (file: []u8, function: module.Function, offset, siz
 	record: [ARGUMENT_RECORD_LIMIT]u8
 	intrinsics.mem_copy_non_overlapping(&record, raw_data(region[offset:]), int(size))
 	field := u64(0)
+
 	for word, index in function.parameters[:function.parameter_count] {
 		argument := i64(index + 1)
 		// record_size refused each byte that names no type; the border
@@ -676,7 +684,8 @@ decode :: proc "contextless" (file: []u8, function: module.Function, offset, siz
 			}
 			call.records[index] = {}
 			intrinsics.mem_copy_non_overlapping(&call.records[index], raw_data(region[start:]), int(described_record.size))
-			for number in 0 ..< described_record.field_count {
+
+			for number in 0..<described_record.field_count {
 				item, has_field := module.field(file, described_record, number)
 				if has_field && item.type == u8(module.Type.Handle) {
 					handle := (^u32)(uintptr(&call.records[index]) + uintptr(item.offset))^
@@ -685,11 +694,12 @@ decode :: proc "contextless" (file: []u8, function: module.Function, offset, siz
 					}
 				}
 			}
+
 			call.arguments[word_index] = u64(uintptr(&call.records[index]))
 		case .Handle:
 			call.arguments[word_index] = load(record[:], field, u64)
 			if !lent_handle_add(call, call.arguments[word_index], function.parameter_details[index]) {
-				return refuse(refusal, call.arguments[word_index] >> 32 != 0 ? .Handle_Absent : .Too_Long, .Lent_Handles, argument, call.arguments[word_index], len(call.lent))
+				return refuse(refusal, call.arguments[word_index] >> 32 != 0 ? .Handle_Absent: .Too_Long, .Lent_Handles, argument, call.arguments[word_index], len(call.lent))
 			}
 		case .Table, .Bytes:
 			direction := module.direction_of_word(function.parameter_directions[index]) or {
@@ -699,6 +709,7 @@ decode :: proc "contextless" (file: []u8, function: module.Function, offset, siz
 		}
 		field += field_size(word)
 	}
+
 	// The slot of a result buffer: after the words of the parameters.
 	index := module.parameter_word_count(function)
 	result_type := module.function_result_type(function) or {
@@ -745,7 +756,7 @@ decode :: proc "contextless" (file: []u8, function: module.Function, offset, siz
 		}
 		region_range_add(&ranges, {start, start + u64(described_record.size), true, 0}, refusal) or_return
 		call.records[index] = {}
-		call.result = {start = start, count = u64(described_record.size)}
+		call.result         = {start = start, count = u64(described_record.size)}
 		call.arguments[index] = u64(uintptr(&call.records[index]))
 	}
 	// The error record: private to the receiver, so the caller chooses no
@@ -814,7 +825,7 @@ answer_completion :: proc "contextless" (tag: u32, export: u32, value: u64, outc
 	}
 	named.operation = i64(export)
 	// A word past 32 bits names no outcome: the kind keeps it unreadable.
-	kind := outcome_word > u64(max(u32)) ? max(u32) : u32(outcome_word)
+	kind := outcome_word > u64(max(u32)) ?max(u32): u32(outcome_word)
 	return {kind = kind, tag = tag, values = errors.completion_values(named)}
 }
 

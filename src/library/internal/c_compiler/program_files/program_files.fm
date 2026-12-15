@@ -36,7 +36,7 @@ EXPORTS_MOST :: 4096
 // What is wrong with a file list, an export list, or the name of a source.
 // The module answers each with its error record.
 Refusal :: enum u8 {
-	None           = 0,
+	None = 0,
 	List_Too_Long  = 1, // The list has more than LIST_BYTES_MOST bytes. value: its bytes.
 	Head_Cut       = 2, // The list ends inside the head of a record. value: the end of the head.
 	Content_Cut    = 3, // The name or the content of a record passes the end of the list. value: its end.
@@ -70,11 +70,13 @@ name_check :: proc "contextless" (name: string, offset: u64) -> Refusal_Record {
 	if len(name) > NAME_BYTES_MOST {
 		return {refusal = .Name_Too_Long, offset = offset, value = u64(len(name))}
 	}
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		if name[index] == 0 {
 			return {refusal = .Byte_Zero, offset = offset + u64(index)}
 		}
 	}
+
 	return {}
 }
 
@@ -96,8 +98,9 @@ file_list_read :: proc "contextless" (list: []u8, source_name: string, files: []
 		return 0, {refusal = .List_Too_Long, value = u64(len(list))}
 	}
 	capacity := min(len(files), FILES_MOST)
-	at := u64(0)
-	end := u64(len(list))
+	at       := u64(0)
+	end      := u64(len(list))
+
 	for at < end {
 		if end - at < RECORD_HEAD_BYTES {
 			return 0, {refusal = .Head_Cut, offset = at, value = at + RECORD_HEAD_BYTES}
@@ -119,21 +122,26 @@ file_list_read :: proc "contextless" (list: []u8, source_name: string, files: []
 		if name == source_name {
 			return 0, {refusal = .Name_Twice, offset = name_start}
 		}
+
 		for earlier in files[:count] {
 			if earlier.name == name {
 				return 0, {refusal = .Name_Twice, offset = name_start}
 			}
 		}
+
 		content := list[name_start + name_size:record_end]
-		for index in 0 ..< len(content) {
+
+		for index in 0..<len(content) {
 			if content[index] == 0 {
 				return 0, {refusal = .Byte_Zero, offset = name_start + name_size + u64(index)}
 			}
 		}
+
 		files[count] = {name = name, content = content}
-		count += 1
+		count       += 1
 		at = record_end
 	}
+
 	return count, {}
 }
 
@@ -142,31 +150,37 @@ file_list_read :: proc "contextless" (list: []u8, source_name: string, files: []
 // static is an export.
 export_list_read :: proc "contextless" (text: string, names: []string) -> (count: int, refusal: Refusal_Record) {
 	capacity := min(len(names), EXPORTS_MOST)
-	at := 0
+	at       := 0
+
 	for at < len(text) {
 		if is_separator(text[at]) {
 			at += 1
 			continue
 		}
 		start := at
+
 		for at < len(text) && !is_separator(text[at]) {
 			at += 1
 		}
+
 		name := text[start:at]
 		if refusal = name_check(name, u64(start)); refusal.refusal != .None {
 			return 0, refusal
 		}
+
 		for earlier in names[:count] {
 			if earlier == name {
 				return 0, {refusal = .Name_Twice, offset = u64(start)}
 			}
 		}
+
 		if count == capacity {
 			return 0, {refusal = .Too_Many_Names, offset = u64(start), value = u64(count + 1)}
 		}
 		names[count] = name
-		count += 1
+		count       += 1
 	}
+
 	return count, {}
 }
 
@@ -178,9 +192,11 @@ is_separator :: proc "contextless" (character: u8) -> bool {
 // file_list_size gives the bytes of the file list of `files`.
 file_list_size :: proc "contextless" (files: []File) -> u64 {
 	size := u64(0)
+
 	for file in files {
 		size += RECORD_HEAD_BYTES + u64(len(file.name)) + u64(len(file.content))
 	}
+
 	return size
 }
 
@@ -194,11 +210,13 @@ file_list_write :: proc "contextless" (files: []File, output: []u8) -> (size: u6
 	if size > u64(len(output)) {
 		return 0, false
 	}
+
 	for file in files {
 		if u64(len(file.name)) > u64(max(u32)) || u64(len(file.content)) > u64(max(u32)) {
 			return 0, false
 		}
 	}
+
 	word_write :: proc "contextless" (bytes: []u8, value: u64) {
 		bytes[0] = u8(value)
 		bytes[1] = u8(value >> 8)
@@ -206,6 +224,7 @@ file_list_write :: proc "contextless" (files: []File, output: []u8) -> (size: u6
 		bytes[3] = u8(value >> 24)
 	}
 	at := 0
+
 	for file in files {
 		word_write(output[at:], u64(len(file.name)))
 		word_write(output[at + 4:], u64(len(file.content)))
@@ -215,5 +234,6 @@ file_list_write :: proc "contextless" (files: []File, output: []u8) -> (size: u6
 		copy(output[at:], file.content)
 		at += len(file.content)
 	}
+
 	return size, true
 }

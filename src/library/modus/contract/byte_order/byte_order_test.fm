@@ -18,6 +18,7 @@ guarded :: proc() -> (buffer: [BUFFER_SIZE]u8) {
 	for &byte_of_buffer in buffer {
 		byte_of_buffer = GUARD
 	}
+
 	return
 }
 
@@ -34,12 +35,13 @@ expect_guards :: proc(t: ^testing.T, buffer: []u8, first, count: int, location :
 the_edges_of_the_values_in_each_order :: proc(t: ^testing.T) {
 	// 0, 1, the largest value, and a value whose bytes all differ, at the
 	// offset 0 and at the last offset where the number fits.
-	values_16 := u16.[0, 1, max(u16), 0x0102]
-	values_32 := u32.[0, 1, max(u32), 0x0102_0304]
-	values_64 := u64.[0, 1, max(u64), 0x0102_0304_0506_0708]
+	values_16  := u16.[0, 1, max(u16), 0x0102]
+	values_32  := u32.[0, 1, max(u32), 0x0102_0304]
+	values_64  := u64.[0, 1, max(u64), 0x0102_0304_0506_0708]
 	offsets_16 := int.[0, BUFFER_SIZE - 2]
 	offsets_32 := int.[0, BUFFER_SIZE - 4]
 	offsets_64 := int.[0, BUFFER_SIZE - 8]
+
 	for value in values_16 {
 		for offset in offsets_16 {
 			buffer := guarded()
@@ -52,6 +54,7 @@ the_edges_of_the_values_in_each_order :: proc(t: ^testing.T) {
 			expect_guards(t, buffer[:], offset, 2)
 		}
 	}
+
 	for value in values_32 {
 		for offset in offsets_32 {
 			buffer := guarded()
@@ -64,6 +67,7 @@ the_edges_of_the_values_in_each_order :: proc(t: ^testing.T) {
 			expect_guards(t, buffer[:], offset, 4)
 		}
 	}
+
 	for value in values_64 {
 		for offset in offsets_64 {
 			buffer := guarded()
@@ -82,7 +86,7 @@ the_edges_of_the_values_in_each_order :: proc(t: ^testing.T) {
 the_place_of_each_byte :: proc(t: ^testing.T) {
 	// A read and a write that agree with each other but both reverse the
 	// bytes pass the case above: this case names each byte.
-	bytes := [8]u8{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
+	bytes := [8]u8 {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
 	testing.expect_value(t, read_u16_big_endian(bytes[:], 0), 0x0102)
 	testing.expect_value(t, read_u16_little_endian(bytes[:], 0), 0x0201)
 	testing.expect_value(t, read_u32_big_endian(bytes[:], 0), 0x0102_0304)
@@ -99,7 +103,7 @@ the_place_of_each_byte :: proc(t: ^testing.T) {
 	// A high bit in each byte: a shift of a signed value would spread it.
 	high: [8]u8
 	write_u64_big_endian(high[:], 0, 0x8081_8283_8485_8687)
-	testing.expect_value(t, high, [8]u8{0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87})
+	testing.expect_value(t, high, [8]u8 {0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87})
 	testing.expect_value(t, read_u16_big_endian(high[:], 0), 0x8081)
 }
 
@@ -109,7 +113,7 @@ the_checksum_of_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, internet_checksum_add(0x1234, nil), 0x1234)
 	testing.expect_value(t, internet_checksum_end(0), 0xFFFF)
 	// One byte: the high byte of a word.
-	testing.expect_value(t, internet_checksum_add(0, []u8{0xAB}), 0xAB00)
+	testing.expect_value(t, internet_checksum_add(0, []u8 {0xAB}), 0xAB00)
 }
 
 @(test)
@@ -126,9 +130,11 @@ the_fold_of_the_carries :: proc(t: ^testing.T) {
 	testing.expect_value(t, internet_checksum_end(max(u64)), 0)
 	// Many words of all ones: the sum carries far past 16 bits.
 	ones: [4096]u8
+
 	for &value in ones {
 		value = 0xFF
 	}
+
 	testing.expect_value(t, internet_checksum_end(internet_checksum_add(0, ones[:])), 0)
 }
 
@@ -136,13 +142,13 @@ the_fold_of_the_carries :: proc(t: ^testing.T) {
 the_known_answers :: proc(t: ^testing.T) {
 	// The example of RFC 1071, section 3, and an IPv4 header with a correct
 	// checksum, 0xB861, which sums to all ones.
-	words := []u8{0x00, 0x01, 0xF2, 0x03, 0xF4, 0xF5, 0xF6, 0xF7}
+	words := []u8 {0x00, 0x01, 0xF2, 0x03, 0xF4, 0xF5, 0xF6, 0xF7}
 	// The sum keeps its carries: the fold comes once, at the end. RFC 1071
 	// gives 0x2DDF0 before its fold to 0xDDF2.
 	testing.expect_value(t, internet_checksum_add(0, words), 0x2DDF0)
 	testing.expect_value(t, internet_checksum_add(0x2DDF0, nil), 0x2DDF0)
 	testing.expect_value(t, internet_checksum_end(internet_checksum_add(0, words)), 0x220D)
-	header := []u8{0x45, 0x00, 0x00, 0x73, 0x00, 0x00, 0x40, 0x00, 0x40, 0x11, 0xB8, 0x61, 0xC0, 0xA8, 0x00, 0x01, 0xC0, 0xA8, 0x00, 0xC7}
+	header := []u8 {0x45, 0x00, 0x00, 0x73, 0x00, 0x00, 0x40, 0x00, 0x40, 0x11, 0xB8, 0x61, 0xC0, 0xA8, 0x00, 0x01, 0xC0, 0xA8, 0x00, 0xC7}
 	testing.expect_value(t, internet_checksum_end(internet_checksum_add(0, header)), 0)
 	// The sum of parts is the sum of the whole when each part but the last
 	// has an even count of bytes.

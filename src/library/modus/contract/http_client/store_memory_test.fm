@@ -14,7 +14,7 @@ _rt :: #import "base:runtime"
 STORE_TEST_RESERVE_BYTES :: 64 << 20
 
 @(private = "file")
-store_test_grown :: proc(old: []$T, wanted: int) -> (grown: []T, ok: bool) {
+store_test_grown :: proc(old: [] $T, wanted: int) -> (grown: []T, ok: bool) {
 	reserve := STORE_TEST_RESERVE_BYTES / size_of(T)
 	if wanted > reserve {
 		return old, false
@@ -32,7 +32,7 @@ store_test_grown :: proc(old: []$T, wanted: int) -> (grown: []T, ok: bool) {
 
 store_test_jar_grow :: proc "contextless" (jar: ^Cookie_Jar, wanted: int) -> bool {
 	ok: bool
-	push_context() {
+	push_context () {
 		jar.entries, ok = store_test_grown(jar.entries, wanted)
 	}
 	return ok
@@ -40,7 +40,7 @@ store_test_jar_grow :: proc "contextless" (jar: ^Cookie_Jar, wanted: int) -> boo
 
 store_test_cache_grow :: proc "contextless" (cache: ^Response_Cache, part: Cache_Part, wanted: int) -> bool {
 	ok: bool
-	push_context() {
+	push_context () {
 		switch part {
 		case .Entries:
 			cache.entries, ok = store_test_grown(cache.entries, wanted)
@@ -56,10 +56,10 @@ store_test_cache_grow :: proc "contextless" (cache: ^Response_Cache, part: Cache
 store_test_jar_make :: proc(principals := 2, share := 64) -> ^Cookie_Jar {
 	jar_raw := _rt.heap_alloc(size_of(Cookie_Jar))
 	memory.bytes_zero(([^]u8)(jar_raw)[:size_of(Cookie_Jar)])
-	jar := (^Cookie_Jar)(jar_raw)
-	jar.grow = store_test_jar_grow
+	jar         := (^Cookie_Jar)(jar_raw)
+	jar.grow     = store_test_jar_grow
 	parts_bytes := size_of(Principal_Part) * principals
-	parts_raw := _rt.heap_alloc(parts_bytes)
+	parts_raw   := _rt.heap_alloc(parts_bytes)
 	memory.bytes_zero(([^]u8)(parts_raw)[:parts_bytes])
 	parts := ([^]Principal_Part)(parts_raw)[:principals]
 	cookie_jar_init(jar, parts, 0, share)
@@ -71,10 +71,10 @@ store_test_jar_make :: proc(principals := 2, share := 64) -> ^Cookie_Jar {
 store_test_cache_make :: proc(principals := 2, entry_share := 32, body_share := 128 << 10) -> ^Response_Cache {
 	cache_raw := _rt.heap_alloc(size_of(Response_Cache))
 	memory.bytes_zero(([^]u8)(cache_raw)[:size_of(Response_Cache)])
-	cache := (^Response_Cache)(cache_raw)
-	cache.grow = store_test_cache_grow
+	cache       := (^Response_Cache)(cache_raw)
+	cache.grow   = store_test_cache_grow
 	parts_bytes := size_of(Principal_Part) * principals
-	parts_raw := _rt.heap_alloc(parts_bytes)
+	parts_raw   := _rt.heap_alloc(parts_bytes)
 	memory.bytes_zero(([^]u8)(parts_raw)[:parts_bytes])
 	parts := ([^]Principal_Part)(parts_raw)[:principals]
 	response_cache_init(cache, parts, 0, 0, entry_share, body_share)
@@ -84,7 +84,7 @@ store_test_cache_make :: proc(principals := 2, entry_share := 32, body_share := 
 store_test_jar_free :: proc(jar: ^Cookie_Jar) {
 	if raw_data(jar.entries) != nil {
 		reserve := STORE_TEST_RESERVE_BYTES / size_of(Cookie_Entry)
-		_ = os.memory_free(([^]u8)(raw_data(jar.entries))[:reserve * size_of(Cookie_Entry)])
+		_        = os.memory_free(([^]u8)(raw_data(jar.entries))[:reserve * size_of(Cookie_Entry)])
 	}
 	if raw_data(jar.parts) != nil {
 		_rt.heap_free(raw_data(jar.parts))
@@ -95,11 +95,11 @@ store_test_jar_free :: proc(jar: ^Cookie_Jar) {
 store_test_cache_free :: proc(cache: ^Response_Cache) {
 	if raw_data(cache.entries) != nil {
 		reserve := STORE_TEST_RESERVE_BYTES / size_of(Cache_Entry)
-		_ = os.memory_free(([^]u8)(raw_data(cache.entries))[:reserve * size_of(Cache_Entry)])
+		_        = os.memory_free(([^]u8)(raw_data(cache.entries))[:reserve * size_of(Cache_Entry)])
 	}
 	if raw_data(cache.bodies) != nil {
 		reserve := STORE_TEST_RESERVE_BYTES / size_of(u8)
-		_ = os.memory_free(([^]u8)(raw_data(cache.bodies))[:reserve * size_of(u8)])
+		_        = os.memory_free(([^]u8)(raw_data(cache.bodies))[:reserve * size_of(u8)])
 	}
 	if raw_data(cache.parts) != nil {
 		_rt.heap_free(raw_data(cache.parts))

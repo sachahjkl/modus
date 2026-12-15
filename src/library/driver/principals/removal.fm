@@ -54,21 +54,21 @@ Removal_Action :: enum u8 {
 
 // Durable removal record stored in `REMOVAL_OBJECT`.
 Removal_Record :: struct {
-	slot:           u32,
-	step:           Removal_Step,
+	slot: u32,
+	step: Removal_Step,
 	pin_generation: u64,
 	identifier:     Principal_Identifier,
 }
 
 // Why decoding or advancing a Removal_Record was refused.
 Removal_Problem :: enum u8 {
-	None            = 0,
-	Wrong_Size      = 1,
-	Wrong_Magic     = 2,
-	Wrong_Format    = 3,
-	Bad_Slot        = 4,
-	Bad_Step        = 5,
-	Reserved_Set    = 6,
+	None         = 0,
+	Wrong_Size   = 1,
+	Wrong_Magic  = 2,
+	Wrong_Format = 3,
+	Bad_Slot     = 4,
+	Bad_Step     = 5,
+	Reserved_Set = 6,
 	Zero_Identifier = 7,
 	Bad_Transition  = 8,
 }
@@ -113,11 +113,13 @@ removal_record_decode :: proc "contextless" (bytes: []u8) -> (record: Removal_Re
 	step := enum_word.member_of_word(Removal_Step, u64(bytes[REMOVAL_OFFSET_STEP])) or {
 		return {}, .Bad_Step
 	}
+
 	for b in bytes[REMOVAL_OFFSET_RESERVED:REMOVAL_OFFSET_GENERATION] {
 		if b != 0 {
 			return {}, .Reserved_Set
 		}
 	}
+
 	if identifier_is_zero(bytes[REMOVAL_OFFSET_IDENTIFIER:][:PRINCIPAL_IDENTIFIER_SIZE]) {
 		return {}, .Zero_Identifier
 	}
@@ -154,7 +156,7 @@ removal_step_advance :: proc "contextless" (current: Removal_Record, next_step: 
 	if !valid {
 		return current, .Bad_Transition
 	}
-	updated = current
+	updated      = current
 	updated.step = next_step
 	return updated, .None
 }
@@ -170,7 +172,7 @@ removal_next_action :: proc "contextless" (record: Removal_Record, has_tpm_pin: 
 	case .File_Deleted:
 		return .Mark_Stores
 	case .Stores_Marked:
-		return has_tpm_pin ? .Free_Pin : .Clear_Marker
+		return has_tpm_pin ? .Free_Pin: .Clear_Marker
 	case .Pin_Freed:
 		return .Clear_Marker
 	}
@@ -204,11 +206,11 @@ slot_creation_allowed :: proc "contextless" (slots: ^Retired_Slots, slot: u64) -
 
 // Why a grant-authorized removal of a named principal was refused.
 Removal_By_Grant_Refusal :: enum u8 {
-	None             = 0,
-	Actor_Not_Named  = 1, // Principal 0 or out-of-range actor cannot invoke grant removal.
-	Target_Not_Named = 2, // Principal 0 or out-of-range target cannot be removed.
-	Missing_Grant    = 3, // Actor does not hold the Principals machine grant scope.
-	Target_Absent    = 4, // Target slot has no recorded named principal.
+	None = 0,
+	Actor_Not_Named   = 1, // Principal 0 or out-of-range actor cannot invoke grant removal.
+	Target_Not_Named  = 2, // Principal 0 or out-of-range target cannot be removed.
+	Missing_Grant     = 3, // Actor does not hold the Principals machine grant scope.
+	Target_Absent     = 4, // Target slot has no recorded named principal.
 	Last_System_Grant = 5, // Target is the sole System holder while another named principal remains.
 }
 
@@ -271,7 +273,7 @@ first_principal_bootstrap_allowed :: proc "contextless" (
 	machine_table_loaded: bool,
 ) -> bool {
 	return created_in_this_run &&
-		machine_table_loaded &&
-		existing_machine_grant_count == 0 &&
-		named_principal_count == 1
+	machine_table_loaded &&
+	existing_machine_grant_count == 0 &&
+	named_principal_count == 1
 }

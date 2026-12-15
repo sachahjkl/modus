@@ -37,7 +37,7 @@ Request_Kind :: enum u8 {
 	Wrap     = 7, // Prepare rows without changing the store.
 }
 
-Wrap_Source :: enum {Image, Changes, Preview}
+Wrap_Source :: enum { Image, Changes, Preview }
 
 // What came of a request.
 Result_Status :: enum u8 {
@@ -51,15 +51,15 @@ Result_Status :: enum u8 {
 }
 
 Request :: struct {
-	kind:       Request_Kind,
-	columns:    int,
+	kind:        Request_Kind,
+	columns:     int,
 	wrap_source: Wrap_Source,
-	caret:      int, // A hint for the row gap, not a selection to restore.
-	serial:     u64, // Given by the window: a result names its request.
-	name:       [NAME_BYTES]u8,
-	name_count: int,
-	generation: i64, // Version, Restore: the version.
-	byte_count: int, // Version: the bytes of the version, from its row.
+	caret:       int, // A hint for the row gap, not a selection to restore.
+	serial:      u64, // Given by the window: a result names its request.
+	name:        [NAME_BYTES]u8,
+	name_count:  int,
+	generation:  i64, // Version, Restore: the version.
+	byte_count:  int, // Version: the bytes of the version, from its row.
 }
 
 Result :: struct {
@@ -118,7 +118,7 @@ read_hold_release :: proc "contextless" (hold: ^Read_Hold) {
 }
 
 // A queue of records, the oldest first. The zero value is empty.
-Queue :: struct($T: typeid) {
+Queue :: struct ($T: typeid) {
 	items: [QUEUE_CAPACITY]T,
 	first: int,
 	count: int,
@@ -141,8 +141,8 @@ queue_pop :: proc "contextless" (queue: ^Queue($T), item: ^T) -> bool {
 	if queue.count <= 0 || queue.count > QUEUE_CAPACITY || queue.first < 0 || queue.first >= QUEUE_CAPACITY {
 		return false
 	}
-	item^ = queue.items[queue.first]
-	queue.first = (queue.first + 1) % QUEUE_CAPACITY
+	item^        = queue.items[queue.first]
+	queue.first  = (queue.first + 1) % QUEUE_CAPACITY
 	queue.count -= 1
 	return true
 }
@@ -161,5 +161,3 @@ name_set :: proc "contextless" (name: string, into: ^[NAME_BYTES]u8, count: ^int
 	count^ = copy(into[:], name)
 	return true
 }
-
-

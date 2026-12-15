@@ -25,8 +25,8 @@ PAIRED_BUILDER_CAPACITY :: 8
 
 // Closed role assigned to a paired peer in Paired_Builder_Table.
 Paired_Peer_Role :: enum u8 {
-	Builder           = 1,
-	Peer_Cache        = 2,
+	Builder    = 1,
+	Peer_Cache = 2,
 	Builder_And_Cache = 3,
 }
 
@@ -40,16 +40,16 @@ Paired_Peer_Health :: enum u8 {
 
 // Closed outcome of a paired-machine dispatch step or table mutation.
 Paired_Dispatch_Outcome :: enum u8 {
-	Peer_Cache_Hit       = 1,
-	Remote_Build_Ok      = 2,
-	Local_Fallback_Ok    = 3,
-	Verify_Agreed        = 4,
-	Refused_Bad_Input    = 5,
-	Refused_Table_Full   = 6,
-	Refused_Bad_Peer     = 7,
+	Peer_Cache_Hit     = 1,
+	Remote_Build_Ok    = 2,
+	Local_Fallback_Ok  = 3,
+	Verify_Agreed      = 4,
+	Refused_Bad_Input  = 5,
+	Refused_Table_Full = 6,
+	Refused_Bad_Peer   = 7,
 	Refused_Peer_Lacks_Use = 8,
-	Refused_Cache_Miss   = 9,
-	Refused_Local_Failed = 10,
+	Refused_Cache_Miss     = 9,
+	Refused_Local_Failed   = 10,
 	Refused_Determinism_Mismatch = 11,
 	Refused_Verify_Incomplete    = 12,
 }
@@ -101,20 +101,20 @@ Paired_Remote_Build_Proc :: #type proc "contextless" (
 
 // Callbacks and verification policy passed to recipe_graph_dispatch_step.
 Paired_Dispatch_Hooks :: struct {
-	mode:               pr.Build_Mode,
-	trusted_signers:    [][object_cache.PUBLIC_KEY_SIZE]u8,
-	verify_signature:   object_cache.Signature_Verify_Proc,
-	remote_cache_fetch: Paired_Cache_Fetch_Proc,
-	remote_build:       Paired_Remote_Build_Proc,
+	mode: pr.Build_Mode,
+	trusted_signers:     [][object_cache.PUBLIC_KEY_SIZE]u8,
+	verify_signature:    object_cache.Signature_Verify_Proc,
+	remote_cache_fetch:  Paired_Cache_Fetch_Proc,
+	remote_build:        Paired_Remote_Build_Proc,
 	local_sandbox_build: Builder_Invoke_Proc,
-	user_data:          rawptr,
+	user_data: rawptr,
 }
 
 // Result of dispatching one uncached DAG leaf recipe.
 Paired_Dispatch_Result :: struct {
-	outcome:             Paired_Dispatch_Outcome,
-	recipe_hash:         blake3.Hash,
-	output_hash:         blake3.Hash,
+	outcome:     Paired_Dispatch_Outcome,
+	recipe_hash: blake3.Hash,
+	output_hash: blake3.Hash,
 	second_output_hash:  blake3.Hash,
 	output_kind:         object_cache.Cache_Object_Kind,
 	output_length:       int,
@@ -178,11 +178,13 @@ paired_builder_table_add :: proc "contextless" (
 	if .Roles not_in uses || .Objects not_in uses {
 		return .Refused_Peer_Lacks_Use
 	}
-	for index in u32(0) ..< table.count {
+
+	for index in u32(0)..<table.count {
 		if machine_mesh.keys_equal_constant_time(table.entries[index].identity, identity) {
 			return .Refused_Bad_Peer
 		}
 	}
+
 	if table.count >= PAIRED_BUILDER_CAPACITY {
 		return .Refused_Table_Full
 	}
@@ -240,18 +242,20 @@ signer_is_trusted :: proc "contextless" (
 	if machine_mesh.key_is_zero(signer) {
 		return false
 	}
+
 	for candidate in trusted_signers {
 		if machine_mesh.keys_equal_constant_time(candidate, signer) {
 			return true
 		}
 	}
+
 	return false
 }
 
 @(private = "file")
 Verified_Remote_Check :: enum u8 {
-	Ok             = 0,
-	Untrusted_Key  = 1,
+	Ok = 0,
+	Untrusted_Key   = 1,
 	Tampered_Or_Bad = 2,
 }
 
@@ -357,7 +361,7 @@ recipe_graph_dispatch_step :: proc "contextless" (
 	}
 	result.recipe_hash = recipe_hash
 	result.output_kind = spec.output_kind
-	table.dispatched += 1
+	table.dispatched  += 1
 
 	// Step 1: Build_Only runs strictly on the local sandbox.
 	if mode == .Build_Only {
@@ -366,18 +370,18 @@ recipe_graph_dispatch_step :: proc "contextless" (
 			result.outcome = .Refused_Local_Failed
 			return result
 		}
-		table.local_builds += 1
-		result.outcome = .Local_Fallback_Ok
-		result.output_hash = local_hash
+		table.local_builds  += 1
+		result.outcome       = .Local_Fallback_Ok
+		result.output_hash   = local_hash
 		result.output_length = local_len
-		result.serving_peer = table.own_identity
+		result.serving_peer  = table.own_identity
 		result.fell_back_to_local = false
 		return result
 	}
 
 	// Step 2: Query Ready paired peer caches for Prefer_Cache and Cache_Only.
 	if (mode == .Prefer_Cache || mode == .Cache_Only) && hooks.remote_cache_fetch != nil {
-		for index in u32(0) ..< table.count {
+		for index in u32(0)..<table.count {
 			peer := &table.entries[index]
 			if peer.health != .Ready || !peer_serves_cache(peer.role) {
 				continue
@@ -385,7 +389,7 @@ recipe_graph_dispatch_step :: proc "contextless" (
 			record: object_cache.Realisation_Record
 			length, outcome := hooks.remote_cache_fetch(peer, recipe_hash, &record, output_buffer, hooks.user_data)
 			if outcome_is_link_drop(outcome) {
-				peer.health = .Unreachable
+				peer.health      = .Unreachable
 				table.failovers += 1
 				result.failovers_attempted += 1
 				continue
@@ -397,7 +401,7 @@ recipe_graph_dispatch_step :: proc "contextless" (
 				continue
 			}
 			if length < 0 || length > len(output_buffer) {
-				peer.health = .Untrusted
+				peer.health        = .Untrusted
 				table.hash_faults += 1
 				result.failovers_attempted += 1
 				continue
@@ -405,18 +409,18 @@ recipe_graph_dispatch_step :: proc "contextless" (
 			check := verify_remote_realisation_and_output(hooks, recipe_hash, spec.output_kind, &record, output_buffer[:length])
 			switch check {
 			case .Ok:
-				table.cache_hits += 1
-				result.outcome = .Peer_Cache_Hit
-				result.output_hash = record.output_hash
+				table.cache_hits    += 1
+				result.outcome       = .Peer_Cache_Hit
+				result.output_hash   = record.output_hash
 				result.output_length = length
-				result.serving_peer = peer.identity
+				result.serving_peer  = peer.identity
 				result.signer_public_key = record.signer_public_key
 				return result
 			case .Untrusted_Key:
 				table.untrusted_skips += 1
 				continue
 			case .Tampered_Or_Bad:
-				peer.health = .Untrusted
+				peer.health        = .Untrusted
 				table.hash_faults += 1
 				result.failovers_attempted += 1
 				continue
@@ -438,9 +442,10 @@ recipe_graph_dispatch_step :: proc "contextless" (
 
 	if hooks.remote_build != nil && table.count > 0 {
 		start := table.cursor % table.count
-		for step in u32(0) ..< table.count {
+
+		for step in u32(0)..<table.count {
 			index := (start + step) % table.count
-			peer := &table.entries[index]
+			peer  := &table.entries[index]
 			if peer.health != .Ready || !peer_serves_builder(peer.role) {
 				continue
 			}
@@ -448,21 +453,21 @@ recipe_graph_dispatch_step :: proc "contextless" (
 			record: object_cache.Realisation_Record
 			length, outcome := hooks.remote_build(peer, spec, recipe_hash, &record, output_buffer, hooks.user_data)
 			if outcome_is_link_drop(outcome) {
-				peer.health = .Unreachable
+				peer.health      = .Unreachable
 				table.failovers += 1
 				result.failovers_attempted += 1
 				continue
 			}
 			if outcome != .Succeeded {
-				peer.health = .Refused
+				peer.health      = .Refused
 				table.failovers += 1
 				result.failovers_attempted += 1
 				continue
 			}
 			if length < 0 || length > len(output_buffer) {
-				peer.health = .Untrusted
+				peer.health        = .Untrusted
 				table.hash_faults += 1
-				table.failovers += 1
+				table.failovers   += 1
 				result.failovers_attempted += 1
 				continue
 			}
@@ -470,19 +475,19 @@ recipe_graph_dispatch_step :: proc "contextless" (
 			switch check {
 			case .Ok:
 				table.remote_builds += 1
-				remote_succeeded = true
-				remote_hash = record.output_hash
-				remote_length = length
+				remote_succeeded     = true
+				remote_hash    = record.output_hash
+				remote_length  = length
 				remote_peer_id = peer.identity
-				remote_signer = record.signer_public_key
+				remote_signer  = record.signer_public_key
 			case .Untrusted_Key:
 				table.untrusted_skips += 1
-				table.failovers += 1
+				table.failovers       += 1
 				result.failovers_attempted += 1
 			case .Tampered_Or_Bad:
-				peer.health = .Untrusted
+				peer.health        = .Untrusted
 				table.hash_faults += 1
-				table.failovers += 1
+				table.failovers   += 1
 				result.failovers_attempted += 1
 			}
 			if remote_succeeded {
@@ -493,10 +498,10 @@ recipe_graph_dispatch_step :: proc "contextless" (
 
 	if mode == .Prefer_Cache {
 		if remote_succeeded {
-			result.outcome = .Remote_Build_Ok
-			result.output_hash = remote_hash
+			result.outcome       = .Remote_Build_Ok
+			result.output_hash   = remote_hash
 			result.output_length = remote_length
-			result.serving_peer = remote_peer_id
+			result.serving_peer  = remote_peer_id
 			result.signer_public_key = remote_signer
 			return result
 		}
@@ -507,11 +512,11 @@ recipe_graph_dispatch_step :: proc "contextless" (
 			result.outcome = .Refused_Local_Failed
 			return result
 		}
-		table.local_builds += 1
-		result.outcome = .Local_Fallback_Ok
-		result.output_hash = local_hash
+		table.local_builds  += 1
+		result.outcome       = .Local_Fallback_Ok
+		result.output_hash   = local_hash
 		result.output_length = local_len
-		result.serving_peer = table.own_identity
+		result.serving_peer  = table.own_identity
 		result.fell_back_to_local = true
 		return result
 	}
@@ -522,18 +527,18 @@ recipe_graph_dispatch_step :: proc "contextless" (
 		result.outcome = .Refused_Verify_Incomplete
 		return result
 	}
-	scratch := verify_buffer != nil ? verify_buffer : output_buffer
+	scratch := verify_buffer != nil ?verify_buffer: output_buffer
 	local_hash, local_len, local_ok := invoke_local_sandbox(spec, sandbox, hooks, scratch)
 	if !local_ok {
 		result.outcome = .Refused_Local_Failed
 		return result
 	}
-	table.local_builds += 1
-	result.output_hash = remote_hash
+	table.local_builds       += 1
+	result.output_hash        = remote_hash
 	result.second_output_hash = local_hash
-	result.output_length = remote_length
-	result.serving_peer = remote_peer_id
-	result.signer_public_key = remote_signer
+	result.output_length      = remote_length
+	result.serving_peer       = remote_peer_id
+	result.signer_public_key  = remote_signer
 	if local_hash != remote_hash || local_len != remote_length {
 		result.outcome = .Refused_Determinism_Mismatch
 		return result

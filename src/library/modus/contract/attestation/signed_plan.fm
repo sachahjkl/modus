@@ -44,14 +44,14 @@ Plan_Field_Kind :: enum u8 {
 }
 
 // Bit set of plan fields carried by an Enrolled_Authority or Signed_Plan_Envelope.
-Plan_Field_Scope :: bit_set[Plan_Field_Kind;u64]
+Plan_Field_Scope :: bit_set[Plan_Field_Kind; u64]
 
 // Mask of every defined Plan_Field_Kind bit; bits outside this mask are refused at the border.
-ALL_PLAN_FIELDS :: Plan_Field_Scope{.Role_Holders, .Plan_Values, .Signer_Policy, .Grant_Caps, .Script_Fonts, .Start_Policy}
+ALL_PLAN_FIELDS :: Plan_Field_Scope {.Role_Holders, .Plan_Values, .Signer_Policy, .Grant_Caps, .Script_Fonts, .Start_Policy}
 
 // Closed set of refusal reasons for signed plan validation and verification.
 Signed_Plan_Refusal :: enum u8 {
-	None                = 0,
+	None = 0,
 	Unsupported_Version = 1,
 	Zero_Authority_Key  = 2,
 	Zero_Machine_Id     = 3,
@@ -76,18 +76,18 @@ signed_plan_refusal_from_word :: proc "contextless" (word: u64) -> (refusal: Sig
 
 // plan_field_scope_to_word returns the canonical u64 transport word of scope.
 plan_field_scope_to_word :: proc "contextless" (scope: Plan_Field_Scope) -> u64 {
-	return transmute(u64)scope
+	return transmute(u64) scope
 }
 
 // plan_field_scope_from_word converts a transport word into a Plan_Field_Scope
 // at the border, refusing any unknown bit outside ALL_PLAN_FIELDS.
 plan_field_scope_from_word :: proc "contextless" (word: u64) -> (scope: Plan_Field_Scope, ok: bool) {
-	all_fields := ALL_PLAN_FIELDS
-	allowed_bits := transmute(u64)all_fields
+	all_fields   := ALL_PLAN_FIELDS
+	allowed_bits := transmute(u64) all_fields
 	if (word & ~allowed_bits) != 0 {
 		return {}, false
 	}
-	return transmute(Plan_Field_Scope)word, true
+	return transmute(Plan_Field_Scope) word, true
 }
 
 // Organization authority enrolled once by principal 0 at provisioning.
@@ -99,13 +99,13 @@ Enrolled_Authority :: struct {
 
 // Signed plan update envelope delivered by a fleet administration tool.
 Signed_Plan_Envelope :: struct {
-	version:              u32,
+	version: u32,
 	authority_public_key: [SIGNED_PLAN_PUBLIC_KEY_SIZE]u8,
 	target_machine_id:    [SIGNED_PLAN_MACHINE_ID_SIZE]u8,
-	generation:           u64,
-	scope_mask:           Plan_Field_Scope,
-	plan_hash:            blake3.Hash,
-	signature:            [SIGNED_PLAN_SIGNATURE_SIZE]u8,
+	generation: u64,
+	scope_mask: Plan_Field_Scope,
+	plan_hash:  blake3.Hash,
+	signature:  [SIGNED_PLAN_SIGNATURE_SIZE]u8,
 }
 
 // Callback supplied by callers to verify an Ed25519 signature over a signed plan.

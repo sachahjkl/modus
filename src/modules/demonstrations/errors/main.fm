@@ -101,7 +101,7 @@ terminal :: #import "modus:terminal"
 // The tool counts the module, its stacks and the window at the largest scale
 // (measured peak at ready 3135 pages for a floor of 6017 pages); fault, its
 // child, threads and glyph memory fit inside the floor.
-MODULE_BUDGET :: system.Stated_Budget{processes = 3, threads = 4, window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {processes = 3, threads = 4, window_width = WIDTH, window_height = HEIGHT}
 
 // The window is built with the interface package (docs/INTERFACE.md).
 window_memory: interface.Window_Memory(1024, 16384)
@@ -209,7 +209,7 @@ case_pages_of_another_process :: proc "contextless" (writer: ^system.Writer) -> 
 	record: errors.Error_Record
 	report: op.Page_Report
 	_, status := system.call_with_error(&record, .Inspect, u64(machine), u64(op.Inspect_Kind.Pages), 1, u64(uintptr(&report)), size_of(report))
-	right := kernel_text(writer, &record, status, .Bad_Value)
+	right     := kernel_text(writer, &record, status, .Bad_Value)
 	return right && status == .Argument_Refused && record.argument == 3 && record.value == 1
 }
 
@@ -217,9 +217,9 @@ case_pages_of_another_process :: proc "contextless" (writer: ^system.Writer) -> 
 // of the report must be addresses of processes.
 case_pages_past_the_user_half :: proc "contextless" (writer: ^system.Writer) -> bool {
 	record: errors.Error_Record
-	report := op.Page_Report{address = op.USER_END - system.PAGE_SIZE}
+	report    := op.Page_Report {address = op.USER_END - system.PAGE_SIZE}
 	_, status := system.call_with_error(&record, .Inspect, u64(machine), u64(op.Inspect_Kind.Pages), 0, u64(uintptr(&report)), size_of(report))
-	right := kernel_text(writer, &record, status, .Bad_Value)
+	right     := kernel_text(writer, &record, status, .Bad_Value)
 	return right && status == .Argument_Refused && record.argument == 4 && u64(record.value) == op.USER_END - system.PAGE_SIZE
 }
 
@@ -227,7 +227,7 @@ case_rights :: proc "contextless" (writer: ^system.Writer) -> bool {
 	record: errors.Error_Record
 	address, status := system.memory_map(image_memory, {.Write}, error = &record)
 	right := kernel_text(writer, &record, status, .Handle_Rights)
-	return right && address == nil && .Write in transmute(op.Rights)u32(record.limit) && .Write not_in transmute(op.Rights)u32(record.found)
+	return right && address == nil && .Write in transmute(op.Rights) u32(record.limit) && .Write not_in transmute(op.Rights) u32(record.found)
 }
 
 // size_case asks the size of a memory object of a handle that must fail.
@@ -290,12 +290,12 @@ case_address :: proc "contextless" (writer: ^system.Writer) -> bool {
 log_filter_check :: proc "contextless" () {
 	text := "errors: a log line with control bytes: \x1b[2J\r\xc2\x85\xc3( as it must"
 	system.call(.Log, u64(ctx_log), u64(uintptr(raw_data(text))), u64(len(text)), u64(op.Log_Level.Info), 0)
-	name := "\x1b[2J"
+	name      := "\x1b[2J"
 	_, status := system.call(.Process_Create, u64(system.own_budget()), u64(uintptr(raw_data(name))), u64(len(name)))
 	if status == .Argument_Refused {
-		system.log_fact(.Info, Escaped_Name_Refused{})
+		system.log_fact(.Info, Escaped_Name_Refused {})
 	} else {
-		system.log_fact(.Info, Escaped_Name_Not_Refused{status_word = call_outcome.Call_Outcome_Word(status)})
+		system.log_fact(.Info, Escaped_Name_Not_Refused {status_word = call_outcome.Call_Outcome_Word(status)})
 	}
 }
 
@@ -310,13 +310,14 @@ DETAILS_UNKNOWN_FLAG :: u64(0x100) // A bit that no flag of Memory_Create has.
 
 kernel_details_check :: proc "contextless" () {
 	records: [4]errors.Error_Record
-	details := system.Error_Details{records = &records[0], capacity = len(records)}
+	details := system.Error_Details {records = &records[0], capacity = len(records)}
 	error: errors.Error_Record
 	_, status := system.call_with_error_details(&error, &details, .Memory_Create, DETAILS_NO_HANDLE, 1, DETAILS_UNKNOWN_FLAG)
-	written := system.error_details_written(&details)
+	written   := system.error_details_written(&details)
+
 	for &detail, number in written {
 		buffer: [SENTENCE_CAPACITY]u8
-		writer := system.Writer{buffer = buffer[:]}
+		writer := system.Writer {buffer = buffer[:]}
 		system.error_detail_number_text(&writer, u64(number + 1), details.count)
 		system.kernel_error_text(&writer, &detail)
 		// The sentence of each error detail is the subject of this case: the
@@ -324,62 +325,63 @@ kernel_details_check :: proc "contextless" () {
 		// line stays text.
 		system.log(.Info, "errors: ", system.written(&writer))
 	}
-	two := status == .Argument_Refused && details.count == 2 && len(written) == 2 && written[0] == error
+
+	two  := status == .Argument_Refused && details.count == 2 && len(written) == 2 && written[0] == error
 	two &&= errors.Kind(written[0].kind) == .Handle_Absent && written[0].argument == 1
 	two &&= errors.Kind(written[1].kind) == .Bad_Flags && written[1].argument == 3 && u64(written[1].value) == DETAILS_UNKNOWN_FLAG
 	if two {
-		system.log_fact(.Info, Two_Details_Given{})
+		system.log_fact(.Info, Two_Details_Given {})
 	} else {
-		system.log_fact(.Info, Details_Wrong{status_word = call_outcome.Call_Outcome_Word(status), details = u64(details.count), details_case = value_kinds.text_field("a kernel command with two wrong arguments", 48)})
+		system.log_fact(.Info, Details_Wrong {status_word = call_outcome.Call_Outcome_Word(status), details = u64(details.count), details_case = value_kinds.text_field("a kernel command with two wrong arguments", 48)})
 	}
 	// A table of one place for two details: the Append rule. The kernel
 	// writes the first detail, the error record, and counts the two.
-	small := system.Error_Details{records = &records[0], capacity = 1}
+	small     := system.Error_Details {records = &records[0], capacity = 1}
 	records[1] = {}
-	_, status = system.call_with_error_details(&error, &small, .Memory_Create, DETAILS_NO_HANDLE, 1, DETAILS_UNKNOWN_FLAG)
-	shown := system.error_details_written(&small)
+	_, status  = system.call_with_error_details(&error, &small, .Memory_Create, DETAILS_NO_HANDLE, 1, DETAILS_UNKNOWN_FLAG)
+	shown     := system.error_details_written(&small)
 	rest_buffer: [SENTENCE_CAPACITY]u8
-	rest := system.Writer{buffer = rest_buffer[:]}
+	rest := system.Writer {buffer = rest_buffer[:]}
 	system.error_details_rest_text(&rest, u64(len(shown)), small.count)
 	system.log(.Info, "errors: a table of 1 place: ", system.written(&rest))
-	if status == .Argument_Refused && small.count == 2 && len(shown) == 1 && shown[0] == error && records[1] == (errors.Error_Record{}) {
-		system.log_fact(.Info, Small_Table_Counts_Each{})
+	if status == .Argument_Refused && small.count == 2 && len(shown) == 1 && shown[0] == error && records[1] == (errors.Error_Record {}) {
+		system.log_fact(.Info, Small_Table_Counts_Each {})
 	} else {
-		system.log_fact(.Info, Small_Table_Wrong{status_word = call_outcome.Call_Outcome_Word(status), details = u64(small.count)})
+		system.log_fact(.Info, Small_Table_Wrong {status_word = call_outcome.Call_Outcome_Word(status), details = u64(small.count)})
 	}
 	// A command with a table that succeeds leaves the table as it was.
 	details.count = 0
-	_, status = system.call_with_error_details(&error, &details, .Handle_State, u64(system.own_budget()))
+	_, status     = system.call_with_error_details(&error, &details, .Handle_State, u64(system.own_budget()))
 	if status == .Succeeded && details.count == 0 {
-		system.log_fact(.Info, Accepted_Command_Table_Empty{})
+		system.log_fact(.Info, Accepted_Command_Table_Empty {})
 	} else {
-		system.log_fact(.Info, Details_Wrong{status_word = call_outcome.Call_Outcome_Word(status), details = u64(details.count), details_case = value_kinds.text_field("an accepted kernel command with a table", 48)})
+		system.log_fact(.Info, Details_Wrong {status_word = call_outcome.Call_Outcome_Word(status), details = u64(details.count), details_case = value_kinds.text_field("an accepted kernel command with a table", 48)})
 	}
 	// Log leaves its last value free, so it takes a table too. With a level
 	// word that names no member and one run past the bound, the kernel
 	// refuses it for the runs, which it reads first, and the table holds the
 	// runs then the level.
-	text := "x"
+	text         := "x"
 	details.count = 0
-	records = {}
-	_, status = system.call_with_error_details(&error, &details, .Log, u64(ctx_log), u64(uintptr(raw_data(text))), u64(len(text)), LOG_LEVEL_NO_MEMBER, op.LOG_CALL_RUN_LIMIT + 1)
-	written = system.error_details_written(&details)
-	both := status == .Argument_Refused && details.count == 2 && len(written) == 2 && written[0] == error
-	both &&= errors.Kind(written[0].kind) == .Too_Long && written[0].argument == LOG_ARGUMENT_RUNS && u64(written[0].value) == op.LOG_CALL_RUN_LIMIT + 1
-	both &&= errors.Kind(written[1].kind) == .Bad_Value && written[1].argument == LOG_ARGUMENT_LEVEL && u64(written[1].value) == LOG_LEVEL_NO_MEMBER
+	records       = {}
+	_, status     = system.call_with_error_details(&error, &details, .Log, u64(ctx_log), u64(uintptr(raw_data(text))), u64(len(text)), LOG_LEVEL_NO_MEMBER, op.LOG_CALL_RUN_LIMIT + 1)
+	written       = system.error_details_written(&details)
+	both         := status == .Argument_Refused && details.count == 2 && len(written) == 2 && written[0] == error
+	both        &&= errors.Kind(written[0].kind) == .Too_Long && written[0].argument == LOG_ARGUMENT_RUNS && u64(written[0].value) == op.LOG_CALL_RUN_LIMIT + 1
+	both        &&= errors.Kind(written[1].kind) == .Bad_Value && written[1].argument == LOG_ARGUMENT_LEVEL && u64(written[1].value) == LOG_LEVEL_NO_MEMBER
 	if both {
-		system.log_fact(.Info, Log_Details_Given{})
+		system.log_fact(.Info, Log_Details_Given {})
 	} else {
-		system.log_fact(.Info, Details_Wrong{status_word = call_outcome.Call_Outcome_Word(status), details = u64(details.count), details_case = value_kinds.text_field("Log with two wrong arguments and a table", 48)})
+		system.log_fact(.Info, Details_Wrong {status_word = call_outcome.Call_Outcome_Word(status), details = u64(details.count), details_case = value_kinds.text_field("Log with two wrong arguments and a table", 48)})
 	}
 	// An accepted Log with a table leaves the table empty.
 	details.count = 0
-	records = {}
-	_, status = system.call_with_error_details(&error, &details, .Log, u64(ctx_log), u64(uintptr(raw_data(text))), u64(len(text)), u64(op.Log_Level.Info), 0)
-	if status == .Succeeded && details.count == 0 && records[0] == (errors.Error_Record{}) {
-		system.log_fact(.Info, Accepted_Log_Table_Empty{})
+	records       = {}
+	_, status     = system.call_with_error_details(&error, &details, .Log, u64(ctx_log), u64(uintptr(raw_data(text))), u64(len(text)), u64(op.Log_Level.Info), 0)
+	if status == .Succeeded && details.count == 0 && records[0] == (errors.Error_Record {}) {
+		system.log_fact(.Info, Accepted_Log_Table_Empty {})
 	} else {
-		system.log_fact(.Info, Details_Wrong{status_word = call_outcome.Call_Outcome_Word(status), details = u64(details.count), details_case = value_kinds.text_field("an accepted Log with a table", 48)})
+		system.log_fact(.Info, Details_Wrong {status_word = call_outcome.Call_Outcome_Word(status), details = u64(details.count), details_case = value_kinds.text_field("an accepted Log with a table", 48)})
 	}
 }
 
@@ -416,80 +418,84 @@ KERNEL_RING_FIRST_TAG :: u32(1)
 // after the ring is empty again. These pushes write the kernel ring
 // itself, on purpose: each one is checked.
 kernel_ring_check :: proc "contextless" () {
-	held_memory, held_created := system.memory_create(1)
+	held_memory, held_created       := system.memory_create(1)
 	refused_memory, refused_created := system.memory_create(1)
 	defer system.close(refused_memory)
 	if held_created != .Succeeded || refused_created != .Succeeded {
 		system.close(held_memory)
-		system.log_fact(.Info, Full_Queue_Without_Memory{held_status_word = call_outcome.Call_Outcome_Word(held_created), refused_status_word = call_outcome.Call_Outcome_Word(refused_created)})
+		system.log_fact(.Info, Full_Queue_Without_Memory {held_status_word = call_outcome.Call_Outcome_Word(held_created), refused_status_word = call_outcome.Call_Outcome_Word(refused_created)})
 		return
 	}
-	kernel := system.kernel_ring()
-	capacity := ring.capacity(&kernel.completions)
+	kernel       := system.kernel_ring()
+	capacity     := ring.capacity(&kernel.completions)
 	pushes_taken := ring.empty(&kernel.commands) && ring.empty(&kernel.completions)
-	for number in 0 ..< capacity - 1 {
-		pushes_taken &&= ring.push(&kernel.commands, ring.Record{kind = u32(op.Operation.None), tag = KERNEL_RING_FIRST_TAG + number})
+
+	for number in 0..<capacity - 1 {
+		pushes_taken &&= ring.push(&kernel.commands, ring.Record {kind = u32(op.Operation.None), tag = KERNEL_RING_FIRST_TAG + number})
 	}
+
 	system.enter(0)
 	filled := ring.count(&kernel.completions) == capacity - 1 && ring.empty(&kernel.commands)
 	// The last place goes to the Word_Wait, and the close is held behind it:
 	// with a wait, the entry would sleep on the word, which keeps its value.
 	// The hang bound only ends the wait of a kernel that would wait.
 	unchanged: u32
-	wait_words := [1]op.Word{{address = u64(uintptr(&unchanged)), value = 0}}
-	wait_tag := KERNEL_RING_FIRST_TAG + capacity - 1
-	held_tag := wait_tag + 1
-	pushes_taken &&= ring.push(&kernel.commands, ring.Record{kind = u32(op.Operation.Word_Wait), tag = wait_tag, values = {0 = u64(uintptr(&wait_words)), 1 = len(wait_words)}})
-	pushes_taken &&= ring.push(&kernel.commands, ring.Record{kind = u32(op.Operation.Handle_Close), tag = held_tag, values = {0 = u64(held_memory)}})
-	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
-	entered := system.enter(deadline)
+	wait_words    := [1]op.Word {{address = u64(uintptr(&unchanged)), value = 0}}
+	wait_tag      := KERNEL_RING_FIRST_TAG + capacity - 1
+	held_tag      := wait_tag + 1
+	pushes_taken &&= ring.push(&kernel.commands, ring.Record {kind = u32(op.Operation.Word_Wait), tag = wait_tag, values = {0 = u64(uintptr(&wait_words)), 1 = len(wait_words)}})
+	pushes_taken &&= ring.push(&kernel.commands, ring.Record {kind = u32(op.Operation.Handle_Close), tag = held_tag, values = {0 = u64(held_memory)}})
+	deadline      := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+	entered       := system.enter(deadline)
 	held := entered < deadline && ring.count(&kernel.commands) == 1 && ring.full(&kernel.completions)
 	refusal: errors.Error_Record
 	_, refused_status := system.call_with_error(&refusal, .Handle_Close, u64(refused_memory))
-	refused := refused_status == .Callee_Busy && errors.Kind(refusal.kind) == .Busy && refusal.value == i64(capacity) + 1
-	refused &&= ring.count(&kernel.commands) == 1 && ring.full(&kernel.completions)
-	waited := system.word_wait(&unchanged, 0, deadline)
+	refused    := refused_status == .Callee_Busy && errors.Kind(refusal.kind) == .Busy && refusal.value == i64(capacity) + 1
+	refused   &&= ring.count(&kernel.commands) == 1 && ring.full(&kernel.completions)
+	waited     := system.word_wait(&unchanged, 0, deadline)
 	wait_ended := waited < deadline && ring.count(&kernel.commands) == 1 && ring.full(&kernel.completions)
 	// Each answer once, in the order of the commands: the refusals of the
 	// None commands, then the Word_Wait.
 	answers_in_order := true
-	for number in 0 ..< capacity {
+
+	for number in 0..<capacity {
 		answer, popped := ring.pop(&kernel.completions)
-		expected := number < capacity - 1 ? call_outcome.Call_Outcome.Operation_Unsupported : call_outcome.Call_Outcome.Succeeded
+		expected       := number < capacity - 1 ?call_outcome.Call_Outcome.Operation_Unsupported: call_outcome.Call_Outcome.Succeeded
 		answers_in_order &&= popped && answer.tag == KERNEL_RING_FIRST_TAG + number && answer.kind == u32(expected)
 	}
+
 	answers_in_order &&= ring.empty(&kernel.completions)
 	// The held command runs at the next entry, once.
 	system.enter(0)
 	held_answer, held_popped := ring.pop(&kernel.completions)
-	held_ran := held_popped && held_answer.tag == held_tag && held_answer.kind == u32(call_outcome.Call_Outcome.Succeeded)
-	held_ran &&= ring.empty(&kernel.commands) && ring.empty(&kernel.completions)
-	_, held_after := system.memory_size(held_memory)
+	held_ran         := held_popped && held_answer.tag == held_tag && held_answer.kind == u32(call_outcome.Call_Outcome.Succeeded)
+	held_ran        &&= ring.empty(&kernel.commands) && ring.empty(&kernel.completions)
+	_, held_after    := system.memory_size(held_memory)
 	_, refused_after := system.memory_size(refused_memory)
-	held_ran &&= held_after == .Argument_Refused
-	refused &&= refused_after == .Succeeded
+	held_ran        &&= held_after == .Argument_Refused
+	refused         &&= refused_after == .Succeeded
 	if !pushes_taken {
-		system.log_fact(.Info, Full_Queue_Push_Refused{})
+		system.log_fact(.Info, Full_Queue_Push_Refused {})
 	}
 	if filled && held {
-		system.log_fact(.Info, Command_Past_Full_Queue_Held{})
+		system.log_fact(.Info, Command_Past_Full_Queue_Held {})
 	} else {
-		system.log_fact(.Info, Full_Queue_Command_Wrong{queue_filled = value_kinds.text_field(filled ? "yes" : "no", 8), command_held = value_kinds.text_field(held ? "yes" : "no", 8)})
+		system.log_fact(.Info, Full_Queue_Command_Wrong {queue_filled = value_kinds.text_field(filled ?"yes": "no", 8), command_held = value_kinds.text_field(held ?"yes": "no", 8)})
 	}
 	if refused {
-		system.log_fact(.Info, Busy_Ring_Call_Refused{})
+		system.log_fact(.Info, Busy_Ring_Call_Refused {})
 	} else {
-		system.log_fact(.Info, Busy_Ring_Call_Not_Refused{status_word = call_outcome.Call_Outcome_Word(refused_status), error_kind = errors.Kind_Word(refusal.kind)})
+		system.log_fact(.Info, Busy_Ring_Call_Not_Refused {status_word = call_outcome.Call_Outcome_Word(refused_status), error_kind = errors.Kind_Word(refusal.kind)})
 	}
 	if wait_ended {
-		system.log_fact(.Info, Busy_Ring_Wait_Ended{})
+		system.log_fact(.Info, Busy_Ring_Wait_Ended {})
 	} else {
-		system.log_fact(.Info, Busy_Ring_Wait_Wrong{})
+		system.log_fact(.Info, Busy_Ring_Wait_Wrong {})
 	}
 	if answers_in_order && held_ran {
-		system.log_fact(.Info, Full_Queue_Answers_In_Order{})
+		system.log_fact(.Info, Full_Queue_Answers_In_Order {})
 	} else {
-		system.log_fact(.Info, Full_Queue_Answers_Wrong{answers_in_order = value_kinds.text_field(answers_in_order ? "yes" : "no", 8), held_command_ran = value_kinds.text_field(held_ran ? "yes" : "no", 8)})
+		system.log_fact(.Info, Full_Queue_Answers_Wrong {answers_in_order = value_kinds.text_field(answers_in_order ?"yes": "no", 8), held_command_ran = value_kinds.text_field(held_ran ?"yes": "no", 8)})
 	}
 }
 
@@ -502,16 +508,18 @@ kernel_details_measure :: proc "contextless" () {
 	records: [4]errors.Error_Record
 	error: errors.Error_Record
 	// 0 and 1: accepted, with no table and with one; 2 and 3: refused.
-	best := [4]u64{max(u64), max(u64), max(u64), max(u64)}
-	for _ in 0 ..< 3 {
-		for variant in 0 ..< len(best) {
-			details := system.Error_Details{records = &records[0], capacity = len(records)}
+	best := [4]u64 {max(u64), max(u64), max(u64), max(u64)}
+
+	for _ in 0..<3 {
+		for variant in 0..<len(best) {
+			details := system.Error_Details {records = &records[0], capacity = len(records)}
 			table: ^system.Error_Details
 			if variant % 2 == 1 {
 				table = &details
 			}
 			start := system.nanoseconds()
-			for _ in 0 ..< DETAILS_CALLS {
+
+			for _ in 0..<DETAILS_CALLS {
 				details.count = 0
 				if variant < 2 {
 					system.call_with_error_details(&error, table, .Handle_State, budget)
@@ -519,10 +527,12 @@ kernel_details_measure :: proc "contextless" () {
 					system.call_with_error_details(&error, table, .Memory_Create, DETAILS_NO_HANDLE, 1, DETAILS_UNKNOWN_FLAG)
 				}
 			}
+
 			best[variant] = min(best[variant], (system.nanoseconds() - start) / DETAILS_CALLS)
 		}
 	}
-	system.log_fact(.Info, Details_Measured{accepted_without_table = u64(best[0]), accepted_with_table = u64(best[1]), refused_with_record = u64(best[2]), refused_with_details = u64(best[3])})
+
+	system.log_fact(.Info, Details_Measured {accepted_without_table = u64(best[0]), accepted_with_table = u64(best[1]), refused_with_record = u64(best[2]), refused_with_details = u64(best[3])})
 }
 
 case_name :: proc "contextless" (writer: ^system.Writer) -> bool {
@@ -534,7 +544,7 @@ case_name :: proc "contextless" (writer: ^system.Writer) -> bool {
 
 case_flags :: proc "contextless" (writer: ^system.Writer) -> bool {
 	record: errors.Error_Record
-	memory, status := system.memory_create(1, 0, transmute(op.Memory_Flags)u64(0x100) /* A bit that no flag has: 0x4 became Uncommitted. */, &record)
+	memory, status := system.memory_create(1, 0, transmute(op.Memory_Flags) u64(0x100) /* A bit that no flag has: 0x4 became Uncommitted. */ , &record)
 	return kernel_text(writer, &record, status, .Bad_Flags) && memory == 0
 }
 
@@ -549,23 +559,25 @@ case_operation :: proc "contextless" (writer: ^system.Writer) -> bool {
 // load_case loads a module of the boot image, with replacements, and must
 // fail at a stage. It writes the lines of the load error as one sentence.
 load_case :: proc "contextless" (writer: ^system.Writer, name: string, replacements: []module.Replacement, stage: module.Load_Stage) -> bool {
-	space := system.Module_Space{source = {image = image, replacements = replacements}, next = op.MODULE_BASE}
+	space := system.Module_Space {source = {image = image, replacements = replacements}, next = op.MODULE_BASE}
 	error: module.Load_Error
 	_, loaded := system.module_space_load(&space, system.image_find(image, name), &error)
 	buffer: [SENTENCE_CAPACITY]u8
-	lines := system.Writer{buffer = buffer[:]}
+	lines := system.Writer {buffer = buffer[:]}
 	system.load_error_text(&lines, &error)
 	text := system.written(&lines)
 	system.write_part(writer, "load ")
 	system.write_part(writer, name)
 	system.write_part(writer, ": ")
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		if text[index] == '\n' {
-			system.write_part(writer, index == len(text) - 1 ? "" : "; ")
+			system.write_part(writer, index == len(text) - 1 ?"": "; ")
 		} else {
 			system.write_part(writer, text[index:index + 1])
 		}
 	}
+
 	return !loaded && error.stage == u32(stage)
 }
 
@@ -575,6 +587,7 @@ hash_of :: proc "contextless" (name: string) -> [32]u8 {
 			return entry.hash
 		}
 	}
+
 	return {}
 }
 
@@ -583,7 +596,7 @@ case_missing :: proc "contextless" (writer: ^system.Writer) -> bool {
 }
 
 case_replacement :: proc "contextless" (writer: ^system.Writer) -> bool {
-	changed := []module.Replacement{{from = hash_of("calendar"), to = hash_of("calendar_changed")}}
+	changed := []module.Replacement {{from = hash_of("calendar"), to = hash_of("calendar_changed")}}
 	return load_case(writer, "agenda", changed, .Check)
 }
 
@@ -601,14 +614,14 @@ math_load :: proc "contextless" () -> bool {
 		return false
 	}
 	math_place = place
-	item := &math_space.modules[place]
-	square_root_export = module.export_find(item.file, "square_root")
-	address, found := module.export_address(item.file, uintptr(item.base), square_root_export)
+	item      := &math_space.modules[place]
+	square_root_export   = module.export_find(item.file, "square_root")
+	address, found      := module.export_address(item.file, uintptr(item.base), square_root_export)
 	function, described := module.function(item.file, square_root_export)
 	if !found || !described || function.error_record == 0 {
 		return false
 	}
-	square_root = cast(proc "c" (value: i64, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64))rawptr(address)
+	square_root = cast(proc "c" (value: i64, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64)) rawptr(address)
 	return true
 }
 
@@ -625,12 +638,12 @@ tally_load :: proc "contextless" () -> bool {
 		return false
 	}
 	tally_place = place
-	item := &tally_space.modules[place]
+	item       := &tally_space.modules[place]
 	tally_add_export = module.export_find(item.file, "add")
 	address := module.export_address(item.file, uintptr(item.base), tally_add_export) or {
 		return false
 	}
-	tally_add = cast(proc "c" (amount: i64, note: ^string, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64))rawptr(address)
+	tally_add = cast(proc "c" (amount: i64, note: ^string, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64)) rawptr(address)
 	return true
 }
 
@@ -645,7 +658,7 @@ root_connect :: proc "contextless" (name: string) -> (completion: ring.Record, o
 	if !has_requests {
 		return {}, false
 	}
-	request_tag += 1
+	request_tag         += 1
 	connection, outcome := system.service_connection(&requests, request_tag, name, &completion)
 	if outcome == .Succeeded {
 		system.call_connection_end(&connection)
@@ -714,33 +727,39 @@ family_wrapper, family_root, family_export: u64
 families_measure :: proc "contextless" (ctx: ^system.Context) {
 	WRAPPER_CALLS :: 1_000_000
 	error: errors.Error_Record
-	start := system.nanoseconds()
+	start  := system.nanoseconds()
 	failed := 0
-	for _ in 0 ..< WRAPPER_CALLS {
+
+	for _ in 0..<WRAPPER_CALLS {
 		if _, opened := terminal.open(ctx, &error); !opened {
 			failed += 1
 		}
 	}
+
 	family_wrapper = (system.nanoseconds() - start) * 10 / WRAPPER_CALLS
 	ROOT_CALLS :: 2000
 	start = system.nanoseconds()
-	for _ in 0 ..< ROOT_CALLS {
+
+	for _ in 0..<ROOT_CALLS {
 		if completion, answered := root_connect("storage"); answered && completion.kind != 0 {
 			failed += 1
 		}
 	}
+
 	family_root = (system.nanoseconds() - start) / ROOT_CALLS
 	if tally_add != nil {
 		EXPORT_CALLS :: 1_000_000
 		note := "a note of forty bytes, four more than 36"
 		start = system.nanoseconds()
-		for _ in 0 ..< EXPORT_CALLS {
+
+		for _ in 0..<EXPORT_CALLS {
 			_, _ = tally_add(1, &note, &error)
 		}
+
 		family_export = (system.nanoseconds() - start) * 10 / EXPORT_CALLS
 	}
 	// The measure keeps tenths of a nanosecond; the fact writes hundredths.
-	system.log_fact(.Info, Families_Measured{wrapper_time = value_kinds.Hundredths(family_wrapper * 10), root_time = family_root, export_time = value_kinds.Hundredths(family_export * 10), failures = u64(failed)})
+	system.log_fact(.Info, Families_Measured {wrapper_time = value_kinds.Hundredths(family_wrapper * 10), root_time = family_root, export_time = value_kinds.Hundredths(family_export * 10), failures = u64(failed)})
 }
 
 case_direct :: proc "contextless" (writer: ^system.Writer) -> bool {
@@ -764,9 +783,9 @@ storage_case :: proc "contextless" (writer: ^system.Writer, export: string, expe
 		system.write_part(writer, "no connection to the storage service")
 		return false
 	}
-	arguments := [3]isolated.Argument{{integer = u64(storage.ROOT)}, {text = transmute([]u8)name}, {text = transmute([]u8)data}}
+	arguments := [3]isolated.Argument {{integer = u64(storage.ROOT)}, {text = transmute([]u8) name}, {text = transmute([]u8) data}}
 	error: errors.Error_Record
-	_, _, status, outcome := storage.call(&client, export, arguments[:export == "write" ? 3 : 2], &error)
+	_, _, status, outcome := storage.call(&client, export, arguments[:export == "write" ?3:2], &error)
 	storage.error_text(writer, &client, &error)
 	return status == .Failed && outcome != .Succeeded && error.kind == i64(expected)
 }
@@ -777,9 +796,11 @@ case_empty :: proc "contextless" (writer: ^system.Writer) -> bool {
 
 case_long :: proc "contextless" (writer: ^system.Writer) -> bool {
 	long_name: [store.ENTRY_NAME_CAPACITY + 1]u8
+
 	for &b in long_name {
 		b = 'a'
 	}
+
 	return storage_case(writer, "write", .Too_Long, string(long_name[:]), "x")
 }
 
@@ -814,6 +835,7 @@ case_fault :: proc "contextless" (writer: ^system.Writer) -> bool {
 	last_fault = process
 	// The bound only ends a hang.
 	limit := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for {
 		wait := system.wait_begin()
 		if state, _, _ := system.process_state(process); state == .Stopped || system.time() > limit {
@@ -821,16 +843,19 @@ case_fault :: proc "contextless" (writer: ^system.Writer) -> bool {
 		}
 		system.wait_end(&wait, limit)
 	}
+
 	report := system.process_stop_report(process)
-	system.write_part(writer, report.vector == 14 ? "page fault at " : "a fault at ")
-	frames := report.frames[:min(report.frame_count, op.STOP_FRAME_CAPACITY)]
-	fault_hash := hash_of("fault")
+	system.write_part(writer, report.vector == 14 ?"page fault at ": "a fault at ")
+	frames       := report.frames[:min(report.frame_count, op.STOP_FRAME_CAPACITY)]
+	fault_hash   := hash_of("fault")
 	all_in_fault := len(frames) >= 4
+
 	for &frame, number in frames {
-		system.write_part(writer, number == 0 ? "" : ", ")
+		system.write_part(writer, number == 0 ?"": ", ")
 		system.frame_text(writer, image, &debug_names, &frame, number)
 		all_in_fault &&= frame.hash == fault_hash
 	}
+
 	cause, _ := op.stop_cause_of_word(u64(report.cause))
 	return cause == .Fault && report.vector == u32(op.Fault_Kind.Page_Fault) && all_in_fault
 }
@@ -895,8 +920,8 @@ case_run :: proc "contextless" (index: int, writer: ^system.Writer) -> bool {
 
 // run runs one case and keeps its sentence.
 run :: proc "contextless" (index: int) {
-	item := &cases[index]
-	writer := system.Writer{buffer = item.sentence[:]}
+	item      := &cases[index]
+	writer    := system.Writer {buffer = item.sentence[:]}
 	item.right = case_run(index, &writer)
 	item.count = len(system.written(&writer))
 	item.lines = interface.text_wrapped_line_count(nil, {}, string(item.sentence[:item.count]), SENTENCE_ROOM)
@@ -909,16 +934,18 @@ run :: proc "contextless" (index: int) {
 // that the window shows is checked too.
 pages_update :: proc "contextless" () {
 	page_count = 0
-	used := PAGE_HEIGHT // The first case starts the first page.
-	for index in 0 ..< len(cases) {
+	used      := PAGE_HEIGHT // The first case starts the first page.
+
+	for index in 0..<len(cases) {
 		height := case_height(index)
 		if used + height > PAGE_HEIGHT {
 			page_first[page_count] = index
 			page_count += 1
-			used = 0
+			used        = 0
 		}
 		used += height
 	}
+
 	page_first[page_count] = len(cases)
 	shown_page = min(shown_page, page_count - 1)
 }
@@ -930,16 +957,20 @@ measure :: proc "contextless" () {
 	budget := u64(system.own_budget())
 	timed :: proc "contextless" (operation: op.Operation, value: u64) -> u64 {
 		start := system.time()
-		for _ in 0 ..< CALLS {
+
+		for _ in 0..<CALLS {
 			system.call(operation, value, 0)
 		}
+
 		return (system.time() - start) * 1_000_000 / CALLS
 	}
 	best_good, best_failed := max(u64), max(u64)
-	for _ in 0 ..< 3 {
-		best_good = min(best_good, timed(.Handle_State, budget)) // Ok.
+
+	for _ in 0..<3 {
+		best_good   = min(best_good, timed(.Handle_State, budget)) // Ok.
 		best_failed = min(best_failed, timed(.Memory_Size, budget)) // Handle_Kind, with its record.
 	}
+
 	kernel_good, kernel_failed = best_good, best_failed
 	if square_root == nil {
 		return
@@ -950,19 +981,23 @@ measure :: proc "contextless" () {
 	error: errors.Error_Record
 	sum: i64
 	start := system.nanoseconds()
-	for index in 0 ..< DIRECT {
+
+	for index in 0..<DIRECT {
 		_, root := square_root(i64(index & 0xFF), &error)
-		sum += root
+		sum     += root
 	}
+
 	direct_good = (system.nanoseconds() - start) / DIRECT
-	start = system.nanoseconds()
-	for index in 0 ..< DIRECT {
+	start       = system.nanoseconds()
+
+	for index in 0..<DIRECT {
 		_, root := square_root(-1 - i64(index & 0xFF), &error)
-		sum += root
+		sum     += root
 	}
+
 	direct_failed = (system.nanoseconds() - start) / DIRECT
 	if sum == 0 {
-		system.log_fact(.Info, Sum_Of_Calls_Zero{})
+		system.log_fact(.Info, Sum_Of_Calls_Zero {})
 	}
 }
 
@@ -998,24 +1033,28 @@ lock_takes :: proc "contextless" (machine: system.Handle) -> (control, frame: u6
 // holds (src/md/api/kernel_ring_completion_room.md, "The stop of a
 // process"). The starter reads the stop cause Itself, not Fault: the stop
 // went through, and no write to the time page ended the child.
-child :: proc "contextless" (ctx: ^system.Context) -> ! {
-	page := (^Child_Page)(uintptr(MEASURE_ADDRESS))
-	log := u64(ctx.handles[op.CONTEXT_LOG])
-	text := "x"
+child :: proc "contextless" (ctx: ^system.Context) -> !{
+	page  := (^Child_Page)(uintptr(MEASURE_ADDRESS))
+	log   := u64(ctx.handles[op.CONTEXT_LOG])
+	text  := "x"
 	start := system.time()
-	for _ in 0 ..< REFUSALS {
+
+	for _ in 0..<REFUSALS {
 		system.call(.Log, log, u64(uintptr(raw_data(text))), 1, u64(op.Log_Level.Debug), 0)
 	}
+
 	page.log_ns = (system.time() - start) * 1_000_000 / REFUSALS
 	intrinsics.atomic_store(&page.done, 1)
 	// The pushes write the kernel ring itself, on purpose. A refused push
 	// leaves a ring that holds less, which the stop must end too.
 	kernel := system.kernel_ring()
-	for _ in 0 ..< ring.capacity(&kernel.completions) {
-		_ = ring.push(&kernel.commands, ring.Record{kind = u32(op.Operation.None)})
+
+	for _ in 0..<ring.capacity(&kernel.completions) {
+		_ = ring.push(&kernel.commands, ring.Record {kind = u32(op.Operation.None)})
 	}
+
 	system.enter(0)
-	_ = ring.push(&kernel.commands, ring.Record{kind = u32(op.Operation.None)})
+	_ = ring.push(&kernel.commands, ring.Record {kind = u32(op.Operation.None)})
 	system.stop(.Done)
 }
 
@@ -1027,6 +1066,7 @@ child :: proc "contextless" (ctx: ^system.Context) -> ! {
 // the read is a line, not a pass: the check did not run.
 free_slot_check :: proc "contextless" (slot: u64, serial: u64) {
 	report: op.Process_Report
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; system.time() < deadline; {
 		report = {}
 		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&report)), size_of(report))
@@ -1035,14 +1075,15 @@ free_slot_check :: proc "contextless" (slot: u64, serial: u64) {
 		}
 		system.sleep(system.time() + 10)
 	}
-	free := op.Process_Report{state = .None, process_serial = serial}
+
+	free := op.Process_Report {state = .None, process_serial = serial}
 	switch {
 	case report.process_serial != serial:
-		system.log_fact(.Info, Slot_Reused_Early{slot = u64(slot)})
+		system.log_fact(.Info, Slot_Reused_Early {slot = u64(slot)})
 	case report != free:
-		system.log_fact(.Info, Free_Slot_Report_Wrong{slot = u64(slot), state_word = u64(report.state), cause_word = u64(report.stop_cause), outcome_word = u64(report.stop_outcome), handles = u64(report.handle_count), entries = u64(report.entries)})
+		system.log_fact(.Info, Free_Slot_Report_Wrong {slot = u64(slot), state_word = u64(report.state), cause_word = u64(report.stop_cause), outcome_word = u64(report.stop_outcome), handles = u64(report.handle_count), entries = u64(report.entries)})
 	case:
-		system.log_fact(.Info, Free_Slot_Report_Empty{})
+		system.log_fact(.Info, Free_Slot_Report_Empty {})
 	}
 }
 
@@ -1053,12 +1094,12 @@ refusals :: proc "contextless" (ctx: ^system.Context) {
 	memory, _ := system.memory_create(1)
 	defer system.close(memory)
 	address, _ := system.memory_map(memory)
-	page := (^Child_Page)(address)
+	page       := (^Child_Page)(address)
 	grants: [op.CONTEXT_HANDLES]system.Grant
 	grants[op.CONTEXT_LOG] = {ctx.handles[op.CONTEXT_LOG], {.Write}}
 	values: [op.CONTEXT_VALUES]u64
 	values[VALUE_CHILD] = 1
-	mappings := [1]system.Mapping{{memory = memory, address = MEASURE_ADDRESS, flags = {.Write}}}
+	mappings       := [1]system.Mapping {{memory = memory, address = MEASURE_ADDRESS, flags = {.Write}}}
 	control, frame := lock_takes(machine)
 	error: module.Load_Error
 	// The child is this module: its start pays for the private pages of the
@@ -1072,13 +1113,14 @@ refusals :: proc "contextless" (ctx: ^system.Context) {
 			}
 			system.sleep(system.time() + 10)
 		}
+
 		// The child then stops on a kernel ring that holds records. The
 		// hang bound only ends a stop that never comes.
 		child_cause, child_outcome, child_stopped := system.process_stop_wait(process, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
 		if child_outcome == .Done {
-			system.log_fact(.Info, Busy_Ring_Stop_Is_Itself{})
+			system.log_fact(.Info, Busy_Ring_Stop_Is_Itself {})
 		} else {
-			system.log_fact(.Info, Busy_Ring_Stop_Wrong{cause = child_cause, outcome = child_outcome, child_state = value_kinds.text_field(child_stopped ? "stopped by " : "running, its stop cause ", 32)})
+			system.log_fact(.Info, Busy_Ring_Stop_Wrong {cause = child_cause, outcome = child_outcome, child_state = value_kinds.text_field(child_stopped ?"stopped by ": "running, its stop cause ", 32)})
 		}
 		slot, serial, _ := system.process_place(process)
 		system.close(process)
@@ -1086,21 +1128,23 @@ refusals :: proc "contextless" (ctx: ^system.Context) {
 	} else {
 		// A child that does not start measures nothing: the case says so,
 		// and does not pass in silence.
-		system.log_fact(.Info, Refusals_Child_Not_Started{status_word = call_outcome.Call_Outcome_Word(status), stage_word = u64(error.stage), kernel_status_word = call_outcome.Call_Outcome_Word(error.status), file_error_word = u64(error.file_error)})
+		system.log_fact(.Info, Refusals_Child_Not_Started {status_word = call_outcome.Call_Outcome_Word(status), stage_word = u64(error.stage), kernel_status_word = call_outcome.Call_Outcome_Word(error.status), file_error_word = u64(error.file_error)})
 	}
 	control_after, frame_after := lock_takes(machine)
 	refused_log_ns, refused_log_control, refused_log_frame = page.log_ns, control_after - control, frame_after - frame
 	budget, _ := system.budget_create({pages = 2})
 	defer system.close(budget)
 	control, frame = lock_takes(machine)
-	start := system.time()
-	for _ in 0 ..< REFUSALS {
+	start         := system.time()
+
+	for _ in 0..<REFUSALS {
 		system.call(.Memory_Create, u64(budget), 64, 0)
 	}
+
 	refused_create_ns = (system.time() - start) * 1_000_000 / REFUSALS
 	control_after, frame_after = lock_takes(machine)
 	refused_create_control, refused_create_frame = control_after - control, frame_after - frame
-	system.log_fact(.Info, Refusals_Measured{log_refusals = u64(REFUSALS), log_time = u64(refused_log_ns), log_control_locks = u64(refused_log_control), log_frame_locks = u64(refused_log_frame), create_refusals = u64(REFUSALS), create_time = u64(refused_create_ns), create_control_locks = u64(refused_create_control), create_frame_locks = u64(refused_create_frame)})
+	system.log_fact(.Info, Refusals_Measured {log_refusals = u64(REFUSALS), log_time = u64(refused_log_ns), log_control_locks = u64(refused_log_control), log_frame_locks = u64(refused_log_frame), create_refusals = u64(REFUSALS), create_time = u64(refused_create_ns), create_control_locks = u64(refused_create_control), create_frame_locks = u64(refused_create_frame)})
 }
 
 // Failures under contention: two threads make failures on the handles that
@@ -1154,21 +1198,22 @@ explains :: proc "contextless" (record: ^errors.Error_Record, status: call_outco
 
 // failing makes failures until the stop: thread 0 maps a copy to write,
 // thread 1 asks 64 pages of a budget of 2 and the size of a copy.
-failing :: proc "c" (parameter: rawptr) -> ! {
+failing :: proc "c" (parameter: rawptr) -> !{
 	number := int(uintptr(parameter))
-	turn := 0
+	turn   := 0
+
 	for intrinsics.atomic_load(&contention.stop) == 0 {
 		turn += 1
 		record: errors.Error_Record
 		status: call_outcome.Call_Outcome
 		if number == 0 {
-			handle := intrinsics.atomic_load(&contention.memories[turn % SHARED_HANDLES])
-			_, status = system.call_with_error(&record, .Memory_Map, u64(handle), 0, 0, transmute(u64)op.Map_Flags{.Write}, 0, 0)
+			handle   := intrinsics.atomic_load(&contention.memories[turn % SHARED_HANDLES])
+			_, status = system.call_with_error(&record, .Memory_Map, u64(handle), 0, 0, transmute(u64) op.Map_Flags {.Write}, 0, 0)
 		} else if turn % 2 == 0 {
-			handle := intrinsics.atomic_load(&contention.budgets[turn % SHARED_HANDLES])
+			handle   := intrinsics.atomic_load(&contention.budgets[turn % SHARED_HANDLES])
 			_, status = system.call_with_error(&record, .Memory_Create, u64(handle), 64, 0)
 		} else {
-			handle := intrinsics.atomic_load(&contention.memories[turn % SHARED_HANDLES])
+			handle   := intrinsics.atomic_load(&contention.memories[turn % SHARED_HANDLES])
 			_, status = system.call_with_error(&record, .Memory_Size, u64(handle) + 0x7F)
 		}
 		if status == .Succeeded {
@@ -1182,14 +1227,16 @@ failing :: proc "c" (parameter: rawptr) -> ! {
 			contention.wrong[number] += 1
 		}
 	}
+
 	system.thread_stop()
 }
 
 // changing closes and makes again the handles that the failures name.
-changing :: proc "c" (parameter: rawptr) -> ! {
+changing :: proc "c" (parameter: rawptr) -> !{
 	turn := 0
+
 	for intrinsics.atomic_load(&contention.stop) == 0 {
-		turn += 1
+		turn  += 1
 		place := turn % SHARED_HANDLES
 		system.close(system.Handle(intrinsics.atomic_load(&contention.memories[place])))
 		copy, _ := system.give(0, contention.source, {.Read})
@@ -1199,6 +1246,7 @@ changing :: proc "c" (parameter: rawptr) -> ! {
 		intrinsics.atomic_store(&contention.budgets[place], u32(budget))
 		contention.made += 2
 	}
+
 	system.thread_stop()
 }
 
@@ -1212,6 +1260,7 @@ contend :: proc "contextless" () -> bool {
 	threads[1], statuses[1] = system.thread_start(failing, rawptr(uintptr(1)))
 	threads[2], statuses[2] = system.thread_start(changing, nil)
 	system.sleep(system.time() + CONTENTION_MILLISECONDS)
+
 	// A loaded host can give the threads little time in that window: the
 	// contention goes on until each side did its work at least once. The
 	// bound only ends a hang.
@@ -1221,23 +1270,27 @@ contend :: proc "contextless" () -> bool {
 		}
 		system.sleep(system.time() + 10)
 	}
+
 	intrinsics.atomic_store(&contention.stop, 1)
 	started := 0
+
 	for thread, index in threads {
 		if statuses[index] == .Succeeded {
 			system.thread_wait(thread)
 			started += 1
 		}
 	}
-	for place in 0 ..< SHARED_HANDLES {
+
+	for place in 0..<SHARED_HANDLES {
 		system.close(system.Handle(contention.memories[place]))
 		system.close(system.Handle(contention.budgets[place]))
 	}
+
 	system.close(contention.source)
 	failures := contention.failures[0] + contention.failures[1]
-	wrong := contention.wrong[0] + contention.wrong[1]
-	refused := contention.refused[0] + contention.refused[1]
-	system.log_fact(.Info, Contention_Counted{failures = u64(failures), handles_made = u64(contention.made), wrong_records = u64(wrong), refused_records = u64(refused)})
+	wrong    := contention.wrong[0] + contention.wrong[1]
+	refused  := contention.refused[0] + contention.refused[1]
+	system.log_fact(.Info, Contention_Counted {failures = u64(failures), handles_made = u64(contention.made), wrong_records = u64(wrong), refused_records = u64(refused)})
 	system.log(.Info, JOINED_LINE)
 	// A record with no cause is right only when the state changed between
 	// the failure and the read: most records must name their cause.
@@ -1278,11 +1331,11 @@ process_generator: random.Generator
 // Else it never returns. A wrong case does not stop it: the log says
 // `WRONG:` before the sentence.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	// The random generator of this process, from the seed that its starter
 	// gave: it gives the seed of each process that this one starts.
 	if !random.generator_from_context(&process_generator, ctx) {
-		system.log_fact(.Info, No_Random_Seed{})
+		system.log_fact(.Info, No_Random_Seed {})
 		system.stop(.Refused)
 	}
 	if ctx.values[VALUE_CHILD] != 0 {
@@ -1292,24 +1345,25 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !ok {
 		system.stop(.Failed)
 	}
-	ctx_log = ctx.handles[op.CONTEXT_LOG]
-	the_context = ctx
-	machine = ctx.handles[system.GRANT_MACHINE]
+	ctx_log      = ctx.handles[op.CONTEXT_LOG]
+	the_context  = ctx
+	machine      = ctx.handles[system.GRANT_MACHINE]
 	image_memory = ctx.handles[system.GRANT_IMAGE]
 	if address, status := system.memory_map(image_memory, {}); status == .Succeeded {
 		image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	}
-	debug_names = system.debug_names_of(ctx)
+	debug_names       = system.debug_names_of(ctx)
 	client, connected = storage.open(ctx)
 	math_load()
 	tally_load()
 	if ctx.handles[system.GRANT_ROOT] != 0 {
 		status: call_outcome.Call_Outcome
 		requests, status = system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true)
-		has_requests = status == .Succeeded
+		has_requests     = status == .Succeeded
 	}
 
 	wrong := 0
+
 	for &item, index in cases {
 		run(index)
 		if !item.right {
@@ -1322,38 +1376,41 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// The sentence of each case is the subject of this process: the
 		// main test checks each writer of a sentence of an error record by
 		// its words, so these lines stay text.
-		system.log(.Info, "errors: ", key_names[index:index + 1], " ", item.text, ": ", item.right ? "" : "WRONG: ", sentence)
+		system.log(.Info, "errors: ", key_names[index:index + 1], " ", item.text, ": ", item.right ?"": "WRONG: ", sentence)
 	}
+
 	if wrong == 0 {
-		system.log_fact(.Info, Errors_Held{cases = u64(len(cases))})
+		system.log_fact(.Info, Errors_Held {cases = u64(len(cases))})
 	} else {
-		system.log_fact(.Info, Errors_Wrong{wrong_cases = u64(wrong), cases = u64(len(cases))})
+		system.log_fact(.Info, Errors_Wrong {wrong_cases = u64(wrong), cases = u64(len(cases))})
 	}
 	log_filter_check()
 	kernel_details_check()
 	kernel_ring_check()
 	if !contend() {
-		system.log_fact(.Info, Contention_Case_Failed{})
+		system.log_fact(.Info, Contention_Case_Failed {})
 	}
 	measure()
 	families_measure(ctx)
 	refusals(ctx)
 	kernel_details_measure()
-	system.log_fact(.Info, Calls_Measured{kernel_succeeds = u64(kernel_good), kernel_fails = u64(kernel_failed), direct_succeeds = u64(direct_good), direct_fails = u64(direct_failed)})
+	system.log_fact(.Info, Calls_Measured {kernel_succeeds = u64(kernel_good), kernel_fails = u64(kernel_failed), direct_succeeds = u64(direct_good), direct_fails = u64(direct_failed)})
 
 	pressed := false
+
 	for {
 		draw(&window)
 		display.wait(&window)
+
 		for event in interface.window_next_event(&window_memory.drawing, &window) {
 			chosen := -1
 			switch event.kind {
 			case .Key:
 				if event.pressed && event.code == KEY_TAB {
 					shown_page = (shown_page + 1) % page_count
-					system.log_fact(.Info, Page_Shown{page = u64(shown_page + 1)})
+					system.log_fact(.Info, Page_Shown {page = u64(shown_page + 1)})
 				} else if event.pressed {
-					for index in 0 ..< len(cases) {
+					for index in 0..<len(cases) {
 						if rune(key_names[index]) == event.character {
 							chosen = index
 						}
@@ -1374,7 +1431,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if chosen >= 0 {
 				run(chosen)
 				item := &cases[chosen]
-				system.log(.Info, "errors: case ", key_names[chosen:chosen + 1], " again: ", item.right ? "" : "WRONG: ", string(item.sentence[:item.count]))
+				system.log(.Info, "errors: case ", key_names[chosen:chosen + 1], " again: ", item.right ?"": "WRONG: ", string(item.sentence[:item.count]))
 			}
 		}
 	}
@@ -1391,13 +1448,15 @@ KEY_TAB :: 0x0F
 // case_at gives the case that is drawn at a height of the window, or -1.
 case_at :: proc "contextless" (at: int) -> int {
 	y := TOP
-	for index in page_first[shown_page] ..< page_first[shown_page + 1] {
+
+	for index in page_first[shown_page]..<page_first[shown_page + 1] {
 		next := y + case_height(index)
 		if at >= y && at < next {
 			return index
 		}
 		y = next
 	}
+
 	return -1
 }
 
@@ -1408,10 +1467,11 @@ draw :: proc "contextless" (window: ^display.Window) {
 	interface.draw_text(table, 16, 8 + LINE, "module.Load_Error, op.Stop_Report.frames. Its key or a click runs a case again; tab: the next page", graphics.colors.dim)
 	page_text: [32]u8
 	interface.draw_text_right(table, WIDTH - 16, 8 + LINE, system.format(page_text[:], "page ", u64(shown_page + 1), " of ", u64(page_count)), graphics.colors.text)
-	y := TOP
+	y     := TOP
 	first := page_first[shown_page]
+
 	for &item, place in cases[first:page_first[shown_page + 1]] {
-		index := first + place
+		index  := first + place
 		height := case_height(index)
 		if place % 2 == 0 {
 			interface.draw_rectangle(table, 8, y, WIDTH - 16, height, graphics.colors.track)
@@ -1419,12 +1479,13 @@ draw :: proc "contextless" (window: ^display.Window) {
 		interface.draw_text(table, 16, y, key_names[index:index + 1], graphics.colors.dim)
 		interface.draw_text(table, 32, y, item.text, graphics.colors.dim)
 		interface.draw_text(table, 440, y, item.expected, graphics.colors.text)
-		interface.draw_text(table, 640, y, item.right ? "the expected record" : "another answer", item.right ? graphics.colors.text : graphics.colors.failed)
-		color: u32 = item.right ? graphics.colors.text : graphics.colors.failed
+		interface.draw_text(table, 640, y, item.right ?"the expected record": "another answer", item.right ?graphics.colors.text: graphics.colors.failed)
+		color: u32 = item.right ?graphics.colors.text: graphics.colors.failed
 		// The whole sentence, on the lines that case_height counted.
 		interface.draw_text_wrapped(table, 32, y + LINE, SENTENCE_ROOM, string(item.sentence[:item.count]), color)
 		y += height
 	}
+
 	y += 8
 	line: [192]u8
 	interface.draw_text_wrapped(table, 16, y, WIDTH - 32, system.format(line[:], "a failure with its error record: ", kernel_failed, " ns in a kernel operation (success: ", kernel_good, " ns), ", direct_failed, " ns in a direct call (success: ", direct_good, " ns)"), graphics.colors.dim)

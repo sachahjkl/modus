@@ -33,6 +33,7 @@ kernel_no_execute: bool // The processors refuse to execute the memory of proces
 // at boot, on one processor. nil: no memory, or no table.
 kernel_entry :: proc "contextless" (address: u64, create := true) -> ^u64 {
 	current := kernel_table
+
 	for level := uint(3); level >= 1; level -= 1 {
 		entry := &direct(current, [512]u64)[address >> (12 + 9 * level) & 511]
 		if entry^ & PAGE_PRESENT == 0 {
@@ -47,6 +48,7 @@ kernel_entry :: proc "contextless" (address: u64, create := true) -> ^u64 {
 		}
 		current = entry^ & PAGE_ADDRESS
 	}
+
 	return &direct(current, [512]u64)[address >> 12 & 511]
 }
 
@@ -62,15 +64,17 @@ paging_start :: proc "contextless" (boot: ^info.Boot_Info) {
 	// too. The direct map has large pages: the ones of the kernel module
 	// become tables of small pages.
 	file := info.physical_slice(boot.kernel_file, boot.kernel_file_size, u8)
-	for index in 1 ..< module.count(file, .Segments) {
+
+	for index in 1..<module.count(file, .Segments) {
 		segment, _ := module.record(file, .Segments, index, module.Segment)
 		if .Write in segment.flags && .Read_Only_After_Load not_in segment.flags {
 			continue
 		}
+
 		for offset := segment.memory_offset; offset < segment.memory_offset + segment.memory_size; offset += PAGE_SIZE {
 			physical := boot.kernel_address + offset
-			level3 := direct(top[DIRECT_MAP_INDEX] & PAGE_ADDRESS, [512]u64)
-			large := &direct(level3[physical >> 30 & 511] & PAGE_ADDRESS, [512]u64)[physical >> 21 & 511]
+			level3   := direct(top[DIRECT_MAP_INDEX] & PAGE_ADDRESS, [512]u64)
+			large    := &direct(level3[physical >> 30 & 511] & PAGE_ADDRESS, [512]u64)[physical >> 21 & 511]
 			if large^ & PAGE_LARGE != 0 {
 				table := frames_allocate(1)
 				if table == 0 {
@@ -78,9 +82,11 @@ paging_start :: proc "contextless" (boot: ^info.Boot_Info) {
 					machine_stop(.Start_Failed)
 				}
 				first := large^ & PAGE_ADDRESS
+
 				for &entry, page in direct(table, [512]u64) {
 					entry = (first + u64(page) * PAGE_SIZE) | PAGE_PRESENT | PAGE_WRITE
 				}
+
 				large^ = table | PAGE_PRESENT | PAGE_WRITE
 			}
 			direct(large^ & PAGE_ADDRESS, [512]u64)[physical >> 12 & 511] &~= PAGE_WRITE
@@ -102,7 +108,7 @@ Kernel_Stack_Tops :: struct {
 	double_fault: u64,
 	// The interrupt stacks of the debug exception, the non-maskable
 	// interrupt and the machine check, in that order.
-	interrupts:   [op.KERNEL_INTERRUPT_STACK_COUNT]u64,
+	interrupts: [op.KERNEL_INTERRUPT_STACK_COUNT]u64,
 }
 
 // stacks_create gives a processor its kernel stack, its stack of the
@@ -116,13 +122,15 @@ stacks_create :: proc "contextless" (index: u32) -> (tops: Kernel_Stack_Tops, ok
 		if physical == 0 {
 			return false
 		}
-		for page in 0 ..< pages {
+
+		for page in 0..<pages {
 			entry := kernel_entry(address + page * PAGE_SIZE)
 			if entry == nil {
 				return false
 			}
 			entry^ = (physical + page * PAGE_SIZE) | PAGE_PRESENT | PAGE_WRITE | PAGE_NO_EXECUTE
 		}
+
 		return true
 	}
 	stack := slot + PAGE_SIZE
@@ -131,8 +139,9 @@ stacks_create :: proc "contextless" (index: u32) -> (tops: Kernel_Stack_Tops, ok
 		stacks_free(index)
 		return {}, false
 	}
-	tops.kernel = stack + op.KERNEL_STACK_PAGES * PAGE_SIZE
+	tops.kernel       = stack + op.KERNEL_STACK_PAGES * PAGE_SIZE
 	tops.double_fault = fault + op.KERNEL_FAULT_STACK_PAGES * PAGE_SIZE
+
 	for &top, n in tops.interrupts {
 		first := slot + op.kernel_interrupt_stack_first_page(u64(n)) * PAGE_SIZE
 		if !place(first, op.KERNEL_INTERRUPT_STACK_PAGES) {
@@ -141,6 +150,7 @@ stacks_create :: proc "contextless" (index: u32) -> (tops: Kernel_Stack_Tops, ok
 		}
 		top = first + op.KERNEL_INTERRUPT_STACK_PAGES * PAGE_SIZE
 	}
+
 	return tops, true
 }
 
@@ -148,7 +158,8 @@ stacks_create :: proc "contextless" (index: u32) -> (tops: Kernel_Stack_Tops, ok
 // processor used them.
 stacks_free :: proc "contextless" (index: u32) {
 	slot := u64(op.KERNEL_STACK_BASE) + u64(index) * op.KERNEL_STACK_SLOT_PAGES * PAGE_SIZE
-	for page in 0 ..< u64(op.KERNEL_STACK_SLOT_PAGES) {
+
+	for page in 0..<u64(op.KERNEL_STACK_SLOT_PAGES) {
 		entry := kernel_entry(slot + page * PAGE_SIZE, false) // A free makes no table.
 		if entry != nil && entry^ & PAGE_PRESENT != 0 {
 			frames_free(entry^ & PAGE_ADDRESS, 1)
@@ -196,7 +207,7 @@ fault_reason :: proc "contextless" (frame: ^Frame, address: u64) -> string {
 // mappings_report reads one half of a page table: entries [first, last) of
 // the top level table.
 mappings_report :: proc "contextless" (report: ^op.Mapping_Report, table: u64, first, last: u64) {
-	Flags :: bit_set[op.Mapping_Flag;u64]
+	Flags :: bit_set[op.Mapping_Flag; u64]
 	add :: proc "contextless" (report: ^op.Mapping_Report, start, pages: u64, flags: Flags) {
 		report.pages += pages
 		if .Write in flags {
@@ -220,9 +231,10 @@ mappings_report :: proc "contextless" (report: ^op.Mapping_Report, table: u64, f
 		}
 		report.run_count += 1
 	}
+
 	// A page has a right when each level of the table gives it.
 	walk :: proc "contextless" (report: ^op.Mapping_Report, table: u64, level: uint, base: u64, first, last: u64, inherited: Flags) {
-		for index in first ..< last {
+		for index in first..<last {
 			entry := direct(table, [512]u64)[index]
 			if entry & PAGE_PRESENT == 0 {
 				continue
@@ -255,7 +267,7 @@ mappings_report :: proc "contextless" (report: ^op.Mapping_Report, table: u64, f
 	// One call of walk for each level: the measure of the kernel stack
 	// counts that many frames of it.
 	walk(report, table, info.PAGE_TABLE_LEVELS - 1, 0, first, last, {.Write, .Execute, .Process})
-	report.kernel_guard = u64(user_access_guard)
+	report.kernel_guard      = u64(user_access_guard)
 	report.kernel_no_execute = u64(kernel_no_execute)
 	if first < 256 {
 		return
@@ -263,9 +275,11 @@ mappings_report :: proc "contextless" (report: ^op.Mapping_Report, table: u64, f
 	// The guard pages: each page of the slot of a processor that is not a
 	// page of one of its stacks.
 	report.guards_expected = u64(processor_count) * (op.KERNEL_STACK_SLOT_PAGES - op.KERNEL_STACK_SLOT_STACK_PAGES)
-	for index in 0 ..< u64(processor_count) {
+
+	for index in 0..<u64(processor_count) {
 		slot := u64(op.KERNEL_STACK_BASE) + index * op.KERNEL_STACK_SLOT_PAGES * PAGE_SIZE
-		for page in 0 ..< u64(op.KERNEL_STACK_SLOT_PAGES) {
+
+		for page in 0..<u64(op.KERNEL_STACK_SLOT_PAGES) {
 			if _, guard := stack_guard(slot + page * PAGE_SIZE); guard {
 				report.guard_pages += 1
 			}
@@ -279,15 +293,15 @@ audit: op.Mapping_Report
 // does not keep its rules.
 paging_audit :: proc "contextless" () {
 	mappings_report(&audit, kernel_table, 256, 512)
-	log_with_level(.Info, "kernel: paging: ", Size{audit.pages, .Pages}, " in ", audit.run_count, " runs, ", Size{audit.execute_pages, .Pages}, " of code, ", Size{audit.write_execute_pages, .Pages}, " write and execute, ", audit.guard_pages, " guard pages of ", audit.guards_expected)
-	log_with_level(.Info, "kernel: paging: the kernel ", kernel_no_execute ? "cannot" : "can", " execute memory of processes, and ", user_access_guard != 0 ? "cannot" : "can", " use it outside a copy")
+	log_with_level(.Info, "kernel: paging: ", Size {audit.pages, .Pages}, " in ", audit.run_count, " runs, ", Size {audit.execute_pages, .Pages}, " of code, ", Size {audit.write_execute_pages, .Pages}, " write and execute, ", audit.guard_pages, " guard pages of ", audit.guards_expected)
+	log_with_level(.Info, "kernel: paging: the kernel ", kernel_no_execute ?"cannot": "can", " execute memory of processes, and ", user_access_guard != 0 ?"cannot": "can", " use it outside a copy")
 	if audit.write_execute_pages != 0 || audit.guard_pages != audit.guards_expected {
 		log("kernel: the page tables of the kernel do not keep their rules")
 		machine_stop(.Start_Failed)
 	}
 }
 
-test_code := [16]u8{0 = 0xC3} // The instruction "return", as data.
+test_code := [16]u8 {0 = 0xC3} // The instruction "return", as data.
 
 // self_test does one thing that the page tables must refuse
 // (info.Self_Test). The machine stops with the report of the fault.
@@ -313,7 +327,7 @@ self_test :: proc "contextless" (test: info.Self_Test, boot: ^info.Boot_Info) {
 		intrinsics.volatile_store(direct(boot.kernel_address + code - u64(info.KERNEL_BASE), u8), 0xC3)
 	case .Execute_Data:
 		log("kernel: self test: execute the data of the kernel")
-		(cast(proc "c" ())rawptr(&test_code))()
+		(cast(proc "c" ()) rawptr(&test_code))()
 	case .Read_Process:
 		log("kernel: self test: read the memory of a process outside a copy")
 		control_register_3_write(processes[1].table)
@@ -321,7 +335,7 @@ self_test :: proc "contextless" (test: info.Self_Test, boot: ^info.Boot_Info) {
 	case .Execute_Process:
 		log("kernel: self test: execute the code of a process")
 		control_register_3_write(processes[1].table)
-		(cast(proc "c" ())rawptr(uintptr(threads[1].frame.rip)))()
+		(cast(proc "c" ()) rawptr(uintptr(threads[1].frame.rip)))()
 	case .Register_Refused:
 		// On a refusal it stops the machine with the code 0.
 		register_trial_self_test()

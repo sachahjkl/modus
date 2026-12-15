@@ -2,4 +2,5 @@
 
 // The browser host receives the stop code through its virtual exit port.
 power_control_start :: proc "contextless" (root: u64) {}
+
 power_control_off :: proc "contextless" () {}

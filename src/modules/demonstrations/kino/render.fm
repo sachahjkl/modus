@@ -7,131 +7,146 @@ Basis :: struct { cosine, sine, tilt_cosine, tilt_sine: f32 }
 
 basis :: proc "contextless" () -> Basis {
 	return {f32(trigonometry.cosine(f64(eye.yaw_turns))), f32(trigonometry.sine(f64(eye.yaw_turns))),
-	        f32(trigonometry.cosine(f64(eye.pitch_turns))), f32(trigonometry.sine(f64(eye.pitch_turns)))}
+		f32(trigonometry.cosine(f64(eye.pitch_turns))), f32(trigonometry.sine(f64(eye.pitch_turns)))}
 }
 
 view_vertex :: proc "contextless" (v: Vertex, axes: Basis) -> Vertex {
-	x,y,z := v.x-eye.x, v.y-eye.y, v.z-eye.z
-	forward := x*axes.cosine+y*axes.sine
-	return {x*axes.sine-y*axes.cosine, z*axes.tilt_cosine-forward*axes.tilt_sine,
-	        forward*axes.tilt_cosine+z*axes.tilt_sine, v.u,v.v}
+	x, y, z := v.x - eye.x, v.y - eye.y, v.z - eye.z
+	forward := x * axes.cosine + y * axes.sine
+	return {x * axes.sine - y * axes.cosine, z * axes.tilt_cosine - forward * axes.tilt_sine,
+		forward * axes.tilt_cosine + z * axes.tilt_sine, v.u, v.v}
 }
 
-mix_vertex :: proc "contextless" (a,b: Vertex, t: f32) -> Vertex {
-	return {a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t,a.u+(b.u-a.u)*t,a.v+(b.v-a.v)*t}
+mix_vertex :: proc "contextless" (a, b: Vertex, t: f32) -> Vertex {
+	return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.u + (b.u - a.u) * t, a.v + (b.v - a.v) * t}
 }
 
 // One map unit keeps the projection finite when the eye passes through a wall.
 NEAR :: f32(1)
 
 shade :: proc "contextless" (index: int, light: int) -> graphics.Color {
-	offset := index*3
-	return graphics.Color(((int(palette[offset])*light>>8)<<16) | ((int(palette[offset+1])*light>>8)<<8) | (int(palette[offset+2])*light>>8))
+	offset := index * 3
+	return graphics.Color(((int(palette[offset]) * light >> 8) << 16) | ((int(palette[offset + 1]) * light >> 8) << 8) | (int(palette[offset + 2]) * light >> 8))
 }
 
 draw_face :: proc "contextless" (canvas: graphics.Canvas, depth: []f32, face: ^Face, axes: Basis) {
 	// Clipping a convex quad against one plane adds at most one corner.
 	points: [5]Vertex
-	n := 0
-	previous := view_vertex(face.corners[3],axes)
+	n        := 0
+	previous := view_vertex(face.corners[3], axes)
+
 	for corner in face.corners {
-		current := view_vertex(corner,axes)
+		current := view_vertex(corner, axes)
 		if (current.z >= NEAR) != (previous.z >= NEAR) {
-			points[n] = mix_vertex(previous,current,(NEAR-previous.z)/(current.z-previous.z))
+			points[n]   = mix_vertex(previous, current, (NEAR - previous.z) / (current.z - previous.z))
 			points[n].z = NEAR
 			n += 1
 		}
 		if current.z >= NEAR {
 			points[n] = current
-			n += 1
+			n        += 1
 		}
 		previous = current
 	}
+
 	if n < 3 do return
-	cx,cy := f32(canvas.width)*0.5,f32(canvas.height)*0.5
-	focal := max(cx,cy)
-	low,high,left,right := f32(canvas.height),f32(0),f32(canvas.width),f32(0)
+	cx, cy := f32(canvas.width) * 0.5, f32(canvas.height) * 0.5
+	focal  := max(cx, cy)
+	low, high, left, right := f32(canvas.height), f32(0), f32(canvas.width), f32(0)
+
 	for &p in points[:n] {
-		p.z = 1/p.z
-		p.x = cx+p.x*focal*p.z
-		p.y = cy-p.y*focal*p.z
-		p.u *= p.z
-		p.v *= p.z
-		low,high = min(low,p.y),max(high,p.y)
-		left,right = min(left,p.x),max(right,p.x)
+		p.z         = 1 / p.z
+		p.x         = cx + p.x * focal * p.z
+		p.y         = cy - p.y * focal * p.z
+		p.u        *= p.z
+		p.v        *= p.z
+		low, high   = min(low, p.y), max(high, p.y)
+		left, right = min(left, p.x), max(right, p.x)
 	}
+
 	if left >= right || low >= high do return
-	texture := face.material
-	power_width := texture.width & (texture.width-1) == 0
-	power_height := texture.height & (texture.height-1) == 0
-	for y in max(0,int(low+0.5)) ..< min(canvas.height,int(high+0.5)) {
-		line := f32(y)+0.5
-		a,b: Vertex
-		a.x,b.x = right,left
-		last := points[n-1]
+	texture      := face.material
+	power_width  := texture.width & (texture.width - 1) == 0
+	power_height := texture.height & (texture.height - 1) == 0
+
+	for y in max(0, int(low + 0.5))..<min(canvas.height, int(high + 0.5)) {
+		line := f32(y) + 0.5
+		a, b: Vertex
+		a.x, b.x = right, left
+		last    := points[n - 1]
+
 		for p in points[:n] {
 			if (last.y <= line) != (p.y <= line) {
-				hit := mix_vertex(last,p,(line-last.y)/(p.y-last.y))
+				hit := mix_vertex(last, p, (line - last.y) / (p.y - last.y))
 				if hit.x <= a.x do a = hit
 				if hit.x >= b.x do b = hit
 			}
 			last = p
 		}
+
 		if a.x >= b.x do continue
-		step := 1/(b.x-a.x)
-		for x in max(0,int(a.x+0.5)) ..< min(canvas.width,int(b.x+0.5)) {
-			t := (f32(x)+0.5-a.x)*step
-			inverse := a.z+(b.z-a.z)*t
-			at := y*canvas.width+x
+		step := 1 / (b.x - a.x)
+
+		for x in max(0, int(a.x + 0.5))..<min(canvas.width, int(b.x + 0.5)) {
+			t       := (f32(x) + 0.5 - a.x) * step
+			inverse := a.z + (b.z - a.z) * t
+			at      := y * canvas.width + x
 			if inverse <= depth[at] do continue
 			depth[at] = inverse
-			distance := 1/inverse
-			u := int((a.u+(b.u-a.u)*t)*distance)
-			v := int((a.v+(b.v-a.v)*t)*distance)
+			distance := 1 / inverse
+			u        := int((a.u + (b.u - a.u) * t) * distance)
+			v        := int((a.v + (b.v - a.v) * t) * distance)
 			if power_width {
-				u &= texture.width-1
+				u &= texture.width - 1
 			} else {
 				u %= texture.width
 				if u < 0 do u += texture.width
 			}
 			if power_height {
-				v &= texture.height-1
+				v &= texture.height - 1
 			} else {
 				v %= texture.height
 				if v < 0 do v += texture.height
 			}
-			light := clamp(face.light+36-int(distance*0.095),32,255)
-			canvas.pixels[y*canvas.stride+x] = shade(int(texture.indices[v*texture.width+u]),light)
+			light := clamp(face.light + 36 - int(distance * 0.095), 32, 255)
+			canvas.pixels[y * canvas.stride + x] = shade(int(texture.indices[v * texture.width + u]), light)
 		}
 	}
 }
 
 render :: proc "contextless" (canvas: graphics.Canvas) {
-	depth := depth_buffer[:canvas.width*canvas.height]
+	depth := depth_buffer[:canvas.width * canvas.height]
+
 	for &z in depth do z = 0
-	for y in 0 ..< canvas.height {
-		glow := y*64/canvas.height
-		graphics.fill(canvas,0,y,canvas.width,1,graphics.Color(0x24304c+glow*0x010101))
+
+	for y in 0..<canvas.height {
+		glow := y * 64 / canvas.height
+		graphics.fill(canvas, 0, y, canvas.width, 1, graphics.Color(0x24304c + glow * 0x010101))
 	}
+
 	axes := basis()
 	// Process near faces first. The buckets affect overdraw, not visibility.
 	// Each band spans a typical sector height. Distant faces share the last band.
 	bands: [256]^Face
+
 	for face := faces; face != nil; face = face.next {
-		closest := f32(1e30)
+		closest  := f32(1e30)
 		farthest := f32(-1e30)
+
 		for p in face.corners {
-			z := ((p.x-eye.x)*axes.cosine+(p.y-eye.y)*axes.sine)*axes.tilt_cosine+(p.z-eye.z)*axes.tilt_sine
-			closest,farthest = min(closest,z),max(farthest,z)
+			z := ((p.x - eye.x) * axes.cosine + (p.y - eye.y) * axes.sine) * axes.tilt_cosine + (p.z - eye.z) * axes.tilt_sine
+			closest, farthest = min(closest, z), max(farthest, z)
 		}
+
 		if farthest < NEAR do continue
-		band := clamp(int(closest/128),0,len(bands)-1)
+		band := clamp(int(closest / 128), 0, len(bands) - 1)
 		face.next_in_band = bands[band]
-		bands[band] = face
+		bands[band]       = face
 	}
+
 	for head in bands {
 		for face := head; face != nil; face = face.next_in_band {
-			draw_face(canvas,depth,face,axes)
+			draw_face(canvas, depth, face, axes)
 		}
 	}
 }

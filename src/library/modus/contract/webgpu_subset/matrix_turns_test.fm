@@ -31,15 +31,16 @@ matrix_turns_trigonometry_and_rotations :: proc(t: ^testing.T) {
 
 @(test)
 matrix_turns_perspective_and_look_at_refusals_and_ndc_bounds :: proc(t: ^testing.T) {
-	nan_f64 := transmute(f64)u64(0x7FF8_0000_0000_0000)
-	nan_f32 := transmute(f32)u32(0x7FC0_0000)
-	inf_f32 := transmute(f32)u32(0x7F80_0000)
+	nan_f64 := transmute(f64) u64(0x7FF8_0000_0000_0000)
+	nan_f32 := transmute(f32) u32(0x7FC0_0000)
+	inf_f32 := transmute(f32) u32(0x7F80_0000)
 
 	// Perspective refusals.
-	for bad_fov in ([]f64{0.0, -0.1, 0.5, 1.0, nan_f64}) {
+	for bad_fov in ([]f64 { 0.0, -0.1, 0.5, 1.0, nan_f64 }) {
 		_, ok := matrix_4x4_perspective_turns(bad_fov, 1.0, 0.1, 100.0)
 		testing.expect(t, !ok)
 	}
+
 	_, ok := matrix_4x4_perspective_turns(0.25, 0.0, 0.1, 100.0)
 	testing.expect(t, !ok)
 	_, ok = matrix_4x4_perspective_turns(0.25, 1.0, 0.0, 100.0)
@@ -55,7 +56,7 @@ matrix_turns_perspective_and_look_at_refusals_and_ndc_bounds :: proc(t: ^testing
 	proj, proj_ok := matrix_4x4_perspective_turns(0.25, 16.0 / 9.0, 1.0, 10.0)
 	testing.expect(t, proj_ok && matrix_4x4_is_finite(proj))
 	near_c := matrix_4x4_transform_vec4(proj, {0, 0, -1.0, 1.0})
-	far_c := matrix_4x4_transform_vec4(proj, {0, 0, -10.0, 1.0})
+	far_c  := matrix_4x4_transform_vec4(proj, {0, 0, -10.0, 1.0})
 	testing.expect(t, abs(near_c[2] / near_c[3] - 0.0) < 1e-5)
 	testing.expect(t, abs(far_c[2] / far_c[3] - 1.0) < 1e-5)
 

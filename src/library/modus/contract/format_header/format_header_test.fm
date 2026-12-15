@@ -11,7 +11,8 @@ _ft :: #import "std:testing"
 @(test)
 table_rows_are_whole_and_unique :: proc(t: ^testing.T) {
 	rows := identities()
-	testing.expect_value(t, rows[.None], Format_Identity{})
+	testing.expect_value(t, rows[.None], Format_Identity {})
+
 	for format in Format {
 		if format == .None {
 			continue
@@ -20,6 +21,7 @@ table_rows_are_whole_and_unique :: proc(t: ^testing.T) {
 		testing.expect(t, len(row.magic) == MAGIC_SIZE, "%v: the magic has %d bytes")
 		testing.expect(t, row.version >= 1, "%v: the version is 0")
 		testing.expect(t, len(row.name) > 4 && row.name[:4] == "the ", "%v: the name %q has no article")
+
 		for other in Format {
 			if other != .None && other != format {
 				testing.expect(t, rows[other].magic != row.magic, "%v and %v have one magic %q")
@@ -36,13 +38,14 @@ format_none_and_zero_reading_are_refused :: proc(t: ^testing.T) {
 	testing.expect(t, !accepted(zero_reading))
 	buf: [REFUSAL_TEXT_CAPACITY]u8
 	testing.expect_value(t, refusal_text(zero_reading, buf[:]), "The format header is not read: no format is named")
+
 	for bad in (Format.[Format(0), .None, Format(u16(max(Format)) + 1), Format(max(u16))]) {
-		testing.expect_value(t, identity(bad), Format_Identity{})
-		testing.expect_value(t, header_of(bad), Header{})
+		testing.expect_value(t, identity(bad), Format_Identity {})
+		testing.expect_value(t, header_of(bad), Header {})
 		out: [HEADER_SIZE]u8
 		testing.expect(t, !header_write(out[:], bad))
-		testing.expect_value(t, out, [HEADER_SIZE]u8{})
-		check_r := header_check(Header{}, bad)
+		testing.expect_value(t, out, [HEADER_SIZE]u8 {})
+		check_r := header_check(Header {}, bad)
 		testing.expect(t, !accepted(check_r))
 		testing.expect_value(t, check_r.refusal, Header_Refusal.Other_Magic)
 		read_r := header_read(out[:], bad)
@@ -67,27 +70,27 @@ each_format_refuses_each_broken_header :: proc(t: ^testing.T) {
 		bytes: [HEADER_SIZE + 4]u8
 		testing.expect(t, header_write(bytes[:], format))
 
-		for length in ([]int{0, 1, MAGIC_SIZE, HEADER_SIZE - 1}) {
+		for length in ([]int { 0, 1, MAGIC_SIZE, HEADER_SIZE - 1 }) {
 			reading := header_read(bytes[:length], format)
 			testing.expect(t, reading.refusal == .Truncated, "%v: %d bytes gave %v")
 			testing.expect_value(t, reading.byte_count, length)
 		}
 
-		for place in 0 ..< MAGIC_SIZE {
-			broken := bytes
+		for place in 0..<MAGIC_SIZE {
+			broken        := bytes
 			broken[place] ~= 0x20
-			reading := header_read(broken[:], format)
+			reading       := header_read(broken[:], format)
 			testing.expect(t, reading.refusal == .Other_Magic, "%v: a changed byte %d gave %v")
 			testing.expect_value(t, reading.found_version, 0)
 		}
 
-		for version in ([]u32{0, row.version + 1, row.version - 1, max(u32)}) {
-			broken := bytes
-			broken[8] = u8(version)
-			broken[9] = u8(version >> 8)
+		for version in ([]u32 { 0, row.version + 1, row.version - 1, max(u32) }) {
+			broken    := bytes
+			broken[8]  = u8(version)
+			broken[9]  = u8(version >> 8)
 			broken[10] = u8(version >> 16)
 			broken[11] = u8(version >> 24)
-			reading := header_read(broken[:], format)
+			reading   := header_read(broken[:], format)
 			testing.expect(t, reading.refusal == .Other_Version, "%v: version %d gave %v")
 			testing.expect_value(t, reading.found_version, version)
 		}
@@ -107,6 +110,7 @@ a_header_of_another_format_is_refused :: proc(t: ^testing.T) {
 		}
 		bytes: [HEADER_SIZE]u8
 		header_write(bytes[:], writer)
+
 		for reader in Format {
 			if reader != writer {
 				testing.expect(t, header_read(bytes[:], reader).refusal == .Other_Magic, "%v read the header of %v")
@@ -119,6 +123,7 @@ a_header_of_another_format_is_refused :: proc(t: ^testing.T) {
 write_refuses_a_short_buffer_and_writes_nothing :: proc(t: ^testing.T) {
 	bytes: [HEADER_SIZE - 1]u8
 	testing.expect(t, !header_write(bytes[:], .Module_File))
+
 	for value in bytes {
 		testing.expect_value(t, value, 0)
 	}
@@ -137,8 +142,8 @@ refusal_text_names_both_values :: proc(t: ^testing.T) {
 
 	testing.expect_value(t, refusal_text(header_read(bytes[:5], .Store_Root), buffer[:]), "The root block of the data disk is not read: it has 5 bytes, and its header has 12")
 
-	bytes[8] = 0xFF
-	bytes[9] = 0xFF
+	bytes[8]  = 0xFF
+	bytes[9]  = 0xFF
 	bytes[10] = 0xFF
 	bytes[11] = 0xFF
 	testing.expect_value(t, refusal_text(header_read(bytes[:], .Boot_Image), buffer[:]), "The boot image is not read: its version is 4294967295, and this system reads version 2 only")
@@ -162,10 +167,11 @@ refusal_text_fits_its_capacity :: proc(t: ^testing.T) {
 		text := refusal_text(reading, buffer[:])
 		testing.expect(t, len(text) < REFUSAL_TEXT_CAPACITY, "%v: %d bytes")
 	}
+
 	short: [8]u8
 	guard: [4]u8
 	testing.expect_value(t, refusal_text({refusal = .Other_Version, format = .Module_File, found_version = 3}, short[:]), "The modu")
-	testing.expect_value(t, guard, [4]u8{})
+	testing.expect_value(t, guard, [4]u8 {})
 }
 
 // Each case of header_case_write is refused by header_read of its format,
@@ -177,6 +183,7 @@ each_header_case_is_refused_for_each_format :: proc(t: ^testing.T) {
 		if format == .None {
 			continue
 		}
+
 		for header_case in Header_Case {
 			bytes: [HEADER_SIZE]u8
 			header_write(bytes[:], format)
@@ -186,6 +193,7 @@ each_header_case_is_refused_for_each_format :: proc(t: ^testing.T) {
 			}
 			testing.expect(t, !accepted(header_read(changed, format)), "%v, %v: taken")
 		}
+
 		good: [HEADER_SIZE]u8
 		header_write(good[:], format)
 		testing.expect(t, accepted(header_read(good[:], format)))

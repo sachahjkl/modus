@@ -13,16 +13,18 @@ _ft :: #import "std:testing"
 a_reserved_word_is_refused :: proc(t: ^testing.T) {
 	table: Table
 	testing.expect_value(t, mark(&table, 7), Mark_Result.Marked)
+
 	for index in (int.[0, 1, 2, 3, 5, 6]) {
 		for word in (u64.[1, max(u64)]) {
 			request: [7]u64
-			request[4] = 7
-			request[index] = word
+			request[4]       = 7
+			request[index]   = word
 			outcome, values := answer(&table, true, request)
 			testing.expect_value(t, outcome, call_outcome.Call_Outcome.Argument_Refused)
-			testing.expect(t, values != ([7]u64{}), "a refusal has its record")
+			testing.expect(t, values != ([7]u64 {}), "a refusal has its record")
 		}
 	}
+
 	testing.expect_value(t, table.handles[0], 7)
 }
 
@@ -43,7 +45,7 @@ the_answer_forgets_the_mark :: proc(t: ^testing.T) {
 	testing.expect_value(t, values[0], u64(start_list.Stop_Asker.Principal))
 	_, values = answer(&table, true, {4 = 9})
 	testing.expect_value(t, values[0], u64(start_list.Stop_Asker.Not_A_Principal))
-	testing.expect(t, table == Table{}, "the answer left a mark")
+	testing.expect(t, table == Table {}, "the answer left a mark")
 }
 
 // A mark of the handle 0 keeps nothing, a second mark of one handle changes
@@ -54,12 +56,14 @@ the_answer_forgets_the_mark :: proc(t: ^testing.T) {
 the_marks_of_the_table :: proc(t: ^testing.T) {
 	table: Table
 	testing.expect_value(t, mark(&table, 0), Mark_Result.No_Handle)
-	testing.expect(t, table == Table{}, "the handle 0 took a place")
+	testing.expect(t, table == Table {}, "the handle 0 took a place")
 	testing.expect_value(t, mark(&table, 3), Mark_Result.Marked)
 	testing.expect_value(t, mark(&table, 3), Mark_Result.Already_Marked)
-	for handle in 1 ..< u64(start_list.ROW_CAPACITY) {
+
+	for handle in 1..<u64(start_list.ROW_CAPACITY) {
 		testing.expect_value(t, mark(&table, 100 + handle), Mark_Result.Marked)
 	}
+
 	full := table
 	testing.expect_value(t, mark(&table, max(u64)), Mark_Result.Table_Full)
 	testing.expect(t, table == full, "a full table changed")
@@ -67,7 +71,7 @@ the_marks_of_the_table :: proc(t: ^testing.T) {
 	testing.expect(t, !forget(&table, 3))
 	testing.expect(t, !forget(&table, 0))
 	testing.expect_value(t, mark(&table, max(u64)), Mark_Result.Marked)
-	table = {}
+	table      = {}
 	_, values := answer(&table, true, {4 = max(u64)})
 	testing.expect_value(t, values[0], u64(start_list.Stop_Asker.Not_A_Principal))
 }
@@ -85,6 +89,7 @@ a_late_close_marks_nothing :: proc(t: ^testing.T) {
 			testing.expect(t, close_marks(first_ask, stopped) == (first_ask == .None && !stopped), "%v, stopped %v")
 		}
 	}
+
 	for terminal_first_ask in First_Stop_Ask {
 		for writer_first_ask in First_Stop_Ask {
 			for writer_stopped in (bool.[false, true]) {
@@ -128,7 +133,7 @@ a_handle_given_again_names_a_new_process :: proc(t: ^testing.T) {
 	// The start of a start policy: no mark and no number stay.
 	testing.expect_value(t, mark(&table, handles[1]), Mark_Result.Marked)
 	launch(&table, handles[:])
-	testing.expect(t, table == Table{} && handles == [4]u64{}, "a launch left a mark or a number")
+	testing.expect(t, table == Table {} && handles == [4]u64 {}, "a launch left a mark or a number")
 	_, values = answer(&table, true, {4 = 6})
 	testing.expect_value(t, values[0], u64(start_list.Stop_Asker.Not_A_Principal))
 }

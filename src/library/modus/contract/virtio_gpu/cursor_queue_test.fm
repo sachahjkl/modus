@@ -32,11 +32,11 @@ cursor_update_and_move_encode_decode_refuse_every_fault :: proc(t: ^testing.T) {
 	testing.expect_value(t, p, Cursor_Problem.Zero_Resource_Id)
 
 	// Hotspot out of 0..=63 refused.
-	bad_req = req
+	bad_req       = req
 	bad_req.hot_x = CURSOR_HOTSPOT_MAX + 1
 	_, p = cursor_update_encode(bad_req, w_screen, h_screen, buf[:])
 	testing.expect_value(t, p, Cursor_Problem.Hotspot_Out_Of_Range)
-	bad_req = req
+	bad_req       = req
 	bad_req.hot_y = CURSOR_HOTSPOT_MAX + 1
 	_, p = cursor_update_encode(bad_req, w_screen, h_screen, buf[:])
 	testing.expect_value(t, p, Cursor_Problem.Hotspot_Out_Of_Range)
@@ -46,11 +46,11 @@ cursor_update_and_move_encode_decode_refuse_every_fault :: proc(t: ^testing.T) {
 	bad_req.pos.scanout_id = MAX_SCANOUTS
 	_, p = cursor_update_encode(bad_req, w_screen, h_screen, buf[:])
 	testing.expect_value(t, p, Cursor_Problem.Scanout_Out_Of_Range)
-	bad_req = req
+	bad_req       = req
 	bad_req.pos.x = w_screen
 	_, p = cursor_update_encode(bad_req, w_screen, h_screen, buf[:])
 	testing.expect_value(t, p, Cursor_Problem.Position_Out_Of_Range)
-	bad_req = req
+	bad_req       = req
 	bad_req.pos.y = h_screen
 	_, p = cursor_update_encode(bad_req, w_screen, h_screen, buf[:])
 	testing.expect_value(t, p, Cursor_Problem.Position_Out_Of_Range)
@@ -99,7 +99,7 @@ cursor_state_clamps_moves_and_avoids_redraw :: proc(t: ^testing.T) {
 	testing.expect_value(t, p, Cursor_Problem.Cursor_Not_Configured)
 	testing.expect_value(t, state.moves_without_redraw, u64(0))
 
-	state = Cursor_State{scanout_id = 0, resource_id = 42, hot_x = 4, hot_y = 4, visible = true}
+	state = Cursor_State {scanout_id = 0, resource_id = 42, hot_x = 4, hot_y = 4, visible = true}
 	// Negative and past-edge coordinates clamp cleanly into [0..w-1] x [0..h-1].
 	w, p2 := cursor_state_apply_move(&state, -50, 9999, 1920, 1080, cmd[:])
 	testing.expect(t, p2 == .None && w == MOVE_CURSOR_SIZE)

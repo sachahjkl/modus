@@ -38,7 +38,7 @@
 #import "modus:system"
 
 Hardware :: [6]u8 // A hardware address of Ethernet.
-BROADCAST :: Hardware{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF} // The hardware address of each device of the link.
+BROADCAST :: Hardware {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF} // The hardware address of each device of the link.
 
 ETHERNET_HEADER :: 14 // Two hardware addresses and the kind.
 IPV4_HEADER :: 20 // With no options: the header that this library writes.
@@ -82,28 +82,28 @@ Packet_Kind :: enum u8 {
 
 // What parse found in a frame. data is a part of the frame.
 Packet :: struct {
-	kind:             Packet_Kind, // What the frame holds.
-	destination:      Hardware, // The hardware address of the receiver.
-	source:           Hardware, // The hardware address of the sender.
+	kind:        Packet_Kind, // What the frame holds.
+	destination: Hardware, // The hardware address of the receiver.
+	source:      Hardware, // The hardware address of the sender.
 	// ARP.
-	operation:        u16,
-	sender_hardware:  Hardware, // ARP: the hardware address of the sender.
-	target_hardware:  Hardware, // ARP: the hardware address asked or answered.
-	sender_address:   u32, // ARP: the IPv4 address of the sender.
-	target_address:   u32, // ARP: the IPv4 address asked.
+	operation:       u16,
+	sender_hardware: Hardware, // ARP: the hardware address of the sender.
+	target_hardware: Hardware, // ARP: the hardware address asked or answered.
+	sender_address:  u32, // ARP: the IPv4 address of the sender.
+	target_address:  u32, // ARP: the IPv4 address asked.
 	// IPv4.
-	source_address:   u32,
+	source_address:      u32,
 	destination_address: u32, // IPv4: the receiver.
-	ttl:              u8, // IPv4: the time to live.
+	ttl: u8, // IPv4: the time to live.
 	// ICMP echo.
-	icmp_kind:        u8,
-	identifier:       u16, // ICMP echo: the identifier.
-	sequence:         u16, // ICMP echo: the sequence number.
+	icmp_kind:  u8,
+	identifier: u16, // ICMP echo: the identifier.
+	sequence:   u16, // ICMP echo: the sequence number.
 	// UDP and TCP.
 	source_port:      u16,
 	destination_port: u16, // UDP and TCP: the port of the receiver.
-	data:             []u8, // ICMP echo: the data. UDP: the whole datagram, with its header. TCP: the whole segment, with its header.
-	tcp_flags:        u8, // TCP: the control bits.
+	data:      []u8, // ICMP echo: the data. UDP: the whole datagram, with its header. TCP: the whole segment, with its header.
+	tcp_flags: u8, // TCP: the control bits.
 }
 
 // checked tells if the 16-bit field at `field` of bytes holds the checksum of
@@ -111,7 +111,7 @@ Packet :: struct {
 // the bytes with the field as zero. The field is at an even offset, so the
 // two parts of the sum keep their words.
 checked :: proc "contextless" (bytes: []u8, field: int, extra: u64) -> (ok: bool, expected: u16) {
-	total := byte_order.internet_checksum_add(byte_order.internet_checksum_add(extra, bytes[:field]), bytes[field + 2:])
+	total   := byte_order.internet_checksum_add(byte_order.internet_checksum_add(extra, bytes[:field]), bytes[field + 2:])
 	expected = byte_order.internet_checksum_end(total)
 	return byte_order.read_u16_big_endian(bytes, field) == expected, expected
 }
@@ -147,13 +147,15 @@ arp_parse :: proc "contextless" (frame: []u8, packet: Packet) -> (Packet, Proble
 		value:        u32,
 	}
 	// Ethernet, IPv4, 6 bytes, 4 bytes.
-	fields := [4]Field{{0, 2, 1}, {2, 2, KIND_IPV4}, {4, 1, 6}, {5, 1, 4}}
+	fields := [4]Field {{0, 2, 1}, {2, 2, KIND_IPV4}, {4, 1, 6}, {5, 1, 4}}
+
 	for field in fields {
-		value := field.size == 2 ? u32(byte_order.read_u16_big_endian(frame, B + field.offset)) : u32(frame[B + field.offset])
+		value := field.size == 2 ?u32(byte_order.read_u16_big_endian(frame, B + field.offset)): u32(frame[B + field.offset])
 		if value != field.value {
 			return packet, {kind = .Bad_Header, layer = .Arp, offset = u16(B + field.offset), value = value, limit = field.value}
 		}
 	}
+
 	packet.operation = byte_order.read_u16_big_endian(frame, B + 6)
 	if packet.operation != ARP_REQUEST && packet.operation != ARP_REPLY {
 		return packet, {kind = .Unsupported, layer = .Arp, offset = B + 6, value = u32(packet.operation)}
@@ -201,11 +203,11 @@ ipv4_parse :: proc "contextless" (frame: []u8, packet: Packet) -> (Packet, Probl
 		return packet, {kind = .Unsupported, layer = .Ipv4, offset = B + 6, value = u32(fragment)}
 	}
 	packet.ttl = frame[B + 8]
-	packet.source_address = byte_order.read_u32_big_endian(frame, B + 12)
+	packet.source_address      = byte_order.read_u32_big_endian(frame, B + 12)
 	packet.destination_address = byte_order.read_u32_big_endian(frame, B + 16)
 	// The bytes after total are the zero bytes of a short frame.
 	payload := frame[B + header:B + total]
-	offset := B + header
+	offset  := B + header
 	switch frame[B + 9] {
 	case PROTOCOL_ICMP:
 		return icmp_parse(payload, offset, packet)
@@ -232,9 +234,9 @@ icmp_parse :: proc "contextless" (message: []u8, offset: int, packet: Packet) ->
 		return packet, {kind = .Unsupported, layer = .Icmp, offset = u16(offset), value = u32(packet.icmp_kind) << 8 | u32(message[1])}
 	}
 	packet.identifier = byte_order.read_u16_big_endian(message, 4)
-	packet.sequence = byte_order.read_u16_big_endian(message, 6)
-	packet.data = message[ICMP_HEADER:]
-	packet.kind = .Icmp
+	packet.sequence   = byte_order.read_u16_big_endian(message, 6)
+	packet.data       = message[ICMP_HEADER:]
+	packet.kind       = .Icmp
 	return packet, {}
 }
 
@@ -253,7 +255,7 @@ udp_parse :: proc "contextless" (datagram: []u8, offset: int, packet: Packet) ->
 	if length > len(datagram) {
 		return packet, {kind = .Bad_Length, layer = .Udp, offset = u16(offset + 4), value = u32(length), limit = u32(len(datagram))}
 	}
-	packet.source_port = byte_order.read_u16_big_endian(datagram, 0)
+	packet.source_port      = byte_order.read_u16_big_endian(datagram, 0)
 	packet.destination_port = byte_order.read_u16_big_endian(datagram, 2)
 	packet.data = datagram[:length]
 	packet.kind = .Udp
@@ -276,9 +278,9 @@ tcp_parse :: proc "contextless" (segment: []u8, offset: int, packet: Packet) -> 
 	if header > len(segment) {
 		return packet, {kind = .Bad_Length, layer = .Tcp, offset = u16(offset + 12), value = u32(header), limit = u32(len(segment))}
 	}
-	packet.source_port = byte_order.read_u16_big_endian(segment, 0)
+	packet.source_port      = byte_order.read_u16_big_endian(segment, 0)
 	packet.destination_port = byte_order.read_u16_big_endian(segment, 2)
-	packet.tcp_flags = segment[13]
+	packet.tcp_flags        = segment[13]
 	packet.data = segment
 	packet.kind = .Tcp
 	return packet, {}
@@ -294,7 +296,7 @@ ethernet_write :: proc "contextless" (frame: []u8, destination, source: Hardware
 // ipv4_write writes the header of IPv4 after the header of Ethernet, for
 // payload bytes after it. No fragment: the flag "do not fragment" is set.
 ipv4_write :: proc "contextless" (frame: []u8, source, destination: u32, protocol: u8, payload: int, identification: u16) {
-	header := frame[ETHERNET_HEADER:][:IPV4_HEADER]
+	header   := frame[ETHERNET_HEADER:][:IPV4_HEADER]
 	header[0] = 0x45
 	header[1] = 0
 	byte_order.write_u16_big_endian(header, 2, u16(IPV4_HEADER + payload))
@@ -314,9 +316,11 @@ pad :: proc "contextless" (frame: []u8, length: int) -> int {
 	if length >= FRAME_LEAST {
 		return length
 	}
-	for index in length ..< FRAME_LEAST {
+
+	for index in length..<FRAME_LEAST {
 		frame[index] = 0
 	}
+
 	return FRAME_LEAST
 }
 
@@ -326,7 +330,7 @@ arp_frame :: proc "contextless" (frame: []u8, operation: u16, sender_hardware: H
 	if len(frame) < FRAME_LEAST {
 		return 0
 	}
-	ethernet_write(frame, operation == ARP_REQUEST ? BROADCAST : target_hardware, sender_hardware, KIND_ARP)
+	ethernet_write(frame, operation == ARP_REQUEST ?BROADCAST: target_hardware, sender_hardware, KIND_ARP)
 	arp := frame[ETHERNET_HEADER:][:ARP_SIZE]
 	byte_order.write_u16_big_endian(arp, 0, 1)
 	byte_order.write_u16_big_endian(arp, 2, KIND_IPV4)
@@ -335,7 +339,7 @@ arp_frame :: proc "contextless" (frame: []u8, operation: u16, sender_hardware: H
 	byte_order.write_u16_big_endian(arp, 6, operation)
 	hardware_put(arp, 8, sender_hardware)
 	byte_order.write_u32_big_endian(arp, 14, sender_address)
-	hardware_put(arp, 18, operation == ARP_REQUEST ? Hardware{} : target_hardware)
+	hardware_put(arp, 18, operation == ARP_REQUEST ?Hardware {}: target_hardware)
 	byte_order.write_u32_big_endian(arp, 24, target_address)
 	return pad(frame, ETHERNET_HEADER + ARP_SIZE)
 }
@@ -369,7 +373,7 @@ udp_header_write :: proc "contextless" (datagram: []u8, source_address, destinat
 		return 0
 	}
 	length := UDP_HEADER + data_length
-	whole := datagram[:length]
+	whole  := datagram[:length]
 	byte_order.write_u16_big_endian(whole, 0, source_port)
 	byte_order.write_u16_big_endian(whole, 2, destination_port)
 	byte_order.write_u16_big_endian(whole, 4, u16(length))
@@ -377,8 +381,8 @@ udp_header_write :: proc "contextless" (datagram: []u8, source_address, destinat
 	// time: the datagram never holds a checksum of zero, which says "no
 	// checksum", also not for a moment.
 	pseudo_header := byte_order.internet_checksum_pseudo_header(source_address, destination_address, PROTOCOL_UDP, length)
-	value := byte_order.internet_checksum_end(byte_order.internet_checksum_add(byte_order.internet_checksum_add(pseudo_header, whole[:6]), whole[UDP_HEADER:]))
-	byte_order.write_u16_big_endian(whole, 6, value == 0 ? 0xFFFF : value) // UDP sends a zero checksum as 0xFFFF.
+	value         := byte_order.internet_checksum_end(byte_order.internet_checksum_add(byte_order.internet_checksum_add(pseudo_header, whole[:6]), whole[UDP_HEADER:]))
+	byte_order.write_u16_big_endian(whole, 6, value == 0 ?0xFFFF: value) // UDP sends a zero checksum as 0xFFFF.
 	return length
 }
 
@@ -386,7 +390,7 @@ udp_header_write :: proc "contextless" (datagram: []u8, source_address, destinat
 Udp_Checksum_Rule :: enum u8 {
 	// Refuse a datagram whose checksum is not the one of its bytes. A
 	// checksum of zero is taken: the sender computed none (IPv4 permits it).
-	Verify        = 0,
+	Verify = 0,
 	// Do not read the bytes for a checksum: for a protocol that
 	// authenticates each datagram itself (QUIC), where the checksum adds
 	// nothing.
@@ -427,7 +431,7 @@ echo_frame :: proc "contextless" (frame: []u8, destination, source: Hardware, so
 	length := ICMP_HEADER + data_length
 	ethernet_write(frame, destination, source, KIND_IPV4)
 	ipv4_write(frame, source_address, destination_address, PROTOCOL_ICMP, length, identification)
-	message := frame[ETHERNET_HEADER + IPV4_HEADER:][:length]
+	message   := frame[ETHERNET_HEADER + IPV4_HEADER:][:length]
 	message[0] = kind
 	message[1] = 0
 	byte_order.write_u16_big_endian(message, 2, 0)
@@ -439,7 +443,7 @@ echo_frame :: proc "contextless" (frame: []u8, destination, source: Hardware, so
 
 // address_write writes an IPv4 address as four numbers.
 address_write :: proc "contextless" (writer: ^system.Writer, address: u32) {
-	for index in 0 ..< 4 {
+	for index in 0..<4 {
 		if index != 0 {
 			system.write_bytes(writer, {'.'})
 		}
@@ -460,27 +464,27 @@ hardware_write :: proc "contextless" (writer: ^system.Writer, address: Hardware)
 // The name of each layer, for the line of a refused frame.
 @(rodata)
 layer_names := [Layer]string {
-	.None     = "frame",
+	.None = "frame",
 	.Ethernet = "ethernet",
-	.Arp      = "arp",
-	.Ipv4     = "ipv4",
-	.Icmp     = "icmp",
-	.Udp      = "udp",
-	.Tcp      = "tcp",
+	.Arp = "arp",
+	.Ipv4 = "ipv4",
+	.Icmp = "icmp",
+	.Udp = "udp",
+	.Tcp = "tcp",
 }
 
 // The words of each problem kind, for the line of a refused frame.
 @(rodata)
 problem_names := [Problem_Kind]string {
-	.None         = "no problem",
-	.Too_Short    = "too short",
-	.Bad_Header   = "bad header",
-	.Bad_Length   = "bad length",
+	.None = "no problem",
+	.Too_Short = "too short",
+	.Bad_Header = "bad header",
+	.Bad_Length = "bad length",
 	.Bad_Checksum = "bad checksum",
-	.Unsupported  = "not supported",
-	.No_Endpoint  = "no endpoint",
-	.Not_Granted  = "not granted",
-	.Full         = "full",
+	.Unsupported = "not supported",
+	.No_Endpoint = "no endpoint",
+	.Not_Granted = "not granted",
+	.Full = "full",
 }
 
 // problem_name gives the short name of a kind of problem, also for a value
@@ -499,7 +503,7 @@ layer_name :: proc "contextless" (layer: Layer) -> string {
 // "ipv4, byte 24: the checksum is 0x1234, the bytes give 0xabcd".
 problem_write :: proc "contextless" (writer: ^system.Writer, problem: Problem) {
 	put :: proc "contextless" (writer: ^system.Writer, text: string) {
-		system.write_bytes(writer, transmute([]u8)text)
+		system.write_bytes(writer, transmute([]u8) text)
 	}
 	put(writer, layer_name(problem.layer))
 	put(writer, ", byte ")

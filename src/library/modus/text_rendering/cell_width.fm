@@ -30,7 +30,7 @@ Cell_Width_Range :: struct {
 // The ranges, in order and apart: the search halves them. Zero for the
 // combining marks; Two for East Asian Wide (W) and Fullwidth (F).
 @(rodata)
-cell_width_ranges := Cell_Width_Range .[
+cell_width_ranges := Cell_Width_Range.[
 	{0x0300, 0x036F, .Zero}, // Combining Diacritical Marks.
 	{0x1100, 0x115F, .Two}, // The leading consonants of Hangul Jamo.
 	{0x1AB0, 0x1AFF, .Zero}, // Combining Diacritical Marks Extended.
@@ -64,9 +64,10 @@ cell_width_of :: proc "contextless" (character: rune) -> Cell_Width {
 		return .Zero // Each mark of Unicode, of each script (unicode_tables.odin).
 	}
 	low, high := 0, len(cell_width_ranges)
+
 	for low < high {
 		middle := (low + high) / 2
-		range := cell_width_ranges[middle]
+		range  := cell_width_ranges[middle]
 		switch {
 		case character < range.first:
 			high = middle
@@ -76,6 +77,7 @@ cell_width_of :: proc "contextless" (character: rune) -> Cell_Width {
 			return range.width
 		}
 	}
+
 	return .One
 }
 
@@ -94,6 +96,7 @@ cell_part :: proc "contextless" (text: []u8, room: int) -> (bytes: int, cells: i
 		bytes += max(length, 1)
 		cells += width
 	}
+
 	return
 }
 
@@ -101,8 +104,9 @@ cell_part :: proc "contextless" (text: []u8, room: int) -> (bytes: int, cells: i
 // its characters. An invalid sequence is one cell of the replacement
 // character.
 cell_count :: proc "contextless" (text: []u8) -> int {
-	cells := 0
+	cells    := 0
 	has_base := false
+
 	for place := 0; place < len(text); {
 		character, length, valid := text_encoding.character_decode(text, place)
 		width := int(cell_width_of(character))
@@ -112,8 +116,9 @@ cell_count :: proc "contextless" (text: []u8) -> int {
 			width = 1
 		}
 		has_base = width > 0 && valid && !is_cluster_break(character) || width == 0
-		cells += width
-		place += max(length, 1)
+		cells   += width
+		place   += max(length, 1)
 	}
+
 	return cells
 }

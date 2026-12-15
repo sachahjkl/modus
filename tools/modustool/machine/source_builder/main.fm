@@ -16,15 +16,15 @@ pr :: #import "modus:contract/plans_recipes"
 
 input_hashes :: proc "contextless" (first, second: pr.Recipe_Input_Row) -> (compiler, sources: blake3.Hash, ok: bool) {
 	compiler_name, sources_name: [64]u8
-	copy(compiler_name[:], transmute([]u8)"compiler")
-	copy(sources_name[:], transmute([]u8)"sources")
+	copy(compiler_name[:], transmute([]u8) "compiler")
+	copy(sources_name[:], transmute([]u8) "sources")
 	compiler_row, sources_row := first, second
 	if first.name == sources_name do compiler_row, sources_row = second, first
 	if compiler_row.name != compiler_name || sources_row.name != sources_name do return {}, {}, false
 	kind, known := object_cache.cache_object_kind_of_word(u64(compiler_row.kind))
 	if !known || kind != .Blob || sources_row.kind != compiler_row.kind do return {}, {}, false
 	compiler = blake3.Hash(compiler_row.hash)
-	sources = blake3.Hash(sources_row.hash)
+	sources  = blake3.Hash(sources_row.hash)
 	return compiler, sources, compiler == blake3.Hash(compiler_seed_hash) && !object_cache.hash_is_zero(compiler) && !object_cache.hash_is_zero(sources)
 }
 
@@ -37,9 +37,9 @@ Job :: struct {
 	seed, sources, file: []u8,
 }
 
-worker :: proc "c" (parameter: rawptr) -> ! {
+worker :: proc "c" (parameter: rawptr) -> !{
 	context = {}
-	job := (^Job)(parameter)
+	job    := (^Job)(parameter)
 	file, problem := c_units.compile_package(job.arena, job.seed, job.sources)
 	if problem == "" && module.validate(file) == .None do job.file = file
 	system.thread_stop()
@@ -54,9 +54,10 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 	if !valid do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1)
 
 	// The canonical empty record is a tag and a zero u32 field count.
-	empty := [1 + size_of(u32)]u8{u8(declaration_eval.Value_Tag.Record)}
+	empty := [1 + size_of(u32)]u8 {u8(declaration_eval.Value_Tag.Record)}
 	if arguments == nil || arguments.bytes == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 2)
 	if intrinsics.volatile_load(&arguments.count) != len(empty) || arguments.capacity < len(empty) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2)
+
 	for byte, index in empty {
 		if intrinsics.volatile_load(&arguments.bytes[index]) != byte do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2)
 	}
@@ -67,8 +68,9 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 	// Use the C workspace plan from recipe_probe. The compiler allocates its unit arenas separately.
 	arena := os.arena_reserve(1 << 30) or { return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .Bytes) }
 	defer os.arena_release(arena)
-	job := Job{arena = &arena}
+	job     := Job {arena = &arena}
 	digests := blake3.Hash.[compiler, sources]
+
 	for digest, index in digests {
 		name := pr.blob_object_name(digest)
 		data, read, read_status := storage.read_whole(&input, storage.ROOT, pr.private_object_name_text(&name), library_room, &arena, error)

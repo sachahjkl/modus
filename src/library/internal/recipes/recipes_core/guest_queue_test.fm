@@ -11,7 +11,7 @@ pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 job_of :: proc(principal: u64, tag: u8) -> Guest_Queue_Job {
-	return {principal = principal, recipe_hash = blake3.hash([]u8{tag}), mode = .Build_Only}
+	return {principal = principal, recipe_hash = blake3.hash([]u8 {tag}), mode = .Build_Only}
 }
 
 // The handoff of the builds: the first build runs at once and a call
@@ -27,7 +27,7 @@ guest_queue_handoff :: proc(t: ^testing.T) {
 	testing.expect(t, guest_queue_start(queue) == nil, "an empty queue starts nothing")
 	testing.expect_value(t, guest_queue_push(queue, job_of(1, 'a')), pr.Recipe_Refusal.None)
 	running := guest_queue_start(queue)
-	testing.expect(t, running != nil && running.recipe_hash == blake3.hash([]u8{'a'}))
+	testing.expect(t, running != nil && running.recipe_hash == blake3.hash([]u8 {'a'}))
 	testing.expect(t, guest_queue_start(queue) == nil, "one build runs at a time")
 
 	// A call during the run: the queue answers it.
@@ -43,12 +43,13 @@ guest_queue_handoff :: proc(t: ^testing.T) {
 	testing.expect(t, next != nil && next.principal == 2, "the next build is of another principal")
 	guest_queue_end(queue)
 	next = guest_queue_start(queue)
-	testing.expect(t, next != nil && next.recipe_hash == blake3.hash([]u8{'b'}), "then the waiting build of principal 1")
+	testing.expect(t, next != nil && next.recipe_hash == blake3.hash([]u8 {'b'}), "then the waiting build of principal 1")
 
 	// The queue fills: ring builds take no share of a principal.
-	for index in 0 ..< GUEST_QUEUE_MOST - 1 {
+	for index in 0..<GUEST_QUEUE_MOST - 1 {
 		testing.expect_value(t, guest_queue_push(queue, job_of(GUEST_QUEUE_RING_PRINCIPAL, u8(100 + index))), pr.Recipe_Refusal.None)
 	}
+
 	testing.expect_value(t, guest_queue_push(queue, job_of(3, 'z')), pr.Recipe_Refusal.Builder_Busy)
 	waiting, runs = guest_queue_count(queue)
 	testing.expect(t, waiting == GUEST_QUEUE_MOST - 1 && runs == 1)
@@ -56,17 +57,17 @@ guest_queue_handoff :: proc(t: ^testing.T) {
 	// Cancel: the build of another principal answers as no build, an absent
 	// build too, and the principal of the ring cancels nothing: its build
 	// stays. Then the running build of the caller, then a waiting one.
-	testing.expect_value(t, guest_queue_cancel(queue, 3, blake3.hash([]u8{'b'})), Guest_Cancel.Absent)
-	testing.expect_value(t, guest_queue_cancel(queue, 1, blake3.hash([]u8{'q'})), Guest_Cancel.Absent)
-	testing.expect_value(t, guest_queue_cancel(queue, GUEST_QUEUE_RING_PRINCIPAL, blake3.hash([]u8{100})), Guest_Cancel.Absent)
+	testing.expect_value(t, guest_queue_cancel(queue, 3, blake3.hash([]u8 {'b'})), Guest_Cancel.Absent)
+	testing.expect_value(t, guest_queue_cancel(queue, 1, blake3.hash([]u8 {'q'})), Guest_Cancel.Absent)
+	testing.expect_value(t, guest_queue_cancel(queue, GUEST_QUEUE_RING_PRINCIPAL, blake3.hash([]u8 {100})), Guest_Cancel.Absent)
 	waiting, _ = guest_queue_count(queue)
 	testing.expect_value(t, waiting, GUEST_QUEUE_MOST - 1)
-	testing.expect_value(t, guest_queue_cancel(queue, 1, blake3.hash([]u8{'b'})), Guest_Cancel.Requested)
+	testing.expect_value(t, guest_queue_cancel(queue, 1, blake3.hash([]u8 {'b'})), Guest_Cancel.Requested)
 	testing.expect(t, guest_queue_running(queue).cancel_requested, "the running build is asked to end")
 	guest_queue_end(queue)
 	testing.expect(t, guest_queue_running(queue) == nil)
 	testing.expect_value(t, guest_queue_push(queue, job_of(1, 'w')), pr.Recipe_Refusal.None)
-	testing.expect_value(t, guest_queue_cancel(queue, 1, blake3.hash([]u8{'w'})), Guest_Cancel.Removed)
+	testing.expect_value(t, guest_queue_cancel(queue, 1, blake3.hash([]u8 {'w'})), Guest_Cancel.Removed)
 	waiting, _ = guest_queue_count(queue)
 	testing.expect_value(t, waiting, GUEST_QUEUE_MOST - 1)
 }

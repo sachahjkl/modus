@@ -10,11 +10,11 @@ _ft :: #import "std:testing"
 @(private = "file")
 desktop_holder_names :: proc() -> Holder_Names {
 	names: Holder_Names
-	names.defaults[.Display] = "compositor"
-	names.defaults[.Input] = "input"
-	names.defaults[.Console] = "console"
+	names.defaults[.Display]  = "compositor"
+	names.defaults[.Input]    = "input"
+	names.defaults[.Console]  = "console"
 	names.defaults[.Terminal] = "terminal"
-	names.defaults[.Storage] = "storage"
+	names.defaults[.Storage]  = "storage"
 	return names
 }
 
@@ -24,13 +24,13 @@ desktop_holder_names :: proc() -> Holder_Names {
 // or without one; an image with no renderer keeps the desktop holders.
 @(test)
 console_renderer_choose_takes_each_case_of_the_parts :: proc(t: ^testing.T) {
-	for bits in 0 ..< 32 {
+	for bits in 0..<32 {
 		parts := Console_Parts {
 			compositor      = bits & 1 != 0,
 			serial_terminal = bits & 2 != 0,
 			grid_terminal   = bits & 4 != 0,
-			screen          = bits & 8 != 0,
-			dom_terminal    = bits & 16 != 0,
+			screen       = bits & 8 != 0,
+			dom_terminal = bits & 16 != 0,
 		}
 		expected := Console_Renderer.Desktop_Terminal
 		switch {
@@ -45,6 +45,7 @@ console_renderer_choose_takes_each_case_of_the_parts :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, console_renderer_choose(parts) == expected, "%v gives %v, not %v")
 	}
+
 	// The cases that a reader looks for by name.
 	testing.expect_value(t, console_renderer_choose({compositor = true, serial_terminal = true, grid_terminal = true, dom_terminal = true, screen = true}), Console_Renderer.Desktop_Terminal)
 	testing.expect_value(t, console_renderer_choose({dom_terminal = true}), Console_Renderer.Dom_Terminal)
@@ -103,6 +104,7 @@ console_renderer_holders_set_gives_display_and_terminal :: proc(t: ^testing.T) {
 
 	for names in (Holder_Names.[serial, grid, dom]) {
 		names := names
+
 		for role in (role_contract.Role.[.Input, .Console, .Storage]) {
 			testing.expect_value(t, holder_name(&names, role), holder_name(&desktop, role))
 		}
@@ -130,14 +132,18 @@ console_renderer_start_check_refuses_a_second_renderer_and_another_holder :: pro
 	testing.expect_value(t, console_renderer_start_check(.Desktop_Terminal, "terminal", false), Console_Renderer_Refusal.Desktop_Terminal)
 	testing.expect_value(t, console_renderer_start_check(.Desktop_Terminal, SERIAL_TERMINAL_MODULE, false), Console_Renderer_Refusal.Desktop_Terminal)
 	others := string.[GRID_TERMINAL_MODULE, "terminal", "", "serial_terminal2", "serial_termina", "evil"]
+
 	for other in others {
 		testing.expect(t, console_renderer_start_check(.Serial_Terminal, other, false) == .Holder_Is_Not_The_Renderer, "%q holds the serial renderer")
 		testing.expect(t, console_renderer_start_check(.Serial_Terminal, other, true) == .Holder_Is_Not_The_Renderer, "%q holds the serial renderer")
 	}
+
 	testing.expect_value(t, console_renderer_start_check(.Grid_Terminal, SERIAL_TERMINAL_MODULE, false), Console_Renderer_Refusal.Holder_Is_Not_The_Renderer)
+
 	for other in (string.[SERIAL_TERMINAL_MODULE, GRID_TERMINAL_MODULE, "terminal", "", "dom_terminal2", "dom_termina"]) {
 		testing.expect(t, console_renderer_start_check(.Dom_Terminal, other, false) == .Holder_Is_Not_The_Renderer, "%q holds the DOM renderer")
 	}
+
 	testing.expect_value(t, console_renderer_start_check(.Serial_Terminal, DOM_TERMINAL_MODULE, false), Console_Renderer_Refusal.Holder_Is_Not_The_Renderer)
 	testing.expect_value(t, console_renderer_start_check(.Dom_Terminal, DOM_TERMINAL_MODULE, true), Console_Renderer_Refusal.Renderer_Running)
 	testing.expect_value(t, console_renderer_start_check(.Serial_Terminal, SERIAL_TERMINAL_MODULE, true), Console_Renderer_Refusal.Renderer_Running)

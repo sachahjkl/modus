@@ -17,11 +17,13 @@ thread_control_state_refusal_border_refuses_unknown_words :: proc(t: ^testing.T)
 		u64(max(u8)) + 1 + u64(Thread_Control_State_Refusal.Thread_Absent),
 		max(u64),
 	]
+
 	for word in refused {
 		member, ok := thread_control_state_refusal_of_word(word)
 		testing.expect(t, !ok, "word %d must be refused")
 		testing.expect_value(t, member, Thread_Control_State_Refusal.None)
 	}
+
 	for member in Thread_Control_State_Refusal {
 		read, ok := thread_control_state_refusal_of_word(u64(member))
 		testing.expect(t, ok)
@@ -35,19 +37,19 @@ thread_control_state_refusal_border_refuses_unknown_words :: proc(t: ^testing.T)
 thread_control_state_error_maps_every_refusal :: proc(t: ^testing.T) {
 	none_record, none_ok := thread_control_state_error(.None, 2, 7, 0, 0)
 	testing.expect(t, !none_ok)
-	testing.expect_value(t, none_record, errors.Error_Record{})
+	testing.expect_value(t, none_record, errors.Error_Record {})
 
 	Case :: struct {
-		refusal:        Thread_Control_State_Refusal,
-		argument:       i64,
-		value:          u64,
-		limit:          u64,
-		found:          u64,
-		expected_kind:  errors.Kind,
-		expected_unit:  errors.Unit,
+		refusal:       Thread_Control_State_Refusal,
+		argument:      i64,
+		value:         u64,
+		limit:         u64,
+		found:         u64,
+		expected_kind: errors.Kind,
+		expected_unit: errors.Unit,
 		expected_limit: u64,
 	}
-	cases := Case .[
+	cases := Case.[
 		{.Thread_Absent, 2, 99, THREAD_CAPACITY - 1, 0, .Absent, .Threads, THREAD_CAPACITY - 1},
 		{.Process_Absent, 2, 0x10000_0001, 0, 0, .Absent, .Processes, 0},
 		{.Thread_Ended, 1, 0x10005, 0, u64(Process_State.Stopped), .State, .Threads, 0},
@@ -67,6 +69,7 @@ thread_control_state_error_maps_every_refusal :: proc(t: ^testing.T) {
 	]
 	covered: [Thread_Control_State_Refusal]bool
 	covered[.None] = true
+
 	for item in cases {
 		covered[item.refusal] = true
 		record, ok := thread_control_state_error(item.refusal, item.argument, item.value, item.limit, item.found)
@@ -83,6 +86,7 @@ thread_control_state_error_maps_every_refusal :: proc(t: ^testing.T) {
 		testing.expect_value(t, record.limit, i64(item.expected_limit))
 		testing.expect_value(t, record.found, i64(item.found))
 	}
+
 	for member in Thread_Control_State_Refusal {
 		testing.expect(t, covered[member], "refusal %v is not covered by a test case")
 	}

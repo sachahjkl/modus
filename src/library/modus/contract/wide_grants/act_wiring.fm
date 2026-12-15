@@ -88,7 +88,7 @@ act_grant_records_most :: proc "contextless" (plan: Act_Space_Plan) -> u64 {
 // duration_ms needs room for when it starts.
 act_grant_allowance :: proc "contextless" (plan: Act_Space_Plan, duration_ms: u64) -> u64 {
 	minutes := (duration_ms + 59_999) / 60_000
-	wanted := minutes * plan.records_per_minute
+	wanted  := minutes * plan.records_per_minute
 	if minutes != 0 && wanted / minutes != plan.records_per_minute {
 		wanted = max(u64)
 	}
@@ -101,33 +101,33 @@ ACT_PRODUCER_COUNT :: 4
 // Closed set of the four act record producers of a wide grant.
 // Zero means unset and is refused at the border.
 Act_Producer :: enum u64 {
-	None            = 0,
-	Root_Service    = 1,
+	None         = 0,
+	Root_Service = 1,
 	Agent_Console   = 2,
 	Remote_Service  = 3,
 	Trusted_Display = 4,
 }
 
 // Bit set of wired act producers.
-Act_Producers :: bit_set[Act_Producer;u64]
+Act_Producers :: bit_set[Act_Producer; u64]
 
 // Complete set of the four producers required for a wide grant audit.
-ALL_ACT_PRODUCERS :: Act_Producers{.Root_Service, .Agent_Console, .Remote_Service, .Trusted_Display}
+ALL_ACT_PRODUCERS :: Act_Producers {.Root_Service, .Agent_Console, .Remote_Service, .Trusted_Display}
 
 // The writers whose spaces a grant of this layer opens and wires: the
 // agent console writes no act record until the layer of Console_Lines
 // (src/md/features/wide_grants.md, "The order of the work"), and an empty
 // space would take a window of memory from the audits of the servers.
-ACT_PRODUCERS_WIRED :: Act_Producers{.Root_Service, .Remote_Service, .Trusted_Display}
+ACT_PRODUCERS_WIRED :: Act_Producers {.Root_Service, .Remote_Service, .Trusted_Display}
 
 // Canonical module/source name for each act producer, used as the source name
 // of its audit space in the collector.
 @(rodata)
 ACT_PRODUCER_NAMES := [Act_Producer]string {
-	.None            = "",
-	.Root_Service    = "root",
-	.Agent_Console   = "console",
-	.Remote_Service  = "remote",
+	.None = "",
+	.Root_Service = "root",
+	.Agent_Console = "console",
+	.Remote_Service = "remote",
 	.Trusted_Display = "compositor",
 }
 
@@ -141,13 +141,13 @@ Act_Wiring_State :: enum u8 {
 // Closed set of refusal reasons returned by act stream validation, wiring
 // row building, and Grant_Act_Router transitions.
 Act_Wiring_Refusal :: enum u64 {
-	None                  = 0,
+	None = 0,
 	No_Active_Grant       = 1,
 	Grant_Revoked         = 2,
 	Grant_Serial_Mismatch = 3,
 	Principal_Mismatch    = 4,
-	Bad_Producer          = 5,
-	Bad_Act_Kind          = 6,
+	Bad_Producer = 5,
+	Bad_Act_Kind = 6,
 	Missing_Target_Window = 7,
 	Producer_Not_Wired    = 8,
 	Audit_Space_Full      = 9,
@@ -155,10 +155,10 @@ Act_Wiring_Refusal :: enum u64 {
 	Already_Wired         = 11,
 	Clock_Went_Back       = 12,
 	Bad_Revocation_Reason = 13,
-	Bad_Bound             = 14,
-	Bad_Wiring_End        = 15,
-	Duplicate_Handle      = 16,
-	Buffer_Too_Small      = 17,
+	Bad_Bound        = 14,
+	Bad_Wiring_End   = 15,
+	Duplicate_Handle = 16,
+	Buffer_Too_Small = 17,
 }
 
 // Fixed-layout act record carried on each producer's `acts` record output
@@ -180,31 +180,31 @@ Act_Stream_Record :: struct {
 
 // One running producer end to wire into collector.sources at grant activation.
 Act_Producer_Endpoint :: struct {
-	producer:     Act_Producer,
-	end:          output.Wiring_End, // Started or Connected; Child and Asker refused.
-	handle:       u32, // Lent handle place (Started) or connection handle (Connected).
+	producer: Act_Producer,
+	end:      output.Wiring_End, // Started or Connected; Child and Asker refused.
+	handle:   u32, // Lent handle place (Started) or connection handle (Connected).
 	output_index: u32, // 1-based Record_Outputs index of `acts` in the producer module.
 }
 
 // State tracking the wired act audit spaces for the active wide grant of one
 // principal.
 Grant_Act_Router :: struct {
-	state:               Act_Wiring_State,
-	grant_serial:        u64,
-	principal_id:        u64,
-	wired_producers:     Act_Producers,
-	ended_producers:     Act_Producers, // The writers of the grant that ended: their records of before the end are still read.
-	space_numbers:       [Act_Producer]u32,
-	emitted_counts:      [Act_Producer]u64,
+	state:        Act_Wiring_State,
+	grant_serial: u64,
+	principal_id: u64,
+	wired_producers: Act_Producers,
+	ended_producers: Act_Producers, // The writers of the grant that ended: their records of before the end are still read.
+	space_numbers:   [Act_Producer]u32,
+	emitted_counts:  [Act_Producer]u64,
 	// The time of the last record of each writer: one ring is in the order
 	// of its times, two rings are not in each other's order.
-	writer_last_ms:      [Act_Producer]u64,
-	last_timestamp_ms:   u64, // The clock of the collector at the start and the end of the grant.
-	revocation_reason:   Revocation_Reason,
-	ended_ms:            u64,
+	writer_last_ms:    [Act_Producer]u64,
+	last_timestamp_ms: u64, // The clock of the collector at the start and the end of the grant.
+	revocation_reason: Revocation_Reason,
+	ended_ms: u64,
 	revocation_recorded: bool,
-	plan:                Act_Space_Plan,
-	retained:            Retained_Grants, // Kept through each grant: the ring of the grants that the spaces keep.
+	plan:     Act_Space_Plan,
+	retained: Retained_Grants, // Kept through each grant: the ring of the grants that the spaces keep.
 }
 
 // One grant of the ring that the act spaces keep: where its records start
@@ -254,6 +254,7 @@ act_producer_from_source_name :: proc "contextless" (name: []u8) -> (producer: A
 			return candidate, true
 		}
 	}
+
 	return .None, false
 }
 
@@ -357,6 +358,7 @@ act_wiring_rows_build :: proc "contextless" (
 		return 0, .Bad_Bound
 	}
 	seen_producers: Act_Producers
+
 	for ep, index in endpoints {
 		if ep.producer == .None || ep.producer in seen_producers {
 			return 0, .Bad_Producer
@@ -367,14 +369,18 @@ act_wiring_rows_build :: proc "contextless" (
 		if ep.end == collector_end && ep.handle == collector_handle {
 			return 0, .Duplicate_Handle
 		}
+
 		for earlier in endpoints[:index] {
 			if earlier.end == ep.end && earlier.handle == ep.handle {
 				return 0, .Duplicate_Handle
 			}
 		}
+
 		seen_producers += {ep.producer}
 	}
+
 	terms := act_audit_space_terms(bound_records)
+
 	for ep, index in endpoints {
 		out_rows[index] = output.Wiring {
 			writer_end    = u32(ep.end),
@@ -384,12 +390,13 @@ act_wiring_rows_build :: proc "contextless" (
 			reader_end    = u32(collector_end),
 			reader_handle = collector_handle,
 			reader_index  = collector_input_index,
-			pace          = u32(output.Wiring_Pace.Always_Holds_Writer),
-			capacity      = ACT_RING_CAPACITY,
-			terms_offset  = terms_offset,
-			terms_count   = size_of(Space_Terms),
+			pace         = u32(output.Wiring_Pace.Always_Holds_Writer),
+			capacity     = ACT_RING_CAPACITY,
+			terms_offset = terms_offset,
+			terms_count  = size_of(Space_Terms),
 		}
 	}
+
 	out_terms^ = terms
 	return len(endpoints), .None
 }
@@ -438,16 +445,18 @@ retained_grants_load :: proc "contextless" (store: ^Space_Store, retained: ^Reta
 	if count > ACT_RETAINED_GRANTS_MOST || len(bytes) != RETAINED_GRANTS_HEAD_BYTES + count * RETAINED_GRANTS_ROW_BYTES + blake3.HASH_SIZE {
 		return .Store_Refused
 	}
-	hash_at := len(bytes) - blake3.HASH_SIZE
+	hash_at     := len(bytes) - blake3.HASH_SIZE
 	grants_hash := blake3.derive_key(RETAINED_GRANTS_HASH_DOMAIN, bytes[:hash_at])
 	if string(grants_hash[:]) != string(bytes[hash_at:]) {
 		return .Store_Refused
 	}
 	read: Retained_Grants = {loaded = true, count = count}
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		row := bytes[RETAINED_GRANTS_HEAD_BYTES + index * RETAINED_GRANTS_ROW_BYTES:][:RETAINED_GRANTS_ROW_BYTES]
 		read.rows[index].grant_serial = byte_order.read_u64_little_endian(row, 0)
 		at := 8
+
 		for producer in Act_Producer {
 			if producer == .None {
 				continue
@@ -456,6 +465,7 @@ retained_grants_load :: proc "contextless" (store: ^Space_Store, retained: ^Reta
 			at += 8
 		}
 	}
+
 	retained^ = read
 	return .None
 }
@@ -467,9 +477,11 @@ retained_grants_persist :: proc "contextless" (store: ^Space_Store, retained: ^R
 	format_header.header_write(bytes[:], .Retained_Grants)
 	byte_order.write_u32_little_endian(bytes[:], 12, u32(retained.count))
 	at := RETAINED_GRANTS_HEAD_BYTES
-	for index in 0 ..< retained.count {
+
+	for index in 0..<retained.count {
 		byte_order.write_u64_little_endian(bytes[:], at, retained.rows[index].grant_serial)
 		at += 8
+
 		for producer in Act_Producer {
 			if producer == .None {
 				continue
@@ -478,6 +490,7 @@ retained_grants_persist :: proc "contextless" (store: ^Space_Store, retained: ^R
 			at += 8
 		}
 	}
+
 	grants_hash := blake3.derive_key(RETAINED_GRANTS_HASH_DOMAIN, bytes[:at])
 	copy(bytes[at:][:blake3.HASH_SIZE], grants_hash[:])
 	at += blake3.HASH_SIZE
@@ -538,9 +551,10 @@ act_wiring_attach :: proc "contextless" (
 
 	terms := act_audit_space_terms(plan.bound_records)
 	opened: [Act_Producer]u32
+
 	for producer in ACT_PRODUCERS_WIRED {
-		source_name := transmute([]u8)ACT_PRODUCER_NAMES[producer]
-		output_name := transmute([]u8)string(ACT_OUTPUT_NAME)
+		source_name := transmute([]u8) ACT_PRODUCER_NAMES[producer]
+		output_name := transmute([]u8) string(ACT_OUTPUT_NAME)
 		space_number := space_open(store, source_name, output_name, terms) or open_refusal {
 			return act_space_refusal_map(open_refusal)
 		}
@@ -553,15 +567,18 @@ act_wiring_attach :: proc "contextless" (
 	}
 	allowance := act_grant_allowance(plan, duration_ms)
 	needed :: proc "contextless" (producer: Act_Producer, allowance: u64) -> u64 {
-		return (producer == .Root_Service ? ACT_ROOT_RECORDS_PER_GRANT : allowance) + u64(ACT_RING_CAPACITY)
+		return (producer == .Root_Service ?ACT_ROOT_RECORDS_PER_GRANT: allowance) + u64(ACT_RING_CAPACITY)
 	}
+
 	for {
 		short := retained.count >= plan.retained_grants
+
 		for producer in ACT_PRODUCERS_WIRED {
 			if act_room_short(store, opened[producer], needed(producer, allowance)) {
 				short = true
 			}
 		}
+
 		if !short {
 			break
 		}
@@ -577,24 +594,30 @@ act_wiring_attach :: proc "contextless" (
 					return .Audit_Space_Full
 				}
 			}
+
 			break
 		}
+
 		// The oldest grant of the ring rotates out: each space keeps from the
 		// first record of the grant after it.
 		for producer in ACT_PRODUCERS_WIRED {
-			boundary := retained.count > 1 ? retained.rows[1].first_serials[producer] : space_of(store, opened[producer]).next_serial
+			boundary := retained.count > 1 ?retained.rows[1].first_serials[producer]: space_of(store, opened[producer]).next_serial
 			if space_rotate_before(store, opened[producer], boundary) != .None {
 				return .Store_Refused
 			}
 		}
+
 		copy(retained.rows[:retained.count - 1], retained.rows[1:retained.count])
 		retained.rows[retained.count - 1] = {}
 		retained.count -= 1
 	}
-	row := Retained_Grant{grant_serial = grant_serial}
+
+	row := Retained_Grant {grant_serial = grant_serial}
+
 	for producer in ACT_PRODUCERS_WIRED {
 		row.first_serials[producer] = space_of(store, opened[producer]).next_serial
 	}
+
 	retained.rows[retained.count] = row
 	retained.count += 1
 	retained_grants_persist(store, &retained) or persist_refusal {
@@ -620,21 +643,23 @@ act_wiring_attach :: proc "contextless" (
 	}
 
 	router^ = Grant_Act_Router {
-		state             = .Wired,
-		grant_serial      = grant_serial,
-		principal_id      = principal_id,
+		state        = .Wired,
+		grant_serial = grant_serial,
+		principal_id = principal_id,
 		wired_producers   = ACT_PRODUCERS_WIRED,
 		space_numbers     = opened,
 		last_timestamp_ms = now_ms,
-		plan              = plan,
+		plan = plan,
 
-		retained          = retained,
+		retained = retained,
 	}
 	router.emitted_counts[.Root_Service] = 1
+
 	// A record of a time before the start of the grant is of no act of it.
 	for &last in router.writer_last_ms {
 		last = now_ms
 	}
+
 	return .None
 }
 
@@ -734,7 +759,7 @@ act_wiring_emit :: proc "contextless" (
 		return 0, act_space_refusal_map(append_refusal)
 	}
 	router.emitted_counts[producer] += 1
-	router.writer_last_ms[producer] = local.timestamp_ms
+	router.writer_last_ms[producer]  = local.timestamp_ms
 	return appended_serial, .None
 }
 
@@ -785,11 +810,11 @@ act_wiring_revoke :: proc "contextless" (
 	}
 
 	router.state = .Ended
-	router.ended_producers = router.wired_producers
-	router.wired_producers = {}
+	router.ended_producers   = router.wired_producers
+	router.wired_producers   = {}
 	router.revocation_reason = parsed_reason
 	router.ended_ms = now_ms
-	router.last_timestamp_ms = now_ms
+	router.last_timestamp_ms   = now_ms
 	router.revocation_recorded = recorded
 	return .None
 }
@@ -845,10 +870,12 @@ act_links_close_ended :: proc "contextless" (router: ^Grant_Act_Router, links: ^
 	if router.state != .Ended {
 		return 0
 	}
+
 	for &link in links.links {
 		if !link.active || link.state != .Open || !link.pending || count >= len(closed_tags) {
 			continue
 		}
+
 		for producer in Act_Producer {
 			if producer == .None || router.space_numbers[producer] != link.space {
 				continue
@@ -859,6 +886,7 @@ act_links_close_ended :: proc "contextless" (router: ^Grant_Act_Router, links: ^
 			break
 		}
 	}
+
 	return count
 }
 
@@ -873,10 +901,12 @@ act_links_close_replaced :: proc "contextless" (router: ^Grant_Act_Router, links
 	if router.state != .Ended {
 		return 0
 	}
+
 	for &link in links.links {
 		if !link.active || link.state != .Open || count >= len(closed_tags) {
 			continue
 		}
+
 		for producer in Act_Producer {
 			if producer == .None || router.space_numbers[producer] != link.space {
 				continue
@@ -887,6 +917,7 @@ act_links_close_replaced :: proc "contextless" (router: ^Grant_Act_Router, links
 			break
 		}
 	}
+
 	return count
 }
 
@@ -934,8 +965,8 @@ act_wiring_expire :: proc "contextless" (
 	router.state = .Ended
 	router.ended_producers = router.wired_producers
 	router.wired_producers = {}
-	router.ended_ms = now_ms
-	router.last_timestamp_ms = now_ms
+	router.ended_ms        = now_ms
+	router.last_timestamp_ms   = now_ms
 	router.revocation_recorded = recorded
 	return .None
 }

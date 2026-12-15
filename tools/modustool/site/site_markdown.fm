@@ -36,12 +36,12 @@ Site_Principles :: struct {
 
 // What the site takes from README.md.
 Site_Readme :: struct {
-	lead:               string, // The first paragraph under the title: the description of the home.
-	tagline:            string, // The first sentence of the lead: the one line of the head of the home.
-	explanation:        string, // The rest of the lead, or "": a paragraph lower on the home.
-	mark_description:   string, // The alt text of the picture of the mark.
-	captions:           collections.Map(string, string), // The caption of each picture, by its path.
-	use_paragraph:      string, // The first paragraph of the section "Use".
+	lead:        string, // The first paragraph under the title: the description of the home.
+	tagline:     string, // The first sentence of the lead: the one line of the head of the home.
+	explanation: string, // The rest of the lead, or "": a paragraph lower on the home.
+	mark_description: string, // The alt text of the picture of the mark.
+	captions:         collections.Map(string, string), // The caption of each picture, by its path.
+	use_paragraph:    string, // The first paragraph of the section "Use".
 	licence_paragraphs: []string, // The paragraphs of the section "Licences".
 }
 
@@ -52,23 +52,27 @@ site_first_sentence :: proc(text: string) -> string {
 	if len(trimmed) < 2 {
 		return trimmed
 	}
-	for index in 0 ..< len(trimmed) - 1 {
+
+	for index in 0..<len(trimmed) - 1 {
 		if trimmed[index] == '.' && trimmed[index + 1] == ' ' {
 			return trimmed[:index + 1]
 		}
 	}
+
 	return trimmed
 }
 
 // site_table_cells gives the cells of a line "| a | b | c |", trimmed.
 site_table_cells :: proc(line: string) -> []string {
 	inner := rt.str_trim_space(line)
-	inner = rt.str_trim_prefix(inner, "|")
-	inner = rt.str_trim_suffix(inner, "|")
+	inner  = rt.str_trim_prefix(inner, "|")
+	inner  = rt.str_trim_suffix(inner, "|")
 	cells := rt.str_split(inner, "|")
+
 	for &cell in cells {
 		cell = rt.str_trim_space(cell)
 	}
+
 	return cells
 }
 
@@ -80,11 +84,14 @@ site_section_lines :: proc(lines: []string, heading: string) -> (section: []stri
 			continue
 		}
 		end := index + 1
+
 		for end < len(lines) && !rt.str_has_prefix(lines[end], "## ") && !rt.str_has_prefix(lines[end], "# ") {
 			end += 1
 		}
+
 		return lines[index + 1:end], true
 	}
+
 	return nil, false
 }
 
@@ -93,14 +100,15 @@ site_section_lines :: proc(lines: []string, heading: string) -> (section: []stri
 // a picture and a block of code are not paragraphs.
 site_paragraphs :: proc(lines: []string) -> []string {
 	paragraphs := rt.arr_make(string)
-	current := rt.arr_make(string)
-	in_code := false
+	current    := rt.arr_make(string)
+	in_code    := false
 	finish :: proc(paragraphs: ^collections.Array(string), current: ^collections.Array(string)) {
 		if current.count > 0 {
 			rt.arr_push(paragraphs, rt.str_join(rt.arr_slice(current), " "))
 			rt.arr_clear(current)
 		}
 	}
+
 	for line in lines {
 		trimmed := rt.str_trim_space(line)
 		if rt.str_has_prefix(trimmed, "```") {
@@ -115,6 +123,7 @@ site_paragraphs :: proc(lines: []string) -> []string {
 		}
 		rt.arr_push(&current, trimmed)
 	}
+
 	finish(&paragraphs, &current)
 	return rt.arr_slice(&paragraphs)
 }
@@ -123,6 +132,7 @@ site_paragraphs :: proc(lines: []string) -> []string {
 // or "- **<label>** (a note): text".
 site_labelled_bullet :: proc(lines: []string, label: string) -> (text: string, found: bool) {
 	start := foundation.join("- **", label, "**")
+
 	for line in lines {
 		if !rt.str_has_prefix(line, start) {
 			continue
@@ -133,6 +143,7 @@ site_labelled_bullet :: proc(lines: []string, label: string) -> (text: string, f
 		}
 		return rt.str_trim_space(line[len(start) + colon + 2:]), true
 	}
+
 	return "", false
 }
 
@@ -147,15 +158,18 @@ site_part_sentence :: proc(lines: []string) -> (sentence: string, found: bool) {
 	if text, has_proposal := site_labelled_bullet(lines, "Proposal"); has_proposal {
 		return site_first_sentence(text), true
 	}
+
 	for paragraph in site_paragraphs(lines) {
 		if !rt.str_has_prefix(paragraph, "Status:") {
 			return site_first_sentence(paragraph), true
 		}
 	}
+
 	// A table: the first column of each row after the header and the line
 	// of dashes.
 	names := rt.arr_make(string)
-	row := 0
+	row   := 0
+
 	for line in lines {
 		if !rt.str_has_prefix(line, "|") {
 			continue
@@ -169,6 +183,7 @@ site_part_sentence :: proc(lines: []string) -> (sentence: string, found: bool) {
 			rt.arr_push(&names, cells[0])
 		}
 	}
+
 	if names.count > 0 {
 		return foundation.join(rt.str_join(rt.arr_slice(&names), ", "), "."), true
 	}
@@ -189,39 +204,42 @@ site_properties_parse :: proc(content: string) -> (principles: Site_Principles, 
 	file :: checks.PROPERTIES_FILE
 
 	objective_lines := site_section_lines(lines, "## Objective") or {
-		return Site_Principles{}, file + ": no line \"## Objective\"; the site takes the objective and its rules from that section"
+		return Site_Principles {}, file + ": no line \"## Objective\"; the site takes the objective and its rules from that section"
 	}
 	objective_paragraphs := site_paragraphs(objective_lines)
 	if len(objective_paragraphs) == 0 {
-		return Site_Principles{}, file + ": the section \"## Objective\" has no paragraph"
+		return Site_Principles {}, file + ": the section \"## Objective\" has no paragraph"
 	}
 	principles.objective = objective_paragraphs[0]
 	rules := rt.arr_make(string)
+
 	for line in objective_lines {
 		dot := rt.str_index(line, ". ")
 		if dot > 0 && foundation.decimal_digits_value(line[:dot]) == rules.count + 1 {
 			rt.arr_push(&rules, rt.str_trim_space(line[dot + 2:]))
 		}
 	}
+
 	if rules.count == 0 {
-		return Site_Principles{}, file + ": the section \"## Objective\" has no rule \"1. <text>\""
+		return Site_Principles {}, file + ": the section \"## Objective\" has no rule \"1. <text>\""
 	}
 	principles.rules = rt.arr_slice(&rules)
 
 	summary_lines := site_section_lines(lines, "## Summary") or {
-		return Site_Principles{}, file + ": no line \"## Summary\"; the site takes the status of each property from its table"
+		return Site_Principles {}, file + ": no line \"## Summary\"; the site takes the status of each property from its table"
 	}
-	statuses := rt.arr_make(string)
+	statuses  := rt.arr_make(string)
 	table_row := 0
+
 	for line in summary_lines {
 		if !rt.str_has_prefix(line, "|") {
 			continue
 		}
 		table_row += 1
-		cells := site_table_cells(line)
+		cells     := site_table_cells(line)
 		if table_row == 1 {
 			if len(cells) != 3 || cells[0] != "#" || cells[1] != "Property" || cells[2] != "Status" {
-				return Site_Principles{}, file + ": the summary table must start with \"| # | Property | Status |\""
+				return Site_Principles {}, file + ": the summary table must start with \"| # | Property | Status |\""
 			}
 			continue
 		}
@@ -229,25 +247,27 @@ site_properties_parse :: proc(content: string) -> (principles: Site_Principles, 
 			continue // The line of dashes.
 		}
 		if len(cells) != 3 || foundation.decimal_digits_value(cells[0]) != statuses.count + 1 || cells[2] == "" {
-			return Site_Principles{}, rt.fmt3("{}: the row {} of the summary table must be \"| {} | <title> | <status> |\"", file, statuses.count + 1, statuses.count + 1)
+			return Site_Principles {}, rt.fmt3("{}: the row {} of the summary table must be \"| {} | <title> | <status> |\"", file, statuses.count + 1, statuses.count + 1)
 		}
 		rt.arr_push(&statuses, cells[2])
 	}
+
 	if statuses.count == 0 {
-		return Site_Principles{}, file + ": the summary table has no row"
+		return Site_Principles {}, file + ": the summary table has no row"
 	}
 
 	properties := rt.arr_make(Site_Property)
-	index := 0
+	index      := 0
+
 	for index < len(lines) {
-		line := lines[index]
+		line  := lines[index]
 		index += 1
 		if !rt.str_has_prefix(line, "## ") {
 			continue
 		}
 		heading := line[len("## "):]
-		dot := rt.str_index(heading, ". ")
-		number := dot > 0 ? foundation.decimal_digits_value(heading[:dot]) : -1
+		dot     := rt.str_index(heading, ". ")
+		number  := dot > 0 ?foundation.decimal_digits_value(heading[:dot]): -1
 		if number < 0 {
 			if properties.count > 0 {
 				break // The first section after the properties.
@@ -255,59 +275,70 @@ site_properties_parse :: proc(content: string) -> (principles: Site_Principles, 
 			continue
 		}
 		if number != properties.count + 1 {
-			return Site_Principles{}, rt.fmt3("{}: the section \"## {}. <title>\" is expected, \"{}\" comes", file, properties.count + 1, line)
+			return Site_Principles {}, rt.fmt3("{}: the section \"## {}. <title>\" is expected, \"{}\" comes", file, properties.count + 1, line)
 		}
 		end := index
+
 		for end < len(lines) && !rt.str_has_prefix(lines[end], "## ") && !rt.str_has_prefix(lines[end], "# ") {
 			end += 1
 		}
+
 		section := lines[index:end]
-		index = end
+		index    = end
 		own_end := 0
+
 		for own_end < len(section) && !rt.str_has_prefix(section[own_end], "### ") {
 			own_end += 1
 		}
-		property := Site_Property{
+
+		property := Site_Property {
 			number = number,
 			title  = rt.str_trim_space(heading[dot + 2:]),
 		}
 		if property.title == "" {
-			return Site_Principles{}, rt.fmt2("{}: the section of the property {} has no title", file, number)
+			return Site_Principles {}, rt.fmt2("{}: the section of the property {} has no title", file, number)
 		}
 		sentence, found := site_part_sentence(section[:own_end])
 		if !found || sentence == "" {
-			return Site_Principles{}, rt.fmt2("{}: the section of the property {} has no line \"- **Rule**: <text>\", no \"- **Proposal**: <text>\", no paragraph and no table before its first \"### \" heading", file, number)
+			return Site_Principles {}, rt.fmt2("{}: the section of the property {} has no line \"- **Rule**: <text>\", no \"- **Proposal**: <text>\", no paragraph and no table before its first \"### \" heading", file, number)
 		}
 		property.sentence = sentence
-		parts := rt.arr_make(Site_Property_Part)
+		parts      := rt.arr_make(Site_Property_Part)
 		part_start := own_end
+
 		for part_start < len(section) {
 			part_end := part_start + 1
+
 			for part_end < len(section) && !rt.str_has_prefix(section[part_end], "### ") {
 				part_end += 1
 			}
+
 			part_title := rt.str_trim_space(section[part_start][len("### "):])
 			part_sentence, part_found := site_part_sentence(section[part_start + 1:part_end])
 			if part_title == "" || !part_found || part_sentence == "" {
-				return Site_Principles{}, rt.fmt3("{}: the part \"{}\" of the property {} has no title, or no rule, paragraph or table", file, section[part_start], number)
+				return Site_Principles {}, rt.fmt3("{}: the part \"{}\" of the property {} has no title, or no rule, paragraph or table", file, section[part_start], number)
 			}
-			rt.arr_push(&parts, Site_Property_Part{title = part_title, sentence = part_sentence})
+			rt.arr_push(&parts, Site_Property_Part {title = part_title, sentence = part_sentence})
 			part_start = part_end
 		}
+
 		property.parts = rt.arr_slice(&parts)
 		rt.arr_push(&properties, property)
 	}
+
 	if properties.count == 0 {
-		return Site_Principles{}, file + ": no section \"## 1. <title>\""
+		return Site_Principles {}, file + ": no section \"## 1. <title>\""
 	}
 	if properties.count != statuses.count {
-		return Site_Principles{}, rt.fmt3("{}: the summary table has {} rows and the file has {} sections of properties", file, statuses.count, properties.count)
+		return Site_Principles {}, rt.fmt3("{}: the summary table has {} rows and the file has {} sections of properties", file, statuses.count, properties.count)
 	}
 	properties_slice := rt.arr_slice(&properties)
-	statuses_slice := rt.arr_slice(&statuses)
+	statuses_slice   := rt.arr_slice(&statuses)
+
 	for &property, property_index in properties_slice {
 		property.status = statuses_slice[property_index]
 	}
+
 	principles.properties = properties_slice
 	return principles, ""
 }
@@ -322,31 +353,36 @@ site_readme_parse :: proc(content: string) -> (readme: Site_Readme, problem: str
 	lines := foundation.lines_of_text(content)
 	file :: SITE_README_FILE
 	title_line := -1
+
 	for line, index in lines {
 		if rt.str_has_prefix(line, "# ") {
 			title_line = index
 			break
 		}
 	}
+
 	if title_line < 0 {
-		return Site_Readme{}, file + ": no title \"# <title>\"; the site takes the paragraph under it"
+		return Site_Readme {}, file + ": no title \"# <title>\"; the site takes the paragraph under it"
 	}
 	// The first paragraph under the title, not one of a later section.
 	first_heading := title_line + 1
+
 	for first_heading < len(lines) && !rt.str_has_prefix(lines[first_heading], "#") {
 		first_heading += 1
 	}
+
 	in_first_section := site_paragraphs(lines[title_line + 1:first_heading])
 	if len(in_first_section) == 0 {
-		return Site_Readme{}, file + ": no paragraph between the title and the next heading"
+		return Site_Readme {}, file + ": no paragraph between the title and the next heading"
 	}
 	readme.lead = in_first_section[0]
 	// The head of the home shows one short line: the first sentence. The
 	// rest of the paragraph explains, lower on the page.
-	readme.tagline = site_first_sentence(readme.lead)
+	readme.tagline     = site_first_sentence(readme.lead)
 	readme.explanation = rt.str_trim_space(rt.str_trim_prefix(rt.str_trim_space(readme.lead), readme.tagline))
 
 	MARK_SOURCE :: "src=\"resources/logo/modus_transparent.png\""
+
 	for line in lines {
 		if !rt.str_contains(line, MARK_SOURCE) {
 			continue
@@ -356,43 +392,46 @@ site_readme_parse :: proc(content: string) -> (readme: Site_Readme, problem: str
 			break
 		}
 		rest := line[start + len("alt=\""):]
-		end := rt.str_index_byte(rest, '"')
+		end  := rt.str_index_byte(rest, '"')
 		if end <= 0 {
 			break
 		}
 		readme.mark_description = rest[:end]
 	}
+
 	if readme.mark_description == "" {
-		return Site_Readme{}, file + ": no line with " + MARK_SOURCE + " and alt=\"<text>\"; the site takes the description of the mark from it"
+		return Site_Readme {}, file + ": no line with " + MARK_SOURCE + " and alt=\"<text>\"; the site takes the description of the mark from it"
 	}
 
 	readme.captions = rt.map_str_make(string)
+
 	for line, index in lines {
 		rest := line
+
 		for {
 			start := rt.str_index(rest, "![")
 			if start < 0 {
 				break
 			}
-			rest = rest[start + 2:]
+			rest    = rest[start + 2:]
 			middle := rt.str_index(rest, "](")
 			if middle < 0 {
-				return Site_Readme{}, rt.fmt2("{}, line {}: a picture \"![<caption>](<path>)\" has no \"](\"", file, index + 1)
+				return Site_Readme {}, rt.fmt2("{}, line {}: a picture \"![<caption>](<path>)\" has no \"](\"", file, index + 1)
 			}
 			caption := rest[:middle]
-			rest = rest[middle + 2:]
-			end := rt.str_index_byte(rest, ')')
+			rest     = rest[middle + 2:]
+			end     := rt.str_index_byte(rest, ')')
 			if end <= 0 {
-				return Site_Readme{}, rt.fmt2("{}, line {}: a picture \"![<caption>](<path>)\" has no path or no \")\"", file, index + 1)
+				return Site_Readme {}, rt.fmt2("{}, line {}: a picture \"![<caption>](<path>)\" has no path or no \")\"", file, index + 1)
 			}
 			picture_path := rest[:end]
 			rest = rest[end + 1:]
 			if caption == "" {
-				return Site_Readme{}, rt.fmt3("{}, line {}: the picture {} has no caption", file, index + 1, picture_path)
+				return Site_Readme {}, rt.fmt3("{}, line {}: the picture {} has no caption", file, index + 1, picture_path)
 			}
 			// A "]" in a caption is the end of a picture whose "(" is lost.
 			if rt.str_contains(caption, "]") {
-				return Site_Readme{}, rt.fmt3("{}, line {}: the caption of the picture {} has a \"]\"; a picture is \"![<caption>](<path>)\"", file, index + 1, picture_path)
+				return Site_Readme {}, rt.fmt3("{}, line {}: the caption of the picture {} has a \"]\"; a picture is \"![<caption>](<path>)\"", file, index + 1, picture_path)
 			}
 			if !rt.map_str_has(&readme.captions, picture_path) {
 				rt.map_str_set(&readme.captions, picture_path, caption)
@@ -401,15 +440,15 @@ site_readme_parse :: proc(content: string) -> (readme: Site_Readme, problem: str
 	}
 
 	use_lines, has_use := site_section_lines(lines, "## Use")
-	use_paragraphs := site_paragraphs(use_lines)
+	use_paragraphs     := site_paragraphs(use_lines)
 	if !has_use || len(use_paragraphs) == 0 {
-		return Site_Readme{}, file + ": no section \"## Use\" with a paragraph"
+		return Site_Readme {}, file + ": no section \"## Use\" with a paragraph"
 	}
-	readme.use_paragraph = use_paragraphs[0]
+	readme.use_paragraph         = use_paragraphs[0]
 	licence_lines, has_licences := site_section_lines(lines, "## Licences")
-	readme.licence_paragraphs = site_paragraphs(licence_lines)
+	readme.licence_paragraphs    = site_paragraphs(licence_lines)
 	if !has_licences || len(readme.licence_paragraphs) == 0 {
-		return Site_Readme{}, file + ": no section \"## Licences\" with a paragraph"
+		return Site_Readme {}, file + ": no section \"## Licences\" with a paragraph"
 	}
 	return readme, ""
 }
@@ -420,6 +459,7 @@ site_readme_parse :: proc(content: string) -> (readme: Site_Readme, problem: str
 // that has a row of its own. It gives "what it shows" by path.
 site_mark_captions :: proc(content: string) -> collections.Map(string, string) {
 	captions := rt.map_str_make(string)
+
 	for line in foundation.lines_of_text(content) {
 		if !rt.str_has_prefix(line, "| `resources/logo/") {
 			continue
@@ -430,6 +470,7 @@ site_mark_captions :: proc(content: string) -> collections.Map(string, string) {
 		}
 		rt.map_str_set(&captions, rt.str_trim(cells[0], "`"), cells[2])
 	}
+
 	return captions
 }
 
@@ -443,6 +484,7 @@ readme_pictures_check :: proc() -> bool {
 		rt.err_str(rt.fmt1("modustool: test failed: {}\n", problem))
 		return false
 	}
+
 	for entry in readme.captions.entries {
 		if entry.state != .Occupied {
 			continue
@@ -452,6 +494,7 @@ readme_pictures_check :: proc() -> bool {
 			return false
 		}
 	}
+
 	foundation.test_passed_print(rt.fmt2("the {} pictures that {} names are files of the repository", readme.captions.count, SITE_README_FILE))
 	return true
 }

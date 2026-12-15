@@ -12,8 +12,8 @@
 // in logical pixels, with the columns and the lines of its frame around the
 // surface: 0 for a window that draws its own frame.
 Fit_Window :: struct {
-	x, y:                        int,
-	width, height:               int,
+	x, y: int,
+	width, height: int,
 	chrome_width, chrome_height: int,
 }
 
@@ -48,7 +48,7 @@ fit_order :: proc "contextless" (width, height, fitted_width, fitted_height: int
 Size_Request :: struct {
 	asked_width, asked_height:   int,
 	wanted_width, wanted_height: int,
-	cut:                         bool,
+	cut: bool,
 }
 
 // size_request_of gives the request of a size: each path that asks a size
@@ -68,9 +68,9 @@ size_request_of :: proc "contextless" (wanted_width, wanted_height, chrome_width
 // the frame, the corner stays at its top left, so the title and the close
 // button stay on the screen.
 window_fit :: proc "contextless" (window: Fit_Window, work: Work_Box) -> (x, y, width, height: int) {
-	width = clamp(window.width, 1, max(work.width - window.chrome_width, 1))
-	height = clamp(window.height, 1, max(work.height - window.chrome_height, 1))
-	outer_width := width + window.chrome_width
+	width         = clamp(window.width, 1, max(work.width - window.chrome_width, 1))
+	height        = clamp(window.height, 1, max(work.height - window.chrome_height, 1))
+	outer_width  := width + window.chrome_width
 	outer_height := height + window.chrome_height
 	// The right and the bottom edge first: the left and the top win when the
 	// window is still larger than the work area.

@@ -16,6 +16,7 @@ Shared :: struct {
 @(private = "file")
 changer_proc :: proc "contextless" (data: rawptr) {
 	shared := (^Shared)(data)
+
 	for !intrinsics.atomic_load(&shared.stop) {
 		intrinsics.volatile_store(&shared.words[0].start, u32(7))
 		intrinsics.volatile_store(&shared.words[0].start, u32(0))
@@ -29,7 +30,7 @@ changer_proc :: proc "contextless" (data: rawptr) {
 @(private = "file")
 a_record_that_changes_during_the_call :: proc(t: ^testing.T) {
 	shared: Shared
-	shared.words[0] = {start = 0, count = 4}
+	shared.words[0]   = {start = 0, count = 4}
 	changer, spawned := threads.thread_spawn(changer_proc, &shared)
 	testing.expect(t, spawned, "spawned changer thread")
 	if !spawned {
@@ -37,13 +38,15 @@ a_record_that_changes_during_the_call :: proc(t: ^testing.T) {
 	}
 	text := "abcdefgh"
 	answers: [2]int
-	for _ in 0 ..< 2_000_000 {
-		words := system.Table_To_Change(Word){records = &shared.words[0], count = 1, capacity = 1}
-		bytes := system.Bytes_To_Read{bytes = raw_data(text), count = 8, capacity = 8}
+
+	for _ in 0..<2_000_000 {
+		words := system.Table_To_Change(Word) {records = &shared.words[0], count = 1, capacity = 1}
+		bytes := system.Bytes_To_Read {bytes = raw_data(text), count = 8, capacity = 8}
 		error: errors.Error_Record
 		outcome, _ := sum_words(&words, &bytes, &error)
-		answers[outcome == .Succeeded ? 0 : 1] += 1
+		answers[outcome == .Succeeded ?0:1] += 1
 	}
+
 	intrinsics.atomic_store(&shared.stop, true)
 	testing.expect(t, threads.thread_join(&changer), "joined changer thread")
 	testing.expect(t, answers[0] > 0 && answers[1] > 0, "the two values of start were both seen")
@@ -55,8 +58,8 @@ a_record_that_changes_during_the_call :: proc(t: ^testing.T) {
 // factor and the largest factor that the reading takes.
 @(private = "file")
 scale_values_up_to_stops_at_the_first_reading_too_large :: proc(t: ^testing.T) {
-	list := [4]Reading{{value = 30}, {value = 60}, {value = 90}, {value = 120}}
-	readings := system.Table_To_Change(Reading){records = &list[0], count = 4, capacity = 4}
+	list     := [4]Reading {{value = 30}, {value = 60}, {value = 90}, {value = 120}}
+	readings := system.Table_To_Change(Reading) {records = &list[0], count = 4, capacity = 4}
 	error: errors.Error_Record
 	// The first two readings changed before the refusal: the outcome says so.
 	outcome, value := scale_values_up_to(&readings, 3, 200, &error)
@@ -87,7 +90,7 @@ weigh_reads_nine_parameters_in_their_places :: proc(t: ^testing.T) {
 	label := "A"
 	outcome, value := weigh(1, 2, 3, 4, 5, 6, 7, 8, &label, &error)
 	testing.expect(t, outcome == .Succeeded && value == 269)
-	empty := ""
+	empty         := ""
 	outcome, value = weigh(0, 0, 0, 0, 0, 0, 0, 1, &empty, &error)
 	testing.expect(t, outcome == .Succeeded && value == 8)
 	long := "a label of twenty bytes"

@@ -31,21 +31,21 @@ Guest_Job_State :: enum u8 {
 
 // One guest build of the queue.
 Guest_Queue_Job :: struct {
-	state:            Guest_Job_State,
-	principal:        u64,
-	recipe_hash:      blake3.Hash,
-	mode:             pr.Build_Mode,
-	order:            u64, // The order of its arrival.
+	state:       Guest_Job_State,
+	principal:   u64,
+	recipe_hash: blake3.Hash,
+	mode:        pr.Build_Mode,
+	order:       u64, // The order of its arrival.
 	cancel_requested: bool, // A running build ends at the next exit of its guest.
 	from_ring:        bool, // A command of the delegated ring: its spec, its tag and its result place.
-	spec:             pr.Recipe_Spec,
-	ring_tag:         u32,
-	result_offset:    u64,
+	spec:     pr.Recipe_Spec,
+	ring_tag: u32,
+	result_offset: u64,
 }
 
 Guest_Queue :: struct {
-	jobs:           [GUEST_QUEUE_MOST]Guest_Queue_Job,
-	arrivals:       u64,
+	jobs:     [GUEST_QUEUE_MOST]Guest_Queue_Job,
+	arrivals: u64,
 	last_principal: u64, // The principal of the build that ran last.
 	ran_once:       bool,
 }
@@ -66,6 +66,7 @@ guest_queue_keeps :: proc "contextless" (hash: blake3.Hash, user_data: rawptr) -
 	if keeper == nil || keeper.queue == nil {
 		return false
 	}
+
 	for &job in keeper.queue.jobs {
 		if job.state == .Free {
 			continue
@@ -81,16 +82,19 @@ guest_queue_keeps :: proc "contextless" (hash: blake3.Hash, user_data: rawptr) -
 				continue
 			}
 		}
-		for index in 0 ..< min(int(spec.input_count), len(spec.inputs)) {
+
+		for index in 0..<min(int(spec.input_count), len(spec.inputs)) {
 			if spec.inputs[index].hash == hash {
 				return true
 			}
 		}
+
 		guest, refusal := gb.decode_build_spec(spec.arguments[:min(int(spec.arguments_length), len(spec.arguments))])
 		if refusal == .None && (guest.kernel_hash == hash || guest.initial_archive_hash == hash) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -108,8 +112,8 @@ guest_queue_push :: proc "contextless" (queue: ^Guest_Queue, job: Guest_Queue_Jo
 	place := guest_queue_place(queue, job.principal) or refusal {
 		return refusal
 	}
-	order := place.order
-	place^ = job
+	order      := place.order
+	place^      = job
 	place.state = .Waiting
 	place.cancel_requested = false
 	place.order = order
@@ -123,6 +127,7 @@ guest_queue_push :: proc "contextless" (queue: ^Guest_Queue, job: Guest_Queue_Jo
 guest_queue_place :: proc "contextless" (queue: ^Guest_Queue, principal: u64) -> (place: ^Guest_Queue_Job, refusal: pr.Recipe_Refusal) {
 	held := 0
 	free: ^Guest_Queue_Job
+
 	for &slot in queue.jobs {
 		switch slot.state {
 		case .Free:
@@ -135,13 +140,14 @@ guest_queue_place :: proc "contextless" (queue: ^Guest_Queue, principal: u64) ->
 			}
 		}
 	}
+
 	if free == nil || (principal != GUEST_QUEUE_RING_PRINCIPAL && held >= GUEST_QUEUE_PER_PRINCIPAL_MOST) {
 		return nil, .Builder_Busy
 	}
 	intrinsics.mem_zero(free, size_of(Guest_Queue_Job))
-	free.principal = principal
-	free.state = .Waiting
-	free.order = queue.arrivals
+	free.principal  = principal
+	free.state      = .Waiting
+	free.order      = queue.arrivals
 	queue.arrivals += 1
 	return free, .None
 }
@@ -153,6 +159,7 @@ guest_queue_running :: proc "contextless" (queue: ^Guest_Queue) -> ^Guest_Queue_
 			return &place
 		}
 	}
+
 	return nil
 }
 
@@ -164,6 +171,7 @@ guest_queue_start :: proc "contextless" (queue: ^Guest_Queue) -> ^Guest_Queue_Jo
 		return nil
 	}
 	oldest, oldest_other: ^Guest_Queue_Job
+
 	for &place in queue.jobs {
 		if place.state != .Waiting {
 			continue
@@ -175,11 +183,12 @@ guest_queue_start :: proc "contextless" (queue: ^Guest_Queue) -> ^Guest_Queue_Jo
 			oldest_other = &place
 		}
 	}
-	next := oldest_other != nil ? oldest_other : oldest
+
+	next := oldest_other != nil ?oldest_other: oldest
 	if next != nil {
 		next.state = .Running
 		queue.last_principal = next.principal
-		queue.ran_once = true
+		queue.ran_once       = true
 	}
 	return next
 }
@@ -199,7 +208,8 @@ guest_queue_cancel :: proc "contextless" (queue: ^Guest_Queue, principal: u64, r
 	if principal == GUEST_QUEUE_RING_PRINCIPAL {
 		return .Absent
 	}
-	for state in ([2]Guest_Job_State{.Waiting, .Running}) {
+
+	for state in ([2]Guest_Job_State { .Waiting, .Running }) {
 		for &place in queue.jobs {
 			if place.state != state || place.recipe_hash != recipe_hash {
 				continue
@@ -215,6 +225,7 @@ guest_queue_cancel :: proc "contextless" (queue: ^Guest_Queue, principal: u64, r
 			return .Requested
 		}
 	}
+
 	return .Absent
 }
 
@@ -229,5 +240,6 @@ guest_queue_count :: proc "contextless" (queue: ^Guest_Queue) -> (waiting: int, 
 			running += 1
 		}
 	}
+
 	return
 }

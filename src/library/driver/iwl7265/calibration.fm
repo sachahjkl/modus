@@ -14,25 +14,25 @@ CALIBRATION_BYTES :: (2 + PAPD_BANDS + CHANNEL_INDICES) * 4096
 
 Calibration_Section :: enum u16 {
 	Configuration = 1,
-	Non_Channel = 2,
+	Non_Channel   = 2,
 	Papd = 4,
 	Transmit_Power = 5,
 }
 
 Calibration_Store :: struct {
-	remaining: []u8,
+	remaining:     []u8,
 	configuration: []u8,
-	non_channel: []u8,
-	papd: [PAPD_BANDS][]u8,
-	power: [CHANNEL_INDICES][]u8,
-	papd_count: int,
+	non_channel:   []u8,
+	papd:        [PAPD_BANDS][]u8,
+	power:       [CHANNEL_INDICES][]u8,
+	papd_count:  int,
 	power_count: int,
-	received: int,
+	received:    int,
 }
 
 // Storage belongs exclusively to this attempt and must outlive replay.
 calibration_begin :: proc "contextless" (db: ^Calibration_Store, storage: []u8) {
-	db^ = Calibration_Store{remaining = storage}
+	db^ = Calibration_Store {remaining = storage}
 }
 
 @(private = "file")
@@ -52,7 +52,7 @@ calibration_section :: proc "contextless" (word: int) -> (Calibration_Section, b
 // A later group cannot extend the family or replace an earlier record.
 calibration_add :: proc "contextless" (db: ^Calibration_Store, payload: []u8) -> bool {
 	if len(payload) <= 4 || len(payload) > len(db.remaining) ||
-	   calibration_word(payload, 2) != len(payload) - 4 do return false
+	calibration_word(payload, 2) != len(payload) - 4 do return false
 	section, known := calibration_section(calibration_word(payload, 0))
 	if !known do return false
 
@@ -69,7 +69,7 @@ calibration_add :: proc "contextless" (db: ^Calibration_Store, payload: []u8) ->
 		group = calibration_word(payload, 4)
 		if section == .Papd {
 			if group >= len(db.papd) do return false
-			slot = &db.papd[group]
+			slot  = &db.papd[group]
 			count = &db.papd_count
 		} else {
 			if len(payload) < 10 || group >= len(db.power) do return false
@@ -77,13 +77,15 @@ calibration_add :: proc "contextless" (db: ^Calibration_Store, payload: []u8) ->
 			// the channel. Leave room for all intervening groups.
 			last := calibration_word(payload, 8)
 			if last < group || last >= CHANNEL_INDICES do return false
+
 			for record, index in db.power[:db.power_count] {
 				if len(record) == 0 do continue
 				other := calibration_word(record, 8)
 				if index < group && last - other < group - index do return false
 				if index > group && other - last < index - group do return false
 			}
-			slot = &db.power[group]
+
+			slot  = &db.power[group]
 			count = &db.power_count
 		}
 		if count^ != 0 && group >= count^ do return false
@@ -101,7 +103,7 @@ calibration_add :: proc "contextless" (db: ^Calibration_Store, payload: []u8) ->
 
 calibration_complete :: proc "contextless" (db: ^Calibration_Store) -> bool {
 	return db.papd_count > 0 && db.power_count > 0 &&
-	       db.received == 2 + db.papd_count + db.power_count
+	db.received == 2 + db.papd_count + db.power_count
 }
 
 // Channel 14 ends the first PAPD band at index 13. Channel 165 ends

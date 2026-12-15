@@ -12,7 +12,7 @@ _ft :: #import "std:testing"
 @(test)
 a_replaced_holder_gets_the_store_and_the_grants_of_its_role :: proc(t: ^testing.T) {
 	names: Holder_Names
-	names.defaults[.Display] = "compositor"
+	names.defaults[.Display]  = "compositor"
 	names.defaults[.Settings] = "settings"
 	testing.expect_value(t, store_name_of_module(&names, "compositor"), "display")
 	testing.expect_value(t, grant_row_name_of_module(&names, "compositor"), "compositor")
@@ -20,7 +20,7 @@ a_replaced_holder_gets_the_store_and_the_grants_of_its_role :: proc(t: ^testing.
 	testing.expect_value(t, store_name_of_module(&names, "paint"), "paint")
 	testing.expect_value(t, grant_row_name_of_module(&names, "paint"), "paint")
 	testing.expect_value(t, store_name_of_module(&names, ""), "")
-	names.overrides[.Display] = "tiling_compositor"
+	names.overrides[.Display]  = "tiling_compositor"
 	names.overrides[.Settings] = "settings_stand_in"
 	testing.expect_value(t, store_name_of_module(&names, "tiling_compositor"), "display")
 	testing.expect_value(t, grant_row_name_of_module(&names, "tiling_compositor"), "compositor")

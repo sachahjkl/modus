@@ -79,40 +79,40 @@ Space_Forwarding :: enum u64 {
 
 // Why the store refuses a step. A refused step changes nothing.
 Space_Refusal :: enum u8 {
-	None                = 0,
-	Bad_Kind            = 1,
-	Bad_Forwarding      = 2,
-	Bad_Bound           = 3,
+	None     = 0,
+	Bad_Kind = 1,
+	Bad_Forwarding = 2,
+	Bad_Bound      = 3,
 	Space_Limit_Reached = 5,
-	Bad_Name            = 6,
-	Bad_Record_Size     = 7,
-	Unknown_Space       = 8,
-	Space_Full          = 9,
-	Forward_Full        = 10,
-	Wrong_Size          = 11,
-	Not_Principal       = 12,
-	Own_Space           = 13,
-	Chain_Broken        = 14,
-	Forward_Empty       = 15,
-	Bad_Limit           = 16,
-	Store_Failed        = 17, // The private store refused a read or a write: nothing changed.
-	Store_Damaged       = 18, // An object of the private store does not decode, or breaks its chain.
-	Space_Held          = 19, // Another wiring of the same source feeds the space now.
-	Memory_Refused      = 20, // The budget of the collector did not pay the window of the space: nothing changed.
-	Space_Closed        = 21, // The space closed when its record size changed: it keeps its records and takes no more.
-	Space_Removed       = 22, // The space closed, and its retention ended: its records are removed, or being removed.
-	Act_Space           = 23, // The pair names an act space of a wide grant, which only the grant opens (act_wiring_attach).
-	Older_Format        = 24, // The private store holds the spaces of an older release, which names its principal by its slot: none is read.
+	Bad_Name        = 6,
+	Bad_Record_Size = 7,
+	Unknown_Space   = 8,
+	Space_Full      = 9,
+	Forward_Full    = 10,
+	Wrong_Size      = 11,
+	Not_Principal   = 12,
+	Own_Space       = 13,
+	Chain_Broken    = 14,
+	Forward_Empty   = 15,
+	Bad_Limit       = 16,
+	Store_Failed    = 17, // The private store refused a read or a write: nothing changed.
+	Store_Damaged   = 18, // An object of the private store does not decode, or breaks its chain.
+	Space_Held      = 19, // Another wiring of the same source feeds the space now.
+	Memory_Refused  = 20, // The budget of the collector did not pay the window of the space: nothing changed.
+	Space_Closed    = 21, // The space closed when its record size changed: it keeps its records and takes no more.
+	Space_Removed   = 22, // The space closed, and its retention ended: its records are removed, or being removed.
+	Act_Space       = 23, // The pair names an act space of a wide grant, which only the grant opens (act_wiring_attach).
+	Older_Format    = 24, // The private store holds the spaces of an older release, which names its principal by its slot: none is read.
 }
 
 // The window of an open space: the ring of its newest records in memory,
 // and the slot map of a space Audit. The collector commits it from its
 // budget when the space opens and decommits it when the space closes.
 Space_Window :: struct {
-	serials:  [SPACE_RECORDS_MOST]u64,
-	times:    [SPACE_RECORDS_MOST]u64,
-	hashes:   [SPACE_RECORDS_MOST]blake3.Hash,
-	bytes:    [SPACE_RECORDS_MOST * SPACE_RECORD_BYTES_MOST]u8,
+	serials: [SPACE_RECORDS_MOST]u64,
+	times:   [SPACE_RECORDS_MOST]u64,
+	hashes:  [SPACE_RECORDS_MOST]blake3.Hash,
+	bytes:   [SPACE_RECORDS_MOST * SPACE_RECORD_BYTES_MOST]u8,
 	// For each slot, the number of the segment that it holds, plus 1; 0:
 	// none, as the slot map object holds it.
 	slot_map: [SPACE_SEGMENT_SLOTS]u64,
@@ -164,19 +164,19 @@ Kept_Record_Head :: struct {
 
 // The state of one space, as spaces gives it.
 Space_Row :: struct {
-	space:           i64,
-	kind_word:       i64,
+	space:     i64,
+	kind_word: i64,
 	forwarding_word: i64,
 	bound_records:   i64,
 	record_size:     i64,
-	kept:            i64,
-	removed:         i64,
-	refused_full:    i64,
-	forwarded:       i64,
-	next_serial:     i64,
-	source:          [32]u8,
-	output:          [32]u8,
-	last_hash:       value_kinds.Hash_Field,
+	kept:         i64,
+	removed:      i64,
+	refused_full: i64,
+	forwarded:    i64,
+	next_serial:  i64,
+	source:       [32]u8,
+	output:       [32]u8,
+	last_hash:    value_kinds.Hash_Field,
 }
 
 #assert(size_of(Space_Row) == 176)
@@ -184,33 +184,33 @@ Space_Row :: struct {
 // Who asks for the records of a space. The service fills it from the grant
 // that the root service wrote for the connection: a caller cannot choose it.
 Space_Reader :: struct {
-	principal:          u64,
+	principal: u64,
 	acts_for_principal: bool,
-	name:               [SPACE_NAME_BYTES]u8,
+	name: [SPACE_NAME_BYTES]u8,
 }
 
 // One space. The ring in memory holds the newest records, window of them
 // at most; a space Audit keeps each record in the private store too, from
 // kept_first_serial, and refuses a record past its bound.
 Collector_Space :: struct {
-	active:         bool,
-	kind:           Collector_Space_Kind,
-	forwarding:     Space_Forwarding,
-	bound:          u32,
-	window:         u32, // The places of the ring in memory: min(bound, SPACE_RECORDS_MOST).
-	record_size:    u32,
-	source:         [SPACE_NAME_BYTES]u8,
-	output:         [SPACE_NAME_BYTES]u8,
-	first:          u32, // The place of the oldest record in the ring of the space.
-	count:          u32, // The records in the ring.
-	first_serial:   u64, // The serial of the record at first.
-	next_serial:    u64,
-	removed:        u64,
-	refused_full:   u64,
-	forwarded:      u64,
-	unforwarded:    u64, // The kept records whose pair ended before they left: the space keeps them, and no reader got them.
-	last_hash:      blake3.Hash,
-	window_link:    blake3.Hash, // The link of the record before first_serial: where the chain of the ring starts.
+	active:       bool,
+	kind:         Collector_Space_Kind,
+	forwarding:   Space_Forwarding,
+	bound:        u32,
+	window:       u32, // The places of the ring in memory: min(bound, SPACE_RECORDS_MOST).
+	record_size:  u32,
+	source:       [SPACE_NAME_BYTES]u8,
+	output:       [SPACE_NAME_BYTES]u8,
+	first:        u32, // The place of the oldest record in the ring of the space.
+	count:        u32, // The records in the ring.
+	first_serial: u64, // The serial of the record at first.
+	next_serial:  u64,
+	removed:      u64,
+	refused_full: u64,
+	forwarded:    u64,
+	unforwarded:  u64, // The kept records whose pair ended before they left: the space keeps them, and no reader got them.
+	last_hash:    blake3.Hash,
+	window_link:  blake3.Hash, // The link of the record before first_serial: where the chain of the ring starts.
 	// A space Audit: the first record that the private store keeps. The
 	// records before it rotated out (space_rotate_before), whole segments
 	// at a time; the anchors close the chain at that place.
@@ -220,13 +220,13 @@ Collector_Space :: struct {
 	closed_segment_hash: blake3.Hash, // The hash of the last full segment: the previous one of the open segment.
 	// A space Audit whose record size changed: no window, no new record; its
 	// records stay in the store, after window_link, which is its last link.
-	closed:         bool,
-	closed_at_ms:   i64, // The date of the close, in milliseconds since 1970; 0 until a pass of the collector knows a date.
+	closed:       bool,
+	closed_at_ms: i64, // The date of the close, in milliseconds since 1970; 0 until a pass of the collector knows a date.
 	// The retention of a closed space ended: its objects are being removed
 	// (active), or are removed and its place is free (not active).
-	removing:       bool,
-	place_removed:  bool,
-	ring:           ^Space_Window, // nil for a closed space.
+	removing:      bool,
+	place_removed: bool,
+	ring: ^Space_Window, // nil for a closed space.
 }
 
 // One record that waits to be forwarded: a copy, so a space Keep that
@@ -275,9 +275,9 @@ space_forwarding_of_word :: proc "contextless" (word: u64) -> (forwarding: Space
 // and no object names it as principal 0. identified is then false.
 space_store_init :: proc "contextless" (store: ^Space_Store, principal: u64, identifier: [COLLECTOR_IDENTIFIER_SIZE]u8, store_port: pr.Private_Store_Port, memory: Space_Memory_Port) -> (identified: bool) {
 	store^ = {}
-	store.principal = principal
+	store.principal  = principal
 	store.identifier = identifier
-	store.memory = memory
+	store.memory     = memory
 	if principal != 0 && identifier == {} {
 		return false
 	}
@@ -366,21 +366,22 @@ space_windows_open :: proc "contextless" (store: ^Space_Store) -> (open: u32, ac
 			}
 		}
 	}
+
 	return open, acts
 }
-
-
 
 @(private = "file")
 name_valid :: proc "contextless" (name: []u8) -> bool {
 	if len(name) == 0 || len(name) >= SPACE_NAME_BYTES {
 		return false
 	}
+
 	for value in name {
 		if value < 0x21 || value > 0x7E {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -389,12 +390,14 @@ name_field_equal :: proc "contextless" (field: ^[SPACE_NAME_BYTES]u8, name: []u8
 	if len(name) >= SPACE_NAME_BYTES {
 		return false
 	}
-	for index in 0 ..< SPACE_NAME_BYTES {
-		expected := index < len(name) ? name[index] : 0
+
+	for index in 0..<SPACE_NAME_BYTES {
+		expected := index < len(name) ?name[index]: 0
 		if field[index] != expected {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -405,9 +408,9 @@ name_field_equal :: proc "contextless" (field: ^[SPACE_NAME_BYTES]u8, name: []u8
 // record size is checked against the record of the writer when the
 // collector opens the link.
 server_audit_terms_valid :: proc "contextless" (terms: Space_Terms) -> bool {
-	kind_ok := terms.kind_word == i64(Collector_Space_Kind.Audit) && terms.forwarding_word == i64(Space_Forwarding.Keeps)
+	kind_ok  := terms.kind_word == i64(Collector_Space_Kind.Audit) && terms.forwarding_word == i64(Space_Forwarding.Keeps)
 	bound_ok := terms.bound_records >= 1 && terms.bound_records <= SPACE_AUDIT_BOUND_MOST
-	size_ok := terms.record_size >= 1 && terms.record_size <= SPACE_RECORD_BYTES_MOST
+	size_ok  := terms.record_size >= 1 && terms.record_size <= SPACE_RECORD_BYTES_MOST
 	return kind_ok && bound_ok && size_ok
 }
 
@@ -444,11 +447,12 @@ space_open :: proc "contextless" (store: ^Space_Store, source, output: []u8, ter
 	if terms.record_size < 1 || terms.record_size > SPACE_RECORD_BYTES_MOST {
 		return 0, .Bad_Record_Size
 	}
-	bound := u32(terms.bound_records)
-	window := min(bound, SPACE_RECORDS_MOST)
+	bound       := u32(terms.bound_records)
+	window      := min(bound, SPACE_RECORDS_MOST)
 	record_size := u32(terms.record_size)
-	free := -1
-	changed := -1 // The open space of the pair with another record size.
+	free        := -1
+	changed     := -1 // The open space of the pair with another record size.
+
 	for &space, index in store.spaces {
 		if space.active && !space.closed && name_field_equal(&space.source, source) && name_field_equal(&space.output, output) {
 			if space.record_size != record_size {
@@ -466,6 +470,7 @@ space_open :: proc "contextless" (store: ^Space_Store, source, output: []u8, ter
 			free = index
 		}
 	}
+
 	if free < 0 {
 		// No free place: the table grows, as the budget pays.
 		free = len(store.spaces)
@@ -478,10 +483,10 @@ space_open :: proc "contextless" (store: ^Space_Store, source, output: []u8, ter
 	// the old window and the new one for a moment, then gives the old one
 	// back: it needs one window, and leaves the room of the act spaces as
 	// it was.
-	act := space_names_act(source, output)
+	act     := space_names_act(source, output)
 	_, acts := space_windows_open(store)
-	kept := act ? 0 : ACT_SPACES_RESERVED - min(acts, ACT_SPACES_RESERVED)
-	needed := changed >= 0 ? 1 : 1 + kept
+	kept    := act ?0: ACT_SPACES_RESERVED - min(acts, ACT_SPACES_RESERVED)
+	needed  := changed >= 0 ?1: 1 + kept
 	if space_windows_left(store) < needed {
 		return 0, .Memory_Refused
 	}
@@ -490,11 +495,11 @@ space_open :: proc "contextless" (store: ^Space_Store, source, output: []u8, ter
 	if !space_window_take(store, u32(free + 1)) {
 		return 0, .Memory_Refused
 	}
-	space.active = true
-	space.kind = kind
-	space.forwarding = forwarding
-	space.bound = bound
-	space.window = window
+	space.active      = true
+	space.kind        = kind
+	space.forwarding  = forwarding
+	space.bound       = bound
+	space.window      = window
 	space.record_size = record_size
 	copy(space.source[:], source)
 	copy(space.output[:], output)
@@ -503,7 +508,7 @@ space_open :: proc "contextless" (store: ^Space_Store, source, output: []u8, ter
 	old: ^Collector_Space
 	old_before: Collector_Space
 	if changed >= 0 {
-		old = &store.spaces[changed]
+		old        = &store.spaces[changed]
 		old_before = old^
 		if old.kind == .Audit {
 			old.closed = true
@@ -538,11 +543,13 @@ space_names_act :: proc "contextless" (source, output: []u8) -> bool {
 	if string(output) != ACT_OUTPUT_NAME {
 		return false
 	}
+
 	for producer in ACT_PRODUCERS_WIRED {
 		if string(source) == ACT_PRODUCER_NAMES[producer] {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -555,9 +562,11 @@ space_is_act :: proc "contextless" (space: ^Collector_Space) -> bool {
 @(private = "file")
 name_field_text :: proc "contextless" (field: ^[SPACE_NAME_BYTES]u8) -> []u8 {
 	length := 0
+
 	for length < SPACE_NAME_BYTES && field[length] != 0 {
 		length += 1
 	}
+
 	return field[:length]
 }
 
@@ -565,10 +574,10 @@ name_field_text :: proc "contextless" (field: ^[SPACE_NAME_BYTES]u8) -> []u8 {
 // store: the ring starts after its last record.
 @(private = "file")
 space_ring_empty :: proc "contextless" (space: ^Collector_Space) {
-	space.first = 0
-	space.count = 0
+	space.first        = 0
+	space.count        = 0
 	space.first_serial = space.next_serial
-	space.window_link = space.last_hash
+	space.window_link  = space.last_hash
 }
 
 // space_close closes the space of space_number in memory: a space Audit
@@ -580,7 +589,7 @@ space_close :: proc "contextless" (store: ^Space_Store, space_number: u32) {
 	space_window_give(store, space_number)
 	switch space.kind {
 	case .Audit:
-		space.closed = true
+		space.closed       = true
 		space.closed_at_ms = 0
 		space_ring_empty(space)
 	case .Keep, .None:
@@ -614,9 +623,9 @@ space_window_drop_oldest :: proc "contextless" (space: ^Collector_Space) {
 	if space.count == 0 {
 		return
 	}
-	space.window_link = space.ring.hashes[space.first]
-	space.first = (space.first + 1) % space.window
-	space.count -= 1
+	space.window_link   = space.ring.hashes[space.first]
+	space.first         = (space.first + 1) % space.window
+	space.count        -= 1
 	space.first_serial += 1
 }
 
@@ -696,7 +705,7 @@ record_append_with_end_exemption :: proc "contextless" (store: ^Space_Store, spa
 		return 0, .Wrong_Size
 	}
 	allow_end_exemption := exempt_full_end && space_is_machine_audit(space)
-	needs_end_rotation := false
+	needs_end_rotation  := false
 	switch space.kind {
 	case .Audit:
 		kept := space.next_serial - space.kept_first_serial
@@ -749,7 +758,7 @@ record_append_with_end_exemption :: proc "contextless" (store: ^Space_Store, spa
 	serial = space.next_serial
 	place := (space.first + space.count) % space.window
 	space.ring.serials[place] = serial
-	space.ring.times[place] = time_ms
+	space.ring.times[place]   = time_ms
 	offset := int(place) * SPACE_RECORD_BYTES_MOST
 	copy(space.ring.bytes[offset:][:len(record)], record)
 	if space.count == 0 {
@@ -762,7 +771,7 @@ record_append_with_end_exemption :: proc "contextless" (store: ^Space_Store, spa
 			space.closed_segment_hash = segment_hash
 		}
 	}
-	space.count += 1
+	space.count       += 1
 	space.next_serial += 1
 	if forwards {
 		item := &store.forward[(store.forward_first + store.forward_count) % FORWARD_QUEUE_CAPACITY]
@@ -822,9 +831,11 @@ forward_remove_at :: proc "contextless" (store: ^Space_Store, offset: u32, remov
 			space.unforwarded += 1
 		}
 	}
-	for place in offset ..< store.forward_count - 1 {
+
+	for place in offset..<store.forward_count - 1 {
 		store.forward[(store.forward_first + place) % FORWARD_QUEUE_CAPACITY] = store.forward[(store.forward_first + place + 1) % FORWARD_QUEUE_CAPACITY]
 	}
+
 	store.forward[(store.forward_first + store.forward_count - 1) % FORWARD_QUEUE_CAPACITY] = {}
 	store.forward_count -= 1
 	return .None
@@ -833,21 +844,23 @@ forward_remove_at :: proc "contextless" (store: ^Space_Store, offset: u32, remov
 // forward_count_of gives the records of a space that the forward queue
 // holds.
 forward_count_of :: proc "contextless" (store: ^Space_Store, space_number: u32) -> (count: u32) {
-	for offset in 0 ..< store.forward_count {
+	for offset in 0..<store.forward_count {
 		if store.forward[(store.forward_first + offset) % FORWARD_QUEUE_CAPACITY].space == space_number {
 			count += 1
 		}
 	}
+
 	return count
 }
 
 // forward_waits_for says if the forward queue holds a record of a space.
 forward_waits_for :: proc "contextless" (store: ^Space_Store, space_number: u32) -> bool {
-	for offset in 0 ..< store.forward_count {
+	for offset in 0..<store.forward_count {
 		if store.forward[(store.forward_first + offset) % FORWARD_QUEUE_CAPACITY].space == space_number {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -907,10 +920,10 @@ records_read :: proc "contextless" (
 	if limit < 1 || limit > SPACE_RECORDS_MOST {
 		return 0, .Bad_Limit
 	}
-	out := Records_Out{heads = heads, bytes = bytes, limit = limit}
+	out := Records_Out {heads = heads, bytes = bytes, limit = limit}
 	// A space Audit keeps its records in the private store: a reader that
 	// starts before the ring reads them there, oldest first, then the ring.
-	start := space.kind == .Audit ? space.kept_first_serial : 0
+	start := space.kind == .Audit ?space.kept_first_serial: 0
 	if after >= 0 && u64(after) + 1 > start {
 		start = u64(after) + 1
 	}
@@ -920,11 +933,12 @@ records_read :: proc "contextless" (
 			return 0, refusal
 		}
 	}
-	for index in 0 ..< space.count {
+
+	for index in 0..<space.count {
 		if out.count >= limit {
 			break
 		}
-		place := (space.first + index) % space.window
+		place  := (space.first + index) % space.window
 		serial := space.ring.serials[place]
 		if serial < start {
 			continue
@@ -932,6 +946,7 @@ records_read :: proc "contextless" (
 		offset := int(place) * SPACE_RECORD_BYTES_MOST
 		records_out_put(&out, serial, space.ring.times[place], space.ring.hashes[place], space.ring.bytes[offset:][:space.record_size])
 	}
+
 	return out.count, .None
 }
 
@@ -954,14 +969,16 @@ space_verify :: proc "contextless" (store: ^Space_Store, space_number: u32) -> (
 	// The ring starts at the link of the record before it: the records
 	// before are in the private store, which space_segments_verify reads.
 	link := space.window_link
-	for index in 0 ..< space.count {
-		place := (space.first + index) % space.window
+
+	for index in 0..<space.count {
+		place  := (space.first + index) % space.window
 		offset := int(place) * SPACE_RECORD_BYTES_MOST
-		link = space_record_hash(link, space.ring.serials[place], space.ring.times[place], space.ring.bytes[offset:][:space.record_size])
+		link    = space_record_hash(link, space.ring.serials[place], space.ring.times[place], space.ring.bytes[offset:][:space.record_size])
 		if link != space.ring.hashes[place] {
 			return .Chain_Broken, space.ring.serials[place]
 		}
 	}
+
 	if link != space.last_hash {
 		return .Chain_Broken, space.next_serial
 	}
@@ -982,6 +999,7 @@ space_rows :: proc "contextless" (store: ^Space_Store, reader: ^Space_Reader, ro
 	space_store_ready(store) or ready {
 		return 0, ready
 	}
+
 	for &space, index in store.spaces {
 		if !space.active || space_read_allowed(store, &space, reader) != .None {
 			continue
@@ -991,6 +1009,7 @@ space_rows :: proc "contextless" (store: ^Space_Store, reader: ^Space_Reader, ro
 		}
 		count += 1
 	}
+
 	return count, .None
 }
 
@@ -1036,61 +1055,69 @@ space_open_allowed :: proc "contextless" (store: ^Space_Store, source: []u8, out
 // space_row_of gives the row of one space.
 space_row_of :: proc "contextless" (space: ^Collector_Space, space_number: u32) -> Space_Row {
 	return {
-		space           = i64(space_number),
-		kind_word       = i64(space.kind),
+		space     = i64(space_number),
+		kind_word = i64(space.kind),
 		forwarding_word = i64(space.forwarding),
 		bound_records   = i64(space.bound),
 		record_size     = i64(space.record_size),
-		kept            = i64(min(space_kept_count(space), u64(max(i64)))),
-		removed         = i64(min(space.removed, u64(max(i64)))),
-		refused_full    = i64(min(space.refused_full, u64(max(i64)))),
-		forwarded       = i64(min(space.forwarded, u64(max(i64)))),
-		next_serial     = i64(min(space.next_serial, u64(max(i64)))),
-		source          = space.source,
-		output          = space.output,
-		last_hash       = value_kinds.Hash_Field(space.last_hash),
+		kept         = i64(min(space_kept_count(space), u64(max(i64)))),
+		removed      = i64(min(space.removed, u64(max(i64)))),
+		refused_full = i64(min(space.refused_full, u64(max(i64)))),
+		forwarded    = i64(min(space.forwarded, u64(max(i64)))),
+		next_serial  = i64(min(space.next_serial, u64(max(i64)))),
+		source       = space.source,
+		output       = space.output,
+		last_hash    = value_kinds.Hash_Field(space.last_hash),
 	}
 }
 
 // space_count gives the active spaces.
 space_count :: proc "contextless" (store: ^Space_Store) -> int {
 	count := 0
+
 	for &space in store.spaces {
 		if space.active {
 			count += 1
 		}
 	}
+
 	return count
 }
 
 // source_count gives the sources that have an active space, each once.
 source_count :: proc "contextless" (store: ^Space_Store) -> int {
 	count := 0
+
 	for &space, index in store.spaces {
 		if !space.active {
 			continue
 		}
 		seen := false
+
 		for &earlier in store.spaces[:index] {
 			if earlier.active && earlier.source == space.source {
 				seen = true
 				break
 			}
 		}
+
 		if !seen {
 			count += 1
 		}
 	}
+
 	return count
 }
 
 // kept_record_count gives the records that the active spaces keep now.
 kept_record_count :: proc "contextless" (store: ^Space_Store) -> u64 {
 	total: u64 = 0
+
 	for &space in store.spaces {
 		if space.active {
 			total += space_kept_count(&space)
 		}
 	}
+
 	return total
 }

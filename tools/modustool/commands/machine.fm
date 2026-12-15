@@ -41,19 +41,19 @@ net :: #import "std:net/address"
 #import "std:strings"
 #import "std:temporal"
 
-WORK_MACHINE_DIR  :: WORK_ROOT + "/machine"
-MACHINE_STOP_OK   :: 1 // QEMU `isa-debug-exit` returns `(0 << 1) | 1 == 1` on clean `shutdown()`.
-SYS_POLL_WAIT_MS  :: 25
+WORK_MACHINE_DIR :: WORK_ROOT + "/machine"
+MACHINE_STOP_OK :: 1 // QEMU `isa-debug-exit` returns `(0 << 1) | 1 == 1` on clean `shutdown()`.
+SYS_POLL_WAIT_MS :: 25
 
 // ============================================================================
 // Binary Encoders for Modus `STARTLST` v6 and `IMGTREEF` v2
 // ============================================================================
 
 Start_Row_Spec :: struct {
-	name:                    string,
-	needs_screen:            bool,
-	usable_needed:           bool,
-	restart_count:           u32,
+	name:         string,
+	needs_screen: bool,
+	usable_needed: bool,
+	restart_count: u32,
 	restart_window_seconds:  u32,
 	screen_of_memory_width:  u32,
 	screen_of_memory_height: u32,
@@ -63,11 +63,11 @@ Start_Row_Spec :: struct {
 encode_start_list_v6 :: proc(arena: ^memory.Arena, rows: []Start_Row_Spec) -> (bytes: []u8, ok: bool) {
 	if len(rows) == 0 do return nil, false
 	total := 24 + len(rows) * 64
-	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
+	buf   := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
 
 	// Header: "STARTLST", version=6, row_count, wiring_count=0, wiring_pages=0.
-	magic := transmute([]u8)string("STARTLST")
-	_ = memory.bytes_copy(buf[0:8], magic)
+	magic := transmute([]u8) string("STARTLST")
+	_      = memory.bytes_copy(buf[0:8], magic)
 	write_u32_le(buf, 8, 6)
 	write_u32_le(buf, 12, u32(len(rows)))
 	write_u32_le(buf, 16, 0)
@@ -75,10 +75,12 @@ encode_start_list_v6 :: proc(arena: ^memory.Arena, rows: []Start_Row_Spec) -> (b
 
 	for row, idx in rows {
 		off := 24 + idx * 64
-		nb := transmute([]u8)row.name
-		n := len(nb)
+		nb  := transmute([]u8) row.name
+		n   := len(nb)
 		if n > 31 do n = 31
-		for k in 0 ..< n do buf[off + k] = nb[k]
+
+		for k in 0..<n do buf[off + k] = nb[k]
+
 		needs: u64 = 1 if row.needs_screen else 0
 		write_u64_le(buf, off + 32, needs)
 		write_u32_le(buf, off + 40, 0) // Absent_Part_Rule.Not_Started
@@ -88,14 +90,15 @@ encode_start_list_v6 :: proc(arena: ^memory.Arena, rows: []Start_Row_Spec) -> (b
 		write_u32_le(buf, off + 56, row.screen_of_memory_width)
 		write_u32_le(buf, off + 60, row.screen_of_memory_height)
 	}
+
 	return buf, true
 }
 
 // Encodes canonical empty Modus `IMGTREEF` v2 manifest (40 bytes).
 encode_empty_image_tree_v2 :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) {
-	buf := memory.arena_allocate_bytes(arena, 40, 8) or { return nil, false }
-	magic := transmute([]u8)string("IMGTREEF")
-	_ = memory.bytes_copy(buf[0:8], magic)
+	buf   := memory.arena_allocate_bytes(arena, 40, 8) or { return nil, false }
+	magic := transmute([]u8) string("IMGTREEF")
+	_      = memory.bytes_copy(buf[0:8], magic)
 	write_u32_le(buf, 8, 2)
 	write_u32_le(buf, 12, 1) // node_count = 1 (root)
 	write_u32_le(buf, 16, 0) // entry_count = 0
@@ -113,25 +116,25 @@ encode_empty_image_tree_v2 :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bo
 // ============================================================================
 
 Qemu_Session :: struct {
-	dns_peer: ^Dns_Peer,
-	pid:            i64,
-	running:        bool,
-	exited:         bool,
-	exit_code:      int,
-	com1_fd:        i32,
-	com2_in_fd:     i32,
-	com2_out_fd:    i32,
-	com1_log:       strings.Builder,
-	com2_log:       strings.Builder,
-	com2_plain:     strings.Builder,
-	ansi_state:     u8, // 0 = normal, 1 = saw ESC, 2 = inside CSI
-	qmp_port:       u16,
-	qmp_stream:     socket.Tcp_Stream,
-	qmp_connected:  bool,
-	keyboard_reads: string,
+	dns_peer:    ^Dns_Peer,
+	pid:         i64,
+	running:     bool,
+	exited:      bool,
+	exit_code:   int,
+	com1_fd:     i32,
+	com2_in_fd:  i32,
+	com2_out_fd: i32,
+	com1_log:    strings.Builder,
+	com2_log:    strings.Builder,
+	com2_plain:  strings.Builder,
+	ansi_state:  u8, // 0 = normal, 1 = saw ESC, 2 = inside CSI
+	qmp_port:    u16,
+	qmp_stream:  socket.Tcp_Stream,
+	qmp_connected:       bool,
+	keyboard_reads:      string,
 	keyboard_timeout_ms: i64,
-	usb_keyboard: bool,
-	failure_reason: string,
+	usb_keyboard:        bool,
+	failure_reason:      string,
 }
 
 @(private = "file")
@@ -148,7 +151,7 @@ MACHINE_FATAL_MARKERS :: string.[
 @(private = "file")
 cstr_dup :: proc(arena: ^memory.Arena, s: string) -> (ptr: [^]u8, ok: bool) {
 	buf := memory.arena_allocate_bytes(arena, len(s) + 1, 1) or { return nil, false }
-	if len(s) > 0 do _ = memory.bytes_copy(buf[:len(s)], transmute([]u8)s)
+	if len(s) > 0 do _ = memory.bytes_copy(buf[:len(s)], transmute([]u8) s)
 	buf[len(s)] = 0
 	return raw_data(buf), true
 }
@@ -158,9 +161,11 @@ create_zero_disk :: proc(disk_path: string, size_bytes: int) -> bool {
 	// Write a sparse or zero-filled raw disk via open + ftruncate.
 	if len(disk_path) == 0 || len(disk_path) >= 1024 do return false
 	cpath: [1024]u8
-	for i in 0 ..< len(disk_path) do cpath[i] = disk_path[i]
+
+	for i in 0..<len(disk_path) do cpath[i] = disk_path[i]
+
 	cpath[len(disk_path)] = 0
-	_ = linux.file_unlink(&cpath[0])
+	_   = linux.file_unlink(&cpath[0])
 	fd := linux.file_open(&cpath[0], linux.O_RDWR | linux.O_CREAT | linux.O_TRUNC | linux.O_CLOEXEC, 0o644)
 	if fd < 0 do return false
 	defer _ = linux.file_close(i32(fd))
@@ -168,7 +173,7 @@ create_zero_disk :: proc(disk_path: string, size_bytes: int) -> bool {
 }
 
 @(private = "file")
-Machine_Disks :: enum {Desktop, Usb_Only, Usb_Hotplug, Usb_With_Test_Disk, Record_Writes, Existing_Data, Installed}
+Machine_Disks :: enum { Desktop, Usb_Only, Usb_Hotplug, Usb_With_Test_Disk, Record_Writes, Existing_Data, Installed }
 
 qemu_session_start :: proc(
 	arena: ^memory.Arena,
@@ -193,26 +198,26 @@ qemu_session_start :: proc(
 	ssh_port: u16 = 0,
 	store_bytes: int = 0,
 ) -> (sess: Qemu_Session, ok: bool) {
-	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
-	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
-	sess.com2_plain = strings.builder_make(0, memory.arena_allocator(arena))
-	sess.com2_in_fd = -1
+	sess.com1_log    = strings.builder_make(0, memory.arena_allocator(arena))
+	sess.com2_log    = strings.builder_make(0, memory.arena_allocator(arena))
+	sess.com2_plain  = strings.builder_make(0, memory.arena_allocator(arena))
+	sess.com2_in_fd  = -1
 	sess.com2_out_fd = -1
-	sess.qmp_port = qmp_port
+	sess.qmp_port    = qmp_port
 
 	com1_path, _ := join_path(arena, work_dir, "com1.log")
 	_ = os.remove(com1_path)
 	_ = write_text_file(com1_path, "")
-	sess.com1_fd = -1
+	sess.com1_fd      = -1
 	log_path, log_ok := cstr_dup(arena, com1_path)
 	if !log_ok do return sess, false
 
-	data_disk, _ := join_path(arena, work_dir, "data_disk.img")
+	data_disk, _    := join_path(arena, work_dir, "data_disk.img")
 	scratch_disk, _ := join_path(arena, work_dir, "scratch_disk.img")
-	usb_input := disks == .Usb_Only || disks == .Usb_Hotplug
-	usb_boot := usb_input || disks == .Usb_With_Test_Disk
+	usb_input       := disks == .Usb_Only || disks == .Usb_Hotplug
+	usb_boot        := usb_input || disks == .Usb_With_Test_Disk
 	if disks != .Installed && ((!usb_input && disks != .Existing_Data && !create_zero_disk(data_disk, max(store_bytes, 64 << 20))) ||
-	   (!usb_boot && len(guest_disk) == 0 && !create_zero_disk(scratch_disk, scratch_bytes))) {
+		(!usb_boot && len(guest_disk) == 0 && !create_zero_disk(scratch_disk, scratch_bytes))) {
 		sess.failure_reason = "cannot create virtual data/scratch disks"
 		return sess, false
 	}
@@ -272,22 +277,22 @@ qemu_session_start :: proc(
 	// Firmware pflash drives.
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "if=pflash,format=raw,readonly=on,file=")
-		_ = sb_append_str(&b, tc.ovmf_code)
+		_  = sb_append_str(&b, "if=pflash,format=raw,readonly=on,file=")
+		_  = sb_append_str(&b, tc.ovmf_code)
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 	}
 	if len(vars_copy) > 0 {
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "if=pflash,format=raw,file=")
-		_ = sb_append_str(&b, vars_copy)
+		_  = sb_append_str(&b, "if=pflash,format=raw,file=")
+		_  = sb_append_str(&b, vars_copy)
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 	}
 
 	// Boot volume + VirtIO data/scratch disks at Modus's expected PCI slots (0x10, 0x11).
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "if=none,id=boot,format=raw,file=" if disks == .Installed else "if=none,id=boot,format=raw,readonly=on,file=")
-		_ = sb_append_str(&b, volume_path)
+		_  = sb_append_str(&b, "if=none,id=boot,format=raw,file=" if disks == .Installed else "if=none,id=boot,format=raw,readonly=on,file=")
+		_  = sb_append_str(&b, volume_path)
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 		if usb_boot {
 			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "qemu-xhci,id=usb")
@@ -319,7 +324,7 @@ qemu_session_start :: proc(
 	}
 	if !usb_boot && disks != .Installed {
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "if=none,id=scratch,format=raw,file=")
+		_  = sb_append_str(&b, "if=none,id=scratch,format=raw,file=")
 		if len(guest_disk) > 0 {
 			_ = sb_append_str(&b, guest_disk)
 			_ = sb_append_str(&b, ",snapshot=on")
@@ -343,8 +348,8 @@ qemu_session_start :: proc(
 	// COM1 -> com1.log file; COM2 -> stdio (interactive pipes to `serial_terminal`).
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "file:")
-		_ = sb_append_str(&b, com1_path)
+		_  = sb_append_str(&b, "file:")
+		_  = sb_append_str(&b, com1_path)
 		_ = collections.append(&qargs, "-serial"); _ = collections.append(&qargs, strings.to_string(&b))
 	}
 	if !desktop_mode {
@@ -360,30 +365,32 @@ qemu_session_start :: proc(
 	}
 
 	if keyboard_timeout_ms > 0 {
-		trace_path := join_path(arena, work_dir, "keyboard.log") or { return sess, false }
+		trace_path         := join_path(arena, work_dir, "keyboard.log") or { return sess, false }
 		sess.keyboard_reads = trace_path
 		sess.keyboard_timeout_ms = keyboard_timeout_ms
-		sess.usb_keyboard = usb_input
+		sess.usb_keyboard        = usb_input
 		trace_arg := fmt_arena(arena, "enable={},file={}", "usb_xhci_xfer_success" if usb_input else "ps2_read_data", trace_path) or { return sess, false }
 		_ = collections.append(&qargs, "-trace"); _ = collections.append(&qargs, trace_arg)
 	}
 	// Prepare argv C-strings.
-	arg_slice := collections.to_slice(&qargs)
+	arg_slice      := collections.to_slice(&qargs)
 	exec_cstr, eok := cstr_dup(arena, tc.qemu_bin)
-	argv, aok := memory.arena_allocate_slice(arena, [^]u8, len(arg_slice) + 2)
+	argv, aok      := memory.arena_allocate_slice(arena, [^]u8, len(arg_slice) + 2)
 	if !eok || !aok {
 		sess.failure_reason = "cannot allocate qemu argv"
 		return sess, false
 	}
 	argv[0] = exec_cstr
-	for i in 0 ..< len(arg_slice) {
+
+	for i in 0..<len(arg_slice) {
 		p := cstr_dup(arena, arg_slice[i]) or { return sess, false }
 		argv[i + 1] = p
 	}
-	argv[len(arg_slice) + 1] = nil
-	envp := [1][^]u8{nil}
 
-	in_r, in_w, ok1 := linux.pipe_open(linux.O_CLOEXEC)
+	argv[len(arg_slice) + 1] = nil
+	envp := [1][^]u8 {nil}
+
+	in_r, in_w, ok1   := linux.pipe_open(linux.O_CLOEXEC)
 	out_r, out_w, ok2 := linux.pipe_open(linux.O_CLOEXEC)
 	if !ok1 || !ok2 {
 		if ok1 { _ = linux.file_close(in_r); _ = linux.file_close(in_w) }
@@ -412,18 +419,18 @@ qemu_session_start :: proc(
 		return sess, false
 	}
 
-	_ = linux.file_close(in_r)
-	_ = linux.file_close(out_w)
+	_   = linux.file_close(in_r)
+	_   = linux.file_close(out_w)
 	fl := linux.descriptor_fcntl(out_r, linux.F_GETFL, 0)
 	if fl >= 0 {
 		_ = linux.descriptor_fcntl(out_r, linux.F_SETFL, u64(fl) | u64(linux.O_NONBLOCK))
 	}
 
-	sess.pid = pid
-	sess.running = true
-	sess.com2_in_fd = in_w
+	sess.pid         = pid
+	sess.running     = true
+	sess.com2_in_fd  = in_w
 	sess.com2_out_fd = out_r
-	sess.com1_fd = i32(linux.file_open(log_path, linux.O_RDONLY | linux.O_CLOEXEC, 0))
+	sess.com1_fd     = i32(linux.file_open(log_path, linux.O_RDONLY | linux.O_CLOEXEC, 0))
 	if sess.com1_fd < 0 {
 		sess.failure_reason = "cannot open the COM1 log"
 		qemu_session_close(&sess)
@@ -435,7 +442,7 @@ qemu_session_start :: proc(
 qemu_session_poll_once :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, wait_ms: i32) {
 	// Poll COM2 stdout pipe with bounded timeout (no fixed sleep).
 	if sess.com2_out_fd >= 0 {
-		fds := [3]linux.Poll_Descriptor{{descriptor = sess.com2_out_fd, events = linux.POLLIN}, {descriptor = -1}, {descriptor = -1}}
+		fds := [3]linux.Poll_Descriptor {{descriptor = sess.com2_out_fd, events = linux.POLLIN}, {descriptor = -1}, {descriptor = -1}}
 		if sess.dns_peer != nil {
 			fds[1] = {descriptor = i32(sess.dns_peer.wire.handle.raw), events = linux.POLLIN}
 			if sess.dns_peer.relay.handle.open {
@@ -451,11 +458,13 @@ qemu_session_poll_once :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, wait_m
 		}
 		if ready > 0 && fds[0].returned_events != 0 {
 			chunk: [4096]u8
+
 			for {
 				n := linux.read_bytes(sess.com2_out_fd, chunk[:])
 				if n > 0 {
 					got := chunk[:int(n)]
-					_ = sb_append_bytes(&sess.com2_log, got)
+					_    = sb_append_bytes(&sess.com2_log, got)
+
 					// Maintain ANSI-stripped COM2 plain text for exact substring matching.
 					for b in got {
 						if sess.ansi_state == 0 {
@@ -489,6 +498,7 @@ qemu_session_poll_once :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, wait_m
 	// Keep the builder's storage alive across polls. Its arena also holds
 	// the bytes of earlier milestones that later checks need to read.
 	chunk: [4096]u8
+
 	for {
 		n := linux.read_bytes(sess.com1_fd, chunk[:])
 		if n == linux.EINTR do continue
@@ -501,8 +511,8 @@ qemu_session_poll_once :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, wait_m
 		status: i32 = 0
 		w := linux.process_wait(i32(sess.pid), &status, 1)
 		if w == sess.pid {
-			sess.exited = true
-			sess.running = false
+			sess.exited    = true
+			sess.running   = false
 			sess.exit_code = int((status >> 8) & 0xFF)
 		}
 	}
@@ -511,21 +521,24 @@ qemu_session_poll_once :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, wait_m
 @(private)
 qemu_session_wait_for :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, needle: string, from_com1_offset: int, timeout_ms: i64, from_com2_offset: int = 0) -> (matched_at: int, ok: bool) {
 	deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
-	fatals := MACHINE_FATAL_MARKERS
+	fatals   := MACHINE_FATAL_MARKERS
+
 	for {
 		com1 := strings.to_string(&sess.com1_log)
+
 		for fm in fatals {
 			if strings.contains(com1, fm) {
 				sess.failure_reason = fm
 				return from_com1_offset, false
 			}
 		}
+
 		tail := com1[from_com1_offset:] if from_com1_offset <= len(com1) else ""
 		if idx := strings.index_string(tail, needle); idx >= 0 {
 			return from_com1_offset + idx + len(needle), true
 		}
 		// Also check ANSI-stripped COM2 terminal output from `from_com2_offset`.
-		com2 := strings.to_string(&sess.com2_plain)
+		com2  := strings.to_string(&sess.com2_plain)
 		tail2 := com2[from_com2_offset:] if from_com2_offset <= len(com2) else ""
 		if strings.contains(tail2, needle) {
 			return len(com1), true
@@ -554,16 +567,19 @@ qemu_session_wait_for :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, needle:
 @(private = "file")
 qemu_session_send_serial_line :: proc(sess: ^Qemu_Session, line: string) -> bool {
 	if sess.com2_in_fd < 0 do return false
-	bytes := transmute([]u8)line
+	bytes := transmute([]u8) line
 	// Write characters + CR (`\r`) for VT100 Enter on `serial_terminal`.
 	off := 0
+
 	for off < len(bytes) {
 		w := linux.write_bytes(sess.com2_in_fd, bytes[off:])
 		if w == linux.EINTR do continue
 		if w <= 0 do return false
 		off += int(w)
 	}
-	cr := [1]u8{'\r'}
+
+	cr := [1]u8 {'\r'}
+
 	for {
 		w := linux.write_bytes(sess.com2_in_fd, cr[:])
 		if w == linux.EINTR do continue
@@ -574,6 +590,7 @@ qemu_session_send_serial_line :: proc(sess: ^Qemu_Session, line: string) -> bool
 @(private)
 qemu_session_wait_clean_exit :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
 	deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
+
 	for !sess.exited {
 		now := os.monotonic_nanoseconds()
 		if now >= deadline {
@@ -586,6 +603,7 @@ qemu_session_wait_clean_exit :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, 
 		qemu_session_poll_once(arena, sess, i32(rem))
 		if sess.failure_reason != "" do return false
 	}
+
 	if sess.exit_code == 0 || sess.exit_code == MACHINE_STOP_OK {
 		return true
 	}
@@ -604,13 +622,15 @@ qemu_session_close :: proc(sess: ^Qemu_Session) {
 	if sess.running && !sess.exited && sess.pid > 0 {
 		_ = intrinsics.syscall(SYS_KILL, uintptr(sess.pid), SIGKILL)
 		status: i32 = 0
+
 		for {
 			w := linux.process_wait(i32(sess.pid), &status, 0)
 			if w == linux.EINTR do continue
 			break
 		}
+
 		sess.running = false
-		sess.exited = true
+		sess.exited  = true
 	}
 	if sess.com1_fd >= 0 {
 		_ = linux.file_close(sess.com1_fd)
@@ -633,8 +653,9 @@ qemu_session_close :: proc(sess: ^Qemu_Session) {
 @(private = "file")
 qmp_connect :: proc(sess: ^Qemu_Session, timeout_ms: i64) -> bool {
 	if sess.qmp_port == 0 do return false
-	addr := net.Socket_Address{address = net.IP4_LOOPBACK, port = sess.qmp_port}
+	addr     := net.Socket_Address {address = net.IP4_LOOPBACK, port = sess.qmp_port}
 	deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
+
 	for {
 		stream, cerr := socket.tcp_connect(addr)
 		if cerr == .None {
@@ -644,19 +665,19 @@ qmp_connect :: proc(sess: ^Qemu_Session, timeout_ms: i64) -> bool {
 			_, _ = socket.tcp_read(stream, buf[:])
 			// Negotiate capabilities.
 			caps :: "{\"execute\":\"qmp_capabilities\"}\r\n"
-			if socket.tcp_write_all(stream, transmute([]u8)string(caps)) != .None {
+			if socket.tcp_write_all(stream, transmute([]u8) string(caps)) != .None {
 				socket.tcp_close(&stream)
 				return false
 			}
 			_, _ = socket.tcp_read(stream, buf[:])
-			sess.qmp_stream = stream
+			sess.qmp_stream    = stream
 			sess.qmp_connected = true
 			return true
 		}
 		if os.monotonic_nanoseconds() >= deadline do return false
 		// Bounded poll pause via dummy poll_wait on com2_out_fd.
-		fds := [1]linux.Poll_Descriptor{{descriptor = sess.com2_out_fd, events = linux.POLLIN}}
-		_ = linux.poll_wait(fds[:], 20)
+		fds := [1]linux.Poll_Descriptor {{descriptor = sess.com2_out_fd, events = linux.POLLIN}}
+		_    = linux.poll_wait(fds[:], 20)
 	}
 }
 
@@ -672,11 +693,13 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 	if !sess.qmp_connected do return false
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
-	keys := [3]string{mod_key, "shift" if shifted else "", qkey}
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	for pressed in ([2]bool{true, false}) {
+	keys := [3]string { mod_key, "shift" if shifted else "", qkey }
+	b    := strings.builder_make(0, memory.arena_allocator(arena))
+
+	for pressed in ([2]bool { true, false }) {
 		if hold && !pressed do break
-		for index in 0 ..< len(keys) {
+
+		for index in 0..<len(keys) {
 			key := keys[index if pressed else len(keys) - index - 1]
 			if key == "" do continue
 			if len(strings.to_string(&b)) > 0 do _ = sb_append_str(&b, ",")
@@ -687,18 +710,21 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 			_ = sb_append_str(&b, "}}}")
 		}
 	}
+
 	events := strings.to_string(&b)
 	if len(sess.keyboard_reads) == 0 do return qmp_input(arena, sess, events)
 
 	// QMP returns before the guest reads the controller. Wait for one
 	// PS/2 byte or USB interrupt transfer per transition.
-	file := os.open(sess.keyboard_reads, {.Read}) or { return false }
+	file := os.open(sess.keyboard_reads, { .Read }) or { return false }
 	defer _ = os.close(file)
-	offset := os.file_size(file) or { return false }
+	offset    := os.file_size(file) or { return false }
 	remaining := 0
+
 	for key in keys {
 		if key != "" do remaining += 2
 	}
+
 	// The PS/2 controller sends E0 before each edge of an extended key.
 	if !sess.usb_keyboard {
 		switch qkey {
@@ -713,6 +739,7 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 	deadline := os.monotonic_nanoseconds() + sess.keyboard_timeout_ms * 1_000_000
 	// Stream the trace in page-sized chunks, even when a line spans reads.
 	buffer: [4096]u8
+
 	for remaining > 0 {
 		if os.monotonic_nanoseconds() >= deadline {
 			sess.failure_reason = "the guest did not read the injected keys"
@@ -723,28 +750,30 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 		count, issue := os.read_at(file, buffer[:min(end - offset, i64(len(buffer)))], offset)
 		if issue != .None || count <= 0 do return false
 		offset += i64(count)
+
 		for byte in buffer[:count] {
 			if byte == '\n' do remaining -= 1
 		}
 	}
+
 	return true
 }
 
 @(private)
 qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: string, wait_enter_release: bool = true) -> bool {
-	for ch in transmute([]u8)text {
-		qkey := ""
+	for ch in transmute([]u8) text {
+		qkey    := ""
 		shifted := false
 		if ch >= 'a' && ch <= 'z' {
-			tmp := [1]u8{ch}
-			qkey, _ = memory.arena_clone_string(arena, transmute(string)tmp[:])
+			tmp    := [1]u8 {ch}
+			qkey, _ = memory.arena_clone_string(arena, transmute(string) tmp[:])
 		} else if ch >= 'A' && ch <= 'Z' {
-			tmp := [1]u8{ch + 32}
-			qkey, _ = memory.arena_clone_string(arena, transmute(string)tmp[:])
+			tmp    := [1]u8 {ch + 32}
+			qkey, _ = memory.arena_clone_string(arena, transmute(string) tmp[:])
 			shifted = true
 		} else if ch >= '0' && ch <= '9' {
-			tmp := [1]u8{ch}
-			qkey, _ = memory.arena_clone_string(arena, transmute(string)tmp[:])
+			tmp    := [1]u8 {ch}
+			qkey, _ = memory.arena_clone_string(arena, transmute(string) tmp[:])
 		} else {
 			switch ch {
 			case ' ': qkey = "spc"
@@ -784,13 +813,13 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 		}
 		if !qmp_send_key_name(arena, sess, qkey, shifted) do return false
 	}
+
 	return qmp_send_key_combo(arena, sess, "", "ret", wait_release = wait_enter_release)
 }
 
 // ============================================================================
 // Boot Image & Volume Assembly for Console & Desktop Scenarios
 // ============================================================================
-
 
 formula_phase :: proc(arena: ^memory.Arena, since: ^i64, phase: string) {
 	now := os.monotonic_nanoseconds()
@@ -803,6 +832,7 @@ Console_Test :: enum { None, Recipes, Stages }
 
 stage_source_paths :: proc(arena: ^memory.Arena, dir: string, paths: ^collections.Array(string)) -> bool {
 	entries := list_dir(arena, dir) or { return false }
+
 	for e in entries {
 		if strings.has_prefix(e.name, ".") do continue
 		path := join_path(arena, dir, e.name) or { return false }
@@ -812,38 +842,45 @@ stage_source_paths :: proc(arena: ^memory.Arena, dir: string, paths: ^collection
 			if collections.append(paths, path) != .None do return false
 		}
 	}
+
 	return true
 }
 
 // Seed resolves imports and #load against the same relative names as the host.
 stage_archive :: proc(arena: ^memory.Arena, root: string, dirs: []string) -> ([]u8, bool) {
 	paths := collections.array_make(string, 0, memory.arena_allocator(arena))
+
 	for dir in dirs {
 		path := dir
 		if len(root) > 0 do path = join_path(arena, root, dir) or { return nil, false }
 		if !stage_source_paths(arena, path, &paths) do return nil, false
 	}
+
 	strip := len(root) + 1 if len(root) > 0 else 0
 	names := collections.to_slice(&paths)
 	sort_strings(names)
 	files := memory.arena_allocate_slice(arena, []u8, len(names)) or { return nil, false }
 	total := 0
+
 	for path, index in names {
 		files[index] = read_file_bytes(arena, path) or { return nil, false }
-		total += 16 + len(path) - strip + len(files[index])
+		total       += 16 + len(path) - strip + len(files[index])
 	}
+
 	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
 	pos := 0
+
 	for path, index in names {
 		name := path[strip:]
 		write_u64_le(buf, pos, u64(len(name)))
-		write_u64_le(buf, pos+8, u64(len(files[index])))
+		write_u64_le(buf, pos + 8, u64(len(files[index])))
 		pos += 16
-		copy(buf[pos:], transmute([]u8)name)
+		copy(buf[pos:], transmute([]u8) name)
 		pos += len(name)
 		copy(buf[pos:], files[index])
 		pos += len(files[index])
 	}
+
 	return buf, true
 }
 
@@ -857,53 +894,63 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 		"src/bootstrap/seed/module.fm1", "src/bootstrap/bootstrap/bootstrap.hex2",
 	]
 	seed: []u8
+
 	for path in paths {
 		bytes := read_file_bytes(arena, path) or { return {}, false }
-		name := path[strings.last_index_byte(path, '/')+1:]
+		name  := path[strings.last_index_byte(path, '/') + 1:]
 		if name == "hex0.hex0" {
 			seed = decode_hex0_bytes(arena, string(bytes)) or { return {}, false }
 			if _, issue := validate_v9_module(seed); issue != .None do return {}, false
 		}
-		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
+		if collections.append(resources, Boot_Image_File { name = name, data = bytes }) != .None do return {}, false
 	}
+
 	if len(tc.formula_source) == 0 do return {}, false
-	archive := stage_archive(arena, tc.formula_source, {"library", "src"}) or { return {}, false }
-	driver := stage_archive(arena, "", {"vendor/formula_compiler", "vendor/std"}) or { return {}, false }
-	if collections.append(resources, Boot_Image_File{name = "driver_sources", data = driver}) != .None do return {}, false
+	archive := stage_archive(arena, tc.formula_source, { "library", "src" }) or { return {}, false }
+	driver  := stage_archive(arena, "", { "vendor/formula_compiler", "vendor/std" }) or { return {}, false }
+	if collections.append(resources, Boot_Image_File { name = "driver_sources", data = driver }) != .None do return {}, false
 	stage := strings.builder_make(0, memory.arena_allocator(arena))
-	for item in (([2]string).[{"stage/main.fm", "src/bootstrap/bootstrap/main.fm2"}, {"stage/memory.fm2", "src/bootstrap/bootstrap/memory.fm2"}]) {
+
+	for item in (([2]string).[{ "stage/main.fm", "src/bootstrap/bootstrap/main.fm2" }, { "stage/memory.fm2", "src/bootstrap/bootstrap/memory.fm2" }]) {
 		bytes := read_file_bytes(arena, item[1]) or { return {}, false }
 		header: [16]u8
 		write_u64_le(header[:], 0, u64(len(item[0])))
 		write_u64_le(header[:], 8, u64(len(bytes)))
 		if !sb_append_str(&stage, string(header[:])) || !sb_append_str(&stage, item[0]) || !sb_append_str(&stage, string(bytes)) do return {}, false
 	}
-	if collections.append(resources, Boot_Image_File{name = "bootstrap_stage", data = transmute([]u8)strings.to_string(&stage)}) != .None do return {}, false
-	if collections.append(resources, Boot_Image_File{name = "bootstrap_sources", data = archive}) != .None do return {}, false
+
+	if collections.append(resources, Boot_Image_File { name = "bootstrap_stage", data = transmute([]u8) strings.to_string(&stage) }) != .None do return {}, false
+	if collections.append(resources, Boot_Image_File { name = "bootstrap_sources", data = archive }) != .None do return {}, false
 	bridge := join_path(arena, tc.formula_source, "bootstrap/bridge") or { return {}, false }
+
 	for name in (string.["os_linux.fm", "core.fm"]) {
-		path := join_path(arena, bridge, name) or { return {}, false }
+		path  := join_path(arena, bridge, name) or { return {}, false }
 		bytes := read_file_bytes(arena, path) or { return {}, false }
-		if collections.append(resources, Boot_Image_File{name = "bridge_linux.fm" if name == "os_linux.fm" else name, data = bytes}) != .None do return {}, false
+		if collections.append(resources, Boot_Image_File { name = "bridge_linux.fm" if name == "os_linux.fm" else name, data = bytes }) != .None do return {}, false
 	}
-	if collections.append(resources, Boot_Image_File{name = "stage_target", data = transmute([]u8)string("#stage\n")}) != .None do return {}, false
+
+	if collections.append(resources, Boot_Image_File { name = "stage_target", data = transmute([]u8) string("#stage\n") }) != .None do return {}, false
 	seed_folder := join_path(arena, tc.formula_source, "bootstrap/seed") or { return {}, false }
+
 	for name in (string.["os_linux.fm", "ast.fm", "lexer.fm", "parser.fm", "loader.fm", "checker.fm", "checker_body.fm", "x64.fm", "codegen.fm", "codegen_expr.fm", "output.fm", "main.fm"]) {
-		path := join_path(arena, seed_folder, name) or { return {}, false }
+		path  := join_path(arena, seed_folder, name) or { return {}, false }
 		bytes := read_file_bytes(arena, path) or { return {}, false }
-		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
+		if collections.append(resources, Boot_Image_File { name = name, data = bytes }) != .None do return {}, false
 	}
-	if collections.append(resources, Boot_Image_File{name = "bad.fm", data = transmute([]u8)string("main :: proc(\n")}) != .None do return {}, false
-	if collections.append(resources, Boot_Image_File{name = "bad.c", data = transmute([]u8)string("int main() { return undeclared; }\n")}) != .None do return {}, false
+
+	if collections.append(resources, Boot_Image_File { name = "bad.fm", data = transmute([]u8) string("main :: proc(\n") }) != .None do return {}, false
+	if collections.append(resources, Boot_Image_File { name = "bad.c", data = transmute([]u8) string("int main() { return undeclared; }\n") }) != .None do return {}, false
 	if len(tc.stage0_posix_source) == 0 do return {}, false
 	folder := join_path(arena, tc.stage0_posix_source, "AMD64") or { return {}, false }
+
 	for name in (string.["ELF-amd64.hex2", "M0_AMD64.hex2", "hex1_AMD64.hex0", "cc_amd64.M1"]) {
-		path := join_path(arena, folder, name) or { return {}, false }
+		path  := join_path(arena, folder, name) or { return {}, false }
 		bytes := read_file_bytes(arena, path) or { return {}, false }
 		if name == "cc_amd64.M1" && !native_cc_sources(arena, tc, bytes, resources) do return {}, false
-		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
+		if collections.append(resources, Boot_Image_File { name = name, data = bytes }) != .None do return {}, false
 	}
-	if collections.append(resources, Boot_Image_File{name = "bad_label.hex2", data = transmute([]u8)string("%missing\n")}) != .None do return {}, false
+
+	if collections.append(resources, Boot_Image_File { name = "bad_label.hex2", data = transmute([]u8) string("%missing\n") }) != .None do return {}, false
 	return {name = "hex0", data = seed}, len(seed) != 0
 }
 
@@ -944,27 +991,30 @@ build_console_scenario_volume :: proc(
 	case .Stages: additional = ",recipes,bootstrap_chain"
 	}
 	selection := fmt_arena(arena, "{}{}", console.filter, additional) or { return "", 0, false }
-	mres := build_modules_formula(arena, tc, release, jobs, selection, clean, verbose = formula)
+	mres      := build_modules_formula(arena, tc, release, jobs, selection, clean, verbose = formula)
 	if formula do formula_phase(arena, &since, "Linux modules")
 	if !mres.ok do return "", 0, false
-	bmods := image_modules(arena, console, mres, additional != "") or { return "", 0, false }
+	bmods     := image_modules(arena, console, mres, additional != "") or { return "", 0, false }
 	mod_slice := collections.to_slice(&bmods)
-	kbytes := read_file_bytes(arena, kres.module_path) or { return "", 0, false }
-	seed := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or { return "", 0, false }
-	rows := [2]Start_Row_Spec{{name = "console", usable_needed = true}, {}}
-	extra := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
+	kbytes    := read_file_bytes(arena, kres.module_path) or { return "", 0, false }
+	seed      := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or { return "", 0, false }
+	rows      := [2]Start_Row_Spec {{name = "console", usable_needed = true}, {}}
+	extra     := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	if scenario == .Stages {
 		seed_module := stage_inputs(arena, tc, &extra) or { return "", 0, false }
+
 		for file in collections.to_slice(&extra) {
 			if stage_bound == nil do continue
+
 			for name in stage_contract.STAGE_WORKLOADS {
 				if file.name == name {
 					stage_bound^ = max(stage_bound^, i64(stage_contract.stage_time_bound(u64(len(file.data)))))
 				}
 			}
 		}
+
 		if collections.append(&bmods, seed_module) != .None do return "", 0, false
-		mod_slice = collections.to_slice(&bmods)
+		mod_slice    = collections.to_slice(&bmods)
 		rows[1].name = "bootstrap_chain"
 	}
 	if scenario == .Recipes {
@@ -972,8 +1022,10 @@ build_console_scenario_volume :: proc(
 		if installed_path != "" {
 			// The offline proof has neither a compiler builder nor a network device.
 			if !release || len(libraries) != 0 do return "", 0, false
-			targets = memory.arena_allocate_slice(arena, string, len(mod_slice)+1) or { return "", 0, false }
+			targets = memory.arena_allocate_slice(arena, string, len(mod_slice) + 1) or { return "", 0, false }
+
 			for file, index in mod_slice do targets[index] = file.name
+
 			targets[len(mod_slice)] = "kernel"
 		} else if len(libraries) == 0 {
 			compiler := build_formula_builder(arena, tc, work_dir, release) or { return "", 0, false }
@@ -982,45 +1034,48 @@ build_console_scenario_volume :: proc(
 			targets = libraries[1:]
 			if !native_library_inputs(arena, tc, libraries[0], libraries[1], &extra) do return "", 0, false
 		} else {
-			targets = libraries[1:]
+			targets  = libraries[1:]
 			project := join_path(arena, libraries[0], "project.lex") or { return "", 0, false }
-			text := read_file_bytes(arena, project) or { return "", 0, false }
-			if collections.append(&extra, Boot_Image_File{name = "library_catalog", data = text}) != .None do return "", 0, false
+			text    := read_file_bytes(arena, project) or { return "", 0, false }
+			if collections.append(&extra, Boot_Image_File { name = "library_catalog", data = text }) != .None do return "", 0, false
 			batch := library_batch(arena, tc, libraries[0], work_dir, targets) or { return "", 0, false }
 			if batch.builder != nil {
-				if collections.append(&bmods, Boot_Image_File{name = "source_builder", data = batch.builder}) != .None do return "", 0, false
+				if collections.append(&bmods, Boot_Image_File { name = "source_builder", data = batch.builder }) != .None do return "", 0, false
 			}
+
 			for file in batch.resources {
 				if collections.append(&extra, file) != .None do return "", 0, false
 			}
+
 			if library_batch_out != nil do library_batch_out^ = batch
 		}
 		probe := build_recipe_probe(arena, tc, work_dir, release, targets) or { return "", 0, false }
 		if collections.append(&bmods, probe) != .None do return "", 0, false
-		mod_slice = collections.to_slice(&bmods)
+		mod_slice    = collections.to_slice(&bmods)
 		rows[1].name = probe.name
 	}
 	img_path := join_path(arena, work_dir, "boot_console.image") or { return "", 0, false }
 	if len(desktop_probe.data) > 0 {
 		offset := bytes.index(desktop_reference, desktop_probe.data)
 		if offset <= 0 || offset + len(desktop_probe.data) >= len(desktop_reference) do return "", 0, false
-		if collections.append(&extra, Boot_Image_File{name = "desktop_prefix", data = desktop_reference[:offset]}) != .None ||
-		   collections.append(&extra, Boot_Image_File{name = "desktop_suffix", data = desktop_reference[offset+len(desktop_probe.data):]}) != .None do return "", 0, false
+		if collections.append(&extra, Boot_Image_File { name = "desktop_prefix", data = desktop_reference[:offset] }) != .None ||
+		collections.append(&extra, Boot_Image_File {name = "desktop_suffix", data = desktop_reference[offset + len(desktop_probe.data):]}) != .None do return "", 0, false
 		if collections.append(&bmods, desktop_probe) != .None do return "", 0, false
-		mod_slice = collections.to_slice(&bmods)
+		mod_slice    = collections.to_slice(&bmods)
 		rows[1].name = desktop_probe.name
 	}
+
 	// Build the ordinary console before adding the process that compares it.
-	for count in (2 if scenario != .None || len(desktop_probe.data) > 0 else 1) ..< len(rows) + 1 {
+	for count in (2 if scenario != .None || len(desktop_probe.data) > 0 else 1)..<len(rows) + 1 {
 		start := encode_start_list_v6(arena, rows[:count]) or { return "", 0, false }
-		base := console_resources(arena, console.resources, start) or { return "", 0, false }
+		base  := console_resources(arena, console.resources, start) or { return "", 0, false }
 		proof: boot_image.Proof
 		if scenario == .Recipes && len(libraries) == 0 {
 			catalog := catalog_source(arena, tc) or { return "", 0, false }
-			if installed_path != "" && !installed_select(arena, installed_path, catalog.data, kbytes, mod_slice[:len(mod_slice)-1], &extra) do return "", 0, false
+			if installed_path != "" && !installed_select(arena, installed_path, catalog.data, kbytes, mod_slice[:len(mod_slice) - 1], &extra) do return "", 0, false
 			if collections.append(&extra, catalog) != .None do return "", 0, false
 		}
-		more := collections.to_slice(&extra)
+		more      := collections.to_slice(&extra)
 		resources := memory.arena_allocate_slice(arena, Boot_Image_File, len(base) + len(more)) or { return "", 0, false }
 		copy(resources, base[:])
 		copy(resources[len(base):], more)
@@ -1031,11 +1086,11 @@ build_console_scenario_volume :: proc(
 		if !formula || count == len(rows) do break
 		reference := build_boot_formula(arena, tc, release, kres.module_path, img_path, work_dir)
 		if !reference.ok do return "", 0, false
-		efi := read_file_bytes(arena, reference.efi_path) or { return "", 0, false }
+		efi      := read_file_bytes(arena, reference.efi_path) or { return "", 0, false }
 		key_path := join_path(arena, work_dir, "system_key.bin") or { return "", 0, false }
-		key := read_file_bytes(arena, key_path) or { return "", 0, false }
-		files := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi}}
-		volume := volume_encode(arena, files[:]) or { return "", 0, false }
+		key      := read_file_bytes(arena, key_path) or { return "", 0, false }
+		files    := [1]Volume_File {{path = BOOT_PROGRAM_VOLUME_PATH, data = efi}}
+		volume   := volume_encode(arena, files[:]) or { return "", 0, false }
 		native_reference^ = volume
 		formula_phase(arena, &since, "Linux console image, EFI and volume")
 		all_mods, issue := discover_all_modules(arena)
@@ -1043,7 +1098,7 @@ build_console_scenario_volume :: proc(
 		probe := build_formula_probe(arena, tc, work_dir, release, all_mods, mod_slice, resources, image, efi, volume, proof.signature[:], key) or { return "", 0, false }
 		formula_phase(arena, &since, "comparison process")
 		if collections.append(&bmods, probe) != .None do return "", 0, false
-		mod_slice = collections.to_slice(&bmods)
+		mod_slice    = collections.to_slice(&bmods)
 		rows[1].name = probe.name
 	}
 
@@ -1051,12 +1106,12 @@ build_console_scenario_volume :: proc(
 	if !bres.ok do return "", 0, false
 	efi_bytes := read_file_bytes(arena, bres.efi_path) or { return "", 0, false }
 
-	vfiles := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
+	vfiles  := [1]Volume_File {{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 	vlayout := volume_layout_of(vfiles[:])
-	vslab := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024) or { return "", 0, false }
+	vslab   := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024) or { return "", 0, false }
 	defer _ = os.memory_free(vslab)
-	varena := memory.arena_make(vslab)
-	vbytes := volume_encode(&varena, vfiles[:]) or { return "", 0, false }
+	varena   := memory.arena_make(vslab)
+	vbytes   := volume_encode(&varena, vfiles[:]) or { return "", 0, false }
 	vpath, _ := join_path(arena, work_dir, "boot_console_volume.img")
 	if os.write_entire_file(vpath, vbytes) != .None do return "", 0, false
 	if formula do formula_phase(arena, &since, "test image, EFI and volume")
@@ -1066,7 +1121,7 @@ build_console_scenario_volume :: proc(
 @(private = "file")
 Desktop_Rebuild :: struct {
 	driver: []u8,
-	probe: Boot_Image_File,
+	probe:  Boot_Image_File,
 }
 
 build_desktop_scenario_volume :: proc(
@@ -1114,7 +1169,7 @@ build_desktop_scenario_volume :: proc(
 
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
-	start_rows := [9]Start_Row_Spec{
+	start_rows := [9]Start_Row_Spec {
 		{name = "input", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
 		{name = "display", needs_screen = true, screen_of_memory_width = 1280, screen_of_memory_height = 720},
 		{name = "session_bus", restart_count = 3, restart_window_seconds = 60},
@@ -1125,21 +1180,21 @@ build_desktop_scenario_volume :: proc(
 		{name = "settings"},
 		{name = "unlock"},
 	}
-	rescue_rows := [3]Start_Row_Spec{
+	rescue_rows := [3]Start_Row_Spec {
 		{name = "input", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
 		{name = "display", needs_screen = true, screen_of_memory_width = 1280, screen_of_memory_height = 720},
 		{name = "console", needs_screen = true, usable_needed = true},
 	}
 	if viewer_control {
-		start_rows[1].screen_of_memory_width = 1024
+		start_rows[1].screen_of_memory_width  = 1024
 		start_rows[1].screen_of_memory_height = 600
 	}
 	s_bytes, ok1 := encode_start_list_v6(arena, start_rows[:])
 	r_bytes, ok2 := encode_start_list_v6(arena, rescue_rows[:])
 	if !ok1 || !ok2 do return "", 0, false
 	base := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
-	if collections.append(&base, Boot_Image_File{name = "start_list", data = s_bytes}) != .None ||
-	   collections.append(&base, Boot_Image_File{name = "rescue_list", data = r_bytes}) != .None do return "", 0, false
+	if collections.append(&base, Boot_Image_File { name = "start_list", data = s_bytes }) != .None ||
+	collections.append(&base, Boot_Image_File {name = "rescue_list", data = r_bytes}) != .None do return "", 0, false
 	installer := len(install_efi) != 0
 	if !append_desktop_resources(arena, &base, https_roots, installer) do return "", 0, false
 	profile := Image_Profile.Installer if installer else Image_Profile.Desktop
@@ -1148,7 +1203,7 @@ build_desktop_scenario_volume :: proc(
 		return "", 0, false
 	}
 	desktop_modules := desktop.filter
-	additional := ""
+	additional      := ""
 	switch {
 	case len(wifi_bundle) != 0:
 		if !no_block_devices && len(wifi_record) != wifi_profile.SEALED_BYTES do return "", 0, false
@@ -1180,16 +1235,16 @@ build_desktop_scenario_volume :: proc(
 	bmods := image_modules(arena, desktop, mres, additional != "") or { return "", 0, false }
 
 	extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
-	kbytes := read_file_bytes(arena, kres.module_path) or { return "", 0, false }
+	kbytes    := read_file_bytes(arena, kres.module_path) or { return "", 0, false }
 	install_range: [2 * size_of(u64)]u8
 	if len(install_efi) != 0 {
 		offset := bytes.index(install_efi, install_image)
 		if offset < 0 || len(install_image) == 0 do return "", 0, false
 		byte_order.write_u64_little_endian(install_range[:], 0, u64(offset))
 		byte_order.write_u64_little_endian(install_range[:], 8, u64(len(install_image)))
-		if collections.append(&extra_res, Boot_Image_File{name = "install_target", data = transmute([]u8)string("modus-test-target-01")}) != .None ||
-		   collections.append(&extra_res, Boot_Image_File{name = "install_efi", data = install_efi}) != .None ||
-		   collections.append(&extra_res, Boot_Image_File{name = "install_image", data = install_range[:]}) != .None do return "", 0, false
+		if collections.append(&extra_res, Boot_Image_File { name = "install_target", data = transmute([]u8) string("modus-test-target-01") }) != .None ||
+		collections.append(&extra_res, Boot_Image_File {name = "install_efi", data = install_efi}) != .None ||
+		collections.append(&extra_res, Boot_Image_File {name = "install_image", data = install_range[:]}) != .None do return "", 0, false
 	}
 	if name_test || (len(https_roots) != 0 && !origin_test && !mozilla) || close_test || growth_test {
 		plan := `owners = [{owner = "name_check", network_host = "source.test", network_port = 443}]`
@@ -1198,18 +1253,18 @@ build_desktop_scenario_volume :: proc(
 		// Store root, parent node and one child node leave no room for a queue node.
 		if growth_test do plan = `owners = [{owner = "hierarchy", store_blocks = 3}]`
 		if len(https_roots) != 0 {
-			pin := blake3_hex(arena, blake3.hash(https_roots)) or { return "", 0, false }
+			pin   := blake3_hex(arena, blake3.hash(https_roots)) or { return "", 0, false }
 			owner := "archive_source" if fetch_test || archive_test || archive_build else "https_check"
 			if archive_test && asset_redirect {
-				if collections.append(&extra_res, Boot_Image_File{name = "release_fixture", data = transmute([]u8)https_host}) != .None do return "", 0, false
+				if collections.append(&extra_res, Boot_Image_File { name = "release_fixture", data = transmute([]u8) https_host }) != .None do return "", 0, false
 			}
 			if archive_test && git_fixture_tree != "" {
-				if collections.append(&extra_res, Boot_Image_File{name = "tag_fixture" if tag_fixture else "git_fixture", data = transmute([]u8)git_fixture_tree}) != .None do return "", 0, false
+				if collections.append(&extra_res, Boot_Image_File { name = "tag_fixture" if tag_fixture else "git_fixture", data = transmute([]u8) git_fixture_tree }) != .None do return "", 0, false
 			}
 			if git_test {
-				owner = "git_check"
+				owner      = "git_check"
 				pin_bytes := git_check_pin(arena, git_fixture_tree) or { return "", 0, false }
-				if collections.append(&extra_res, Boot_Image_File{name = "git_pin", data = pin_bytes}) != .None do return "", 0, false
+				if collections.append(&extra_res, Boot_Image_File { name = "git_pin", data = pin_bytes }) != .None do return "", 0, false
 			}
 			prefix :: `owners = [{owner = "`
 			redirects := `, network_redirect_hosts = ["assets.test"]` if asset_redirect else ""
@@ -1219,28 +1274,28 @@ build_desktop_scenario_volume :: proc(
 		}
 		owners := parse_default_plan_lex(arena, plan) or { return "", 0, false }
 		grants := encode_plan_values_v2(arena, owners) or { return "", 0, false }
-		if collections.append(&extra_res, Boot_Image_File{name = "test_plan_values", data = grants}) != .None do return "", 0, false
+		if collections.append(&extra_res, Boot_Image_File { name = "test_plan_values", data = grants }) != .None do return "", 0, false
 	}
 	if no_block_devices {
-		if collections.append(&extra_res, Boot_Image_File{name = "no_block_devices", data = transmute([]u8)string("1")}) != .None do return "", 0, false
+		if collections.append(&extra_res, Boot_Image_File { name = "no_block_devices", data = transmute([]u8) string("1") }) != .None do return "", 0, false
 	}
-	if len(wifi_bundle) != 0 && collections.append(&extra_res, Boot_Image_File{name = "intel7265", data = wifi_bundle}) != .None do return "", 0, false
+	if len(wifi_bundle) != 0 && collections.append(&extra_res, Boot_Image_File { name = "intel7265", data = wifi_bundle }) != .None do return "", 0, false
 	if len(ssh_shutdown) != 0 {
 		if len(ssh_authorized) != 32 || len(ssh_shutdown) != 32 || string(ssh_shutdown) == string(ssh_authorized) do return "", 0, false
-		if collections.append(&extra_res, Boot_Image_File{name = "ssh_shutdown", data = ssh_shutdown}) != .None do return "", 0, false
+		if collections.append(&extra_res, Boot_Image_File { name = "ssh_shutdown", data = ssh_shutdown }) != .None do return "", 0, false
 	}
 	if len(ssh_authorized) != 0 {
-		if len(ssh_authorized) != 32 || collections.append(&extra_res, Boot_Image_File{name = "ssh_authorized", data = ssh_authorized}) != .None do return "", 0, false
+		if len(ssh_authorized) != 32 || collections.append(&extra_res, Boot_Image_File { name = "ssh_authorized", data = ssh_authorized }) != .None do return "", 0, false
 	}
 	if len(wifi_selector) != 0 {
 		selector: wifi_profile.Selector
 		if !no_block_devices || len(wifi_bundle) == 0 || len(wifi_record) != 0 ||
-		   !wifi_profile.selector_decode(wifi_selector, &selector) do return "", 0, false
-		if collections.append(&extra_res, Boot_Image_File{name = "wifi_selector", data = wifi_selector}) != .None do return "", 0, false
+		!wifi_profile.selector_decode(wifi_selector, &selector) do return "", 0, false
+		if collections.append(&extra_res, Boot_Image_File { name = "wifi_selector", data = wifi_selector }) != .None do return "", 0, false
 	}
 	if len(wifi_record) != 0 {
 		if no_block_devices || len(wifi_bundle) == 0 do return "", 0, false
-		if collections.append(&extra_res, Boot_Image_File{name = "intel_wifi_profile", data = wifi_record}) != .None do return "", 0, false
+		if collections.append(&extra_res, Boot_Image_File { name = "intel_wifi_profile", data = wifi_record }) != .None do return "", 0, false
 	}
 	// Never expose test grants, private profiles or an installer payload as recipe inputs.
 	ordinary := additional == "" && len(collections.to_slice(&extra_res)) == 0 && len(https_roots) == 0
@@ -1248,7 +1303,6 @@ build_desktop_scenario_volume :: proc(
 		err_str("modustool: the desktop resources do not match images.lex\n")
 		return "", 0, false
 	}
-
 
 	seed, seed_ok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
 	if !seed_ok do return "", 0, false
@@ -1260,8 +1314,8 @@ build_desktop_scenario_volume :: proc(
 	}
 	mod_slice := collections.to_slice(&bmods)
 	if ordinary || mozilla {
-		modules := mod_slice[:len(mod_slice)-1]
-		inputs := modules
+		modules   := mod_slice[:len(mod_slice) - 1]
+		inputs    := modules
 		resources := collections.to_slice(&extra_res)
 		reference: ^Development_Image
 		desktop_info: Development_Image
@@ -1272,25 +1326,27 @@ build_desktop_scenario_volume :: proc(
 				if !desktop_reference(arena, work_dir, development, kbytes, modules, resources, compiler) do return "", 0, false
 				development.boot_tree = development_boot_tree(arena, kbytes, modules, release) or { return "", 0, false }
 			}
-			hashes := memory.arena_allocate_bytes(arena, len(resources)*32) or { return "", 0, false }
+			hashes := memory.arena_allocate_bytes(arena, len(resources) * 32) or { return "", 0, false }
+
 			for file, index in resources {
 				hash := blake3.hash(file.data)
-				copy(hashes[index*32:], hash[:])
+				copy(hashes[index * 32:], hash[:])
 			}
-			if collections.append(&extra_res, Boot_Image_File{name = "desktop_inputs", data = hashes}) != .None do return "", 0, false
+
+			if collections.append(&extra_res, Boot_Image_File { name = "desktop_inputs", data = hashes }) != .None do return "", 0, false
 			if installed_path == "" {
-				inputs = memory.arena_allocate_slice(arena, Boot_Image_File, len(modules)+1) or { return "", 0, false }
+				inputs = memory.arena_allocate_slice(arena, Boot_Image_File, len(modules) + 1) or { return "", 0, false }
 				copy(inputs, modules)
 				inputs[len(modules)] = {name = "kernel", data = kbytes}
-				if collections.append(&extra_res, Boot_Image_File{name = "kernel.module", data = kbytes}) != .None do return "", 0, false
+				if collections.append(&extra_res, Boot_Image_File { name = "kernel.module", data = kbytes }) != .None do return "", 0, false
 			} else {
 				// Signed trees supply all installed modules, including the kernel.
 				inputs = nil
 			}
 		}
 		catalog := catalog_source(arena, tc, inputs, release, reference, compiler, resources) or { return "", 0, false }
-		header := modus_source.header_read(catalog.data) or { return "", 0, false }
-		hash := blake3_hex(arena, header.source_tree_root) or { return "", 0, false }
+		header  := modus_source.header_read(catalog.data) or { return "", 0, false }
+		hash    := blake3_hex(arena, header.source_tree_root) or { return "", 0, false }
 		if development != nil do development.catalog = hash
 		out_fmt(arena, "modustool: development catalog hash: {}\n", hash)
 		if collections.append(&extra_res, catalog) != .None do return "", 0, false
@@ -1310,9 +1366,10 @@ build_desktop_scenario_volume :: proc(
 	}
 	proof: boot_image.Proof
 	signed_img := boot_image.encode(arena, kbytes, mod_slice, collections.to_slice(&extra_res), &proof, &seed) or { return "", 0, false }
-	resources := collections.to_slice(&extra_res)
+	resources  := collections.to_slice(&extra_res)
 	if includes_wad != nil {
 		includes_wad^ = false
+
 		for resource in resources do if resource.name == "freedoom/freedoom1.wad" do includes_wad^ = true
 	}
 	if !signed_image_matches(proof.key, signed_img, kbytes, mod_slice, resources) {
@@ -1328,9 +1385,9 @@ build_desktop_scenario_volume :: proc(
 	if !bres.ok do return "", 0, false
 	efi_bytes := read_file_bytes(arena, bres.efi_path) or { return "", 0, false }
 
-	vfiles := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
+	vfiles  := [1]Volume_File {{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 	vlayout := volume_layout_of(vfiles[:])
-	vslab := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024) or { return "", 0, false }
+	vslab   := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024) or { return "", 0, false }
 	defer _ = os.memory_free(vslab)
 	varena := memory.arena_make(vslab)
 	vbytes := volume_encode(&varena, vfiles[:]) or { return "", 0, false }
@@ -1364,7 +1421,7 @@ print_session_failure :: proc(arena: ^memory.Arena, scenario: string, sess: ^Qem
 }
 
 run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, formula: bool = false) -> bool {
-	t0 := os.monotonic_nanoseconds()
+	t0       := os.monotonic_nanoseconds()
 	work_dir := WORK_MACHINE_DIR + "/formula" if formula else WORK_MACHINE_DIR + "/boot"
 	// The default per-process share is one quarter of the available pages.
 	memory_mib := "26624" if formula else "1024"
@@ -1374,7 +1431,7 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 	if !boot_console_volume(arena, tc, opts, work_dir, vol, memory_mib, mcnt, len(reference)) do return false
 	if formula {
 		native := join_path(arena, work_dir, "scratch_disk.img") or { return false }
-		disk := read_file_bytes(arena, native) or { return false }
+		disk   := read_file_bytes(arena, native) or { return false }
 		if !memory.bytes_equal(disk, reference) {
 			err_str("modustool: the native disk differs from the reference volume\n")
 			return false
@@ -1395,9 +1452,10 @@ wait_for_build :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Opti
 	}
 	// A slow module can use the whole hang bound. Progress starts a new
 	// wait for the next module. The probe itself has no reference.
-	bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
+	bound  := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
 	offset := 0
-	for _ in 0 ..< mcnt - 1 {
+
+	for _ in 0..<mcnt - 1 {
 		next, matched := qemu_session_wait_for(arena, sess, "[formula_probe] verified ", offset, bound)
 		if !matched {
 			print_session_failure(arena, "formula", sess)
@@ -1405,6 +1463,7 @@ wait_for_build :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Opti
 		}
 		offset = next
 	}
+
 	if _, ok := qemu_session_wait_for(arena, sess, "[formula_probe] formula_probe: FAT32 flushed", offset, bound); !ok {
 		print_session_failure(arena, "formula", sess)
 		return false
@@ -1413,8 +1472,8 @@ wait_for_build :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Opti
 }
 
 boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol, memory_mib: string, mcnt, native_size: int, scenario: Console_Test = .None, stage_bound: i64 = 0) -> bool {
-	formula := native_size > 0
-	since := os.monotonic_nanoseconds()
+	formula    := native_size > 0
+	since      := os.monotonic_nanoseconds()
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 45) * 1000
 	// The stages disk holds the page-aligned driver checked by bootstrap_chain.
 	scratch := native_size if formula else (4022272 if scenario == .Stages else 16 << 20)
@@ -1422,7 +1481,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	store_bytes := 0
 	if scenario == .Stages {
 		// Retain the source volume and a second volume of intermediates for cache replay.
-		volume := os.open(vol, {.Read}) or { return false }
+		volume := os.open(vol, { .Read }) or { return false }
 		defer _ = os.close(volume)
 		size := os.file_size(volume) or { return false }
 		if size <= 0 || size > i64(max(int)) / 2 do return false
@@ -1435,7 +1494,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 	defer qemu_session_close(&sess)
 
-	milestones := [7]string{
+	milestones := [7]string {
 		"boot program: started",
 		"boot program: the kernel and each module and resource have the hash of the system description",
 		"boot program: ok",
@@ -1444,6 +1503,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		"serial_terminal: ready on COM2",
 		"kernel console. A command is a typed function: try help()",
 	}
+
 	for m in milestones {
 		if _, ok := qemu_session_wait_for(arena, &sess, m, 0, timeout_ms); !ok {
 			print_session_failure(arena, "boot", &sess)
@@ -1453,14 +1513,16 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 
 	if scenario == .Stages {
 		// Reset the stall bound at each compiler boundary.
-		bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
+		bound  := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
 		offset := 0
+
 		for marker in (string.["[bootstrap_chain] native M2-Planet assembly bytes", "[bootstrap_chain] M2-Planet generation one bytes", "[bootstrap_chain] M2-Planet fixed point bytes", "[bootstrap_chain] identical M2-Planet modules", "[bootstrap_chain] GNU Mes assembly bytes", "[bootstrap_chain] GNU Mes evaluated 20 + 22 = 42", "[bootstrap_chain] mescc AMD64 assembly bytes", "[bootstrap_chain] M1-macro module bytes", "[bootstrap_chain] C hex2 module bytes", "[bootstrap_chain] mescc hex2 bytes", "[bootstrap_chain] mescc module bytes", "[bootstrap_chain] mescc answer() = 42", "[bootstrap_chain] TinyCC link adapter bytes", "[bootstrap_chain] TinyCC runtime bytes", "[bootstrap_chain] TinyCC unit bytes", "[bootstrap_chain] TinyCC hex2 bytes", "[bootstrap_chain] TinyCC module bytes", "[bootstrap_chain] TinyCC answer() = 42", "[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"]) {
-			wait := bound
+			wait   := bound
 			repeat := 1
 			if marker == "[bootstrap_chain] TinyCC unit bytes" do repeat = len(TINYCC_UNITS)
 			if opts.timeout_seconds == 0 do wait += stage_bound
-			for index in 0 ..< repeat {
+
+			for index in 0..<repeat {
 				offset = qemu_session_wait_for(arena, &sess, marker, offset, wait) or {
 					print_session_failure(arena, opts.subcommand, &sess)
 					return false
@@ -1474,16 +1536,18 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				formula_phase(arena, &since, name)
 			}
 		}
+
 		out_str("modustool: [PASS] stages: hex0 through native M2-Planet, GNU Mes, mescc and Formula, compiler fixed point and cache hits\n")
 	}
 	if scenario == .Recipes {
 		// Each cache hit proves that another isolated build finished.
 		// Bound a stall, not the total time of the catalog.
-		cursor := 0
+		cursor  := 0
 		targets := RECIPE_MODULES[:]
 		if opts.command == .Cache_Libraries do targets = opts.positional[2:]
 		count := mcnt if opts.installed_path != "" else len(targets)
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			marker := "[recipe_probe] signed hit "
 			if opts.installed_path == "" {
 				marker = fmt_arena(arena, "[recipe_probe] cache-only hit {}", targets[index]) or { return false }
@@ -1494,6 +1558,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				return false
 			}
 		}
+
 		if _, ok := qemu_session_wait_for(arena, &sess, "[recipe_probe] verified catalog", cursor, timeout_ms); !ok {
 			print_session_failure(arena, "recipes", &sess)
 			return false
@@ -1531,13 +1596,13 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 }
 
 run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
-	t0 := os.monotonic_nanoseconds()
+	t0       := os.monotonic_nanoseconds()
 	work_dir := WORK_MACHINE_DIR + "/console"
 	vol, mcnt, vok := build_console_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean)
 	if !vok do return false
 
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 60) * 1000
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, false, acpi_shutdown = true)
+	sess, sok  := qemu_session_start(arena, tc, work_dir, vol, false, acpi_shutdown = true)
 	if !sok {
 		print_session_failure(arena, "console", &sess)
 		return false
@@ -1545,7 +1610,7 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	defer qemu_session_close(&sess)
 
 	// Wait for full usable machine + serial_terminal ready on COM2 + console prompt.
-	boot_waits := [6]string{
+	boot_waits := [6]string {
 		"boot program: ok",
 		"kernel: ok",
 		"[start_policy] #00000000:87cf9d",
@@ -1553,6 +1618,7 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		"kernel console. A command is a typed function: try help()",
 		"> ",
 	}
+
 	for bw in boot_waits {
 		if _, ok := qemu_session_wait_for(arena, &sess, bw, 0, timeout_ms); !ok {
 			print_session_failure(arena, "console", &sess)
@@ -1564,7 +1630,7 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		cmd:    string,
 		expect: string,
 	}
-	steps := [12]Console_Step{
+	steps := [12]Console_Step {
 		{cmd = "1 + 2 * 3", expect = "7"},
 		{cmd = "help()", expect = "rows of Command"},
 		{cmd = "hash(\"\")", expect = "af1349b9f5f9a1a6"},
@@ -1579,8 +1645,9 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		{cmd = "variables()", expect = "> "},
 	}
 
-	cursor := len(strings.to_string(&sess.com1_log))
+	cursor  := len(strings.to_string(&sess.com1_log))
 	cursor2 := len(strings.to_string(&sess.com2_plain))
+
 	for step, idx in steps {
 		if !qemu_session_send_serial_line(&sess, step.cmd) {
 			sess.failure_reason = "failed writing console command to COM2"
@@ -1597,7 +1664,7 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				return false
 			}
 		}
-		cursor = len(strings.to_string(&sess.com1_log))
+		cursor  = len(strings.to_string(&sess.com1_log))
 		cursor2 = len(strings.to_string(&sess.com2_plain))
 		out_fmt(arena, "  [Console {:>2}] > {}  => matched `{}`\n", idx + 1, step.cmd, step.expect)
 	}
@@ -1622,7 +1689,8 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 viewer_machine_key :: proc(arena: ^memory.Arena, log: string) -> (string, bool) {
 	prefix :: "[remote_display] #00000000:"
 	rows := split_by_byte(arena, log, '\r') or { return "", false }
-	key := ""
+	key  := ""
+
 	for row in rows {
 		start := strings.index_string(row, prefix)
 		if start < 0 do continue
@@ -1637,6 +1705,7 @@ viewer_machine_key :: proc(arena: ^memory.Arena, log: string) -> (string, bool) 
 		if _, ok := cache_serve_decode_hex_32(string(text)); !ok || key != "" do return "", false
 		key = string(text)
 	}
+
 	return "", false
 }
 
@@ -1655,18 +1724,22 @@ viewer_local_input :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
 machine_fact :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, producer, payload: string, cursor: int, timeout_ms: i64) -> (int, bool) {
 	needle := fmt_arena(arena, " {}\r", payload) or { return cursor, false }
 	offset := cursor
+
 	for {
-		end := qemu_session_wait_for(arena, sess, needle, offset, timeout_ms, max(int)) or { return offset, false }
-		log := strings.to_string(&sess.com1_log)
+		end   := qemu_session_wait_for(arena, sess, needle, offset, timeout_ms, max(int)) or { return offset, false }
+		log   := strings.to_string(&sess.com1_log)
 		start := end - len(needle)
+
 		for start > offset && log[start - 1] != '\n' do start -= 1
+
 		if strings.contains(log[start:end], producer) do return end, true
 		offset = end
 	}
 }
+
 settings_shutdown :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
 	// On French AZERTY, shutdown() uses the physical Z, 5 and minus keys.
-	if !qmp_tap_keys(arena, sess, []string{"s", "h", "u", "t", "d", "o", "z", "n", "5", "minus"}) do return false
+	if !qmp_tap_keys(arena, sess, []string { "s", "h", "u", "t", "d", "o", "z", "n", "5", "minus" }) do return false
 	return qmp_send_key_combo(arena, sess, "", "ret", wait_release = false) && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
 }
 
@@ -1679,17 +1752,18 @@ machine_viewer_capture :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: 
 		return false
 	}
 	address := fmt_arena(arena, "127.0.0.1:{}", port) or { return false }
-	args := string.["viewer", opts.positional[1], address, key]
-	check := opts
+	args    := string.["viewer", opts.positional[1], address, key]
+	check   := opts
 	check.positional = args[:]
 	return remote_session_viewer(arena, check, sess) == EXIT_OK
 }
 
 machine_wait_viewer :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, command: []string) -> bool {
-	child := os.process_start({command = command}) or { return false }
+	child := os.process_start({ command = command }) or { return false }
 	defer _ = os.process_close(&child)
 	deadline := os.monotonic_nanoseconds() + foundation.HANG_BOUND
-	wait := temporal.Duration(foundation.HANG_BOUND) if sess == nil else temporal.Duration(0)
+	wait     := temporal.Duration(foundation.HANG_BOUND) if sess == nil else temporal.Duration(0)
+
 	for {
 		state, problem := os.process_wait(&child, wait)
 		if problem == .None do return state.success && (sess == nil || (!sess.exited && sess.failure_reason == ""))
@@ -1701,7 +1775,8 @@ machine_wait_viewer :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, command: 
 		}
 		qemu_session_poll_once(arena, sess, i32(min(SYS_POLL_WAIT_MS, (remaining + 999_999) / 1_000_000)))
 	}
-	_ = os.process_kill(&child)
+
+	_    = os.process_kill(&child)
 	_, _ = os.process_wait(&child, temporal.Duration(foundation.HANG_BOUND))
 	return false
 }
@@ -1710,29 +1785,31 @@ viewer_wait_revocation :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, cursor
 	// A disk persistence warning starts with the same count and text.
 	suffix :: " connections to services ended"
 	match := qemu_session_wait_for(arena, sess, suffix, cursor, timeout_ms, max(int)) or { return false }
-	end := qemu_session_wait_for(arena, sess, "\r", match, timeout_ms, max(int)) or { return false }
-	log := strings.to_string(&sess.com1_log)
+	end   := qemu_session_wait_for(arena, sess, "\r", match, timeout_ms, max(int)) or { return false }
+	log   := strings.to_string(&sess.com1_log)
 	start := cursor + strings.last_index_byte(log[cursor:match], '\n') + 1
 	prefix :: "[console] "
-	line := log[start:match-len(suffix)]
+	line := log[start:match - len(suffix)]
 	if end != match + 1 || len(line) <= len(prefix) || line[:len(prefix)] != prefix do return false
+
 	for digit in line[len(prefix):] {
 		if digit < '0' || digit > '9' do return false
 	}
+
 	return true
 }
 
 machine_viewer :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Options, port: u16, timeout_ms: i64) -> bool {
-	key := strings.to_lower(opts.positional[2], memory.arena_allocator(arena)) or { return false }
+	key     := strings.to_lower(opts.positional[2], memory.arena_allocator(arena)) or { return false }
 	control := opts.subcommand == "viewer_control"
-	use := "view_and_input" if control else "view"
-	allow := fmt_arena(arena, "remote_display_allow(\"{}\",\"{}\")", key, use) or { return false }
-	revoke := fmt_arena(arena, "remote_disallow(\"{}\")", key) or { return false }
+	use     := "view_and_input" if control else "view"
+	allow   := fmt_arena(arena, "remote_display_allow(\"{}\",\"{}\")", key, use) or { return false }
+	revoke  := fmt_arena(arena, "remote_disallow(\"{}\")", key) or { return false }
 	// Match the exact use after the eight padding bytes of the key head.
-	head := encoding.hex_encode(transmute([]u8)key[:16], false, memory.arena_allocator(arena)) or { return false }
-	uses := "view and input" if control else "view"
-	encoded := encoding.hex_encode(transmute([]u8)uses, false, memory.arena_allocator(arena)) or { return false }
-	grant := fmt_arena(arena, "{}n{}\r", head, encoded) or { return false }
+	head    := encoding.hex_encode(transmute([]u8) key[:16], false, memory.arena_allocator(arena)) or { return false }
+	uses    := "view and input" if control else "view"
+	encoded := encoding.hex_encode(transmute([]u8) uses, false, memory.arena_allocator(arena)) or { return false }
+	grant   := fmt_arena(arena, "{}n{}\r", head, encoded) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "start(\"network\")") do return false
 	cursor := qemu_session_wait_for(arena, sess, "[network] #00000000:087d70 ", 0, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, allow) do return false
@@ -1742,7 +1819,7 @@ machine_viewer :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Opti
 		_ = qmp_send_key_name(arena, sess, "backspace", false)
 	}
 	// A capture error must not stop the serial waits for cleanup.
-	capture_failure := sess.failure_reason
+	capture_failure    := sess.failure_reason
 	sess.failure_reason = ""
 	defer if capture_failure != "" {
 		if sess.failure_reason == "" {
@@ -1772,18 +1849,18 @@ source_build_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: 
 		source, pins: string
 		if git {
 			reference := "tag" if expected.git_tag else "branch"
-			source = fmt_arena(arena, "{}{}{}{}{}", `storage.write(0,"lexicon.lex","lexicon { inputs = { unused = git(\"https://unused.test/lib\"), lib = git(\"https://source.test/new\", `, reference, ` = \"main\") }, outputs = { default = recipe(module(blake3:`, builder, `), { lib = lib.tree }) } }")`) or { return false }
-			commit := "d74a94c0ef5d926c25bcbe0aca89cf7f18373342" if expected.build_case == .Wrong_Bytes else "d74a94c0ef5d926c25bcbe0aca89cf7f18373341"
-			tree := expected.archive_hash if expected.build_case == .Wrong_Tree else expected.tree_hash
-			pins = fmt_arena(arena, "{}{}{}{}{}{}{}", `storage.write(0,"pins.lex","{ lib = { address = \"https://source.test/new\", `, reference, ` = \"main\", commit = \"`, commit, `\", tree = blake3:`, tree, ` }, unused = 0 }")`) or { return false }
+			source     = fmt_arena(arena, "{}{}{}{}{}", `storage.write(0,"lexicon.lex","lexicon { inputs = { unused = git(\"https://unused.test/lib\"), lib = git(\"https://source.test/new\", `, reference, ` = \"main\") }, outputs = { default = recipe(module(blake3:`, builder, `), { lib = lib.tree }) } }")`) or { return false }
+			commit    := "d74a94c0ef5d926c25bcbe0aca89cf7f18373342" if expected.build_case == .Wrong_Bytes else "d74a94c0ef5d926c25bcbe0aca89cf7f18373341"
+			tree      := expected.archive_hash if expected.build_case == .Wrong_Tree else expected.tree_hash
+			pins       = fmt_arena(arena, "{}{}{}{}{}{}{}", `storage.write(0,"pins.lex","{ lib = { address = \"https://source.test/new\", `, reference, ` = \"main\", commit = \"`, commit, `\", tree = blake3:`, tree, ` }, unused = 0 }")`) or { return false }
 		} else {
-			input := `archive(\"https://source.test/source\", provenance = .Source)`
+			input   := `archive(\"https://source.test/source\", provenance = .Source)`
 			address := "https://source.test/source"
 			if expected.release_asset {
-				input = `github_release(\"owner/repo\", tag = \"v1\", file = \"tools.tar.gz\", provenance = .Source)`
+				input   = `github_release(\"owner/repo\", tag = \"v1\", file = \"tools.tar.gz\", provenance = .Source)`
 				address = "https://github.com/owner/repo/releases/download/v1/tools.tar.gz"
 			}
-			source = fmt_arena(arena, "{}{}{}{}{}", `storage.write(0,"lexicon.lex","lexicon { inputs = { unused = git(\"https://unused.test/lib\"), lib = `, input, ` }, outputs = { default = recipe(module(blake3:`, builder, `), { lib = lib.tree }) } }")`) or { return false }
+			source       = fmt_arena(arena, "{}{}{}{}{}", `storage.write(0,"lexicon.lex","lexicon { inputs = { unused = git(\"https://unused.test/lib\"), lib = `, input, ` }, outputs = { default = recipe(module(blake3:`, builder, `), { lib = lib.tree }) } }")`) or { return false }
 			bytes, tree := expected.archive_hash, expected.tree_hash
 			switch expected.build_case {
 			case .Valid:
@@ -1792,7 +1869,8 @@ source_build_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: 
 			}
 			pins = fmt_arena(arena, "{}{}{}{}{}{}{}", `storage.write(0,"pins.lex","{ lib = { address = \"`, address, `\", bytes = blake3:`, bytes, `, tree = blake3:`, tree, ` }, unused = 0 }")`) or { return false }
 		}
-		for line in ([3]string{`connect("storage")`, source, pins}) {
+
+		for line in ([3]string { `connect("storage")`, source, pins }) {
 			if !qmp_type_ascii_line(arena, sess, line) do return false
 		}
 	}
@@ -1800,12 +1878,12 @@ source_build_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: 
 	if !qmp_type_ascii_line(arena, sess, command) do return false
 	if expected.build_case == .Valid {
 		outcome := "[console]   outcome  cached" if offline else "[console]   outcome  built"
-		cursor := qemu_session_wait_for(arena, sess, outcome, 0, timeout_ms) or { print_session_failure(arena, "source build", sess); return false }
-		output := fmt_arena(arena, "[console]   output   {}", expected.build_hash) or { return false }
-		_ = qemu_session_wait_for(arena, sess, output, cursor, timeout_ms) or { print_session_failure(arena, "source build", sess); return false }
+		cursor  := qemu_session_wait_for(arena, sess, outcome, 0, timeout_ms) or { print_session_failure(arena, "source build", sess); return false }
+		output  := fmt_arena(arena, "[console]   output   {}", expected.build_hash) or { return false }
+		_        = qemu_session_wait_for(arena, sess, output, cursor, timeout_ms) or { print_session_failure(arena, "source build", sess); return false }
 	} else {
 		cursor := qemu_session_wait_for(arena, sess, "[console] error: recipes.fetch_git:" if git else "[console] error: recipes.fetch_pinned:", 0, timeout_ms) or { print_session_failure(arena, "source build", sess); return false }
-		_ = qemu_session_wait_for(arena, sess, "Data_Damaged", cursor, timeout_ms) or { print_session_failure(arena, "source build", sess); return false }
+		_       = qemu_session_wait_for(arena, sess, "Data_Damaged", cursor, timeout_ms) or { print_session_failure(arena, "source build", sess); return false }
 	}
 	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
 	if expected.build_case != .Valid {
@@ -1820,8 +1898,8 @@ source_build_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: 
 archive_pin_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, restored: bool, timeout_ms: i64) -> bool {
 	if !qmp_type_ascii_line(arena, sess, `start("archive_check")`) do return false
 	marker := "[archive_check] #00000000:f95d76\r" if restored else "[archive_check] #00000000:632fd6\r"
-	_ = qemu_session_wait_for(arena, sess, marker, 0, timeout_ms) or { print_session_failure(arena, "archive", sess); return false }
-	_ = qemu_session_wait_for(arena, sess, "[root] #00000000:41956a 01i01i617263686976655f636865636b", 0, timeout_ms) or { print_session_failure(arena, "archive", sess); return false }
+	_       = qemu_session_wait_for(arena, sess, marker, 0, timeout_ms) or { print_session_failure(arena, "archive", sess); return false }
+	_       = qemu_session_wait_for(arena, sess, "[root] #00000000:41956a 01i01i617263686976655f636865636b", 0, timeout_ms) or { print_session_failure(arena, "archive", sess); return false }
 	return true
 }
 
@@ -1829,21 +1907,23 @@ mozilla_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64
 	pin := mozilla_pin(arena) or { err_str("modustool: cannot read the NSS source pin\n"); return false }
 	address, hash := pin.address, pin.hash
 	if !qmp_type_ascii_line(arena, sess, `start("network")`) do return false
-	cursor := qemu_session_wait_for(arena, sess, "[network] #00000000:e3841e ", 0, timeout_ms) or { return false }
+	cursor  := qemu_session_wait_for(arena, sess, "[network] #00000000:e3841e ", 0, timeout_ms) or { return false }
 	command := fmt_arena(arena, `recipes.fetch_file("{}","{}")`, address, hash) or { return false }
 	if !qmp_type_ascii_line(arena, sess, command) do return false
 	marker := fmt_arena(arena, "[console]   archive_hash  {}\r", hash) or { return false }
-	_ = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
+	_       = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
 	out_fmt(arena, "modustool: verified Mozilla NSS source {}\n", hash)
-	field := "release_trust_store" if release else "trust_store"
+	field  := "release_trust_store" if release else "trust_store"
 	source := fmt_arena(arena, "{}{}{}{}{}", `storage.write(0,"lexicon.lex","lexicon { outputs = { default = declaration(blake3:`, catalog, `).catalog.`, field, ` } }")`) or { return false }
-	for line in ([3]string{`connect("storage")`, source, `recipes.build_lexicon("console","build_only")`}) {
+
+	for line in ([3]string { `connect("storage")`, source, `recipes.build_lexicon("console","build_only")` }) {
 		if !qmp_type_ascii_line(arena, sess, line) do return false
 	}
+
 	expected := mozilla_output(arena, pin) or { return false }
-	built := qemu_session_wait_for(arena, sess, "[console]   outcome  built", cursor, timeout_ms) or { return false }
-	output := fmt_arena(arena, "[console]   output   {}", expected) or { return false }
-	_ = qemu_session_wait_for(arena, sess, output, built, timeout_ms) or { return false }
+	built    := qemu_session_wait_for(arena, sess, "[console]   outcome  built", cursor, timeout_ms) or { return false }
+	output   := fmt_arena(arena, "[console]   output   {}", expected) or { return false }
+	_         = qemu_session_wait_for(arena, sess, output, built, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
 	disk := join_path(arena, work_dir, "data_disk.img") or { return false }
 	path := join_path(arena, work_dir, "mozilla.roots") or { return false }
@@ -1858,9 +1938,9 @@ mozilla_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64
 
 file_fetch_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: ^Dns_Peer_Https, cursor: int, timeout_ms: i64) -> bool {
 	if expected.scenario == .Wrong_File {
-		for bad in ([2]string{"xyz", "0000000000000000000000000000000000000000000000000000000000000000"}) {
+		for bad in ([2]string { "xyz", "0000000000000000000000000000000000000000000000000000000000000000" }) {
 			command := fmt_arena(arena, `recipes.fetch_file("https://source.test/source","{}")`, bad) or { return false }
-			start := len(strings.to_string(&sess.com1_log))
+			start   := len(strings.to_string(&sess.com1_log))
 			if !qmp_type_ascii_line(arena, sess, command) do return false
 			_ = qemu_session_wait_for(arena, sess, "[console]   outcome    Argument_Refused\r", start, timeout_ms) or { print_session_failure(arena, "fetch_file", sess); return false }
 		}
@@ -1875,7 +1955,7 @@ file_fetch_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: ^D
 
 archive_result :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: ^Dns_Peer_Https, cursor: int, timeout_ms: i64) -> bool {
 	record := fmt_arena(arena, "[console] Archive_Reference\r\n[console]   archive_hash  {}\r\n[console]   tree_hash     {}\r", expected.archive_hash, expected.tree_hash) or { return false }
-	_ = qemu_session_wait_for(arena, sess, record, cursor, timeout_ms) or { print_session_failure(arena, "fetch", sess); return false }
+	_       = qemu_session_wait_for(arena, sess, record, cursor, timeout_ms) or { print_session_failure(arena, "fetch", sess); return false }
 	return true
 }
 
@@ -1888,12 +1968,12 @@ machine_install :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) 
 	mark := memory.arena_mark(arena)
 	if _, _, ok := build_desktop_scenario_volume(arena, tc, payload, opts.release, opts.jobs, opts.clean, installed_path = opts.installed_path); !ok do return false
 	memory.arena_reset(arena, mark)
-	efi := read_file_bytes(arena, payload + "/BOOTX64.EFI") or { return false }
+	efi   := read_file_bytes(arena, payload + "/BOOTX64.EFI") or { return false }
 	image := read_file_bytes(arena, payload + "/boot_desktop.image") or { return false }
 	vol, count, ok := build_desktop_scenario_volume(arena, tc, producer, opts.release, opts.jobs, false, install_efi = efi, install_image = image)
 	if !ok do return false
 	_, disk_mib := install_sizes(len(efi), len(image))
-	disk_bytes := disk_mib << 20
+	disk_bytes  := disk_mib << 20
 	if !boot_desktop_volume(arena, tc, opts, producer, vol, count, start, install_bytes = disk_bytes, other_target = true) do return false
 	if !installed_blank(path, disk_bytes) do return false
 	out_str("modustool: [PASS] the signed installer refused a different disk without a write\n")
@@ -1913,7 +1993,7 @@ machine_install :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) 
 }
 
 run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, scenario: Https_Case = .Valid, tagged := false) -> bool {
-	t0 := os.monotonic_nanoseconds()
+	t0       := os.monotonic_nanoseconds()
 	work_dir := WORK_MACHINE_DIR + "/desktop"
 	ssh: Ssh_Check
 	if opts.subcommand == "ssh" {
@@ -1925,7 +2005,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	wifi_bundle, wifi_record: []u8
 	if opts.subcommand == "wifi" {
 		if len(opts.positional) != 3 do return false
-		work_dir = WORK_MACHINE_DIR + "/wifi"
+		work_dir    = WORK_MACHINE_DIR + "/wifi"
 		wifi_bundle = intel_wifi_bundle(arena, opts.positional[1]) or { return false }
 		wifi_record = read_image(arena, opts.positional[2], wifi_profile.SEALED_BYTES) or {
 			err_str("modustool: cannot read the sealed Intel Wi-Fi profile at its exact size\n")
@@ -1936,10 +2016,10 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	dns_peer: ^Dns_Peer
 	roots: []u8
 	git_fixture_tree := ""
-	git_build := opts.subcommand == "git_build"
-	release_asset := opts.subcommand == "github_release" || (opts.subcommand == "archive" && scenario == .Redirect)
-	source_build := git_build || opts.subcommand == "archive_build" || opts.subcommand == "github_release"
-	isolated_https := opts.subcommand == "origin" || opts.subcommand == "https" || opts.subcommand == "https_refusals" || opts.subcommand == "fetch" || opts.subcommand == "archive" || source_build || opts.subcommand == "fetch_file" || opts.subcommand == "git_wire" || opts.subcommand == "git_pin"
+	git_build        := opts.subcommand == "git_build"
+	release_asset    := opts.subcommand == "github_release" || (opts.subcommand == "archive" && scenario == .Redirect)
+	source_build     := git_build || opts.subcommand == "archive_build" || opts.subcommand == "github_release"
+	isolated_https   := opts.subcommand == "origin" || opts.subcommand == "https" || opts.subcommand == "https_refusals" || opts.subcommand == "fetch" || opts.subcommand == "archive" || source_build || opts.subcommand == "fetch_file" || opts.subcommand == "git_wire" || opts.subcommand == "git_pin"
 	if opts.subcommand == "dns" || opts.subcommand == "remote_window" || isolated_https {
 		if !dns_peer_open(&peer) do return false
 		dns_peer = &peer
@@ -1953,14 +2033,14 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			if !git_peer(arena, dns_peer.https, opts.subcommand == "git_pin", tagged = tagged) do return false
 			if scenario == .Foreign_Redirect {
 				dns_peer.https.git_responses[0] = "HTTP/1.1 301 Moved Permanently\r\nLocation: https://assets.test/new/info/refs?service=git-upload-pack\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-				dns_peer.https.git_exchanges = 1
+				dns_peer.https.git_exchanges    = 1
 			}
 			git_fixture_tree = dns_peer.https.tree_hash
 		}
 	}
 	host := "github.com" if release_asset else "source.test"
 	if opts.subcommand == "github" || opts.subcommand == "github_asset" || opts.subcommand == "git" || opts.subcommand == "mozilla" {
-		host = "raw.githubusercontent.com" if opts.subcommand == "mozilla" else "github.com"
+		host  = "raw.githubusercontent.com" if opts.subcommand == "mozilla" else "github.com"
 		roots = mozilla_roots(arena) or { return false }
 		if len(roots) == 0 do return false
 	}
@@ -1970,18 +2050,20 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if !vok do return false
 	if opts.subcommand == "store_growth" {
 		disk := join_path(arena, work_dir, "data_disk.img") or { return false }
+
 		// Compare the standard test disk with a disk twice its size.
-		for bytes in ([2]int{64 << 20, 128 << 20}) {
+		for bytes in ([2]int { 64 << 20, 128 << 20 }) {
 			if !create_zero_disk(disk, bytes) do return false
 			if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, disks = .Existing_Data, store_bytes = bytes) do return false
 		}
+
 		return true
 	}
 	if opts.subcommand == "target" && !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, other_target = true) do return false
 	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer, development = development, ssh = &ssh, includes_wad = includes_wad) do return false
 	if opts.subcommand != "fetch" && opts.subcommand != "archive" && !source_build && opts.subcommand != "fetch_file" && opts.subcommand != "git_pin" do return true
 	if source_build {
-		for item in ([3]Archive_Build_Case{.Wrong_Bytes, .Wrong_Tree, .Valid}) {
+		for item in ([3]Archive_Build_Case { .Wrong_Bytes, .Wrong_Tree, .Valid }) {
 			other: Dns_Peer
 			if !dns_peer_open(&other) do return false
 			defer dns_peer_close(&other)
@@ -2006,10 +2088,10 @@ run_native_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Option
 		if !run_machine_stages(arena, tc, opts) do return false
 		memory.arena_reset(arena, mark)
 	}
-	mark := memory.arena_mark(arena)
+	mark   := memory.arena_mark(arena)
 	driver := read_file_bytes(arena, WORK_MACHINE_DIR + "/stages/scratch_disk.img") or { return false }
 	if len(driver) == 0 do return false
-	rebuild := Desktop_Rebuild{driver = driver}
+	rebuild := Desktop_Rebuild {driver = driver}
 	folder :: WORK_MACHINE_DIR + "/native_desktop"
 	includes_wad: bool
 	_, count, ready := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, &rebuild, includes_wad = &includes_wad)
@@ -2017,21 +2099,21 @@ run_native_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Option
 	// Each machine owns its input files. Keep no arena pointers across boots.
 	memory.arena_reset(arena, mark)
 	producer :: folder + "/producer"
-	probe := read_file_bytes(arena, folder + "/formula_probe.module") or { return false }
+	probe  := read_file_bytes(arena, folder + "/formula_probe.module") or { return false }
 	target := read_file_bytes(arena, folder + "/boot_desktop.image") or { return false }
 	// The producer needs only the disk size until it finishes writing.
 	reference_path :: folder + "/boot_desktop_volume.img"
-	file := os.open(reference_path, {.Read}) or { return false }
+	file := os.open(reference_path, { .Read }) or { return false }
 	defer _ = os.close(file)
-	length := os.file_size(file) or { return false }
-	size := int(length)
+	length     := os.file_size(file) or { return false }
+	size       := int(length)
 	vol, _, ok := build_console_scenario_volume(arena, tc, producer, opts.release, opts.jobs, false, desktop_probe = {"formula_probe", probe}, desktop_reference = target)
 	if !ok || !boot_console_volume(arena, tc, opts, producer, vol, "26624", count, size) do return false
 	first :: producer + "/scratch_disk.img"
 	second :: folder + "/scratch_disk.img"
 	memory.arena_reset(arena, mark)
 	reference := read_file_bytes(arena, reference_path) or { return false }
-	disk := read_file_bytes(arena, first) or { return false }
+	disk      := read_file_bytes(arena, first) or { return false }
 	if !memory.bytes_equal(disk, reference) {
 		err_str("modustool: the native disk differs from the desktop reference\n")
 		return false
@@ -2039,7 +2121,7 @@ run_native_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Option
 	out_fmt(arena, "modustool: booting {} desktop bytes written by modus\n", size)
 	memory.arena_reset(arena, mark)
 	if !boot_desktop_volume(arena, tc, opts, folder, first, count, start, size) do return false
-	first_bytes := read_file_bytes(arena, first) or { return false }
+	first_bytes  := read_file_bytes(arena, first) or { return false }
 	second_bytes := read_file_bytes(arena, second) or { return false }
 	if !memory.bytes_equal(first_bytes, second_bytes) {
 		err_str("modustool: the second desktop disk differs from the first\n")
@@ -2064,31 +2146,36 @@ check_kino :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string, st
 	if !qmp_input(arena, sess, `{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"e"}}}`) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[kino] Kino view E1M1 pitch 120 height", cursor, timeout_ms) or { return false }
 	if !capture_application(arena, sess, folder, "kino_rise") do return false
-	if !qmp_tap_keys(arena, sess, []string{"r"}) do return false
+	if !qmp_tap_keys(arena, sess, []string { "r" }) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[kino] Kino view E1M1 pitch 0 height 41", cursor, timeout_ms) or { return false }
-	if !capture_application(arena, sess, folder, "kino_reset") || !kino_view_check(arena,folder) do return false
-	if !qmp_tap_keys(arena, sess, []string{"tab"}) do return false
+	if !capture_application(arena, sess, folder, "kino_reset") || !kino_view_check(arena, folder) do return false
+	if !qmp_tap_keys(arena, sess, []string { "tab" }) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[kino] Kino view E1M2", cursor, timeout_ms) or { return false }
 	if !capture_application(arena, sess, folder, "kino_second") do return false
+
 	// The pinned archive has four episodes of nine maps. Include wraparound.
-	for index in 2 ..= 36 {
-		if !qmp_tap_keys(arena, sess, []string{"tab"}) do return false
-		expected := fmt_arena(arena, "[kino] Kino view E{}M{}", index%36/9+1, index%9+1) or { return false }
+	for index in 2..=36 {
+		if !qmp_tap_keys(arena, sess, []string { "tab" }) do return false
+		expected := fmt_arena(arena, "[kino] Kino view E{}M{}", index % 36 / 9 + 1, index % 9 + 1) or { return false }
 		cursor = qemu_session_wait_for(arena, sess, expected, cursor, timeout_ms) or {
 			err_fmt(arena, "modustool: missing {}\n", expected)
 			return false
 		}
 	}
+
 	if !qmp_send_key_name(arena, sess, "meta_l", false) do return false
 	_ = qemu_session_wait_for(arena, sess, "[kino] Kino capture 0", cursor, timeout_ms) or { return false }
 	return true
 }
+
 check_gameplay :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string, start: int, timeout_ms: i64) -> bool {
 	// The first presentation can belong to the startup wipe.
 	cursor := qemu_session_wait_for(arena, sess, "[doom] Ready for input", start, timeout_ms) or { return false }
+
 	for key in (string.["esc", "ret", "ret", "ret"]) {
 		if !qmp_send_key_name(arena, sess, key, false) do return false
 	}
+
 	cursor = qemu_session_wait_for(arena, sess, "[doom] #00000000:8aa449 7363656e65203132383078383030", cursor, timeout_ms) or {
 		print_session_failure(arena, "doom", sess)
 		_ = capture_application(arena, sess, folder, "menu")
@@ -2097,6 +2184,7 @@ check_gameplay :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string
 	// Every measurement follows a completed presentation. Use progress
 	// markers instead of assuming a frame rate on the host.
 	frame :: "[doom] #00000000:926465 "
+
 	for name, index in (string.["level", "up", "down", "center"]) {
 		if index == 1 {
 			if !qmp_input(arena, sess, `{"type":"rel","data":{"axis":"x","value":160}}`) do return false
@@ -2115,6 +2203,7 @@ check_gameplay :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string
 		cursor = qemu_session_wait_for(arena, sess, frame, cursor, timeout_ms) or { return false }
 		if !capture_application(arena, sess, folder, name) do return false
 	}
+
 	if !qmp_send_key_name(arena, sess, "meta_l", false) do return false
 	_ = qemu_session_wait_for(arena, sess, "[doom] #00000000:3cee78 72656c6561736564", cursor, timeout_ms) or {
 		print_session_failure(arena, "doom", sess)
@@ -2127,17 +2216,18 @@ qmp_tap_keys :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, keys: []string) 
 	for key in keys {
 		if !qmp_send_key_name(arena, sess, key, false) do return false
 	}
+
 	return true
 }
 
 qmp_input :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, event: string) -> bool {
 	prefix :: `{"execute":"input-send-event","arguments":{"events":[`
 	message := fmt_arena(arena, "{}{}{}", prefix, event, "]}}\r\n") or { return false }
-	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)message) != .None do return false
+	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8) message) != .None do return false
 	return qmp_action_reply(arena, sess, "desktop input")
 }
 
-Linux_Pointer_Action :: enum {Press, Drag, Release, Wheel}
+Linux_Pointer_Action :: enum { Press, Drag, Release, Wheel }
 
 linux_pointer_action :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, action: Linux_Pointer_Action) -> bool {
 	// The third tile covers the right quarter. Drag across its midpoint.
@@ -2163,7 +2253,7 @@ Linux_Check :: enum {
 
 run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, check: Linux_Check) -> bool {
 	graphical := check != .Shell
-	chromium := check == .Chromium
+	chromium  := check == .Chromium
 	if strings.contains(strings.to_string(&sess.com1_log), "svm           off:") {
 		err_str("modustool: the Linux guest needs nested AMD SVM\n")
 		return false
@@ -2185,17 +2275,17 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 	if graphical {
 		if chromium {
 			for command, index in (string.[
-				"cd /tmp",
-				"echo '<body bgcolor=222222 text=white' > keys.html",
-				"echo 'onmousedown=document.bgColor=234567' >> keys.html",
-				"echo 'onmousemove=\"if(event.buttons===1&&event.clientX>200)document.bgColor=345678\"' >> keys.html",
-				"echo 'onmouseup=document.bgColor=456789' >> keys.html",
-				"echo 'onwheel=\"if(event.deltaY>0)document.bgColor=567890\">' >> keys.html",
-				"echo '<h2>Keyboard test</h2>' >> keys.html",
-				"echo '<input autofocus onfocus=document.bgColor=153647' >> keys.html",
-				"echo 'oninput=if(this.value===\"1234\")document.bgColor=123456>' >> keys.html",
-			]) {
-				text := fmt_arena(arena, "{} && echo done{}", command, index) or { return false }
+					"cd /tmp",
+					"echo '<body bgcolor=222222 text=white' > keys.html",
+					"echo 'onmousedown=document.bgColor=234567' >> keys.html",
+					"echo 'onmousemove=\"if(event.buttons===1&&event.clientX>200)document.bgColor=345678\"' >> keys.html",
+					"echo 'onmouseup=document.bgColor=456789' >> keys.html",
+					"echo 'onwheel=\"if(event.deltaY>0)document.bgColor=567890\">' >> keys.html",
+					"echo '<h2>Keyboard test</h2>' >> keys.html",
+					"echo '<input autofocus onfocus=document.bgColor=153647' >> keys.html",
+					"echo 'oninput=if(this.value===\"1234\")document.bgColor=123456>' >> keys.html",
+				]) {
+				text   := fmt_arena(arena, "{} && echo done{}", command, index) or { return false }
 				marker := fmt_arena(arena, "[linux] #00000000:8bd899 646f6e653{}\r", index) or { return false }
 				if !qmp_type_ascii_line(arena, sess, text) do return false
 				cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms, max(int)) or {
@@ -2203,18 +2293,19 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 					return false
 				}
 			}
+
 			if !qmp_type_ascii_line(arena, sess, "modus-browser file:///tmp/keys.html; echo cage-exit=$?") do return false
 		} else {
 			for command, index in (string.[
-				`echo 'stty -echo; printf "\033[?1002h\033[?1006h"' > /tmp/seat`,
-				`echo 'echo Wayland on modus' >> /tmp/seat`,
-				`echo 'read -r line; echo "$line" > /dev/hvc0' >> /tmp/seat`,
-				`echo 'while read -r -N 1 c; do' >> /tmp/seat`,
-				`echo 'if test "$c" = M -o "$c" = m; then' >> /tmp/seat`,
-				`echo 'echo "$c${report:2}" > /dev/hvc0; report=' >> /tmp/seat`,
-				`echo 'else report="$report$c"; fi; done' >> /tmp/seat`,
-			]) {
-				text := fmt_arena(arena, "{} && echo done{}", command, index) or { return false }
+					`echo 'stty -echo; printf "\033[?1002h\033[?1006h"' > /tmp/seat`,
+					`echo 'echo Wayland on modus' >> /tmp/seat`,
+					`echo 'read -r line; echo "$line" > /dev/hvc0' >> /tmp/seat`,
+					`echo 'while read -r -N 1 c; do' >> /tmp/seat`,
+					`echo 'if test "$c" = M -o "$c" = m; then' >> /tmp/seat`,
+					`echo 'echo "$c${report:2}" > /dev/hvc0; report=' >> /tmp/seat`,
+					`echo 'else report="$report$c"; fi; done' >> /tmp/seat`,
+				]) {
+				text   := fmt_arena(arena, "{} && echo done{}", command, index) or { return false }
 				marker := fmt_arena(arena, "[linux] #00000000:8bd899 646f6e653{}\r", index) or { return false }
 				if !qmp_type_ascii_line(arena, sess, text) do return false
 				cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms, max(int)) or {
@@ -2222,22 +2313,25 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 					return false
 				}
 			}
+
 			if !qmp_type_ascii_line(arena, sess, "modus-foot -o colors-dark.background=153647 bash /tmp/seat") do return false
 		}
-		title := "4368726f6d69756d20284c696e757829" if chromium else "466f6f7420284c696e757829"
+		title  := "4368726f6d69756d20284c696e757829" if chromium else "466f6f7420284c696e757829"
 		opened := fmt_arena(arena, "[compositor] #00000000:087d70 {}", title) or { return false }
 		cursor = qemu_session_wait_for(arena, sess, opened, cursor, timeout_ms) or {
 			print_session_failure(arena, "linux_graphics", sess)
 			return false
 		}
 		folder := screenshot_folder(arena) or { return false }
-		names := string.["linux", "input", "press", "drag", "release", "wheel"]
+		names  := string.["linux", "input", "press", "drag", "release", "wheel"]
+
 		for background, stage in (([3]u8).[
-			{0x15, 0x36, 0x47}, {0x12, 0x34, 0x56}, {0x23, 0x45, 0x67},
-			{0x34, 0x56, 0x78}, {0x45, 0x67, 0x89}, {0x56, 0x78, 0x90},
-		]) {
+				{0x15, 0x36, 0x47}, {0x12, 0x34, 0x56}, {0x23, 0x45, 0x67},
+				{0x34, 0x56, 0x78}, {0x45, 0x67, 0x89}, {0x56, 0x78, 0x90},
+			]) {
 			if stage == 1 {
 				if !chromium do break
+
 				for key in (string.["1", "2", "3", "4"]) {
 					if !qmp_send_key_name(arena, sess, key, false) do return false
 				}
@@ -2245,6 +2339,7 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 			actions := Linux_Pointer_Action.[.Press, .Drag, .Release, .Wheel]
 			if stage >= 2 && !linux_pointer_action(arena, sess, actions[stage - 2]) do return false
 			deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
+
 			for {
 				visible := false
 				if !capture_application(arena, sess, folder, names[stage], background, &visible) do return false
@@ -2254,10 +2349,12 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 					return false
 				}
 			}
+
 			if stage == 0 {
 				// Visit the Linux terminal and return to the client before typing.
 				cursor = len(strings.to_string(&sess.com1_log))
-				for target in ([2]string{"6c696e7578", title}) {
+
+				for target in ([2]string { "6c696e7578", title }) {
 					if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
 					focused := fmt_arena(arena, "[compositor] #00000000:ef08a6 {}", target) or { return false }
 					cursor = qemu_session_wait_for(arena, sess, focused, cursor, timeout_ms) or {
@@ -2265,8 +2362,9 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 						return false
 					}
 				}
+
 				// Each size change must produce a new client frame.
-				for _ in 0 ..< 2 {
+				for _ in 0..<2 {
 					cursor = len(strings.to_string(&sess.com1_log))
 					if !qmp_send_key_combo(arena, sess, "alt", "f") do return false
 					_ = qemu_session_wait_for(arena, sess, "[linux] display:", cursor, timeout_ms) or {
@@ -2276,6 +2374,7 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 				}
 			}
 		}
+
 		if chromium do out_str("modustool: [PASS] Chromium accepted typing, press, drag, release and wheel input\n")
 		else {
 			if !qmp_type_ascii_line(arena, sess, "1234") do return false
@@ -2283,12 +2382,13 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 				print_session_failure(arena, "linux_graphics", sess)
 				return false
 			}
+
 			// Foot reports SGR mouse events as ESC [ < code ; column ; row M.
 			// Put the final M or m first and omit ESC [ so the console does not consume the report.
 			for action in Linux_Pointer_Action {
-				prefix := ([Linux_Pointer_Action]string{
-					.Press = "4d3c303b", .Drag = "4d3c33323b", .Release = "6d3c303b", .Wheel = "4d3c36353b",
-				})[action]
+				prefix := ([Linux_Pointer_Action]string {
+						.Press = "4d3c303b", .Drag = "4d3c33323b", .Release = "6d3c303b", .Wheel = "4d3c36353b",
+					})[action]
 				if !linux_pointer_action(arena, sess, action) do return false
 				marker := fmt_arena(arena, "[linux] #00000000:8bd899 {}", prefix) or { return false }
 				cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms, max(int)) or {
@@ -2296,6 +2396,7 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 					return false
 				}
 			}
+
 			out_str("modustool: [PASS] Foot returned 1234 and four mouse reports over hvc0\n")
 		}
 	}
@@ -2310,6 +2411,7 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 	out_str("modustool: [PASS] machine linux: automatic login, uname on hvc0, clean shutdown\n")
 	return true
 }
+
 notes_close_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
 	cursor := qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, `start("notes")`) do return false
@@ -2322,25 +2424,25 @@ notes_close_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms:
 	prompt :: "[compositor] #00000000:1f92fd\r"
 	cursor = qemu_session_wait_for(arena, sess, prompt, cursor, timeout_ms) or { return false }
 	// Retry must attempt another write before the next dialog.
-	if !qmp_tap_keys(arena, sess, []string{"tab", "ret"}) do return false
+	if !qmp_tap_keys(arena, sess, []string { "tab", "ret" }) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[notes] #00000000:87cf9d ", cursor, timeout_ms) or { return false }
 	cursor = qemu_session_wait_for(arena, sess, prompt, cursor, timeout_ms) or { return false }
 	// Return must restore focus and consume both edges of Enter.
-	if !qmp_tap_keys(arena, sess, []string{"ret", "b"}) do return false
+	if !qmp_tap_keys(arena, sess, []string { "ret", "b" }) do return false
 	cursor = qemu_session_wait_for(arena, sess, " bytes 2\r", cursor, timeout_ms, max(int)) or { return false }
 	if !qmp_send_key_combo(arena, sess, "alt", "q", true) do return false
 	cursor = qemu_session_wait_for(arena, sess, prompt, cursor, timeout_ms) or { return false }
-	if !qmp_tap_keys(arena, sess, []string{"left", "ret"}) do return false
+	if !qmp_tap_keys(arena, sess, []string { "left", "ret" }) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[root] #00000000:87cf9d 02i6e6f746573", cursor, timeout_ms) or { return false }
-	_ = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture of 1532x816", cursor, timeout_ms) or { return false }
+	_      = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture of 1532x816", cursor, timeout_ms) or { return false }
 	out_str("modustool: [PASS] Notes retried, returned to the two-byte draft and closed without saving\n")
 	if !qmp_type_ascii_line(arena, sess, `start("close_unanswered")`) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:087d70 636c6f73655f756e616e737765726564", cursor, timeout_ms) or { return false }
 	if !qmp_send_key_combo(arena, sess, "alt", "q", true) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[close_unanswered] #00000000:632fd6\r", cursor, timeout_ms) or { return false }
 	cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:346584 8813l636c6f73655f756e616e737765726564", cursor, timeout_ms) or { return false }
-	_ = qemu_session_wait_for(arena, sess, "[root] #00000000:87cf9d 02i636c6f73655f756e616e737765726564", cursor, timeout_ms) or { return false }
-	_ = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture of 1532x816", cursor, timeout_ms) or { return false }
+	_      = qemu_session_wait_for(arena, sess, "[root] #00000000:87cf9d 02i636c6f73655f756e616e737765726564", cursor, timeout_ms) or { return false }
+	_      = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture of 1532x816", cursor, timeout_ms) or { return false }
 	out_str("modustool: [PASS] stopped the window that did not answer\n")
 	return qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
 }
@@ -2350,50 +2452,60 @@ notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_
 	_ = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "start(\"notes\")") do return false
 	cursor := qemu_session_wait_for(arena, sess, "[notes] #00000000:632fd6", 0, timeout_ms) or { return false }
-	cursor = qemu_session_wait_for(arena, sess, "[notes] display: notes: the first picture of 764x816", 0, timeout_ms) or { return false }
+	cursor  = qemu_session_wait_for(arena, sess, "[notes] display: notes: the first picture of 764x816", 0, timeout_ms) or { return false }
 	if !qmp_send_key_name(arena, sess, "f3", false) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[notes] Response measures on", cursor, timeout_ms) or { return false }
+
 	// Distinct rows force visible damage when the viewport moves.
 	// Eighty three-digit lines with newlines also exercise an input burst.
-	for index in 100 ..< 180 {
+	for index in 100..<180 {
 		line := fmt_arena(arena, "{}", index) or { return false }
 		if !qmp_type_ascii_line(arena, sess, line) do return false
 	}
-	for bytes in 320 ..< 328 {
+
+	for bytes in 320..<328 {
 		if bytes > 320 && !qmp_send_key_name(arena, sess, "x", false) do return false
 		marker := fmt_arena(arena, " bytes {}\r", bytes) or { return false }
-		cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms, max(int)) or { return false }
+		cursor  = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms, max(int)) or { return false }
 	}
+
 	if !qmp_input(arena, sess, `{"type":"abs","data":{"axis":"x","value":26300}},{"type":"abs","data":{"axis":"y","value":16000}}`) do return false
-	for _ in 0 ..< 7 {
+
+	for _ in 0..<7 {
 		if !qmp_input(arena, sess, `{"type":"btn","data":{"button":"wheel-up","down":true}},{"type":"btn","data":{"button":"wheel-up","down":false}}`) do return false
 		cursor = qemu_session_wait_for(arena, sess, "[notes] Response scroll ", cursor, timeout_ms) or { return false }
 	}
-	for _ in 0 ..< 7 {
-		for size in ([2]string{"1532x816", "764x816"}) {
+
+	for _ in 0..<7 {
+		for size in ([2]string { "1532x816", "764x816" }) {
 			if !qmp_send_key_combo(arena, sess, "alt", "f") do return false
 			frame := fmt_arena(arena, "[notes] display: notes: the first picture of {} after a resize", size) or { return false }
 			cursor = qemu_session_wait_for(arena, sess, frame, cursor, timeout_ms) or { return false }
 			cursor = qemu_session_wait_for(arena, sess, "[notes] Response resize ", cursor, timeout_ms) or { return false }
 		}
 	}
+
 	// Nine doublings take the 80 lines past both inline capacities.
 	bytes := 327
-	for _ in 0 ..< 9 {
+
+	for _ in 0..<9 {
 		if !qmp_send_key_combo(arena, sess, "ctrl", "a") || !qmp_send_key_combo(arena, sess, "ctrl", "c") do return false
 		copied := fmt_arena(arena, "[notes] Response copied {}\r", bytes) or { return false }
-		cursor = qemu_session_wait_for(arena, sess, copied, cursor, timeout_ms) or { return false }
+		cursor  = qemu_session_wait_for(arena, sess, copied, cursor, timeout_ms) or { return false }
 		if !qmp_send_key_name(arena, sess, "right", false) || !qmp_send_key_combo(arena, sess, "ctrl", "v") do return false
-		bytes *= 2
+		bytes  *= 2
 		pasted := fmt_arena(arena, "[notes] Response pasted total {}\r", bytes) or { return false }
-		cursor = qemu_session_wait_for(arena, sess, pasted, cursor, timeout_ms) or { return false }
+		cursor  = qemu_session_wait_for(arena, sess, pasted, cursor, timeout_ms) or { return false }
 	}
-	for position in ([2]string{"end", "home"}) {
+
+	for position in ([2]string { "end", "home" }) {
 		if position == "home" && !qmp_send_key_combo(arena, sess, "ctrl", "home") do return false
-		for sample in 0 ..< 7 {
+
+		for sample in 0..<7 {
 			if position == "home" && sample == 1 {
 				wrapped := fmt_arena(arena, "[notes] Response wrapped {} lines 40961\r", bytes) or { return false }
-				for size in ([2]string{"1532x816", "764x816"}) {
+
+				for size in ([2]string { "1532x816", "764x816" }) {
 					if !qmp_send_key_combo(arena, sess, "alt", "f") do return false
 					frame := fmt_arena(arena, "[notes] display: notes: the first picture of {} after a resize", size) or { return false }
 					cursor = qemu_session_wait_for(arena, sess, frame, cursor, timeout_ms) or { return false }
@@ -2401,27 +2513,30 @@ notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_
 				}
 			}
 			if !qmp_send_key_name(arena, sess, "x", false) do return false
-			bytes += 1
+			bytes  += 1
 			marker := fmt_arena(arena, " bytes {}\r", bytes) or { return false }
-			cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
+			cursor  = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
 		}
 	}
+
 	saved := fmt_arena(arena, "[notes] Response saved {}\r", bytes) or { return false }
 	cursor = qemu_session_wait_for(arena, sess, saved, cursor, timeout_ms) or { return false }
 	if !qmp_send_key_combo(arena, sess, "ctrl", "n") do return false
 	cursor = qemu_session_wait_for(arena, sess, "[notes] #00000000:6231ea 02\r", cursor, timeout_ms) or { return false }
-	for key, index in ([2]string{"pgup", "h"}) {
+
+	for key, index in ([2]string { "pgup", "h" }) {
 		if index == 1 {
 			if !qmp_input(arena, sess, `{"type":"btn","data":{"button":"wheel-down","down":true}},{"type":"btn","data":{"button":"wheel-down","down":false}}`) do return false
 			cursor = qemu_session_wait_for(arena, sess, "[notes] Response scroll ", cursor, timeout_ms) or { return false }
 		}
 		if !qmp_send_key_combo(arena, sess, "ctrl", key) do return false
 		marker := fmt_arena(arena, "[notes] Response {} {} lines 40961\r", "loaded" if index == 0 else "preview", bytes) or { return false }
-		cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
+		cursor  = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
 	}
+
 	if !qmp_send_key_name(arena, sess, "esc", false) do return false
 	resumed := fmt_arena(arena, "[notes] Response resumed {} row 3\r", bytes) or { return false }
-	cursor = qemu_session_wait_for(arena, sess, resumed, cursor, timeout_ms) or { return false }
+	cursor   = qemu_session_wait_for(arena, sess, resumed, cursor, timeout_ms) or { return false }
 	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
 	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "shutdown()") || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
@@ -2432,17 +2547,17 @@ notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_
 power_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, run: ^Power_Run) -> bool {
 	cursor := qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "start(\"persistence_check\")") do return false
-	note := "" if run.expected == 0 else "a"
+	note   := "" if run.expected == 0 else "a"
 	marker := fmt_arena(arena, "[persistence_check] Opened count {} note {}.\r", run.expected, note) or { return false }
-	cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
+	cursor  = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
 	if run.expected == 0 {
-		if !qmp_tap_keys(arena, sess, []string{"a", "f3"}) do return false
-		cursor = qemu_session_wait_for(arena, sess, "[persistence_check] Kept count 1", cursor, timeout_ms) or { return false }
-		run.first = power_boundary() or { return false }
+		if !qmp_tap_keys(arena, sess, []string { "a", "f3" }) do return false
+		cursor     = qemu_session_wait_for(arena, sess, "[persistence_check] Kept count 1", cursor, timeout_ms) or { return false }
+		run.first  = power_boundary() or { return false }
 		run.before = read_file_bytes(arena, POWER_DISK) or { return false }
 		if !qmp_send_key_name(arena, sess, "f3", false) do return false
-		cursor = qemu_session_wait_for(arena, sess, "[persistence_check] Kept count 2", cursor, timeout_ms) or { return false }
-		run.end = power_boundary() or { return false }
+		cursor    = qemu_session_wait_for(arena, sess, "[persistence_check] Kept count 2", cursor, timeout_ms) or { return false }
+		run.end   = power_boundary() or { return false }
 		run.after = read_file_bytes(arena, POWER_DISK) or { return false }
 	}
 	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
@@ -2458,54 +2573,55 @@ window_actions :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, name: string, 
 		cursor = machine_fact(arena, sess, "[assistant] #", "01m6c6973742077696e646f7773", cursor, timeout_ms) or { return start, false }
 		cursor = qemu_session_wait_for(arena, sess, "[assistant] #00000000:e30971 ", cursor, timeout_ms) or { return start, false }
 	case "clock":
-		if !qmp_tap_keys(arena, sess, []string{"2", "spc"}) do return start, false
+		if !qmp_tap_keys(arena, sess, []string { "2", "spc" }) do return start, false
 		cursor = qemu_session_wait_for(arena, sess, "[clock] #00000000:9abd6d\r", cursor, timeout_ms) or { return start, false }
-		if !qmp_tap_keys(arena, sess, []string{"l", "spc"}) do return start, false
+		if !qmp_tap_keys(arena, sess, []string { "l", "spc" }) do return start, false
 		cursor = qemu_session_wait_for(arena, sess, "[clock] #00000000:58efd7", cursor, timeout_ms) or { return start, false }
 	case "files":
 		if !qmp_send_key_combo(arena, sess, "ctrl", "n") || !qmp_type_ascii_line(arena, sess, "sample") do return start, false
 		cursor = qemu_session_wait_for(arena, sess, "[files] #00000000:3cee78 01\r", cursor, timeout_ms) or { return start, false }
-		if !qmp_send_key_combo(arena, sess, "ctrl", "d") || !qmp_tap_keys(arena, sess, []string{"ret"}) do return start, false
+		if !qmp_send_key_combo(arena, sess, "ctrl", "d") || !qmp_tap_keys(arena, sess, []string { "ret" }) do return start, false
 		cursor = qemu_session_wait_for(arena, sess, "[files] #00000000:3cee78\r", cursor, timeout_ms) or { return start, false }
 	case "code":
-		if !qmp_tap_keys(arena, sess, []string{"f2", "x", "ret"}) do return start, false
+		if !qmp_tap_keys(arena, sess, []string { "f2", "x", "ret" }) do return start, false
 		cursor = machine_fact(arena, sess, "[code] #", "636f6d707574655f73756d78", cursor, timeout_ms) or { return start, false }
-		if !qmp_tap_keys(arena, sess, []string{"f2", "backspace", "ret"}) do return start, false
+		if !qmp_tap_keys(arena, sess, []string { "f2", "backspace", "ret" }) do return start, false
 		cursor = machine_fact(arena, sess, "[code] #", "636f6d707574655f73756d", cursor, timeout_ms) or { return start, false }
 	case "edit":
 		if !qmp_type_ascii_line(arena, sess, "first") || !qmp_send_key_combo(arena, sess, "ctrl", "g") do return start, false
 		if !qmp_type_ascii_line(arena, sess, "2") do return start, false
 		cursor = machine_fact(arena, sess, "[edit] #", "02", cursor, timeout_ms) or { return start, false }
 	case "grants":
-		if !qmp_tap_keys(arena, sess, []string{"slash"}) do return start, false
+		if !qmp_tap_keys(arena, sess, []string { "slash" }) do return start, false
 		filter :: "[grants] #00000000:8bd899 "
 		first := qemu_session_wait_for(arena, sess, filter, cursor, timeout_ms) or { return start, false }
 		cursor = qemu_session_wait_for(arena, sess, "\r", first, timeout_ms, max(int)) or { return start, false }
 		// The number of grants depends on the plan. Escape must restore the same view.
 		restored := fmt_arena(arena, "{}{}", filter, strings.to_string(&sess.com1_log)[first:cursor]) or { return start, false }
-		if !qmp_tap_keys(arena, sess, []string{"z", "z", "z"}) do return start, false
+		if !qmp_tap_keys(arena, sess, []string { "z", "z", "z" }) do return start, false
 		cursor = qemu_session_wait_for(arena, sess, filter + "n", cursor, timeout_ms) or { return start, false }
-		if !qmp_tap_keys(arena, sess, []string{"esc"}) do return start, false
+		if !qmp_tap_keys(arena, sess, []string { "esc" }) do return start, false
 		cursor = qemu_session_wait_for(arena, sess, restored, cursor, timeout_ms) or { return start, false }
 	case "gears":
-		if !qmp_tap_keys(arena, sess, []string{"spc"}) do return start, false
+		if !qmp_tap_keys(arena, sess, []string { "spc" }) do return start, false
 		cursor = qemu_session_wait_for(arena, sess, "[gears] #00000000:632fd6\r", cursor, timeout_ms) or { return start, false }
-		if !qmp_tap_keys(arena, sess, []string{"right", "spc"}) do return start, false
+		if !qmp_tap_keys(arena, sess, []string { "right", "spc" }) do return start, false
 		cursor = qemu_session_wait_for(arena, sess, "[gears] #00000000:f95d76\r", cursor, timeout_ms) or { return start, false }
 	case "trame_demo":
 		// Trame moves focus at the end of a frame, after the controls read Enter.
-		for _ in 0 ..< 2 {
-			if !qmp_tap_keys(arena, sess, []string{"tab"}) do return start, false
+		for _ in 0..<2 {
+			if !qmp_tap_keys(arena, sess, []string { "tab" }) do return start, false
 			cursor = machine_fact(arena, sess, "[trame_demo] #", "01", cursor, timeout_ms) or { return start, false }
 		}
-		if !qmp_tap_keys(arena, sess, []string{"ret"}) do return start, false
+
+		if !qmp_tap_keys(arena, sess, []string { "ret" }) do return start, false
 		cursor = machine_fact(arena, sess, "[trame_demo] #", "02", cursor, timeout_ms) or { return start, false }
 	}
 	return cursor, true
 }
 
 window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, folder: string, sample: ^string) -> bool {
-	Window_Case :: struct {name, title: string}
+	Window_Case :: struct { name, title: string }
 	cases := Window_Case.[
 		{name = "clock"}, {name = "notes"}, {name = "files"}, {name = "code"},
 		{name = "assistant"}, {name = "edit"}, {name = "grants"}, {name = "manual"},
@@ -2515,17 +2631,19 @@ window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 		{name = "inspect"}, {name = "monitor"},
 	]
 	cursor := len(strings.to_string(&sess.com1_log))
+
 	for item in cases {
-		title := item.title if item.title != "" else item.name
-		command := fmt_arena(arena, "start(\"{}\")", item.name) or { return false }
-		name_hex := encoding.hex_encode(transmute([]u8)item.name, false, memory.arena_allocator(arena)) or { return false }
-		title_hex := encoding.hex_encode(transmute([]u8)title, false, memory.arena_allocator(arena)) or { return false }
-		opened := fmt_arena(arena, "[compositor] #00000000:087d70 {}", title_hex) or { return false }
+		title     := item.title if item.title != "" else item.name
+		command   := fmt_arena(arena, "start(\"{}\")", item.name) or { return false }
+		name_hex  := encoding.hex_encode(transmute([]u8) item.name, false, memory.arena_allocator(arena)) or { return false }
+		title_hex := encoding.hex_encode(transmute([]u8) title, false, memory.arena_allocator(arena)) or { return false }
+		opened    := fmt_arena(arena, "[compositor] #00000000:087d70 {}", title_hex) or { return false }
 		if !qmp_type_ascii_line(arena, sess, command) do return false
 		shown := qemu_session_wait_for(arena, sess, opened, cursor, timeout_ms) or { return false }
-		for size, index in ([3]string{"764x816", "1532x816", "764x816"}) {
+
+		for size, index in ([3]string { "764x816", "1532x816", "764x816" }) {
 			if item.name == "inspect" && index == 1 {
-				if !qmp_tap_keys(arena, sess, []string{"c", "o", "n", "s", "o", "l", "e", "ret", "spc"}) do return false
+				if !qmp_tap_keys(arena, sess, []string { "c", "o", "n", "s", "o", "l", "e", "ret", "spc" }) do return false
 				cursor = qemu_session_wait_for(arena, sess, "[inspect] #00000000:99e7fe 66726f7a656e", cursor, timeout_ms) or { return false }
 			}
 			if index > 0 && !qmp_send_key_combo(arena, sess, "alt", "f") do return false
@@ -2535,12 +2653,14 @@ window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 			frame := fmt_arena(arena, "[{}] display: {}: the first picture of {} after a resize", item.name, title, size) or { return false }
 			cursor = qemu_session_wait_for(arena, sess, frame, cursor, timeout_ms) or { return false }
 		}
+
 		cursor = max(cursor, shown)
 		if item.name == "inspect" {
-			if !qmp_tap_keys(arena, sess, []string{"tab", "tab", "spc"}) do return false
+			if !qmp_tap_keys(arena, sess, []string { "tab", "tab", "spc" }) do return false
+
 			for fact in (string.["cf4a7b", "a46b02 636f6e736f6c65", "99e7fe 6c697665"]) {
 				marker := fmt_arena(arena, "[inspect] #00000000:{}", fact) or { return false }
-				cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
+				cursor  = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
 			}
 		}
 		if item.name == "settings" {
@@ -2560,15 +2680,16 @@ window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 			cursor = qemu_session_wait_for(arena, sess, "[monitor] #00000000:8aa449", cursor, timeout_ms) or { return false }
 			if sample != nil {
 				if !qmp_send_key_name(arena, sess, "f3", false) do return false
-				first := qemu_session_wait_for(arena, sess, "[monitor] Session ", cursor, timeout_ms) or { return false }
-				cursor = qemu_session_wait_for(arena, sess, "\r", first, timeout_ms, max(int)) or { return false }
+				first  := qemu_session_wait_for(arena, sess, "[monitor] Session ", cursor, timeout_ms) or { return false }
+				cursor  = qemu_session_wait_for(arena, sess, "\r", first, timeout_ms, max(int)) or { return false }
 				sample^ = memory.arena_clone_string(arena, strings.to_string(&sess.com1_log)[first:cursor - 1]) or { return false }
 			}
 		}
 		if item.name == "manual" {
-			if !qmp_tap_keys(arena, sess, []string{"n", "o", "t", "e", "s", "esc", "down", "up"}) do return false
+			if !qmp_tap_keys(arena, sess, []string { "n", "o", "t", "e", "s", "esc", "down", "up" }) do return false
 			cursor = qemu_session_wait_for(arena, sess, "[manual] #00000000:99e7fe 01m05i6e6f746573", cursor, timeout_ms) or { return false }
-			for _ in 0 ..< 2 {
+
+			for _ in 0..<2 {
 				cursor = qemu_session_wait_for(arena, sess, "[manual] #00000000:0e49d5 ", cursor, timeout_ms) or { return false }
 			}
 		}
@@ -2576,9 +2697,10 @@ window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 			cursor = window_actions(arena, sess, item.name, cursor, timeout_ms) or { return false }
 		}
 		if folder != "" && !capture_application(arena, sess, folder, item.name) do return false
-		stop := fmt_arena(arena, "stop(\"{}\")", item.name) or { return false }
+		stop    := fmt_arena(arena, "stop(\"{}\")", item.name) or { return false }
 		stopped := fmt_arena(arena, "[root] #00000000:87cf9d 02i{}", name_hex) or { return false }
-		for restart := 0; ; restart += 1 {
+
+		for restart := 0;; restart += 1 {
 			if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
 			cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
 			if !qmp_type_ascii_line(arena, sess, stop) do return false
@@ -2586,17 +2708,19 @@ window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 			if sample != nil || item.name != "assistant" || restart == 2 do break
 			if !qmp_type_ascii_line(arena, sess, command) do return false
 			expected := "[assistant] #00000000:cfca9d 01\r" if restart == 0 else "[assistant] #00000000:cfca9d 02\r"
-			loaded := qemu_session_wait_for(arena, sess, expected, cursor, timeout_ms) or { return false }
-			cursor = qemu_session_wait_for(arena, sess, opened, cursor, timeout_ms) or { return false }
-			cursor = max(cursor, loaded)
+			loaded   := qemu_session_wait_for(arena, sess, expected, cursor, timeout_ms) or { return false }
+			cursor    = qemu_session_wait_for(arena, sess, opened, cursor, timeout_ms) or { return false }
+			cursor    = max(cursor, loaded)
 			if restart == 0 {
 				if !qmp_type_ascii_line(arena, sess, "help") do return false
 				cursor = machine_fact(arena, sess, "[assistant] #", "02m68656c70", cursor, timeout_ms) or { return false }
 				cursor = qemu_session_wait_for(arena, sess, "[assistant] #00000000:e30971 ", cursor, timeout_ms) or { return false }
 			}
 		}
+
 		if sample == nil do out_fmt(arena, "modustool: [PASS] window {}\n", item.name)
 	}
+
 	return true
 }
 
@@ -2604,7 +2728,8 @@ window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 	if repeat {
 		// Ten passes cover 160 launches in a single desktop, including cache warmup.
 		baseline: string
-		for pass in 1 ..= 10 {
+
+		for pass in 1..=10 {
 			sample: string
 			if !window_cycle(arena, sess, timeout_ms, "", &sample) || sample == "" do return false
 			out_fmt(arena, "modustool: session {}: {}\n", pass, sample)
@@ -2621,7 +2746,7 @@ window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 	return qmp_type_ascii_line(arena, sess, "shutdown()") && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
 }
 
-Image_Pass :: enum {Normal, Previous, Next, Return, Refuse, Recover}
+Image_Pass :: enum { Normal, Previous, Next, Return, Refuse, Recover }
 
 round_trip_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, pass: Image_Pass, timeout_ms: i64) -> bool {
 	// The module hash and the fact number change with the image. Compare
@@ -2645,10 +2770,11 @@ round_trip_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, pass: Image_
 		expected = light
 	}
 	cursor := qemu_session_wait_for(arena, sess, "[terminal] #", 0, timeout_ms) or { return false }
-	cursor = qemu_session_wait_for(arena, sess, "636f6e736f6c65", cursor, timeout_ms) or { return false }
+	cursor  = qemu_session_wait_for(arena, sess, "636f6e736f6c65", cursor, timeout_ms) or { return false }
 	if expected != "" {
-		log := strings.to_string(&sess.com1_log)
+		log   := strings.to_string(&sess.com1_log)
 		found := false
+
 		for len(log) > 0 {
 			end := strings.index_string(log, "\n")
 			if end < 0 do break
@@ -2659,6 +2785,7 @@ round_trip_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, pass: Image_
 			}
 			log = log[end + 1:]
 		}
+
 		if !found {
 			sess.failure_reason = "storage did not report an unrecognized disk root" if pass == .Refuse else "the boot settings do not match the previous write"
 			return false
@@ -2671,7 +2798,7 @@ round_trip_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, pass: Image_
 		cursor = qemu_session_wait_for(arena, sess, "636f6e736f6c65\r", cursor, timeout_ms) or { return false }
 		if !qmp_type_ascii_line(arena, sess, command) do return false
 		first := qemu_session_wait_for(arena, sess, changed, cursor, timeout_ms) or { return false }
-		_ = qemu_session_wait_for(arena, sess, kept, first, timeout_ms) or { return false }
+		_      = qemu_session_wait_for(arena, sess, kept, first, timeout_ms) or { return false }
 	}
 	return qmp_type_ascii_line(arena, sess, "shutdown()") && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
 }
@@ -2680,9 +2807,11 @@ round_trip_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options)
 	if len(opts.positional) != 3 do return EXIT_USAGE
 	previous, next := opts.positional[1], opts.positional[2]
 	if previous == next do return EXIT_USAGE
+
 	for image in opts.positional[1:] {
 		if !is_regular_file(image) || strings.contains(image, ",") do return EXIT_USAGE
 	}
+
 	folder :: WORK_MACHINE_DIR + "/round_trip"
 	if os.make_directory_all(folder) != .None do return EXIT_FAILURE
 	old_hash := release_checksum(arena, previous) or { return EXIT_FAILURE }
@@ -2691,9 +2820,10 @@ round_trip_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options)
 		err_str("modustool: the two boot images have identical contents\n")
 		return EXIT_USAGE
 	}
-	passes := [3]Image_Pass{.Previous, .Next, .Return}
-	if opts.subcommand == "refuse_disk" do passes = {.Previous, .Refuse, .Recover}
+	passes := [3]Image_Pass {.Previous, .Next, .Return}
+	if opts.subcommand == "refuse_disk" do passes = { .Previous, .Refuse, .Recover }
 	disk :: folder + "/data_disk.img"
+
 	for pass in passes {
 		before: []u8
 		if pass == .Refuse {
@@ -2705,12 +2835,13 @@ round_trip_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options)
 		if !boot_desktop_volume(arena, tc, opts, folder, image, 0, os.monotonic_nanoseconds(), disks = disks, image_pass = pass) do return EXIT_FAILURE
 		if pass == .Refuse {
 			after := read_file_bytes(arena, disk) or { return EXIT_FAILURE }
-			if transmute(string)before != transmute(string)after {
+			if transmute(string) before != transmute(string) after {
 				err_str("modustool: the second image changed the refused disk\n")
 				return EXIT_FAILURE
 			}
 		}
 	}
+
 	if opts.subcommand == "refuse_disk" {
 		out_str("modustool: [PASS] the refused disk stayed unchanged and the previous image read its settings\n")
 	} else {
@@ -2733,9 +2864,9 @@ usb_mouse_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
 }
 
 usb_device_change :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, command, payload: string) -> bool {
-	cursor := len(strings.to_string(&sess.com1_log))
+	cursor  := len(strings.to_string(&sess.com1_log))
 	message := fmt_arena(arena, "{}\r\n", command) or { return false }
-	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)message) != .None || !qmp_action_reply(arena, sess, command) do return false
+	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8) message) != .None || !qmp_action_reply(arena, sess, command) do return false
 	// QEMU acknowledges the request before the guest observes the port change.
 	_ = machine_fact(arena, sess, "[usb_hid] #", payload, cursor, sess.keyboard_timeout_ms) or {
 		print_session_failure(arena, command, sess)
@@ -2746,7 +2877,7 @@ usb_device_change :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, command, pa
 
 usb_attach_inputs :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
 	return usb_device_change(arena, sess, `{"execute":"device_add","arguments":{"driver":"usb-kbd","id":"keyboard","bus":"usb.0","port":"1"}}`, "6b6579626f617264") &&
-	       usb_device_change(arena, sess, `{"execute":"device_add","arguments":{"driver":"usb-mouse","id":"mouse","bus":"usb.0","port":"2"}}`, "6d6f757365")
+	usb_device_change(arena, sess, `{"execute":"device_add","arguments":{"driver":"usb-mouse","id":"mouse","bus":"usb.0","port":"2"}}`, "6d6f757365")
 }
 
 usb_hotplug_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
@@ -2760,14 +2891,14 @@ usb_hotplug_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
 	// Only the lost binding can release Shift before the next shutdown().
 	if !qmp_send_key_combo(arena, sess, "", "shift", hold = true) do return false
 	if !usb_device_change(arena, sess, `{"execute":"device_del","arguments":{"id":"keyboard"}}`, "6b6579626f6172645f6f6666") ||
-	   !usb_device_change(arena, sess, `{"execute":"device_del","arguments":{"id":"mouse"}}`, "6d6f7573655f6f6666") do return false
+	!usb_device_change(arena, sess, `{"execute":"device_del","arguments":{"id":"mouse"}}`, "6d6f7573655f6f6666") do return false
 	return usb_attach_inputs(arena, sess)
 }
 
 boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil, development: Development_Image = {}, store_bytes: int = 0, install_bytes: int = 0, other_target: bool = false, cached_archive: ^Dns_Peer_Https = nil, ssh: ^Ssh_Check = nil, includes_wad: bool = true) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
-	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
+	probe_l := socket.tcp_listen(net.Socket_Address { address = net.IP4_LOOPBACK, port = 0 }, 1) or {
 		err_str("modustool: [FAIL] machine desktop: cannot allocate QMP port\n")
 		return false
 	}
@@ -2788,7 +2919,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		memory_mib = "8192"
 	} else if disks != .Installed {
 		// The EFI program and its extracted image coexist. Each fits in the boot volume.
-		volume := os.open(vol, {.Read}) or { return false }
+		volume := os.open(vol, { .Read }) or { return false }
 		defer _ = os.close(volume)
 		size := os.file_size(volume) or { return false }
 		if size <= 0 do return false
@@ -2799,11 +2930,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	listener: socket.Tcp_Listener
 	download_port: u16
 	if opts.subcommand == "link" {
-		listener = socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or { return false }
+		listener = socket.tcp_listen(net.Socket_Address { address = net.IP4_LOOPBACK, port = 0 }, 1) or { return false }
 	}
 	defer if opts.subcommand == "link" do socket.listener_close(&listener)
 	if opts.subcommand == "link" {
-		address := socket.tcp_local_address(listener) or { return false }
+		address      := socket.tcp_local_address(listener) or { return false }
 		download_port = address.port
 		if socket.listener_set_timeout(listener, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
 	}
@@ -2822,13 +2953,14 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 	defer qemu_session_close(&sess)
 
-	desktop_waits := [5]string{
+	desktop_waits := [5]string {
 		"boot program: ok",
 		"kernel: ok",
 		"[start_policy] #00000000:87cf9d",
 		"kernel console. A command is a typed function: try help()",
 		"[compositor] #00000000:087d70 636f6e736f6c65",
 	}
+
 	for dw in desktop_waits {
 		if image_pass != .Normal && (dw == desktop_waits[2] || dw == desktop_waits[4]) do continue
 		if _, ok := qemu_session_wait_for(arena, &sess, dw, 0, timeout_ms); !ok {
@@ -2891,12 +3023,12 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:e3841e ", 0, timeout_ms) or { return false }
 		if !qmp_type_ascii_line(arena, &sess, `start("git_check")`) do return false
 		foreign := dns_peer != nil && dns_peer.https.scenario == .Foreign_Redirect
-		_ = qemu_session_wait_for(arena, &sess, "[git_check] Refused Git redirect to an archive host" if foreign else "[git_check] Verified lexpkgs tree ", cursor, timeout_ms) or { print_session_failure(arena, "git", &sess); return false }
+		_        = qemu_session_wait_for(arena, &sess, "[git_check] Refused Git redirect to an archive host" if foreign else "[git_check] Verified lexpkgs tree ", cursor, timeout_ms) or { print_session_failure(arena, "git", &sess); return false }
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
 		if dns_peer != nil {
 			count := dns_peer.https.git_exchanges
 			if dns_peer.questions != count || dns_peer.all_questions != count || dns_peer.https_accept_count != count ||
-			   dns_peer.https_served_count != count || dns_peer.https_closed_count != count do return false
+			dns_peer.https_served_count != count || dns_peer.https_closed_count != count do return false
 			if foreign {
 				out_str("modustool: [PASS] refused the Git redirect before a second DNS question\n")
 				return true
@@ -2913,7 +3045,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if !qmp_type_ascii_line(arena, &sess, "start(\"https_check\")") do return false
 		checked :: "[https_check] #00000000:632fd6\r"
 		expected := "[https_check] GitHub release bytes 2129\r\n" + checked if opts.subcommand == "github_asset" else checked
-		_ = qemu_session_wait_for(arena, &sess, expected, cursor, timeout_ms) or { print_session_failure(arena, opts.subcommand, &sess); return false }
+		_         = qemu_session_wait_for(arena, &sess, expected, cursor, timeout_ms) or { print_session_failure(arena, opts.subcommand, &sess); return false }
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
 		if opts.subcommand == "github_asset" {
 			out_str("modustool: [PASS] jq 1.7.1 sha256sum.txt: github.com -> release-assets.githubusercontent.com, one redirect, 2129 bytes, BLAKE3 verified\n")
@@ -2935,7 +3067,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			// A wrong pin must not publish the actual file. A released receipt
 			// must not survive merely because its objects still exist.
 			offset := len(strings.to_string(&sess.com1_log))
-			retry := fmt_arena(arena, `recipes.fetch_file("https://source.test/source","{}")`, cached_archive.archive_hash) or { return false }
+			retry  := fmt_arena(arena, `recipes.fetch_file("https://source.test/source","{}")`, cached_archive.archive_hash) or { return false }
 			if !qmp_type_ascii_line(arena, &sess, retry) do return false
 			_ = qemu_session_wait_for(arena, &sess, "[console] error: recipes.fetch_file:", offset, timeout_ms) or { print_session_failure(arena, "fetch_file", &sess); return false }
 			_ = qemu_session_wait_for(arena, &sess, "[console]   outcome    Callee_Unavailable\r", offset, timeout_ms) or { print_session_failure(arena, "fetch_file", &sess); return false }
@@ -2943,13 +3075,13 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		} else if opts.subcommand == "git_pin" {
 			invalid := fmt_arena(arena, `recipes.fetch_git("https://source.test/old?query","` + GIT_UPDATE_COMMIT + `","{}")`, cached_archive.tree_hash) or { return false }
 			if !qmp_type_ascii_line(arena, &sess, invalid) do return false
-			_ = qemu_session_wait_for(arena, &sess, "[console]   outcome    Argument_Refused\r", 0, timeout_ms) or { print_session_failure(arena, "git_pin", &sess); return false }
+			_        = qemu_session_wait_for(arena, &sess, "[console]   outcome    Argument_Refused\r", 0, timeout_ms) or { print_session_failure(arena, "git_pin", &sess); return false }
 			command := fmt_arena(arena, `recipes.fetch_git("https://source.test/old","` + GIT_UPDATE_COMMIT + `","{}")`, cached_archive.tree_hash) or { return false }
 			if !qmp_type_ascii_line(arena, &sess, command) do return false
 			row := fmt_arena(arena, "[console] Git_Reference\r\n[console]   commit     " + GIT_UPDATE_COMMIT + "\r\n[console]   tree_hash  {}\r", cached_archive.tree_hash) or { return false }
-			_ = qemu_session_wait_for(arena, &sess, row, 0, timeout_ms) or { print_session_failure(arena, "git_pin", &sess); return false }
+			_    = qemu_session_wait_for(arena, &sess, row, 0, timeout_ms) or { print_session_failure(arena, "git_pin", &sess); return false }
 		} else {
-			origin := "https://github.com/owner/repo/releases/download/v1/tools.tar.gz" if cached_archive.release_asset else "https://source.test/source"
+			origin  := "https://github.com/owner/repo/releases/download/v1/tools.tar.gz" if cached_archive.release_asset else "https://source.test/source"
 			command := fmt_arena(arena, `recipes.fetch_pinned("{}","{}","{}")`, origin, cached_archive.archive_hash, cached_archive.tree_hash) or { return false }
 			if !qmp_type_ascii_line(arena, &sess, command) do return false
 			if !archive_result(arena, &sess, cached_archive, 0, timeout_ms) do return false
@@ -2983,12 +3115,13 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			if opts.subcommand == "github_release" || opts.subcommand == "archive_build" || opts.subcommand == "git_build" {
 				exchanges := max(2 if dns_peer.https.release_asset else 1, dns_peer.https.git_exchanges)
 				return source_build_guest(arena, &sess, dns_peer.https, false, timeout_ms) &&
-				       dns_peer.https_served_count == exchanges && dns_peer.https_closed_count == exchanges && dns_peer.all_questions == exchanges
+				dns_peer.https_served_count == exchanges && dns_peer.https_closed_count == exchanges && dns_peer.all_questions == exchanges
 			}
 			if opts.subcommand == "origin" {
 				// A value from a binding must not open a port, before or after a literal.
 				if !qmp_type_ascii_line(arena, &sess, `url = "https://source.test/source"`) do return false
-				for pass in 0 ..< 2 {
+
+				for pass in 0..<2 {
 					if !qmp_type_ascii_line(arena, &sess, "recipes.fetch(url)") do return false
 					cursor = qemu_session_wait_for(arena, &sess, "[console]   outcome    Grant_Or_Right_Missing\r", cursor, timeout_ms) or { print_session_failure(arena, "origin", &sess); return false }
 					if dns_peer.all_questions != pass || dns_peer.https_served_count != pass do return false
@@ -2996,10 +3129,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 						if dns_peer.https.scenario == .File {
 							// The second call hits the cache. Its unused authorization must
 							// be gone before the third call asks for the same host.
-							for _ in 0 ..< 3 {
+							for _ in 0..<3 {
 								if !file_fetch_guest(arena, &sess, dns_peer.https, cursor, timeout_ms) do return false
 								cursor = len(strings.to_string(&sess.com1_log))
 							}
+
 							continue
 						}
 						if !qmp_type_ascii_line(arena, &sess, `recipes.fetch("https://source.test/source")`) do return false
@@ -3009,6 +3143,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 						cursor = len(strings.to_string(&sess.com1_log))
 					}
 				}
+
 				if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
 				if dns_peer.https_closed_count != 1 || dns_peer.all_questions != 1 do return false
 				if dns_peer.https.scenario == .Redirect {
@@ -3027,11 +3162,13 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 					if !archive_pin_guest(arena, &sess, false, timeout_ms) do return false
 				} else {
 					refused := cursor
-					for request in ([2]string{`recipes.fetch("https://wrong.test/source")`, `recipes.fetch("https://assets.test/source")`}) {
+
+					for request in ([2]string { `recipes.fetch("https://wrong.test/source")`, `recipes.fetch("https://assets.test/source")` }) {
 						if !qmp_type_ascii_line(arena, &sess, request) do return false
 						refused = qemu_session_wait_for(arena, &sess, "[console]   outcome    Grant_Or_Right_Missing\r", refused, timeout_ms) or { print_session_failure(arena, "fetch", &sess); return false }
 						if dns_peer.all_questions != 0 || dns_peer.https_served do return false
 					}
+
 					if !qmp_type_ascii_line(arena, &sess, `recipes.fetch("https://source.test/source")`) do return false
 					if !archive_result(arena, &sess, dns_peer.https, refused, timeout_ms) do return false
 				}
@@ -3059,33 +3196,33 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			if !qmp_type_ascii_line(arena, &sess, "start(\"https_check\")") do return false
 			state := dns_peer.https
 			if state.scenario != .Valid && state.scenario != .Redirect {
-				foreign := state.scenario == .Foreign_Redirect
+				foreign  := state.scenario == .Foreign_Redirect
 				expected := "[https_check] #00000000:6616b7 07\r"
 				if foreign {
 					state.refusal_marker = "[https_check] Redirect refused: host outside grant\r"
 					expected = "[https_check] #00000000:6616b7 01\r"
 				}
 				reported := qemu_session_wait_for(arena, &sess, state.refusal_marker, cursor, timeout_ms) or { print_session_failure(arena, "https_refusals", &sess); return false }
-				refused := qemu_session_wait_for(arena, &sess, expected, reported, timeout_ms) or { print_session_failure(arena, "https_refusals", &sess); return false }
-				_ = qemu_session_wait_for(arena, &sess, "[root] #00000000:41956a 01i02i68747470735f636865636b\r", refused, timeout_ms) or { print_session_failure(arena, "https_refusals", &sess); return false }
+				refused  := qemu_session_wait_for(arena, &sess, expected, reported, timeout_ms) or { print_session_failure(arena, "https_refusals", &sess); return false }
+				_         = qemu_session_wait_for(arena, &sess, "[root] #00000000:41956a 01i02i68747470735f636865636b\r", refused, timeout_ms) or { print_session_failure(arena, "https_refusals", &sess); return false }
 				if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
-				log := strings.to_string(&sess.com1_log)
+				log    := strings.to_string(&sess.com1_log)
 				served := foreign || state.scenario == .Missing_Close || state.scenario == .Redirect_Without_Close
 				if dns_peer.questions != 1 || dns_peer.all_questions != 1 || dns_peer.https_accept_count != 1 ||
-				   dns_peer.https_closed != foreign || state.close_received != foreign ||
-				   dns_peer.https_served != served || (!served && state.matched != 0) ||
-				   strings.contains(log, "[https_check] Archive ") || strings.contains(log, "[https_check] #00000000:632fd6") {
+				dns_peer.https_closed != foreign || state.close_received != foreign ||
+				dns_peer.https_served != served || (!served && state.matched != 0) ||
+				strings.contains(log, "[https_check] Archive ") || strings.contains(log, "[https_check] #00000000:632fd6") {
 					print_session_failure(arena, "https_refusals", &sess)
 					return false
 				}
-				out_fmt(arena, "modustool: [PASS] {} without publishing an archive\n", state.refusal_marker[:len(state.refusal_marker)-1])
+				out_fmt(arena, "modustool: [PASS] {} without publishing an archive\n", state.refusal_marker[:len(state.refusal_marker) - 1])
 				return true
 			}
 			_ = qemu_session_wait_for(arena, &sess, "[https_check] #00000000:632fd6\r", cursor, timeout_ms) or { print_session_failure(arena, "https", &sess); return false }
 			exchanges := 2 if state.scenario == .Redirect else 1
 			if dns_peer.https_accept_count != exchanges || dns_peer.https_served_count != exchanges ||
-			   dns_peer.https_closed_count != exchanges || dns_peer.questions != exchanges || dns_peer.all_questions != exchanges ||
-			   !strings.contains(strings.to_string(&sess.com1_log), dns_peer.https.archive_marker) {
+			dns_peer.https_closed_count != exchanges || dns_peer.questions != exchanges || dns_peer.all_questions != exchanges ||
+			!strings.contains(strings.to_string(&sess.com1_log), dns_peer.https.archive_marker) {
 				err_fmt(arena, "modustool: HTTPS questions {}, accepted {}, served {}, closed {}\n", dns_peer.all_questions, dns_peer.https_accept_count, dns_peer.https_served_count, dns_peer.https_closed_count)
 				return false
 			}
@@ -3119,25 +3256,30 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if socket.tcp_set_timeout(client, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
 		request :: "GET /sample HTTP/1.1\r\nHost: 10.0.2.100\r\nConnection: close\r\n\r\n"
 		buffer: [len(request)]u8
+
 		for used := 0; used < len(buffer); {
 			n := socket.tcp_read(client, buffer[used:]) or { err_str("No download request\n"); return false }
 			if n == 0 do return false
 			used += n
 		}
+
 		if string(buffer[:]) != request do return false
 		// The first half covers a full staging piece even when TCP joins the header and body.
 		body: [128 << 10]u8
+
 		for &byte, i in body do byte = u8((i + i / 1024) % 251)
+
 		header := fmt_arena(arena, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", len(body)) or { return false }
-		if socket.tcp_write_all(client, transmute([]u8)header) != .None ||
-		   socket.tcp_write_all(client, body[:len(body)/2]) != .None do return false
+		if socket.tcp_write_all(client, transmute([]u8) header) != .None ||
+		socket.tcp_write_all(client, body[:len(body) / 2]) != .None do return false
 		cursor = qemu_session_wait_for(arena, &sess, "[module_files] #00000000:9abd6d 73616d706c65\r", cursor, timeout_ms) or { return false }
+
 		// The sound and network buttons on the 1920 by 1080 test desktop.
-		for x, index in ([2]int{1485, 1556}) {
+		for x, index in ([2]int { 1485, 1556 }) {
 			move := fmt_arena(arena, "{}{}{}", `{"type":"abs","data":{"axis":"x","value":`, x * 32767 / 1919, `}},{"type":"abs","data":{"axis":"y","value":32250}}`) or { return false }
 			if !qmp_input(arena, &sess, move) ||
-			   !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":true}}`) ||
-			   !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
+			!qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":true}}`) ||
+			!qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
 			if index == 0 {
 				cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:de295d\r", cursor, timeout_ms) or {
 					print_session_failure(arena, "link", &sess)
@@ -3145,14 +3287,16 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				}
 			}
 		}
+
 		adapter_up :: "[settings] #00000000:febd6a 01m5570\r"
 		adapter_down :: "[settings] #00000000:febd6a 01m446f776e\r"
-		cursor = qemu_session_wait_for(arena, &sess, adapter_up, cursor, timeout_ms) or { return false }
+		cursor       = qemu_session_wait_for(arena, &sess, adapter_up, cursor, timeout_ms) or { return false }
 		resume_from := cursor
-		for up in ([2]bool{false, true}) {
+
+		for up in ([2]bool { false, true }) {
 			prefix :: `{"execute":"set_link","arguments":{"name":"adapter","up":`
 			message := fmt_arena(arena, "{}{}{}", prefix, "true" if up else "false", "}}\r\n") or { return false }
-			if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)message) != .None || !qmp_action_reply(arena, &sess, "set_link") do return false
+			if socket.tcp_write_all(sess.qmp_stream, transmute([]u8) message) != .None || !qmp_action_reply(arena, &sess, "set_link") do return false
 			marker := "[network] #00000000:33c617\r" if up else "[network] #00000000:45f792\r"
 			cursor = qemu_session_wait_for(arena, &sess, marker, cursor, timeout_ms) or {
 				print_session_failure(arena, "link", &sess)
@@ -3160,14 +3304,15 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			}
 			if !up {
 				resume_from = cursor
-				if socket.tcp_write_all(client, body[len(body)/2:]) != .None do return false
+				if socket.tcp_write_all(client, body[len(body) / 2:]) != .None do return false
 			}
 			label := adapter_up if up else adapter_down
 			cursor = qemu_session_wait_for(arena, &sess, label, cursor, timeout_ms) or { return false }
 		}
+
 		if !qmp_send_key_combo(arena, &sess, "alt", "tab") do return false
-		_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
-		hash := blake3_hex(arena, blake3.hash(body[:])) or { return false }
+		_       = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
+		hash   := blake3_hex(arena, blake3.hash(body[:])) or { return false }
 		stored := fmt_arena(arena, "[console] {}\r", hash) or { return false }
 		cursor = qemu_session_wait_for(arena, &sess, stored, resume_from, timeout_ms) or {
 			print_session_failure(arena, "link", &sess)
@@ -3197,14 +3342,14 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				cursor = qemu_session_wait_for(arena, &sess, "[installer] Disk discovery: The disk does not match the installation grant.", cursor, timeout_ms) or { print_session_failure(arena, "install", &sess); return false }
 			} else {
 				cursor = qemu_session_wait_for(arena, &sess, "[installer] Installation target ready", cursor, timeout_ms) or { print_session_failure(arena, "install", &sess); return false }
-				if !qmp_tap_keys(arena, &sess, []string{"spc", "ret", "spc", "ret"}) do return false
+				if !qmp_tap_keys(arena, &sess, []string { "spc", "ret", "spc", "ret" }) do return false
 				if !qmp_send_key_combo(arena, &sess, "alt", "q", true) do return false
 				_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:1f92fd\r", cursor, timeout_ms) or { print_session_failure(arena, "install", &sess); return false }
-				if !qmp_tap_keys(arena, &sess, []string{"ret"}) do return false
+				if !qmp_tap_keys(arena, &sess, []string { "ret" }) do return false
 				cursor = qemu_session_wait_for(arena, &sess, "[installer] Installation verified", cursor, timeout_ms) or { print_session_failure(arena, "install", &sess); return false }
 				out_str("modustool: [PASS] returned from the close dialog and verified the installation\n")
 			}
-			if !qmp_tap_keys(arena, &sess, []string{"ret"}) do return false
+			if !qmp_tap_keys(arena, &sess, []string { "ret" }) do return false
 			_ = qemu_session_wait_for(arena, &sess, picture, cursor, timeout_ms) or { print_session_failure(arena, "install", &sess); return false }
 		} else {
 			if !qmp_type_ascii_line(arena, &sess, `connect("storage")`) do return false
@@ -3219,16 +3364,18 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		_ = qemu_session_wait_for(arena, &sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
 		if !qmp_type_ascii_line(arena, &sess, `start("target_check")`) do return false
 		expected := "[target_check] Refused a different installation disk" if other_target else "[target_check] Verified installation target"
-		_ = qemu_session_wait_for(arena, &sess, expected, 0, timeout_ms) or { print_session_failure(arena, "target", &sess); return false }
+		_         = qemu_session_wait_for(arena, &sess, expected, 0, timeout_ms) or { print_session_failure(arena, "target", &sess); return false }
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
-		path := join_path(arena, work_dir, "scratch_disk.img") or { return false }
+		path  := join_path(arena, work_dir, "scratch_disk.img") or { return false }
 		bytes := read_file_bytes(arena, path) or { return false }
 		if len(bytes) != 16 << 20 do return false
+
 		for byte, index in bytes {
 			want := u8(0)
 			if !other_target && index < 8192 do want = 0x39 if index >= 512 && index < 8192 - 512 else 0xA5
 			if byte != want do return false
 		}
+
 		if other_target {
 			out_str("modustool: [PASS] the disk with another identifier stayed unchanged\n")
 			return true
@@ -3259,10 +3406,10 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 					if !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
 					if !qmp_input(arena, &sess, `{"type":"rel","data":{"axis":"y","value":60}},{"type":"btn","data":{"button":"left","down":true}}`) do return false
 					if !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}},{"type":"rel","data":{"axis":"y","value":-36}}`) do return false
-				} else if !qmp_tap_keys(arena, &sess, []string{"f2", "down", "ret"}) do return false
+				} else if !qmp_tap_keys(arena, &sess, []string { "f2", "down", "ret" }) do return false
 				// French (AZERTY) is the selected button's accessible name.
 				cursor = qemu_session_wait_for(arena, &sess, "4672656e63682028415a4552545929", cursor, timeout_ms) or { print_session_failure(arena, "Wi-Fi layout", &sess); return false }
-				if !qmp_tap_keys(arena, &sess, []string{"f3", "a", "ret", "f3"}) do return false
+				if !qmp_tap_keys(arena, &sess, []string { "f3", "a", "ret", "f3" }) do return false
 			}
 			if !qmp_type_ascii_line(arena, &sess, "" if skip else "estwifi") do return false
 			if !skip {
@@ -3270,8 +3417,8 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				if !qmp_send_key_name(arena, &sess, "ret", false) do return false
 			}
 			cursor = qemu_session_wait_for(arena, &sess, "[unlock] #00000000:4c7d0b", cursor, timeout_ms) or { return false }
-			if !qmp_tap_keys(arena, &sess, []string{"right", "left", "ret"}) do return false
-			_ = machine_fact(arena, &sess, "[root] #", "01i01i756e6c6f636b", cursor, timeout_ms) or { return false }
+			if !qmp_tap_keys(arena, &sess, []string { "right", "left", "ret" }) do return false
+			_    = machine_fact(arena, &sess, "[root] #", "01i01i756e6c6f636b", cursor, timeout_ms) or { return false }
 			log := strings.to_string(&sess.com1_log)
 			if strings.contains(log, "7465737477696669") || strings.contains(log, "testwifi") do return false
 			if strings.contains(log, "[unlock] #00000000:571917") == skip do return false
@@ -3294,15 +3441,17 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		}
 		if disks == .Usb_Only {
 			// Complete both names before a call can register the service.
-			if !qmp_tap_keys(arena, &sess, []string{"s", "e", "t", "t", "tab", "dot", "s", "e", "tab"}) do return false
+			if !qmp_tap_keys(arena, &sess, []string { "s", "e", "t", "t", "tab", "dot", "s", "e", "tab" }) do return false
 			cursor := machine_fact(arena, &sess, "[console] #", "08i73657474696e6773", 0, timeout_ms) or { return false }
 			if _, completed := qemu_session_wait_for(arena, &sess, "73657474696e67732e73657428\r", cursor, timeout_ms); !completed {
 				print_session_failure(arena, "USB completion", &sess)
 				return false
 			}
-			for _ in 0 ..< len("settings.set(") {
-				if !qmp_tap_keys(arena, &sess, []string{"backspace"}) do return false
+
+			for _ in 0..<len("settings.set(") {
+				if !qmp_tap_keys(arena, &sess, []string { "backspace" }) do return false
 			}
+
 			out_str("modustool: [PASS] USB console completed settings.set( before connection\n")
 			if !qmp_type_ascii_line(arena, &sess, "start(\"settings\")") do return false
 			cursor = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:087d70 73657474696e6773", cursor, timeout_ms) or { return false }
@@ -3314,7 +3463,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			// A French login field must not move the initial selection away from US.
 			cursor := len(strings.to_string(&sess.com1_log))
 			if !qmp_send_key_combo(arena, &sess, "meta_l", "spc") do return false
-			if !qmp_tap_keys(arena, &sess, []string{"down", "ret"}) do return false
+			if !qmp_tap_keys(arena, &sess, []string { "down", "ret" }) do return false
 			// Both writers report the transition from US to French without storage.
 			_ = machine_fact(arena, &sess, "[settings] #", "7573l6672656e6368h73657373696f6e206f6e6c793a206e6f2073746f7265", cursor, timeout_ms) or { return false }
 			if !settings_shutdown(arena, &sess, timeout_ms) do return false
@@ -3323,7 +3472,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		}
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) do return false
 		if _, typed := machine_fact(arena, &sess, "[console] #", "0ai73687574646f776e2829", 0, timeout_ms); !typed ||
-		   !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) {
+		!qemu_session_wait_clean_exit(arena, &sess, timeout_ms) {
 			print_session_failure(arena, "usb keyboard", &sess)
 			return false
 		}
@@ -3345,23 +3494,25 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			// The boot pass prefixes its settings with the elapsed time.
 			end := qemu_session_wait_for(arena, &sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
 			log := strings.to_string(&sess.com1_log)[:end]
+
 			for line in strings.split_iterator(&log, "\n") {
 				if !strings.has_prefix(line, "[settings] #") || !strings.has_suffix(line, "766563746f72h726762k6f776e6572i6f6el6672656e6368h6c69676874i312e3235\r") do continue
 				if !settings_shutdown(arena, &sess, timeout_ms) do return false
 				out_str("modustool: [PASS] the desktop restored Light and French after reboot\n")
 				return true
 			}
+
 			err_str("modustool: settings did not restore Light and French after reboot\n")
 			return false
 		}
 		folder := screenshot_folder(arena) or { return false }
-		start := len(strings.to_string(&sess.com1_log))
+		start  := len(strings.to_string(&sess.com1_log))
 		if !qmp_type_ascii_line(arena, &sess, "start(\"settings\")") do return false
 		cursor := qemu_session_wait_for(arena, &sess, "[compositor] #00000000:087d70 73657474696e6773", start, timeout_ms) or {
 			print_session_failure(arena, "settings", &sess)
 			return false
 		}
-		cursor = qemu_session_wait_for(arena, &sess, "[settings] display: settings: the first picture of 764x816", cursor, timeout_ms) or { return false }
+		cursor  = qemu_session_wait_for(arena, &sess, "[settings] display: settings: the first picture of 764x816", cursor, timeout_ms) or { return false }
 		themes := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 		if !append_pointer_themes(arena, &themes) do return false
 		files := collections.to_slice(&themes)
@@ -3369,34 +3520,38 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			err_str("modustool: the Settings test needs both themes. Run it in the default development shell.\n")
 			return false
 		}
+
 		// Traverse the search field, navigation, appearance and scale choices.
-		for i in 0 ..< 13 {
-			if !qmp_tap_keys(arena, &sess, []string{"tab"}) do return false
+		for i in 0..<13 {
+			if !qmp_tap_keys(arena, &sess, []string { "tab" }) do return false
 		}
-		if !qmp_tap_keys(arena, &sess, []string{"down", "ret"}) do return false
+
+		if !qmp_tap_keys(arena, &sess, []string { "down", "ret" }) do return false
 		cursor = machine_fact(arena, &sess, "[settings] #", "70617065725f6dg726762k6f776e6572i6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "paper", "36ab8eac981d0802d2f5bc429f4c45ee0b3c7d00ec5c22e6e0842f4a6596629f", nil, timeout_ms) do return false
-		if !qmp_tap_keys(arena, &sess, []string{"down", "ret"}) do return false
+		if !qmp_tap_keys(arena, &sess, []string { "down", "ret" }) do return false
 		cursor = machine_fact(arena, &sess, "[settings] #", "73706c65656eh726762k6f776e6572i6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "spleen", "3437671bc23d1e27f00b4732124f45a34cf658ee14601ca8ac28a676fc284a83", nil, timeout_ms) do return false
-		if !qmp_tap_keys(arena, &sess, []string{"up", "up", "ret"}) do return false
+		if !qmp_tap_keys(arena, &sess, []string { "up", "up", "ret" }) do return false
 		cursor = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k6f776e6572i6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "b612", "53ccbaa505e259589321e0fb27e08a3e263f2e661769a801dbda287eaec14fa7", nil, timeout_ms) do return false
-		for i in 0 ..< 11 {
+
+		for i in 0..<11 {
 			if !qmp_send_key_combo(arena, &sess, "shift", "tab") do return false
 		}
-		if !qmp_tap_keys(arena, &sess, []string{"down", "down"}) do return false
+
+		if !qmp_tap_keys(arena, &sess, []string { "down", "down" }) do return false
 		cursor = qemu_session_wait_for(arena, &sess, "73657474696e6773zr53656172636820706f696e74657273", cursor, timeout_ms) or { return false }
 		if !qmp_input(arena, &sess, `{"type":"rel","data":{"axis":"x","value":120}}`) do return false
-		if !qmp_tap_keys(arena, &sess, []string{"tab", "down", "ret"}) do return false
+		if !qmp_tap_keys(arena, &sess, []string { "tab", "down", "ret" }) do return false
 		cursor = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k73797374656dh6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "system", "", files[1].data, timeout_ms) do return false
-		if !qmp_tap_keys(arena, &sess, []string{"up", "ret"}) do return false
+		if !qmp_tap_keys(arena, &sess, []string { "up", "ret" }) do return false
 		cursor = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k6f776e6572i6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "posy", "", files[0].data, timeout_ms) do return false
 		// Escape must discard the pending Auto choice. Enter applies Light.
 		cursor = len(strings.to_string(&sess.com1_log))
-		if !qmp_send_key_combo(arena, &sess, "ctrl", "k") || !qmp_tap_keys(arena, &sess, []string{"a", "u", "t", "o", "esc"}) do return false
+		if !qmp_send_key_combo(arena, &sess, "ctrl", "k") || !qmp_tap_keys(arena, &sess, []string { "a", "u", "t", "o", "esc" }) do return false
 		if !qmp_send_key_combo(arena, &sess, "ctrl", "k") || !qmp_type_ascii_line(arena, &sess, "light") do return false
 		light :: "766563746f72h726762k6f776e6572i6f6el7573l6c69676874i312e3235j6175746f"
 		saved := machine_fact(arena, &sess, "[settings] #", light + "j6b65707420696e207468652073746f7265", cursor, timeout_ms) or { return false }
@@ -3407,10 +3562,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		cursor = machine_fact(arena, &sess, "[settings] #", light, saved, timeout_ms) or { return false }
 		if !qmp_send_key_combo(arena, &sess, "alt", "tab") do return false
 		_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
-		for check in ([2][2]string{
-			{"settings.set(keyboard_layout = .unknown)", "Keyboard_Layout has no member .unknown"},
-			{"settings.keyboard_layout()", "[console] .united_states"},
-		}) {
+
+		for check in ([2][2]string {
+				{"settings.set(keyboard_layout = .unknown)", "Keyboard_Layout has no member .unknown"},
+				{"settings.keyboard_layout()", "[console] .united_states"},
+			}) {
 			cursor = len(strings.to_string(&sess.com1_log))
 			if !qmp_type_ascii_line(arena, &sess, check[0]) do return false
 			_ = qemu_session_wait_for(arena, &sess, check[1], cursor, timeout_ms) or {
@@ -3418,6 +3574,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				return false
 			}
 		}
+
 		cursor = len(strings.to_string(&sess.com1_log))
 		if !qmp_type_ascii_line(arena, &sess, "settings.set(keyboard_layout = .french)") do return false
 		_ = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k6f776e6572i6f6el6672656e6368h6c69676874i312e3235j6175746f", cursor, timeout_ms) or { return false }
@@ -3439,8 +3596,8 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 	App_Check :: struct {
 		picture: string,
-		cmd:          string,
-		expect:       string,
+		cmd:     string,
+		expect:  string,
 		refocus_back: bool,
 	}
 	trame_presented :: "[trame_demo] display: Trame on Modus: the first picture of "
@@ -3474,7 +3631,8 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	]
 	if opts.subcommand == "kino" do steps = kino_steps[:]
 	if opts.subcommand == "trame_resize" do steps = steps[:4]
-	for index in 0 ..< len(steps) * (7 if opts.subcommand == "trame_resize" else 1) {
+
+	for index in 0..<len(steps) * (7 if opts.subcommand == "trame_resize" else 1) {
 		step := steps[index % len(steps)]
 		if opts.subcommand == "doom" && !strings.contains(step.cmd, "doom") do continue
 		if !qmp_type_ascii_line(arena, &sess, step.cmd) {
@@ -3562,7 +3720,7 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 
 	// 1. Start live pure-Formula HTTP BLAKE3 Lex Object Cache Server on loopback.
 	server: Cache_Server_Handle
-	sok, serr := cache_server_start(arena, &server, cache_store, net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, true)
+	sok, serr := cache_server_start(arena, &server, cache_store, net.Socket_Address {address = net.IP4_LOOPBACK, port = 0}, true)
 	if !sok {
 		err_fmt(arena, "modustool: [FAIL] machine bootstrap_chain: cache server start failed: {}\n", serr)
 		return false
@@ -3574,12 +3732,12 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 	kres := build_kernel_formula(arena, tc, opts.release)
 	if !kres.ok do return false
 	console := image_selection(arena, opts.release, .Console) or { return false }
-	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, console.filter, opts.clean)
+	mres    := build_modules_formula(arena, tc, opts.release, opts.jobs, console.filter, opts.clean)
 	if !mres.ok do return false
 
-	kbytes := read_file_bytes(arena, kres.module_path) or { return false }
+	kbytes   := read_file_bytes(arena, kres.module_path) or { return false }
 	khash, _ := blake3_hex(arena, blake3.hash(kbytes))
-	kput := cache_client_put(arena, server.bound_address, khash, kbytes)
+	kput     := cache_client_put(arena, server.bound_address, khash, kbytes)
 	if !kput.ok || (kput.status != .Created && kput.status != .Ok) {
 		err_str("modustool: [FAIL] machine bootstrap_chain: PUT kernel.module to cache failed\n")
 		return false
@@ -3591,21 +3749,22 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 		hash_hex: string,
 	}
 	published := collections.array_make(Published_Mod, 0, memory.arena_allocator(arena))
-	files := image_modules(arena, console, mres, false) or { return false }
+	files     := image_modules(arena, console, mres, false) or { return false }
+
 	for file in collections.to_slice(&files) {
-		mh := blake3_hex(arena, blake3.hash(file.data)) or { return false }
+		mh    := blake3_hex(arena, blake3.hash(file.data)) or { return false }
 		put_r := cache_client_put(arena, server.bound_address, mh, file.data)
 		if !put_r.ok || (put_r.status != .Created && put_r.status != .Ok) {
 			err_str("modustool: [FAIL] machine bootstrap_chain: PUT module to cache failed\n")
 			return false
 		}
-		if collections.append(&published, Published_Mod{name = file.name, hash_hex = mh}) != .None do return false
+		if collections.append(&published, Published_Mod { name = file.name, hash_hex = mh }) != .None do return false
 	}
 
 	// 3. Consumer `cache_only` phase: ZERO module rebuilds! Fetch kernel + all modules
 	//    exclusively via HTTP HEAD + GET from cache server and verify BLAKE3 + v9!
 	khead := cache_client_head(arena, server.bound_address, khash)
-	kget := cache_client_get(arena, server.bound_address, khash)
+	kget  := cache_client_get(arena, server.bound_address, khash)
 	if !khead.ok || khead.status != .Ok || !kget.ok || kget.status != .Ok {
 		err_str("modustool: [FAIL] machine bootstrap_chain: consumer cache_only GET kernel failed\n")
 		return false
@@ -3615,6 +3774,7 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 
 	pub_slice := collections.to_slice(&published)
 	cons_mods := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
+
 	for pm in pub_slice {
 		hr := cache_client_head(arena, server.bound_address, pm.hash_hex)
 		gr := cache_client_get(arena, server.bound_address, pm.hash_hex)
@@ -3626,14 +3786,14 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 			err_str("modustool: [FAIL] machine bootstrap_chain: cached module failed v9 validation\n")
 			return false
 		}
-		if collections.append(&cons_mods, Boot_Image_File{name = pm.name, data = gr.body}) != .None do return false
+		if collections.append(&cons_mods, Boot_Image_File { name = pm.name, data = gr.body }) != .None do return false
 	}
 
 	// Assemble consumer boot image + BOOTX64.EFI + FAT32 volume & boot live in QEMU!
-	c_rows := [1]Start_Row_Spec{{name = "console", usable_needed = true}}
-	start := encode_start_list_v6(arena, c_rows[:]) or { return false }
+	c_rows    := [1]Start_Row_Spec {{name = "console", usable_needed = true}}
+	start     := encode_start_list_v6(arena, c_rows[:]) or { return false }
 	extra_res := console_resources(arena, console.resources, start) or { return false }
-	seed := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or { return false }
+	seed      := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or { return false }
 	proof: boot_image.Proof
 	signed_img := boot_image.encode(arena, kget.body, collections.to_slice(&cons_mods), extra_res, &proof, &seed) or { return false }
 	if !signed_image_matches(proof.key, signed_img, kbytes, collections.to_slice(&files), extra_res) do return false
@@ -3644,17 +3804,17 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 	if !bres.ok do return false
 	efi_bytes := read_file_bytes(arena, bres.efi_path) or { return false }
 
-	vfiles := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
+	vfiles  := [1]Volume_File {{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 	vlayout := volume_layout_of(vfiles[:])
-	vslab := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024) or { return false }
+	vslab   := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024) or { return false }
 	defer _ = os.memory_free(vslab)
-	varena := memory.arena_make(vslab)
-	vbytes := volume_encode(&varena, vfiles[:]) or { return false }
+	varena      := memory.arena_make(vslab)
+	vbytes      := volume_encode(&varena, vfiles[:]) or { return false }
 	vol_path, _ := join_path(arena, consumer_dir, "boot_cached_volume.img")
 	if os.write_entire_file(vol_path, vbytes) != .None do return false
 
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 45) * 1000
-	sess, qok := qemu_session_start(arena, tc, consumer_dir, vol_path, false)
+	sess, qok  := qemu_session_start(arena, tc, consumer_dir, vol_path, false)
 	if !qok {
 		print_session_failure(arena, "bootstrap_chain", &sess)
 		return false
@@ -3673,9 +3833,9 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 		print_session_failure(arena, "bootstrap_chain", &sess)
 		return false
 	}
-	cur := len(strings.to_string(&sess.com1_log))
+	cur  := len(strings.to_string(&sess.com1_log))
 	cur2 := len(strings.to_string(&sess.com2_plain))
-	_ = qemu_session_send_serial_line(&sess, "21 * 2")
+	_     = qemu_session_send_serial_line(&sess, "21 * 2")
 	if _, ok := qemu_session_wait_for(arena, &sess, "42", cur, 15000, cur2); !ok {
 		print_session_failure(arena, "bootstrap_chain", &sess)
 		return false
@@ -3726,32 +3886,38 @@ pack_linux_disk :: proc(arena: ^memory.Arena, folder, path: string) -> bool {
 	}
 	defer _ = os.close(disk)
 	header: [4096]u8
-	copy(header[:], transmute([]u8)string("MODUSLNX"))
+	copy(header[:], transmute([]u8) string("MODUSLNX"))
 	offset := i64(len(header))
 	// Stream large files without retaining a second image in memory.
 	buffer: [64 * 1024]u8
+
 	for name, index in (string.["bzImage", "initrd", "cmdline", "rootfs.img"]) {
 		source := fmt_arena(arena, "{}/{}", folder, name) or { return false }
-		file := os.open(source, {.Read}) or { return false }
+		file   := os.open(source, { .Read }) or { return false }
 		defer _ = os.close(file)
 		size := os.file_size(file) or { return false }
 		if size <= 0 || size > max(i64) - offset - 4095 do return false
 		write_u64_le(header[:], 8 + 16 * index, u64(offset))
 		write_u64_le(header[:], 16 + 16 * index, u64(size))
 		done := i64(0)
+
 		for done < size {
-			n, err := os.read_at(file, buffer[:min(i64(len(buffer)), size-done)], done)
+			n, err := os.read_at(file, buffer[:min(i64(len(buffer)), size - done)], done)
 			if n <= 0 || (err != .None && err != .EOF) do return false
 			written := 0
+
 			for written < n {
 				count, problem := os.write_at(disk, buffer[written:n], offset + done + i64(written))
 				if problem != .None || count <= 0 do return false
 				written += count
 			}
+
 			done += i64(n)
 		}
+
 		offset += (size + 4095) &~ i64(4095)
 	}
+
 	size := os.file_size(disk) or { return false }
 	if size != offset do return false
 	n, err := os.write_at(disk, header[:], 0)
@@ -3889,18 +4055,21 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			ssid, bssid, channel := opts.positional[2], opts.positional[3], opts.positional[4]
 			selector: wifi_profile.Selector
 			if len(ssid) > len(selector.ssid) || len(bssid) != 17 || len(channel) == 0 || len(channel) > 3 do return EXIT_USAGE
-			selector.length = u8(copy(selector.ssid[:], transmute([]u8)ssid))
+			selector.length = u8(copy(selector.ssid[:], transmute([]u8) ssid))
+
 			for &value, index in selector.bssid {
 				at := index * 3
 				high, first := cache_serve_hex_nibble(bssid[at])
-				low, second := cache_serve_hex_nibble(bssid[at+1])
-				if !first || !second || (index != 0 && bssid[at-1] != ':') do return EXIT_USAGE
+				low, second := cache_serve_hex_nibble(bssid[at + 1])
+				if !first || !second || (index != 0 && bssid[at - 1] != ':') do return EXIT_USAGE
 				value = high << 4 | low
 			}
+
 			for digit in channel {
 				if digit < '0' || digit > '9' do return EXIT_USAGE
 				selector.channel = selector.channel * 10 + u16(digit - '0')
 			}
+
 			if !wifi_profile.selector_encode(&selector, selector_bytes[:]) do return EXIT_USAGE
 			public_network = selector_bytes[:]
 		}
@@ -3924,12 +4093,14 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		if !boot_desktop_volume(arena, tc, opts, test_folder, image, count, start, disks = .Usb_With_Test_Disk) do return EXIT_FAILURE
 		disk := read_file_bytes(arena, test_folder + "/data_disk.img") or { return EXIT_FAILURE }
 		if len(disk) != 64 << 20 do return EXIT_FAILURE
+
 		for byte in disk {
 			if byte != 0 {
 				err_str("modustool: the USB desktop wrote to the test disk\n")
 				return EXIT_FAILURE
 			}
 		}
+
 		out_str("modustool: [PASS] USB desktop left the test disk unchanged\n")
 		return EXIT_OK
 	case "round_trip", "refuse_disk":
@@ -3939,7 +4110,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	case "viewer", "viewer_control":
 		args := opts.positional
 		if len(args) != 3 || len(args[1]) == 0 || args[1][0] != '/' || !is_regular_file(args[1]) ||
-		   len(args[2]) != 64 || len(opts.out_dir) == 0 || os.exists(opts.out_dir) {
+		len(args[2]) != 64 || len(opts.out_dir) == 0 || os.exists(opts.out_dir) {
 			err_fmt(arena, "Usage: modustool machine {} /absolute/viewer viewer-public-key --out=new-directory\n", opts.subcommand)
 			return EXIT_USAGE
 		}
@@ -3950,7 +4121,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			return EXIT_USAGE
 		}
 		folder := WORK_MACHINE_DIR + "/viewer_control" if opts.subcommand == "viewer_control" else WORK_MACHINE_DIR + "/viewer"
-		start := os.monotonic_nanoseconds()
+		start  := os.monotonic_nanoseconds()
 		volume, count, ready := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, viewer_test = true, viewer_control = opts.subcommand == "viewer_control")
 		if !ready do return EXIT_FAILURE
 		peer: Dns_Peer
@@ -3964,6 +4135,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			if !run_machine_desktop(arena, tc, opts, scenario) do return EXIT_FAILURE
 			memory.arena_reset(arena, mark)
 		}
+
 		return EXIT_OK
 	case "https_refusals":
 		for scenario in (Https_Case.[.Wrong_San, .Expired, .Wrong_Store, .Missing_Close, .Foreign_Redirect, .Redirect_Without_Close]) {
@@ -3971,6 +4143,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			if !run_machine_desktop(arena, tc, opts, scenario) do return EXIT_FAILURE
 			memory.arena_reset(arena, mark)
 		}
+
 		return EXIT_OK
 	case "fetch_file":
 		for scenario in (Https_Case.[.Wrong_File, .Empty_File, .File]) {
@@ -3978,6 +4151,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			if !run_machine_desktop(arena, tc, opts, scenario) do return EXIT_FAILURE
 			memory.arena_reset(arena, mark)
 		}
+
 		return EXIT_OK
 	case "github_release", "https":
 		if opts.subcommand == "github_release" {
@@ -4001,7 +4175,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE
 	case "all":
 		mark := memory.arena_mark(arena)
-		ok1 := run_machine_boot(arena, tc, opts)
+		ok1  := run_machine_boot(arena, tc, opts)
 		memory.arena_reset(arena, mark)
 		ok2 := run_machine_console(arena, tc, opts)
 		memory.arena_reset(arena, mark)

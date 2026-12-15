@@ -44,7 +44,7 @@ zero_run_refuses_bad_alignment_overflow_and_bounds :: proc(t: ^testing.T) {
 
 	// Address overflow refused.
 	top_aligned := max(u64) &~ (PAGE_SIZE - 1)
-	_, r = zero_run_init(top_aligned, PAGE_SIZE)
+	_, r         = zero_run_init(top_aligned, PAGE_SIZE)
 	testing.expect_value(t, r, Zero_Run_Refusal.Address_Overflow)
 	_, r = zero_run_init(top_aligned - PAGE_SIZE, 2 * PAGE_SIZE)
 	testing.expect_value(t, r, Zero_Run_Refusal.Address_Overflow)
@@ -109,14 +109,15 @@ zero_run_one_page_and_slice_boundaries :: proc(t: ^testing.T) {
 @(private = "file")
 zero_run_one_gib_512_slices_resume_and_abort :: proc(t: ^testing.T) {
 	run_1g_bytes := RUN_1G_PAGES * PAGE_SIZE
-	base := u64(0x4000_0000) // 1 GiB aligned.
-	p, r := zero_run_init(base, run_1g_bytes, ZERO_SLICE_BYTES)
+	base         := u64(0x4000_0000) // 1 GiB aligned.
+	p, r         := zero_run_init(base, run_1g_bytes, ZERO_SLICE_BYTES)
 	testing.expect_value(t, r, Zero_Run_Refusal.None)
 	testing.expect_value(t, p.slices_total, u32(512))
 
 	// Run 512 bounded slices with yields between every pair of slices.
 	expected_addr := base
-	for step in u32(0) ..< 512 {
+
+	for step in u32(0)..<512 {
 		addr, sz, nr := zero_run_next_slice(&p)
 		testing.expect_value(t, nr, Zero_Run_Refusal.None)
 		testing.expect_value(t, addr, expected_addr)
@@ -147,10 +148,12 @@ zero_run_one_gib_512_slices_resume_and_abort :: proc(t: ^testing.T) {
 	// Abort mid-run returns the exact unzeroed tail for frame reclamation.
 	p_abort, r_abort := zero_run_init(base, run_1g_bytes, ZERO_SLICE_BYTES)
 	testing.expect_value(t, r_abort, Zero_Run_Refusal.None)
-	for _ in 0 ..< 10 {
+
+	for _ in 0..<10 {
 		_, sz, _ := zero_run_next_slice(&p_abort)
 		testing.expect_value(t, zero_run_commit_slice(&p_abort, sz), Zero_Run_Refusal.None)
 	}
+
 	tail_addr, tail_pages := zero_run_abort_remaining(&p_abort)
 	testing.expect(t, zero_run_is_done(&p_abort))
 	testing.expect_value(t, tail_addr, base + 10 * ZERO_SLICE_BYTES)

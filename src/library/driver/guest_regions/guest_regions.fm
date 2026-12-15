@@ -79,22 +79,23 @@ region_bytes :: proc "contextless" (memory_bytes: u64) -> u64 {
 // fault of the guest. step names the operation that failed.
 map_memory :: proc "contextless" (guest: system.Handle, memory: system.Handle, memory_bytes: u64) -> (status: call_outcome.Call_Outcome, step: string) {
 	region := region_bytes(memory_bytes)
+
 	for address: u64 = 0; address < memory_bytes; address += region {
 		pages := min(region, memory_bytes - address) / system.PAGE_SIZE
-		flags := op.Map_Flags{.Write, .Execute, .No_Access}
+		flags := op.Map_Flags {.Write, .Execute, .No_Access}
 		if address == 0 {
 			flags += {.At_Address_Zero}
 		}
 		if _, status = system.memory_map(memory, flags, guest, address, address / system.PAGE_SIZE, pages); status != .Succeeded {
 			return status, "Memory_Map of guest memory"
 		}
-		ranges := [1]op.Address_Range{{address = address, page_count = pages}}
-		if _, status = system.memory_protect(ranges[:], {.Execute}, process = guest); status != .Succeeded {
+		ranges := [1]op.Address_Range {{address = address, page_count = pages}}
+		if _, status = system.memory_protect(ranges[:], { .Execute }, process = guest); status != .Succeeded {
 			return status, "Memory_Protect of guest memory"
 		}
 	}
+
 	return .Succeeded, ""
 }
-
 
 #assert(REGION_BYTES_LEAST % system.PAGE_SIZE == 0)

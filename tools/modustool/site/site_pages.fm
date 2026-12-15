@@ -43,15 +43,15 @@ Site_Column_Kind :: enum {
 }
 
 site_column_classes := [Site_Column_Kind]string {
-	.Name   = "column-name",
-	.Short  = "column-short",
-	.Prose  = "column-prose",
-	.Line   = "column-line",
-	.Date   = "column-date",
+	.Name = "column-name",
+	.Short = "column-short",
+	.Prose = "column-prose",
+	.Line = "column-line",
+	.Date = "column-date",
 	.Number = "column-number",
-	.List   = "column-list",
-	.Hash   = "column-hash",
-	.Any    = "column-any",
+	.List = "column-list",
+	.Hash = "column-hash",
+	.Any = "column-any",
 }
 
 Site_Column :: struct {
@@ -62,7 +62,7 @@ Site_Column :: struct {
 // The columns of the table of the measured numbers: the sentence, the line
 // of the log as it is quoted, where it comes from, and when the log was
 // written.
-site_numbers_columns := Site_Column .[
+site_numbers_columns := Site_Column.[
 	{"What", .Prose},
 	{"The line of the log", .Line},
 	{"Log, line, machine", .Prose},
@@ -115,18 +115,21 @@ site_table_start :: proc(b: ^strings.Builder, name: string, columns: []Site_Colu
 		headers = rt.alloc_slice(string, len(columns)),
 	}
 	whole_width := false
+
 	for column in columns {
 		if column.kind == .Hash {
 			whole_width = true
 		}
 	}
-	rt.sb_write(b, whole_width ? "<div class=\"table table-whole-width\" role=\"region\" tabindex=\"0\" aria-label=\"" : "<div class=\"table\" role=\"region\" tabindex=\"0\" aria-label=\"")
+
+	rt.sb_write(b, whole_width ?"<div class=\"table table-whole-width\" role=\"region\" tabindex=\"0\" aria-label=\"": "<div class=\"table\" role=\"region\" tabindex=\"0\" aria-label=\"")
 	foundation.html_escape(b, name)
 	rt.sb_write(b, "\"><table>\n<thead><tr>")
+
 	for column, index in columns {
-		table.kinds[index] = column.kind
+		table.kinds[index]   = column.kind
 		table.headers[index] = column.header
-		stated: value_kinds.Value_Kind = index < len(values) ? values[index] : value_kinds.Value_Kind.None
+		stated: value_kinds.Value_Kind = index < len(values) ?values[index]: value_kinds.Value_Kind.None
 		value_kind := site_column_value_kind(column.kind, stated)
 		table.classes[index] = site_column_classes[column.kind]
 		head_class := site_column_classes[column.kind]
@@ -141,6 +144,7 @@ site_table_start :: proc(b: ^strings.Builder, name: string, columns: []Site_Colu
 		foundation.html_escape(b, column.header)
 		rt.sb_write(b, "</th>")
 	}
+
 	rt.sb_write(b, "</tr></thead>\n<tbody>\n")
 	return table
 }
@@ -149,14 +153,14 @@ site_table_start :: proc(b: ^strings.Builder, name: string, columns: []Site_Colu
 // of the kind of its column: the writers of the rows need not repeat it.
 site_table_end :: proc(b: ^strings.Builder, table: Site_Table) {
 	rt.sb_write(b, "</tbody></table></div>\n")
-	written := rt.sb_str(b)
+	written    := rt.sb_str(b)
 	body_start := rt.str_index(written[table.start:], "<tbody>")
 	if body_start < 0 {
 		return
 	}
 	body_start += table.start
-	prefix := rt.str_clone(written[:body_start])
-	body := rt.str_clone(written[body_start:])
+	prefix     := rt.str_clone(written[:body_start])
+	body       := rt.str_clone(written[body_start:])
 	rt.sb_clear(b)
 	rt.sb_write(b, prefix)
 	rt.sb_write(b, site_table_cells_with_classes(body, table.classes, table.headers))
@@ -169,16 +173,17 @@ site_table_end :: proc(b: ^strings.Builder, table: Site_Table) {
 // and each other cell says which column it is (the style sheet writes the
 // label before the cell).
 site_table_cells_with_classes :: proc(body: string, classes: []string, headers: []string = nil) -> string {
-	out := rt.sb_make()
+	out    := rt.sb_make()
 	column := 0
-	index := 0
+	index  := 0
+
 	for index < len(body) {
 		rest := body[index:]
 		if rt.str_has_prefix(rest, "<tr") && len(rest) > 3 && (rest[3] == '>' || rest[3] == ' ') {
 			column = 0
 		} else if (rt.str_has_prefix(rest, "<td") || rt.str_has_prefix(rest, "<th")) && len(rest) > 3 && (rest[3] == '>' || rest[3] == ' ') {
-			class := column < len(classes) ? classes[column] : ""
-			label := column > 0 && column < len(headers) ? headers[column] : ""
+			class  := column < len(classes) ?classes[column]: ""
+			label  := column > 0 && column < len(headers) ?headers[column]: ""
 			column += 1
 			if class != "" || label != "" {
 				rt.sb_write(&out, rest[:3])
@@ -208,6 +213,7 @@ site_table_cells_with_classes :: proc(body: string, classes: []string, headers: 
 		rt.sb_write_byte(&out, body[index])
 		index += 1
 	}
+
 	return rt.sb_str(&out)
 }
 
@@ -220,11 +226,13 @@ site_cell_kind :: proc(text: string) -> Site_Column_Kind {
 		return .Any
 	}
 	is_number := true
-	for character in transmute([]u8)trimmed {
+
+	for character in transmute([]u8) trimmed {
 		if !((character >= '0' && character <= '9') || character == '.' || character == ',' || character == '_' || character == ' ' || character == '%') {
 			is_number = false
 		}
 	}
+
 	if is_number && trimmed[0] >= '0' && trimmed[0] <= '9' {
 		return .Number
 	}
@@ -242,11 +250,13 @@ site_is_date :: proc(text: string) -> bool {
 	if len(text) != 10 || text[4] != '-' || text[7] != '-' {
 		return false
 	}
-	for character, index in transmute([]u8)text {
+
+	for character, index in transmute([]u8) text {
 		if index != 4 && index != 7 && (character < '0' || character > '9') {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -286,9 +296,10 @@ site_cell :: proc(b: ^strings.Builder, text: string, class: string = "") {
 // the repository at the commit of the build.
 site_source_line :: proc(site: ^Site, b: ^strings.Builder, sources: ..string) {
 	rt.sb_write(b, "<p class=\"source\">Read from ")
+
 	for source, index in sources {
 		if index > 0 {
-			rt.sb_write(b, index == len(sources) - 1 ? " and " : ", ")
+			rt.sb_write(b, index == len(sources) - 1 ?" and ": ", ")
 		}
 		rt.sb_write(b, "<a href=\"")
 		foundation.html_escape(b, site_repository_file(site, source))
@@ -296,6 +307,7 @@ site_source_line :: proc(site: ^Site, b: ^strings.Builder, sources: ..string) {
 		foundation.html_escape(b, source)
 		rt.sb_write(b, "</code></a>")
 	}
+
 	rt.sb_write(b, ".</p>\n")
 }
 
@@ -306,6 +318,7 @@ site_document_title :: proc(content: string) -> string {
 			return rt.str_trim_space(line[2:])
 		}
 	}
+
 	return ""
 }
 
@@ -317,14 +330,16 @@ site_document_description :: proc(content: string) -> string {
 			return site_description_cut(site_first_sentence(paragraph))
 		}
 	}
+
 	return ""
 }
 
 // site_readme_documents reads the table of the section "## Documents" of
 // README.md: "| `docs/<name>.md` | <what it holds> |".
 site_readme_documents :: proc(content: string) -> collections.Map(string, string) {
-	about := rt.map_str_make(string)
+	about      := rt.map_str_make(string)
 	section, _ := site_section_lines(foundation.lines_of_text(content), "## Documents")
+
 	for line in section {
 		if !rt.str_has_prefix(line, "| `docs/") {
 			continue
@@ -334,15 +349,17 @@ site_readme_documents :: proc(content: string) -> collections.Map(string, string
 			rt.map_str_set(&about, rt.str_trim(cells[0], "`"), cells[1])
 		}
 	}
+
 	return about
 }
 
 site_guides_add :: proc(site: ^Site) -> bool {
 	readme_text := foundation.read_text_file(SITE_README_FILE) or_return
-	about := site_readme_documents(readme_text)
-	sources := rt.arr_make(string)
+	about       := site_readme_documents(readme_text)
+	sources     := rt.arr_make(string)
 	// First the documents in the order of the table of README.md, then the others.
 	section, _ := site_section_lines(foundation.lines_of_text(readme_text), "## Documents")
+
 	for line in section {
 		cells := build.table_row_cells(line)
 		if len(cells) >= 2 && rt.str_has_prefix(cells[0], "`docs/") {
@@ -352,7 +369,9 @@ site_guides_add :: proc(site: ^Site) -> bool {
 			}
 		}
 	}
+
 	others := rt.arr_make(string)
+
 	for entry in site.documents.entries {
 		if entry.state != .Occupied {
 			continue
@@ -362,22 +381,26 @@ site_guides_add :: proc(site: ^Site) -> bool {
 			continue
 		}
 		listed := false
+
 		for source in rt.arr_slice(&sources) {
 			if source == path {
 				listed = true
 			}
 		}
+
 		if !listed {
 			rt.arr_push(&others, path)
 		}
 	}
+
 	// The order of a map is not stable: the order of the names is.
 	others_slice := rt.arr_slice(&others)
 	rt.str_sort(others_slice)
 	rt.arr_push_slice(&sources, others_slice)
+
 	for source in rt.arr_slice(&sources) {
 		content := foundation.read_text_file(source) or_return
-		title := site_document_title(content)
+		title   := site_document_title(content)
 		if title == "" {
 			rt.err_str(foundation.join("modustool: site: ", source, " has no title \"# <title>\"\n"))
 			return false
@@ -389,8 +412,9 @@ site_guides_add :: proc(site: ^Site) -> bool {
 			return false
 		}
 		doc_page, _ := rt.map_str_get(&site.documents, source)
-		rt.arr_push(&site.guides, Site_Guide{source = source, path = doc_page, title = title, about = about_line})
+		rt.arr_push(&site.guides, Site_Guide {source = source, path = doc_page, title = title, about = about_line})
 	}
+
 	// The headings of every guide before any guide is written: a guide
 	// refers to a heading of a guide that comes after it, and the id of a
 	// heading is the one that the renderer gives. This first pass keeps the
@@ -401,13 +425,15 @@ site_guides_add :: proc(site: ^Site) -> bool {
 	declaration_spans := site.declaration_spans
 	site.document_headings_pending = true
 	guides_slice := rt.arr_slice(&site.guides)
+
 	for guide, index in guides_slice {
 		content := foundation.read_text_file(guide.source) or_return
 		heading_renderer := site_renderer_make(site, guide.path, guide.source)
 		site_render_markdown(&heading_renderer, content)
 		guides_slice[index].headings = rt.arr_slice(&heading_renderer.headings)
-		guides_slice[index].items = rt.arr_slice(&heading_renderer.items)
+		guides_slice[index].items    = rt.arr_slice(&heading_renderer.items)
 	}
+
 	site.document_headings_pending = false
 	if site.not_rendered.count > not_rendered_count {
 		site.not_rendered.count = not_rendered_count
@@ -415,12 +441,13 @@ site_guides_add :: proc(site: ^Site) -> bool {
 	site.type_names_without_card = names_without_card
 	site.code_blocks_not_colored, site.first_code_block_not_colored = blocks_not_colored, first_block_not_colored
 	site.declaration_spans = declaration_spans
+
 	for guide, index in guides_slice {
-		content := foundation.read_text_file(guide.source) or_return
+		content  := foundation.read_text_file(guide.source) or_return
 		renderer := site_renderer_make(site, guide.path, guide.source)
 		site_render_markdown(&renderer, content)
 		guides_slice[index].headings = rt.arr_slice(&renderer.headings)
-		guides_slice[index].items = rt.arr_slice(&renderer.items)
+		guides_slice[index].items    = rt.arr_slice(&renderer.items)
 		b := rt.sb_make()
 		// The headings of the guide are in the list "On this page" of the frame.
 		rt.sb_write(&b, "<article class=\"prose\">\n")
@@ -461,8 +488,8 @@ site_guides_add :: proc(site: ^Site) -> bool {
 		if description == "" {
 			description = site_description_cut(foundation.join("The guide \"", guide.title, "\" of ", SITE_SYSTEM_NAME, "."))
 		}
-		guide_script: string = (renderer.has_guide_console || guide.source == SITE_LEX_GUIDE_SOURCE) ? SITE_GUIDE_CONSOLE_SCRIPT : ""
-		site_page_add(site, Site_Page{path = guide.path, title = guide.title, description = description, section = .Guides, crumbs = site_crumbs(.Guides), body = rt.sb_str(&b), sources = site_sources(guide.source), layout = .Documentation, script = guide_script})
+		guide_script: string = (renderer.has_guide_console || guide.source == SITE_LEX_GUIDE_SOURCE) ?SITE_GUIDE_CONSOLE_SCRIPT: ""
+		site_page_add(site, Site_Page {path = guide.path, title = guide.title, description = description, section = .Guides, crumbs = site_crumbs(.Guides), body = rt.sb_str(&b), sources = site_sources(guide.source), layout = .Documentation, script = guide_script})
 	}
 
 	// The index of the guides.
@@ -471,9 +498,10 @@ site_guides_add :: proc(site: ^Site) -> bool {
 	rt.sb_write(&b, "<h1>Guides</h1>\n<p>The documents of the repository: how each part of the system is designed, and why. The tables of what exists are in the <a href=\"")
 	rt.sb_write(&b, site_page_link(site, guides_page, site_section_page(.Reference)))
 	rt.sb_write(&b, "\">reference</a>.</p>\n<p>A guide states the rules of one part, the reasons for them, and what the code does not do yet. The guides are in their reading order: the first ones give the properties of the system and its architecture, which the others build on. A term in a guide links to its entry in the glossary at its first use on the page; a name of the code links to its row in the reference.</p>\n")
-	guide_cols := [3]Site_Column{{"Guide", .Prose}, {"What it holds", .Prose}, {"File", .Name}}
-	guide_vals := [3]value_kinds.Value_Kind{.None, .None, .File}
+	guide_cols   := [3]Site_Column {{"Guide", .Prose}, {"What it holds", .Prose}, {"File", .Name}}
+	guide_vals   := [3]value_kinds.Value_Kind {.None, .None, .File}
 	guides_table := site_table_start(&b, "Guides", guide_cols[:], guide_vals[:])
+
 	for guide in guides_slice {
 		rt.sb_write(&b, "<tr><td><a href=\"")
 		rt.sb_write(&b, site_page_link(site, guides_page, guide.path))
@@ -484,10 +512,11 @@ site_guides_add :: proc(site: ^Site) -> bool {
 		site_cell(&b, foundation.join("`", guide.source, "`"), "code")
 		rt.sb_write(&b, "</tr>\n")
 	}
+
 	site_table_end(&b, guides_table)
 	site_source_line(site, &b, SITE_README_FILE)
 	guides_desc := foundation.join("The ", rt.fmt_int(len(guides_slice)), " documents of ", SITE_SYSTEM_NAME, ": how each part of the system is designed, and why.")
-	site_page_add(site, Site_Page{path = guides_page, is_index = true, title = "Guides", description = site_description_cut(guides_desc), section = .Guides, crumbs = site_crumbs(.Docs), body = rt.sb_str(&b), sources = site_sources(SITE_README_FILE), layout = .Documentation})
+	site_page_add(site, Site_Page {path = guides_page, is_index = true, title = "Guides", description = site_description_cut(guides_desc), section = .Guides, crumbs = site_crumbs(.Docs), body = rt.sb_str(&b), sources = site_sources(SITE_README_FILE), layout = .Documentation})
 	return true
 }
 
@@ -496,15 +525,19 @@ site_guides_add :: proc(site: ^Site) -> bool {
 // Guides for a guide).
 site_crumbs :: proc(section: Site_Section) -> []Site_Crumb {
 	chain := rt.arr_make(Site_Section)
+
 	for current := section; current != .Home; current = site_section_parents[current] {
 		rt.arr_push(&chain, current)
 	}
+
 	chain_slice := rt.arr_slice(&chain)
-	crumbs := rt.arr_make(Site_Crumb)
-	rt.arr_push(&crumbs, Site_Crumb{title = site_section_titles[.Home], path = site_section_page(.Home)})
+	crumbs      := rt.arr_make(Site_Crumb)
+	rt.arr_push(&crumbs, Site_Crumb {title = site_section_titles[.Home], path = site_section_page(.Home)})
+
 	for index := len(chain_slice) - 1; index >= 0; index -= 1 {
-		rt.arr_push(&crumbs, Site_Crumb{title = site_section_titles[chain_slice[index]], path = site_section_page(chain_slice[index])})
+		rt.arr_push(&crumbs, Site_Crumb {title = site_section_titles[chain_slice[index]], path = site_section_page(chain_slice[index])})
 	}
+
 	return rt.arr_slice(&crumbs)
 }
 
@@ -520,11 +553,11 @@ site_reference_add :: proc(site: ^Site) -> bool {
 
 	// The commands of the tool.
 	{
-		path := site_page_file(SITE_COMMANDS_FOLDER)
-		b := rt.sb_make()
+		path     := site_page_file(SITE_COMMANDS_FOLDER)
+		b        := rt.sb_make()
 		commands := site.commands
 		main_text, _ := foundation.read_text_file_quiet(SITE_TOOL_MAIN_FILE)
-		main_lines := foundation.lines_of_text(main_text)
+		main_lines   := foundation.lines_of_text(main_text)
 		rt.sb_write(&b, "<h1>Commands of modustool</h1>\n<p>All the automation of the project is one program of the host, <code>modustool</code>. Run a command with <code>nix develop -c modustool &lt;command&gt;</code>. ")
 		rt.sb_write_int(&b, len(commands))
 		rt.sb_write(&b, " commands.</p>\n")
@@ -533,30 +566,38 @@ site_reference_add :: proc(site: ^Site) -> bool {
 		site_source_line(site, &b, SITE_TOOL_MAIN_FILE)
 		// The line of each command in the table COMMANDS, and the comment
 		// lines just above it: its documentation.
-		lines := rt.alloc_slice(int, len(commands))
+		lines         := rt.alloc_slice(int, len(commands))
 		documentation := rt.alloc_slice(string, len(commands))
+
 		for command, number in commands {
 			wanted := foundation.join("{name = \"", command.name, "\",")
+
 			for text, index in main_lines {
 				if rt.str_has_prefix(rt.str_trim_space(text), wanted) {
 					lines[number] = index + 1
-					above := index
+					above        := index
+
 					for above > 0 && rt.str_has_prefix(rt.str_trim_space(main_lines[above - 1]), "//") {
 						above -= 1
 					}
+
 					comment := ""
+
 					for comment_line in main_lines[above:index] {
 						_, comment_text, _ := foundation.markdown_comment_line(comment_line)
 						comment = foundation.markdown_comment_add(comment, comment_text)
 					}
+
 					documentation[number] = foundation.markdown_comment_end(comment)
 					break
 				}
 			}
 		}
-		cmd_cols := [2]Site_Column{{"Command", .Name}, {"What it does", .Prose}}
-		cmd_vals := [2]value_kinds.Value_Kind{.Command, .None}
+
+		cmd_cols       := [2]Site_Column {{"Command", .Name}, {"What it does", .Prose}}
+		cmd_vals       := [2]value_kinds.Value_Kind {.Command, .None}
 		commands_table := site_table_start(&b, "Commands of modustool", cmd_cols[:], cmd_vals[:])
+
 		for command, number in commands {
 			rt.sb_write(&b, "<tr><td class=\"code name\"><a href=\"#tool-command-")
 			rt.sb_write(&b, foundation.text_slug(command.name))
@@ -573,8 +614,10 @@ site_reference_add :: proc(site: ^Site) -> bool {
 			}
 			rt.sb_write(&b, "</tr>\n")
 		}
+
 		site_table_end(&b, commands_table)
 		rt.sb_write(&b, "<h2 id=\"each-command\">Each command</h2>\n")
+
 		for command, number in commands {
 			// The help is the line of `modustool help`; the documentation,
 			// when the source has one, is the text of the symbol.
@@ -583,40 +626,41 @@ site_reference_add :: proc(site: ^Site) -> bool {
 			rt.sb_write(&help_html, "<code>")
 			foundation.html_escape(&help_html, command.about)
 			rt.sb_write(&help_html, "</code>")
-			facts := [1]Site_Symbol_Fact{{label = "What modustool help prints", kind = .None, html = rt.sb_str(&help_html)}}
-			description := documentation[number] != "" ? documentation[number] : command.about
-			site_symbol_write(site, &b, Site_Symbol{
-				id          = foundation.join("tool-command-", foundation.text_slug(command.name)),
-				name        = command.name,
-				signature   = foundation.join("nix develop -c modustool ", command.name),
-				description = description,
-				facts       = facts[:],
-				page        = path,
-				source      = SITE_TOOL_MAIN_FILE,
-				line        = lines[number],
-			})
+			facts       := [1]Site_Symbol_Fact {{label = "What modustool help prints", kind = .None, html = rt.sb_str(&help_html)}}
+			description := documentation[number] != "" ?documentation[number]: command.about
+			site_symbol_write(site, &b, Site_Symbol {
+					id        = foundation.join("tool-command-", foundation.text_slug(command.name)),
+					name      = command.name,
+					signature = foundation.join("nix develop -c modustool ", command.name),
+					description = description,
+					facts       = facts[:],
+					page        = path,
+					source      = SITE_TOOL_MAIN_FILE,
+					line        = lines[number],
+				})
 		}
+
 		cmds_desc := foundation.join("The ", rt.fmt_int(len(commands)), " commands of modustool, the one tool of the project: the build, the machine tests, the pictures, the changelog and the site.")
-		site_page_add(site, Site_Page{path = path, title = "Commands of modustool", description = site_description_cut(cmds_desc), section = .Reference, crumbs = site_crumbs(.Reference), body = rt.sb_str(&b), sources = site_sources(SITE_TOOL_MAIN_FILE), layout = .Documentation})
-		rt.arr_push(&entries, Site_Reference_Entry{path = path, title = "Commands of modustool", what = "Each command of the tool of the project, with what it does.", source = SITE_TOOL_MAIN_FILE, count = len(commands), kind = .Command})
+		site_page_add(site, Site_Page {path = path, title = "Commands of modustool", description = site_description_cut(cmds_desc), section = .Reference, crumbs = site_crumbs(.Reference), body = rt.sb_str(&b), sources = site_sources(SITE_TOOL_MAIN_FILE), layout = .Documentation})
+		rt.arr_push(&entries, Site_Reference_Entry {path = path, title = "Commands of modustool", what = "Each command of the tool of the project, with what it does.", source = SITE_TOOL_MAIN_FILE, count = len(commands), kind = .Command})
 	}
 
 	// The measured numbers.
 	{
-		path := site_page_file(SITE_NUMBERS_FOLDER)
+		path      := site_page_file(SITE_NUMBERS_FOLDER)
 		nums_desc := foundation.join(rt.fmt_int(len(site.measured)), " numbers that the machine tests of ", SITE_SYSTEM_NAME, " printed, each quoted whole from its log with its conditions.")
-		site_page_add(site, Site_Page{path = path, title = "Measured numbers", description = site_description_cut(nums_desc), section = .Reference, crumbs = site_crumbs(.Reference), body = site_numbers_body(site), sources = site_sources("tools/modustool/site/site.fm"), layout = .Documentation})
-		rt.arr_push(&entries, Site_Reference_Entry{path = path, title = "Measured numbers", what = "Each number that the machine tests print, with its log and its conditions.", source = checks.MEASURE_RECORD_FILE, count = len(site.measured), kind = .Number})
+		site_page_add(site, Site_Page {path = path, title = "Measured numbers", description = site_description_cut(nums_desc), section = .Reference, crumbs = site_crumbs(.Reference), body = site_numbers_body(site), sources = site_sources("tools/modustool/site/site.fm"), layout = .Documentation})
+		rt.arr_push(&entries, Site_Reference_Entry {path = path, title = "Measured numbers", what = "Each number that the machine tests print, with its log and its conditions.", source = checks.MEASURE_RECORD_FILE, count = len(site.measured), kind = .Number})
 	}
 
 	// Credits and licences.
 	{
 		path := site_page_file(SITE_LICENSES_FOLDER)
-		b := rt.sb_make()
+		b    := rt.sb_make()
 		rt.sb_write(&b, "<h1>Credits and licences</h1>\n<p>One checked source of truth for every work of others that the system ships, reimplements, or draws ideas from, with its licence and upstream funding link. A cell with no source in the repository says \"" + SITE_NOT_RECORDED + "\".</p>\n")
 		if credits_text, ok := foundation.read_text_file_quiet(checks.CREDITS_FILE); ok {
 			problems := rt.arr_make(string)
-			credits := checks.credits_parse(credits_text, &problems)
+			credits  := checks.credits_parse(credits_text, &problems)
 			site_credits_tables(site, &b, credits)
 		}
 		rt.sb_write(&b, "<h2 id=\"system\">What the system holds</h2>\n")
@@ -626,21 +670,22 @@ site_reference_add :: proc(site: ^Site) -> bool {
 		site_license_table(site, &b, "What builds and tests it", site.licenses.build_rows, build_ids)
 		site_source_line(site, &b, checks.CREDITS_FILE, resources.REPOSITORY_LICENSE_FILE, checks.FONT_FOLDER, resources.SPLEEN_LICENSE_FILE, SITE_POSY_MANIFEST, SITE_SYSTEM_POINTER_MANIFEST, checks.ODIN_LICENSE_FILE, checks.FIAT_LICENSE_FILE, foundation.CRYPTOGRAPHY_MANIFEST, resources.HALL_OF_FAME_CREDITS_FILE, SITE_FLAKE_FILE, SITE_FLAKE_LOCK_FILE)
 		credits_desc := foundation.join("Credits, licences, reimplemented algorithms, inspirations and upstream funding links for ", SITE_SYSTEM_NAME, ".")
-		site_page_add(site, Site_Page{path = path, title = "Credits and licences", description = site_description_cut(credits_desc), section = .Reference, crumbs = site_crumbs(.Reference), body = rt.sb_str(&b), sources = site_sources(checks.CREDITS_FILE, resources.REPOSITORY_LICENSE_FILE, SITE_FLAKE_FILE), layout = .Documentation})
-		rt.arr_push(&entries, Site_Reference_Entry{path = path, title = "Credits and licences", what = "Reused code, reimplemented algorithms, design inspirations, licences and upstream funding links.", source = checks.CREDITS_FILE, count = len(site.licenses.system_rows) + len(site.licenses.build_rows), kind = .Grant})
+		site_page_add(site, Site_Page {path = path, title = "Credits and licences", description = site_description_cut(credits_desc), section = .Reference, crumbs = site_crumbs(.Reference), body = rt.sb_str(&b), sources = site_sources(checks.CREDITS_FILE, resources.REPOSITORY_LICENSE_FILE, SITE_FLAKE_FILE), layout = .Documentation})
+		rt.arr_push(&entries, Site_Reference_Entry {path = path, title = "Credits and licences", what = "Reused code, reimplemented algorithms, design inspirations, licences and upstream funding links.", source = checks.CREDITS_FILE, count = len(site.licenses.system_rows) + len(site.licenses.build_rows), kind = .Grant})
 	}
 
 	// The tables generated from the code, and the pages of the modules.
 	site_generated_tables_add(site, &entries)
 
 	// The index of the reference.
-	entries_slice := rt.arr_slice(&entries)
+	entries_slice  := rt.arr_slice(&entries)
 	reference_page := site_section_page(.Reference)
 	b := rt.sb_make()
 	rt.sb_write(&b, "<h1>Reference</h1>\n<p>Tables that the tool generates from the code and the files that define each thing. The guides explain why; these tables say what exists in this build.</p>\n<p>Each table is read again at each build of the site, from the source of the thing: no row is typed for the site, so a table cannot say what the code no longer does. Each row links to its line in the source, at the commit of the build, and its text is the comment of that line. A name in a table links to its own row or card: a type to its card, a grant to its row, a module to its page.</p>\n")
-	ref_cols := [3]Site_Column{{"Table", .Prose}, {"What it holds", .Prose}, {"Generated from", .Name}}
-	ref_vals := [3]value_kinds.Value_Kind{.None, .None, .File}
+	ref_cols        := [3]Site_Column {{"Table", .Prose}, {"What it holds", .Prose}, {"Generated from", .Name}}
+	ref_vals        := [3]value_kinds.Value_Kind {.None, .None, .File}
 	reference_table := site_table_start(&b, "Reference tables", ref_cols[:], ref_vals[:])
+
 	for entry in entries_slice {
 		rt.sb_write(&b, "<tr><td><a href=\"")
 		rt.sb_write(&b, site_page_link(site, reference_page, entry.path))
@@ -651,11 +696,12 @@ site_reference_add :: proc(site: ^Site) -> bool {
 		site_cell(&b, foundation.join("`", entry.source, "`"), "code")
 		rt.sb_write(&b, "</tr>\n")
 	}
+
 	site_table_end(&b, reference_table)
 	// The legend of the kinds of values that the reference shows.
 	site_value_legend(&b)
 	ref_desc := foundation.join("The reference of ", SITE_SYSTEM_NAME, ": ", rt.fmt_int(len(entries_slice)), " tables that the tool generates from the code and the files of the repository.")
-	site_page_add(site, Site_Page{path = reference_page, is_index = true, title = "Reference", description = site_description_cut(ref_desc), section = .Reference, crumbs = site_crumbs(.Docs), body = rt.sb_str(&b), layout = .Documentation})
+	site_page_add(site, Site_Page {path = reference_page, is_index = true, title = "Reference", description = site_description_cut(ref_desc), section = .Reference, crumbs = site_crumbs(.Docs), body = rt.sb_str(&b), layout = .Documentation})
 	// The tree of the documentation lists the reference pages in this order.
 	site.reference_entries = entries_slice
 	return true
@@ -667,9 +713,11 @@ site_reference_add :: proc(site: ^Site) -> bool {
 // from build/.
 site_numbers_run :: proc(site: ^Site, b: ^strings.Builder) {
 	from_build := 0
+
 	for number in site.measured {
-		from_build += number.source == .Build ? 1 : 0
+		from_build += number.source == .Build ?1: 0
 	}
+
 	if !site.measure_record.present {
 		rt.sb_write(b, "<p class=\"missing\">The repository holds no measure record (<code>")
 		rt.sb_write(b, checks.MEASURE_RECORD_FILE)
@@ -724,9 +772,11 @@ site_numbers_run :: proc(site: ^Site, b: ^strings.Builder) {
 site_numbers_body :: proc(site: ^Site) -> string {
 	b := rt.sb_make()
 	measured_count := 0
+
 	for number in site.measured {
-		measured_count += number.found ? 1 : 0
+		measured_count += number.found ?1: 0
 	}
+
 	rt.sb_write(&b, "<h1>Measured numbers</h1>\n")
 	site_numbers_run(site, &b)
 	rt.sb_write(&b, "<p>Each row is a line that a process of the system printed in the log of a machine test, quoted whole: the line gives its own conditions. A machine runs under QEMU on the host that ran the test: each number is one run on that host. ")
@@ -735,14 +785,17 @@ site_numbers_body :: proc(site: ^Site) -> string {
 	rt.sb_write_int(&b, len(site.measured))
 	rt.sb_write(&b, " numbers are measured.</p>\n")
 	numbers_table := site_table_start(&b, "Measured numbers", site_numbers_columns[:])
-	number_ids := rt.map_str_make(bool)
+	number_ids    := rt.map_str_make(bool)
+
 	for number in site.measured {
 		// Each row is a link target, and a symbol of "On this page".
 		wanted := foundation.join("number-", foundation.text_slug(number.measure.sentence))
-		id := wanted
+		id     := wanted
+
 		for suffix := 2; rt.map_str_has(&number_ids, id); suffix += 1 {
 			id = foundation.join(wanted, "-", rt.fmt_int(suffix))
 		}
+
 		rt.map_str_set(&number_ids, id, true)
 		rt.sb_write(&b, "<tr id=\"")
 		rt.sb_write(&b, id)
@@ -763,7 +816,7 @@ site_numbers_body :: proc(site: ^Site) -> string {
 		rt.sb_write(&b, "</code>, line ")
 		rt.sb_write_int(&b, number.line_number)
 		if number.matching_lines > 1 {
-			which: string = number.measure.choice == .Last ? "last" : "first"
+			which: string = number.measure.choice == .Last ?"last": "first"
 			rt.sb_write(&b, " (the ")
 			rt.sb_write(&b, which)
 			rt.sb_write(&b, " of ")
@@ -780,11 +833,13 @@ site_numbers_body :: proc(site: ^Site) -> string {
 		site_time(&b, number.written)
 		rt.sb_write(&b, "</td></tr>\n")
 	}
+
 	site_table_end(&b, numbers_table)
 	site_measure_history_write(site, &b)
 	// How to read each number: the table quotes the line, this section
 	// says what the line measures and what it does not say.
 	rt.sb_write(&b, "<h2 id=\"how-to-read\">How to read each number</h2>\n<p>A number is <strong>one run</strong> on the host of the record, under QEMU: it says what the system did there, not what it does on another machine. No test asserts a number: a test checks that a thing happens, and the number is printed for a reader. Compare two numbers only when the same host and the same build gave them.</p>\n")
+
 	for number in site.measured {
 		if number.measure.reading == "" {
 			continue
@@ -797,6 +852,7 @@ site_numbers_body :: proc(site: ^Site) -> string {
 		site_inline(&b, number.measure.reading)
 		rt.sb_write(&b, "</p>\n</section>\n")
 	}
+
 	rt.sb_write(&b, "<p class=\"source\">The lines come from the measure record <code>")
 	rt.sb_write(&b, checks.MEASURE_RECORD_FILE)
 	rt.sb_write(&b, "</code>, which <code>modustool screenshots</code> writes after a full check that passed, or from the logs in <code>")
@@ -810,15 +866,19 @@ site_numbers_body :: proc(site: ^Site) -> string {
 @(private = "file")
 site_license_ids_of :: proc(rows: []Site_License_Row, used: ^collections.Map(string, bool)) -> []string {
 	ids := rt.alloc_slice(string, len(rows))
+
 	for row, index in rows {
 		wanted := foundation.join("license-", foundation.text_slug(row.what))
-		id := wanted
+		id     := wanted
+
 		for number := 2; rt.map_str_has(used, id); number += 1 {
 			id = foundation.join(wanted, "-", rt.fmt_int(number))
 		}
+
 		rt.map_str_set(used, id, true)
 		ids[index] = id
 	}
+
 	return ids
 }
 
@@ -833,9 +893,10 @@ site_license_row_ids :: proc(licenses: Site_Licenses) -> (system_ids: []string, 
 
 // site_license_table writes the rows of one table of licenses.
 site_license_table :: proc(site: ^Site, b: ^strings.Builder, name: string, rows: []Site_License_Row, ids: []string) {
-	cols := [6]Site_Column{{"What", .Prose}, {"Where", .Name}, {"License", .Short}, {"Author or origin", .Prose}, {"Version or pin", .Short}, {"In the desktop image", .Short}}
-	vals := [6]value_kinds.Value_Kind{.None, .File, .None, .None, .Version, .None}
+	cols := [6]Site_Column {{"What", .Prose}, {"Where", .Name}, {"License", .Short}, {"Author or origin", .Prose}, {"Version or pin", .Short}, {"In the desktop image", .Short}}
+	vals := [6]value_kinds.Value_Kind {.None, .File, .None, .None, .Version, .None}
 	licenses_table := site_table_start(b, name, cols[:], vals[:])
+
 	for row, index in rows {
 		rt.sb_write(b, "<tr id=\"")
 		rt.sb_write(b, ids[index])
@@ -852,7 +913,7 @@ site_license_table :: proc(site: ^Site, b: ^strings.Builder, name: string, rows:
 		} else {
 			rt.sb_write(b, "<td></td>")
 		}
-		site_cell(b, row.license, row.license == SITE_NOT_RECORDED ? "missing" : "code")
+		site_cell(b, row.license, row.license == SITE_NOT_RECORDED ?"missing": "code")
 		rt.sb_write(b, "<td>")
 		foundation.html_escape(b, row.author)
 		if row.author_address != "" {
@@ -863,10 +924,11 @@ site_license_table :: proc(site: ^Site, b: ^strings.Builder, name: string, rows:
 			rt.sb_write(b, "</a>")
 		}
 		rt.sb_write(b, "</td>")
-		site_cell(b, row.version, row.version == SITE_NOT_RECORDED ? "missing" : "code")
-		site_cell(b, row.in_boot_image, row.in_boot_image == SITE_NOT_RECORDED ? "missing" : "")
+		site_cell(b, row.version, row.version == SITE_NOT_RECORDED ?"missing": "code")
+		site_cell(b, row.in_boot_image, row.in_boot_image == SITE_NOT_RECORDED ?"missing": "")
 		rt.sb_write(b, "</tr>\n")
 	}
+
 	site_table_end(b, licenses_table)
 }
 
@@ -900,9 +962,10 @@ site_credits_link_cell :: proc(b: ^strings.Builder, value: string) {
 // "Credits and licences" page.
 site_credits_tables :: proc(site: ^Site, b: ^strings.Builder, credits: checks.Credits_Document) {
 	rt.sb_write(b, "<h2 id=\"reused-code\">Reused code</h2>\n")
-	reused_cols := [7]Site_Column{{"Work", .Prose}, {"Place", .Name}, {"Upstream", .Short}, {"Authors", .Prose}, {"License", .Short}, {"License file", .Name}, {"Funding", .Short}}
-	reused_vals := [7]value_kinds.Value_Kind{.None, .File, .None, .None, .None, .File, .None}
+	reused_cols  := [7]Site_Column {{"Work", .Prose}, {"Place", .Name}, {"Upstream", .Short}, {"Authors", .Prose}, {"License", .Short}, {"License file", .Name}, {"Funding", .Short}}
+	reused_vals  := [7]value_kinds.Value_Kind {.None, .File, .None, .None, .None, .File, .None}
 	reused_table := site_table_start(b, "Reused code", reused_cols[:], reused_vals[:])
+
 	for row in credits.reused {
 		rt.sb_write(b, "<tr>")
 		site_cell(b, row.work)
@@ -914,12 +977,14 @@ site_credits_tables :: proc(site: ^Site, b: ^strings.Builder, credits: checks.Cr
 		site_credits_link_cell(b, row.funding)
 		rt.sb_write(b, "</tr>\n")
 	}
+
 	site_table_end(b, reused_table)
 
 	rt.sb_write(b, "<h2 id=\"build-inputs\">Build inputs</h2>\n")
-	input_cols := [4]Site_Column{{"Input", .Name}, {"Upstream", .Short}, {"License", .Short}, {"Funding", .Short}}
-	input_vals := [4]value_kinds.Value_Kind{.None, .None, .None, .None}
+	input_cols   := [4]Site_Column {{"Input", .Name}, {"Upstream", .Short}, {"License", .Short}, {"Funding", .Short}}
+	input_vals   := [4]value_kinds.Value_Kind {.None, .None, .None, .None}
 	inputs_table := site_table_start(b, "Build inputs", input_cols[:], input_vals[:])
+
 	for row in credits.build_inputs {
 		rt.sb_write(b, "<tr>")
 		site_cell(b, row.input, "code")
@@ -928,12 +993,14 @@ site_credits_tables :: proc(site: ^Site, b: ^strings.Builder, credits: checks.Cr
 		site_credits_link_cell(b, row.funding)
 		rt.sb_write(b, "</tr>\n")
 	}
+
 	site_table_end(b, inputs_table)
 
 	rt.sb_write(b, "<h2 id=\"reimplemented-algorithms\">Reimplemented algorithms</h2>\n")
-	algo_cols := [6]Site_Column{{"Algorithm", .Prose}, {"Authors", .Prose}, {"Upstream", .Short}, {"Reference license", .Short}, {"Place", .Name}, {"Funding", .Short}}
-	algo_vals := [6]value_kinds.Value_Kind{.None, .None, .None, .None, .File, .None}
+	algo_cols  := [6]Site_Column {{"Algorithm", .Prose}, {"Authors", .Prose}, {"Upstream", .Short}, {"Reference license", .Short}, {"Place", .Name}, {"Funding", .Short}}
+	algo_vals  := [6]value_kinds.Value_Kind {.None, .None, .None, .None, .File, .None}
 	algo_table := site_table_start(b, "Reimplemented algorithms", algo_cols[:], algo_vals[:])
+
 	for row in credits.algorithms {
 		rt.sb_write(b, "<tr>")
 		site_cell(b, row.algorithm)
@@ -944,12 +1011,14 @@ site_credits_tables :: proc(site: ^Site, b: ^strings.Builder, credits: checks.Cr
 		site_credits_link_cell(b, row.funding)
 		rt.sb_write(b, "</tr>\n")
 	}
+
 	site_table_end(b, algo_table)
 
 	rt.sb_write(b, "<h2 id=\"inspirations\">Inspirations</h2>\n")
-	insp_cols := [5]Site_Column{{"System or idea", .Short}, {"Authors", .Prose}, {"Took and left", .Prose}, {"Link", .Short}, {"Funding", .Short}}
-	insp_vals := [5]value_kinds.Value_Kind{.None, .None, .None, .None, .None}
+	insp_cols  := [5]Site_Column {{"System or idea", .Short}, {"Authors", .Prose}, {"Took and left", .Prose}, {"Link", .Short}, {"Funding", .Short}}
+	insp_vals  := [5]value_kinds.Value_Kind {.None, .None, .None, .None, .None}
 	insp_table := site_table_start(b, "Inspirations", insp_cols[:], insp_vals[:])
+
 	for row in credits.inspirations {
 		rt.sb_write(b, "<tr>")
 		site_cell(b, row.system)
@@ -959,15 +1028,16 @@ site_credits_tables :: proc(site: ^Site, b: ^strings.Builder, credits: checks.Cr
 		site_credits_link_cell(b, row.funding)
 		rt.sb_write(b, "</tr>\n")
 	}
+
 	site_table_end(b, insp_table)
 }
 
 site_releases_add :: proc(site: ^Site) {
-	path := site_section_page(.Releases)
-	b := rt.sb_make()
-	types := checks.CHANGE_TYPES
+	path     := site_section_page(.Releases)
+	b        := rt.sb_make()
+	types    := checks.CHANGE_TYPES
 	releases := site.changelog.releases
-	oldest := checks.release_number_text(releases[len(releases) - 1].number)
+	oldest   := checks.release_number_text(releases[len(releases) - 1].number)
 	rt.sb_write(&b, "<h1>Releases</h1>\n")
 	site_subscribe_menu_html(&b, path, SITE_RELEASES_FEED)
 	rt.sb_write(&b, "<p>Every release of the system, newest first: ")
@@ -982,6 +1052,7 @@ site_releases_add :: proc(site: ^Site) {
 	site_roadmap_link_line(site, &b, path)
 	// The files of the newest release, and how to verify them.
 	site_download_write(site, &b, path)
+
 	for changelog_release in releases {
 		number := checks.release_number_text(changelog_release.number)
 		rt.sb_write(&b, "<section class=\"release\">\n<h2 id=\"")
@@ -995,6 +1066,7 @@ site_releases_add :: proc(site: ^Site) {
 		rt.sb_write(&b, "</time></h2>\n")
 		site_news_of_release(site, &b, path, number)
 		type_index := -1
+
 		// Each change has an id: the band of the newest release of the
 		// home links to a change by its place in its release.
 		for entry, entry_index in changelog_release.entries {
@@ -1013,20 +1085,22 @@ site_releases_add :: proc(site: ^Site) {
 			site_inline(&b, checks.entry_joined(entry.lines))
 			rt.sb_write(&b, "</li>\n")
 		}
+
 		if type_index >= 0 {
 			rt.sb_write(&b, "</ul>\n")
 		}
 		rt.sb_write(&b, "</section>\n")
 	}
+
 	rel_desc := foundation.join("Every release of ", SITE_SYSTEM_NAME, ", newest first: ", rt.fmt_int(len(releases)), " releases, from ", oldest, " to ", site.release, ", with what each one brings.")
-	site_page_add(site, Site_Page{path = path, title = "Releases", description = site_description_cut(rel_desc), section = .Releases, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = site_sources(checks.CHANGELOG_FILE)})
+	site_page_add(site, Site_Page {path = path, title = "Releases", description = site_description_cut(rel_desc), section = .Releases, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = site_sources(checks.CHANGELOG_FILE)})
 }
 
 // One stage of the start of the machine, as the kernel logs it:
 // "kernel: boot: <who>: <what>: <microseconds> us".
 Site_Boot_Stage :: struct {
-	who:          string,
-	what:         string,
+	who:  string,
+	what: string,
 	microseconds: int,
 }
 
@@ -1035,6 +1109,7 @@ Site_Boot_Stage :: struct {
 // "kernel: boot: firmware: <n> us" for the firmware.
 site_boot_stages :: proc(content: string) -> []Site_Boot_Stage {
 	stages := rt.arr_make(Site_Boot_Stage)
+
 	for line in foundation.lines_of_text(content) {
 		if !rt.str_has_prefix(line, checks.BOOT_STAGE_PREFIX) || !rt.str_has_suffix(line, " us") {
 			continue
@@ -1048,16 +1123,17 @@ site_boot_stages :: proc(content: string) -> []Site_Boot_Stage {
 		if value < 0 {
 			continue
 		}
-		stage := Site_Boot_Stage{microseconds = value}
-		head := rest[:last]
+		stage := Site_Boot_Stage {microseconds = value}
+		head  := rest[:last]
 		if first := rt.str_index(head, ": "); first >= 0 {
-			stage.who = head[:first]
+			stage.who  = head[:first]
 			stage.what = head[first + 2:]
 		} else {
 			stage.who = head
 		}
 		rt.arr_push(&stages, stage)
 	}
+
 	return rt.arr_slice(&stages)
 }
 
@@ -1081,7 +1157,7 @@ site_home_head :: proc(site: ^Site, b: ^strings.Builder) {
 	// The still picture of the home, as the table of the uses of the mark
 	// gives it: the smooth variant, at its own size.
 	home_picture, _ := resources.mark_use_picture(resources.SITE_MARK_HOME)
-	width, height := resources.mark_picture_size(home_picture)
+	width, height   := resources.mark_picture_size(home_picture)
 	// The box of the heron: the script of the mark makes it a control that
 	// plays an animation. With no script it is the box of a picture.
 	rt.sb_write(b, "<header class=\"home-head\">\n<div class=\"" + SITE_MARK_BOX_CLASS + "\"><picture><source media=\"(prefers-color-scheme: light)\" srcset=\"")
@@ -1113,7 +1189,7 @@ site_home_head :: proc(site: ^Site, b: ^strings.Builder) {
 	}
 	if site.release != "" {
 		if site.release_public_key != "" {
-			tag := foundation.join("v", site.release)
+			tag        := foundation.join("v", site.release)
 			image_name := build.release_image_file_name(site.release)
 			rt.sb_write(b, "<li><a class=\"door-download\" href=\"")
 			rt.sb_write(b, checks.REPOSITORY_ADDRESS)
@@ -1138,6 +1214,7 @@ site_home_head :: proc(site: ^Site, b: ^strings.Builder) {
 	rt.sb_write(b, "</ul>\n")
 	// Secondary sections in one quiet inline navigation row below the actions.
 	rt.sb_write(b, "<nav class=\"home-secondary\" aria-label=\"More sections\">\n<ul>\n")
+
 	for section in Site_Section {
 		if section == .Try || section == .Docs || !site_section_under_home(section) || !site_page_exists(site, site_section_page(section)) {
 			continue
@@ -1148,6 +1225,7 @@ site_home_head :: proc(site: ^Site, b: ^strings.Builder) {
 		rt.sb_write(b, site_section_titles[section])
 		rt.sb_write(b, "</a></li>\n")
 	}
+
 	if site.release != "" && site.release_public_key != "" {
 		rt.sb_write(b, "<li><a href=\"#download\">Verify</a></li>\n")
 	}
@@ -1171,7 +1249,7 @@ site_home_explanation :: proc(site: ^Site, b: ^strings.Builder) {
 
 site_home_add :: proc(site: ^Site) {
 	home := site_section_page(.Home)
-	b := rt.sb_make()
+	b    := rt.sb_make()
 	site_home_head(site, &b)
 
 	// What runs: the newest news, the start, the tiles of the boot image and
@@ -1200,5 +1278,5 @@ site_home_add :: proc(site: ^Site) {
 	site_release_band_write(site, &b, home)
 	// The files of the newest release, and how to verify them.
 	site_download_write(site, &b, home)
-	site_page_add(site, Site_Page{path = home, is_index = true, title = SITE_SYSTEM_NAME, description = site_description_cut(site.readme.lead), section = .Home, body = rt.sb_str(&b), sources = site_sources(SITE_README_FILE, checks.CHANGELOG_FILE, SITE_GALLERY_SOURCE_FILE), script = SITE_CAROUSEL_SCRIPT})
+	site_page_add(site, Site_Page {path = home, is_index = true, title = SITE_SYSTEM_NAME, description = site_description_cut(site.readme.lead), section = .Home, body = rt.sb_str(&b), sources = site_sources(SITE_README_FILE, checks.CHANGELOG_FILE, SITE_GALLERY_SOURCE_FILE), script = SITE_CAROUSEL_SCRIPT})
 }

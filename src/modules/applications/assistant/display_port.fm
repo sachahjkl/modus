@@ -20,16 +20,16 @@ pr :: #import "modus:contract/plans_recipes"
 // no trusted display, and an act that waits takes the state Not_Shown.
 
 Display_Port :: struct {
-	root_handle:   system.Handle,
-	root_opened:   bool,
-	root:          ring.Ring,
-	next_tag:      u32,
-	image:         []u8,
-	connected:     bool,
-	connection:    system.Call_Connection,
-	file:          []u8,
-	ask_export:    u32,
-	poll_export:   u32,
+	root_handle: system.Handle,
+	root_opened: bool,
+	root:        ring.Ring,
+	next_tag:    u32,
+	image:       []u8,
+	connected:   bool,
+	connection:  system.Call_Connection,
+	file:        []u8,
+	ask_export:  u32,
+	poll_export: u32,
 	cancel_export: u32,
 }
 
@@ -68,19 +68,19 @@ display_connect :: proc "contextless" () -> (cause: string) {
 		}
 		display_port.root, display_port.root_opened = requests, true
 	}
-	display_port.next_tag = display_port.next_tag == max(u32) ? 1 : display_port.next_tag + 1
-	connection, outcome := system.service_connection(&display_port.root, display_port.next_tag, role_contract.role_properties(.Display).name)
+	display_port.next_tag = display_port.next_tag == max(u32) ?1: display_port.next_tag + 1
+	connection, outcome  := system.service_connection(&display_port.root, display_port.next_tag, role_contract.role_properties(.Display).name)
 	if outcome != .Succeeded {
 		return "the root service gives no connection to the trusted display"
 	}
 	entry := system.image_entry_of(display_port.image, connection.module_hash)
-	file := entry != nil ? display_port.image[entry.offset:][:entry.size] : nil
+	file  := entry != nil ?display_port.image[entry.offset:][:entry.size]: nil
 	if entry == nil || blake3.hash(file) != connection.module_hash {
 		system.call_connection_end(&connection)
 		return "the trusted display is no module of the boot image"
 	}
-	ask := module.export_find(file, "act_ask")
-	poll := module.export_find(file, "act_poll")
+	ask    := module.export_find(file, "act_ask")
+	poll   := module.export_find(file, "act_poll")
 	cancel := module.export_find(file, "act_cancel")
 	if ask == 0 || poll == 0 || cancel == 0 {
 		system.call_connection_end(&connection)
@@ -111,9 +111,9 @@ display_act_ask :: proc "contextless" (service, export: string) -> (serial: u64,
 	name_buffer: [2 * assistant_contract.ACT_NAME_BYTES + 1]u8
 	count := copy(name_buffer[:], service)
 	name_buffer[count] = '.'
-	count += 1
-	count += copy(name_buffer[count:], export)
-	arguments := [1]isolated.Argument{{text = name_buffer[:count]}}
+	count     += 1
+	count     += copy(name_buffer[count:], export)
+	arguments := [1]isolated.Argument {{text = name_buffer[:count]}}
 	error: errors.Error_Record
 	result, ended := system.call_isolated(&display_port.connection, display_port.file, display_port.ask_export, arguments[:], &error)
 	if system.connection_to_renew(ended) {
@@ -138,7 +138,7 @@ display_act_cancel :: proc "contextless" (serial: u64) {
 	if serial == 0 || serial > u64(max(i64)) || display_connect() != "" {
 		return
 	}
-	arguments := [1]isolated.Argument{{integer = serial}}
+	arguments := [1]isolated.Argument {{integer = serial}}
 	error: errors.Error_Record
 	if _, ended := system.call_isolated(&display_port.connection, display_port.file, display_port.cancel_export, arguments[:], &error); system.connection_to_renew(ended) {
 		display_disconnect()
@@ -152,7 +152,7 @@ display_act_poll :: proc "contextless" (serial: u64) -> (decision: conversation.
 	if display_connect() != "" || serial > u64(max(i64)) {
 		return .Pending, false
 	}
-	arguments := [1]isolated.Argument{{integer = serial}}
+	arguments := [1]isolated.Argument {{integer = serial}}
 	error: errors.Error_Record
 	result, ended := system.call_isolated(&display_port.connection, display_port.file, display_port.poll_export, arguments[:], &error)
 	if ended != .Succeeded {

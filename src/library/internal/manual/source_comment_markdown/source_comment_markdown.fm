@@ -35,14 +35,14 @@ Style :: enum u8 {
 	Link, // The text of a link: the span names the target.
 }
 // The styles of one span.
-Styles :: bit_set[Style;u8]
+Styles :: bit_set[Style; u8]
 
 // One block of the text. Its spans follow it.
 Block :: struct {
-	kind:             Block_Kind,
-	depth:            u8, // A list item: 0 for an item of the list, 1 for an item inside it, at most LIST_DEPTH_LIMIT - 1. A block inside an item: the depth of that item.
-	inside_item:      bool, // A fenced block inside a list item, or the paragraph of that item after it.
-	ordered:          bool, // A list item: its mark is a number, "1." or "34b.".
+	kind:        Block_Kind,
+	depth:       u8, // A list item: 0 for an item of the list, 1 for an item inside it, at most LIST_DEPTH_LIMIT - 1. A block inside an item: the depth of that item.
+	inside_item: bool, // A fenced block inside a list item, or the paragraph of that item after it.
+	ordered:     bool, // A list item: its mark is a number, "1." or "34b.".
 	after_empty_line: bool, // An empty line is before the block.
 	start, end:       int, // The bytes of the block in the text: its words, or its lines of code.
 	mark_start:       int, // A list item: the bytes of its mark, "-" or the label "34b" with no period.
@@ -88,18 +88,18 @@ Byte_Search :: struct {
 
 @(private)
 Reader :: struct {
-	text:                string,
-	visitor:             Visitor,
-	limit:               int, // The end of the block whose spans are read.
-	backtick:            Byte_Search, // For the spans.
-	backtick_ahead:      Byte_Search, // For the search of the end of bold.
-	bracket:             Byte_Search,
-	bold_absent:         bool, // No end of bold is between bold_absent_from and bold_absent_end.
-	bold_absent_from:    int,
-	bold_absent_end:     int,
-	italic_absent:       bool, // No end of italics is between italic_absent_from and italic_absent_stop.
-	italic_absent_from:  int,
-	italic_absent_stop:  int,
+	text:     string,
+	visitor:  Visitor,
+	limit:    int, // The end of the block whose spans are read.
+	backtick: Byte_Search, // For the spans.
+	backtick_ahead: Byte_Search, // For the search of the end of bold.
+	bracket:        Byte_Search,
+	bold_absent:    bool, // No end of bold is between bold_absent_from and bold_absent_end.
+	bold_absent_from:   int,
+	bold_absent_end:    int,
+	italic_absent:      bool, // No end of italics is between italic_absent_from and italic_absent_stop.
+	italic_absent_from: int,
+	italic_absent_stop: int,
 }
 
 // One line of the text.
@@ -113,9 +113,11 @@ Line :: struct {
 @(private)
 line_at :: proc "contextless" (text: string, from: int) -> Line {
 	end := from
+
 	for end < len(text) && text[end] != '\n' {
 		end += 1
 	}
+
 	next := min(end + 1, len(text))
 	if end > from && text[end - 1] == '\r' {
 		end -= 1
@@ -140,12 +142,15 @@ is_word_byte :: proc "contextless" (character: u8) -> bool {
 @(private)
 content_of :: proc "contextless" (text: string, line: Line) -> (start, end: int) {
 	start, end = line.start, line.end
+
 	for start < end && is_space(text[start]) {
 		start += 1
 	}
+
 	for end > start && is_space(text[end - 1]) {
 		end -= 1
 	}
+
 	return start, end
 }
 
@@ -169,18 +174,22 @@ Marker :: struct {
 @(private)
 list_marker :: proc "contextless" (text: string, line: Line) -> (marker: Marker, found: bool) {
 	at := line.start
+
 	for at < line.end && text[at] == ' ' {
 		at += 1
 	}
+
 	marker.indent = at - line.start
 	if at + 1 < line.end && (text[at] == '-' || text[at] == '*') && text[at + 1] == ' ' {
 		marker.mark_start, marker.mark_end, marker.text_start = at, at + 1, at + 2
 		return marker, true
 	}
 	digits := at
+
 	for digits < line.end && text[digits] >= '0' && text[digits] <= '9' {
 		digits += 1
 	}
+
 	if digits == at || digits - at > 4 {
 		return {}, false
 	}
@@ -236,8 +245,9 @@ read :: proc "contextless" (text: string, visitor: Visitor) {
 	}
 	at := 0
 	empty_before := false
+
 	for at < len(text) {
-		line := line_at(text, at)
+		line       := line_at(text, at)
 		start, end := content_of(text, line)
 		if start >= end {
 			empty_before = true
@@ -264,16 +274,19 @@ read :: proc "contextless" (text: string, visitor: Visitor) {
 // start of the line after its closing fence.
 @(private)
 fenced_block :: proc "contextless" (reader: ^Reader, opening: Line, depth: u8, inside_item: bool, after_empty_line: bool) -> int {
-	text := reader.text
+	text       := reader.text
 	start, end := content_of(text, opening)
 	language_start, language_end := start + 3, end
+
 	for language_start < language_end && is_space(text[language_start]) {
 		language_start += 1
 	}
+
 	// The code of a fence inside a list item has the indentation of the item.
-	indent := start - opening.start
+	indent   := start - opening.start
 	code_end := len(text)
-	next := len(text)
+	next     := len(text)
+
 	for at := opening.next; at < len(text); {
 		line := line_at(text, at)
 		line_start, line_end := content_of(text, line)
@@ -283,20 +296,24 @@ fenced_block :: proc "contextless" (reader: ^Reader, opening: Line, depth: u8, i
 		}
 		at = line.next
 	}
+
 	// A fence on the last line, with no line after it, has no code.
 	code_start := min(max(opening.next, opening.end), code_end)
 	block_give(reader, {kind = .Fenced, depth = depth, inside_item = inside_item, after_empty_line = after_empty_line, start = code_start, end = code_end, language_start = language_start, language_end = max(language_end, language_start)})
 	if opening.next <= opening.end {
 		return next
 	}
+
 	for at := opening.next; at < code_end; {
-		line := line_at(text, at)
+		line       := line_at(text, at)
 		line_start := line.start
 		if indent > 0 && line.end - line.start >= indent {
 			spaces := 0
+
 			for spaces < indent && is_space(text[line.start + spaces]) {
 				spaces += 1
 			}
+
 			if spaces == indent {
 				line_start += indent
 			}
@@ -304,6 +321,7 @@ fenced_block :: proc "contextless" (reader: ^Reader, opening: Line, depth: u8, i
 		span_give(reader, line_start, line.end, {.Code}, 0, 0, true)
 		at = line.next
 	}
+
 	return next
 }
 
@@ -311,10 +329,11 @@ fenced_block :: proc "contextless" (reader: ^Reader, opening: Line, depth: u8, i
 // block, with the indentation that they share taken away.
 @(private)
 example :: proc "contextless" (reader: ^Reader, from: int, after_empty_line: bool) -> int {
-	text := reader.text
-	shared := -1
+	text     := reader.text
+	shared   := -1
 	last_end := from
-	at := from
+	at       := from
+
 	for at < len(text) {
 		line := line_at(text, at)
 		if line.end == line.start || text[line.start] != ' ' {
@@ -325,17 +344,20 @@ example :: proc "contextless" (reader: ^Reader, from: int, after_empty_line: boo
 		}
 		if start, end := content_of(text, line); start < end {
 			indent := start - line.start
-			shared = shared < 0 ? indent : min(shared, indent)
+			shared  = shared < 0 ?indent: min(shared, indent)
 		}
 		last_end = line.end
-		at = line.next
+		at       = line.next
 	}
+
 	block_give(reader, {kind = .Example, after_empty_line = after_empty_line, start = from, end = last_end})
+
 	for line_start := from; line_start < at; {
 		line := line_at(text, line_start)
 		span_give(reader, min(line.start + max(shared, 0), line.end), line.end, {.Code}, 0, 0, true)
 		line_start = line.next
 	}
+
 	return at
 }
 
@@ -343,12 +365,13 @@ example :: proc "contextless" (reader: ^Reader, from: int, after_empty_line: boo
 // of another block.
 @(private)
 paragraph :: proc "contextless" (reader: ^Reader, from: int, after_empty_line: bool) -> int {
-	text := reader.text
+	text  := reader.text
 	first := line_at(text, from)
 	block_start, block_end := content_of(text, first)
 	at := first.next
+
 	for at < len(text) {
-		line := line_at(text, at)
+		line       := line_at(text, at)
 		start, end := content_of(text, line)
 		if start >= end || fence_at(text, start, end) || text[line.start] == ' ' {
 			break
@@ -357,8 +380,9 @@ paragraph :: proc "contextless" (reader: ^Reader, from: int, after_empty_line: b
 			break
 		}
 		block_end = end
-		at = line.next
+		at        = line.next
 	}
+
 	block_give(reader, {kind = .Paragraph, after_empty_line = after_empty_line, start = block_start, end = block_end})
 	spans(reader, block_start, block_end)
 	return at
@@ -377,11 +401,12 @@ list :: proc "contextless" (reader: ^Reader, from: int, after_empty_line: bool) 
 	// The block whose lines are read: an item, or the paragraph of an item
 	// after a fenced block of it.
 	pending: Block
-	has_pending := false
+	has_pending  := false
 	empty_before := after_empty_line
 	at := from
+
 	for at < len(text) {
-		line := line_at(text, at)
+		line       := line_at(text, at)
 		start, end := content_of(text, line)
 		if start >= end {
 			// The list goes on after an empty line only with an item or an
@@ -389,6 +414,7 @@ list :: proc "contextless" (reader: ^Reader, from: int, after_empty_line: bool) 
 			next := line.next
 			after: Line
 			found := false
+
 			for next < len(text) {
 				after = line_at(text, next)
 				if after_start, after_end := content_of(text, after); after_start < after_end {
@@ -397,6 +423,7 @@ list :: proc "contextless" (reader: ^Reader, from: int, after_empty_line: bool) 
 				}
 				next = after.next
 			}
+
 			if !found {
 				break
 			}
@@ -413,21 +440,25 @@ list :: proc "contextless" (reader: ^Reader, from: int, after_empty_line: bool) 
 				block_give(reader, pending)
 				spans(reader, pending.start, pending.end)
 			}
+
 			for indent_count > 0 && indents[indent_count - 1] >= marker.indent {
 				indent_count -= 1
 			}
+
 			depth = u8(min(indent_count, LIST_DEPTH_LIMIT - 1))
 			if indent_count < LIST_DEPTH_LIMIT {
 				indents[indent_count] = marker.indent
-				indent_count += 1
+				indent_count         += 1
 			}
 			text_start := marker.text_start
+
 			for text_start < end && is_space(text[text_start]) {
 				text_start += 1
 			}
-			pending = {kind = .List_Item, depth = depth, ordered = marker.ordered, after_empty_line = empty_before, start = text_start, end = max(end, text_start), mark_start = marker.mark_start, mark_end = marker.mark_end}
-			has_pending = true
-			any_item = true
+
+			pending      = {kind = .List_Item, depth = depth, ordered = marker.ordered, after_empty_line = empty_before, start = text_start, end = max(end, text_start), mark_start = marker.mark_start, mark_end = marker.mark_end}
+			has_pending  = true
+			any_item     = true
 			empty_before = false
 			at = line.next
 			continue
@@ -450,12 +481,13 @@ list :: proc "contextless" (reader: ^Reader, from: int, after_empty_line: bool) 
 		if has_pending {
 			pending.end = end
 		} else {
-			pending = {kind = .Paragraph, depth = depth, inside_item = true, after_empty_line = empty_before, start = start, end = end}
+			pending     = {kind = .Paragraph, depth = depth, inside_item = true, after_empty_line = empty_before, start = start, end = end}
 			has_pending = true
 		}
 		empty_before = false
 		at = line.next
 	}
+
 	if has_pending {
 		block_give(reader, pending)
 		spans(reader, pending.start, pending.end)
@@ -478,15 +510,17 @@ spans :: proc "contextless" (reader: ^Reader, start, end: int) {
 find_byte :: proc "contextless" (reader: ^Reader, search: ^Byte_Search, character: u8, from, end: int) -> int {
 	if !search.known || from < search.from || (search.found >= 0 && from > search.found) {
 		found := -1
-		for index in from ..< reader.limit {
+
+		for index in from..<reader.limit {
 			if reader.text[index] == character {
 				found = index
 				break
 			}
 		}
+
 		search^ = {from = from, found = found, known = true}
 	}
-	return search.found >= 0 && search.found < end ? search.found : -1
+	return search.found >= 0 && search.found < end ?search.found: -1
 }
 
 // bold_closes tells whether a mark of two stars is between a place and an
@@ -496,8 +530,9 @@ bold_closes :: proc "contextless" (reader: ^Reader, from, end: int) -> bool {
 	if reader.bold_absent && from >= reader.bold_absent_from && end <= reader.bold_absent_end {
 		return false
 	}
-	text := reader.text
+	text  := reader.text
 	index := from
+
 	for index + 1 < end {
 		if text[index] == '`' {
 			if close := find_byte(reader, &reader.backtick_ahead, '`', index + 1, end); close >= 0 {
@@ -509,6 +544,7 @@ bold_closes :: proc "contextless" (reader: ^Reader, from, end: int) -> bool {
 		}
 		index += 1
 	}
+
 	reader.bold_absent, reader.bold_absent_from, reader.bold_absent_end = true, from, end
 	return false
 }
@@ -524,7 +560,8 @@ italic_close :: proc "contextless" (reader: ^Reader, from, end: int) -> int {
 	}
 	text := reader.text
 	stop := end
-	for index in from ..< end {
+
+	for index in from..<end {
 		character := text[index]
 		if character == '`' {
 			stop = index
@@ -545,6 +582,7 @@ italic_close :: proc "contextless" (reader: ^Reader, from, end: int) -> int {
 		}
 		return index
 	}
+
 	reader.italic_absent, reader.italic_absent_from, reader.italic_absent_stop = true, from, stop
 	return -1
 }
@@ -572,14 +610,15 @@ italic_opens :: proc "contextless" (reader: ^Reader, at, start, end: int) -> (cl
 // its target, is text. A target can hold pairs of parentheses: "load()".
 @(private)
 link_at :: proc "contextless" (reader: ^Reader, at, end: int) -> (label_end, target_start, target_end, after: int, found: bool) {
-	text := reader.text
+	text    := reader.text
 	closing := find_byte(reader, &reader.bracket, ']', at + 1, end)
 	if closing < 0 || closing == at + 1 || closing + 1 >= end || text[closing + 1] != '(' {
 		return 0, 0, 0, 0, false
 	}
 	target_start = closing + 2
-	open := 0
-	for index in target_start ..< min(end, target_start + TARGET_BYTE_LIMIT + 1) {
+	open        := 0
+
+	for index in target_start..<min(end, target_start + TARGET_BYTE_LIMIT + 1) {
 		character := text[index]
 		switch {
 		case is_space(character):
@@ -596,6 +635,7 @@ link_at :: proc "contextless" (reader: ^Reader, at, end: int) -> (label_end, tar
 			open -= 1
 		}
 	}
+
 	return 0, 0, 0, 0, false
 }
 
@@ -604,11 +644,12 @@ link_at :: proc "contextless" (reader: ^Reader, at, end: int) -> (label_end, tar
 // Link.
 @(private)
 spans_of_range :: proc "contextless" (reader: ^Reader, start, end: int, base: Styles, target_start, target_end: int) {
-	text := reader.text
-	bold := false
-	italic_end := -1
+	text        := reader.text
+	bold        := false
+	italic_end  := -1
 	plain_start := start
-	index := start
+	index       := start
+
 	for index < end {
 		styles := base
 		if bold {
@@ -622,7 +663,7 @@ spans_of_range :: proc "contextless" (reader: ^Reader, start, end: int, base: St
 			if close := find_byte(reader, &reader.backtick, '`', index + 1, end); close >= 0 {
 				span_give(reader, plain_start, index, styles, target_start, target_end)
 				span_give(reader, index + 1, close, styles + {.Code}, target_start, target_end)
-				index = close + 1
+				index       = close + 1
 				plain_start = index
 				continue
 			}
@@ -631,7 +672,7 @@ spans_of_range :: proc "contextless" (reader: ^Reader, start, end: int, base: St
 			// The stars of a mark of bold with no end are text.
 			if bold || bold_closes(reader, index + 2, end) {
 				span_give(reader, plain_start, index, styles, target_start, target_end)
-				bold = !bold
+				bold        = !bold
 				plain_start = index + 2
 			}
 			index += 2
@@ -640,16 +681,16 @@ spans_of_range :: proc "contextless" (reader: ^Reader, start, end: int, base: St
 		if character == '*' {
 			if index == italic_end {
 				span_give(reader, plain_start, index, styles, target_start, target_end)
-				italic_end = -1
-				index += 1
+				italic_end  = -1
+				index      += 1
 				plain_start = index
 				continue
 			}
 			if italic_end < 0 {
 				if close, opens := italic_opens(reader, index, start, end); opens {
 					span_give(reader, plain_start, index, styles, target_start, target_end)
-					italic_end = close
-					index += 1
+					italic_end  = close
+					index      += 1
 					plain_start = index
 					continue
 				}
@@ -660,13 +701,14 @@ spans_of_range :: proc "contextless" (reader: ^Reader, start, end: int, base: St
 			if label_end, link_target_start, link_target_end, after, found := link_at(reader, index, end); found {
 				span_give(reader, plain_start, index, styles, target_start, target_end)
 				spans_of_range(reader, index + 1, label_end, styles + {.Link}, link_target_start, link_target_end)
-				index = after
+				index       = after
 				plain_start = index
 				continue
 			}
 		}
 		index += 1
 	}
+
 	last_styles := base
 	if bold {
 		last_styles += {.Bold}

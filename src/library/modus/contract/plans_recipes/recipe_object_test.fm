@@ -27,15 +27,15 @@ alloc_bytes :: proc(n: int) -> []u8 {
 @(private = "file")
 sample_recipe :: proc(spec: ^Recipe_Spec) {
 	spec^ = {}
-	spec.builder_hash = blake3.hash(transmute([]u8)string("builder"))
-	spec.output_kind = .Tree
-	spec.source_date_unix = 1_700_000_000
+	spec.builder_hash       = blake3.hash(transmute([]u8) string("builder"))
+	spec.output_kind        = .Tree
+	spec.source_date_unix   = 1_700_000_000
 	spec.output_block_limit = 64
-	first, _ := recipe_input_make("source", .Tree, blake3.hash(transmute([]u8)string("source")))
-	second, _ := recipe_input_make("compiler", .Blob, blake3.hash(transmute([]u8)string("compiler")))
+	first, _  := recipe_input_make("source", .Tree, blake3.hash(transmute([]u8) string("source")))
+	second, _ := recipe_input_make("compiler", .Blob, blake3.hash(transmute([]u8) string("compiler")))
 	// Out of the order of their names: the object is written in that order.
-	spec.inputs[0] = first
-	spec.inputs[1] = second
+	spec.inputs[0]   = first
+	spec.inputs[1]   = second
 	spec.input_count = 2
 	copy(spec.arguments[:], "--release")
 	spec.arguments_length = 9
@@ -54,16 +54,17 @@ recipe_object_refuses_each_damaged_form :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(buffer))
 	written, refusal := recipe_object_encode(spec, buffer)
 	testing.expect_value(t, refusal, Recipe_Refusal.None)
-	object := buffer[:written]
+	object  := buffer[:written]
 	decoded := alloc_zeroed(Recipe_Spec)
 	defer _rt.heap_free(decoded)
 	// Each case of the format header: the version 0, one before, one after,
 	// the largest u32, another magic and 11 bytes are refused.
 	changed_buf := alloc_bytes(written)
 	defer _rt.heap_free(raw_data(changed_buf))
+
 	for header_case in format_header.Header_Case {
 		copy(changed_buf, object)
-		changed := format_header.header_case_write(changed_buf, .Recipe_Object, header_case)
+		changed         := format_header.header_case_write(changed_buf, .Recipe_Object, header_case)
 		_, case_refusal := recipe_object_decode(changed, decoded)
 		testing.expect(t, case_refusal != .None, "Recipe_Object bad header case was taken")
 	}
@@ -73,15 +74,17 @@ recipe_object_refuses_each_damaged_form :: proc(t: ^testing.T) {
 	no_magic := alloc_bytes(written)
 	defer _rt.heap_free(raw_data(no_magic))
 	copy(no_magic, object)
-	no_magic[0] = 'X'
+	no_magic[0]       = 'X'
 	_, magic_refusal := recipe_object_decode(no_magic, decoded)
 	testing.expect_value(t, magic_refusal, Recipe_Refusal.Damaged_Recipe)
+
 	for version in (u32.[0, format_header.identity(.Recipe_Object).version - 1, format_header.identity(.Recipe_Object).version + 1, max(u32)]) {
 		copy(no_magic, object)
 		byte_order.write_u32_little_endian(no_magic, format_header.VERSION_OFFSET, version)
 		_, version_refusal := recipe_object_decode(no_magic, decoded)
 		testing.expect_value(t, version_refusal, Recipe_Refusal.Damaged_Recipe)
 	}
+
 	_, short := recipe_object_decode(object[:written - 1], decoded)
 	testing.expect_value(t, short, Recipe_Refusal.Damaged_Recipe)
 	_, long := recipe_object_decode(buffer[:written + 1], decoded)
@@ -94,7 +97,7 @@ recipe_object_refuses_each_damaged_form :: proc(t: ^testing.T) {
 	// The source of the builder, its hash and its empty entry name.
 	head := format_header.HEADER_SIZE + 1 + blake3.HASH_SIZE + 4
 	copy(damaged, object)
-	damaged[head] = 3
+	damaged[head]   = 3
 	_, output_kind := recipe_object_decode(damaged, decoded)
 	testing.expect_value(t, output_kind, Recipe_Refusal.Bad_Output_Kind)
 	copy(damaged, object)
@@ -139,7 +142,7 @@ recipe_object_refuses_each_damaged_form :: proc(t: ^testing.T) {
 	swapped := alloc_bytes(written)
 	defer _rt.heap_free(raw_data(swapped))
 	copy(swapped, object)
-	first_size := 4 + 8 + 1 + 1 + blake3.HASH_SIZE + 4
+	first_size  := 4 + 8 + 1 + 1 + blake3.HASH_SIZE + 4
 	second_size := 4 + 6 + 1 + 1 + blake3.HASH_SIZE + 4
 	copy(swapped[first_input:], object[first_input + first_size:first_input + first_size + second_size])
 	copy(swapped[first_input + second_size:], object[first_input:first_input + first_size])
@@ -172,13 +175,16 @@ recipe_object_gives_the_recipe_hash :: proc(t: ^testing.T) {
 	// A buffer one byte too small, and an empty one, write nothing.
 	small := alloc_bytes(MAX_RECIPE_OBJECT_BYTES)
 	defer _rt.heap_free(raw_data(small))
+
 	for &value in small {
 		value = 0xAA
 	}
-	for size in ([2]int{written - 1, 0}) {
+
+	for size in ([2]int { written - 1, 0 }) {
 		none, small_refusal := recipe_object_encode(spec, small[:size])
 		testing.expect_value(t, small_refusal, Recipe_Refusal.Buffer_Too_Small)
 		testing.expect_value(t, none, 0)
+
 		for value in small {
 			if value != 0xAA {
 				testing.expect(t, false, "a byte of the buffer changed on refusal")
@@ -192,29 +198,34 @@ recipe_object_gives_the_recipe_hash :: proc(t: ^testing.T) {
 // is no digit are refused; 64 lowercase digits give the hash back.
 @(test)
 hash_of_hexadecimal_refusals_then_round_trip :: proc(t: ^testing.T) {
-	h_byte := [1]u8{'h'}
+	h_byte := [1]u8 {'h'}
 	digest := blake3.hash(h_byte[:])
-	name := blob_object_name(digest)
+	name   := blob_object_name(digest)
 	digits: [64]u8
 	hex_digits := "0123456789abcdef"
+
 	for value, index in digest {
-		digits[2 * index] = hex_digits[value >> 4]
+		digits[2 * index]     = hex_digits[value >> 4]
 		digits[2 * index + 1] = hex_digits[value & 15]
 	}
+
 	for length in (int.[0, 1, 63]) {
 		_, ok := hash_of_hexadecimal(digits[:length])
 		testing.expect(t, !ok)
 	}
+
 	longer: [65]u8
 	copy(longer[:], digits[:])
 	_, long_ok := hash_of_hexadecimal(longer[:])
 	testing.expect(t, !long_ok)
+
 	for bad in (u8.['A', 'g', ' ', 0]) {
-		wrong := digits
+		wrong    := digits
 		wrong[10] = bad
-		_, ok := hash_of_hexadecimal(wrong[:])
+		_, ok    := hash_of_hexadecimal(wrong[:])
 		testing.expect(t, !ok, "invalid hex byte must be refused")
 	}
+
 	back, ok := hash_of_hexadecimal(digits[:])
 	testing.expect(t, ok && back == digest)
 	testing.expect_value(t, private_object_name_text(&name), string(digits[:]))
@@ -231,9 +242,9 @@ hash_of_hexadecimal_refusals_then_round_trip :: proc(t: ^testing.T) {
 // a blob of the same hash.
 @(test)
 recipe_object_name_is_one_name :: proc(t: ^testing.T) {
-	r_byte := [1]u8{'r'}
+	r_byte := [1]u8 {'r'}
 	digest := blake3.hash(r_byte[:])
-	first := recipe_object_name(digest)
+	first  := recipe_object_name(digest)
 	second := recipe_object_name(digest)
 	testing.expect_value(t, private_object_name_text(&first), private_object_name_text(&second))
 	blob := blob_object_name(digest)
@@ -249,13 +260,13 @@ recipe_object_decode_with_output_entries_rolls_back_on_refusal :: proc(t: ^testi
 	spec := alloc_zeroed(Recipe_Spec)
 	defer _rt.heap_free(spec)
 	spec.entry_names = enc_names
-	b_byte := [1]u8{'b'}
-	c_byte := [1]u8{'c'}
+	b_byte := [1]u8 {'b'}
+	c_byte := [1]u8 {'c'}
 	testing.expect_value(t, recipe_builder_set(spec, blake3.hash(b_byte[:]), "builder_mod"), Recipe_Refusal.None)
 	spec.output_kind = .Tree
-	in0, r0 := recipe_entry_input_make(enc_names, "compiler", blake3.hash(c_byte[:]), "compiler_mod")
+	in0, r0         := recipe_entry_input_make(enc_names, "compiler", blake3.hash(c_byte[:]), "compiler_mod")
 	testing.expect_value(t, r0, Recipe_Refusal.None)
-	spec.inputs[0] = in0
+	spec.inputs[0]   = in0
 	spec.input_count = 1
 	expected_hash, hash_refusal := recipe_hash(spec)
 	testing.expect_value(t, hash_refusal, Recipe_Refusal.None)
@@ -296,9 +307,11 @@ recipe_object_decode_with_output_entries_rolls_back_on_refusal :: proc(t: ^testi
 	zero_builder := alloc_bytes(written)
 	defer _rt.heap_free(raw_data(zero_builder))
 	copy(zero_builder, encoded[:written])
-	for i in 0 ..< blake3.HASH_SIZE {
+
+	for i in 0..<blake3.HASH_SIZE {
 		zero_builder[format_header.HEADER_SIZE + 1 + i] = 0
 	}
+
 	_, r = recipe_object_decode(zero_builder, decoded)
 	testing.expect_value(t, r, Recipe_Refusal.Zero_Builder_Hash)
 	testing.expect_value(t, dec_names.count, u32(0))

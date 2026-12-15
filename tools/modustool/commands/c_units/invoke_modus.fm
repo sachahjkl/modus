@@ -6,12 +6,12 @@ module :: #import "modus:contract/module"
 
 C_Compiler :: struct {
 	space: ^system.Module_Space,
-	file: []u8,
+	file:  []u8,
 }
 
 invoke_unit :: proc(state: rawptr, call: ^contract.Compile_Call) -> i64 {
 	compiler := (^C_Compiler)(state)
-	file := compiler.file
+	file     := compiler.file
 	// Loading a fresh module clears the preprocessor and its file table.
 	// Each translation unit releases the same import-free seed.
 	next := compiler.space.next
@@ -19,8 +19,8 @@ invoke_unit :: proc(state: rawptr, call: ^contract.Compile_Call) -> i64 {
 	error: module.Load_Error
 	index := system.module_space_load(compiler.space, file, &error) or { return -1 }
 	defer system.module_space_release(compiler.space, index, &error)
-	base := uintptr(compiler.space.modules[index].base)
+	base    := uintptr(compiler.space.modules[index].base)
 	address := module.export_address(file, base, module.export_find(file, "compile_record_at")) or { return -1 }
-	compile := transmute(Compile)address
+	compile := transmute(Compile) address
 	return compile(uintptr(call))
 }

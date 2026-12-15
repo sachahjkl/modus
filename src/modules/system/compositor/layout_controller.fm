@@ -9,7 +9,7 @@
 #module compositor
 
 Layout_Event_Kind :: enum u32 {
-	None              = 0,
+	None = 0,
 	Window_Opened     = 1,
 	Window_Closed     = 2,
 	Focus_Changed     = 3,
@@ -24,12 +24,12 @@ Layout_Event :: struct {
 }
 
 Layout_Command_Kind :: enum u32 {
-	None                  = 0,
+	None = 0,
 	Set_Window_Rect       = 1,
 	Set_Window_Visibility = 2,
-	Set_Focus             = 3,
-	Set_Workspace         = 4,
-	Set_Layout_Mode       = 5,
+	Set_Focus       = 3,
+	Set_Workspace   = 4,
+	Set_Layout_Mode = 5,
 }
 
 Layout_Command :: struct {
@@ -105,15 +105,16 @@ tiling_controller_emit_workspace_layout :: proc "contextless" (state: ^Tiling_Co
 	w := &m.workspaces[ws]
 	// In Floating mode without fullscreen, ensure all windows on ws are visible.
 	if w.mode == .Floating && w.fullscreen_window == TILING_NO_WINDOW {
-		for win in 0 ..< TILING_MAX_WINDOWS {
+		for win in 0..<TILING_MAX_WINDOWS {
 			if m.window_present[win] && m.window_workspace[win] == ws {
 				_ = layout_command_push(out, {
-					kind    = .Set_Window_Visibility,
-					window  = win,
-					visible = true,
-				})
+						kind    = .Set_Window_Visibility,
+						window  = win,
+						visible = true,
+					})
 			}
 		}
+
 		return
 	}
 	if state.work_area.width <= 0 || state.work_area.height <= 0 {
@@ -121,29 +122,31 @@ tiling_controller_emit_workspace_layout :: proc "contextless" (state: ^Tiling_Co
 	}
 	placements: [TILING_MAX_WINDOWS]Tiling_Placement
 	count := tiling_compute_layout(m, ws, state.work_area, placements[:])
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		p := placements[i]
 		_ = layout_command_push(out, {
-			kind    = .Set_Window_Visibility,
-			window  = p.window,
-			visible = p.visible,
-		})
+				kind    = .Set_Window_Visibility,
+				window  = p.window,
+				visible = p.visible,
+			})
 		if p.visible {
 			_ = layout_command_push(out, {
-				kind   = .Set_Window_Rect,
-				window = p.window,
-				rect   = p.rect,
-			})
+					kind   = .Set_Window_Rect,
+					window = p.window,
+					rect   = p.rect,
+				})
 		}
 	}
+
 	// Floating windows on a non-floating workspace stay visible unless another window is fullscreen.
-	for win in 0 ..< TILING_MAX_WINDOWS {
+	for win in 0..<TILING_MAX_WINDOWS {
 		if m.window_present[win] && m.window_workspace[win] == ws && m.floating[win] && win != w.fullscreen_window {
 			_ = layout_command_push(out, {
-				kind    = .Set_Window_Visibility,
-				window  = win,
-				visible = w.fullscreen_window == TILING_NO_WINDOW,
-			})
+					kind    = .Set_Window_Visibility,
+					window  = win,
+					visible = w.fullscreen_window == TILING_NO_WINDOW,
+				})
 		}
 	}
 }
@@ -154,11 +157,11 @@ tiling_controller_emit_mode :: proc "contextless" (state: ^Tiling_Controller_Sta
 	}
 	w := &state.manager.workspaces[ws]
 	_ = layout_command_push(out, {
-		kind       = .Set_Layout_Mode,
-		workspace  = ws,
-		mode       = w.mode,
-		next_split = w.next_split,
-	})
+			kind       = .Set_Layout_Mode,
+			workspace  = ws,
+			mode       = w.mode,
+			next_split = w.next_split,
+		})
 }
 
 // tiling_controller_on_event implements Layout_Controller_On_Event for the built-in i3 engine.
@@ -167,11 +170,11 @@ tiling_controller_on_event :: proc "contextless" (raw_state: rawptr, event: Layo
 		return
 	}
 	state := (^Tiling_Controller_State)(raw_state)
-	m := &state.manager
+	m     := &state.manager
 	switch event.kind {
 	case .None:
 	case .Window_Opened:
-		ws := tiling_valid_workspace(event.workspace) ? event.workspace : m.active_workspace
+		ws := tiling_valid_workspace(event.workspace) ?event.workspace: m.active_workspace
 		if event.work_area.width > 0 && event.work_area.height > 0 {
 			state.work_area = event.work_area
 		}
@@ -188,15 +191,15 @@ tiling_controller_on_event :: proc "contextless" (raw_state: rawptr, event: Layo
 			tiling_controller_emit_workspace_layout(state, ws, out)
 			if m.workspaces[ws].mode != .Floating && m.workspaces[ws].focused_window != TILING_NO_WINDOW {
 				_ = layout_command_push(out, {
-					kind   = .Set_Focus,
-					window = m.workspaces[ws].focused_window,
-				})
+						kind   = .Set_Focus,
+						window = m.workspaces[ws].focused_window,
+					})
 			}
 		}
 	case .Focus_Changed:
 		if tiling_valid_window(event.window) && m.window_present[event.window] {
-			ws := m.window_workspace[event.window]
-			prev := tiling_valid_workspace(ws) ? m.workspaces[ws].focused_window : TILING_NO_WINDOW
+			ws   := m.window_workspace[event.window]
+			prev := tiling_valid_workspace(ws) ?m.workspaces[ws].focused_window: TILING_NO_WINDOW
 			tiling_focus_window(m, event.window)
 			if tiling_valid_workspace(ws) && m.workspaces[ws].focused_window != prev && (m.workspaces[ws].mode == .Tabbed || m.workspaces[ws].mode == .Stacked) {
 				tiling_controller_emit_workspace_layout(state, ws, out)
@@ -222,9 +225,9 @@ tiling_controller_switch_workspace :: proc "contextless" (state: ^Tiling_Control
 		return false
 	}
 	_ = layout_command_push(out, {
-		kind      = .Set_Workspace,
-		workspace = ws,
-	})
+			kind      = .Set_Workspace,
+			workspace = ws,
+		})
 	tiling_controller_emit_mode_and_layout(state, ws, out)
 	return true
 }
@@ -240,18 +243,18 @@ tiling_controller_move_window :: proc "contextless" (state: ^Tiling_Controller_S
 	}
 	_ = tiling_switch_workspace(&state.manager, target_ws)
 	_ = layout_command_push(out, {
-		kind      = .Set_Workspace,
-		workspace = target_ws,
-	})
+			kind      = .Set_Workspace,
+			workspace = target_ws,
+		})
 	tiling_controller_emit_mode(state, target_ws, out)
 	if old_ws != target_ws && tiling_valid_workspace(old_ws) {
 		tiling_controller_emit_workspace_layout(state, old_ws, out)
 	}
 	tiling_controller_emit_workspace_layout(state, target_ws, out)
 	_ = layout_command_push(out, {
-		kind   = .Set_Focus,
-		window = window,
-	})
+			kind   = .Set_Focus,
+			window = window,
+		})
 	return true
 }
 
@@ -315,9 +318,9 @@ tiling_controller_focus_direction :: proc "contextless" (state: ^Tiling_Controll
 		return false
 	}
 	_ = layout_command_push(out, {
-		kind   = .Set_Focus,
-		window = target,
-	})
+			kind   = .Set_Focus,
+			window = target,
+		})
 	if state.manager.workspaces[ws].mode == .Tabbed || state.manager.workspaces[ws].mode == .Stacked {
 		tiling_controller_emit_workspace_layout(state, ws, out)
 	}

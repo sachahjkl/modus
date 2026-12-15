@@ -34,13 +34,13 @@ RECORDS_READ :: 3
 STATUS_NOT_FOUND :: 404
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
 	record: Counted
 	joined, joined_status := system.input_read(&counts, &record, deadline)
@@ -48,7 +48,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		wrong("the first compartment is not a joined record; the status", u64(joined_status))
 	}
 	serials: [RECORDS_READ]u64
-	for index in 0 ..< RECORDS_READ {
+
+	for index in 0..<RECORDS_READ {
 		item, status := system.input_read(&counts, &record, deadline)
 		if status != .Ok || item.kind != .Record {
 			wrong("a record did not come; the status", u64(status))
@@ -61,6 +62,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		serials[index] = record.serial
 	}
-	system.log_fact(.Info, Counts_Read{joined_serial = u64(joined.serial), records = RECORDS_READ, first_serial = serials[0], second_serial = serials[1], third_serial = serials[2]})
+
+	system.log_fact(.Info, Counts_Read {joined_serial = u64(joined.serial), records = RECORDS_READ, first_serial = serials[0], second_serial = serials[1], third_serial = serials[2]})
 	system.stop(.Done)
 }

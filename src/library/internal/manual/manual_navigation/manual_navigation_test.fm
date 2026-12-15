@@ -19,10 +19,10 @@ back_gives_the_pages_in_the_reverse_order :: proc(t: ^testing.T) {
 	testing.expect_value(t, place.kind, Page_Kind.Overview)
 	place, ok = history_back(&history)
 	testing.expect(t, ok)
-	testing.expect_value(t, place, Page_Place{kind = .Link_Page, index = 7, first_line = 12})
+	testing.expect_value(t, place, Page_Place {kind = .Link_Page, index = 7, first_line = 12})
 	place, ok = history_back(&history)
 	testing.expect(t, ok)
-	testing.expect_value(t, place, Page_Place{kind = .Module, index = 3, first_line = 0})
+	testing.expect_value(t, place, Page_Place {kind = .Module, index = 3, first_line = 0})
 	_, ok = history_back(&history)
 	testing.expect(t, !ok)
 	testing.expect_value(t, history.forgotten, 0)
@@ -31,9 +31,11 @@ back_gives_the_pages_in_the_reverse_order :: proc(t: ^testing.T) {
 @(test)
 a_full_history_forgets_its_oldest_place :: proc(t: ^testing.T) {
 	history: History
-	for index in 0 ..< HISTORY_CAPACITY + 3 {
+
+	for index in 0..<HISTORY_CAPACITY + 3 {
 		history_push(&history, {kind = .Module, index = i32(index)})
 	}
+
 	testing.expect_value(t, history.count, HISTORY_CAPACITY)
 	testing.expect_value(t, history.forgotten, 3)
 	// The newest place first, and the oldest kept is the fourth pushed.
@@ -41,12 +43,14 @@ a_full_history_forgets_its_oldest_place :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect_value(t, place.index, i32(HISTORY_CAPACITY + 2))
 	last: Page_Place
+
 	for {
 		next := history_back(&history) or {
 			break
 		}
 		last = next
 	}
+
 	testing.expect_value(t, last.index, i32(3))
 }
 
@@ -73,10 +77,12 @@ tab_follows_the_order_of_the_text_and_goes_round :: proc(t: ^testing.T) {
 	// Each link once in a full turn.
 	seen: [7]bool
 	focused := -1
-	for _ in 0 ..< 7 {
-		focused = focus_step(7, focused, 3, false)
+
+	for _ in 0..<7 {
+		focused       = focus_step(7, focused, 3, false)
 		seen[focused] = true
 	}
+
 	for item in seen {
 		testing.expect(t, item)
 	}

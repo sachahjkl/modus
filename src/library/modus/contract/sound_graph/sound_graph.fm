@@ -35,9 +35,9 @@ GAIN_UNITY :: i64(65536)
 SATURATION_KNEE :: i64(24576)
 
 Media_Class :: enum u32 {
-	None          = 0,
-	Sink          = 1, // Output device: hardware, or the virtual Null Sink.
-	Source        = 2, // Capture device, or the monitor of a sink.
+	None   = 0,
+	Sink   = 1, // Output device: hardware, or the virtual Null Sink.
+	Source = 2, // Capture device, or the monitor of a sink.
 	Stream_Output = 3, // Playback stream of one application.
 	Stream_Input  = 4, // Capture stream of one application.
 }
@@ -76,19 +76,19 @@ Graph_Refusal :: enum u32 {
 }
 
 Node :: struct {
-	used:           bool,
-	id:             u32,
-	name:           [NAME_BYTES]u8,
+	used: bool,
+	id:   u32,
+	name: [NAME_BYTES]u8,
 	media_class:    Media_Class,
 	channels:       u8,
 	channel_map:    Channel_Map,
 	sample_rate:    u32,
 	volume_percent: u32, // 0..150.
 	balance:        i8, // -100 (left only) to +100 (right only).
-	muted:          bool,
-	state:          Node_State,
-	peak_l:         u16, // 0..32767, live VU meter.
-	peak_r:         u16,
+	muted:  bool,
+	state:  Node_State,
+	peak_l: u16, // 0..32767, live VU meter.
+	peak_r: u16,
 }
 
 Link :: struct {
@@ -99,10 +99,10 @@ Link :: struct {
 }
 
 Audio_Graph :: struct {
-	nodes:          [MAX_NODES]Node,
-	links:          [MAX_LINKS]Link,
-	next_id:        u32, // 0 is no node: the first id is 1.
-	default_sink:   u32,
+	nodes:        [MAX_NODES]Node,
+	links:        [MAX_LINKS]Link,
+	next_id:      u32, // 0 is no node: the first id is 1.
+	default_sink: u32,
 	default_source: u32,
 	generation:     u32, // Grows at each change of the graph, not at a peak.
 }
@@ -110,19 +110,19 @@ Audio_Graph :: struct {
 // The records that a client reads. Each number is an i64, so that a service
 // export can give them as a table.
 Node_Snapshot :: struct {
-	id:             i64,
+	id: i64,
 	media_class:    i64,
 	channels:       i64,
 	channel_map:    i64,
 	sample_rate:    i64,
 	volume_percent: i64,
 	balance:        i64,
-	muted:          i64, // 0 or 1.
-	state:          i64,
-	peak_l:         i64,
-	peak_r:         i64,
-	is_default:     i64, // 1: the default sink or the default source.
-	name:           [NAME_BYTES]u8,
+	muted:      i64, // 0 or 1.
+	state:      i64,
+	peak_l:     i64,
+	peak_r:     i64,
+	is_default: i64, // 1: the default sink or the default source.
+	name:       [NAME_BYTES]u8,
 }
 
 Link_Snapshot :: struct {
@@ -137,8 +137,8 @@ Graph_Snapshot :: struct {
 	default_source: u32,
 	node_count:     u32,
 	link_count:     u32,
-	nodes:          [MAX_NODES]Node_Snapshot,
-	links:          [MAX_LINKS]Link_Snapshot,
+	nodes: [MAX_NODES]Node_Snapshot,
+	links: [MAX_LINKS]Link_Snapshot,
 }
 
 // One period of frames that a stream gives to the mixer: interleaved signed
@@ -172,7 +172,7 @@ volume_q16 :: proc "contextless" (percent: u32) -> i64 {
 // balance_gains gives the Q16 gain of the left and of the right channel for a
 // balance: the side that the balance does not favor gets quieter.
 balance_gains :: proc "contextless" (balance: i8) -> (left, right: i64) {
-	value := i64(clamp(i32(balance), -BALANCE_MAX, BALANCE_MAX))
+	value      := i64(clamp(i32(balance), -BALANCE_MAX, BALANCE_MAX))
 	left, right = GAIN_UNITY, GAIN_UNITY
 	if value > 0 {
 		left = GAIN_UNITY * (100 - value) / 100
@@ -184,7 +184,7 @@ balance_gains :: proc "contextless" (balance: i8) -> (left, right: i64) {
 
 @(private = "file")
 magnitude_of :: proc "contextless" (value: i64) -> i64 {
-	return value < 0 ? -value : value
+	return value < 0 ? - value: value
 }
 
 // soft_saturate bends a sum of samples into [-32767, 32767] with no wrap.
@@ -193,11 +193,11 @@ magnitude_of :: proc "contextless" (value: i64) -> i64 {
 soft_saturate :: proc "contextless" (value: i64) -> i16 {
 	magnitude := magnitude_of(value)
 	if magnitude > SATURATION_KNEE {
-		room := i64(PEAK_MAX) - SATURATION_KNEE
-		over := magnitude - SATURATION_KNEE
+		room     := i64(PEAK_MAX) - SATURATION_KNEE
+		over     := magnitude - SATURATION_KNEE
 		magnitude = SATURATION_KNEE + room * over / (over + room)
 	}
-	return i16(value < 0 ? -magnitude : magnitude)
+	return i16(value < 0 ? - magnitude: magnitude)
 }
 
 @(private = "file")
@@ -205,11 +205,13 @@ node_find :: proc "contextless" (graph: ^Audio_Graph, id: u32) -> ^Node {
 	if id == 0 {
 		return nil
 	}
+
 	for &node in graph.nodes {
 		if node.used && node.id == id {
 			return &node
 		}
 	}
+
 	return nil
 }
 
@@ -225,6 +227,7 @@ link_find :: proc "contextless" (graph: ^Audio_Graph, source, destination: u32) 
 			return &link
 		}
 	}
+
 	return nil
 }
 
@@ -243,6 +246,7 @@ link_insert :: proc "contextless" (graph: ^Audio_Graph, source, destination: u32
 			return .None
 		}
 	}
+
 	return .Links_Full
 }
 
@@ -282,15 +286,18 @@ routes_refresh :: proc "contextless" (graph: ^Audio_Graph, class: Media_Class) {
 		stream_unlink_automatic(graph, node.id)
 		// A stream with a link that a person made stays where it is.
 		pinned := false
+
 		for link in graph.links {
 			if link.used && (link.source == node.id || link.destination == node.id) {
 				pinned = true
 			}
 		}
+
 		if !pinned {
 			_ = stream_route(graph, &node)
 		}
 	}
+
 	graph.generation += 1
 }
 
@@ -309,14 +316,15 @@ node_add :: proc "contextless" (graph: ^Audio_Graph, class: Media_Class, name: s
 	if sample_rate == 0 || sample_rate > 384_000 {
 		return 0, .Bad_Rate
 	}
+
 	for &node in graph.nodes {
 		if node.used {
 			continue
 		}
 		graph.next_id += 1
 		node = {
-			used           = true,
-			id             = graph.next_id,
+			used = true,
+			id   = graph.next_id,
 			media_class    = class,
 			channels       = channels,
 			channel_map    = channel_map_of_count(channels),
@@ -344,6 +352,7 @@ node_add :: proc "contextless" (graph: ^Audio_Graph, class: Media_Class, name: s
 		}
 		return graph.next_id, .None
 	}
+
 	return 0, .Graph_Full
 }
 
@@ -355,20 +364,24 @@ node_remove :: proc "contextless" (graph: ^Audio_Graph, id: u32) -> Graph_Refusa
 		return .No_Such_Node
 	}
 	class := node.media_class
-	node^ = {}
+	node^  = {}
+
 	for &link in graph.links {
 		if link.used && (link.source == id || link.destination == id) {
 			link = {}
 		}
 	}
+
 	graph.generation += 1
 	if class == .Sink && graph.default_sink == id || class == .Source && graph.default_source == id {
 		replacement := u32(0)
+
 		for candidate in graph.nodes {
 			if candidate.used && candidate.media_class == class && (replacement == 0 || candidate.id < replacement) {
 				replacement = candidate.id
 			}
 		}
+
 		if class == .Sink {
 			graph.default_sink = replacement
 			routes_refresh(graph, .Stream_Output)
@@ -393,12 +406,12 @@ link_add :: proc "contextless" (graph: ^Audio_Graph, source, destination: u32) -
 	if existing := link_find(graph, source, destination); existing != nil {
 		if existing.automatic {
 			existing.automatic = false
-			graph.generation += 1
+			graph.generation  += 1
 			return .None
 		}
 		return .Link_Exists
 	}
-	stream := from.media_class == .Stream_Output ? source : destination
+	stream := from.media_class == .Stream_Output ?source: destination
 	stream_unlink_automatic(graph, stream)
 	return link_insert(graph, source, destination, false)
 }
@@ -448,7 +461,7 @@ set_node_volume :: proc "contextless" (graph: ^Audio_Graph, id: u32, percent: u3
 		return .Volume_Out_Of_Range
 	}
 	node.volume_percent = percent
-	graph.generation += 1
+	graph.generation   += 1
 	return .None
 }
 
@@ -457,7 +470,7 @@ set_node_mute :: proc "contextless" (graph: ^Audio_Graph, id: u32, muted: bool) 
 	if node == nil {
 		return .No_Such_Node
 	}
-	node.muted = muted
+	node.muted        = muted
 	graph.generation += 1
 	return .None
 }
@@ -470,7 +483,7 @@ set_node_balance :: proc "contextless" (graph: ^Audio_Graph, id: u32, balance: i
 	if balance < -BALANCE_MAX || balance > BALANCE_MAX {
 		return .Balance_Out_Of_Range
 	}
-	node.balance = i8(balance)
+	node.balance      = i8(balance)
 	graph.generation += 1
 	return .None
 }
@@ -482,7 +495,7 @@ set_node_suspended :: proc "contextless" (graph: ^Audio_Graph, id: u32, suspende
 	if node == nil {
 		return .No_Such_Node
 	}
-	node.state = suspended ? .Suspended : .Idle
+	node.state        = suspended ? .Suspended: .Idle
 	graph.generation += 1
 	return .None
 }
@@ -502,12 +515,14 @@ reroute_stream :: proc "contextless" (graph: ^Audio_Graph, stream, device: u32) 
 	if !link_class_ok(source_node.media_class, destination_node.media_class) {
 		return .Wrong_Class
 	}
+
 	// A link slot is free after the removal, so the insertion cannot fail.
 	for &link in graph.links {
 		if link.used && (link.source == stream || link.destination == stream) {
 			link = {}
 		}
 	}
+
 	return link_insert(graph, source, destination, false)
 }
 
@@ -518,6 +533,7 @@ link_count_of :: proc "contextless" (graph: ^Audio_Graph, id: u32) -> (count: u3
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -546,15 +562,15 @@ downmix :: proc "contextless" (samples: []i16, base: int, channels: int, map_of:
 	case .Stereo, .Surround_2_1:
 		return s(samples, base, channels, 0), s(samples, base, channels, 1)
 	case .Quad:
-		left = (s(samples, base, channels, 0) * 38390 + s(samples, base, channels, 2) * 27146) >> 16
+		left  = (s(samples, base, channels, 0) * 38390 + s(samples, base, channels, 2) * 27146) >> 16
 		right = (s(samples, base, channels, 1) * 38390 + s(samples, base, channels, 3) * 27146) >> 16
 		return left, right
 	case .Surround_5_1:
-		left = (s(samples, base, channels, 0) * 38390 + (s(samples, base, channels, 2) + s(samples, base, channels, 4)) * 27146) >> 16
+		left  = (s(samples, base, channels, 0) * 38390 + (s(samples, base, channels, 2) + s(samples, base, channels, 4)) * 27146) >> 16
 		right = (s(samples, base, channels, 1) * 38390 + (s(samples, base, channels, 2) + s(samples, base, channels, 5)) * 27146) >> 16
 		return left, right
 	case .Surround_7_1:
-		left = (s(samples, base, channels, 0) * 32768 + (s(samples, base, channels, 2) + s(samples, base, channels, 4) + s(samples, base, channels, 6)) * 23170) >> 16
+		left  = (s(samples, base, channels, 0) * 32768 + (s(samples, base, channels, 2) + s(samples, base, channels, 4) + s(samples, base, channels, 6)) * 23170) >> 16
 		right = (s(samples, base, channels, 1) * 32768 + (s(samples, base, channels, 2) + s(samples, base, channels, 5) + s(samples, base, channels, 7)) * 23170) >> 16
 		return left, right
 	}
@@ -589,9 +605,11 @@ mix_graph_period :: proc "contextless" (graph: ^Audio_Graph, sink_id: u32, input
 	sums: [CHUNK][2]i64
 	sink_peak: [2]i64
 	contributed := false
+
 	for first := 0; first < frames; first += CHUNK {
 		count := min(CHUNK, frames - first)
-		sums = {}
+		sums   = {}
+
 		for input in inputs {
 			stream := node_find(graph, input.node_id)
 			if stream == nil || stream.media_class != .Stream_Output || link_find(graph, stream.id, sink_id) == nil {
@@ -602,18 +620,19 @@ mix_graph_period :: proc "contextless" (graph: ^Audio_Graph, sink_id: u32, input
 			}
 			channels := int(stream.channels)
 			left_balance, right_balance := balance_gains(stream.balance)
-			gain := volume_q16(stream.volume_percent)
-			left_gain := gain * left_balance >> 16
+			gain       := volume_q16(stream.volume_percent)
+			left_gain  := gain * left_balance >> 16
 			right_gain := gain * right_balance >> 16
-			available := len(input.samples) / channels
-			for index in 0 ..< count {
+			available  := len(input.samples) / channels
+
+			for index in 0..<count {
 				frame := first + index
 				if frame >= available {
 					break
 				}
 				left, right := downmix(input.samples, frame * channels, channels, stream.channel_map)
-				left = left * left_gain >> 16
-				right = right * right_gain >> 16
+				left         = left * left_gain >> 16
+				right        = right * right_gain >> 16
 				sums[index][0] += left
 				sums[index][1] += right
 				if first == 0 && index == 0 {
@@ -623,47 +642,54 @@ mix_graph_period :: proc "contextless" (graph: ^Audio_Graph, sink_id: u32, input
 				stream.peak_l = max(stream.peak_l, u16(min(magnitude_of(left), i64(PEAK_MAX))))
 				stream.peak_r = max(stream.peak_r, u16(min(magnitude_of(right), i64(PEAK_MAX))))
 			}
+
 			if available > 0 {
 				stream.state = .Running
-				contributed = true
+				contributed  = true
 			}
 		}
+
 		sink_left, sink_right := balance_gains(sink.balance)
-		gain := volume_q16(sink.volume_percent)
-		left_gain := gain * sink_left >> 16
+		gain       := volume_q16(sink.volume_percent)
+		left_gain  := gain * sink_left >> 16
 		right_gain := gain * sink_right >> 16
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			left, right := i16(0), i16(0)
 			if !sink.muted {
-				left = soft_saturate(sums[index][0] * left_gain >> 16)
+				left  = soft_saturate(sums[index][0] * left_gain >> 16)
 				right = soft_saturate(sums[index][1] * right_gain >> 16)
 			}
-			out[(first + index) * 2] = left
+			out[(first + index) * 2]     = left
 			out[(first + index) * 2 + 1] = right
 			sink_peak[0] = max(sink_peak[0], magnitude_of(i64(left)))
 			sink_peak[1] = max(sink_peak[1], magnitude_of(i64(right)))
 		}
 	}
+
 	// A stream that gave nothing this period is Idle, unless it is Suspended.
 	for &node in graph.nodes {
 		if node.used && node.media_class == .Stream_Output && node.state == .Running && link_find(graph, node.id, sink_id) != nil {
 			given := false
+
 			for input in inputs {
 				if input.node_id == node.id && len(input.samples) > 0 {
 					given = true
 				}
 			}
+
 			if !given {
-				node.state = .Idle
+				node.state  = .Idle
 				node.peak_l = 0
 				node.peak_r = 0
 			}
 		}
 	}
+
 	sink.peak_l = peak_update(sink.peak_l, sink_peak[0])
 	sink.peak_r = peak_update(sink.peak_r, sink_peak[1])
 	if sink.state != .Suspended {
-		sink.state = contributed ? .Running : .Idle
+		sink.state = contributed ? .Running: .Idle
 	}
 	return .None
 }
@@ -675,33 +701,35 @@ graph_snapshot :: proc "contextless" (graph: ^Audio_Graph, snapshot: ^Graph_Snap
 		default_sink   = graph.default_sink,
 		default_source = graph.default_source,
 	}
+
 	for node in graph.nodes {
 		if !node.used {
 			continue
 		}
 		is_default := node.id == graph.default_sink || node.id == graph.default_source
 		snapshot.nodes[snapshot.node_count] = {
-			id             = i64(node.id),
+			id = i64(node.id),
 			media_class    = i64(node.media_class),
 			channels       = i64(node.channels),
 			channel_map    = i64(node.channel_map),
 			sample_rate    = i64(node.sample_rate),
 			volume_percent = i64(node.volume_percent),
 			balance        = i64(node.balance),
-			muted          = node.muted ? 1 : 0,
-			state          = i64(node.state),
-			peak_l         = i64(node.peak_l),
-			peak_r         = i64(node.peak_r),
-			is_default     = is_default ? 1 : 0,
-			name           = node.name,
+			muted      = node.muted ?1: 0,
+			state      = i64(node.state),
+			peak_l     = i64(node.peak_l),
+			peak_r     = i64(node.peak_r),
+			is_default = is_default ?1: 0,
+			name       = node.name,
 		}
 		snapshot.node_count += 1
 	}
+
 	for link in graph.links {
 		if !link.used {
 			continue
 		}
-		snapshot.links[snapshot.link_count] = {i64(link.source), i64(link.destination), link.automatic ? 1 : 0}
+		snapshot.links[snapshot.link_count] = {i64(link.source), i64(link.destination), link.automatic ?1: 0}
 		snapshot.link_count += 1
 	}
 }

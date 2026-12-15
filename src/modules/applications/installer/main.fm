@@ -18,10 +18,10 @@ LEAST_HEIGHT :: 360
 LARGEST_WIDTH :: 2560
 LARGEST_HEIGHT :: 1440
 
-MODULE_BUDGET :: system.Stated_Budget{
-	threads             = 2,
-	window_width        = LARGEST_WIDTH,
-	window_height       = LARGEST_HEIGHT,
+MODULE_BUDGET :: system.Stated_Budget {
+	threads       = 2,
+	window_width  = LARGEST_WIDTH,
+	window_height = LARGEST_HEIGHT,
 	window_least_width  = LEAST_WIDTH,
 	window_least_height = LEAST_HEIGHT,
 }
@@ -37,9 +37,9 @@ Disk_Interface :: enum u8 {
 }
 
 Candidate_Disk :: struct {
-	name:          string,
-	device_path:   string,
-	iface:         Disk_Interface,
+	name:        string,
+	device_path: string,
+	iface:       Disk_Interface,
 	total_sectors: u64,
 	esp_min_mib, esp_max_mib: u64,
 	is_live_media: bool,
@@ -60,40 +60,39 @@ Focus :: enum {
 }
 
 Wizard_State :: struct {
-	step: Wizard_Step,
-	disks: []Candidate_Disk,
-	disk_list: interface.List_View_State,
+	step:        Wizard_Step,
+	disks:       []Candidate_Disk,
+	disk_list:   interface.List_View_State,
 	disk_height: int,
 	show_cursor: bool,
-	selected_disk: int,
-	cursor_disk: int,
+	selected_disk:     int,
+	cursor_disk:       int,
 	protection_notice: string,
-	esp_size_mib: u64,
-	planned_layout: gpt_disk.Gpt_Layout,
-	plan_problem: gpt_disk.Gpt_Problem,
-	confirm_erase: bool,
-	name_scroll: int,
-	focus: Focus,
+	esp_size_mib:      u64,
+	planned_layout:    gpt_disk.Gpt_Layout,
+	plan_problem:      gpt_disk.Gpt_Problem,
+	confirm_erase:     bool,
+	name_scroll:       int,
+	focus:   Focus,
 	problem: string,
 	close_requested: bool,
 }
 
 Hit_Rects :: struct {
-	step: Wizard_Step,
+	step:      Wizard_Step,
 	disk_view: Disk_View,
 	smaller, larger, confirm, back, action: interface.Area,
 }
 
-
 // Each event publishes immutable data once. No lock spans a disk operation.
 Installer_Worker :: struct {
 	discovered: system.Event,
-	disks: []Candidate_Disk,
+	disks:      []Candidate_Disk,
 	discovery_problem: string,
-	submitted: system.Event,
-	layout: gpt_disk.Gpt_Layout,
+	submitted:         system.Event,
+	layout:   gpt_disk.Gpt_Layout,
 	finished: system.Event,
-	problem: string,
+	problem:  string,
 }
 
 worker: Installer_Worker
@@ -102,25 +101,28 @@ hit_rects: Hit_Rects
 pointer_x: int = -1
 pointer_y: int = -1
 
-installer_worker_entry :: proc "c" (parameter: rawptr) -> ! {
+installer_worker_entry :: proc "c" (parameter: rawptr) -> !{
 	worker.disks, worker.discovery_problem = discover((^system.Context)(parameter))
 	system.event_wake(&worker.discovered)
+
 	for system.event_count(&worker.submitted) == 0 {
 		system.event_wait(&worker.submitted, 0)
 	}
+
 	worker.problem = install(worker.layout)
 	system.event_wake(&worker.finished)
 	system.thread_stop()
 }
 
 fmt_append_str :: proc "contextless" (buf: []u8, pos: ^int, s: string) {
-	raw := transmute([]u8)s
-	for i in 0 ..< len(raw) {
+	raw := transmute([]u8) s
+
+	for i in 0..<len(raw) {
 		if pos^ >= len(buf) {
 			return
 		}
 		buf[pos^] = raw[i]
-		pos^ += 1
+		pos^     += 1
 	}
 }
 
@@ -132,17 +134,19 @@ fmt_append_u64 :: proc "contextless" (buf: []u8, pos: ^int, v: u64) {
 	tmp: [24]u8
 	n := 0
 	x := v
+
 	for x > 0 {
 		tmp[n] = u8('0' + (x % 10))
-		n += 1
-		x /= 10
+		n     += 1
+		x     /= 10
 	}
+
 	for i := n - 1; i >= 0; i -= 1 {
 		if pos^ >= len(buf) {
 			return
 		}
 		buf[pos^] = tmp[i]
-		pos^ += 1
+		pos^     += 1
 	}
 }
 
@@ -153,7 +157,7 @@ format_size_mib :: proc "contextless" (sectors: u64, buf: []u8) -> string {
 		fmt_append_u64(buf, &pos, mib / 1024)
 		fmt_append_str(buf, &pos, " GiB")
 	} else if mib >= 1024 {
-		gib := mib / 1024
+		gib    := mib / 1024
 		tenths := ((mib % 1024) * 10) / 1024
 		fmt_append_u64(buf, &pos, gib)
 		fmt_append_str(buf, &pos, ".")
@@ -173,12 +177,12 @@ installer_disk_guid :: proc "contextless" (index: int, slot: u8 = 0) -> gpt_disk
 }
 
 wizard_start :: proc "contextless" (s: ^Wizard_State, disks: []Candidate_Disk = nil) {
-	s^ = {}
+	s^     = {}
 	s.step = .Target_Disk
 	s.selected_disk = -1
-	s.disks = disks
-	s.cursor_disk = 0 if len(disks) != 0 else -1
-	s.esp_size_mib = ESP_DEFAULT_MIB
+	s.disks         = disks
+	s.cursor_disk   = 0 if len(disks) != 0 else -1
+	s.esp_size_mib  = ESP_DEFAULT_MIB
 }
 
 wizard_selected_disk :: proc "contextless" (s: ^Wizard_State) -> (disk: Candidate_Disk, ok: bool) {
@@ -213,19 +217,19 @@ wizard_replan_gpt :: proc "contextless" (s: ^Wizard_State) {
 	disk, ok := wizard_selected_disk(s)
 	if !ok || disk.is_live_media || s.esp_size_mib < disk.esp_min_mib || s.esp_size_mib > disk.esp_max_mib {
 		s.planned_layout = {}
-		s.plan_problem = .Disk_Too_Small
+		s.plan_problem   = .Disk_Too_Small
 		return
 	}
 
 	specs: [2]gpt_disk.Gpt_Partition_Spec
 
-	specs[0] = gpt_disk.Gpt_Partition_Spec{
+	specs[0] = gpt_disk.Gpt_Partition_Spec {
 		type_guid   = gpt_disk.GUID_EFI_SYSTEM,
 		unique_guid = installer_disk_guid(s.selected_disk, 1),
 		sectors     = s.esp_size_mib * SECTORS_PER_MIB,
 		name        = "Modus ESP",
 	}
-	specs[1] = gpt_disk.Gpt_Partition_Spec{
+	specs[1] = gpt_disk.Gpt_Partition_Spec {
 		type_guid   = gpt_disk.GUID_MODUS_STORE,
 		unique_guid = installer_disk_guid(s.selected_disk, 2),
 		sectors     = 0, // Flexible: claims remaining usable space
@@ -238,24 +242,24 @@ wizard_replan_gpt :: proc "contextless" (s: ^Wizard_State) {
 		specs[:],
 	)
 	s.planned_layout = layout
-	s.plan_problem = problem
+	s.plan_problem   = problem
 }
 
 wizard_can_advance :: proc "contextless" (s: ^Wizard_State) -> bool {
 	if s.step != .Target_Disk && s.step != .Review do return false
 	disk, ok := wizard_selected_disk(s)
 	return ok && !disk.is_live_media && s.protection_notice == "" &&
-	       s.plan_problem == .None && s.planned_layout.partition_count == 2 &&
-	       s.planned_layout.total_sectors == disk.total_sectors &&
-	       gpt_disk.gpt_guid_equal(s.planned_layout.disk_guid, installer_disk_guid(s.selected_disk)) &&
-	       (s.step == .Target_Disk || s.confirm_erase)
+	s.plan_problem == .None && s.planned_layout.partition_count == 2 &&
+	s.planned_layout.total_sectors == disk.total_sectors &&
+	gpt_disk.gpt_guid_equal(s.planned_layout.disk_guid, installer_disk_guid(s.selected_disk)) &&
+	(s.step == .Target_Disk || s.confirm_erase)
 }
 
 wizard_next :: proc "contextless" (s: ^Wizard_State) -> bool {
 	if !wizard_can_advance(s) do return false
 	s.confirm_erase = false
-	s.name_scroll = 0
-	s.focus = .Choice
+	s.name_scroll   = 0
+	s.focus         = .Choice
 	s.step = .Review if s.step == .Target_Disk else .Writing
 	return true
 }
@@ -263,7 +267,7 @@ wizard_next :: proc "contextless" (s: ^Wizard_State) -> bool {
 wizard_back :: proc "contextless" (s: ^Wizard_State) -> bool {
 	if s.step != .Review do return false
 	s.confirm_erase = false
-	s.focus = .Choice
+	s.focus         = .Choice
 	s.step = .Target_Disk
 	return true
 }
@@ -329,7 +333,7 @@ wizard_handle_key :: proc "contextless" (s: ^Wizard_State, code: u32, modifiers:
 	switch code {
 	case display.KEY_UP, display.KEY_DOWN:
 		s.focus = .Choice
-		delta := 1 if code == display.KEY_DOWN else -1
+		delta  := 1 if code == display.KEY_DOWN else -1
 		return wizard_select_disk(s, (s.cursor_disk + delta + len(s.disks)) % len(s.disks))
 	case display.KEY_LEFT, display.KEY_RIGHT:
 		return wizard_change_size(s, code == display.KEY_RIGHT)
@@ -355,34 +359,34 @@ draw_button :: proc "contextless" (
 	border: graphics.Color
 	fg: graphics.Color
 	if !enabled {
-		fill = graphics.colors.recess
+		fill   = graphics.colors.recess
 		border = graphics.colors.edge
-		fg = graphics.colors.not_usable
+		fg     = graphics.colors.not_usable
 	} else if primary {
-		fill = hovered ? graphics.shade(graphics.colors.chosen, 114) : graphics.colors.chosen
+		fill   = hovered ?graphics.shade(graphics.colors.chosen, 114): graphics.colors.chosen
 		border = graphics.colors.chosen
-		fg = graphics.COLOR_WHITE
+		fg     = graphics.COLOR_WHITE
 	} else {
-		fill = hovered ? graphics.colors.track : graphics.colors.card_top
-		border = hovered ? graphics.colors.title : graphics.colors.edge
-		fg = graphics.colors.text_strong
+		fill   = hovered ?graphics.colors.track: graphics.colors.card_top
+		border = hovered ?graphics.colors.title: graphics.colors.edge
+		fg     = graphics.colors.text_strong
 	}
 	interface.draw_bordered_box(table, area.x, area.y, area.width, area.height, fill, border)
 	if focused && enabled {
 		interface.draw_outline(table, area.x - 2, area.y - 2, area.width + 4, area.height + 4, 2, graphics.colors.title)
 	}
-	font := primary ? interface.FONT_INTERFACE_BOLD : interface.FONT_INTERFACE
-	tw := interface.text_measured_width(table, font, label)
-	icon_w := icon != 0 ? 14 : 0
-	icon_gap := icon != 0 ? 6 : 0
-	total_w := icon_w + icon_gap + tw
-	cx := area.x + max((area.width - total_w) / 2, 6)
+	font     := primary ?interface.FONT_INTERFACE_BOLD: interface.FONT_INTERFACE
+	tw       := interface.text_measured_width(table, font, label)
+	icon_w   := icon != 0 ?14: 0
+	icon_gap := icon != 0 ?6: 0
+	total_w  := icon_w + icon_gap + tw
+	cx       := area.x + max((area.width - total_w) / 2, 6)
 	if icon != 0 {
 		interface.draw_icon(table, cx, area.y + (area.height - 14) / 2, 14, icon, fg)
 		cx += icon_w + icon_gap
 	}
-	ty := area.y + (area.height - interface.line_height(font)) / 2
-	room := max(area.x + area.width - cx - 6, 0)
+	ty     := area.y + (area.height - interface.line_height(font)) / 2
+	room   := max(area.x + area.width - cx - 6, 0)
 	fitted := interface.text_fit(table, font, label, room)
 	interface.draw_text(table, cx, ty, fitted, fg, font)
 }
@@ -391,12 +395,12 @@ DISK_ROW_HEIGHT :: 56
 DISK_ROW_STEP :: DISK_ROW_HEIGHT + 10
 
 Disk_View :: struct {
-	area: interface.Area,
+	area:  interface.Area,
 	first: int,
 }
 
 disk_view :: proc "contextless" (s: ^Wizard_State, area: interface.Area) -> Disk_View {
-	rows := max(area.height, 0) / DISK_ROW_STEP
+	rows   := max(area.height, 0) / DISK_ROW_STEP
 	height := rows * DISK_ROW_STEP
 	if height != s.disk_height || s.show_cursor {
 		if s.cursor_disk >= 0 do interface.list_view_scroll_to_row(&s.disk_list, s.cursor_disk, height, DISK_ROW_STEP, len(s.disks))
@@ -404,7 +408,7 @@ disk_view :: proc "contextless" (s: ^Wizard_State, area: interface.Area) -> Disk
 		s.disk_height = height
 	}
 	first, count := interface.list_view_visible_range(&s.disk_list, height, DISK_ROW_STEP, len(s.disks))
-	view := Disk_View{area = area, first = first}
+	view         := Disk_View {area = area, first = first}
 	view.area.height = count * DISK_ROW_STEP
 	return view
 }
@@ -426,12 +430,13 @@ draw_target :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_Stat
 	view := disk_view(s, target_area(width, height))
 	hit_rects.disk_view = view
 	y := view.area.y
-	for i in view.first ..< view.first + view.area.height / DISK_ROW_STEP {
-		disk := s.disks[i]
-		row := interface.Area{x = view.area.x, y = y, width = view.area.width, height = DISK_ROW_HEIGHT}
+
+	for i in view.first..<view.first + view.area.height / DISK_ROW_STEP {
+		disk     := s.disks[i]
+		row      := interface.Area {x = view.area.x, y = y, width = view.area.width, height = DISK_ROW_HEIGHT}
 		selected := i == s.selected_disk
-		fill := graphics.colors.track if selected else graphics.colors.recess
-		border := graphics.colors.chosen if selected else graphics.colors.edge
+		fill     := graphics.colors.track if selected else graphics.colors.recess
+		border   := graphics.colors.chosen if selected else graphics.colors.edge
 		interface.draw_bordered_box(table, row.x, y, row.width, row.height, fill, border)
 		if s.focus == .Choice && i == s.cursor_disk {
 			interface.draw_outline(table, row.x - 2, y - 2, row.width + 4, row.height + 4, 2, graphics.colors.title)
@@ -452,7 +457,7 @@ draw_target :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_Stat
 
 	y = height - 144
 	hit_rects.smaller = {x = width - 100, y = y, width = 36, height = 32}
-	hit_rects.larger = {x = width - 52, y = y, width = 36, height = 32}
+	hit_rects.larger  = {x = width - 52, y = y, width = 36, height = 32}
 	size: [32]u8
 	interface.draw_text(table, 16, y + 7, "EFI system partition", graphics.colors.text, interface.FONT_INTERFACE)
 	interface.draw_text(table, width - 200, y + 7, format_size_mib(s.esp_size_mib * SECTORS_PER_MIB, size[:]), graphics.colors.text_strong, interface.FONT_INTERFACE)
@@ -474,12 +479,12 @@ review_capacity :: proc "contextless" (sectors: u64, buf: []u8) -> string {
 
 draw_review :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_State, width, height: int) {
 	disk, _ := wizard_selected_disk(s)
-	room := width - 32
+	room    := width - 32
 	interface.draw_text(table, 16, 16, "Review the installation", graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
-	font := interface.FONT_INTERFACE_BOLD
-	line := interface.line_height(font)
-	rows := max(1, (height - 288) / line)
-	count := interface.text_wrapped_line_count(table, font, disk.name, room)
+	font         := interface.FONT_INTERFACE_BOLD
+	line         := interface.line_height(font)
+	rows         := max(1, (height - 288) / line)
+	count        := interface.text_wrapped_line_count(table, font, disk.name, room)
 	s.name_scroll = clamp(s.name_scroll, 0, max(0, count - rows))
 	interface.draw_clip_push(table, 16, 52, room, rows * line)
 	_ = interface.draw_text_wrapped(table, 16, 52 - s.name_scroll * line, room, disk.name, graphics.colors.text_strong, font)
@@ -491,14 +496,16 @@ draw_review :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_Stat
 	interface.draw_text(table, 16, y, interface.text_fit(table, interface.FONT_CAPTION, disk.device_path, room), graphics.colors.dim, interface.FONT_CAPTION)
 	capacity: [48]u8
 	interface.draw_text(table, 16, y + 24, review_capacity(disk.total_sectors, capacity[:]), graphics.colors.text, interface.FONT_INTERFACE)
-	for i in 0 ..< 2 {
+
+	for i in 0..<2 {
 		part := s.planned_layout.partitions[i]
 		size: [32]u8
 		name := "EFI system partition" if i == 0 else "modus store"
-		row := y + 60 + 28 * i
+		row  := y + 60 + 28 * i
 		interface.draw_text(table, 16, row, name, graphics.colors.text, interface.FONT_INTERFACE)
 		interface.draw_text(table, width - 144, row, format_size_mib(part.last_lba - part.first_lba + 1, size[:]), graphics.colors.text_strong, interface.FONT_INTERFACE)
 	}
+
 	y = height - 116
 	hit_rects.confirm = {x = 16, y = y, width = room, height = 40}
 	if s.focus == .Choice do interface.draw_outline(table, 16, y, room, 40, 2, graphics.colors.title)
@@ -508,14 +515,14 @@ draw_review :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_Stat
 }
 
 draw_wizard :: proc "contextless" (window: ^display.Window, s: ^Wizard_State) {
-	frame := interface.window_frame_start(&window_memory, window)
-	table := frame.table
-	width := window.width
-	height := window.height
+	frame    := interface.window_frame_start(&window_memory, window)
+	table    := frame.table
+	width    := window.width
+	height   := window.height
 	hit_rects = {step = s.step}
 	interface.draw_rectangle(table, 0, 0, width, height, graphics.colors.background)
 	message := ""
-	action := ""
+	action  := ""
 	switch s.step {
 	case .Discovering:
 		message = "Looking for installation disks…"
@@ -536,7 +543,7 @@ draw_wizard :: proc "contextless" (window: ^display.Window, s: ^Wizard_State) {
 		if s.close_requested do message = "The window will close when installation ends."
 	case .Result:
 		message = s.problem if s.problem != "" else "Installation verified."
-		action = "Close"
+		action  = "Close"
 	}
 	if message != "" {
 		_ = interface.draw_text_wrapped(table, 16, 16, width - 32, message, graphics.colors.text_strong, interface.FONT_INTERFACE)
@@ -560,41 +567,42 @@ handle_pointer_click :: proc "contextless" (s: ^Wizard_State, x, y: int) {
 	} else if area_contains(hit_rects.back, x, y) {
 		_ = wizard_back(s)
 	} else if area_contains(hit_rects.confirm, x, y) {
-		s.focus = .Choice
+		s.focus         = .Choice
 		s.confirm_erase = !s.confirm_erase
 	} else if area_contains(hit_rects.smaller, x, y) || area_contains(hit_rects.larger, x, y) {
 		_ = wizard_change_size(s, area_contains(hit_rects.larger, x, y))
 	} else if i := disk_at(hit_rects.disk_view, x, y); i >= 0 {
 		s.focus = .Choice
-		_ = wizard_select_disk(s, i)
+		_       = wizard_select_disk(s, i)
 	}
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "installer")
 	if !ok {
 		system.stop(.Failed)
 	}
 	_, _ = display.resizable_set(&window, {
-		least_width    = LEAST_WIDTH,
-		least_height   = LEAST_HEIGHT,
-		largest_width  = LARGEST_WIDTH,
-		largest_height = LARGEST_HEIGHT,
-	})
+			least_width    = LEAST_WIDTH,
+			least_height   = LEAST_HEIGHT,
+			largest_width  = LARGEST_WIDTH,
+			largest_height = LARGEST_HEIGHT,
+		})
 
 	if _, status := system.thread_start(installer_worker_entry, ctx); status != .Succeeded {
-		wizard.step = .Result
+		wizard.step    = .Result
 		wizard.problem = "The installer cannot start its disk worker."
 		system.log(.Error, wizard.problem)
 	}
 	first_frame := true
 	buttons: u32
+
 	for {
 		if wizard.step == .Discovering && system.event_count(&worker.discovered) != 0 {
 			if worker.discovery_problem != "" {
 				wizard.problem = worker.discovery_problem
-				wizard.step = .Result
+				wizard.step    = .Result
 				system.log(.Error, "Disk discovery: ", wizard.problem)
 			} else {
 				wizard_start(&wizard, worker.disks)
@@ -614,7 +622,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		draw_wizard(&window, &wizard)
 		if first_frame && wizard.step != .Discovering {
 			first_frame = false
-			system.log_fact(.Info, Window_Ready{disks = u64(len(wizard.disks))})
+			system.log_fact(.Info, Window_Ready {disks = u64(len(wizard.disks))})
 			if len(wizard.disks) != 0 do system.log(.Info, "Installation target ready")
 		}
 

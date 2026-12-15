@@ -16,21 +16,21 @@ Delegated_Kind :: enum u8 {
 	Devices        = 2,
 	Settings       = 3,
 	Powerbox       = 4,
-	Plans          = 5,
-	Recipes        = 6,
-	Lexicons       = 7,
+	Plans    = 5,
+	Recipes  = 6,
+	Lexicons = 7,
 }
 
 @(rodata)
-DELEGATED_ROLES := [Delegated_Kind]role_contract.Role{
+DELEGATED_ROLES := [Delegated_Kind]role_contract.Role {
 	.Disk_Processes = .Disk_Processes,
-	.Principals     = .Principals,
-	.Devices        = .Devices,
-	.Settings       = .Settings,
-	.Powerbox       = .Powerbox,
-	.Plans          = .Plans,
-	.Recipes        = .Recipes,
-	.Lexicons       = .Lexicons,
+	.Principals = .Principals,
+	.Devices = .Devices,
+	.Settings = .Settings,
+	.Powerbox = .Powerbox,
+	.Plans = .Plans,
+	.Recipes = .Recipes,
+	.Lexicons = .Lexicons,
 }
 
 Delegated_Service_Slot :: struct {
@@ -57,14 +57,15 @@ delegated_services_init :: proc "contextless" () {
 	if delegated_services_ready {
 		return
 	}
+
 	for kind in Delegated_Kind {
 		role := DELEGATED_ROLES[kind]
 		delegated_services[kind] = {
 			role = role,
 			supervision = {
-				active            = true,
-				row_id            = u16(kind) + 1,
-				rank              = 1,
+				active = true,
+				row_id = u16(kind) + 1,
+				rank   = 1,
 				restart_group     = 0,
 				needed_for_usable = kind == .Disk_Processes || kind == .Principals || kind == .Devices || kind == .Settings,
 				window_ms         = 60_000,
@@ -72,6 +73,7 @@ delegated_services_init :: proc "contextless" () {
 			},
 		}
 	}
+
 	delegated_services_ready = true
 }
 
@@ -83,6 +85,7 @@ delegated_service_on_stop :: proc "contextless" (module_name: string, now_ms: u6
 	if !delegated_services_ready {
 		delegated_services_init()
 	}
+
 	for kind in Delegated_Kind {
 		role := DELEGATED_ROLES[kind]
 		if is_role_holder(module_name, role) {
@@ -99,5 +102,6 @@ delegated_service_on_stop :: proc "contextless" (module_name: string, now_ms: u6
 			return true, dec
 		}
 	}
+
 	return false, .Leave_Stopped
 }

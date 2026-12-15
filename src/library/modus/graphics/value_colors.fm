@@ -25,29 +25,29 @@ Value_Kind_Color :: struct {
 // it.
 @(rodata)
 value_kind_colors := [value_kinds.Value_Kind]Value_Kind_Color {
-	.None      = {},
-	.Number    = {accent = DARK_MEMORY, dark_percent = 100, light_percent = 65},
-	.Size      = {accent = DARK_MEMORY, dark_percent = 100, light_percent = 65},
-	.Time      = {accent = DARK_BOOT_PROGRAM, dark_percent = 100, light_percent = 65},
-	.Handle    = {accent = DARK_KERNEL, dark_percent = 100, light_percent = 73},
-	.Value     = {accent = DARK_MEMORY, dark_percent = 100, light_percent = 65},
-	.Grant     = {accent = DARK_MACHINE, dark_percent = 100, light_percent = 78},
-	.Status    = {accent = DARK_FAILED, dark_percent = 100, light_percent = 78},
+	.None = {},
+	.Number = {accent = DARK_MEMORY, dark_percent = 100, light_percent = 65},
+	.Size = {accent = DARK_MEMORY, dark_percent = 100, light_percent = 65},
+	.Time = {accent = DARK_BOOT_PROGRAM, dark_percent = 100, light_percent = 65},
+	.Handle = {accent = DARK_KERNEL, dark_percent = 100, light_percent = 73},
+	.Value = {accent = DARK_MEMORY, dark_percent = 100, light_percent = 65},
+	.Grant = {accent = DARK_MACHINE, dark_percent = 100, light_percent = 78},
+	.Status = {accent = DARK_FAILED, dark_percent = 100, light_percent = 78},
 	// The firmware violet at 100 % is at the bound on the top of a card.
-	.Type      = {accent = DARK_FIRMWARE, dark_percent = 115, light_percent = 83},
+	.Type = {accent = DARK_FIRMWARE, dark_percent = 115, light_percent = 83},
 	.Operation = {accent = DARK_KERNEL, dark_percent = 100, light_percent = 73},
-	.Command   = {accent = DARK_PROCESS, dark_percent = 100, light_percent = 58},
-	.Module    = {accent = DARK_PROCESS, dark_percent = 100, light_percent = 58},
-	.File      = {accent = DARK_DIM, dark_percent = 100, light_percent = 82},
+	.Command = {accent = DARK_PROCESS, dark_percent = 100, light_percent = 58},
+	.Module = {accent = DARK_PROCESS, dark_percent = 100, light_percent = 58},
+	.File = {accent = DARK_DIM, dark_percent = 100, light_percent = 82},
 	// A document is text to read: the color of the text.
-	.Guide     = {accent = DARK_TEXT, dark_percent = 100, light_percent = 20},
-	.Term      = {accent = DARK_MEMORY, dark_percent = 100, light_percent = 65},
-	.Version   = {accent = DARK_BOOT_PROGRAM, dark_percent = 100, light_percent = 65},
-	.Yes       = {accent = DARK_PROCESS, dark_percent = 100, light_percent = 58},
-	.No        = {accent = DARK_DIM, dark_percent = 100, light_percent = 82},
+	.Guide = {accent = DARK_TEXT, dark_percent = 100, light_percent = 20},
+	.Term = {accent = DARK_MEMORY, dark_percent = 100, light_percent = 65},
+	.Version = {accent = DARK_BOOT_PROGRAM, dark_percent = 100, light_percent = 65},
+	.Yes = {accent = DARK_PROCESS, dark_percent = 100, light_percent = 58},
+	.No = {accent = DARK_DIM, dark_percent = 100, light_percent = 82},
 	.Procedure = {accent = DARK_KERNEL, dark_percent = 100, light_percent = 73},
-	.Constant  = {accent = DARK_MEMORY, dark_percent = 100, light_percent = 65},
-	.Variable  = {accent = DARK_BOOT_PROGRAM, dark_percent = 100, light_percent = 65},
+	.Constant = {accent = DARK_MEMORY, dark_percent = 100, light_percent = 65},
+	.Variable = {accent = DARK_BOOT_PROGRAM, dark_percent = 100, light_percent = 65},
 }
 
 // value_kind_color gives the color of a kind in one appearance: on the
@@ -64,5 +64,5 @@ value_kind_color :: proc "contextless" (kind: value_kinds.Value_Kind, of: Appear
 		return color_tokens_of(of).text
 	}
 	description := value_kind_colors[kind]
-	return shade(description.accent, of == .Light ? description.light_percent : description.dark_percent)
+	return shade(description.accent, of == .Light ?description.light_percent: description.dark_percent)
 }

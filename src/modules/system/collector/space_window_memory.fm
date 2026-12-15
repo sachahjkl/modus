@@ -16,10 +16,10 @@ Space_Memory :: struct {
 	windows_base:     [^]u8,
 	windows_reserved: u32, // The slots of windows of the reservation: what the budget held at the start.
 	windows_used:     []bool, // For each slot, whether a space holds its window: in the arena flags.
-	flags:            system.Arena,
-	places:           system.Arena,
-	places_count:     u32,
-	index:            system.Arena,
+	flags:        system.Arena,
+	places:       system.Arena,
+	places_count: u32,
+	index:        system.Arena,
 }
 
 space_memory: Space_Memory
@@ -36,7 +36,7 @@ space_memory_reserve :: proc "contextless" () -> (port: wide_grants.Space_Memory
 		return {}, 0
 	}
 	reserve_pages := system.arena_reservation_pages(amounts.pages)
-	windows = u32(min(amounts.pages / wide_grants.SPACE_WINDOW_PAGES, u64(max(u32))))
+	windows        = u32(min(amounts.pages / wide_grants.SPACE_WINDOW_PAGES, u64(max(u32))))
 	if windows == 0 {
 		return {}, 0
 	}
@@ -49,16 +49,16 @@ space_memory_reserve :: proc "contextless" () -> (port: wide_grants.Space_Memory
 		system.close(memory)
 		return {}, 0
 	}
-	flags, flags_made := system.arena_create(system.arena_reservation_pages(u64(windows) / system.PAGE_SIZE + 1))
+	flags, flags_made   := system.arena_create(system.arena_reservation_pages(u64(windows) / system.PAGE_SIZE + 1))
 	places, places_made := system.arena_create(reserve_pages)
-	index, index_made := system.arena_create(reserve_pages)
+	index, index_made   := system.arena_create(reserve_pages)
 	if flags_made != .Succeeded || places_made != .Succeeded || index_made != .Succeeded {
 		return {}, 0
 	}
-	flags.exact_commits = true
+	flags.exact_commits  = true
 	places.exact_commits = true
-	index.exact_commits = true
-	used, pushed := system.arena_push(&flags, u64(windows), 1)
+	index.exact_commits  = true
+	used, pushed        := system.arena_push(&flags, u64(windows), 1)
 	if pushed != .Succeeded {
 		return {}, 0
 	}
@@ -67,9 +67,9 @@ space_memory_reserve :: proc "contextless" () -> (port: wide_grants.Space_Memory
 		windows_base     = ([^]u8)(address),
 		windows_reserved = windows,
 		windows_used     = ([^]bool)(used)[:windows],
-		flags            = flags,
-		places           = places,
-		index            = index,
+		flags  = flags,
+		places = places,
+		index  = index,
 	}
 	return {
 		user         = &space_memory,
@@ -92,6 +92,7 @@ space_window_range :: proc "contextless" (slot: u32) -> [1]op.Page_Range {
 @(private = "file")
 space_window_commit :: proc "contextless" (user: rawptr) -> ^wide_grants.Space_Window {
 	memory := (^Space_Memory)(user)
+
 	for &used, slot in memory.windows_used {
 		if used {
 			continue
@@ -103,6 +104,7 @@ space_window_commit :: proc "contextless" (user: rawptr) -> ^wide_grants.Space_W
 		used = true
 		return (^wide_grants.Space_Window)(&memory.windows_base[u64(slot) * wide_grants.SPACE_WINDOW_PAGES * system.PAGE_SIZE])
 	}
+
 	return nil
 }
 
@@ -111,7 +113,7 @@ space_window_commit :: proc "contextless" (user: rawptr) -> ^wide_grants.Space_W
 space_window_decommit :: proc "contextless" (user: rawptr, window: ^wide_grants.Space_Window) {
 	memory := (^Space_Memory)(user)
 	offset := uintptr(window) - uintptr(memory.windows_base)
-	slot := u64(offset) / (wide_grants.SPACE_WINDOW_PAGES * system.PAGE_SIZE)
+	slot   := u64(offset) / (wide_grants.SPACE_WINDOW_PAGES * system.PAGE_SIZE)
 	if uintptr(window) < uintptr(memory.windows_base) || slot >= u64(memory.windows_reserved) {
 		return
 	}
@@ -125,17 +127,19 @@ space_window_decommit :: proc "contextless" (user: rawptr, window: ^wide_grants.
 // and that the reservation still has a slot for.
 @(private = "file")
 space_windows_paid_left :: proc "contextless" (user: rawptr) -> u32 {
-	memory := (^Space_Memory)(user)
+	memory        := (^Space_Memory)(user)
 	amounts, read := system.budget_read()
 	if read != .Succeeded {
 		return 0
 	}
 	free: u32 = 0
+
 	for used in memory.windows_used {
 		if !used {
 			free += 1
 		}
 	}
+
 	return u32(min(amounts.pages / wide_grants.SPACE_WINDOW_PAGES, u64(free)))
 }
 

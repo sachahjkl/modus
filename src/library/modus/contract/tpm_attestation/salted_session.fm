@@ -36,44 +36,44 @@ Session_Attribute :: enum u8 {
 	Continue_Session = 0,
 	Audit_Exclusive  = 1,
 	Audit_Reset      = 2,
-	Decrypt          = 5,
-	Encrypt          = 6,
-	Audit            = 7,
+	Decrypt = 5,
+	Encrypt = 6,
+	Audit   = 7,
 }
 
 Session_Attributes :: bit_set[Session_Attribute; u8]
 
 // Closed set of refusals for TPM 2.0 salted sessions.
 Session_Refusal :: enum u8 {
-	None                  = 0,
-	Bad_Cipher            = 1,
-	Bad_Direction         = 2,
-	Not_Initialized       = 3,
-	Zero_Salt             = 4,
-	Salt_Too_Long         = 5,
-	Auth_Value_Too_Long   = 6,
-	Zero_Nonce            = 7,
-	Replayed_Nonce        = 8,
-	Invalid_Bit_Count     = 9,
-	Empty_Label           = 10,
-	Empty_Parameter       = 11,
-	Parameter_Too_Large   = 12,
-	Buffer_Too_Small      = 13,
-	Hmac_Mismatch         = 14,
+	None       = 0,
+	Bad_Cipher = 1,
+	Bad_Direction   = 2,
+	Not_Initialized = 3,
+	Zero_Salt       = 4,
+	Salt_Too_Long   = 5,
+	Auth_Value_Too_Long = 6,
+	Zero_Nonce        = 7,
+	Replayed_Nonce    = 8,
+	Invalid_Bit_Count = 9,
+	Empty_Label       = 10,
+	Empty_Parameter   = 11,
+	Parameter_Too_Large = 12,
+	Buffer_Too_Small    = 13,
+	Hmac_Mismatch       = 14,
 }
 
 // Active TPM 2.0 salted HMAC/parameter-encryption session state.
 Salted_Session :: struct {
-	initialized:       bool,
-	cipher:            Session_Cipher,
-	session_key:       Digest,
-	auth_value:        Digest,
+	initialized: bool,
+	cipher:      Session_Cipher,
+	session_key: Digest,
+	auth_value:  Digest,
 	auth_value_length: u8,
 	nonce_caller:      [NONCE_SIZE]u8,
 	nonce_tpm:         [NONCE_SIZE]u8,
 	encrypt_key:       [AES128_KEY_SIZE]u8,
-	iv:                [AES128_BLOCK_SIZE]u8,
-	command_counter:   u64,
+	iv: [AES128_BLOCK_SIZE]u8,
+	command_counter: u64,
 }
 
 // session_cipher_of_word converts a transport algorithm word to Session_Cipher.
@@ -113,13 +113,14 @@ kdfa_sha256 :: proc "contextless" (
 		return .Buffer_Too_Small
 	}
 
-	label_bytes := transmute([]u8)label
-	zero_sep := [1]u8{0}
+	label_bytes := transmute([]u8) label
+	zero_sep    := [1]u8 {0}
 	bits_encoded: [4]u8
 	byte_order.write_u32_big_endian(bits_encoded[:], 0, bits)
 
-	written := 0
+	written     := 0
 	counter: u32 = 1
+
 	for written < byte_count {
 		counter_encoded: [4]u8
 		byte_order.write_u32_big_endian(counter_encoded[:], 0, counter)
@@ -147,6 +148,7 @@ kdfa_sha256 :: proc "contextless" (
 		written += take
 		counter += 1
 	}
+
 	return .None
 }
 
@@ -195,10 +197,10 @@ salted_session_init :: proc "contextless" (
 	}
 
 	next: Salted_Session
-	next.initialized = true
-	next.cipher = checked_cipher
+	next.initialized  = true
+	next.cipher       = checked_cipher
 	next.nonce_caller = nc
-	next.nonce_tpm = nt
+	next.nonce_tpm    = nt
 	next.auth_value_length = u8(len(auth_value))
 	if len(auth_value) > 0 {
 		copy(next.auth_value[:len(auth_value)], auth_value)
@@ -291,9 +293,11 @@ salted_session_xor_stream :: proc "contextless" (
 	kdfa_sha256(composite[:key_len], "XOR", nonce_newer[:], nonce_older[:], bits, mask_buf[:len(input)]) or kdf_refusal {
 		return kdf_refusal
 	}
-	for i in 0 ..< len(input) {
+
+	for i in 0..<len(input) {
 		output[i] = input[i] ~ mask_buf[i]
 	}
+
 	return .None
 }
 
@@ -383,9 +387,11 @@ compute_cp_hash :: proc "contextless" (command_code: u32, handle_names: [][]u8, 
 	ctx: Sha256_State
 	sha256_init(&ctx)
 	sha256_update_u32_be(&ctx, command_code)
+
 	for name in handle_names {
 		sha256_update(&ctx, name)
 	}
+
 	sha256_update(&ctx, parameters)
 	return sha256_final(&ctx)
 }
@@ -416,8 +422,8 @@ salted_session_command_hmac :: proc "contextless" (
 	key_len := build_composite_hmac_key(session, &composite)
 	defer zero_bytes(composite[:])
 
-	cp := cp_hash
-	attr_byte := [1]u8{transmute(u8)attributes}
+	cp        := cp_hash
+	attr_byte := [1]u8 {transmute(u8) attributes}
 	ctx: Hmac_Sha256_State
 	hmac_sha256_init(&ctx, composite[:key_len])
 	hmac_sha256_update(&ctx, cp[:])
@@ -461,8 +467,8 @@ salted_session_response_hmac :: proc "contextless" (
 	key_len := build_composite_hmac_key(session, &composite)
 	defer zero_bytes(composite[:])
 
-	rp := rp_hash
-	attr_byte := [1]u8{transmute(u8)attributes}
+	rp        := rp_hash
+	attr_byte := [1]u8 {transmute(u8) attributes}
 	ctx: Hmac_Sha256_State
 	hmac_sha256_init(&ctx, composite[:key_len])
 	hmac_sha256_update(&ctx, rp[:])
@@ -507,8 +513,8 @@ salted_session_roll_caller_nonce :: proc "contextless" (
 	if constant_time_equal(nc[:], session.nonce_caller[:]) || constant_time_equal(nc[:], session.nonce_tpm[:]) {
 		return .Replayed_Nonce
 	}
-	previous_nonce := session.nonce_caller
-	session.nonce_caller = nc
+	previous_nonce       := session.nonce_caller
+	session.nonce_caller  = nc
 	enc_key, iv, refusal := salted_session_derive_sym_keys(session, .Command)
 	if refusal != .None {
 		session.nonce_caller = previous_nonce
@@ -538,8 +544,8 @@ salted_session_roll_tpm_nonce :: proc "contextless" (
 	if constant_time_equal(nt[:], session.nonce_tpm[:]) || constant_time_equal(nt[:], session.nonce_caller[:]) {
 		return .Replayed_Nonce
 	}
-	previous_nonce := session.nonce_tpm
-	session.nonce_tpm = nt
+	previous_nonce       := session.nonce_tpm
+	session.nonce_tpm     = nt
 	enc_key, iv, refusal := salted_session_derive_sym_keys(session, .Response)
 	if refusal != .None {
 		session.nonce_tpm = previous_nonce

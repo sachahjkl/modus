@@ -30,12 +30,12 @@ MAX_TABLES_PER_OBJECT :: 16
 
 // Why a typed object or record was refused at the border.
 Object_Error :: enum u8 {
-	None                  = 0,
-	Bad_Magic             = 1,
-	Unsupported_Version   = 2,
-	Invalid_Table_Count   = 3,
-	Truncated             = 4,
-	Trailing_Bytes        = 5,
+	None      = 0,
+	Bad_Magic = 1,
+	Unsupported_Version = 2,
+	Invalid_Table_Count = 3,
+	Truncated      = 4,
+	Trailing_Bytes = 5,
 	Invalid_Description   = 6,
 	Duplicate_Table_Name  = 7,
 	Invalid_Record_Length = 8,
@@ -47,11 +47,11 @@ Object_Error :: enum u8 {
 
 // Detailed outcome of validating or encoding a typed object typed object.
 Object_Validation_Result :: struct {
-	err:               Object_Error,
-	description_err:   Description_Error, // Non-.None when err == .Invalid_Description.
-	table_index:       u32,               // Failing table index (0-based) when applicable.
-	record_index:      u32,               // Failing record index (0-based) when applicable.
-	field_index:       u32,               // Failing field index (0-based) when applicable.
+	err: Object_Error,
+	description_err: Description_Error, // Non-.None when err == .Invalid_Description.
+	table_index:     u32, // Failing table index (0-based) when applicable.
+	record_index:    u32, // Failing record index (0-based) when applicable.
+	field_index:     u32, // Failing field index (0-based) when applicable.
 }
 
 // Validated slice offsets and computed description hash for one table inside a
@@ -172,6 +172,7 @@ text_field_length :: proc "contextless" (field_bytes: []u8) -> int {
 			return index
 		}
 	}
+
 	return len(field_bytes)
 }
 
@@ -182,15 +183,17 @@ enum_field_contains_value :: proc "contextless" (description: ^Stored_Type_Descr
 		return false
 	}
 	start := int(field.first_enum_member)
-	end := start + int(field.enum_member_count)
+	end   := start + int(field.enum_member_count)
 	if end > int(description.enum_member_count) || end > MAX_ENUM_MEMBERS_PER_TYPE {
 		return false
 	}
-	for index in start ..< end {
+
+	for index in start..<end {
 		if description.enum_members[index].value == value {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -203,11 +206,12 @@ record_validate_validated :: proc "contextless" (description: ^Stored_Type_Descr
 	}
 
 	previous_end := u32(0)
-	for index in 0 ..< int(description.field_count) {
+
+	for index in 0..<int(description.field_count) {
 		field := &description.fields[index]
 
 		// Every padding byte before this field must be zero.
-		for pad_offset in previous_end ..< field.offset {
+		for pad_offset in previous_end..<field.offset {
 			if record_bytes[pad_offset] != 0 {
 				return .Non_Zero_Padding, u32(index)
 			}
@@ -221,12 +225,14 @@ record_validate_validated :: proc "contextless" (description: ^Stored_Type_Descr
 			// Every bit pattern is valid for fixed-size integers, raw bytes, and hashes.
 		case .Text:
 			text_len := text_field_length(field_slice)
+
 			// Every byte after the first NUL byte must also be zero.
-			for trailing_index in text_len ..< len(field_slice) {
+			for trailing_index in text_len..<len(field_slice) {
 				if field_slice[trailing_index] != 0 {
 					return .Non_Zero_Padding, u32(index)
 				}
 			}
+
 			if !text_encoding.text_valid(field_slice[:text_len]) {
 				return .Invalid_Text_Encoding, u32(index)
 			}
@@ -241,7 +247,7 @@ record_validate_validated :: proc "contextless" (description: ^Stored_Type_Descr
 	}
 
 	// Trailing padding bytes after the last field must be zero.
-	for pad_offset in previous_end ..< description.record_size {
+	for pad_offset in previous_end..<description.record_size {
 		if record_bytes[pad_offset] != 0 {
 			return .Non_Zero_Padding, u32(description.field_count)
 		}
@@ -269,7 +275,8 @@ typed_object_encoded_size :: proc "contextless" (tables: []Typed_Table_Input) ->
 	}
 
 	total := u64(TYPED_OBJECT_HEADER_SIZE)
-	for table_index in 0 ..< len(tables) {
+
+	for table_index in 0..<len(tables) {
 		table := tables[table_index]
 		if table.description == nil {
 			return 0, {err = .Invalid_Description, description_err = .Invalid_Type_Name, table_index = u32(table_index)}
@@ -279,7 +286,8 @@ typed_object_encoded_size :: proc "contextless" (tables: []Typed_Table_Input) ->
 		}
 
 		table_name := stored_type_name(table.description)
-		for earlier in 0 ..< table_index {
+
+		for earlier in 0..<table_index {
 			if stored_type_name(tables[earlier].description) == table_name {
 				return 0, {err = .Duplicate_Table_Name, table_index = u32(table_index)}
 			}
@@ -311,16 +319,17 @@ typed_object_encode :: proc "contextless" (tables: []Typed_Table_Input, out_buff
 	}
 
 	// Validate every record before writing any byte to out_buffer (fail-closed).
-	for table_index in 0 ..< len(tables) {
-		table := tables[table_index]
+	for table_index in 0..<len(tables) {
+		table  := tables[table_index]
 		stride := int(table.description.record_size)
-		for record_index in 0 ..< int(table.record_count) {
+
+		for record_index in 0..<int(table.record_count) {
 			row := table.records[record_index * stride:][:stride]
 			row_err, failing_field := record_validate_validated(table.description, row)
 			if row_err != .None {
 				return 0, {
-					err          = row_err,
-					table_index  = u32(table_index),
+					err         = row_err,
+					table_index = u32(table_index),
 					record_index = u32(record_index),
 					field_index  = failing_field,
 				}
@@ -338,17 +347,17 @@ typed_object_encode :: proc "contextless" (tables: []Typed_Table_Input, out_buff
 	cursor := TYPED_OBJECT_HEADER_SIZE
 
 	// Descriptions section.
-	for table_index in 0 ..< len(tables) {
-		table := tables[table_index]
+	for table_index in 0..<len(tables) {
+		table        := tables[table_index]
 		desc_size, _ := description_encoded_size(table.description)
 		byte_order.write_u32_little_endian(out_buffer, cursor, u32(desc_size))
-		cursor += 4
+		cursor         += 4
 		encoded_len, _ := description_encode(table.description, out_buffer[cursor:][:desc_size])
-		cursor += encoded_len
+		cursor         += encoded_len
 	}
 
 	// Records section.
-	for table_index in 0 ..< len(tables) {
+	for table_index in 0..<len(tables) {
 		table := tables[table_index]
 		byte_order.write_u32_little_endian(out_buffer, cursor, table.record_count)
 		cursor += 4
@@ -394,12 +403,12 @@ typed_object_validate :: proc "contextless" (object_bytes: []u8) -> (view: Typed
 	decoded_description: Stored_Type_Description
 
 	// Pass 1: decode and validate every table description and compute its hash.
-	for table_index in 0 ..< int(table_count) {
+	for table_index in 0..<int(table_count) {
 		if len(object_bytes) - cursor < 4 {
 			return {}, {err = .Truncated, table_index = u32(table_index)}
 		}
 		desc_length := byte_order.read_u32_little_endian(object_bytes, cursor)
-		cursor += 4
+		cursor      += 4
 		if u64(desc_length) > u64(len(object_bytes) - cursor) {
 			return {}, {err = .Truncated, table_index = u32(table_index)}
 		}
@@ -407,19 +416,21 @@ typed_object_validate :: proc "contextless" (object_bytes: []u8) -> (view: Typed
 			return {}, {err = .Invalid_Description, description_err = .Truncated, table_index = u32(table_index)}
 		}
 
-		desc_slice := object_bytes[cursor:][:desc_length]
+		desc_slice  := object_bytes[cursor:][:desc_length]
 		_, desc_err := description_decode(desc_slice, &decoded_description, true)
 		if desc_err != .None {
 			return {}, {err = .Invalid_Description, description_err = desc_err, table_index = u32(table_index)}
 		}
 
 		name := stored_type_name(&decoded_description)
-		for earlier in 0 ..< table_index {
+
+		for earlier in 0..<table_index {
 			earlier_name := string(table_names[earlier][:table_name_lengths[earlier]])
 			if earlier_name == name {
 				return {}, {err = .Duplicate_Table_Name, table_index = u32(table_index)}
 			}
 		}
+
 		copy(table_names[table_index][:], name)
 		table_name_lengths[table_index] = u8(len(name))
 
@@ -433,13 +444,13 @@ typed_object_validate :: proc "contextless" (object_bytes: []u8) -> (view: Typed
 	}
 
 	// Pass 2: validate every table's fixed-stride record rows against its description.
-	for table_index in 0 ..< int(table_count) {
+	for table_index in 0..<int(table_count) {
 		table := &view.tables[table_index]
 		if len(object_bytes) - cursor < 4 {
 			return {}, {err = .Truncated, table_index = u32(table_index)}
 		}
 		record_count := byte_order.read_u32_little_endian(object_bytes, cursor)
-		cursor += 4
+		cursor       += 4
 
 		// Multiply in u64 to prevent overflow on adversarial record_count values.
 		rows_bytes_u64 := u64(record_count) * u64(table.record_size)
@@ -447,28 +458,29 @@ typed_object_validate :: proc "contextless" (object_bytes: []u8) -> (view: Typed
 			return {}, {err = .Truncated, table_index = u32(table_index)}
 		}
 
-		desc_slice := object_bytes[table.description_offset:][:table.description_length]
+		desc_slice  := object_bytes[table.description_offset:][:table.description_length]
 		_, desc_err := description_decode(desc_slice, &decoded_description, true)
 		if desc_err != .None {
 			return {}, {err = .Invalid_Description, description_err = desc_err, table_index = u32(table_index)}
 		}
 
-		stride := int(table.record_size)
+		stride     := int(table.record_size)
 		rows_start := cursor
-		for record_index in 0 ..< int(record_count) {
+
+		for record_index in 0..<int(record_count) {
 			row := object_bytes[rows_start + record_index * stride:][:stride]
 			row_err, failing_field := record_validate_validated(&decoded_description, row)
 			if row_err != .None {
 				return {}, {
-					err          = row_err,
-					table_index  = u32(table_index),
+					err         = row_err,
+					table_index = u32(table_index),
 					record_index = u32(record_index),
 					field_index  = failing_field,
 				}
 			}
 		}
 
-		table.record_count = record_count
+		table.record_count   = record_count
 		table.records_offset = u32(rows_start)
 		table.records_length = u32(rows_bytes_u64)
 		cursor += int(rows_bytes_u64)
@@ -494,7 +506,7 @@ typed_object_table_description :: proc "contextless" (
 		return false
 	}
 	table := &view.tables[table_index]
-	end := u64(table.description_offset) + u64(table.description_length)
+	end   := u64(table.description_offset) + u64(table.description_length)
 	if end > u64(len(object_bytes)) {
 		out_description^ = {}
 		return false
@@ -510,7 +522,7 @@ typed_object_table_records :: proc "contextless" (object_bytes: []u8, view: ^Typ
 		return nil, false
 	}
 	table := &view.tables[table_index]
-	end := u64(table.records_offset) + u64(table.records_length)
+	end   := u64(table.records_offset) + u64(table.records_length)
 	if end > u64(len(object_bytes)) {
 		return nil, false
 	}
@@ -540,10 +552,12 @@ typed_object_check_expected_hashes :: proc "contextless" (view: ^Typed_Object_Vi
 	if int(view.table_count) != len(expected_hashes) {
 		return false, 0
 	}
-	for table_index in 0 ..< view.table_count {
+
+	for table_index in 0..<view.table_count {
 		if view.tables[table_index].description_hash != expected_hashes[table_index] {
 			return false, table_index
 		}
 	}
+
 	return true, 0
 }

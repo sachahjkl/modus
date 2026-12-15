@@ -11,11 +11,13 @@ make_test_keys :: proc(t: ^testing.T, seed: u8) -> store_encryption.Store_Keys {
 	storage_key: [32]u8
 	owner: [32]u8
 	salt: [32]u8
-	for i in 0 ..< 32 {
+
+	for i in 0..<32 {
 		storage_key[i] = seed + u8(i)
-		owner[i] = (seed ~ 0x5A) + u8(i)
-		salt[i] = (seed ~ 0xA5) + u8(i)
+		owner[i]       = (seed ~ 0x5A) + u8(i)
+		salt[i]        = (seed ~ 0xA5) + u8(i)
 	}
+
 	keys, ok := store_encryption.store_keys_of(storage_key, owner, salt)
 	testing.expect(t, ok, "store_keys_of succeeds for non-zero key")
 	return keys
@@ -23,7 +25,7 @@ make_test_keys :: proc(t: ^testing.T, seed: u8) -> store_encryption.Store_Keys {
 
 @(private = "file")
 fill_block :: proc(b: ^Block, tag: u8) {
-	for i in 0 ..< len(b) {
+	for i in 0..<len(b) {
 		b[i] = tag ~ u8(i & 0xFF)
 	}
 }
@@ -41,10 +43,10 @@ group_commit_mixed_success_and_refusal_isolates_stores :: proc(t: ^testing.T) {
 		cell        = {limit = 100, used = 5, store = {block = 50, check = 0xAA}},
 		store_name  = "store_a",
 	}
-	writes_a := [1]Write_Input{{number = 50, bytes = &blk_a}}
-	taken_a := [1]u64{50}
-	deltas_a := [2]Delta{{number = 50, change = 1}, {number = 10, change = -1}}
-	later_a := [1]Later_Input{{pointer = {block = 50, check = 0xAA}, bytes = &blk_a}}
+	writes_a := [1]Write_Input {{number = 50, bytes = &blk_a}}
+	taken_a  := [1]u64 {50}
+	deltas_a := [2]Delta {{number = 50, change = 1}, {number = 10, change = -1}}
+	later_a  := [1]Later_Input {{pointer = {block = 50, check = 0xAA}, bytes = &blk_a}}
 
 	slot_a, ok_a := batch_stage_store(b, &input_a, writes_a[:], taken_a[:], deltas_a[:], later_a[:], nil, nil, nil)
 	testing.expect(t, ok_a)
@@ -65,7 +67,7 @@ group_commit_mixed_success_and_refusal_isolates_stores :: proc(t: ^testing.T) {
 	testing.expect_value(t, b.write_count, 1)
 
 	// Encrypted store with nil keys is refused cleanly without touching Store A.
-	bad_enc := Store_Input{store_index = 4, encrypted = true, store_keys = nil, store_name = "bad_enc"}
+	bad_enc   := Store_Input {store_index = 4, encrypted = true, store_keys = nil, store_name = "bad_enc"}
 	_, ok_bad := batch_stage_store(b, &bad_enc, writes_a[:], taken_a[:], deltas_a[:], nil, nil, nil, nil)
 	testing.expect(t, !ok_bad)
 	testing.expect_value(t, b.store_count, 1)
@@ -92,21 +94,21 @@ group_commit_multi_principal_key_isolation :: proc(t: ^testing.T) {
 	dc_p2 := format.check(plain_p2[:])
 
 	// Stage clear store (principal 0), encrypted store P1, and encrypted store P2 into ONE batch.
-	in_clear := Store_Input{store_index = 1, store_name = "clear_store"}
-	in_p1 := Store_Input{store_index = 5, encrypted = true, owner_slot = 1, used_change = 3, store_keys = &k1, store_name = "p1_store"}
-	in_p2 := Store_Input{store_index = 9, encrypted = true, owner_slot = 2, used_change = 1, store_keys = &k2, store_name = "p2_store"}
+	in_clear := Store_Input {store_index = 1, store_name = "clear_store"}
+	in_p1    := Store_Input {store_index = 5, encrypted = true, owner_slot = 1, used_change = 3, store_keys = &k1, store_name = "p1_store"}
+	in_p2    := Store_Input {store_index = 9, encrypted = true, owner_slot = 2, used_change = 1, store_keys = &k2, store_name = "p2_store"}
 
-	w_clear := [1]Write_Input{{number = 100, bytes = &plain_clear}}
-	w_p1 := [1]Write_Input{{number = 101, bytes = &plain_p1, encrypted_data = true, data_check = dc_p1}}
-	w_p2 := [1]Write_Input{{number = 102, bytes = &plain_p2, encrypted_data = true, data_check = dc_p2}}
+	w_clear := [1]Write_Input {{number = 100, bytes = &plain_clear}}
+	w_p1    := [1]Write_Input {{number = 101, bytes = &plain_p1, encrypted_data = true, data_check = dc_p1}}
+	w_p2    := [1]Write_Input {{number = 102, bytes = &plain_p2, encrypted_data = true, data_check = dc_p2}}
 
-	t_clear := [1]u64{100}
-	t_p1 := [1]u64{101}
-	t_p2 := [1]u64{102}
+	t_clear := [1]u64 {100}
+	t_p1    := [1]u64 {101}
+	t_p2    := [1]u64 {102}
 
-	d_clear := [1]Delta{{number = 100, change = 1}}
-	d_p1 := [1]Delta{{number = 101, change = 1}}
-	d_p2 := [1]Delta{{number = 102, change = 1}}
+	d_clear := [1]Delta {{number = 100, change = 1}}
+	d_p1    := [1]Delta {{number = 101, change = 1}}
+	d_p2    := [1]Delta {{number = 102, change = 1}}
 
 	_, ok0 := batch_stage_store(b, &in_clear, w_clear[:], t_clear[:], d_clear[:], nil, nil, nil, nil)
 	_, ok1 := batch_stage_store(b, &in_p1, w_p1[:], t_p1[:], d_p1[:], nil, nil, nil, nil)
@@ -126,7 +128,7 @@ group_commit_multi_principal_key_isolation :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec_1, plain_p1)
 	testing.expect_value(t, format.check(dec_1[:]), dc_p1)
 	wrong_1 := b.blocks[1]
-	_ = store_encryption.data_block_decrypt(&k2, 101, cipher_check_1, dc_p1, &wrong_1)
+	_        = store_encryption.data_block_decrypt(&k2, 101, cipher_check_1, dc_p1, &wrong_1)
 	testing.expect(t, wrong_1 != plain_p1, "K2 must not recover P1 plaintext")
 	testing.expect(t, format.check(wrong_1[:]) != dc_p1, "K2 output must fail P1 data_check")
 
@@ -137,7 +139,7 @@ group_commit_multi_principal_key_isolation :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec_2, plain_p2)
 	testing.expect_value(t, format.check(dec_2[:]), dc_p2)
 	wrong_2 := b.blocks[2]
-	_ = store_encryption.data_block_decrypt(&k1, 102, cipher_check_2, dc_p2, &wrong_2)
+	_        = store_encryption.data_block_decrypt(&k1, 102, cipher_check_2, dc_p2, &wrong_2)
 	testing.expect(t, wrong_2 != plain_p2, "K1 must not recover P2 plaintext")
 	testing.expect(t, format.check(wrong_2[:]) != dc_p2, "K1 output must fail P2 data_check")
 
@@ -153,14 +155,14 @@ group_commit_multi_principal_key_isolation :: proc(t: ^testing.T) {
 	other := in_p1
 	other.store_index = 10
 	other.used_change = -2
-	other.owner_slot = u64(len(b.principal_changes))
+	other.owner_slot  = u64(len(b.principal_changes))
 	_, past := batch_stage_store(b, &other, nil, nil, nil, nil, nil, nil, nil)
 	testing.expect(t, !past && b.store_count == 3)
 	other.owner_slot = 0
-	_, machine := batch_stage_store(b, &other, nil, nil, nil, nil, nil, nil, nil)
+	_, machine      := batch_stage_store(b, &other, nil, nil, nil, nil, nil, nil, nil)
 	testing.expect(t, !machine && b.store_count == 3)
 	other.owner_slot = 1
-	_, added := batch_stage_store(b, &other, nil, nil, nil, nil, nil, nil, nil)
+	_, added        := batch_stage_store(b, &other, nil, nil, nil, nil, nil, nil, nil)
 	testing.expect(t, added && b.principal_changes[1] == 1 && b.principal_changes[2] == 1)
 
 	// Reset volatile-zeroes staged blocks and store keys.
@@ -189,19 +191,19 @@ group_commit_merges_shared_and_distinct_store_table_pages :: proc(t: ^testing.T)
 	existing[1].cells[1].limit = 777 // Untouched neighbor cell on page 1.
 
 	blk: Block
-	s0 := Store_Input{store_index = 0, cell = {limit = 10, used = 2, store = {block = 20, check = 1}}}
-	s5 := Store_Input{store_index = 5, cell = {limit = 20, used = 4, store = {block = 21, check = 2}}}
-	s63 := Store_Input{store_index = format.STORES_OF_A_PAGE, cell = {limit = 30, used = 6, store = {block = 22, check = 3}}}
+	s0  := Store_Input {store_index = 0, cell = {limit = 10, used = 2, store = {block = 20, check = 1}}}
+	s5  := Store_Input {store_index = 5, cell = {limit = 20, used = 4, store = {block = 21, check = 2}}}
+	s63 := Store_Input {store_index = format.STORES_OF_A_PAGE, cell = {limit = 30, used = 6, store = {block = 22, check = 3}}}
 
-	w0 := [1]Write_Input{{number = 20, bytes = &blk}}
-	w5 := [1]Write_Input{{number = 21, bytes = &blk}}
-	w63 := [1]Write_Input{{number = 22, bytes = &blk}}
-	t0 := [1]u64{20}
-	t5 := [1]u64{21}
-	t63 := [1]u64{22}
+	w0  := [1]Write_Input {{number = 20, bytes = &blk}}
+	w5  := [1]Write_Input {{number = 21, bytes = &blk}}
+	w63 := [1]Write_Input {{number = 22, bytes = &blk}}
+	t0  := [1]u64 {20}
+	t5  := [1]u64 {21}
+	t63 := [1]u64 {22}
 
-	_, ok0 := batch_stage_store(b, &s0, w0[:], t0[:], nil, nil, nil, nil, nil)
-	_, ok5 := batch_stage_store(b, &s5, w5[:], t5[:], nil, nil, nil, nil, nil)
+	_, ok0  := batch_stage_store(b, &s0, w0[:], t0[:], nil, nil, nil, nil, nil)
+	_, ok5  := batch_stage_store(b, &s5, w5[:], t5[:], nil, nil, nil, nil, nil)
 	_, ok63 := batch_stage_store(b, &s63, w63[:], t63[:], nil, nil, nil, nil, nil)
 	testing.expect(t, ok0 && ok5 && ok63)
 
@@ -229,24 +231,25 @@ group_commit_dropped_write_abort_rolls_back_all_stores :: proc(t: ^testing.T) {
 	blk: Block
 	fill_block(&blk, 0xEE)
 
-	for s_idx in 0 ..< 3 {
+	for s_idx in 0..<3 {
 		in_s := Store_Input {
 			store_index = s_idx + 1,
 			encrypted   = s_idx == 1,
 			owner_slot  = 1,
 			used_change = 1,
-			store_keys  = s_idx == 1 ? &k1 : nil,
+			store_keys  = s_idx == 1 ? & k1: nil,
 		}
 		base := u64(500 + s_idx * 10)
-		ws := [2]Write_Input{
+		ws := [2]Write_Input {
 			{number = base, bytes = &blk},
 			{number = base + 1, bytes = &blk, encrypted_data = s_idx == 1, data_check = 0x1234},
 		}
-		ts := [2]u64{base, base + 1}
-		ds := [2]Delta{{number = base, change = 1}, {number = base + 1, change = 1}}
+		ts    := [2]u64 {base, base + 1}
+		ds    := [2]Delta {{number = base, change = 1}, {number = base + 1, change = 1}}
 		_, ok := batch_stage_store(b, &in_s, ws[:], ts[:], ds[:], nil, nil, nil, nil)
 		testing.expect(t, ok)
 	}
+
 	testing.expect_value(t, b.taken_count, 6)
 
 	Freed_Log :: struct {
@@ -265,10 +268,12 @@ group_commit_dropped_write_abort_rolls_back_all_stores :: proc(t: ^testing.T) {
 	batch_abort(b, free_cb, &freed)
 	testing.expect(t, b.principal_changes == {})
 	testing.expect_value(t, freed.count, 6)
-	expected := [6]u64{500, 501, 510, 511, 520, 521}
-	for i in 0 ..< 6 {
+	expected := [6]u64 {500, 501, 510, 511, 520, 521}
+
+	for i in 0..<6 {
 		testing.expect_value(t, freed.numbers[i], expected[i])
 	}
+
 	testing.expect_value(t, b.store_count, 0)
 	testing.expect_value(t, b.write_count, 0)
 	testing.expect_value(t, b.taken_count, 0)
@@ -303,13 +308,15 @@ group_commit_capacity_bounds :: proc(t: ^testing.T) {
 
 	// Fill STORE_CAPACITY stores exactly; the (STORE_CAPACITY + 1)th returns Flush_First.
 	blk: Block
-	for i in 0 ..< STORE_CAPACITY {
-		in_s := Store_Input{store_index = i}
-		ws := [1]Write_Input{{number = u64(10 + i), bytes = &blk}}
-		ts := [1]u64{u64(10 + i)}
+
+	for i in 0..<STORE_CAPACITY {
+		in_s  := Store_Input {store_index = i}
+		ws    := [1]Write_Input {{number = u64(10 + i), bytes = &blk}}
+		ts    := [1]u64 {u64(10 + i)}
 		_, ok := batch_stage_store(b, &in_s, ws[:], ts[:], nil, nil, nil, nil, nil)
 		testing.expect(t, ok)
 	}
+
 	testing.expect_value(t, b.store_count, STORE_CAPACITY)
 	testing.expect_value(t, batch_can_stage(b, STORE_CAPACITY, 1, 1, 0, 0, 0), Stage_Decision.Flush_First)
 }

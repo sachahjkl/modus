@@ -11,7 +11,7 @@ build_target :: #import "base:target"
 #import "modus:cryptography/_chacha20/ref"
 #import "modus:cryptography/_chacha20/simd128"
 
-DEFAULT_IMPLEMENTATION :: Implementation.Simd128 #if (build_target.ARCH == .amd64 || build_target.ARCH == .arm64) else Implementation.Portable
+DEFAULT_IMPLEMENTATION :: Implementation.Simd128 #if(build_target.ARCH == .amd64 || build_target.ARCH == .arm64) else Implementation.Portable
 
 Implementation :: enum {
 	Portable,
@@ -24,7 +24,7 @@ init_impl :: proc(ctx: ^Context, impl: Implementation) {
 	case .Portable:
 		ctx._impl = .Portable
 	case .Simd128:
-		ctx._impl = simd128.is_performant() ? .Simd128 : .Portable
+		ctx._impl = simd128.is_performant() ? .Simd128: .Portable
 	}
 }
 

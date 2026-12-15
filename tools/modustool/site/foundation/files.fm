@@ -10,9 +10,9 @@
 #import "std:strings"
 rt :: #import "../rt"
 
-EXIT_OK      :: 0
+EXIT_OK :: 0
 EXIT_FAILURE :: 1
-EXIT_USAGE   :: 2
+EXIT_USAGE :: 2
 
 // A command of the tool: its name is the first argument, and about is the
 // line of `modustool help`.
@@ -29,9 +29,11 @@ test_passed_count: int
 test_passed_print :: proc(parts: ..string) {
 	test_passed_count += 1
 	rt.out_str("modustool: test passed: ")
+
 	for part in parts {
 		rt.out_str(part)
 	}
+
 	rt.out_str("\n")
 }
 
@@ -65,7 +67,7 @@ test_processors_of :: proc(host_processors: int, nix_build_cores: string) -> int
 HANG_BOUND :: i64(120) * 1_000_000_000
 
 // The calls and the names of an allocator.
-ALLOCATOR_CALLS :: [6]string{"make", "new", "new_clone", "delete", "free", "free_all"}
+ALLOCATOR_CALLS :: [6]string {"make", "new", "new_clone", "delete", "free", "free_all"}
 
 join :: proc(parts: ..string) -> string {
 	return rt.str_concat(parts)
@@ -88,7 +90,7 @@ file_move :: proc(source, destination: string) -> bool {
 	return rt.remove_file(source)
 }
 
-SOURCE_EXTENSION_ODIN    :: ".odin"
+SOURCE_EXTENSION_ODIN :: ".odin"
 SOURCE_EXTENSION_FORMULA :: ".fm"
 
 // path_is_system_source reports whether path names a Formula source file.
@@ -103,6 +105,7 @@ source_files_in_folder :: proc(folder: string) -> (paths: []string, ok: bool) {
 		return nil, false
 	}
 	list := rt.arr_make(string)
+
 	for entry in entries {
 		if entry.is_dir {
 			continue
@@ -111,6 +114,7 @@ source_files_in_folder :: proc(folder: string) -> (paths: []string, ok: bool) {
 			rt.arr_push(&list, join(folder, "/", entry.name))
 		}
 	}
+
 	result := rt.arr_slice(&list)
 	rt.str_sort(result)
 	return result, true
@@ -130,11 +134,13 @@ files_with_suffix :: proc(folder, suffix: string) -> (paths: []string, ok: bool)
 		return nil, false
 	}
 	list := rt.arr_make(string)
+
 	for entry in entries {
 		if !entry.is_dir && rt.str_has_suffix(entry.name, suffix) {
 			rt.arr_push(&list, join(folder, "/", entry.name))
 		}
 	}
+
 	result := rt.arr_slice(&list)
 	rt.str_sort(result)
 	return result, true
@@ -142,11 +148,12 @@ files_with_suffix :: proc(folder, suffix: string) -> (paths: []string, ok: bool)
 
 // make_folder makes a folder and each folder above it.
 make_folder :: proc(p: string) -> bool {
-	for _ in 0 ..< 4 {
+	for _ in 0..<4 {
 		if rt.make_dir_all(p) || rt.file_exists(p) {
 			return true
 		}
 	}
+
 	rt.err_str(join("modustool: cannot create ", p, "\n"))
 	return false
 }
@@ -181,6 +188,7 @@ source_files_of_a_folder :: proc(folder: string, files: ^collections.Array(strin
 		rt.err_str(join("modustool: cannot list ", folder, "\n"))
 		return false
 	}
+
 	for entry in entries {
 		p := join(folder, "/", entry.name)
 		if entry.is_dir {
@@ -191,6 +199,7 @@ source_files_of_a_folder :: proc(folder: string, files: ^collections.Array(strin
 			rt.arr_push(files, p)
 		}
 	}
+
 	return true
 }
 
@@ -202,13 +211,13 @@ read_text_file_quiet :: proc(p: string) -> (text: string, ok: bool) {
 // read_text_file reads one text file of the repository.
 read_text_file :: proc(p: string) -> (text: string, ok: bool) {
 	data := read_file(p) or_return
-	return transmute(string)data, true
+	return transmute(string) data, true
 }
 
 // html_escape writes a text of a file as HTML text: each character that
 // HTML reads as markup becomes its reference.
 html_escape :: proc(builder: ^strings.Builder, text: string) {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		switch text[index] {
 		case '&':
 			rt.sb_write(builder, "&amp;")
@@ -228,16 +237,18 @@ html_escape :: proc(builder: ^strings.Builder, text: string) {
 
 // png_size reads the width and the height of a PNG file from its header chunk.
 png_size :: proc(data: []u8) -> (width, height: int, ok: bool) {
-	signature := [8]u8{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}
+	signature := [8]u8 {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}
 	if len(data) < 24 {
 		return 0, 0, false
 	}
-	for index in 0 ..< len(signature) {
+
+	for index in 0..<len(signature) {
 		if data[index] != signature[index] {
 			return 0, 0, false
 		}
 	}
-	if transmute(string)data[12:16] != "IHDR" {
+
+	if transmute(string) data[12:16] != "IHDR" {
 		return 0, 0, false
 	}
 	w := int(data[16]) << 24 | int(data[17]) << 16 | int(data[18]) << 8 | int(data[19])
@@ -256,12 +267,14 @@ decimal_digits_value :: proc(text: string) -> int {
 		return -1
 	}
 	value := 0
-	for character in transmute([]u8)text {
+
+	for character in transmute([]u8) text {
 		if character < '0' || character > '9' {
 			return -1
 		}
 		value = value * 10 + int(character - '0')
 	}
+
 	return value
 }
 
@@ -271,24 +284,27 @@ manifest_lines :: proc(p: string) -> (lines: [][]string, ok: bool) {
 		return nil, false
 	}
 	list := rt.arr_make([]string)
+
 	for line in lines_of_text(text) {
 		if len(line) == 0 || line[0] == '#' {
 			continue
 		}
 		rt.arr_push(&list, rt.str_fields(line))
 	}
+
 	return rt.arr_slice(&list), true
 }
 
-CRYPTOGRAPHY_FOLDER   :: SOURCE_FOLDER_PUBLIC + "/cryptography"
+CRYPTOGRAPHY_FOLDER :: SOURCE_FOLDER_PUBLIC + "/cryptography"
 CRYPTOGRAPHY_MANIFEST :: CRYPTOGRAPHY_FOLDER + "/origin.manifest"
 
 // text_slug gives an id from a text: the lowercase letters and the digits,
 // one "-" for each run of other characters, none at the ends.
 text_slug :: proc(text: string) -> string {
 	builder := rt.sb_make()
-	dash := false
-	for index in 0 ..< len(text) {
+	dash    := false
+
+	for index in 0..<len(text) {
 		character := text[index]
 		if character >= 'A' && character <= 'Z' {
 			character += 'a' - 'A'
@@ -303,6 +319,7 @@ text_slug :: proc(text: string) -> string {
 			dash = true
 		}
 	}
+
 	if rt.sb_len(&builder) == 0 {
 		return "part"
 	}
@@ -322,6 +339,7 @@ json_string_write :: proc(b: ^strings.Builder, text: string) {
 	RUNE_ERROR :: u32(0xFFFD)
 	rt.sb_write_byte(b, '"')
 	index := 0
+
 	for index < len(text) {
 		character, size := rt.utf8_decode(text[index:])
 		if character == RUNE_ERROR && size <= 1 {
@@ -354,6 +372,7 @@ json_string_write :: proc(b: ^strings.Builder, text: string) {
 		}
 		index += size
 	}
+
 	rt.sb_write_byte(b, '"')
 }
 
@@ -366,7 +385,7 @@ quoted_text_after :: proc(line: string, start: int = 0) -> (text: string, end: i
 	if first < 0 {
 		return "", 0, false
 	}
-	first += start + 1
+	first  += start + 1
 	second := rt.str_index_byte(line[first:], '"')
 	if second < 0 {
 		return "", 0, false
@@ -378,12 +397,14 @@ quoted_text_after :: proc(line: string, start: int = 0) -> (text: string, end: i
 // order of its members.
 enum_member_at :: proc($Enum: typeid, place: int) -> Enum where intrinsics.type_is_enum(Enum) {
 	count := 0
+
 	for member in Enum {
 		if count == place {
 			return member
 		}
 		count += 1
 	}
+
 	rt.err_str(rt.fmt1("modustool: enum_member_at place {} is out of range\n", place))
 	first: Enum
 	return first
@@ -395,7 +416,8 @@ enum_member_at :: proc($Enum: typeid, place: int) -> Enum where intrinsics.type_
 // line "//" with no text: an empty line of the comment.
 markdown_comment_line :: proc(line: string) -> (code: string, comment: string, is_comment: bool) {
 	syntax, _ := comment_syntax_of(".fm")
-	quote: u8 = 0
+	quote: u8  = 0
+
 	for index := 0; index < len(line); index += 1 {
 		character := line[index]
 		if quote != 0 {
@@ -408,11 +430,12 @@ markdown_comment_line :: proc(line: string) -> (code: string, comment: string, i
 			quote = character
 		} else if rt.str_has_prefix(line[index:], syntax.marker) {
 			text := rt.str_trim_right_space(line[index + len(syntax.marker):])
-			text = rt.str_trim_prefix(text, " ")
-			text = rt.str_replace_all(text, "\t", "    ")
+			text  = rt.str_trim_prefix(text, " ")
+			text  = rt.str_replace_all(text, "\t", "    ")
 			return rt.str_trim_space(line[:index]), text, true
 		}
 	}
+
 	return rt.str_trim_space(line), "", false
 }
 

@@ -13,14 +13,14 @@ Completion_Place :: enum u8 {
 
 // What the caret is in, for a completion: `completion_context` gives it.
 Completion_Context :: struct {
-	place:          Completion_Place, // Where the caret is.
-	query:          string, // The bytes before the caret that a name must match.
-	owner:          string, // Member: the name before the last dot. Quoted: the name of the call.
-	word_start:     int, // The first byte of the whole name (Name and Member), or of the text (Quoted).
-	replace_start:  int, // The bytes that a chosen name replaces: from replace_start ...
-	replace_end:    int, // ... to replace_end. The name continues after the caret up to replace_end.
-	call_follows:   bool, // A '(' follows replace_end: a chosen command needs no '('.
-	quote_follows:  bool, // Quoted: a '"' follows replace_end: a chosen name needs no closing quote.
+	place:         Completion_Place, // Where the caret is.
+	query:         string, // The bytes before the caret that a name must match.
+	owner:         string, // Member: the name before the last dot. Quoted: the name of the call.
+	word_start:    int, // The first byte of the whole name (Name and Member), or of the text (Quoted).
+	replace_start: int, // The bytes that a chosen name replaces: from replace_start ...
+	replace_end:   int, // ... to replace_end. The name continues after the caret up to replace_end.
+	call_follows:  bool, // A '(' follows replace_end: a chosen command needs no '('.
+	quote_follows: bool, // Quoted: a '"' follows replace_end: a chosen name needs no closing quote.
 }
 
 // name_character says if a byte can be in a name: a letter, a digit or
@@ -41,57 +41,71 @@ completion_context :: proc "contextless" (text: string, caret_asked: int, allow_
 	caret := clamp(caret_asked, 0, len(text))
 	// The quotes before the caret: an odd count puts the caret in a text.
 	quote_count := 0
-	last_quote := -1
-	for index in 0 ..< caret {
+	last_quote  := -1
+
+	for index in 0..<caret {
 		if text[index] == '"' {
 			quote_count += 1
-			last_quote = index
+			last_quote   = index
 		}
 	}
+
 	if quote_count % 2 == 1 {
 		// Only the first argument of a call: `name("`, with spaces allowed
 		// between the '(' and the quote.
 		before := last_quote
+
 		for before > 0 && text[before - 1] == ' ' {
 			before -= 1
 		}
+
 		if before == 0 || text[before - 1] != '(' {
 			return {}
 		}
 		name_end := before - 1
+
 		for name_end > 0 && text[name_end - 1] == ' ' {
 			name_end -= 1
 		}
+
 		name_start := name_end
+
 		for name_start > 0 && (name_character(text[name_start - 1]) || text[name_start - 1] == '.') {
 			name_start -= 1
 		}
+
 		if name_start == name_end || digit(text[name_start]) {
 			return {}
 		}
 		end := caret
+
 		for end < len(text) && text[end] != '"' {
 			end += 1
 		}
+
 		return {
-			place = .Quoted,
-			query = text[last_quote + 1:caret],
-			owner = text[name_start:name_end],
-			word_start = last_quote + 1,
+			place         = .Quoted,
+			query         = text[last_quote + 1:caret],
+			owner         = text[name_start:name_end],
+			word_start    = last_quote + 1,
 			replace_start = last_quote + 1,
-			replace_end = end,
+			replace_end   = end,
 			quote_follows = end < len(text),
 		}
 	}
 	start := caret
+
 	for start > 0 && (name_character(text[start - 1]) || text[start - 1] == '.') {
 		start -= 1
 	}
+
 	// The name continues after the caret up to its next dot.
 	end := caret
+
 	for end < len(text) && name_character(text[end]) {
 		end += 1
 	}
+
 	word := text[start:caret]
 	if len(word) > 0 && (digit(word[0]) || word[0] == '.') {
 		return {}
@@ -107,15 +121,17 @@ completion_context :: proc "contextless" (text: string, caret_asked: int, allow_
 		replace_end   = end,
 		call_follows  = end < len(text) && text[end] == '(',
 	}
+
 	for index := len(word) - 1; index >= 0; index -= 1 {
 		if word[index] == '.' {
-			found.place = .Member
-			found.owner = word[:index]
-			found.query = word[index + 1:]
+			found.place         = .Member
+			found.owner         = word[:index]
+			found.query         = word[index + 1:]
 			found.replace_start = start + index + 1
 			break
 		}
 	}
+
 	return found
 }
 
@@ -131,10 +147,11 @@ call_at_caret :: proc "contextless" (text: string, caret_asked: int) -> (name: s
 	caret := clamp(caret_asked, 0, len(text))
 	opens: [CALL_DEPTH_LIMIT]int
 	commas: [CALL_DEPTH_LIMIT]int
-	depth := 0
+	depth    := 0
 	too_deep := 0 // The open calls past the limit.
-	quoted := false
-	for index in 0 ..< caret {
+	quoted   := false
+
+	for index in 0..<caret {
 		character := text[index]
 		if character == '"' {
 			quoted = !quoted
@@ -148,9 +165,9 @@ call_at_caret :: proc "contextless" (text: string, caret_asked: int) -> (name: s
 			if depth == CALL_DEPTH_LIMIT {
 				too_deep += 1
 			} else {
-				opens[depth] = index
+				opens[depth]  = index
 				commas[depth] = 0
-				depth += 1
+				depth        += 1
 			}
 		case ')':
 			if too_deep > 0 {
@@ -164,17 +181,22 @@ call_at_caret :: proc "contextless" (text: string, caret_asked: int) -> (name: s
 			}
 		}
 	}
+
 	if depth == 0 || too_deep > 0 {
 		return "", 0, false
 	}
 	name_end := opens[depth - 1]
+
 	for name_end > 0 && text[name_end - 1] == ' ' {
 		name_end -= 1
 	}
+
 	name_start := name_end
+
 	for name_start > 0 && (name_character(text[name_start - 1]) || text[name_start - 1] == '.') {
 		name_start -= 1
 	}
+
 	if name_start == name_end || digit(text[name_start]) {
 		return "", 0, false
 	}

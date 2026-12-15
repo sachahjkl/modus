@@ -144,6 +144,7 @@ enum_word_of_i32 :: proc "contextless" ($Enum: typeid, word: i32) -> (member: En
 			return candidate, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -160,7 +161,8 @@ clear_color :: proc "contextless" (decoder: ^Decoder, command: ^Decoded_Command)
 		return
 	}
 	expect_array_size(decoder, 4)
-	for _ in 0 ..< 4 {
+
+	for _ in 0..<4 {
 		value_u32(decoder, command)
 	}
 }
@@ -258,7 +260,8 @@ image_copy_regions :: proc "contextless" (decoder: ^Decoder, command: ^Decoded_C
 	c := command
 	region_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 	expect_array_size(d, u64(region_count))
-	for _ in 0 ..< region_count {
+
+	for _ in 0..<region_count {
 		value_u64(d, c)
 		value_u32(d, c)
 		value_u32(d, c)
@@ -315,9 +318,11 @@ attachment_reference :: proc "contextless" (decoder: ^Decoder, command: ^Decoded
 attachment_references :: proc "contextless" (decoder: ^Decoder, command: ^Decoded_Command, attachment_count: u32) -> u32 {
 	reference_count := count(decoder, 0, MAX_ARRAY_ELEMENTS)
 	expect_array_size(decoder, u64(reference_count))
-	for _ in 0 ..< reference_count {
+
+	for _ in 0..<reference_count {
 		attachment_reference(decoder, command, attachment_count)
 	}
+
 	return reference_count
 }
 
@@ -330,7 +335,8 @@ pipeline_shader_stages :: proc "contextless" (decoder: ^Decoder, command: ^Decod
 	c := command
 	stage_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 	expect_array_size(d, u64(stage_count))
-	for _ in 0 ..< stage_count {
+
+	for _ in 0..<stage_count {
 		expect_structure(d, .Pipeline_Shader_Stage_Create_Info)
 		zero_word(d)
 		stage := flags_required(d, c, SHADER_STAGE_KNOWN_BITS)
@@ -353,14 +359,17 @@ pipeline_vertex_input :: proc "contextless" (decoder: ^Decoder, command: ^Decode
 	zero_word(d)
 	binding_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 	expect_array_size(d, u64(binding_count))
-	for _ in 0 ..< binding_count {
+
+	for _ in 0..<binding_count {
 		value_u32(d, c)
 		value_u32(d, c)
 		enum_value(d, c, Vertex_Input_Rate)
 	}
+
 	attribute_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 	expect_array_size(d, u64(attribute_count))
-	for _ in 0 ..< attribute_count {
+
+	for _ in 0..<attribute_count {
 		value_u32(d, c)
 		value_u32(d, c)
 		word := value_i32(d, c)
@@ -391,13 +400,13 @@ pipeline_fixed_states :: proc "contextless" (decoder: ^Decoder, command: ^Decode
 	zero_word(d)
 	viewport_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 	if array_present(d, viewport_count) {
-		for _ in 0 ..< viewport_count * 6 {
+		for _ in 0..<viewport_count * 6 {
 			value_u32(d, c)
 		}
 	}
 	scissor_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 	if array_present(d, scissor_count) {
-		for _ in 0 ..< scissor_count {
+		for _ in 0..<scissor_count {
 			value_i32(d, c)
 			value_i32(d, c)
 			value_u32(d, c)
@@ -414,7 +423,8 @@ pipeline_fixed_states :: proc "contextless" (decoder: ^Decoder, command: ^Decode
 	value_flags(d, c, CULL_MODE_KNOWN_BITS)
 	enum_value(d, c, Front_Face)
 	boolean(d, c) // depthBiasEnable
-	for _ in 0 ..< 4 {
+
+	for _ in 0..<4 {
 		value_u32(d, c) // the three depth bias floats and the line width
 	}
 
@@ -443,7 +453,8 @@ pipeline_fixed_states :: proc "contextless" (decoder: ^Decoder, command: ^Decode
 	enum_value(d, c, Logic_Op)
 	blend_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 	expect_array_size(d, u64(blend_count))
-	for _ in 0 ..< blend_count {
+
+	for _ in 0..<blend_count {
 		boolean(d, c)
 		enum_value(d, c, Blend_Factor)
 		enum_value(d, c, Blend_Factor)
@@ -453,8 +464,10 @@ pipeline_fixed_states :: proc "contextless" (decoder: ^Decoder, command: ^Decode
 		enum_value(d, c, Blend_Op)
 		value_flags(d, c, COLOR_COMPONENT_KNOWN_BITS)
 	}
+
 	expect_array_size(d, 4) // blendConstants
-	for _ in 0 ..< 4 {
+
+	for _ in 0..<4 {
 		value_u32(d, c)
 	}
 
@@ -464,7 +477,8 @@ pipeline_fixed_states :: proc "contextless" (decoder: ^Decoder, command: ^Decode
 		zero_word(d)
 		dynamic_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(dynamic_count))
-		for _ in 0 ..< dynamic_count {
+
+		for _ in 0..<dynamic_count {
 			enum_value(d, c, Dynamic_State)
 		}
 	}
@@ -482,8 +496,8 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 	if decoder.problem != .None {
 		return {}, decoder.problem
 	}
-	start := decoder.cursor
-	type_word := get_u32(decoder)
+	start      := decoder.cursor
+	type_word  := get_u32(decoder)
 	flags_word := get_u32(decoder)
 	if decoder.problem != .None {
 		decoder.cursor = start
@@ -498,7 +512,7 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		return {}, .Unknown_Command_Flags
 	}
 	command.command_type = command_type
-	command.flags = flags
+	command.flags        = flags
 	d := decoder
 	c := &command
 
@@ -528,7 +542,7 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 			fail(d, .Count_Out_Of_Range)
 		}
 		if array_present(d, device_count) {
-			for _ in 0 ..< device_count {
+			for _ in 0..<device_count {
 				required_object(d, c)
 			}
 		}
@@ -538,6 +552,7 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		expect_pointer(d, true)
 		expect_array_size(d, PHYSICAL_DEVICE_NAME_BYTES)
 		expect_array_size(d, UUID_BYTES)
+
 		for field in LIMIT_FIELDS {
 			if field.count > 1 {
 				expect_array_size(d, u64(field.count))
@@ -551,17 +566,20 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		zero_word(d)
 		queue_info_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(queue_info_count))
-		for _ in 0 ..< queue_info_count {
+
+		for _ in 0..<queue_info_count {
 			expect_structure(d, .Device_Queue_Create_Info)
 			zero_word(d)
 			value_u32(d, c)
 			queue_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 			keep_value(d, c, u64(queue_count))
 			expect_array_size(d, u64(queue_count))
-			for _ in 0 ..< queue_count {
+
+			for _ in 0..<queue_count {
 				value_u32(d, c)
 			}
 		}
+
 		no_names(d)
 		no_names(d)
 		expect_pointer(d, false)
@@ -592,7 +610,7 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		}
 		family_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 		if array_present(d, family_count) {
-			for _ in 0 ..< family_count {
+			for _ in 0..<family_count {
 				value_u32(d, c)
 			}
 		}
@@ -633,7 +651,8 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		enum_value(d, c, Command_Buffer_Level)
 		buffer_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(buffer_count))
-		for _ in 0 ..< buffer_count {
+
+		for _ in 0..<buffer_count {
 			required_object(d, c)
 		}
 
@@ -653,7 +672,8 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		required_object(d, c)
 		region_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(region_count))
-		for _ in 0 ..< region_count {
+
+		for _ in 0..<region_count {
 			value_u64(d, c)
 			value_u64(d, c)
 			if value_u64(d, c) == 0 && d.problem == .None {
@@ -669,9 +689,11 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		clear_color(d, c)
 		range_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(range_count))
-		for _ in 0 ..< range_count {
+
+		for _ in 0..<range_count {
 			value_flags(d, c, IMAGE_ASPECT_KNOWN_BITS)
-			for _ in 0 ..< 4 {
+
+			for _ in 0..<4 {
 				value_u32(d, c)
 			}
 		}
@@ -688,7 +710,7 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		value_u32(d, c)
 		clear_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 		if array_present(d, clear_count) {
-			for _ in 0 ..< clear_count {
+			for _ in 0..<clear_count {
 				tag_word := value_u32(d, c)
 				if d.problem != .None {
 					break
@@ -718,7 +740,8 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		value_u32(d, c)
 		scissor_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(scissor_count))
-		for _ in 0 ..< scissor_count {
+
+		for _ in 0..<scissor_count {
 			value_i32(d, c)
 			value_i32(d, c)
 			value_u32(d, c)
@@ -730,11 +753,14 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		value_u32(d, c)
 		binding_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(binding_count))
-		for _ in 0 ..< binding_count {
+
+		for _ in 0..<binding_count {
 			required_object(d, c)
 		}
+
 		expect_array_size(d, u64(binding_count))
-		for _ in 0 ..< binding_count {
+
+		for _ in 0..<binding_count {
 			value_u64(d, c)
 		}
 
@@ -751,19 +777,22 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		value_u32(d, c)
 		set_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(set_count))
-		for _ in 0 ..< set_count {
+
+		for _ in 0..<set_count {
 			required_object(d, c)
 		}
+
 		offset_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 		if array_present(d, offset_count) {
-			for _ in 0 ..< offset_count {
+			for _ in 0..<offset_count {
 				value_u32(d, c)
 			}
 		}
 
 	case .Cmd_Draw:
 		required_object(d, c)
-		for _ in 0 ..< 4 {
+
+		for _ in 0..<4 {
 			value_u32(d, c)
 		}
 
@@ -799,14 +828,14 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		zero_word(d)
 		enum_value(d, c, Image_Type)
 		color_format_value(d, c)
-		width := value_u32(d, c)
+		width  := value_u32(d, c)
 		height := value_u32(d, c)
-		depth := value_u32(d, c)
+		depth  := value_u32(d, c)
 		if d.problem == .None {
 			if check := extent_check(width, height); check != .None {
 				fail(d, check)
 			} else if depth != 1 {
-				fail(d, depth == 0 ? .Zero_Extent : .Dimension_Too_Large)
+				fail(d, depth == 0 ? .Zero_Extent: .Dimension_Too_Large)
 			}
 		}
 		keep_value(d, c, u64(count(d, 1, MAX_ARRAY_ELEMENTS))) // mipLevels
@@ -817,7 +846,7 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		enum_value(d, c, Sharing_Mode)
 		family_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 		if array_present(d, family_count) {
-			for _ in 0 ..< family_count {
+			for _ in 0..<family_count {
 				value_u32(d, c)
 			}
 		}
@@ -836,9 +865,11 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		required_object(d, c)
 		enum_value(d, c, Image_View_Type)
 		color_format_value(d, c)
-		for _ in 0 ..< 4 {
+
+		for _ in 0..<4 {
 			enum_value(d, c, Component_Swizzle)
 		}
+
 		subresource_range(d, c)
 		allocator_absent(d)
 		output_object(d, c)
@@ -878,21 +909,25 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		zero_word(d)
 		set_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(set_count))
-		for _ in 0 ..< set_count {
+
+		for _ in 0..<set_count {
 			required_object(d, c)
 		}
+
 		range_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(range_count))
-		for _ in 0 ..< range_count {
+
+		for _ in 0..<range_count {
 			stages := value_u32(d, c)
 			offset := value_u32(d, c)
-			size := value_u32(d, c)
+			size   := value_u32(d, c)
 			if d.problem == .None {
-				if check := push_constant_range_check(transmute(Shader_Stages)stages, offset, size); check != .None {
+				if check := push_constant_range_check(transmute(Shader_Stages) stages, offset, size); check != .None {
 					fail(d, check)
 				}
 			}
 		}
+
 		allocator_absent(d)
 		output_object(d, c)
 
@@ -903,7 +938,8 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		zero_word(d)
 		attachment_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(attachment_count))
-		for _ in 0 ..< attachment_count {
+
+		for _ in 0..<attachment_count {
 			zero_word(d)
 			color_format_value(d, c)
 			sample_count_value(d, c)
@@ -916,9 +952,11 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 				fail(d, .Layout_Transition_Invalid)
 			}
 		}
+
 		subpass_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(subpass_count))
-		for _ in 0 ..< subpass_count {
+
+		for _ in 0..<subpass_count {
 			zero_word(d)
 			// A subpass of a render pass is a graphics subpass.
 			if value_i32(d, c) != i32(Pipeline_Bind_Point.Graphics) && d.problem == .None {
@@ -927,7 +965,7 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 			attachment_references(d, c, attachment_count)
 			color_count := attachment_references(d, c, attachment_count)
 			if array_present(d, color_count) {
-				for _ in 0 ..< color_count {
+				for _ in 0..<color_count {
 					attachment_reference(d, c, attachment_count)
 				}
 			}
@@ -936,15 +974,18 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 			}
 			preserve_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 			expect_array_size(d, u64(preserve_count))
-			for _ in 0 ..< preserve_count {
+
+			for _ in 0..<preserve_count {
 				if value_u32(d, c) >= attachment_count && d.problem == .None {
 					fail(d, .Count_Out_Of_Range)
 				}
 			}
 		}
+
 		dependency_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(dependency_count))
-		for _ in 0 ..< dependency_count {
+
+		for _ in 0..<dependency_count {
 			value_u32(d, c)
 			value_u32(d, c)
 			flags_required(d, c, PIPELINE_STAGE_KNOWN_BITS)
@@ -953,6 +994,7 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 			value_flags(d, c, ACCESS_KNOWN_BITS)
 			value_flags(d, c, DEPENDENCY_KNOWN_BITS)
 		}
+
 		allocator_absent(d)
 		output_object(d, c)
 
@@ -964,10 +1006,12 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		required_object(d, c)
 		attachment_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(attachment_count))
-		for _ in 0 ..< attachment_count {
+
+		for _ in 0..<attachment_count {
 			required_object(d, c)
 		}
-		width := value_u32(d, c)
+
+		width  := value_u32(d, c)
 		height := value_u32(d, c)
 		if d.problem == .None {
 			if check := extent_check(width, height); check != .None {
@@ -983,7 +1027,8 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		optional_object(d, c) // pipelineCache
 		info_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(info_count))
-		for _ in 0 ..< info_count {
+
+		for _ in 0..<info_count {
 			expect_structure(d, .Graphics_Pipeline_Create_Info)
 			zero_word(d)
 			pipeline_shader_stages(d, c)
@@ -995,9 +1040,11 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 			optional_object(d, c) // basePipelineHandle
 			value_i32(d, c) // basePipelineIndex
 		}
+
 		allocator_absent(d)
 		expect_array_size(d, u64(info_count))
-		for _ in 0 ..< info_count {
+
+		for _ in 0..<info_count {
 			required_object(d, c)
 		}
 
@@ -1008,11 +1055,13 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		zero_word(d) // dependencyFlags
 		memory_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(memory_count))
-		for _ in 0 ..< memory_count {
+
+		for _ in 0..<memory_count {
 			expect_structure(d, .Memory_Barrier)
 			value_flags(d, c, ACCESS_KNOWN_BITS)
 			value_flags(d, c, ACCESS_KNOWN_BITS)
 		}
+
 		// The system sends no buffer memory barrier.
 		count(d, 0, 0)
 		empty_array(d)
@@ -1021,7 +1070,8 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		if d.problem == .None && memory_count + barrier_count == 0 {
 			fail(d, .Count_Out_Of_Range)
 		}
-		for _ in 0 ..< barrier_count {
+
+		for _ in 0..<barrier_count {
 			expect_structure(d, .Image_Memory_Barrier)
 			value_flags(d, c, ACCESS_KNOWN_BITS)
 			value_flags(d, c, ACCESS_KNOWN_BITS)
@@ -1039,7 +1089,7 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		required_object(d, c)
 		required_object(d, c)
 		offset := value_u64(d, c)
-		size := value_u64(d, c)
+		size   := value_u64(d, c)
 		if d.problem == .None {
 			switch {
 			case size == 0:
@@ -1057,9 +1107,9 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		required_object(d, c)
 		stages := value_u32(d, c)
 		offset := value_u32(d, c)
-		size := value_u32(d, c)
+		size   := value_u32(d, c)
 		if d.problem == .None {
-			if check := push_constant_range_check(transmute(Shader_Stages)stages, offset, size); check != .None {
+			if check := push_constant_range_check(transmute(Shader_Stages) stages, offset, size); check != .None {
 				fail(d, check)
 			}
 		}
@@ -1070,14 +1120,15 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		value_u32(d, c)
 		viewport_count := count(d, 1, MAX_ARRAY_ELEMENTS)
 		expect_array_size(d, u64(viewport_count))
-		for _ in 0 ..< viewport_count {
+
+		for _ in 0..<viewport_count {
 			viewport: Viewport
-			viewport.x = transmute(f32)value_u32(d, c)
-			viewport.y = transmute(f32)value_u32(d, c)
-			viewport.width = transmute(f32)value_u32(d, c)
-			viewport.height = transmute(f32)value_u32(d, c)
-			viewport.min_depth = transmute(f32)value_u32(d, c)
-			viewport.max_depth = transmute(f32)value_u32(d, c)
+			viewport.x         = transmute(f32) value_u32(d, c)
+			viewport.y         = transmute(f32) value_u32(d, c)
+			viewport.width     = transmute(f32) value_u32(d, c)
+			viewport.height    = transmute(f32) value_u32(d, c)
+			viewport.min_depth = transmute(f32) value_u32(d, c)
+			viewport.max_depth = transmute(f32) value_u32(d, c)
 			if d.problem == .None {
 				if check := viewport_check(viewport); check != .None {
 					fail(d, check)
@@ -1089,28 +1140,28 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		required_object(d, c)
 		submit_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 		if array_present(d, submit_count) {
-			for _ in 0 ..< submit_count {
+			for _ in 0..<submit_count {
 				expect_structure(d, .Submit_Info)
 				wait_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 				if array_present(d, wait_count) {
-					for _ in 0 ..< wait_count {
+					for _ in 0..<wait_count {
 						required_object(d, c)
 					}
 				}
 				if array_present(d, wait_count) {
-					for _ in 0 ..< wait_count {
+					for _ in 0..<wait_count {
 						value_u32(d, c)
 					}
 				}
 				buffer_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 				if array_present(d, buffer_count) {
-					for _ in 0 ..< buffer_count {
+					for _ in 0..<buffer_count {
 						required_object(d, c)
 					}
 				}
 				signal_count := count(d, 0, MAX_ARRAY_ELEMENTS)
 				if array_present(d, signal_count) {
-					for _ in 0 ..< signal_count {
+					for _ in 0..<signal_count {
 						required_object(d, c)
 					}
 				}
@@ -1137,17 +1188,17 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		expect_pointer(d, true)
 		expect_structure(d, .Ring_Create_Info)
 		zero_word(d)
-		info := Ring_Create_Info{resource_id = value_u32(d, c)}
+		info       := Ring_Create_Info {resource_id = value_u32(d, c)}
 		info.offset = value_u64(d, c)
-		info.size = value_u64(d, c)
-		info.idle_timeout = value_u64(d, c)
-		info.head_offset = value_u64(d, c)
-		info.tail_offset = value_u64(d, c)
+		info.size   = value_u64(d, c)
+		info.idle_timeout  = value_u64(d, c)
+		info.head_offset   = value_u64(d, c)
+		info.tail_offset   = value_u64(d, c)
 		info.status_offset = value_u64(d, c)
 		info.buffer_offset = value_u64(d, c)
-		info.buffer_size = value_u64(d, c)
-		info.extra_offset = value_u64(d, c)
-		info.extra_size = value_u64(d, c)
+		info.buffer_size   = value_u64(d, c)
+		info.extra_offset  = value_u64(d, c)
+		info.extra_size    = value_u64(d, c)
 		if d.problem == .None {
 			if info.resource_id == 0 {
 				fail(d, .Zero_Object_Id)
@@ -1170,9 +1221,9 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 	}
 
 	if decoder.problem != .None {
-		problem = decoder.problem
+		problem         = decoder.problem
 		decoder.problem = .None
-		decoder.cursor = start
+		decoder.cursor  = start
 		return {}, problem
 	}
 	return command, .None
@@ -1188,12 +1239,14 @@ stream_validate :: proc "contextless" (source: []u8) -> (command_count: int, pro
 		return 0, .Misaligned_Length
 	}
 	decoder := decoder_init(source)
+
 	for decoder.cursor < len(source) {
 		if _, command_problem := command_decode_next(&decoder); command_problem != .None {
 			return command_count, command_problem
 		}
 		command_count += 1
 	}
+
 	return command_count, .None
 }
 
@@ -1205,14 +1258,14 @@ stream_validate :: proc "contextless" (source: []u8) -> (command_count: int, pro
 command_type_client_allowed :: proc "contextless" (command_type: Command_Type) -> bool {
 	switch command_type {
 	case .Create_Instance, .Enumerate_Physical_Devices, .Get_Physical_Device_Properties, .Create_Device,
-	     .Queue_Submit, .Queue_Wait_Idle, .Allocate_Memory, .Bind_Buffer_Memory, .Bind_Image_Memory,
-	     .Create_Buffer, .Create_Image, .Create_Image_View, .Create_Shader_Module, .Create_Graphics_Pipelines,
-	     .Create_Pipeline_Layout, .Create_Framebuffer, .Create_Render_Pass, .Create_Command_Pool,
-	     .Allocate_Command_Buffers, .Begin_Command_Buffer, .End_Command_Buffer, .Cmd_Bind_Pipeline,
-	     .Cmd_Set_Viewport, .Cmd_Set_Scissor, .Cmd_Bind_Descriptor_Sets, .Cmd_Bind_Index_Buffer,
-	     .Cmd_Bind_Vertex_Buffers, .Cmd_Draw, .Cmd_Draw_Indexed, .Cmd_Copy_Buffer, .Cmd_Copy_Buffer_To_Image,
-	     .Cmd_Copy_Image_To_Buffer, .Cmd_Update_Buffer, .Cmd_Clear_Color_Image, .Cmd_Pipeline_Barrier,
-	     .Cmd_Push_Constants, .Cmd_Begin_Render_Pass, .Cmd_End_Render_Pass, .Get_Device_Queue_2:
+		.Queue_Submit, .Queue_Wait_Idle, .Allocate_Memory, .Bind_Buffer_Memory, .Bind_Image_Memory,
+		.Create_Buffer, .Create_Image, .Create_Image_View, .Create_Shader_Module, .Create_Graphics_Pipelines,
+		.Create_Pipeline_Layout, .Create_Framebuffer, .Create_Render_Pass, .Create_Command_Pool,
+		.Allocate_Command_Buffers, .Begin_Command_Buffer, .End_Command_Buffer, .Cmd_Bind_Pipeline,
+		.Cmd_Set_Viewport, .Cmd_Set_Scissor, .Cmd_Bind_Descriptor_Sets, .Cmd_Bind_Index_Buffer,
+		.Cmd_Bind_Vertex_Buffers, .Cmd_Draw, .Cmd_Draw_Indexed, .Cmd_Copy_Buffer, .Cmd_Copy_Buffer_To_Image,
+		.Cmd_Copy_Image_To_Buffer, .Cmd_Update_Buffer, .Cmd_Clear_Color_Image, .Cmd_Pipeline_Barrier,
+		.Cmd_Push_Constants, .Cmd_Begin_Render_Pass, .Cmd_End_Render_Pass, .Get_Device_Queue_2:
 		return true
 	case .Set_Reply_Command_Stream, .Seek_Reply_Command_Stream, .Create_Ring, .Destroy_Ring, .Notify_Ring:
 		return false
@@ -1232,6 +1285,7 @@ stream_validate_client :: proc "contextless" (source: []u8) -> (command_count: i
 		return 0, .Misaligned_Length
 	}
 	decoder := decoder_init(source)
+
 	for decoder.cursor < len(source) {
 		command := command_decode_next(&decoder) or command_problem {
 			return command_count, command_problem
@@ -1244,5 +1298,6 @@ stream_validate_client :: proc "contextless" (source: []u8) -> (command_count: i
 		}
 		command_count += 1
 	}
+
 	return command_count, .None
 }

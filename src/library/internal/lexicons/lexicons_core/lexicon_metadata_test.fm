@@ -14,15 +14,15 @@ pr :: #import "modus:contract/plans_recipes"
 eval_lexicon_source :: proc(t: ^testing.T, source: string, out_buf: []u8, descriptions_only := false) -> []u8 {
 	ws := (^lex_evaluator.Declaration_Workspace)(_rt.heap_alloc(size_of(lex_evaluator.Declaration_Workspace)))
 	defer _rt.heap_free(ws)
-	ws^ = {}
-	pools := lex_evaluator.declaration_pools_of_scale(0)
+	ws^       = {}
+	pools    := lex_evaluator.declaration_pools_of_scale(0)
 	ws_bytes := lex_evaluator.declaration_workspace_bytes(pools)
-	raw := _rt.heap_alloc(ws_bytes + 64)
+	raw      := _rt.heap_alloc(ws_bytes + 64)
 	defer _rt.heap_free(raw)
 	aligned := ([^]u8)(uintptr((uintptr(raw) + 63) &~ uintptr(63)))
-	ok := lex_evaluator.declaration_workspace_carve(ws, aligned[:ws_bytes], pools)
+	ok      := lex_evaluator.declaration_workspace_carve(ws, aligned[:ws_bytes], pools)
 	testing.expect(t, ok)
-	here := blake3.hash(transmute([]u8)string("meta-test-tree"))
+	here := blake3.hash(transmute([]u8) string("meta-test-tree"))
 	written, fits := lex_evaluator.declaration_evaluate_to_buffer(ws, source, "", {descriptions_only = descriptions_only, has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}, out_buf)
 	testing.expect(t, fits)
 	return out_buf[:written]
@@ -35,7 +35,7 @@ search_reads_descriptions_without_building :: proc(t: ^testing.T) {
 	owners: [2]pr.Search_Fields
 	paths, scratch: [MAX_LEXICON_EVALUATION_BYTES]u8
 	hits: [10]lexicon_search.Match
-	index := lexicon_search.Search_Index{outputs = outputs[:], owners = owners[:], paths = paths[:], scratch = scratch[:]}
+	index := lexicon_search.Search_Index {outputs = outputs[:], owners = owners[:], paths = paths[:], scratch = scratch[:]}
 	source := `let
 	  alias = described(recipe(missing_builder, assert(false, "forced", {})), { about = "Draws pictures.", keywords = ["bitmap"] }),
 	in lexicon {
@@ -61,23 +61,29 @@ search_reads_descriptions_without_building :: proc(t: ^testing.T) {
 	if index.count != 8 { testing.expect_value(t, index.count, 8); return }
 	_, fits := lexicon_search.rank(&index, "image", hits[:7])
 	testing.expect(t, !fits)
+
 	for query in (string.["   ", "bitmap missing", "inner toolkit"]) {
 		count, ok := lexicon_search.rank(&index, query, hits[:])
 		testing.expect(t, ok && count == 0)
 	}
+
 	count, ok := lexicon_search.rank(&index, "  ImAgE ", hits[:])
 	testing.expect(t, ok && count == 4)
 	if count != 4 do return
+
 	for path, i in (string.["viewer.image", "images", "viewer", "image"]) {
 		testing.expect_value(t, hits[i].output.path, path)
 	}
+
 	count, ok = lexicon_search.rank(&index, "BITMAP toolkit", hits[:])
 	testing.expect(t, ok && count == 3)
 	if count != 3 do return
+
 	for path, i in (string.["a", "z", "viewer.image"]) {
 		testing.expect_value(t, hits[i].output.path, path)
 		testing.expect_value(t, hits[i].score, 5)
 	}
+
 	count, ok = lexicon_search.rank(&index, "inner", hits[:])
 	testing.expect(t, ok && count == 1 && hits[0].output.path == "child.draw")
 	count, ok = lexicon_search.rank(&index, "imgs graphics", hits[:])
@@ -92,7 +98,7 @@ lexicon_metadata_validation_day_one_cases :: proc(t: ^testing.T) {
 
 	decl: pr.Lexicon_Declaration
 	detail: pr.Lexicon_Refusal_Detail
-	name := transmute([]u8)string("sample")
+	name := transmute([]u8) string("sample")
 
 	// Missing about -> Missing_Field("about").
 	no_about := eval_lexicon_source(t, `lexicon { license = "MIT", source = here() }`, out_buf)
@@ -138,6 +144,7 @@ lexicon_metadata_validation_day_one_cases :: proc(t: ^testing.T) {
 		{`lexicon { about = "Ok.", license = "MIT", source = here(), outputs = { default = described(1, { about = "Out.", vulnerabilities = [{ id = "CVE-2024-3094", state = .Not_Affected }] }) } }`, .Vulnerability_Not_Affected_No_Note},
 		{`lexicon { about = "Ok.", license = "MIT", source = here(), outputs = { default = described(1, { about = "Out.", vulnerabilities = [{ id = "CVE-2024-3094", state = .Fixed }, { id = "CVE-2024-3094", state = .Fixed }] }) } }`, .Vulnerability_Id_Twice},
 	]
+
 	for c in bad_cases {
 		buf := eval_lexicon_source(t, c.src, out_buf)
 		ref := pr.lexicon_declaration_of_evaluation(name, buf, &decl, &detail)
@@ -176,7 +183,7 @@ lexicon_metadata_validation_day_one_cases :: proc(t: ^testing.T) {
 	testing.expect_value(t, pr.lexicon_declaration_of_evaluation(name, valid, &decl, &detail), pr.Lexicon_Refusal.None)
 	testing.expect_value(t, lexicon_metadata.metadata_about(&decl.metadata), "Compresses and unpacks files and streams.")
 	testing.expect_value(t, lexicon_metadata.metadata_license(&decl.metadata), "MIT OR Apache-2.0")
-	testing.expect_value(t, decl.metadata.subjects, mod.Subjects{.Storage, .Security})
+	testing.expect_value(t, decl.metadata.subjects, mod.Subjects {.Storage, .Security})
 	testing.expect_value(t, int(decl.metadata.keyword_count), 2)
 
 	// Outputs reader.

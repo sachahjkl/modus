@@ -47,13 +47,13 @@ Simd_Exception :: enum u8 {
 	Underflow      = 4,
 	Precision      = 5,
 }
-Simd_Exceptions :: bit_set[Simd_Exception;u32]
+Simd_Exceptions :: bit_set[Simd_Exception; u32]
 
 // The rounding control of MXCSR, bits 13 and 14.
 Rounding_Control :: enum u8 {
-	Nearest     = 0,
-	Down        = 1,
-	Up          = 2,
+	Nearest = 0,
+	Down    = 1,
+	Up      = 2,
 	Toward_Zero = 3,
 }
 
@@ -74,14 +74,14 @@ Float_Operation :: enum u8 {
 // The predicate of cmpps, cmppd, cmpss and cmpsd: the low 3 bits of the
 // immediate. The legacy form ignores bits 3 to 7.
 Compare_Predicate :: enum u8 {
-	Equal             = 0,
-	Less              = 1,
-	Less_Or_Equal     = 2,
-	Unordered         = 3,
-	Not_Equal         = 4,
-	Not_Less          = 5,
+	Equal = 0,
+	Less  = 1,
+	Less_Or_Equal = 2,
+	Unordered     = 3,
+	Not_Equal     = 4,
+	Not_Less      = 5,
 	Not_Less_Or_Equal = 6,
-	Ordered           = 7,
+	Ordered = 7,
 }
 
 // The relation that ucomiss, ucomisd, comiss and comisd write to the flags.
@@ -156,9 +156,9 @@ float_quiet :: #force_inline proc "contextless" (bits: u64, precision: Float_Pre
 float_to_f64 :: #force_inline proc "contextless" (bits: u64, precision: Float_Precision) -> f64 {
 	switch precision {
 	case .Single:
-		return f64(transmute(f32)u32(bits))
+		return f64(transmute(f32) u32(bits))
 	case .Double:
-		return transmute(f64)bits
+		return transmute(f64) bits
 	}
 	return 0
 }
@@ -171,9 +171,9 @@ float_to_f64 :: #force_inline proc "contextless" (bits: u64, precision: Float_Pr
 float_from_f64 :: #force_inline proc "contextless" (value: f64, precision: Float_Precision) -> u64 {
 	switch precision {
 	case .Single:
-		return u64(transmute(u32)f32(value))
+		return u64(transmute(u32) f32(value))
 	case .Double:
-		return transmute(u64)value
+		return transmute(u64) value
 	}
 	return 0
 }
@@ -186,7 +186,7 @@ float_from_f64 :: #force_inline proc "contextless" (value: f64, precision: Float
 // lost precision (IEEE-754 tininess and inexactness).
 @(private = "file")
 float_result :: proc "contextless" (value: f64, precision: Float_Precision, mxcsr: u32, operands_finite: bool, raised_before: Simd_Exceptions, double_underflow_inexact := false) -> (bits: u64, raised: Simd_Exceptions) {
-	raised = raised_before
+	raised  = raised_before
 	layout := float_layout(precision)
 	if value != value {
 		return layout.indefinite, raised + {.Invalid}
@@ -201,7 +201,7 @@ float_result :: proc "contextless" (value: f64, precision: Float_Precision, mxcs
 		if !underflow_masked {
 			raised += {.Underflow}
 		} else if mxcsr & MXCSR_FLUSH_TO_ZERO != 0 {
-			bits &= layout.sign
+			bits   &= layout.sign
 			raised += {.Underflow, .Precision}
 		} else {
 			inexact := (float_to_f64(bits, .Single) != value) if precision == .Single else double_underflow_inexact
@@ -232,7 +232,7 @@ double_tiny_mul_or_div_inexact :: proc "contextless" (operation: Float_Operation
 	// Decompose normalized significand and unbiased binary exponent for exact check.
 	decode_f64 :: proc "contextless" (bits: u64) -> (sig: u64, exp: i32) {
 		raw_exp := i32((bits >> 52) & 0x7FF)
-		frac := bits & 0x000F_FFFF_FFFF_FFFF
+		frac    := bits & 0x000F_FFFF_FFFF_FFFF
 		if raw_exp == 0 {
 			return frac, -1074
 		}
@@ -244,7 +244,7 @@ double_tiny_mul_or_div_inexact :: proc "contextless" (operation: Float_Operation
 	if operation == .Multiply {
 		// Exact iff sa * sb * 2^(ea + eb) == sr * 2^er.
 		lo, hi := multiply_u64_to_u128(sa, sb)
-		shift := er - (ea + eb)
+		shift  := er - (ea + eb)
 		if shift <= 0 {
 			return false
 		}
@@ -256,7 +256,7 @@ double_tiny_mul_or_div_inexact :: proc "contextless" (operation: Float_Operation
 				return true
 			}
 			rem_shift := uint(shift - 64)
-			mask := (u64(1) << rem_shift) - 1 if rem_shift < 64 else max(u64)
+			mask      := (u64(1) << rem_shift) - 1 if rem_shift < 64 else max(u64)
 			return (hi & mask) != 0
 		}
 		mask := (u64(1) << uint(shift)) - 1
@@ -265,7 +265,7 @@ double_tiny_mul_or_div_inexact :: proc "contextless" (operation: Float_Operation
 	if operation == .Divide {
 		// Exact iff sa * 2^ea == sr * sb * 2^(er + eb).
 		lo, hi := multiply_u64_to_u128(sr, sb)
-		shift := ea - (er + eb)
+		shift  := ea - (er + eb)
 		if shift < 0 {
 			neg := uint(-shift)
 			if neg >= 128 {
@@ -292,7 +292,7 @@ double_tiny_mul_or_div_inexact :: proc "contextless" (operation: Float_Operation
 // (the quiet form of the first NaN, the destination first), then the
 // arithmetic of the host on numbers.
 float_binary :: proc "contextless" (operation: Float_Operation, first, second: u64, precision: Float_Precision, mxcsr: u32) -> (result: u64, raised: Simd_Exceptions) {
-	first_nan := float_is_nan(first, precision)
+	first_nan  := float_is_nan(first, precision)
 	second_nan := float_is_nan(second, precision)
 	switch operation {
 	case .Minimum, .Maximum:
@@ -343,7 +343,7 @@ float_binary :: proc "contextless" (operation: Float_Operation, first, second: u
 	}
 	double_inexact := false
 	if precision == .Double && (operation == .Multiply || operation == .Divide) && operands_finite {
-		double_inexact = double_tiny_mul_or_div_inexact(operation, first, second, transmute(u64)value)
+		double_inexact = double_tiny_mul_or_div_inexact(operation, first, second, transmute(u64) value)
 	}
 	return float_result(value, precision, mxcsr, operands_finite, raised, double_inexact)
 }
@@ -374,8 +374,8 @@ float_square_root :: proc "contextless" (operand: u64, precision: Float_Precisio
 // counts as a zero and a tiny result is a zero (Intel SDM, RCPSS).
 float_reciprocal :: proc "contextless" (operand: u32, square_root: bool) -> u32 {
 	precision := Float_Precision.Single
-	bits := u64(operand)
-	layout := float_layout(precision)
+	bits      := u64(operand)
+	layout    := float_layout(precision)
 	if float_is_nan(bits, precision) {
 		return u32(float_quiet(bits, precision))
 	}
@@ -389,8 +389,8 @@ float_reciprocal :: proc "contextless" (operand: u32, square_root: bool) -> u32 
 	if float_is_infinite(bits, precision) {
 		return u32(sign)
 	}
-	x := float_to_f64(bits, precision)
-	value := 1 / intrinsics.sqrt(x) if square_root else 1 / x
+	x      := float_to_f64(bits, precision)
+	value  := 1 / intrinsics.sqrt(x) if square_root else 1 / x
 	result := float_from_f64(value, precision)
 	if float_is_denormal(result, precision) {
 		result &= layout.sign
@@ -477,7 +477,7 @@ float_round_to_integral :: proc "contextless" (value: f64, rounding: Rounding_Co
 	if !(abs(value) < 4503599627370496.0) {
 		return value
 	}
-	whole := f64(i64(value))
+	whole    := f64(i64(value))
 	fraction := value - whole
 	switch rounding {
 	case .Toward_Zero:
@@ -527,9 +527,9 @@ integer_to_float :: proc "contextless" (value: u64, width: Operand_Width, precis
 	signed := sign_extend_to_i64(value, width)
 	switch precision {
 	case .Single:
-		return u64(transmute(u32)f32(signed))
+		return u64(transmute(u32) f32(signed))
 	case .Double:
-		return transmute(u64)f64(signed)
+		return transmute(u64) f64(signed)
 	}
 	return 0
 }
@@ -543,9 +543,9 @@ float_convert_precision :: proc "contextless" (bits: u64, from: Float_Precision,
 			raised += {.Invalid}
 		}
 		from_layout := float_layout(from)
-		to_layout := float_layout(to)
-		sign := to_layout.sign if bits & from_layout.sign != 0 else 0
-		fraction := bits & from_layout.fraction
+		to_layout   := float_layout(to)
+		sign        := to_layout.sign if bits & from_layout.sign != 0 else 0
+		fraction    := bits & from_layout.fraction
 		// The fraction of a double has 29 more bits than the one of a single.
 		moved := fraction << 29 if from == .Single else fraction >> 29
 		return sign | to_layout.exponent | to_layout.quiet | (moved & to_layout.fraction), raised
@@ -566,7 +566,7 @@ simd_rounding_control :: proc "contextless" (mxcsr: u32) -> Rounding_Control {
 // destination.
 simd_exceptions_unmasked :: proc "contextless" (mxcsr: u32, raised: Simd_Exceptions) -> bool {
 	masks := (mxcsr >> MXCSR_EXCEPTION_MASK_SHIFT) & 0x3F
-	return transmute(u32)raised & ~masks != 0
+	return transmute(u32) raised & ~masks != 0
 }
 
 @(private = "file")
@@ -594,23 +594,29 @@ saturate_unsigned_word :: #force_inline proc "contextless" (value: i32) -> u16 {
 vector_shift :: proc "contextless" (value: [16]u8, lane_bits: uint, count: u64, kind: Vector_Shift) -> [16]u8 {
 	switch lane_bits {
 	case 16:
-		lanes := transmute([8]u16)value
+		lanes := transmute([8]u16) value
+
 		for &lane in lanes {
 			lane = u16(lane_shift(u64(lane), 16, count, kind))
 		}
-		return transmute([16]u8)lanes
+
+		return transmute([16]u8) lanes
 	case 32:
-		lanes := transmute([4]u32)value
+		lanes := transmute([4]u32) value
+
 		for &lane in lanes {
 			lane = u32(lane_shift(u64(lane), 32, count, kind))
 		}
-		return transmute([16]u8)lanes
+
+		return transmute([16]u8) lanes
 	case 64:
-		lanes := transmute([2]u64)value
+		lanes := transmute([2]u64) value
+
 		for &lane in lanes {
 			lane = lane_shift(lane, 64, count, kind)
 		}
-		return transmute([16]u8)lanes
+
+		return transmute([16]u8) lanes
 	}
 	return value
 }
@@ -624,7 +630,7 @@ lane_shift :: #force_inline proc "contextless" (lane: u64, lane_bits: uint, coun
 	case .Right_Logical:
 		return 0 if count >= u64(lane_bits) else lane >> count
 	case .Right_Arithmetic:
-		shift := min(count, u64(lane_bits - 1))
+		shift  := min(count, u64(lane_bits - 1))
 		signed := i64(lane << (64 - lane_bits)) >> (64 - lane_bits)
 		return u64(signed >> shift) & mask
 	}
@@ -635,12 +641,14 @@ lane_shift :: #force_inline proc "contextless" (lane: u64, lane_bits: uint, coun
 vector_byte_shift :: proc "contextless" (value: [16]u8, count: u8, left: bool) -> [16]u8 {
 	result: [16]u8
 	shift := int(min(count, 16))
-	for index in 0 ..< 16 {
+
+	for index in 0..<16 {
 		source := index - shift if left else index + shift
 		if source >= 0 && source < 16 {
 			result[index] = value[source]
 		}
 	}
+
 	return result
 }
 
@@ -648,37 +656,39 @@ vector_byte_shift :: proc "contextless" (value: [16]u8, count: u8, left: bool) -
 // take a vector register and a vector register or 16 aligned bytes. false:
 // the opcode is not one of them.
 vector_integer_binary :: proc "contextless" (opcode: u8, a, b: [16]u8) -> (result: [16]u8, ok: bool) {
-	bytes_a, bytes_b := a, b
-	words_a, words_b := transmute([8]u16)a, transmute([8]u16)b
-	dwords_a, dwords_b := transmute([4]u32)a, transmute([4]u32)b
-	qwords_a, qwords_b := transmute([2]u64)a, transmute([2]u64)b
-	shift_count := qwords_b[0]
+	bytes_a, bytes_b   := a, b
+	words_a, words_b   := transmute([8]u16) a, transmute([8]u16) b
+	dwords_a, dwords_b := transmute([4]u32) a, transmute([4]u32) b
+	qwords_a, qwords_b := transmute([2]u64) a, transmute([2]u64) b
+	shift_count        := qwords_b[0]
 	switch opcode {
 	case 0x60: // punpcklbw
-		for index in 0 ..< 8 {
+		for index in 0..<8 {
 			result[2 * index], result[2 * index + 1] = bytes_a[index], bytes_b[index]
 		}
 	case 0x68: // punpckhbw
-		for index in 0 ..< 8 {
+		for index in 0..<8 {
 			result[2 * index], result[2 * index + 1] = bytes_a[8 + index], bytes_b[8 + index]
 		}
 	case 0x61, 0x69: // punpcklwd, punpckhwd
 		base := 0 if opcode == 0x61 else 4
 		words: [8]u16
-		for index in 0 ..< 4 {
+
+		for index in 0..<4 {
 			words[2 * index], words[2 * index + 1] = words_a[base + index], words_b[base + index]
 		}
-		result = transmute([16]u8)words
+
+		result = transmute([16]u8) words
 	case 0x62, 0x6A: // punpckldq, punpckhdq
-		base := 0 if opcode == 0x62 else 2
-		result = transmute([16]u8)[4]u32{dwords_a[base], dwords_b[base], dwords_a[base + 1], dwords_b[base + 1]}
+		base  := 0 if opcode == 0x62 else 2
+		result = transmute([16]u8)[4]u32 {dwords_a[base], dwords_b[base], dwords_a[base + 1], dwords_b[base + 1]}
 	case 0x6C: // punpcklqdq
-		result = transmute([16]u8)[2]u64{qwords_a[0], qwords_b[0]}
+		result = transmute([16]u8)[2]u64 {qwords_a[0], qwords_b[0]}
 	case 0x6D: // punpckhqdq
-		result = transmute([16]u8)[2]u64{qwords_a[1], qwords_b[1]}
+		result = transmute([16]u8)[2]u64 {qwords_a[1], qwords_b[1]}
 	case 0x63, 0x67: // packsswb, packuswb
-		for index in 0 ..< 8 {
-			low := i32(i16(words_a[index]))
+		for index in 0..<8 {
+			low  := i32(i16(words_a[index]))
 			high := i32(i16(words_b[index]))
 			if opcode == 0x63 {
 				result[index], result[8 + index] = saturate_signed_byte(low), saturate_signed_byte(high)
@@ -688,30 +698,36 @@ vector_integer_binary :: proc "contextless" (opcode: u8, a, b: [16]u8) -> (resul
 		}
 	case 0x6B: // packssdw
 		words: [8]u16
-		for index in 0 ..< 4 {
-			words[index] = saturate_signed_word(i32(dwords_a[index]))
+
+		for index in 0..<4 {
+			words[index]     = saturate_signed_word(i32(dwords_a[index]))
 			words[4 + index] = saturate_signed_word(i32(dwords_b[index]))
 		}
-		result = transmute([16]u8)words
+
+		result = transmute([16]u8) words
 	case 0x64, 0x74: // pcmpgtb, pcmpeqb
-		for index in 0 ..< 16 {
-			holds := i8(bytes_a[index]) > i8(bytes_b[index]) if opcode == 0x64 else bytes_a[index] == bytes_b[index]
+		for index in 0..<16 {
+			holds        := i8(bytes_a[index]) > i8(bytes_b[index]) if opcode == 0x64 else bytes_a[index] == bytes_b[index]
 			result[index] = 0xFF if holds else 0
 		}
 	case 0x65, 0x75: // pcmpgtw, pcmpeqw
 		words: [8]u16
-		for index in 0 ..< 8 {
-			holds := i16(words_a[index]) > i16(words_b[index]) if opcode == 0x65 else words_a[index] == words_b[index]
+
+		for index in 0..<8 {
+			holds       := i16(words_a[index]) > i16(words_b[index]) if opcode == 0x65 else words_a[index] == words_b[index]
 			words[index] = 0xFFFF if holds else 0
 		}
-		result = transmute([16]u8)words
+
+		result = transmute([16]u8) words
 	case 0x66, 0x76: // pcmpgtd, pcmpeqd
 		dwords: [4]u32
-		for index in 0 ..< 4 {
-			holds := i32(dwords_a[index]) > i32(dwords_b[index]) if opcode == 0x66 else dwords_a[index] == dwords_b[index]
+
+		for index in 0..<4 {
+			holds        := i32(dwords_a[index]) > i32(dwords_b[index]) if opcode == 0x66 else dwords_a[index] == dwords_b[index]
 			dwords[index] = 0xFFFF_FFFF if holds else 0
 		}
-		result = transmute([16]u8)dwords
+
+		result = transmute([16]u8) dwords
 	case 0xD1:
 		result = vector_shift(a, 16, shift_count, .Right_Logical)
 	case 0xD2:
@@ -746,7 +762,8 @@ vector_integer_binary :: proc "contextless" (opcode: u8, a, b: [16]u8) -> (resul
 		result = transmute([16]u8)(dwords_a - dwords_b)
 	case 0xD5, 0xE5, 0xE4: // pmullw, pmulhw, pmulhuw
 		words: [8]u16
-		for index in 0 ..< 8 {
+
+		for index in 0..<8 {
 			switch opcode {
 			case 0xD5:
 				words[index] = words_a[index] * words_b[index]
@@ -756,26 +773,31 @@ vector_integer_binary :: proc "contextless" (opcode: u8, a, b: [16]u8) -> (resul
 				words[index] = u16((u32(words_a[index]) * u32(words_b[index])) >> 16)
 			}
 		}
-		result = transmute([16]u8)words
+
+		result = transmute([16]u8) words
 	case 0xF4: // pmuludq
-		result = transmute([16]u8)[2]u64{u64(dwords_a[0]) * u64(dwords_b[0]), u64(dwords_a[2]) * u64(dwords_b[2])}
+		result = transmute([16]u8)[2]u64 {u64(dwords_a[0]) * u64(dwords_b[0]), u64(dwords_a[2]) * u64(dwords_b[2])}
 	case 0xF5: // pmaddwd
 		dwords: [4]u32
-		for index in 0 ..< 4 {
-			low := i64(i16(words_a[2 * index])) * i64(i16(words_b[2 * index]))
+
+		for index in 0..<4 {
+			low  := i64(i16(words_a[2 * index])) * i64(i16(words_b[2 * index]))
 			high := i64(i16(words_a[2 * index + 1])) * i64(i16(words_b[2 * index + 1]))
 			dwords[index] = u32(low + high)
 		}
-		result = transmute([16]u8)dwords
+
+		result = transmute([16]u8) dwords
 	case 0xF6: // psadbw
 		sums: [2]u64
-		for index in 0 ..< 16 {
-			difference := i32(bytes_a[index]) - i32(bytes_b[index])
+
+		for index in 0..<16 {
+			difference      := i32(bytes_a[index]) - i32(bytes_b[index])
 			sums[index / 8] += u64(abs(difference))
 		}
-		result = transmute([16]u8)sums
+
+		result = transmute([16]u8) sums
 	case 0xD8, 0xDC, 0xE8, 0xEC: // psubusb, paddusb, psubsb, paddsb
-		for index in 0 ..< 16 {
+		for index in 0..<16 {
 			switch opcode {
 			case 0xD8:
 				result[index] = saturate_unsigned_byte(i32(bytes_a[index]) - i32(bytes_b[index]))
@@ -789,7 +811,8 @@ vector_integer_binary :: proc "contextless" (opcode: u8, a, b: [16]u8) -> (resul
 		}
 	case 0xD9, 0xDD, 0xE9, 0xED: // psubusw, paddusw, psubsw, paddsw
 		words: [8]u16
-		for index in 0 ..< 8 {
+
+		for index in 0..<8 {
 			switch opcode {
 			case 0xD9:
 				words[index] = saturate_unsigned_word(i32(words_a[index]) - i32(words_b[index]))
@@ -801,40 +824,45 @@ vector_integer_binary :: proc "contextless" (opcode: u8, a, b: [16]u8) -> (resul
 				words[index] = saturate_signed_word(i32(i16(words_a[index])) + i32(i16(words_b[index])))
 			}
 		}
-		result = transmute([16]u8)words
+
+		result = transmute([16]u8) words
 	case 0xDA: // pminub
-		for index in 0 ..< 16 {
+		for index in 0..<16 {
 			result[index] = min(bytes_a[index], bytes_b[index])
 		}
 	case 0xDE: // pmaxub
-		for index in 0 ..< 16 {
+		for index in 0..<16 {
 			result[index] = max(bytes_a[index], bytes_b[index])
 		}
 	case 0xEA, 0xEE: // pminsw, pmaxsw
 		words: [8]u16
-		for index in 0 ..< 8 {
-			x, y := i16(words_a[index]), i16(words_b[index])
+
+		for index in 0..<8 {
+			x, y        := i16(words_a[index]), i16(words_b[index])
 			words[index] = u16(min(x, y) if opcode == 0xEA else max(x, y))
 		}
-		result = transmute([16]u8)words
+
+		result = transmute([16]u8) words
 	case 0xE0: // pavgb
-		for index in 0 ..< 16 {
+		for index in 0..<16 {
 			result[index] = u8((u32(bytes_a[index]) + u32(bytes_b[index]) + 1) >> 1)
 		}
 	case 0xE3: // pavgw
 		words: [8]u16
-		for index in 0 ..< 8 {
+
+		for index in 0..<8 {
 			words[index] = u16((u32(words_a[index]) + u32(words_b[index]) + 1) >> 1)
 		}
-		result = transmute([16]u8)words
+
+		result = transmute([16]u8) words
 	case 0xDB: // pand
-		result = transmute([16]u8)[2]u64{qwords_a[0] & qwords_b[0], qwords_a[1] & qwords_b[1]}
+		result = transmute([16]u8)[2]u64 {qwords_a[0] & qwords_b[0], qwords_a[1] & qwords_b[1]}
 	case 0xDF: // pandn
-		result = transmute([16]u8)[2]u64{~qwords_a[0] & qwords_b[0], ~qwords_a[1] & qwords_b[1]}
+		result = transmute([16]u8)[2]u64 {~qwords_a[0] & qwords_b[0], ~qwords_a[1] & qwords_b[1]}
 	case 0xEB: // por
-		result = transmute([16]u8)[2]u64{qwords_a[0] | qwords_b[0], qwords_a[1] | qwords_b[1]}
+		result = transmute([16]u8)[2]u64 {qwords_a[0] | qwords_b[0], qwords_a[1] | qwords_b[1]}
 	case 0xEF: // pxor
-		result = transmute([16]u8)[2]u64{qwords_a[0] ~ qwords_b[0], qwords_a[1] ~ qwords_b[1]}
+		result = transmute([16]u8)[2]u64 {qwords_a[0] ~ qwords_b[0], qwords_a[1] ~ qwords_b[1]}
 	case:
 		return {}, false
 	}
@@ -870,7 +898,7 @@ simd_invalid :: proc "contextless" (step: ^Simd_Step) -> Step_Outcome {
 @(private = "file")
 simd_decode :: proc "contextless" (step: ^Simd_Step) -> Step_Outcome {
 	modrm, outcome := decode_modrm(step.cpu, step.memory, step.cursor, step.prefixes)
-	step.modrm = modrm
+	step.modrm      = modrm
 	return outcome
 }
 
@@ -908,7 +936,7 @@ simd_read_vector :: proc "contextless" (step: ^Simd_Step, aligned: bool) -> ([16
 @(private = "file")
 simd_read_low :: proc "contextless" (step: ^Simd_Step, width: Operand_Width) -> (u64, Step_Outcome) {
 	if step.modrm.is_register {
-		lanes := transmute([2]u64)step.cpu.xmm[step.modrm.rm_register & 15]
+		lanes := transmute([2]u64) step.cpu.xmm[step.modrm.rm_register & 15]
 		return lanes[0] & width_mask(width), .Running
 	}
 	return read_memory_width(step.cpu, step.memory, step.cursor.start_rip, simd_address(step), width)
@@ -924,8 +952,8 @@ simd_write_memory :: proc "contextless" (step: ^Simd_Step, width: Operand_Width,
 // change, and no destination does.
 @(private = "file")
 simd_exceptions_commit :: proc "contextless" (step: ^Simd_Step, raised: Simd_Exceptions) -> Step_Outcome {
-	unmasked := simd_exceptions_unmasked(step.cpu.mxcsr, raised)
-	step.cpu.mxcsr |= transmute(u32)raised
+	unmasked       := simd_exceptions_unmasked(step.cpu.mxcsr, raised)
+	step.cpu.mxcsr |= transmute(u32) raised
 	if unmasked {
 		return record_fault(step.cpu, step.cursor.start_rip, .Simd_Floating_Point, step.cursor.start_rip)
 	}
@@ -947,10 +975,10 @@ scalar_width :: #force_inline proc "contextless" (precision: Float_Precision) ->
 lanes_of :: proc "contextless" (value: [16]u8, precision: Float_Precision) -> (lanes: [4]u64, count: int) {
 	switch precision {
 	case .Single:
-		singles := transmute([4]u32)value
+		singles := transmute([4]u32) value
 		return {u64(singles[0]), u64(singles[1]), u64(singles[2]), u64(singles[3])}, 4
 	case .Double:
-		doubles := transmute([2]u64)value
+		doubles := transmute([2]u64) value
 		return {doubles[0], doubles[1], 0, 0}, 2
 	}
 	return {}, 0
@@ -960,9 +988,9 @@ lanes_of :: proc "contextless" (value: [16]u8, precision: Float_Precision) -> (l
 vector_of :: proc "contextless" (lanes: [4]u64, precision: Float_Precision) -> [16]u8 {
 	switch precision {
 	case .Single:
-		return transmute([16]u8)[4]u32{u32(lanes[0]), u32(lanes[1]), u32(lanes[2]), u32(lanes[3])}
+		return transmute([16]u8)[4]u32 {u32(lanes[0]), u32(lanes[1]), u32(lanes[2]), u32(lanes[3])}
 	case .Double:
-		return transmute([16]u8)[2]u64{lanes[0], lanes[1]}
+		return transmute([16]u8)[2]u64 {lanes[0], lanes[1]}
 	}
 	return {}
 }
@@ -988,7 +1016,7 @@ simd_read_float_source :: proc "contextless" (step: ^Simd_Step, precision: Float
 @(private = "file")
 simd_float_arithmetic :: proc "contextless" (step: ^Simd_Step, operation: Float_Operation, prefix: Simd_Prefix) -> Step_Outcome {
 	precision := precision_of(prefix)
-	packed := prefix == .None || prefix == .Operand_Size
+	packed    := prefix == .None || prefix == .Operand_Size
 	source, outcome := simd_read_float_source(step, precision, packed)
 	if outcome != .Running {
 		return outcome
@@ -998,11 +1026,13 @@ simd_float_arithmetic :: proc "contextless" (step: ^Simd_Step, operation: Float_
 		count = 1
 	}
 	raised: Simd_Exceptions
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		lane, lane_raised := float_binary(operation, destination[index], source[index], precision, step.cpu.mxcsr)
 		destination[index] = lane
 		raised += lane_raised
 	}
+
 	if commit := simd_exceptions_commit(step, raised); commit != .Running {
 		return commit
 	}
@@ -1013,7 +1043,7 @@ simd_float_arithmetic :: proc "contextless" (step: ^Simd_Step, operation: Float_
 @(private = "file")
 simd_float_square_root :: proc "contextless" (step: ^Simd_Step, prefix: Simd_Prefix) -> Step_Outcome {
 	precision := precision_of(prefix)
-	packed := prefix == .None || prefix == .Operand_Size
+	packed    := prefix == .None || prefix == .Operand_Size
 	source, outcome := simd_read_float_source(step, precision, packed)
 	if outcome != .Running {
 		return outcome
@@ -1023,11 +1053,13 @@ simd_float_square_root :: proc "contextless" (step: ^Simd_Step, prefix: Simd_Pre
 		count = 1
 	}
 	raised: Simd_Exceptions
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		lane, lane_raised := float_square_root(source[index], precision, step.cpu.mxcsr)
 		destination[index] = lane
 		raised += lane_raised
 	}
+
 	if commit := simd_exceptions_commit(step, raised); commit != .Running {
 		return commit
 	}
@@ -1038,12 +1070,12 @@ simd_float_square_root :: proc "contextless" (step: ^Simd_Step, prefix: Simd_Pre
 @(private = "file")
 simd_float_compare :: proc "contextless" (step: ^Simd_Step, prefix: Simd_Prefix) -> Step_Outcome {
 	precision := precision_of(prefix)
-	packed := prefix == .None || prefix == .Operand_Size
+	packed    := prefix == .None || prefix == .Operand_Size
 	immediate, fetch_outcome := fetch_u8(step.cpu, step.memory, step.cursor)
 	if fetch_outcome != .Running {
 		return fetch_outcome
 	}
-	predicate, _ := enum_word.member_of_word(Compare_Predicate, u64(immediate & 7))
+	predicate, _    := enum_word.member_of_word(Compare_Predicate, u64(immediate & 7))
 	source, outcome := simd_read_float_source(step, precision, packed)
 	if outcome != .Running {
 		return outcome
@@ -1054,11 +1086,13 @@ simd_float_compare :: proc "contextless" (step: ^Simd_Step, prefix: Simd_Prefix)
 	}
 	all_ones := width_mask(scalar_width(precision))
 	raised: Simd_Exceptions
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		holds, lane_raised := float_compare(predicate, destination[index], source[index], precision)
-		destination[index] = all_ones if holds else 0
+		destination[index]  = all_ones if holds else 0
 		raised += lane_raised
 	}
+
 	if commit := simd_exceptions_commit(step, raised); commit != .Running {
 		return commit
 	}
@@ -1068,12 +1102,12 @@ simd_float_compare :: proc "contextless" (step: ^Simd_Step, prefix: Simd_Prefix)
 
 @(private = "file")
 simd_float_relation :: proc "contextless" (step: ^Simd_Step, prefix: Simd_Prefix, signal_quiet_nan: bool) -> Step_Outcome {
-	precision := precision_of(prefix)
+	precision       := precision_of(prefix)
 	source, outcome := simd_read_low(step, scalar_width(precision))
 	if outcome != .Running {
 		return outcome
 	}
-	destination, _ := lanes_of(simd_destination(step), precision)
+	destination, _   := lanes_of(simd_destination(step), precision)
 	relation, raised := float_relation(destination[0], source, precision, signal_quiet_nan)
 	if commit := simd_exceptions_commit(step, raised); commit != .Running {
 		return commit
@@ -1115,11 +1149,11 @@ simd_bitwise :: proc "contextless" (step: ^Simd_Step, opcode: u8) -> Step_Outcom
 // registers keeps it.
 @(private = "file")
 simd_move_scalar :: proc "contextless" (step: ^Simd_Step, precision: Float_Precision, store: bool) -> Step_Outcome {
-	width := scalar_width(precision)
+	width    := scalar_width(precision)
 	register := step.cpu.xmm[step.modrm.reg_index & 15]
 	if store {
 		if !step.modrm.is_register {
-			low := (transmute([2]u64)register)[0] & width_mask(width)
+			low := (transmute([2]u64) register)[0] & width_mask(width)
 			if outcome := simd_write_memory(step, width, low); outcome != .Running {
 				return outcome
 			}
@@ -1136,7 +1170,7 @@ simd_move_scalar :: proc "contextless" (step: ^Simd_Step, precision: Float_Preci
 	if outcome != .Running {
 		return outcome
 	}
-	simd_set_destination(step, transmute([16]u8)[2]u64{value, 0})
+	simd_set_destination(step, transmute([16]u8)[2]u64 {value, 0})
 	return simd_finish(step)
 }
 
@@ -1144,9 +1178,11 @@ simd_move_scalar :: proc "contextless" (step: ^Simd_Step, precision: Float_Preci
 @(private = "file")
 scalar_merge :: proc "contextless" (target, source: [16]u8, width: Operand_Width) -> [16]u8 {
 	result := target
-	for index in 0 ..< int(width) {
+
+	for index in 0..<int(width) {
 		result[index] = source[index]
 	}
+
 	return result
 }
 
@@ -1157,21 +1193,21 @@ simd_move_half :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd
 	if prefix != .None && prefix != .Operand_Size {
 		return simd_invalid(step)
 	}
-	high := opcode == 0x16 || opcode == 0x17
-	store := opcode == 0x13 || opcode == 0x17
-	register := transmute([2]u64)simd_destination(step)
+	high     := opcode == 0x16 || opcode == 0x17
+	store    := opcode == 0x13 || opcode == 0x17
+	register := transmute([2]u64) simd_destination(step)
 	if step.modrm.is_register {
 		// Only the forms without 66 and with a load have a register form.
 		if store || prefix == .Operand_Size {
 			return simd_invalid(step)
 		}
-		source := transmute([2]u64)step.cpu.xmm[step.modrm.rm_register & 15]
+		source := transmute([2]u64) step.cpu.xmm[step.modrm.rm_register & 15]
 		if high {
 			register[1] = source[0] // movlhps
 		} else {
 			register[0] = source[1] // movhlps
 		}
-		simd_set_destination(step, transmute([16]u8)register)
+		simd_set_destination(step, transmute([16]u8) register)
 		return simd_finish(step)
 	}
 	lane := 1 if high else 0
@@ -1186,7 +1222,7 @@ simd_move_half :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd
 		return outcome
 	}
 	register[lane] = value
-	simd_set_destination(step, transmute([16]u8)register)
+	simd_set_destination(step, transmute([16]u8) register)
 	return simd_finish(step)
 }
 
@@ -1202,10 +1238,10 @@ simd_unpack_float :: proc "contextless" (step: ^Simd_Step, high: bool, prefix: S
 	result: [16]u8
 	if prefix == .Operand_Size {
 		opcode: u8 = 0x6D if high else 0x6C
-		result, _ = vector_integer_binary(opcode, destination, source)
+		result, _  = vector_integer_binary(opcode, destination, source)
 	} else {
 		opcode: u8 = 0x6A if high else 0x62
-		result, _ = vector_integer_binary(opcode, destination, source)
+		result, _  = vector_integer_binary(opcode, destination, source)
 	}
 	simd_set_destination(step, result)
 	return simd_finish(step)
@@ -1223,15 +1259,15 @@ simd_shuffle_float :: proc "contextless" (step: ^Simd_Step, prefix: Simd_Prefix)
 	}
 	destination := simd_destination(step)
 	if prefix == .Operand_Size {
-		first := transmute([2]u64)destination
-		second := transmute([2]u64)source
-		simd_set_destination(step, transmute([16]u8)[2]u64{first[immediate & 1], second[(immediate >> 1) & 1]})
+		first  := transmute([2]u64) destination
+		second := transmute([2]u64) source
+		simd_set_destination(step, transmute([16]u8)[2]u64 {first[immediate & 1], second[(immediate >> 1) & 1]})
 		return simd_finish(step)
 	}
-	first := transmute([4]u32)destination
-	second := transmute([4]u32)source
-	result := [4]u32{first[immediate & 3], first[(immediate >> 2) & 3], second[(immediate >> 4) & 3], second[(immediate >> 6) & 3]}
-	simd_set_destination(step, transmute([16]u8)result)
+	first  := transmute([4]u32) destination
+	second := transmute([4]u32) source
+	result := [4]u32 {first[immediate & 3], first[(immediate >> 2) & 3], second[(immediate >> 4) & 3], second[(immediate >> 6) & 3]}
+	simd_set_destination(step, transmute([16]u8) result)
 	return simd_finish(step)
 }
 
@@ -1248,20 +1284,24 @@ simd_shuffle_integer :: proc "contextless" (step: ^Simd_Step, prefix: Simd_Prefi
 	}
 	switch prefix {
 	case .Operand_Size:
-		dwords := transmute([4]u32)source
+		dwords := transmute([4]u32) source
 		result: [4]u32
-		for index in uint(0) ..< 4 {
+
+		for index in uint(0)..<4 {
 			result[index] = dwords[(immediate >> (2 * index)) & 3]
 		}
-		simd_set_destination(step, transmute([16]u8)result)
+
+		simd_set_destination(step, transmute([16]u8) result)
 	case .Repeat, .Repeat_Not_Equal:
-		words := transmute([8]u16)source
+		words  := transmute([8]u16) source
 		result := words
-		base := 4 if prefix == .Repeat else 0
-		for index in uint(0) ..< 4 {
+		base   := 4 if prefix == .Repeat else 0
+
+		for index in uint(0)..<4 {
 			result[base + int(index)] = words[base + int((immediate >> (2 * index)) & 3)]
 		}
-		simd_set_destination(step, transmute([16]u8)result)
+
+		simd_set_destination(step, transmute([16]u8) result)
 	case .None:
 		return simd_invalid(step)
 	}
@@ -1280,7 +1320,7 @@ simd_shift_immediate :: proc "contextless" (step: ^Simd_Step, opcode: u8) -> Ste
 		return fetch_outcome
 	}
 	target := step.modrm.rm_register & 15
-	value := step.cpu.xmm[target]
+	value  := step.cpu.xmm[target]
 	lane_bits: uint = 16 if opcode == 0x71 else (32 if opcode == 0x72 else 64)
 	result: [16]u8
 	switch step.modrm.reg_index & 7 {
@@ -1313,7 +1353,7 @@ simd_shift_immediate :: proc "contextless" (step: ^Simd_Step, opcode: u8) -> Ste
 // simd_convert gives the conversions of 0F 2A, 2C, 2D, 5A, 5B and E6.
 @(private = "file")
 simd_convert :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_Prefix) -> Step_Outcome {
-	cpu := step.cpu
+	cpu   := step.cpu
 	mxcsr := cpu.mxcsr
 	switch opcode {
 	case 0x2A:
@@ -1327,8 +1367,8 @@ simd_convert :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_P
 			return outcome
 		}
 		precision := precision_of(prefix)
-		lanes, _ := lanes_of(simd_destination(step), precision)
-		lanes[0] = integer_to_float(value, width, precision)
+		lanes, _  := lanes_of(simd_destination(step), precision)
+		lanes[0]   = integer_to_float(value, width, precision)
 		simd_set_destination(step, vector_of(lanes, precision))
 		return simd_finish(step)
 	case 0x2C, 0x2D:
@@ -1336,13 +1376,13 @@ simd_convert :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_P
 		if prefix != .Repeat && prefix != .Repeat_Not_Equal {
 			return simd_invalid(step)
 		}
-		precision := precision_of(prefix)
+		precision       := precision_of(prefix)
 		source, outcome := simd_read_low(step, scalar_width(precision))
 		if outcome != .Running {
 			return outcome
 		}
-		width := Operand_Width.Bits_64 if step.prefixes.rex_w else Operand_Width.Bits_32
-		rounding := Rounding_Control.Toward_Zero if opcode == 0x2C else simd_rounding_control(mxcsr)
+		width         := Operand_Width.Bits_64 if step.prefixes.rex_w else Operand_Width.Bits_32
+		rounding      := Rounding_Control.Toward_Zero if opcode == 0x2C else simd_rounding_control(mxcsr)
 		value, raised := float_to_integer(source, precision, width, rounding)
 		if commit := simd_exceptions_commit(step, raised); commit != .Running {
 			return commit
@@ -1354,7 +1394,7 @@ simd_convert :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_P
 		case .Repeat, .Repeat_Not_Equal:
 			// cvtss2sd and cvtsd2ss: the low lane, the rest kept.
 			from := precision_of(prefix)
-			to := Float_Precision.Double if from == .Single else Float_Precision.Single
+			to   := Float_Precision.Double if from == .Single else Float_Precision.Single
 			source, outcome := simd_read_low(step, scalar_width(from))
 			if outcome != .Running {
 				return outcome
@@ -1364,7 +1404,7 @@ simd_convert :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_P
 				return commit
 			}
 			lanes, _ := lanes_of(simd_destination(step), to)
-			lanes[0] = value
+			lanes[0]  = value
 			simd_set_destination(step, vector_of(lanes, to))
 		case .None:
 			// cvtps2pd: the two low singles, from a register or 8 bytes.
@@ -1374,11 +1414,13 @@ simd_convert :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_P
 			}
 			result: [4]u64
 			raised: Simd_Exceptions
-			for index in 0 ..< 2 {
+
+			for index in 0..<2 {
 				lane, lane_raised := float_convert_precision((source >> (32 * uint(index))) & 0xFFFF_FFFF, .Single, mxcsr)
-				result[index] = lane
+				result[index]      = lane
 				raised += lane_raised
 			}
+
 			if commit := simd_exceptions_commit(step, raised); commit != .Running {
 				return commit
 			}
@@ -1389,14 +1431,16 @@ simd_convert :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_P
 			if outcome != .Running {
 				return outcome
 			}
-			doubles := transmute([2]u64)source
+			doubles := transmute([2]u64) source
 			result: [4]u64
 			raised: Simd_Exceptions
-			for index in 0 ..< 2 {
+
+			for index in 0..<2 {
 				lane, lane_raised := float_convert_precision(doubles[index], .Double, mxcsr)
-				result[index] = lane
+				result[index]      = lane
 				raised += lane_raised
 			}
+
 			if commit := simd_exceptions_commit(step, raised); commit != .Running {
 				return commit
 			}
@@ -1408,21 +1452,22 @@ simd_convert :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_P
 		if outcome != .Running {
 			return outcome
 		}
-		dwords := transmute([4]u32)source
+		dwords := transmute([4]u32) source
 		result: [4]u32
 		raised: Simd_Exceptions
 		switch prefix {
 		case .None:
 			// cvtdq2ps.
-			for index in 0 ..< 4 {
+			for index in 0..<4 {
 				result[index] = u32(integer_to_float(u64(dwords[index]), .Bits_32, .Single))
 			}
 		case .Operand_Size, .Repeat:
 			// cvtps2dq and cvttps2dq.
 			rounding := Rounding_Control.Toward_Zero if prefix == .Repeat else simd_rounding_control(mxcsr)
-			for index in 0 ..< 4 {
+
+			for index in 0..<4 {
 				lane, lane_raised := float_to_integer(u64(dwords[index]), .Single, .Bits_32, rounding)
-				result[index] = u32(lane)
+				result[index]      = u32(lane)
 				raised += lane_raised
 			}
 		case .Repeat_Not_Equal:
@@ -1431,7 +1476,7 @@ simd_convert :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_P
 		if commit := simd_exceptions_commit(step, raised); commit != .Running {
 			return commit
 		}
-		simd_set_destination(step, transmute([16]u8)result)
+		simd_set_destination(step, transmute([16]u8) result)
 		return simd_finish(step)
 	case 0xE6:
 		switch prefix {
@@ -1441,26 +1486,28 @@ simd_convert :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_P
 			if outcome != .Running {
 				return outcome
 			}
-			simd_set_destination(step, transmute([16]u8)[2]u64{integer_to_float(source & 0xFFFF_FFFF, .Bits_32, .Double), integer_to_float(source >> 32, .Bits_32, .Double)})
+			simd_set_destination(step, transmute([16]u8)[2]u64 {integer_to_float(source & 0xFFFF_FFFF, .Bits_32, .Double), integer_to_float(source >> 32, .Bits_32, .Double)})
 		case .Operand_Size, .Repeat_Not_Equal:
 			// cvttpd2dq and cvtpd2dq: two integers, the high half cleared.
 			source, outcome := simd_read_vector(step, true)
 			if outcome != .Running {
 				return outcome
 			}
-			doubles := transmute([2]u64)source
+			doubles  := transmute([2]u64) source
 			rounding := Rounding_Control.Toward_Zero if prefix == .Operand_Size else simd_rounding_control(mxcsr)
 			result: [4]u32
 			raised: Simd_Exceptions
-			for index in 0 ..< 2 {
+
+			for index in 0..<2 {
 				lane, lane_raised := float_to_integer(doubles[index], .Double, .Bits_32, rounding)
-				result[index] = u32(lane)
+				result[index]      = u32(lane)
 				raised += lane_raised
 			}
+
 			if commit := simd_exceptions_commit(step, raised); commit != .Running {
 				return commit
 			}
-			simd_set_destination(step, transmute([16]u8)result)
+			simd_set_destination(step, transmute([16]u8) result)
 		case .None:
 			return simd_invalid(step)
 		}
@@ -1476,7 +1523,7 @@ simd_state_group :: proc "contextless" (step: ^Simd_Step, prefix: Simd_Prefix) -
 	if prefix != .None {
 		return simd_invalid(step)
 	}
-	cpu := step.cpu
+	cpu      := step.cpu
 	selector := step.modrm.reg_index & 7
 	if step.modrm.is_register {
 		switch selector {
@@ -1531,17 +1578,20 @@ simd_fxsave :: proc "contextless" (step: ^Simd_Step, address: u64) -> Step_Outco
 		return record_translation_fault(cpu, step.cursor.start_rip, last)
 	}
 	area: [FXSAVE_WRITTEN_BYTES]u8
-	area[FXSAVE_CONTROL_WORD_OFFSET] = u8(X87_CONTROL_WORD_START & 0xFF)
+	area[FXSAVE_CONTROL_WORD_OFFSET]     = u8(X87_CONTROL_WORD_START & 0xFF)
 	area[FXSAVE_CONTROL_WORD_OFFSET + 1] = u8(X87_CONTROL_WORD_START >> 8)
-	for index in 0 ..< 4 {
-		area[FXSAVE_MXCSR_OFFSET + index] = u8(cpu.mxcsr >> (8 * uint(index)))
+
+	for index in 0..<4 {
+		area[FXSAVE_MXCSR_OFFSET + index]      = u8(cpu.mxcsr >> (8 * uint(index)))
 		area[FXSAVE_MXCSR_MASK_OFFSET + index] = u8(MXCSR_MASK >> (8 * uint(index)))
 	}
+
 	for register, index in cpu.xmm {
 		for byte, offset in register {
 			area[FXSAVE_XMM_OFFSET + 16 * index + offset] = byte
 		}
 	}
+
 	result := mmu_write_bytes(&cpu.tlb, step.memory, cpu.cr3, address, .User, area[:])
 	if result.status != .Ok {
 		return record_translation_fault(cpu, step.cursor.start_rip, result)
@@ -1565,11 +1615,13 @@ simd_fxrstor :: proc "contextless" (step: ^Simd_Step, address: u64) -> Step_Outc
 		return record_fault(cpu, step.cursor.start_rip, .General_Protection)
 	}
 	cpu.mxcsr = mxcsr
+
 	for &register, index in cpu.xmm {
 		for &byte, offset in register {
 			byte = area[FXSAVE_XMM_OFFSET + 16 * index + offset]
 		}
 	}
+
 	return simd_finish(step)
 }
 
@@ -1581,7 +1633,7 @@ simd_mask_move :: proc "contextless" (step: ^Simd_Step) -> Step_Outcome {
 	if !step.modrm.is_register {
 		return simd_invalid(step)
 	}
-	cpu := step.cpu
+	cpu  := step.cpu
 	data := cpu.xmm[step.modrm.reg_index & 15]
 	mask := cpu.xmm[step.modrm.rm_register & 15]
 	base := cpu.registers[int(General_Register.Rdi)]
@@ -1591,7 +1643,8 @@ simd_mask_move :: proc "contextless" (step: ^Simd_Step) -> Step_Outcome {
 	if step.prefixes.segment_override != .None {
 		base += segment_base_of(cpu, step.prefixes.segment_override)
 	}
-	for index in 0 ..< 16 {
+
+	for index in 0..<16 {
 		if mask[index] & 0x80 == 0 {
 			continue
 		}
@@ -1600,7 +1653,8 @@ simd_mask_move :: proc "contextless" (step: ^Simd_Step) -> Step_Outcome {
 			return record_translation_fault(cpu, step.cursor.start_rip, check)
 		}
 	}
-	for index in 0 ..< 16 {
+
+	for index in 0..<16 {
 		if mask[index] & 0x80 == 0 {
 			continue
 		}
@@ -1609,6 +1663,7 @@ simd_mask_move :: proc "contextless" (step: ^Simd_Step) -> Step_Outcome {
 			return record_translation_fault(cpu, step.cursor.start_rip, result)
 		}
 	}
+
 	return simd_finish(step)
 }
 
@@ -1617,7 +1672,7 @@ simd_mask_move :: proc "contextless" (step: ^Simd_Step) -> Step_Outcome {
 @(private)
 simd_step :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u8, cursor: ^Instruction_Cursor, prefixes: Decoded_Prefixes, opcode: u8) -> (outcome: Step_Outcome, handled: bool) {
 	switch opcode {
-	case 0x10 ..= 0x18, 0x28 ..= 0x2F, 0x50 ..= 0x7F, 0xAE, 0xC2, 0xC4 ..= 0xC6, 0xD1 ..= 0xFE:
+	case 0x10..=0x18, 0x28..=0x2F, 0x50..=0x7F, 0xAE, 0xC2, 0xC4..=0xC6, 0xD1..=0xFE:
 	case:
 		return .Running, false
 	}
@@ -1703,13 +1758,15 @@ simd_run :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_Prefi
 		if !step.modrm.is_register || (prefix != .None && prefix != .Operand_Size) {
 			return simd_invalid(step)
 		}
-		precision := precision_of(prefix)
+		precision    := precision_of(prefix)
 		lanes, count := lanes_of(cpu.xmm[step.modrm.rm_register & 15], precision)
-		sign_shift := uint(31) if precision == .Single else 63
+		sign_shift   := uint(31) if precision == .Single else 63
 		mask: u64
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			mask |= ((lanes[index] >> sign_shift) & 1) << uint(index)
 		}
+
 		cpu.registers[step.modrm.reg_index & 15] = mask
 		return simd_finish(step)
 	case 0x51:
@@ -1728,12 +1785,14 @@ simd_run :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_Prefi
 		if !packed {
 			count = 1
 		}
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			destination[index] = u64(float_reciprocal(u32(source[index]), opcode == 0x52))
 		}
+
 		simd_set_destination(step, vector_of(destination, .Single))
 		return simd_finish(step)
-	case 0x54 ..= 0x57:
+	case 0x54..=0x57:
 		if prefix != .None && prefix != .Operand_Size {
 			return simd_invalid(step)
 		}
@@ -1764,7 +1823,7 @@ simd_run :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_Prefi
 		if outcome != .Running {
 			return outcome
 		}
-		simd_set_destination(step, transmute([16]u8)[2]u64{value, 0})
+		simd_set_destination(step, transmute([16]u8)[2]u64 {value, 0})
 		return simd_finish(step)
 	case 0x6F, 0x7F:
 		// movdqa and movdqu.
@@ -1799,12 +1858,12 @@ simd_run :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_Prefi
 			if outcome != .Running {
 				return outcome
 			}
-			simd_set_destination(step, transmute([16]u8)[2]u64{value, 0})
+			simd_set_destination(step, transmute([16]u8)[2]u64 {value, 0})
 			return simd_finish(step)
 		case .Operand_Size:
 			// movd and movq: the low lane into a general register or memory.
 			width := Operand_Width.Bits_64 if step.prefixes.rex_w else Operand_Width.Bits_32
-			low := (transmute([2]u64)simd_destination(step))[0] & width_mask(width)
+			low   := (transmute([2]u64) simd_destination(step))[0] & width_mask(width)
 			if outcome := write_rm_operand(cpu, step.memory, step.cursor.start_rip, step.cursor.current_rip, step.modrm, width, step.prefixes.has_rex, low); outcome != .Running {
 				return outcome
 			}
@@ -1829,9 +1888,9 @@ simd_run :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_Prefi
 		if outcome != .Running {
 			return outcome
 		}
-		words := transmute([8]u16)simd_destination(step)
+		words := transmute([8]u16) simd_destination(step)
 		words[immediate & 7] = u16(value)
-		simd_set_destination(step, transmute([16]u8)words)
+		simd_set_destination(step, transmute([16]u8) words)
 		return simd_finish(step)
 	case 0xC5:
 		// pextrw: a lane into a general register, zero-extended.
@@ -1842,7 +1901,7 @@ simd_run :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_Prefi
 		if fetch_outcome != .Running {
 			return fetch_outcome
 		}
-		words := transmute([8]u16)cpu.xmm[step.modrm.rm_register & 15]
+		words := transmute([8]u16) cpu.xmm[step.modrm.rm_register & 15]
 		cpu.registers[step.modrm.reg_index & 15] = u64(words[immediate & 7])
 		return simd_finish(step)
 	case 0xC6:
@@ -1856,9 +1915,9 @@ simd_run :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_Prefi
 		if prefix != .Operand_Size {
 			return simd_invalid(step)
 		}
-		low := (transmute([2]u64)simd_destination(step))[0]
+		low := (transmute([2]u64) simd_destination(step))[0]
 		if step.modrm.is_register {
-			cpu.xmm[step.modrm.rm_register & 15] = transmute([16]u8)[2]u64{low, 0}
+			cpu.xmm[step.modrm.rm_register & 15] = transmute([16]u8)[2]u64 {low, 0}
 			return simd_finish(step)
 		}
 		if outcome := simd_write_memory(step, .Bits_64, low); outcome != .Running {
@@ -1872,9 +1931,11 @@ simd_run :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_Prefi
 		}
 		bytes := cpu.xmm[step.modrm.rm_register & 15]
 		mask: u64
-		for index in uint(0) ..< 16 {
+
+		for index in uint(0)..<16 {
 			mask |= u64(bytes[index] >> 7) << index
 		}
+
 		cpu.registers[step.modrm.reg_index & 15] = mask
 		return simd_finish(step)
 	case 0xE7:

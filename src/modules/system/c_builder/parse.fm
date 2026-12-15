@@ -33,11 +33,11 @@ Build_Mode :: enum u8 {
 
 // Parsed arguments of one c_builder invocation (single-file or multi-unit).
 Build_Arguments :: struct {
-	mode:           Build_Mode,
-	single_path:    string,
-	units:          [MAX_BUILD_UNITS]string,
-	unit_count:     int,
-	assembly:       [MAX_BUILD_ASSEMBLY]string,
+	mode:        Build_Mode,
+	single_path: string,
+	units:       [MAX_BUILD_UNITS]string,
+	unit_count:  int,
+	assembly:    [MAX_BUILD_ASSEMBLY]string,
 	assembly_count: int,
 	headers:        [MAX_BUILD_HEADERS]string,
 	header_count:   int,
@@ -52,7 +52,8 @@ parse_path_list_value :: proc "contextless" (reader: ^declaration_eval.Output_Re
 	if count_refusal != .None || int(item_count) > len(out) {
 		return 0, false
 	}
-	for _ in 0 ..< item_count {
+
+	for _ in 0..<item_count {
 		item_tag, tag_refusal := declaration_eval.output_read_tag(reader)
 		if tag_refusal != .None || item_tag != .Text {
 			return 0, false
@@ -61,14 +62,17 @@ parse_path_list_value :: proc "contextless" (reader: ^declaration_eval.Output_Re
 		if text_refusal != .None || !source_path_valid(item) {
 			return 0, false
 		}
+
 		for prev in out[:count] {
 			if prev == item {
 				return 0, false
 			}
 		}
+
 		out[count] = item
-		count += 1
+		count     += 1
 	}
+
 	return count, true
 }
 
@@ -80,8 +84,8 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 	if out == nil {
 		return false
 	}
-	out^ = {}
-	reader := declaration_eval.Output_Reader{bytes = arguments}
+	out^    = {}
+	reader := declaration_eval.Output_Reader {bytes = arguments}
 	tag, tag_refusal := declaration_eval.output_read_tag(&reader)
 	if tag_refusal != .None || tag != .Record {
 		return false
@@ -89,13 +93,13 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 	count := declaration_eval.output_read_u32(&reader) or {
 		return false
 	}
-	found_path := false
-	found_units := false
+	found_path     := false
+	found_units    := false
 	found_assembly := false
-	found_headers := false
-	found_exports := false
+	found_headers  := false
+	found_exports  := false
 
-	for _ in 0 ..< count {
+	for _ in 0..<count {
 		field := declaration_eval.output_read_string(&reader) or {
 			return false
 		}
@@ -113,7 +117,7 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 				return false
 			}
 			out.single_path = value
-			found_path = true
+			found_path      = true
 		case "units":
 			if found_units || value_tag != .List {
 				return false
@@ -123,7 +127,7 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 				return false
 			}
 			out.unit_count = n
-			found_units = true
+			found_units    = true
 		case "assembly":
 			if found_assembly || value_tag != .List {
 				return false
@@ -132,7 +136,7 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 				return false
 			}
 			out.assembly_count = n
-			found_assembly = true
+			found_assembly     = true
 		case "headers":
 			if found_headers || value_tag != .List {
 				return false
@@ -141,7 +145,7 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 				return false
 			}
 			out.header_count = n
-			found_headers = true
+			found_headers    = true
 		case "exports":
 			if found_exports || value_tag != .Text {
 				return false
@@ -149,7 +153,7 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 			value := declaration_eval.output_read_string(&reader) or {
 				return false
 			}
-			out.exports = value
+			out.exports   = value
 			found_exports = true
 		case:
 			reader.offset = start
@@ -158,6 +162,7 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 			}
 		}
 	}
+
 	if reader.offset != len(arguments) {
 		return false
 	}
@@ -197,13 +202,14 @@ source_path_valid :: proc "contextless" (path: string) -> bool {
 		return false
 	}
 	segments := 0
-	rest := path
+	rest     := path
+
 	for len(rest) > 0 {
 		segment, next, ok := path_segment_next(rest)
 		if !ok || len(segment) == 0 {
 			return false
 		}
-		if tree_hash.tree_name_validate(transmute([]u8)segment) != .None {
+		if tree_hash.tree_name_validate(transmute([]u8) segment) != .None {
 			return false
 		}
 		segments += 1
@@ -212,6 +218,7 @@ source_path_valid :: proc "contextless" (path: string) -> bool {
 		}
 		rest = next
 	}
+
 	return segments > 0
 }
 
@@ -220,7 +227,8 @@ path_segment_next :: proc "contextless" (rest: string) -> (segment: string, rema
 	if len(rest) == 0 {
 		return "", "", false
 	}
-	for index in 0 ..< len(rest) {
+
+	for index in 0..<len(rest) {
 		if rest[index] == '/' {
 			if index == 0 || index + 1 >= len(rest) {
 				return "", "", false
@@ -228,6 +236,7 @@ path_segment_next :: proc "contextless" (rest: string) -> (segment: string, rema
 			return rest[:index], rest[index + 1:], true
 		}
 	}
+
 	return rest, "", true
 }
 
@@ -239,9 +248,11 @@ input_row_find :: proc "contextless" (
 ) -> (hash: blake3.Hash, found: bool) {
 	for &row in rows {
 		name_len := 0
+
 		for name_len < len(row.name) && row.name[name_len] != 0 {
 			name_len += 1
 		}
+
 		if string(row.name[:name_len]) != name {
 			continue
 		}
@@ -255,5 +266,6 @@ input_row_find :: proc "contextless" (
 		}
 		return result, true
 	}
+
 	return {}, false
 }

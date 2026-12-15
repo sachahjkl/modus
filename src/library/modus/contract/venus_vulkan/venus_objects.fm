@@ -50,13 +50,13 @@ MAX_VERTEX_ATTRIBUTES :: 8
 
 // The blend of the one color attachment of a pipeline.
 Color_Blend :: struct {
-	enabled:                  bool,
+	enabled: bool,
 	source_color_factor:      Blend_Factor,
 	destination_color_factor: Blend_Factor,
-	color_operation:          Blend_Op,
-	source_alpha_factor:      Blend_Factor,
+	color_operation:     Blend_Op,
+	source_alpha_factor: Blend_Factor,
 	destination_alpha_factor: Blend_Factor,
-	alpha_operation:          Blend_Op,
+	alpha_operation: Blend_Op,
 }
 
 // A graphics pipeline with a vertex and a fragment stage, one vertex
@@ -67,10 +67,10 @@ Graphics_Pipeline_Description :: struct {
 	entry_point:       string,
 	vertex_stride:     u32,
 	vertex_attributes: []Vertex_Attribute,
-	topology:          Primitive_Topology,
-	blend:             Color_Blend,
-	layout:            Object_Id,
-	render_pass:       Object_Id,
+	topology:    Primitive_Topology,
+	blend:       Color_Blend,
+	layout:      Object_Id,
+	render_pass: Object_Id,
 }
 
 @(private)
@@ -80,6 +80,7 @@ enum_check :: proc "contextless" (value: $Enum) -> Venus_Problem {
 			return .None
 		}
 	}
+
 	return .Unknown_Enum_Word
 }
 
@@ -108,7 +109,7 @@ extent_check :: proc "contextless" (width, height: u32) -> Venus_Problem {
 
 @(private)
 put_subresource_range :: proc "contextless" (encoder: ^Encoder, range: Image_Subresource_Range) {
-	put_u32(encoder, transmute(u32)range.aspects)
+	put_u32(encoder, transmute(u32) range.aspects)
 	put_u32(encoder, range.base_mip_level)
 	put_u32(encoder, range.level_count)
 	put_u32(encoder, range.base_array_layer)
@@ -123,7 +124,7 @@ encode_create_image :: proc "contextless" (encoder: ^Encoder, device, image: Obj
 	}
 	color_format_check(description.format) or_return
 	extent_check(description.width, description.height) or_return
-	usage_word := transmute(u32)description.usage
+	usage_word := transmute(u32) description.usage
 	if usage_word == 0 {
 		return .Missing_Flag_Bits
 	}
@@ -185,9 +186,11 @@ encode_create_image_view :: proc "contextless" (encoder: ^Encoder, device, image
 	put_object(encoder, image)
 	put_i32(encoder, i32(Image_View_Type.Two_Dimensions))
 	put_i32(encoder, i32(format))
-	for _ in 0 ..< 4 {
+
+	for _ in 0..<4 {
 		put_i32(encoder, i32(Component_Swizzle.Identity))
 	}
+
 	put_subresource_range(encoder, range)
 	put_pointer(encoder, false) // pAllocator
 	put_pointer(encoder, true)
@@ -224,7 +227,7 @@ encode_create_shader_module :: proc "contextless" (encoder: ^Encoder, device, sh
 
 @(private)
 push_constant_range_check :: proc "contextless" (stages: Shader_Stages, offset, size: u32) -> Venus_Problem {
-	stage_word := transmute(u32)stages
+	stage_word := transmute(u32) stages
 	if stage_word == 0 {
 		return .Missing_Flag_Bits
 	}
@@ -254,9 +257,11 @@ encode_create_pipeline_layout :: proc "contextless" (encoder: ^Encoder, device, 
 	if len(push_constant_ranges) > MAX_ARRAY_ELEMENTS {
 		return .Count_Out_Of_Range
 	}
+
 	for range in push_constant_ranges {
 		push_constant_range_check(range.stages, range.offset, range.size) or_return
 	}
+
 	mark := command_begin(encoder, .Create_Pipeline_Layout, flags) or_return
 	put_object(encoder, device)
 	put_pointer(encoder, true)
@@ -264,16 +269,20 @@ encode_create_pipeline_layout :: proc "contextless" (encoder: ^Encoder, device, 
 	put_u32(encoder, 0) // flags
 	put_u32(encoder, u32(len(set_layouts)))
 	put_array_size(encoder, u64(len(set_layouts)))
+
 	for id in set_layouts {
 		put_object(encoder, id)
 	}
+
 	put_u32(encoder, u32(len(push_constant_ranges)))
 	put_array_size(encoder, u64(len(push_constant_ranges)))
+
 	for range in push_constant_ranges {
-		put_u32(encoder, transmute(u32)range.stages)
+		put_u32(encoder, transmute(u32) range.stages)
 		put_u32(encoder, range.offset)
 		put_u32(encoder, range.size)
 	}
+
 	put_pointer(encoder, false) // pAllocator
 	put_pointer(encoder, true)
 	put_object(encoder, layout)
@@ -350,9 +359,11 @@ encode_create_framebuffer :: proc "contextless" (encoder: ^Encoder, device, fram
 	put_object(encoder, render_pass)
 	put_u32(encoder, u32(len(attachments)))
 	put_array_size(encoder, u64(len(attachments)))
+
 	for id in attachments {
 		put_object(encoder, id)
 	}
+
 	put_u32(encoder, width)
 	put_u32(encoder, height)
 	put_u32(encoder, 1) // layers
@@ -394,6 +405,7 @@ pipeline_description_check :: proc "contextless" (description: Graphics_Pipeline
 	if len(description.vertex_attributes) == 0 || len(description.vertex_attributes) > MAX_VERTEX_ATTRIBUTES {
 		return .Count_Out_Of_Range
 	}
+
 	for attribute, index in description.vertex_attributes {
 		enum_check(attribute.format) or_return
 		attribute_bytes := vertex_format_bytes(attribute.format)
@@ -403,12 +415,14 @@ pipeline_description_check :: proc "contextless" (description: Graphics_Pipeline
 		if u64(attribute.offset) + u64(attribute_bytes) > u64(description.vertex_stride) {
 			return .Dimension_Too_Large
 		}
+
 		for other in description.vertex_attributes[:index] {
 			if other.location == attribute.location {
 				return .Count_Out_Of_Range
 			}
 		}
 	}
+
 	enum_check(description.topology) or_return
 	blend := description.blend
 	enum_check(blend.source_color_factor) or_return
@@ -424,7 +438,7 @@ pipeline_description_check :: proc "contextless" (description: Graphics_Pipeline
 put_shader_stage :: proc "contextless" (encoder: ^Encoder, stage: Shader_Stage_Flag, shader_module: Object_Id, entry_point: string) {
 	put_structure(encoder, .Pipeline_Shader_Stage_Create_Info)
 	put_u32(encoder, 0) // flags
-	put_u32(encoder, transmute(u32)Shader_Stages{stage})
+	put_u32(encoder, transmute(u32) Shader_Stages {stage})
 	put_object(encoder, shader_module)
 	put_string(encoder, entry_point)
 	put_pointer(encoder, false) // pSpecializationInfo
@@ -459,6 +473,7 @@ encode_create_graphics_pipelines :: proc "contextless" (encoder: ^Encoder, devic
 	put_i32(encoder, i32(Vertex_Input_Rate.Vertex))
 	put_u32(encoder, u32(len(description.vertex_attributes)))
 	put_array_size(encoder, u64(len(description.vertex_attributes)))
+
 	for attribute in description.vertex_attributes {
 		put_u32(encoder, attribute.location)
 		put_u32(encoder, 0) // binding
@@ -516,16 +531,17 @@ encode_create_graphics_pipelines :: proc "contextless" (encoder: ^Encoder, devic
 	put_i32(encoder, i32(Logic_Op.Clear))
 	put_u32(encoder, 1) // attachmentCount
 	put_array_size(encoder, 1)
-	put_u32(encoder, blend.enabled ? 1 : 0)
+	put_u32(encoder, blend.enabled ?1: 0)
 	put_i32(encoder, i32(blend.source_color_factor))
 	put_i32(encoder, i32(blend.destination_color_factor))
 	put_i32(encoder, i32(blend.color_operation))
 	put_i32(encoder, i32(blend.source_alpha_factor))
 	put_i32(encoder, i32(blend.destination_alpha_factor))
 	put_i32(encoder, i32(blend.alpha_operation))
-	put_u32(encoder, transmute(u32)Color_Components{.Red, .Green, .Blue, .Alpha})
+	put_u32(encoder, transmute(u32) Color_Components {.Red, .Green, .Blue, .Alpha})
 	put_array_size(encoder, 4) // blendConstants
-	for _ in 0 ..< 4 {
+
+	for _ in 0..<4 {
 		put_f32(encoder, 0)
 	}
 

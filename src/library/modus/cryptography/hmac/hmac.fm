@@ -50,7 +50,7 @@ init :: proc(ctx: ^Context, algorithm: hash.Algorithm, key: []byte) {
 
 	_init_hashes(ctx, algorithm, key)
 
-	ctx._tag_sz = hash.DIGEST_SIZES[algorithm]
+	ctx._tag_sz         = hash.DIGEST_SIZES[algorithm]
 	ctx._is_initialized = true
 }
 
@@ -83,7 +83,7 @@ clone :: proc(ctx, other: ^Context) {
 
 	hash.clone(&ctx._o_hash, &other._o_hash)
 	hash.clone(&ctx._i_hash, &other._i_hash)
-	ctx._tag_sz = other._tag_sz
+	ctx._tag_sz         = other._tag_sz
 	ctx._is_initialized = other._is_initialized
 }
 
@@ -96,7 +96,7 @@ reset :: proc(ctx: ^Context) {
 
 	hash.reset(&ctx._o_hash)
 	hash.reset(&ctx._i_hash)
-	ctx._tag_sz = 0
+	ctx._tag_sz         = 0
 	ctx._is_initialized = false
 }
 
@@ -124,8 +124,8 @@ _init_hashes :: proc(ctx: ^Context, algorithm: hash.Algorithm, key: []byte) {
 	kPad_buf: [hash.MAX_BLOCK_SIZE]byte
 
 	kLen := len(key)
-	B := hash.BLOCK_SIZES[algorithm]
-	K0 := K0_buf[:B]
+	B    := hash.BLOCK_SIZES[algorithm]
+	K0   := K0_buf[:B]
 	defer crypto.zero_explicit(raw_data(K0), B)
 
 	switch {
@@ -162,10 +162,12 @@ _init_hashes :: proc(ctx: ^Context, algorithm: hash.Algorithm, key: []byte) {
 	for v, i in K0 {
 		kPad[i] = v ~ _I_PAD
 	}
+
 	hash.update(&ctx._i_hash, kPad)
 
 	for v, i in K0 {
 		kPad[i] = v ~ _O_PAD
 	}
+
 	hash.update(&ctx._o_hash, kPad)
 }

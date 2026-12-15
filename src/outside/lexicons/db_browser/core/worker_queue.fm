@@ -16,10 +16,10 @@ SQL_REQUEST_MAX_BYTES :: 32768
 DIRTY_RANGE_CHUNK :: 64
 
 Request_Kind :: enum u8 {
-	None            = 0,
-	Open_Initial    = 1,
-	Execute_Sql     = 2,
-	Browse_Table    = 3,
+	None         = 0,
+	Open_Initial = 1,
+	Execute_Sql  = 2,
+	Browse_Table = 3,
 	Refresh_Schema  = 4,
 	Sort_Results    = 5,
 	List_Versions   = 6,
@@ -29,38 +29,38 @@ Request_Kind :: enum u8 {
 }
 
 Result_Kind :: enum u8 {
-	None             = 0,
-	Opened           = 1,
-	Query_Done       = 2,
-	Schema_Updated   = 3,
-	Sorted           = 4,
-	Versions_Listed  = 5,
+	None       = 0,
+	Opened     = 1,
+	Query_Done = 2,
+	Schema_Updated = 3,
+	Sorted         = 4,
+	Versions_Listed   = 5,
 	Version_Previewed = 6,
-	Version_Restored = 7,
-	Store_Picked     = 8,
-	Failed           = 9,
+	Version_Restored  = 7,
+	Store_Picked      = 8,
+	Failed = 9,
 }
 
 Worker_Request :: struct {
-	kind:           Request_Kind,
-	serial:         u64,
-	sql:            [SQL_REQUEST_MAX_BYTES]u8,
-	sql_len:        int,
-	table_index:    int,
-	sort_column:    int,
+	kind:        Request_Kind,
+	serial:      u64,
+	sql:         [SQL_REQUEST_MAX_BYTES]u8,
+	sql_len:     int,
+	table_index: int,
+	sort_column: int,
 	sort_direction: Sort_Direction,
 	generation:     i64,
 }
 
 Worker_Result :: struct {
-	kind:            Result_Kind,
-	serial:          u64,
-	has_snapshot:    bool, // True only when worker wrote snapshots[snapshot_index] and awaits UI ack.
-	snapshot_index:  int,  // 0 or 1 in double-buffered Result_Snapshot array.
-	problem:         Problem_Kind,
-	detail:          [DIAGNOSTIC_DETAIL_BYTES]u8,
-	detail_len:      int,
-	error_offset:    i32,
+	kind:         Result_Kind,
+	serial:       u64,
+	has_snapshot: bool, // True only when worker wrote snapshots[snapshot_index] and awaits UI ack.
+	snapshot_index: int, // 0 or 1 in double-buffered Result_Snapshot array.
+	problem:        Problem_Kind,
+	detail:         [DIAGNOSTIC_DETAIL_BYTES]u8,
+	detail_len:     int,
+	error_offset:   i32,
 	store_connected: bool,
 	read_only:       bool,
 	engine_ready:    bool,
@@ -69,7 +69,7 @@ Worker_Result :: struct {
 	versions:        [VERSION_LIST_CAPACITY]Version_Entry,
 }
 
-Ring_Queue :: struct($T: typeid) {
+Ring_Queue :: struct ($T: typeid) {
 	items: [QUEUE_CAPACITY]T,
 	head:  int,
 	tail:  int,
@@ -81,7 +81,7 @@ queue_push :: proc "contextless" (q: ^Ring_Queue($T), item: ^T) -> bool {
 		return false
 	}
 	q.items[q.tail] = item^
-	q.tail = (q.tail + 1) % QUEUE_CAPACITY
+	q.tail   = (q.tail + 1) % QUEUE_CAPACITY
 	q.count += 1
 	return true
 }
@@ -90,8 +90,8 @@ queue_pop :: proc "contextless" (q: ^Ring_Queue($T), out: ^T) -> bool {
 	if q.count <= 0 {
 		return false
 	}
-	out^ = q.items[q.head]
-	q.head = (q.head + 1) % QUEUE_CAPACITY
+	out^     = q.items[q.head]
+	q.head   = (q.head + 1) % QUEUE_CAPACITY
 	q.count -= 1
 	return true
 }
@@ -130,7 +130,7 @@ worker_sync_dirty_pages :: proc "contextless" (
 	}
 	err: errors.Error_Record
 	total_ranges := 0
-	outcome := bridge.dirty_ranges(bridge.user_data, scratch.ranges[:], &total_ranges, &err)
+	outcome      := bridge.dirty_ranges(bridge.user_data, scratch.ranges[:], &total_ranges, &err)
 	if outcome != .Succeeded {
 		return 0, 0, false
 	}
@@ -140,7 +140,8 @@ worker_sync_dirty_pages :: proc "contextless" (
 
 	// Write every dirty range clamped strictly to [0, new_size].
 	count := min(total_ranges, len(scratch.ranges))
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		r := scratch.ranges[i]
 		if r.byte_offset >= new_size || r.byte_length == 0 {
 			continue
@@ -162,6 +163,7 @@ worker_sync_dirty_pages :: proc "contextless" (
 			return 0, ranges_written, false
 		}
 		STRIP :: u64(65536)
+
 		for offset := u64(0); offset < new_size; offset += STRIP {
 			end := min(offset + STRIP, new_size)
 			if !sync.write_range(sync.user_data, offset, db_bytes[offset:end]) {
@@ -295,7 +297,7 @@ worker_execute_and_sync :: proc "contextless" (
 		if !sync_ok {
 			return .Succeeded, .Store_Write_Refused, -1, 0, 0
 		}
-		db_size^ = new_size
+		db_size^      = new_size
 		committed_gen = gen
 	} else {
 		db_size^ = new_size
@@ -350,16 +352,17 @@ worker_refresh_schema :: proc "contextless" (
 	snap.table_count = 0
 	if col_count >= 2 {
 		rows := min(cell_count / col_count, SNAPSHOT_MAX_TABLES)
-		for r in 0 ..< rows {
+
+		for r in 0..<rows {
 			name_cell := scratch.cells[r * col_count + 0]
 			type_cell := scratch.cells[r * col_count + 1]
-			ns := int(name_cell.payload_offset)
-			nl := int(name_cell.payload_length)
+			ns        := int(name_cell.payload_offset)
+			nl        := int(name_cell.payload_length)
 			if ns < 0 || nl <= 0 || ns + nl > pay_count {
 				continue
 			}
-			entry := &snap.tables[snap.table_count]
-			entry^ = {}
+			entry  := &snap.tables[snap.table_count]
+			entry^  = {}
 			n_copy := min(nl, SQLITE_COLUMN_NAME_BYTES)
 			copy(entry.name[:n_copy], scratch.payload[ns:][:n_copy])
 			entry.name_len = u8(n_copy)
@@ -373,7 +376,7 @@ worker_refresh_schema :: proc "contextless" (
 	}
 
 	if snap.table_count == 0 {
-		snap.selected_table = -1
+		snap.selected_table      = -1
 		snap.schema_column_count = 0
 		return true
 	}
@@ -383,7 +386,7 @@ worker_refresh_schema :: proc "contextless" (
 
 	// Fetch column metadata for the selected table via escaped PRAGMA table_info.
 	pragma_buf: [SQL_IDENTIFIER_MAX_BYTES * 2 + 40]u8
-	pragma_sql, pragma_ok := format_table_info_sql(snapshot_table_name(snap, snap.selected_table), pragma_buf[:])
+	pragma_sql, pragma_ok   := format_table_info_sql(snapshot_table_name(snap, snap.selected_table), pragma_buf[:])
 	snap.schema_column_count = 0
 	if !pragma_ok {
 		return true
@@ -407,27 +410,28 @@ worker_refresh_schema :: proc "contextless" (
 	// PRAGMA table_info returns: cid(0), name(1), type(2), notnull(3), dflt_value(4), pk(5).
 	if p_outcome == .Succeeded && col_count >= 6 {
 		rows := min(cell_count / col_count, SNAPSHOT_MAX_SCHEMA_COLUMNS)
-		for r in 0 ..< rows {
-			name_cell := scratch.cells[r * col_count + 1]
-			type_cell := scratch.cells[r * col_count + 2]
+
+		for r in 0..<rows {
+			name_cell    := scratch.cells[r * col_count + 1]
+			type_cell    := scratch.cells[r * col_count + 2]
 			notnull_cell := scratch.cells[r * col_count + 3]
-			pk_cell := scratch.cells[r * col_count + 5]
-			ns, nl := int(name_cell.payload_offset), int(name_cell.payload_length)
+			pk_cell      := scratch.cells[r * col_count + 5]
+			ns, nl       := int(name_cell.payload_offset), int(name_cell.payload_length)
 			if ns < 0 || nl <= 0 || ns + nl > pay_count {
 				continue
 			}
-			sc := &snap.schema_columns[snap.schema_column_count]
-			sc^ = {}
+			sc     := &snap.schema_columns[snap.schema_column_count]
+			sc^     = {}
 			n_copy := min(nl, SQLITE_COLUMN_NAME_BYTES)
 			copy(sc.name[:n_copy], scratch.payload[ns:][:n_copy])
 			sc.name_len = u8(n_copy)
-			ts, tl := int(type_cell.payload_offset), int(type_cell.payload_length)
+			ts, tl     := int(type_cell.payload_offset), int(type_cell.payload_length)
 			if ts >= 0 && tl > 0 && ts + tl <= pay_count {
 				t_copy := min(tl, len(sc.type_name))
 				copy(sc.type_name[:t_copy], scratch.payload[ts:][:t_copy])
 				sc.type_len = u8(t_copy)
 			}
-			sc.not_null = notnull_cell.integer_or_bits != 0
+			sc.not_null    = notnull_cell.integer_or_bits != 0
 			sc.primary_key = pk_cell.integer_or_bits != 0
 			snap.schema_column_count += 1
 		}

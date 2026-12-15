@@ -39,10 +39,10 @@ MOUSE_EXPLORER_ZERO_BITS :: 0xC0
 
 // The state of the packets of one mouse.
 Mouse_Decoder :: struct {
-	protocol: Mouse_Protocol,
-	bytes:    [MOUSE_PACKET_BYTES_WITH_WHEEL]u8, // The bytes of the packet that is not whole yet.
-	count:    int, // The bytes of `bytes` in use.
-	resyncs:  u64, // The packets whose fourth byte was not a count of notches: the start was a wrong byte.
+	protocol:  Mouse_Protocol,
+	bytes:     [MOUSE_PACKET_BYTES_WITH_WHEEL]u8, // The bytes of the packet that is not whole yet.
+	count:     int, // The bytes of `bytes` in use.
+	resyncs:   u64, // The packets whose fourth byte was not a count of notches: the start was a wrong byte.
 	overflows: u64, // The packets that a move too fast for 9 bits made false, and that were dropped.
 }
 
@@ -60,7 +60,7 @@ mouse_protocol_of_identity :: proc "contextless" (identity: u8) -> Mouse_Protoco
 
 // mouse_packet_bytes gives the bytes of one packet of a protocol.
 mouse_packet_bytes :: proc "contextless" (protocol: Mouse_Protocol) -> int {
-	return protocol == .Standard ? MOUSE_PACKET_BYTES_STANDARD : MOUSE_PACKET_BYTES_WITH_WHEEL
+	return protocol == .Standard ?MOUSE_PACKET_BYTES_STANDARD: MOUSE_PACKET_BYTES_WITH_WHEEL
 }
 
 // mouse_wheel_of gives the notches of the fourth byte of a packet, toward
@@ -121,13 +121,13 @@ mouse_decoder_byte :: proc "contextless" (decoder: ^Mouse_Decoder, value: u8) ->
 		}
 	}
 	decoder.count = 0
-	first := decoder.bytes[0]
+	first        := decoder.bytes[0]
 	if first & (MOUSE_FIRST_BYTE_OVERFLOW_X | MOUSE_FIRST_BYTE_OVERFLOW_Y) != 0 {
 		decoder.overflows += 1
 		return {}, false
 	}
-	motion_x := i64(decoder.bytes[1]) - (first & MOUSE_FIRST_BYTE_SIGN_X != 0 ? MOUSE_MOTION_RANGE : 0)
-	motion_y := i64(decoder.bytes[2]) - (first & MOUSE_FIRST_BYTE_SIGN_Y != 0 ? MOUSE_MOTION_RANGE : 0)
+	motion_x := i64(decoder.bytes[1]) - (first & MOUSE_FIRST_BYTE_SIGN_X != 0 ?MOUSE_MOTION_RANGE: 0)
+	motion_y := i64(decoder.bytes[2]) - (first & MOUSE_FIRST_BYTE_SIGN_Y != 0 ?MOUSE_MOTION_RANGE: 0)
 	// The mouse counts y up; the screen counts it down.
 	return {motion_x = motion_x, motion_y = -motion_y, buttons = u64(first & MOUSE_FIRST_BYTE_BUTTONS), wheel = notches}, true
 }
@@ -138,9 +138,10 @@ mouse_decoder_byte :: proc "contextless" (decoder: ^Mouse_Decoder, value: u8) ->
 @(private = "file")
 mouse_decoder_start_again :: proc "contextless" (decoder: ^Mouse_Decoder) {
 	for {
-		for index in 1 ..< decoder.count {
+		for index in 1..<decoder.count {
 			decoder.bytes[index - 1] = decoder.bytes[index]
 		}
+
 		decoder.count -= 1
 		if decoder.count == 0 || decoder.bytes[0] & MOUSE_FIRST_BYTE_ALWAYS_SET != 0 {
 			return

@@ -19,36 +19,45 @@ op :: #import "modus:contract/operation"
 @(test)
 the_floors_of_a_start_list_come_before_any_size :: proc(t: ^testing.T) {
 	machine := u64(module.TEST_MACHINE_ROOT_PAGES)
-	floors := u64.[40_000, 30_000, 20_000, 10_000, 5_000, 1_000, 1]
+	floors  := u64.[40_000, 30_000, 20_000, 10_000, 5_000, 1_000, 1]
 	floor_sum: u64
 	list: [len(floors)]Start_Size
+
 	for floor, index in floors {
-		floor_sum += floor
+		floor_sum  += floor
 		list[index] = {floor = floor, size = budget_size(floor, max(u64), module.DEFAULT_GROWTH_FACTOR)}
 	}
+
 	size_sum: u64
+
 	for item in list {
 		size_sum += item.size
 	}
+
 	testing.expect(t, floor_sum <= machine && size_sum > machine, "the floors fit and the default sizes do not")
 
 	divided := list
 	testing.expect(t, start_list_sizes(divided[:], machine, 0))
 	divided_sum: u64
+
 	for item, index in divided {
 		testing.expect(t, item.size >= floors[index], "the process %d gets its floor")
 		testing.expect(t, item.size <= list[index].size, "the process %d gets no more than its size")
 		divided_sum += item.size
 	}
+
 	testing.expect(t, divided_sum <= machine, "the sizes fit in the pages of the starter")
 	testing.expect_value(t, divided[len(divided) - 1].size, floors[len(floors) - 1])
 
 	// The same list in the other order gives each process the same size.
 	reversed: [len(floors)]Start_Size
+
 	for item, index in list {
 		reversed[len(list) - 1 - index] = item
 	}
+
 	testing.expect(t, start_list_sizes(reversed[:], machine, 0))
+
 	for item, index in divided {
 		testing.expect(t, reversed[len(list) - 1 - index].size == item.size, "the process %d gets the same size in the other order")
 	}
@@ -56,9 +65,11 @@ the_floors_of_a_start_list_come_before_any_size :: proc(t: ^testing.T) {
 	// The floors at the pages exactly: each gets its floor and nothing more.
 	exact := list
 	testing.expect(t, start_list_sizes(exact[:], floor_sum, 0))
+
 	for item, index in exact {
 		testing.expect_value(t, item.size, floors[index])
 	}
+
 	// One page less: the list does not fit, and no size changes.
 	short := list
 	testing.expect(t, !start_list_sizes(short[:], floor_sum - 1, 0))
@@ -67,9 +78,11 @@ the_floors_of_a_start_list_come_before_any_size :: proc(t: ^testing.T) {
 	// spare pages kept, each process gets its floor.
 	kept := list
 	testing.expect(t, start_list_sizes(kept[:], machine, machine - floor_sum))
+
 	for item, index in kept {
 		testing.expect_value(t, item.size, floors[index])
 	}
+
 	// Sizes that fit are not touched.
 	roomy := list
 	testing.expect(t, start_list_sizes(roomy[:], size_sum, 0))
@@ -77,7 +90,7 @@ the_floors_of_a_start_list_come_before_any_size :: proc(t: ^testing.T) {
 	// An empty list fits in no page.
 	testing.expect(t, start_list_sizes(nil, 0, 0))
 	// Floors and sizes at the end of 64 bits do not wrap the sums.
-	huge := [2]Start_Size{{floor = max(u64), size = max(u64)}, {floor = max(u64), size = max(u64)}}
+	huge := [2]Start_Size {{floor = max(u64), size = max(u64)}, {floor = max(u64), size = max(u64)}}
 	testing.expect(t, !start_list_sizes(huge[:], max(u64), 0))
 }
 
@@ -164,8 +177,9 @@ the_share_of_a_plan_passes_its_border :: proc(t: ^testing.T) {
 		_, ok := module.budget_share_of_word(word)
 		testing.expect(t, !ok, "the share %d is taken")
 	}
+
 	least, least_ok := module.budget_share_of_word(module.LARGEST_BUDGET_SHARE_LEAST)
-	most, most_ok := module.budget_share_of_word(module.LARGEST_BUDGET_SHARE_MOST)
+	most, most_ok   := module.budget_share_of_word(module.LARGEST_BUDGET_SHARE_MOST)
 	testing.expect(t, least_ok && most_ok && least == 1 && most == 64)
 	whole := module.largest_budget_of_machine({pages = 200_000, threads = 1023}, least)
 	testing.expect_value(t, whole.pages, 200_000)
@@ -181,31 +195,33 @@ the_share_of_a_plan_passes_its_border :: proc(t: ^testing.T) {
 // one disk process gets half of it at most.
 @(test)
 the_disk_budgets_are_stated :: proc(t: ^testing.T) {
-	testing.expect_value(t, disk_process.PROCESSES_BUDGET, Budget_Amounts{pages = 32768, processes = 8, threads = 16})
-	testing.expect_value(t, disk_process.LARGEST_BUDGET, Budget_Amounts{pages = 16384, processes = 2, threads = 4})
+	testing.expect_value(t, disk_process.PROCESSES_BUDGET, Budget_Amounts {pages = 32768, processes = 8, threads = 16})
+	testing.expect_value(t, disk_process.LARGEST_BUDGET, Budget_Amounts {pages = 16384, processes = 2, threads = 4})
 	largest := disk_process.LARGEST_BUDGET
-	shared := disk_process.PROCESSES_BUDGET
+	shared  := disk_process.PROCESSES_BUDGET
 	testing.expect(t, largest.pages < shared.pages && largest.processes <= shared.processes && largest.threads <= shared.threads)
 	// The disk processes that the shared budget pays at one time, each at its
 	// largest: as many as its process slots, or fewer.
-	held := shared
+	held  := shared
 	count := 0
+
 	for {
 		if _, short := budget_first_short_part(largest, held); short {
 			break
 		}
-		held.pages -= largest.pages
+		held.pages     -= largest.pages
 		held.processes -= largest.processes
-		held.threads -= largest.threads
+		held.threads   -= largest.threads
 		count += 1
 	}
+
 	testing.expect(t, count >= 1 && u64(count) <= shared.processes, "a bounded count of disk processes runs at one time")
 }
 
 // The first part that a holder cannot pay: the part that a refusal names.
 @(test)
 budget_first_short_part_names_the_part :: proc(t: ^testing.T) {
-	needed := Budget_Amounts{pages = 4096, processes = 2, threads = 6}
+	needed      := Budget_Amounts {pages = 4096, processes = 2, threads = 6}
 	part, short := budget_first_short_part(needed, {pages = 4096, processes = 2, threads = 6})
 	testing.expect(t, !short, "a holder of exactly the amounts can pay")
 	part, short = budget_first_short_part(needed, {pages = 9000, processes = 1, threads = 2})
@@ -274,16 +290,20 @@ the_reserves_of_a_start_list_keep_each_divided_size :: proc(t: ^testing.T) {
 	testing.expect_value(t, start_list_reserved_pages(&reserves, "clock"), u64(0))
 	// The edges.
 	long_name: [size_of(Name)]u8
+
 	for &byte in long_name {
 		byte = 'a'
 	}
+
 	testing.expect(t, !start_list_reserve_add(&reserves, string(long_name[:]), 1))
 	testing.expect(t, start_list_reserve_add(&reserves, string(long_name[:size_of(Name) - 1]), 1))
 	reserves = {}
-	for index in 0 ..< len(reserves.rows) {
+
+	for index in 0..<len(reserves.rows) {
 		testing.expect(t, start_list_reserve_add(&reserves, "row", 1))
 		_ = index
 	}
+
 	testing.expect(t, !start_list_reserve_add(&reserves, "one more", 1), "a full table keeps nothing more")
 	reserves = {}
 	testing.expect(t, start_list_reserve_add(&reserves, "a", max(u64)) && start_list_reserve_add(&reserves, "b", 2))

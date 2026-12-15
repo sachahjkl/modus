@@ -58,7 +58,7 @@ put_ledger_age :: proc "contextless" (ledger: ^Put_Ledger, now_seconds: u64) {
 	window := now_seconds / PUT_WINDOW_SECONDS
 	if !ledger.started {
 		ledger.started = true
-		ledger.window = window
+		ledger.window  = window
 		return
 	}
 	if window <= ledger.window {
@@ -69,17 +69,18 @@ put_ledger_age :: proc "contextless" (ledger: ^Put_Ledger, now_seconds: u64) {
 	} else {
 		ledger.previous = {}
 	}
-	ledger.now = {}
+	ledger.now    = {}
 	ledger.window = window
 }
 
 @(private = "file")
 window_holds :: proc "contextless" (window: ^Put_Window, hash: blake3.Hash) -> bool {
-	for index in 0 ..< window.hash_count {
+	for index in 0..<window.hash_count {
 		if window.hashes[index] == hash {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -90,14 +91,17 @@ window_principal_find :: proc "contextless" (window: ^Put_Window, key: u64, crea
 			return &place
 		}
 	}
+
 	if !create {
 		return nil
 	}
+
 	for &place in window.principals {
 		if place.key == 0 {
 			return &place
 		}
 	}
+
 	return nil
 }
 
@@ -134,7 +138,7 @@ put_memory_preflight :: proc "contextless" (
 	}
 	put_ledger_age(ledger, now_seconds)
 	window := &ledger.now
-	key := principal + 1
+	key    := principal + 1
 	holder := window_principal_find(window, key, true)
 	if holder == nil || holder.count >= PUT_OBJECTS_PER_PRINCIPAL_MOST || window.hash_count >= len(window.hashes) {
 		return {}, .Put_Quota_Reached
@@ -166,7 +170,7 @@ put_memory_commit :: proc "contextless" (
 	if window_holds(window, hash) {
 		return .None
 	}
-	key := principal + 1
+	key    := principal + 1
 	holder := window_principal_find(window, key, true)
 	if holder == nil || holder.count >= PUT_OBJECTS_PER_PRINCIPAL_MOST || window.hash_count >= len(window.hashes) {
 		return .Put_Quota_Reached
@@ -174,7 +178,7 @@ put_memory_commit :: proc "contextless" (
 	if size > PUT_BYTES_PER_PRINCIPAL_MOST || holder.bytes > PUT_BYTES_PER_PRINCIPAL_MOST - size {
 		return .Put_Quota_Reached
 	}
-	holder.key = key
+	holder.key    = key
 	holder.count += 1
 	holder.bytes += size
 	window.hashes[window.hash_count] = hash
@@ -211,8 +215,8 @@ put_object :: proc "contextless" (state: ^Recipes_State, ledger: ^Put_Ledger, pr
 	size := u64(len(bytes))
 	put_ledger_age(ledger, now_seconds)
 	window := &ledger.now
-	key := principal + 1
-	known := window_holds(window, hash)
+	key    := principal + 1
+	known  := window_holds(window, hash)
 	holder := window_principal_find(window, key, !known)
 	if !known {
 		if holder == nil || holder.count >= PUT_OBJECTS_PER_PRINCIPAL_MOST || window.hash_count >= len(window.hashes) {
@@ -230,7 +234,7 @@ put_object :: proc "contextless" (state: ^Recipes_State, ledger: ^Put_Ledger, pr
 		return {}, .Store_Failed
 	}
 	if !known {
-		holder.key = key
+		holder.key    = key
 		holder.count += 1
 		holder.bytes += size
 		window.hashes[window.hash_count] = hash

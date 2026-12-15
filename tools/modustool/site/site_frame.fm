@@ -67,30 +67,30 @@ Site_Section :: enum {
 }
 
 site_section_titles := [Site_Section]string {
-	.Home      = "Home",
-	.Try       = "Try",
-	.Docs      = "Docs",
-	.Guides    = "Guides",
+	.Home = "Home",
+	.Try = "Try",
+	.Docs = "Docs",
+	.Guides = "Guides",
 	.Reference = "Reference",
-	.Status    = "Status",
-	.News      = "News",
-	.Releases  = "Releases",
-	.Roadmap   = "Roadmap",
-	.Gallery   = "Gallery",
+	.Status = "Status",
+	.News = "News",
+	.Releases = "Releases",
+	.Roadmap = "Roadmap",
+	.Gallery = "Gallery",
 }
 
 // The folder of the page of each section; "" is the root of the site.
 site_section_folders := [Site_Section]string {
-	.Home      = "",
-	.Try       = SITE_TRY_FOLDER,
-	.Docs      = SITE_DOCS_FOLDER,
-	.Guides    = SITE_GUIDE_FOLDER,
+	.Home = "",
+	.Try = SITE_TRY_FOLDER,
+	.Docs = SITE_DOCS_FOLDER,
+	.Guides = SITE_GUIDE_FOLDER,
 	.Reference = SITE_REFERENCE_FOLDER,
-	.Status    = SITE_STATUS_FOLDER,
-	.News      = SITE_NEWS_FOLDER,
-	.Releases  = SITE_RELEASES_FOLDER,
-	.Roadmap   = SITE_ROADMAP_FOLDER,
-	.Gallery   = SITE_GALLERY_FOLDER,
+	.Status = SITE_STATUS_FOLDER,
+	.News = SITE_NEWS_FOLDER,
+	.Releases = SITE_RELEASES_FOLDER,
+	.Roadmap = SITE_ROADMAP_FOLDER,
+	.Gallery = SITE_GALLERY_FOLDER,
 }
 
 // The section above each section: the breadcrumbs follow it, and the bar
@@ -98,16 +98,16 @@ site_section_folders := [Site_Section]string {
 // section of its own: it reports the state of the properties, not how the
 // system works.
 site_section_parents := [Site_Section]Site_Section {
-	.Home      = .Home,
-	.Try       = .Home,
-	.Docs      = .Home,
-	.Guides    = .Docs,
+	.Home = .Home,
+	.Try = .Home,
+	.Docs = .Home,
+	.Guides = .Docs,
 	.Reference = .Docs,
-	.Status    = .Home,
-	.News      = .Home,
-	.Releases  = .Home,
-	.Roadmap   = .Home,
-	.Gallery   = .Home,
+	.Status = .Home,
+	.News = .Home,
+	.Releases = .Home,
+	.Roadmap = .Home,
+	.Gallery = .Home,
 }
 
 // site_section_page gives the file of the page of a section.
@@ -135,9 +135,11 @@ site_section_in_bar :: proc(section: Site_Section) -> bool {
 // docs for a guide or a page of the reference.
 site_bar_section :: proc(section: Site_Section) -> Site_Section {
 	current := section
+
 	for current != .Home && site_section_parents[current] != .Home {
 		current = site_section_parents[current]
 	}
+
 	return current
 }
 
@@ -147,21 +149,21 @@ Site_Crumb :: struct {
 }
 
 Site_Page :: struct {
-	path:           string, // The file, from the root of the site: "docs/guides/NETWORK/index.html" (site_page_file).
-	title:          string, // The title of the page; the <title> adds the name of the system.
-	description:    string, // One or two sentences, at most SITE_DESCRIPTION_LIMIT bytes.
-	section:        Site_Section,
-	crumbs:         []Site_Crumb, // The pages above it, from the home.
-	body:           string, // The HTML of the content, from its h1.
-	sources:        []string, // The files of the repository that the page comes from.
-	is_index:       bool, // An index page: it lists the pages of its folder (the home, the docs, the guides, the reference, the modules).
-	layout:         Site_Layout, // Stated by the writer of the page: one centred column, or the three columns of the documentation.
+	path:        string, // The file, from the root of the site: "docs/guides/NETWORK/index.html" (site_page_file).
+	title:       string, // The title of the page; the <title> adds the name of the system.
+	description: string, // One or two sentences, at most SITE_DESCRIPTION_LIMIT bytes.
+	section:     Site_Section,
+	crumbs:      []Site_Crumb, // The pages above it, from the home.
+	body:        string, // The HTML of the content, from its h1.
+	sources:     []string, // The files of the repository that the page comes from.
+	is_index:    bool, // An index page: it lists the pages of its folder (the home, the docs, the guides, the reference, the modules).
+	layout:      Site_Layout, // Stated by the writer of the page: one centred column, or the three columns of the documentation.
 	// The page holds its own search field (the home of the docs), so the
 	// bar has none: a page has one search field.
 	search_in_page: bool,
 	// A script of this page alone, a file of the site, or "". The page is
 	// whole without it.
-	script:         string,
+	script: string,
 }
 
 // A guide: a document of docs/ as a page.
@@ -175,80 +177,81 @@ Site_Guide :: struct {
 }
 
 Site :: struct {
-	address:                      string,
-	output_folder:                string, // Directory where site_write_file writes; defaults to SITE_FOLDER.
-	author:                       string, // The holder of the line "Copyright" of LICENSE, or "".
-	commit:                       string, // "" when the tool cannot read it.
-	release:                      string,
-	release_public_key:           string, // The public key of the release signing key in base64url, or "" when the repository holds none (site_download.fm).
+	address:       string,
+	output_folder: string, // Directory where site_write_file writes; defaults to SITE_FOLDER.
+	author:        string, // The holder of the line "Copyright" of LICENSE, or "".
+	commit:        string, // "" when the tool cannot read it.
+	release:       string,
+	release_public_key: string, // The public key of the release signing key in base64url, or "" when the repository holds none (site_download.fm).
 	firmware_certificate_present: bool, // The repository holds the certificate of the firmware signing key of the publisher (site_download.fm).
-	build_time:                   string,
-	commands:                     []foundation.Command, // The table of the commands of the tool, which the command package gives.
-	documents:                    collections.Map(string, string), // A Markdown file ("docs/NETWORK.md" and "NETWORK.md") to its page.
-	glossary:                     build.Glossary, // The folder docs/glossary, as glossary_read gives it.
-	terms:                        []Site_Term,
-	terms_by_first_byte:          [256][]int, // Indices into terms (excluding second_of_name), bucketed by lowercased first byte.
-	terms_index_data:             rawptr,     // raw_data(terms) when terms_by_first_byte was built.
-	terms_index_count:            int,        // len(terms) when terms_by_first_byte was built.
-	not_rendered:                 collections.Array(string),
-	copies:                       collections.Map(string, string), // A path in the site to the file of the repository that it copies.
-	files:                        collections.Map(string, int), // Each file of the site that is not a page, with its bytes.
-	picture_sizes:                collections.Map(string, [2]int), // Each PNG file of the site, with its width and its height.
-	pages:                        collections.Array(Site_Page),
-	guides:                       collections.Array(Site_Guide),
-	principles:                   Site_Principles,
-	readme:                       Site_Readme,
-	changelog:                    checks.Changelog,
-	measured:                     []Site_Measured,
-	measure_record:               Site_Measure_Record, // The measure record of the work tree.
-	measure_history:              []checks.Measure_History_Release, // The measure record of each release, oldest first (measure_history.fm).
-	boot_stages:                  []Site_Boot_Stage, // The stages of the start that the home shows.
-	boot_source:                  Site_Measure_Source,
-	gallery:                      []Site_Gallery_Picture, // The pictures of the table of the gallery (site_gallery.fm); the home shows a few of them.
-	boot_image:                   []Site_Image_Entry,
-	licenses:                     Site_Licenses,
-	reference:                    Site_Reference,
-	code_links:                   collections.Map(string, string), // The text of a code span to the row of a reference table that it names.
-	tile_rules:                   string, // The rules of the style sheet for the tiles of the boot image on the home.
-	news:                         []Site_News, // Newest first.
-	roadmap:                      checks.Roadmap, // ROADMAP.md, as roadmap_read gives it.
-	redirects:                    collections.Map(string, string), // The HTML of each redirect page, by its old path.
-	redirect_counts:              [Site_Address_Generation]int, // The redirect pages of each generation of old addresses.
-	reference_entries:            []Site_Reference_Entry, // The pages of the reference, in the order of its index: the tree lists them.
-	file_versions:                collections.Map(string, string), // The version of the bytes of each file of SITE_VERSIONED_FILES that the command wrote.
-	symbol_count:                 int, // The documented symbols of the pages.
-	symbols_without_description:  int, // The symbols whose source has no comment.
-	types:                        collections.Array(Site_Type), // Each type that a page can show (docs/SITE.md, "The types").
-	type_keys:                    collections.Map(string, int), // The key of each type ("operation.Fault_Record") to its place in types.
-	type_ids:                     collections.Map(string, int), // The id of each type on the page of the types to its place in types.
+	build_time: string,
+	commands:   []foundation.Command, // The table of the commands of the tool, which the command package gives.
+	documents:  collections.Map(string, string), // A Markdown file ("docs/NETWORK.md" and "NETWORK.md") to its page.
+	glossary:   build.Glossary, // The folder docs/glossary, as glossary_read gives it.
+	terms:      []Site_Term,
+	terms_by_first_byte: [256][]int, // Indices into terms (excluding second_of_name), bucketed by lowercased first byte.
+	terms_index_data:    rawptr, // raw_data(terms) when terms_by_first_byte was built.
+	terms_index_count:   int, // len(terms) when terms_by_first_byte was built.
+	not_rendered:        collections.Array(string),
+	copies:        collections.Map(string, string), // A path in the site to the file of the repository that it copies.
+	files:         collections.Map(string, int), // Each file of the site that is not a page, with its bytes.
+	picture_sizes: collections.Map(string, [2]int), // Each PNG file of the site, with its width and its height.
+	pages:         collections.Array(Site_Page),
+	guides:        collections.Array(Site_Guide),
+	principles:    Site_Principles,
+	readme:        Site_Readme,
+	changelog:     checks.Changelog,
+	measured:      []Site_Measured,
+	measure_record:  Site_Measure_Record, // The measure record of the work tree.
+	measure_history: []checks.Measure_History_Release, // The measure record of each release, oldest first (measure_history.fm).
+	boot_stages:     []Site_Boot_Stage, // The stages of the start that the home shows.
+	boot_source:     Site_Measure_Source,
+	gallery:         []Site_Gallery_Picture, // The pictures of the table of the gallery (site_gallery.fm); the home shows a few of them.
+	boot_image:      []Site_Image_Entry,
+	licenses:        Site_Licenses,
+	reference:       Site_Reference,
+	code_links:      collections.Map(string, string), // The text of a code span to the row of a reference table that it names.
+	tile_rules:      string, // The rules of the style sheet for the tiles of the boot image on the home.
+	news:      []Site_News, // Newest first.
+	roadmap:   checks.Roadmap, // ROADMAP.md, as roadmap_read gives it.
+	redirects: collections.Map(string, string), // The HTML of each redirect page, by its old path.
+	redirect_counts:   [Site_Address_Generation]int, // The redirect pages of each generation of old addresses.
+	reference_entries: []Site_Reference_Entry, // The pages of the reference, in the order of its index: the tree lists them.
+	file_versions:     collections.Map(string, string), // The version of the bytes of each file of SITE_VERSIONED_FILES that the command wrote.
+	symbol_count:      int, // The documented symbols of the pages.
+	symbols_without_description: int, // The symbols whose source has no comment.
+	types:     collections.Array(Site_Type), // Each type that a page can show (docs/SITE.md, "The types").
+	type_keys: collections.Map(string, int), // The key of each type ("operation.Fault_Record") to its place in types.
+	type_ids:  collections.Map(string, int), // The id of each type on the page of the types to its place in types.
 	type_names_without_card:      int, // The places where a page shows a type that has no card: its name is plain.
 	code_blocks_not_colored:      int, // The blocks of Odin that the tokenizer refused: written plain.
 	first_code_block_not_colored: string, // The place of the first of them, or "".
 	// Each pointer to a document that a page shows, by its document and its
 	// labels: whether each label found its heading (docs/SITE.md, "The
 	// references to documents").
-	document_references:          collections.Map(string, bool),
-	document_outlines:            collections.Map(string, Site_Document_Outline), // The title and the headings of each document that the site reads from its file.
-	document_headings_pending:    bool, // While the guides are read for their headings only: no reference is counted.
-	declarations:                 build.Declaration_Index, // Each declaration of the sources of the system (docs/SITE.md, "The declarations of the sources").
-	declaration_spans:            Site_Declaration_Span_Counts, // What became of the code spans that have the form of a name.
-	byte_layouts:                 collections.Map(string, Byte_Layout), // Each byte layout that a fence of a guide can name (docs/SITE.md, "The byte layouts").
-	byte_layout_problems:         collections.Array(string), // The faults of the fences of byte layouts: each one stops the command.
-	diagram_problems:             collections.Array(string), // The diagrams of the guides that the tool cannot draw: each one stops the command.
+	document_references:       collections.Map(string, bool),
+	document_outlines:         collections.Map(string, Site_Document_Outline), // The title and the headings of each document that the site reads from its file.
+	document_headings_pending: bool, // While the guides are read for their headings only: no reference is counted.
+	declarations:         build.Declaration_Index, // Each declaration of the sources of the system (docs/SITE.md, "The declarations of the sources").
+	declaration_spans:    Site_Declaration_Span_Counts, // What became of the code spans that have the form of a name.
+	byte_layouts:         collections.Map(string, Byte_Layout), // Each byte layout that a fence of a guide can name (docs/SITE.md, "The byte layouts").
+	byte_layout_problems: collections.Array(string), // The faults of the fences of byte layouts: each one stops the command.
+	diagram_problems:     collections.Array(string), // The diagrams of the guides that the tool cannot draw: each one stops the command.
 }
 
 // run_site is the command `site`. commands is the table of the commands of
 // the tool, for the page of the commands.
 run_site :: proc(args: []string, commands: []foundation.Command) -> int {
-	address := SITE_ADDRESS
+	address       := SITE_ADDRESS
 	output_folder := SITE_FOLDER
-	index := 0
+	index         := 0
+
 	for index < len(args) {
 		arg := args[index]
 		switch {
 		case arg == "--address" && index + 1 < len(args) && (rt.str_has_prefix(args[index + 1], "https://") || rt.str_has_prefix(args[index + 1], "http://")):
 			address = rt.str_trim_suffix(args[index + 1], "/")
-			index += 2
+			index  += 2
 		case rt.str_has_prefix(arg, "--address="):
 			val := arg[len("--address="):]
 			if !rt.str_has_prefix(val, "https://") && !rt.str_has_prefix(val, "http://") {
@@ -256,19 +259,20 @@ run_site :: proc(args: []string, commands: []foundation.Command) -> int {
 				return foundation.EXIT_USAGE
 			}
 			address = rt.str_trim_suffix(val, "/")
-			index += 1
+			index  += 1
 		case arg == "--out" && index + 1 < len(args) && args[index + 1] != "":
 			output_folder = args[index + 1]
-			index += 2
+			index        += 2
 		case rt.str_has_prefix(arg, "--out=") && len(arg) > len("--out="):
 			output_folder = arg[len("--out="):]
-			index += 1
+			index        += 1
 		case:
 			rt.err_str("modustool: site [--address https://<host>/<path>] [--out <folder>]\n")
 			return foundation.EXIT_USAGE
 		}
 	}
-	return site_build_to_folder(output_folder, address, commands) ? 0 : foundation.EXIT_FAILURE
+
+	return site_build_to_folder(output_folder, address, commands) ?0: foundation.EXIT_FAILURE
 }
 
 // site_relative gives the link from one page to a path of the site: as many
@@ -279,11 +283,13 @@ site_relative :: proc(from_page, target: string) -> string {
 	if rt.str_has_prefix(target, "#") {
 		return target
 	}
-	depth := rt.str_count(from_page, "/")
+	depth   := rt.str_count(from_page, "/")
 	builder := rt.sb_make()
-	for _ in 0 ..< depth {
+
+	for _ in 0..<depth {
 		rt.sb_write(&builder, "../")
 	}
+
 	rt.sb_write(&builder, target)
 	return rt.sb_str(&builder)
 }
@@ -338,7 +344,7 @@ Site_Address_Generation :: enum {
 }
 
 site_address_generation_names := [Site_Address_Generation]string {
-	.Html_Files          = "of the .html files",
+	.Html_Files = "of the .html files",
 	.Folders_Before_Docs = "of the folders before " + SITE_DOCS_FOLDER + "/",
 }
 
@@ -365,10 +371,10 @@ site_old_page_paths :: proc(page: Site_Page) -> []Site_Old_Path {
 	folder_before_docs := folder
 	if rt.str_has_prefix(folder, SITE_DOCS_FOLDER + "/") {
 		folder_before_docs = folder[len(SITE_DOCS_FOLDER + "/"):]
-		rt.arr_push(&paths, Site_Old_Path{path = site_page_file(folder_before_docs), generation = .Folders_Before_Docs})
+		rt.arr_push(&paths, Site_Old_Path {path = site_page_file(folder_before_docs), generation = .Folders_Before_Docs})
 	}
 	if !page.is_index {
-		rt.arr_push(&paths, Site_Old_Path{path = foundation.join(folder_before_docs, ".html"), generation = .Html_Files})
+		rt.arr_push(&paths, Site_Old_Path {path = foundation.join(folder_before_docs, ".html"), generation = .Html_Files})
 	}
 	return rt.arr_slice(&paths)
 }
@@ -379,7 +385,7 @@ site_old_page_paths :: proc(page: Site_Page) -> []Site_Old_Path {
 // a search engine moves what it knows to it. It is not indexed.
 site_redirect_html :: proc(site: ^Site, old_path: string, page: Site_Page) -> string {
 	link := site_page_link(site, old_path, page.path)
-	b := rt.sb_make()
+	b    := rt.sb_make()
 	rt.sb_write(&b, "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>")
 	foundation.html_escape(&b, page.title)
 	rt.sb_write(&b, " - " + SITE_SYSTEM_NAME + "</title>\n<meta name=\"robots\" content=\"noindex\">\n")
@@ -402,10 +408,11 @@ site_redirect_html :: proc(site: ^Site, old_path: string, page: Site_Page) -> st
 // straight to the page of today: a redirect never names another redirect.
 // It gives the problems of the table: two pages with one old path.
 site_redirects_make :: proc(site: ^Site) -> []string {
-	problems := rt.arr_make(string)
+	problems      := rt.arr_make(string)
 	site.redirects = rt.map_str_make(string)
 	site.redirect_counts = {}
 	owners := rt.map_str_make(string)
+
 	for page in rt.arr_slice(&site.pages) {
 		for old in site_old_page_paths(page) {
 			if owner, taken := rt.map_str_get(&owners, old.path); taken {
@@ -417,6 +424,7 @@ site_redirects_make :: proc(site: ^Site) -> []string {
 			site.redirect_counts[old.generation] += 1
 		}
 	}
+
 	return rt.arr_slice(&problems)
 }
 
@@ -426,53 +434,60 @@ site_redirects_make :: proc(site: ^Site) -> []string {
 // redirect page.
 site_check_redirects :: proc(redirects: collections.Map(string, string), written: collections.Map(string, string), files: collections.Map(string, int), has_address: bool) -> []string {
 	redirects_map := redirects
-	written_map := written
-	files_map := files
-	problems := rt.arr_make(string)
+	written_map   := written
+	files_map     := files
+	problems      := rt.arr_make(string)
 	ids := rt.map_str_make(collections.Map(string, bool))
+
 	for entry in written_map.entries {
 		if entry.state != .Occupied {
 			continue
 		}
 		page_ids := rt.map_str_make(bool)
+
 		for id in site_attribute_values(entry.value, "id=\"") {
 			rt.map_str_set(&page_ids, id, true)
 		}
+
 		rt.map_str_set(&ids, entry.key, page_ids)
 	}
+
 	for entry in redirects_map.entries {
 		if entry.state != .Occupied {
 			continue
 		}
 		old_path := entry.key
-		html := entry.value
-		is_page := rt.map_str_has(&written_map, old_path)
-		is_file := rt.map_str_has(&files_map, old_path)
+		html     := entry.value
+		is_page  := rt.map_str_has(&written_map, old_path)
+		is_file  := rt.map_str_has(&files_map, old_path)
 		if is_page || is_file {
 			rt.arr_push(&problems, foundation.join(old_path, ": a redirect page has the path of a page or a file of the site"))
 			continue
 		}
 		folder := old_path[:max(rt.str_last_index_byte(old_path, '/'), 0)]
-		start := rt.str_index(html, SITE_REFRESH_OPEN)
+		start  := rt.str_index(html, SITE_REFRESH_OPEN)
 		if start < 0 {
 			rt.arr_push(&problems, foundation.join(old_path, ": a redirect page with no refresh"))
 			continue
 		}
-		rest := html[start + len(SITE_REFRESH_OPEN):]
-		end := rt.str_index_byte(rest, '"')
-		refresh := end >= 0 ? site_html_unescape(rest[:end]) : "\x00"
-		links := rt.arr_make(string)
+		rest    := html[start + len(SITE_REFRESH_OPEN):]
+		end     := rt.str_index_byte(rest, '"')
+		refresh := end >= 0 ?site_html_unescape(rest[:end]): "\x00"
+		links   := rt.arr_make(string)
 		rt.arr_push(&links, refresh)
+
 		for value in site_attribute_values(html, "href=\"") {
 			if rt.str_has_prefix(value, "https://") || rt.str_has_prefix(value, "http://") {
 				continue // The canonical address: site_page_address of the same page as the refresh.
 			}
 			rt.arr_push(&links, site_html_unescape(value))
 		}
+
 		links_slice := rt.arr_slice(&links)
 		if len(links_slice) < 2 {
 			rt.arr_push(&problems, foundation.join(old_path, ": a redirect page with no visible link"))
 		}
+
 		for value in links_slice {
 			target, problem := site_link_target(old_path, folder, value, &written_map, &files_map, &ids, has_address)
 			if problem == "" {
@@ -487,13 +502,14 @@ site_check_redirects :: proc(redirects: collections.Map(string, string), written
 			}
 		}
 	}
+
 	return rt.arr_slice(&problems)
 }
 
 // site_repository_file gives the address of a file of the repository at the
 // commit of the build, or on master when the commit is not known.
 site_repository_file :: proc(site: ^Site, path: string) -> string {
-	at := site.commit != "" ? site.commit : "master"
+	at := site.commit != "" ?site.commit: "master"
 	return foundation.join(checks.REPOSITORY_ADDRESS, "/blob/", at, "/", path)
 }
 
@@ -501,8 +517,8 @@ site_repository_file :: proc(site: ^Site, path: string) -> string {
 // cut at a space, with no Markdown marks.
 site_description_cut :: proc(text: string) -> string {
 	plain := rt.str_remove_all(text, "`")
-	plain = rt.str_remove_all(plain, "**")
-	plain = rt.str_trim_space(plain)
+	plain  = rt.str_remove_all(plain, "**")
+	plain  = rt.str_trim_space(plain)
 	if len(plain) <= SITE_DESCRIPTION_LIMIT {
 		return plain
 	}
@@ -527,13 +543,15 @@ site_term_longer :: proc(a, b: Site_Term) -> bool {
 site_glossary_terms :: proc(glossary: build.Glossary) -> []Site_Term {
 	terms := rt.arr_make(Site_Term)
 	names := rt.map_str_make(bool)
+
 	for term in build.glossary_terms_in_order(glossary) {
 		if len(term.name) < 3 {
 			continue
 		}
-		rt.arr_push(&terms, Site_Term{name = term.name, id = term.id, definition = term.definition, page = site_glossary_group_page(term.group_id), second_of_name = rt.map_str_has(&names, term.name)})
+		rt.arr_push(&terms, Site_Term {name = term.name, id = term.id, definition = term.definition, page = site_glossary_group_page(term.group_id), second_of_name = rt.map_str_has(&names, term.name)})
 		rt.map_str_set(&names, term.name, true)
 	}
+
 	terms_slice := rt.arr_slice(&terms)
 	if len(terms_slice) > 1 {
 		sort.in_place_merge_sort(terms_slice, site_term_longer)
@@ -550,8 +568,8 @@ SITE_MAKER_PICTURE :: "froment_software.png"
 
 // site_write_file writes one file of the site, and records it.
 site_write_file :: proc(site: ^Site, path: string, data: []u8) -> bool {
-	folder_root := site.output_folder != "" ? site.output_folder : SITE_FOLDER
-	target := foundation.join(folder_root, "/", path)
+	folder_root := site.output_folder != "" ?site.output_folder: SITE_FOLDER
+	target      := foundation.join(folder_root, "/", path)
 	if folder := rt.str_last_index_byte(target, '/'); folder > 0 {
 		foundation.make_folder(target[:folder]) or_return
 	}
@@ -561,13 +579,15 @@ site_write_file :: proc(site: ^Site, path: string, data: []u8) -> bool {
 	}
 	rt.map_str_set(&site.files, path, len(data))
 	versioned := SITE_VERSIONED_FILES
+
 	for file in versioned {
 		if file == path {
 			rt.map_str_set(&site.file_versions, path, site_bytes_version(data))
 		}
 	}
+
 	if width, height, is_png := foundation.png_size(data); is_png {
-		rt.map_str_set(&site.picture_sizes, path, [2]int{width, height})
+		rt.map_str_set(&site.picture_sizes, path, [2]int {width, height})
 	}
 	return true
 }
@@ -578,40 +598,42 @@ site_build :: proc(address: string, commands: []foundation.Command) -> bool {
 
 site_build_to_folder :: proc(output_folder: string, address: string, commands: []foundation.Command) -> bool {
 	site: Site
-	site.address = address
-	site.output_folder = output_folder != "" ? output_folder : SITE_FOLDER
-	site.commands = commands
-	site.documents = rt.map_str_make(string)
-	site.not_rendered = rt.arr_make(string)
-	site.copies = rt.map_str_make(string)
-	site.files = rt.map_str_make(int)
+	site.address       = address
+	site.output_folder = output_folder != "" ?output_folder: SITE_FOLDER
+	site.commands      = commands
+	site.documents     = rt.map_str_make(string)
+	site.not_rendered  = rt.arr_make(string)
+	site.copies        = rt.map_str_make(string)
+	site.files         = rt.map_str_make(int)
 	site.picture_sizes = rt.map_str_make([2]int)
-	site.pages = rt.arr_make(Site_Page)
-	site.guides = rt.arr_make(Site_Guide)
-	site.code_links = rt.map_str_make(string)
-	site.redirects = rt.map_str_make(string)
+	site.pages         = rt.arr_make(Site_Page)
+	site.guides        = rt.arr_make(Site_Guide)
+	site.code_links    = rt.map_str_make(string)
+	site.redirects     = rt.map_str_make(string)
 	site.file_versions = rt.map_str_make(string)
-	site.types = rt.arr_make(Site_Type)
-	site.type_keys = rt.map_str_make(int)
-	site.type_ids = rt.map_str_make(int)
-	site.document_references = rt.map_str_make(bool)
-	site.document_outlines = rt.map_str_make(Site_Document_Outline)
-	site.byte_layouts = rt.map_str_make(Byte_Layout)
+	site.types         = rt.arr_make(Site_Type)
+	site.type_keys     = rt.map_str_make(int)
+	site.type_ids      = rt.map_str_make(int)
+	site.document_references  = rt.map_str_make(bool)
+	site.document_outlines    = rt.map_str_make(Site_Document_Outline)
+	site.byte_layouts         = rt.map_str_make(Byte_Layout)
 	site.byte_layout_problems = rt.arr_make(string)
-	site.diagram_problems = rt.arr_make(string)
+	site.diagram_problems     = rt.arr_make(string)
 
 	properties_text := foundation.read_text_file(checks.PROPERTIES_FILE) or_return
-	readme_text := foundation.read_text_file(SITE_README_FILE) or_return
+	readme_text     := foundation.read_text_file(SITE_README_FILE) or_return
 	properties_problem, readme_problem: string
 	site.principles, properties_problem = site_properties_parse(properties_text)
-	site.readme, readme_problem = site_readme_parse(readme_text)
-	parse_problems := [2]string{properties_problem, readme_problem}
+	site.readme, readme_problem         = site_readme_parse(readme_text)
+	parse_problems := [2]string {properties_problem, readme_problem}
+
 	for problem in parse_problems {
 		if problem != "" {
 			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 			return false
 		}
 	}
+
 	changelog_problems := rt.arr_make(string)
 	changelog_ok: bool
 	site.changelog, changelog_ok = checks.changelog_read(&changelog_problems)
@@ -626,8 +648,8 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 	// The planned work: a fault of the form of its file stops the command.
 	site_roadmap_read(&site) or_return
 	site.commit = foundation.git_commit_read()
-	now := rt.utc_now()
-	tb := rt.sb_make()
+	now        := rt.utc_now()
+	tb         := rt.sb_make()
 	rt.sb_write_int_pad(&tb, now.year, 4)
 	rt.sb_write_byte(&tb, '-')
 	rt.sb_write_int_pad(&tb, now.month, 2)
@@ -643,15 +665,18 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 	// The guides: each document of docs/ but the working records. The
 	// glossary, a folder of docs/, is pages of the reference.
 	document_paths := foundation.files_with_suffix("docs", ".md") or_return
+
 	for path in document_paths {
-		name := build.file_name_of_path(path)
+		name    := build.file_name_of_path(path)
 		working := false
 		records := checks.SITE_WORKING_RECORDS
+
 		for record in records {
 			if name == record {
 				working = true
 			}
 		}
+
 		if working {
 			continue
 		}
@@ -665,6 +690,7 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 		rt.map_str_set(&site.documents, path, page)
 		rt.map_str_set(&site.documents, name, page)
 	}
+
 	glossary_problems: []string
 	glossary_ok: bool
 	site.glossary, glossary_problems, glossary_ok = build.glossary_read_folder()
@@ -672,6 +698,7 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 		for problem in glossary_problems {
 			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 		}
+
 		return false
 	}
 	site_glossary_documents_add(&site)
@@ -716,12 +743,14 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 			return false
 		}
 	}
+
 	for entry in icon_files.entries {
 		if entry.state != .Occupied {
 			continue
 		}
 		site_write_file(&site, entry.key, entry.value) or_return
 	}
+
 	// The mark of the maker, for the foot of each page.
 	maker_picture := rt.read_file(SITE_MAKER_PICTURE_SOURCE) or {
 		rt.err_str(foundation.join("modustool: site: cannot read ", SITE_MAKER_PICTURE_SOURCE, "\n"))
@@ -773,9 +802,11 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 		return false
 	}
 	measured := rt.arr_make(Site_Measured)
+
 	for measure in checks.measure_entries {
 		rt.arr_push(&measured, site_measure_resolve(site_measure_read(measure), site.measure_record))
 	}
+
 	site.measured = rt.arr_slice(&measured)
 	boot_log: string
 	boot_log, site.boot_source = site_boot_log_choose(site.measure_record)
@@ -817,6 +848,7 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 		for problem in rt.arr_slice(&site.byte_layout_problems) {
 			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 		}
+
 		rt.err_str(foundation.join("modustool: site: ", rt.fmt_int(site.byte_layout_problems.count), " fences of byte layouts are wrong; no page is written\n"))
 		return false
 	}
@@ -826,6 +858,7 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 		for problem in rt.arr_slice(&site.diagram_problems) {
 			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 		}
+
 		rt.err_str(foundation.join("modustool: site: ", rt.fmt_int(site.diagram_problems.count), " diagrams cannot be drawn; no page is written\n"))
 		return false
 	}
@@ -834,20 +867,21 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 		for problem in pointer_problems {
 			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 		}
+
 		rt.err_str(foundation.join("modustool: site: ", rt.fmt_int(len(pointer_problems)), " pointers to documents and links of comments name no place; no page is written\n"))
 		return false
 	}
 	if len(site.news) > 0 {
 		// The feed is written before the checks: each page links to it.
-		site_write_file(&site, SITE_NEWS_FEED, transmute([]u8)site_news_feed(&site)) or_return
+		site_write_file(&site, SITE_NEWS_FEED, transmute([]u8) site_news_feed(&site)) or_return
 	}
 	// The files that each page names in its head, or that other programs
 	// read with no address: written before the checks of the links.
-	site_write_file(&site, SITE_RELEASES_FEED, transmute([]u8)site_releases_feed(&site)) or_return
+	site_write_file(&site, SITE_RELEASES_FEED, transmute([]u8) site_releases_feed(&site)) or_return
 	manifest := site_manifest(&site)
-	site_write_file(&site, SITE_MANIFEST, transmute([]u8)manifest) or_return
-	site_write_file(&site, SITE_LANGUAGE_MODEL_INDEX, transmute([]u8)site_language_model_index(&site)) or_return
-	site_write_file(&site, SITE_LEX_SKILL_FILE, transmute([]u8)site_lex_skill_markdown(site.address)) or_return
+	site_write_file(&site, SITE_MANIFEST, transmute([]u8) manifest) or_return
+	site_write_file(&site, SITE_LANGUAGE_MODEL_INDEX, transmute([]u8) site_language_model_index(&site)) or_return
+	site_write_file(&site, SITE_LEX_SKILL_FILE, transmute([]u8) site_lex_skill_markdown(site.address)) or_return
 
 	// The copies: the pictures of the machine and of the guides, the icons,
 	// and the films of the news, which are written as they are.
@@ -855,12 +889,13 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 	// screen pictures of docs/screenshots are): each PNG file is written
 	// again with the same pixels through the compressing encoder.
 	source_picture_bytes, written_picture_bytes, picture_count := 0, 0, 0
+
 	for entry in site.copies.entries {
 		if entry.state != .Occupied {
 			continue
 		}
-		target := entry.key
-		source := entry.value
+		target     := entry.key
+		source     := entry.value
 		prev_arena := rt.scratch_enter()
 		data := foundation.read_file(source) or {
 			rt.scratch_leave(prev_arena)
@@ -872,53 +907,57 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 				rt.err_str(foundation.join("modustool: site: ", source, " is not a PNG file of 8 bits a channel that the encoder can write again\n"))
 				return false
 			}
-			source_picture_bytes += len(data)
+			source_picture_bytes  += len(data)
 			written_picture_bytes += len(compressed)
-			picture_count += 1
+			picture_count         += 1
 			data = compressed
 		}
 		rt.scratch_leave(prev_arena)
 		site_write_file(&site, target, data) or_return
 	}
+
 	// The thumbnails of the gallery, after the pictures that they come
 	// from: the command prints the bytes of both.
 	site_gallery_thumbnails_write(&site) or_return
 	// The script of the carousel of the home.
-	site_write_file(&site, SITE_CAROUSEL_SCRIPT, transmute([]u8)site_carousel_script()) or_return
+	site_write_file(&site, SITE_CAROUSEL_SCRIPT, transmute([]u8) site_carousel_script()) or_return
 	// The style sheet holds the icons of the kinds of values: a page asks
 	// for no file to draw them.
 	style_sheet := site_style_sheet(site.tile_rules)
-	site_write_file(&site, SITE_STYLE_SHEET, transmute([]u8)style_sheet) or_return
-	site_write_file(&site, SITE_SEARCH_SCRIPT, transmute([]u8)site_search_script()) or_return
-	site_write_file(&site, SITE_MODULE_GRAPH_SCRIPT, transmute([]u8)site_module_graph_script()) or_return
-	site_write_file(&site, SITE_GLOSSARY_SCRIPT, transmute([]u8)site_glossary_script()) or_return
-	site_write_file(&site, SITE_GUIDE_CONSOLE_SCRIPT, transmute([]u8)site_guide_console_script()) or_return
+	site_write_file(&site, SITE_STYLE_SHEET, transmute([]u8) style_sheet) or_return
+	site_write_file(&site, SITE_SEARCH_SCRIPT, transmute([]u8) site_search_script()) or_return
+	site_write_file(&site, SITE_MODULE_GRAPH_SCRIPT, transmute([]u8) site_module_graph_script()) or_return
+	site_write_file(&site, SITE_GLOSSARY_SCRIPT, transmute([]u8) site_glossary_script()) or_return
+	site_write_file(&site, SITE_GUIDE_CONSOLE_SCRIPT, transmute([]u8) site_guide_console_script()) or_return
 	site_browser_machine_write(&site) or_return
 	// The commit and the time of this build: a page that a cache kept from
 	// an older build finds that it is older.
-	site_write_file(&site, SITE_VERSION_FILE, transmute([]u8)site_version_json(site.commit, site.build_time)) or_return
+	site_write_file(&site, SITE_VERSION_FILE, transmute([]u8) site_version_json(site.commit, site.build_time)) or_return
 	site_mark_animation_write(&site) or_return
 	// The index of the search, from the same data as the pages. It is
 	// written before the pages, because each page names the version of its
 	// bytes; it is checked against the pages after them.
-	pages_slice := rt.arr_slice(&site.pages)
+	pages_slice    := rt.arr_slice(&site.pages)
 	search_entries := site_search_entries(&site)
-	search_index := site_search_index_json(&site, search_entries, pages_slice)
+	search_index   := site_search_index_json(&site, search_entries, pages_slice)
 	if len(search_index) > SITE_SEARCH_INDEX_BYTE_LIMIT {
 		rt.err_str(foundation.join("modustool: site: ", SITE_SEARCH_INDEX, " has ", rt.fmt_int(len(search_index)), " bytes; at most ", rt.fmt_int(SITE_SEARCH_INDEX_BYTE_LIMIT), "\n"))
 		return false
 	}
-	site_write_file(&site, SITE_SEARCH_INDEX, transmute([]u8)search_index) or_return
+	site_write_file(&site, SITE_SEARCH_INDEX, transmute([]u8) search_index) or_return
 	// The home of the docs says what the search knows: the counts of the
 	// entries that the index holds.
 	site_docs_home_fill(&site, search_entries)
 
 	written := rt.map_str_make(string)
+
 	for page in pages_slice {
 		rt.map_str_set(&written, page.path, site_page_html(&site, page))
 	}
+
 	problems := rt.arr_make(string)
 	rt.arr_push_slice(&problems, site_check_pages(pages_slice, written, site.files, site.address != ""))
+
 	// One search field on each page: in the bar, or in the page itself on
 	// the home of the docs.
 	for page in pages_slice {
@@ -927,15 +966,18 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 			rt.arr_push(&problems, foundation.join(page.path, ": ", problem))
 		}
 	}
+
 	// The name of a document is a reference or a link on a page, never a
 	// bare path that the reader cannot open.
 	document_names := site_document_names(&site)
+
 	for page in pages_slice {
 		html, _ := rt.map_str_get(&written, page.path)
 		if problem := site_document_name_problem(html, document_names); problem != "" {
 			rt.arr_push(&problems, foundation.join(page.path, ": ", problem))
 		}
 	}
+
 	// The pages of the glossary: none too large to open on a slow line, and
 	// each term at its anchor on the index and on the page of its group.
 	rt.arr_push_slice(&problems, site_glossary_problems(&site, &written))
@@ -947,13 +989,14 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 		for problem in rt.arr_slice(&problems) {
 			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 		}
+
 		rt.err_str(foundation.join("modustool: site: ", rt.fmt_int(problems.count), " problems; no page is written\n"))
 		return false
 	}
 	// What other programs read: with an address, the canonical addresses,
 	// Open Graph, the JSON-LD graphs and the sitemap; with none, their
 	// absence.
-	sitemap := site.address != "" ? site_sitemap(&site) : ""
+	sitemap := site.address != "" ?site_sitemap(&site): ""
 	metadata_problems := rt.arr_make(string)
 	rt.arr_push_slice(&metadata_problems, site_check_metadata(site.address, pages_slice, written, sitemap, site.picture_sizes))
 	// The icons: favicon.ico at the root, each icon of the heads and of the
@@ -963,6 +1006,7 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 		for problem in rt.arr_slice(&metadata_problems) {
 			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 		}
+
 		rt.err_str(foundation.join("modustool: site: ", rt.fmt_int(metadata_problems.count), " problems of what other sites read; no page is written\n"))
 		return false
 	}
@@ -973,41 +1017,47 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 		for problem in search_problems {
 			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 		}
+
 		rt.err_str(foundation.join("modustool: site: ", rt.fmt_int(len(search_problems)), " problems of the search index; no page is written\n"))
 		return false
 	}
 	if site.address != "" {
-		site_write_file(&site, SITE_SITEMAP, transmute([]u8)sitemap) or_return
-		site_write_file(&site, SITE_ROBOTS, transmute([]u8)site_robots(&site)) or_return
+		site_write_file(&site, SITE_SITEMAP, transmute([]u8) sitemap) or_return
+		site_write_file(&site, SITE_ROBOTS, transmute([]u8) site_robots(&site)) or_return
 	}
 	page_bytes := 0
+
 	for entry in written.entries {
 		if entry.state != .Occupied {
 			continue
 		}
-		site_write_file(&site, entry.key, transmute([]u8)entry.value) or_return
+		site_write_file(&site, entry.key, transmute([]u8) entry.value) or_return
 		page_bytes += len(entry.value)
 	}
+
 	for entry in site.redirects.entries {
 		if entry.state != .Occupied {
 			continue
 		}
-		site_write_file(&site, entry.key, transmute([]u8)entry.value) or_return
+		site_write_file(&site, entry.key, transmute([]u8) entry.value) or_return
 	}
 
 	rt.out_str(foundation.join("modustool: site: wrote ", site.output_folder, ": ", rt.fmt_int(site.pages.count), " pages (", rt.fmt_int(page_bytes), " bytes), ", rt.fmt_int(site.redirects.count), " redirect pages at the old addresses, ", rt.fmt_int(site.files.count - site.pages.count - site.redirects.count), " other files\n"))
+
 	for generation in Site_Address_Generation {
 		rt.out_str(foundation.join("modustool: site: ", rt.fmt_int(site.redirect_counts[generation]), " redirect pages at the old addresses ", site_address_generation_names[generation], "\n"))
 	}
+
 	// The bytes of each page of the glossary: the bound is what split it.
 	for path in site_glossary_page_paths(site.glossary) {
 		glossary_html, _ := rt.map_str_get(&written, path)
 		rt.out_str(foundation.join("modustool: site: ", path, ": ", rt.fmt_int(len(glossary_html)), " bytes of at most ", rt.fmt_int(SITE_GLOSSARY_PAGE_BYTE_LIMIT), "\n"))
 	}
+
 	rt.out_str(foundation.join("modustool: site: ", SITE_STYLE_SHEET, ": ", rt.fmt_int(len(style_sheet)), " bytes, with ", rt.fmt_int(site_style_sheet_icon_count(style_sheet)), " icons of the kinds of values inside\n"))
 	search_script_bytes, _ := rt.map_str_get(&site.files, SITE_SEARCH_SCRIPT)
 	rt.out_str(foundation.join("modustool: site: ", SITE_SEARCH_INDEX, ": ", rt.fmt_int(len(search_entries)), " entries, ", rt.fmt_int(len(search_index)), " bytes of at most ", rt.fmt_int(SITE_SEARCH_INDEX_BYTE_LIMIT), "; ", SITE_SEARCH_SCRIPT, ": ", rt.fmt_int(search_script_bytes), " bytes\n"))
-	commit_text: string = site.commit != "" ? site.commit : "not readable (links to files go to master)"
+	commit_text: string = site.commit != "" ?site.commit: "not readable (links to files go to master)"
 	rt.out_str(foundation.join("modustool: site: ", rt.fmt_int(site.guides.count), " guides, ", rt.fmt_int(len(site.terms)), " terms of the glossary, ", rt.fmt_int(len(site.news)), " news entries, the commit ", commit_text, ", the release ", site.release, "\n"))
 	// A symbol with no comment in its source shows no text on its page: the
 	// count makes the gap visible.
@@ -1030,11 +1080,13 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 	} else {
 		rt.out_str("modustool: site: 0 code blocks not colored\n")
 	}
+
 	// The code spans that have the form of a name: a stale name in a guide
 	// is a span that names no declaration, and the first ones are named.
 	for line in site_declaration_summary(&site) {
 		rt.out_str(foundation.join("modustool: site: ", line, "\n"))
 	}
+
 	if site.address == "" {
 		rt.out_str("modustool: site: no address (SITE_ADDRESS is empty): the pages have relative links only. Not written: the canonical addresses, Open Graph and the summary card, the JSON-LD graphs, " + SITE_SITEMAP + ", " + SITE_ROBOTS + ", and the link \"self\" of the feeds\n")
 		rt.out_str(foundation.join("modustool: site: ", SITE_NEWS_FEED, ", ", SITE_RELEASES_FEED, " and ", SITE_LANGUAGE_MODEL_INDEX, " have relative links: a reader resolves them against the address that it fetched the file from\n"))
@@ -1048,6 +1100,7 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 	}
 	rt.out_str(foundation.join("modustool: site: ", rt.fmt_int(picture_count), " pictures of the repository, compressed: ", rt.fmt_int(written_picture_bytes), " bytes, from ", rt.fmt_int(source_picture_bytes), " bytes of their files\n"))
 	missing, from_record, from_build := 0, 0, 0
+
 	for number in site.measured {
 		switch number.source {
 		case .None:
@@ -1059,6 +1112,7 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 			from_build += 1
 		}
 	}
+
 	rt.out_str(foundation.join("modustool: site: ", rt.fmt_int(len(site.measured) - missing), " of ", rt.fmt_int(len(site.measured)), " numbers measured: ", rt.fmt_int(from_record), " from ", checks.MEASURE_RECORD_FILE, ", ", rt.fmt_int(from_build), " from the logs in ", foundation.BUILD_FOLDER, "/ that are newer\n"))
 	if site.measure_record.present {
 		record := site.measure_record.record
@@ -1069,12 +1123,15 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 	} else {
 		rt.out_str(foundation.join("modustool: site: no ", checks.MEASURE_RECORD_FILE, "\n"))
 	}
+
 	for cell in site.licenses.gaps {
 		rt.out_str(foundation.join("modustool: site: a cell of the licenses is not recorded: ", cell, "\n"))
 	}
+
 	for item in rt.arr_slice(&site.not_rendered) {
 		rt.out_str(foundation.join("modustool: site: not rendered as Markdown: ", item, "\n"))
 	}
+
 	return true
 }
 
@@ -1089,6 +1146,7 @@ site_page_exists :: proc(site: ^Site, path: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -1125,9 +1183,9 @@ site_page_html :: proc(site: ^Site, page: Site_Page) -> string {
 	// The feed of the releases, the manifest, the guides before and after;
 	// with an address, the canonical address, Open Graph and JSON-LD.
 	site_head_metadata(site, page, &b)
-	section_name := rt.str_to_lower(site_section_titles[page.section])
-	is_documentation := page.layout == .Documentation
-	layout_name: string = is_documentation ? "documentation" : "presentation"
+	section_name       := rt.str_to_lower(site_section_titles[page.section])
+	is_documentation   := page.layout == .Documentation
+	layout_name: string = is_documentation ?"documentation": "presentation"
 	// The files that change between builds carry the version of their
 	// bytes, so that a proxy that keeps a file for hours never serves an
 	// old one with a new page.
@@ -1203,7 +1261,8 @@ site_page_html :: proc(site: ^Site, page: Site_Page) -> string {
 
 	crumbs := rt.sb_make()
 	if len(page.crumbs) > 0 {
-		rt.sb_write(&crumbs, is_documentation ? "<nav class=\"crumbs\" aria-label=\"Breadcrumbs\">\n<ol>\n" : "<nav class=\"crumbs page\" aria-label=\"Breadcrumbs\">\n<ol>\n")
+		rt.sb_write(&crumbs, is_documentation ?"<nav class=\"crumbs\" aria-label=\"Breadcrumbs\">\n<ol>\n": "<nav class=\"crumbs page\" aria-label=\"Breadcrumbs\">\n<ol>\n")
+
 		for crumb in page.crumbs {
 			rt.sb_write(&crumbs, "<li><a href=\"")
 			rt.sb_write(&crumbs, site_page_link(site, page.path, crumb.path))
@@ -1211,6 +1270,7 @@ site_page_html :: proc(site: ^Site, page: Site_Page) -> string {
 			foundation.html_escape(&crumbs, crumb.title)
 			rt.sb_write(&crumbs, "</a></li>\n")
 		}
+
 		rt.sb_write(&crumbs, "<li aria-current=\"page\">")
 		foundation.html_escape(&crumbs, page.title)
 		rt.sb_write(&crumbs, "</li>\n</ol>\n</nav>\n")
@@ -1265,6 +1325,7 @@ site_page_html :: proc(site: ^Site, page: Site_Page) -> string {
 	rt.sb_write(&b, ".</p>\n")
 	if len(page.sources) > 0 {
 		rt.sb_write(&b, "<p>Generated from: ")
+
 		for source, index in page.sources {
 			if index > 0 {
 				rt.sb_write(&b, ", ")
@@ -1275,6 +1336,7 @@ site_page_html :: proc(site: ^Site, page: Site_Page) -> string {
 			foundation.html_escape(&b, source)
 			rt.sb_write(&b, "</code></a>")
 		}
+
 		rt.sb_write(&b, ".</p>\n")
 	}
 	rt.sb_write(&b, "<p><a href=\"")
@@ -1291,7 +1353,7 @@ site_page_html :: proc(site: ^Site, page: Site_Page) -> string {
 // the contract, so the types are collected after the declarations.
 site_cards_html :: proc(site: ^Site, from_page, body: string) -> string {
 	declaration_cards := site_declaration_cards_html(site, from_page, body)
-	type_cards := site_type_cards_html(site, from_page, foundation.join(body, declaration_cards))
+	type_cards        := site_type_cards_html(site, from_page, foundation.join(body, declaration_cards))
 	return foundation.join(type_cards, declaration_cards)
 }
 
@@ -1304,7 +1366,8 @@ site_release_id :: proc(release_number: string) -> string {
 // page ("href=\"" gives each address).
 site_attribute_values :: proc(html, attribute: string) -> []string {
 	values := rt.arr_make(string)
-	rest := html
+	rest   := html
+
 	for {
 		start := rt.str_index(rest, attribute)
 		if start < 0 {
@@ -1312,8 +1375,8 @@ site_attribute_values :: proc(html, attribute: string) -> []string {
 		}
 		// Not the end of another attribute name: "data-href" is not "href".
 		before := len(html) - len(rest) + start - 1
-		rest = rest[start + len(attribute):]
-		end := rt.str_index_byte(rest, '"')
+		rest    = rest[start + len(attribute):]
+		end    := rt.str_index_byte(rest, '"')
 		if end < 0 {
 			rt.arr_push(&values, "\x00") // An attribute with no closing quote.
 			break
@@ -1323,6 +1386,7 @@ site_attribute_values :: proc(html, attribute: string) -> []string {
 		}
 		rest = rest[end + 1:]
 	}
+
 	return rt.arr_slice(&values)
 }
 
@@ -1337,22 +1401,27 @@ site_attribute_values :: proc(html, attribute: string) -> []string {
 //   site address, its index.html with none.
 site_check_pages :: proc(pages: []Site_Page, written: collections.Map(string, string), files: collections.Map(string, int), has_address: bool) -> []string {
 	written_map := written
-	files_map := files
-	problems := rt.arr_make(string)
-	ids := rt.map_str_make(collections.Map(string, bool))
+	files_map   := files
+	problems    := rt.arr_make(string)
+	ids         := rt.map_str_make(collections.Map(string, bool))
+
 	for entry in written_map.entries {
 		if entry.state != .Occupied {
 			continue
 		}
 		page_ids := rt.map_str_make(bool)
+
 		for id in site_attribute_values(entry.value, "id=\"") {
 			rt.map_str_set(&page_ids, id, true)
 		}
+
 		rt.map_str_set(&ids, entry.key, page_ids)
 	}
-	titles := rt.map_str_make(string)
+
+	titles       := rt.map_str_make(string)
 	descriptions := rt.map_str_make(string)
-	attrs := [4]string{"href=\"", "src=\"", "srcset=\"", "poster=\""}
+	attrs        := [4]string {"href=\"", "src=\"", "srcset=\"", "poster=\""}
+
 	for page in pages {
 		html, _ := rt.map_str_get(&written_map, page.path)
 		if count := rt.str_count(html, "<h1"); count != 1 {
@@ -1373,6 +1442,7 @@ site_check_pages :: proc(pages: []Site_Page, written: collections.Map(string, st
 		}
 		rt.map_str_set(&descriptions, page.description, page.path)
 		rest := html
+
 		for {
 			start := rt.str_index(rest, "<img ")
 			if start < 0 {
@@ -1388,6 +1458,7 @@ site_check_pages :: proc(pages: []Site_Page, written: collections.Map(string, st
 			}
 			rest = rest[start + end:]
 		}
+
 		if problem := site_inline_code_problem(html); problem != "" {
 			rt.arr_push(&problems, foundation.join(page.path, ": ", problem))
 		}
@@ -1405,14 +1476,16 @@ site_check_pages :: proc(pages: []Site_Page, written: collections.Map(string, st
 			rt.arr_push(&problems, foundation.join(page.path, ": ", problem))
 		}
 		folder := page.path[:max(rt.str_last_index_byte(page.path, '/'), 0)]
+
 		for attribute in attrs {
 			for value in site_attribute_values(html, attribute) {
 				// A srcset has several candidates: "<file> <width>w, ...".
-				single := [1]string{value}
+				single     := [1]string {value}
 				candidates := single[:]
 				if attribute == "srcset=\"" {
 					candidates = rt.str_split(value, ",")
 				}
+
 				for candidate in candidates {
 					_, problem := site_link_target(page.path, folder, rt.str_trim_space(candidate), &written_map, &files_map, &ids, has_address)
 					if problem != "" {
@@ -1422,6 +1495,7 @@ site_check_pages :: proc(pages: []Site_Page, written: collections.Map(string, st
 			}
 		}
 	}
+
 	return rt.arr_slice(&problems)
 }
 
@@ -1439,6 +1513,7 @@ site_inline_code_problem :: proc(html: string) -> string {
 		return "a style attribute; the rules are in the style sheet"
 	}
 	rest := html
+
 	for {
 		start := rt.str_index(rest, "<script")
 		if start < 0 {
@@ -1453,7 +1528,7 @@ site_inline_code_problem :: proc(html: string) -> string {
 		// that a browser does not run. Its text has no "<", so it cannot end
 		// the element or open another one.
 		if rest[:end + 1] == SITE_STRUCTURED_DATA_OPEN {
-			inside := rest[end + 1:]
+			inside      := rest[end + 1:]
 			close_index := rt.str_index(inside, SITE_SCRIPT_CLOSE)
 			if close_index < 0 || rt.str_contains(inside[:close_index], "<") {
 				return "a JSON-LD script with markup inside or with no end"
@@ -1466,6 +1541,7 @@ site_inline_code_problem :: proc(html: string) -> string {
 		}
 		rest = rest[end + 1:]
 	}
+
 	return ""
 }
 
@@ -1489,7 +1565,7 @@ site_link_target :: proc(page_path, folder, value: string, written: ^collections
 	}
 	anchor := ""
 	if hash := rt.str_index_byte(address, '#'); hash >= 0 {
-		anchor = address[hash + 1:]
+		anchor  = address[hash + 1:]
 		address = address[:hash]
 	}
 	// The version of a file ("style.css?v=..."): the file is the same.
@@ -1497,7 +1573,7 @@ site_link_target :: proc(page_path, folder, value: string, written: ^collections
 		address = address[:query]
 	}
 	names_folder := rt.str_has_suffix(address, "/")
-	names_index := address == SITE_PAGE || rt.str_has_suffix(address, "/" + SITE_PAGE)
+	names_index  := address == SITE_PAGE || rt.str_has_suffix(address, "/" + SITE_PAGE)
 	if has_address && names_index {
 		return "", "a link to a page names its index.html; with a site address it names the folder of the page"
 	}

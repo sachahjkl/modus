@@ -11,5 +11,5 @@ start_modules_create :: proc "contextless" () {
 	address, mapped := system.memory_map(memory)
 	if mapped != .Succeeded do fail("cannot map the start module table", mapped)
 	start_modules_memory = memory
-	start_modules = (^system.Start_Modules)(address)
+	start_modules        = (^system.Start_Modules)(address)
 }

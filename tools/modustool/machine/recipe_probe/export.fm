@@ -6,13 +6,13 @@ cache :: #import "modus:contract/object_cache"
 pr :: #import "modus:contract/plans_recipes"
 
 Export :: struct {
-	disk: []u8,
-	offset: int,
+	disk:    []u8,
+	offset:  int,
 	entries: [2]tree_hash.Tree_Entry,
 }
 
 put_record :: proc(out: ^Export, kind: cache.Cache_Object_Kind, hash: blake3.Hash, bytes: []u8) {
-	record := cache.Closure_Record_Header{kind = kind, hash = hash, size = u64(len(bytes))}
+	record     := cache.Closure_Record_Header {kind = kind, hash = hash, size = u64(len(bytes))}
 	out.offset += cache.closure_record_header_write(&record, out.disk[out.offset:]) or { fail("record header") }
 	if len(bytes) > len(out.disk) - out.offset do fail("recipe disk capacity")
 	copy(out.disk[out.offset:], bytes)
@@ -21,17 +21,17 @@ put_record :: proc(out: ^Export, kind: cache.Cache_Object_Kind, hash: blake3.Has
 
 begin_export :: proc(out: ^Export, root: blake3.Hash) {
 	// The recipe precedes the two output blobs and their canonical tree.
-	header := cache.Closure_Stream_Header{root_kind = .Tree, root_hash = root, object_count = 4}
+	header     := cache.Closure_Stream_Header {root_kind = .Tree, root_hash = root, object_count = 4}
 	out.offset += cache.closure_header_write(&header, out.disk[out.offset:]) or { fail("closure header") }
-	start := out.offset + cache.CLOSURE_RECORD_HEADER_SIZE
+	start      := out.offset + cache.CLOSURE_RECORD_HEADER_SIZE
 	if start > len(out.disk) do fail("recipe header")
-	size := pr.recipe_object_encode(&spec, out.disk[start:]) or { fail("recipe bytes") }
+	size   := pr.recipe_object_encode(&spec, out.disk[start:]) or { fail("recipe bytes") }
 	recipe := out.disk[start:][:size]
 	put_record(out, .Blob, blake3.hash(recipe), recipe)
 }
 
 export_file :: proc(out: ^Export, name: string, bytes: []u8) {
-	hash := blake3.hash(bytes)
+	hash  := blake3.hash(bytes)
 	index := 0 if name == "debug" else 1
 	out.entries[index] = tree_hash.tree_entry_make(.Object, name, hash) or { fail("output entry") }
 	put_record(out, .Blob, hash, bytes)

@@ -8,7 +8,7 @@
 // Unpadded Base64URL leaves room for a prefix in a private store name.
 receipt_key :: proc "contextless" (hash: blake3.Hash) -> (key: [(8 * blake3.HASH_SIZE + 5) / 6]u8) {
 	hash := hash
-	_, _ = base.base64url_encode_into(key[:], hash[:], false)
+	_, _  = base.base64url_encode_into(key[:], hash[:], false)
 	return key
 }
 
@@ -18,21 +18,21 @@ Identity :: struct {
 
 Writer :: struct {
 	data: rawptr,
-	put: proc "contextless" (data: rawptr, directory: bool, hash: blake3.Hash, bytes: []u8) -> bool,
+	put:  proc "contextless" (data: rawptr, directory: bool, hash: blake3.Hash, bytes: []u8) -> bool,
 }
 
 @(private)
 Blob :: struct {
-	data: []u8,
-	hash: blake3.Hash,
+	data:  []u8,
+	hash:  blake3.Hash,
 	ready: bool,
 }
 
 @(private)
 Walk :: struct {
-	writer: Writer,
+	writer:  Writer,
 	encoded: []u8,
-	blobs: []Blob,
+	blobs:   []Blob,
 	refused: bool,
 }
 
@@ -49,7 +49,7 @@ blob_hash :: proc "contextless" (walk: ^Walk, member: Member) -> blake3.Hash {
 
 Prepared :: struct {
 	archive: Archive,
-	arena: memory.Arena,
+	arena:   memory.Arena,
 	journal: []blake3.Hash,
 }
 
@@ -57,12 +57,12 @@ prepare_file :: proc "contextless" (space, input: []u8, expected: Identity) -> (
 	if blake3.hash(input) != expected.bytes do return {}, .Bytes
 	tree := tree_hash.file_tree(expected.bytes) or { return {}, .Tree }
 	if tree != expected.tree do return {}, .Tree
-	arena := memory.arena_make(space)
-	members := memory.arena_allocate_slice(&arena, Member, 1) or { return {}, .Space }
+	arena     := memory.arena_make(space)
+	members   := memory.arena_allocate_slice(&arena, Member, 1) or { return {}, .Space }
 	members[0] = {path = tree_hash.FILE_NAME, data = input}
 	// Only the blob and its root can need rollback.
-	added := memory.arena_allocate_slice(&arena, blake3.Hash, 2) or { return {}, .Space }
-	archive := Archive{bytes = expected.bytes, tree = tree, members = members}
+	added   := memory.arena_allocate_slice(&arena, blake3.Hash, 2) or { return {}, .Space }
+	archive := Archive {bytes = expected.bytes, tree = tree, members = members}
 	return {archive = archive, arena = arena, journal = added}, .None
 }
 
@@ -78,11 +78,13 @@ prepare_checked :: proc "contextless" (workspace: memory.Arena, archive: Archive
 	// Each path component contributes at most one object and one part
 	// of a split folder. The root has no path component.
 	components := len(archive.members)
+
 	for member in archive.members {
-		for index in 0 ..< len(member.path) {
+		for index in 0..<len(member.path) {
 			if member.path[index] == '/' do components += 1
 		}
 	}
+
 	added := memory.arena_allocate_slice(&arena, blake3.Hash, 1 + 2 * components) or { return {}, .Space }
 	return {archive = archive, arena = arena, journal = added}, .None
 }
@@ -92,7 +94,7 @@ write :: proc "contextless" (prepared: ^Prepared, writer: Writer) -> Problem {
 	if prepared == nil do return .Space
 	arena, archive := &prepared.arena, prepared.archive
 	if writer.put == nil do return .Write
-	walk := Walk{writer = writer}
+	walk     := Walk {writer = writer}
 	hash, ok := members_hash(arena, archive.members, &walk)
 	if walk.refused do return .Write
 	if !ok do return .Space
@@ -103,15 +105,15 @@ write :: proc "contextless" (prepared: ^Prepared, writer: Writer) -> Problem {
 @(private)
 Folder :: struct {
 	name: string,
-	cut: tree_hash.Cut_Folder,
+	cut:  tree_hash.Cut_Folder,
 }
 
 @(private)
 node_write :: proc "contextless" (data: rawptr, entries: []tree_hash.Tree_Entry) -> (blake3.Hash, bool) {
-	walk := (^Walk)(data)
+	walk  := (^Walk)(data)
 	count := tree_hash.tree_encode(entries, walk.encoded) or { return {}, false }
 	bytes := walk.encoded[:count]
-	hash := tree_hash.tree_hash(bytes) or { return {}, false }
+	hash  := tree_hash.tree_hash(bytes) or { return {}, false }
 	if walk.writer.put != nil && !walk.writer.put(walk.writer.data, true, hash, bytes) {
 		walk.refused = true
 		return {}, false
@@ -124,53 +126,62 @@ members_hash :: proc "contextless" (arena: ^memory.Arena, members: []Member, out
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 	depth := 1
+
 	for member in members {
 		levels := 2
-		for index in 0 ..< len(member.path) {
+
+		for index in 0..<len(member.path) {
 			if member.path[index] == '/' do levels += 1
 		}
+
 		depth = max(depth, levels)
 	}
+
 	stack := memory.arena_allocate_slice(arena, Folder, depth) or { return {}, false }
 	// Each pending entry has at least one distinct member beneath it.
 	// A pending part represents a full node except at the final cut.
-	shape := tree_hash.FOLDER_SHAPE
-	entries := memory.arena_allocate_slice(arena, tree_hash.Tree_Entry, len(members)) or { return {}, false }
-	parts := memory.arena_allocate_slice(arena, tree_hash.Tree_Entry, len(members) / shape.node_entries + 1) or { return {}, false }
-	pools := tree_hash.Cut_Pools{entries = entries, parts = parts}
+	shape    := tree_hash.FOLDER_SHAPE
+	entries  := memory.arena_allocate_slice(arena, tree_hash.Tree_Entry, len(members)) or { return {}, false }
+	parts    := memory.arena_allocate_slice(arena, tree_hash.Tree_Entry, len(members) / shape.node_entries + 1) or { return {}, false }
+	pools    := tree_hash.Cut_Pools {entries = entries, parts = parts}
 	capacity := tree_hash.HEADER_SIZE + min(len(members), shape.node_entries) * tree_hash.ENTRY_SIZE_MOST
-	encoded := memory.arena_allocate_bytes(arena, capacity) or { return {}, false }
+	encoded  := memory.arena_allocate_bytes(arena, capacity) or { return {}, false }
 	measure: Walk
-	walk := output if output != nil else &measure
+	walk        := output if output != nil else &measure
 	walk.encoded = encoded
-	writer := tree_hash.Node_Writer{data = walk, write = node_write}
-	stack[0] = {cut = tree_hash.cut_folder_start(&pools)}
-	top := 0
-	for index in 0 ..= len(members) {
+	writer      := tree_hash.Node_Writer {data = walk, write = node_write}
+	stack[0]     = {cut = tree_hash.cut_folder_start(&pools)}
+	top         := 0
+
+	for index in 0..=len(members) {
 		member: Member
 		if index < len(members) do member = members[index]
 		path := member.path
 		start, shared := 0, 0
+
 		for shared < top {
 			name := stack[shared + 1].name
-			end := start + len(name)
+			end  := start + len(name)
 			if end >= len(path) || path[end] != '/' || path[start:end] != name do break
 			shared += 1
-			start = end + 1
+			start   = end + 1
 		}
+
 		for top > shared {
 			child := &stack[top]
-			hash := tree_hash.cut_folder_finish(&pools, &child.cut, shape, writer) or { return {}, false }
+			hash  := tree_hash.cut_folder_finish(&pools, &child.cut, shape, writer) or { return {}, false }
 			entry := tree_hash.tree_entry_make(.Tree, child.name, hash) or { return {}, false }
-			top -= 1
+			top   -= 1
 			if tree_hash.cut_entry_add(&pools, &stack[top].cut, shape, writer, entry) != .None do return {}, false
 		}
+
 		if index == len(members) do break
-		for end in start ..= len(path) {
+
+		for end in start..=len(path) {
 			if end < len(path) && path[end] != '/' do continue
 			name := path[start:end]
 			if end < len(path) || member.directory {
-				top += 1
+				top       += 1
 				stack[top] = {name = name, cut = tree_hash.cut_folder_start(&pools)}
 			} else {
 				hash := blob_hash(walk, member)
@@ -184,6 +195,7 @@ members_hash :: proc "contextless" (arena: ^memory.Arena, members: []Member, out
 			start = end + 1
 		}
 	}
+
 	root := tree_hash.cut_folder_finish(&pools, &stack[0].cut, shape, writer) or { return {}, false }
 	return root, true
 }

@@ -13,9 +13,9 @@ pr :: #import "modus:contract/plans_recipes"
 
 library_input :: proc "contextless" (row: pr.Recipe_Input_Row) -> (blake3.Hash, bool) {
 	name: [64]u8
-	copy(name[:], transmute([]u8)"library")
+	copy(name[:], transmute([]u8) "library")
 	kind, known := object_cache.cache_object_kind_of_word(u64(row.kind))
-	hash := blake3.Hash(row.hash)
+	hash        := blake3.Hash(row.hash)
 	if !known || kind != .Blob || row.name != name || object_cache.hash_is_zero(hash) do return {}, false
 	return hash, true
 }
@@ -28,21 +28,25 @@ library_valid :: proc "contextless" (file: []u8, expected: blake3.Hash) -> bool 
 	if module.count(file, .Imports) > 1 || module.count(file, .Import_Slots) > 1 do return false
 	exports := module.count(file, .Exports)
 	if exports <= 1 do return false
-	for index in 1 ..< exports {
+
+	for index in 1..<exports {
 		item, found := module.record(file, .Exports, index, module.Export)
 		if !found || item.function == 0 do return false
 		description, described := module.function(file, index)
 		if !described || module.string_at(file, description.name_offset, description.name_count) == "" do return false
 		executable := false
-		for number in 1 ..< module.count(file, .Segments) {
+
+		for number in 1..<module.count(file, .Segments) {
 			segment, present := module.record(file, .Segments, number, module.Segment)
 			if present && .Execute in segment.flags && item.code_offset >= segment.memory_offset && item.code_offset - segment.memory_offset < segment.file_size {
 				executable = true
 				break
 			}
 		}
+
 		if !executable do return false
 	}
+
 	return true
 }
 
@@ -60,9 +64,10 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 	digest := library_input(inputs.records[0]) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1) }
 
 	// The canonical empty record is a tag and a zero u32 field count.
-	empty := [1 + size_of(u32)]u8{u8(declaration_eval.Value_Tag.Record)}
+	empty := [1 + size_of(u32)]u8 {u8(declaration_eval.Value_Tag.Record)}
 	if arguments == nil || arguments.bytes == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 2)
 	if intrinsics.volatile_load(&arguments.count) != len(empty) || arguments.capacity < len(empty) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2)
+
 	for byte, index in empty {
 		if intrinsics.volatile_load(&arguments.bytes[index]) != byte do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2)
 	}

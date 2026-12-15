@@ -21,13 +21,13 @@ Stage :: enum {
 
 @(rodata)
 STAGE_NAMES := [Stage]string {
-	.Firmware            = "firmware",
-	.Boot_Program_Load   = "boot program: load the kernel, the boot image",
+	.Firmware = "firmware",
+	.Boot_Program_Load = "boot program: load the kernel, the boot image",
 	.Boot_Program_Tables = "boot program: page tables, memory map, jump",
-	.Kernel_Memory       = "kernel: page frames, kernel page table",
-	.Kernel_Processor    = "kernel: first processor, timer",
-	.Kernel_Processors   = "kernel: other processors",
-	.Kernel_Root         = "kernel: root service",
+	.Kernel_Memory = "kernel: page frames, kernel page table",
+	.Kernel_Processor = "kernel: first processor, timer",
+	.Kernel_Processors = "kernel: other processors",
+	.Kernel_Root = "kernel: root service",
 }
 
 stage_cycles: [Stage]u64 // The cycle counter at the end of each stage.
@@ -48,7 +48,7 @@ milliseconds_now :: proc "contextless" () -> u64 {
 // kernel measured the cycle counter.
 microseconds :: proc "contextless" (cycles: u64) -> u64 {
 	per_microsecond := cycle_frequency / 1_000_000
-	return per_microsecond == 0 ? 0 : cycles / per_microsecond
+	return per_microsecond == 0 ?0: cycles / per_microsecond
 }
 
 stage_end :: proc "contextless" (stage: Stage) {
@@ -58,8 +58,8 @@ stage_end :: proc "contextless" (stage: Stage) {
 boot_report :: proc "contextless" (report: ^op.Boot_Report) {
 	boot := &boot_record
 	report^ = {
-		time                = microseconds(cycles_now()),
-		stage_count         = len(Stage),
+		time        = microseconds(cycles_now()),
+		stage_count = len(Stage),
 		firmware_vendor     = boot.firmware_vendor,
 		firmware_revision   = boot.firmware_revision,
 		framebuffer_address = boot.framebuffer.address,
@@ -71,24 +71,26 @@ boot_report :: proc "contextless" (report: ^op.Boot_Report) {
 		kernel_file_size    = boot.kernel_file_size,
 		boot_image_size     = boot.boot_image_size,
 		direct_map_size     = boot.direct_map_size,
-		acpi_root           = boot.acpi_root,
-		cycle_frequency     = cycle_frequency,
-		timer_frequency     = timer_frequency_hertz(),
-		trust               = boot.trust,
-		iommu_unit_count    = iommu_in_use ? u64(iommu_unit_count) : 0,
+		acpi_root       = boot.acpi_root,
+		cycle_frequency = cycle_frequency,
+		timer_frequency = timer_frequency_hertz(),
+		trust = boot.trust,
+		iommu_unit_count = iommu_in_use ?u64(iommu_unit_count): 0,
 		// Copied as words: the kernel does not read them.
 		start_request        = boot.start_request,
 		start_request_source = boot.start_request_source,
 	}
 	start: u64
+
 	for stage in Stage {
 		item := &report.stages[stage]
 		name := STAGE_NAMES[stage]
 		intrinsics.mem_copy_non_overlapping(&item.name, raw_data(name), min(len(name), len(item.name) - 1))
-		item.start = microseconds(start)
+		item.start    = microseconds(start)
 		item.duration = microseconds(stage_cycles[stage] - start)
-		start = stage_cycles[stage]
+		start         = stage_cycles[stage]
 	}
+
 	for range in info.physical_slice(boot.memory_ranges, boot.memory_range_count, info.Memory_Range) {
 		op.boot_range_add(report, range.start, range.page_count, u64(range.kind))
 	}
@@ -121,6 +123,7 @@ process_mappings_report :: proc "contextless" (report: ^op.Process_Mapping_Repor
 	if about.table == 0 {
 		return
 	}
+
 	// The order of the mappings is the order of their addresses: the
 	// report sorts nothing.
 	for place in about.mapping_order[:about.mapping_order_count] {
@@ -160,12 +163,12 @@ process_mappings_report :: proc "contextless" (report: ^op.Process_Mapping_Repor
 		}
 		if mapping.region < region_capacity {
 			region := &regions[mapping.region]
-			item.region_pages = region.page_count
+			item.region_pages  = region.page_count
 			item.region_serial = region.serial
-			item.references = intrinsics.atomic_load(&region.references)
+			item.references    = intrinsics.atomic_load(&region.references)
 			// Under the process lock: the committed pages change under the
 			// region lock and the frame lock; one word, read whole.
-			item.committed = region.uncommitted ? intrinsics.volatile_load(&region.committed) : region.page_count
+			item.committed = region.uncommitted ?intrinsics.volatile_load(&region.committed): region.page_count
 			if region.uncommitted {
 				item.flags += {.Uncommitted}
 			}
@@ -214,26 +217,27 @@ threads_report :: proc "contextless" (report: ^op.Thread_Table_Report, index: u3
 		return
 	}
 	report.process_serial = u64(processes[index].serial)
+
 	for &thread, slot in threads[1:] {
 		state := intrinsics.atomic_load(&thread.state)
 		if state == .None || thread.process != index || report.count == op.THREAD_REPORT_CAPACITY {
 			continue
 		}
 		report.threads[report.count] = {
-			machine_number   = thread_machine_number(u32(slot + 1), thread.serial),
-			number           = thread.number,
-			state            = state,
-			processor        = intrinsics.atomic_load(&thread.processor),
-			home             = intrinsics.atomic_load(&thread.home),
-			weight           = thread.weight,
-			request          = thread.request,
-			words            = intrinsics.atomic_load(&thread.word_count),
-			queued           = u32(intrinsics.atomic_load(&thread.queued)),
-			virtual          = intrinsics.atomic_load(&thread.virtual),
+			machine_number = thread_machine_number(u32(slot + 1), thread.serial),
+			number         = thread.number,
+			state     = state,
+			processor = intrinsics.atomic_load(&thread.processor),
+			home      = intrinsics.atomic_load(&thread.home),
+			weight    = thread.weight,
+			request   = thread.request,
+			words     = intrinsics.atomic_load(&thread.word_count),
+			queued    = u32(intrinsics.atomic_load(&thread.queued)),
+			virtual   = intrinsics.atomic_load(&thread.virtual),
 			virtual_deadline = intrinsics.atomic_load(&thread.virtual_deadline),
-			lag              = intrinsics.atomic_load(&thread.lag),
-			run_time         = intrinsics.atomic_load(&thread.run_time),
-			deadline         = intrinsics.atomic_load(&thread.deadline),
+			lag      = intrinsics.atomic_load(&thread.lag),
+			run_time = intrinsics.atomic_load(&thread.run_time),
+			deadline = intrinsics.atomic_load(&thread.deadline),
 		}
 		report.count += 1
 	}
@@ -248,8 +252,10 @@ pages_report :: proc "contextless" (report: ^op.Page_Report, about: ^Process) {
 	if about.state == .None || about.table == 0 {
 		return
 	}
-	for page in u64(0) ..< op.PAGE_REPORT_CAPACITY {
+
+	for page in u64(0)..<op.PAGE_REPORT_CAPACITY {
 		address := report.address + page * PAGE_SIZE
+
 		for &mapping in about.mappings {
 			if mapping.page_count != 0 && address >= mapping.address && address - mapping.address < mapping.page_count * PAGE_SIZE {
 				report.mapped |= 1 << page

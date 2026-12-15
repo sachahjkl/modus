@@ -16,23 +16,23 @@ VIEW_ZOOM_MAX_EIGHTHS :: u8(32)
 SIXTY_FOURTHS_OF_ONE :: i64(EIGHTHS_OF_ONE * EIGHTHS_OF_ONE)
 
 View_Zoom :: enum u8 {
-	Half                = 4,  // 0.5x
-	Five_Eighths        = 5,  // 0.625x
-	Three_Quarters      = 6,  // 0.75x
-	Seven_Eighths       = 7,  // 0.875x
-	One                 = 8,  // 1.0x (default)
-	Nine_Eighths        = 9,  // 1.125x
-	Five_Quarters       = 10, // 1.25x
-	Eleven_Eighths      = 11, // 1.375x
-	Three_Halves        = 12, // 1.5x
-	Thirteen_Eighths    = 13, // 1.625x
-	Seven_Quarters      = 14, // 1.75x
-	Fifteen_Eighths     = 15, // 1.875x
-	Two                 = 16, // 2.0x
-	Twenty_Eighths      = 20, // 2.5x
-	Three               = 24, // 3.0x
+	Half         = 4, // 0.5x
+	Five_Eighths = 5, // 0.625x
+	Three_Quarters = 6, // 0.75x
+	Seven_Eighths  = 7, // 0.875x
+	One = 8, // 1.0x (default)
+	Nine_Eighths     = 9, // 1.125x
+	Five_Quarters    = 10, // 1.25x
+	Eleven_Eighths   = 11, // 1.375x
+	Three_Halves     = 12, // 1.5x
+	Thirteen_Eighths = 13, // 1.625x
+	Seven_Quarters   = 14, // 1.75x
+	Fifteen_Eighths  = 15, // 1.875x
+	Two = 16, // 2.0x
+	Twenty_Eighths = 20, // 2.5x
+	Three = 24, // 3.0x
 	Twenty_Eight_Eighths = 28, // 3.5x
-	Four                = 32, // 4.0x
+	Four = 32, // 4.0x
 }
 
 VIEW_ZOOM_DEFAULT :: View_Zoom.One
@@ -67,12 +67,14 @@ view_zoom_of_word :: proc "contextless" (word: u64) -> (zoom: View_Zoom, ok: boo
 // zooms out), clamped cleanly to [.Half, .Four].
 view_zoom_step :: proc "contextless" (zoom: View_Zoom, delta_steps: int) -> View_Zoom {
 	idx := 4 // .One
+
 	for stop, i in VIEW_ZOOM_STOPS {
 		if stop == zoom {
 			idx = i
 			break
 		}
 	}
+
 	next := clamp(idx + delta_steps, 0, len(VIEW_ZOOM_STOPS) - 1)
 	return VIEW_ZOOM_STOPS[next]
 }

@@ -22,22 +22,22 @@ module :: #import "modus:contract/module"
 error_and_reading_file :: proc(file: ^[2048]u8) -> []u8 {
 	Directory :: [module.TABLE_COUNT]module.Table_Entry
 	directory: Directory
-	offset := u64(size_of(module.Header) + size_of(Directory))
-	records := [3]module.Record{1 = {size = 56, first_field = 1, field_count = 7}, 2 = {size = 16, first_field = 8, field_count = 3}}
+	offset  := u64(size_of(module.Header) + size_of(Directory))
+	records := [3]module.Record {1 = {size = 56, first_field = 1, field_count = 7}, 2 = {size = 16, first_field = 8, field_count = 3}}
 	fields := [11]module.Field {
-		1  = {offset = 0, type = u8(module.Type.Integer)},
-		2  = {offset = 8, type = u8(module.Type.Integer)},
-		3  = {offset = 16, type = u8(module.Type.Integer)},
-		4  = {offset = 24, type = u8(module.Type.Integer)},
-		5  = {offset = 32, type = u8(module.Type.Integer)},
-		6  = {offset = 40, type = u8(module.Type.Integer)},
-		7  = {offset = 48, type = u8(module.Type.Integer)},
-		8  = {offset = 0, type = u8(module.Type.Integer), detail = 4, unsigned = true},
-		9  = {offset = 4, type = u8(module.Type.Integer), detail = 4},
+		1 = {offset = 0, type = u8(module.Type.Integer)},
+		2 = {offset = 8, type = u8(module.Type.Integer)},
+		3 = {offset = 16, type = u8(module.Type.Integer)},
+		4 = {offset = 24, type = u8(module.Type.Integer)},
+		5 = {offset = 32, type = u8(module.Type.Integer)},
+		6 = {offset = 40, type = u8(module.Type.Integer)},
+		7 = {offset = 48, type = u8(module.Type.Integer)},
+		8 = {offset = 0, type = u8(module.Type.Integer), detail = 4, unsigned = true},
+		9 = {offset = 4, type = u8(module.Type.Integer), detail = 4},
 		10 = {offset = 8, type = u8(module.Type.Integer)},
 	}
 	directory[module.Table_Kind.Records] = {offset = offset, count = 3, record_size = size_of(module.Record)}
-	(^[3]module.Record)(&file[offset])^ = records
+	(^[3]module.Record)(&file[offset])^  = records
 	offset += size_of(records)
 	directory[module.Table_Kind.Fields] = {offset = offset, count = 11, record_size = size_of(module.Field)}
 	(^[11]module.Field)(&file[offset])^ = fields
@@ -62,7 +62,7 @@ double_and_refuse_odd_description :: proc() -> (function: module.Function) {
 	function.parameters[0], function.parameter_details[0], function.parameter_directions[0] = u8(module.Type.Table), 2, u8(module.Direction.Change)
 	function.parameters[1], function.parameter_details[1], function.parameter_directions[1] = u8(module.Type.Table), 1, u8(module.Direction.Append)
 	function.error_record = 1
-	function.result = u8(module.Type.Integer)
+	function.result       = u8(module.Type.Integer)
 	return function
 }
 
@@ -72,9 +72,10 @@ double_and_refuse_odd_description :: proc() -> (function: module.Function) {
 // places, as an export does in each way to call.
 @(private = "file")
 double_and_refuse_odd :: proc(readings: ^module.Table_Place, details: ^module.Table_Place, error: ^errors.Error_Record) -> i64 {
-	rows := ([^]Reading_Row)(uintptr(readings.address))[:readings.count]
-	written := ([^]errors.Error_Record)(uintptr(details.address))
+	rows     := ([^]Reading_Row)(uintptr(readings.address))[:readings.count]
+	written  := ([^]errors.Error_Record)(uintptr(details.address))
 	problems := 0
+
 	for &row, number in rows {
 		row.value *= 2
 		if row.sensor % 2 == 1 {
@@ -89,14 +90,15 @@ double_and_refuse_odd :: proc(readings: ^module.Table_Place, details: ^module.Ta
 			details.count += 1
 		}
 	}
-	return problems == 0 ? i64(len(rows)) : -1
+
+	return problems == 0 ?i64(len(rows)): -1
 }
 
 @(test)
 error_details_parameter_is_found_by_its_form :: proc(t: ^testing.T) {
 	storage: [2048]u8
-	file := error_and_reading_file(&storage)
-	function := double_and_refuse_odd_description()
+	file         := error_and_reading_file(&storage)
+	function     := double_and_refuse_odd_description()
 	index, found := module.error_details_parameter(file, function)
 	testing.expect(t, found && index == 1, "the last parameter, Append, of the record of the error record")
 	read_only := function
@@ -124,16 +126,16 @@ error_details_parameter_is_found_by_its_form :: proc(t: ^testing.T) {
 @(test)
 error_details_are_the_same_in_each_way :: proc(t: ^testing.T) {
 	storage: [2048]u8
-	file := error_and_reading_file(&storage)
+	file     := error_and_reading_file(&storage)
 	function := double_and_refuse_odd_description()
-	rows := [4]Reading_Row{{1, 0, 10}, {2, 0, 20}, {3, 0, 30}, {5, 0, 50}}
+	rows     := [4]Reading_Row {{1, 0, 10}, {2, 0, 20}, {3, 0, 30}, {5, 0, 50}}
 
 	// The direct call: the export works in the memory of the caller.
 	direct_rows := rows
 	direct_details: [3]errors.Error_Record // 2 places, then a guard record.
 	direct_details[2] = {kind = 99}
-	direct_readings := module.Table_Place{address = u64(uintptr(&direct_rows[0])), count = 4, capacity = 4}
-	direct_place := module.Table_Place{address = u64(uintptr(&direct_details[0])), count = 0, capacity = 2}
+	direct_readings  := module.Table_Place {address = u64(uintptr(&direct_rows[0])), count = 4, capacity = 4}
+	direct_place     := module.Table_Place {address = u64(uintptr(&direct_details[0])), count = 0, capacity = 2}
 	direct_error: errors.Error_Record
 	direct_result := double_and_refuse_odd(&direct_readings, &direct_place, &direct_error)
 
@@ -142,7 +144,7 @@ error_details_are_the_same_in_each_way :: proc(t: ^testing.T) {
 	isolated_rows := rows
 	isolated_details: [3]errors.Error_Record
 	isolated_details[2] = {kind = 99}
-	arguments := [2]Argument{{table = {records = bytes_of_memory(&isolated_rows, size_of(isolated_rows)), count = 4}}, {table = {records = bytes_of_memory(&isolated_details, 2 * size_of(errors.Error_Record)), count = 0}}}
+	arguments := [2]Argument {{table = {records = bytes_of_memory(&isolated_rows, size_of(isolated_rows)), count = 4}}, {table = {records = bytes_of_memory(&isolated_details, 2 * size_of(errors.Error_Record)), count = 0}}}
 	region: [1024]u8
 	offset, size, _, encoded := encode(file, function, arguments[:], region[:])
 	testing.expect(t, encoded, "encode")
@@ -153,7 +155,7 @@ error_details_are_the_same_in_each_way :: proc(t: ^testing.T) {
 	// The record is private to the receiver, which copies it into the
 	// completion: the caller reads none from the call region.
 	isolated_error := call.error_record
-	problem, _ := error_details_return(file, function, arguments[:], region[:], offset)
+	problem, _     := error_details_return(file, function, arguments[:], region[:], offset)
 	testing.expect_value(t, problem, Return_Problem.None)
 
 	testing.expect_value(t, direct_result, -1)
@@ -175,11 +177,11 @@ error_details_are_the_same_in_each_way :: proc(t: ^testing.T) {
 @(test)
 error_details_with_no_place :: proc(t: ^testing.T) {
 	storage: [2048]u8
-	file := error_and_reading_file(&storage)
+	file     := error_and_reading_file(&storage)
 	function := double_and_refuse_odd_description()
-	rows := [2]Reading_Row{{1, 0, 10}, {3, 0, 30}}
+	rows     := [2]Reading_Row {{1, 0, 10}, {3, 0, 30}}
 	guard: [1]errors.Error_Record = {{kind = 99}}
-	arguments := [2]Argument{{table = {records = bytes_of_memory(&rows, size_of(rows)), count = 2}}, {table = {records = bytes_of_memory(&guard, 0), count = 0}}}
+	arguments := [2]Argument {{table = {records = bytes_of_memory(&rows, size_of(rows)), count = 2}}, {table = {records = bytes_of_memory(&guard, 0), count = 0}}}
 	region: [1024]u8
 	offset, size, _, encoded := encode(file, function, arguments[:], region[:])
 	testing.expect(t, encoded, "encode")

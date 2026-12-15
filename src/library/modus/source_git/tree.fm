@@ -15,7 +15,7 @@
 #import "std:sort"
 #import "std:strings"
 
-Problem :: enum {None, Space, Pack, Commit, Tree, Kind, Path, Missing, Duplicate}
+Problem :: enum { None, Space, Pack, Commit, Tree, Kind, Path, Missing, Duplicate }
 
 @(private)
 before :: proc(left, right: git_pack.Object) -> bool {
@@ -25,6 +25,7 @@ before :: proc(left, right: git_pack.Object) -> bool {
 @(private)
 find :: proc "contextless" (objects: []git_pack.Object, id: sha1.Digest, kind: git_pack.Kind) -> (int, bool) {
 	first, last := 0, len(objects)
+
 	for first < last {
 		index := first + (last - first) / 2
 		order := memory.bytes_compare(objects[index].id[:], id[:])
@@ -35,12 +36,13 @@ find :: proc "contextless" (objects: []git_pack.Object, id: sha1.Digest, kind: g
 			last = index
 		}
 	}
+
 	return 0, false
 }
 
 @(private)
 Folder :: struct {
-	path: string,
+	path:   string,
 	reader: git_tree.Reader,
 }
 
@@ -51,21 +53,24 @@ References :: struct {
 @(private)
 walk :: proc(objects: []git_pack.Object, commit: sha1.Digest, arena: ^memory.Arena, output: ^source_archive.Archive = nil, references: ^References = nil) -> (blake3.Hash, Problem) {
 	sort.sort_slice(objects, before)
+
 	for index := 1; index < len(objects); index += 1 {
-		if objects[index].id == objects[index-1].id do return {}, .Duplicate
+		if objects[index].id == objects[index - 1].id do return {}, .Duplicate
 	}
+
 	body := find(objects, commit, .Commit) or { return {}, .Commit }
 	root := git_tree.commit_tree(objects[body].data) or { return {}, .Commit }
 	tree := find(objects, root, .Tree) or { return {}, .Missing }
 	// The root does not consume a path component in the store.
 	stack := memory.arena_allocate_slice(arena, Folder, store.NESTING_LIMIT + 1) or { return {}, .Space }
 	stack[0].reader = git_tree.reader_make(objects[tree].data)
-	allocator := memory.arena_allocator(arena)
-	members := collections.array_make(source_archive.Member, 0, allocator)
+	allocator      := memory.arena_allocator(arena)
+	members        := collections.array_make(source_archive.Member, 0, allocator)
 	found: References
 	top := 0
+
 	for top >= 0 {
-		folder := &stack[top]
+		folder        := &stack[top]
 		entry, status := git_tree.next(&folder.reader)
 		if status == .End {
 			top -= 1
@@ -75,47 +80,50 @@ walk :: proc(objects: []git_pack.Object, commit: sha1.Digest, arena: ^memory.Are
 		if refusal, _, _ := store.name_refusal(entry.name); refusal != .None do return {}, .Path
 		path := entry.name
 		if top > 0 {
-			path = strings.concatenate({folder.path, "/", entry.name}, allocator) or { return {}, .Space }
+			path = strings.concatenate({ folder.path, "/", entry.name }, allocator) or { return {}, .Space }
 		}
-		member := source_archive.Member{path = path}
+		member := source_archive.Member {path = path}
 		switch entry.mode {
 		case .Regular, .Executable:
 			member.object_index = find(objects, entry.digest, .Blob) or { return {}, .Missing }
-			member.data = objects[member.object_index].data
+			member.data         = objects[member.object_index].data
 			if references != nil && lfs_pointer(member.data) do found.lfs_pointers += 1
 		case .Gitlink:
 			// A gitlink identifies a commit outside this pack. It has no blob cache slot.
-			if entry.digest == (sha1.Digest{}) do return {}, .Commit
+			if entry.digest == (sha1.Digest {}) do return {}, .Commit
 			member.object_index = -1
-			member.data = memory.arena_allocate_bytes(arena, lexicon_pins.COMMIT_LENGTH, 1) or { return {}, .Space }
+			member.data         = memory.arena_allocate_bytes(arena, lexicon_pins.COMMIT_LENGTH, 1) or { return {}, .Space }
 			// Use the same fixed-buffer formatter as Git packets. The table encoder wrote zeros in the guest.
 			text := strings.builder_from_bytes(member.data)
+
 			for byte in entry.digest {
 				if _, err := strings.builder_write_hex(&text, u64(byte), 2); err != .None do return {}, .Space
 			}
+
 			found.submodules += 1
 		case .Directory:
 			if top == store.NESTING_LIMIT do return {}, .Path
 			child := find(objects, entry.digest, .Tree) or { return {}, .Missing }
 			member.directory = true
-			top += 1
+			top       += 1
 			stack[top] = {path = path, reader = git_tree.reader_make(objects[child].data)}
 		case .Symbolic_Link:
 			return {}, .Kind
 		}
 		if collections.append(&members, member) != .None do return {}, .Space
 	}
+
 	hash, problem := source_archive.checked_members_hash(arena, collections.to_slice(&members), len(objects))
 	if problem == .Space do return {}, .Space
 	if problem != .None do return {}, .Tree
-	if output != nil do output^ = {tree = hash, members = collections.to_slice(&members)}
+	if output != nil do output^ = { tree = hash, members = collections.to_slice(&members) }
 	if references != nil do references^ = found
 	return hash, .None
 }
 
 receipt_key :: proc "contextless" (commit: string) -> (blake3.Hash, bool) {
 	if !lexicon_pins.commit_valid(commit) do return {}, false
-	return blake3.derive_key("modus git commit receipt v1", transmute([]u8)commit), true
+	return blake3.derive_key("modus git commit receipt v1", transmute([]u8) commit), true
 }
 
 prepare :: proc "contextless" (space, pack: []u8, commit: string, expected: ^blake3.Hash, references: ^References = nil) -> (source_archive.Prepared, source_archive.Problem) {
@@ -134,7 +142,7 @@ prepare :: proc "contextless" (space, pack: []u8, commit: string, expected: ^bla
 	case .Duplicate: return {}, .Duplicate
 	}
 	if expected != nil && hash != expected^ do return {}, .Tree
-	archive.bytes = key
+	archive.bytes      = key
 	prepared, problem := source_archive.prepare_checked(arena, archive)
 	if problem == .None && references != nil do references^ = found
 	return prepared, problem
@@ -158,9 +166,9 @@ read_tree :: proc "contextless" (pack: []u8, commit: string, space: []u8, output
 	// Each entry has at least one header byte, in addition to the 12-byte
 	// pack header and 20-byte checksum.
 	if count == 0 || u64(count) > u64(len(pack) - 32) do return {}, .Pack
-	arena := memory.arena_make(space)
+	arena   := memory.arena_make(space)
 	objects := memory.arena_allocate_slice(&arena, git_pack.Object, int(count)) or { return {}, .Space }
-	work := memory.arena_allocate_slice(&arena, git_pack.Work, int(count)) or { return {}, .Space }
+	work    := memory.arena_allocate_slice(&arena, git_pack.Work, int(count)) or { return {}, .Space }
 	storage := space[arena.used:]
 	used: int
 	_, fault := git_pack.read(pack, objects, work, storage, &used)
@@ -173,6 +181,7 @@ read_tree :: proc "contextless" (pack: []u8, commit: string, space: []u8, output
 guest_tree_hash :: proc "contextless" (pack: []u8, commit: string, workspace: ^system.Arena) -> (blake3.Hash, Problem) {
 	if workspace == nil || workspace.used_bytes != 0 do return {}, .Space
 	defer system.arena_reset(workspace)
+
 	for {
 		space, status := system.arena_extend_to(workspace, max(u64(len(pack)), workspace.used_bytes + system.PAGE_SIZE))
 		if status != .Succeeded do return {}, .Space

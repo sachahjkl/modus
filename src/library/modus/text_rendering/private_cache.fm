@@ -71,9 +71,9 @@ Glyph_Entry :: struct #packed {
 #assert(size_of(Glyph_Entry) == 12)
 
 Private_Entry :: struct {
-	key:          u64, // key_of; 0: a free entry.
-	glyph:        Glyph_Entry, // word_offset: from the first word of the cache.
-	frame:        u64, // The frame of its last use.
+	key:   u64, // key_of; 0: a free entry.
+	glyph: Glyph_Entry, // word_offset: from the first word of the cache.
+	frame: u64, // The frame of its last use.
 	newer, older: u16, // Its neighbours in the order of use, plus one.
 	next_free:    u16, // For a free entry, the next free entry, plus one.
 	first_block:  u16, // The first block of its words.
@@ -83,19 +83,19 @@ Private_Entry :: struct {
 }
 
 Private_Cache :: struct {
-	entries:        [ENTRY_CAPACITY]Private_Entry,
-	entries_used:   int, // The entries taken once: the next new entry.
-	free_entry:     u16, // The first free entry, plus one.
-	index:          hash_table.Hash_Index(u16, INDEX_GROUP_COUNT), // Swiss table from glyph key to entry index.
+	entries:      [ENTRY_CAPACITY]Private_Entry,
+	entries_used: int, // The entries taken once: the next new entry.
+	free_entry:   u16, // The first free entry, plus one.
+	index:        hash_table.Hash_Index(u16, INDEX_GROUP_COUNT), // Swiss table from glyph key to entry index.
 	newest, oldest: u16, // The two ends of the order of use, plus one.
-	words:          [WORD_CAPACITY]u32,
+	words: [WORD_CAPACITY]u32,
 	// For the first block of a free run: its order plus one; 0 for each
 	// other block.
-	free_order:     [BLOCK_COUNT]u8,
-	free_next:      [BLOCK_COUNT]u16, // The next free run of its order, plus one.
-	free_previous:  [BLOCK_COUNT]u16, // The free run before it, plus one.
-	free_heads:     [ORDER_COUNT]u16, // The first free run of each order, plus one.
-	words_ready:    bool, // The words are runs of the largest block: the first take makes them.
+	free_order:    [BLOCK_COUNT]u8,
+	free_next:     [BLOCK_COUNT]u16, // The next free run of its order, plus one.
+	free_previous: [BLOCK_COUNT]u16, // The free run before it, plus one.
+	free_heads:    [ORDER_COUNT]u16, // The first free run of each order, plus one.
+	words_ready:   bool, // The words are runs of the largest block: the first take makes them.
 }
 
 // The glyph memory of a copy: the private glyph cache and the memory of the
@@ -110,11 +110,11 @@ Glyph_Memory :: struct {
 
 // The counts of a private glyph cache, since the start of the process.
 Private_Counts :: struct {
-	drawn:              u64, // The glyphs drawn into the cache.
-	refused:            u64, // The outlines that the renderer refused.
-	evicted:            u64, // The glyphs that left the cache: each of an older frame.
-	not_kept:           u64, // The glyphs drawn and not kept, because the glyphs of their frame filled the cache.
-	banded:             u64, // The glyphs drawn band by band: larger than the largest block, or before the copy had its glyph memory.
+	drawn:    u64, // The glyphs drawn into the cache.
+	refused:  u64, // The outlines that the renderer refused.
+	evicted:  u64, // The glyphs that left the cache: each of an older frame.
+	not_kept: u64, // The glyphs drawn and not kept, because the glyphs of their frame filled the cache.
+	banded:   u64, // The glyphs drawn band by band: larger than the largest block, or before the copy had its glyph memory.
 	concurrent_refused: u64, // Calls refused because another thread held the private glyph cache.
 }
 
@@ -122,13 +122,13 @@ Private_Counts :: struct {
 // memory once given, the single-drawer guard, and the counts and flags of
 // the frames.
 Cache_State :: struct {
-	memory:          ^Glyph_Memory, // nil until memory_give.
-	wanted:          bool, // A glyph needed the glyph memory, and the copy had none.
-	frame_full:      bool, // The glyphs of the frame in progress fill the cache: frame_begin clears it.
-	not_kept_told:   bool, // not_kept_report gave its one report.
-	drawer_active:   u32, // 1 while a thread holds the private glyph cache; 0 when idle.
+	memory:        ^Glyph_Memory, // nil until memory_give.
+	wanted:        bool, // A glyph needed the glyph memory, and the copy had none.
+	frame_full:    bool, // The glyphs of the frame in progress fill the cache: frame_begin clears it.
+	not_kept_told: bool, // not_kept_report gave its one report.
+	drawer_active: u32, // 1 while a thread holds the private glyph cache; 0 when idle.
 	concurrent_told: u32, // 1 after concurrent_draw_report gave its one report.
-	counts:          Private_Counts,
+	counts: Private_Counts,
 }
 
 cache_state: Cache_State
@@ -163,8 +163,8 @@ memory_give :: proc "contextless" (memory: ^Glyph_Memory) {
 		return
 	}
 	defer drawer_leave()
-	cache_state.memory = memory
-	cache_state.wanted = false
+	cache_state.memory     = memory
+	cache_state.wanted     = false
 	cache_state.frame_full = false
 }
 
@@ -228,9 +228,9 @@ concurrent_draw_report :: proc "contextless" () -> (count: u64, report: bool) {
 @(private)
 free_push :: proc "contextless" (cache: ^Private_Cache, block, order: int) {
 	head := cache.free_heads[order]
-	cache.free_order[block] = u8(order + 1)
+	cache.free_order[block]    = u8(order + 1)
 	cache.free_previous[block] = 0
-	cache.free_next[block] = head
+	cache.free_next[block]     = head
 	if head != 0 {
 		cache.free_previous[head - 1] = u16(block + 1)
 	}
@@ -248,9 +248,9 @@ free_remove :: proc "contextless" (cache: ^Private_Cache, block, order: int) {
 	if next != 0 {
 		cache.free_previous[next - 1] = previous
 	}
-	cache.free_order[block] = 0
+	cache.free_order[block]    = 0
 	cache.free_previous[block] = 0
-	cache.free_next[block] = 0
+	cache.free_next[block]     = 0
 }
 
 // order_of_words gives the order of the run that holds count words; ok is
@@ -260,9 +260,11 @@ order_of_words :: proc "contextless" (count: int) -> (order: int, ok: bool) {
 		return 0, false
 	}
 	blocks := (count + BLOCK_WORDS - 1) / BLOCK_WORDS
+
 	for 1 << uint(order) < blocks {
 		order += 1
 	}
+
 	return order, true
 }
 
@@ -272,25 +274,30 @@ order_of_words :: proc "contextless" (count: int) -> (order: int, ok: bool) {
 run_take :: proc "contextless" (cache: ^Private_Cache, order: int) -> (block: int, ok: bool) {
 	if !cache.words_ready {
 		cache.words_ready = true
+
 		// From the last run to the first, so that the first take gives the
 		// first block.
 		for run := LARGEST_RUN_COUNT - 1; run >= 0; run -= 1 {
 			free_push(cache, run << uint(ORDER_COUNT - 1), ORDER_COUNT - 1)
 		}
 	}
-	for found in order ..< ORDER_COUNT {
+
+	for found in order..<ORDER_COUNT {
 		if cache.free_heads[found] == 0 {
 			continue
 		}
 		block = int(cache.free_heads[found] - 1)
 		free_remove(cache, block, found)
 		split := found
+
 		for split > order {
 			split -= 1
 			free_push(cache, block + (1 << uint(split)), split)
 		}
+
 		return block, true
 	}
+
 	return 0, false
 }
 
@@ -299,15 +306,17 @@ run_take :: proc "contextless" (cache: ^Private_Cache, order: int) -> (block: in
 @(private)
 run_give :: proc "contextless" (cache: ^Private_Cache, block_given, order_given: int) {
 	block, order := block_given, order_given
+
 	for order < ORDER_COUNT - 1 {
 		neighbour := block ~ (1 << uint(order))
 		if int(cache.free_order[neighbour]) != order + 1 {
 			break
 		}
 		free_remove(cache, neighbour, order)
-		block = min(block, neighbour)
+		block  = min(block, neighbour)
 		order += 1
 	}
+
 	free_push(cache, block, order)
 }
 
@@ -331,7 +340,7 @@ order_unlink :: proc "contextless" (cache: ^Private_Cache, index: int) {
 
 @(private)
 order_push_newest :: proc "contextless" (cache: ^Private_Cache, index: int) {
-	entry := &cache.entries[index]
+	entry      := &cache.entries[index]
 	entry.newer = 0
 	entry.older = cache.newest
 	if cache.newest != 0 {
@@ -345,18 +354,21 @@ order_push_newest :: proc "contextless" (cache: ^Private_Cache, index: int) {
 // entry_find gives the index of the entry of a key, or -1.
 entry_find :: proc "contextless" (cache: ^Private_Cache, key: u64) -> int {
 	search := hash_table.index_search_begin(&cache.index, hash_table.index_hash_word(&cache.index, key))
+
 	for reference, _ in hash_table.index_search_next(&cache.index, &search) {
 		if cache.entries[reference].key == key {
 			return int(reference)
 		}
 	}
+
 	return -1
 }
 
 @(private)
 index_unlink :: proc "contextless" (cache: ^Private_Cache, index: int) {
-	key := cache.entries[index].key
+	key    := cache.entries[index].key
 	search := hash_table.index_search_begin(&cache.index, hash_table.index_hash_word(&cache.index, key))
+
 	for reference, slot in hash_table.index_search_next(&cache.index, &search) {
 		if int(reference) == index {
 			hash_table.index_remove_slot(&cache.index, slot)
@@ -403,7 +415,7 @@ entry_take :: proc "contextless" (cache: ^Private_Cache, frame: u64) -> (index: 
 		return 0, false
 	}
 	index = int(cache.free_entry - 1)
-	cache.free_entry = cache.entries[index].next_free
+	cache.free_entry     = cache.entries[index].next_free
 	cache.entries[index] = {}
 	return index, true
 }
@@ -413,16 +425,16 @@ entry_take :: proc "contextless" (cache: ^Private_Cache, frame: u64) -> (index: 
 @(private)
 entry_give :: proc "contextless" (cache: ^Private_Cache, index: int) {
 	cache.entries[index] = {next_free = cache.free_entry}
-	cache.free_entry = u16(index + 1)
+	cache.free_entry     = u16(index + 1)
 }
 
 // entry_insert puts a new entry in the index and at the newest end.
 @(private)
 entry_insert :: proc "contextless" (cache: ^Private_Cache, index: int, key: u64, frame: u64) {
-	entry := &cache.entries[index]
-	entry.key = key
+	entry      := &cache.entries[index]
+	entry.key   = key
 	entry.frame = frame
-	hash := hash_table.index_hash_word(&cache.index, key)
+	hash       := hash_table.index_hash_word(&cache.index, key)
 	hash_table.index_insert(&cache.index, hash, u16(index), cache, entry_hash_of_reference)
 	order_push_newest(cache, index)
 }
@@ -447,7 +459,8 @@ entry_touch :: proc "contextless" (cache: ^Private_Cache, index: int, frame: u64
 @(private)
 words_take :: proc "contextless" (cache: ^Private_Cache, count: int, frame: u64) -> (block, order: int, ok: bool) {
 	order = order_of_words(count) or_return
-	for _ in 0 ..= ENTRY_CAPACITY {
+
+	for _ in 0..=ENTRY_CAPACITY {
 		if block, ok = run_take(cache, order); ok {
 			return block, order, true
 		}
@@ -455,6 +468,7 @@ words_take :: proc "contextless" (cache: ^Private_Cache, count: int, frame: u64)
 			break
 		}
 	}
+
 	return 0, 0, false
 }
 
@@ -466,11 +480,13 @@ words_take :: proc "contextless" (cache: ^Private_Cache, count: int, frame: u64)
 @(private)
 not_kept_glyph :: proc "contextless" (box: Raster_Box) -> (entry: Glyph_Entry, words: [^]u32, source: Glyph_Source) {
 	raster := &cache_state.memory.raster
-	cache_state.frame_full = true
+	cache_state.frame_full       = true
 	cache_state.counts.not_kept += 1
-	for row in 0 ..< box.row_count {
+
+	for row in 0..<box.row_count {
 		copy(raster.words[row * box.width:][:box.width], raster.words[box.first_word + row * box.stride:][:box.width])
 	}
+
 	return {first_row = u16(box.first_row), row_count = u16(box.row_count), left = i16(box.left), width = u16(box.width)}, raw_data(raster.words[:]), .Not_Kept
 }
 
@@ -492,13 +508,13 @@ private_glyph :: proc "contextless" (face: Face, font: Outline_Font, glyph_index
 	// small band of the copy, with the right pixels, and the caller
 	// reserves the memory before the next frame.
 	if cache_state.memory == nil {
-		cache_state.wanted = true
+		cache_state.wanted         = true
 		cache_state.counts.banded += 1
 		return {}, nil, .Banded
 	}
-	cache := &cache_state.memory.cache
+	cache  := &cache_state.memory.cache
 	raster := &cache_state.memory.raster
-	key := key_of(face, font, glyph_index, size, position)
+	key    := key_of(face, font, glyph_index, size, position)
 	if index := entry_find(cache, key); index >= 0 {
 		entry_touch(cache, index, state.frame)
 		found := &cache.entries[index]
@@ -537,13 +553,15 @@ private_glyph :: proc "contextless" (face: Face, font: Outline_Font, glyph_index
 			return not_kept_glyph(box)
 		}
 		offset := block * BLOCK_WORDS
-		for row in 0 ..< box.row_count {
+
+		for row in 0..<box.row_count {
 			copy(cache.words[offset + row * box.width:][:box.width], raster.words[box.first_word + row * box.stride:][:box.width])
 		}
-		cache.entries[index].has_words = true
+
+		cache.entries[index].has_words   = true
 		cache.entries[index].first_block = u16(block)
-		cache.entries[index].order = u8(order)
-		cache.entries[index].glyph = {first_row = u16(box.first_row), row_count = u16(box.row_count), word_offset = u32(offset), left = i16(box.left), width = u16(box.width)}
+		cache.entries[index].order       = u8(order)
+		cache.entries[index].glyph       = {first_row = u16(box.first_row), row_count = u16(box.row_count), word_offset = u32(offset), left = i16(box.left), width = u16(box.width)}
 	}
 	cache.entries[index].drawn = drawn
 	entry_insert(cache, index, key, state.frame)

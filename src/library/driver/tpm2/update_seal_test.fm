@@ -100,7 +100,7 @@ external_key_verify_signature_and_policy_authorize_edges :: proc(t: ^testing.T) 
 		return raw, size
 	}
 	td: [DIGEST_SIZE]u8 = {0 = 0xDE, 31 = 0xAD}
-	raw_null, sz_null := make_ticket_answer_var(TAG_NO_SESSIONS, TAG_VERIFIED, HANDLE_NULL, td[:], 0)
+	raw_null, sz_null  := make_ticket_answer_var(TAG_NO_SESSIONS, TAG_VERIFIED, HANDLE_NULL, td[:], 0)
 	_, _, p := verify_signature_answer(raw_null[:sz_null])
 	testing.expect_value(t, p, Answer_Problem.Malformed)
 
@@ -121,7 +121,7 @@ external_key_verify_signature_and_policy_authorize_edges :: proc(t: ^testing.T) 
 	testing.expect_value(t, p, Answer_Problem.Malformed)
 
 	oversized_td: [TICKET_DIGEST_LIMIT + 1]u8
-	oversized_td[0] = 0x42
+	oversized_td[0]    = 0x42
 	raw_over, sz_over := make_ticket_answer_var(TAG_NO_SESSIONS, TAG_VERIFIED, HANDLE_OWNER, oversized_td[:], 0)
 	_, _, p = verify_signature_answer(raw_over[:sz_over])
 	testing.expect_value(t, p, Answer_Problem.Malformed)
@@ -130,7 +130,7 @@ external_key_verify_signature_and_policy_authorize_edges :: proc(t: ^testing.T) 
 	_, _, p = verify_signature_answer(raw_extra[:sz_extra])
 	testing.expect_value(t, p, Answer_Problem.Malformed)
 
-	raw_ok, sz_ok := make_ticket_answer_var(TAG_NO_SESSIONS, TAG_VERIFIED, HANDLE_OWNER, td[:], 0)
+	raw_ok, sz_ok      := make_ticket_answer_var(TAG_NO_SESSIONS, TAG_VERIFIED, HANDLE_OWNER, td[:], 0)
 	ticket, code, ok_p := verify_signature_answer(raw_ok[:sz_ok])
 	testing.expect_value(t, ok_p, Answer_Problem.None)
 	testing.expect_value(t, code, RESPONSE_SUCCESS)
@@ -140,8 +140,8 @@ external_key_verify_signature_and_policy_authorize_edges :: proc(t: ^testing.T) 
 
 	// 64-byte SHA-512 swtpm verified ticket decodes and encodes into PolicyAuthorize.
 	td_512: [TICKET_DIGEST_LIMIT]u8
-	td_512[0] = 0xBE
-	td_512[63] = 0xEF
+	td_512[0]        = 0xBE
+	td_512[63]       = 0xEF
 	raw_512, sz_512 := make_ticket_answer_var(TAG_NO_SESSIONS, TAG_VERIFIED, HANDLE_OWNER, td_512[:], 0)
 	ticket_512, code_512, p_512 := verify_signature_answer(raw_512[:sz_512])
 	testing.expect_value(t, p_512, Answer_Problem.None)
@@ -163,14 +163,14 @@ external_key_verify_signature_and_policy_authorize_edges :: proc(t: ^testing.T) 
 	_, bad_name_ok := authorized_sealed_object_policy(key_name[:10], policy_ref[:], false)
 	testing.expect(t, !bad_name_ok)
 	pol_no_pw, ok1 := authorized_sealed_object_policy(key_name[:], policy_ref[:], false)
-	pol_pw, ok2 := authorized_sealed_object_policy(key_name[:], policy_ref[:], true)
+	pol_pw, ok2    := authorized_sealed_object_policy(key_name[:], policy_ref[:], true)
 	testing.expect(t, ok1 && ok2)
 	testing.expect(t, pol_no_pw != pol_pw)
 	testing.expect_value(t, pol_pw, policy_with_password_digest(&pol_no_pw))
 
 	// Approved update branch changes when floor bits change.
 	pcr_dig: [DIGEST_SIZE]u8 = {0 = 0xAB}
-	nv_name := [34]u8{0 = 0x00, 1 = 0x0B, 2 = 0x77}
+	nv_name   := [34]u8 {0 = 0x00, 1 = 0x0B, 2 = 0x77}
 	branch_v1 := approved_update_branch_policy(&pcr_dig, nv_name[:], 1 << 0)
 	branch_v2 := approved_update_branch_policy(&pcr_dig, nv_name[:], (1 << 0) | (1 << 1))
 	testing.expect(t, branch_v1 != branch_v2)

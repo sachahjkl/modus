@@ -57,8 +57,9 @@ the_order_is_by_group_then_by_name :: proc(t: ^testing.T) {
 	testing.expect_value(t, order_build(modules[:], order[:3]), 3)
 	count := order_build(modules[:], order[:])
 	testing.expect_value(t, count, 8)
-	expected := [8]string{"console", "manual", "drawing", "hall_of_fame", "tally", "flood", "lonely", "kernel"}
-	for index in 0 ..< count {
+	expected := [8]string {"console", "manual", "drawing", "hall_of_fame", "tally", "flood", "lonely", "kernel"}
+
+	for index in 0..<count {
 		testing.expect_value(t, modules[order[index]].name, expected[index])
 	}
 }
@@ -99,9 +100,11 @@ the_rows_have_headings_a_closed_group_and_a_filter :: proc(t: ^testing.T) {
 		{"no module has this", {}},
 		{"a_name_longer_than_each_module_name", {}},
 	}
+
 	for item in cases {
-		rows = items_build(modules[:], order[:count], item.filter, false, items[:])
+		rows   = items_build(modules[:], order[:count], item.filter, false, items[:])
 		found := 0
+
 		for row in items[:rows] {
 			if row.module < 0 {
 				testing.expect(t, row.closed_count == 0, "%q: a closed heading")
@@ -110,14 +113,16 @@ the_rows_have_headings_a_closed_group_and_a_filter :: proc(t: ^testing.T) {
 			testing.expect(t, found < len(item.names) && modules[row.module].name == item.names[found], "%q: the row %s")
 			found += 1
 		}
+
 		testing.expect(t, found == len(item.names), "%q: %d modules, not %d")
 	}
+
 	// Fewer rows than the list: the first rows, and no write past them.
 	small: [3]Item
 	testing.expect_value(t, items_build(modules[:], order[:count], "", false, small[:]), 3)
 	testing.expect_value(t, items_build(modules[:], order[:count], "", false, nil), 0)
 	// An index past the modules in the order is no row.
-	wrong := [2]int{-1, 99}
+	wrong := [2]int {-1, 99}
 	testing.expect_value(t, items_build(modules[:], wrong[:], "", false, items[:]), 0)
 }
 

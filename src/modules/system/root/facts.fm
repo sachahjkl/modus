@@ -27,8 +27,8 @@ op :: #import "modus:contract/operation"
 // stops (src/md/api/process_stop.md).
 @(log_fact = "root: {stopped_process} stopped: {cause}, {outcome}")
 Process_Stopped :: struct {
-	cause:           op.Stop_Cause,
-	outcome:         op.Stop_Outcome,
+	cause:   op.Stop_Cause,
+	outcome: op.Stop_Outcome,
 	stopped_process: value_kinds.Module_Name_Field,
 }
 
@@ -36,7 +36,7 @@ Process_Stopped :: struct {
 // last thread or its last handle. It chose no outcome.
 @(log_fact = "root: {stopped_process} stopped: {cause}")
 Process_Stopped_Without_Outcome :: struct {
-	cause:           op.Stop_Cause,
+	cause: op.Stop_Cause,
 	stopped_process: value_kinds.Module_Name_Field,
 }
 
@@ -46,8 +46,8 @@ Process_Stopped_Without_Outcome :: struct {
 // are those of Process_Stopped, so a reader of the stops reads both.
 @(log_fact = "root: {stopped_process} read the machine key with no window and stopped: {cause}, {outcome}")
 Unlock_Without_Window_Stopped :: struct {
-	cause:           op.Stop_Cause,
-	outcome:         op.Stop_Outcome,
+	cause:   op.Stop_Cause,
+	outcome: op.Stop_Outcome,
 	stopped_process: value_kinds.Module_Name_Field,
 }
 
@@ -55,7 +55,7 @@ Unlock_Without_Window_Stopped :: struct {
 // itself.
 @(log_fact = "root: {stopped_process} read the machine key with no window and stopped: {cause}")
 Unlock_Without_Window_Stopped_Without_Outcome :: struct {
-	cause:           op.Stop_Cause,
+	cause: op.Stop_Cause,
 	stopped_process: value_kinds.Module_Name_Field,
 }
 
@@ -63,7 +63,7 @@ Unlock_Without_Window_Stopped_Without_Outcome :: struct {
 // the pages of its budget: shortage, operation_fuzzing.
 @(log_fact = "root: started {started_process} with {pages}")
 Process_Started_With_Budget :: struct {
-	pages:           value_kinds.Size_In_Pages,
+	pages: value_kinds.Size_In_Pages,
 	started_process: value_kinds.Module_Name_Field,
 }
 
@@ -71,7 +71,7 @@ Process_Started_With_Budget :: struct {
 // nickname, with the grant Start_Policy only.
 @(log_fact = "root: started the chosen start policy \"{started_process}\" from the disk, hash {hash}, with the grant Start_Policy only")
 Chosen_Start_Policy_Started :: struct {
-	hash:            value_kinds.Hash_Field,
+	hash: value_kinds.Hash_Field,
 	started_process: value_kinds.Module_Name_Field,
 }
 
@@ -123,24 +123,24 @@ Device_Service_Started_Behind_Bridge :: struct {
 // A disk process started for the machine, with no grant.
 @(log_fact = "root: started {started_process} from the disk, hash {hash}, with no grant")
 Disk_Process_Started :: struct {
-	hash:            value_kinds.Hash_Field,
+	hash: value_kinds.Hash_Field,
 	started_process: value_kinds.Module_Name_Field,
 }
 
 // A disk process started for the machine, with the grant store.
 @(log_fact = "root: started {started_process} from the disk, hash {hash}, with the grant store: the store {store}")
 Disk_Process_Started_With_Store :: struct {
-	hash:            value_kinds.Hash_Field,
+	hash: value_kinds.Hash_Field,
 	started_process: value_kinds.Module_Name_Field,
-	store:           [32]u8,
+	store: [32]u8,
 }
 
 // A disk process started with no grant, in the session of a named
 // principal.
 @(log_fact = "root: started {started_process} from the disk, hash {hash}, with no grant, in the session of principal {principal} \"{principal_name}\"")
 Disk_Process_Started_In_Session :: struct {
-	hash:            value_kinds.Hash_Field,
-	principal:       u64,
+	hash:      value_kinds.Hash_Field,
+	principal: u64,
 	started_process: value_kinds.Module_Name_Field,
 	principal_name:  [24]u8,
 }
@@ -149,11 +149,11 @@ Disk_Process_Started_In_Session :: struct {
 // principal.
 @(log_fact = "root: started {started_process} from the disk, hash {hash}, with the grant store: the store {store}, in the session of principal {principal} \"{principal_name}\"")
 Disk_Process_Started_With_Store_In_Session :: struct {
-	hash:            value_kinds.Hash_Field,
-	principal:       u64,
+	hash:      value_kinds.Hash_Field,
+	principal: u64,
 	started_process: value_kinds.Module_Name_Field,
-	store:           [32]u8,
-	principal_name:  [24]u8,
+	store: [32]u8,
+	principal_name: [24]u8,
 }
 
 // A caller is connected to a service, for the principal of its session.
@@ -675,10 +675,10 @@ Plan_Role_Contract_Not_Filled :: struct {
 	role_code:       u64,
 	refusal_code:    u64,
 	difference_code: u64,
-	face:            u64,
-	export:          u64,
-	parameter:       u64,
-	holder:          value_kinds.Module_Name_Field,
+	face:      u64,
+	export:    u64,
+	parameter: u64,
+	holder:    value_kinds.Module_Name_Field,
 }
 
 // The fields of a name: the writers of the facts above fill them with the

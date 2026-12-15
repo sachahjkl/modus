@@ -5,8 +5,8 @@
 // Pointer lock state and input routing rules for the compositor
 // (src/md/features/doom.md). The zero value is unlocked.
 Pointer_Lock_State :: struct {
-	active:            bool,
-	client:            int,
+	active: bool,
+	client: int,
 	kept_release_code: u32, // Key code that ended lock (Super or Escape) until its key-up arrives.
 }
 
@@ -51,7 +51,7 @@ pointer_lock_release :: proc "contextless" (state: ^Pointer_Lock_State) -> (clie
 	if !state.active {
 		return 0, false
 	}
-	client = state.client
+	client       = state.client
 	state.active = false
 	state.client = 0
 	return client, true

@@ -14,6 +14,7 @@ management_exchange :: proc "contextless" (s: ^Radio_Session, step: Management_S
 	if !management_submit(s, request) do return 0, .Transmit
 	answered := false
 	channel: u16
+
 	for {
 		// Plan value: give each management exchange the same two-second
 		// budget as a firmware command. Unrelated frames cannot extend it.
@@ -47,7 +48,7 @@ associate_open :: proc "contextless" (s: ^Radio_Session, bssid: [6]u8) -> Init_R
 }
 
 associate_wpa2 :: proc "contextless" (s: ^Radio_Session, bssid: [6]u8, material: ^Wpa2_Input) -> Init_Refusal {
-	if material == nil || material.nonce == ([32]u8{}) do return .Configuration
+	if material == nil || material.nonce == ([32]u8 {}) do return .Configuration
 	return associate(s, bssid, material)
 }
 
@@ -55,9 +56,9 @@ associate_wpa2 :: proc "contextless" (s: ^Radio_Session, bssid: [6]u8, material:
 associate :: proc "contextless" (s: ^Radio_Session, bssid: [6]u8, material: ^Wpa2_Input) -> Init_Refusal {
 	if s == nil || s.state != .Ready || s.selected.bssid != bssid do return .Configuration
 	if s.selected.privacy != (material != nil) || s.selected.wpa2 != (material != nil) do return .Configuration
-	cmd := station_commands(s.radio.address, s.selected, s.radio.sku, s.config.phy) or { return .Configuration }
+	cmd    := station_commands(s.radio.address, s.selected, s.radio.sku, s.config.phy) or { return .Configuration }
 	s.state = .Authenticating
-	issue := configure_station(s, &cmd)
+	issue  := configure_station(s, &cmd)
 	if issue == .None {
 		_, issue = management_exchange(s, .Authenticate)
 	}

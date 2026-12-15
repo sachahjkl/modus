@@ -53,12 +53,13 @@ grant_expiry_register :: proc "contextless" (
 	}
 
 	free_slot := -1
+
 	for &entry, i in table.entries {
 		if entry.active {
 			if entry.grant_id == grant_id {
 				entry.principal = principal
-				entry.class = checked_class
-				entry.term = term
+				entry.class     = checked_class
+				entry.term      = term
 				return .None
 			}
 		} else if free_slot < 0 {
@@ -86,6 +87,7 @@ grant_expiry_remove :: proc "contextless" (table: ^Grant_Expiry_Table, grant_id:
 	if table == nil || grant_id == 0 {
 		return .Bad_Value
 	}
+
 	for &entry in table.entries {
 		if entry.active && entry.grant_id == grant_id {
 			entry = {}
@@ -95,6 +97,7 @@ grant_expiry_remove :: proc "contextless" (table: ^Grant_Expiry_Table, grant_id:
 			return .None
 		}
 	}
+
 	return .Not_Found
 }
 
@@ -104,6 +107,7 @@ grant_expiry_is_active :: proc "contextless" (table: ^Grant_Expiry_Table, grant_
 	if table == nil || grant_id == 0 {
 		return false, .Bad_Value
 	}
+
 	for entry in table.entries {
 		if entry.active && entry.grant_id == grant_id {
 			if grant_policy.grant_is_expired(entry.term, now_ms) {
@@ -112,6 +116,7 @@ grant_expiry_is_active :: proc "contextless" (table: ^Grant_Expiry_Table, grant_
 			return true, .None
 		}
 	}
+
 	return false, .Not_Found
 }
 
@@ -122,15 +127,17 @@ grant_expiry_next_deadline_ms :: proc "contextless" (table: ^Grant_Expiry_Table)
 	if table == nil {
 		return 0, false
 	}
+
 	for entry in table.entries {
 		if !entry.active || entry.term.expires_at_ms == 0 {
 			continue
 		}
 		if !has_deadline || entry.term.expires_at_ms < deadline_ms {
-			deadline_ms = entry.term.expires_at_ms
+			deadline_ms  = entry.term.expires_at_ms
 			has_deadline = true
 		}
 	}
+
 	return deadline_ms, has_deadline
 }
 
@@ -147,6 +154,7 @@ grant_expiry_sweep :: proc "contextless" (
 	if table == nil {
 		return 0, false
 	}
+
 	for &entry in table.entries {
 		if !entry.active {
 			continue
@@ -157,7 +165,7 @@ grant_expiry_sweep :: proc "contextless" (
 		if swept_count < len(expired_out) {
 			expired_out[swept_count] = entry
 			swept_count += 1
-			entry = {}
+			entry        = {}
 			if table.count > 0 {
 				table.count -= 1
 			}
@@ -165,5 +173,6 @@ grant_expiry_sweep :: proc "contextless" (
 			more_expired = true
 		}
 	}
+
 	return swept_count, more_expired
 }

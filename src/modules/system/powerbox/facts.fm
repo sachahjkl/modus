@@ -37,7 +37,7 @@ Picker_Store_Left_Out :: struct {
 	store:     u64,
 	cause:     [72]u8,
 }
-#assert(size_of(Picker_Store_Left_Out{}.cause) == STORE_CAUSE_FIELD_BYTES)
+#assert(size_of(Picker_Store_Left_Out {} .cause) == STORE_CAUSE_FIELD_BYTES)
 
 @(log_fact = "powerbox: expired {expired_dialogs} pending dialogs")
 Dialogs_Expired :: struct {

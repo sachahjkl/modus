@@ -28,6 +28,7 @@ image_module_hash_checked :: proc "contextless" (name: string) -> (hash: blake3.
 		}
 		return entry.hash, true, true
 	}
+
 	return {}, false, true
 }
 
@@ -38,6 +39,7 @@ image_module_hash_checked :: proc "contextless" (name: string) -> (hash: blake3.
 root_role_holders_measure :: proc "contextless" () -> (digest: blake3.Hash, holder_count: int, ok: bool) {
 	holders: [attestation.ROLE_HOLDER_CAPACITY]attestation.Measured_Role_Holder
 	count := 0
+
 	for role in role_contract.Role {
 		if role == .None {
 			continue
@@ -63,6 +65,7 @@ root_role_holders_measure :: proc "contextless" () -> (digest: blake3.Hash, hold
 		}
 		count += 1
 	}
+
 	measured := attestation.measure_role_holders(holders[:count]) or {
 		return {}, 0, false
 	}

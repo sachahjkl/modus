@@ -17,12 +17,12 @@
 // of the stacks, and the refusal.
 @(log_fact = "shortage: full: {pages} pages written in {objects} objects by {threads} threads in {elapsed}; the budget of this process holds {budget_pages} pages; the free pages that budgets can pay: {payable_pages} (the pages that the root service kept), and the reserved pages: {reserved_pages}; drains of the stacks: {drains}; a new memory object of 1 page: status {status}, error kind {error_kind} (Budget: the budget cannot pay)")
 Full_Refused_By_Budget :: struct {
-	pages:          u64,
-	objects:        u64,
-	threads:        u64,
-	elapsed:        value_kinds.Time_In_Milliseconds,
-	budget_pages:   u64,
-	payable_pages:  u64,
+	pages:         u64,
+	objects:       u64,
+	threads:       u64,
+	elapsed:       value_kinds.Time_In_Milliseconds,
+	budget_pages:  u64,
+	payable_pages: u64,
 	reserved_pages: u64,
 	drains:         u64,
 	status:         call_outcome.Call_Outcome_Word,
@@ -32,12 +32,12 @@ Full_Refused_By_Budget :: struct {
 // The full machine, when the refused object has another error kind.
 @(log_fact = "shortage: full: {pages} pages written in {objects} objects by {threads} threads in {elapsed}; the budget of this process holds {budget_pages} pages; the free pages that budgets can pay: {payable_pages} (the pages that the root service kept), and the reserved pages: {reserved_pages}; drains of the stacks: {drains}; a new memory object of 1 page: status {status}, error kind {error_kind} (another kind)")
 Full_Refused_By_Another_Kind :: struct {
-	pages:          u64,
-	objects:        u64,
-	threads:        u64,
-	elapsed:        value_kinds.Time_In_Milliseconds,
-	budget_pages:   u64,
-	payable_pages:  u64,
+	pages:         u64,
+	objects:       u64,
+	threads:       u64,
+	elapsed:       value_kinds.Time_In_Milliseconds,
+	budget_pages:  u64,
+	payable_pages: u64,
 	reserved_pages: u64,
 	drains:         u64,
 	status:         call_outcome.Call_Outcome_Word,
@@ -66,10 +66,10 @@ Started :: struct {
 // before.
 @(log_fact = "shortage: freed in {elapsed}; the budget holds {budget_pages} pages of {own_pages} ({kept_pages} pages kept); the free pages that budgets can pay: {payable_pages_after} of {payable_pages_before}")
 Freed :: struct {
-	elapsed:              value_kinds.Time_In_Milliseconds,
-	budget_pages:         u64,
-	own_pages:            u64,
-	kept_pages:           u64,
+	elapsed:      value_kinds.Time_In_Milliseconds,
+	budget_pages: u64,
+	own_pages:    u64,
+	kept_pages:   u64,
 	payable_pages_after:  u64,
 	payable_pages_before: u64,
 }

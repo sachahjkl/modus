@@ -61,9 +61,10 @@ memory_word :: proc "contextless" (reader: Memory_Reader, address: u64) -> (word
 
 // integer_of_bytes gives the number of at most 8 bytes, the low byte first.
 integer_of_bytes :: proc "contextless" (bytes: []u8) -> (value: u64) {
-	for index in 0 ..< min(len(bytes), 8) {
+	for index in 0..<min(len(bytes), 8) {
 		value |= u64(bytes[index]) << uint(8 * index)
 	}
+
 	return value
 }
 
@@ -104,11 +105,11 @@ Path :: struct {
 
 // Why a text is not a path.
 Path_Problem :: enum {
-	None           = 0,
-	Empty          = 1, // No byte.
-	Bad_Name       = 2, // The text does not start with a name.
-	Bad_Step       = 3, // A byte that starts no step, or a field with no name.
-	Bad_Index      = 4, // An index that is not a decimal number below 2^32, or with no "]".
+	None      = 0,
+	Empty     = 1, // No byte.
+	Bad_Name  = 2, // The text does not start with a name.
+	Bad_Step  = 3, // A byte that starts no step, or a field with no name.
+	Bad_Index = 4, // An index that is not a decimal number below 2^32, or with no "]".
 	Too_Many_Steps = 5, // More than PATH_STEP_CAPACITY steps.
 }
 
@@ -127,6 +128,7 @@ is_name_byte :: proc "contextless" (b: u8) -> bool {
 @(private)
 name_end :: proc "contextless" (text: string, start: int, with_package: bool) -> int {
 	at := start
+
 	for at < len(text) {
 		if is_name_byte(text[at]) {
 			at += 1
@@ -138,6 +140,7 @@ name_end :: proc "contextless" (text: string, start: int, with_package: bool) ->
 		}
 		break
 	}
+
 	return at
 }
 
@@ -149,8 +152,9 @@ path_parse :: proc "contextless" (text: string) -> (path: Path, problem: Path_Pr
 	if !is_name_start(text[0]) {
 		return {}, .Bad_Name, 0
 	}
-	at = name_end(text, 0, true)
+	at        = name_end(text, 0, true)
 	path.name = text[:at]
+
 	for at < len(text) {
 		if path.step_count == PATH_STEP_CAPACITY {
 			return {}, .Too_Many_Steps, at
@@ -162,33 +166,36 @@ path_parse :: proc "contextless" (text: string) -> (path: Path, problem: Path_Pr
 			if start >= len(text) || !is_name_start(text[start]) {
 				return {}, .Bad_Step, at
 			}
-			end := name_end(text, start, false)
+			end  := name_end(text, start, false)
 			step^ = {kind = .Field, name = text[start:end]}
-			at = end
+			at    = end
 		case '[':
 			start := at + 1
-			end := start
+			end   := start
 			value: u64
+
 			for end < len(text) && text[end] >= '0' && text[end] <= '9' {
 				value = value * 10 + u64(text[end] - '0')
-				end += 1
+				end  += 1
 				if value > u64(max(u32)) {
 					return {}, .Bad_Index, start
 				}
 			}
+
 			if end == start || end >= len(text) || text[end] != ']' {
 				return {}, .Bad_Index, start
 			}
 			step^ = {kind = .Index, index = value}
-			at = end + 1
+			at    = end + 1
 		case '^':
 			step^ = {kind = .Dereference}
-			at += 1
+			at   += 1
 		case:
 			return {}, .Bad_Step, at
 		}
 		path.step_count += 1
 	}
+
 	return path, .None, 0
 }
 
@@ -207,19 +214,23 @@ place_parse :: proc "contextless" (text: string) -> (kind: Place_Kind, name: str
 		return .Procedure, "", 0, false
 	}
 	digits_start := len(text)
+
 	for digits_start > 0 && text[digits_start - 1] >= '0' && text[digits_start - 1] <= '9' {
 		digits_start -= 1
 	}
+
 	// "file:15": a single ":" before the digits. "package::name9" ends with
 	// a digit too, and has no ":" just before its digits.
 	if digits_start < len(text) && digits_start >= 2 && text[digits_start - 1] == ':' && text[digits_start - 2] != ':' {
 		value: u64
-		for index in digits_start ..< len(text) {
+
+		for index in digits_start..<len(text) {
 			value = value * 10 + u64(text[index] - '0')
 			if value >= u64(debug_object.ROW_LINE_LIMIT) {
 				return .Line, "", 0, false
 			}
 		}
+
 		if value == 0 {
 			return .Line, "", 0, false
 		}
@@ -236,11 +247,13 @@ procedure_start_by_name :: proc "contextless" (object: []u8, name: string) -> (o
 	if fault != .None || name == "" {
 		return 0, false
 	}
+
 	for procedure in parts.procedures {
 		if debug_object.text_of(parts.strings, procedure.name_offset, u32(procedure.name_count)) == name {
 			return u64(procedure.start), true
 		}
 	}
+
 	return 0, false
 }
 
@@ -253,11 +266,13 @@ line_first_offset :: proc "contextless" (object: []u8, path: string, line: u32) 
 	if fault != .None || path == "" || line == 0 {
 		return 0, false
 	}
+
 	// Two records of the file table can have one path: each one is tried.
 	for file, index in parts.files {
 		if index == 0 || debug_object.text_of(parts.strings, file.path_offset, file.path_count) != path {
 			continue
 		}
+
 		for row in parts.lines {
 			if debug_object.row_file(row) == u32(index) && debug_object.row_line(row) == line {
 				if !found || u64(row.offset) < offset {
@@ -267,6 +282,7 @@ line_first_offset :: proc "contextless" (object: []u8, path: string, line: u32) 
 			}
 		}
 	}
+
 	return offset, found
 }
 
@@ -289,8 +305,8 @@ Frame_Registers :: struct {
 
 // Whether a variable can be read in a frame.
 Location_Verdict :: enum {
-	Readable                   = 0,
-	Not_Readable               = 1, // The table gives no location at this instruction.
+	Readable     = 0,
+	Not_Readable = 1, // The table gives no location at this instruction.
 	Not_Readable_In_This_Frame = 2, // The location needs a register that is known only in the innermost frame.
 }
 
@@ -299,11 +315,11 @@ Location_Verdict :: enum {
 // frame of a caller only the frame pointer is known: a location from
 // another register is not readable there.
 variable_locate :: proc "contextless" (variable: debug_object.Variable_Description, frame: Frame_Registers) -> (located: Located, verdict: Location_Verdict) {
-	located.type = variable.type
+	located.type    = variable.type
 	register_known := frame.innermost || variable.register == debug_object.FRAME_POINTER_REGISTER
 	register_value: u64
 	if variable.register < debug_object.REGISTER_COUNT {
-		register_value = variable.register == debug_object.FRAME_POINTER_REGISTER ? frame.frame_pointer : frame.registers[variable.register]
+		register_value = variable.register == debug_object.FRAME_POINTER_REGISTER ?frame.frame_pointer: frame.registers[variable.register]
 	}
 	// The offset is signed: the sum wraps as the processor adds.
 	offset := u64(i64(variable.offset))
@@ -312,29 +328,31 @@ variable_locate :: proc "contextless" (variable: debug_object.Variable_Descripti
 		return located, .Not_Readable
 	case .Frame_Pointer_Offset:
 		located.in_memory = true
-		located.address = frame.frame_pointer + offset
+		located.address   = frame.frame_pointer + offset
 		return located, .Readable
 	case .Stack_Pointer_Offset:
 		if !frame.innermost {
 			return located, .Not_Readable_In_This_Frame
 		}
 		located.in_memory = true
-		located.address = frame.registers[debug_object.STACK_POINTER_REGISTER] + offset
+		located.address   = frame.registers[debug_object.STACK_POINTER_REGISTER] + offset
 		return located, .Readable
 	case .Register:
 		if !register_known || variable.register >= debug_object.REGISTER_COUNT {
 			return located, .Not_Readable_In_This_Frame
 		}
-		for index in 0 ..< 8 {
+
+		for index in 0..<8 {
 			located.bytes[index] = u8(register_value >> uint(8 * index))
 		}
+
 		return located, .Readable
 	case .Register_Offset:
 		if !register_known || variable.register >= debug_object.REGISTER_COUNT {
 			return located, .Not_Readable_In_This_Frame
 		}
 		located.in_memory = true
-		located.address = register_value + offset
+		located.address   = register_value + offset
 		return located, .Readable
 	}
 	return located, .Not_Readable
@@ -348,26 +366,29 @@ address_parse :: proc "contextless" (text: string) -> (address: u64, ok: bool) {
 		if len(text) > 18 {
 			return 0, false
 		}
-		for index in 2 ..< len(text) {
+
+		for index in 2..<len(text) {
 			digit: u64
 			switch b := text[index]; b {
-			case '0' ..= '9':
+			case '0'..='9':
 				digit = u64(b - '0')
-			case 'a' ..= 'f':
+			case 'a'..='f':
 				digit = u64(b - 'a') + 10
-			case 'A' ..= 'F':
+			case 'A'..='F':
 				digit = u64(b - 'A') + 10
 			case:
 				return 0, false
 			}
 			address = address << 4 | digit
 		}
+
 		return address, true
 	}
 	if len(text) == 0 {
 		return 0, false
 	}
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		if text[index] < '0' || text[index] > '9' {
 			return 0, false
 		}
@@ -377,5 +398,6 @@ address_parse :: proc "contextless" (text: string) -> (address: u64, ok: bool) {
 		}
 		address = address * 10 + digit
 	}
+
 	return address, true
 }

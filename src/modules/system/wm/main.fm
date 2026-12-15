@@ -29,55 +29,55 @@ MIN_FLOAT_DIM :: u32(120)
 
 // Closed set of hotkey binding IDs handled on `Surface_Event_Kind.Hotkey`.
 Wm_Hotkey_Id :: enum u32 {
-	None              = 0,
+	None = 0,
 	Close_Focused     = 1,
 	Toggle_Float      = 2,
 	Toggle_Fullscreen = 3,
-	Split_H           = 4,
-	Split_V           = 5,
-	Cycle_Mode        = 6,
-	Focus_Next        = 7,
-	Focus_Prev        = 8,
-	Switch_Workspace  = 9,
-	Move_Workspace    = 10,
+	Split_H    = 4,
+	Split_V    = 5,
+	Cycle_Mode = 6,
+	Focus_Next = 7,
+	Focus_Prev = 8,
+	Switch_Workspace = 9,
+	Move_Workspace   = 10,
 }
 
 // Closed set of client requests handled on `Surface_Event_Kind.Client_Request`.
 Wm_Client_Request :: enum u32 {
-	None              = 0,
-	Close             = 1,
-	Toggle_Float      = 2,
+	None         = 0,
+	Close        = 1,
+	Toggle_Float = 2,
 	Toggle_Fullscreen = 3,
-	Focus             = 4,
-	Move_Workspace    = 5,
+	Focus = 4,
+	Move_Workspace = 5,
 }
 
 // Pointer modifier action encoded in `Surface_Event.arg2` for `Pointer_Mod_Action`.
 Wm_Pointer_Action :: enum u32 {
-	Move                    = 0,
-	Resize                  = 1,
-	Rip_To_Float            = 2, // Alt+Left-Drag on a tiled surface detaches it into floating mode.
+	Move         = 0,
+	Resize       = 1,
+	Rip_To_Float = 2, // Alt+Left-Drag on a tiled surface detaches it into floating mode.
 	Double_Click_Fullscreen = 3, // Alt+Double-Click toggles fullscreen and restores prior geometry.
-	Hover                   = 4, // Pointer entered a surface; focuses it when focus_policy == .Follow_Pointer.
+	Hover = 4, // Pointer entered a surface; focuses it when focus_policy == .Follow_Pointer.
 }
 
 // One managed client surface in the bounded WM table.
 Managed_Surface :: struct {
-	active:       bool,
-	surface_id:   u64,
-	workspace:    u8,
-	floating:     bool,
-	fullscreen:   bool,
-	decoration:   wmp.Decoration_Mode,
-	x:            i32,
-	y:            i32,
-	width:        u32,
-	height:       u32,
-	float_x:      i32,
-	float_y:      i32,
-	float_w:      u32,
-	float_h:      u32,
-	app_name:     [wmp.WM_APP_NAME_CAPACITY]u8,
+	active:     bool,
+	surface_id: u64,
+	workspace:  u8,
+	floating:   bool,
+	fullscreen: bool,
+	decoration: wmp.Decoration_Mode,
+	x:        i32,
+	y:        i32,
+	width:    u32,
+	height:   u32,
+	float_x:  i32,
+	float_y:  i32,
+	float_w:  u32,
+	float_h:  u32,
+	app_name: [wmp.WM_APP_NAME_CAPACITY]u8,
 	app_name_len: u8,
 	title:        [bus.FOCUSED_TITLE_CAPACITY]u8,
 	title_len:    u8,
@@ -85,7 +85,7 @@ Managed_Surface :: struct {
 
 // Per-workspace layout mode, split orientation, and MRU focus stack.
 Workspace_State :: struct {
-	mode:            bus.Wm_Layout_Mode,
+	mode: bus.Wm_Layout_Mode,
 	split_vertical:  bool,
 	focused_surface: u64,
 	focus_stack:     [MAX_SURFACES]u64,
@@ -99,25 +99,25 @@ Wm_Stats :: struct {
 	active_workspace: i64,
 	transactions:     i64,
 	snapshots:        i64,
-	events:           i64,
+	events: i64,
 }
 
 // Complete bounded window manager state (zero heap allocation).
 Wm_State :: struct {
-	in_vm:               bool,
-	config:              wmp.Wm_Config,
-	output_x:            i32,
-	output_y:            i32,
-	output_w:            u32,
-	output_h:            u32,
-	active_workspace:    u8,
-	workspaces:          [MAX_WORKSPACES]Workspace_State,
-	surfaces:            [MAX_SURFACES]Managed_Surface,
-	surface_count:       u32,
-	tx_seq:              u32,
-	tx_commands:         [MAX_TX_BATCH]wmp.Layout_Tx_Command,
-	tx_count:            u32,
-	last_snapshot:       bus.Wm_State_Snapshot,
+	in_vm:    bool,
+	config:   wmp.Wm_Config,
+	output_x: i32,
+	output_y: i32,
+	output_w: u32,
+	output_h: u32,
+	active_workspace: u8,
+	workspaces:       [MAX_WORKSPACES]Workspace_State,
+	surfaces:         [MAX_SURFACES]Managed_Surface,
+	surface_count:    u32,
+	tx_seq:        u32,
+	tx_commands:   [MAX_TX_BATCH]wmp.Layout_Tx_Command,
+	tx_count:      u32,
+	last_snapshot: bus.Wm_State_Snapshot,
 	last_snapshot_bytes: [bus.WM_STATE_SNAPSHOT_SIZE]u8,
 	has_snapshot:        bool,
 	snapshots_published: u64,
@@ -135,15 +135,17 @@ wm_init :: proc "contextless" (w: ^Wm_State, in_vm: bool) {
 	if w == nil {
 		return
 	}
-	w^ = {}
-	w.in_vm = in_vm
-	w.config = wmp.wm_config_default(in_vm)
+	w^         = {}
+	w.in_vm    = in_vm
+	w.config   = wmp.wm_config_default(in_vm)
 	w.output_w = DEFAULT_OUTPUT_WIDTH
 	w.output_h = DEFAULT_OUTPUT_HEIGHT
 	w.active_workspace = 0
-	for i in 0 ..< MAX_WORKSPACES {
+
+	for i in 0..<MAX_WORKSPACES {
 		w.workspaces[i].mode = .Tiling
 	}
+
 	wm_publish_snapshot(w)
 }
 
@@ -160,13 +162,15 @@ wm_load_config :: proc "contextless" (w: ^Wm_State, source: []u8) -> wmp.Wm_Conf
 	if w.active_workspace >= w.config.workspaces {
 		w.active_workspace = w.config.workspaces - 1
 	}
+
 	// Re-apply per-app rules for already mapped surfaces on hot-reload.
-	for i in 0 ..< MAX_SURFACES {
+	for i in 0..<MAX_SURFACES {
 		if !w.surfaces[i].active {
 			continue
 		}
 		apply_app_rule(w, &w.surfaces[i])
 	}
+
 	wm_recompute_and_emit(w, 0)
 	wm_publish_snapshot(w)
 	return .None
@@ -179,7 +183,7 @@ wm_apply_settings :: proc "contextless" (w: ^Wm_State, choice: settings.Choice) 
 		return false
 	}
 	focus_follows := choice.focus_policy == .Follow_Pointer
-	gap := u16(settings.window_gap_pixels(choice.window_gap))
+	gap     := u16(settings.window_gap_pixels(choice.window_gap))
 	changed := false
 	layout_changed := false
 	if w.config.focus_follows_mouse != focus_follows {
@@ -189,7 +193,7 @@ wm_apply_settings :: proc "contextless" (w: ^Wm_State, choice: settings.Choice) 
 	if w.config.gaps_inner != gap || w.config.gaps_outer != gap {
 		w.config.gaps_inner = gap
 		w.config.gaps_outer = gap
-		changed = true
+		changed        = true
 		layout_changed = true
 	}
 	if layout_changed {
@@ -308,11 +312,13 @@ wm_occupied_workspace_mask :: proc "contextless" (w: ^Wm_State) -> u16 {
 		return 0
 	}
 	mask: u16 = 0
-	for i in 0 ..< MAX_SURFACES {
+
+	for i in 0..<MAX_SURFACES {
 		if w.surfaces[i].active && int(w.surfaces[i].workspace) < MAX_WORKSPACES {
 			mask |= u16(1) << w.surfaces[i].workspace
 		}
 	}
+
 	return mask
 }
 
@@ -343,17 +349,19 @@ wm_map_surface :: proc "contextless" (
 	}
 
 	slot_idx := -1
-	for i in 0 ..< MAX_SURFACES {
+
+	for i in 0..<MAX_SURFACES {
 		if !w.surfaces[i].active {
 			slot_idx = i
 			break
 		}
 	}
+
 	if slot_idx < 0 {
 		return false
 	}
 
-	ws := w.active_workspace
+	ws   := w.active_workspace
 	surf := &w.surfaces[slot_idx]
 	surf^ = {
 		active     = true,
@@ -361,8 +369,8 @@ wm_map_surface :: proc "contextless" (
 		workspace  = ws,
 		floating   = w.workspaces[ws].mode == .Floating,
 		decoration = w.config.default_decoration,
-		float_w    = requested_w > 0 ? requested_w : DEFAULT_FLOAT_WIDTH,
-		float_h    = requested_h > 0 ? requested_h : DEFAULT_FLOAT_HEIGHT,
+		float_w    = requested_w > 0 ?requested_w: DEFAULT_FLOAT_WIDTH,
+		float_h    = requested_h > 0 ?requested_h: DEFAULT_FLOAT_HEIGHT,
 	}
 	copy_app_name(surf, app_name)
 	copy_title(surf, title)
@@ -385,7 +393,7 @@ wm_unmap_surface :: proc "contextless" (w: ^Wm_State, surface_id: u64) -> bool {
 		return false
 	}
 	ws := w.surfaces[idx].workspace
-	w.surfaces[idx] = {}
+	w.surfaces[idx]  = {}
 	w.surface_count -= 1
 	focus_stack_remove(&w.workspaces[ws], surface_id)
 	wm_recompute_and_emit(w, surface_id)
@@ -437,7 +445,7 @@ wm_toggle_float :: proc "contextless" (w: ^Wm_State, surface_id: u64) -> bool {
 	if idx < 0 {
 		return false
 	}
-	surf := &w.surfaces[idx]
+	surf         := &w.surfaces[idx]
 	surf.floating = !surf.floating
 	if surf.floating {
 		surf.fullscreen = false
@@ -471,7 +479,7 @@ wm_set_split_vertical :: proc "contextless" (w: ^Wm_State, vertical: bool) -> bo
 	if w == nil {
 		return false
 	}
-	ws := &w.workspaces[w.active_workspace]
+	ws     := &w.workspaces[w.active_workspace]
 	ws.mode = .Tiling
 	ws.split_vertical = vertical
 	wm_recompute_and_emit(w, 0)
@@ -505,8 +513,8 @@ wm_handle_event :: proc "contextless" (w: ^Wm_State, ev: wmp.Surface_Event) -> b
 		return false
 
 	case .Surface_Mapped:
-		req_w := ev.arg0 > 0 ? u32(ev.arg0) : 0
-		req_h := ev.arg1 > 0 ? u32(ev.arg1) : 0
+		req_w := ev.arg0 > 0 ?u32(ev.arg0): 0
+		req_h := ev.arg1 > 0 ?u32(ev.arg1): 0
 		if req_w >= 640 && req_h >= 400 {
 			w.output_w = req_w
 			w.output_h = req_h
@@ -621,15 +629,15 @@ wm_handle_event :: proc "contextless" (w: ^Wm_State, ev: wmp.Surface_Event) -> b
 		if action == .Double_Click_Fullscreen {
 			return wm_toggle_fullscreen(w, target)
 		}
-		surf := &w.surfaces[idx]
+		surf   := &w.surfaces[idx]
 		ripped := false
 		if !surf.floating || surf.fullscreen {
-			surf.floating = true
+			surf.floating   = true
 			surf.fullscreen = false
-			surf.float_x = surf.x
-			surf.float_y = surf.y
-			surf.float_w = max(surf.width, MIN_FLOAT_DIM)
-			surf.float_h = max(surf.height, MIN_FLOAT_DIM)
+			surf.float_x    = surf.x
+			surf.float_y    = surf.y
+			surf.float_w    = max(surf.width, MIN_FLOAT_DIM)
+			surf.float_h    = max(surf.height, MIN_FLOAT_DIM)
 			ripped = true
 		}
 		switch action {
@@ -639,8 +647,8 @@ wm_handle_event :: proc "contextless" (w: ^Wm_State, ev: wmp.Surface_Event) -> b
 		case .Resize:
 			nw := i32(surf.float_w) + ev.arg0
 			nh := i32(surf.float_h) + ev.arg1
-			surf.float_w = nw > i32(MIN_FLOAT_DIM) ? u32(nw) : MIN_FLOAT_DIM
-			surf.float_h = nh > i32(MIN_FLOAT_DIM) ? u32(nh) : MIN_FLOAT_DIM
+			surf.float_w = nw > i32(MIN_FLOAT_DIM) ?u32(nw): MIN_FLOAT_DIM
+			surf.float_h = nh > i32(MIN_FLOAT_DIM) ?u32(nh): MIN_FLOAT_DIM
 		case .Double_Click_Fullscreen, .Hover:
 		}
 		focus_stack_push(&w.workspaces[surf.workspace], target)
@@ -663,47 +671,55 @@ find_surface_slot :: proc "contextless" (w: ^Wm_State, surface_id: u64) -> int {
 	if w == nil || surface_id == 0 {
 		return -1
 	}
-	for i in 0 ..< MAX_SURFACES {
+
+	for i in 0..<MAX_SURFACES {
 		if w.surfaces[i].active && w.surfaces[i].surface_id == surface_id {
 			return i
 		}
 	}
+
 	return -1
 }
 
 @(private = "file")
 copy_app_name :: proc "contextless" (surf: ^Managed_Surface, app_name: string) {
-	for i in 0 ..< wmp.WM_APP_NAME_CAPACITY {
+	for i in 0..<wmp.WM_APP_NAME_CAPACITY {
 		surf.app_name[i] = 0
 	}
+
 	surf.app_name_len = 0
-	raw := transmute([]u8)app_name
+	raw := transmute([]u8) app_name
 	if len(raw) == 0 || !text_encoding.text_valid(raw) {
 		return
 	}
 	limit := min(len(raw), wmp.WM_APP_NAME_CAPACITY)
-	cut := text_encoding.complete_characters(raw[:limit])
-	for i in 0 ..< cut {
+	cut   := text_encoding.complete_characters(raw[:limit])
+
+	for i in 0..<cut {
 		surf.app_name[i] = raw[i]
 	}
+
 	surf.app_name_len = u8(cut)
 }
 
 @(private = "file")
 copy_title :: proc "contextless" (surf: ^Managed_Surface, title: string) {
-	for i in 0 ..< bus.FOCUSED_TITLE_CAPACITY {
+	for i in 0..<bus.FOCUSED_TITLE_CAPACITY {
 		surf.title[i] = 0
 	}
+
 	surf.title_len = 0
-	raw := transmute([]u8)title
+	raw := transmute([]u8) title
 	if len(raw) == 0 || !text_encoding.text_valid(raw) {
 		return
 	}
 	limit := min(len(raw), bus.FOCUSED_TITLE_CAPACITY)
-	cut := text_encoding.complete_characters(raw[:limit])
-	for i in 0 ..< cut {
+	cut   := text_encoding.complete_characters(raw[:limit])
+
+	for i in 0..<cut {
 		surf.title[i] = raw[i]
 	}
+
 	surf.title_len = u8(cut)
 }
 
@@ -736,8 +752,8 @@ center_float_rect :: proc "contextless" (w: ^Wm_State, surf: ^Managed_Surface) {
 	fh := min(surf.float_h, w.output_h)
 	surf.float_w = max(fw, MIN_FLOAT_DIM)
 	surf.float_h = max(fh, MIN_FLOAT_DIM)
-	dx := w.output_w > surf.float_w ? i32((w.output_w - surf.float_w) / 2) : 0
-	dy := w.output_h > surf.float_h ? i32((w.output_h - surf.float_h) / 2) : 0
+	dx := w.output_w > surf.float_w ?i32((w.output_w - surf.float_w) / 2): 0
+	dy := w.output_h > surf.float_h ?i32((w.output_h - surf.float_h) / 2): 0
 	surf.float_x = w.output_x + dx
 	surf.float_y = w.output_y + dy
 }
@@ -753,7 +769,7 @@ focus_stack_push :: proc "contextless" (ws: ^Workspace_State, surface_id: u64) {
 	}
 	ws.focus_stack[ws.focus_stack_len] = surface_id
 	ws.focus_stack_len += 1
-	ws.focused_surface = surface_id
+	ws.focused_surface  = surface_id
 }
 
 @(private = "file")
@@ -762,16 +778,19 @@ focus_stack_remove :: proc "contextless" (ws: ^Workspace_State, surface_id: u64)
 		return
 	}
 	n := int(ws.focus_stack_len)
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		if ws.focus_stack[i] == surface_id {
 			for j := i; j + 1 < n; j += 1 {
 				ws.focus_stack[j] = ws.focus_stack[j + 1]
 			}
+
 			ws.focus_stack[n - 1] = 0
-			ws.focus_stack_len -= 1
+			ws.focus_stack_len   -= 1
 			break
 		}
 	}
+
 	if ws.focus_stack_len > 0 {
 		ws.focused_surface = ws.focus_stack[ws.focus_stack_len - 1]
 	} else {
@@ -783,23 +802,27 @@ focus_stack_remove :: proc "contextless" (ws: ^Workspace_State, surface_id: u64)
 cycle_focus :: proc "contextless" (w: ^Wm_State, delta: int) -> bool {
 	ids: [MAX_SURFACES]u64
 	count := 0
-	for i in 0 ..< MAX_SURFACES {
+
+	for i in 0..<MAX_SURFACES {
 		if w.surfaces[i].active && w.surfaces[i].workspace == w.active_workspace {
 			ids[count] = w.surfaces[i].surface_id
-			count += 1
+			count     += 1
 		}
 	}
+
 	if count == 0 {
 		return false
 	}
-	ws := &w.workspaces[w.active_workspace]
+	ws  := &w.workspaces[w.active_workspace]
 	cur := 0
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		if ids[i] == ws.focused_surface {
 			cur = i
 			break
 		}
 	}
+
 	next := (cur + delta + count) % count
 	focus_stack_push(ws, ids[next])
 	wm_recompute_and_emit(w, 0)
@@ -822,27 +845,28 @@ tx_push :: proc "contextless" (w: ^Wm_State, cmd: wmp.Layout_Tx_Command) {
 @(private = "file")
 wm_recompute_and_emit :: proc "contextless" (w: ^Wm_State, unmapped_id: u64) {
 	ws_idx := w.active_workspace
-	ws := &w.workspaces[ws_idx]
+	ws     := &w.workspaces[ws_idx]
 
 	// Collect tiled surfaces on the active workspace in deterministic slot order.
 	tiled_slots: [MAX_SURFACES]int
 	tiled_count := 0
-	for i in 0 ..< MAX_SURFACES {
+
+	for i in 0..<MAX_SURFACES {
 		s := &w.surfaces[i]
 		if !s.active || s.workspace != ws_idx {
 			continue
 		}
 		if s.fullscreen {
-			s.x = w.output_x
-			s.y = w.output_y
-			s.width = w.output_w
+			s.x      = w.output_x
+			s.y      = w.output_y
+			s.width  = w.output_w
 			s.height = w.output_h
 			continue
 		}
 		if s.floating || ws.mode == .Floating {
-			s.x = s.float_x
-			s.y = s.float_y
-			s.width = s.float_w
+			s.x      = s.float_x
+			s.y      = s.float_y
+			s.width  = s.float_w
 			s.height = s.float_h
 			continue
 		}
@@ -851,10 +875,10 @@ wm_recompute_and_emit :: proc "contextless" (w: ^Wm_State, unmapped_id: u64) {
 	}
 
 	if tiled_count > 0 {
-		og := i32(w.config.gaps_outer)
-		ig := i32(w.config.gaps_inner)
-		ux := w.output_x + og
-		uy := w.output_y + og
+		og   := i32(w.config.gaps_outer)
+		ig   := i32(w.config.gaps_inner)
+		ux   := w.output_x + og
+		uy   := w.output_y + og
 		uw_i := i32(w.output_w) - 2 * og
 		uh_i := i32(w.output_h) - 2 * og
 		if uw_i < 1 {
@@ -865,140 +889,142 @@ wm_recompute_and_emit :: proc "contextless" (w: ^Wm_State, unmapped_id: u64) {
 		}
 
 		if ws.mode == .Tabbed || ws.mode == .Stacked || tiled_count == 1 {
-			for k in 0 ..< tiled_count {
-				s := &w.surfaces[tiled_slots[k]]
-				s.x = ux
-				s.y = uy
-				s.width = u32(uw_i)
+			for k in 0..<tiled_count {
+				s       := &w.surfaces[tiled_slots[k]]
+				s.x      = ux
+				s.y      = uy
+				s.width  = u32(uw_i)
 				s.height = u32(uh_i)
 			}
 		} else if !ws.split_vertical {
 			total_gap := ig * i32(tiled_count - 1)
-			avail_w := uw_i - total_gap
+			avail_w   := uw_i - total_gap
 			if avail_w < i32(tiled_count) {
 				avail_w = i32(tiled_count)
 			}
-			base_w := avail_w / i32(tiled_count)
-			rem := avail_w % i32(tiled_count)
+			base_w   := avail_w / i32(tiled_count)
+			rem      := avail_w % i32(tiled_count)
 			cursor_x := ux
-			for k in 0 ..< tiled_count {
-				s := &w.surfaces[tiled_slots[k]]
-				w_k := base_w + (k == tiled_count - 1 ? rem : 0)
-				s.x = cursor_x
-				s.y = uy
-				s.width = u32(w_k)
-				s.height = u32(uh_i)
+
+			for k in 0..<tiled_count {
+				s        := &w.surfaces[tiled_slots[k]]
+				w_k      := base_w + (k == tiled_count - 1 ?rem: 0)
+				s.x       = cursor_x
+				s.y       = uy
+				s.width   = u32(w_k)
+				s.height  = u32(uh_i)
 				cursor_x += w_k + ig
 			}
 		} else {
 			total_gap := ig * i32(tiled_count - 1)
-			avail_h := uh_i - total_gap
+			avail_h   := uh_i - total_gap
 			if avail_h < i32(tiled_count) {
 				avail_h = i32(tiled_count)
 			}
-			base_h := avail_h / i32(tiled_count)
-			rem := avail_h % i32(tiled_count)
+			base_h   := avail_h / i32(tiled_count)
+			rem      := avail_h % i32(tiled_count)
 			cursor_y := uy
-			for k in 0 ..< tiled_count {
-				s := &w.surfaces[tiled_slots[k]]
-				h_k := base_h + (k == tiled_count - 1 ? rem : 0)
-				s.x = ux
-				s.y = cursor_y
-				s.width = u32(uw_i)
-				s.height = u32(h_k)
+
+			for k in 0..<tiled_count {
+				s        := &w.surfaces[tiled_slots[k]]
+				h_k      := base_h + (k == tiled_count - 1 ?rem: 0)
+				s.x       = ux
+				s.y       = cursor_y
+				s.width   = u32(uw_i)
+				s.height  = u32(h_k)
 				cursor_y += h_k + ig
 			}
 		}
 	}
 
 	// Emit atomic Layout_Tx_Command batch.
-	w.tx_seq += 1
-	tx := w.tx_seq
+	w.tx_seq  += 1
+	tx        := w.tx_seq
 	w.tx_count = 0
 
-	tx_push(w, wmp.Layout_Tx_Command{
-		op        = .Begin_Tx,
-		tx_id     = tx,
-		workspace = ws_idx,
-		flags     = wmp.WM_TILING_DEFAULT_ACTIONS,
-	})
+	tx_push(w, wmp.Layout_Tx_Command {
+			op        = .Begin_Tx,
+			tx_id     = tx,
+			workspace = ws_idx,
+			flags     = wmp.WM_TILING_DEFAULT_ACTIONS,
+		})
 
 	if unmapped_id != 0 {
-		tx_push(w, wmp.Layout_Tx_Command{
-			op         = .Set_Visibility,
-			tx_id      = tx,
-			surface_id = unmapped_id,
-			visible    = false,
-			workspace  = ws_idx,
-			flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
-		})
+		tx_push(w, wmp.Layout_Tx_Command {
+				op         = .Set_Visibility,
+				tx_id      = tx,
+				surface_id = unmapped_id,
+				visible    = false,
+				workspace  = ws_idx,
+				flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+			})
 	}
 
-	for i in 0 ..< MAX_SURFACES {
+	for i in 0..<MAX_SURFACES {
 		s := &w.surfaces[i]
 		if !s.active {
 			continue
 		}
 		if s.workspace == ws_idx {
-			tx_push(w, wmp.Layout_Tx_Command{
-				op         = .Set_Decoration,
-				tx_id      = tx,
-				surface_id = s.surface_id,
-				visible    = true,
-				decoration = s.decoration,
-				workspace  = s.workspace,
-				flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
-			})
-			tx_push(w, wmp.Layout_Tx_Command{
-				op         = .Set_Geometry,
-				tx_id      = tx,
-				surface_id = s.surface_id,
-				x          = s.x,
-				y          = s.y,
-				width      = s.width,
-				height     = s.height,
-				visible    = true,
-				decoration = s.decoration,
-				workspace  = s.workspace,
-				flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
-			})
-			tx_push(w, wmp.Layout_Tx_Command{
-				op         = .Set_Visibility,
-				tx_id      = tx,
-				surface_id = s.surface_id,
-				visible    = true,
-				decoration = s.decoration,
-				workspace  = s.workspace,
-				flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
-			})
+			tx_push(w, wmp.Layout_Tx_Command {
+					op         = .Set_Decoration,
+					tx_id      = tx,
+					surface_id = s.surface_id,
+					visible    = true,
+					decoration = s.decoration,
+					workspace  = s.workspace,
+					flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+				})
+			tx_push(w, wmp.Layout_Tx_Command {
+					op         = .Set_Geometry,
+					tx_id      = tx,
+					surface_id = s.surface_id,
+					x       = s.x,
+					y       = s.y,
+					width   = s.width,
+					height  = s.height,
+					visible = true,
+					decoration = s.decoration,
+					workspace  = s.workspace,
+					flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+				})
+			tx_push(w, wmp.Layout_Tx_Command {
+					op         = .Set_Visibility,
+					tx_id      = tx,
+					surface_id = s.surface_id,
+					visible    = true,
+					decoration = s.decoration,
+					workspace  = s.workspace,
+					flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+				})
 		} else {
-			tx_push(w, wmp.Layout_Tx_Command{
-				op         = .Set_Visibility,
-				tx_id      = tx,
-				surface_id = s.surface_id,
-				visible    = false,
-				decoration = s.decoration,
-				workspace  = s.workspace,
-				flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
-			})
+			tx_push(w, wmp.Layout_Tx_Command {
+					op         = .Set_Visibility,
+					tx_id      = tx,
+					surface_id = s.surface_id,
+					visible    = false,
+					decoration = s.decoration,
+					workspace  = s.workspace,
+					flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+				})
 		}
 	}
 
-	tx_push(w, wmp.Layout_Tx_Command{
-		op         = .Set_Focus,
-		tx_id      = tx,
-		surface_id = ws.focused_surface,
-		visible    = ws.focused_surface != 0,
-		workspace  = ws_idx,
-		flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
-	})
+	tx_push(w, wmp.Layout_Tx_Command {
+			op         = .Set_Focus,
+			tx_id      = tx,
+			surface_id = ws.focused_surface,
+			visible    = ws.focused_surface != 0,
+			workspace  = ws_idx,
+			flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+		})
 
-	tx_push(w, wmp.Layout_Tx_Command{
-		op        = .Commit_Tx,
-		tx_id     = tx,
-		workspace = ws_idx,
-		flags     = wmp.WM_TILING_DEFAULT_ACTIONS,
-	})
+	tx_push(w, wmp.Layout_Tx_Command {
+			op        = .Commit_Tx,
+			tx_id     = tx,
+			workspace = ws_idx,
+			flags     = wmp.WM_TILING_DEFAULT_ACTIONS,
+		})
 }
 
 // wm_publish_snapshot builds and encodes a canonical `Wm_State_Snapshot` for
@@ -1007,16 +1033,16 @@ wm_publish_snapshot :: proc "contextless" (w: ^Wm_State) -> bus.Bus_Status {
 	if w == nil {
 		return .Invalid_Field
 	}
-	ws := &w.workspaces[w.active_workspace]
+	ws   := &w.workspaces[w.active_workspace]
 	mode := ws.mode
 	if mode == .None {
 		mode = .Tiling
 	}
 	snap := bus.Wm_State_Snapshot {
 		active_workspace = w.active_workspace + 1,
-		mode             = mode,
-		occupied_mask    = wm_occupied_workspace_mask(w),
-		modifier_is_alt  = wm_resolved_modifier(w) == .Alt,
+		mode = mode,
+		occupied_mask   = wm_occupied_workspace_mask(w),
+		modifier_is_alt = wm_resolved_modifier(w) == .Alt,
 	}
 	if focused := wm_find_surface(w, ws.focused_surface); focused != nil {
 		title := wm_surface_title(focused)
@@ -1029,8 +1055,8 @@ wm_publish_snapshot :: proc "contextless" (w: ^Wm_State) -> bus.Bus_Status {
 	if st != .Ok {
 		return st
 	}
-	w.last_snapshot = snap
-	w.has_snapshot = true
+	w.last_snapshot        = snap
+	w.has_snapshot         = true
 	w.snapshots_published += 1
 	return .Ok
 }
@@ -1046,15 +1072,15 @@ stats :: proc "c" (result: ^Wm_Stats) {
 		active_workspace = i64(wm_state.active_workspace) + 1,
 		transactions     = i64(wm_state.tx_seq),
 		snapshots        = i64(wm_state.snapshots_published),
-		events           = i64(wm_state.events_processed),
+		events = i64(wm_state.events_processed),
 	}
 }
 
 // Context handle slots for the 4-plane desktop IPC rings granted by root.
 WM_GRANT_COMPOSITOR_RING :: 6
-WM_GRANT_SHELL_RING      :: 11
-WM_GRANT_BUS_RING        :: 13
-WM_TITLE_PACK_MAX        :: 48
+WM_GRANT_SHELL_RING :: 11
+WM_GRANT_BUS_RING :: 13
+WM_TITLE_PACK_MAX :: 48
 
 @(private = "file")
 wm_compositor_ring: ring.Ring
@@ -1078,11 +1104,11 @@ wm_last_sent_tx_seq: u32
 @(private = "file")
 wm_ipc_init :: proc "contextless" (ctx: ^system.Context) {
 	wm_compositor_open = false
-	wm_shell_open = false
-	wm_bus_open = false
-	wm_settings_page = nil
+	wm_shell_open      = false
+	wm_bus_open        = false
+	wm_settings_page   = nil
 	wm_last_sent_snapshot = 0
-	wm_last_sent_tx_seq = 0
+	wm_last_sent_tx_seq   = 0
 	if ctx == nil {
 		return
 	}
@@ -1116,7 +1142,8 @@ wm_ipc_flush_tx :: proc "contextless" (w: ^Wm_State) {
 	}
 	wm_last_sent_tx_seq = w.tx_seq
 	cmds := wm_tx_commands(w)
-	for i in 0 ..< len(cmds) {
+
+	for i in 0..<len(cmds) {
 		cmd := cmds[i]
 		raw: [wmp.LAYOUT_TX_COMMAND_SIZE]u8
 		if _, st := wmp.layout_tx_command_encode(&cmd, raw[:]); st != .Ok {
@@ -1126,9 +1153,11 @@ wm_ipc_flush_tx :: proc "contextless" (w: ^Wm_State) {
 			kind = u32(cmd.op),
 			tag  = cmd.tx_id,
 		}
-		for k in 0 ..< 5 {
+
+		for k in 0..<5 {
 			rec.values[k] = byte_order.read_u64_little_endian(raw[:], k * 8)
 		}
+
 		_ = system.send(&wm_compositor_ring.completions, rec)
 	}
 }
@@ -1148,17 +1177,20 @@ wm_ipc_publish_snapshot :: proc "contextless" (w: ^Wm_State) {
 		tag  = u32(bus.Topic_Id.Wm_State),
 	}
 	rec.values[0] = u64(snap.active_workspace) |
-		(u64(snap.mode) << 8) |
-		(u64(snap.occupied_mask) << 16) |
-		((snap.modifier_is_alt ? u64(1) : u64(0)) << 32) |
-		(u64(tlen) << 40)
+	(u64(snap.mode) << 8) |
+	(u64(snap.occupied_mask) << 16) |
+	((snap.modifier_is_alt ?u64(1): u64(0)) << 32) |
+	(u64(tlen) << 40)
 	title_buf: [WM_TITLE_PACK_MAX]u8
-	for i in 0 ..< tlen {
+
+	for i in 0..<tlen {
 		title_buf[i] = snap.focused_title[i]
 	}
-	for i in 0 ..< 6 {
+
+	for i in 0..<6 {
 		rec.values[1 + i] = byte_order.read_u64_little_endian(title_buf[:], i * 8)
 	}
+
 	if system.send(&wm_bus_ring.commands, rec) {
 		wm_last_sent_snapshot = w.snapshots_published
 	}
@@ -1171,9 +1203,11 @@ wm_ipc_drain_ring :: proc "contextless" (r: ^ring.Ring) {
 			break
 		}
 		raw: [wmp.SURFACE_EVENT_SIZE]u8
-		for k in 0 ..< 5 {
+
+		for k in 0..<5 {
 			byte_order.write_u64_little_endian(raw[:], k * 8, rec.values[k])
 		}
+
 		ev, dec_st := wmp.surface_event_decode(raw[:])
 		if dec_st != .Ok {
 			continue
@@ -1186,7 +1220,7 @@ wm_ipc_drain_ring :: proc "contextless" (r: ^ring.Ring) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	wm_init(&wm_state, settings.in_virtual_machine())
 	service, _ = system.service_open(ctx)
 	wm_ipc_init(ctx)
@@ -1194,6 +1228,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	wm_ipc_flush_tx(&wm_state)
 	wm_ipc_publish_snapshot(&wm_state)
 	system.ready()
+
 	for {
 		if wm_sync_settings(&wm_state, wm_settings_page) {
 			wm_ipc_flush_tx(&wm_state)

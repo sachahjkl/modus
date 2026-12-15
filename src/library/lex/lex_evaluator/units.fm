@@ -23,7 +23,7 @@ Unit_Family :: enum u8 {
 
 // Result of converting or aligning integer units.
 Unit_Convert_Status :: enum u8 {
-	Ok           = 0,
+	Ok = 0,
 	Incompatible = 1,
 	Non_Exact    = 2,
 	Overflow     = 3,
@@ -42,21 +42,21 @@ unit_family_and_scale :: proc "contextless" (u: value_kinds.Integer_Unit) -> (fa
 			return .None, 1
 		}
 		switch size_unit {
-		case .Bytes:     return .Size_Bytes, 1
+		case .Bytes: return .Size_Bytes, 1
 		case .Kibibytes: return .Size_Bytes, 1024
-		case .Pages:     return .Size_Bytes, 4096
+		case .Pages: return .Size_Bytes, 4096
 		case .Mebibytes: return .Size_Bytes, 1024 * 1024
-		case .Blocks:    return .Size_Blocks, 1
+		case .Blocks: return .Size_Blocks, 1
 		}
 	case .Time:
 		dur_unit := enum_word.member_of_word(value_kinds.Duration_Unit, u64(u.unit)) or {
 			return .None, 1
 		}
 		switch dur_unit {
-		case .Nanoseconds:  return .Time, 1
+		case .Nanoseconds: return .Time, 1
 		case .Microseconds: return .Time, 1_000
 		case .Milliseconds: return .Time, 1_000_000
-		case .Seconds:      return .Time, 1_000_000_000
+		case .Seconds: return .Time, 1_000_000_000
 		}
 	case .Number, .Handle, .Value, .Grant, .Status, .Type, .Operation, .Command, .Module, .File, .Guide, .Term, .Version, .Yes, .No, .Procedure, .Constant, .Variable:
 	}

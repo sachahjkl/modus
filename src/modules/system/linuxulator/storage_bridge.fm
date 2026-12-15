@@ -25,6 +25,7 @@ storage_walk_close :: proc "contextless" (client: ^storage.Client, chain: ^Stora
 	for i := chain.count - 1; i >= 0; i -= 1 {
 		_ = storage.close_tree(client, chain.opened[i])
 	}
+
 	chain.count = 0
 }
 
@@ -36,18 +37,21 @@ storage_walk_parent :: proc "contextless" (
 ) -> (parent: storage.Place, leaf: string, ok: bool) {
 	chain.count = 0
 	if fs == nil || fs.client == nil || len(rel_path) == 0 {
-		return fs != nil ? fs.root : 0, "", false
+		return fs != nil ?fs.root: 0, "", false
 	}
 	cur := fs.root
 	pos := 0
+
 	for {
 		slash := -1
+
 		for i := pos; i < len(rel_path); i += 1 {
 			if rel_path[i] == '/' {
 				slash = i
 				break
 			}
 		}
+
 		if slash < 0 {
 			return cur, rel_path[pos:], true
 		}
@@ -120,10 +124,12 @@ storage_status_to_errno :: proc "contextless" (st: storage_status.Status) -> lin
 storage_path_ino :: proc "contextless" (rel_path: string) -> u64 {
 	// Deterministic FNV-1a inode hash for Modus storage paths.
 	h := u64(0xCBF2_9CE4_8422_2325)
-	for i in 0 ..< len(rel_path) {
+
+	for i in 0..<len(rel_path) {
 		h ~= u64(rel_path[i])
 		h *= 0x0000_0100_0000_01B3
 	}
+
 	if h <= 1 {
 		h = 2
 	}
@@ -134,28 +140,28 @@ storage_path_ino :: proc "contextless" (rel_path: string) -> u64 {
 storage_fs_stat :: proc "contextless" (user_data: rawptr, rel_path: string) -> Workspace_Stat {
 	fs := (^Storage_Workspace_Fs)(user_data)
 	if fs == nil || fs.client == nil {
-		return Workspace_Stat{kind = .Missing}
+		return Workspace_Stat {kind = .Missing}
 	}
 	if len(rel_path) == 0 {
-		return Workspace_Stat{kind = .Directory, size = 0, ino = 1}
+		return Workspace_Stat {kind = .Directory, size = 0, ino = 1}
 	}
 	chain: Storage_Walk_Chain
 	parent, leaf, ok := storage_walk_parent(fs, rel_path, &chain)
 	if !ok {
-		return Workspace_Stat{kind = .Missing}
+		return Workspace_Stat {kind = .Missing}
 	}
 	defer storage_walk_close(fs.client, &chain)
 
 	bytes, sz_st := storage.size(fs.client, parent, leaf)
 	if sz_st == .Ok && bytes >= 0 {
-		return Workspace_Stat{kind = .File, size = u64(bytes), ino = storage_path_ino(rel_path)}
+		return Workspace_Stat {kind = .File, size = u64(bytes), ino = storage_path_ino(rel_path)}
 	}
 	tree_place, tr_st := storage.open_tree(fs.client, parent, leaf)
 	if tr_st == .Ok {
 		_ = storage.close_tree(fs.client, tree_place)
-		return Workspace_Stat{kind = .Directory, size = 0, ino = storage_path_ino(rel_path)}
+		return Workspace_Stat {kind = .Directory, size = 0, ino = storage_path_ino(rel_path)}
 	}
-	return Workspace_Stat{kind = .Missing}
+	return Workspace_Stat {kind = .Missing}
 }
 
 @(private = "file")
@@ -243,8 +249,8 @@ storage_fs_mkdir :: proc "contextless" (user_data: rawptr, rel_path: string) -> 
 	}
 	defer storage_walk_close(fs.client, &chain)
 
-	rows := [1]storage.Add_Row{{name_offset = 0, name_count = i64(len(leaf)), kind = i64(storage.Entry_Kind.Tree)}}
-	_, st := storage.add(fs.client, parent, rows[:], transmute([]u8)leaf)
+	rows  := [1]storage.Add_Row {{name_offset = 0, name_count = i64(len(leaf)), kind = i64(storage.Entry_Kind.Tree)}}
+	_, st := storage.add(fs.client, parent, rows[:], transmute([]u8) leaf)
 	return storage_status_to_errno(st)
 }
 
@@ -319,13 +325,14 @@ storage_fs_list_dir :: proc "contextless" (
 	names: [1024]u8
 	after_buf: [MAX_PATH_BYTES]u8
 	after_len := 0
-	seen := u32(0)
+	seen      := u32(0)
 
 	for {
 		page, st := storage.list(fs.client, dir_place, string(after_buf[:after_len]), rows[:], names[:])
 		if st != .Ok || len(page) == 0 {
 			return 0, .Missing, 0, false
 		}
+
 		for r in page {
 			off := int(r.name_offset)
 			cnt := int(r.name_count)
@@ -334,27 +341,30 @@ storage_fs_list_dir :: proc "contextless" (
 			}
 			entry_name := string(names[off:off + cnt])
 			if seen == index {
-				for i in 0 ..< cnt {
+				for i in 0..<cnt {
 					name_out[i] = names[off + i]
 				}
+
 				ek, ek_ok := storage.entry_kind_of_word(r.kind)
-				out_kind := Workspace_Entry_Kind.File
+				out_kind  := Workspace_Entry_Kind.File
 				if ek_ok && ek == .Tree {
 					out_kind = .Directory
 				}
 				return cnt, out_kind, storage_path_ino(entry_name), true
 			}
 			seen += 1
-			for i in 0 ..< cnt {
+
+			for i in 0..<cnt {
 				after_buf[i] = names[off + i]
 			}
+
 			after_len = cnt
 		}
 	}
 }
 
 storage_workspace_fs_ops :: proc "contextless" (fs: ^Storage_Workspace_Fs) -> Workspace_Fs_Ops {
-	return Workspace_Fs_Ops{
+	return Workspace_Fs_Ops {
 		user_data     = fs,
 		stat_path     = storage_fs_stat,
 		read_file     = storage_fs_read,

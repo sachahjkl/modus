@@ -63,7 +63,7 @@ op :: #import "modus:contract/operation"
 
 // A command of a process to the compositor, on the ring of its window.
 Command :: enum u32 {
-	None           = 0, // Not a command.
+	None = 0, // Not a command.
 	// The first surface of the window. values: the handle of a budget that pays the surface alone (in the
 	// compositor, given with Spend and Read: surface_budget_pages) with the word of the scale of the surface
 	// above its 32 bits (SURFACE_CREATE_SCALE_SHIFT), the logical width, the logical height, title (4
@@ -76,8 +76,8 @@ Command :: enum u32 {
 	// key that the picture shows, or 0 (key_shown), then at
 	// PRESENT_SURFACE_SERIAL the surface serial of the picture: the
 	// compositor refuses a Present of a surface that it does not hold.
-	Present        = 2,
-	Pointer_Shape  = 3, // The pointer shape over this surface (docs/POINTERS.md). values: a number of pointer_pictures.Pointer_Shape
+	Present       = 2,
+	Pointer_Shape = 3, // The pointer shape over this surface (docs/POINTERS.md). values: a number of pointer_pictures.Pointer_Shape
 	// The act names of the window: what its elements act on, so that the
 	// palette offers to go there (docs/INTERFACE.md, "4.2 Act names").
 	// values[0]: the count, 0 to ACT_NAME_SET_CAPACITY; values[1..]: the
@@ -85,21 +85,21 @@ Command :: enum u32 {
 	// low 32 bits (act_names_of_values). The set replaces the set before.
 	// The window layer sends it when the set of a frame changes
 	// (act_names_send).
-	Act_Names      = 4,
+	Act_Names = 4,
 	// A change of the window waits for its next picture: the process draws
 	// it at a time of its own clock, or when the compositor took the last
 	// picture. values[0]: 1 when a picture is due, 0 when it is no longer
 	// due. A Present ends it too. The compositor gives it in windows(), so
 	// a reader of the screen knows that the window is not its last picture
 	// while the process waits (picture_due_set).
-	Picture_Due    = 5,
+	Picture_Due = 5,
 	// The window is resizable within its size limits; with no such record
 	// it is fixed (src/md/features/window_resize.md). values: the least
 	// width, the least height, the largest width and the largest height of
 	// the surface. The record replaces the limits before. The compositor
 	// refuses limits that size_limits_of_words refuses, and the window stays
 	// as it was (resizable_set).
-	Resizable      = 6,
+	Resizable = 6,
 	// The surface of a new size, the answer to the event Resized: the
 	// compositor shows it from the next Present, and the old surface until
 	// then. Its size is the size of the event; the compositor takes one
@@ -120,15 +120,15 @@ Command :: enum u32 {
 	// and lends with Give (src/md/features/clipboard.md). values: memory
 	// handle (in the compositor), the Clipboard_Kind, the count of bytes,
 	// the serial of the Copy_Asked that it answers (copy_send).
-	Copy            = 9,
+	Copy = 9,
 	// The other answer to Copy_Asked: the window has nothing to copy, or
 	// refused its text or its budget. values: the serial of the Copy_Asked
 	// (copy_decline).
-	Copy_Declined   = 10,
+	Copy_Declined = 10,
 	// The answer to the event Pasted: the process copied the content, and
 	// closed the handle. The compositor revokes the lent handle. values:
 	// the serial of the Pasted (paste_read, paste_refuse).
-	Paste_Taken     = 11,
+	Paste_Taken = 11,
 	// The capture face and the input face (src/md/features/remote_display.md):
 	// the compositor takes them only from a client whose Client_Add holds
 	// CLIENT_CAPTURE, and counts and drops them from any other.
@@ -141,12 +141,12 @@ Command :: enum u32 {
 	// Spend and Read: capture_budget_pages), width, height. The compositor
 	// makes the memory with it, so it never writes into memory that a
 	// client made, and answers with the event Capture_Opened.
-	Capture_Open     = 13,
+	Capture_Open = 13,
 	// The process copied the picture of the last Capture_Frame, and the
 	// compositor may write it again. values: the picture.
-	Capture_Taken    = 14,
+	Capture_Taken = 14,
 	// The end of the copy: the compositor unmaps the memory. No values.
-	Capture_Close    = 15,
+	Capture_Close = 15,
 	// The viewers that the bar names in its mark, in parts of
 	// CAPTURE_VIEWER_KEYS_OF_A_PART keys: values[0]: the count, 0 to
 	// CAPTURE_VIEWER_CAPACITY; values[1]: bit n when viewer n has the
@@ -154,15 +154,15 @@ Command :: enum u32 {
 	// multiple of CAPTURE_VIEWER_KEYS_OF_A_PART; values[3..6]: the first 8
 	// bytes of the key of each viewer of the part. The parts go in order,
 	// and the last one names the last viewer (capture_viewers_part_check).
-	Capture_Viewers  = 16,
+	Capture_Viewers = 16,
 	// A key of a viewer, in the form of the input record Key: code,
 	// character, 1 when pressed, modifiers; values[4] viewer slot,
 	// values[5] viewer input serial, values[6] viewer generation.
-	Remote_Key       = 17,
+	Remote_Key = 17,
 	// The pointer of a viewer at a place of the screen: x, y, buttons,
 	// wheel notches (signed); values[4] viewer slot, values[5] viewer
 	// input serial, values[6] viewer generation.
-	Remote_Pointer   = 18,
+	Remote_Pointer = 18,
 	// The surface of the window at a new scale, after the compositor
 	// released the old one (src/md/features/window_resize.md, "The
 	// rescale: one state machine on each side"): the same logical size,
@@ -172,7 +172,7 @@ Command :: enum u32 {
 	// the first Present of its serial. values: the handle of a budget that
 	// pays the surface alone (in the compositor), the width and the height
 	// in pixels of the screen, the word of the scale, the surface serial.
-	Surface_Rescale  = 19,
+	Surface_Rescale = 19,
 	// The window lets its surface of a serial go: the compositor unmaps
 	// it, shown or pending, ends a request of the principal, draws the
 	// frame of the window with the background, and answers with
@@ -180,7 +180,7 @@ Command :: enum u32 {
 	// and the height of the view that the window holds, the size of the
 	// surface that it offers next: a release answers a clamp only when that
 	// view is the asked size (src/md/features/window_resize.md).
-	Surface_Release  = 20,
+	Surface_Release = 20,
 	// The budget of the window could not pay its surface at the scale of
 	// the compositor, after its release: the window declines that scale and
 	// draws nothing. The compositor draws the frame with the background,
@@ -193,24 +193,24 @@ Command :: enum u32 {
 	// input asked (src/md/features/screen_of_memory.md). The compositor
 	// answers with the event Capture_Size: the new size, or with values[2]
 	// the cause of its refusal. values: width, height.
-	Screen_Size_Set  = 22,
+	Screen_Size_Set = 22,
 	// Opt-in relative pointer lock for the focused window
 	// (src/md/features/doom.md). values[0]: Pointer_Lock_Mode (0 Release,
 	// 1 Acquire); values[1..6] must be 0. Any other word is refused. Only the
 	// focused window can acquire lock; the compositor hides the desktop
 	// pointer, sends coalesced relative motion via Event_Kind.Pointer_Delta,
 	// and notifies lock state changes via Event_Kind.Pointer_Lock_Changed.
-	Pointer_Lock     = 23,
+	Pointer_Lock = 23,
 	// The answer to Close_Asked: the window holds no unkept change, and the
 	// compositor asks the root service to stop the process now
 	// (src/md/features/window_close.md). values: all 0. The compositor
 	// refuses it with no Close_Asked before it.
-	Close_Ready      = 24,
+	Close_Ready = 24,
 	// Declares which keyboard chord triggers compositor clipboard actions while
 	// this window has focus. values[0]: Clipboard_Key_Mode (0 Standard:
 	// Ctrl+C/X/V; 1 Control_Shift: Ctrl+Shift+C/X/V so bare Ctrl+C/X/V reach
 	// terminals and shells). values[1..6] must be 0.
-	Clipboard_Mode    = 25,
+	Clipboard_Mode = 25,
 	// User-initiated clipboard action from a focused window's UI (e.g. right-click
 	// context menu Copy / Cut / Paste). values[0]: Clipboard_Action (1 Copy,
 	// 2 Cut, 3 Paste). Authorized by recent pointer input inside the focused window.
@@ -219,14 +219,14 @@ Command :: enum u32 {
 	// Only accepted from privileged shell clients; ordinary apps are refused.
 	// Configures anchor, Z-band level, keyboard interactivity, exclusive zone,
 	// size, and margins. values[0..2]: 24-byte canonical Layer_Config; values[3..6]: 0.
-	Layer_Configure        = 27,
+	Layer_Configure = 27,
 	// Sets the local-space pointer hit-test region of a layer surface in parts of
 	// up to LAYER_INPUT_RECTS_PER_PART (3) rectangles. values[0]: total count (low 32)
 	// and first index (high 32); values[1..6]: packed (x, y) and (width, height) pairs.
 	Layer_Set_Input_Region = 28,
 	// Maps (values[0] == 1) or unmaps (values[0] == 0) a configured layer surface.
 	// values[1..6] must be 0.
-	Layer_Set_Mapped       = 29,
+	Layer_Set_Mapped = 29,
 	// Window role and placement hints (xdg_toplevel / _NET_WM_WINDOW_TYPE style):
 	// lets any window declare itself as a Dialog, Utility, Popup, Splash, or
 	// Floating/Modal/Centered window so the compositor places it without forcing
@@ -234,10 +234,10 @@ Command :: enum u32 {
 	// values[0]: role (low 8) | flags (bits 8..39);
 	// values[1]: parent_surface (low 32) | preferred_width (32..47) | preferred_height (48..63);
 	// values[2..6]: 0.
-	Window_Hints           = 30,
+	Window_Hints = 30,
 	// The store refused a write. Both close answers echo the request tag
 	// and carry zero values. Only the principal decides what to do next.
-	Close_Not_Kept         = 31,
+	Close_Not_Kept = 31,
 }
 
 // Semantic role of a desktop window, used by the compositor for placement and
@@ -253,8 +253,8 @@ Window_Role :: enum u8 {
 
 // Placement and stacking hints requested by a window.
 Window_Hint_Flag :: enum u8 {
-	Floating         = 0,
-	Modal            = 1,
+	Floating = 0,
+	Modal    = 1,
 	Center_On_Parent = 2,
 	Keep_Above       = 3,
 	Skip_Taskbar     = 4,
@@ -263,8 +263,8 @@ Window_Hint_Flag :: enum u8 {
 Window_Hint_Flags :: bit_set[Window_Hint_Flag; u32]
 
 Window_Hints :: struct {
-	role:             Window_Role,
-	flags:            Window_Hint_Flags,
+	role:  Window_Role,
+	flags: Window_Hint_Flags,
 	parent_surface:   u32,
 	preferred_width:  u16,
 	preferred_height: u16,
@@ -272,18 +272,19 @@ Window_Hints :: struct {
 
 // window_hints_to_values packs Window_Hints into display ring command words.
 window_hints_to_values :: proc "contextless" (hints: Window_Hints) -> (values: [7]u64) {
-	values[0] = u64(hints.role) | (u64(transmute(u32)hints.flags) << 8)
+	values[0] = u64(hints.role) | (u64(transmute(u32) hints.flags) << 8)
 	values[1] = u64(hints.parent_surface) | (u64(hints.preferred_width) << 32) | (u64(hints.preferred_height) << 48)
 	return values
 }
 
 // window_hints_from_values validates and unpacks Window_Hints from command words.
 window_hints_from_values :: proc "contextless" (values: [7]u64) -> (hints: Window_Hints, ok: bool) {
-	for i in 2 ..< len(values) {
+	for i in 2..<len(values) {
 		if values[i] != 0 {
 			return {}, false
 		}
 	}
+
 	role_raw := values[0] & 0xFF
 	if role_raw > u64(max(Window_Role)) {
 		return {}, false
@@ -292,13 +293,13 @@ window_hints_from_values :: proc "contextless" (values: [7]u64) -> (hints: Windo
 	if (values[0] >> 40) != 0 {
 		return {}, false
 	}
-	allowed_mask := transmute(u32)(Window_Hint_Flags{.Floating, .Modal, .Center_On_Parent, .Keep_Above, .Skip_Taskbar})
+	allowed_mask := transmute(u32)(Window_Hint_Flags {.Floating, .Modal, .Center_On_Parent, .Keep_Above, .Skip_Taskbar})
 	if (flags_raw & ~allowed_mask) != 0 {
 		return {}, false
 	}
 	return Window_Hints {
-		role             = Window_Role(role_raw),
-		flags            = transmute(Window_Hint_Flags)flags_raw,
+		role  = Window_Role(role_raw),
+		flags = transmute(Window_Hint_Flags) flags_raw,
 		parent_surface   = u32(values[1] & 0xFFFF_FFFF),
 		preferred_width  = u16((values[1] >> 32) & 0xFFFF),
 		preferred_height = u16((values[1] >> 48) & 0xFFFF),
@@ -324,7 +325,7 @@ window_hints_set :: proc "contextless" (window: ^Window, hints: Window_Hints) ->
 	if window == nil || window.ring.head == nil {
 		return false
 	}
-	if !system.send(&window.ring.commands, ring.Record{kind = u32(Command.Window_Hints), values = window_hints_to_values(hints)}) {
+	if !system.send(&window.ring.commands, ring.Record { kind = u32(Command.Window_Hints), values = window_hints_to_values(hints) }) {
 		return false
 	}
 	system.wake_reader(&window.ring.commands)
@@ -404,11 +405,13 @@ pointer_lock_reason_of_word :: proc "contextless" (word: u64) -> (reason: Pointe
 // are zero.
 pointer_lock_command_of_values :: proc "contextless" (values: [7]u64) -> (mode: Pointer_Lock_Mode, ok: bool) {
 	mode = pointer_lock_mode_of_word(values[0]) or_return
-	for index in 1 ..< len(values) {
+
+	for index in 1..<len(values) {
 		if values[index] != 0 {
 			return .Release, false
 		}
 	}
+
 	return mode, true
 }
 
@@ -462,15 +465,19 @@ capture_viewers_part_check :: proc "contextless" (values: [7]u64) -> (count: int
 // viewer. A count past CAPTURE_VIEWER_CAPACITY is cut to it.
 capture_viewers_parts :: proc "contextless" (keys: []u64, input: u64, parts: ^[CAPTURE_VIEWER_CAPACITY / CAPTURE_VIEWER_KEYS_OF_A_PART]ring.Record) -> (part_count: int) {
 	count := min(len(keys), CAPTURE_VIEWER_CAPACITY)
-	mask := count == 0 ? 0 : input & ((u64(1) << u64(count)) - 1)
+	mask  := count == 0 ?0: input & ((u64(1) << u64(count)) - 1)
+
 	for place := 0; place == 0 || place < count; place += CAPTURE_VIEWER_KEYS_OF_A_PART {
-		record := ring.Record{kind = u32(Command.Capture_Viewers), values = {0 = u64(count), 1 = mask, 2 = u64(place)}}
-		for index in place ..< min(place + CAPTURE_VIEWER_KEYS_OF_A_PART, count) {
+		record := ring.Record {kind = u32(Command.Capture_Viewers), values = {0 = u64(count), 1 = mask, 2 = u64(place)}}
+
+		for index in place..<min(place + CAPTURE_VIEWER_KEYS_OF_A_PART, count) {
 			record.values[3 + index - place] = keys[index]
 		}
+
 		parts[part_count] = record
-		part_count += 1
+		part_count       += 1
 	}
+
 	return part_count
 }
 // The rectangles of one record of a picture: the damage of the compositor.
@@ -482,27 +489,27 @@ CAPTURE_HEADER_PAGES :: 1
 // serial of the record, the rectangles that changed since the record
 // before, and the pointer. The process copies it before it checks it.
 Capture_Picture_Header :: struct {
-	serial:                        u64,
-	count:                         u64, // The rectangles, at most CAPTURE_RECTANGLE_CAPACITY.
-	rectangles:                    [CAPTURE_RECTANGLE_CAPACITY][4]u32, // left, top, right, bottom; right and bottom are not in the rectangle.
+	serial:     u64,
+	count:      u64, // The rectangles, at most CAPTURE_RECTANGLE_CAPACITY.
+	rectangles: [CAPTURE_RECTANGLE_CAPACITY][4]u32, // left, top, right, bottom; right and bottom are not in the rectangle.
 	// The place of the pointer, and the rectangle that its picture covers on
 	// the screen: four zeros when the pointer is not drawn.
-	pointer_x, pointer_y:          u32,
-	pointer_left, pointer_top:     u32,
+	pointer_x, pointer_y:      u32,
+	pointer_left, pointer_top: u32,
 	pointer_right, pointer_bottom: u32,
 	// The pointer shape, form, size in pixels, hot spot, and a per-viewer
 	// bitmask (bit n set when the pointer moved without a Remote_Pointer of
 	// viewer slot n since the picture before).
-	pointer_shape:                 u32,
-	pointer_form:                  u32,
-	pointer_size:                  u32,
-	pointer_hot_spot_x:            u32,
-	pointer_hot_spot_y:            u32,
-	pointer_warped_mask:           u32,
+	pointer_shape:       u32,
+	pointer_form:        u32,
+	pointer_size:        u32,
+	pointer_hot_spot_x:  u32,
+	pointer_hot_spot_y:  u32,
+	pointer_warped_mask: u32,
 	// For each viewer slot: the generation and monotonic count of applied
 	// Remote_Key and Remote_Pointer records included in this captured frame.
-	viewer_input_generation:       [CAPTURE_VIEWER_CAPACITY]u64,
-	viewer_input_echo:             [CAPTURE_VIEWER_CAPACITY]u64,
+	viewer_input_generation: [CAPTURE_VIEWER_CAPACITY]u64,
+	viewer_input_echo:       [CAPTURE_VIEWER_CAPACITY]u64,
 }
 
 Capture_Header :: struct {
@@ -586,16 +593,16 @@ Clipboard_Problem :: enum {
 // The words of each problem, for a line of the log.
 @(rodata)
 CLIPBOARD_PROBLEM_SENTENCES := [Clipboard_Problem]string {
-	.None           = "the text holds",
-	.Not_Asked      = "no copy of the principal waits",
-	.Empty          = "the text is empty",
-	.Too_Large      = "the text is larger than the room",
-	.Not_Text       = "the bytes are not UTF-8 with no control character",
+	.None = "the text holds",
+	.Not_Asked = "no copy of the principal waits",
+	.Empty = "the text is empty",
+	.Too_Large = "the text is larger than the room",
+	.Not_Text = "the bytes are not UTF-8 with no control character",
 	.Hidden_Character = "the text has a character that a reader does not see, or that changes the order of the text",
-	.Unknown_Kind   = "the kind is not text",
-	.Not_Given      = "the handle is not memory that the compositor gave",
-	.Too_Small      = "the memory does not hold the count of bytes",
-	.Ring_Full      = "the command ring of the window is full",
+	.Unknown_Kind = "the kind is not text",
+	.Not_Given = "the handle is not memory that the compositor gave",
+	.Too_Small = "the memory does not hold the count of bytes",
+	.Ring_Full = "the command ring of the window is full",
 	.Kernel_Refused = "the kernel refused",
 }
 
@@ -618,6 +625,7 @@ clipboard_text_valid :: proc "contextless" (text: []u8, form: Clipboard_Text_For
 			}
 			place += length
 		}
+
 		return true
 	}
 	return false
@@ -638,6 +646,7 @@ clipboard_text_problem :: proc "contextless" (text: []u8, room: int, form: Clipb
 	case !clipboard_text_valid(text, form):
 		return .Not_Text
 	}
+
 	for place := 0; place < len(text); {
 		if form == .Multi_Line && (text[place] == '\n' || text[place] == '\t') {
 			place += 1
@@ -654,6 +663,7 @@ clipboard_text_problem :: proc "contextless" (text: []u8, room: int, form: Clipb
 		}
 		place += length
 	}
+
 	return .None
 }
 
@@ -662,7 +672,7 @@ clipboard_text_problem :: proc "contextless" (text: []u8, room: int, form: Clipb
 // setting of the settings page, which has room for 8.
 ACT_NAME_SET_CAPACITY :: 12
 ACT_NAME_CAPACITY :: 32 // The bytes of an act name: "settings.set:font".
-#assert(ACT_NAME_SET_CAPACITY == 2 * (len(ring.Record{}.values) - 1))
+#assert(ACT_NAME_SET_CAPACITY == 2 * (len(ring.Record {} .values) - 1))
 
 // act_name_hash gives the hash of an act name: the 32-bit FNV-1a hash of
 // its bytes, never 0. A record of a ring holds 7 values, so a set of act
@@ -671,9 +681,11 @@ ACT_NAME_CAPACITY :: 32 // The bytes of an act name: "settings.set:font".
 // offer a go to that finds no element.
 act_name_hash :: proc "contextless" (name: string) -> u32 {
 	hash: u32 = 0x811C_9DC5
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		hash = (hash ~ u32(name[index])) * 0x0100_0193
 	}
+
 	return hash | 1
 }
 
@@ -681,11 +693,13 @@ act_name_hash :: proc "contextless" (name: string) -> u32 {
 // hashes: the count, then two hashes in each value, the first in the low
 // 32 bits. A set past ACT_NAME_SET_CAPACITY gives its first hashes.
 act_names_values :: proc "contextless" (hashes: []u32) -> (values: [7]u64) {
-	count := min(len(hashes), ACT_NAME_SET_CAPACITY)
+	count    := min(len(hashes), ACT_NAME_SET_CAPACITY)
 	values[0] = u64(count)
+
 	for hash, index in hashes[:count] {
 		values[1 + index / 2] |= u64(hash) << (32 * uint(index % 2))
 	}
+
 	return values
 }
 
@@ -698,13 +712,15 @@ act_names_of_values :: proc "contextless" (values: [7]u64) -> (hashes: [ACT_NAME
 		return {}, 0, false
 	}
 	count = int(values[0])
-	for index in 0 ..< ACT_NAME_SET_CAPACITY {
+
+	for index in 0..<ACT_NAME_SET_CAPACITY {
 		hash := u32(values[1 + index / 2] >> (32 * uint(index % 2)))
 		if index < count && hash == 0 || index >= count && hash != 0 {
 			return {}, 0, false
 		}
 		hashes[index] = hash
 	}
+
 	return hashes, count, true
 }
 
@@ -712,15 +728,15 @@ act_names_of_values :: proc "contextless" (values: [7]u64) -> (hashes: [ACT_NAME
 // window. It gives false when the command ring was full: the compositor has
 // the set before, and the caller sends it again later.
 act_names_send :: proc "contextless" (window: ^Window, hashes: []u32) -> bool {
-	return system.send(&window.ring.commands, ring.Record{kind = u32(Command.Act_Names), values = act_names_values(hashes)})
+	return system.send(&window.ring.commands, ring.Record {kind = u32(Command.Act_Names), values = act_names_values(hashes)})
 }
 
 // What the compositor tells a process, as the kind of a completion record of
 // its ring, and as the kind of an `Event`.
 Event_Kind :: enum u32 {
-	None             = 0, // No event.
-	Key              = 1, // values: code, character, 1 when pressed, modifiers, then at KEY_EVENT_SERIAL the serial of the key (0: the compositor does not measure it)
-	Pointer          = 2, // values: x, y in the surface (signed), buttons, wheel notches (signed: WHEEL_TOWARD_THE_END for each notch toward the end of the content)
+	None    = 0, // No event.
+	Key     = 1, // values: code, character, 1 when pressed, modifiers, then at KEY_EVENT_SERIAL the serial of the key (0: the compositor does not measure it)
+	Pointer = 2, // values: x, y in the surface (signed), buttons, wheel notches (signed: WHEEL_TOWARD_THE_END for each notch toward the end of the content)
 	// The presentation record of the window (src/md/features/module_settings.md,
 	// "The presentation record"): how the window draws now. The holder of
 	// the display sends it at the first event of the window and at each
@@ -736,37 +752,37 @@ Event_Kind :: enum u32 {
 	// it. values[0]: the act_name_hash of the act name. The window layer
 	// puts the focus on the element that names it
 	// (src/library/modus/interface, window_events).
-	Go_To            = 4,
+	Go_To = 4,
 	// The principal dragged an edge of the window to a new size: the
 	// process makes its surface of that size (surface_resize), or ignores
 	// the event and keeps its size. Only a resizable window gets it.
 	// values: the width, the height of the surface.
-	Resized          = 5,
+	Resized = 5,
 	// The principal pressed the key of a copy: the process answers once,
 	// with copy_send or copy_decline. A newer Copy_Asked replaces it.
 	// values: the serial of the key, never 0.
-	Copy_Asked       = 6,
+	Copy_Asked = 6,
 	// The principal pressed the key of a paste: a handle with Read to the
 	// content, lent until the process answers (paste_read). values: the
 	// handle (in this process), the Clipboard_Kind, the count of bytes,
 	// the serial of the key, never 0.
-	Pasted           = 7,
+	Pasted = 7,
 	// The capture face (Command.Capture_Size_Ask, Screen_Size_Set): the size
 	// of the screen. values: width, height, and 0, or the cause
 	// (memory_screen.Resize_Refusal) of a refused Screen_Size_Set with the
 	// size that it asked. The compositor sends it again after a change of
 	// the size of a screen of memory. Only a client of the capture face gets
 	// it; a window refuses it (event_of_record).
-	Capture_Size     = 8,
+	Capture_Size = 8,
 	// The capture face: the compositor wrote a picture and its header.
 	// values: the picture, the count of its rectangles, the serial of the
 	// record. A window refuses it (event_of_record).
-	Capture_Frame    = 9,
+	Capture_Frame = 9,
 	// The answer of the compositor to Surface_Release, Surface_Rescale or
 	// Surface_Resize
 	// (Surface_Answer_Kind). next_event takes it into the rescale of the
 	// window first. values: the word of the answer, the surface serial.
-	Surface_Answer     = 10,
+	Surface_Answer = 10,
 	// The capture face: the principal clicked disconnect for one viewer in
 	// the bar viewer list popover. values[0]: the first 8 bytes of that
 	// viewer's public key (matching Capture_Viewers). A window refuses it.
@@ -777,20 +793,20 @@ Event_Kind :: enum u32 {
 	// it takes the surface of the window, and again when the area changes.
 	// A window sizes itself from it, never from the bar of one holder.
 	// values: the width, the height, each 1 to WORK_AREA_LIMIT.
-	Work_Area          = 12,
+	Work_Area = 12,
 	// The capture face: the answer of the compositor to Capture_Open. It made
 	// the memory of the copy of the screen with the budget that the client
 	// gave, and gives the client a copy with Read. values: that copy, as the
 	// client names it, or 0 when the compositor refused the budget. A window
 	// refuses it.
-	Capture_Opened       = 13,
+	Capture_Opened = 13,
 	// Relative pointer motion while this window holds pointer lock.
 	// values[0]: dx (signed i64 within [-POINTER_DELTA_LIMIT, POINTER_DELTA_LIMIT]).
 	// values[1]: dy (signed i64 within [-POINTER_DELTA_LIMIT, POINTER_DELTA_LIMIT]).
 	// values[2]: buttons (BUTTON_LEFT | BUTTON_RIGHT bitmask).
 	// values[3]: wheel notches (signed, clamped to WHEEL_NOTCHES_LIMIT).
 	// values[4..6]: 0.
-	Pointer_Delta        = 14,
+	Pointer_Delta = 14,
 	// Notification that pointer lock state changed for this window.
 	// values[0]: Pointer_Lock_Mode (0 Release / unlocked, 1 Acquire / locked).
 	// values[1]: Pointer_Lock_Reason (Acquire allows Window_Request only).
@@ -798,7 +814,7 @@ Event_Kind :: enum u32 {
 	Pointer_Lock_Changed = 15,
 	// Both answers echo the request tag with zero values. Input resumes
 	// only if the principal returns to the window after Close_Not_Kept.
-	Close_Asked          = 16,
+	Close_Asked = 16,
 }
 
 // The largest width and height of a work area, in logical pixels: a place
@@ -807,7 +823,7 @@ WORK_AREA_LIMIT :: 1 << 15
 
 // The ring between the root service and the compositor.
 Control :: enum u32 {
-	None          = 0, // Not a command.
+	None = 0, // Not a command.
 	// root to compositor. values: ring memory handle (in the compositor). For
 	// a disk process, values 1 to 3 hold its nickname, as the root ring
 	// carries a name of 23 bytes, and value 4 the first 8 bytes of the hash
@@ -821,7 +837,7 @@ Control :: enum u32 {
 	Client_Add    = 1,
 	Client_Remove = 2, // root to compositor. values: the same handle
 	Start         = 3, // compositor to root. values[0..3]: name (4 values), values[4..6]: 0
-	Stop          = 4, // compositor to root. values: the handle of the client; the tag: the generation of its Client_Add
+	Stop = 4, // compositor to root. values: the handle of the client; the tag: the generation of its Client_Add
 	// root to compositor: a process is the palette provider. values: the
 	// handle of its ring, then the handle of its entry table, read-only
 	// (modus:contract/palette_table), both in the compositor.
@@ -832,38 +848,38 @@ Control :: enum u32 {
 	// when the root service called system.process_start: the start of the
 	// measure of the start of a window
 	// (src/md/features/desktop_to_browser.md, "The three measures on the path of the system").
-	Client_Started          = 7,
+	Client_Started = 7,
 	// compositor to root: the tile Appearance of the Control Center was
 	// pressed. The root service decides (settings.start_answer): it starts
 	// `settings` for the pass of the next appearance, or sends
 	// Settings_Raise for the window of `settings` that runs, or refuses
 	// while a pass runs. No values.
-	Appearance_Next         = 8,
+	Appearance_Next = 8,
 	// root to compositor: the answer to a start of `settings` or to
 	// Appearance_Next while a window of `settings` runs: one process is the
 	// one writer of the settings page. values: the handle of Client_Add of
 	// that window, then a Settings_Raise_Focus. The root service names the
 	// window by the process that it started, so no other window can take it.
-	Settings_Raise          = 9,
+	Settings_Raise = 9,
 	// root to compositor: the extra budget of a growth of the screen of
 	// memory (src/md/features/screen_of_memory.md, "The growth of the
 	// budgets"). values: the handle (in the compositor) with Read and Spend,
 	// its pages, the width and the height that it pays, the number of its
 	// growth.
-	Screen_Budget_Give      = 10,
+	Screen_Budget_Give = 10,
 	// compositor to root: the compositor closed its extra budget of a growth,
 	// as no picture of it is left. values: the number of the growth.
-	Screen_Budget_Release   = 11,
+	Screen_Budget_Release = 11,
 	// root to compositor: show the screen of a wide grant
 	// (src/md/features/wide_grants.md, "The path of a grant, end to end").
 	// values: wide_grants.screen_show_values.
-	Wide_Grant_Screen_Show    = 12,
+	Wide_Grant_Screen_Show = 12,
 	// compositor to root: the answer of the principal on that screen.
 	// values: wide_grants.screen_answer_values.
-	Wide_Grant_Screen_Answer  = 13,
+	Wide_Grant_Screen_Answer = 13,
 	// root to compositor: the mark of a grant that holds, or its end with
 	// a grant serial of 0. values: wide_grants.mark_values.
-	Wide_Grant_Mark           = 14,
+	Wide_Grant_Mark = 14,
 	// compositor to root: the principal pressed revoke on the mark, with
 	// the keys or the pointer of the input service. values[0]: the grant
 	// serial of the mark.
@@ -871,16 +887,16 @@ Control :: enum u32 {
 	// root to compositor: a named session ended while a machine window stays
 	// connected to this display holder. Clear all session-scoped compositor
 	// state (clipboard, notifications, palette query and recents, open menus).
-	Session_Reset             = 16,
+	Session_Reset = 16,
 	// compositor to root: a host keyboard layout hint arrived (for example from
 	// the browser machine control page). values[0]: a settings.Keyboard_Layout
 	// word; values[1..6] must be 0. The root service runs a one-shot settings
 	// pass so settings stays the single writer of the settings page.
-	Keyboard_Layout_Set       = 17,
+	Keyboard_Layout_Set = 17,
 	// root to compositor: memory pressure level transition on the `apps`
 	// container. values[0]: operation.Memory_Pressure_Level; values[1]:
 	// non-reclaimable pages; values[2]: container limit pages.
-	Memory_Pressure           = 18,
+	Memory_Pressure = 18,
 }
 
 // Where the focus goes in the window that Settings_Raise raises. The values
@@ -899,9 +915,9 @@ settings_raise_focus_of_word :: proc "contextless" (word: u64) -> (focus: Settin
 
 // The ring from the input service to the compositor.
 Input :: enum u32 {
-	None             = 0, // Not a command.
-	Key              = 1, // values: code, character (a code point, or 0), 1 when pressed, modifiers, then at INPUT_KEY_READ_AT the time of the system, in nanoseconds, when the input service read the key
-	Pointer          = 2, // values: x motion, y motion (signed), buttons, wheel notches (signed)
+	None    = 0, // Not a command.
+	Key     = 1, // values: code, character (a code point, or 0), 1 when pressed, modifiers, then at INPUT_KEY_READ_AT the time of the system, in nanoseconds, when the input service read the key
+	Pointer = 2, // values: x motion, y motion (signed), buttons, wheel notches (signed)
 	Pointer_Absolute = 3, // values: x in [0..width-1], y in [0..height-1], buttons, wheel notches (signed), width (> 0), height (> 0)
 }
 
@@ -994,11 +1010,11 @@ Size_Limits_Problem :: enum {
 // The words of each problem, for a line of the log.
 @(rodata)
 SIZE_LIMITS_PROBLEM_SENTENCES := [Size_Limits_Problem]string {
-	.None               = "the limits hold",
+	.None = "the limits hold",
 	.Largest_Past_Limit = "a largest size is past the largest surface",
-	.Least_Below_Floor  = "a least size is below the least size of a resizable surface",
+	.Least_Below_Floor = "a least size is below the least size of a resizable surface",
 	.Least_Past_Largest = "a least size is past its largest size",
-	.Size_Outside       = "the size of the surface is outside the limits",
+	.Size_Outside = "the size of the surface is outside the limits",
 }
 
 // size_limits_of_words is the border of the record Resizable: the four
@@ -1062,19 +1078,19 @@ Event :: struct {
 	buttons:   u32, // The pointer: the `BUTTON_` bits.
 	wheel:     int, // The pointer: the notches that the wheel turned since the event before, signed (WHEEL_TOWARD_THE_END).
 	act:       u32, // Go_To: the act_name_hash of the act name.
-	width, height: int, // Resized: the size that the principal asks for the window, in logical pixels, 1 to SURFACE_LIMIT. Work_Area: the work area, 1 to WORK_AREA_LIMIT.
-	paste_handle:   system.Handle, // Pasted: the lent handle of the content.
-	clipboard_kind: Clipboard_Kind, // Pasted: the kind of the content, never None.
-	byte_count:     int, // Pasted: the bytes of the content, 1 to CLIPBOARD_TEXT_LIMIT.
+	width, height:    int, // Resized: the size that the principal asks for the window, in logical pixels, 1 to SURFACE_LIMIT. Work_Area: the work area, 1 to WORK_AREA_LIMIT.
+	paste_handle:     system.Handle, // Pasted: the lent handle of the content.
+	clipboard_kind:   Clipboard_Kind, // Pasted: the kind of the content, never None.
+	byte_count:       int, // Pasted: the bytes of the content, 1 to CLIPBOARD_TEXT_LIMIT.
 	clipboard_serial: u64, // Copy_Asked and Pasted: the serial of the key, never 0; the answer names it.
-	copy_action:    Copy_Action, // Copy_Asked: Copy (Ctrl+C) or Cut (Ctrl+X).
-	key_serial: u64, // A key: the serial that the compositor gave it, or 0. A process that shows the key names it (key_shown).
+	copy_action:      Copy_Action, // Copy_Asked: Copy (Ctrl+C) or Cut (Ctrl+X).
+	key_serial:       u64, // A key: the serial that the compositor gave it, or 0. A process that shows the key names it (key_shown).
 	scale: scale_factor.Scale, // Presentation: the scale of the compositor.
 	windows_declined: int, // Presentation: the windows that declined that scale, 0 to WINDOWS_DECLINED_LIMIT.
-	presentation: settings.Choice, // Presentation: what the window draws with, through settings.presentation_of_words.
-	surface_answer: Surface_Answer_Kind, // Surface_Answer: the answer.
-	surface_serial: u64, // Surface_Answer: the serial that it names.
-	surface_memory: system.Handle, // Surface_Answer of a surface made (surface_answer_gives_surface): the copy for this process; else 0.
+	presentation:     settings.Choice, // Presentation: what the window draws with, through settings.presentation_of_words.
+	surface_answer:   Surface_Answer_Kind, // Surface_Answer: the answer.
+	surface_serial:   u64, // Surface_Answer: the serial that it names.
+	surface_memory:   system.Handle, // Surface_Answer of a surface made (surface_answer_gives_surface): the copy for this process; else 0.
 	dx, dy:         i32, // Pointer_Delta: relative pointer motion in logical pixels, signed.
 	pointer_locked: bool, // Pointer_Lock_Changed: true when lock is active, false when released or refused.
 	pointer_lock_reason: Pointer_Lock_Reason, // Pointer_Lock_Changed: why lock changed.
@@ -1102,22 +1118,22 @@ Window :: struct {
 	decline_due:    bool,
 	decline_serial: u64,
 	decline_scale:  scale_factor.Scale,
-	asked_surface: Asked_Surface, // The surface that the window asked the compositor to make, until the answer (scale.odin).
+	asked_surface:  Asked_Surface, // The surface that the window asked the compositor to make, until the answer (scale.odin).
 	// The records that came before the answer of Surface_Create, while open
 	// waited for it: next_event gives them first, in their order.
 	early_records: [EARLY_RECORD_CAPACITY]Event_Record,
 	early_first, early_count: int,
-	early_records_dropped: u64, // The records past early_records: the compositor sends none (EARLY_RECORD_CAPACITY).
-	presented_serial: u64, // The surface serial of the last Present: 0 before the first one (picture_owed).
-	canvas:      graphics.Canvas, // Where the drawing module draws now, in pixels of the screen. A process that draws by hand draws in a logical picture of its own (interface.Hand_Picture).
-	pictures:    [2]graphics.Canvas, // The two pictures of the surface, in pixels of the screen.
-	picture:     int, // The index of canvas in pictures.
-	presented:   u32, // The count of commands after the last Present.
+	early_records_dropped:    u64, // The records past early_records: the compositor sends none (EARLY_RECORD_CAPACITY).
+	presented_serial:         u64, // The surface serial of the last Present: 0 before the first one (picture_owed).
+	canvas:         graphics.Canvas, // Where the drawing module draws now, in pixels of the screen. A process that draws by hand draws in a logical picture of its own (interface.Hand_Picture).
+	pictures:       [2]graphics.Canvas, // The two pictures of the surface, in pixels of the screen.
+	picture:        int, // The index of canvas in pictures.
+	presented:      u32, // The count of commands after the last Present.
 	wake_when_free: bool, // canvas_free said no: wait_events also ends when the compositor has read the ring.
-	compositor_late: bool, // The compositor did not take a picture within the bound: canvas_wait waits no more until it does.
+	compositor_late:  bool, // The compositor did not take a picture within the bound: canvas_wait waits no more until it does.
 	picture_due_sent: bool, // The compositor has a Picture_Due of 1 and no Present or Picture_Due of 0 after it.
-	size_limits: Size_Limits, // The limits of the last Resizable that went to the compositor.
-	resizable:   bool, // A Resizable went to the compositor: the window can get Resized.
+	size_limits:      Size_Limits, // The limits of the last Resizable that went to the compositor.
+	resizable:        bool, // A Resizable went to the compositor: the window can get Resized.
 	resized_picture_due: bool, // surface_resize made a new surface, and no Present of it went yet: the first one writes a line.
 	// The last event Resized that next_event gave, with no answer sent yet:
 	// surface_resize answers it, or the next present declines it.
@@ -1126,25 +1142,25 @@ Window :: struct {
 	// The last Work_Area of the holder of the display, in logical pixels:
 	// 0 before the first one (work_area).
 	work_area_width, work_area_height: int,
-	copy_asked: bool, // A Copy_Asked came, and no answer went: copy_send or copy_decline answers it.
-	copy_serial: u64, // The serial of the newest Copy_Asked, which the answer names.
+	copy_asked:       bool, // A Copy_Asked came, and no answer went: copy_send or copy_decline answers it.
+	copy_serial:      u64, // The serial of the newest Copy_Asked, which the answer names.
 	key_shown_serial: u64, // The newest key that the pictures of the window show (key_shown): each Present names it.
 	// The measure of the time of a picture (docs/DESIGN.md, section 7):
 	// picture_begin marks the start, present the end; in a measure run the
 	// log has their mean after 1, 3 and 10 pictures.
-	title:              [32]u8, // The title of the window, for the lines of the measure.
-	title_count:        int, // The bytes of the title.
-	picture_started:    u64, // Nanoseconds: the start of the picture that is drawn now.
-	picture_count:      u64, // The pictures presented.
-	picture_time:       u64, // Nanoseconds: the sum of the times of the pictures.
-	pointer_locked:     bool, // True while the compositor confirmed pointer lock for this window.
+	title:       [32]u8, // The title of the window, for the lines of the measure.
+	title_count: int, // The bytes of the title.
+	picture_started: u64, // Nanoseconds: the start of the picture that is drawn now.
+	picture_count:   u64, // The pictures presented.
+	picture_time:    u64, // Nanoseconds: the sum of the times of the pictures.
+	pointer_locked:  bool, // True while the compositor confirmed pointer lock for this window.
 	// Only the window thread answers a close. Retain the request tag and
 	// the refusal across a full command ring.
-	keeps_changes:  bool,
-	unkept_changes: bool,
-	close_asked:    bool,
-	close_answered: bool,
-	close_tag: u32,
+	keeps_changes:     bool,
+	unkept_changes:    bool,
+	close_asked:       bool,
+	close_answered:    bool,
+	close_tag:         u32,
 	close_refusal_due: bool,
 }
 
@@ -1163,7 +1179,7 @@ picture_begin :: proc "contextless" (window: ^Window) {
 // process that draws nothing in a frame (no damage) calls it.
 picture_end :: proc "contextless" (window: ^Window) {
 	if window.picture_started != 0 && window.picture_count < PICTURES_MEASURED {
-		window.picture_time += system.nanoseconds() - window.picture_started
+		window.picture_time  += system.nanoseconds() - window.picture_started
 		window.picture_count += 1
 		if count := window.picture_count; system.measure_run() && (count == 1 || count == 3 || count == PICTURES_MEASURED) {
 			mean := window.picture_time / count
@@ -1203,9 +1219,9 @@ open :: proc "contextless" (ctx: ^system.Context, width, height: int, title: str
 	// The size is logical; the surface is in pixels of the screen, at the
 	// scale in force (scale.odin).
 	window.width, window.height = width, height
-	window.view_width, window.view_height = width, height
+	window.view_width, window.view_height     = width, height
 	window.opened_width, window.opened_height = width, height
-	scale := scale_in_force()
+	scale         := scale_in_force()
 	window.rescale = {phase = .Steady, scale = scale, wanted = scale, serial = 1}
 	screen_width, screen_height := surface_size_of(width, height, scale)
 	window.title_count = copy(window.title[:], title)
@@ -1220,9 +1236,10 @@ open :: proc "contextless" (ctx: ^system.Context, width, height: int, title: str
 	// Bound the wait for the display holder to map this client's ring on a
 	// loaded machine: succeeds on the first pass when the holder is ready.
 	OPEN_RING_WAIT_ATTEMPTS :: 2000
-	for attempt in 0 ..< OPEN_RING_WAIT_ATTEMPTS {
+
+	for attempt in 0..<OPEN_RING_WAIT_ATTEMPTS {
 		// The compositor makes the surface with a budget of it (scale.odin).
-		granted, status = surface_budget_give(&window, screen_width, screen_height, attempt == OPEN_RING_WAIT_ATTEMPTS - 1 ? error : nil)
+		granted, status = surface_budget_give(&window, screen_width, screen_height, attempt == OPEN_RING_WAIT_ATTEMPTS - 1 ?error: nil)
 		if status == .Budget_Or_Capacity_Exhausted || status == .Argument_Refused {
 			break // The budget of this process does not pay the surface: no wait changes it.
 		}
@@ -1231,6 +1248,7 @@ open :: proc "contextless" (ctx: ^system.Context, width, height: int, title: str
 		}
 		system.sleep(system.time() + 5)
 	}
+
 	if status != .Succeeded {
 		return {}, false
 	}
@@ -1242,7 +1260,7 @@ open :: proc "contextless" (ctx: ^system.Context, width, height: int, title: str
 	// the screen with the rule of each edge, and names its own scale to a
 	// window whose scale is another.
 	command := ring.Record {
-		kind = u32(Command.Surface_Create),
+		kind   = u32(Command.Surface_Create),
 		values = {u64(granted) | u64(scale) << SURFACE_CREATE_SCALE_SHIFT, u64(width), u64(height), name[0], name[1], name[2], name[3]},
 	}
 	// An answer of a surface that waits already is no answer of this
@@ -1256,7 +1274,7 @@ open :: proc "contextless" (ctx: ^system.Context, width, height: int, title: str
 		// a surface that did not map): the release of serial 1 before any
 		// Present ends it there, so a failed open leaves no window behind.
 		if outcome != .Refused {
-			system.send(&window.ring.commands, ring.Record{kind = u32(Command.Surface_Release), values = {0 = 1}})
+			system.send(&window.ring.commands, ring.Record {kind = u32(Command.Surface_Release), values = {0 = 1}})
 		}
 		system.ring_close(&window.ring)
 		errors.fail(error, 0, .Refused, .None, 0, i64(outcome))
@@ -1324,6 +1342,7 @@ surface_create_answer_wait :: proc "contextless" (window: ^Window, deadline: u64
 	defer if window.early_records_dropped > 0 {
 		system.log(.Warning, "display: ", string(window.title[:window.title_count]), ": ", window.early_records_dropped, " records came before the answer of the compositor, past the records that the window keeps: they are lost")
 	}
+
 	for {
 		record := system.receive(&window.ring.completions) or {
 			if system.time() >= deadline {
@@ -1432,17 +1451,17 @@ present_rectangle :: proc "contextless" (window: ^Window, x, y, width, height: i
 	text_frame_begin()
 	// The serial names the surface of the pictures: the compositor shows
 	// no picture of a surface that it does not hold.
-	record := ring.Record{kind = u32(Command.Present), values = {0 = u64(window.picture), 1 = u64(max(x, 0)), 2 = u64(max(y, 0)), 3 = u64(max(width, 0)), 4 = u64(max(height, 0)), PRESENT_KEY_SERIAL = window.key_shown_serial, PRESENT_SURFACE_SERIAL = window.rescale.serial}}
+	record := ring.Record {kind = u32(Command.Present), values = {0 = u64(window.picture), 1 = u64(max(x, 0)), 2 = u64(max(y, 0)), 3 = u64(max(width, 0)), 4 = u64(max(height, 0)), PRESENT_KEY_SERIAL = window.key_shown_serial, PRESENT_SURFACE_SERIAL = window.rescale.serial}}
 	if !system.send(&window.ring.commands, record) {
 		return false
 	}
-	window.presented = window.ring.commands.counters.write
+	window.presented        = window.ring.commands.counters.write
 	window.presented_serial = window.rescale.serial
 	// The first picture of a window is shown: the process waits for its
 	// work. Each later call does nothing.
 	system.ready()
 	window.picture = 1 - window.picture
-	window.canvas = window.pictures[window.picture]
+	window.canvas  = window.pictures[window.picture]
 	// The compositor ends the due picture at the Present.
 	window.picture_due_sent = false
 	// The compositor shows the new surface from this Present: a machine
@@ -1474,20 +1493,20 @@ key_shown :: proc "contextless" (window: ^Window, serial: u64) {
 // goes to the compositor. sent is false when the command ring was full:
 // the window stays as it was, and the caller tries again later.
 resizable_set :: proc "contextless" (window: ^Window, limits: Size_Limits) -> (problem: Size_Limits_Problem, sent: bool) {
-	words := [4]u64{u64(max(limits.least_width, 0)), u64(max(limits.least_height, 0)), u64(max(limits.largest_width, 0)), u64(max(limits.largest_height, 0))}
+	words := [4]u64 {u64(max(limits.least_width, 0)), u64(max(limits.least_height, 0)), u64(max(limits.largest_width, 0)), u64(max(limits.largest_height, 0))}
 	checked := size_limits_of_words(words, window.width, window.height) or refused {
 		return refused, false
 	}
 	// Logical pixels, which mean the same at each scale: the unit of the
 	// drag of the compositor.
-	record := ring.Record{kind = u32(Command.Resizable), values = {0 = words[0], 1 = words[1], 2 = words[2], 3 = words[3]}}
+	record := ring.Record {kind = u32(Command.Resizable), values = {0 = words[0], 1 = words[1], 2 = words[2], 3 = words[3]}}
 	if !system.send(&window.ring.commands, record) {
 		return .None, false
 	}
 	window.size_limits, window.resizable = checked, true
 	// A clamp of the compositor can come before the limits: the layout of a
 	// resizable window is then the view, or its least size.
-	view_width, view_height := view_size(window)
+	view_width, view_height    := view_size(window)
 	window.width, window.height = layout_size_of(view_width, view_height, true, checked, window.opened_width, window.opened_height)
 	return .None, true
 }
@@ -1537,7 +1556,7 @@ surface_resize :: proc "contextless" (window: ^Window, width, height: int, error
 		errors.fail(error, 0, .State, .None, 2, i64(width), i64(window.resize_asked_width), i64(height))
 		return .Wrong_State
 	case window.resizable && (width < 1 || height < 1 || width > window.size_limits.largest_width || height > window.size_limits.largest_height):
-		errors.fail(error, 0, .Out_Of_Range, .None, width < 1 || width > window.size_limits.largest_width ? 2 : 3, i64(width), i64(window.size_limits.largest_width), i64(height))
+		errors.fail(error, 0, .Out_Of_Range, .None, width < 1 || width > window.size_limits.largest_width ?2: 3, i64(width), i64(window.size_limits.largest_width), i64(height))
 		return .Argument_Refused
 	case ring.count(&window.ring.commands) == ring.capacity(&window.ring.commands):
 		// The ring has one writer, this thread: the room seen here stays.
@@ -1551,7 +1570,7 @@ surface_resize :: proc "contextless" (window: ^Window, width, height: int, error
 	screen_width, screen_height := surface_size_of(width, height, window.rescale.scale)
 	granted, status := surface_budget_give(window, screen_width, screen_height)
 	if status != .Succeeded {
-		errors.fail(error, 0, status == .Budget_Or_Capacity_Exhausted ? errors.Kind.Budget : errors.Kind.Refused, .None, 2, i64(screen_width), i64(screen_height))
+		errors.fail(error, 0, status == .Budget_Or_Capacity_Exhausted ?errors.Kind.Budget: errors.Kind.Refused, .None, 2, i64(screen_width), i64(screen_height))
 		system.log(.Warning, "display: ", title, ": no surface of ", u64(width), "x", u64(height), " (", call_outcome.CALL_OUTCOME_NAMES[status], "): the window keeps ", u64(window.view_width), "x", u64(window.view_height))
 		// A full ring keeps the request: the next present declines it.
 		_ = resize_decline(window)
@@ -1562,10 +1581,10 @@ surface_resize :: proc "contextless" (window: ^Window, width, height: int, error
 	// surface before it stays the surface of the window until then: the
 	// compositor shows it, and a refusal keeps it.
 	_, _ = rescale_step(&window.rescale, {kind = .Resize_Offered})
-	system.send(&window.ring.commands, ring.Record{kind = u32(Command.Surface_Resize), values = {0 = u64(granted), 1 = u64(screen_width), 2 = u64(screen_height), 3 = window.rescale.serial}})
+	system.send(&window.ring.commands, ring.Record {kind = u32(Command.Surface_Resize), values = {0 = u64(granted), 1 = u64(screen_width), 2 = u64(screen_height), 3 = window.rescale.serial}})
 	window.resize_asked = false
 	layout_width, layout_height := layout_size_of(width, height, window.resizable, window.size_limits, window.opened_width, window.opened_height)
-	window.asked_surface = {screen_width = screen_width, screen_height = screen_height, view_width = width, view_height = height, layout_width = layout_width, layout_height = layout_height}
+	window.asked_surface         = {screen_width = screen_width, screen_height = screen_height, view_width = width, view_height = height, layout_width = layout_width, layout_height = layout_height}
 	return .Succeeded
 }
 
@@ -1574,7 +1593,7 @@ surface_resize :: proc "contextless" (window: ^Window, width, height: int, error
 // false when the command ring was full: the request stays, and the next
 // present declines it.
 resize_decline :: proc "contextless" (window: ^Window) -> bool {
-	if !system.send(&window.ring.commands, ring.Record{kind = u32(Command.Resize_Declined)}) {
+	if !system.send(&window.ring.commands, ring.Record { kind = u32(Command.Resize_Declined) }) {
 		return false
 	}
 	window.resize_asked = false
@@ -1594,7 +1613,7 @@ picture_due_set :: proc "contextless" (window: ^Window, due: bool) {
 	if window.picture_due_sent == due {
 		return
 	}
-	if system.send(&window.ring.commands, ring.Record{kind = u32(Command.Picture_Due), values = {0 = due ? u64(1) : u64(0)}}) {
+	if system.send(&window.ring.commands, ring.Record { kind = u32(Command.Picture_Due), values = { 0 = due ?u64(1): u64(0) } }) {
 		window.picture_due_sent = due
 	}
 }
@@ -1606,7 +1625,7 @@ picture_due_set :: proc "contextless" (window: ^Window, due: bool) {
 // over its own window. The shape stays until
 // the next request; the shape of a new surface is the arrow.
 pointer_shape_set :: proc "contextless" (window: ^Window, shape: pointer_pictures.Pointer_Shape) {
-	system.send(&window.ring.commands, ring.Record{kind = u32(Command.Pointer_Shape), values = {0 = u64(shape)}})
+	system.send(&window.ring.commands, ring.Record {kind = u32(Command.Pointer_Shape), values = {0 = u64(shape)}})
 }
 
 // pointer_lock_set asks the compositor to acquire or release relative pointer
@@ -1614,8 +1633,8 @@ pointer_shape_set :: proc "contextless" (window: ^Window, shape: pointer_picture
 // nothing was sent. The compositor confirms or refuses the transition via
 // Event_Kind.Pointer_Lock_Changed.
 pointer_lock_set :: proc "contextless" (window: ^Window, locked: bool) -> bool {
-	mode := locked ? Pointer_Lock_Mode.Acquire : Pointer_Lock_Mode.Release
-	return system.send(&window.ring.commands, ring.Record{kind = u32(Command.Pointer_Lock), values = {0 = u64(mode)}})
+	mode := locked ?Pointer_Lock_Mode.Acquire: Pointer_Lock_Mode.Release
+	return system.send(&window.ring.commands, ring.Record {kind = u32(Command.Pointer_Lock), values = {0 = u64(mode)}})
 }
 
 // unkept_changes_set says whether the process holds a change that its store
@@ -1623,7 +1642,7 @@ pointer_lock_set :: proc "contextless" (window: ^Window, locked: bool) -> bool {
 // Close_Ready, and the compositor stops the process
 // (src/md/features/window_close.md). Call this after processing events.
 unkept_changes_set :: proc "contextless" (window: ^Window, unkept: bool) {
-	window.keeps_changes = true
+	window.keeps_changes  = true
 	window.unkept_changes = unkept
 	close_answer_send(window)
 }
@@ -1642,13 +1661,13 @@ close_answer_send :: proc "contextless" (window: ^Window) {
 	if !close_answer_held(window) {
 		return
 	}
-	answer := window.close_refusal_due ? Command.Close_Not_Kept : Command.Close_Ready
-	if !system.send(&window.ring.commands, ring.Record{kind = u32(answer), tag = window.close_tag}) {
+	answer := window.close_refusal_due ?Command.Close_Not_Kept: Command.Close_Ready
+	if !system.send(&window.ring.commands, ring.Record { kind = u32(answer), tag = window.close_tag }) {
 		return
 	}
 	if window.close_refusal_due {
 		window.close_refusal_due = false
-		window.close_asked = false
+		window.close_asked       = false
 	} else {
 		window.close_answered = true
 	}
@@ -1714,9 +1733,10 @@ canvas_wait :: proc "contextless" (window: ^Window) -> bool {
 	if window.compositor_late {
 		return false
 	}
-	started := system.nanoseconds()
+	started  := system.nanoseconds()
 	deadline := system.time() + CANVAS_WAIT_BOUND_MILLISECONDS
-	free := false
+	free     := false
+
 	for {
 		list: system.Wait
 		canvas_event_wait(&list, window)
@@ -1726,6 +1746,7 @@ canvas_wait :: proc "contextless" (window: ^Window) -> bool {
 			break
 		}
 	}
+
 	// The wait for the compositor is not a part of the time of a picture.
 	if window.picture_started != 0 {
 		window.picture_started += system.nanoseconds() - started
@@ -1755,7 +1776,7 @@ canvas_wait :: proc "contextless" (window: ^Window) -> bool {
 @(private)
 canvas_event_wait :: proc "contextless" (list: ^system.Wait, window: ^Window) {
 	counters := window.ring.commands.counters
-	read := intrinsics.atomic_load_explicit(&counters.read, .Relaxed)
+	read     := intrinsics.atomic_load_explicit(&counters.read, .Relaxed)
 	if i32(read - window.presented) >= 0 {
 		window.wake_when_free = false
 		list.full = true
@@ -1804,7 +1825,7 @@ close_answer_held :: proc "contextless" (window: ^Window) -> bool {
 // 0 for a value past the last code point. A key with a control character
 // (Enter, Tab, Backspace) keeps it.
 key_character_of :: proc "contextless" (value: u64) -> rune {
-	return value <= text_encoding.CODE_POINT_LAST ? rune(value) : 0
+	return value <= text_encoding.CODE_POINT_LAST ?rune(value): 0
 }
 
 // next_event gives the next input event of the window, if there is one. A
@@ -1817,11 +1838,12 @@ next_event :: proc "contextless" (window: ^Window) -> (event: Event, ok: bool) {
 	if window.close_refusal_due || !window.keeps_changes {
 		close_answer_send(window)
 	}
+
 	for {
 		record: ring.Record
 		if window.early_count > 0 {
 			record = window.early_records[window.early_first]
-			window.early_first = (window.early_first + 1) % EARLY_RECORD_CAPACITY
+			window.early_first  = (window.early_first + 1) % EARLY_RECORD_CAPACITY
 			window.early_count -= 1
 		} else {
 			record = system.receive(&window.ring.completions) or_return
@@ -1879,7 +1901,7 @@ next_event :: proc "contextless" (window: ^Window) -> (event: Event, ok: bool) {
 			window.copy_asked, window.copy_serial = true, read.clipboard_serial
 		}
 		if read.kind == .Work_Area && work_area_take(window, read.width, read.height) {
-			system.log_fact(.Info, Window_Taken{width = u64(read.width), height = u64(read.height), window = window_fact_title(window)})
+			system.log_fact(.Info, Window_Taken {width = u64(read.width), height = u64(read.height), window = window_fact_title(window)})
 		}
 		if read.kind == .Pointer_Lock_Changed {
 			window.pointer_locked = read.pointer_locked
@@ -1890,7 +1912,7 @@ next_event :: proc "contextless" (window: ^Window) -> (event: Event, ok: bool) {
 		// the events before this one: a stroke whose release came in the
 		// same turn is not marked yet.
 		if read.kind == .Close_Asked && !window.close_asked {
-			window.close_tag = record.tag
+			window.close_tag   = record.tag
 			window.close_asked = true
 			if !window.keeps_changes {
 				close_answer_send(window)
@@ -1927,20 +1949,20 @@ command_of_ring_word :: proc "contextless" (word: u32) -> (command: Command, ok:
 // Pasted whose words are out of their range. It reads
 // and changes no state, so a host test gives it each refused kind.
 event_of_record :: proc "contextless" (record: ring.Record) -> (event: Event, ok: bool) {
-	kind := enum_word.member_of_word(Event_Kind, u64(record.kind)) or_return
+	kind      := enum_word.member_of_word(Event_Kind, u64(record.kind)) or_return
 	event.kind = kind
 	switch kind {
 	case .None:
 		return {}, false
 	case .Key:
-		event.code = u32(record.values[0])
-		event.character = key_character_of(record.values[1])
-		event.pressed = record.values[2] != 0
-		event.modifiers = u32(record.values[3])
+		event.code       = u32(record.values[0])
+		event.character  = key_character_of(record.values[1])
+		event.pressed    = record.values[2] != 0
+		event.modifiers  = u32(record.values[3])
 		event.key_serial = record.values[KEY_EVENT_SERIAL]
 	case .Pointer:
-		event.x = int(i64(record.values[key_path.POINTER_RECORD_X]))
-		event.y = int(i64(record.values[key_path.POINTER_RECORD_Y]))
+		event.x       = int(i64(record.values[key_path.POINTER_RECORD_X]))
+		event.y       = int(i64(record.values[key_path.POINTER_RECORD_Y]))
 		event.buttons = u32(record.values[key_path.POINTER_RECORD_BUTTONS])
 		// The compositor writes the notches: a count past the limit is cut,
 		// so that a sum of them stays far inside an int.
@@ -1952,13 +1974,13 @@ event_of_record :: proc "contextless" (record: ring.Record) -> (event: Event, ok
 		if problem != .None || record.values[2] > WINDOWS_DECLINED_LIMIT {
 			return {}, false
 		}
-		words := [settings.PRESENTATION_WORDS]u64{record.values[3], record.values[4], record.values[5], record.values[6]}
+		words := [settings.PRESENTATION_WORDS]u64 {record.values[3], record.values[4], record.values[5], record.values[6]}
 		presentation := settings.presentation_of_words(words, scale) or {
 			return {}, false
 		}
 		event.scale = scale
 		event.windows_declined = int(record.values[2])
-		event.presentation = presentation
+		event.presentation     = presentation
 	case .Surface_Answer:
 		answer, answer_ok := surface_answer_of_word(record.values[0])
 		if !answer_ok || record.values[1] == 0 {
@@ -1967,7 +1989,7 @@ event_of_record :: proc "contextless" (record: ring.Record) -> (event: Event, ok
 		// The copy of a surface is a handle of 32 bits, in the answers that
 		// give one only.
 		memory := record.values[2]
-		if surface_answer_gives_surface(answer) ? memory == 0 || memory > u64(max(u32)) : memory != 0 {
+		if surface_answer_gives_surface(answer) ?memory == 0 || memory > u64(max(u32)): memory != 0 {
 			return {}, false
 		}
 		event.surface_answer, event.surface_serial, event.surface_memory = answer, record.values[1], system.Handle(memory)
@@ -1991,13 +2013,13 @@ event_of_record :: proc "contextless" (record: ring.Record) -> (event: Event, ok
 			return {}, false
 		}
 		event.clipboard_serial = record.values[0]
-		event.copy_action = action
+		event.copy_action      = action
 	case .Pasted:
 		// A handle is 32 bits, a kind a member, a count 1 to the limit, a
 		// serial not 0: each is checked as the word that the compositor
 		// wrote.
 		handle, count, serial := record.values[0], record.values[2], record.values[3]
-		kind, kind_ok := clipboard_kind_of_word(record.values[1])
+		kind, kind_ok         := clipboard_kind_of_word(record.values[1])
 		if handle == 0 || handle > u64(max(u32)) || !kind_ok || count == 0 || count > CLIPBOARD_TEXT_LIMIT || serial == 0 {
 			return {}, false
 		}
@@ -2014,8 +2036,8 @@ event_of_record :: proc "contextless" (record: ring.Record) -> (event: Event, ok
 		// display reads them itself, and a window takes none.
 		return {}, false
 	case .Pointer_Delta:
-		dx := i64(record.values[key_path.POINTER_RECORD_X])
-		dy := i64(record.values[key_path.POINTER_RECORD_Y])
+		dx      := i64(record.values[key_path.POINTER_RECORD_X])
+		dy      := i64(record.values[key_path.POINTER_RECORD_Y])
 		buttons := record.values[key_path.POINTER_RECORD_BUTTONS]
 		if dx < -POINTER_DELTA_LIMIT || dx > POINTER_DELTA_LIMIT || dy < -POINTER_DELTA_LIMIT || dy > POINTER_DELTA_LIMIT {
 			return {}, false
@@ -2026,22 +2048,24 @@ event_of_record :: proc "contextless" (record: ring.Record) -> (event: Event, ok
 		if record.values[4] != 0 || record.values[5] != 0 || record.values[6] != 0 {
 			return {}, false
 		}
-		event.dx = i32(dx)
-		event.dy = i32(dy)
+		event.dx      = i32(dx)
+		event.dy      = i32(dy)
 		event.buttons = u32(buttons)
-		event.wheel = int(clamp(i64(record.values[key_path.POINTER_RECORD_WHEEL]), -key_path.WHEEL_NOTCHES_LIMIT, key_path.WHEEL_NOTCHES_LIMIT))
+		event.wheel   = int(clamp(i64(record.values[key_path.POINTER_RECORD_WHEEL]), -key_path.WHEEL_NOTCHES_LIMIT, key_path.WHEEL_NOTCHES_LIMIT))
 	case .Pointer_Lock_Changed:
-		mode, mode_ok := pointer_lock_mode_of_word(record.values[0])
+		mode, mode_ok     := pointer_lock_mode_of_word(record.values[0])
 		reason, reason_ok := pointer_lock_reason_of_word(record.values[1])
 		if !mode_ok || !reason_ok || (mode == .Acquire && reason != .Window_Request) {
 			return {}, false
 		}
-		for index in 2 ..< len(record.values) {
+
+		for index in 2..<len(record.values) {
 			if record.values[index] != 0 {
 				return {}, false
 			}
 		}
-		event.pointer_locked = mode == .Acquire
+
+		event.pointer_locked      = mode == .Acquire
 		event.pointer_lock_reason = reason
 	case .Close_Asked:
 		// The event has no value: a word that is not 0 is no close of
@@ -2146,6 +2170,7 @@ text_settings_report :: proc "contextless" (problems: Text_Settings_Problems) {
 	if problems.fonts_missing != {} {
 		system.log(.Warning, "display: the font outlines lack ", u64(card(problems.fonts_missing)), " fonts of the fallback chains, or the renderer refuses them: the chains skip them")
 	}
+
 	// A script font whose tables pass the bound of their read at the open
 	// draws the box: the process says which, once. text_settings_load
 	// writes no line, as the drawing module runs it.
@@ -2204,7 +2229,7 @@ Interface_Font :: struct {
 }
 
 // The interface font of a copy of text_rendering that opened its two faces.
-INTERFACE_FONT :: Interface_Font{regular = .Interface, bold = .Interface_Bold}
+INTERFACE_FONT :: Interface_Font {regular = .Interface, bold = .Interface_Bold}
 
 // interface_faces_opened says if this copy of
 // src/library/modus/text_rendering opened the two faces of the interface
@@ -2289,16 +2314,16 @@ interface_font_load :: proc "contextless" (ctx: ^system.Context) {
 
 // interface_font_of gives the interface font of this process, or nil.
 interface_font_of :: proc "contextless" () -> ^Interface_Font {
-	return process_interface_font_given ? &process_interface_font : nil
+	return process_interface_font_given ? & process_interface_font: nil
 }
 
 // appearance_of_choice_use makes the appearance and contrast mode in force of a
 // choice the active tokens of the graphics package, and gives true when either changed.
 @(private)
 appearance_of_choice_use :: proc "contextless" (choice: settings.Choice) -> bool {
-	wanted := choice.appearance_in_force == .Light ? graphics.Appearance.Light : graphics.Appearance.Dark
+	wanted := choice.appearance_in_force == .Light ?graphics.Appearance.Light: graphics.Appearance.Dark
 	wanted_contrast := choice.contrast_mode
-	changed := false
+	changed         := false
 	if wanted != graphics.appearance {
 		graphics.appearance_use(wanted)
 		changed = true
@@ -2313,7 +2338,7 @@ appearance_of_choice_use :: proc "contextless" (choice: settings.Choice) -> bool
 // The face of the cells of each value of the setting "grid_fit".
 @(rodata)
 cell_faces := [settings.Grid_Fit]text_rendering.Face {
-	.On  = .Cells,
+	.On = .Cells,
 	.Off = .Cells_Without_Grid_Fit,
 }
 
@@ -2341,7 +2366,7 @@ text_settings_apply :: proc "contextless" () -> (changed: bool) {
 	// A refused page gives the defaults: the process draws with them, as
 	// with a page that never stays stable.
 	choice, _ := settings.read(settings_page)
-	state := &graphics.text_state
+	state     := &graphics.text_state
 	font_before, order_before, cells_before, bold_before := state.font, state.order, state.cell_face, state.bold_face
 	changed = appearance_of_choice_use(choice)
 	font: graphics.Text_Font

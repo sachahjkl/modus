@@ -58,12 +58,12 @@ module_floor_refusals_glyph_copies_and_overflow :: proc(t: ^testing.T) {
 
 	// Realistic window module floor combining all 5 counted components.
 	sum, r_sum := module_floor_total_pages({
-		load_pages               = 240,
-		start_object_pages       = 32,
-		own_text_glyph_pages     = own1,
-		drawing_text_glyph_pages = draw1,
-		child_floor_pages        = 128,
-	})
+			load_pages         = 240,
+			start_object_pages = 32,
+			own_text_glyph_pages     = own1,
+			drawing_text_glyph_pages = draw1,
+			child_floor_pages        = 128,
+		})
 	testing.expect_value(t, r_sum, Module_Floor_Refusal.None)
 	testing.expect_value(t, sum, u64(240 + 32 + 64 + 64 + 128))
 }

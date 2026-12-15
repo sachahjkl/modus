@@ -10,7 +10,7 @@ _rt :: #import "base:runtime"
 
 @(private = "file")
 input_hash_of :: proc(tag: int) -> blake3.Hash {
-	bytes := [3]u8{'i', u8(tag >> 8), u8(tag)}
+	bytes := [3]u8 {'i', u8(tag >> 8), u8(tag)}
 	return blake3.hash(bytes[:])
 }
 
@@ -19,19 +19,23 @@ input_hash_of :: proc(tag: int) -> blake3.Hash {
 @(private = "file")
 recipe_of_inputs :: proc(spec: ^Recipe_Spec, count: int, argument_bytes: int) {
 	spec^ = {}
-	spec.builder_hash = input_hash_of(9999)
-	spec.output_kind = .Tree
-	spec.source_date_unix = 1_700_000_000
+	spec.builder_hash       = input_hash_of(9999)
+	spec.output_kind        = .Tree
+	spec.source_date_unix   = 1_700_000_000
 	spec.output_block_limit = 77
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		reverse := count - 1 - index
-		name := [3]u8{'n', 'a' + u8(reverse / 26), 'a' + u8(reverse % 26)}
-		spec.inputs[index], _ = recipe_input_make(string(name[:]), index % 2 == 0 ? .Blob : .Tree, input_hash_of(index))
+		name    := [3]u8 {'n', 'a' + u8(reverse / 26), 'a' + u8(reverse % 26)}
+		spec.inputs[index], _ = recipe_input_make(string(name[:]), index % 2 == 0 ? .Blob: .Tree, input_hash_of(index))
 	}
+
 	spec.input_count = u32(count)
-	for index in 0 ..< argument_bytes {
+
+	for index in 0..<argument_bytes {
 		spec.arguments[index] = u8(index * 7)
 	}
+
 	spec.arguments_length = u32(argument_bytes)
 }
 
@@ -50,28 +54,33 @@ the_recipe_hash_is_the_hash_of_its_canonical_bytes :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(canonical))
 
 	cases := ([2]int).[{0, 0}, {1, 1}, {33, 4097}, {MAX_RECIPE_INPUTS, MAX_RECIPE_ARG_BYTES}]
+
 	for item in cases {
 		recipe_of_inputs(spec, item[0], item[1])
 		order: [MAX_RECIPE_INPUTS]u32
-		for index in 0 ..< item[0] {
+
+		for index in 0..<item[0] {
 			order[index] = u32(item[0] - 1 - index)
 		}
-		encoder := Canonical_Encoder{buffer = canonical}
+
+		encoder := Canonical_Encoder {buffer = canonical}
 		encoder_byte(&encoder, u8(spec.builder_source))
 		encoder_raw_bytes(&encoder, spec.builder_hash[:])
-		encoder_bytes(&encoder, transmute([]u8)recipe_builder_entry_name(spec))
+		encoder_bytes(&encoder, transmute([]u8) recipe_builder_entry_name(spec))
 		encoder_byte(&encoder, u8(spec.output_kind))
 		encoder_u64(&encoder, spec.source_date_unix)
 		encoder_u64(&encoder, spec.output_block_limit)
 		encoder_u32(&encoder, spec.input_count)
-		for position in 0 ..< item[0] {
+
+		for position in 0..<item[0] {
 			input := &spec.inputs[order[position]]
 			encoder_bytes(&encoder, input.name_bytes[:input.name_length])
 			encoder_byte(&encoder, u8(input.kind))
 			encoder_byte(&encoder, u8(input.source))
 			encoder_raw_bytes(&encoder, input.hash[:])
-			encoder_bytes(&encoder, transmute([]u8)recipe_input_entry_name(spec.entry_names, input))
+			encoder_bytes(&encoder, transmute([]u8) recipe_input_entry_name(spec.entry_names, input))
 		}
+
 		encoder_bytes(&encoder, spec.arguments[:spec.arguments_length])
 		testing.expect(t, !encoder.overflow)
 		digest, refusal := recipe_hash(spec)
@@ -92,9 +101,9 @@ a_recipe_past_its_bounds_is_refused :: proc(t: ^testing.T) {
 
 	recipe_of_inputs(spec, MAX_RECIPE_INPUTS, MAX_RECIPE_ARG_BYTES)
 	spec.input_count = MAX_RECIPE_INPUTS + 1
-	refusal, _ := recipe_validate(spec)
+	refusal, _      := recipe_validate(spec)
 	testing.expect_value(t, refusal, Recipe_Refusal.Too_Many_Inputs)
-	spec.input_count = MAX_RECIPE_INPUTS
+	spec.input_count      = MAX_RECIPE_INPUTS
 	spec.arguments_length = MAX_RECIPE_ARG_BYTES + 1
 	refusal, _ = recipe_validate(spec)
 	testing.expect_value(t, refusal, Recipe_Refusal.Arguments_Too_Large)

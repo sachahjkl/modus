@@ -41,7 +41,7 @@ BOOT_SELF_TEST_WORD :: u64(#config(SELF_TEST, 0))
 #assert(BOOT_SELF_TEST_WORD <= u64(max(info.Self_Test)))
 
 #foreign _ {
-	boot_jump :: proc "win64" (page_table: u64, entry: u64, boot: u64, stack: u64) -> ! ---
+	boot_jump :: proc "win64" (page_table: u64, entry: u64, boot: u64, stack: u64) -> !---
 }
 
 PAGE_SIZE :: info.PAGE_SIZE
@@ -87,9 +87,9 @@ firmware_services_exit_tried := false
 @(export, link_name = "efi_main")
 efi_main :: proc "win64" (image: rawptr, system_table: ^Efi_System_Table) -> Efi_Status {
 	cycles_start := u64(intrinsics.read_cycle_counter())
-	system = system_table
-	image_handle = image
-	services := system.boot_services
+	system        = system_table
+	image_handle  = image
+	services     := system.boot_services
 	print("boot program: started\r\n")
 	loaded_guid := EFI_LOADED_IMAGE_GUID
 	loaded_raw: rawptr
@@ -104,19 +104,21 @@ efi_main :: proc "win64" (image: rawptr, system_table: ^Efi_System_Table) -> Efi
 		}
 	}
 
-	boot := (^info.Boot_Info)(allocate(1))
+	boot       := (^info.Boot_Info)(allocate(1))
 	stop_record = boot
 	boot.format = format_header.header_of(.Boot_Information)
 	boot.cycles_start = cycles_start
-	boot.self_test = BOOT_SELF_TEST_WORD
-	boot.framebuffer = framebuffer()
+	boot.self_test    = BOOT_SELF_TEST_WORD
+	boot.framebuffer  = framebuffer()
+
 	for &character, index in boot.firmware_vendor[:len(boot.firmware_vendor) - 1] {
 		unit := system.firmware_vendor[index]
 		if unit == 0 {
 			break
 		}
-		character = unit < 0x7F ? u8(unit) : '?'
+		character = unit < 0x7F ?u8(unit): '?'
 	}
+
 	boot.firmware_revision = u64(system.firmware_revision)
 	// The rescue start policy, by the boot entry or by the key R: the
 	// first read of the keys comes before the checks, the second before
@@ -125,6 +127,7 @@ efi_main :: proc "win64" (image: rawptr, system_table: ^Efi_System_Table) -> Efi
 		boot.start_request, boot.start_request_source = u64(info.Start_Request.Rescue), u64(info.Start_Request_Source.Boot_Entry)
 	}
 	start_request_note(boot)
+
 	// The kernel reads the list of the processors in the ACPI tables.
 	for entry in system.tables[:system.table_count] {
 		if entry.guid == EFI_ACPI_GUID {
@@ -135,7 +138,7 @@ efi_main :: proc "win64" (image: rawptr, system_table: ^Efi_System_Table) -> Efi
 	// The boot image goes to its own pages: the kernel gives it to the root
 	// service as memory. The checks read this copy, the one that the kernel
 	// receives.
-	stop_step = .Boot_Image
+	stop_step   = .Boot_Image
 	image_copy := allocate((u64(len(boot_image)) + PAGE_SIZE - 1) / PAGE_SIZE)
 	intrinsics.mem_copy_non_overlapping(image_copy, raw_data(boot_image), len(boot_image))
 	image_bytes := ([^]u8)(image_copy)[:len(boot_image)]
@@ -149,7 +152,7 @@ efi_main :: proc "win64" (image: rawptr, system_table: ^Efi_System_Table) -> Efi
 		stop("the kernel module is not valid")
 	}
 	head, _ := module.header(kernel_file)
-	kernel := ([^]u8)(allocate(head.memory_size / PAGE_SIZE))[:head.memory_size]
+	kernel  := ([^]u8)(allocate(head.memory_size / PAGE_SIZE))[:head.memory_size]
 	module.copy_segments(kernel_file, kernel)
 	if module.rebase(kernel_file, kernel, info.KERNEL_BASE) != .None || module.count(kernel_file, .Imports) > 1 {
 		stop("the kernel module cannot be loaded")
@@ -158,17 +161,17 @@ efi_main :: proc "win64" (image: rawptr, system_table: ^Efi_System_Table) -> Efi
 	if !has_entry {
 		stop("the kernel module has no entry")
 	}
-	boot.kernel_address = u64(uintptr(raw_data(kernel)))
-	boot.kernel_size = head.memory_size
-	boot.kernel_file = u64(uintptr(raw_data(kernel_file)))
+	boot.kernel_address   = u64(uintptr(raw_data(kernel)))
+	boot.kernel_size      = head.memory_size
+	boot.kernel_file      = u64(uintptr(raw_data(kernel_file)))
 	boot.kernel_file_size = u64(len(kernel_file))
-	boot.boot_image = u64(uintptr(image_copy))
-	boot.boot_image_size = u64(len(boot_image))
-	boot.cycles_loaded = u64(intrinsics.read_cycle_counter())
+	boot.boot_image       = u64(uintptr(image_copy))
+	boot.boot_image_size  = u64(len(boot_image))
+	boot.cycles_loaded    = u64(intrinsics.read_cycle_counter())
 
 	stop_step = .Memory_Map
-	stack := u64(uintptr(allocate(info.BOOT_STACK_PAGES))) + info.BOOT_STACK_PAGES * PAGE_SIZE
-	ranges := ([^]info.Memory_Range)(allocate((firmware_memory_map.RANGE_CAPACITY * size_of(info.Memory_Range) + PAGE_SIZE - 1) / PAGE_SIZE))
+	stack    := u64(uintptr(allocate(info.BOOT_STACK_PAGES))) + info.BOOT_STACK_PAGES * PAGE_SIZE
+	ranges   := ([^]info.Memory_Range)(allocate((firmware_memory_map.RANGE_CAPACITY * size_of(info.Memory_Range) + PAGE_SIZE - 1) / PAGE_SIZE))
 	firmware_map: Firmware_Map
 
 	// The page tables need the size of physical memory, so the memory map is
@@ -178,6 +181,7 @@ efi_main :: proc "win64" (image: rawptr, system_table: ^Efi_System_Table) -> Efi
 	{
 		list, _ := read_memory_map(&firmware_map, ranges)
 		debug_image_limit = info.debug_image_bound(ranges[:list.count], fixed_addresses.RANGE_SPAN)
+
 		for range in ranges[:list.count] {
 			op.boot_range_add(&display_data.boot, range.start, range.page_count, u64(range.kind))
 			if range.kind != u32(info.Memory_Kind.Reserved) {
@@ -185,11 +189,11 @@ efi_main :: proc "win64" (image: rawptr, system_table: ^Efi_System_Table) -> Efi
 			}
 		}
 	}
-	_ = display(boot, "the boot program starts the kernel")
+	_   = display(boot, "the boot program starts the kernel")
 	top = (top + TABLE_SPAN - 1) / TABLE_SPAN * TABLE_SPAN
 	boot.direct_map_size = top
-	boot.page_table = build_page_tables(top, kernel, head.memory_size)
-	boot.memory_ranges = u64(uintptr(ranges))
+	boot.page_table      = build_page_tables(top, kernel, head.memory_size)
+	boot.memory_ranges   = u64(uintptr(ranges))
 
 	// After the last allocation that stops the machine when it fails, so a
 	// debug image never takes the memory that the start needs; before the
@@ -207,9 +211,10 @@ efi_main :: proc "win64" (image: rawptr, system_table: ^Efi_System_Table) -> Efi
 	// ExitBootServices disarms it in boot_stop; a successful ExitBootServices
 	// disables it by the UEFI specification.
 	_ = services.set_watchdog_timer(EXIT_BOOT_SERVICES_WATCHDOG_SECONDS, EXIT_BOOT_SERVICES_WATCHDOG_CODE, 0, nil)
-	for attempt in 0 ..< 2 {
+
+	for attempt in 0..<2 {
 		list, key := read_memory_map(&firmware_map, ranges)
-		boot.memory_range_count = u64(list.count)
+		boot.memory_range_count      = u64(list.count)
 		firmware_services_exit_tried = true
 		if services.exit_boot_services(image_handle, key) == 0 {
 			// After the end of the firmware services: the serial port only.
@@ -218,6 +223,7 @@ efi_main :: proc "win64" (image: rawptr, system_table: ^Efi_System_Table) -> Efi
 		}
 		_ = attempt
 	}
+
 	stop("the firmware refused to end its services")
 }
 
@@ -237,6 +243,7 @@ build_page_tables :: proc "contextless" (top: u64, kernel: []u8, kernel_size: u6
 	table :: proc "contextless" () -> ^[512]u64 {
 		return (^[512]u64)(allocate(1))
 	}
+
 	// child gives the table that entry `index` of `parent` points to. It makes the table if needed.
 	child :: proc "contextless" (parent: ^[512]u64, index: u64) -> ^[512]u64 {
 		if parent[index] & PAGE_PRESENT == 0 {
@@ -250,33 +257,38 @@ build_page_tables :: proc "contextless" (top: u64, kernel: []u8, kernel_size: u6
 	// Physical memory, in large pages: one set of tables, reached from entry 0
 	// (the addresses that the boot program runs at) and from the direct map.
 	physical := table()
-	for span in 0 ..< top / TABLE_SPAN {
+
+	for span in 0..<top / TABLE_SPAN {
 		large := child(physical, span)
-		for i in 0 ..< u64(512) {
+
+		for i in 0..<u64(512) {
 			large[i] = (span * TABLE_SPAN + i * LARGE_PAGE_SIZE) | PAGE_PRESENT | PAGE_WRITE | PAGE_LARGE
 		}
 	}
+
 	root[0] = u64(uintptr(physical)) | PAGE_PRESENT | PAGE_WRITE
 	root[(u64(info.DIRECT_MAP_BASE) >> 39) & 511] = u64(uintptr(physical)) | PAGE_PRESENT | PAGE_WRITE
 
 	// The kernel, in small pages, with the protection of each segment.
-	for index in 1 ..< module.count(kernel_file, .Segments) {
+	for index in 1..<module.count(kernel_file, .Segments) {
 		segment, _ := module.record(kernel_file, .Segments, index, module.Segment)
-		flags := PAGE_PRESENT
+		flags      := PAGE_PRESENT
 		if .Write in segment.flags && .Read_Only_After_Load not_in segment.flags {
 			flags |= PAGE_WRITE
 		}
 		if .Execute not_in segment.flags {
 			flags |= PAGE_NO_EXECUTE
 		}
+
 		for offset := segment.memory_offset; offset < segment.memory_offset + segment.memory_size; offset += PAGE_SIZE {
 			address := u64(info.KERNEL_BASE) + offset
-			level3 := child(root, (address >> 39) & 511)
-			level2 := child(level3, (address >> 30) & 511)
-			level1 := child(level2, (address >> 21) & 511)
+			level3  := child(root, (address >> 39) & 511)
+			level2  := child(level3, (address >> 30) & 511)
+			level1  := child(level2, (address >> 21) & 511)
 			level1[(address >> 12) & 511] = (u64(uintptr(raw_data(kernel))) + offset) | flags
 		}
 	}
+
 	_ = kernel_size
 	return u64(uintptr(root))
 }
@@ -299,8 +311,9 @@ read_memory_map :: proc "contextless" (firmware_map: ^Firmware_Map, ranges: [^]i
 	descriptor_size: uint
 	version: u32
 	map_read := false
+
 	for read_number := 1; !map_read; read_number += 1 {
-		size = uint(firmware_map.pages * PAGE_SIZE)
+		size    = uint(firmware_map.pages * PAGE_SIZE)
 		status := system.boot_services.get_memory_map(&size, firmware_map.address, &key, &descriptor_size, &version)
 		switch firmware_memory_map.read_outcome(read_number, u64(status)) {
 		case .Read:
@@ -335,6 +348,7 @@ read_memory_map :: proc "contextless" (firmware_map: ^Firmware_Map, ranges: [^]i
 			stop(string(text.bytes[:text.count]))
 		}
 	}
+
 	buffer_bytes := firmware_map.pages * PAGE_SIZE
 	if !firmware_memory_map.map_size_valid(u64(size), buffer_bytes) {
 		text: bootscreen.Text
@@ -355,13 +369,15 @@ read_memory_map :: proc "contextless" (firmware_map: ^Firmware_Map, ranges: [^]i
 	// By index: each descriptor that the walk reads ends inside the map,
 	// and no offset wraps.
 	descriptor_count := firmware_memory_map.descriptor_count(u64(size), u64(descriptor_size))
-	usable_count := 0
-	for index in 0 ..< descriptor_count {
+	usable_count     := 0
+
+	for index in 0..<descriptor_count {
 		descriptor := (^Efi_Memory_Descriptor)(uintptr(firmware_map.address) + uintptr(index * u64(descriptor_size)))
 		if memory_kind_of(descriptor) != .Reserved && descriptor.page_count != 0 {
 			usable_count += 1
 		}
 	}
+
 	fits: bool
 	list, fits = firmware_memory_map.list_begin(ranges[:firmware_memory_map.RANGE_CAPACITY], usable_count)
 	if !fits {
@@ -372,9 +388,10 @@ read_memory_map :: proc "contextless" (firmware_map: ^Firmware_Map, ranges: [^]i
 		bootscreen.put_number(&text, firmware_memory_map.RANGE_CAPACITY)
 		stop(string(text.bytes[:text.count]))
 	}
-	for index in 0 ..< descriptor_count {
+
+	for index in 0..<descriptor_count {
 		descriptor := (^Efi_Memory_Descriptor)(uintptr(firmware_map.address) + uintptr(index * u64(descriptor_size)))
-		status := firmware_memory_map.list_add(&list, descriptor.physical_start, descriptor.page_count, memory_kind_of(descriptor))
+		status     := firmware_memory_map.list_add(&list, descriptor.physical_start, descriptor.page_count, memory_kind_of(descriptor))
 		text: bootscreen.Text
 		switch status {
 		case .Added:
@@ -390,6 +407,7 @@ read_memory_map :: proc "contextless" (firmware_map: ^Firmware_Map, ranges: [^]i
 		bootscreen.put_hex(&text, descriptor.physical_start, 16)
 		stop(string(text.bytes[:text.count]))
 	}
+
 	return
 }
 
@@ -445,8 +463,8 @@ framebuffer :: proc "contextless" () -> (result: info.Framebuffer) {
 	// The modes of the firmware, then the choice of the reference screen,
 	// or of the largest mode inside it (reference_screen.mode_choose).
 	modes: [MODE_CAPACITY]reference_screen.Screen_Mode
-	count := 0
-	mode_count := graphics.mode != nil ? graphics.mode.mode_count : 0
+	count      := 0
+	mode_count := graphics.mode != nil ?graphics.mode.mode_count: 0
 	if mode_count > MODE_CAPACITY {
 		print("boot program: the firmware offers ")
 		print_number(u64(mode_count))
@@ -454,15 +472,17 @@ framebuffer :: proc "contextless" () -> (result: info.Framebuffer) {
 		print_number(MODE_CAPACITY)
 		print("\r\n")
 	}
-	for mode in 0 ..< min(mode_count, MODE_CAPACITY) {
+
+	for mode in 0..<min(mode_count, MODE_CAPACITY) {
 		size: uint
 		mode_info: ^Efi_Graphics_Mode_Info
 		if graphics.query_mode(graphics, mode, &size, &mode_info) != 0 || mode_info == nil {
 			continue
 		}
 		modes[count] = {number = mode, width = mode_info.width, height = mode_info.height, drawable = pixel_format_drawable(mode_info.format)}
-		count += 1
+		count       += 1
 	}
+
 	chosen, choice := reference_screen.mode_choose(modes[:count])
 	set_status: Efi_Status
 	switch choice {
@@ -502,9 +522,9 @@ framebuffer :: proc "contextless" () -> (result: info.Framebuffer) {
 		print("\r\n")
 	}
 	result = {
-		address         = graphics.mode.framebuffer_base,
-		width           = mode_info.width,
-		height          = mode_info.height,
+		address = graphics.mode.framebuffer_base,
+		width   = mode_info.width,
+		height  = mode_info.height,
 		pixels_per_line = mode_info.pixels_per_line,
 	}
 	// The firmware writes the format: a word that names no format gives no
@@ -528,7 +548,7 @@ framebuffer :: proc "contextless" () -> (result: info.Framebuffer) {
 // firmware writes the format word, so it becomes its enum here, at one
 // place, and a word that names no format is refused.
 pixel_format_drawable :: proc "contextless" (format_word: Efi_Pixel_Format) -> bool {
-	format := enum_word.member_of_word(Efi_Pixel_Format, u64(transmute(u32)format_word)) or {
+	format := enum_word.member_of_word(Efi_Pixel_Format, u64(transmute(u32) format_word)) or {
 		return false
 	}
 	switch format {
@@ -556,7 +576,7 @@ allocate :: proc "contextless" (page_count: u64) -> rawptr {
 
 // stop writes why the boot program cannot go on, then shows it and waits,
 // as a refusal of trust does (boot_stop), at the step of stop_step.
-stop :: proc "contextless" (text: string) -> ! {
+stop :: proc "contextless" (text: string) -> !{
 	print("boot program: ")
 	print(text)
 	print("\r\n")
@@ -573,7 +593,7 @@ stop :: proc "contextless" (text: string) -> ! {
 // After a call of ExitBootServices, the watchdog is not a service that the
 // boot program may call: the stop draws on the screen, which is memory, and
 // writes on the serial port only (print).
-boot_stop :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, text: string) -> ! {
+boot_stop :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, text: string) -> !{
 	if boot != nil && display(boot, text, .Failed, step) {
 		// After the draw, print writes on the serial port only.
 		print("boot program: the boot display shows the failure\r\n")
@@ -585,6 +605,7 @@ boot_stop :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, t
 	if !firmware_services_exit_tried {
 		system.boot_services.set_watchdog_timer(0, 0, 0, nil)
 	}
+
 	for {
 		intrinsics.cpu_relax()
 	}
@@ -606,15 +627,17 @@ print :: proc "contextless" (text: string) {
 	}
 	buffer: [128]u16
 	count := 0
-	for i in 0 ..< len(text) {
+
+	for i in 0..<len(text) {
 		if count == len(buffer) - 1 {
 			buffer[count] = 0
 			system.console_out.output_string(system.console_out, raw_data(buffer[:]))
 			count = 0
 		}
 		buffer[count] = u16(text[i])
-		count += 1
+		count        += 1
 	}
+
 	buffer[count] = 0
 	system.console_out.output_string(system.console_out, raw_data(buffer[:]))
 }
@@ -638,23 +661,23 @@ display :: proc "contextless" (boot: ^info.Boot_Info, message: string, state := 
 	}
 	display_on_screen = true
 	data := &display_data
-	data.boot.firmware_vendor = boot.firmware_vendor
-	data.boot.firmware_revision = boot.firmware_revision
+	data.boot.firmware_vendor     = boot.firmware_vendor
+	data.boot.firmware_revision   = boot.firmware_revision
 	data.boot.framebuffer_address = screen.address
-	data.boot.framebuffer_width = u64(screen.width)
-	data.boot.framebuffer_height = u64(screen.height)
-	data.boot.framebuffer_line = u64(screen.pixels_per_line)
-	data.boot.framebuffer_format = u64(screen.format)
-	data.boot.kernel_size = boot.kernel_size
-	data.boot.kernel_file_size = boot.kernel_file_size
-	data.boot.boot_image_size = boot.boot_image_size
+	data.boot.framebuffer_width   = u64(screen.width)
+	data.boot.framebuffer_height  = u64(screen.height)
+	data.boot.framebuffer_line    = u64(screen.pixels_per_line)
+	data.boot.framebuffer_format  = u64(screen.format)
+	data.boot.kernel_size         = boot.kernel_size
+	data.boot.kernel_file_size    = boot.kernel_file_size
+	data.boot.boot_image_size     = boot.boot_image_size
 	data.boot.acpi_root = boot.acpi_root
-	data.boot.trust = boot.trust
+	data.boot.trust     = boot.trust
 	data.image = boot_image
 	data.processor_name = bootscreen.processor_name()
-	data.message = message
-	data.state = state
-	data.step = step
+	data.message        = message
+	data.state     = state
+	data.step      = step
 	data.red_first = screen.format == u32(info.Pixel_Format.Red_Green_Blue_X)
 	bootscreen.draw_screen({pixels = ([^]graphics.Color)(uintptr(screen.address)), width = int(screen.width), height = int(screen.height), stride = int(screen.pixels_per_line)}, data)
 	return true

@@ -29,9 +29,11 @@ Signature_Verify_Proc :: #type proc "contextless" (
 // exit on non-zero bytes.
 bytes_all_zero :: proc "contextless" (input: []u8) -> bool {
 	accumulated: u8 = 0
+
 	for value in input {
 		accumulated |= value
 	}
+
 	return accumulated == 0
 }
 
@@ -44,9 +46,11 @@ key_is_zero :: proc "contextless" (value: [PUBLIC_KEY_SIZE]u8) -> bool {
 // keys_equal_constant_time compares two 32-byte values without early exit.
 keys_equal_constant_time :: proc "contextless" (left, right: [PUBLIC_KEY_SIZE]u8) -> bool {
 	difference: u8 = 0
-	for index in 0 ..< PUBLIC_KEY_SIZE {
+
+	for index in 0..<PUBLIC_KEY_SIZE {
 		difference |= left[index] ~ right[index]
 	}
+
 	return difference == 0
 }
 
@@ -57,16 +61,18 @@ slices_equal_constant_time :: proc "contextless" (left, right: []u8) -> bool {
 		return false
 	}
 	difference: u8 = 0
-	for index in 0 ..< len(left) {
+
+	for index in 0..<len(left) {
 		difference |= left[index] ~ right[index]
 	}
+
 	return difference == 0
 }
 
 // clear_bytes_explicitly overwrites every byte of buffer with zero using
 // volatile stores so the compiler does not remove the erasure of secret state.
 clear_bytes_explicitly :: proc "contextless" (buffer: []u8) {
-	for index in 0 ..< len(buffer) {
+	for index in 0..<len(buffer) {
 		intrinsics.volatile_store(&buffer[index], 0)
 	}
 }

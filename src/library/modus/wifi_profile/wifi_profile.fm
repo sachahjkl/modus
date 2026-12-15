@@ -29,11 +29,11 @@ Status :: enum u32 {
 
 init_timeout :: proc "contextless" (status: Status) -> bool {
 	return status == .Init_Command_Timeout || status == .Init_Hardware_Nvm_Timeout ||
-	       status == .Init_Software_Nvm_Timeout || status == .Init_Antennas_Timeout ||
-	       status == .Init_Phy_Reply_Timeout || status == .Init_Calibration_Timeout
+	status == .Init_Software_Nvm_Timeout || status == .Init_Antennas_Timeout ||
+	status == .Init_Phy_Reply_Timeout || status == .Init_Calibration_Timeout
 }
 
-STATUS_QUERY :: [7]u64{4 = 2}
+STATUS_QUERY :: [7]u64 {4 = 2}
 
 // The signed resource carries a nonce, the encrypted fields in declaration
 // order without padding, and the authentication tag. The channel is little endian.
@@ -64,32 +64,34 @@ SEALED_BYTES :: TAG_OFFSET + aead.TAG_SIZE
 network_valid :: proc "contextless" (network: Selector) -> bool {
 	if network.length == 0 || int(network.length) > len(network.ssid) do return false
 	if crypto.is_zero_constant_time(network.ssid[network.length:]) != 1 ||
-	   network.bssid[0] & 1 != 0 || network.bssid == {} do return false
+	network.bssid[0] & 1 != 0 || network.bssid == {} do return false
 
 	// The Intel station uses 20 MHz channels on either band, without channel 14.
 	channel := network.channel
 	return (channel >= 1 && channel <= 13) ||
-	       (channel % 4 == 0 && ((channel >= 36 && channel <= 64) || (channel >= 100 && channel <= 144))) ||
-	       (channel % 4 == 1 && channel >= 149 && channel <= 165)
+	(channel % 4 == 0 && ((channel >= 36 && channel <= 64) || (channel >= 100 && channel <= 144))) ||
+	(channel % 4 == 1 && channel >= 149 && channel <= 165)
 }
 
 @(private)
 profile_network :: proc "contextless" (profile: ^Profile) -> Selector {
-	return Selector{profile.ssid, profile.length, profile.bssid, profile.channel}
+	return Selector {profile.ssid, profile.length, profile.bssid, profile.channel}
 }
 
 valid :: proc "contextless" (profile: ^Profile) -> bool {
 	return profile != nil && network_valid(profile_network(profile)) &&
-	       crypto.is_zero_constant_time(profile.pmk[:]) == 0
+	crypto.is_zero_constant_time(profile.pmk[:]) == 0
 }
 
 @(private)
 selector_valid :: proc "contextless" (selector: Selector) -> bool {
 	if !network_valid(selector) do return false
+
 	// The unlock window displays the SSID as text. A sealed profile can use binary names.
 	for value in selector.ssid[:selector.length] {
 		if value < 32 || value > 126 do return false
 	}
+
 	return true
 }
 
@@ -130,11 +132,11 @@ selector_decode :: proc "contextless" (input: []u8, selector: ^Selector) -> bool
 @(private)
 initialize :: proc "contextless" (cipher: ^aead.Context, machine: ^[32]u8, nonce: []u8) -> bool {
 	if machine == nil || crypto.is_zero_constant_time(machine[:]) != 0 ||
-	   crypto.is_zero_constant_time(nonce) != 0 do return false
+	crypto.is_zero_constant_time(nonce) != 0 do return false
 	key := blake3.derive_key("modus intel wifi profile v1", machine[:])
 	defer crypto.zero_explicit(&key, size_of(key))
 	if crypto.is_zero_constant_time(key[:]) != 0 do return false
-	context = Context{}
+	context = Context {}
 	aead.init_xchacha(cipher, key[:])
 	return true
 }
@@ -149,7 +151,7 @@ seal :: proc "contextless" (machine: ^[32]u8, nonce: [24]u8, profile: ^Profile, 
 	defer crypto.zero_explicit(&plain, size_of(plain))
 	write_network(profile_network(profile), plain[:SELECTOR_BYTES])
 	copy(plain[SELECTOR_BYTES:], profile.pmk[:])
-	context = Context{}
+	context = Context {}
 	copy(output[:aead.XIV_SIZE], nonce[:])
 	aead.seal(&cipher, output[aead.XIV_SIZE:TAG_OFFSET], output[TAG_OFFSET:], nonce[:], nil, plain[:])
 	return true
@@ -166,14 +168,14 @@ open :: proc "contextless" (machine: ^[32]u8, input: []u8, profile: ^Profile) ->
 	defer aead.reset(&cipher)
 	plain: [PLAIN_BYTES]u8
 	defer crypto.zero_explicit(&plain, size_of(plain))
-	context = Context{}
+	context = Context {}
 	if !aead.open(&cipher, plain[:], nonce, nil, record[aead.XIV_SIZE:TAG_OFFSET], record[TAG_OFFSET:]) do return false
 	candidate: Profile
 	defer crypto.zero_explicit(&candidate, size_of(candidate))
-	network := read_network(plain[:SELECTOR_BYTES])
-	candidate.ssid = network.ssid
+	network         := read_network(plain[:SELECTOR_BYTES])
+	candidate.ssid   = network.ssid
 	candidate.length = network.length
-	candidate.bssid = network.bssid
+	candidate.bssid  = network.bssid
 	candidate.channel = network.channel
 	copy(candidate.pmk[:], plain[SELECTOR_BYTES:])
 	if !valid(&candidate) do return false

@@ -62,7 +62,7 @@ first_group :: #force_inline proc "contextless" (hash: u64, group_count: int) ->
 @(private)
 next_group :: #force_inline proc "contextless" (group, group_count: int) -> int {
 	following := group + 1
-	return following == group_count ? 0 : following
+	return following == group_count ?0: following
 }
 
 // Probe: a search in progress. It visits the groups from the first group
@@ -103,8 +103,8 @@ probe_next :: #force_inline proc "contextless" (probe: ^Probe, controls: [^]u8, 
 			}
 			probe.group = next_group(probe.group, group_count)
 		}
-		group_controls := (^[GROUP_WIDTH]u8)(&controls[probe.group * GROUP_WIDTH])
-		probe.matches = group_match_tag(group_controls, probe.tag)
+		group_controls    := (^[GROUP_WIDTH]u8)(&controls[probe.group * GROUP_WIDTH])
+		probe.matches      = group_match_tag(group_controls, probe.tag)
 		probe.groups_left -= 1
 	}
 }
@@ -114,12 +114,14 @@ probe_next :: #force_inline proc "contextless" (probe: ^Probe, controls: [^]u8, 
 @(private)
 free_slot :: proc "contextless" (controls: [^]u8, group_count: int, hash: u64) -> int {
 	group := first_group(hash, group_count)
-	for _ in 0 ..< group_count {
+
+	for _ in 0..<group_count {
 		if free := group_match_free((^[GROUP_WIDTH]u8)(&controls[group * GROUP_WIDTH])); free != 0 {
 			return group * GROUP_WIDTH + int(intrinsics.count_trailing_zeros(free))
 		}
 		group = next_group(group, group_count)
 	}
+
 	return -1
 }
 
@@ -157,10 +159,13 @@ Rebuild_Slots :: struct {
 @(private)
 rebuild_in_place :: proc "contextless" (controls: [^]u8, group_count: int, slots: Rebuild_Slots) {
 	slot_count := group_count * GROUP_WIDTH
-	for slot in 0 ..< slot_count {
-		controls[slot] = controls[slot] & FULL_BIT != 0 ? u8(Control_Mark.Deleted) : u8(Control_Mark.Empty)
+
+	for slot in 0..<slot_count {
+		controls[slot] = controls[slot] & FULL_BIT != 0 ?u8(Control_Mark.Deleted): u8(Control_Mark.Empty)
 	}
+
 	slot := 0
+
 	for slot < slot_count {
 		if controls[slot] != u8(Control_Mark.Deleted) {
 			slot += 1
@@ -211,7 +216,7 @@ slot_take :: proc "contextless" (controls: [^]u8, group_count: int, count, delet
 		deleted_count^ -= 1
 	}
 	controls[slot] = tag_of_hash(hash)
-	count^ += 1
+	count^        += 1
 	return slot
 }
 
@@ -220,12 +225,12 @@ slot_take :: proc "contextless" (controls: [^]u8, group_count: int, count, delet
 // Hash_Table: GROUP_COUNT groups of 16 slots. The key is compared and
 // hashed as its bytes: a type with padding, a float, a pointer to its
 // content or a string is refused.
-Hash_Table :: struct($Key: typeid, $Value: typeid, $GROUP_COUNT: int) where GROUP_COUNT > 0,
-	intrinsics.type_is_simple_compare(Key) {
-	controls:      [GROUP_COUNT * GROUP_WIDTH]u8,
-	keys:          [GROUP_COUNT * GROUP_WIDTH]Key,
-	values:        [GROUP_COUNT * GROUP_WIDTH]Value,
-	count:         int, // The keys in the table.
+Hash_Table :: struct ($Key: typeid, $Value: typeid, $GROUP_COUNT: int) where GROUP_COUNT > 0,
+intrinsics.type_is_simple_compare(Key) {
+	controls: [GROUP_COUNT * GROUP_WIDTH]u8,
+	keys:     [GROUP_COUNT * GROUP_WIDTH]Key,
+	values:   [GROUP_COUNT * GROUP_WIDTH]Value,
+	count:    int, // The keys in the table.
 	deleted_count: int, // The tombstones.
 	prepared_seed: u64, // fast_hash.seed_prepare of the seed of the table; 0 is valid.
 }
@@ -252,7 +257,7 @@ hash_of_key :: #force_inline proc "contextless" (key: ^$Key, prepared_seed: u64)
 
 // table_entry_capacity gives the most keys that a table holds: 7 of each
 // 8 slots.
-table_entry_capacity :: #force_inline proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT)) -> int {
+table_entry_capacity :: #force_inline proc "contextless" (table: ^$T / Hash_Table($Key, $Value, $GROUP_COUNT)) -> int {
 	return keys_bound(GROUP_COUNT * GROUP_WIDTH)
 }
 
@@ -268,7 +273,7 @@ seed_prepare_for_table :: #force_inline proc "contextless" (seed: u64) -> u64 {
 // party knows (the fresh bytes of the process) when another party chooses
 // its keys. false: the table holds a key or a tombstone, whose slot
 // depends on the seed before, and nothing changed.
-table_seed_set :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT), seed: u64) -> bool {
+table_seed_set :: proc "contextless" (table: ^$T / Hash_Table($Key, $Value, $GROUP_COUNT), seed: u64) -> bool {
 	if table.count != 0 || table.deleted_count != 0 {
 		return false
 	}
@@ -277,13 +282,15 @@ table_seed_set :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP
 }
 
 @(private)
-table_slot_of_key :: #force_inline proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT), key: ^Key, hash: u64) -> int #no_bounds_check {
-	tag := tag_of_hash(hash)
+table_slot_of_key :: #force_inline proc "contextless" (table: ^$T / Hash_Table($Key, $Value, $GROUP_COUNT), key: ^Key, hash: u64) -> int #no_bounds_check {
+	tag   := tag_of_hash(hash)
 	group := first_group(hash, GROUP_COUNT)
-	for _ in 0 ..< GROUP_COUNT {
+
+	for _ in 0..<GROUP_COUNT {
 		base := group * GROUP_WIDTH
 		group_controls := (^[GROUP_WIDTH]u8)(&table.controls[base])
-		matches := group_match_tag(group_controls, tag)
+		matches        := group_match_tag(group_controls, tag)
+
 		for matches != 0 {
 			lane := int(intrinsics.count_trailing_zeros(matches))
 			if table.keys[base + lane] == key^ {
@@ -291,18 +298,20 @@ table_slot_of_key :: #force_inline proc "contextless" (table: ^$T/Hash_Table($Ke
 			}
 			matches &= matches - 1
 		}
+
 		if group_match_empty(group_controls) != 0 {
 			return -1
 		}
 		group = next_group(group, GROUP_COUNT)
 	}
+
 	return -1
 }
 
 // find gives the place of the value of a key. The place holds until the
 // next insert or remove, which can move the values.
-find :: #force_inline proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT), key: Key) -> (value: ^Value, found: bool) #no_bounds_check {
-	key := key
+find :: #force_inline proc "contextless" (table: ^$T / Hash_Table($Key, $Value, $GROUP_COUNT), key: Key) -> (value: ^Value, found: bool) #no_bounds_check {
+	key  := key
 	slot := table_slot_of_key(table, &key, hash_of_key(&key, table.prepared_seed))
 	if slot < 0 {
 		return nil, false
@@ -311,7 +320,7 @@ find :: #force_inline proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $G
 }
 
 @(private)
-table_rebuild_slots :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT)) -> Rebuild_Slots {
+table_rebuild_slots :: proc "contextless" (table: ^$T / Hash_Table($Key, $Value, $GROUP_COUNT)) -> Rebuild_Slots {
 	return {
 		data = table,
 		hash_of_slot = proc "contextless" (data: rawptr, slot: int) -> u64 {
@@ -320,12 +329,12 @@ table_rebuild_slots :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $
 		},
 		move = proc "contextless" (data: rawptr, from, to: int) {
 			table := (^T)(data)
-			table.keys[to], table.values[to] = table.keys[from], table.values[from]
+			table.keys[to], table.values[to]     = table.keys[from], table.values[from]
 			table.keys[from], table.values[from] = {}, {}
 		},
 		swap = proc "contextless" (data: rawptr, first, second: int) {
 			table := (^T)(data)
-			table.keys[first], table.keys[second] = table.keys[second], table.keys[first]
+			table.keys[first], table.keys[second]     = table.keys[second], table.keys[first]
 			table.values[first], table.values[second] = table.values[second], table.values[first]
 		},
 	}
@@ -333,8 +342,8 @@ table_rebuild_slots :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $
 
 // insert puts a key with its value in the table, or gives a key that is in
 // it the new value.
-insert :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT), key: Key, value: Value) -> Insert_Outcome #no_bounds_check {
-	key := key
+insert :: proc "contextless" (table: ^$T / Hash_Table($Key, $Value, $GROUP_COUNT), key: Key, value: Value) -> Insert_Outcome #no_bounds_check {
+	key  := key
 	hash := hash_of_key(&key, table.prepared_seed)
 	if slot := table_slot_of_key(table, &key, hash); slot >= 0 {
 		table.values[slot] = value
@@ -344,15 +353,15 @@ insert :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT),
 	if slot < 0 {
 		return .Full
 	}
-	table.keys[slot] = key
+	table.keys[slot]   = key
 	table.values[slot] = value
 	return .Added
 }
 
 // remove takes a key and its value out of the table. false: the key was
 // not in it, and nothing changed.
-remove :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT), key: Key) -> bool #no_bounds_check {
-	key := key
+remove :: proc "contextless" (table: ^$T / Hash_Table($Key, $Value, $GROUP_COUNT), key: Key) -> bool #no_bounds_check {
+	key  := key
 	slot := table_slot_of_key(table, &key, hash_of_key(&key, table.prepared_seed))
 	if slot < 0 {
 		return false
@@ -360,16 +369,16 @@ remove :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT),
 	if mark_removed(&table.controls[0], slot) {
 		table.deleted_count += 1
 	}
-	table.keys[slot] = {}
+	table.keys[slot]   = {}
 	table.values[slot] = {}
-	table.count -= 1
+	table.count       -= 1
 	return true
 }
 
 // table_clear empties the table and keeps its seed.
-table_clear :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT)) {
+table_clear :: proc "contextless" (table: ^$T / Hash_Table($Key, $Value, $GROUP_COUNT)) {
 	prepared_seed := table.prepared_seed
-	table^ = {}
+	table^         = {}
 	table.prepared_seed = prepared_seed
 }
 
@@ -379,14 +388,15 @@ table_clear :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_CO
 //
 //	place := 0
 //	for key, value in hash_table.iterate(&table, &place) { ... }
-iterate :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT), place: ^int) -> (key: Key, value: ^Value, ok: bool) #no_bounds_check {
+iterate :: proc "contextless" (table: ^$T / Hash_Table($Key, $Value, $GROUP_COUNT), place: ^int) -> (key: Key, value: ^Value, ok: bool) #no_bounds_check {
 	for place^ >= 0 && place^ < GROUP_COUNT * GROUP_WIDTH {
-		slot := place^
+		slot   := place^
 		place^ += 1
 		if table.controls[slot] & FULL_BIT != 0 {
 			return table.keys[slot], &table.values[slot], true
 		}
 	}
+
 	return {}, nil, false
 }
 
@@ -397,8 +407,8 @@ iterate :: proc "contextless" (table: ^$T/Hash_Table($Key, $Value, $GROUP_COUNT)
 // of a record with index_hash_word or index_hash_bytes, and compares the
 // key of each record that a search gives: the index holds no key, so it
 // costs a control byte and a number for each slot.
-Hash_Index :: struct($Reference: typeid, $GROUP_COUNT: int) where GROUP_COUNT > 0,
-	intrinsics.type_is_integer(Reference) {
+Hash_Index :: struct ($Reference: typeid, $GROUP_COUNT: int) where GROUP_COUNT > 0,
+intrinsics.type_is_integer(Reference) {
 	controls:      [GROUP_COUNT * GROUP_WIDTH]u8,
 	references:    [GROUP_COUNT * GROUP_WIDTH]Reference,
 	count:         int, // The references in the index.
@@ -409,12 +419,12 @@ Hash_Index :: struct($Reference: typeid, $GROUP_COUNT: int) where GROUP_COUNT > 
 // The hash of a record that a rebuild of an index asks its caller for.
 Hash_Of_Reference :: proc "contextless" (owner: rawptr, reference: u64) -> u64
 
-index_entry_capacity :: #force_inline proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COUNT)) -> int {
+index_entry_capacity :: #force_inline proc "contextless" (index: ^$I / Hash_Index($Reference, $GROUP_COUNT)) -> int {
 	return keys_bound(GROUP_COUNT * GROUP_WIDTH)
 }
 
 // index_seed_set gives an empty index its seed: as table_seed_set.
-index_seed_set :: proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COUNT), seed: u64) -> bool {
+index_seed_set :: proc "contextless" (index: ^$I / Hash_Index($Reference, $GROUP_COUNT), seed: u64) -> bool {
 	if index.count != 0 || index.deleted_count != 0 {
 		return false
 	}
@@ -423,19 +433,19 @@ index_seed_set :: proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_C
 }
 
 // index_hash_word gives the hash of a key of one word in an index.
-index_hash_word :: #force_inline proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COUNT), word: u64) -> u64 {
+index_hash_word :: #force_inline proc "contextless" (index: ^$I / Hash_Index($Reference, $GROUP_COUNT), word: u64) -> u64 {
 	return fast_hash.mix_word_with_prepared_seed(word, index.prepared_seed)
 }
 
 // index_hash_bytes gives the hash of a key of bytes in an index.
-index_hash_bytes :: #force_inline proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COUNT), bytes: []u8) -> u64 {
+index_hash_bytes :: #force_inline proc "contextless" (index: ^$I / Hash_Index($Reference, $GROUP_COUNT), bytes: []u8) -> u64 {
 	return fast_hash.hash_bytes_with_prepared_seed(bytes, index.prepared_seed)
 }
 
 // index_search_begin starts the search of a hash. Each call of
 // index_search_next then gives a candidate: a record whose key can be the
 // key searched. The caller compares the key of the record.
-index_search_begin :: #force_inline proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COUNT), hash: u64) -> Probe {
+index_search_begin :: #force_inline proc "contextless" (index: ^$I / Hash_Index($Reference, $GROUP_COUNT), hash: u64) -> Probe {
 	return probe_begin(hash, GROUP_COUNT)
 }
 
@@ -446,7 +456,7 @@ index_search_begin :: #force_inline proc "contextless" (index: ^$I/Hash_Index($R
 //	for reference, slot in hash_table.index_search_next(&index, &search) {
 //		if records[reference].key == key { ... }
 //	}
-index_search_next :: #force_inline proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COUNT), search: ^Probe) -> (reference: Reference, slot: int, ok: bool) #no_bounds_check {
+index_search_next :: #force_inline proc "contextless" (index: ^$I / Hash_Index($Reference, $GROUP_COUNT), search: ^Probe) -> (reference: Reference, slot: int, ok: bool) #no_bounds_check {
 	slot = probe_next(search, &index.controls[0], GROUP_COUNT) or_return
 	return index.references[slot], slot, true
 }
@@ -457,16 +467,16 @@ index_search_next :: #force_inline proc "contextless" (index: ^$I/Hash_Index($Re
 // record for a rebuild and must not be nil. false: hash_of_reference is
 // nil, or the index holds index_entry_capacity references, and nothing
 // changed.
-index_insert :: proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COUNT), hash: u64, reference: Reference, owner: rawptr, hash_of_reference: Hash_Of_Reference) -> bool #no_bounds_check {
+index_insert :: proc "contextless" (index: ^$I / Hash_Index($Reference, $GROUP_COUNT), hash: u64, reference: Reference, owner: rawptr, hash_of_reference: Hash_Of_Reference) -> bool #no_bounds_check {
 	if hash_of_reference == nil {
 		return false
 	}
 	Rebuild_Data :: struct {
-		index:             ^I,
-		owner:             rawptr,
+		index: ^I,
+		owner: rawptr,
 		hash_of_reference: Hash_Of_Reference,
 	}
-	data := Rebuild_Data{index, owner, hash_of_reference}
+	data := Rebuild_Data {index, owner, hash_of_reference}
 	slots := Rebuild_Slots {
 		data = &data,
 		hash_of_slot = proc "contextless" (data: rawptr, slot: int) -> u64 {
@@ -475,7 +485,7 @@ index_insert :: proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COU
 		},
 		move = proc "contextless" (data: rawptr, from, to: int) {
 			index := (^Rebuild_Data)(data).index
-			index.references[to] = index.references[from]
+			index.references[to]   = index.references[from]
 			index.references[from] = 0
 		},
 		swap = proc "contextless" (data: rawptr, first, second: int) {
@@ -494,7 +504,7 @@ index_insert :: proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COU
 // index_remove_slot takes the reference of a slot that index_search_next
 // gave out of the index. false: the slot holds no reference (a slot out of
 // the index, or a slot already removed), and nothing changed.
-index_remove_slot :: proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COUNT), slot: int) -> bool #no_bounds_check {
+index_remove_slot :: proc "contextless" (index: ^$I / Hash_Index($Reference, $GROUP_COUNT), slot: int) -> bool #no_bounds_check {
 	if slot < 0 || slot >= GROUP_COUNT * GROUP_WIDTH || index.controls[slot] & FULL_BIT == 0 {
 		return false
 	}
@@ -507,9 +517,9 @@ index_remove_slot :: proc "contextless" (index: ^$I/Hash_Index($Reference, $GROU
 }
 
 // index_clear empties the index and keeps its seed.
-index_clear :: proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COUNT)) {
+index_clear :: proc "contextless" (index: ^$I / Hash_Index($Reference, $GROUP_COUNT)) {
 	prepared_seed := index.prepared_seed
-	index^ = {}
+	index^         = {}
 	index.prepared_seed = prepared_seed
 }
 
@@ -519,7 +529,7 @@ index_clear :: proc "contextless" (index: ^$I/Hash_Index($Reference, $GROUP_COUN
 // controls and references slices (16-slot groups, 7/8 load bound, ZII empty
 // controls). A zero-initialised Slice_Hash_Index has group_count == 0 and
 // safely returns no match and refuses inserts.
-Slice_Hash_Index :: struct($Reference: typeid) where intrinsics.type_is_integer(Reference) {
+Slice_Hash_Index :: struct ($Reference: typeid) where intrinsics.type_is_integer(Reference) {
 	controls:      []u8,
 	references:    []Reference,
 	group_count:   int,
@@ -558,9 +568,11 @@ slice_index_init :: proc "contextless" ($Reference: typeid, controls: []u8, refe
 		return {}, false
 	}
 	slot_count := len(controls)
+
 	for &c in controls[:slot_count] {
 		c = u8(Control_Mark.Empty)
 	}
+
 	return {
 		controls      = controls[:slot_count],
 		references    = references[:slot_count],
@@ -617,11 +629,11 @@ slice_index_insert :: proc "contextless" (index: ^Slice_Hash_Index($Reference), 
 		return false
 	}
 	Rebuild_Data :: struct {
-		index:             ^Slice_Hash_Index(Reference),
-		owner:             rawptr,
+		index: ^Slice_Hash_Index(Reference),
+		owner: rawptr,
 		hash_of_reference: Hash_Of_Reference,
 	}
-	data := Rebuild_Data{index, owner, hash_of_reference}
+	data := Rebuild_Data {index, owner, hash_of_reference}
 	slots := Rebuild_Slots {
 		data = &data,
 		hash_of_slot = proc "contextless" (data: rawptr, slot: int) -> u64 {
@@ -630,7 +642,7 @@ slice_index_insert :: proc "contextless" (index: ^Slice_Hash_Index($Reference), 
 		},
 		move = proc "contextless" (data: rawptr, from, to: int) {
 			index := (^Rebuild_Data)(data).index
-			index.references[to] = index.references[from]
+			index.references[to]   = index.references[from]
 			index.references[from] = 0
 		},
 		swap = proc "contextless" (data: rawptr, first, second: int) {
@@ -674,7 +686,7 @@ slice_index_clear :: proc "contextless" (index: ^Slice_Hash_Index($Reference)) {
 			r = 0
 		}
 	}
-	index.count = 0
+	index.count         = 0
 	index.deleted_count = 0
 }
 

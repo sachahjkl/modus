@@ -8,7 +8,7 @@ _ft :: #import "std:testing"
 // A node of a device path of a length, with its type and subtype.
 @(private = "file")
 node_put :: proc(bytes: []u8, place: int, type, subtype: u8, length: int) -> int {
-	bytes[place], bytes[place + 1] = type, subtype
+	bytes[place], bytes[place + 1]     = type, subtype
 	bytes[place + 2], bytes[place + 3] = u8(length), u8(length >> 8)
 	return place + length
 }
@@ -22,17 +22,21 @@ node_put :: proc(bytes: []u8, place: int, type, subtype: u8, length: int) -> int
 a_device_path_that_does_not_end_in_its_room_is_refused :: proc(t: ^testing.T) {
 	source: [2 * DEVICE_PATH_LIMIT]u8
 	output: [DEVICE_PATH_LIMIT]u8
+
 	for short in (int.[0, NODE_HEADER_SIZE - 1]) {
 		source = {}
 		node_put(source[:], 0, 1, 1, short)
 		_, ok := device_path_copy(&source[0], output[:], true)
 		testing.expect(t, !ok, "a node of %d bytes is taken")
 	}
+
 	// Nodes of 8 bytes with no end, past the room.
 	source = {}
+
 	for place := 0; place + 8 <= len(source); place += 8 {
 		node_put(source[:], place, 1, 1, 8)
 	}
+
 	_, endless := device_path_copy(&source[0], output[:], true)
 	testing.expect(t, !endless, "a path with no end node is taken")
 	_, endless_without := device_path_copy(&source[0], output[:], false)
@@ -47,8 +51,8 @@ a_device_path_that_does_not_end_in_its_room_is_refused :: proc(t: ^testing.T) {
 	// A path that fills the room exactly: nodes, then its end node of 4.
 	source = {}
 	place := node_put(source[:], 0, 2, 1, DEVICE_PATH_LIMIT - NODE_HEADER_SIZE - 100)
-	place = node_put(source[:], place, 4, 4, 100)
-	end := node_put(source[:], place, END_TYPE, END_ENTIRE_SUBTYPE, NODE_HEADER_SIZE)
+	place  = node_put(source[:], place, 4, 4, 100)
+	end   := node_put(source[:], place, END_TYPE, END_ENTIRE_SUBTYPE, NODE_HEADER_SIZE)
 	testing.expect_value(t, end, DEVICE_PATH_LIMIT)
 	written, whole := device_path_copy(&source[0], output[:], true)
 	testing.expect(t, whole)
@@ -68,7 +72,7 @@ a_device_path_that_does_not_end_in_its_room_is_refused :: proc(t: ^testing.T) {
 // that option_write gives is the entry, last.
 @(test)
 an_option_that_is_not_this_entry_is_not_taken :: proc(t: ^testing.T) {
-	path := u8.[2, 1, 8, 0, 9, 9, 9, 9, END_TYPE, END_ENTIRE_SUBTYPE, 4, 0]
+	path   := u8.[2, 1, 8, 0, 9, 9, 9, 9, END_TYPE, END_ENTIRE_SUBTYPE, 4, 0]
 	record := u8.['M', 'O', 'D', 'U', 'S', 'O', 'P', 'T', 1, 0, 0, 0, 1, 0, 0, 0]
 	option: [OPTION_LIMIT]u8
 	size, written := option_write(path[:], record[:], option[:])
@@ -85,7 +89,7 @@ an_option_that_is_not_this_entry_is_not_taken :: proc(t: ^testing.T) {
 	longer[description_end - 2] = 'x'
 	testing.expect(t, !option_is_the_rescue_entry(longer[:size], path[:]), "a description with one unit more is taken")
 	testing.expect(t, !option_is_the_rescue_entry(option[:size], path[:len(path) - 1]), "a path of another length is taken")
-	other_path := path
+	other_path   := path
 	other_path[5] = 7
 	testing.expect(t, !option_is_the_rescue_entry(option[:size], other_path[:]), "another device path is taken")
 	testing.expect(t, !option_is_the_rescue_entry(option[:description_end + 2], path[:]), "an option cut in its path is taken")
@@ -105,9 +109,11 @@ an_option_that_is_not_this_entry_is_not_taken :: proc(t: ^testing.T) {
 the_name_of_a_boot_option_has_four_upper_case_digits :: proc(t: ^testing.T) {
 	expect :: proc(t: ^testing.T, number: u16, text: string, loc := #caller_location) {
 		name := option_name(number)
-		for index in 0 ..< len(text) {
+
+		for index in 0..<len(text) {
 			testing.expect_value(t, name[index], u16(text[index]), loc = loc)
 		}
+
 		testing.expect_value(t, name[8], 0, loc = loc)
 	}
 	expect(t, 0, "Boot0000")

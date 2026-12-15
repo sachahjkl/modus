@@ -23,21 +23,24 @@ development_pending: bool
 development_context_valid :: proc "contextless" (child: ^pr.Development_Console) -> bool {
 	if !pr.development_console_valid(child, child.spec.principal) do return false
 	if child.spec.store_count == 0 do return true
+
 	for &requested in child.spec.modules[:child.spec.module_count] {
 		if string(requested.name_bytes[:requested.name_length]) == "storage" do return false
 	}
+
 	return true
 }
 
 development_grants_valid :: proc "contextless" (grants: ^system.Context, store: bool) -> bool {
 	for handle, slot in grants.handles[:op.CONTEXT_LOG] {
 		required := slot == system.GRANT_IMAGE || slot == system.GRANT_DEVELOPMENT_CONSOLE ||
-		            slot == system.GRANT_DEVELOPMENT_START || slot == system.GRANT_TERMINAL_RING || slot == system.GRANT_TERMINAL_TEXT
+		slot == system.GRANT_DEVELOPMENT_START || slot == system.GRANT_TERMINAL_RING || slot == system.GRANT_TERMINAL_TEXT
 		if slot == storage.GRANT_RING || slot == storage.GRANT_REGION || slot == storage.GRANT_SERVICE {
 			required = store
 		}
 		if (handle != 0) != required do return false
 	}
+
 	return (grants.values[storage.VALUE_FILE_SIZE] != 0) == store && grants.values[system.GRANT_VALUE_STORAGE_FONTS_ONLY] == 0
 }
 
@@ -45,23 +48,23 @@ development_storage_open :: proc "contextless" () -> bool {
 	sandbox, number := sandbox_free()
 	if sandbox == nil do return false
 	kind, rights, _ := system.handle_state(ctx.handles[storage.GRANT_SERVICE])
-	if kind != .Process || rights != {.Read} do return false
+	if kind != .Process || rights != { .Read } do return false
 	client, ok := storage.open(ctx)
 	if !ok do return false
-	file := client.file
+	file     := client.file
 	callable := callable_count(file)
 	if callable == 0 || command_count + callable + record_command_count(file) > COMMAND_CAPACITY ||
-	   len(names) - names_count < names_needed_for(file, "storage", false) {
+	len(names) - names_count < names_needed_for(file, "storage", false) {
 		storage.detach(&client)
 		return false
 	}
 	// The sandbox owns the mappings until the connection ends.
 	sandbox^ = {
-		name          = "storage",
-		service       = true,
-		process       = client.service,
-		ring_memory   = client.ring_memory,
-		ring          = client.calls,
+		name        = "storage",
+		service     = true,
+		process     = client.service,
+		ring_memory = client.ring_memory,
+		ring        = client.calls,
 		region_memory = client.region_memory,
 		region        = client.region,
 	}
@@ -80,11 +83,14 @@ development_files :: proc "contextless" (spec: ^pr.Lexicon_Development_Spec, boo
 		head, _ := module.header(host)
 		if head.entry_export == 0 do return nil, false
 	}
+
 	if host == nil do return nil, false
+
 	for &requested in spec.modules[:spec.module_count] {
 		entry := system.image_entry_of(boot, requested.module_hash)
 		if entry == nil || system.name_of(entry.name[:]) != string(requested.name_bytes[:requested.name_length]) do return nil, false
 	}
+
 	return host, true
 }
 
@@ -94,7 +100,7 @@ development_confirm :: proc "contextless" () -> bool {
 	if memory == 0 do return false
 	defer system.close(memory)
 	startup := system.ring_open(memory) or { return false }
-	request := ring.Record{kind = u32(root_ring.Root_Command.Ready), tag = 1}
+	request := ring.Record {kind = u32(root_ring.Root_Command.Ready), tag = 1}
 	if !system.send(&startup.commands, request) do return false
 	answer := system.root_answer_wait(&startup, request.tag) or { return false }
 	// The service waits for the read of Ready before it accepts commands.
@@ -107,9 +113,11 @@ development_confirm :: proc "contextless" () -> bool {
 development_answer :: proc "contextless" (answer: ring.Record, tag: u32) -> (call_outcome.Call_Outcome, u64) {
 	if tag == 0 || answer.tag != tag do return .Answer_Unreadable, 0
 	outcome, _ := call_outcome.outcome_of_word(u64(answer.kind))
+
 	for word in answer.values[1:] {
 		if word != 0 do return .Answer_Unreadable, 0
 	}
+
 	if (answer.values[0] != 0) != (outcome == .Succeeded) do return .Answer_Unreadable, 0
 	return outcome, answer.values[0]
 }
@@ -135,11 +143,12 @@ enter_nested_console :: proc "contextless" (arguments: []Value) -> Value {
 	development_tag, development_pending = tag, true
 	call_stoppable_enter()
 	defer call_stoppable_leave()
+
 	for {
 		wait := system.wait_begin()
 		if answer, received := system.receive(answers); received {
 			development_pending = false
-			outcome, child := development_answer(answer, tag)
+			outcome, child     := development_answer(answer, tag)
 			if outcome != .Succeeded {
 				record := call_outcome.record_explained(outcome, {})
 				return export_failure(command_find(name), &record, outcome)
@@ -161,10 +170,10 @@ development_commands :: proc "contextless" () {
 
 development_start :: proc "contextless" () -> (modules: u64, ok: bool) {
 	memory := ctx.handles[system.GRANT_DEVELOPMENT_CONSOLE]
-	kind, rights, _ := system.handle_state(memory)
+	kind, rights, _    := system.handle_state(memory)
 	pages, size_status := system.memory_size(memory)
-	if kind != .Memory || rights != {.Read} || size_status != .Succeeded ||
-	   pages != (size_of(pr.Development_Console) + system.PAGE_SIZE - 1) / system.PAGE_SIZE {
+	if kind != .Memory || rights != { .Read } || size_status != .Succeeded ||
+	pages != (size_of(pr.Development_Console) + system.PAGE_SIZE - 1) / system.PAGE_SIZE {
 		return 0, false
 	}
 	address, status := system.memory_map(memory, {})
@@ -177,7 +186,7 @@ development_start :: proc "contextless" () -> (modules: u64, ok: bool) {
 		return 0, false
 	}
 	image_memory = ctx.handles[system.GRANT_IMAGE]
-	size := ctx.values[system.GRANT_VALUE_IMAGE_SIZE]
+	size        := ctx.values[system.GRANT_VALUE_IMAGE_SIZE]
 	image_pages, image_status := system.memory_size(image_memory)
 	if image_status != .Succeeded || size == 0 || size > image_pages * system.PAGE_SIZE {
 		return 0, false
@@ -192,12 +201,14 @@ development_start :: proc "contextless" () -> (modules: u64, ok: bool) {
 	development_host = host
 	development_commands()
 	if child.spec.store_count == 1 && !development_storage_open() do return 0, false
+
 	for &requested in child.spec.modules[:child.spec.module_count] {
 		entry := system.image_entry_of(image, requested.module_hash)
-		name := system.name_of(entry.name[:])
+		name  := system.name_of(entry.name[:])
 		if name == "host" do continue
 		_, handle := add_module_internal(name, true, name, entry)
 		if handle == 0 || failed do return 0, false
 	}
+
 	return u64(child.spec.module_count), true
 }

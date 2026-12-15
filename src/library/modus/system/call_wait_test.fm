@@ -17,11 +17,11 @@ Call_Test_Ring :: struct {
 
 @(private = "file")
 call_test_ring_make :: proc(t: ^testing.T) -> (made: Call_Test_Ring) {
-	size := int(ring.pages(ring.CAPACITY) * ring.PAGE_SIZE)
+	size       := int(ring.pages(ring.CAPACITY) * ring.PAGE_SIZE)
 	made.memory = ([^]u8)(_rt.heap_alloc(size))[:size]
 	memory.bytes_zero(made.memory)
 	host_ok, caller_ok: bool
-	made.host, host_ok = ring.open(raw_data(made.memory), ring.PAGE_COUNT)
+	made.host, host_ok     = ring.open(raw_data(made.memory), ring.PAGE_COUNT)
 	made.caller, caller_ok = ring.open(raw_data(made.memory), ring.PAGE_COUNT)
 	testing.expect(t, host_ok && caller_ok)
 	return made
@@ -35,17 +35,19 @@ call_test_ring_make :: proc(t: ^testing.T) -> (made: Call_Test_Ring) {
 call_answer_step_ends_a_call_that_never_answers :: proc(t: ^testing.T) {
 	made := call_test_ring_make(t)
 	defer _rt.heap_free(raw_data(made.memory))
-	start := u64(1000)
+	start    := u64(1000)
 	deadline := answer_deadline(start)
-	for poll in 0 ..< 10_000 {
-		now := start + u64(poll) * (deadline - 1 - start) / 10_000
-		state := poll % 2 == 0 ? op.Process_State.Ready : op.Process_State.Waiting
+
+	for poll in 0..<10_000 {
+		now       := start + u64(poll) * (deadline - 1 - start) / 10_000
+		state     := poll % 2 == 0 ?op.Process_State.Ready: op.Process_State.Waiting
 		_, waited := call_answer_step(&made.caller, 1, now, deadline, state)
 		testing.expect_value(t, waited, Call_Wait.Waits)
 		if waited != .Waits {
 			return
 		}
 	}
+
 	_, last := call_answer_step(&made.caller, 1, deadline - 1, deadline, .Ready)
 	testing.expect_value(t, last, Call_Wait.Waits)
 	_, ended := call_answer_step(&made.caller, 1, deadline, deadline, .Ready)
@@ -68,7 +70,8 @@ call_answer_step_with_no_deadline_waits :: proc(t: ^testing.T) {
 call_answer_step_reads_a_stop :: proc(t: ^testing.T) {
 	made := call_test_ring_make(t)
 	defer _rt.heap_free(raw_data(made.memory))
-	for state in ([]op.Process_State{.Stopped, .None}) {
+
+	for state in ([]op.Process_State { .Stopped, .None }) {
 		_, waited := call_answer_step(&made.caller, 1, 0, answer_deadline(0), state)
 		testing.expect_value(t, waited, Call_Wait.Stopped)
 	}
@@ -80,10 +83,10 @@ call_answer_step_reads_a_stop :: proc(t: ^testing.T) {
 call_answer_step_takes_its_own_answer :: proc(t: ^testing.T) {
 	made := call_test_ring_make(t)
 	defer _rt.heap_free(raw_data(made.memory))
-	testing.expect(t, ring.push(&made.host.completions, ring.Record{kind = 0, tag = 6}))
+	testing.expect(t, ring.push(&made.host.completions, ring.Record {kind = 0, tag = 6}))
 	_, skipped := call_answer_step(&made.caller, 7, 0, answer_deadline(0), .Ready)
 	testing.expect_value(t, skipped, Call_Wait.Waits)
-	testing.expect(t, ring.push(&made.host.completions, ring.Record{kind = 0, tag = 7, values = {0 = 42}}))
+	testing.expect(t, ring.push(&made.host.completions, ring.Record {kind = 0, tag = 7, values = {0 = 42}}))
 	answer, waited := call_answer_step(&made.caller, 7, 0, answer_deadline(0), .Stopped)
 	testing.expect_value(t, waited, Call_Wait.Answered)
 	testing.expect_value(t, answer.values[0], u64(42))

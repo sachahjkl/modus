@@ -32,13 +32,16 @@ Measure_Stats :: struct {
 compute_stats :: proc(samples: []i64) -> Measure_Stats {
 	for i := 1; i < len(samples); i += 1 {
 		key := samples[i]
-		j := i - 1
+		j   := i - 1
+
 		for j >= 0 && samples[j] > key {
 			samples[j + 1] = samples[j]
 			j -= 1
 		}
+
 		samples[j + 1] = key
 	}
+
 	return {
 		min_ns    = samples[0],
 		median_ns = samples[len(samples) / 2],
@@ -51,7 +54,7 @@ measure_workspace_make :: proc(arena: ^memory.Arena, scale: uint = 3) -> (ws: ^D
 	ws, ws_ok = memory.arena_allocate(arena, Declaration_Workspace)
 	assert(ws_ok)
 	pools := declaration_pools_of_scale(scale)
-	need := declaration_workspace_bytes(pools)
+	need  := declaration_workspace_bytes(pools)
 	back_ok: bool
 	backing, back_ok = memory.arena_allocate_bytes(arena, need, 64)
 	assert(back_ok)
@@ -65,15 +68,19 @@ measure_workspace_make :: proc(arena: ^memory.Arena, scale: uint = 3) -> (ws: ^D
 // M1: 1 file (~180 KiB) with a 4,096-field record literal + 4,096-element list.
 @(private = "file")
 generate_m1_source :: proc(arena: ^memory.Arena) -> string {
-	b := strings.builder_make(256 * 1024, memory.arena_allocator(arena))
+	b   := strings.builder_make(256 * 1024, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&b, "{\n  rec = {\n")
-	for i in 0 ..< 4096 {
+
+	for i in 0..<4096 {
 		_, _ = format.write(&b, "    f_{:04} = {},\n", i, i * 3 + 1)
 	}
+
 	_, _ = strings.builder_write_string(&b, "  },\n  items = [\n")
-	for i in 0 ..< 4096 {
+
+	for i in 0..<4096 {
 		_, _ = format.write(&b, "    {},\n", i)
 	}
+
 	_, _ = strings.builder_write_string(&b, "  ],\n}\n")
 	return strings.to_string(&b)
 }
@@ -82,36 +89,44 @@ generate_m1_source :: proc(arena: ^memory.Arena) -> string {
 // override-only) + 1,024 / 4,096 field lookups.
 @(private = "file")
 generate_m2_source :: proc(base_fields: int, overlays: int, lookups: int, arena: ^memory.Arena) -> string {
-	b := strings.builder_make(128 * 1024, memory.arena_allocator(arena))
+	b   := strings.builder_make(128 * 1024, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&b, "let base = {\n")
-	for i in 0 ..< base_fields {
+
+	for i in 0..<base_fields {
 		_, _ = format.write(&b, "  k_{:04} = {},\n", i, i + 1)
 	}
+
 	_, _ = strings.builder_write_string(&b, "},\n")
-	for ov in 0 ..< overlays {
+
+	for ov in 0..<overlays {
 		if ov == 0 {
 			_, _ = format.write(&b, "  ov_{:02} = base with {{ ", ov)
 		} else {
 			_, _ = format.write(&b, "  ov_{:02} = ov_{:02} with {{ ", ov, ov - 1)
 		}
-		for j in 0 ..< 4 {
+
+		for j in 0..<4 {
 			idx := (ov * 17 + j * 131) % base_fields
 			_, _ = format.write(&b, "k_{:04} = {}", idx, ov * 1000 + j)
 			if j < 3 {
 				_, _ = strings.builder_write_string(&b, ", ")
 			}
 		}
+
 		_, _ = strings.builder_write_string(&b, " },\n")
 	}
+
 	_, _ = format.write(&b, "  final_rec = ov_{:02}\nin\n  ", overlays - 1)
+
 	// Sum `lookups` lookups (mix of overridden and base-only keys).
-	for i in 0 ..< lookups {
+	for i in 0..<lookups {
 		idx := (i * 29) % base_fields
 		if i > 0 {
 			_, _ = strings.builder_write_string(&b, " + ")
 		}
 		_, _ = format.write(&b, "final_rec.k_{:04}", idx)
 	}
+
 	_, _ = strings.builder_write_string(&b, "\n")
 	return strings.to_string(&b)
 }
@@ -119,11 +134,13 @@ generate_m2_source :: proc(base_fields: int, overlays: int, lookups: int, arena:
 // M3: list of N records piped through filter |> map.
 @(private = "file")
 generate_m3_source :: proc(count: int, arena: ^memory.Arena) -> string {
-	b := strings.builder_make(128 * 1024, memory.arena_allocator(arena))
+	b   := strings.builder_make(128 * 1024, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&b, "let items = [\n")
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		_, _ = format.write(&b, "  {{ id = {}, score = {} }},\n", i, (i * 37) % 100)
 	}
+
 	_, _ = strings.builder_write_string(&b, "] in items |> filter((r) => r.score >= 50) |> map((r) => r.id + r.score)\n")
 	return strings.to_string(&b)
 }
@@ -143,14 +160,16 @@ generate_m4b_source :: proc(depth: int, arena: ^memory.Arena) -> string {
 // M5: string concatenation + equality checks (N items).
 @(private = "file")
 generate_m5_source :: proc(count: int, arena: ^memory.Arena) -> string {
-	b := strings.builder_make(64 * 1024, memory.arena_allocator(arena))
+	b   := strings.builder_make(64 * 1024, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&b, "let mk = (name, ver) => \"pkg-\" + name + \"-\" + ver,\n  items = [")
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		if i > 0 {
 			_, _ = strings.builder_write_string(&b, ", ")
 		}
 		_, _ = format.write(&b, "if mk(\"mod{}\", \"1.{}\") = \"pkg-mod{}-1.{}\" then 1 else 0", i, i % 10, i, i % 10)
 	}
+
 	_, _ = strings.builder_write_string(&b, "] in items\n")
 	return strings.to_string(&b)
 }
@@ -165,59 +184,65 @@ Measure_File_Map :: struct {
 @(private = "file")
 measure_map_load_path :: proc "contextless" (data: rawptr, path: string) -> (source: string, found: bool) {
 	m := (^Measure_File_Map)(data)
+
 	for name, i in m.names {
 		if name == path {
 			return m.sources[i], true
 		}
 	}
+
 	return "", false
 }
 
 @(private = "file")
 generate_w1_graph :: proc(total_files: int, arena: ^memory.Arena) -> (root_source: string, file_map: Measure_File_Map) {
-	lib_count := min(40, max(2, total_files / 12))
-	app_count := max(1, total_files - lib_count - 1)
-	names, _ := memory.arena_allocate_slice(arena, string, lib_count + app_count)
+	lib_count  := min(40, max(2, total_files / 12))
+	app_count  := max(1, total_files - lib_count - 1)
+	names, _   := memory.arena_allocate_slice(arena, string, lib_count + app_count)
 	sources, _ := memory.arena_allocate_slice(arena, string, lib_count + app_count)
 
 	// lib_00.lex .. lib_{lib_count-1}.lex
-	for i in 0 ..< lib_count {
+	for i in 0..<lib_count {
 		names[i] = format.to_string("lib_{:02}.lex", i, allocator = memory.arena_allocator(arena))
-		b := strings.builder_make(2048, memory.arena_allocator(arena))
+		b       := strings.builder_make(2048, memory.arena_allocator(arena))
 		if i == 0 {
 			_, _ = strings.builder_write_string(&b, "{\n  base_ver = 100,\n  scale = (x) => x * 2 + 1,\n")
 		} else {
 			_, _ = format.write(&b, "let prev = import(\"lib_{:02}.lex\") in {{\n  base_ver = prev.base_ver + {},\n  scale = (x) => prev.scale(x) + {},\n", i - 1, i, i)
 		}
-		for f in 0 ..< 16 {
+
+		for f in 0..<16 {
 			_, _ = format.write(&b, "  cfg_{:02} = {{ id = {}, weight = {}, name = \"lib_{:02}_{:02}\" }},\n", f, i * 100 + f, f * 3 + 1, i, f)
 		}
-		_, _ = strings.builder_write_string(&b, "}\n")
+
+		_, _       = strings.builder_write_string(&b, "}\n")
 		sources[i] = strings.to_string(&b)
 	}
 
 	// app_000.lex .. app_{app_count-1}.lex
-	for i in 0 ..< app_count {
-		idx := lib_count + i
+	for i in 0..<app_count {
+		idx       := lib_count + i
 		names[idx] = format.to_string("app_{:03}.lex", i, allocator = memory.arena_allocator(arena))
-		lib_idx := i % min(10, lib_count)
-		b := strings.builder_make(2048, memory.arena_allocator(arena))
-		_, _ = format.write(&b, "let lib = import(\"lib_{:02}.lex\"), base = lib.cfg_{:02} in {{\n", lib_idx, i % 16)
-		_, _ = format.write(&b, "  id = {},\n  score = lib.scale({}) + base.weight,\n", i, i + 1)
-		_, _ = format.write(&b, "  meta = base with {{ weight = {} }},\n", (i * 7) % 97)
-		_, _ = strings.builder_write_string(&b, "}\n")
+		lib_idx   := i % min(10, lib_count)
+		b         := strings.builder_make(2048, memory.arena_allocator(arena))
+		_, _       = format.write(&b, "let lib = import(\"lib_{:02}.lex\"), base = lib.cfg_{:02} in {{\n", lib_idx, i % 16)
+		_, _       = format.write(&b, "  id = {},\n  score = lib.scale({}) + base.weight,\n", i, i + 1)
+		_, _       = format.write(&b, "  meta = base with {{ weight = {} }},\n", (i * 7) % 97)
+		_, _       = strings.builder_write_string(&b, "}\n")
 		sources[idx] = strings.to_string(&b)
 	}
 
 	// Root catalog.lex exposing outputs.app_000 .. outputs.app_{app_count-1}
-	rb := strings.builder_make(32 * 1024, memory.arena_allocator(arena))
+	rb  := strings.builder_make(32 * 1024, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&rb, "{\n  outputs = {\n")
-	for i in 0 ..< app_count {
+
+	for i in 0..<app_count {
 		_, _ = format.write(&rb, "    app_{} = import(\"app_{:03}.lex\").score,\n", i, i)
 	}
+
 	_, _ = strings.builder_write_string(&rb, "  },\n}\n")
 
-	return strings.to_string(&rb), Measure_File_Map{names = names, sources = sources}
+	return strings.to_string(&rb), Measure_File_Map {names = names, sources = sources}
 }
 
 // Ten thousand console lines.
@@ -234,9 +259,11 @@ generate_w3_lines :: proc(arena: ^memory.Arena) -> []string {
 		"filter([1, 2, 3, 4, 5, 6, 7, 8], (n) => n % 2 = 0)",
 	]
 	lines, _ := memory.arena_allocate_slice(arena, string, 10_000)
-	for i in 0 ..< len(lines) {
+
+	for i in 0..<len(lines) {
 		lines[i] = templates[i % len(templates)]
 	}
+
 	return lines
 }
 
@@ -296,7 +323,7 @@ lex_measure_suite :: proc(t: ^testing.T) {
 		defer _ = os.memory_free(mem_bytes)
 		arena := memory.arena_make(mem_bytes)
 
-		ws, _ := measure_workspace_make(&arena, 1)
+		ws, _  := measure_workspace_make(&arena, 1)
 		src_m2 := generate_m2_source(32, 4, 32, &arena)
 		res_m2 := declaration_evaluate(ws, src_m2, "", {stack_bytes = 8 * 1024 * 1024})
 		testing.expect(t, res_m2.ok, "M2 smoke failed")
@@ -319,30 +346,30 @@ lex_measure_suite :: proc(t: ^testing.T) {
 	// ---- M1: parse large (~180 KiB: 4096-field record + 4096-item list)
 	{
 		mark := memory.arena_mark(&arena)
-		src := generate_m1_source(&arena)
+		src  := generate_m1_source(&arena)
 		N :: 65536
 		M1_INTERN_SYMS :: 8192
 		M1_DUP_CAP :: 8192
 		intern_groups := hash_table.slice_index_groups_for_entries(M1_INTERN_SYMS)
-		dup_groups := hash_table.slice_index_groups_for_entries(M1_DUP_CAP)
-		ic, _ := memory.arena_allocate_slice(&arena, u8, intern_groups * hash_table.GROUP_WIDTH)
-		ir, _ := memory.arena_allocate_slice(&arena, u32, intern_groups * hash_table.GROUP_WIDTH)
-		isp, _ := memory.arena_allocate_slice(&arena, lex_parser.Sym_Span, M1_INTERN_SYMS)
-		ib, _ := memory.arena_allocate_slice(&arena, u8, 256 * 1024)
+		dup_groups    := hash_table.slice_index_groups_for_entries(M1_DUP_CAP)
+		ic, _         := memory.arena_allocate_slice(&arena, u8, intern_groups * hash_table.GROUP_WIDTH)
+		ir, _         := memory.arena_allocate_slice(&arena, u32, intern_groups * hash_table.GROUP_WIDTH)
+		isp, _        := memory.arena_allocate_slice(&arena, lex_parser.Sym_Span, M1_INTERN_SYMS)
+		ib, _         := memory.arena_allocate_slice(&arena, u8, 256 * 1024)
 		interner, intern_ok := lex_parser.interner_init(ic, ir, isp, ib, 0x9e3779b97f4a7c15)
 		assert(intern_ok)
-		nodes, _ := memory.arena_allocate_slice(&arena, lex_parser.Ast_Node, N)
-		extra, _ := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, N)
-		scratch, _ := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, N)
-		ints, _ := memory.arena_allocate_slice(&arena, i64, 4096)
-		bindings, _ := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, N)
+		nodes, _     := memory.arena_allocate_slice(&arena, lex_parser.Ast_Node, N)
+		extra, _     := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, N)
+		scratch, _   := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, N)
+		ints, _      := memory.arena_allocate_slice(&arena, i64, 4096)
+		bindings, _  := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, N)
 		functions, _ := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, N)
-		dctrl, _ := memory.arena_allocate_slice(&arena, u8, dup_groups * hash_table.GROUP_WIDTH)
-		drefs, _ := memory.arena_allocate_slice(&arena, u32, dup_groups * hash_table.GROUP_WIDTH)
-		dkeys, _ := memory.arena_allocate_slice(&arena, u64, M1_DUP_CAP)
-		dnodes, _ := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, M1_DUP_CAP)
+		dctrl, _     := memory.arena_allocate_slice(&arena, u8, dup_groups * hash_table.GROUP_WIDTH)
+		drefs, _     := memory.arena_allocate_slice(&arena, u32, dup_groups * hash_table.GROUP_WIDTH)
+		dkeys, _     := memory.arena_allocate_slice(&arena, u64, M1_DUP_CAP)
+		dnodes, _    := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, M1_DUP_CAP)
 		storage := lex_parser.Tree_Storage {
-			nodes            = nodes,
+			nodes = nodes,
 			extra_children   = extra,
 			scratch_children = scratch,
 			int_consts       = ints,
@@ -355,12 +382,14 @@ lex_measure_suite :: proc(t: ^testing.T) {
 			dup_nodes        = dnodes,
 		}
 		tree, _ := memory.arena_allocate(&arena, lex_parser.Syntax_Tree)
-		for r in 0 ..< MEASURE_ROUNDS {
+
+		for r in 0..<MEASURE_ROUNDS {
 			lex_parser.interner_clear(&interner)
 			start := os.monotonic_nanoseconds()
 			lex_parser.parse_declaration(src, storage, tree)
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
+
 		_ = compute_stats(samples[:])
 		testing.expect_value(t, tree.refusal.refusal, lex_parser.Refusal.None)
 		memory.arena_reset(&arena, mark)
@@ -368,17 +397,19 @@ lex_measure_suite :: proc(t: ^testing.T) {
 
 	// ---- M2: 1024-field base + 64 with overlays + 1024 and 4096 lookups
 	for queries in (int.[1024, 4096]) {
-		mark := memory.arena_mark(&arena)
+		mark  := memory.arena_mark(&arena)
 		ws, _ := measure_workspace_make(&arena, 3)
-		src := generate_m2_source(1024, 64, queries, &arena)
+		src   := generate_m2_source(1024, 64, queries, &arena)
 		last_res: Declaration_Result
 		prof: Evaluation_Profile
-		for r in 0 ..< MEASURE_ROUNDS {
-			prof = {}
-			start := os.monotonic_nanoseconds()
-			last_res = declaration_evaluate(ws, src, "", {stack_bytes = 16 * 1024 * 1024, depth_limit = 4096, profile = &prof})
+
+		for r in 0..<MEASURE_ROUNDS {
+			prof       = {}
+			start     := os.monotonic_nanoseconds()
+			last_res   = declaration_evaluate(ws, src, "", {stack_bytes = 16 * 1024 * 1024, depth_limit = 4096, profile = &prof})
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
+
 		_ = compute_stats(samples[:])
 		testing.expect(t, last_res.ok)
 		memory.arena_reset(&arena, mark)
@@ -386,15 +417,17 @@ lex_measure_suite :: proc(t: ^testing.T) {
 
 	// ---- M3: list pipeline
 	for count in (int.[512, 4096]) {
-		mark := memory.arena_mark(&arena)
+		mark  := memory.arena_mark(&arena)
 		ws, _ := measure_workspace_make(&arena, 3)
-		src := generate_m3_source(count, &arena)
+		src   := generate_m3_source(count, &arena)
 		last_res: Declaration_Result
-		for r in 0 ..< MEASURE_ROUNDS {
-			start := os.monotonic_nanoseconds()
-			last_res = declaration_evaluate(ws, src, "", {stack_bytes = 16 * 1024 * 1024})
+
+		for r in 0..<MEASURE_ROUNDS {
+			start     := os.monotonic_nanoseconds()
+			last_res   = declaration_evaluate(ws, src, "", {stack_bytes = 16 * 1024 * 1024})
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
+
 		_ = compute_stats(samples[:])
 		testing.expect(t, last_res.ok)
 		memory.arena_reset(&arena, mark)
@@ -402,27 +435,31 @@ lex_measure_suite :: proc(t: ^testing.T) {
 
 	// ---- M4a & M4b: deep recursion
 	{
-		mark := memory.arena_mark(&arena)
+		mark  := memory.arena_mark(&arena)
 		ws, _ := measure_workspace_make(&arena, 2)
 		src_a := generate_m4a_source(50_000, &arena)
 		res_a: Declaration_Result
 		prof_a: Evaluation_Profile
-		for r in 0 ..< MEASURE_ROUNDS {
-			prof_a = {}
-			start := os.monotonic_nanoseconds()
-			res_a = declaration_evaluate(ws, src_a, "", {profile = &prof_a})
+
+		for r in 0..<MEASURE_ROUNDS {
+			prof_a     = {}
+			start     := os.monotonic_nanoseconds()
+			res_a      = declaration_evaluate(ws, src_a, "", {profile = &prof_a})
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
+
 		_ = compute_stats(samples[:])
 		testing.expect(t, res_a.ok)
 
 		src_b := generate_m4b_source(1_000, &arena)
 		res_b: Declaration_Result
-		for r in 0 ..< MEASURE_ROUNDS {
-			start := os.monotonic_nanoseconds()
-			res_b = declaration_evaluate(ws, src_b, "")
+
+		for r in 0..<MEASURE_ROUNDS {
+			start     := os.monotonic_nanoseconds()
+			res_b      = declaration_evaluate(ws, src_b, "")
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
+
 		_ = compute_stats(samples[:])
 		testing.expect(t, res_b.ok)
 		memory.arena_reset(&arena, mark)
@@ -430,15 +467,17 @@ lex_measure_suite :: proc(t: ^testing.T) {
 
 	// ---- M5: strings + equality
 	for count in (int.[512, 4096]) {
-		mark := memory.arena_mark(&arena)
+		mark  := memory.arena_mark(&arena)
 		ws, _ := measure_workspace_make(&arena, 3)
-		src := generate_m5_source(count, &arena)
+		src   := generate_m5_source(count, &arena)
 		last_res: Declaration_Result
-		for r in 0 ..< MEASURE_ROUNDS {
-			start := os.monotonic_nanoseconds()
-			last_res = declaration_evaluate(ws, src, "", {stack_bytes = 16 * 1024 * 1024})
+
+		for r in 0..<MEASURE_ROUNDS {
+			start     := os.monotonic_nanoseconds()
+			last_res   = declaration_evaluate(ws, src, "", {stack_bytes = 16 * 1024 * 1024})
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
+
 		_ = compute_stats(samples[:])
 		testing.expect(t, last_res.ok)
 		memory.arena_reset(&arena, mark)
@@ -449,31 +488,33 @@ lex_measure_suite :: proc(t: ^testing.T) {
 		mark := memory.arena_mark(&arena)
 		root_src, fmap := generate_w1_graph(500, &arena)
 		ws, _ := measure_workspace_make(&arena, 4)
-		cfg := Declaration_Config{
+		cfg := Declaration_Config {
 			loader      = {data = &fmap, load_path = measure_map_load_path},
 			stack_bytes = 16 * 1024 * 1024,
 		}
 		last_lazy: Declaration_Result
-		for r in 0 ..< MEASURE_ROUNDS {
-			start := os.monotonic_nanoseconds()
-			last_lazy = declaration_evaluate(ws, root_src, "outputs.app_42", cfg)
+
+		for r in 0..<MEASURE_ROUNDS {
+			start     := os.monotonic_nanoseconds()
+			last_lazy  = declaration_evaluate(ws, root_src, "outputs.app_42", cfg)
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
+
 		_ = compute_stats(samples[:])
 		testing.expect(t, last_lazy.ok)
 
-		out_buf, _ := memory.arena_allocate_bytes(&arena, 4 * 1024 * 1024)
+		out_buf, _       := memory.arena_allocate_bytes(&arena, 4 * 1024 * 1024)
 		written, ok_full := declaration_evaluate_to_buffer(ws, root_src, "outputs", cfg, out_buf)
 		testing.expect(t, ok_full)
-		_ = blake3.hash(out_buf[:written])
+		_       = blake3.hash(out_buf[:written])
 		_, _, _ = declaration_eval.output_read_header(out_buf[:written])
 
-		qcache, _ := memory.arena_allocate(&arena, Query_Cache)
-		qbytes := query_cache_bytes(QUERY_CACHE_DEFAULT_POOLS)
+		qcache, _     := memory.arena_allocate(&arena, Query_Cache)
+		qbytes        := query_cache_bytes(QUERY_CACHE_DEFAULT_POOLS)
 		qbacking, qok := memory.arena_allocate_bytes(&arena, qbytes, 64)
 		assert(qok && query_cache_carve(qcache, qbacking, QUERY_CACHE_DEFAULT_POOLS))
 		qprof: Evaluation_Profile
-		qcfg := Declaration_Config{
+		qcfg := Declaration_Config {
 			loader      = {data = &fmap, load_path = measure_map_load_path},
 			stack_bytes = 16 * 1024 * 1024,
 			profile     = &qprof,
@@ -487,13 +528,16 @@ lex_measure_suite :: proc(t: ^testing.T) {
 				break
 			}
 		}
+
 		qprof = {}
-		for r in 0 ..< MEASURE_ROUNDS {
-			start_w2 := os.monotonic_nanoseconds()
-			_, _ = query_cache_evaluate_to_buffer(qcache, ws, root_src, "outputs.app_0", qcfg, out_buf)
+
+		for r in 0..<MEASURE_ROUNDS {
+			start_w2  := os.monotonic_nanoseconds()
+			_, _       = query_cache_evaluate_to_buffer(qcache, ws, root_src, "outputs.app_0", qcfg, out_buf)
 			samples[r] = os.monotonic_nanoseconds() - start_w2
 		}
-		_ = compute_stats(samples[:])
+
+		_     = compute_stats(samples[:])
 		qprof = {}
 		_, w2b_ok := query_cache_evaluate_to_buffer(qcache, ws, root_src, "outputs.app_42", qcfg, out_buf)
 		testing.expect(t, w2b_ok)
@@ -504,7 +548,8 @@ lex_measure_suite :: proc(t: ^testing.T) {
 				break
 			}
 		}
-		qprof = {}
+
+		qprof      = {}
 		_, w2c_ok := query_cache_evaluate_to_buffer(qcache, ws, root_src, "outputs.app_0", qcfg, out_buf)
 		testing.expect(t, w2c_ok)
 		memory.arena_reset(&arena, mark)
@@ -512,17 +557,19 @@ lex_measure_suite :: proc(t: ^testing.T) {
 
 	// ---- W3: 10,000 console lines
 	{
-		mark := memory.arena_mark(&arena)
-		lines := generate_w3_lines(&arena)
+		mark         := memory.arena_mark(&arena)
+		lines        := generate_w3_lines(&arena)
 		tree_bufs, _ := memory.arena_allocate(&arena, lex_parser.Console_Tree_Buffers)
 		eval_bufs, _ := memory.arena_allocate(&arena, Console_Eval_Buffers)
-		tree, _ := memory.arena_allocate(&arena, lex_parser.Syntax_Tree)
-		eval, _ := memory.arena_allocate(&arena, Evaluation)
+		tree, _      := memory.arena_allocate(&arena, lex_parser.Syntax_Tree)
+		eval, _      := memory.arena_allocate(&arena, Evaluation)
 		host_state, _ := memory.arena_allocate(&arena, Bench_Console_Host)
-		ok_count := 0
-		for r in 0 ..< MEASURE_ROUNDS {
+		ok_count      := 0
+
+		for r in 0..<MEASURE_ROUNDS {
 			ok_count = 0
-			start := os.monotonic_nanoseconds()
+			start   := os.monotonic_nanoseconds()
+
 			for line in lines {
 				host_state.used = 0
 				lex_parser.parse_console(line, {}, tree_bufs, tree)
@@ -531,8 +578,10 @@ lex_measure_suite :: proc(t: ^testing.T) {
 					ok_count += 1
 				}
 			}
+
 			samples[r] = os.monotonic_nanoseconds() - start
 		}
+
 		_ = compute_stats(samples[:])
 		testing.expect_value(t, ok_count, 10_000)
 		memory.arena_reset(&arena, mark)

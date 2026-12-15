@@ -44,12 +44,14 @@ plan_roles_command :: proc "contextless" (item: ^Started, values: [7]u64, answer
 		return root_ring.refuse(answer, .Argument_Refused, u32(root_ring.Root_Command.Plan_Roles), .Bad_Value, .None, 1, i64(min(values[0], u64(max(i64)))), i64(max(rd.Plan_Roles_Step)))
 	}
 	// values[1] of Loaded is its outcome; each other word is 0.
-	first_zero := step == .Loaded ? 2 : 1
-	for index in first_zero ..< len(values) {
+	first_zero := step == .Loaded ?2: 1
+
+	for index in first_zero..<len(values) {
 		if values[index] != 0 {
 			return root_ring.refuse(answer, .Argument_Refused, u32(root_ring.Root_Command.Plan_Roles), .Bad_Value, .None, i64(index + 1), i64(min(values[index], u64(max(i64)))), 0)
 		}
 	}
+
 	switch step {
 	case .None, .Committed:
 		// plan_roles_step_of_word refuses None; Committed is a step of
@@ -80,7 +82,7 @@ plan_roles_command :: proc "contextless" (item: ^Started, values: [7]u64, answer
 	}
 	refusal, index := role_policy.holder_overrides_replace(&role_holder_names, &role_override_names, &plan_roles_copy, step, resolver)
 	if refusal != .None {
-		system.log_fact(.Warning, Plan_Roles_Refused{refusal_code = u64(refusal), override_index = u64(index), generation = plan_roles_copy.generation, serial = role_override_names.serial})
+		system.log_fact(.Warning, Plan_Roles_Refused {refusal_code = u64(refusal), override_index = u64(index), generation = plan_roles_copy.generation, serial = role_override_names.serial})
 		return root_ring.refuse(answer, .Argument_Refused, u32(root_ring.Root_Command.Plan_Roles), .Refused, .Records, i64(index + 1), 0, 0, i64(refusal))
 	}
 	// Each grant that the change changed is written again, and only when
@@ -89,14 +91,14 @@ plan_roles_command :: proc "contextless" (item: ^Started, values: [7]u64, answer
 	// lost (role_policy.grants_room_short).
 	if !grants_change_room() {
 		role_policy.holder_overrides_restore(&role_holder_names, &role_override_names, &plan_roles_saved)
-		system.log_fact(.Warning, Plan_Roles_Refused{refusal_code = u64(rd.Plan_Roles_Refusal.Grants_Busy), override_index = 0, generation = plan_roles_copy.generation, serial = role_override_names.serial})
+		system.log_fact(.Warning, Plan_Roles_Refused {refusal_code = u64(rd.Plan_Roles_Refusal.Grants_Busy), override_index = 0, generation = plan_roles_copy.generation, serial = role_override_names.serial})
 		return root_ring.refuse(answer, .Callee_Busy, u32(root_ring.Root_Command.Plan_Roles), .Refused, .Records, 0, 0, 0, i64(rd.Plan_Roles_Refusal.Grants_Busy))
 	}
 	grants_change_send()
 	development_roles_changed()
 	// The script font set of the plan holds with its roles.
 	script_fonts_planned(plan_roles_copy.script_fonts)
-	system.log_fact(.Info, Plan_Roles_Replaced{generation = role_override_names.generation, serial = role_override_names.serial, overrides = plan_roles_copy.override_count, rollback = step == .Rollback ? 1 : 0})
+	system.log_fact(.Info, Plan_Roles_Replaced {generation = role_override_names.generation, serial = role_override_names.serial, overrides = plan_roles_copy.override_count, rollback = step == .Rollback ?1: 0})
 	answer^ = {0 = role_override_names.serial, 1 = role_override_names.generation}
 	return .Succeeded
 }
@@ -119,7 +121,7 @@ grants_change_rooms: [CONNECTION_CAPACITY]u32
 // (grant_for).
 grants_change_begin :: proc "contextless" () {
 	for &connection, index in connections {
-		grants_change_before[index] = connection.caller == nil ? 0 : connection_grant(&connection)
+		grants_change_before[index] = connection.caller == nil ?0: connection_grant(&connection)
 	}
 }
 
@@ -127,23 +129,27 @@ grants_change_begin :: proc "contextless" () {
 // change changed, and says if each ring has room for them.
 grants_change_room :: proc "contextless" () -> bool {
 	service_count := 0
+
 	for &connection, index in connections {
 		if connection.caller == nil || connection_grant(&connection) == grants_change_before[index] {
 			continue
 		}
 		place := 0
+
 		for place < service_count && grants_change_services[place] != connection.service {
 			place += 1
 		}
+
 		if place == service_count {
 			commands := &connection.service.service.commands
 			grants_change_services[place] = connection.service
-			grants_change_counts[place] = 0
-			grants_change_rooms[place] = ring.capacity(commands) - ring.count(commands)
+			grants_change_counts[place]   = 0
+			grants_change_rooms[place]    = ring.capacity(commands) - ring.count(commands)
 			service_count += 1
 		}
 		grants_change_counts[place] += 1
 	}
+
 	short, _ := role_policy.grants_room_short(grants_change_counts[:service_count], grants_change_rooms[:service_count])
 	return !short
 }
@@ -162,7 +168,7 @@ grants_change_send :: proc "contextless" () {
 		if grant == grants_change_before[index] {
 			continue
 		}
-		_ = system.send(&connection.service.service.commands, ring.Record{kind = u32(isolated.Service_Command.Grant), tag = connection.serial, values = {0 = u64(connection.ring), 6 = grant}})
+		_ = system.send(&connection.service.service.commands, ring.Record {kind = u32(isolated.Service_Command.Grant), tag = connection.serial, values = {0 = u64(connection.ring), 6 = grant}})
 	}
 }
 
@@ -183,7 +189,7 @@ plan_roles_page_give :: proc "contextless" (item: ^Started, answer: ^[7]u64) -> 
 			return kernel_refused(answer, kind, map_status)
 		}
 		plan_roles_memory = memory
-		plan_roles_page = (^rd.Plan_Roles_Set)(address)
+		plan_roles_page   = (^rd.Plan_Roles_Set)(address)
 	}
 	given, status := system.give(item.requests_memory, plan_roles_memory, {.Read, .Write})
 	if status != .Succeeded {
@@ -211,7 +217,7 @@ plan_role_module_of_hash :: proc "contextless" (user: rawptr, hash: blake3.Hash)
 // holder.
 role_contract_hashes_log :: proc "contextless" () {
 	digest, contracts, encoded := rd.role_contracts_digest()
-	system.log_fact(.Info, Role_Contracts_Digest{contracts = contracts, encoded = encoded, digest = value_kinds.Hash_Field(digest)})
+	system.log_fact(.Info, Role_Contracts_Digest {contracts = contracts, encoded = encoded, digest = value_kinds.Hash_Field(digest)})
 }
 
 // The most ring faces of one role contract that the check below names.
@@ -230,29 +236,31 @@ plan_role_module_fills :: proc "contextless" (user: rawptr, role: role_contract.
 	// gives Malformed_Module, with its line below.
 	file := image_file_checked(module_name)
 	contract, known := rd.role_contract_by_role(role)
-	hash, hashed := rd.role_contract_hash_by_role(role)
+	hash, hashed    := rd.role_contract_hash_by_role(role)
 	if !known || !hashed {
-		system.log_fact(.Warning, Plan_Role_Contract_Not_Filled{role_code = u64(role), refusal_code = u64(role_contract.Contract_Check_Refusal.Malformed_Contract), holder = module_name_field(module_name)})
+		system.log_fact(.Warning, Plan_Role_Contract_Not_Filled {role_code = u64(role), refusal_code = u64(role_contract.Contract_Check_Refusal.Malformed_Contract), holder = module_name_field(module_name)})
 		return false
 	}
 	ring_faces: [PLAN_ROLE_RING_FACE_CAPACITY]role_contract.Required_Ring_Face
 	ring_face_count := 0
+
 	for &face in contract.faces {
 		if face.kind != .Ring {
 			continue
 		}
 		if ring_face_count == len(ring_faces) {
-			system.log_fact(.Warning, Plan_Role_Contract_Not_Filled{role_code = u64(role), refusal_code = u64(role_contract.Contract_Check_Refusal.Malformed_Contract), holder = module_name_field(module_name)})
+			system.log_fact(.Warning, Plan_Role_Contract_Not_Filled {role_code = u64(role), refusal_code = u64(role_contract.Contract_Check_Refusal.Malformed_Contract), holder = module_name_field(module_name)})
 			return false
 		}
 		ring_faces[ring_face_count] = face.ring_face
 		ring_face_count += 1
 	}
-	hashes := [1]role_contract.Contract_Hash{hash}
-	declaration := role_contract.Module_Role_Declaration{contract_hashes = hashes[:], ring_faces = ring_faces[:ring_face_count]}
-	result := role_contract.module_fills_contract(file, declaration, contract)
+
+	hashes      := [1]role_contract.Contract_Hash {hash}
+	declaration := role_contract.Module_Role_Declaration {contract_hashes = hashes[:], ring_faces = ring_faces[:ring_face_count]}
+	result      := role_contract.module_fills_contract(file, declaration, contract)
 	if result.refusal != .None {
-		system.log_fact(.Warning, Plan_Role_Contract_Not_Filled{role_code = u64(role), refusal_code = u64(result.refusal), difference_code = u64(result.difference), face = u64(result.face_index), export = u64(result.export_index), parameter = u64(result.parameter), holder = module_name_field(module_name)})
+		system.log_fact(.Warning, Plan_Role_Contract_Not_Filled {role_code = u64(role), refusal_code = u64(result.refusal), difference_code = u64(result.difference), face = u64(result.face_index), export = u64(result.export_index), parameter = u64(result.parameter), holder = module_name_field(module_name)})
 	}
 	return result.refusal == .None
 }

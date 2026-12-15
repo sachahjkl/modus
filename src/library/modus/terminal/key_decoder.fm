@@ -19,12 +19,12 @@ Vt_State :: enum u8 {
 CSI_BUFFER_LIMIT :: 16
 
 Vt_Decoder :: struct {
-	state:            Vt_State,
-	csi:              [CSI_BUFFER_LIMIT]u8,
-	csi_count:        int,
-	utf8_value:       u32,
-	utf8_need:        u8,
-	utf8_least:       u32, // The least code point of the length of the sequence: a smaller one is overlong.
+	state:      Vt_State,
+	csi:        [CSI_BUFFER_LIMIT]u8,
+	csi_count:  int,
+	utf8_value: u32,
+	utf8_need:  u8,
+	utf8_least: u32, // The least code point of the length of the sequence: a smaller one is overlong.
 	pending_byte:     u8, // A byte that followed Escape and did not start CSI: decoded by vt_decode_pending so no key (such as Enter) is dropped.
 	has_pending_byte: bool,
 }
@@ -42,13 +42,13 @@ vt_decode_byte :: proc "contextless" (decoder: ^Vt_Decoder, b: u8) -> (key: Key,
 		return vt_ground(decoder, b)
 	case .Escape:
 		if b == '[' {
-			decoder.state = .Csi
+			decoder.state     = .Csi
 			decoder.csi_count = 0
 			return {}, false
 		}
 		// Standalone ESC followed by another byte: emit ESC and keep b for
 		// vt_decode_pending so a typed key (for example Enter) is preserved.
-		decoder.state = .Ground
+		decoder.state        = .Ground
 		decoder.pending_byte = b
 		decoder.has_pending_byte = true
 		return {code = display.KEY_ESCAPE}, true
@@ -84,7 +84,7 @@ vt_decode_pending :: proc "contextless" (decoder: ^Vt_Decoder) -> (key: Key, ok:
 	}
 	b := decoder.pending_byte
 	decoder.has_pending_byte = false
-	decoder.pending_byte = 0
+	decoder.pending_byte     = 0
 	return vt_ground(decoder, b)
 }
 
@@ -120,23 +120,23 @@ vt_ground :: proc "contextless" (decoder: ^Vt_Decoder, b: u8) -> (key: Key, ok: 
 	}
 	// UTF-8 leading bytes.
 	if (b & 0xE0) == 0xC0 {
-		decoder.state = .Utf8
+		decoder.state      = .Utf8
 		decoder.utf8_value = u32(b & 0x1F)
-		decoder.utf8_need = 1
+		decoder.utf8_need  = 1
 		decoder.utf8_least = 0x80
 		return {}, false
 	}
 	if (b & 0xF0) == 0xE0 {
-		decoder.state = .Utf8
+		decoder.state      = .Utf8
 		decoder.utf8_value = u32(b & 0x0F)
-		decoder.utf8_need = 2
+		decoder.utf8_need  = 2
 		decoder.utf8_least = 0x800
 		return {}, false
 	}
 	if (b & 0xF8) == 0xF0 {
-		decoder.state = .Utf8
+		decoder.state      = .Utf8
 		decoder.utf8_value = u32(b & 0x07)
-		decoder.utf8_need = 3
+		decoder.utf8_need  = 3
 		decoder.utf8_least = 0x10000
 		return {}, false
 	}
@@ -150,7 +150,7 @@ vt_csi :: proc "contextless" (decoder: ^Vt_Decoder, b: u8) -> (key: Key, ok: boo
 	// An ESC inside a sequence starts a new one: the reader pressed a key
 	// before the sequence of the last one ended, and the new key is kept.
 	if b == 0x1B {
-		decoder.state = .Escape
+		decoder.state     = .Escape
 		decoder.csi_count = 0
 		return {}, false
 	}
@@ -158,7 +158,7 @@ vt_csi :: proc "contextless" (decoder: ^Vt_Decoder, b: u8) -> (key: Key, ok: boo
 	if b >= 0x20 && b <= 0x3F {
 		if decoder.csi_count >= CSI_BUFFER_LIMIT {
 			// Overlong CSI sequence: refuse cleanly and return to Ground.
-			decoder.state = .Ground
+			decoder.state     = .Ground
 			decoder.csi_count = 0
 			return {}, false
 		}
@@ -168,7 +168,7 @@ vt_csi :: proc "contextless" (decoder: ^Vt_Decoder, b: u8) -> (key: Key, ok: boo
 	}
 	// Final byte: 0x40..0x7E.
 	decoder.state = .Ground
-	params := string(decoder.csi[:decoder.csi_count])
+	params       := string(decoder.csi[:decoder.csi_count])
 	decoder.csi_count = 0
 	if b < 0x40 || b > 0x7E {
 		return {}, false

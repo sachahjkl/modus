@@ -89,11 +89,11 @@ Page_Tables_Of_Spread_Mappings :: struct {
 // A case of the page tables of a reservation with a commit and a decommit.
 @(log_fact = "address_space: page tables: a reservation of {reservation_pages} pages: {table_pages} pages of tables, {budget_after_decommit} after a commit and a decommit of 16 pages, {pages_kept} pages kept after the unmap: {verdict}")
 Page_Tables_Of_Reservation :: struct {
-	reservation_pages:     u64,
-	table_pages:           u64,
-	pages_kept:            u64,
+	reservation_pages: u64,
+	table_pages:       u64,
+	pages_kept:        u64,
 	budget_after_decommit: [16]u8,
-	verdict:               [16]u8,
+	verdict: [16]u8,
 }
 
 // A case of the page tables of a large page (upper tables plus parked demotion table).
@@ -176,11 +176,11 @@ Stop_Command_Refused_By_Library :: struct {
 // The measure of the arena: 1 GiB of addresses in one mapping.
 @(log_fact = "address_space: arena: 1 GiB of addresses in one mapping, {frame_list_pages} pages paid for its frame list, mapped in {map_time} us; pages committed and used in one second with 1, 16, 256 ranges for each kernel entry: {pages_one_range}, {pages_16_ranges}, {pages_256_ranges}; kernel entries for 1000 pages: {entries_one_range}, {entries_16_ranges}, {entries_256_ranges}")
 Arena_Measured :: struct {
-	frame_list_pages:   u64,
-	map_time:           u64,
-	pages_one_range:    u64,
-	pages_16_ranges:    u64,
-	pages_256_ranges:   u64,
+	frame_list_pages: u64,
+	map_time:         u64,
+	pages_one_range:  u64,
+	pages_16_ranges:  u64,
+	pages_256_ranges: u64,
 	entries_one_range:  u64,
 	entries_16_ranges:  u64,
 	entries_256_ranges: u64,

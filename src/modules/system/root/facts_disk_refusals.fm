@@ -60,8 +60,8 @@ Disk_Load_Refused_Nickname_Without_Row :: struct {
 
 @(log_fact = "root: refused {refused_process} from the disk: the nickname names the file {named_hash}, and the command names the file {hash}; nickname_move points it to another file")
 Disk_Load_Refused_Nickname_Other_File :: struct {
-	named_hash:      value_kinds.Hash_Field,
-	hash:            value_kinds.Hash_Field,
+	named_hash: value_kinds.Hash_Field,
+	hash:       value_kinds.Hash_Field,
 	refused_process: value_kinds.Module_Name_Field,
 }
 
@@ -117,7 +117,7 @@ Disk_Load_Refused_Storage_Stopped :: struct {
 
 @(log_fact = "root: refused {refused_process} from the disk: the storage service gave no answer in {bound}")
 Disk_Load_Refused_No_Answer :: struct {
-	bound:           value_kinds.Time_In_Milliseconds,
+	bound: value_kinds.Time_In_Milliseconds,
 	refused_process: value_kinds.Module_Name_Field,
 }
 
@@ -155,8 +155,8 @@ Disk_Load_Refused_Object_Too_Large :: struct {
 
 @(log_fact = "root: refused {refused_process} from the disk: no memory for its {object_bytes} bytes: status {status}")
 Disk_Load_Refused_No_Memory :: struct {
-	object_bytes:    u64,
-	status:          call_outcome.Call_Outcome_Word,
+	object_bytes: u64,
+	status:       call_outcome.Call_Outcome_Word,
 	refused_process: value_kinds.Module_Name_Field,
 }
 
@@ -176,8 +176,8 @@ Disk_Load_Refused_Too_Many_Bytes :: struct {
 
 @(log_fact = "root: refused {refused_process} from the disk: its bytes have the hash {found_hash}, and the hash asked is {hash}")
 Disk_Load_Refused_Hash_Differs :: struct {
-	found_hash:      value_kinds.Hash_Field,
-	hash:            value_kinds.Hash_Field,
+	found_hash: value_kinds.Hash_Field,
+	hash:       value_kinds.Hash_Field,
 	refused_process: value_kinds.Module_Name_Field,
 }
 
@@ -213,10 +213,10 @@ Disk_Load_Refused_Import_Entry_Kind_Unknown :: struct {
 
 @(log_fact = "root: refused {refused_process} from the disk: no memory in the budget of the disk processes for the {object_bytes} bytes of the file {file} of the store module_files: status {status}")
 Disk_Load_Refused_Import_No_Memory :: struct {
-	object_bytes:    u64,
-	status:          call_outcome.Call_Outcome_Word,
+	object_bytes: u64,
+	status:       call_outcome.Call_Outcome_Word,
 	refused_process: value_kinds.Module_Name_Field,
-	file:            [24]u8,
+	file: [24]u8,
 }
 
 @(log_fact = "root: refused {refused_process} from the disk: the storage service gave no byte at the byte {received_bytes} of {object_bytes} of the file {file}")
@@ -224,7 +224,7 @@ Disk_Load_Refused_Import_No_Byte_At :: struct {
 	received_bytes:  u64,
 	object_bytes:    u64,
 	refused_process: value_kinds.Module_Name_Field,
-	file:            [24]u8,
+	file: [24]u8,
 }
 
 @(log_fact = "root: refused {refused_process} from the disk: the storage service gave {given_bytes} bytes where the file {file} has {left_bytes} left")
@@ -232,13 +232,13 @@ Disk_Load_Refused_Import_Too_Many_Bytes :: struct {
 	given_bytes:     u64,
 	left_bytes:      u64,
 	refused_process: value_kinds.Module_Name_Field,
-	file:            [24]u8,
+	file: [24]u8,
 }
 
 @(log_fact = "root: refused {refused_process} from the disk: {importer} imports {hash}, and no file of the boot image or of the store module_files has bytes with this hash; the import scan read {scan_reads} files")
 Disk_Load_Refused_Import_Missing :: struct {
-	hash:            value_kinds.Hash_Field,
-	scan_reads:      u64,
+	hash:       value_kinds.Hash_Field,
+	scan_reads: u64,
 	refused_process: value_kinds.Module_Name_Field,
 	importer:        value_kinds.Module_Name_Field,
 }
@@ -247,8 +247,8 @@ Disk_Load_Refused_Import_Missing :: struct {
 // notes.
 @(log_fact = "root: refused {refused_process} from the disk: {importer} imports {hash}, and no file of the boot image or of the store module_files has bytes with this hash; the import scan read {scan_reads} files; the store has more entries than the 64 that the scan notes")
 Disk_Load_Refused_Import_Missing_Entries_Left_Out :: struct {
-	hash:            value_kinds.Hash_Field,
-	scan_reads:      u64,
+	hash:       value_kinds.Hash_Field,
+	scan_reads: u64,
 	refused_process: value_kinds.Module_Name_Field,
 	importer:        value_kinds.Module_Name_Field,
 }

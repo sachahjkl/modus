@@ -26,13 +26,15 @@ rescue_key_read :: proc "contextless" () -> (held: bool) {
 	if input == nil || input.read_key_stroke == nil {
 		return false
 	}
-	for _ in 0 ..< KEY_READ_LIMIT {
+
+	for _ in 0..<KEY_READ_LIMIT {
 		key: Efi_Input_Key
 		if input.read_key_stroke(input, &key) != 0 {
 			break
 		}
 		held ||= key.unicode_char == 'r' || key.unicode_char == 'R'
 	}
+
 	return held
 }
 
@@ -52,9 +54,9 @@ load_options_request :: proc "contextless" () -> info.Start_Request {
 		return .Chosen
 	}
 	image := (^Efi_Loaded_Image)(loaded)
-	size := int(image.load_options_size)
+	size  := int(image.load_options_size)
 	copied: [LOAD_OPTIONS_COPY_SIZE]u8
-	count := image.load_options == nil ? 0 : min(size, LOAD_OPTIONS_COPY_SIZE)
+	count := image.load_options == nil ?0: min(size, LOAD_OPTIONS_COPY_SIZE)
 	if count > 0 {
 		intrinsics.mem_copy_non_overlapping(&copied[0], image.load_options, count)
 	}
@@ -114,11 +116,11 @@ rescue_entry_write :: proc "contextless" () {
 	path_size := boot_program_path(path[:]) or {
 		return
 	}
-	variables := system.runtime_services
-	global := EFI_GLOBAL_VARIABLE_GUID
+	variables  := system.runtime_services
+	global     := EFI_GLOBAL_VARIABLE_GUID
 	order_name := u16.['B', 'o', 'o', 't', 'O', 'r', 'd', 'e', 'r', 0]
 	order: [BOOT_ORDER_LIMIT + 1]u16
-	order_size := uint(BOOT_ORDER_LIMIT * size_of(u16))
+	order_size  := uint(BOOT_ORDER_LIMIT * size_of(u16))
 	order_count := 0
 	switch status := variables.get_variable(raw_data(order_name[:]), &global, nil, &order_size, &order[0]); status {
 	case 0:
@@ -131,18 +133,21 @@ rescue_entry_write :: proc "contextless" () {
 		rescue_entry_refused("the firmware does not give BootOrder", status)
 		return
 	}
+
 	// The entry, among each entry that BootOrder names.
-	for index in 0 ..< order_count {
+	for index in 0..<order_count {
 		if rescue_entry_is_at(order[index], path[:path_size]) {
 			return
 		}
 	}
+
 	// The first free number. With no order, the entry of an earlier start
 	// took the first free number of its time: it is before the first free
 	// number of now.
 	number: u16
 	free := false
-	for candidate in 0 ..= u32(max(u16)) {
+
+	for candidate in 0..=u32(max(u16)) {
 		name := rescue_entry.option_name(u16(candidate))
 		probe_size: uint
 		status := variables.get_variable(raw_data(name[:]), &global, nil, &probe_size, nil)
@@ -154,6 +159,7 @@ rescue_entry_write :: proc "contextless" () {
 			return
 		}
 	}
+
 	if !free {
 		rescue_entry_refused("no number of a boot option is free", 0)
 		return
@@ -188,7 +194,7 @@ rescue_entry_write :: proc "contextless" () {
 // rescue_entry_is_at says if the boot option with a number is the entry of
 // this program. An option that does not fit the room of a read is not it.
 rescue_entry_is_at :: proc "contextless" (number: u16, path: []u8) -> bool {
-	name := rescue_entry.option_name(number)
+	name   := rescue_entry.option_name(number)
 	global := EFI_GLOBAL_VARIABLE_GUID
 	option: [rescue_entry.OPTION_LIMIT]u8
 	size := uint(rescue_entry.OPTION_LIMIT)
@@ -205,7 +211,7 @@ boot_program_path :: proc "contextless" (output: []u8) -> (size: int, ok: bool) 
 	loaded: rawptr
 	device_path: rawptr
 	loaded_guid := EFI_LOADED_IMAGE_GUID
-	path_guid := EFI_DEVICE_PATH_GUID
+	path_guid   := EFI_DEVICE_PATH_GUID
 	if system.boot_services.handle_protocol(image_handle, &loaded_guid, &loaded) != 0 || loaded == nil {
 		rescue_entry_refused("the firmware gives no loaded image of the boot program", 0)
 		return 0, false
@@ -230,14 +236,14 @@ boot_program_path :: proc "contextless" (output: []u8) -> (size: int, ok: bool) 
 // description, the device path of this program, and the record that asks
 // for the rescue.
 rescue_option_write :: proc "contextless" (number: u16, path: []u8) -> bool {
-	record := info.load_options_write(.Rescue)
-	record_bytes := transmute([info.LOAD_OPTIONS_SIZE]u8)record
+	record       := info.load_options_write(.Rescue)
+	record_bytes := transmute([info.LOAD_OPTIONS_SIZE]u8) record
 	option: [rescue_entry.OPTION_LIMIT]u8
 	size := rescue_entry.option_write(path, record_bytes[:], option[:]) or {
 		rescue_entry_refused("the boot entry does not fit its room", 0)
 		return false
 	}
-	name := rescue_entry.option_name(number)
+	name   := rescue_entry.option_name(number)
 	global := EFI_GLOBAL_VARIABLE_GUID
 	if status := system.runtime_services.set_variable(raw_data(name[:]), &global, BOOT_VARIABLE_ATTRIBUTES, uint(size), &option[0]); status != 0 {
 		rescue_entry_refused("the firmware refused the write of the boot entry", status)

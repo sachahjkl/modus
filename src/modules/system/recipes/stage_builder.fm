@@ -56,11 +56,13 @@ stage_build_end :: proc "contextless" () {
 	if stage_build.output_address != nil {
 		system.memory_unmap(stage_build.output_address)
 	}
+
 	for handle in (system.Handle.[stage_build.stage_memory, stage_build.text_memory, stage_build.work_memory, stage_build.output_memory]) {
 		if handle != 0 {
 			system.close(handle)
 		}
 	}
+
 	stage_build = {}
 }
 
@@ -154,7 +156,7 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 		return nil, refusal
 	}
 	stage_file := stage_bytes[:stage_size]
-	refusal = stage_object_read(stage_hash, stage_file)
+	refusal     = stage_object_read(stage_hash, stage_file)
 	export, is_stage := pr.stage_export(stage_file)
 	if refusal == .None && !is_stage {
 		refusal = .Not_A_Stage
@@ -167,22 +169,27 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 	// The text: the other inputs, in the order of their names.
 	order: [pr.MAX_RECIPE_INPUTS]int
 	order_count := 0
-	for index in 0 ..< int(sandbox.input_count) {
+
+	for index in 0..<int(sandbox.input_count) {
 		if index == stage_index {
 			continue
 		}
 		at := order_count
+
 		for at > 0 && stage_input_name(sandbox, index) < stage_input_name(sandbox, order[at - 1]) {
 			order[at] = order[at - 1]
-			at -= 1
+			at       -= 1
 		}
-		order[at] = index
+
+		order[at]    = index
 		order_count += 1
 	}
+
 	sizes: [pr.MAX_RECIPE_INPUTS]u64
 	text_size := u64(0)
 
 	workload_bytes := u64(0)
+
 	for index in order[:order_count] {
 		if sizes[index], refusal = stage_object_size(sandbox.inputs[index].hash); refusal != .None {
 			return nil, refusal
@@ -191,6 +198,7 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 			return nil, .Input_Too_Large
 		}
 		text_size += sizes[index]
+
 		for name in builder.STAGE_WORKLOADS {
 			workload := system.image_resource_find(builder_image, name)
 			if workload != nil && workload.hash == sandbox.inputs[index].hash {
@@ -199,26 +207,30 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 			}
 		}
 	}
+
 	text_bytes: []u8
 	if stage_build.text_memory, text_bytes, refusal = stage_memory_make(text_size); refusal != .None {
 		return nil, refusal
 	}
 	defer system.memory_unmap(raw_data(text_bytes))
 	at := u64(0)
+
 	for index in order[:order_count] {
 		if refusal = stage_object_read(sandbox.inputs[index].hash, text_bytes[at:][:sizes[index]]); refusal != .None {
 			return nil, refusal
 		}
 		at += sizes[index]
 	}
+
 	text := text_bytes[:text_size]
 
 	// A stage can report its required arena before it knows the output size.
 	work_capacity := min(max(text_size * STAGE_WORK_BYTES_FOR_EACH_TEXT_BYTE, STAGE_WORK_BYTES_LEAST), STAGE_WORK_FIRST_BYTES_MOST)
-	capacity := min(max(text_size * STAGE_OUTPUT_BYTES_FOR_EACH_TEXT_BYTE, STAGE_OUTPUT_FIRST_BYTES_LEAST), recipes_core.OUTPUT_BYTES_MOST)
+	capacity      := min(max(text_size * STAGE_OUTPUT_BYTES_FOR_EACH_TEXT_BYTE, STAGE_OUTPUT_FIRST_BYTES_LEAST), recipes_core.OUTPUT_BYTES_MOST)
 	// Every retry spends the same build budget.
-	deadline := system.time() + builder.stage_time_bound(workload_bytes)
+	deadline    := system.time() + builder.stage_time_bound(workload_bytes)
 	grew_output := false
+
 	for {
 		work_bytes: []u8
 		if stage_build.work_memory, work_bytes, refusal = stage_memory_make(work_capacity); refusal != .None {
@@ -254,7 +266,7 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 		if grew_output || count > recipes_core.OUTPUT_BYTES_MOST {
 			return nil, .Output_Too_Large
 		}
-		capacity = count
+		capacity    = count
 		grew_output = true
 	}
 }
@@ -273,24 +285,28 @@ stage_input_name :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, index
 stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: []u8, stage_file: []u8, export: u32, text: []u8, output: []u8, work: []u8, needed: ^u64, deadline: u64) -> (count: u64, refusal: pr.Recipe_Refusal) {
 	values: [op.CONTEXT_VALUES]u64
 	seed := builder.seed_values(sandbox.recipe_hash)
-	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
+
+	for index in 0..<op.CONTEXT_VALUE_SEED_COUNT {
 		values[op.CONTEXT_VALUE_SEED + index] = seed[index]
 	}
+
 	values[op.CONTEXT_VALUE_SEED_STRENGTH] = u64(op.Seed_Strength.None)
 	// The caller owns the buffers. The host still pays for page tables:
 	// one leaf page per 512 mapped pages, rounded up for each mapping.
 	// The loader copies all segments, including the zero-filled globals.
 	head, _ := module.header(stage_file)
-	pages := u64(system.CALL_HOST_PAGES) + head.memory_size / system.PAGE_SIZE
+	pages   := u64(system.CALL_HOST_PAGES) + head.memory_size / system.PAGE_SIZE
+
 	for size in (int.[len(text), len(output), len(work)]) {
-		span := u64(system.PAGE_SIZE * 512)
+		span  := u64(system.PAGE_SIZE * 512)
 		pages += (u64(size) + span - 1) / span
 	}
-	added := system.Call_Host_Context{no_clock = true, pages = pages}
+
+	added := system.Call_Host_Context {no_clock = true, pages = pages}
 	load_error: module.Load_Error
 	connection, start_status := system.call_host_start_from_memory(host_file, stage_build.stage_memory, stage_file, "stage", values, &load_error, added = &added)
 	if start_status != .Succeeded {
-		system.log_fact(.Warning, Builder_Not_Started{status = u64(start_status), stage = u64(load_error.stage)})
+		system.log_fact(.Warning, Builder_Not_Started {status = u64(start_status), stage = u64(load_error.stage)})
 		return 0, .Builder_Failed
 	}
 	defer system.call_connection_end(&connection)
@@ -305,12 +321,12 @@ stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: 
 	case outcome == .Succeeded:
 		return arguments[1].table.count, .None
 	case outcome == .Argument_Refused && error.kind == i64(errors.Kind.Too_Small) && error.unit == i64(errors.Unit.Bytes) &&
-	     error.argument == 3 && error.value == i64(len(work)) && error.limit > error.value:
+		error.argument == 3 && error.value == i64(len(work)) && error.limit > error.value:
 		needed^ = u64(error.limit)
 		return 0, .None
 	case outcome == .Deadline_Passed_During_The_Call:
 		return 0, .Builder_Timed_Out
 	}
-	system.log_fact(.Info, Builder_Call_Ended{outcome = call_outcome.Call_Outcome_Word(outcome), result = 0, kind = error.kind})
+	system.log_fact(.Info, Builder_Call_Ended {outcome = call_outcome.Call_Outcome_Word(outcome), result = 0, kind = error.kind})
 	return 0, .Builder_Failed
 }

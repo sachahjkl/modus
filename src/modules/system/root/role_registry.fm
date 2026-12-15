@@ -23,7 +23,7 @@ role_registry_slot_number :: proc "contextless" (item: ^Started) -> u32 {
 	if len(started) == 0 {
 		return 0
 	}
-	base := uintptr(&started[0])
+	base    := uintptr(&started[0])
 	address := uintptr(item)
 	if address < base {
 		return 0
@@ -63,16 +63,16 @@ role_registry_bind :: proc "contextless" (
 		return {refusal = .Zero_Process_Slot, holder_index = -1}
 	}
 	request := role_policy.Bind_Request {
-		role                  = role,
-		scope                 = scope,
-		module_hash           = holder.hash,
-		origin                = origin,
-		chosen_by_principal   = chosen_by_principal,
-		process_slot          = slot_number,
+		role        = role,
+		scope       = scope,
+		module_hash = holder.hash,
+		origin      = origin,
+		chosen_by_principal = chosen_by_principal,
+		process_slot        = slot_number,
 		interposed_below_slot = role_registry_slot_number(interposed_below),
-		module_bytes          = module_bytes,
-		declaration           = declaration,
-		contract              = contract,
+		module_bytes = module_bytes,
+		declaration  = declaration,
+		contract     = contract,
 	}
 	return role_policy.bind_holder(&root_role_registry, request)
 }

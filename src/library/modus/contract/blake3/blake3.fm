@@ -31,26 +31,26 @@ Hash :: [HASH_SIZE]u8
 // The domain flags of a compression (the BLAKE3 specification, section 2.1).
 @(private)
 Flag :: enum u32 {
-	Chunk_Start         = 0, // The first block of a chunk.
-	Chunk_End           = 1, // The last block of a chunk.
-	Parent              = 2, // A parent node of the tree.
-	Root                = 3, // The root: its output is the hash.
-	Keyed_Hash          = 4, // Keyed hash mode.
+	Chunk_Start = 0, // The first block of a chunk.
+	Chunk_End   = 1, // The last block of a chunk.
+	Parent      = 2, // A parent node of the tree.
+	Root        = 3, // The root: its output is the hash.
+	Keyed_Hash  = 4, // Keyed hash mode.
 	Derive_Key_Context  = 5, // First pass of derive_key: hashes the context string.
 	Derive_Key_Material = 6, // Second pass of derive_key: hashes the material under the context key.
 }
 
 // The flags of one compression.
 @(private)
-Flags :: bit_set[Flag;u32]
+Flags :: bit_set[Flag; u32]
 
 // The initial value: the one of SHA-256.
 @(private)
-INITIAL_VALUE :: [8]u32{0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19}
+INITIAL_VALUE :: [8]u32 {0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19}
 
 // The permutation of the words of the message between two rounds.
 @(private)
-MESSAGE_PERMUTATION :: [16]int{2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8}
+MESSAGE_PERMUTATION :: [16]int {2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8}
 
 // The rounds of one compression.
 @(private)
@@ -66,7 +66,7 @@ hash :: proc "contextless" (input: []u8) -> Hash {
 // Derive_Key_Material sets a distinct domain flag in every compression,
 // its output cannot collide with plain hash(bytes) for any input.
 derive_key :: proc "contextless" (context_string: string, input: []u8) -> Hash {
-	context_key := root_words_with_key(transmute([]u8)context_string, INITIAL_VALUE, {.Derive_Key_Context})
+	context_key := root_words_with_key(transmute([]u8) context_string, INITIAL_VALUE, {.Derive_Key_Context})
 	return words_to_hash(root_words_with_key(input, context_key, {.Derive_Key_Material}))
 }
 
@@ -99,18 +99,21 @@ store_u32_le :: #force_inline proc "contextless" (bytes: [^]u8, offset: int, wor
 keyed_hash :: proc "contextless" (key: Hash, input: []u8) -> Hash {
 	k := key
 	key_words: [8]u32
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		key_words[index] = load_u32_le(&k[0], index * 4)
 	}
+
 	return words_to_hash(root_words_with_key(input, key_words, {.Keyed_Hash}))
 }
 
 // words_to_hash encodes 8 little-endian state words as a 32-byte Hash.
 @(private)
 words_to_hash :: proc "contextless" (words: [8]u32) -> (result: Hash) {
-	for i in 0 ..< 8 {
+	for i in 0..<8 {
 		store_u32_le(&result[0], i * 4, words[i])
 	}
+
 	return
 }
 
@@ -123,9 +126,9 @@ hash_in_form :: proc "contextless" (input: []u8, side_by_side: bool) -> Hash {
 	if len(input) <= CHUNK_SIZE {
 		words = chunk_value(input, 0, {.Root})
 	} else {
-		left := left_size(len(input))
+		left  := left_size(len(input))
 		block := parent_block(subtree_value(input[:left], 0, side_by_side), subtree_value(input[left:], u64(left / CHUNK_SIZE), side_by_side))
-		words = compress_cv(INITIAL_VALUE, block, 0, BLOCK_SIZE, {.Parent, .Root})
+		words  = compress_cv(INITIAL_VALUE, block, 0, BLOCK_SIZE, {.Parent, .Root})
 	}
 	return words_to_hash(words)
 }
@@ -161,16 +164,18 @@ subtree_value_with_key :: proc "contextless" (input: []u8, chunk_counter: u64, k
 // chunk_value_with_key gives the chaining value of one chunk under an explicit key and domain flags.
 @(private)
 chunk_value_with_key :: proc "contextless" (chunk: []u8, chunk_counter: u64, key: [8]u32, domain_flags: Flags, last_flags: Flags) -> [8]u32 #no_bounds_check {
-	value := key
+	value     := key
 	remaining := len(chunk)
-	ptr := raw_data(chunk)
-	flags := domain_flags + {.Chunk_Start}
+	ptr       := raw_data(chunk)
+	flags     := domain_flags + {.Chunk_Start}
+
 	for remaining > BLOCK_SIZE {
 		compress_cv_ptr(&value, ptr, chunk_counter, BLOCK_SIZE, flags)
-		ptr = &ptr[BLOCK_SIZE]
+		ptr        = &ptr[BLOCK_SIZE]
 		remaining -= BLOCK_SIZE
-		flags = domain_flags
+		flags      = domain_flags
 	}
+
 	flags += {.Chunk_End} + last_flags
 	if remaining == BLOCK_SIZE {
 		compress_cv_ptr(&value, ptr, chunk_counter, BLOCK_SIZE, flags)
@@ -220,9 +225,11 @@ chaining_value_bytes :: proc "contextless" (value: Chaining_Value) -> [HASH_SIZE
 // chaining_value_of_bytes reads a chaining value from its 32 bytes.
 chaining_value_of_bytes :: proc "contextless" (bytes: [HASH_SIZE]u8) -> (value: Chaining_Value) {
 	b := bytes
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		value[index] = load_u32_le(&b[0], index * 4)
 	}
+
 	return
 }
 
@@ -231,10 +238,12 @@ chaining_value_of_bytes :: proc "contextless" (bytes: [HASH_SIZE]u8) -> (value: 
 @(private)
 left_size :: proc "contextless" (size: int) -> int {
 	chunks := (size - 1) / CHUNK_SIZE
-	power := 1
+	power  := 1
+
 	for power * 2 <= chunks {
 		power *= 2
 	}
+
 	return power * CHUNK_SIZE
 }
 
@@ -266,12 +275,15 @@ subtree_value :: proc "contextless" (input: []u8, chunk_counter: u64, side_by_si
 @(private)
 subtree_value_of_chunk_values :: #force_inline proc "contextless" (values: [][8]u32) -> [8]u32 {
 	count := len(values)
+
 	for count > 1 {
-		for index in 0 ..< count / 2 {
+		for index in 0..<count / 2 {
 			values[index] = compress_cv(INITIAL_VALUE, parent_block(values[2 * index], values[2 * index + 1]), 0, BLOCK_SIZE, {.Parent})
 		}
+
 		count /= 2
 	}
+
 	return values[0]
 }
 
@@ -279,16 +291,16 @@ subtree_value_of_chunk_values :: #force_inline proc "contextless" (values: [][8]
 // values of its children.
 @(private)
 parent_block :: #force_inline proc "contextless" (left, right: [8]u32) -> (block: [16]u32) {
-	block[0] = left[0]
-	block[1] = left[1]
-	block[2] = left[2]
-	block[3] = left[3]
-	block[4] = left[4]
-	block[5] = left[5]
-	block[6] = left[6]
-	block[7] = left[7]
-	block[8] = right[0]
-	block[9] = right[1]
+	block[0]  = left[0]
+	block[1]  = left[1]
+	block[2]  = left[2]
+	block[3]  = left[3]
+	block[4]  = left[4]
+	block[5]  = left[5]
+	block[6]  = left[6]
+	block[7]  = left[7]
+	block[8]  = right[0]
+	block[9]  = right[1]
 	block[10] = right[2]
 	block[11] = right[3]
 	block[12] = right[4]
@@ -301,16 +313,18 @@ parent_block :: #force_inline proc "contextless" (left, right: [8]u32) -> (block
 // chunk_value gives the chaining value of one chunk of at most CHUNK_SIZE bytes.
 @(private)
 chunk_value :: proc "contextless" (chunk: []u8, chunk_counter: u64, last_flags: Flags) -> [8]u32 #no_bounds_check {
-	value := INITIAL_VALUE
+	value     := INITIAL_VALUE
 	remaining := len(chunk)
-	ptr := raw_data(chunk)
-	flags := Flags{.Chunk_Start}
+	ptr       := raw_data(chunk)
+	flags     := Flags {.Chunk_Start}
+
 	for remaining > BLOCK_SIZE {
 		compress_cv_ptr(&value, ptr, chunk_counter, BLOCK_SIZE, flags)
-		ptr = &ptr[BLOCK_SIZE]
+		ptr        = &ptr[BLOCK_SIZE]
 		remaining -= BLOCK_SIZE
-		flags = {}
+		flags      = {}
 	}
+
 	flags += {.Chunk_End} + last_flags
 	if remaining == BLOCK_SIZE {
 		compress_cv_ptr(&value, ptr, chunk_counter, BLOCK_SIZE, flags)
@@ -328,33 +342,33 @@ chunk_value :: proc "contextless" (chunk: []u8, chunk_counter: u64, last_flags: 
 // without staging a [16]u32 copy on the stack.
 @(private)
 compress_cv_ptr :: proc "contextless" (cv: ^[8]u32, ptr: [^]u8, counter: u64, block_size: u32, flags: Flags) #no_bounds_check {
-	s0 := cv[0]
-	s1 := cv[1]
-	s2 := cv[2]
-	s3 := cv[3]
-	s4 := cv[4]
-	s5 := cv[5]
-	s6 := cv[6]
-	s7 := cv[7]
-	s8 := u32(0x6A09E667)
-	s9 := u32(0xBB67AE85)
+	s0  := cv[0]
+	s1  := cv[1]
+	s2  := cv[2]
+	s3  := cv[3]
+	s4  := cv[4]
+	s5  := cv[5]
+	s6  := cv[6]
+	s7  := cv[7]
+	s8  := u32(0x6A09E667)
+	s9  := u32(0xBB67AE85)
 	s10 := u32(0x3C6EF372)
 	s11 := u32(0xA54FF53A)
 	s12 := u32(counter)
 	s13 := u32(counter >> 32)
 	s14 := block_size
-	s15 := transmute(u32)flags
+	s15 := transmute(u32) flags
 
-	m0 := load_u32_le(ptr, 0)
-	m1 := load_u32_le(ptr, 4)
-	m2 := load_u32_le(ptr, 8)
-	m3 := load_u32_le(ptr, 12)
-	m4 := load_u32_le(ptr, 16)
-	m5 := load_u32_le(ptr, 20)
-	m6 := load_u32_le(ptr, 24)
-	m7 := load_u32_le(ptr, 28)
-	m8 := load_u32_le(ptr, 32)
-	m9 := load_u32_le(ptr, 36)
+	m0  := load_u32_le(ptr, 0)
+	m1  := load_u32_le(ptr, 4)
+	m2  := load_u32_le(ptr, 8)
+	m3  := load_u32_le(ptr, 12)
+	m4  := load_u32_le(ptr, 16)
+	m5  := load_u32_le(ptr, 20)
+	m6  := load_u32_le(ptr, 24)
+	m7  := load_u32_le(ptr, 28)
+	m8  := load_u32_le(ptr, 32)
+	m9  := load_u32_le(ptr, 36)
 	m10 := load_u32_le(ptr, 40)
 	m11 := load_u32_le(ptr, 44)
 	m12 := load_u32_le(ptr, 48)
@@ -363,74 +377,74 @@ compress_cv_ptr :: proc "contextless" (cv: ^[8]u32, ptr: [^]u8, counter: u64, bl
 	m15 := load_u32_le(ptr, 60)
 
 	// Round 0: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m0, m1)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m2, m3)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m0, m1)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m2, m3)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m4, m5)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m6, m7)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m8, m9)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m10, m11)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m12, m13)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m14, m15)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m12, m13)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m14, m15)
 
 	// Round 1: [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m2, m6)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m3, m10)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m2, m6)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m3, m10)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m7, m0)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m4, m13)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m1, m11)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m12, m5)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m9, m14)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m15, m8)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m9, m14)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m15, m8)
 
 	// Round 2: [3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m3, m4)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m10, m12)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m3, m4)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m10, m12)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m13, m2)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m7, m14)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m6, m5)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m9, m0)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m11, m15)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m8, m1)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m11, m15)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m8, m1)
 
 	// Round 3: [10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m10, m7)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m12, m9)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m10, m7)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m12, m9)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m14, m3)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m13, m15)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m4, m0)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m11, m2)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m5, m8)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m1, m6)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m5, m8)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m1, m6)
 
 	// Round 4: [12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m12, m13)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m9, m11)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m12, m13)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m9, m11)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m15, m10)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m14, m8)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m7, m2)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m5, m3)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m0, m1)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m6, m4)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m0, m1)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m6, m4)
 
 	// Round 5: [9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m9, m14)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m11, m5)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m9, m14)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m11, m5)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m8, m12)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m15, m1)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m13, m3)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m0, m10)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m2, m6)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m4, m7)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m2, m6)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m4, m7)
 
 	// Round 6: [11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m11, m15)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m5, m0)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m11, m15)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m5, m0)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m1, m9)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m8, m6)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m14, m10)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m2, m12)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m3, m4)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m7, m13)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m3, m4)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m7, m13)
 
 	cv[0] = s0 ~ s8
 	cv[1] = s1 ~ s9
@@ -447,33 +461,33 @@ compress_cv_ptr :: proc "contextless" (cv: ^[8]u32, ptr: [^]u8, counter: u64, bl
 // indices and register-held state words so the kernel remains 100% scalar.
 @(private)
 compress_cv :: proc "contextless" (value: [8]u32, block: [16]u32, counter: u64, block_size: u32, flags: Flags) -> [8]u32 {
-	s0 := value[0]
-	s1 := value[1]
-	s2 := value[2]
-	s3 := value[3]
-	s4 := value[4]
-	s5 := value[5]
-	s6 := value[6]
-	s7 := value[7]
-	s8 := u32(0x6A09E667)
-	s9 := u32(0xBB67AE85)
+	s0  := value[0]
+	s1  := value[1]
+	s2  := value[2]
+	s3  := value[3]
+	s4  := value[4]
+	s5  := value[5]
+	s6  := value[6]
+	s7  := value[7]
+	s8  := u32(0x6A09E667)
+	s9  := u32(0xBB67AE85)
 	s10 := u32(0x3C6EF372)
 	s11 := u32(0xA54FF53A)
 	s12 := u32(counter)
 	s13 := u32(counter >> 32)
 	s14 := block_size
-	s15 := transmute(u32)flags
+	s15 := transmute(u32) flags
 
-	m0 := block[0]
-	m1 := block[1]
-	m2 := block[2]
-	m3 := block[3]
-	m4 := block[4]
-	m5 := block[5]
-	m6 := block[6]
-	m7 := block[7]
-	m8 := block[8]
-	m9 := block[9]
+	m0  := block[0]
+	m1  := block[1]
+	m2  := block[2]
+	m3  := block[3]
+	m4  := block[4]
+	m5  := block[5]
+	m6  := block[6]
+	m7  := block[7]
+	m8  := block[8]
+	m9  := block[9]
 	m10 := block[10]
 	m11 := block[11]
 	m12 := block[12]
@@ -482,76 +496,76 @@ compress_cv :: proc "contextless" (value: [8]u32, block: [16]u32, counter: u64, 
 	m15 := block[15]
 
 	// Round 0: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m0, m1)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m2, m3)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m0, m1)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m2, m3)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m4, m5)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m6, m7)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m8, m9)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m10, m11)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m12, m13)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m14, m15)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m12, m13)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m14, m15)
 
 	// Round 1: [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m2, m6)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m3, m10)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m2, m6)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m3, m10)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m7, m0)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m4, m13)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m1, m11)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m12, m5)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m9, m14)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m15, m8)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m9, m14)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m15, m8)
 
 	// Round 2: [3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m3, m4)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m10, m12)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m3, m4)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m10, m12)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m13, m2)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m7, m14)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m6, m5)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m9, m0)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m11, m15)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m8, m1)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m11, m15)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m8, m1)
 
 	// Round 3: [10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m10, m7)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m12, m9)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m10, m7)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m12, m9)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m14, m3)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m13, m15)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m4, m0)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m11, m2)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m5, m8)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m1, m6)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m5, m8)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m1, m6)
 
 	// Round 4: [12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m12, m13)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m9, m11)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m12, m13)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m9, m11)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m15, m10)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m14, m8)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m7, m2)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m5, m3)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m0, m1)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m6, m4)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m0, m1)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m6, m4)
 
 	// Round 5: [9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m9, m14)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m11, m5)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m9, m14)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m11, m5)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m8, m12)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m15, m1)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m13, m3)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m0, m10)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m2, m6)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m4, m7)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m2, m6)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m4, m7)
 
 	// Round 6: [11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13]
-	s0, s4, s8, s12 = g(s0, s4, s8, s12, m11, m15)
-	s1, s5, s9, s13 = g(s1, s5, s9, s13, m5, m0)
+	s0, s4, s8, s12  = g(s0, s4, s8, s12, m11, m15)
+	s1, s5, s9, s13  = g(s1, s5, s9, s13, m5, m0)
 	s2, s6, s10, s14 = g(s2, s6, s10, s14, m1, m9)
 	s3, s7, s11, s15 = g(s3, s7, s11, s15, m8, m6)
 	s0, s5, s10, s15 = g(s0, s5, s10, s15, m14, m10)
 	s1, s6, s11, s12 = g(s1, s6, s11, s12, m2, m12)
-	s2, s7, s8, s13 = g(s2, s7, s8, s13, m3, m4)
-	s3, s4, s9, s14 = g(s3, s4, s9, s14, m7, m13)
+	s2, s7, s8, s13  = g(s2, s7, s8, s13, m3, m4)
+	s3, s4, s9, s14  = g(s3, s4, s9, s14, m7, m13)
 
-	return [8]u32{s0 ~ s8, s1 ~ s9, s2 ~ s10, s3 ~ s11, s4 ~ s12, s5 ~ s13, s6 ~ s14, s7 ~ s15}
+	return [8]u32 {s0 ~ s8, s1 ~ s9, s2 ~ s10, s3 ~ s11, s4 ~ s12, s5 ~ s13, s6 ~ s14, s7 ~ s15}
 }
 
 // g is the quarter-round G of the specification on four register-held state

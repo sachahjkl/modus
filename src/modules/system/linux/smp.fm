@@ -114,19 +114,20 @@ guest_smp_prepare :: proc "contextless" (
 		return .Buffer_Too_Small
 	}
 
-	rt.initialized = true
-	rt.vcpu_count = vcpu_count
-	rt.active_vcpu = 0
-	rt.madt_bytes = u32(madt_written)
+	rt.initialized  = true
+	rt.vcpu_count   = vcpu_count
+	rt.active_vcpu  = 0
+	rt.madt_bytes   = u32(madt_written)
 	rt.madt_address = LINUX_MADT_GUEST_ADDRESS
-	rt.image_spec = spec
+	rt.image_spec   = spec
 
-	for cpu in u8(0) ..< vcpu_count {
+	for cpu in u8(0)..<vcpu_count {
 		rt.vcpus[cpu] = {
 			apic_id = cpu,
-			state   = cpu == 0 ? .Ready : .Off,
+			state   = cpu == 0 ? .Ready: .Off,
 		}
 	}
+
 	rt.vcpus[0].registers = bsp_registers
 	return .None
 }
@@ -145,12 +146,12 @@ guest_smp_start_ap :: proc "contextless" (rt: ^Guest_Smp_Runtime, apic_id: u8, e
 	if vcpu.state != .Off {
 		return false
 	}
-	regs := rt.vcpus[0].registers
+	regs    := rt.vcpus[0].registers
 	regs.rip = entry_rip
 	regs.cr3 = cr3
 	regs.rsp = stack_rsp
 	vcpu.registers = regs
-	vcpu.state = .Ready
+	vcpu.state     = .Ready
 	return true
 }
 
@@ -160,11 +161,13 @@ guest_smp_has_other_runnable :: proc "contextless" (rt: ^Guest_Smp_Runtime, excl
 	if rt == nil || !rt.initialized {
 		return false
 	}
-	for cpu in u8(0) ..< rt.vcpu_count {
+
+	for cpu in u8(0)..<rt.vcpu_count {
 		if cpu != exclude_vcpu && rt.vcpus[cpu].state == .Ready {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -174,11 +177,13 @@ guest_smp_first_waiting :: proc "contextless" (rt: ^Guest_Smp_Runtime) -> (index
 	if rt == nil || !rt.initialized {
 		return 0, false
 	}
-	for cpu in u8(0) ..< rt.vcpu_count {
+
+	for cpu in u8(0)..<rt.vcpu_count {
 		if rt.vcpus[cpu].state == .Waiting {
 			return cpu, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -190,13 +195,15 @@ guest_smp_select_next :: proc "contextless" (rt: ^Guest_Smp_Runtime) -> (index: 
 	}
 	count := int(rt.vcpu_count)
 	start := (int(rt.active_vcpu) + 1) % count
-	for offset in 0 ..< count {
+
+	for offset in 0..<count {
 		candidate := (start + offset) % count
 		if rt.vcpus[candidate].state == .Ready {
 			rt.active_vcpu = u8(candidate)
 			return u8(candidate), true
 		}
 	}
+
 	return 0, false
 }
 
@@ -206,12 +213,14 @@ guest_smp_wake_waiting :: proc "contextless" (rt: ^Guest_Smp_Runtime) -> (woken:
 	if rt == nil || !rt.initialized {
 		return 0
 	}
-	for cpu in u8(0) ..< rt.vcpu_count {
+
+	for cpu in u8(0)..<rt.vcpu_count {
 		if rt.vcpus[cpu].state == .Waiting {
 			rt.vcpus[cpu].state = .Ready
 			woken += 1
 		}
 	}
+
 	return woken
 }
 
@@ -221,12 +230,14 @@ guest_smp_has_live_vcpu :: proc "contextless" (rt: ^Guest_Smp_Runtime) -> bool {
 	if rt == nil || !rt.initialized {
 		return false
 	}
-	for cpu in u8(0) ..< rt.vcpu_count {
+
+	for cpu in u8(0)..<rt.vcpu_count {
 		switch rt.vcpus[cpu].state {
 		case .Ready, .Running, .Waiting:
 			return true
 		case .Off, .Halted, .Failed:
 		}
 	}
+
 	return false
 }

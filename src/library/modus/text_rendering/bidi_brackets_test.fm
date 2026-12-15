@@ -13,18 +13,20 @@ levels_of :: proc(t: ^testing.T, text: string) -> (levels: [64]u8) {
 	count, _ := shape_text(t, .Interface, text, placed[:])
 	line_levels: [BIDI_GLYPH_LIMIT]u8
 	scratch: [BIDI_GLYPH_LIMIT]u16
-	_, _ = bidi_levels(transmute([]u8)text, placed[:count], line_levels[:count], scratch[:count])
+	_, _ = bidi_levels(transmute([]u8) text, placed[:count], line_levels[:count], scratch[:count])
+
 	for glyph_placed, index in placed[:count] {
 		if int(glyph_placed.cluster) < len(levels) {
 			levels[glyph_placed.cluster] = line_levels[index]
 		}
 	}
+
 	return levels
 }
 
 @(private = "file")
 append_repeat :: proc(b: ^strings.Builder, s: string, count: int) {
-	for _ in 0 ..< count {
+	for _ in 0..<count {
 		_, _ = strings.builder_write_string(b, s)
 	}
 }
@@ -38,7 +40,7 @@ append_repeat :: proc(b: ^strings.Builder, s: string, count: int) {
 a_pair_of_brackets_takes_the_direction_inside_it :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	fonts := repository_fonts()
+	fonts    := repository_fonts()
 	_, words := outlines_open(t, fonts[:])
 	defer test_slab_free(words)
 	// x space alef ( bet ) a: the bytes 0, 1, 2, 4, 5, 7, 8.
@@ -69,7 +71,7 @@ a_pair_of_brackets_takes_the_direction_inside_it :: proc(t: ^testing.T) {
 a_separator_and_the_space_before_it_take_the_paragraph_level :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	fonts := repository_fonts()
+	fonts    := repository_fonts()
 	_, words := outlines_open(t, fonts[:])
 	defer test_slab_free(words)
 	// a space alef space U+2029 bet space c: bytes 0, 1, 2, 4, 5, 8, 10, 11.
@@ -99,64 +101,70 @@ a_separator_and_the_space_before_it_take_the_paragraph_level :: proc(t: ^testing
 the_bounds_of_the_bracket_pairs :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	fonts := repository_fonts()
+	fonts    := repository_fonts()
 	_, words := outlines_open(t, fonts[:])
 	defer test_slab_free(words)
 	placed: [BIDI_GLYPH_LIMIT]Placed_Glyph
 	levels_at :: proc(t: ^testing.T, text: string, placed: []Placed_Glyph) -> (levels: [BIDI_GLYPH_LIMIT]u8, count: int, rtl: bool) {
 		count, _ = shape_text(t, .Interface, text, placed)
 		scratch: [BIDI_GLYPH_LIMIT]u16
-		_, rtl = bidi_levels(transmute([]u8)text, placed[:count], levels[:count], scratch[:count])
+		_, rtl = bidi_levels(transmute([]u8) text, placed[:count], levels[:count], scratch[:count])
 		return
 	}
 	str_buf: [2048]u8
 	str_arena := memory.arena_make(str_buf[:])
-	for depth in ([2]int{BIDI_BRACKET_STACK_LIMIT, BIDI_BRACKET_STACK_LIMIT + 1}) {
+
+	for depth in ([2]int { BIDI_BRACKET_STACK_LIMIT, BIDI_BRACKET_STACK_LIMIT + 1 }) {
 		memory.arena_clear(&str_arena)
-		b := strings.builder_make(0, memory.arena_allocator(&str_arena))
-		_ = strings.reserve(&b, 1024)
+		b   := strings.builder_make(0, memory.arena_allocator(&str_arena))
+		_    = strings.reserve(&b, 1024)
 		_, _ = strings.builder_write_string(&b, "x א")
 		append_repeat(&b, "(", depth)
 		_, _ = strings.builder_write_string(&b, "ב")
 		append_repeat(&b, ")", depth)
-		_, _ = strings.builder_write_string(&b, "a")
+		_, _  = strings.builder_write_string(&b, "a")
 		text := strings.to_string(&b)
 		levels, count, _ := levels_at(t, text, placed[:])
 		// The last closing bracket is the glyph before a.
 		closing := levels[count - 2]
-		paired := depth <= BIDI_BRACKET_STACK_LIMIT
-		testing.expect(t, closing == (paired ? 1 : 0), "nested bracket stack bound mismatch")
+		paired  := depth <= BIDI_BRACKET_STACK_LIMIT
+		testing.expect(t, closing == (paired ?1: 0), "nested bracket stack bound mismatch")
 	}
-	for pairs in ([3]int{63, 64, (BIDI_GLYPH_LIMIT - 4) / 3}) {
+
+	for pairs in ([3]int { 63, 64, (BIDI_GLYPH_LIMIT - 4) / 3 }) {
 		memory.arena_clear(&str_arena)
-		b := strings.builder_make(0, memory.arena_allocator(&str_arena))
-		_ = strings.reserve(&b, 1024)
+		b   := strings.builder_make(0, memory.arena_allocator(&str_arena))
+		_    = strings.reserve(&b, 1024)
 		_, _ = strings.builder_write_string(&b, "x א")
 		append_repeat(&b, "(ב)", pairs)
-		_, _ = strings.builder_write_string(&b, "a")
+		_, _  = strings.builder_write_string(&b, "a")
 		text := strings.to_string(&b)
 		levels, count, rtl := levels_at(t, text, placed[:])
 		testing.expect(t, count <= BIDI_GLYPH_LIMIT && rtl && levels[count - 2] == 1, "sequential bracket pairs mismatch")
 	}
+
 	classes_buf: [BIDI_GLYPH_LIMIT]Bidi_Class
 	sequence_buf: [BIDI_GLYPH_LIMIT]u16
 	brackets_buf: [BIDI_GLYPH_LIMIT]Placed_Glyph
-	for pairs in ([2]int{BIDI_BRACKET_PAIR_LIMIT - 1, BIDI_BRACKET_PAIR_LIMIT}) {
+
+	for pairs in ([2]int { BIDI_BRACKET_PAIR_LIMIT - 1, BIDI_BRACKET_PAIR_LIMIT }) {
 		memory.arena_clear(&str_arena)
 		b := strings.builder_make(0, memory.arena_allocator(&str_arena))
-		_ = strings.reserve(&b, 1024)
+		_  = strings.reserve(&b, 1024)
 		append_repeat(&b, "()", pairs)
-		text := strings.to_string(&b)
-		count := 2 * pairs
-		classes := classes_buf[:count]
+		text     := strings.to_string(&b)
+		count    := 2 * pairs
+		classes  := classes_buf[:count]
 		sequence := sequence_buf[:count]
 		brackets := brackets_buf[:count]
-		for index in 0 ..< count {
-			classes[index] = .ON
+
+		for index in 0..<count {
+			classes[index]  = .ON
 			sequence[index] = u16(index)
 			brackets[index] = {cluster = u32(index), placement = .Base}
 		}
-		testing.expect(t, count <= BIDI_GLYPH_LIMIT && brackets_resolve(classes, sequence, .R, .R, transmute([]u8)text, brackets), "bracket pair table limit mismatch")
+
+		testing.expect(t, count <= BIDI_GLYPH_LIMIT && brackets_resolve(classes, sequence, .R, .R, transmute([]u8) text, brackets), "bracket pair table limit mismatch")
 	}
 }
 

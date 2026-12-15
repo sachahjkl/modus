@@ -32,14 +32,14 @@ fake_memory_make :: proc(arena: ^memory.Arena, base: u64, size: int) -> ^Fake_Me
 	assert(ok1)
 	bytes, ok2 := memory.arena_allocate_bytes(arena, size)
 	assert(ok2)
-	mem.base = base
+	mem.base  = base
 	mem.bytes = bytes
 	return mem
 }
 
 @(private = "file")
 put :: proc(mem: ^Fake_Memory, address: u64, value: u64, size := 8) {
-	for index in 0 ..< size {
+	for index in 0..<size {
 		mem.bytes[address - mem.base + u64(index)] = u8(value >> uint(8 * index))
 	}
 }
@@ -91,6 +91,7 @@ a_text_that_is_not_a_path_is_refused_with_its_byte :: proc(t: ^testing.T) {
 		{"a.b::c", .Bad_Step, 3},
 		{"a^^^^^^^^^", .Too_Many_Steps, 9},
 	}
+
 	for item in cases {
 		_, problem, at := path_parse(item.text)
 		testing.expect(t, problem == item.problem && at == item.at, "path_parse problem or offset mismatch")
@@ -126,7 +127,8 @@ an_address_is_hexadecimal_or_decimal :: proc(t: ^testing.T) {
 	testing.expect(t, ok && address == 4096)
 	address, ok = address_parse("18446744073709551615")
 	testing.expect(t, ok && address == max(u64))
-	for text in ([]string{"", "0x", "0xZZ", "12a", "0x10000000000000000", "18446744073709551616", "debug_target::rounds", "-1"}) {
+
+	for text in ([]string { "", "0x", "0xZZ", "12a", "0x10000000000000000", "18446744073709551616", "debug_target::rounds", "-1" }) {
 		_, ok = address_parse(text)
 		testing.expect(t, !ok, "invalid address accepted")
 	}
@@ -150,15 +152,15 @@ stack_make :: proc(arena: ^memory.Arena) -> ^Fake_Memory {
 the_frames_follow_the_frame_pointers :: proc(t: ^testing.T) {
 	backing: [4096]u8
 	arena := memory.arena_make(backing[:])
-	mem := stack_make(&arena)
+	mem   := stack_make(&arena)
 	frames: [FRAME_CAPACITY]Frame
 	count := frames_walk(reader_of(mem), 0x40_1000, 0x7010, 0x6FF0, .In_Body, frames[:])
 	testing.expect_value(t, count, 4)
-	testing.expect_value(t, frames[0], Frame{instruction = 0x40_1000, frame_pointer = 0x7010, return_address = 0x40_1100})
-	testing.expect_value(t, frames[1], Frame{instruction = 0x40_1100, frame_pointer = 0x7030, return_address = 0x40_1200})
-	testing.expect_value(t, frames[2], Frame{instruction = 0x40_1200, frame_pointer = 0x7050, return_address = 0x40_1300})
+	testing.expect_value(t, frames[0], Frame {instruction = 0x40_1000, frame_pointer = 0x7010, return_address = 0x40_1100})
+	testing.expect_value(t, frames[1], Frame {instruction = 0x40_1100, frame_pointer = 0x7030, return_address = 0x40_1200})
+	testing.expect_value(t, frames[2], Frame {instruction = 0x40_1200, frame_pointer = 0x7050, return_address = 0x40_1300})
 	// The last frame has the frame pointer 0: the walk ends there.
-	testing.expect_value(t, frames[3], Frame{instruction = 0x40_1300})
+	testing.expect_value(t, frames[3], Frame {instruction = 0x40_1300})
 	// The address that names a frame: the instruction, then the byte
 	// before each return address.
 	testing.expect_value(t, frame_lookup_address(frames[0], 0), u64(0x40_1000))
@@ -169,13 +171,13 @@ the_frames_follow_the_frame_pointers :: proc(t: ^testing.T) {
 at_the_start_of_a_procedure_the_return_address_is_at_the_stack_pointer :: proc(t: ^testing.T) {
 	backing: [4096]u8
 	arena := memory.arena_make(backing[:])
-	mem := stack_make(&arena)
+	mem   := stack_make(&arena)
 	frames: [FRAME_CAPACITY]Frame
 	// Before `push rbp`: the frame pointer is the one of the caller.
 	count := frames_walk(reader_of(mem), 0x40_2000, 0x7010, 0x7008, .At_First_Instruction, frames[:])
 	testing.expect_value(t, count, 5)
-	testing.expect_value(t, frames[0], Frame{instruction = 0x40_2000, frame_pointer = 0x7010, return_address = 0x40_1050})
-	testing.expect_value(t, frames[1], Frame{instruction = 0x40_1050, frame_pointer = 0x7010, return_address = 0x40_1100})
+	testing.expect_value(t, frames[0], Frame {instruction = 0x40_2000, frame_pointer = 0x7010, return_address = 0x40_1050})
+	testing.expect_value(t, frames[1], Frame {instruction = 0x40_1050, frame_pointer = 0x7010, return_address = 0x40_1100})
 	testing.expect_value(t, frames[2].instruction, u64(0x40_1100))
 	// After `push rbp`: the return address is one word higher.
 	count = frames_walk(reader_of(mem), 0x40_2001, 0x7010, 0x7000, .After_Frame_Pointer_Push, frames[:])
@@ -191,12 +193,14 @@ the_walk_of_the_frames_ends :: proc(t: ^testing.T) {
 	backing: [16384]u8
 	arena := memory.arena_make(backing[:])
 	frames: [FRAME_CAPACITY]Frame
+
 	// A frame pointer of 0, one that is not a multiple of 8, one that the
 	// process does not map: the frame of the instruction only.
-	for pointer in ([]u64{0, 0x7011, 0x9000, 0x70F8}) {
+	for pointer in ([]u64 { 0, 0x7011, 0x9000, 0x70F8 }) {
 		count := frames_walk(reader_of(stack_make(&arena)), 0x40_1000, pointer, 0x6FF0, .In_Body, frames[:])
 		testing.expect(t, count == 1, "bad frame pointer must stop at 1 frame")
 	}
+
 	// A frame pointer that is not above the one before it: the return
 	// address of the frame is read, and the walk ends.
 	below := stack_make(&arena)
@@ -225,8 +229,8 @@ Names :: struct {
 
 @(private = "file")
 name_put :: proc(names: ^Names, text: string) -> u32 {
-	offset := u32(len(transmute([]u8)strings.to_string(&names.builder)))
-	{ _, _werr := strings.builder_write_string(&names.builder, text); assert(_werr == .None) }
+	offset := u32(len(transmute([]u8) strings.to_string(&names.builder)))
+	{_, _werr := strings.builder_write_string(&names.builder, text); assert(_werr == .None)}
 	return offset
 }
 
@@ -278,6 +282,7 @@ object_make :: proc(t: ^testing.T, arena: ^memory.Arena) -> []u8 {
 	type :: proc(pool: ^Names, text: string, size: u32, kind: debug_object.Type_Kind, element: u32 = 0, count: u32 = 0, first: u32 = 0) -> debug_object.Type {
 		return {name_offset = name_put(pool, text), name_count = u32(len(text)), size = size, kind = kind, element = element, count = count, first = first}
 	}
+
 	field :: proc(pool: ^Names, text: string, offset: u32, type_index: u32) -> debug_object.Field {
 		return {name_offset = name_put(pool, text), name_count = u32(len(text)), offset = offset, type = type_index}
 	}
@@ -285,46 +290,46 @@ object_make :: proc(t: ^testing.T, arena: ^memory.Arena) -> []u8 {
 	assert(ok_p)
 	procedures[0] = {start = 0x1000, size = 0x40, name_offset = name_put(names, "test::one"), name_count = 9, package_count = 4}
 	procedures[1] = {start = 0x1100, size = 0x20, name_offset = name_put(names, "test::two"), name_count = 9, package_count = 4}
-	files, ok_f := memory.arena_allocate_slice(arena, debug_object.File, 2)
+	files, ok_f  := memory.arena_allocate_slice(arena, debug_object.File, 2)
 	assert(ok_f)
-	files[1] = {path_offset = name_put(names, "processes/test/main.odin"), path_count = len("processes/test/main.odin"), content_hash = {0 = 1}}
+	files[1]     = {path_offset = name_put(names, "processes/test/main.odin"), path_count = len("processes/test/main.odin"), content_hash = {0 = 1}}
 	lines, ok_l := memory.arena_allocate_slice(arena, debug_object.Line, 5)
 	assert(ok_l)
-	lines[0] = {offset = 0x1000, place = debug_object.row_place(1, 10)}
-	lines[1] = {offset = 0x1010, place = debug_object.row_place(1, 11)}
-	lines[2] = {offset = 0x1020, place = debug_object.row_place(1, 10)}
-	lines[3] = {offset = 0x1100, place = debug_object.row_place(1, 20)}
-	lines[4] = {offset = 0x1120}
+	lines[0]     = {offset = 0x1000, place = debug_object.row_place(1, 10)}
+	lines[1]     = {offset = 0x1010, place = debug_object.row_place(1, 11)}
+	lines[2]     = {offset = 0x1020, place = debug_object.row_place(1, 10)}
+	lines[3]     = {offset = 0x1100, place = debug_object.row_place(1, 20)}
+	lines[4]     = {offset = 0x1120}
 	types, ok_t := memory.arena_allocate_slice(arena, debug_object.Type, 19)
 	assert(ok_t)
-	types[TYPE_U64] = type(names, "u64", 8, .Unsigned_Integer)
-	types[TYPE_I32] = type(names, "i32", 4, .Signed_Integer)
+	types[TYPE_U64]  = type(names, "u64", 8, .Unsigned_Integer)
+	types[TYPE_I32]  = type(names, "i32", 4, .Signed_Integer)
 	types[TYPE_BOOL] = type(names, "bool", 1, .Boolean)
-	types[TYPE_F64] = type(names, "f64", 8, .Float)
+	types[TYPE_F64]  = type(names, "f64", 8, .Float)
 	types[TYPE_PAIR_POINTER] = type(names, "", 8, .Pointer, TYPE_PAIR)
-	types[TYPE_PAIR] = type(names, "test::Pair", 16, .Record, 0, 2, 0)
-	types[TYPE_ARRAY] = type(names, "", 32, .Array, TYPE_U64, 4)
-	types[TYPE_PHASE] = type(names, "test::Phase", 1, .Enumeration, TYPE_U8, 2, 0)
-	types[TYPE_U8] = type(names, "u8", 1, .Unsigned_Integer)
-	types[TYPE_STRING] = type(names, "string", 16, .String, 0, 2, 2)
+	types[TYPE_PAIR]         = type(names, "test::Pair", 16, .Record, 0, 2, 0)
+	types[TYPE_ARRAY]        = type(names, "", 32, .Array, TYPE_U64, 4)
+	types[TYPE_PHASE]        = type(names, "test::Phase", 1, .Enumeration, TYPE_U8, 2, 0)
+	types[TYPE_U8]         = type(names, "u8", 1, .Unsigned_Integer)
+	types[TYPE_STRING]     = type(names, "string", 16, .String, 0, 2, 2)
 	types[TYPE_U8_POINTER] = type(names, "", 8, .Pointer, TYPE_U8)
-	types[TYPE_INT] = type(names, "int", 8, .Signed_Integer)
-	types[TYPE_SLICE] = type(names, "", 16, .Slice, TYPE_U64, 2, 4)
+	types[TYPE_INT]        = type(names, "int", 8, .Signed_Integer)
+	types[TYPE_SLICE]      = type(names, "", 16, .Slice, TYPE_U64, 2, 4)
 	types[TYPE_U64_POINTER] = type(names, "", 8, .Pointer, TYPE_U64)
-	types[TYPE_SHAPE] = type(names, "test::Shape", 24, .Record, 0, 2, 6)
-	types[TYPE_PROCEDURE] = type(names, "", 8, .Procedure_Address)
-	types[TYPE_OTHER] = type(names, "odd", 3, .Other)
+	types[TYPE_SHAPE]       = type(names, "test::Shape", 24, .Record, 0, 2, 6)
+	types[TYPE_PROCEDURE]   = type(names, "", 8, .Procedure_Address)
+	types[TYPE_OTHER]       = type(names, "odd", 3, .Other)
 	types[TYPE_RAW_POINTER] = type(names, "", 8, .Pointer)
 	fields, ok_fi := memory.arena_allocate_slice(arena, debug_object.Field, 8)
 	assert(ok_fi)
-	fields[0] = field(names, "first", 0, TYPE_U64)
-	fields[1] = field(names, "next", 8, TYPE_PAIR_POINTER)
-	fields[2] = field(names, "data", 0, TYPE_U8_POINTER)
-	fields[3] = field(names, "len", 8, TYPE_INT)
-	fields[4] = field(names, "data", 0, TYPE_U64_POINTER)
-	fields[5] = field(names, "len", 8, TYPE_INT)
-	fields[6] = field(names, "pair", 0, TYPE_PAIR)
-	fields[7] = field(names, "phase", 16, TYPE_PHASE)
+	fields[0]     = field(names, "first", 0, TYPE_U64)
+	fields[1]     = field(names, "next", 8, TYPE_PAIR_POINTER)
+	fields[2]     = field(names, "data", 0, TYPE_U8_POINTER)
+	fields[3]     = field(names, "len", 8, TYPE_INT)
+	fields[4]     = field(names, "data", 0, TYPE_U64_POINTER)
+	fields[5]     = field(names, "len", 8, TYPE_INT)
+	fields[6]     = field(names, "pair", 0, TYPE_PAIR)
+	fields[7]     = field(names, "phase", 16, TYPE_PHASE)
 	values, ok_v := memory.arena_allocate_slice(arena, debug_object.Enumeration_Value, 2)
 	assert(ok_v)
 	values[0] = {name_offset = name_put(names, "Starting"), name_count = 8}
@@ -337,7 +342,7 @@ object_make :: proc(t: ^testing.T, arena: ^memory.Arena) -> []u8 {
 		types       = types,
 		fields      = fields,
 		values      = values,
-		strings     = transmute([]u8)strings.to_string(&names.builder),
+		strings     = transmute([]u8) strings.to_string(&names.builder),
 	}
 	bytes, ok_b := memory.arena_allocate_bytes(arena, int(debug_object.encoded_size(parts)))
 	assert(ok_b)
@@ -353,9 +358,11 @@ values_make :: proc(arena: ^memory.Arena) -> ^Fake_Memory {
 	put(mem, 0x1_0000, 7) // Pair A: first.
 	put(mem, 0x1_0008, 0x1_0010) // Pair A: next, the address of Pair B.
 	put(mem, 0x1_0010, 9) // Pair B: first; its next is 0.
-	for index in 0 ..< u64(4) {
+
+	for index in 0..<u64(4) {
 		put(mem, 0x1_0020 + index * 8, (index + 1) * 10) // The array.
 	}
+
 	put(mem, 0x1_0040, 0x1_0060) // The string: its address and its count.
 	put(mem, 0x1_0048, 5)
 	put(mem, 0x1_0050, 0x1_0020) // The slice: three elements of the array.
@@ -380,7 +387,7 @@ at :: proc(type_index: u32, address: u64) -> Located {
 text_of :: proc(arena: ^memory.Arena, ctx: ^Value_Context, located: Located) -> string {
 	buf, ok := memory.arena_allocate_bytes(arena, 256)
 	assert(ok)
-	writer := sentence.Writer{buffer = buf}
+	writer := sentence.Writer {buffer = buf}
 	value_write(&writer, ctx, located)
 	return sentence.written(&writer)
 }
@@ -396,7 +403,7 @@ name_the_second_pair :: proc "contextless" (state: rawptr, writer: ^sentence.Wri
 a_value_is_written_by_the_kind_of_its_type :: proc(t: ^testing.T) {
 	backing: [32768]u8
 	arena := memory.arena_make(backing[:])
-	ctx := Value_Context{object = object_make(t, &arena), reader = reader_of(values_make(&arena))}
+	ctx   := Value_Context {object = object_make(t, &arena), reader = reader_of(values_make(&arena))}
 	testing.expect_value(t, text_of(&arena, &ctx, at(TYPE_U64, 0x1_0000)), "7")
 	testing.expect_value(t, text_of(&arena, &ctx, at(TYPE_I32, 0x1_0090)), "-5")
 	testing.expect_value(t, text_of(&arena, &ctx, at(TYPE_BOOL, 0x1_0094)), "true")
@@ -418,7 +425,7 @@ a_value_is_written_by_the_kind_of_its_type :: proc(t: ^testing.T) {
 	testing.expect_value(t, text_of(&arena, &ctx, at(TYPE_U64, 0x9_0000)), "not readable")
 	testing.expect_value(t, text_of(&arena, &ctx, at(TYPE_PAIR, 0x9_0000)), "{first = not readable, next = not readable}")
 	// A value in a register: its low bytes.
-	in_register := Located{type = TYPE_U64}
+	in_register         := Located {type = TYPE_U64}
 	in_register.bytes[0] = 42
 	testing.expect_value(t, text_of(&arena, &ctx, in_register), "42")
 	// A pointer with the name of what it points to.
@@ -430,12 +437,12 @@ a_value_is_written_by_the_kind_of_its_type :: proc(t: ^testing.T) {
 @(test)
 a_type_has_its_name_or_its_form :: proc(t: ^testing.T) {
 	backing: [16384]u8
-	arena := memory.arena_make(backing[:])
+	arena  := memory.arena_make(backing[:])
 	object := object_make(t, &arena)
 	name_of :: proc(arena: ^memory.Arena, object: []u8, type_index: u32) -> string {
 		buf, ok := memory.arena_allocate_bytes(arena, 64)
 		assert(ok)
-		writer := sentence.Writer{buffer = buf}
+		writer := sentence.Writer {buffer = buf}
 		type_name_write(&writer, object, type_index)
 		return sentence.written(&writer)
 	}
@@ -452,7 +459,7 @@ a_type_has_its_name_or_its_form :: proc(t: ^testing.T) {
 a_path_leads_from_a_value_to_one_of_its_parts :: proc(t: ^testing.T) {
 	backing: [32768]u8
 	arena := memory.arena_make(backing[:])
-	ctx := Value_Context{object = object_make(t, &arena), reader = reader_of(values_make(&arena))}
+	ctx   := Value_Context {object = object_make(t, &arena), reader = reader_of(values_make(&arena))}
 	resolve :: proc(ctx: ^Value_Context, start: Located, text: string) -> (Located, Resolve_Problem, int) {
 		path, problem, _ := path_parse(text)
 		if problem != .None {
@@ -507,7 +514,7 @@ a_path_leads_from_a_value_to_one_of_its_parts :: proc(t: ^testing.T) {
 a_value_gives_its_parts_one_by_one :: proc(t: ^testing.T) {
 	backing: [16384]u8
 	arena := memory.arena_make(backing[:])
-	ctx := Value_Context{object = object_make(t, &arena), reader = reader_of(values_make(&arena))}
+	ctx   := Value_Context {object = object_make(t, &arena), reader = reader_of(values_make(&arena))}
 	buffer: [16]u8
 	// The fields of a record, by their names.
 	part, name, found := value_part(&ctx, at(TYPE_PAIR, 0x1_0000), 0, buffer[:])
@@ -537,8 +544,8 @@ a_value_gives_its_parts_one_by_one :: proc(t: ^testing.T) {
 @(test)
 a_procedure_and_a_line_are_found_in_the_tables :: proc(t: ^testing.T) {
 	backing: [16384]u8
-	arena := memory.arena_make(backing[:])
-	object := object_make(t, &arena)
+	arena         := memory.arena_make(backing[:])
+	object        := object_make(t, &arena)
 	offset, found := procedure_start_by_name(object, "test::two")
 	testing.expect(t, found && offset == 0x1100)
 	_, found = procedure_start_by_name(object, "test::three")
@@ -564,44 +571,44 @@ a_procedure_and_a_line_are_found_in_the_tables :: proc(t: ^testing.T) {
 
 @(test)
 a_variable_is_located_by_the_registers_of_its_frame :: proc(t: ^testing.T) {
-	innermost := Frame_Registers{innermost = true, frame_pointer = 0x7010}
+	innermost := Frame_Registers {innermost = true, frame_pointer = 0x7010}
 	innermost.registers[debug_object.FRAME_POINTER_REGISTER] = 0x7010
 	innermost.registers[debug_object.STACK_POINTER_REGISTER] = 0x6FF0
 	innermost.registers[5] = 42
 	innermost.registers[0] = 0x1_0000
-	caller := Frame_Registers{frame_pointer = 0x7030}
+	caller := Frame_Registers {frame_pointer = 0x7030}
 	caller.registers = innermost.registers
 
-	on_the_frame := debug_object.Variable_Description{type = TYPE_U64, location = .Frame_Pointer_Offset, register = debug_object.FRAME_POINTER_REGISTER, offset = -16}
+	on_the_frame     := debug_object.Variable_Description {type = TYPE_U64, location = .Frame_Pointer_Offset, register = debug_object.FRAME_POINTER_REGISTER, offset = -16}
 	located, verdict := variable_locate(on_the_frame, innermost)
 	testing.expect(t, verdict == .Readable && located.in_memory && located.address == 0x7000 && located.type == TYPE_U64)
 	// In the frame of a caller, the frame pointer of that frame.
 	located, verdict = variable_locate(on_the_frame, caller)
 	testing.expect(t, verdict == .Readable && located.address == 0x7020)
 
-	on_the_stack := debug_object.Variable_Description{location = .Stack_Pointer_Offset, register = debug_object.STACK_POINTER_REGISTER, offset = 8}
+	on_the_stack    := debug_object.Variable_Description {location = .Stack_Pointer_Offset, register = debug_object.STACK_POINTER_REGISTER, offset = 8}
 	located, verdict = variable_locate(on_the_stack, innermost)
 	testing.expect(t, verdict == .Readable && located.address == 0x6FF8)
 	_, verdict = variable_locate(on_the_stack, caller)
 	testing.expect_value(t, verdict, Location_Verdict.Not_Readable_In_This_Frame)
 
-	in_a_register := debug_object.Variable_Description{location = .Register, register = 5}
+	in_a_register   := debug_object.Variable_Description {location = .Register, register = 5}
 	located, verdict = variable_locate(in_a_register, innermost)
 	testing.expect(t, verdict == .Readable && !located.in_memory && located.bytes[0] == 42)
 	_, verdict = variable_locate(in_a_register, caller)
 	testing.expect_value(t, verdict, Location_Verdict.Not_Readable_In_This_Frame)
 
-	from_a_register := debug_object.Variable_Description{location = .Register_Offset, register = 0, offset = 24}
+	from_a_register := debug_object.Variable_Description {location = .Register_Offset, register = 0, offset = 24}
 	located, verdict = variable_locate(from_a_register, innermost)
 	testing.expect(t, verdict == .Readable && located.address == 0x1_0018)
 	_, verdict = variable_locate(from_a_register, caller)
 	testing.expect_value(t, verdict, Location_Verdict.Not_Readable_In_This_Frame)
 	// From the frame pointer, by the general form: known in each frame.
-	from_the_frame_pointer := debug_object.Variable_Description{location = .Register_Offset, register = debug_object.FRAME_POINTER_REGISTER, offset = 8}
-	located, verdict = variable_locate(from_the_frame_pointer, caller)
+	from_the_frame_pointer := debug_object.Variable_Description {location = .Register_Offset, register = debug_object.FRAME_POINTER_REGISTER, offset = 8}
+	located, verdict        = variable_locate(from_the_frame_pointer, caller)
 	testing.expect(t, verdict == .Readable && located.address == 0x7038)
 
-	_, verdict = variable_locate(debug_object.Variable_Description{location = .Not_Readable}, innermost)
+	_, verdict = variable_locate(debug_object.Variable_Description {location = .Not_Readable}, innermost)
 	testing.expect_value(t, verdict, Location_Verdict.Not_Readable)
 }
 

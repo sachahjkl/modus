@@ -23,10 +23,10 @@ gc_batch :: #import "internal:storage/group_commit"
 // pass bypasses staging completely.
 
 Group_Participant :: struct {
-	connection:        ^system.Connection,
-	command:           ring.Record,
-	completion:        ring.Record,
-	pending:           ^Pending_Object,
+	connection: ^system.Connection,
+	command:    ring.Record,
+	completion: ring.Record,
+	pending:    ^Pending_Object,
 	has_range_measure: bool,
 	range_measure:     Commit_Measure,
 	range_result:      ^Commit_Measure,
@@ -63,7 +63,8 @@ groupable_export_count: int
 group_exports_init :: proc "contextless" (file: []u8) {
 	groupable_export_count = 0
 	total := module.count(file, .Functions)
-	for idx in 0 ..< total {
+
+	for idx in 0..<total {
 		fn := module.function(file, u32(idx)) or {
 			continue
 		}
@@ -79,11 +80,12 @@ group_exports_init :: proc "contextless" (file: []u8) {
 }
 
 group_export_is_groupable :: proc "contextless" (kind: u32) -> bool {
-	for i in 0 ..< groupable_export_count {
+	for i in 0..<groupable_export_count {
 		if groupable_export_indices[i] == kind {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -124,7 +126,7 @@ group_flush_if_conflict :: proc "contextless" (store_name: string) {
 //   - outcome != .Succeeded (and !retry_solo): a count-tree read failed before
 //     staging; plan was dropped and error holds the refusal.
 group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> (staged: bool, retry_solo: bool, outcome: call_outcome.Call_Outcome) {
-	hash_count := plan.reclaiming ? 0 : plan.entry_count
+	hash_count := plan.reclaiming ?0: plan.entry_count
 	decision := gc_batch.batch_can_stage(
 		&group_batch,
 		plan.store_index,
@@ -146,10 +148,11 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 	// Compute per-store shared_change now while the pre-batch count tree is
 	// active, matching solo plan_commit.
 	shared_change: i64
+
 	for at in plan.delta_places[:plan.delta_count] {
 		number := plan.delta_blocks[at]
 		before := i64(storage_mount.block_count(&opened, number))
-		after := before + i64(plan.delta_values[at])
+		after  := before + i64(plan.delta_values[at])
 		if !outside_block(number) {
 			if before < 2 && after >= 2 {
 				shared_change += 1
@@ -158,6 +161,7 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 			}
 		}
 	}
+
 	switch opened.counts.failure {
 	case .Good:
 	case .Device:
@@ -168,16 +172,17 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 		return false, false, refuse(error, .Data_Damaged, .Damaged, .Counts)
 	}
 
-	for i in 0 ..< plan.write_count {
+	for i in 0..<plan.write_count {
 		w := plan.writes[i]
 		stage_writes_scratch[i] = {
-			number         = w.number,
-			bytes          = w.bytes,
+			number = w.number,
+			bytes  = w.bytes,
 			encrypted_data = w.encrypted_data,
 			data_check     = w.data_check,
 		}
 	}
-	for i in 0 ..< plan.delta_count {
+
+	for i in 0..<plan.delta_count {
 		place := plan.delta_places[i]
 		stage_deltas_scratch[i] = {
 			number = plan.delta_blocks[place],
@@ -185,24 +190,26 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 			owner  = u16(plan.store_index + 1),
 		}
 	}
-	for i in 0 ..< later_count {
+
+	for i in 0..<later_count {
 		stage_later_scratch[i] = {
 			pointer = later[i].pointer,
 			bytes   = later[i].bytes,
 		}
 	}
-	for i in 0 ..< hash_count {
+
+	for i in 0..<hash_count {
 		stage_hash_before[i] = plan.entries[i].before
-		stage_hash_entry[i] = plan.entries[i].entry
-		stage_hash_gone[i] = plan.entries[i].gone
+		stage_hash_entry[i]  = plan.entries[i].entry
+		stage_hash_gone[i]   = plan.entries[i].gone
 	}
 
 	store_name := plan_store_name()
 	input := gc_batch.Store_Input {
-		used_change      = plan.used_change,
-		store_index      = plan.store_index,
-		cell             = plan_cell()^,
-		store_block      = plan.store_block,
+		used_change = plan.used_change,
+		store_index = plan.store_index,
+		cell        = plan_cell()^,
+		store_block = plan.store_block,
 		versions_change  = plan.versions_change,
 		shared_change    = shared_change,
 		dropped_versions = plan.dropped_versions,
@@ -210,7 +217,7 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 		dead_blocks      = plan.dead_blocks,
 		encrypted        = plan.encrypted,
 		owner_slot       = plan.owner_slot,
-		store_keys       = plan.encrypted ? &plan.store_keys : nil,
+		store_keys       = plan.encrypted ? & plan.store_keys: nil,
 		store_name       = store_name,
 		hidden_hash      = writable_tree_share_open(store_name),
 	}
@@ -235,18 +242,19 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 	// Ownership of plan.taken moved to group_batch.taken; clear plan state and
 	// volatile-zero plan.store_keys immediately before the next store plans.
 	plan.taken_count = 0
-	later_count = 0
+	later_count      = 0
 	plan_crypto_end()
 	group_participants[slot] = {}
-	group_last_staged_slot = slot
-	group_call_staged = true
+	group_last_staged_slot   = slot
+	group_call_staged        = true
 	return true, false, .Succeeded
 }
 
 @(private = "file")
 group_fail_all :: proc "contextless" (outcome: call_outcome.Call_Outcome, err: errors.Error_Record) {
 	count := group_batch.store_count
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		p := &group_participants[i]
 		if p.pending != nil && storage_status.commit_refusal_drops_pending(outcome) {
 			pending_drop(p.pending)
@@ -257,6 +265,7 @@ group_fail_all :: proc "contextless" (outcome: call_outcome.Call_Outcome, err: e
 		}
 		p^ = {}
 	}
+
 	gc_batch.batch_abort(&group_batch, nil, nil)
 	group_last_staged_slot = -1
 }
@@ -270,22 +279,24 @@ group_replay_solo :: proc "contextless" () {
 	count := group_batch.store_count
 	saved_connections: [gc_batch.STORE_CAPACITY]^system.Connection
 	saved_commands: [gc_batch.STORE_CAPACITY]ring.Record
-	for i in 0 ..< count {
-		saved_connections[i] = group_participants[i].connection
-		saved_commands[i] = group_participants[i].command
+
+	for i in 0..<count {
+		saved_connections[i]  = group_participants[i].connection
+		saved_commands[i]     = group_participants[i].command
 		group_participants[i] = {}
 	}
+
 	gc_batch.batch_abort(&group_batch, nil, nil)
 	group_last_staged_slot = -1
-	group_flush_active = false
+	group_flush_active     = false
 
-	prev_allowed := group_call_allowed
-	group_call_allowed = false
-	group_call_staged = false
+	prev_allowed         := group_call_allowed
+	group_call_allowed    = false
+	group_call_staged     = false
 	group_call_retry_solo = false
 	defer group_call_allowed = prev_allowed
 
-	for i in 0 ..< count {
+	for i in 0..<count {
 		conn := saved_connections[i]
 		if conn == nil {
 			continue
@@ -306,12 +317,12 @@ group_flush :: proc "contextless" () {
 	defer group_flush_active = false
 
 	plan_reset(-1)
-	plan.release_damaged = group_batch.release_damaged
-	plan.dead_blocks = group_batch.dead_blocks
+	plan.release_damaged  = group_batch.release_damaged
+	plan.dead_blocks      = group_batch.dead_blocks
 	plan.dropped_versions = group_batch.dropped_versions
 
 	// Populate plan.writes from already-sealed/encrypted group staging blocks.
-	for i in 0 ..< group_batch.write_count {
+	for i in 0..<group_batch.write_count {
 		w := group_batch.writes[i]
 		plan.writes[plan.write_count] = {number = w.number, bytes = &group_batch.blocks[w.block_index]}
 		plan.write_count += 1
@@ -319,7 +330,7 @@ group_flush :: proc "contextless" () {
 
 	// Replay every store's block deltas into plan.delta_* (owner_after reads
 	// per-block owners from group_batch during group_flush_active).
-	for i in 0 ..< group_batch.delta_count {
+	for i in 0..<group_batch.delta_count {
 		d := group_batch.deltas[i]
 		delta_add(d.number, i64(d.change))
 	}
@@ -345,7 +356,8 @@ group_flush :: proc "contextless" () {
 	// Merge all staged Store_Entry cells per touched Store_Table_Page and
 	// allocate one block per distinct touched page.
 	gc_batch.batch_merge_store_pages(&group_batch, root.store_page_count, opened.store_pages[:])
-	for p in 0 ..< group_batch.page_count {
+
+	for p in 0..<group_batch.page_count {
 		page_index := group_batch.page_indices[p]
 		if plan.write_count >= len(plan.writes) || plan.taken_count >= len(plan.taken) {
 			plan_drop()
@@ -378,7 +390,7 @@ group_flush :: proc "contextless" () {
 		plan.writes[plan.write_count] = {number = number, bytes = bytes}
 		plan.write_count += 1
 		plan.next.store_pages[page_index] = {block = number, check = check_of(bytes[:])}
-		plan.next.store_page_count = max(plan.next.store_page_count, u64(page_index + 1))
+		plan.next.store_page_count        = max(plan.next.store_page_count, u64(page_index + 1))
 	}
 
 	if refusal, refused := count_pages_make(&flush_err); refused {
@@ -392,7 +404,7 @@ group_flush :: proc "contextless" () {
 		return
 	}
 
-	total_writes := plan.write_count
+	total_writes   := plan.write_count
 	place, written := plan_write_with_root(&flush_err)
 	if written != .Succeeded {
 		// plan_write_with_root already called plan_drop() for page/count
@@ -408,20 +420,22 @@ group_flush :: proc "contextless" () {
 			principal_blocks_apply(u64(slot), change)
 		}
 	}
-	root = plan.next
+
+	root       = plan.next
 	root_place = place
-	commits += 1
-	for p in 0 ..< group_batch.page_count {
+	commits   += 1
+
+	for p in 0..<group_batch.page_count {
 		opened.store_pages[group_batch.page_indices[p]] = group_batch.pages[p]
 	}
 
-	for i in 0 ..< group_batch.store_count {
+	for i in 0..<group_batch.store_count {
 		s := &group_batch.stores[i]
-		store_blocks[s.store_index] = storage_mount.store_head_of(&s.store_block)
+		store_blocks[s.store_index]        = storage_mount.store_head_of(&s.store_block)
 		opened.store_owners[s.store_index] = s.store_block.owner
 		opened.store_versions[s.store_index] = u64(max(i64(opened.store_versions[s.store_index]) + s.versions_change, 0))
 		if s.dropped_versions != 0 {
-			system.log_fact(.Warning, Versions_Dropped_At_Commit{generation = root.generation, dropped = s.dropped_versions, store = store_field(store_name_of(s.store_index))})
+			system.log_fact(.Warning, Versions_Dropped_At_Commit {generation = root.generation, dropped = s.dropped_versions, store = store_field(store_name_of(s.store_index))})
 		}
 		opened.store_shared[s.store_index] = u64(max(i64(opened.store_shared[s.store_index]) + s.shared_change, 0))
 		if s.encrypted {
@@ -435,20 +449,21 @@ group_flush :: proc "contextless" () {
 			limit_reached[s.store_index] = true
 			name := gc_batch.store_name_of(s)
 			if s.at_limit_thinned == 1 {
-				system.log_fact(.Info, Store_At_Limit_Thinned_One_Version{limit = blocks_field(s.store_limit), generation = root.generation, store = store_field(name)})
+				system.log_fact(.Info, Store_At_Limit_Thinned_One_Version {limit = blocks_field(s.store_limit), generation = root.generation, store = store_field(name)})
 			} else {
-				system.log_fact(.Info, Store_At_Limit_Thinned_Versions{limit = blocks_field(s.store_limit), generation = root.generation, thinned = s.at_limit_thinned, store = store_field(name)})
+				system.log_fact(.Info, Store_At_Limit_Thinned_Versions {limit = blocks_field(s.store_limit), generation = root.generation, thinned = s.at_limit_thinned, store = store_field(name)})
 			}
 		}
 	}
 
 	count_pages_install()
 
-	for i in 0 ..< group_batch.hash_entry_count {
+	for i in 0..<group_batch.hash_entry_count {
 		item := &group_batch.hash_entries[i]
 		storage_mount.hash_index_entry_change(&opened, item.before, item.entry, item.gone, item.hidden)
 	}
-	for i in 0 ..< group_batch.later_count {
+
+	for i in 0..<group_batch.later_count {
 		item := group_batch.later[i]
 		cache_put(item.pointer, &group_batch.blocks[item.block_index], item.store_index, item.owner_slot)
 	}
@@ -460,28 +475,30 @@ group_flush :: proc "contextless" () {
 	if group_batch.store_count > 1 {
 		group_commit_batches += 1
 		group_commit_members += u64(group_batch.store_count)
-		system.log_fact(.Info, Group_Commit_Batch{generation = root.generation, stores = u64(group_batch.store_count), blocks = u64(total_writes)})
+		system.log_fact(.Info, Group_Commit_Batch {generation = root.generation, stores = u64(group_batch.store_count), blocks = u64(total_writes)})
 	}
 
 	count := group_batch.store_count
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		p := &group_participants[i]
 		if p.pending != nil {
 			pending_drop(p.pending)
 		}
 		if p.has_range_measure {
-			p.range_measure.generation = i64(root.generation)
+			p.range_measure.generation   = i64(root.generation)
 			p.range_measure.milliseconds = i64(system.time() - p.range_start)
 			if p.range_result != nil {
 				p.range_result^ = p.range_measure
 			}
-			system.log_fact(.Info, Ranges_Committed{generation = root.generation, changed = u64(p.range_measure.changed), object_blocks = u64(p.range_measure.object_blocks), hashed_blocks = u64(p.range_measure.hashed_blocks), hashed_nodes = u64(p.range_measure.hashed_nodes), written = u64(p.range_measure.written), held = blocks_field(u64(p.range_measure.held_blocks)), elapsed = milliseconds_field(u64(p.range_measure.milliseconds))}, kept_text(&p.range_name))
+			system.log_fact(.Info, Ranges_Committed {generation = root.generation, changed = u64(p.range_measure.changed), object_blocks = u64(p.range_measure.object_blocks), hashed_blocks = u64(p.range_measure.hashed_blocks), hashed_nodes = u64(p.range_measure.hashed_nodes), written = u64(p.range_measure.written), held = blocks_field(u64(p.range_measure.held_blocks)), elapsed = milliseconds_field(u64(p.range_measure.milliseconds))}, kept_text(&p.range_name))
 		}
 		if p.connection != nil {
 			_ = system.send(&p.connection.calls.completions, p.completion)
 		}
 		p^ = {}
 	}
+
 	gc_batch.batch_reset(&group_batch)
 	group_last_staged_slot = -1
 }
@@ -491,16 +508,19 @@ group_flush :: proc "contextless" () {
 @(private = "file")
 active_queued_connections :: proc "contextless" () -> int {
 	active := 0
+
 	for &connection in service.connections {
 		if connection.calls.head != nil && ring.count(&connection.calls.commands) > 0 {
 			active += 1
 		}
 	}
+
 	for &item in shares {
 		if item.connection.calls.head != nil && ring.count(&item.connection.calls.commands) > 0 {
 			active += 1
 		}
 	}
+
 	return active
 }
 
@@ -515,10 +535,10 @@ storage_serve_one :: proc "contextless" (connection: ^system.Connection, command
 		return
 	}
 
-	group_call_allowed = true
-	group_call_staged = false
+	group_call_allowed    = true
+	group_call_staged     = false
 	group_call_retry_solo = false
-	completion := system.connection_call_execute(&service, connection, command)
+	completion        := system.connection_call_execute(&service, connection, command)
 	group_call_allowed = false
 
 	if group_call_retry_solo {
@@ -533,7 +553,7 @@ storage_serve_one :: proc "contextless" (connection: ^system.Connection, command
 		group_call_staged = false
 		p := &group_participants[group_last_staged_slot]
 		p.connection = connection
-		p.command = command
+		p.command    = command
 		p.completion = completion
 		if group_batch.store_count >= gc_batch.STORE_CAPACITY {
 			group_flush()
@@ -550,13 +570,15 @@ storage_serve_one :: proc "contextless" (connection: ^system.Connection, command
 // single-connection passes.
 storage_serve_pass :: proc "contextless" () -> (calls: int) {
 	system.service_control_run(&service)
-	for _ in 0 ..< ring.CAPACITY {
+
+	for _ in 0..<ring.CAPACITY {
 		active := active_queued_connections()
 		if active == 0 {
 			break
 		}
 		allow_group := active >= 2
 		sweep_calls := 0
+
 		for &connection in service.connections {
 			if connection.calls.head == nil {
 				continue
@@ -574,6 +596,7 @@ storage_serve_pass :: proc "contextless" () -> (calls: int) {
 			storage_serve_one(&connection, command, allow_group)
 			sweep_calls += 1
 		}
+
 		for &item in shares {
 			if item.connection.calls.head == nil {
 				continue
@@ -584,6 +607,7 @@ storage_serve_pass :: proc "contextless" () -> (calls: int) {
 			storage_serve_one(&item.connection, command, allow_group)
 			sweep_calls += 1
 		}
+
 		if group_batch.store_count > 0 {
 			group_flush()
 		}
@@ -592,5 +616,6 @@ storage_serve_pass :: proc "contextless" () -> (calls: int) {
 			break
 		}
 	}
+
 	return calls
 }

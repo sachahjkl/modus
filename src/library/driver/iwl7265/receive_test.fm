@@ -14,9 +14,9 @@ receive_checks_memory_before_registers :: proc(t: ^testing.T) {
 	size :: RECEIVE_PAGES * 4096
 	storage: [size + 4095]u8
 	address := (uintptr(&storage[0]) + 4095) &~ uintptr(4095)
-	dma := driver_harness.Dma_Memory{virt = address, phys = 0x1000, size = size}
-	first := (^u32)(address)
-	first^ = 0xdead_beef
+	dma     := driver_harness.Dma_Memory {virt = address, phys = 0x1000, size = size}
+	first   := (^u32)(address)
+	first^   = 0xdead_beef
 	cases := driver_harness.Dma_Memory.[
 		{},
 		{0, 0x1000, size},
@@ -29,11 +29,13 @@ receive_checks_memory_before_registers :: proc(t: ^testing.T) {
 		{address, (1 << 36) - size + 4096, size},
 		{address, max(u64) - 4095, size},
 	]
+
 	for bad in cases {
 		testing.expect(t, receive_start(io, bad) == .Bad_Dma)
 		testing.expect(t, receive_alive(bad) == .Bad_Dma)
 	}
-	missing := io
+
+	missing     := io
 	missing.user = nil
 	testing.expect(t, receive_start(missing, dma) == .Registers_Unavailable)
 	missing = io
@@ -49,10 +51,12 @@ receive_polls_the_first_closed_buffer :: proc(t: ^testing.T) {
 	size :: RECEIVE_PAGES * 4096
 	storage: [size + 4095]u8
 	address := (uintptr(&storage[0]) + 4095) &~ uintptr(4095)
-	dma := driver_harness.Dma_Memory{virt = address, phys = (1 << 36) - size, size = size}
+	dma     := driver_harness.Dma_Memory {virt = address, phys = (1 << 36) - size, size = size}
+
 	for &byte in storage {
 		byte = 0xff
 	}
+
 	testing.expect(t, receive_start(io, dma) == .None)
 	expected := ([2]u64).[
 		{0x1c00, 0}, {0x1c08, 0}, {0x1c10, 0}, {0x1bcc, 0}, {0x1bc8, 0},
@@ -60,22 +64,25 @@ receive_polls_the_first_closed_buffer :: proc(t: ^testing.T) {
 		{0x1c00, 0x8050_1114}, {0x1bc8, 24},
 	]
 	testing.expect(t, injector.trace_count == len(expected))
+
 	for pair, index in expected {
 		entry := injector.trace[index]
 		testing.expect(t, entry.is_write && entry.width_bytes == 4 && entry.offset == pair[0] && entry.value == pair[1])
 	}
 
 	// Follow the programmed bus addresses as the device does.
-	ring, ring_ok := driver_harness.dma_phys_to_virt(dma, injector.trace[5].value << 8, 128)
+	ring, ring_ok     := driver_harness.dma_phys_to_virt(dma, injector.trace[5].value << 8, 128)
 	status, status_ok := driver_harness.dma_phys_to_virt(dma, injector.trace[6].value << 4, 8)
 	testing.expect(t, ring_ok && status_ok)
 	if !ring_ok || !status_ok {
 		return
 	}
 	descriptors := ([^]u32)(ring)
-	for index in 0 ..< 32 {
+
+	for index in 0..<32 {
 		testing.expect(t, u64(descriptors[index]) << 8 == dma.phys + u64(index + 1) * 4096)
 	}
+
 	buffer, ok := driver_harness.dma_phys_to_virt(dma, u64(descriptors[0]) << 8, 4096)
 	testing.expect(t, ok)
 	if !ok {
@@ -92,26 +99,33 @@ receive_polls_the_first_closed_buffer :: proc(t: ^testing.T) {
 	testing.expect(t, receive_alive(dma) == .Bad_Completion)
 	closed^ = 0xffff
 	testing.expect(t, receive_alive(dma) == .Bad_Completion)
-	closed^ = 1
+	closed^  = 1
 	lengths := u32.[0, 4, 71, 73, 120, 0x3fff, 0x4048, 0x10048, 0x5555_0000, max(u32)]
+
 	for length in lengths {
 		packet[0] = length
 		testing.expect(t, receive_alive(dma) == .Bad_Packet)
 	}
+
 	packet[0] = 72
-	headers := u32.[1, 0x8000_0002, 0x8000_0101, max(u32)]
+	headers  := u32.[1, 0x8000_0002, 0x8000_0101, max(u32)]
+
 	for header in headers {
 		packet[1] = header
 		testing.expect(t, receive_alive(dma) == .Bad_Packet)
 	}
+
 	packet[1] = 0x8000_0001
 	packet[5] = 0x0900
-	results := u32.[0, 0xdead, 0xcafe_0000, max(u32)]
+	results  := u32.[0, 0xdead, 0xcafe_0000, max(u32)]
+
 	for result in results {
 		packet[2] = result
 		testing.expect(t, receive_alive(dma) == .Firmware_Error)
 	}
+
 	packet[2] = 0xcafe
+
 	// Reject WoWLAN, swapped bytes and nonzero subtypes for both stages.
 	for pair in (u32.[0, 1, 9, 0x0500, 0x0101, 0x0901, 0x01ff, 0x09ff, 0xff00, 0xffff]) {
 		packet[5] = pair
@@ -119,13 +133,14 @@ receive_polls_the_first_closed_buffer :: proc(t: ^testing.T) {
 		testing.expect(t, receive_alive(dma, .Runtime) == .Firmware_Error)
 		testing.expect(t, packet[5] == pair && closed^ == 1)
 	}
+
 	packet[5] = 0x0100
 	testing.expect(t, receive_alive(dma, .Init) == .Firmware_Error)
 	testing.expect(t, receive_alive(dma, .Runtime) == .None)
 	packet[5] = 0x0900
 	testing.expect(t, receive_alive(dma, .Runtime) == .Firmware_Error)
 	testing.expect(t, receive_alive(dma) == .None)
-	closed^ = 8
+	closed^    = 8
 	packet[0] |= 0xe000_0000
 	testing.expect(t, receive_alive(dma) == .None)
 	testing.expect(t, receive_start(io, dma) == .None)
@@ -141,12 +156,13 @@ receive_drains_packed_pages_and_wraps :: proc(t: ^testing.T) {
 	size :: RECEIVE_PAGES * 4096
 	storage: [size + 4095]u8
 	address := (uintptr(&storage[0]) + 4095) &~ uintptr(4095)
-	dma := driver_harness.Dma_Memory{virt = address, phys = 0x1000, size = size}
-	closed := (^u16)(address + 128)
-	first := ([^]u32)(address + 4096)
+	dma     := driver_harness.Dma_Memory {virt = address, phys = 0x1000, size = size}
+	closed  := (^u16)(address + 128)
+	first   := ([^]u32)(address + 4096)
 	q: Receive_Queue
 	empty, ready := receive_poll(&q)
 	testing.expect(t, !ready && empty == nil)
+
 	for bad in (u32.[0, 1, 3, 4093, 0x4004, 0x10004, max(u32)]) {
 		testing.expect(t, receive_start(io, dma) == .None)
 		_, opened := receive_open(&q, io, dma)
@@ -166,13 +182,15 @@ receive_drains_packed_pages_and_wraps :: proc(t: ^testing.T) {
 		testing.expect(t, good && len(packet) == 4 && packet[0] == 0x24)
 		packet, good = receive_poll(&q)
 		testing.expect(t, good && packet == nil)
+
 		for wrong in (u16.[0, 25, 32, 0xffff]) {
-			closed^ = wrong
+			closed^      = wrong
 			packet, good = receive_poll(&q)
 			testing.expect(t, !good && packet == nil && q.next == 1)
 		}
-		first[1024] = bad
-		closed^ = 2
+
+		first[1024]  = bad
+		closed^      = 2
 		packet, good = receive_poll(&q)
 		testing.expect(t, !good && packet == nil)
 	}
@@ -184,7 +202,8 @@ receive_drains_packed_pages_and_wraps :: proc(t: ^testing.T) {
 	_, opened := receive_open(&q, io, dma)
 	testing.expect(t, opened)
 	before := injector.trace_count
-	for index in 1 ..= 64 {
+
+	for index in 1..=64 {
 		page := ([^]u32)(address + uintptr(index % 32 + 1) * 4096)
 		testing.expect(t, page[0] == 0 && page[16] == 0)
 		page[0], page[1] = 4, u32(index)
@@ -192,7 +211,7 @@ receive_drains_packed_pages_and_wraps :: proc(t: ^testing.T) {
 			page[0], page[16] = 4092, 4
 		}
 		expected_length := int(page[0])
-		closed^ = u16((index + 1) % 32)
+		closed^     = u16((index + 1) % 32)
 		packet, ok := receive_poll(&q)
 		testing.expect(t, ok && len(packet) == expected_length && packet[0] == u8(index))
 		count := (index + 1) / 8

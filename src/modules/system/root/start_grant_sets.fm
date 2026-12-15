@@ -45,21 +45,21 @@ READ_ONLY_TREE_LIMIT :: 4
 // The parts of a start grant set that are not start grants. Zero is the start grant set of a
 // process that needs none of them.
 Start_Grant_Set_Terms :: struct {
-	callable:         [CALLABLE_LIMIT]string, // With the grant Connect: the services that it can connect to.
-	read_only_trees:  [READ_ONLY_TREE_LIMIT]string, // With the grant Read_Only_Trees: read-only image-tree subtrees granted on its storage connection.
-	store_blocks:      u64, // With the grant Store: the blocks of its private store. 0: grow on demand within the storage budget.
+	callable:        [CALLABLE_LIMIT]string, // With the grant Connect: the services that it can connect to.
+	read_only_trees: [READ_ONLY_TREE_LIMIT]string, // With the grant Read_Only_Trees: read-only image-tree subtrees granted on its storage connection.
+	store_blocks:    u64, // With the grant Store: the blocks of its private store. 0: grow on demand within the storage budget.
 	store_unversioned: bool, // With the grant Store: its private store defaults to Store_Flag.Unversioned (immediate block release on overwrite, no version history).
 	log_gives:         bool, // The log with the right Give: it gives the log to the processes that it starts.
-	store_gives:      bool, // With the grant Store: the storage service with the right Give: it gives it to the processes that it starts with a share of its store.
-	terminal_columns: u64, // With the grant Terminal: the columns of its terminal. 0: TERMINAL_COLUMNS_DEFAULT.
-	terminal_rows:    u64, // 0: TERMINAL_ROWS_DEFAULT.
-	terminal_measure: bool, // Its terminal shows the rates of the process.
-	on_demand:        bool, // A service that starts at the first connection to it.
-	asks_acts:        bool, // With the grant Connect to the holder of Display: it may ask the principal to decide one act of an agent (plans_recipes.DISPLAY_AMOUNT_ACT_ASKER), and nothing else that serves the principal.
-	display_window:   bool, // With the grant Terminal: also give a compositor display ring (GRANT_DISPLAY) for on-demand GUI windows.
-	guest_disk:       bool, // With the grant Terminal: also attach Scratch_Disk (block ring on slot 11, service on slot 10) when present.
-	guest_net:        bool, // With the grant Terminal: also attach Network_Device (frame ring on slot 12, service on slot 13) when present.
-	optional_network: bool, // A local service can start without its remote cache.
+	store_gives:       bool, // With the grant Store: the storage service with the right Give: it gives it to the processes that it starts with a share of its store.
+	terminal_columns:  u64, // With the grant Terminal: the columns of its terminal. 0: TERMINAL_COLUMNS_DEFAULT.
+	terminal_rows:     u64, // 0: TERMINAL_ROWS_DEFAULT.
+	terminal_measure:  bool, // Its terminal shows the rates of the process.
+	on_demand:         bool, // A service that starts at the first connection to it.
+	asks_acts:         bool, // With the grant Connect to the holder of Display: it may ask the principal to decide one act of an agent (plans_recipes.DISPLAY_AMOUNT_ACT_ASKER), and nothing else that serves the principal.
+	display_window:    bool, // With the grant Terminal: also give a compositor display ring (GRANT_DISPLAY) for on-demand GUI windows.
+	guest_disk:        bool, // With the grant Terminal: also attach Scratch_Disk (block ring on slot 11, service on slot 10) when present.
+	guest_net:         bool, // With the grant Terminal: also attach Network_Device (frame ring on slot 12, service on slot 13) when present.
+	optional_network:  bool, // A local service can start without its remote cache.
 }
 
 TERMINAL_COLUMNS_DEFAULT :: 96
@@ -92,7 +92,7 @@ Start_Grant_Set_Row :: struct {
 // holds no grant: the log and a window, or the handles of the process that
 // starts them.
 @(rodata)
-start_grant_sets := Start_Grant_Set_Row .[
+start_grant_sets := Start_Grant_Set_Row.[
 	// The console is the shell of the machine, and its commands need
 	// each grant:
 	// - **Root_Ring**: `start`, `stop`, `grants`, `revoke`, `connect`
@@ -748,6 +748,7 @@ name_is_a_system_part :: proc "contextless" (name: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -781,6 +782,7 @@ name_is_a_joint_process :: proc "contextless" (name: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -871,6 +873,7 @@ name_is_a_font_consumer :: proc "contextless" (name: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -889,6 +892,7 @@ service_scope_of :: proc "contextless" (name: string) -> Service_Scope {
 			return row.scope
 		}
 	}
+
 	return .Session
 }
 
@@ -899,12 +903,13 @@ service_scope_of :: proc "contextless" (name: string) -> Service_Scope {
 start_grant_set_of :: proc "contextless" (name: string) -> (start_grant_set: Start_Grant_Set) {
 	for &row in start_grant_sets {
 		if row.name == name {
-			start_grant_set.scope = row.scope
+			start_grant_set.scope  = row.scope
 			start_grant_set.grants = row.grants
-			start_grant_set.terms = row.terms
+			start_grant_set.terms  = row.terms
 			break
 		}
 	}
+
 	return start_grant_set
 }
 
@@ -918,15 +923,16 @@ start_grant_set_of :: proc "contextless" (name: string) -> (start_grant_set: Sta
 start_grant_set_names_the_process :: proc "contextless" (name: string) -> bool {
 	for &row in start_grant_sets {
 		if row.name == name {
-			return row.grants != {} || row.terms != (Start_Grant_Set_Terms{})
+			return row.grants != {} || row.terms != (Start_Grant_Set_Terms {})
 		}
 	}
+
 	return false
 }
 
 // start_grant_set_store_blocks gives the blocks of the private store of a start grant set.
 start_grant_set_store_blocks :: proc "contextless" (start_grant_set: ^Start_Grant_Set) -> u64 {
-	return start_grant_set.store_blocks == 0 ? disk_process.STORE_BLOCKS_LIMIT : start_grant_set.store_blocks
+	return start_grant_set.store_blocks == 0 ?disk_process.STORE_BLOCKS_LIMIT: start_grant_set.store_blocks
 }
 
 // start_grant_set_may_connect says if a process with a start grant set can ask this service for a
@@ -939,6 +945,7 @@ start_grant_set_may_connect :: proc "contextless" (start_grant_set: ^Start_Grant
 	if .Connect not_in start_grant_set.grants {
 		return false
 	}
+
 	for name in start_grant_set.callable {
 		if name == "" {
 			return false
@@ -950,14 +957,15 @@ start_grant_set_may_connect :: proc "contextless" (start_grant_set: ^Start_Grant
 			return true
 		}
 	}
+
 	return false
 }
 
 // start_grant_set_terminal gives the size of the terminal of a start grant set, and what it
 // shows.
 start_grant_set_terminal :: proc "contextless" (start_grant_set: ^Start_Grant_Set) -> (columns, rows: u64, measure: bool) {
-	columns = start_grant_set.terminal_columns == 0 ? TERMINAL_COLUMNS_DEFAULT : start_grant_set.terminal_columns
-	rows = start_grant_set.terminal_rows == 0 ? TERMINAL_ROWS_DEFAULT : start_grant_set.terminal_rows
+	columns = start_grant_set.terminal_columns == 0 ?TERMINAL_COLUMNS_DEFAULT: start_grant_set.terminal_columns
+	rows    = start_grant_set.terminal_rows == 0 ?TERMINAL_ROWS_DEFAULT: start_grant_set.terminal_rows
 	return columns, rows, start_grant_set.terminal_measure
 }
 

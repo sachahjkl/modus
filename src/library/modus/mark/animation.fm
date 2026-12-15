@@ -48,21 +48,21 @@ Animation :: enum u8 {
 // The name of each animation, for a test and a line of the log.
 @(rodata)
 animation_names := [Animation]string {
-	.Blink   = "blink",
-	.Look    = "look",
-	.Leg     = "leg",
-	.Ripple  = "ripple",
-	.Dip     = "dip",
-	.Preen   = "preen",
+	.Blink = "blink",
+	.Look = "look",
+	.Leg = "leg",
+	.Ripple = "ripple",
+	.Dip = "dip",
+	.Preen = "preen",
 	.Scratch = "scratch",
-	.Dash    = "dash",
-	.Hop     = "hop",
-	.Fish    = "fish",
-	.Doze    = "doze",
+	.Dash = "dash",
+	.Hop = "hop",
+	.Fish = "fish",
+	.Doze = "doze",
 	.Stretch = "stretch",
-	.Ruffle  = "ruffle",
-	.Wade    = "wade",
-	.Flap    = "flap",
+	.Ruffle = "ruffle",
+	.Wade = "wade",
+	.Flap = "flap",
 }
 
 // The bounds that the host tests hold the tables to. A frame that differs
@@ -80,21 +80,21 @@ DASH_FRAME_CHANGE_LIMIT :: 40
 // The limit of the changed cells of a frame, for each animation.
 @(rodata)
 animation_change_limits := [Animation]int {
-	.Blink   = FRAME_CHANGE_LIMIT,
-	.Look    = FRAME_CHANGE_LIMIT,
-	.Leg     = FRAME_CHANGE_LIMIT,
-	.Ripple  = FRAME_CHANGE_LIMIT,
-	.Dip     = FRAME_CHANGE_LIMIT,
-	.Preen   = PREEN_FRAME_CHANGE_LIMIT,
+	.Blink = FRAME_CHANGE_LIMIT,
+	.Look = FRAME_CHANGE_LIMIT,
+	.Leg = FRAME_CHANGE_LIMIT,
+	.Ripple = FRAME_CHANGE_LIMIT,
+	.Dip = FRAME_CHANGE_LIMIT,
+	.Preen = PREEN_FRAME_CHANGE_LIMIT,
 	.Scratch = FRAME_CHANGE_LIMIT,
-	.Dash    = DASH_FRAME_CHANGE_LIMIT,
-	.Hop     = FRAME_CHANGE_LIMIT,
-	.Fish    = FRAME_CHANGE_LIMIT,
-	.Doze    = FRAME_CHANGE_LIMIT,
+	.Dash = DASH_FRAME_CHANGE_LIMIT,
+	.Hop = FRAME_CHANGE_LIMIT,
+	.Fish = FRAME_CHANGE_LIMIT,
+	.Doze = FRAME_CHANGE_LIMIT,
 	.Stretch = FRAME_CHANGE_LIMIT,
-	.Ruffle  = FRAME_CHANGE_LIMIT,
-	.Wade    = FRAME_CHANGE_LIMIT,
-	.Flap    = FRAME_CHANGE_LIMIT,
+	.Ruffle = FRAME_CHANGE_LIMIT,
+	.Wade = FRAME_CHANGE_LIMIT,
+	.Flap = FRAME_CHANGE_LIMIT,
 }
 
 // The shortest frame keeps the changes of an idle movement to at most about
@@ -108,28 +108,28 @@ ANIMATION_DURATION_MOST :: 3000 // All the frames of one animation.
 // The shortest frame of each animation.
 @(rodata)
 animation_frame_duration_least := [Animation]int {
-	.Blink   = FRAME_DURATION_LEAST,
-	.Look    = FRAME_DURATION_LEAST,
-	.Leg     = FRAME_DURATION_LEAST,
-	.Ripple  = FRAME_DURATION_LEAST,
-	.Dip     = FRAME_DURATION_LEAST,
-	.Preen   = FRAME_DURATION_LEAST,
+	.Blink = FRAME_DURATION_LEAST,
+	.Look = FRAME_DURATION_LEAST,
+	.Leg = FRAME_DURATION_LEAST,
+	.Ripple = FRAME_DURATION_LEAST,
+	.Dip = FRAME_DURATION_LEAST,
+	.Preen = FRAME_DURATION_LEAST,
 	.Scratch = FRAME_DURATION_LEAST,
-	.Dash    = DASH_FRAME_DURATION_LEAST,
-	.Hop     = FRAME_DURATION_LEAST,
-	.Fish    = FRAME_DURATION_LEAST,
-	.Doze    = FRAME_DURATION_LEAST,
+	.Dash = DASH_FRAME_DURATION_LEAST,
+	.Hop = FRAME_DURATION_LEAST,
+	.Fish = FRAME_DURATION_LEAST,
+	.Doze = FRAME_DURATION_LEAST,
 	.Stretch = FRAME_DURATION_LEAST,
-	.Ruffle  = FRAME_DURATION_LEAST,
-	.Wade    = FRAME_DURATION_LEAST,
-	.Flap    = FRAME_DURATION_LEAST,
+	.Ruffle = FRAME_DURATION_LEAST,
+	.Wade = FRAME_DURATION_LEAST,
+	.Flap = FRAME_DURATION_LEAST,
 }
 
 // One frame of an animation: a row of animation_frames.
 Animation_Frame :: struct {
-	animation:             Animation, // The animation of the frame.
-	frame:                 u8, // 1, 2, ...: the order of play.
-	base_frame:            u8, // 0: the still heron. Else an earlier frame of the same animation.
+	animation:  Animation, // The animation of the frame.
+	frame:      u8, // 1, 2, ...: the order of play.
+	base_frame: u8, // 0: the still heron. Else an earlier frame of the same animation.
 	duration_milliseconds: u16, // How long the frame stays.
 }
 
@@ -144,7 +144,7 @@ Cell_Change :: struct {
 
 // The frames of all the animations, by animation, in the order of play.
 @(rodata)
-animation_frames := Animation_Frame .[
+animation_frames := Animation_Frame.[
 	{.Blink, 1, 0, 150},
 	{.Look, 1, 0, 800}, // Forward.
 	{.Look, 2, 0, 250}, // Still: no change.
@@ -237,7 +237,7 @@ animation_frames := Animation_Frame .[
 // The columns count from the left and the rows from the top, as in
 // heron_rows: the eye is at column 17, row 2.
 @(rodata)
-animation_changes := Cell_Change .[
+animation_changes := Cell_Change.[
 	// Blink: the eye takes the color of the head.
 	{.Blink, 1, 17, 2, 'h'},
 
@@ -735,11 +735,13 @@ Mark_Cells :: [MARK_GRID_SIZE][MARK_GRID_SIZE]u8
 // still_cells gives the letters of a still mark.
 still_cells :: proc "contextless" (which: Mark) -> (cells: Mark_Cells) {
 	rows := mark_rows(which)
-	for row in 0 ..< MARK_GRID_SIZE {
-		for column in 0 ..< MARK_GRID_SIZE {
+
+	for row in 0..<MARK_GRID_SIZE {
+		for column in 0..<MARK_GRID_SIZE {
 			cells[row][column] = rows[row][column]
 		}
 	}
+
 	return
 }
 
@@ -747,11 +749,13 @@ still_cells :: proc "contextless" (which: Mark) -> (cells: Mark_Cells) {
 // still heron not counted.
 animation_frame_count :: proc "contextless" (animation: Animation) -> int {
 	count := 0
+
 	for row in animation_frames {
 		if row.animation == animation {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -763,6 +767,7 @@ animation_frame :: proc "contextless" (animation: Animation, frame: int) -> (row
 			return candidate, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -770,11 +775,13 @@ animation_frame :: proc "contextless" (animation: Animation, frame: int) -> (row
 // still heron not counted.
 animation_duration :: proc "contextless" (animation: Animation) -> int {
 	total := 0
+
 	for row in animation_frames {
 		if row.animation == animation {
 			total += int(row.duration_milliseconds)
 		}
 	}
+
 	return total
 }
 
@@ -790,18 +797,21 @@ BASE_FRAME_DEPTH_LIMIT :: 8
 animation_frame_cells :: proc "contextless" (animation: Animation, frame: int) -> (cells: Mark_Cells, found: bool) {
 	// The chain of frames from this one down to the still heron.
 	chain: [BASE_FRAME_DEPTH_LIMIT]int
-	depth := 0
+	depth  := 0
 	number := frame
+
 	for number != 0 {
 		row, row_found := animation_frame(animation, number)
 		if !row_found || depth == BASE_FRAME_DEPTH_LIMIT || int(row.base_frame) >= number {
 			return {}, false
 		}
 		chain[depth] = number
-		depth += 1
-		number = int(row.base_frame)
+		depth       += 1
+		number       = int(row.base_frame)
 	}
+
 	cells = still_cells(.Modus_Heron)
+
 	// From the frame nearest the still heron up to the asked frame.
 	for level := depth - 1; level >= 0; level -= 1 {
 		for change in animation_changes {
@@ -815,6 +825,7 @@ animation_frame_cells :: proc "contextless" (animation: Animation, frame: int) -
 			cells[change.row][change.column] = change.letter
 		}
 	}
+
 	return cells, true
 }
 
@@ -822,13 +833,15 @@ animation_frame_cells :: proc "contextless" (animation: Animation, frame: int) -
 // share.
 cells_differ_count :: proc "contextless" (first, second: ^Mark_Cells) -> int {
 	count := 0
-	for row in 0 ..< MARK_GRID_SIZE {
-		for column in 0 ..< MARK_GRID_SIZE {
+
+	for row in 0..<MARK_GRID_SIZE {
+		for column in 0..<MARK_GRID_SIZE {
 			if first[row][column] != second[row][column] {
 				count += 1
 			}
 		}
 	}
+
 	return count
 }
 
@@ -854,8 +867,9 @@ cells_draw :: proc "contextless" (canvas: graphics.Canvas, which: Mark, cells: ^
 	if !inside {
 		return
 	}
-	for canvas_y in first_y ..< last_y {
-		for canvas_x in first_x ..< last_x {
+
+	for canvas_y in first_y..<last_y {
+		for canvas_x in first_x..<last_x {
 			if color, covered := cells_pixel(which, cells, cell_size, canvas_x - x, canvas_y - y, variant, on_light); covered {
 				canvas.pixels[canvas_y * canvas.stride + canvas_x] = color_in_order(color, order)
 			}

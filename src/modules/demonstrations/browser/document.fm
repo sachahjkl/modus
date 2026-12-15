@@ -96,7 +96,8 @@ attribute_is :: proc "contextless" (node: u32, name, word: string) -> bool {
 	if !has || len(value) != len(word) {
 		return false
 	}
-	for index in 0 ..< len(word) {
+
+	for index in 0..<len(word) {
 		letter := value[index]
 		if letter >= 'A' && letter <= 'Z' {
 			letter += 'a' - 'A'
@@ -105,6 +106,7 @@ attribute_is :: proc "contextless" (node: u32, name, word: string) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -114,11 +116,13 @@ input_is_text :: proc "contextless" (node: u32) -> bool {
 	if _, typed := html_css.dom_node_attr(&document_tree, node, "type"); !typed {
 		return true
 	}
-	for word in ([]string{"text", "search", "password", "email", "url", "tel", "number"}) {
+
+	for word in ([]string { "text", "search", "password", "email", "url", "tel", "number" }) {
 		if attribute_is(node, "type", word) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -148,12 +152,12 @@ document_workspace_clear :: proc "contextless" () {
 	html_css.zero_entries(document_records, document_record_count)
 	html_css.zero_entries(document_text, document_text_count)
 	document_record_count = 0
-	document_text_count = 0
-	form_fields = {}
-	form_field_count = 0
-	document_height = 0
+	document_text_count   = 0
+	form_fields         = {}
+	form_field_count    = 0
+	document_height     = 0
 	document_background = 0
-	laid_out_width = -1
+	laid_out_width      = -1
 }
 
 // document_memory_create reserves the arenas of the document and of the
@@ -163,12 +167,14 @@ document_memory_create :: proc "contextless" (reserve_pages: u64) -> call_outcom
 	if status := web.document_arenas_create(&document_arenas, reserve_pages); status != .Succeeded {
 		return status
 	}
+
 	for &arena in table_arenas {
 		status: call_outcome.Call_Outcome
 		if arena, status = system.arena_create(reserve_pages); status != .Succeeded {
 			return status
 		}
 	}
+
 	web.document_memory_bind(&document_arenas, &document_tree, &sheet, &document_layout)
 	return .Succeeded
 }
@@ -178,11 +184,11 @@ document_memory_create :: proc "contextless" (reserve_pages: u64) -> call_outcom
 // tables of the nodes that the budget pays.
 @(private = "file")
 document_tables_hold :: proc "contextless" () -> (nodes: int) {
-	count := int(document_tree.node_count)
-	targets, _ := web.arena_entries(&table_arenas[.Targets], size_of(Node_Target), count)
-	forms, _ := web.arena_entries(&table_arenas[.Forms], size_of(u32), count)
+	count       := int(document_tree.node_count)
+	targets, _  := web.arena_entries(&table_arenas[.Targets], size_of(Node_Target), count)
+	forms, _    := web.arena_entries(&table_arenas[.Forms], size_of(u32), count)
 	node_targets = web.arena_slice(&table_arenas[.Targets], Node_Target, targets)
-	node_forms = web.arena_slice(&table_arenas[.Forms], u32, forms)
+	node_forms   = web.arena_slice(&table_arenas[.Forms], u32, forms)
 	return min(count, len(node_targets), len(node_forms))
 }
 
@@ -193,10 +199,10 @@ document_tables_hold :: proc "contextless" () -> (nodes: int) {
 document_memory_trim :: proc "contextless" () {
 	web.document_memory_trim(&document_arenas, &document_tree, &sheet, &document_layout)
 	document_records = web.arena_slice(&table_arenas[.Records], draw_record.Draw_Record, web.arena_trim_to(&table_arenas[.Records], size_of(draw_record.Draw_Record), document_record_count))
-	document_text = web.arena_slice(&table_arenas[.Record_Text], u8, web.arena_trim_to(&table_arenas[.Record_Text], 1, document_text_count))
-	nodes := int(document_tree.node_count)
+	document_text    = web.arena_slice(&table_arenas[.Record_Text], u8, web.arena_trim_to(&table_arenas[.Record_Text], 1, document_text_count))
+	nodes       := int(document_tree.node_count)
 	node_targets = web.arena_slice(&table_arenas[.Targets], Node_Target, web.arena_trim_to(&table_arenas[.Targets], size_of(Node_Target), nodes))
-	node_forms = web.arena_slice(&table_arenas[.Forms], u32, web.arena_trim_to(&table_arenas[.Forms], size_of(u32), nodes))
+	node_forms   = web.arena_slice(&table_arenas[.Forms], u32, web.arena_trim_to(&table_arenas[.Forms], size_of(u32), nodes))
 }
 
 // document_targets_read reads the targets and the form fields of the
@@ -205,14 +211,15 @@ document_targets_read :: proc "contextless" () {
 	// The nodes are in pre-order: a parent comes before each child, so one
 	// pass gives each node the target and the form of its parent.
 	held := document_tables_hold()
-	for index in 0 ..< held {
-		node := &document_tree.nodes[index]
+
+	for index in 0..<held {
+		node   := &document_tree.nodes[index]
 		parent := node.parent
-		target := Node_Target{}
-		form := html_css.NO_NODE
+		target := Node_Target {}
+		form   := html_css.NO_NODE
 		if parent != html_css.NO_NODE && int(parent) < index {
 			target = node_targets[parent]
-			form = node_forms[parent]
+			form   = node_forms[parent]
 		}
 		if node.kind == .Element {
 			if node.tag == .Form {
@@ -226,10 +233,12 @@ document_targets_read :: proc "contextless" () {
 			}
 		}
 		node_targets[index] = target
-		node_forms[index] = form
+		node_forms[index]   = form
 	}
+
 	form_field_count = 0
-	for index in 0 ..< held {
+
+	for index in 0..<held {
 		node := &document_tree.nodes[index]
 		if node.kind != .Element || (node.tag != .Input && node.tag != .Textarea) || form_field_count >= FORM_FIELD_CAPACITY {
 			continue
@@ -253,6 +262,7 @@ document_targets_read :: proc "contextless" () {
 		}
 		form_field_count += 1
 	}
+
 	laid_out_width = -1
 }
 
@@ -266,14 +276,15 @@ document_lay_out :: proc "contextless" (width, height: i32) {
 	html_css.compute_layout(&document_tree, &sheet, width, height, &document_layout)
 	// The records of the boxes and their text, in arenas that grow to the
 	// page; a page past the budget paints the records that it pays.
-	records, _ := web.arena_entries(&table_arenas[.Records], size_of(draw_record.Draw_Record), DOCUMENT_RECORDS_OF_A_BOX * int(document_layout.box_count))
-	text, _ := web.arena_entries(&table_arenas[.Record_Text], 1, int(document_tree.text_len))
+	records, _      := web.arena_entries(&table_arenas[.Records], size_of(draw_record.Draw_Record), DOCUMENT_RECORDS_OF_A_BOX * int(document_layout.box_count))
+	text, _         := web.arena_entries(&table_arenas[.Record_Text], 1, int(document_tree.text_len))
 	document_records = web.arena_slice(&table_arenas[.Records], draw_record.Draw_Record, records)
-	document_text = web.arena_slice(&table_arenas[.Record_Text], u8, text)
+	document_text    = web.arena_slice(&table_arenas[.Record_Text], u8, text)
 	document_record_count, document_text_count = html_css.emit_draw_records(&document_tree, &document_layout, document_records, document_text)
-	document_height = 0
+	document_height     = 0
 	document_background = 0
-	for index in 0 ..< int(document_layout.box_count) {
+
+	for index in 0..<int(document_layout.box_count) {
 		box := &document_layout.boxes[index]
 		if !box.used {
 			continue
@@ -283,9 +294,11 @@ document_lay_out :: proc "contextless" (width, height: i32) {
 			document_background = box.style.background_color
 		}
 	}
+
 	for &field in form_fields[:form_field_count] {
 		field.box = html_css.NO_NODE
-		for index in 0 ..< int(document_layout.box_count) {
+
+		for index in 0..<int(document_layout.box_count) {
 			if document_layout.boxes[index].used && document_layout.boxes[index].node_index == field.node {
 				field.box = u32(index)
 				break
@@ -296,12 +309,13 @@ document_lay_out :: proc "contextless" (width, height: i32) {
 
 // document_title gives the text of the element title, or "".
 document_title :: proc "contextless" () -> string {
-	for index in 0 ..< int(document_tree.node_count) {
+	for index in 0..<int(document_tree.node_count) {
 		node := &document_tree.nodes[index]
 		if node.kind == .Element && node.tag == .Title && node.first_child != html_css.NO_NODE {
 			return string(html_css.dom_node_text(&document_tree, node.first_child))
 		}
 	}
+
 	return ""
 }
 
@@ -320,7 +334,8 @@ target_at :: proc "contextless" (x, y: int) -> (target: Node_Target) {
 			return
 		}
 	}
-	for index in 0 ..< int(document_layout.box_count) {
+
+	for index in 0..<int(document_layout.box_count) {
 		box := &document_layout.boxes[index]
 		if !box.used || int(box.node_index) >= int(document_tree.node_count) || int(box.node_index) >= len(node_targets) {
 			continue
@@ -333,6 +348,7 @@ target_at :: proc "contextless" (x, y: int) -> (target: Node_Target) {
 			target = candidate
 		}
 	}
+
 	return
 }
 
@@ -349,16 +365,17 @@ document_paint :: proc "contextless" (table: ^interface.Draw_Table, view: interf
 	} else {
 		interface.draw_rectangle(table, view.x, view.y, view.width, view.height, page_color)
 	}
+
 	for record in document_records[:document_record_count] {
 		primitive := draw_record.read(record) or {
 			continue
 		}
-		left := draw_record.pixels_floor(record.left)
-		top := draw_record.pixels_floor(record.top)
-		width := draw_record.pixels_ceiling(record.right) - left
+		left   := draw_record.pixels_floor(record.left)
+		top    := draw_record.pixels_floor(record.top)
+		width  := draw_record.pixels_ceiling(record.right) - left
 		height := draw_record.pixels_ceiling(record.bottom) - top
-		x := view.x + left
-		y := view.y + top - scroll
+		x      := view.x + left
+		y      := view.y + top - scroll
 		if y + height <= view.y || y >= view.y + view.height || width <= 0 || height <= 0 {
 			continue
 		}
@@ -369,8 +386,8 @@ document_paint :: proc "contextless" (table: ^interface.Draw_Table, view: interf
 			if int(fields.first) + int(fields.count) > document_text_count {
 				continue
 			}
-			text := string(document_text[fields.first:fields.first + fields.count])
-			node := u32(record.element - 1)
+			text      := string(document_text[fields.first:fields.first + fields.count])
+			node      := u32(record.element - 1)
 			underline := int(node) < int(document_tree.node_count) && int(node) < len(node_targets) && node_targets[node].kind == .Link
 			text_paint(table, x, y, width, height, text, fields, underline)
 		case draw_record.Draw_Nothing, draw_record.Draw_Gradient, draw_record.Draw_Clip_Push, draw_record.Draw_Clip_Pop, draw_record.Draw_Element_Push, draw_record.Draw_Element_Pop, draw_record.Draw_Picture, draw_record.Draw_Text_Grid, draw_record.Draw_Path:
@@ -383,15 +400,16 @@ document_paint :: proc "contextless" (table: ^interface.Draw_Table, view: interf
 // size, in the lines that its box holds: at the spaces when the lines fit
 // in the box, else at the width of the box, as html_css counted them.
 text_paint :: proc "contextless" (table: ^interface.Draw_Table, x, y, width, height: int, text: string, fields: draw_record.Draw_Text, underline: bool) {
-	font := interface.Font{kind = .Cells_8x16, size = clamp(fields.size, draw_record.TEXT_SIZE_MINIMUM, draw_record.TEXT_SIZE_LIMIT)}
+	font        := interface.Font {kind = .Cells_8x16, size = clamp(fields.size, draw_record.TEXT_SIZE_MINIMUM, draw_record.TEXT_SIZE_LIMIT)}
 	line_height := int(font.size) / draw_record.UNITS_PER_PIXEL
-	cell_width := max(interface.cell_width_of(font), 1)
-	columns := max(width / cell_width, 1)
-	lines := max(height / max(line_height, 1), 1)
+	cell_width  := max(interface.cell_width_of(font), 1)
+	columns     := max(width / cell_width, 1)
+	lines       := max(height / max(line_height, 1), 1)
 	break_at_spaces := wrapped_line_count(text, columns, true) <= lines
-	rest := text
+	rest   := text
 	line_y := y
-	for line in 0 ..< lines {
+
+	for line in 0..<lines {
 		if len(rest) == 0 {
 			break
 		}
@@ -426,17 +444,21 @@ wrap_line :: proc "contextless" (text: string, columns: int, spaces: bool) -> (l
 		}
 	}
 	line, rest = text[:cut], text[cut:]
+
 	for len(rest) > 0 && rest[0] == ' ' {
 		rest = rest[1:]
 	}
+
 	return
 }
 
 wrapped_line_count :: proc "contextless" (text: string, columns: int, spaces: bool) -> (count: int) {
 	rest := text
+
 	for len(rest) > 0 {
 		_, rest = wrap_line(rest, columns, spaces)
-		count += 1
+		count  += 1
 	}
+
 	return
 }

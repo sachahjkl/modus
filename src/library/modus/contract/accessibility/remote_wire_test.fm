@@ -12,7 +12,7 @@ _rt :: #import "base:runtime"
 append_tree_text :: proc(tree: ^Semantic_Tree, s: string) -> (first: u32, count: u16) {
 	first = u32(tree.text_count)
 	count = u16(len(s))
-	copy(tree.text_buffer[tree.text_count:][:len(s)], transmute([]u8)s)
+	copy(tree.text_buffer[tree.text_count:][:len(s)], transmute([]u8) s)
 	tree.text_count += len(s)
 	return first, count
 }
@@ -20,70 +20,70 @@ append_tree_text :: proc(tree: ^Semantic_Tree, s: string) -> (first: u32, count:
 @(private = "file")
 sample_semantic_tree :: proc() -> Semantic_Tree {
 	tree: Semantic_Tree
-	tree.first_root = 0
+	tree.first_root   = 0
 	tree.focused_node = 1
 
 	root_name_f, root_name_c := append_tree_text(&tree, "Settings")
-	btn_name_f, btn_name_c := append_tree_text(&tree, "Apply")
-	btn_desc_f, btn_desc_c := append_tree_text(&tree, "Save changes")
-	txt_name_f, txt_name_c := append_tree_text(&tree, "Host name")
-	txt_val_f, txt_val_c := append_tree_text(&tree, "modus-box")
-	pwd_name_f, pwd_name_c := append_tree_text(&tree, "Passphrase")
-	pwd_val_f, pwd_val_c := append_tree_text(&tree, "top-secret-never-sent")
+	btn_name_f, btn_name_c   := append_tree_text(&tree, "Apply")
+	btn_desc_f, btn_desc_c   := append_tree_text(&tree, "Save changes")
+	txt_name_f, txt_name_c   := append_tree_text(&tree, "Host name")
+	txt_val_f, txt_val_c     := append_tree_text(&tree, "modus-box")
+	pwd_name_f, pwd_name_c   := append_tree_text(&tree, "Passphrase")
+	pwd_val_f, pwd_val_c     := append_tree_text(&tree, "top-secret-never-sent")
 
-	tree.nodes[0] = Semantic_Node{
+	tree.nodes[0] = Semantic_Node {
 		element      = 10,
 		parent       = -1,
 		first_child  = 1,
 		next_sibling = -1,
-		box          = {0, 0, 800, 600},
-		role         = .Region,
-		name_first   = root_name_f,
-		name_count   = root_name_c,
+		box        = {0, 0, 800, 600},
+		role       = .Region,
+		name_first = root_name_f,
+		name_count = root_name_c,
 	}
-	tree.nodes[1] = Semantic_Node{
-		element           = 20,
-		parent            = 0,
-		first_child       = -1,
-		next_sibling      = 2,
-		box               = {16, 16, 136, 48},
-		role              = .Button,
-		states            = {.Focusable, .Focused},
-		actions           = {.Focus, .Press},
-		name_first        = btn_name_f,
-		name_count        = btn_name_c,
+	tree.nodes[1] = Semantic_Node {
+		element      = 20,
+		parent       = 0,
+		first_child  = -1,
+		next_sibling = 2,
+		box        = {16, 16, 136, 48},
+		role       = .Button,
+		states     = {.Focusable, .Focused},
+		actions    = {.Focus, .Press},
+		name_first = btn_name_f,
+		name_count = btn_name_c,
 		description_first = btn_desc_f,
 		description_count = btn_desc_c,
 	}
-	tree.nodes[2] = Semantic_Node{
-		element          = 30,
-		parent           = 0,
-		first_child      = -1,
-		next_sibling     = 3,
-		box              = {16, 64, 256, 96},
-		role             = .Text_Box,
-		states           = {.Focusable},
-		actions          = {.Focus, .Insert_Text},
-		name_first       = txt_name_f,
-		name_count       = txt_name_c,
+	tree.nodes[2] = Semantic_Node {
+		element      = 30,
+		parent       = 0,
+		first_child  = -1,
+		next_sibling = 3,
+		box        = {16, 64, 256, 96},
+		role       = .Text_Box,
+		states     = {.Focusable},
+		actions    = {.Focus, .Insert_Text},
+		name_first = txt_name_f,
+		name_count = txt_name_c,
 		value_text_first = txt_val_f,
 		value_text_count = txt_val_c,
 	}
-	tree.nodes[3] = Semantic_Node{
-		element          = 40,
-		parent           = 0,
-		first_child      = -1,
-		next_sibling     = -1,
-		box              = {16, 112, 256, 144},
-		role             = .Text_Box,
-		states           = {.Focusable, .Protected},
-		actions          = {.Focus, .Insert_Text},
-		name_first       = pwd_name_f,
-		name_count       = pwd_name_c,
+	tree.nodes[3] = Semantic_Node {
+		element      = 40,
+		parent       = 0,
+		first_child  = -1,
+		next_sibling = -1,
+		box        = {16, 112, 256, 144},
+		role       = .Text_Box,
+		states     = {.Focusable, .Protected},
+		actions    = {.Focus, .Insert_Text},
+		name_first = pwd_name_f,
+		name_count = pwd_name_c,
 		value_text_first = pwd_val_f,
 		value_text_count = pwd_val_c,
 	}
-	tree.node_count = 4
+	tree.node_count      = 4
 	tree.focusable_count = 3
 	return tree
 }
@@ -110,6 +110,7 @@ remote_tree_wire_round_trip_strips_protected_and_refuses_corruption :: proc(t: ^
 	// Decode back and verify exact fields + protected value stripping.
 	decoded: Semantic_Tree
 	gen, dec_r := remote_tree_decode(wire, &decoded)
+
 	// Each case of the format header: the version 0, one before, one after,
 	// the largest u32, another magic and 11 bytes are refused.
 	for header_case in format_header.Header_Case {
@@ -121,6 +122,7 @@ remote_tree_wire_round_trip_strips_protected_and_refuses_corruption :: proc(t: ^
 		testing.expect(t, case_refusal != .None, "Remote_Semantic_Tree header case taken")
 		_rt.heap_free(raw_data(changed_buf))
 	}
+
 	testing.expect_value(t, dec_r, Remote_Tree_Wire_Refusal.None)
 	testing.expect_value(t, gen, u32(42))
 	testing.expect_value(t, decoded.node_count, 4)
@@ -137,7 +139,7 @@ remote_tree_wire_round_trip_strips_protected_and_refuses_corruption :: proc(t: ^
 
 	// Corrupt wire cases must leave decoded untouched.
 	saved_count := decoded.node_count
-	_, dec_r = remote_tree_decode(wire[:REMOTE_TREE_WIRE_HEADER_SIZE - 1], &decoded)
+	_, dec_r     = remote_tree_decode(wire[:REMOTE_TREE_WIRE_HEADER_SIZE - 1], &decoded)
 	testing.expect_value(t, dec_r, Remote_Tree_Wire_Refusal.Wire_Malformed)
 	_, dec_r = remote_tree_decode(wire[:needed - 1], &decoded)
 	testing.expect_value(t, dec_r, Remote_Tree_Wire_Refusal.Wire_Malformed)
@@ -148,15 +150,16 @@ remote_tree_wire_round_trip_strips_protected_and_refuses_corruption :: proc(t: ^
 	defer _rt.heap_free(raw_data(bad_magic))
 	copy(bad_magic, wire)
 	bad_magic[0] ~= 0xFF
-	_, dec_r = remote_tree_decode(bad_magic, &decoded)
+	_, dec_r      = remote_tree_decode(bad_magic, &decoded)
 	testing.expect_value(t, dec_r, Remote_Tree_Wire_Refusal.Wire_Bad_Magic)
 
 	bad_magic[0] ~= 0xFF
 	bad_magic[7] ~= 0x01
-	_, dec_r = remote_tree_decode(bad_magic, &decoded)
+	_, dec_r      = remote_tree_decode(bad_magic, &decoded)
 	testing.expect_value(t, dec_r, Remote_Tree_Wire_Refusal.Wire_Bad_Magic)
 
 	bad_versions := u32.[0, format_header.identity(.Remote_Semantic_Tree).version - 1, format_header.identity(.Remote_Semantic_Tree).version + 1, max(u32)]
+
 	for version in bad_versions {
 		bad_ver := ([^]u8)(_rt.heap_alloc(needed))[:needed]
 		copy(bad_ver, wire)
@@ -248,11 +251,14 @@ assistive_session_bar_indicator_focus_and_action_authorization :: proc(t: ^testi
 	for id: u32 = 2; id <= ASSISTIVE_READER_CAPACITY; id += 1 {
 		testing.expect_value(t, assistive_session_attach(&session, id), Assistive_Session_Refusal.None)
 	}
+
 	testing.expect_value(t, assistive_session_attach(&session, 99), Assistive_Session_Refusal.Reader_Limit)
+
 	for id: u32 = 1; id < ASSISTIVE_READER_CAPACITY; id += 1 {
 		testing.expect_value(t, assistive_session_detach(&session, id), Assistive_Session_Refusal.None)
 		testing.expect(t, session.indicator_visible)
 	}
+
 	testing.expect_value(t, assistive_session_detach(&session, ASSISTIVE_READER_CAPACITY), Assistive_Session_Refusal.None)
 	testing.expect(t, !session.indicator_visible)
 }

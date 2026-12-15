@@ -6,7 +6,7 @@ pr :: #import "modus:contract/plans_recipes"
 #import "modus:source_archive"
 
 @(private)
-Receipt_Kind :: enum {Archive, File, Git}
+Receipt_Kind :: enum { Archive, File, Git }
 
 @(private)
 ARCHIVE_RECEIPT_PREFIX :: "archive_receipt_"
@@ -46,8 +46,8 @@ archive_receipt_name :: proc "contextless" (hash: blake3.Hash, kind: Receipt_Kin
 	case .File: prefix = FILE_RECEIPT_PREFIX
 	case .Git: prefix = GIT_RECEIPT_PREFIX
 	}
-	name.length = copy(name.bytes[:], transmute([]u8)prefix)
-	key := source_archive.receipt_key(hash)
+	name.length  = copy(name.bytes[:], transmute([]u8) prefix)
+	key         := source_archive.receipt_key(hash)
 	name.length += copy(name.bytes[name.length:], key[:])
 	return name
 }
@@ -72,7 +72,7 @@ archive_receipt_read :: proc "contextless" (port: ^pr.Private_Store_Port, text: 
 	name := archive_receipt_name(pin.bytes, kind)
 	zero: blake3.Hash
 	if pin.bytes == zero || pin.tree == zero ||
-	   text != pr.private_object_name_text(&name) || checksum != blake3.hash(bytes[:ARCHIVE_RECEIPT_BODY]) {
+	text != pr.private_object_name_text(&name) || checksum != blake3.hash(bytes[:ARCHIVE_RECEIPT_BODY]) {
 		return {}, false, .Store_Damaged
 	}
 	if kind == .File {

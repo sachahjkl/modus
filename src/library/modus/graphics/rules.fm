@@ -49,15 +49,15 @@ Color_Tokens :: struct {
 	// The sharp shadow of a surface that lies over the desktop: a menu, a
 	// dialog. A shade of the background in each appearance: a shadow of
 	// near black on the light background is a black box, not a depth.
-	shadow:      Color,
+	shadow: Color,
 	// The outer line of a surface that lies over the desktop: a menu, a
 	// dialog, the line under the title plate of a dialog. Darker than a
 	// card in both appearances, and 3 to 1 on the light surfaces.
-	edge:        Color,
+	edge: Color,
 	// A list sunk into a card: the stores of the dialog of the powerbox.
 	// One step under the card in the dark appearance; the background in
 	// the light one, so the list stays a light surface for the text.
-	recess:      Color,
+	recess: Color,
 	// The colors of the concepts (section 4). One color is one concept.
 	firmware:     Color, // The firmware.
 	boot_program: Color, // Also the state "starts".
@@ -70,41 +70,41 @@ Color_Tokens :: struct {
 	failed:       Color, // A failure: a check that did not pass, a process that stopped on a fault.
 	not_usable:   Color, // Something that is there and cannot be used: reserved memory, a disabled control.
 	text:         Color, // The text.
-	dim:          Color, // A text of less weight: a unit, a caption.
-	text_strong:  Color, // The text that an input types, and the outline of the focus: more than the text.
+	dim:         Color, // A text of less weight: a unit, a caption.
+	text_strong: Color, // The text that an input types, and the outline of the focus: more than the text.
 	// A state that asks for attention and is not a failure: a warning of
 	// the log, a ring that is full. A yellow apart from the orange of the
 	// boot program, so that "starts" and "take care" stay two colors.
-	warning:      Color,
+	warning: Color,
 	// A measure near its limit: the very high intensity step of a gauge
 	// (intensity.odin). An orange apart from the yellow of a warning and
 	// the coral of a failure: a load near its limit is neither.
-	near_limit:   Color,
-	link:         Color, // A name that leads to another page: a link of a page of `manual`.
+	near_limit: Color,
+	link:       Color, // A name that leads to another page: a link of a page of `manual`.
 	// The series colors: they tell apart the members of one series, several
 	// things of one kind that no concept of the rules tells apart (the
 	// threads of a process, the processes of the log, the records of a ring,
 	// the protections of a page). A member takes the color of its number in
 	// the series; a series of more members starts again at the first.
-	series:       [SERIES_COLOR_COUNT]Color,
+	series: [SERIES_COLOR_COUNT]Color,
 	// The desktop (section 9). The title bar of the window that has the
 	// focus goes from title at the left to title_end at the right; the
 	// title bar of another window from title_quiet to title_quiet_end.
-	title:           Color, // The blue of the title bar.
-	title_end:       Color, // shade(title, 36).
+	title:     Color, // The blue of the title bar.
+	title_end: Color, // shade(title, 36).
 	// A chosen row of a list or a menu, with its text in white: the title
 	// blue at 96 %, shade(title, 96). White has 4.67 to 1 on it; on the
 	// title blue itself white has only 4.29, under the 4.5 that a text
 	// needs. A matched character of a chosen row is the reverse: this blue
 	// on white.
-	chosen:          Color,
-	title_quiet:     Color, // The left end of the title bar of a window that has not the focus.
+	chosen:      Color,
+	title_quiet: Color, // The left end of the title bar of a window that has not the focus.
 	title_quiet_end: Color, // Its right end.
 	// The concept "stop a process": the close button of a window, in a
 	// rich red, so that the cross that closes a window is seen at once. A
 	// deep red, not the coral of `failed`: to stop a process is not a
 	// failure.
-	stop_process:              Color, // On the window that has the focus.
+	stop_process: Color, // On the window that has the focus.
 	stop_process_pointer_over: Color, // The pointer is over the button.
 	stop_process_quiet:        Color, // On a window that is not in front.
 	stop_process_quiet_mark:   Color, // The x on the quiet button.
@@ -142,7 +142,7 @@ SERIES_COLOR_COUNT :: 8
 // The series colors of the dark appearance. A process that computes a
 // picture in the color of a member reads these: a picture keeps its pixels
 // in both appearances, and its legend takes the color of the same hue.
-DARK_SERIES :: [SERIES_COLOR_COUNT]Color{0x4696FF, 0xFF963C, 0x5AE66E, 0xDC64FA, 0xE06890, 0x60D8D0, 0xD8D860, 0x9CC040}
+DARK_SERIES :: [SERIES_COLOR_COUNT]Color {0x4696FF, 0xFF963C, 0x5AE66E, 0xDC64FA, 0xE06890, 0x60D8D0, 0xD8D860, 0x9CC040}
 DARK_TITLE :: 0x3F7CC4
 DARK_TITLE_END :: 0x162C45
 DARK_CHOSEN :: 0x3C76BB
@@ -161,37 +161,37 @@ COLOR_INK :: 0x0B1018
 
 // The dark appearance: the boot display is its model.
 DARK_COLOR_TOKENS :: Color_Tokens {
-	background                = DARK_BACKGROUND,
-	point                     = DARK_POINT,
-	card_top                  = DARK_CARD_TOP,
-	card_bottom               = DARK_CARD_BOTTOM,
-	track                     = DARK_TRACK,
-	shadow                    = DARK_SHADOW,
-	edge                      = DARK_EDGE,
-	recess                    = DARK_RECESS,
-	firmware                  = DARK_FIRMWARE,
-	boot_program              = DARK_BOOT_PROGRAM,
-	kernel                    = DARK_KERNEL,
-	process                   = DARK_PROCESS,
-	memory                    = DARK_MEMORY,
-	machine                   = DARK_MACHINE,
-	no_entry                  = DARK_NO_ENTRY,
-	resource                  = DARK_RESOURCE,
-	failed                    = DARK_FAILED,
-	not_usable                = DARK_NOT_USABLE,
-	text                      = DARK_TEXT,
-	dim                       = DARK_DIM,
-	text_strong               = COLOR_WHITE,
-	warning                   = DARK_WARNING,
-	near_limit                = DARK_NEAR_LIMIT,
-	link                      = DARK_LINK,
-	series                    = DARK_SERIES,
-	title                     = DARK_TITLE,
-	title_end                 = DARK_TITLE_END,
-	chosen                    = DARK_CHOSEN,
-	title_quiet               = DARK_TITLE_QUIET,
-	title_quiet_end           = DARK_TITLE_QUIET_END,
-	stop_process              = DARK_STOP_PROCESS,
+	background   = DARK_BACKGROUND,
+	point        = DARK_POINT,
+	card_top     = DARK_CARD_TOP,
+	card_bottom  = DARK_CARD_BOTTOM,
+	track        = DARK_TRACK,
+	shadow       = DARK_SHADOW,
+	edge         = DARK_EDGE,
+	recess       = DARK_RECESS,
+	firmware     = DARK_FIRMWARE,
+	boot_program = DARK_BOOT_PROGRAM,
+	kernel       = DARK_KERNEL,
+	process      = DARK_PROCESS,
+	memory       = DARK_MEMORY,
+	machine      = DARK_MACHINE,
+	no_entry     = DARK_NO_ENTRY,
+	resource     = DARK_RESOURCE,
+	failed       = DARK_FAILED,
+	not_usable   = DARK_NOT_USABLE,
+	text         = DARK_TEXT,
+	dim         = DARK_DIM,
+	text_strong = COLOR_WHITE,
+	warning     = DARK_WARNING,
+	near_limit  = DARK_NEAR_LIMIT,
+	link        = DARK_LINK,
+	series      = DARK_SERIES,
+	title       = DARK_TITLE,
+	title_end   = DARK_TITLE_END,
+	chosen      = DARK_CHOSEN,
+	title_quiet = DARK_TITLE_QUIET,
+	title_quiet_end = DARK_TITLE_QUIET_END,
+	stop_process    = DARK_STOP_PROCESS,
 	stop_process_pointer_over = DARK_STOP_PROCESS_POINTER_OVER,
 	stop_process_quiet        = DARK_STOP_PROCESS_QUIET,
 	stop_process_quiet_mark   = DARK_STOP_PROCESS_QUIET_MARK,
@@ -206,41 +206,41 @@ DARK_COLOR_TOKENS :: Color_Tokens {
 // (value_colors.odin). The blues and the reds of the desktop keep their
 // values: white keeps its contrast on them.
 LIGHT_COLOR_TOKENS :: Color_Tokens {
-	background                = 0xF4F6F8,
-	point                     = 0xDDE2E8,
-	card_top                  = 0xFFFFFF,
-	card_bottom               = 0xF9FAFB, // mix(white, background, 50 %).
-	track                     = 0xD6DBE0, // mix(background, DARK_DIM, 25 %).
-	shadow                    = 0xC3CAD2,
-	edge                      = 0x808B99, // 3.2 to 1 on the background, 3.5 on white.
-	recess                    = 0xF4F6F8, // The background.
-	firmware                  = 0x7566A1, // shade(DARK_FIRMWARE, 83).
-	boot_program              = 0x906729, // shade(DARK_BOOT_PROGRAM, 65).
-	kernel                    = 0x3571AF, // shade(DARK_KERNEL, 73).
-	process                   = 0x327C45, // shade(DARK_PROCESS, 58).
-	memory                    = 0x247C71, // shade(DARK_MEMORY, 65).
-	machine                   = 0xA15688, // shade(DARK_MACHINE, 78).
-	no_entry                  = 0x6D6930, // shade(DARK_NO_ENTRY, 55).
-	resource                  = 0x5C6478, // shade(DARK_RESOURCE, 60).
-	failed                    = 0xBA4A4A, // shade(DARK_FAILED, 78).
-	not_usable                = 0xA9B2BD,
-	text                      = COLOR_INK,
-	dim                       = 0x4A525B, // shade(DARK_DIM, 60).
-	text_strong               = COLOR_BLACK,
-	warning                   = 0x886D2D, // shade(DARK_WARNING, 57).
-	near_limit                = 0xA85C29, // shade(DARK_NEAR_LIMIT, 70).
+	background   = 0xF4F6F8,
+	point        = 0xDDE2E8,
+	card_top     = 0xFFFFFF,
+	card_bottom  = 0xF9FAFB, // mix(white, background, 50 %).
+	track        = 0xD6DBE0, // mix(background, DARK_DIM, 25 %).
+	shadow       = 0xC3CAD2,
+	edge         = 0x808B99, // 3.2 to 1 on the background, 3.5 on white.
+	recess       = 0xF4F6F8, // The background.
+	firmware     = 0x7566A1, // shade(DARK_FIRMWARE, 83).
+	boot_program = 0x906729, // shade(DARK_BOOT_PROGRAM, 65).
+	kernel       = 0x3571AF, // shade(DARK_KERNEL, 73).
+	process      = 0x327C45, // shade(DARK_PROCESS, 58).
+	memory       = 0x247C71, // shade(DARK_MEMORY, 65).
+	machine      = 0xA15688, // shade(DARK_MACHINE, 78).
+	no_entry     = 0x6D6930, // shade(DARK_NO_ENTRY, 55).
+	resource     = 0x5C6478, // shade(DARK_RESOURCE, 60).
+	failed       = 0xBA4A4A, // shade(DARK_FAILED, 78).
+	not_usable   = 0xA9B2BD,
+	text         = COLOR_INK,
+	dim         = 0x4A525B, // shade(DARK_DIM, 60).
+	text_strong = COLOR_BLACK,
+	warning     = 0x886D2D, // shade(DARK_WARNING, 57).
+	near_limit  = 0xA85C29, // shade(DARK_NEAR_LIMIT, 70).
 	// shade(DARK_LINK, 55): a focused link is on the track, so the link
 	// keeps 4.5 to 1 there too.
-	link                      = 0x3B6283,
+	link = 0x3B6283,
 	// Each at the shade that keeps 4.5 to 1 on the light surfaces:
 	// shade(DARK_SERIES[n], 76, 64, 56, 75, 79, 57, 54, 63).
-	series                    = {0x3471C1, 0xA35F26, 0x32803D, 0xA44ABB, 0xB05171, 0x367A76, 0x747433, 0x617828},
-	title                     = DARK_TITLE,
-	title_end                 = DARK_TITLE_END,
-	chosen                    = DARK_CHOSEN,
-	title_quiet               = 0xE4E8ED,
-	title_quiet_end           = 0xD3D9E0,
-	stop_process              = DARK_STOP_PROCESS,
+	series      = {0x3471C1, 0xA35F26, 0x32803D, 0xA44ABB, 0xB05171, 0x367A76, 0x747433, 0x617828},
+	title       = DARK_TITLE,
+	title_end   = DARK_TITLE_END,
+	chosen      = DARK_CHOSEN,
+	title_quiet = 0xE4E8ED,
+	title_quiet_end = 0xD3D9E0,
+	stop_process    = DARK_STOP_PROCESS,
 	stop_process_pointer_over = DARK_STOP_PROCESS_POINTER_OVER,
 	stop_process_quiet        = 0xF2D5D9,
 	stop_process_quiet_mark   = 0x8E3A47,
@@ -269,7 +269,7 @@ color_tokens_of :: proc "contextless" (of: Appearance) -> Color_Tokens {
 // color_tokens_for gives the tokens for one appearance and contrast mode.
 color_tokens_for :: proc "contextless" (of: Appearance, mode: settings.Contrast_Mode) -> Color_Tokens {
 	if mode == .High {
-		return of == .Light ? FORCED_HIGH_CONTRAST_LIGHT_COLORS : FORCED_HIGH_CONTRAST_DARK_COLORS
+		return of == .Light ?FORCED_HIGH_CONTRAST_LIGHT_COLORS: FORCED_HIGH_CONTRAST_DARK_COLORS
 	}
 	return color_tokens_of(of)
 }
@@ -280,14 +280,14 @@ color_tokens_for :: proc "contextless" (of: Appearance, mode: settings.Contrast_
 // two appearances.
 appearance_use :: proc "contextless" (of: Appearance) {
 	appearance = of
-	colors = color_tokens_for(appearance, contrast)
+	colors     = color_tokens_for(appearance, contrast)
 }
 
 // contrast_use makes one contrast mode the contrast mode in force of this
 // process and updates `colors` immediately for the current appearance.
 contrast_use :: proc "contextless" (mode: settings.Contrast_Mode) {
 	contrast = mode
-	colors = color_tokens_for(appearance, contrast)
+	colors   = color_tokens_for(appearance, contrast)
 }
 
 // set_contrast sets the contrast mode in force for this process.
@@ -329,7 +329,7 @@ mix_with_alpha :: proc "contextless" (first, second: u32, level: u32) -> u32 {
 // shade gives a color nearer to black (percent under 100) or nearer to
 // white (percent from 100 to 200).
 shade :: proc "contextless" (color: Color, percent: u32) -> Color {
-	return percent <= 100 ? mix(COLOR_BLACK, color, percent * 255 / 100) : mix(color, COLOR_WHITE, (min(percent, 200) - 100) * 255 / 100)
+	return percent <= 100 ?mix(COLOR_BLACK, color, percent * 255 / 100): mix(color, COLOR_WHITE, (min(percent, 200) - 100) * 255 / 100)
 }
 
 // hue_color gives one color of the circle of colors, of middle strength.
@@ -361,7 +361,7 @@ hue_color :: proc "contextless" (hue_256ths_of_a_turn: u8) -> Color {
 // block draws a rectangle whose color goes from top, on its first line, to
 // bottom, on its last line: the sign of depth of the rules.
 block :: proc "contextless" (canvas: Canvas, x, y, width, height: int, top, bottom: Color) {
-	for row in 0 ..< height {
+	for row in 0..<height {
 		fill(canvas, x, y + row, width, 1, mix(top, bottom, u32(row * 255 / max(height - 1, 1))))
 	}
 }

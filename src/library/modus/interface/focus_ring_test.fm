@@ -34,6 +34,7 @@ ring_rectangles :: proc(table: ^Draw_Table, area: Area) -> (places: [8]int, coun
 		}
 		count += 1
 	}
+
 	return
 }
 
@@ -41,10 +42,10 @@ ring_rectangles :: proc(table: ^Draw_Table, area: Area) -> (places: [8]int, coun
 @(test)
 the_box_of_the_outline_of_the_focus :: proc(t: ^testing.T) {
 	testing.expect_value(t, FOCUS_RING_WIDTH, 2)
-	testing.expect_value(t, focus_ring_area({10, 20, 30, 40}), Area{8, 18, 34, 44})
-	testing.expect_value(t, focus_ring_area({0, 0, 0, 0}), Area{-2, -2, 4, 4})
-	testing.expect_value(t, focus_ring_area({5, 5, -7, -1}), Area{3, 3, 4, 4})
-	testing.expect_value(t, focus_ring_area({0, 0, 1, 1}), Area{-2, -2, 5, 5})
+	testing.expect_value(t, focus_ring_area({10, 20, 30, 40}), Area {8, 18, 34, 44})
+	testing.expect_value(t, focus_ring_area({0, 0, 0, 0}), Area {-2, -2, 4, 4})
+	testing.expect_value(t, focus_ring_area({5, 5, -7, -1}), Area {3, 3, 4, 4})
+	testing.expect_value(t, focus_ring_area({0, 0, 1, 1}), Area {-2, -2, 5, 5})
 }
 
 // A button with no focus has no outline; with the focus, the four sides of
@@ -52,20 +53,21 @@ the_box_of_the_outline_of_the_focus :: proc(t: ^testing.T) {
 // strong text around a fill that the outline never covers.
 @(test)
 the_outline_of_a_button_with_the_focus :: proc(t: ^testing.T) {
-	AREA :: Area{4, 4, 40, 20}
+	AREA :: Area {4, 4, 40, 20}
 	WIDTH :: 48
 	HEIGHT :: 28
-	focus_flags := [2]bool{false, true}
+	focus_flags := [2]bool {false, true}
+
 	for focused in focus_flags {
 		memory: Focus_Tables
-		table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+		table := Draw_Table {records = memory.records[:], text = memory.text[:]}
 		state: Interface_State
 		input: Input
 		if focused {
-			state.focus = identity("press")
+			state.focus        = identity("press")
 			state.focus_origin = .Keyboard
 		}
-		frame := frame_begin(&table, &state, &input)
+		frame  := frame_begin(&table, &state, &input)
 		result := button(&frame, AREA, identity("press"), "press")
 		frame_end(&frame)
 		testing.expect_value(t, result.focused, focused)
@@ -77,6 +79,7 @@ the_outline_of_a_button_with_the_focus :: proc(t: ^testing.T) {
 		testing.expect_value(t, count, 4)
 		// The fill comes first, so it never covers the outline.
 		fill_place := -1
+
 		for record, index in table.records[:table.record_count] {
 			view := record_view(record)
 			if view.read && (view.kind == .Rectangle || view.kind == .Gradient) && view.x == AREA.x && view.y == AREA.y && view.width == AREA.width && view.height == AREA.height {
@@ -84,26 +87,31 @@ the_outline_of_a_button_with_the_focus :: proc(t: ^testing.T) {
 				break
 			}
 		}
+
 		testing.expect(t, fill_place >= 0)
+
 		for place in places[:count] {
 			testing.expect(t, place > fill_place)
 		}
+
 		pixels: [WIDTH * HEIGHT]graphics.Color
-		canvas := graphics.Canvas{pixels = raw_data(pixels[:]), width = WIDTH, height = HEIGHT, stride = WIDTH}
+		canvas := graphics.Canvas {pixels = raw_data(pixels[:]), width = WIDTH, height = HEIGHT, stride = WIDTH}
 		execute(&table, canvas)
 		at :: proc(pixels: []graphics.Color, x, y: int) -> graphics.Color {
 			return pixels[y * WIDTH + x]
 		}
 		ring := focus_ring_area(AREA)
+
 		// Each pixel of the band of 2 around the area is the strong text.
-		for y in ring.y ..< ring.y + ring.height {
-			for x in ring.x ..< ring.x + ring.width {
+		for y in ring.y..<ring.y + ring.height {
+			for x in ring.x..<ring.x + ring.width {
 				in_area := x >= AREA.x && x < AREA.x + AREA.width && y >= AREA.y && y < AREA.y + AREA.height
 				if !in_area {
 					testing.expect(t, at(pixels[:], x, y) == graphics.colors.text_strong, "outline pixel must be text_strong")
 				}
 			}
 		}
+
 		// Outside the outline, nothing; inside the area, the fill at its corners.
 		testing.expect_value(t, at(pixels[:], ring.x - 1, ring.y - 1), graphics.Color(0))
 		testing.expect_value(t, at(pixels[:], ring.x + ring.width, ring.y + ring.height), graphics.Color(0))
@@ -116,28 +124,31 @@ the_outline_of_a_button_with_the_focus :: proc(t: ^testing.T) {
 // the clip closes, or the clip would cut it whole.
 @(test)
 the_outline_of_a_list_is_outside_its_clip :: proc(t: ^testing.T) {
-	AREA :: Area{10, 10, 120, 3 * TABLE_LINE}
+	AREA :: Area {10, 10, 120, 3 * TABLE_LINE}
 	memory: Focus_Tables
-	table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+	table := Draw_Table {records = memory.records[:], text = memory.text[:]}
 	state: Interface_State
 	input: Input
-	state.focus = identity("list")
+	state.focus        = identity("list")
 	state.focus_origin = .Keyboard
-	names := string.["one", "two", "three", "four"]
+	names  := string.["one", "two", "three", "four"]
 	choice := 0
-	frame := frame_begin(&table, &state, &input)
+	frame  := frame_begin(&table, &state, &input)
 	result := list_with_choice(&frame, AREA, identity("list"), names[:], &choice)
 	frame_end(&frame)
 	testing.expect(t, result.focused)
 	places, count := ring_rectangles(&table, AREA)
 	testing.expect_value(t, count, 4)
 	last_clip_pop := -1
+
 	for record, index in table.records[:table.record_count] {
 		if record_view(record).kind == .Clip_Pop {
 			last_clip_pop = index
 		}
 	}
+
 	testing.expect(t, last_clip_pop >= 0)
+
 	for place in places[:count] {
 		testing.expect(t, place > last_clip_pop, "the outline record must be outside the clip")
 	}
@@ -149,15 +160,16 @@ the_outline_of_a_list_is_outside_its_clip :: proc(t: ^testing.T) {
 the_outline_of_a_text_input_with_the_focus :: proc(t: ^testing.T) {
 	process_drawing_begin()
 	defer process_drawing_end()
-	AREA :: Area{6, 6, 160, 28}
-	focus_flags := [2]bool{false, true}
+	AREA :: Area {6, 6, 160, 28}
+	focus_flags := [2]bool {false, true}
+
 	for focused in focus_flags {
 		memory: Focus_Tables
-		table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+		table := Draw_Table {records = memory.records[:], text = memory.text[:]}
 		state: Interface_State
 		input: Input
 		if focused {
-			state.focus = identity("field")
+			state.focus        = identity("field")
 			state.focus_origin = .Keyboard
 		}
 		typed: [32]u8
@@ -166,7 +178,7 @@ the_outline_of_a_text_input_with_the_focus :: proc(t: ^testing.T) {
 		text_input(&frame, AREA, identity("field"), typed[:], &count)
 		frame_end(&frame)
 		_, rings := ring_rectangles(&table, AREA)
-		testing.expect_value(t, rings, focused ? 4 : 0)
+		testing.expect_value(t, rings, focused ?4: 0)
 	}
 }
 

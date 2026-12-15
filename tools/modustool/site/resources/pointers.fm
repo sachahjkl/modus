@@ -49,11 +49,11 @@ relative_luminance :: proc(c: graphics.Color) -> f64 {
 // contrast_ratio gives the contrast ratio of two colors (WCAG 2).
 contrast_ratio :: proc(first, second: graphics.Color) -> f64 {
 	lighter := relative_luminance(first)
-	darker := relative_luminance(second)
+	darker  := relative_luminance(second)
 	if lighter < darker {
-		tmp := lighter
+		tmp    := lighter
 		lighter = darker
-		darker = tmp
+		darker  = tmp
 	}
 	return (lighter + 0.05) / (darker + 0.05)
 }

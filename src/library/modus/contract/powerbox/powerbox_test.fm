@@ -10,7 +10,7 @@
 @(private = "file")
 make_hash :: proc(tag: u8) -> blake3.Hash {
 	h: blake3.Hash
-	h[0] = tag
+	h[0]  = tag
 	h[15] = tag ~ 0x3C
 	h[31] = tag ~ 0xA5
 	return h
@@ -40,11 +40,11 @@ set_service :: proc(item: ^Request_Item, name: string) {
 @(private = "file")
 make_network_item :: proc(ipv4: u32, port: u16, duration: Grant_Duration = .This_Run, host: string = "") -> Request_Item {
 	item := Request_Item {
-		kind_word           = u64(Request_Item_Kind.Network_Endpoint),
-		duration_word       = u64(duration),
-		reason_word         = u64(Grant_Reason.Fetch),
-		ipv4_address        = ipv4,
-		port                = port,
+		kind_word     = u64(Request_Item_Kind.Network_Endpoint),
+		duration_word = u64(duration),
+		reason_word   = u64(Grant_Reason.Fetch),
+		ipv4_address  = ipv4,
+		port = port,
 		transport_word      = u64(Network_Transport.Tcp),
 		network_rights_word = u64(1) << u64(Network_Endpoint_Right.Connect),
 	}
@@ -94,7 +94,7 @@ make_valid_batch :: proc(origin: Module_Origin = .Disk_Module) -> Request_Batch 
 		asker_has_window    = true,
 		asker_module_origin = u64(origin),
 		asker_module_hash   = make_hash(0x42),
-		item_count          = 1,
+		item_count = 1,
 	}
 	set_label(&batch.asker_label_bytes, &batch.asker_label_length, "notes_app")
 	batch.items[0] = make_network_item(0x0A00_0264, 443, .This_Run)
@@ -104,17 +104,17 @@ make_valid_batch :: proc(origin: Module_Origin = .Disk_Module) -> Request_Batch 
 @(private = "file")
 make_valid_dialog :: proc(origin: Module_Origin = .Disk_Module) -> Dialog_Record {
 	dialog := Dialog_Record {
-		action_word            = u64(Dialog_Action.Show_Grant_Dialog),
-		dialog_serial          = 50,
-		request_serial         = 100,
-		session_principal      = 1,
-		asker_process_slot     = 7,
-		asker_module_origin    = u64(origin),
-		asker_module_hash      = make_hash(0x42),
-		allow_per_item_ticks   = true,
-		allow_duration_choice  = true,
-		allow_always_duration  = origin == .Disk_Module,
-		item_count             = 3,
+		action_word         = u64(Dialog_Action.Show_Grant_Dialog),
+		dialog_serial       = 50,
+		request_serial      = 100,
+		session_principal   = 1,
+		asker_process_slot  = 7,
+		asker_module_origin = u64(origin),
+		asker_module_hash   = make_hash(0x42),
+		allow_per_item_ticks  = true,
+		allow_duration_choice = true,
+		allow_always_duration = origin == .Disk_Module,
+		item_count = 3,
 		picker_change_count    = 9,
 		picker_candidate_total = 2,
 		picker_candidate_count = 2,
@@ -141,6 +141,7 @@ border_enum_parsers_refuse_zero_out_of_range_and_max_words :: proc(t: ^testing.T
 		kind, ok := request_item_kind_from_word(bad)
 		testing.expect(t, !ok && kind == .None, "kind word must be refused")
 	}
+
 	for member in Request_Item_Kind {
 		if member == .None {
 			continue
@@ -153,6 +154,7 @@ border_enum_parsers_refuse_zero_out_of_range_and_max_words :: proc(t: ^testing.T
 		dur, ok := grant_duration_from_word(bad)
 		testing.expect(t, !ok && dur == .None, "duration word must be refused")
 	}
+
 	for member in Grant_Duration {
 		if member == .None {
 			continue
@@ -165,6 +167,7 @@ border_enum_parsers_refuse_zero_out_of_range_and_max_words :: proc(t: ^testing.T
 		dec, ok := item_decision_from_word(bad)
 		testing.expect(t, !ok && dec == .None, "decision word must be refused")
 	}
+
 	for member in Item_Decision {
 		if member == .None {
 			continue
@@ -188,6 +191,7 @@ border_enum_parsers_refuse_zero_out_of_range_and_max_words :: proc(t: ^testing.T
 		parsed, ok := powerbox_refusal_from_word(u64(member))
 		testing.expect(t, ok && parsed == member)
 	}
+
 	for bad in (u64.[u64(Powerbox_Refusal.Picker_Selection_Invalid) + 1, 255, max(u64)]) {
 		_, ok := powerbox_refusal_from_word(bad)
 		testing.expect(t, !ok, "refusal word must be refused")
@@ -198,22 +202,27 @@ border_enum_parsers_refuse_zero_out_of_range_and_max_words :: proc(t: ^testing.T
 		_, ok := input_origin_from_word(bad)
 		testing.expect(t, !ok)
 	}
+
 	for bad in (u64.[0, u64(Module_Origin.Disk_Module) + 1, max(u64)]) {
 		_, ok := module_origin_from_word(bad)
 		testing.expect(t, !ok)
 	}
+
 	for bad in (u64.[0, u64(Network_Transport.Tcp) + 1, max(u64)]) {
 		_, ok := network_transport_from_word(bad)
 		testing.expect(t, !ok)
 	}
+
 	for bad in (u64.[u64(Grant_Reason.Use) + 1, max(u64)]) {
 		_, ok := grant_reason_from_word(bad)
 		testing.expect(t, !ok)
 	}
+
 	for bad in (u64.[0, u64(1) << 2, u64(1) << 63, max(u64)]) {
 		_, ok := network_endpoint_rights_from_word(bad)
 		testing.expect(t, !ok)
 	}
+
 	for bad in (u32.[0, u32(Service_Ring_Command.Stores_Refused) + 1, max(u32)]) {
 		_, ok := service_ring_command_from_word(bad)
 		testing.expect(t, !ok)
@@ -231,69 +240,71 @@ request_batch_validate_edges_counts_and_refusals :: proc(t: ^testing.T) {
 	// 0 items -> Empty_Batch.
 	empty := make_valid_batch()
 	empty.item_count = 0
-	refusal, _ = request_batch_validate(&empty)
+	refusal, _       = request_batch_validate(&empty)
 	testing.expect_value(t, refusal, Powerbox_Refusal.Empty_Batch)
 
 	// 1 item -> valid.
-	one := make_valid_batch()
+	one       := make_valid_batch()
 	refusal, _ = request_batch_validate(&one)
 	testing.expect_value(t, refusal, Powerbox_Refusal.None)
 
 	// 16 items (exact bound) -> valid.
 	full := make_valid_batch()
 	full.item_count = MAX_REQUEST_ITEMS
-	for i in u32(0) ..< MAX_REQUEST_ITEMS {
+
+	for i in u32(0)..<MAX_REQUEST_ITEMS {
 		full.items[i] = make_network_item(0x0A00_0201 + i, u16(8000 + i), .This_Run)
 	}
+
 	refusal, _ = request_batch_validate(&full)
 	testing.expect_value(t, refusal, Powerbox_Refusal.None)
 
 	// 17 items (one past bound) and max(u32) -> Too_Many_Items.
 	over := full
 	over.item_count = MAX_REQUEST_ITEMS + 1
-	refusal, _ = request_batch_validate(&over)
+	refusal, _      = request_batch_validate(&over)
 	testing.expect_value(t, refusal, Powerbox_Refusal.Too_Many_Items)
 
 	huge := full
 	huge.item_count = max(u32)
-	refusal, _ = request_batch_validate(&huge)
+	refusal, _      = request_batch_validate(&huge)
 	testing.expect_value(t, refusal, Powerbox_Refusal.Too_Many_Items)
 
 	// Duplicate items: same IPv4/port, case-insensitive hostname, same service, same store request.
 	dup_ip := make_valid_batch()
-	dup_ip.item_count = 2
-	dup_ip.items[0] = make_network_item(0x0A00_0264, 443)
-	dup_ip.items[1] = make_network_item(0x0A00_0264, 443)
+	dup_ip.item_count     = 2
+	dup_ip.items[0]       = make_network_item(0x0A00_0264, 443)
+	dup_ip.items[1]       = make_network_item(0x0A00_0264, 443)
 	dup_refusal, bad_idx := request_batch_validate(&dup_ip)
 	testing.expect_value(t, dup_refusal, Powerbox_Refusal.Duplicate_Item)
 	testing.expect_value(t, bad_idx, u32(1))
 
 	dup_host := make_valid_batch()
 	dup_host.item_count = 2
-	dup_host.items[0] = make_network_item(0, 443, .This_Run, "Example.COM")
-	dup_host.items[1] = make_network_item(0, 443, .This_Run, "example.com")
+	dup_host.items[0]   = make_network_item(0, 443, .This_Run, "Example.COM")
+	dup_host.items[1]   = make_network_item(0, 443, .This_Run, "example.com")
 	refusal, _ = request_batch_validate(&dup_host)
 	testing.expect_value(t, refusal, Powerbox_Refusal.Duplicate_Item)
 
 	dup_svc := make_valid_batch()
 	dup_svc.item_count = 2
-	dup_svc.items[0] = make_service_item("settings")
-	dup_svc.items[1] = make_service_item("settings")
-	refusal, _ = request_batch_validate(&dup_svc)
+	dup_svc.items[0]   = make_service_item("settings")
+	dup_svc.items[1]   = make_service_item("settings")
+	refusal, _         = request_batch_validate(&dup_svc)
 	testing.expect_value(t, refusal, Powerbox_Refusal.Duplicate_Item)
 
 	dup_store := make_valid_batch()
 	dup_store.item_count = 2
-	dup_store.items[0] = make_store_item(.Read_Only, .This_Run, .Open)
-	dup_store.items[1] = make_store_item(.Read_Only, .This_Run, .Open)
+	dup_store.items[0]   = make_store_item(.Read_Only, .This_Run, .Open)
+	dup_store.items[1]   = make_store_item(.Read_Only, .This_Run, .Open)
 	refusal, _ = request_batch_validate(&dup_store)
 	testing.expect_value(t, refusal, Powerbox_Refusal.Duplicate_Item)
 
 	// Distinct store items (Read_Only Open vs Read_Write Save) are NOT duplicates.
 	distinct_stores := make_valid_batch()
 	distinct_stores.item_count = 2
-	distinct_stores.items[0] = make_store_item(.Read_Only, .This_Run, .Open)
-	distinct_stores.items[1] = make_store_item(.Read_Write, .This_Run, .Save)
+	distinct_stores.items[0]   = make_store_item(.Read_Only, .This_Run, .Open)
+	distinct_stores.items[1]   = make_store_item(.Read_Write, .This_Run, .Save)
 	refusal, _ = request_batch_validate(&distinct_stores)
 	testing.expect_value(t, refusal, Powerbox_Refusal.None)
 }
@@ -317,25 +328,25 @@ request_batch_validate_refuses_bad_words_hosts_reasons_and_boot_always :: proc(t
 	}
 
 	// Reason incompatible with kind (Serve on Store_Share).
-	bad_reason := make_valid_batch()
+	bad_reason         := make_valid_batch()
 	bad_reason.items[0] = make_store_item(.Read_Only, .This_Run, .Serve)
-	refusal, _ := request_batch_validate(&bad_reason)
+	refusal, _         := request_batch_validate(&bad_reason)
 	testing.expect_value(t, refusal, Powerbox_Refusal.Invalid_Kind)
 
 	// Always refused for Boot_Image module on every ordinary item kind.
 	for item in (Request_Item.[
-		make_network_item(0x0A00_0264, 443, .Always),
-		make_store_item(.Read_Only, .Always, .Open),
-		make_service_item("date", .Always),
-	]) {
-		boot_batch := make_valid_batch(.Boot_Image)
+			make_network_item(0x0A00_0264, 443, .Always),
+			make_store_item(.Read_Only, .Always, .Open),
+			make_service_item("date", .Always),
+		]) {
+		boot_batch         := make_valid_batch(.Boot_Image)
 		boot_batch.items[0] = item
 		r, _ := request_batch_validate(&boot_batch)
 		testing.expect_value(t, r, Powerbox_Refusal.Always_Forbidden_For_Boot_Module)
 	}
 
 	// Always accepted for Disk_Module.
-	disk_always := make_valid_batch(.Disk_Module)
+	disk_always         := make_valid_batch(.Disk_Module)
 	disk_always.items[0] = make_network_item(0x0A00_0264, 443, .Always)
 	refusal, _ = request_batch_validate(&disk_always)
 	testing.expect_value(t, refusal, Powerbox_Refusal.None)
@@ -371,27 +382,27 @@ request_batch_validate_refuses_bad_words_hosts_reasons_and_boot_always :: proc(t
 	bad_utf8_host := make_valid_batch()
 	bad_utf8_host.items[0].host_bytes[0] = 0xFF
 	bad_utf8_host.items[0].host_bytes[1] = 0xFE
-	bad_utf8_host.items[0].host_length = 2
+	bad_utf8_host.items[0].host_length   = 2
 	refusal, _ = request_batch_validate(&bad_utf8_host)
 	testing.expect_value(t, refusal, Powerbox_Refusal.Invalid_Host)
 
 	bad_utf8_label := make_valid_batch()
 	bad_utf8_label.asker_label_bytes[0] = 0xC0
 	bad_utf8_label.asker_label_bytes[1] = 0xAF
-	bad_utf8_label.asker_label_length = 2
+	bad_utf8_label.asker_label_length   = 2
 	refusal, _ = request_batch_validate(&bad_utf8_label)
 	testing.expect_value(t, refusal, Powerbox_Refusal.Invalid_Host)
 
 	// Non-requestable privileged services refused.
 	for bad_svc in (string.["", "root", "storage", "remote", "remote_display", "compositor", "tpm", "debugger"]) {
-		s_batch := make_valid_batch()
+		s_batch         := make_valid_batch()
 		s_batch.items[0] = make_service_item(bad_svc)
 		r, _ := request_batch_validate(&s_batch)
 		testing.expect(t, r == .Invalid_Host, "privileged service must be refused")
 	}
 
 	// Plan_Difference rejects non-zero duration and mixing with ordinary items.
-	plan_with_dur := make_valid_batch()
+	plan_with_dur         := make_valid_batch()
 	plan_with_dur.items[0] = make_plan_item(0x77)
 	plan_with_dur.items[0].duration_word = u64(Grant_Duration.This_Run)
 	refusal, _ = request_batch_validate(&plan_with_dur)
@@ -399,8 +410,8 @@ request_batch_validate_refuses_bad_words_hosts_reasons_and_boot_always :: proc(t
 
 	mixed_plan := make_valid_batch()
 	mixed_plan.item_count = 2
-	mixed_plan.items[0] = make_plan_item(0x77)
-	mixed_plan.items[1] = make_service_item("date")
+	mixed_plan.items[0]   = make_plan_item(0x77)
+	mixed_plan.items[1]   = make_service_item("date")
 	refusal, _ = request_batch_validate(&mixed_plan)
 	testing.expect_value(t, refusal, Powerbox_Refusal.Invalid_Kind)
 }
@@ -408,21 +419,21 @@ request_batch_validate_refuses_bad_words_hosts_reasons_and_boot_always :: proc(t
 @(test)
 answer_record_validate_picker_bounds_remote_display_and_round_trip :: proc(t: ^testing.T) {
 	TRUSTED_DISPLAY_SLOT :: u32(3)
-	dialog := make_valid_dialog(.Disk_Module)
+	dialog     := make_valid_dialog(.Disk_Module)
 	refusal, _ := dialog_record_validate(&dialog)
 	testing.expect_value(t, refusal, Powerbox_Refusal.None)
 
 	// Build a completely valid trusted answer choosing picker candidate 1 (exact upper bound: count - 1).
 	good_answer := Grant_Answer {
-		dialog_serial            = dialog.dialog_serial,
-		request_serial           = dialog.request_serial,
-		dialog_record_hash       = dialog.record_hash,
-		display_holder_slot      = TRUSTED_DISPLAY_SLOT,
-		input_origin_word        = u64(Input_Origin.Local_Machine),
-		shown_timestamp_ms       = 1000,
+		dialog_serial       = dialog.dialog_serial,
+		request_serial      = dialog.request_serial,
+		dialog_record_hash  = dialog.record_hash,
+		display_holder_slot = TRUSTED_DISPLAY_SLOT,
+		input_origin_word   = u64(Input_Origin.Local_Machine),
+		shown_timestamp_ms  = 1000,
 		input_press_timestamp_ms = 1300,
 		answer_timestamp_ms      = 1320,
-		item_count               = 3,
+		item_count = 3,
 	}
 	good_answer.items[0] = {
 		decision_word = u64(Item_Decision.Granted),
@@ -524,7 +535,7 @@ answer_record_validate_picker_bounds_remote_display_and_round_trip :: proc(t: ^t
 	// Boot module dialog refuses Always even in Display answer.
 	boot_dialog := make_valid_dialog(.Boot_Image)
 	boot_answer := good_answer
-	boot_answer.dialog_record_hash = boot_dialog.record_hash
+	boot_answer.dialog_record_hash     = boot_dialog.record_hash
 	boot_answer.items[0].duration_word = u64(Grant_Duration.Always)
 	boot_refusal, bad_item := answer_record_validate(&boot_dialog, &boot_answer, TRUSTED_DISPLAY_SLOT)
 	testing.expect_value(t, boot_refusal, Powerbox_Refusal.Always_Forbidden_For_Boot_Module)
@@ -535,17 +546,17 @@ answer_record_validate_picker_bounds_remote_display_and_round_trip :: proc(t: ^t
 plan_difference_dialog_enforces_whole_accept_or_refuse :: proc(t: ^testing.T) {
 	TRUSTED_DISPLAY_SLOT :: u32(3)
 	dialog := Dialog_Record {
-		action_word           = u64(Dialog_Action.Show_Plan_Difference),
-		dialog_serial         = 88,
-		request_serial        = 199,
-		session_principal     = 1,
-		asker_process_slot    = 4,
-		asker_module_origin   = u64(Module_Origin.Boot_Image),
-		asker_module_hash     = make_hash(0x99),
+		action_word         = u64(Dialog_Action.Show_Plan_Difference),
+		dialog_serial       = 88,
+		request_serial      = 199,
+		session_principal   = 1,
+		asker_process_slot  = 4,
+		asker_module_origin = u64(Module_Origin.Boot_Image),
+		asker_module_hash   = make_hash(0x99),
 		allow_per_item_ticks  = false,
 		allow_duration_choice = false,
 		allow_always_duration = false,
-		item_count            = 1,
+		item_count = 1,
 	}
 	set_label(&dialog.asker_label_bytes, &dialog.asker_label_length, "plans")
 	dialog.items[0] = make_plan_item(0xAB)
@@ -562,24 +573,24 @@ plan_difference_dialog_enforces_whole_accept_or_refuse :: proc(t: ^testing.T) {
 
 	// Whole accept passes.
 	accept := Grant_Answer {
-		dialog_serial            = dialog.dialog_serial,
-		request_serial           = dialog.request_serial,
-		dialog_record_hash       = dialog.record_hash,
-		display_holder_slot      = TRUSTED_DISPLAY_SLOT,
-		input_origin_word        = u64(Input_Origin.Local_Machine),
-		shown_timestamp_ms       = 2000,
+		dialog_serial       = dialog.dialog_serial,
+		request_serial      = dialog.request_serial,
+		dialog_record_hash  = dialog.record_hash,
+		display_holder_slot = TRUSTED_DISPLAY_SLOT,
+		input_origin_word   = u64(Input_Origin.Local_Machine),
+		shown_timestamp_ms  = 2000,
 		input_press_timestamp_ms = 2500,
 		answer_timestamp_ms      = 2510,
 		whole_plan_accepted      = true,
-		item_count               = 1,
+		item_count = 1,
 	}
 	accept.items[0] = {decision_word = u64(Item_Decision.Granted), duration_word = u64(Grant_Duration.None)}
-	refusal, _ := answer_record_validate(&dialog, &accept, TRUSTED_DISPLAY_SLOT)
+	refusal, _     := answer_record_validate(&dialog, &accept, TRUSTED_DISPLAY_SLOT)
 	testing.expect_value(t, refusal, Powerbox_Refusal.None)
 
 	// Whole refuse passes.
 	refuse := accept
-	refuse.whole_plan_accepted = false
+	refuse.whole_plan_accepted    = false
 	refuse.items[0].decision_word = u64(Item_Decision.Refused)
 	refusal, _ = answer_record_validate(&dialog, &refuse, TRUSTED_DISPLAY_SLOT)
 	testing.expect_value(t, refusal, Powerbox_Refusal.None)
@@ -614,27 +625,31 @@ picker_pages_of_a_long_list_are_checked_at_their_border :: proc(t: ^testing.T) {
 		dialog_record_hash  = dialog.record_hash,
 		display_holder_slot = TRUSTED_DISPLAY_SLOT,
 		input_origin_word   = u64(Input_Origin.Local_Machine),
-		item_count          = dialog.item_count,
+		item_count = dialog.item_count,
 	}
-	for index in 0 ..< 3 {
+
+	for index in 0..<3 {
 		answer.items[index] = {decision_word = u64(Item_Decision.Granted), duration_word = u64(Grant_Duration.This_Run)}
 	}
+
 	// A pick of the 200th store, past the 64 of the old picker: in range.
-	answer.items[1].picker_selected = true
-	answer.items[1].picker_index = 199
+	answer.items[1].picker_selected     = true
+	answer.items[1].picker_index        = 199
 	answer.items[1].picker_change_count = dialog.picker_change_count
-	answer.items[1].picker_name_hash = make_hash(0x77)
+	answer.items[1].picker_name_hash    = make_hash(0x77)
 	refusal, _ := answer_record_validate(&dialog, &answer, TRUSTED_DISPLAY_SLOT)
 	testing.expect_value(t, refusal, Powerbox_Refusal.None)
 	// The last place, then one past it, then the largest value.
 	answer.items[1].picker_index = 299
 	refusal, _ = answer_record_validate(&dialog, &answer, TRUSTED_DISPLAY_SLOT)
 	testing.expect_value(t, refusal, Powerbox_Refusal.None)
+
 	for bad in (u32.[300, max(u32)]) {
 		answer.items[1].picker_index = bad
 		refusal, _ = answer_record_validate(&dialog, &answer, TRUSTED_DISPLAY_SLOT)
 		testing.expect_value(t, refusal, Powerbox_Refusal.Picker_Selection_Invalid)
 	}
+
 	// A pick on the first page with the hash of another name is refused.
 	answer.items[1].picker_index = 1
 	refusal, _ = answer_record_validate(&dialog, &answer, TRUSTED_DISPLAY_SLOT)
@@ -647,7 +662,7 @@ picker_pages_of_a_long_list_are_checked_at_their_border :: proc(t: ^testing.T) {
 
 	// A page: places that do not grow, a place before its first, a count
 	// past its capacity.
-	page := Picker_Page{dialog_serial = 5, first = 40, next = 42, total = 300, candidate_count = 2}
+	page  := Picker_Page {dialog_serial = 5, first = 40, next = 42, total = 300, candidate_count = 2}
 	c0, _ := picker_candidate_make("documents", 101)
 	c1, _ := picker_candidate_make("photos", 202)
 	c0.list_index, c1.list_index = 40, 41
@@ -663,31 +678,32 @@ picker_pages_of_a_long_list_are_checked_at_their_border :: proc(t: ^testing.T) {
 	testing.expect_value(t, page_refusal, Powerbox_Refusal.Picker_Selection_Invalid)
 	page.candidates[0].list_index = 40
 	page.candidate_count = PICKER_PAGE_CANDIDATES + 1
-	page_refusal, _ = picker_page_validate(&page)
+	page_refusal, _      = picker_page_validate(&page)
 	testing.expect_value(t, page_refusal, Powerbox_Refusal.Picker_Selection_Invalid)
 
-	request := Picker_Page_Request{}
+	request := Picker_Page_Request {}
 	testing.expect_value(t, picker_page_request_validate(&request), Powerbox_Refusal.Untrusted_Answer)
 	request.dialog_serial = 5
-	request.query_length = MAX_NAME_BYTES + 1
+	request.query_length  = MAX_NAME_BYTES + 1
 	testing.expect_value(t, picker_page_request_validate(&request), Powerbox_Refusal.Invalid_Host)
-	request.query_length = 1
+	request.query_length   = 1
 	request.query_bytes[0] = 0xFF
 	testing.expect_value(t, picker_page_request_validate(&request), Powerbox_Refusal.Invalid_Host)
 	request.query_bytes[0] = 'd'
 	testing.expect_value(t, picker_page_request_validate(&request), Powerbox_Refusal.None)
 
-	testing.expect(t, picker_name_matches(transmute([]u8)string("Documents"), transmute([]u8)string("CUM")))
-	testing.expect(t, picker_name_matches(transmute([]u8)string("a"), nil))
-	testing.expect(t, !picker_name_matches(transmute([]u8)string("ab"), transmute([]u8)string("abc")))
+	testing.expect(t, picker_name_matches(transmute([]u8) string("Documents"), transmute([]u8) string("CUM")))
+	testing.expect(t, picker_name_matches(transmute([]u8) string("a"), nil))
+	testing.expect(t, !picker_name_matches(transmute([]u8) string("ab"), transmute([]u8) string("abc")))
 }
 
 @(private = "file")
 collect_stores_names :: proc(text: string, out: []string) -> int {
 	count := 0
 	place := 0
+
 	for {
-		name := stores_text_next_name(transmute([]u8)text, &place) or {
+		name := stores_text_next_name(transmute([]u8) text, &place) or {
 			break
 		}
 		if count < len(out) {
@@ -695,6 +711,7 @@ collect_stores_names :: proc(text: string, out: []string) -> int {
 		}
 		count += 1
 	}
+
 	return count
 }
 
@@ -723,6 +740,7 @@ picker_ring_command_border_refuses_unknown_words :: proc(t: ^testing.T) {
 		_, ok := picker_ring_command_of_word(word)
 		testing.expect(t, !ok, "unknown picker ring command word must be refused")
 	}
+
 	command, ok := picker_ring_command_of_word(u32(Picker_Ring_Command.Pick))
 	testing.expect(t, ok && command == .Pick)
 }
@@ -753,8 +771,9 @@ the_arm_time_of_a_door_is_the_principal_s_never_under_the_contract :: proc(t: ^t
 // for a word past it; the rest of the answer names the dialog.
 @(test)
 an_answer_carries_the_arm_time_of_the_principal :: proc(t: ^testing.T) {
-	dialog := Dialog_Record{dialog_serial = 7, request_serial = 9, item_count = 2}
-	for item in (([2]u64).[{0, CONSENT_ARM_MILLISECONDS}, {CONSENT_ARM_MILLISECONDS - 1, CONSENT_ARM_MILLISECONDS}, {2000, 2000}, {CONSENT_ARM_MILLISECONDS_MOST + 1, CONSENT_ARM_MILLISECONDS_MOST}, {max(u64), CONSENT_ARM_MILLISECONDS_MOST}]) {
+	dialog := Dialog_Record {dialog_serial = 7, request_serial = 9, item_count = 2}
+
+	for item in (([2]u64).[{ 0, CONSENT_ARM_MILLISECONDS }, { CONSENT_ARM_MILLISECONDS - 1, CONSENT_ARM_MILLISECONDS }, { 2000, 2000 }, { CONSENT_ARM_MILLISECONDS_MOST + 1, CONSENT_ARM_MILLISECONDS_MOST }, { max(u64), CONSENT_ARM_MILLISECONDS_MOST }]) {
 		answer := grant_answer_make(&dialog, 3, .Local_Machine, 100, 700, 800, item[0])
 		testing.expect(t, answer.arm_milliseconds == item[1], "unexpected arm_milliseconds")
 		testing.expect(t, answer.dialog_serial == 7 && answer.request_serial == 9 && answer.item_count == 2 && answer.display_holder_slot == 3 && answer.shown_timestamp_ms == 100 && answer.input_press_timestamp_ms == 700 && answer.answer_timestamp_ms == 800)

@@ -14,14 +14,16 @@ the_interface_language_pack_refuses_each_header_case :: proc(t: ^testing.T) {
 	written, status := pack_encode("en", nil, buffer[:])
 	testing.expect_value(t, status, Pack_Status.Ok)
 	good := buffer[:written]
+
 	for header_case in format_header.Header_Case {
 		changed: [4096]u8
 		copy(changed[:written], good)
-		mutated := format_header.header_case_write(changed[:written], .Interface_Language_Pack, header_case)
+		mutated        := format_header.header_case_write(changed[:written], .Interface_Language_Pack, header_case)
 		_, read_status := pack_read_header(mutated)
-		refused := read_status != .Ok
+		refused        := read_status != .Ok
 		testing.expect(t, refused, "Interface_Language_Pack header case was taken")
 	}
+
 	_, good_status := pack_read_header(good)
 	testing.expect_value(t, good_status, Pack_Status.Ok)
 }

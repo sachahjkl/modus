@@ -61,9 +61,9 @@ REMOTE_RECIPES_ROLE :: role_contract.Role.Recipes
 
 // The exports of the role Recipes that a paired machine calls.
 Remote_Recipes_Export :: enum u32 {
-	None               = 0,
+	None = 0,
 	Realisation_Lookup = 1, // The arguments: a recipe hash. The result: the realisation record of the local store.
-	Build              = 2, // The arguments: a recipe (remote_build_arguments_write). The result: the realisation record of the build.
+	Build = 2, // The arguments: a recipe (remote_build_arguments_write). The result: the realisation record of the build.
 }
 
 remote_recipes_export_of_word :: proc "contextless" (word: u32) -> (export: Remote_Recipes_Export, ok: bool) {
@@ -76,29 +76,29 @@ remote_recipes_export_of_word :: proc "contextless" (word: u32) -> (export: Remo
 
 // Why the scheduler refused a graph, a pool, or one recipe.
 Distributed_Refusal :: enum u8 {
-	None                       = 0,
-	Graph_Full                 = 1, // DAG_RECIPE_CAPACITY recipes are in the graph.
-	Producer_Not_Earlier       = 2, // A dependency names this recipe or a later one: the graph must be in order, so it has no cycle.
-	Bad_Dependency_Input       = 3, // A dependency names an input past the count, names one input twice, or its kind is not the output kind of its producer.
-	Bad_Recipe                 = 4, // The recipe is refused by its validation.
-	Pool_Full                  = 5, // DISTRIBUTED_PEER_CAPACITY machines are in the pool.
-	Bad_Peer                   = 6, // A zero key, this machine, a key twice, or no purpose.
-	Peer_Not_Paired            = 7, // The key has no row of the paired machines.
-	Peer_Lacks_Use             = 8, // The plan gives this machine neither the use Roles nor the use Objects of that machine.
-	Cache_Miss                 = 9, // Cache_Only, and no source holds the recipe.
-	Hash_Mismatch              = 10, // The bytes of an output do not hash to its output hash.
-	Untrusted_Realisation      = 11, // The signer of a realisation is not a key of the policy.
-	Bad_Signature              = 12, // The signature of a realisation does not verify.
-	Malformed_Realisation      = 13, // A realisation that does not decode, or that names another output kind.
-	Wrong_Recipe               = 14, // A realisation of another recipe.
-	Output_Absent              = 15, // A machine gave a realisation, and not the bytes of its output.
-	Output_Too_Large           = 16, // An output over DISTRIBUTED_OUTPUT_LIMIT.
-	Determinism_Mismatch       = 17, // Two machines built the recipe, and their output hashes differ.
-	No_Builder                 = 18, // No builder took the recipe, and this machine builds nothing.
-	Local_Build_Failed         = 19, // The builder of this machine failed, or its sandbox was refused.
-	Verify_Needs_Two_Machines  = 20, // Verify, and fewer than two machines could build the recipe.
-	Dependency_Failed          = 21, // A producer of an input was refused.
-	Bad_Mode                   = 22, // The mode None, or a word that names no mode.
+	None       = 0,
+	Graph_Full = 1, // DAG_RECIPE_CAPACITY recipes are in the graph.
+	Producer_Not_Earlier = 2, // A dependency names this recipe or a later one: the graph must be in order, so it has no cycle.
+	Bad_Dependency_Input = 3, // A dependency names an input past the count, names one input twice, or its kind is not the output kind of its producer.
+	Bad_Recipe      = 4, // The recipe is refused by its validation.
+	Pool_Full       = 5, // DISTRIBUTED_PEER_CAPACITY machines are in the pool.
+	Bad_Peer        = 6, // A zero key, this machine, a key twice, or no purpose.
+	Peer_Not_Paired = 7, // The key has no row of the paired machines.
+	Peer_Lacks_Use  = 8, // The plan gives this machine neither the use Roles nor the use Objects of that machine.
+	Cache_Miss      = 9, // Cache_Only, and no source holds the recipe.
+	Hash_Mismatch   = 10, // The bytes of an output do not hash to its output hash.
+	Untrusted_Realisation = 11, // The signer of a realisation is not a key of the policy.
+	Bad_Signature         = 12, // The signature of a realisation does not verify.
+	Malformed_Realisation = 13, // A realisation that does not decode, or that names another output kind.
+	Wrong_Recipe         = 14, // A realisation of another recipe.
+	Output_Absent        = 15, // A machine gave a realisation, and not the bytes of its output.
+	Output_Too_Large     = 16, // An output over DISTRIBUTED_OUTPUT_LIMIT.
+	Determinism_Mismatch = 17, // Two machines built the recipe, and their output hashes differ.
+	No_Builder         = 18, // No builder took the recipe, and this machine builds nothing.
+	Local_Build_Failed = 19, // The builder of this machine failed, or its sandbox was refused.
+	Verify_Needs_Two_Machines = 20, // Verify, and fewer than two machines could build the recipe.
+	Dependency_Failed         = 21, // A producer of an input was refused.
+	Bad_Mode = 22, // The mode None, or a word that names no mode.
 }
 
 // What a machine of the pool is for this run.
@@ -118,9 +118,9 @@ Distributed_Peer :: struct {
 
 // Where the kept output of a recipe came from.
 Distributed_Source :: enum u8 {
-	None           = 0,
-	Local_Store    = 1,
-	Cache_Peer     = 2,
+	None        = 0,
+	Local_Store = 1,
+	Cache_Peer  = 2,
 	Remote_Builder = 3,
 	Local_Build    = 4,
 }
@@ -138,30 +138,30 @@ Dag_Dependency :: struct {
 }
 
 Dag_Recipe :: struct {
-	spec:             pr.Recipe_Spec,
+	spec: pr.Recipe_Spec,
 	dependency_count: u32,
 	dependencies:     [pr.MAX_RECIPE_INPUTS]Dag_Dependency,
 }
 
 // The end of one recipe of the graph.
 Dag_Result :: struct {
-	phase:              Dag_Phase,
-	source:             Distributed_Source,
-	refusal:            Distributed_Refusal,
-	recipe_hash:        blake3.Hash,
-	output_hash:        blake3.Hash,
-	output_kind:        object_cache.Cache_Object_Kind,
-	output_length:      int,
-	machine:            [machine_mesh.PUBLIC_KEY_SIZE]u8, // The machine whose output was kept: a builder, a cache, or this machine.
+	phase:         Dag_Phase,
+	source:        Distributed_Source,
+	refusal:       Distributed_Refusal,
+	recipe_hash:   blake3.Hash,
+	output_hash:   blake3.Hash,
+	output_kind:   object_cache.Cache_Object_Kind,
+	output_length: int,
+	machine:       [machine_mesh.PUBLIC_KEY_SIZE]u8, // The machine whose output was kept: a builder, a cache, or this machine.
 	second_machine:     [machine_mesh.PUBLIC_KEY_SIZE]u8, // Verify: the second machine that built it.
 	second_output_hash: blake3.Hash, // Verify: the output hash of the second machine.
-	round:              u32, // The round in which the recipe was realised or refused.
-	failovers:          u32, // The builders that this recipe left after a lost link or a refusal.
+	round:     u32, // The round in which the recipe was realised or refused.
+	failovers: u32, // The builders that this recipe left after a lost link or a refusal.
 }
 
 // The rule of one run.
 Distributed_Policy :: struct {
-	mode:             pr.Build_Mode,
+	mode: pr.Build_Mode,
 	trusted_signers:  [][object_cache.PUBLIC_KEY_SIZE]u8,
 	verify_signature: object_cache.Signature_Verify_Proc,
 	// The local store: nil when this run reads none. It is the store of this
@@ -170,27 +170,27 @@ Distributed_Policy :: struct {
 	// any byte is kept. A local_lookup must read only the store of this
 	// machine, never a source of another machine: such a source goes in the
 	// pool as a cache, whose realisations need a trusted signer.
-	local_lookup:     Cache_Lookup_Proc,
+	local_lookup: Cache_Lookup_Proc,
 	// The builder of this machine in its sandbox: nil when this machine
 	// builds nothing.
-	local_builder:    Builder_Invoke_Proc,
-	transport:        ^machine_wire.Mesh_Transport,
-	bound_ms:         u64, // The bound of each handshake and of each call.
-	user_data:        rawptr,
+	local_builder: Builder_Invoke_Proc,
+	transport:     ^machine_wire.Mesh_Transport,
+	bound_ms:      u64, // The bound of each handshake and of each call.
+	user_data:     rawptr,
 }
 
 Distributed_Counters :: struct {
-	rounds:                 u64,
-	local_store_hits:       u64,
-	cache_hits:             u64,
-	cache_untrusted_skips:  u64, // Prefer_Cache: a realisation of a signer that the policy does not trust, passed over.
-	cache_faults:           u64, // A cache gave a bad realisation or withheld its output: it left the run.
-	remote_builds:          u64,
-	local_builds:           u64,
-	links_lost:             u64, // Calls that ended in doubt, or that never left.
-	builders_refused:       u64, // Calls that the machine refused: no grant of the use, or no role.
-	failovers:              u64,
-	verify_agreements:      u64,
+	rounds: u64,
+	local_store_hits: u64,
+	cache_hits:       u64,
+	cache_untrusted_skips: u64, // Prefer_Cache: a realisation of a signer that the policy does not trust, passed over.
+	cache_faults:      u64, // A cache gave a bad realisation or withheld its output: it left the run.
+	remote_builds:     u64,
+	local_builds:      u64,
+	links_lost:        u64, // Calls that ended in doubt, or that never left.
+	builders_refused:  u64, // Calls that the machine refused: no grant of the use, or no role.
+	failovers:         u64,
+	verify_agreements: u64,
 	determinism_mismatches: u64,
 }
 
@@ -213,7 +213,7 @@ Distributed_Builder :: struct {
 	staging:      [DISTRIBUTED_OUTPUT_LIMIT]u8,
 	// The sandbox of a build on this machine: about 90 KiB, too large for
 	// the stack of the service that runs the builder.
-	sandbox:      pr.Builder_Sandbox_Spec,
+	sandbox: pr.Builder_Sandbox_Spec,
 }
 
 // builder_output_into gives the count of the output of a builder in target:
@@ -241,16 +241,20 @@ remote_build_arguments_write :: proc "contextless" (spec: ^pr.Recipe_Spec, outpu
 		return nil, validation
 	}
 	size := REMOTE_BUILD_HEADER_SIZE + int(spec.arguments_length)
-	for index in 0 ..< spec.input_count {
+
+	for index in 0..<spec.input_count {
 		size += REMOTE_BUILD_INPUT_HEADER_SIZE + int(spec.inputs[index].name_length)
 	}
+
 	if size > len(output) {
 		return nil, .Arguments_Too_Large
 	}
 	bytes = output[:size]
+
 	for &value in bytes {
 		value = 0
 	}
+
 	copy(bytes[0:32], spec.builder_hash[:])
 	byte_order.write_u64_little_endian(bytes, 32, spec.source_date_unix)
 	byte_order.write_u64_little_endian(bytes, 40, spec.output_block_limit)
@@ -258,8 +262,9 @@ remote_build_arguments_write :: proc "contextless" (spec: ^pr.Recipe_Spec, outpu
 	byte_order.write_u32_little_endian(bytes, 52, spec.input_count)
 	byte_order.write_u32_little_endian(bytes, 56, spec.arguments_length)
 	offset := REMOTE_BUILD_HEADER_SIZE
-	for index in 0 ..< spec.input_count {
-		input := &spec.inputs[index]
+
+	for index in 0..<spec.input_count {
+		input        := &spec.inputs[index]
 		bytes[offset] = input.name_length
 		bytes[offset + 1] = u8(input.kind)
 		copy(bytes[offset + 4:][:blake3.HASH_SIZE], input.hash[:])
@@ -267,6 +272,7 @@ remote_build_arguments_write :: proc "contextless" (spec: ^pr.Recipe_Spec, outpu
 		copy(bytes[offset:][:input.name_length], input.name_bytes[:input.name_length])
 		offset += int(input.name_length)
 	}
+
 	copy(bytes[offset:], spec.arguments[:spec.arguments_length])
 	return bytes, .None
 }
@@ -281,14 +287,14 @@ remote_build_arguments_read :: proc "contextless" (bytes: []u8, spec: ^pr.Recipe
 	}
 	spec^ = {}
 	copy(spec.builder_hash[:], bytes[0:32])
-	spec.source_date_unix = byte_order.read_u64_little_endian(bytes, 32)
+	spec.source_date_unix   = byte_order.read_u64_little_endian(bytes, 32)
 	spec.output_block_limit = byte_order.read_u64_little_endian(bytes, 40)
 	output_kind := object_cache.cache_object_kind_of_word(u64(byte_order.read_u32_little_endian(bytes, 48))) or {
 		spec^ = {}
 		return .Bad_Output_Kind
 	}
-	spec.output_kind = output_kind
-	input_count := byte_order.read_u32_little_endian(bytes, 52)
+	spec.output_kind  = output_kind
+	input_count      := byte_order.read_u32_little_endian(bytes, 52)
 	arguments_length := byte_order.read_u32_little_endian(bytes, 56)
 	if byte_order.read_u32_little_endian(bytes, 60) != 0 {
 		return .Nonzero_Padding
@@ -300,7 +306,8 @@ remote_build_arguments_read :: proc "contextless" (bytes: []u8, spec: ^pr.Recipe
 		return .Arguments_Too_Large
 	}
 	offset := REMOTE_BUILD_HEADER_SIZE
-	for index in 0 ..< input_count {
+
+	for index in 0..<input_count {
 		if len(bytes) - offset < REMOTE_BUILD_INPUT_HEADER_SIZE {
 			return .Malformed_Output
 		}
@@ -315,7 +322,7 @@ remote_build_arguments_read :: proc "contextless" (bytes: []u8, spec: ^pr.Recipe
 			spec^ = {}
 			return .Bad_Input_Kind
 		}
-		input := &spec.inputs[index]
+		input     := &spec.inputs[index]
 		input.kind = input_kind
 		copy(input.hash[:], bytes[offset + 4:][:blake3.HASH_SIZE])
 		offset += REMOTE_BUILD_INPUT_HEADER_SIZE
@@ -326,6 +333,7 @@ remote_build_arguments_read :: proc "contextless" (bytes: []u8, spec: ^pr.Recipe
 		input.name_length = u8(name_length)
 		offset += name_length
 	}
+
 	spec.input_count = input_count
 	if len(bytes) - offset != int(arguments_length) {
 		return .Malformed_Output
@@ -348,12 +356,12 @@ Object_Publish_Proc :: #type proc "contextless" (kind: object_cache.Cache_Object
 Remote_Recipes_Host :: struct {
 	builder_invoke:   Builder_Invoke_Proc,
 	sign_realisation: Sign_Realisation_Proc,
-	lookup:           Cache_Lookup_Proc,
-	publish:          Object_Publish_Proc,
-	user_data:        rawptr,
-	spec:             pr.Recipe_Spec,
-	sandbox:          pr.Builder_Sandbox_Spec, // The sandbox of the build that runs: too large for the stack.
-	staging:          [DISTRIBUTED_OUTPUT_LIMIT]u8,
+	lookup:    Cache_Lookup_Proc,
+	publish:   Object_Publish_Proc,
+	user_data: rawptr,
+	spec:      pr.Recipe_Spec,
+	sandbox:   pr.Builder_Sandbox_Spec, // The sandbox of the build that runs: too large for the stack.
+	staging:   [DISTRIBUTED_OUTPUT_LIMIT]u8,
 }
 
 // remote_recipes_serve answers one call of the role Recipes from a paired
@@ -403,16 +411,16 @@ remote_recipes_serve :: proc "contextless" (host: ^Remote_Recipes_Host, export_w
 		if sandbox_refusal != .None || pr.builder_sandbox_validate(&host.sandbox) != .None {
 			return 0, 0, .Argument_Refused
 		}
-		sandbox := &host.sandbox
+		sandbox        := &host.sandbox
 		payload, built := host.builder_invoke(sandbox, host.staging[:], host.user_data)
-		count, kept := builder_output_into(payload, host.staging[:])
+		count, kept    := builder_output_into(payload, host.staging[:])
 		if !built || !kept {
 			return 0, 0, .Callee_Unavailable
 		}
 		output_hash := pr.recipe_hash_output(sandbox.output_kind, host.staging[:count]) or {
 			return 0, 0, .Callee_Unavailable
 		}
-		record = object_cache.Realisation_Record{recipe_hash = sandbox.recipe_hash, output_hash = output_hash, output_kind = sandbox.output_kind}
+		record = object_cache.Realisation_Record {recipe_hash = sandbox.recipe_hash, output_hash = output_hash, output_kind = sandbox.output_kind}
 		signing_bytes, signing_ok := object_cache.realisation_signing_bytes(&record)
 		if !signing_ok || !host.sign_realisation(signing_bytes[:], &record.signer_public_key, &record.signature, host.user_data) {
 			return 0, 0, .Callee_Unavailable
@@ -446,6 +454,7 @@ distributed_builder_init :: proc "contextless" (builder: ^Distributed_Builder, p
 	if len(pool) > DISTRIBUTED_PEER_CAPACITY {
 		return .Pool_Full, DISTRIBUTED_PEER_CAPACITY
 	}
+
 	for item, index in pool {
 		if machine_mesh.key_is_zero(item.identity) || machine_mesh.keys_equal_constant_time(item.identity, peer.identity.public_key) {
 			return .Bad_Peer, index
@@ -455,11 +464,13 @@ distributed_builder_init :: proc "contextless" (builder: ^Distributed_Builder, p
 			return .Bad_Peer, index
 		case .Builder, .Cache:
 		}
+
 		for earlier in pool[:index] {
 			if machine_mesh.keys_equal_constant_time(earlier.identity, item.identity) {
 				return .Bad_Peer, index
 			}
 		}
+
 		if _, paired := machine_mesh.paired_machine_find(&peer.paired, item.identity); !paired {
 			return .Peer_Not_Paired, index
 		}
@@ -467,17 +478,20 @@ distributed_builder_init :: proc "contextless" (builder: ^Distributed_Builder, p
 			return .Peer_Lacks_Use, index
 		}
 	}
+
 	builder.own_identity = peer.identity.public_key
 	builder.recipe_count = 0
-	builder.results = {}
-	builder.links = {}
-	builder.peer_out = {}
-	builder.cursor = 0
-	builder.counters = {}
-	builder.peer_count = len(pool)
+	builder.results      = {}
+	builder.links        = {}
+	builder.peer_out     = {}
+	builder.cursor       = 0
+	builder.counters     = {}
+	builder.peer_count   = len(pool)
+
 	for item, index in pool {
 		builder.peers[index] = item
 	}
+
 	return .None, 0
 }
 
@@ -500,6 +514,7 @@ dag_recipe_add :: proc "contextless" (builder: ^Distributed_Builder, spec: ^pr.R
 		return -1, .Bad_Dependency_Input
 	}
 	index = builder.recipe_count
+
 	for dependency, position in dependencies {
 		if int(dependency.producer) >= index {
 			return -1, .Producer_Not_Earlier
@@ -507,29 +522,35 @@ dag_recipe_add :: proc "contextless" (builder: ^Distributed_Builder, spec: ^pr.R
 		if dependency.input_index >= spec.input_count {
 			return -1, .Bad_Dependency_Input
 		}
+
 		for earlier in dependencies[:position] {
 			if earlier.input_index == dependency.input_index {
 				return -1, .Bad_Dependency_Input
 			}
 		}
 	}
+
 	// The placeholders may be zero: the validation sees the input hashes
 	// that the producers give later as any non-zero hash.
 	check := spec^
+
 	for dependency in dependencies {
-		check.inputs[dependency.input_index].hash = blake3.hash(transmute([]u8)string("modus dag placeholder"))
+		check.inputs[dependency.input_index].hash = blake3.hash(transmute([]u8) string("modus dag placeholder"))
 	}
+
 	if validation, _ := pr.recipe_validate(&check); validation != .None {
 		return -1, .Bad_Recipe
 	}
-	slot := &builder.recipes[index]
+	slot     := &builder.recipes[index]
 	slot.spec = spec^
 	slot.dependency_count = u32(len(dependencies))
+
 	for dependency, position in dependencies {
 		slot.dependencies[position] = dependency
 	}
+
 	builder.results[index] = {}
-	builder.recipe_count += 1
+	builder.recipe_count  += 1
 	return index, .None
 }
 
@@ -553,19 +574,22 @@ distributed_build :: proc "contextless" (builder: ^Distributed_Builder, peer: ^m
 		return .Bad_Mode
 	}
 	first_refusal := Distributed_Refusal.None
-	round: u32 = 0
+	round: u32     = 0
+
 	for {
 		ready: [DAG_RECIPE_CAPACITY]int
 		ready_count := 0
-		waiting := 0
-		for index in 0 ..< builder.recipe_count {
+		waiting     := 0
+
+		for index in 0..<builder.recipe_count {
 			if builder.results[index].phase != .Waiting {
 				continue
 			}
-			waiting += 1
-			recipe := &builder.recipes[index]
+			waiting  += 1
+			recipe   := &builder.recipes[index]
 			all_done := true
-			failed := false
+			failed   := false
+
 			for dependency in recipe.dependencies[:recipe.dependency_count] {
 				switch builder.results[dependency.producer].phase {
 				case .Done:
@@ -575,10 +599,11 @@ distributed_build :: proc "contextless" (builder: ^Distributed_Builder, peer: ^m
 					failed = true
 				}
 			}
+
 			if failed {
-				builder.results[index].phase = .Failed
+				builder.results[index].phase   = .Failed
 				builder.results[index].refusal = .Dependency_Failed
-				builder.results[index].round = round
+				builder.results[index].round   = round
 				if first_refusal == .None {
 					first_refusal = .Dependency_Failed
 				}
@@ -586,9 +611,10 @@ distributed_build :: proc "contextless" (builder: ^Distributed_Builder, peer: ^m
 			}
 			if all_done {
 				ready[ready_count] = index
-				ready_count += 1
+				ready_count       += 1
 			}
 		}
+
 		if ready_count == 0 {
 			// Each recipe names only earlier ones, so the first waiting
 			// recipe is ready or was failed in this pass: each pass with no
@@ -600,12 +626,13 @@ distributed_build :: proc "contextless" (builder: ^Distributed_Builder, peer: ^m
 		}
 		round += 1
 		builder.counters.rounds += 1
+
 		for index in ready[:ready_count] {
-			refusal := recipe_realise(builder, peer, policy, mode, index, now_ms)
-			result := &builder.results[index]
+			refusal     := recipe_realise(builder, peer, policy, mode, index, now_ms)
+			result      := &builder.results[index]
 			result.round = round
 			if refusal != .None {
-				result.phase = .Failed
+				result.phase   = .Failed
 				result.refusal = refusal
 				if first_refusal == .None {
 					first_refusal = refusal
@@ -615,6 +642,7 @@ distributed_build :: proc "contextless" (builder: ^Distributed_Builder, peer: ^m
 			}
 		}
 	}
+
 	return first_refusal
 }
 
@@ -623,6 +651,7 @@ distributed_build :: proc "contextless" (builder: ^Distributed_Builder, peer: ^m
 @(private = "file")
 recipe_fill :: proc "contextless" (builder: ^Distributed_Builder, index: int) -> Distributed_Refusal {
 	recipe := &builder.recipes[index]
+
 	for dependency in recipe.dependencies[:recipe.dependency_count] {
 		producer := &builder.results[dependency.producer]
 		recomputed, refusal := pr.recipe_hash_output(producer.output_kind, builder.outputs[dependency.producer][:producer.output_length])
@@ -635,6 +664,7 @@ recipe_fill :: proc "contextless" (builder: ^Distributed_Builder, index: int) ->
 		}
 		input.hash = producer.output_hash
 	}
+
 	return .None
 }
 
@@ -648,7 +678,7 @@ recipe_realise :: proc "contextless" (builder: ^Distributed_Builder, peer: ^mach
 		return .Bad_Recipe
 	}
 	// recipe_hash refused a spec whose kinds name no member.
-	kind := spec.output_kind
+	kind   := spec.output_kind
 	result := &builder.results[index]
 	result.recipe_hash = recipe_hash
 	result.output_kind = kind
@@ -679,13 +709,14 @@ recipe_realise :: proc "contextless" (builder: ^Distributed_Builder, peer: ^mach
 	// output: one faulty cache never stops a build. Cache_Only with no hit
 	// names the last fault, which says more than a miss.
 	last_fault := Distributed_Refusal.None
-	for peer_index in 0 ..< builder.peer_count {
+
+	for peer_index in 0..<builder.peer_count {
 		if builder.peers[peer_index].purpose != .Cache || builder.peer_out[peer_index] {
 			continue
 		}
 		hit := cache_fetch(builder, peer, policy, mode, peer_index, index, recipe_hash, kind, now_ms) or refusal {
 			builder.counters.cache_faults += 1
-			builder.peer_out[peer_index] = true
+			builder.peer_out[peer_index]   = true
 			last_fault = refusal
 			continue
 		}
@@ -694,8 +725,9 @@ recipe_realise :: proc "contextless" (builder: ^Distributed_Builder, peer: ^mach
 			return .None
 		}
 	}
+
 	if mode == .Cache_Only {
-		return last_fault != .None ? last_fault : .Cache_Miss
+		return last_fault != .None ?last_fault: .Cache_Miss
 	}
 	_, refusal, built, _ := builders_try(builder, peer, policy, index, false, spec, recipe_hash, kind, {}, now_ms)
 	if refusal != .None {
@@ -720,7 +752,7 @@ recipe_realise :: proc "contextless" (builder: ^Distributed_Builder, peer: ^mach
 @(private = "file")
 verify_realise :: proc "contextless" (builder: ^Distributed_Builder, peer: ^machine_wire.Peer, policy: ^Distributed_Policy, index: int, spec: ^pr.Recipe_Spec, recipe_hash: blake3.Hash, now_ms: u64) -> Distributed_Refusal {
 	result := &builder.results[index]
-	kind := result.output_kind
+	kind   := result.output_kind
 	first, first_refusal, first_built, first_count := builders_try(builder, peer, policy, index, false, spec, recipe_hash, kind, {}, now_ms)
 	if first_refusal != .None {
 		return first_refusal
@@ -752,18 +784,18 @@ verify_realise :: proc "contextless" (builder: ^Distributed_Builder, peer: ^mach
 		hash := pr.recipe_hash_output(kind, builder.staging[:count]) or {
 			return .Local_Build_Failed
 		}
-		second = builder.own_identity
-		second_hash = hash
+		second       = builder.own_identity
+		second_hash  = hash
 		second_count = count
 	}
-	result.second_machine = second
+	result.second_machine     = second
 	result.second_output_hash = second_hash
 	if machine_mesh.key_is_zero(first) || machine_mesh.keys_equal_constant_time(first, second) {
 		return .Verify_Needs_Two_Machines
 	}
 	// Both outputs are hashed again over the bytes that this machine holds,
 	// so the comparison is of bytes, not of what two records claim.
-	first_recomputed, first_output_refusal := pr.recipe_hash_output(kind, builder.outputs[index][:first_count])
+	first_recomputed, first_output_refusal   := pr.recipe_hash_output(kind, builder.outputs[index][:first_count])
 	second_recomputed, second_output_refusal := pr.recipe_hash_output(kind, builder.staging[:second_count])
 	if first_output_refusal != .None || second_output_refusal != .None || first_recomputed != first_hash || second_recomputed != second_hash {
 		return .Hash_Mismatch
@@ -802,8 +834,9 @@ builders_try :: proc "contextless" (
 		// A recipe too large for one call is built on this machine.
 		return {}, .None, false, 0
 	}
-	for _ in 0 ..< builder.peer_count {
-		peer_index := builder.cursor % builder.peer_count
+
+	for _ in 0..<builder.peer_count {
+		peer_index    := builder.cursor % builder.peer_count
 		builder.cursor = (builder.cursor + 1) % builder.peer_count
 		item := &builder.peers[peer_index]
 		if item.purpose != .Builder || builder.peer_out[peer_index] || machine_mesh.keys_equal_constant_time(item.identity, excluded) {
@@ -818,7 +851,7 @@ builders_try :: proc "contextless" (
 		case call.exchange.outcome == .Succeeded:
 		case machine_wire.mesh_refused_by_peer(call.exchange):
 			builder.counters.builders_refused += 1
-			builder.peer_out[peer_index] = true
+			builder.peer_out[peer_index]       = true
 			builder_leaves(builder, index)
 			continue
 		case:
@@ -832,7 +865,7 @@ builders_try :: proc "contextless" (
 		record := realisation_check(policy, call.reply.result, recipe_hash, kind) or record_refusal {
 			return item.identity, record_refusal, false, 0
 		}
-		target := second ? builder.staging[:] : builder.outputs[index][:]
+		target := second ?builder.staging[:]: builder.outputs[index][:]
 		fetched, fetch_refusal, lost := object_fetch(builder, policy, peer_index, kind, record.output_hash, target, now_ms)
 		if lost {
 			builder.counters.links_lost += 1
@@ -851,12 +884,13 @@ builders_try :: proc "contextless" (
 		}
 		return item.identity, .None, true, fetched
 	}
+
 	return {}, .None, false, 0
 }
 
 @(private = "file")
 builder_leaves :: proc "contextless" (builder: ^Distributed_Builder, index: int) {
-	builder.counters.failovers += 1
+	builder.counters.failovers       += 1
 	builder.results[index].failovers += 1
 }
 
@@ -941,8 +975,8 @@ realisation_check :: proc "contextless" (policy: ^Distributed_Policy, wire: []u8
 	}
 	// The mode of the check is Verify: a realisation of another machine is
 	// taken only from a signer that the policy names.
-	check_policy := object_cache.Substitution_Policy{mode = .Verify, trusted_signers = policy.trusted_signers}
-	decision := object_cache.substitution_check(check_policy, object_cache.Substitution_Realisation_Subject{expected_recipe_hash = recipe_hash, realisation = decoded}, policy.verify_signature, policy.user_data)
+	check_policy := object_cache.Substitution_Policy {mode = .Verify, trusted_signers = policy.trusted_signers}
+	decision     := object_cache.substitution_check(check_policy, object_cache.Substitution_Realisation_Subject {expected_recipe_hash = recipe_hash, realisation = decoded}, policy.verify_signature, policy.user_data)
 	switch decision {
 	case .Trust_By_Signer:
 		return decoded, .None
@@ -962,8 +996,9 @@ realisation_check :: proc "contextless" (policy: ^Distributed_Policy, wire: []u8
 object_fetch :: proc "contextless" (builder: ^Distributed_Builder, policy: ^Distributed_Policy, peer_index: int, kind: object_cache.Cache_Object_Kind, hash: blake3.Hash, target: []u8, now_ms: u64) -> (count: int, refusal: Distributed_Refusal, lost: bool) {
 	// The pieces of the object come in order, each one request, into
 	// target; the size of the first piece names the whole object.
-	total: u64 = 0
+	total: u64    = 0
 	received: u64 = 0
+
 	for {
 		request := machine_wire.object_request_write(builder.request[:], kind, hash, received)
 		if request == nil {
@@ -986,8 +1021,8 @@ object_fetch :: proc "contextless" (builder: ^Distributed_Builder, policy: ^Dist
 		answer_hash: blake3.Hash
 		copy(answer_hash[:], body[8:40])
 		piece_total := byte_order.read_u64_little_endian(body, 40)
-		offset := byte_order.read_u64_little_endian(body, 48)
-		bytes := body[machine_wire.OBJECT_RESPONSE_HEADER_SIZE:]
+		offset      := byte_order.read_u64_little_endian(body, 48)
+		bytes       := body[machine_wire.OBJECT_RESPONSE_HEADER_SIZE:]
 		if !kind_ok || answer_kind != kind || answer_hash != hash || length != u64(len(bytes)) || offset != received || (received > 0 && piece_total != total) || length > piece_total - min(offset, piece_total) || (length == 0 && piece_total != 0) {
 			return 0, .Output_Absent, false
 		}
@@ -1001,6 +1036,7 @@ object_fetch :: proc "contextless" (builder: ^Distributed_Builder, policy: ^Dist
 			break
 		}
 	}
+
 	bytes := target[:total]
 	// The hash is computed again before the object counts.
 	switch object_cache.verify_object_content(kind, hash, bytes) {
@@ -1018,12 +1054,12 @@ local_build_into :: proc "contextless" (builder: ^Distributed_Builder, policy: ^
 	if policy.local_builder == nil {
 		return 0, .No_Builder
 	}
-	sandbox := &builder.sandbox
+	sandbox         := &builder.sandbox
 	sandbox_refusal := pr.builder_sandbox_prepare(spec, sandbox)
 	if sandbox_refusal != .None || pr.builder_sandbox_validate(sandbox) != .None {
 		return 0, .Local_Build_Failed
 	}
-	payload, ok := policy.local_builder(sandbox, target, policy.user_data)
+	payload, ok      := policy.local_builder(sandbox, target, policy.user_data)
 	kept_count, kept := builder_output_into(payload, target)
 	if !ok || !kept {
 		return 0, .Local_Build_Failed
@@ -1052,9 +1088,9 @@ output_keep :: proc "contextless" (builder: ^Distributed_Builder, index: int, so
 
 @(private = "file")
 output_record :: proc "contextless" (builder: ^Distributed_Builder, index: int, source: Distributed_Source, machine: [machine_mesh.PUBLIC_KEY_SIZE]u8, hash: blake3.Hash, count: int) {
-	result := &builder.results[index]
-	result.source = source
+	result        := &builder.results[index]
+	result.source  = source
 	result.machine = machine
-	result.output_hash = hash
+	result.output_hash   = hash
 	result.output_length = count
 }

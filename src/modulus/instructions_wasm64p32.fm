@@ -45,13 +45,13 @@ Model_Specific_Register_Slot :: struct {
 
 // The register file of the processor of this instance.
 Software_Processor_Registers :: struct {
-	control_register_0:          u64,
-	control_register_2:          u64,
-	control_register_4:          u64,
+	control_register_0: u64,
+	control_register_2: u64,
+	control_register_4: u64,
 	extended_control_register_0: u64,
-	debug_registers:             [8]u64,
-	task_register:               u16,
-	model_specific_registers:    [MODEL_SPECIFIC_REGISTER_CAPACITY]Model_Specific_Register_Slot,
+	debug_registers: [8]u64,
+	task_register:   u16,
+	model_specific_registers: [MODEL_SPECIFIC_REGISTER_CAPACITY]Model_Specific_Register_Slot,
 }
 
 // The linear memory is shared by the workers, so the register file of each
@@ -89,6 +89,7 @@ cycles_now :: #force_inline proc "contextless" () -> u64 {
 model_specific_register_slot :: proc "contextless" (index: u32, take_free: bool) -> ^Model_Specific_Register_Slot {
 	registers := &software_processor_registers
 	free: ^Model_Specific_Register_Slot
+
 	for &slot in registers.model_specific_registers {
 		if slot.in_use && slot.index == index {
 			return &slot
@@ -97,10 +98,11 @@ model_specific_register_slot :: proc "contextless" (index: u32, take_free: bool)
 			free = &slot
 		}
 	}
+
 	if take_free && free != nil {
 		free.in_use = true
-		free.index = index
-		free.value = 0
+		free.index  = index
+		free.value  = 0
 		return free
 	}
 	return nil
@@ -219,7 +221,7 @@ page_flush :: #force_inline proc "contextless" (address: u64) {
 // Notify the software block cache whenever the kernel mutates physical frames
 // directly (frame zeroing on reuse or replay direct-map writes).
 software_code_frames_invalidate :: #force_inline proc "contextless" (first_frame: u64, count: u64) {
-	for i in u64(0) ..< count {
+	for i in u64(0)..<count {
 		software.block_cache_note_frame_write(&software_processor_blocks, first_frame + i * PAGE_SIZE)
 	}
 }

@@ -11,23 +11,25 @@ enc_mount_keys :: proc() -> store_encryption.Store_Keys {
 	storage: store_encryption.Key
 	id: [32]u8
 	salt: store_encryption.Salt
-	for i in 0 ..< 32 {
+
+	for i in 0..<32 {
 		storage[i] = u8(i + 11)
-		id[i] = u8(i + 55)
-		salt[i] = u8(i + 99)
+		id[i]      = u8(i + 55)
+		salt[i]    = u8(i + 99)
 	}
+
 	keys, _ := store_encryption.store_keys_of(storage, id, salt)
 	return keys
 }
 
 @(private = "file")
 disk_set_block :: proc(disk: ^Test_Disk, number: u64, bytes: []u8) {
-	copy(disk.bytes[number * BLOCK_SIZE : (number + 1) * BLOCK_SIZE], bytes[:BLOCK_SIZE])
+	copy(disk.bytes[number * BLOCK_SIZE:(number + 1) * BLOCK_SIZE], bytes[:BLOCK_SIZE])
 }
 
 @(private = "file")
 disk_take_block :: proc(disk: ^Test_Disk) -> u64 {
-	number := disk.next
+	number    := disk.next
 	disk.next += 1
 	return number
 }
@@ -45,11 +47,11 @@ store_page_read_accepts_owned_binary_tags_and_refuses_all_zero_tag :: proc(t: ^t
 	// Build a valid owned store block with no entries.
 	keys := enc_mount_keys()
 	sb: format.Store_Block
-	sb.owner[0] = 1
-	sb.salt[0] = 2
+	sb.owner[0]  = 1
+	sb.salt[0]   = 2
 	sb.key_check = keys.check
 	sb.store_generation = 1
-	sb_block := disk_take_block(&disk)
+	sb_block     := disk_take_block(&disk)
 	sb_check, ok := store_encryption.store_block_seal(&keys, sb_block, &sb)
 	testing.expect(t, ok)
 	disk_set_block(&disk, sb_block, ([^]u8)(&sb)[:BLOCK_SIZE])
@@ -61,10 +63,10 @@ store_page_read_accepts_owned_binary_tags_and_refuses_all_zero_tag :: proc(t: ^t
 	cell.name[5] = 0x00
 	cell.name[format.NAME_CAPACITY - 1] = 0xFE
 	cell.limit = 16
-	cell.used = 1
+	cell.used  = 1
 	cell.store = {block = sb_block, check = sb_check}
-	c1 := [1]format.Store_Entry{cell}
-	page_ptr := disk_page(&disk, c1[:])
+	c1        := [1]format.Store_Entry {cell}
+	page_ptr  := disk_page(&disk, c1[:])
 
 	root := root_of_page(64, 1, page_ptr)
 	disk_set_block(&disk, 0, ([^]u8)(&root)[:BLOCK_SIZE])
@@ -77,12 +79,12 @@ store_page_read_accepts_owned_binary_tags_and_refuses_all_zero_tag :: proc(t: ^t
 	testing.expect_value(t, res.wrong, u64(0))
 
 	// Refusal: OWNED_CELL_MARK followed by 31 zero bytes must damage the page.
-	bad_cell := cell
-	bad_cell.name = {}
+	bad_cell        := cell
+	bad_cell.name    = {}
 	bad_cell.name[0] = format.OWNED_CELL_MARK
-	c2 := [1]format.Store_Entry{bad_cell}
+	c2 := [1]format.Store_Entry {bad_cell}
 	bad_page_ptr := disk_page(&disk, c2[:])
-	root2 := root_of_page(64, 2, bad_page_ptr)
+	root2        := root_of_page(64, 2, bad_page_ptr)
 	disk_set_block(&disk, 1, ([^]u8)(&root2)[:BLOCK_SIZE])
 
 	// With older good root at block 0, mount detects damage on newest root and falls back to block 0.
@@ -92,10 +94,10 @@ store_page_read_accepts_owned_binary_tags_and_refuses_all_zero_tag :: proc(t: ^t
 	testing.expect_value(t, res2.generation, u64(1))
 
 	// Valid RECLAIMING_CELL_MARK (0x02 followed by 31 zero bytes) mounts cleanly.
-	reclaim_cell := cell
-	reclaim_cell.name = {}
+	reclaim_cell        := cell
+	reclaim_cell.name    = {}
 	reclaim_cell.name[0] = format.RECLAIMING_CELL_MARK
-	c3 := [1]format.Store_Entry{reclaim_cell}
+	c3 := [1]format.Store_Entry {reclaim_cell}
 	reclaim_page_ptr := disk_page(&disk, c3[:])
 	root3 := root_of_page(64, 3, reclaim_page_ptr)
 	disk_set_block(&disk, 1, ([^]u8)(&root3)[:BLOCK_SIZE])
@@ -106,9 +108,9 @@ store_page_read_accepts_owned_binary_tags_and_refuses_all_zero_tag :: proc(t: ^t
 	testing.expect_value(t, res3.stores, u64(1))
 
 	// Refusal: RECLAIMING_CELL_MARK with any non-zero trailing byte damages the page.
-	bad_reclaim := reclaim_cell
+	bad_reclaim         := reclaim_cell
 	bad_reclaim.name[15] = 0x01
-	c4 := [1]format.Store_Entry{bad_reclaim}
+	c4 := [1]format.Store_Entry {bad_reclaim}
 	bad_reclaim_page := disk_page(&disk, c4[:])
 	root4 := root_of_page(64, 4, bad_reclaim_page)
 	disk_set_block(&disk, 0, ([^]u8)(&root4)[:BLOCK_SIZE])
@@ -132,56 +134,60 @@ keyless_mount_walks_encrypted_store_and_detects_tampered_ciphertext :: proc(t: ^
 
 	// 1. Encrypted 1-block object data.
 	b0: block_tree.Block
-	for i in 0 ..< BLOCK_SIZE {
+
+	for i in 0..<BLOCK_SIZE {
 		b0[i] = u8(i + 1)
 	}
-	v0 := block_tree.block_value(&b0, 0)
-	dc0 := format.value_check(v0)
-	d0_block := disk_take_block(&disk)
+
+	v0        := block_tree.block_value(&b0, 0)
+	dc0       := format.value_check(v0)
+	d0_block  := disk_take_block(&disk)
 	d0_cipher := b0
-	d0_check := store_encryption.data_block_encrypt(&keys, d0_block, dc0, &d0_cipher)
+	d0_check  := store_encryption.data_block_encrypt(&keys, d0_block, dc0, &d0_cipher)
 	disk_set_block(&disk, d0_block, d0_cipher[:])
 
 	// 2. Encrypted 2-block object (level-1 Object_Node + 2 encrypted data blocks).
 	b1, b2: block_tree.Block
-	for i in 0 ..< BLOCK_SIZE {
+
+	for i in 0..<BLOCK_SIZE {
 		b1[i] = u8(i * 3 + 2)
 		b2[i] = u8(i * 5 + 3)
 	}
-	v1 := block_tree.block_value(&b1, 0)
-	v2 := block_tree.block_value(&b2, 1)
-	d1_block := disk_take_block(&disk)
+
+	v1        := block_tree.block_value(&b1, 0)
+	v2        := block_tree.block_value(&b2, 1)
+	d1_block  := disk_take_block(&disk)
 	d1_cipher := b1
-	d1_check := store_encryption.data_block_encrypt(&keys, d1_block, format.value_check(v1), &d1_cipher)
+	d1_check  := store_encryption.data_block_encrypt(&keys, d1_block, format.value_check(v1), &d1_cipher)
 	disk_set_block(&disk, d1_block, d1_cipher[:])
-	d2_block := disk_take_block(&disk)
+	d2_block  := disk_take_block(&disk)
 	d2_cipher := b2
-	d2_check := store_encryption.data_block_encrypt(&keys, d2_block, format.value_check(v2), &d2_cipher)
+	d2_check  := store_encryption.data_block_encrypt(&keys, d2_block, format.value_check(v2), &d2_cipher)
 	disk_set_block(&disk, d2_block, d2_cipher[:])
 
 	obj_node: format.Object_Node
-	obj_node.header = {level = 1, count = 2, kind = u32(format.Block_Kind.Object_Node)}
+	obj_node.header      = {level = 1, count = 2, kind = u32(format.Block_Kind.Object_Node)}
 	obj_node.children[0] = {block = d1_block, check = d1_check, blocks = 1, value = v1}
 	obj_node.children[1] = {block = d2_block, check = d2_check, blocks = 1, value = v2}
-	obj_block := disk_take_block(&disk)
+	obj_block         := disk_take_block(&disk)
 	obj_check, obj_ok := store_encryption.object_node_seal(&keys, obj_block, &obj_node)
 	testing.expect(t, obj_ok)
 	disk_set_block(&disk, obj_block, ([^]u8)(&obj_node)[:BLOCK_SIZE])
 
 	// 3. Sealed Version_Leaf + Version_Index referencing the 1-block object as a version.
 	vl: format.Version_Leaf
-	vl.count = 1
-	vl.entries[0] = {size = 500, root = {block = d0_block, check = d0_check}, generation = 1, data_check = dc0}
-	vl_block := disk_take_block(&disk)
+	vl.count         = 1
+	vl.entries[0]    = {size = 500, root = {block = d0_block, check = d0_check}, generation = 1, data_check = dc0}
+	vl_block        := disk_take_block(&disk)
 	vl_check, vl_ok := store_encryption.version_leaf_seal(&keys, vl_block, &vl)
 	testing.expect(t, vl_ok)
 	disk_set_block(&disk, vl_block, ([^]u8)(&vl)[:BLOCK_SIZE])
 
 	vi: format.Version_Index
-	vi.leaf_count = 1
+	vi.leaf_count    = 1
 	vi.version_count = 1
-	vi.leaves[0] = {block = vl_block, check = vl_check}
-	vi_block := disk_take_block(&disk)
+	vi.leaves[0]     = {block = vl_block, check = vl_check}
+	vi_block        := disk_take_block(&disk)
 	vi_check, vi_ok := store_encryption.version_index_seal(&keys, vi_block, &vi)
 	testing.expect(t, vi_ok)
 	disk_set_block(&disk, vi_block, ([^]u8)(&vi)[:BLOCK_SIZE])
@@ -220,10 +226,10 @@ keyless_mount_walks_encrypted_store_and_detects_tampered_ciphertext :: proc(t: ^
 
 	// 5. Sealed Release_List + removal queue leaf.
 	rl: format.Release_List
-	rl.kind = u32(format.Block_Kind.Release_List)
-	rl.count = 1
+	rl.kind      = u32(format.Block_Kind.Release_List)
+	rl.count     = 1
 	rl.states[0] = {root = {block = d0_block, check = d0_check}, size = 500, cursor = 0}
-	rl_block := disk_take_block(&disk)
+	rl_block    := disk_take_block(&disk)
 	rl_check, rl_ok := store_encryption.release_list_seal(&keys, rl_block, &rl)
 	testing.expect(t, rl_ok)
 	disk_set_block(&disk, rl_block, ([^]u8)(&rl)[:BLOCK_SIZE])
@@ -235,37 +241,37 @@ keyless_mount_walks_encrypted_store_and_detects_tampered_ciphertext :: proc(t: ^
 		kind    = u64(format.Entry_Kind.Release),
 		pointer = {block = rl_block, check = rl_check},
 	}
-	rem_block := disk_take_block(&disk)
+	rem_block         := disk_take_block(&disk)
 	rem_check, rem_ok := store_encryption.tree_node_seal(&keys, rem_block, &rem_leaf)
 	testing.expect(t, rem_ok)
 	disk_set_block(&disk, rem_block, rem_leaf[:])
 
 	// 6. Sealed Store_Block.
 	sb: format.Store_Block
-	sb.tree = {block = leaf_block, check = leaf_check}
+	sb.tree     = {block = leaf_block, check = leaf_check}
 	sb.removals = {block = rem_block, check = rem_check}
-	sb.objects = 2
+	sb.objects  = 2
 	sb.current_blocks = 4 // d0 + obj_node + d1 + d2
-	sb.node_blocks = 2 // leaf + rem_leaf
-	sb.removing = 1
-	sb.owner[0] = 1
-	sb.salt[0] = 2
-	sb.key_check = keys.check
+	sb.node_blocks    = 2 // leaf + rem_leaf
+	sb.removing       = 1
+	sb.owner[0]       = 1
+	sb.salt[0]        = 2
+	sb.key_check      = keys.check
 	sb.store_generation = 1
-	sb_block := disk_take_block(&disk)
+	sb_block        := disk_take_block(&disk)
 	sb_check, sb_ok := store_encryption.store_block_seal(&keys, sb_block, &sb)
 	testing.expect(t, sb_ok)
 	disk_set_block(&disk, sb_block, ([^]u8)(&sb)[:BLOCK_SIZE])
 
 	// Distinct blocks of this store: sb, leaf, rem_leaf, rl, vi, vl, obj_node, d0, d1, d2 = 10 blocks.
 	cell: format.Store_Entry
-	cell.name[0] = format.OWNED_CELL_MARK
-	cell.name[1] = 0x55
+	cell.name[0]  = format.OWNED_CELL_MARK
+	cell.name[1]  = 0x55
 	cell.name[31] = 0xAA
-	cell.limit = 64
-	cell.used = 10
-	cell.store = {block = sb_block, check = sb_check}
-	c := [1]format.Store_Entry{cell}
+	cell.limit    = 64
+	cell.used     = 10
+	cell.store    = {block = sb_block, check = sb_check}
+	c        := [1]format.Store_Entry {cell}
 	page_ptr := disk_page(&disk, c[:])
 
 	root := root_of_page(128, 1, page_ptr)
@@ -281,12 +287,14 @@ keyless_mount_walks_encrypted_store_and_detects_tampered_ciphertext :: proc(t: ^
 	_ = test_offline_repair(t, state, &disk, &res)
 	testing.expect_value(t, state.store_recount[0], u64(10))
 	testing.expect_value(t, owner_blocks(state, 1, sb.owner), u64(10))
+
 	// Another store of the owner, another principal, and a marked store.
-	for index in 1 ..< 4 {
+	for index in 1..<4 {
 		store_cell(state, index)^ = cell
 		state.store_owners[index] = sb.owner
 	}
-	state.store_owners[2][0] = 2
+
+	state.store_owners[2][0]     = 2
 	store_cell(state, 3).name[0] = format.RECLAIMING_CELL_MARK
 	testing.expect_value(t, owner_blocks(state, 4, sb.owner), u64(20))
 	testing.expect_value(t, owner_blocks(state, 4, state.store_owners[2]), u64(10))
@@ -308,7 +316,7 @@ hash_index_clear_store_removes_only_target_store :: proc(t: ^testing.T) {
 	defer test_state_free(state)
 
 	// Populate blocks owned by store 0 (owner 1) and store 1 (owner 2).
-	for i in u64(0) ..< 12 {
+	for i in u64(0)..<12 {
 		b0 := u64(10 + i)
 		b1 := u64(40 + i)
 		h0: [32]u8
@@ -318,6 +326,7 @@ hash_index_clear_store_removes_only_target_store :: proc(t: ^testing.T) {
 		hash_index_name(state, h0, {block = b0, check = b0 * 7}, 512, false, 0xCAFE + i, owner = 1)
 		hash_index_name(state, h1, {block = b1, check = b1 * 7}, 512, false, 0xBEEF + i, owner = 2)
 	}
+
 	testing.expect_value(t, state.hash_index.record_count, u64(24))
 	testing.expect_value(t, hash_index_check(state), u64(0))
 	testing.expect_value(t, hash_index_record(state, 10).data_check, u64(0xCAFE))
@@ -327,7 +336,8 @@ hash_index_clear_store_removes_only_target_store :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.hash_index.record_count, u64(12))
 	testing.expect_value(t, state.hash_index.roots, u64(12))
 	testing.expect_value(t, hash_index_check(state), u64(0))
-	for i in u64(0) ..< 12 {
+
+	for i in u64(0)..<12 {
 		testing.expect(t, hash_index_record(state, 10 + i) == nil, "store 0 record must be removed")
 		rec := hash_index_record(state, 40 + i)
 		testing.expect(t, rec != nil, "store 1 record must remain")

@@ -96,28 +96,28 @@ initial_archive_stage :: proc "contextless" (ram: []u8, parsed: guest_os.Linux_I
 
 // How a guest build ended, past what the runner says.
 Guest_Build_End :: enum u8 {
-	Ran           = 0, // The guest ran: the state of the runner says how it ended.
-	Refused       = 1, // A check before the run refused the build: the refusal of the runner says which.
-	Unsupported   = 2, // The processors of the machine have no guest support that the kernel uses.
+	Ran         = 0, // The guest ran: the state of the runner says how it ended.
+	Refused     = 1, // A check before the run refused the build: the refusal of the runner says which.
+	Unsupported = 2, // The processors of the machine have no guest support that the kernel uses.
 	Kernel_Failed = 3, // A kernel operation failed: the status and the step say which.
 }
 
 // The part of the build that a refusal before the run names.
 Guest_Build_Part :: enum u8 {
-	None            = 0,
-	Spec            = 1,
-	Kernel          = 2,
+	None   = 0,
+	Spec   = 1,
+	Kernel = 2,
 	Initial_Archive = 3,
 }
 
 // The end of one guest build, for the log and the error record of its
 // caller.
 Guest_Build_Outcome :: struct {
-	end:              Guest_Build_End,
-	refused_part:     Guest_Build_Part,
-	boot_refusal:     guest_os.Linux_Boot_Refusal,
-	status:           call_outcome.Call_Outcome,
-	step:             string,
+	end: Guest_Build_End,
+	refused_part: Guest_Build_Part,
+	boot_refusal: guest_os.Linux_Boot_Refusal,
+	status:       call_outcome.Call_Outcome,
+	step:         string,
 	output_disk_hash: blake3.Hash, // The BLAKE3 hash of the whole output disk after the run.
 }
 
@@ -139,27 +139,28 @@ guest_build_run :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, machine
 		outcome.refused_part = part
 		return outcome^
 	}
+
 	kernel_failed :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, outcome: ^Guest_Build_Outcome, status: call_outcome.Call_Outcome, step: string) -> Guest_Build_Outcome {
 		runner.state = .Failed
 		if runner.refusal == .None {
 			runner.refusal = .Nonzero_Guest_Exit
 		}
-		outcome.end = .Kernel_Failed
+		outcome.end    = .Kernel_Failed
 		outcome.status = status
-		outcome.step = step
+		outcome.step   = step
 		return outcome^
 	}
 	memory_bytes := spec.memory_pages * system.PAGE_SIZE
 	staging_bytes := kernel_staging_bytes(u64(len(kernel)), memory_bytes) or {
 		return refuse(runner, &outcome, .Memory_Too_Small, .Kernel)
 	}
-	staging := memory_bytes - staging_bytes
+	staging     := memory_bytes - staging_bytes
 	ram, status := owned_memory_make(memory_bytes)
 	if status != .Succeeded {
 		return kernel_failed(runner, &outcome, status, "Memory_Create of the guest memory")
 	}
 	defer owned_memory_end(&ram)
-	guest_ram := ram.bytes[:memory_bytes]
+	guest_ram   := ram.bytes[:memory_bytes]
 	kernel_copy := guest_ram[staging:][:len(kernel)]
 	copy(kernel_copy, kernel)
 	// The hash is of the copy, which no other process can change.
@@ -172,13 +173,13 @@ guest_build_run :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, machine
 	}
 	if boot_refusal != .None {
 		outcome.boot_refusal = boot_refusal
-		return refuse(runner, &outcome, boot_refusal == .Memory_Too_Small ? .Memory_Too_Small : .Malformed_Disk_Image, .Kernel)
+		return refuse(runner, &outcome, boot_refusal == .Memory_Too_Small ? .Memory_Too_Small: .Malformed_Disk_Image, .Kernel)
 	}
 	// The initial archive goes below the copy of the image, checked there.
 	archive := initial_archive_stage(guest_ram, parsed, staging, spec, raw_data(initial_archive), u64(len(initial_archive))) or archive_refusal {
 		return refuse(runner, &outcome, archive_refusal, .Initial_Archive)
 	}
-	guest_memory := guest_os.Guest_Memory{guest_ram}
+	guest_memory := guest_os.Guest_Memory {guest_ram}
 	guest_os.linux_machine_start(machine, guest_memory, input_disk, output_disk)
 	places := guest_os.linux_machine_places()
 	registers := guest_os.linux_boot_prepare(guest_memory, kernel_copy, parsed, places[:], spec.command[:spec.command_length], archive, staging) or start_refusal {
@@ -211,6 +212,7 @@ guest_build_run :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, machine
 	// their count depends on the speed of the host.
 	gb.runner_deadline_from(runner, system.nanoseconds())
 	input_writes_reported := u64(0)
+
 	run_loop: for {
 		run_error: errors.Error_Record
 		exit, run_status := system.guest_run(guest, &registers, &run_error)
@@ -228,13 +230,14 @@ guest_build_run :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, machine
 			_ = system.process_stop(guest)
 			return kernel_failed(runner, &outcome, run_status, "Guest_Run")
 		}
-		machine_exit := guest_os.Machine_Exit{kind = exit.kind, a = exit.a, b = exit.b, c = exit.c, next = exit.next, code = exit.code, information = exit.information}
+		machine_exit := guest_os.Machine_Exit {kind = exit.kind, a = exit.a, b = exit.b, c = exit.c, next = exit.next, code = exit.code, information = exit.information}
 		switch build_exit_handle(runner, machine, &registers, machine_exit, &input_writes_reported) {
 		case .Run_Again:
 		case .End:
 			break run_loop
 		}
 	}
+
 	// Stop the guest before the output disk is read: no instruction of the
 	// guest runs after process_stop returns.
 	_ = system.process_stop(guest)

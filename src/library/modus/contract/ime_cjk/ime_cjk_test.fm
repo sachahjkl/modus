@@ -44,8 +44,8 @@ cjk_ime_candidates_and_double_width_cells :: proc(t: ^testing.T) {
 
 	// Romaji-to-Kana & backspace/cancel.
 	testing.expect_value(t, ime_init(&s, .Romaji_Kana), Ime_Refusal.None)
-	_ = ime_push_ascii(&s, 'k')
-	_ = ime_push_ascii(&s, 'a')
+	_       = ime_push_ascii(&s, 'k')
+	_       = ime_push_ascii(&s, 'a')
 	n2, r2 := ime_commit_candidate(&s, 0, buf[:])
 	testing.expect_value(t, r2, Ime_Refusal.None)
 	testing.expect_value(t, string(buf[:n2]), "か")

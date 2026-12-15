@@ -70,14 +70,16 @@ variable_length_integer_read :: proc "contextless" (bytes: []u8, offset: int) ->
 		return 0, 0, false
 	}
 	first := bytes[offset]
-	size = 1 << (first >> 6)
+	size   = 1 << (first >> 6)
 	if size > len(bytes) - offset {
 		return 0, 0, false
 	}
 	value = u64(first & 0x3F)
-	for index in 1 ..< size {
+
+	for index in 1..<size {
 		value = value << 8 | u64(bytes[offset + index])
 	}
+
 	return value, size, true
 }
 
@@ -137,9 +139,11 @@ variable_length_integer_write :: proc "contextless" (bytes: []u8, offset: int, v
 	if variable_length_integer_size(value) == 0 || variable_length_integer_size(value) > size || offset < 0 || size > len(bytes) - offset {
 		return 0
 	}
-	for index in 0 ..< size {
+
+	for index in 0..<size {
 		bytes[offset + index] = u8(value >> (8 * uint(size - 1 - index)))
 	}
+
 	bytes[offset] |= prefix << 6
 	return size
 }
@@ -186,11 +190,13 @@ packet_number_encoded_size :: proc "contextless" (full_packet_number: u64, large
 	}
 	// The bits of 2 * unacknowledged: log2(unacknowledged) + 1, rounded up.
 	range := unacknowledged * 2
-	for size in 1 ..= 4 {
+
+	for size in 1..=4 {
 		if range <= u64(1) << uint(8 * size) {
 			return size
 		}
 	}
+
 	return 0
 }
 
@@ -216,11 +222,11 @@ packet_number_encoded_size :: proc "contextless" (full_packet_number: u64, large
 //
 // Example from the RFC: with 0xa82f30ea as the largest number, the 16 bits 0x9b32 give 0xa82f9b32.
 packet_number_decode :: proc "contextless" (largest_packet_number: u64, truncated_packet_number: u64, bits: uint) -> u64 {
-	expected := largest_packet_number + 1
-	window := u64(1) << bits
+	expected    := largest_packet_number + 1
+	window      := u64(1) << bits
 	half_window := window / 2
-	mask := window - 1
-	candidate := (expected & ~mask) | truncated_packet_number
+	mask        := window - 1
+	candidate   := (expected & ~mask) | truncated_packet_number
 	// The comparisons of the RFC, written so that no value wraps.
 	if candidate + half_window <= expected && candidate < (u64(1) << 62) - window {
 		return candidate + window

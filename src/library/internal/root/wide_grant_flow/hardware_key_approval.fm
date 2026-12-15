@@ -46,9 +46,11 @@ hardware_key_enroll :: proc "contextless" (
 		return .Unknown_Protocol
 	}
 	acc: u8
+
 	for b in public_key {
 		acc |= b
 	}
+
 	if acc == 0 {
 		return .Zero_Public_Key
 	}
@@ -71,9 +73,11 @@ hardware_key_challenge_begin :: proc "contextless" (
 		return {}, .Bad_Wire_Length
 	}
 	acc: u8
+
 	for b in nonce {
 		acc |= b
 	}
+
 	if acc == 0 {
 		return {}, .Zero_Challenge
 	}
@@ -83,11 +87,11 @@ hardware_key_challenge_begin :: proc "contextless" (
 	}
 	slot.pending_nonce = nonce
 	slot.has_challenge = true
-	return hardware_keys.Hardware_Key_Challenge{
-		protocol                  = slot.protocol,
-		purpose                   = .Approve_Wide_Grant,
-		challenge                 = nonce,
-		scope                     = WIDE_GRANT_HARDWARE_SCOPE,
+	return hardware_keys.Hardware_Key_Challenge {
+		protocol  = slot.protocol,
+		purpose   = .Approve_Wide_Grant,
+		challenge = nonce,
+		scope     = WIDE_GRANT_HARDWARE_SCOPE,
 		require_user_presence     = true,
 		require_user_verification = true,
 	}, .None
@@ -112,11 +116,11 @@ hardware_key_approve_verify :: proc "contextless" (
 	if !slot.has_challenge {
 		return .Zero_Challenge
 	}
-	challenge := hardware_keys.Hardware_Key_Challenge{
-		protocol                  = slot.protocol,
-		purpose                   = .Approve_Wide_Grant,
-		challenge                 = slot.pending_nonce,
-		scope                     = WIDE_GRANT_HARDWARE_SCOPE,
+	challenge := hardware_keys.Hardware_Key_Challenge {
+		protocol  = slot.protocol,
+		purpose   = .Approve_Wide_Grant,
+		challenge = slot.pending_nonce,
+		scope     = WIDE_GRANT_HARDWARE_SCOPE,
 		require_user_presence     = true,
 		require_user_verification = true,
 	}

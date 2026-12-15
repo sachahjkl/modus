@@ -9,7 +9,7 @@
 
 Trust :: struct {
 	selected: bool,
-	hash: blake3.Hash,
+	hash:     blake3.Hash,
 }
 
 // The desktop trust choice grants no host. Only a live console call
@@ -18,7 +18,7 @@ download_trust :: proc "contextless" (defaults: []u8) -> (Trust, bool) {
 	values := plan_values.owner_values_of(defaults, "archive_source") or_return
 	if chosen_values.contains(values.locks, "download_trust") do return {}, false
 	text := chosen_values.find_text(values.defaults, "download_trust") or_return
-	hash := plans_recipes.hash_of_hexadecimal(transmute([]u8)text) or_return
+	hash := plans_recipes.hash_of_hexadecimal(transmute([]u8) text) or_return
 	return {selected = true, hash = hash}, true
 }
 
@@ -28,6 +28,7 @@ lookup :: proc "contextless" (defaults, test: []u8, principal: u64, name: string
 	if trust != nil do trust^ = {}
 	if principal != 0 do return {}, true
 	layers := ([]u8).[test, defaults]
+
 	for layer in layers {
 		if len(layer) == 0 do continue
 		values, found := plan_values.owner_values_of(layer, name)
@@ -40,7 +41,7 @@ lookup :: proc "contextless" (defaults, test: []u8, principal: u64, name: string
 		}
 		host, has_host := chosen_values.find_text(values.defaults, "network_host")
 		port, has_port := chosen_values.find(values.defaults, "network_port")
-		if !has_host || !has_port || port == 0 || port > u64(max(u16)) || !powerbox.host_name_valid(transmute([]u8)host) {
+		if !has_host || !has_port || port == 0 || port > u64(max(u16)) || !powerbox.host_name_valid(transmute([]u8) host) {
 			return {}, false
 		}
 		has_trust := chosen_values.contains(values.defaults, "trust_store")
@@ -53,14 +54,15 @@ lookup :: proc "contextless" (defaults, test: []u8, principal: u64, name: string
 		}
 		if has_trust {
 			text, present := chosen_values.find_text(values.defaults, "trust_store")
-			hash, valid := plans_recipes.hash_of_hexadecimal(transmute([]u8)text)
+			hash, valid   := plans_recipes.hash_of_hexadecimal(transmute([]u8) text)
 			if !present || !valid || trust == nil do return {}, false
 			trust^ = {selected = true, hash = hash}
 		}
 		grant.length = u8(len(host))
-		grant.port = u16(port)
+		grant.port   = u16(port)
 		copy(grant.host[:], host)
 		return grant, true
 	}
+
 	return {}, true
 }

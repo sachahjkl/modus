@@ -9,7 +9,7 @@
 // page. Its file size is not the length of the returned text.
 hardware_attribute :: proc(arena: ^memory.Arena, folder, field: string) -> string {
 	path := join_path(arena, folder, field) or { return "" }
-	file := os.open(path, {.Read}) or { return "" }
+	file := os.open(path, { .Read }) or { return "" }
 	defer _ = os.close(file)
 	page: [4096]u8
 	count, problem := os.read_at(file, page[:], 0)
@@ -19,7 +19,9 @@ hardware_attribute :: proc(arena: ^memory.Arena, folder, field: string) -> strin
 	if field == "uevent" || field == "device/uevent" {
 		for len(value) > 0 {
 			end := 0
+
 			for end < len(value) && value[end] != '\n' do end += 1
+
 			if strings.has_prefix(value[:end], "DRIVER=") {
 				value = value[len("DRIVER="):end]
 				break
@@ -27,10 +29,12 @@ hardware_attribute :: proc(arena: ^memory.Arena, folder, field: string) -> strin
 			value = value[min(end + 1, len(value)):]
 		}
 	}
+
 	// A device can supply its own name. Keep each record on one line.
 	for &byte in page[:count] {
 		if byte < 32 || byte == 127 do byte = '?'
 	}
+
 	return fmt_arena(arena, "{}", value) or { return "" }
 }
 
@@ -53,9 +57,12 @@ hardware_group :: proc(arena: ^memory.Arena, group, folder: string, fields: []st
 		return false
 	}
 	names := memory.arena_allocate_slice(arena, string, len(entries)) or { return false }
+
 	for entry, index in entries do names[index] = entry.name
+
 	sort_strings(names)
 	out_fmt(arena, "\n[{}]\n", group)
+
 	for name in names {
 		if group == "input" && !strings.has_prefix(name, "input") do continue
 		if group == "framebuffer" && name == "fbcon" do continue
@@ -67,32 +74,37 @@ hardware_group :: proc(arena: ^memory.Arena, group, folder: string, fields: []st
 				out_fmt(arena, " letters_enter={}", present)
 			}
 		}
+
 		for field in fields {
 			value := hardware_attribute(arena, path, field)
 			if len(value) == 0 do continue
 			label := "driver" if field == "uevent" else "parent_driver" if field == "device/uevent" else field
 			out_fmt(arena, " {}={}", label, value)
 		}
+
 		out_str("\n")
 	}
+
 	return true
 }
 
 cmd_hardware :: proc(arena: ^memory.Arena) -> int {
 	out_str("[firmware]\n")
+
 	for field in (string.["sys_vendor", "product_name", "bios_vendor", "bios_version"]) {
 		value := hardware_attribute(arena, "/sys/class/dmi/id", field)
 		if len(value) > 0 do out_fmt(arena, "{}={}\n", field, value)
 	}
+
 	out_fmt(arena, "efi={}\n", os.is_dir("/sys/firmware/efi"))
-	pci := hardware_group(arena, "pci", "/sys/bus/pci/devices", []string{"vendor", "device", "class", "revision", "subsystem_vendor", "subsystem_device", "uevent"})
-	usb := hardware_group(arena, "usb", "/sys/bus/usb/devices", []string{"idVendor", "idProduct", "bDeviceClass", "bInterfaceClass", "bInterfaceSubClass", "bInterfaceProtocol", "uevent"})
-	acpi := hardware_group(arena, "acpi", "/sys/bus/acpi/devices", []string{"hid", "path", "status", "uevent"})
-	input := hardware_group(arena, "input", "/sys/class/input", []string{"id/bustype", "id/vendor", "id/product", "device/uevent", "name"})
-	serio := hardware_group(arena, "serio", "/sys/bus/serio/devices", []string{"description", "uevent"}, optional = true)
-	i2c := hardware_group(arena, "i2c", "/sys/bus/i2c/devices", []string{"name", "uevent"}, optional = true)
-	framebuffer := hardware_group(arena, "framebuffer", "/sys/class/graphics", []string{"name", "virtual_size", "bits_per_pixel"}, optional = true)
-	connector := hardware_group(arena, "connector", "/sys/class/drm", []string{"status", "enabled"}, optional = true)
+	pci         := hardware_group(arena, "pci", "/sys/bus/pci/devices", []string {"vendor", "device", "class", "revision", "subsystem_vendor", "subsystem_device", "uevent"})
+	usb         := hardware_group(arena, "usb", "/sys/bus/usb/devices", []string {"idVendor", "idProduct", "bDeviceClass", "bInterfaceClass", "bInterfaceSubClass", "bInterfaceProtocol", "uevent"})
+	acpi        := hardware_group(arena, "acpi", "/sys/bus/acpi/devices", []string {"hid", "path", "status", "uevent"})
+	input       := hardware_group(arena, "input", "/sys/class/input", []string {"id/bustype", "id/vendor", "id/product", "device/uevent", "name"})
+	serio       := hardware_group(arena, "serio", "/sys/bus/serio/devices", []string {"description", "uevent"}, optional = true)
+	i2c         := hardware_group(arena, "i2c", "/sys/bus/i2c/devices", []string {"name", "uevent"}, optional = true)
+	framebuffer := hardware_group(arena, "framebuffer", "/sys/class/graphics", []string {"name", "virtual_size", "bits_per_pixel"}, optional = true)
+	connector   := hardware_group(arena, "connector", "/sys/class/drm", []string {"status", "enabled"}, optional = true)
 	if !pci || !usb || !acpi || !input || !serio || !i2c || !framebuffer || !connector do return EXIT_FAILURE
 	return EXIT_OK
 }

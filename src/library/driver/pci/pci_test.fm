@@ -72,16 +72,16 @@ msix_layout_parse_and_bar_splitter_edges :: proc(t: ^testing.T) {
 	split, split_ref := bar_split_excluding_msix(0, {0xFE00_0000, 0x4000}, layout)
 	testing.expect_value(t, split_ref, Bar_Subrange_Refusal.None)
 	testing.expect_value(t, split.count, 1)
-	testing.expect_value(t, split.ranges[0], Bar{address = 0xFE00_0000, size = 0x2000})
+	testing.expect_value(t, split.ranges[0], Bar {address = 0xFE00_0000, size = 0x2000})
 
 	// Unrelated BAR2 is returned whole.
 	split, split_ref = bar_split_excluding_msix(2, {0xFE10_0000, 0x8000}, layout)
 	testing.expect_value(t, split_ref, Bar_Subrange_Refusal.None)
 	testing.expect_value(t, split.count, 1)
-	testing.expect_value(t, split.ranges[0], Bar{address = 0xFE10_0000, size = 0x8000})
+	testing.expect_value(t, split.ranges[0], Bar {address = 0xFE10_0000, size = 0x8000})
 
 	// Dedicated 4 KiB MSI-X BAR -> 0 sub-ranges (whole BAR excluded).
-	ded := Msix_Layout{table_bar = 1, table_offset = 0, table_bytes = 64, pba_bar = 1, pba_offset = 0x800, pba_bytes = 8, table_size = 4}
+	ded := Msix_Layout {table_bar = 1, table_offset = 0, table_bytes = 64, pba_bar = 1, pba_offset = 0x800, pba_bytes = 8, table_size = 4}
 	split, split_ref = bar_split_excluding_msix(1, {0xFE20_0000, 0x1000}, ded)
 	testing.expect_value(t, split_ref, Bar_Subrange_Refusal.None)
 	testing.expect_value(t, split.count, 0)
@@ -90,16 +90,16 @@ msix_layout_parse_and_bar_splitter_edges :: proc(t: ^testing.T) {
 	split, split_ref = bar_split_excluding_msix(1, {0xFE20_0000, 0x4000}, ded)
 	testing.expect_value(t, split_ref, Bar_Subrange_Refusal.None)
 	testing.expect_value(t, split.count, 1)
-	testing.expect_value(t, split.ranges[0], Bar{address = 0xFE20_1000, size = 0x3000})
+	testing.expect_value(t, split.ranges[0], Bar {address = 0xFE20_1000, size = 0x3000})
 
 	// Separated MSI-X table (page 2) and PBA (page 5) inside 32 KiB BAR -> 3 disjoint sub-ranges.
-	three := Msix_Layout{table_bar = 0, table_offset = 0x5000, table_bytes = 64, pba_bar = 0, pba_offset = 0x2000, pba_bytes = 8, table_size = 4}
+	three := Msix_Layout {table_bar = 0, table_offset = 0x5000, table_bytes = 64, pba_bar = 0, pba_offset = 0x2000, pba_bytes = 8, table_size = 4}
 	split, split_ref = bar_split_excluding_msix(0, {0xFE30_0000, 0x8000}, three)
 	testing.expect_value(t, split_ref, Bar_Subrange_Refusal.None)
 	testing.expect_value(t, split.count, 3)
-	testing.expect_value(t, split.ranges[0], Bar{address = 0xFE30_0000, size = 0x2000})
-	testing.expect_value(t, split.ranges[1], Bar{address = 0xFE30_3000, size = 0x2000})
-	testing.expect_value(t, split.ranges[2], Bar{address = 0xFE30_6000, size = 0x2000})
+	testing.expect_value(t, split.ranges[0], Bar {address = 0xFE30_0000, size = 0x2000})
+	testing.expect_value(t, split.ranges[1], Bar {address = 0xFE30_3000, size = 0x2000})
+	testing.expect_value(t, split.ranges[2], Bar {address = 0xFE30_6000, size = 0x2000})
 }
 
 @(test)
@@ -158,8 +158,8 @@ pcie_flr_state_machine_and_fault_edges :: proc(t: ^testing.T) {
 single_msi_borders :: proc(t: ^testing.T) {
 	cfg: [CONFIGURATION_SIZE]u8
 	cfg[OFFSET_CAPABILITIES] = 0xF4
-	cfg[0xF4] = 5
-	cfg[0xF6] = 0x80
+	cfg[0xF4]     = 5
+	cfg[0xF6]     = 0x80
 	_, truncated := single_msi_layout(cfg[:])
 	testing.expect(t, !truncated)
 	cfg[OFFSET_CAPABILITIES] = 0xF0
@@ -170,9 +170,9 @@ single_msi_borders :: proc(t: ^testing.T) {
 	testing.expect(t, !cycle)
 	cfg[0xF1] = 0x40
 	cfg[0x40] = 0x11
-	_, msix := single_msi_layout(cfg[:])
+	_, msix  := single_msi_layout(cfg[:])
 	testing.expect(t, !msix)
-	cfg[0xF1] = 0
+	cfg[0xF1]      = 0
 	wide, wide_ok := single_msi_layout(cfg[:])
 	testing.expect(t, wide_ok && wide.data_offset == 0xFC)
 	cfg[0xF2] = 0

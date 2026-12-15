@@ -56,7 +56,7 @@ LINE :: interface.TABLE_LINE
 WIDTH :: 896
 HEIGHT :: 584 // One more line for the fresh bytes than the cards had: the bars keep their height.
 // The tool counts the module, its load, its stacks and its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = WIDTH, window_height = HEIGHT}
 MEASURE_SIZE :: 4 << 20 // The bytes of the measure of the speed.
 HISTOGRAM_SIZE :: 1 << 20 // The bytes whose values the window counts.
 
@@ -72,15 +72,17 @@ measured: bool
 window_memory: interface.Window_Memory(512, 8192)
 
 hex_text :: proc "contextless" (builder: ^interface.Text_Builder, bytes: []u8) -> string {
-	digits := "0123456789abcdef"
+	digits       := "0123456789abcdef"
 	builder.count = 0
+
 	for byte, index in bytes {
 		if index > 0 && index % 4 == 0 {
 			interface.text_put(builder, " ")
 		}
-		pair := [2]u8{digits[byte >> 4], digits[byte & 15]}
+		pair := [2]u8 {digits[byte >> 4], digits[byte & 15]}
 		interface.text_put(builder, string(pair[:]))
 	}
+
 	return interface.text_of(builder)
 }
 
@@ -109,7 +111,7 @@ source_line :: proc "contextless" (frame: ^interface.Frame, column: ^interface.C
 	interface.text_put(&builder, ", ")
 	interface.text_put_number(&builder, u64(refused))
 	interface.text_put(&builder, " refused")
-	interface.label_value_line(frame, interface.column_take(column, LINE), name, interface.text_of(&builder), good == wanted ? graphics.colors.text : graphics.colors.failed, 168)
+	interface.label_value_line(frame, interface.column_take(column, LINE), name, interface.text_of(&builder), good == wanted ?graphics.colors.text: graphics.colors.failed, 168)
 }
 
 // device_line shows the entropy device: absent, or the bytes that the root
@@ -125,7 +127,7 @@ device_line :: proc "contextless" (frame: ^interface.Frame, column: ^interface.C
 	interface.text_put_number(&builder, u64(report.device_bytes))
 	interface.text_put(&builder, " bytes mixed after the gathering; refused reads: ")
 	interface.text_put_number(&builder, u64(report.device_reads_refused))
-	interface.label_value_line(frame, interface.column_take(column, LINE), "entropy device", interface.text_of(&builder), report.device_reads_refused == 0 ? graphics.colors.text : graphics.colors.failed, 168)
+	interface.label_value_line(frame, interface.column_take(column, LINE), "entropy device", interface.text_of(&builder), report.device_reads_refused == 0 ?graphics.colors.text: graphics.colors.failed, 168)
 }
 
 // fresh_bytes_line shows the fresh bytes page of this process: the changes
@@ -144,7 +146,7 @@ fresh_bytes_line :: proc "contextless" (frame: ^interface.Frame, column: ^interf
 		builder: interface.Text_Builder
 		interface.text_put(&builder, "mixed ")
 		interface.text_put_number(&builder, mixes)
-		interface.text_put(&builder, mixes == 1 ? " time, the last at the change " : " times, the last at the change ")
+		interface.text_put(&builder, mixes == 1 ?" time, the last at the change ": " times, the last at the change ")
 		interface.text_put_number(&builder, u64(change_count))
 		interface.text_put(&builder, " of the page")
 		interface.label_value_line(frame, area, "fresh bytes", interface.text_of(&builder), graphics.colors.process, 168)
@@ -158,7 +160,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 
 	// The seed of the system: the facts of the root service.
 	content := interface.card(&frame, {8, 8, WIDTH - 16, 196}, "THE SEED OF THE SYSTEM", "Entropy_Report of the root service, at its start", graphics.colors.kernel)
-	column := interface.column_of(content)
+	column  := interface.column_of(content)
 	interface.label_value_line(&frame, interface.column_take(&column, LINE), "strength", op.seed_strength_names[report.strength], strength_color(report.strength), 168)
 	source_line(&frame, &column, "rdseed", report.rdseed_present, report.rdseed_good, report.rdseed_refused, random.PROCESSOR_VALUES)
 	source_line(&frame, &column, "rdrand", report.rdrand_present, report.rdrand_good, report.rdrand_refused, random.PROCESSOR_VALUES)
@@ -173,7 +175,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 
 	// The generator of this process.
 	content = interface.card(&frame, {8, 212, WIDTH - 16, HEIGHT - 220}, "THE GENERATOR OF THIS PROCESS", "random.Generator: ChaCha20, fast key erasure", graphics.colors.process)
-	column = interface.column_of(content)
+	column  = interface.column_of(content)
 	interface.label_value_line(&frame, interface.column_take(&column, LINE), "seed", "32 bytes from its starter (the context values 9 to 12), erased after", graphics.colors.text, 168)
 	interface.label_value_line(&frame, interface.column_take(&column, LINE), "first bytes", hex_text(&builder, first_bytes[:]), graphics.colors.text, 168)
 	interface.label_value_line(&frame, interface.column_take(&column, LINE), "now", hex_text(&builder, live_bytes[:]), graphics.colors.process, 168)
@@ -188,7 +190,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 		builder.count = 0
 		// Two decimals, as the log writes the rate.
 		interface.text_put_number(&builder, megabytes_per_second_hundredths / 100)
-		interface.text_put(&builder, megabytes_per_second_hundredths % 100 < 10 ? ".0" : ".")
+		interface.text_put(&builder, megabytes_per_second_hundredths % 100 < 10 ?".0": ".")
 		interface.text_put_number(&builder, megabytes_per_second_hundredths % 100)
 		interface.text_put(&builder, " MB/s, 4 MiB in ")
 		interface.text_put_number(&builder, measure_microseconds)
@@ -198,19 +200,23 @@ draw :: proc "contextless" (window: ^display.Window) {
 	interface.column_take(&column, 8)
 	interface.cell_text(&frame, interface.column_take(&column, LINE), "1 MiB of the stream, by the high 4 bits of each byte: each bar is near 1/16", graphics.colors.dim)
 	most: u64 = 1
+
 	for count in byte_counts {
 		most = max(most, count)
 	}
-	bars := interface.column_take(&column, 120)
+
+	bars      := interface.column_take(&column, 120)
 	bar_width := (bars.width - 15 * 6) / 16
+
 	for count, index in byte_counts {
-		x := bars.x + index * (bar_width + 6)
+		x      := bars.x + index * (bar_width + 6)
 		height := int(count * u64(bars.height - LINE) / most)
 		interface.draw_rectangle(frame.table, x, bars.y + bars.height - LINE - height, bar_width, height, graphics.colors.memory)
 		digits := "0123456789abcdef"
-		digit := [1]u8{digits[index]}
+		digit  := [1]u8 {digits[index]}
 		interface.draw_text(frame.table, x + bar_width / 2 - 4, bars.y + bars.height - LINE + 4, string(digit[:]), graphics.colors.dim)
 	}
+
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
 }
 
@@ -222,14 +228,14 @@ draw :: proc "contextless" (window: ^display.Window) {
 // strength; with no window, it stops with `Failed`. The counts and the measure run once, in the main thread, after
 // the first picture.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	if !random.generator_from_context(&process_generator, ctx) {
-		system.log_fact(.Info, No_Random_Seed{})
+		system.log_fact(.Info, No_Random_Seed {})
 		system.stop(.Refused)
 	}
 	report_ok: bool
 	if report, report_ok = random.report_values_read(&ctx.values); !report_ok {
-		system.log_fact(.Info, Seed_Strength_Unknown{strength_word = ctx.values[0] & 0xFF})
+		system.log_fact(.Info, Seed_Strength_Unknown {strength_word = ctx.values[0] & 0xFF})
 		system.stop(.Refused)
 	}
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "randomness")
@@ -238,46 +244,54 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	random.fill(&process_generator, first_bytes[:])
 	hex: interface.Text_Builder
-	system.log_fact(.Info, Seed_Shown{strength = value_kinds.text_field(op.seed_strength_names[report.strength], STRENGTH_FIELD_BYTES), first_bytes = value_kinds.text_field(hex_text(&hex, first_bytes[:]), FIRST_BYTES_FIELD_BYTES)})
+	system.log_fact(.Info, Seed_Shown {strength = value_kinds.text_field(op.seed_strength_names[report.strength], STRENGTH_FIELD_BYTES), first_bytes = value_kinds.text_field(hex_text(&hex, first_bytes[:]), FIRST_BYTES_FIELD_BYTES)})
 	if report.device_present {
-		system.log_fact(.Info, Entropy_Device_Shown{device_bytes = value_kinds.Size_In_Bytes(report.device_bytes), refused_reads = u64(report.device_reads_refused)})
+		system.log_fact(.Info, Entropy_Device_Shown {device_bytes = value_kinds.Size_In_Bytes(report.device_bytes), refused_reads = u64(report.device_reads_refused)})
 	} else {
-		system.log_fact(.Info, Entropy_Device_Absent{})
+		system.log_fact(.Info, Entropy_Device_Absent {})
 	}
 	draw(&window)
 
 	// The counts of the byte values of 1 MiB, then the speed on 4 MiB.
 	chunk: [4096]u8
-	for _ in 0 ..< HISTOGRAM_SIZE / len(chunk) {
+
+	for _ in 0..<HISTOGRAM_SIZE / len(chunk) {
 		random.fill(&process_generator, chunk[:])
+
 		for byte in chunk {
 			byte_counts[byte >> 4] += 1
 		}
 	}
+
 	least, most: u64 = max(u64), 0
+
 	for count in byte_counts {
 		least, most = min(least, count), max(most, count)
 	}
-	system.log_fact(.Info, Byte_Counts_Shown{least = least, most = most})
+
+	system.log_fact(.Info, Byte_Counts_Shown {least = least, most = most})
 	start := system.nanoseconds()
-	for _ in 0 ..< MEASURE_SIZE / len(chunk) {
+
+	for _ in 0..<MEASURE_SIZE / len(chunk) {
 		random.fill(&process_generator, chunk[:])
 	}
+
 	took := max(system.nanoseconds() - start, 1)
 	measure_microseconds = took / 1000
 	megabytes_per_second_hundredths = u64(MEASURE_SIZE) * 100_000 / took
 	measured = true
-	system.log_fact(.Info, Generator_Measured{elapsed = value_kinds.Time_In_Microseconds(measure_microseconds), rate = value_kinds.Hundredths(megabytes_per_second_hundredths)})
+	system.log_fact(.Info, Generator_Measured {elapsed = value_kinds.Time_In_Microseconds(measure_microseconds), rate = value_kinds.Hundredths(megabytes_per_second_hundredths)})
 	deadline := system.time()
 	// The line of the first mix comes after the picture that shows it, so a
 	// test that waits for the line finds the row in the window.
 	fresh_bytes_logged := false
+
 	for {
 		random.fill(&process_generator, live_bytes[:])
 		draw(&window)
 		if mixes, change_count := random.fresh_bytes_mixes(&process_generator); mixes > 0 && !fresh_bytes_logged {
 			fresh_bytes_logged = true
-			system.log_fact(.Info, Fresh_Bytes_Mixed{change = u64(change_count)})
+			system.log_fact(.Info, Fresh_Bytes_Mixed {change = u64(change_count)})
 		}
 		deadline += 500
 		display.wait(&window, deadline)

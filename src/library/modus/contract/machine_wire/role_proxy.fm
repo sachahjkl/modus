@@ -27,15 +27,15 @@ ROLE_REPLY_HEADER_SIZE :: 24 // The call identifier, the outcome, the count of r
 Role_Call_Flag :: enum u32 {
 	Idempotent = 0, // The contract marks the export as idempotent: the link can send it again.
 }
-Role_Call_Flags :: bit_set[Role_Call_Flag;u32]
+Role_Call_Flags :: bit_set[Role_Call_Flag; u32]
 
 // role_call_flags_of_word refuses a bit that names no flag.
 role_call_flags_of_word :: proc "contextless" (word: u32) -> (flags: Role_Call_Flags, ok: bool) {
-	known := Role_Call_Flags{.Idempotent}
-	if word & ~transmute(u32)known != 0 {
+	known := Role_Call_Flags {.Idempotent}
+	if word & ~transmute(u32) known != 0 {
 		return {}, false
 	}
-	return transmute(Role_Call_Flags)word, true
+	return transmute(Role_Call_Flags) word, true
 }
 
 // role_of_word is the border of the role word of a call.
@@ -72,7 +72,7 @@ role_call_write :: proc "contextless" (output: []u8, call: Role_Call) -> []u8 {
 	byte_order.write_u64_little_endian(body, 0, call.identifier)
 	byte_order.write_u32_little_endian(body, 8, u32(call.role))
 	byte_order.write_u32_little_endian(body, 12, call.export)
-	byte_order.write_u32_little_endian(body, 16, transmute(u32)call.flags)
+	byte_order.write_u32_little_endian(body, 16, transmute(u32) call.flags)
 	byte_order.write_u32_little_endian(body, 20, u32(len(call.arguments)))
 	copy(body[ROLE_CALL_HEADER_SIZE:], call.arguments)
 	return frame_bytes(output, body)
@@ -82,16 +82,16 @@ role_call_read :: proc "contextless" (body: []u8) -> (call: Role_Call, ok: bool)
 	if len(body) < ROLE_CALL_HEADER_SIZE {
 		return {}, false
 	}
-	call.identifier = byte_order.read_u64_little_endian(body, 0)
-	role, role_ok := role_of_word(byte_order.read_u32_little_endian(body, 8))
+	call.identifier  = byte_order.read_u64_little_endian(body, 0)
+	role, role_ok   := role_of_word(byte_order.read_u32_little_endian(body, 8))
 	flags, flags_ok := role_call_flags_of_word(byte_order.read_u32_little_endian(body, 16))
 	count := u64(byte_order.read_u32_little_endian(body, 20))
 	if call.identifier == 0 || !role_ok || !flags_ok || count > ROLE_ARGUMENT_LIMIT || count != u64(len(body) - ROLE_CALL_HEADER_SIZE) {
 		return {}, false
 	}
-	call.role = role
-	call.export = byte_order.read_u32_little_endian(body, 12)
-	call.flags = flags
+	call.role      = role
+	call.export    = byte_order.read_u32_little_endian(body, 12)
+	call.flags     = flags
 	call.arguments = body[ROLE_CALL_HEADER_SIZE:]
 	return call, true
 }
@@ -126,9 +126,9 @@ role_reply_read :: proc "contextless" (body: []u8) -> (reply: Role_Reply, ok: bo
 		return {}, false
 	}
 	reply.identifier = byte_order.read_u64_little_endian(body, 0)
-	reply.outcome = outcome
-	reply.value = i64(byte_order.read_u64_little_endian(body, 16))
-	reply.result = body[ROLE_REPLY_HEADER_SIZE:]
+	reply.outcome    = outcome
+	reply.value      = i64(byte_order.read_u64_little_endian(body, 16))
+	reply.result     = body[ROLE_REPLY_HEADER_SIZE:]
 	return reply, true
 }
 
@@ -139,26 +139,26 @@ Role_Link_State :: enum u8 {
 }
 
 Role_Call_Phase :: enum u8 {
-	Free             = 0,
-	In_Flight        = 1, // Its frame went on a stream; its reply has not come.
+	Free      = 0,
+	In_Flight = 1, // Its frame went on a stream; its reply has not come.
 	Waiting_For_Link = 2, // The link broke while it was in flight, and it is idempotent: it goes again.
 }
 
 Role_Call_Slot :: struct {
-	phase:          Role_Call_Phase,
-	identifier:     u64,
-	role:           role_contract.Role,
-	export:         u32,
-	flags:          Role_Call_Flags,
-	deadline_ms:    u64,
+	phase:       Role_Call_Phase,
+	identifier:  u64,
+	role:        role_contract.Role,
+	export:      u32,
+	flags:       Role_Call_Flags,
+	deadline_ms: u64,
 	argument_count: int,
 	arguments:      [ROLE_ARGUMENT_LIMIT]u8,
 }
 
 // The calls that the machine of the clients has in flight to one holder.
 Role_Proxy :: struct {
-	link:            Role_Link_State,
-	slots:           [ROLE_CALLS_AT_ONCE]Role_Call_Slot,
+	link:  Role_Link_State,
+	slots: [ROLE_CALLS_AT_ONCE]Role_Call_Slot,
 	next_identifier: u64,
 }
 
@@ -169,9 +169,9 @@ Role_Call_End :: struct {
 }
 
 Role_Proxy_Status :: enum u8 {
-	Sent              = 1,
-	Unreachable       = 2, // The link is broken: the call ends at once, and did not run.
-	Refused_Full      = 3, // ROLE_CALLS_AT_ONCE calls are in flight.
+	Sent         = 1,
+	Unreachable  = 2, // The link is broken: the call ends at once, and did not run.
+	Refused_Full = 3, // ROLE_CALLS_AT_ONCE calls are in flight.
 	Refused_Too_Large = 4,
 	Refused_Bad_Role  = 5,
 	Refused_Bad_Bound = 6, // A bound of 0, or a deadline past the largest time: a call must end.
@@ -180,7 +180,7 @@ Role_Proxy_Status :: enum u8 {
 
 @(private)
 role_slot_frame :: proc "contextless" (slot: ^Role_Call_Slot, output: []u8) -> []u8 {
-	return role_call_write(output, Role_Call{identifier = slot.identifier, role = slot.role, export = slot.export, flags = slot.flags, arguments = slot.arguments[:slot.argument_count]})
+	return role_call_write(output, Role_Call {identifier = slot.identifier, role = slot.role, export = slot.export, flags = slot.flags, arguments = slot.arguments[:slot.argument_count]})
 }
 
 // role_call_begin starts one call: it writes the frame to send on a new
@@ -207,12 +207,13 @@ role_call_begin :: proc "contextless" (
 	if proxy.link == .Broken {
 		return 0, nil, .Unreachable
 	}
+
 	for &slot in proxy.slots {
 		if slot.phase != .Free {
 			continue
 		}
 		proxy.next_identifier += 1
-		slot = Role_Call_Slot{phase = .In_Flight, identifier = proxy.next_identifier, role = role, export = export, flags = flags, deadline_ms = now_ms + bound_ms, argument_count = len(arguments)}
+		slot = Role_Call_Slot {phase = .In_Flight, identifier = proxy.next_identifier, role = role, export = export, flags = flags, deadline_ms = now_ms + bound_ms, argument_count = len(arguments)}
 		copy(slot.arguments[:], arguments)
 		frame = role_slot_frame(&slot, output)
 		if frame == nil {
@@ -221,6 +222,7 @@ role_call_begin :: proc "contextless" (
 		}
 		return slot.identifier, frame, .Sent
 	}
+
 	return 0, nil, .Refused_Full
 }
 
@@ -231,6 +233,7 @@ role_slot_find :: proc "contextless" (proxy: ^Role_Proxy, identifier: u64) -> ^R
 			return &slot
 		}
 	}
+
 	return nil
 }
 
@@ -251,21 +254,21 @@ role_reply_accept :: proc "contextless" (proxy: ^Role_Proxy, identifier: u64, an
 	// is an answer that the proxy cannot read.
 	frame, frame_status := frame_decode(answer)
 	if frame_status != .Ok {
-		return Role_Reply{identifier = identifier, outcome = .Answer_Unreadable}, true
+		return Role_Reply {identifier = identifier, outcome = .Answer_Unreadable}, true
 	}
 	if frame.message == .Refusal {
 		reason, _, read_ok := refusal_read(frame.body)
 		if !read_ok || reason == .None {
-			return Role_Reply{identifier = identifier, outcome = .Answer_Unreadable}, true
+			return Role_Reply {identifier = identifier, outcome = .Answer_Unreadable}, true
 		}
-		return Role_Reply{identifier = identifier, outcome = mesh_refusal_outcome(reason)}, true
+		return Role_Reply {identifier = identifier, outcome = mesh_refusal_outcome(reason)}, true
 	}
 	if frame.message != .Role_Reply {
-		return Role_Reply{identifier = identifier, outcome = .Answer_Unreadable}, true
+		return Role_Reply {identifier = identifier, outcome = .Answer_Unreadable}, true
 	}
 	read, read_ok := role_reply_read(frame.body)
 	if !read_ok || read.identifier != identifier {
-		return Role_Reply{identifier = identifier, outcome = .Answer_Unreadable}, true
+		return Role_Reply {identifier = identifier, outcome = .Answer_Unreadable}, true
 	}
 	return read, true
 }
@@ -276,6 +279,7 @@ role_reply_accept :: proc "contextless" (proxy: ^Role_Proxy, identifier: u64, an
 // waits for the link. Each later call is Unreachable until role_link_restored.
 role_link_broken :: proc "contextless" (proxy: ^Role_Proxy) -> (ended: [ROLE_CALLS_AT_ONCE]Role_Call_End, count: int) {
 	proxy.link = .Broken
+
 	for &slot in proxy.slots {
 		if slot.phase != .In_Flight {
 			continue
@@ -284,10 +288,11 @@ role_link_broken :: proc "contextless" (proxy: ^Role_Proxy) -> (ended: [ROLE_CAL
 			slot.phase = .Waiting_For_Link
 			continue
 		}
-		ended[count] = Role_Call_End{identifier = slot.identifier, outcome = .Connection_Ended_During_The_Call}
-		count += 1
-		slot = {}
+		ended[count] = Role_Call_End {identifier = slot.identifier, outcome = .Connection_Ended_During_The_Call}
+		count       += 1
+		slot         = {}
 	}
+
 	return ended, count
 }
 
@@ -304,6 +309,7 @@ role_resend_next :: proc "contextless" (proxy: ^Role_Proxy, output: []u8) -> (id
 	if proxy.link == .Broken {
 		return 0, nil, false
 	}
+
 	for &slot in proxy.slots {
 		if slot.phase != .Waiting_For_Link {
 			continue
@@ -315,6 +321,7 @@ role_resend_next :: proc "contextless" (proxy: ^Role_Proxy, output: []u8) -> (id
 		slot.phase = .In_Flight
 		return slot.identifier, frame, true
 	}
+
 	return 0, nil, false
 }
 
@@ -325,9 +332,10 @@ role_calls_expire :: proc "contextless" (proxy: ^Role_Proxy, now_ms: u64) -> (en
 		if slot.phase == .Free || now_ms < slot.deadline_ms {
 			continue
 		}
-		ended[count] = Role_Call_End{identifier = slot.identifier, outcome = .Deadline_Passed_During_The_Call}
-		count += 1
-		slot = {}
+		ended[count] = Role_Call_End {identifier = slot.identifier, outcome = .Deadline_Passed_During_The_Call}
+		count       += 1
+		slot         = {}
 	}
+
 	return ended, count
 }

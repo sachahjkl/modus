@@ -44,7 +44,7 @@ READY_RING_CAPACITY :: ring.CAPACITY
 // mapped, or when an earlier call took the handle.
 ready :: proc "contextless" () -> (sent: bool) {
 	memory, mapped := ready_ring_claim() or_return
-	sent = send(&mapped.commands, ring.Record{kind = u32(root_ring.Root_Command.Ready)})
+	sent = send(&mapped.commands, ring.Record {kind = u32(root_ring.Root_Command.Ready)})
 	ring_close(&mapped)
 	close(memory)
 	return sent
@@ -65,10 +65,11 @@ ready_at_end :: proc "contextless" () {
 		ring_close(&mapped)
 		close(memory)
 	}
-	if !send(&mapped.commands, ring.Record{kind = u32(root_ring.Root_Command.Ready)}) {
+	if !send(&mapped.commands, ring.Record { kind = u32(root_ring.Root_Command.Ready) }) {
 		return
 	}
 	deadline := time() + root_ring.READY_ANSWER_BOUND_MILLISECONDS
+
 	for {
 		wait := wait_begin()
 		if _, answered := receive(&mapped.completions); answered {
@@ -87,7 +88,7 @@ ready_at_end :: proc "contextless" () {
 @(private = "file")
 ready_ring_claim :: proc "contextless" () -> (memory: Handle, mapped: ring.Ring, claimed: bool) {
 	start_context := context_record()
-	memory = intrinsics.atomic_exchange(&start_context.handles[op.CONTEXT_READY_RING], 0)
+	memory         = intrinsics.atomic_exchange(&start_context.handles[op.CONTEXT_READY_RING], 0)
 	if memory == 0 {
 		return 0, {}, false
 	}

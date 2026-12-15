@@ -29,13 +29,13 @@ Seal_Policy :: enum u64 {
 
 // Closed set of refusal reasons when checking Update_Policy_Bundle at the border.
 Update_Policy_Refusal :: enum u8 {
-	None                       = 0,
-	Zero_Publisher_Key         = 1,
-	Zero_Policy_Ref            = 2,
-	Zero_Approved_Policy       = 3,
-	Zero_Signature             = 4,
-	Bad_Floor_Index            = 5,
-	Zero_Floor_Bits            = 6,
+	None = 0,
+	Zero_Publisher_Key   = 1,
+	Zero_Policy_Ref      = 2,
+	Zero_Approved_Policy = 3,
+	Zero_Signature       = 4,
+	Bad_Floor_Index      = 5,
+	Zero_Floor_Bits      = 6,
 	Key_Number_Out_Of_Range    = 7,
 	Version_Floor_Out_Of_Range = 8,
 }
@@ -43,17 +43,17 @@ Update_Policy_Refusal :: enum u8 {
 // Fixed-layout publisher update-policy bundle transferred in the TPM region at
 // REGION_UPDATE_POLICY for Seal_Authorized, Unseal_Authorized, and Owner_Protect.
 Update_Policy_Bundle :: struct {
-	publisher_x:         [UPDATE_POLICY_P256_BYTES]u8,
-	publisher_y:         [UPDATE_POLICY_P256_BYTES]u8,
-	policy_ref:          [tpm_attestation.SHA256_SIZE]u8,
-	approved_policy:     [tpm_attestation.SHA256_SIZE]u8,
-	signature_r:         [UPDATE_POLICY_P256_BYTES]u8,
-	signature_s:         [UPDATE_POLICY_P256_BYTES]u8,
-	version_floor_bits:  u64,
+	publisher_x:        [UPDATE_POLICY_P256_BYTES]u8,
+	publisher_y:        [UPDATE_POLICY_P256_BYTES]u8,
+	policy_ref:         [tpm_attestation.SHA256_SIZE]u8,
+	approved_policy:    [tpm_attestation.SHA256_SIZE]u8,
+	signature_r:        [UPDATE_POLICY_P256_BYTES]u8,
+	signature_s:        [UPDATE_POLICY_P256_BYTES]u8,
+	version_floor_bits: u64,
 	version_floor_index: u32,
-	key_number:          u32,
-	version_floor:       u32,
-	reserved:            u32,
+	key_number:    u32,
+	version_floor: u32,
+	reserved:      u32,
 }
 
 #assert(size_of(Update_Policy_Bundle) == 216)
@@ -73,9 +73,11 @@ update_policy_refusal_of_word :: proc "contextless" (word: u64) -> (refusal: Upd
 @(private = "file")
 slice_is_zero :: proc "contextless" (bytes: []u8) -> bool {
 	acc: u8
+
 	for b in bytes {
 		acc |= b
 	}
+
 	return acc == 0
 }
 

@@ -53,7 +53,7 @@ hkdf_label_with_context_write :: proc "contextless" (buffer: ^[HKDF_LABEL_WITH_C
 	buffer[2] = u8(6 + len(label))
 	copy(buffer[3:], "tls13 ")
 	copy(buffer[9:], label)
-	position := 9 + len(label)
+	position        := 9 + len(label)
 	buffer[position] = u8(len(context_bytes))
 	copy(buffer[position + 1:], context_bytes)
 	return buffer[:position + 1 + len(context_bytes)]
@@ -97,8 +97,8 @@ hkdf_expand_label_with_context :: proc "contextless" (cryptography: ^Cryptograph
 		}
 		return fail_at(error, .Too_Long, 5, len(output), 0xFFFF)
 	}
-	key := string(secret)
-	info := string(hkdf_label)
+	key    := string(secret)
+	info   := string(hkdf_label)
 	result := output
 	crypto_outcome, crypto_count := cryptography.hkdf_sha256_expand(&key, &info, value_kinds.Size_In_Bytes(len(output)), &result, error)
 	return crypto_outcome == .Succeeded && crypto_count == i64(len(output))
@@ -137,7 +137,7 @@ hkdf_extract :: proc "contextless" (cryptography: ^Cryptography, salt, input: []
 // **Result**: true when the module gave 32 bytes in `output`. It takes no error record: the caller
 // writes one.
 hash_of :: proc "contextless" (cryptography: ^Cryptography, bytes: []u8, output: ^[HASH_SIZE]u8) -> bool {
-	text := string(bytes)
+	text   := string(bytes)
 	result := output[:]
 	return cryptography.sha256(&text, &result) == HASH_SIZE
 }
@@ -179,9 +179,9 @@ derive_secret :: proc "contextless" (cryptography: ^Cryptography, secret: []u8, 
 // secrets of 0-RTT; the exporter and the resumption secrets; the next traffic secrets of a key
 // update.
 Key_Schedule :: struct {
-	early:                      [HASH_SIZE]u8, // The early secret: HKDF-Extract of no salt and 32 zero bytes. With no pre-shared key it is the same for each handshake.
-	handshake:                  [HASH_SIZE]u8, // The handshake secret: HKDF-Extract of the secret derived from `early` and the shared secret of X25519.
-	master:                     [HASH_SIZE]u8, // The master secret: HKDF-Extract of the secret derived from `handshake` and 32 zero bytes.
+	early:     [HASH_SIZE]u8, // The early secret: HKDF-Extract of no salt and 32 zero bytes. With no pre-shared key it is the same for each handshake.
+	handshake: [HASH_SIZE]u8, // The handshake secret: HKDF-Extract of the secret derived from `early` and the shared secret of X25519.
+	master:    [HASH_SIZE]u8, // The master secret: HKDF-Extract of the secret derived from `handshake` and 32 zero bytes.
 	client_handshake_traffic:   [HASH_SIZE]u8, // The secret of the Handshake packets that the client sends, and of its Finished: the label "c hs traffic" over the two Hello messages.
 	server_handshake_traffic:   [HASH_SIZE]u8, // The secret of the Handshake packets that the server sends, and of its Finished: the label "s hs traffic" over the two Hello messages.
 	client_application_traffic: [HASH_SIZE]u8, // The secret of the 1-RTT packets that the client sends: the label "c ap traffic" over the messages up to the Finished of the server.
@@ -219,12 +219,12 @@ key_schedule_handshake :: proc "contextless" (cryptography: ^Cryptography, sched
 	}
 	// With no pre-shared key, the input of the early secret is 32 zero bytes.
 	return hkdf_extract(cryptography, nil, zeros[:], &schedule.early, error) &&
-		derive_secret(cryptography, schedule.early[:], "derived", hash_of_nothing[:], &derived, error) &&
-		hkdf_extract(cryptography, derived[:], shared_secret, &schedule.handshake, error) &&
-		derive_secret(cryptography, schedule.handshake[:], "c hs traffic", hash_of_hellos, &schedule.client_handshake_traffic, error) &&
-		derive_secret(cryptography, schedule.handshake[:], "s hs traffic", hash_of_hellos, &schedule.server_handshake_traffic, error) &&
-		derive_secret(cryptography, schedule.handshake[:], "derived", hash_of_nothing[:], &derived, error) &&
-		hkdf_extract(cryptography, derived[:], zeros[:], &schedule.master, error)
+	derive_secret(cryptography, schedule.early[:], "derived", hash_of_nothing[:], &derived, error) &&
+	hkdf_extract(cryptography, derived[:], shared_secret, &schedule.handshake, error) &&
+	derive_secret(cryptography, schedule.handshake[:], "c hs traffic", hash_of_hellos, &schedule.client_handshake_traffic, error) &&
+	derive_secret(cryptography, schedule.handshake[:], "s hs traffic", hash_of_hellos, &schedule.server_handshake_traffic, error) &&
+	derive_secret(cryptography, schedule.handshake[:], "derived", hash_of_nothing[:], &derived, error) &&
+	hkdf_extract(cryptography, derived[:], zeros[:], &schedule.master, error)
 }
 
 // key_schedule_application gives the two application traffic secrets from the master secret.
@@ -276,7 +276,7 @@ finished_verify_data :: proc "contextless" (cryptography: ^Cryptography, traffic
 		return false
 	}
 	key, text := string(finished_key[:]), string(transcript_hash)
-	result := output[:]
+	result    := output[:]
 	if cryptography.hmac_sha256(&key, &text, &result) != HASH_SIZE {
 		return fail_at(error, .Refused, 1, 0)
 	}

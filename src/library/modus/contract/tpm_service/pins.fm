@@ -21,19 +21,19 @@ Pin_Kind :: enum u64 {
 // crosses the ring, so each value is explicit.
 Pin_State :: enum u64 {
 	// No index: a machine before its first pin, or after a clear of the TPM.
-	Absent            = 0,
+	Absent = 0,
 	// A pin whose policy is PCR 7 and PCR 11 now: this system wrote it.
-	Held              = 1,
+	Held = 1,
 	// A pin whose policy names other PCR values: this system before an
 	// update of the system, or before a change of PCR 7. Its payload is
 	// read; the next write defines the index again with the policy of now.
 	Held_Other_Policy = 2,
 	// An index of another shape at the handle: another software. It pins
 	// nothing; the next write removes it.
-	Foreign           = 3,
+	Foreign = 3,
 	// An index of the shape of a pin that was never written: a definition
 	// whose write did not happen, or an index that another system planted.
-	Never_Written     = 4,
+	Never_Written = 4,
 }
 
 // The bytes of the payload of a pin of each kind.

@@ -16,7 +16,7 @@ ARENA_BYTES :: 16 * 1024 * 1024
 @(private = "file")
 test_arena_make :: proc() -> (arena: memory.Arena, backing: []u8) {
 	backing = ([^]u8)(_rt.heap_alloc(ARENA_BYTES))[:ARENA_BYTES]
-	arena = memory.arena_make(backing)
+	arena   = memory.arena_make(backing)
 	return
 }
 
@@ -25,7 +25,7 @@ repeat_byte :: proc(arena: ^memory.Arena, ch: u8, count: int) -> string {
 	bytes, ok := memory.arena_allocate_bytes(arena, count, 1)
 	assert(ok)
 	memory.bytes_fill(bytes, ch)
-	return transmute(string)bytes
+	return transmute(string) bytes
 }
 
 // The outcome of each kind of refusal of the conversation.
@@ -98,7 +98,7 @@ bad_serials :: proc() -> [5]i64 {
 each_border_refuses_a_caller_that_does_not_act_for_the_principal :: proc(t: ^testing.T) {
 	arena, backing := test_arena_make()
 	defer _rt.heap_free(raw_data(backing))
-	talk := taken_conversation(t, &arena)
+	talk   := taken_conversation(t, &arena)
 	before := talk.entry_count
 	error: errors.Error_Record
 	buffer: [assistant_contract.REQUEST_TEXT_BYTES]u8
@@ -143,10 +143,12 @@ request_text_refuses_a_serial_and_a_result_too_small :: proc(t: ^testing.T) {
 	_ = request_keep(talk, "abcd")
 	error: errors.Error_Record
 	buffer: [8]u8
+
 	for serial in bad_serials() {
 		outcome, count, _ := request_text(talk, true, serial, buffer[:], &error)
 		expect_refusal(t, outcome, count, error, .Absent, 1)
 	}
+
 	outcome, count, taken := request_text(talk, true, 1, buffer[:3], &error)
 	expect_refusal(t, outcome, count, error, .Too_Long, 0)
 	testing.expect_value(t, error.value, i64(4))
@@ -170,12 +172,14 @@ reply_refuses_each_bad_input_and_comes_once :: proc(t: ^testing.T) {
 	arena, backing := test_arena_make()
 	defer _rt.heap_free(raw_data(backing))
 	talk := taken_conversation(t, &arena)
-	_ = request_keep(talk, "not taken")
+	_     = request_keep(talk, "not taken")
 	error: errors.Error_Record
+
 	for serial in bad_serials() {
 		outcome, result, _ := reply(talk, true, serial, "hi", 0, &error)
 		expect_refusal(t, outcome, result, error, .Absent, 1)
 	}
+
 	long := repeat_byte(&arena, 'a', assistant_contract.REPLY_TEXT_BYTES + 1)
 	outcome, result, _ := reply(talk, true, 1, long, 0, &error)
 	expect_refusal(t, outcome, result, error, .Too_Long, 2)
@@ -183,14 +187,17 @@ reply_refuses_each_bad_input_and_comes_once :: proc(t: ^testing.T) {
 	expect_refusal(t, outcome, result, error, .Empty, 2)
 	outcome, result, _ = reply(talk, true, 1, "a\nb", 0, &error)
 	expect_refusal(t, outcome, result, error, .Bad_Value, 2)
+
 	for acts in (i64.[-1, min(i64)]) {
 		outcome, result, _ = reply(talk, true, 1, "hi", acts, &error)
 		expect_refusal(t, outcome, result, error, .Bad_Value, 3)
 	}
+
 	for acts in (i64.[assistant_contract.MODEL_ACT_CAPACITY + 1, max(i64)]) {
 		outcome, result, _ = reply(talk, true, 1, "hi", acts, &error)
 		expect_refusal(t, outcome, result, error, .Too_Long, 3)
 	}
+
 	testing.expect_value(t, talk.entry_count, 2)
 	testing.expect_value(t, talk.entries[0].turn, Turn_State.Waiting)
 	most := repeat_byte(&arena, 'a', assistant_contract.REPLY_TEXT_BYTES)
@@ -213,18 +220,22 @@ reply_refused_refuses_each_bad_word_and_ends_the_turn :: proc(t: ^testing.T) {
 	talk := taken_conversation(t, &arena)
 	error: errors.Error_Record
 	bad_value, bytes := i64(errors.Kind.Bad_Value), i64(errors.Unit.Bytes)
+
 	for serial in bad_serials() {
 		outcome, result, _ := reply_refused(talk, true, serial, bad_value, bytes, 1, 0, 0, &error)
 		expect_refusal(t, outcome, result, error, .Absent, 1)
 	}
+
 	for kind in (i64.[i64(errors.Kind.None), -1, 9999, max(i64)]) {
 		outcome, result, _ := reply_refused(talk, true, 1, kind, bytes, 1, 0, 0, &error)
 		expect_refusal(t, outcome, result, error, .Bad_Value, 2)
 	}
+
 	for unit in (i64.[-1, 9999, max(i64)]) {
 		outcome, result, _ := reply_refused(talk, true, 1, bad_value, unit, 1, 0, 0, &error)
 		expect_refusal(t, outcome, result, error, .Bad_Value, 3)
 	}
+
 	testing.expect_value(t, talk.entry_count, 1)
 	outcome, result, kept := reply_refused(talk, true, 1, bad_value, bytes, 3, 0, 0, &error)
 	testing.expect(t, result == 1 && kept != nil)
@@ -248,25 +259,30 @@ act_refuses_each_bad_input_and_each_act_past_the_turn :: proc(t: ^testing.T) {
 	outcome, result, _ := act(talk, true, 1, 1, "monitor.processes()", "monitor", "processes", &error)
 	expect_refusal(t, outcome, result, error, .State, 1)
 	_, _, _ = reply(talk, true, 1, "two acts", 2, &error)
+
 	for serial in bad_serials() {
 		outcome, result, _ = act(talk, true, serial, 1, "monitor.processes()", "monitor", "processes", &error)
 		expect_refusal(t, outcome, result, error, .Absent, 1)
 	}
+
 	for kind in (i64.[0, -1, 7, 255, max(i64)]) {
 		outcome, result, _ = act(talk, true, 1, kind, "monitor.processes()", "monitor", "processes", &error)
 		expect_refusal(t, outcome, result, error, .Bad_Value, 2)
 	}
+
 	long := repeat_byte(&arena, 'a', assistant_contract.ACT_LINE_BYTES + 1)
 	outcome, result, _ = act(talk, true, 1, 1, long, "", "", &error)
 	expect_refusal(t, outcome, result, error, .Too_Long, 3)
 	outcome, result, _ = act(talk, true, 1, 1, "", "", "", &error)
 	expect_refusal(t, outcome, result, error, .Empty, 3)
 	long_name := repeat_byte(&arena, 'a', assistant_contract.ACT_NAME_BYTES + 1)
-	names := ([2]string).[{"Monitor", "processes"}, {"monitor", "processes()"}, {"monitor", ""}, {"", "processes"}, {"plans.apply", "x"}, {long_name, "x"}, {"monitor", "a b"}]
+	names     := ([2]string).[{"Monitor", "processes"}, {"monitor", "processes()"}, {"monitor", ""}, {"", "processes"}, {"plans.apply", "x"}, {long_name, "x"}, {"monitor", "a b"}]
+
 	for pair in names {
 		outcome, result, _ = act(talk, true, 1, 1, "monitor.processes()", pair[0], pair[1], &error)
 		testing.expect(t, outcome == .Argument_Refused && result == 0 && error.kind == i64(errors.Kind.Bad_Value), "bad name pair passed")
 	}
+
 	testing.expect_value(t, talk.entry_count, 2)
 	_, first, kept := act(talk, true, 1, 1, "monitor.processes()", "monitor", "processes", &error)
 	testing.expect(t, first == 1 && kept != nil && kept.state == .Proposed)
@@ -295,16 +311,19 @@ act_result_refuses_each_bad_input_and_takes_one_outcome :: proc(t: ^testing.T) {
 	_, _, _ = reply(talk, true, 1, "two acts", 2, &error)
 	_, _, _ = act(talk, true, 1, 1, "plans.apply(\"home\")", "plans", "apply", &error)
 	_, _, _ = act(talk, true, 1, 1, "x |> y", "", "", &error)
+
 	for number in (i64.[0, -1, 3, max(i64), min(i64)]) {
 		outcome, result, _ := act_result(talk, true, number, 2, "done", &error)
 		expect_refusal(t, outcome, result, error, .Absent, 1)
 		refused_outcome, refused_value := act_state(talk, true, number, &error)
 		expect_refusal(t, refused_outcome, refused_value, error, .Absent, 1)
 	}
+
 	for state in (i64.[0, -1, 1, 5, 6, 7, 8, max(i64)]) {
 		outcome, result, _ := act_result(talk, true, 1, state, "words", &error)
 		expect_refusal(t, outcome, result, error, .Bad_Value, 2)
 	}
+
 	outcome, result, _ := act_result(talk, true, 2, i64(assistant_contract.Act_State.Awaiting_Principal), "words", &error)
 	expect_refusal(t, outcome, result, error, .Bad_Value, 2)
 	long := repeat_byte(&arena, 'a', assistant_contract.REPLY_TEXT_BYTES + 1)
@@ -335,12 +354,12 @@ stand_in: Display_Stand_In
 @(private = "file")
 stand_in_ask :: proc "contextless" (service, export: string) -> (serial: u64, outcome: Act_Ask_Outcome, cause: string) {
 	_ = export
-	stand_in.asks += 1
+	stand_in.asks     += 1
 	stand_in.shown_act = service
 	if stand_in.ask_outcome == .Shown {
 		return u64(stand_in.asks), .Shown, ""
 	}
-	return 0, stand_in.ask_outcome, stand_in.ask_outcome == .Refused ? "Bad_Value" : ""
+	return 0, stand_in.ask_outcome, stand_in.ask_outcome == .Refused ?"Bad_Value": ""
 }
 
 @(private = "file")
@@ -373,20 +392,22 @@ a_refusal_of_the_display_other_than_busy_is_final :: proc(t: ^testing.T) {
 	arena, backing := test_arena_make()
 	defer _rt.heap_free(raw_data(backing))
 	stand_in = {}
-	talk := taken_conversation(t, &arena)
+	talk    := taken_conversation(t, &arena)
 	error: errors.Error_Record
-	_, _, _ = reply(talk, true, 1, "two acts", 2, &error)
-	_, _, _ = act(talk, true, 1, 1, "plans.apply(\"home\")", "plans", "apply", &error)
-	_, _, _ = act(talk, true, 1, 1, "settings.set(1)", "settings", "set", &error)
+	_, _, _   = reply(talk, true, 1, "two acts", 2, &error)
+	_, _, _   = act(talk, true, 1, 1, "plans.apply(\"home\")", "plans", "apply", &error)
+	_, _, _   = act(talk, true, 1, 1, "settings.set(1)", "settings", "set", &error)
 	awaiting := i64(assistant_contract.Act_State.Awaiting_Principal)
-	_, _, _ = act_result(talk, true, 1, awaiting, "stopped", &error)
-	_, _, _ = act_result(talk, true, 2, awaiting, "stopped", &error)
-	port := stand_in_port()
+	_, _, _   = act_result(talk, true, 1, awaiting, "stopped", &error)
+	_, _, _   = act_result(talk, true, 2, awaiting, "stopped", &error)
+	port     := stand_in_port()
 	stand_in.ask_outcome = .Busy
-	for _ in 0 ..< 3 {
+
+	for _ in 0..<3 {
 		waiting, event, _, _ := acts_waiting_step(talk, port)
 		testing.expect(t, waiting && event == .None)
 	}
+
 	testing.expect_value(t, stand_in.asks, 3)
 	testing.expect_value(t, stand_in.shown_act, "plans")
 	stand_in.ask_outcome = .Refused
@@ -396,14 +417,14 @@ a_refusal_of_the_display_other_than_busy_is_final :: proc(t: ^testing.T) {
 	// The runner cannot change a final state.
 	outcome, result, _ := act_result(talk, true, 1, 2, "done", &error)
 	expect_refusal(t, outcome, result, error, .State, 1)
-	stand_in.ask_outcome = .Shown
+	stand_in.ask_outcome     = .Shown
 	waiting, event, entry, _ = acts_waiting_step(talk, port)
 	testing.expect(t, waiting && event == .Shown && entry.act == 2)
 	testing.expect_value(t, stand_in.shown_act, "settings")
-	stand_in.decision = .Pending
+	stand_in.decision    = .Pending
 	waiting, event, _, _ = acts_waiting_step(talk, port)
 	testing.expect(t, waiting && event == .None)
-	stand_in.decision = .Refused
+	stand_in.decision        = .Refused
 	waiting, event, entry, _ = acts_waiting_step(talk, port)
 	testing.expect(t, event == .Decided && entry.state == .Refused_By_Principal)
 	waiting, event, _, _ = acts_waiting_step(talk, port)
@@ -417,24 +438,26 @@ an_act_that_leaves_the_ring_cancels_its_dialog :: proc(t: ^testing.T) {
 	arena, backing := test_arena_make()
 	defer _rt.heap_free(raw_data(backing))
 	stand_in = {}
-	talk := taken_conversation(t, &arena)
+	talk    := taken_conversation(t, &arena)
 	error: errors.Error_Record
 	_, _, _ = reply(talk, true, 1, "one act", 1, &error)
 	_, _, _ = act(talk, true, 1, 1, "plans.apply(\"home\")", "plans", "apply", &error)
 	_, _, _ = act_result(talk, true, 1, i64(assistant_contract.Act_State.Awaiting_Principal), "stopped", &error)
 	stand_in.ask_outcome = .Shown
-	_, event, entry, _ := acts_waiting_step(talk, stand_in_port())
+	_, event, entry, _  := acts_waiting_step(talk, stand_in_port())
 	testing.expect(t, event == .Shown)
 	shown := entry.dialog
-	for _ in 0 ..< assistant_contract.CONVERSATION_ENTRY_CAPACITY {
+
+	for _ in 0..<assistant_contract.CONVERSATION_ENTRY_CAPACITY {
 		_ = request_keep(talk, "more")
 	}
+
 	testing.expect(t, act_of(talk, 1) == nil)
 	waiting, _, _, _ := acts_waiting_step(talk, stand_in_port())
 	testing.expect(t, !waiting)
 	testing.expect_value(t, stand_in.cancelled, shown)
 	stand_in.cancelled = 0
-	_, _, _, _ = acts_waiting_step(talk, stand_in_port())
+	_, _, _, _         = acts_waiting_step(talk, stand_in_port())
 	testing.expect_value(t, stand_in.cancelled, u64(0))
 }
 
@@ -485,22 +508,26 @@ act_table_refuses_each_form_that_is_not_a_whole_table :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	talk := done_conversation(t, &arena)
 	error: errors.Error_Record
-	columns := [2]assistant_contract.Act_Table_Column{column_of("slot"), column_of("name")}
-	cells := [4]assistant_contract.Act_Table_Cell{cell_of("1"), cell_of("root"), cell_of("2"), cell_of("devices")}
-	table := i64(assistant_contract.Act_Table_Shape.Table)
-	record := i64(assistant_contract.Act_Table_Shape.Record)
+	columns := [2]assistant_contract.Act_Table_Column {column_of("slot"), column_of("name")}
+	cells   := [4]assistant_contract.Act_Table_Cell {cell_of("1"), cell_of("root"), cell_of("2"), cell_of("devices")}
+	table   := i64(assistant_contract.Act_Table_Shape.Table)
+	record  := i64(assistant_contract.Act_Table_Shape.Record)
 	outcome, result, _ := act_table(talk, false, 1, table, "Process", 2, columns[:], cells[:], &error)
 	expect_refusal(t, outcome, result, error, .No_Grant)
+
 	for number in (i64.[0, -1, 3, max(i64)]) {
 		outcome, result, _ = act_table(talk, true, number, table, "Process", 2, columns[:], cells[:], &error)
 		expect_refusal(t, outcome, result, error, .Absent, 1)
 	}
+
 	outcome, result, _ = act_table(talk, true, 2, table, "Process", 2, columns[:], cells[:], &error)
 	expect_refusal(t, outcome, result, error, .State, 1)
+
 	for word in (i64.[0, -1, 3, max(i64)]) {
 		outcome, result, _ = act_table(talk, true, 1, word, "Process", 2, columns[:], cells[:], &error)
 		expect_refusal(t, outcome, result, error, .Bad_Value, 2)
 	}
+
 	outcome, result, _ = act_table(talk, true, 1, table, "", 2, columns[:], cells[:], &error)
 	expect_refusal(t, outcome, result, error, .Empty, 3)
 	outcome, result, _ = act_table(talk, true, 1, table, repeat_byte(&arena, 'n', assistant_contract.ACT_TABLE_NAME_BYTES + 1), 2, columns[:], cells[:], &error)
@@ -509,9 +536,11 @@ act_table_refuses_each_form_that_is_not_a_whole_table :: proc(t: ^testing.T) {
 	expect_refusal(t, outcome, result, error, .Empty, 5)
 	many_columns, cols_ok := memory.arena_allocate_slice(&arena, assistant_contract.Act_Table_Column, assistant_contract.ACT_TABLE_COLUMN_CAPACITY + 1)
 	assert(cols_ok)
-	for i in 0 ..< len(many_columns) {
+
+	for i in 0..<len(many_columns) {
 		many_columns[i] = column_of("c")
 	}
+
 	outcome, result, _ = act_table(talk, true, 1, table, "Process", 0, many_columns, nil, &error)
 	expect_refusal(t, outcome, result, error, .Too_Long, 5)
 	outcome, result, _ = act_table(talk, true, 1, table, "Process", 2, columns[:], cells[:3], &error)
@@ -520,28 +549,32 @@ act_table_refuses_each_form_that_is_not_a_whole_table :: proc(t: ^testing.T) {
 	assert(cells_ok)
 	outcome, result, _ = act_table(talk, true, 1, table, "Process", 100, columns[:], many_cells, &error)
 	expect_refusal(t, outcome, result, error, .Too_Long, 6)
+
 	for total in (i64.[1, 0, -1, min(i64)]) {
 		outcome, result, _ = act_table(talk, true, 1, table, "Process", total, columns[:], cells[:], &error)
 		expect_refusal(t, outcome, result, error, .Bad_Value, 4)
 	}
+
 	outcome, result, _ = act_table(talk, true, 1, record, "Process", 2, columns[:], cells[:], &error)
 	expect_refusal(t, outcome, result, error, .Bad_Value, 6)
 	outcome, result, _ = act_table(talk, true, 1, record, "Process", 2, columns[:], cells[:2], &error)
 	expect_refusal(t, outcome, result, error, .Bad_Value, 6)
-	empty_name := [2]assistant_contract.Act_Table_Column{column_of("slot"), {}}
+	empty_name        := [2]assistant_contract.Act_Table_Column {column_of("slot"), {}}
 	outcome, result, _ = act_table(talk, true, 1, table, "Process", 2, empty_name[:], cells[:], &error)
 	expect_refusal(t, outcome, result, error, .Bad_Value, 5)
 	testing.expect_value(t, error.found, i64(2))
 	bad_cells := assistant_contract.Act_Table_Cell.[cell_of("a\nb"), cell_of("\xc3"), cell_of("\x1b[31m")]
+
 	for bad in bad_cells {
-		damaged := cells
+		damaged   := cells
 		damaged[3] = bad
 		outcome, result, _ = act_table(talk, true, 1, table, "Process", 2, columns[:], damaged[:], &error)
 		expect_refusal(t, outcome, result, error, .Bad_Value, 6)
 		testing.expect_value(t, error.found, i64(2))
 	}
+
 	hidden := cells
-	hidden[0].text[5] = 'x'
+	hidden[0].text[5]  = 'x'
 	outcome, result, _ = act_table(talk, true, 1, table, "Process", 2, columns[:], hidden[:], &error)
 	expect_refusal(t, outcome, result, error, .Bad_Value, 6)
 	testing.expect(t, act_table_of(talk, act_of(talk, 1)) == nil)
@@ -558,9 +591,9 @@ act_table_refuses_each_form_that_is_not_a_whole_table :: proc(t: ^testing.T) {
 	expect_refusal(t, outcome, result, error, .State, 1)
 	// A record of one row, and an empty cell, pass on a new act.
 	talk = done_conversation(t, &arena)
-	one := [2]assistant_contract.Act_Table_Cell{cell_of("3"), {}}
+	one := [2]assistant_contract.Act_Table_Cell {cell_of("3"), {}}
 	outcome, result, kept = act_table(talk, true, 1, record, "Process", 1, columns[:], one[:], &error)
-	record_table := act_table_of(talk, kept)
+	record_table         := act_table_of(talk, kept)
 	testing.expect(t, result == 1 && record_table != nil && record_table.shape == .Record && act_table_cell_text(record_table, 0, 1) == "")
 }
 
@@ -575,7 +608,7 @@ act_table_refuses_a_column_kind_or_a_cell_of_the_other_form :: proc(t: ^testing.
 	error: errors.Error_Record
 	table := i64(assistant_contract.Act_Table_Shape.Table)
 	pages := i64(value_kinds.Size_Unit.Pages)
-	cells := [2]assistant_contract.Act_Table_Cell{cell_of("root"), cell_of("", 9052)}
+	cells := [2]assistant_contract.Act_Table_Cell {cell_of("root"), cell_of("", 9052)}
 	bad_columns := ([2]assistant_contract.Act_Table_Column).[
 		{column_of("name"), column_of("resident", .None)},
 		{column_of("name"), {kind = 6}},
@@ -584,19 +617,23 @@ act_table_refuses_a_column_kind_or_a_cell_of_the_other_form :: proc(t: ^testing.
 		{column_of("name"), column_of("resident", .Hexadecimal, 0)},
 		{column_of("name", .Text, 1), column_of("resident", .Size, pages)},
 	]
+
 	for columns_item in bad_columns {
-		columns := columns_item
+		columns        := columns_item
 		columns[1].name = column_of("resident").name
 		outcome, result, _ := act_table(talk, true, 1, table, "Process", 1, columns[:], cells[:], &error)
 		expect_refusal(t, outcome, result, error, .Bad_Value, 5)
 	}
-	columns := [2]assistant_contract.Act_Table_Column{column_of("name"), column_of("resident", .Size, pages)}
+
+	columns   := [2]assistant_contract.Act_Table_Column {column_of("name"), column_of("resident", .Size, pages)}
 	bad_cells := ([2]assistant_contract.Act_Table_Cell).[{cell_of("root"), cell_of("9052", 9052)}, {cell_of("root", 1), cell_of("", 9052)}]
+
 	for wrong_item in bad_cells {
 		wrong := wrong_item
 		outcome, result, _ := act_table(talk, true, 1, table, "Process", 1, columns[:], wrong[:], &error)
 		expect_refusal(t, outcome, result, error, .Bad_Value, 6)
 	}
+
 	testing.expect(t, act_table_of(talk, act_of(talk, 1)) == nil)
 	outcome, result, kept := act_table(talk, true, 1, table, "Process", 1, columns[:], cells[:], &error)
 	kept_table := act_table_of(talk, kept)
@@ -614,26 +651,28 @@ act_table_refuses_a_column_kind_or_a_cell_of_the_other_form :: proc(t: ^testing.
 @(test)
 the_words_of_a_column_become_its_form_once :: proc(t: ^testing.T) {
 	refused := ([2]i64).[{0, 0}, {6, 0}, {-1, 0}, {max(i64), 0}, {1, 1}, {2, -1}, {3, 5}, {3, -1}, {4, 4}, {5, 0}, {5, 9}, {min(i64), min(i64)}]
+
 	for words in refused {
 		_, ok := column_form_of_words(words[0], words[1])
 		testing.expect(t, !ok, "bad column words accepted")
 	}
-	form, ok := column_form_of_words(1, 0)
+
+	form, ok   := column_form_of_words(1, 0)
 	_, is_text := form.(Text_Form)
 	testing.expect(t, ok && is_text)
-	form, ok = column_form_of_words(2, 0)
+	form, ok       = column_form_of_words(2, 0)
 	_, is_integer := form.(Integer_Form)
 	testing.expect(t, ok && is_integer)
-	form, ok = column_form_of_words(3, i64(value_kinds.Size_Unit.Blocks))
+	form, ok       = column_form_of_words(3, i64(value_kinds.Size_Unit.Blocks))
 	size, is_size := form.(value_kinds.Size_Unit)
 	testing.expect(t, ok && is_size && size == .Blocks)
-	form, ok = column_form_of_words(4, i64(value_kinds.Duration_Unit.Seconds))
+	form, ok       = column_form_of_words(4, i64(value_kinds.Duration_Unit.Seconds))
 	time, is_time := form.(value_kinds.Duration_Unit)
 	testing.expect(t, ok && is_time && time == .Seconds)
 	form, ok = column_form_of_words(5, 8)
 	hexadecimal, is_hexadecimal := form.(Hexadecimal_Form)
 	testing.expect(t, ok && is_hexadecimal && hexadecimal.bytes == 8)
-	testing.expect(t, form_is_text(Text_Form{}) && !form_is_text(value_kinds.Size_Unit.Pages))
+	testing.expect(t, form_is_text(Text_Form {}) && !form_is_text(value_kinds.Size_Unit.Pages))
 }
 
 // Multi-step loop: 16 steps of 4 acts each fit in the conversation without
@@ -645,14 +684,17 @@ multi_step_loop_bounds_steps_and_refuses_step_17 :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	talk := taken_conversation(t, &arena)
 	error: errors.Error_Record
-	for step in 1 ..= assistant_contract.AGENT_LOOP_STEP_CAPACITY {
+
+	for step in 1..=assistant_contract.AGENT_LOOP_STEP_CAPACITY {
 		replied, r, kept := reply(talk, true, 1, "step", assistant_contract.MODEL_ACT_CAPACITY, &error)
 		testing.expect(t, replied == .Succeeded && r == 4 && kept != nil && int(kept.step) == step, "step reply failed")
-		for _ in 0 ..< assistant_contract.MODEL_ACT_CAPACITY {
+
+		for _ in 0..<assistant_contract.MODEL_ACT_CAPACITY {
 			acted, num, act_entry := act(talk, true, 1, 1, "manual.modules()", "manual", "modules", &error)
 			testing.expect(t, acted == .Succeeded && num > 0 && act_entry != nil && int(act_entry.step) == step)
 		}
 	}
+
 	// The request is still in the ring and refuses a seventeenth step.
 	testing.expect(t, request_of(talk, 1) != nil)
 	outcome, result, _ := reply(talk, true, 1, "step 17", 0, &error)
@@ -678,18 +720,21 @@ stop_requested_and_loop_end_enforce_borders :: proc(t: ^testing.T) {
 	arena, backing := test_arena_make()
 	defer _rt.heap_free(raw_data(backing))
 	talk := taken_conversation(t, &arena)
-	_ = request_keep(talk, "untaken second")
+	_     = request_keep(talk, "untaken second")
 	error: errors.Error_Record
+
 	for serial in bad_serials() {
 		sr_outcome, sr_value := stop_requested(talk, true, serial, &error)
 		expect_refusal(t, sr_outcome, sr_value, error, .Absent, 1)
 		outcome, result, _ := loop_end(talk, true, serial, i64(assistant_contract.Agent_Loop_End.Stopped_By_Principal), &error)
 		expect_refusal(t, outcome, result, error, .Absent, 1)
 	}
+
 	for cause in (i64.[0, -1, 8, 255, max(i64), min(i64)]) {
 		outcome, result, _ := loop_end(talk, true, 1, cause, &error)
 		expect_refusal(t, outcome, result, error, .Bad_Value, 2)
 	}
+
 	asked, before_stop := stop_requested(talk, true, 1, &error)
 	testing.expect(t, asked == .Succeeded && before_stop == 0)
 	stopped := principal_stop(talk)
@@ -722,7 +767,7 @@ older_steps_fold_their_results_and_toggle :: proc(t: ^testing.T) {
 	talk := taken_conversation(t, &arena)
 	error: errors.Error_Record
 	// Step 1: one act, Done.
-	_, _, _ = reply(talk, true, 1, "discover", 1, &error)
+	_, _, _     = reply(talk, true, 1, "discover", 1, &error)
 	_, _, act1 := act(talk, true, 1, 1, "manual.modules()", "manual", "modules", &error)
 	// Proposed act never folds.
 	testing.expect(t, !act_folded(talk, act1))
@@ -730,9 +775,9 @@ older_steps_fold_their_results_and_toggle :: proc(t: ^testing.T) {
 	// Latest step stays open.
 	testing.expect(t, !act_folded(talk, act1))
 	// Step 2 proposes another act: step 1 folds by default, step 2 stays open.
-	_, _, _ = reply(talk, true, 1, "query", 1, &error)
+	_, _, _     = reply(talk, true, 1, "query", 1, &error)
 	_, _, act2 := act(talk, true, 1, 1, "monitor.processes()", "monitor", "processes", &error)
-	_, _, _ = act_result(talk, true, 2, i64(assistant_contract.Act_State.Done), "12 rows of Process", &error)
+	_, _, _     = act_result(talk, true, 2, i64(assistant_contract.Act_State.Done), "12 rows of Process", &error)
 	testing.expect(t, act_folded(talk, act1))
 	testing.expect(t, !act_folded(talk, act2))
 	// Final answer (step 3, 0 acts): step 1 stays folded, step 2 (latest action step) stays open.
@@ -759,16 +804,18 @@ act_table_rows_appends_and_enforces_bounds :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	talk := done_conversation(t, &arena)
 	error: errors.Error_Record
-	columns := [2]assistant_contract.Act_Table_Column{column_of("slot", .Integer), column_of("name")}
-	first := [2]assistant_contract.Act_Table_Cell{cell_of("", 1), cell_of("root")}
+	columns := [2]assistant_contract.Act_Table_Column {column_of("slot", .Integer), column_of("name")}
+	first   := [2]assistant_contract.Act_Table_Cell {cell_of("", 1), cell_of("root")}
 	// Refused before act_table.
 	outcome, result, _ := act_table_rows(talk, true, 1, first[:], &error)
 	expect_refusal(t, outcome, result, error, .State, 1)
+
 	// Refused for bad act numbers.
 	for number in (i64.[0, -1, 99, max(i64)]) {
 		outcome, result, _ = act_table_rows(talk, true, number, first[:], &error)
 		expect_refusal(t, outcome, result, error, .Absent, 1)
 	}
+
 	// Start a 64-row table with 1 row.
 	outcome, result, _ = act_table(talk, true, 1, i64(assistant_contract.Act_Table_Shape.Table), "Process", 64, columns[:], first[:], &error)
 	testing.expect_value(t, result, i64(1))
@@ -778,17 +825,19 @@ act_table_rows_appends_and_enforces_bounds :: proc(t: ^testing.T) {
 	outcome, result, _ = act_table_rows(talk, true, 1, first[:1], &error)
 	expect_refusal(t, outcome, result, error, .Bad_Value, 2)
 	// Bad cell (text in integer column) refused without changing row_count.
-	bad_batch := [2]assistant_contract.Act_Table_Cell{cell_of("oops", 2), cell_of("x")}
+	bad_batch         := [2]assistant_contract.Act_Table_Cell {cell_of("oops", 2), cell_of("x")}
 	outcome, result, _ = act_table_rows(talk, true, 1, bad_batch[:], &error)
 	expect_refusal(t, outcome, result, error, .Bad_Value, 2)
 	testing.expect_value(t, act_table_of(talk, act_of(talk, 1)).row_count, 1)
 	// Append remaining 63 rows.
 	batch, batch_ok := memory.arena_allocate_slice(&arena, assistant_contract.Act_Table_Cell, 63 * 2)
 	assert(batch_ok)
-	for row in 0 ..< 63 {
-		batch[row * 2] = cell_of("", i64(row + 2))
+
+	for row in 0..<63 {
+		batch[row * 2]     = cell_of("", i64(row + 2))
 		batch[row * 2 + 1] = cell_of("proc")
 	}
+
 	outcome, result, _ = act_table_rows(talk, true, 1, batch, &error)
 	testing.expect_value(t, result, i64(assistant_contract.ACT_TABLE_ROW_CAPACITY))
 	// Row 65 is refused with Too_Long.
@@ -813,8 +862,8 @@ the_numbers_and_revisions_follow_each_change_and_no_refusal :: proc(t: ^testing.
 	error: errors.Error_Record
 	request := request_of(talk, 1)
 	testing.expect_value(t, request.number, u64(1))
-	serial := talk.layout_serial
-	_, _, _ = reply(talk, true, 1, "one act", 1, &error)
+	serial      := talk.layout_serial
+	_, _, _      = reply(talk, true, 1, "one act", 1, &error)
 	_, _, entry := act(talk, true, 1, 1, "manual.modules()", "manual", "modules", &error)
 	testing.expect_value(t, entry.number, u64(3))
 	testing.expect(t, talk.layout_serial > serial)
@@ -830,13 +879,15 @@ the_numbers_and_revisions_follow_each_change_and_no_refusal :: proc(t: ^testing.
 	testing.expect(t, entry.expanded && entry.revision > revision)
 	entry_expand_toggle(talk, entry)
 	testing.expect(t, !entry.expanded)
+
 	// The ring turns: the numbers stay with their entries and keep growing.
-	for _ in 0 ..< assistant_contract.CONVERSATION_ENTRY_CAPACITY {
+	for _ in 0..<assistant_contract.CONVERSATION_ENTRY_CAPACITY {
 		_ = request_keep(talk, "more")
 	}
+
 	testing.expect(t, act_of(talk, 1) == nil)
 	first := entry_at(talk, 0)
-	last := entry_at(talk, talk.entry_count - 1)
+	last  := entry_at(talk, talk.entry_count - 1)
 	testing.expect_value(t, last.number, u64(3 + assistant_contract.CONVERSATION_ENTRY_CAPACITY))
 	testing.expect_value(t, last.number - first.number, u64(talk.entry_count - 1))
 }
@@ -849,9 +900,9 @@ the_fold_of_an_act_follows_the_newest_request :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	talk := taken_conversation(t, &arena)
 	error: errors.Error_Record
-	_, _, _ = reply(talk, true, 1, "one", 1, &error)
+	_, _, _      = reply(talk, true, 1, "one", 1, &error)
 	_, _, first := act(talk, true, 1, 1, "manual.modules()", "manual", "modules", &error)
-	_, _, _ = act_result(talk, true, 1, i64(assistant_contract.Act_State.Done), "done", &error)
+	_, _, _      = act_result(talk, true, 1, i64(assistant_contract.Act_State.Done), "done", &error)
 	testing.expect_value(t, talk.newest_last_act_step, u8(1))
 	testing.expect(t, !act_folded(talk, first))
 	// A final reply with no act keeps the step of the last acts.

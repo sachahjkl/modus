@@ -5,38 +5,40 @@
 
 @(private)
 Wireless_Lease :: struct {
-	client: dhcp_client.Client,
+	client:  dhcp_client.Client,
 	problem: dhcp_client.Reply_Problem,
 	message: [dhcp_client.MESSAGE_CAPACITY]u8,
 	gateway: [6]u8,
-	echoes: int,
+	echoes:  int,
 }
 
 @(private)
-WIRELESS_ROUTER :: network.Hardware{2, 0, 0, 0, 0, 3}
+WIRELESS_ROUTER :: network.Hardware {2, 0, 0, 0, 0, 3}
 
 @(private)
 wireless_echo :: proc "contextless" (state: ^Wireless_Lease, packet: network.Packet, output: []u8) -> int {
-	lease := state.client.lease
+	lease   := state.client.lease
 	station := state.client.hardware
 	if packet.destination != station || packet.source != WIRELESS_ROUTER do return -1
 
 	// The odd length exercises checksum padding before the full MTU exchange.
-	lengths :: [2]int{17, network.ICMP_DATA_LIMIT}
+	lengths :: [2]int {17, network.ICMP_DATA_LIMIT}
 	identifier :: 0x7265
-	if state.gateway == (network.Hardware{}) {
+	if state.gateway == (network.Hardware {}) {
 		if packet.kind != .Arp || packet.operation != network.ARP_REPLY ||
-		   packet.sender_address != lease.router || packet.sender_hardware != packet.source ||
-		   packet.target_address != lease.address || packet.target_hardware != station do return -1
+		packet.sender_address != lease.router || packet.sender_hardware != packet.source ||
+		packet.target_address != lease.address || packet.target_hardware != station do return -1
 		state.gateway = packet.sender_hardware
 	} else {
 		if state.echoes >= len(lengths) || packet.kind != .Icmp || packet.icmp_kind != network.ICMP_ECHO_REPLY ||
-		   packet.source != state.gateway || packet.source_address != lease.router ||
-		   packet.destination_address != lease.address || packet.identifier != identifier ||
-		   packet.sequence != u16(state.echoes + 1) || len(packet.data) != lengths[state.echoes] do return -1
+		packet.source != state.gateway || packet.source_address != lease.router ||
+		packet.destination_address != lease.address || packet.identifier != identifier ||
+		packet.sequence != u16(state.echoes + 1) || len(packet.data) != lengths[state.echoes] do return -1
+
 		for value, index in packet.data {
 			if value != u8(index + int(packet.sequence)) do return -1
 		}
+
 		state.echoes += 1
 		if state.echoes == len(lengths) do return 0
 	}
@@ -44,19 +46,21 @@ wireless_echo :: proc "contextless" (state: ^Wireless_Lease, packet: network.Pac
 	length := lengths[state.echoes]
 	if len(output) < max(network.FRAME_LEAST, network.ICMP_DATA + length) do return -1
 	sequence := u16(state.echoes + 1)
+
 	for &value, index in output[network.ICMP_DATA:][:length] {
 		value = u8(index + int(sequence))
 	}
+
 	size := network.echo_frame(output, state.gateway, station, lease.address, lease.router,
-	                           network.ICMP_ECHO_REQUEST, identifier, sequence, length, sequence)
-	return size > 0 ? size : -1
+		network.ICMP_ECHO_REQUEST, identifier, sequence, length, sequence)
+	return size > 0 ?size: -1
 }
 
 @(private)
 wireless_dhcp :: proc "contextless" (user: rawptr, station: [6]u8, input, output: []u8, now: u64) -> int {
-	state := (^Wireless_Lease)(user)
+	state  := (^Wireless_Lease)(user)
 	client := &state.client
-	if station != (network.Hardware{2, 0x11, 0x22, 0x33, 0x44, 0x55}) do return -1
+	if station != (network.Hardware { 2, 0x11, 0x22, 0x33, 0x44, 0x55 }) do return -1
 	action: dhcp_client.Output
 	if len(input) == 0 {
 		if client.phase != .Init do return -1
@@ -68,9 +72,9 @@ wireless_dhcp :: proc "contextless" (user: rawptr, station: [6]u8, input, output
 		if problem.kind != .None || client.hardware != station do return -1
 		if client.phase == .Bound do return wireless_echo(state, packet, output)
 		if packet.source != WIRELESS_ROUTER || packet.source_address != 0xc0000201 ||
-		   packet.destination != network.BROADCAST ||
-		   packet.destination_address != max(u32) do return -1
-		data := dhcp_client.reply_data(packet) or { return -1 }
+		packet.destination != network.BROADCAST ||
+		packet.destination_address != max(u32) do return -1
+		data         := dhcp_client.reply_data(packet) or { return -1 }
 		reply, issue := dhcp_client.client_receive(client, data, state.message[:], now)
 		state.problem = issue
 		if issue != .None do return -1
@@ -79,11 +83,11 @@ wireless_dhcp :: proc "contextless" (user: rawptr, station: [6]u8, input, output
 	if action.event == .Bound && client.phase == .Bound && !action.send {
 		lease := client.lease
 		if lease.address != 0xc000022a || lease.prefix != 24 || lease.router != 0xc0000201 ||
-		   lease.server != lease.router do return -1
+		lease.server != lease.router do return -1
 		size := network.arp_frame(output, network.ARP_REQUEST, station, lease.address, {}, lease.router)
-		return size > 0 ? size : -1
+		return size > 0 ?size: -1
 	}
 	if !action.send || !action.broadcast do return -1
 	size := dhcp_client.write_frame(output, state.message[:], action, station, network.BROADCAST, 0, u16(client.phase))
-	return size > 0 ? size : -1
+	return size > 0 ?size: -1
 }

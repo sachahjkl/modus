@@ -11,13 +11,13 @@ RING_TEST_BUFFER :: u32(4096)
 
 // Shared memory of a test ring, aligned as a blob mapping is.
 @(private = "file")
-Ring_Memory :: struct #align (64) {
+Ring_Memory :: struct #align(64) {
 	bytes: [RING_BUFFER_OFFSET + 4096 + 64]u8,
 }
 
 @(private = "file")
 pattern :: proc(destination: []u8, seed: u8) {
-	for index in 0 ..< len(destination) {
+	for index in 0..<len(destination) {
 		destination[index] = seed + u8(index * 7)
 	}
 }
@@ -46,6 +46,7 @@ ring_init_refuses_bad_sizes_and_memory :: proc(t: ^testing.T) {
 	for &byte_value in memory.bytes {
 		byte_value = 0xFF
 	}
+
 	ring, init_problem := ring_init(memory.bytes[:], RING_TEST_BUFFER, 64)
 	testing.expect_value(t, init_problem, Venus_Problem.None)
 	testing.expect_value(t, byte_order.read_u32_little_endian(memory.bytes[:], RING_HEAD_OFFSET), u32(0))
@@ -62,7 +63,7 @@ ring_init_refuses_bad_sizes_and_memory :: proc(t: ^testing.T) {
 	moved = info
 	moved.extra_offset += 4
 	testing.expect_value(t, ring_create_info_check(moved), Venus_Problem.Ring_Memory_Misaligned)
-	moved = info
+	moved        = info
 	moved.offset = 2
 	testing.expect_value(t, ring_create_info_check(moved), Venus_Problem.Misaligned_Length)
 }
@@ -137,10 +138,10 @@ ring_wraps_around_and_refuses_a_full_write :: proc(t: ^testing.T) {
 @(test)
 ring_counters_wrap_past_the_largest_u32 :: proc(t: ^testing.T) {
 	memory: Ring_Memory
-	ring, _ := ring_init(memory.bytes[:], RING_TEST_BUFFER, 0)
-	reader, _ := ring_reader_init(memory.bytes[:], RING_TEST_BUFFER)
-	start := max(u32) - 7 // 8 bytes before the counters wrap
-	ring.tail = start
+	ring, _    := ring_init(memory.bytes[:], RING_TEST_BUFFER, 0)
+	reader, _  := ring_reader_init(memory.bytes[:], RING_TEST_BUFFER)
+	start      := max(u32) - 7 // 8 bytes before the counters wrap
+	ring.tail   = start
 	reader.head = start
 	byte_order.write_u32_little_endian(memory.bytes[:], RING_HEAD_OFFSET, start)
 	byte_order.write_u32_little_endian(memory.bytes[:], RING_TAIL_OFFSET, start)
@@ -211,18 +212,21 @@ ring_refuses_a_hostile_renderer :: proc(t: ^testing.T) {
 @(test)
 ring_carries_a_command_stream_to_the_renderer :: proc(t: ^testing.T) {
 	memory: Ring_Memory
-	ring, _ := ring_init(memory.bytes[:], RING_TEST_BUFFER, 0)
+	ring, _   := ring_init(memory.bytes[:], RING_TEST_BUFFER, 0)
 	reader, _ := ring_reader_init(memory.bytes[:], RING_TEST_BUFFER)
 	commands: [512]u8
 	encoder := encoder_init(commands[:])
-	for _ in 0 ..< 10 {
+
+	for _ in 0..<10 {
 		testing.expect_value(t, encode_cmd_draw(&encoder, 20, 3, 1, 0, 0), Venus_Problem.None)
 	}
+
 	stream := encoder_bytes(&encoder)
 	received: [RING_TEST_BUFFER]u8
 	total := 0
+
 	// Many rounds move the commands across the end of the buffer.
-	for round in 0 ..< 40 {
+	for round in 0..<40 {
 		_, problem := ring_write(&ring, stream)
 		testing.expect(t, problem == .None, "round %d: %v")
 		read, _ := ring_reader_read(&reader, received[:])
@@ -231,6 +235,7 @@ ring_carries_a_command_stream_to_the_renderer :: proc(t: ^testing.T) {
 		testing.expect_value(t, count, 10)
 		total += read
 	}
+
 	testing.expect_value(t, total, 40 * len(stream))
 	testing.expect(t, total > int(RING_TEST_BUFFER), "the test must wrap the buffer")
 }

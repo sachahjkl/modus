@@ -11,10 +11,10 @@
 list_of :: proc(arena: ^memory.Arena, list: []Row) -> []u8 {
 	bytes, ok := memory.arena_allocate_bytes(arena, size_of(Header) + len(list) * size_of(Row), align_of(Header))
 	assert(ok)
-	header := Header{format = format_header.header_of(.Replacement_List), row_count = u32(len(list))}
-	copy(bytes, (cast([^]u8)&header)[:size_of(Header)])
+	header := Header {format = format_header.header_of(.Replacement_List), row_count = u32(len(list))}
+	copy(bytes, (cast([^]u8) & header)[:size_of(Header)])
 	if len(list) > 0 {
-		copy(bytes[size_of(Header):], (cast([^]u8)raw_data(list))[:len(list) * size_of(Row)])
+		copy(bytes[size_of(Header):], (cast([^]u8) raw_data(list))[:len(list) * size_of(Row)])
 	}
 	return bytes
 }
@@ -24,6 +24,7 @@ hash_filled :: proc(value: u8) -> (hash: [HASH_SIZE]u8) {
 	for &item in hash {
 		item = value
 	}
+
 	return
 }
 
@@ -36,7 +37,7 @@ row_of :: proc(from, to: u8, scope: u32 = u32(Scope.System), principal: u32 = 0)
 test_a_valid_list_gives_its_rows :: proc(t: ^testing.T) {
 	backing: [4096]u8
 	arena := memory.arena_make(backing[:])
-	list := Row.[row_of(1, 2), row_of(1, 3), row_of(1, 2, u32(Scope.Principal), 1)]
+	list  := Row.[row_of(1, 2), row_of(1, 3), row_of(1, 2, u32(Scope.Principal), 1)]
 	found, problem := rows(list_of(&arena, list[:]))
 	testing.expect_value(t, problem, List_Problem.None)
 	testing.expect_value(t, len(found), 3)
@@ -48,9 +49,9 @@ test_a_valid_list_gives_its_rows :: proc(t: ^testing.T) {
 @(test)
 test_the_reader_refuses_each_fault_of_the_form :: proc(t: ^testing.T) {
 	backing: [4096]u8
-	arena := memory.arena_make(backing[:])
-	good := Row.[row_of(1, 2)]
-	bytes := list_of(&arena, good[:])
+	arena      := memory.arena_make(backing[:])
+	good       := Row.[row_of(1, 2)]
+	bytes      := list_of(&arena, good[:])
 	_, problem := rows(bytes[:size_of(Header) - 1])
 	testing.expect_value(t, problem, List_Problem.Too_Small)
 	_, problem = rows(bytes[:len(bytes) - 1])
@@ -60,15 +61,15 @@ test_the_reader_refuses_each_fault_of_the_form :: proc(t: ^testing.T) {
 	assert(ok)
 	copy(changed, bytes)
 	changed[0] ~= 0x01
-	_, problem = rows(changed)
+	_, problem  = rows(changed)
 	testing.expect_value(t, problem, List_Problem.Magic)
 
 	copy(changed, bytes)
 	changed[7] ~= 0x01
-	_, problem = rows(changed)
+	_, problem  = rows(changed)
 	testing.expect_value(t, problem, List_Problem.Magic)
 
-	for version in ([]u32{0, format_header.identity(.Replacement_List).version + 1, max(u32)}) {
+	for version in ([]u32 { 0, format_header.identity(.Replacement_List).version + 1, max(u32) }) {
 		copy(changed, bytes)
 		(^Header)(raw_data(changed)).format.version = version
 		_, problem = rows(changed)
@@ -95,7 +96,7 @@ test_the_reader_refuses_each_fault_of_a_row :: proc(t: ^testing.T) {
 		row:     Row,
 		problem: List_Problem,
 	}
-	cases := Case .[
+	cases := Case.[
 		{row_of(1, 2, u32(Scope.None)), .Scope},
 		{row_of(1, 2, 7), .Scope},
 		{row_of(1, 2, u32(max(Scope)) + 1), .Scope},
@@ -106,12 +107,14 @@ test_the_reader_refuses_each_fault_of_a_row :: proc(t: ^testing.T) {
 		{row_of(0, 2), .Same_Hash},
 		{row_of(1, 0), .Same_Hash},
 	]
+
 	for item in cases {
-		list := [1]Row{item.row}
+		list       := [1]Row {item.row}
 		_, problem := rows(list_of(&arena, list[:]))
 		testing.expect_value(t, problem, item.problem)
 	}
-	repeated := Row.[row_of(1, 2), row_of(3, 4), row_of(1, 2)]
+
+	repeated   := Row.[row_of(1, 2), row_of(3, 4), row_of(1, 2)]
 	_, problem := rows(list_of(&arena, repeated[:]))
 	testing.expect_value(t, problem, List_Problem.Repeated)
 }
@@ -122,10 +125,12 @@ test_the_reader_refuses_each_fault_of_a_row :: proc(t: ^testing.T) {
 @(test)
 test_scope_of_word_refuses_a_word_that_names_no_scope :: proc(t: ^testing.T) {
 	refused := u32.[u32(max(Scope)) + 1, 256, max(u32)]
+
 	for word in refused {
 		_, ok := scope_of_word(word)
 		testing.expect(t, !ok, "unknown word names no scope, and it is taken")
 	}
+
 	for member in Scope {
 		read, ok := scope_of_word(u32(member))
 		testing.expect(t, ok)
@@ -135,7 +140,7 @@ test_scope_of_word_refuses_a_word_that_names_no_scope :: proc(t: ^testing.T) {
 
 @(test)
 test_row_find_names_one_pair_in_one_scope :: proc(t: ^testing.T) {
-	list := Row.[row_of(1, 2), row_of(1, 3, u32(Scope.Principal), 1)]
+	list       := Row.[row_of(1, 2), row_of(1, 3, u32(Scope.Principal), 1)]
 	row, found := row_find(list[:], hash_filled(1), hash_filled(2), .System, 0)
 	testing.expect(t, found)
 	testing.expect_value(t, row.to, hash_filled(2))
@@ -171,18 +176,20 @@ test_the_signed_message_holds_each_field :: proc(t: ^testing.T) {
 @(test)
 the_replacement_list_refuses_each_header_case :: proc(t: ^testing.T) {
 	backing: [4096]u8
-	arena := memory.arena_make(backing[:])
+	arena     := memory.arena_make(backing[:])
 	good_rows := Row.[row_of(1, 2)]
-	good := list_of(&arena, good_rows[:])
+	good      := list_of(&arena, good_rows[:])
+
 	for header_case in format_header.Header_Case {
 		changed, ok := memory.arena_allocate_bytes(&arena, len(good), align_of(Header))
 		assert(ok)
 		copy(changed, good)
-		changed = format_header.header_case_write(changed, .Replacement_List, header_case)
+		changed     = format_header.header_case_write(changed, .Replacement_List, header_case)
 		_, problem := rows(changed)
-		refused := problem != .None
+		refused    := problem != .None
 		testing.expect(t, refused, "header case was taken")
 	}
+
 	_, good_problem := rows(good)
 	testing.expect_value(t, good_problem, List_Problem.None)
 }

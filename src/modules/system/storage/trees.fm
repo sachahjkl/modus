@@ -94,8 +94,8 @@ node_write :: proc "contextless" (_: ^tree.Writer, bytes: ^tree.Block) -> Pointe
 
 plan_trees_reset :: proc "contextless" () {
 	tree.pool_reset(&plan.pool)
-	plan.trees[0] = {work = {pool = &plan.pool, source = &node_source, shape = tree.TREE_SHAPE, root = plan.store_block.tree}, role = .Store_Tree}
-	plan.trees[1] = {work = {pool = &plan.pool, source = &node_source, shape = tree.TREE_SHAPE, root = plan.store_block.removals}, role = .Removal_Queue}
+	plan.trees[0]   = {work = {pool = &plan.pool, source = &node_source, shape = tree.TREE_SHAPE, root = plan.store_block.tree}, role = .Store_Tree}
+	plan.trees[1]   = {work = {pool = &plan.pool, source = &node_source, shape = tree.TREE_SHAPE, root = plan.store_block.removals}, role = .Removal_Queue}
 	plan.tree_count = 2
 }
 
@@ -133,20 +133,23 @@ Open_Refusal :: enum {
 // opens each tree of the path that the commit has not opened.
 plan_tree_open :: proc "contextless" (path: []Entry_Name) -> (index: int, refusal: Open_Refusal) {
 	current := 0
-	for depth in 0 ..< len(path) {
+
+	for depth in 0..<len(path) {
 		found := -1
-		for candidate in 2 ..< plan.tree_count {
+
+		for candidate in 2..<plan.tree_count {
 			item := &plan.trees[candidate]
 			if item.role == .Inside && item.parent == current && item.name == path[depth] {
 				found = candidate
 				break
 			}
 		}
+
 		if found < 0 {
 			key := path[depth]
 			value: Entry
 			if !tree.get(&plan.trees[current].work, key[:], entry_bytes(&value)) {
-				return -1, tree.failed(&plan.trees[current].work) ? .Failed : .Absent
+				return -1, tree.failed(&plan.trees[current].work) ? .Failed: .Absent
 			}
 			if value.kind != u64(format.Entry_Kind.Tree) {
 				return -1, .Absent
@@ -167,6 +170,7 @@ plan_tree_open :: proc "contextless" (path: []Entry_Name) -> (index: int, refusa
 		}
 		current = found
 	}
+
 	return current, .None
 }
 
@@ -178,6 +182,7 @@ plan_entry_load :: proc "contextless" (tree_index: int, name: Entry_Name) -> (in
 			return candidate, !item.gone
 		}
 	}
+
 	value: Entry
 	key := name
 	if !tree.get(&plan.trees[tree_index].work, key[:], entry_bytes(&value)) {
@@ -187,7 +192,7 @@ plan_entry_load :: proc "contextless" (tree_index: int, name: Entry_Name) -> (in
 	if index < 0 {
 		return -1, false
 	}
-	plan.entries[index].entry = value
+	plan.entries[index].entry  = value
 	plan.entries[index].before = value
 	return index, true
 }
@@ -199,22 +204,22 @@ plan_entry_new :: proc "contextless" (tree_index: int, name: Entry_Name) -> int 
 		return -1
 	}
 	index := plan.entry_count
-	plan.entry_count += 1
+	plan.entry_count   += 1
 	plan.entries[index] = {tree = tree_index, name = name}
-	plan.index_work[index].loaded = false
+	plan.index_work[index].loaded  = false
 	plan.index_work[index].touched = false
 	return index
 }
 
 // plan_entry_remove takes an entry out of its tree.
 plan_entry_remove :: proc "contextless" (index: int) {
-	item := &plan.entries[index]
+	item        := &plan.entries[index]
 	opened_tree := &plan.trees[item.tree]
-	key := item.name
+	key         := item.name
 	if item.before.kind != u64(format.Entry_Kind.None) {
 		tree.remove(&opened_tree.work, key[:])
 		opened_tree.count_change -= 1
-		opened_tree.changed = true
+		opened_tree.changed       = true
 	}
 	item.gone = true
 }
@@ -226,7 +231,7 @@ plan_entries_put :: proc "contextless" () {
 			continue
 		}
 		opened_tree := &plan.trees[item.tree]
-		key := item.name
+		key         := item.name
 		tree.put(&opened_tree.work, key[:], entry_bytes(&item.entry), true)
 		if item.before.kind == u64(format.Entry_Kind.None) {
 			opened_tree.count_change += 1
@@ -240,17 +245,18 @@ plan_entries_put :: proc "contextless" () {
 // queue leaves the queue: its removal is finished.
 plan_trees_finish :: proc "contextless" () {
 	generation := root.generation + 1
-	now := time_now()
-	date := date_now()
+	now        := time_now()
+	date       := date_now()
+
 	for depth := NESTING_LIMIT + 1; depth >= 1; depth -= 1 {
-		for index in 2 ..< plan.tree_count {
+		for index in 2..<plan.tree_count {
 			item := &plan.trees[index]
 			if item.depth != depth || !item.changed {
 				continue
 			}
 			new_root := tree.finish(&item.work, &node_writer)
-			parent := &plan.trees[item.parent]
-			key := item.name
+			parent   := &plan.trees[item.parent]
+			key      := item.name
 			value: Entry
 			if !tree.get(&parent.work, key[:], entry_bytes(&value)) {
 				// The entry of an open tree left its parent in the same commit:
@@ -259,12 +265,12 @@ plan_trees_finish :: proc "contextless" () {
 				continue
 			}
 			value.pointer = new_root
-			value.size = u64(max(i64(value.size) + item.count_change, 0))
+			value.size    = u64(max(i64(value.size) + item.count_change, 0))
 			if parent.role == .Removal_Queue && tree.is_empty(new_root) {
 				tree.remove(&parent.work, key[:])
 				parent.changed = true
 				plan.store_block.removing -= 1
-				plan.store_block.trees -= 1
+				plan.store_block.trees    -= 1
 				continue
 			}
 			value.generation, value.time, value.date = generation, now, date
@@ -272,11 +278,14 @@ plan_trees_finish :: proc "contextless" () {
 			parent.changed = true
 		}
 	}
-	plan.store_block.tree = tree.finish(&plan.trees[0].work, &node_writer)
+
+	plan.store_block.tree     = tree.finish(&plan.trees[0].work, &node_writer)
 	plan.store_block.removals = tree.finish(&plan.trees[1].work, &node_writer)
+
 	for pointer in plan.pool.released[:plan.pool.released_count] {
 		delta_add(pointer.block, -1)
 	}
+
 	plan.store_block.node_blocks = u64(i64(plan.store_block.node_blocks) + i64(plan.pool.written) - i64(plan.pool.released_count))
 	plan_trees_failure_take()
 }
@@ -288,16 +297,19 @@ plan_trees_finish :: proc "contextless" () {
 // entries).
 plan_trees_node_change :: proc "contextless" () -> i64 {
 	dirty: i64
+
 	for &slot in plan.pool.slots {
 		if slot.state == .Dirty {
 			dirty += 1
 		}
 	}
-	for index in 2 ..< plan.tree_count {
+
+	for index in 2..<plan.tree_count {
 		if plan.trees[index].changed {
 			dirty += 3
 		}
 	}
+
 	return dirty - i64(plan.pool.released_count)
 }
 
@@ -345,7 +357,8 @@ HASH_CONFIRMATION_LIMIT :: 4
 
 root_by_hash :: proc "contextless" (store_index: int, hash: [32]u8, size: u64) -> (root: Pointer, data_check: u64) {
 	search := storage_mount.hash_search_begin(&opened, hash, size, store_index)
-	for _ in 0 ..< HASH_CONFIRMATION_LIMIT {
+
+	for _ in 0..<HASH_CONFIRMATION_LIMIT {
 		candidate := storage_mount.hash_index_next(&opened, &search) or {
 			return {}, 0
 		}
@@ -375,6 +388,7 @@ root_by_hash :: proc "contextless" (store_index: int, hash: [32]u8, size: u64) -
 		}
 		storage_mount.hash_index_rekey(&opened, candidate, confirmed)
 	}
+
 	return {}, 0
 }
 
@@ -468,7 +482,7 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 	if opened.damage_set_full {
 		if !damage_set_full_said {
 			damage_set_full_said = true
-			system.log_fact(.Error, Damage_Set_Full{wrong_blocks = u64(len(opened.wrong_set) / 2)})
+			system.log_fact(.Error, Damage_Set_Full {wrong_blocks = u64(len(opened.wrong_set) / 2)})
 		}
 		return -1, refuse(error, .Data_Damaged, .Damaged, .Stores)
 	}
@@ -487,11 +501,11 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 		if store.share_limit > 0 {
 			if item := share_of(system.service_caller()); item != nil && item.depth > 0 {
 				counts, usage_outcome := tree_usage(store_index, item.path[:item.depth])
-				share_blocks_before = counts.blocks
+				share_blocks_before    = counts.blocks
 				share_counted = usage_outcome == .Found && !counts.over_bound && !counts.failed
 			} else {
 				share_blocks_before = store_cell(store_index).used
-				share_counted = true
+				share_counted       = true
 			}
 		}
 		plan_reset(store_index)
@@ -499,10 +513,10 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 			_, refusal := plan_refusal(error)
 			return -1, refusal
 		}
-		plan.share_limit = store.share_limit
+		plan.share_limit         = store.share_limit
 		plan.share_blocks_before = share_blocks_before
-		plan.share_counted = share_counted
-		plan_cell().limit = store.limit
+		plan.share_counted       = share_counted
+		plan_cell().limit        = store.limit
 		removal_stalled[store_index] = false // A change of the store tries a stopped removal again.
 		return store_index, .Succeeded
 	}
@@ -529,15 +543,17 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 			return -1, refuse(error, .Argument_Refused, .Too_Long, .Bytes, 1, 0, format.OWNER_FIELD_SIZE - 1)
 		}
 	}
+
 	// The first free cell of a page with no damage, or the first cell of a
 	// new page.
-	for index in 0 ..< store_numbers() {
+	for index in 0..<store_numbers() {
 		page, _ := format.store_place(index)
 		if !opened.store_page_damaged[page] && store_cell(index).name[0] == 0 {
 			store_index = index
 			break
 		}
 	}
+
 	if store_index < 0 && root.store_page_count < format.STORE_PAGE_CAPACITY {
 		store_index = store_numbers()
 	}
@@ -545,17 +561,17 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 		return -1, refuse(error, .Budget_Or_Capacity_Exhausted, .Full, .Stores, 0, 0, format.STORE_CAPACITY)
 	}
 	plan_reset(store_index)
-	plan.share_limit = store.share_limit
+	plan.share_limit         = store.share_limit
 	plan.share_blocks_before = 0
-	plan.share_counted = true
+	plan.share_counted       = true
 	plan_cell()^ = {limit = store.limit}
 	if store.unversioned {
-		plan.store_block.flags = transmute(u64)format.Store_Flags{.Unversioned}
+		plan.store_block.flags = transmute(u64) format.Store_Flags {.Unversioned}
 	}
 	if slot != 0 {
 		plan_cell().name = owned_field
 		format.store_owner_set(&plan.store_block, owner)
-		plan.encrypted = true
+		plan.encrypted  = true
 		plan.owner_slot = slot
 		plan.store_keys = new_store_keys
 		store_crypto_set_active(store_index, u8(slot + 1), &plan.store_keys)
@@ -572,7 +588,7 @@ store_flags_set :: proc "contextless" (store: Store_Of, flags: format.Store_Flag
 	if store_index < 0 {
 		return 0, refused
 	}
-	plan.store_block.flags = transmute(u64)flags
+	plan.store_block.flags = transmute(u64) flags
 	plan_finish()
 	return plan_commit(error)
 }
@@ -663,12 +679,14 @@ commit_at_limit :: proc "contextless" (store: Store_Of, error: ^errors.Error_Rec
 	if plan.encrypted {
 		limit = min(limit, plan_cell().used + principal_blocks_available(plan.owner_slot))
 	}
+
 	for !plan_refused() && projected() > i64(max(limit, plan_cell().used)) {
 		item := oldest_version_entry() or {
 			break
 		}
 		version_remove_first(item)
 	}
+
 	at_limit := plan.thinned - thinned_before
 	plan_finish()
 	generation, committed := plan_commit(error, limit_argument)
@@ -678,7 +696,7 @@ commit_at_limit :: proc "contextless" (store: Store_Of, error: ^errors.Error_Rec
 	if group_call_staged {
 		if generation > 0 && at_limit != 0 && group_last_staged_slot >= 0 {
 			group_batch.stores[group_last_staged_slot].at_limit_thinned = at_limit
-			group_batch.stores[group_last_staged_slot].store_limit = limit
+			group_batch.stores[group_last_staged_slot].store_limit      = limit
 		}
 		return generation, .Succeeded
 	}
@@ -687,9 +705,9 @@ commit_at_limit :: proc "contextless" (store: Store_Of, error: ^errors.Error_Rec
 		// commits at the limit thin the same way.
 		limit_reached[plan.store_index] = true
 		if at_limit == 1 {
-			system.log_fact(.Info, Store_At_Limit_Thinned_One_Version{limit = blocks_field(limit), generation = u64(generation), store = store_field(store.name)})
+			system.log_fact(.Info, Store_At_Limit_Thinned_One_Version {limit = blocks_field(limit), generation = u64(generation), store = store_field(store.name)})
 		} else {
-			system.log_fact(.Info, Store_At_Limit_Thinned_Versions{limit = blocks_field(limit), generation = u64(generation), thinned = at_limit, store = store_field(store.name)})
+			system.log_fact(.Info, Store_At_Limit_Thinned_Versions {limit = blocks_field(limit), generation = u64(generation), thinned = at_limit, store = store_field(store.name)})
 		}
 	}
 	return generation, .Succeeded
@@ -781,7 +799,7 @@ object_change :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: 
 	// looks up a hash: the holder sees the count of blocks of the whole store
 	// (docs/STORAGE.md, "4.7 The same object one time").
 	looks_up := finds_by_hash && !writable_tree_share_open(store.name)
-	count := blocks_of(u64(len(data)))
+	count    := blocks_of(u64(len(data)))
 	if kind == .Write && count > WHOLE_WRITE_BLOCKS {
 		return call_outcome.fail_with_value_first(error, .Argument_Refused, .Too_Long, .Bytes, name_argument + 1, i64(len(data)), WHOLE_WRITE_BLOCKS * BLOCK_SIZE)
 	}
@@ -831,14 +849,14 @@ object_change :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: 
 	if kind == .Ranges {
 		// The pending changes start from the state that the first of them
 		// saw: another change of the object since then comes first.
-		base := found ? plan.entries[index].before.generation : 0
+		base := found ?plan.entries[index].before.generation: 0
 		if base != pending.base_generation {
 			plan_drop()
 			return call_outcome.fail_with_value_first(error, .Another_Change_Came_First, .Absent, .Pending, name_argument, 0, 0, 1)
 		}
 		// The room of the changes, in the memory of the pool, before the
 		// first count or write of the plan.
-		size_before := found ? plan.entries[index].before.size : 0
+		size_before := found ?plan.entries[index].before.size: 0
 		if !pool_commit_tables(pending, size_before, error) {
 			plan_drop()
 			// pool_commit_tables wrote the record of the memory that it did
@@ -856,11 +874,11 @@ object_change :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: 
 			return plan_refusal(error)
 		}
 	}
-	item := &plan.entries[index]
-	old := item.before
+	item    := &plan.entries[index]
+	old     := item.before
 	existed := old.kind == u64(format.Entry_Kind.Object)
-	now := time_now()
-	next := Entry{kind = u64(format.Entry_Kind.Object), generation = root.generation + 1, time = now, date = date_now(), versions = old.versions}
+	now     := time_now()
+	next    := Entry {kind = u64(format.Entry_Kind.Object), generation = root.generation + 1, time = now, date = date_now(), versions = old.versions}
 	damaged_before := existed && state_damaged(old.pointer)
 	old_blocks: u64
 	if existed {
@@ -877,16 +895,17 @@ object_change :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: 
 		changes: []block_tree.Change
 		cut, size: u64
 		if kind == .Write {
-			for block_index in 0 ..< count {
+			for block_index in 0..<count {
 				bytes := &whole_blocks[block_index]
-				part := data[block_index * BLOCK_SIZE:]
+				part  := data[block_index * BLOCK_SIZE:]
 				copy(bytes[:], part[:min(len(part), BLOCK_SIZE)])
 				if len(part) < BLOCK_SIZE {
 					intrinsics.mem_zero(raw_data(bytes[len(part):]), BLOCK_SIZE - len(part))
 				}
 				whole_changes[block_index] = {index = block_index, bytes = bytes}
 			}
-			changes = whole_changes[:count]
+
+			changes   = whole_changes[:count]
 			size, cut = u64(len(data)), u64(len(data))
 		} else {
 			made: bool
@@ -900,16 +919,18 @@ object_change :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: 
 			size, cut = pending.size, pending.cut
 		}
 		// A damaged state is not kept: the change replaces it whole.
-		before := block_tree.State{}
+		before := block_tree.State {}
 		if existed && !damaged_before {
 			before = {root = old.pointer, size = old.size, data_check = old.data_check}
 		}
 		block_tree.work_begin(&object_work, &object_source, &object_counter, before, changes, plan.slot_pages)
 		block_tree.work_cut(&object_work, cut)
 		block_tree.work_resize(&object_work, size)
-		for change_index in 0 ..< len(changes) {
+
+		for change_index in 0..<len(changes) {
 			block_tree.work_change(&object_work, change_index)
 		}
+
 		// The values and the hash first: a root of the store with the same
 		// bytes saves each write of the block tree.
 		finished := block_tree.work_hash(&object_work)
@@ -937,7 +958,7 @@ object_change :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: 
 			// The work gives back each name that its copies gave, and the new
 			// entry names the found root.
 			block_tree.work_drop(&object_work)
-			next.pointer = same_bytes_root
+			next.pointer    = same_bytes_root
 			next.data_check = same_data_check
 			state_name(same_bytes_root)
 			new_blocks = state_blocks_of(same_bytes_root, size)
@@ -947,9 +968,9 @@ object_change :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: 
 				plan_drop()
 				return call_outcome.fail_with_value_first(error, .Data_Damaged, .Damaged, .Objects, name_argument)
 			}
-			next.pointer = finished.root
+			next.pointer    = finished.root
 			next.data_check = finished.data_check
-			new_blocks = finished.blocks
+			new_blocks      = finished.blocks
 			if !finished.root_new {
 				state_name(finished.root) // The new entry names a root of the state before.
 			}
@@ -959,27 +980,27 @@ object_change :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: 
 		}
 		if measure != nil {
 			work_measure := object_work.measure
-			measure^ = {object_blocks = i64(blocks_of(size)), held_blocks = i64(new_blocks), changed = i64(work_measure.changed), hashed_blocks = i64(work_measure.hashed_blocks), hashed_nodes = i64(work_measure.hashed_nodes), object_written = i64(work_measure.written)}
+			measure^      = {object_blocks = i64(blocks_of(size)), held_blocks = i64(new_blocks), changed = i64(work_measure.changed), hashed_blocks = i64(work_measure.hashed_blocks), hashed_nodes = i64(work_measure.hashed_nodes), object_written = i64(work_measure.written)}
 		}
 	case .Restore, .Clone:
 		// No block is written: the hash index only decides which root of
 		// the same bytes the entry names, so that a version keeps no copy
 		// alive after it is thinned.
-		state_root := source.root
+		state_root       := source.root
 		state_data_check := source.data_check
 		if looks_up && state_root.block != 0 {
 			if same_bytes_root, same_dc := root_by_hash(store_index, source.hash, source.size); same_bytes_root.block != 0 {
-				state_root = same_bytes_root
+				state_root       = same_bytes_root
 				state_data_check = same_dc
 			}
 			if plan_refused() {
 				return plan_refusal(error)
 			}
 		}
-		next.size = source.size
-		next.pointer = state_root
+		next.size       = source.size
+		next.pointer    = state_root
 		next.data_check = state_data_check
-		next.hash = source.hash
+		next.hash       = source.hash
 		state_name(next.pointer)
 		new_blocks = state_blocks_of(state_root, source.size)
 	}
@@ -992,7 +1013,7 @@ object_change :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: 
 	// carries Store_Flag.Unversioned: under Unversioned, overwritten blocks
 	// are released immediately in the same commit with no version history index.
 	store_flags, _ := format.store_flags_of_word(plan.store_block.flags)
-	unversioned := .Unversioned in store_flags
+	unversioned    := .Unversioned in store_flags
 	if existed && (damaged_before || unversioned) {
 		state_release(old.pointer, old.size)
 		if unversioned && old.versions.block != 0 {
@@ -1069,11 +1090,13 @@ versions_erase :: proc "contextless" (store: Store_Of, path: []Entry_Name, name:
 	}
 	if storage_object_store_has_pins(u32(store_index)) {
 		v_index := index_load(index)
-		for position in 0 ..< int(v_index.index.leaf_count) {
+
+		for position in 0..<int(v_index.index.leaf_count) {
 			v_leaf := leaf_load(index, position)
 			if v_leaf == nil {
 				break
 			}
+
 			for v_entry in v_leaf.leaf.entries[:v_leaf.leaf.count] {
 				v_hash, v_outcome := block_tree.state_hash(&object_source, {root = v_entry.root, size = v_entry.size, data_check = v_entry.data_check}, &object_hash_room)
 				if v_outcome == .Good && storage_object_is_pinned(u32(store_index), blake3.Hash(v_hash)) {
@@ -1097,9 +1120,9 @@ versions_erase :: proc "contextless" (store: Store_Of, path: []Entry_Name, name:
 	}
 	kept := released_blocks_kept()
 	// A parameter has no address: the text of the name comes from a copy.
-	kept_name := name
+	kept_name   := name
 	object_name := kept_text(&kept_name)
-	store_name := plan_store_name()
+	store_name  := plan_store_name()
 	// The second root replaces the root before the commit, the one root
 	// that the open can fall back to if the disk did not keep a write of the
 	// commit. The commit read its blocks back before it returned: a commit
@@ -1110,33 +1133,33 @@ versions_erase :: proc "contextless" (store: Store_Of, path: []Entry_Name, name:
 	case .Wrong:
 		// The root before the commit is still on the disk and names the
 		// freed blocks: no zeros. The next commit writes its root over it.
-		system.log_fact(.Error, Versions_Ended_Second_Root_Dropped{generation = u64(generation), store = store_field(store_name)}, object_name)
+		system.log_fact(.Error, Versions_Ended_Second_Root_Dropped {generation = u64(generation), store = store_field(store_name)}, object_name)
 		// No unit Dropped_Writes: its sentence says that the store keeps its
 		// state before, and the commit of the end is already on the disk.
 		return {}, refuse(error, .Callee_Unavailable, .Device)
 	case .Device:
-		system.log_fact(.Error, Versions_Ended_Second_Root_Failed{generation = u64(generation), store = store_field(store_name)}, object_name)
+		system.log_fact(.Error, Versions_Ended_Second_Root_Failed {generation = u64(generation), store = store_field(store_name)}, object_name)
 		return {}, refuse(error, .Callee_Unavailable, .Device)
 	}
 	zeroed, not_zeroed, zeros_written := freed_blocks_zero()
 	if !zeros_written {
-		system.log_fact(.Error, Versions_Ended_Zeros_Failed{generation = root.generation, zeroed = zeroed, not_zeroed = not_zeroed, store = store_field(store_name)}, object_name)
+		system.log_fact(.Error, Versions_Ended_Zeros_Failed {generation = root.generation, zeroed = zeroed, not_zeroed = not_zeroed, store = store_field(store_name)}, object_name)
 		return {}, refuse(error, .Callee_Unavailable, .Device)
 	}
 	if not_zeroed != 0 {
 		// The versions are ended; the bytes of these free blocks stay on the
 		// disk. The row counts only the blocks that read back as zeros.
-		system.log_fact(.Error, Versions_Ended_Zeros_Dropped{generation = root.generation, not_zeroed = not_zeroed, store = store_field(store_name)}, object_name)
+		system.log_fact(.Error, Versions_Ended_Zeros_Dropped {generation = root.generation, not_zeroed = not_zeroed, store = store_field(store_name)}, object_name)
 	}
 	// The count of the zeros is the count of the blocks that read back as
 	// zeros: a block that the disk did not write is in the line above.
 	if u64(ended) == 1 {
-		system.log_fact(.Info, Versions_Erased_One_Version{zeroed = zeroed, kept = kept, generation = root.generation, store = store_field(store_name)}, object_name)
+		system.log_fact(.Info, Versions_Erased_One_Version {zeroed = zeroed, kept = kept, generation = root.generation, store = store_field(store_name)}, object_name)
 	} else {
-		system.log_fact(.Info, Versions_Erased{ended = u64(ended), zeroed = zeroed, kept = kept, generation = root.generation, store = store_field(store_name)}, object_name)
+		system.log_fact(.Info, Versions_Erased {ended = u64(ended), zeroed = zeroed, kept = kept, generation = root.generation, store = store_field(store_name)}, object_name)
 	}
 	if damaged != 0 {
-		system.log_fact(.Warning, Erase_Damaged_Left{damaged = damaged, store = store_field(store_name)}, object_name)
+		system.log_fact(.Warning, Erase_Damaged_Left {damaged = damaged, store = store_field(store_name)}, object_name)
 	}
 	return {generation = i64(root.generation), versions = ended, zeroed = i64(zeroed), kept = i64(kept), damaged = i64(damaged)}, .Succeeded
 }
@@ -1146,7 +1169,7 @@ versions_erase :: proc "contextless" (store: Store_Of, path: []Entry_Name, name:
 // into the removal queue.
 entry_free :: proc "contextless" (index: int) {
 	item := &plan.entries[index]
-	old := item.before
+	old  := item.before
 	plan_entry_remove(index)
 	// The entry was read through the check of its leaf: a word that names
 	// no kind frees nothing, as None does.
@@ -1166,10 +1189,10 @@ entry_free :: proc "contextless" (index: int) {
 		}
 		number := plan.store_block.next_removal + 1
 		plan.store_block.next_removal = number
-		key := format.removal_name(number)
+		key    := format.removal_name(number)
 		queued := old
 		tree.put(&plan.trees[1].work, key[:], entry_bytes(&queued), false)
-		plan.trees[1].changed = true
+		plan.trees[1].changed      = true
 		plan.store_block.removing += 1
 	case .None, .Release:
 		// No tree of a store holds a release: it is an entry of the removal
@@ -1199,6 +1222,7 @@ entries_add :: proc "contextless" (store: Store_Of, path: []Entry_Name, rows: []
 		return call_outcome.fail_with_value_first(error, .Argument_Refused, .Too_Long, .Records, 2, i64(len(rows)), ADD_LIMIT)
 	}
 	count := copy(added_rows[:], rows)
+
 	for &row, number in added_rows[:count] {
 		// A word that names no kind, and the kind None, are refused.
 		added_kind, kind_ok := enum_word.member_of_word(format.Entry_Kind, u64(row.kind))
@@ -1215,13 +1239,16 @@ entries_add :: proc "contextless" (store: Store_Of, path: []Entry_Name, rows: []
 			}
 			return 0, .Argument_Refused
 		}
+
 		for earlier in added_names[:number] {
 			if earlier.key == kept.key {
 				return call_outcome.fail_with_value_first(error, .Name_Already_Taken, .Exists, .Objects, 3, 0, 0, i64(number + 1))
 			}
 		}
+
 		added_names[number] = kept
 	}
+
 	store_index, refused := store_prepare(store, len(path) == 0, error)
 	if store_index < 0 {
 		return 0, refused
@@ -1231,11 +1258,12 @@ entries_add :: proc "contextless" (store: Store_Of, path: []Entry_Name, rows: []
 		return path_refusal(open_refusal, error)
 	}
 	opened_tree := &plan.trees[tree_index]
-	generation := root.generation + 1
-	now := time_now()
-	date := date_now()
-	for number in 0 ..< count {
-		value := Entry{kind = u64(added_kinds[number]), generation = generation, time = now, date = date}
+	generation  := root.generation + 1
+	now         := time_now()
+	date        := date_now()
+
+	for number in 0..<count {
+		value := Entry {kind = u64(added_kinds[number]), generation = generation, time = now, date = date}
 		if value.kind == u64(format.Entry_Kind.Object) {
 			value.hash = blake3.hash(nil) // The hash of an object of no byte.
 		}
@@ -1253,8 +1281,9 @@ entries_add :: proc "contextless" (store: Store_Of, path: []Entry_Name, rows: []
 			plan.store_block.trees += 1
 		}
 	}
+
 	opened_tree.count_change += i64(count)
-	opened_tree.changed = true
+	opened_tree.changed       = true
 	plan_finish()
 	return plan_commit(error, 2)
 }
@@ -1264,11 +1293,13 @@ path_under :: proc "contextless" (path: []Entry_Name, tree_path: []Entry_Name, n
 	if len(path) <= len(tree_path) {
 		return false
 	}
+
 	for step, index in tree_path {
 		if path[index] != step {
 			return false
 		}
 	}
+
 	return path[len(tree_path)] == name
 }
 
@@ -1297,7 +1328,7 @@ entry_rename :: proc "contextless" (store: Store_Of, from_path: []Entry_Name, fr
 	}
 	moved: Entry
 	from_key := from.key
-	to_key := to.key
+	to_key   := to.key
 	if !tree.get(&plan.trees[from_tree].work, from_key[:], entry_bytes(&moved)) {
 		if plan_refused() {
 			return plan_refusal(error)
@@ -1315,10 +1346,10 @@ entry_rename :: proc "contextless" (store: Store_Of, from_path: []Entry_Name, fr
 	}
 	tree.remove(&plan.trees[from_tree].work, from_key[:])
 	plan.trees[from_tree].count_change -= 1
-	plan.trees[from_tree].changed = true
+	plan.trees[from_tree].changed       = true
 	tree.put(&plan.trees[to_tree].work, to_key[:], entry_bytes(&moved), false)
 	plan.trees[to_tree].count_change += 1
-	plan.trees[to_tree].changed = true
+	plan.trees[to_tree].changed       = true
 	plan_finish()
 	return plan_commit(error)
 }
@@ -1336,11 +1367,13 @@ removal_waits :: proc "contextless" () -> bool {
 	if broken || opened.damage_set_full {
 		return false
 	}
-	for index in 0 ..< store_numbers() {
+
+	for index in 0..<store_numbers() {
 		if store_listed(index) && !reclaiming_cell(index) && store_blocks[index].removing != 0 && !removal_stalled[index] && !store_damaged[index] && !store_faulty[index] && owned_unlocked(index) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -1353,12 +1386,14 @@ removal_step :: proc "contextless" () -> bool {
 		return false
 	}
 	store_index := -1
-	for index in 0 ..< store_numbers() {
+
+	for index in 0..<store_numbers() {
 		if store_listed(index) && !reclaiming_cell(index) && store_blocks[index].removing != 0 && !removal_stalled[index] && !store_damaged[index] && !store_faulty[index] && owned_unlocked(index) {
 			store_index = index
 			break
 		}
 	}
+
 	if store_index < 0 {
 		return false
 	}
@@ -1382,7 +1417,7 @@ removal_step :: proc "contextless" () -> bool {
 		// A list of large states: the next parts of their blocks, then the
 		// list again with what is left, or the next list of the chain, or no
 		// entry after the last part of the last list.
-		list := &plan_fixed.step_list
+		list    := &plan_fixed.step_list
 		outcome := read_release_list(queued.pointer, list)
 		if outcome == .Device {
 			plan.device = true
@@ -1395,7 +1430,7 @@ removal_step :: proc "contextless" () -> bool {
 			delta_add(queued.pointer.block, -1)
 			tree.remove(&queue.work, queued_name[:])
 			plan.store_block.removing -= 1
-			plan.release_damaged += 1
+			plan.release_damaged      += 1
 			queue.changed = true
 		} else {
 			empty := release_step(list)
@@ -1417,29 +1452,31 @@ removal_step :: proc "contextless" () -> bool {
 		tree.remove(&queue.work, queued_name[:])
 		queue.changed = true
 		plan.store_block.removing -= 1
-		plan.store_block.trees -= 1
+		plan.store_block.trees    -= 1
 	} else {
 		if plan.tree_count >= PLAN_TREE_CAPACITY {
 			plan_drop()
 			return false
 		}
 		freed := plan.tree_count
-		plan.tree_count += 1
+		plan.tree_count  += 1
 		plan.trees[freed] = {work = {pool = &plan.pool, source = &node_source, shape = tree.TREE_SHAPE, root = queued.pointer}, role = .Inside, parent = 1, name = queued_name, depth = 1}
 		// The first entries of the tree: their names and values are kept
 		// before the changes, which move the nodes.
 		count := 0
 		cursor: Entry_Name
 		after := false
+
 		for count < REMOVAL_STEP_LIMIT {
 			if !tree.first_from(&plan.trees[freed].work, cursor[:], after, removal_names[count][:], entry_bytes(&removal_values[count])) {
 				break
 			}
 			cursor = removal_names[count]
-			after = true
+			after  = true
 			count += 1
 		}
-		for number in 0 ..< count {
+
+		for number in 0..<count {
 			// The leaves of the versions of the objects of one step stay inside
 			// the leaf work of a commit: the step ends before an object whose
 			// versions would pass it; that object starts the next step.
@@ -1453,7 +1490,7 @@ removal_step :: proc "contextless" () -> bool {
 			if index < 0 {
 				break
 			}
-			plan.entries[index].entry = removal_values[number]
+			plan.entries[index].entry  = removal_values[number]
 			plan.entries[index].before = removal_values[number]
 			entry_free(index)
 		}
@@ -1482,11 +1519,11 @@ removal_failed :: proc "contextless" (store_index: int, why: Removal_Stop) {
 	store := store_field(store_name_of(store_index))
 	switch why {
 	case .No_First_Tree:
-		system.log_fact(.Warning, Tree_Removal_No_First_Tree{store = store})
+		system.log_fact(.Warning, Tree_Removal_No_First_Tree {store = store})
 	case .Step_Refused:
-		system.log_fact(.Warning, Tree_Removal_Step_Refused{store = store})
+		system.log_fact(.Warning, Tree_Removal_Step_Refused {store = store})
 	case .Commit_Failed:
-		system.log_fact(.Warning, Tree_Removal_Commit_Failed{store = store})
+		system.log_fact(.Warning, Tree_Removal_Commit_Failed {store = store})
 	}
 }
 
@@ -1512,16 +1549,18 @@ oldest_walks: [NESTING_LIMIT + 1]tree.Walk
 
 oldest_version_entry :: proc "contextless" () -> (index: int, found: bool) {
 	best := max(u64)
+
 	for &item, candidate in plan.entries[:plan.entry_count] {
 		if item.gone || item.entry.kind != u64(format.Entry_Kind.Object) || item.entry.versions.block == 0 && !plan.index_work[candidate].touched {
 			continue
 		}
 		leaf, has := version_first(candidate)
 		if has && leaf.leaf.entries[0].generation < best {
-			best = leaf.leaf.entries[0].generation
+			best         = leaf.leaf.entries[0].generation
 			index, found = candidate, true
 		}
 	}
+
 	oldest = {generation = best}
 	oldest_walk(store_blocks[plan.store_index].tree, 0)
 	if oldest.failed || !oldest.found {
@@ -1541,13 +1580,13 @@ oldest_walk :: proc "contextless" (pointer: Pointer, nesting: int) {
 	if nesting > NESTING_LIMIT || pointer.block == 0 {
 		return
 	}
-	one := &oldest_walks[nesting]
+	one       := &oldest_walks[nesting]
 	one.source = &node_source
-	one.shape = tree.TREE_SHAPE
-	one.visit_node = nil
-	one.visit_record = oldest_visit
+	one.shape  = tree.TREE_SHAPE
+	one.visit_node         = nil
+	one.visit_record       = oldest_visit
 	one.nodes, one.records = 0, 0
-	before := oldest.nesting
+	before        := oldest.nesting
 	oldest.nesting = nesting
 	if tree.walk_tree(one, pointer) != .None {
 		oldest.failed = true
@@ -1556,8 +1595,8 @@ oldest_walk :: proc "contextless" (pointer: Pointer, nesting: int) {
 }
 
 oldest_visit :: proc "contextless" (_: ^tree.Walk, key: []u8, value: []u8) {
-	entry := (^Entry)(raw_data(value))^
-	name := (^Entry_Name)(raw_data(key))^
+	entry   := (^Entry)(raw_data(value))^
+	name    := (^Entry_Name)(raw_data(key))^
 	nesting := oldest.nesting
 	// A word of the disk that names no kind holds no version to read.
 	kind := format.entry_kind_of_word(entry.kind) or {
@@ -1583,10 +1622,10 @@ oldest_visit :: proc "contextless" (_: ^tree.Walk, key: []u8, value: []u8) {
 		}
 		if leaf.entries[0].generation < oldest.generation {
 			oldest.generation = leaf.entries[0].generation
-			oldest.path = oldest.stack
-			oldest.depth = nesting
-			oldest.name = name
-			oldest.found = true
+			oldest.path       = oldest.stack
+			oldest.depth      = nesting
+			oldest.name       = name
+			oldest.found      = true
 		}
 	case .None, .Release:
 	}
@@ -1602,17 +1641,20 @@ plan_holds :: proc "contextless" (path: []Entry_Name, name: Entry_Name) -> bool 
 		// The path of the tree of the entry, from the deepest up.
 		depth := len(path)
 		index := item.tree
-		same := true
+		same  := true
+
 		for index >= 2 && same {
 			opened_tree := &plan.trees[index]
-			depth -= 1
-			same = opened_tree.role == .Inside && depth >= 0 && path[depth] == opened_tree.name
-			index = opened_tree.parent
+			depth       -= 1
+			same         = opened_tree.role == .Inside && depth >= 0 && path[depth] == opened_tree.name
+			index        = opened_tree.parent
 		}
+
 		if same && depth == 0 && index == 0 {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -1647,13 +1689,14 @@ reading_outcome :: proc "contextless" (store_index: int) -> Lookup {
 tree_of :: proc "contextless" (store_index: int, path: []Entry_Name) -> (root_node: Pointer, outcome: Lookup) {
 	scope, crypto_read := store_crypto_enter(store_index)
 	if crypto_read != .Good {
-		return {}, crypto_read == .Device ? .Device : .Wrong
+		return {}, crypto_read == .Device ? .Device: .Wrong
 	}
 	defer store_crypto_leave(&scope)
 	tree.pool_reset(&reading_pool)
 	root_node = store_blocks[store_index].tree
+
 	for step in path {
-		work := tree.Work{pool = &reading_pool, source = &node_source, shape = tree.TREE_SHAPE, root = root_node}
+		work := tree.Work {pool = &reading_pool, source = &node_source, shape = tree.TREE_SHAPE, root = root_node}
 		value: Entry
 		key := step
 		if !tree.get(&work, key[:], entry_bytes(&value)) {
@@ -1664,6 +1707,7 @@ tree_of :: proc "contextless" (store_index: int, path: []Entry_Name) -> (root_no
 		}
 		root_node = value.pointer
 	}
+
 	return root_node, .Found
 }
 
@@ -1671,15 +1715,15 @@ tree_of :: proc "contextless" (store_index: int, path: []Entry_Name) -> (root_no
 entry_of :: proc "contextless" (store_index: int, path: []Entry_Name, name: Entry_Name) -> (value: Entry, outcome: Lookup) {
 	scope, crypto_read := store_crypto_enter(store_index)
 	if crypto_read != .Good {
-		return {}, crypto_read == .Device ? .Device : .Wrong
+		return {}, crypto_read == .Device ? .Device: .Wrong
 	}
 	defer store_crypto_leave(&scope)
 	root_node, found := tree_of(store_index, path)
 	if found != .Found {
 		return {}, found
 	}
-	work := tree.Work{pool = &reading_pool, source = &node_source, shape = tree.TREE_SHAPE, root = root_node}
-	key := name
+	work := tree.Work {pool = &reading_pool, source = &node_source, shape = tree.TREE_SHAPE, root = root_node}
+	key  := name
 	if !tree.get(&work, key[:], entry_bytes(&value)) {
 		return {}, reading_outcome(store_index)
 	}
@@ -1702,9 +1746,9 @@ entry_of :: proc "contextless" (store_index: int, path: []Entry_Name, name: Entr
 SHARE_USAGE_READ_LIMIT :: 4096
 
 Tree_Usage :: struct {
-	objects:    u64, // The objects under the tree.
-	trees:      u64, // The trees under the tree.
-	versions:   u64, // The versions of its objects.
+	objects:  u64, // The objects under the tree.
+	trees:    u64, // The trees under the tree.
+	versions: u64, // The versions of its objects.
 	// The nodes of the trees under it, the blocks of the current state of
 	// each object (a block that two states share counted once for each),
 	// and the index and the leaves of the versions of each object. No block
@@ -1723,7 +1767,7 @@ tree_usage_walks: [NESTING_LIMIT + 1]tree.Walk
 tree_usage :: proc "contextless" (store_index: int, path: []Entry_Name) -> (counts: Tree_Usage, outcome: Lookup) {
 	scope, crypto_read := store_crypto_enter(store_index)
 	if crypto_read != .Good {
-		return {}, crypto_read == .Device ? .Device : .Wrong
+		return {}, crypto_read == .Device ? .Device: .Wrong
 	}
 	defer store_crypto_leave(&scope)
 	root_node, found := tree_of(store_index, path)
@@ -1749,12 +1793,12 @@ tree_usage_walk :: proc "contextless" (pointer: Pointer, nesting: int) {
 	if nesting > NESTING_LIMIT || pointer.block == 0 {
 		return
 	}
-	one := &tree_usage_walks[nesting]
+	one       := &tree_usage_walks[nesting]
 	one.source = &node_source
-	one.shape = tree.TREE_SHAPE
-	one.visit_node = tree_usage_node
+	one.shape  = tree.TREE_SHAPE
+	one.visit_node   = tree_usage_node
 	one.visit_record = tree_usage_record
-	one.data = nil
+	one.data         = nil
 	one.nodes, one.records = 0, 0
 	before := tree_usage_state.nesting
 	tree_usage_state.nesting = nesting
@@ -1807,7 +1851,7 @@ tree_usage_record :: proc "contextless" (one: ^tree.Walk, _: []u8, value: []u8) 
 				break
 			}
 			tree_usage_state.versions += index.version_count
-			tree_usage_state.blocks += 1 + index.leaf_count
+			tree_usage_state.blocks   += 1 + index.leaf_count
 		}
 	}
 	if tree_usage_state.over_bound || tree_usage_state.failed {
@@ -1910,9 +1954,10 @@ versions_list :: proc "contextless" (store_index: int, object: ^Entry, error: ^e
 	}
 	leaf: Version_Leaf
 	leaves := index.leaves[:index.leaf_count]
+
 	// The leaves, REGION_BLOCKS at a time.
 	for first := 0; first < len(leaves); first += REGION_BLOCKS {
-		part := leaves[first:min(first + REGION_BLOCKS, len(leaves))]
+		part       := leaves[first:min(first + REGION_BLOCKS, len(leaves))]
 		_, outcome := read_checked(part, 0)
 		switch outcome {
 		case .Device:
@@ -1921,7 +1966,8 @@ versions_list :: proc "contextless" (store_index: int, object: ^Entry, error: ^e
 			return call_outcome.fail_with_value_first(error, .Data_Damaged, .Damaged, .Objects, 2)
 		case .Good:
 		}
-		for place in 0 ..< len(part) {
+
+		for place in 0..<len(part) {
 			intrinsics.mem_copy_non_overlapping(&leaf, raw_data(slot(u64(place))), BLOCK_SIZE)
 			if active_store_keys != nil && !store_encryption.version_leaf_open(active_store_keys, part[place].block, part[place].check, &leaf) {
 				return call_outcome.fail_with_value_first(error, .Data_Damaged, .Damaged, .Objects, 2)
@@ -1929,14 +1975,16 @@ versions_list :: proc "contextless" (store_index: int, object: ^Entry, error: ^e
 			if leaf.count == 0 || leaf.count > format.VERSION_LEAF_CAPACITY {
 				return call_outcome.fail_with_value_first(error, .Data_Damaged, .Damaged, .Objects, 2)
 			}
+
 			for entry in leaf.entries[:leaf.count] {
 				if listed_count < len(listed) {
 					listed[listed_count] = entry
-					listed_count += 1
+					listed_count        += 1
 				}
 			}
 		}
 	}
+
 	return i64(listed_count), .Succeeded
 }
 
@@ -1949,11 +1997,13 @@ state_at :: proc "contextless" (store_index: int, object: ^Entry, generation: i6
 	if _, listed_outcome := versions_list(store_index, object, error); listed_outcome != .Succeeded {
 		return {}, listed_outcome
 	}
+
 	for entry in listed[:listed_count] {
 		if i64(entry.generation) == generation {
 			return {generation = entry.generation, size = entry.size, time = entry.time, date = entry.date, root = entry.root, data_check = entry.data_check}, .Succeeded
 		}
 	}
+
 	return {}, refuse(error, .Nothing_Has_That_Name, .Absent, .Versions, argument, generation)
 }
 
@@ -1976,15 +2026,17 @@ own_under :: proc "contextless" (child: Object_Child, level: int) -> u64 {
 		return 1
 	}
 	node := &object_nodes[level - 1]
-	if read_object_node({block = child.block, check = child.check}, node) != .Good {
+	if read_object_node({ block = child.block, check = child.check }, node) != .Good {
 		return 1
 	}
 	count: u64 = 1
+
 	for item in node.children {
 		// The level below reads into its own node: this one stays.
 		if item.block != 0 && item.block < opened.capacity && storage_mount.block_count(&opened, item.block) == 1 {
 			count += own_under(item, level - 1)
 		}
 	}
+
 	return count
 }

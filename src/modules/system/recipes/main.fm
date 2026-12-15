@@ -22,7 +22,7 @@ pr :: #import "modus:contract/plans_recipes"
 // plan budget row (one quarter of the machine's pages), and each build plans
 // its memory from what the grant holds at the call (c_build_plan,
 // recipes_core.guest_build_plan).
-MODULE_BUDGET :: system.Stated_Budget{processes = 4, threads = 4}
+MODULE_BUDGET :: system.Stated_Budget {processes = 4, threads = 4}
 
 // Status record returned by the status() export.
 Recipes_Status :: struct {
@@ -44,7 +44,7 @@ recipe_arena: system.Arena
 grow_recipes :: proc "contextless" (current: []recipes_core.Registered_Recipe, minimum: int) -> ([]recipes_core.Registered_Recipe, bool) {
 	if recipe_arena.memory == 0 {
 		// Reserve only addresses. The service budget pays for each committed page.
-		budget := system.budget_read() or { return nil, false }
+		budget      := system.budget_read() or { return nil, false }
 		recipe_arena = system.arena_create(system.arena_reservation_pages(budget.pages)) or { return nil, false }
 	}
 	return system.arena_grow(&recipe_arena, current, minimum)
@@ -60,8 +60,8 @@ staged_result: pr.Recipe_Build_Result
 staged_provenance: recipes_core.Local_Realisation_Slot
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -123,7 +123,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 	parsed := pr.recipes_ring_command_of_word(command.kind) or {
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(pr.Service_Ring_Status.Bad_Command),
 				tag    = command.tag,
 				values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind)),
@@ -136,20 +136,20 @@ handle_command :: proc "contextless" (command: ring.Record) {
 	case .None:
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(pr.Service_Ring_Status.Bad_Command),
 				tag    = command.tag,
 				values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind)),
 			},
 		)
 	case .Build_Recipe:
-		spec_offset := command.values[0]
-		mode_word := command.values[1]
+		spec_offset   := command.values[0]
+		mode_word     := command.values[1]
 		result_offset := command.values[2]
 		if !region_range_valid(spec_offset, size_of(pr.Recipe_Spec) + 4) || !region_range_valid(result_offset, size_of(pr.Recipe_Build_Result)) {
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(pr.Service_Ring_Status.Bad_Command),
 					tag    = command.tag,
 					values = errors.ring_fail(command.kind, .Out_Of_Range, .Bytes, 1, i64(spec_offset), i64(service_region_bytes)),
@@ -160,7 +160,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		mode := pr.build_mode_of_word(mode_word) or {
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(pr.Service_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(pr.Recipe_Refusal.Bad_Build_Mode), 0, 0, 0, 0, 0, 0},
@@ -173,7 +173,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		export_spec_ready()
 		available_bytes := min(service_region_bytes - spec_offset, u64(pr.RING_RECIPE_BYTES_MOST))
 		pr.ring_recipe_read(service_region_base[spec_offset:][:available_bytes], &copied_spec, &service_entry_names, &service_ring_names) or refusal {
-			ring.push(&service_ring.completions, ring.Record{kind = u32(pr.Service_Ring_Status.Refused), tag = command.tag, values = {u64(refusal), 0, 0, 0, 0, 0, 0}})
+			ring.push(&service_ring.completions, ring.Record {kind = u32(pr.Service_Ring_Status.Refused), tag = command.tag, values = {u64(refusal), 0, 0, 0, 0, 0, 0}})
 			return
 		}
 		// A recipe of the guest builder builds on the build thread, which
@@ -181,33 +181,33 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		if copied_spec.builder_source == .Object && copied_spec.builder_hash == pr.guest_builder_hash() && mode != .Cache_Only {
 			ring_recipe_hash, _ := pr.recipe_hash(&copied_spec)
 			if refusal := guest_build_queue(recipes_core.GUEST_QUEUE_RING_PRINCIPAL, ring_recipe_hash, mode, &copied_spec, command.tag, result_offset); refusal != .None {
-				ring.push(&service_ring.completions, ring.Record{kind = u32(pr.Service_Ring_Status.Refused), tag = command.tag, values = {u64(refusal), 0, 0, 0, 0, 0, 0}})
+				ring.push(&service_ring.completions, ring.Record {kind = u32(pr.Service_Ring_Status.Refused), tag = command.tag, values = {u64(refusal), 0, 0, 0, 0, 0, 0}})
 			}
 			return
 		}
 		staged_result = recipes_core.build_with_start(&service_state, &copied_spec, mode, &builder_start)
 		intrinsics.mem_copy_non_overlapping(rawptr(&service_region_base[result_offset]), &staged_result, size_of(pr.Recipe_Build_Result))
 		if staged_result.refusal == .Verify_Disagreement {
-			system.log_fact(.Warning, Realisation_Disagreement{disagreements = service_state.counters.verify_disagreements})
+			system.log_fact(.Warning, Realisation_Disagreement {disagreements = service_state.counters.verify_disagreements})
 		} else {
-			system.log_fact(.Info, Recipe_Build_Completed{outcome = u64(staged_result.outcome), refusal_code = u64(staged_result.refusal)})
+			system.log_fact(.Info, Recipe_Build_Completed {outcome = u64(staged_result.outcome), refusal_code = u64(staged_result.refusal)})
 		}
-		status_word := staged_result.refusal == .None ? u32(pr.Service_Ring_Status.Ok) : u32(pr.Service_Ring_Status.Refused)
+		status_word := staged_result.refusal == .None ?u32(pr.Service_Ring_Status.Ok): u32(pr.Service_Ring_Status.Refused)
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = status_word,
 				tag    = command.tag,
-				values = {u64(staged_result.outcome), u64(staged_result.refusal), staged_result.verified_reproducible ? 1 : 0, 0, 0, 0, 0},
+				values = {u64(staged_result.outcome), u64(staged_result.refusal), staged_result.verified_reproducible ?1: 0, 0, 0, 0, 0},
 			},
 		)
 	case .Query_Provenance:
 		hash_offset := command.values[0]
-		out_offset := command.values[1]
+		out_offset  := command.values[1]
 		if !region_range_valid(hash_offset, size_of(blake3.Hash)) || !region_range_valid(out_offset, size_of(recipes_core.Local_Realisation_Slot)) {
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(pr.Service_Ring_Status.Bad_Command),
 					tag    = command.tag,
 					values = errors.ring_fail(command.kind, .Out_Of_Range, .Bytes, 1, i64(hash_offset), i64(service_region_bytes)),
@@ -220,7 +220,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		slot := recipes_core.query_provenance(&service_state, rhash) or {
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(pr.Service_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(pr.Recipe_Refusal.Cache_Miss), 0, 0, 0, 0, 0, 0},
@@ -232,19 +232,19 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		intrinsics.mem_copy_non_overlapping(rawptr(&service_region_base[out_offset]), &staged_provenance, size_of(recipes_core.Local_Realisation_Slot))
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(pr.Service_Ring_Status.Ok),
 				tag    = command.tag,
-				values = {u64(slot.origin), slot.verified_reproducible ? 1 : 0, 0, 0, 0, 0, 0},
+				values = {u64(slot.origin), slot.verified_reproducible ?1: 0, 0, 0, 0, 0, 0},
 			},
 		)
 	case .Query_Counts:
 		counters := service_state.counters
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
-				kind   = u32(pr.Service_Ring_Status.Ok),
-				tag    = command.tag,
+			ring.Record {
+				kind = u32(pr.Service_Ring_Status.Ok),
+				tag  = command.tag,
 				values = {
 					counters.total_builds,
 					counters.cache_hits_local,
@@ -262,7 +262,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 // entry initializes the delegated recipes service ring and loops over build
 // and provenance commands until stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	export_service, export_ok := system.service_open(ctx)
 	has_delegated := false
 	if ctx.handles[pr.RECIPES_SERVICE_RING_SLOT] != 0 {
@@ -284,7 +284,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if map_status != .Succeeded {
 			fail("cannot map the recipes data region")
 		}
-		service_region_base = ([^]u8)(address)
+		service_region_base  = ([^]u8)(address)
 		service_region_bytes = pages * system.PAGE_SIZE
 	}
 
@@ -292,11 +292,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	recipes_core.state_init(&service_state, store_port)
 	// The retention rule of the store never removes an input of a
 	// registered recipe, nor what a guest build of the queue names.
-	service_registry.grow = grow_recipes
+	service_registry.grow  = grow_recipes
 	service_state.registry = &service_registry
-	guest_queue_keeper = {queue = &guest_queue, registry = &service_registry}
-	service_state.retention_keep = recipes_core.guest_queue_keeps
-	service_state.retention_keep_user = &guest_queue_keeper
+	guest_queue_keeper     = {queue = &guest_queue, registry = &service_registry}
+	service_state.retention_keep       = recipes_core.guest_queue_keeps
+	service_state.retention_keep_user  = &guest_queue_keeper
 	service_state.collect_before_evict = retention_collect_for_room
 	builder_start_init(ctx)
 	archive_root = ctx.handles[system.GRANT_ROOT]
@@ -305,7 +305,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if store_open {
 		retention_pass()
 	}
-	system.log_fact(.Info, Service_Ready{store = store_open ? 1 : 0})
+	system.log_fact(.Info, Service_Ready {store = store_open ?1: 0})
 
 	for {
 		wait := system.wait_begin()
@@ -319,11 +319,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		if has_delegated {
 			answered := false
+
 			for ring.count(&service_ring.completions) < ring.capacity(&service_ring.completions) {
 				command := system.receive(&service_ring.commands) or_break
 				handle_command(command)
 				answered = true
 			}
+
 			if answered {
 				system.wake_reader(&service_ring.completions)
 			}

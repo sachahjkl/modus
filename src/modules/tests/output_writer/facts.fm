@@ -33,7 +33,7 @@ Unended_Written :: struct {}
 // The probes case: each probe to two readers, a clean end, and Ended.
 @(log_fact = "output_writer: probes: {probes} probes to two readers, the second one after {probes_before_second}, a clean end, and Ended after it: as it must")
 Probes_Written :: struct {
-	probes:               u64,
+	probes: u64,
 	probes_before_second: u64,
 }
 

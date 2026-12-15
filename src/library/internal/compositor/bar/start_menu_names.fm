@@ -6,7 +6,7 @@
 // The modules of the start menu: the applications, then the tools, then
 // the demonstrations, each section in the order of the alphabet.
 @(rodata)
-names := string .[
+names := string.[
 	"assistant",
 	"code",
 	"doom",
@@ -73,7 +73,7 @@ names := string .[
 
 // The icon of each module of names, at the same index (icon_of).
 @(rodata)
-name_icons := Icon .[
+name_icons := Icon.[
 	.Window,
 	.Document,
 	.Window,

@@ -1,6 +1,5 @@
 #module collector_service
 
-
 // Log facts emitted by the freestanding collector service. Field names avoid
 // the reserved log table header names (number, time, process, level).
 

@@ -23,11 +23,11 @@ Sample_Mixed :: struct {
 // monitor.
 @(log_fact = "inspect: {sampled_process}: {mappings} mappings, {mapped_pages} mapped pages, {present_pages} with a frame, {threads} threads, {modules} modules; the kernel says {kernel_mapped_pages} mapped pages and {kernel_threads} threads")
 Process_Counts :: struct {
-	mappings:            u64,
-	mapped_pages:        u64,
-	present_pages:       u64,
-	threads:             u64,
-	modules:             u64,
+	mappings:      u64,
+	mapped_pages:  u64,
+	present_pages: u64,
+	threads:       u64,
+	modules:       u64,
 	kernel_mapped_pages: u64,
 	kernel_threads:      u64,
 	sampled_process:     value_kinds.Module_Name_Field,
@@ -64,7 +64,7 @@ Window_Ready :: struct {
 // the last frame.
 @(log_fact = "inspect: the interface: {records} records; 20 frames with {damage_rectangles} damage rectangles in all; the last frame: build {build_time}, difference {difference_time}, draw {draw_time}")
 Interface_Measured :: struct {
-	records:           u64,
+	records: u64,
 	damage_rectangles: u64,
 	build_time:        value_kinds.Time_In_Microseconds,
 	difference_time:   value_kinds.Time_In_Microseconds,
@@ -90,9 +90,9 @@ Stopped_On_Fault :: struct {
 // place as the window names it, a text view.
 @(log_fact = "inspect: {sampled_process}, the frame {frame} of the stack: {place}")
 Stack_Frame :: struct {
-	frame:           u64,
+	frame: u64,
 	sampled_process: value_kinds.Module_Name_Field,
-	place:           value_kinds.Text_View,
+	place: value_kinds.Text_View,
 }
 
 // The kernel hid values of the stop report.

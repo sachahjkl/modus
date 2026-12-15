@@ -7,7 +7,7 @@ _ft :: #import "std:testing"
 #import "modus:contract/wide_grants"
 
 @(private = "file")
-SHOW :: wide_grants.Screen_Show{flow_serial = 4, principal_id = 1, authorities = {.View_Screen, .Send_Input}, duration_ms = wide_grants.SCREEN_DURATION_UNTIL_LOCK, client_key_head = 0xAB}
+SHOW :: wide_grants.Screen_Show {flow_serial = 4, principal_id = 1, authorities = {.View_Screen, .Send_Input}, duration_ms = wide_grants.SCREEN_DURATION_UNTIL_LOCK, client_key_head = 0xAB}
 
 @(private = "file")
 mark_taken :: proc(display: ^Display, screen: ^Screen, values: [7]u64) -> bool {
@@ -36,7 +36,7 @@ the_lines_of_the_screen_keep_their_rules :: proc(t: ^testing.T) {
 	testing.expect(t, screen_line_on(&screen, LINE_FIRST_WINDOW))
 	testing.expect(t, !screen_line_on(&screen, LINE_FIRST_WINDOW + 1))
 	screen_toggle(&screen, int(Line_Kind.Send_Input))
-	testing.expect_value(t, screen.chosen, wide_grants.Wide_Authorities{.View_Screen})
+	testing.expect_value(t, screen.chosen, wide_grants.Wide_Authorities {.View_Screen})
 	screen_toggle(&screen, int(Line_Kind.Until_Lock))
 	testing.expect(t, !screen.until_lock)
 	screen_toggle(&screen, -1)
@@ -59,9 +59,9 @@ the_lines_of_the_screen_keep_their_rules :: proc(t: ^testing.T) {
 	screen_open(&screen, SHOW, {3, 4, 5, 6, 7})
 	testing.expect_value(t, screen.window_count, wide_grants.SCREEN_WINDOWS_MOST)
 	screen_toggle(&screen, int(Line_Kind.View_Screen))
-	testing.expect_value(t, screen.chosen, wide_grants.Wide_Authorities{})
+	testing.expect_value(t, screen.chosen, wide_grants.Wide_Authorities {})
 	screen_toggle(&screen, int(Line_Kind.Send_Input))
-	testing.expect_value(t, screen.chosen, wide_grants.Wide_Authorities{.View_Screen, .Send_Input})
+	testing.expect_value(t, screen.chosen, wide_grants.Wide_Authorities {.View_Screen, .Send_Input})
 	answer, _ = screen_answer(&screen, true)
 	testing.expect_value(t, answer.duration_ms, wide_grants.SCREEN_DURATION_ONE_HOUR)
 	screen_toggle(&screen, int(Line_Kind.Until_Lock))
@@ -121,9 +121,11 @@ the_input_of_a_viewer_stays_in_the_bound :: proc(t: ^testing.T) {
 	testing.expect_value(t, viewer_input_verdict(&display, .Window, 21), Verdict.Dropped_Counted)
 
 	testing.expect(t, mark_taken(&display, &screen, mark_of(SHOW.flow_serial, {.View_Screen, .Send_Input})))
+
 	for surface in (Surface.[.Overlay, .Bar, .Desktop]) {
 		testing.expect_value(t, viewer_input_verdict(&display, surface, 21), Verdict.Dropped_Counted)
 	}
+
 	testing.expect_value(t, viewer_input_verdict(&display, .Trusted, 21), Verdict.Dropped)
 	testing.expect_value(t, viewer_input_verdict(&display, .Window, 22), Verdict.Dropped_Counted)
 	testing.expect_value(t, viewer_input_verdict(&display, .Window, 0), Verdict.Dropped_Counted)
@@ -151,10 +153,10 @@ a_grant_starts_once_for_its_open_views :: proc(t: ^testing.T) {
 	started, ok := display_mark_take(&display, &screen, mark_of(4, {.View_Screen}))
 	testing.expect(t, ok && started)
 	display.target = {window = 3, keys = 5}
-	started, ok = display_mark_take(&display, &screen, mark_of(4, {.View_Screen}))
+	started, ok    = display_mark_take(&display, &screen, mark_of(4, {.View_Screen}))
 	testing.expect(t, ok && !started)
 	testing.expect_value(t, display.target.keys, u64(5))
-	other := wide_grants.mark_values({grant_serial = 10, principal_id = 1, authorities = {.View_Screen}, ends_at_ms = 5000, flow_serial = 4})
+	other      := wide_grants.mark_values({grant_serial = 10, principal_id = 1, authorities = {.View_Screen}, ends_at_ms = 5000, flow_serial = 4})
 	started, ok = display_mark_take(&display, &screen, other)
 	testing.expect(t, ok && started)
 	testing.expect_value(t, display.target.keys, u64(0))

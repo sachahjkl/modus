@@ -55,17 +55,17 @@ Tree_File_Lookup :: enum u8 {
 
 // Why an input bundle is refused at the border.
 Bundle_Refusal :: enum u8 {
-	None                = 0,
-	Too_Small           = 1,
-	Bad_Flags           = 4,
+	None      = 0,
+	Too_Small = 1,
+	Bad_Flags = 4,
 	Unknown_Entry_Kind  = 5,
 	Bad_Reserved        = 6,
 	Entry_Out_Of_Bounds = 7,
-	Bad_Path            = 8,
-	Buffer_Too_Small    = 9,
-	Unsorted_Entries    = 10,
-	Duplicate_Entry     = 11,
-	Bad_Object_Hash     = 12, // A node or a file whose bytes do not give its hash.
+	Bad_Path         = 8,
+	Buffer_Too_Small = 9,
+	Unsorted_Entries = 10,
+	Duplicate_Entry  = 11,
+	Bad_Object_Hash  = 12, // A node or a file whose bytes do not give its hash.
 }
 
 // One entry to encode into an input bundle.
@@ -87,14 +87,15 @@ declaration_path_valid :: proc "contextless" (path: string) -> bool {
 	if path[len(path) - len(".lex"):] != ".lex" {
 		return false
 	}
-	if !text_encoding.text_valid(transmute([]u8)path) {
+	if !text_encoding.text_valid(transmute([]u8) path) {
 		return false
 	}
 	if path[0] == '/' || path[len(path) - 1] == '/' {
 		return false
 	}
 	segment_start := 0
-	for index in 0 ..= len(path) {
+
+	for index in 0..=len(path) {
 		at_end := index == len(path)
 		if !at_end && path[index] == '\\' {
 			return false
@@ -107,12 +108,13 @@ declaration_path_valid :: proc "contextless" (path: string) -> bool {
 			segment_start = index + 1
 		}
 	}
+
 	return true
 }
 
 @(private)
 hash_compare :: proc "contextless" (a, b: blake3.Hash) -> int {
-	for i in 0 ..< blake3.HASH_SIZE {
+	for i in 0..<blake3.HASH_SIZE {
 		if a[i] < b[i] {
 			return -1
 		}
@@ -120,13 +122,15 @@ hash_compare :: proc "contextless" (a, b: blake3.Hash) -> int {
 			return 1
 		}
 	}
+
 	return 0
 }
 
 @(private)
 string_compare :: proc "contextless" (a, b: string) -> int {
 	n := min(len(a), len(b))
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		if a[i] < b[i] {
 			return -1
 		}
@@ -134,6 +138,7 @@ string_compare :: proc "contextless" (a, b: string) -> int {
 			return 1
 		}
 	}
+
 	if len(a) < len(b) {
 		return -1
 	}
@@ -149,10 +154,10 @@ string_compare :: proc "contextless" (a, b: string) -> int {
 bundle_slot_compare :: proc "contextless" (bytes: []u8, a_idx, b_idx: int) -> int {
 	a_off := BUNDLE_HEADER_BYTES + a_idx * BUNDLE_ENTRY_BYTES
 	b_off := BUNDLE_HEADER_BYTES + b_idx * BUNDLE_ENTRY_BYTES
-	ak := bytes[a_off]
-	bk := bytes[b_off]
+	ak    := bytes[a_off]
+	bk    := bytes[b_off]
 	if ak != bk {
-		return ak < bk ? -1 : 1
+		return ak < bk ? - 1: 1
 	}
 	if ak != u8(Bundle_Entry_Kind.File_Path) {
 		ah, bh: blake3.Hash
@@ -186,8 +191,9 @@ bundle_slot_swap :: proc "contextless" (bytes: []u8, a_idx, b_idx: int) {
 bundle_sort_slots :: proc "contextless" (bytes: []u8, count: int) {
 	sift_down :: proc "contextless" (bytes: []u8, start, end: int) {
 		root := start
+
 		for root * 2 + 1 < end {
-			child := root * 2 + 1
+			child    := root * 2 + 1
 			swap_idx := root
 			if bundle_slot_compare(bytes, swap_idx, child) < 0 {
 				swap_idx = child
@@ -202,9 +208,11 @@ bundle_sort_slots :: proc "contextless" (bytes: []u8, count: int) {
 			root = swap_idx
 		}
 	}
+
 	for start := count / 2 - 1; start >= 0; start -= 1 {
 		sift_down(bytes, start, count)
 	}
+
 	for end := count - 1; end > 0; end -= 1 {
 		bundle_slot_swap(bytes, 0, end)
 		sift_down(bytes, 0, end)
@@ -225,10 +233,11 @@ bundle_write :: proc "contextless" (
 		return 0, .Buffer_Too_Small
 	}
 	table_bytes := entry_count * u64(BUNDLE_ENTRY_BYTES)
-	total := u64(BUNDLE_HEADER_BYTES) + table_bytes
+	total       := u64(BUNDLE_HEADER_BYTES) + table_bytes
 	if total < u64(BUNDLE_HEADER_BYTES) || total > u64(len(destination)) {
 		return 0, .Buffer_Too_Small
 	}
+
 	for entry in entries {
 		switch entry.kind {
 		case .File_Path:
@@ -243,7 +252,7 @@ bundle_write :: proc "contextless" (
 			if len(entry.path) != 0 {
 				return 0, .Bad_Path
 			}
-			if !object_hash_holds(entry.kind, entry.hash, transmute([]u8)entry.content) {
+			if !object_hash_holds(entry.kind, entry.hash, transmute([]u8) entry.content) {
 				return 0, .Bad_Object_Hash
 			}
 		}
@@ -252,22 +261,26 @@ bundle_write :: proc "contextless" (
 		}
 		total += u64(len(entry.content))
 	}
+
 	if total > BUNDLE_BYTES_MOST {
 		return 0, .Buffer_Too_Small
 	}
 	table_end := int(u64(BUNDLE_HEADER_BYTES) + table_bytes)
+
 	for &b in destination[:table_end] {
 		b = 0
 	}
+
 	byte_order.write_u64_little_endian(destination, 0, 0)
 	byte_order.write_u32_little_endian(destination, 8, u32(len(entries)))
-	byte_order.write_u32_little_endian(destination, 12, has_here ? BUNDLE_FLAG_HAS_HERE : 0)
+	byte_order.write_u32_little_endian(destination, 12, has_here ?BUNDLE_FLAG_HAS_HERE: 0)
 	if has_here {
 		here := here_hash
 		copy(destination[16:48], here[:])
 	}
 	byte_order.write_u64_little_endian(destination, 48, hash_seed)
 	cursor := table_end
+
 	for entry, index in entries {
 		offset := BUNDLE_HEADER_BYTES + index * BUNDLE_ENTRY_BYTES
 		destination[offset] = u8(entry.kind)
@@ -288,9 +301,11 @@ bundle_write :: proc "contextless" (
 		byte_order.write_u32_little_endian(destination, offset + 12, content_offset)
 		byte_order.write_u32_little_endian(destination, offset + 16, u32(len(entry.content)))
 	}
+
 	if len(entries) > 1 {
 		bundle_sort_slots(destination[:cursor], len(entries))
-		for index in 1 ..< len(entries) {
+
+		for index in 1..<len(entries) {
 			if bundle_slot_compare(destination[:cursor], index - 1, index) == 0 {
 				return 0, .Duplicate_Entry
 			}
@@ -321,7 +336,7 @@ bundle_validate :: proc "contextless" (bytes: []u8) -> Bundle_Refusal {
 		return .Bad_Reserved
 	}
 	entry_count := byte_order.read_u32_little_endian(bytes, 8)
-	flags := byte_order.read_u32_little_endian(bytes, 12)
+	flags       := byte_order.read_u32_little_endian(bytes, 12)
 	if (flags & ~BUNDLE_FLAG_HAS_HERE) != 0 {
 		return .Bad_Flags
 	}
@@ -330,7 +345,8 @@ bundle_validate :: proc "contextless" (bytes: []u8) -> Bundle_Refusal {
 		return .Entry_Out_Of_Bounds
 	}
 	table_end := BUNDLE_HEADER_BYTES + int(entry_count) * BUNDLE_ENTRY_BYTES
-	for index in 0 ..< int(entry_count) {
+
+	for index in 0..<int(entry_count) {
 		offset := BUNDLE_HEADER_BYTES + index * BUNDLE_ENTRY_BYTES
 		kind := enum_word.member_of_word(Bundle_Entry_Kind, u64(bytes[offset])) or {
 			return .Unknown_Entry_Kind
@@ -338,8 +354,8 @@ bundle_validate :: proc "contextless" (bytes: []u8) -> Bundle_Refusal {
 		if bytes[offset + 1] != 0 || bytes[offset + 2] != 0 || bytes[offset + 3] != 0 || byte_order.read_u32_little_endian(bytes, offset + 52) != 0 {
 			return .Bad_Reserved
 		}
-		path_off := byte_order.read_u32_little_endian(bytes, offset + 4)
-		path_len := byte_order.read_u32_little_endian(bytes, offset + 8)
+		path_off    := byte_order.read_u32_little_endian(bytes, offset + 4)
+		path_len    := byte_order.read_u32_little_endian(bytes, offset + 8)
 		content_off := byte_order.read_u32_little_endian(bytes, offset + 12)
 		content_len := byte_order.read_u32_little_endian(bytes, offset + 16)
 		if !range_fits(content_off, content_len, table_end, len(bytes)) {
@@ -354,6 +370,7 @@ bundle_validate :: proc "contextless" (bytes: []u8) -> Bundle_Refusal {
 			if !declaration_path_valid(path) {
 				return .Bad_Path
 			}
+
 			// A file of the folder names no tree: its hash bytes are zero.
 			for value in bytes[offset + 20:offset + 52] {
 				if value != 0 {
@@ -381,6 +398,7 @@ bundle_validate :: proc "contextless" (bytes: []u8) -> Bundle_Refusal {
 			}
 		}
 	}
+
 	return .None
 }
 
@@ -418,10 +436,11 @@ bundle_lookup_path :: proc "contextless" (bytes: []u8, path: string) -> (content
 		return "", false
 	}
 	lo, hi := 0, int(entry_count)
+
 	for lo < hi {
-		mid := lo + (hi - lo) / 2
+		mid    := lo + (hi - lo) / 2
 		offset := BUNDLE_HEADER_BYTES + mid * BUNDLE_ENTRY_BYTES
-		kind := bytes[offset]
+		kind   := bytes[offset]
 		if kind != u8(Bundle_Entry_Kind.File_Path) {
 			// File_Path (1) precedes the objects.
 			hi = mid
@@ -446,6 +465,7 @@ bundle_lookup_path :: proc "contextless" (bytes: []u8, path: string) -> (content
 			return string(bytes[content_off:content_off + content_len]), true
 		}
 	}
+
 	return "", false
 }
 
@@ -475,12 +495,13 @@ bundle_lookup_object :: proc "contextless" (bytes: []u8, kind: Bundle_Entry_Kind
 		return nil, false
 	}
 	lo, hi := 0, int(entry_count)
+
 	for lo < hi {
-		mid := lo + (hi - lo) / 2
+		mid    := lo + (hi - lo) / 2
 		offset := BUNDLE_HEADER_BYTES + mid * BUNDLE_ENTRY_BYTES
 		order: int
 		if entry_kind := bytes[offset]; entry_kind != u8(kind) {
-			order = entry_kind < u8(kind) ? -1 : 1
+			order = entry_kind < u8(kind) ? - 1: 1
 		} else {
 			entry_hash: blake3.Hash
 			copy(entry_hash[:], bytes[offset + 20:offset + 52])
@@ -499,6 +520,7 @@ bundle_lookup_object :: proc "contextless" (bytes: []u8, kind: Bundle_Entry_Kind
 			return bytes[content_off:content_off + content_len], true
 		}
 	}
+
 	return nil, false
 }
 
@@ -516,19 +538,19 @@ Output_Status :: enum u8 {
 
 // Typed failure classification at the evaluation border.
 Failure_Kind :: enum u8 {
-	None                 = 0,
-	Parse_Error          = 1,
-	Cycle_Detected       = 2,
-	Step_Bound_Reached   = 3,
-	Depth_Bound_Reached  = 4,
-	Stack_Bound_Reached  = 5,
-	Effect_Refused       = 6,
-	Unknown_Name         = 7,
-	Unknown_Command      = 8,
-	Type_Error           = 9,
-	Field_Unknown        = 10,
-	Division_By_Zero     = 11,
-	Overflow             = 12,
+	None        = 0,
+	Parse_Error = 1,
+	Cycle_Detected      = 2,
+	Step_Bound_Reached  = 3,
+	Depth_Bound_Reached = 4,
+	Stack_Bound_Reached = 5,
+	Effect_Refused      = 6,
+	Unknown_Name        = 7,
+	Unknown_Command     = 8,
+	Type_Error       = 9,
+	Field_Unknown    = 10,
+	Division_By_Zero = 11,
+	Overflow         = 12,
 	Import_Path_Refused  = 13,
 	Import_Not_Found     = 14,
 	Pool_Exhausted       = 15,
@@ -536,15 +558,15 @@ Failure_Kind :: enum u8 {
 	Recipe_Refused       = 17, // The conversion of a recipe refused it: the detail is the words of its refusal (plans_recipes.recipe_refusal_words).
 	Assertion_Failed     = 18, // An assert(cond, msg, value) call evaluated cond to false.
 	No_Matching_Arm      = 19, // A match expression reached the end of its arms with no match.
-	Tree_Absent          = 20, // The evaluation reached a tree that its tree source does not hold: the detail is its hash.
-	Input_Not_Pinned     = 21, // An input source has no pin in the pins.lex of its lexicon: the detail is the input.
-	Pin_Not_Declared     = 22, // A pin of pins.lex names no input of its lexicon: the detail is the pin.
-	Input_Name_Reserved  = 23, // An input has the name of a name of the evaluation, or inputs: the detail is the name.
-	Output_Name_Reserved         = 24, // An output is named inputs, source or outputs: the detail is the name.
-	Outputs_Read                 = 25, // x.outputs of a lexicon: the value of a lexicon is its outputs, so x.<output> reads one.
+	Tree_Absent         = 20, // The evaluation reached a tree that its tree source does not hold: the detail is its hash.
+	Input_Not_Pinned    = 21, // An input source has no pin in the pins.lex of its lexicon: the detail is the input.
+	Pin_Not_Declared    = 22, // A pin of pins.lex names no input of its lexicon: the detail is the pin.
+	Input_Name_Reserved = 23, // An input has the name of a name of the evaluation, or inputs: the detail is the name.
+	Output_Name_Reserved = 24, // An output is named inputs, source or outputs: the detail is the name.
+	Outputs_Read         = 25, // x.outputs of a lexicon: the value of a lexicon is its outputs, so x.<output> reads one.
 	Input_Override_Not_Reference = 26, // with { inputs... } on a lexicon record made in the same evaluation rather than a declaration reference.
-	Archive_Absent               = 27, // The root node of a pinned archive input of the root lexicon is absent. The detail is the input name.
-	Git_Absent                   = 28, // The pinned Git root is absent. The detail names the forced input of the root lexicon.
+	Archive_Absent = 27, // The root node of a pinned archive input of the root lexicon is absent. The detail is the input name.
+	Git_Absent     = 28, // The pinned Git root is absent. The detail names the forced input of the root lexicon.
 }
 
 // Canonical value tags in the output buffer.
@@ -572,15 +594,15 @@ Value_Tag :: enum u8 {
 
 // Why an output buffer is refused by a reader.
 Output_Refusal :: enum u8 {
-	None                 = 0,
-	Too_Small            = 1,
+	None      = 0,
+	Too_Small = 1,
 	Unknown_Status       = 4,
 	Unknown_Failure_Kind = 5,
 	Bad_Reserved         = 6,
 	Unknown_Value_Tag    = 7,
-	Truncated            = 8,
-	Bad_Boolean          = 9,
-	Bad_Text             = 10,
+	Truncated   = 8,
+	Bad_Boolean = 9,
+	Bad_Text    = 10,
 	Depth_Limit_Exceeded = 11,
 	Unsorted_Record      = 12,
 	Trailing_Bytes       = 13,
@@ -604,7 +626,7 @@ Output_Writer :: struct {
 }
 
 output_writer_start :: proc "contextless" (buffer: []u8, header: Output_Header) -> (writer: Output_Writer) {
-	writer.buffer = buffer
+	writer.buffer  = buffer
 	writer.written = OUTPUT_HEADER_BYTES
 	if len(buffer) < OUTPUT_HEADER_BYTES {
 		writer.overflow = true
@@ -653,7 +675,7 @@ output_write_bytes :: proc "contextless" (writer: ^Output_Writer, bytes: []u8) {
 
 output_write_string :: proc "contextless" (writer: ^Output_Writer, text: string) {
 	output_write_u32(writer, u32(len(text)))
-	output_write_bytes(writer, transmute([]u8)text)
+	output_write_bytes(writer, transmute([]u8) text)
 }
 
 output_write_integer :: proc "contextless" (writer: ^Output_Writer, value: i64) {
@@ -674,7 +696,7 @@ output_write_integer_unit :: proc "contextless" (writer: ^Output_Writer, value: 
 
 output_write_boolean :: proc "contextless" (writer: ^Output_Writer, value: bool) {
 	output_write_u8(writer, u8(Value_Tag.Boolean))
-	output_write_u8(writer, value ? 1 : 0)
+	output_write_u8(writer, value ?1: 0)
 }
 
 output_write_text :: proc "contextless" (writer: ^Output_Writer, text: string) {
@@ -804,13 +826,13 @@ output_read_i64 :: proc "contextless" (reader: ^Output_Reader) -> (value: i64, r
 }
 
 output_read_integer_unit :: proc "contextless" (reader: ^Output_Reader) -> (value: i64, unit: value_kinds.Integer_Unit, refusal: Output_Refusal) {
-	kind_byte := output_read_u8(reader) or_return
-	unit_byte := output_read_u8(reader) or_return
+	kind_byte     := output_read_u8(reader) or_return
+	unit_byte     := output_read_u8(reader) or_return
 	kind, kind_ok := value_kinds.value_kind_of(kind_byte)
 	if !kind_ok || kind == .None {
 		return 0, {}, .Bad_Integer_Unit
 	}
-	u := value_kinds.Integer_Unit{kind = kind, unit = unit_byte}
+	u := value_kinds.Integer_Unit {kind = kind, unit = unit_byte}
 	if !value_kinds.integer_unit_valid(u) {
 		return 0, {}, .Bad_Integer_Unit
 	}
@@ -832,7 +854,7 @@ output_read_string :: proc "contextless" (reader: ^Output_Reader) -> (text: stri
 	if u64(length) > u64(len(reader.bytes) - reader.offset) {
 		return "", .Truncated
 	}
-	slice := reader.bytes[reader.offset:reader.offset + int(length)]
+	slice         := reader.bytes[reader.offset:reader.offset + int(length)]
 	reader.offset += int(length)
 	if !text_encoding.text_valid(slice) {
 		return "", .Bad_Text
@@ -958,12 +980,14 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 		if u64(right_count) > u64(len(reader.bytes) - reader.offset) / 4 {
 			return .Truncated
 		}
-		for _ in 0 ..< right_count {
+
+		for _ in 0..<right_count {
 			_, refusal = output_read_string(reader)
 			if refusal != .None {
 				return refusal
 			}
 		}
+
 		return .None
 	case .List:
 		count := output_read_u32(reader) or r {
@@ -973,11 +997,13 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 		if u64(count) > u64(len(reader.bytes) - reader.offset) {
 			return .Truncated
 		}
-		for _ in 0 ..< count {
+
+		for _ in 0..<count {
 			output_validate_value(reader, depth + 1) or err {
 				return err
 			}
 		}
+
 		return .None
 	case .Record:
 		count := output_read_u32(reader) or r {
@@ -988,8 +1014,9 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 			return .Truncated
 		}
 		previous_name := ""
-		has_previous := false
-		for _ in 0 ..< count {
+		has_previous  := false
+
+		for _ in 0..<count {
 			name := output_read_string(reader) or name_err {
 				return name_err
 			}
@@ -1001,6 +1028,7 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 				return err
 			}
 		}
+
 		return .None
 	case .Plan, .Lexicon:
 		return output_validate_value(reader, depth + 1)
@@ -1016,7 +1044,8 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 		if u64(count) > u64(len(reader.bytes) - reader.offset) / 5 {
 			return .Truncated
 		}
-		for _ in 0 ..< count {
+
+		for _ in 0..<count {
 			if _, path_refusal := output_read_string(reader); path_refusal != .None {
 				return path_refusal
 			}
@@ -1024,6 +1053,7 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 				return err
 			}
 		}
+
 		return .None
 	case .Described:
 		output_validate_value(reader, depth + 1) or err {
@@ -1038,8 +1068,9 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 			return .Truncated
 		}
 		previous_name := ""
-		has_previous := false
-		for _ in 0 ..< count {
+		has_previous  := false
+
+		for _ in 0..<count {
 			name := output_read_string(reader) or name_err {
 				return name_err
 			}
@@ -1048,6 +1079,7 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 			}
 			previous_name, has_previous = name, true
 		}
+
 		return .None
 	}
 	return .Unknown_Value_Tag

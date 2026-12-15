@@ -37,14 +37,14 @@ MODULE_BYTES_LIMIT :: 64 << 20
 
 // What a load reads (Load_Request.kind). Zero is refused at the border.
 Load_Kind :: enum u8 {
-	None               = 0,
+	None = 0,
 	// The module file of a disk process, from the store module_files, with
 	// the import scan, then Ready.
-	Module             = 1,
+	Module = 1,
 	// The script font set (modus:contract/font_outlines), from its store
 	// of the machine: one object, with no scan. The core ends the load
 	// after Module_Filled, once it checked the bytes, and keeps them.
-	Script_Fonts       = 2,
+	Script_Fonts = 2,
 	// The script font set (or its Script_Font_Pack_Manifest) fetched by its
 	// BLAKE3 hash from a configured QUIC object cache over UDP (pinned
 	// cache_server_key). The core checks the full BLAKE3 hash after loan end.
@@ -105,44 +105,44 @@ EVENT_REPORT_OFFSET :: 4096
 
 // A command of the core on the ring. Zero is refused at the border.
 Disk_Load_Command :: enum u32 {
-	None        = 0,
+	None = 0,
 	// A new load. values 0, 1 and 2: the storage service, the call ring and
 	// the call region of the connection, given through the ring. The
 	// Load_Request is at LOAD_REQUEST_OFFSET.
-	Load        = 1,
+	Load = 1,
 	// values 0: the memory lent for the file that Memory_Wanted named.
 	Memory_Lent = 2,
 	// The core took the last event: the load goes on.
-	Continue    = 3,
+	Continue = 3,
 	// The core ended the load: the service gives back what it holds for it
 	// (the lent memory and the storage connection), then sends Cancelled.
-	Cancel      = 4,
+	Cancel = 4,
 }
 
 // An event of the service on the ring: the kind of a completion with the
 // tag of the load. The Event_Report is at EVENT_REPORT_OFFSET.
 Disk_Load_Event :: enum u32 {
-	None              = 0,
+	None = 0,
 	// The service asks for memory for one file: place and byte_count, and
 	// file_name for a candidate.
-	Memory_Wanted     = 1,
+	Memory_Wanted = 1,
 	// The module file is whole in the lent memory.
-	Module_Filled     = 2,
+	Module_Filled = 2,
 	// The module imports hashes that the boot image does not hold: import_count.
-	Scan_Started      = 3,
+	Scan_Started = 3,
 	// The lent file of the scan has a wanted hash: hash, file_name and importer_name.
-	Import_Found      = 4,
+	Import_Found = 4,
 	// The lent file of the scan has no wanted hash.
 	Candidate_Dropped = 5,
 	// Start_From_Bytes: start.
-	Ready             = 6,
+	Ready = 6,
 	// The load ends: refusal, and the fields of its cause.
-	Refused           = 7,
+	Refused = 7,
 	// The service refused a command of the core.
-	Command_Refused   = 8,
+	Command_Refused = 8,
 	// The answer to Cancel: the service holds no memory of the load any
 	// more, and the core can end each loan with no fault in the service.
-	Cancelled         = 9,
+	Cancelled = 9,
 }
 
 // The file that a Memory_Wanted names.
@@ -154,45 +154,45 @@ File_Place :: enum u32 {
 
 // Why the service ended a load.
 Disk_Load_Refusal :: enum u32 {
-	None                      = 0,
-	Not_Mapped                = 1, // The call ring and the call region of the storage service do not map.
-	Call_Not_Taken            = 2,
-	Storage_Stopped           = 3,
-	No_Object                 = 4, // The store has no object with the nickname.
-	Read_Refused              = 5, // read_error, damaged, failed_value.
-	Answer_Not_Allowed        = 6,
-	Object_Empty              = 7,
-	Object_Too_Large          = 8, // byte_count.
-	No_Byte_At                = 9, // received_bytes, byte_count.
-	Too_Many_Bytes            = 10, // received_bytes (given), left_bytes.
+	None       = 0,
+	Not_Mapped = 1, // The call ring and the call region of the storage service do not map.
+	Call_Not_Taken  = 2,
+	Storage_Stopped = 3,
+	No_Object       = 4, // The store has no object with the nickname.
+	Read_Refused    = 5, // read_error, damaged, failed_value.
+	Answer_Not_Allowed = 6,
+	Object_Empty       = 7,
+	Object_Too_Large   = 8, // byte_count.
+	No_Byte_At         = 9, // received_bytes, byte_count.
+	Too_Many_Bytes     = 10, // received_bytes (given), left_bytes.
 	Import_Entry_Name_Outside = 11,
 	Import_Entry_Kind_Unknown = 12,
 	Import_No_Byte_At         = 13, // received_bytes, byte_count, file_name.
 	Import_Too_Many_Bytes     = 14, // received_bytes (given), left_bytes, file_name.
-	Import_Missing            = 15, // hash, scan_reads, entries_left_out, importer_name.
-	Import_Bounds             = 16,
-	Cache_Not_Configured      = 17, // The datagram endpoint did not open or has no cache grant.
-	Cache_Bad_Server_Key      = 18, // The object cache TLS handshake failed server key pinning.
-	Cache_Network_Failed      = 19, // The object cache handshake, stream, or network transfer failed or timed out.
-	Cache_Not_Found           = 20, // The object cache does not hold the requested BLAKE3 hash.
-	Cache_Bad_Response        = 21, // The object cache sent a malformed, truncated, or out-of-contract frame.
-	Cache_Hash_Mismatch       = 22, // A frame from the object cache failed Bao inclusion proof verification.
-	Store_Write_Failed        = 23, // Persisting the verified script font set to the local store failed.
+	Import_Missing       = 15, // hash, scan_reads, entries_left_out, importer_name.
+	Import_Bounds        = 16,
+	Cache_Not_Configured = 17, // The datagram endpoint did not open or has no cache grant.
+	Cache_Bad_Server_Key = 18, // The object cache TLS handshake failed server key pinning.
+	Cache_Network_Failed = 19, // The object cache handshake, stream, or network transfer failed or timed out.
+	Cache_Not_Found      = 20, // The object cache does not hold the requested BLAKE3 hash.
+	Cache_Bad_Response   = 21, // The object cache sent a malformed, truncated, or out-of-contract frame.
+	Cache_Hash_Mismatch  = 22, // A frame from the object cache failed Bao inclusion proof verification.
+	Store_Write_Failed   = 23, // Persisting the verified script font set to the local store failed.
 }
 
 // What the core asks the service to load. The core writes it before Load.
 Load_Request :: struct {
-	kind:                  u8, // A Load_Kind word.
-	principal:             u64,
-	module_hash:           blake3.Hash,
-	nickname:              [NICKNAME_CAPACITY]u8,
+	kind:        u8, // A Load_Kind word.
+	principal:   u64,
+	module_hash: blake3.Hash,
+	nickname:    [NICKNAME_CAPACITY]u8,
 	nickname_length:       u8,
 	storage_module:        [NICKNAME_CAPACITY]u8, // The module of the holder of Storage in the boot image: its file describes the exports.
 	storage_module_length: u8,
 	replacement_count:     u32,
-	replacements:          [LOAD_REPLACEMENT_CAPACITY]module.Replacement,
-	cache_server_key:      [32]u8, // Pinned Ed25519 public key of the QUIC object cache (Script_Fonts_Cache only).
-	store_byte_count:      u64, // Exact verified byte count to persist (Script_Fonts_Store only).
+	replacements:     [LOAD_REPLACEMENT_CAPACITY]module.Replacement,
+	cache_server_key: [32]u8, // Pinned Ed25519 public key of the QUIC object cache (Script_Fonts_Cache only).
+	store_byte_count: u64, // Exact verified byte count to persist (Script_Fonts_Store only).
 }
 
 // The request of a start from bytes: what the service read and kept. The
@@ -202,32 +202,32 @@ Start_From_Bytes_Request :: struct {
 	principal:         u64,
 	module_hash:       blake3.Hash,
 	module_byte_count: u64,
-	nickname:          [NICKNAME_CAPACITY]u8,
-	nickname_length:   u8,
-	import_count:      u32,
-	import_hashes:     [LOAD_IMPORT_CAPACITY]blake3.Hash, // The hash of each kept file, in the order of its Import_Found.
+	nickname:        [NICKNAME_CAPACITY]u8,
+	nickname_length: u8,
+	import_count:    u32,
+	import_hashes:   [LOAD_IMPORT_CAPACITY]blake3.Hash, // The hash of each kept file, in the order of its Import_Found.
 }
 
 // The fields of one event. Each event reads only the fields that its
 // comment names; the others are zero.
 Event_Report :: struct {
-	place:                u32, // A File_Place word.
-	refusal:              u32, // A Disk_Load_Refusal word.
-	byte_count:           u64,
-	received_bytes:       u64,
-	left_bytes:           u64,
-	import_count:         u64,
-	scan_reads:           u64,
-	entries_left_out:     u32, // 0 or 1.
-	damaged:              u32, // 0 or 1: the storage service named the object damaged.
-	failed_value:         i64, // The result of the refused read.
-	hash:                 blake3.Hash,
-	read_error:           errors.Error_Record,
-	file_name:            [LOAD_FILE_NAME_CAPACITY]u8,
+	place:      u32, // A File_Place word.
+	refusal:    u32, // A Disk_Load_Refusal word.
+	byte_count: u64,
+	received_bytes:   u64,
+	left_bytes:       u64,
+	import_count:     u64,
+	scan_reads:       u64,
+	entries_left_out: u32, // 0 or 1.
+	damaged:      u32, // 0 or 1: the storage service named the object damaged.
+	failed_value: i64, // The result of the refused read.
+	hash:         blake3.Hash,
+	read_error:   errors.Error_Record,
+	file_name:    [LOAD_FILE_NAME_CAPACITY]u8,
 	file_name_length:     u32,
 	importer_name_length: u32, // 0: the disk process itself imports the hash.
 	importer_name:        [LOAD_FILE_NAME_CAPACITY]u8,
-	start:                Start_From_Bytes_Request,
+	start: Start_From_Bytes_Request,
 }
 
 #assert(size_of(Load_Request) <= EVENT_REPORT_OFFSET)
@@ -245,9 +245,9 @@ Disk_Load_Step :: enum u8 {
 
 // Why start_from_bytes_check refused a Start_From_Bytes_Request.
 Start_From_Bytes_Refusal :: enum u8 {
-	None                    = 0,
-	Other_Principal         = 1,
-	Other_Nickname          = 2,
+	None = 0,
+	Other_Principal = 1,
+	Other_Nickname  = 2,
 	Trailing_Nickname_Bytes = 3,
 	Other_Module_Hash       = 4,
 	Other_Byte_Count        = 5,
@@ -291,11 +291,13 @@ packed_name :: proc "contextless" (bytes: ^[NICKNAME_CAPACITY]u8, length: u8) ->
 	if length == 0 || int(length) > NICKNAME_CAPACITY {
 		return "", false
 	}
-	for index in int(length) ..< NICKNAME_CAPACITY {
+
+	for index in int(length)..<NICKNAME_CAPACITY {
 		if bytes[index] != 0 {
 			return "", false
 		}
 	}
+
 	return string(bytes[:length]), true
 }
 
@@ -305,11 +307,13 @@ packed_empty :: proc "contextless" (bytes: ^[NICKNAME_CAPACITY]u8, length: u8) -
 	if length != 0 {
 		return false
 	}
+
 	for value in bytes {
 		if value != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -318,9 +322,9 @@ packed_empty :: proc "contextless" (bytes: ^[NICKNAME_CAPACITY]u8, length: u8) -
 // missing or unexpected storage module, cache key, store size, or more
 // replacements than the table holds.
 load_request_check :: proc "contextless" (request: ^Load_Request) -> (kind: Load_Kind, nickname: string, storage_module: string, ok: bool) {
-	kind = load_kind_of_word(request.kind) or_return
+	kind     = load_kind_of_word(request.kind) or_return
 	nickname = packed_name(&request.nickname, request.nickname_length) or_return
-	if request.module_hash == (blake3.Hash{}) || request.replacement_count > LOAD_REPLACEMENT_CAPACITY {
+	if request.module_hash == (blake3.Hash {}) || request.replacement_count > LOAD_REPLACEMENT_CAPACITY {
 		return .None, "", "", false
 	}
 	switch kind {
@@ -393,11 +397,13 @@ name_length_valid :: proc "contextless" (bytes: ^[LOAD_FILE_NAME_CAPACITY]u8, le
 	if length < least || length > LOAD_FILE_NAME_CAPACITY {
 		return false
 	}
-	for index in int(length) ..< LOAD_FILE_NAME_CAPACITY {
+
+	for index in int(length)..<LOAD_FILE_NAME_CAPACITY {
 		if bytes[index] != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -419,7 +425,7 @@ event_report_check :: proc "contextless" (kind: Load_Kind, step: Disk_Load_Step,
 		return false
 	case .Memory_Wanted:
 		place, known := enum_word.member_of_word(File_Place, u64(report.place))
-		limit := place == .Module ? load_bytes_limit(kind) : MODULE_BYTES_LIMIT
+		limit        := place == .Module ?load_bytes_limit(kind): MODULE_BYTES_LIMIT
 		if !known || report.byte_count == 0 || report.byte_count > limit {
 			return false
 		}
@@ -465,7 +471,7 @@ event_report_check :: proc "contextless" (kind: Load_Kind, step: Disk_Load_Step,
 		case .Import_No_Byte_At, .Import_Too_Many_Bytes:
 			return name_length_valid(&report.file_name, report.file_name_length, 1)
 		case .Import_Missing:
-			return report.hash != (blake3.Hash{}) && name_length_valid(&report.importer_name, report.importer_name_length, 0)
+			return report.hash != (blake3.Hash {}) && name_length_valid(&report.importer_name, report.importer_name_length, 0)
 		}
 		return true
 	case .Command_Refused:
@@ -502,15 +508,18 @@ start_from_bytes_check :: proc "contextless" (request: ^Start_From_Bytes_Request
 	if int(request.import_count) != len(kept_hashes) {
 		return .Other_Import_Count
 	}
+
 	for hash, index in kept_hashes {
 		if request.import_hashes[index] != hash {
 			return .Other_Import_Hash
 		}
 	}
-	for index in int(request.import_count) ..< LOAD_IMPORT_CAPACITY {
-		if request.import_hashes[index] != (blake3.Hash{}) {
+
+	for index in int(request.import_count)..<LOAD_IMPORT_CAPACITY {
+		if request.import_hashes[index] != (blake3.Hash {}) {
 			return .Other_Import_Hash
 		}
 	}
+
 	return .None
 }

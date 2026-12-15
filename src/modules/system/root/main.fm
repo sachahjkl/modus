@@ -175,26 +175,26 @@ COMPOSITOR_GRANT_GPU_PROCESS :: 12 // Optional gpu_device process handle (Read) 
 //   - wm         <-> session_bus (modus:contract/session_bus)
 //   - shell      <-> session_bus (modus:contract/session_bus)
 //   - shell      <-> wm          (modus:contract/wm_protocol)
-COMPOSITOR_GRANT_WM_RING  :: 6
+COMPOSITOR_GRANT_WM_RING :: 6
 COMPOSITOR_GRANT_BUS_RING :: 13
 
 BUS_GRANT_COMPOSITOR_RING :: 1
-BUS_GRANT_WM_RING         :: 2
-BUS_GRANT_SHELL_RING      :: 3
+BUS_GRANT_WM_RING :: 2
+BUS_GRANT_SHELL_RING :: 3
 
-WM_GRANT_COMPOSITOR_RING  :: 6
-WM_GRANT_SHELL_RING       :: 11
-WM_GRANT_BUS_RING         :: 13
+WM_GRANT_COMPOSITOR_RING :: 6
+WM_GRANT_SHELL_RING :: 11
+WM_GRANT_BUS_RING :: 13
 
-SHELL_GRANT_WM_RING       :: 6
-SHELL_GRANT_BUS_RING      :: 13
+SHELL_GRANT_WM_RING :: 6
+SHELL_GRANT_BUS_RING :: 13
 
 // Shared 4-plane desktop IPC ring memory objects allocated lazily on desktop boot.
-plane_wm_ring_memory:             system.Handle
-plane_shell_wm_ring_memory:       system.Handle
+plane_wm_ring_memory: system.Handle
+plane_shell_wm_ring_memory: system.Handle
 plane_bus_compositor_ring_memory: system.Handle
-plane_bus_wm_ring_memory:         system.Handle
-plane_bus_shell_ring_memory:      system.Handle
+plane_bus_wm_ring_memory: system.Handle
+plane_bus_shell_ring_memory: system.Handle
 
 // desktop_planes_rings_ensure allocates the 4-plane IPC rings once for the
 // desktop session so compositor, session_bus, wm, and shell share live rings
@@ -303,7 +303,7 @@ grant_for :: proc "contextless" (caller: ^Started, service: ^Started, serial: u3
 		return isolated.caller_grant_make(disk_store_limit(caller, service), caller.principal, false)
 	}
 	start_grant_set := &caller.start_grant_set
-	service_name := system.name_of(service.name[:])
+	service_name    := system.name_of(service.name[:])
 	acts := .Acts_For_Principal in start_grant_set.grants && .Acts_For_Principal not_in caller.revoked
 	// The amount has the meaning that its service gives it: the limit of
 	// the private store for the holder of Storage, and for the holder of
@@ -362,7 +362,7 @@ own_records_amount_of :: proc "contextless" (caller: ^Started) -> u64 {
 		return 0
 	}
 	amount := log_scope.own_records_amount(slot, serial) or {
-		system.log_fact(.Warning, Log_Scope_Refused{slot = u64(slot), serial = u64(serial), caller = module_name_field(system.name_of(caller.name[:]))})
+		system.log_fact(.Warning, Log_Scope_Refused {slot = u64(slot), serial = u64(serial), caller = module_name_field(system.name_of(caller.name[:]))})
 		return 0
 	}
 	return amount
@@ -372,7 +372,7 @@ own_records_amount_of :: proc "contextless" (caller: ^Started) -> u64 {
 // starts can write on the log. A process whose start grant set says so can also give
 // the log to the processes that it starts.
 log_grant :: proc "contextless" (start_grant_set: Start_Grant_Set) -> system.Grant {
-	rights := system.Rights{.Write}
+	rights := system.Rights {.Write}
 	if start_grant_set.log_gives {
 		rights += {.Give}
 	}
@@ -382,81 +382,81 @@ log_grant :: proc "contextless" (start_grant_set: Start_Grant_Set) -> system.Gra
 // A process that this service started.
 Started :: struct {
 	development_console: bool,
-	development: Development_Request,
-	development_parent: ^Started,
-	parent_lexicons: ^Connection,
-	parent_storage: ^Connection,
-	process:         system.Handle, // 0: the slot is free.
-	client:          system.Handle, // The ring of the process, as the compositor names it.
+	development:         Development_Request,
+	development_parent:  ^Started,
+	parent_lexicons:     ^Connection,
+	parent_storage:      ^Connection,
+	process: system.Handle, // 0: the slot is free.
+	client:  system.Handle, // The ring of the process, as the compositor names it.
 	// The generation of the Client_Add of the client, in its tag: a Stop of
 	// the compositor names the client by both, as the compositor gives the
 	// handle number of a removed client to the next one.
 	client_generation: u32,
 	requests:        ring.Ring, // The ring from the process to this service, if it has one.
 	requests_memory: system.Handle,
-	service:            ring.Ring, // The service ring of the process, if it is a service.
-	service_memory:     system.Handle,
+	service:         ring.Ring, // The service ring of the process, if it is a service.
+	service_memory:  system.Handle,
 	service_ring_ready: bool, // True once Handle_Give succeeded on service_memory (no startup retry after).
-	hash:            [32]u8, // The hash of the file of the process.
-	name:            system.Name,
+	hash: [32]u8, // The hash of the file of the process.
+	name: system.Name,
 	// The start grant set that this service gave the process when it started it: each
 	// rule after the start reads it here, in the state of the process that
 	// runs, and never in a table by the name of the process (the sender of
 	// a command, the debug access, the grant of a connection).
-	start_grant_set:            Start_Grant_Set,
+	start_grant_set: Start_Grant_Set,
 	granted:         system.Root_Grants, // What the process has from this service, of the grants that this service can revoke.
 	revoked:         system.Root_Grants,
-	writer:          ^Started, // A terminal: the process that writes in it. nil after that process stopped.
-	is_terminal:     bool,
-	driver:            ^Started, // The device service that serves this process. nil: none, or it stopped.
-	is_driver:          bool, // A device service: it has the device at `device`.
+	writer:      ^Started, // A terminal: the process that writes in it. nil after that process stopped.
+	is_terminal: bool,
+	driver:      ^Started, // The device service that serves this process. nil: none, or it stopped.
+	is_driver:   bool, // A device service: it has the device at `device`.
 	bus_master_active:  bool, // True while PCI Bus Master is on for this device service.
-	flr_capable:         bool, // True when the device supports PCIe Function-Level Reset.
-	iommu_covered:        bool, // True when an active hardware IOMMU unit covers this device.
-	iommu_group_id:       u32, // Hardware IOMMU group identifier from Device_Create(.Memory), 0 when none.
-	shared_iommu_group:   bool, // True when the device shares its hardware IOMMU group with another endpoint.
+	flr_capable:        bool, // True when the device supports PCIe Function-Level Reset.
+	iommu_covered:      bool, // True when an active hardware IOMMU unit covers this device.
+	iommu_group_id:     u32, // Hardware IOMMU group identifier from Device_Create(.Memory), 0 when none.
+	shared_iommu_group: bool, // True when the device shares its hardware IOMMU group with another endpoint.
 	shared_group_granted: bool, // True when an explicit Iommu_Group Device_Grant authorized shared trust for this group.
 	combined_group_owner: bool, // True when one boot-image service owns all endpoints behind a conventional bridge.
 	device_grant_serial:  u64, // Non-zero principal Device_Grant serial bound to this running device service.
-	device:              pci.Place,
-	bridge_group:    Bridge_Group, // A device behind a conventional bridge: the buses behind it, whose devices this service holds too (devices.odin). Zero: none.
-	queues:          system.Handle, // A block service: the memory of the queue of its device.
-	network:            ring.Ring, // The network service: the control ring from this service.
-	network_memory:     system.Handle,
-	network_ring_ready: bool, // True once Handle_Give succeeded on network_memory.
+	device:         pci.Place,
+	bridge_group:   Bridge_Group, // A device behind a conventional bridge: the buses behind it, whose devices this service holds too (devices.odin). Zero: none.
+	queues:         system.Handle, // A block service: the memory of the queue of its device.
+	network:        ring.Ring, // The network service: the control ring from this service.
+	network_memory: system.Handle,
+	network_ring_ready:  bool, // True once Handle_Give succeeded on network_memory.
 	network_outstanding: u32, // One reserved completion for each command.
-	endpoint:        system.Handle, // A process with an endpoint: its datagram ring, as the network service names it.
-	network_service: ^Started,
+	endpoint:         system.Handle, // A process with an endpoint: its datagram ring, as the network service names it.
+	network_service:  ^Started,
 	endpoint_add_tag: u32, // Nonzero until the network service answers a named Add.
-	endpoint_entry: u64, // Entry held for admission, separate from a debugger hold.
+	endpoint_entry:   u64, // Entry held for admission, separate from a debugger hold.
 	endpoint_deadline: u64,
 	// The principal whose session the process belongs to (docs/PRINCIPALS.md):
 	// 0, the machine, for the processes of the system and each process that a
 	// process of the machine starts; the named principal whose session runs
 	// for a process that the desktop starts.
-	principal:       u64,
+	principal: u64,
 	// The process that received the handle of this process with the right
 	// Debug (Root_Command.Debug): the debugger service. nil: none, or it
 	// stopped, or the grant was revoked.
-	debugger:        ^Started,
+	debugger: ^Started,
 	// A disk process: its name is a nickname, which no table by name of
 	// this service reads. Its grants are `start_grant_set`, from the disk grant table
 	// of its principal at its start, and its store is the store of the
 	// nickname (disk_processes.odin).
-	from_disk:       bool,
+	from_disk: bool,
 	// The caller of the debugger service for which this service gave that
 	// handle: the grant `debug` is a grant of this caller. nil with no
 	// debugger.
-	debug_for:       ^Started,
+	debug_for: ^Started,
 	// The row of the client table of the connection of debug_for that
 	// asked (Client_Grant.place): the clients of two principals are the
 	// one caller `remote`, and the debugging of one must not be ended or
 	// taken through the connection of the other. 0: a caller with no row.
-	debug_for_row:   int,
+	debug_for_row: int,
 	// A start holds this place while it builds the process, before the
 	// process runs: a start that the start runs (a service on demand) takes
 	// another place. release clears it with the place.
-	reserved:        bool,
+	reserved: bool,
 	// The start policy asked for this process: a failed start policy has
 	// it stopped before the rescue starts, and a start policy stops only
 	// such a process (start_policy.odin).
@@ -479,44 +479,44 @@ Started :: struct {
 	// The process that asked for the start of this one with Start: the
 	// rule of an end Started of a wiring (wirings.odin). nil: this service
 	// started it by itself, or the asker stopped.
-	asker:           ^Started,
+	asker: ^Started,
 	// Canonical kernel identity cached at start for Process_Stop_Notice
 	// and delegated services (src/md/api/root_service_split.md).
-	process_slot:    u64,
-	process_serial:  u64,
+	process_slot:   u64,
+	process_serial: u64,
 	// Slice of the module file of the process in the boot image, for the
 	// delegated wiring service's read-only boot image view.
-	module_offset:   u64,
-	module_size:     u64,
+	module_offset: u64,
+	module_size:   u64,
 	// A handle of the budget of the process with Read and Spend, for a
 	// process that can send Wire, so the core can carve its Spend-only
 	// child wiring budget (`wiring_budget`). Closed at stop.
-	budget:          system.Handle,
-	wiring_budget:   system.Handle,
+	budget:        system.Handle,
+	wiring_budget: system.Handle,
 	// The pages of the budget of the process at its start: a growth of the
 	// budgets of a screen of memory adds an extra budget within its share
 	// (screen_budgets.odin), and the check of its first state of work reads
 	// its peak against them (ready_command).
-	budget_pages:    u64,
+	budget_pages: u64,
 	// The floor of its start (start_floor_of); 0: a start that noted none.
-	floor_pages:     u64,
+	floor_pages: u64,
 	// True for Tier 1 system modules whose ready peak is enforced against floor_pages.
-	check_floor:     bool,
+	check_floor: bool,
 	// The ready ring of the process: open from its start to its first
 	// state of work or its stop (budgets.odin, ready_ring_serve).
-	ready:           system.Ready_Ring,
+	ready: system.Ready_Ring,
 	// The wiring ring of a process that declares record streams or asked
 	// for a list page: handed to the delegated `wiring` service, never
 	// mapped in the root core.
-	wiring_memory:   system.Handle,
+	wiring_memory: system.Handle,
 	// Read-only handle to an asker's list page so the core can prove and
 	// close lent handles on the asker's root ring.
-	list_memory:     system.Handle,
+	list_memory: system.Handle,
 	// Whether the delegated wiring service currently holds this process.
 	wiring_registered: bool,
 	// The entry address of a process that Debug_Start holds before its
 	// first instruction (debug_start.odin). 0: the process runs.
-	held_entry:      u64,
+	held_entry: u64,
 	// The process is the start of a replay (Start_Replay). Held, it stops
 	// at the end of its debugging in place of a run: with no Replay_Start
 	// its context is not the one of a history. Released, it keeps the mark
@@ -548,9 +548,9 @@ Connection :: struct {
 	// A connection of `remote` for one row of the client table: it acts
 	// for the principal of the row, and ends when the grant of the row
 	// ends (remote_clients.odin). place 0: none.
-	client:                 Client_Grant,
-	role_generation:        u64, // Supervision generation of service role at Connect time.
-	serial:                 u32, // Monotonic non-zero serial echoed on Disconnect and Client_Closed.
+	client: Client_Grant,
+	role_generation: u64, // Supervision generation of service role at Connect time.
+	serial: u32, // Monotonic non-zero serial echoed on Disconnect and Client_Closed.
 }
 
 connection_serial: u32
@@ -559,7 +559,7 @@ connection_serial_wrapped: bool
 connection_serial_next :: proc "contextless" () -> u32 {
 	for {
 		if connection_serial == max(u32) {
-			connection_serial = 0
+			connection_serial         = 0
 			connection_serial_wrapped = true
 		}
 		connection_serial += 1
@@ -568,16 +568,17 @@ connection_serial_next :: proc "contextless" () -> u32 {
 		// A parent connection can outlive a full cycle of ring tags.
 		// There are fewer live connections than nonzero tags.
 		taken := false
+
 		for &connection in connections {
 			if connection.caller != nil && connection.serial == connection_serial {
 				taken = true
 				break
 			}
 		}
+
 		if !taken do return connection_serial
 	}
 }
-
 
 // The blocks of the store of a line history. The file of a history has 8
 // blocks at most (line_editor.HISTORY_FILE_SIZE_LIMIT, 32 KiB): with the
@@ -591,7 +592,7 @@ HISTORY_STORE_LIMIT :: 24
 // service now: for the history store, its limit only.
 connection_grant :: proc "contextless" (connection: ^Connection) -> u64 {
 	if connection.history {
-		return isolated.caller_grant_make(.History in connection.caller.revoked ? 0 : HISTORY_STORE_LIMIT, connection.caller.principal, false)
+		return isolated.caller_grant_make(.History in connection.caller.revoked ?0: HISTORY_STORE_LIMIT, connection.caller.principal, false)
 	}
 	if connection.client.place != 0 {
 		return client_connection_grant(connection.caller, connection.client)
@@ -697,8 +698,8 @@ show :: proc "contextless" (text: string, state: bootscreen.State, step: bootscr
 		return
 	}
 	screen_data.message = text
-	screen_data.state = state
-	screen_data.step = step
+	screen_data.state   = state
+	screen_data.step    = step
 	collect.data(&screen_data, machine)
 	bootscreen.draw_screen(screen, &screen_data)
 }
@@ -726,18 +727,18 @@ shortage_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 	}
 	amounts := system.Budget_Amounts {
 		pages       = own.pages - SHORTAGE_KEEP,
-		processes    = 1,
+		processes   = 1,
 		threads     = 8,
 		processor   = own.processor,
 		log_records = LOG_RECORDS_OF_A_PROCESS,
 	}
 	process, status := system.process_start(image_file_checked("shortage"), "shortage", context_grants.grants, random.values_with_seed(&process_generator, values.values), amounts, nil, &prepared, load_source(), start_modules = start_modules)
 	if status != .Succeeded {
-		system.log_fact(.Info, Shortage_Start_Failed{status = status})
+		system.log_fact(.Info, Shortage_Start_Failed {status = status})
 		shortage_failed()
 	}
 	part_place_fill(slot, "shortage", process)
-	system.log_fact(.Info, Process_Started_With_Budget{started_process = module_name_field("shortage"), pages = value_kinds.Size_In_Pages(amounts.pages)})
+	system.log_fact(.Info, Process_Started_With_Budget {started_process = module_name_field("shortage"), pages = value_kinds.Size_In_Pages(amounts.pages)})
 	return .Succeeded
 }
 
@@ -752,6 +753,7 @@ part_place_take :: proc "contextless" () -> ^Started {
 			return &item
 		}
 	}
+
 	return nil
 }
 
@@ -762,13 +764,14 @@ part_place_fill :: proc "contextless" (slot: ^Started, name: string, process: sy
 	slot.process_slot, slot.process_serial, _ = system.process_place(process)
 	session_table_record_slot(slot)
 	slot.start_grant_set = start_grant_set_of(name)
-	slot.granted = {.Log}
+	slot.granted         = {.Log}
 	copy(slot.name[:len(slot.name) - 1], name)
+
 	for &item in system.image_entries(image) {
 		if system.name_of(item.name[:]) == name {
 			slot.hash = item.hash
 			slot.module_offset = item.offset
-			slot.module_size = item.size
+			slot.module_size   = item.size
 		}
 	}
 }
@@ -802,18 +805,18 @@ operation_fuzzing_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 	}
 	amounts := system.Budget_Amounts {
 		pages       = OPERATION_FUZZING_PAGES,
-		processes    = 16,
+		processes   = 16,
 		threads     = 32,
 		processor   = own.processor,
 		log_records = LOG_RECORDS_OF_A_PROCESS,
 	}
 	process, status := system.process_start(image_file_checked(OPERATION_FUZZING_NAME), OPERATION_FUZZING_NAME, context_grants.grants, random.values_with_seed(&process_generator, values.values), amounts, nil, &prepared, load_source(), start_modules = start_modules)
 	if status != .Succeeded {
-		system.log_fact(.Error, Operation_Fuzzing_Start_Failed{status = status})
+		system.log_fact(.Error, Operation_Fuzzing_Start_Failed {status = status})
 		return status
 	}
 	part_place_fill(slot, OPERATION_FUZZING_NAME, process)
-	system.log_fact(.Info, Process_Started_With_Budget{started_process = module_name_field(OPERATION_FUZZING_NAME), pages = value_kinds.Size_In_Pages(amounts.pages)})
+	system.log_fact(.Info, Process_Started_With_Budget {started_process = module_name_field(OPERATION_FUZZING_NAME), pages = value_kinds.Size_In_Pages(amounts.pages)})
 	return .Succeeded
 }
 
@@ -821,8 +824,9 @@ operation_fuzzing_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 // did not start. The machine has nothing else to run: this service waits
 // whatever Machine_Stop gives, so the test ends on the stop code or on its
 // hang bound, and never on a start that went on after a refusal.
-shortage_failed :: proc "contextless" () -> ! {
+shortage_failed :: proc "contextless" () -> !{
 	system.call(.Machine_Stop, u64(machine), 1)
+
 	for {
 		system.sleep(max(u64))
 	}
@@ -832,9 +836,10 @@ shortage_failed :: proc "contextless" () -> ! {
 // the seed and the pages that every process reads. The machine does not
 // stop: the boot display stays, with the failure, until the machine is
 // stopped from outside.
-fail :: proc "contextless" (text: string, status: call_outcome.Call_Outcome) -> ! {
-	system.log_fact(.Error, Root_Failed{status = status, failure = text_field(text, 136)})
+fail :: proc "contextless" (text: string, status: call_outcome.Call_Outcome) -> !{
+	system.log_fact(.Error, Root_Failed {status = status, failure = text_field(text, 136)})
 	failure_show(text, status)
+
 	for {
 		system.sleep(max(u64))
 	}
@@ -852,6 +857,7 @@ failure_show :: proc "contextless" (text: string, status: call_outcome.Call_Outc
 				first_stop_ask_record(&item)
 			}
 		}
+
 		system.process_stop(display_holder) // The screen returns to this service.
 		// The compositor could leave the page 1 on the screen; the boot
 		// display is on the page 0, the framebuffer of the firmware.
@@ -869,6 +875,7 @@ failure_show :: proc "contextless" (text: string, status: call_outcome.Call_Outc
 				system.process_stop(item.process)
 			}
 		}
+
 		screen_given_to_renderer = false
 	}
 	message.count = 0
@@ -877,7 +884,7 @@ failure_show :: proc "contextless" (text: string, status: call_outcome.Call_Outc
 	bootscreen.put(&message, ": status ")
 	bootscreen.put_number(&message, u64(status))
 	show(string(message.bytes[:message.count]), .Failed, screen_data.step)
-	system.log_fact(.Info, Failure_Shown{})
+	system.log_fact(.Info, Failure_Shown {})
 }
 
 // The random generator of the root service: its seed comes from the
@@ -949,7 +956,7 @@ entropy_report: random.Entropy_Report
 // each pass, `reap` frees what this service held for the processes that
 // stopped. The root service never returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	machine = ctx.handles[op.ROOT_MACHINE]
 	// The default holders of each role, before anything resolves a role.
 	role_holders_start()
@@ -959,7 +966,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The kernel refuses a stop code that the host cannot receive whole,
 	// with its error record, and changes nothing: the line after the two
 	// calls says that the machine runs on.
-	refused_codes := [2]u64{op.MACHINE_STOP_CODE_MOST + 1, max(u64)}
+	refused_codes := [2]u64 {op.MACHINE_STOP_CODE_MOST + 1, max(u64)}
+
 	for code in refused_codes {
 		refusal: errors.Error_Record
 		_, refused := system.call_with_error(&refusal, .Machine_Stop, u64(machine), code)
@@ -967,7 +975,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			fail("Machine_Stop did not refuse a code past one byte with its error record", refused)
 		}
 	}
-	system.log_fact(.Info, Machine_Stop_Codes_Refused{first_code = refused_codes[0], second_code = refused_codes[1], code_limit = u64(op.MACHINE_STOP_CODE_MOST)})
+
+	system.log_fact(.Info, Machine_Stop_Codes_Refused {first_code = refused_codes[0], second_code = refused_codes[1], code_limit = u64(op.MACHINE_STOP_CODE_MOST)})
 	// The screen first: a failure of the check below stays on it.
 	screen_at_the_start := boot_display_take(ctx)
 	// The boot image against the system description, before any process
@@ -1034,6 +1043,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// on machines without a data disk (src/md/features/objects_by_hash.md).
 	_ = storage_start()
 	start_policy_begin()
+
 	for {
 		root_loop_pass()
 	}
@@ -1054,7 +1064,7 @@ input_memory: system.Handle
 // before a compositor runs fills a ring that no compositor reads.
 screen_rings_create :: proc "contextless" (ctx: ^system.Context) {
 	root_screen_values = {ctx.values[op.ROOT_VALUE_WIDTH], ctx.values[op.ROOT_VALUE_HEIGHT], ctx.values[op.ROOT_VALUE_PIXELS_PER_LINE], ctx.values[op.ROOT_VALUE_FORMAT]}
-	root_framebuffer = ctx.handles[op.ROOT_FRAMEBUFFER]
+	root_framebuffer   = ctx.handles[op.ROOT_FRAMEBUFFER]
 	status: call_outcome.Call_Outcome
 	input_memory, _, status = system.ring_create()
 	if status == .Succeeded {
@@ -1068,7 +1078,7 @@ screen_rings_create :: proc "contextless" (ctx: ^system.Context) {
 // boot_image_take maps the boot image and the debug image, and writes the
 // first line of this service.
 boot_image_take :: proc "contextless" (ctx: ^system.Context) {
-	image_memory = ctx.handles[op.ROOT_BOOT_IMAGE]
+	image_memory     = ctx.handles[op.ROOT_BOOT_IMAGE]
 	address, status := system.memory_map(image_memory, {})
 	if status != .Succeeded {
 		fail("cannot map the boot image", status)
@@ -1079,7 +1089,7 @@ boot_image_take :: proc "contextless" (ctx: ^system.Context) {
 	if size_status != .Succeeded {
 		fail("cannot read the size of the boot image", size_status)
 	}
-	system.log_fact(.Info, Root_Ready{image_modules = u64(len(system.image_entries(image)))})
+	system.log_fact(.Info, Root_Ready {image_modules = u64(len(system.image_entries(image)))})
 	debug_image_take(ctx)
 }
 
@@ -1098,7 +1108,7 @@ boot_display_take :: proc "contextless" (ctx: ^system.Context) -> (present: bool
 		height = int(ctx.values[op.ROOT_VALUE_HEIGHT]),
 		stride = int(ctx.values[op.ROOT_VALUE_PIXELS_PER_LINE]),
 	}
-	screen_data.image = image
+	screen_data.image     = image
 	screen_data.red_first = ctx.values[op.ROOT_VALUE_FORMAT] == u64(info.Pixel_Format.Red_Green_Blue_X)
 	return true
 }
@@ -1114,7 +1124,7 @@ random_seed_make :: proc "contextless" () {
 		fail("the random seed of the system is 32 zero bytes: no process can get a seed", .Argument_Refused)
 	}
 	report := &entropy_report
-	system.log_fact(.Info, Random_Seed_Made{rdseed_good = u64(report.rdseed_good), rdseed_refused = u64(report.rdseed_refused), rdrand_good = u64(report.rdrand_good), rdrand_refused = u64(report.rdrand_refused), jitter_samples = u64(report.jitter_samples), jitter_distinct = u64(report.jitter_distinct), strength = text_field(op.seed_strength_names[report.strength], 32), rdseed_presence = text_field(report.rdseed_present ? "present" : "absent", 8), rdrand_presence = text_field(report.rdrand_present ? "present" : "absent", 8)})
+	system.log_fact(.Info, Random_Seed_Made {rdseed_good = u64(report.rdseed_good), rdseed_refused = u64(report.rdseed_refused), rdrand_good = u64(report.rdrand_good), rdrand_refused = u64(report.rdrand_refused), jitter_samples = u64(report.jitter_samples), jitter_distinct = u64(report.jitter_distinct), strength = text_field(op.seed_strength_names[report.strength], 32), rdseed_presence = text_field(report.rdseed_present ?"present": "absent", 8), rdrand_presence = text_field(report.rdrand_present ?"present": "absent", 8)})
 }
 
 // replacement_table_create makes the replacement table of the machine,
@@ -1156,7 +1166,8 @@ input_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 			}
 		}
 	}
-	device_requests := [3][3]u64{{u64(op.Device_Kind.Ports), 0x60, 5}, {u64(op.Device_Kind.Interrupt), 1, 0}, {u64(op.Device_Kind.Interrupt), 12, 0}}
+	device_requests := [3][3]u64 {{u64(op.Device_Kind.Ports), 0x60, 5}, {u64(op.Device_Kind.Interrupt), 1, 0}, {u64(op.Device_Kind.Interrupt), 12, 0}}
+
 	for request, index in device_requests {
 		results, device_status := system.call(.Device_Create, u64(machine), request[0], request[1], request[2])
 		if device_status != .Succeeded {
@@ -1164,6 +1175,7 @@ input_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 		}
 		devices[index] = system.Handle(results[0])
 	}
+
 	context_grants: system.Context_Grants
 	system.grant_put(&context_grants, input_context.GRANT_RING, {input_memory, {.Read, .Write}})
 	system.grant_put(&context_grants, input_context.GRANT_PORTS, {devices[0], {}})
@@ -1177,14 +1189,14 @@ input_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 	// starts with the PS/2 controller only.
 	tablet: Armed_Device
 	tablet_armed := false
-	tablet_place := pci.Place{device = pci.TABLET_DEVICE}
+	tablet_place := pci.Place {device = pci.TABLET_DEVICE}
 	if identity, found := classified_identity_at(tablet_place, .Input_Device); found {
 		arm_status: call_outcome.Call_Outcome
 		tablet, arm_status = device_arm(tablet_place, identity, INPUT_TABLET_LAYOUT, &context_grants)
 		if arm_status == .Succeeded {
 			tablet_armed = true
 		} else {
-			system.log_fact(.Warning, Input_Tablet_Arm_Failed{status = arm_status})
+			system.log_fact(.Warning, Input_Tablet_Arm_Failed {status = arm_status})
 		}
 	}
 	defer device_arm_handles_close(&tablet)
@@ -1220,7 +1232,7 @@ input_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 	if status != .Succeeded {
 		fresh_bytes_forget(slot)
 		device_arm_undo(&tablet)
-		system.log_fact(.Warning, Input_Start_Failed{status = status})
+		system.log_fact(.Warning, Input_Start_Failed {status = status})
 		return status
 	}
 	part_place_fill(slot, input_name, process)
@@ -1243,9 +1255,9 @@ screen_absence_note :: proc "contextless" () {
 	}
 	screen_absent = true
 	if no_screen_at_the_start {
-		system.log_fact(.Warning, No_Screen{})
+		system.log_fact(.Warning, No_Screen {})
 	} else {
-		system.log_fact(.Warning, Compositor_Stopped{})
+		system.log_fact(.Warning, Compositor_Stopped {})
 	}
 }
 
@@ -1285,7 +1297,7 @@ display_holder_start :: proc "contextless" (screen_of_memory: [2]u32 = {}) -> ca
 	}
 	new_control_memory, new_control, status := system.ring_create()
 	if status != .Succeeded {
-		system.log_fact(.Warning, Compositor_Control_Ring_Failed{status = status})
+		system.log_fact(.Warning, Compositor_Control_Ring_Failed {status = status})
 		return status
 	}
 	if control_memory != 0 {
@@ -1330,7 +1342,7 @@ display_holder_start :: proc "contextless" (screen_of_memory: [2]u32 = {}) -> ca
 		system.grant_put(&context_grants, COMPOSITOR_GRANT_BUS_RING, {plane_bus_compositor_ring_memory, {.Read, .Write}})
 	}
 	display_picker_grants_put(&context_grants) // powerbox_picker.odin
-	display_name := role_holder_name(.Display)
+	display_name    := role_holder_name(.Display)
 	start_grant_set := start_grant_set_of(role_policy.grant_row_name_of_module(&role_holder_names, display_name))
 	system.grant_put(&context_grants, op.CONTEXT_LOG, log_grant(start_grant_set))
 	root_plan_read() // plan_values.odin
@@ -1360,6 +1372,7 @@ display_holder_start :: proc "contextless" (screen_of_memory: [2]u32 = {}) -> ca
 	// values page.
 	mappings: [9]system.Mapping
 	mapping_count := 0
+
 	for &item in system.image_entries(image) {
 		if system.name_of(item.name[:]) == display_name && item.offset % system.PAGE_SIZE == 0 && item.offset <= u64(len(image)) && item.size <= u64(len(image)) - item.offset {
 			file_mapping := image_entry_mapping(&item, isolated.FILE_ADDRESS) or {
@@ -1368,18 +1381,19 @@ display_holder_start :: proc "contextless" (screen_of_memory: [2]u32 = {}) -> ca
 			}
 			served.service_memory, served.service, status = system.ring_create()
 			if status != .Succeeded {
-				system.log_fact(.Warning, Compositor_Service_Ring_Failed{status = status})
+				system.log_fact(.Warning, Compositor_Service_Ring_Failed {status = status})
 				served^ = {}
 				return status
 			}
 			system.grant_put(&context_grants, system.GRANT_SERVICE, {served.service_memory, {.Read, .Write}})
 			system.value_put(&values, COMPOSITOR_VALUE_FILE_ADDRESS, isolated.FILE_ADDRESS)
 			system.value_put(&values, COMPOSITOR_VALUE_FILE_SIZE, item.size)
-			mappings[0] = file_mapping
+			mappings[0]   = file_mapping
 			mapping_count = 1
-			served.hash = item.hash
+			served.hash   = item.hash
 		}
 	}
+
 	text_settings_give(mappings[:], &mapping_count, &values, .Machine)
 	date_page_give(mappings[:], &mapping_count, &values)
 	fresh_bytes_page_give(served, mappings[:], &mapping_count, &values)
@@ -1405,31 +1419,33 @@ display_holder_start :: proc "contextless" (screen_of_memory: [2]u32 = {}) -> ca
 	display_holder, status = system.process_start(image_file_checked(display_name), display_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), display_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &display_holder_load_error, wiring = &display_wiring, ready = &served.ready, start_modules = start_modules)
 	if status != .Succeeded {
 		if display_holder_load_error.stage != u32(module.Load_Stage.None) {
-			system.log_fact(.Error, Compositor_Load_Refused{})
+			system.log_fact(.Error, Compositor_Load_Refused {})
 			load_error_log(.Error, &display_holder_load_error)
 		}
-		system.log_fact(.Warning, Compositor_Start_Failed{status = status})
+		system.log_fact(.Warning, Compositor_Start_Failed {status = status})
 		display_holder = 0
 		display_holder_place_free(served)
 		return status
 	}
 	desktop_of_memory = memory
 	if memory {
-		system.log_fact(.Info, Compositor_On_Screen_Of_Memory{width = u64(screen_of_memory_size[0]), height = u64(screen_of_memory_size[1])})
+		system.log_fact(.Info, Compositor_On_Screen_Of_Memory {width = u64(screen_of_memory_size[0]), height = u64(screen_of_memory_size[1])})
 	}
 	served.process = display_holder
 	served.process_slot, served.process_serial, _ = system.process_place(display_holder)
 	session_table_record_slot(served)
 	start_budget_note(served, display_budget)
 	served.start_grant_set = start_grant_set
-	served.wiring_memory = display_wiring.wiring_memory
+	served.wiring_memory   = display_wiring.wiring_memory
 	copy(served.name[:len(served.name) - 1], display_name)
+
 	for &item in system.image_entries(image) {
 		if system.name_of(item.name[:]) == display_name {
 			served.module_offset = item.offset
-			served.module_size = item.size
+			served.module_size   = item.size
 		}
 	}
+
 	if wiring_process != nil {
 		wiring_register_process(served)
 	}
@@ -1451,13 +1467,14 @@ display_role_store_give :: proc "contextless" (served: ^Started, display_name: s
 	open_refusal: [7]u64
 	_, storage_service, ring_memory, region_memory, opened := connection_open(served, role_holder_name(.Storage), &open_refusal, u32(root_ring.Root_Command.Connect))
 	if opened != .Succeeded {
-		system.log_fact(.Warning, Display_Role_Store_Not_Given{outcome = opened})
+		system.log_fact(.Warning, Display_Role_Store_Not_Given {outcome = opened})
 		return
 	}
+
 	for &item in system.image_entries(image) {
 		if is_role_holder(system.name_of(item.name[:]), .Storage) && item.offset % system.PAGE_SIZE == 0 && item.offset <= u64(len(image)) && item.size <= u64(len(image)) - item.offset && mapping_count^ < len(mappings) {
 			mapping := image_entry_mapping(&item, storage.FILE_ADDRESS) or {
-				system.log_fact(.Warning, Display_Role_Store_Not_Given{outcome = .Argument_Refused})
+				system.log_fact(.Warning, Display_Role_Store_Not_Given {outcome = .Argument_Refused})
 				return
 			}
 			mappings[mapping_count^] = mapping
@@ -1465,6 +1482,7 @@ display_role_store_give :: proc "contextless" (served: ^Started, display_name: s
 			system.value_put(values, COMPOSITOR_VALUE_STORAGE_FILE_SIZE, item.size)
 		}
 	}
+
 	system.grant_put(context_grants, system.GRANT_STORAGE_RING, {ring_memory, {.Read, .Write}})
 	system.grant_put(context_grants, system.GRANT_STORAGE_REGION, {region_memory, {.Read, .Write}})
 	system.grant_put(context_grants, system.GRANT_STORAGE_SERVICE, {storage_service.process, {.Read}})
@@ -1485,6 +1503,7 @@ display_holder_place_free :: proc "contextless" (served: ^Started) {
 // on the page 0 of the framebuffer of the firmware, is on the screen again.
 display_holder_end :: proc "contextless" () {
 	display_holder = 0
+
 	// Each window ring was a handle in the table of that compositor, and
 	// died with it: a later Client_Remove for one would name a handle of
 	// the next compositor. This clears the window of each disk process too,
@@ -1492,6 +1511,7 @@ display_holder_end :: proc "contextless" () {
 	for &item in started {
 		item.client = 0
 	}
+
 	if display_registers_address != nil {
 		bochs_display.page_show(display_registers_address, 0, display_screen_height)
 	}
@@ -1516,6 +1536,7 @@ display_holder_restart_request :: proc "contextless" () -> bool {
 		return false
 	}
 	surviving_window := false
+
 	for &item in started {
 		if item.process != 0 && item.process != display_holder && item.client != 0 && !item.stop_asked_by_root_service {
 			if item.principal == principals.MACHINE && system.name_of(item.name[:]) != "unlock" {
@@ -1524,19 +1545,22 @@ display_holder_restart_request :: proc "contextless" () -> bool {
 			}
 		}
 	}
+
 	if surviving_window {
-		_ = system.send(&control.commands, ring.Record{kind = u32(display.Control.Session_Reset)})
+		_ = system.send(&control.commands, ring.Record {kind = u32(display.Control.Session_Reset)})
 		return false
 	}
+
 	for &item in started {
 		if item.process == display_holder {
 			display_holder_restart_due = true
-			display_holder_restart_screen_of_memory = desktop_of_memory ? screen_of_memory_size : {}
-			item.stop_asked_by_root_service = true
+			display_holder_restart_screen_of_memory = desktop_of_memory ?screen_of_memory_size: {}
+			item.stop_asked_by_root_service         = true
 			started_process_stop(&item)
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -1565,6 +1589,7 @@ root_loop_pass :: proc "contextless" () {
 	wait := system.wait_begin(&root_wait_set)
 	control_ring_serve()
 	screen_budgets_drain() // screen_budgets.odin
+
 	for &item in started {
 		if item.process != 0 && item.requests.head != nil {
 			root_ring_serve(&item)
@@ -1573,6 +1598,7 @@ root_loop_pass :: proc "contextless" () {
 			ready_ring_serve(&item) // budgets.odin
 		}
 	}
+
 	// Before reap: an entropy service that answered and stopped still has
 	// its answers in the ring.
 	entropy_answers(&wait)
@@ -1613,6 +1639,7 @@ root_loop_pass :: proc "contextless" () {
 	// Wiring can start a client and its network service during this pass.
 	endpoint_deadline := network_answers(&wait)
 	system.wait_records(&wait, &control.completions)
+
 	for &item in started {
 		if item.process != 0 && item.requests.head != nil {
 			if ring.full(&item.requests.completions) {
@@ -1625,6 +1652,7 @@ root_loop_pass :: proc "contextless" () {
 			system.wait_records(&wait, &item.ready.mapped.commands)
 		}
 	}
+
 	// The count of wait_words.odin keeps each list in the wait.
 	root_wait_full_tell(&wait)
 	// A load from the disk and a call for the disk grant table have a
@@ -1641,7 +1669,7 @@ root_loop_pass :: proc "contextless" () {
 control_ring_serve :: proc "contextless" () {
 	for record in root_receive(&control.completions, "the compositor") {
 		control_word := enum_word.member_of_word(display.Control, u64(record.kind)) or {
-			system.log_fact(.Warning, Compositor_Record_Unknown{record_kind = u64(record.kind)})
+			system.log_fact(.Warning, Compositor_Record_Unknown {record_kind = u64(record.kind)})
 			continue
 		}
 		switch control_word {
@@ -1649,7 +1677,7 @@ control_ring_serve :: proc "contextless" () {
 			settings_appearance_next_start() // text_settings.odin
 		case .Keyboard_Layout_Set:
 			if record.tag != settings.seat_generation_of(settings_layout_page) || !settings_keyboard_layout_from_control(record.values) {
-				system.log_fact(.Warning, Compositor_Record_Not_Taken{record_kind = u64(record.kind)})
+				system.log_fact(.Warning, Compositor_Record_Not_Taken {record_kind = u64(record.kind)})
 			}
 		case .Screen_Budget_Release:
 			screen_budget_release(.Compositor, record.values[0], role_holder_name(.Display)) // screen_budgets.odin
@@ -1660,12 +1688,12 @@ control_ring_serve :: proc "contextless" () {
 		case .None, .Client_Add, .Client_Remove, .Palette_Provider_Add, .Palette_Provider_Remove, .Client_Started, .Settings_Raise, .Screen_Budget_Give, .Wide_Grant_Screen_Show, .Wide_Grant_Mark, .Session_Reset, .Memory_Pressure:
 			// This service sends these to the compositor, and takes none
 			// from it.
-			system.log_fact(.Warning, Compositor_Record_Not_Taken{record_kind = u64(record.kind)})
+			system.log_fact(.Warning, Compositor_Record_Not_Taken {record_kind = u64(record.kind)})
 		case .Start:
 			// The desktop starts a process in the session that runs; values[5..6] must be 0.
 			// For Settings, values[4] optionally carries a settings.Open_Category deep-link.
 			if record.values[5] != 0 || record.values[6] != 0 {
-				system.log_fact(.Warning, Compositor_Record_Not_Taken{record_kind = u64(record.kind)})
+				system.log_fact(.Warning, Compositor_Record_Not_Taken {record_kind = u64(record.kind)})
 				continue
 			}
 			name := system.name_unpack({record.values[0], record.values[1], record.values[2], record.values[3]})
@@ -1674,7 +1702,7 @@ control_ring_serve :: proc "contextless" () {
 			if resolved, has_holder := role_target_resolve_strict(system.name_of(name[:])); has_holder && is_role_holder(resolved, .Settings) {
 				if record.values[4] != 0 {
 					if record.values[4] > u64(settings.Open_Category.System) {
-						system.log_fact(.Warning, Compositor_Record_Not_Taken{record_kind = u64(record.kind)})
+						system.log_fact(.Warning, Compositor_Record_Not_Taken {record_kind = u64(record.kind)})
 						continue
 					}
 					settings_request_open_category(settings.Open_Category(record.values[4]))
@@ -1682,20 +1710,20 @@ control_ring_serve :: proc "contextless" () {
 				settings_window_start(desktop_principal()) // text_settings.odin: waits for a pass that runs
 			} else {
 				if record.values[4] != 0 {
-					system.log_fact(.Warning, Compositor_Record_Not_Taken{record_kind = u64(record.kind)})
+					system.log_fact(.Warning, Compositor_Record_Not_Taken {record_kind = u64(record.kind)})
 					continue
 				}
 				// The desktop reads no completion: a start that the rule of
 				// a module that runs once refuses writes its line here.
 				desktop_refusal: [7]u64
 				desktop_outcome := start(system.name_of(name[:]), desktop_principal(), refusal = &desktop_refusal)
-				desktop_record := errors.completion_record(desktop_refusal)
+				desktop_record  := errors.completion_record(desktop_refusal)
 				refused_process := module_name_field(system.name_of(name[:]))
 				switch {
 				case desktop_outcome == .Name_Already_Taken && desktop_record.unit == i64(errors.Unit.Processes) && desktop_record.value == module.PROCESSES_RUNS_RECORD_VALUE:
-					system.log_fact(.Info, Desktop_Start_Refused_Runs_Once{refused_process = refused_process})
+					system.log_fact(.Info, Desktop_Start_Refused_Runs_Once {refused_process = refused_process})
 				case desktop_outcome == .Callee_Busy && desktop_record.unit == i64(errors.Unit.Processes) && desktop_record.value == module.PROCESSES_STOPS_RECORD_VALUE:
-					system.log_fact(.Info, Desktop_Start_Refused_Once_Stops{refused_process = refused_process})
+					system.log_fact(.Info, Desktop_Start_Refused_Once_Stops {refused_process = refused_process})
 				}
 			}
 		case .Stop:
@@ -1735,7 +1763,7 @@ budget_pages_lowest: u64 = max(u64)
 
 budget_pages_note :: proc "contextless" () {
 	if own, status := system.budget_read(); status == .Succeeded {
-		budget_pages_now = own.pages
+		budget_pages_now    = own.pages
 		budget_pages_lowest = min(budget_pages_lowest, own.pages)
 	}
 }
@@ -1745,17 +1773,17 @@ budget_pages_note :: proc "contextless" () {
 // of principal 1 \"alice\"".
 started_log :: proc "contextless" (name: string, principal: u64, with_terminal: bool) {
 	budget_pages_note()
-	started_process := module_name_field(name)
+	started_process   := module_name_field(name)
 	machine_principal := principal == principals.MACHINE
 	switch {
 	case machine_principal && !with_terminal:
-		system.log_fact(.Info, Process_Started{started_process = started_process})
+		system.log_fact(.Info, Process_Started {started_process = started_process})
 	case machine_principal && with_terminal:
-		system.log_fact(.Info, Process_Started_With_Terminal{started_process = started_process})
+		system.log_fact(.Info, Process_Started_With_Terminal {started_process = started_process})
 	case !with_terminal:
-		system.log_fact(.Info, Process_Started_In_Session{started_process = started_process, principal = principal, principal_name = text_field(principal_name(principal), 24)})
+		system.log_fact(.Info, Process_Started_In_Session {started_process = started_process, principal = principal, principal_name = text_field(principal_name(principal), 24)})
 	case:
-		system.log_fact(.Info, Process_Started_With_Terminal_In_Session{started_process = started_process, principal = principal, principal_name = text_field(principal_name(principal), 24)})
+		system.log_fact(.Info, Process_Started_With_Terminal_In_Session {started_process = started_process, principal = principal, principal_name = text_field(principal_name(principal), 24)})
 	}
 }
 
@@ -1767,6 +1795,7 @@ find :: proc "contextless" (name: string) -> ^Started {
 			return &item
 		}
 	}
+
 	return nil
 }
 
@@ -1779,6 +1808,7 @@ find_for_principal :: proc "contextless" (name: string, principal: u64) -> ^Star
 			return &item
 		}
 	}
+
 	return nil
 }
 
@@ -1843,11 +1873,13 @@ grants_held :: proc "contextless" (item: ^Started) -> bit_set[Grant] {
 // compositor sends to it.
 debug_refusing_grant :: proc "contextless" (caller: ^Started, target: ^Started) -> (grant: Grant, refuses: bool) {
 	held := grants_held(caller)
+
 	for candidate in Grant {
 		if candidate in target.start_grant_set.grants && (candidate in GRANTS_OF_ONE_PROCESS || candidate not_in held) {
 			return candidate, true
 		}
 	}
+
 	return .Root_Ring, false
 }
 
@@ -1885,7 +1917,7 @@ debug_refusing_grant :: proc "contextless" (caller: ^Started, target: ^Started) 
 // machine by its rights, the boot image, the debug image, the replacement
 // table, the settings page, the date page, the records of the log, the
 // commands of the root ring.
-GRANTS_OF_ONE_PROCESS :: bit_set[Grant]{.Serve, .Terminal, .Store, .History_Store, .Data_Disk, .Scratch_Disk, .Network_Device, .Sound_Device, .Network, .Connect, .Principals, .Tpm, .Debugger, .System_Part, .Versions_Erase, .Remote_Clients, .Start_Policy, .Screen_Capture, .Plans, .Read_Only_Trees}
+GRANTS_OF_ONE_PROCESS :: bit_set[Grant] {.Serve, .Terminal, .Store, .History_Store, .Data_Disk, .Scratch_Disk, .Network_Device, .Sound_Device, .Network, .Connect, .Principals, .Tpm, .Debugger, .System_Part, .Versions_Erase, .Remote_Clients, .Start_Policy, .Screen_Capture, .Plans, .Read_Only_Trees}
 
 // debug gives the debugger service the handle of the process with a name,
 // with the right Debug and no other, on behalf of one of its callers:
@@ -1934,17 +1966,19 @@ debug :: proc "contextless" (holder: ^Started, name: string, connection_ring: u6
 	if end {
 		ended: u64
 		found := false
+
 		for &item in started {
 			if item.process != 0 && !item.is_terminal && system.name_of(item.name[:]) == name && item.debugger == holder && item.debug_for == caller && item.debug_for_row == caller_row {
 				ended += debug_end(&item)
-				found = true
+				found  = true
 			}
 		}
+
 		if !found {
 			return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Debugged_Processes, 1)
 		}
 		values[0] = ended
-		system.log_fact(.Info, Debugging_Ended{debugger = module_name_field(system.name_of(holder.name[:])), target = module_name_field(name), caller = module_name_field(system.name_of(caller.name[:]))})
+		system.log_fact(.Info, Debugging_Ended {debugger = module_name_field(system.name_of(holder.name[:])), target = module_name_field(name), caller = module_name_field(system.name_of(caller.name[:]))})
 		return .Succeeded
 	}
 	// The grants of the caller first: a caller with no grant learns
@@ -1966,7 +2000,7 @@ debug :: proc "contextless" (holder: ^Started, name: string, connection_ring: u6
 		return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Acts_For_Principal, 1)
 	}
 	if grant, refuses := debug_refusing_grant(caller, target); refuses {
-		system.log_fact(.Info, Debug_Access_Refused{caller = module_name_field(system.name_of(caller.name[:])), target = module_name_field(name), grant = text_field(start_grant.GRANT_NAMES[grant], 24)})
+		system.log_fact(.Info, Debug_Access_Refused {caller = module_name_field(system.name_of(caller.name[:])), target = module_name_field(name), grant = text_field(start_grant.GRANT_NAMES[grant], 24)})
 		return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Debug_Access, 1, 0, 0, 1 + i64(grant))
 	}
 	// One debugger for one process: the kernel has the same rule. The place
@@ -2011,7 +2045,8 @@ debuggable :: proc "contextless" (holder: ^Started, command: [7]u64, values: ^[7
 	if place >= u64(len(started)) {
 		return .Succeeded
 	}
-	for index in int(place) ..< len(started) {
+
+	for index in int(place)..<len(started) {
 		target := &started[index]
 		// The checks of debug, past the name: find skips a free place and a
 		// terminal.
@@ -2036,6 +2071,7 @@ debuggable :: proc "contextless" (holder: ^Started, command: [7]u64, values: ^[7
 		values^ = {packed[0], packed[1], packed[2], packed[3], u64(index) + 1, 0, 0}
 		return .Succeeded
 	}
+
 	return .Succeeded
 }
 
@@ -2050,9 +2086,10 @@ debug_caller_of :: proc "contextless" (holder: ^Started, connection_ring: u64) -
 		if connection.caller != nil && connection.service == holder && !connection.history && u64(connection.ring) == connection_ring {
 			caller = connection.caller
 			caller_principal = connection_principal(&connection)
-			caller_row = connection.client.place
+			caller_row       = connection.client.place
 		}
 	}
+
 	return caller, caller_principal, caller_row
 }
 
@@ -2065,13 +2102,13 @@ debug_give :: proc "contextless" (holder: ^Started, caller: ^Started, caller_pri
 	if status != .Succeeded {
 		return kernel_refused(values, kind, status)
 	}
-	target.debugger = holder
-	target.debug_for = caller
+	target.debugger      = holder
+	target.debug_for     = caller
 	target.debug_for_row = caller_row
-	caller.granted += {.Debug}
-	hash := transmute([4]u64)target.hash
+	caller.granted      += {.Debug}
+	hash   := transmute([4]u64) target.hash
 	values^ = {u64(given), hash[0], hash[1], hash[2], hash[3], target.principal, 0}
-	system.log_fact(.Info, Debug_Right_Given{debugger = module_name_field(system.name_of(holder.name[:])), target = module_name_field(name), caller = module_name_field(system.name_of(caller.name[:])), principal = caller_principal})
+	system.log_fact(.Info, Debug_Right_Given {debugger = module_name_field(system.name_of(holder.name[:])), target = module_name_field(name), caller = module_name_field(system.name_of(caller.name[:])), principal = caller_principal})
 	return .Succeeded
 }
 
@@ -2103,11 +2140,13 @@ debug_end :: proc "contextless" (target: ^Started) -> (count: u64) {
 	if caller == nil {
 		return count
 	}
+
 	for &other in started {
 		if other.process != 0 && other.debug_for == caller {
 			return count
 		}
 	}
+
 	caller.granted -= {.Debug}
 	return count
 }
@@ -2121,7 +2160,7 @@ debug_end :: proc "contextless" (target: ^Started) -> (count: u64) {
 revoke :: proc "contextless" (caller: ^Started, tag: u32, name: string, grant: u64, values: ^[7]u64) -> (outcome: call_outcome.Call_Outcome, held: bool) {
 	outcome, held = revoke_grant(caller, tag, name, grant, values)
 	if outcome == .Succeeded && !held {
-		target := grants_manage_only(caller) ? find_for_principal(name, caller.principal) : find(name)
+		target := grants_manage_only(caller) ?find_for_principal(name, caller.principal): find(name)
 		if target != nil {
 			debug_check_again(target)
 		}
@@ -2144,7 +2183,7 @@ debug_check_again :: proc "contextless" (caller: ^Started) {
 		_, refuses := debug_refusing_grant(caller, &other)
 		if refuses || .Acts_For_Principal not_in grants_held(caller) {
 			debug_end(&other)
-			system.log_fact(.Info, Debugging_Ended_After_Revocation{target = module_name_field(system.name_of(other.name[:])), caller = module_name_field(system.name_of(caller.name[:]))})
+			system.log_fact(.Info, Debugging_Ended_After_Revocation {target = module_name_field(system.name_of(other.name[:])), caller = module_name_field(system.name_of(caller.name[:]))})
 		}
 	}
 }
@@ -2153,7 +2192,7 @@ debug_check_again :: proc "contextless" (caller: ^Started) {
 // process.
 revoke_grant :: proc "contextless" (caller: ^Started, tag: u32, name: string, grant: u64, values: ^[7]u64) -> (outcome: call_outcome.Call_Outcome, held: bool) {
 	kind := u32(root_ring.Root_Command.Revoke)
-	item := grants_manage_only(caller) ? find_for_principal(name, caller.principal) : find(name)
+	item := grants_manage_only(caller) ?find_for_principal(name, caller.principal): find(name)
 	if item == nil {
 		return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Processes, 1), false
 	}
@@ -2176,6 +2215,7 @@ revoke_grant :: proc "contextless" (caller: ^Started, tag: u32, name: string, gr
 			return root_ring.refuse(values, .Callee_Busy, kind, .Busy, .Requests), false
 		}
 		count: u64
+
 		for &connection in connections {
 			if !revoked_connection(&connection, item, .Store) {
 				continue
@@ -2184,14 +2224,15 @@ revoke_grant :: proc "contextless" (caller: ^Started, tag: u32, name: string, gr
 			// is a right over the store; the principal and the flag to act for
 			// it stay.
 			kept := grant_for(item, connection.service) &~ (isolated.CALLER_AMOUNT_MASK | isolated.CALLER_ERASES_VERSIONS)
-			if system.send(&connection.service.service.commands, ring.Record{kind = u32(isolated.Service_Command.Grant), tag = connection.serial, values = {0 = u64(connection.ring), 6 = kept}}) {
+			if system.send(&connection.service.service.commands, ring.Record { kind = u32(isolated.Service_Command.Grant), tag = connection.serial, values = { 0 = u64(connection.ring), 6 = kept } }) {
 				count += 1
 			}
 		}
+
 		item.granted -= {which}
 		item.revoked += {which}
-		values[0] = count
-		system.log_fact(.Info, Grant_Revoked_Connections{holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), connections = count})
+		values[0]     = count
+		system.log_fact(.Info, Grant_Revoked_Connections {holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), connections = count})
 		return .Succeeded, false
 	case .Acts_For_Principal:
 		// The grant is data of each service that the process is connected
@@ -2206,22 +2247,24 @@ revoke_grant :: proc "contextless" (caller: ^Started, tag: u32, name: string, gr
 		// service is the one writer of a service ring, so the room cannot
 		// shrink between the check and the sends.
 		if service := grant_room_short(item, .All); service != nil {
-			system.log_fact(.Warning, Acts_For_Principal_Revocation_Refused{holder = module_name_field(name), service = module_name_field(system.name_of(service.name[:]))})
+			system.log_fact(.Warning, Acts_For_Principal_Revocation_Refused {holder = module_name_field(name), service = module_name_field(system.name_of(service.name[:]))})
 			return root_ring.refuse(values, .Callee_Busy, kind, .Busy, .Requests), false
 		}
 		item.granted -= {which}
 		item.revoked += {which}
 		count: u64
+
 		for &connection in connections {
 			if connection.caller != item {
 				continue
 			}
-			if system.send(&connection.service.service.commands, ring.Record{kind = u32(isolated.Service_Command.Grant), tag = connection.serial, values = {0 = u64(connection.ring), 6 = connection_grant(&connection)}}) {
+			if system.send(&connection.service.service.commands, ring.Record { kind = u32(isolated.Service_Command.Grant), tag = connection.serial, values = { 0 = u64(connection.ring), 6 = connection_grant(&connection) } }) {
 				count += 1
 			}
 		}
+
 		values[0] = count
-		system.log_fact(.Info, Grant_Revoked_Connections{holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), connections = count})
+		system.log_fact(.Info, Grant_Revoked_Connections {holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), connections = count})
 		return .Succeeded, false
 	case .History:
 		// The store of the history is data of the storage service, as the
@@ -2234,16 +2277,18 @@ revoke_grant :: proc "contextless" (caller: ^Started, tag: u32, name: string, gr
 		item.granted -= {which}
 		item.revoked += {which}
 		count: u64
+
 		for &connection in connections {
 			if !revoked_connection(&connection, item, .History) {
 				continue
 			}
-			if system.send(&connection.service.service.commands, ring.Record{kind = u32(isolated.Service_Command.Grant), tag = connection.serial, values = {0 = u64(connection.ring), 6 = isolated.caller_grant_make(0, item.principal, false)}}) {
+			if system.send(&connection.service.service.commands, ring.Record { kind = u32(isolated.Service_Command.Grant), tag = connection.serial, values = { 0 = u64(connection.ring), 6 = isolated.caller_grant_make(0, item.principal, false) } }) {
 				count += 1
 			}
 		}
+
 		values[0] = count
-		system.log_fact(.Info, Grant_Revoked_Connections{holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), connections = count})
+		system.log_fact(.Info, Grant_Revoked_Connections {holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), connections = count})
 		return .Succeeded, false
 	case .Network:
 		// The endpoint is data of the network service, as a store is data of
@@ -2253,33 +2298,35 @@ revoke_grant :: proc "contextless" (caller: ^Started, tag: u32, name: string, gr
 		}
 		item.granted -= {which}
 		item.revoked += {which}
-		values[0] = count
-		system.log_fact(.Info, Grant_Revoked_Endpoints{holder = module_name_field(name), endpoints = count})
+		values[0]     = count
+		system.log_fact(.Info, Grant_Revoked_Endpoints {holder = module_name_field(name), endpoints = count})
 		return .Succeeded, false
 	case .Debug:
 		// One handle for each process that the command Debug named for
 		// this caller: each one ends in the debugger service, and the
 		// kernel ends the debugging of that process with its last handle.
 		count: u64
+
 		for &other in started {
 			if other.process == 0 || other.debug_for != item {
 				continue
 			}
 			count += debug_end(&other)
 		}
+
 		item.granted -= {which}
 		item.revoked += {which}
-		values[0] = count
-		system.log_fact(.Info, Grant_Revoked_Holdings{holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), holdings = count})
+		values[0]     = count
+		system.log_fact(.Info, Grant_Revoked_Holdings {holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), holdings = count})
 		return .Succeeded, false
 	case .Palette:
 		// The table and the ring end in the process, and the compositor
 		// unmaps its side: the palette keeps the modules and the windows.
-		count := palette_provider_end(item, true)
+		count        := palette_provider_end(item, true)
 		item.granted -= {which}
 		item.revoked += {which}
-		values[0] = count
-		system.log_fact(.Info, Grant_Revoked_Holdings{holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), holdings = count})
+		values[0]     = count
+		system.log_fact(.Info, Grant_Revoked_Holdings {holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), holdings = count})
 		return .Succeeded, false
 	case .Wirings:
 		// Each wiring that the process asked for ends with the end word
@@ -2302,8 +2349,8 @@ revoke_grant :: proc "contextless" (caller: ^Started, tag: u32, name: string, gr
 	}
 	item.granted -= {which}
 	item.revoked += {which}
-	values[0] = count
-	system.log_fact(.Info, Grant_Revoked_Holdings{holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), holdings = count})
+	values[0]     = count
+	system.log_fact(.Info, Grant_Revoked_Holdings {holder = module_name_field(name), grant = text_field(system.root_grant_names[which], 24), holdings = count})
 	return .Succeeded, false
 }
 
@@ -2327,6 +2374,7 @@ give_through_service_ring :: proc "contextless" (target_process, ring_memory, ha
 		return 0, status
 	}
 	deadline := system.time() + SERVICE_RING_STARTUP_GRACE_MS
+
 	for system.time() < deadline {
 		if target_process != 0 {
 			if state, _, _ := system.process_state(target_process); state == .Stopped || state == .None {
@@ -2343,6 +2391,7 @@ give_through_service_ring :: proc "contextless" (target_process, ring_memory, ha
 			return 0, status
 		}
 	}
+
 	return 0, status
 }
 
@@ -2401,10 +2450,10 @@ palette_provide :: proc "contextless" (caller: ^Started, values: ^[7]u64) -> cal
 		return kernel_refused(values, kind, status)
 	}
 	palette_provider = caller
-	caller.granted += {.Palette}
+	caller.granted  += {.Palette}
 	values^ = {0 = u64(given_table), 1 = u64(given_ring)}
-	system.send(&control.commands, ring.Record{kind = u32(display.Control.Palette_Provider_Add), values = {0 = u64(palette_ring_in_display_holder), 1 = u64(palette_table_in_display_holder)}})
-	system.log_fact(.Info, Palette_Provider_Set{provider = module_name_field(system.name_of(caller.name[:]))})
+	system.send(&control.commands, ring.Record {kind = u32(display.Control.Palette_Provider_Add), values = {0 = u64(palette_ring_in_display_holder), 1 = u64(palette_table_in_display_holder)}})
+	system.log_fact(.Info, Palette_Provider_Set {provider = module_name_field(system.name_of(caller.name[:]))})
 	return .Succeeded
 }
 
@@ -2417,17 +2466,17 @@ palette_provider_end :: proc "contextless" (item: ^Started, revoke: bool) -> (co
 		return 0
 	}
 	if revoke {
-		for handle in ([2]system.Handle{palette_table_memory, palette_ring_memory}) {
+		for handle in ([2]system.Handle { palette_table_memory, palette_ring_memory }) {
 			ended, _ := system.handle_revoke(handle, item.process)
-			count += ended
+			count    += ended
 		}
 	}
-	system.send(&control.commands, ring.Record{kind = u32(display.Control.Palette_Provider_Remove), values = {0 = u64(palette_ring_in_display_holder), 1 = u64(palette_table_in_display_holder)}})
+	system.send(&control.commands, ring.Record {kind = u32(display.Control.Palette_Provider_Remove), values = {0 = u64(palette_ring_in_display_holder), 1 = u64(palette_table_in_display_holder)}})
 	system.close(palette_table_memory)
 	system.close(palette_ring_memory)
 	palette_provider = nil
 	palette_table_memory, palette_ring_memory = 0, 0
-	system.log_fact(.Info, Palette_Provider_Absent{})
+	system.log_fact(.Info, Palette_Provider_Absent {})
 	return count
 }
 
@@ -2458,19 +2507,19 @@ terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, ring_mem
 renderer_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, ring_memory, text_memory: system.Handle) -> call_outcome.Call_Outcome {
 	view^ = {}
 	terminal_name := role_holder_name(.Terminal)
-	running := console_renderer_view != nil && console_renderer_view.process != 0
+	running       := console_renderer_view != nil && console_renderer_view.process != 0
 	switch role_policy.console_renderer_start_check(console_renderer, terminal_name, running) {
 	case .None:
 	case .Desktop_Terminal, .Holder_Is_Not_The_Renderer:
-		system.log_fact(.Warning, Console_Renderer_Refused_Holder{refused_process = module_name_field(terminal_name)})
+		system.log_fact(.Warning, Console_Renderer_Refused_Holder {refused_process = module_name_field(terminal_name)})
 		return .Argument_Refused
 	case .Renderer_Running:
-		system.log_fact(.Warning, Console_Renderer_Refused_Running{refused_process = module_name_field(terminal_name)})
+		system.log_fact(.Warning, Console_Renderer_Refused_Running {refused_process = module_name_field(terminal_name)})
 		return .Wrong_State
 	}
-	start_grant_set := start_grant_set_of(terminal_name)
+	start_grant_set  := start_grant_set_of(terminal_name)
 	columns, rows, _ := start_grant_set_terminal(&writer.start_grant_set)
-	handles := terminal.Renderer_Handles{ring = ring_memory, text = text_memory, writer = writer.process, log = log_grant(start_grant_set)}
+	handles := terminal.Renderer_Handles {ring = ring_memory, text = text_memory, writer = writer.process, log = log_grant(start_grant_set)}
 	screen_size: terminal.Renderer_Screen
 	// The renderer holds its own handle of the ports after its start.
 	serial_ports: system.Handle
@@ -2485,15 +2534,15 @@ renderer_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started,
 		if ports_status != .Succeeded {
 			return ports_status
 		}
-		serial_ports = system.Handle(results[0])
+		serial_ports   = system.Handle(results[0])
 		handles.device = {serial_ports, {}}
 	case .Grid_Terminal:
 		if screen_absent {
 			return .Wrong_State
 		}
 		handles.device = {root_framebuffer, {.Read, .Write}}
-		handles.input = {input_memory, {.Read, .Write}}
-		screen_size = {width = root_screen_values[0], height = root_screen_values[1], pixels_per_line = root_screen_values[2]}
+		handles.input  = {input_memory, {.Read, .Write}}
+		screen_size    = {width = root_screen_values[0], height = root_screen_values[1], pixels_per_line = root_screen_values[2]}
 	}
 	context_grants: system.Context_Grants
 	values: system.Context_Values
@@ -2514,7 +2563,7 @@ renderer_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started,
 	if status != .Succeeded {
 		fresh_bytes_forget(view)
 		if load_error.stage != u32(module.Load_Stage.None) {
-			system.log_fact(.Warning, Terminal_Load_Refused{})
+			system.log_fact(.Warning, Terminal_Load_Refused {})
 			load_error_log(.Warning, &load_error)
 		}
 		return status
@@ -2522,7 +2571,7 @@ renderer_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started,
 	start_budget_note(view, terminal_budget)
 	view.process, view.writer, view.is_terminal = process, writer, true
 	view.start_grant_set = start_grant_set
-	view.principal = writer.principal // The lock stops the terminal of a process of the session with it.
+	view.principal       = writer.principal // The lock stops the terminal of a process of the session with it.
 	session_table_record_slot(view)
 	copy(view.name[:len(view.name) - 1], terminal_name)
 	console_renderer_view = view
@@ -2542,7 +2591,7 @@ console_renderer_release :: proc "contextless" (item: ^Started) {
 		return
 	}
 	if item == view {
-		console_renderer_view = nil
+		console_renderer_view    = nil
 		screen_given_to_renderer = false
 		return
 	}
@@ -2560,15 +2609,15 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 	display_memory := system.memory_create(ring.PAGE_COUNT) or_return
 	defer system.close(display_memory)
 	client := system.give(display_holder, display_memory, {.Read, .Write}) or_return
-	system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Add), tag = client_generation_next(view), values = {0 = u64(client)}})
+	system.send(&control.commands, ring.Record {kind = u32(display.Control.Client_Add), tag = client_generation_next(view), values = {0 = u64(client)}})
 
 	// The slots of a terminal are its own: the terminal has no other role.
-	terminal_name := role_holder_name(.Terminal)
+	terminal_name   := role_holder_name(.Terminal)
 	start_grant_set := start_grant_set_of(terminal_name)
 	context_grants: system.Context_Grants
 	values: system.Context_Values
 	columns, rows, measure := start_grant_set_terminal(&writer.start_grant_set)
-	handles := terminal.Terminal_Handles{display = display_memory, ring = ring_memory, text = text_memory, writer = writer.process, log = log_grant(start_grant_set)}
+	handles := terminal.Terminal_Handles {display = display_memory, ring = ring_memory, text = text_memory, writer = writer.process, log = log_grant(start_grant_set)}
 	terminal.context_of(&context_grants, &values, handles, system.name_pack(system.name_of(writer.name[:])), columns, rows, measure)
 	// The settings page, fresh bytes page, and storage file (fonts-only connection).
 	mappings: [4]system.Mapping
@@ -2580,7 +2629,7 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 	// "fonts/font_outlines" and "fonts/script_fonts" at startup and closes the
 	// connection immediately via CALL_CLOSE.
 	view.start_grant_set = start_grant_set
-	view.principal = writer.principal
+	view.principal       = writer.principal
 	copy(view.name[:len(view.name) - 1], terminal_name)
 	store_conn: ^Connection
 	store_ring, store_region: system.Handle
@@ -2595,6 +2644,7 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 		store_conn, storage_service, store_ring, store_region, opened = connection_open(view, role_holder_name(.Storage), &open_refusal, u32(root_ring.Root_Command.Start), fonts_only = true)
 		if opened == .Succeeded {
 			file_mapped := false
+
 			for &item in system.image_entries(image) {
 				if is_role_holder(system.name_of(item.name[:]), .Storage) && item.offset % system.PAGE_SIZE == 0 && item.offset <= u64(len(image)) && item.size <= u64(len(image)) - item.offset && mapping_count < len(mappings) {
 					if mapping, given := image_entry_mapping(&item, storage.FILE_ADDRESS); given {
@@ -2607,6 +2657,7 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 					break
 				}
 			}
+
 			if file_mapped {
 				system.grant_put(&context_grants, system.GRANT_STORAGE_RING, {store_ring, {.Read, .Write}})
 				system.grant_put(&context_grants, system.GRANT_STORAGE_REGION, {store_region, {.Read, .Write}})
@@ -2622,7 +2673,7 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 			disconnect(store_conn)
 		}
 		fresh_bytes_forget(view)
-		system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Remove), values = {0 = u64(client)}})
+		system.send(&control.commands, ring.Record {kind = u32(display.Control.Client_Remove), values = {0 = u64(client)}})
 		return .Wrong_State
 	}
 	// The terminal imports the drawing module: its load needs the boot
@@ -2633,7 +2684,7 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 			disconnect(store_conn)
 		}
 		fresh_bytes_forget(view)
-		system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Remove), values = {0 = u64(client)}})
+		system.send(&control.commands, ring.Record {kind = u32(display.Control.Client_Remove), values = {0 = u64(client)}})
 		return .Budget_Or_Capacity_Exhausted
 	}
 	process, status := system.process_start(image_file_checked(terminal_name), terminal_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), terminal_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &load_error, from_budget = terminal_budget.from_budget, ready = &view.ready, start_modules = start_modules)
@@ -2643,10 +2694,10 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 		}
 		fresh_bytes_forget(view)
 		if load_error.stage != u32(module.Load_Stage.None) {
-			system.log_fact(.Warning, Terminal_Load_Refused{})
+			system.log_fact(.Warning, Terminal_Load_Refused {})
 			load_error_log(.Warning, &load_error)
 		}
-		system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Remove), values = {0 = u64(client)}})
+		system.send(&control.commands, ring.Record {kind = u32(display.Control.Client_Remove), values = {0 = u64(client)}})
 		return status
 	}
 	start_budget_note(view, terminal_budget)
@@ -2661,7 +2712,7 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 // the completion of Root_Command.Connect. client: the row of the client
 // table that the connection is for, or none.
 connect :: proc "contextless" (caller: ^Started, name: string, values: ^[7]u64, history := false, client: Client_Grant = {}, origin: ^datagram.Name_Grant = nil) -> call_outcome.Call_Outcome {
-	kind := u32(history ? root_ring.Root_Command.Connect_History : root_ring.Root_Command.Connect)
+	kind := u32(history ?root_ring.Root_Command.Connect_History: root_ring.Root_Command.Connect)
 	free, service, ring_memory, region_memory, opened := connection_open(caller, name, values, kind, history, client, origin = origin)
 	if opened != .Succeeded {
 		return opened
@@ -2687,23 +2738,23 @@ connect :: proc "contextless" (caller: ^Started, name: string, values: ^[7]u64, 
 		return kernel_refused(values, kind, status)
 	}
 	free.caller_service_handle = given[0]
-	hash := transmute([4]u64)service.hash
+	hash   := transmute([4]u64) service.hash
 	values^ = {u64(given[0]), u64(given[1]), u64(given[2]), hash[0], hash[1], hash[2], hash[3]}
 	// The principal of the connection, and whether the caller acts for it.
 	acts := connection_grant(free) & isolated.CALLER_ACTS_FOR_PRINCIPAL != 0
 	switch {
 	case history:
-		system.log_fact(.Info, Connected_History{caller = module_name_field(system.name_of(caller.name[:])), service = module_name_field(name), limit = HISTORY_STORE_LIMIT, principal = caller.principal})
+		system.log_fact(.Info, Connected_History {caller = module_name_field(system.name_of(caller.name[:])), service = module_name_field(name), limit = HISTORY_STORE_LIMIT, principal = caller.principal})
 	case client.place != 0 && acts:
 		head: [16]u8
-		system.log_fact(.Info, Connected_Acting_With_Client_Key{caller = module_name_field(system.name_of(caller.name[:])), service = module_name_field(name), principal = client.principal, client_key = text_field(key_head_text(&head, client.key), 24)})
+		system.log_fact(.Info, Connected_Acting_With_Client_Key {caller = module_name_field(system.name_of(caller.name[:])), service = module_name_field(name), principal = client.principal, client_key = text_field(key_head_text(&head, client.key), 24)})
 	case client.place != 0:
 		head: [16]u8
-		system.log_fact(.Info, Connected_With_Client_Key{caller = module_name_field(system.name_of(caller.name[:])), service = module_name_field(name), principal = client.principal, client_key = text_field(key_head_text(&head, client.key), 24)})
+		system.log_fact(.Info, Connected_With_Client_Key {caller = module_name_field(system.name_of(caller.name[:])), service = module_name_field(name), principal = client.principal, client_key = text_field(key_head_text(&head, client.key), 24)})
 	case acts:
-		system.log_fact(.Info, Connected_Acting{caller = module_name_field(system.name_of(caller.name[:])), service = module_name_field(name), principal = caller.principal})
+		system.log_fact(.Info, Connected_Acting {caller = module_name_field(system.name_of(caller.name[:])), service = module_name_field(name), principal = caller.principal})
 	case:
-		system.log_fact(.Info, Connected{caller = module_name_field(system.name_of(caller.name[:])), service = module_name_field(name), principal = caller.principal})
+		system.log_fact(.Info, Connected {caller = module_name_field(system.name_of(caller.name[:])), service = module_name_field(name), principal = caller.principal})
 	}
 	return .Succeeded
 }
@@ -2714,13 +2765,15 @@ tree_grant_list_add :: proc "contextless" (out: ^[READ_ONLY_TREE_LIMIT]string, c
 	if len(tree_path) == 0 || count^ >= len(out) {
 		return
 	}
-	for i in 0 ..< count^ {
+
+	for i in 0..<count^ {
 		if out[i] == tree_path {
 			return
 		}
 	}
+
 	out[count^] = tree_path
-	count^ += 1
+	count^     += 1
 }
 
 // caller_needs_fonts_tree reports whether caller receives the read-only
@@ -2774,19 +2827,19 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 	store_override: string
 	store_limit_override: u64
 	if store_start != nil && !caller.development_console {
-		store_override = store_start.store_override
+		store_override       = store_start.store_override
 		store_limit_override = store_start.store_limit_override
 	}
 	// Session-scope services run per principal (with that principal's own
 	// encrypted store); machine-scope services accept named-principal callers
 	// only when they appear in the closed joint_process_names list.
-	target_principal := client.place != 0 ? client.principal : caller.principal
-	row_name := role_policy.grant_row_name_of_module(&role_holder_names, name)
-	target_scope := service_scope_of(row_name)
+	target_principal := client.place != 0 ?client.principal: caller.principal
+	row_name         := role_policy.grant_row_name_of_module(&role_holder_names, name)
+	target_scope     := service_scope_of(row_name)
 	if target_scope == .Machine && target_principal != principals.MACHINE && !name_is_a_joint_process(row_name) {
 		return nil, nil, 0, 0, root_ring.refuse(refusal, .Grant_Or_Right_Missing, kind, .No_Grant, .Connection, 1)
 	}
-	service_principal := target_scope == .Session ? target_principal : principals.MACHINE
+	service_principal := target_scope == .Session ?target_principal: principals.MACHINE
 	one_shot := name == "archive_source"
 	if one_shot {
 		if archive_caller(caller) != .Recipes || client.place != 0 || history || store_override != "" || fonts_only {
@@ -2801,6 +2854,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 	// An unpublished connection cannot deliver Disconnect to its process.
 	pending_source := service
 	defer if pending_source != nil do started_process_stop(pending_source)
+
 	for pass := 0; service == nil && pass < 2; pass += 1 {
 		for &item in started {
 			if item.process != 0 && item.service.head != nil && system.name_of(item.name[:]) == name {
@@ -2810,16 +2864,18 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 				service = &item
 			}
 		}
+
 		if service != nil || pass == 1 || !on_demand(name) {
 			break
 		}
 		// A service on demand that does not start: the party that the
 		// connection needs failed (needed_service_failed).
-		started_outcome := is_role_holder(name, .Storage) ? storage_start(refusal) : start(name, principal = service_principal, refusal = refusal)
+		started_outcome := is_role_holder(name, .Storage) ?storage_start(refusal): start(name, principal = service_principal, refusal = refusal)
 		if started_outcome != .Succeeded {
 			return nil, nil, 0, 0, needed_service_failed(refusal)
 		}
 	}
+
 	if service == nil {
 		return nil, nil, 0, 0, root_ring.refuse(refusal, .Nothing_Has_That_Name, kind, .Absent, .Services, 1)
 	}
@@ -2827,7 +2883,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 		return nil, nil, 0, 0, root_ring.refuse(refusal, .Argument_Refused, kind, .Bad_Value, .Services, 1)
 	}
 	count := 0
-	used := 0
+	used  := 0
 	if is_role_holder(system.name_of(service.name[:]), .Storage) {
 		storage_completions_drain(service)
 		// A pending Client_Closed can remove the parent's last storage ring.
@@ -2839,6 +2895,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 		script_fonts_publish_to_storage()
 	}
 	used_for_client_rows := 0
+
 	for &connection in connections {
 		if connection.caller == nil {
 			free = &connection
@@ -2855,6 +2912,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 			}
 		}
 	}
+
 	// The table of the connections frees a place when a connection ends.
 	if free == nil {
 		return nil, nil, 0, 0, root_ring.refuse(refusal, .Callee_Busy, kind, .Full, .Connections, 0, 0, i64(len(connections)))
@@ -2871,7 +2929,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 	if is_storage_service && !history && client.place == 0 {
 		if fonts_only {
 			tree_grants_buf[0] = "fonts"
-			tree_grants = tree_grants_buf[:1]
+			tree_grants        = tree_grants_buf[:1]
 		} else {
 			tree_grants = connection_read_only_trees(caller, &tree_grants_buf)
 		}
@@ -2908,7 +2966,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 			// gets back (role_policy.store_name_of_module).
 			process_of_the_store := role_policy.store_name_of_module(&role_holder_names, system.name_of(caller.name[:]))
 			if process_of_the_store == "" {
-				system.log_fact(.Warning, Role_Store_Refused{caller = module_name_field(system.name_of(caller.name[:]))})
+				system.log_fact(.Warning, Role_Store_Refused {caller = module_name_field(system.name_of(caller.name[:]))})
 				return nil, nil, 0, 0, root_ring.refuse(refusal, .Nothing_Has_That_Name, kind, .Absent, .Stores, 1)
 			}
 			disk_store_name: [32]u8
@@ -2917,9 +2975,9 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 			}
 			// A connection for a row of the client table belongs to the
 			// principal of the row.
-			principal_of_the_store := client.place != 0 ? client.principal : caller.principal
+			principal_of_the_store := client.place != 0 ?client.principal: caller.principal
 			if !principals.store_name_write(&store_name, process_of_the_store, principal_of_the_store, history) {
-				system.log_fact(.Warning, Store_Name_Too_Long{principal = caller.principal, caller = module_name_field(system.name_of(caller.name[:]))})
+				system.log_fact(.Warning, Store_Name_Too_Long {principal = caller.principal, caller = module_name_field(system.name_of(caller.name[:]))})
 				return nil, nil, 0, 0, root_ring.refuse(refusal, .Argument_Refused, kind, .Too_Long, .Bytes, 1, 0, i64(len(store_name) - 1))
 			}
 		}
@@ -2945,8 +3003,8 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 		}
 		return nil, nil, 0, 0, kernel_refused(refusal, kind, status)
 	}
-	caller_name := transmute([4]u64)store_name
-	serial := connection_serial_next()
+	caller_name := transmute([4]u64) store_name
+	serial      := connection_serial_next()
 	grant: u64 = switch {
 	case is_storage_service && fonts_only:
 		// Zero blocks, principal 0, no Acts_For_Principal, read-only: the
@@ -2962,7 +3020,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 		grant_for(caller, service, serial)
 	}
 	is_storage := is_storage_service
-	if !system.send(&service.service.commands, ring.Record{kind = u32(isolated.Service_Command.Connect), tag = serial, values = {0 = u64(in_service_ring), 1 = u64(in_service_region), 2 = caller_name[0], 3 = caller_name[1], 4 = caller_name[2], 5 = caller_name[3], 6 = grant}}) {
+	if !system.send(&service.service.commands, ring.Record { kind = u32(isolated.Service_Command.Connect), tag = serial, values = { 0 = u64(in_service_ring), 1 = u64(in_service_region), 2 = caller_name[0], 3 = caller_name[1], 4 = caller_name[2], 5 = caller_name[3], 6 = grant } }) {
 		system.close(ring_memory)
 		system.close(region_memory)
 		return nil, nil, 0, 0, root_ring.refuse(refusal, .Callee_Busy, kind, .Busy, .Requests)
@@ -2970,23 +3028,23 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 	if len(tree_grants) > 0 {
 		for tree_path in tree_grants {
 			if packed, pack_ok := isolated.tree_grant_pack(tree_path); pack_ok {
-				_ = system.send(&service.service.commands, ring.Record{kind = u32(isolated.Service_Command.Tree_Grant), tag = serial, values = {0 = u64(in_service_ring), 1 = packed[0], 2 = packed[1], 3 = packed[2], 4 = packed[3], 5 = packed[4], 6 = packed[5]}})
+				_ = system.send(&service.service.commands, ring.Record {kind = u32(isolated.Service_Command.Tree_Grant), tag = serial, values = {0 = u64(in_service_ring), 1 = packed[0], 2 = packed[1], 3 = packed[2], 4 = packed[3], 5 = packed[4], 6 = packed[5]}})
 			}
 		}
 	}
 	// An amount is a store for the storage service only: for the log
 	// service, it names the process of the caller.
 	if grant & isolated.CALLER_AMOUNT_MASK != 0 && is_storage {
-		caller.granted += {history ? system.Root_Grant.History : system.Root_Grant.Store}
+		caller.granted += {history ?system.Root_Grant.History: system.Root_Grant.Store}
 	}
 	free^ = {
-		caller                 = caller,
-		service                = service,
-		ring                   = in_service_ring,
-		region                 = in_service_region,
-		history                = history,
-		client                 = client,
-		serial                 = serial,
+		caller  = caller,
+		service = service,
+		ring    = in_service_ring,
+		region  = in_service_region,
+		history = history,
+		client  = client,
+		serial  = serial,
 	}
 	pending_source = nil
 	return free, service, ring_memory, region_memory, .Succeeded
@@ -2995,8 +3053,8 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 // The connections of a process whose service a revocation tells that the
 // grant of the connection changed.
 Revoked_Connections :: enum u8 {
-	All,     // Acts_For_Principal: each connection.
-	Store,   // Store: the connections to the storage service, past the history.
+	All, // Acts_For_Principal: each connection.
+	Store, // Store: the connections to the storage service, past the history.
 	History, // History: the connections to the store of the history.
 }
 
@@ -3031,6 +3089,7 @@ grant_room_short :: proc "contextless" (item: ^Started, which: Revoked_Connectio
 		}
 		grants: u32
 		connected: u32
+
 		for &other in connections {
 			if other.caller == nil || other.service != asked.service {
 				continue
@@ -3040,11 +3099,13 @@ grant_room_short :: proc "contextless" (item: ^Started, which: Revoked_Connectio
 				grants += 1
 			}
 		}
+
 		names := &asked.service.service.commands
 		if ring.capacity(names) - ring.count(names) < grants + connected {
 			return asked.service
 		}
 	}
+
 	return nil
 }
 
@@ -3054,6 +3115,7 @@ connection_closed_by_service :: proc "contextless" (service: ^Started, ring_hand
 	if service == nil || ring_handle == 0 || region_handle == 0 || serial == 0 {
 		return
 	}
+
 	for &connection in connections {
 		if connection.caller == nil || connection.service != service || connection.ring != ring_handle || connection.region != region_handle || connection.serial != serial {
 			continue
@@ -3065,7 +3127,7 @@ connection_closed_by_service :: proc "contextless" (service: ^Started, ring_hand
 				}
 			}
 		}
-		system.log_fact(.Info, Disconnected{caller = module_name_field(system.name_of(connection.caller.name[:])), service = module_name_field(system.name_of(connection.service.name[:]))})
+		system.log_fact(.Info, Disconnected {caller = module_name_field(system.name_of(connection.caller.name[:])), service = module_name_field(system.name_of(connection.service.name[:]))})
 		if disk_load.connection == &connection {
 			disk_load.connection = nil
 		}
@@ -3095,9 +3157,9 @@ disconnect :: proc "contextless" (connection: ^Connection) {
 		}
 	}
 	if connection.service.process != 0 {
-		system.send(&connection.service.service.commands, ring.Record{kind = u32(isolated.Service_Command.Disconnect), tag = connection.serial, values = {0 = u64(connection.ring), 1 = u64(connection.region)}})
+		system.send(&connection.service.service.commands, ring.Record {kind = u32(isolated.Service_Command.Disconnect), tag = connection.serial, values = {0 = u64(connection.ring), 1 = u64(connection.region)}})
 	}
-	system.log_fact(.Info, Disconnected{caller = module_name_field(system.name_of(connection.caller.name[:])), service = module_name_field(system.name_of(connection.service.name[:]))})
+	system.log_fact(.Info, Disconnected {caller = module_name_field(system.name_of(connection.caller.name[:])), service = module_name_field(system.name_of(connection.service.name[:]))})
 	// The connection of the service disk_processes for a load from the
 	// disk: the load learns here that it ended.
 	if disk_load.connection == connection {
@@ -3165,6 +3227,7 @@ release :: proc "contextless" (item: ^Started, stop: Process_Stop = {}) {
 		usb_hid_service_started = nil
 	}
 	wiring_emit_stop_notice(item, stop)
+
 	for &other in started {
 		if other.process != 0 && (other.debugger == item || other.debug_for == item) {
 			debug_end(&other)
@@ -3180,6 +3243,7 @@ release :: proc "contextless" (item: ^Started, stop: Process_Stop = {}) {
 			other.driver = nil
 		}
 	}
+
 	// The connection for a kept stop report ends with its caller and with
 	// the debugger service.
 	debug_store_release(item)
@@ -3214,17 +3278,19 @@ release :: proc "contextless" (item: ^Started, stop: Process_Stop = {}) {
 		system.close(item.process)
 		item.process = 0
 	}
+
 	for &connection in connections {
 		if connection.caller == item || connection.service == item {
 			disconnect(&connection)
 		}
 	}
+
 	if served {
 		system.ring_close(&item.service)
 		system.close(item.service_memory)
 	}
 	if item.client != 0 {
-		system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Remove), values = {0 = u64(item.client)}})
+		system.send(&control.commands, ring.Record {kind = u32(display.Control.Client_Remove), values = {0 = u64(item.client)}})
 	}
 	if item.requests.head != nil {
 		system.ring_close(&item.requests)
@@ -3274,21 +3340,21 @@ reap :: proc "contextless" () {
 			// its outcome, each other stop has none, so each sentence is a
 			// fact type.
 			stopped_process := module_name_field(system.name_of(item.name[:]))
-			without_window := unlock_without_window_running(&item)
+			without_window  := unlock_without_window_running(&item)
 			switch {
 			case without_window && cause == .Itself:
-				system.log_fact(level, Unlock_Without_Window_Stopped{stopped_process = stopped_process, cause = cause, outcome = outcome})
+				system.log_fact(level, Unlock_Without_Window_Stopped {stopped_process = stopped_process, cause = cause, outcome = outcome})
 			case without_window:
-				system.log_fact(level, Unlock_Without_Window_Stopped_Without_Outcome{stopped_process = stopped_process, cause = cause})
+				system.log_fact(level, Unlock_Without_Window_Stopped_Without_Outcome {stopped_process = stopped_process, cause = cause})
 			case cause == .Itself:
-				system.log_fact(level, Process_Stopped{stopped_process = stopped_process, cause = cause, outcome = outcome})
+				system.log_fact(level, Process_Stopped {stopped_process = stopped_process, cause = cause, outcome = outcome})
 			case:
-				system.log_fact(level, Process_Stopped_Without_Outcome{stopped_process = stopped_process, cause = cause})
+				system.log_fact(level, Process_Stopped_Without_Outcome {stopped_process = stopped_process, cause = cause})
 			}
 			// The kernel forgets the stop report with the last handle,
 			// which release closes: a disk process keeps it here.
 			if stopped_role := role_of_module_name(system.name_of(item.name[:])); stopped_role != .None {
-				_ = role_supervision_advance(stopped_role, nil)
+				_    = role_supervision_advance(stopped_role, nil)
 				_, _ = delegated_service_on_stop(system.name_of(item.name[:]), system.time(), true)
 			}
 			stop_report_keep(&item)
@@ -3336,7 +3402,7 @@ reap :: proc "contextless" () {
 					// stopped.
 					desktop_of_memory = false
 					if !stopped_for_the_rescue {
-						system.log_fact(.Warning, Compositor_Stopped{})
+						system.log_fact(.Warning, Compositor_Stopped {})
 					}
 				case !stopped_for_the_rescue:
 					screen_absence_note()

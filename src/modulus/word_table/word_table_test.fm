@@ -41,7 +41,7 @@ a_word_has_an_address_only_in_a_frame_of_its_process :: proc(t: ^testing.T) {
 	testing.expect(t, large_ok)
 	testing.expect_value(t, large, u64(0x0052_3454))
 	// Two processes, one untouched page each, the word at offset 0x10.
-	_, one := word_physical(0, 0x1000_0010)
+	_, one   := word_physical(0, 0x1000_0010)
 	_, other := word_physical(0, 0x2000_0010)
 	testing.expect(t, !one && !other)
 
@@ -67,9 +67,11 @@ a_word_has_an_address_only_in_a_frame_of_its_process :: proc(t: ^testing.T) {
 test_table :: proc() -> Table {
 	count := buckets_of_frames(TEST_FRAMES)
 	assert(count <= len(test_heads_buf))
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		test_heads_buf[i] = nil
 	}
+
 	return {heads = test_heads_buf[:count], frames = TEST_FRAMES}
 }
 
@@ -77,6 +79,7 @@ test_table :: proc() -> Table {
 @(private = "file")
 word_threads_scan :: proc(table: ^Table, word: u64, thread: u32) -> (count: int, first_thread: u32, found: bool) {
 	first, _ := first_of_word(table, word)
+
 	for entry := first; entry != nil; entry = entry.word_next {
 		if count == 0 {
 			first_thread = entry.thread
@@ -86,6 +89,7 @@ word_threads_scan :: proc(table: ^Table, word: u64, thread: u32) -> (count: int,
 		}
 		count += 1
 	}
+
 	return
 }
 
@@ -99,7 +103,7 @@ a_word_twice_in_one_thread_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	twice, _ := insert(&table, &entries[1], 0x1000, 7, 1)
 	testing.expect(t, !twice)
-	testing.expect_value(t, entries[1], Entry{})
+	testing.expect_value(t, entries[1], Entry {})
 	other, _ := insert(&table, &entries[2], 0x1000, 8, 1)
 	testing.expect(t, other)
 	count, _, _ := word_threads_scan(&table, 0x1000, 0)
@@ -114,28 +118,36 @@ a_word_twice_in_one_thread_is_refused :: proc(t: ^testing.T) {
 @(private = "file")
 a_wake_reads_its_frame_and_its_word_only :: proc(t: ^testing.T) {
 	table := test_table()
-	for i in 0 ..< len(test_wake_entries_buf) {
+
+	for i in 0..<len(test_wake_entries_buf) {
 		test_wake_entries_buf[i] = {}
 	}
+
 	entries := test_wake_entries_buf[:]
-	frame := u64(3) * PAGE_SIZE
-	for index in 0 ..< WORDS_OF_A_FRAME {
+	frame   := u64(3) * PAGE_SIZE
+
+	for index in 0..<WORDS_OF_A_FRAME {
 		ok, _ := insert(&table, &entries[index], frame + u64(index) * 4, u32(index + 1), 0)
 		testing.expect(t, ok)
 	}
+
 	shared := frame + 8
-	for index in 0 ..< 100 {
+
+	for index in 0..<100 {
 		ok, steps := insert(&table, &entries[WORDS_OF_A_FRAME + index], shared, u32(10_000 + index), 0)
 		testing.expect(t, ok)
 		testing.expect(t, steps <= WORDS_OF_A_FRAME + 1 + index + 1)
 	}
+
 	first, steps := first_of_word(&table, shared)
 	testing.expect(t, first != nil && steps <= WORDS_OF_A_FRAME)
 	held := 0
+
 	for entry := first; entry != nil; entry = entry.word_next {
 		held += 1
 		testing.expect_value(t, entry.word, shared)
 	}
+
 	testing.expect_value(t, held, 101)
 	_, last_steps := first_of_word(&table, frame + (WORDS_OF_A_FRAME - 1) * 4)
 	testing.expect(t, last_steps <= WORDS_OF_A_FRAME)
@@ -158,11 +170,13 @@ a_wake_reads_its_frame_and_its_word_only :: proc(t: ^testing.T) {
 a_remove_keeps_each_other_entry :: proc(t: ^testing.T) {
 	table := test_table()
 	entries: [6]Entry
-	words := [6]u64{0x2000, 0x2000, 0x2000, 0x2004, 0x2008, 0x2004}
+	words := [6]u64 {0x2000, 0x2000, 0x2000, 0x2004, 0x2008, 0x2004}
+
 	for &entry, index in entries {
 		ok, _ := insert(&table, &entry, words[index], u32(index + 1), 0)
 		testing.expect(t, ok)
 	}
+
 	first, _ := first_of_word(&table, 0x2000)
 	testing.expect(t, first == &entries[0])
 	remove(&table, &entries[0])
@@ -178,6 +192,7 @@ a_remove_keeps_each_other_entry :: proc(t: ^testing.T) {
 	remove(&table, &entries[1])
 	remove(&table, &entries[3])
 	remove(&table, &entries[5])
+
 	for head in table.heads {
 		testing.expect(t, head == nil)
 	}
@@ -190,17 +205,20 @@ the_table_matches_a_count_of_each_word :: proc(t: ^testing.T) {
 	table := test_table()
 	WORDS :: 37
 	THREADS :: 23
-	for i in 0 ..< WORDS * THREADS {
-		test_mix_entries_buf[i] = {}
+
+	for i in 0..<WORDS * THREADS {
+		test_mix_entries_buf[i]  = {}
 		test_mix_in_table_buf[i] = false
 	}
-	entries := test_mix_entries_buf[:]
+
+	entries  := test_mix_entries_buf[:]
 	in_table := test_mix_in_table_buf[:]
-	state := u64(0x2545_F491_4F6C_DD1D)
-	for _ in 0 ..< 20_000 {
-		state = state * 6364136223846793005 + 1442695040888963407
+	state    := u64(0x2545_F491_4F6C_DD1D)
+
+	for _ in 0..<20_000 {
+		state  = state * 6364136223846793005 + 1442695040888963407
 		place := int(state >> 33) % len(entries)
-		word := u64(0x3000 + (place % WORDS) * 4 + (place % 3) * PAGE_SIZE)
+		word  := u64(0x3000 + (place % WORDS) * 4 + (place % 3) * PAGE_SIZE)
 		if in_table[place] {
 			remove(&table, &entries[place])
 			in_table[place] = false
@@ -210,8 +228,9 @@ the_table_matches_a_count_of_each_word :: proc(t: ^testing.T) {
 			in_table[place] = true
 		}
 	}
-	for place in 0 ..< len(entries) {
-		word := u64(0x3000 + (place % WORDS) * 4 + (place % 3) * PAGE_SIZE)
+
+	for place in 0..<len(entries) {
+		word        := u64(0x3000 + (place % WORDS) * 4 + (place % 3) * PAGE_SIZE)
 		_, _, found := word_threads_scan(&table, word, u32(place / WORDS + 1))
 		testing.expect_value(t, found, in_table[place])
 	}

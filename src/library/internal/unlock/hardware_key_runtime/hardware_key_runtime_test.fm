@@ -53,7 +53,7 @@ unlock_hardware_key_enrollment_challenge_replay_and_rollback :: proc(t: ^testing
 	testing.expect_value(t, ch.purpose, hardware_keys.Hardware_Key_Purpose.Unlock)
 	testing.expect(t, ch.require_user_presence && ch.require_user_verification)
 
-	assertion := hardware_keys.Hardware_Key_Assertion{
+	assertion := hardware_keys.Hardware_Key_Assertion {
 		version    = format_header.identity(.Hardware_Key_Record).version,
 		protocol   = .Ctap2_Fido2,
 		purpose    = .Unlock,
@@ -77,39 +77,40 @@ unlock_hardware_key_enrollment_challenge_replay_and_rollback :: proc(t: ^testing
 	testing.expect_value(t, er, Enrollment_Refusal.No_Pending_Challenge)
 
 	// New challenge with rolled-back sign_count (5 <= 5) is refused.
-	nonce2 := nonce
+	nonce2   := nonce
 	nonce2[1] = 0x88
-	_, _ = challenge_issue(&reg, 1, nonce2)
+	_, _      = challenge_issue(&reg, 1, nonce2)
 	assertion.challenge = nonce2
 	wlen, _ = hardware_keys.hardware_key_assertion_encode(&assertion, wire[:])
-	er, kr = verify_unlock_assertion(&reg, 1, wire[:wlen], verify_accept)
+	er, kr  = verify_unlock_assertion(&reg, 1, wire[:wlen], verify_accept)
 	testing.expect_value(t, er, Enrollment_Refusal.None)
 	testing.expect_value(t, kr, hardware_keys.Hardware_Key_Refusal.Sign_Count_Rollback)
 
 	// Missing User_Verified bit on unlock assertion is refused.
 	_, _ = challenge_issue(&reg, 1, nonce2)
 	assertion.sign_count = 6
-	assertion.flags = {.User_Present}
+	assertion.flags      = {.User_Present}
 	wlen, _ = hardware_keys.hardware_key_assertion_encode(&assertion, wire[:])
-	er, kr = verify_unlock_assertion(&reg, 1, wire[:wlen], verify_accept)
+	er, kr  = verify_unlock_assertion(&reg, 1, wire[:wlen], verify_accept)
 	testing.expect_value(t, er, Enrollment_Refusal.None)
 	testing.expect_value(t, kr, hardware_keys.Hardware_Key_Refusal.User_Verification_Missing)
 
 	// Cross-purpose assertion (.Browser_WebAuthn) is refused.
 	_, _ = challenge_issue(&reg, 1, nonce2)
-	assertion.flags = {.User_Present, .User_Verified}
+	assertion.flags   = {.User_Present, .User_Verified}
 	assertion.purpose = .Browser_WebAuthn
 	wlen, _ = hardware_keys.hardware_key_assertion_encode(&assertion, wire[:])
-	er, kr = verify_unlock_assertion(&reg, 1, wire[:wlen], verify_accept)
+	er, kr  = verify_unlock_assertion(&reg, 1, wire[:wlen], verify_accept)
 	testing.expect_value(t, er, Enrollment_Refusal.None)
 	testing.expect_value(t, kr, hardware_keys.Hardware_Key_Refusal.Purpose_Mismatch)
 
 	// Table capacity bound: fill remaining slots, bound+1 returns Table_Full.
-	for p in u64(2) ..= u64(ENROLLMENT_CAPACITY) {
-		pk := pub
+	for p in u64(2)..=u64(ENROLLMENT_CAPACITY) {
+		pk   := pub
 		pk[1] = u8(p)
 		testing.expect_value(t, enroll(&reg, p, .Smartcard_Piv, pk), Enrollment_Refusal.None)
 	}
+
 	testing.expect_value(t, enroll(&reg, u64(ENROLLMENT_CAPACITY) + 1, .Smartcard_Piv, pub), Enrollment_Refusal.Table_Full)
 }
 

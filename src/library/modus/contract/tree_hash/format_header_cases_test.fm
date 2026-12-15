@@ -14,6 +14,7 @@ the_content_tree_refuses_each_header_case :: proc(t: ^testing.T) {
 	written, refusal := tree_encode(nil, buffer[:])
 	testing.expect_value(t, refusal, Tree_Refusal.None)
 	good := buffer[:written]
+
 	for header_case in format_header.Header_Case {
 		changed_buf: [256]u8
 		changed := changed_buf[:len(good)]
@@ -23,6 +24,7 @@ the_content_tree_refuses_each_header_case :: proc(t: ^testing.T) {
 		refused := validate_refusal != .None
 		testing.expect(t, refused, "Content_Tree header case was taken")
 	}
+
 	_, good_refusal := tree_validate(good)
 	testing.expect_value(t, good_refusal, Tree_Refusal.None)
 }

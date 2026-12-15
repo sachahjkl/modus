@@ -24,7 +24,7 @@ Viewer_Entry :: struct {
 
 // State of the viewer list popover owned by the compositor.
 Viewer_Popover :: struct {
-	open:          bool,
+	open: bool,
 	hovered_index: int, // Index in 0..<count whose disconnect button is hovered, or -1.
 	count:         int,
 	viewers:       [VIEWER_CAPACITY]Viewer_Entry,
@@ -60,39 +60,43 @@ viewer_popover_has_viewers :: proc "contextless" (popover: ^Viewer_Popover) -> b
 // face open/close events. Closes the popover automatically when capture closes
 // or 0 viewers remain. Returns true when any visible state changed.
 viewer_popover_sync :: proc "contextless" (popover: ^Viewer_Popover, capture_open: bool, count: int, keys: []u64, input_mask: u64) -> (changed: bool) {
-	old_open := popover.open
-	old_count := popover.count
+	old_open    := popover.open
+	old_count   := popover.count
 	old_hovered := popover.hovered_index
 	old_viewers := popover.viewers
 
 	if !capture_open || count <= 0 || len(keys) == 0 {
 		popover.open = false
 		popover.hovered_index = -1
-		popover.count = 0
-		popover.viewers = {}
+		popover.count         = 0
+		popover.viewers       = {}
 		return old_open != popover.open || old_count != popover.count || old_hovered != popover.hovered_index
 	}
 
-	next_count := clamp(count, 0, min(VIEWER_CAPACITY, len(keys)))
-	popover.count = next_count
+	next_count     := clamp(count, 0, min(VIEWER_CAPACITY, len(keys)))
+	popover.count   = next_count
 	popover.viewers = {}
-	for index in 0 ..< next_count {
+
+	for index in 0..<next_count {
 		popover.viewers[index] = {
 			key_head  = keys[index],
 			has_input = (input_mask >> u64(index)) & 1 != 0,
 		}
 	}
+
 	if popover.hovered_index < 0 || popover.hovered_index >= next_count {
 		popover.hovered_index = -1
 	}
 	if old_open != popover.open || old_count != popover.count || old_hovered != popover.hovered_index {
 		return true
 	}
-	for index in 0 ..< next_count {
+
+	for index in 0..<next_count {
 		if old_viewers[index] != popover.viewers[index] {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -100,10 +104,10 @@ viewer_popover_sync :: proc "contextless" (popover: ^Viewer_Popover, capture_ope
 // beneath the bar mark, right-aligned to the mark and clamped inside the
 // screen width.
 viewer_popover_rect :: proc "contextless" (mark_x, mark_width, screen_width, count: int) -> (x, y, width, height: int) {
-	width = VIEWER_POPOVER_WIDTH
-	rows := clamp(count, 1, VIEWER_CAPACITY)
+	width  = VIEWER_POPOVER_WIDTH
+	rows  := clamp(count, 1, VIEWER_CAPACITY)
 	height = TITLE + rows * LINE_HEIGHT + 2 * BORDER
-	y = HEIGHT
+	y      = HEIGHT
 	max_x := max(PADDING, screen_width - width - PADDING)
 	desired_x := mark_x + mark_width - width
 	x = clamp(desired_x, PADDING, max_x)
@@ -146,12 +150,14 @@ viewer_popover_point_inside :: proc "contextless" (mark_x, mark_width, screen_wi
 // contains (point_x, point_y), or -1 when none does.
 viewer_popover_disconnect_at :: proc "contextless" (mark_x, mark_width, screen_width, count, point_x, point_y: int) -> int {
 	clamped := clamp(count, 0, VIEWER_CAPACITY)
-	for index in 0 ..< clamped {
+
+	for index in 0..<clamped {
 		x, y, width, height, ok := viewer_popover_disconnect_rect(mark_x, mark_width, screen_width, clamped, index)
 		if ok && point_x >= x && point_x < x + width && point_y >= y && point_y < y + height {
 			return index
 		}
 	}
+
 	return -1
 }
 
@@ -244,17 +250,19 @@ viewer_popover_click :: proc "contextless" (popover: ^Viewer_Popover, mark_x, ma
 // viewer_key_label formats a viewer's 8-hex-digit key prefix and grant role
 // (" (input)" or " (view)") into out without dynamic allocation.
 viewer_key_label :: proc "contextless" (key_head: u64, has_input: bool, out: []u8) -> string {
-	hex := "0123456789abcdef"
-	suffix := has_input ? " (input)" : " (view)"
+	hex    := "0123456789abcdef"
+	suffix := has_input ?" (input)": " (view)"
 	needed := 8 + len(suffix)
 	if len(out) < needed {
 		return ""
 	}
-	bytes := transmute([8]u8)key_head
-	for i in 0 ..< 4 {
-		out[i * 2] = hex[bytes[i] >> 4]
+	bytes := transmute([8]u8) key_head
+
+	for i in 0..<4 {
+		out[i * 2]     = hex[bytes[i] >> 4]
 		out[i * 2 + 1] = hex[bytes[i] & 0x0F]
 	}
+
 	copy(out[8:], suffix)
 	return string(out[:needed])
 }

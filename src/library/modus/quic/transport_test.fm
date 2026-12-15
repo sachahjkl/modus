@@ -23,18 +23,18 @@ Channel_Datagram :: struct {
 
 // The channel between the two sides. Each rate is in thousandths.
 Channel :: struct {
-	datagrams:            [CHANNEL_LIMIT]Channel_Datagram,
-	state:                u64,
-	loss:                 u64,
-	duplicate:            u64,
-	reorder:              u64,
-	delay:                u64, // Microseconds, one way.
+	datagrams: [CHANNEL_LIMIT]Channel_Datagram,
+	state:     u64,
+	loss:      u64,
+	duplicate: u64,
+	reorder:   u64,
+	delay:     u64, // Microseconds, one way.
 	drop_to_server_from:  int, // The datagrams to the server after this count are lost; 0: none.
 	drop_first_to_server: int, // The first datagrams to the server that are lost.
 	drop_first_to_client: int,
-	cut:                  bool, // Each datagram, both ways, is lost: a peer that went silent. Each one is still counted.
-	sent_to_server:       int,
-	sent_to_client:       int,
+	cut: bool, // Each datagram, both ways, is lost: a peer that went silent. Each one is still counted.
+	sent_to_server: int,
+	sent_to_client: int,
 }
 
 channel_next :: proc(channel: ^Channel) -> u64 {
@@ -45,7 +45,7 @@ channel_next :: proc(channel: ^Channel) -> u64 {
 }
 
 channel_send :: proc(channel: ^Channel, bytes: []u8, to_server: bool, now: u64) {
-	count := to_server ? &channel.sent_to_server : &channel.sent_to_client
+	count  := to_server ? & channel.sent_to_server: &channel.sent_to_client
 	count^ += 1
 	if to_server && (count^ <= channel.drop_first_to_server || (channel.drop_to_server_from > 0 && count^ > channel.drop_to_server_from)) {
 		return
@@ -59,20 +59,22 @@ channel_send :: proc(channel: ^Channel, bytes: []u8, to_server: bool, now: u64) 
 	if channel_next(channel) % 1000 < channel.loss {
 		return
 	}
-	copies := channel_next(channel) % 1000 < channel.duplicate ? 2 : 1
-	for _ in 0 ..< copies {
+	copies := channel_next(channel) % 1000 < channel.duplicate ?2: 1
+
+	for _ in 0..<copies {
 		delay := channel.delay
 		if channel_next(channel) % 1000 < channel.reorder {
 			delay += channel_next(channel) % (3 * channel.delay + 1)
 		}
+
 		for &slot in channel.datagrams {
 			if slot.in_use {
 				continue
 			}
-			slot.in_use = true
-			slot.to_server = to_server
+			slot.in_use     = true
+			slot.to_server  = to_server
 			slot.deliver_at = now + delay
-			slot.length = copy(slot.bytes[:], bytes)
+			slot.length     = copy(slot.bytes[:], bytes)
 			break
 		}
 	}
@@ -80,11 +82,13 @@ channel_send :: proc(channel: ^Channel, bytes: []u8, to_server: bool, now: u64) 
 
 channel_next_delivery :: proc(channel: ^Channel) -> u64 {
 	next := NO_DEADLINE
+
 	for &slot in channel.datagrams {
 		if slot.in_use && slot.deliver_at < next {
 			next = slot.deliver_at
 		}
 	}
+
 	return next
 }
 
@@ -94,13 +98,13 @@ Test_Endpoints :: struct {
 	cryptography:     Cryptography,
 	client_generator: random.Generator,
 	server_generator: random.Generator,
-	client:           Connection,
-	server:           Connection,
-	client_streams:   [TEST_STREAMS]Stream,
-	server_streams:   [TEST_STREAMS]Stream,
-	channel:          Channel,
-	now:              u64,
-	buffer:           [MAX_DATAGRAM_SIZE]u8,
+	client:         Connection,
+	server:         Connection,
+	client_streams: [TEST_STREAMS]Stream,
+	server_streams: [TEST_STREAMS]Stream,
+	channel:        Channel,
+	now:    u64,
+	buffer: [MAX_DATAGRAM_SIZE]u8,
 }
 
 // endpoints_make starts a client and a server with a fixed seed each, the
@@ -109,22 +113,24 @@ Test_Endpoints :: struct {
 // the connection is that count times STREAM_BUFFER_SIZE.
 endpoints_make :: proc(idle_timeout_milliseconds: u64 = 30_000, server_stream_count := TEST_STREAMS) -> ^Test_Endpoints {
 	endpoints := (^Test_Endpoints)(_rt.heap_alloc(size_of(Test_Endpoints)))
-	endpoints.cryptography = module_cryptography()
+	endpoints.cryptography  = module_cryptography()
 	endpoints.channel.state = 0x5155_4943_2026_0d0d
 	endpoints.channel.delay = 10_000
 	endpoints.now = 1_000_000
 	client_seed, server_seed: [random.SEED_SIZE]u8
-	for index in 0 ..< random.SEED_SIZE {
+
+	for index in 0..<random.SEED_SIZE {
 		client_seed[index] = u8(7 + index)
 		server_seed[index] = u8(77 + index)
 	}
+
 	random.generator_seed(&endpoints.client_generator, &client_seed, .Processor)
 	random.generator_seed(&endpoints.server_generator, &server_seed, .Processor)
-	server_configuration := Connection_Configuration{idle_timeout_milliseconds = idle_timeout_milliseconds}
+	server_configuration    := Connection_Configuration {idle_timeout_milliseconds = idle_timeout_milliseconds}
 	server_configuration.tls = {role = .Server, least_seed_strength = .Processor}
 	server_configuration.tls.application_protocol_length = text_into(server_configuration.tls.application_protocol[:], "kernel-remote")
 	copy(server_configuration.tls.server_private_key[:], bytes_of(SERVER_PRIVATE_KEY_OF_THE_TEST))
-	client_configuration := Connection_Configuration{idle_timeout_milliseconds = idle_timeout_milliseconds}
+	client_configuration    := Connection_Configuration {idle_timeout_milliseconds = idle_timeout_milliseconds}
 	client_configuration.tls = {role = .Client, least_seed_strength = .Processor}
 	client_configuration.tls.application_protocol_length = text_into(client_configuration.tls.application_protocol[:], "kernel-remote")
 	error: errors.Error_Record
@@ -164,9 +170,11 @@ connection_copy_free :: proc(copy_of_the_connection: ^Connection) {
 // event (1 ms at most, so that the applications run).
 endpoints_step :: proc(endpoints: ^Test_Endpoints) {
 	now := endpoints.now
-	for side in 0 ..< 2 {
-		connection := side == 0 ? &endpoints.client : &endpoints.server
-		for _ in 0 ..< 64 {
+
+	for side in 0..<2 {
+		connection := side == 0 ? & endpoints.client: &endpoints.server
+
+		for _ in 0..<64 {
 			length := connection_datagram_send(connection, endpoints.buffer[:], now)
 			if length == 0 {
 				break
@@ -174,26 +182,31 @@ endpoints_step :: proc(endpoints: ^Test_Endpoints) {
 			channel_send(&endpoints.channel, endpoints.buffer[:length], side == 0, now)
 		}
 	}
+
 	for {
 		earliest: ^Channel_Datagram
+
 		for &slot in endpoints.channel.datagrams {
 			if slot.in_use && slot.deliver_at <= now && (earliest == nil || slot.deliver_at < earliest.deliver_at) {
 				earliest = &slot
 			}
 		}
+
 		if earliest == nil {
 			break
 		}
 		earliest.in_use = false
 		error: errors.Error_Record
-		connection_datagram_receive(earliest.to_server ? &endpoints.server : &endpoints.client, earliest.bytes[:earliest.length], now, &error)
+		connection_datagram_receive(earliest.to_server ? & endpoints.server: &endpoints.client, earliest.bytes[:earliest.length], now, &error)
 	}
-	for connection in ([]^Connection{&endpoints.client, &endpoints.server}) {
+
+	for connection in ([]^Connection { &endpoints.client, &endpoints.server }) {
 		if connection_deadline(connection) <= now {
 			connection_time_passes(connection, now)
 		}
 	}
-	next := min(min(channel_next_delivery(&endpoints.channel), connection_deadline(&endpoints.client)), min(connection_deadline(&endpoints.server), now + 1000))
+
+	next         := min(min(channel_next_delivery(&endpoints.channel), connection_deadline(&endpoints.client)), min(connection_deadline(&endpoints.server), now + 1000))
 	endpoints.now = max(now + 1, next)
 }
 
@@ -201,6 +214,7 @@ endpoints_step :: proc(endpoints: ^Test_Endpoints) {
 // confirmed the handshake, for 60 s of the clock at most.
 endpoints_connect :: proc(endpoints: ^Test_Endpoints) -> bool {
 	end := endpoints.now + 60_000_000
+
 	for endpoints.now < end {
 		if endpoints.client.state == .Connected && endpoints.server.state == .Connected && endpoints.client.handshake_confirmed {
 			return true
@@ -210,6 +224,7 @@ endpoints_connect :: proc(endpoints: ^Test_Endpoints) -> bool {
 		}
 		endpoints_step(endpoints)
 	}
+
 	return false
 }
 
@@ -225,7 +240,8 @@ handshake_over_the_transport :: proc(t: ^testing.T) {
 	endpoints := endpoints_make()
 	defer _rt.heap_free(endpoints)
 	testing.expect(t, endpoints_connect(endpoints))
-	for connection in ([]^Connection{&endpoints.client, &endpoints.server}) {
+
+	for connection in ([]^Connection { &endpoints.client, &endpoints.server }) {
 		testing.expect(t, connection.spaces[.Initial].discarded)
 		testing.expect(t, connection.spaces[.Handshake].discarded)
 		testing.expect(t, connection.peer_parameters_applied)
@@ -233,6 +249,7 @@ handshake_over_the_transport :: proc(t: ^testing.T) {
 		testing.expect_value(t, connection.peer_max_data, u64(TEST_STREAMS * STREAM_BUFFER_SIZE))
 		testing.expect_value(t, connection.idle_timeout, u64(30_000_000))
 	}
+
 	testing.expect_value(t, endpoints.client.peer_max_streams_bidirectional, u64(TEST_STREAMS))
 	testing.expect_value(t, endpoints.server.peer_max_streams_bidirectional, u64(0))
 	// Each datagram that carried an Initial packet of the client has 1200
@@ -255,35 +272,40 @@ echo_run :: proc(t: ^testing.T, endpoints: ^Test_Endpoints, total: int, clock_li
 	end := endpoints.now + clock_limit
 	identifier: u64
 	opened := false
+
 	for endpoints.now < end && !client_finished {
 		if !opened {
 			identifier, opened = stream_open(&endpoints.client)
 		}
+
 		// The client writes its bytes.
 		for opened && written < total {
 			count := min(len(chunk), total - written)
-			for index in 0 ..< count {
+
+			for index in 0..<count {
 				chunk[index] = pattern_byte(written + index)
 			}
-			taken := stream_write(&endpoints.client, identifier, chunk[:count], written + count == total)
+
+			taken   := stream_write(&endpoints.client, identifier, chunk[:count], written + count == total)
 			written += taken
 			if taken < count {
 				break
 			}
 		}
+
 		// The server writes back what it read.
 		for {
 			if pending_start < pending_end {
-				taken := stream_write(&endpoints.server, identifier, pending[pending_start:pending_end], false)
+				taken         := stream_write(&endpoints.server, identifier, pending[pending_start:pending_end], false)
 				pending_start += taken
 				if pending_start < pending_end {
 					break
 				}
 			}
 			pending_start, pending_end = 0, 0
-			count, finished, _ := stream_read(&endpoints.server, identifier, pending[:])
+			count, finished, _        := stream_read(&endpoints.server, identifier, pending[:])
 			server_read += count
-			pending_end = count
+			pending_end  = count
 			if finished {
 				server_finished = true
 			}
@@ -291,19 +313,23 @@ echo_run :: proc(t: ^testing.T, endpoints: ^Test_Endpoints, total: int, clock_li
 				break
 			}
 		}
+
 		if server_finished && pending_start == pending_end && !server_finish_written {
 			stream_write(&endpoints.server, identifier, nil, true)
 			server_finish_written = true
 		}
+
 		// The client checks what comes back.
 		for {
 			count, finished, _ := stream_read(&endpoints.client, identifier, chunk[:])
-			for index in 0 ..< count {
+
+			for index in 0..<count {
 				if chunk[index] != pattern_byte(client_read + index) {
 					testing.expect(t, false, "echo byte came back changed")
 					return
 				}
 			}
+
 			client_read += count
 			if finished {
 				client_finished = true
@@ -312,8 +338,10 @@ echo_run :: proc(t: ^testing.T, endpoints: ^Test_Endpoints, total: int, clock_li
 				break
 			}
 		}
+
 		endpoints_step(endpoints)
 	}
+
 	return
 }
 
@@ -338,8 +366,8 @@ echo_with_no_loss :: proc(t: ^testing.T) {
 one_mebibyte_each_way_with_loss :: proc(t: ^testing.T) {
 	endpoints := endpoints_make()
 	defer _rt.heap_free(endpoints)
-	endpoints.channel.loss = 50
-	endpoints.channel.reorder = 50
+	endpoints.channel.loss      = 50
+	endpoints.channel.reorder   = 50
 	endpoints.channel.duplicate = 10
 	testing.expect(t, endpoints_connect(endpoints))
 	total := 1 << 20
@@ -373,10 +401,12 @@ anti_amplification_limit :: proc(t: ^testing.T) {
 	endpoints.channel.drop_to_server_from = 1
 	// Under the handshake deadline, at which the record of the server ends.
 	end := endpoints.now + HANDSHAKE_TIME_LIMIT - 1_000_000
+
 	for endpoints.now < end {
 		endpoints_step(endpoints)
 		testing.expect(t, endpoints.server.bytes_sent <= 3 * endpoints.server.bytes_received)
 	}
+
 	testing.expect(t, !endpoints.server.address_validated)
 	testing.expect(t, endpoints.server.bytes_received >= MAX_DATAGRAM_SIZE)
 	testing.expect(t, endpoints.server.bytes_sent > 0)
@@ -393,17 +423,19 @@ idle_timeout :: proc(t: ^testing.T) {
 	defer _rt.heap_free(endpoints)
 	testing.expect(t, endpoints_connect(endpoints))
 	connected_at := endpoints.now
-	for _ in 0 ..< 100_000 {
+
+	for _ in 0..<100_000 {
 		if endpoints.client.state == .Closed && endpoints.server.state == .Closed {
 			break
 		}
 		endpoints_step(endpoints)
 	}
+
 	testing.expect_value(t, endpoints.client.state, Connection_State.Closed)
 	testing.expect_value(t, endpoints.server.state, Connection_State.Closed)
 	testing.expect(t, endpoints.client.closed_by_idle_timeout && endpoints.server.closed_by_idle_timeout)
 	testing.expect(t, endpoints.now - connected_at >= 2_000_000)
-	testing.expect(t, endpoints.client.spaces[.Application].send_keys.key == [32]u8{})
+	testing.expect(t, endpoints.client.spaces[.Application].send_keys.key == [32]u8 {})
 }
 
 // The client closes with an error code of the application: the server
@@ -415,12 +447,14 @@ connection_close_of_the_application :: proc(t: ^testing.T) {
 	testing.expect(t, endpoints_connect(endpoints))
 	connection_close(&endpoints.client, 7, endpoints.now)
 	testing.expect_value(t, endpoints.client.state, Connection_State.Closing)
-	for _ in 0 ..< 100_000 {
+
+	for _ in 0..<100_000 {
 		if endpoints.client.state == .Closed && endpoints.server.state == .Closed {
 			break
 		}
 		endpoints_step(endpoints)
 	}
+
 	testing.expect_value(t, endpoints.client.state, Connection_State.Closed)
 	testing.expect_value(t, endpoints.server.state, Connection_State.Closed)
 	testing.expect(t, endpoints.server.closed_by_peer)
@@ -457,7 +491,7 @@ Frame_Case :: struct {
 }
 
 @(private = "file")
-FRAME_CASES := Frame_Case .[
+FRAME_CASES := Frame_Case.[
 	{"PING", false, "01", true},
 	{"ACK", false, "0200000000", true},
 	{"ACK with ECN", false, "03000000000a0b0c", true},
@@ -492,13 +526,15 @@ each_frame_cut_at_each_length :: proc(t: ^testing.T) {
 	endpoints := connected_endpoints()
 	defer _rt.heap_free(endpoints)
 	testing.expect(t, endpoints.server.state == .Connected && endpoints.client.handshake_confirmed)
+
 	for item in FRAME_CASES {
-		side := item.to_client ? &endpoints.client : &endpoints.server
+		side  := item.to_client ? & endpoints.client: &endpoints.server
 		frame := bytes_of(item.frame)
 		whole := frames_on_a_copy(side, .Application, frame)
 		testing.expect(t, whole.state == .Connected || whole.state == .Draining, item.name)
 		connection_copy_free(whole)
-		for length in 1 ..< len(frame) {
+
+		for length in 1..<len(frame) {
 			cut := frames_on_a_copy(side, .Application, frame[:length])
 			if item.cut_is_an_error {
 				testing.expect(t, cut.state == .Closing && cut.close_error_code == u64(Transport_Error.Frame_Encoding_Error), item.name)
@@ -515,7 +551,7 @@ each_frame_cut_at_each_length :: proc(t: ^testing.T) {
 hostile_frames_and_their_error_codes :: proc(t: ^testing.T) {
 	endpoints := connected_endpoints()
 	defer _rt.heap_free(endpoints)
-	server := &endpoints.server
+	server     := &endpoints.server
 	never_sent := server.spaces[.Application].next_packet_number
 	never_sent_bytes: [8]u8
 	never_sent_length := variable_length_integer_write(never_sent_bytes[:], 0, never_sent, variable_length_integer_size(never_sent))
@@ -560,18 +596,20 @@ hostile_frames_and_their_error_codes :: proc(t: ^testing.T) {
 		{"RETIRE_CONNECTION_ID of a number never given", false, .Application, "1901", .Protocol_Violation},
 		{"an empty packet", false, .Application, "", .Protocol_Violation},
 	}
+
 	for item in cases {
-		side := item.to_client ? &endpoints.client : &endpoints.server
+		side    := item.to_client ? & endpoints.client: &endpoints.server
 		changed := frames_on_a_copy(side, item.level, bytes_of(item.frames))
 		testing.expect(t, changed.state == .Closing && changed.close_error_code == u64(item.expected), item.name)
 		connection_copy_free(changed)
 	}
+
 	// An ACK of the next number of the server, which it never sent.
 	ack_buf: [16]u8
-	ack_len := 0
+	ack_len         := 0
 	ack_buf[ack_len] = FRAME_ACK
-	ack_len += 1
-	ack_len += copy(ack_buf[ack_len:], never_sent_bytes[:never_sent_length])
+	ack_len         += 1
+	ack_len         += copy(ack_buf[ack_len:], never_sent_bytes[:never_sent_length])
 	ack_buf[ack_len] = 0
 	ack_buf[ack_len + 1] = 0
 	ack_buf[ack_len + 2] = 0
@@ -602,13 +640,15 @@ random_authentic_packets_never_trap :: proc(t: ^testing.T) {
 	defer _rt.heap_free(snapshot)
 	snapshot^ = endpoints.server
 	stream_states: [TEST_STREAMS]Stream_State
+
 	for stream, index in endpoints.server.streams {
 		stream_states[index] = stream.state
 	}
+
 	server := connection_copy(&endpoints.server)
 	defer connection_copy_free(server)
 	server_streams := server.streams
-	keys := endpoints.client.spaces[.Application].send_keys
+	keys      := endpoints.client.spaces[.Application].send_keys
 	state: u64 = 0x4652_414d_4553_0001
 	next :: proc(state: ^u64) -> u64 {
 		state^ ~= state^ << 13
@@ -616,28 +656,31 @@ random_authentic_packets_never_trap :: proc(t: ^testing.T) {
 		state^ ~= state^ << 17
 		return state^
 	}
-	types := u8.[0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0a, 0x0b, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e]
+	types         := u8.[0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0a, 0x0b, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e]
 	packet_number := endpoints.client.spaces[.Application].next_packet_number + 100
 	now := endpoints.now
 	opened, closed := 0, 0
 	packet: [MAX_DATAGRAM_SIZE]u8
 	out: [MAX_DATAGRAM_SIZE]u8
-	for round in 0 ..< 50_000 {
+
+	for round in 0..<50_000 {
 		payload_length := 1 + int(next(&state) % 200)
-		header_length := 1 + CONNECTION_ID_SIZE
-		number_offset := header_length
-		payload := packet[number_offset + PACKET_NUMBER_SIZE:][:payload_length]
+		header_length  := 1 + CONNECTION_ID_SIZE
+		number_offset  := header_length
+		payload        := packet[number_offset + PACKET_NUMBER_SIZE:][:payload_length]
+
 		for &value in payload {
 			value = u8(next(&state))
 		}
+
 		switch round % 3 {
 		case 1:
 			payload[0] = types[next(&state) % len(types)]
 		case 2:
 			// A row of frames: a type, then fields of 1 byte (values under
 			// 64), so that the reading goes past the first field.
-			for index in 0 ..< payload_length {
-				payload[index] = index % 4 == 0 ? types[next(&state) % len(types)] : u8(next(&state) % 64)
+			for index in 0..<payload_length {
+				payload[index] = index % 4 == 0 ?types[next(&state) % len(types)]: u8(next(&state) % 64)
 			}
 		}
 		packet[0] = FIXED_BIT | u8(PACKET_NUMBER_SIZE - 1)
@@ -650,23 +693,27 @@ random_authentic_packets_never_trap :: proc(t: ^testing.T) {
 		if connection_datagram_receive(server, packet[:end], now, &error) {
 			opened += 1
 		}
-		for _ in 0 ..< 4 {
+
+		for _ in 0..<4 {
 			if connection_datagram_send(server, out[:], now) == 0 {
 				break
 			}
 		}
+
 		if connection_deadline(server) <= now {
 			connection_time_passes(server, now)
 		}
 		if server.state != .Connected {
-			closed += 1
-			server^ = snapshot^
+			closed        += 1
+			server^        = snapshot^
 			server.streams = server_streams
+
 			for &stream, index in server.streams {
 				stream.state = stream_states[index]
 			}
 		}
 	}
+
 	testing.expect(t, opened > 40_000, "the packets did not open: the test reached no frame")
 	testing.expect(t, closed > 0)
 }
@@ -729,6 +776,7 @@ transport_parameters_of_a_peer :: proc(t: ^testing.T) {
 		{"preferred_address with an identifier of 21 bytes", .Server, "0d3e" + PREFERRED_ADDRESSES + "15" + "000102030405060708090a0b0c0d0e0f1011121314" + PREFERRED_TOKEN + "0001bb" + "0f01aa", .Transport_Parameter_Error},
 		{"preferred_address from a server with an empty identifier", .Server, "0d2d" + PREFERRED_ADDRESSES + "04" + "c1c2c3c4" + PREFERRED_TOKEN + "0001bb" + "0f00", .Transport_Parameter_Error},
 	}
+
 	for item in cases {
 		parameters: Transport_Parameters
 		result := transport_parameters_read(bytes_of(item.bytes), item.sender, &parameters)
@@ -743,9 +791,9 @@ transport_parameters_of_a_peer :: proc(t: ^testing.T) {
 sent_parameters_of_a_side :: proc(role: Tls_Role) -> Sent_Transport_Parameters {
 	parameters := sent_transport_parameters_default()
 	parameters.initial_max_data = 65536
-	parameters.initial_source_connection_id = identifier_of([]u8{1, 2, 3, 4})
+	parameters.initial_source_connection_id = identifier_of([]u8 {1, 2, 3, 4})
 	if role == .Server {
-		parameters.original_destination_connection_id = identifier_of([]u8{9, 9, 9, 9})
+		parameters.original_destination_connection_id = identifier_of([]u8 {9, 9, 9, 9})
 	}
 	return parameters
 }
@@ -790,22 +838,23 @@ transport_parameters_that_this_side_sends :: proc(t: ^testing.T) {
 		{"initial_max_stream_data_bidi_local one over the largest integer", .Client, 13},
 		{"initial_max_stream_data_bidi_remote one over the largest integer", .Server, 14},
 	}
+
 	for item in refused {
 		parameters := sent_parameters_of_a_side(item.role)
 		switch item.kind {
 		case 0:
-			parameters.original_destination_connection_id = identifier_of([]u8{9})
+			parameters.original_destination_connection_id = identifier_of([]u8 {9})
 		case 1:
-			parameters.original_destination_connection_id = Connection_Identifier{}
+			parameters.original_destination_connection_id = Connection_Identifier {}
 		case 2:
-			parameters.retry_source_connection_id = identifier_of([]u8{7})
+			parameters.retry_source_connection_id = identifier_of([]u8 {7})
 		case 3:
-			parameters.retry_source_connection_id = Connection_Identifier{}
+			parameters.retry_source_connection_id = Connection_Identifier {}
 		case 4:
 			parameters.original_destination_connection_id = nil
 		case 5:
 			parameters.original_destination_connection_id = nil
-			parameters.retry_source_connection_id = identifier_of([]u8{7})
+			parameters.retry_source_connection_id         = identifier_of([]u8 {7})
 		case 6:
 			parameters.max_udp_payload_size = 0
 		case 7:
@@ -827,23 +876,27 @@ transport_parameters_that_this_side_sends :: proc(t: ^testing.T) {
 		}
 		before := parameters
 		buffer: [TRANSPORT_PARAMETERS_LIMIT]u8
+
 		for &value in buffer {
 			value = UNWRITTEN_BYTE
 		}
+
 		length := transport_parameters_write(&parameters, item.role, buffer[:])
 		testing.expect(t, length == 0, item.name)
 		testing.expect(t, parameters == before, item.name)
 		untouched := true
+
 		for value in buffer {
 			if value != UNWRITTEN_BYTE {
 				untouched = false
 			}
 		}
+
 		testing.expect(t, untouched, item.name)
 	}
 
 	// A buffer with no room: none, and one byte short of the encoding.
-	for role in ([2]Tls_Role{.Client, .Server}) {
+	for role in ([2]Tls_Role { .Client, .Server }) {
 		parameters := sent_parameters_of_a_side(role)
 		buffer: [TRANSPORT_PARAMETERS_LIMIT]u8
 		needed := transport_parameters_write(&parameters, role, buffer[:])
@@ -874,28 +927,33 @@ transport_parameters_that_this_side_sends :: proc(t: ^testing.T) {
 		{"the record of a client", .Client, 13},
 		{"the record of a server", .Server, 14},
 	}
+
 	for item in taken {
 		parameters := sent_parameters_of_a_side(item.role)
 		switch item.kind {
 		case 0:
 			parameters.initial_source_connection_id = {}
 		case 1:
-			parameters.initial_source_connection_id = identifier_of([]u8{0})
+			parameters.initial_source_connection_id = identifier_of([]u8 {0})
 		case 2:
 			bytes: [CONNECTION_ID_LIMIT]u8
+
 			for &value, index in bytes {
 				value = u8(index + 1)
 			}
+
 			parameters.initial_source_connection_id = identifier_of(bytes[:])
 		case 3:
-			parameters.original_destination_connection_id = Connection_Identifier{}
+			parameters.original_destination_connection_id = Connection_Identifier {}
 		case 4:
-			parameters.retry_source_connection_id = Connection_Identifier{}
+			parameters.retry_source_connection_id = Connection_Identifier {}
 		case 5:
 			bytes: [CONNECTION_ID_LIMIT]u8
+
 			for &value in bytes {
 				value = 3
 			}
+
 			parameters.retry_source_connection_id = identifier_of(bytes[:])
 		case 6:
 			parameters.max_udp_payload_size = SMALLEST_MAX_UDP_PAYLOAD_SIZE
@@ -910,7 +968,7 @@ transport_parameters_that_this_side_sends :: proc(t: ^testing.T) {
 		case 11:
 			parameters.max_idle_timeout = VARIABLE_LENGTH_INTEGER_LARGEST
 			parameters.initial_max_data = VARIABLE_LENGTH_INTEGER_LARGEST
-			parameters.initial_max_stream_data_bidirectional_local = VARIABLE_LENGTH_INTEGER_LARGEST
+			parameters.initial_max_stream_data_bidirectional_local  = VARIABLE_LENGTH_INTEGER_LARGEST
 			parameters.initial_max_stream_data_bidirectional_remote = VARIABLE_LENGTH_INTEGER_LARGEST
 		case 12:
 			parameters.disable_active_migration = true
@@ -933,15 +991,15 @@ transport_parameters_that_this_side_sends :: proc(t: ^testing.T) {
 // packet.
 authentic_packet_receive :: proc(endpoints: ^Test_Endpoints, server: ^Connection, keys: ^Packet_Keys, packet_number: u64, frames: []u8, now: u64) -> (sealed: []u8, processed: bool) {
 	packet_len := 1 + CONNECTION_ID_SIZE + PACKET_NUMBER_SIZE + len(frames) + TAG_SIZE
-	packet := ([^]u8)(_rt.heap_alloc(packet_len))[:packet_len]
-	packet[0] = FIXED_BIT | u8(PACKET_NUMBER_SIZE - 1)
+	packet     := ([^]u8)(_rt.heap_alloc(packet_len))[:packet_len]
+	packet[0]   = FIXED_BIT | u8(PACKET_NUMBER_SIZE - 1)
 	copy(packet[1:], server.local_connection_id[:])
 	number_offset := 1 + CONNECTION_ID_SIZE
 	copy(packet[number_offset + PACKET_NUMBER_SIZE:], frames)
 	error: errors.Error_Record
 	end, ok := packet_seal(&endpoints.cryptography, keys, packet, 0, number_offset, len(frames), packet_number, &error)
 	assert(ok)
-	sealed = packet[:end]
+	sealed    = packet[:end]
 	processed = connection_datagram_receive(server, sealed, now, &error)
 	return
 }
@@ -950,14 +1008,16 @@ authentic_packet_receive :: proc(endpoints: ^Test_Endpoints, server: ^Connection
 // bytes, with the bytes of the pattern at that offset.
 stream_frame_of_the_pattern :: proc(offset: int, length: int) -> []u8 {
 	frame_len := 1 + 1 + 4 + 2 + length
-	frame := ([^]u8)(_rt.heap_alloc(frame_len))[:frame_len]
-	frame[0] = FRAME_STREAM | FRAME_STREAM_FLAG_OFFSET | FRAME_STREAM_FLAG_LENGTH
-	frame[1] = 0
+	frame     := ([^]u8)(_rt.heap_alloc(frame_len))[:frame_len]
+	frame[0]   = FRAME_STREAM | FRAME_STREAM_FLAG_OFFSET | FRAME_STREAM_FLAG_LENGTH
+	frame[1]   = 0
 	variable_length_integer_write(frame, 2, u64(offset), 4)
 	variable_length_integer_write(frame, 6, u64(length), 2)
-	for index in 0 ..< length {
+
+	for index in 0..<length {
 		frame[8 + index] = pattern_byte(offset + index)
 	}
+
 	return frame
 }
 
@@ -973,49 +1033,57 @@ data_with_no_place_is_not_acknowledged :: proc(t: ^testing.T) {
 	defer _rt.heap_free(endpoints)
 	server := connection_copy(&endpoints.server)
 	defer connection_copy_free(server)
-	keys := endpoints.client.spaces[.Application].send_keys
+	keys   := endpoints.client.spaces[.Application].send_keys
 	number := endpoints.client.spaces[.Application].next_packet_number + 10
-	now := endpoints.now
+	now    := endpoints.now
 	UNIT :: 100
 	UNITS :: 80
 	numbers: [UNITS]u64
+
 	// The odd units: 40 islands.
 	for unit := 1; unit < UNITS; unit += 2 {
 		numbers[unit] = number
-		frame := stream_frame_of_the_pattern(unit * UNIT, UNIT)
+		frame        := stream_frame_of_the_pattern(unit * UNIT, UNIT)
 		sealed, processed := authentic_packet_receive(endpoints, server, &keys, number, frame, now)
 		_rt.heap_free(raw_data(frame))
 		_rt.heap_free(raw_data(sealed))
 		testing.expect(t, processed)
 		number += 1
 	}
+
 	not_acknowledged: [UNITS]int
 	not_acknowledged_count := 0
+
 	for unit := 1; unit < UNITS; unit += 2 {
 		if !range_set_contains(&server.spaces[.Application].received, numbers[unit]) {
 			not_acknowledged[not_acknowledged_count] = unit
 			not_acknowledged_count += 1
 		}
 	}
+
 	testing.expect_value(t, not_acknowledged_count, 8)
+
 	// The holes, then the islands that were not acknowledged.
 	for unit := 0; unit < UNITS; unit += 2 {
-		frame := stream_frame_of_the_pattern(unit * UNIT, UNIT)
+		frame     := stream_frame_of_the_pattern(unit * UNIT, UNIT)
 		sealed, _ := authentic_packet_receive(endpoints, server, &keys, number, frame, now)
 		_rt.heap_free(raw_data(frame))
 		_rt.heap_free(raw_data(sealed))
 		number += 1
 	}
+
 	for unit in not_acknowledged[:not_acknowledged_count] {
-		frame := stream_frame_of_the_pattern(unit * UNIT, UNIT)
+		frame     := stream_frame_of_the_pattern(unit * UNIT, UNIT)
 		sealed, _ := authentic_packet_receive(endpoints, server, &keys, number, frame, now)
 		_rt.heap_free(raw_data(frame))
 		_rt.heap_free(raw_data(sealed))
 		number += 1
 	}
+
 	testing.expect_value(t, server.state, Connection_State.Connected)
 	read := 0
 	buffer: [UNITS * UNIT]u8
+
 	for {
 		count, _, _ := stream_read(server, 0, buffer[read:])
 		if count == 0 {
@@ -1023,8 +1091,10 @@ data_with_no_place_is_not_acknowledged :: proc(t: ^testing.T) {
 		}
 		read += count
 	}
+
 	testing.expect_value(t, read, UNITS * UNIT)
-	for index in 0 ..< read {
+
+	for index in 0..<read {
 		if buffer[index] != pattern_byte(index) {
 			testing.expect(t, false, "stream byte came back changed")
 			break
@@ -1040,14 +1110,15 @@ crypto_data_with_no_place_is_not_acknowledged :: proc(t: ^testing.T) {
 	defer _rt.heap_free(endpoints)
 	server := connection_copy(&endpoints.server)
 	defer connection_copy_free(server)
-	keys := endpoints.client.spaces[.Application].send_keys
+	keys   := endpoints.client.spaces[.Application].send_keys
 	number := endpoints.client.spaces[.Application].next_packet_number + 10
 	not_acknowledged := 0
-	for island in 0 ..< 40 {
+
+	for island in 0..<40 {
 		frame: [1 + 2 + 1 + 10]u8
 		frame[0] = FRAME_CRYPTO
 		variable_length_integer_write(frame[:], 1, u64(20 * island + 10), 2)
-		frame[3] = 10
+		frame[3]   = 10
 		sealed, _ := authentic_packet_receive(endpoints, server, &keys, number, frame[:], endpoints.now)
 		_rt.heap_free(raw_data(sealed))
 		if !range_set_contains(&server.spaces[.Application].received, number) {
@@ -1055,6 +1126,7 @@ crypto_data_with_no_place_is_not_acknowledged :: proc(t: ^testing.T) {
 		}
 		number += 1
 	}
+
 	testing.expect_value(t, not_acknowledged, 8)
 	testing.expect_value(t, server.state, Connection_State.Connected)
 }
@@ -1071,17 +1143,19 @@ sent_data_with_no_place_stays_in_flight :: proc(t: ^testing.T) {
 	streams := ([^]Stream)(_rt.heap_alloc(size_of(Stream)))[:1]
 	defer _rt.heap_free(raw_data(streams))
 	connection.streams = streams
-	space := &connection.spaces[.Application]
-	stream := &streams[0]
+	space       := &connection.spaces[.Application]
+	stream      := &streams[0]
 	stream.state = {in_use = true, identifier = 0}
-	for index in u64(0) ..< RANGE_SET_LIMIT {
+
+	for index in u64(0)..<RANGE_SET_LIMIT {
 		range_set_insert(&stream.send_again, 10 * index + 2, 10 * index + 5)
 		range_set_insert(&stream.send_acknowledged, 10 * index + 2, 10 * index + 5)
 	}
+
 	packet := &space.sent[0]
 	packet^ = {in_use = true, packet_number = 3, size = 1200, stream_offset = 1000, stream_length = 5}
 	space.ack_eliciting_in_flight = 1
-	connection.bytes_in_flight = 1200
+	connection.bytes_in_flight    = 1200
 	sent_packet_lost(connection, .Application, packet)
 	testing.expect(t, packet.in_use)
 	testing.expect_value(t, connection.bytes_in_flight, 1200)
@@ -1105,15 +1179,17 @@ a_forged_initial_does_not_take_the_server :: proc(t: ^testing.T) {
 	defer _rt.heap_free(endpoints)
 	forged: [MAX_DATAGRAM_SIZE]u8
 	state: u64 = 0x464f_5247_4544_0001
+
 	for &value in forged {
 		state ~= state << 13
 		state ~= state >> 7
 		state ~= state << 17
-		value = u8(state)
+		value  = u8(state)
 	}
+
 	forged[0] = LONG_HEADER_FORM | FIXED_BIT | u8(PACKET_NUMBER_SIZE - 1)
 	forged[1], forged[2], forged[3], forged[4] = 0, 0, 0, 1
-	forged[5] = CONNECTION_ID_SIZE // Then 8 random bytes.
+	forged[5]  = CONNECTION_ID_SIZE // Then 8 random bytes.
 	forged[14] = 0 // An empty Source Connection ID.
 	forged[15] = 0 // An empty token.
 	variable_length_integer_write(forged[:], 16, MAX_DATAGRAM_SIZE - 18, 2)
@@ -1146,12 +1222,15 @@ an_initial_alone_ends_at_the_handshake_deadline :: proc(t: ^testing.T) {
 	testing.expect(t, endpoints.server.tls_started)
 	server := &endpoints.server
 	out: [MAX_DATAGRAM_SIZE]u8
+
 	for now := start; now < start + 2 * HANDSHAKE_TIME_LIMIT && server.state != .Closed; now += 100_000 {
 		for connection_datagram_send(server, out[:], now) > 0 {}
+
 		if connection_deadline(server) <= now {
 			connection_time_passes(server, now)
 		}
 	}
+
 	testing.expect_value(t, server.state, Connection_State.Closed)
 	testing.expect(t, server.closed_by_handshake_timeout)
 }
@@ -1166,20 +1245,22 @@ a_forgotten_packet_number_is_refused :: proc(t: ^testing.T) {
 	defer _rt.heap_free(endpoints)
 	server := connection_copy(&endpoints.server)
 	defer connection_copy_free(server)
-	keys := endpoints.client.spaces[.Application].send_keys
-	base := endpoints.client.spaces[.Application].next_packet_number + 10
-	challenge := []u8{FRAME_PATH_CHALLENGE, 1, 2, 3, 4, 5, 6, 7, 8}
+	keys      := endpoints.client.spaces[.Application].send_keys
+	base      := endpoints.client.spaces[.Application].next_packet_number + 10
+	challenge := []u8 {FRAME_PATH_CHALLENGE, 1, 2, 3, 4, 5, 6, 7, 8}
 	first, processed := authentic_packet_receive(endpoints, server, &keys, base, challenge, endpoints.now)
 	defer _rt.heap_free(raw_data(first))
 	testing.expect(t, processed)
 	replay := ([^]u8)(_rt.heap_alloc(len(first)))[:len(first)]
 	defer _rt.heap_free(raw_data(replay))
 	copy(replay, first)
+
 	// 40 more numbers with a hole between each two: 41 ranges.
-	for index in u64(1) ..= 40 {
-		sealed, _ := authentic_packet_receive(endpoints, server, &keys, base + 2 * index, []u8{FRAME_PING}, endpoints.now)
+	for index in u64(1)..=40 {
+		sealed, _ := authentic_packet_receive(endpoints, server, &keys, base + 2 * index, []u8 {FRAME_PING}, endpoints.now)
 		_rt.heap_free(raw_data(sealed))
 	}
+
 	testing.expect(t, server.spaces[.Application].packet_number_floor > base)
 	server.pending_controls = {}
 	error: errors.Error_Record
@@ -1196,20 +1277,24 @@ each_path_challenge_gets_its_answer :: proc(t: ^testing.T) {
 	defer _rt.heap_free(endpoints)
 	server := connection_copy(&endpoints.server)
 	defer connection_copy_free(server)
-	keys := endpoints.client.spaces[.Application].send_keys
-	base := endpoints.client.spaces[.Application].next_packet_number + 10
-	three := []u8{FRAME_PATH_CHALLENGE, 1, 1, 1, 1, 1, 1, 1, 1, FRAME_PATH_CHALLENGE, 2, 2, 2, 2, 2, 2, 2, 2, FRAME_PATH_CHALLENGE, 3, 3, 3, 3, 3, 3, 3, 3}
+	keys  := endpoints.client.spaces[.Application].send_keys
+	base  := endpoints.client.spaces[.Application].next_packet_number + 10
+	three := []u8 {FRAME_PATH_CHALLENGE, 1, 1, 1, 1, 1, 1, 1, 1, FRAME_PATH_CHALLENGE, 2, 2, 2, 2, 2, 2, 2, 2, FRAME_PATH_CHALLENGE, 3, 3, 3, 3, 3, 3, 3, 3}
 	sealed1, processed := authentic_packet_receive(endpoints, server, &keys, base, three, endpoints.now)
 	_rt.heap_free(raw_data(sealed1))
 	testing.expect(t, processed)
 	testing.expect_value(t, server.path_response_count, 3)
-	for place in 0 ..< 3 {
+
+	for place in 0..<3 {
 		expected: [PATH_DATA_SIZE]u8
+
 		for &value in expected {
 			value = u8(place + 1)
 		}
+
 		testing.expect_value(t, server.path_responses[place], expected)
 	}
+
 	testing.expect(t, .Path_Response in server.pending_controls)
 	buffer: [MAX_DATAGRAM_SIZE]u8
 	testing.expect(t, connection_datagram_send(server, buffer[:], endpoints.now) > 0)
@@ -1218,12 +1303,15 @@ each_path_challenge_gets_its_answer :: proc(t: ^testing.T) {
 
 	// PATH_RESPONSE_PLACES + 2 challenges in one packet: the two oldest go out.
 	many: [(PATH_RESPONSE_PLACES + 2) * (1 + PATH_DATA_SIZE)]u8
-	for index in 0 ..< PATH_RESPONSE_PLACES + 2 {
+
+	for index in 0..<PATH_RESPONSE_PLACES + 2 {
 		many[index * (1 + PATH_DATA_SIZE)] = FRAME_PATH_CHALLENGE
-		for offset in 0 ..< PATH_DATA_SIZE {
+
+		for offset in 0..<PATH_DATA_SIZE {
 			many[index * (1 + PATH_DATA_SIZE) + 1 + offset] = u8(10 + index)
 		}
 	}
+
 	sealed2, processed2 := authentic_packet_receive(endpoints, server, &keys, base + 2, many[:], endpoints.now)
 	_rt.heap_free(raw_data(sealed2))
 	testing.expect(t, processed2)
@@ -1243,9 +1331,9 @@ round_trip_arithmetic_cannot_wrap :: proc(t: ^testing.T) {
 	connection := (^Connection)(_rt.heap_alloc(size_of(Connection)))
 	defer _rt.heap_free(connection)
 	connection.has_round_trip_sample = true
-	connection.min_round_trip = 10_000
-	connection.smoothed_round_trip = 30_000
-	connection.round_trip_variation = 0
+	connection.min_round_trip        = 10_000
+	connection.smoothed_round_trip   = 30_000
+	connection.round_trip_variation  = 0
 	round_trip_update(connection, 30_000, max(u64) - 10_000 + 1)
 	testing.expect_value(t, connection.smoothed_round_trip, u64(30_000))
 	testing.expect_value(t, connection.round_trip_variation, u64(0))
@@ -1254,9 +1342,9 @@ round_trip_arithmetic_cannot_wrap :: proc(t: ^testing.T) {
 	connection.probe_timeout_count = 16
 	testing.expect_value(t, probe_timeout_duration(connection, .Application), max(u64))
 
-	connection.tls_started = true
+	connection.tls_started   = true
 	connection.last_activity = 1_000_000
-	connection.idle_timeout = max(u64) - 10
+	connection.idle_timeout  = max(u64) - 10
 	testing.expect_value(t, connection_idle_deadline(connection), max(u64))
 
 	// An idle timeout of 2^62 - 1 milliseconds from the peer.
@@ -1277,7 +1365,7 @@ configurations_that_are_refused :: proc(t: ^testing.T) {
 	random.generator_seed(&generator, &seed, .Weak)
 	configuration: Connection_Configuration
 	configuration.tls.application_protocol_length = text_into(configuration.tls.application_protocol[:], "kernel-remote")
-	configuration.tls.server_public_key[0] = 1
+	configuration.tls.server_public_key[0]        = 1
 	connection := (^Connection)(_rt.heap_alloc(size_of(Connection)))
 	defer _rt.heap_free(connection)
 	error: errors.Error_Record
@@ -1287,12 +1375,12 @@ configurations_that_are_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, error.kind, i64(errors.Kind.Bad_Value))
 	handshake := (^Tls_Handshake)(_rt.heap_alloc(size_of(Tls_Handshake)))
 	defer _rt.heap_free(handshake)
-	tls_configuration := configuration.tls
+	tls_configuration     := configuration.tls
 	tls_configuration.role = .Client
 	testing.expect(t, !tls_start(handshake, &tls_configuration, &cryptography, &generator, &error))
 	testing.expect_value(t, error.kind, i64(errors.Kind.Bad_Value))
 	tls_configuration.least_seed_strength = .Processor
-	tls_configuration.server_public_key = {}
+	tls_configuration.server_public_key   = {}
 	testing.expect(t, !tls_start(handshake, &tls_configuration, &cryptography, &generator, &error))
 	testing.expect_value(t, error.kind, i64(errors.Kind.Empty))
 	// A failure of TLS for bytes after a change of keys closes with
@@ -1322,18 +1410,20 @@ error_records_name_the_argument_at_fault :: proc(t: ^testing.T) {
 	// A seed of zeros is refused, and the generator then makes nothing: the
 	// starts below that must work need a generator with a seed.
 	seed: [random.SEED_SIZE]u8
-	for index in 0 ..< random.SEED_SIZE {
+
+	for index in 0..<random.SEED_SIZE {
 		seed[index] = u8(31 + index)
 	}
+
 	testing.expect(t, random.generator_seed(&generator, &seed, .Entropy), "the generator of the test has no seed")
 	error: errors.Error_Record
 
 	// The least seed strength of a configuration: argument 3 of the two
 	// starts, argument 5 of server_init.
 	configuration: Connection_Configuration
-	configuration.idle_timeout_milliseconds = 30_000
+	configuration.idle_timeout_milliseconds       = 30_000
 	configuration.tls.application_protocol_length = text_into(configuration.tls.application_protocol[:], "kernel-remote")
-	configuration.tls.server_public_key[0] = 1
+	configuration.tls.server_public_key[0]        = 1
 	connections := ([^]Connection)(_rt.heap_alloc(size_of(Connection)))[:1]
 	defer _rt.heap_free(raw_data(connections))
 	streams := ([^]Stream)(_rt.heap_alloc(size_of(Stream)))[:1]
@@ -1347,6 +1437,7 @@ error_records_name_the_argument_at_fault :: proc(t: ^testing.T) {
 	records: [1]Server_Record
 	testing.expect(t, !server_init(server, connections, records[:], streams, &configuration, &cryptography, &generator, SERVER_LIMITS_DEFAULT, &error))
 	expect_record(t, "server_init", error, .Bad_Value, 5, 0, i64(random.Seed_Strength.Processor))
+
 	// A prefix length of a source range of 0 or past 32 is refused first.
 	for length in (u8.[0, 33]) {
 		limits := SERVER_LIMITS_DEFAULT
@@ -1361,8 +1452,8 @@ error_records_name_the_argument_at_fault :: proc(t: ^testing.T) {
 	buffer: [MAX_DATAGRAM_SIZE]u8
 	too_long: [CONNECTION_ID_LIMIT + 1]u8
 	fitting: [CONNECTION_ID_SIZE]u8
-	some_token := [5]u8{1, 2, 3, 4, 5}
-	_, ok := retry_packet_write(&cryptography, buffer[:], 0, too_long[:], fitting[:], some_token[:], fitting[:], &error)
+	some_token := [5]u8 {1, 2, 3, 4, 5}
+	_, ok      := retry_packet_write(&cryptography, buffer[:], 0, too_long[:], fitting[:], some_token[:], fitting[:], &error)
 	testing.expect(t, !ok)
 	expect_record(t, "retry_packet_write, destination", error, .Too_Long, 4, CONNECTION_ID_LIMIT + 1, CONNECTION_ID_LIMIT)
 	_, ok = retry_packet_write(&cryptography, buffer[:], 0, fitting[:], too_long[:], some_token[:], fitting[:], &error)
@@ -1383,9 +1474,11 @@ error_records_name_the_argument_at_fault :: proc(t: ^testing.T) {
 	secret: [HASH_SIZE]u8
 	output: [HASH_SIZE]u8
 	long_label_bytes: [LABEL_LIMIT + 1]u8
+
 	for &value in long_label_bytes {
 		value = 'a'
 	}
+
 	long_label := string(long_label_bytes[:])
 	long_context: [CONTEXT_LIMIT + 1]u8
 	testing.expect(t, !hkdf_expand_label(&cryptography, secret[:], long_label, output[:], &error))
@@ -1404,11 +1497,11 @@ error_records_name_the_argument_at_fault :: proc(t: ^testing.T) {
 	// failed before names no argument.
 	handshake := (^Tls_Handshake)(_rt.heap_alloc(size_of(Tls_Handshake)))
 	defer _rt.heap_free(handshake)
-	tls_configuration := configuration.tls
+	tls_configuration     := configuration.tls
 	tls_configuration.role = .Client
 	testing.expect(t, !tls_start(handshake, &tls_configuration, &cryptography, &generator, &error))
 	expect_record(t, "tls_start, the least seed strength", error, .Bad_Value, 2, 0, 0)
-	tls_configuration.least_seed_strength = .Processor
+	tls_configuration.least_seed_strength         = .Processor
 	tls_configuration.application_protocol_length = 0
 	testing.expect(t, !tls_start(handshake, &tls_configuration, &cryptography, &generator, &error))
 	expect_record(t, "tls_start, the protocol name", error, .Bad_Value, 2, 0, 0)
@@ -1419,13 +1512,13 @@ error_records_name_the_argument_at_fault :: proc(t: ^testing.T) {
 	tls_configuration.server_public_key[0] = 1
 	testing.expect(t, tls_start(handshake, &tls_configuration, &cryptography, &generator, &error))
 	level_that_does_not_exist := u8(3)
-	testing.expect(t, !tls_receive(handshake, Encryption_Level(level_that_does_not_exist), []u8{1}, &error))
+	testing.expect(t, !tls_receive(handshake, Encryption_Level(level_that_does_not_exist), []u8 {1}, &error))
 	expect_record(t, "tls_receive, a level that does not exist", error, .Bad_Value, 2, 3, 0)
-	testing.expect(t, !tls_receive(handshake, .Initial, []u8{1}, &error))
+	testing.expect(t, !tls_receive(handshake, .Initial, []u8 {1}, &error))
 	expect_record(t, "tls_receive, after a failure", error, .State, 0, 0, 0)
 	// A message of a type that the state does not wait for: the bytes.
 	testing.expect(t, tls_start(handshake, &tls_configuration, &cryptography, &generator, &error))
-	testing.expect(t, !tls_receive(handshake, .Initial, []u8{u8(Handshake_Message.Finished), 0, 0, 0}, &error))
+	testing.expect(t, !tls_receive(handshake, .Initial, []u8 {u8(Handshake_Message.Finished), 0, 0, 0}, &error))
 	expect_record(t, "tls_receive, a message out of order", error, .State, 3, i64(Handshake_Message.Finished), 0)
 }
 

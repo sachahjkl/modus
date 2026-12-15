@@ -10,9 +10,9 @@ notifications_post_rate_limit_and_card_cap :: proc(t: ^testing.T) {
 	state_init(&s)
 
 	source := notif.source_of_caller_name("clock")
-	label := transmute([]u8)string("clock")
-	title := transmute([]u8)string("Timer finished")
-	body := transmute([]u8)string("5 minutes elapsed")
+	label  := transmute([]u8) string("clock")
+	title  := transmute([]u8) string("Timer finished")
+	body   := transmute([]u8) string("5 minutes elapsed")
 
 	// Empty title is refused.
 	empty_res := state_post(&s, source, .Normal, 1000, 0, nil, body, label, notif.CARDS_PER_SOURCE_LIMIT)
@@ -49,8 +49,8 @@ notifications_dnd_suppression_and_status_packing :: proc(t: ^testing.T) {
 	s: Service_State
 	state_init(&s)
 
-	title := transmute([]u8)string("Build done")
-	crit_title := transmute([]u8)string("Battery critical")
+	title      := transmute([]u8) string("Build done")
+	crit_title := transmute([]u8) string("Battery critical")
 
 	// Initial status: 0 unread, DND off.
 	testing.expect_value(t, state_status(&s), i64(0))
@@ -91,9 +91,9 @@ notifications_dismiss_and_clear_history :: proc(t: ^testing.T) {
 	s: Service_State
 	state_init(&s)
 
-	title := transmute([]u8)string("Notice")
-	id1 := state_post(&s, notif.PRINCIPAL_SOURCE, .Normal, 1000, 0, title, nil)
-	id2 := state_post(&s, notif.PRINCIPAL_SOURCE, .Normal, 2000, 0, title, nil)
+	title := transmute([]u8) string("Notice")
+	id1   := state_post(&s, notif.PRINCIPAL_SOURCE, .Normal, 1000, 0, title, nil)
+	id2   := state_post(&s, notif.PRINCIPAL_SOURCE, .Normal, 2000, 0, title, nil)
 	testing.expect(t, id1 > 0 && id2 > 0, "posts must succeed")
 	testing.expect_value(t, s.history_count, u32(2))
 	testing.expect_value(t, s.unread_count, u32(2))

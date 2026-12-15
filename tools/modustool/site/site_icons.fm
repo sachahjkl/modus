@@ -22,7 +22,7 @@ Site_Manifest_Icon :: struct {
 
 // The icons of the manifest, in the order of the manifest. favicon.ico,
 // the vector icon and the icon of a phone are named by the head.
-site_manifest_icons := Site_Manifest_Icon .[
+site_manifest_icons := Site_Manifest_Icon.[
 	{file_name = resources.SITE_ICON_192},
 	{file_name = resources.SITE_ICON_512},
 	{file_name = resources.SITE_ICON_MASKABLE, maskable = true},
@@ -40,8 +40,8 @@ site_manifest_icons := Site_Manifest_Icon .[
 // in the site and their bytes.
 site_icon_problems :: proc(pages: []Site_Page, written: collections.Map(string, string), manifest: string, icon_files: collections.Map(string, []u8)) -> []string {
 	written_map := written
-	icon_map := icon_files
-	problems := rt.arr_make(string)
+	icon_map    := icon_files
+	problems    := rt.arr_make(string)
 	if favicon, has_favicon := rt.map_str_get(&icon_map, resources.SITE_FAVICON); !has_favicon {
 		rt.arr_push(&problems, resources.SITE_FAVICON + " is not at the root of the site")
 	} else {
@@ -50,9 +50,11 @@ site_icon_problems :: proc(pages: []Site_Page, written: collections.Map(string, 
 			rt.arr_push(&problems, rt.fmt2("{}: {}", resources.SITE_FAVICON, problem))
 		}
 		has_32 := false
+
 		for entry in entries {
 			if entry.width == 32 && entry.height == 32 do has_32 = true
 		}
+
 		if problem == "" && !has_32 {
 			rt.arr_push(&problems, resources.SITE_FAVICON + " has no picture of 32 by 32")
 		}
@@ -76,11 +78,13 @@ site_icon_problems :: proc(pages: []Site_Page, written: collections.Map(string, 
 		}
 		return ""
 	}
+
 	for page in pages {
-		html, _ := rt.map_str_get(&written_map, page.path)
-		folder := page.path[:max(rt.str_last_index_byte(page.path, '/'), 0)]
-		rest := html
+		html, _    := rt.map_str_get(&written_map, page.path)
+		folder     := page.path[:max(rt.str_last_index_byte(page.path, '/'), 0)]
+		rest       := html
 		head_icons := 0
+
 		for {
 			start := rt.str_index(rest, "<link ")
 			if start < 0 {
@@ -90,15 +94,15 @@ site_icon_problems :: proc(pages: []Site_Page, written: collections.Map(string, 
 			if end < 0 {
 				break
 			}
-			tag := rest[start:start + end]
-			rest = rest[start + end:]
+			tag      := rest[start:start + end]
+			rest      = rest[start + end:]
 			relation := site_first_attribute_value(tag, "rel=\"")
 			if relation != "icon" && relation != "apple-touch-icon" {
 				continue
 			}
 			head_icons += 1
-			path := site_path_join(folder, site_first_attribute_value(tag, "href=\""))
-			sizes := site_first_attribute_value(tag, "sizes=\"")
+			path       := site_path_join(folder, site_first_attribute_value(tag, "href=\""))
+			sizes      := site_first_attribute_value(tag, "sizes=\"")
 			if rt.str_has_suffix(path, ".ico") {
 				sizes = "" // The ICO holds several sizes; its directory is checked above.
 			}
@@ -106,12 +110,14 @@ site_icon_problems :: proc(pages: []Site_Page, written: collections.Map(string, 
 				rt.arr_push(&problems, rt.fmt2("{}: {}", page.path, problem))
 			}
 		}
+
 		if head_icons == 0 {
 			rt.arr_push(&problems, rt.fmt1("{}: no icon in the head", page.path))
 		}
 	}
+
 	tape, parsed := rt.json_parse(manifest)
-	root := json.tape_root(&tape)
+	root         := json.tape_root(&tape)
 	if !parsed || json.tape_kind(&tape, root) != .Object {
 		rt.arr_push(&problems, SITE_MANIFEST + " does not parse")
 		return rt.arr_slice(&problems)
@@ -119,7 +125,8 @@ site_icon_problems :: proc(pages: []Site_Page, written: collections.Map(string, 
 	any_192, any_512, maskable_512 := false, false, false
 	if icons_idx, has_icons := json.tape_object_get(&tape, root, "icons"); has_icons && json.tape_kind(&tape, icons_idx) == .Array {
 		icon_count := json.tape_array_count(&tape, icons_idx)
-		for i in 0 ..< icon_count {
+
+		for i in 0..<icon_count {
 			icon_idx, elem_ok := json.tape_array_get(&tape, icons_idx, i)
 			if !elem_ok || json.tape_kind(&tape, icon_idx) != .Object {
 				continue
@@ -140,8 +147,8 @@ site_icon_problems :: proc(pages: []Site_Page, written: collections.Map(string, 
 			if problem := size_problem(&icon_map, source, sizes, maskable); problem != "" {
 				rt.arr_push(&problems, rt.fmt2("{}: {}", SITE_MANIFEST, problem))
 			}
-			any_192 ||= !maskable && sizes == "192x192"
-			any_512 ||= !maskable && sizes == "512x512"
+			any_192      ||= !maskable && sizes == "192x192"
+			any_512      ||= !maskable && sizes == "512x512"
 			maskable_512 ||= maskable && sizes == "512x512"
 		}
 	}

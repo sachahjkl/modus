@@ -13,7 +13,7 @@ cmd_trust_store :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_FAILURE
 	}
 	hash := sha256.hash(data)
-	hex := encoding.hex_encode(hash[:], false, memory.arena_allocator(arena)) or { return EXIT_FAILURE }
+	hex  := encoding.hex_encode(hash[:], false, memory.arena_allocator(arena)) or { return EXIT_FAILURE }
 	if expected != hex {
 		err_fmt(arena, "modustool: the SHA-256 of {} differs from the source pin\n", source)
 		return EXIT_FAILURE

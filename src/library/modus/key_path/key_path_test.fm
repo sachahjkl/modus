@@ -8,7 +8,7 @@ _rt :: #import "base:runtime"
 
 // The memory of the smallest ring: 32 records in each queue.
 @(private = "file")
-Ring_Memory :: struct #align (ring.PAGE_SIZE) {
+Ring_Memory :: struct #align(ring.PAGE_SIZE) {
 	bytes: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8,
 }
 
@@ -56,7 +56,7 @@ pointer_record :: proc(x: int, buttons: u64) -> ring.Record {
 // read_some takes at most count records from the ring, as the window does.
 @(private = "file")
 read_some :: proc(target: ^ring.Queue, count: int, read: ^Read_List) {
-	for _ in 0 ..< count {
+	for _ in 0..<count {
 		record := ring.pop(target) or {
 			return
 		}
@@ -95,20 +95,21 @@ delta_record :: proc(dx, dy: i64, buttons: u64, wheel: i64 = 0) -> ring.Record {
 keys_stay_in_order_across_a_full_ring :: proc(t: ^testing.T) {
 	mem := (^Ring_Memory)(_rt.heap_alloc(size_of(Ring_Memory)))
 	defer _rt.heap_free(mem)
-	opened := window_ring(mem)
-	target := &opened.completions
+	opened      := window_ring(mem)
+	target      := &opened.completions
 	storage_raw := ([^]ring.Record)(_rt.heap_alloc(size_of(ring.Record) * WINDOW_QUEUE_CAPACITY))
 	defer _rt.heap_free(storage_raw)
 	storage := storage_raw[:WINDOW_QUEUE_CAPACITY]
-	queue := Window_Queue{records = storage}
-	read := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
+	queue   := Window_Queue {records = storage}
+	read    := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
 	defer _rt.heap_free(read)
 
-	for number in 0 ..< 200 {
+	for number in 0..<200 {
 		result := window_queue_put(&queue, target, key_record(number), .Key)
 		testing.expect(t, !result.loss_began)
 		testing.expect_value(t, result.wrote, number < 32)
 	}
+
 	testing.expect_value(t, queue.delivered, u64(32))
 	testing.expect_value(t, queue.count, 168)
 	testing.expect_value(t, queue.waiting_keys, 168)
@@ -116,6 +117,7 @@ keys_stay_in_order_across_a_full_ring :: proc(t: ^testing.T) {
 	testing.expect(t, queue_is_exactly_full(target))
 
 	typed := 200
+
 	for round := 0; read.count < typed && round < 1000; round += 1 {
 		read_some(target, 7, read)
 		if round == 3 {
@@ -125,10 +127,13 @@ keys_stay_in_order_across_a_full_ring :: proc(t: ^testing.T) {
 		}
 		window_queue_send_waiting(&queue, target)
 	}
+
 	testing.expect_value(t, read.count, 201)
-	for index in 0 ..< read.count {
+
+	for index in 0..<read.count {
 		testing.expect_value(t, read.items[index].values[0], u64(index))
 	}
+
 	testing.expect_value(t, queue.refused[Record_Class.Key], u64(0))
 	testing.expect_value(t, queue.keys_delivered, u64(201))
 	testing.expect_value(t, queue.waiting_keys, 0)
@@ -143,26 +148,29 @@ keys_stay_in_order_across_a_full_ring :: proc(t: ^testing.T) {
 pointer_moves_merge_and_button_changes_wait :: proc(t: ^testing.T) {
 	mem := (^Ring_Memory)(_rt.heap_alloc(size_of(Ring_Memory)))
 	defer _rt.heap_free(mem)
-	opened := window_ring(mem)
-	target := &opened.completions
+	opened      := window_ring(mem)
+	target      := &opened.completions
 	storage_raw := ([^]ring.Record)(_rt.heap_alloc(size_of(ring.Record) * WINDOW_QUEUE_CAPACITY))
 	defer _rt.heap_free(storage_raw)
 	storage := storage_raw[:WINDOW_QUEUE_CAPACITY]
-	queue := Window_Queue{records = storage}
-	read := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
+	queue   := Window_Queue {records = storage}
+	read    := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
 	defer _rt.heap_free(read)
 
 	// A move goes to a ring that has room, with no wait.
 	testing.expect(t, window_queue_put_pointer(&queue, target, pointer_record(1, 0), 0).wrote)
 	read_some(target, 1, read)
 	read_list_clear(read)
-	for number in 0 ..< 32 {
+
+	for number in 0..<32 {
 		window_queue_put(&queue, target, key_record(number), .Key)
 	}
-	for x in 10 ..< 15 {
+
+	for x in 10..<15 {
 		result := window_queue_put_pointer(&queue, target, pointer_record(x, 0), 0)
 		testing.expect(t, !result.wrote && !result.loss_began)
 	}
+
 	testing.expect(t, queue.move_waits)
 	testing.expect_value(t, queue.count, 0)
 	testing.expect_value(t, queue.moves_merged, u64(4))
@@ -187,16 +195,18 @@ pointer_moves_merge_and_button_changes_wait :: proc(t: ^testing.T) {
 		read_some(target, 5, read)
 		window_queue_send_waiting(&queue, target)
 	}
+
 	read_some(target, 64, read)
 	// 33 keys, the press and the release: the release holds the newest
 	// place, so no move waited after it.
 	testing.expect_value(t, read.count, 35)
 	testing.expect_value(t, queue.moves_merged, u64(7))
 	if read.count == 35 {
-		for index in 0 ..< 33 {
+		for index in 0..<33 {
 			testing.expect_value(t, read.items[index].kind, u32(1))
 			testing.expect_value(t, read.items[index].values[0], u64(index))
 		}
+
 		testing.expect_value(t, read.items[33].values[0], u64(20))
 		testing.expect_value(t, read.items[33].values[2], u64(1))
 		testing.expect_value(t, read.items[34].values[0], u64(23))
@@ -214,13 +224,13 @@ pointer_moves_merge_and_button_changes_wait :: proc(t: ^testing.T) {
 wheel_notches_wait_in_order_and_add_in_the_backlog :: proc(t: ^testing.T) {
 	mem := (^Ring_Memory)(_rt.heap_alloc(size_of(Ring_Memory)))
 	defer _rt.heap_free(mem)
-	opened := window_ring(mem)
-	target := &opened.completions
+	opened      := window_ring(mem)
+	target      := &opened.completions
 	storage_raw := ([^]ring.Record)(_rt.heap_alloc(size_of(ring.Record) * WINDOW_QUEUE_CAPACITY))
 	defer _rt.heap_free(storage_raw)
 	storage := storage_raw[:WINDOW_QUEUE_CAPACITY]
-	queue := Window_Queue{records = storage}
-	read := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
+	queue   := Window_Queue {records = storage}
+	read    := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
 	defer _rt.heap_free(read)
 
 	NOTCH :: 1 // One notch toward the end of a content (display.WHEEL_TOWARD_THE_END).
@@ -228,15 +238,18 @@ wheel_notches_wait_in_order_and_add_in_the_backlog :: proc(t: ^testing.T) {
 	PRESS_X :: NOTCH_RECORDS + 100
 	BUTTON_LEFT :: 1 // display.BUTTON_LEFT.
 	RING_RECORDS :: 32 // The records of the smallest ring.
-	for number in 0 ..< RING_RECORDS {
+
+	for number in 0..<RING_RECORDS {
 		window_queue_put(&queue, target, key_record(number), .Key)
 	}
-	for x in 0 ..< NOTCH_RECORDS {
+
+	for x in 0..<NOTCH_RECORDS {
 		turned := pointer_record(x, 0)
 		turned.values[POINTER_RECORD_WHEEL] = u64(i64(NOTCH))
 		result := window_queue_put_pointer(&queue, target, turned, 0, NOTCH)
 		testing.expect(t, !result.loss_began)
 	}
+
 	testing.expect_value(t, queue.count, 1)
 	testing.expect_value(t, queue.wheel_records_merged, u64(NOTCH_RECORDS - 1))
 	window_queue_put_pointer(&queue, target, pointer_record(PRESS_X, BUTTON_LEFT), BUTTON_LEFT)
@@ -246,10 +259,12 @@ wheel_notches_wait_in_order_and_add_in_the_backlog :: proc(t: ^testing.T) {
 	testing.expect(t, queue.move_waits, "the move after the key waits after it")
 	testing.expect_value(t, queue.refused[Record_Class.Key], u64(0))
 	testing.expect_value(t, queue.refused[Record_Class.Pointer], u64(0))
+
 	for round := 0; window_queue_waits(&queue) && round < 100; round += 1 {
 		read_some(target, 5, read)
 		window_queue_send_waiting(&queue, target)
 	}
+
 	read_some(target, 64, read)
 	testing.expect_value(t, read.count, RING_RECORDS + 4)
 	if read.count == RING_RECORDS + 4 {
@@ -271,7 +286,7 @@ wheel_notches_wait_in_order_and_add_in_the_backlog :: proc(t: ^testing.T) {
 	testing.expect(t, pointer_backlog_add(&backlog, {motion_x = 2, wheel = NOTCH}))
 	testing.expect(t, pointer_backlog_add(&backlog, {wheel = -NOTCH}))
 	testing.expect_value(t, backlog.count, 1)
-	testing.expect_value(t, backlog.packets[0], Pointer_Packet{motion_x = 3, wheel = NOTCH})
+	testing.expect_value(t, backlog.packets[0], Pointer_Packet {motion_x = 3, wheel = NOTCH})
 }
 
 // The packets of a mouse with a wheel: a whole packet gives its move, its
@@ -290,12 +305,12 @@ mouse_packets_start_again_after_a_lost_byte :: proc(t: ^testing.T) {
 	START :: MOUSE_FIRST_BYTE_ALWAYS_SET
 	LEFT_BUTTON :: 0x01 // display.BUTTON_LEFT, the low bit of MOUSE_FIRST_BYTE_BUTTONS.
 	UP_ONE :: 0xFF // The fourth byte of one notch away from the principal: -1.
-	decoder := Mouse_Decoder{protocol = .Wheel}
+	decoder := Mouse_Decoder {protocol = .Wheel}
 	// One packet: the left button, 5 to the right, 3 up, one notch away.
-	feed_mouse(&decoder, []u8{START | LEFT_BUTTON, 5, 3, UP_ONE}, &packets)
+	feed_mouse(&decoder, []u8 {START | LEFT_BUTTON, 5, 3, UP_ONE}, &packets)
 	testing.expect_value(t, packets.count, 1)
 	if packets.count == 1 {
-		testing.expect_value(t, packets.items[0], Pointer_Packet{motion_x = 5, motion_y = -3, buttons = LEFT_BUTTON, wheel = -1})
+		testing.expect_value(t, packets.items[0], Pointer_Packet {motion_x = 5, motion_y = -3, buttons = LEFT_BUTTON, wheel = -1})
 	}
 	packet_list_clear(&packets)
 
@@ -304,22 +319,22 @@ mouse_packets_start_again_after_a_lost_byte :: proc(t: ^testing.T) {
 	// of the next packet as a fourth byte: 8 is past MOUSE_WHEEL_MOST. The
 	// decoder starts again, and the next packet is right.
 	MOVE_THAT_LOOKS_LIKE_A_START :: 0x48
-	feed_mouse(&decoder, []u8{MOVE_THAT_LOOKS_LIKE_A_START, 0x30, 0x00}, &packets)
-	feed_mouse(&decoder, []u8{START, 2, 3, UP_ONE}, &packets)
+	feed_mouse(&decoder, []u8 {MOVE_THAT_LOOKS_LIKE_A_START, 0x30, 0x00}, &packets)
+	feed_mouse(&decoder, []u8 {START, 2, 3, UP_ONE}, &packets)
 	testing.expect_value(t, decoder.resyncs, u64(1))
 	testing.expect_value(t, packets.count, 1)
 	if packets.count == 1 {
-		testing.expect_value(t, packets.items[0], Pointer_Packet{motion_x = 2, motion_y = -3, wheel = -1})
+		testing.expect_value(t, packets.items[0], Pointer_Packet {motion_x = 2, motion_y = -3, wheel = -1})
 	}
 	packet_list_clear(&packets)
 
 	// An overflow of x: the packet is dropped, the next one is right.
-	feed_mouse(&decoder, []u8{START | MOUSE_FIRST_BYTE_OVERFLOW_X, 1, 1, 0}, &packets)
-	feed_mouse(&decoder, []u8{START, 1, 0, 1}, &packets)
+	feed_mouse(&decoder, []u8 {START | MOUSE_FIRST_BYTE_OVERFLOW_X, 1, 1, 0}, &packets)
+	feed_mouse(&decoder, []u8 {START, 1, 0, 1}, &packets)
 	testing.expect_value(t, decoder.overflows, u64(1))
 	testing.expect_value(t, packets.count, 1)
 	if packets.count == 1 {
-		testing.expect_value(t, packets.items[0], Pointer_Packet{motion_x = 1, wheel = 1})
+		testing.expect_value(t, packets.items[0], Pointer_Packet {motion_x = 1, wheel = 1})
 	}
 	packet_list_clear(&packets)
 
@@ -327,9 +342,9 @@ mouse_packets_start_again_after_a_lost_byte :: proc(t: ^testing.T) {
 	// a fifth button; a fourth byte with a bit that is always 0 starts the
 	// packet again.
 	FIFTH_BUTTON_AND_UP_ONE :: 0x2F
-	explorer := Mouse_Decoder{protocol = .Wheel_And_Buttons}
-	feed_mouse(&explorer, []u8{START, 0, 0, FIFTH_BUTTON_AND_UP_ONE}, &packets)
-	feed_mouse(&explorer, []u8{START, 0, 0, MOUSE_EXPLORER_ZERO_BITS}, &packets)
+	explorer := Mouse_Decoder {protocol = .Wheel_And_Buttons}
+	feed_mouse(&explorer, []u8 {START, 0, 0, FIFTH_BUTTON_AND_UP_ONE}, &packets)
+	feed_mouse(&explorer, []u8 {START, 0, 0, MOUSE_EXPLORER_ZERO_BITS}, &packets)
 	testing.expect_value(t, packets.count, 1)
 	if packets.count == 1 {
 		testing.expect_value(t, packets.items[0].wheel, i64(-1))
@@ -343,18 +358,19 @@ mouse_packets_start_again_after_a_lost_byte :: proc(t: ^testing.T) {
 a_move_after_the_ordered_records :: proc(t: ^testing.T) {
 	mem := (^Ring_Memory)(_rt.heap_alloc(size_of(Ring_Memory)))
 	defer _rt.heap_free(mem)
-	opened := window_ring(mem)
-	target := &opened.completions
+	opened      := window_ring(mem)
+	target      := &opened.completions
 	storage_raw := ([^]ring.Record)(_rt.heap_alloc(size_of(ring.Record) * WINDOW_QUEUE_CAPACITY))
 	defer _rt.heap_free(storage_raw)
 	storage := storage_raw[:WINDOW_QUEUE_CAPACITY]
-	queue := Window_Queue{records = storage}
-	read := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
+	queue   := Window_Queue {records = storage}
+	read    := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
 	defer _rt.heap_free(read)
 
-	for number in 0 ..< 33 {
+	for number in 0..<33 {
 		window_queue_put(&queue, target, key_record(number), .Key)
 	}
+
 	window_queue_put_pointer(&queue, target, pointer_record(5, 0), 0)
 	window_queue_put_pointer(&queue, target, pointer_record(6, 0), 0)
 	testing.expect_value(t, queue.count, 1)
@@ -379,29 +395,33 @@ a_move_after_the_ordered_records :: proc(t: ^testing.T) {
 a_full_queue_refuses_and_counts :: proc(t: ^testing.T) {
 	mem := (^Ring_Memory)(_rt.heap_alloc(size_of(Ring_Memory)))
 	defer _rt.heap_free(mem)
-	opened := window_ring(mem)
-	target := &opened.completions
+	opened      := window_ring(mem)
+	target      := &opened.completions
 	storage_raw := ([^]ring.Record)(_rt.heap_alloc(size_of(ring.Record) * WINDOW_QUEUE_CAPACITY))
 	defer _rt.heap_free(storage_raw)
 	storage := storage_raw[:WINDOW_QUEUE_CAPACITY]
-	queue := Window_Queue{records = storage}
-	read := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
+	queue   := Window_Queue {records = storage}
+	read    := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
 	defer _rt.heap_free(read)
 
-	for period in 0 ..< 2 {
+	for period in 0..<2 {
 		read_list_clear(read)
 		kept := 32 + WINDOW_QUEUE_CAPACITY
-		for number in 0 ..< kept {
+
+		for number in 0..<kept {
 			testing.expect(t, !window_queue_put(&queue, target, key_record(number), .Key).loss_began)
 		}
+
 		testing.expect_value(t, queue.count, WINDOW_QUEUE_CAPACITY)
 		began := 0
-		for number in 0 ..< 3 + period {
+
+		for number in 0..<3 + period {
 			if window_queue_put(&queue, target, key_record(1000 + number), .Key).loss_began {
 				began += 1
 			}
 		}
-		if window_queue_put(&queue, target, ring.Record{kind = 3}, .Other).loss_began {
+
+		if window_queue_put(&queue, target, ring.Record { kind = 3 }, .Other).loss_began {
 			began += 1
 		}
 		// A change of a button is refused too; a move is not: it waits alone.
@@ -419,6 +439,7 @@ a_full_queue_refuses_and_counts :: proc(t: ^testing.T) {
 			read_some(target, 9, read)
 			window_queue_send_waiting(&queue, target)
 		}
+
 		read_some(target, 64, read)
 		lost, ended := window_queue_loss_ended(&queue)
 		testing.expect(t, ended)
@@ -429,10 +450,12 @@ a_full_queue_refuses_and_counts :: proc(t: ^testing.T) {
 		testing.expect(t, !again)
 		// Each record that was kept arrived, in order; the move after them.
 		testing.expect_value(t, read.count, kept + 1)
-		for index in 0 ..< min(kept, read.count) {
+
+		for index in 0..<min(kept, read.count) {
 			testing.expect_value(t, read.items[index].values[0], u64(index))
 		}
 	}
+
 	testing.expect_value(t, queue.refused[Record_Class.Key], u64(7))
 	testing.expect_value(t, queue.loss.lost, u64(11))
 }
@@ -445,9 +468,11 @@ a_queue_with_no_memory_refuses_at_a_full_ring :: proc(t: ^testing.T) {
 	opened := window_ring(mem)
 	target := &opened.completions
 	queue: Window_Queue
-	for number in 0 ..< 32 {
+
+	for number in 0..<32 {
 		testing.expect(t, window_queue_put(&queue, target, key_record(number), .Key).wrote)
 	}
+
 	result := window_queue_put(&queue, target, key_record(32), .Key)
 	testing.expect(t, !result.wrote && result.loss_began)
 	testing.expect_value(t, queue.refused[Record_Class.Key], u64(1))
@@ -463,9 +488,11 @@ only_an_exactly_full_queue_is_waited_on :: proc(t: ^testing.T) {
 	opened := window_ring(mem)
 	target := &opened.completions
 	testing.expect(t, !queue_is_exactly_full(target))
-	for number in 0 ..< 32 {
+
+	for number in 0..<32 {
 		ring.push(target, key_record(number))
 	}
+
 	testing.expect(t, queue_is_exactly_full(target))
 	target.counters.read = target.counters.write - 40 // More records than the queue holds.
 	testing.expect(t, !queue_is_exactly_full(target))
@@ -502,17 +529,17 @@ the_moves_of_the_backlog_add_up :: proc(t: ^testing.T) {
 	testing.expect(t, pointer_backlog_add(&backlog, {motion_x = -10, motion_y = 5}))
 	testing.expect_value(t, backlog.count, 1)
 	testing.expect_value(t, backlog.merged, u64(2))
-	testing.expect_value(t, backlog.packets[0], Pointer_Packet{motion_x = -3, motion_y = 2})
+	testing.expect_value(t, backlog.packets[0], Pointer_Packet {motion_x = -3, motion_y = 2})
 	// A press, a move with the button down, a release.
 	testing.expect(t, pointer_backlog_add(&backlog, {motion_x = 1, buttons = 1}))
 	testing.expect(t, pointer_backlog_add(&backlog, {motion_x = 1, buttons = 1}))
 	testing.expect(t, pointer_backlog_add(&backlog, {buttons = 0}))
 	testing.expect_value(t, backlog.count, 3)
 	first, _ := pointer_backlog_first(&backlog)
-	testing.expect_value(t, first, Pointer_Packet{motion_x = -3, motion_y = 2})
+	testing.expect_value(t, first, Pointer_Packet {motion_x = -3, motion_y = 2})
 	pointer_backlog_remove_first(&backlog)
 	first, _ = pointer_backlog_first(&backlog)
-	testing.expect_value(t, first, Pointer_Packet{motion_x = 2, buttons = 1})
+	testing.expect_value(t, first, Pointer_Packet {motion_x = 2, buttons = 1})
 	pointer_backlog_remove_first(&backlog)
 	pointer_backlog_remove_first(&backlog)
 	pointer_backlog_remove_first(&backlog) // None waits: nothing changes.
@@ -520,9 +547,10 @@ the_moves_of_the_backlog_add_up :: proc(t: ^testing.T) {
 
 	// Changes of a button fill the backlog; a move with the last buttons
 	// still joins; one more change has no entry.
-	for number in 0 ..< POINTER_BACKLOG_CAPACITY {
+	for number in 0..<POINTER_BACKLOG_CAPACITY {
 		testing.expect(t, pointer_backlog_add(&backlog, {buttons = u64(number % 2 + 1)}))
 	}
+
 	last_buttons := u64((POINTER_BACKLOG_CAPACITY - 1) % 2 + 1)
 	testing.expect(t, pointer_backlog_add(&backlog, {motion_x = 9, buttons = last_buttons}))
 	testing.expect(t, !pointer_backlog_add(&backlog, {buttons = 4}))
@@ -564,19 +592,20 @@ pointer_deltas_sum_when_coalesced_and_fold_into_buttons :: proc(t: ^testing.T) {
 
 	mem := (^Ring_Memory)(_rt.heap_alloc(size_of(Ring_Memory)))
 	defer _rt.heap_free(mem)
-	opened := window_ring(mem)
-	target := &opened.completions
+	opened      := window_ring(mem)
+	target      := &opened.completions
 	storage_raw := ([^]ring.Record)(_rt.heap_alloc(size_of(ring.Record) * WINDOW_QUEUE_CAPACITY))
 	defer _rt.heap_free(storage_raw)
 	storage := storage_raw[:WINDOW_QUEUE_CAPACITY]
-	queue := Window_Queue{records = storage}
-	read := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
+	queue   := Window_Queue {records = storage}
+	read    := (^Read_List)(_rt.heap_alloc(size_of(Read_List)))
 	defer _rt.heap_free(read)
 
 	// Fill the ring with 32 keys so subsequent deltas wait in the queue.
-	for number in 0 ..< 32 {
+	for number in 0..<32 {
 		window_queue_put(&queue, target, key_record(number), .Key)
 	}
+
 	// Three relative moves coalesce into their exact sum (+25, -15).
 	window_queue_put_pointer_delta(&queue, target, delta_record(10, -5, 0), 0)
 	window_queue_put_pointer_delta(&queue, target, delta_record(20, -12, 0), 0)
@@ -607,6 +636,7 @@ pointer_deltas_sum_when_coalesced_and_fold_into_buttons :: proc(t: ^testing.T) {
 		read_some(target, 8, read)
 		window_queue_send_waiting(&queue, target)
 	}
+
 	read_some(target, 64, read)
 	testing.expect_value(t, read.count, 34)
 	if read.count == 34 {
@@ -627,12 +657,12 @@ pointer_deltas_sum_when_coalesced_and_fold_into_buttons :: proc(t: ^testing.T) {
 window_queue_wait_prepare_never_strands_keys_and_refuses_false_counts :: proc(t: ^testing.T) {
 	mem := (^Ring_Memory)(_rt.heap_alloc(size_of(Ring_Memory)))
 	defer _rt.heap_free(mem)
-	opened := window_ring(mem)
-	target := &opened.completions
+	opened      := window_ring(mem)
+	target      := &opened.completions
 	storage_raw := ([^]ring.Record)(_rt.heap_alloc(size_of(ring.Record) * WINDOW_QUEUE_CAPACITY))
 	defer _rt.heap_free(storage_raw)
 	storage := storage_raw[:WINDOW_QUEUE_CAPACITY]
-	queue := Window_Queue{records = storage}
+	queue   := Window_Queue {records = storage}
 
 	// Empty queue: no wait action, nothing written.
 	action, wrote := window_queue_wait_prepare(&queue, target, 4)
@@ -642,9 +672,11 @@ window_queue_wait_prepare_never_strands_keys_and_refuses_false_counts :: proc(t:
 	// Burst of 200 keys ending with Enter (record 199): 32 enter the ring and
 	// 168 wait in queue.
 	BURST :: 200
-	for number in 0 ..< BURST {
+
+	for number in 0..<BURST {
 		window_queue_put(&queue, target, key_record(number), .Key)
 	}
+
 	testing.expect_value(t, queue.count, BURST - 32)
 	testing.expect(t, queue_is_exactly_full(target))
 
@@ -684,10 +716,11 @@ window_queue_wait_prepare_never_strands_keys_and_refuses_false_counts :: proc(t:
 			testing.expect_value(t, action, Window_Wait_Action.None)
 		}
 	}
+
 	read_some(target, 64, read)
 	testing.expect_value(t, read.count, BURST)
 	if read.count == BURST {
-		for number in 0 ..< BURST {
+		for number in 0..<BURST {
 			if read.items[number].values[0] != u64(number) {
 				testing.expect(t, false, "record arrived out of order")
 				break
@@ -697,9 +730,10 @@ window_queue_wait_prepare_never_strands_keys_and_refuses_false_counts :: proc(t:
 
 	// Hostile client writes a false read count (write - read > capacity) while
 	// records wait: prepare must return None and never spin.
-	for number in 0 ..< 40 {
+	for number in 0..<40 {
 		window_queue_put(&queue, target, key_record(number), .Key)
 	}
+
 	testing.expect(t, window_queue_waits(&queue))
 	target.counters.read = target.counters.write + 5
 	testing.expect(t, !queue_is_exactly_full(target))
@@ -715,16 +749,16 @@ window_queue_wait_prepare_never_strands_keys_and_refuses_false_counts :: proc(t:
 window_record_wait_prepare_handles_toctou_room_and_false_counts :: proc(t: ^testing.T) {
 	mem := (^Ring_Memory)(_rt.heap_alloc(size_of(Ring_Memory)))
 	defer _rt.heap_free(mem)
-	opened := window_ring(mem)
-	target := &opened.completions
+	opened      := window_ring(mem)
+	target      := &opened.completions
 	storage_raw := ([^]ring.Record)(_rt.heap_alloc(size_of(ring.Record) * WINDOW_QUEUE_CAPACITY))
 	defer _rt.heap_free(storage_raw)
 	storage := storage_raw[:WINDOW_QUEUE_CAPACITY]
-	queue := Window_Queue{records = storage}
+	queue   := Window_Queue {records = storage}
 
 	ANSWER_KIND :: u32(99)
-	due := false
-	answer := ring.Record{kind = ANSWER_KIND, values = {0 = 7}}
+	due    := false
+	answer := ring.Record {kind = ANSWER_KIND, values = {0 = 7}}
 
 	// Not due: no action.
 	action, wrote := window_record_wait_prepare(&due, &answer, target, 4)
@@ -732,9 +766,10 @@ window_record_wait_prepare_handles_toctou_room_and_false_counts :: proc(t: ^test
 	testing.expect(t, !wrote)
 
 	// Fill the ring and queue two regular keys behind it.
-	for number in 0 ..< 34 {
+	for number in 0..<34 {
 		window_queue_put(&queue, target, key_record(number), .Key)
 	}
+
 	testing.expect(t, queue_is_exactly_full(target))
 	testing.expect_value(t, queue.count, 2)
 
@@ -786,8 +821,8 @@ window_record_wait_prepare_handles_toctou_room_and_false_counts :: proc(t: ^test
 
 	// Hostile client writes a false read counter while a priority record is due:
 	// returns None without spinning.
-	due = true
-	answer = ring.Record{kind = ANSWER_KIND, values = {0 = 8}}
+	due    = true
+	answer = ring.Record {kind = ANSWER_KIND, values = {0 = 8}}
 	target.counters.read = target.counters.write + 5
 	testing.expect(t, !queue_is_exactly_full(target))
 	testing.expect(t, !queue_has_room(target))

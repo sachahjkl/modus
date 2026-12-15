@@ -12,7 +12,7 @@ op :: #import "modus:contract/operation"
 #import "modus:layout"
 #import "modus:system"
 
-FONT_CAPTION_UI :: interface.Font{kind = .Interface, size = graphics.TEXT_CAPTION * interface.TEXT_SIZE_UNITS}
+FONT_CAPTION_UI :: interface.Font {kind = .Interface, size = graphics.TEXT_CAPTION * interface.TEXT_SIZE_UNITS}
 TAB_BAR_HEIGHT :: 32
 TOOLBAR_HEIGHT :: 30
 INSPECTOR_RIGHT_WIDTH :: 296
@@ -83,14 +83,14 @@ Process_Row_Hit :: struct {
 }
 
 Processes_Hits :: struct {
-	flat_btn:        interface.Area,
-	tree_btn:        interface.Area,
-	expand_btn:      interface.Area,
-	collapse_btn:    interface.Area,
-	subtree_clear:   interface.Area,
-	search_box:      interface.Area,
-	rows:            [64]Process_Row_Hit, // Used by Overview tab rows
-	row_count:       int,
+	flat_btn:      interface.Area,
+	tree_btn:      interface.Area,
+	expand_btn:    interface.Area,
+	collapse_btn:  interface.Area,
+	subtree_clear: interface.Area,
+	search_box:    interface.Area,
+	rows:      [64]Process_Row_Hit, // Used by Overview tab rows
+	row_count: int,
 	inspector_close: interface.Area,
 	inspector_props: interface.Area,
 	parent_link:     interface.Area,
@@ -105,13 +105,13 @@ Context_Menu_Item_Hit :: struct {
 }
 
 Context_Menu_State :: struct {
-	open:       bool,
-	x:          int,
-	y:          int,
-	slot:       u64,
-	serial:     u64,
-	rect:       interface.Area,
-	items:      [6]Context_Menu_Item_Hit,
+	open:   bool,
+	x:      int,
+	y:      int,
+	slot:   u64,
+	serial: u64,
+	rect:   interface.Area,
+	items:  [6]Context_Menu_Item_Hit,
 	item_count: int,
 }
 
@@ -141,7 +141,7 @@ details_modal: Details_Modal_State
 toast_notice: Toast_Notice
 
 @(rodata)
-tab_labels := [5]string{"Overview", "Processes", "Resources", "Services", "Grants"}
+tab_labels := [5]string {"Overview", "Processes", "Resources", "Services", "Grants"}
 
 @(private = "file")
 area_hit :: proc "contextless" (a: interface.Area, x, y: int) -> bool {
@@ -186,29 +186,33 @@ grant_summary :: proc "contextless" (row: ^Process_Row, buffer: []u8) -> string 
 	}
 	return ""
 }
+
 grants_poll_step :: proc "contextless" () {
 	if !monitor_root_ring_open {
 		return
 	}
+
 	// Drain completions first.
 	for rec in system.receive(&monitor_root_ring.completions) {
 		for pi := 0; pi < pending_grant_count; pi += 1 {
 			if pending_grant_queries[pi].tag == rec.tag {
 				q := pending_grant_queries[pi]
 				pending_grant_queries[pi] = pending_grant_queries[pending_grant_count - 1]
-				pending_grant_count -= 1
+				pending_grant_count      -= 1
 				grants_cache_put(q, rec)
 				break
 			}
 		}
 	}
+
 	// Leave half the pending slots for replies that cross a sample.
 	if process_table.count == 0 {
 		return
 	}
-	sent := false
+	sent  := false
 	batch := min(len(pending_grant_queries) / 2, process_table.count)
-	for _ in 0 ..< batch {
+
+	for _ in 0..<batch {
 		if pending_grant_count >= len(pending_grant_queries) {
 			break
 		}
@@ -235,6 +239,7 @@ grants_poll_step :: proc "contextless" () {
 			break
 		}
 	}
+
 	if sent {
 		system.wake_reader(&monitor_root_ring.commands)
 	}
@@ -242,6 +247,7 @@ grants_poll_step :: proc "contextless" () {
 
 grant_rows_ready :: proc "contextless" () -> bool {
 	known := false
+
 	for &row in process_table.rows[:process_table.count] {
 		if row.slot == 1 do continue
 		switch row.grant_state {
@@ -252,11 +258,12 @@ grant_rows_ready :: proc "contextless" () -> bool {
 			known = true
 		}
 	}
+
 	return known
 }
 
 grants_apply_to_rows :: proc "contextless" () {
-	for i in 0 ..< process_table.count {
+	for i in 0..<process_table.count {
 		row := &process_table.rows[i]
 		row.grant_state = .Pending
 		row.granted_mask, row.revoked_mask, row.principal_len = 0, 0, 0
@@ -266,9 +273,9 @@ grants_apply_to_rows :: proc "contextless" () {
 		}
 		cached := &grant_cache[row.slot]
 		if cached.serial != row.process_serial do continue
-		row.grant_state = cached.state
-		row.granted_mask = cached.granted_mask
-		row.revoked_mask = cached.revoked_mask
+		row.grant_state   = cached.state
+		row.granted_mask  = cached.granted_mask
+		row.revoked_mask  = cached.revoked_mask
 		row.principal_len = copy(row.principal_name[:], cached.principal[:cached.principal_len])
 	}
 }
@@ -308,14 +315,14 @@ state_cell :: proc "contextless" (state: op.Process_State, tokens: layout.Elemen
 @(private = "file")
 make_table_style :: proc "contextless" (tokens: layout.Element_Tokens, query: string = "") -> interface.Tree_Table_Style {
 	return {
-		header_bg       = tokens.surface_recess,
-		row_alt_bg      = tokens.surface_recess,
-		hover_bg        = tokens.surface_pointer_over,
-		selected_bg     = tokens.surface_chosen,
-		border          = tokens.border,
-		accent          = graphics.colors.process,
-		text            = tokens.text,
-		text_dim        = tokens.text_dim,
+		header_bg   = tokens.surface_recess,
+		row_alt_bg  = tokens.surface_recess,
+		hover_bg    = tokens.surface_pointer_over,
+		selected_bg = tokens.surface_chosen,
+		border      = tokens.border,
+		accent      = graphics.colors.process,
+		text        = tokens.text,
+		text_dim    = tokens.text_dim,
 		highlight_query = query,
 		row_height      = 22,
 		header_height   = 24,
@@ -336,19 +343,20 @@ make_table_input :: proc "contextless" () -> interface.Tree_Table_Input {
 
 // tab_bar_draw draws the 5-tab header strip across the top of the window.
 tab_bar_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w: int, tokens: layout.Element_Tokens) {
-	bar := interface.Area{0, 0, win_w, TAB_BAR_HEIGHT}
+	bar := interface.Area {0, 0, win_w, TAB_BAR_HEIGHT}
 	interface.draw_rectangle(table, bar.x, bar.y, bar.width, bar.height, tokens.surface_recess)
 	interface.draw_rectangle(table, 0, TAB_BAR_HEIGHT - 1, win_w, 1, tokens.border)
 
-	x := EDGE
+	x     := EDGE
 	tab_h := TAB_BAR_HEIGHT - 6
 	tab_y := 3
-	for idx in 0 ..< 5 {
-		label := tab_labels[idx]
+
+	for idx in 0..<5 {
+		label     := tab_labels[idx]
 		is_active := active_tab == Monitor_Tab(idx)
-		font := is_active ? interface.FONT_INTERFACE_BOLD : interface.FONT_INTERFACE
-		tw := interface.text_measured_width(table, font, label) + 22
-		rect := interface.Area{x, tab_y, tw, tab_h}
+		font      := is_active ?interface.FONT_INTERFACE_BOLD: interface.FONT_INTERFACE
+		tw        := interface.text_measured_width(table, font, label) + 22
+		rect      := interface.Area {x, tab_y, tw, tab_h}
 		tab_bar_hits.tabs[idx] = rect
 		hovered := area_hit(rect, pointer_x, pointer_y)
 		if is_active {
@@ -358,7 +366,7 @@ tab_bar_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w: int, to
 		} else if hovered {
 			interface.draw_rectangle(table, rect.x, rect.y, rect.width, rect.height, tokens.surface_pointer_over)
 		}
-		fg := is_active ? tokens.text : tokens.text_dim
+		fg := is_active ?tokens.text: tokens.text_dim
 		interface.draw_text(table, rect.x + 11, rect.y + (rect.height - graphics.LINE_HEIGHT) / 2, label, fg, font)
 		x += tw + 4
 	}
@@ -380,34 +388,34 @@ tab_bar_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w: int, to
 // processes_tab_draw renders the full-height Processes view using the generic
 // interface.Tree_Table + auto-measured toolbar buttons + Inspector Drawer.
 processes_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, win_h: int, tokens: layout.Element_Tokens) {
-	proc_hits = {}
+	proc_hits  = {}
 	content_y := TAB_BAR_HEIGHT + EDGE
 	content_w := max(win_w - 2 * EDGE, 160)
 	content_h := max(win_h - content_y - EDGE, 140)
 
-	table_area := interface.Area{EDGE, content_y, content_w, content_h}
-	insp_area := interface.Area{}
+	table_area := interface.Area {EDGE, content_y, content_w, content_h}
+	insp_area  := interface.Area {}
 	if process_table.inspector_open {
 		if content_w >= 840 {
 			iw := min(INSPECTOR_RIGHT_WIDTH, content_w / 3)
 			table_area.width = content_w - iw - EDGE
-			insp_area = {table_area.x + table_area.width + EDGE, content_y, iw, content_h}
+			insp_area        = {table_area.x + table_area.width + EDGE, content_y, iw, content_h}
 		} else {
 			ih := min(INSPECTOR_BOTTOM_HEIGHT, content_h / 2)
 			table_area.height = content_h - ih - EDGE
-			insp_area = {EDGE, table_area.y + table_area.height + EDGE, content_w, ih}
+			insp_area         = {EDGE, table_area.y + table_area.height + EDGE, content_w, ih}
 		}
 	}
 
 	card_draw(table, table_area, graphics.colors.process)
 
 	// Auto-measured toolbar buttons (zero text overflow at any font/scale!).
-	tb_x := table_area.x + CARD_INSET
-	tb_y := table_area.y + 6
-	tb_w := max(table_area.width - 2 * CARD_INSET, 80)
+	tb_x  := table_area.x + CARD_INSET
+	tb_y  := table_area.y + 6
+	tb_w  := max(table_area.width - 2 * CARD_INSET, 80)
 	btn_h := 22
 	btn_y := tb_y + (TOOLBAR_HEIGHT - btn_h) / 2
-	cx := tb_x
+	cx    := tb_x
 
 	flat_w := interface.text_measured_width(table, FONT_CAPTION_UI, "Flat") + 16
 	tree_w := interface.text_measured_width(table, FONT_CAPTION_UI, "Tree") + 16
@@ -421,7 +429,7 @@ processes_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 		exp_w := interface.text_measured_width(table, FONT_CAPTION_UI, "Expand") + 16
 		col_w := interface.text_measured_width(table, FONT_CAPTION_UI, "Collapse") + 16
 		if cx + exp_w + col_w + 110 < tb_x + tb_w {
-			proc_hits.expand_btn = {cx, btn_y, exp_w, btn_h}
+			proc_hits.expand_btn   = {cx, btn_y, exp_w, btn_h}
 			proc_hits.collapse_btn = {cx + exp_w + 4, btn_y, col_w, btn_h}
 			draw_small_btn(table, proc_hits.expand_btn, "Expand", tokens)
 			draw_small_btn(table, proc_hits.collapse_btn, "Collapse", tokens)
@@ -435,7 +443,7 @@ processes_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 		interface.text_put_number(&chip, process_table.subtree_slot)
 		interface.text_put(&chip, " x")
 		chip_s := interface.text_of(&chip)
-		cw := interface.text_measured_width(table, FONT_CAPTION_UI, chip_s) + 14
+		cw     := interface.text_measured_width(table, FONT_CAPTION_UI, chip_s) + 14
 		if cx + cw + 100 < tb_x + tb_w {
 			proc_hits.subtree_clear = {cx, btn_y, cw, btn_h}
 			interface.draw_rectangle(table, cx, btn_y, cw, btn_h, tokens.surface_chosen)
@@ -447,12 +455,12 @@ processes_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 
 	search_w := clamp(tb_x + tb_w - cx - 4, 96, 210)
 	if tb_x + tb_w - search_w >= cx {
-		sbox := interface.Area{tb_x + tb_w - search_w, btn_y, search_w, btn_h}
+		sbox := interface.Area {tb_x + tb_w - search_w, btn_y, search_w, btn_h}
 		proc_hits.search_box = sbox
-		border_c := process_table.search_focused ? graphics.colors.process : tokens.border
+		border_c := process_table.search_focused ?graphics.colors.process: tokens.border
 		interface.draw_rectangle(table, sbox.x, sbox.y, sbox.width, sbox.height, tokens.surface_recess)
 		interface.draw_outline(table, sbox.x, sbox.y, sbox.width, sbox.height, 1, border_c)
-		q := process_table_search_text(&process_table)
+		q  := process_table_search_text(&process_table)
 		ty := sbox.y + (sbox.height - graphics.LINE_HEIGHT) / 2
 		if len(q) == 0 && !process_table.search_focused {
 			interface.draw_text(table, sbox.x + 6, ty, "/ filter...", tokens.text_dim, FONT_CAPTION_UI)
@@ -468,7 +476,7 @@ processes_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 	// Build reusable Tree_Table columns + rows.
 	cols := [7]interface.Tree_Table_Column {
 		{id = u8(Process_Sort_Column.Pid), title = "PID", width = 46, align = .Left, sortable = true},
-		{id = u8(Process_Sort_Column.Name), title = process_table.view_mode == .Tree ? "PROCESS TREE" : "PROCESS", min_width = 140, weight = 3, align = .Left, sortable = true, is_tree = process_table.view_mode == .Tree || process_table.subtree_slot != 0},
+		{id = u8(Process_Sort_Column.Name), title = process_table.view_mode == .Tree ?"PROCESS TREE": "PROCESS", min_width = 140, weight = 3, align = .Left, sortable = true, is_tree = process_table.view_mode == .Tree || process_table.subtree_slot != 0},
 		{id = 10, title = "STATE", width = 62, align = .Center},
 		{id = 11, title = "THR", width = 46, align = .Right},
 		{id = u8(Process_Sort_Column.Memory), title = "RESIDENT", width = 82, align = .Right, sortable = true},
@@ -477,19 +485,20 @@ processes_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 	}
 
 	rc := min(process_table.visible_count, TABLE_ROW_CAP)
-	for i in 0 ..< rc {
-		ve := &process_table.visible[i]
+
+	for i in 0..<rc {
+		ve  := &process_table.visible[i]
 		row := &process_table.rows[ve.row_index]
 		table_row_map[i] = ve.row_index
 		table_rows_buf[i] = {
-			kind               = .Item,
-			id                 = row.slot,
-			tree_depth         = ve.depth,
+			kind       = .Item,
+			id         = row.slot,
+			tree_depth = ve.depth,
 			tree_has_children  = ve.has_children,
 			tree_collapsed     = ve.collapsed,
 			tree_last_sibling  = ve.is_last_sibling,
 			tree_ancestor_mask = ve.ancestor_mask,
-			selected           = process_table.selected_slot == row.slot && process_table.selected_serial == row.process_serial,
+			selected = process_table.selected_slot == row.slot && process_table.selected_serial == row.process_serial,
 			cells = {
 				0 = {kind = .Text, text = fmt_u64(table_pid_strs[i][:], row.slot), dimmed = true},
 				1 = {kind = .Text, text = process_row_name(row)},
@@ -503,9 +512,9 @@ processes_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 	}
 
 	proc_table_state.sort_col_id = u8(process_table.sort_column)
-	proc_table_state.sort_desc = process_table.sort_direction == .Descending
-	grid_area := interface.Area{table_area.x + CARD_RAIL, tb_y + TOOLBAR_HEIGHT + 2, max(table_area.width - CARD_RAIL - 1, 80), max(table_area.y + table_area.height - (tb_y + TOOLBAR_HEIGHT + 6), 48)}
-	res := interface.tree_table_draw(table, grid_area, cols[:], table_rows_buf[:rc], &proc_table_state, make_table_input(), make_table_style(tokens, process_table_search_text(&process_table)))
+	proc_table_state.sort_desc   = process_table.sort_direction == .Descending
+	grid_area := interface.Area {table_area.x + CARD_RAIL, tb_y + TOOLBAR_HEIGHT + 2, max(table_area.width - CARD_RAIL - 1, 80), max(table_area.y + table_area.height - (tb_y + TOOLBAR_HEIGHT + 6), 48)}
+	res       := interface.tree_table_draw(table, grid_area, cols[:], table_rows_buf[:rc], &proc_table_state, make_table_input(), make_table_style(tokens, process_table_search_text(&process_table)))
 
 	if res.clicked_sort_col >= 0 && res.clicked_sort_col <= 3 {
 		process_table_toggle_sort(&process_table, Process_Sort_Column(res.clicked_sort_col))
@@ -522,17 +531,17 @@ processes_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 	if res.clicked_row >= 0 && res.clicked_row < rc {
 		ri := table_row_map[res.clicked_row]
 		if ri >= 0 && ri < process_table.count {
-			process_table.selected_slot = process_table.rows[ri].slot
+			process_table.selected_slot   = process_table.rows[ri].slot
 			process_table.selected_serial = process_table.rows[ri].process_serial
-			process_table.inspector_open = true
-			process_table.search_focused = false
+			process_table.inspector_open  = true
+			process_table.search_focused  = false
 		}
 	}
 	if res.right_clicked_row >= 0 && res.right_clicked_row < rc {
 		ri := table_row_map[res.right_clicked_row]
 		if ri >= 0 && ri < process_table.count {
 			row := &process_table.rows[ri]
-			process_table.selected_slot = row.slot
+			process_table.selected_slot   = row.slot
 			process_table.selected_serial = row.process_serial
 			ctx_menu = {open = true, x = pointer_x, y = pointer_y, slot = row.slot, serial = row.process_serial}
 		}
@@ -547,10 +556,10 @@ processes_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 // headers so every Service column lines up with pixel precision.
 services_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, win_h: int, tokens: layout.Element_Tokens) {
 	proc_hits = {}
-	y := TAB_BAR_HEIGHT + EDGE
-	w := max(win_w - 2 * EDGE, 200)
-	h := max(win_h - y - EDGE, 160)
-	card := interface.Area{EDGE, y, w, h}
+	y        := TAB_BAR_HEIGHT + EDGE
+	w        := max(win_w - 2 * EDGE, 200)
+	h        := max(win_h - y - EDGE, 160)
+	card     := interface.Area {EDGE, y, w, h}
 	card_draw(table, card, graphics.colors.kernel)
 
 	cols := [6]interface.Tree_Table_Column {
@@ -564,31 +573,35 @@ services_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, wi
 
 	@(rodata)
 	cat_titles := [Service_Category]string {
-		.Core_System    = "CORE SYSTEM",
-		.Desktop_Shell  = "DESKTOP & SHELL",
+		.Core_System = "CORE SYSTEM",
+		.Desktop_Shell = "DESKTOP & SHELL",
 		.Device_Drivers = "DEVICE DRIVERS",
-		.Applications   = "APPLICATIONS",
+		.Applications = "APPLICATIONS",
 	}
 
 	rc := 0
+
 	for cat in Service_Category {
 		cnt := 0
-		for i in 0 ..< process_table.count {
+
+		for i in 0..<process_table.count {
 			if process_service_category(process_row_name(&process_table.rows[i])) == cat {
 				cnt += 1
 			}
 		}
+
 		if cnt == 0 || rc >= TABLE_ROW_CAP {
 			continue
 		}
 		table_row_map[rc] = -1
 		table_rows_buf[rc] = {
-			kind          = .Section,
+			kind = .Section,
 			section_title = cat_titles[cat],
 			section_badge = fmt_u64(table_pid_strs[rc][:], u64(cnt)),
 		}
 		rc += 1
-		for i in 0 ..< process_table.count {
+
+		for i in 0..<process_table.count {
 			if rc >= TABLE_ROW_CAP {
 				break
 			}
@@ -614,13 +627,13 @@ services_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, wi
 		}
 	}
 
-	grid_area := interface.Area{card.x + CARD_RAIL, card.y + 4, max(card.width - CARD_RAIL - 1, 80), max(card.height - 8, 60)}
-	res := interface.tree_table_draw(table, grid_area, cols[:], table_rows_buf[:rc], &svc_table_state, make_table_input(), make_table_style(tokens))
+	grid_area := interface.Area {card.x + CARD_RAIL, card.y + 4, max(card.width - CARD_RAIL - 1, 80), max(card.height - 8, 60)}
+	res       := interface.tree_table_draw(table, grid_area, cols[:], table_rows_buf[:rc], &svc_table_state, make_table_input(), make_table_style(tokens))
 	if res.clicked_row >= 0 && res.clicked_row < rc {
 		ri := table_row_map[res.clicked_row]
 		if ri >= 0 && ri < process_table.count {
 			row := &process_table.rows[ri]
-			process_table.selected_slot = row.slot
+			process_table.selected_slot   = row.slot
 			process_table.selected_serial = row.process_serial
 			details_modal = {open = true, slot = row.slot, serial = row.process_serial, tab = .General}
 		}
@@ -629,7 +642,7 @@ services_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, wi
 		ri := table_row_map[res.right_clicked_row]
 		if ri >= 0 && ri < process_table.count {
 			row := &process_table.rows[ri]
-			process_table.selected_slot = row.slot
+			process_table.selected_slot   = row.slot
 			process_table.selected_serial = row.process_serial
 			ctx_menu = {open = true, x = pointer_x, y = pointer_y, slot = row.slot, serial = row.process_serial}
 		}
@@ -639,10 +652,10 @@ services_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, wi
 // grants_tab_draw renders live per-process capabilities using interface.Tree_Table.
 grants_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, win_h: int, tokens: layout.Element_Tokens) {
 	proc_hits = {}
-	y := TAB_BAR_HEIGHT + EDGE
-	w := max(win_w - 2 * EDGE, 200)
-	h := max(win_h - y - EDGE, 160)
-	card := interface.Area{EDGE, y, w, h}
+	y        := TAB_BAR_HEIGHT + EDGE
+	w        := max(win_w - 2 * EDGE, 200)
+	h        := max(win_h - y - EDGE, 160)
+	card     := interface.Area {EDGE, y, w, h}
 	card_draw(table, card, graphics.colors.memory)
 
 	cols := [5]interface.Tree_Table_Column {
@@ -654,12 +667,13 @@ grants_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, win_
 	}
 
 	rc := min(process_table.count, TABLE_ROW_CAP)
-	for i in 0 ..< rc {
+
+	for i in 0..<rc {
 		row := &process_table.rows[i]
 		table_row_map[i] = i
 		pname := grant_principal(row)
 		g_str := grant_summary(row, table_grant_strs[i][:])
-		r_str := row.grant_state == .Known ? (row.revoked_mask != 0 ? grant_mask_summary(table_rev_strs[i][:], row.revoked_mask) : "—") : "—"
+		r_str := row.grant_state == .Known ? (row.revoked_mask != 0 ?grant_mask_summary(table_rev_strs[i][:], row.revoked_mask): "—"): "—"
 		table_rows_buf[i] = {
 			kind     = .Item,
 			id       = row.slot,
@@ -668,19 +682,19 @@ grants_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, win_
 				0 = {kind = .Text, text = fmt_u64(table_pid_strs[i][:], row.slot), dimmed = true},
 				1 = {kind = .Text, text = process_row_name(row)},
 				2 = {kind = .Text, text = pname, dimmed = true},
-				3 = {kind = .Text, text = g_str, color = (row.slot == 1 || row.granted_mask != 0) ? graphics.colors.memory : tokens.text_dim},
-				4 = {kind = .Text, text = r_str, color = row.revoked_mask != 0 ? graphics.colors.failed : tokens.text_dim},
+				3 = {kind = .Text, text = g_str, color = (row.slot == 1 || row.granted_mask != 0) ?graphics.colors.memory: tokens.text_dim},
+				4 = {kind = .Text, text = r_str, color = row.revoked_mask != 0 ?graphics.colors.failed: tokens.text_dim},
 			},
 		}
 	}
 
-	grid_area := interface.Area{card.x + CARD_RAIL, card.y + 4, max(card.width - CARD_RAIL - 1, 80), max(card.height - 8, 60)}
-	res := interface.tree_table_draw(table, grid_area, cols[:], table_rows_buf[:rc], &grants_table_state, make_table_input(), make_table_style(tokens))
+	grid_area := interface.Area {card.x + CARD_RAIL, card.y + 4, max(card.width - CARD_RAIL - 1, 80), max(card.height - 8, 60)}
+	res       := interface.tree_table_draw(table, grid_area, cols[:], table_rows_buf[:rc], &grants_table_state, make_table_input(), make_table_style(tokens))
 	if res.clicked_row >= 0 && res.clicked_row < rc {
 		ri := table_row_map[res.clicked_row]
 		if ri >= 0 && ri < process_table.count {
 			row := &process_table.rows[ri]
-			process_table.selected_slot = row.slot
+			process_table.selected_slot   = row.slot
 			process_table.selected_serial = row.process_serial
 			details_modal = {open = true, slot = row.slot, serial = row.process_serial, tab = .Grants}
 		}
@@ -689,7 +703,7 @@ grants_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, win_
 		ri := table_row_map[res.right_clicked_row]
 		if ri >= 0 && ri < process_table.count {
 			row := &process_table.rows[ri]
-			process_table.selected_slot = row.slot
+			process_table.selected_slot   = row.slot
 			process_table.selected_serial = row.process_serial
 			ctx_menu = {open = true, x = pointer_x, y = pointer_y, slot = row.slot, serial = row.process_serial}
 		}
@@ -703,9 +717,9 @@ inspector_drawer_draw :: proc "contextless" (table: ^interface.Draw_Table, area:
 
 	ix := area.x + CARD_INSET
 	iw := max(area.width - 2 * CARD_INSET, 60)
-	y := area.y + 8
+	y  := area.y + 8
 
-	close_r := interface.Area{area.x + area.width - 26, y - 2, 20, 20}
+	close_r := interface.Area {area.x + area.width - 26, y - 2, 20, 20}
 	proc_hits.inspector_close = close_r
 	if area_hit(close_r, pointer_x, pointer_y) {
 		interface.draw_rectangle(table, close_r.x, close_r.y, close_r.width, close_r.height, tokens.surface_pointer_over)
@@ -734,7 +748,7 @@ inspector_drawer_draw :: proc "contextless" (table: ^interface.Draw_Table, area:
 	draw_small_btn(table, proc_hits.inspector_props, "Properties...", tokens)
 	y += 24
 
-	p_idx := row.parent_slot != 0 ? process_table_find_row(&process_table, u64(row.parent_slot), row.parent_serial) : -1
+	p_idx := row.parent_slot != 0 ?process_table_find_row(&process_table, u64(row.parent_slot), row.parent_serial): -1
 	pb: interface.Text_Builder
 	interface.text_put(&pb, "Parent: ")
 	if p_idx >= 0 {
@@ -742,8 +756,8 @@ inspector_drawer_draw :: proc "contextless" (table: ^interface.Draw_Table, area:
 		interface.text_put(&pb, " (#")
 		interface.text_put_number(&pb, u64(row.parent_slot))
 		interface.text_put(&pb, ")")
-		proc_hits.parent_link = {ix, y, iw, 18}
-		proc_hits.parent_slot = u64(row.parent_slot)
+		proc_hits.parent_link   = {ix, y, iw, 18}
+		proc_hits.parent_slot   = u64(row.parent_slot)
 		proc_hits.parent_serial = row.parent_serial
 		draw_text_clipped(table, ix, y, iw, interface.text_of(&pb), graphics.colors.process, FONT_CAPTION_UI)
 	} else {
@@ -771,7 +785,7 @@ inspector_drawer_draw :: proc "contextless" (table: ^interface.Draw_Table, area:
 	interface.text_put_number(&mem_lbl, row.mapped_pages)
 	interface.text_put(&mem_lbl, " map")
 	draw_text_clipped(table, ix, y, iw, interface.text_of(&mem_lbl), tokens.text, FONT_CAPTION_UI)
-	y += 16
+	y       += 16
 	mem_cap := max(row.budget_limit_pages, max(row.budget_peak_pages, max(row.mapped_pages, max(row.resident_pages, 1))))
 	gauge_draw(table, {ix, y, iw, GAUGE_HEIGHT}, row.resident_pages, mem_cap, graphics.colors.memory, tokens, false)
 	y += 14
@@ -822,7 +836,7 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 	interface.text_put(&title, ")")
 	draw_text_clipped(table, ix, my + 12, iw - 32, interface.text_of(&title), tokens.text, FONT_CARD_TITLE)
 
-	close_r := interface.Area{mx + mw - 30, my + 8, 22, 22}
+	close_r := interface.Area {mx + mw - 30, my + 8, 22, 22}
 	details_modal.close_btn = close_r
 	if area_hit(close_r, pointer_x, pointer_y) {
 		interface.draw_rectangle(table, close_r.x, close_r.y, close_r.width, close_r.height, tokens.surface_pointer_over)
@@ -831,18 +845,20 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 
 	// Sub-tabs: General | Memory & Handles | Grants.
 	@(rodata)
-	sub_labels := [3]string{"General", "Memory & Handles", "Grants"}
-	ty := my + 38
-	tx := ix
-	for s in 0 ..< 3 {
+	sub_labels := [3]string {"General", "Memory & Handles", "Grants"}
+	ty         := my + 38
+	tx         := ix
+
+	for s in 0..<3 {
 		lbl := sub_labels[s]
-		sw := interface.text_measured_width(table, FONT_CAPTION_UI, lbl) + 20
-		r := interface.Area{tx, ty, sw, 24}
+		sw  := interface.text_measured_width(table, FONT_CAPTION_UI, lbl) + 20
+		r   := interface.Area {tx, ty, sw, 24}
 		details_modal.tab_btns[s] = r
 		active := details_modal.tab == Details_Tab(s)
 		draw_seg_btn(table, r, lbl, active, tokens)
 		tx += sw + 4
 	}
+
 	y := ty + 32
 	interface.draw_rectangle(table, ix, y - 4, iw, 1, tokens.border)
 	y += 6
@@ -853,8 +869,8 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 		kv_row(table, ix, y, iw, "Process slot (PID)", row.slot, 0, false, tokens)
 		y += 22
 		kv_row(table, ix, y, iw, "Process serial", row.process_serial, 0, false, tokens)
-		y += 22
-		p_idx := row.parent_slot != 0 ? process_table_find_row(&process_table, u64(row.parent_slot), row.parent_serial) : -1
+		y     += 22
+		p_idx := row.parent_slot != 0 ?process_table_find_row(&process_table, u64(row.parent_slot), row.parent_serial): -1
 		interface.draw_text(table, ix, y, "Parent process", tokens.text_dim, FONT_CAPTION_UI)
 		pb: interface.Text_Builder
 		if p_idx >= 0 {
@@ -864,7 +880,7 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 			interface.text_put(&pb, ")")
 			details_modal.parent_link = {ix + iw / 2, y, iw / 2, 18}
 			details_modal.parent_slot = u64(row.parent_slot)
-			details_modal.parent_ser = row.parent_serial
+			details_modal.parent_ser  = row.parent_serial
 			interface.draw_text_right(table, ix + iw, y, interface.text_of(&pb), graphics.colors.process, FONT_CAPTION_UI)
 		} else {
 			interface.draw_text_right(table, ix + iw, y, "kernel (root)", tokens.text_dim, FONT_CAPTION_UI)
@@ -881,16 +897,17 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 		spark_h := my + mh - y - 16
 		if spark_h >= 36 {
 			interface.draw_text(table, ix, y, "CPU HISTORY (0..100%)", tokens.text_dim, FONT_CAPTION_UI)
-			y += 18
+			y     += 18
 			box_h := min(spark_h - 18, 74)
 			interface.draw_rectangle(table, ix, y, iw, box_h, tokens.surface_recess)
 			interface.draw_outline(table, ix, y, iw, box_h, 1, tokens.border)
 			if hist := process_history_find(&process_histories, row.slot, row.process_serial); hist != nil && hist.count > 0 {
-				step := max(iw / LIVE_HISTORY_CAPACITY, 3)
+				step      := max(iw / LIVE_HISTORY_CAPACITY, 3)
 				start_idx := (hist.head - hist.count + LIVE_HISTORY_CAPACITY) % LIVE_HISTORY_CAPACITY
-				for i in 0 ..< hist.count {
-					v := int(hist.samples[(start_idx + i) % LIVE_HISTORY_CAPACITY])
-					bh := max(v * (box_h - 2) / 100, v > 0 ? 2 : 0)
+
+				for i in 0..<hist.count {
+					v  := int(hist.samples[(start_idx + i) % LIVE_HISTORY_CAPACITY])
+					bh := max(v * (box_h - 2) / 100, v > 0 ?2: 0)
 					bx := ix + iw - 2 - (hist.count - i) * step
 					if bx >= ix + 1 && bh > 0 {
 						interface.draw_rectangle(table, bx, y + box_h - 1 - bh, max(step - 1, 1), bh, graphics.colors.process)
@@ -907,7 +924,7 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 		kv_row(table, ix, y, iw, "Budget available pages", row.budget_pages, 0, false, tokens)
 		y += 22
 		kv_row(table, ix, y, iw, "Budget peak pages", row.budget_peak_pages, 0, false, tokens)
-		y += 24
+		y       += 24
 		mem_cap := max(row.budget_limit_pages, max(row.budget_peak_pages, max(row.mapped_pages, max(row.resident_pages, 1))))
 		gauge_draw(table, {ix, y, iw, 8}, row.resident_pages, mem_cap, graphics.colors.memory, tokens, false)
 		y += 22
@@ -929,12 +946,13 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 		} else if row.grant_state != .Known {
 			heading: [96]u8
 			interface.draw_text(table, ix, y, grant_summary(row, heading[:]), tokens.text_dim, interface.FONT_INTERFACE)
-		} else if transmute(system.Root_Grants)row.granted_mask == {} {
+		} else if transmute(system.Root_Grants) row.granted_mask == {} {
 			interface.draw_text(table, ix, y, "No active grants recorded.", tokens.text_dim, interface.FONT_INTERFACE)
 		} else {
-			grants := transmute(system.Root_Grants)row.granted_mask
-			px := ix
-			py := y
+			grants := transmute(system.Root_Grants) row.granted_mask
+			px     := ix
+			py     := y
+
 			for g in system.Root_Grant {
 				if g not_in grants {
 					continue
@@ -945,7 +963,7 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 				}
 				pw := interface.text_measured_width(table, FONT_CAPTION_UI, gname) + 16
 				if px + pw > ix + iw {
-					px = ix
+					px  = ix
 					py += 26
 				}
 				if py + 22 > my + mh - 14 {
@@ -956,6 +974,7 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 				interface.draw_text(table, px + 8, py + (20 - graphics.LINE_HEIGHT) / 2, gname, tokens.text, FONT_CAPTION_UI)
 				px += pw + 6
 			}
+
 			y = py + 32
 			if row.revoked_mask != 0 && y + 40 <= my + mh - 14 {
 				interface.draw_text(table, ix, y, "REVOKED GRANTS", graphics.colors.failed, FONT_CAPTION_UI)
@@ -979,8 +998,8 @@ resources_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 	}
 	latest, has_latest := live_ring_latest(&live_ring)
 
-	cpu_h := clamp(h * 34 / 100, 108, 190)
-	cpu_card := interface.Area{EDGE, y, w, cpu_h}
+	cpu_h    := clamp(h * 34 / 100, 108, 190)
+	cpu_card := interface.Area {EDGE, y, w, cpu_h}
 	card_draw(table, cpu_card, graphics.colors.process)
 	ix := cpu_card.x + CARD_INSET
 	iw := max(cpu_card.width - 2 * CARD_INSET, 80)
@@ -992,15 +1011,16 @@ resources_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 	interface.text_put(&cb, " cores")
 	interface.draw_text_right(table, ix + iw, cpu_card.y + 8, interface.text_of(&cb), tokens.text, FONT_CAPTION_UI)
 
-	cores := has_latest ? int(min(max(latest.core_count, 1), MAX_CORES)) : int(min(max(last_report.processors, 1), MAX_CORES))
-	cy := cpu_card.y + 30
-	cols := cores >= 4 && iw >= 420 ? 2 : 1
+	cores := has_latest ?int(min(max(latest.core_count, 1), MAX_CORES)): int(min(max(last_report.processors, 1), MAX_CORES))
+	cy    := cpu_card.y + 30
+	cols  := cores >= 4 && iw >= 420 ?2: 1
 	col_w := (iw - (cols - 1) * 16) / cols
-	for c in 0 ..< cores {
+
+	for c in 0..<cores {
 		col := c % cols
-		r := c / cols
-		cx := ix + col * (col_w + 16)
-		ry := cy + r * 22
+		r   := c / cols
+		cx  := ix + col * (col_w + 16)
+		ry  := cy + r * 22
 		if ry + 18 > cpu_card.y + cpu_card.height - 6 {
 			break
 		}
@@ -1019,13 +1039,14 @@ resources_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 		interface.draw_text_right(table, cx + col_w, ry, interface.text_of(&pv), tokens.text, FONT_CAPTION_UI)
 		gauge_draw(table, {cx + 52, ry + 5, max(col_w - 92, 20), 7}, load, 100, graphics.colors.process, tokens, false)
 	}
+
 	y += cpu_h + EDGE
 
-	mem_h := clamp(h * 30 / 100, 96, 160)
-	mem_card := interface.Area{EDGE, y, w, mem_h}
+	mem_h    := clamp(h * 30 / 100, 96, 160)
+	mem_card := interface.Area {EDGE, y, w, mem_h}
 	card_draw(table, mem_card, graphics.colors.memory)
 	interface.draw_text(table, ix, mem_card.y + 8, "MEMORY BREAKDOWN", graphics.colors.memory, FONT_CARD_TITLE)
-	used := last_report.page_count - last_report.free_pages
+	used  := last_report.page_count - last_report.free_pages
 	total := max(last_report.page_count, 1)
 	mb: interface.Text_Builder
 	interface.text_put_number(&mb, used * system.PAGE_SIZE >> 20)
@@ -1055,10 +1076,10 @@ resources_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 	draw_text_clipped(table, ix, leg_y, iw, interface.text_of(&leg), tokens.text_dim, FONT_CAPTION_UI)
 	y += mem_h + EDGE
 
-	rem_h := max(win_h - y - EDGE, 80)
-	half_w := (w - EDGE) / 2
-	io_card := interface.Area{EDGE, y, half_w, rem_h}
-	lk_card := interface.Area{EDGE + half_w + EDGE, y, w - half_w - EDGE, rem_h}
+	rem_h   := max(win_h - y - EDGE, 80)
+	half_w  := (w - EDGE) / 2
+	io_card := interface.Area {EDGE, y, half_w, rem_h}
+	lk_card := interface.Area {EDGE + half_w + EDGE, y, w - half_w - EDGE, rem_h}
 	card_draw(table, io_card, graphics.colors.memory)
 	card_draw(table, lk_card, graphics.colors.kernel)
 
@@ -1082,14 +1103,16 @@ resources_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 	interface.draw_text(table, lk_card.x + CARD_INSET, lk_card.y + 8, "KERNEL LOCKS & INTERRUPTS", graphics.colors.kernel, FONT_CARD_TITLE)
 	takes, waits, most: u64
 	most_kind: op.Lock_Kind
+
 	for kind in op.Lock_Kind {
-		c := last_report.locks[kind]
+		c     := last_report.locks[kind]
 		takes += c.takes
 		waits += c.waits
 		if c.waits > most {
 			most, most_kind = c.waits, kind
 		}
 	}
+
 	lkb: interface.Text_Builder
 	interface.text_put(&lkb, "Interrupts: ")
 	interface.text_put_number(&lkb, last_report.interrupts)
@@ -1119,12 +1142,12 @@ context_menu_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, wi
 		ctx_menu.open = false
 		return
 	}
-	row := &process_table.rows[idx]
+	row  := &process_table.rows[idx]
 	name := process_row_name(row)
 
-	menu_w := 224
-	row_h := 24
-	hdr_h := 24
+	menu_w    := 224
+	row_h     := 24
+	hdr_h     := 24
 	items_cnt := 0
 
 	Action_Spec :: struct {
@@ -1135,22 +1158,22 @@ context_menu_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, wi
 	}
 	specs: [6]Action_Spec
 	specs[items_cnt] = {"Properties & Grants...", "Enter", .Details_Modal, false}
-	items_cnt += 1
+	items_cnt       += 1
 	specs[items_cnt] = {"Inspect in drawer", "", .Inspect, false}
-	items_cnt += 1
+	items_cnt       += 1
 	specs[items_cnt] = {"Copy PID & name", "Ctrl+C", .Copy_Pid_Name, false}
-	items_cnt += 1
-	specs[items_cnt] = {process_table.subtree_slot == row.slot ? "Clear subtree filter" : "Filter to subtree", "", .Filter_Subtree, false}
-	items_cnt += 1
+	items_cnt       += 1
+	specs[items_cnt] = {process_table.subtree_slot == row.slot ?"Clear subtree filter": "Filter to subtree", "", .Filter_Subtree, false}
+	items_cnt       += 1
 	if process_table.view_mode == .Tree {
 		specs[items_cnt] = {"Expand / Collapse", "", .Toggle_Expand, false}
-		items_cnt += 1
+		items_cnt       += 1
 	}
 
 	menu_h := hdr_h + items_cnt * row_h + 8
-	mx := clamp(ctx_menu.x, 4, max(win_w - menu_w - 4, 4))
-	my := clamp(ctx_menu.y, TAB_BAR_HEIGHT + 2, max(win_h - menu_h - 4, 4))
-	ctx_menu.rect = {mx, my, menu_w, menu_h}
+	mx     := clamp(ctx_menu.x, 4, max(win_w - menu_w - 4, 4))
+	my     := clamp(ctx_menu.y, TAB_BAR_HEIGHT + 2, max(win_h - menu_h - 4, 4))
+	ctx_menu.rect       = {mx, my, menu_w, menu_h}
 	ctx_menu.item_count = items_cnt
 
 	interface.draw_rectangle_with_alpha(table, mx + 3, my + 3, menu_w, menu_h, draw_record.with_alpha(0x000000, 110))
@@ -1166,15 +1189,16 @@ context_menu_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, wi
 	interface.draw_rectangle(table, mx + 1, my + hdr_h, menu_w - 2, 1, tokens.border)
 
 	iy := my + hdr_h + 4
-	for i in 0 ..< items_cnt {
+
+	for i in 0..<items_cnt {
 		sp := specs[i]
-		r := interface.Area{mx + 4, iy, menu_w - 8, row_h}
+		r  := interface.Area {mx + 4, iy, menu_w - 8, row_h}
 		ctx_menu.items[i] = {rect = r, action = sp.action, disabled = sp.disabled}
 		hovered := !sp.disabled && area_hit(r, pointer_x, pointer_y)
 		if hovered {
 			interface.draw_rectangle(table, r.x, r.y, r.width, r.height, tokens.surface_chosen)
 		}
-		fg := sp.disabled ? tokens.text_dim : tokens.text
+		fg := sp.disabled ?tokens.text_dim: tokens.text
 		ty := r.y + (r.height - graphics.LINE_HEIGHT) / 2
 		interface.draw_text(table, r.x + 8, ty, sp.label, fg, interface.FONT_INTERFACE)
 		if len(sp.shortcut) > 0 {
@@ -1186,8 +1210,8 @@ context_menu_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, wi
 
 @(private = "file")
 draw_seg_btn :: proc "contextless" (table: ^interface.Draw_Table, r: interface.Area, label: string, active: bool, tokens: layout.Element_Tokens) {
-	bg := active ? graphics.colors.process : (area_hit(r, pointer_x, pointer_y) ? tokens.surface_pointer_over : tokens.surface_recess)
-	fg := active ? graphics.COLOR_WHITE : tokens.text_dim
+	bg := active ?graphics.colors.process: (area_hit(r, pointer_x, pointer_y) ?tokens.surface_pointer_over: tokens.surface_recess)
+	fg := active ?graphics.COLOR_WHITE: tokens.text_dim
 	interface.draw_rectangle(table, r.x, r.y, r.width, r.height, bg)
 	interface.draw_outline(table, r.x, r.y, r.width, r.height, 1, tokens.border)
 	tw := interface.text_measured_width(table, FONT_CAPTION_UI, label)
@@ -1196,7 +1220,7 @@ draw_seg_btn :: proc "contextless" (table: ^interface.Draw_Table, r: interface.A
 
 @(private = "file")
 draw_small_btn :: proc "contextless" (table: ^interface.Draw_Table, r: interface.Area, label: string, tokens: layout.Element_Tokens) {
-	bg := area_hit(r, pointer_x, pointer_y) ? tokens.surface_pointer_over : tokens.surface_recess
+	bg := area_hit(r, pointer_x, pointer_y) ?tokens.surface_pointer_over: tokens.surface_recess
 	interface.draw_rectangle(table, r.x, r.y, r.width, r.height, bg)
 	interface.draw_outline(table, r.x, r.y, r.width, r.height, 1, tokens.border)
 	tw := interface.text_measured_width(table, FONT_CAPTION_UI, label)
@@ -1209,9 +1233,11 @@ draw_text_clipped :: proc "contextless" (table: ^interface.Draw_Table, x, y, max
 		return
 	}
 	n := len(text)
+
 	for n > 0 && interface.text_measured_width(table, font, text[:n]) > max_w {
 		n -= 1
 	}
+
 	if n > 0 {
 		interface.draw_text(table, x, y, text[:n], color, font)
 	}

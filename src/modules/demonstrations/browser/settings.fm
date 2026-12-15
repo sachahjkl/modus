@@ -50,11 +50,11 @@ page_chosen_after_start: bool
 
 // Why a text is no home.
 Home_Problem :: enum u8 {
-	None             = 0,
-	Too_Short        = 1, // Fewer bytes than HOME_BYTES_LEAST: the empty text.
-	Too_Long         = 2, // More bytes than HOME_BYTES_MOST.
-	Not_Utf8         = 3,
-	Address_Refused  = 4, // The border of an address of the browser refuses it: address_parse names why.
+	None      = 0,
+	Too_Short = 1, // Fewer bytes than HOME_BYTES_LEAST: the empty text.
+	Too_Long  = 2, // More bytes than HOME_BYTES_MOST.
+	Not_Utf8  = 3,
+	Address_Refused    = 4, // The border of an address of the browser refuses it: address_parse names why.
 	Canonical_Too_Long = 5, // The canonical form of the address is longer than HOME_BYTES_MOST.
 }
 
@@ -67,13 +67,13 @@ home_problem_of :: proc "contextless" (text: string, out: []u8) -> (canonical: s
 		return "", .Too_Short, .None
 	case len(text) > HOME_BYTES_MOST:
 		return "", .Too_Long, .None
-	case !text_encoding.text_valid(transmute([]u8)text):
+	case !text_encoding.text_valid(transmute([]u8) text):
 		return "", .Not_Utf8, .None
 	}
 	address := address_parse(text) or parsed {
 		return "", .Address_Refused, parsed
 	}
-	writer := Source_Writer{bytes = out}
+	writer := Source_Writer {bytes = out}
 	address_write(&writer, &address)
 	if writer.full || writer.count > HOME_BYTES_MOST {
 		return "", .Canonical_Too_Long, .None
@@ -110,17 +110,17 @@ home_text :: proc "contextless" () -> string {
 home_take :: proc "contextless" (record: chosen_values.Record) {
 	room: [ADDRESS_CAPACITY + 8]u8
 	home, layer := home_of_record(record, browser_plan, room[:])
-	home_length = copy(home_bytes[:], home)
-	home_layer = layer
+	home_length  = copy(home_bytes[:], home)
+	home_layer   = layer
 }
 
 // settings_open reads the plan values and opens the store. It makes no call
 // to the storage service: the read waits for the first frame.
 settings_open :: proc "contextless" (ctx: ^system.Context) {
-	browser_plan, _ = system.plan_values_of_process(&ctx.values, &browser_plan_copy)
+	browser_plan, _    = system.plan_values_of_process(&ctx.values, &browser_plan_copy)
 	store, store_open := storage.open(ctx)
 	if !kept_choices.kept_open(&browser_kept, store, store_open, KEPT_OBJECT_NAME) {
-		system.log_fact(.Info, Settings_Not_Kept{})
+		system.log_fact(.Info, Settings_Not_Kept {})
 	}
 	home_take({})
 }
@@ -134,7 +134,7 @@ settings_step :: proc "contextless" () {
 	case .Not_Read:
 		system.log_fact(.Warning, Settings_Not_Read(errors.error_record_fact_fields(step.error)))
 	case .Unreadable:
-		system.log_fact(.Warning, Settings_Unreadable{problem = value_kinds.text_field(chosen_values.RECORD_PROBLEM_NAMES[step.problem], SETTINGS_PROBLEM_FIELD_BYTES)})
+		system.log_fact(.Warning, Settings_Unreadable {problem = value_kinds.text_field(chosen_values.RECORD_PROBLEM_NAMES[step.problem], SETTINGS_PROBLEM_FIELD_BYTES)})
 	case .Not_Kept:
 		system.log_fact(.Warning, Settings_Write_Refused(errors.error_record_fact_fields(step.error)))
 	}
@@ -209,7 +209,7 @@ set_export :: proc "c" (home_presence: module.Presence, home: ^string, error: ^e
 	if plan_values.text_locked(browser_plan, HOME_NAME, home_border) {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Plan_Lock, 1)
 	}
-	changes := [1]chosen_values.Change{{name = HOME_NAME, kind = .Choose_Text, text = canonical}}
+	changes := [1]chosen_values.Change {{name = HOME_NAME, kind = .Choose_Text, text = canonical}}
 	return settings_change(changes[:], error, 1, i64(len(text)))
 }
 
@@ -236,7 +236,7 @@ reset_export :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome
 	if plan_values.text_locked(browser_plan, HOME_NAME, home_border) {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Plan_Lock, 0)
 	}
-	changes := [1]chosen_values.Change{{name = HOME_NAME, kind = .Reset}}
+	changes := [1]chosen_values.Change {{name = HOME_NAME, kind = .Reset}}
 	return settings_change(changes[:], error, 0, 0)
 }
 

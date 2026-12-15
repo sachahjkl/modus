@@ -82,8 +82,8 @@ Serving :: struct {
 // answer of the storage service: each is its own sentence, so its own fact
 // types.
 Store_Subject :: enum u8 {
-	File               = 0, // A write, a size or a commit of the file of a nickname.
-	Listing            = 1, // The listing of the root tree.
+	File    = 0, // A write, a size or a commit of the file of a nickname.
+	Listing = 1, // The listing of the root tree.
 	Listing_Entry_Name = 2, // An entry of the listing has a name out of its page.
 	Listing_Entry_Kind = 3, // An entry of the listing has a kind that names no kind.
 }
@@ -99,7 +99,7 @@ File_Store_Refused :: struct {
 	value:     i64,
 	limit:     i64,
 	found:     i64,
-	nickname: value_kinds.Module_Name_Field,
+	nickname:  value_kinds.Module_Name_Field,
 }
 
 // The storage service gave an answer to a change of a file that its

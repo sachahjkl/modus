@@ -34,7 +34,7 @@ WINDOW_LARGEST_HEIGHT :: 1440
 // Two threads run the interface loop and the background worker; the tool
 // counts the module, its fixed tables, its stacks and its window at the
 // largest scale.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WINDOW_LARGEST_WIDTH, window_height = WINDOW_LARGEST_HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {threads = 2, window_width = WINDOW_LARGEST_WIDTH, window_height = WINDOW_LARGEST_HEIGHT}
 #assert(LEAST_HEIGHT + 40 <= scale_factor.WORK_AREA_LEAST_HEIGHT)
 WINDOW_SCREEN_WIDTH :: min((u64(WINDOW_LARGEST_WIDTH) * u64(scale_factor.LARGEST) + scale_factor.EIGHTHS_OF_ONE / 2) / scale_factor.EIGHTHS_OF_ONE, u64(reference_screen.WIDTH))
 WINDOW_SCREEN_HEIGHT :: min((u64(WINDOW_LARGEST_HEIGHT) * u64(scale_factor.LARGEST) + scale_factor.EIGHTHS_OF_ONE / 2) / scale_factor.EIGHTHS_OF_ONE, u64(reference_screen.HEIGHT))
@@ -69,7 +69,7 @@ active_grant_count: int // Revocable grants in the snapshot.
 shown_grant_count: int // Grant rows that the view shows.
 
 FILTER_COUNT :: 5
-filter_labels := [FILTER_COUNT]string{"All", "Wide", "Process", "Disk", "Device"}
+filter_labels := [FILTER_COUNT]string {"All", "Wide", "Process", "Disk", "Device"}
 filter_choice: int
 
 SEARCH_CAPACITY :: 48
@@ -98,37 +98,37 @@ PILL_HEIGHT :: 18
 PILL_GAP :: 6
 ROW_TEXT_X :: 34 // Left edge of the card text, after the icon.
 
-FONT_SECTION_TITLE :: interface.Font{kind = .Interface, size = graphics.TEXT_CAPTION * interface.TEXT_SIZE_UNITS, weight = .Bold}
-FONT_PROCESS_NAME :: interface.Font{kind = .Interface, size = graphics.TEXT_BODY * interface.TEXT_SIZE_UNITS, weight = .Bold}
-FONT_TITLE :: interface.Font{kind = .Interface, size = graphics.TEXT_HEADING * interface.TEXT_SIZE_UNITS, weight = .Bold}
+FONT_SECTION_TITLE :: interface.Font {kind = .Interface, size = graphics.TEXT_CAPTION * interface.TEXT_SIZE_UNITS, weight = .Bold}
+FONT_PROCESS_NAME :: interface.Font {kind = .Interface, size = graphics.TEXT_BODY * interface.TEXT_SIZE_UNITS, weight = .Bold}
+FONT_TITLE :: interface.Font {kind = .Interface, size = graphics.TEXT_HEADING * interface.TEXT_SIZE_UNITS, weight = .Bold}
 
 // What each root grant allows, shown when the pointer rests on its button.
 root_grant_icons := [system.Root_Grant]rune {
-	.Log                = lucide.FILE_TEXT,
-	.Machine            = lucide.CPU,
-	.Image              = lucide.HARD_DRIVE,
-	.Log_Records        = lucide.FILE,
-	.Store              = lucide.HARD_DRIVE,
-	.Network            = lucide.GLOBE,
+	.Log = lucide.FILE_TEXT,
+	.Machine = lucide.CPU,
+	.Image = lucide.HARD_DRIVE,
+	.Log_Records = lucide.FILE,
+	.Store = lucide.HARD_DRIVE,
+	.Network = lucide.GLOBE,
 	.Acts_For_Principal = lucide.KEY,
-	.History            = lucide.CLOCK_4,
-	.Debug              = lucide.BUG,
-	.Palette            = lucide.TERMINAL,
-	.Wirings            = lucide.ZAP,
+	.History = lucide.CLOCK_4,
+	.Debug = lucide.BUG,
+	.Palette = lucide.TERMINAL,
+	.Wirings = lucide.ZAP,
 }
 
 root_grant_tips := [system.Root_Grant]string {
-	.Log                = "Revoke: the process can no longer write on the log.",
-	.Machine            = "Revoke: the process loses the machine and its start rights.",
-	.Image              = "Revoke: the process can no longer read the boot image.",
-	.Log_Records        = "Revoke: the process can no longer read the log records.",
-	.Store              = "Revoke: the process loses its private store.",
-	.Network            = "Revoke: the process loses its network endpoint.",
+	.Log = "Revoke: the process can no longer write on the log.",
+	.Machine = "Revoke: the process loses the machine and its start rights.",
+	.Image = "Revoke: the process can no longer read the boot image.",
+	.Log_Records = "Revoke: the process can no longer read the log records.",
+	.Store = "Revoke: the process loses its private store.",
+	.Network = "Revoke: the process loses its network endpoint.",
 	.Acts_For_Principal = "Revoke: the process can no longer act for your principal.",
-	.History            = "Revoke: the process loses the console line history.",
-	.Debug              = "Revoke: the process can no longer debug other processes.",
-	.Palette            = "Revoke: the commands of the process leave the palette.",
-	.Wirings            = "Revoke: the wirings of the process end.",
+	.History = "Revoke: the process loses the console line history.",
+	.Debug = "Revoke: the process can no longer debug other processes.",
+	.Palette = "Revoke: the commands of the process leave the palette.",
+	.Wirings = "Revoke: the wirings of the process end.",
 }
 
 @(private = "file")
@@ -181,10 +181,11 @@ process_of_row :: proc "contextless" (row: grants_model.Display_Row) -> (process
 @(private = "file")
 set_collapsed :: proc "contextless" (process_index: int, collapsed: bool) {
 	process_collapsed[process_index] = collapsed
-	for i in 0 ..< display_list.count {
+
+	for i in 0..<display_list.count {
 		row := display_list.rows[i]
 		if row.kind == .Process_Heading && row.process_index == process_index {
-			selected_row = i
+			selected_row  = i
 			selection_set = true
 			break
 		}
@@ -222,18 +223,22 @@ contains_folded :: proc "contextless" (hay: string, needle: []u8) -> bool {
 	if len(needle) > len(hay) {
 		return false
 	}
-	for start in 0 ..= len(hay) - len(needle) {
+
+	for start in 0..=len(hay) - len(needle) {
 		matched := true
-		for k in 0 ..< len(needle) {
+
+		for k in 0..<len(needle) {
 			if fold_byte(hay[start + k]) != fold_byte(needle[k]) {
 				matched = false
 				break
 			}
 		}
+
 		if matched {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -277,7 +282,7 @@ row_matches_search :: proc "contextless" (row: grants_model.Display_Row) -> bool
 		return true
 	}
 	buf: [192]u8
-	w := system.Writer{buffer = buf[:]}
+	w := system.Writer {buffer = buf[:]}
 	row_search_text(&w, row)
 	return contains_folded(system.written(&w), search_text[:search_length])
 }
@@ -287,11 +292,12 @@ row_matches_search :: proc "contextless" (row: grants_model.Display_Row) -> bool
 // never per frame.
 @(private = "file")
 rebuild_view :: proc "contextless" () {
-	section_has := false
-	process_has := false
+	section_has      := false
+	process_has      := false
 	process_children := 0
+
 	for i := display_list.count - 1; i >= 0; i -= 1 {
-		row := display_list.rows[i]
+		row     := display_list.rows[i]
 		visible := false
 		switch row.kind {
 		case .Wide_Grant_Item, .Process_Grant, .Disk_Grant_Item, .Device_Grant_Item:
@@ -304,17 +310,17 @@ rebuild_view :: proc "contextless" () {
 				}
 			}
 		case .Process_Heading:
-			visible = process_has
+			visible     = process_has
 			process_has = false
 			heading_children[i] = process_children
-			process_children = 0
+			process_children    = 0
 		case .Empty_Notice, .Truncation_Notice:
 			visible = section_passes(row.section) && search_length == 0
 			if visible {
 				section_has = true
 			}
 		case .Section_Heading:
-			visible = section_has
+			visible     = section_has
 			section_has = false
 			process_has = false
 			process_children = 0
@@ -322,16 +328,17 @@ rebuild_view :: proc "contextless" () {
 		row_visible[i] = visible
 	}
 
-	view_count = 0
+	view_count        = 0
 	shown_grant_count = 0
 	y := 0
 	previous_kind := grants_model.Display_Row_Kind.Section_Heading
-	open_heading := -1
-	for i in 0 ..< display_list.count {
+	open_heading  := -1
+
+	for i in 0..<display_list.count {
 		if !row_visible[i] {
 			continue
 		}
-		row := display_list.rows[i]
+		row  := display_list.rows[i]
 		kind := row.kind
 		if is_grant_row(kind) {
 			shown_grant_count += 1
@@ -349,7 +356,7 @@ rebuild_view :: proc "contextless" () {
 			y += PROCESS_CARD_GAP
 		}
 		view_rows[view_count] = i
-		view_y[view_count] = y
+		view_y[view_count]    = y
 		if kind == .Process_Heading {
 			open_heading = view_count
 			view_card_height[view_count] = PROCESS_HEADING_HEIGHT
@@ -360,20 +367,23 @@ rebuild_view :: proc "contextless" () {
 		y += row_height_of(kind)
 		previous_kind = kind
 	}
+
 	if previous_kind == .Process_Grant {
 		y += PROCESS_CARD_PADDING
 	}
-	view_y[view_count] = y
+	view_y[view_count]   = y
 	total_content_height = y
 
 	if selection_set {
 		still_shown := false
-		for k in 0 ..< view_count {
+
+		for k in 0..<view_count {
 			if view_rows[k] == selected_row && is_selectable(display_list.rows[selected_row].kind) {
 				still_shown = true
 				break
 			}
 		}
+
 		selection_set = still_shown
 	}
 }
@@ -385,12 +395,14 @@ rebuild_display_list :: proc "contextless" () {
 	grants_model.display_list_build(&display_list, &active_snapshot)
 	grants_model.confirm_reconcile(&confirm_state, &active_snapshot)
 	active_grant_count = 0
-	for i in 0 ..< display_list.count {
+
+	for i in 0..<display_list.count {
 		row := display_list.rows[i]
 		if is_grant_row(row.kind) && row.removable {
 			active_grant_count += 1
 		}
 	}
+
 	rebuild_view()
 }
 
@@ -410,7 +422,7 @@ clamp_scroll :: proc "contextless" (visible_height: int) {
 select_step :: proc "contextless" (direction: int) -> bool {
 	current := -1
 	if selection_set {
-		for k in 0 ..< view_count {
+		for k in 0..<view_count {
 			if view_rows[k] == selected_row {
 				current = k
 				break
@@ -419,16 +431,18 @@ select_step :: proc "contextless" (direction: int) -> bool {
 	}
 	k := current + direction
 	if current < 0 {
-		k = direction > 0 ? 0 : view_count - 1
+		k = direction > 0 ?0: view_count - 1
 	}
+
 	for k >= 0 && k < view_count {
 		if is_selectable(display_list.rows[view_rows[k]].kind) {
-			selected_row = view_rows[k]
+			selected_row  = view_rows[k]
 			selection_set = true
 			return true
 		}
 		k += direction
 	}
+
 	return false
 }
 
@@ -438,11 +452,12 @@ scroll_to_selection :: proc "contextless" (visible_height: int) {
 	if !selection_set {
 		return
 	}
-	for k in 0 ..< view_count {
+
+	for k in 0..<view_count {
 		if view_rows[k] != selected_row {
 			continue
 		}
-		top := view_y[k] - 6
+		top    := view_y[k] - 6
 		bottom := view_y[k] + ROW_HEIGHT + 6
 		if top < scroll_offset {
 			scroll_offset = top
@@ -458,7 +473,7 @@ scroll_to_selection :: proc "contextless" (visible_height: int) {
 section_title_and_accent :: proc "contextless" (section: grants_model.Section_Kind) -> (title: string, accent: graphics.Color, icon: rune) {
 	switch section {
 	case .Wide_Grant:
-		return "ACTIVE WIDE GRANT", active_snapshot.wide_grant.active ? graphics.colors.warning : graphics.colors.not_usable, lucide.GLOBE
+		return "ACTIVE WIDE GRANT", active_snapshot.wide_grant.active ?graphics.colors.warning: graphics.colors.not_usable, lucide.GLOBE
 	case .Process:
 		return "RUNNING PROCESS GRANTS", graphics.colors.process, lucide.TERMINAL
 	case .Disk_Grant:
@@ -557,7 +572,7 @@ action_label_of :: proc "contextless" (target: grants_model.Action_Target) -> (a
 @(private = "file")
 tip_set :: proc "contextless" (anchor: interface.Area, text: string) {
 	tip_anchor = anchor
-	tip_text = text
+	tip_text   = text
 }
 
 // draw_action_controls renders either a single Revoke/Disallow button or the
@@ -573,15 +588,15 @@ draw_action_controls :: proc "contextless" (
 	redraw: ^bool,
 ) -> (left_of_buttons: int) {
 	action_label, confirm_label, action_tip := action_label_of(target)
-	right := row_area.x + row_area.width - 8
-	btn_y := row_area.y + 4
-	btn_h := row_area.height - 8
+	right  := row_area.x + row_area.width - 8
+	btn_y  := row_area.y + 4
+	btn_h  := row_area.height - 8
 	text_y := btn_y + (btn_h - interface.line_height(interface.FONT_INTERFACE)) / 2
 	if grants_model.confirm_matches(&confirm_state, target) {
-		cancel_area := interface.Area{right - CANCEL_BUTTON_WIDTH, btn_y, CANCEL_BUTTON_WIDTH, btn_h}
-		confirm_area := interface.Area{cancel_area.x - 6 - CONFIRM_BUTTON_WIDTH, btn_y, CONFIRM_BUTTON_WIDTH, btn_h}
-		cancel_id := interface.identity_with(interface.identity("cancel_action"), row_index)
-		confirm_id := interface.identity_with(interface.identity("confirm_action"), row_index)
+		cancel_area  := interface.Area {right - CANCEL_BUTTON_WIDTH, btn_y, CANCEL_BUTTON_WIDTH, btn_h}
+		confirm_area := interface.Area {cancel_area.x - 6 - CONFIRM_BUTTON_WIDTH, btn_y, CONFIRM_BUTTON_WIDTH, btn_h}
+		cancel_id    := interface.identity_with(interface.identity("cancel_action"), row_index)
+		confirm_id   := interface.identity_with(interface.identity("confirm_action"), row_index)
 		if !busy {
 			confirm_result := interface.button(frame, confirm_area, confirm_id, confirm_label)
 			if confirm_result.activated {
@@ -604,8 +619,8 @@ draw_action_controls :: proc "contextless" (
 		}
 		return confirm_area.x - 8
 	}
-	action_area := interface.Area{right - ACTION_BUTTON_WIDTH, btn_y, ACTION_BUTTON_WIDTH, btn_h}
-	action_id := interface.identity_with(interface.identity("arm_action"), row_index)
+	action_area := interface.Area {right - ACTION_BUTTON_WIDTH, btn_y, ACTION_BUTTON_WIDTH, btn_h}
+	action_id   := interface.identity_with(interface.identity("arm_action"), row_index)
 	if !busy {
 		action_result := interface.button(frame, action_area, action_id, action_label)
 		if action_result.activated {
@@ -632,7 +647,7 @@ draw_pill :: proc "contextless" (table: ^interface.Draw_Table, left_limit, right
 		return right
 	}
 	width := interface.text_measured_width(table, interface.FONT_CAPTION, text) + 12
-	x := right - width
+	x     := right - width
 	if x < left_limit {
 		return right
 	}
@@ -648,9 +663,9 @@ draw_pill :: proc "contextless" (table: ^interface.Draw_Table, left_limit, right
 // already has the border. It returns the card area.
 @(private = "file")
 draw_card :: proc "contextless" (table: ^interface.Draw_Table, row_area: interface.Area, selected: bool, icon: rune, icon_color: graphics.Color, bordered: bool) -> interface.Area {
-	card := interface.Area{row_area.x, row_area.y + 1, row_area.width, row_area.height - 2}
+	card := interface.Area {row_area.x, row_area.y + 1, row_area.width, row_area.height - 2}
 	if bordered {
-		interface.draw_bordered_box(table, card.x, card.y, card.width, card.height, selected ? graphics.colors.card_top : graphics.colors.card_bottom, graphics.colors.edge)
+		interface.draw_bordered_box(table, card.x, card.y, card.width, card.height, selected ?graphics.colors.card_top: graphics.colors.card_bottom, graphics.colors.edge)
 	} else if selected {
 		interface.draw_rectangle(table, card.x, card.y, card.width, card.height, graphics.colors.card_top)
 	}
@@ -664,9 +679,9 @@ draw_card :: proc "contextless" (table: ^interface.Draw_Table, row_area: interfa
 // draw_card_title draws the bold name of a card, cut to fit before `limit`.
 @(private = "file")
 draw_card_title :: proc "contextless" (table: ^interface.Draw_Table, card: interface.Area, limit: int, text: string, color: graphics.Color) {
-	x := card.x + ROW_TEXT_X
+	x     := card.x + ROW_TEXT_X
 	shown := interface.text_fit(table, FONT_PROCESS_NAME, text, max(limit - x, 0))
-	y := card.y + (card.height - interface.line_height(FONT_PROCESS_NAME)) / 2
+	y     := card.y + (card.height - interface.line_height(FONT_PROCESS_NAME)) / 2
 	interface.draw_text(table, x, y, shown, color, FONT_PROCESS_NAME)
 }
 
@@ -675,14 +690,14 @@ draw_card_title :: proc "contextless" (table: ^interface.Draw_Table, card: inter
 @(private = "file")
 filter_control :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) -> (changed: bool) {
 	element := interface.identity("grants_filter")
-	result := interface.element_interact(frame, element, area, .List)
+	result  := interface.element_interact(frame, element, area, .List)
 	interface.element_name(frame, area, "Grant kind filter")
 	hovered := -1
 	if frame.input.pointer_known && interface.area_contains(area, frame.input.pointer_x, frame.input.pointer_y) {
 		hovered = interface.segmented_hit_index(area.x, area.y, area.width, area.height, FILTER_COUNT, frame.input.pointer_x, frame.input.pointer_y)
 		if frame.input.pressed && hovered != filter_choice {
 			filter_choice = hovered
-			changed = true
+			changed       = true
 		}
 	}
 	if result.focused {
@@ -694,31 +709,31 @@ filter_control :: proc "contextless" (frame: ^interface.Frame, area: interface.A
 			case display.KEY_LEFT:
 				if filter_choice > 0 {
 					filter_choice -= 1
-					changed = true
+					changed        = true
 				}
 				key.taken = true
 			case display.KEY_RIGHT:
 				if filter_choice + 1 < FILTER_COUNT {
 					filter_choice += 1
-					changed = true
+					changed        = true
 				}
 				key.taken = true
 			case display.KEY_HOME:
-				changed = changed || filter_choice != 0
+				changed       = changed || filter_choice != 0
 				filter_choice = 0
-				key.taken = true
+				key.taken     = true
 			case display.KEY_END:
-				changed = changed || filter_choice != FILTER_COUNT - 1
+				changed       = changed || filter_choice != FILTER_COUNT - 1
 				filter_choice = FILTER_COUNT - 1
-				key.taken = true
+				key.taken     = true
 			case display.KEY_ENTER, display.KEY_SPACE:
 				filter_choice = (filter_choice + 1) % FILTER_COUNT
-				changed = true
-				key.taken = true
+				changed       = true
+				key.taken     = true
 			}
 		}
 	}
-	states := accessibility.Element_States{.Focusable}
+	states := accessibility.Element_States {.Focusable}
 	if result.focused {
 		states += {.Focused}
 	}
@@ -742,18 +757,18 @@ draw_header :: proc "contextless" (table: ^interface.Draw_Table, area: interface
 	interface.draw_icon(table, area.x, icon_y, 20, lucide.SHIELD, graphics.colors.chosen)
 	title_x := area.x + 28
 	title_y := area.y + (area.height - interface.line_height(FONT_TITLE)) / 2
-	title := interface.text_fit(table, FONT_TITLE, "Grants & Capabilities", max(area.width - 28, 0))
+	title   := interface.text_fit(table, FONT_TITLE, "Grants & Capabilities", max(area.width - 28, 0))
 	interface.draw_text(table, title_x, title_y, title, graphics.colors.text_strong, FONT_TITLE)
 	pill_x := title_x + interface.text_measured_width(table, FONT_TITLE, title) + 10
 	count_buf: [24]u8
-	w := system.Writer{buffer = count_buf[:]}
+	w := system.Writer {buffer = count_buf[:]}
 	system.write_part(&w, u64(active_grant_count))
-	system.write_part(&w, active_grant_count == 1 ? " grant" : " grants")
+	system.write_part(&w, active_grant_count == 1 ?" grant": " grants")
 	count_text := system.written(&w)
 	pill_width := interface.text_measured_width(table, interface.FONT_CAPTION, count_text) + 12
 	if pill_x + pill_width <= area.x + area.width {
 		pill_y := area.y + (area.height - PILL_HEIGHT) / 2
-		_ = draw_pill(table, pill_x, pill_x + pill_width, pill_y, count_text, active_grant_count > 0 ? graphics.colors.process : graphics.colors.dim)
+		_       = draw_pill(table, pill_x, pill_x + pill_width, pill_y, count_text, active_grant_count > 0 ?graphics.colors.process: graphics.colors.dim)
 	}
 }
 
@@ -762,8 +777,8 @@ draw_header :: proc "contextless" (table: ^interface.Draw_Table, area: interface
 draw_search :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) -> (changed: bool) {
 	interface.draw_bordered_box(frame.table, area.x, area.y, area.width, area.height, graphics.colors.recess, graphics.colors.edge)
 	interface.draw_icon(frame.table, area.x + 8, area.y + (area.height - 14) / 2, 14, lucide.SEARCH, graphics.colors.dim)
-	input_area := interface.Area{area.x + 26, area.y, area.width - 26, area.height}
-	result := interface.text_input(frame, input_area, interface.identity("grants_search"), search_text[:], &search_length, "Search grants ( / )", "Search grants")
+	input_area := interface.Area {area.x + 26, area.y, area.width - 26, area.height}
+	result     := interface.text_input(frame, input_area, interface.identity("grants_search"), search_text[:], &search_length, "Search grants ( / )", "Search grants")
 	if result.under_pointer {
 		tip_set(area, "Search by process, grant, disk, or device ( / ).")
 	}
@@ -778,14 +793,14 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 	count := 0
 
 	active_buf: [32]u8
-	aw := system.Writer{buffer = active_buf[:]}
+	aw := system.Writer {buffer = active_buf[:]}
 	system.write_part(&aw, u64(active_grant_count))
 	system.write_part(&aw, " active")
 	segments[count] = {icon = lucide.SHIELD, text = system.written(&aw), color = graphics.colors.text, priority = .Essential}
 	count += 1
 
 	shown_buf: [32]u8
-	sw := system.Writer{buffer = shown_buf[:]}
+	sw := system.Writer {buffer = shown_buf[:]}
 	if shown_grant_count != active_grant_count || filter_choice != 0 || search_length != 0 {
 		system.write_part(&sw, u64(shown_grant_count))
 		system.write_part(&sw, " shown")
@@ -796,19 +811,19 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 	segments[count] = {icon = lucide.INFO, text = "Up/Down select  Enter revoke  / search  R refresh", color = graphics.colors.dim, priority = .Optional}
 	count += 1
 
-	status_icon := lucide.CHECK_CIRCLE_2
+	status_icon  := lucide.CHECK_CIRCLE_2
 	status_color := graphics.colors.process
 	status_label := "Ready"
 	if status_length > 0 {
 		status_label = string(status_text[:status_length])
 		if status_is_warning {
-			status_icon = lucide.ALERT_TRIANGLE
+			status_icon  = lucide.ALERT_TRIANGLE
 			status_color = graphics.colors.failed
 		}
 	} else if busy {
-		status_icon = lucide.REFRESH_CW
+		status_icon  = lucide.REFRESH_CW
 		status_color = graphics.colors.warning
-		status_label = active_snapshot.loaded ? "Refreshing" : "Loading"
+		status_label = active_snapshot.loaded ?"Refreshing": "Loading"
 	}
 	segments[count] = {icon = status_icon, text = status_label, color = status_color, align_right = true, priority = .Essential, badge_bg = graphics.colors.recess}
 	count += 1
@@ -820,8 +835,8 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 // the clipped viewport. redraw is true when an activation changed UI state so
 // the caller draws the updated controls immediately.
 draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
-	frame := interface.window_frame_start(&window_memory, window)
-	table := frame.table
+	frame   := interface.window_frame_start(&window_memory, window)
+	table   := frame.table
 	tip_text = ""
 	tokens := box_layout.tokens_for(graphics.appearance, .Standard) or {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
@@ -838,7 +853,7 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 
 	// Title row and Refresh.
 	draw_header(table, boxes.status_area, busy)
-	refresh_label := busy ? "Refreshing" : "Refresh"
+	refresh_label  := busy ?"Refreshing": "Refresh"
 	refresh_result := interface.button(&frame, boxes.refresh_button, interface.identity("refresh_grants"), refresh_label)
 	if refresh_result.activated && !busy {
 		if worker_ask_refresh() {
@@ -859,12 +874,12 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 	}
 	search_id := interface.identity("grants_search")
 
-	viewport := boxes.viewport
-	list_id := interface.identity("grants_list")
+	viewport    := boxes.viewport
+	list_id     := interface.identity("grants_list")
 	list_result := interface.element_interact(&frame, list_id, viewport, .List)
 	interface.element_name(&frame, viewport, "Grant list")
 	list_active := list_result.focused || frame.state.focus == 0
-	page_step := max(viewport.height - ROW_HEIGHT, ROW_HEIGHT)
+	page_step   := max(viewport.height - ROW_HEIGHT, ROW_HEIGHT)
 	// Do not wire list_result.activated here: pointer release on the viewport
 	// fires activated right after the row's own pointer-press handler toggled
 	// collapse, causing a group to collapse on press and reopen on release.
@@ -879,30 +894,30 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 		case key.code == display.KEY_ESCAPE:
 			if confirm_state.armed {
 				grants_model.confirm_cancel(&confirm_state)
-				redraw = true
+				redraw    = true
 				key.taken = true
 			} else if search_length > 0 {
 				search_length = 0
-				view_dirty = true
-				key.taken = true
+				view_dirty    = true
+				key.taken     = true
 			}
 			if frame.state.focus == search_id {
-				frame.state.focus = list_id
+				frame.state.focus        = list_id
 				frame.state.focus_origin = .Keyboard
-				redraw = true
+				redraw    = true
 				key.taken = true
 			}
 		case key.character == '/':
 			frame.state.focus = search_id
-			system.log_fact(.Info, Filter_Applied{shown = u64(shown_grant_count), total = u64(active_grant_count)})
+			system.log_fact(.Info, Filter_Applied {shown = u64(shown_grant_count), total = u64(active_grant_count)})
 			frame.state.focus_origin = .Keyboard
-			redraw = true
+			redraw    = true
 			key.taken = true
 		case (key.code == display.KEY_LEFT || key.code == display.KEY_RIGHT) && list_active && selection_set:
 			if process_index, in_process := process_of_row(display_list.rows[selected_row]); in_process {
 				set_collapsed(process_index, key.code == display.KEY_LEFT)
 				view_dirty = true
-				key.taken = true
+				key.taken  = true
 			}
 		case key.code == display.KEY_UP && list_active:
 			if select_step(-1) {
@@ -918,25 +933,26 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 			key.taken = true
 		case key.code == display.KEY_PAGE_UP:
 			scroll_offset -= page_step
-			redraw = true
-			key.taken = true
+			redraw         = true
+			key.taken      = true
 		case key.code == display.KEY_PAGE_DOWN:
 			scroll_offset += page_step
-			redraw = true
-			key.taken = true
+			redraw         = true
+			key.taken      = true
 		case (key.code == display.KEY_ENTER || key.code == display.KEY_SPACE) && list_active:
 			activate_selected = true
-			key.taken = true
+			key.taken         = true
 		case key.character == 'r' || key.character == 'R':
 			if !busy && worker_ask_refresh() {
-				redraw = true
+				redraw    = true
 				key.taken = true
 			}
 		}
 	}
+
 	if view_dirty {
 		rebuild_view()
-		system.log_fact(.Info, Filter_Applied{shown = u64(shown_grant_count), total = u64(active_grant_count)})
+		system.log_fact(.Info, Filter_Applied {shown = u64(shown_grant_count), total = u64(active_grant_count)})
 		redraw = true
 	}
 	clamp_scroll(viewport.height)
@@ -979,14 +995,14 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 	if view_count == 0 {
 		message := "No grant matches the filter."
 		if !active_snapshot.loaded {
-			message = busy ? "Loading session grants..." : "No grants loaded yet."
+			message = busy ?"Loading session grants...": "No grants loaded yet."
 		}
 		interface.draw_icon(table, viewport.x + 16, viewport.y + 14, 16, lucide.INFO, graphics.colors.dim)
 		interface.draw_text(table, viewport.x + 40, viewport.y + 14, message, graphics.colors.dim, interface.FONT_INTERFACE)
 	}
 
 	// Process Cards first, so that their header band and child rows draw on top.
-	for k in 0 ..< view_count {
+	for k in 0..<view_count {
 		if display_list.rows[view_rows[k]].kind != .Process_Heading {
 			continue
 		}
@@ -998,22 +1014,23 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 	}
 
 	toggle_process := -1
-	now_ms := system.time()
-	for k in 0 ..< view_count {
-		i := view_rows[k]
-		row := display_list.rows[i]
+	now_ms         := system.time()
+
+	for k in 0..<view_count {
+		i     := view_rows[k]
+		row   := display_list.rows[i]
 		row_h := row_height_of(row.kind)
-		y := viewport.y + 6 + view_y[k] - scroll_offset
+		y     := viewport.y + 6 + view_y[k] - scroll_offset
 		if y + row_h <= viewport.y || y >= viewport.y + viewport.height {
 			continue
 		}
-		row_area := interface.Area{viewport.x + 8, y, viewport.width - 16, row_h}
+		row_area := interface.Area {viewport.x + 8, y, viewport.width - 16, row_h}
 		selected := selection_set && selected_row == i
 		if is_selectable(row.kind) && frame.input.pressed && frame.input.pointer_known && interface.area_contains(row_area, frame.input.pointer_x, frame.input.pointer_y) {
-			selected_row = i
+			selected_row  = i
 			selection_set = true
-			selected = true
-			redraw = true
+			selected      = true
+			redraw        = true
 			if row.kind == .Process_Heading {
 				toggle_process = row.process_index
 			}
@@ -1027,28 +1044,28 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 		case .Empty_Notice:
 			interface.draw_text(table, row_area.x + 12, row_area.y + 10, empty_notice_text(row.section), graphics.colors.dim, interface.FONT_INTERFACE)
 		case .Wide_Grant_Item:
-			wg := &active_snapshot.wide_grant
-			target := grants_model.Action_Target{kind = .Wide_Grant}
-			card := draw_card(table, row_area, selected, lucide.GLOBE, graphics.colors.warning, true)
-			limit := draw_action_controls(&frame, card, i, target, busy, &redraw)
-			key_words := transmute([4]u64)wg.client_key
+			wg        := &active_snapshot.wide_grant
+			target    := grants_model.Action_Target {kind = .Wide_Grant}
+			card      := draw_card(table, row_area, selected, lucide.GLOBE, graphics.colors.warning, true)
+			limit     := draw_action_controls(&frame, card, i, target, busy, &redraw)
+			key_words := transmute([4]u64) wg.client_key
 			hex_buf: [16]u8
 			scope_buf: [32]u8
 			time_buf: [24]u8
-			pill_y := card.y + (card.height - PILL_HEIGHT) / 2
+			pill_y     := card.y + (card.height - PILL_HEIGHT) / 2
 			left_limit := card.x + ROW_TEXT_X + 80
-			limit = draw_pill(table, left_limit, limit, pill_y, grants_model.format_remaining_time(&time_buf, now_ms, wg.ends_at_ms), graphics.colors.warning)
-			limit = draw_pill(table, left_limit, limit, pill_y, grants_model.format_wide_scopes(&scope_buf, wg.scopes), graphics.colors.chosen)
+			limit       = draw_pill(table, left_limit, limit, pill_y, grants_model.format_remaining_time(&time_buf, now_ms, wg.ends_at_ms), graphics.colors.warning)
+			limit       = draw_pill(table, left_limit, limit, pill_y, grants_model.format_wide_scopes(&scope_buf, wg.scopes), graphics.colors.chosen)
 			name_buf: [48]u8
-			nw := system.Writer{buffer = name_buf[:]}
+			nw := system.Writer {buffer = name_buf[:]}
 			system.write_part(&nw, "Wide grant ")
 			system.write_part(&nw, grants_model.format_hex_prefix(&hex_buf, key_words[0]))
 			draw_card_title(table, card, limit, system.written(&nw), graphics.colors.text_strong)
 		case .Process_Heading:
 			if row.process_index >= 0 && row.process_index < active_snapshot.process_count {
-				name := grants_model.process_row_name(&active_snapshot.processes[row.process_index])
+				name      := grants_model.process_row_name(&active_snapshot.processes[row.process_index])
 				collapsed := is_collapsed(row.process_index)
-				children := heading_children[i]
+				children  := heading_children[i]
 				interface.draw_rectangle(table, row_area.x + 1, row_area.y + 1, row_area.width - 2, row_area.height - 2, graphics.colors.card_top)
 				if !collapsed && children > 0 {
 					interface.draw_rectangle(table, row_area.x + 1, row_area.y + row_area.height - 1, row_area.width - 2, 1, graphics.colors.edge)
@@ -1057,69 +1074,69 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 					interface.draw_rectangle(table, row_area.x, row_area.y, 2, row_area.height, graphics.colors.chosen)
 				}
 				icon_y := row_area.y + (row_area.height - 14) / 2
-				interface.draw_icon(table, row_area.x + 8, icon_y, 14, collapsed ? lucide.CHEVRON_RIGHT : lucide.CHEVRON_DOWN, graphics.colors.dim)
+				interface.draw_icon(table, row_area.x + 8, icon_y, 14, collapsed ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN, graphics.colors.dim)
 				interface.draw_icon(table, row_area.x + 30, icon_y, 14, lucide.TERMINAL, graphics.colors.process)
 				count_buf: [24]u8
-				cw := system.Writer{buffer = count_buf[:]}
+				cw := system.Writer {buffer = count_buf[:]}
 				system.write_part(&cw, u64(children))
-				system.write_part(&cw, children == 1 ? " grant" : " grants")
-				name_x := row_area.x + 52
-				pill_y := row_area.y + (row_area.height - PILL_HEIGHT) / 2
+				system.write_part(&cw, children == 1 ?" grant": " grants")
+				name_x     := row_area.x + 52
+				pill_y     := row_area.y + (row_area.height - PILL_HEIGHT) / 2
 				name_limit := draw_pill(table, name_x + 40, row_area.x + row_area.width - 10, pill_y, system.written(&cw), graphics.colors.dim)
-				shown := interface.text_fit(table, FONT_PROCESS_NAME, name, max(name_limit - name_x, 0))
+				shown      := interface.text_fit(table, FONT_PROCESS_NAME, name, max(name_limit - name_x, 0))
 				interface.draw_text(table, name_x, row_area.y + (row_area.height - interface.line_height(FONT_PROCESS_NAME)) / 2, shown, graphics.colors.text_strong, FONT_PROCESS_NAME)
 				if frame.input.pointer_known && interface.area_contains(row_area, frame.input.pointer_x, frame.input.pointer_y) {
-					tip_set(row_area, collapsed ? "Expand the grants of this process (Right)." : "Collapse the grants of this process (Left).")
+					tip_set(row_area, collapsed ?"Expand the grants of this process (Right).": "Collapse the grants of this process (Left).")
 				}
 			}
 		case .Process_Grant:
-			grant_name := system.root_grant_names[row.root_grant]
+			grant_name      := system.root_grant_names[row.root_grant]
 			target, can_act := target_of_row(row)
-			icon := row.removable ? root_grant_icons[row.root_grant] : lucide.LOCK
-			child_area := interface.Area{row_area.x + CHILD_INDENT, row_area.y, row_area.width - CHILD_INDENT - 4, row_area.height}
+			icon       := row.removable ?root_grant_icons[row.root_grant]: lucide.LOCK
+			child_area := interface.Area {row_area.x + CHILD_INDENT, row_area.y, row_area.width - CHILD_INDENT - 4, row_area.height}
 			// Tree connector: a trunk in the left gutter and a tick into this row.
-			trunk_x := row_area.x + TREE_LINE_X
-			middle_y := row_area.y + row_area.height / 2
+			trunk_x       := row_area.x + TREE_LINE_X
+			middle_y      := row_area.y + row_area.height / 2
 			next_is_child := k + 1 < view_count && display_list.rows[view_rows[k + 1]].kind == .Process_Grant
-			trunk_end := next_is_child ? row_area.y + row_area.height : middle_y + 1
+			trunk_end     := next_is_child ?row_area.y + row_area.height: middle_y + 1
 			interface.draw_rectangle(table, trunk_x, row_area.y, 1, trunk_end - row_area.y, graphics.colors.edge)
 			interface.draw_rectangle(table, trunk_x, middle_y, TREE_TICK_WIDTH, 1, graphics.colors.edge)
-			card := draw_card(table, child_area, selected, icon, row.removable ? graphics.colors.chosen : graphics.colors.dim, false)
-			limit := card.x + card.width - 8
+			card   := draw_card(table, child_area, selected, icon, row.removable ?graphics.colors.chosen: graphics.colors.dim, false)
+			limit  := card.x + card.width - 8
 			pill_y := card.y + (card.height - PILL_HEIGHT) / 2
 			if can_act {
 				limit = draw_action_controls(&frame, card, i, target, busy, &redraw)
 			} else {
 				limit = draw_pill(table, card.x + ROW_TEXT_X + 80, limit, pill_y, "revoked", graphics.colors.dim)
 			}
-			draw_card_title(table, card, limit, grant_name, row.removable ? graphics.colors.text_strong : graphics.colors.dim)
+			draw_card_title(table, card, limit, grant_name, row.removable ?graphics.colors.text_strong: graphics.colors.dim)
 		case .Disk_Grant_Item:
 			if row.disk_index >= 0 && row.disk_index < active_snapshot.disk_count {
-				drow := &active_snapshot.disks[row.disk_index]
-				card := draw_card(table, row_area, selected, lucide.HARD_DRIVE, row.removable ? graphics.colors.memory : graphics.colors.dim, true)
+				drow  := &active_snapshot.disks[row.disk_index]
+				card  := draw_card(table, row_area, selected, lucide.HARD_DRIVE, row.removable ?graphics.colors.memory: graphics.colors.dim, true)
 				limit := card.x + card.width - 8
 				target, can_act := target_of_row(row)
 				if can_act {
 					limit = draw_action_controls(&frame, card, i, target, busy, &redraw)
 				}
 				hex_buf: [16]u8
-				pill_y := card.y + (card.height - PILL_HEIGHT) / 2
+				pill_y     := card.y + (card.height - PILL_HEIGHT) / 2
 				left_limit := card.x + ROW_TEXT_X + 80
-				limit = draw_pill(table, left_limit, limit, pill_y, grants_model.disk_persistence_label(drow), graphics.colors.dim)
-				limit = draw_pill(table, left_limit, limit, pill_y, grants_model.disk_row_grant_label(row), graphics.colors.chosen)
-				limit = draw_pill(table, left_limit + 40, limit, pill_y, grants_model.format_hex_prefix(&hex_buf, drow.hash_prefix), graphics.colors.dim)
-				draw_card_title(table, card, limit, grants_model.disk_row_nickname(drow), row.removable ? graphics.colors.text_strong : graphics.colors.dim)
+				limit       = draw_pill(table, left_limit, limit, pill_y, grants_model.disk_persistence_label(drow), graphics.colors.dim)
+				limit       = draw_pill(table, left_limit, limit, pill_y, grants_model.disk_row_grant_label(row), graphics.colors.chosen)
+				limit       = draw_pill(table, left_limit + 40, limit, pill_y, grants_model.format_hex_prefix(&hex_buf, drow.hash_prefix), graphics.colors.dim)
+				draw_card_title(table, card, limit, grants_model.disk_row_nickname(drow), row.removable ?graphics.colors.text_strong: graphics.colors.dim)
 			}
 		case .Device_Grant_Item:
 			if row.device_grant_index >= 0 && row.device_grant_index < active_snapshot.device_grant_count {
 				dgrow := &active_snapshot.device_grants[row.device_grant_index]
-				card := draw_card(table, row_area, selected, lucide.CPU, dgrow.active_running ? graphics.colors.process : graphics.colors.warning, true)
+				card  := draw_card(table, row_area, selected, lucide.CPU, dgrow.active_running ?graphics.colors.process: graphics.colors.warning, true)
 				limit := card.x + card.width - 8
 				target, can_act := target_of_row(row)
 				if can_act {
 					limit = draw_action_controls(&frame, card, i, target, busy, &redraw)
 				}
-				pill_y := card.y + (card.height - PILL_HEIGHT) / 2
+				pill_y     := card.y + (card.height - PILL_HEIGHT) / 2
 				left_limit := card.x + ROW_TEXT_X + 80
 				badge_buf: [32]u8
 				badge_text, has_badge := grants_model.device_grant_shared_group_badge(&badge_buf, dgrow)
@@ -1128,15 +1145,15 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 				}
 				if dgrow.firmware_count > 0 {
 					fw_buf: [16]u8
-					fw := system.Writer{buffer = fw_buf[:]}
+					fw := system.Writer {buffer = fw_buf[:]}
 					system.write_part(&fw, "fw:")
 					system.write_part(&fw, u64(dgrow.firmware_count))
 					limit = draw_pill(table, left_limit, limit, pill_y, system.written(&fw), graphics.colors.dim)
 				}
-				limit = draw_pill(table, left_limit, limit, pill_y, dgrow.active_running ? "active" : "idle", dgrow.active_running ? graphics.colors.process : graphics.colors.dim)
+				limit = draw_pill(table, left_limit, limit, pill_y, dgrow.active_running ?"active": "idle", dgrow.active_running ?graphics.colors.process: graphics.colors.dim)
 				pci_buf: [9]u8
 				name_buf: [24]u8
-				nw := system.Writer{buffer = name_buf[:]}
+				nw := system.Writer {buffer = name_buf[:]}
 				system.write_part(&nw, "PCI ")
 				system.write_part(&nw, grants_model.format_pci_id(&pci_buf, dgrow.pci_vendor_id, dgrow.pci_device_id))
 				draw_card_title(table, card, limit, system.written(&nw), graphics.colors.text_strong)
@@ -1154,12 +1171,13 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 				extra = active_snapshot.device_grants_truncated
 			}
 			note_buf: [80]u8
-			w := system.Writer{buffer = note_buf[:]}
+			w := system.Writer {buffer = note_buf[:]}
 			system.write_part(&w, extra)
 			system.write_part(&w, " more entries are not shown.")
 			interface.draw_text(table, row_area.x + 12, row_area.y + 10, system.written(&w), graphics.colors.dim, interface.FONT_INTERFACE)
 		}
 	}
+
 	interface.draw_clip_pop(table)
 	if toggle_process >= 0 && toggle_process < grants_model.PROCESS_ROW_CAPACITY {
 		// The view changes here, after the pass that read it.
@@ -1188,13 +1206,13 @@ take_worker_result :: proc "contextless" () -> bool {
 		active_snapshot = worker_result.snapshot
 		rebuild_display_list()
 	}
-	status_length = copy(status_text[:], worker_result.status_text[:worker_result.status_length])
+	status_length     = copy(status_text[:], worker_result.status_text[:worker_result.status_length])
 	status_is_warning = worker_result.status_is_warning
 	return true
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	if !worker_start(ctx) {
 		system.stop(.Failed)
 	}
@@ -1207,18 +1225,19 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	rebuild_display_list()
 	_ = worker_ask_refresh()
 	_ = draw(&window)
-	system.log_fact(.Info, Running{})
+	system.log_fact(.Info, Running {})
 
 	wide_grant_next_tick: u64
+
 	for {
 		if take_worker_result() {
-			wide_grant_next_tick = active_snapshot.wide_grant.active ? system.time() + WIDE_GRANT_TICK_MILLISECONDS : 0
+			wide_grant_next_tick = active_snapshot.wide_grant.active ?system.time() + WIDE_GRANT_TICK_MILLISECONDS: 0
 			_ = draw(&window)
 		}
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		worker_ready := interface.background_work_wait(&wait, &worker_bg)
-		deadline := system.WAIT_FOREVER
+		deadline     := system.WAIT_FOREVER
 		if worker_ready {
 			deadline = system.time()
 		} else if active_snapshot.wide_grant.active {
@@ -1233,7 +1252,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 		changed := take_worker_result()
 		if changed {
-			wide_grant_next_tick = active_snapshot.wide_grant.active ? system.time() + WIDE_GRANT_TICK_MILLISECONDS : 0
+			wide_grant_next_tick = active_snapshot.wide_grant.active ?system.time() + WIDE_GRANT_TICK_MILLISECONDS: 0
 		}
 		if interface.window_events(&window_memory.drawing, &window) {
 			changed = true

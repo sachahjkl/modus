@@ -74,10 +74,10 @@ expand :: proc(algorithm: hash.Algorithm, prk, info, dst: []byte) {
 	dst_blk := dst
 	prev: []byte
 
-	for i in 1 ..= n {
+	for i in 1..=n {
 		_F(&base, prev, info, i, dst_blk[:h_len])
 
-		prev = dst_blk[:h_len]
+		prev    = dst_blk[:h_len]
 		dst_blk = dst_blk[h_len:]
 	}
 
@@ -98,6 +98,6 @@ _F :: proc(base: ^hmac.Context, prev, info: []byte, i: int, dst_blk: []byte) {
 	hmac.clone(&prf, base)
 	hmac.update(&prf, prev)
 	hmac.update(&prf, info)
-	hmac.update(&prf, []byte{u8(i)})
+	hmac.update(&prf, []byte {u8(i)})
 	hmac.final(&prf, dst_blk)
 }

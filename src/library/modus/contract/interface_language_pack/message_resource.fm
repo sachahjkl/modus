@@ -49,18 +49,18 @@ Variant_Match_Kind :: enum u8 {
 
 // Closed refusal reasons for compiled message table validation and formatting.
 Message_Resource_Refusal :: enum u8 {
-	None                   = 0,
-	Buffer_Too_Small       = 1,
-	Bad_Magic              = 2,
+	None = 0,
+	Buffer_Too_Small = 1,
+	Bad_Magic        = 2,
 	Unsupported_Version    = 3,
 	Section_Out_Of_Bounds  = 4,
 	Unknown_Enum_Word      = 5,
 	Message_Not_Found      = 6,
 	Variable_Out_Of_Range  = 7,
 	Variable_Kind_Mismatch = 8,
-	Unsorted_Ids           = 9,
-	Duplicate_Id           = 10,
-	Output_Too_Small       = 11,
+	Unsorted_Ids     = 9,
+	Duplicate_Id     = 10,
+	Output_Too_Small = 11,
 }
 
 plural_category_of_word :: proc "contextless" (word: u64) -> (cat: Plural_Category, ok: bool) {
@@ -82,23 +82,23 @@ variant_match_kind_of_word :: proc "contextless" (word: u64) -> (kind: Variant_M
 // english_cardinal_plural implements the CLDR English cardinal rule:
 // i = 1 and v = 0 -> one; everything else (including 0 and 2..max(u64)) -> other.
 english_cardinal_plural :: proc "contextless" (count: u64) -> Plural_Category {
-	return count == 1 ? .One : .Other
+	return count == 1 ? .One: .Other
 }
 
 // Typed runtime argument passed into message_table_format.
 Message_Arg :: struct {
-	kind:           Message_Var_Kind,
-	signed_value:   i64,
+	kind:         Message_Var_Kind,
+	signed_value: i64,
 	unsigned_value: u64,
 	text_value:     string,
 }
 
 // One compiled message entry sorted by message_id.
 Compiled_Message_Entry :: struct {
-	message_id:     u32,
-	selector_var:   u32, // 0xFFFF_FFFF when message has no selector.
-	first_variant:  u32,
-	variant_count:  u32,
+	message_id:    u32,
+	selector_var:  u32, // 0xFFFF_FFFF when message has no selector.
+	first_variant: u32,
+	variant_count: u32,
 }
 #assert(size_of(Compiled_Message_Entry) == MESSAGE_ENTRY_SIZE)
 
@@ -125,10 +125,10 @@ Compiled_Message_Part :: struct {
 #assert(size_of(Compiled_Message_Part) == MESSAGE_PART_SIZE)
 
 Message_Table_Header :: struct {
-	format:          format_header.Header, // The row Message_Table of format_header.
-	total_bytes:     u32,
-	entries_offset:  u32,
-	entries_count:   u32,
+	format:         format_header.Header, // The row Message_Table of format_header.
+	total_bytes:    u32,
+	entries_offset: u32,
+	entries_count:  u32,
 	variants_offset: u32,
 	variants_count:  u32,
 	parts_offset:    u32,
@@ -154,10 +154,10 @@ English_Message_Id :: enum u32 {
 
 // message_table_encode validates and encodes a compiled W3C MF2 message table.
 message_table_encode :: proc "contextless" (input: Message_Table_Input, out: []u8) -> (written: int, refusal: Message_Resource_Refusal) {
-	entries_bytes := u64(len(input.entries)) * MESSAGE_ENTRY_SIZE
+	entries_bytes  := u64(len(input.entries)) * MESSAGE_ENTRY_SIZE
 	variants_bytes := u64(len(input.variants)) * MESSAGE_VARIANT_SIZE
-	parts_bytes := u64(len(input.parts)) * MESSAGE_PART_SIZE
-	strings_bytes := u64(len(input.strings))
+	parts_bytes    := u64(len(input.parts)) * MESSAGE_PART_SIZE
+	strings_bytes  := u64(len(input.strings))
 	total := u64(MESSAGE_TABLE_HEADER_SIZE) + entries_bytes + variants_bytes + parts_bytes + strings_bytes
 	if total > u64(len(out)) || total > u64(max(u32)) {
 		return 0, .Buffer_Too_Small
@@ -178,6 +178,7 @@ message_table_encode :: proc "contextless" (input: Message_Table_Input, out: []u
 			return 0, .Section_Out_Of_Bounds
 		}
 	}
+
 	for variant in input.variants {
 		if variant.reserved != 0 {
 			return 0, .Section_Out_Of_Bounds
@@ -194,6 +195,7 @@ message_table_encode :: proc "contextless" (input: Message_Table_Input, out: []u
 			return 0, .Section_Out_Of_Bounds
 		}
 	}
+
 	for part in input.parts {
 		pk := message_part_kind_of_word(u64(part.part_kind_word)) or {
 			return 0, .Unknown_Enum_Word
@@ -213,8 +215,9 @@ message_table_encode :: proc "contextless" (input: Message_Table_Input, out: []u
 		}
 	}
 
-	cursor := u32(MESSAGE_TABLE_HEADER_SIZE)
-	entries_off := len(input.entries) > 0 ? cursor : 0
+	cursor      := u32(MESSAGE_TABLE_HEADER_SIZE)
+	entries_off := len(input.entries) > 0 ?cursor: 0
+
 	for entry in input.entries {
 		at := int(cursor)
 		byte_order.write_u32_little_endian(out, at + 0, entry.message_id)
@@ -223,7 +226,9 @@ message_table_encode :: proc "contextless" (input: Message_Table_Input, out: []u
 		byte_order.write_u32_little_endian(out, at + 12, entry.variant_count)
 		cursor += MESSAGE_ENTRY_SIZE
 	}
-	variants_off := len(input.variants) > 0 ? cursor : 0
+
+	variants_off := len(input.variants) > 0 ?cursor: 0
+
 	for variant in input.variants {
 		at := int(cursor)
 		byte_order.write_u32_little_endian(out, at + 0, variant.match_kind_word)
@@ -233,7 +238,9 @@ message_table_encode :: proc "contextless" (input: Message_Table_Input, out: []u
 		byte_order.write_u64_little_endian(out, at + 16, variant.match_value)
 		cursor += MESSAGE_VARIANT_SIZE
 	}
-	parts_off := len(input.parts) > 0 ? cursor : 0
+
+	parts_off := len(input.parts) > 0 ?cursor: 0
+
 	for part in input.parts {
 		at := int(cursor)
 		byte_order.write_u32_little_endian(out, at + 0, part.part_kind_word)
@@ -242,7 +249,8 @@ message_table_encode :: proc "contextless" (input: Message_Table_Input, out: []u
 		byte_order.write_u32_little_endian(out, at + 12, part.length)
 		cursor += MESSAGE_PART_SIZE
 	}
-	strings_off := len(input.strings) > 0 ? cursor : 0
+
+	strings_off := len(input.strings) > 0 ?cursor: 0
 	if len(input.strings) > 0 {
 		copy(out[int(cursor):int(cursor) + len(input.strings)], input.strings)
 		cursor += u32(len(input.strings))
@@ -264,7 +272,7 @@ message_table_encode :: proc "contextless" (input: Message_Table_Input, out: []u
 @(private = "file")
 read_entry :: proc "contextless" (bytes: []u8, header: Message_Table_Header, index: u32) -> Compiled_Message_Entry {
 	at := int(header.entries_offset) + int(index) * MESSAGE_ENTRY_SIZE
-	return Compiled_Message_Entry{
+	return Compiled_Message_Entry {
 		message_id    = byte_order.read_u32_little_endian(bytes, at + 0),
 		selector_var  = byte_order.read_u32_little_endian(bytes, at + 4),
 		first_variant = byte_order.read_u32_little_endian(bytes, at + 8),
@@ -275,7 +283,7 @@ read_entry :: proc "contextless" (bytes: []u8, header: Message_Table_Header, ind
 @(private = "file")
 read_variant :: proc "contextless" (bytes: []u8, header: Message_Table_Header, index: u32) -> Compiled_Message_Variant {
 	at := int(header.variants_offset) + int(index) * MESSAGE_VARIANT_SIZE
-	return Compiled_Message_Variant{
+	return Compiled_Message_Variant {
 		match_kind_word = byte_order.read_u32_little_endian(bytes, at + 0),
 		first_part      = byte_order.read_u32_little_endian(bytes, at + 4),
 		part_count      = byte_order.read_u32_little_endian(bytes, at + 8),
@@ -287,7 +295,7 @@ read_variant :: proc "contextless" (bytes: []u8, header: Message_Table_Header, i
 @(private = "file")
 read_part :: proc "contextless" (bytes: []u8, header: Message_Table_Header, index: u32) -> Compiled_Message_Part {
 	at := int(header.parts_offset) + int(index) * MESSAGE_PART_SIZE
-	return Compiled_Message_Part{
+	return Compiled_Message_Part {
 		part_kind_word = byte_order.read_u32_little_endian(bytes, at + 0),
 		var_kind_word  = byte_order.read_u32_little_endian(bytes, at + 4),
 		offset_or_var  = byte_order.read_u32_little_endian(bytes, at + 8),
@@ -307,16 +315,16 @@ message_table_validate :: proc "contextless" (bytes: []u8) -> (header: Message_T
 	case .Other_Version:
 		return {}, .Unsupported_Version
 	}
-	header.format = format_header.header_of(.Message_Table)
-	header.total_bytes = byte_order.read_u32_little_endian(bytes, 12)
+	header.format         = format_header.header_of(.Message_Table)
+	header.total_bytes    = byte_order.read_u32_little_endian(bytes, 12)
 	header.entries_offset = byte_order.read_u32_little_endian(bytes, 16)
-	header.entries_count = byte_order.read_u32_little_endian(bytes, 20)
+	header.entries_count  = byte_order.read_u32_little_endian(bytes, 20)
 	header.variants_offset = byte_order.read_u32_little_endian(bytes, 24)
-	header.variants_count = byte_order.read_u32_little_endian(bytes, 28)
-	header.parts_offset = byte_order.read_u32_little_endian(bytes, 32)
-	header.parts_count = byte_order.read_u32_little_endian(bytes, 36)
-	header.strings_offset = byte_order.read_u32_little_endian(bytes, 40)
-	header.strings_bytes = byte_order.read_u32_little_endian(bytes, 44)
+	header.variants_count  = byte_order.read_u32_little_endian(bytes, 28)
+	header.parts_offset    = byte_order.read_u32_little_endian(bytes, 32)
+	header.parts_count     = byte_order.read_u32_little_endian(bytes, 36)
+	header.strings_offset  = byte_order.read_u32_little_endian(bytes, 40)
+	header.strings_bytes   = byte_order.read_u32_little_endian(bytes, 44)
 
 	if header.total_bytes < MESSAGE_TABLE_HEADER_SIZE || u64(header.total_bytes) > u64(len(bytes)) {
 		return {}, .Section_Out_Of_Bounds
@@ -333,13 +341,13 @@ message_table_validate :: proc "contextless" (bytes: []u8) -> (header: Message_T
 		return size <= limit && u64(off) <= limit - size
 	}
 	if !check_range(header.entries_offset, header.entries_count, MESSAGE_ENTRY_SIZE, total) ||
-		!check_range(header.variants_offset, header.variants_count, MESSAGE_VARIANT_SIZE, total) ||
-		!check_range(header.parts_offset, header.parts_count, MESSAGE_PART_SIZE, total) ||
-		!check_range(header.strings_offset, header.strings_bytes, 1, total) {
+	!check_range(header.variants_offset, header.variants_count, MESSAGE_VARIANT_SIZE, total) ||
+	!check_range(header.parts_offset, header.parts_count, MESSAGE_PART_SIZE, total) ||
+	!check_range(header.strings_offset, header.strings_bytes, 1, total) {
 		return {}, .Section_Out_Of_Bounds
 	}
 
-	for idx in u32(0) ..< header.entries_count {
+	for idx in u32(0)..<header.entries_count {
 		entry := read_entry(bytes, header, idx)
 		if idx > 0 {
 			prev := read_entry(bytes, header, idx - 1).message_id
@@ -354,7 +362,8 @@ message_table_validate :: proc "contextless" (bytes: []u8) -> (header: Message_T
 			return {}, .Section_Out_Of_Bounds
 		}
 	}
-	for idx in u32(0) ..< header.variants_count {
+
+	for idx in u32(0)..<header.variants_count {
 		variant := read_variant(bytes, header, idx)
 		if variant.reserved != 0 {
 			return {}, .Section_Out_Of_Bounds
@@ -371,7 +380,8 @@ message_table_validate :: proc "contextless" (bytes: []u8) -> (header: Message_T
 			return {}, .Section_Out_Of_Bounds
 		}
 	}
-	for idx in u32(0) ..< header.parts_count {
+
+	for idx in u32(0)..<header.parts_count {
 		part := read_part(bytes, header, idx)
 		pk := message_part_kind_of_word(u64(part.part_kind_word)) or {
 			return {}, .Unknown_Enum_Word
@@ -390,6 +400,7 @@ message_table_validate :: proc "contextless" (bytes: []u8) -> (header: Message_T
 			}
 		}
 	}
+
 	return header, .None
 }
 
@@ -398,21 +409,25 @@ write_u64_decimal :: proc "contextless" (dst: []u8, pos: ^int, value: u64) -> bo
 	// Format property: largest u64 needs 20 decimal digits.
 	digits: [20]u8
 	count := 0
-	v := value
+	v     := value
+
 	for {
 		digits[count] = u8('0' + (v % 10))
-		count += 1
+		count        += 1
 		v /= 10
 		if v == 0 {
 			break
 		}
 	}
+
 	if count > len(dst) - pos^ {
 		return false
 	}
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		dst[pos^ + i] = digits[count - 1 - i]
 	}
+
 	pos^ += count
 	return true
 }
@@ -424,8 +439,8 @@ write_i64_decimal :: proc "contextless" (dst: []u8, pos: ^int, value: i64) -> bo
 			return false
 		}
 		dst[pos^] = '-'
-		pos^ += 1
-		mag := u64(-(value + 1)) + 1
+		pos^     += 1
+		mag      := u64(-(value + 1)) + 1
 		return write_u64_decimal(dst, pos, mag)
 	}
 	return write_u64_decimal(dst, pos, u64(value))
@@ -438,12 +453,13 @@ message_table_format :: proc "contextless" (table_bytes: []u8, message_id: u32, 
 		return 0, val_ref
 	}
 	// Binary search sorted message entries.
-	low := u32(0)
-	high := header.entries_count
+	low   := u32(0)
+	high  := header.entries_count
 	found := false
 	entry: Compiled_Message_Entry
+
 	for low < high {
-		mid := low + (high - low) / 2
+		mid  := low + (high - low) / 2
 		cand := read_entry(table_bytes, header, mid)
 		if cand.message_id == message_id {
 			entry = cand
@@ -456,6 +472,7 @@ message_table_format :: proc "contextless" (table_bytes: []u8, message_id: u32, 
 			high = mid
 		}
 	}
+
 	if !found {
 		return 0, .Message_Not_Found
 	}
@@ -463,8 +480,8 @@ message_table_format :: proc "contextless" (table_bytes: []u8, message_id: u32, 
 	// Select variant: Exact_Unsigned wins over Plural_Category, which wins over Default.
 	chosen_variant: Compiled_Message_Variant
 	chosen_priority := 0
-	has_selector := entry.selector_var != MESSAGE_NO_SELECTOR
-	selector_u64 := u64(0)
+	has_selector    := entry.selector_var != MESSAGE_NO_SELECTOR
+	selector_u64    := u64(0)
 	selector_plural := Plural_Category.Other
 	if has_selector {
 		if int(entry.selector_var) >= len(args) {
@@ -475,41 +492,43 @@ message_table_format :: proc "contextless" (table_bytes: []u8, message_id: u32, 
 		case .Unsigned:
 			selector_u64 = sel_arg.unsigned_value
 		case .Integer:
-			selector_u64 = sel_arg.signed_value < 0 ? u64(-(sel_arg.signed_value + 1)) + 1 : u64(sel_arg.signed_value)
+			selector_u64 = sel_arg.signed_value < 0 ?u64(-(sel_arg.signed_value + 1)) + 1: u64(sel_arg.signed_value)
 		case .Text:
 			return 0, .Variable_Kind_Mismatch
 		}
 		selector_plural = english_cardinal_plural(selector_u64)
 	}
 
-	for v_idx in entry.first_variant ..< entry.first_variant + entry.variant_count {
+	for v_idx in entry.first_variant..<entry.first_variant + entry.variant_count {
 		variant := read_variant(table_bytes, header, v_idx)
-		mk, _ := variant_match_kind_of_word(u64(variant.match_kind_word))
+		mk, _   := variant_match_kind_of_word(u64(variant.match_kind_word))
 		switch mk {
 		case .Exact_Unsigned:
 			if has_selector && variant.match_value == selector_u64 && chosen_priority < 3 {
-				chosen_variant = variant
+				chosen_variant  = variant
 				chosen_priority = 3
 			}
 		case .Plural_Category:
 			if has_selector && variant.match_value == u64(selector_plural) && chosen_priority < 2 {
-				chosen_variant = variant
+				chosen_variant  = variant
 				chosen_priority = 2
 			}
 		case .Default:
 			if chosen_priority < 1 {
-				chosen_variant = variant
+				chosen_variant  = variant
 				chosen_priority = 1
 			}
 		}
 	}
+
 	if chosen_priority == 0 {
 		return 0, .Message_Not_Found
 	}
 
 	pos := 0
-	for p_idx in chosen_variant.first_part ..< chosen_variant.first_part + chosen_variant.part_count {
-		part := read_part(table_bytes, header, p_idx)
+
+	for p_idx in chosen_variant.first_part..<chosen_variant.first_part + chosen_variant.part_count {
+		part  := read_part(table_bytes, header, p_idx)
 		pk, _ := message_part_kind_of_word(u64(part.part_kind_word))
 		switch pk {
 		case .Literal:
@@ -517,7 +536,7 @@ message_table_format :: proc "contextless" (table_bytes: []u8, message_id: u32, 
 				return 0, .Output_Too_Small
 			}
 			src_start := int(header.strings_offset) + int(part.offset_or_var)
-			copy(out[pos : pos + int(part.length)], table_bytes[src_start : src_start + int(part.length)])
+			copy(out[pos:pos + int(part.length)], table_bytes[src_start:src_start + int(part.length)])
 			pos += int(part.length)
 		case .Variable:
 			if int(part.offset_or_var) >= len(args) {
@@ -541,13 +560,16 @@ message_table_format :: proc "contextless" (table_bytes: []u8, message_id: u32, 
 				if len(arg.text_value) > len(out) - pos {
 					return 0, .Output_Too_Small
 				}
-				for i in 0 ..< len(arg.text_value) {
+
+				for i in 0..<len(arg.text_value) {
 					out[pos + i] = arg.text_value[i]
 				}
+
 				pos += len(arg.text_value)
 			}
 		}
 	}
+
 	return pos, .None
 }
 
@@ -594,9 +616,9 @@ english_system_messages_encode :: proc "contextless" (out: []u8) -> (written: in
 		{message_id = u32(English_Message_Id.Grant_Refused), selector_var = MESSAGE_NO_SELECTOR, first_variant = 4, variant_count = 1},
 	]
 	return message_table_encode({
-		entries  = entries[:],
-		variants = variants[:],
-		parts    = parts[:],
-		strings  = transmute([]u8)pool,
-	}, out)
+			entries  = entries[:],
+			variants = variants[:],
+			parts    = parts[:],
+			strings  = transmute([]u8) pool,
+		}, out)
 }

@@ -61,7 +61,7 @@ history_copy: line_editor.History
 // with the hash that the root service names.
 history_store_open :: proc "contextless" () -> (opened: bool) {
 	completion := request_record(.Connect_History, "storage", 0, HISTORY_CONNECT_TIME) or {
-		system.log_fact(.Info, History_Root_Silent{})
+		system.log_fact(.Info, History_Root_Silent {})
 		return false
 	}
 	if completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
@@ -73,14 +73,14 @@ history_store_open :: proc "contextless" () -> (opened: bool) {
 		ring_memory   = system.Handle(completion.values[1]),
 		region_memory = system.Handle(completion.values[2]),
 	}
-	hash := transmute([32]u8)[4]u64{completion.values[3], completion.values[4], completion.values[5], completion.values[6]}
+	hash  := transmute([32]u8)[4]u64 {completion.values[3], completion.values[4], completion.values[5], completion.values[6]}
 	entry := system.image_entry_of(image, hash)
 	file: []u8
 	if entry != nil {
 		file = image[entry.offset:][:entry.size]
 	}
 	if file == nil || blake3.hash(file) != hash || module.validate(file) != .None {
-		system.log_fact(.Info, History_Storage_File_Missing{})
+		system.log_fact(.Info, History_Storage_File_Missing {})
 		history_store_close(&client)
 		return false
 	}
@@ -92,12 +92,12 @@ history_store_open :: proc "contextless" () -> (opened: bool) {
 	region_pages: u64
 	region_pages, size_status = system.memory_size(client.region_memory)
 	if ring_status != .Succeeded || region_status != .Succeeded || size_status != .Succeeded {
-		system.log_fact(.Info, History_Region_Not_Mapped{})
+		system.log_fact(.Info, History_Region_Not_Mapped {})
 		history_store_close(&client)
 		return false
 	}
-	client.region = ([^]u8)(address)[:region_pages * system.PAGE_SIZE]
-	history_client = client
+	client.region     = ([^]u8)(address)[:region_pages * system.PAGE_SIZE]
+	history_client    = client
 	history_connected = true
 	return true
 }
@@ -124,22 +124,22 @@ history_load :: proc "contextless" () {
 	bytes, found, status := storage.read(&history_client, storage.ROOT, HISTORY_OBJECT_NAME, buffer[:], &error)
 	switch {
 	case status == .Damaged:
-		system.log_fact(.Info, History_Damaged{})
+		system.log_fact(.Info, History_Damaged {})
 	case status != .Ok:
 		if status == .Failed {
 			system.log_fact(.Info, History_Read_Refused(errors.error_record_fact_fields(error)))
 		} else {
-			system.log_fact(.Info, History_Read_Unanswered{})
+			system.log_fact(.Info, History_Read_Unanswered {})
 		}
 	case !found:
-		system.log_fact(.Info, No_History_Kept{})
+		system.log_fact(.Info, No_History_Kept {})
 	case len(bytes) > line_editor.HISTORY_FILE_SIZE_LIMIT:
-		system.log_fact(.Info, History_Too_Long{limit = value_kinds.Size_In_Bytes(line_editor.HISTORY_FILE_SIZE_LIMIT)})
+		system.log_fact(.Info, History_Too_Long {limit = value_kinds.Size_In_Bytes(line_editor.HISTORY_FILE_SIZE_LIMIT)})
 	case:
 		if problem := line_editor.history_file_read(bytes, &history); problem != .None {
-			system.log_fact(.Info, History_Refused{history_problem = value_kinds.text_field(line_editor.history_file_problem_texts[problem], HISTORY_PROBLEM_FIELD_BYTES)})
+			system.log_fact(.Info, History_Refused {history_problem = value_kinds.text_field(line_editor.history_file_problem_texts[problem], HISTORY_PROBLEM_FIELD_BYTES)})
 		} else {
-			system.log_fact(.Info, History_Restored{lines = u64(line_editor.history_count(&history))})
+			system.log_fact(.Info, History_Restored {lines = u64(line_editor.history_count(&history))})
 		}
 	}
 	// A refused file left an empty history, so an empty frecency.
@@ -173,7 +173,7 @@ history_save :: proc "contextless" () {
 		return
 	}
 	history_copy = history
-	written := history.lines_written
+	written     := history.lines_written
 	system.unlock(&history_lock)
 	ok := history_commit()
 	system.lock(&history_lock)
@@ -201,13 +201,13 @@ history_save_owed_line :: proc "contextless" () {
 		return
 	}
 	history_copy = history
-	written := history.lines_written
+	written     := history.lines_written
 	system.unlock(&history_lock)
 	ok := history_commit()
 	system.lock(&history_lock)
 	// The count of the lines tried never passes the lines written.
 	if history_tried_lines < written {
-		history_tried_lines = ok ? history_tried_lines + 1 : written
+		history_tried_lines = ok ?history_tried_lines + 1: written
 	}
 	system.unlock(&history_lock)
 }
@@ -229,7 +229,7 @@ history_commit :: proc "contextless" () -> (ok: bool) {
 		if status == .Failed {
 			system.log_fact(.Info, History_Save_Refused(errors.error_record_fact_fields(error)))
 		} else {
-			system.log_fact(.Info, History_Store_Unreachable{})
+			system.log_fact(.Info, History_Store_Unreachable {})
 		}
 	}
 	return false
@@ -240,13 +240,13 @@ history_commit :: proc "contextless" () -> (ok: bool) {
 // command goes too.
 history_clear :: proc "contextless" (arguments: []Value) -> Value {
 	system.lock(&history_lock)
-	count := line_editor.history_count(&history)
+	count  := line_editor.history_count(&history)
 	history = {}
 	// The frecency is made of the lines of the history: it goes with
 	// them. No list is open while a line runs, so no ranking reads it now.
 	completion_frecency = {}
 	system.unlock(&history_lock)
-	history_place = 0
+	history_place       = 0
 	history_saved_lines = history.lines_written
 	history_tried_lines = history.lines_written
 	if !history_connected {

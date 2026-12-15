@@ -11,7 +11,7 @@
 
 @(private)
 read_image :: proc(arena: ^memory.Arena, path: string, expected: int) -> (data: []u8, ok: bool) {
-	file := os.open(path, {.Read}) or { return nil, false }
+	file := os.open(path, { .Read }) or { return nil, false }
 	defer _ = os.close(file)
 	size := os.file_size(file) or { return nil, false }
 	if size != i64(expected) do return nil, false
@@ -37,6 +37,7 @@ intel_wifi_valid :: proc(bundle: []u8) -> bool {
 	for api in (u32.[17, 29]) {
 		if _, refusal := iwl_firmware.load(bundle, api); refusal != .None do return false
 	}
+
 	return true
 }
 
@@ -45,99 +46,108 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 	// Exercise all four high DMA address bits of the legacy flow handler.
 	size :: iwl7265.DMA_PAGES * 4096
 	pages := memory.arena_allocate_bytes(arena, size + 4095, 8) or { return EXIT_FAILURE }
-	dma := driver_harness.Dma_Memory{virt = (uintptr(raw_data(pages)) + 4095) &~ uintptr(4095), phys = (1 << 36) - size, size = size}
+	dma   := driver_harness.Dma_Memory {virt = (uintptr(raw_data(pages)) + 4095) &~ uintptr(4095), phys = (1 << 36) - size, size = size}
 	storage: [iwl7265_model.STORAGE_BYTES]u8
+
 	for api in (u32.[17, 29]) {
 		image, problem := iwl_firmware.load(bundle, api)
 		if problem != .None do return EXIT_FAILURE
 		result := iwl7265_model.simulate(&image, dma, storage[:])
 		if result.refusal != .None || result.bad_transfer || result.starts != 2 || result.stops != 2 ||
-		   result.scans != 3 || result.networks != 2 || !result.active_after_scan ||
-		   !result.active_association || result.association_id != 42 || result.management_frames != 2 ||
-		   result.descriptors != result.commands || result.responses != 55 || result.configured_channel != 36 || result.configured_station != 0 ||
-		   result.management_descriptors != 2 || result.tx_completions != 2 ||
-		   result.reposts < 2 ||
-		   result.commands != iwl7265_model.COMMANDS + result.scans + 5 || result.replayed != iwl7265_model.RECORDS {
+		result.scans != 3 || result.networks != 2 || !result.active_after_scan ||
+		!result.active_association || result.association_id != 42 || result.management_frames != 2 ||
+		result.descriptors != result.commands || result.responses != 55 || result.configured_channel != 36 || result.configured_station != 0 ||
+		result.management_descriptors != 2 || result.tx_completions != 2 ||
+		result.reposts < 2 ||
+		result.commands != iwl7265_model.COMMANDS + result.scans + 5 || result.replayed != iwl7265_model.RECORDS {
 			err_fmt(arena, "modustool: Intel 7265 simulation refused API {} at stage {} after {} transfers\n", api, int(result.refusal), result.transfers)
 			return EXIT_FAILURE
 		}
 		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: INIT ALIVE, NVM, calibration, runtime ALIVE, {} records restored, {} DMA transfers ({} bytes), {} PCI commands, {} RX replies, {} RX reposts, {} passive scans, {} access points, channel {}, station {}, {} management TX descriptors, {} TX completions, open association AID {}, runtime active until explicit stop\n", api, result.replayed, result.transfers, result.bytes, result.descriptors, result.responses, result.reposts, result.scans, result.networks, result.configured_channel, result.configured_station, result.management_descriptors, result.tx_completions, result.association_id)
 		protected := iwl7265_model.simulate(&image, dma, storage[:], .None, true)
 		if protected.refusal != .None || protected.bad_transfer || protected.starts != 2 || protected.stops != 2 ||
-		   !protected.active_association || protected.association_id != 42 || !protected.keys_verified ||
-		   protected.key_messages != 4 || protected.tx_completions != 6 || protected.management_descriptors != 6 ||
-		   protected.installed_keys != 2 || protected.encrypted_frames != 2 || protected.plaintext_bytes != 82 ||
-		   protected.downlink_frames != 4 || protected.downlink_bytes != 164 ||
-		   protected.replays_refused != 4 || protected.integrity_refused != 4 ||
-		   protected.responses != 89 || protected.commands != 24 || protected.descriptors != protected.commands {
+		!protected.active_association || protected.association_id != 42 || !protected.keys_verified ||
+		protected.key_messages != 4 || protected.tx_completions != 6 || protected.management_descriptors != 6 ||
+		protected.installed_keys != 2 || protected.encrypted_frames != 2 || protected.plaintext_bytes != 82 ||
+		protected.downlink_frames != 4 || protected.downlink_bytes != 164 ||
+		protected.replays_refused != 4 || protected.integrity_refused != 4 ||
+		protected.responses != 89 || protected.commands != 24 || protected.descriptors != protected.commands {
 			err_fmt(arena, "modustool: Intel 7265 WPA2 refused API {} at stage {} after {} EAPOL-Key messages, {} RX replies\n", api, int(protected.refusal), protected.key_messages, protected.responses)
 			return EXIT_FAILURE
 		}
 		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: WPA2-PSK CCMP, {} EAPOL-Key messages, {} keys installed, {} uplink frames ({} bytes), {} downlink frames ({} bytes), {} MIC refusals, {} replay refusals, {} TX completions, {} RX replies, AID {}, runtime active until explicit stop\n", api, protected.key_messages, protected.installed_keys, protected.encrypted_frames, protected.plaintext_bytes, protected.downlink_frames, protected.downlink_bytes, protected.integrity_refused, protected.replays_refused, protected.tx_completions, protected.responses, protected.association_id)
 		state: Wireless_Lease
+
 		for fault in (iwl7265_model.Fault.[.Wrong_Arp, .Damaged_Echo]) {
 			trial: Wireless_Lease
-			attempt := iwl7265_model.Network_Client{user = &trial, step = wireless_dhcp}
+			attempt := iwl7265_model.Network_Client {user = &trial, step = wireless_dhcp}
 			refused := iwl7265_model.simulate(&image, dma, storage[:], fault, true, &attempt)
 			if refused.bad_transfer || refused.stops != 2 || trial.client.phase != .Bound || trial.echoes != 0 ||
-			   fault == .Wrong_Arp && (refused.refusal != .Configuration || trial.gateway != ([6]u8{}) || refused.tx_completions != 7) ||
-			   fault == .Damaged_Echo && (refused.refusal != .Receive || trial.gateway != WIRELESS_ROUTER || refused.tx_completions != 8) {
+			fault == .Wrong_Arp && (refused.refusal != .Configuration || trial.gateway != ([6]u8 {}) || refused.tx_completions != 7) ||
+			fault == .Damaged_Echo && (refused.refusal != .Receive || trial.gateway != WIRELESS_ROUTER || refused.tx_completions != 8) {
 				err_fmt(arena, "modustool: Intel 7265 local traffic refusal check did not pass for API {}\n", api)
 				return EXIT_FAILURE
 			}
 		}
+
 		for fault in (iwl7265_model.Fault.[.Damaged_Ack, .Unrelated_Ack]) {
 			trial: Wireless_Lease
-			attempt := iwl7265_model.Network_Client{user = &trial, step = wireless_dhcp}
+			attempt := iwl7265_model.Network_Client {user = &trial, step = wireless_dhcp}
 			refused := iwl7265_model.simulate(&image, dma, storage[:], fault, true, &attempt)
 			damaged := fault == .Damaged_Ack
 			if refused.bad_transfer || refused.stops != 2 || refused.tx_completions != 6 ||
-			   trial.client.phase != .Requesting || trial.client.lease.address != 0 ||
-			   damaged && (refused.refusal != .Receive || trial.problem != .None) ||
-			   !damaged && (refused.refusal != .Configuration || trial.problem != .Other_Transaction) {
+			trial.client.phase != .Requesting || trial.client.lease.address != 0 ||
+			damaged && (refused.refusal != .Receive || trial.problem != .None) ||
+			!damaged && (refused.refusal != .Configuration || trial.problem != .Other_Transaction) {
 				err_fmt(arena, "modustool: Intel 7265 DHCP refusal check did not pass for API {}\n", api)
 				return EXIT_FAILURE
 			}
 		}
+
 		// Public fixtures for the encrypted profile and simulated AP.
-		fixture := wifi_profile.Profile{ssid = {'l','a','b'}, length = 3, bssid = {2,0,0,0,0,2}, channel = 36}
+		fixture := wifi_profile.Profile {ssid = {'l', 'a', 'b'}, length = 3, bssid = {2, 0, 0, 0, 0, 2}, channel = 36}
+
 		for &value, index in fixture.pmk do value = u8(index)
-		machine := [32]u8{1}
+
+		machine := [32]u8 {1}
 		sealed: [wifi_profile.SEALED_BYTES]u8
 		profile: wifi_profile.Profile
-		if !wifi_profile.seal(&machine, {u8(api)}, &fixture, sealed[:]) ||
-		   !wifi_profile.open(&machine, sealed[:], &profile) do return EXIT_FAILURE
-		link := iwl7265_model.Network_Client{user = &state, step = wireless_dhcp, profile = &profile}
+		if !wifi_profile.seal(&machine, { u8(api) }, &fixture, sealed[:]) ||
+		!wifi_profile.open(&machine, sealed[:], &profile) do return EXIT_FAILURE
+		link      := iwl7265_model.Network_Client {user = &state, step = wireless_dhcp, profile = &profile}
 		connected := iwl7265_model.simulate(&image, dma, storage[:], .None, true, &link)
-		lease := state.client.lease
+		lease     := state.client.lease
 		if connected.refusal != .None || connected.bad_transfer || connected.dhcp_replies != 2 ||
-		   connected.tx_completions != 9 || connected.stops != 2 || state.client.phase != .Bound ||
-		   !connected.provider_active || connected.arp_replies != 1 || connected.echo_replies != 2 ||
-		   state.gateway != WIRELESS_ROUTER || state.echoes != 2 ||
-		   lease.address != 0xc000022a || lease.prefix != 24 || lease.router != 0xc0000201 ||
-		   lease.name_server_count != 1 || lease.name_servers[0] != 0xc0000235 || lease.lease_seconds != 3600 {
+		connected.tx_completions != 9 || connected.stops != 2 || state.client.phase != .Bound ||
+		!connected.provider_active || connected.arp_replies != 1 || connected.echo_replies != 2 ||
+		state.gateway != WIRELESS_ROUTER || state.echoes != 2 ||
+		lease.address != 0xc000022a || lease.prefix != 24 || lease.router != 0xc0000201 ||
+		lease.name_server_count != 1 || lease.name_servers[0] != 0xc0000235 || lease.lease_seconds != 3600 {
 			err_fmt(arena, "modustool: Intel 7265 DHCP refused API {} at stage {} after {} replies, client phase {}\n", api, int(connected.refusal), connected.dhcp_replies, int(state.client.phase))
 			return EXIT_FAILURE
 		}
 		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: DHCP bound 192.0.2.42/24, router 192.0.2.1, DNS 192.0.2.53, {} s over CCMP; damaged and unrelated ACKs refused\n", api, lease.lease_seconds)
 		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: sealed profile, Attach, 12 heartbeats, ARP resolved 192.0.2.1, {} ICMP replies (17 and 1472 bytes), detached once, late heartbeat refused\n", api, state.echoes)
 	}
+
 	return EXIT_OK
 }
 
 cmd_intel_wifi :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
-	paths := opts.positional
+	paths  := opts.positional
 	target := paths[len(paths) - 1]
 	create := opts.subcommand == "intel7265"
 	bundle: []u8
 	if create {
 		images: [len(iwl_firmware.IMAGE_BYTES)][]u8
+
 		for size, index in iwl_firmware.IMAGE_BYTES {
 			images[index] = read_image(arena, paths[index], size) or {
 				err_fmt(arena, "modustool: cannot read {} as an uncompressed {}-byte firmware image\n", paths[index], size)
 				return EXIT_FAILURE
 			}
 		}
+
 		bundle = memory.arena_allocate_bytes(arena, iwl_firmware.BUNDLE_BYTES, 8) or { return EXIT_FAILURE }
 		if iwl_firmware.pack(bundle, images[0], images[1]) != .None {
 			err_str("modustool: Intel 7265 firmware does not match the pinned BLAKE3 hashes\n")

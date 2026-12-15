@@ -84,7 +84,7 @@ worker_pop_result :: proc "contextless" (out: ^core.Worker_Result) -> bool {
 
 worker_ack_snapshot :: proc "contextless" (new_index: int) {
 	system.lock(&worker_lock)
-	active_snapshot = new_index
+	active_snapshot    = new_index
 	snapshot_in_flight = false
 	system.unlock(&worker_lock)
 	system.event_wake(&snapshot_acked_event)
@@ -96,7 +96,7 @@ worker_acquire_back_snapshot :: proc "contextless" () -> (index: int, snap: ^cor
 		seen := system.event_count(&snapshot_acked_event)
 		system.lock(&worker_lock)
 		in_flight := snapshot_in_flight
-		cur := active_snapshot
+		cur       := active_snapshot
 		system.unlock(&worker_lock)
 		if !in_flight {
 			back := 1 - cur
@@ -110,6 +110,7 @@ worker_acquire_back_snapshot :: proc "contextless" () -> (index: int, snap: ^cor
 @(private = "file")
 worker_publish_result :: proc "contextless" (res: ^core.Worker_Result, owns_snapshot: bool) {
 	res.has_snapshot = owns_snapshot
+
 	for {
 		seen := system.event_count(&res_space_event)
 		system.lock(&worker_lock)
@@ -133,10 +134,11 @@ worker_root_call :: proc "contextless" (kind: root_ring.Root_Command, values: [7
 	}
 	worker_root_tag += 1
 	tag := worker_root_tag
-	if !system.send(&worker_root_ring.commands, ring.Record{kind = u32(kind), tag = tag, values = values}) {
+	if !system.send(&worker_root_ring.commands, ring.Record { kind = u32(kind), tag = tag, values = values }) {
 		return {}, false
 	}
 	deadline := system.answer_deadline(system.time())
+
 	for {
 		wait := system.wait_begin()
 		if record, came, done := system.root_answer_step(&worker_root_ring, tag, system.time(), deadline); done {
@@ -179,9 +181,9 @@ check_store_connected :: proc "contextless" () -> bool {
 		return false
 	}
 	if !storage.connected(&worker_store) {
-		worker_store_opened = false
+		worker_store_opened    = false
 		worker_store_read_only = true
-		system.log_fact(.Info, Store_Revoked{})
+		system.log_fact(.Info, Store_Revoked {})
 		return false
 	}
 	return true
@@ -211,7 +213,7 @@ load_usage :: proc "contextless" (snap: ^core.Explorer_Snapshot) {
 // principal stores returned by the storage service `stores` export.
 @(private = "file")
 load_accessible_stores :: proc "contextless" (snap: ^core.Explorer_Snapshot) {
-	snap.store_count = 0
+	snap.store_count  = 0
 	snap.active_store = 0
 	if !worker_store_opened {
 		return
@@ -219,7 +221,7 @@ load_accessible_stores :: proc "contextless" (snap: ^core.Explorer_Snapshot) {
 	priv := &snap.stores[0]
 	priv^ = {}
 	copy(priv.name[:], "private")
-	priv.name_len = 7
+	priv.name_len    = 7
 	snap.store_count = 1
 
 	_, text, st, _ := storage.call(&worker_store, "stores", nil)
@@ -231,16 +233,16 @@ load_accessible_stores :: proc "contextless" (snap: ^core.Explorer_Snapshot) {
 
 @(private = "file")
 clear_version_state :: proc "contextless" (snap: ^core.Explorer_Snapshot) {
-	snap.version_count = 0
+	snap.version_count      = 0
 	snap.versions_truncated = false
-	snap.version_chosen = 0
+	snap.version_chosen     = 0
 	snap.preview_generation = 0
-	snap.diff_count = 0
+	snap.diff_count         = 0
 }
 
 @(private = "file")
 load_tree_entries :: proc "contextless" (snap: ^core.Explorer_Snapshot, keep_filter: bool) -> core.Problem_Kind {
-	snap.entry_count = 0
+	snap.entry_count       = 0
 	snap.entries_truncated = false
 	clear_version_state(snap)
 	if !check_store_connected() {
@@ -249,13 +251,14 @@ load_tree_entries :: proc "contextless" (snap: ^core.Explorer_Snapshot, keep_fil
 	place := current_place()
 	after_buf: [core.ENTRY_NAME_MAX_BYTES]u8
 	after := ""
+
 	for {
 		err: errors.Error_Record
 		page, st := storage.list(&worker_store, place, after, list_rows_buf[:], list_names_buf[:], &err)
 		if st == .Gone {
-			worker_store_opened = false
+			worker_store_opened    = false
 			worker_store_read_only = true
-			system.log_fact(.Info, Store_Revoked{})
+			system.log_fact(.Info, Store_Revoked {})
 			return .Store_Revoked
 		}
 		if st != .Ok {
@@ -266,14 +269,15 @@ load_tree_entries :: proc "contextless" (snap: ^core.Explorer_Snapshot, keep_fil
 			break
 		}
 		advanced := false
+
 		for row in page {
-			kind, known := storage.entry_kind_of_word(row.kind)
+			kind, known  := storage.entry_kind_of_word(row.kind)
 			start, count := int(row.name_offset), int(row.name_count)
 			if start < 0 || count <= 0 || count > core.ENTRY_NAME_MAX_BYTES || start > len(list_names_buf) || count > len(list_names_buf) - start {
 				continue
 			}
-			name := string(list_names_buf[start:][:count])
-			after = string(after_buf[:copy(after_buf[:], name)])
+			name    := string(list_names_buf[start:][:count])
+			after    = string(after_buf[:copy(after_buf[:], name)])
 			advanced = true
 			if !known {
 				continue
@@ -285,18 +289,20 @@ load_tree_entries :: proc "contextless" (snap: ^core.Explorer_Snapshot, keep_fil
 			e := &snap.entries[snap.entry_count]
 			e^ = {
 				name_len   = u16(count),
-				kind       = kind == .Tree ? .Tree : .Object,
+				kind       = kind == .Tree ? .Tree: .Object,
 				size       = row.size,
 				generation = row.generation,
 			}
 			copy(e.name[:count], name)
 			snap.entry_count += 1
 		}
+
 		if !advanced || snap.entries_truncated {
 			break
 		}
 	}
-	filter_q := keep_filter ? string(snap.filter_text[:snap.filter_len]) : ""
+
+	filter_q := keep_filter ?string(snap.filter_text[:snap.filter_len]): ""
 	core.filter_entries_off_thread(snap, filter_q)
 	load_usage(snap)
 	return .None
@@ -326,12 +332,12 @@ read_object_chunk :: proc "contextless" (ud: rawptr, offset: u64, dst: []u8) -> 
 	case .Damaged:
 		return nil, .Object_Damaged
 	case .Gone:
-		worker_store_opened = false
+		worker_store_opened    = false
 		worker_store_read_only = true
-		system.log_fact(.Info, Store_Revoked{})
+		system.log_fact(.Info, Store_Revoked {})
 		return nil, .Store_Revoked
 	case .Absent, .Refused, .Failed, .No_Answer, .Too_Small:
-		return nil, rc.generation > 0 ? .Version_Unreadable : .Object_Unreadable
+		return nil, rc.generation > 0 ? .Version_Unreadable: .Object_Unreadable
 	}
 	return nil, .Object_Unreadable
 }
@@ -340,56 +346,56 @@ read_object_chunk :: proc "contextless" (ud: rawptr, offset: u64, dst: []u8) -> 
 inspect_selected_object :: proc "contextless" (snap: ^core.Explorer_Snapshot, generation: i64 = 0) -> core.Problem_Kind {
 	entry, ok := core.snapshot_filtered_entry(snap, snap.selected_entry)
 	if !ok || entry.kind != .Object {
-		snap.has_object = false
-		snap.preview_len = 0
+		snap.has_object         = false
+		snap.preview_len        = 0
 		snap.preview_line_count = 0
-		snap.preview_language = .Plain
+		snap.preview_language   = .Plain
 		snap.has_hash = false
 		return .None
 	}
 	if !check_store_connected() {
 		return .Store_Revoked
 	}
-	name := string(entry.name[:entry.name_len])
+	name        := string(entry.name[:entry.name_len])
 	target_size := entry.size
 	if generation > 0 {
-		for i in 0 ..< snap.version_count {
+		for i in 0..<snap.version_count {
 			if snap.versions[i].generation == generation {
 				target_size = snap.versions[i].bytes
 				break
 			}
 		}
 	}
-	rc := Object_Read_Ctx{place = current_place(), name = name, generation = generation}
-	return core.inspect_object_stream(snap, name, target_size, generation > 0 ? generation : entry.generation, read_object_chunk, &rc, read_chunk_buf[:], &worker_ast_scratch, worker_ast_text_buf[:])
+	rc := Object_Read_Ctx {place = current_place(), name = name, generation = generation}
+	return core.inspect_object_stream(snap, name, target_size, generation > 0 ?generation: entry.generation, read_object_chunk, &rc, read_chunk_buf[:], &worker_ast_scratch, worker_ast_text_buf[:])
 }
 
 @(private = "file")
 worker_open_in_editor :: proc "contextless" (snap: ^core.Explorer_Snapshot) -> core.Problem_Kind {
 	if !worker_has_root || worker_root_ring.head == nil {
-		system.log_fact(.Info, Edit_Open_Refused{})
+		system.log_fact(.Info, Edit_Open_Refused {})
 		return .Edit_Open_Refused
 	}
 	store_buf: [core.STORE_NAME_MAX_BYTES]u8
 	store_name := core.resolve_edit_store_name(snap, store_buf[:])
 	if store_refusal, _ := root_ring.edit_store_validate(store_name); store_refusal != .None {
-		system.log_fact(.Info, Edit_Open_Refused{})
+		system.log_fact(.Info, Edit_Open_Refused {})
 		return .Edit_Open_Refused
 	}
 	path_buf: [root_ring.EDIT_TARGET_PATH_LIMIT]u8
 	object_path := core.build_edit_object_path(snap, path_buf[:]) or {
-		system.log_fact(.Info, Edit_Open_Refused{})
+		system.log_fact(.Info, Edit_Open_Refused {})
 		return .Edit_Open_Refused
 	}
 	path_memory, create_status := system.memory_create(1)
 	if create_status != .Succeeded {
-		system.log_fact(.Info, Edit_Open_Refused{})
+		system.log_fact(.Info, Edit_Open_Refused {})
 		return .Edit_Open_Refused
 	}
 	mapped, map_status := system.memory_map(path_memory)
 	if map_status != .Succeeded {
 		system.close(path_memory)
-		system.log_fact(.Info, Edit_Open_Refused{})
+		system.log_fact(.Info, Edit_Open_Refused {})
 		return .Edit_Open_Refused
 	}
 	intrinsics.mem_copy_non_overlapping(mapped, raw_data(object_path), len(object_path))
@@ -397,7 +403,7 @@ worker_open_in_editor :: proc "contextless" (snap: ^core.Explorer_Snapshot) -> c
 	given_path, give_status := system.give(worker_root_handle, path_memory, {.Read})
 	system.close(path_memory)
 	if give_status != .Succeeded {
-		system.log_fact(.Info, Edit_Open_Refused{})
+		system.log_fact(.Info, Edit_Open_Refused {})
 		return .Edit_Open_Refused
 	}
 	packed := system.name_pack(store_name)
@@ -405,14 +411,14 @@ worker_open_in_editor :: proc "contextless" (snap: ^core.Explorer_Snapshot) -> c
 		.Start_Edit,
 		{0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(given_path), 5 = u64(len(object_path)), 6 = 0},
 	) or {
-		system.log_fact(.Info, Edit_Open_Refused{})
+		system.log_fact(.Info, Edit_Open_Refused {})
 		return .Edit_Open_Refused
 	}
 	if outcome, _ := call_outcome.completion_outcome(completion.kind, completion.values); outcome != .Succeeded {
-		system.log_fact(.Info, Edit_Open_Refused{})
+		system.log_fact(.Info, Edit_Open_Refused {})
 		return .Edit_Open_Refused
 	}
-	system.log_fact(.Info, Editor_Opened{})
+	system.log_fact(.Info, Editor_Opened {})
 	return .None
 }
 
@@ -421,7 +427,7 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 	res: core.Worker_Result
 	res.serial = req.serial
 	res.store_connected = worker_store_opened
-	res.read_only = worker_store_read_only
+	res.read_only       = worker_store_read_only
 
 	switch req.kind {
 	case .None:
@@ -432,8 +438,8 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		if ctx != nil && ctx.handles[system.GRANT_ROOT] != 0 {
 			if opened_ring, ring_status := system.ring_open(ctx.handles[system.GRANT_ROOT]); ring_status == .Succeeded {
 				worker_root_handle = ctx.handles[system.GRANT_ROOT]
-				worker_root_ring = opened_ring
-				worker_has_root = true
+				worker_root_ring   = opened_ring
+				worker_has_root    = true
 			}
 		}
 		worker_store, worker_store_opened = storage.open(ctx)
@@ -441,17 +447,17 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		if !worker_store_opened {
 			worker_store_read_only = true
 			res.read_only = true
-			res.problem = .No_Store
-			system.log_fact(.Info, No_Store{})
+			res.problem   = .No_Store
+			system.log_fact(.Info, No_Store {})
 			worker_publish_result(&res, false)
 			return
 		}
 		place_stack[0] = storage.ROOT
-		place_depth = 0
+		place_depth    = 0
 		active_store_custom_root = false
 
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap^ = {}
+		snap^       = {}
 		snap.serial = req.serial
 		snap.selected_entry = -1
 		load_accessible_stores(snap)
@@ -459,23 +465,23 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		if res.problem == .None && snap.filtered_count > 0 {
 			res.problem = inspect_selected_object(snap, 0)
 		}
-		system.log_fact(.Info, Store_Opened{entries = u64(snap.entry_count), stores = u64(snap.store_count)})
-		res.snapshot_index = back_idx
+		system.log_fact(.Info, Store_Opened {entries = u64(snap.entry_count), stores = u64(snap.store_count)})
+		res.snapshot_index  = back_idx
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, true)
 
 	case .Select_Store:
 		res.kind = .Tree_Loaded
 		if !check_store_connected() {
 			res.store_connected = false
-			res.read_only = true
-			res.problem = .Store_Revoked
+			res.read_only       = true
+			res.problem         = .Store_Revoked
 			worker_publish_result(&res, false)
 			return
 		}
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
+		snap.serial     = req.serial
 		if req.index < 0 || req.index >= snap.store_count {
 			res.snapshot_index = back_idx
 			worker_publish_result(&res, true)
@@ -493,17 +499,17 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			err: errors.Error_Record
 			opened, st := storage.open_store(&worker_store, store_name, &err)
 			if st != .Ok {
-				res.problem = st == .Gone ? .Store_Revoked : .Store_Open_Refused
+				res.problem = st == .Gone ? .Store_Revoked: .Store_Open_Refused
 				if st == .Gone {
-					worker_store_opened = false
+					worker_store_opened    = false
 					worker_store_read_only = true
-					system.log_fact(.Info, Store_Revoked{})
+					system.log_fact(.Info, Store_Revoked {})
 				} else {
 					system.log_fact(.Info, Store_Call_Refused(errors.error_record_fact_fields(err)))
 				}
-				res.snapshot_index = back_idx
+				res.snapshot_index  = back_idx
 				res.store_connected = worker_store_opened
-				res.read_only = worker_store_read_only
+				res.read_only       = worker_store_read_only
 				worker_publish_result(&res, true)
 				return
 			}
@@ -511,36 +517,36 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			place_stack[0] = opened
 			active_store_custom_root = true
 		}
-		snap.path_depth = 0
+		snap.path_depth   = 0
 		snap.active_store = req.index
-		res.problem = load_tree_entries(snap, false)
+		res.problem       = load_tree_entries(snap, false)
 		if res.problem == .None {
 			res.problem = inspect_selected_object(snap, 0)
 		}
-		res.snapshot_index = back_idx
+		res.snapshot_index  = back_idx
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, true)
 
 	case .Enter_Tree:
 		res.kind = .Tree_Loaded
 		if !check_store_connected() {
 			res.store_connected = false
-			res.read_only = true
-			res.problem = .Store_Revoked
+			res.read_only       = true
+			res.problem         = .Store_Revoked
 			worker_publish_result(&res, false)
 			return
 		}
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
-		entry, ok := core.snapshot_filtered_entry(snap, req.index)
+		snap.serial     = req.serial
+		entry, ok      := core.snapshot_filtered_entry(snap, req.index)
 		if !ok || entry.kind != .Tree {
 			res.snapshot_index = back_idx
 			worker_publish_result(&res, true)
 			return
 		}
 		if place_depth >= core.MAX_PATH_DEPTH {
-			res.problem = .Path_Too_Deep
+			res.problem        = .Path_Too_Deep
 			res.snapshot_index = back_idx
 			worker_publish_result(&res, true)
 			return
@@ -549,15 +555,15 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		err: errors.Error_Record
 		opened, st := storage.open_tree(&worker_store, current_place(), tree_name, &err)
 		if st != .Ok {
-			res.problem = st == .Gone ? .Store_Revoked : .Tree_Read_Refused
+			res.problem = st == .Gone ? .Store_Revoked: .Tree_Read_Refused
 			if st == .Gone {
-				worker_store_opened = false
+				worker_store_opened    = false
 				worker_store_read_only = true
-				system.log_fact(.Info, Store_Revoked{})
+				system.log_fact(.Info, Store_Revoked {})
 			}
-			res.snapshot_index = back_idx
+			res.snapshot_index  = back_idx
 			res.store_connected = worker_store_opened
-			res.read_only = worker_store_read_only
+			res.read_only       = worker_store_read_only
 			worker_publish_result(&res, true)
 			return
 		}
@@ -566,94 +572,94 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		copy(seg.name[:entry.name_len], entry.name[:entry.name_len])
 		place_depth += 1
 		place_stack[place_depth] = opened
-		snap.path_depth = place_depth
+		snap.path_depth     = place_depth
 		snap.selected_entry = 0
-		res.problem = load_tree_entries(snap, false)
+		res.problem         = load_tree_entries(snap, false)
 		if res.problem == .None {
 			res.problem = inspect_selected_object(snap, 0)
 		}
-		res.snapshot_index = back_idx
+		res.snapshot_index  = back_idx
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, true)
 
 	case .Navigate_Up, .Navigate_Depth:
 		res.kind = .Tree_Loaded
 		if !check_store_connected() {
 			res.store_connected = false
-			res.read_only = true
-			res.problem = .Store_Revoked
+			res.read_only       = true
+			res.problem         = .Store_Revoked
 			worker_publish_result(&res, false)
 			return
 		}
-		target := req.kind == .Navigate_Up ? max(place_depth - 1, 0) : clamp(req.index, 0, place_depth)
+		target := req.kind == .Navigate_Up ?max(place_depth - 1, 0): clamp(req.index, 0, place_depth)
 		close_places_above(target)
-		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
-		snap.path_depth = place_depth
+		back_idx, snap     := worker_acquire_back_snapshot()
+		snap.serial         = req.serial
+		snap.path_depth     = place_depth
 		snap.selected_entry = 0
-		res.problem = load_tree_entries(snap, false)
+		res.problem         = load_tree_entries(snap, false)
 		if res.problem == .None {
 			res.problem = inspect_selected_object(snap, 0)
 		}
-		res.snapshot_index = back_idx
+		res.snapshot_index  = back_idx
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, true)
 
 	case .Select_Entry:
-		res.kind = .Object_Inspected
+		res.kind        = .Object_Inspected
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
+		snap.serial     = req.serial
 		if req.index >= 0 && req.index < snap.filtered_count {
 			snap.selected_entry = req.index
 			clear_version_state(snap)
 			res.problem = inspect_selected_object(snap, 0)
 		}
-		res.snapshot_index = back_idx
+		res.snapshot_index  = back_idx
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, true)
 
 	case .Apply_Filter:
-		res.kind = .Filtered
+		res.kind        = .Filtered
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
+		snap.serial     = req.serial
 		q := string(req.text[:min(req.text_len, core.FILTER_MAX_BYTES)])
 		core.filter_entries_off_thread(snap, q)
 		clear_version_state(snap)
-		res.problem = inspect_selected_object(snap, 0)
-		res.snapshot_index = back_idx
+		res.problem         = inspect_selected_object(snap, 0)
+		res.snapshot_index  = back_idx
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, true)
 
 	case .Refresh:
 		res.kind = .Tree_Loaded
 		if !check_store_connected() {
 			res.store_connected = false
-			res.read_only = true
-			res.problem = .Store_Revoked
+			res.read_only       = true
+			res.problem         = .Store_Revoked
 			worker_publish_result(&res, false)
 			return
 		}
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
-		res.problem = load_tree_entries(snap, true)
+		snap.serial     = req.serial
+		res.problem     = load_tree_entries(snap, true)
 		if res.problem == .None {
 			res.problem = inspect_selected_object(snap, 0)
 		}
-		res.snapshot_index = back_idx
+		res.snapshot_index  = back_idx
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, true)
 
 	case .Create_Object, .Create_Tree:
 		res.kind = .Entry_Changed
 		if worker_store_read_only || !check_store_connected() {
 			res.store_connected = worker_store_opened
-			res.read_only = true
-			res.problem = worker_store_opened ? .Read_Only : .Store_Revoked
+			res.read_only       = true
+			res.problem         = worker_store_opened ? .Read_Only: .Store_Revoked
 			worker_publish_result(&res, false)
 			return
 		}
@@ -663,43 +669,43 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			worker_publish_result(&res, false)
 			return
 		}
-		kind_word := req.kind == .Create_Tree ? i64(storage.Entry_Kind.Tree) : i64(storage.Entry_Kind.Object)
-		rows := [1]storage.Add_Row{{name_offset = 0, name_count = i64(len(name)), kind = kind_word}}
+		kind_word := req.kind == .Create_Tree ?i64(storage.Entry_Kind.Tree): i64(storage.Entry_Kind.Object)
+		rows      := [1]storage.Add_Row {{name_offset = 0, name_count = i64(len(name)), kind = kind_word}}
 		err: errors.Error_Record
-		gen, st := storage.add(&worker_store, current_place(), rows[:], transmute([]u8)name, &err)
+		gen, st := storage.add(&worker_store, current_place(), rows[:], transmute([]u8) name, &err)
 		if st != .Ok {
 			if st == .Gone {
-				worker_store_opened = false
+				worker_store_opened    = false
 				worker_store_read_only = true
-				res.store_connected = false
+				res.store_connected    = false
 				res.read_only = true
-				res.problem = .Store_Revoked
-				system.log_fact(.Info, Store_Revoked{})
+				res.problem   = .Store_Revoked
+				system.log_fact(.Info, Store_Revoked {})
 			} else {
-				res.problem = err.kind == i64(errors.Kind.Exists) ? .Entry_Exists : .Write_Refused
+				res.problem = err.kind == i64(errors.Kind.Exists) ? .Entry_Exists: .Write_Refused
 				system.log_fact(.Info, Store_Call_Refused(errors.error_record_fact_fields(err)))
 			}
 			worker_publish_result(&res, false)
 			return
 		}
-		system.log_fact(.Info, Entry_Created{generation = gen})
+		system.log_fact(.Info, Entry_Created {generation = gen})
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
-		res.problem = load_tree_entries(snap, true)
+		snap.serial     = req.serial
+		res.problem     = load_tree_entries(snap, true)
 		if res.problem == .None {
 			res.problem = inspect_selected_object(snap, 0)
 		}
-		res.snapshot_index = back_idx
+		res.snapshot_index  = back_idx
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, true)
 
 	case .Remove_Entry:
 		res.kind = .Entry_Changed
 		if worker_store_read_only || !check_store_connected() {
 			res.store_connected = worker_store_opened
-			res.read_only = true
-			res.problem = worker_store_opened ? .Read_Only : .Store_Revoked
+			res.read_only       = true
+			res.problem         = worker_store_opened ? .Read_Only: .Store_Revoked
 			worker_publish_result(&res, false)
 			return
 		}
@@ -708,12 +714,12 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		gen, st := storage.remove(&worker_store, current_place(), name, &err)
 		if st != .Ok {
 			if st == .Gone {
-				worker_store_opened = false
+				worker_store_opened    = false
 				worker_store_read_only = true
-				res.store_connected = false
+				res.store_connected    = false
 				res.read_only = true
-				res.problem = .Store_Revoked
-				system.log_fact(.Info, Store_Revoked{})
+				res.problem   = .Store_Revoked
+				system.log_fact(.Info, Store_Revoked {})
 			} else {
 				res.problem = .Remove_Refused
 				system.log_fact(.Info, Store_Call_Refused(errors.error_record_fact_fields(err)))
@@ -721,32 +727,32 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			worker_publish_result(&res, false)
 			return
 		}
-		system.log_fact(.Info, Entry_Removed{generation = gen})
+		system.log_fact(.Info, Entry_Removed {generation = gen})
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
-		res.problem = load_tree_entries(snap, true)
+		snap.serial     = req.serial
+		res.problem     = load_tree_entries(snap, true)
 		if res.problem == .None {
 			res.problem = inspect_selected_object(snap, 0)
 		}
-		res.snapshot_index = back_idx
+		res.snapshot_index  = back_idx
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, true)
 
 	case .List_Versions:
 		res.kind = .Versions_Listed
 		if !check_store_connected() {
 			res.store_connected = false
-			res.read_only = true
-			res.problem = .Store_Revoked
+			res.read_only       = true
+			res.problem         = .Store_Revoked
 			worker_publish_result(&res, false)
 			return
 		}
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
-		entry, ok := core.snapshot_filtered_entry(snap, snap.selected_entry)
+		snap.serial     = req.serial
+		entry, ok      := core.snapshot_filtered_entry(snap, snap.selected_entry)
 		if !ok || entry.kind != .Object {
-			res.problem = .Version_Unreadable
+			res.problem        = .Version_Unreadable
 			res.snapshot_index = back_idx
 			worker_publish_result(&res, true)
 			return
@@ -755,20 +761,21 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		err: errors.Error_Record
 		rows, total, st := storage.versions(&worker_store, current_place(), string(entry.name[:entry.name_len]), raw_vers[:], &err)
 		if st != .Ok || len(rows) == 0 {
-			res.problem = st == .Gone ? .Store_Revoked : .Version_Unreadable
+			res.problem = st == .Gone ? .Store_Revoked: .Version_Unreadable
 			if st == .Gone {
-				worker_store_opened = false
+				worker_store_opened    = false
 				worker_store_read_only = true
-				system.log_fact(.Info, Store_Revoked{})
+				system.log_fact(.Info, Store_Revoked {})
 			}
-			res.snapshot_index = back_idx
+			res.snapshot_index  = back_idx
 			res.store_connected = worker_store_opened
-			res.read_only = worker_store_read_only
+			res.read_only       = worker_store_read_only
 			worker_publish_result(&res, true)
 			return
 		}
-		snap.version_count = len(rows)
+		snap.version_count      = len(rows)
 		snap.versions_truncated = total > i64(len(rows))
+
 		for row, i in rows {
 			snap.versions[i] = {
 				generation = row.generation,
@@ -778,11 +785,12 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 				current    = row.current != 0,
 			}
 		}
-		snap.version_chosen = snap.version_count - 1
+
+		snap.version_chosen     = snap.version_count - 1
 		snap.preview_generation = snap.versions[snap.version_chosen].generation
-		snap.diff_count = 0
-		res.snapshot_index = back_idx
-		res.store_connected = worker_store_opened
+		snap.diff_count         = 0
+		res.snapshot_index      = back_idx
+		res.store_connected     = worker_store_opened
 		res.read_only = worker_store_read_only
 		worker_publish_result(&res, true)
 
@@ -790,17 +798,17 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		res.kind = .Version_Previewed
 		if !check_store_connected() {
 			res.store_connected = false
-			res.read_only = true
-			res.problem = .Store_Revoked
+			res.read_only       = true
+			res.problem         = .Store_Revoked
 			worker_publish_result(&res, false)
 			return
 		}
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
+		snap.serial     = req.serial
 		if req.generation <= 0 {
 			snap.preview_generation = 0
-			snap.diff_count = 0
-			res.problem = inspect_selected_object(snap, 0)
+			snap.diff_count         = 0
+			res.problem        = inspect_selected_object(snap, 0)
 			res.snapshot_index = back_idx
 			worker_publish_result(&res, true)
 			return
@@ -814,45 +822,48 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		// Compare previewed version against the true current version (from the
 		// current == true row, falling back to entry.generation when versions are truncated).
 		snap.diff_count = 0
-		entry, ok := core.snapshot_filtered_entry(snap, snap.selected_entry)
+		entry, ok      := core.snapshot_filtered_entry(snap, snap.selected_entry)
 		if ok && entry.kind == .Object {
 			current_gen := entry.generation
-			for i in 0 ..< snap.version_count {
+
+			for i in 0..<snap.version_count {
 				if snap.versions[i].current {
 					current_gen = snap.versions[i].generation
 					break
 				}
 			}
+
 			if current_gen > 0 && current_gen != req.generation {
 				raw_diff: [core.MAX_DIFF_RANGES]storage.Byte_Range
 				diff_rows, diff_st := storage.compare(&worker_store, current_place(), string(entry.name[:entry.name_len]), req.generation, current_gen, raw_diff[:])
 				if diff_st == .Ok {
 					snap.diff_count = len(diff_rows)
+
 					for d, i in diff_rows {
 						snap.diff_ranges[i] = {first = d.first, count = d.count}
 					}
 				}
 			}
 		}
-		res.snapshot_index = back_idx
+		res.snapshot_index  = back_idx
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, true)
 
 	case .Restore_Version:
 		res.kind = .Version_Restored
 		if worker_store_read_only || !check_store_connected() {
 			res.store_connected = worker_store_opened
-			res.read_only = true
-			res.problem = worker_store_opened ? .Read_Only : .Store_Revoked
+			res.read_only       = true
+			res.problem         = worker_store_opened ? .Read_Only: .Store_Revoked
 			worker_publish_result(&res, false)
 			return
 		}
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
-		entry, ok := core.snapshot_filtered_entry(snap, snap.selected_entry)
+		snap.serial     = req.serial
+		entry, ok      := core.snapshot_filtered_entry(snap, snap.selected_entry)
 		if !ok || entry.kind != .Object {
-			res.problem = .Restore_Refused
+			res.problem        = .Restore_Refused
 			res.snapshot_index = back_idx
 			worker_publish_result(&res, true)
 			return
@@ -860,36 +871,37 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		err: errors.Error_Record
 		new_gen, st := storage.restore(&worker_store, current_place(), string(entry.name[:entry.name_len]), req.generation, &err)
 		if st != .Ok || new_gen < 0 {
-			res.problem = st == .Gone ? .Store_Revoked : .Restore_Refused
+			res.problem = st == .Gone ? .Store_Revoked: .Restore_Refused
 			if st == .Gone {
-				worker_store_opened = false
+				worker_store_opened    = false
 				worker_store_read_only = true
-				system.log_fact(.Info, Store_Revoked{})
+				system.log_fact(.Info, Store_Revoked {})
 			}
-			res.snapshot_index = back_idx
+			res.snapshot_index  = back_idx
 			res.store_connected = worker_store_opened
-			res.read_only = worker_store_read_only
+			res.read_only       = worker_store_read_only
 			worker_publish_result(&res, true)
 			return
 		}
-		system.log_fact(.Info, Version_Restored{from_generation = req.generation, to_generation = new_gen})
+		system.log_fact(.Info, Version_Restored {from_generation = req.generation, to_generation = new_gen})
 		res.problem = load_tree_entries(snap, true)
 		if res.problem == .None {
 			res.problem = inspect_selected_object(snap, 0)
 		}
-		res.snapshot_index = back_idx
+		res.snapshot_index  = back_idx
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, true)
 
 	case .Open_In_Editor:
 		res.kind = .Editor_Opened
+
 		// Ensure any prior snapshot publish is settled before reading active_snapshot.
 		for {
 			seen := system.event_count(&snapshot_acked_event)
 			system.lock(&worker_lock)
 			in_flight := snapshot_in_flight
-			cur := active_snapshot
+			cur       := active_snapshot
 			system.unlock(&worker_lock)
 			if !in_flight {
 				res.problem = worker_open_in_editor(&snapshots[cur])
@@ -897,15 +909,17 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			}
 			system.event_wait(&snapshot_acked_event, seen)
 		}
+
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
+		res.read_only       = worker_store_read_only
 		worker_publish_result(&res, false)
 	}
 }
 
-worker_thread_entry :: proc "c" (parameter: rawptr) -> ! {
+worker_thread_entry :: proc "c" (parameter: rawptr) -> !{
 	ctx := (^system.Context)(parameter)
 	req: core.Worker_Request
+
 	for {
 		seen := system.event_count(&req_event)
 		system.lock(&worker_lock)

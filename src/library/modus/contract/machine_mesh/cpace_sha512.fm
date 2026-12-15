@@ -14,11 +14,11 @@ SHA512_DIGEST_SIZE :: 64
 
 // Incremental SHA-512 hashing state.
 Sha512_State :: struct {
-	chain:         [8]u64,
-	block:         [SHA512_BLOCK_SIZE]u8,
-	block_used:    int,
-	total_low:     u64,
-	total_high:    u64,
+	chain:      [8]u64,
+	block:      [SHA512_BLOCK_SIZE]u8,
+	block_used: int,
+	total_low:  u64,
+	total_high: u64,
 }
 
 @(private = "file", rodata)
@@ -59,14 +59,16 @@ rotate_right_64 :: #force_inline proc "contextless" (value: u64, amount: u64) ->
 @(private = "file")
 sha512_compress :: proc "contextless" (chain: ^[8]u64, block: []u8) {
 	words: [80]u64
-	for index in 0 ..< 16 {
+
+	for index in 0..<16 {
 		words[index] = byte_order.read_u64_big_endian(block, index * 8)
 	}
-	for index in 16 ..< 80 {
+
+	for index in 16..<80 {
 		w15 := words[index - 15]
-		w2 := words[index - 2]
-		s0 := rotate_right_64(w15, 1) ~ rotate_right_64(w15, 8) ~ (w15 >> 7)
-		s1 := rotate_right_64(w2, 19) ~ rotate_right_64(w2, 61) ~ (w2 >> 6)
+		w2  := words[index - 2]
+		s0  := rotate_right_64(w15, 1) ~ rotate_right_64(w15, 8) ~ (w15 >> 7)
+		s1  := rotate_right_64(w2, 19) ~ rotate_right_64(w2, 61) ~ (w2 >> 6)
 		words[index] = words[index - 16] + s0 + words[index - 7] + s1
 	}
 
@@ -80,13 +82,14 @@ sha512_compress :: proc "contextless" (chain: ^[8]u64, block: []u8) {
 	h := chain[7]
 
 	constants := SHA512_ROUND_CONSTANTS
-	for round in 0 ..< 80 {
-		sum1 := rotate_right_64(e, 14) ~ rotate_right_64(e, 18) ~ rotate_right_64(e, 41)
-		choose := (e & f) ~ ((~e) & g)
-		temp1 := h + sum1 + choose + constants[round] + words[round]
-		sum0 := rotate_right_64(a, 28) ~ rotate_right_64(a, 34) ~ rotate_right_64(a, 39)
+
+	for round in 0..<80 {
+		sum1     := rotate_right_64(e, 14) ~ rotate_right_64(e, 18) ~ rotate_right_64(e, 41)
+		choose   := (e & f) ~ ((~e) & g)
+		temp1    := h + sum1 + choose + constants[round] + words[round]
+		sum0     := rotate_right_64(a, 28) ~ rotate_right_64(a, 34) ~ rotate_right_64(a, 39)
 		majority := (a & b) ~ (a & c) ~ (b & c)
-		temp2 := sum0 + majority
+		temp2    := sum0 + majority
 
 		h = g
 		g = f
@@ -112,10 +115,10 @@ sha512_compress :: proc "contextless" (chain: ^[8]u64, block: []u8) {
 
 // sha512_init initializes a fresh SHA-512 state.
 sha512_init :: proc "contextless" (state: ^Sha512_State) {
-	state.chain = SHA512_INITIAL_VALUE
-	state.block = {}
+	state.chain      = SHA512_INITIAL_VALUE
+	state.block      = {}
 	state.block_used = 0
-	state.total_low = 0
+	state.total_low  = 0
 	state.total_high = 0
 }
 
@@ -129,8 +132,8 @@ sha512_update :: proc "contextless" (state: ^Sha512_State, input: []u8) {
 	if len(input) == 0 {
 		return
 	}
-	add_len := u64(len(input))
-	prev_low := state.total_low
+	add_len         := u64(len(input))
+	prev_low        := state.total_low
 	state.total_low += add_len
 	if state.total_low < prev_low {
 		state.total_high += 1
@@ -162,29 +165,32 @@ sha512_update :: proc "contextless" (state: ^Sha512_State, input: []u8) {
 // sha512_final finalizes state, returns the 64-byte digest, and erases state.
 sha512_final :: proc "contextless" (state: ^Sha512_State) -> (digest: [SHA512_DIGEST_SIZE]u8) {
 	bits_high := (state.total_high << 3) | (state.total_low >> 61)
-	bits_low := state.total_low << 3
+	bits_low  := state.total_low << 3
 
 	state.block[state.block_used] = 0x80
 	state.block_used += 1
 
 	if state.block_used > SHA512_BLOCK_SIZE - 16 {
-		for index in state.block_used ..< SHA512_BLOCK_SIZE {
+		for index in state.block_used..<SHA512_BLOCK_SIZE {
 			state.block[index] = 0
 		}
+
 		sha512_compress(&state.chain, state.block[:])
 		state.block_used = 0
 	}
 
-	for index in state.block_used ..< SHA512_BLOCK_SIZE - 16 {
+	for index in state.block_used..<SHA512_BLOCK_SIZE - 16 {
 		state.block[index] = 0
 	}
+
 	byte_order.write_u64_big_endian(state.block[:], SHA512_BLOCK_SIZE - 16, bits_high)
 	byte_order.write_u64_big_endian(state.block[:], SHA512_BLOCK_SIZE - 8, bits_low)
 	sha512_compress(&state.chain, state.block[:])
 
-	for index in 0 ..< 8 {
+	for index in 0..<8 {
 		byte_order.write_u64_big_endian(digest[:], index * 8, state.chain[index])
 	}
+
 	sha512_clear(state)
 	return digest
 }

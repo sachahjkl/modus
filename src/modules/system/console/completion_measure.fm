@@ -46,14 +46,16 @@ measure_line: string
 measure_line_write :: proc "contextless" () {
 	PIECE :: "monitor.count(\"ab\") + 12 * x - "
 	count := copy(measure_line_bytes[:], PROMPT)
+
 	for count < len(measure_line_bytes) {
 		count += copy(measure_line_bytes[count:], PIECE)
 	}
+
 	measure_line = string(measure_line_bytes[:count])
 }
 
 measure_completion :: proc "contextless" (arguments: []Value) -> Value {
-	columns := [6]Column{text_column("names_of", 32), integer_column("names"), time_column("collect", .Nanoseconds), time_column("rank", .Nanoseconds), time_column("rows", .Nanoseconds), time_column("colors", .Nanoseconds)}
+	columns := [6]Column {text_column("names_of", 32), integer_column("names"), time_column("collect", .Nanoseconds), time_column("rank", .Nanoseconds), time_column("rows", .Nanoseconds), time_column("colors", .Nanoseconds)}
 	table := made_table("Completion_Measure", columns[:]) or {
 		return fail("measure_completion: the line has no room for the description")
 	}
@@ -78,11 +80,13 @@ collect_console_names :: proc "contextless" (table: ^Candidate_Table) {
 // that make each name its own, then "x" up to "cnt" at the end, and one
 // "x" after it.
 worst_names_write :: proc "contextless" () {
-	for number in 0 ..< CANDIDATE_CAPACITY {
+	for number in 0..<CANDIDATE_CAPACITY {
 		name := worst_name_bytes[number * WORST_NAME_SIZE:][:WORST_NAME_SIZE]
+
 		for &b in name {
 			b = 'x'
 		}
+
 		name[0] = 'm'
 		name[1] = u8('0' + number / 100 % 10)
 		name[2] = u8('0' + number / 10 % 10)
@@ -95,7 +99,8 @@ worst_names_write :: proc "contextless" () {
 
 collect_worst_names :: proc "contextless" (table: ^Candidate_Table) {
 	table.count, table.dropped = 0, 0
-	for number in 0 ..< CANDIDATE_CAPACITY {
+
+	for number in 0..<CANDIDATE_CAPACITY {
 		candidate_add(table, string(worst_name_bytes[number * WORST_NAME_SIZE:][:WORST_NAME_SIZE]), .Module, number)
 	}
 }
@@ -104,28 +109,32 @@ collect_worst_names :: proc "contextless" (table: ^Candidate_Table) {
 // batches, and the count of names that the collect gave.
 completion_measure :: proc "contextless" (collect: proc "contextless" (table: ^Candidate_Table)) -> (least: Key_Time, name_count: int) {
 	least = {max(u64), max(u64), max(u64), max(u64)}
-	for _ in 0 ..< COMPLETION_MEASURE_BATCHES {
+
+	for _ in 0..<COMPLETION_MEASURE_BATCHES {
 		batch: Key_Time
-		for _ in 0 ..< COMPLETION_MEASURE_KEYS {
+
+		for _ in 0..<COMPLETION_MEASURE_KEYS {
 			started := system.nanoseconds()
 			collect(&measure_names)
 			collected := system.nanoseconds()
-			kept, _ := line_editor.rank_candidates(COMPLETION_MEASURE_QUERY, measure_names.items[:measure_names.count], measure_ranked[:])
-			ranked := system.nanoseconds()
+			kept, _   := line_editor.rank_candidates(COMPLETION_MEASURE_QUERY, measure_names.items[:measure_names.count], measure_ranked[:])
+			ranked    := system.nanoseconds()
 			rows_write(kept)
 			written := system.nanoseconds()
 			colors_write(kept)
-			colored := system.nanoseconds()
+			colored       := system.nanoseconds()
 			batch.collect += collected - started
-			batch.rank += ranked - collected
-			batch.rows += written - ranked
-			batch.colors += colored - written
+			batch.rank    += ranked - collected
+			batch.rows    += written - ranked
+			batch.colors  += colored - written
 		}
+
 		least.collect = min(least.collect, batch.collect / COMPLETION_MEASURE_KEYS)
-		least.rank = min(least.rank, batch.rank / COMPLETION_MEASURE_KEYS)
-		least.rows = min(least.rows, batch.rows / COMPLETION_MEASURE_KEYS)
-		least.colors = min(least.colors, batch.colors / COMPLETION_MEASURE_KEYS)
+		least.rank    = min(least.rank, batch.rank / COMPLETION_MEASURE_KEYS)
+		least.rows    = min(least.rows, batch.rows / COMPLETION_MEASURE_KEYS)
+		least.colors  = min(least.colors, batch.colors / COMPLETION_MEASURE_KEYS)
 	}
+
 	return least, measure_names.count
 }
 
@@ -134,6 +143,7 @@ completion_measure :: proc "contextless" (collect: proc "contextless" (table: ^C
 // The bytes go to a buffer of the measure, not to the terminal.
 rows_write :: proc "contextless" (kept: int) {
 	row: [terminal.RUN_LIMIT]u8
+
 	for item in measure_ranked[:min(kept, terminal.LIST_ROWS)] {
 		candidate := measure_names.items[item.candidate]
 		writer := system.Writer {
@@ -150,6 +160,7 @@ rows_write :: proc "contextless" (kept: int) {
 colors_write :: proc "contextless" (kept: int) {
 	runs: [code_runs.EDIT_CODE_RUN_LIMIT]code_runs.Code_Run
 	_ = edit_runs(measure_line, len(measure_line), runs[:])
+
 	for item in measure_ranked[:min(kept, terminal.LIST_ROWS)] {
 		buffer: [terminal.RUN_LIMIT]u8
 		_, _, _ = candidate_row_runs(&buffer, measure_names.items[item.candidate], runs[:])
@@ -159,7 +170,7 @@ colors_write :: proc "contextless" (kept: int) {
 // completion_measure_log writes one line of the measure on the log, in
 // microseconds with one decimal: the machine tests read the measure there.
 completion_measure_log :: proc "contextless" (what: string, least: Key_Time, name_count: int) {
-	system.log_fact(.Info, Completion_Key_Measured{collect = value_kinds.Nanoseconds_As_Microseconds(least.collect), rank = value_kinds.Nanoseconds_As_Microseconds(least.rank), rows_time = value_kinds.Nanoseconds_As_Microseconds(least.rows), colors = value_kinds.Nanoseconds_As_Microseconds(least.colors), names = u64(name_count), batches = u64(COMPLETION_MEASURE_BATCHES), keys = u64(COMPLETION_MEASURE_KEYS), name_set = value_kinds.text_field(what, NAME_SET_FIELD_BYTES)})
+	system.log_fact(.Info, Completion_Key_Measured {collect = value_kinds.Nanoseconds_As_Microseconds(least.collect), rank = value_kinds.Nanoseconds_As_Microseconds(least.rank), rows_time = value_kinds.Nanoseconds_As_Microseconds(least.rows), colors = value_kinds.Nanoseconds_As_Microseconds(least.colors), names = u64(name_count), batches = u64(COMPLETION_MEASURE_BATCHES), keys = u64(COMPLETION_MEASURE_KEYS), name_set = value_kinds.text_field(what, NAME_SET_FIELD_BYTES)})
 }
 
 // completion_measure_row adds the measure as one row of the result, in

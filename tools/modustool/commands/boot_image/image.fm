@@ -16,24 +16,23 @@ Boot_Image_File :: encoding.File
 boot_image_encode :: proc(arena: ^memory.Arena, files: []Boot_Image_File, module_count: int) -> (image: []u8, ok: bool) {
 	if arena == nil do return nil, false
 	size := encoding.image_size(files, module_count) or { return nil, false }
-	buf := memory.arena_allocate_bytes(arena, size, 16) or { return nil, false }
+	buf  := memory.arena_allocate_bytes(arena, size, 16) or { return nil, false }
 	if !encoding.encode_image(buf, files, module_count) do return nil, false
 	return buf, true
 }
 
 system_description_encode :: proc(
-	arena:        ^memory.Arena,
+	arena: ^memory.Arena,
 	kernel_bytes: []u8,
-	files:        []Boot_Image_File,
+	files: []Boot_Image_File,
 	module_count: int,
 ) -> (desc: []u8, ok: bool) {
 	if arena == nil do return nil, false
 	size := encoding.description_size(files, module_count) or { return nil, false }
-	buf := memory.arena_allocate_bytes(arena, size, 8) or { return nil, false }
+	buf  := memory.arena_allocate_bytes(arena, size, 8) or { return nil, false }
 	if !encoding.encode_description(buf, kernel_bytes, files, module_count) do return nil, false
 	return buf, true
 }
-
 
 Assembly :: struct {
 	image:       []u8,
@@ -42,7 +41,7 @@ Assembly :: struct {
 
 assemble :: proc(arena: ^memory.Arena, kernel: []u8, modules: []Boot_Image_File) -> (Assembly, bool) {
 	image := boot_image_encode(arena, modules, len(modules)) or { return {}, false }
-	desc := system_description_encode(arena, kernel, modules, len(modules)) or { return {}, false }
+	desc  := system_description_encode(arena, kernel, modules, len(modules)) or { return {}, false }
 	return {image, desc}, true
 }
 
@@ -50,24 +49,28 @@ sign_assembly :: proc(arena: ^memory.Arena, kernel: []u8, selected: []Boot_Image
 	if arena == nil || len(selected) == 0 || selected[0].name != "root" do return nil, false
 	// A self-consistent description and image can still name a different build.
 	expected := system_description_encode(arena, kernel, selected, len(selected)) or { return nil, false }
-	if transmute(string)expected != transmute(string)assembly.description do return nil, false
+	if transmute(string) expected != transmute(string) assembly.description do return nil, false
 	entries, resources, valid := info.image_tables(assembly.image)
 	if !valid || len(resources) != 0 || len(entries) != len(selected) do return nil, false
-	list := description.entries(expected) or { return nil, false }
-	files := memory.arena_allocate_slice(arena, Boot_Image_File, len(entries)+2) or { return nil, false }
-	cursor := BOOT_IMAGE_HEADER_SIZE + len(entries)*BOOT_IMAGE_ENTRY_SIZE
+	list   := description.entries(expected) or { return nil, false }
+	files  := memory.arena_allocate_slice(arena, Boot_Image_File, len(entries) + 2) or { return nil, false }
+	cursor := BOOT_IMAGE_HEADER_SIZE + len(entries) * BOOT_IMAGE_ENTRY_SIZE
+
 	for &entry, index in entries {
-		item := &list[index+1]
+		item := &list[index + 1]
 		if entry.name != item.name || entry.hash != item.hash || entry.size != item.size do return nil, false
-		data := info.image_entry_bytes(assembly.image, &entry) or { return nil, false }
+		data   := info.image_entry_bytes(assembly.image, &entry) or { return nil, false }
 		offset := (cursor + encoding.PAGE_SIZE - 1) & ~(encoding.PAGE_SIZE - 1)
-		if int(entry.offset) != offset || transmute(string)data != transmute(string)selected[index].data do return nil, false
+		if int(entry.offset) != offset || transmute(string) data != transmute(string) selected[index].data do return nil, false
+
 		for byte in assembly.image[cursor:offset] {
 			if byte != 0 do return nil, false
 		}
+
 		files[index] = {selected[index].name, data}
-		cursor = offset + len(data)
+		cursor       = offset + len(data)
 	}
+
 	if cursor != len(assembly.image) do return nil, false
 	proof: Proof
 	key := seed
@@ -77,21 +80,21 @@ sign_assembly :: proc(arena: ^memory.Arena, kernel: []u8, selected: []Boot_Image
 // Builds a complete Ed25519-signed Modus boot image (`BOTIMAGE` v2) ending with
 // `system_description` and `system_description_signature`.
 Proof :: struct {
-	key: ed25519.Public_Key,
+	key:       ed25519.Public_Key,
 	signature: ed25519.Signature,
 }
 
 encode :: proc(
-	arena:           ^memory.Arena,
-	kernel_bytes:    []u8,
-	modules:         []Boot_Image_File,
+	arena: ^memory.Arena,
+	kernel_bytes: []u8,
+	modules: []Boot_Image_File,
 	extra_resources: []Boot_Image_File,
-	proof:           ^Proof,
-	seed:            ^ed25519.Seed = nil,
+	proof: ^Proof,
+	seed: ^ed25519.Seed = nil,
 ) -> (image: []u8, ok: bool) {
 	if arena == nil || proof == nil do return nil, false
 	count := len(modules) + len(extra_resources)
-	files := memory.arena_allocate_slice(arena, Boot_Image_File, count+2) or { return nil, false }
+	files := memory.arena_allocate_slice(arena, Boot_Image_File, count + 2) or { return nil, false }
 	copy(files, modules)
 	copy(files[len(modules):], extra_resources)
 	desc := system_description_encode(arena, kernel_bytes, files[:count], len(modules)) or { return nil, false }
@@ -102,9 +105,8 @@ encode :: proc(
 seal :: proc(arena: ^memory.Arena, files: []Boot_Image_File, module_count: int, desc: []u8, proof: ^Proof, seed: ^ed25519.Seed) -> ([]u8, bool) {
 	signed_msg := description.signed_message(desc)
 
-
 	if seed != nil {
-		proof^ = Proof{key = ed25519.public_key(seed^), signature = ed25519.sign(seed^, signed_msg[:])}
+		proof^ = Proof {key = ed25519.public_key(seed^), signature = ed25519.sign(seed^, signed_msg[:])}
 	}
 	sig := proof.signature
 	if !ed25519.verify(proof.key, signed_msg[:], sig) {
@@ -112,11 +114,12 @@ seal :: proc(arena: ^memory.Arena, files: []Boot_Image_File, module_count: int, 
 	}
 
 	sig_slice := memory.arena_allocate_bytes(arena, 64, 1) or { return nil, false }
-	for i in 0 ..< 64 {
+
+	for i in 0..<64 {
 		sig_slice[i] = sig[i]
 	}
 
-	files[len(files)-2] = {description.RESOURCE_DESCRIPTION, desc}
-	files[len(files)-1] = {description.RESOURCE_SIGNATURE, sig_slice}
+	files[len(files) - 2] = {description.RESOURCE_DESCRIPTION, desc}
+	files[len(files) - 1] = {description.RESOURCE_SIGNATURE, sig_slice}
 	return boot_image_encode(arena, files, module_count)
 }

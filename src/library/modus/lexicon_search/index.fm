@@ -5,13 +5,13 @@ pr :: #import "modus:contract/plans_recipes"
 
 Search_Output :: struct {
 	path, name: string,
-	fields: pr.Search_Fields,
-	owner: ^pr.Search_Fields,
+	fields:     pr.Search_Fields,
+	owner:      ^pr.Search_Fields,
 }
 
 Search_Index :: struct {
-	outputs: []Search_Output,
-	owners: []pr.Search_Fields,
+	outputs:        []Search_Output,
+	owners:         []pr.Search_Fields,
 	paths, scratch: []u8,
 	count, owner_count, used: int,
 }
@@ -40,7 +40,8 @@ search_lexicon :: proc "contextless" (index: ^Search_Index, reader: ^declaration
 	owner^ = {}
 	index.owner_count += 1
 	fields := declaration_eval.output_read_u32(reader) or { return .Bad_Evaluation }
-	for _ in 0 ..< fields {
+
+	for _ in 0..<fields {
 		name := declaration_eval.output_read_string(reader) or { return .Bad_Evaluation }
 		if name == "outputs" {
 			kind := declaration_eval.output_read_tag(reader) or { return .Bad_Evaluation }
@@ -51,15 +52,17 @@ search_lexicon :: proc "contextless" (index: ^Search_Index, reader: ^declaration
 		handled := pr.lexicon_metadata_field_read(name, reader, nil, nil, owner) or_return
 		if !handled && declaration_eval.output_skip_value(reader, 0) != .None do return .Bad_Evaluation
 	}
+
 	return .None
 }
 
 @(private = "file")
 search_record :: proc "contextless" (index: ^Search_Index, reader: ^declaration_eval.Output_Reader, owner: ^pr.Search_Fields, prefix: int) -> pr.Lexicon_Refusal {
 	fields := declaration_eval.output_read_u32(reader) or { return .Bad_Evaluation }
-	for _ in 0 ..< fields {
+
+	for _ in 0..<fields {
 		name := declaration_eval.output_read_string(reader) or { return .Bad_Evaluation }
-		end := prefix
+		end  := prefix
 		if prefix > 0 {
 			if end >= len(index.scratch) do return .Buffer_Too_Small
 			index.scratch[end] = '.'
@@ -70,13 +73,14 @@ search_record :: proc "contextless" (index: ^Search_Index, reader: ^declaration_
 		end += len(name)
 		search_value(index, reader, owner, end, name) or_return
 	}
+
 	return .None
 }
 
 @(private = "file")
 search_value :: proc "contextless" (index: ^Search_Index, reader: ^declaration_eval.Output_Reader, owner: ^pr.Search_Fields, end: int, name: string) -> pr.Lexicon_Refusal {
 	start := reader.offset
-	tag := declaration_eval.output_read_tag(reader) or { return .Bad_Evaluation }
+	tag   := declaration_eval.output_read_tag(reader) or { return .Bad_Evaluation }
 	if tag == .Record do return search_record(index, reader, owner, end)
 	if tag == .Lexicon do return search_lexicon(index, reader, end)
 	if tag != .Described {
@@ -87,9 +91,9 @@ search_value :: proc "contextless" (index: ^Search_Index, reader: ^declaration_e
 	if index.count >= len(index.outputs) || end > len(index.paths) - index.used do return .Buffer_Too_Small
 	path := index.paths[index.used:index.used + end]
 	copy(path, index.scratch[:end])
-	index.used += end
-	item := &index.outputs[index.count]
-	item^ = {name = name, path = string(path), owner = owner}
+	index.used  += end
+	item        := &index.outputs[index.count]
+	item^        = {name = name, path = string(path), owner = owner}
 	index.count += 1
 	search_value(index, reader, owner, end, name) or_return
 	_ = pr.output_description_record_read(reader, name, nil, nil, nil, nil, nil, &item.fields) or_return

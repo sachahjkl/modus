@@ -40,21 +40,23 @@ digit :: proc "contextless" (character: u8) -> bool {
 
 @(private)
 all_letters :: proc "contextless" (subtag: string) -> bool {
-	for index in 0 ..< len(subtag) {
+	for index in 0..<len(subtag) {
 		if !letter(subtag[index]) {
 			return false
 		}
 	}
+
 	return true
 }
 
 @(private)
 all_digits :: proc "contextless" (subtag: string) -> bool {
-	for index in 0 ..< len(subtag) {
+	for index in 0..<len(subtag) {
 		if !digit(subtag[index]) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -88,22 +90,27 @@ problem :: proc "contextless" (tag: string) -> Tag_Problem {
 	case len(tag) > TAG_CAPACITY:
 		return .Too_Long
 	}
-	for index in 0 ..< len(tag) {
+
+	for index in 0..<len(tag) {
 		character := tag[index]
 		if !letter(character) && !digit(character) && character != '-' {
 			return .Not_Ascii
 		}
 	}
-	part := Part.Language
+
+	part     := Part.Language
 	extended := 0 // The extended languages so far.
 	after_singleton := false // The subtag before was a singleton: this one is the first of its extension or its private use.
 	first := true
 	start := 0
+
 	for start <= len(tag) {
 		end := start
+
 		for end < len(tag) && tag[end] != '-' {
 			end += 1
 		}
+
 		subtag := tag[start:end]
 		if len(subtag) == 0 {
 			return .Empty_Subtag
@@ -149,7 +156,7 @@ problem :: proc "contextless" (tag: string) -> Tag_Problem {
 				return .Malformed
 			}
 		case part <= .Language && extended < 3 && len(subtag) == 3 && all_letters(subtag):
-			part = .Extended_Language
+			part      = .Extended_Language
 			extended += 1
 		case part == .Extended_Language && extended < 3 && len(subtag) == 3 && all_letters(subtag):
 			extended += 1
@@ -167,6 +174,7 @@ problem :: proc "contextless" (tag: string) -> Tag_Problem {
 			break
 		}
 	}
+
 	// A singleton with no subtag after it: `en-x`, `x`, `en-a`.
 	if after_singleton {
 		return .Malformed
@@ -184,27 +192,31 @@ canonical :: proc "contextless" (tag: string, buffer: []u8) -> (form: string, ok
 		return "", false
 	}
 	lower :: proc "contextless" (character: u8) -> u8 {
-		return character >= 'A' && character <= 'Z' ? character + ('a' - 'A') : character
+		return character >= 'A' && character <= 'Z' ?character + ('a' - 'A'): character
 	}
+
 	upper :: proc "contextless" (character: u8) -> u8 {
-		return character >= 'a' && character <= 'z' ? character - ('a' - 'A') : character
+		return character >= 'a' && character <= 'z' ?character - ('a' - 'A'): character
 	}
 	after_singleton := false
 	start := 0
+
 	for index := 0; index <= len(tag); index += 1 {
 		if index < len(tag) && tag[index] != '-' {
 			continue
 		}
 		subtag := tag[start:index]
-		for place in start ..< index {
+
+		for place in start..<index {
 			buffer[place] = lower(tag[place])
 		}
+
 		switch {
 		case start == 0 || after_singleton:
 		case len(subtag) == 1:
 			after_singleton = true
 		case len(subtag) == 2:
-			buffer[start] = upper(tag[start])
+			buffer[start]     = upper(tag[start])
 			buffer[start + 1] = upper(tag[start + 1])
 		case len(subtag) == 4 && all_letters(subtag):
 			buffer[start] = upper(tag[start])
@@ -217,6 +229,7 @@ canonical :: proc "contextless" (tag: string, buffer: []u8) -> (form: string, ok
 		}
 		start = index + 1
 	}
+
 	return string(buffer[:len(tag)]), true
 }
 
@@ -242,7 +255,8 @@ equal :: proc "contextless" (a, b: string) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for index in 0 ..< len(a) {
+
+	for index in 0..<len(a) {
 		x, y := a[index], b[index]
 		if x >= 'A' && x <= 'Z' {
 			x += 'a' - 'A'
@@ -254,6 +268,7 @@ equal :: proc "contextless" (a, b: string) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -265,9 +280,11 @@ equal :: proc "contextless" (a, b: string) -> bool {
 // the Lookup tries the next tag of its list.
 lookup_shorter :: proc "contextless" (tag: string) -> (shorter: string, ok: bool) {
 	end := len(tag)
+
 	for end > 0 && tag[end - 1] != '-' {
 		end -= 1
 	}
+
 	if end == 0 {
 		return "", false
 	}

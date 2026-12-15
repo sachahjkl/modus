@@ -8,12 +8,12 @@ encoding :: #import "std:encoding/base"
 // line: Form_Sent also ends with the address, but does not prove a load.
 browser_page :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, start: int, timeout_ms: i64, kind, address: string, submitted := false) -> bool {
 	allocator := memory.arena_allocator(arena)
-	encoded := encoding.hex_encode(transmute([]u8)address, false, allocator) or { return false }
-	suffix := fmt_arena(arena, "{}\r", encoded) or { return false }
-	end := qemu_session_wait_for(arena, sess, suffix, start, timeout_ms, max(int)) or { return false }
-	log := strings.to_string(&sess.com1_log)[start:end]
-	line := log[last_index_string(log, "\n") + 1:]
-	label := encoding.hex_encode(transmute([]u8)kind, false, allocator) or { return false }
+	encoded   := encoding.hex_encode(transmute([]u8) address, false, allocator) or { return false }
+	suffix    := fmt_arena(arena, "{}\r", encoded) or { return false }
+	end       := qemu_session_wait_for(arena, sess, suffix, start, timeout_ms, max(int)) or { return false }
+	log       := strings.to_string(&sess.com1_log)[start:end]
+	line      := log[last_index_string(log, "\n") + 1:]
+	label     := encoding.hex_encode(transmute([]u8) kind, false, allocator) or { return false }
 	if !strings.contains(line, "[browser] #") || !strings.contains(line, label) {
 		sess.failure_reason = "the browser did not report the expected page kind"
 		return false
@@ -41,10 +41,10 @@ browser_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64
 	if !browser_page(arena, sess, start, timeout_ms, built_in, "modus://welcome") do return false
 	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:087d70 62726f77736572", start, timeout_ms) or { return false }
 
-	for page in ([2][3]string{
-		{"offline.test", "no network in this window", "https://offline.test"},
-		{"forms", built_in, "modus://forms"},
-	}) {
+	for page in ([2][3]string {
+			{"offline.test", "no network in this window", "https://offline.test"},
+			{"forms", built_in, "modus://forms"},
+		}) {
 		start = len(strings.to_string(&sess.com1_log))
 		if !qmp_send_key_combo(arena, sess, "ctrl", "a") || !qmp_type_ascii_line(arena, sess, page[0]) do return false
 		if !browser_page(arena, sess, start, timeout_ms, page[1], page[2]) do return false
@@ -58,19 +58,23 @@ browser_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64
 		text, kind, address: string,
 		submitted: bool,
 	}
-	for step in ([5]Step{
-		{-4, "red fox", answer, result, true},
-		{-3, "", built_in, "modus://forms", false},
-		{1, "", answer, result, false},
-		{-1, "", built_in, "modus://forms", false},
-		{-1, "", answer, result, true},
-	}) {
+
+	for step in ([5]Step {
+			{-4, "red fox", answer, result, true},
+			{-3, "", built_in, "modus://forms", false},
+			{1, "", answer, result, false},
+			{-1, "", built_in, "modus://forms", false},
+			{-1, "", answer, result, true},
+		}) {
 		start = len(strings.to_string(&sess.com1_log))
-		for _ in 0 ..< abs(step.tabs) {
+
+		for _ in 0..<abs(step.tabs) {
 			if !qmp_send_key_combo(arena, sess, "shift" if step.tabs < 0 else "", "tab") do return false
 		}
+
 		if !qmp_type_ascii_line(arena, sess, step.text) || !browser_page(arena, sess, start, timeout_ms, step.kind, step.address, step.submitted) do return false
 	}
+
 	start = len(strings.to_string(&sess.com1_log))
 	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
 	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", start, timeout_ms) or { return false }

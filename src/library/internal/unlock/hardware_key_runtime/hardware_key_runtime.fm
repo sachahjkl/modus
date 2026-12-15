@@ -16,7 +16,7 @@ UNLOCK_SCOPE :: "modus.unlock"
 
 // Closed set of refusals for enrollment and challenge lifecycle operations.
 Enrollment_Refusal :: enum u8 {
-	None             = 0,
+	None = 0,
 	Null_Registry    = 1,
 	Bad_Protocol     = 2,
 	Zero_Public_Key  = 3,
@@ -29,10 +29,10 @@ Enrollment_Refusal :: enum u8 {
 
 // One enrolled hardware security token bound to a principal.
 Enrolled_Token :: struct {
-	active:          bool,
-	principal:       u64,
-	protocol:        hardware_keys.Hardware_Key_Protocol,
-	public_key:      [hardware_keys.HARDWARE_KEY_PUBLIC_KEY_SIZE]u8,
+	active:     bool,
+	principal:  u64,
+	protocol:   hardware_keys.Hardware_Key_Protocol,
+	public_key: [hardware_keys.HARDWARE_KEY_PUBLIC_KEY_SIZE]u8,
 	last_sign_count: u32,
 	has_challenge:   bool,
 	pending_nonce:   [hardware_keys.HARDWARE_KEY_CHALLENGE_SIZE]u8,
@@ -47,9 +47,11 @@ Registry :: struct {
 @(private = "file")
 is_all_zero :: proc "contextless" (bytes: []u8) -> bool {
 	acc: u8
+
 	for b in bytes {
 		acc |= b
 	}
+
 	return acc == 0
 }
 
@@ -60,6 +62,7 @@ find_token :: proc "contextless" (reg: ^Registry, principal: u64) -> ^Enrolled_T
 			return &tok
 		}
 	}
+
 	return nil
 }
 
@@ -85,6 +88,7 @@ enroll :: proc "contextless" (
 	if find_token(reg, principal) != nil {
 		return .Already_Enrolled
 	}
+
 	for &tok in reg.tokens {
 		if !tok.active {
 			tok = {
@@ -97,6 +101,7 @@ enroll :: proc "contextless" (
 			return .None
 		}
 	}
+
 	return .Table_Full
 }
 
@@ -120,11 +125,11 @@ challenge_issue :: proc "contextless" (
 	}
 	tok.pending_nonce = nonce
 	tok.has_challenge = true
-	return hardware_keys.Hardware_Key_Challenge{
-		protocol                  = tok.protocol,
-		purpose                   = .Unlock,
-		challenge                 = nonce,
-		scope                     = UNLOCK_SCOPE,
+	return hardware_keys.Hardware_Key_Challenge {
+		protocol  = tok.protocol,
+		purpose   = .Unlock,
+		challenge = nonce,
+		scope     = UNLOCK_SCOPE,
 		require_user_presence     = true,
 		require_user_verification = true,
 	}, .None
@@ -151,11 +156,11 @@ verify_unlock_assertion :: proc "contextless" (
 	if !tok.has_challenge {
 		return .No_Pending_Challenge, .None
 	}
-	challenge := hardware_keys.Hardware_Key_Challenge{
-		protocol                  = tok.protocol,
-		purpose                   = .Unlock,
-		challenge                 = tok.pending_nonce,
-		scope                     = UNLOCK_SCOPE,
+	challenge := hardware_keys.Hardware_Key_Challenge {
+		protocol  = tok.protocol,
+		purpose   = .Unlock,
+		challenge = tok.pending_nonce,
+		scope     = UNLOCK_SCOPE,
 		require_user_presence     = true,
 		require_user_verification = true,
 	}

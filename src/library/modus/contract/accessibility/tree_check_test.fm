@@ -10,7 +10,7 @@ _rt :: #import "base:runtime"
 // every byte outside the closed enum.
 @(test)
 semantic_audit_issue_border_refuses_unknown_words :: proc(t: ^testing.T) {
-	for word in 0 ..= 255 {
+	for word in 0..=255 {
 		issue, ok := semantic_audit_issue_of_word(u8(word))
 		if word <= int(max(Semantic_Audit_Issue)) {
 			testing.expect(t, ok && u8(issue) == u8(word), "valid issue refused")
@@ -37,8 +37,8 @@ semantic_tree_audit_table_refuses_unbalanced_stacks :: proc(t: ^testing.T) {
 	testing.expect_value(t, report.violations[0].record_index, i32(0))
 
 	// 2. Unclosed Element_Push at end of table.
-	b^ = {}
-	act_press := [1]Element_Detail_Record{detail_actions_record({.Press, .Focus})}
+	b^         = {}
+	act_press := [1]Element_Detail_Record {detail_actions_record({.Press, .Focus})}
 	builder_push(b, 1, .Button, states = {.Focusable}, name = "Save", details = act_press[:])
 	report = semantic_tree_audit(b.records[:b.record_count], b.bytes[:b.byte_count])
 	testing.expect(t, semantic_audit_report_has_issue(&report, .Unbalanced_Element_Stack), "unclosed push must fail")
@@ -54,12 +54,15 @@ semantic_tree_audit_table_refuses_unbalanced_stacks :: proc(t: ^testing.T) {
 
 	// 4. Nesting depth past ELEMENT_DEPTH_LIMIT.
 	b^ = {}
-	for i in 0 ..= ELEMENT_DEPTH_LIMIT {
+
+	for i in 0..=ELEMENT_DEPTH_LIMIT {
 		builder_push(b, u32(i + 1), .Group, name = "Nested")
 	}
-	for _ in 0 ..= ELEMENT_DEPTH_LIMIT {
+
+	for _ in 0..=ELEMENT_DEPTH_LIMIT {
 		builder_pop(b)
 	}
+
 	report = semantic_tree_audit(b.records[:b.record_count], b.bytes[:b.byte_count])
 	testing.expect(t, semantic_audit_report_has_issue(&report, .Unbalanced_Element_Stack), "depth past bound must fail")
 }
@@ -72,7 +75,7 @@ semantic_tree_audit_table_catches_all_semantic_violations :: proc(t: ^testing.T)
 	b := (^Test_Builder)(_rt.heap_alloc(size_of(Test_Builder)))
 	b^ = {}
 	defer _rt.heap_free(b)
-	act_press := [1]Element_Detail_Record{detail_actions_record({.Press, .Focus})}
+	act_press := [1]Element_Detail_Record {detail_actions_record({.Press, .Focus})}
 
 	// 1. Focusable element with empty name.
 	b^ = {}
@@ -145,7 +148,7 @@ semantic_query_element_locates_widgets_and_refuses_corrupt_tables :: proc(t: ^te
 	b^ = {}
 	defer _rt.heap_free(b)
 
-	act_btn := [1]Element_Detail_Record{detail_actions_record({.Press, .Focus})}
+	act_btn := [1]Element_Detail_Record {detail_actions_record({.Press, .Focus})}
 	builder_push(b, 10, .Toolbar, left = 0, top = 0, right = 400, bottom = 40, name = "Font selector")
 	builder_push(b, 11, .Button, left = 8, top = 8, right = 120, bottom = 32, states = {.Focusable}, toggle = .False, details = act_btn[:])
 	builder_text(b, "vector", 11)

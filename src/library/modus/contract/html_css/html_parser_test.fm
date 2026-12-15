@@ -27,9 +27,11 @@ parser_scratch_reset :: proc() {
 repeat_into_arena :: proc(arena: ^memory.Arena, piece: string, count: int) -> string {
 	builder := strings.builder_make(0, memory.arena_allocator(arena))
 	assert(strings.reserve(&builder, len(piece) * count) == .None)
-	for _ in 0 ..< count {
-		{ _, _werr := strings.builder_write_string(&builder, piece); assert(_werr == .None) }
+
+	for _ in 0..<count {
+		{_, _werr := strings.builder_write_string(&builder, piece); assert(_werr == .None)}
 	}
+
 	return strings.to_string(&builder)
 }
 
@@ -46,7 +48,7 @@ test_origin :: proc() -> Document_Origin {
 
 @(private = "file")
 parse_text :: proc(tree: ^Dom_Tree, text: string) {
-	parse_html(tree, test_origin(), transmute([]u8)text)
+	parse_html(tree, test_origin(), transmute([]u8) text)
 }
 
 // expect_tree_well_formed checks the invariants that the layout and the
@@ -56,8 +58,9 @@ expect_tree_well_formed :: proc(t: ^testing.T, tree: ^Dom_Tree, location := #cal
 	testing.expect(t, count >= 1 && count <= len(tree.nodes), "node count out of bounds", loc = location)
 	testing.expect(t, tree.nodes[0].kind == .Document, "the first node is the document", loc = location)
 	children_seen := 0
-	deepest: u32 = 0
-	for index in 0 ..< count {
+	deepest: u32   = 0
+
+	for index in 0..<count {
 		node := &tree.nodes[index]
 		if node.depth > deepest {
 			deepest = node.depth
@@ -73,7 +76,8 @@ expect_tree_well_formed :: proc(t: ^testing.T, tree: ^Dom_Tree, location := #cal
 			}
 		}
 		previous := NO_NODE
-		child := node.first_child
+		child    := node.first_child
+
 		for child != NO_NODE && children_seen <= count {
 			testing.expect(t, int(child) > index && int(child) < count, "child out of preorder range", loc = location)
 			if int(child) >= count {
@@ -81,14 +85,16 @@ expect_tree_well_formed :: proc(t: ^testing.T, tree: ^Dom_Tree, location := #cal
 			}
 			testing.expect(t, tree.nodes[child].parent == u32(index), "child names another parent", loc = location)
 			children_seen += 1
-			previous = child
+			previous       = child
 			child = tree.nodes[child].next_sibling
 		}
+
 		testing.expect(t, node.last_child == previous, "last_child mismatch", loc = location)
 		if node.kind == .Element && is_void_tag(node.tag) {
 			testing.expect(t, node.first_child == NO_NODE, "void node has a child", loc = location)
 		}
 	}
+
 	testing.expect_value(t, children_seen, count - 1, loc = location)
 	testing.expect_value(t, deepest, tree.max_depth_reached, loc = location)
 	testing.expect(t, tree.max_depth_reached <= MAX_DOM_DEPTH, "depth past the bound", loc = location)
@@ -97,22 +103,25 @@ expect_tree_well_formed :: proc(t: ^testing.T, tree: ^Dom_Tree, location := #cal
 // first_element gives the first element of a tag, in preorder.
 @(private = "file")
 first_element :: proc(tree: ^Dom_Tree, tag: Html_Tag, after: int = 0) -> u32 {
-	for index in after ..< int(tree.node_count) {
+	for index in after..<int(tree.node_count) {
 		if tree.nodes[index].kind == .Element && tree.nodes[index].tag == tag {
 			return u32(index)
 		}
 	}
+
 	return NO_NODE
 }
 
 @(private = "file")
 count_elements :: proc(tree: ^Dom_Tree, tag: Html_Tag) -> int {
 	count := 0
-	for index in 0 ..< int(tree.node_count) {
+
+	for index in 0..<int(tree.node_count) {
 		if tree.nodes[index].kind == .Element && tree.nodes[index].tag == tag {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -123,7 +132,8 @@ child_tags :: proc(tree: ^Dom_Tree, node: u32) -> string {
 		parser_scratch_reset()
 	}
 	builder := strings.builder_make(0, memory.arena_allocator(&parser_scratch_arena))
-	child := tree.nodes[node].first_child
+	child   := tree.nodes[node].first_child
+
 	for child != NO_NODE {
 		if builder.length > 0 {
 			assert(strings.builder_write_byte(&builder, ' ') == .None)
@@ -131,18 +141,19 @@ child_tags :: proc(tree: ^Dom_Tree, node: u32) -> string {
 		switch tree.nodes[child].kind {
 		case .Element:
 			name := TAG_DESCRIPTIONS[tree.nodes[child].tag].name
-			{ _, _werr := strings.builder_write_string(&builder, name != "" ? name : "?"); assert(_werr == .None) }
+			{_, _werr := strings.builder_write_string(&builder, name != "" ?name: "?"); assert(_werr == .None)}
 		case .Text:
 			assert(strings.builder_write_byte(&builder, '#') == .None)
 		case .Comment:
-			{ _, _werr := strings.builder_write_string(&builder, "!"); assert(_werr == .None) }
+			{_, _werr := strings.builder_write_string(&builder, "!"); assert(_werr == .None)}
 		case .Doctype:
-			{ _, _werr := strings.builder_write_string(&builder, "doctype"); assert(_werr == .None) }
+			{_, _werr := strings.builder_write_string(&builder, "doctype"); assert(_werr == .None)}
 		case .Document:
-			{ _, _werr := strings.builder_write_string(&builder, "document"); assert(_werr == .None) }
+			{_, _werr := strings.builder_write_string(&builder, "document"); assert(_werr == .None)}
 		}
 		child = tree.nodes[child].next_sibling
 	}
+
 	return strings.to_string(&builder)
 }
 
@@ -152,12 +163,14 @@ first_text :: proc(tree: ^Dom_Tree, node: u32) -> string {
 		return ""
 	}
 	child := tree.nodes[node].first_child
+
 	for child != NO_NODE {
 		if tree.nodes[child].kind == .Text {
 			return string(dom_node_text(tree, child))
 		}
 		child = tree.nodes[child].next_sibling
 	}
+
 	return ""
 }
 
@@ -237,7 +250,7 @@ adoption_agency_moves_the_furthest_block :: proc(t: ^testing.T) {
 	parse_text(tree, "<a href=x>1<div>2</a>3</div>")
 	anchors := count_elements(tree, .A)
 	testing.expect_value(t, anchors, 2)
-	second := first_element(tree, .A, int(first_element(tree, .A)) + 1)
+	second      := first_element(tree, .A, int(first_element(tree, .A)) + 1)
 	href, found := dom_node_attr(tree, second, "href")
 	testing.expect(t, found && string(href) == "x", "the copy of a keeps its href")
 	expect_tree_well_formed(t, tree)
@@ -258,13 +271,14 @@ hostile_formatting_stays_bounded :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	defer _ = os.memory_free(backing)
 	arena := memory.arena_make(backing)
-	patterns := string .[
+	patterns := string.[
 		"<b><i><u><s><em><strong><code><small>x</b>",
 		"<a><p><b><div></a>x</b>",
 		"<b><b><b><b><b><b><b><b><b><b>x<p>y</b>z",
 		"<table><b><tr><td>x</b></table>y",
 		"<i><div><i><div><i><div>t</i></i></i>",
 	]
+
 	for pattern in patterns {
 		memory.arena_clear(&arena)
 		page := repeat_into_arena(&arena, pattern, 16 * 1024 / len(pattern))
@@ -272,6 +286,7 @@ hostile_formatting_stays_bounded :: proc(t: ^testing.T) {
 		testing.expect(t, int(tree.node_count) <= len(tree.nodes), "nodes bounded")
 		expect_tree_well_formed(t, tree)
 	}
+
 	// Noah's Ark: the list keeps at most 3 alike copies, so 10 nested <b>
 	// that a block closes are opened again 3 times, not 10.
 	parse_text(tree, "<p><b><b><b><b><b><b><b><b><b><b>x</p>y")
@@ -283,8 +298,8 @@ hostile_formatting_stays_bounded :: proc(t: ^testing.T) {
 // the tree says that it is cut, and the layout and the paint stay valid.
 @(test)
 deep_nesting_2000_divs_is_bounded :: proc(t: ^testing.T) {
-	tree := test_tree_make()
-	sheet := test_sheet_make()
+	tree   := test_tree_make()
+	sheet  := test_sheet_make()
 	layout := test_layout_make()
 	defer test_tree_free(tree)
 	defer test_sheet_free(sheet)
@@ -292,15 +307,19 @@ deep_nesting_2000_divs_is_bounded :: proc(t: ^testing.T) {
 	backing, ok := os.memory_allocate(2 << 20)
 	testing.expect(t, ok)
 	defer _ = os.memory_free(backing)
-	arena := memory.arena_make(backing)
+	arena   := memory.arena_make(backing)
 	builder := strings.builder_make(0, memory.arena_allocator(&arena))
-	for _ in 0 ..< 2000 {
-		{ _, _werr := strings.builder_write_string(&builder, "<div>"); assert(_werr == .None) }
+
+	for _ in 0..<2000 {
+		{_, _werr := strings.builder_write_string(&builder, "<div>"); assert(_werr == .None)}
 	}
-	{ _, _werr := strings.builder_write_string(&builder, "leaf"); assert(_werr == .None) }
-	for _ in 0 ..< 2000 {
-		{ _, _werr := strings.builder_write_string(&builder, "</div>"); assert(_werr == .None) }
+
+	{_, _werr := strings.builder_write_string(&builder, "leaf"); assert(_werr == .None)}
+
+	for _ in 0..<2000 {
+		{_, _werr := strings.builder_write_string(&builder, "</div>"); assert(_werr == .None)}
 	}
+
 	parse_text(tree, strings.to_string(&builder))
 	testing.expect(t, tree.truncated, "a page past the depth says that it is cut")
 	testing.expect(t, tree.max_depth_reached <= MAX_DOM_DEPTH, "depth bounded")
@@ -308,17 +327,20 @@ deep_nesting_2000_divs_is_bounded :: proc(t: ^testing.T) {
 	expect_tree_well_formed(t, tree)
 	// The leaf text is still in the tree, under the deepest open div.
 	leaf_found := false
-	for index in 0 ..< int(tree.node_count) {
+
+	for index in 0..<int(tree.node_count) {
 		if tree.nodes[index].kind == .Text && string(dom_node_text(tree, u32(index))) == "leaf" {
 			leaf_found = true
 		}
 	}
+
 	testing.expect(t, leaf_found, "the text of the deepest element is kept")
 	compute_layout(tree, sheet, 800, 600, layout)
 	records, rec_ok := memory.arena_allocate_slice(&arena, draw_record.Draw_Record, 2048)
-	text, txt_ok := memory.arena_allocate_bytes(&arena, 1 << 20, 8)
+	text, txt_ok    := memory.arena_allocate_bytes(&arena, 1 << 20, 8)
 	testing.expect(t, rec_ok && txt_ok)
 	record_count, _ := emit_draw_records(tree, layout, records, text)
+
 	for record in records[:record_count] {
 		_, problem := draw_record.read(record)
 		testing.expect_value(t, problem, draw_record.Problem.None)
@@ -403,6 +425,7 @@ void_elements_hold_nothing :: proc(t: ^testing.T) {
 	tree := test_tree_make()
 	defer test_tree_free(tree)
 	parse_text(tree, "<p>a<br>b<hr>c<img src=x>d<input value=v>e<meta charset=utf-8><link rel=x><br/></br>")
+
 	for tag in (Html_Tag.[.Br, .Hr, .Img, .Input, .Meta, .Link]) {
 		node := first_element(tree, tag)
 		testing.expect(t, node != NO_NODE, "void tag missing")
@@ -410,6 +433,7 @@ void_elements_hold_nothing :: proc(t: ^testing.T) {
 			testing.expect_value(t, tree.nodes[node].first_child, NO_NODE)
 		}
 	}
+
 	// </br> is read as <br>.
 	testing.expect_value(t, count_elements(tree, .Br), 3)
 	expect_tree_well_formed(t, tree)
@@ -427,7 +451,7 @@ character_references_after_the_whatwg :: proc(t: ^testing.T) {
 	Case :: struct {
 		source, decoded: string,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"&#0;", "\xEF\xBF\xBD"},
 		{"&#x110000;", "\xEF\xBF\xBD"},
 		{"&#xD800;", "\xEF\xBF\xBD"},
@@ -451,17 +475,19 @@ character_references_after_the_whatwg :: proc(t: ^testing.T) {
 		{"&", "&"},
 		{"x\x00y", "x\xEF\xBF\xBDy"},
 	]
+
 	for item in cases {
 		memory.arena_clear(&parser_scratch_arena)
 		b := strings.builder_make(0, memory.arena_allocator(&parser_scratch_arena))
-		{ _, _werr := strings.builder_write_string(&b, "<p>"); assert(_werr == .None) }
-		{ _, _werr := strings.builder_write_string(&b, item.source); assert(_werr == .None) }
-		{ _, _werr := strings.builder_write_string(&b, "</p>"); assert(_werr == .None) }
+		{_, _werr := strings.builder_write_string(&b, "<p>"); assert(_werr == .None)}
+		{_, _werr := strings.builder_write_string(&b, item.source); assert(_werr == .None)}
+		{_, _werr := strings.builder_write_string(&b, "</p>"); assert(_werr == .None)}
 		parse_text(tree, strings.to_string(&b))
 		testing.expect(t, first_text(tree, first_element(tree, .P)) == item.decoded, "character reference decoded mismatch")
 	}
+
 	parse_text(tree, "<a href=\"?a=1&copy=2&amp;b=&lt;\" title='&copy x'>t</a>")
-	anchor := first_element(tree, .A)
+	anchor  := first_element(tree, .A)
 	href, _ := dom_node_attr(tree, anchor, "href")
 	testing.expect_value(t, string(href), "?a=1&copy=2&b=<")
 	title, _ := dom_node_attr(tree, anchor, "title")
@@ -478,7 +504,7 @@ comments_and_doctypes_malformed :: proc(t: ^testing.T) {
 	Case :: struct {
 		source, comment: string,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"<!--a-->", "a"},
 		{"<!-->", ""},
 		{"<!--->", ""},
@@ -490,19 +516,23 @@ comments_and_doctypes_malformed :: proc(t: ^testing.T) {
 		{"</ space>", " space"},
 		{"<!bogus>", "bogus"},
 	]
+
 	for item in cases {
 		parse_text(tree, item.source)
 		found := false
-		for index in 0 ..< int(tree.node_count) {
+
+		for index in 0..<int(tree.node_count) {
 			if tree.nodes[index].kind == .Comment {
 				found = true
 				testing.expect(t, string(dom_node_text(tree, u32(index))) == item.comment, "comment text mismatch")
 			}
 		}
+
 		testing.expect(t, found, "comment not found")
 		testing.expect(t, count_elements(tree, .P) == 0, "comment made a p")
 		expect_tree_well_formed(t, tree)
 	}
+
 	parse_text(tree, "<!DOCTYPE>x")
 	testing.expect_value(t, tree.nodes[1].kind, Node_Kind.Doctype)
 	testing.expect_value(t, tree.nodes[1].text_len, u32(0))
@@ -548,7 +578,7 @@ attributes_after_the_whatwg :: proc(t: ^testing.T) {
 	tree := test_tree_make()
 	defer test_tree_free(tree)
 	parse_text(tree, "<div ID=a id=b Class='x y' data-flag title=\"q'\" lang=en/>")
-	div := first_element(tree, .Div)
+	div   := first_element(tree, .Div)
 	id, _ := dom_node_attr(tree, div, "id")
 	testing.expect_value(t, string(id), "a")
 	testing.expect_value(t, tree.nodes[div].attr_count, u32(5))
@@ -556,15 +586,17 @@ attributes_after_the_whatwg :: proc(t: ^testing.T) {
 	testing.expect(t, has_flag && len(flag) == 0, "an attribute with no value")
 	lang, _ := dom_node_attr(tree, div, "lang")
 	testing.expect_value(t, string(lang), "en/")
-	testing.expect(t, dom_node_has_class(tree, div, transmute([]u8)string("y")), "class y")
+	testing.expect(t, dom_node_has_class(tree, div, transmute([]u8) string("y")), "class y")
 	// The attributes past the capacity of a tag are dropped and counted as a cut.
 	many := strings.builder_make(0, memory.arena_allocator(&parser_scratch_arena))
-	{ _, _werr := strings.builder_write_string(&many, "<p"); assert(_werr == .None) }
-	for index in 0 ..< TOKEN_ATTRIBUTE_CAPACITY + 1 {
-		{ _, _werr := strings.builder_write_string(&many, " a"); assert(_werr == .None) }
-		{ _, _werr := strings.builder_write_i64(&many, i64(index)); assert(_werr == .None) }
+	{_, _werr := strings.builder_write_string(&many, "<p"); assert(_werr == .None)}
+
+	for index in 0..<TOKEN_ATTRIBUTE_CAPACITY + 1 {
+		{_, _werr := strings.builder_write_string(&many, " a"); assert(_werr == .None)}
+		{_, _werr := strings.builder_write_i64(&many, i64(index)); assert(_werr == .None)}
 	}
-	{ _, _werr := strings.builder_write_string(&many, ">x"); assert(_werr == .None) }
+
+	{_, _werr := strings.builder_write_string(&many, ">x"); assert(_werr == .None)}
 	parse_text(tree, strings.to_string(&many))
 	testing.expect_value(t, tree.nodes[first_element(tree, .P)].attr_count, u32(TOKEN_ATTRIBUTE_CAPACITY))
 	testing.expect(t, tree.truncated, "dropped attributes mark the tree as cut")
@@ -583,7 +615,7 @@ pools_at_their_bounds :: proc(t: ^testing.T) {
 	text_pool: [TEXT]u8
 	order: [2 * NODES + 2]u32
 	tree: Dom_Tree
-	tree = {nodes = nodes[:], attrs = attrs[:], text_pool = text_pool[:], order = order[:]}
+	tree  = {nodes = nodes[:], attrs = attrs[:], text_pool = text_pool[:], order = order[:]}
 	page := repeat_into_arena(&parser_scratch_arena, "<b>x</b>", NODES)
 	parse_text(&tree, page)
 	testing.expect_value(t, int(tree.node_count), NODES)

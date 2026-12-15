@@ -39,9 +39,10 @@ key_queue_wraps_and_counts_drops :: proc(t: ^testing.T) {
 	key_queue_push(&q, true, 0)
 	testing.expect_value(t, q.count, 0)
 
-	for i in 0 ..< KEY_QUEUE_CAPACITY {
+	for i in 0..<KEY_QUEUE_CAPACITY {
 		key_queue_push(&q, i % 2 == 0, u8('a' + (i % 26)))
 	}
+
 	testing.expect_value(t, q.count, KEY_QUEUE_CAPACITY)
 	testing.expect_value(t, q.dropped, u64(0))
 
@@ -50,12 +51,13 @@ key_queue_wraps_and_counts_drops :: proc(t: ^testing.T) {
 	testing.expect_value(t, q.dropped, u64(1))
 
 	// Drain half and push again to test wrap-around.
-	for i in 0 ..< 10 {
+	for i in 0..<10 {
 		item, popped := key_queue_pop(&q)
 		testing.expect(t, popped)
 		testing.expect_value(t, item.pressed, i % 2 == 0)
 		testing.expect_value(t, item.key, u8('a' + (i % 26)))
 	}
+
 	key_queue_push(&q, true, u8(Doom_Key.Enter))
 	testing.expect_value(t, q.count, KEY_QUEUE_CAPACITY - 9)
 }

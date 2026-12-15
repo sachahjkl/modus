@@ -78,11 +78,13 @@ breakpoints_enabled :: proc "contextless" (thread: ^Thread) -> (enabled: u64) {
 	if !intrinsics.atomic_load(&thread.has_breakpoints) {
 		return 0
 	}
-	for place in 0 ..< u64(op.THREAD_BREAKPOINT_CAPACITY) {
+
+	for place in 0..<u64(op.THREAD_BREAKPOINT_CAPACITY) {
 		if thread.breakpoint_control & (u64(1) << (2 * place)) != 0 {
 			enabled |= u64(1) << place
 		}
 	}
+
 	return enabled
 }
 
@@ -93,7 +95,7 @@ breakpoints_enabled :: proc "contextless" (thread: ^Thread) -> (enabled: u64) {
 thread_breakpoints_write :: proc "contextless" (thread: ^Thread, breakpoints: ^op.Thread_Breakpoints) {
 	control := op.thread_breakpoints_control(breakpoints)
 	intrinsics.atomic_store(&thread.has_breakpoints, false)
-	thread.breakpoints = breakpoints^
+	thread.breakpoints        = breakpoints^
 	thread.breakpoint_control = control
 	intrinsics.atomic_store(&thread.has_breakpoints, control != DR7_NO_BREAKPOINT)
 }
@@ -117,8 +119,8 @@ thread_breakpoints_write :: proc "contextless" (thread: ^Thread, breakpoints: ^o
 // breakpoint that was removed does not come again: the control register is
 // clear.
 debug_exception_is_dropped :: proc "contextless" (process: ^Process, thread: ^Thread) -> bool {
-	cpu := processor_self()
-	given := thread.frame.error
+	cpu    := processor_self()
+	given  := thread.frame.error
 	status := given & (op.DEBUG_STATUS_STEP | breakpoints_enabled(thread))
 	if cpu.breakpoints_loaded && !intrinsics.atomic_load(&thread.has_breakpoints) {
 		breakpoints_unload(cpu)
@@ -133,7 +135,7 @@ debug_exception_is_dropped :: proc "contextless" (process: ^Process, thread: ^Th
 		return true
 	}
 	if status & op.DEBUG_STATUS_STEP != 0 && thread.debugger_step && process.debug_handler == 0 {
-		thread.debugger_step = false
+		thread.debugger_step  = false
 		thread.frame.rflags &~= FLAG_TRAP
 		status &~= op.DEBUG_STATUS_STEP
 	}
@@ -173,6 +175,7 @@ breakpoint_resume_flag_set :: proc "contextless" (thread: ^Thread) {
 	if thread.frame.vector != VECTOR_DEBUG || !intrinsics.atomic_load(&thread.has_breakpoints) {
 		return
 	}
+
 	for breakpoint, place in thread.breakpoints.breakpoints {
 		reached := thread.frame.error & (u64(1) << u64(place)) != 0
 		if reached && breakpoint.kind == .Execute && breakpoint.address == thread.frame.rip {
@@ -221,8 +224,9 @@ process_memory_read :: proc "contextless" (process: ^Process, source: u64, desti
 	if source >= USER_END || count > USER_END - source {
 		return 0
 	}
+
 	for copied < count {
-		address := source + copied
+		address  := source + copied
 		physical := process_page_physical(process, address)
 		if physical == 0 {
 			break
@@ -231,6 +235,7 @@ process_memory_read :: proc "contextless" (process: ^Process, source: u64, desti
 		user_copy_to_process(destination + copied, direct(physical, u8), part)
 		copied += part
 	}
+
 	return copied
 }
 
@@ -249,5 +254,5 @@ process_page_physical :: proc "contextless" (process: ^Process, address: u64) ->
 		return 0
 	}
 	physical, ok := word_table.word_physical_of_size(entry^, address, entry_size)
-	return ok ? physical : 0
+	return ok ?physical: 0
 }

@@ -36,8 +36,8 @@ LINUX_VT_RENDER_INTERVAL_MS :: u64(33)
 
 // Format property: default foreground/background RGB used when resolving
 // non-default indexed/truecolor attributes.
-LINUX_VT_DEFAULT_FG_RGB :: [3]u8{0xC8, 0xD0, 0xD8}
-LINUX_VT_DEFAULT_BG_RGB :: [3]u8{0x12, 0x16, 0x1C}
+LINUX_VT_DEFAULT_FG_RGB :: [3]u8 {0xC8, 0xD0, 0xD8}
+LINUX_VT_DEFAULT_BG_RGB :: [3]u8 {0x12, 0x16, 0x1C}
 
 Vt_Styled_Run :: struct {
 	offset: u16,
@@ -60,9 +60,9 @@ Vt_Terminal_Batch :: struct {
 }
 
 Linux_Vt_Bridge :: struct {
-	emu:               ghostty_vt.Vt_Emulator,
-	backing:           [LINUX_VT_ARENA_BYTES]u8,
-	batch:             Vt_Terminal_Batch,
+	emu:     ghostty_vt.Vt_Emulator,
+	backing: [LINUX_VT_ARENA_BYTES]u8,
+	batch:   Vt_Terminal_Batch,
 	last_rendered_gen: u64,
 	viewport_cols:     u16,
 	viewport_rows:     u16,
@@ -74,12 +74,12 @@ vt_bridge_init :: proc "contextless" (bridge: ^Linux_Vt_Bridge, cols, rows: u16)
 		return .Nil_Input
 	}
 	bridge.last_rendered_gen = 0
-	bridge.viewport_cols = cols
-	bridge.viewport_rows = rows
-	scrollback_bytes := u64(cols) * u64(size_of(ghostty_vt.Vt_Cell)) * LINUX_VT_SCROLLBACK_ROWS
-	opts := ghostty_vt.Terminal_Options{
-		cols                 = cols,
-		rows                 = rows,
+	bridge.viewport_cols     = cols
+	bridge.viewport_rows     = rows
+	scrollback_bytes        := u64(cols) * u64(size_of(ghostty_vt.Vt_Cell)) * LINUX_VT_SCROLLBACK_ROWS
+	opts := ghostty_vt.Terminal_Options {
+		cols = cols,
+		rows = rows,
 		max_scrollback_bytes = scrollback_bytes,
 	}
 	return ghostty_vt.vt_init(&bridge.emu, opts, bridge.backing[:])
@@ -112,8 +112,8 @@ vt_bridge_set_viewport :: proc "contextless" (bridge: ^Linux_Vt_Bridge, cols, ro
 	clamped_cols := u16(clamp(cols, 0, int(ghostty_vt.MAX_COLS)))
 	clamped_rows := u16(clamp(rows, 0, int(ghostty_vt.MAX_ROWS)))
 	if bridge.viewport_cols != clamped_cols || bridge.viewport_rows != clamped_rows {
-		bridge.viewport_cols = clamped_cols
-		bridge.viewport_rows = clamped_rows
+		bridge.viewport_cols         = clamped_cols
+		bridge.viewport_rows         = clamped_rows
 		bridge.emu.dirty_generation += 1
 	}
 }
@@ -126,16 +126,18 @@ vt_bridge_feed_boot :: proc "contextless" (bridge: ^Linux_Vt_Bridge, data: []u8)
 		return
 	}
 	start := 0
+
 	for b, i in data {
 		if b == '\n' {
 			if i > start {
 				ghostty_vt.vt_feed_bytes(&bridge.emu, data[start:i])
 			}
-			crlf := [2]u8{'\r', '\n'}
+			crlf := [2]u8 {'\r', '\n'}
 			ghostty_vt.vt_feed_bytes(&bridge.emu, crlf[:])
 			start = i + 1
 		}
 	}
+
 	if start < len(data) {
 		ghostty_vt.vt_feed_bytes(&bridge.emu, data[start:])
 	}
@@ -149,7 +151,7 @@ vt_bridge_handoff_to_shell :: proc "contextless" (bridge: ^Linux_Vt_Bridge) {
 		return
 	}
 	if bridge.emu.cursor.col > 0 {
-		crlf := [2]u8{'\r', '\n'}
+		crlf := [2]u8 {'\r', '\n'}
 		ghostty_vt.vt_feed_bytes(&bridge.emu, crlf[:])
 	}
 	bridge.emu.cursor_visible = true
@@ -201,10 +203,10 @@ vt_cell_to_terminal_style :: proc "contextless" (cell: ghostty_vt.Vt_Cell, is_cu
 	inverse := (.Inverse in cell.attrs) != is_cursor
 
 	if cell.fg.kind != .Default || cell.bg.kind != .Default {
-		use_fg := cell.fg.kind != .Default
-		rgb := use_fg ? ghostty_vt.vt_color_to_rgb(cell.fg, LINUX_VT_DEFAULT_FG_RGB) : ghostty_vt.vt_color_to_rgb(cell.bg, LINUX_VT_DEFAULT_BG_RGB)
+		use_fg      := cell.fg.kind != .Default
+		rgb         := use_fg ?ghostty_vt.vt_color_to_rgb(cell.fg, LINUX_VT_DEFAULT_FG_RGB): ghostty_vt.vt_color_to_rgb(cell.bg, LINUX_VT_DEFAULT_BG_RGB)
 		style.flags += {.Color}
-		style.color = u32(rgb[0]) << 16 | u32(rgb[1]) << 8 | u32(rgb[2])
+		style.color  = u32(rgb[0]) << 16 | u32(rgb[1]) << 8 | u32(rgb[2])
 		if use_fg == inverse {
 			style.flags += {.Reverse}
 		}
@@ -266,9 +268,9 @@ vt_encode_utf8 :: proc "contextless" (cp: rune, out: []u8) -> int {
 @(private = "file")
 vt_cell_is_blank_default :: proc "contextless" (cell: ghostty_vt.Vt_Cell) -> bool {
 	return (cell.codepoint == ' ' || cell.codepoint == 0) &&
-		cell.fg.kind == .Default &&
-		cell.bg.kind == .Default &&
-		cell.attrs == {}
+	cell.fg.kind == .Default &&
+	cell.bg.kind == .Default &&
+	cell.attrs == {}
 }
 
 // vt_bridge_extract_row extracts one row from the active ghostty_vt screen
@@ -283,12 +285,13 @@ vt_bridge_extract_row :: proc "contextless" (bridge: ^Linux_Vt_Bridge, row: u16,
 	if row >= max_rows || max_cols == 0 {
 		return false
 	}
-	out.text_len = 0
+	out.text_len  = 0
 	out.run_count = 0
 
 	cursor_on_row := include_cursor && bridge.emu.cursor_visible && bridge.emu.cursor.row == row && bridge.emu.cursor.col < max_cols
-	last_col := -1
-	for c in 0 ..< int(max_cols) {
+	last_col      := -1
+
+	for c in 0..<int(max_cols) {
 		cell := ghostty_vt.vt_cell_at(&bridge.emu, row, u16(c)) or {
 			break
 		}
@@ -297,17 +300,18 @@ vt_bridge_extract_row :: proc "contextless" (bridge: ^Linux_Vt_Bridge, row: u16,
 			last_col = c
 		}
 	}
+
 	if last_col < 0 {
 		return true
 	}
 
-	for c in 0 ..= last_col {
+	for c in 0..=last_col {
 		cell := ghostty_vt.vt_cell_at(&bridge.emu, row, u16(c)) or {
 			break
 		}
 		is_cursor := cursor_on_row && u16(c) == bridge.emu.cursor.col
-		style := vt_cell_to_terminal_style(cell, is_cursor)
-		cp := cell.codepoint
+		style     := vt_cell_to_terminal_style(cell, is_cursor)
+		cp        := cell.codepoint
 		if cp < 0x20 || cp == 0x7F {
 			cp = ' '
 		}
@@ -331,6 +335,7 @@ vt_bridge_extract_row :: proc "contextless" (bridge: ^Linux_Vt_Bridge, row: u16,
 			out.run_count += 1
 		}
 	}
+
 	return true
 }
 
@@ -351,8 +356,9 @@ vt_bridge_visible_row_count :: proc "contextless" (bridge: ^Linux_Vt_Bridge) -> 
 		return max_rows
 	}
 	highest := min(bridge.emu.cursor.row, max_rows - 1)
+
 	for r := int(max_rows) - 1; r > int(highest); r -= 1 {
-		for c in 0 ..< int(max_cols) {
+		for c in 0..<int(max_cols) {
 			cell, ok := ghostty_vt.vt_cell_at(&bridge.emu, u16(r), u16(c))
 			if ok && !vt_cell_is_blank_default(cell) {
 				highest = u16(r)
@@ -360,6 +366,7 @@ vt_bridge_visible_row_count :: proc "contextless" (bridge: ^Linux_Vt_Bridge) -> 
 			}
 		}
 	}
+
 	return min(highest + 1, max_rows)
 }
 
@@ -382,11 +389,13 @@ vt_bridge_render_with :: proc "contextless" (
 	}
 	row_count := vt_bridge_visible_row_count(bridge)
 	row_frame: Vt_Row_Frame
-	for r in u16(0) ..< row_count {
+
+	for r in u16(0)..<row_count {
 		if vt_bridge_extract_row(bridge, r, true, &row_frame) && on_row != nil {
 			on_row(ctx, r, &row_frame)
 		}
 	}
+
 	bridge.last_rendered_gen = bridge.emu.dirty_generation
 	return true
 }
@@ -406,7 +415,7 @@ vt_batch_push_text :: proc "contextless" (batch: ^Vt_Terminal_Batch, text: []u8,
 	batch.records[batch.record_count] = {
 		kind   = u32(terminal.Kind.Text),
 		tag    = u32(len(text)),
-		values = {0 = transmute(u64)style},
+		values = {0 = transmute(u64) style},
 	}
 	batch.record_count += 1
 	return true
@@ -420,39 +429,41 @@ vt_bridge_build_terminal_batch :: proc "contextless" (bridge: ^Linux_Vt_Bridge, 
 		return 0, false
 	}
 	batch.record_count = 0
-	batch.text_len = 0
+	batch.text_len     = 0
 
-	batch.records[0] = {kind = u32(terminal.Kind.Clear)}
-	batch.records[1] = {kind = u32(terminal.Kind.Edit), values = {1 = terminal.NO_CURSOR}}
+	batch.records[0]   = {kind = u32(terminal.Kind.Clear)}
+	batch.records[1]   = {kind = u32(terminal.Kind.Edit), values = {1 = terminal.NO_CURSOR}}
 	batch.record_count = 2
 
 	row_count = vt_bridge_visible_row_count(bridge)
 	row_frame: Vt_Row_Frame
-	for r in u16(0) ..< row_count {
+
+	for r in u16(0)..<row_count {
 		remaining_rows := int(row_count) - 1 - int(r)
-		row_limit := LINUX_VT_BATCH_MAX_RECORDS - remaining_rows
-		row_start_rec := batch.record_count
+		row_limit      := LINUX_VT_BATCH_MAX_RECORDS - remaining_rows
+		row_start_rec  := batch.record_count
 
 		if !vt_bridge_extract_row(bridge, r, true, &row_frame) || row_frame.run_count == 0 {
 			_ = vt_batch_push_text(batch, nil, {flags = {.End_Line}})
 			continue
 		}
 
-		for i in 0 ..< row_frame.run_count {
+		for i in 0..<row_frame.run_count {
 			if batch.record_count >= row_limit {
 				break
 			}
-			run := row_frame.runs[i]
-			run_bytes := row_frame.text[int(run.offset):int(run.offset) + int(run.length)]
-			style := run.style
+			run         := row_frame.runs[i]
+			run_bytes   := row_frame.text[int(run.offset):int(run.offset) + int(run.length)]
+			style       := run.style
 			style.flags -= {.End_Line}
 
 			rest := run_bytes
+
 			for {
 				if batch.record_count >= row_limit {
 					break
 				}
-				room := min(terminal.RUN_LIMIT, LINUX_VT_BATCH_TEXT_BYTES - batch.text_len)
+				room     := min(terminal.RUN_LIMIT, LINUX_VT_BATCH_TEXT_BYTES - batch.text_len)
 				part_len := len(rest)
 				if part_len > room {
 					part_len = text_encoding.complete_characters(rest[:room])
@@ -470,12 +481,13 @@ vt_bridge_build_terminal_batch :: proc "contextless" (bridge: ^Linux_Vt_Bridge, 
 		if batch.record_count == row_start_rec {
 			_ = vt_batch_push_text(batch, nil, {flags = {.End_Line}})
 		} else {
-			last_idx := batch.record_count - 1
-			last_style := transmute(terminal.Style)batch.records[last_idx].values[0]
+			last_idx         := batch.record_count - 1
+			last_style       := transmute(terminal.Style) batch.records[last_idx].values[0]
 			last_style.flags += {.End_Line}
-			batch.records[last_idx].values[0] = transmute(u64)last_style
+			batch.records[last_idx].values[0] = transmute(u64) last_style
 		}
 	}
+
 	return row_count, true
 }
 
@@ -488,14 +500,15 @@ vt_terminal_commit_batch :: proc "contextless" (term: ^terminal.Terminal, batch:
 		return false
 	}
 	queue := &term.ring.commands
-	cap := ring.capacity(queue)
-	n := u32(batch.record_count)
+	cap   := ring.capacity(queue)
+	n     := u32(batch.record_count)
 	if n > cap || batch.text_len > len(term.text) {
 		return false
 	}
+
 	for {
 		write := intrinsics.atomic_load_explicit(&queue.counters.write, .Relaxed)
-		read := intrinsics.atomic_load_explicit(&queue.counters.read, .Acquire)
+		read  := intrinsics.atomic_load_explicit(&queue.counters.read, .Acquire)
 		if cap - (write - read) >= n {
 			break
 		}
@@ -508,10 +521,11 @@ vt_terminal_commit_batch :: proc "contextless" (term: ^terminal.Terminal, batch:
 			system.wait_end(&wait)
 		}
 	}
+
 	if batch.text_len > 0 {
 		text_size := u64(len(term.text))
-		place := int(term.written % text_size)
-		first := min(batch.text_len, len(term.text) - place)
+		place     := int(term.written % text_size)
+		first     := min(batch.text_len, len(term.text) - place)
 		copy(term.text[place:], batch.text[:first])
 		if first < batch.text_len {
 			copy(term.text, batch.text[first:batch.text_len])
@@ -519,9 +533,11 @@ vt_terminal_commit_batch :: proc "contextless" (term: ^terminal.Terminal, batch:
 		term.written += u64(batch.text_len)
 	}
 	write := intrinsics.atomic_load_explicit(&queue.counters.write, .Relaxed)
-	for i in u32(0) ..< n {
+
+	for i in u32(0)..<n {
 		queue.records[(write + i) & queue.mask] = batch.records[i]
 	}
+
 	// Publish Clear + Edit + every row of the frame in one atomic release.
 	intrinsics.atomic_store_explicit(&queue.counters.write, write + n, .Release)
 	if wake {

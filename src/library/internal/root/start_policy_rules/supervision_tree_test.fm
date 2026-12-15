@@ -14,7 +14,7 @@ supervision_tree_refuses_invalid_init_and_registration :: proc(t: ^testing.T) {
 	uninit: Supervision_Tree
 	testing.expect_value(t, supervision_tree_init(&uninit, .None), Supervision_Refusal.Invalid_Strategy)
 	testing.expect_value(t, supervision_tree_init(&uninit, supervision.Restart_Strategy(99)), Supervision_Refusal.Invalid_Strategy)
-	testing.expect_value(t, uninit, Supervision_Tree{})
+	testing.expect_value(t, uninit, Supervision_Tree {})
 
 	testing.expect_value(t, supervision_tree_add_child(&uninit, {child_id = 1, child_strategy = .One_For_One}), Supervision_Refusal.Tree_Not_Initialized)
 	testing.expect_value(t, supervision_tree_add_dependency(&uninit, 1, 2), Supervision_Refusal.Tree_Not_Initialized)
@@ -42,9 +42,10 @@ supervision_tree_refuses_invalid_init_and_registration :: proc(t: ^testing.T) {
 	testing.expect_value(t, tree, after_one)
 
 	// Fill tree to SUPERVISION_NODE_CAPACITY; one more is refused cleanly.
-	for id in u32(2) ..= u32(SUPERVISION_NODE_CAPACITY) {
+	for id in u32(2)..=u32(SUPERVISION_NODE_CAPACITY) {
 		testing.expect_value(t, supervision_tree_add_child(&tree, {child_id = id, child_strategy = .One_For_One}), Supervision_Refusal.None)
 	}
+
 	full_before := tree
 	testing.expect_value(t, supervision_tree_add_child(&tree, {child_id = SUPERVISION_NODE_CAPACITY + 1, child_strategy = .One_For_One}), Supervision_Refusal.Tree_Full)
 	testing.expect_value(t, tree, full_before)
@@ -94,12 +95,13 @@ supervision_restart_bounds_cover_zero_one_exact_window_and_expiry :: proc(t: ^te
 		testing.expect_value(t, supervision_tree_init(&tree, .One_For_One), Supervision_Refusal.None)
 		testing.expect_value(t, supervision_tree_add_child(&tree, {child_id = 10, child_strategy = .One_For_One, needed = true, max_restarts = 5, window_milliseconds = 60_000}), Supervision_Refusal.None)
 
-		for idx in u64(1) ..= 5 {
+		for idx in u64(1)..=5 {
 			dec := supervision_tree_record_stop(&tree, 10, .Fault, .None, idx * 1_000)
 			testing.expect_value(t, dec.refusal, Supervision_Refusal.None)
 			testing.expect_value(t, dec.action, supervision.Escalation_Action.Restart_Child)
 			testing.expect_value(t, dec.restarts_in_window, idx)
 		}
+
 		// Exactly 60_000 ms after the 1st restart (t = 1_000 -> t = 61_000) is still within 60s -> escalates!
 		dec6 := supervision_tree_record_stop(&tree, 10, .Fault, .None, 61_000)
 		testing.expect_value(t, dec6.refusal, Supervision_Refusal.None)
@@ -114,10 +116,11 @@ supervision_restart_bounds_cover_zero_one_exact_window_and_expiry :: proc(t: ^te
 		testing.expect_value(t, supervision_tree_init(&tree, .One_For_One), Supervision_Refusal.None)
 		testing.expect_value(t, supervision_tree_add_child(&tree, {child_id = 10, child_strategy = .One_For_One, needed = true, max_restarts = 5, window_milliseconds = 60_000}), Supervision_Refusal.None)
 
-		for idx in u64(1) ..= 5 {
+		for idx in u64(1)..=5 {
 			dec := supervision_tree_record_stop(&tree, 10, .Fault, .None, idx * 1_000)
 			testing.expect_value(t, dec.action, supervision.Escalation_Action.Restart_Child)
 		}
+
 		// 60s + 1ms after 1st restart (t = 61_001) prunes t = 1_000 -> succeeds!
 		dec6 := supervision_tree_record_stop(&tree, 10, .Fault, .None, 61_001)
 		testing.expect_value(t, dec6.refusal, Supervision_Refusal.None)
@@ -137,7 +140,8 @@ supervision_restart_bounds_cover_zero_one_exact_window_and_expiry :: proc(t: ^te
 
 		// 40 restarts spaced 100ms apart: at most 11 in any 1000ms window, wraps ring > 2 times.
 		base := max(u64) - 10_000
-		for i in u64(0) ..< 40 {
+
+		for i in u64(0)..<40 {
 			dec := supervision_tree_record_stop(&tree, 1, .Fault, .None, base + i * 100)
 			testing.expect_value(t, dec.refusal, Supervision_Refusal.None)
 			testing.expect_value(t, dec.action, supervision.Escalation_Action.Restart_Child)
@@ -258,8 +262,8 @@ supervision_strategies_compute_exact_stop_and_restart_orders :: proc(t: ^testing
 		testing.expect_value(t, dec.restart_count, 2)
 		testing.expect_value(t, dec.restart_order[0], u32(200)) // Provider starts first!
 		testing.expect_value(t, dec.restart_order[1], u32(100)) // Dependent starts second!
-		testing.expect_value(t, dec.stop_order[0], u32(100))    // Dependent stops first!
-		testing.expect_value(t, dec.stop_order[1], u32(200))    // Provider stops second!
+		testing.expect_value(t, dec.stop_order[0], u32(100)) // Dependent stops first!
+		testing.expect_value(t, dec.stop_order[1], u32(200)) // Provider stops second!
 	}
 }
 
@@ -307,22 +311,22 @@ supervision_escalation_walks_tree_and_terminates_without_looping :: proc(t: ^tes
 
 	// Parent supervisor (10) with 1 restart in 60s, needed = true.
 	testing.expect_value(t, supervision_tree_add_child(&tree, {
-		child_id            = 10,
-		parent_id           = 0,
-		child_strategy      = .One_For_One,
-		needed              = true,
-		max_restarts        = 1,
-		window_milliseconds = 60_000,
-	}), Supervision_Refusal.None)
+				child_id       = 10,
+				parent_id      = 0,
+				child_strategy = .One_For_One,
+				needed         = true,
+				max_restarts   = 1,
+				window_milliseconds = 60_000,
+			}), Supervision_Refusal.None)
 	// Worker child (11) under Parent (10) with 1 restart in 60s, needed = true.
 	testing.expect_value(t, supervision_tree_add_child(&tree, {
-		child_id            = 11,
-		parent_id           = 10,
-		child_strategy      = .One_For_One,
-		needed              = true,
-		max_restarts        = 1,
-		window_milliseconds = 60_000,
-	}), Supervision_Refusal.None)
+				child_id       = 11,
+				parent_id      = 10,
+				child_strategy = .One_For_One,
+				needed         = true,
+				max_restarts   = 1,
+				window_milliseconds = 60_000,
+			}), Supervision_Refusal.None)
 
 	// Stop 1 of worker 11 at t = 1_000 -> restarts worker 11.
 	dec1 := supervision_tree_record_stop(&tree, 11, .Fault, .None, 1_000)

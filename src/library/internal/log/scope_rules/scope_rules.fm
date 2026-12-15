@@ -50,10 +50,10 @@ root_fact_step :: proc "contextless" (
 			return 0, .No_Principal
 		}
 		state.next_part += 1
-		state.open = state.next_part < state.parts
+		state.open       = state.next_part < state.parts
 		return state.principal, .Known
 	}
-	principal = first_part_principal < principals.PRINCIPAL_CAPACITY ? first_part_principal : principals.MACHINE
+	principal = first_part_principal < principals.PRINCIPAL_CAPACITY ?first_part_principal: principals.MACHINE
 	state^ = {
 		open      = part_count > 1,
 		principal = principal,
@@ -66,9 +66,9 @@ root_fact_step :: proc "contextless" (
 
 // What the follow pump does with one settled log record.
 Follow_Action :: enum u8 {
-	Skip,     // Unsettled, unknown, or out-of-range principal: advance without writing or gapping.
+	Skip, // Unsettled, unknown, or out-of-range principal: advance without writing or gapping.
 	Emit_Gap, // Settled known record overwritten or damaged at border: emit gap to its principal only.
-	Write,    // Settled known intact record: write to its principal's rings only.
+	Write, // Settled known intact record: write to its principal's rings only.
 }
 
 // follow_record_decide chooses what log.follow does with one record at
@@ -99,7 +99,7 @@ follow_record_decide :: proc "contextless" (
 // wrapped past follow_next and overwrote their record_principals slots).
 // Returns 0 when actual_scope_number <= expected_scope_number.
 follow_missing_count :: proc "contextless" (expected_scope_number, actual_scope_number: u64) -> u64 {
-	return actual_scope_number > expected_scope_number ? actual_scope_number - expected_scope_number : 0
+	return actual_scope_number > expected_scope_number ?actual_scope_number - expected_scope_number: 0
 }
 
 // follow_after_write says whether follow_next advances after a write to a

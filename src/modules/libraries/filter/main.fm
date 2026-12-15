@@ -40,18 +40,19 @@ record: [module.RECORD_SIZE_LIMIT]u8
 // kept_end ends kept with an error record, and stops: no record passes a
 // condition that does not hold, and nothing else is left to do.
 @(private = "file")
-kept_end :: proc "contextless" (error: errors.Error_Record) -> ! {
+kept_end :: proc "contextless" (error: errors.Error_Record) -> !{
 	system.output_end(&kept, error)
 	system.stop(.Done)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	// The end of source: in the wiring ring before the first instruction
 	// for a wiring of the start, or later for a Wire.
 	for !system.input_has_writer(&source) {
 		system.wiring_wait(system.WAIT_FOREVER)
 	}
+
 	file, description, described := system.input_description(&source)
 	terms: output.Condition_Terms
 	if !described || !system.input_terms(&source, &terms) {
@@ -63,12 +64,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !system.output_size_set(&kept, description.size) {
 		system.stop(.Failed)
 	}
-	terms_bytes := transmute([size_of(output.Condition_Terms)]u8)terms
+	terms_bytes := transmute([size_of(output.Condition_Terms)]u8) terms
 	condition, refusal, condition_ok := output.writer_condition_of_terms(terms_bytes[:], file, description)
 	if !condition_ok {
 		kept_end(refusal)
 	}
-	condition_bytes := transmute([size_of(output.Writer_Condition)]u8)condition
+	condition_bytes     := transmute([size_of(output.Writer_Condition)]u8) condition
 	checked, checked_ok := output.writer_condition_check(condition_bytes[:], description.size)
 	if !checked_ok {
 		kept_end(errors.error_make(.Bad_Value, .Wiring_Terms, i64(output.Condition_Terms_Field.Whole), 0, 0))
@@ -76,6 +77,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
 		item, status := system.input_read_any(&source, record[:])
 		switch status {

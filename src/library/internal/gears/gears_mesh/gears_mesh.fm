@@ -70,7 +70,7 @@ Gear_Scene_Spec :: struct {
 // - Gear 0 (red, 20 teeth) drives Gear 1 (green, 10 teeth) along +X at -2.0x.
 // - Gear 1 (green, 10 teeth) drives Gear 2 (blue, 10 teeth) along +Y at +2.0x.
 @(rodata)
-SCENE_GEARS := [SCENE_GEAR_COUNT]Gear_Scene_Spec{
+SCENE_GEARS := [SCENE_GEAR_COUNT]Gear_Scene_Spec {
 	{
 		spec = {
 			inner_radius = 1.0,
@@ -114,7 +114,7 @@ SCENE_GEARS := [SCENE_GEAR_COUNT]Gear_Scene_Spec{
 
 @(private = "file")
 float_is_finite :: #force_inline proc "contextless" (value: f32) -> bool {
-	return (transmute(u32)value & 0x7F80_0000) != 0x7F80_0000
+	return (transmute(u32) value & 0x7F80_0000) != 0x7F80_0000
 }
 
 @(private = "file")
@@ -122,12 +122,12 @@ sqrt_positive_f32 :: proc "contextless" (value: f32) -> f32 {
 	if value <= 0.0 {
 		return 0.0
 	}
-	bits := transmute(u32)value
+	bits  := transmute(u32) value
 	guess := transmute(f32)((bits >> 1) + 0x1FC0_0000)
-	guess = 0.5 * (guess + value / guess)
-	guess = 0.5 * (guess + value / guess)
-	guess = 0.5 * (guess + value / guess)
-	guess = 0.5 * (guess + value / guess)
+	guess  = 0.5 * (guess + value / guess)
+	guess  = 0.5 * (guess + value / guess)
+	guess  = 0.5 * (guess + value / guess)
+	guess  = 0.5 * (guess + value / guess)
 	return guess
 }
 
@@ -137,7 +137,7 @@ gear_mesh_counts :: proc "contextless" (teeth: u32) -> (counts: Gear_Mesh_Counts
 	if teeth < MIN_GEAR_TEETH || teeth > MAX_GEAR_TEETH {
 		return {}, false
 	}
-	return Gear_Mesh_Counts{
+	return Gear_Mesh_Counts {
 		vertex_count = teeth * VERTICES_PER_TOOTH,
 		index_count  = teeth * INDICES_PER_TOOTH,
 	}, true
@@ -159,7 +159,7 @@ emit_flat_quad :: proc "contextless" (
 	normal: [3]f32,
 ) {
 	base := u16(writer.vertex_count)
-	c := writer.color
+	c    := writer.color
 	writer.vertices[writer.vertex_count + 0] = {x = p0[0], y = p0[1], z = p0[2], nx = normal[0], ny = normal[1], nz = normal[2], r = c[0], g = c[1], b = c[2], a = c[3]}
 	writer.vertices[writer.vertex_count + 1] = {x = p1[0], y = p1[1], z = p1[2], nx = normal[0], ny = normal[1], nz = normal[2], r = c[0], g = c[1], b = c[2], a = c[3]}
 	writer.vertices[writer.vertex_count + 2] = {x = p2[0], y = p2[1], z = p2[2], nx = normal[0], ny = normal[1], nz = normal[2], r = c[0], g = c[1], b = c[2], a = c[3]}
@@ -184,9 +184,9 @@ emit_outer_wall :: proc "contextless" (
 	dx := bx - ax
 	dy := by - ay
 	// Outward normal for a counter-clockwise XY segment is (dy, -dx, 0).
-	len_sq := dx * dx + dy * dy
-	inv_len := len_sq > 1e-12 ? 1.0 / sqrt_positive_f32(len_sq) : 0.0
-	normal := [3]f32{dy * inv_len, -dx * inv_len, 0.0}
+	len_sq  := dx * dx + dy * dy
+	inv_len := len_sq > 1e-12 ?1.0 / sqrt_positive_f32(len_sq): 0.0
+	normal  := [3]f32 {dy * inv_len, -dx * inv_len, 0.0}
 	emit_flat_quad(
 		writer,
 		{ax, ay, -half_width},
@@ -205,7 +205,7 @@ emit_inner_wall :: proc "contextless" (
 	half_width: f32,
 ) {
 	base := u16(writer.vertex_count)
-	c := writer.color
+	c    := writer.color
 	// Reverse winding relative to outer walls so normals point inward into the bore.
 	writer.vertices[writer.vertex_count + 0] = {x = a[0], y = a[1], z = -half_width, nx = na[0], ny = na[1], nz = 0.0, r = c[0], g = c[1], b = c[2], a = c[3]}
 	writer.vertices[writer.vertex_count + 1] = {x = a[0], y = a[1], z = half_width, nx = na[0], ny = na[1], nz = 0.0, r = c[0], g = c[1], b = c[2], a = c[3]}
@@ -237,22 +237,24 @@ gear_mesh_generate :: proc "contextless" (
 		return {}, .Teeth_Out_Of_Range
 	}
 	if !float_is_finite(spec.inner_radius) || !float_is_finite(spec.outer_radius) ||
-	   !float_is_finite(spec.width) || !float_is_finite(spec.tooth_depth) {
+	!float_is_finite(spec.width) || !float_is_finite(spec.tooth_depth) {
 		return {}, .Dimensions_Out_Of_Range
 	}
 	if spec.inner_radius <= 0.0 || spec.width <= 0.0 || spec.tooth_depth <= 0.0 {
 		return {}, .Dimensions_Out_Of_Range
 	}
 	root_radius := spec.outer_radius - spec.tooth_depth * 0.5
-	tip_radius := spec.outer_radius + spec.tooth_depth * 0.5
+	tip_radius  := spec.outer_radius + spec.tooth_depth * 0.5
 	if root_radius <= spec.inner_radius || tip_radius <= root_radius {
 		return {}, .Dimensions_Out_Of_Range
 	}
+
 	for channel in spec.color {
 		if !float_is_finite(channel) || channel < 0.0 || channel > 1.0 {
 			return {}, .Color_Out_Of_Range
 		}
 	}
+
 	if u32(len(vertices)) < needed.vertex_count {
 		return {}, .Vertex_Buffer_Too_Small
 	}
@@ -260,19 +262,19 @@ gear_mesh_generate :: proc "contextless" (
 		return {}, .Index_Buffer_Too_Small
 	}
 
-	writer := Mesh_Writer{
+	writer := Mesh_Writer {
 		vertices = vertices,
 		indices  = indices,
 		color    = spec.color,
 	}
 
 	inner_radius := spec.inner_radius
-	half_width := spec.width * 0.5
-	teeth_f := f64(spec.teeth)
-	front_normal := [3]f32{0.0, 0.0, 1.0}
-	back_normal := [3]f32{0.0, 0.0, -1.0}
+	half_width   := spec.width * 0.5
+	teeth_f      := f64(spec.teeth)
+	front_normal := [3]f32 {0.0, 0.0, 1.0}
+	back_normal  := [3]f32 {0.0, 0.0, -1.0}
 
-	for tooth in u32(0) ..< spec.teeth {
+	for tooth in u32(0)..<spec.teeth {
 		// Five profile angles in turns across one tooth period:
 		// a0..a1 rising flank, a1..a2 tooth tip, a2..a3 falling flank, a3..a4 valley.
 		a0_turns := f64(tooth) / teeth_f
@@ -324,7 +326,7 @@ gear_mesh_generate :: proc "contextless" (
 		emit_inner_wall(&writer, {in3_x, in3_y}, {in4_x, in4_y}, {-c3, -s3}, {-c4, -s4}, half_width)
 	}
 
-	return Gear_Mesh_Counts{
+	return Gear_Mesh_Counts {
 		vertex_count = writer.vertex_count,
 		index_count  = writer.index_count,
 	}, .None
@@ -340,7 +342,7 @@ scene_view_projection :: proc "contextless" (width, height: u32) -> (transform: 
 	projection := webgpu_subset.matrix_4x4_perspective_turns(0.125, aspect, 1.0, 60.0) or {
 		return {}, false
 	}
-	view := webgpu_subset.matrix_4x4_look_at({0.0, 0.0, 16.5}, {0.0, 0.0, 0.0}, {0.0, 1.0, 0.0}) or {
+	view := webgpu_subset.matrix_4x4_look_at({ 0.0, 0.0, 16.5 }, { 0.0, 0.0, 0.0 }, { 0.0, 1.0, 0.0 }) or {
 		return {}, false
 	}
 	return webgpu_subset.matrix_4x4_multiply(projection, view), true
@@ -382,9 +384,9 @@ gear_uniform_for_angle :: proc "contextless" (
 		scene_gear.center[1] - SCENE_CENTER_Y,
 		scene_gear.center[2],
 	)
-	model := webgpu_subset.matrix_4x4_multiply(scene_tilt, webgpu_subset.matrix_4x4_multiply(place, spin))
+	model     := webgpu_subset.matrix_4x4_multiply(scene_tilt, webgpu_subset.matrix_4x4_multiply(place, spin))
 	model_rot := webgpu_subset.matrix_4x4_multiply(scene_tilt, spin)
-	return webgpu_subset.Lit_Uniform_3D{
+	return webgpu_subset.Lit_Uniform_3D {
 		mvp       = webgpu_subset.matrix_4x4_multiply(view_projection, model),
 		model_rot = model_rot,
 		light_dir = light_dir,

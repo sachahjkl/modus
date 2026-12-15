@@ -64,19 +64,19 @@ entropy_read_asked_at: u64 // The time of the last read that this service asked 
 // entropy device at its place, and asks it for the reads of the start.
 // With no device, it writes one line and starts nothing.
 entropy_service_start :: proc "contextless" () {
-	place := pci.Place{device = pci.ENTROPY_DEVICE}
+	place := pci.Place {device = pci.ENTROPY_DEVICE}
 	if configuration_status := configuration_open(); configuration_status != .Succeeded {
-		system.log_fact(.Warning, Entropy_Configuration_Unread{status = configuration_status})
+		system.log_fact(.Warning, Entropy_Configuration_Unread {status = configuration_status})
 		return
 	}
 	identity := pci.read_32(place, 0)
 	if identity != (pci.VENDOR_VIRTIO | pci.DEVICE_VIRTIO_ENTROPY << 16) {
-		system.log_fact(.Info, Entropy_Device_Absent{device = u64(place.device)})
+		system.log_fact(.Info, Entropy_Device_Absent {device = u64(place.device)})
 		return
 	}
 	driver, ring_memory, status := driver_start(place, DRIVER_ENTROPY)
 	if status != .Succeeded {
-		system.log_fact(.Warning, Entropy_Service_Start_Failed{status = status})
+		system.log_fact(.Warning, Entropy_Service_Start_Failed {status = status})
 		return
 	}
 	opened: ring.Ring
@@ -84,16 +84,18 @@ entropy_service_start :: proc "contextless" () {
 		// Turn off bus master before stopping the entropy service; reap closes its queue memory.
 		started_process_stop(driver)
 		system.close(ring_memory)
-		system.log_fact(.Warning, Entropy_Ring_Open_Failed{status = status})
+		system.log_fact(.Warning, Entropy_Ring_Open_Failed {status = status})
 		return
 	}
 	entropy_ring, entropy_ring_memory, entropy_process = opened, ring_memory, driver
 	entropy_report.device_present = true
+
 	// The ring is new and empty: each command has a place.
-	for _ in 0 ..< ENTROPY_READS_AT_START {
-		ring.push(&entropy_ring.commands, ring.Record{kind = u32(entropy_service.Command.Read), tag = entropy_reads_asked, values = {0 = ENTROPY_READ_BYTES}})
+	for _ in 0..<ENTROPY_READS_AT_START {
+		ring.push(&entropy_ring.commands, ring.Record {kind = u32(entropy_service.Command.Read), tag = entropy_reads_asked, values = {0 = ENTROPY_READ_BYTES}})
 		entropy_reads_asked += 1
 	}
+
 	entropy_read_asked_at = system.time()
 	system.wake_reader(&entropy_ring.commands)
 }
@@ -110,18 +112,19 @@ entropy_answers :: proc "contextless" (wait: ^system.Wait) {
 	if entropy_ring.head == nil {
 		return
 	}
+
 	for entropy_reads_answered < entropy_reads_asked {
 		record := root_receive(&entropy_ring.completions, "the entropy service") or_break
 		number := entropy_reads_answered
 		entropy_reads_answered += 1
 		at_start := number < ENTROPY_READS_AT_START
-		counts := at_start ? &entropy_report : &fresh_bytes_counts
-		mixed := false
+		counts   := at_start ? & entropy_report: &fresh_bytes_counts
+		mixed    := false
 		if record.tag != number {
 			// A completion of a read that was not asked for, or out of its
 			// order: its bytes add nothing.
 			counts.device_reads_refused += 1
-			system.log_fact(.Warning, Entropy_Answer_Out_Of_Order{answered_read = u64(number), tagged_read = u64(record.tag)})
+			system.log_fact(.Warning, Entropy_Answer_Out_Of_Order {answered_read = u64(number), tagged_read = u64(record.tag)})
 		} else if outcome, _ := call_outcome.completion_outcome(record.kind, record.values); outcome == .Succeeded {
 			bytes: [entropy_service.READ_BYTES_LIMIT]u8
 			count := entropy_service.bytes_unpack(record.values, &bytes)
@@ -141,10 +144,11 @@ entropy_answers :: proc "contextless" (wait: ^system.Wait) {
 		if !at_start {
 			fresh_bytes_refresh_end(mixed)
 		} else if entropy_reads_answered == ENTROPY_READS_AT_START {
-			system.log_fact(.Info, Entropy_Start_Bytes{bytes_given = value_kinds.Size_In_Bytes(entropy_bytes_given), start_reads = u64(ENTROPY_READS_AT_START), bytes_mixed = value_kinds.Size_In_Bytes(entropy_report.device_bytes), refused_start_reads = u64(entropy_report.device_reads_refused)})
+			system.log_fact(.Info, Entropy_Start_Bytes {bytes_given = value_kinds.Size_In_Bytes(entropy_bytes_given), start_reads = u64(ENTROPY_READS_AT_START), bytes_mixed = value_kinds.Size_In_Bytes(entropy_report.device_bytes), refused_start_reads = u64(entropy_report.device_reads_refused)})
 			fresh_bytes_deadline = system.time() + FRESH_BYTES_PERIOD_MILLISECONDS
 		}
 	}
+
 	if wait == nil {
 		return
 	}
@@ -176,15 +180,17 @@ entropy_read_deadline_time :: proc "contextless" () -> u64 {
 // them.
 entropy_reads_late_end :: proc "contextless" () {
 	late := entropy_reads_asked - entropy_reads_answered
-	for number in entropy_reads_answered ..< entropy_reads_asked {
-		counts := number < ENTROPY_READS_AT_START ? &entropy_report : &fresh_bytes_counts
+
+	for number in entropy_reads_answered..<entropy_reads_asked {
+		counts := number < ENTROPY_READS_AT_START ? & entropy_report: &fresh_bytes_counts
 		counts.device_reads_refused += 1
 	}
+
 	entropy_reads_answered = entropy_reads_asked
-	fresh_bytes_stopped = true
-	fresh_bytes_deadline = system.WAIT_FOREVER
+	fresh_bytes_stopped    = true
+	fresh_bytes_deadline   = system.WAIT_FOREVER
 	intrinsics.mem_zero_volatile(&entropy_mixing, size_of(entropy_mixing)) // No read comes after these.
-	system.log_fact(.Warning, Entropy_Reads_Late{deadline_seconds = u64(entropy_read_deadline.READ_DEADLINE_MILLISECONDS / 1000), late_reads = u64(late)})
+	system.log_fact(.Warning, Entropy_Reads_Late {deadline_seconds = u64(entropy_read_deadline.READ_DEADLINE_MILLISECONDS / 1000), late_reads = u64(late)})
 	started_process_stop(entropy_process)
 }
 
@@ -195,15 +201,15 @@ fresh_bytes_read_ask :: proc "contextless" () {
 	if fresh_bytes_stopped || fresh_bytes_deadline == system.WAIT_FOREVER || entropy_reads_answered < entropy_reads_asked || system.time() < fresh_bytes_deadline {
 		return
 	}
-	if !system.send(&entropy_ring.commands, ring.Record{kind = u32(entropy_service.Command.Read), tag = entropy_reads_asked, values = {0 = ENTROPY_READ_BYTES}}) {
+	if !system.send(&entropy_ring.commands, ring.Record { kind = u32(entropy_service.Command.Read), tag = entropy_reads_asked, values = { 0 = ENTROPY_READ_BYTES } }) {
 		// Not reached while one read at most is in flight: the ring has a
 		// place. The next period tries again, and the loop does not spin.
 		fresh_bytes_deadline = system.time() + FRESH_BYTES_PERIOD_MILLISECONDS
 		return
 	}
-	entropy_reads_asked += 1
+	entropy_reads_asked  += 1
 	entropy_read_asked_at = system.time()
-	fresh_bytes_deadline = system.WAIT_FOREVER
+	fresh_bytes_deadline  = system.WAIT_FOREVER
 }
 
 // fresh_bytes_refresh_end ends one read of the fresh bytes: after a mixed
@@ -215,19 +221,19 @@ fresh_bytes_refresh_end :: proc "contextless" (mixed: bool) {
 	if !mixed {
 		fresh_bytes_refusals_in_a_row += 1
 		if fresh_bytes_refusals_in_a_row >= FRESH_BYTES_REFUSALS_LIMIT {
-			system.log_fact(.Warning, Fresh_Bytes_Reads_Refused_In_A_Row{refused_reads = u64(fresh_bytes_refusals_in_a_row)})
-			fresh_bytes_stopped = true
+			system.log_fact(.Warning, Fresh_Bytes_Reads_Refused_In_A_Row {refused_reads = u64(fresh_bytes_refusals_in_a_row)})
+			fresh_bytes_stopped  = true
 			fresh_bytes_deadline = system.WAIT_FOREVER
 			intrinsics.mem_zero_volatile(&entropy_mixing, size_of(entropy_mixing)) // No read comes after this one.
 			return
 		}
-		system.log_fact(.Warning, Fresh_Bytes_Read_Added_Nothing{refused_reads = u64(fresh_bytes_refusals_in_a_row)})
+		system.log_fact(.Warning, Fresh_Bytes_Read_Added_Nothing {refused_reads = u64(fresh_bytes_refusals_in_a_row)})
 	} else {
 		fresh_bytes_refusals_in_a_row = 0
 		processes := fresh_bytes_write_all()
 		fresh_bytes_refreshes += 1
 		if fresh_bytes_refreshes == 1 {
-			system.log_fact(.Info, First_Fresh_Bytes{device_bytes = value_kinds.Size_In_Bytes(ENTROPY_READ_BYTES), stream_bytes = value_kinds.Size_In_Bytes(fresh_bytes.BYTES), receiving_processes = processes, period_seconds = u64(FRESH_BYTES_PERIOD_MILLISECONDS / 1000)})
+			system.log_fact(.Info, First_Fresh_Bytes {device_bytes = value_kinds.Size_In_Bytes(ENTROPY_READ_BYTES), stream_bytes = value_kinds.Size_In_Bytes(fresh_bytes.BYTES), receiving_processes = processes, period_seconds = u64(FRESH_BYTES_PERIOD_MILLISECONDS / 1000)})
 		}
 	}
 	fresh_bytes_deadline = system.time() + FRESH_BYTES_PERIOD_MILLISECONDS
@@ -243,11 +249,11 @@ entropy_service_end :: proc "contextless" (item: ^Started) {
 	// fresh bytes are stopped: the line of the deadline is the one line.
 	entropy_answers(nil)
 	if entropy_reads_answered < ENTROPY_READS_AT_START {
-		system.log_fact(.Warning, Entropy_Service_Stopped_Early{answered_reads = u64(entropy_reads_answered), start_reads = ENTROPY_READS_AT_START})
+		system.log_fact(.Warning, Entropy_Service_Stopped_Early {answered_reads = u64(entropy_reads_answered), start_reads = ENTROPY_READS_AT_START})
 	} else if !fresh_bytes_stopped {
-		system.log_fact(.Warning, Entropy_Service_Stopped{})
+		system.log_fact(.Warning, Entropy_Service_Stopped {})
 	}
-	fresh_bytes_stopped = true
+	fresh_bytes_stopped  = true
 	fresh_bytes_deadline = system.WAIT_FOREVER
 	intrinsics.mem_zero_volatile(&entropy_mixing, size_of(entropy_mixing))
 	system.ring_close(&entropy_ring)

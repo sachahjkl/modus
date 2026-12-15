@@ -13,15 +13,15 @@
 // The object ids that a translation uses. The command buffer and the queue
 // exist already; a base is the id of object 0 of its kind.
 Translation_Objects :: struct {
-	command_buffer:      Object_Id,
-	queue:               Object_Id,
-	fence:               Object_Id, // 0: no fence
-	pipeline_layout:     Object_Id,
-	render_pass_base:    Object_Id,
-	framebuffer_base:    Object_Id,
-	buffer_base:         Object_Id,
-	image_base:          Object_Id,
-	pipeline_base:       Object_Id,
+	command_buffer: Object_Id,
+	queue: Object_Id,
+	fence: Object_Id, // 0: no fence
+	pipeline_layout:  Object_Id,
+	render_pass_base: Object_Id,
+	framebuffer_base: Object_Id,
+	buffer_base:      Object_Id,
+	image_base:       Object_Id,
+	pipeline_base:    Object_Id,
 	descriptor_set_base: Object_Id,
 }
 
@@ -42,6 +42,7 @@ object_of :: proc "contextless" (base: Object_Id, number: u32) -> (id: Object_Id
 // buffer_usage_of_webgpu gives the Vulkan usage of a WebGPU buffer usage.
 buffer_usage_of_webgpu :: proc "contextless" (usage: webgpu_subset.Buffer_Usage) -> Buffer_Usage {
 	result: Buffer_Usage
+
 	for flag in usage {
 		switch flag {
 		case .Vertex:
@@ -58,6 +59,7 @@ buffer_usage_of_webgpu :: proc "contextless" (usage: webgpu_subset.Buffer_Usage)
 			result += {.Transfer_Destination}
 		}
 	}
+
 	return result
 }
 
@@ -67,20 +69,22 @@ encode_webgpu_buffers :: proc "contextless" (encoder: ^Encoder, resources: webgp
 	if device == 0 {
 		return .Zero_Object_Id
 	}
-	mark := encoder.used_bytes
+	mark  := encoder.used_bytes
 	count := encoder.command_count
+
 	for buffer, index in resources.buffers {
 		id, id_problem := object_of(buffer_base, u32(index + 1))
-		problem := id_problem
+		problem        := id_problem
 		if problem == .None {
 			problem = encode_create_buffer(encoder, device, id, buffer.size, buffer_usage_of_webgpu(buffer.usage))
 		}
 		if problem != .None {
-			encoder.used_bytes = mark
+			encoder.used_bytes    = mark
 			encoder.command_count = count
 			return problem
 		}
 	}
+
 	return .None
 }
 
@@ -90,7 +94,7 @@ translate :: proc "contextless" (encoder: ^Encoder, stream: webgpu_subset.Gpu_Co
 	encode_begin_command_buffer(encoder, command_buffer, {.One_Time_Submit}) or_return
 	record_webgpu_commands(encoder, stream, resources, objects) or_return
 	encode_end_command_buffer(encoder, command_buffer) or_return
-	submitted := [1]Object_Id{command_buffer}
+	submitted := [1]Object_Id {command_buffer}
 	return encode_queue_submit(encoder, objects.queue, submitted[:], objects.fence)
 }
 
@@ -99,8 +103,9 @@ translate :: proc "contextless" (encoder: ^Encoder, stream: webgpu_subset.Gpu_Co
 @(private)
 record_webgpu_commands :: proc "contextless" (encoder: ^Encoder, stream: webgpu_subset.Gpu_Command_Stream, resources: webgpu_subset.Resource_Registry, objects: Translation_Objects) -> Venus_Problem {
 	command_buffer := objects.command_buffer
-	record_count := len(stream.bytes) / webgpu_subset.COMMAND_RECORD_SIZE
-	for index in 0 ..< record_count {
+	record_count   := len(stream.bytes) / webgpu_subset.COMMAND_RECORD_SIZE
+
+	for index in 0..<record_count {
 		record := stream.bytes[index * webgpu_subset.COMMAND_RECORD_SIZE:][:webgpu_subset.COMMAND_RECORD_SIZE]
 		kind := webgpu_subset.gpu_command_kind_of_word(byte_order.read_u32_little_endian(record, 0)) or {
 			return .Webgpu_Stream_Invalid
@@ -115,11 +120,11 @@ record_webgpu_commands :: proc "contextless" (encoder: ^Encoder, stream: webgpu_
 			if color_texture == 0 || int(color_texture) > len(resources.textures) {
 				return .Webgpu_Stream_Invalid
 			}
-			extent := resources.textures[color_texture - 1]
+			extent      := resources.textures[color_texture - 1]
 			render_pass := object_of(objects.render_pass_base, color_texture) or_return
 			framebuffer := object_of(objects.framebuffer_base, color_texture) or_return
 			clear_values: [2]Clear_Value
-			clear_values[0] = [4]u32{
+			clear_values[0] = [4]u32 {
 				byte_order.read_u32_little_endian(record, 24),
 				byte_order.read_u32_little_endian(record, 28),
 				byte_order.read_u32_little_endian(record, 32),
@@ -127,10 +132,10 @@ record_webgpu_commands :: proc "contextless" (encoder: ^Encoder, stream: webgpu_
 			}
 			clear_count := 1
 			if depth_texture != 0 {
-				clear_values[1] = Clear_Depth_Stencil{depth = CLEAR_DEPTH}
-				clear_count = 2
+				clear_values[1] = Clear_Depth_Stencil {depth = CLEAR_DEPTH}
+				clear_count     = 2
 			}
-			area := Rect_2D{width = extent.width, height = extent.height}
+			area := Rect_2D {width = extent.width, height = extent.height}
 			encode_cmd_begin_render_pass(encoder, command_buffer, render_pass, framebuffer, area, clear_values[:clear_count]) or_return
 
 		case .Set_Pipeline:
@@ -167,7 +172,7 @@ record_webgpu_commands :: proc "contextless" (encoder: ^Encoder, stream: webgpu_
 			if x > u32(max(i32)) || y > u32(max(i32)) {
 				return .Dimension_Too_Large
 			}
-			scissor := Rect_2D{x = i32(x), y = i32(y), width = byte_order.read_u32_little_endian(record, 16), height = byte_order.read_u32_little_endian(record, 20)}
+			scissor := Rect_2D {x = i32(x), y = i32(y), width = byte_order.read_u32_little_endian(record, 16), height = byte_order.read_u32_little_endian(record, 20)}
 			encode_cmd_set_scissor(encoder, command_buffer, scissor) or_return
 
 		case .Draw:
@@ -195,13 +200,13 @@ record_webgpu_commands :: proc "contextless" (encoder: ^Encoder, stream: webgpu_
 			encode_cmd_end_render_pass(encoder, command_buffer) or_return
 
 		case .Copy_Buffer_To_Buffer:
-			source := object_of(objects.buffer_base, byte_order.read_u32_little_endian(record, 8)) or_return
+			source      := object_of(objects.buffer_base, byte_order.read_u32_little_endian(record, 8)) or_return
 			destination := object_of(objects.buffer_base, byte_order.read_u32_little_endian(record, 12)) or_return
-			region := [1]Buffer_Copy{{
-				source_offset      = byte_order.read_u64_little_endian(record, 16),
-				destination_offset = byte_order.read_u64_little_endian(record, 24),
-				size               = byte_order.read_u64_little_endian(record, 32),
-			}}
+			region := [1]Buffer_Copy {{
+					source_offset      = byte_order.read_u64_little_endian(record, 16),
+					destination_offset = byte_order.read_u64_little_endian(record, 24),
+					size = byte_order.read_u64_little_endian(record, 32),
+				}}
 			encode_cmd_copy_buffer(encoder, command_buffer, source, destination, region[:]) or_return
 
 		case .Copy_Buffer_To_Texture:
@@ -209,11 +214,11 @@ record_webgpu_commands :: proc "contextless" (encoder: ^Encoder, stream: webgpu_
 			if texture == 0 || int(texture) > len(resources.textures) {
 				return .Webgpu_Stream_Invalid
 			}
-			source := object_of(objects.buffer_base, byte_order.read_u32_little_endian(record, 8)) or_return
+			source      := object_of(objects.buffer_base, byte_order.read_u32_little_endian(record, 8)) or_return
 			destination := object_of(objects.image_base, texture) or_return
 			// Vulkan counts a row in texels, WebGPU in bytes.
 			bytes_per_texel := webgpu_subset.texture_format_bytes_per_pixel(resources.textures[texture - 1].format)
-			bytes_per_row := byte_order.read_u32_little_endian(record, 24)
+			bytes_per_row   := byte_order.read_u32_little_endian(record, 24)
 			if bytes_per_texel == 0 || bytes_per_row % bytes_per_texel != 0 {
 				return .Webgpu_Stream_Invalid
 			}
@@ -222,20 +227,21 @@ record_webgpu_commands :: proc "contextless" (encoder: ^Encoder, stream: webgpu_
 			if dst_x > u32(max(i32)) || dst_y > u32(max(i32)) {
 				return .Dimension_Too_Large
 			}
-			region := Buffer_Image_Copy{
+			region := Buffer_Image_Copy {
 				buffer_offset     = byte_order.read_u64_little_endian(record, 16),
 				buffer_row_length = bytes_per_row / bytes_per_texel,
-				aspects           = {.Color},
-				layer_count       = 1,
-				image_x           = i32(dst_x),
-				image_y           = i32(dst_y),
-				width             = byte_order.read_u32_little_endian(record, 36),
-				height            = byte_order.read_u32_little_endian(record, 40),
-				depth             = 1,
+				aspects     = {.Color},
+				layer_count = 1,
+				image_x     = i32(dst_x),
+				image_y     = i32(dst_y),
+				width       = byte_order.read_u32_little_endian(record, 36),
+				height      = byte_order.read_u32_little_endian(record, 40),
+				depth       = 1,
 			}
 			encode_cmd_copy_buffer_to_image(encoder, command_buffer, source, destination, .Transfer_Destination_Optimal, region) or_return
 		}
 	}
+
 	return .None
 }
 

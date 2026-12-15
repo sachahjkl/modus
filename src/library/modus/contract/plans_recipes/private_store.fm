@@ -134,11 +134,13 @@ private_store_list :: proc "contextless" (port: ^Private_Store_Port, after: stri
 	if count < 0 || count > len(rows) {
 		return nil, .Failed
 	}
+
 	for row in rows[:count] {
 		if row.name_offset < 0 || row.name_count <= 0 || row.name_offset > len(names) - row.name_count {
 			return nil, .Failed
 		}
 	}
+
 	return rows[:count], .Ok
 }
 
@@ -150,7 +152,6 @@ private_store_usage :: proc "contextless" (port: ^Private_Store_Port) -> (blocks
 	}
 	return port.usage(port.user)
 }
-
 
 // private_store_read reads the object name whole into into. A port with no
 // procedure fails: a service with no store keeps nothing.
@@ -227,16 +228,16 @@ Memory_Private_Object :: struct {
 // port, and it can refuse each write after a count, as a store that a stop
 // ends between two commits.
 Memory_Private_Store :: struct {
-	objects:        [MEMORY_PRIVATE_STORE_OBJECTS]Memory_Private_Object,
-	writes:         int, // Each write that succeeded.
-	reads:          int,
-	removes:        int,
+	objects: [MEMORY_PRIVATE_STORE_OBJECTS]Memory_Private_Object,
+	writes:  int, // Each write that succeeded.
+	reads:   int,
+	removes: int,
 	writes_allowed: int, // The writes that succeed before each fails; -1: no bound.
 	range_short:    int, // A read_range gives at most this many bytes; 0: what it is asked.
 	// Memory of the test for the objects past MEMORY_PRIVATE_STORE_OBJECT_BYTES:
 	// each such write takes the next bytes. nil: such a write fails.
-	large_bytes:    []u8,
-	large_used:     int,
+	large_bytes: []u8,
+	large_used:  int,
 }
 
 // memory_private_object_bytes gives the bytes of an object of a memory store.
@@ -253,15 +254,15 @@ memory_private_object_bytes :: proc "contextless" (store: ^Memory_Private_Store,
 memory_private_store_port :: proc "contextless" (store: ^Memory_Private_Store) -> Private_Store_Port {
 	store.writes_allowed = -1
 	return {
-		user = store,
-		read = memory_private_store_read,
-		write = memory_private_store_write,
+		user        = store,
+		read        = memory_private_store_read,
+		write       = memory_private_store_write,
 		write_range = memory_private_store_write_range,
-		rename = memory_private_store_rename,
-		size = memory_private_store_size,
-		read_range = memory_private_store_read_range,
-		remove = memory_private_store_remove,
-		list = memory_private_store_list,
+		rename      = memory_private_store_rename,
+		size        = memory_private_store_size,
+		read_range  = memory_private_store_read_range,
+		remove      = memory_private_store_remove,
+		list        = memory_private_store_list,
 	}
 }
 
@@ -272,14 +273,15 @@ memory_private_store_find :: proc "contextless" (store: ^Memory_Private_Store, n
 			return &object
 		}
 	}
+
 	return nil
 }
 
 @(private = "file")
 memory_private_store_read :: proc "contextless" (user: rawptr, name: string, into: []u8) -> (count: int, status: Private_Store_Status) {
-	store := (^Memory_Private_Store)(user)
+	store       := (^Memory_Private_Store)(user)
 	store.reads += 1
-	object := memory_private_store_find(store, name)
+	object      := memory_private_store_find(store, name)
 	if object == nil {
 		return 0, .Absent
 	}
@@ -316,10 +318,10 @@ memory_private_store_write :: proc "contextless" (user: rawptr, name: string, da
 		return .Failed
 	}
 	store.writes += 1
-	object.used = true
+	object.used   = true
 	copy(object.name[:], name)
 	object.name_length = len(name)
-	object.in_large = in_large
+	object.in_large    = in_large
 	if in_large {
 		object.large_start = store.large_used
 		copy(store.large_bytes[store.large_used:][:len(data)], data)
@@ -328,7 +330,7 @@ memory_private_store_write :: proc "contextless" (user: rawptr, name: string, da
 		object.large_start = 0
 		copy(object.bytes[:], data)
 	}
-	object.length = len(data)
+	object.length     = len(data)
 	object.generation = i64(store.writes)
 	return .Ok
 }
@@ -372,10 +374,10 @@ memory_private_store_write_range :: proc "contextless" (
 		object.used = true
 		copy(object.name[:], name)
 		object.name_length = len(name)
-		object.in_large = in_large
+		object.in_large    = in_large
 		if in_large {
 			object.large_start = store.large_used
-			store.large_used += int(total_size)
+			store.large_used  += int(total_size)
 		} else {
 			object.large_start = 0
 		}
@@ -389,7 +391,7 @@ memory_private_store_write_range :: proc "contextless" (
 		copy(dst[offset:][:len(data)], data)
 	}
 	if final {
-		store.writes += 1
+		store.writes     += 1
 		object.generation = i64(store.writes)
 	}
 	return .Ok
@@ -413,8 +415,8 @@ memory_private_store_rename :: proc "contextless" (user: rawptr, from_name: stri
 	}
 	copy(src.name[:], to_name)
 	src.name_length = len(to_name)
-	store.writes += 1
-	src.generation = i64(store.writes)
+	store.writes   += 1
+	src.generation  = i64(store.writes)
 	return .Ok
 }
 
@@ -429,9 +431,9 @@ memory_private_store_size :: proc "contextless" (user: rawptr, name: string) -> 
 
 @(private = "file")
 memory_private_store_read_range :: proc "contextless" (user: rawptr, name: string, offset: u64, into: []u8) -> (count: int, status: Private_Store_Status) {
-	store := (^Memory_Private_Store)(user)
+	store       := (^Memory_Private_Store)(user)
 	store.reads += 1
-	object := memory_private_store_find(store, name)
+	object      := memory_private_store_find(store, name)
 	if object == nil {
 		return 0, .Absent
 	}
@@ -456,9 +458,9 @@ memory_private_store_remove :: proc "contextless" (user: rawptr, name: string) -
 	if object == nil {
 		return .Absent
 	}
-	object^ = {}
+	object^        = {}
 	store.removes += 1
-	store.writes += 1
+	store.writes  += 1
 	return .Ok
 }
 
@@ -467,10 +469,12 @@ memory_private_store_remove :: proc "contextless" (user: rawptr, name: string) -
 @(private = "file")
 memory_private_store_list :: proc "contextless" (user: rawptr, after: string, rows: []Private_Store_Entry, names: []u8) -> (count: int, status: Private_Store_Status) {
 	store := (^Memory_Private_Store)(user)
-	last := after
-	used := 0
+	last  := after
+	used  := 0
+
 	for count < len(rows) {
 		next: ^Memory_Private_Object
+
 		for &object in store.objects {
 			if !object.used {
 				continue
@@ -483,15 +487,17 @@ memory_private_store_list :: proc "contextless" (user: rawptr, after: string, ro
 				next = &object
 			}
 		}
+
 		if next == nil || used + next.name_length > len(names) {
 			break
 		}
 		copy(names[used:], next.name[:next.name_length])
 		rows[count] = {name_offset = used, name_count = next.name_length, size = i64(next.length), generation = next.generation}
-		last = string(names[used:][:next.name_length])
-		used += next.name_length
-		count += 1
+		last        = string(names[used:][:next.name_length])
+		used       += next.name_length
+		count      += 1
 	}
+
 	return count, .Ok
 }
 
@@ -516,12 +522,14 @@ PLAN_DISPLAY_ITEM_SEPARATOR :: "\n"
 // empty item.
 plan_display_item_lines :: proc "contextless" (item: string) -> int {
 	characters := 0
-	for byte in transmute([]u8)item {
+
+	for byte in transmute([]u8) item {
 		// A byte that starts a character: not a continuation byte of UTF-8.
 		if byte & 0xC0 != 0x80 {
 			characters += 1
 		}
 	}
+
 	return max(1, (characters + PLAN_DISPLAY_LINE_CHARACTERS - 1) / PLAN_DISPLAY_LINE_CHARACTERS)
 }
 
@@ -612,15 +620,13 @@ PLAN_ENTRY_ROW_WIRE_SIZE :: 7 * 8 + 3 * blake3.HASH_SIZE + MAX_ENTRY_NAME_BYTES 
 // the count of its rows (4 bytes, then 4 zero bytes).
 PLAN_GENERATION_HEAD_SIZE :: format_header.HEADER_SIZE + APPLIED_PLAN_WIRE_SIZE + 8
 
-
 // The bytes of a current object: its magic, the principal, the current and
 // the highest generation, and the hash of the current plan.
 PLAN_CURRENT_WIRE_SIZE :: format_header.HEADER_SIZE + 4 + 3 * 8 + blake3.HASH_SIZE
 
-
 // The pointer of the generations of a principal that its current object holds.
 Plan_Current_Record :: struct {
-	principal:          u64,
+	principal: u64,
 	current_generation: u64,
 	highest_generation: u64,
 	current_plan_hash:  blake3.Hash,
@@ -653,7 +659,7 @@ private_object_name_text :: proc "contextless" (name: ^Private_Object_Name) -> s
 
 // private_object_name_append adds text at the end of a name, as far as it fits.
 private_object_name_append :: proc "contextless" (name: ^Private_Object_Name, text: string) {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		if name.length < len(name.bytes) {
 			name.bytes[name.length] = text[index]
 			name.length += 1
@@ -665,15 +671,17 @@ private_object_name_append :: proc "contextless" (name: ^Private_Object_Name, te
 private_object_name_append_decimal :: proc "contextless" (name: ^Private_Object_Name, value: u64) {
 	digits: [20]u8
 	count := 0
-	rest := value
+	rest  := value
+
 	for {
 		digits[count] = u8('0' + rest % 10)
-		count += 1
-		rest /= 10
+		count        += 1
+		rest         /= 10
 		if rest == 0 {
 			break
 		}
 	}
+
 	for index := count - 1; index >= 0; index -= 1 {
 		if name.length < len(name.bytes) {
 			name.bytes[name.length] = digits[index]
@@ -691,18 +699,20 @@ hash_of_hexadecimal :: proc "contextless" (digits: []u8) -> (hash: blake3.Hash, 
 	}
 	value :: proc "contextless" (digit: u8) -> (number: u8, ok: bool) {
 		switch digit {
-		case '0' ..= '9':
+		case '0'..='9':
 			return digit - '0', true
-		case 'a' ..= 'f':
+		case 'a'..='f':
 			return digit - 'a' + 10, true
 		}
 		return 0, false
 	}
-	for index in 0 ..< blake3.HASH_SIZE {
-		high := value(digits[2 * index]) or_return
-		low := value(digits[2 * index + 1]) or_return
+
+	for index in 0..<blake3.HASH_SIZE {
+		high       := value(digits[2 * index]) or_return
+		low        := value(digits[2 * index + 1]) or_return
 		hash[index] = high << 4 | low
 	}
+
 	return hash, true
 }
 
@@ -710,12 +720,13 @@ hash_of_hexadecimal :: proc "contextless" (digits: []u8) -> (hash: blake3.Hash, 
 // lowercase hexadecimal, as far as they fit.
 private_object_name_append_hash :: proc "contextless" (name: ^Private_Object_Name, digest: blake3.Hash, digits: int) {
 	hex_digits := "0123456789abcdef"
-	for index in 0 ..< min(digits, 2 * len(digest)) {
+
+	for index in 0..<min(digits, 2 * len(digest)) {
 		if name.length >= len(name.bytes) {
 			return
 		}
 		value := digest[index / 2]
-		name.bytes[name.length] = hex_digits[index % 2 == 0 ? value >> 4 : value & 0x0f]
+		name.bytes[name.length] = hex_digits[index % 2 == 0 ?value >> 4:value & 0x0f]
 		name.length += 1
 	}
 }
@@ -750,7 +761,8 @@ encode_plan_generation :: proc "contextless" (record: ^Applied_Plan_Record, plan
 	head_rest := format_header.HEADER_SIZE + APPLIED_PLAN_WIRE_SIZE
 	byte_order.write_u32_little_endian(output, head_rest, plan.entry_count)
 	byte_order.write_u32_little_endian(output, head_rest + 4, 0)
-	for index in 0 ..< int(plan.entry_count) {
+
+	for index in 0..<int(plan.entry_count) {
 		entry := &plan.entries[plan.order[index]]
 		place := PLAN_GENERATION_HEAD_SIZE + index * PLAN_ENTRY_ROW_WIRE_SIZE
 		intrinsics.mem_zero(&output[place], PLAN_ENTRY_ROW_WIRE_SIZE)
@@ -767,6 +779,7 @@ encode_plan_generation :: proc "contextless" (record: ^Applied_Plan_Record, plan
 		byte_order.write_u64_little_endian(output, place + 208, entry.value_kind_word)
 		copy(output[place + 216:place + 216 + PLAN_VALUE_TEXT_BYTES], entry.value_text[:min(int(entry.value_text_length), PLAN_VALUE_TEXT_BYTES)])
 	}
+
 	return size, .None
 }
 
@@ -813,7 +826,7 @@ decode_plan_generation :: proc "contextless" (input: []u8, principal: u64, gener
 		return {}, refusal
 	}
 	head_rest := format_header.HEADER_SIZE + APPLIED_PLAN_WIRE_SIZE
-	count := byte_order.read_u32_little_endian(input, head_rest)
+	count     := byte_order.read_u32_little_endian(input, head_rest)
 	if byte_order.read_u32_little_endian(input, head_rest + 4) != 0 {
 		return {}, .Bad_Header
 	}
@@ -837,12 +850,13 @@ decode_plan_generation :: proc "contextless" (input: []u8, principal: u64, gener
 	// and its text end at their first zero byte, with zeros after them, so
 	// one plan has one form; then the border of a plan checks it whole.
 	out.principal = principal
-	for index in 0 ..< int(count) {
+
+	for index in 0..<int(count) {
 		place := PLAN_GENERATION_HEAD_SIZE + index * PLAN_ENTRY_ROW_WIRE_SIZE
 		entry := &out.entries[index]
 		entry^ = {}
-		entry.kind_word = byte_order.read_u64_little_endian(input, place)
-		entry.role_word = byte_order.read_u64_little_endian(input, place + 8)
+		entry.kind_word         = byte_order.read_u64_little_endian(input, place)
+		entry.role_word         = byte_order.read_u64_little_endian(input, place + 8)
 		entry.start_grants_mask = byte_order.read_u64_little_endian(input, place + 16)
 		entry.store_rights_word = byte_order.read_u64_little_endian(input, place + 24)
 		copy(entry.module_hash[:], input[place + 32:place + 64])
@@ -855,14 +869,15 @@ decode_plan_generation :: proc "contextless" (input: []u8, principal: u64, gener
 			return {}, .Store_Damaged
 		}
 		copy(entry.name_bytes[:], input[place + 128:][:name_length])
-		entry.name_length = u8(name_length)
-		entry.value_word = byte_order.read_u64_little_endian(input, place + 192)
+		entry.name_length      = u8(name_length)
+		entry.value_word       = byte_order.read_u64_little_endian(input, place + 192)
 		entry.value_layer_word = byte_order.read_u64_little_endian(input, place + 200)
-		entry.value_kind_word = byte_order.read_u64_little_endian(input, place + 208)
+		entry.value_kind_word  = byte_order.read_u64_little_endian(input, place + 208)
 		copy(entry.value_text[:], input[place + 216:][:text_length])
 		entry.value_text_length = u16(text_length)
 	}
-	out.entry_count = count
+
+	out.entry_count       = count
 	digest, hash_refusal := plan_hash(out)
 	if hash_refusal != .None || digest != record.plan_hash {
 		plan_clear(out)
@@ -910,7 +925,6 @@ decode_plan_current :: proc "contextless" (input: []u8, principal: u64) -> (curr
 	}
 	return current, .None
 }
-
 
 // A realisation object and a lexicon object start with their rows of
 // format_header, Realisation_Object and Lexicon_Object. A stored recipe
@@ -1015,15 +1029,15 @@ realisation_object_head_read :: proc "contextless" (input: []u8) -> (record: obj
 	copy(record.recipe_hash[:], input[place:place + blake3.HASH_SIZE])
 	place += blake3.HASH_SIZE
 	copy(record.output_hash[:], input[place:place + blake3.HASH_SIZE])
-	place += blake3.HASH_SIZE
-	kind_word := byte_order.read_u64_little_endian(input, place)
+	place      += blake3.HASH_SIZE
+	kind_word  := byte_order.read_u64_little_endian(input, place)
 	origin_word = byte_order.read_u64_little_endian(input, place + 8)
-	place += 16
+	place      += 16
 	copy(record.signer_public_key[:], input[place:place + object_cache.PUBLIC_KEY_SIZE])
 	place += object_cache.PUBLIC_KEY_SIZE
 	copy(record.signature[:], input[place:place + object_cache.SIGNATURE_SIZE])
-	place += object_cache.SIGNATURE_SIZE
-	output_length = byte_order.read_u64_little_endian(input, place)
+	place         += object_cache.SIGNATURE_SIZE
+	output_length  = byte_order.read_u64_little_endian(input, place)
 	kind, kind_ok := object_cache.cache_object_kind_of_word(kind_word)
 	if !kind_ok || output_length > RECIPE_OUTPUT_BYTES_MOST {
 		return {}, 0, 0, .Store_Damaged
@@ -1046,9 +1060,11 @@ encode_lexicon_object :: proc "contextless" (lexicon_name: []u8, evaluation: []u
 	byte_order.write_u32_little_endian(output, 12, u32(len(lexicon_name)))
 	byte_order.write_u32_little_endian(output, 16, u32(len(evaluation)))
 	byte_order.write_u32_little_endian(output, 20, u32(len(pins_evaluation)))
-	for index in 0 ..< MAX_ENTRY_NAME_BYTES {
-		output[24 + index] = index < len(lexicon_name) ? lexicon_name[index] : 0
+
+	for index in 0..<MAX_ENTRY_NAME_BYTES {
+		output[24 + index] = index < len(lexicon_name) ?lexicon_name[index]: 0
 	}
+
 	place := 24 + MAX_ENTRY_NAME_BYTES
 	copy(output[place:], evaluation)
 	copy(output[place + len(evaluation):], pins_evaluation)
@@ -1066,20 +1082,22 @@ decode_lexicon_object :: proc "contextless" (input: []u8, lexicon_name: []u8) ->
 	if !format_header.accepted(format_header.header_read(input, .Lexicon_Object)) {
 		return nil, nil, false
 	}
-	name_length := int(byte_order.read_u32_little_endian(input, 12))
+	name_length       := int(byte_order.read_u32_little_endian(input, 12))
 	evaluation_length := int(byte_order.read_u32_little_endian(input, 16))
-	pins_length := int(byte_order.read_u32_little_endian(input, 20))
+	pins_length       := int(byte_order.read_u32_little_endian(input, 20))
 	if name_length != len(lexicon_name) || name_length == 0 || name_length > MAX_ENTRY_NAME_BYTES {
 		return nil, nil, false
 	}
 	if evaluation_length > len(input) - head || pins_length != len(input) - head - evaluation_length {
 		return nil, nil, false
 	}
-	for index in 0 ..< MAX_ENTRY_NAME_BYTES {
-		expected := index < name_length ? lexicon_name[index] : 0
+
+	for index in 0..<MAX_ENTRY_NAME_BYTES {
+		expected := index < name_length ?lexicon_name[index]: 0
 		if input[24 + index] != expected {
 			return nil, nil, false
 		}
 	}
+
 	return input[head:head + evaluation_length], input[head + evaluation_length:], true
 }

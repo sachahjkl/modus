@@ -40,14 +40,18 @@ kept_on_screen :: proc(x, y: int, frame: Window_Frame, screen_width, screen_heig
 @(test)
 dragged_window_stays_on_screen :: proc(t: ^testing.T) {
 	sizes := ([2]int).[{1280, 768}, {1366, 765}, {1024, 768}, {reference_screen.WIDTH, reference_screen.HEIGHT}]
+
 	for size in sizes {
 		screen_width, screen_height := size[0], size[1]
 		surface_widths := int.[100, 480, screen_width - 4, screen_width + 300]
+
 		for surface_width in surface_widths {
 			frame := frame_of(surface_width)
+
 			for held_x := 0; held_x < frame.outer_width - frame.border; held_x += 1 {
-				for held_y in 0 ..< 24 {
+				for held_y in 0..<24 {
 					pointers := ([2]int).[{0, 0}, {screen_width - 1, 0}, {0, screen_height - 1}, {screen_width - 1, screen_height - 1}, {screen_width / 2, screen_height / 2}]
+
 					for pointer in pointers {
 						x, y := dragged_window_place(pointer[0], pointer[1], held_x, held_y, frame, top_bar_work(screen_width, screen_height))
 						if !kept_on_screen(x, y, frame, screen_width, screen_height) {
@@ -55,8 +59,8 @@ dragged_window_stays_on_screen :: proc(t: ^testing.T) {
 							return
 						}
 						wanted_x, wanted_y := pointer[0] - held_x, pointer[1] - held_y
-						at_bound_x := x + title_width_of(frame) == TITLE_KEPT || x == screen_width - TITLE_KEPT
-						at_bound_y := y == HEIGHT || y == screen_height - TITLE_KEPT
+						at_bound_x         := x + title_width_of(frame) == TITLE_KEPT || x == screen_width - TITLE_KEPT
+						at_bound_y         := y == HEIGHT || y == screen_height - TITLE_KEPT
 						if (x != wanted_x && !at_bound_x) || (y != wanted_y && !at_bound_y) {
 							testing.expect(t, false, "screen %dx%d, surface %d, held at %d,%d, pointer %d,%d: the place %d,%d moved from %d,%d and is at no bound")
 							return
@@ -75,41 +79,46 @@ dragged_window_stays_on_screen :: proc(t: ^testing.T) {
 dropped_window_past_each_edge :: proc(t: ^testing.T) {
 	SCREEN_WIDTH :: 1366 // Not a multiple of 8.
 	SCREEN_HEIGHT :: 765
-	frame := frame_of(480)
-	left_bound := TITLE_KEPT - title_width_of(frame)
-	right_bound := SCREEN_WIDTH - TITLE_KEPT
+	frame        := frame_of(480)
+	left_bound   := TITLE_KEPT - title_width_of(frame)
+	right_bound  := SCREEN_WIDTH - TITLE_KEPT
 	bottom_bound := SCREEN_HEIGHT - TITLE_KEPT
 	FAR :: 1 << 40
 
 	// The right edge.
-	for past in ([]int{right_bound, right_bound + 1, SCREEN_WIDTH, FAR, max(int)}) {
+	for past in ([]int { right_bound, right_bound + 1, SCREEN_WIDTH, FAR, max(int) }) {
 		x, _ := window_place_kept(past, 300, frame, top_bar_work(SCREEN_WIDTH, SCREEN_HEIGHT))
 		testing.expect(t, x == right_bound, "the place %d at the right gives %d")
 	}
+
 	// The left edge: the end of the title stays at TITLE_KEPT, so the close
 	// button is on the screen.
-	for past in ([]int{left_bound, left_bound - 1, -FAR, min(int)}) {
+	for past in ([]int { left_bound, left_bound - 1, -FAR, min(int) }) {
 		x, _ := window_place_kept(past, 300, frame, top_bar_work(SCREEN_WIDTH, SCREEN_HEIGHT))
 		testing.expect(t, x == left_bound, "the place %d at the left gives %d")
 		testing.expect(t, x + title_width_of(frame) == TITLE_KEPT, "the end of the title is on the screen")
 	}
+
 	// The top: never over the bar.
-	for past in ([]int{HEIGHT, HEIGHT - 1, 0, -1, -FAR, min(int)}) {
+	for past in ([]int { HEIGHT, HEIGHT - 1, 0, -1, -FAR, min(int) }) {
 		_, y := window_place_kept(300, past, frame, top_bar_work(SCREEN_WIDTH, SCREEN_HEIGHT))
 		testing.expect(t, y == HEIGHT, "the place %d at the top gives %d")
 	}
+
 	// The bottom: TITLE_KEPT lines of the title stay on the screen.
-	for past in ([]int{bottom_bound, bottom_bound + 1, SCREEN_HEIGHT, FAR, max(int)}) {
+	for past in ([]int { bottom_bound, bottom_bound + 1, SCREEN_HEIGHT, FAR, max(int) }) {
 		_, y := window_place_kept(300, past, frame, top_bar_work(SCREEN_WIDTH, SCREEN_HEIGHT))
 		testing.expect(t, y == bottom_bound, "the place %d at the bottom gives %d")
 	}
+
 	// The pointer at the right edge, held in the first columns of the title.
-	for held_x in 0 ..< 4 {
+	for held_x in 0..<4 {
 		x, _ := dragged_window_place(1279, 300, held_x, 10, frame, top_bar_work(1280, 768))
 		testing.expect_value(t, x, 1280 - TITLE_KEPT)
 		x, _ = dragged_window_place(SCREEN_WIDTH - 1, 300, held_x, 10, frame, top_bar_work(SCREEN_WIDTH, SCREEN_HEIGHT))
 		testing.expect_value(t, x, right_bound)
 	}
+
 	// The pointer at the left edge, held next to the close button.
 	x, _ := dragged_window_place(0, 300, title_width_of(frame) - 1, 10, frame, top_bar_work(SCREEN_WIDTH, SCREEN_HEIGHT))
 	testing.expect_value(t, x, left_bound)
@@ -123,20 +132,20 @@ dropped_window_past_each_edge :: proc(t: ^testing.T) {
 // the left and of the top.
 @(test)
 window_place_of_no_size :: proc(t: ^testing.T) {
-	empty := Window_Frame{}
-	x, y := window_place_kept(-5, -5, empty, top_bar_work(1280, 768))
+	empty := Window_Frame {}
+	x, y  := window_place_kept(-5, -5, empty, top_bar_work(1280, 768))
 	testing.expect_value(t, x, TITLE_KEPT)
 	testing.expect_value(t, y, HEIGHT)
 	x, y = window_place_kept(0, HEIGHT, empty, top_bar_work(1280, 768))
 	testing.expect_value(t, x, TITLE_KEPT)
 	testing.expect_value(t, y, HEIGHT)
 	// A frame narrower than its border and its close button: no title.
-	narrow := Window_Frame{outer_width = 1, border = 2, close_size = 24, title_height = 24}
-	x, _ = window_place_kept(0, 300, narrow, top_bar_work(1280, 768))
+	narrow := Window_Frame {outer_width = 1, border = 2, close_size = 24, title_height = 24}
+	x, _    = window_place_kept(0, 300, narrow, top_bar_work(1280, 768))
 	testing.expect_value(t, x, TITLE_KEPT)
 	// A screen of no size: its work area has no room, at the top of the screen.
 	frame := frame_of(480)
-	x, y = window_place_kept(100, 100, frame, top_bar_work(0, 0))
+	x, y   = window_place_kept(100, 100, frame, top_bar_work(0, 0))
 	testing.expect_value(t, x, -TITLE_KEPT)
 	testing.expect_value(t, y, 0)
 	// A new window of no surface goes where the compositor puts it.
@@ -151,7 +160,7 @@ window_place_of_no_size :: proc(t: ^testing.T) {
 @(test)
 dragged_window_goes_to_the_pixel :: proc(t: ^testing.T) {
 	frame := frame_of(480)
-	x, y := dragged_window_place(503, 205, 100, 12, frame, top_bar_work(1280, 768))
+	x, y  := dragged_window_place(503, 205, 100, 12, frame, top_bar_work(1280, 768))
 	testing.expect_value(t, x, 403)
 	testing.expect_value(t, y, 193)
 	x, y = dragged_window_place(504, 205, 100, 12, frame, top_bar_work(1280, 768))
@@ -181,7 +190,7 @@ dragged_window_goes_to_the_pixel :: proc(t: ^testing.T) {
 @(test)
 new_window_places :: proc(t: ^testing.T) {
 	frame := frame_of(480)
-	x, y := new_window_place(64, 56, frame, 320, top_bar_work(1024, 768))
+	x, y  := new_window_place(64, 56, frame, 320, top_bar_work(1024, 768))
 	testing.expect_value(t, x, 64)
 	testing.expect_value(t, y, 56)
 	// Near the right and the bottom: up and left until it fits, to the pixel.
@@ -192,13 +201,13 @@ new_window_places :: proc(t: ^testing.T) {
 	x, y = new_window_place(-1, -1, frame, 320, top_bar_work(1024, 768))
 	testing.expect_value(t, x, 0)
 	testing.expect_value(t, y, HEIGHT)
-	wide := frame_of(1500)
-	x, y = new_window_place(64, 56, wide, 320, top_bar_work(1366, 768))
+	wide        := frame_of(1500)
+	x, y         = new_window_place(64, 56, wide, 320, top_bar_work(1366, 768))
 	close_right := x + wide.outer_width - wide.border
 	testing.expect(t, close_right <= 1366 && close_right - wide.close_size >= 0, "the close button is on the screen")
 	testing.expect_value(t, x, 1366 - wide.outer_width)
 	tall := frame_of(480)
-	_, y = new_window_place(64, 56, tall, 900, top_bar_work(1024, 768))
+	_, y  = new_window_place(64, 56, tall, 900, top_bar_work(1024, 768))
 	testing.expect_value(t, y, HEIGHT)
 }
 
@@ -213,18 +222,19 @@ new_window_places_on_the_reference_screen :: proc(t: ^testing.T) {
 	WIDTH_OF_SCREEN :: reference_screen.WIDTH
 	HEIGHT_OF_SCREEN :: reference_screen.HEIGHT
 	LARGEST_SURFACE :: 2048
-	largest := frame_of(LARGEST_SURFACE)
-	x, y := new_window_place(64, 56, largest, LARGEST_SURFACE, top_bar_work(WIDTH_OF_SCREEN, HEIGHT_OF_SCREEN))
+	largest     := frame_of(LARGEST_SURFACE)
+	x, y        := new_window_place(64, 56, largest, LARGEST_SURFACE, top_bar_work(WIDTH_OF_SCREEN, HEIGHT_OF_SCREEN))
 	close_right := x + largest.outer_width - largest.border
 	testing.expect(t, close_right <= WIDTH_OF_SCREEN && close_right - largest.close_size >= 0, "the close button of a window wider than the screen ends at %d")
 	testing.expect_value(t, x, WIDTH_OF_SCREEN - largest.outer_width)
 	testing.expect_value(t, y, HEIGHT)
 
-	bound := frame_of(1000)
+	bound      := frame_of(1000)
 	title_only := HEIGHT_OF_SCREEN - bound.title_height
-	_, kept_y := window_place_kept(64, title_only, bound, top_bar_work(WIDTH_OF_SCREEN, HEIGHT_OF_SCREEN))
+	_, kept_y  := window_place_kept(64, title_only, bound, top_bar_work(WIDTH_OF_SCREEN, HEIGHT_OF_SCREEN))
 	testing.expect_value(t, kept_y, title_only)
-	for below in ([]int{HEIGHT_OF_SCREEN - TITLE_KEPT, HEIGHT_OF_SCREEN - TITLE_KEPT + 1, HEIGHT_OF_SCREEN - 1, HEIGHT_OF_SCREEN, HEIGHT_OF_SCREEN + 1, max(int) / 2}) {
+
+	for below in ([]int { HEIGHT_OF_SCREEN - TITLE_KEPT, HEIGHT_OF_SCREEN - TITLE_KEPT + 1, HEIGHT_OF_SCREEN - 1, HEIGHT_OF_SCREEN, HEIGHT_OF_SCREEN + 1, max(int) / 2 }) {
 		_, below_y := window_place_kept(64, below, bound, top_bar_work(WIDTH_OF_SCREEN, HEIGHT_OF_SCREEN))
 		testing.expect(t, below_y == HEIGHT_OF_SCREEN - TITLE_KEPT, "the place %d below the screen gives %d")
 	}
@@ -243,27 +253,33 @@ window_place_at_each_edge_of_the_bar :: proc(t: ^testing.T) {
 	SCREEN_WIDTH :: 1280
 	SCREEN_HEIGHT :: 768
 	frame := frame_of(480)
+
 	for edge in Edge {
-		work := work_box(placed({}, edge, SCREEN_WIDTH, SCREEN_HEIGHT))
-		left_bound := work.x + TITLE_KEPT - title_width_of(frame)
-		right_bound := work.x + work.width - TITLE_KEPT
+		work         := work_box(placed({}, edge, SCREEN_WIDTH, SCREEN_HEIGHT))
+		left_bound   := work.x + TITLE_KEPT - title_width_of(frame)
+		right_bound  := work.x + work.width - TITLE_KEPT
 		bottom_bound := work.y + work.height - TITLE_KEPT
-		for past in ([]int{left_bound, left_bound - 1, min(int)}) {
+
+		for past in ([]int { left_bound, left_bound - 1, min(int) }) {
 			x, _ := window_place_kept(past, 300, frame, work)
 			testing.expect(t, x == left_bound, "%v: the place %d at the left gives %d")
 		}
-		for past in ([]int{right_bound, right_bound + 1, max(int)}) {
+
+		for past in ([]int { right_bound, right_bound + 1, max(int) }) {
 			x, _ := window_place_kept(past, 300, frame, work)
 			testing.expect(t, x == right_bound, "%v: the place %d at the right gives %d")
 		}
-		for past in ([]int{work.y, work.y - 1, min(int)}) {
+
+		for past in ([]int { work.y, work.y - 1, min(int) }) {
 			_, y := window_place_kept(300, past, frame, work)
 			testing.expect(t, y == work.y, "%v: the place %d at the top gives %d")
 		}
-		for past in ([]int{bottom_bound, bottom_bound + 1, max(int)}) {
+
+		for past in ([]int { bottom_bound, bottom_bound + 1, max(int) }) {
 			_, y := window_place_kept(300, past, frame, work)
 			testing.expect(t, y == bottom_bound, "%v: the place %d at the bottom gives %d")
 		}
+
 		// A new window placed on the bar starts in the work area.
 		x, y := new_window_place(0, 0, frame, 320, work)
 		testing.expect_value(t, x, work.x)
@@ -271,16 +287,17 @@ window_place_at_each_edge_of_the_bar :: proc(t: ^testing.T) {
 		// A window wider than the work area keeps its close button at the
 		// right of the work area, never under a bar at the right.
 		wide := frame_of(1500)
-		x, _ = new_window_place(64, 56, wide, 320, work)
+		x, _  = new_window_place(64, 56, wide, 320, work)
 		testing.expect_value(t, x + wide.outer_width, work.x + work.width)
 	}
+
 	// The bound of a bar at the left keeps the end of the title beside it.
 	left_work := work_box(placed({}, .Left, SCREEN_WIDTH, SCREEN_HEIGHT))
-	x, _ := dragged_window_place(0, 300, title_width_of(frame) - 1, 10, frame, left_work)
+	x, _      := dragged_window_place(0, 300, title_width_of(frame) - 1, 10, frame, left_work)
 	testing.expect_value(t, x + title_width_of(frame), SIDE_WIDTH + TITLE_KEPT)
 	// The bound of a bar at the right keeps the start of the title before it.
 	right_work := work_box(placed({}, .Right, SCREEN_WIDTH, SCREEN_HEIGHT))
-	x, _ = dragged_window_place(SCREEN_WIDTH - 1, 300, 0, 10, frame, right_work)
+	x, _        = dragged_window_place(SCREEN_WIDTH - 1, 300, 0, 10, frame, right_work)
 	testing.expect_value(t, x, SCREEN_WIDTH - SIDE_WIDTH - TITLE_KEPT)
 }
 
@@ -297,10 +314,10 @@ windows_follow_the_work_area_when_the_bar_moves :: proc(t: ^testing.T) {
 	frame := frame_of(480)
 	SURFACE_HEIGHT :: 320
 	outer_height := SURFACE_HEIGHT + frame.title_height + frame.border
-	top_work := work_box(placed({}, .Top, SCREEN_WIDTH, SCREEN_HEIGHT))
-	left_work := work_box(placed({}, .Left, SCREEN_WIDTH, SCREEN_HEIGHT))
-	right_work := work_box(placed({}, .Right, SCREEN_WIDTH, SCREEN_HEIGHT))
-	bottom_work := work_box(placed({}, .Bottom, SCREEN_WIDTH, SCREEN_HEIGHT))
+	top_work     := work_box(placed({}, .Top, SCREEN_WIDTH, SCREEN_HEIGHT))
+	left_work    := work_box(placed({}, .Left, SCREEN_WIDTH, SCREEN_HEIGHT))
+	right_work   := work_box(placed({}, .Right, SCREEN_WIDTH, SCREEN_HEIGHT))
+	bottom_work  := work_box(placed({}, .Bottom, SCREEN_WIDTH, SCREEN_HEIGHT))
 
 	x, y := window_place_after_bar_move(0, HEIGHT, frame, SURFACE_HEIGHT, top_work, left_work)
 	testing.expect_value(t, x, SIDE_WIDTH)
@@ -310,7 +327,7 @@ windows_follow_the_work_area_when_the_bar_moves :: proc(t: ^testing.T) {
 	testing.expect_value(t, y, 300 - HEIGHT)
 
 	touching := SCREEN_WIDTH - frame.outer_width
-	x, _ = window_place_after_bar_move(touching, 300, frame, SURFACE_HEIGHT, top_work, right_work)
+	x, _      = window_place_after_bar_move(touching, 300, frame, SURFACE_HEIGHT, top_work, right_work)
 	testing.expect_value(t, x, touching - SIDE_WIDTH)
 	// From the left to the right: the layout moves back by the column.
 	x, _ = window_place_after_bar_move(SIDE_WIDTH + 100, 300, frame, SURFACE_HEIGHT, left_work, right_work)
@@ -328,12 +345,14 @@ windows_follow_the_work_area_when_the_bar_moves :: proc(t: ^testing.T) {
 	// A window wider than the work area: the end of its title at the right
 	// of the work area, its close button on the screen.
 	wide := frame_of(SCREEN_WIDTH)
-	for after in ([2]Box{left_work, right_work}) {
+
+	for after in ([2]Box { left_work, right_work }) {
 		x, _ = window_place_after_bar_move(0, HEIGHT, wide, SURFACE_HEIGHT, top_work, after)
 		testing.expect_value(t, x + wide.outer_width, after.x + after.width)
 		close_right := x + wide.outer_width - wide.border
 		testing.expect(t, close_right - wide.close_size >= 0 && close_right <= SCREEN_WIDTH)
 	}
+
 	// A window higher than the work area starts at its top.
 	_, y = window_place_after_bar_move(300, 200, frame, SCREEN_HEIGHT, top_work, bottom_work)
 	testing.expect_value(t, y, 0)

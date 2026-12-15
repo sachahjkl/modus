@@ -36,20 +36,21 @@ coalesce_block_runs :: proc "contextless" (requests: []Request, max_blocks_per_r
 		count       = 1,
 		first_slot  = requests[0].slot,
 	}
-	for index in 1 ..< len(requests) {
+
+	for index in 1..<len(requests) {
 		req := requests[index]
 		can_extend :=
-			current.count < limit &&
-			current.first_block <= max(u64) - current.count &&
-			req.number == current.first_block + current.count &&
-			current.first_slot <= max(u64) - current.count &&
-			req.slot == current.first_slot + current.count
+		current.count < limit &&
+		current.first_block <= max(u64) - current.count &&
+		req.number == current.first_block + current.count &&
+		current.first_slot <= max(u64) - current.count &&
+		req.slot == current.first_slot + current.count
 		if can_extend {
 			current.count += 1
 			continue
 		}
 		out[count] = current
-		count += 1
+		count     += 1
 		if count >= len(out) {
 			return count
 		}
@@ -59,6 +60,7 @@ coalesce_block_runs :: proc "contextless" (requests: []Request, max_blocks_per_r
 			first_slot  = req.slot,
 		}
 	}
+
 	out[count] = current
 	return count + 1
 }
@@ -72,6 +74,7 @@ sort_u64_ascending :: proc "contextless" (numbers: []u64) {
 	}
 	sift_down :: proc "contextless" (a: []u64, start, end: int) {
 		root := start
+
 		for {
 			child := 2 * root + 1
 			if child >= end {
@@ -91,9 +94,11 @@ sort_u64_ascending :: proc "contextless" (numbers: []u64) {
 			root = swap
 		}
 	}
+
 	for start := (n - 2) / 2; start >= 0; start -= 1 {
 		sift_down(numbers, start, n)
 	}
+
 	for end := n - 1; end > 0; end -= 1 {
 		numbers[0], numbers[end] = numbers[end], numbers[0]
 		sift_down(numbers, 0, end)

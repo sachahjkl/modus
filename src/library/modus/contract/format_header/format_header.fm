@@ -151,7 +151,7 @@ identity :: proc "contextless" (format: Format) -> Format_Identity {
 	switch format {
 	case .None:
 		return {}
-	// The start of the machine.
+		// The start of the machine.
 	case .Boot_Information:
 		return {magic = "BOOTINFO", version = 2, name = "the boot information"}
 	case .Boot_Image:
@@ -165,7 +165,7 @@ identity :: proc "contextless" (format: Format) -> Format_Identity {
 	case .Kernel_Handoff:
 		return {magic = "MODKHND1", version = 1, name = "the kernel hot-update handoff"}
 
-	// The resources of the boot image and the files of a build.
+		// The resources of the boot image and the files of a build.
 	case .Module_File:
 		return {magic = "MODULE\x00\x00", version = 9, name = "the module file"}
 	case .Debug_Object:
@@ -195,7 +195,7 @@ identity :: proc "contextless" (format: Format) -> Format_Identity {
 	case .Interface_Language_Pack:
 		return {magic = "MODLANGP", version = 2, name = "the interface language pack"}
 
-	// The disk and the objects of a store.
+		// The disk and the objects of a store.
 	case .Store_Root:
 		return {magic = "MODSTORE", version = 8, name = "the root block of the data disk"}
 	case .Content_Tree:
@@ -209,7 +209,7 @@ identity :: proc "contextless" (format: Format) -> Format_Identity {
 	case .Chosen_Values:
 		return {magic = "CHOSENVL", version = 3, name = "the record of chosen values"}
 
-	// The principals, the keys and the records of trust.
+		// The principals, the keys and the records of trust.
 	case .Principal_File:
 		return {magic = "PRINCIPL", version = 3, name = "the file of a principal"}
 	case .Machine_Key_Record:
@@ -249,7 +249,7 @@ identity :: proc "contextless" (format: Format) -> Format_Identity {
 	case .Collector_Slot_Map:
 		return {magic = "MCOLSLOT", version = 2, name = "the slot map of the collector"}
 
-	// The messages between two machines, or between a machine and its host.
+		// The messages between two machines, or between a machine and its host.
 	case .Address_Hint:
 		return {magic = "MODMADHT", version = 2, name = "the address hint"}
 	case .Machine_List:
@@ -281,7 +281,7 @@ identity :: proc "contextless" (format: Format) -> Format_Identity {
 	case .Guest_Builder_Disk:
 		return {magic = "MODGBDSK", version = 3, name = "the disk of a guest build"}
 
-	// The files of the applications and of the tool.
+		// The files of the applications and of the tool.
 	case .Assistant_Conversation:
 		return {magic = "MODASCNV", version = 2, name = "the conversation of the assistant"}
 	case .Paint_Picture:
@@ -328,6 +328,7 @@ identities :: proc "contextless" () -> (rows: [Format]Format_Identity) {
 	for format in Format {
 		rows[format] = identity(format)
 	}
+
 	return rows
 }
 
@@ -364,9 +365,11 @@ header_of :: proc "contextless" (format: Format) -> (header: Header) {
 		return {}
 	}
 	row := identity(format)
-	for index in 0 ..< MAGIC_SIZE {
+
+	for index in 0..<MAGIC_SIZE {
 		header.magic[index] = row.magic[index]
 	}
+
 	header.version = row.version
 	return
 }
@@ -388,20 +391,22 @@ header_write :: proc "contextless" (bytes: []u8, format: Format) -> bool {
 // first field: it compares the magic, then the version. None or an unknown
 // format is always refused with Other_Magic.
 header_check :: proc "contextless" (header: Header, format: Format) -> (reading: Header_Reading) {
-	reading.format = format_known(format) ? format : .None
-	reading.byte_count = HEADER_SIZE
+	reading.format      = format_known(format) ?format: .None
+	reading.byte_count  = HEADER_SIZE
 	reading.found_magic = header.magic
 	if !format_known(format) {
 		reading.refusal = .Other_Magic
 		return
 	}
 	row := identity(format)
-	for index in 0 ..< MAGIC_SIZE {
+
+	for index in 0..<MAGIC_SIZE {
 		if header.magic[index] != row.magic[index] {
 			reading.refusal = .Other_Magic
 			return
 		}
 	}
+
 	reading.found_version = header.version
 	if header.version != row.version {
 		reading.refusal = .Other_Version
@@ -421,9 +426,11 @@ header_read :: proc "contextless" (bytes: []u8, format: Format) -> Header_Readin
 			format     = .None,
 			byte_count = len(bytes),
 		}
-		for index in 0 ..< min(len(bytes), MAGIC_SIZE) {
+
+		for index in 0..<min(len(bytes), MAGIC_SIZE) {
 			reading.found_magic[index] = bytes[index]
 		}
+
 		return reading
 	}
 	if len(bytes) < HEADER_SIZE {
@@ -432,9 +439,11 @@ header_read :: proc "contextless" (bytes: []u8, format: Format) -> Header_Readin
 			format     = format,
 			byte_count = len(bytes),
 		}
-		for index in 0 ..< min(len(bytes), MAGIC_SIZE) {
+
+		for index in 0..<min(len(bytes), MAGIC_SIZE) {
 			reading.found_magic[index] = bytes[index]
 		}
+
 		return reading
 	}
 	header: Header
@@ -518,7 +527,7 @@ refusal_text :: proc "contextless" (reading: Header_Reading, buffer: []u8) -> st
 		text_add(&target, " is not read: its magic is \"")
 		text_magic(&target, found[:])
 		text_add(&target, "\", and the magic of this format is \"")
-		text_magic(&target, transmute([]u8)row.magic)
+		text_magic(&target, transmute([]u8) row.magic)
 		text_add(&target, "\"")
 	case .Other_Version:
 		text_add(&target, " is not read: its version is ")
@@ -546,7 +555,7 @@ text_add_byte :: proc "contextless" (target: ^Refusal_Text, value: u8) {
 
 @(private)
 text_add :: proc "contextless" (target: ^Refusal_Text, text: string) {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		text_add_byte(target, text[index])
 	}
 }
@@ -568,15 +577,17 @@ text_name_capitalised :: proc "contextless" (target: ^Refusal_Text, name: string
 text_number :: proc "contextless" (target: ^Refusal_Text, value: u64) {
 	digits: [20]u8
 	count := 0
-	rest := value
+	rest  := value
+
 	for {
 		digits[len(digits) - 1 - count] = u8('0' + rest % 10)
 		count += 1
-		rest /= 10
+		rest  /= 10
 		if rest == 0 {
 			break
 		}
 	}
+
 	text_add(target, string(digits[len(digits) - count:]))
 }
 
@@ -598,5 +609,5 @@ text_magic :: proc "contextless" (target: ^Refusal_Text, magic: []u8) {
 
 @(private)
 hex_digit :: proc "contextless" (value: u8) -> u8 {
-	return value < 10 ? '0' + value : 'A' + value - 10
+	return value < 10 ?'0' + value: 'A' + value - 10
 }

@@ -9,11 +9,11 @@
 #import "std:strings"
 
 Transfer :: struct {
-	kind: lexicon_pins.Git_Reference_Kind,
+	kind:         lexicon_pins.Git_Reference_Kind,
 	name, pinned: string,
-	head: [lexicon_pins.COMMIT_LENGTH]u8,
-	space: ^system.Arena,
-	pack: []u8,
+	head:         [lexicon_pins.COMMIT_LENGTH]u8,
+	space:        ^system.Arena,
+	pack:         []u8,
 }
 
 @(private)
@@ -26,7 +26,7 @@ empty_context :: proc "contextless" () -> Context {
 @(private)
 command :: proc "contextless" (user: rawptr, step: source_transport.Git_Step, reply: []u8) -> ([]u8, bool) {
 	context = empty_context()
-	state := (^Transfer)(user)
+	state  := (^Transfer)(user)
 	system.arena_reset(state.space)
 	switch step {
 	case .Discovery:
@@ -34,30 +34,30 @@ command :: proc "contextless" (user: rawptr, step: source_transport.Git_Step, re
 		if state.name == "" {
 			room, status := system.arena_take(state.space, u8, system.PAGE_SIZE)
 			if status != .Succeeded do return nil, false
-			arena := memory.arena_make(room)
+			arena       := memory.arena_make(room)
 			body, _, ok := git.fetch_request(state.pinned, memory.arena_allocator(&arena))
 			return body, ok
 		}
 		// One prefix and one request. Git limits a packet to 65520 bytes.
 		room, status := system.arena_take(state.space, u8, 2 * len(state.name) + system.PAGE_SIZE)
 		if status != .Succeeded do return nil, false
-		arena := memory.arena_make(room)
+		arena     := memory.arena_make(room)
 		allocator := memory.arena_allocator(&arena)
 		namespace: string
 		switch state.kind {
 		case .Branch: namespace = "refs/heads/"
 		case .Tag: namespace = "refs/tags/"
 		}
-		prefix := strings.concatenate({namespace, state.name}, allocator) or { return nil, false }
+		prefix      := strings.concatenate({ namespace, state.name }, allocator) or { return nil, false }
 		body, _, ok := git.ls_refs_request(prefix, allocator)
 		return body, ok
 	case .References:
 		// The additional page holds the fixed-size fetch command.
-		size := git.ls_refs_space(len(reply)) or { return nil, false }
+		size         := git.ls_refs_space(len(reply)) or { return nil, false }
 		room, status := system.arena_take(state.space, u8, size + system.PAGE_SIZE)
 		if status != .Succeeded do return nil, false
-		arena := memory.arena_make(room)
-		allocator := memory.arena_allocator(&arena)
+		arena       := memory.arena_make(room)
+		allocator   := memory.arena_allocator(&arena)
 		refs, _, ok := git.parse_ls_refs(reply, len(reply), allocator)
 		if !ok do return nil, false
 		head: string
@@ -68,14 +68,14 @@ command :: proc "contextless" (user: rawptr, step: source_transport.Git_Step, re
 		}
 		if !found && state.pinned == "" do return nil, false
 		if found do copy(state.head[:], head)
-		commit := state.pinned if state.pinned != "" else head
+		commit        := state.pinned if state.pinned != "" else head
 		body, _, made := git.fetch_request(commit, allocator)
 		return body, made
 	case .Pack:
 		// Removing packet headers and channel bytes can only shrink the reply.
 		room, status := system.arena_take(state.space, u8, len(reply))
 		if status != .Succeeded do return nil, false
-		arena := memory.arena_make(room)
+		arena       := memory.arena_make(room)
 		pack, _, ok := git.parse_fetch(reply, len(reply), memory.arena_allocator(&arena))
 		if !ok do return nil, false
 		state.pack = pack
@@ -89,17 +89,17 @@ download :: proc "contextless" (ctx: ^system.Context, address: string, kind: lex
 	context = empty_context()
 	if space == nil || space == work || space == response || space.used_bytes != 0 do return {}, .Setup
 	if !lexicon_pins.git_address_valid(address) ||
-	   (name == "" && pinned == "") || (name != "" && !lexicon_pins.git_reference_valid(kind, name)) ||
-	   (pinned != "" && !lexicon_pins.commit_valid(pinned)) do return {}, .Request
+	(name == "" && pinned == "") || (name != "" && !lexicon_pins.git_reference_valid(kind, name)) ||
+	(pinned != "" && !lexicon_pins.commit_valid(pinned)) do return {}, .Request
 	repository := address
-	if strings.has_suffix(repository, "/") do repository = repository[:len(repository)-1]
+	if strings.has_suffix(repository, "/") do repository = repository[:len(repository) - 1]
 	targets: [lexicon_pins.ADDRESS_BYTES_MOST + len(http_client.GIT_DISCOVERY)]u8
 	copy(targets[:], repository)
 	copy(targets[len(repository):], http_client.GIT_DISCOVERY)
-	url := string(targets[:len(repository) + len(http_client.GIT_DISCOVERY)])
-	state := Transfer{kind = kind, name = name, pinned = pinned, space = space}
-	git_transfer := source_transport.Git_Transfer{skip_references = name == "", command = command, user = &state}
-	_, status := source_transport.download(ctx, url, response, work, deadline, &git_transfer)
+	url   := string(targets[:len(repository) + len(http_client.GIT_DISCOVERY)])
+	state := Transfer {kind = kind, name = name, pinned = pinned, space = space}
+	git_transfer := source_transport.Git_Transfer {skip_references = name == "", command = command, user = &state}
+	_, status    := source_transport.download(ctx, url, response, work, deadline, &git_transfer)
 	if status != .None {
 		system.arena_reset(space)
 		return {}, status

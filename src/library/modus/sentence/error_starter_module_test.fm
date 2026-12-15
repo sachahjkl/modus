@@ -13,7 +13,7 @@ _ft :: #import "std:testing"
 @(test)
 a_change_of_a_module_of_the_starter :: proc(t: ^testing.T) {
 	buffer: [256]u8
-	writer := Writer{buffer = buffer[:]}
+	writer := Writer {buffer = buffer[:]}
 	// The values of the test: a module of 5 pages, and an address in its
 	// second page.
 	module_base :: 0x40_0000

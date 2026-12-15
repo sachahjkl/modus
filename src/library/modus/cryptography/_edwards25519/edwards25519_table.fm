@@ -8,7 +8,7 @@
 crypto :: #import "modus:cryptography/compatibility_crypto"
 
 #if crypto.COMPACT_IMPLS == false {
-	@(private,rodata)
+	@(private, rodata)
 	Gen_Multiply_Table_edwards25519_lo := [32]Basepoint_Multiply_Table {
 		{
 			{
@@ -2476,7 +2476,7 @@ crypto :: #import "modus:cryptography/compatibility_crypto"
 		},
 	}
 
-	@(private,rodata)
+	@(private, rodata)
 	Gen_Multiply_Table_edwards25519_hi := [32]Basepoint_Multiply_Table {
 		{
 			{

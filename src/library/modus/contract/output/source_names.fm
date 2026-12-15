@@ -44,22 +44,25 @@ source_name_field_check :: proc "contextless" (field: []u8) -> (length: int, ok:
 	for length < len(field) && field[length] != 0 {
 		length += 1
 	}
+
 	if length == 0 || length >= len(field) || !text_encoding.identifier_valid(field[:length]) {
 		return 0, false
 	}
+
 	for value in field[length:] {
 		if value != 0 {
 			return 0, false
 		}
 	}
+
 	return length, true
 }
 
 // source_names_of_bytes checks the names, and gives the length of each.
 source_names_of_bytes :: proc "contextless" (names: Source_Names) -> (source_length: int, output_length: int, ok: bool) {
 	copy_of_names := names
-	source_length = source_name_field_check(copy_of_names.source[:]) or_return
-	output_length = source_name_field_check(copy_of_names.output[:]) or_return
+	source_length  = source_name_field_check(copy_of_names.source[:]) or_return
+	output_length  = source_name_field_check(copy_of_names.output[:]) or_return
 	return source_length, output_length, true
 }
 

@@ -17,7 +17,7 @@ both_forms_answer :: proc(t: ^testing.T, bytes: []u8, expected: bool, loc := #ca
 	if len(bytes) <= len(stack_copy) {
 		copy_before = stack_copy[:len(bytes)]
 	} else {
-		heap_ptr = _rt.heap_alloc(len(bytes))
+		heap_ptr    = _rt.heap_alloc(len(bytes))
 		copy_before = ([^]u8)(heap_ptr)[:len(bytes)]
 	}
 	defer if heap_ptr != nil {
@@ -27,7 +27,7 @@ both_forms_answer :: proc(t: ^testing.T, bytes: []u8, expected: bool, loc := #ca
 	reference := text_valid_byte_by_byte(bytes)
 	in_groups := text_valid_sixteen_bytes_at_a_time(bytes)
 	unchanged := memory.bytes_equal(copy_before, bytes)
-	good := reference == expected && in_groups == expected && unchanged && text_valid(bytes) == expected
+	good      := reference == expected && in_groups == expected && unchanged && text_valid(bytes) == expected
 	testing.expect(t, good, "the two forms of text_valid disagreed or mutated the input", loc = loc)
 	return good
 }
@@ -40,7 +40,7 @@ Placed_Sequence :: struct {
 }
 
 @(private = "file")
-placed_sequences := Placed_Sequence .[
+placed_sequences := Placed_Sequence.[
 	{"\u00a0", true}, // C2 A0: the first character after the controls of C1.
 	{"é", true},
 	{"߿", true},
@@ -94,10 +94,12 @@ placed_sequences := Placed_Sequence .[
 @(test)
 lengths_around_a_group_give_the_answer_of_the_reference :: proc(t: ^testing.T) {
 	buffer: [64]u8
+
 	for length in (int.[0, 1, 2, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64]) {
 		for &value in buffer[:length] {
 			value = 'a'
 		}
+
 		both_forms_answer(t, buffer[:length], true)
 		if length > 0 {
 			buffer[length - 1] = 0x1F
@@ -118,12 +120,14 @@ lengths_around_a_group_give_the_answer_of_the_reference :: proc(t: ^testing.T) {
 @(test)
 each_sequence_at_each_place_gives_its_answer :: proc(t: ^testing.T) {
 	buffer: [64]u8
+
 	for sequence in placed_sequences {
-		for length in len(sequence.bytes) ..= 50 {
-			for place in 0 ..= length - len(sequence.bytes) {
+		for length in len(sequence.bytes)..=50 {
+			for place in 0..=length - len(sequence.bytes) {
 				for &value in buffer[:length] {
 					value = 'a'
 				}
+
 				copy(buffer[place:], sequence.bytes)
 				if !both_forms_answer(t, buffer[:length], sequence.valid) {
 					return
@@ -136,15 +140,16 @@ each_sequence_at_each_place_gives_its_answer :: proc(t: ^testing.T) {
 // Valid texts of each kind, longer than a group.
 @(test)
 valid_texts_of_each_kind_pass_in_groups :: proc(t: ^testing.T) {
-	texts := string .[
+	texts := string.[
 		"the quick brown fox jumps over the lazy dog, 0123456789 ~!@#$%^&*()",
 		"été à Noël: où êtes-vous, Ærøskøbing, ça coûte 12 €, ¡sí! «guillemets»",
 		"日本語のテキストと中文的文本, 한국어 텍스트, ありがとう",
 		"\U0001f600\U0001f680\U00010348\U0010ffff\U00010000\U0001d11e\U0001f600\U0001f680",
 		"aé€\U0001f600aé€\U0001f600aé€\U0001f600aé€\U0001f600",
 	]
+
 	for text in texts {
-		both_forms_answer(t, transmute([]u8)text, true)
+		both_forms_answer(t, transmute([]u8) text, true)
 	}
 }
 
@@ -152,11 +157,13 @@ valid_texts_of_each_kind_pass_in_groups :: proc(t: ^testing.T) {
 // end in memory would complete it: the forms must not read past the slice.
 @(test)
 a_sequence_cut_by_the_end_of_the_slice_is_refused :: proc(t: ^testing.T) {
-	euro := "aaaaaaaaaaaaaa€" // The euro sign takes bytes 14, 15 and 16.
-	bytes := transmute([]u8)euro
-	for length in 15 ..< len(bytes) {
+	euro  := "aaaaaaaaaaaaaa€" // The euro sign takes bytes 14, 15 and 16.
+	bytes := transmute([]u8) euro
+
+	for length in 15..<len(bytes) {
 		both_forms_answer(t, bytes[:length], false)
 	}
+
 	both_forms_answer(t, bytes, true)
 }
 
@@ -190,12 +197,14 @@ forms_agree :: proc(t: ^testing.T, bytes: []u8, what: string, loc := #caller_loc
 every_window_of_three_bytes_across_a_group_boundary :: proc(t: ^testing.T) {
 	stride := 1 #if EXHAUSTIVE else WINDOW_STRIDE
 	buffer: [32]u8
+
 	for window := 0; window < 1 << 24; window += stride {
-		for place in 13 ..= 15 {
+		for place in 13..=15 {
 			for &value in buffer {
 				value = 'a'
 			}
-			buffer[place] = u8(window >> 16)
+
+			buffer[place]     = u8(window >> 16)
 			buffer[place + 1] = u8(window >> 8)
 			buffer[place + 2] = u8(window)
 			if !forms_agree(t, buffer[:], "a window of three bytes") {
@@ -212,15 +221,17 @@ every_window_of_three_bytes_across_a_group_boundary :: proc(t: ^testing.T) {
 leads_of_four_bytes_at_the_end_of_a_group :: proc(t: ^testing.T) {
 	edges := u8.[0x00, 0x41, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC2, 0xE0, 0xF0, 0xFF]
 	buffer: [32]u8
-	for lead in u8(0xF0) ..= 0xF4 {
-		for place in 12 ..= 15 {
-			for second in 0 ..= 255 {
+
+	for lead in u8(0xF0)..=0xF4 {
+		for place in 12..=15 {
+			for second in 0..=255 {
 				for third in edges {
 					for fourth in edges {
 						for &value in buffer {
 							value = 'a'
 						}
-						buffer[place] = lead
+
+						buffer[place]     = lead
 						buffer[place + 1] = u8(second)
 						buffer[place + 2] = third
 						buffer[place + 3] = fourth
@@ -240,18 +251,22 @@ leads_of_four_bytes_at_the_end_of_a_group :: proc(t: ^testing.T) {
 slices_that_start_at_each_place_of_a_group :: proc(t: ^testing.T) {
 	LENGTH :: 40
 	buffer: [16 + LENGTH + 16]u8
-	for start in 1 ..= 15 {
+
+	for start in 1..=15 {
 		for sequence in placed_sequences {
-			for place in 0 ..= LENGTH - len(sequence.bytes) {
+			for place in 0..=LENGTH - len(sequence.bytes) {
 				// Bytes outside the slice that would complete a cut
 				// sequence: a form that reads them gives a wrong answer.
 				for &value in buffer {
 					value = 0x80
 				}
+
 				text := buffer[start:][:LENGTH]
+
 				for &value in text {
 					value = 'a'
 				}
+
 				copy(text[place:], sequence.bytes)
 				if !both_forms_answer(t, text, sequence.valid) {
 					return
@@ -271,7 +286,7 @@ a_lead_cut_at_the_end_of_a_group_before_groups_of_ascii :: proc(t: ^testing.T) {
 		after:        string, // The bytes after the group, before the ASCII.
 		valid:        bool,
 	}
-	cases := Case .[
+	cases := Case.[
 		{{'a', 'a', 'a', 0xE2}, "", false}, // A lead of three bytes at the place 15.
 		{{'a', 'a', 'a', 0xC3}, "", false}, // A lead of two bytes at the place 15.
 		{{'a', 'a', 'a', 0xF0}, "", false},
@@ -284,28 +299,35 @@ a_lead_cut_at_the_end_of_a_group_before_groups_of_ascii :: proc(t: ^testing.T) {
 		{{'a', 'a', 0xF0, 0x9F}, "\x98\x80", true},
 		{{'a', 0xF0, 0x9F, 0x98}, "\x80", true},
 	]
+
 	for one in cases {
 		text: [64]u8
 		length := 0
-		for _ in 0 ..< 6 {
-			text[length] = 0xC3
+
+		for _ in 0..<6 {
+			text[length]     = 0xC3
 			text[length + 1] = 0xA9
 			length += 2
 		}
+
 		for b in one.end_of_group {
 			text[length] = b
-			length += 1
+			length      += 1
 		}
-		after_bytes := transmute([]u8)one.after
+
+		after_bytes := transmute([]u8) one.after
+
 		for b in after_bytes {
 			text[length] = b
-			length += 1
+			length      += 1
 		}
+
 		// ASCII up to the end of the third group: no last bytes.
 		for length < 48 {
 			text[length] = 'b'
-			length += 1
+			length      += 1
 		}
+
 		both_forms_answer(t, text[:length], one.valid)
 	}
 }
@@ -346,8 +368,9 @@ buf_inject :: proc(buf: ^Test_Buffer, place: int, value: u8) {
 	for i := buf.length; i > place; i -= 1 {
 		buf.data[i] = buf.data[i - 1]
 	}
+
 	buf.data[place] = value
-	buf.length += 1
+	buf.length     += 1
 }
 
 @(private = "file")
@@ -355,6 +378,7 @@ buf_remove :: proc(buf: ^Test_Buffer, place: int) {
 	for i := place; i + 1 < buf.length; i += 1 {
 		buf.data[i] = buf.data[i + 1]
 	}
+
 	buf.length -= 1
 }
 
@@ -362,9 +386,9 @@ buf_remove :: proc(buf: ^Test_Buffer, place: int) {
 // of sequence, the edges of each range often.
 @(private = "file")
 random_character_append :: proc(random: ^Test_Random, text: ^Test_Buffer) {
-	ranges := ([2]u32).[{0x20, 0x7E}, {0xA0, 0x7FF}, {0x800, 0xD7FF}, {0xE000, 0xFFFF}, {0x10000, 0x10FFFF}]
-	span := ranges[next_random(random) % len(ranges)]
-	choice := next_random(random)
+	ranges     := ([2]u32).[{0x20, 0x7E}, {0xA0, 0x7FF}, {0x800, 0xD7FF}, {0xE000, 0xFFFF}, {0x10000, 0x10FFFF}]
+	span       := ranges[next_random(random) % len(ranges)]
+	choice     := next_random(random)
 	code_point := span[0] + u32(choice >> 8) % (span[1] - span[0] + 1)
 	switch choice % 8 {
 	case 0:
@@ -374,7 +398,8 @@ random_character_append :: proc(random: ^Test_Random, text: ^Test_Buffer) {
 	}
 	encoded: [CHARACTER_BYTES_LIMIT]u8
 	length := character_encode(rune(code_point), encoded[:])
-	for i in 0 ..< length {
+
+	for i in 0..<length {
 		buf_push(text, encoded[i])
 	}
 }
@@ -386,26 +411,28 @@ random_character_append :: proc(random: ^Test_Random, text: ^Test_Buffer) {
 the_groups_give_the_answer_of_the_reference_on_random_texts :: proc(t: ^testing.T) {
 	SEED :: 0x9E3779B97F4A7C15
 	TEXT_COUNT :: 400_000
-	random := Test_Random{state = SEED}
+	random := Test_Random {state = SEED}
 	text: Test_Buffer
 	edge_bytes := EDGE_BYTES
-	for index in 0 ..< TEXT_COUNT {
+
+	for index in 0..<TEXT_COUNT {
 		text.length = 0
-		length := int(next_random(&random) % 301)
-		kind := index % 7
+		length     := int(next_random(&random) % 301)
+		kind       := index % 7
 		switch kind {
 		case 0:
-			for _ in 0 ..< length {
+			for _ in 0..<length {
 				buf_push(&text, u8(next_random(&random)))
 			}
 		case 1:
-			for _ in 0 ..< length {
+			for _ in 0..<length {
 				buf_push(&text, edge_bytes[next_random(&random) % len(edge_bytes)])
 			}
 		case:
 			for text.length < length {
 				random_character_append(&random, &text)
 			}
+
 			// Kinds 2 to 4 make one change of their own; kind 5 keeps the
 			// valid text whole; kind 6 makes two or three changes of any
 			// sort, so that two faults can meet in one group.
@@ -415,12 +442,13 @@ the_groups_give_the_answer_of_the_reference_on_random_texts :: proc(t: ^testing.
 			} else if kind == 6 {
 				changes = 2 + int(next_random(&random) % 2)
 			}
-			for _ in 0 ..< changes {
+
+			for _ in 0..<changes {
 				if text.length == 0 {
 					break
 				}
-				place := int(next_random(&random) % u64(text.length))
-				value := edge_bytes[next_random(&random) % len(edge_bytes)]
+				place  := int(next_random(&random) % u64(text.length))
+				value  := edge_bytes[next_random(&random) % len(edge_bytes)]
 				change := kind if kind != 6 else 2 + int(next_random(&random) % 3)
 				switch change {
 				case 2:
@@ -432,7 +460,7 @@ the_groups_give_the_answer_of_the_reference_on_random_texts :: proc(t: ^testing.
 				}
 			}
 		}
-		slice := text.data[:text.length]
+		slice     := text.data[:text.length]
 		reference := text_valid_byte_by_byte(slice)
 		in_groups := text_valid_sixteen_bytes_at_a_time(slice)
 		if reference != in_groups {
@@ -456,27 +484,32 @@ text_valid_speed_of_each_form :: proc(t: ^testing.T) {
 		return
 	}
 	MEASURED_BYTES :: 4 << 20
-	sizes := int.[64, 4096, 1 << 20]
-	random := Test_Random{state = 11}
-	ascii := ([^]u8)(_rt.heap_alloc(1 << 20))[:1 << 20]
-	mixed := ([^]u8)(_rt.heap_alloc((1 << 20) + 64))[:(1 << 20) + 64]
+	sizes   := int.[64, 4096, 1 << 20]
+	random  := Test_Random {state = 11}
+	ascii   := ([^]u8)(_rt.heap_alloc(1 << 20))[:1 << 20]
+	mixed   := ([^]u8)(_rt.heap_alloc((1 << 20) + 64))[:(1 << 20) + 64]
 	invalid := ([^]u8)(_rt.heap_alloc(1 << 20))[:1 << 20]
 	defer _rt.heap_free(raw_data(ascii))
 	defer _rt.heap_free(raw_data(mixed))
 	defer _rt.heap_free(raw_data(invalid))
 	words := string.["le ", "café ", "où ", "été ", "Noël ", "日本語 ", "中文 ", "テキスト ", "€ ", "the ", "text "]
-	for i in 0 ..< len(ascii) {
+
+	for i in 0..<len(ascii) {
 		ascii[i] = u8(0x20 + next_random(&random) % 95)
 	}
+
 	mixed_len := 0
+
 	for mixed_len < 1 << 20 {
-		word := transmute([]u8)words[next_random(&random) % len(words)]
+		word := transmute([]u8) words[next_random(&random) % len(words)]
 		copy(mixed[mixed_len:], word)
 		mixed_len += len(word)
 	}
-	for i in 0 ..< len(invalid) {
+
+	for i in 0..<len(invalid) {
 		invalid[i] = u8(next_random(&random))
 	}
+
 	Kind :: struct {
 		name:  string,
 		bytes: []u8,
@@ -487,26 +520,32 @@ text_valid_speed_of_each_form :: proc(t: ^testing.T) {
 		check: proc "contextless" (bytes: []u8) -> bool,
 	}
 	forms := Form.[{"byte by byte", text_valid_byte_by_byte}, {"16 bytes at a time", text_valid_sixteen_bytes_at_a_time}]
+
 	for kind in kinds {
 		for size in sizes {
 			text := kind.bytes[:size]
 			// Mixed text cut at its size can end inside a character: cut
 			// it after a whole one, so both forms check a valid text.
 			text = text[:complete_characters(text)]
+
 			for form in forms {
 				least_ns := max(i64)
-				calls := (MEASURED_BYTES + len(text) - 1) / len(text)
-				answer := false
-				for _ in 0 ..< 5 {
+				calls    := (MEASURED_BYTES + len(text) - 1) / len(text)
+				answer   := false
+
+				for _ in 0..<5 {
 					start := os.monotonic_nanoseconds()
-					for _ in 0 ..< calls {
+
+					for _ in 0..<calls {
 						answer = form.check(text)
 					}
+
 					elapsed := os.monotonic_nanoseconds() - start
 					if elapsed < least_ns {
 						least_ns = elapsed
 					}
 				}
+
 				testing.expect(t, answer == text_valid_byte_by_byte(text), "the measured form gave another answer")
 			}
 		}

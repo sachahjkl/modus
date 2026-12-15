@@ -45,12 +45,12 @@ Stage :: enum u8 {
 
 // Why a step was refused.
 Flow_Refusal :: enum u8 {
-	None               = 0,
-	Busy               = 1, // An ask while another flow runs or ends.
-	Not_Awaited        = 2, // A word that the stage does not wait for.
-	Bad_Scopes         = 3, // A word of scopes that the screen does not draw.
-	Bad_Duration       = 4, // 0, or past wide_grants.MAX_WIDE_GRANT_DURATION_MS.
-	Paused             = 5, // The key is within its pause after a refused screen.
+	None         = 0,
+	Busy         = 1, // An ask while another flow runs or ends.
+	Not_Awaited  = 2, // A word that the stage does not wait for.
+	Bad_Scopes   = 3, // A word of scopes that the screen does not draw.
+	Bad_Duration = 4, // 0, or past wide_grants.MAX_WIDE_GRANT_DURATION_MS.
+	Paused       = 5, // The key is within its pause after a refused screen.
 	Refused_For_Run    = 6, // REFUSED_SCREENS_MOST screens of the key were refused in this run.
 	Other_Flow         = 7, // A word of another screen, or of another flow.
 	Scope_Not_Proposed = 8, // The answer gives a scope that the ask did not propose.
@@ -58,49 +58,49 @@ Flow_Refusal :: enum u8 {
 	Bad_Answer         = 10, // The border of the answer refused it.
 	Other_Principal    = 11, // A proof of another principal than the flow, or a principal past PRINCIPALS_MOST.
 	Terms_Refused      = 12, // The terms do not seal.
-	No_Grant           = 13, // A grant serial of 0 from the collector.
-	Other_Key          = 14, // An end of another key than the grant.
-	Zero_Key           = 15, // A client key of 32 zero bytes.
-	Other_Tag          = 16, // An answer of the collector to another command.
-	Proofs_Refused     = 17, // PROOF_FAILURES_MOST proofs of the principal were not given since its unlock.
+	No_Grant       = 13, // A grant serial of 0 from the collector.
+	Other_Key      = 14, // An end of another key than the grant.
+	Zero_Key       = 15, // A client key of 32 zero bytes.
+	Other_Tag      = 16, // An answer of the collector to another command.
+	Proofs_Refused = 17, // PROOF_FAILURES_MOST proofs of the principal were not given since its unlock.
 }
 
 // What the flow counts of one key in a run.
 Key_Record :: struct {
-	key:             [32]u8,
-	refused:         u32,
+	key:     [32]u8,
+	refused: u32,
 	paused_until_ms: u64,
 }
 
 // The work of the end of a grant, kept until each part is done or the
 // bound passes.
 End_Work :: struct {
-	reason:          wide_grants.Revocation_Reason,
-	revoke_serial:   u64, // The grant that the collector must end; 0: none.
-	revoke_tag:      u32, // The tag of the Revoke_Grant sent; 0: not sent yet.
-	revoke_done:     bool,
-	create_tag:      u32, // A Create_Grant whose answer is awaited: its grant is revoked when it comes.
-	unwire_needed:   bool,
-	unwire_sent:     bool,
-	deadline_ms:     u64,
-	row_held_grant:  bool, // The row of the key held the grant: it gets a new serial.
+	reason:         wide_grants.Revocation_Reason,
+	revoke_serial:  u64, // The grant that the collector must end; 0: none.
+	revoke_tag:     u32, // The tag of the Revoke_Grant sent; 0: not sent yet.
+	revoke_done:    bool,
+	create_tag:     u32, // A Create_Grant whose answer is awaited: its grant is revoked when it comes.
+	unwire_needed:  bool,
+	unwire_sent:    bool,
+	deadline_ms:    u64,
+	row_held_grant: bool, // The row of the key held the grant: it gets a new serial.
 }
 
 Flow :: struct {
-	stage:          Stage,
-	serial:         u64, // The serial of the screen of this flow; it grows at each ask.
-	principal:      u64,
-	client_key:     [32]u8,
-	proposed:       wide_grants.Wide_Authorities,
-	proposed_ms:    u64,
-	answer:         wide_grants.Screen_Answer,
-	terms:          wide_grants.Wide_Grant_Terms,
-	create_tag:     u32,
-	grant_serial:   u64,
-	ends_at_ms:     u64, // Set once, when the proof is given; Create_Grant carries it.
-	wired:          u32, // The rings of `acts` wired so far.
-	end:            End_Work,
-	keys:           [KEY_RECORDS_MOST]Key_Record,
+	stage:        Stage,
+	serial:       u64, // The serial of the screen of this flow; it grows at each ask.
+	principal:    u64,
+	client_key:   [32]u8,
+	proposed:     wide_grants.Wide_Authorities,
+	proposed_ms:  u64,
+	answer:       wide_grants.Screen_Answer,
+	terms:        wide_grants.Wide_Grant_Terms,
+	create_tag:   u32,
+	grant_serial: u64,
+	ends_at_ms:   u64, // Set once, when the proof is given; Create_Grant carries it.
+	wired:        u32, // The rings of `acts` wired so far.
+	end:  End_Work,
+	keys: [KEY_RECORDS_MOST]Key_Record,
 	// The one record of the keys that find no place, each place being held
 	// by a key barred for the run: their refusals count together, so a new
 	// key cannot ask with no pause once the table is barred whole.
@@ -115,6 +115,7 @@ key_record_of :: proc "contextless" (flow: ^Flow, key: [32]u8) -> ^Key_Record {
 			return &record
 		}
 	}
+
 	return nil
 }
 
@@ -123,10 +124,11 @@ key_record_of :: proc "contextless" (flow: ^Flow, key: [32]u8) -> ^Key_Record {
 @(private = "file")
 key_table_barred :: proc "contextless" (flow: ^Flow) -> bool {
 	for &record in flow.keys {
-		if record.key == ([32]u8{}) || record.refused < REFUSED_SCREENS_MOST {
+		if record.key == ([32]u8 {}) || record.refused < REFUSED_SCREENS_MOST {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -140,8 +142,9 @@ key_record_take :: proc "contextless" (flow: ^Flow, key: [32]u8) -> ^Key_Record 
 		return found
 	}
 	oldest: ^Key_Record
+
 	for &record in flow.keys {
-		if record.key == ([32]u8{}) {
+		if record.key == ([32]u8 {}) {
 			record = {key = key}
 			return &record
 		}
@@ -152,6 +155,7 @@ key_record_take :: proc "contextless" (flow: ^Flow, key: [32]u8) -> ^Key_Record 
 			oldest = &record
 		}
 	}
+
 	if oldest == nil {
 		return &flow.unplaced
 	}
@@ -165,7 +169,7 @@ flow_ask :: proc "contextless" (flow: ^Flow, principal: u64, client_key: [32]u8,
 	if flow.stage != .Idle {
 		return 0, .Busy
 	}
-	if client_key == ([32]u8{}) {
+	if client_key == ([32]u8 {}) {
 		return 0, .Zero_Key
 	}
 	if principal >= PRINCIPALS_MOST {
@@ -194,10 +198,10 @@ flow_ask :: proc "contextless" (flow: ^Flow, principal: u64, client_key: [32]u8,
 	}
 	flow.serial += 1
 	flow_fields_clear(flow)
-	flow.stage = .Screen_Shown
-	flow.principal = principal
-	flow.client_key = client_key
-	flow.proposed = authorities
+	flow.stage       = .Screen_Shown
+	flow.principal   = principal
+	flow.client_key  = client_key
+	flow.proposed    = authorities
 	flow.proposed_ms = duration_ms
 	return flow.serial, .None
 }
@@ -206,19 +210,21 @@ flow_ask :: proc "contextless" (flow: ^Flow, principal: u64, client_key: [32]u8,
 // the run and the serial.
 @(private = "file")
 flow_fields_clear :: proc "contextless" (flow: ^Flow) {
-	keys := flow.keys
+	keys     := flow.keys
 	unplaced := flow.unplaced
 	failures := flow.proof_failures
-	serial := flow.serial
-	flow^ = {serial = serial, keys = keys, unplaced = unplaced, proof_failures = failures}
+	serial   := flow.serial
+	flow^     = {serial = serial, keys = keys, unplaced = unplaced, proof_failures = failures}
 }
 
 // flow_screen gives the screen of the flow, for the trusted display.
 flow_screen :: proc "contextless" (flow: ^Flow) -> wide_grants.Screen_Show {
 	head: u64
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		head |= u64(flow.client_key[index]) << (8 * u64(index))
 	}
+
 	return {flow_serial = flow.serial, principal_id = flow.principal, authorities = flow.proposed, duration_ms = flow.proposed_ms, client_key_head = head}
 }
 
@@ -228,7 +234,7 @@ flow_screen :: proc "contextless" (flow: ^Flow) -> wide_grants.Screen_Show {
 // let a key ask again.
 @(private = "file")
 flow_screen_refused :: proc "contextless" (flow: ^Flow, now_ms: u64) {
-	record := key_record_take(flow, flow.client_key)
+	record         := key_record_take(flow, flow.client_key)
 	record.refused += 1
 	record.paused_until_ms = now_ms + REFUSED_SCREEN_PAUSE_MILLISECONDS
 }
@@ -266,22 +272,24 @@ flow_screen_answer :: proc "contextless" (flow: ^Flow, values: [7]u64, now_ms: u
 		return .None, .Duration_Past_Ask
 	}
 	terms := wide_grants.Wide_Grant_Terms {
-		principal_id          = flow.principal,
+		principal_id = flow.principal,
 		grantee_identity_hash = blake3.hash(flow.client_key[:]),
 		authorities_word      = wide_grants.wide_authorities_to_word(answer.authorities),
 		target_window_count   = answer.window_count,
-		duration_ms           = answer.duration_ms,
+		duration_ms = answer.duration_ms,
 	}
-	for index in 0 ..< int(answer.window_count) {
+
+	for index in 0..<int(answer.window_count) {
 		terms.target_window_ids[index] = answer.window_ids[index]
 	}
+
 	if wide_grants.wide_grant_terms_seal(&terms) != .None {
 		flow_to_idle(flow)
 		return .None, .Terms_Refused
 	}
 	flow.answer = answer
-	flow.terms = terms
-	flow.stage = .Proving
+	flow.terms  = terms
+	flow.stage  = .Proving
 	return .Give, .None
 }
 
@@ -302,7 +310,7 @@ flow_proved :: proc "contextless" (flow: ^Flow, principal: u64, proved: bool, no
 		flow_to_idle(flow)
 		return .None
 	}
-	flow.stage = .Creating
+	flow.stage      = .Creating
 	flow.ends_at_ms = now_ms + flow.terms.duration_ms
 	return .None
 }
@@ -335,7 +343,7 @@ flow_created :: proc "contextless" (flow: ^Flow, tag: u32, grant_serial: u64) ->
 		flow.end.create_tag = 0
 		if grant_serial != 0 {
 			flow.end.revoke_serial = grant_serial
-			flow.end.revoke_done = false
+			flow.end.revoke_done   = false
 		}
 		return .None
 	}
@@ -350,7 +358,7 @@ flow_created :: proc "contextless" (flow: ^Flow, tag: u32, grant_serial: u64) ->
 		return .No_Grant
 	}
 	flow.grant_serial = grant_serial
-	flow.stage = .Wiring
+	flow.stage        = .Wiring
 	return .None
 }
 
@@ -403,19 +411,19 @@ flow_end :: proc "contextless" (flow: ^Flow, reason: wide_grants.Revocation_Reas
 		reason         = reason,
 		revoke_serial  = flow.grant_serial,
 		revoke_done    = collector_ended || flow.grant_serial == 0,
-		create_tag     = flow.stage == .Creating ? flow.create_tag : 0,
+		create_tag     = flow.stage == .Creating ?flow.create_tag: 0,
 		unwire_needed  = flow.stage == .Wiring || flow.stage == .Active,
 		deadline_ms    = now_ms + END_BOUND_MILLISECONDS,
 		row_held_grant = flow.stage == .Active,
 	}
-	key := flow.client_key
+	key       := flow.client_key
 	principal := flow.principal
-	grant := flow.grant_serial
+	grant     := flow.grant_serial
 	flow_fields_clear(flow)
-	flow.stage = .Ending
-	flow.end = work
+	flow.stage      = .Ending
+	flow.end        = work
 	flow.client_key = key
-	flow.principal = principal
+	flow.principal  = principal
 	flow.grant_serial = grant
 	return .None
 }
@@ -485,10 +493,10 @@ flow_collector_gone :: proc "contextless" (flow: ^Flow) {
 	if flow.stage != .Ending {
 		return
 	}
-	flow.end.revoke_done = true
-	flow.end.create_tag = 0
+	flow.end.revoke_done   = true
+	flow.end.create_tag    = 0
 	flow.end.unwire_needed = false
-	flow.end.unwire_sent = false
+	flow.end.unwire_sent   = false
 }
 
 // flow_end_settle ends the end: when each part is done, or when the bound

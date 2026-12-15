@@ -28,21 +28,23 @@ development_console_lent :: proc "contextless" (caller: ^Started, word: u64) -> 
 // never identify the console's private store.
 console_store_connection :: proc "contextless" (parent: ^Started) -> ^Connection {
 	if .Data_Disk not_in machine_parts || .Store not_in parent.granted || .Store in parent.revoked do return nil
+
 	for &connection in connections {
 		if connection.caller != parent || connection.history || connection.client.place != 0 do continue
 		if !is_role_holder(system.name_of(connection.service.name[:]), .Storage) do continue
 		state, _, _ := system.process_state(connection.service.process)
 		if state == .Ready || state == .Waiting do return &connection
 	}
+
 	return nil
 }
 
 Development_Request :: struct {
-	serial: u64,
-	id: u64,
+	serial:    u64,
+	id:        u64,
 	parent_id: u64,
-	depth: u32,
-	store: pr.Plan_Store_Rights,
+	depth:     u32,
+	store:     pr.Plan_Store_Rights,
 }
 
 development_live :: proc "contextless" (item: ^Started) -> bool {
@@ -55,33 +57,38 @@ development_live :: proc "contextless" (item: ^Started) -> bool {
 // Check each edge back to the original connection before granting access.
 development_parent_find :: proc "contextless" (request: Development_Request, connection: ^Connection) -> ^Started {
 	parent := connection.caller
+
 	for &item in started {
 		if item.parent_lexicons != connection do continue
 		if item.development.id == request.id do return nil
 		if item.development.id == request.parent_id do parent = &item
 	}
+
 	ancestor := parent
-	id := request.parent_id
+	id       := request.parent_id
+
 	for depth := request.depth - 1; depth > 0; depth -= 1 {
 		if ancestor == nil || ancestor.parent_lexicons != connection || ancestor.asker != connection.service ||
-		   ancestor.principal != connection.caller.principal || ancestor.development.id != id ||
-		   ancestor.development.depth != depth || .Image in ancestor.revoked || .Store in ancestor.revoked ||
-		   !development_live(ancestor) do return nil
-		id = ancestor.development.parent_id
+		ancestor.principal != connection.caller.principal || ancestor.development.id != id ||
+		ancestor.development.depth != depth || .Image in ancestor.revoked || .Store in ancestor.revoked ||
+		!development_live(ancestor) do return nil
+		id       = ancestor.development.parent_id
 		ancestor = ancestor.development_parent
 	}
+
 	if id != 0 || ancestor != connection.caller do return nil
 	return parent
 }
 
 development_bind :: proc "contextless" (work: ^Start_Work) -> bool {
-	child := work.slot
+	child    := work.slot
 	lexicons := work.asker
-	serial := work.development.serial
+	serial   := work.development.serial
 	if lexicons == nil || serial == 0 || serial > u64(max(u32)) do return false
 	if !development_live(lexicons) do return false
 	expected := pr.lexicon_caller_amount(.Image_Console, serial)
 	if expected > isolated.CALLER_AMOUNT_MASK || expected == pr.lexicon_caller_amount(.Image_Console, 0) do return false
+
 	for &connection in connections {
 		if connection.service != lexicons || u64(connection.serial) != serial do continue
 		parent := connection.caller
@@ -101,11 +108,12 @@ development_bind :: proc "contextless" (work: ^Start_Work) -> bool {
 			child.start_grant_set.store_blocks = grant & isolated.CALLER_AMOUNT_MASK
 			child.parent_storage = storage
 		}
-		child.development = work.development
+		child.development        = work.development
 		child.development_parent = direct
-		child.parent_lexicons = &connection
+		child.parent_lexicons    = &connection
 		return true
 	}
+
 	return false
 }
 
@@ -118,13 +126,14 @@ development_children_stop :: proc "contextless" (parent: ^Started) {
 // Drop the references before root reuses a process or connection slot.
 development_access_end :: proc "contextless" (child: ^Started) {
 	child.development_parent = nil
-	child.parent_lexicons = nil
-	child.parent_storage = nil
+	child.parent_lexicons    = nil
+	child.parent_storage     = nil
 	if child.process != 0 do development_console_stop(child)
 }
 
 development_connection_ended :: proc "contextless" (connection: ^Connection) {
 	if connection.caller == nil || system.name_of(connection.caller.name[:]) != "console" do return
+
 	for &child in started {
 		if child.parent_lexicons == connection || child.parent_storage == connection do development_access_end(&child)
 	}
@@ -134,19 +143,19 @@ development_roles_changed :: proc "contextless" () {
 	for &child in started {
 		if child.parent_lexicons == nil do continue
 		if !is_role_holder(system.name_of(child.parent_lexicons.service.name[:]), .Lexicons) ||
-		   (child.parent_storage != nil && !is_role_holder(system.name_of(child.parent_storage.service.name[:]), .Storage)) {
+		(child.parent_storage != nil && !is_role_holder(system.name_of(child.parent_storage.service.name[:]), .Storage)) {
 			development_access_end(&child)
 		}
 	}
 }
 
-
-
 development_console_stop :: proc "contextless" (child: ^Started) {
 	development_children_stop(child)
+
 	for &view in started {
 		if view.writer == child && view.process != 0 do started_process_stop(&view)
 	}
+
 	started_process_stop(child)
 }
 
@@ -180,8 +189,8 @@ development_console_start :: proc "contextless" (caller: ^Started, record: ring.
 		return kernel_refused(values, command, status)
 	}
 	console := (^pr.Development_Console)(target)
-	request := Development_Request{serial = console.parent_connection, id = console.console_id, parent_id = console.spec.parent_console_id, depth = console.depth}
-	valid := pr.development_console_valid(console, caller.principal)
+	request := Development_Request {serial = console.parent_connection, id = console.console_id, parent_id = console.spec.parent_console_id, depth = console.depth}
+	valid   := pr.development_console_valid(console, caller.principal)
 	if valid && console.spec.store_count != 0 {
 		request.store, valid = pr.plan_store_rights_of_word(console.spec.stores[0].rights_word)
 	}
@@ -204,16 +213,16 @@ development_console_start :: proc "contextless" (caller: ^Started, record: ring.
 	if outcome := start("console", caller.principal, caller, nil, &process, values, development_console = memory, development_start = startup, development = request); outcome != .Succeeded {
 		return outcome
 	}
-	channel := system.give(caller.requests_memory, startup, {.Read, .Write}) or status {
+	channel := system.give(caller.requests_memory, startup, { .Read, .Write }) or status {
 		development_console_stop(process)
 		return kernel_refused(values, command, status)
 	}
-	observer := system.give(caller.requests_memory, process.process, {.Read}) or status {
+	observer := system.give(caller.requests_memory, process.process, { .Read }) or status {
 		_, _ = system.handle_revoke(startup)
 		development_console_stop(process)
 		return kernel_refused(values, command, status)
 	}
-	child^ = process
+	child^  = process
 	values^ = {0 = u64(observer), 1 = u64(channel)}
 	return .Succeeded
 }

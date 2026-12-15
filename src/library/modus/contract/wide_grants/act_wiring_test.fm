@@ -15,19 +15,19 @@ pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 act_test_hash :: proc(label: string) -> blake3.Hash {
-	return blake3.hash(transmute([]u8)label)
+	return blake3.hash(transmute([]u8) label)
 }
 
 @(private = "file")
 act_test_terms :: proc(principal: u64 = 0) -> Wide_Grant_Terms {
 	terms := Wide_Grant_Terms {
-		principal_id          = principal,
+		principal_id = principal,
 		grantee_identity_hash = act_test_hash("agent-client-key-1"),
 		authorities_word      = wide_authorities_to_word({.View_Screen, .Send_Input}),
 		target_window_count   = 2,
 		target_window_ids     = {0 = 10, 1 = 20},
-		duration_ms           = DEFAULT_WIDE_GRANT_DURATION_MS,
-		survives_restart      = false,
+		duration_ms      = DEFAULT_WIDE_GRANT_DURATION_MS,
+		survives_restart = false,
 	}
 	_ = wide_grant_terms_seal(&terms)
 	return terms
@@ -36,7 +36,7 @@ act_test_terms :: proc(principal: u64 = 0) -> Wide_Grant_Terms {
 // A plan of act spaces small enough to fill in a test: a whole ring of
 // reserve, and room for one grant of a few records.
 @(private = "file")
-ACT_TEST_PLAN :: Act_Space_Plan{bound_records = 48, retained_grants = 1, records_per_minute = 1, grant_records_least = 1}
+ACT_TEST_PLAN :: Act_Space_Plan {bound_records = 48, retained_grants = 1, records_per_minute = 1, grant_records_least = 1}
 
 @(private = "file")
 act_test_store_bind :: proc(store: ^Space_Store, principal: u64) -> ^pr.Memory_Private_Store {
@@ -53,15 +53,16 @@ act_test_store_bind :: proc(store: ^Space_Store, principal: u64) -> ^pr.Memory_P
 test_authority_key_refuses_weak_entropy_zero_key_and_tampering :: proc(t: ^testing.T) {
 	fresh_key := act_test_hash("boot-fresh-authority-key-1")
 	other_key := act_test_hash("boot-fresh-authority-key-2")
-	verifier := act_test_hash("unlock-passphrase-token")
-	terms := act_test_terms(0)
+	verifier  := act_test_hash("unlock-passphrase-token")
+	terms     := act_test_terms(0)
 
 	// Refusal 1: Weak entropy (None, Weak, unknown word) refused even with non-zero key.
 	auth: Wide_Grant_Authority
+
 	for bad_strength in (op.Seed_Strength.[.None, .Weak, op.Seed_Strength(99), op.Seed_Strength(255)]) {
 		testing.expect(t, !authority_init_from_bytes(&auth, fresh_key, bad_strength), "weak or unknown entropy must be refused")
 		testing.expect_value(t, auth.status, Authority_Key_Status.Refused_Weak_Entropy)
-		testing.expect_value(t, auth.key, Authority_Key{})
+		testing.expect_value(t, auth.key, Authority_Key {})
 		_, words_ok := authority_context_words(&auth)
 		testing.expect(t, !words_ok, "unready authority must not expose context words")
 		_, mint_refusal := authority_mint_proof(&auth, &terms, .Passphrase_Verified, .Local_Unlock_Dialog, verifier, 1000)
@@ -72,7 +73,7 @@ test_authority_key_refuses_weak_entropy_zero_key_and_tampering :: proc(t: ^testi
 	for good_strength in (op.Seed_Strength.[.Processor, .Entropy]) {
 		testing.expect(t, !authority_init_from_bytes(&auth, {}, good_strength), "zero key must be refused")
 		testing.expect_value(t, auth.status, Authority_Key_Status.Refused_Zero_Key)
-		testing.expect_value(t, auth.key, Authority_Key{})
+		testing.expect_value(t, auth.key, Authority_Key {})
 		_, words_ok := authority_context_words(&auth)
 		testing.expect(t, !words_ok, "zero-key authority must not expose context words")
 	}
@@ -98,7 +99,7 @@ test_authority_key_refuses_weak_entropy_zero_key_and_tampering :: proc(t: ^testi
 	testing.expect_value(t, rebuilt, auth.key)
 
 	// Refusal 3: Remote_Display_Input origin is refused and does not advance proof serial.
-	serial_before := auth.next_proof_serial
+	serial_before     := auth.next_proof_serial
 	_, remote_refusal := authority_mint_proof(&auth, &terms, .Passphrase_Verified, .Remote_Display_Input, verifier, 1000)
 	testing.expect_value(t, remote_refusal, Wide_Grant_Refusal.Invalid_Proof)
 	testing.expect_value(t, auth.next_proof_serial, serial_before)
@@ -128,7 +129,7 @@ test_authority_key_refuses_weak_entropy_zero_key_and_tampering :: proc(t: ^testi
 	// Erase clears the key and blocks subsequent proof minting.
 	authority_erase(&auth)
 	testing.expect_value(t, auth.status, Authority_Key_Status.Uninitialized)
-	testing.expect_value(t, auth.key, Authority_Key{})
+	testing.expect_value(t, auth.key, Authority_Key {})
 	_, after_erase := authority_mint_proof(&auth, &terms, .Passphrase_Verified, .Local_Unlock_Dialog, verifier, 3000)
 	testing.expect_value(t, after_erase, Wide_Grant_Refusal.Invalid_Proof)
 }
@@ -159,24 +160,24 @@ the_key_of_one_principal_makes_no_proof_for_another :: proc(t: ^testing.T) {
 	erased := run
 	authority_erase(&erased)
 	testing.expect(t, !authority_init_for_principal(&derived, &erased, 1))
-	testing.expect_value(t, derived.key, Authority_Key{})
+	testing.expect_value(t, derived.key, Authority_Key {})
 
 	// The key of principal 1 refuses the terms of principal 0, and the
 	// largest slot.
 	terms_of_first := act_test_terms(0)
-	serial_before := second.next_proof_serial
-	_, other := authority_mint_proof(&second, &terms_of_first, .Passphrase_Verified, .Local_Unlock_Dialog, verifier, 1000)
+	serial_before  := second.next_proof_serial
+	_, other       := authority_mint_proof(&second, &terms_of_first, .Passphrase_Verified, .Local_Unlock_Dialog, verifier, 1000)
 	testing.expect_value(t, other, Wide_Grant_Refusal.Invalid_Proof)
 	testing.expect_value(t, second.next_proof_serial, serial_before)
 	terms_of_largest := act_test_terms(max(u64))
-	_, largest := authority_mint_proof(&second, &terms_of_largest, .Passphrase_Verified, .Local_Unlock_Dialog, verifier, 1000)
+	_, largest       := authority_mint_proof(&second, &terms_of_largest, .Passphrase_Verified, .Local_Unlock_Dialog, verifier, 1000)
 	testing.expect_value(t, largest, Wide_Grant_Refusal.Invalid_Proof)
 
 	// A proof that the key of principal 1 made for its own terms does not
 	// verify under the key of principal 0, even with the field principal
 	// changed to 0.
 	terms_of_second := act_test_terms(1)
-	proof, made := authority_mint_proof(&second, &terms_of_second, .Passphrase_Verified, .Local_Unlock_Dialog, verifier, 2000)
+	proof, made     := authority_mint_proof(&second, &terms_of_second, .Passphrase_Verified, .Local_Unlock_Dialog, verifier, 2000)
 	testing.expect_value(t, made, Wide_Grant_Refusal.None)
 	testing.expect_value(t, wide_grant_proof_validate(first.key, &terms_of_second, &proof, {}, 0), Wide_Grant_Refusal.Invalid_Proof)
 	forged := proof
@@ -205,16 +206,18 @@ test_act_stream_borders_and_wiring_row_builder :: proc(t: ^testing.T) {
 		_, ok := act_producer_from_word(bad)
 		testing.expect(t, !ok, "invalid Act_Producer word must be refused")
 	}
+
 	for member in Act_Producer {
 		if member == .None {
 			continue
 		}
 		parsed, ok := act_producer_from_word(u64(member))
 		testing.expect(t, ok && parsed == member)
-		from_name, name_ok := act_producer_from_source_name(transmute([]u8)ACT_PRODUCER_NAMES[member])
+		from_name, name_ok := act_producer_from_source_name(transmute([]u8) ACT_PRODUCER_NAMES[member])
 		testing.expect(t, name_ok && from_name == member)
 	}
-	_, unknown_name := act_producer_from_source_name(transmute([]u8)string("unknown"))
+
+	_, unknown_name := act_producer_from_source_name(transmute([]u8) string("unknown"))
 	testing.expect(t, !unknown_name)
 
 	// Act_Stream_Record border checks.
@@ -248,7 +251,7 @@ test_act_stream_borders_and_wiring_row_builder :: proc(t: ^testing.T) {
 	_, _, r = act_stream_record_validate(&no_window)
 	testing.expect_value(t, r, Act_Wiring_Refusal.Missing_Target_Window)
 
-	encoded := act_stream_record_encode(&good)
+	encoded         := act_stream_record_encode(&good)
 	decoded, dec_ok := act_stream_record_decode(encoded[:])
 	testing.expect(t, dec_ok && decoded == good)
 	_, short_ok := act_stream_record_decode(encoded[:len(encoded) - 1])
@@ -295,6 +298,7 @@ test_act_stream_borders_and_wiring_row_builder :: proc(t: ^testing.T) {
 	testing.expect_value(t, terms.kind_word, i64(Collector_Space_Kind.Audit))
 	testing.expect_value(t, terms.forwarding_word, i64(Space_Forwarding.Keeps))
 	testing.expect_value(t, terms.record_size, i64(size_of(Act_Stream_Record)))
+
 	for row, idx in rows {
 		testing.expect_value(t, row.pace, u32(output.Wiring_Pace.Always_Holds_Writer))
 		testing.expect_value(t, row.reader_handle, u32(1))
@@ -335,7 +339,7 @@ test_grant_act_router_wiring_refusals_and_revocation :: proc(t: ^testing.T) {
 	// Refusal 2: Attach with grant_serial 0, wrong principal, or bad bound changes nothing.
 	testing.expect_value(t, act_wiring_attach(&router, store, 0, 0, {.View_Screen}, 60_000, 100), Act_Wiring_Refusal.No_Active_Grant)
 	testing.expect_value(t, act_wiring_attach(&router, store, 1, 1, {.View_Screen}, 60_000, 100), Act_Wiring_Refusal.Principal_Mismatch)
-	testing.expect_value(t, act_wiring_attach(&router, store, 1, 0, {.View_Screen}, 60_000, 100, Act_Space_Plan{}), Act_Wiring_Refusal.Bad_Bound)
+	testing.expect_value(t, act_wiring_attach(&router, store, 1, 0, {.View_Screen}, 60_000, 100, Act_Space_Plan {}), Act_Wiring_Refusal.Bad_Bound)
 	small := ACT_TEST_PLAN
 	small.bound_records = i64(ACT_RING_CAPACITY)
 	testing.expect_value(t, act_wiring_attach(&router, store, 1, 0, {.View_Screen}, 60_000, 100, small), Act_Wiring_Refusal.Bad_Bound)
@@ -394,23 +398,26 @@ test_grant_act_router_wiring_refusals_and_revocation :: proc(t: ^testing.T) {
 		{grant_serial = 1, principal_id = 0, timestamp_ms = 140, producer_word = u64(Act_Producer.Remote_Service), act_kind_word = u64(Act_Kind.Frame_Read), target_window_id = 10},
 		{grant_serial = 1, principal_id = 0, timestamp_ms = 150, producer_word = u64(Act_Producer.Trusted_Display), act_kind_word = u64(Act_Kind.Key_Injected), target_window_id = 10, detail_word_0 = 5},
 	}
+
 	for sample, index in samples {
 		_, r := act_wiring_emit(&router, store, sample)
 		// The agent console has no space in this layer: its record is refused.
-		testing.expect_value(t, r, index == 1 ? Act_Wiring_Refusal.Producer_Not_Wired : Act_Wiring_Refusal.None)
+		testing.expect_value(t, r, index == 1 ?Act_Wiring_Refusal.Producer_Not_Wired: Act_Wiring_Refusal.None)
 	}
+
 	testing.expect_value(t, router.emitted_counts[.Root_Service], u64(2))
 	testing.expect_value(t, router.emitted_counts[.Agent_Console], u64(0))
 	testing.expect_value(t, router.emitted_counts[.Remote_Service], u64(1))
 	testing.expect_value(t, router.emitted_counts[.Trusted_Display], u64(1))
 
 	// Refusal 6: Filling a producer's audit space fails closed with Audit_Space_Full.
-	for i in u64(0) ..< u64(ACT_TEST_PLAN.bound_records) - 1 {
+	for i in u64(0)..<u64(ACT_TEST_PLAN.bound_records) - 1 {
 		fill_rec := samples[3]
 		fill_rec.timestamp_ms = 151 + i
 		_, r := act_wiring_emit(&router, store, fill_rec)
 		testing.expect_value(t, r, Act_Wiring_Refusal.None)
 	}
+
 	overflow_rec := samples[3]
 	overflow_rec.timestamp_ms = 199
 	_, emit_r = act_wiring_emit(&router, store, overflow_rec)
@@ -424,7 +431,7 @@ test_grant_act_router_wiring_refusals_and_revocation :: proc(t: ^testing.T) {
 	// Revocation writes Grant_Revoked to root.acts and stops all recording immediately.
 	testing.expect_value(t, act_wiring_revoke(&router, store, 1, .Principal_Revoked, 200), Act_Wiring_Refusal.None)
 	testing.expect_value(t, router.state, Act_Wiring_State.Ended)
-	testing.expect_value(t, router.wired_producers, Act_Producers{})
+	testing.expect_value(t, router.wired_producers, Act_Producers {})
 	testing.expect(t, router.revocation_recorded, "revocation record must be persisted in root.acts")
 	testing.expect_value(t, router.emitted_counts[.Root_Service], u64(3))
 
@@ -448,14 +455,16 @@ test_grant_act_router_wiring_refusals_and_revocation :: proc(t: ^testing.T) {
 	testing.expect_value(t, router.retained.count, 1)
 	display := space_of(store, router.space_numbers[.Trusted_Display])
 	testing.expect_value(t, display.kept_first_serial, u64(ACT_TEST_PLAN.bound_records))
+
 	// The root service fills its own space; the revocation still ends the
 	// grant, with no record of its end.
-	for index in u64(0) ..< u64(ACT_TEST_PLAN.bound_records) {
+	for index in u64(0)..<u64(ACT_TEST_PLAN.bound_records) {
 		filler := samples[0]
 		filler.grant_serial = 2
 		filler.timestamp_ms = 301 + index
 		_, _ = act_wiring_emit(&router, store, filler)
 	}
+
 	testing.expect_value(t, act_wiring_revoke(&router, store, 2, .Duplicate_Connection, 400), Act_Wiring_Refusal.None)
 	testing.expect_value(t, router.state, Act_Wiring_State.Ended)
 	testing.expect(t, !router.revocation_recorded, "full audit space skips append but still ends wiring")
@@ -481,7 +490,7 @@ act_test_remote_record :: proc(grant_serial: u64, timestamp_ms: u64, producer :=
 
 @(private = "file")
 act_test_remote_link :: proc(t: ^testing.T, links: ^Source_Links, store: ^Space_Store, tag: u32, bound: i64) -> ^Source_Link {
-	link, refusal := link_open(links, store, tag, transmute([]u8)string("remote"), transmute([]u8)string(ACT_OUTPUT_NAME), act_audit_space_terms(bound), size_of(Act_Stream_Record))
+	link, refusal := link_open(links, store, tag, transmute([]u8) string("remote"), transmute([]u8) string(ACT_OUTPUT_NAME), act_audit_space_terms(bound), size_of(Act_Stream_Record))
 	testing.expect_value(t, refusal, Space_Refusal.None)
 	return link
 }
@@ -489,7 +498,7 @@ act_test_remote_link :: proc(t: ^testing.T, links: ^Source_Links, store: ^Space_
 @(private = "file")
 act_test_kept :: proc(store: ^Space_Store, space: u32) -> u64 {
 	found := space_of(store, space)
-	return found == nil ? 0 : u64(found.count)
+	return found == nil ?0: u64(found.count)
 }
 
 // A record on a ring of act records that breaks the gate closes its link
@@ -509,28 +518,30 @@ test_a_record_after_revocation_is_refused_and_kept_nowhere :: proc(t: ^testing.T
 
 	short := act_test_remote_record(1, 110)
 	broken := (struct {
-		record:   [size_of(Act_Stream_Record)]u8,
-		expected: Act_Wiring_Refusal,
-	} ).[
+			record:   [size_of(Act_Stream_Record)]u8,
+			expected: Act_Wiring_Refusal,
+		}).[
 		{act_test_remote_record(1, 110, .Trusted_Display, .Key_Injected), .Bad_Producer},
 		{act_test_remote_record(2, 110), .Grant_Serial_Mismatch},
 		{act_test_remote_record(1, 110, .Remote_Service, .Grant_Revoked), .Bad_Act_Kind},
 		{act_test_remote_record(1, 99), .Clock_Went_Back},
 	]
+
 	for case_of, index in broken {
 		links, _ := source_links_heap()
-		link := act_test_remote_link(t, &links, store, 5, ACT_TEST_PLAN.bound_records)
-		record := case_of.record
+		link     := act_test_remote_link(t, &links, store, 5, ACT_TEST_PLAN.bound_records)
+		record   := case_of.record
 		step, act_refusal, _ := act_link_keep(&router, store, link, record[:], .Remote_Service, 110)
 		testing.expect(t, step == .Refused && act_refusal == case_of.expected, "case %d: %v %v")
 		testing.expect_value(t, link.state, Source_Link_State.Ended)
 		testing.expect(t, !link.pending)
 		testing.expect_value(t, act_test_kept(store, link.space), u64(0))
 	}
+
 	// A record of a wrong size never decodes.
 	{
 		links, _ := source_links_heap()
-		link := act_test_remote_link(t, &links, store, 5, ACT_TEST_PLAN.bound_records)
+		link     := act_test_remote_link(t, &links, store, 5, ACT_TEST_PLAN.bound_records)
 		step, act_refusal, _ := act_link_keep(&router, store, link, short[:size_of(Act_Stream_Record) - 1], .Remote_Service, 110)
 		testing.expect_value(t, step, Link_Step.Refused)
 		testing.expect_value(t, act_refusal, Act_Wiring_Refusal.Bad_Producer)
@@ -538,8 +549,8 @@ test_a_record_after_revocation_is_refused_and_kept_nowhere :: proc(t: ^testing.T
 	}
 
 	links, _ := source_links_heap()
-	link := act_test_remote_link(t, &links, store, 5, ACT_TEST_PLAN.bound_records)
-	kept := act_test_remote_record(1, 110)
+	link     := act_test_remote_link(t, &links, store, 5, ACT_TEST_PLAN.bound_records)
+	kept     := act_test_remote_record(1, 110)
 	step, act_refusal, _ := act_link_keep(&router, store, link, kept[:], .Remote_Service, 110)
 	testing.expect_value(t, step, Link_Step.Kept)
 	testing.expect_value(t, act_refusal, Act_Wiring_Refusal.None)
@@ -573,7 +584,7 @@ test_the_lock_leaves_its_end_record :: proc(t: ^testing.T) {
 	again := (^Space_Store)(_rt.heap_alloc(size_of(Space_Store)))
 	defer _rt.heap_free(again)
 	space_store_init(again, 0, TEST_COLLECTOR_IDENTIFIER, pr.memory_private_store_port(memory), space_window_heap_port())
-	reader := Space_Reader{principal = 0, acts_for_principal = true}
+	reader := Space_Reader {principal = 0, acts_for_principal = true}
 	copy(reader.name[:], "console")
 	heads: [4]Kept_Record_Head
 	bytes: [4 * size_of(Act_Stream_Record)]u8
@@ -600,19 +611,21 @@ test_a_grant_keeps_more_records_than_memory :: proc(t: ^testing.T) {
 	testing.expect_value(t, act_wiring_attach(&router, store, 1, 0, {.View_Screen, .Send_Input}, 60 * 60_000, 100), Act_Wiring_Refusal.None)
 	testing.expect(t, act_grant_allowance(ACT_SPACE_PLAN, 60 * 60_000) >= 100)
 	links, _ := source_links_heap()
-	link := act_test_remote_link(t, &links, store, 5, ACT_SPACE_PLAN.bound_records)
-	for index in u64(0) ..< 100 {
-		record := act_test_remote_record(1, 110 + index)
+	link     := act_test_remote_link(t, &links, store, 5, ACT_SPACE_PLAN.bound_records)
+
+	for index in u64(0)..<100 {
+		record     := act_test_remote_record(1, 110 + index)
 		step, _, _ := act_link_keep(&router, store, link, record[:], .Remote_Service, 110 + index)
 		testing.expect(t, step == .Kept, "the record %d was not kept")
 	}
+
 	space := space_of(store, link.space)
 	testing.expect_value(t, space_kept_count(space), u64(100))
 	testing.expect_value(t, space.count, u32(SPACE_RECORDS_MOST))
 	testing.expect_value(t, space.first_serial, u64(100 - SPACE_RECORDS_MOST))
 	verified, _ := space_verify(store, link.space)
 	testing.expect_value(t, verified, Space_Refusal.None)
-	last_hash := space.last_hash
+	last_hash    := space.last_hash
 	space_number := link.space
 
 	again := (^Space_Store)(_rt.heap_alloc(size_of(Space_Store)))
@@ -640,12 +653,14 @@ test_the_seventeenth_grant_rotates_the_oldest_out :: proc(t: ^testing.T) {
 	defer _rt.heap_free(memory)
 	router: Grant_Act_Router
 	now := u64(100)
-	for grant in u64(1) ..= 17 {
+
+	for grant in u64(1)..=17 {
 		testing.expect(t, act_wiring_attach(&router, store, grant, 0, {.View_Screen}, 60_000, now) == .None, "the grant %d did not start")
 		testing.expect_value(t, act_wiring_revoke(&router, store, grant, .Principal_Revoked, now + 1), Act_Wiring_Refusal.None)
 		testing.expect(t, router.revocation_recorded)
 		now += 10
 	}
+
 	testing.expect_value(t, router.retained.count, ACT_SPACE_PLAN.retained_grants)
 	testing.expect_value(t, router.retained.rows[0].grant_serial, u64(17 - ACT_SPACE_PLAN.retained_grants + 1))
 	testing.expect_value(t, router.retained.rows[router.retained.count - 1].grant_serial, u64(17))
@@ -667,9 +682,10 @@ test_the_seventeenth_grant_rotates_the_oldest_out :: proc(t: ^testing.T) {
 	saved_length := ring_object.length
 	saved_header: [format_header.HEADER_SIZE]u8
 	copy(saved_header[:], ring_object.bytes[:format_header.HEADER_SIZE])
+
 	for header_case in format_header.Header_Case {
 		ring_object.length = len(format_header.header_case_write(ring_object.bytes[:saved_length], .Retained_Grants, header_case))
-		case_store := (^Space_Store)(_rt.heap_alloc(size_of(Space_Store)))
+		case_store        := (^Space_Store)(_rt.heap_alloc(size_of(Space_Store)))
 		space_store_init(case_store, 0, TEST_COLLECTOR_IDENTIFIER, pr.memory_private_store_port(memory), space_window_heap_port())
 		case_router: Grant_Act_Router
 		testing.expect(t, act_wiring_attach(&case_router, case_store, 18, 0, {.View_Screen}, 60_000, now) != .None, "%v: the ring is taken")
@@ -677,6 +693,7 @@ test_the_seventeenth_grant_rotates_the_oldest_out :: proc(t: ^testing.T) {
 		ring_object.length = saved_length
 		copy(ring_object.bytes[:format_header.HEADER_SIZE], saved_header[:])
 	}
+
 	whole_store := (^Space_Store)(_rt.heap_alloc(size_of(Space_Store)))
 	defer _rt.heap_free(whole_store)
 	space_store_init(whole_store, 0, TEST_COLLECTOR_IDENTIFIER, pr.memory_private_store_port(memory), space_window_heap_port())
@@ -685,7 +702,7 @@ test_the_seventeenth_grant_rotates_the_oldest_out :: proc(t: ^testing.T) {
 	testing.expect_value(t, whole.retained.count, ACT_SPACE_PLAN.retained_grants)
 
 	// A small plan: two grants of 16 records of remote fill its space.
-	small := Act_Space_Plan{bound_records = 64, retained_grants = 2, records_per_minute = 1, grant_records_least = 1}
+	small := Act_Space_Plan {bound_records = 64, retained_grants = 2, records_per_minute = 1, grant_records_least = 1}
 	testing.expect_value(t, act_grant_records_most(small), u64(16))
 	rotating := (^Space_Store)(_rt.heap_alloc(size_of(Space_Store)))
 	defer _rt.heap_free(rotating)
@@ -693,18 +710,22 @@ test_the_seventeenth_grant_rotates_the_oldest_out :: proc(t: ^testing.T) {
 	defer _rt.heap_free(rotating_memory)
 	small_router: Grant_Act_Router
 	time := u64(1000)
-	for grant in u64(1) ..= 3 {
+
+	for grant in u64(1)..=3 {
 		testing.expect_value(t, act_wiring_attach(&small_router, rotating, grant, 0, {.View_Screen}, 16 * 60_000, time, small), Act_Wiring_Refusal.None)
 		links, _ := source_links_heap()
-		link := act_test_remote_link(t, &links, rotating, u32(grant), small.bound_records)
-		for index in u64(0) ..< 16 {
-			record := act_test_remote_record(grant, time + 1 + index)
+		link     := act_test_remote_link(t, &links, rotating, u32(grant), small.bound_records)
+
+		for index in u64(0)..<16 {
+			record     := act_test_remote_record(grant, time + 1 + index)
 			step, _, _ := act_link_keep(&small_router, rotating, link, record[:], .Remote_Service, time + 1 + index)
 			testing.expect_value(t, step, Link_Step.Kept)
 		}
+
 		testing.expect_value(t, act_wiring_revoke(&small_router, rotating, grant, .Time_Bound, time + 100), Act_Wiring_Refusal.None)
 		time += 1000
 	}
+
 	remote_space := space_of(rotating, small_router.space_numbers[.Remote_Service])
 	// The third grant rotated the first out: its segment left.
 	testing.expect_value(t, remote_space.kept_first_serial, u64(16))
@@ -744,7 +765,7 @@ test_a_replaced_grant_closes_each_of_its_rings :: proc(t: ^testing.T) {
 	router: Grant_Act_Router
 	testing.expect_value(t, act_wiring_attach(&router, store, 1, 0, {.View_Screen, .Send_Input}, 60_000, 100, ACT_TEST_PLAN), Act_Wiring_Refusal.None)
 	links, _ := source_links_heap()
-	link := act_test_remote_link(t, &links, store, 5, ACT_TEST_PLAN.bound_records)
+	link     := act_test_remote_link(t, &links, store, 5, ACT_TEST_PLAN.bound_records)
 	closed: [4]u32
 	// A grant that holds closes nothing.
 	testing.expect_value(t, act_links_close_replaced(&router, &links, closed[:]), 0)
@@ -777,23 +798,27 @@ test_a_full_act_space_never_blocks_the_end_of_its_grant :: proc(t: ^testing.T) {
 	router: Grant_Act_Router
 	testing.expect_value(t, act_wiring_attach(&router, store, 1, 0, {.View_Screen, .Send_Input}, 60_000, 100, ACT_TEST_PLAN), Act_Wiring_Refusal.None)
 	links, _ := source_links_heap()
-	link := act_test_remote_link(t, &links, store, 5, ACT_TEST_PLAN.bound_records)
+	link     := act_test_remote_link(t, &links, store, 5, ACT_TEST_PLAN.bound_records)
 	closed: [4]u32
 	reserve_at := u64(ACT_TEST_PLAN.bound_records) - u64(ACT_RING_CAPACITY)
-	for index in u64(0) ..< reserve_at {
+
+	for index in u64(0)..<reserve_at {
 		testing.expect(t, act_link_may_read(&router, store, link))
-		record := act_test_remote_record(1, 110 + index)
+		record     := act_test_remote_record(1, 110 + index)
 		step, _, _ := act_link_keep(&router, store, link, record[:], .Remote_Service, 110 + index)
 		testing.expect_value(t, step, Link_Step.Kept)
 	}
+
 	// The room of one ring is left: the collector reads no more.
 	testing.expect(t, !act_link_may_read(&router, store, link))
+
 	// The ring of the reserve, read anyway, fills the space; one more waits.
-	for index in reserve_at ..< u64(ACT_TEST_PLAN.bound_records) {
-		record := act_test_remote_record(1, 110 + index)
+	for index in reserve_at..<u64(ACT_TEST_PLAN.bound_records) {
+		record     := act_test_remote_record(1, 110 + index)
 		step, _, _ := act_link_keep(&router, store, link, record[:], .Remote_Service, 110 + index)
 		testing.expect_value(t, step, Link_Step.Kept)
 	}
+
 	held := act_test_remote_record(1, 170)
 	step, act_refusal, space_refusal := act_link_keep(&router, store, link, held[:], .Remote_Service, 170)
 	testing.expect_value(t, step, Link_Step.Held)
@@ -818,7 +843,7 @@ test_a_full_act_space_never_blocks_the_end_of_its_grant :: proc(t: ^testing.T) {
 	// A ring of another writer, read after the end: its record of before
 	// the end is kept, one of after the end is refused.
 	display_links, _ := source_links_heap()
-	display_link, display_open := link_open(&display_links, store, 6, transmute([]u8)string("compositor"), transmute([]u8)string(ACT_OUTPUT_NAME), act_audit_space_terms(ACT_TEST_PLAN.bound_records), size_of(Act_Stream_Record))
+	display_link, display_open := link_open(&display_links, store, 6, transmute([]u8) string("compositor"), transmute([]u8) string(ACT_OUTPUT_NAME), act_audit_space_terms(ACT_TEST_PLAN.bound_records), size_of(Act_Stream_Record))
 	testing.expect_value(t, display_open, Space_Refusal.None)
 	before_end := act_test_remote_record(1, 195, .Trusted_Display, .Target_Window_Changed)
 	step, act_refusal, _ = act_link_keep(&router, store, display_link, before_end[:], .Trusted_Display, 201)
@@ -844,18 +869,21 @@ test_twenty_audited_servers_beside_a_wide_grant :: proc(t: ^testing.T) {
 		router: Grant_Act_Router
 		testing.expect_value(t, act_wiring_attach(&router, store, 1, 0, {.View_Screen, .Send_Input}, 60_000, 100, ACT_TEST_PLAN), Act_Wiring_Refusal.None)
 		links, _ := source_links_heap(paid)
-		tag := u32(1)
+		tag      := u32(1)
+
 		for writer in ACT_PRODUCERS_WIRED {
-			_, refusal := link_open(&links, store, tag, transmute([]u8)ACT_PRODUCER_NAMES[writer], transmute([]u8)string(ACT_OUTPUT_NAME), act_audit_space_terms(ACT_TEST_PLAN.bound_records), size_of(Act_Stream_Record))
+			_, refusal := link_open(&links, store, tag, transmute([]u8) ACT_PRODUCER_NAMES[writer], transmute([]u8) string(ACT_OUTPUT_NAME), act_audit_space_terms(ACT_TEST_PLAN.bound_records), size_of(Act_Stream_Record))
 			testing.expect_value(t, refusal, Space_Refusal.None)
 			tag += 1
 		}
+
 		name: [2]u8 = {'s', 'a'}
-		for server in 0 ..< 20 {
-			name[1] = 'a' + u8(server)
-			terms := Space_Terms{kind_word = i64(Collector_Space_Kind.Audit), bound_records = 64, forwarding_word = i64(Space_Forwarding.Keeps), record_size = 8}
-			_, refusal := link_open(&links, store, tag, name[:], transmute([]u8)string("orders"), terms, 8)
-			tag += 1
+
+		for server in 0..<20 {
+			name[1]     = 'a' + u8(server)
+			terms      := Space_Terms {kind_word = i64(Collector_Space_Kind.Audit), bound_records = 64, forwarding_word = i64(Space_Forwarding.Keeps), record_size = 8}
+			_, refusal := link_open(&links, store, tag, name[:], transmute([]u8) string("orders"), terms, 8)
+			tag        += 1
 			if server == 19 && paid == 22 {
 				testing.expect_value(t, refusal, Space_Refusal.Memory_Refused)
 				testing.expect_value(t, space_count(store), 3 + 19)
@@ -864,15 +892,18 @@ test_twenty_audited_servers_beside_a_wide_grant :: proc(t: ^testing.T) {
 			}
 			testing.expect(t, refusal == .None, "the server %d with %d links paid: %v")
 		}
+
 		if paid == 23 {
 			testing.expect_value(t, len(links.links), 23)
 			testing.expect_value(t, space_count(store), 23)
 			active := 0
+
 			for &link in links.links {
 				if link.active {
 					active += 1
 				}
 			}
+
 			testing.expect_value(t, active, 23)
 		}
 	}

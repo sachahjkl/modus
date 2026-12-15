@@ -33,7 +33,7 @@ image_resources :: proc "contextless" (image: []u8) -> []info.Image_Entry {
 		return nil
 	}
 	header := (^info.Image_Header)(raw_data(image))
-	first := size_of(info.Image_Header) + len(modules) * size_of(info.Image_Entry)
+	first  := size_of(info.Image_Header) + len(modules) * size_of(info.Image_Entry)
 	if first + int(header.resource_count) * size_of(info.Image_Entry) > len(image) {
 		return nil
 	}
@@ -49,6 +49,7 @@ image_resource_find :: proc "contextless" (image: []u8, name: string) -> ^info.I
 			return &entry
 		}
 	}
+
 	return nil
 }
 
@@ -60,6 +61,7 @@ image_find :: proc "contextless" (image: []u8, name: string) -> []u8 {
 			return image[entry.offset:][:entry.size]
 		}
 	}
+
 	return nil
 }
 
@@ -71,6 +73,7 @@ image_entry_of :: proc "contextless" (image: []u8, hash: [32]u8) -> ^info.Image_
 			return &entry
 		}
 	}
+
 	return nil
 }
 
@@ -177,17 +180,20 @@ Image_Checks :: struct {
 // entry of no table of the image, and past the capacity.
 image_entry_place :: proc "contextless" (image: []u8, entry: ^info.Image_Entry) -> (place: int, ok: bool) {
 	modules := image_entries(image)
+
 	for &candidate, index in modules {
 		if &candidate == entry {
 			return index, index < IMAGE_CHECK_CAPACITY
 		}
 	}
+
 	for &candidate, index in image_resources(image) {
 		if &candidate == entry {
 			place = len(modules) + index
 			return place, place < IMAGE_CHECK_CAPACITY
 		}
 	}
+
 	return 0, false
 }
 
@@ -233,27 +239,27 @@ IMPORT_CAPACITY :: MODULE_SPACE_CAPACITY
 
 // One module that a loader put in a process: a place of a module space.
 Placed :: struct {
-	hash:          [32]u8, // The module that is loaded.
-	replaces:      [32]u8, // Zero, or the hash of the import that a replacement changed to this module.
-	file:          []u8, // The file of the module, in the load source.
-	original:      []u8, // The file of the module that this one replaces: the names of the exports that an import slot uses.
-	base:          u64, // The address of the module in the process.
-	users:         u32, // The modules that import it, and each load of it by the caller. 0: the place is free.
-	loading:       bool, // Its imports are not all loaded: a module that imports it now makes a cycle.
-	mapped:        bool, // Its segments are mapped in the process.
-	import_count:  u8, // The entries of `import_places` in use.
+	hash:         [32]u8, // The module that is loaded.
+	replaces:     [32]u8, // Zero, or the hash of the import that a replacement changed to this module.
+	file:         []u8, // The file of the module, in the load source.
+	original:     []u8, // The file of the module that this one replaces: the names of the exports that an import slot uses.
+	base:         u64, // The address of the module in the process.
+	users:        u32, // The modules that import it, and each load of it by the caller. 0: the place is free.
+	loading:      bool, // Its imports are not all loaded: a module that imports it now makes a cycle.
+	mapped:       bool, // Its segments are mapped in the process.
+	import_count: u8, // The entries of `import_places` in use.
 	import_places: [IMPORT_CAPACITY]u8, // The place of each import.
 }
 
 // The modules that a loader put in one process. Each module is in it one
 // time: two modules that import a third one call the same copy.
 Module_Space :: struct {
-	process:     Handle, // 0: this process.
-	budget:      Handle, // Pays for the memory of the modules. 0: the budget of this process.
-	source:      Load_Source, // Where the imports come from.
-	next:        u64, // Where the next module goes.
-	modules:     [MODULE_SPACE_CAPACITY]Placed,
-	prepared:    ^Prepared_Modules, // Not nil: each module maps its shared code from this table. nil: each module is a copy of its own.
+	process:  Handle, // 0: this process.
+	budget:   Handle, // Pays for the memory of the modules. 0: the budget of this process.
+	source:   Load_Source, // Where the imports come from.
+	next:     u64, // Where the next module goes.
+	modules:  [MODULE_SPACE_CAPACITY]Placed,
+	prepared: ^Prepared_Modules, // Not nil: each module maps its shared code from this table. nil: each module is a copy of its own.
 	// The modules that place loads now, the first at the bottom: the path
 	// from the module of the caller to the import that loads. place walks
 	// the imports with this table, not with a call for each import, so a
@@ -295,7 +301,7 @@ cycles :: #force_inline proc "contextless" () -> u64 {
 // loader appends one load error for each such import of the whole graph,
 // not only the first (load_source_problems).
 module_space_load :: proc "contextless" (space: ^Module_Space, file: []u8, error: ^module.Load_Error, details: ^Table_To_Append(module.Load_Error) = nil) -> (index: int, ok: bool) {
-	error^ = {}
+	error^        = {}
 	hash, agrees := first_file_hash(space.source, file)
 	if !agrees {
 		// An entry of the image whose bytes do not have its hash: refused
@@ -317,22 +323,26 @@ module_space_load :: proc "contextless" (space: ^Module_Space, file: []u8, error
 		load_source_problems(space.source, file, details)
 	}
 	before: [MODULE_SPACE_CAPACITY]u32
+
 	for item, number in space.modules {
 		before[number] = item.users
 	}
+
 	next := space.next
 	index = place(space, hash, file, error)
 	if index >= 0 {
 		return index, true
 	}
+
 	for &item, number in space.modules {
 		if before[number] == 0 && item.users != 0 {
 			place_remove(space, &item)
 		} else {
-			item.users = before[number]
+			item.users   = before[number]
 			item.loading = false
 		}
 	}
+
 	space.next = next
 	return -1, false
 }
@@ -351,13 +361,15 @@ module_space_release :: proc "contextless" (space: ^Module_Space, index: int, er
 		return true
 	}
 	imports := item.import_places
-	count := item.import_count
+	count   := item.import_count
 	if status := place_remove(space, item); status != .Succeeded && error.stage == u32(module.Load_Stage.None) {
 		error^ = {stage = u32(module.Load_Stage.Unmap), status = u32(status), module = named_of(space.source, item.hash)}
 	}
-	for number in 0 ..< count {
+
+	for number in 0..<count {
 		module_space_release(space, int(imports[number]), error)
 	}
+
 	return error.stage == u32(module.Load_Stage.None)
 }
 
@@ -391,18 +403,21 @@ import_problems :: proc "contextless" (source: Load_Source, importer: [32]u8, fi
 			return
 		}
 	}
+
 	// The space of a process holds no more modules: the walk ends there too.
 	if visited.count == len(visited.hashes) {
 		return
 	}
 	visited.hashes[visited.count] = importer
 	visited.count += 1
-	import_count := int(max(module.count(file, .Imports), 1)) - 1
-	for number in 0 ..< min(import_count, IMPORT_CAPACITY) {
+	import_count  := int(max(module.count(file, .Imports), 1)) - 1
+
+	for number in 0..<min(import_count, IMPORT_CAPACITY) {
 		record, _ := module.record(file, .Imports, u32(number + 1), module.Import)
-		hash := record.hash
+		hash      := record.hash
 		nearest_replaced, nearest_replacement := replaced, replacement
 		replaces: [32]u8
+
 		for item in source.replacements {
 			if item.from == record.hash {
 				hash, replaces = item.to, record.hash
@@ -410,6 +425,7 @@ import_problems :: proc "contextless" (source: Load_Source, importer: [32]u8, fi
 				break
 			}
 		}
+
 		problem := module.Load_Error {
 			module      = named_of(source, importer),
 			imported    = named_of(source, record.hash),
@@ -444,12 +460,14 @@ named_of :: proc "contextless" (source: Load_Source, hash: [32]u8) -> (value: mo
 		module.name_set(&value.name, name_of(entry.name[:]))
 		return value
 	}
+
 	for item in source.files {
 		if item.hash == hash {
 			module.name_set(&value.name, item.name)
 			break
 		}
 	}
+
 	return value
 }
 
@@ -461,12 +479,12 @@ source_file :: proc "contextless" (source: Load_Source, hash: [32]u8) -> (file: 
 	found, agrees := false, false
 	if entry := image_entry_of(source.image, hash); entry != nil {
 		file, found = source.image[entry.offset:][:entry.size], true
-		agrees = image_entry_check(source.image, source.image_checks, entry)
+		agrees      = image_entry_check(source.image, source.image_checks, entry)
 	} else {
 		for item in source.files {
 			if item.hash == hash {
 				file, found = item.bytes, true
-				agrees = blake3.hash(file) == hash
+				agrees      = blake3.hash(file) == hash
 				break
 			}
 		}
@@ -529,19 +547,20 @@ place :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: []u8, e
 		return root
 	}
 	depth := 1
+
 	for depth > 0 {
 		frame := &space.frames[depth - 1]
-		item := &space.modules[frame.item]
+		item  := &space.modules[frame.item]
 		if frame.next_import < frame.import_count {
-			number := frame.next_import
-			record, _ := module.record(item.file, .Imports, u32(number + 1), module.Import)
+			number      := frame.next_import
+			record, _   := module.record(item.file, .Imports, u32(number + 1), module.Import)
 			at, entered := place_enter(space, record.hash, nil, item, error)
 			if at < 0 {
 				return place_failed(space, depth, error)
 			}
 			item.import_places[number] = u8(at)
-			item.import_count += 1
-			frame.next_import += 1
+			item.import_count         += 1
+			frame.next_import         += 1
 			// A module that the space held already needs no frame. Each new
 			// module takes a free place, so the depth never passes the places.
 			if entered {
@@ -554,6 +573,7 @@ place :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: []u8, e
 		}
 		depth -= 1
 	}
+
 	return root
 }
 
@@ -566,10 +586,11 @@ place_failed :: proc "contextless" (space: ^Module_Space, depth: int, error: ^mo
 	for index := depth - 1; index >= 0; index -= 1 {
 		frame := &space.frames[index]
 		if frame.replaces != {} && error.replaced.hash == {} {
-			error.replaced = named_of(space.source, frame.replaces)
+			error.replaced    = named_of(space.source, frame.replaces)
 			error.replacement = named_of(space.source, frame.hash)
 		}
 	}
+
 	return -1
 }
 
@@ -595,21 +616,22 @@ place_enter :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: [
 	fail :: proc "contextless" (space: ^Module_Space, error: ^module.Load_Error, stage: module.Load_Stage, importer: ^Placed, named: [32]u8, hash: [32]u8, replaces: [32]u8) -> (int, bool) {
 		error.stage = u32(stage)
 		if importer != nil {
-			error.module = named_of(space.source, importer.hash)
+			error.module   = named_of(space.source, importer.hash)
 			error.imported = named_of(space.source, named)
 		} else {
 			error.module = named_of(space.source, hash)
 		}
 		if replaces != {} && error.replaced.hash == {} {
-			error.replaced = named_of(space.source, replaces)
+			error.replaced    = named_of(space.source, replaces)
 			error.replacement = named_of(space.source, hash)
 		}
 		return -1, false
 	}
 	free := -1
+
 	for &item, place_index in space.modules {
 		if item.users == 0 {
-			free = free < 0 ? place_index : free
+			free = free < 0 ?place_index: free
 		} else if item.hash == hash {
 			if item.loading {
 				return fail(space, error, .Cycle, importer, named, hash, replaces)
@@ -618,6 +640,7 @@ place_enter :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: [
 			return place_index, false
 		}
 	}
+
 	if free < 0 {
 		return fail(space, error, .Room, importer, named, hash, replaces)
 	}
@@ -627,7 +650,7 @@ place_enter :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: [
 	file_error: module.Error
 	if importer != nil {
 		if file, stage, file_error = source_file(space.source, hash); stage != .None {
-			error.file_error = u32(file_error)
+			error.file_error   = u32(file_error)
 			error.file_version = module.header_reading(file).found_version
 			return fail(space, error, stage, importer, named, hash, replaces)
 		}
@@ -635,7 +658,7 @@ place_enter :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: [
 	if replaces != {} {
 		// The names of the exports that the import slots use are in the module of the import.
 		if original, stage, file_error = source_file(space.source, replaces); stage != .None {
-			error.file_error = u32(file_error)
+			error.file_error   = u32(file_error)
 			error.file_version = module.header_reading(original).found_version
 			return fail(space, error, stage, importer, named, hash, replaces)
 		}
@@ -644,7 +667,7 @@ place_enter :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: [
 	// header that is not valid still stops the load at once, before its
 	// size is used.
 	head := module.header(file) or header_error {
-		error.file_error = u32(header_error)
+		error.file_error   = u32(header_error)
 		error.file_version = module.header_reading(file).found_version
 		return fail(space, error, .Read, importer, named, hash, replaces)
 	}
@@ -662,11 +685,13 @@ place_enter :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: [
 	// The frames on the stack of the walk are the modules that load: each
 	// holds a place with loading set, so they are fewer than the places.
 	depth := 0
+
 	for &placed in space.modules {
 		if placed.loading && &placed != item {
 			depth += 1
 		}
 	}
+
 	space.frames[depth] = {item = free, replaces = replaces, hash = hash, head = head, import_count = import_count}
 	return free, true
 }
@@ -676,28 +701,30 @@ place_enter :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: [
 @(private)
 place_finish :: proc "contextless" (space: ^Module_Space, item: ^Placed, head: module.Header, import_count: int, error: ^module.Load_Error) -> bool {
 	imports: [IMPORT_CAPACITY]module.Bound_Import
-	for number in 0 ..< import_count {
+
+	for number in 0..<import_count {
 		record, _ := module.record(item.file, .Imports, u32(number + 1), module.Import)
-		used := &space.modules[item.import_places[number]]
+		used      := &space.modules[item.import_places[number]]
 		imports[number] = {file = used.file, base = uintptr(used.base)}
 		if used.hash != record.hash {
 			// A replacement: the import slots name exports of the module of the import.
-			imports[number].named = used.replaces == record.hash ? used.original : nil
+			imports[number].named = used.replaces == record.hash ?used.original: nil
 			if imports[number].named == nil {
 				stage: module.Load_Stage
 				file_error: module.Error
 				if imports[number].named, stage, file_error = source_file(space.source, record.hash); stage != .None {
-					error.file_error = u32(file_error)
+					error.file_error   = u32(file_error)
 					error.file_version = module.header_reading(imports[number].named).found_version
-					error.stage = u32(stage)
-					error.module = named_of(space.source, item.hash)
-					error.imported = named_of(space.source, record.hash)
+					error.stage        = u32(stage)
+					error.module       = named_of(space.source, item.hash)
+					error.imported     = named_of(space.source, record.hash)
 					return false
 				}
 			}
 		}
 	}
-	map_module := space.map_module != nil ? space.map_module : place_map
+
+	map_module := space.map_module != nil ?space.map_module: place_map
 	if !map_module(space, item, head, imports[:import_count], error) {
 		return false
 	}
@@ -736,7 +763,7 @@ place_map :: proc "contextless" (space: ^Module_Space, item: ^Placed, head: modu
 		// after evicting unused entries, prepare private copies from the
 		// child's own budget, whose floor already counts its module pages.
 		if prepared_budget_short {
-			error^ = {}
+			error^      = {}
 			use_private = true
 		}
 	}
@@ -765,12 +792,12 @@ place_map :: proc "contextless" (space: ^Module_Space, item: ^Placed, head: modu
 		switch stage {
 		case .Check, .Bind:
 			// The import of the import slot, and its replacement if the loader applied one.
-			error.module = named_of(space.source, item.hash)
+			error.module    = named_of(space.source, item.hash)
 			import_slot, _ := module.record(item.file, .Import_Slots, error.import_slot, module.Import_Slot)
 			if record, has_import := module.record(item.file, .Imports, import_slot.import_index, module.Import); has_import && import_slot.import_index != 0 {
 				error.imported = named_of(space.source, record.hash)
 				if used := &space.modules[item.import_places[import_slot.import_index - 1]]; used.hash != record.hash {
-					error.replaced = error.imported
+					error.replaced    = error.imported
 					error.replacement = named_of(space.source, used.hash)
 				}
 			}
@@ -797,12 +824,14 @@ binding_of :: proc "contextless" (space: ^Module_Space, item: ^Placed) -> [32]u8
 	// The hash of the hash and the base of each import, one after the
 	// other, by an incremental hash: no buffer of all of them.
 	hasher := blake3.hasher_make()
-	for number in 0 ..< int(item.import_count) {
+
+	for number in 0..<int(item.import_count) {
 		used := &space.modules[item.import_places[number]]
-		base := transmute([8]u8)used.base
+		base := transmute([8]u8) used.base
 		blake3.hasher_update(&hasher, used.hash[:])
 		blake3.hasher_update(&hasher, base[:])
 	}
+
 	return blake3.hasher_finish(&hasher)
 }
 
@@ -810,12 +839,13 @@ binding_of :: proc "contextless" (space: ^Module_Space, item: ^Placed) -> [32]u8
 // first status that is not Ok.
 @(private)
 place_unmap :: proc "contextless" (space: ^Module_Space, item: ^Placed) -> (result: call_outcome.Call_Outcome) {
-	for index in 1 ..< module.count(item.file, .Segments) {
+	for index in 1..<module.count(item.file, .Segments) {
 		segment, _ := module.record(item.file, .Segments, index, module.Segment)
 		if status := memory_unmap(rawptr(uintptr(item.base + segment.memory_offset)), space.process); status != .Succeeded && result == .Succeeded {
 			result = status
 		}
 	}
+
 	return result
 }
 
@@ -859,14 +889,16 @@ in_part :: proc "contextless" (segment: module.Segment, part: Module_Part) -> bo
 @(private)
 part_range :: proc "contextless" (file: []u8, part: Module_Part) -> (first, end: u64) {
 	first = max(u64)
-	for index in 1 ..< module.count(file, .Segments) {
+
+	for index in 1..<module.count(file, .Segments) {
 		segment, _ := module.record(file, .Segments, index, module.Segment)
 		if in_part(segment, part) {
 			first = min(first, segment.memory_offset)
-			end = max(end, segment.memory_offset + segment.memory_size)
+			end   = max(end, segment.memory_offset + segment.memory_size)
 		}
 	}
-	return end == 0 ? 0 : first, end
+
+	return end == 0 ?0: first, end
 }
 
 // module_prepare makes a memory object with one part of the module as it
@@ -889,12 +921,14 @@ module_prepare :: proc "contextless" (file: []u8, hash: [32]u8, part: Module_Par
 	// The view starts where the module would start: an offset of the
 	// module is an index, and only the part is memory.
 	view := ([^]u8)(uintptr(address) - uintptr(first))[:end]
-	for index in 1 ..< module.count(file, .Segments) {
+
+	for index in 1..<module.count(file, .Segments) {
 		segment, _ := module.record(file, .Segments, index, module.Segment)
 		if in_part(segment, part) && segment.file_size != 0 {
 			intrinsics.mem_copy_non_overlapping(&view[segment.memory_offset], &file[segment.file_offset], int(segment.file_size))
 		}
 	}
+
 	// The part Code has no rebase and no import slot: the file checks it (rebase
 	// and bind refuse a location in a segment with no Write).
 	ok := part == .Code || code_ready(file, hash, view, base, imports, error, first, end)
@@ -955,6 +989,7 @@ prepared_sweep :: proc "contextless" (table: ^Prepared_Modules) {
 prepared_find :: proc "contextless" (table: ^Prepared_Modules, file: []u8, hash: [32]u8, part: Module_Part, base: u64, binding: [32]u8, imports: []module.Bound_Import, error: ^module.Load_Error, keep: ^Prepared = nil) -> (found: ^Prepared, status: call_outcome.Call_Outcome) {
 	free: ^Prepared
 	table.uses += 1
+
 	for &item in table.modules {
 		if item.memory != 0 && item.hash == hash && item.part == part && item.base == base && item.binding == binding {
 			item.last_use = table.uses
@@ -964,13 +999,16 @@ prepared_find :: proc "contextless" (table: ^Prepared_Modules, file: []u8, hash:
 			free = &item
 		}
 	}
+
 	if free == nil {
 		// A full table is a cache too: it closes the part used least
 		// recently, never the part that this load already holds (keep).
 		uses: [PREPARED_CAPACITY]Prepared_Use
+
 		for item, place in table.modules {
 			uses[place] = {held = item.memory != 0, last_use = item.last_use, in_use = &table.modules[place] == keep}
 		}
+
 		chosen: [1]int
 		if prepared_drop_choose(uses[:], 1, chosen[:]) == 0 {
 			error.stage = u32(module.Load_Stage.Room)
@@ -981,6 +1019,7 @@ prepared_find :: proc "contextless" (table: ^Prepared_Modules, file: []u8, hash:
 		free^ = {}
 	}
 	written: Prepared
+
 	for {
 		written, status = module_prepare(file, hash, part, base, 0, imports, error)
 		if status != .Budget_Or_Capacity_Exhausted {
@@ -990,6 +1029,7 @@ prepared_find :: proc "contextless" (table: ^Prepared_Modules, file: []u8, hash:
 		// pages before giving up on caching this part; held entries remain
 		// mapped by live processes and free no pages if closed.
 		uses: [PREPARED_CAPACITY]Prepared_Use
+
 		for item, place in table.modules {
 			uses[place] = {
 				held     = item.memory != 0,
@@ -997,6 +1037,7 @@ prepared_find :: proc "contextless" (table: ^Prepared_Modules, file: []u8, hash:
 				in_use   = &table.modules[place] == keep || &table.modules[place] == free || (item.memory != 0 && handle_holdings(item.memory) > 0),
 			}
 		}
+
 		chosen: [1]int
 		if prepared_drop_choose(uses[:], 1, chosen[:]) == 0 {
 			return nil, .Budget_Or_Capacity_Exhausted
@@ -1005,6 +1046,7 @@ prepared_find :: proc "contextless" (table: ^Prepared_Modules, file: []u8, hash:
 		close(victim.memory)
 		victim^ = {}
 	}
+
 	if status != .Succeeded {
 		return nil, status
 	}
@@ -1037,12 +1079,12 @@ prepared_find :: proc "contextless" (table: ^Prepared_Modules, file: []u8, hash:
 // write a prepared module.
 @(private)
 segments_map :: proc "contextless" (file: []u8, hash: [32]u8, code, fixed: ^Prepared, process: Handle, base: u64, budget: Handle, imports: []module.Bound_Import, error: ^module.Load_Error) -> call_outcome.Call_Outcome {
-	for index in 1 ..< module.count(file, .Segments) {
+	for index in 1..<module.count(file, .Segments) {
 		segment, _ := module.record(file, .Segments, index, module.Segment)
-		flags := segment_flags(segment)
-		from := code
+		flags      := segment_flags(segment)
+		from       := code
 		if code.part != .All && .Write in flags {
-			own := segment_copy(file, hash, segment, base, budget, imports, error) or_return
+			own       := segment_copy(file, hash, segment, base, budget, imports, error) or_return
 			_, status := memory_map(own, flags, process, base + segment.memory_offset)
 			close(own)
 			if status != .Succeeded {
@@ -1055,6 +1097,7 @@ segments_map :: proc "contextless" (file: []u8, hash: [32]u8, code, fixed: ^Prep
 		}
 		memory_map(from.memory, flags, process, base + segment.memory_offset, (segment.memory_offset - from.first) / PAGE_SIZE, segment.memory_size / PAGE_SIZE) or_return
 	}
+
 	return .Succeeded
 }
 
@@ -1097,33 +1140,38 @@ source_closure :: proc "contextless" (source: Load_Source, file: []u8, files: ^[
 		if entry == nil {
 			return false
 		}
+
 		for item in files[:count^] {
 			if item == entry {
 				return false
 			}
 		}
+
 		if count^ == len(files) {
 			return false
 		}
 		files[count^] = entry
-		count^ += 1
+		count^       += 1
 		return true
 	}
 	first := image_entry_of(source.image, blake3.hash(file))
 	if !add(files, &count, first) {
 		return
 	}
+
 	// Each file that was added is read for its imports one time: the list is
 	// the queue of the walk.
 	for walked := 0; walked < count; walked += 1 {
-		entry := files[walked]
+		entry   := files[walked]
 		current := source.image[entry.offset:][:entry.size]
 		if module.validate(current) != .None {
 			continue
 		}
-		for number in 1 ..< module.count(current, .Imports) {
+
+		for number in 1..<module.count(current, .Imports) {
 			record, _ := module.record(current, .Imports, number, module.Import)
 			add(files, &count, image_entry_of(source.image, record.hash))
+
 			for item in source.replacements {
 				if item.from == record.hash {
 					add(files, &count, image_entry_of(source.image, item.to))
@@ -1131,6 +1179,7 @@ source_closure :: proc "contextless" (source: Load_Source, file: []u8, files: ^[
 			}
 		}
 	}
+
 	return count
 }
 
@@ -1175,9 +1224,11 @@ process_start :: proc "contextless" (file: []u8, name: string, grants: [op.CONTE
 	// Each process has a random seed from its starter (docs/RANDOMNESS.md):
 	// a starter that forgot it does not start a process with no seed.
 	seed_given: u64
-	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
+
+	for index in 0..<op.CONTEXT_VALUE_SEED_COUNT {
 		seed_given |= values[op.CONTEXT_VALUE_SEED + index]
 	}
+
 	if seed_given == 0 {
 		return 0, .Argument_Refused
 	}
@@ -1195,7 +1246,7 @@ process_start :: proc "contextless" (file: []u8, name: string, grants: [op.CONTE
 	}
 	defer close(budget)
 	results: [7]u64
-	results, status = call(.Process_Create, u64(budget), u64(uintptr(raw_data(name))), u64(len(name)), transmute(u64)process_flags)
+	results, status = call(.Process_Create, u64(budget), u64(uintptr(raw_data(name))), u64(len(name)), transmute(u64) process_flags)
 	if status != .Succeeded {
 		return 0, status
 	}
@@ -1294,11 +1345,13 @@ process_fill :: proc "contextless" (process: Handle, budget: Handle, grants: [op
 	defer close(record_memory)
 	record := (^op.Context)(memory_map(record_memory) or_return)
 	defer memory_unmap(record)
+
 	for grant, index in grants {
 		if grant.handle != 0 {
 			record.handles[index] = give(process, grant.handle, grant.rights) or_return
 		}
 	}
+
 	record.handles[op.CONTEXT_BUDGET] = give(process, budget, {.Give, .Read, .Spend}) or_return
 	if wiring != nil {
 		// The objects of the ends come after the load of the modules: the
@@ -1316,18 +1369,18 @@ process_fill :: proc "contextless" (process: Handle, budget: Handle, grants: [op
 
 @(rodata)
 file_error_names := [module.Error]string {
-	.None            = "no error",
-	.Too_Small       = "the file is smaller than a header",
-	.Bad_Magic       = "it does not start with the bytes of a module",
+	.None = "no error",
+	.Too_Small = "the file is smaller than a header",
+	.Bad_Magic = "it does not start with the bytes of a module",
 	.Unknown_Version = "its format version is not the version of this loader",
 	.Unknown_Feature = "it needs a feature that this loader does not know",
 	.Unknown_Machine = "it is for another machine",
-	.Bad_Table       = "a table is outside the file",
-	.Bad_Segment     = "a segment is not valid",
-	.Bad_Rebase      = "a rebase is not in writable data",
+	.Bad_Table = "a table is outside the file",
+	.Bad_Segment = "a segment is not valid",
+	.Bad_Rebase = "a rebase is not in writable data",
 	.Bad_Import_Slot = "an import slot is not valid",
-	.Bad_Import      = "an import is not valid",
-	.Bad_Export      = "an export is not valid",
+	.Bad_Import = "an import is not valid",
+	.Bad_Export = "an export is not valid",
 	.Bad_Own_Hash_Place = "its own-hash place is not in writable data",
 	.Bad_Record_Stream_Place = "the place of a record output or a record input is not in writable data",
 	.Too_Many_Record_Streams = "it declares more record outputs or more record inputs than a module can",
@@ -1346,6 +1399,7 @@ load_error_text :: proc "contextless" (writer: ^Writer, error: ^module.Load_Erro
 			write_hash(writer, value.hash)
 		}
 	}
+
 	described :: proc "contextless" (writer: ^Writer, value: ^module.Described) {
 		// The record can come from another process: a byte that names no
 		// type is written as "?", never as a type.
@@ -1390,7 +1444,7 @@ load_error_text :: proc "contextless" (writer: ^Writer, error: ^module.Load_Erro
 		}
 	}
 	// The module that the stage concerns: the import, or the module itself.
-	subject := error.imported.hash != {} ? &error.imported : &error.module
+	subject := error.imported.hash != {}? & error.imported: &error.module
 	stage := module.load_stage_of_word(error.stage) or {
 		write_part(writer, "load failed at stage ")
 		write_part(writer, u64(error.stage))
@@ -1426,7 +1480,7 @@ load_error_text :: proc "contextless" (writer: ^Writer, error: ^module.Load_Erro
 				write_part(writer, u64(module.file_format_header().version))
 				write_part(writer, " only")
 			} else {
-				write_part(writer, file_error_ok ? file_error_names[file_error] : "an error that this process does not know")
+				write_part(writer, file_error_ok ?file_error_names[file_error]: "an error that this process does not know")
 			}
 			write_part(writer, "\n")
 		}
@@ -1436,7 +1490,7 @@ load_error_text :: proc "contextless" (writer: ^Writer, error: ^module.Load_Erro
 		write_part(writer, " imports ")
 		name(writer, &error.imported)
 		write_part(writer, ", and ")
-		name(writer, error.replacement.hash != {} ? &error.replacement : &error.imported)
+		name(writer, error.replacement.hash != {}? & error.replacement: &error.imported)
 		write_part(writer, " still loads its imports\n")
 	case .Check:
 		name(writer, &error.module)
@@ -1513,7 +1567,7 @@ load_error_text :: proc "contextless" (writer: ^Writer, error: ^module.Load_Erro
 		}
 		write_part(writer, "\n")
 	case .Map, .Unmap:
-		write_part(writer, stage == .Map ? "the kernel refused to map " : "the kernel refused to remove ")
+		write_part(writer, stage == .Map ?"the kernel refused to map ": "the kernel refused to remove ")
 		name(writer, &error.module)
 		// The name of the contract (call_outcome.CALL_OUTCOME_NAMES). The
 		// record can come from another process: a word that names no outcome
@@ -1550,9 +1604,11 @@ write_hash :: proc "contextless" (writer: ^Writer, value: [32]u8) {
 	hash := value
 	digits: [16]u8
 	alphabet := HEX_DIGITS
+
 	for b, index in hash[:8] {
 		digits[2 * index], digits[2 * index + 1] = alphabet[b >> 4], alphabet[b & 0xF]
 	}
+
 	write_part(writer, string(digits[:]))
 	write_part(writer, "...")
 }

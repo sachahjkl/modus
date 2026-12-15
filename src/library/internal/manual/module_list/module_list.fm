@@ -22,30 +22,30 @@ List_Group :: enum u8 {
 // The heading of each group, as the list shows it.
 @(rodata)
 GROUP_TITLES := [List_Group]string {
-	.Applications   = "applications",
-	.Tools          = "tools",
-	.Services       = "system services",
-	.Libraries      = "libraries",
+	.Applications = "applications",
+	.Tools = "tools",
+	.Services = "system services",
+	.Libraries = "libraries",
 	.Demonstrations = "demonstrations",
-	.Tests          = "tests",
-	.Other          = "other",
+	.Tests = "tests",
+	.Other = "other",
 }
 
 // The word of each tag, which the filter matches.
 @(rodata)
 SUBJECT_WORDS := [module.Subject]string {
-	.Graphics  = "graphics",
-	.Text      = "text",
-	.Network   = "network",
-	.Storage   = "storage",
-	.Security  = "security",
+	.Graphics = "graphics",
+	.Text = "text",
+	.Network = "network",
+	.Storage = "storage",
+	.Security = "security",
 	.Processes = "processes",
-	.Memory    = "memory",
-	.Time      = "time",
-	.Sound     = "sound",
-	.Input     = "input",
-	.Faults    = "faults",
-	.Kernel    = "kernel",
+	.Memory = "memory",
+	.Time = "time",
+	.Sound = "sound",
+	.Input = "input",
+	.Faults = "faults",
+	.Kernel = "kernel",
 }
 
 // The bytes of the filter that the principal types.
@@ -80,8 +80,8 @@ List_Module :: struct {
 
 // One row of the list: the heading of a group, or a module.
 Item :: struct {
-	module:      int, // The index of the module in the modules; -1 for the heading of a group.
-	group:       List_Group,
+	module:       int, // The index of the module in the modules; -1 for the heading of a group.
+	group:        List_Group,
 	closed_count: int, // The heading of a closed group: the count of its modules, which the list does not show.
 }
 
@@ -91,14 +91,17 @@ Item :: struct {
 // modules, and the order is made once.
 order_build :: proc "contextless" (modules: []List_Module, order: []int) -> int {
 	count := min(len(modules), len(order))
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		order[index] = index
-		place := index
+		place       := index
+
 		for place > 0 && before(modules[order[place]], modules[order[place - 1]]) {
 			order[place], order[place - 1] = order[place - 1], order[place]
 			place -= 1
 		}
 	}
+
 	return count
 }
 
@@ -114,7 +117,7 @@ before :: proc "contextless" (first, second: List_Module) -> bool {
 // lower gives a byte of ASCII in lower case.
 @(private)
 lower :: proc "contextless" (value: u8) -> u8 {
-	return value >= 'A' && value <= 'Z' ? value + ('a' - 'A') : value
+	return value >= 'A' && value <= 'Z' ?value + ('a' - 'A'): value
 }
 
 // contains_folded says if a text holds a part, with the case of ASCII
@@ -125,9 +128,11 @@ contains_folded :: proc "contextless" (text, part: string) -> bool {
 	if len(part) == 0 {
 		return true
 	}
+
 	for start := 0; start + len(part) <= len(text); start += 1 {
 		same := true
-		for index in 0 ..< len(part) {
+
+		for index in 0..<len(part) {
 			text_byte, part_byte := lower(text[start + index]), lower(part[index])
 			if text_byte == '_' {
 				text_byte = ' '
@@ -140,10 +145,12 @@ contains_folded :: proc "contextless" (text, part: string) -> bool {
 				break
 			}
 		}
+
 		if same {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -154,11 +161,13 @@ matches :: proc "contextless" (item: List_Module, filter: string) -> bool {
 	if len(filter) == 0 || contains_folded(item.name, filter) || contains_folded(GROUP_TITLES[item.group], filter) {
 		return true
 	}
+
 	for subject in item.subjects {
 		if contains_folded(SUBJECT_WORDS[subject], filter) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -174,11 +183,12 @@ items_build :: proc "contextless" (modules: []List_Module, order: []int, filter:
 	write :: proc "contextless" (items: []Item, count: ^int, item: Item) {
 		if count^ < len(items) {
 			items[count^] = item
-			count^ += 1
+			count^       += 1
 		}
 	}
-	heading_written := [List_Group]bool{}
-	closed_tests := 0
+	heading_written := [List_Group]bool {}
+	closed_tests    := 0
+
 	for index in order {
 		if index < 0 || index >= len(modules) {
 			continue
@@ -193,23 +203,27 @@ items_build :: proc "contextless" (modules: []List_Module, order: []int, filter:
 		}
 		if !heading_written[item.group] {
 			heading_written[item.group] = true
-			write(items, &count, Item{module = -1, group = item.group})
+			write(items, &count, Item {module = -1, group = item.group})
 		}
-		write(items, &count, Item{module = index, group = item.group})
+		write(items, &count, Item {module = index, group = item.group})
 	}
+
 	if closed_tests > 0 {
 		// The tests are the last group but Other: a closed heading takes
 		// its place before the modules of Other.
 		place := count
+
 		for place > 0 && items[place - 1].group == .Other {
 			place -= 1
 		}
+
 		if count < len(items) {
 			for moved := count; moved > place; moved -= 1 {
 				items[moved] = items[moved - 1]
 			}
-			items[place] = Item{module = -1, group = .Tests, closed_count = closed_tests}
-			count += 1
+
+			items[place] = Item {module = -1, group = .Tests, closed_count = closed_tests}
+			count       += 1
 		}
 	}
 	return count
@@ -224,14 +238,16 @@ step :: proc "contextless" (items: []Item, row: int, forward: bool) -> int {
 	}
 	start := row
 	if row < 0 || row >= len(items) {
-		start = forward ? -1 : len(items)
+		start = forward ? - 1: len(items)
 	}
-	for place := start + (forward ? 1 : -1); place >= 0 && place < len(items); place += forward ? 1 : -1 {
+
+	for place := start + (forward ?1: -1); place >= 0 && place < len(items); place += forward ?1: -1 {
 		if items[place].module >= 0 {
 			return place
 		}
 	}
-	return row >= 0 && row < len(items) ? row : -1
+
+	return row >= 0 && row < len(items) ?row: -1
 }
 
 // row_of_module gives the row of a module in the list, or -1 when the
@@ -242,5 +258,6 @@ row_of_module :: proc "contextless" (items: []Item, module_index: int) -> int {
 			return place
 		}
 	}
+
 	return -1
 }

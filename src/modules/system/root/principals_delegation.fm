@@ -44,14 +44,14 @@ PRINCIPALS_RESTART_LIMIT :: 3
 PRINCIPALS_ANSWERS_PER_PASS :: 2 * rd.PRINCIPALS_TRANSFER_PLACE_COUNT
 
 #assert(rd.PRINCIPAL_NAME_CAPACITY == principals.NAME_LIMIT)
-#assert(len(disk_process.Client_Key_Row{}.key) == len(rd.Client_Key_Input{}.client_key))
+#assert(len(disk_process.Client_Key_Row {} .key) == len(rd.Client_Key_Input {} .client_key))
 
 // What the core told the principals service: the bridge sends what differs
 // from the state of the core.
 Principals_Mirror :: struct {
-	registered:          [principals.PRINCIPAL_CAPACITY]bool,
-	unlocked:            [principals.PRINCIPAL_CAPACITY]bool,
-	rows_changed:        [principals.PRINCIPAL_CAPACITY]bool,
+	registered:   [principals.PRINCIPAL_CAPACITY]bool,
+	unlocked:     [principals.PRINCIPAL_CAPACITY]bool,
+	rows_changed: [principals.PRINCIPAL_CAPACITY]bool,
 	passphrase_required: bool,
 }
 
@@ -108,11 +108,11 @@ principals_service_start :: proc "contextless" () -> bool {
 	slot := part_place_take()
 	file := image_file_checked("principals")
 	if slot == nil {
-		system.log_fact(.Warning, Principals_Service_Start_Failed{status = .Budget_Or_Capacity_Exhausted})
+		system.log_fact(.Warning, Principals_Service_Start_Failed {status = .Budget_Or_Capacity_Exhausted})
 		return false
 	}
 	if len(file) == 0 {
-		system.log_fact(.Warning, Principals_Service_Start_Failed{status = .Argument_Refused})
+		system.log_fact(.Warning, Principals_Service_Start_Failed {status = .Argument_Refused})
 		return false
 	}
 	ring_memory, ring_opened, status := system.ring_create()
@@ -152,12 +152,14 @@ principals_service_start :: proc "contextless" () -> bool {
 		if ring_opened.head != nil {
 			system.ring_close(&ring_opened)
 		}
-		for handle in ([2]system.Handle{ring_memory, region_memory}) {
+
+		for handle in ([2]system.Handle { ring_memory, region_memory }) {
 			if handle != 0 {
 				system.close(handle)
 			}
 		}
-		system.log_fact(.Warning, Principals_Service_Start_Failed{status = status})
+
+		system.log_fact(.Warning, Principals_Service_Start_Failed {status = status})
 		return false
 	}
 	part_place_fill(slot, "principals", process)
@@ -165,13 +167,15 @@ principals_service_start :: proc "contextless" () -> bool {
 	principals_process = slot
 	principals_ring_memory, principals_ring = ring_memory, ring_opened
 	principals_region_memory = region_memory
-	principals_region = ([^]u8)(region_address)[:rd.PRINCIPALS_REGION_PAGES * system.PAGE_SIZE]
-	principals_place_tags = {}
-	principals_mirror = {}
+	principals_region        = ([^]u8)(region_address)[:rd.PRINCIPALS_REGION_PAGES * system.PAGE_SIZE]
+	principals_place_tags    = {}
+	principals_mirror        = {}
+
 	for &changed in principals_mirror.rows_changed {
 		changed = true
 	}
-	system.log_fact(.Info, Principals_Service_Started{starts = u64(principals_starts), start_limit = u64(PRINCIPALS_RESTART_LIMIT)})
+
+	system.log_fact(.Info, Principals_Service_Started {starts = u64(principals_starts), start_limit = u64(PRINCIPALS_RESTART_LIMIT)})
 	return true
 }
 
@@ -190,21 +194,25 @@ principals_service_end :: proc "contextless" (item: ^Started) {
 		// A Table_Key that the service did not read keeps its key in a slot
 		// of the command ring: each slot is erased before the ring closes.
 		commands := &principals_ring.commands
-		for index in u64(0) ..= u64(commands.mask) {
+
+		for index in u64(0)..=u64(commands.mask) {
 			intrinsics.mem_zero_volatile(&commands.records[index].values, size_of(commands.records[index].values))
 		}
+
 		system.ring_close(&principals_ring)
 	}
-	for handle in ([2]system.Handle{principals_ring_memory, principals_region_memory}) {
+
+	for handle in ([2]system.Handle { principals_ring_memory, principals_region_memory }) {
 		if handle != 0 {
 			system.close(handle)
 		}
 	}
+
 	principals_ring_memory, principals_region_memory = 0, 0
 	principals_place_tags = {}
-	principals_process = nil
-	principals_stopping = false
-	system.log_fact(.Warning, Principals_Service_Stopped{})
+	principals_process    = nil
+	principals_stopping   = false
+	system.log_fact(.Warning, Principals_Service_Stopped {})
 	persisted_tables_service_ended()
 }
 
@@ -217,10 +225,12 @@ principals_service_silent_stop :: proc "contextless" () {
 		return
 	}
 	principals_stopping = true
-	system.log_fact(.Warning, Principals_Service_Silent{})
+	system.log_fact(.Warning, Principals_Service_Silent {})
+
 	for &table in persisted_tables {
 		table.key_held = false
 	}
+
 	started_process_stop(principals_process)
 }
 
@@ -246,7 +256,7 @@ principals_client_key_tell :: proc "contextless" (principal: u64, action: rd.Cli
 		principal_id     = principal,
 		action_word      = u32(action),
 		client_key       = key,
-		client_uses_word = action == .Allow ? remote.client_uses_word(uses) : 0,
+		client_uses_word = action == .Allow ?remote.client_uses_word(uses): 0,
 	}
 	_ = principals_command_send(.Client_Key_Command, &input, size_of(input))
 }
@@ -268,7 +278,7 @@ principals_start_policy_tell :: proc "contextless" (nickname: string, hash: [dis
 		input.action_word = u32(rd.Start_Policy_Action.Set_Choice)
 		copy(input.nickname[:], nickname)
 		input.nickname_length = u8(len(nickname))
-		input.module_hash = hash
+		input.module_hash     = hash
 	}
 	_ = principals_command_send(.Start_Policy_Command, &input, size_of(input))
 }
@@ -287,7 +297,7 @@ principals_running_in_mirror :: proc "contextless" (principal: u64) -> bool {
 @(private = "file")
 principals_tag_next :: proc "contextless" () -> u32 {
 	tag := principals_next_tag
-	principals_next_tag = principals_next_tag == max(u32) ? 1 : principals_next_tag + 1
+	principals_next_tag = principals_next_tag == max(u32) ?1: principals_next_tag + 1
 	return tag
 }
 
@@ -298,6 +308,7 @@ principals_free_places :: proc "contextless" () -> (count: int) {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -311,6 +322,7 @@ principals_place_send :: proc "contextless" (command: rd.Principals_Ring_Command
 	if principals_process == nil || principals_stopping || principals_ring.head == nil || raw_data(principals_region) == nil {
 		return 0, false
 	}
+
 	for &place_tag, place in principals_place_tags {
 		if place_tag != 0 {
 			continue
@@ -325,19 +337,20 @@ principals_place_send :: proc "contextless" (command: rd.Principals_Ring_Command
 		if offset_index >= 0 && offset_index < len(values) {
 			values[offset_index] = offset
 		}
-		tag = principals_tag_next()
-		record := ring.Record{kind = u32(command), tag = tag, values = values^}
-		sent := system.send(&principals_ring.commands, record)
+		tag     = principals_tag_next()
+		record := ring.Record {kind = u32(command), tag = tag, values = values^}
+		sent   := system.send(&principals_ring.commands, record)
 		// A Table_Key carries a key: the copy of this frame is erased.
 		intrinsics.mem_zero_volatile(&record, size_of(record))
 		if !sent {
 			return 0, false
 		}
 		place_tag = tag
-		principals_place_commands[place] = command
+		principals_place_commands[place]   = command
 		principals_place_principals[place] = principal
 		return tag, true
 	}
+
 	return 0, false
 }
 
@@ -357,9 +370,9 @@ principals_command_send :: proc "contextless" (command: rd.Principals_Ring_Comma
 // or took no record.
 principals_table_key_send :: proc "contextless" (principal: u64, key: ^[32]u8) -> bool {
 	values: [7]u64
-	defer key_erase((cast(^[size_of(values)]u8)&values)[:])
-	words := cast(^[4]u64)key
-	values = {0 = words[0], 1 = words[1], 2 = words[2], 3 = words[3], 4 = principal}
+	defer key_erase((cast(^[size_of(values)]u8) & values)[:])
+	words   := cast(^[4]u64) key
+	values   = {0 = words[0], 1 = words[1], 2 = words[2], 3 = words[3], 4 = principal}
 	_, sent := principals_place_send(.Table_Key, nil, 0, &values, -1, principal)
 	return sent
 }
@@ -368,7 +381,7 @@ principals_table_key_send :: proc "contextless" (principal: u64, key: ^[32]u8) -
 // principal.
 @(private = "file")
 principals_session_send :: proc "contextless" (principal: u64, action: rd.Session_Action) -> bool {
-	input := rd.Session_Transition_Input{principal_id = principal, action_word = u32(action)}
+	input := rd.Session_Transition_Input {principal_id = principal, action_word = u32(action)}
 	return principals_command_send(.Session_Transition, &input, size_of(input))
 }
 
@@ -395,7 +408,7 @@ principals_sync :: proc "contextless" () {
 		if principals_starts >= PRINCIPALS_RESTART_LIMIT {
 			if !principals_absent_told {
 				principals_absent_told = true
-				system.log_fact(.Error, Principals_Service_Absent{start_limit = PRINCIPALS_RESTART_LIMIT})
+				system.log_fact(.Error, Principals_Service_Absent {start_limit = PRINCIPALS_RESTART_LIMIT})
 			}
 			return
 		}
@@ -403,10 +416,11 @@ principals_sync :: proc "contextless" () {
 			return
 		}
 	}
-	for number in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+
+	for number in u64(1)..<principals.PRINCIPAL_CAPACITY {
 		record := &principal_records[number]
 		if !principals_mirror.registered[number] && (record.state == .Locked || record.state == .In_Front) {
-			input := rd.Register_Principal_Input{principal_id = number, public_key = record.public_key}
+			input := rd.Register_Principal_Input {principal_id = number, public_key = record.public_key}
 			input.name_length = u8(copy(input.name[:], record.name[:clamp(record.name_length, 0, principals.NAME_LIMIT)]))
 			if !principals_command_send(.Register_Principal, &input, size_of(input)) {
 				return
@@ -434,6 +448,7 @@ principals_sync :: proc "contextless" () {
 		}
 		principals_mirror.unlocked[number] = unlocked
 	}
+
 	if required := principals_passphrase_required(); required != principals_mirror.passphrase_required {
 		input := rd.Start_Policy_Input {
 			principal_id        = principals.MACHINE,
@@ -445,20 +460,21 @@ principals_sync :: proc "contextless" () {
 		}
 		principals_mirror.passphrase_required = required
 	}
-	for number in u64(0) ..< principals.PRINCIPAL_CAPACITY {
+
+	for number in u64(0)..<principals.PRINCIPAL_CAPACITY {
 		if !principals_mirror.rows_changed[number] || !principals_running_in_mirror(number) {
 			continue
 		}
 		generation := principals_rows_generation[number] + 1
 		if !disk_process.disk_rows_set_request_of_table(&disk_grant_tables[number], number, generation, &principals_rows_request) {
 			principals_mirror.rows_changed[number] = false
-			system.log_fact(.Warning, Principals_Rows_Unsent{principal = number})
+			system.log_fact(.Warning, Principals_Rows_Unsent {principal = number})
 			continue
 		}
 		if !principals_command_send(.Replace_Disk_Rows, &principals_rows_request, size_of(principals_rows_request)) {
 			return
 		}
-		principals_rows_generation[number] = generation
+		principals_rows_generation[number]     = generation
 		principals_mirror.rows_changed[number] = false
 	}
 }
@@ -470,8 +486,9 @@ principals_sync :: proc "contextless" () {
 principals_answers :: proc "contextless" (wait: ^system.Wait) {
 	if principals_ring.head != nil {
 		read := 0
+
 		for record in root_receive(&principals_ring.completions, "the principals service") {
-			read += 1
+			read  += 1
 			place := -1
 			if record.tag != 0 {
 				for tag, index in principals_place_tags {
@@ -487,10 +504,10 @@ principals_answers :: proc "contextless" (wait: ^system.Wait) {
 			}
 			status, known := rd.principals_ring_status_from_word(record.kind)
 			if place < 0 || !known {
-				system.log_fact(.Warning, Principals_Answer_Refused{status_word = u64(record.kind), tag = u64(record.tag)})
+				system.log_fact(.Warning, Principals_Answer_Refused {status_word = u64(record.kind), tag = u64(record.tag)})
 			} else {
 				offset, _ := rd.principals_transfer_place_offset(place)
-				command := principals_place_commands[place]
+				command   := principals_place_commands[place]
 				switch command {
 				case .Table_Read, .Table_Write:
 					persisted_table_answer(record, status, offset)
@@ -498,7 +515,7 @@ principals_answers :: proc "contextless" (wait: ^system.Wait) {
 					switch status {
 					case .Ok:
 					case .Refused, .Bad_Command, .Storage_Refused:
-						system.log_fact(.Warning, Principals_Command_Refused{command_word = u64(command), status_word = u64(record.kind), first_value = record.values[0], second_value = record.values[1]})
+						system.log_fact(.Warning, Principals_Command_Refused {command_word = u64(command), status_word = u64(record.kind), first_value = record.values[0], second_value = record.values[1]})
 						// A key that the service refused is not held: the
 						// next unlock gives it again.
 						if command == .Table_Key && principals_place_principals[place] < principals.PRINCIPAL_CAPACITY {

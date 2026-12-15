@@ -25,9 +25,11 @@ Element_Identity :: distinct u64
 // a frame whose identity an element before them had.
 identity :: proc "contextless" (name: string) -> Element_Identity {
 	hash: u64 = 0xCBF2_9CE4_8422_2325
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		hash = (hash ~ u64(name[index])) * 0x0000_0100_0000_01B3
 	}
+
 	return Element_Identity(hash | 1)
 }
 
@@ -35,9 +37,11 @@ identity :: proc "contextless" (name: string) -> Element_Identity {
 // button of a card.
 identity_in :: proc "contextless" (parent: Element_Identity, name: string) -> Element_Identity {
 	hash := u64(parent)
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		hash = (hash ~ u64(name[index])) * 0x0000_0100_0000_01B3
 	}
+
 	return Element_Identity(hash | 1)
 }
 
@@ -45,9 +49,11 @@ identity_in :: proc "contextless" (parent: Element_Identity, name: string) -> El
 // list, a button of a row.
 identity_with :: proc "contextless" (base: Element_Identity, index: int) -> Element_Identity {
 	hash := u64(base)
+
 	for shift := uint(0); shift < 64; shift += 8 {
 		hash = (hash ~ (u64(index) >> shift & 0xFF)) * 0x0000_0100_0000_01B3
 	}
+
 	return Element_Identity(hash | 1)
 }
 
@@ -74,33 +80,33 @@ Input :: struct {
 	pointer_x, pointer_y: int,
 	pointer_known:        bool, // The pointer is over the surface, or a button is held.
 	pressed, released:    bool, // The left button went down, or up, in this frame.
-	button_held:          bool, // The left button is down: the display gives the state, the input needs the change.
+	button_held: bool, // The left button is down: the display gives the state, the input needs the change.
 	// Where the left button went down last. A frame can hold a press and
 	// moves after it: the pointer is then at the end of the moves, and a
 	// drag needs the place where it began.
-	press_x, press_y:           int,
+	press_x, press_y: int,
 	// Right mouse button state for per-window context menus.
 	right_pressed, right_released: bool,
-	right_held:                    bool,
-	right_press_x, right_press_y:  int,
+	right_held: bool,
+	right_press_x, right_press_y: int,
 	// The notches of the wheel in this frame, signed
 	// (display.WHEEL_TOWARD_THE_END). The first view under the pointer
 	// takes them (scroll_bar), and sets this to 0: no other view moves.
-	wheel:                int,
-	keys:                 [KEY_CAPACITY]Key_Press, // The keys of the frame, in order.
-	key_count:            int, // The keys in use.
+	wheel:     int,
+	keys:      [KEY_CAPACITY]Key_Press, // The keys of the frame, in order.
+	key_count: int, // The keys in use.
 	// The keys of the clipboard of the principal (src/md/features/clipboard.md),
 	// which window_events keeps for the next frame: the element with the
 	// focus takes them, and window_frame_end answers after the frame.
-	copy_asked:           bool, // A copy waits for the text of the element with the focus.
-	copy_action:          display.Copy_Action, // With copy_asked: a copy (Control+C) or a cut (Control+X).
-	paste:                display.Event, // A paste (kind Pasted) for the element with the focus, or kind None.
-	paste_window:         ^display.Window, // The window of the paste: the element reads it with display.paste_read.
+	copy_asked:   bool, // A copy waits for the text of the element with the focus.
+	copy_action:  display.Copy_Action, // With copy_asked: a copy (Control+C) or a cut (Control+X).
+	paste:        display.Event, // A paste (kind Pasted) for the element with the focus, or kind None.
+	paste_window: ^display.Window, // The window of the paste: the element reads it with display.paste_read.
 	// The origin of the last pointer press or key press of the frame, in
 	// the order of the events, or nil when the frame has neither: a frame
 	// with a press and a key keeps the later one. frame_begin moves it into
 	// the state.
-	focus_origin:         Maybe(Focus_Origin),
+	focus_origin: Maybe(Focus_Origin),
 }
 
 // input_add adds one display event to the input of a frame. It gives false
@@ -120,16 +126,16 @@ input_add :: proc "contextless" (input: ^Input, event: display.Event) -> bool {
 		if held && !input.button_held || right_went_down {
 			input.focus_origin = .Pointer
 		}
-		input.pressed ||= held && !input.button_held
-		input.released ||= !held && input.button_held
+		input.pressed   ||= held && !input.button_held
+		input.released  ||= !held && input.button_held
 		input.button_held = held
 		r_held := event.buttons & display.BUTTON_RIGHT != 0
 		if r_held && !input.right_held {
 			input.right_press_x, input.right_press_y = event.x, event.y
 		}
-		input.right_pressed ||= r_held && !input.right_held
+		input.right_pressed  ||= r_held && !input.right_held
 		input.right_released ||= !r_held && input.right_held
-		input.right_held = r_held
+		input.right_held       = r_held
 		// Each event cuts its notches to key_path.WHEEL_NOTCHES_LIMIT, so
 		// the sum of a frame stays far inside an int.
 		input.wheel += event.wheel
@@ -159,12 +165,12 @@ input_has_room :: proc "contextless" (input: ^Input) -> bool {
 
 // input_clear makes the input of the next frame: the pointer stays where it is.
 input_clear :: proc "contextless" (input: ^Input) {
-	input.pressed = false
-	input.released = false
-	input.right_pressed = false
+	input.pressed        = false
+	input.released       = false
+	input.right_pressed  = false
 	input.right_released = false
-	input.wheel = 0
-	input.key_count = 0
+	input.wheel        = 0
+	input.key_count    = 0
 	input.focus_origin = nil
 }
 
@@ -180,15 +186,15 @@ Interface_State :: struct {
 	pressed:       Element_Identity, // The element where the left button went down, until it goes up.
 	// The order of the elements that can take the focus, in the last frame:
 	// Tab and Shift+Tab follow it.
-	focus_order:          [FOCUS_ORDER_CAPACITY]Element_Identity,
-	focus_count:          int, // The entries of the active focus order in use.
-	focus_external:       []Element_Identity, // Slower tier: caller-supplied backing slice past FOCUS_ORDER_CAPACITY.
-	focus_grow:           Focus_Order_Grow,
-	focus_grow_data:      rawptr,
-	focus_in_overflow:    bool, // True when the last frame's focus order lives in focus_external.
-	focus_origin:         Focus_Origin, // Where the last move of the focus came from: the outline shows for Keyboard only.
+	focus_order:       [FOCUS_ORDER_CAPACITY]Element_Identity,
+	focus_count:       int, // The entries of the active focus order in use.
+	focus_external:    []Element_Identity, // Slower tier: caller-supplied backing slice past FOCUS_ORDER_CAPACITY.
+	focus_grow:        Focus_Order_Grow,
+	focus_grow_data:   rawptr,
+	focus_in_overflow: bool, // True when the last frame's focus order lives in focus_external.
+	focus_origin:      Focus_Origin, // Where the last move of the focus came from: the outline shows for Keyboard only.
 	focus_overflow_moves: u64, // Count of moves to or growths of the slower focus tier, visible as a measure.
-	view_zoom:     scale_factor.View_Zoom, // Independent per-view zoom in eighths (0 reads as .One).
+	view_zoom: scale_factor.View_Zoom, // Independent per-view zoom in eighths (0 reads as .One).
 	// The scroll bar that holds the press (`pressed` is its identity): one
 	// button is down at a time, so one scroll bar at most is held, and no
 	// process keeps a state for its scroll bars.
@@ -222,8 +228,8 @@ interface_state_set_focus_overflow :: proc "contextless" (state: ^Interface_Stat
 	if state == nil {
 		return
 	}
-	state.focus_external = backing
-	state.focus_grow = grow
+	state.focus_external  = backing
+	state.focus_grow      = grow
 	state.focus_grow_data = grow_data
 	if state.focus_count == 0 {
 		state.focus_in_overflow = false
@@ -281,11 +287,13 @@ element_act_name :: proc "contextless" (frame: ^Frame, element: Element_Identity
 		return
 	}
 	hash := display.act_name_hash(name)
+
 	for &kept in frame.act_names[:frame.act_name_count] {
 		if kept.hash == hash {
 			return
 		}
 	}
+
 	if frame.act_name_count >= display.ACT_NAME_SET_CAPACITY {
 		frame.act_names_dropped += 1
 		return
@@ -310,18 +318,19 @@ focus_by_act_name :: proc "contextless" (state: ^Interface_State, hash: u32) -> 
 			return act_name_text(&kept), true
 		}
 	}
+
 	return "", false
 }
 
 // One frame: the table that it fills, the state, the input of the frame.
 Frame :: struct {
-	table:         ^Draw_Table, // The table of this frame.
-	state:         ^Interface_State, // The state from the frame before; the frame writes the state for the next one.
-	input:         ^Input, // The input of this frame.
-	time:          u64, // The clock of the system at the start of the frame, in milliseconds. 0: the frame has no clock, and a held arrow button of a scroll bar does not repeat.
-	scroll_bar_lit: Element_Identity, // The scroll bar that this frame drew lit, so far.
+	table: ^Draw_Table, // The table of this frame.
+	state: ^Interface_State, // The state from the frame before; the frame writes the state for the next one.
+	input: ^Input, // The input of this frame.
+	time:  u64, // The clock of the system at the start of the frame, in milliseconds. 0: the frame has no clock, and a held arrow button of a scroll bar does not repeat.
+	scroll_bar_lit:        Element_Identity, // The scroll bar that this frame drew lit, so far.
 	scroll_bar_held_drawn: bool, // The scroll bar that holds the press is in this frame.
-	under_pointer: Element_Identity, // The element under the pointer in this frame, so far.
+	under_pointer:         Element_Identity, // The element under the pointer in this frame, so far.
 	focus_order:       [FOCUS_ORDER_CAPACITY]Element_Identity, // The elements that can take the focus in this frame, so far.
 	focus_count:       int, // The entries of the active focus order in use.
 	focus_in_overflow: bool, // True when this frame moved its focus order into state.focus_external.
@@ -330,28 +339,28 @@ Frame :: struct {
 	identity_collisions: int,
 	// Elements that did not fit in the inline tier or any configured overflow
 	// tier: a press reaches them, Tab does not.
-	focus_overflow:      int,
-	act_names:           [display.ACT_NAME_SET_CAPACITY]Act_Name, // The act names of this frame, so far: the first element of each one.
-	act_name_count:      int, // The entries of `act_names` in use.
-	act_names_dropped:   int, // The act names that the frame did not keep: too long, empty, or past the capacity.
-	element_places:      Element_Places, // The named elements of this frame, so far (element_name): a window writes their changes on the log.
-	scroll_moved:        bool, // True when scrolling moved the view in this frame; used to coalesce Element_Placed facts.
+	focus_overflow:    int,
+	act_names:         [display.ACT_NAME_SET_CAPACITY]Act_Name, // The act names of this frame, so far: the first element of each one.
+	act_name_count:    int, // The entries of `act_names` in use.
+	act_names_dropped: int, // The act names that the frame did not keep: too long, empty, or past the capacity.
+	element_places:    Element_Places, // The named elements of this frame, so far (element_name): a window writes their changes on the log.
+	scroll_moved:      bool, // True when scrolling moved the view in this frame; used to coalesce Element_Placed facts.
 	// The area of the element with the focus in this frame: a window that
 	// scrolls brings it into its view (window_scroll.odin).
-	focus_area:          Area,
-	focus_area_known:    bool,
-	copied:              []u8, // The text that the element with the focus gives to a copy: memory of the caller, until the end of the frame.
-	copy_given:          bool, // An element took the copy of this frame.
-	cut_area:            ^Text_Area_State, // The multi-line text input whose selection a cut removes once the copy went (text_area_cut_sent). nil: no cut.
-	cut_text_buf:        []u8, // The single-line text_input buffer whose range a cut removes once the copy went (text_input_cut_sent).
-	cut_text_count:      ^int, // Count pointer for cut_text_buf. nil: no single-line cut.
-	cut_text_lo:         int, // Start byte of the pending single-line cut.
-	cut_text_hi:         int, // End byte of the pending single-line cut.
-	cut_text_state:      ^Interface_State, // Interface_State whose caret and anchor update when cut_text completes.
-	paste_taken:         bool, // An element took the paste of this frame, inserted or refused.
+	focus_area:       Area,
+	focus_area_known: bool,
+	copied:         []u8, // The text that the element with the focus gives to a copy: memory of the caller, until the end of the frame.
+	copy_given:     bool, // An element took the copy of this frame.
+	cut_area:       ^Text_Area_State, // The multi-line text input whose selection a cut removes once the copy went (text_area_cut_sent). nil: no cut.
+	cut_text_buf:   []u8, // The single-line text_input buffer whose range a cut removes once the copy went (text_input_cut_sent).
+	cut_text_count: ^int, // Count pointer for cut_text_buf. nil: no single-line cut.
+	cut_text_lo:    int, // Start byte of the pending single-line cut.
+	cut_text_hi:    int, // End byte of the pending single-line cut.
+	cut_text_state: ^Interface_State, // Interface_State whose caret and anchor update when cut_text completes.
+	paste_taken:    bool, // An element took the paste of this frame, inserted or refused.
 	// Scoped widget theme stack for the current frame (theme.odin).
-	theme_stack:         [THEME_STACK_CAPACITY]Widget_Theme,
-	theme_depth:         int,
+	theme_stack: [THEME_STACK_CAPACITY]Widget_Theme,
+	theme_depth: int,
 }
 
 // frame_begin clears the table and starts a frame. Tab and Shift+Tab move
@@ -363,26 +372,30 @@ frame_begin :: proc "contextless" (table: ^Draw_Table, state: ^Interface_State, 
 		state.focus_origin = origin
 	}
 	order := state_focus_order(state)
+
 	for &key in input.keys[:input.key_count] {
 		if key.code != KEY_TAB || len(order) == 0 {
 			continue
 		}
 		key.taken = true
 		position := -1
+
 		for item, index in order {
 			if item == state.focus {
 				position = index
 			}
 		}
+
 		backward := key.modifiers & display.MODIFIER_SHIFT != 0
 		if position < 0 {
-			position = backward ? 0 : len(order) - 1
+			position = backward ?0: len(order) - 1
 		}
-		step := backward ? len(order) - 1 : 1
+		step       := backward ?len(order) - 1: 1
 		state.focus = order[(position + step) % len(order)]
 		// Tab walks the keyboard with any modifier, Control+Tab too.
 		state.focus_origin = .Keyboard
 	}
+
 	view_zoom_apply_keys(state, input)
 	return {table = table, state = state, input = input, time = time}
 }
@@ -395,14 +408,14 @@ frame_end :: proc "contextless" (frame: ^Frame) {
 		draw_clips_close(frame.table)
 	}
 	state := frame.state
-	state.under_pointer = frame.under_pointer
+	state.under_pointer     = frame.under_pointer
 	state.focus_in_overflow = frame.focus_in_overflow
 	if !frame.focus_in_overflow {
 		state.focus_order = frame.focus_order
 	}
-	state.focus_count = frame.focus_count
+	state.focus_count    = frame.focus_count
 	state.scroll_bar_lit = frame.scroll_bar_lit
-	state.act_names = frame.act_names
+	state.act_names      = frame.act_names
 	state.act_name_count = frame.act_name_count
 	// A held scroll bar that the frame does not have takes no step: with a
 	// step still due, a process that wakes for it would never sleep.
@@ -410,7 +423,7 @@ frame_end :: proc "contextless" (frame: ^Frame) {
 		state.scroll_bar_repeat_at = 0
 	}
 	if frame.input.released {
-		state.pressed = 0
+		state.pressed         = 0
 		state.scroll_bar_part = .None
 		state.scroll_bar_repeat_at = 0
 	}
@@ -418,10 +431,10 @@ frame_end :: proc "contextless" (frame: ^Frame) {
 
 // What the input did to one element in one frame.
 Element_Result :: struct {
-	activated:      bool, // Pressed and released on it, or Enter or Space with the focus.
-	focused:        bool, // It has the focus: the semantic tree marks it Focused, whatever the origin.
+	activated: bool, // Pressed and released on it, or Enter or Space with the focus.
+	focused:   bool, // It has the focus: the semantic tree marks it Focused, whatever the origin.
 	focus_ring_shown: bool, // It has the focus and the focus came from the keyboard: the element draws the outline of the focus.
-	under_pointer:  bool, // The pointer is over it.
+	under_pointer:    bool, // The pointer is over it.
 	changed:        bool, // A text input: the text changed. A list: the choice changed.
 	double_clicked: bool, // Second rapid left press on this element within DOUBLE_CLICK_MILLISECONDS.
 	triple_clicked: bool, // Third rapid left press on this element within DOUBLE_CLICK_MILLISECONDS.
@@ -439,18 +452,20 @@ Element_Kind :: enum u8 {
 element_interact :: proc "contextless" (frame: ^Frame, element: Element_Identity, area: Area, kind: Element_Kind) -> (result: Element_Result) {
 	state := frame.state
 	input := frame.input
+
 	for other in frame_focus_order(frame) {
 		if other == element {
 			frame.identity_collisions += 1
 			break
 		}
 	}
+
 	if !frame.focus_in_overflow && frame.focus_count < FOCUS_ORDER_CAPACITY {
 		frame.focus_order[frame.focus_count] = element
 		frame.focus_count += 1
 	} else {
 		needed := frame.focus_count + 1
-		ready := false
+		ready  := false
 		if !frame.focus_in_overflow {
 			target := state.focus_external
 			if len(target) < needed && state.focus_grow != nil {
@@ -460,8 +475,8 @@ element_interact :: proc "contextless" (frame: ^Frame, element: Element_Identity
 			}
 			if len(target) >= needed {
 				copy(target[:frame.focus_count], frame.focus_order[:frame.focus_count])
-				state.focus_external = target
-				frame.focus_in_overflow = true
+				state.focus_external        = target
+				frame.focus_in_overflow     = true
 				state.focus_overflow_moves += 1
 				ready = true
 			}
@@ -472,7 +487,7 @@ element_interact :: proc "contextless" (frame: ^Frame, element: Element_Identity
 				if raw_data(grown) != raw_data(state.focus_external) {
 					copy(grown[:frame.focus_count], state.focus_external[:frame.focus_count])
 				}
-				state.focus_external = grown
+				state.focus_external        = grown
 				state.focus_overflow_moves += 1
 				ready = true
 			}
@@ -486,7 +501,7 @@ element_interact :: proc "contextless" (frame: ^Frame, element: Element_Identity
 	}
 	if input.pointer_known && area_contains(area, input.pointer_x, input.pointer_y) {
 		result.under_pointer = true
-		frame.under_pointer = element
+		frame.under_pointer  = element
 		if input.pressed {
 			dx := input.pointer_x - state.last_click_x
 			if dx < 0 {
@@ -496,21 +511,21 @@ element_interact :: proc "contextless" (frame: ^Frame, element: Element_Identity
 			if dy < 0 {
 				dy = -dy
 			}
-			same_place := state.last_click_element == element && dx <= DOUBLE_CLICK_SLOP && dy <= DOUBLE_CLICK_SLOP
+			same_place  := state.last_click_element == element && dx <= DOUBLE_CLICK_SLOP && dy <= DOUBLE_CLICK_SLOP
 			within_time := frame.time == 0 || (frame.time >= state.last_click_time && frame.time - state.last_click_time <= DOUBLE_CLICK_MILLISECONDS)
 			if same_place && within_time && state.click_count > 0 {
-				state.click_count = state.click_count >= 3 ? 1 : state.click_count + 1
+				state.click_count = state.click_count >= 3 ?1: state.click_count + 1
 			} else {
 				state.click_count = 1
 			}
-			state.last_click_time = frame.time
-			state.last_click_x = input.pointer_x
-			state.last_click_y = input.pointer_y
+			state.last_click_time    = frame.time
+			state.last_click_x       = input.pointer_x
+			state.last_click_y       = input.pointer_y
 			state.last_click_element = element
-			result.double_clicked = state.click_count == 2
-			result.triple_clicked = state.click_count == 3
+			result.double_clicked    = state.click_count == 2
+			result.triple_clicked    = state.click_count == 3
 			state.pressed = element
-			state.focus = element
+			state.focus   = element
 		}
 		if input.released && state.pressed == element && kind != .Text_Input {
 			result.activated = true
@@ -525,7 +540,7 @@ element_interact :: proc "contextless" (frame: ^Frame, element: Element_Identity
 	if result.focused && kind != .Text_Input {
 		for &key in input.keys[:input.key_count] {
 			if !key.taken && (key.code == display.KEY_ENTER || kind == .Button && key.character == ' ') {
-				key.taken = true
+				key.taken        = true
 				result.activated = true
 			}
 		}
@@ -542,5 +557,6 @@ key_take :: proc "contextless" (frame: ^Frame) -> (key: Key_Press, ok: bool) {
 			return item, true
 		}
 	}
+
 	return {}, false
 }

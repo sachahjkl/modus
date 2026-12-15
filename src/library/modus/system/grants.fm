@@ -197,32 +197,32 @@ GRANT_VALUE_SEAL_ALLOWED :: 13
 // compile until its row names its slot.
 @(rodata)
 START_GRANT_SET_HANDLE_SLOTS := [root_ring.Start_Grant_Set_Handle]int {
-	.Display         = GRANT_DISPLAY,
-	.Root_Ring       = GRANT_ROOT,
-	.Machine         = GRANT_MACHINE,
-	.Image           = GRANT_IMAGE,
-	.Log_Records     = GRANT_LOG_RECORDS,
-	.Service_Ring    = GRANT_SERVICE,
-	.Terminal_Ring   = GRANT_TERMINAL_RING,
-	.Terminal_Text   = GRANT_TERMINAL_TEXT,
-	.Device_Ring     = GRANT_DEVICE_RING,
-	.Date_Page       = GRANT_DATE_PAGE,
-	.Date_Ports      = GRANT_DATE_PORTS,
-	.Storage_Ring    = GRANT_STORAGE_RING,
-	.Storage_Region  = GRANT_STORAGE_REGION,
+	.Display = GRANT_DISPLAY,
+	.Root_Ring = GRANT_ROOT,
+	.Machine = GRANT_MACHINE,
+	.Image = GRANT_IMAGE,
+	.Log_Records = GRANT_LOG_RECORDS,
+	.Service_Ring = GRANT_SERVICE,
+	.Terminal_Ring = GRANT_TERMINAL_RING,
+	.Terminal_Text = GRANT_TERMINAL_TEXT,
+	.Device_Ring = GRANT_DEVICE_RING,
+	.Date_Page = GRANT_DATE_PAGE,
+	.Date_Ports = GRANT_DATE_PORTS,
+	.Storage_Ring = GRANT_STORAGE_RING,
+	.Storage_Region = GRANT_STORAGE_REGION,
 	.Storage_Service = GRANT_STORAGE_SERVICE,
-	.Replacements    = GRANT_REPLACEMENTS,
-	.Datagram_Ring   = GRANT_DATAGRAM_RING,
+	.Replacements = GRANT_REPLACEMENTS,
+	.Datagram_Ring = GRANT_DATAGRAM_RING,
 	.Datagram_Region = GRANT_DATAGRAM_REGION,
 	.Network_Control = GRANT_NETWORK_CONTROL,
-	.Settings_Page   = GRANT_SETTINGS_PAGE,
-	.Tpm_Ring        = GRANT_TPM_RING,
-	.Tpm_Service     = GRANT_TPM_SERVICE,
-	.Tpm_Region      = GRANT_TPM_REGION,
-	.Client_Table    = GRANT_CLIENT_TABLE,
-	.Session_Table   = GRANT_SESSION_TABLE,
-	.Device_Service  = GRANT_DEVICE_SERVICE,
-	.Log             = op.CONTEXT_LOG,
+	.Settings_Page = GRANT_SETTINGS_PAGE,
+	.Tpm_Ring = GRANT_TPM_RING,
+	.Tpm_Service = GRANT_TPM_SERVICE,
+	.Tpm_Region = GRANT_TPM_REGION,
+	.Client_Table = GRANT_CLIENT_TABLE,
+	.Session_Table = GRANT_SESSION_TABLE,
+	.Device_Service = GRANT_DEVICE_SERVICE,
+	.Log = op.CONTEXT_LOG,
 }
 
 // start_grant_set_slot_taken_twice says if two handles of a start grant set take one context
@@ -230,11 +230,13 @@ START_GRANT_SET_HANDLE_SLOTS := [root_ring.Start_Grant_Set_Handle]int {
 // the same mapping that a start writes by.
 start_grant_set_slot_taken_twice :: proc "contextless" (start_grant_set: bit_set[start_grant.Grant]) -> (slot: int, twice: bool) {
 	trial: Context_Grants
+
 	for handle in root_ring.start_grant_set_handles(start_grant_set) {
-		if !grant_put(&trial, START_GRANT_SET_HANDLE_SLOTS[handle], {handle = 1}) {
+		if !grant_put(&trial, START_GRANT_SET_HANDLE_SLOTS[handle], { handle = 1 }) {
 			return START_GRANT_SET_HANDLE_SLOTS[handle], true
 		}
 	}
+
 	return 0, false
 }
 
@@ -261,7 +263,7 @@ context_refusal_note :: proc "contextless" (refusal: ^Context_Refusal, place: in
 // handle in silence.
 Context_Grants :: struct {
 	grants:  [op.CONTEXT_HANDLES]Grant,
-	taken:   bit_set[0 ..< op.CONTEXT_HANDLES; u32],
+	taken:   bit_set[0..<op.CONTEXT_HANDLES; u32],
 	refusal: Context_Refusal,
 }
 
@@ -278,7 +280,7 @@ grant_put :: proc "contextless" (context_grants: ^Context_Grants, slot: int, gra
 		context_refusal_note(&context_grants.refusal, slot)
 		return false
 	}
-	context_grants.taken += {slot}
+	context_grants.taken       += {slot}
 	context_grants.grants[slot] = grant
 	return true
 }
@@ -309,7 +311,7 @@ context_refusal_of :: proc "contextless" (grants: ^Context_Grants, values: ^Cont
 // silence.
 Context_Values :: struct {
 	values:  [op.CONTEXT_VALUES]u64,
-	taken:   bit_set[0 ..< op.CONTEXT_VALUES; u32],
+	taken:   bit_set[0..<op.CONTEXT_VALUES; u32],
 	refusal: Context_Refusal,
 }
 
@@ -334,7 +336,7 @@ value_put :: proc "contextless" (context_values: ^Context_Values, index: int, va
 		context_refusal_note(&context_values.refusal, index)
 		return false
 	}
-	context_values.taken += {index}
+	context_values.taken        += {index}
 	context_values.values[index] = value
 	return true
 }
@@ -352,16 +354,19 @@ values_put :: proc "contextless" (context_values: ^Context_Values, first: int, w
 		context_refusal_note(&context_values.refusal, op.CONTEXT_VALUES)
 		return false
 	}
-	for index in first ..< first + len(words) {
+
+	for index in first..<first + len(words) {
 		if value_index_of_the_system(index) || index in context_values.taken {
 			context_refusal_note(&context_values.refusal, index)
 			return false
 		}
 	}
+
 	for word, offset in words {
 		context_values.taken += {first + offset}
 		context_values.values[first + offset] = word
 	}
+
 	return true
 }
 
@@ -400,6 +405,7 @@ replacements_read :: proc "contextless" (table: ^Replacement_Table, records: ^[R
 	if table == nil {
 		return nil
 	}
+
 	for {
 		version := intrinsics.atomic_load_explicit(&table.version, .Acquire)
 		if version & 1 != 0 {
@@ -419,11 +425,13 @@ replacements_read :: proc "contextless" (table: ^Replacement_Table, records: ^[R
 // service.
 replacements_write :: proc "contextless" (table: ^Replacement_Table, from, to: [32]u8) -> call_outcome.Call_Outcome {
 	place := -1
-	for index in 0 ..< int(table.count) {
+
+	for index in 0..<int(table.count) {
 		if table.records[index].from == from {
 			place = index
 		}
 	}
+
 	if to == {} && place < 0 {
 		return .Argument_Refused
 	}
@@ -466,28 +474,28 @@ Root_Grant :: enum u32 {
 	Store       = 4, // A private store in the storage service.
 	Network     = 5, // An endpoint of datagrams in the network service, with one remote.
 	Acts_For_Principal = 6, // To act for the principal of its session in each service that the process is connected to (isolated.CALLER_ACTS_FOR_PRINCIPAL).
-	History     = 7, // The store of the line history of the console in the storage service (Root_Command.Connect_History).
-	Debug       = 8, // The handle of another process with the right Debug, for each process that the command Debug named (Root_Command.Debug).
-	Palette     = 9, // The entry table and the ring of the palette provider (Root_Command.Palette_Provide): the commands of the process show in the palette of the desktop.
-	Wirings     = 10, // The wirings that the process asked for (Root_Command.Wire, and the wiring list of Start): their rings are paid from its budget. A revocation ends each of them with the end word Revoked.
+	History = 7, // The store of the line history of the console in the storage service (Root_Command.Connect_History).
+	Debug   = 8, // The handle of another process with the right Debug, for each process that the command Debug named (Root_Command.Debug).
+	Palette = 9, // The entry table and the ring of the palette provider (Root_Command.Palette_Provide): the commands of the process show in the palette of the desktop.
+	Wirings = 10, // The wirings that the process asked for (Root_Command.Wire, and the wiring list of Start): their rings are paid from its budget. A revocation ends each of them with the end word Revoked.
 }
 // A set of grants: bit n is the grant n. The completion of `Grants` holds
 // two of them.
-Root_Grants :: bit_set[Root_Grant;u64]
+Root_Grants :: bit_set[Root_Grant; u64]
 
 // The name of each grant, as the console and the log write it.
 root_grant_names := [Root_Grant]string {
-	.Log         = "log",
-	.Machine     = "machine",
-	.Image       = "image",
+	.Log = "log",
+	.Machine = "machine",
+	.Image = "image",
 	.Log_Records = "log_records",
-	.Store       = "store",
-	.Network     = "network",
+	.Store = "store",
+	.Network = "network",
 	.Acts_For_Principal = "acts_for_principal",
-	.History     = "history",
-	.Debug       = "debug",
-	.Palette     = "palette",
-	.Wirings     = "wirings",
+	.History = "history",
+	.Debug = "debug",
+	.Palette = "palette",
+	.Wirings = "wirings",
 }
 
 // A name of a process in a command of the root ring: 31 bytes at most, zero
@@ -499,13 +507,13 @@ Name :: [32]u8
 name_pack :: proc "contextless" (name: string) -> (values: [4]u64) {
 	bytes: Name
 	copy(bytes[:len(bytes) - 1], name)
-	return transmute([4]u64)bytes
+	return transmute([4]u64) bytes
 }
 
 // name_unpack gives the name of four values. Its last byte is always zero,
 // whatever the values hold: a reader takes the bytes before the first zero.
 name_unpack :: proc "contextless" (values: [4]u64) -> Name {
-	bytes := transmute(Name)values
+	bytes := transmute(Name) values
 	bytes[len(bytes) - 1] = 0
 	return bytes
 }

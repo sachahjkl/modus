@@ -35,19 +35,19 @@ Problem :: enum {
 Consume :: proc "contextless" (user: rawptr, bytes: []u8) -> bool
 
 Client :: struct {
-	stream: source_tls.Stream,
-	table: tcp.Table,
+	stream:      source_tls.Stream,
+	table:       tcp.Table,
 	connections: [1]tcp.Connection,
-	buffers: [2 * WINDOW]u8,
-	input: [WINDOW]u8,
-	unread: []u8,
-	request: []u8,
-	endpoint: ring.Ring,
-	region: []u8,
-	sending: [PLACES]bool,
-	receiving: [PLACES]bool,
-	deadline: u64,
-	ports_used: uint,
+	buffers:     [2 * WINDOW]u8,
+	input:       [WINDOW]u8,
+	unread:      []u8,
+	request:     []u8,
+	endpoint:    ring.Ring,
+	region:      []u8,
+	sending:     [PLACES]bool,
+	receiving:   [PLACES]bool,
+	deadline:    u64,
+	ports_used:  uint,
 }
 
 wait_reply :: proc "contextless" (client: ^Client, deadline: u64) {
@@ -62,13 +62,15 @@ control :: proc "contextless" (client: ^Client, command: datagram.Command, port:
 	// Close is cleanup even after a timeout. The ring reserves one
 	// control slot besides all posted receive and send commands.
 	if command != .Close_Name && system.time() >= client.deadline do return {}, .Deadline
-	message := ring.Record{kind = u32(command), tag = tag, values = {0 = port, 1 = host_index}}
+	message := ring.Record {kind = u32(command), tag = tag, values = {0 = port, 1 = host_index}}
 	if !system.send(&client.endpoint.commands, message) do return {}, .Endpoint
+
 	for system.time() < client.deadline {
 		record, problem, ready := control_reply(client, command)
 		if problem != .None || ready do return record, problem
 		wait_reply(client, client.deadline)
 	}
+
 	if command == .Open_Name {
 		message.kind = u32(datagram.Command.Close_Name)
 		message.tag += 1
@@ -81,7 +83,8 @@ control :: proc "contextless" (client: ^Client, command: datagram.Command, port:
 // Stop after one queue of slots even if the producer keeps writing.
 control_reply :: proc "contextless" (client: ^Client, command: datagram.Command) -> (ring.Record, Problem, bool) {
 	tag :: 2 * PLACES
-	for _ in 0 ..< tag + 1 {
+
+	for _ in 0..<tag + 1 {
 		record, ready := system.receive(&client.endpoint.completions)
 		if !ready do return {}, .None, false
 		if command == .Close_Name && record.tag < tag {
@@ -97,6 +100,7 @@ control_reply :: proc "contextless" (client: ^Client, command: datagram.Command)
 		if record.kind != u32(call_outcome.Call_Outcome.Succeeded) do return {}, .Admission, false
 		return record, .None, true
 	}
+
 	return {}, .Endpoint, false
 }
 
@@ -108,16 +112,17 @@ receive_take :: proc "contextless" (client: ^Client, place: u32) -> bool {
 
 post :: proc "contextless" (client: ^Client, place: u32) -> bool {
 	if client.receiving[place] do return true
-	client.receiving[place] = system.send(&client.endpoint.commands, ring.Record{
-		kind = u32(datagram.Command.Receive), tag = place,
-		values = {0 = u64(place) * ROOM, 1 = ROOM},
-	})
+	client.receiving[place] = system.send(&client.endpoint.commands, ring.Record {
+			kind = u32(datagram.Command.Receive), tag = place,
+			values = {0 = u64(place) * ROOM, 1 = ROOM},
+		})
 	return client.receiving[place]
 }
 
 // Leave a partial TCP write and coalesced input in place across waits.
 advance :: proc "contextless" (client: ^Client, consume: Consume, user: rawptr) -> (Problem, bool) {
 	stream := &client.stream
+
 	for {
 		if len(stream.outbound) != 0 {
 			count, problem := tcp.write(&client.table, 0, stream.outbound)
@@ -165,10 +170,12 @@ advance :: proc "contextless" (client: ^Client, consume: Consume, user: rawptr) 
 }
 
 pump :: proc "contextless" (client: ^Client, consume: Consume, user: rawptr) -> Problem {
-	for place in 0 ..< PLACES {
+	for place in 0..<PLACES {
 		if !post(client, u32(place)) do return .Endpoint
 	}
+
 	closing := false
+
 	for system.time() < client.deadline {
 		if !closing {
 			problem: Problem
@@ -178,6 +185,7 @@ pump :: proc "contextless" (client: ^Client, consume: Consume, user: rawptr) -> 
 		incoming: [PLACES]tcp.Incoming
 		used: [PLACES]u32
 		count := 0
+
 		for record in system.receive(&client.endpoint.completions) {
 			if record.kind != u32(call_outcome.Call_Outcome.Succeeded) do return .Endpoint
 			if record.tag >= PLACES {
@@ -190,43 +198,52 @@ pump :: proc "contextless" (client: ^Client, consume: Consume, user: rawptr) -> 
 			offset, length, address := record.values[0], record.values[1], record.values[2]
 			if count >= PLACES || offset != u64(record.tag) * ROOM || length > ROOM || length < datagram.SEGMENT_LEAST || address != u64(client.connections[0].remote_address) do return .Endpoint
 			incoming[count] = {remote_address = u32(address), segment = client.region[offset:][:length]}
-			used[count] = record.tag
+			used[count]     = record.tag
 			count += 1
 		}
+
 		free: [PLACES]u32
 		room := 0
+
 		for busy, index in client.sending {
 			if !busy {
 				free[room] = u32(index) + PLACES
-				room += 1
+				room      += 1
 			}
 		}
+
 		segments: [PLACES]tcp.Outgoing
 		events: [1]tcp.Event
-		output := tcp.Output{memory = client.region, place_size = ROOM, places = free[:room], segments = segments[:]}
+		output := tcp.Output {memory = client.region, place_size = ROOM, places = free[:room], segments = segments[:]}
 		next, event_count := tcp.step(&client.table, incoming[:count], system.nanoseconds() / 1000, &output, events[:])
+
 		for item in segments[:output.count] {
 			client.sending[item.place - PLACES] = true
-			if !system.send(&client.endpoint.commands, ring.Record{
-				kind = u32(datagram.Command.Send), tag = item.place,
-				values = {0 = u64(item.place) * ROOM, 1 = u64(item.length), 2 = u64(item.remote_address), 3 = u64(item.remote_port)},
-			}) do return .Endpoint
+			if !system.send(&client.endpoint.commands, ring.Record {
+					kind = u32(datagram.Command.Send), tag = item.place,
+					values = {0 = u64(item.place) * ROOM, 1 = u64(item.length), 2 = u64(item.remote_address), 3 = u64(item.remote_port)},
+				}) do return .Endpoint
 		}
+
 		for event in events[:event_count] {
 			if .Reset in event.kinds || .Timed_Out in event.kinds || .Refused in event.kinds do return .Tcp
 		}
+
 		if closing && room == PLACES && output.count == 0 {
 			state := client.connections[0].state
 			if state == .Closed || state == .Time_Wait do return .None
 		}
+
 		for place in used[:count] {
 			if !post(client, place) do return .Endpoint
 		}
+
 		if event_count != 0 || count != 0 || output.count != 0 do continue
 		limit := client.deadline
 		if next != max(u64) && room != 0 do limit = min(limit, next / 1000 + 1)
 		wait_reply(client, limit)
 	}
+
 	return .Deadline
 }
 
@@ -250,8 +267,8 @@ exchange :: proc "contextless" (
 	}
 	milliseconds, known_date := date.milliseconds_now(date.page_of(ctx), system.time())
 	if !known_date || milliseconds <= 0 do return .Setup
-	now := milliseconds / 1000
-	hosts := [1]string{host}
+	now   := milliseconds / 1000
+	hosts := [1]string {host}
 	bytes, problem := http_client.request_write(wire, hosts[:], request)
 	if problem != .None do return .Request
 	entropy: [64]u8

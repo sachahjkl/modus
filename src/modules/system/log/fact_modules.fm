@@ -35,16 +35,19 @@ fact_module_of_hash :: proc "contextless" (hash: [32]u8) -> []u8 {
 	if hash == zero {
 		return nil
 	}
+
 	for item in fact_modules {
 		if item.file != nil && item.hash == hash {
 			return item.file
 		}
 	}
+
 	for missing in fact_hashes_missing {
 		if missing == hash {
 			return nil
 		}
 	}
+
 	file: []u8
 	if entry := system.image_entry_of(image, hash); entry != nil {
 		file = image[entry.offset:][:entry.size]

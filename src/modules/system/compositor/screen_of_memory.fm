@@ -37,16 +37,15 @@ screen_releases_owed: memory_screen.Owed_Releases
 // no use: the root service ends it at the stop of this process.
 screen_budget_take :: proc "contextless" (budget: system.Handle, pages, width, height, growth: u64) {
 	kind, _, _ := system.handle_state(budget)
-	if kind != .Budget || !memory_screen.held_extras_take(&screen_extras, {u64(budget), growth, width, height}) {
+	if kind != .Budget || !memory_screen.held_extras_take(&screen_extras, { u64(budget), growth, width, height }) {
 		if budget != 0 {
 			system.close(budget)
 		}
-		system.log_fact(.Warning, Screen_Budget_Not_Taken{width = width, height = height})
+		system.log_fact(.Warning, Screen_Budget_Not_Taken {width = width, height = height})
 		return
 	}
-	system.log_fact(.Info, Screen_Budget_Taken{width = width, height = height, pages = value_kinds.Size_In_Pages(pages)})
+	system.log_fact(.Info, Screen_Budget_Taken {width = width, height = height, pages = value_kinds.Size_In_Pages(pages)})
 }
-
 
 // screen_size_paid_at_start says if the budget of this process pays the
 // pictures of a size: at most the start size on each side.
@@ -68,14 +67,14 @@ screen_budgets_give_back :: proc "contextless" () {
 		system.close(system.Handle(extra.handle))
 		if !screen_release_send(extra.growth) && !memory_screen.owed_release_add(&screen_releases_owed, extra.growth) {
 			// The root service ends the budget at the stop of this process.
-			system.log_fact(.Warning, Screen_Budget_Release_Not_Sent{})
+			system.log_fact(.Warning, Screen_Budget_Release_Not_Sent {})
 		}
 	}
 }
 
 @(private = "file")
 screen_release_send :: proc "contextless" (growth: u64) -> bool {
-	return system.send(&control.completions, ring.Record{kind = u32(display.Control.Screen_Budget_Release), values = {0 = growth}})
+	return system.send(&control.completions, ring.Record {kind = u32(display.Control.Screen_Budget_Release), values = {0 = growth}})
 }
 
 // screen_releases_owed_send sends the releases that the control ring did
@@ -102,7 +101,7 @@ RESIZE_REFUSAL_FIELD_BYTES :: 88
 screen_of_memory_resize :: proc "contextless" (client: ^Client, width, height: u64) {
 	// A size that the start paid comes from the budget of this process; a
 	// larger one from the extra budget of that size, with none no page.
-	paid_at_start := screen_size_paid_at_start(width, height)
+	paid_at_start        := screen_size_paid_at_start(width, height)
 	paying, paying_known := memory_screen.held_extras_of_size(&screen_extras, width, height)
 	pages_left: u64
 	if paid_at_start || paying_known {
@@ -113,11 +112,11 @@ screen_of_memory_resize :: proc "contextless" (client: ^Client, width, height: u
 			pages_left = u64(budget.pages)
 		}
 	}
-	blocked := trusted_dialog_open() || local_input_window_shows()
+	blocked       := trusted_dialog_open() || local_input_window_shows()
 	refusal, same := memory_screen.resize_decide(screen_of_memory, width, height, u32(screen.width), u32(screen.height), pages_left, blocked)
 	if refusal == .None && !same {
 		if windows, taken := screen_of_memory_take(int(width), int(height), paying); taken {
-			system.log_fact(.Info, Screen_Of_Memory_Resized{width = width, height = height, windows = u64(windows)})
+			system.log_fact(.Info, Screen_Of_Memory_Resized {width = width, height = height, windows = u64(windows)})
 		} else {
 			// The kernel had fewer pages than the budget says: the same cause.
 			refusal = .Compositor_Budget
@@ -125,7 +124,7 @@ screen_of_memory_resize :: proc "contextless" (client: ^Client, width, height: u
 	}
 	screen_budgets_give_back()
 	if refusal != .None {
-		system.log_fact(.Info, Screen_Of_Memory_Refused{width = width, height = height, resize_refusal = value_kinds.text_field(memory_screen.RESIZE_REFUSAL_SENTENCES[refusal], RESIZE_REFUSAL_FIELD_BYTES)})
+		system.log_fact(.Info, Screen_Of_Memory_Refused {width = width, height = height, resize_refusal = value_kinds.text_field(memory_screen.RESIZE_REFUSAL_SENTENCES[refusal], RESIZE_REFUSAL_FIELD_BYTES)})
 		send(client, .Capture_Size, {0 = width, 1 = height, 2 = u64(refusal)})
 		return
 	}
@@ -165,6 +164,7 @@ screen_of_memory_take :: proc "contextless" (width, height: int, paying: memory_
 	bar_layout_update()
 	pointer_drawn_valid = false
 	pointer_update(0)
+
 	for &client in clients {
 		if client.ring.head == nil || !client.created {
 			continue
@@ -173,6 +173,7 @@ screen_of_memory_take :: proc "contextless" (width, height: int, paying: memory_
 		window_fit_now(&client) // scale.odin
 		windows += 1
 	}
+
 	damage_whole_screen()
 	palette_refresh() // An open panel is measured again for the new desktop.
 	return windows, true
@@ -189,11 +190,11 @@ screen_of_memory_face_ended :: proc "contextless" () {
 	if memory_screen.face_ended_goes_to_start(screen_of_memory, screen_pictures_growth) {
 		if windows, taken := screen_of_memory_take(screen_start_width, screen_start_height, {}); taken {
 			screen_confirmed_growth = 0
-			system.log_fact(.Info, Screen_Of_Memory_Back_To_Start{width = u64(screen_start_width), height = u64(screen_start_height), windows = u64(windows)})
+			system.log_fact(.Info, Screen_Of_Memory_Back_To_Start {width = u64(screen_start_width), height = u64(screen_start_height), windows = u64(windows)})
 		} else {
 			// The pictures stay in their extra budget, which stays too: the
 			// next answer to a size gives it back.
-			system.log_fact(.Warning, Screen_Of_Memory_Not_Back_To_Start{width = u64(screen_start_width), height = u64(screen_start_height)})
+			system.log_fact(.Warning, Screen_Of_Memory_Not_Back_To_Start {width = u64(screen_start_width), height = u64(screen_start_height)})
 		}
 	}
 	// No face confirms a size any more: only the pictures keep an extra

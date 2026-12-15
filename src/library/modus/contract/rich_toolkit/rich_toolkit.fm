@@ -11,20 +11,20 @@ MAX_OUTSIDE_MODULES :: 65
 MAX_IMPORTS_PER_MODULE :: 64
 
 Modus_Style_Tokens :: struct {
-	background_rgba:    u32,
-	surface_rgba:       u32,
-	border_rgba:        u32,
-	text_primary_rgba:  u32,
-	text_muted_rgba:    u32,
-	accent_rgba:        u32,
-	danger_rgba:        u32,
-	corner_radius_px:   i32, // 0: rectangular forms preferred by docs/DESIGN.md
-	border_width_px:    i32,
-	unit_spacing_px:    i32,
-	bar_height_px:      i32,
+	background_rgba:   u32,
+	surface_rgba:      u32,
+	border_rgba:       u32,
+	text_primary_rgba: u32,
+	text_muted_rgba:   u32,
+	accent_rgba:       u32,
+	danger_rgba:       u32,
+	corner_radius_px:  i32, // 0: rectangular forms preferred by docs/DESIGN.md
+	border_width_px:   i32,
+	unit_spacing_px:   i32,
+	bar_height_px:     i32,
 }
 
-MODUS_GUI_TOOLKIT_DARK :: Modus_Style_Tokens{
+MODUS_GUI_TOOLKIT_DARK :: Modus_Style_Tokens {
 	background_rgba   = 0x0F1115FF,
 	surface_rgba      = 0x161A20FF,
 	border_rgba       = 0x2D3440FF,
@@ -38,7 +38,7 @@ MODUS_GUI_TOOLKIT_DARK :: Modus_Style_Tokens{
 	bar_height_px     = 28,
 }
 
-MODUS_GUI_TOOLKIT_HIGH_CONTRAST :: Modus_Style_Tokens{
+MODUS_GUI_TOOLKIT_HIGH_CONTRAST :: Modus_Style_Tokens {
 	background_rgba   = 0x000000FF,
 	surface_rgba      = 0x000000FF,
 	border_rgba       = 0xFFFFFFFF,
@@ -65,8 +65,8 @@ Import_Graph :: struct {
 }
 
 Resolve_Refusal :: enum u8 {
-	None           = 0,
-	Graph_Full     = 1,
+	None       = 0,
+	Graph_Full = 1,
 	Missing_Import = 2,
 	Cycle_Detected = 3,
 }
@@ -77,20 +77,23 @@ graph_add :: proc "contextless" (g: ^Import_Graph, hash: [32]u8, imports: [][32]
 	}
 	e := &g.modules[g.count]
 	e^ = {used = true, hash = hash, import_count = u8(len(imports))}
-	for i in 0 ..< len(imports) {
+
+	for i in 0..<len(imports) {
 		e.imports[i] = imports[i]
 	}
+
 	g.count += 1
 	return .None
 }
 
 @(private)
 find_by_hash :: proc "contextless" (g: ^Import_Graph, h: [32]u8) -> int {
-	for i in 0 ..< g.count {
+	for i in 0..<g.count {
 		if g.modules[i].used && g.modules[i].hash == h {
 			return i
 		}
 	}
+
 	return -1
 }
 
@@ -110,13 +113,13 @@ graph_resolve_order :: proc "contextless" (g: ^Import_Graph, root_hash: [32]u8, 
 	stack_node: [MAX_OUTSIDE_MODULES]int
 	stack_edge: [MAX_OUTSIDE_MODULES]int
 	sp := 0
-	stack_node[sp] = root_idx
-	stack_edge[sp] = 0
+	stack_node[sp]  = root_idx
+	stack_edge[sp]  = 0
 	color[root_idx] = 1
 	sp += 1
 
 	for sp > 0 {
-		cur := stack_node[sp - 1]
+		cur  := stack_node[sp - 1]
 		edge := stack_edge[sp - 1]
 		if edge < int(g.modules[cur].import_count) {
 			stack_edge[sp - 1] = edge + 1
@@ -135,12 +138,13 @@ graph_resolve_order :: proc "contextless" (g: ^Import_Graph, root_hash: [32]u8, 
 			}
 		} else {
 			color[cur] = 2
-			sp -= 1
+			sp        -= 1
 			if count < len(out_order) {
 				out_order[count] = cur
 				count += 1
 			}
 		}
 	}
+
 	return count, .None
 }

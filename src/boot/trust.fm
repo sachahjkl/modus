@@ -43,13 +43,15 @@ trust_check :: proc "contextless" (boot: ^info.Boot_Info, image: []u8) -> (descr
 		trust_fail(boot, .Boot_Image, "the boot program holds no public key of 32 bytes with its key number")
 	}
 	copy(trust.public_key[:], system_key[:system_description.PUBLIC_KEY_SIZE])
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		trust.key_number |= u64(system_key[system_description.PUBLIC_KEY_SIZE + index]) << (8 * u64(index))
 	}
+
 	if trust.key_number == 0 || trust.key_number > info.FLOOR_LIMIT {
 		trust_fail(boot, .Boot_Image, "the key number of the boot program is not 1 to 64")
 	}
-	key_kind := trust.public_key == system_description.TEST_PUBLIC_KEY ? info.Signing_Key_Kind.Test : info.Signing_Key_Kind.Person
+	key_kind      := trust.public_key == system_description.TEST_PUBLIC_KEY ?info.Signing_Key_Kind.Test: info.Signing_Key_Kind.Person
 	trust.key_kind = u64(key_kind)
 	signature: []u8
 	found: bool
@@ -74,12 +76,12 @@ trust_check :: proc "contextless" (boot: ^info.Boot_Info, image: []u8) -> (descr
 	if kernel_result := system_description.kernel_check(description, kernel_file); kernel_result.fault != .None {
 		check_fail(boot, .Kernel_Module, &kernel_result)
 	}
-	verifier := secure_boot_on() ? info.Verifier.Firmware_And_Boot_Program : info.Verifier.Boot_Program
-	trust.verifier = u64(verifier)
+	verifier        := secure_boot_on() ?info.Verifier.Firmware_And_Boot_Program: info.Verifier.Boot_Program
+	trust.verifier   = u64(verifier)
 	trust.file_check = u64(info.File_Check.Boot_Program)
 	trust.description_hash = blake3.hash(description)
-	trust.entry_count = u64(len(list))
-	trust.check_cycles = u64(intrinsics.read_cycle_counter()) - start
+	trust.entry_count      = u64(len(list))
+	trust.check_cycles     = u64(intrinsics.read_cycle_counter()) - start
 
 	text: bootscreen.Text
 	bootscreen.put(&text, "boot program: the system description has ")
@@ -112,7 +114,7 @@ trust_check :: proc "contextless" (boot: ^info.Boot_Info, image: []u8) -> (descr
 signature_verifies :: #force_no_inline proc "contextless" (public_key, message, signature: []u8) -> bool {
 	// The code of the origin needs a context; a zero one, as in the module
 	// cryptography: it allocates nothing here.
-	context = Context{}
+	context = Context {}
 	key: ed25519.Public_Key
 	if !ed25519.public_key_set_bytes(&key, public_key) {
 		return false
@@ -135,8 +137,8 @@ secure_boot_on :: proc "contextless" () -> bool {
 
 // check_fail writes the failure of a check of the hashes, with the expected
 // and the found value, then stops.
-check_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, result: ^system_description.Check) -> ! {
-	name := system_description.name_of(&result.name)
+check_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, result: ^system_description.Check) -> !{
+	name     := system_description.name_of(&result.name)
 	sentence := system_description.fault_sentences[result.fault]
 	shown: bootscreen.Text
 	numbers: bootscreen.Text
@@ -185,7 +187,7 @@ check_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, 
 		bootscreen.put(&shown, string(numbers.bytes[:numbers.count]))
 	case .Hash_Differs, .Stated_Hash_Differs:
 		expected := system_description.hexadecimal(result.expected_hash)
-		found := system_description.hexadecimal(result.found_hash)
+		found    := system_description.hexadecimal(result.found_hash)
 		print(name)
 		print(" ")
 		print(sentence)
@@ -194,7 +196,7 @@ check_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, 
 		print(", found ")
 		print(string(found[:]))
 		bootscreen.put(&shown, name)
-		bootscreen.put(&shown, result.fault == .Hash_Differs ? ": wrong hash: expected " : ": wrong stated hash: expected ")
+		bootscreen.put(&shown, result.fault == .Hash_Differs ?": wrong hash: expected ": ": wrong stated hash: expected ")
 		bootscreen.put(&shown, string(expected[:16]))
 		bootscreen.put(&shown, ", found ")
 		bootscreen.put(&shown, string(found[:16]))
@@ -213,7 +215,7 @@ check_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, 
 
 // trust_fail writes one failure on the log and on the boot display, then
 // stops.
-trust_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, text: string) -> ! {
+trust_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, text: string) -> !{
 	print("boot program: ")
 	print(text)
 	print("\r\n")
@@ -267,7 +269,8 @@ measure :: proc "contextless" (boot: ^info.Boot_Info, description: []u8) {
 	copy(event[EFI_TCG2_EVENT_DATA_OFFSET:], message[:])
 	text: bootscreen.Text
 	status: Efi_Status
-	for attempt in 1 ..= MEASURE_TRY_COUNT {
+
+	for attempt in 1..=MEASURE_TRY_COUNT {
 		trust.measure_tries = u64(attempt)
 		status = tpm.hash_log_extend_event(tpm, 0, u64(uintptr(raw_data(description))), u64(len(description)), raw_data(event[:]))
 		if status == 0 {
@@ -284,9 +287,10 @@ measure :: proc "contextless" (boot: ^info.Boot_Info, description: []u8) {
 			system.boot_services.stall(MEASURE_TRY_WAIT_MICROSECONDS)
 		}
 	}
+
 	text.count = 0
 	if status != 0 {
-		trust.measure = u64(info.Measure_State.Refused)
+		trust.measure        = u64(info.Measure_State.Refused)
 		trust.measure_status = u64(status)
 		bootscreen.put(&text, "boot program: the TPM refused the measure of the system description: status ")
 		bootscreen.put_hex(&text, u64(status), 16)
@@ -317,7 +321,7 @@ measure :: proc "contextless" (boot: ^info.Boot_Info, description: []u8) {
 	}
 	value, read_status, read := register_read(tpm, info.MEASURE_REGISTER)
 	if !read {
-		trust.measure = u64(info.Measure_State.Not_Read)
+		trust.measure        = u64(info.Measure_State.Not_Read)
 		trust.measure_status = read_status
 		bootscreen.put(&text, "boot program: the system description is measured, but the read of the register failed: ")
 		bootscreen.put_hex(&text, read_status, 16)
@@ -325,7 +329,7 @@ measure :: proc "contextless" (boot: ^info.Boot_Info, description: []u8) {
 		print("\r\n")
 		return
 	}
-	trust.measure = u64(info.Measure_State.Measured)
+	trust.measure       = u64(info.Measure_State.Measured)
 	trust.measure_value = value
 	digits := system_description.hexadecimal(value)
 	bootscreen.put(&text, "boot program: PCR ")
@@ -367,7 +371,7 @@ register_read :: proc "contextless" (tpm: ^Efi_Tcg2_Protocol, register: u64) -> 
 	if at + 4 + 3 + TPM_SELECTION_SIZE + 4 + 2 + 32 > size || byte_order.read_u32_big_endian(response[at:], 0) != 1 {
 		return {}, 0, false
 	}
-	at += 4
+	at        += 4
 	algorithm := byte_order.read_u16_big_endian(response[at:], 0)
 	selection_size := int(response[at + 2])
 	at += 3
@@ -431,14 +435,14 @@ floors_check :: proc "contextless" (boot: ^info.Boot_Info, description: []u8) {
 	key_floor_state, version_floor_state: info.Floor_State
 	if !pcr_read {
 		version_floor_state = .Not_Read
-		key_floor_state = .Not_Read
-		trust.floor_status = pcr_status
+		key_floor_state     = .Not_Read
+		trust.floor_status  = pcr_status
 	} else {
 		policy = tpm2.floor_policy_digest(&pcr_7)
-		trust.key_floor, key_floor_state = floor_read(tpm, info.KEY_FLOOR_INDEX, &policy, &trust.floor_status)
+		trust.key_floor, key_floor_state         = floor_read(tpm, info.KEY_FLOOR_INDEX, &policy, &trust.floor_status)
 		trust.version_floor, version_floor_state = floor_read(tpm, version_index, &policy, &trust.floor_status)
 	}
-	trust.key_floor_state = u64(key_floor_state)
+	trust.key_floor_state     = u64(key_floor_state)
 	trust.version_floor_state = u64(version_floor_state)
 
 	// The line is longer than one text of the boot display: it goes out in
@@ -571,7 +575,7 @@ floor_raise :: proc "contextless" (tpm: ^Efi_Tcg2_Protocol, index: u32, name: st
 	}
 	defer {
 		flush_count := tpm2.flush_command(command[:], session)
-		_, _, _ = firmware_submit(tpm, command[:flush_count], response[:])
+		_, _, _      = firmware_submit(tpm, command[:flush_count], response[:])
 	}
 	count = tpm2.policy_pcr_command(command[:], session)
 	if !floor_command_run(tpm, command[:count], response[:], name, "TPM2_PolicyPCR") {
@@ -584,7 +588,7 @@ floor_raise :: proc "contextless" (tpm: ^Efi_Tcg2_Protocol, index: u32, name: st
 	print("boot program: ")
 	print(name)
 	print(" rose from ")
-	print_number(step == .Raise ? floor : 0)
+	print_number(step == .Raise ?floor: 0)
 	print(" to ")
 	print_number(number)
 	print("\r\n")
@@ -625,16 +629,18 @@ floor_step_failed :: proc "contextless" (name: string, command_name: string, sta
 print_hex :: proc "contextless" (value: u64) {
 	hex := "0123456789abcdef"
 	buffer: [16]u8
-	n := value
+	n     := value
 	start := len(buffer)
+
 	for {
-		start -= 1
+		start        -= 1
 		buffer[start] = hex[n & 0xF]
 		n >>= 4
 		if n == 0 {
 			break
 		}
 	}
+
 	print(string(buffer[start:]))
 }
 
@@ -696,7 +702,7 @@ floor_read :: proc "contextless" (tpm: ^Efi_Tcg2_Protocol, index: u32, policy: ^
 	}
 	bits: u64
 	bits, code, problem = tpm2.nv_read_answer(answer)
-	state, floor = tpm2.floor_state_of_read(problem, code, bits)
+	state, floor        = tpm2.floor_state_of_read(problem, code, bits)
 	if state != .Held {
 		floor_status_keep(status, u64(code))
 	}
@@ -740,13 +746,14 @@ SERIAL_PORT_WAIT_LIMIT :: 100_000
 // instructions of the processor, not through the console of the firmware:
 // the text does not reach the screen.
 serial_port_print :: proc "contextless" (text: string) {
-	for index in 0 ..< len(text) {
-		for _ in 0 ..< SERIAL_PORT_WAIT_LIMIT {
+	for index in 0..<len(text) {
+		for _ in 0..<SERIAL_PORT_WAIT_LIMIT {
 			_, status := serial_port_read_in_registers(SERIAL_PORT_LINE_STATUS, 0)
 			if status & SERIAL_PORT_CAN_TAKE_A_BYTE != 0 {
 				break
 			}
 		}
+
 		_, _ = serial_port_write_in_registers(SERIAL_PORT, text[index])
 	}
 }

@@ -8,12 +8,12 @@
 #import "modus:contract/bridge_requester"
 
 store_16 :: proc(bytes: []u8, offset: int, value: u16) {
-	bytes[offset] = u8(value)
+	bytes[offset]     = u8(value)
 	bytes[offset + 1] = u8(value >> 8)
 }
 
 store_64 :: proc(bytes: []u8, offset: int, value: u64) {
-	for index in 0 ..< 8 {
+	for index in 0..<8 {
 		bytes[offset + index] = u8(value >> (8 * uint(index)))
 	}
 }
@@ -57,7 +57,7 @@ reserved_add :: proc(builder: ^Table_Builder, segment: u16, first, last: u64) ->
 @(private = "file")
 scope_add :: proc(builder: ^Table_Builder, structure: int, kind: u8, bus: u8, path: []u8) {
 	start := builder.length
-	builder.bytes[start] = kind
+	builder.bytes[start]     = kind
 	builder.bytes[start + 1] = u8(SCOPE_HEADER_SIZE + len(path))
 	builder.bytes[start + 5] = bus
 	copy(builder.bytes[start + SCOPE_HEADER_SIZE:], path)
@@ -107,14 +107,16 @@ test_bridge_read :: proc "contextless" (bus, device, function: u32) -> (secondar
 			return bridge.secondary, bridge.subordinate, true
 		}
 	}
+
 	return 0, 0, false
 }
 
 @(private = "file")
 resolve_all :: proc(dmar: ^Dmar) -> (resolved: [SCOPE_CAPACITY]Resolved_Scope) {
-	for index in 0 ..< int(dmar.scope_count) {
+	for index in 0..<int(dmar.scope_count) {
 		resolved[index] = scope_resolve(dmar.scopes[index], test_bridge_read)
 	}
+
 	return resolved
 }
 
@@ -129,8 +131,9 @@ one_unit_that_covers_every_device :: proc(t: ^testing.T) {
 	testing.expect_value(t, dmar.unit_count, u32(1))
 	testing.expect_value(t, dmar.units[0].register_base, u64(0xFED9_0000))
 	testing.expect_value(t, dmar.reserved_range_count, u32(0))
-	resolved := resolve_all(&dmar)
+	resolved    := resolve_all(&dmar)
 	identifiers := u16.[requester(0, 2, 0), requester(1, 0, 0), requester(200, 31, 7)]
+
 	for identifier in identifiers {
 		unit, covered := unit_of(&dmar, &resolved, identifier)
 		testing.expect(t, covered)
@@ -143,12 +146,12 @@ one_unit_that_lists_its_functions :: proc(t: ^testing.T) {
 	builder: Table_Builder
 	builder_start(&builder, 47)
 	unit := unit_add(&builder, 0, 0, 0xFED9_0000)
-	p0 := [2]u8{0, 0}
-	p1 := [2]u8{2, 0}
-	p2 := [2]u8{0x1E, 0}
-	p3 := [4]u8{0x1C, 0, 0, 0}
-	p4 := [4]u8{0x1D, 0, 0, 0}
-	p5 := [4]u8{0x1F, 0, 0, 0}
+	p0   := [2]u8 {0, 0}
+	p1   := [2]u8 {2, 0}
+	p2   := [2]u8 {0x1E, 0}
+	p3   := [4]u8 {0x1C, 0, 0, 0}
+	p4   := [4]u8 {0x1D, 0, 0, 0}
+	p5   := [4]u8 {0x1F, 0, 0, 0}
 	scope_add(&builder, unit, 3, 0xFF, p0[:])
 	scope_add(&builder, unit, SCOPE_ENDPOINT, 0, p1[:])
 	scope_add(&builder, unit, SCOPE_BRIDGE, 0, p2[:])
@@ -165,11 +168,14 @@ one_unit_that_lists_its_functions :: proc(t: ^testing.T) {
 	testing.expect(t, !resolved[3].found)
 	testing.expect(t, !resolved[4].found)
 	covered_requesters := u16.[requester(0, 2, 0), requester(0, 0x1E, 0), requester(2, 0, 0), requester(3, 4, 1), requester(1, 0, 0)]
+
 	for identifier in covered_requesters {
 		_, covered := unit_of(&dmar, &resolved, identifier)
 		testing.expect(t, covered)
 	}
+
 	uncovered_requesters := u16.[requester(0, 3, 0), requester(0, 2, 1), requester(1, 3, 0), requester(4, 0, 0)]
+
 	for identifier in uncovered_requesters {
 		_, covered := unit_of(&dmar, &resolved, identifier)
 		testing.expect(t, !covered)
@@ -181,9 +187,9 @@ two_units_and_reserved_ranges :: proc(t: ^testing.T) {
 	builder: Table_Builder
 	builder_start(&builder, 38)
 	graphics := unit_add(&builder, 0, 0, 0xFED9_0000)
-	pg := [2]u8{2, 0}
-	pi := [2]u8{0x1F, 0}
-	pu := [2]u8{0x14, 0}
+	pg       := [2]u8 {2, 0}
+	pi       := [2]u8 {0x1F, 0}
+	pu       := [2]u8 {0x14, 0}
 	scope_add(&builder, graphics, SCOPE_ENDPOINT, 0, pg[:])
 	every := unit_add(&builder, UNIT_INCLUDES_EVERY_DEVICE, 0, 0xFED9_1000)
 	scope_add(&builder, every, 3, 0xF0, pi[:])
@@ -209,6 +215,7 @@ two_units_and_reserved_ranges :: proc(t: ^testing.T) {
 	testing.expect(t, covered)
 	testing.expect_value(t, unit, u32(0))
 	others := u16.[requester(0, 0x14, 0), requester(1, 0, 0), requester(0, 2, 1)]
+
 	for identifier in others {
 		unit, covered = unit_of(&dmar, &resolved, identifier)
 		testing.expect(t, covered)
@@ -231,9 +238,11 @@ the_forms_that_the_kernel_refuses :: proc(t: ^testing.T) {
 	{
 		builder: Table_Builder
 		builder_start(&builder, 38)
-		for index in 0 ..< UNIT_CAPACITY + 1 {
+
+		for index in 0..<UNIT_CAPACITY + 1 {
 			unit_add(&builder, 0, 0, 0xFED9_0000 + u64(index) * 0x1000)
 		}
+
 		_, problem := dmar_read(builder_table(&builder))
 		testing.expect_value(t, problem, Dmar_Problem.Too_Many_Units)
 	}
@@ -248,7 +257,7 @@ the_forms_that_the_kernel_refuses :: proc(t: ^testing.T) {
 		builder: Table_Builder
 		builder_start(&builder, 38)
 		unit_add(&builder, UNIT_INCLUDES_EVERY_DEVICE, 0, 0xFED9_0000)
-		reserved := reserved_add(&builder, 0, 0x7B80_0000, 0x7B80_0FFE)
+		reserved   := reserved_add(&builder, 0, 0x7B80_0000, 0x7B80_0FFE)
 		_, problem := dmar_read(builder_table(&builder))
 		testing.expect_value(t, problem, Dmar_Problem.Bad_Structure)
 		store_64(builder.bytes[:], reserved + 16, max(u64))
@@ -263,17 +272,19 @@ the_forms_that_the_kernel_refuses :: proc(t: ^testing.T) {
 		builder: Table_Builder
 		builder_start(&builder, 38)
 		unit_add(&builder, UNIT_INCLUDES_EVERY_DEVICE, 0, 0xFED9_0000)
-		for _ in 0 ..< RESERVED_RANGE_CAPACITY + 1 {
+
+		for _ in 0..<RESERVED_RANGE_CAPACITY + 1 {
 			reserved_add(&builder, 0, 0x7B80_0000, 0x7B80_0FFF)
 		}
+
 		_, problem := dmar_read(builder_table(&builder))
 		testing.expect_value(t, problem, Dmar_Problem.Too_Many_Ranges)
 	}
 	{
 		builder: Table_Builder
 		builder_start(&builder, 38)
-		unit := unit_add(&builder, 0, 0, 0xFED9_0000)
-		long_path := [10]u8{0x1C, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+		unit      := unit_add(&builder, 0, 0, 0xFED9_0000)
+		long_path := [10]u8 {0x1C, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 		scope_add(&builder, unit, SCOPE_ENDPOINT, 0, long_path[:])
 		_, problem := dmar_read(builder_table(&builder))
 		testing.expect_value(t, problem, Dmar_Problem.Long_Path)
@@ -282,18 +293,20 @@ the_forms_that_the_kernel_refuses :: proc(t: ^testing.T) {
 		builder: Table_Builder
 		builder_start(&builder, 38)
 		unit := unit_add(&builder, 0, 0, 0xFED9_0000)
-		for index in 0 ..< SCOPE_CAPACITY + 1 {
-			p := [2]u8{u8(index % 32), 0}
+
+		for index in 0..<SCOPE_CAPACITY + 1 {
+			p := [2]u8 {u8(index % 32), 0}
 			scope_add(&builder, unit, SCOPE_ENDPOINT, u8(index / 32), p[:])
 		}
+
 		_, problem := dmar_read(builder_table(&builder))
 		testing.expect_value(t, problem, Dmar_Problem.Too_Many_Scopes)
 	}
 	{
 		builder: Table_Builder
 		builder_start(&builder, 38)
-		unit := unit_add(&builder, 0, 0, 0xFED9_0000)
-		odd_path := [3]u8{2, 0, 3}
+		unit     := unit_add(&builder, 0, 0, 0xFED9_0000)
+		odd_path := [3]u8 {2, 0, 3}
 		scope_add(&builder, unit, SCOPE_ENDPOINT, 0, odd_path[:])
 		_, problem := dmar_read(builder_table(&builder))
 		testing.expect_value(t, problem, Dmar_Problem.Bad_Structure)
@@ -307,7 +320,7 @@ the_forms_that_the_kernel_refuses :: proc(t: ^testing.T) {
 		builder: Table_Builder
 		builder_start(&builder, 38)
 		unit := unit_add(&builder, 0, 0, 0xFED9_0000)
-		p := [2]u8{2, 0}
+		p    := [2]u8 {2, 0}
 		scope_add(&builder, unit, SCOPE_ENDPOINT, 0, p[:])
 		scope := unit + UNIT_SIZE
 		builder.bytes[scope + 1] = SCOPE_HEADER_SIZE + 3
@@ -319,7 +332,7 @@ the_forms_that_the_kernel_refuses :: proc(t: ^testing.T) {
 		builder.bytes[scope + 1] = SCOPE_HEADER_SIZE + 2
 		store_16(builder.bytes[:], unit + 2, UNIT_SIZE + SCOPE_HEADER_SIZE - 1)
 		builder.length = unit + UNIT_SIZE + SCOPE_HEADER_SIZE - 1
-		_, problem = dmar_read(builder_table(&builder))
+		_, problem     = dmar_read(builder_table(&builder))
 		testing.expect_value(t, problem, Dmar_Problem.Bad_Structure)
 	}
 	{
@@ -352,7 +365,7 @@ the_header_of_a_bridge :: proc(t: ^testing.T) {
 the_shared_requester_of_a_conventional_bridge :: proc(t: ^testing.T) {
 	configuration: [bridge_requester.CONFIGURATION_WORDS]u32
 	testing.expect_value(t, bridge_shared_requester(&configuration, 0, 0x1C, 0, 1), requester(0, 0x1C, 0))
-	configuration[1] = bridge_requester.STATUS_CAPABILITIES
+	configuration[1]        = bridge_requester.STATUS_CAPABILITIES
 	configuration[0x34 / 4] = 0x40
 	configuration[0x40 / 4] = (u32(bridge_requester.PORT_PCI_EXPRESS_TO_PCI) << 20) | bridge_requester.CAPABILITY_PCI_EXPRESS
 	port, found := bridge_requester.express_port_type(&configuration)
@@ -366,15 +379,15 @@ the_shared_requester_of_a_conventional_bridge :: proc(t: ^testing.T) {
 
 @(private = "file")
 the_descriptors_of_the_queue :: proc(t: ^testing.T) {
-	testing.expect_value(t, descriptor_context(5), [2]u64{1 | (2 << 4) | (5 << 16), 0})
+	testing.expect_value(t, descriptor_context(5), [2]u64 {1 | (2 << 4) | (5 << 16), 0})
 	testing.expect_value(t, descriptor_context(0)[0], u64(1 | (2 << 4)))
-	testing.expect_value(t, descriptor_context(7, true), [2]u64{1 | (1 << 4), 0})
-	testing.expect_value(t, descriptor_iotlb(5), [2]u64{2 | (2 << 4) | (1 << 6) | (1 << 7) | (5 << 16), 0})
-	testing.expect_value(t, descriptor_iotlb(0, true), [2]u64{2 | (1 << 4) | (1 << 6) | (1 << 7), 0})
-	testing.expect_value(t, descriptor_interrupt_entry(9), [2]u64{4 | (1 << 4) | (9 << 32), 0})
-	testing.expect_value(t, descriptor_interrupt_entry(0, true), [2]u64{4, 0})
+	testing.expect_value(t, descriptor_context(7, true), [2]u64 {1 | (1 << 4), 0})
+	testing.expect_value(t, descriptor_iotlb(5), [2]u64 {2 | (2 << 4) | (1 << 6) | (1 << 7) | (5 << 16), 0})
+	testing.expect_value(t, descriptor_iotlb(0, true), [2]u64 {2 | (1 << 4) | (1 << 6) | (1 << 7), 0})
+	testing.expect_value(t, descriptor_interrupt_entry(9), [2]u64 {4 | (1 << 4) | (9 << 32), 0})
+	testing.expect_value(t, descriptor_interrupt_entry(0, true), [2]u64 {4, 0})
 	wait := descriptor_wait(0x1234_5040, 77)
-	testing.expect_value(t, wait, [2]u64{5 | (1 << 5) | (1 << 6) | (u64(77) << 32), 0x1234_5040})
+	testing.expect_value(t, wait, [2]u64 {5 | (1 << 5) | (1 << 6) | (u64(77) << 32), 0x1234_5040})
 	testing.expect_value(t, descriptor_wait(0x1234_5043, 1)[1], u64(0x1234_5040))
 	testing.expect_value(t, descriptor_context(0xFFFF)[0] & 0xFFFC_0000_0000_F1C0, u64(0))
 	testing.expect_value(t, descriptor_iotlb(0xFFFF)[0] & 0xFFFF_FFFF_0000_F100, u64(0))
@@ -414,18 +427,18 @@ the_configuration_memory_of_bus_0 :: proc(t: ^testing.T) {
 @(private = "file")
 the_memory_bases_of_a_function :: proc(t: ^testing.T) {
 	header: [HEADER_WORDS]u32
-	header[0] = 0x1042_1AF4
-	header[4] = 0xC041
-	header[5] = 0xFEB1_1000
-	header[8] = 0xFE00_000C
-	header[9] = 0x0000_0001
+	header[0]     = 0x1042_1AF4
+	header[4]     = 0xC041
+	header[5]     = 0xFEB1_1000
+	header[8]     = 0xFE00_000C
+	header[9]     = 0x0000_0001
 	bases, count := header_memory_bases(header)
 	testing.expect_value(t, count, 2)
 	testing.expect_value(t, bases[0], u64(0xFEB1_1000))
 	testing.expect_value(t, bases[1], u64(0x1_FE00_0000))
 	testing.expect(t, !header_is_multi_function(header))
 
-	header[3] = 0x0081_0000
+	header[3]    = 0x0081_0000
 	bases, count = header_memory_bases(header)
 	testing.expect_value(t, count, 0)
 	testing.expect(t, header_is_multi_function(header))
@@ -525,19 +538,23 @@ the_interrupt_entries :: proc(t: ^testing.T) {
 @(private = "file")
 the_lines_of_a_fault_storm :: proc(t: ^testing.T) {
 	testing.expect_value(t, fault_line(0), Fault_Line.None)
-	for count in u64(1) ..= FAULT_LINES {
+
+	for count in u64(1)..=FAULT_LINES {
 		testing.expect_value(t, fault_line(count), Fault_Line.Whole)
 	}
+
 	testing.expect_value(t, fault_line(5), Fault_Line.None)
 	testing.expect_value(t, fault_line(8), Fault_Line.Count)
 	testing.expect_value(t, fault_line(9), Fault_Line.None)
 	testing.expect_value(t, fault_line(1 << 20), Fault_Line.Count)
 	lines := 0
-	for count in u64(1) ..= 1_000_000 {
+
+	for count in u64(1)..=1_000_000 {
 		if fault_line(count) != .None {
 			lines += 1
 		}
 	}
+
 	testing.expect_value(t, lines, FAULT_LINES + 17)
 }
 
@@ -567,10 +584,12 @@ a_record_of_a_refused_interrupt :: proc(t: ^testing.T) {
 	testing.expect_value(t, fault.address, u64(0))
 	testing.expect_value(t, fault.requester, u16(0xFFFF))
 	testing.expect_value(t, fault.reason, u16(0x21))
-	for reason in u64(0x20) ..= 0x26 {
+
+	for reason in u64(0x20)..=0x26 {
 		fault, _ = fault_read(0, (u64(1) << 63) | (reason << 32))
 		testing.expect(t, fault.interrupt)
 	}
+
 	fault, _ = fault_read(0, (u64(1) << 63) | (u64(0x1F) << 32))
 	testing.expect(t, !fault.interrupt)
 	fault, _ = fault_read(0, (u64(1) << 63) | (u64(0x30) << 32))
@@ -636,7 +655,7 @@ bar_subrange_lookup_and_edges :: proc(t: ^testing.T) {
 
 	win, win_ok := bar_window_page_aligned(0xFE00_0000, 0x4000)
 	testing.expect(t, win_ok)
-	testing.expect_value(t, win, Bar_Window{base = 0xFE00_0000, size = 0x4000})
+	testing.expect_value(t, win, Bar_Window {base = 0xFE00_0000, size = 0x4000})
 
 	testing.expect(t, !bar_subrange_matches(win, 0, 0x1000))
 	testing.expect(t, !bar_subrange_matches(win, 0xFE00_0000, 0))
@@ -653,11 +672,11 @@ bar_subrange_lookup_and_edges :: proc(t: ^testing.T) {
 	testing.expect(t, bar_subrange_matches(win, 0xFE00_3000, 0x1000))
 
 	topo: Topology_Table
-	topo.functions[0] = {requester = requester(0, 1, 1), is_bridge = true, bar_count = 1}
+	topo.functions[0]         = {requester = requester(0, 1, 1), is_bridge = true, bar_count = 1}
 	topo.functions[0].bars[0] = win
-	topo.functions[1] = {requester = requester(1, 0, 0), is_bridge = false, bar_count = 1}
+	topo.functions[1]         = {requester = requester(1, 0, 0), is_bridge = false, bar_count = 1}
 	topo.functions[1].bars[0] = win
-	topo.count = 2
+	topo.count  = 2
 	idx, found := topology_find_bar_owner(&topo, 0xFE00_2000, 0x2000)
 	testing.expect(t, found)
 	testing.expect_value(t, idx, 1)
@@ -672,7 +691,7 @@ bar_subrange_lookup_and_edges :: proc(t: ^testing.T) {
 add_topo_fn :: proc(tbl: ^Topology_Table, fn: Topology_Function) -> u16 {
 	idx := u16(tbl.count)
 	tbl.functions[idx] = fn
-	tbl.count += 1
+	tbl.count         += 1
 	return idx
 }
 
@@ -681,32 +700,32 @@ hardware_iommu_group_coalescing :: proc(t: ^testing.T) {
 	topo: Topology_Table
 
 	rp_nvme := add_topo_fn(&topo, {requester = requester(0, 1, 1), is_bridge = true, passes_requesters = true, acs_isolates = true})
-	_ = add_topo_fn(&topo, {requester = requester(1, 0, 0), has_parent_bridge = true, parent_bridge_index = rp_nvme})
+	_        = add_topo_fn(&topo, {requester = requester(1, 0, 0), has_parent_bridge = true, parent_bridge_index = rp_nvme})
 
 	rp_chipset := add_topo_fn(&topo, {requester = requester(0, 1, 2), is_bridge = true, passes_requesters = true, acs_isolates = true})
-	_ = add_topo_fn(&topo, {requester = requester(2, 0, 0), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_chipset})
-	_ = add_topo_fn(&topo, {requester = requester(2, 0, 1), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_chipset})
-	sw_up := add_topo_fn(&topo, {requester = requester(2, 0, 2), is_bridge = true, is_multi_function = true, passes_requesters = true, acs_isolates = false, has_parent_bridge = true, parent_bridge_index = rp_chipset})
+	_       = add_topo_fn(&topo, {requester = requester(2, 0, 0), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_chipset})
+	_       = add_topo_fn(&topo, {requester = requester(2, 0, 1), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_chipset})
+	sw_up  := add_topo_fn(&topo, {requester = requester(2, 0, 2), is_bridge = true, is_multi_function = true, passes_requesters = true, acs_isolates = false, has_parent_bridge = true, parent_bridge_index = rp_chipset})
 	sw_dn1 := add_topo_fn(&topo, {requester = requester(3, 4, 0), is_bridge = true, passes_requesters = true, acs_isolates = false, has_parent_bridge = true, parent_bridge_index = sw_up})
 	sw_dn2 := add_topo_fn(&topo, {requester = requester(3, 8, 0), is_bridge = true, passes_requesters = true, acs_isolates = false, has_parent_bridge = true, parent_bridge_index = sw_up})
-	_ = add_topo_fn(&topo, {requester = requester(6, 0, 0), has_parent_bridge = true, parent_bridge_index = sw_dn1})
-	_ = add_topo_fn(&topo, {requester = requester(8, 0, 0), has_parent_bridge = true, parent_bridge_index = sw_dn2})
-	_ = add_topo_fn(&topo, {requester = requester(0x0A, 0, 0), has_parent_bridge = true, parent_bridge_index = sw_dn2})
+	_       = add_topo_fn(&topo, {requester = requester(6, 0, 0), has_parent_bridge = true, parent_bridge_index = sw_dn1})
+	_       = add_topo_fn(&topo, {requester = requester(8, 0, 0), has_parent_bridge = true, parent_bridge_index = sw_dn2})
+	_       = add_topo_fn(&topo, {requester = requester(0x0A, 0, 0), has_parent_bridge = true, parent_bridge_index = sw_dn2})
 
 	rp_gpu := add_topo_fn(&topo, {requester = requester(0, 3, 1), is_bridge = true, passes_requesters = true, acs_isolates = true})
-	_ = add_topo_fn(&topo, {requester = requester(0x0B, 0, 0), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_gpu})
-	_ = add_topo_fn(&topo, {requester = requester(0x0B, 0, 1), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_gpu})
+	_       = add_topo_fn(&topo, {requester = requester(0x0B, 0, 0), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_gpu})
+	_       = add_topo_fn(&topo, {requester = requester(0x0B, 0, 1), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_gpu})
 
 	rp_cpu := add_topo_fn(&topo, {requester = requester(0, 8, 1), is_bridge = true, passes_requesters = true, acs_isolates = true})
-	_ = add_topo_fn(&topo, {requester = requester(0x0D, 0, 3), is_multi_function = true, acs_isolates = true, has_parent_bridge = true, parent_bridge_index = rp_cpu})
-	_ = add_topo_fn(&topo, {requester = requester(0x0D, 0, 4), is_multi_function = true, acs_isolates = true, has_parent_bridge = true, parent_bridge_index = rp_cpu})
+	_       = add_topo_fn(&topo, {requester = requester(0x0D, 0, 3), is_multi_function = true, acs_isolates = true, has_parent_bridge = true, parent_bridge_index = rp_cpu})
+	_       = add_topo_fn(&topo, {requester = requester(0x0D, 0, 4), is_multi_function = true, acs_isolates = true, has_parent_bridge = true, parent_bridge_index = rp_cpu})
 
 	conv_br := add_topo_fn(&topo, {requester = requester(0, 0x1C, 0), is_bridge = true, passes_requesters = false})
-	_ = add_topo_fn(&topo, {requester = requester(0x0E, 1, 0), has_parent_bridge = true, parent_bridge_index = conv_br})
-	_ = add_topo_fn(&topo, {requester = requester(0x0E, 2, 0), has_parent_bridge = true, parent_bridge_index = conv_br})
+	_        = add_topo_fn(&topo, {requester = requester(0x0E, 1, 0), has_parent_bridge = true, parent_bridge_index = conv_br})
+	_        = add_topo_fn(&topo, {requester = requester(0x0E, 2, 0), has_parent_bridge = true, parent_bridge_index = conv_br})
 
-	_ = add_topo_fn(&topo, {requester = requester(0, 0x15, 0)})
-	_ = add_topo_fn(&topo, {requester = requester(0, 0x16, 0)})
+	_        = add_topo_fn(&topo, {requester = requester(0, 0x15, 0)})
+	_        = add_topo_fn(&topo, {requester = requester(0, 0x16, 0)})
 	aliases := Alias_Pair.[{source = requester(0, 0x16, 0), target = requester(0, 0x15, 0)}]
 
 	groups := groups_compute(&topo, aliases[:])
@@ -717,12 +736,13 @@ hardware_iommu_group_coalescing :: proc(t: ^testing.T) {
 	testing.expect_value(t, nvme_g.endpoint_count, u16(1))
 	testing.expect(t, !nvme_g.shared)
 
-	chipset_reqs := u16.[requester(2, 0, 0), requester(2, 0, 1), requester(6, 0, 0), requester(8, 0, 0), requester(0x0A, 0, 0)]
+	chipset_reqs    := u16.[requester(2, 0, 0), requester(2, 0, 1), requester(6, 0, 0), requester(8, 0, 0), requester(0x0A, 0, 0)]
 	chip_g, chip_ok := group_lookup(&groups, chipset_reqs[0])
 	testing.expect(t, chip_ok)
 	testing.expect(t, chip_g.group_id != nvme_g.group_id)
 	testing.expect_value(t, chip_g.endpoint_count, u16(5))
 	testing.expect(t, chip_g.shared)
+
 	for req in chipset_reqs[1:] {
 		member, ok := group_lookup(&groups, req)
 		testing.expect(t, ok)
@@ -739,7 +759,7 @@ hardware_iommu_group_coalescing :: proc(t: ^testing.T) {
 	testing.expect(t, gpu_g.group_id != nvme_g.group_id && gpu_g.group_id != chip_g.group_id)
 
 	xhci_g, xhci_ok := group_lookup(&groups, requester(0x0D, 0, 3))
-	hda_g, hda_ok := group_lookup(&groups, requester(0x0D, 0, 4))
+	hda_g, hda_ok   := group_lookup(&groups, requester(0x0D, 0, 4))
 	testing.expect(t, xhci_ok && hda_ok)
 	testing.expect(t, xhci_g.group_id != hda_g.group_id)
 	testing.expect(t, !xhci_g.shared && !hda_g.shared)
@@ -776,12 +796,15 @@ fuzz_bridge_read :: proc "contextless" (bus, device, function: u32) -> (secondar
 fuzz_invariants_on_firmware_tables :: proc(t: ^testing.T) {
 	rng := u64(0xCAFE_BABE_1337_0001)
 	buf: [512]u8
-	for round in 0 ..< 150 {
+
+	for round in 0..<150 {
 		n := round % len(buf)
-		for i in 0 ..< n {
-			rng = rng * 6364136223846793005 + 1442695040888963407
+
+		for i in 0..<n {
+			rng    = rng * 6364136223846793005 + 1442695040888963407
 			buf[i] = u8(rng >> 56)
 		}
+
 		table := buf[:n]
 
 		// DMAR invariants.
@@ -791,16 +814,19 @@ fuzz_invariants_on_firmware_tables :: proc(t: ^testing.T) {
 			testing.expect(t, dmar.reserved_range_count <= RESERVED_RANGE_CAPACITY)
 			testing.expect(t, dmar.scope_count <= SCOPE_CAPACITY)
 			resolved: [SCOPE_CAPACITY]Resolved_Scope
-			for i in 0 ..< int(dmar.scope_count) {
-				sc := dmar.scopes[i]
-				owners := sc.reserved ? dmar.reserved_range_count : dmar.unit_count
+
+			for i in 0..<int(dmar.scope_count) {
+				sc     := dmar.scopes[i]
+				owners := sc.reserved ?dmar.reserved_range_count: dmar.unit_count
 				testing.expect(t, sc.path_length > 0 && sc.path_length <= PATH_CAPACITY && u32(sc.owner) < owners)
 				resolved[i] = scope_resolve(sc, fuzz_bridge_read)
 			}
-			for i in 0 ..< int(dmar.reserved_range_count) {
+
+			for i in 0..<int(dmar.reserved_range_count) {
 				rr := dmar.reserved_ranges[i]
 				testing.expect(t, rr.start % 4096 == 0 && rr.end % 4096 == 0 && rr.end > rr.start)
 			}
+
 			unit, covered := unit_of(&dmar, &resolved, 0)
 			if covered {
 				testing.expect(t, unit < dmar.unit_count)
@@ -813,7 +839,8 @@ fuzz_invariants_on_firmware_tables :: proc(t: ^testing.T) {
 			testing.expect(t, ivrs.unit_count > 0 && ivrs.unit_count <= UNIT_CAPACITY)
 			testing.expect(t, ivrs.range_count <= AMD_REQUESTER_RANGE_CAPACITY)
 			testing.expect(t, ivrs.reserved_range_count <= RESERVED_RANGE_CAPACITY)
-			for i in 0 ..< int(ivrs.range_count) {
+
+			for i in 0..<int(ivrs.range_count) {
 				item := ivrs.ranges[i]
 				testing.expect(t, item.first <= item.last && u32(item.unit) < ivrs.unit_count)
 				u, cov, _ := amd_unit_of(&ivrs, item.first)

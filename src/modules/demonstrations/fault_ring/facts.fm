@@ -37,7 +37,7 @@ Stack_Grown :: struct {
 	repaired_pages:    u64,
 	stack_pages:       u64,
 	least_repair_time: u64,
-	verdict:           [16]u8,
+	verdict: [16]u8,
 }
 
 // An answer with a wrong serial, and what the kernel did with it.
@@ -79,7 +79,7 @@ Breakpoint_Resumed :: struct {
 Kinds_Never_Delivered :: struct {
 	refused_arguments: u64,
 	asked_arguments:   u64,
-	verdict:           [16]u8,
+	verdict: [16]u8,
 }
 
 // A kind of a fault that the handler answers: its record names the
@@ -133,7 +133,7 @@ Layout_Unknown :: struct {
 @(log_fact = "fault_ring: an extended state that faults: every hostile write refused with Argument_Refused, the area that was read accepted; {run_after_resume}: {verdict}")
 Hostile_Extended_State_Refused :: struct {
 	run_after_resume: [40]u8,
-	verdict:          [16]u8,
+	verdict: [16]u8,
 }
 
 // A stop of a thread that waits.
@@ -150,7 +150,7 @@ Two_Stops_Two_Resumes :: struct {
 	third_resume:      call_outcome.Call_Outcome,
 	after_one_resume:  [32]u8,
 	after_two_resumes: [32]u8,
-	verdict:           [16]u8,
+	verdict: [16]u8,
 }
 
 // A divide error that the handler skipped.
@@ -255,12 +255,12 @@ Child_Without_Progress :: struct {
 // again: those before the start of the child.
 @(log_fact = "fault_ring: {case_name}: the budget of this process did not get back every page, thread and process of the child in {bound} ms: pages {pages} expected, {pages_after} after; threads {threads}, {threads_after}; processes {processes}, {processes_after}")
 Budget_Not_Returned :: struct {
-	bound:           u64,
-	pages:           u64,
-	pages_after:     u64,
-	threads:         u64,
-	threads_after:   u64,
-	processes:       u64,
+	bound:         u64,
+	pages:         u64,
+	pages_after:   u64,
+	threads:       u64,
+	threads_after: u64,
+	processes:     u64,
 	processes_after: u64,
 	case_name:       [56]u8,
 }
@@ -300,10 +300,10 @@ Handler_Records_Read :: struct {
 // The thread of the parent that a child tried to control.
 @(log_fact = "fault_ring: {case_name}: the thread of the parent has the stop count {stop_count} and {parent_thread_running}: {verdict}")
 Parent_Thread_Kept :: struct {
-	stop_count:            u64,
-	case_name:             [56]u8,
+	stop_count: u64,
+	case_name:  [56]u8,
 	parent_thread_running: [16]u8,
-	verdict:               [16]u8,
+	verdict: [16]u8,
 }
 
 // The thread of the parent for the case of a foreign thread did not

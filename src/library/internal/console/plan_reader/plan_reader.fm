@@ -32,7 +32,7 @@ STORES_FIELD :: "stores"
 VALUES_FIELD :: "values"
 LOCKS_FIELD :: "locks"
 @(rodata)
-PLAN_FIELDS := [4]string{ROLES_FIELD, STORES_FIELD, VALUES_FIELD, LOCKS_FIELD}
+PLAN_FIELDS := [4]string {ROLES_FIELD, STORES_FIELD, VALUES_FIELD, LOCKS_FIELD}
 
 // The members of the rights of a store.
 READ_RIGHT :: "Read"
@@ -40,9 +40,9 @@ WRITE_RIGHT :: "Write"
 
 // Why the reader refuses a plan. Each refusal reads nothing more.
 Problem :: enum u8 {
-	None                = 0,
-	Not_A_Plan          = 1, // The value is no plan.
-	Not_Read            = 2, // The evaluation refused a field of the plan: its refusal says why (name: the field).
+	None       = 0,
+	Not_A_Plan = 1, // The value is no plan.
+	Not_Read   = 2, // The evaluation refused a field of the plan: its refusal says why (name: the field).
 	Plan_Field_Unknown  = 3, // A field of the plan other than roles, stores, values and locks (name).
 	Not_A_Record        = 4, // roles, values, locks, or an owner, is no record literal (name).
 	Role_Unknown        = 5, // A role that the role contract does not have (name).
@@ -53,38 +53,38 @@ Problem :: enum u8 {
 	Store_Right_Missing = 10, // No .Read, or a right twice (name: the store).
 	Owner_Unknown       = 11, // An owner that is no module of the image and no role with a holder (name).
 	Field_Unknown       = 12, // A field that its owner does not describe (name, field).
-	Value_Kind          = 13, // A value of another kind than its parameter (name, field, expected).
-	Member_Unknown      = 14, // A member that the enum of the parameter does not have (name, field, member).
-	Out_Of_Range        = 15, // A number outside the range of its parameter (name, field, integer, least, most).
-	Text_Past_Bound     = 16, // A text outside the bound of its parameter, or past PLAN_VALUE_TEXT_BYTES (name, field, integer: its bytes, least, most).
-	Text_Not_Plain      = 17, // A text that is not UTF-8, or holds a control byte (name, field).
-	Default_And_Lock    = 18, // A field in values and in locks, or twice (name, field).
-	Too_Many_Rows       = 19, // More rows than the rows given, which the region of one call bounds (integer: the rows given).
-	Name_Not_Valid      = 20, // A name of an owner, a field or a store that a plan cannot hold (name, field).
-	Field_Type          = 21, // A parameter that is no Integer, Enum or Text: a plan gives it no value (name, field).
-	Owner_Is_A_Holder           = 22, // A module that holds a role: its values are named by the role (name, role).
-	Unit_Mismatch        = 23, // A number with an incompatible or non-exact unit for its parameter (name, field, given_unit, expected_unit).
+	Value_Kind        = 13, // A value of another kind than its parameter (name, field, expected).
+	Member_Unknown    = 14, // A member that the enum of the parameter does not have (name, field, member).
+	Out_Of_Range      = 15, // A number outside the range of its parameter (name, field, integer, least, most).
+	Text_Past_Bound   = 16, // A text outside the bound of its parameter, or past PLAN_VALUE_TEXT_BYTES (name, field, integer: its bytes, least, most).
+	Text_Not_Plain    = 17, // A text that is not UTF-8, or holds a control byte (name, field).
+	Default_And_Lock  = 18, // A field in values and in locks, or twice (name, field).
+	Too_Many_Rows     = 19, // More rows than the rows given, which the region of one call bounds (integer: the rows given).
+	Name_Not_Valid    = 20, // A name of an owner, a field or a store that a plan cannot hold (name, field).
+	Field_Type        = 21, // A parameter that is no Integer, Enum or Text: a plan gives it no value (name, field).
+	Owner_Is_A_Holder = 22, // A module that holds a role: its values are named by the role (name, role).
+	Unit_Mismatch     = 23, // A number with an incompatible or non-exact unit for its parameter (name, field, given_unit, expected_unit).
 	Budget_Size_Conflict = 24, // One owner gives both budget_pages and budget_share_parts.
 }
 
 // A refusal: its problem and what it names.
 Refusal :: struct {
-	problem:       Problem,
-	name:          string, // The field of the plan, the role, the store or the owner.
-	field:         string, // The field of the owner.
-	member:        string, // A member or a right that is refused.
-	integer:       i64,
-	least:         i64,
-	most:          i64,
-	expected:      module.Type, // With Value_Kind: the type of the parameter.
-	given_unit:    value_kinds.Integer_Unit,
+	problem:    Problem,
+	name:       string, // The field of the plan, the role, the store or the owner.
+	field:      string, // The field of the owner.
+	member:     string, // A member or a right that is refused.
+	integer:    i64,
+	least:      i64,
+	most:       i64,
+	expected:   module.Type, // With Value_Kind: the type of the parameter.
+	given_unit: value_kinds.Integer_Unit,
 	expected_unit: value_kinds.Integer_Unit,
 	// With Field_Unknown and Member_Unknown: the description that names what
 	// the owner has.
-	file:          []u8,
-	enum_type:     module.Enum_Type,
-	root:          bool, // With Field_Unknown: the owner is the core.
-	role:          role_contract.Role, // With Owner_Is_A_Holder: the role that the module holds.
+	file:      []u8,
+	enum_type: module.Enum_Type,
+	root:      bool, // With Field_Unknown: the owner is the core.
+	role:      role_contract.Role, // With Owner_Is_A_Holder: the role that the module holds.
 }
 
 // The description of one value of an owner.
@@ -93,14 +93,14 @@ Described :: description.Described
 // The state of one read.
 @(private = "file")
 Reader :: struct {
-	evaluation:  ^lex_evaluator.Evaluation,
-	image:       Image,
-	rows:        []pr.Plan_Entry_Row,
-	count:       int, // The rows written.
-	entries:     int, // The entries written: the rows of a text are one entry.
+	evaluation: ^lex_evaluator.Evaluation,
+	image:      Image,
+	rows:       []pr.Plan_Entry_Row,
+	count:      int, // The rows written.
+	entries:    int, // The entries written: the rows of a text are one entry.
 	// The module of each role that the plan names: the owner of the role is
 	// that module, else its default holder.
-	holders:     description.Role_Holders,
+	holders: description.Role_Holders,
 }
 
 // read gives the rows of a plan value. count is the rows written; on a
@@ -110,16 +110,18 @@ read :: proc "contextless" (evaluation: ^lex_evaluator.Evaluation, plan_host: le
 	if plan.kind != .Plan_Value {
 		return 0, {problem = .Not_A_Plan}
 	}
-	reader := Reader{evaluation = evaluation, image = image, rows = rows}
+	reader := Reader {evaluation = evaluation, image = image, rows = rows}
 	names: [lex_evaluator.DECLARATION_RECORD_FIELDS_LIMIT]string
 	name_count := lex_evaluator.record_field_names(evaluation, plan, names[:]) or {
 		return 0, {problem = .Not_A_Plan}
 	}
+
 	for name in names[:name_count] {
 		if !has_field(PLAN_FIELDS[:], name) {
 			return 0, {problem = .Plan_Field_Unknown, name = name}
 		}
 	}
+
 	// The roles first: the owner of a role is the module that this plan
 	// gives it, whatever the order of the fields.
 	if has_field(names[:name_count], ROLES_FIELD) {
@@ -136,7 +138,8 @@ read :: proc "contextless" (evaluation: ^lex_evaluator.Evaluation, plan_host: le
 		field: string,
 		layer: chosen_values.Layer,
 	}
-	for item in ([2]Layer_Field{{VALUES_FIELD, .Plan_Default}, {LOCKS_FIELD, .Locked}}) {
+
+	for item in ([2]Layer_Field { { VALUES_FIELD, .Plan_Default }, { LOCKS_FIELD, .Locked } }) {
 		if !has_field(names[:name_count], item.field) {
 			continue
 		}
@@ -144,6 +147,7 @@ read :: proc "contextless" (evaluation: ^lex_evaluator.Evaluation, plan_host: le
 			return 0, refusal
 		}
 	}
+
 	if refusal = budget_rows_check(&reader, plan, names[:name_count]); refusal.problem != .None {
 		return 0, refusal
 	}
@@ -155,7 +159,7 @@ read :: proc "contextless" (evaluation: ^lex_evaluator.Evaluation, plan_host: le
 // rows buffer.
 @(private = "file")
 stable_owner_name :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value, plan_fields: []string, target: string) -> string {
-	for layer_field in ([2]string{VALUES_FIELD, LOCKS_FIELD}) {
+	for layer_field in ([2]string { VALUES_FIELD, LOCKS_FIELD }) {
 		if !has_field(plan_fields, layer_field) {
 			continue
 		}
@@ -166,12 +170,14 @@ stable_owner_name :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Va
 		owner_count := record_names(reader, owners, &owner_names) or {
 			continue
 		}
+
 		for candidate in owner_names[:owner_count] {
 			if candidate == target {
 				return candidate
 			}
 		}
 	}
+
 	return ""
 }
 
@@ -186,29 +192,34 @@ budget_rows_check :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Va
 			return "", "", false
 		}
 		length := 0
+
 		for length < len(row.name) && row.name[length] != 0 {
 			length += 1
 		}
+
 		full := string(row.name[:length])
-		dot := -1
-		for idx in 0 ..< len(full) {
+		dot  := -1
+
+		for idx in 0..<len(full) {
 			if full[idx] == '.' {
 				dot = idx
 				break
 			}
 		}
+
 		if dot <= 0 || dot + 1 >= len(full) {
 			return "", "", false
 		}
 		return full[:dot], full[dot + 1:], true
 	}
-	for index in 0 ..< reader.count {
+
+	for index in 0..<reader.count {
 		owner, field, ok := row_parts(&reader.rows[index])
 		if !ok {
 			continue
 		}
 		if field == root_plan_values.BUDGET_SHARE_PARTS_FIELD {
-			for other in 0 ..< reader.count {
+			for other in 0..<reader.count {
 				other_owner, other_field, other_ok := row_parts(&reader.rows[other])
 				if other_ok && other_owner == owner && other_field == root_plan_values.BUDGET_PAGES_FIELD {
 					return {
@@ -220,6 +231,7 @@ budget_rows_check :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Va
 			}
 		}
 	}
+
 	return {}
 }
 
@@ -230,6 +242,7 @@ has_field :: proc "contextless" (names: []string, field: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -252,12 +265,12 @@ record_names :: proc "contextless" (reader: ^Reader, record: lex_evaluator.Value
 // text (pr.plan_rows_of_entry). The bound of a plan is its entries.
 @(private = "file")
 row_add :: proc "contextless" (reader: ^Reader, entry: ^pr.Plan_Entry) -> (refusal: Refusal) {
-	room := len(reader.rows) - reader.count
-	written := room > 0 ? pr.plan_rows_of_entry(entry, reader.rows[reader.count:][:room]) : 0
+	room    := len(reader.rows) - reader.count
+	written := room > 0 ?pr.plan_rows_of_entry(entry, reader.rows[reader.count:][:room]): 0
 	if written == 0 {
 		return {problem = .Too_Many_Rows, integer = i64(len(reader.rows))}
 	}
-	reader.count += written
+	reader.count   += written
 	reader.entries += 1
 	return {}
 }
@@ -271,6 +284,7 @@ roles_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value) ->
 	count := record_names(reader, roles, &names) or {
 		return {problem = .Not_A_Record, name = ROLES_FIELD}
 	}
+
 	for name in names[:count] {
 		role := role_contract.role_of_name(name) or {
 			return {problem = .Role_Unknown, name = name}
@@ -292,6 +306,7 @@ roles_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value) ->
 			return refusal
 		}
 	}
+
 	return {}
 }
 
@@ -303,12 +318,14 @@ stores_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value) -
 	if stores.kind != .List {
 		return {problem = .Stores_Not_A_List, name = STORES_FIELD}
 	}
+
 	for item in lex_evaluator.list_items_of(reader.evaluation, stores) {
 		if item.kind != .Store_Ref {
 			return {problem = .Store_Not_A_Store, name = STORES_FIELD}
 		}
-		store_name := lex_evaluator.value_store_name(reader.evaluation, item)
+		store_name  := lex_evaluator.value_store_name(reader.evaluation, item)
 		read, write := false, false
+
 		for right in lex_evaluator.list_items_of(reader.evaluation, item) {
 			name := lex_evaluator.member_name_of(reader.evaluation, right)
 			switch {
@@ -322,16 +339,18 @@ stores_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value) -
 				return {problem = .Store_Right_Unknown, name = store_name, member = name}
 			}
 		}
+
 		if !read {
 			return {problem = .Store_Right_Missing, name = store_name}
 		}
-		entry := pr.plan_entry_make_store(store_name, write ? .Read_Write : .Read_Only) or {
+		entry := pr.plan_entry_make_store(store_name, write ? .Read_Write: .Read_Only) or {
 			return {problem = .Name_Not_Valid, name = store_name}
 		}
 		if refusal = row_add(reader, &entry); refusal.problem != .None {
 			return refusal
 		}
 	}
+
 	return {}
 }
 
@@ -344,6 +363,7 @@ values_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value, f
 	owner_count := record_names(reader, owners, &owner_names) or {
 		return {problem = .Not_A_Record, name = field}
 	}
+
 	for owner in owner_names[:owner_count] {
 		values := field_of(reader, owners, owner) or {
 			return {problem = .Not_Read, name = owner}
@@ -352,6 +372,7 @@ values_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value, f
 		count := record_names(reader, values, &names) or {
 			return {problem = .Not_A_Record, name = owner}
 		}
+
 		for name in names[:count] {
 			value := field_of(reader, values, name) or {
 				return {problem = .Not_Read, name = owner, field = name}
@@ -360,17 +381,20 @@ values_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value, f
 			if entry, refusal = value_entry(reader, owner, name, value, layer); refusal.problem != .None {
 				return refusal
 			}
+
 			// A field once: in values or in locks, never both.
 			for &earlier in reader.rows[:reader.count] {
 				if earlier.kind_word == i64(pr.Plan_Entry_Kind.Value) && string(earlier.name[:entry.name_length]) == string(entry.name_bytes[:entry.name_length]) && (int(entry.name_length) == len(earlier.name) || earlier.name[entry.name_length] == 0) {
 					return {problem = .Default_And_Lock, name = owner, field = name}
 				}
 			}
+
 			if refusal = row_add(reader, &entry); refusal.problem != .None {
 				return refusal
 			}
 		}
 	}
+
 	return {}
 }
 
@@ -386,7 +410,7 @@ value_entry :: proc "contextless" (reader: ^Reader, owner, field: string, value:
 	if described_refusal.problem != .None {
 		return {}, refusal_of_description(described_refusal, owner, field)
 	}
-	at := Refusal{name = owner, field = field}
+	at := Refusal {name = owner, field = field}
 	made: bool
 	#partial switch described.type {
 	case .Integer:
@@ -405,7 +429,7 @@ value_entry :: proc "contextless" (reader: ^Reader, owner, field: string, value:
 				at.problem, at.integer, at.least, at.most = .Out_Of_Range, iv, described.least, described.most
 				return {}, at
 			case .Incompatible, .Non_Exact:
-				at.problem, at.expected = .Unit_Mismatch, .Integer
+				at.problem, at.expected         = .Unit_Mismatch, .Integer
 				at.given_unit, at.expected_unit = vu, described.integer_unit
 				return {}, at
 			}
@@ -561,11 +585,12 @@ refusal_write :: proc "contextless" (writer: ^sentence.Writer, refusal: Refusal)
 		part(writer, " has no member .")
 		part(writer, refusal.member)
 		part(writer, ": its members are")
-		for number in 0 ..< refusal.enum_type.member_count {
+
+		for number in 0..<refusal.enum_type.member_count {
 			member := module.enum_member(refusal.file, refusal.enum_type, number) or {
 				continue
 			}
-			part(writer, number == 0 ? " ." : ", .")
+			part(writer, number == 0 ?" .": ", .")
 			part(writer, module.string_at(refusal.file, member.name_offset, member.name_count))
 		}
 	case .Out_Of_Range:
@@ -630,7 +655,7 @@ names_write :: proc "contextless" (writer: ^sentence.Writer, refusal: Refusal) {
 	sentence.write_part(writer, ": its values are")
 	first := true
 	put :: proc "contextless" (writer: ^sentence.Writer, first: ^bool, name: string) {
-		sentence.write_part(writer, first^ ? " " : ", ")
+		sentence.write_part(writer, first^?" ": ", ")
 		sentence.write_part(writer, name)
 		first^ = false
 	}
@@ -638,20 +663,25 @@ names_write :: proc "contextless" (writer: ^sentence.Writer, refusal: Refusal) {
 		for item in root_plan_values.ROOT_FIELDS {
 			put(writer, &first, item.name)
 		}
+
 		for name in root_plan_values.ROOT_TEXT_FIELDS {
 			put(writer, &first, name)
 		}
+
 		return
 	}
+
 	for export_name in description.DESCRIBING_EXPORTS {
 		_, function, found := description.export_of_name(refusal.file, export_name)
 		if !found {
 			continue
 		}
-		for index in 0 ..< min(int(function.parameter_count), module.PARAMETER_CAPACITY) {
+
+		for index in 0..<min(int(function.parameter_count), module.PARAMETER_CAPACITY) {
 			put(writer, &first, module.string_at(refusal.file, function.parameter_names[index], u32(function.parameter_name_counts[index])))
 		}
 	}
+
 	for item in root_plan_values.OWNER_FIELDS {
 		put(writer, &first, item.name)
 	}
@@ -665,7 +695,7 @@ Row_Field :: struct {
 }
 
 @(rodata)
-ROW_FIELDS := Row_Field .[
+ROW_FIELDS := Row_Field.[
 	{"kind_word", u32(offset_of(pr.Plan_Entry_Row, kind_word))},
 	{"role_word", u32(offset_of(pr.Plan_Entry_Row, role_word))},
 	{"start_grants_mask", u32(offset_of(pr.Plan_Entry_Row, start_grants_mask))},
@@ -688,11 +718,13 @@ rows_layout_matches :: proc "contextless" (file: []u8, record_index: u32) -> boo
 	if !ok || described.size != size_of(pr.Plan_Entry_Row) || described.field_count != len(ROW_FIELDS) {
 		return false
 	}
+
 	for expected, number in ROW_FIELDS {
 		field, field_ok := module.field(file, described, u32(number))
 		if !field_ok || field.offset != expected.offset || module.string_at(file, field.name_offset, field.name_count) != expected.name {
 			return false
 		}
 	}
+
 	return true
 }

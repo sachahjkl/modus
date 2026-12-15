@@ -2,7 +2,7 @@
 
 // The receiver consumes a borrowed MSDU before the next notification.
 Downlink_Receiver :: struct {
-	user: rawptr,
+	user:    rawptr,
 	deliver: proc "contextless" (user: rawptr, addresses: Ethernet_Addresses, msdu: []u8),
 }
 
@@ -35,6 +35,7 @@ wait_protected :: proc "contextless" (s: ^Radio_Session, start: u64, receiver: D
 	// IEEE 802.11 maximum MSDU, reused for the duration of this TX.
 	output: [2304]u8
 	defer { #secure output = {} }
+
 	for {
 		// Same two-second command budget as association.
 		if s.clock.now(s.clock.user) - start >= 2_000_000_000 do return .Command_Timeout
@@ -61,6 +62,7 @@ receive_protected :: proc "contextless" (s: ^Radio_Session, output: []u8, addres
 	if s == nil || s.state != .Associated || !s.selected.wpa2 || s.next_packet == 0 do return 0, .Rejected
 	s.state = .Receiving
 	defer s.state = .Associated
+
 	for {
 		packet, ok := receive_poll(&s.rx)
 		if !ok {

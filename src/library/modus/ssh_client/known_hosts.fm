@@ -37,15 +37,18 @@ known_hosts_add :: proc "contextless" (table: ^Known_Hosts, host: string, port: 
 	if table == nil || len(host) == 0 || len(host) > MAX_HOST_NAME_LENGTH || port == 0 {
 		return .Invalid_Argument
 	}
-	host_bytes := transmute([]u8)host
+	host_bytes := transmute([]u8) host
+
 	// Refuse NUL or control characters in hostnames.
 	for b in host_bytes {
 		if b <= 0x20 || b >= 0x7F {
 			return .Invalid_Argument
 		}
 	}
+
 	free_slot := -1
-	for i in 0 ..< MAX_KNOWN_HOSTS {
+
+	for i in 0..<MAX_KNOWN_HOSTS {
 		entry := &table.entries[i]
 		if !entry.occupied {
 			if free_slot < 0 {
@@ -60,16 +63,17 @@ known_hosts_add :: proc "contextless" (table: ^Known_Hosts, host: string, port: 
 			return .Host_Key_Mismatch
 		}
 	}
+
 	if free_slot < 0 {
 		return .Table_Full
 	}
 	entry := &table.entries[free_slot]
 	copy(entry.host[:], host_bytes)
-	entry.host_len = len(host_bytes)
-	entry.port = port
+	entry.host_len   = len(host_bytes)
+	entry.port       = port
 	entry.public_key = public_key
-	entry.occupied = true
-	table.count += 1
+	entry.occupied   = true
+	table.count     += 1
 	return .Ok
 }
 
@@ -79,8 +83,9 @@ known_hosts_verify :: proc "contextless" (table: ^Known_Hosts, host: string, por
 	if table == nil || len(host) == 0 || len(host) > MAX_HOST_NAME_LENGTH || port == 0 {
 		return .Invalid_Argument
 	}
-	host_bytes := transmute([]u8)host
-	for i in 0 ..< MAX_KNOWN_HOSTS {
+	host_bytes := transmute([]u8) host
+
+	for i in 0..<MAX_KNOWN_HOSTS {
 		entry := &table.entries[i]
 		if !entry.occupied {
 			continue
@@ -92,6 +97,7 @@ known_hosts_verify :: proc "contextless" (table: ^Known_Hosts, host: string, por
 			return .Host_Key_Mismatch
 		}
 	}
+
 	return .Unknown_Host_Key
 }
 
@@ -100,17 +106,19 @@ known_hosts_remove :: proc "contextless" (table: ^Known_Hosts, host: string, por
 	if table == nil || len(host) == 0 || len(host) > MAX_HOST_NAME_LENGTH || port == 0 {
 		return false
 	}
-	host_bytes := transmute([]u8)host
-	for i in 0 ..< MAX_KNOWN_HOSTS {
+	host_bytes := transmute([]u8) host
+
+	for i in 0..<MAX_KNOWN_HOSTS {
 		entry := &table.entries[i]
 		if !entry.occupied {
 			continue
 		}
 		if entry.port == port && bytes_equal(entry.host[:entry.host_len], host_bytes) {
-			entry^ = {}
+			entry^       = {}
 			table.count -= 1
 			return true
 		}
 	}
+
 	return false
 }

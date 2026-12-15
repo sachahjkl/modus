@@ -15,7 +15,8 @@
 // the same rule. A link with no label names the guide alone.
 intent_pointer_problems :: proc(site: ^Site, file: checks.Intent_File) -> []string {
 	problems := rt.arr_make(string)
-	from := foundation.join(checks.INTENT_PREFIX, file.path)
+	from     := foundation.join(checks.INTENT_PREFIX, file.path)
+
 	for link in checks.intent_links(file.content) {
 		labels, _ := checks.pointer_labels(link.text, link.after)
 		if len(labels) == 0 {
@@ -40,5 +41,6 @@ intent_pointer_problems :: proc(site: ^Site, file: checks.Intent_File) -> []stri
 			rt.arr_push(&problems, problem)
 		}
 	}
+
 	return rt.arr_slice(&problems)
 }

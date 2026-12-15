@@ -25,7 +25,7 @@ Cell_Part :: enum u8 {
 }
 
 // One cell: the character, its part, and the payload of the caller.
-Cell :: struct($Payload: typeid) {
+Cell :: struct ($Payload: typeid) {
 	character: rune,
 	part:      Cell_Part,
 	payload:   Payload,
@@ -42,7 +42,7 @@ Put_Result :: enum u8 {
 // a wide character in a grid of one column takes its one cell.
 width_of :: proc "contextless" (character: rune, columns: int) -> int {
 	width := int(text_rendering.cell_width_of(character))
-	return columns < 2 ? min(width, 1) : width
+	return columns < 2 ?min(width, 1): width
 }
 
 // halves_clear clears, around the cells from first to first + count - 1,
@@ -76,7 +76,7 @@ row_put :: proc "contextless" (row: []Cell($Payload), column: int, character: ru
 		row[column] = {character = character, part = .Single, payload = payload}
 		return column + 1, .Placed
 	}
-	row[column] = {character = character, part = .Wide_Lead, payload = payload}
+	row[column]     = {character = character, part = .Wide_Lead, payload = payload}
 	row[column + 1] = {character = character, part = .Wide_Trail, payload = payload}
 	return column + 2, .Placed
 }
@@ -125,6 +125,7 @@ row_is_whole :: proc "contextless" (row: []Cell($Payload)) -> bool {
 			}
 		}
 	}
+
 	return true
 }
 
@@ -142,15 +143,15 @@ Flow :: struct {
 // character of no width takes no column: width is 0, and the flow stays.
 flow_place :: proc "contextless" (flow: ^Flow, character: rune) -> (row: int, column: int, width: int) {
 	columns := max(flow.columns, 1)
-	width = width_of(character, columns)
+	width    = width_of(character, columns)
 	if width == 0 {
 		return flow.row, flow.column, 0
 	}
 	if flow.column + width > columns {
-		flow.row += 1
+		flow.row   += 1
 		flow.column = 0
 	}
-	row, column = flow.row, flow.column
+	row, column  = flow.row, flow.column
 	flow.column += width
 	return
 }

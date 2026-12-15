@@ -133,7 +133,7 @@ Sent_Packet :: struct {
 	in_use:        bool, // The place holds a packet that waits. false: the place is free for the next packet.
 	packet_number: u64, // Its packet number in its packet number space.
 	time_sent:     u64, // When it went, in microseconds: the round-trip sample and the time threshold start there.
-	size:          u64, // Its bytes on the wire, with its header and its tag: they count in `Connection.bytes_in_flight` until the packet is acknowledged or lost.
+	size: u64, // Its bytes on the wire, with its header and its tag: they count in `Connection.bytes_in_flight` until the packet is acknowledged or lost.
 	crypto_offset: u64, // The first offset of the handshake bytes that its CRYPTO frame carried, in `Crypto_Stream.send`.
 	crypto_length: u64, // The count of those handshake bytes. 0: the packet carried no CRYPTO frame.
 	// One STREAM frame at most: its stream, its range, its end.
@@ -141,9 +141,9 @@ Sent_Packet :: struct {
 	stream_offset:     u64, // The first offset of the stream bytes that it carried.
 	stream_length:     u64, // The count of those stream bytes. 0 with no STREAM frame, or with a frame that carried only the end of the stream.
 	stream_finish:     bool, // Its STREAM frame carried the end of the stream (the FIN bit).
-	controls:          bit_set[Control_Frame], // The control frames of the connection that it carried: they go back to `Connection.pending_controls` when it is lost.
+	controls: bit_set[Control_Frame], // The control frames of the connection that it carried: they go back to `Connection.pending_controls` when it is lost.
 	// The control frames of one stream at most.
-	stream_controls:            bit_set[Stream_Control], // The control frames of one stream that it carried. Empty: none.
+	stream_controls: bit_set[Stream_Control], // The control frames of one stream that it carried. Empty: none.
 	stream_controls_identifier: u64, // The stream identifier of those control frames: it can differ from `stream_identifier`.
 }
 
@@ -161,14 +161,14 @@ Sent_Packet :: struct {
 // The 1-RTT level therefore holds every message after the handshake (a
 // NewSessionTicket of a foreign server) in the same 4096 bytes.
 Crypto_Stream :: struct {
-	send:              [CRYPTO_BUFFER_SIZE]u8, // The bytes that TLS gave to send, from offset 0. They stay until the space is discarded: a lost range is read here again.
-	send_length:       u64, // Their count: the end of the bytes that TLS gave so far.
-	send_next:         u64, // The first offset that was never sent. Below it, each byte went at least once.
-	send_again:        Range_Set, // The ranges of offsets of lost packets, and of the packets that a probe chose: `crypto_frame_write` sends them before any new byte.
+	send:        [CRYPTO_BUFFER_SIZE]u8, // The bytes that TLS gave to send, from offset 0. They stay until the space is discarded: a lost range is read here again.
+	send_length: u64, // Their count: the end of the bytes that TLS gave so far.
+	send_next:   u64, // The first offset that was never sent. Below it, each byte went at least once.
+	send_again:  Range_Set, // The ranges of offsets of lost packets, and of the packets that a probe chose: `crypto_frame_write` sends them before any new byte.
 	send_acknowledged: Range_Set, // The ranges of offsets that the peer acknowledged.
-	receive:           [CRYPTO_BUFFER_SIZE]u8, // The bytes of the peer, each at its offset: a frame that came early waits here for the bytes before it.
-	received:          Range_Set, // The ranges of offsets of the peer that came. Its range from 0 is what TLS can read.
-	delivered:         u64, // The bytes before this offset went to TLS: a frame that repeats them is not copied again.
+	receive:   [CRYPTO_BUFFER_SIZE]u8, // The bytes of the peer, each at its offset: a frame that came early waits here for the bytes before it.
+	received:  Range_Set, // The ranges of offsets of the peer that came. Its range from 0 is what TLS can read.
+	delivered: u64, // The bytes before this offset went to TLS: a frame that repeats them is not copied again.
 }
 
 // One packet number space (RFC 9000, section 12.3): the Initial, the Handshake
@@ -187,35 +187,35 @@ Crypto_Stream :: struct {
 // confirmed (RFC 9001, section 4.9). The application space lasts until the
 // connection ends.
 Packet_Number_Space :: struct {
-	keys_installed:                bool, // The keys of the level are known: the space can send and open packets.
-	discarded:                     bool, // The keys were dropped and erased (`connection_space_discard`): the space sends nothing and takes nothing more, and its packets in flight no longer count.
-	send_keys:                     Packet_Keys, // The keys that protect the packets of this side.
-	receive_keys:                  Packet_Keys, // The keys that open the packets of the peer.
-	next_packet_number:            u64, // The number of the next packet of this side: it grows by 1 at each packet, and an ACK frame of the peer that names this number or a larger one is a PROTOCOL_VIOLATION.
+	keys_installed: bool, // The keys of the level are known: the space can send and open packets.
+	discarded:      bool, // The keys were dropped and erased (`connection_space_discard`): the space sends nothing and takes nothing more, and its packets in flight no longer count.
+	send_keys:      Packet_Keys, // The keys that protect the packets of this side.
+	receive_keys:   Packet_Keys, // The keys that open the packets of the peer.
+	next_packet_number: u64, // The number of the next packet of this side: it grows by 1 at each packet, and an ACK frame of the peer that names this number or a larger one is a PROTOCOL_VIOLATION.
 	// The packets of the peer.
-	received:                      Range_Set, // The numbers of the packets of the peer that were processed and recorded: the ranges of the ACK frames of this side, and the test that refuses a packet that comes two times.
-	has_received:                  bool, // A packet of the peer was recorded: `largest_received` has a meaning.
-	largest_received:              u64, // The largest number of the peer that was recorded: the base from which the short number on the wire of the next packet is read whole.
-	largest_received_time:         u64, // When that packet came, in microseconds: the ACK Delay field of the next ACK frame counts from it.
-	ack_needed:                    bool, // An ack-eliciting packet of the peer came since the last ACK frame: an ACK frame waits to be sent.
-	ack_eliciting_unacknowledged:  int, // The ack-eliciting packets of the peer since the last ACK frame: at 2, the ACK frame of the 1-RTT space goes at once.
-	ack_deadline:                  u64, // When the ACK frame must go at the latest, in microseconds: `MAX_ACK_DELAY_OF_THIS_SIDE` after the first packet that asked for it. Only the 1-RTT space waits for it.
+	received:         Range_Set, // The numbers of the packets of the peer that were processed and recorded: the ranges of the ACK frames of this side, and the test that refuses a packet that comes two times.
+	has_received:     bool, // A packet of the peer was recorded: `largest_received` has a meaning.
+	largest_received: u64, // The largest number of the peer that was recorded: the base from which the short number on the wire of the next packet is read whole.
+	largest_received_time: u64, // When that packet came, in microseconds: the ACK Delay field of the next ACK frame counts from it.
+	ack_needed: bool, // An ack-eliciting packet of the peer came since the last ACK frame: an ACK frame waits to be sent.
+	ack_eliciting_unacknowledged: int, // The ack-eliciting packets of the peer since the last ACK frame: at 2, the ACK frame of the 1-RTT space goes at once.
+	ack_deadline: u64, // When the ACK frame must go at the latest, in microseconds: `MAX_ACK_DELAY_OF_THIS_SIDE` after the first packet that asked for it. Only the 1-RTT space waits for it.
 	// The packets of this side.
-	sent:                          [SENT_PACKET_LIMIT]Sent_Packet, // The ack-eliciting packets of this side that wait for an acknowledgement, in no order: a place is free when its `in_use` is false.
-	ack_eliciting_in_flight:       int, // The count of the places of `sent` that are in use.
-	has_acknowledged:              bool, // The peer acknowledged a packet of this space: `largest_acknowledged` has a meaning.
-	largest_acknowledged:          u64, // The largest number that an ACK frame of the peer named: loss detection declares lost only packets below it.
-	loss_time:                     u64, // The time, in microseconds, at which the oldest packet that waits passes the time threshold: `loss_detect` sets it. 0: no packet waits for the time threshold.
-	last_ack_eliciting_sent_time:  u64, // When the last ack-eliciting packet of this space went, in microseconds: the probe timeout of the space counts from it.
-	probes:                        int, // The probe packets that the space must still send after a probe timeout. A probe goes past the congestion window.
+	sent: [SENT_PACKET_LIMIT]Sent_Packet, // The ack-eliciting packets of this side that wait for an acknowledgement, in no order: a place is free when its `in_use` is false.
+	ack_eliciting_in_flight: int, // The count of the places of `sent` that are in use.
+	has_acknowledged:        bool, // The peer acknowledged a packet of this space: `largest_acknowledged` has a meaning.
+	largest_acknowledged:    u64, // The largest number that an ACK frame of the peer named: loss detection declares lost only packets below it.
+	loss_time: u64, // The time, in microseconds, at which the oldest packet that waits passes the time threshold: `loss_detect` sets it. 0: no packet waits for the time threshold.
+	last_ack_eliciting_sent_time: u64, // When the last ack-eliciting packet of this space went, in microseconds: the probe timeout of the space counts from it.
+	probes: int, // The probe packets that the space must still send after a probe timeout. A probe goes past the congestion window.
 	// The packet number floor: each packet of the peer with a number below it is
 	// refused before it is opened. The set `received` holds `RANGE_SET_LIMIT`
 	// ranges; when a new number has no place, the set forgets its lowest range,
 	// and the floor moves to the end of that range. A packet below the floor can
 	// have been processed already, and the set can no longer tell (RFC 9000,
 	// section 12.3).
-	packet_number_floor:           u64,
-	crypto:                        Crypto_Stream, // The handshake bytes of the level, in both directions.
+	packet_number_floor: u64,
+	crypto: Crypto_Stream, // The handshake bytes of the level, in both directions.
 }
 
 // What the caller chooses for a connection, before its start.
@@ -236,7 +236,7 @@ Connection_Configuration :: struct {
 	// seed strength that the caller accepts. A least seed strength under
 	// `.Processor` is refused at the start: the zero value of the field would
 	// accept a weak seed for the keys.
-	tls:                       Tls_Configuration,
+	tls: Tls_Configuration,
 	idle_timeout_milliseconds: u64, // The idle timeout that this side asks for, in milliseconds: it goes to the peer as `max_idle_timeout`. 0: none from this side, and the connection takes the one of the peer, if it gives one. `server_init` refuses 0.
 }
 
@@ -268,16 +268,16 @@ Connection_Configuration :: struct {
 // }
 // ```
 Connection :: struct {
-	configuration:                     Connection_Configuration, // A copy of the configuration of the caller. The private key of a server or of a client is erased from it when TLS starts: the handshake has its own copy.
-	cryptography:                      ^Cryptography, // The cryptography module of the process: each seal, open and key derivation is a call of it. The caller keeps it loaded for the life of the record.
-	generator:                         ^random.Generator, // The random generator of the thread: the connection identifiers and the key share of TLS come from it.
-	state:                             Connection_State, // Where the connection is: a process reads it after each call.
-	tls:                               Tls_Handshake, // The state of the TLS handshake. Its secrets are erased when the handshake completes, and when the connection closes.
-	tls_started:                       bool, // The handshake of TLS started. A client: at its start. A server: at the first authentic Initial packet of its client; before it, the record has no timer and no key.
-	spaces:                            [Encryption_Level]Packet_Number_Space, // One packet number space for each encryption level: Initial, Handshake, application.
-	local_connection_id:               [CONNECTION_ID_SIZE]u8, // The connection identifier that this side chose, of `CONNECTION_ID_SIZE` random bytes: the peer writes it as the Destination Connection ID of its packets. This side has only this one.
-	peer_connection_id:                Connection_Identifier, // The connection identifier of the peer: the Destination Connection ID of each packet of this side. A client first sends to an identifier that it chose itself.
-	peer_connection_id_known:          bool, // The peer chose its identifier: a client took it from the first Initial packet of the server, a server from the first Initial packet of the client. From then on a long header with another Source Connection ID is dropped.
+	configuration: Connection_Configuration, // A copy of the configuration of the caller. The private key of a server or of a client is erased from it when TLS starts: the handshake has its own copy.
+	cryptography:  ^Cryptography, // The cryptography module of the process: each seal, open and key derivation is a call of it. The caller keeps it loaded for the life of the record.
+	generator:     ^random.Generator, // The random generator of the thread: the connection identifiers and the key share of TLS come from it.
+	state:         Connection_State, // Where the connection is: a process reads it after each call.
+	tls:         Tls_Handshake, // The state of the TLS handshake. Its secrets are erased when the handshake completes, and when the connection closes.
+	tls_started: bool, // The handshake of TLS started. A client: at its start. A server: at the first authentic Initial packet of its client; before it, the record has no timer and no key.
+	spaces:      [Encryption_Level]Packet_Number_Space, // One packet number space for each encryption level: Initial, Handshake, application.
+	local_connection_id:      [CONNECTION_ID_SIZE]u8, // The connection identifier that this side chose, of `CONNECTION_ID_SIZE` random bytes: the peer writes it as the Destination Connection ID of its packets. This side has only this one.
+	peer_connection_id:       Connection_Identifier, // The connection identifier of the peer: the Destination Connection ID of each packet of this side. A client first sends to an identifier that it chose itself.
+	peer_connection_id_known: bool, // The peer chose its identifier: a client took it from the first Initial packet of the server, a server from the first Initial packet of the client. From then on a long header with another Source Connection ID is dropped.
 	// The Destination Connection ID of the first Initial packet of the client: the
 	// Initial keys of both sides come from it (RFC 9001, section 5.2). After a
 	// Retry it is the Source Connection ID of the Retry, because the client then
@@ -291,85 +291,85 @@ Connection :: struct {
 	// that came back with a valid Retry token; the server of several connections
 	// sets it. It decides which identifiers the transport parameters must name
 	// (RFC 9000, section 7.3).
-	retried:                           bool,
+	retried: bool,
 	retry_first_destination_connection_id: Connection_Identifier, // The identifier that the client chose first, before the Retry: the server names it in the transport parameter `original_destination_connection_id`, and the client checks it.
-	retry_source_connection_id:        Connection_Identifier, // The Source Connection ID of the Retry packet: the server names it in the transport parameter `retry_source_connection_id`, and the client checks it.
-	retry_token:                       [RETRY_TOKEN_LIMIT]u8, // A client: the Retry token, which each Initial packet after the Retry carries. A server does not use it.
-	retry_token_length:                int, // The bytes of the token. 0: no Retry, and the Initial packets carry an empty token.
-	local_parameters:                  Sent_Transport_Parameters, // The transport parameters that this side sends: `connection_tls_start` writes them from the configuration and the table of streams.
-	peer_parameters:                   Transport_Parameters, // The transport parameters of the peer, read and checked. They have a meaning when `peer_parameters_applied` is true.
-	peer_parameters_applied:           bool, // The transport parameters of the peer were checked and took effect: its limits of flow control and of streams, its ack delay, its idle timeout.
-	handshake_confirmed:               bool, // The handshake is confirmed (RFC 9001, section 4.1.2): a server when its handshake completes, a client when HANDSHAKE_DONE comes. The Handshake space is then discarded, and the probe timeout of the 1-RTT space can run.
-	address_validated:                 bool, // The peer proved that it receives at its address: the anti-amplification limit no longer applies. A server: a Handshake packet of the client came, or its Retry token opened. A client: always true.
-	client_received_handshake_ack:     bool, // A client: the server acknowledged a Handshake packet, so the server validated the address of the client and the client stops its probes with nothing in flight (RFC 9002, section 6.2.2.1).
-	bytes_received:                    u64, // The bytes of the datagrams of the peer of which a packet was processed: a server that did not validate the address sends at most 3 times this count.
-	bytes_sent:                        u64, // The bytes of the datagrams that this side wrote: the other side of the anti-amplification limit.
-	bytes_in_flight:                   u64, // The bytes of the ack-eliciting packets that wait for an acknowledgement, in all spaces: new data goes only while one more datagram fits under `CONGESTION_WINDOW`.
+	retry_source_connection_id: Connection_Identifier, // The Source Connection ID of the Retry packet: the server names it in the transport parameter `retry_source_connection_id`, and the client checks it.
+	retry_token:        [RETRY_TOKEN_LIMIT]u8, // A client: the Retry token, which each Initial packet after the Retry carries. A server does not use it.
+	retry_token_length: int, // The bytes of the token. 0: no Retry, and the Initial packets carry an empty token.
+	local_parameters:   Sent_Transport_Parameters, // The transport parameters that this side sends: `connection_tls_start` writes them from the configuration and the table of streams.
+	peer_parameters:    Transport_Parameters, // The transport parameters of the peer, read and checked. They have a meaning when `peer_parameters_applied` is true.
+	peer_parameters_applied: bool, // The transport parameters of the peer were checked and took effect: its limits of flow control and of streams, its ack delay, its idle timeout.
+	handshake_confirmed:     bool, // The handshake is confirmed (RFC 9001, section 4.1.2): a server when its handshake completes, a client when HANDSHAKE_DONE comes. The Handshake space is then discarded, and the probe timeout of the 1-RTT space can run.
+	address_validated:       bool, // The peer proved that it receives at its address: the anti-amplification limit no longer applies. A server: a Handshake packet of the client came, or its Retry token opened. A client: always true.
+	client_received_handshake_ack: bool, // A client: the server acknowledged a Handshake packet, so the server validated the address of the client and the client stops its probes with nothing in flight (RFC 9002, section 6.2.2.1).
+	bytes_received:  u64, // The bytes of the datagrams of the peer of which a packet was processed: a server that did not validate the address sends at most 3 times this count.
+	bytes_sent:      u64, // The bytes of the datagrams that this side wrote: the other side of the anti-amplification limit.
+	bytes_in_flight: u64, // The bytes of the ack-eliciting packets that wait for an acknowledgement, in all spaces: new data goes only while one more datagram fits under `CONGESTION_WINDOW`.
 	// The round-trip time (RFC 9002, section 5), in microseconds.
-	has_round_trip_sample:             bool, // A round trip was measured: the three values below have a meaning. false: the timers use `INITIAL_ROUND_TRIP_TIME`.
-	latest_round_trip:                 u64, // The last sample, in microseconds: the time from the sending of the largest acknowledged packet to its ACK frame (latest_rtt in RFC 9002).
-	smoothed_round_trip:               u64, // The moving average of the samples, each one less the ack delay of the peer, in microseconds (smoothed_rtt). A process shows it as the round-trip time of the connection.
-	round_trip_variation:              u64, // The moving average of the distance of the samples from `smoothed_round_trip`, in microseconds (rttvar): 4 times it is the margin of the probe timeout.
-	min_round_trip:                    u64, // The smallest sample, in microseconds (min_rtt): an ack delay that would bring a sample below it is not subtracted.
-	probe_timeout_count:               u32, // The probe timeouts in a row with no acknowledgement (pto_count): the probe timeout doubles for each one, up to 2^16. An acknowledgement sets it to 0.
-	last_sent_time:                    u64, // When this side last wrote a datagram, in microseconds: the probe of a client with nothing in flight counts from it.
+	has_round_trip_sample: bool, // A round trip was measured: the three values below have a meaning. false: the timers use `INITIAL_ROUND_TRIP_TIME`.
+	latest_round_trip:     u64, // The last sample, in microseconds: the time from the sending of the largest acknowledged packet to its ACK frame (latest_rtt in RFC 9002).
+	smoothed_round_trip:   u64, // The moving average of the samples, each one less the ack delay of the peer, in microseconds (smoothed_rtt). A process shows it as the round-trip time of the connection.
+	round_trip_variation:  u64, // The moving average of the distance of the samples from `smoothed_round_trip`, in microseconds (rttvar): 4 times it is the margin of the probe timeout.
+	min_round_trip:        u64, // The smallest sample, in microseconds (min_rtt): an ack delay that would bring a sample below it is not subtracted.
+	probe_timeout_count:   u32, // The probe timeouts in a row with no acknowledgement (pto_count): the probe timeout doubles for each one, up to 2^16. An acknowledgement sets it to 0.
+	last_sent_time:        u64, // When this side last wrote a datagram, in microseconds: the probe of a client with nothing in flight counts from it.
 	// The idle timeout, in microseconds.
-	idle_timeout:                      u64, // The idle timeout of the connection, in microseconds: the smaller of the two values that the sides gave and that are not 0 (RFC 9000, section 10.1). 0: none. Before the transport parameters of the peer came, it is the value of this side.
-	last_activity:                     u64, // The time from which the idle timeout counts, in microseconds: the last packet of the peer that was processed and recorded, or the first ack-eliciting packet of this side after it. A later probe does not move it.
-	ack_eliciting_sent_since_receive:  bool, // This side sent an ack-eliciting packet since the last recorded packet of the peer: the next ones do not move `last_activity`.
+	idle_timeout:  u64, // The idle timeout of the connection, in microseconds: the smaller of the two values that the sides gave and that are not 0 (RFC 9000, section 10.1). 0: none. Before the transport parameters of the peer came, it is the value of this side.
+	last_activity: u64, // The time from which the idle timeout counts, in microseconds: the last packet of the peer that was processed and recorded, or the first ack-eliciting packet of this side after it. A later probe does not move it.
+	ack_eliciting_sent_since_receive: bool, // This side sent an ack-eliciting packet since the last recorded packet of the peer: the next ones do not move `last_activity`.
 	// The streams (streams.odin): the table of the caller, and the counts
 	// of the streams that each side opened.
-	streams:                           []Stream, // The stream records, a table of the caller: its count is the most streams that are open at one time. A caller walks it to find the streams that the peer opened (`in_use`, `identifier`).
-	streams_opened_by_peer:            u64, // The count of streams that the peer opened so far, in order: the stream with the index n of the peer is open, or ended, when n is below it.
-	streams_opened_by_this_side:       u64, // The count of streams that this side opened so far: the index of its next stream.
-	streams_limit_given:               u64, // The limit of streams that this side gave the peer: the count of streams that the peer can open in all, over the life of the connection. A server: its stream records at the start, plus one for each stream of the client that ended. A client: 0.
-	peer_max_streams_bidirectional:    u64, // The limit of streams that the peer gave: the count of streams that this side can open in all. It only grows (MAX_STREAMS).
-	stream_send_turn:                  int, // The index of the stream record whose stream sends first in the next packet: after a stream sent, the turn goes to the record after it, so each stream gets its turn.
+	streams: []Stream, // The stream records, a table of the caller: its count is the most streams that are open at one time. A caller walks it to find the streams that the peer opened (`in_use`, `identifier`).
+	streams_opened_by_peer:      u64, // The count of streams that the peer opened so far, in order: the stream with the index n of the peer is open, or ended, when n is below it.
+	streams_opened_by_this_side: u64, // The count of streams that this side opened so far: the index of its next stream.
+	streams_limit_given:         u64, // The limit of streams that this side gave the peer: the count of streams that the peer can open in all, over the life of the connection. A server: its stream records at the start, plus one for each stream of the client that ended. A client: 0.
+	peer_max_streams_bidirectional: u64, // The limit of streams that the peer gave: the count of streams that this side can open in all. It only grows (MAX_STREAMS).
+	stream_send_turn: int, // The index of the stream record whose stream sends first in the next packet: after a stream sent, the turn goes to the record after it, so each stream gets its turn.
 	// Flow control of the connection: the data of all streams.
-	peer_max_data:                     u64, // The flow control limit of the connection that the peer gave (MAX_DATA): the most new bytes that this side sends on all streams together. It only grows.
-	data_sent_total:                   u64, // The new stream bytes that this side sent so far, on all streams: bytes that go again do not count again.
-	receive_window:                    u64, // The bytes that this side lets the peer send ahead of what the application read, on all streams together: the buffers of every stream record, so the limit of each stream is the one that binds.
-	receive_max_data:                  u64, // The flow control limit of the connection that this side gave the peer (MAX_DATA): data past it is a FLOW_CONTROL_ERROR.
-	data_received_total:               u64, // The bytes of the peer that count against `receive_max_data`: the sum, over its streams, of the largest offset that each one reached (RFC 9000, section 4.1).
-	data_consumed_total:               u64, // The bytes of the peer that no longer take room: those that the application read, and those that a RESET_STREAM of the peer dropped. `receive_max_data` moves forward from it.
-	peer_max_ack_delay:                u64, // The longest time that the peer holds an ACK frame, in microseconds, from its transport parameters: 25 ms before they come. It is part of the probe timeout of the 1-RTT space, and the most that an ACK Delay field can subtract from a sample.
-	peer_ack_delay_exponent:           u64, // The `ack_delay_exponent` of the peer: the ACK Delay field of its ACK frames counts units of 2 to this power, in microseconds. 3 before its transport parameters come.
-	pending_controls:                  bit_set[Control_Frame], // The control frames of the connection that wait to be sent in the next 1-RTT packet.
-	path_responses:                    [PATH_RESPONSE_PLACES][PATH_DATA_SIZE]u8, // The 8 bytes of each PATH_CHALLENGE of the peer that waits for its PATH_RESPONSE, the oldest first.
-	path_response_count:               u8, // The challenges of `path_responses` that wait.
+	peer_max_data:       u64, // The flow control limit of the connection that the peer gave (MAX_DATA): the most new bytes that this side sends on all streams together. It only grows.
+	data_sent_total:     u64, // The new stream bytes that this side sent so far, on all streams: bytes that go again do not count again.
+	receive_window:      u64, // The bytes that this side lets the peer send ahead of what the application read, on all streams together: the buffers of every stream record, so the limit of each stream is the one that binds.
+	receive_max_data:    u64, // The flow control limit of the connection that this side gave the peer (MAX_DATA): data past it is a FLOW_CONTROL_ERROR.
+	data_received_total: u64, // The bytes of the peer that count against `receive_max_data`: the sum, over its streams, of the largest offset that each one reached (RFC 9000, section 4.1).
+	data_consumed_total: u64, // The bytes of the peer that no longer take room: those that the application read, and those that a RESET_STREAM of the peer dropped. `receive_max_data` moves forward from it.
+	peer_max_ack_delay:  u64, // The longest time that the peer holds an ACK frame, in microseconds, from its transport parameters: 25 ms before they come. It is part of the probe timeout of the 1-RTT space, and the most that an ACK Delay field can subtract from a sample.
+	peer_ack_delay_exponent: u64, // The `ack_delay_exponent` of the peer: the ACK Delay field of its ACK frames counts units of 2 to this power, in microseconds. 3 before its transport parameters come.
+	pending_controls:        bit_set[Control_Frame], // The control frames of the connection that wait to be sent in the next 1-RTT packet.
+	path_responses:      [PATH_RESPONSE_PLACES][PATH_DATA_SIZE]u8, // The 8 bytes of each PATH_CHALLENGE of the peer that waits for its PATH_RESPONSE, the oldest first.
+	path_response_count: u8, // The challenges of `path_responses` that wait.
 	// The close.
-	close_error_code:                  u64, // The error code of the CONNECTION_CLOSE: of this side in the closing state, of the peer when `closed_by_peer` is true. A transport code is a `Transport_Error`, or 0x100 plus an alert of TLS; an application code is of the application.
-	close_frame_type:                  u64, // The type of the frame that caused a transport close, or 0 when no frame did.
-	close_is_application:              bool, // The close is of the application (a CONNECTION_CLOSE of type 0x1d): `close_error_code` is a code of the application, not a `Transport_Error`.
+	close_error_code:     u64, // The error code of the CONNECTION_CLOSE: of this side in the closing state, of the peer when `closed_by_peer` is true. A transport code is a `Transport_Error`, or 0x100 plus an alert of TLS; an application code is of the application.
+	close_frame_type:     u64, // The type of the frame that caused a transport close, or 0 when no frame did.
+	close_is_application: bool, // The close is of the application (a CONNECTION_CLOSE of type 0x1d): `close_error_code` is a code of the application, not a `Transport_Error`.
 	// The first bytes of the reason phrase of the CONNECTION_CLOSE of the peer,
 	// `CLOSE_REASON_KEPT` at most: a process logs them, to tell why a foreign
 	// stack closed. They are bytes of the peer: a process shows them as text only
 	// after it checked them. This side sends no reason phrase.
-	close_reason_of_peer:              [CLOSE_REASON_KEPT]u8,
-	close_reason_of_peer_length:       int, // The bytes of the reason phrase that were kept.
-	closed_by_peer:                    bool, // The peer sent CONNECTION_CLOSE: the close fields hold its code, its frame type and its kind.
-	closed_by_idle_timeout:            bool, // The idle timeout ended the connection, with no packet.
-	closed_by_handshake_timeout:       bool, // The handshake did not complete before the handshake deadline (`HANDSHAKE_TIME_LIMIT`): the connection ended, with no packet.
-	ended_at:                          u64, // The time at which the connection became `Closed`, in microseconds. With `last_activity`, a process shows how long an idle end took, and compares it with `connection_idle_bound`.
-	handshake_deadline:                u64, // The handshake deadline of this connection, in microseconds: its start, or the first authentic Initial packet at a server, plus `HANDSHAKE_TIME_LIMIT`.
+	close_reason_of_peer:        [CLOSE_REASON_KEPT]u8,
+	close_reason_of_peer_length: int, // The bytes of the reason phrase that were kept.
+	closed_by_peer:         bool, // The peer sent CONNECTION_CLOSE: the close fields hold its code, its frame type and its kind.
+	closed_by_idle_timeout: bool, // The idle timeout ended the connection, with no packet.
+	closed_by_handshake_timeout: bool, // The handshake did not complete before the handshake deadline (`HANDSHAKE_TIME_LIMIT`): the connection ended, with no packet.
+	ended_at: u64, // The time at which the connection became `Closed`, in microseconds. With `last_activity`, a process shows how long an idle end took, and compares it with `connection_idle_bound`.
+	handshake_deadline: u64, // The handshake deadline of this connection, in microseconds: its start, or the first authentic Initial packet at a server, plus `HANDSHAKE_TIME_LIMIT`.
 	// Set while the frames of one packet are read: data of the packet (a CRYPTO or
 	// a STREAM frame) had no place in a range set. The packet is then not recorded
 	// and not acknowledged, so the peer declares it lost and sends its data again.
-	packet_data_dropped:               bool,
-	close_to_send:                     bool, // A CONNECTION_CLOSE waits to be sent: the next call of `connection_datagram_send` writes it.
+	packet_data_dropped: bool,
+	close_to_send:       bool, // A CONNECTION_CLOSE waits to be sent: the next call of `connection_datagram_send` writes it.
 	// The datagrams of the peer that came in the closing state. The closing state
 	// answers the 1st, 2nd, 4th, 8th... of them, not each one: a third party that
 	// knows the connection identifier and forges the address of the client makes
 	// few answers (RFC 9000, section 10.2.1).
-	close_datagrams_received:          u64,
-	close_next_answer:                 u64, // The value of `close_datagrams_received` at which the next CONNECTION_CLOSE goes: it doubles at each answer.
-	close_deadline:                    u64, // The end of the closing or draining state, in microseconds: three probe timeouts with no backoff after its start. The connection is then `Closed`.
+	close_datagrams_received: u64,
+	close_next_answer:        u64, // The value of `close_datagrams_received` at which the next CONNECTION_CLOSE goes: it doubles at each answer.
+	close_deadline: u64, // The end of the closing or draining state, in microseconds: three probe timeouts with no backoff after its start. The connection is then `Closed`.
 	// Private memory: the copy of the datagram that `connection_datagram_receive`
 	// works on. The library removes the header protection and opens each packet in
 	// place in this copy, so the bytes of the caller never change, and a caller
 	// that changes its bytes during the call changes nothing here.
-	datagram_copy:                     [DATAGRAM_LIMIT]u8,
-	payloads:                          [Encryption_Level][MAX_DATAGRAM_SIZE]u8, // Private memory: the frames of the packet of each level of the datagram that `connection_datagram_send` builds, before each packet is sealed into the buffer of the caller.
+	datagram_copy: [DATAGRAM_LIMIT]u8,
+	payloads:      [Encryption_Level][MAX_DATAGRAM_SIZE]u8, // Private memory: the frames of the packet of each level of the datagram that `connection_datagram_send` builds, before each packet is sealed into the buffer of the caller.
 }
 
 // connection_start_client starts a client: it chooses its connection
@@ -414,8 +414,8 @@ Connection :: struct {
 connection_start_client :: proc "contextless" (connection: ^Connection, streams: []Stream, configuration: ^Connection_Configuration, cryptography: ^Cryptography, generator: ^random.Generator, now: u64, error: ^errors.Error_Record) -> bool {
 	connection_reset(connection, streams, configuration, cryptography, generator, now)
 	connection.configuration.tls.role = .Client
-	connection.address_validated = true
-	connection.handshake_deadline = saturating_add(now, HANDSHAKE_TIME_LIMIT)
+	connection.address_validated      = true
+	connection.handshake_deadline     = saturating_add(now, HANDSHAKE_TIME_LIMIT)
 	if !connection_seed_strength_check(configuration, 3, error) || !connection_idle_timeout_check(configuration, 3, error) {
 		connection.state = .Closed
 		return false
@@ -473,7 +473,7 @@ connection_start_client :: proc "contextless" (connection: ^Connection, streams:
 connection_start_server :: proc "contextless" (connection: ^Connection, streams: []Stream, configuration: ^Connection_Configuration, cryptography: ^Cryptography, generator: ^random.Generator, now: u64, error: ^errors.Error_Record) -> bool {
 	connection_reset(connection, streams, configuration, cryptography, generator, now)
 	connection.configuration.tls.role = .Server
-	connection.streams_limit_given = u64(len(streams))
+	connection.streams_limit_given    = u64(len(streams))
 	if !connection_seed_strength_check(configuration, 3, error) || !connection_idle_timeout_check(configuration, 3, error) {
 		connection.state = .Closed
 		return false
@@ -540,12 +540,13 @@ connection_idle_timeout_check :: proc "contextless" (configuration: ^Connection_
 connection_reset :: proc "contextless" (connection: ^Connection, streams: []Stream, configuration: ^Connection_Configuration, cryptography: ^Cryptography, generator: ^random.Generator, now: u64) {
 	connection^ = {}
 	connection.configuration = configuration^
-	connection.cryptography = cryptography
-	connection.generator = generator
-	connection.state = .Handshake
+	connection.cryptography  = cryptography
+	connection.generator     = generator
+	connection.state         = .Handshake
 	connection.last_activity = now
-	connection.idle_timeout = saturating_multiply(configuration.idle_timeout_milliseconds, 1000)
-	connection.streams = streams
+	connection.idle_timeout  = saturating_multiply(configuration.idle_timeout_milliseconds, 1000)
+	connection.streams       = streams
+
 	for &stream in streams {
 		// A connection that was started again before it ended left the bytes
 		// of its open streams: the next connection of the table never holds
@@ -555,10 +556,11 @@ connection_reset :: proc "contextless" (connection: ^Connection, streams: []Stre
 		}
 		stream.state = {}
 	}
+
 	// The window of the connection: the buffers of every stream, so the
 	// limit of each stream is the one that binds.
-	connection.receive_window = u64(max(len(streams), 1)) * STREAM_BUFFER_SIZE
-	connection.receive_max_data = connection.receive_window
+	connection.receive_window     = u64(max(len(streams), 1)) * STREAM_BUFFER_SIZE
+	connection.receive_max_data   = connection.receive_window
 	connection.peer_max_ack_delay = 25_000
 	connection.peer_ack_delay_exponent = 3
 }
@@ -618,15 +620,15 @@ connection_initial_keys_install :: proc "contextless" (connection: ^Connection, 
 connection_tls_start :: proc "contextless" (connection: ^Connection, error: ^errors.Error_Record) -> bool {
 	parameters := &connection.local_parameters
 	parameters^ = sent_transport_parameters_default()
-	parameters.max_idle_timeout = connection.configuration.idle_timeout_milliseconds
+	parameters.max_idle_timeout     = connection.configuration.idle_timeout_milliseconds
 	parameters.max_udp_payload_size = DATAGRAM_LIMIT
-	parameters.initial_max_data = connection.receive_window
-	parameters.initial_max_stream_data_bidirectional_local = STREAM_BUFFER_SIZE
+	parameters.initial_max_data     = connection.receive_window
+	parameters.initial_max_stream_data_bidirectional_local  = STREAM_BUFFER_SIZE
 	parameters.initial_max_stream_data_bidirectional_remote = STREAM_BUFFER_SIZE
 	// Only the client opens streams: a server allows the client one stream
 	// for each of its records, a client allows the server none.
 	parameters.initial_max_streams_bidirectional = connection.streams_limit_given
-	parameters.initial_source_connection_id = connection_identifier_of_chosen(connection.local_connection_id)
+	parameters.initial_source_connection_id      = connection_identifier_of_chosen(connection.local_connection_id)
 	if connection.configuration.tls.role == .Server {
 		// A server of this library finds a connection by its identifier and
 		// by the address and port of its client: the client must not move
@@ -637,7 +639,7 @@ connection_tls_start :: proc "contextless" (connection: ^Connection, error: ^err
 		// section 7.3).
 		if connection.retried {
 			parameters.original_destination_connection_id = connection.retry_first_destination_connection_id
-			parameters.retry_source_connection_id = connection.retry_source_connection_id
+			parameters.retry_source_connection_id         = connection.retry_source_connection_id
 		} else {
 			parameters.original_destination_connection_id = connection.original_destination_connection_id
 		}
@@ -689,6 +691,7 @@ connection_tls_progress :: proc "contextless" (connection: ^Connection, now: u64
 		return
 	}
 	tls := &connection.tls
+
 	for level in Encryption_Level {
 		bytes := tls_bytes_to_send(tls, level)
 		if len(bytes) == 0 {
@@ -703,10 +706,12 @@ connection_tls_progress :: proc "contextless" (connection: ^Connection, now: u64
 		crypto.send_length += u64(len(bytes))
 		tls_bytes_sent(tls, level, len(bytes))
 	}
+
 	error: errors.Error_Record
-	for level in ([]Encryption_Level{.Handshake, .Application}) {
+
+	for level in ([]Encryption_Level { .Handshake, .Application }) {
 		space := &connection.spaces[level]
-		ready := level == .Handshake ? tls.handshake_keys_ready : tls.application_keys_ready
+		ready := level == .Handshake ?tls.handshake_keys_ready: tls.application_keys_ready
 		if !ready || space.keys_installed || space.discarded {
 			continue
 		}
@@ -716,6 +721,7 @@ connection_tls_progress :: proc "contextless" (connection: ^Connection, now: u64
 		}
 		space.keys_installed = true
 	}
+
 	if tls.state == .Failed {
 		connection_fail(connection, tls_failure_code(connection), FRAME_CRYPTO, now)
 		return
@@ -733,7 +739,7 @@ connection_tls_progress :: proc "contextless" (connection: ^Connection, now: u64
 			// A server confirms the handshake when it completes, and tells
 			// the client (RFC 9001, section 4.1.2).
 			connection.handshake_confirmed = true
-			connection.pending_controls += {.Handshake_Done}
+			connection.pending_controls   += {.Handshake_Done}
 			connection_space_discard(connection, .Handshake)
 		}
 	}
@@ -795,9 +801,9 @@ connection_peer_parameters_are_known :: proc "contextless" (connection: ^Connect
 // read from these parameters when the stream opens (`stream_record_take`).
 @(private)
 connection_peer_parameters_apply :: proc "contextless" (connection: ^Connection, now: u64) -> bool {
-	peer_role := connection.configuration.tls.role == .Client ? Tls_Role.Server : Tls_Role.Client
+	peer_role  := connection.configuration.tls.role == .Client ?Tls_Role.Server: Tls_Role.Client
 	parameters := &connection.peer_parameters
-	result := transport_parameters_read(connection.tls.peer_transport_parameters[:connection.tls.peer_transport_parameters_length], peer_role, parameters)
+	result     := transport_parameters_read(connection.tls.peer_transport_parameters[:connection.tls.peer_transport_parameters_length], peer_role, parameters)
 	if result != .No_Error {
 		return connection_fail(connection, u64(result), 0, now)
 	}
@@ -829,7 +835,7 @@ connection_peer_parameters_apply :: proc "contextless" (connection: ^Connection,
 	// opens (stream_record_take).
 	connection.peer_max_data = parameters.initial_max_data
 	connection.peer_max_streams_bidirectional = parameters.initial_max_streams_bidirectional
-	connection.peer_max_ack_delay = parameters.max_ack_delay * 1000
+	connection.peer_max_ack_delay      = parameters.max_ack_delay * 1000
 	connection.peer_ack_delay_exponent = parameters.ack_delay_exponent
 	// The idle timeout is the smaller of the two that are not 0 (RFC 9000,
 	// section 10.1).
@@ -850,11 +856,13 @@ bytes_equal :: proc "contextless" (left, right: []u8) -> bool {
 	if len(left) != len(right) {
 		return false
 	}
-	for index in 0 ..< len(left) {
+
+	for index in 0..<len(left) {
 		if left[index] != right[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -878,8 +886,8 @@ connection_fail :: proc "contextless" (connection: ^Connection, code: u64, frame
 	if connection.state == .Closing || connection.state == .Draining || connection.state == .Closed {
 		return false
 	}
-	connection.close_error_code = code
-	connection.close_frame_type = frame_type
+	connection.close_error_code     = code
+	connection.close_frame_type     = frame_type
 	connection.close_is_application = false
 	connection_enter_closing(connection, now)
 	return false
@@ -909,8 +917,8 @@ connection_close :: proc "contextless" (connection: ^Connection, application_err
 	if connection.state != .Handshake && connection.state != .Connected {
 		return
 	}
-	connection.close_error_code = application_error_code
-	connection.close_frame_type = 0
+	connection.close_error_code     = application_error_code
+	connection.close_frame_type     = 0
 	connection.close_is_application = true
 	connection_enter_closing(connection, now)
 }
@@ -924,10 +932,10 @@ connection_close :: proc "contextless" (connection: ^Connection, application_err
 // TLS. The caller set the close code first.
 @(private)
 connection_enter_closing :: proc "contextless" (connection: ^Connection, now: u64) {
-	connection.state = .Closing
+	connection.state         = .Closing
 	connection.close_to_send = true
 	connection.close_datagrams_received = 0
-	connection.close_next_answer = 1
+	connection.close_next_answer        = 1
 	connection.close_deadline = saturating_add(now, saturating_multiply(3, probe_timeout_base(connection, .Application)))
 	tls_handshake_erase_secrets(&connection.tls)
 }
@@ -942,11 +950,11 @@ connection_enter_closing :: proc "contextless" (connection: ^Connection, now: u6
 // type 0x1d.
 @(private)
 connection_enter_draining :: proc "contextless" (connection: ^Connection, code: u64, frame_type: u64, application: bool, now: u64) {
-	connection.closed_by_peer = true
-	connection.close_error_code = code
-	connection.close_frame_type = frame_type
+	connection.closed_by_peer       = true
+	connection.close_error_code     = code
+	connection.close_frame_type     = frame_type
 	connection.close_is_application = application
-	connection.state = .Draining
+	connection.state         = .Draining
 	connection.close_to_send = false
 	connection.close_deadline = saturating_add(now, saturating_multiply(3, probe_timeout_base(connection, .Application)))
 	tls_handshake_erase_secrets(&connection.tls)
@@ -965,8 +973,9 @@ connection_enter_draining :: proc "contextless" (connection: ^Connection, code: 
 // three probe timeouts, in which it still can.
 @(private)
 connection_end :: proc "contextless" (connection: ^Connection, now: u64) {
-	connection.state = .Closed
+	connection.state    = .Closed
 	connection.ended_at = now
+
 	for &stream in connection.streams {
 		if stream.in_use {
 			// The bytes are erased before the record is free: a record that
@@ -976,12 +985,14 @@ connection_end :: proc "contextless" (connection: ^Connection, now: u64) {
 			stream.state = {}
 		}
 	}
+
 	for level in Encryption_Level {
 		space := &connection.spaces[level]
 		secret_erase(&space.send_keys, size_of(space.send_keys))
 		secret_erase(&space.receive_keys, size_of(space.receive_keys))
 		space.keys_installed = false
 	}
+
 	tls_handshake_erase_secrets(&connection.tls)
 }
 
@@ -1003,15 +1014,17 @@ connection_space_discard :: proc "contextless" (connection: ^Connection, level: 
 		return
 	}
 	space.discarded = true
+
 	for &packet in space.sent {
 		if packet.in_use {
 			connection.bytes_in_flight -= min(packet.size, connection.bytes_in_flight)
 			packet.in_use = false
 		}
 	}
+
 	space.ack_eliciting_in_flight = 0
-	space.loss_time = 0
-	space.probes = 0
+	space.loss_time  = 0
+	space.probes     = 0
 	space.ack_needed = false
 	secret_erase(&space.send_keys, size_of(space.send_keys))
 	secret_erase(&space.receive_keys, size_of(space.receive_keys))
@@ -1049,9 +1062,9 @@ connection_deadline :: proc "contextless" (connection: ^Connection) -> u64 {
 		// A server that waits for its first Initial has no timer.
 		return NO_DEADLINE
 	}
-	deadline := connection_idle_deadline(connection)
+	deadline   := connection_idle_deadline(connection)
 	loss, _, _ := loss_detection_deadline(connection)
-	deadline = min(deadline, loss)
+	deadline    = min(deadline, loss)
 	if connection.state == .Handshake {
 		deadline = min(deadline, connection.handshake_deadline)
 	}

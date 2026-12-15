@@ -42,7 +42,7 @@
 // The tool counts the module, the nine threads and the window at the largest
 // scale (measured peak at ready 1142 pages for a floor of 2775 pages); glyph
 // memory and page tables fit inside the floor.
-MODULE_BUDGET :: system.Stated_Budget{processes = 1, threads = 9, window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {processes = 1, threads = 9, window_width = WIDTH, window_height = HEIGHT}
 
 TILE :: 32
 COLUMNS :: 14
@@ -114,28 +114,33 @@ Adder :: struct {
 }
 
 // add is the entry of the threads that add to one number, for ADD_TIME.
-add :: proc "c" (parameter: rawptr) -> ! {
-	adder := (^Adder)(parameter)
-	target := adder.with_lock ? &sum_locked : &sum_free
-	start := system.time()
+add :: proc "c" (parameter: rawptr) -> !{
+	adder  := (^Adder)(parameter)
+	target := adder.with_lock ? & sum_locked: &sum_free
+	start  := system.time()
+
 	for system.time() < start + ADD_TIME {
-		for _ in 0 ..< 4096 {
+		for _ in 0..<4096 {
 			if adder.with_lock {
 				system.lock(&sum_lock)
 			}
 			// A read, then a write: another thread can run between the two.
 			// Real code computes between the two: here, it reads 8 words.
 			value := intrinsics.volatile_load(target)
-			for _ in 0 ..< 8 {
+
+			for _ in 0..<8 {
 				value += intrinsics.volatile_load(&nothing)
 			}
+
 			intrinsics.volatile_store(target, value + 1)
 			if adder.with_lock {
 				system.unlock(&sum_lock)
 			}
 		}
+
 		adder.count += 4096
 	}
+
 	system.thread_stop()
 }
 
@@ -143,20 +148,24 @@ add :: proc "c" (parameter: rawptr) -> ! {
 add_with_threads :: proc "contextless" (with_lock: bool) -> (total: u64) {
 	adders: [WORKER_COUNT]Adder
 	threads: [WORKER_COUNT]system.Thread
+
 	for &thread, index in threads {
 		adders[index].with_lock = with_lock
 		thread, _ = system.thread_start(add, &adders[index])
 	}
+
 	for thread, index in threads {
 		system.thread_wait(thread)
 		total += adders[index].count
 	}
+
 	return total
 }
 
 // compute is the entry of the four threads that take tiles.
-compute :: proc "c" (parameter: rawptr) -> ! {
+compute :: proc "c" (parameter: rawptr) -> !{
 	worker := (^Worker)(parameter)
+
 	for {
 		system.lock(&queue.lock)
 		if queue.next == COLUMNS * ROWS {
@@ -165,30 +174,34 @@ compute :: proc "c" (parameter: rawptr) -> ! {
 			system.word_wait(&queue.picture, number)
 			continue
 		}
-		tile := int(queue.next)
+		tile       := int(queue.next)
 		queue.next += 1
-		zoom := queue.zoom
+		zoom       := queue.zoom
 		system.unlock(&queue.lock)
 
 		left := tile % COLUMNS * TILE
-		top := tile / COLUMNS * TILE
-		for y in top ..< top + TILE {
+		top  := tile / COLUMNS * TILE
+
+		for y in top..<top + TILE {
 			row := picture.pixels[y * picture.stride:]
-			for x in left ..< left + TILE {
+
+			for x in left..<left + TILE {
 				cx := -0.7436 + (f32(x) - PICTURE_WIDTH / 2) * zoom
 				cy := 0.1318 + (f32(y) - PICTURE_HEIGHT / 2) * zoom
 				zx, zy: f32
 				count: u32
+
 				for count < ITERATIONS && zx * zx + zy * zy < 4 {
 					zx, zy = zx * zx - zy * zy + cx, 2 * zx * zy + cy
 					count += 1
 				}
-				row[x] = count == ITERATIONS ? tint_color(worker.number, 40) : tint_color(worker.number, 70 + (count * 8) % 186)
+
+				row[x] = count == ITERATIONS ?tint_color(worker.number, 40): tint_color(worker.number, 70 + (count * 8) % 186)
 			}
 		}
 
 		system.lock(&queue.lock)
-		queue.done += 1
+		queue.done   += 1
 		worker.tiles += 1
 		worker.share += 1
 		system.unlock(&queue.lock)
@@ -202,7 +215,7 @@ compute :: proc "c" (parameter: rawptr) -> ! {
 // 1. The first thread never computes a tile: it fills the queue, changes
 // the word that the workers wait on, and draws at the rate of the screen.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "workers")
 	if !ok {
 		system.stop(.Failed)
@@ -212,7 +225,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	picture = {pixels = raw_data(picture_pixels[:]), width = PICTURE_WIDTH, height = PICTURE_HEIGHT, stride = PICTURE_WIDTH}
 	graphics.clear(picture, graphics.colors.background)
 	picture_memories[0] = picture_pixels[:]
-	window_memory.drawing.now.picture_memories = picture_memories[:]
+	window_memory.drawing.now.picture_memories    = picture_memories[:]
 	window_memory.drawing.before.picture_memories = picture_memories[:]
 	{
 		frame := interface.window_frame_start(&window_memory, &window)
@@ -221,28 +234,30 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 
 	made_locked = add_with_threads(true)
-	made_free = add_with_threads(false)
-	system.log_fact(.Info, Locked_Additions{additions = made_locked, sum = sum_locked, waits = u64(sum_lock.waits)})
-	system.log_fact(.Info, Free_Additions{additions = made_free, sum = sum_free})
+	made_free   = add_with_threads(false)
+	system.log_fact(.Info, Locked_Additions {additions = made_locked, sum = sum_locked, waits = u64(sum_lock.waits)})
+	system.log_fact(.Info, Free_Additions {additions = made_free, sum = sum_free})
 	if made_locked == sum_locked {
-		system.log_fact(.Info, No_Addition_Lost{})
+		system.log_fact(.Info, No_Addition_Lost {})
 	}
 
 	queue.next = COLUMNS * ROWS
 	queue.done = COLUMNS * ROWS
 	queue.zoom = 0.012
+
 	for &worker, index in workers {
 		worker.number = index
 		status: call_outcome.Call_Outcome
 		worker.thread, status = system.thread_start(compute, &worker)
 		if status != .Succeeded {
-			system.log_fact(.Info, Thread_Not_Started{})
+			system.log_fact(.Info, Thread_Not_Started {})
 			system.stop(.Failed)
 		}
 	}
 
 	pictures_made: u64
 	complete_at: u64
+
 	for {
 		now := system.time()
 		system.lock(&queue.lock)
@@ -250,23 +265,25 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if done == COLUMNS * ROWS && complete_at == 0 {
 			complete_at = now
 			if pictures_made == 1 {
-				system.log_fact(.Info, Tiles_Computed{tiles = u64(COLUMNS * ROWS), first_thread = workers[0].tiles, second_thread = workers[1].tiles, third_thread = workers[2].tiles, fourth_thread = workers[3].tiles})
+				system.log_fact(.Info, Tiles_Computed {tiles = u64(COLUMNS * ROWS), first_thread = workers[0].tiles, second_thread = workers[1].tiles, third_thread = workers[2].tiles, fourth_thread = workers[3].tiles})
 			}
 		}
-		if done == COLUMNS * ROWS && now >= complete_at + (pictures_made == 0 ? 0 : PICTURE_PAUSE) {
+		if done == COLUMNS * ROWS && now >= complete_at + (pictures_made == 0 ?0: PICTURE_PAUSE) {
 			// A new picture: all the tiles go in the queue.
-			queue.next = 0
-			queue.done = 0
+			queue.next  = 0
+			queue.done  = 0
 			queue.zoom *= 0.8
 			if queue.zoom < 0.00002 {
 				queue.zoom = 0.012
 			}
 			queue.picture += 1
+
 			for &worker in workers {
 				worker.share = 0
 			}
+
 			pictures_made += 1
-			complete_at = 0
+			complete_at    = 0
 			done = 0
 			system.unlock(&queue.lock)
 			system.word_wake(&queue.picture, WORKER_COUNT)
@@ -289,6 +306,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		after = interface.draw_unsigned(table, after, y + 28, u64(done), graphics.colors.dim)
 		after = interface.draw_text(table, after, y + 28, "/", graphics.colors.dim)
 		interface.draw_unsigned(table, after, y + 28, COLUMNS * ROWS, graphics.colors.dim)
+
 		for &worker, index in workers {
 			line := y + 60 + index * 44
 			after = interface.draw_text(table, x + 8, line, "thread ", graphics.colors.series[index])
@@ -298,6 +316,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			interface.draw_rectangle(table, x + 8, line + 20, PANEL - 16, 8, graphics.colors.background)
 			interface.draw_rectangle(table, x + 8, line + 20, int(worker.share) * (PANEL - 16) / (COLUMNS * ROWS), 8, graphics.colors.series[index])
 		}
+
 		line := y + 60 + WORKER_COUNT * 44 + 4
 		// A wait of the lock is a wait in the kernel.
 		after = interface.draw_text(table, x + 8, line, "lock waits ", graphics.colors.kernel)

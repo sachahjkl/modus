@@ -35,49 +35,49 @@ Turn_State :: enum u8 {
 }
 
 Entry :: struct {
-	kind:           Entry_Kind,
-	number:         u64, // The place of the entry in the order of all the entries of the run, from 1: it stays while other entries leave the ring.
-	revision:       u32, // Grows at each change of what the window shows of the entry: the window lays out an entry again only then.
-	expanded:       bool, // The principal asked for every line of a long text, past the room of the view.
-	serial:         u64, // The request of the entry.
-	act:            u64, // An Act: its number.
-	act_kind:       assistant_contract.Act_Kind,
-	state:          assistant_contract.Act_State,
-	taken:          bool, // A Request: a runner took it.
-	turn:           Turn_State, // A Request: its loop state.
-	step:           u8, // A Reply, Reply_Refused, Act or Loop_End: its step number (1..16).
-	step_count:     u8, // A Request: steps taken so far (0..16).
-	last_act_step:  u8, // A Request: the latest step that proposed acts.
-	step_acts:      u8, // A Reply: acts counted in this step (0 for final answer).
-	stop_requested: bool, // A Request: the principal asked to stop the running loop.
-	end_cause:      assistant_contract.Agent_Loop_End, // A Request or Loop_End: why the loop ended.
+	kind:       Entry_Kind,
+	number:     u64, // The place of the entry in the order of all the entries of the run, from 1: it stays while other entries leave the ring.
+	revision:   u32, // Grows at each change of what the window shows of the entry: the window lays out an entry again only then.
+	expanded:   bool, // The principal asked for every line of a long text, past the room of the view.
+	serial:     u64, // The request of the entry.
+	act:        u64, // An Act: its number.
+	act_kind:   assistant_contract.Act_Kind,
+	state:      assistant_contract.Act_State,
+	taken:      bool, // A Request: a runner took it.
+	turn:       Turn_State, // A Request: its loop state.
+	step:       u8, // A Reply, Reply_Refused, Act or Loop_End: its step number (1..16).
+	step_count: u8, // A Request: steps taken so far (0..16).
+	last_act_step:    u8, // A Request: the latest step that proposed acts.
+	step_acts:        u8, // A Reply: acts counted in this step (0 for final answer).
+	stop_requested:   bool, // A Request: the principal asked to stop the running loop.
+	end_cause:        assistant_contract.Agent_Loop_End, // A Request or Loop_End: why the loop ended.
 	fold_toggled:     bool, // An older Act: toggled by the principal to show or hide its result.
 	table_given:      bool, // An Act: act_table already recorded a table for this act.
 	table_slot:       u8, // An Act: index in Conversation.tables when table_given.
 	table_row_offset: u8, // An Act: first row shown when paging a carried table.
-	acts_counted:   int, // A Request: the acts that its current step reply counted.
-	acts_given:     int, // A Request: the acts of the current step that came.
-	dialog:         u64, // An Act that waits: the serial of its act dialog, 0 before it shows.
-	error:          errors.Error_Record, // A Reply_Refused: the record of the runner.
-	text:           [assistant_contract.REPLY_TEXT_BYTES]u8, // A request, a reply, the result of an act.
-	text_count:     int,
-	line:           [assistant_contract.ACT_LINE_BYTES]u8, // An Act: its line.
-	line_count:     int,
-	service:        [assistant_contract.ACT_NAME_BYTES]u8, // An Act: the service of its one call, from the runner; empty for a line that is no single call.
-	service_count:  int,
-	export:         [assistant_contract.ACT_NAME_BYTES]u8, // An Act: the export of its one call.
-	export_count:   int,
+	acts_counted:     int, // A Request: the acts that its current step reply counted.
+	acts_given:       int, // A Request: the acts of the current step that came.
+	dialog:     u64, // An Act that waits: the serial of its act dialog, 0 before it shows.
+	error:      errors.Error_Record, // A Reply_Refused: the record of the runner.
+	text:       [assistant_contract.REPLY_TEXT_BYTES]u8, // A request, a reply, the result of an act.
+	text_count: int,
+	line:       [assistant_contract.ACT_LINE_BYTES]u8, // An Act: its line.
+	line_count: int,
+	service:    [assistant_contract.ACT_NAME_BYTES]u8, // An Act: the service of its one call, from the runner; empty for a line that is no single call.
+	service_count: int,
+	export:        [assistant_contract.ACT_NAME_BYTES]u8, // An Act: the export of its one call.
+	export_count:  int,
 }
 
 // The typed result of an act: a table or a record, with its first rows
 // (src/md/features/assistant.md, "The result of an act"). Kept in a pool
 // on Conversation so 128 entries fit within the window budget.
 Act_Table :: struct {
-	present:      bool,
-	act:          u64,
-	shape:        assistant_contract.Act_Table_Shape,
-	name:         [assistant_contract.ACT_TABLE_NAME_BYTES]u8,
-	total_rows:   int, // The rows of the whole result.
+	present:    bool,
+	act:        u64,
+	shape:      assistant_contract.Act_Table_Shape,
+	name:       [assistant_contract.ACT_TABLE_NAME_BYTES]u8,
+	total_rows: int, // The rows of the whole result.
 	column_count: int,
 	row_count:    int, // The rows here: at most ACT_TABLE_ROW_CAPACITY.
 	columns:      [assistant_contract.ACT_TABLE_COLUMN_CAPACITY]Act_Column,
@@ -114,13 +114,13 @@ Act_Column :: struct {
 column_form_of_words :: proc "contextless" (kind_word, unit_word: i64) -> (form: Column_Form, ok: bool) {
 	kind := bridge_contract.lex_column_kind_of_word(kind_word) or_return
 	if !bridge_contract.lex_column_unit_valid(kind, unit_word) {
-		return Text_Form{}, false
+		return Text_Form {}, false
 	}
 	switch kind {
 	case .Text:
-		return Text_Form{}, true
+		return Text_Form {}, true
 	case .Integer:
-		return Integer_Form{}, true
+		return Integer_Form {}, true
 	case .Size:
 		unit := enum_word.member_of_word(value_kinds.Size_Unit, u64(unit_word)) or_return
 		return unit, true
@@ -128,10 +128,10 @@ column_form_of_words :: proc "contextless" (kind_word, unit_word: i64) -> (form:
 		unit := enum_word.member_of_word(value_kinds.Duration_Unit, u64(unit_word)) or_return
 		return unit, true
 	case .Hexadecimal:
-		return Hexadecimal_Form{bytes = u8(unit_word)}, true
+		return Hexadecimal_Form {bytes = u8(unit_word)}, true
 	case .None:
 	}
-	return Text_Form{}, false
+	return Text_Form {}, false
 }
 
 // form_is_text says if a column of a form holds texts, not values.
@@ -173,31 +173,31 @@ act_table_cell_text :: proc "contextless" (table: ^Act_Table, row, column: int) 
 // ACT_TABLE_POOL_CAPACITY slots so 128 entries hold a full 16-step loop
 // within the window budget; acts whose table left the pool keep their words.
 Conversation :: struct {
-	entries:          [assistant_contract.CONVERSATION_ENTRY_CAPACITY]Entry,
-	entry_first:      int,
-	entry_count:      int,
-	last_serial:      u64, // The serial of the last request kept: the next one is one more.
-	last_act:         u64, // The number of the last act: the next one is one more.
-	last_entry:       u64, // The number of the last entry: the next one is one more.
+	entries:     [assistant_contract.CONVERSATION_ENTRY_CAPACITY]Entry,
+	entry_first: int,
+	entry_count: int,
+	last_serial: u64, // The serial of the last request kept: the next one is one more.
+	last_act:    u64, // The number of the last act: the next one is one more.
+	last_entry:  u64, // The number of the last entry: the next one is one more.
 	// The latest step with acts of the newest request: its acts stay open,
 	// the acts of each step before it fold (act_folded_by_default).
 	newest_last_act_step: u8,
-	changed:          bool, // The conversation changed: the window draws again.
+	changed: bool, // The conversation changed: the window draws again.
 	// Grows at each change: the window lays out its view again when it
 	// differs from the serial of its last layout, and never in a frame
 	// where nothing changed.
-	layout_serial:    u64,
+	layout_serial: u64,
 	// The act dialog of an act whose entry left the ring while it showed:
 	// the loop of the window cancels it (acts_waiting_step), outside an
 	// export, so the principal never decides an act that the window no
 	// longer shows. One act dialog shows at a time, so one place is enough.
 	dialog_to_cancel: u64,
-	tables:           [assistant_contract.ACT_TABLE_POOL_CAPACITY]Act_Table,
-	table_next:       int,
+	tables:     [assistant_contract.ACT_TABLE_POOL_CAPACITY]Act_Table,
+	table_next: int,
 	// The copy of a table that act_table checks before an entry takes it:
 	// the caller can change the call region during the call, so each record
 	// is read once, here.
-	staging:          Act_Table,
+	staging: Act_Table,
 }
 
 // refused fails a call that keeps no entry: its outcome, the value 0, and
@@ -234,7 +234,7 @@ entry_add :: proc "contextless" (conversation: ^Conversation, kind: Entry_Kind, 
 		if leaving.kind == .Act && leaving.state == .Awaiting_Principal && leaving.dialog != 0 {
 			conversation.dialog_to_cancel = leaving.dialog
 		}
-		conversation.entry_first = (conversation.entry_first + 1) % len(conversation.entries)
+		conversation.entry_first  = (conversation.entry_first + 1) % len(conversation.entries)
 		conversation.entry_count -= 1
 	}
 	entry := entry_at(conversation, conversation.entry_count)
@@ -243,7 +243,7 @@ entry_add :: proc "contextless" (conversation: ^Conversation, kind: Entry_Kind, 
 	intrinsics.mem_zero(entry, size_of(Entry))
 	entry.kind, entry.serial = kind, serial
 	conversation.last_entry += 1
-	entry.number = conversation.last_entry
+	entry.number   = conversation.last_entry
 	entry.revision = 1
 	conversation.entry_count += 1
 	conversation_changed(conversation)
@@ -253,7 +253,7 @@ entry_add :: proc "contextless" (conversation: ^Conversation, kind: Entry_Kind, 
 // conversation_changed says that the conversation changed: the window
 // draws again and lays out its view again.
 conversation_changed :: proc "contextless" (conversation: ^Conversation) {
-	conversation.changed = true
+	conversation.changed        = true
 	conversation.layout_serial += 1
 }
 
@@ -274,12 +274,14 @@ request_of :: proc "contextless" (conversation: ^Conversation, serial: i64) -> ^
 	if serial < 1 {
 		return nil
 	}
-	for index in 0 ..< conversation.entry_count {
+
+	for index in 0..<conversation.entry_count {
 		entry := entry_at(conversation, index)
 		if entry.kind == .Request && entry.serial == u64(serial) {
 			return entry
 		}
 	}
+
 	return nil
 }
 
@@ -287,12 +289,14 @@ act_of :: proc "contextless" (conversation: ^Conversation, act: i64) -> ^Entry {
 	if act < 1 {
 		return nil
 	}
-	for index in 0 ..< conversation.entry_count {
+
+	for index in 0..<conversation.entry_count {
 		entry := entry_at(conversation, index)
 		if entry.kind == .Act && entry.act == u64(act) {
 			return entry
 		}
 	}
+
 	return nil
 }
 
@@ -302,7 +306,7 @@ request_keep :: proc "contextless" (conversation: ^Conversation, text: string) -
 	if assistant_contract.text_check(text, assistant_contract.REQUEST_TEXT_BYTES) != .None {
 		return nil
 	}
-	conversation.last_serial += 1
+	conversation.last_serial         += 1
 	conversation.newest_last_act_step = 0
 	entry := entry_add(conversation, .Request, conversation.last_serial)
 	entry.text_count = copy(entry.text[:], text)
@@ -355,12 +359,14 @@ request_serial :: proc "contextless" (conversation: ^Conversation, acts_for_prin
 	if !acts_for_principal {
 		return no_grant(error), 0
 	}
-	for index in 0 ..< conversation.entry_count {
+
+	for index in 0..<conversation.entry_count {
 		entry := entry_at(conversation, index)
 		if entry.kind == .Request && !entry.taken {
 			return .Succeeded, i64(entry.serial)
 		}
 	}
+
 	return .Succeeded, 0
 }
 
@@ -382,7 +388,7 @@ request_text :: proc "contextless" (conversation: ^Conversation, acts_for_princi
 	}
 	if !entry.taken {
 		entry.taken = true
-		taken = entry
+		taken       = entry
 	}
 	copy(result, text)
 	return .Succeeded, i64(len(text)), taken
@@ -417,9 +423,9 @@ reply :: proc "contextless" (conversation: ^Conversation, acts_for_principal: bo
 	request.step_count += 1
 	step := request.step_count
 	request.acts_counted = int(acts)
-	request.acts_given = 0
+	request.acts_given   = 0
 	if acts == 0 {
-		request.turn = .Ended
+		request.turn      = .Ended
 		request.end_cause = .Final_Reply
 	} else {
 		request.last_act_step = step
@@ -428,9 +434,9 @@ reply :: proc "contextless" (conversation: ^Conversation, acts_for_principal: bo
 			conversation.newest_last_act_step = step
 		}
 	}
-	kept = entry_add(conversation, .Reply, u64(serial))
+	kept      = entry_add(conversation, .Reply, u64(serial))
 	kept.step = step
-	kept.step_acts = u8(acts)
+	kept.step_acts  = u8(acts)
 	kept.text_count = copy(kept.text[:], text)
 	return .Succeeded, i64(kept.text_count), kept
 }
@@ -458,11 +464,11 @@ reply_refused :: proc "contextless" (conversation: ^Conversation, acts_for_princ
 	unit_member := errors.unit_of_word(unit) or {
 		return refused(error, .Argument_Refused, .Bad_Value, .None, 3, unit)
 	}
-	step := request.step_count + 1
+	step        := request.step_count + 1
 	request.turn = .Ended
 	request.end_cause = .Model_Failed
-	kept = entry_add(conversation, .Reply_Refused, u64(serial))
-	kept.step = step
+	kept       = entry_add(conversation, .Reply_Refused, u64(serial))
+	kept.step  = step
 	kept.error = errors.error_make(kind_member, unit_member, argument, value, limit)
 	return .Succeeded, 1, kept
 }
@@ -504,14 +510,14 @@ act :: proc "contextless" (conversation: ^Conversation, acts_for_principal: bool
 		request.turn = .Waiting
 	}
 	conversation.last_act += 1
-	kept = entry_add(conversation, .Act, u64(serial))
+	kept      = entry_add(conversation, .Act, u64(serial))
 	kept.step = step
-	kept.act = conversation.last_act
-	kept.act_kind = act_kind
-	kept.state = .Proposed
-	kept.line_count = copy(kept.line[:], line)
+	kept.act  = conversation.last_act
+	kept.act_kind      = act_kind
+	kept.state         = .Proposed
+	kept.line_count    = copy(kept.line[:], line)
 	kept.service_count = copy(kept.service[:], service)
-	kept.export_count = copy(kept.export[:], export)
+	kept.export_count  = copy(kept.export[:], export)
 	return .Succeeded, i64(kept.act), kept
 }
 
@@ -525,7 +531,7 @@ stop_requested :: proc "contextless" (conversation: ^Conversation, acts_for_prin
 	if request == nil {
 		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Requests, 1, serial)
 	}
-	return .Succeeded, request.stop_requested ? 1 : 0
+	return .Succeeded, request.stop_requested ?1: 0
 }
 
 // loop_end ends the agent loop of a taken request with a cause of
@@ -545,10 +551,10 @@ loop_end :: proc "contextless" (conversation: ^Conversation, acts_for_principal:
 	cause := assistant_contract.agent_loop_end_of_word(cause_word) or {
 		return refused(error, .Argument_Refused, .Bad_Value, .None, 2, cause_word, i64(max(assistant_contract.Agent_Loop_End)))
 	}
-	step := request.step_count
+	step        := request.step_count
 	request.turn = .Ended
 	request.end_cause = cause
-	kept = entry_add(conversation, .Loop_End, u64(serial))
+	kept      = entry_add(conversation, .Loop_End, u64(serial))
 	kept.step = step
 	kept.end_cause = cause
 	return .Succeeded, 1, kept
@@ -563,6 +569,7 @@ request_running :: proc "contextless" (conversation: ^Conversation) -> ^Entry {
 			return entry
 		}
 	}
+
 	return nil
 }
 
@@ -649,7 +656,7 @@ act_result :: proc "contextless" (conversation: ^Conversation, acts_for_principa
 	if refused, refusal := text_refusal(error, 3, text, assistant_contract.REPLY_TEXT_BYTES); refused {
 		return refusal, 0, nil
 	}
-	entry.state = new_state
+	entry.state      = new_state
 	entry.text_count = copy(entry.text[:], text)
 	entry_touch(conversation, entry)
 	return .Succeeded, 1, entry
@@ -728,7 +735,8 @@ acts_waiting_step :: proc "contextless" (conversation: ^Conversation, port: Act_
 		port.cancel(conversation.dialog_to_cancel)
 		conversation.dialog_to_cancel = 0
 	}
-	for index in 0 ..< conversation.entry_count {
+
+	for index in 0..<conversation.entry_count {
 		candidate := entry_at(conversation, index)
 		if candidate.kind != .Act || candidate.state != .Awaiting_Principal {
 			continue
@@ -770,6 +778,7 @@ acts_waiting_step :: proc "contextless" (conversation: ^Conversation, port: Act_
 		entry_touch(conversation, candidate)
 		return true, .Decided, candidate, ""
 	}
+
 	return false, .None, nil, ""
 }
 
@@ -829,7 +838,8 @@ act_table :: proc "contextless" (conversation: ^Conversation, acts_for_principal
 	if total_rows < i64(row_count) {
 		return refused(error, .Argument_Refused, .Bad_Value, .Records, 4, total_rows, i64(row_count))
 	}
-	for index in 0 ..< column_count {
+
+	for index in 0..<column_count {
 		// The copy of the record is read once; its words become the form
 		// of the column here, and nowhere else.
 		raw := intrinsics.volatile_load(&columns[index])
@@ -842,10 +852,12 @@ act_table :: proc "contextless" (conversation: ^Conversation, acts_for_principal
 		}
 		staging.columns[index] = {name = raw.name, form = form}
 	}
-	for index in 0 ..< len(cells) {
+
+	for index in 0..<len(cells) {
 		staging.cells[index] = intrinsics.volatile_load(&cells[index])
 	}
-	for index in 0 ..< len(cells) {
+
+	for index in 0..<len(cells) {
 		cell := &staging.cells[index]
 		text, cell_ok := assistant_contract.fixed_text(cell.text[:])
 		// A text column holds a text and no value; a number column a
@@ -855,17 +867,18 @@ act_table :: proc "contextless" (conversation: ^Conversation, acts_for_principal
 			return refused(error, .Argument_Refused, .Bad_Value, .Bytes, 6, 0, assistant_contract.ACT_TABLE_CELL_BYTES, i64(index / column_count + 1))
 		}
 	}
-	staging.present = true
-	staging.act = entry.act
-	staging.shape = shape
+
+	staging.present    = true
+	staging.act        = entry.act
+	staging.shape      = shape
 	staging.total_rows = int(total_rows)
 	staging.column_count = column_count
-	staging.row_count = row_count
+	staging.row_count    = row_count
 	slot_index := conversation.table_next
 	conversation.table_next = (conversation.table_next + 1) % len(conversation.tables)
 	intrinsics.mem_copy_non_overlapping(&conversation.tables[slot_index], staging, size_of(Act_Table))
 	entry.table_given = true
-	entry.table_slot = u8(slot_index)
+	entry.table_slot  = u8(slot_index)
 	entry_touch(conversation, entry)
 	return .Succeeded, 1, entry
 }
@@ -901,21 +914,26 @@ act_table_rows :: proc "contextless" (conversation: ^Conversation, acts_for_prin
 		return refused(error, .Argument_Refused, .Too_Long, .Records, 2, i64(table.row_count + extra_rows), i64(table.total_rows))
 	}
 	staging := &conversation.staging
-	for index in 0 ..< len(cells) {
+
+	for index in 0..<len(cells) {
 		staging.cells[index] = intrinsics.volatile_load(&cells[index])
 	}
-	for index in 0 ..< len(cells) {
+
+	for index in 0..<len(cells) {
 		cell := &staging.cells[index]
 		text, cell_ok := assistant_contract.fixed_text(cell.text[:])
-		number := !form_is_text(table.columns[index % column_count].form)
+		number        := !form_is_text(table.columns[index % column_count].form)
 		if !cell_ok || (number && text != "") || (!number && cell.integer != 0) {
 			return refused(error, .Argument_Refused, .Bad_Value, .Bytes, 2, 0, assistant_contract.ACT_TABLE_CELL_BYTES, i64(table.row_count + index / column_count + 1))
 		}
 	}
+
 	start_cell := table.row_count * column_count
-	for index in 0 ..< len(cells) {
+
+	for index in 0..<len(cells) {
 		table.cells[start_cell + index] = staging.cells[index]
 	}
+
 	table.row_count += extra_rows
 	entry_touch(conversation, entry)
 	return .Succeeded, i64(table.row_count), entry

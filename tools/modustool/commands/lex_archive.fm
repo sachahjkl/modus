@@ -36,7 +36,7 @@ lex_archive :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		err_fmt(arena, "Cannot create the archive pin. Check the {} field.\n", field)
 		return EXIT_FAILURE
 	}
-	pins := [1]lexicon_pins.Pin{pin}
+	pins := [1]lexicon_pins.Pin {pin}
 	output: [len("{\n}\n") + lexicon_pins.PIN_TEXT_BYTES_MOST]u8
 	written, result := lexicon_pins.pins_write_text(pins[:], output[:])
 	if result.refusal != .None do return EXIT_FAILURE

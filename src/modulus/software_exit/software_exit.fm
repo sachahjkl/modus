@@ -30,9 +30,9 @@ Exit_Kind :: enum u8 {
 }
 
 Exit :: struct {
-	kind:          Exit_Kind,
-	vector:        Exception_Vector, // With Exception only.
-	error_code:    u64, // The error code of a page fault or of a protection fault; 0 for the others.
+	kind:       Exit_Kind,
+	vector:     Exception_Vector, // With Exception only.
+	error_code: u64, // The error code of a page fault or of a protection fault; 0 for the others.
 	fault_address: u64, // With Page_Fault only: the address that cr2 gives.
 }
 

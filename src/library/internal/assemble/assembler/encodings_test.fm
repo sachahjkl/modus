@@ -200,18 +200,20 @@ shifts_have_the_bytes_of_the_manual :: proc(t: ^testing.T) {
 conditional_sets_extending_moves_and_indirect_branches_have_the_bytes_of_the_manual :: proc(t: ^testing.T) {
 	// Every SETcc condition and alias: 0F 90+cc C0 on %al.
 	buf: [64]u8
+
 	for member in Condition {
 		for item in MNEMONICS {
 			if item.operation != .Set_If || item.condition != member {
 				continue
 			}
 			arena := memory.arena_make(buf[:])
-			b := strings.builder_make(0, memory.arena_allocator(&arena))
-			{ _, _werr := strings.builder_write_string(&b, item.name); assert(_werr == .None) }
-			{ _, _werr := strings.builder_write_string(&b, " %al"); assert(_werr == .None) }
+			b     := strings.builder_make(0, memory.arena_allocator(&arena))
+			{_, _werr := strings.builder_write_string(&b, item.name); assert(_werr == .None)}
+			{_, _werr := strings.builder_write_string(&b, " %al"); assert(_werr == .None)}
 			expect_code(t, strings.to_string(&b), {0x0F, 0x90 | u8(member), 0xC0})
 		}
 	}
+
 	// SETcc register classes and memory.
 	expect_code(t, "sete %dil", {0x40, 0x0F, 0x94, 0xC7})
 	expect_code(t, "sete %ah", {0x0F, 0x94, 0xC4})

@@ -114,23 +114,23 @@ Build_Input_Row :: struct {
 
 // One row of the Reimplemented algorithms table.
 Algorithm_Row :: struct {
-	line:              int,
-	algorithm:         string,
-	authors:           string,
-	upstream:          string,
+	line:      int,
+	algorithm: string,
+	authors:   string,
+	upstream:  string,
 	reference_license: string,
-	place:             string,
-	funding:           string,
+	place:   string,
+	funding: string,
 }
 
 // One row of the Inspirations table.
 Inspiration_Row :: struct {
-	line:          int,
-	system:        string,
-	authors:       string,
+	line:    int,
+	system:  string,
+	authors: string,
 	took_and_left: string,
-	link:          string,
-	funding:       string,
+	link:    string,
+	funding: string,
 }
 
 // All four tables parsed from docs/CREDITS.md.
@@ -161,6 +161,7 @@ reuse_license_is_spdx_expression :: proc(cell: string) -> bool {
 	if len(words) % 2 == 0 {
 		return false
 	}
+
 	for word, index in words {
 		if index % 2 == 1 {
 			if word != "OR" && word != "AND" && word != "WITH" {
@@ -171,12 +172,14 @@ reuse_license_is_spdx_expression :: proc(cell: string) -> bool {
 		if word == "" || word == "OR" || word == "AND" || word == "WITH" {
 			return false
 		}
-		for character in transmute([]u8)word {
+
+		for character in transmute([]u8) word {
 			if !is_name_byte(character) && character != '.' && character != '-' && character != '+' {
 				return false
 			}
 		}
 	}
+
 	return true
 }
 
@@ -198,26 +201,28 @@ credits_table_cells :: proc(line: string) -> []string {
 		trimmed = trimmed[:len(trimmed) - 1]
 	}
 	raw := rt.str_split(trimmed, "|")
-	for i in 0 ..< len(raw) {
+
+	for i in 0..<len(raw) {
 		raw[i] = rt.str_trim_space(raw[i])
 	}
+
 	return raw
 }
 
 // credits_parse reads all four tables of docs/CREDITS.md: Reused code,
 // Build inputs, Reimplemented algorithms, and Inspirations.
 credits_parse :: proc(document: string, problems: ^collections.Array(string)) -> Credits_Document {
-	reused := rt.arr_make(Reuse_Row)
+	reused       := rt.arr_make(Reuse_Row)
 	build_inputs := rt.arr_make(Build_Input_Row)
-	algorithms := rt.arr_make(Algorithm_Row)
+	algorithms   := rt.arr_make(Algorithm_Row)
 	inspirations := rt.arr_make(Inspiration_Row)
 
 	section: Credits_Section = .None
-	found_reused := false
+	found_reused       := false
 	found_build_inputs := false
-	found_algorithms := false
+	found_algorithms   := false
 	found_inspirations := false
-	table_line := 0
+	table_line         := 0
 
 	for line, index in foundation.lines_of_text(document) {
 		number := index + 1
@@ -225,7 +230,7 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 			table_line = 0
 			switch line {
 			case REUSE_LIST_HEADING:
-				section = .Reused_Code
+				section      = .Reused_Code
 				found_reused = true
 			case CREDITS_BUILD_INPUTS_HEADING:
 				section = .Build_Inputs
@@ -263,7 +268,7 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reused code has ", rt.fmt_int(len(cells)), " cells, not ", rt.fmt_int(REUSE_LIST_COLUMN_COUNT)))
 				continue
 			}
-			place, place_found := reuse_code_span(cells[1])
+			place, place_found       := reuse_code_span(cells[1])
 			license_file, file_found := reuse_code_span(cells[5])
 			row := Reuse_Row {
 				line         = number,
@@ -318,11 +323,13 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 				funding  = cells[3],
 			}
 			duplicate := false
+
 			for earlier in rt.arr_slice(&build_inputs) {
 				if earlier.input == row.input {
 					duplicate = true
 				}
 			}
+
 			switch {
 			case !input_found:
 				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the input of a row of Build inputs is one code span: the name of a component"))
@@ -355,13 +362,13 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 			}
 			place, place_found := reuse_code_span(cells[4])
 			row := Algorithm_Row {
-				line              = number,
-				algorithm         = cells[0],
-				authors           = cells[1],
-				upstream          = cells[2],
+				line      = number,
+				algorithm = cells[0],
+				authors   = cells[1],
+				upstream  = cells[2],
 				reference_license = cells[3],
-				place             = place,
-				funding           = cells[5],
+				place   = place,
+				funding = cells[5],
 			}
 			switch {
 			case row.algorithm == "":
@@ -396,12 +403,12 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 				continue
 			}
 			row := Inspiration_Row {
-				line          = number,
-				system        = cells[0],
-				authors       = cells[1],
+				line    = number,
+				system  = cells[0],
+				authors = cells[1],
 				took_and_left = cells[2],
-				link          = cells[3],
-				funding       = cells[4],
+				link    = cells[3],
+				funding = cells[4],
 			}
 			switch {
 			case row.system == "":
@@ -419,6 +426,7 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 			}
 		}
 	}
+
 	if !found_reused {
 		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", quote_text(REUSE_LIST_HEADING)))
 	}
@@ -431,7 +439,7 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 	if !found_inspirations {
 		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", quote_text(CREDITS_INSPIRATIONS_HEADING)))
 	}
-	return Credits_Document{
+	return Credits_Document {
 		reused       = rt.arr_slice(&reused),
 		build_inputs = rt.arr_slice(&build_inputs),
 		algorithms   = rt.arr_slice(&algorithms),
@@ -443,9 +451,10 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 // the works that the repository records and file_exists.
 reuse_list_problems :: proc(document: string, works: []Reused_Work, file_exists: proc(p: string) -> bool) -> []string {
 	problems := rt.arr_make(string)
-	credits := credits_parse(document, &problems)
+	credits  := credits_parse(document, &problems)
 
 	row_of_place := rt.map_str_make(int)
+
 	for row, row_index in credits.reused {
 		if earlier, seen := rt.map_str_get(&row_of_place, row.place); seen {
 			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Reused code names `", row.place, "` a second time (line ", rt.fmt_int(credits.reused[earlier].line), ")"))
@@ -453,12 +462,14 @@ reuse_list_problems :: proc(document: string, works: []Reused_Work, file_exists:
 		}
 		rt.map_str_set(&row_of_place, row.place, row_index)
 		work_index := -1
+
 		for work, index in works {
 			if work.place == row.place {
 				work_index = index
 				break
 			}
 		}
+
 		if work_index < 0 {
 			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Reused code names `", row.place, "`, which the system does not ship and the repository does not hold: remove the row, or correct its place"))
 		} else {
@@ -477,6 +488,7 @@ reuse_list_problems :: proc(document: string, works: []Reused_Work, file_exists:
 			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": the license file `", row.license_file, "` of `", row.place, "` does not exist"))
 		}
 	}
+
 	for work in works {
 		if !rt.map_str_has(&row_of_place, work.place) {
 			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ": ", work.what, " (`", work.place, "`) is shipped or copied by the system, and Reused code has no row for it"))
@@ -484,6 +496,7 @@ reuse_list_problems :: proc(document: string, works: []Reused_Work, file_exists:
 	}
 
 	algo_seen := rt.map_str_make(int)
+
 	for row in credits.algorithms {
 		if earlier, seen := rt.map_str_get(&algo_seen, row.algorithm); seen {
 			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Reimplemented algorithms names ", quote_text(row.algorithm), " a second time (line ", rt.fmt_int(earlier), ")"))
@@ -496,6 +509,7 @@ reuse_list_problems :: proc(document: string, works: []Reused_Work, file_exists:
 	}
 
 	insp_seen := rt.map_str_make(int)
+
 	for row in credits.inspirations {
 		if earlier, seen := rt.map_str_get(&insp_seen, row.system); seen {
 			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Inspirations names ", quote_text(row.system), " a second time (line ", rt.fmt_int(earlier), ")"))
@@ -514,8 +528,8 @@ reuse_file_exists :: proc(p: string) -> bool {
 // reuse_source_is_host_only tells whether the first line of a source is a
 // build tag that leaves it out of every module.
 reuse_source_is_host_only :: proc(source: string) -> bool {
-	end := rt.str_index_byte(source, '\n')
-	first := end < 0 ? source : source[:end]
+	end   := rt.str_index_byte(source, '\n')
+	first := end < 0 ?source: source[:end]
 	return rt.str_has_prefix(first, "#+build") && rt.str_contains(first, REUSE_HOST_ONLY_TAG)
 }
 
@@ -532,11 +546,13 @@ reuse_core_imports_of_source :: proc(source: string, imports: ^collections.Array
 			continue
 		}
 		known := false
+
 		for earlier in rt.arr_slice(imports) {
 			if earlier == p {
 				known = true
 			}
 		}
+
 		if !known {
 			rt.arr_push(imports, p)
 		}
@@ -554,15 +570,16 @@ Font_License :: struct {
 font_license_parse :: proc(file_name, content: string) -> (font: Font_License, problem: string) {
 	lines := foundation.lines_of_text(content)
 	if len(lines) == 0 || rt.str_trim_space(lines[0]) == "" {
-		return Font_License{}, foundation.join(file_name, ": line 1 must be the copyright")
+		return Font_License {}, foundation.join(file_name, ": line 1 must be the copyright")
 	}
 	font.copyright = rt.str_trim_space(lines[0])
 	if open := rt.str_last_index(font.copyright, " (http"); open > 0 && rt.str_has_suffix(font.copyright, ")") {
-		font.address = font.copyright[open + 2:len(font.copyright) - 1]
+		font.address   = font.copyright[open + 2:len(font.copyright) - 1]
 		font.copyright = font.copyright[:open]
 	}
 	FAMILY :: "carries the name \""
 	LICENSE :: "License of the source: "
+
 	for line in lines {
 		if start := rt.str_index(line, FAMILY); start >= 0 {
 			rest := line[start + len(FAMILY):]
@@ -574,11 +591,12 @@ font_license_parse :: proc(file_name, content: string) -> (font: Font_License, p
 			font.license = rt.str_trim_suffix(rt.str_trim_space(line[len(LICENSE):]), ".")
 		}
 	}
+
 	if font.family == "" {
-		return Font_License{}, foundation.join(file_name, ": no line with ", FAMILY, "<family>\"")
+		return Font_License {}, foundation.join(file_name, ": no line with ", FAMILY, "<family>\"")
 	}
 	if font.license == "" {
-		return Font_License{}, foundation.join(file_name, ": no line \"", LICENSE, "<words>.\"")
+		return Font_License {}, foundation.join(file_name, ": no line \"", LICENSE, "<words>.\"")
 	}
 	return font, ""
 }
@@ -593,6 +611,7 @@ Pointer_Manifest_Head :: struct {
 
 pointer_manifest_head_parse :: proc(file_name, content: string) -> (manifest: Pointer_Manifest_Head, problem: string) {
 	attribution := rt.arr_make(string)
+
 	for line in foundation.lines_of_text(content) {
 		switch {
 		case rt.str_has_prefix(line, "theme "):
@@ -603,9 +622,10 @@ pointer_manifest_head_parse :: proc(file_name, content: string) -> (manifest: Po
 			rt.arr_push(&attribution, rt.str_trim_space(line[len("attribution "):]))
 		}
 	}
+
 	manifest.attribution = rt.arr_slice(&attribution)
 	if manifest.theme == "" || manifest.license == "" {
-		return Pointer_Manifest_Head{}, foundation.join(file_name, ": a line \"theme <name>\" and a line \"license <identifier>\" are expected")
+		return Pointer_Manifest_Head {}, foundation.join(file_name, ": a line \"theme <name>\" and a line \"license <identifier>\" are expected")
 	}
 	return manifest, ""
 }

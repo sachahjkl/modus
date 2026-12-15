@@ -39,7 +39,7 @@ Measured_Role_Holder :: struct {
 
 // Closed set of refusal reasons for role-holder measurement.
 Role_Measurement_Refusal :: enum u8 {
-	None                 = 0,
+	None = 0,
 	Empty_Holders        = 1,
 	Too_Many_Holders     = 2,
 	Unknown_Role         = 3,
@@ -60,9 +60,11 @@ role_measurement_refusal_from_word :: proc "contextless" (word: u64) -> (refusal
 @(private = "package")
 is_zero_bytes :: proc "contextless" (bytes: []u8) -> bool {
 	acc: u8 = 0
+
 	for b in bytes {
 		acc |= b
 	}
+
 	return acc == 0
 }
 
@@ -74,9 +76,11 @@ constant_time_equal :: proc "contextless" (left, right: []u8) -> bool {
 		return false
 	}
 	diff: u8 = 0
-	for index in 0 ..< len(left) {
+
+	for index in 0..<len(left) {
 		diff |= left[index] ~ right[index]
 	}
+
 	return diff == 0
 }
 
@@ -90,8 +94,9 @@ module_name_check :: proc "contextless" (name: string) -> Role_Measurement_Refus
 	if len(name) > ROLE_HOLDER_NAME_LIMIT {
 		return .Module_Name_Too_Long
 	}
-	for index in 0 ..< len(name) {
-		b := name[index]
+
+	for index in 0..<len(name) {
+		b        := name[index]
 		is_lower := b >= 'a' && b <= 'z'
 		is_upper := b >= 'A' && b <= 'Z'
 		is_digit := b >= '0' && b <= '9'
@@ -100,6 +105,7 @@ module_name_check :: proc "contextless" (name: string) -> Role_Measurement_Refus
 			return .Bad_Module_Name_Byte
 		}
 	}
+
 	return .None
 }
 
@@ -116,7 +122,8 @@ measure_role_holders_checked :: proc "contextless" (holders: []Measured_Role_Hol
 	}
 
 	sorted: [ROLE_HOLDER_CAPACITY]Measured_Role_Holder
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		holder := holders[index]
 		if _, role_ok := role_contract.role_from_word(holder.role_word); !role_ok {
 			return {}, .Unknown_Role
@@ -134,11 +141,13 @@ measure_role_holders_checked :: proc "contextless" (holders: []Measured_Role_Hol
 	// Insertion sort ascending by role_word so digest is invariant to input order.
 	for i := 1; i < count; i += 1 {
 		key := sorted[i]
-		j := i - 1
+		j   := i - 1
+
 		for j >= 0 && sorted[j].role_word > key.role_word {
 			sorted[j + 1] = sorted[j]
 			j -= 1
 		}
+
 		sorted[j + 1] = key
 	}
 
@@ -152,7 +161,8 @@ measure_role_holders_checked :: proc "contextless" (holders: []Measured_Role_Hol
 	offset := 0
 	byte_order.write_u32_little_endian(buffer[:], offset, u32(count))
 	offset += 4
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		entry := sorted[index]
 		byte_order.write_u64_little_endian(buffer[:], offset, entry.role_word)
 		offset += 8

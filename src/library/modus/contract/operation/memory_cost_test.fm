@@ -16,7 +16,7 @@ the_list_pages_at_each_edge :: proc(t: ^testing.T) {
 		page_count: u64,
 		list_pages: u64,
 	}
-	edges := Edge .[
+	edges := Edge.[
 		{max(u64), (1 << 55) + (1 << 46)},
 		{max(u64) - (MEMORY_LIST_ENTRIES - 2), (1 << 55) + (1 << 46)},
 		{max(u64) - (MEMORY_LIST_ENTRIES - 1), (1 << 55) - 1 + (1 << 46)},
@@ -37,6 +37,7 @@ the_list_pages_at_each_edge :: proc(t: ^testing.T) {
 		{0, 0},
 		{1000, 3}, // The example of the comment.
 	]
+
 	for edge in edges {
 		testing.expect(t, memory_list_pages(edge.page_count) == edge.list_pages, "%v pages: %v list pages, not %v")
 	}
@@ -52,14 +53,16 @@ the_cost_of_an_object_never_wraps :: proc(t: ^testing.T) {
 	testing.expect_value(t, memory_cost(max(u64) - (MEMORY_LIST_ENTRIES - 2)), max(u64))
 	// Each count costs at least its pages and its list pages, and a larger
 	// count never costs less.
-	counts := u64.[0, 1, MEMORY_INLINE_PAGES, MEMORY_INLINE_PAGES + 1, MEMORY_LIST_ENTRIES, MEMORY_LIST_ENTRIES + 1, MEMORY_PAGE_LIMIT, MEMORY_PAGE_LIMIT + 1, 1 << 62, max(u64) - (1 << 56), max(u64) - (MEMORY_LIST_ENTRIES - 1), max(u64)]
+	counts   := u64.[0, 1, MEMORY_INLINE_PAGES, MEMORY_INLINE_PAGES + 1, MEMORY_LIST_ENTRIES, MEMORY_LIST_ENTRIES + 1, MEMORY_PAGE_LIMIT, MEMORY_PAGE_LIMIT + 1, 1 << 62, max(u64) - (1 << 56), max(u64) - (MEMORY_LIST_ENTRIES - 1), max(u64)]
 	previous := u64(0)
+
 	for page_count in counts {
 		cost := memory_cost(page_count)
 		testing.expect(t, cost >= page_count && cost >= memory_list_pages(page_count), "%v pages cost %v")
 		testing.expect(t, cost >= previous, "%v pages cost %v, less than a smaller count")
 		previous = cost
 	}
+
 	// The successful cases last: the exact costs of the frame list.
 	testing.expect_value(t, memory_cost(0), 0)
 	testing.expect_value(t, memory_cost(1), 1)

@@ -34,23 +34,22 @@ POWERBOX_BUTTON_PADDING :: 12 // On each side of the text of a button.
 POWERBOX_BUTTON_GAP :: 8 // Between two buttons, and between the act and its key in one button.
 
 Powerbox_Prompt_State :: struct {
-	open:            bool,
-	request_id:      u64,
-	kind:            powerbox.Request_Item_Kind,
-	process_name:    [POWERBOX_TEXT_LIMIT]u8,
-	process_len:     int,
-	resource_text:   [POWERBOX_TEXT_LIMIT]u8,
-	resource_len:    int,
+	open:         bool,
+	request_id:   u64,
+	kind:         powerbox.Request_Item_Kind,
+	process_name: [POWERBOX_TEXT_LIMIT]u8,
+	process_len:  int,
+	resource_text: [POWERBOX_TEXT_LIMIT]u8,
+	resource_len:  int,
 	// The place of the chosen store in the whole list of the principal,
 	// and the first row that shows: the list follows the chosen row. The
 	// names come from the powerbox by pages (powerbox_picker.odin).
-	picker_selected: int,
-	picker_first:    int,
+	picker_selected:    int,
+	picker_first:       int,
 	last_decision:      powerbox.Item_Decision,
 	shown_milliseconds: u64, // When the dialog showed: a grant counts only after the arm time of the principal.
 	capture_session_id: u64, // Non-zero when kind == .Screen_Capture.
 }
-
 
 powerbox_prompt: Powerbox_Prompt_State
 powerbox_next_id: u64 = 1
@@ -76,11 +75,11 @@ powerbox_prompt_open :: proc "contextless" (kind: powerbox.Request_Item_Kind, pr
 	id := powerbox_next_id
 	powerbox_next_id += 1
 	powerbox_prompt = {
-		open               = true,
-		request_id         = id,
-		kind               = kind,
-		process_len        = min(len(process_name), POWERBOX_TEXT_LIMIT),
-		resource_len       = min(len(resource_text), POWERBOX_TEXT_LIMIT),
+		open         = true,
+		request_id   = id,
+		kind         = kind,
+		process_len  = min(len(process_name), POWERBOX_TEXT_LIMIT),
+		resource_len = min(len(resource_text), POWERBOX_TEXT_LIMIT),
 		last_decision      = .None,
 		shown_milliseconds = system.time(),
 		capture_session_id = capture_session_id,
@@ -104,7 +103,7 @@ powerbox_prompt_decide :: proc "contextless" (allow: bool, now_ms: u64 = 0) -> b
 	// The arm time of the principal holds for this door as for the
 	// difference of a plan: a grant before it is no act, and the dialog takes
 	// the key. A refusal counts at once: it gives nothing.
-	now := now_ms != 0 ? now_ms : system.time()
+	now := now_ms != 0 ?now_ms: system.time()
 	if allow && !powerbox.consent_armed(powerbox_prompt.shown_milliseconds, now, display_choices_in_force.consent_arm_milliseconds) {
 		return true
 	}
@@ -127,7 +126,7 @@ powerbox_prompt_decide :: proc "contextless" (allow: bool, now_ms: u64 = 0) -> b
 		damage_bar()
 	}
 	powerbox_prompt.open = false
-	powerbox_prompt.last_decision = allow ? .Granted : .Refused
+	powerbox_prompt.last_decision = allow ? .Granted: .Refused
 	if allow {
 		window_grant_add(string(powerbox_prompt.process_name[:powerbox_prompt.process_len]), string(powerbox_prompt.resource_text[:powerbox_prompt.resource_len]), "")
 	}
@@ -144,7 +143,7 @@ powerbox_prompt_picked :: proc "contextless" (accepted: bool, store: string) {
 		return
 	}
 	powerbox_prompt.open = false
-	powerbox_prompt.last_decision = accepted ? .Granted : .Refused
+	powerbox_prompt.last_decision = accepted ? .Granted: .Refused
 	if accepted {
 		window_grant_add(string(powerbox_prompt.process_name[:powerbox_prompt.process_len]), string(powerbox_prompt.resource_text[:powerbox_prompt.resource_len]), store)
 	}
@@ -158,16 +157,16 @@ window_grant_add :: proc "contextless" (process_name, resource_text, chosen_stor
 	resource_bytes: [bar.WINDOW_GRANT_RESOURCE_BYTES + 1]u8 // One more byte: a name past the bound is refused, not cut.
 	resource := resource_text
 	if len(chosen_store) > 0 {
-		length := copy(resource_bytes[:], chosen_store)
-		length += copy(resource_bytes[length:], ", ")
-		length += copy(resource_bytes[length:], resource_text)
+		length  := copy(resource_bytes[:], chosen_store)
+		length  += copy(resource_bytes[length:], ", ")
+		length  += copy(resource_bytes[length:], resource_text)
 		resource = string(resource_bytes[:length])
 	}
 	grant_id := bar.window_grant_record(&window_grants, process_name, resource) or {
-		system.log_fact(.Warning, Window_Grant_Not_Listed{window = value_kinds.module_name_field(process_name)})
+		system.log_fact(.Warning, Window_Grant_Not_Listed {window = value_kinds.module_name_field(process_name)})
 		return
 	}
-	system.log_fact(.Info, Window_Grant_Recorded{grant = grant_id, resource = value_kinds.text_field(resource, GRANT_RESOURCE_FIELD_BYTES), window = value_kinds.module_name_field(process_name)})
+	system.log_fact(.Info, Window_Grant_Recorded {grant = grant_id, resource = value_kinds.text_field(resource, GRANT_RESOURCE_FIELD_BYTES), window = value_kinds.module_name_field(process_name)})
 	windows_menu_rows_build() // start_menu.odin
 }
 
@@ -178,7 +177,7 @@ window_grant_revoke :: proc "contextless" (grant_id: u64) -> bool {
 	revoked := bar.window_grant_revoke(&window_grants, grant_id) or {
 		return false
 	}
-	system.log_fact(.Info, Window_Grant_Revoked{grant = revoked.grant_id, resource = value_kinds.text_field(bar.window_grant_resource(&revoked), GRANT_RESOURCE_FIELD_BYTES), window = value_kinds.module_name_field(bar.window_grant_process(&revoked))})
+	system.log_fact(.Info, Window_Grant_Revoked {grant = revoked.grant_id, resource = value_kinds.text_field(bar.window_grant_resource(&revoked), GRANT_RESOURCE_FIELD_BYTES), window = value_kinds.module_name_field(bar.window_grant_process(&revoked))})
 	windows_menu_rows_build() // start_menu.odin
 	return true
 }
@@ -188,7 +187,7 @@ window_grant_revoke :: proc "contextless" (grant_id: u64) -> bool {
 // process of the same name must not find them in the menu.
 window_grants_window_closed :: proc "contextless" (process_name: string) {
 	if ended := bar.window_grants_end_of_process(&window_grants, process_name); ended > 0 {
-		system.log_fact(.Info, Window_Grants_Ended{grants = u64(ended), window = value_kinds.module_name_field(process_name)})
+		system.log_fact(.Info, Window_Grants_Ended {grants = u64(ended), window = value_kinds.module_name_field(process_name)})
 	}
 }
 
@@ -208,7 +207,7 @@ PLAN_DIFFERENCE_KEPT_PAGES :: 2048
 // margin after the exact pages of the push.
 @(private = "file")
 plan_difference_push :: proc "contextless" (bytes, alignment: u64) -> (address: rawptr, ok: bool) {
-	pages, fits := system.arena_push_commit_pages(&plan_difference_arena, bytes, alignment)
+	pages, fits     := system.arena_push_commit_pages(&plan_difference_arena, bytes, alignment)
 	amounts, status := system.budget_read()
 	if !fits || status != .Succeeded || amounts.pages < PLAN_DIFFERENCE_KEPT_PAGES || pages > amounts.pages - PLAN_DIFFERENCE_KEPT_PAGES {
 		return nil, false
@@ -245,7 +244,7 @@ Plan_Reading_Job :: struct {
 	memory:        system.Handle, // The object of the two sides, which this process holds with Read until the reading ends.
 	added_bytes:   int,
 	removed_bytes: int,
-	read:          bar.Plan_Difference_Read,
+	read: bar.Plan_Difference_Read,
 }
 
 plan_reading: Plan_Reading_Job
@@ -261,9 +260,9 @@ plan_difference_worker_start :: proc "contextless" () {
 
 @(private = "file")
 plan_reading_stage :: proc "contextless" () -> Plan_Reading_Stage {
-	word := intrinsics.atomic_load_explicit(&plan_reading.stage, .Acquire)
+	word      := intrinsics.atomic_load_explicit(&plan_reading.stage, .Acquire)
 	stage, ok := enum_word.member_of_word(Plan_Reading_Stage, u64(word))
-	return ok ? stage : .Idle
+	return ok ?stage: .Idle
 }
 
 @(private = "file")
@@ -275,7 +274,7 @@ plan_reading_stage_set :: proc "contextless" (stage: Plan_Reading_Stage) {
 @(private = "file")
 plan_reading_take :: proc "contextless" (_: rawptr, bytes, alignment: int) -> rawptr {
 	address, ok := plan_difference_push(u64(bytes), u64(alignment))
-	return ok ? address : nil
+	return ok ?address: nil
 }
 
 // plan_reading_copy copies the object of the job through the kernel
@@ -293,7 +292,7 @@ plan_reading_copy :: proc "contextless" (_: rawptr, into: []u8) -> bool {
 // copies the object into the arena of the difference and parses it there
 // (bar.plan_difference_read), and publishes the reading. Its work is in
 // proportion to the difference, so it never runs on the interface thread.
-plan_difference_worker :: proc "c" (_: rawptr) -> ! {
+plan_difference_worker :: proc "c" (_: rawptr) -> !{
 	for {
 		system.word_wait(&plan_reading.stage, u32(Plan_Reading_Stage.Idle))
 		if plan_reading_stage() != .Requested {
@@ -301,19 +300,19 @@ plan_difference_worker :: proc "c" (_: rawptr) -> ! {
 			system.word_wait(&plan_reading.stage, u32(Plan_Reading_Stage.Published))
 			continue
 		}
-		read := bar.Plan_Difference_Read{refusal = .Too_Many_Items, argument = 2}
+		read := bar.Plan_Difference_Read {refusal = .Too_Many_Items, argument = 2}
 		if plan_difference_arena.base == nil {
 			if amounts, budget_status := system.budget_read(); budget_status == .Succeeded {
 				if arena, arena_status := system.arena_create(system.arena_reservation_pages(amounts.pages)); arena_status == .Succeeded {
-					arena.exact_commits = true
+					arena.exact_commits   = true
 					plan_difference_arena = arena
 				}
 			}
 		}
 		if plan_difference_arena.base != nil {
 			system.arena_reset(&plan_difference_arena)
-			source := bar.Plan_Difference_Source{bytes = plan_reading.added_bytes + plan_reading.removed_bytes, copy = plan_reading_copy}
-			read = bar.plan_difference_read(source, plan_reading.added_bytes, plan_reading.removed_bytes, {take = plan_reading_take})
+			source := bar.Plan_Difference_Source {bytes = plan_reading.added_bytes + plan_reading.removed_bytes, copy = plan_reading_copy}
+			read    = bar.plan_difference_read(source, plan_reading.added_bytes, plan_reading.removed_bytes, {take = plan_reading_take})
 		}
 		plan_reading.read = read
 		plan_reading_stage_set(.Published)
@@ -328,7 +327,7 @@ plan_difference_worker :: proc "c" (_: rawptr) -> ! {
 // closes it, and the end of the reading too.
 plan_difference_show :: proc "contextless" (plan_name: string, memory: system.Handle, added_bytes, removed_bytes: i64) -> (serial: u64, refusal: bar.Plan_Difference_Refusal, argument: int) {
 	caller := system.service_caller()
-	kind := op.Object_Kind.None
+	kind   := op.Object_Kind.None
 	rights: system.Rights
 	through := false
 	if caller != nil && memory != 0 {
@@ -383,9 +382,9 @@ plan_difference_reading_step :: proc "contextless" () {
 		name := value_kinds.text_field(bar.plan_difference_name(&plan_difference_dialog), PLAN_NAME_FIELD_BYTES)
 		added, removed := u64(plan_difference_dialog.added_count), u64(plan_difference_dialog.removed_count)
 		if dialog_asker.nested_console {
-			system.log_fact(.Info, Nested_Console_Grants_Shown{added = added, removed = removed, lexicon = name})
+			system.log_fact(.Info, Nested_Console_Grants_Shown {added = added, removed = removed, lexicon = name})
 		} else {
-			system.log_fact(.Info, Plan_Difference_Shown{added = added, removed = removed, plan = name})
+			system.log_fact(.Info, Plan_Difference_Shown {added = added, removed = removed, plan = name})
 		}
 	}
 	damage_whole_screen()
@@ -405,12 +404,12 @@ plan_difference_reading_wait :: proc "contextless" (wait: ^system.Wait) {
 // caller says what the connection of the asker may do; a call from no
 // connection is no asker.
 act_dialog_show :: proc "contextless" (asker: ^system.Connection, caller: bar.Plan_Difference_Caller, act: string) -> (serial: u64, refusal: bar.Plan_Difference_Refusal, argument: int) {
-	asker_name := asker != nil ? system.name_of(asker.caller[:]) : ""
+	asker_name := asker != nil ?system.name_of(asker.caller[:]): ""
 	serial, refusal, argument = bar.plan_difference_act_ask(&plan_difference_dialog, caller, powerbox_prompt.open, asker_name, act, system.time())
 	if refusal != .None {
 		return
 	}
-	system.log_fact(.Info, Act_Shown{asker = value_kinds.text_field(asker_name, PLAN_NAME_FIELD_BYTES), act = value_kinds.text_field(act, PLAN_NAME_FIELD_BYTES)})
+	system.log_fact(.Info, Act_Shown {asker = value_kinds.text_field(asker_name, PLAN_NAME_FIELD_BYTES), act = value_kinds.text_field(act, PLAN_NAME_FIELD_BYTES)})
 	window_switcher_cancel() // window_switcher.odin: the dialog takes the keys.
 	pointer_lock_release(.Focus_Lost)
 	dialog_asker_bind(asker)
@@ -422,7 +421,7 @@ act_dialog_show :: proc "contextless" (asker: ^system.Connection, caller: bar.Pl
 // showed: the dialog closed with a refusal.
 act_dialog_cancelled :: proc "contextless" () {
 	dialog := &plan_difference_dialog
-	system.log_fact(.Info, Act_Cancelled{asker = value_kinds.text_field(bar.plan_difference_name(dialog), PLAN_NAME_FIELD_BYTES), act = value_kinds.text_field(bar.plan_difference_item_text(&dialog.added[0]), PLAN_NAME_FIELD_BYTES)})
+	system.log_fact(.Info, Act_Cancelled {asker = value_kinds.text_field(bar.plan_difference_name(dialog), PLAN_NAME_FIELD_BYTES), act = value_kinds.text_field(bar.plan_difference_item_text(&dialog.added[0]), PLAN_NAME_FIELD_BYTES)})
 	damage_whole_screen()
 }
 
@@ -491,12 +490,12 @@ plan_difference_asker_check :: proc "contextless" () {
 	case .Plan:
 		name := value_kinds.text_field(bar.plan_difference_name(&plan_difference_dialog), PLAN_NAME_FIELD_BYTES)
 		if dialog_asker.nested_console {
-			system.log_fact(.Warning, Nested_Console_Asker_Lost{lexicon = name})
+			system.log_fact(.Warning, Nested_Console_Asker_Lost {lexicon = name})
 		} else {
-			system.log_fact(.Warning, Plan_Difference_Asker_Lost{plan = name})
+			system.log_fact(.Warning, Plan_Difference_Asker_Lost {plan = name})
 		}
 	case .Act:
-		system.log_fact(.Warning, Act_Asker_Lost{asker = value_kinds.text_field(bar.plan_difference_name(&plan_difference_dialog), PLAN_NAME_FIELD_BYTES)})
+		system.log_fact(.Warning, Act_Asker_Lost {asker = value_kinds.text_field(bar.plan_difference_name(&plan_difference_dialog), PLAN_NAME_FIELD_BYTES)})
 	}
 	plan_difference_answer(bar.plan_difference_key(&plan_difference_dialog, .Escape, system.time()))
 }
@@ -505,8 +504,8 @@ plan_difference_asker_check :: proc "contextless" () {
 // last key or press made one, with the fact of the face of the dialog.
 plan_difference_answer :: proc "contextless" (decision: bar.Plan_Difference_Decision) {
 	dialog := &plan_difference_dialog
-	name := value_kinds.text_field(bar.plan_difference_name(dialog), PLAN_NAME_FIELD_BYTES)
-	act := value_kinds.text_field(dialog.added_count > 0 ? bar.plan_difference_item_text(&dialog.added[0]) : "", PLAN_NAME_FIELD_BYTES)
+	name   := value_kinds.text_field(bar.plan_difference_name(dialog), PLAN_NAME_FIELD_BYTES)
+	act    := value_kinds.text_field(dialog.added_count > 0 ?bar.plan_difference_item_text(&dialog.added[0]): "", PLAN_NAME_FIELD_BYTES)
 	switch decision {
 	case .Pending:
 		return
@@ -514,23 +513,23 @@ plan_difference_answer :: proc "contextless" (decision: bar.Plan_Difference_Deci
 		switch dialog.face {
 		case .Plan:
 			if dialog_asker.nested_console {
-				system.log_fact(.Info, Nested_Console_Grants_Allowed{lexicon = name})
+				system.log_fact(.Info, Nested_Console_Grants_Allowed {lexicon = name})
 			} else {
-				system.log_fact(.Info, Plan_Difference_Accepted{plan = name})
+				system.log_fact(.Info, Plan_Difference_Accepted {plan = name})
 			}
 		case .Act:
-			system.log_fact(.Info, Act_Allowed{asker = name, act = act})
+			system.log_fact(.Info, Act_Allowed {asker = name, act = act})
 		}
 	case .Refused:
 		switch dialog.face {
 		case .Plan:
 			if dialog_asker.nested_console {
-				system.log_fact(.Info, Nested_Console_Grants_Refused{lexicon = name})
+				system.log_fact(.Info, Nested_Console_Grants_Refused {lexicon = name})
 			} else {
-				system.log_fact(.Info, Plan_Difference_Refused{plan = name})
+				system.log_fact(.Info, Plan_Difference_Refused {plan = name})
 			}
 		case .Act:
-			system.log_fact(.Info, Act_Refused{asker = name, act = act})
+			system.log_fact(.Info, Act_Refused {asker = name, act = act})
 		}
 	}
 	damage_whole_screen()
@@ -598,7 +597,7 @@ powerbox_and_wide_grant_key :: proc "contextless" (code: u32, pressed: bool, mod
 		case:
 			.Other
 		}
-		focus := plan_difference_dialog.focus
+		focus      := plan_difference_dialog.focus
 		first_line := plan_difference_dialog.first_line
 		plan_difference_answer(bar.plan_difference_key(&plan_difference_dialog, key, system.time()))
 		if plan_difference_dialog.open && (plan_difference_dialog.focus != focus || plan_difference_dialog.first_line != first_line) {
@@ -639,8 +638,8 @@ powerbox_dialog_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		return
 	}
 	is_picker := powerbox_prompt.kind == .Store_Share
-	width := POWERBOX_DIALOG_WIDTH
-	height := is_picker ? POWERBOX_DIALOG_HEIGHT + POWERBOX_PICKER_ROOM : POWERBOX_DIALOG_HEIGHT
+	width     := POWERBOX_DIALOG_WIDTH
+	height    := is_picker ?POWERBOX_DIALOG_HEIGHT + POWERBOX_PICKER_ROOM: POWERBOX_DIALOG_HEIGHT
 	// In the middle of the desktop, and never on the bar at either edge.
 	x := max(0, (desktop_width - width) / 2)
 	y := max(desktop_work_top() + 16, min((desktop_height - height) / 2, desktop_work_bottom() - height - 16))
@@ -655,9 +654,9 @@ powerbox_dialog_records :: proc "contextless" (table: ^interface.Draw_Table) {
 
 	// The asker and what it asks for.
 	text_room := width - 2 * POWERBOX_MARGIN
-	body_y := y + 2 + POWERBOX_TITLE_HEIGHT + 1 + 12
-	proc_str := string(powerbox_prompt.process_name[:powerbox_prompt.process_len])
-	res_str := string(powerbox_prompt.resource_text[:powerbox_prompt.resource_len])
+	body_y    := y + 2 + POWERBOX_TITLE_HEIGHT + 1 + 12
+	proc_str  := string(powerbox_prompt.process_name[:powerbox_prompt.process_len])
+	res_str   := string(powerbox_prompt.resource_text[:powerbox_prompt.resource_len])
 	interface.draw_text(table, x + POWERBOX_MARGIN, body_y, interface.text_fit(table, interface.FONT_INTERFACE, proc_str, text_room), graphics.colors.text_strong, interface.FONT_INTERFACE)
 	interface.draw_text(table, x + POWERBOX_MARGIN, body_y + 22, interface.text_fit(table, interface.FONT_INTERFACE, res_str, text_room), graphics.colors.dim, interface.FONT_INTERFACE)
 
@@ -679,24 +678,26 @@ powerbox_dialog_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		case powerbox_picker_total() == 0:
 			interface.draw_text(table, list_x + 12, list_y + 5, "No store", graphics.colors.dim, interface.FONT_INTERFACE)
 		}
-		for i in powerbox_prompt.picker_first ..< visible_end {
+
+		for i in powerbox_prompt.picker_first..<visible_end {
 			name := powerbox_picker_name(i) or {
 				continue // Its page comes.
 			}
-			ry := list_y + 1 + (i - powerbox_prompt.picker_first) * POWERBOX_PICKER_LINE
+			ry  := list_y + 1 + (i - powerbox_prompt.picker_first) * POWERBOX_PICKER_LINE
 			sel := i == powerbox_prompt.picker_selected
 			if sel {
 				interface.draw_vertical_gradient(table, list_x + 1, ry, list_width - 2, POWERBOX_PICKER_LINE, graphics.colors.chosen, graphics.shade(graphics.colors.chosen, 86))
 				interface.draw_rectangle(table, list_x + 2, ry, list_width - 4, 1, graphics.shade(graphics.colors.chosen, 140))
 			}
-			interface.draw_text(table, list_x + 12, ry + 4, interface.text_fit(table, interface.FONT_INTERFACE, name, list_width - 24), sel ? graphics.COLOR_WHITE : graphics.colors.text, interface.FONT_INTERFACE)
+			interface.draw_text(table, list_x + 12, ry + 4, interface.text_fit(table, interface.FONT_INTERFACE, name, list_width - 24), sel ?graphics.COLOR_WHITE: graphics.colors.text, interface.FONT_INTERFACE)
 		}
+
 		interface.draw_text(table, x + POWERBOX_MARGIN, button_y + (POWERBOX_BUTTON_HEIGHT - graphics.CELL_HEIGHT) / 2, "Up/Down: choose", graphics.colors.dim, interface.FONT_INTERFACE)
 	}
 	// The two acts at the right, the refusal last: each button says its key.
 	right := x + width - POWERBOX_MARGIN
-	right = powerbox_button_records(table, right, button_y, "Refuse", "Esc", false)
-	_ = powerbox_button_records(table, right - POWERBOX_BUTTON_GAP, button_y, is_picker ? "Share" : "Allow", "Enter", true)
+	right  = powerbox_button_records(table, right, button_y, "Refuse", "Esc", false)
+	_      = powerbox_button_records(table, right - POWERBOX_BUTTON_GAP, button_y, is_picker ?"Share": "Allow", "Enter", true)
 }
 
 // trusted_card_records draws the frame of a dialog of the trusted display,
@@ -737,7 +738,7 @@ plan_difference_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	// service.export, and an item of a plan, whose value can be a text. A
 	// cell has one width, so the lines of an item are known before the
 	// draw (bar.plan_difference_item_line).
-	item_font := interface.Font{}
+	item_font := interface.Font {}
 	switch dialog.face {
 	case .Plan:
 		if dialog_asker.nested_console {
@@ -750,11 +751,11 @@ plan_difference_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	interface.draw_element_push(table, {x, y, width, height}, u32(interface.identity(element)), .Alert_Dialog, {name = element})
 	defer interface.draw_element_pop(table)
 	trusted_card_records(table, x, y, width, height, header)
-	text_x := x + bar.PLAN_DIFFERENCE_MARGIN
-	text_room := width - 2 * bar.PLAN_DIFFERENCE_MARGIN
-	line_y := y + 2 + bar.PLAN_DIFFERENCE_TITLE_HEIGHT + 1 + bar.PLAN_DIFFERENCE_MARGIN
+	text_x      := x + bar.PLAN_DIFFERENCE_MARGIN
+	text_room   := width - 2 * bar.PLAN_DIFFERENCE_MARGIN
+	line_y      := y + 2 + bar.PLAN_DIFFERENCE_TITLE_HEIGHT + 1 + bar.PLAN_DIFFERENCE_MARGIN
 	text_offset := (bar.PLAN_DIFFERENCE_LINE - graphics.CELL_HEIGHT) / 2
-	name_x := interface.draw_text(table, text_x, line_y + text_offset, name_label, graphics.colors.dim, interface.FONT_INTERFACE) + bar.PLAN_DIFFERENCE_GAP
+	name_x      := interface.draw_text(table, text_x, line_y + text_offset, name_label, graphics.colors.dim, interface.FONT_INTERFACE) + bar.PLAN_DIFFERENCE_GAP
 	interface.draw_text(table, name_x, line_y + text_offset, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, bar.plan_difference_name(dialog), x + width - bar.PLAN_DIFFERENCE_MARGIN - name_x), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
 	line_y += bar.PLAN_DIFFERENCE_LINE + bar.PLAN_DIFFERENCE_GAP
 	// The lines of the view only: the body scrolls over each change of the
@@ -763,15 +764,16 @@ plan_difference_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	if dialog.reading {
 		interface.draw_text(table, text_x, line_y + text_offset, "Reading the difference", graphics.colors.dim, interface.FONT_INTERFACE)
 	}
-	for index in dialog.first_line ..< dialog.first_line + visible {
+
+	for index in dialog.first_line..<dialog.first_line + visible {
 		line := bar.plan_difference_line(dialog, index) or {
 			break
 		}
-		color := line.added ? graphics.colors.process : graphics.colors.failed
+		color := line.added ?graphics.colors.process: graphics.colors.failed
 		if line.heading {
-			interface.draw_text(table, text_x, line_y + text_offset, line.added ? add_heading : "removes", graphics.colors.dim, interface.FONT_CAPTION)
+			interface.draw_text(table, text_x, line_y + text_offset, line.added ?add_heading: "removes", graphics.colors.dim, interface.FONT_CAPTION)
 		} else {
-			item_x := interface.draw_text(table, text_x + 8, line_y + text_offset, line.added ? "+" : "-", color, interface.FONT_INTERFACE_BOLD) + bar.PLAN_DIFFERENCE_GAP
+			item_x := interface.draw_text(table, text_x + 8, line_y + text_offset, line.added ?"+": "-", color, interface.FONT_INTERFACE_BOLD) + bar.PLAN_DIFFERENCE_GAP
 			// text_fit cuts nothing here: a line of an item fits its room; it
 			// stays as the guard of the box of the dialog.
 			#assert(bar.PLAN_DIFFERENCE_LINE_CHARACTERS * graphics.CELL_WIDTH <= bar.PLAN_DIFFERENCE_WIDTH - 2 * bar.PLAN_DIFFERENCE_MARGIN - 24)
@@ -780,11 +782,12 @@ plan_difference_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		}
 		line_y += bar.PLAN_DIFFERENCE_LINE
 	}
+
 	accept_x, button_y, button_width, button_height := bar.plan_difference_button_place(x, y, width, height, .Accept)
 	refuse_x, _, _, _ := bar.plan_difference_button_place(x, y, width, height, .Refuse)
 	// Until the view showed the last line, the hint says how to reach it:
 	// the accept counts only after.
-	hint := dialog.seen_through ? "Tab: move" : "Down: read all"
+	hint := dialog.seen_through ?"Tab: move": "Down: read all"
 	interface.draw_text(table, text_x, button_y + (button_height - graphics.CELL_HEIGHT) / 2, hint, graphics.colors.dim, interface.FONT_INTERFACE)
 	trusted_button_records(table, accept_x, button_y, button_width, button_height, accept, "Enter", true, dialog.focus == .Accept)
 	trusted_button_records(table, refuse_x, button_y, button_width, button_height, "Refuse", "Esc", false, dialog.focus == .Refuse)
@@ -806,8 +809,8 @@ trusted_button_records :: proc "contextless" (table: ^interface.Draw_Table, x, y
 		interface.draw_rectangle(table, x + 1, y + 1, width - 2, 1, graphics.shade(graphics.colors.track, 130))
 	}
 	text_y := y + (height - graphics.CELL_HEIGHT) / 2
-	interface.draw_text(table, x + POWERBOX_BUTTON_PADDING, text_y, act, grants ? graphics.COLOR_WHITE : graphics.colors.text_strong, interface.FONT_INTERFACE)
-	interface.draw_text_right(table, x + width - POWERBOX_BUTTON_PADDING, text_y, key, grants ? graphics.COLOR_WHITE : graphics.colors.text, interface.FONT_INTERFACE)
+	interface.draw_text(table, x + POWERBOX_BUTTON_PADDING, text_y, act, grants ?graphics.COLOR_WHITE: graphics.colors.text_strong, interface.FONT_INTERFACE)
+	interface.draw_text_right(table, x + width - POWERBOX_BUTTON_PADDING, text_y, key, grants ?graphics.COLOR_WHITE: graphics.colors.text, interface.FONT_INTERFACE)
 	if focused {
 		interface.draw_focus_ring(table, {x, y, width, height})
 	}
@@ -820,8 +823,8 @@ trusted_button_records :: proc "contextless" (table: ^interface.Draw_Table, x, y
 powerbox_button_records :: proc "contextless" (table: ^interface.Draw_Table, right, y: int, act, key: string, grants: bool) -> int {
 	act_width := interface.text_measured_width(table, interface.FONT_INTERFACE, act)
 	key_width := interface.text_measured_width(table, interface.FONT_INTERFACE, key)
-	width := act_width + POWERBOX_BUTTON_GAP + key_width + 2 * POWERBOX_BUTTON_PADDING
-	left := right - width
+	width     := act_width + POWERBOX_BUTTON_GAP + key_width + 2 * POWERBOX_BUTTON_PADDING
+	left      := right - width
 	if grants {
 		interface.draw_vertical_gradient(table, left, y, width, POWERBOX_BUTTON_HEIGHT, graphics.colors.chosen, graphics.shade(graphics.colors.chosen, 86))
 		interface.draw_outline(table, left, y, width, POWERBOX_BUTTON_HEIGHT, 1, graphics.shade(graphics.colors.chosen, 70))
@@ -834,9 +837,9 @@ powerbox_button_records :: proc "contextless" (table: ^interface.Draw_Table, rig
 	text_y := y + (POWERBOX_BUTTON_HEIGHT - graphics.CELL_HEIGHT) / 2
 	// The act: white on the chosen blue; on the track, the strong text, so
 	// the refusal reads on the light track too.
-	key_x := interface.draw_text(table, left + POWERBOX_BUTTON_PADDING, text_y, act, grants ? graphics.COLOR_WHITE : graphics.colors.text_strong, interface.FONT_INTERFACE) + POWERBOX_BUTTON_GAP
+	key_x := interface.draw_text(table, left + POWERBOX_BUTTON_PADDING, text_y, act, grants ?graphics.COLOR_WHITE: graphics.colors.text_strong, interface.FONT_INTERFACE) + POWERBOX_BUTTON_GAP
 	// The key in the text color on the track: the dim color has the
 	// contrast of a large text only there.
-	interface.draw_text(table, key_x, text_y, key, grants ? graphics.COLOR_WHITE : graphics.colors.text, interface.FONT_INTERFACE)
+	interface.draw_text(table, key_x, text_y, key, grants ?graphics.COLOR_WHITE: graphics.colors.text, interface.FONT_INTERFACE)
 	return left
 }

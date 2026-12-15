@@ -68,9 +68,11 @@ counts_bind :: proc "contextless" (counts: ^Counts, source: ^Source, root: Point
 		return false
 	}
 	counts^ = {source = source, root = root, levels = format.count_tree_levels(disk_blocks), disk_blocks = disk_blocks, frames = frames, slots = slots}
+
 	for &frame in frames {
 		frame.state = .Free
 	}
+
 	intrinsics.mem_zero(raw_data(slots), len(slots) * size_of(i32))
 	return true
 }
@@ -83,14 +85,14 @@ counts_rebind_cache :: proc "contextless" (counts: ^Counts, frames: []Frame, slo
 		return false
 	}
 	counts.frames = frames
-	counts.slots = slots
+	counts.slots  = slots
 	cache_clear(counts)
 	return true
 }
 
 // counts_failure_clear forgets the failures of the reads before it.
 counts_failure_clear :: proc "contextless" (counts: ^Counts) {
-	counts.failure = .Good
+	counts.failure      = .Good
 	counts.failed_block = 0
 }
 
@@ -98,9 +100,10 @@ counts_failure_clear :: proc "contextless" (counts: ^Counts) {
 // Call this after memory_pin reports discarded pages on a Reclaimable cache.
 cache_clear :: proc "contextless" (counts: ^Counts) {
 	for &frame in counts.frames {
-		frame.state = .Free
+		frame.state      = .Free
 		frame.referenced = false
 	}
+
 	if len(counts.slots) > 0 {
 		intrinsics.mem_zero(raw_data(counts.slots), len(counts.slots) * size_of(i32))
 	}
@@ -110,7 +113,7 @@ cache_clear :: proc "contextless" (counts: ^Counts) {
 @(private)
 counts_fail :: proc "contextless" (counts: ^Counts, outcome: Read, block: u64) {
 	if counts.failure == .Good {
-		counts.failure = outcome
+		counts.failure      = outcome
 		counts.failed_block = block
 	}
 }
@@ -132,8 +135,9 @@ slot_home :: proc "contextless" (slots: []i32, level: int, first: u64) -> int {
 @(private)
 frame_find :: proc "contextless" (frames: []Frame, slots: []i32, level: int, first: u64) -> (frame: ^Frame, slot: int) {
 	mask := len(slots) - 1
-	at := slot_home(slots, level, first)
-	for _ in 0 ..< len(slots) {
+	at   := slot_home(slots, level, first)
+
+	for _ in 0..<len(slots) {
 		held := slots[at]
 		if held == 0 {
 			return nil, at
@@ -144,6 +148,7 @@ frame_find :: proc "contextless" (frames: []Frame, slots: []i32, level: int, fir
 		}
 		at = (at + 1) & mask
 	}
+
 	return nil, -1
 }
 
@@ -151,22 +156,23 @@ frame_find :: proc "contextless" (frames: []Frame, slots: []i32, level: int, fir
 // whose home is not after the hole moves into it.
 @(private)
 slot_remove :: proc "contextless" (frames: []Frame, slots: []i32, hole_slot: int) {
-	mask := len(slots) - 1
-	hole := hole_slot
+	mask       := len(slots) - 1
+	hole       := hole_slot
 	slots[hole] = 0
-	next := hole
+	next       := hole
+
 	for {
-		next = (next + 1) & mask
+		next  = (next + 1) & mask
 		held := slots[next]
 		if held == 0 {
 			return
 		}
 		moved := &frames[held - 1]
-		home := slot_home(slots, moved.level, moved.first)
+		home  := slot_home(slots, moved.level, moved.first)
 		if (hole - home) & mask < (next - home) & mask {
 			slots[hole] = held
 			slots[next] = 0
-			hole = next
+			hole        = next
 		}
 	}
 }
@@ -174,11 +180,13 @@ slot_remove :: proc "contextless" (frames: []Frame, slots: []i32, hole_slot: int
 @(private)
 slot_insert :: proc "contextless" (frames: []Frame, slots: []i32, index: int) {
 	frame := &frames[index]
-	mask := len(slots) - 1
-	at := slot_home(slots, frame.level, frame.first)
+	mask  := len(slots) - 1
+	at    := slot_home(slots, frame.level, frame.first)
+
 	for slots[at] != 0 {
 		at = (at + 1) & mask
 	}
+
 	slots[at] = i32(index + 1)
 }
 
@@ -186,10 +194,10 @@ slot_insert :: proc "contextless" (frames: []Frame, slots: []i32, index: int) {
 // clean frame that the hand finds first with no use since its last pass.
 @(private)
 frame_evict :: proc "contextless" (counts: ^Counts) -> int {
-	for _ in 0 ..< 2 * len(counts.frames) + 1 {
-		index := counts.hand
+	for _ in 0..<2 * len(counts.frames) + 1 {
+		index      := counts.hand
 		counts.hand = (counts.hand + 1) % len(counts.frames)
-		frame := &counts.frames[index]
+		frame      := &counts.frames[index]
 		if frame.state == .Free {
 			return index
 		}
@@ -204,6 +212,7 @@ frame_evict :: proc "contextless" (counts: ^Counts) -> int {
 		frame.state = .Free
 		return index
 	}
+
 	return -1
 }
 
@@ -242,8 +251,8 @@ page_get :: proc "contextless" (counts: ^Counts, level: int, first: u64) -> (fra
 			return nil, parent_outcome
 		}
 		directory := (^format.Count_Directory)(&parent.bytes)
-		place := (first - directory.first) / format.count_span(level)
-		child := directory.children[place]
+		place     := (first - directory.first) / format.count_span(level)
+		child     := directory.children[place]
 		if child.block == 0 {
 			return nil, .Good
 		}
@@ -268,7 +277,7 @@ page_get :: proc "contextless" (counts: ^Counts, level: int, first: u64) -> (fra
 		return nil, .Wrong
 	}
 	frame.level, frame.first, frame.block = level, first, pointer.block
-	frame.state = .Clean
+	frame.state      = .Clean
 	frame.referenced = true
 	slot_insert(counts.frames, counts.slots, index)
 	return frame, .Good
@@ -287,7 +296,8 @@ free_blocks :: proc "contextless" (counts: ^Counts) -> (free: u64, outcome: Read
 		return format.count_free_blocks(counts.levels, 0, counts.disk_blocks), .Good
 	}
 	directory := (^format.Count_Directory)(&top.bytes)
-	span := format.count_span(counts.levels - 1)
+	span      := format.count_span(counts.levels - 1)
+
 	for child, place in directory.children {
 		if child.block == 0 {
 			free += format.count_free_blocks(counts.levels - 1, u64(place) * span, counts.disk_blocks)
@@ -295,6 +305,7 @@ free_blocks :: proc "contextless" (counts: ^Counts) -> (free: u64, outcome: Read
 			free += child.free
 		}
 	}
+
 	return free, .Good
 }
 
@@ -309,7 +320,7 @@ count_get :: proc "contextless" (counts: ^Counts, number: u64) -> (count: u32, o
 	if leaf == nil {
 		return 0, 0, outcome
 	}
-	page := (^format.Count_Page)(&leaf.bytes)
+	page  := (^format.Count_Page)(&leaf.bytes)
 	place := number - page.first
 	return page.counts[place], page.owners[place], .Good
 }
@@ -323,22 +334,25 @@ Taken :: #type proc "contextless" (data: rawptr, number: u64) -> bool
 // A directory child with no free block is passed whole.
 free_search :: proc "contextless" (counts: ^Counts, from: u64, taken: Taken, data: rawptr) -> u64 {
 	start := clamp(from, 2, max(counts.disk_blocks, 2))
-	for pass in 0 ..< 2 {
-		number := pass == 0 ? start : 2
-		end := pass == 0 ? counts.disk_blocks : start
+
+	for pass in 0..<2 {
+		number := pass == 0 ?start: 2
+		end    := pass == 0 ?counts.disk_blocks: start
+
 		for number < end {
 			skip := free_skip(counts, number)
 			if skip > number {
 				number = skip
 				continue
 			}
-			leaf_first := page_first(0, number)
-			leaf_end := min(leaf_first + format.COUNTS_OF_A_PAGE, end)
+			leaf_first    := page_first(0, number)
+			leaf_end      := min(leaf_first + format.COUNTS_OF_A_PAGE, end)
 			leaf, outcome := page_get(counts, 0, leaf_first)
 			if outcome != .Good {
 				return 0
 			}
-			for ; number < leaf_end; number += 1 {
+
+			for; number < leaf_end; number += 1 {
 				free := leaf == nil || (^format.Count_Page)(&leaf.bytes).counts[number % format.COUNTS_OF_A_PAGE] == 0
 				if free && (taken == nil || !taken(data, number)) {
 					return number
@@ -346,6 +360,7 @@ free_search :: proc "contextless" (counts: ^Counts, from: u64, taken: Taken, dat
 			}
 		}
 	}
+
 	return 0
 }
 
@@ -359,12 +374,13 @@ free_skip :: proc "contextless" (counts: ^Counts, number: u64) -> u64 {
 		if outcome != .Good || directory == nil {
 			return number
 		}
-		page := (^format.Count_Directory)(&directory.bytes)
+		page  := (^format.Count_Directory)(&directory.bytes)
 		place := (number - page.first) / format.count_span(level - 1)
 		child := page.children[place]
 		if child.free == 0 && (child.block != 0 || format.count_free_blocks(level - 1, page.first + place * format.count_span(level - 1), counts.disk_blocks) == 0) {
 			return page.first + (place + 1) * format.count_span(level - 1)
 		}
 	}
+
 	return number
 }

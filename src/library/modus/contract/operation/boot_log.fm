@@ -25,19 +25,19 @@ Boot_Log_Status :: enum u8 {
 
 @(rodata)
 BOOT_LOG_SECTION_NAMES := [Boot_Log_Section]string {
-	.Header    = "header",
-	.Hardware  = "hardware",
+	.Header = "header",
+	.Hardware = "hardware",
 	.Isolation = "isolation",
-	.Services  = "services",
-	.Notice    = "notice",
+	.Services = "services",
+	.Notice = "notice",
 }
 
 @(rodata)
 BOOT_LOG_STATUS_NAMES := [Boot_Log_Status]string {
-	.Ok   = "ok",
-	.Off  = "off",
+	.Ok = "ok",
+	.Off = "off",
 	.Warn = "warn",
-	.Err  = "err",
+	.Err = "err",
 }
 
 // One structured boot log entry: 128 bytes, naturally aligned, zero padding.
@@ -48,8 +48,8 @@ Boot_Log_Entry :: struct {
 	key_len:      u8,
 	value_len:    u8,
 	reserved:     u32,
-	key:          [BOOT_LOG_KEY_CAPACITY]u8,
-	value:        [BOOT_LOG_VALUE_CAPACITY]u8,
+	key:   [BOOT_LOG_KEY_CAPACITY]u8,
+	value: [BOOT_LOG_VALUE_CAPACITY]u8,
 }
 
 // Structured kernel boot log snapshot returned by Inspect(Inspect_Kind.Boot_Log).
@@ -112,12 +112,12 @@ boot_log_report_append :: proc "contextless" (
 	entry := &report.entries[report.count]
 	entry^ = {}
 	entry.timestamp_us = timestamp_us
-	entry.section = u8(section)
-	entry.status = u8(status)
-	key_taken := copy(entry.key[:], transmute([]u8)key)
-	value_taken := copy(entry.value[:], transmute([]u8)value)
-	entry.key_len = u8(key_taken)
-	entry.value_len = u8(value_taken)
-	report.count += 1
+	entry.section      = u8(section)
+	entry.status       = u8(status)
+	key_taken         := copy(entry.key[:], transmute([]u8) key)
+	value_taken       := copy(entry.value[:], transmute([]u8) value)
+	entry.key_len      = u8(key_taken)
+	entry.value_len    = u8(value_taken)
+	report.count      += 1
 	return true
 }

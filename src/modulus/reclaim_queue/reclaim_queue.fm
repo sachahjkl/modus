@@ -40,7 +40,7 @@ remove :: proc "contextless" (q: ^Queue, links: []Link, index: u32) {
 	} else {
 		q.tail = link.prev
 	}
-	link^ = {}
+	link^    = {}
 	q.count -= 1
 }
 
@@ -56,16 +56,16 @@ push_tail :: proc "contextless" (q: ^Queue, links: []Link, index: u32) {
 		}
 		remove(q, links, index)
 	}
-	link := &links[index]
-	link.prev = q.tail
-	link.next = 0
+	link       := &links[index]
+	link.prev   = q.tail
+	link.next   = 0
 	link.queued = true
 	if q.tail != 0 {
 		links[q.tail].next = index
 	} else {
 		q.head = index
 	}
-	q.tail = index
+	q.tail   = index
 	q.count += 1
 }
 
@@ -89,11 +89,13 @@ check_invariants :: proc "contextless" (q: ^Queue, links: []Link) -> bool {
 		if q.head != 0 || q.tail != 0 {
 			return false
 		}
+
 		for link in links {
 			if link.queued || link.prev != 0 || link.next != 0 {
 				return false
 			}
 		}
+
 		return true
 	}
 	if q.head == 0 || q.tail == 0 || int(q.head) >= len(links) || int(q.tail) >= len(links) {
@@ -105,6 +107,7 @@ check_invariants :: proc "contextless" (q: ^Queue, links: []Link) -> bool {
 	seen: u32
 	prev: u32
 	at := q.head
+
 	for at != 0 {
 		if int(at) >= len(links) || seen >= u32(len(links)) {
 			return false
@@ -114,13 +117,15 @@ check_invariants :: proc "contextless" (q: ^Queue, links: []Link) -> bool {
 			return false
 		}
 		seen += 1
-		prev = at
-		at = link.next
+		prev  = at
+		at    = link.next
 	}
+
 	if seen != q.count || prev != q.tail {
 		return false
 	}
 	queued_total: u32
+
 	for link in links {
 		if link.queued {
 			queued_total += 1
@@ -128,5 +133,6 @@ check_invariants :: proc "contextless" (q: ^Queue, links: []Link) -> bool {
 			return false
 		}
 	}
+
 	return queued_total == q.count
 }

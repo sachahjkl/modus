@@ -26,10 +26,12 @@ steps_until_closed :: proc(endpoints: ^Test_Endpoints, clock_limit: u64) -> u64 
 	// A step handles the time that it starts at, then moves the clock: the
 	// time of the end is the time of the step that closed the server.
 	closed_at := endpoints.now
+
 	for endpoints.now < end && endpoints.server.state != .Closed {
 		closed_at = endpoints.now
 		endpoints_step(endpoints)
 	}
+
 	return closed_at
 }
 
@@ -43,11 +45,13 @@ steps_until_closed :: proc(endpoints: ^Test_Endpoints, clock_limit: u64) -> u64 
 @(private = "file")
 expected_probe_datagrams :: proc(base: u64, sent_at: u64, bound: u64, delay_of_each_send: u64) -> int {
 	timeouts := 0
-	at := sent_at + base + delay_of_each_send
+	at       := sent_at + base + delay_of_each_send
+
 	for at < bound {
 		timeouts += 1
-		at += (base << uint(timeouts)) + delay_of_each_send
+		at       += (base << uint(timeouts)) + delay_of_each_send
 	}
+
 	return timeouts * PROBE_PACKETS
 }
 
@@ -63,23 +67,26 @@ a_silent_peer_ends_the_connection_at_the_idle_timeout_whatever_the_probes :: pro
 	endpoints := endpoints_make()
 	defer _rt.heap_free(endpoints)
 	testing.expect(t, endpoints_connect(endpoints))
-	client, server := &endpoints.client, &endpoints.server
+	client, server     := &endpoints.client, &endpoints.server
 	identifier, opened := stream_open(client)
 	if !testing.expect(t, opened) {
 		return
 	}
 	data: [100]u8
 	testing.expect_value(t, stream_write(client, identifier, data[:], false), 100)
-	for _ in 0 ..< 2000 {
+
+	for _ in 0..<2000 {
 		if stream := stream_of(server, identifier); stream != nil && stream.highest_received == 100 {
 			break
 		}
 		endpoints_step(endpoints)
 	}
+
 	// Each acknowledgement of the client before the cut.
-	for _ in 0 ..< 200 {
+	for _ in 0..<200 {
 		endpoints_step(endpoints)
 	}
+
 	endpoints.channel.cut = true
 	sent_before := endpoints.channel.sent_to_client
 	// The server writes back: a packet that the client never acknowledges.
@@ -90,8 +97,8 @@ a_silent_peer_ends_the_connection_at_the_idle_timeout_whatever_the_probes :: pro
 		return
 	}
 	sent_at := space.last_ack_eliciting_sent_time
-	bound := idle_bound(server)
-	base := probe_timeout_base(server, .Application)
+	bound   := idle_bound(server)
+	base    := probe_timeout_base(server, .Application)
 	testing.expect_value(t, server.last_activity, sent_at)
 	ended_at := steps_until_closed(endpoints, 3600_000_000)
 	testing.expect(t, server.state == .Closed && server.closed_by_idle_timeout, "server did not close by idle timeout")
@@ -100,7 +107,7 @@ a_silent_peer_ends_the_connection_at_the_idle_timeout_whatever_the_probes :: pro
 	// The datagram of the data, then the probes.
 	probes := endpoints.channel.sent_to_client - sent_before - 1
 	fewest := expected_probe_datagrams(base, sent_at, bound, 1000)
-	most := expected_probe_datagrams(base, sent_at, bound, 0)
+	most   := expected_probe_datagrams(base, sent_at, bound, 0)
 	testing.expect(t, probes >= fewest && probes <= most, "probe datagram count out of expected bounds")
 }
 
@@ -113,18 +120,20 @@ a_silent_peer_with_nothing_in_flight_ends_at_the_idle_timeout :: proc(t: ^testin
 	testing.expect(t, endpoints_connect(endpoints))
 	_, server_read := echo_run(t, endpoints, 5000, 10_000_000)
 	testing.expect_value(t, server_read, 5000)
-	for _ in 0 ..< 2000 {
+
+	for _ in 0..<2000 {
 		endpoints_step(endpoints)
 	}
+
 	server := &endpoints.server
 	if !testing.expect_value(t, server.spaces[.Application].ack_eliciting_in_flight, 0) {
 		return
 	}
 	endpoints.channel.cut = true
-	sent_before := endpoints.channel.sent_to_client
+	sent_before   := endpoints.channel.sent_to_client
 	last_activity := server.last_activity
-	bound := idle_bound(server)
-	ended_at := steps_until_closed(endpoints, 3600_000_000)
+	bound         := idle_bound(server)
+	ended_at      := steps_until_closed(endpoints, 3600_000_000)
 	testing.expect(t, server.state == .Closed && server.closed_by_idle_timeout)
 	testing.expect(t, ended_at >= last_activity + server.idle_timeout && ended_at <= bound, "server did not close within idle bound")
 	testing.expect_value(t, endpoints.channel.sent_to_client, sent_before)
@@ -139,28 +148,32 @@ a_packet_before_the_idle_timeout_moves_the_deadline :: proc(t: ^testing.T) {
 	endpoints := endpoints_make()
 	defer _rt.heap_free(endpoints)
 	testing.expect(t, endpoints_connect(endpoints))
-	for _ in 0 ..< 2000 {
+
+	for _ in 0..<2000 {
 		endpoints_step(endpoints)
 	}
+
 	server := &endpoints.server
 	if !testing.expect_value(t, server.spaces[.Application].ack_eliciting_in_flight, 0) {
 		return
 	}
 	endpoints.channel.cut = true
 	first_bound := idle_bound(server)
-	ping_at := server.last_activity + 29_000_000
+	ping_at     := server.last_activity + 29_000_000
+
 	for endpoints.now < ping_at {
 		endpoints_step(endpoints)
 	}
+
 	testing.expect(t, server.state == .Connected)
-	keys := endpoints.client.spaces[.Application].send_keys
+	keys   := endpoints.client.spaces[.Application].send_keys
 	number := endpoints.client.spaces[.Application].next_packet_number + 100
-	sealed, processed := authentic_packet_receive(endpoints, server, &keys, number, []u8{FRAME_PING}, endpoints.now)
+	sealed, processed := authentic_packet_receive(endpoints, server, &keys, number, []u8 {FRAME_PING}, endpoints.now)
 	_rt.heap_free(raw_data(sealed))
 	testing.expect(t, processed)
 	testing.expect_value(t, server.last_activity, endpoints.now)
 	second_bound := idle_bound(server)
-	ended_at := steps_until_closed(endpoints, 3600_000_000)
+	ended_at     := steps_until_closed(endpoints, 3600_000_000)
 	testing.expect(t, server.state == .Closed && server.closed_by_idle_timeout)
 	testing.expect(t, ended_at > first_bound && ended_at <= second_bound, "idle deadline did not move to second bound")
 }
@@ -194,20 +207,23 @@ the_closing_state_lasts_three_base_probe_timeouts :: proc(t: ^testing.T) {
 datagrams_during_a_silence_do_not_move_the_idle_bound :: proc(t: ^testing.T) {
 	endpoints := connected_endpoints()
 	defer _rt.heap_free(endpoints)
-	for _ in 0 ..< 2000 {
+
+	for _ in 0..<2000 {
 		endpoints_step(endpoints)
 	}
+
 	server := &endpoints.server
 	if !testing.expect_value(t, server.spaces[.Application].ack_eliciting_in_flight, 0) {
 		return
 	}
 	endpoints.channel.cut = true
-	keys := endpoints.client.spaces[.Application].send_keys
+	keys   := endpoints.client.spaces[.Application].send_keys
 	number := endpoints.client.spaces[.Application].next_packet_number + 10
 	UNIT :: 100
 	recorded: []u8
 	defer if len(recorded) > 0 { _rt.heap_free(raw_data(recorded)) }
-	for island in 0 ..< RANGE_SET_LIMIT {
+
+	for island in 0..<RANGE_SET_LIMIT {
 		frame := stream_frame_of_the_pattern((2 * island + 1) * UNIT, UNIT)
 		sealed, processed := authentic_packet_receive(endpoints, server, &keys, number, frame, endpoints.now)
 		_rt.heap_free(raw_data(frame))
@@ -219,8 +235,9 @@ datagrams_during_a_silence_do_not_move_the_idle_bound :: proc(t: ^testing.T) {
 		}
 		number += 1
 	}
+
 	reference := server.last_activity
-	bound := idle_bound(server)
+	bound     := idle_bound(server)
 	testing.expect_value(t, reference, endpoints.now)
 	advance :: proc(endpoints: ^Test_Endpoints, until: u64) {
 		for endpoints.now < until {
@@ -234,9 +251,11 @@ datagrams_during_a_silence_do_not_move_the_idle_bound :: proc(t: ^testing.T) {
 	forged: [64]u8
 	forged[0] = FIXED_BIT | u8(PACKET_NUMBER_SIZE - 1)
 	copy(forged[1:], server.local_connection_id[:])
-	for index in 1 + CONNECTION_ID_SIZE ..< len(forged) {
+
+	for index in 1 + CONNECTION_ID_SIZE..<len(forged) {
 		forged[index] = u8(index * 37)
 	}
+
 	testing.expect(t, !connection_datagram_receive(server, forged[:], endpoints.now, &error))
 	testing.expect_value(t, server.last_activity, reference)
 	// 15 s in: a replay of the first island, which the server recorded.
@@ -245,7 +264,7 @@ datagrams_during_a_silence_do_not_move_the_idle_bound :: proc(t: ^testing.T) {
 	testing.expect_value(t, server.last_activity, reference)
 	// 20 s in: an authentic island past the 32nd: processed, not recorded.
 	advance(endpoints, reference + 20_000_000)
-	no_place_frame := stream_frame_of_the_pattern((2 * RANGE_SET_LIMIT + 1) * UNIT, UNIT)
+	no_place_frame      := stream_frame_of_the_pattern((2 * RANGE_SET_LIMIT + 1) * UNIT, UNIT)
 	no_place, processed := authentic_packet_receive(endpoints, server, &keys, number, no_place_frame, endpoints.now)
 	_rt.heap_free(raw_data(no_place_frame))
 	defer _rt.heap_free(raw_data(no_place))
@@ -282,7 +301,7 @@ a_server_with_no_idle_timeout_is_refused :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(streams))
 	server := (^Server)(_rt.heap_alloc(size_of(Server)))
 	defer _rt.heap_free(server)
-	configuration := Connection_Configuration{idle_timeout_milliseconds = 0}
+	configuration    := Connection_Configuration {idle_timeout_milliseconds = 0}
 	configuration.tls = {role = .Server, least_seed_strength = .Processor}
 	error: errors.Error_Record
 	testing.expect(t, !server_init(server, connections, records, streams, &configuration, &cryptography, &generator, SERVER_LIMITS_DEFAULT, &error))
@@ -310,8 +329,9 @@ an_idle_timeout_over_the_largest_integer_is_refused :: proc(t: ^testing.T) {
 	defer _rt.heap_free(server)
 	connection := (^Connection)(_rt.heap_alloc(size_of(Connection)))
 	defer _rt.heap_free(connection)
-	for timeout in ([]u64{VARIABLE_LENGTH_INTEGER_LARGEST + 1, max(u64)}) {
-		configuration := Connection_Configuration{idle_timeout_milliseconds = timeout}
+
+	for timeout in ([]u64 { VARIABLE_LENGTH_INTEGER_LARGEST + 1, max(u64) }) {
+		configuration    := Connection_Configuration {idle_timeout_milliseconds = timeout}
 		configuration.tls = {role = .Client, least_seed_strength = .Processor}
 		error: errors.Error_Record
 		testing.expect(t, !connection_start_client(connection, nil, &configuration, &cryptography, &generator, 0, &error))
@@ -342,10 +362,10 @@ the_draining_state_ends_by_the_clock :: proc(t: ^testing.T) {
 	endpoints.channel.cut = true
 	server := &endpoints.server
 	server.probe_timeout_count = 16
-	keys := endpoints.client.spaces[.Application].send_keys
+	keys   := endpoints.client.spaces[.Application].send_keys
 	number := endpoints.client.spaces[.Application].next_packet_number + 10
 	// CONNECTION_CLOSE of the application: the code 0, no reason.
-	sealed, processed := authentic_packet_receive(endpoints, server, &keys, number, []u8{FRAME_CONNECTION_CLOSE_APPLICATION, 0, 0}, endpoints.now)
+	sealed, processed := authentic_packet_receive(endpoints, server, &keys, number, []u8 {FRAME_CONNECTION_CLOSE_APPLICATION, 0, 0}, endpoints.now)
 	_rt.heap_free(raw_data(sealed))
 	testing.expect(t, processed)
 	testing.expect_value(t, server.state, Connection_State.Draining)

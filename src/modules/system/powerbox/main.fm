@@ -63,7 +63,7 @@ STORE_KEPT_PAGES :: 64
 
 @(private = "file")
 store_push_allowed :: proc "contextless" (arena: ^system.Arena, bytes, alignment: u64) -> bool {
-	pages, fits := system.arena_push_commit_pages(arena, bytes, alignment)
+	pages, fits     := system.arena_push_commit_pages(arena, bytes, alignment)
 	amounts, status := system.budget_read()
 	return fits && status == .Succeeded && amounts.pages >= STORE_KEPT_PAGES && pages <= amounts.pages - STORE_KEPT_PAGES
 }
@@ -87,7 +87,7 @@ stores_grow :: proc "contextless" (_: rawptr, state: ^powerbox_core.Powerbox_Sta
 			_ = system.arena_end(&store_arena)
 			return false
 		}
-		store_arena.exact_commits = true
+		store_arena.exact_commits       = true
 		store_index_arena.exact_commits = true
 	}
 	rows := len(state.stores)
@@ -102,9 +102,11 @@ stores_grow :: proc "contextless" (_: rawptr, state: ^powerbox_core.Powerbox_Sta
 		state.stores = ([^]powerbox_core.Session_Store)(store_arena.base)[:rows_least]
 	}
 	slots := 1
+
 	for slots < 4 * len(state.stores) {
 		slots *= 2
 	}
+
 	// The index of before is no longer read: its pages hold the new one.
 	system.arena_reset(&store_index_arena)
 	bytes := u64(slots) * size_of(u32)
@@ -140,8 +142,8 @@ tables_make :: proc "contextless" () -> (tables: powerbox_core.Powerbox_Tables, 
 	return tables, true
 }
 
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -200,7 +202,7 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 	parsed := powerbox.service_ring_command_from_word(command.kind) or {
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(powerbox.Service_Ring_Status.Bad_Command),
 				tag    = command.tag,
 				values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind)),
@@ -213,7 +215,7 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 	case .None:
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(powerbox.Service_Ring_Status.Bad_Command),
 				tag    = command.tag,
 				values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind)),
@@ -221,12 +223,12 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 		)
 		return false
 	case .Submit_Batch:
-		batch_offset := command.values[0]
+		batch_offset  := command.values[0]
 		dialog_offset := command.values[1]
 		if !region_range_valid(batch_offset, size_of(powerbox.Request_Batch)) {
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(powerbox.Service_Ring_Status.Bad_Command),
 					tag    = command.tag,
 					values = errors.ring_fail(command.kind, .Out_Of_Range, .Bytes, 1, i64(batch_offset), i64(service_region_bytes)),
@@ -239,10 +241,10 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 		intrinsics.mem_copy_non_overlapping(&copied_batch, rawptr(&service_region_base[batch_offset]), size_of(powerbox.Request_Batch))
 		resolution, dialog_record, has_dialog := powerbox_core.submit_batch(&service_state, &copied_batch, now_ms)
 		if resolution.refusal != .None {
-			system.log_fact(.Warning, Request_Refused{request_serial = resolution.request_serial, refusal_code = u64(resolution.refusal)})
+			system.log_fact(.Warning, Request_Refused {request_serial = resolution.request_serial, refusal_code = u64(resolution.refusal)})
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(powerbox.Service_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(resolution.refusal), resolution.request_serial, 0, 0, 0, 0, 0},
@@ -262,14 +264,14 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 		}
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
-				kind   = u32(powerbox.Service_Ring_Status.Ok),
-				tag    = command.tag,
+			ring.Record {
+				kind = u32(powerbox.Service_Ring_Status.Ok),
+				tag  = command.tag,
 				values = {
 					u64(resolution.refusal),
 					resolution.dialog_serial,
-					resolution.dialog_queued ? 1 : 0,
-					resolution.all_held ? 1 : 0,
+					resolution.dialog_queued ?1: 0,
+					resolution.all_held ?1: 0,
 					u64(resolution.item_count),
 					0,
 					0,
@@ -279,12 +281,12 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 		return display_notified
 	case .Display_Shown:
 		dialog_serial := command.values[0]
-		display_slot := u32(command.values[1])
-		refusal := powerbox_core.mark_dialog_shown(&service_state, dialog_serial, display_slot, now_ms)
-		status_word := refusal == .None ? u32(powerbox.Service_Ring_Status.Ok) : u32(powerbox.Service_Ring_Status.Refused)
+		display_slot  := u32(command.values[1])
+		refusal       := powerbox_core.mark_dialog_shown(&service_state, dialog_serial, display_slot, now_ms)
+		status_word   := refusal == .None ?u32(powerbox.Service_Ring_Status.Ok): u32(powerbox.Service_Ring_Status.Refused)
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = status_word,
 				tag    = command.tag,
 				values = {u64(refusal), dialog_serial, now_ms, 0, 0, 0, 0},
@@ -296,7 +298,7 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 		if !region_range_valid(answer_offset, size_of(powerbox.Grant_Answer)) {
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(powerbox.Service_Ring_Status.Bad_Command),
 					tag    = command.tag,
 					values = errors.ring_fail(command.kind, .Out_Of_Range, .Bytes, 1, i64(answer_offset), i64(service_region_bytes)),
@@ -305,11 +307,11 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 			return false
 		}
 		intrinsics.mem_copy_non_overlapping(&copied_answer, rawptr(&service_region_base[answer_offset]), size_of(powerbox.Grant_Answer))
-		resolution := powerbox_core.resolve_answer(&service_state, &copied_answer, now_ms)
-		status_word := resolution.refusal == .None ? u32(powerbox.Service_Ring_Status.Ok) : u32(powerbox.Service_Ring_Status.Refused)
+		resolution  := powerbox_core.resolve_answer(&service_state, &copied_answer, now_ms)
+		status_word := resolution.refusal == .None ?u32(powerbox.Service_Ring_Status.Ok): u32(powerbox.Service_Ring_Status.Refused)
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = status_word,
 				tag    = command.tag,
 				values = {u64(resolution.refusal), resolution.dialog_serial, resolution.request_serial, u64(resolution.item_count), 0, 0, 0},
@@ -317,11 +319,11 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 		)
 		return false
 	case .Withdraw_Dialog:
-		process_slot := u32(command.values[0])
+		process_slot       := u32(command.values[0])
 		withdrawn, revoked := powerbox_core.withdraw_for_process(&service_state, process_slot)
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(powerbox.Service_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {u64(withdrawn), u64(revoked), 0, 0, 0, 0, 0},
@@ -332,11 +334,11 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 		// values[0]: the offset of the request in the region, values[1]: the
 		// offset of the page, values[2]: the slot of the trusted display.
 		request_offset := command.values[0]
-		page_offset := command.values[1]
+		page_offset    := command.values[1]
 		if !region_range_valid(request_offset, size_of(powerbox.Picker_Page_Request)) || !region_range_valid(page_offset, size_of(powerbox.Picker_Page)) {
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(powerbox.Service_Ring_Status.Bad_Command),
 					tag    = command.tag,
 					values = errors.ring_fail(command.kind, .Out_Of_Range, .Bytes, 1, i64(request_offset), i64(service_region_bytes)),
@@ -350,13 +352,13 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 		if refusal == .None {
 			intrinsics.mem_copy_non_overlapping(rawptr(&service_region_base[page_offset]), &outbound_page, size_of(powerbox.Picker_Page))
 		}
-		status_word := refusal == .None ? u32(powerbox.Service_Ring_Status.Ok) : u32(powerbox.Service_Ring_Status.Refused)
+		status_word := refusal == .None ?u32(powerbox.Service_Ring_Status.Ok): u32(powerbox.Service_Ring_Status.Refused)
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = status_word,
 				tag    = command.tag,
-				values = {u64(refusal), copied_page_request.dialog_serial, u64(outbound_page.candidate_count), u64(outbound_page.next), u64(outbound_page.total), outbound_page.more ? 1 : 0, 0},
+				values = {u64(refusal), copied_page_request.dialog_serial, u64(outbound_page.candidate_count), u64(outbound_page.next), u64(outbound_page.total), outbound_page.more ?1: 0, 0},
 			},
 		)
 		return false
@@ -372,9 +374,9 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 		counters := service_state.counters
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
-				kind   = u32(powerbox.Service_Ring_Status.Ok),
-				tag    = command.tag,
+			ring.Record {
+				kind = u32(powerbox.Service_Ring_Status.Ok),
+				tag  = command.tag,
 				values = {
 					counters.pending_dialogs,
 					counters.total_requests,
@@ -394,7 +396,7 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (dis
 // entry initializes the delegated powerbox service rings and loops over
 // consent commands and expiry ticks until stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	export_service, export_ok := system.service_open(ctx)
 	has_delegated := false
 	if ctx.handles[powerbox.SERVICE_RING_SLOT] != 0 && ctx.handles[powerbox.TRUSTED_DISPLAY_RING_SLOT] != 0 {
@@ -423,11 +425,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if map_status != .Succeeded {
 			fail("cannot map the powerbox data region")
 		}
-		service_region_base = ([^]u8)(address)
+		service_region_base  = ([^]u8)(address)
 		service_region_bytes = pages * system.PAGE_SIZE
 	}
 
-	display_slot := u32(ctx.values[powerbox.CONTEXT_VALUE_DISPLAY_SLOT])
+	display_slot      := u32(ctx.values[powerbox.CONTEXT_VALUE_DISPLAY_SLOT])
 	tables, tables_ok := tables_make()
 	if !tables_ok {
 		fail("no memory for the tables of the powerbox")
@@ -436,13 +438,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	contract_digest := declared_contract_hash()
 	_ = contract_digest
-	system.log_fact(.Info, Service_Ready{display_slot = u64(display_slot), contract_version = u64(role_contract.POWERBOX_CONTRACT_VERSION)})
+	system.log_fact(.Info, Service_Ready {display_slot = u64(display_slot), contract_version = u64(role_contract.POWERBOX_CONTRACT_VERSION)})
 
 	for {
-		wait := system.wait_begin()
+		wait   := system.wait_begin()
 		now_ms := system.time()
 		if expired := powerbox_core.expire_dialogs(&service_state, now_ms); expired > 0 {
-			system.log_fact(.Info, Dialogs_Expired{expired_dialogs = u64(expired)})
+			system.log_fact(.Info, Dialogs_Expired {expired_dialogs = u64(expired)})
 		}
 
 		if export_ok {
@@ -450,9 +452,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			system.service_wait(&wait, &export_service)
 		}
 		if has_delegated {
-			answered := false
+			answered         := false
 			display_notified := false
 			drained := 0
+
 			for drained < powerbox.REQUESTS_PER_PASS && ring.count(&service_ring.completions) < ring.capacity(&service_ring.completions) {
 				command := system.receive(&service_ring.commands) or_break
 				if handle_command(command, now_ms) {

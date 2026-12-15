@@ -31,18 +31,18 @@ Sixteen_Wide_Channels :: #simd[16]u32
 // The three color lanes of each pixel. The lane of the byte above red is 0
 // in a blended pixel, as in the scalar form.
 @(private)
-COLOR_LANES_OF_FOUR_PIXELS :: Sixteen_Channels{0xFFFF, 0xFFFF, 0xFFFF, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0}
+COLOR_LANES_OF_FOUR_PIXELS :: Sixteen_Channels {0xFFFF, 0xFFFF, 0xFFFF, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0}
 
 @(private)
 channels_of_four_pixels :: #force_inline proc "contextless" (pixels: Four_Pixels) -> Sixteen_Channels {
-	return cast(Sixteen_Channels)(transmute(Sixteen_Bytes)pixels)
+	return cast(Sixteen_Channels)(transmute(Sixteen_Bytes) pixels)
 }
 
 // four_pixels_of_channels keeps the low byte of each lane: the caller gives
 // lanes of 0 to 255 only, so no value changes.
 @(private)
 four_pixels_of_channels :: #force_inline proc "contextless" (channels: Sixteen_Channels) -> Four_Pixels {
-	return transmute(Four_Pixels)(cast(Sixteen_Bytes)channels)
+	return transmute(Four_Pixels)(cast(Sixteen_Bytes) channels)
 }
 
 // ---------------------------------------------------------------------------
@@ -67,22 +67,22 @@ four_pixels_of_channels :: #force_inline proc "contextless" (channels: Sixteen_C
 // The values of a blend of one color that do not change along a row.
 @(private)
 Coverage_Color :: struct {
-	pixels:             Four_Pixels, // The color, whole, in each pixel: the result where a word covers the three stripes.
-	channels:           Sixteen_Channels, // The channels of the color, 0 above red.
-	squares:            Sixteen_Channels, // The square of each channel of the color.
-	full_coverage:      Four_Pixels, // The bits of a word that are all set where the word covers the three stripes.
+	pixels:        Four_Pixels, // The color, whole, in each pixel: the result where a word covers the three stripes.
+	channels:      Sixteen_Channels, // The channels of the color, 0 above red.
+	squares:       Sixteen_Channels, // The square of each channel of the color.
+	full_coverage: Four_Pixels, // The bits of a word that are all set where the word covers the three stripes.
 	full_coverage_word: u32,
 }
 
 @(private)
 coverage_color_of :: #force_inline proc "contextless" (color: Color, $ORDER: Subpixel_Order, result: ^Coverage_Color) {
-	result.pixels = Four_Pixels{color, color, color, color}
+	result.pixels   = Four_Pixels {color, color, color, color}
 	result.channels = intrinsics.simd_bit_and(channels_of_four_pixels(result.pixels), COLOR_LANES_OF_FOUR_PIXELS)
-	result.squares = result.channels * result.channels
+	result.squares  = result.channels * result.channels
 	// The order None has one coverage, in the high byte; the two other
 	// orders have three, in the three low bytes.
-	result.full_coverage_word = ORDER == .None ? 0xFF000000 : 0x00FFFFFF
-	result.full_coverage = Four_Pixels{result.full_coverage_word, result.full_coverage_word, result.full_coverage_word, result.full_coverage_word}
+	result.full_coverage_word = ORDER == .None ?0xFF000000: 0x00FFFFFF
+	result.full_coverage      = Four_Pixels {result.full_coverage_word, result.full_coverage_word, result.full_coverage_word, result.full_coverage_word}
 }
 
 // coverage_in_pixel_order puts the coverage of each channel in the lane of
@@ -107,9 +107,9 @@ coverage_in_pixel_order :: #force_inline proc "contextless" (words: Four_Pixels,
 // so d * d fits in 16 bits; the sum is at most 255 * 255 * 255, under 2^24.
 @(private)
 square_root_indices :: #force_inline proc "contextless" (under, coverage, color_squares: Sixteen_Channels) -> Sixteen_Wide_Channels {
-	under_squares := cast(Sixteen_Wide_Channels)(under * under)
+	under_squares    := cast(Sixteen_Wide_Channels)(under * under)
 	weights_of_under := cast(Sixteen_Wide_Channels)(Sixteen_Channels(255) - coverage)
-	sums := under_squares * weights_of_under + cast(Sixteen_Wide_Channels)color_squares * cast(Sixteen_Wide_Channels)coverage
+	sums := under_squares * weights_of_under + cast(Sixteen_Wide_Channels) color_squares * cast(Sixteen_Wide_Channels) coverage
 	return intrinsics.simd_shr(sums, Sixteen_Wide_Channels(12))
 }
 
@@ -117,11 +117,11 @@ square_root_indices :: #force_inline proc "contextless" (under, coverage, color_
 // form does, from the bytes that the table gave.
 @(private)
 coverage_blend_finish :: #force_inline proc "contextless" (under_pixels: Four_Pixels, under, coverage, from_table: Sixteen_Channels, words: Four_Pixels, color: ^Coverage_Color) -> Four_Pixels {
-	no_coverage := intrinsics.simd_lanes_eq(coverage, Sixteen_Channels(0))
+	no_coverage   := intrinsics.simd_lanes_eq(coverage, Sixteen_Channels(0))
 	full_coverage := intrinsics.simd_lanes_eq(coverage, Sixteen_Channels(255))
-	channels := intrinsics.simd_select(no_coverage, under, intrinsics.simd_select(full_coverage, color.channels, from_table))
-	blended := four_pixels_of_channels(intrinsics.simd_bit_and(channels, COLOR_LANES_OF_FOUR_PIXELS))
-	word_is_zero := intrinsics.simd_lanes_eq(words, Four_Pixels(0))
+	channels      := intrinsics.simd_select(no_coverage, under, intrinsics.simd_select(full_coverage, color.channels, from_table))
+	blended       := four_pixels_of_channels(intrinsics.simd_bit_and(channels, COLOR_LANES_OF_FOUR_PIXELS))
+	word_is_zero  := intrinsics.simd_lanes_eq(words, Four_Pixels(0))
 	word_covers_whole := intrinsics.simd_lanes_eq(intrinsics.simd_bit_and(words, color.full_coverage), color.full_coverage)
 	return intrinsics.simd_select(word_is_zero, under_pixels, intrinsics.simd_select(word_covers_whole, color.pixels, blended))
 }
@@ -131,8 +131,8 @@ coverage_blend_finish :: #force_inline proc "contextless" (under_pixels: Four_Pi
 // Each index is at most 4048 (square_root_indices).
 @(private)
 square_roots_one_at_a_time :: #force_inline proc "contextless" (indices: Sixteen_Wide_Channels, square_root: ^[4096]u8) -> Sixteen_Channels #no_bounds_check {
-	narrow := cast(Sixteen_Channels)indices
-	return Sixteen_Channels{
+	narrow := cast(Sixteen_Channels) indices
+	return Sixteen_Channels {
 		u16(square_root[intrinsics.simd_extract(narrow, 0)]),
 		u16(square_root[intrinsics.simd_extract(narrow, 1)]),
 		u16(square_root[intrinsics.simd_extract(narrow, 2)]),
@@ -156,9 +156,9 @@ square_roots_one_at_a_time :: #force_inline proc "contextless" (indices: Sixteen
 @(private)
 coverage_four_pixels :: #force_inline proc "contextless" (address: ^Four_Pixels, words: Four_Pixels, color: ^Coverage_Color, $ORDER: Subpixel_Order, square_root: ^[4096]u8) {
 	under_pixels := intrinsics.unaligned_load(address)
-	under := channels_of_four_pixels(under_pixels)
-	coverage := coverage_in_pixel_order(words, ORDER)
-	from_table := square_roots_one_at_a_time(square_root_indices(under, coverage, color.squares), square_root)
+	under        := channels_of_four_pixels(under_pixels)
+	coverage     := coverage_in_pixel_order(words, ORDER)
+	from_table   := square_roots_one_at_a_time(square_root_indices(under, coverage, color.squares), square_root)
 	intrinsics.unaligned_store(address, coverage_blend_finish(under_pixels, under, coverage, from_table, words, color))
 }
 
@@ -167,9 +167,9 @@ coverage_four_pixels :: #force_inline proc "contextless" (address: ^Four_Pixels,
 // so no lane passes 16 bits.
 @(private)
 coverage_with_alpha_in_lanes :: #force_inline proc "contextless" (coverage: Sixteen_Channels, alpha: u32) -> Sixteen_Channels {
-	a := u16(alpha)
-	alphas := Sixteen_Channels{a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a}
-	t := coverage * alphas + Sixteen_Channels(128)
+	a      := u16(alpha)
+	alphas := Sixteen_Channels {a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a}
+	t      := coverage * alphas + Sixteen_Channels(128)
 	return intrinsics.simd_shr(t + intrinsics.simd_shr(t, Sixteen_Channels(8)), Sixteen_Channels(8))
 }
 
@@ -181,12 +181,12 @@ coverage_with_alpha_in_lanes :: #force_inline proc "contextless" (coverage: Sixt
 @(private)
 coverage_four_pixels_with_alpha :: #force_inline proc "contextless" (address: ^Four_Pixels, words: Four_Pixels, color: ^Coverage_Color, $ORDER: Subpixel_Order, square_root: ^[4096]u8, alpha: u32) {
 	under_pixels := intrinsics.unaligned_load(address)
-	under := channels_of_four_pixels(under_pixels)
-	coverage := coverage_with_alpha_in_lanes(coverage_in_pixel_order(words, ORDER), alpha)
-	from_table := square_roots_one_at_a_time(square_root_indices(under, coverage, color.squares), square_root)
-	no_coverage := intrinsics.simd_lanes_eq(coverage, Sixteen_Channels(0))
-	channels := intrinsics.simd_select(no_coverage, under, from_table)
-	blended := four_pixels_of_channels(intrinsics.simd_bit_and(channels, COLOR_LANES_OF_FOUR_PIXELS))
+	under        := channels_of_four_pixels(under_pixels)
+	coverage     := coverage_with_alpha_in_lanes(coverage_in_pixel_order(words, ORDER), alpha)
+	from_table   := square_roots_one_at_a_time(square_root_indices(under, coverage, color.squares), square_root)
+	no_coverage  := intrinsics.simd_lanes_eq(coverage, Sixteen_Channels(0))
+	channels     := intrinsics.simd_select(no_coverage, under, from_table)
+	blended      := four_pixels_of_channels(intrinsics.simd_bit_and(channels, COLOR_LANES_OF_FOUR_PIXELS))
 	word_is_zero := intrinsics.simd_lanes_eq(words, Four_Pixels(0))
 	intrinsics.unaligned_store(address, intrinsics.simd_select(word_is_zero, under_pixels, blended))
 }
@@ -203,17 +203,19 @@ blend_coverage_row_sse2 :: proc "contextless" (line: [^]Color, words: [^]u32, fi
 	coverage_color_of(color, ORDER, &blend_color)
 	column := first
 	if alpha != OPAQUE {
-		for ; column + 4 <= last; column += 4 {
+		for; column + 4 <= last; column += 4 {
 			group_words := intrinsics.unaligned_load((^Four_Pixels)(&words[column]))
 			if intrinsics.simd_reduce_or(group_words) == 0 {
 				continue
 			}
 			coverage_four_pixels_with_alpha((^Four_Pixels)(&line[column]), group_words, &blend_color, ORDER, square_root, alpha)
 		}
+
 		blend_coverage_row_in_order(line, words, column, last, color, ORDER, square_root, alpha)
 		return
 	}
-	for ; column + 4 <= last; column += 4 {
+
+	for; column + 4 <= last; column += 4 {
 		group_words := intrinsics.unaligned_load((^Four_Pixels)(&words[column]))
 		if intrinsics.simd_reduce_or(group_words) == 0 {
 			continue
@@ -225,6 +227,7 @@ blend_coverage_row_sse2 :: proc "contextless" (line: [^]Color, words: [^]u32, fi
 		}
 		coverage_four_pixels(address, group_words, &blend_color, ORDER, square_root)
 	}
+
 	blend_coverage_row_in_order(line, words, column, last, color, ORDER, square_root)
 }
 
@@ -244,14 +247,14 @@ blend_coverage_row_sse2 :: proc "contextless" (line: [^]Color, words: [^]u32, fi
 @(private)
 straight_alpha_four_pixels :: #force_inline proc "contextless" (address: ^Four_Pixels, source: Four_Pixels, square_root: ^[4096]u8) {
 	under_pixels := intrinsics.unaligned_load(address)
-	under := channels_of_four_pixels(under_pixels)
+	under        := channels_of_four_pixels(under_pixels)
 	source_lanes := channels_of_four_pixels(source)
-	colors := intrinsics.simd_bit_and(source_lanes, COLOR_LANES_OF_FOUR_PIXELS)
-	alpha := intrinsics.simd_shuffle(source_lanes, source_lanes, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15)
-	from_table := square_roots_one_at_a_time(square_root_indices(under, alpha, colors * colors), square_root)
-	opaque := intrinsics.simd_lanes_eq(alpha, Sixteen_Channels(255))
-	blended := four_pixels_of_channels(intrinsics.simd_bit_and(intrinsics.simd_select(opaque, colors, from_table), COLOR_LANES_OF_FOUR_PIXELS))
-	transparent := intrinsics.simd_lanes_eq(intrinsics.simd_bit_and(source, Four_Pixels(0xFF000000)), Four_Pixels(0))
+	colors       := intrinsics.simd_bit_and(source_lanes, COLOR_LANES_OF_FOUR_PIXELS)
+	alpha        := intrinsics.simd_shuffle(source_lanes, source_lanes, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15)
+	from_table   := square_roots_one_at_a_time(square_root_indices(under, alpha, colors * colors), square_root)
+	opaque       := intrinsics.simd_lanes_eq(alpha, Sixteen_Channels(255))
+	blended      := four_pixels_of_channels(intrinsics.simd_bit_and(intrinsics.simd_select(opaque, colors, from_table), COLOR_LANES_OF_FOUR_PIXELS))
+	transparent  := intrinsics.simd_lanes_eq(intrinsics.simd_bit_and(source, Four_Pixels(0xFF000000)), Four_Pixels(0))
 	intrinsics.unaligned_store(address, intrinsics.simd_select(transparent, under_pixels, blended))
 }
 
@@ -262,7 +265,8 @@ straight_alpha_four_pixels :: #force_inline proc "contextless" (address: ^Four_P
 @(private)
 blend_straight_alpha_row_sse2 :: proc "contextless" (to: [^]Color, from: [^]u32, count: int, square_root: ^[4096]u8) #no_bounds_check {
 	column := 0
-	for ; column + 4 <= count; column += 4 {
+
+	for; column + 4 <= count; column += 4 {
 		source := intrinsics.unaligned_load((^Four_Pixels)(&from[column]))
 		alphas := intrinsics.simd_bit_and(source, Four_Pixels(0xFF000000))
 		if intrinsics.simd_reduce_or(alphas) == 0 {
@@ -275,6 +279,7 @@ blend_straight_alpha_row_sse2 :: proc "contextless" (to: [^]Color, from: [^]u32,
 		}
 		straight_alpha_four_pixels(address, source, square_root)
 	}
+
 	blend_straight_alpha_row_scalar(to[column:], from[column:], count - column, square_root)
 }
 
@@ -301,9 +306,9 @@ premultiplied_four_pixels :: #force_inline proc "contextless" (address: ^Four_Pi
 	// The lane above red is 0: its t is 128, and its result 0.
 	under := intrinsics.simd_bit_and(channels_of_four_pixels(under_pixels), COLOR_LANES_OF_FOUR_PIXELS)
 	source_channels := channels_of_four_pixels(source)
-	alpha := intrinsics.simd_shuffle(source_channels, source_channels, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15)
-	t := under * (Sixteen_Channels(255) - alpha) + Sixteen_Channels(128)
-	scaled := intrinsics.simd_shr(t + intrinsics.simd_shr(t, Sixteen_Channels(8)), Sixteen_Channels(8))
+	alpha   := intrinsics.simd_shuffle(source_channels, source_channels, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15)
+	t       := under * (Sixteen_Channels(255) - alpha) + Sixteen_Channels(128)
+	scaled  := intrinsics.simd_shr(t + intrinsics.simd_shr(t, Sixteen_Channels(8)), Sixteen_Channels(8))
 	blended := four_pixels_of_channels(scaled) + intrinsics.simd_bit_and(source, Four_Pixels(0x00FFFFFF))
 	transparent := intrinsics.simd_lanes_eq(intrinsics.simd_bit_and(source, Four_Pixels(0xFF000000)), Four_Pixels(0))
 	intrinsics.unaligned_store(address, intrinsics.simd_select(transparent, under_pixels, blended))
@@ -315,12 +320,14 @@ premultiplied_four_pixels :: #force_inline proc "contextless" (address: ^Four_Pi
 @(private)
 blend_premultiplied_alpha_row_sse2 :: proc "contextless" (to: [^]Color, from: [^]u32, count: int) #no_bounds_check {
 	column := 0
-	for ; column + 4 <= count; column += 4 {
+
+	for; column + 4 <= count; column += 4 {
 		source := intrinsics.unaligned_load((^Four_Pixels)(&from[column]))
 		if intrinsics.simd_reduce_or(intrinsics.simd_bit_and(source, Four_Pixels(0xFF000000))) == 0 {
 			continue
 		}
 		premultiplied_four_pixels((^Four_Pixels)(&to[column]), source)
 	}
+
 	blend_premultiplied_alpha_row_scalar(to[column:], from[column:], count - column)
 }

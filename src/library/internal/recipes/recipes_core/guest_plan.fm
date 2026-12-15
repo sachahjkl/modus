@@ -37,12 +37,12 @@ TYPICAL_GUEST_BUILD_PAGES :: 32_768 + (32_768 / 512 + 64) + GUEST_PROCESS_RESERV
 
 // The bytes of each buffer of one guest build.
 Guest_Build_Plan :: struct {
-	guest_pages:       u64, // The memory of the guest, as its spec states it.
-	table_pages:       u64,
-	kernel_bytes:      u64,
-	archive_bytes:     u64,
-	output_bytes:      u64,
-	input_disk_bytes:  u64,
+	guest_pages:         u64, // The memory of the guest, as its spec states it.
+	table_pages:         u64,
+	kernel_bytes:        u64,
+	archive_bytes:       u64,
+	output_bytes:        u64,
+	input_disk_bytes:    u64,
 	input_staging_bytes: u64,
 }
 
@@ -75,7 +75,7 @@ guest_build_plan :: proc "contextless" (free_pages: u64, reserve_pages: u64, spe
 	}
 	rest := free_pages - reserve_pages - fixed
 	each := min(pages_of(INPUT_BUFFER_LEAST_BYTES) + rest / 2, gb.MAX_INPUT_DISK_BYTES / PLAN_PAGE_BYTES)
-	plan.input_disk_bytes = each * PLAN_PAGE_BYTES
+	plan.input_disk_bytes    = each * PLAN_PAGE_BYTES
 	plan.input_staging_bytes = each * PLAN_PAGE_BYTES
 	return plan, .None
 }

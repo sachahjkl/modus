@@ -40,27 +40,31 @@ refused :: proc(outcome: call_outcome.Call_Outcome, value: i64) -> bool {
 store_names_carry_the_principal :: proc(t: ^testing.T) {
 	out: [32]u8
 	cases := (struct {
-		process:   string,
-		principal: u64,
-		history:   bool,
-		name:      string,
-	} ).[
+			process:   string,
+			principal: u64,
+			history:   bool,
+			name:      string,
+		}).[
 		{"notes", MACHINE, false, "notes"},
 		{"console", MACHINE, true, "console.history"},
 		{"notes", 1, false, "notes.principal.1"},
 		{"console", 1, true, "console.history.principal.1"},
 		{"notes", 32767, false, "notes.principal.32767"},
 	]
+
 	for item in cases {
 		testing.expect(t, store_name_write(&out, item.process, item.principal, item.history))
 		length := 0
+
 		for length < len(out) && out[length] != 0 {
 			length += 1
 		}
+
 		testing.expect_value(t, string(out[:length]), item.name)
 		// The inverse gives the principal back from the name.
 		testing.expect_value(t, store_name_principal(item.name), item.principal)
 	}
+
 	testing.expect_value(t, store_name_principal("principal.1"), u64(MACHINE))
 	testing.expect_value(t, store_name_principal("notes.principal."), u64(MACHINE))
 	// Two principals that run one module: two stores.
@@ -77,7 +81,7 @@ a_store_name_that_does_not_fit_is_refused :: proc(t: ^testing.T) {
 	out: [32]u8
 	testing.expect(t, store_name_write(&out, "interface_through_module", MACHINE, false))
 	testing.expect(t, !store_name_write(&out, "interface_through_module", 1, false))
-	testing.expect_value(t, out, [32]u8{})
+	testing.expect_value(t, out, [32]u8 {})
 	// 31 bytes fit; 32 do not.
 	testing.expect(t, store_name_write(&out, "abcdefghijklmnopqrstuvwxyz01234", MACHINE, false))
 	testing.expect(t, !store_name_write(&out, "abcdefghijklmnopqrstuvwxyz012345", MACHINE, false))
@@ -91,48 +95,57 @@ names_and_passphrases :: proc(t: ^testing.T) {
 	testing.expect_value(t, name_problem("abcdefghijklmnopqrstuvwx"), Name_Problem.Too_Long)
 	testing.expect_value(t, name_problem("two words"), Name_Problem.Bad_Byte)
 	testing.expect_value(t, name_problem("quote\""), Name_Problem.Bad_Byte)
-	testing.expect_value(t, passphrase_problem(transmute([]u8)string("correct horse")), Passphrase_Problem.None)
-	testing.expect_value(t, passphrase_problem(transmute([]u8)string("short")), Passphrase_Problem.Too_Short)
-	testing.expect_value(t, passphrase_problem(transmute([]u8)string("tab\tinside it")), Passphrase_Problem.Not_Text)
+	testing.expect_value(t, passphrase_problem(transmute([]u8) string("correct horse")), Passphrase_Problem.None)
+	testing.expect_value(t, passphrase_problem(transmute([]u8) string("short")), Passphrase_Problem.Too_Short)
+	testing.expect_value(t, passphrase_problem(transmute([]u8) string("tab\tinside it")), Passphrase_Problem.Not_Text)
 	// A passphrase of the layout of France: UTF-8, and its bytes count.
-	testing.expect_value(t, passphrase_problem(transmute([]u8)string("été à Noël")), Passphrase_Problem.None)
-	testing.expect_value(t, passphrase_problem(transmute([]u8)string("éééé")), Passphrase_Problem.None) // 8 bytes.
-	testing.expect_value(t, passphrase_problem(transmute([]u8)string("ééé")), Passphrase_Problem.Too_Short)
-	testing.expect_value(t, passphrase_problem(transmute([]u8)string("a sequence \xC3 cut short")), Passphrase_Problem.Not_Text)
+	testing.expect_value(t, passphrase_problem(transmute([]u8) string("été à Noël")), Passphrase_Problem.None)
+	testing.expect_value(t, passphrase_problem(transmute([]u8) string("éééé")), Passphrase_Problem.None) // 8 bytes.
+	testing.expect_value(t, passphrase_problem(transmute([]u8) string("ééé")), Passphrase_Problem.Too_Short)
+	testing.expect_value(t, passphrase_problem(transmute([]u8) string("a sequence \xC3 cut short")), Passphrase_Problem.Not_Text)
 	long: [PASSPHRASE_LIMIT + 1]u8
+
 	for &character in long {
 		character = 'a'
 	}
+
 	testing.expect_value(t, passphrase_problem(long[:]), Passphrase_Problem.Too_Long)
 	testing.expect_value(t, passphrase_problem(long[:PASSPHRASE_LIMIT]), Passphrase_Problem.None)
-	values := name_pack("alice")
+	values       := name_pack("alice")
 	name, length := name_unpack(values)
 	testing.expect_value(t, string(name[:length]), "alice")
-	full := name_pack("abcdefghijklmnopqrstuvw")
+	full        := name_pack("abcdefghijklmnopqrstuvw")
 	name, length = name_unpack(full)
 	testing.expect_value(t, length, NAME_LIMIT)
 }
 
 @(private)
 test_file :: proc() -> Principal_File {
-	file := Principal_File{name_length = 5}
-	for index in 0 ..< PRINCIPAL_IDENTIFIER_SIZE {
+	file := Principal_File {name_length = 5}
+
+	for index in 0..<PRINCIPAL_IDENTIFIER_SIZE {
 		file.identifier[index] = u8(200 + index)
 	}
+
 	copy(file.name[:], "alice")
-	for index in 0 ..< PUBLIC_KEY_SIZE {
+
+	for index in 0..<PUBLIC_KEY_SIZE {
 		file.signing_public_key[index] = u8(index)
-		file.unlock_public_key[index] = u8(100 + index)
+		file.unlock_public_key[index]  = u8(100 + index)
 	}
-	for index in 0 ..< SALT_SIZE {
+
+	for index in 0..<SALT_SIZE {
 		file.salt[index] = u8(200 + index)
 	}
-	for index in 0 ..< NONCE_SIZE {
+
+	for index in 0..<NONCE_SIZE {
 		file.nonce[index] = u8(50 + index)
 	}
-	for index in 0 ..< SEALED_SIZE {
+
+	for index in 0..<SEALED_SIZE {
 		file.sealed[index] = u8(index * 3)
 	}
+
 	return file
 }
 
@@ -161,7 +174,7 @@ hostile_files_are_refused :: proc(t: ^testing.T) {
 	}
 	expect(t, good[:FILE_SIZE - 1], .Wrong_Size)
 	expect(t, nil, .Wrong_Size)
-	changed := good
+	changed   := good
 	changed[0] = 'X'
 	expect(t, changed[:], .Wrong_Magic)
 	changed = good
@@ -180,9 +193,11 @@ hostile_files_are_refused :: proc(t: ^testing.T) {
 	expect(t, changed[:], .Wrong_Format)
 	// A file of no identifier; one byte of the identifier suffices.
 	changed = good
-	for index in 0 ..< PRINCIPAL_IDENTIFIER_SIZE {
+
+	for index in 0..<PRINCIPAL_IDENTIFIER_SIZE {
 		changed[OFFSET_IDENTIFIER + index] = 0
 	}
+
 	expect(t, changed[:], .Zero_Identifier)
 	changed[OFFSET_IDENTIFIER + PRINCIPAL_IDENTIFIER_SIZE - 1] = 1
 	expect(t, changed[:], .None)
@@ -248,24 +263,25 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	}
 
 	// Bad language length, disallowed characters, and non-zero trailing bytes.
-	bad := raw
+	bad   := raw
 	bad[8] = HINT_LANGUAGE_LIMIT + 1
-	_, ok = unlock_hints_decode(bad[:])
+	_, ok  = unlock_hints_decode(bad[:])
 	testing.expect(t, !ok)
-	bad = raw
+	bad    = raw
 	bad[9] = ' '
-	_, ok = unlock_hints_decode(bad[:])
+	_, ok  = unlock_hints_decode(bad[:])
 	testing.expect(t, !ok)
-	bad = raw
+	bad        = raw
 	bad[9 + 5] = 'x' // trailing non-zero byte past language_length
-	_, ok = unlock_hints_decode(bad[:])
+	_, ok      = unlock_hints_decode(bad[:])
 	testing.expect(t, !ok)
 
 	// Format 1 and format 2 are both refused as Older_Format.
-	file := test_file()
+	file      := test_file()
 	file.hints = valid
 	encoded: [FILE_SIZE]u8
 	file_encode(&file, &encoded)
+
 	for older in (u32.[1, 2]) {
 		old_bytes := encoded
 		byte_order.write_u32_little_endian(old_bytes[format_header.VERSION_OFFSET:], 0, older)
@@ -286,7 +302,7 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	testing.expect(t, string(file_additional_data(&encoded)) != string(file_additional_data(&alt_encoded)), "changing hints must change PRINCIPL seal AAD")
 
 	// Tampered hints inside PRINCIPT change seal AAD while keeping recovery AAD unchanged.
-	tpm_file := test_principal_tpm_file()
+	tpm_file      := test_principal_tpm_file()
 	tpm_file.hints = valid
 	tpm_encoded: [PRINCIPAL_TPM_FILE_SIZE]u8
 	principal_tpm_file_encode(&tpm_file, &tpm_encoded)
@@ -313,23 +329,27 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	// United_States), verify syntax decode still accepts the altered hints, and
 	// verify AEAD open refuses the tampered file with .Not_Authentic.
 	key_bytes: [KEY_SIZE]u8
-	for i in 0 ..< KEY_SIZE {
+
+	for i in 0..<KEY_SIZE {
 		key_bytes[i] = u8(0x40 + i)
 	}
+
 	plaintext: [SECRET_KEYS_SIZE]u8
-	for i in 0 ..< SECRET_KEYS_SIZE {
+
+	for i in 0..<SECRET_KEYS_SIZE {
 		plaintext[i] = u8(0xA0 + i)
 	}
-	key_text := string(key_bytes[:])
+
+	key_text   := string(key_bytes[:])
 	plain_text := string(plaintext[:])
 
 	// PRINCIPL seal + tamper refusal.
-	sealed_file := test_file()
+	sealed_file      := test_file()
 	sealed_file.hints = valid
 	sealed_encoded: [FILE_SIZE]u8
 	file_encode(&sealed_file, &sealed_encoded)
 	nonce_text := string(sealed_file.nonce[:])
-	aad_text := string(file_additional_data(&sealed_encoded))
+	aad_text   := string(file_additional_data(&sealed_encoded))
 	sealed_out := sealed_file.sealed[:]
 	err: errors.Error_Record
 	outcome, sealed_count := cryptography_primitives.seal_with_chacha20_poly1305(&key_text, &nonce_text, &aad_text, &plain_text, &sealed_out, &err)
@@ -338,8 +358,8 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 
 	opened: [SECRET_KEYS_SIZE]u8
 	opened_slice := opened[:]
-	cipher_text := string(sealed_file.sealed[:])
-	aad_check := string(file_additional_data(&sealed_encoded))
+	cipher_text  := string(sealed_file.sealed[:])
+	aad_check    := string(file_additional_data(&sealed_encoded))
 	open_outcome, open_count := cryptography_primitives.open_with_chacha20_poly1305(&key_text, &nonce_text, &aad_check, &cipher_text, &opened_slice, &err)
 	testing.expect(t, open_outcome == .Succeeded && open_count == SECRET_KEYS_SIZE && opened == plaintext)
 
@@ -348,7 +368,7 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	tampered_decoded, tampered_kept, tamper_prob := file_decode(tampered[:])
 	testing.expect_value(t, tamper_prob, File_Problem.None)
 	testing.expect_value(t, tampered_decoded.hints.keyboard_layout, settings.Keyboard_Layout.United_States)
-	tampered_aad := string(file_additional_data(&tampered_kept))
+	tampered_aad    := string(file_additional_data(&tampered_kept))
 	tampered_cipher := string(tampered_decoded.sealed[:])
 	err = {}
 	tamper_outcome, _ := cryptography_primitives.open_with_chacha20_poly1305(&key_text, &nonce_text, &tampered_aad, &tampered_cipher, &opened_slice, &err)
@@ -356,14 +376,14 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	testing.expect_value(t, err.kind, i64(errors.Kind.Not_Authentic))
 
 	// PRINCIPT seal + tamper refusal (while recovery seal stays valid).
-	sealed_tpm := test_principal_tpm_file()
+	sealed_tpm      := test_principal_tpm_file()
 	sealed_tpm.hints = valid
 	sealed_tpm_encoded: [PRINCIPAL_TPM_FILE_SIZE]u8
 	principal_tpm_file_encode(&sealed_tpm, &sealed_tpm_encoded)
 	tpm_nonce := string(sealed_tpm.nonce[:])
-	tpm_aad := string(principal_tpm_file_additional_data(&sealed_tpm_encoded))
-	tpm_out := sealed_tpm.sealed[:]
-	err = {}
+	tpm_aad   := string(principal_tpm_file_additional_data(&sealed_tpm_encoded))
+	tpm_out   := sealed_tpm.sealed[:]
+	err        = {}
 	outcome, sealed_count = cryptography_primitives.seal_with_chacha20_poly1305(&key_text, &tpm_nonce, &tpm_aad, &plain_text, &tpm_out, &err)
 	testing.expect(t, outcome == .Succeeded && sealed_count == SEALED_SIZE)
 	principal_tpm_file_encode(&sealed_tpm, &sealed_tpm_encoded)
@@ -372,7 +392,7 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	byte_order.write_u32_little_endian(tampered_tpm[OFFSET_UNLOCK_HINTS:], 0, u32(settings.Keyboard_Layout.United_States))
 	tampered_tpm_decoded, tampered_tpm_kept, tpm_tamper_prob := principal_tpm_file_decode(tampered_tpm[:])
 	testing.expect_value(t, tpm_tamper_prob, File_Problem.None)
-	tampered_tpm_aad := string(principal_tpm_file_additional_data(&tampered_tpm_kept))
+	tampered_tpm_aad    := string(principal_tpm_file_additional_data(&tampered_tpm_kept))
 	tampered_tpm_cipher := string(tampered_tpm_decoded.sealed[:])
 	err = {}
 	tamper_outcome, _ = cryptography_primitives.open_with_chacha20_poly1305(&key_text, &tpm_nonce, &tampered_tpm_aad, &tampered_tpm_cipher, &opened_slice, &err)
@@ -382,15 +402,18 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 
 @(private)
 test_machine_file :: proc() -> (file: Machine_File) {
-	for index in 0 ..< SALT_SIZE {
+	for index in 0..<SALT_SIZE {
 		file.salt[index] = u8(7 + index)
 	}
-	for index in 0 ..< NONCE_SIZE {
+
+	for index in 0..<NONCE_SIZE {
 		file.nonce[index] = u8(90 + index)
 	}
-	for index in 0 ..< MACHINE_SEALED_SIZE {
+
+	for index in 0..<MACHINE_SEALED_SIZE {
 		file.sealed[index] = u8(index * 5 + 1)
 	}
+
 	return file
 }
 
@@ -429,7 +452,7 @@ hostile_machine_records_are_refused :: proc(t: ^testing.T) {
 	principal_file := test_file()
 	file_encode(&principal_file, &principal_bytes)
 	expect(t, principal_bytes[:], .Wrong_Size)
-	changed := good
+	changed   := good
 	changed[1] = 'X'
 	expect(t, changed[:], .Wrong_Magic)
 	changed = good
@@ -458,49 +481,62 @@ test_machine_tpm_file :: proc() -> (file: Machine_Tpm_File) {
 	// Two areas as the TPM gives them: a size field, then its bytes.
 	file.public_bytes = 82
 	file.public_area[0], file.public_area[1] = 0x00, 80
-	for index in 2 ..< 82 {
+
+	for index in 2..<82 {
 		file.public_area[index] = u8(index)
 	}
+
 	file.private_bytes = 130
 	file.private_area[0], file.private_area[1] = 0x00, 128
-	for index in 2 ..< 130 {
+
+	for index in 2..<130 {
 		file.private_area[index] = u8(200 - index)
 	}
+
 	// The creation data as the TPM gives it: the selection of PCR 7 and PCR
 	// 11 of SHA-256, a digest, the locality, the name of the parent and its
 	// qualified name, no outside information: 123 bytes with its size field.
 	creation := u8.[0x00, 0x79, 0x00, 0x00, 0x00, 0x01, 0x00, 0x0B, 0x03, 0x80, 0x08, 0x00, 0x00, 0x20]
-	place := copy(file.creation_data[:], creation[:])
-	for index in 0 ..< 32 {
+	place    := copy(file.creation_data[:], creation[:])
+
+	for index in 0..<32 {
 		file.creation_data[place + index] = u8(0x30 + index)
 	}
+
 	place += 32
 	file.creation_data[place + 1], file.creation_data[place + 2] = 0x00, 0x0B // The locality 0, then the hash of the parent name.
 	place += 3
-	for _ in 0 ..< 2 {
+
+	for _ in 0..<2 {
 		file.creation_data[place], file.creation_data[place + 1] = 0x00, 34 // A name: the hash, then the digest.
 		file.creation_data[place + 3] = 0x0B
 		place += 2 + 34
 	}
+
 	place += 2 // No outside information.
 	file.creation_bytes = place
 	// The creation ticket as swtpm gives it: its tag, the owner hierarchy,
 	// and a digest of SHA-512, the largest that the record takes.
-	ticket := [TICKET_HEAD_SIZE]u8{0x80, 0x21, 0x40, 0x00, 0x00, 0x01, 0x00, u8(tpm2.TICKET_DIGEST_LIMIT)}
-	head := copy(file.creation_ticket[:], ticket[:])
+	ticket := [TICKET_HEAD_SIZE]u8 {0x80, 0x21, 0x40, 0x00, 0x00, 0x01, 0x00, u8(tpm2.TICKET_DIGEST_LIMIT)}
+	head   := copy(file.creation_ticket[:], ticket[:])
 	file.ticket_bytes = head + tpm2.TICKET_DIGEST_LIMIT
-	for index in head ..< file.ticket_bytes {
+
+	for index in head..<file.ticket_bytes {
 		file.creation_ticket[index] = 0x5A
 	}
-	for index in 0 ..< NONCE_SIZE {
+
+	for index in 0..<NONCE_SIZE {
 		file.recovery_nonce[index] = u8(30 + index)
 	}
-	for index in 0 ..< MACHINE_SEALED_SIZE {
+
+	for index in 0..<MACHINE_SEALED_SIZE {
 		file.recovery_sealed[index] = u8(index * 3 + 2)
 	}
-	for index in 0 ..< KEY_SIZE {
+
+	for index in 0..<KEY_SIZE {
 		file.key_check[index] = u8(index + 100)
 	}
+
 	return file
 }
 
@@ -517,7 +553,7 @@ a_record_sealed_by_the_tpm_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, file.creation_bytes, 123)
 	testing.expect_value(t, file.ticket_bytes, MACHINE_TPM_TICKET_LIMIT)
 	// The offsets of the table of the guide (docs/PRINCIPALS.md).
-	guide_offsets := ([2]int ).[
+	guide_offsets := ([2]int).[
 		{MACHINE_TPM_OFFSET_PUBLIC, 24},
 		{MACHINE_TPM_OFFSET_PRIVATE, 152},
 		{MACHINE_TPM_OFFSET_CREATION, 408},
@@ -528,9 +564,11 @@ a_record_sealed_by_the_tpm_round_trip :: proc(t: ^testing.T) {
 		{MACHINE_TPM_OFFSET_KEY_CHECK, 796},
 		{MACHINE_TPM_FILE_SIZE, 828},
 	]
+
 	for pair in guide_offsets {
 		testing.expect_value(t, pair[0], pair[1])
 	}
+
 	// Each field at its offset.
 	testing.expect_value(t, bytes[format_header.VERSION_OFFSET], u8(format_header.identity(.Machine_Tpm_Record).version))
 	testing.expect_value(t, bytes[MACHINE_TPM_OFFSET_PCRS], u8(0x80)) // PCR 7 and PCR 11: 0x880, little-endian.
@@ -573,7 +611,7 @@ hostile_records_sealed_by_the_tpm_are_refused :: proc(t: ^testing.T) {
 	}
 	expect(t, good[:MACHINE_TPM_FILE_SIZE - 1], .Wrong_Size)
 	expect(t, nil, .Wrong_Size)
-	changed := good
+	changed   := good
 	changed[7] = 'K'
 	expect(t, changed[:], .Wrong_Magic)
 	changed = good
@@ -618,9 +656,11 @@ hostile_records_sealed_by_the_tpm_are_refused :: proc(t: ^testing.T) {
 	short := file
 	short.creation_ticket[TICKET_DIGEST_SIZE_PLACE] = DIGEST_OF_SHA256
 	short.ticket_bytes = TICKET_HEAD_SIZE + DIGEST_OF_SHA256
-	for index in short.ticket_bytes ..< MACHINE_TPM_TICKET_LIMIT {
+
+	for index in short.ticket_bytes..<MACHINE_TPM_TICKET_LIMIT {
 		short.creation_ticket[index] = 0
 	}
+
 	short_bytes: [MACHINE_TPM_FILE_SIZE]u8
 	machine_tpm_file_encode(&short, &short_bytes)
 	expect(t, short_bytes[:], .None)
@@ -649,9 +689,11 @@ the_recovery_key_is_base32_in_groups :: proc(t: ^testing.T) {
 	zero_text := recovery_key_text(&zero)
 	testing.expect_value(t, string(zero_text[:]), "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA")
 	full: [RECOVERY_KEY_SIZE]u8
+
 	for &item in full {
 		item = 0xFF
 	}
+
 	full_text := recovery_key_text(&full)
 	testing.expect_value(t, string(full_text[:]), "7777-7777-7777-7777-7777-7777-7777-7777")
 
@@ -661,28 +703,30 @@ the_recovery_key_is_base32_in_groups :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, Recovery_Problem.None)
 	testing.expect(t, parsed == key)
 	lower := "mzxw6ytb mzxw6ytb mzxw6ytbmzxw6ytb"
-	parsed, problem = recovery_key_parse(transmute([]u8)lower)
+	parsed, problem = recovery_key_parse(transmute([]u8) lower)
 	testing.expect_value(t, problem, Recovery_Problem.None)
 	testing.expect(t, parsed == key)
+
 	// Each byte of the key changes the text.
-	for index in 0 ..< RECOVERY_KEY_SIZE {
-		other := key
+	for index in 0..<RECOVERY_KEY_SIZE {
+		other        := key
 		other[index] ~= 1
-		other_text := recovery_key_text(&other)
+		other_text   := recovery_key_text(&other)
 		back, other_problem := recovery_key_parse(other_text[:])
 		testing.expect_value(t, other_problem, Recovery_Problem.None)
 		testing.expect(t, back == other)
 		testing.expect(t, other_text != text)
 	}
+
 	// The refusals.
-	one := "MZXW-6YTB-MZXW-6YTB-MZXW-6YTB-MZXW-6YT1"
-	_, problem = recovery_key_parse(transmute([]u8)one)
+	one       := "MZXW-6YTB-MZXW-6YTB-MZXW-6YTB-MZXW-6YT1"
+	_, problem = recovery_key_parse(transmute([]u8) one)
 	testing.expect_value(t, problem, Recovery_Problem.Bad_Character)
-	short := "MZXW-6YTB-MZXW-6YTB-MZXW-6YTB-MZXW-6YT"
-	_, problem = recovery_key_parse(transmute([]u8)short)
+	short     := "MZXW-6YTB-MZXW-6YTB-MZXW-6YTB-MZXW-6YT"
+	_, problem = recovery_key_parse(transmute([]u8) short)
 	testing.expect_value(t, problem, Recovery_Problem.Wrong_Length)
-	long := "MZXW-6YTB-MZXW-6YTB-MZXW-6YTB-MZXW-6YTBA"
-	_, problem = recovery_key_parse(transmute([]u8)long)
+	long      := "MZXW-6YTB-MZXW-6YTB-MZXW-6YTB-MZXW-6YTBA"
+	_, problem = recovery_key_parse(transmute([]u8) long)
 	testing.expect_value(t, problem, Recovery_Problem.Wrong_Length)
 	_, problem = recovery_key_parse(nil)
 	testing.expect_value(t, problem, Recovery_Problem.Wrong_Length)
@@ -695,19 +739,21 @@ the_recovery_key_is_base32_in_groups :: proc(t: ^testing.T) {
 the_recovery_seal_key_and_the_key_check_differ :: proc(t: ^testing.T) {
 	recovery: [RECOVERY_KEY_SIZE]u8
 	machine_key: [MACHINE_KEY_SIZE]u8
-	for index in 0 ..< RECOVERY_KEY_SIZE {
-		recovery[index] = u8(index + 1)
+
+	for index in 0..<RECOVERY_KEY_SIZE {
+		recovery[index]    = u8(index + 1)
 		machine_key[index] = u8(index + 1)
 	}
+
 	seal_key := recovery_seal_key(&recovery)
 	testing.expect(t, seal_key == recovery_seal_key(&recovery))
 	check := machine_key_check(&machine_key)
 	testing.expect(t, check == machine_key_check(&machine_key))
 	testing.expect(t, seal_key != check)
-	other_key := machine_key
+	other_key    := machine_key
 	other_key[31] = 1
 	testing.expect(t, machine_key_check(&other_key) != check)
-	other_recovery := recovery
+	other_recovery   := recovery
 	other_recovery[0] = 0
 	testing.expect(t, recovery_seal_key(&other_recovery) != seal_key)
 	zero: [KEY_SIZE]u8
@@ -724,14 +770,17 @@ test_principal_tpm_file :: proc() -> (file: Principal_Tpm_File) {
 	file.pcrs = tpm2.PCR_SET
 	// The four parts of the record of the machine key: the same form.
 	file.object = test_machine_tpm_file().object
-	for index in 0 ..< NONCE_SIZE {
+
+	for index in 0..<NONCE_SIZE {
 		file.nonce[index] = u8(60 + index)
 		file.recovery_nonce[index] = u8(70 + index)
 	}
-	for index in 0 ..< SEALED_SIZE {
+
+	for index in 0..<SEALED_SIZE {
 		file.sealed[index] = u8(index * 7 + 3)
 		file.recovery_sealed[index] = u8(index * 11 + 5)
 	}
+
 	return file
 }
 
@@ -746,7 +795,7 @@ a_principal_file_sealed_by_the_tpm_round_trip :: proc(t: ^testing.T) {
 	testing.expect(t, kept == bytes)
 	testing.expect_value(t, string(bytes[:8]), format_header.identity(.Principal_Tpm_File).magic)
 	// The offsets of the table of the guide (docs/PRINCIPALS.md).
-	guide_offsets := ([2]int ).[
+	guide_offsets := ([2]int).[
 		{OFFSET_IDENTIFIER, 44},
 		{OFFSET_UNLOCK_HINTS, 156},
 		{PRINCIPAL_TPM_OFFSET_PCRS, 180},
@@ -760,9 +809,11 @@ a_principal_file_sealed_by_the_tpm_round_trip :: proc(t: ^testing.T) {
 		{PRINCIPAL_TPM_OFFSET_RECOVERY_SEALED, 1008},
 		{PRINCIPAL_TPM_FILE_SIZE, 1088},
 	]
+
 	for pair in guide_offsets {
 		testing.expect_value(t, pair[0], pair[1])
 	}
+
 	// The first part has the form of the file under the passphrase alone.
 	testing.expect_value(t, bytes[OFFSET_NAME_LENGTH], u8(file.name_length))
 	testing.expect_value(t, bytes[OFFSET_SIGNING_PUBLIC_KEY], file.signing_public_key[0])
@@ -798,7 +849,7 @@ hostile_principal_files_sealed_by_the_tpm_are_refused :: proc(t: ^testing.T) {
 	}
 	expect(t, good[:PRINCIPAL_TPM_FILE_SIZE - 1], .Wrong_Size)
 	expect(t, nil, .Wrong_Size)
-	changed := good
+	changed   := good
 	changed[7] = 'L'
 	expect(t, changed[:], .Wrong_Magic)
 	changed = good
@@ -808,9 +859,11 @@ hostile_principal_files_sealed_by_the_tpm_are_refused :: proc(t: ^testing.T) {
 	changed[format_header.VERSION_OFFSET] = u8((format_header.identity(.Principal_Tpm_File).version - 1))
 	expect(t, changed[:], .Older_Format)
 	changed = good
-	for index in 0 ..< PRINCIPAL_IDENTIFIER_SIZE {
+
+	for index in 0..<PRINCIPAL_IDENTIFIER_SIZE {
 		changed[OFFSET_IDENTIFIER + index] = 0
 	}
+
 	expect(t, changed[:], .Zero_Identifier)
 	changed = good
 	changed[OFFSET_PASSES] = u8(DERIVATION_PASSES - 1) // A cheaper derivation.
@@ -852,18 +905,21 @@ the_keys_of_a_principal_sealed_by_the_tpm_differ :: proc(t: ^testing.T) {
 	passphrase_key: [KEY_SIZE]u8
 	tpm_secret: [TPM_SECRET_SIZE]u8
 	recovery: [RECOVERY_KEY_SIZE]u8
-	for index in 0 ..< KEY_SIZE {
+
+	for index in 0..<KEY_SIZE {
 		passphrase_key[index] = u8(index + 1)
-		tpm_secret[index] = u8(index + 1)
+		tpm_secret[index]     = u8(index + 1)
 	}
-	for index in 0 ..< RECOVERY_KEY_SIZE {
+
+	for index in 0..<RECOVERY_KEY_SIZE {
 		recovery[index] = u8(index + 1)
 	}
+
 	authorization := principal_authorization_value(&passphrase_key)
-	seal_key := principal_tpm_seal_key(&tpm_secret, &passphrase_key)
+	seal_key      := principal_tpm_seal_key(&tpm_secret, &passphrase_key)
 	testing.expect(t, seal_key == principal_tpm_seal_key(&tpm_secret, &passphrase_key))
 	testing.expect(t, authorization != seal_key)
-	other_secret := tpm_secret
+	other_secret    := tpm_secret
 	other_secret[0] ~= 1
 	testing.expect(t, principal_tpm_seal_key(&other_secret, &passphrase_key) != seal_key)
 	other_passphrase_key := passphrase_key
@@ -880,12 +936,12 @@ the_keys_of_a_principal_sealed_by_the_tpm_differ :: proc(t: ^testing.T) {
 @(test)
 the_changes_that_a_file_takes :: proc(t: ^testing.T) {
 	cases := (struct {
-		form:         Principal_Record_Form,
-		mode:         Unlock_Mode,
-		has_tpm:      bool,
-		seal_allowed: bool,
-		problem:      Change_Problem,
-	} ).[
+			form:         Principal_Record_Form,
+			mode:         Unlock_Mode,
+			has_tpm:      bool,
+			seal_allowed: bool,
+			problem:      Change_Problem,
+		}).[
 		// The modes of unlock that are no change come first: each is refused.
 		{.Sealed_By_The_Tpm, .Unlock, true, true, .Unknown_Change},
 		{.Sealed_By_The_Tpm, .Unlock_Machine_Key_Held, true, true, .Unknown_Change},
@@ -914,15 +970,19 @@ the_changes_that_a_file_takes :: proc(t: ^testing.T) {
 		{.Passphrase, .Change_Passphrase, false, false, .None},
 		{.Passphrase, .Change_Passphrase, true, true, .None},
 	]
+
 	for item in cases {
 		testing.expect_value(t, change_problem(item.form, item.mode, item.has_tpm, item.seal_allowed), item.problem)
 	}
+
 	for problem in Change_Problem {
 		testing.expect(t, len(change_problem_sentences[problem]) > 0)
 	}
+
 	// The window of unlock shows the sentence of an end on one line of
 	// 63 cells after its margin: no sentence is cut.
 	WINDOW_LINE_CELLS :: 63
+
 	for end in Change_End {
 		testing.expect(t, len(change_end_sentences[end]) > 0)
 		testing.expect(t, len(change_end_sentences[end]) <= WINDOW_LINE_CELLS)
@@ -934,10 +994,12 @@ the_changes_that_a_file_takes :: proc(t: ^testing.T) {
 @(test)
 the_word_of_the_mode_of_unlock :: proc(t: ^testing.T) {
 	refused := u64.[u64(max(Unlock_Mode)) + 1, u64(max(Unlock_Mode)) + 2, 1 << 32, max(u64)]
+
 	for word in refused {
 		_, ok := unlock_mode_of_word(word)
 		testing.expect(t, !ok, "invalid unlock mode word was accepted")
 	}
+
 	for mode in Unlock_Mode {
 		read, ok := unlock_mode_of_word(u64(mode))
 		testing.expect(t, ok)
@@ -950,10 +1012,10 @@ the_word_of_the_mode_of_unlock :: proc(t: ^testing.T) {
 @(test)
 the_prompts_that_offer_the_recovery_key :: proc(t: ^testing.T) {
 	cases := (struct {
-		form:    Principal_Record_Form,
-		has_tpm: bool,
-		offered: bool,
-	} ).[
+			form:    Principal_Record_Form,
+			has_tpm: bool,
+			offered: bool,
+		}).[
 		{.Sealed_By_The_Tpm, true, true},
 		// With no TPM service the prompt asks for the recovery key already.
 		{.Sealed_By_The_Tpm, false, false},
@@ -962,6 +1024,7 @@ the_prompts_that_offer_the_recovery_key :: proc(t: ^testing.T) {
 		{.Passphrase, false, false},
 		{.Unknown, true, false},
 	]
+
 	for item in cases {
 		testing.expect_value(t, recovery_key_offered_at_unlock(item.form, item.has_tpm), item.offered)
 	}
@@ -973,12 +1036,14 @@ the_prompts_that_offer_the_recovery_key :: proc(t: ^testing.T) {
 @(test)
 change_principal_guard_refuses_invalid_and_mismatched_principals :: proc(t: ^testing.T) {
 	invalid_numbers := u64.[MACHINE, PRINCIPAL_CAPACITY, PRINCIPAL_CAPACITY + 1, 1 << 32, max(u64)]
+
 	for bad in invalid_numbers {
 		testing.expect(t, !change_principal_valid(bad))
 		testing.expect(t, !change_principal_matches(bad, bad))
 		testing.expect(t, !change_principal_matches(bad, 1))
 		testing.expect(t, !change_principal_matches(1, bad))
 	}
+
 	testing.expect(t, change_principal_valid(1))
 	testing.expect(t, change_principal_matches(1, 1))
 }
@@ -992,23 +1057,26 @@ test_sealed_principl_record :: proc(
 	passphrase_key: ^[KEY_SIZE]u8,
 ) -> (bytes: [FILE_SIZE]u8) {
 	file: Principal_File
-	file.name_length = copy(file.name[:], name)
-	file.identifier = test_file().identifier
+	file.name_length        = copy(file.name[:], name)
+	file.identifier         = test_file().identifier
 	signing, unlocking, ok := secret_keys_public_keys(secrets)
 	assert(ok)
 	file.signing_public_key = signing
-	file.unlock_public_key = unlocking
-	for index in 0 ..< SALT_SIZE {
+	file.unlock_public_key  = unlocking
+
+	for index in 0..<SALT_SIZE {
 		file.salt[index] = u8(0x21 + index)
 	}
-	for index in 0 ..< NONCE_SIZE {
+
+	for index in 0..<NONCE_SIZE {
 		file.nonce[index] = u8(0x41 + index)
 	}
+
 	file_encode(&file, &bytes)
-	key_text := string(passphrase_key^[:])
-	nonce_text := string(file.nonce[:])
-	additional := string(file_additional_data(&bytes))
-	plain_text := string(secrets^[:])
+	key_text     := string(passphrase_key^[:])
+	nonce_text   := string(file.nonce[:])
+	additional   := string(file_additional_data(&bytes))
+	plain_text   := string(secrets^[:])
 	sealed_slice := file.sealed[:]
 	error: errors.Error_Record
 	_, count := cryptography_primitives.seal_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &plain_text, &sealed_slice, &error)
@@ -1024,12 +1092,15 @@ test_sealed_principl_record :: proc(
 record_open_verify_refuses_corrupted_and_mismatched_records :: proc(t: ^testing.T) {
 	secrets: [SECRET_KEYS_SIZE]u8
 	passphrase_key: [KEY_SIZE]u8
-	for index in 0 ..< SECRET_KEYS_SIZE {
+
+	for index in 0..<SECRET_KEYS_SIZE {
 		secrets[index] = u8(0x11 + index * 3)
 	}
-	for index in 0 ..< KEY_SIZE {
+
+	for index in 0..<KEY_SIZE {
 		passphrase_key[index] = u8(0x71 + index * 5)
 	}
+
 	good := test_sealed_principl_record("alice", &secrets, &passphrase_key)
 
 	// Nil pointers and all-zero expected secrets are refused.
@@ -1047,12 +1118,12 @@ record_open_verify_refuses_corrupted_and_mismatched_records :: proc(t: ^testing.
 	testing.expect_value(t, record_open_verify(oversized[:], &passphrase_key, &secrets), Record_Verify_Problem.Decode_Failed)
 
 	// Wrong passphrase key fails decryption.
-	wrong_key := passphrase_key
+	wrong_key    := passphrase_key
 	wrong_key[0] ~= 0x01
 	testing.expect_value(t, record_open_verify(good[:], &wrong_key, &secrets), Record_Verify_Problem.Open_Failed)
 
 	// Flipping any single bit across the entire 216-byte record fails verification.
-	for byte_index in 0 ..< FILE_SIZE {
+	for byte_index in 0..<FILE_SIZE {
 		tampered := good
 		tampered[byte_index] ~= 0x80
 		problem := record_open_verify(tampered[:], &passphrase_key, &secrets)
@@ -1060,9 +1131,9 @@ record_open_verify_refuses_corrupted_and_mismatched_records :: proc(t: ^testing.
 	}
 
 	// A validly encrypted record holding different secrets is refused with Secrets_Mismatch.
-	other_secrets := secrets
+	other_secrets    := secrets
 	other_secrets[0] ~= 0x01
-	other_record := test_sealed_principl_record("alice", &other_secrets, &passphrase_key)
+	other_record     := test_sealed_principl_record("alice", &other_secrets, &passphrase_key)
 	testing.expect_value(t, record_open_verify(other_record[:], &passphrase_key, &secrets), Record_Verify_Problem.Secrets_Mismatch)
 
 	// A validly encrypted record whose header public keys do not match its secrets is refused.
@@ -1071,10 +1142,10 @@ record_open_verify_refuses_corrupted_and_mismatched_records :: proc(t: ^testing.
 	wrong_pub_file.signing_public_key[0] ~= 0x01
 	wrong_pub_bytes: [FILE_SIZE]u8
 	file_encode(&wrong_pub_file, &wrong_pub_bytes)
-	key_text := string(passphrase_key[:])
-	nonce_text := string(wrong_pub_file.nonce[:])
-	additional := string(file_additional_data(&wrong_pub_bytes))
-	plain_text := string(secrets[:])
+	key_text     := string(passphrase_key[:])
+	nonce_text   := string(wrong_pub_file.nonce[:])
+	additional   := string(file_additional_data(&wrong_pub_bytes))
+	plain_text   := string(secrets[:])
 	sealed_slice := wrong_pub_file.sealed[:]
 	error: errors.Error_Record
 	_, count := cryptography_primitives.seal_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &plain_text, &sealed_slice, &error)
@@ -1095,13 +1166,16 @@ non_tpm_recovery_seal_and_open_enforces_strict_borders :: proc(t: ^testing.T) {
 	secrets: [SECRET_KEYS_SIZE]u8
 	recovery_key: [RECOVERY_KEY_SIZE]u8
 	nonce: [NONCE_SIZE]u8
-	for index in 0 ..< SECRET_KEYS_SIZE {
+
+	for index in 0..<SECRET_KEYS_SIZE {
 		secrets[index] = u8(0x33 + index * 7)
 	}
-	for index in 0 ..< RECOVERY_KEY_SIZE {
+
+	for index in 0..<RECOVERY_KEY_SIZE {
 		recovery_key[index] = u8(0xA1 + index * 3)
 	}
-	for index in 0 ..< NONCE_SIZE {
+
+	for index in 0..<NONCE_SIZE {
 		nonce[index] = u8(0x55 + index)
 	}
 
@@ -1181,11 +1255,11 @@ non_tpm_recovery_seal_and_open_enforces_strict_borders :: proc(t: ^testing.T) {
 	testing.expect_value(t, prob, Non_Tpm_Recovery_Problem.Wrong_Size)
 
 	// Bit-flip tamper sweep across EVERY SINGLE byte of the 200-byte record.
-	for byte_index in 0 ..< NON_TPM_RECOVERY_SIZE {
+	for byte_index in 0..<NON_TPM_RECOVERY_SIZE {
 		tampered := record_bytes
 		tampered[byte_index] ~= 0x01
-		opened_secrets[0] = 0xFF
-		_, tamper_prob := non_tpm_recovery_open(tampered[:], &recovery_key, 1, &opened_secrets)
+		opened_secrets[0]     = 0xFF
+		_, tamper_prob       := non_tpm_recovery_open(tampered[:], &recovery_key, 1, &opened_secrets)
 		testing.expect(t, tamper_prob != .None, "tamper unexpectedly opened")
 		testing.expect(t, opened_secrets == zero_secrets)
 	}
@@ -1196,10 +1270,10 @@ non_tpm_recovery_seal_and_open_enforces_strict_borders :: proc(t: ^testing.T) {
 	forged[NON_TPM_RECOVERY_OFFSET_SIGNING_PUBLIC_KEY] ~= 0x01
 	aead_key: [KEY_SIZE]u8
 	testing.expect(t, non_tpm_recovery_derive_key(&recovery_key, 1, &aead_key))
-	key_text := string(aead_key[:])
-	nonce_text := string(nonce[:])
-	additional := string(forged[:NON_TPM_RECOVERY_OFFSET_SEALED])
-	plain_text := string(secrets[:])
+	key_text     := string(aead_key[:])
+	nonce_text   := string(nonce[:])
+	additional   := string(forged[:NON_TPM_RECOVERY_OFFSET_SEALED])
+	plain_text   := string(secrets[:])
 	sealed_slice := forged[NON_TPM_RECOVERY_OFFSET_SEALED:][:SEALED_SIZE]
 	error: errors.Error_Record
 	_, count := cryptography_primitives.seal_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &plain_text, &sealed_slice, &error)
@@ -1238,12 +1312,15 @@ non_tpm_recovery_seal_and_open_enforces_strict_borders :: proc(t: ^testing.T) {
 @(test)
 the_words_of_each_mode_of_unlock :: proc(t: ^testing.T) {
 	asked := Unlock_Mode.[.Create_Principal, .Set_Machine_Passphrase, .Seal_Machine_Key, .Change_Passphrase, .New_Recovery_Key, .Machine_Key_Without_Window, .Prove_Wide_Grant, .Remove_Principal]
+
 	for mode, index in asked {
 		testing.expect(t, mode_words(mode) != mode_words(.Unlock))
+
 		for other in asked[index + 1:] {
 			testing.expect(t, mode_words(mode) != mode_words(other))
 		}
 	}
+
 	testing.expect_value(t, mode_words(.Unlock_Machine_Key_Held), mode_words(.Unlock))
 }
 
@@ -1256,12 +1333,15 @@ a_new_recovery_key_keeps_the_seal_of_the_passphrase :: proc(t: ^testing.T) {
 	before: [PRINCIPAL_TPM_FILE_SIZE]u8
 	principal_tpm_file_encode(&file, &before)
 	renewed := file
-	for index in 0 ..< NONCE_SIZE {
+
+	for index in 0..<NONCE_SIZE {
 		renewed.recovery_nonce[index] ~= 0xff
 	}
-	for index in 0 ..< SEALED_SIZE {
+
+	for index in 0..<SEALED_SIZE {
 		renewed.recovery_sealed[index] ~= 0xff
 	}
+
 	after: [PRINCIPAL_TPM_FILE_SIZE]u8
 	principal_tpm_file_encode(&renewed, &after)
 	testing.expect(t, string(principal_tpm_file_additional_data(&before)) == string(principal_tpm_file_additional_data(&after)))
@@ -1273,7 +1353,7 @@ a_new_recovery_key_keeps_the_seal_of_the_passphrase :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, File_Problem.None)
 	// A new salt changes the additional data of the seal under the seal
 	// key, and not the one of the copy under the recovery key.
-	salted := file
+	salted         := file
 	salted.salt[0] ~= 1
 	salted_bytes: [PRINCIPAL_TPM_FILE_SIZE]u8
 	principal_tpm_file_encode(&salted, &salted_bytes)
@@ -1287,14 +1367,17 @@ test_machine_tpm_passphrase_file :: proc() -> (file: Machine_Tpm_Passphrase_File
 	file.pcrs = tpm2.PCR_SET
 	// The four parts of the record of the machine key: the same form.
 	file.object = test_machine_tpm_file().object
-	for index in 0 ..< NONCE_SIZE {
+
+	for index in 0..<NONCE_SIZE {
 		file.nonce[index] = u8(110 + index)
 		file.recovery_nonce[index] = u8(130 + index)
 	}
-	for index in 0 ..< MACHINE_SEALED_SIZE {
+
+	for index in 0..<MACHINE_SEALED_SIZE {
 		file.sealed[index] = u8(index * 13 + 7)
 		file.recovery_sealed[index] = u8(index * 17 + 9)
 	}
+
 	return file
 }
 
@@ -1309,7 +1392,7 @@ a_record_sealed_by_the_tpm_with_the_machine_passphrase_round_trip :: proc(t: ^te
 	testing.expect(t, kept == bytes)
 	testing.expect_value(t, string(bytes[:8]), format_header.identity(.Machine_Tpm_Passphrase_Record).magic)
 	// The offsets of the table of the guide (docs/PRINCIPALS.md).
-	guide_offsets := ([2]int ).[
+	guide_offsets := ([2]int).[
 		{MACHINE_OFFSET_SALT, 20},
 		{MACHINE_TPM_PASSPHRASE_OFFSET_PCRS, 36},
 		{MACHINE_TPM_PASSPHRASE_OFFSET_SEALED_OBJECT + SEALED_OBJECT_OFFSET_PUBLIC_BYTES, 40},
@@ -1323,9 +1406,11 @@ a_record_sealed_by_the_tpm_with_the_machine_passphrase_round_trip :: proc(t: ^te
 		{MACHINE_TPM_PASSPHRASE_OFFSET_RECOVERY_SEALED, 832},
 		{MACHINE_TPM_PASSPHRASE_FILE_SIZE, 880},
 	]
+
 	for pair in guide_offsets {
 		testing.expect_value(t, pair[0], pair[1])
 	}
+
 	// Each field at its offset.
 	testing.expect_value(t, bytes[format_header.VERSION_OFFSET], u8(format_header.identity(.Machine_Tpm_Passphrase_Record).version))
 	testing.expect_value(t, bytes[MACHINE_OFFSET_SALT], file.salt[0])
@@ -1364,7 +1449,7 @@ hostile_records_sealed_by_the_tpm_with_the_machine_passphrase_are_refused :: pro
 	}
 	expect(t, good[:MACHINE_TPM_PASSPHRASE_FILE_SIZE - 1], .Wrong_Size)
 	expect(t, nil, .Wrong_Size)
-	changed := good
+	changed   := good
 	changed[7] = 'T'
 	expect(t, changed[:], .Wrong_Magic)
 	changed = good
@@ -1412,15 +1497,17 @@ hostile_records_sealed_by_the_tpm_with_the_machine_passphrase_are_refused :: pro
 the_keys_of_the_machine_passphrase_with_the_tpm_differ :: proc(t: ^testing.T) {
 	passphrase_key: [KEY_SIZE]u8
 	tpm_secret: [TPM_SECRET_SIZE]u8
-	for index in 0 ..< KEY_SIZE {
+
+	for index in 0..<KEY_SIZE {
 		passphrase_key[index] = u8(index + 1)
-		tpm_secret[index] = u8(index + 1)
+		tpm_secret[index]     = u8(index + 1)
 	}
+
 	authorization := machine_authorization_value(&passphrase_key)
-	seal_key := machine_tpm_passphrase_seal_key(&tpm_secret, &passphrase_key)
+	seal_key      := machine_tpm_passphrase_seal_key(&tpm_secret, &passphrase_key)
 	testing.expect(t, seal_key == machine_tpm_passphrase_seal_key(&tpm_secret, &passphrase_key))
 	testing.expect(t, authorization != seal_key)
-	other_secret := tpm_secret
+	other_secret    := tpm_secret
 	other_secret[0] ~= 1
 	testing.expect(t, machine_tpm_passphrase_seal_key(&other_secret, &passphrase_key) != seal_key)
 	other_passphrase_key := passphrase_key
@@ -1464,10 +1551,10 @@ a_new_machine_passphrase_keeps_the_copy_under_the_recovery_key :: proc(t: ^testi
 	file := test_machine_tpm_passphrase_file()
 	before: [MACHINE_TPM_PASSPHRASE_FILE_SIZE]u8
 	machine_tpm_passphrase_file_encode(&file, &before)
-	renewed := file
+	renewed         := file
 	renewed.salt[0] ~= 1
-	renewed.nonce[0] ~= 1
-	renewed.sealed[0] ~= 1
+	renewed.nonce[0]        ~= 1
+	renewed.sealed[0]       ~= 1
 	renewed.private_area[2] ~= 1
 	after: [MACHINE_TPM_PASSPHRASE_FILE_SIZE]u8
 	machine_tpm_passphrase_file_encode(&renewed, &after)
@@ -1484,14 +1571,16 @@ a_new_machine_passphrase_keeps_the_copy_under_the_recovery_key :: proc(t: ^testi
 @(test)
 the_storage_key_is_a_use_of_its_own_of_the_unlock_key :: proc(t: ^testing.T) {
 	secret: [KEY_SIZE]u8
-	for index in 0 ..< KEY_SIZE {
+
+	for index in 0..<KEY_SIZE {
 		secret[index] = u8(index + 1)
 	}
+
 	storage := principal_storage_key(&secret)
 	testing.expect(t, storage != secret)
 	testing.expect(t, storage != keyed_hash(secret[:], RECOVERY_SEAL_TEXT))
 	testing.expect(t, storage != keyed_hash(secret[:], PRINCIPAL_AUTHORIZATION_TEXT))
-	other := secret
+	other    := secret
 	other[0] ~= 1
 	testing.expect(t, principal_storage_key(&other) != storage)
 	testing.expect(t, principal_storage_key(&secret) == storage)

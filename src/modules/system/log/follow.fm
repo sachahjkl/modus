@@ -98,7 +98,7 @@ follow_row_of :: proc "contextless" (number: u64, record: ^op.Log_Record) -> (ro
 		slot      = i64(record.process),
 		level     = level,
 		form      = form,
-		continues = record.more != 0 ? 1 : 0,
+		continues = record.more != 0 ?1: 0,
 	}
 	copy(row.process[:len(row.process) - 1], system.name_of(record.name[:]))
 	switch form {
@@ -106,7 +106,7 @@ follow_row_of :: proc "contextless" (number: u64, record: ^op.Log_Record) -> (ro
 		count := min(int(record.text_count), len(row.text))
 		copy(row.text[:], record.text[:count])
 		row.text_count = u32(count)
-		row.runs = record.run_count
+		row.runs       = record.run_count
 	case .Fact:
 	}
 	return row, true
@@ -136,19 +136,22 @@ follow_lost_count :: proc "contextless" (principal: u64, count: u64) {
 follow_pump :: proc "contextless" () {
 	if !system.output_read_by(&follow) {
 		follow_next = settled_next
-		for index in 0 ..< principals.PRINCIPAL_CAPACITY {
+
+		for index in 0..<principals.PRINCIPAL_CAPACITY {
 			follow_principal_next[index] = scope_counts[index]
 		}
+
 		return
 	}
+
 	for follow_next < settled_next {
 		place, settled := record_settled(follow_next)
 		if !settled || !place.known || place.principal >= principals.PRINCIPAL_CAPACITY {
 			follow_next += 1
 			continue
 		}
-		record, whole := record_copy(follow_next)
-		row, row_ok := follow_row_of(place.scope_number, &record)
+		record, whole  := record_copy(follow_next)
+		row, row_ok    := follow_row_of(place.scope_number, &record)
 		action, target := scope_rules.follow_record_decide(settled, place.known, place.principal, whole, row_ok)
 		switch action {
 		case .Skip:

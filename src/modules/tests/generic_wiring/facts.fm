@@ -24,15 +24,15 @@ Wrong :: struct {
 // several limits of the root service give one status.
 @(log_fact = "generic_wiring: WRONG: {what} {status}; the error record: {error_kind} {error_unit} {error_operation} {error_argument} {error_value} {error_limit} {error_found}")
 Wrong_Refused :: struct {
-	status:          u64,
-	error_kind:      u64,
-	error_unit:      u64,
+	status:     u64,
+	error_kind: u64,
+	error_unit: u64,
 	error_operation: u64,
 	error_argument:  u64,
 	error_value:     u64,
 	error_limit:     u64,
 	error_found:     u64,
-	what:            value_kinds.Text_View,
+	what: value_kinds.Text_View,
 }
 
 // A refusal of the test came with another outcome or error record than
@@ -111,12 +111,12 @@ Chain_Kept :: struct {
 Wrong_No_Field_End :: struct {
 	joined_status_word: u64,
 	end_status_word:    u64,
-	end_word:           u64,
-	error_kind:         i64,
-	error_unit:         i64,
-	error_argument:     i64,
-	error_value:        i64,
-	error_limit:        i64,
+	end_word:       u64,
+	error_kind:     i64,
+	error_unit:     i64,
+	error_argument: i64,
+	error_value:    i64,
+	error_limit:    i64,
 }
 
 // filter with a condition on the field 0 ended at once with the error

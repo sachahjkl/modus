@@ -47,8 +47,9 @@ stage_inputs_check :: proc "contextless" (sandbox: ^Builder_Sandbox_Spec) -> (st
 		return -1, .Too_Many_Inputs
 	}
 	stage = -1
-	for index in 0 ..< int(sandbox.input_count) {
-		input := &sandbox.inputs[index]
+
+	for index in 0..<int(sandbox.input_count) {
+		input         := &sandbox.inputs[index]
 		kind, kind_ok := object_cache.cache_object_kind_of_word(u64(input.kind))
 		if string(input.name_bytes[:min(int(input.name_length), len(input.name_bytes))]) == STAGE_INPUT_NAME {
 			if !kind_ok || kind != .Blob {
@@ -59,6 +60,7 @@ stage_inputs_check :: proc "contextless" (sandbox: ^Builder_Sandbox_Spec) -> (st
 			return -1, .Bad_Input_Kind
 		}
 	}
+
 	if stage < 0 {
 		return -1, .Not_A_Stage
 	}
@@ -87,8 +89,9 @@ stage_export :: proc "contextless" (file: []u8) -> (export: u32, ok: bool) {
 	if !result_ok || result != .Integer {
 		return 0, false
 	}
-	directions := [3]module.Direction{.Read, .Append, .Change}
-	for index in 0 ..< 3 {
+	directions := [3]module.Direction {.Read, .Append, .Change}
+
+	for index in 0..<3 {
 		type, type_ok := module.function_parameter_type(function, index)
 		direction, direction_ok := module.function_parameter_direction(function, index)
 		need, need_ok := module.parameter_need_of_word(function.parameter_needs[index])
@@ -96,5 +99,6 @@ stage_export :: proc "contextless" (file: []u8) -> (export: u32, ok: bool) {
 			return 0, false
 		}
 	}
+
 	return 1, true
 }

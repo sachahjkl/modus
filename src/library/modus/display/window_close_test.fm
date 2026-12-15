@@ -32,29 +32,31 @@ close_answers :: proc(window: ^Window) -> (answers: int) {
 			answers += 1
 		}
 	}
+
 	return
 }
 
 @(private = "file")
 close_asked_push :: proc(window: ^Window) {
-	assert(ring.push(&window.ring.completions, ring.Record{kind = u32(Event_Kind.Close_Asked)}))
+	assert(ring.push(&window.ring.completions, ring.Record {kind = u32(Event_Kind.Close_Asked)}))
 }
 
 // Close_Asked has no value: each word that is not 0, at each place, is
 // refused, so a record of another contract is never a close.
 @(test)
 a_close_asked_with_a_value_is_refused :: proc(t: ^testing.T) {
-	for place in 0 ..< 7 {
-		for word in ([]u64{1, max(u64)}) {
+	for place in 0..<7 {
+		for word in ([]u64 { 1, max(u64) }) {
 			values: [7]u64
 			values[place] = word
-			event, ok := event_of_record({kind = u32(Event_Kind.Close_Asked), values = values})
+			event, ok    := event_of_record({kind = u32(Event_Kind.Close_Asked), values = values})
 			testing.expect(t, !ok && event == {}, "Close_Asked with %v at %v was accepted")
 		}
 	}
+
 	event, ok := event_of_record({kind = u32(Event_Kind.Close_Asked)})
 	testing.expect(t, ok)
-	testing.expect_value(t, event, Event{kind = .Close_Asked})
+	testing.expect_value(t, event, Event {kind = .Close_Asked})
 	// The word past the last event names no event.
 	_, past_ok := event_of_record({kind = u32(max(Event_Kind)) + 1})
 	testing.expect(t, !past_ok)
@@ -64,7 +66,7 @@ a_close_asked_with_a_value_is_refused :: proc(t: ^testing.T) {
 // none.
 @(test)
 the_word_of_close_ready_is_a_command :: proc(t: ^testing.T) {
-	testing.expect_value(t, role_contract.DISPLAY_WINDOW_COMMAND_COUNT, u32(len([Command]bool{}) - 1))
+	testing.expect_value(t, role_contract.DISPLAY_WINDOW_COMMAND_COUNT, u32(len([Command]bool {}) - 1))
 	command, ok := command_of_ring_word(u32(Command.Close_Ready))
 	testing.expect(t, ok && command == .Close_Ready)
 	_, past_ok := command_of_ring_word(u32(max(Command)) + 1)
@@ -157,7 +159,9 @@ a_held_answer_waits_for_room_in_the_command_ring :: proc(t: ^testing.T) {
 	close_asked_push(&window)
 	_, _ = next_event(&window)
 	testing.expect_value(t, words_of_wait(&window), plain)
-	for ring.push(&window.ring.commands, ring.Record{kind = u32(Command.Picture_Due)}) {}
+
+	for ring.push(&window.ring.commands, ring.Record { kind = u32(Command.Picture_Due) }) {}
+
 	unkept_changes_set(&window, false)
 	testing.expect(t, !window.close_answered)
 	testing.expect_value(t, words_of_wait(&window), plain + 1)
@@ -171,14 +175,16 @@ a_held_answer_waits_for_room_in_the_command_ring :: proc(t: ^testing.T) {
 // sent twice.
 @(test)
 a_full_ring_keeps_the_answer_of_the_close_due :: proc(t: ^testing.T) {
-	for keeps_changes in ([]bool{false, true}) {
+	for keeps_changes in ([]bool { false, true }) {
 		ring_memory := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(ring.PAGE_COUNT * ring.PAGE_SIZE)))[:int(ring.PAGE_COUNT * ring.PAGE_SIZE)]
 		defer _rt.heap_free(raw_data(ring_memory))
 		window := close_window_of_test(ring_memory)
 		if keeps_changes {
 			unkept_changes_set(&window, true)
 		}
-		for ring.push(&window.ring.commands, ring.Record{kind = u32(Command.Picture_Due)}) {}
+
+		for ring.push(&window.ring.commands, ring.Record { kind = u32(Command.Picture_Due) }) {}
+
 		close_asked_push(&window)
 		_, _ = next_event(&window)
 		if keeps_changes {
@@ -209,21 +215,23 @@ a_refusal_survives_a_full_ring_until_the_next_close :: proc(t: ^testing.T) {
 	testing.expect(t, !close_answer_held(&window))
 	testing.expect(t, ring.push(&window.ring.completions, {kind = u32(Event_Kind.Close_Asked), tag = 42}))
 	_, _ = next_event(&window)
-	for ring.push(&window.ring.commands, ring.Record{kind = u32(Command.Picture_Due)}) {}
+
+	for ring.push(&window.ring.commands, ring.Record { kind = u32(Command.Picture_Due) }) {}
+
 	close_not_kept(&window)
 	testing.expect(t, close_answer_held(&window))
-	_ = close_answers(&window)
+	_    = close_answers(&window)
 	_, _ = next_event(&window)
 	close_not_kept(&window)
 	testing.expect(t, window.unkept_changes && !window.close_asked && !close_answer_held(&window))
 	record, ok := ring.pop(&window.ring.commands)
-	testing.expect(t, ok && record == ring.Record{kind = u32(Command.Close_Not_Kept), tag = 42})
+	testing.expect(t, ok && record == ring.Record {kind = u32(Command.Close_Not_Kept), tag = 42})
 	testing.expect_value(t, ring.count(&window.ring.commands), 0)
-	assert(ring.push(&window.ring.completions, ring.Record{kind = u32(Event_Kind.Close_Asked), tag = 43}))
+	assert(ring.push(&window.ring.completions, ring.Record {kind = u32(Event_Kind.Close_Asked), tag = 43}))
 	_, _ = next_event(&window)
 	unkept_changes_set(&window, false)
 	record, ok = ring.pop(&window.ring.commands)
-	testing.expect(t, ok && record == ring.Record{kind = u32(Command.Close_Ready), tag = 43})
+	testing.expect(t, ok && record == ring.Record {kind = u32(Command.Close_Ready), tag = 43})
 	testing.expect_value(t, ring.count(&window.ring.commands), 0)
 }
 

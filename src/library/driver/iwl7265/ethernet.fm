@@ -7,7 +7,7 @@ Ethernet_Addresses :: struct {
 }
 
 Ethernet_Receiver :: struct {
-	user: rawptr,
+	user:    rawptr,
 	deliver: proc "contextless" (user: rawptr, bytes: []u8),
 }
 

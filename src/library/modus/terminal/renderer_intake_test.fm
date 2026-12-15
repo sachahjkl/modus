@@ -18,10 +18,12 @@ TEST_REGION_SIZE :: 16
 renderer_intake_refuses_a_word_that_names_no_record :: proc(t: ^testing.T) {
 	region: [TEST_REGION_SIZE]u8
 	intake := renderer_intake_make(region[:])
+
 	for word in (u32.[u32(Kind.None), u32(max(Kind)) + 1, max(u32)]) {
 		event := renderer_intake_take(&intake, {kind = word, tag = 8})
 		testing.expect_value(t, event.step, Renderer_Step.None)
 	}
+
 	testing.expect_value(t, intake.records_refused, u64(3))
 	testing.expect_value(t, intake.read, u64(0))
 	testing.expect_value(t, intake.list.shown.chosen, -1)
@@ -35,9 +37,9 @@ renderer_intake_refuses_a_word_that_names_no_record :: proc(t: ^testing.T) {
 renderer_intake_reads_text_across_the_end_of_the_region :: proc(t: ^testing.T) {
 	region: [TEST_REGION_SIZE]u8
 	copy(region[:], "LMNOPQRSTUVWXYZ!")
-	intake := renderer_intake_make(region[:])
+	intake     := renderer_intake_make(region[:])
 	intake.read = TEST_REGION_SIZE - 2
-	event := renderer_intake_take(&intake, {kind = u32(Kind.Text), tag = 5, values = {0 = transmute(u64)Style{tone = u8(Tone.Good), flags = {.End_Line}}}})
+	event      := renderer_intake_take(&intake, {kind = u32(Kind.Text), tag = 5, values = {0 = transmute(u64) Style {tone = u8(Tone.Good), flags = {.End_Line}}}})
 	testing.expect_value(t, event.step, Renderer_Step.Text)
 	testing.expect_value(t, string(intake.text[:intake.text_length]), "Z!LMN")
 	testing.expect_value(t, event.style.tone, u8(Tone.Good))
@@ -48,7 +50,7 @@ renderer_intake_reads_text_across_the_end_of_the_region :: proc(t: ^testing.T) {
 	testing.expect_value(t, intake.read, u64(TEST_REGION_SIZE + 3 + RUN_LIMIT))
 
 	empty := renderer_intake_make(nil)
-	event = renderer_intake_take(&empty, {kind = u32(Kind.Text), tag = 7})
+	event  = renderer_intake_take(&empty, {kind = u32(Kind.Text), tag = 7})
 	testing.expect_value(t, event.step, Renderer_Step.Text)
 	testing.expect_value(t, empty.text_length, 0)
 	testing.expect_value(t, empty.read, u64(7))
@@ -61,7 +63,7 @@ renderer_intake_keeps_status_and_hint :: proc(t: ^testing.T) {
 	region: [TEST_REGION_SIZE]u8
 	copy(region[:], "statushintTEXT")
 	intake := renderer_intake_make(region[:])
-	event := renderer_intake_take(&intake, {kind = u32(Kind.Status), tag = 6, values = {0 = transmute(u64)Style{tone = u8(Tone.Good)}, 1 = 3, 2 = 10}})
+	event  := renderer_intake_take(&intake, {kind = u32(Kind.Status), tag = 6, values = {0 = transmute(u64) Style {tone = u8(Tone.Good)}, 1 = 3, 2 = 10}})
 	testing.expect_value(t, event.step, Renderer_Step.Status)
 	testing.expect_value(t, string(intake.status.text[:intake.status.length]), "status")
 	testing.expect_value(t, intake.status.value, u64(3))
@@ -143,7 +145,7 @@ renderer_intake_checks_the_runs_of_the_edit_line :: proc(t: ^testing.T) {
 	// little end first, then the length and the kind.
 	put(&intake, {0, 0, 9, u8(code_runs.Code_Kind.Function)})
 	renderer_intake_take(&intake, {kind = u32(Kind.Code_Runs), tag = 4, values = {0 = u64(Kind.Edit)}})
-	put(&intake, transmute([]u8)string("help"))
+	put(&intake, transmute([]u8) string("help"))
 	event := renderer_intake_take(&intake, {kind = u32(Kind.Edit), tag = 4, values = {1 = 1 << 63}})
 	testing.expect_value(t, event.step, Renderer_Step.Edit)
 	testing.expect_value(t, intake.runs_refused, u64(4))
@@ -153,12 +155,12 @@ renderer_intake_checks_the_runs_of_the_edit_line :: proc(t: ^testing.T) {
 	// Runs that fit.
 	put(&intake, {0, 0, 4, u8(code_runs.Code_Kind.Function)})
 	renderer_intake_take(&intake, {kind = u32(Kind.Code_Runs), tag = 4, values = {0 = u64(Kind.Edit)}})
-	put(&intake, transmute([]u8)string("help"))
+	put(&intake, transmute([]u8) string("help"))
 	renderer_intake_take(&intake, {kind = u32(Kind.Edit), tag = 4, values = {1 = NO_CURSOR}})
 	testing.expect_value(t, intake.runs_refused, u64(4))
 	testing.expect_value(t, intake.edit.code.count, 1)
 	testing.expect(t, !intake.edit.has_cursor)
-	put(&intake, transmute([]u8)string("help"))
+	put(&intake, transmute([]u8) string("help"))
 	renderer_intake_take(&intake, {kind = u32(Kind.Edit), tag = 4, values = {1 = 0}})
 	testing.expect_value(t, intake.edit.code.count, 0)
 }

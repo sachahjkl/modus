@@ -40,7 +40,7 @@ System_Part_Given :: struct {
 // the rings and the regions of the same start. Another start gets the
 // image when its grants hold Image (given_objects_of).
 @(rodata)
-SYSTEM_PART_GIVEN_OBJECTS := System_Part_Given .[
+SYSTEM_PART_GIVEN_OBJECTS := System_Part_Given.[
 	// The core ring, the stops ring and the transfer region
 	// (wiring_service_start of the root service).
 	{name = "wiring", given = {image = true, rings = 2, region_pages = {ws.SERVICE_REGION_PAGES, 0}}},
@@ -62,6 +62,7 @@ given_objects_of :: proc "contextless" (row_name: string, image_grant: bool) -> 
 			return item.given
 		}
 	}
+
 	return {image = image_grant}
 }
 
@@ -86,8 +87,10 @@ given_table_pages :: proc "contextless" (given: Given_Objects, image_pages: u64)
 		return 0, false
 	}
 	add(&pages, given.rings * ring_tables) or_return
+
 	for region in given.region_pages {
 		add(&pages, op.mapping_table_pages_most(region)) or_return
 	}
+
 	return pages, true
 }

@@ -46,7 +46,7 @@ PAGE_UNCACHEABLE :: PAGE_WRITE_THROUGH | PAGE_CACHE_DISABLE // Entry 3: the regi
 // write-through at the entry 1; the kernel maps no page with it, and puts
 // write-combining there. The entry 2 keeps the uncacheable type that a
 // memory type range can weaken, as at reset.
-KERNEL_TABLE :: [8]Memory_Type{.Write_Back, .Write_Combining, .Uncacheable_Minus, .Uncacheable, .Write_Back, .Write_Combining, .Uncacheable_Minus, .Uncacheable}
+KERNEL_TABLE :: [8]Memory_Type {.Write_Back, .Write_Combining, .Uncacheable_Minus, .Uncacheable, .Write_Back, .Write_Combining, .Uncacheable_Minus, .Uncacheable}
 // The word of KERNEL_TABLE, which the kernel writes in the register. A
 // host test checks that table_word gives it.
 KERNEL_TABLE_WORD :: u64(0x0007_0106_0007_0106)
@@ -57,21 +57,24 @@ RESET_TABLE_WORD :: u64(0x0007_0406_0007_0406)
 // bits 8n to 8n + 2.
 table_word :: proc "contextless" (table: [8]Memory_Type) -> u64 {
 	word: u64
+
 	for type, index in table {
 		word |= u64(type) << (u64(index) * 8)
 	}
+
 	return word
 }
 
 // table_of_word reads the word of the register, or false when an entry
 // holds a reserved value or a bit above its three bits.
 table_of_word :: proc "contextless" (word: u64) -> (table: [8]Memory_Type, ok: bool) {
-	for index in 0 ..< 8 {
+	for index in 0..<8 {
 		type := enum_word.member_of_word(Memory_Type, word >> (u64(index) * 8) & 0xFF) or {
 			return {}, false
 		}
 		table[index] = type
 	}
+
 	return table, true
 }
 
@@ -99,19 +102,21 @@ Mapping_Cache_Counts :: [Mapping_Cache_Type]u32
 // writes (PCD alone).
 mapping_cache_type_of_bits :: proc "contextless" (bits: u64) -> (type: Mapping_Cache_Type, ok: bool) {
 	entry_bits := MAPPING_CACHE_TYPE_BITS
+
 	for candidate in Mapping_Cache_Type {
 		if bits & PAGE_CACHE_TYPE_BITS == entry_bits[candidate] {
 			return candidate, true
 		}
 	}
+
 	return .Default, false
 }
 
 // The bits of an entry for each cache type of a mapping.
 MAPPING_CACHE_TYPE_BITS :: [Mapping_Cache_Type]u64 {
-	.Default         = PAGE_WRITE_BACK,
+	.Default = PAGE_WRITE_BACK,
 	.Write_Combining = PAGE_WRITE_COMBINING,
-	.Uncacheable     = PAGE_UNCACHEABLE,
+	.Uncacheable = PAGE_UNCACHEABLE,
 }
 
 // report_flag_of_bits gives the flag of the report of a mapping that names
@@ -141,6 +146,7 @@ cache_type_joins :: proc "contextless" (counts: Mapping_Cache_Counts, type: Mapp
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -155,6 +161,6 @@ ranges_overlap :: proc "contextless" (first_start: u64, first_pages: u64, second
 // an entry has under a table: PWT, PCD and PAT (bit 7) name the entry.
 type_of_entry :: proc "contextless" (table: [8]Memory_Type, entry: u64) -> Memory_Type {
 	PAGE_ATTRIBUTE_SMALL :: u64(1) << 7
-	index := (entry >> 3 & 1) | (entry >> 4 & 1) << 1 | (entry & PAGE_ATTRIBUTE_SMALL != 0 ? 4 : 0)
+	index := (entry >> 3 & 1) | (entry >> 4 & 1) << 1 | (entry & PAGE_ATTRIBUTE_SMALL != 0 ?4: 0)
 	return table[index]
 }

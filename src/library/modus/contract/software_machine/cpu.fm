@@ -69,16 +69,16 @@ General_Register :: enum u8 {
 
 // Execution outcome returned after stepping or running the software processor.
 Step_Outcome :: enum u8 {
-	Running               = 0,
-	Syscall               = 1,
-	Page_Fault            = 2,
-	General_Protection    = 3,
-	Invalid_Opcode        = 4,
-	Breakpoint            = 5,
+	Running    = 0,
+	Syscall    = 1,
+	Page_Fault = 2,
+	General_Protection = 3,
+	Invalid_Opcode     = 4,
+	Breakpoint         = 5,
 	Step_Budget_Exhausted = 6,
-	Halted                = 7,
-	Divide_Error          = 8,
-	Simd_Floating_Point   = 9, // An exception that MXCSR does not mask: vector 19.
+	Halted       = 7,
+	Divide_Error = 8,
+	Simd_Floating_Point = 9, // An exception that MXCSR does not mask: vector 19.
 }
 
 // Integer operand width in bytes.
@@ -91,22 +91,22 @@ Operand_Width :: enum u8 {
 
 // Standard x86-64 4-bit condition codes shared by Jcc, SETcc, and CMOVcc.
 Condition_Code :: enum u8 {
-	Overflow         = 0x0,
-	Not_Overflow     = 0x1,
-	Below            = 0x2,
-	Above_Or_Equal   = 0x3,
-	Equal            = 0x4,
-	Not_Equal        = 0x5,
-	Below_Or_Equal   = 0x6,
-	Above            = 0x7,
-	Sign             = 0x8,
-	Not_Sign         = 0x9,
-	Parity           = 0xA,
-	Not_Parity       = 0xB,
-	Less             = 0xC,
+	Overflow     = 0x0,
+	Not_Overflow = 0x1,
+	Below        = 0x2,
+	Above_Or_Equal = 0x3,
+	Equal     = 0x4,
+	Not_Equal = 0x5,
+	Below_Or_Equal = 0x6,
+	Above      = 0x7,
+	Sign       = 0x8,
+	Not_Sign   = 0x9,
+	Parity     = 0xA,
+	Not_Parity = 0xB,
+	Less       = 0xC,
 	Greater_Or_Equal = 0xD,
 	Less_Or_Equal    = 0xE,
-	Greater          = 0xF,
+	Greater = 0xF,
 }
 
 // Standard 3-bit ALU operation selector shared by 0x00..0x3D and 0x80..0x83.
@@ -140,27 +140,27 @@ Segment_Override :: enum u8 {
 
 // Full architectural state of one x86-64 user-mode software processor.
 Processor_State :: struct {
-	registers:            [16]u64,
-	rip:                  u64,
-	rflags:               u64,
-	cr3:                  u64,
-	fs_base:              u64,
-	gs_base:              u64,
-	xmm:                  [16][16]u8,
-	mxcsr:                u32,
+	registers: [16]u64,
+	rip:       u64,
+	rflags:    u64,
+	cr3:       u64,
+	fs_base:   u64,
+	gs_base:   u64,
+	xmm:       [16][16]u8,
+	mxcsr:     u32,
 	// The source of rdtsc: the kernel gives its cycle counter. With none,
 	// rdtsc reads the count of steps, which also only grows.
-	cycle_counter_read:   proc "contextless" () -> u64,
+	cycle_counter_read: proc "contextless" () -> u64,
 	// Mirrors CR4.TSD: when true, user-mode rdtsc faults with General_Protection.
-	timestamp_disable:    bool,
+	timestamp_disable: bool,
 	// The ports that in and out reach. With none, each in and each out is
 	// a protection fault, as for a process with no port.
-	ports:                Port_Bus,
+	ports: Port_Bus,
 	// The decoded blocks of this processor (blocks.odin). With none, each
 	// instruction is fetched and decoded at each run.
-	blocks:               ^Block_Cache,
-	tlb:                  Software_Tlb,
-	outcome:              Step_Outcome,
+	blocks:  ^Block_Cache,
+	tlb:     Software_Tlb,
+	outcome: Step_Outcome,
 	fault_address:        u64,
 	fault_error_code:     u64,
 	steps_executed:       u64,
@@ -177,8 +177,8 @@ Port_Bus :: struct {
 	// end as refused bits.
 	permission_map: []u8,
 	// The device access, after the check. A width is 1, 2 or 4 bytes.
-	read:           proc "contextless" (port: u16, width: Operand_Width) -> u32,
-	write:          proc "contextless" (port: u16, width: Operand_Width, value: u32),
+	read:  proc "contextless" (port: u16, width: Operand_Width) -> u32,
+	write: proc "contextless" (port: u16, width: Operand_Width, value: u32),
 }
 
 // port_access_permitted says whether each port of an access of width
@@ -187,13 +187,15 @@ port_access_permitted :: proc "contextless" (bus: Port_Bus, port: u16, width: Op
 	if bus.read == nil || bus.write == nil || width == .Bits_64 {
 		return false
 	}
-	for offset in 0 ..< u32(width) {
-		bit := u32(port) + offset
+
+	for offset in 0..<u32(width) {
+		bit   := u32(port) + offset
 		index := bit / 8
 		if index >= u32(len(bus.permission_map)) || bus.permission_map[index] & (u8(1) << (bit % 8)) != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -221,14 +223,14 @@ processor_init :: proc "contextless" (
 	gs_base: u64 = 0,
 	fs_base: u64 = 0,
 ) {
-	cpu^ = {}
+	cpu^    = {}
 	cpu.cr3 = page_table_root
 	cpu.rip = instruction_pointer
 	cpu.registers[int(General_Register.Rsp)] = stack_pointer
 	cpu.fs_base = fs_base
 	cpu.gs_base = gs_base
-	cpu.rflags = USER_INITIAL_RFLAGS
-	cpu.mxcsr = MXCSR_START
+	cpu.rflags  = USER_INITIAL_RFLAGS
+	cpu.mxcsr   = MXCSR_START
 	cpu.outcome = .Running
 }
 
@@ -254,8 +256,8 @@ Instruction_Cursor :: struct {
 	// The bytes of the instruction in a decoded block: a fetch of one of
 	// them reads it here, with no translation. Each entry of the block
 	// compared them with the memory (blocks.odin).
-	cached_bytes:  [^]u8,
-	cached_count:  int,
+	cached_bytes: [^]u8,
+	cached_count: int,
 	// Each byte that a fetch read from the memory, in order: the record of
 	// a decoded block keeps them.
 	fetched_bytes: [MAX_INSTRUCTION_BYTES]u8,
@@ -368,7 +370,7 @@ Fast_Op_Kind :: enum u8 {
 @(private)
 FAST_REG_NONE :: u8(0xFF)
 @(private)
-FAST_REG_RIP  :: u8(0xFE)
+FAST_REG_RIP :: u8(0xFE)
 
 @(private)
 Fast_Decoded_Op :: struct {
@@ -399,17 +401,17 @@ Decoded_Instruction :: struct {
 Decoded_Prefixes :: struct {
 	has_operand_size_override: bool, // 0x66
 	has_address_size_override: bool, // 0x67
-	has_lock:                  bool, // 0xF0
-	has_repne:                 bool, // 0xF2
-	has_rep:                   bool, // 0xF3
+	has_lock:  bool, // 0xF0
+	has_repne: bool, // 0xF2
+	has_rep:   bool, // 0xF3
 	// The last of F2 and F3 wins as the mandatory prefix of a vector form.
-	last_repeat_is_not_equal:  bool,
-	segment_override:          Segment_Override, // 0x64 (FS) or 0x65 (GS)
-	has_rex:                   bool,
-	rex_w:                     bool,
-	rex_r:                     bool,
-	rex_x:                     bool,
-	rex_b:                     bool,
+	last_repeat_is_not_equal: bool,
+	segment_override:         Segment_Override, // 0x64 (FS) or 0x65 (GS)
+	has_rex: bool,
+	rex_w:   bool,
+	rex_r:   bool,
+	rex_x:   bool,
+	rex_b:   bool,
 }
 
 // Decoded ModRM operand; memory operands defer RIP-relative finalization until
@@ -443,7 +445,7 @@ segment_base_of :: #force_inline proc "contextless" (cpu: ^Processor_State, seg:
 @(private)
 record_translation_fault :: proc "contextless" (cpu: ^Processor_State, instruction_start_rip: u64, result: Translation_Result) -> Step_Outcome {
 	cpu.rip = instruction_start_rip
-	cpu.fault_address = result.fault_address
+	cpu.fault_address    = result.fault_address
 	cpu.fault_error_code = result.fault_error_code
 	switch result.status {
 	case .Ok:
@@ -459,7 +461,7 @@ record_translation_fault :: proc "contextless" (cpu: ^Processor_State, instructi
 @(private)
 record_fault :: proc "contextless" (cpu: ^Processor_State, instruction_start_rip: u64, outcome: Step_Outcome, fault_address: u64 = 0) -> Step_Outcome {
 	cpu.rip = instruction_start_rip
-	cpu.fault_address = fault_address
+	cpu.fault_address    = fault_address
 	cpu.fault_error_code = 0
 	cpu.outcome = outcome
 	return outcome
@@ -472,7 +474,7 @@ fetch_u8 :: #force_inline proc "contextless" (cpu: ^Processor_State, physical_me
 	// most fetches of a run are this read.
 	if cursor.bytes_fetched < cursor.cached_count {
 		value = cursor.cached_bytes[cursor.bytes_fetched]
-		cursor.current_rip += 1
+		cursor.current_rip   += 1
 		cursor.bytes_fetched += 1
 		return value, .Running
 	}
@@ -491,7 +493,7 @@ fetch_u8_from_memory :: proc "contextless" (cpu: ^Processor_State, physical_memo
 		return 0, record_translation_fault(cpu, cursor.start_rip, res)
 	}
 	cursor.fetched_bytes[cursor.bytes_fetched] = byte
-	cursor.current_rip += 1
+	cursor.current_rip   += 1
 	cursor.bytes_fetched += 1
 	return byte, .Running
 }
@@ -500,7 +502,7 @@ fetch_u8_from_memory :: proc "contextless" (cpu: ^Processor_State, physical_memo
 fetch_u16 :: #force_inline proc "contextless" (cpu: ^Processor_State, physical_memory: []u8, cursor: ^Instruction_Cursor) -> (value: u16, outcome: Step_Outcome) {
 	if cursor.bytes_fetched + 2 <= cursor.cached_count {
 		bytes := cursor.cached_bytes[cursor.bytes_fetched:]
-		cursor.current_rip += 2
+		cursor.current_rip   += 2
 		cursor.bytes_fetched += 2
 		return u16(bytes[0]) | u16(bytes[1]) << 8, .Running
 	}
@@ -521,7 +523,7 @@ fetch_u32 :: #force_inline proc "contextless" (cpu: ^Processor_State, physical_m
 	// read of four bytes.
 	if cursor.bytes_fetched + 4 <= cursor.cached_count {
 		val := intrinsics.unaligned_load((^u32)(&cursor.cached_bytes[cursor.bytes_fetched]))
-		cursor.current_rip += 4
+		cursor.current_rip   += 4
 		cursor.bytes_fetched += 4
 		return val, .Running
 	}
@@ -684,14 +686,14 @@ decode_modrm :: proc "contextless" (
 		return {}, fetch_outcome
 	}
 
-	mod := (byte >> 6) & 3
-	reg := ((byte >> 3) & 7) | (prefixes.rex_r ? u8(8) : 0)
+	mod    := (byte >> 6) & 3
+	reg    := ((byte >> 3) & 7) | (prefixes.rex_r ?u8(8): 0)
 	rm_low := byte & 7
-	rm := rm_low | (prefixes.rex_b ? u8(8) : 0)
+	rm     := rm_low | (prefixes.rex_b ?u8(8): 0)
 
-	modrm.reg_index = reg
+	modrm.reg_index        = reg
 	modrm.segment_override = prefixes.segment_override
-	modrm.address_32 = prefixes.has_address_size_override
+	modrm.address_32       = prefixes.has_address_size_override
 
 	if mod == 3 {
 		modrm.is_register = true
@@ -708,7 +710,7 @@ decode_modrm :: proc "contextless" (
 			return {}, disp_outcome
 		}
 		modrm.is_rip_relative = true
-		modrm.address_offset = u64(i64(i32(disp32)))
+		modrm.address_offset  = u64(i64(i32(disp32)))
 		return modrm, .Running
 	}
 
@@ -720,9 +722,9 @@ decode_modrm :: proc "contextless" (
 			return {}, sib_outcome
 		}
 		scale_shift := (sib >> 6) & 3
-		index_code := ((sib >> 3) & 7) | (prefixes.rex_x ? u8(8) : 0)
-		base_low := sib & 7
-		base_code := base_low | (prefixes.rex_b ? u8(8) : 0)
+		index_code  := ((sib >> 3) & 7) | (prefixes.rex_x ?u8(8): 0)
+		base_low    := sib & 7
+		base_code   := base_low | (prefixes.rex_b ?u8(8): 0)
 
 		index_value := u64(0)
 		if index_code != 4 {
@@ -916,7 +918,7 @@ set_flag :: #force_inline proc "contextless" (cpu: ^Processor_State, flag_bit: u
 @(private)
 update_szp_flags :: #force_inline proc "contextless" (cpu: ^Processor_State, result: u64, width: Operand_Width) {
 	masked := result & width_mask(width)
-	flags := cpu.rflags & ~(RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+	flags  := cpu.rflags & ~(RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
 	if masked == 0 {
 		flags |= RFLAGS_ZF
 	}
@@ -931,7 +933,7 @@ update_szp_flags :: #force_inline proc "contextless" (cpu: ^Processor_State, res
 
 @(private)
 evaluate_condition :: #force_inline proc "contextless" (cpu: ^Processor_State, condition: Condition_Code) -> bool {
-	code := u8(condition)
+	code  := u8(condition)
 	flags := cpu.rflags
 	base: bool
 	if code < 8 {
@@ -944,8 +946,8 @@ evaluate_condition :: #force_inline proc "contextless" (cpu: ^Processor_State, c
 		if code < 12 {
 			base = (flags & RFLAGS_SF) != 0 if code < 10 else (flags & RFLAGS_PF) != 0
 		} else {
-			sf := (flags & RFLAGS_SF) != 0
-			of := (flags & RFLAGS_OF) != 0
+			sf  := (flags & RFLAGS_SF) != 0
+			of  := (flags & RFLAGS_OF) != 0
 			base = (sf != of) if code < 14 else ((flags & RFLAGS_ZF) != 0 || sf != of)
 		}
 	}
@@ -955,13 +957,13 @@ evaluate_condition :: #force_inline proc "contextless" (cpu: ^Processor_State, c
 // execute_alu computes one of the 8 standard ALU operations and updates RFLAGS.
 @(private)
 execute_alu :: proc "contextless" (cpu: ^Processor_State, op: Alu_Operation, left, right: u64, width: Operand_Width) -> (result: u64, write_back: bool) {
-	mask := width_mask(width)
+	mask     := width_mask(width)
 	sign_bit := width_sign_bit(width)
-	ua := left & mask
-	ub := right & mask
-	flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+	ua       := left & mask
+	ub       := right & mask
+	flags    := cpu.rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
 
-	res := u64(0)
+	res       := u64(0)
 	write_back = true
 	switch op {
 	case .Add:
@@ -977,17 +979,17 @@ execute_alu :: proc "contextless" (cpu: ^Processor_State, op: Alu_Operation, lef
 		}
 	case .Adc:
 		carry := u64(1) if (cpu.rflags & RFLAGS_CF) != 0 else u64(0)
-		cf := false
+		cf    := false
 		if width == .Bits_64 {
 			sum1 := ua + ub
-			c1 := sum1 < ua
-			res = sum1 + carry
-			c2 := res < sum1
-			cf = c1 || c2
+			c1   := sum1 < ua
+			res   = sum1 + carry
+			c2   := res < sum1
+			cf    = c1 || c2
 		} else {
 			full := ua + ub + carry
-			res = full & mask
-			cf = full > mask
+			res   = full & mask
+			cf    = full > mask
 		}
 		if cf {
 			flags |= RFLAGS_CF
@@ -1012,10 +1014,10 @@ execute_alu :: proc "contextless" (cpu: ^Processor_State, op: Alu_Operation, lef
 		write_back = op == .Sub
 	case .Sbb:
 		borrow := u64(1) if (cpu.rflags & RFLAGS_CF) != 0 else u64(0)
-		d1 := (ua - ub) & mask
-		b1 := ua < ub
-		res = (d1 - borrow) & mask
-		b2 := d1 < borrow
+		d1     := (ua - ub) & mask
+		b1     := ua < ub
+		res     = (d1 - borrow) & mask
+		b2     := d1 < borrow
 		if b1 || b2 {
 			flags |= RFLAGS_CF
 		}
@@ -1047,8 +1049,8 @@ execute_alu :: proc "contextless" (cpu: ^Processor_State, op: Alu_Operation, lef
 
 @(private)
 execute_test_flags :: #force_inline proc "contextless" (cpu: ^Processor_State, left, right: u64, width: Operand_Width) {
-	mask := width_mask(width)
-	res := (left & right) & mask
+	mask  := width_mask(width)
+	res   := (left & right) & mask
 	flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
 	if res == 0 {
 		flags |= RFLAGS_ZF
@@ -1064,13 +1066,13 @@ execute_test_flags :: #force_inline proc "contextless" (cpu: ^Processor_State, l
 
 @(private)
 execute_shift :: proc "contextless" (cpu: ^Processor_State, op: Shift_Operation, value: u64, raw_count: u8, width: Operand_Width) -> u64 {
-	mask := width_mask(width)
+	mask     := width_mask(width)
 	sign_bit := width_sign_bit(width)
-	bits := width_bit_count(width)
-	ua := value & mask
+	bits     := width_bit_count(width)
+	ua       := value & mask
 
 	count_mask := u8(63) if width == .Bits_64 else u8(31)
-	count := uint(raw_count & count_mask)
+	count      := uint(raw_count & count_mask)
 	if count == 0 {
 		return ua
 	}
@@ -1078,7 +1080,7 @@ execute_shift :: proc "contextless" (cpu: ^Processor_State, op: Shift_Operation,
 	switch op {
 	case .Shl:
 		res := (ua << count) & mask if count < bits else u64(0)
-		cf := ((ua >> (bits - count)) & 1) != 0 if count <= bits else false
+		cf  := ((ua >> (bits - count)) & 1) != 0 if count <= bits else false
 		set_flag(cpu, RFLAGS_CF, cf)
 		if count == 1 {
 			set_flag(cpu, RFLAGS_OF, ((res & sign_bit) != 0) != cf)
@@ -1087,7 +1089,7 @@ execute_shift :: proc "contextless" (cpu: ^Processor_State, op: Shift_Operation,
 		return res
 	case .Shr:
 		res := (ua >> count) & mask if count < bits else u64(0)
-		cf := ((ua >> (count - 1)) & 1) != 0 if count <= bits else false
+		cf  := ((ua >> (count - 1)) & 1) != 0 if count <= bits else false
 		set_flag(cpu, RFLAGS_CF, cf)
 		if count == 1 {
 			set_flag(cpu, RFLAGS_OF, (ua & sign_bit) != 0)
@@ -1095,10 +1097,10 @@ execute_shift :: proc "contextless" (cpu: ^Processor_State, op: Shift_Operation,
 		update_szp_flags(cpu, res, width)
 		return res
 	case .Sar:
-		sa := sign_extend_to_i64(ua, width)
+		sa      := sign_extend_to_i64(ua, width)
 		clamped := min(count, uint(63))
-		res := u64(sa >> clamped) & mask
-		cf := ((ua >> (count - 1)) & 1) != 0 if count <= bits else ((ua & sign_bit) != 0)
+		res     := u64(sa >> clamped) & mask
+		cf      := ((ua >> (count - 1)) & 1) != 0 if count <= bits else ((ua & sign_bit) != 0)
 		set_flag(cpu, RFLAGS_CF, cf)
 		if count == 1 {
 			set_flag(cpu, RFLAGS_OF, false)
@@ -1108,7 +1110,7 @@ execute_shift :: proc "contextless" (cpu: ^Processor_State, op: Shift_Operation,
 	case .Rol:
 		eff := count % bits
 		res := ua if eff == 0 else ((ua << eff) | (ua >> (bits - eff))) & mask
-		cf := (res & 1) != 0
+		cf  := (res & 1) != 0
 		set_flag(cpu, RFLAGS_CF, cf)
 		if count == 1 {
 			set_flag(cpu, RFLAGS_OF, ((res & sign_bit) != 0) != cf)
@@ -1117,7 +1119,7 @@ execute_shift :: proc "contextless" (cpu: ^Processor_State, op: Shift_Operation,
 	case .Ror:
 		eff := count % bits
 		res := ua if eff == 0 else ((ua >> eff) | (ua << (bits - eff))) & mask
-		cf := (res & sign_bit) != 0
+		cf  := (res & sign_bit) != 0
 		set_flag(cpu, RFLAGS_CF, cf)
 		if count == 1 {
 			second_msb := (res & (sign_bit >> 1)) != 0
@@ -1142,8 +1144,8 @@ multiply_u64_to_u128 :: proc "contextless" (a, b: u64) -> (low: u64, high: u64) 
 	p3 := a_hi * b_hi
 
 	middle := (p0 >> 32) + (p1 & 0xFFFF_FFFF) + (p2 & 0xFFFF_FFFF)
-	low = (p0 & 0xFFFF_FFFF) | (middle << 32)
-	high = p3 + (p1 >> 32) + (p2 >> 32) + (middle >> 32)
+	low     = (p0 & 0xFFFF_FFFF) | (middle << 32)
+	high    = p3 + (p1 >> 32) + (p2 >> 32) + (middle >> 32)
 	return low, high
 }
 
@@ -1151,7 +1153,7 @@ multiply_u64_to_u128 :: proc "contextless" (a, b: u64) -> (low: u64, high: u64) 
 @(private)
 multiply_i64_to_i128 :: proc "contextless" (a, b: i64) -> (low: u64, high: i64) {
 	u_lo, u_hi := multiply_u64_to_u128(u64(a), u64(b))
-	s_hi := i64(u_hi)
+	s_hi       := i64(u_hi)
 	if a < 0 {
 		s_hi -= b
 	}
@@ -1170,19 +1172,21 @@ divide_u128_by_u64 :: proc "contextless" (low, high, divisor: u64) -> (quotient,
 	if high == 0 {
 		return low / divisor, low % divisor, true
 	}
-	rem := high
+	rem  := high
 	quot := u64(0)
-	for bit := uint(63); ; bit -= 1 {
+
+	for bit := uint(63);; bit -= 1 {
 		carry := (rem >> 63) != 0
-		rem = (rem << 1) | ((low >> bit) & 1)
+		rem    = (rem << 1) | ((low >> bit) & 1)
 		if carry || rem >= divisor {
-			rem -= divisor
+			rem  -= divisor
 			quot |= u64(1) << bit
 		}
 		if bit == 0 {
 			break
 		}
 	}
+
 	return quot, rem, true
 }
 
@@ -1193,7 +1197,7 @@ divide_i128_by_i64 :: proc "contextless" (low: u64, high: i64, divisor: i64) -> 
 		return 0, 0, false
 	}
 	neg_dividend := high < 0
-	neg_divisor := divisor < 0
+	neg_divisor  := divisor < 0
 
 	abs_lo := low
 	abs_hi := u64(high)
@@ -1226,13 +1230,13 @@ divide_i128_by_i64 :: proc "contextless" (low: u64, high: i64, divisor: i64) -> 
 
 @(private)
 execute_imul_truncating :: proc "contextless" (cpu: ^Processor_State, left, right: u64, width: Operand_Width) -> u64 {
-	sa := sign_extend_to_i64(left, width)
-	sb := sign_extend_to_i64(right, width)
-	lo, hi := multiply_i64_to_i128(sa, sb)
+	sa        := sign_extend_to_i64(left, width)
+	sb        := sign_extend_to_i64(right, width)
+	lo, hi    := multiply_i64_to_i128(sa, sb)
 	truncated := lo & width_mask(width)
 	sext_truncated := sign_extend_to_i64(truncated, width)
-	expected_hi := i64(-1) if sext_truncated < 0 else i64(0)
-	overflow := (i64(lo) != sext_truncated) || (hi != expected_hi)
+	expected_hi    := i64(-1) if sext_truncated < 0 else i64(0)
+	overflow       := (i64(lo) != sext_truncated) || (hi != expected_hi)
 	set_flag(cpu, RFLAGS_CF, overflow)
 	set_flag(cpu, RFLAGS_OF, overflow)
 	return truncated
@@ -1247,8 +1251,8 @@ execute_stack_push :: proc "contextless" (
 	value: u64,
 ) -> Step_Outcome {
 	step_bytes := u64(width)
-	new_rsp := cpu.registers[int(General_Register.Rsp)] - step_bytes
-	outcome := write_memory_width(cpu, physical_memory, instruction_start_rip, new_rsp, width, value)
+	new_rsp    := cpu.registers[int(General_Register.Rsp)] - step_bytes
+	outcome    := write_memory_width(cpu, physical_memory, instruction_start_rip, new_rsp, width, value)
 	if outcome != .Running {
 		return outcome
 	}
@@ -1323,11 +1327,11 @@ step_two_byte_opcode :: proc "contextless" (
 		next_rip := cursor.current_rip
 		cpu.registers[int(General_Register.Rcx)] = next_rip
 		cpu.registers[int(General_Register.R11)] = cpu.rflags
-		cpu.syscall_return_rip = next_rip
+		cpu.syscall_return_rip   = next_rip
 		cpu.syscall_saved_rflags = cpu.rflags
 		cpu.rip = next_rip
 		cpu.steps_executed += 1
-		cpu.outcome = .Syscall
+		cpu.outcome         = .Syscall
 		return .Syscall
 	}
 
@@ -1396,9 +1400,9 @@ step_two_byte_opcode :: proc "contextless" (
 		if o_modrm != .Running {
 			return o_modrm
 		}
-		cc := Condition_Code(opcode2 & 0x0F)
+		cc        := Condition_Code(opcode2 & 0x0F)
 		flag_byte := u64(1) if evaluate_condition(cpu, cc) else u64(0)
-		o_write := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, .Bits_8, prefixes.has_rex, flag_byte)
+		o_write   := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, .Bits_8, prefixes.has_rex, flag_byte)
 		if o_write != .Running {
 			return o_write
 		}
@@ -1417,7 +1421,7 @@ step_two_byte_opcode :: proc "contextless" (
 		if o_src != .Running {
 			return o_src
 		}
-		dest := read_register(cpu, modrm.reg_index, width, prefixes.has_rex)
+		dest    := read_register(cpu, modrm.reg_index, width, prefixes.has_rex)
 		product := execute_imul_truncating(cpu, dest, source, width)
 		write_register(cpu, modrm.reg_index, width, prefixes.has_rex, product)
 		cpu.rip = cursor.current_rip
@@ -1427,7 +1431,7 @@ step_two_byte_opcode :: proc "contextless" (
 
 	// CMPXCHG r/m8, r8 (0F B0) and CMPXCHG r/m16/32/64, r (0F B1).
 	if opcode2 == 0xB0 || opcode2 == 0xB1 {
-		op_width := Operand_Width.Bits_8 if opcode2 == 0xB0 else width
+		op_width       := Operand_Width.Bits_8 if opcode2 == 0xB0 else width
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -1437,10 +1441,10 @@ step_two_byte_opcode :: proc "contextless" (
 			return o_read
 		}
 		accumulator := read_register(cpu, u8(General_Register.Rax), op_width, prefixes.has_rex)
-		_, _ = execute_alu(cpu, .Cmp, accumulator, current_val, op_width)
+		_, _         = execute_alu(cpu, .Cmp, accumulator, current_val, op_width)
 		if accumulator == current_val {
 			replacement := read_register(cpu, modrm.reg_index, op_width, prefixes.has_rex)
-			o_write := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, op_width, prefixes.has_rex, replacement)
+			o_write     := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, op_width, prefixes.has_rex, replacement)
 			if o_write != .Running {
 				return o_write
 			}
@@ -1463,7 +1467,7 @@ step_two_byte_opcode :: proc "contextless" (
 
 	// MOVZX r, r/m8 (0F B6) and MOVZX r, r/m16 (0F B7).
 	if opcode2 == 0xB6 || opcode2 == 0xB7 {
-		src_width := Operand_Width.Bits_8 if opcode2 == 0xB6 else Operand_Width.Bits_16
+		src_width      := Operand_Width.Bits_8 if opcode2 == 0xB6 else Operand_Width.Bits_16
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -1480,7 +1484,7 @@ step_two_byte_opcode :: proc "contextless" (
 
 	// MOVSX r, r/m8 (0F BE) and MOVSX r, r/m16 (0F BF).
 	if opcode2 == 0xBE || opcode2 == 0xBF {
-		src_width := Operand_Width.Bits_8 if opcode2 == 0xBE else Operand_Width.Bits_16
+		src_width      := Operand_Width.Bits_8 if opcode2 == 0xBE else Operand_Width.Bits_16
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -1498,7 +1502,7 @@ step_two_byte_opcode :: proc "contextless" (
 
 	// XADD r/m8, r8 (0F C0) and XADD r/m, r (0F C1).
 	if opcode2 == 0xC0 || opcode2 == 0xC1 {
-		op_width := Operand_Width.Bits_8 if opcode2 == 0xC0 else width
+		op_width       := Operand_Width.Bits_8 if opcode2 == 0xC0 else width
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -1508,7 +1512,7 @@ step_two_byte_opcode :: proc "contextless" (
 			return o_read
 		}
 		src_val := read_register(cpu, modrm.reg_index, op_width, prefixes.has_rex)
-		sum, _ := execute_alu(cpu, .Add, dest_val, src_val, op_width)
+		sum, _  := execute_alu(cpu, .Add, dest_val, src_val, op_width)
 		o_write := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, op_width, prefixes.has_rex, sum)
 		if o_write != .Running {
 			return o_write
@@ -1539,7 +1543,7 @@ processor_step :: proc "contextless" (cpu: ^Processor_State, physical_memory: []
 @(private)
 processor_step_within :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u8, step_allowance: u64) -> Step_Outcome {
 	// instruction_execute sets each field of the cursor that it reads.
-	cpu.fault_address = 0
+	cpu.fault_address    = 0
 	cpu.fault_error_code = 0
 	cpu.outcome = .Running
 	cursor: Instruction_Cursor = ---
@@ -1557,9 +1561,9 @@ instruction_step :: proc "contextless" (cpu: ^Processor_State, physical_memory: 
 	// before a memory write that can fault, while no form mutates GPRs before
 	// a fallible memory write (0x8F rolls back RSP explicitly). Restoring
 	// RFLAGS here avoids a 128-byte register-file copy on every instruction.
-	cpu.rflags |= RFLAGS_RESERVED_ONE
+	cpu.rflags    |= RFLAGS_RESERVED_ONE
 	rflags_before := cpu.rflags
-	outcome := instruction_execute(cpu, physical_memory, step_allowance, cursor, decoded, decoded_given)
+	outcome       := instruction_execute(cpu, physical_memory, step_allowance, cursor, decoded, decoded_given)
 	if outcome != .Running {
 		switch outcome {
 		case .Page_Fault, .General_Protection, .Invalid_Opcode, .Divide_Error, .Simd_Floating_Point:
@@ -1574,7 +1578,7 @@ instruction_step :: proc "contextless" (cpu: ^Processor_State, physical_memory: 
 @(private)
 instruction_step_decoded :: #force_inline proc "contextless" (cpu: ^Processor_State, physical_memory: []u8, step_allowance: u64, cursor: ^Instruction_Cursor, decoded: ^Decoded_Instruction) -> Step_Outcome {
 	rflags_before := cpu.rflags
-	outcome := instruction_execute_opcode(cpu, physical_memory, cursor, decoded.prefixes, decoded.opcode, step_allowance)
+	outcome       := instruction_execute_opcode(cpu, physical_memory, cursor, decoded.prefixes, decoded.opcode, step_allowance)
 	if outcome != .Running {
 		switch outcome {
 		case .Page_Fault, .General_Protection, .Invalid_Opcode, .Divide_Error, .Simd_Floating_Point:
@@ -1592,11 +1596,11 @@ instruction_execute :: proc "contextless" (cpu: ^Processor_State, physical_memor
 		return instruction_execute_opcode(cpu, physical_memory, cursor, decoded.prefixes, decoded.opcode, step_allowance)
 	}
 
-	cursor.start_rip = cpu.rip
-	cursor.current_rip = cpu.rip
+	cursor.start_rip     = cpu.rip
+	cursor.current_rip   = cpu.rip
 	cursor.bytes_fetched = 0
-	cursor.cached_bytes = nil
-	cursor.cached_count = 0
+	cursor.cached_bytes  = nil
+	cursor.cached_count  = 0
 
 	prefixes: Decoded_Prefixes
 	opcode := u8(0)
@@ -1612,75 +1616,76 @@ instruction_execute :: proc "contextless" (cpu: ^Processor_State, physical_memor
 		case 0x66:
 			prefixes.has_operand_size_override = true
 			prefixes.has_rex = false
-			prefixes.rex_w = false
-			prefixes.rex_r = false
-			prefixes.rex_x = false
-			prefixes.rex_b = false
+			prefixes.rex_w   = false
+			prefixes.rex_r   = false
+			prefixes.rex_x   = false
+			prefixes.rex_b   = false
 		case 0x67:
 			prefixes.has_address_size_override = true
 			prefixes.has_rex = false
-			prefixes.rex_w = false
-			prefixes.rex_r = false
-			prefixes.rex_x = false
-			prefixes.rex_b = false
+			prefixes.rex_w   = false
+			prefixes.rex_r   = false
+			prefixes.rex_x   = false
+			prefixes.rex_b   = false
 		case 0xF0:
 			prefixes.has_lock = true
-			prefixes.has_rex = false
-			prefixes.rex_w = false
-			prefixes.rex_r = false
-			prefixes.rex_x = false
-			prefixes.rex_b = false
+			prefixes.has_rex  = false
+			prefixes.rex_w    = false
+			prefixes.rex_r    = false
+			prefixes.rex_x    = false
+			prefixes.rex_b    = false
 		case 0xF2:
 			prefixes.has_repne = true
 			prefixes.last_repeat_is_not_equal = true
 			prefixes.has_rex = false
-			prefixes.rex_w = false
-			prefixes.rex_r = false
-			prefixes.rex_x = false
-			prefixes.rex_b = false
+			prefixes.rex_w   = false
+			prefixes.rex_r   = false
+			prefixes.rex_x   = false
+			prefixes.rex_b   = false
 		case 0xF3:
 			prefixes.has_rep = true
 			prefixes.last_repeat_is_not_equal = false
 			prefixes.has_rex = false
-			prefixes.rex_w = false
-			prefixes.rex_r = false
-			prefixes.rex_x = false
-			prefixes.rex_b = false
+			prefixes.rex_w   = false
+			prefixes.rex_r   = false
+			prefixes.rex_x   = false
+			prefixes.rex_b   = false
 		case 0x64:
 			prefixes.segment_override = .Fs
 			prefixes.has_rex = false
-			prefixes.rex_w = false
-			prefixes.rex_r = false
-			prefixes.rex_x = false
-			prefixes.rex_b = false
+			prefixes.rex_w   = false
+			prefixes.rex_r   = false
+			prefixes.rex_x   = false
+			prefixes.rex_b   = false
 		case 0x65:
 			prefixes.segment_override = .Gs
 			prefixes.has_rex = false
-			prefixes.rex_w = false
-			prefixes.rex_r = false
-			prefixes.rex_x = false
-			prefixes.rex_b = false
+			prefixes.rex_w   = false
+			prefixes.rex_r   = false
+			prefixes.rex_x   = false
+			prefixes.rex_b   = false
 		case 0x26, 0x2E, 0x36, 0x3E:
 			// ES, CS, SS, DS segment overrides have base 0 in 64-bit mode.
 			prefixes.segment_override = .None
 			prefixes.has_rex = false
-			prefixes.rex_w = false
-			prefixes.rex_r = false
-			prefixes.rex_x = false
-			prefixes.rex_b = false
-		case 0x40 ..= 0x4F:
+			prefixes.rex_w   = false
+			prefixes.rex_r   = false
+			prefixes.rex_x   = false
+			prefixes.rex_b   = false
+		case 0x40..=0x4F:
 			prefixes.has_rex = true
-			prefixes.rex_w = (byte & 0x08) != 0
-			prefixes.rex_r = (byte & 0x04) != 0
-			prefixes.rex_x = (byte & 0x02) != 0
-			prefixes.rex_b = (byte & 0x01) != 0
+			prefixes.rex_w   = (byte & 0x08) != 0
+			prefixes.rex_r   = (byte & 0x04) != 0
+			prefixes.rex_x   = (byte & 0x02) != 0
+			prefixes.rex_b   = (byte & 0x01) != 0
 		case:
 			opcode = byte
 			break prefix_loop
 		}
 	}
-	decoded.prefixes = prefixes
-	decoded.opcode = opcode
+
+	decoded.prefixes   = prefixes
+	decoded.opcode     = opcode
 	decoded.opcode_end = u8(cursor.bytes_fetched)
 	return instruction_execute_opcode(cpu, physical_memory, cursor, prefixes, opcode, step_allowance)
 }
@@ -1699,7 +1704,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 	// Standard 8-ALU-op matrix (0x00..0x3D): ADD, OR, ADC, SBB, AND, SUB, XOR, CMP.
 	if opcode <= 0x3D && (opcode & 0x07) <= 5 {
 		alu_op := Alu_Operation(opcode >> 3)
-		form := opcode & 0x07
+		form   := opcode & 0x07
 		switch form {
 		case 0:
 			// ALU r/m8, r8
@@ -1711,7 +1716,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			if o_lhs != .Running {
 				return o_lhs
 			}
-			rhs := read_register(cpu, modrm.reg_index, .Bits_8, prefixes.has_rex)
+			rhs     := read_register(cpu, modrm.reg_index, .Bits_8, prefixes.has_rex)
 			res, wb := execute_alu(cpu, alu_op, lhs, rhs, .Bits_8)
 			if wb {
 				o_w := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, .Bits_8, prefixes.has_rex, res)
@@ -1729,7 +1734,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			if o_lhs != .Running {
 				return o_lhs
 			}
-			rhs := read_register(cpu, modrm.reg_index, width, prefixes.has_rex)
+			rhs     := read_register(cpu, modrm.reg_index, width, prefixes.has_rex)
 			res, wb := execute_alu(cpu, alu_op, lhs, rhs, width)
 			if wb {
 				o_w := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, width, prefixes.has_rex, res)
@@ -1747,7 +1752,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			if o_rhs != .Running {
 				return o_rhs
 			}
-			lhs := read_register(cpu, modrm.reg_index, .Bits_8, prefixes.has_rex)
+			lhs     := read_register(cpu, modrm.reg_index, .Bits_8, prefixes.has_rex)
 			res, wb := execute_alu(cpu, alu_op, lhs, rhs, .Bits_8)
 			if wb {
 				write_register(cpu, modrm.reg_index, .Bits_8, prefixes.has_rex, res)
@@ -1762,7 +1767,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			if o_rhs != .Running {
 				return o_rhs
 			}
-			lhs := read_register(cpu, modrm.reg_index, width, prefixes.has_rex)
+			lhs     := read_register(cpu, modrm.reg_index, width, prefixes.has_rex)
 			res, wb := execute_alu(cpu, alu_op, lhs, rhs, width)
 			if wb {
 				write_register(cpu, modrm.reg_index, width, prefixes.has_rex, res)
@@ -1773,7 +1778,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			if o_imm != .Running {
 				return o_imm
 			}
-			lhs := read_register(cpu, u8(General_Register.Rax), .Bits_8, prefixes.has_rex)
+			lhs     := read_register(cpu, u8(General_Register.Rax), .Bits_8, prefixes.has_rex)
 			res, wb := execute_alu(cpu, alu_op, lhs, u64(imm), .Bits_8)
 			if wb {
 				write_register(cpu, u8(General_Register.Rax), .Bits_8, prefixes.has_rex, res)
@@ -1784,7 +1789,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			if o_imm != .Running {
 				return o_imm
 			}
-			lhs := read_register(cpu, u8(General_Register.Rax), width, prefixes.has_rex)
+			lhs     := read_register(cpu, u8(General_Register.Rax), width, prefixes.has_rex)
 			res, wb := execute_alu(cpu, alu_op, lhs, imm, width)
 			if wb {
 				write_register(cpu, u8(General_Register.Rax), width, prefixes.has_rex, res)
@@ -1797,10 +1802,10 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	// PUSH r64/r16 (0x50..0x57).
 	if opcode >= 0x50 && opcode <= 0x57 {
-		reg := (opcode - 0x50) | (prefixes.rex_b ? u8(8) : 0)
+		reg        := (opcode - 0x50) | (prefixes.rex_b ?u8(8): 0)
 		push_width := Operand_Width.Bits_16 if (prefixes.has_operand_size_override && !prefixes.rex_w) else Operand_Width.Bits_64
-		val := read_register(cpu, reg, push_width, prefixes.has_rex)
-		o_push := execute_stack_push(cpu, physical_memory, cursor.start_rip, push_width, val)
+		val        := read_register(cpu, reg, push_width, prefixes.has_rex)
+		o_push     := execute_stack_push(cpu, physical_memory, cursor.start_rip, push_width, val)
 		if o_push != .Running {
 			return o_push
 		}
@@ -1811,9 +1816,9 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	// POP r64/r16 (0x58..0x5F).
 	if opcode >= 0x58 && opcode <= 0x5F {
-		reg := (opcode - 0x58) | (prefixes.rex_b ? u8(8) : 0)
-		pop_width := Operand_Width.Bits_16 if (prefixes.has_operand_size_override && !prefixes.rex_w) else Operand_Width.Bits_64
-		rsp := cpu.registers[int(General_Register.Rsp)]
+		reg         := (opcode - 0x58) | (prefixes.rex_b ?u8(8): 0)
+		pop_width   := Operand_Width.Bits_16 if (prefixes.has_operand_size_override && !prefixes.rex_w) else Operand_Width.Bits_64
+		rsp         := cpu.registers[int(General_Register.Rsp)]
 		val, o_read := read_memory_width(cpu, physical_memory, cursor.start_rip, rsp, pop_width)
 		if o_read != .Running {
 			return o_read
@@ -1847,7 +1852,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	// MOV r8, imm8 (0xB0..0xB7).
 	if opcode >= 0xB0 && opcode <= 0xB7 {
-		reg := (opcode - 0xB0) | (prefixes.rex_b ? u8(8) : 0)
+		reg        := (opcode - 0xB0) | (prefixes.rex_b ?u8(8): 0)
 		imm, o_imm := fetch_u8(cpu, physical_memory, cursor)
 		if o_imm != .Running {
 			return o_imm
@@ -1860,17 +1865,17 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	// MOV r16/32/64, imm16/32/64 (0xB8..0xBF, including MOVABS with REX.W).
 	if opcode >= 0xB8 && opcode <= 0xBF {
-		reg := (opcode - 0xB8) | (prefixes.rex_b ? u8(8) : 0)
-		imm := u64(0)
+		reg   := (opcode - 0xB8) | (prefixes.rex_b ?u8(8): 0)
+		imm   := u64(0)
 		o_imm := Step_Outcome.Running
 		switch width {
 		case .Bits_8:
 			return record_fault(cpu, cursor.start_rip, .Invalid_Opcode, cursor.start_rip)
 		case .Bits_16:
-			v, o := fetch_u16(cpu, physical_memory, cursor)
+			v, o      := fetch_u16(cpu, physical_memory, cursor)
 			imm, o_imm = u64(v), o
 		case .Bits_32:
-			v, o := fetch_u32(cpu, physical_memory, cursor)
+			v, o      := fetch_u32(cpu, physical_memory, cursor)
 			imm, o_imm = u64(v), o
 		case .Bits_64:
 			imm, o_imm = fetch_u64(cpu, physical_memory, cursor)
@@ -1891,7 +1896,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		if o_modrm != .Running {
 			return o_modrm
 		}
-		src_w := Operand_Width.Bits_16 if width == .Bits_16 else Operand_Width.Bits_32
+		src_w         := Operand_Width.Bits_16 if width == .Bits_16 else Operand_Width.Bits_32
 		source, o_src := read_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, src_w, prefixes.has_rex)
 		if o_src != .Running {
 			return o_src
@@ -1905,16 +1910,16 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 	case 0x68, 0x6A:
 		// PUSH imm32/imm16 (0x68) or PUSH imm8 (0x6A).
 		push_width := Operand_Width.Bits_16 if (prefixes.has_operand_size_override && !prefixes.rex_w) else Operand_Width.Bits_64
-		imm := u64(0)
-		o_imm := Step_Outcome.Running
+		imm        := u64(0)
+		o_imm      := Step_Outcome.Running
 		if opcode == 0x6A {
-			v, o := fetch_u8(cpu, physical_memory, cursor)
+			v, o      := fetch_u8(cpu, physical_memory, cursor)
 			imm, o_imm = u64(i64(i8(v))), o
 		} else if push_width == .Bits_16 {
-			v, o := fetch_u16(cpu, physical_memory, cursor)
+			v, o      := fetch_u16(cpu, physical_memory, cursor)
 			imm, o_imm = u64(v), o
 		} else {
-			v, o := fetch_u32(cpu, physical_memory, cursor)
+			v, o      := fetch_u32(cpu, physical_memory, cursor)
 			imm, o_imm = u64(i64(i32(v))), o
 		}
 		if o_imm != .Running {
@@ -1934,10 +1939,10 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		if o_modrm != .Running {
 			return o_modrm
 		}
-		imm := u64(0)
+		imm   := u64(0)
 		o_imm := Step_Outcome.Running
 		if opcode == 0x6B {
-			v, o := fetch_u8(cpu, physical_memory, cursor)
+			v, o      := fetch_u8(cpu, physical_memory, cursor)
 			imm, o_imm = u64(i64(i8(v))), o
 		} else {
 			imm, o_imm = fetch_sign_extended_immediate(cpu, physical_memory, cursor, width)
@@ -1957,18 +1962,18 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0x80, 0x81, 0x83:
 		// Immediate Group 1: ALU r/m, imm.
-		op_width := Operand_Width.Bits_8 if opcode == 0x80 else width
+		op_width       := Operand_Width.Bits_8 if opcode == 0x80 else width
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
 		}
-		imm := u64(0)
+		imm   := u64(0)
 		o_imm := Step_Outcome.Running
 		if opcode == 0x80 {
-			v, o := fetch_u8(cpu, physical_memory, cursor)
+			v, o      := fetch_u8(cpu, physical_memory, cursor)
 			imm, o_imm = u64(v), o
 		} else if opcode == 0x83 {
-			v, o := fetch_u8(cpu, physical_memory, cursor)
+			v, o      := fetch_u8(cpu, physical_memory, cursor)
 			imm, o_imm = u64(i64(i8(v))), o
 		} else {
 			imm, o_imm = fetch_sign_extended_immediate(cpu, physical_memory, cursor, width)
@@ -1980,7 +1985,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		if o_lhs != .Running {
 			return o_lhs
 		}
-		alu_op := Alu_Operation(modrm.reg_index & 7)
+		alu_op  := Alu_Operation(modrm.reg_index & 7)
 		res, wb := execute_alu(cpu, alu_op, lhs, imm, op_width)
 		if wb {
 			o_w := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, op_width, prefixes.has_rex, res)
@@ -1994,7 +1999,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0x84, 0x85:
 		// TEST r/m, r.
-		op_width := Operand_Width.Bits_8 if opcode == 0x84 else width
+		op_width       := Operand_Width.Bits_8 if opcode == 0x84 else width
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -2011,7 +2016,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0x86, 0x87:
 		// XCHG r/m, r.
-		op_width := Operand_Width.Bits_8 if opcode == 0x86 else width
+		op_width       := Operand_Width.Bits_8 if opcode == 0x86 else width
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -2021,7 +2026,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			return o_rm
 		}
 		reg_val := read_register(cpu, modrm.reg_index, op_width, prefixes.has_rex)
-		o_w := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, op_width, prefixes.has_rex, reg_val)
+		o_w     := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, op_width, prefixes.has_rex, reg_val)
 		if o_w != .Running {
 			return o_w
 		}
@@ -2032,7 +2037,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0x88, 0x89:
 		// MOV r/m, r.
-		op_width := Operand_Width.Bits_8 if opcode == 0x88 else width
+		op_width       := Operand_Width.Bits_8 if opcode == 0x88 else width
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -2048,7 +2053,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0x8A, 0x8B:
 		// MOV r, r/m.
-		op_width := Operand_Width.Bits_8 if opcode == 0x8A else width
+		op_width       := Operand_Width.Bits_8 if opcode == 0x8A else width
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -2080,7 +2085,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 	case 0x8F:
 		// POP r/m64/16 (0x8F /0). Memory addressing using RSP observes the
 		// post-increment RSP, and faults roll RSP back cleanly.
-		modrm_cursor := cursor^
+		modrm_cursor   := cursor^
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -2088,8 +2093,8 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		if (modrm.reg_index & 7) != 0 {
 			return record_fault(cpu, cursor.start_rip, .Invalid_Opcode, cursor.start_rip)
 		}
-		pop_width := Operand_Width.Bits_16 if (prefixes.has_operand_size_override && !prefixes.rex_w) else Operand_Width.Bits_64
-		old_rsp := cpu.registers[int(General_Register.Rsp)]
+		pop_width   := Operand_Width.Bits_16 if (prefixes.has_operand_size_override && !prefixes.rex_w) else Operand_Width.Bits_64
+		old_rsp     := cpu.registers[int(General_Register.Rsp)]
 		val, o_read := read_memory_width(cpu, physical_memory, cursor.start_rip, old_rsp, pop_width)
 		if o_read != .Running {
 			return o_read
@@ -2114,16 +2119,16 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		cpu.steps_executed += 1
 		return .Running
 
-	case 0x90 ..= 0x97:
+	case 0x90..=0x97:
 		// NOP (0x90 without REX.B) or XCHG r, rAX.
 		if opcode == 0x90 && !prefixes.rex_b {
 			cpu.rip = cursor.current_rip
 			cpu.steps_executed += 1
 			return .Running
 		}
-		reg := (opcode - 0x90) | (prefixes.rex_b ? u8(8) : 0)
-		a := read_register(cpu, u8(General_Register.Rax), width, prefixes.has_rex)
-		b := read_register(cpu, reg, width, prefixes.has_rex)
+		reg := (opcode - 0x90) | (prefixes.rex_b ?u8(8): 0)
+		a   := read_register(cpu, u8(General_Register.Rax), width, prefixes.has_rex)
+		b   := read_register(cpu, reg, width, prefixes.has_rex)
 		write_register(cpu, u8(General_Register.Rax), width, prefixes.has_rex, b)
 		write_register(cpu, reg, width, prefixes.has_rex, a)
 		cpu.rip = cursor.current_rip
@@ -2133,7 +2138,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 	case 0x9C:
 		// PUSHF: the flags, 64 bits or 16 with 66.
 		push_width := Operand_Width.Bits_16 if (prefixes.has_operand_size_override && !prefixes.rex_w) else Operand_Width.Bits_64
-		o_push := execute_stack_push(cpu, physical_memory, cursor.start_rip, push_width, cpu.rflags & width_mask(push_width))
+		o_push     := execute_stack_push(cpu, physical_memory, cursor.start_rip, push_width, cpu.rflags & width_mask(push_width))
 		if o_push != .Running {
 			return o_push
 		}
@@ -2147,13 +2152,13 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		// the processor runs no trap flag, alignment check or identification
 		// flag (browser_machine.md, "The vector instructions").
 		pop_width := Operand_Width.Bits_16 if (prefixes.has_operand_size_override && !prefixes.rex_w) else Operand_Width.Bits_64
-		rsp := cpu.registers[int(General_Register.Rsp)]
+		rsp       := cpu.registers[int(General_Register.Rsp)]
 		popped, o_read := read_memory_width(cpu, physical_memory, cursor.start_rip, rsp, pop_width)
 		if o_read != .Running {
 			return o_read
 		}
 		changeable := RFLAGS_CF | RFLAGS_PF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_DF | RFLAGS_OF
-		cpu.rflags = (cpu.rflags & ~changeable) | (popped & changeable) | RFLAGS_RESERVED_ONE
+		cpu.rflags  = (cpu.rflags & ~changeable) | (popped & changeable) | RFLAGS_RESERVED_ONE
 		cpu.registers[int(General_Register.Rsp)] = rsp + u64(pop_width)
 		cpu.rip = cursor.current_rip
 		cpu.steps_executed += 1
@@ -2199,17 +2204,17 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0x9E:
 		// SAHF: load SF, ZF, AF, PF, CF from AH (bits 7, 6, 4, 2, 0).
-		ah := (cpu.registers[int(General_Register.Rax)] >> 8) & 0xFF
-		mask := RFLAGS_SF | RFLAGS_ZF | RFLAGS_AF | RFLAGS_PF | RFLAGS_CF
+		ah        := (cpu.registers[int(General_Register.Rax)] >> 8) & 0xFF
+		mask      := RFLAGS_SF | RFLAGS_ZF | RFLAGS_AF | RFLAGS_PF | RFLAGS_CF
 		cpu.rflags = (cpu.rflags & ~mask) | (ah & mask) | RFLAGS_RESERVED_ONE
-		cpu.rip = cursor.current_rip
+		cpu.rip    = cursor.current_rip
 		cpu.steps_executed += 1
 		return .Running
 
 	case 0x9F:
 		// LAHF: store SF, ZF, 0, AF, 0, PF, 1, CF into AH.
 		mask := RFLAGS_SF | RFLAGS_ZF | RFLAGS_AF | RFLAGS_PF | RFLAGS_CF
-		ah := (cpu.rflags & mask) | RFLAGS_RESERVED_ONE
+		ah   := (cpu.rflags & mask) | RFLAGS_RESERVED_ONE
 		cpu.registers[int(General_Register.Rax)] = (cpu.registers[int(General_Register.Rax)] & ~u64(0xFF00)) | ((ah & 0xFF) << 8)
 		cpu.rip = cursor.current_rip
 		cpu.steps_executed += 1
@@ -2225,8 +2230,8 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 				cpu.steps_executed += 1
 				return .Running
 			}
-			rsi := cpu.registers[int(General_Register.Rsi)]
-			rdi := cpu.registers[int(General_Register.Rdi)]
+			rsi      := cpu.registers[int(General_Register.Rsi)]
+			rdi      := cpu.registers[int(General_Register.Rdi)]
 			src_addr := rsi + segment_base_of(cpu, prefixes.segment_override)
 			if step_allowance > 1 && (cpu.rflags & RFLAGS_DF) == 0 {
 				if moved := repeated_move_page_chunk(cpu, physical_memory, cursor, src_addr, rdi, min(rcx, step_allowance)); moved != 0 {
@@ -2258,8 +2263,8 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			cpu.steps_executed += 1
 			return .Running
 		}
-		rsi := cpu.registers[int(General_Register.Rsi)]
-		rdi := cpu.registers[int(General_Register.Rdi)]
+		rsi      := cpu.registers[int(General_Register.Rsi)]
+		rdi      := cpu.registers[int(General_Register.Rdi)]
 		src_addr := rsi + segment_base_of(cpu, prefixes.segment_override)
 		byte_val, res_r := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, src_addr, .User)
 		if res_r.status != .Ok {
@@ -2286,8 +2291,8 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 				cpu.steps_executed += 1
 				return .Running
 			}
-			rsi := cpu.registers[int(General_Register.Rsi)]
-			rdi := cpu.registers[int(General_Register.Rdi)]
+			rsi      := cpu.registers[int(General_Register.Rsi)]
+			rdi      := cpu.registers[int(General_Register.Rdi)]
 			src_addr := rsi + segment_base_of(cpu, prefixes.segment_override)
 			if step_allowance > 1 && (cpu.rflags & RFLAGS_DF) == 0 {
 				if moved := repeated_move_width_page_chunk(cpu, physical_memory, cursor, src_addr, rdi, elem_size, min(rcx, step_allowance)); moved != 0 {
@@ -2316,8 +2321,8 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			cpu.steps_executed += 1
 			return .Running
 		}
-		rsi := cpu.registers[int(General_Register.Rsi)]
-		rdi := cpu.registers[int(General_Register.Rdi)]
+		rsi      := cpu.registers[int(General_Register.Rsi)]
+		rdi      := cpu.registers[int(General_Register.Rdi)]
 		src_addr := rsi + segment_base_of(cpu, prefixes.segment_override)
 		val, o_r := read_memory_width(cpu, physical_memory, cursor.start_rip, src_addr, width)
 		if o_r != .Running {
@@ -2343,9 +2348,9 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 				cpu.steps_executed += 1
 				return .Running
 			}
-			rsi := cpu.registers[int(General_Register.Rsi)]
-			rdi := cpu.registers[int(General_Register.Rdi)]
-			src_addr := rsi + segment_base_of(cpu, prefixes.segment_override)
+			rsi        := cpu.registers[int(General_Register.Rsi)]
+			rdi        := cpu.registers[int(General_Register.Rdi)]
+			src_addr   := rsi + segment_base_of(cpu, prefixes.segment_override)
 			lhs, res_l := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, src_addr, .User)
 			if res_l.status != .Ok {
 				return record_translation_fault(cpu, cursor.start_rip, res_l)
@@ -2354,20 +2359,20 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			if res_r.status != .Ok {
 				return record_translation_fault(cpu, cursor.start_rip, res_r)
 			}
-			_, _ = execute_alu(cpu, .Cmp, u64(lhs), u64(rhs), .Bits_8)
+			_, _   = execute_alu(cpu, .Cmp, u64(lhs), u64(rhs), .Bits_8)
 			delta := max(u64) if (cpu.rflags & RFLAGS_DF) != 0 else u64(1)
 			cpu.registers[int(General_Register.Rsi)] = rsi + delta
 			cpu.registers[int(General_Register.Rdi)] = rdi + delta
 			cpu.registers[int(General_Register.Rcx)] = rcx - 1
-			zf := (cpu.rflags & RFLAGS_ZF) != 0
-			stop := rcx - 1 == 0 || (zf if prefixes.last_repeat_is_not_equal else !zf)
+			zf     := (cpu.rflags & RFLAGS_ZF) != 0
+			stop   := rcx - 1 == 0 || (zf if prefixes.last_repeat_is_not_equal else !zf)
 			cpu.rip = cursor.current_rip if stop else cursor.start_rip
 			cpu.steps_executed += 1
 			return .Running
 		}
-		rsi := cpu.registers[int(General_Register.Rsi)]
-		rdi := cpu.registers[int(General_Register.Rdi)]
-		src_addr := rsi + segment_base_of(cpu, prefixes.segment_override)
+		rsi        := cpu.registers[int(General_Register.Rsi)]
+		rdi        := cpu.registers[int(General_Register.Rdi)]
+		src_addr   := rsi + segment_base_of(cpu, prefixes.segment_override)
 		lhs, res_l := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, src_addr, .User)
 		if res_l.status != .Ok {
 			return record_translation_fault(cpu, cursor.start_rip, res_l)
@@ -2376,7 +2381,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		if res_r.status != .Ok {
 			return record_translation_fault(cpu, cursor.start_rip, res_r)
 		}
-		_, _ = execute_alu(cpu, .Cmp, u64(lhs), u64(rhs), .Bits_8)
+		_, _   = execute_alu(cpu, .Cmp, u64(lhs), u64(rhs), .Bits_8)
 		delta := max(u64) if (cpu.rflags & RFLAGS_DF) != 0 else u64(1)
 		cpu.registers[int(General_Register.Rsi)] = rsi + delta
 		cpu.registers[int(General_Register.Rdi)] = rdi + delta
@@ -2394,8 +2399,8 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 				cpu.steps_executed += 1
 				return .Running
 			}
-			rsi := cpu.registers[int(General_Register.Rsi)]
-			rdi := cpu.registers[int(General_Register.Rdi)]
+			rsi      := cpu.registers[int(General_Register.Rsi)]
+			rdi      := cpu.registers[int(General_Register.Rdi)]
 			src_addr := rsi + segment_base_of(cpu, prefixes.segment_override)
 			lhs, o_l := read_memory_width(cpu, physical_memory, cursor.start_rip, src_addr, width)
 			if o_l != .Running {
@@ -2405,19 +2410,19 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			if o_r != .Running {
 				return o_r
 			}
-			_, _ = execute_alu(cpu, .Cmp, lhs, rhs, width)
+			_, _   = execute_alu(cpu, .Cmp, lhs, rhs, width)
 			delta := -elem_size if (cpu.rflags & RFLAGS_DF) != 0 else elem_size
 			cpu.registers[int(General_Register.Rsi)] = rsi + delta
 			cpu.registers[int(General_Register.Rdi)] = rdi + delta
 			cpu.registers[int(General_Register.Rcx)] = rcx - 1
-			zf := (cpu.rflags & RFLAGS_ZF) != 0
-			stop := rcx - 1 == 0 || (zf if prefixes.last_repeat_is_not_equal else !zf)
+			zf     := (cpu.rflags & RFLAGS_ZF) != 0
+			stop   := rcx - 1 == 0 || (zf if prefixes.last_repeat_is_not_equal else !zf)
 			cpu.rip = cursor.current_rip if stop else cursor.start_rip
 			cpu.steps_executed += 1
 			return .Running
 		}
-		rsi := cpu.registers[int(General_Register.Rsi)]
-		rdi := cpu.registers[int(General_Register.Rdi)]
+		rsi      := cpu.registers[int(General_Register.Rsi)]
+		rdi      := cpu.registers[int(General_Register.Rdi)]
 		src_addr := rsi + segment_base_of(cpu, prefixes.segment_override)
 		lhs, o_l := read_memory_width(cpu, physical_memory, cursor.start_rip, src_addr, width)
 		if o_l != .Running {
@@ -2427,7 +2432,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		if o_r != .Running {
 			return o_r
 		}
-		_, _ = execute_alu(cpu, .Cmp, lhs, rhs, width)
+		_, _   = execute_alu(cpu, .Cmp, lhs, rhs, width)
 		delta := -elem_size if (cpu.rflags & RFLAGS_DF) != 0 else elem_size
 		cpu.registers[int(General_Register.Rsi)] = rsi + delta
 		cpu.registers[int(General_Register.Rdi)] = rdi + delta
@@ -2470,7 +2475,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			cpu.steps_executed += 1
 			return .Running
 		}
-		rdi := cpu.registers[int(General_Register.Rdi)]
+		rdi   := cpu.registers[int(General_Register.Rdi)]
 		res_w := mmu_write_u8(&cpu.tlb, physical_memory, cpu.cr3, rdi, .User, al)
 		if res_w.status != .Ok {
 			return record_translation_fault(cpu, cursor.start_rip, res_w)
@@ -2526,7 +2531,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0xAC, 0xAD:
 		// LODSB (0xAC) / LODSW / LODSD / LODSQ (0xAD) (+ REP).
-		op_width := Operand_Width.Bits_8 if opcode == 0xAC else width
+		op_width  := Operand_Width.Bits_8 if opcode == 0xAC else width
 		elem_size := u64(op_width)
 		if prefixes.has_rep {
 			rcx := cpu.registers[int(General_Register.Rcx)]
@@ -2535,7 +2540,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 				cpu.steps_executed += 1
 				return .Running
 			}
-			rsi := cpu.registers[int(General_Register.Rsi)]
+			rsi      := cpu.registers[int(General_Register.Rsi)]
 			src_addr := rsi + segment_base_of(cpu, prefixes.segment_override)
 			val, o_r := read_memory_width(cpu, physical_memory, cursor.start_rip, src_addr, op_width)
 			if o_r != .Running {
@@ -2549,7 +2554,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			cpu.steps_executed += 1
 			return .Running
 		}
-		rsi := cpu.registers[int(General_Register.Rsi)]
+		rsi      := cpu.registers[int(General_Register.Rsi)]
 		src_addr := rsi + segment_base_of(cpu, prefixes.segment_override)
 		val, o_r := read_memory_width(cpu, physical_memory, cursor.start_rip, src_addr, op_width)
 		if o_r != .Running {
@@ -2564,9 +2569,9 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0xAE, 0xAF:
 		// SCASB (0xAE) / SCASW / SCASD / SCASQ (0xAF) (+ REPE / REPNE).
-		op_width := Operand_Width.Bits_8 if opcode == 0xAE else width
+		op_width  := Operand_Width.Bits_8 if opcode == 0xAE else width
 		elem_size := u64(op_width)
-		lhs := read_register(cpu, u8(General_Register.Rax), op_width, prefixes.has_rex)
+		lhs       := read_register(cpu, u8(General_Register.Rax), op_width, prefixes.has_rex)
 		if prefixes.has_rep || prefixes.has_repne {
 			rcx := cpu.registers[int(General_Register.Rcx)]
 			if rcx == 0 {
@@ -2574,27 +2579,27 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 				cpu.steps_executed += 1
 				return .Running
 			}
-			rdi := cpu.registers[int(General_Register.Rdi)]
+			rdi      := cpu.registers[int(General_Register.Rdi)]
 			rhs, o_r := read_memory_width(cpu, physical_memory, cursor.start_rip, rdi, op_width)
 			if o_r != .Running {
 				return o_r
 			}
-			_, _ = execute_alu(cpu, .Cmp, lhs, rhs, op_width)
+			_, _   = execute_alu(cpu, .Cmp, lhs, rhs, op_width)
 			delta := -elem_size if (cpu.rflags & RFLAGS_DF) != 0 else elem_size
 			cpu.registers[int(General_Register.Rdi)] = rdi + delta
 			cpu.registers[int(General_Register.Rcx)] = rcx - 1
-			zf := (cpu.rflags & RFLAGS_ZF) != 0
-			stop := rcx - 1 == 0 || (zf if prefixes.last_repeat_is_not_equal else !zf)
+			zf     := (cpu.rflags & RFLAGS_ZF) != 0
+			stop   := rcx - 1 == 0 || (zf if prefixes.last_repeat_is_not_equal else !zf)
 			cpu.rip = cursor.current_rip if stop else cursor.start_rip
 			cpu.steps_executed += 1
 			return .Running
 		}
-		rdi := cpu.registers[int(General_Register.Rdi)]
+		rdi      := cpu.registers[int(General_Register.Rdi)]
 		rhs, o_r := read_memory_width(cpu, physical_memory, cursor.start_rip, rdi, op_width)
 		if o_r != .Running {
 			return o_r
 		}
-		_, _ = execute_alu(cpu, .Cmp, lhs, rhs, op_width)
+		_, _   = execute_alu(cpu, .Cmp, lhs, rhs, op_width)
 		delta := -elem_size if (cpu.rflags & RFLAGS_DF) != 0 else elem_size
 		cpu.registers[int(General_Register.Rdi)] = rdi + delta
 		cpu.rip = cursor.current_rip
@@ -2603,7 +2608,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0xA8, 0xA9:
 		// TEST AL, imm8 (0xA8) or TEST rAX, imm16/32 (0xA9).
-		op_width := Operand_Width.Bits_8 if opcode == 0xA8 else width
+		op_width   := Operand_Width.Bits_8 if opcode == 0xA8 else width
 		imm, o_imm := fetch_sign_extended_immediate(cpu, physical_memory, cursor, op_width)
 		if o_imm != .Running {
 			return o_imm
@@ -2616,7 +2621,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0xC0, 0xC1, 0xD0, 0xD1, 0xD2, 0xD3:
 		// Shift/Rotate Group 2.
-		op_width := Operand_Width.Bits_8 if (opcode == 0xC0 || opcode == 0xD0 || opcode == 0xD2) else width
+		op_width       := Operand_Width.Bits_8 if (opcode == 0xC0 || opcode == 0xD0 || opcode == 0xD2) else width
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -2653,7 +2658,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			return o_read
 		}
 		shifted := execute_shift(cpu, shift_op, val, shift_count, op_width)
-		o_w := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, op_width, prefixes.has_rex, shifted)
+		o_w     := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, op_width, prefixes.has_rex, shifted)
 		if o_w != .Running {
 			return o_w
 		}
@@ -2686,7 +2691,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0xC6, 0xC7:
 		// MOV r/m, imm (only /0 is architectural).
-		op_width := Operand_Width.Bits_8 if opcode == 0xC6 else width
+		op_width       := Operand_Width.Bits_8 if opcode == 0xC6 else width
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -2708,7 +2713,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 
 	case 0xC9:
 		// LEAVE: mov rsp, rbp; pop rbp (atomic if stack pop faults).
-		frame_base := cpu.registers[int(General_Register.Rbp)]
+		frame_base        := cpu.registers[int(General_Register.Rbp)]
 		saved_rbp, o_read := read_memory_width(cpu, physical_memory, cursor.start_rip, frame_base, .Bits_64)
 		if o_read != .Running {
 			return o_read
@@ -2723,7 +2728,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		// INT3: software breakpoint trap.
 		cpu.rip = cursor.current_rip
 		cpu.steps_executed += 1
-		cpu.outcome = .Breakpoint
+		cpu.outcome         = .Breakpoint
 		return .Breakpoint
 
 	case 0xE3:
@@ -2833,13 +2838,13 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 	case 0xF5:
 		// CMC: complement carry flag.
 		cpu.rflags ~= RFLAGS_CF
-		cpu.rip = cursor.current_rip
+		cpu.rip     = cursor.current_rip
 		cpu.steps_executed += 1
 		return .Running
 
 	case 0xF6, 0xF7:
 		// Unary Group 3: TEST, NOT, NEG, MUL, IMUL, DIV, IDIV.
-		op_width := Operand_Width.Bits_8 if opcode == 0xF6 else width
+		op_width       := Operand_Width.Bits_8 if opcode == 0xF6 else width
 		modrm, o_modrm := decode_modrm(cpu, physical_memory, cursor, prefixes)
 		if o_modrm != .Running {
 			return o_modrm
@@ -2874,8 +2879,8 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 				return o_r
 			}
 			mask := width_mask(op_width)
-			ua := val & mask
-			res := (0 - ua) & mask
+			ua   := val & mask
+			res  := (0 - ua) & mask
 			set_flag(cpu, RFLAGS_CF, ua != 0)
 			set_flag(cpu, RFLAGS_OF, ua == width_sign_bit(op_width))
 			set_flag(cpu, RFLAGS_AF, (ua & 0xF) != 0)
@@ -2892,14 +2897,14 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			}
 			switch op_width {
 			case .Bits_8:
-				al := cpu.registers[int(General_Register.Rax)] & 0xFF
+				al   := cpu.registers[int(General_Register.Rax)] & 0xFF
 				prod := al * (rhs & 0xFF)
 				write_register(cpu, u8(General_Register.Rax), .Bits_16, false, prod)
 				ov := (prod >> 8) != 0
 				set_flag(cpu, RFLAGS_CF, ov)
 				set_flag(cpu, RFLAGS_OF, ov)
 			case .Bits_16:
-				ax := cpu.registers[int(General_Register.Rax)] & 0xFFFF
+				ax   := cpu.registers[int(General_Register.Rax)] & 0xFFFF
 				prod := ax * (rhs & 0xFFFF)
 				write_register(cpu, u8(General_Register.Rax), .Bits_16, false, prod & 0xFFFF)
 				write_register(cpu, u8(General_Register.Rdx), .Bits_16, false, prod >> 16)
@@ -2907,7 +2912,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 				set_flag(cpu, RFLAGS_CF, ov)
 				set_flag(cpu, RFLAGS_OF, ov)
 			case .Bits_32:
-				eax := cpu.registers[int(General_Register.Rax)] & 0xFFFF_FFFF
+				eax  := cpu.registers[int(General_Register.Rax)] & 0xFFFF_FFFF
 				prod := eax * (rhs & 0xFFFF_FFFF)
 				write_register(cpu, u8(General_Register.Rax), .Bits_32, false, prod & 0xFFFF_FFFF)
 				write_register(cpu, u8(General_Register.Rdx), .Bits_32, false, prod >> 32)
@@ -2930,14 +2935,14 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			}
 			switch op_width {
 			case .Bits_8:
-				al := i64(i8(u8(cpu.registers[int(General_Register.Rax)])))
+				al   := i64(i8(u8(cpu.registers[int(General_Register.Rax)])))
 				prod := al * i64(i8(u8(rhs)))
 				write_register(cpu, u8(General_Register.Rax), .Bits_16, false, u64(prod))
 				ov := prod != i64(i8(u8(prod)))
 				set_flag(cpu, RFLAGS_CF, ov)
 				set_flag(cpu, RFLAGS_OF, ov)
 			case .Bits_16:
-				ax := i64(i16(u16(cpu.registers[int(General_Register.Rax)])))
+				ax   := i64(i16(u16(cpu.registers[int(General_Register.Rax)])))
 				prod := ax * i64(i16(u16(rhs)))
 				write_register(cpu, u8(General_Register.Rax), .Bits_16, false, u64(prod) & 0xFFFF)
 				write_register(cpu, u8(General_Register.Rdx), .Bits_16, false, (u64(prod) >> 16) & 0xFFFF)
@@ -2945,7 +2950,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 				set_flag(cpu, RFLAGS_CF, ov)
 				set_flag(cpu, RFLAGS_OF, ov)
 			case .Bits_32:
-				eax := i64(i32(u32(cpu.registers[int(General_Register.Rax)])))
+				eax  := i64(i32(u32(cpu.registers[int(General_Register.Rax)])))
 				prod := eax * i64(i32(u32(rhs)))
 				write_register(cpu, u8(General_Register.Rax), .Bits_32, false, u64(prod) & 0xFFFF_FFFF)
 				write_register(cpu, u8(General_Register.Rdx), .Bits_32, false, (u64(prod) >> 32) & 0xFFFF_FFFF)
@@ -2973,16 +2978,16 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			switch op_width {
 			case .Bits_8:
 				dividend := cpu.registers[int(General_Register.Rax)] & 0xFFFF
-				q := dividend / divisor
-				r := dividend % divisor
+				q        := dividend / divisor
+				r        := dividend % divisor
 				if q > 0xFF {
 					return record_fault(cpu, cursor.start_rip, .Divide_Error, cursor.start_rip)
 				}
 				write_register(cpu, u8(General_Register.Rax), .Bits_16, false, (q & 0xFF) | ((r & 0xFF) << 8))
 			case .Bits_16:
 				dividend := (cpu.registers[int(General_Register.Rax)] & 0xFFFF) | ((cpu.registers[int(General_Register.Rdx)] & 0xFFFF) << 16)
-				q := dividend / divisor
-				r := dividend % divisor
+				q        := dividend / divisor
+				r        := dividend % divisor
 				if q > 0xFFFF {
 					return record_fault(cpu, cursor.start_rip, .Divide_Error, cursor.start_rip)
 				}
@@ -2990,8 +2995,8 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 				write_register(cpu, u8(General_Register.Rdx), .Bits_16, false, r)
 			case .Bits_32:
 				dividend := (cpu.registers[int(General_Register.Rax)] & 0xFFFF_FFFF) | ((cpu.registers[int(General_Register.Rdx)] & 0xFFFF_FFFF) << 32)
-				q := dividend / divisor
-				r := dividend % divisor
+				q        := dividend / divisor
+				r        := dividend % divisor
 				if q > 0xFFFF_FFFF {
 					return record_fault(cpu, cursor.start_rip, .Divide_Error, cursor.start_rip)
 				}
@@ -3018,16 +3023,16 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			switch op_width {
 			case .Bits_8:
 				dividend := i64(i16(u16(cpu.registers[int(General_Register.Rax)])))
-				q := dividend / divisor
-				r := dividend % divisor
+				q        := dividend / divisor
+				r        := dividend % divisor
 				if q < -128 || q > 127 {
 					return record_fault(cpu, cursor.start_rip, .Divide_Error, cursor.start_rip)
 				}
 				write_register(cpu, u8(General_Register.Rax), .Bits_16, false, (u64(q) & 0xFF) | ((u64(r) & 0xFF) << 8))
 			case .Bits_16:
 				dividend := i64(i32(u32((cpu.registers[int(General_Register.Rax)] & 0xFFFF) | ((cpu.registers[int(General_Register.Rdx)] & 0xFFFF) << 16))))
-				q := dividend / divisor
-				r := dividend % divisor
+				q        := dividend / divisor
+				r        := dividend % divisor
 				if q < -32768 || q > 32767 {
 					return record_fault(cpu, cursor.start_rip, .Divide_Error, cursor.start_rip)
 				}
@@ -3101,7 +3106,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 			return o_r
 		}
 		saved_cf := (cpu.rflags & RFLAGS_CF) != 0
-		res, _ := execute_alu(cpu, .Add if sub == 0 else .Sub, val, 1, .Bits_8)
+		res, _   := execute_alu(cpu, .Add if sub == 0 else .Sub, val, 1, .Bits_8)
 		set_flag(cpu, RFLAGS_CF, saved_cf)
 		o_w := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, .Bits_8, prefixes.has_rex, res)
 		if o_w != .Running {
@@ -3125,7 +3130,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 				return o_r
 			}
 			saved_cf := (cpu.rflags & RFLAGS_CF) != 0
-			res, _ := execute_alu(cpu, .Add if sub == 0 else .Sub, val, 1, width)
+			res, _   := execute_alu(cpu, .Add if sub == 0 else .Sub, val, 1, width)
 			set_flag(cpu, RFLAGS_CF, saved_cf)
 			o_w := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, width, prefixes.has_rex, res)
 			if o_w != .Running {
@@ -3165,7 +3170,7 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		case 6:
 			// PUSH r/m64 (or r/m16 with 0x66 and no REX.W).
 			push_width := Operand_Width.Bits_16 if (prefixes.has_operand_size_override && !prefixes.rex_w) else Operand_Width.Bits_64
-			val, o_r := read_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, push_width, prefixes.has_rex)
+			val, o_r   := read_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, push_width, prefixes.has_rex)
 			if o_r != .Running {
 				return o_r
 			}
@@ -3195,7 +3200,7 @@ processor_run :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u
 		cpu.outcome = .Step_Budget_Exhausted
 		return .Step_Budget_Exhausted
 	}
-	cpu.fault_address = 0
+	cpu.fault_address    = 0
 	cpu.fault_error_code = 0
 	cpu.outcome = .Running
 	cpu.rflags |= RFLAGS_RESERVED_ONE
@@ -3211,7 +3216,7 @@ processor_run :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u
 	// the calls is a second bound that never binds before the budget.
 	steps_at_start := cpu.steps_executed
 	if cpu.blocks != nil {
-		for _ in 0 ..< max_steps {
+		for _ in 0..<max_steps {
 			steps_used := cpu.steps_executed - steps_at_start
 			if steps_used >= max_steps {
 				break
@@ -3222,7 +3227,7 @@ processor_run :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u
 			}
 		}
 	} else {
-		for _ in 0 ..< max_steps {
+		for _ in 0..<max_steps {
 			steps_used := cpu.steps_executed - steps_at_start
 			if steps_used >= max_steps {
 				break
@@ -3281,10 +3286,12 @@ repeated_store_page_chunk :: proc "contextless" (cpu: ^Processor_State, physical
 		return 0
 	}
 	chunk := min(count, PAGE_SIZE - (destination_address & PAGE_OFFSET_MASK))
+
 	// The compiler makes this loop one fill (memory.fill in WebAssembly).
 	for &byte in physical_memory[int(destination.physical_address):][:int(chunk)] {
 		byte = value
 	}
+
 	return chunk
 }
 
@@ -3293,8 +3300,8 @@ repeated_store_page_chunk :: proc "contextless" (cpu: ^Processor_State, physical
 // elements stay inside one page of each operand.
 @(private)
 repeated_move_width_page_chunk :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u8, cursor: ^Instruction_Cursor, source_address: u64, destination_address: u64, elem_size: u64, count: u64) -> u64 {
-	src_avail := PAGE_SIZE - (source_address & PAGE_OFFSET_MASK)
-	dst_avail := PAGE_SIZE - (destination_address & PAGE_OFFSET_MASK)
+	src_avail  := PAGE_SIZE - (source_address & PAGE_OFFSET_MASK)
+	dst_avail  := PAGE_SIZE - (destination_address & PAGE_OFFSET_MASK)
 	elem_count := min(count, src_avail / elem_size, dst_avail / elem_size)
 	if elem_count == 0 {
 		return 0
@@ -3322,7 +3329,7 @@ repeated_move_width_page_chunk :: proc "contextless" (cpu: ^Processor_State, phy
 // one page of the destination.
 @(private)
 repeated_store_width_page_chunk :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u8, cursor: ^Instruction_Cursor, destination_address: u64, value: u64, elem_size: u64, count: u64) -> u64 {
-	dst_avail := PAGE_SIZE - (destination_address & PAGE_OFFSET_MASK)
+	dst_avail  := PAGE_SIZE - (destination_address & PAGE_OFFSET_MASK)
 	elem_count := min(count, dst_avail / elem_size)
 	if elem_count == 0 {
 		return 0
@@ -3339,16 +3346,18 @@ repeated_store_width_page_chunk :: proc "contextless" (cpu: ^Processor_State, ph
 	switch elem_size {
 	case 2:
 		v16 := u16(value)
-		for i in 0 ..< int(elem_count) {
+
+		for i in 0..<int(elem_count) {
 			intrinsics.unaligned_store((^u16)(&physical_memory[base + i * 2]), v16)
 		}
 	case 4:
 		v32 := u32(value)
-		for i in 0 ..< int(elem_count) {
+
+		for i in 0..<int(elem_count) {
 			intrinsics.unaligned_store((^u32)(&physical_memory[base + i * 4]), v32)
 		}
 	case 8:
-		for i in 0 ..< int(elem_count) {
+		for i in 0..<int(elem_count) {
 			intrinsics.unaligned_store((^u64)(&physical_memory[base + i * 8]), value)
 		}
 	}
@@ -3376,4 +3385,3 @@ writes_instruction_frame :: proc "contextless" (cpu: ^Processor_State, physical_
 	first := translate_virtual_address(&cpu.tlb, physical_memory, cpu.cr3, cursor.start_rip, .User, .Execute)
 	return first.status != .Ok || first.physical_address & ~PAGE_OFFSET_MASK == destination_frame
 }
-

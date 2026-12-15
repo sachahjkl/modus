@@ -13,9 +13,11 @@ terminal_records :: #import "modus:terminal"
 @(private = "file")
 rune_count :: proc(text: string) -> int {
 	count := 0
+
 	for _ in text {
 		count += 1
 	}
+
 	return count
 }
 
@@ -25,15 +27,17 @@ count_substring :: proc(text: string, needle: string) -> int {
 		return 0
 	}
 	count := 0
-	rest := text
+	rest  := text
+
 	for {
 		idx := strings.index_string(rest, needle)
 		if idx < 0 {
 			break
 		}
 		count += 1
-		rest = rest[idx + len(needle):]
+		rest   = rest[idx + len(needle):]
 	}
+
 	return count
 }
 
@@ -52,8 +56,8 @@ checked :: proc(t: ^testing.T, line: ^Line) -> string {
 	backing, ok := linux.memory_allocate(2 * 1024 * 1024)
 	assert(ok)
 	defer linux.memory_free(backing)
-	arena := memory.arena_make(backing)
-	tape, err := json.tape_parse(body, json.Parse_Options{}, memory.arena_allocator(&arena))
+	arena     := memory.arena_make(backing)
+	tape, err := json.tape_parse(body, json.Parse_Options {}, memory.arena_allocator(&arena))
 	testing.expect(t, err.kind == .None, "body is no JSON")
 	root := json.tape_root(&tape)
 	testing.expect(t, json.tape_kind(&tape, root) == .Object, "body is no object")
@@ -65,7 +69,7 @@ output_of :: proc(t: ^testing.T, arena: ^memory.Arena, text: string, style: term
 	buffer, ok := memory.arena_allocate_bytes(arena, LINE_LIMIT)
 	assert(ok)
 	line := line_make(buffer)
-	write_output(&line, transmute([]u8)text, style)
+	write_output(&line, transmute([]u8) text, style)
 	return checked(t, &line)
 }
 
@@ -99,18 +103,19 @@ put_string_escapes_and_replaces_each_byte_that_could_act :: proc(t: ^testing.T) 
 		{"\u2028", "\"\u2028\""},
 	}
 	parse_buf: [4096]u8
+
 	for item in cases {
 		buffer: [64]u8
 		line := line_make(buffer[:])
-		put_string(&line, transmute([]u8)item.text)
+		put_string(&line, transmute([]u8) item.text)
 		written := string(line_written(&line))
 		testing.expect_value(t, written, item.expected)
-		arena := memory.arena_make(parse_buf[:])
-		tape, err := json.tape_parse(written, json.Parse_Options{}, memory.arena_allocator(&arena))
+		arena     := memory.arena_make(parse_buf[:])
+		tape, err := json.tape_parse(written, json.Parse_Options {}, memory.arena_allocator(&arena))
 		testing.expect(t, err.kind == .None, "written value gives no JSON")
 		root := json.tape_root(&tape)
 		if text, ok := json.tape_string(&tape, root); ok {
-			testing.expect_value(t, rune_count(text), characters_before(transmute([]u8)item.text, len(item.text)))
+			testing.expect_value(t, rune_count(text), characters_before(transmute([]u8) item.text, len(item.text)))
 		} else {
 			testing.expect(t, false, "written value is not a JSON string")
 		}
@@ -135,11 +140,13 @@ write_output_writes_only_the_keys_that_say_more :: proc(t: ^testing.T) {
 		color = 0xFF12_AB0C,
 	}
 	testing.expect_value(t, output_of(t, &arena, "ok", style), "{\"t\":\"out\",\"s\":\"ok\",\"tone\":\"good\",\"code\":\"function\",\"fg\":\"#12ab0c\",\"rev\":true,\"nl\":true}")
+
 	for tone in terminal_records.Tone {
 		body := output_of(t, &arena, "", {tone = u8(tone)})
-		testing.expect(t, tone == .Default ? !strings.contains(body, "tone") : strings.contains(body, tone_name(tone)))
+		testing.expect(t, tone == .Default ?!strings.contains(body, "tone"): strings.contains(body, tone_name(tone)))
 	}
-	refused := terminal_records.Style{tone = u8(max(terminal_records.Tone)) + 1, code = 255}
+
+	refused := terminal_records.Style {tone = u8(max(terminal_records.Tone)) + 1, code = 255}
 	testing.expect_value(t, output_of(t, &arena, "x", refused), "{\"t\":\"out\",\"s\":\"x\"}")
 	testing.expect_value(t, output_of(t, &arena, "", {flags = {.Color}, color = 0}), "{\"t\":\"out\",\"s\":\"\",\"fg\":\"#000000\"}")
 }
@@ -158,14 +165,14 @@ write_clear_writes_one_object :: proc(t: ^testing.T) {
 @(test)
 write_edit_counts_characters :: proc(t: ^testing.T) {
 	edit: terminal_records.Renderer_Edit
-	edit.length = copy(edit.text[:], "é(\"€\")")
-	edit.has_cursor = true
-	edit.cursor = 2
+	edit.length       = copy(edit.text[:], "é(\"€\")")
+	edit.has_cursor   = true
+	edit.cursor       = 2
 	edit.code.runs[0] = {start = 0, length = 2, kind = u8(code_runs.Code_Kind.Function)}
 	edit.code.runs[1] = {start = 2, length = 1, kind = u8(code_runs.Code_Kind.Operator)}
 	edit.code.runs[2] = {start = 3, length = 5, kind = u8(code_runs.Code_Kind.Text)}
 	edit.code.runs[3] = {start = 8, length = 1, kind = 200}
-	edit.code.count = 4
+	edit.code.count   = 4
 	buffer: [LINE_LIMIT]u8
 	line := line_make(buffer[:])
 	write_edit(&line, &edit)
@@ -180,12 +187,12 @@ write_edit_counts_characters :: proc(t: ^testing.T) {
 	// A cursor past the text gives the end of the text, a cursor inside a
 	// character gives the character after it.
 	edit.has_cursor = true
-	edit.cursor = 1
+	edit.cursor     = 1
 	line = line_make(buffer[:])
 	write_edit(&line, &edit)
 	testing.expect(t, strings.contains(checked(t, &line), "\"cur\":1"))
 	edit.cursor = 1000
-	line = line_make(buffer[:])
+	line        = line_make(buffer[:])
 	write_edit(&line, &edit)
 	testing.expect(t, strings.contains(checked(t, &line), "\"cur\":6"))
 }
@@ -195,9 +202,9 @@ write_edit_counts_characters :: proc(t: ^testing.T) {
 @(test)
 write_hint_gives_the_long_form_and_its_mark :: proc(t: ^testing.T) {
 	hint: terminal_records.Renderer_Hint
-	hint.length = copy(hint.text[:], "é(a: Text, b)é(b)")
-	hint.long_bytes = len("é(a: Text, b)")
-	hint.mark_start = len("é(")
+	hint.length      = copy(hint.text[:], "é(a: Text, b)é(b)")
+	hint.long_bytes  = len("é(a: Text, b)")
+	hint.mark_start  = len("é(")
 	hint.mark_length = len("a: Text")
 	buffer: [LINE_LIMIT]u8
 	line := line_make(buffer[:])
@@ -219,7 +226,7 @@ write_status_gives_value_and_total :: proc(t: ^testing.T) {
 	write_status(&line, &status)
 	testing.expect_value(t, checked(t, &line), "{\"t\":\"status\",\"text\":\"build ?\",\"v\":3,\"tot\":18446744073709551615}")
 	status = {}
-	line = line_make(buffer[:])
+	line   = line_make(buffer[:])
 	write_status(&line, &status)
 	testing.expect_value(t, checked(t, &line), "{\"t\":\"status\",\"text\":\"\",\"v\":0,\"tot\":0}")
 }
@@ -232,21 +239,21 @@ write_status_gives_value_and_total :: proc(t: ^testing.T) {
 write_list_gives_each_row :: proc(t: ^testing.T) {
 	shown: terminal_records.List_Shown
 	edit: terminal_records.Renderer_Edit
-	edit.length = copy(edit.text[:], "é = he")
-	shown.anchor = len("é = ")
+	edit.length     = copy(edit.text[:], "é = he")
+	shown.anchor    = len("é = ")
 	shown.row_count = 2
-	shown.chosen = 1
-	shown.first = 4
-	shown.total = 14
-	row := &shown.rows[0]
+	shown.chosen    = 1
+	shown.first     = 4
+	shown.total     = 14
+	row       := &shown.rows[0]
 	row.length = copy(row.text[:], "héllo command")
-	row.name_length = len("héllo")
-	row.matched = {1 | 1 << 1 | 1 << 2 | 1 << 3, 0} // h, é and its second byte, l.
-	row.icon = .Command
+	row.name_length  = len("héllo")
+	row.matched      = {1 | 1 << 1 | 1 << 2 | 1 << 3, 0} // h, é and its second byte, l.
+	row.icon         = .Command
 	row.code.runs[0] = {start = 0, length = 6, kind = u8(code_runs.Code_Kind.Function)}
 	row.code.runs[1] = {start = 7, length = 7, kind = u8(code_runs.Code_Kind.Words)}
-	row.code.count = 2
-	shown.rows[1].length = copy(shown.rows[1].text[:], "x")
+	row.code.count   = 2
+	shown.rows[1].length      = copy(shown.rows[1].text[:], "x")
 	shown.rows[1].name_length = 1
 	buffer: [LINE_LIMIT]u8
 	line := line_make(buffer[:])
@@ -254,10 +261,10 @@ write_list_gives_each_row :: proc(t: ^testing.T) {
 	testing.expect_value(t, checked(t, &line), "{\"t\":\"list\",\"chosen\":1,\"first\":4,\"total\":14,\"start\":4,\"items\":[{\"name\":\"héllo\",\"detail\":\" command\",\"icon\":\"command\",\"match\":[0,1,2],\"runs\":[[0,5,\"function\"],[6,13,\"words\"]]},{\"name\":\"x\",\"detail\":\"\"}]}")
 
 	shown.chosen = 2
-	line = line_make(buffer[:])
+	line         = line_make(buffer[:])
 	write_list(&line, &shown, &edit)
 	testing.expect(t, strings.has_prefix(checked(t, &line), "{\"t\":\"list\",\"chosen\":-1,"))
-	shown.chosen = -1
+	shown.chosen    = -1
 	shown.row_count = 0
 	line = line_make(buffer[:])
 	write_list(&line, &shown, &edit)
@@ -265,7 +272,7 @@ write_list_gives_each_row :: proc(t: ^testing.T) {
 	// A row count, a name length and a first that a process could not
 	// give are brought inside their bounds.
 	shown.row_count = max(int)
-	shown.first = -5
+	shown.first     = -5
 	shown.rows[0].name_length = max(int)
 	line = line_make(buffer[:])
 	write_list(&line, &shown, &edit)
@@ -282,22 +289,27 @@ the_largest_list_fits_one_line :: proc(t: ^testing.T) {
 	shown: terminal_records.List_Shown
 	edit: terminal_records.Renderer_Edit
 	shown.row_count = terminal_records.LIST_ROWS
-	shown.chosen = 0
-	shown.total = max(int)
-	shown.first = max(int)
+	shown.chosen    = 0
+	shown.total     = max(int)
+	shown.first     = max(int)
+
 	for &row in shown.rows {
-		for index in 0 ..< terminal_records.RUN_LIMIT {
+		for index in 0..<terminal_records.RUN_LIMIT {
 			row.text[index] = '"'
 		}
-		row.length = terminal_records.RUN_LIMIT
+
+		row.length      = terminal_records.RUN_LIMIT
 		row.name_length = MATCHED_BYTES_LIMIT
-		row.matched = {max(u64), max(u64)}
-		row.icon = .History_Line
-		for index in 0 ..< code_runs.CODE_RUN_LIMIT {
+		row.matched     = {max(u64), max(u64)}
+		row.icon        = .History_Line
+
+		for index in 0..<code_runs.CODE_RUN_LIMIT {
 			row.code.runs[index] = {start = u16(index * 4), length = 4, kind = u8(code_runs.Code_Kind.Text_Unfinished)}
 		}
+
 		row.code.count = code_runs.CODE_RUN_LIMIT
 	}
+
 	buffer: [LINE_LIMIT]u8
 	line := line_make(buffer[:])
 	write_list(&line, &shown, &edit)
@@ -311,24 +323,29 @@ the_largest_list_fits_one_line :: proc(t: ^testing.T) {
 a_line_that_does_not_fit_is_not_written :: proc(t: ^testing.T) {
 	full: [LINE_LIMIT]u8
 	line := line_make(full[:])
-	write_output(&line, transmute([]u8)string("é\"\\x"), {tone = u8(terminal_records.Tone.Bad), flags = {.End_Line}})
+	write_output(&line, transmute([]u8) string("é\"\\x"), {tone = u8(terminal_records.Tone.Bad), flags = {.End_Line}})
 	whole := string(line_written(&line))
 	testing.expect(t, len(whole) > 0)
-	for size in 0 ..< len(whole) {
+
+	for size in 0..<len(whole) {
 		guarded: [64]u8
+
 		for &b in guarded {
 			b = 0xAA
 		}
+
 		small := line_make(guarded[:size])
-		write_output(&small, transmute([]u8)string("é\"\\x"), {tone = u8(terminal_records.Tone.Bad), flags = {.End_Line}})
+		write_output(&small, transmute([]u8) string("é\"\\x"), {tone = u8(terminal_records.Tone.Bad), flags = {.End_Line}})
 		testing.expect(t, line_written(&small) == nil, "a short buffer must return nil")
+
 		for b in guarded[size:] {
 			testing.expect_value(t, b, u8(0xAA))
 		}
 	}
+
 	exact_buf: [64]u8
 	fitted := line_make(exact_buf[:len(whole)])
-	write_output(&fitted, transmute([]u8)string("é\"\\x"), {tone = u8(terminal_records.Tone.Bad), flags = {.End_Line}})
+	write_output(&fitted, transmute([]u8) string("é\"\\x"), {tone = u8(terminal_records.Tone.Bad), flags = {.End_Line}})
 	testing.expect_value(t, string(line_written(&fitted)), whole)
 }
 
@@ -339,8 +356,9 @@ write_step_writes_each_step_of_the_intake :: proc(t: ^testing.T) {
 	intake := terminal_records.renderer_intake_make(nil)
 	intake.text_length = copy(intake.text[:], "hi")
 	buffer: [LINE_LIMIT]u8
+
 	for step in terminal_records.Renderer_Step {
-		line := line_make(buffer[:])
+		line    := line_make(buffer[:])
 		written := write_step(&line, step, &intake, {})
 		if step == .None {
 			testing.expect(t, written == nil)
@@ -373,23 +391,29 @@ each_member_has_its_own_name :: proc(t: ^testing.T) {
 	seen: [64]string
 	seen_count := 0
 	add_unique :: proc(seen: ^[64]string, count: ^int, name: string) -> bool {
-		for i in 0 ..< count^ {
+		for i in 0..<count^ {
 			if seen[i] == name {
 				return false
 			}
 		}
+
 		seen[count^] = name
-		count^ += 1
+		count^      += 1
 		return true
 	}
+
 	for tone in terminal_records.Tone {
 		testing.expect(t, add_unique(&seen, &seen_count, tone_name(tone)))
 	}
+
 	seen_count = 0
+
 	for kind in code_runs.Code_Kind {
 		testing.expect(t, add_unique(&seen, &seen_count, code_kind_name(kind)))
 	}
+
 	seen_count = 0
+
 	for icon in terminal_records.List_Icon {
 		testing.expect(t, add_unique(&seen, &seen_count, list_icon_name(icon)))
 	}

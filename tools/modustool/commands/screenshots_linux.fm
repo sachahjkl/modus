@@ -15,23 +15,28 @@ verify_gameplay :: proc(arena: ^memory.Arena, folder: string) -> bool {
 	defer memory.arena_reset(arena, mark)
 	width, height := 0, 0
 	reference: []u8
+
 	for name, index in (string.["level", "up", "down", "center"]) {
-		path := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
-		data := read_file_bytes(arena, path) or { return false }
+		path       := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
+		data       := read_file_bytes(arena, path) or { return false }
 		img, issue := png.decode(data, memory.arena_allocator(arena))
 		if issue != .None do return false
 		if index == 0 {
 			width, height = img.width, img.height
-			reference = img.pixels
-			edges := 0
-			for y in height/4 ..< height*2/3 {
+			reference     = img.pixels
+			edges        := 0
+
+			for y in height / 4..<height * 2 / 3 {
 				count := 0
-				for x in width/2+8 ..< width-8 {
-					i := 4 * (y*width + x)
-					if reference[i] != reference[i-4] || reference[i+1] != reference[i-3] || reference[i+2] != reference[i-2] do count += 1
+
+				for x in width / 2 + 8..<width - 8 {
+					i := 4 * (y * width + x)
+					if reference[i] != reference[i - 4] || reference[i + 1] != reference[i - 3] || reference[i + 2] != reference[i - 2] do count += 1
 				}
+
 				edges = max(edges, count)
 			}
+
 			out_fmt(arena, "modustool: scene edges on one row: {}\n", edges)
 			if edges < 320 do return false
 			continue
@@ -40,40 +45,49 @@ verify_gameplay :: proc(arena: ^memory.Arena, folder: string) -> bool {
 		// Track the static wall beside the entrance. Avoid the animated
 		// foreground, status bar and the pointer on the tile boundary.
 		best, shift := -1, 0
-		for delta in -height/8 ..= height/8 {
+
+		for delta in -height / 8..=height / 8 {
 			score := 0
-			for y := height/3; y < height/2; y += 3 {
-				for x := width*9/16; x < width*11/16; x += 3 {
-					i := 4 * (y*width + x)
-					j := i + 4*delta*width
-					if reference[i] == img.pixels[j] && reference[i+1] == img.pixels[j+1] && reference[i+2] == img.pixels[j+2] do score += 1
+
+			for y := height / 3; y < height / 2; y += 3 {
+				for x := width * 9 / 16; x < width * 11 / 16; x += 3 {
+					i := 4 * (y * width + x)
+					j := i + 4 * delta * width
+					if reference[i] == img.pixels[j] && reference[i + 1] == img.pixels[j + 1] && reference[i + 2] == img.pixels[j + 2] do score += 1
 				}
 			}
+
 			if score > best {
 				best, shift = score, delta
 			}
 		}
+
 		out_fmt(arena, "modustool: {} wall displacement: {} pixels\n", name, shift)
 		if (index == 1 && shift <= 0) || (index == 2 && shift >= 0) || (index == 3 && shift != 0) do return false
 		// Track the vertical ribs of the left column over two nearby rows.
 		// Translating the horizon leaves the ribs parallel to the screen edge.
 		if index == 1 || index == 2 {
-			best_cost, lean := width*height*255, 0
-			for dx in -width/160 ..= width/160 {
+			best_cost, lean := width * height * 255, 0
+
+			for dx in -width / 160..=width / 160 {
 				cost := 0
-				for y in height*2/5+shift ..< height*9/20+shift {
-					for x in width*55/100 ..< width*59/100 {
-						i := 4*(y*width+x)
-						j := i+4*((height/20)*width+dx)
-						cost += abs(int(img.pixels[i])-int(img.pixels[j]))
+
+				for y in height * 2 / 5 + shift..<height * 9 / 20 + shift {
+					for x in width * 55 / 100..<width * 59 / 100 {
+						i    := 4 * (y * width + x)
+						j    := i + 4 * ((height / 20) * width + dx)
+						cost += abs(int(img.pixels[i]) - int(img.pixels[j]))
 					}
 				}
-				if cost < best_cost do best_cost,lean = cost,dx
+
+				if cost < best_cost do best_cost, lean = cost, dx
 			}
+
 			out_fmt(arena, "modustool: {} column lean: {} pixels\n", name, lean)
 			if (index == 1 && lean >= 0) || (index == 2 && lean <= 0) do return false
 		}
 	}
+
 	return true
 }
 
@@ -81,27 +95,32 @@ kino_view_check :: proc(arena: ^memory.Arena, folder: string) -> bool {
 	// Ignore the window border and the pointer. The first three views differ.
 	// Reset must restore every sampled pixel, including texture perspective.
 	hashes: [4][32]u8
-	for name, i in ([4]string{"kino", "kino_up", "kino_rise", "kino_reset"}) {
+
+	for name, i in ([4]string { "kino", "kino_up", "kino_rise", "kino_reset" }) {
 		mark := memory.arena_mark(arena)
 		defer memory.arena_reset(arena, mark)
-		path := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
-		bytes := read_file_bytes(arena, path) or { return false }
+		path       := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
+		bytes      := read_file_bytes(arena, path) or { return false }
 		img, issue := png.decode(bytes, memory.arena_allocator(arena))
 		if issue != .None || img.width != 1920 || img.height != 1080 do return false
-		crop := memory.arena_allocate_bytes(arena, 512*512*4, 1) or { return false }
-		for row in 0 ..< 512 {
-			copy(crop[row*512*4:][:512*4], img.pixels[((row+256)*1920+1200)*4:][:512*4])
+		crop := memory.arena_allocate_bytes(arena, 512 * 512 * 4, 1) or { return false }
+
+		for row in 0..<512 {
+			copy(crop[row * 512 * 4:][:512 * 4], img.pixels[((row + 256) * 1920 + 1200) * 4:][:512 * 4])
 		}
+
 		hashes[i] = blake3.hash(crop)
 	}
+
 	return hashes[0] != hashes[1] && hashes[1] != hashes[2] && hashes[0] != hashes[2] && hashes[0] == hashes[3]
 }
+
 screenshot_folder :: proc(arena: ^memory.Arena) -> (string, bool) {
 	alloc := memory.arena_allocator(arena)
-	home := os.lookup_env("HOME", alloc) or { return "", false }
-	now := temporal.plain_date_time_from_instant_utc(temporal.instant_now())
-	d, t := now.date, now.time
-	root := join_path(arena, home, "Projects/kernel-devlog") or { return "", false }
+	home  := os.lookup_env("HOME", alloc) or { return "", false }
+	now   := temporal.plain_date_time_from_instant_utc(temporal.instant_now())
+	d, t  := now.date, now.time
+	root  := join_path(arena, home, "Projects/kernel-devlog") or { return "", false }
 	if os.make_directory_all(root) != .None do return "", false
 	folder := fmt_arena(arena, "{}/{}-{:02}-{:02}_{:02}{:02}{:02}", root, d.year, int(d.month), int(d.day), int(t.hour), int(t.minute), int(t.second)) or { return "", false }
 	return folder, os.make_directory(folder) == .None
@@ -112,12 +131,14 @@ qmp_action_reply :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, action: stri
 	for {
 		// QMP ends each reply with a newline. A TCP read can split the reply.
 		response := strings.builder_make(0, memory.arena_allocator(arena))
+
 		for {
 			byte: [1]u8
 			if n, issue := socket.tcp_read(sess.qmp_stream, byte[:]); issue != .None || n != 1 do return false
 			if byte[0] == '\n' do break
 			_ = sb_append_byte(&response, byte[0])
 		}
+
 		line := strings.to_string(&response)
 		if strings.contains(line, `"event"`) do continue
 		if strings.contains(line, `"return"`) do return true
@@ -130,45 +151,52 @@ capture_application :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder, n
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 	path := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&b, `{"execute":"screendump","arguments":{"format":"png","filename":`)
-	_ = append_quoted_literal(&b, path)
-	_ = sb_append_str(&b, "}}\r\n")
-	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)strings.to_string(&b)) != .None do return false
+	b    := strings.builder_make(0, memory.arena_allocator(arena))
+	_     = sb_append_str(&b, `{"execute":"screendump","arguments":{"format":"png","filename":`)
+	_     = append_quoted_literal(&b, path)
+	_     = sb_append_str(&b, "}}\r\n")
+	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8) strings.to_string(&b)) != .None do return false
 	if !qmp_action_reply(arena, sess, name) do return false
-	data := read_file_bytes(arena, path) or { return false }
+	data       := read_file_bytes(arena, path) or { return false }
 	img, issue := png.decode(data, memory.arena_allocator(arena))
 	if issue != .None do return false
 	if visible != nil {
 		visible^ = false
+
 		// The third tile occupies the right quarter of the test desktop.
 		// Check both ends of its content. A centered floating window or a
 		// stale short scanout leaves the lower sample uncovered.
-		for y in ([2]int{img.height / 3, img.height * 9 / 10}) {
+		for y in ([2]int { img.height / 3, img.height * 9 / 10 }) {
 			visible^ = true
-			for x in img.width * 13 / 16 ..< img.width * 15 / 16 {
-				pixel := img.pixels[(y*img.width+x)*4:][:4]
+
+			for x in img.width * 13 / 16..<img.width * 15 / 16 {
+				pixel := img.pixels[(y * img.width + x) * 4:][:4]
 				if pixel[0] != background[0] || pixel[1] != background[1] || pixel[2] != background[2] {
 					visible^ = false
 					break
 				}
 			}
+
 			if !visible^ do break
 		}
+
 		if !visible^ do return true
 		// The first frame can contain just the background and cursor.
 		// Require light glyphs beyond the cursor in the upper content area.
 		visible^ = false
-		for y in img.height / 32 ..< img.height / 4 {
-			for x in img.width * 25 / 32 ..< img.width * 15 / 16 {
-				pixel := img.pixels[(y*img.width+x)*4:][:4]
+
+		for y in img.height / 32..<img.height / 4 {
+			for x in img.width * 25 / 32..<img.width * 15 / 16 {
+				pixel := img.pixels[(y * img.width + x) * 4:][:4]
 				if pixel[0] > 160 && pixel[1] > 160 && pixel[2] > 160 {
 					visible^ = true
 					break
 				}
 			}
+
 			if visible^ do break
 		}
+
 		if !visible^ do return true
 	}
 	out_fmt(arena, "modustool: {} ({} x {})\n", path, img.width, img.height)

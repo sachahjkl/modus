@@ -33,7 +33,7 @@ the_signature_of_kvm :: proc(t: ^testing.T) {
 	testing.expect(t, !is_kvm_signature(0x7263_694D, 0x666F_736F, 0x7648_2074))
 	// The bytes of "KVMKVMKVM\0\0\0" in the order of the registers.
 	signature := "KVMKVMKVM\x00\x00\x00"
-	bytes := transmute([]u8)signature
+	bytes     := transmute([]u8) signature
 	testing.expect(t, is_kvm_signature(word_of_4(bytes[0:4]), word_of_4(bytes[4:8]), word_of_4(bytes[8:12])))
 }
 
@@ -51,6 +51,7 @@ the_decision_from_cpuid :: proc(t: ^testing.T) {
 	testing.expect_value(t, absence_of_identification({hypervisor_present = true, kvm_leaves_found = true, kvm_features = max(u32) &~ KVM_FEATURE_STEAL_TIME_BIT}), Absence.No_Steal_Feature)
 	testing.expect_value(t, absence_of_identification(kvm_with_steal_time()), Absence.None)
 	testing.expect_value(t, absence_of_identification({hypervisor_present = true, kvm_leaves_found = true, kvm_features = KVM_FEATURE_STEAL_TIME_BIT}), Absence.None)
+
 	// Each absence has a text for the boot line; None alone has none.
 	for absence in Absence {
 		testing.expect(t, (ABSENCE_TEXTS[absence] == "") == (absence == .None), "absence text mismatch")
@@ -63,24 +64,28 @@ the_decision_from_cpuid :: proc(t: ^testing.T) {
 // the leaf of the features itself are accepted.
 @(private = "file")
 the_highest_leaf_of_kvm :: proc(t: ^testing.T) {
-	base := HYPERVISOR_LEAF_FIRST
+	base    := HYPERVISOR_LEAF_FIRST
 	refused := u32.[1, base - 1, base, base + KVM_FEATURES_LEAF_OFFSET - 1]
+
 	for highest_leaf in refused {
 		testing.expect(t, !features_leaf_present(base, highest_leaf), "refused highest leaf was taken")
-		identification := Identification{hypervisor_present = true, kvm_leaves_found = true, kvm_base = base, kvm_highest_leaf = highest_leaf, kvm_features = KVM_FEATURE_STEAL_TIME_BIT}
+		identification := Identification {hypervisor_present = true, kvm_leaves_found = true, kvm_base = base, kvm_highest_leaf = highest_leaf, kvm_features = KVM_FEATURE_STEAL_TIME_BIT}
 		testing.expect_value(t, absence_of_identification(identification), Absence.No_Kvm_Features_Leaf)
 	}
+
 	// A later base: a highest leaf of the first base is below it.
 	later := HYPERVISOR_LEAF_FIRST + HYPERVISOR_LEAF_STEP
 	testing.expect(t, !features_leaf_present(later, base + KVM_FEATURES_LEAF_OFFSET))
 	// A base at the largest value of the type does not wrap.
 	testing.expect(t, !features_leaf_present(max(u32), max(u32)))
 	accepted := u32.[0, base + KVM_FEATURES_LEAF_OFFSET, base + KVM_FEATURES_LEAF_OFFSET + 1, max(u32)]
+
 	for highest_leaf in accepted {
 		testing.expect(t, features_leaf_present(base, highest_leaf), "accepted highest leaf was refused")
-		identification := Identification{hypervisor_present = true, kvm_leaves_found = true, kvm_base = base, kvm_highest_leaf = highest_leaf, kvm_features = KVM_FEATURE_STEAL_TIME_BIT}
+		identification := Identification {hypervisor_present = true, kvm_leaves_found = true, kvm_base = base, kvm_highest_leaf = highest_leaf, kvm_features = KVM_FEATURE_STEAL_TIME_BIT}
 		testing.expect_value(t, absence_of_identification(identification), Absence.None)
 	}
+
 	testing.expect(t, features_leaf_present(later, later + KVM_FEATURES_LEAF_OFFSET))
 }
 
@@ -89,10 +94,12 @@ the_highest_leaf_of_kvm :: proc(t: ^testing.T) {
 @(private = "file")
 the_word_of_the_register :: proc(t: ^testing.T) {
 	refused := u64.[0, 1, size_of(Record) - 1, size_of(Record) + 1, size_of(Record) / 2, 4096 + 8, max(u64), max(u64) &~ 1]
+
 	for address in refused {
 		value, ok := registration_value(address)
 		testing.expect(t, !ok && value == 0, "unaligned registration address accepted")
 	}
+
 	value, ok := registration_value(size_of(Record))
 	testing.expect(t, ok)
 	testing.expect_value(t, value, u64(size_of(Record)) | REGISTRATION_ENABLE)
@@ -107,9 +114,11 @@ the_word_of_the_register :: proc(t: ^testing.T) {
 @(private = "file")
 the_version_protocol :: proc(t: ^testing.T) {
 	retries := ([2]u32).[{1, 1}, {1, 2}, {0, 2}, {2, 0}, {2, 3}, {3, 3}, {max(u32), max(u32)}, {max(u32) - 1, max(u32)}, {max(u32) - 1, 0}]
+
 	for pair in retries {
 		testing.expect(t, !read_is_whole(pair[0], pair[1]), "inconsistent versions accepted")
 	}
+
 	testing.expect(t, read_is_whole(0, 0))
 	testing.expect(t, read_is_whole(2, 2))
 	testing.expect(t, read_is_whole(max(u32) - 1, max(u32) - 1))
@@ -183,8 +192,8 @@ played_load :: proc "contextless" (source: rawptr, field: Record_Field) -> u64 {
 // more; the loads stop there.
 @(private = "file")
 a_read_that_never_holds :: proc(t: ^testing.T) {
-	odd := u64.[1]
-	played := Played_Loads{versions = odd[:], steal = 1234}
+	odd    := u64.[1]
+	played := Played_Loads {versions = odd[:], steal = 1234}
 	steal, whole := read_steal(&played, played_load)
 	testing.expect(t, !whole)
 	testing.expect_value(t, steal, u64(0))
@@ -192,34 +201,40 @@ a_read_that_never_holds :: proc(t: ^testing.T) {
 	testing.expect_value(t, played.steal_loads, READ_ATTEMPT_LIMIT)
 	// Even versions that move by 2 between each two loads: never equal.
 	moving: [2 * READ_ATTEMPT_LIMIT + 1]u64
+
 	for &version, index in moving {
 		version = u64(2 * index)
 	}
-	played = Played_Loads{versions = moving[:], steal = 1234}
+
+	played       = Played_Loads {versions = moving[:], steal = 1234}
 	steal, whole = read_steal(&played, played_load)
 	testing.expect(t, !whole)
 	testing.expect_value(t, steal, u64(0))
 	// The host ends its write at the last attempt: the read holds there.
 	last: [2 * READ_ATTEMPT_LIMIT]u64
+
 	for &version, index in last {
-		version = index < 2 * (READ_ATTEMPT_LIMIT - 1) ? 3 : 4
+		version = index < 2 * (READ_ATTEMPT_LIMIT - 1) ?3: 4
 	}
-	played = Played_Loads{versions = last[:], steal = 1234}
+
+	played       = Played_Loads {versions = last[:], steal = 1234}
 	steal, whole = read_steal(&played, played_load)
 	testing.expect(t, whole)
 	testing.expect_value(t, steal, u64(1234))
 	testing.expect_value(t, played.steal_loads, READ_ATTEMPT_LIMIT)
 	// One attempt past the bound is not made: the write ends one load too late.
 	late: [2 * READ_ATTEMPT_LIMIT + 1]u64
+
 	for &version, index in late {
-		version = index < 2 * READ_ATTEMPT_LIMIT ? 3 : 4
+		version = index < 2 * READ_ATTEMPT_LIMIT ?3: 4
 	}
-	played = Played_Loads{versions = late[:], steal = 1234}
+
+	played   = Played_Loads {versions = late[:], steal = 1234}
 	_, whole = read_steal(&played, played_load)
 	testing.expect(t, !whole)
 	// The successful case, last: an even version on the first attempt.
-	even := u64.[6]
-	played = Played_Loads{versions = even[:], steal = max(u64)}
+	even        := u64.[6]
+	played       = Played_Loads {versions = even[:], steal = max(u64)}
 	steal, whole = read_steal(&played, played_load)
 	testing.expect(t, whole)
 	testing.expect_value(t, steal, max(u64))
@@ -233,6 +248,7 @@ a_read_that_never_holds :: proc(t: ^testing.T) {
 @(private = "file")
 a_counter_that_goes_back :: proc(t: ^testing.T) {
 	runs := u64.[0, 1, FREQUENCY, max(u64)]
+
 	for run in runs {
 		charged, next_counted, outcome := charge_without_stolen(run, 1000, 999, FREQUENCY)
 		testing.expect_value(t, outcome, Charge_Outcome.Counter_Went_Back)
@@ -243,8 +259,9 @@ a_counter_that_goes_back :: proc(t: ^testing.T) {
 		testing.expect_value(t, charged, run)
 		testing.expect_value(t, next_counted, u64(0))
 	}
+
 	// After the refusal, 1 ms stolen from a run of 2 ms leaves 1 ms.
-	_, next_counted, _ := charge_without_stolen(FREQUENCY / 500, 5_000_000, 0, FREQUENCY)
+	_, next_counted, _  := charge_without_stolen(FREQUENCY / 500, 5_000_000, 0, FREQUENCY)
 	charged, _, outcome := charge_without_stolen(FREQUENCY / 500, next_counted, 1_000_000, FREQUENCY)
 	testing.expect_value(t, outcome, Charge_Outcome.Subtracted)
 	testing.expect_value(t, charged, FREQUENCY / 1000)
@@ -254,14 +271,16 @@ a_counter_that_goes_back :: proc(t: ^testing.T) {
 // run, by any amount up to the largest value, charges 0 and never wraps.
 @(private = "file")
 the_stolen_time_is_at_most_the_run :: proc(t: ^testing.T) {
-	run := FREQUENCY / 1000 // 1 ms.
+	run   := FREQUENCY / 1000 // 1 ms.
 	moves := u64.[1_000_000, 1_000_001, NANOSECONDS_PER_SECOND, max(u64)]
+
 	for move in moves {
 		charged, next_counted, outcome := charge_without_stolen(run, 0, move, FREQUENCY)
 		testing.expect_value(t, outcome, Charge_Outcome.Subtracted)
 		testing.expect(t, charged == 0, "excess stolen time charged non-zero")
 		testing.expect_value(t, next_counted, move)
 	}
+
 	// A run of 0, the pick of a thread: nothing charged, the counter moves.
 	charged, next_counted, _ := charge_without_stolen(0, 10, 20, FREQUENCY)
 	testing.expect_value(t, charged, u64(0))
@@ -277,7 +296,8 @@ a_host_that_reports_false_steal_time :: proc(t: ^testing.T) {
 	RUNS :: 100
 	// One jump of the counter by far more than any run, at the fourth charge.
 	counted, steal, total := u64(0), u64(0), u64(0)
-	for index in 0 ..< RUNS {
+
+	for index in 0..<RUNS {
 		if index == 3 {
 			steal += max(u64) / 2
 		}
@@ -285,15 +305,18 @@ a_host_that_reports_false_steal_time :: proc(t: ^testing.T) {
 		charged, counted, _ = charge_without_stolen(run, counted, steal, FREQUENCY)
 		total += charged
 	}
+
 	testing.expect_value(t, total, (RUNS - 1) * run)
 	// A counter raised by exactly one run at each charge: each charge is 0.
 	counted, steal, total = 0, 0, 0
-	for _ in 0 ..< RUNS {
+
+	for _ in 0..<RUNS {
 		steal += NANOSECONDS_PER_SECOND / 1000
 		charged: u64
 		charged, counted, _ = charge_without_stolen(run, counted, steal, FREQUENCY)
 		total += charged
 	}
+
 	testing.expect_value(t, total, u64(0))
 }
 
@@ -316,7 +339,8 @@ a_series_of_charges :: proc(t: ^testing.T) {
 	state := SEED
 	counted, steal := u64(0), u64(0)
 	runs_sum, charged_sum, moves := u64(0), u64(0), 0
-	for _ in 0 ..< CHARGES {
+
+	for _ in 0..<CHARGES {
 		run := next_xorshift64(&state) % (u64(1) << 32)
 		if next_xorshift64(&state) % 4 != 0 {
 			steal += next_xorshift64(&state) % (2 * NANOSECONDS_PER_SECOND / 1000)
@@ -325,26 +349,29 @@ a_series_of_charges :: proc(t: ^testing.T) {
 		charged: u64
 		charged, counted, _ = charge_without_stolen(run, counted, steal, FREQUENCY)
 		testing.expect(t, charged <= run, "charge exceeded run")
-		runs_sum += run
+		runs_sum    += run
 		charged_sum += charged
 	}
+
 	testing.expect(t, moves > 0)
 	testing.expect(t, charged_sum <= runs_sum)
 	testing.expect(t, charged_sum < runs_sum) // The series moves the counter: something was subtracted.
 	// The same runs with a counter that never moves: each run is charged.
 	state = SEED
-	counted, steal = 12345, 12345
+	counted, steal        = 12345, 12345
 	runs_sum, charged_sum = 0, 0
-	for _ in 0 ..< CHARGES {
+
+	for _ in 0..<CHARGES {
 		run := next_xorshift64(&state) % (u64(1) << 32)
 		if next_xorshift64(&state) % 4 != 0 {
 			_ = next_xorshift64(&state)
 		}
 		charged: u64
 		charged, counted, _ = charge_without_stolen(run, counted, steal, FREQUENCY)
-		runs_sum += run
+		runs_sum    += run
 		charged_sum += charged
 	}
+
 	testing.expect_value(t, charged_sum, runs_sum)
 }
 

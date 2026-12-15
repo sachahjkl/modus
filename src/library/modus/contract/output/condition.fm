@@ -25,12 +25,12 @@ CONDITION_TEXT_BYTES_MOST :: 64
 // The operator of a condition. 0 names nothing. The values cross the
 // border of the root ring.
 Condition_Comparison :: enum u32 {
-	None             = 0, // Refused.
-	Equal            = 1, // =
-	Not_Equal        = 2, // !=
-	Less             = 3, // <
-	Less_Or_Equal    = 4, // <=
-	Greater          = 5, // >
+	None      = 0, // Refused.
+	Equal     = 1, // =
+	Not_Equal = 2, // !=
+	Less      = 3, // <
+	Less_Or_Equal = 4, // <=
+	Greater       = 5, // >
 	Greater_Or_Equal = 6, // >=
 }
 
@@ -48,28 +48,28 @@ Condition_Value_Kind :: enum u32 {
 // input of `filter`, so its text has a written count and each reserved
 // word is a field of its own: the tool takes no other array.
 Condition_Terms :: struct {
-	field:           u32, // The number of the field from 1, in the record description of the record output.
-	comparison:      u32, // A Condition_Comparison.
-	value_kind:      u32, // A Condition_Value_Kind.
-	text_count:      u32, // A Text: its bytes, at most CONDITION_TEXT_BYTES_MOST. An Integer: 0.
-	integer:         i64, // An Integer: the value. A Text: 0.
-	text:            [64]u8, // A Text: its bytes, then zero bytes. An Integer: zero bytes.
+	field:      u32, // The number of the field from 1, in the record description of the record output.
+	comparison: u32, // A Condition_Comparison.
+	value_kind: u32, // A Condition_Value_Kind.
+	text_count: u32, // A Text: its bytes, at most CONDITION_TEXT_BYTES_MOST. An Integer: 0.
+	integer:    i64, // An Integer: the value. A Text: 0.
+	text:       [64]u8, // A Text: its bytes, then zero bytes. An Integer: zero bytes.
 	reserved_first:  u32, // 0.
 	reserved_second: u32, // 0.
 }
 #assert(size_of(Condition_Terms) == 96)
-#assert(size_of(Condition_Terms{}.text) == CONDITION_TEXT_BYTES_MOST)
+#assert(size_of(Condition_Terms {} .text) == CONDITION_TEXT_BYTES_MOST)
 
 // The number of each field of Condition_Terms, from 1, as the error record
 // of a refusal names it in its argument; 0 for the terms as a whole.
 Condition_Terms_Field :: enum i64 {
-	Whole           = 0,
-	Field           = 1,
-	Comparison      = 2,
-	Value_Kind      = 3,
-	Text_Count      = 4,
-	Integer         = 5,
-	Text            = 6,
+	Whole      = 0,
+	Field      = 1,
+	Comparison = 2,
+	Value_Kind = 3,
+	Text_Count = 4,
+	Integer    = 5,
+	Text       = 6,
 	Reserved_First  = 7,
 	Reserved_Second = 8,
 }
@@ -181,16 +181,16 @@ writer_condition_of_terms :: proc "contextless" (bytes: []u8, file: []u8, descri
 	if !item_ok || !type_ok || !kind_ok {
 		return {}, terms_refusal(.Field, i64(terms.field), i64(description.field_count)), false
 	}
-	size := module.field_size(item)
+	size       := module.field_size(item)
 	field_type := Condition_Field_Type.None
-	status := false
+	status     := false
 	switch type {
 	case .Integer:
 		switch kind {
 		case .Plain, .Hexadecimal, .Hexadecimal_Sixteen_Digits, .Hundredths, .Nanoseconds_As_Microseconds, .Tenths, .Hexadecimal_No_Leading_Zero, .Time_Of_Day:
 			// A kind writes the integer in another form: the condition
 			// compares the integer that the record holds.
-			field_type = item.unsigned ? .Unsigned : .Signed
+			field_type = item.unsigned ? .Unsigned: .Signed
 		case .Status:
 			field_type, status = .Unsigned, true
 		case .Module_Name, .Hash, .Fact_Values, .Hash_Head, .Text_View, .Log_Body:
@@ -217,7 +217,7 @@ writer_condition_of_terms :: proc "contextless" (bytes: []u8, file: []u8, descri
 	if !value_known || value_kind == .None {
 		return {}, terms_refusal(.Value_Kind, i64(terms.value_kind), i64(max(Condition_Value_Kind))), false
 	}
-	wanted := field_type == .Text ? Condition_Value_Kind.Text : Condition_Value_Kind.Integer
+	wanted := field_type == .Text ?Condition_Value_Kind.Text: Condition_Value_Kind.Integer
 	if value_kind != wanted {
 		return {}, terms_refusal(.Value_Kind, i64(terms.value_kind), i64(wanted)), false
 	}
@@ -230,11 +230,13 @@ writer_condition_of_terms :: proc "contextless" (bytes: []u8, file: []u8, descri
 		if terms.text_count != 0 {
 			return {}, terms_refusal(.Text_Count, i64(terms.text_count), 0), false
 		}
+
 		for value, index in terms.text {
 			if value != 0 {
 				return {}, terms_refusal(.Text, i64(index), 0), false
 			}
 		}
+
 		// An unsigned field of 8 bytes holds each value as its bits: the
 		// test of the writer compares it so, and a value of 2^63 or more is
 		// a negative Integer of 64 bits. A smaller unsigned field holds no
@@ -254,23 +256,27 @@ writer_condition_of_terms :: proc "contextless" (bytes: []u8, file: []u8, descri
 		if terms.text_count > text_most {
 			return {}, terms_refusal(.Text_Count, i64(terms.text_count), i64(text_most)), false
 		}
-		for index in terms.text_count ..< CONDITION_TEXT_BYTES_MOST {
+
+		for index in terms.text_count..<CONDITION_TEXT_BYTES_MOST {
 			if terms.text[index] != 0 {
 				return {}, terms_refusal(.Text, i64(index), i64(terms.text_count)), false
 			}
 		}
+
 		if at, found := text_encoding.invalid_sequence_find(terms.text[:terms.text_count]); found {
 			return {}, terms_refusal(.Text, i64(at), i64(terms.text_count)), false
 		}
+
 		// A zero byte inside the count ends the text of a field: no field
 		// holds a text with one.
-		for index in 0 ..< terms.text_count {
+		for index in 0..<terms.text_count {
 			if terms.text[index] == 0 {
 				return {}, terms_refusal(.Text, i64(index), i64(terms.text_count)), false
 			}
 		}
+
 		condition.text_count = terms.text_count
-		condition.text = terms.text
+		condition.text       = terms.text
 	case .None:
 		// Refused above: the case keeps the switch whole.
 		return {}, terms_refusal(.Value_Kind, 0, i64(max(Condition_Value_Kind))), false
@@ -311,12 +317,14 @@ writer_condition_check :: proc "contextless" (bytes: []u8, record_size: u32) -> 
 	if condition.reserved_0 != 0 {
 		return {}, false
 	}
+
 	for word in condition.reserved {
 		if word != 0 {
 			return {}, false
 		}
 	}
-	field_type, type_known := enum_word.member_of_word(Condition_Field_Type, u64(condition.field_type))
+
+	field_type, type_known       := enum_word.member_of_word(Condition_Field_Type, u64(condition.field_type))
 	comparison, comparison_known := enum_word.member_of_word(Condition_Comparison, u64(condition.comparison))
 	if !type_known || field_type == .None || !comparison_known || comparison == .None {
 		return {}, false
@@ -341,11 +349,13 @@ writer_condition_check :: proc "contextless" (bytes: []u8, record_size: u32) -> 
 	case .None:
 		return {}, false
 	}
-	for index in condition.text_count ..< CONDITION_TEXT_BYTES_MOST {
+
+	for index in condition.text_count..<CONDITION_TEXT_BYTES_MOST {
 		if condition.text[index] != 0 {
 			return {}, false
 		}
 	}
+
 	return {offset = condition.offset, size = condition.size, field_type = field_type, comparison = comparison, integer = condition.integer, text_count = condition.text_count, text = condition.text}, true
 }
 
@@ -361,24 +371,28 @@ writer_condition_holds :: proc "contextless" (condition: Checked_Condition, reco
 	switch condition.field_type {
 	case .Signed, .Unsigned:
 		bits: u64
-		for index in 0 ..< len(field) {
+
+		for index in 0..<len(field) {
 			bits |= u64(field[index]) << (8 * uint(index))
 		}
+
 		if condition.field_type == .Signed {
 			if len(field) < 8 && bits >> (8 * uint(len(field)) - 1) & 1 != 0 {
 				bits |= ~u64(0) << (8 * uint(len(field)))
 			}
 			value := i64(bits)
-			order = value < condition.integer ? -1 : value > condition.integer ? 1 : 0
+			order  = value < condition.integer ? - 1: value > condition.integer ?1: 0
 		} else {
 			compared := u64(condition.integer)
-			order = bits < compared ? -1 : bits > compared ? 1 : 0
+			order     = bits < compared ? - 1: bits > compared ?1: 0
 		}
 	case .Text:
 		count := 0
+
 		for count < len(field) && field[count] != 0 {
 			count += 1
 		}
+
 		// A copy: a parameter array is not sliced.
 		text := condition.text
 		order = bytes_order(field[:count], text[:condition.text_count])
@@ -406,19 +420,20 @@ writer_condition_holds :: proc "contextless" (condition: Checked_Condition, reco
 // bytes_order gives -1, 0 or 1: the bytes in order, then the shorter one first.
 @(private = "file")
 bytes_order :: proc "contextless" (a, b: []u8) -> int {
-	for index in 0 ..< min(len(a), len(b)) {
+	for index in 0..<min(len(a), len(b)) {
 		if a[index] != b[index] {
-			return a[index] < b[index] ? -1 : 1
+			return a[index] < b[index] ? - 1: 1
 		}
 	}
-	return len(a) < len(b) ? -1 : len(a) > len(b) ? 1 : 0
+
+	return len(a) < len(b) ? - 1: len(a) > len(b) ?1: 0
 }
 
 // condition_terms_of_field gives the terms of a condition on a field of a
 // record description, for an asker that names the field by its name: the
 // console. ok is false for a name that the record lacks.
 condition_terms_of_field :: proc "contextless" (file: []u8, description: module.Record, name: string, comparison: Condition_Comparison, integer: i64, text: string, is_text: bool) -> (terms: Condition_Terms, ok: bool) {
-	for number in 0 ..< description.field_count {
+	for number in 0..<description.field_count {
 		item := module.field(file, description, number) or_continue
 		if module.string_at(file, item.name_offset, item.name_count) != name {
 			continue
@@ -429,10 +444,11 @@ condition_terms_of_field :: proc "contextless" (file: []u8, description: module.
 			terms.text_count = u32(copy(terms.text[:], text))
 		} else {
 			terms.value_kind = u32(Condition_Value_Kind.Integer)
-			terms.integer = integer
+			terms.integer    = integer
 		}
 		return terms, true
 	}
+
 	return {}, false
 }
 
@@ -452,11 +468,11 @@ Writer_Counts :: struct {
 	// The writes that waited for room in a full ring that holds the writer:
 	// the proof by count that a slow reader of the pace Always_Holds_Writer,
 	// or a full ring of a writer that waits, set the speed of the writer.
-	held:      u64,
+	held: u64,
 	// The rings that the writer closed as their gap reached its largest
 	// count (gap_after_refused_record): their readers read Side_Closed.
 	rings_past_gap: u64,
-	reserved:  [3]u64, // 0.
+	reserved:       [3]u64, // 0.
 }
 #assert(size_of(Writer_Counts) == 64)
 #assert(WRITER_COUNTS_OFFSET >= size_of(ring.Counters) && WRITER_COUNTS_OFFSET + size_of(Writer_Counts) <= ring.PAGE_SIZE / 2)
@@ -476,11 +492,11 @@ writer_counts_write :: proc "contextless" (head: rawptr, counts: Writer_Counts) 
 // at a time: the claim of the writer as of the last compartment that the
 // reader took.
 writer_counts_read :: proc "contextless" (head: rawptr) -> (counts: Writer_Counts) {
-	words := (^[8]u64)(rawptr(uintptr(head) + WRITER_COUNTS_OFFSET))
+	words         := (^[8]u64)(rawptr(uintptr(head) + WRITER_COUNTS_OFFSET))
 	counts.written = intrinsics.atomic_load_explicit(&words[0], .Relaxed)
 	counts.discarded = intrinsics.atomic_load_explicit(&words[1], .Relaxed)
-	counts.refused = intrinsics.atomic_load_explicit(&words[2], .Relaxed)
-	counts.held = intrinsics.atomic_load_explicit(&words[3], .Relaxed)
+	counts.refused   = intrinsics.atomic_load_explicit(&words[2], .Relaxed)
+	counts.held      = intrinsics.atomic_load_explicit(&words[3], .Relaxed)
 	counts.rings_past_gap = intrinsics.atomic_load_explicit(&words[4], .Relaxed)
 	return counts
 }
@@ -488,11 +504,11 @@ writer_counts_read :: proc "contextless" (head: rawptr) -> (counts: Writer_Count
 // condition_comparison_text gives the sign of an operator.
 @(rodata)
 condition_comparison_texts := [Condition_Comparison]string {
-	.None             = "",
-	.Equal            = "=",
-	.Not_Equal        = "!=",
-	.Less             = "<",
-	.Less_Or_Equal    = "<=",
-	.Greater          = ">",
+	.None = "",
+	.Equal = "=",
+	.Not_Equal = "!=",
+	.Less = "<",
+	.Less_Or_Equal = "<=",
+	.Greater = ">",
 	.Greater_Or_Equal = ">=",
 }

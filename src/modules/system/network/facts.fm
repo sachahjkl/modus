@@ -37,8 +37,8 @@ Endpoint_Listens_Tcp :: struct {
 // An endpoint with a listen grant of UDP for the remotes of one address.
 @(log_fact = "network: an endpoint for {owner}: UDP, the listen port {listen_port}, the remotes of the address {remote_address} only that send 1200 bytes to it")
 Endpoint_Listens_Udp_From_Address :: struct {
-	listen_port:    u64,
-	owner:          value_kinds.Module_Name_Field,
+	listen_port: u64,
+	owner:       value_kinds.Module_Name_Field,
 	remote_address: [16]u8,
 }
 
@@ -55,16 +55,16 @@ Endpoint_Connects_Tcp :: struct {
 	first_local_port: u64,
 	last_local_port:  u64,
 	remote_port:      u64,
-	owner:            value_kinds.Module_Name_Field,
-	remote_address:   [16]u8,
+	owner: value_kinds.Module_Name_Field,
+	remote_address: [16]u8,
 }
 
 // An endpoint with a client grant of UDP: one local port.
 @(log_fact = "network: an endpoint for {owner}: the local port {local_port}, the grant {remote_address} port {remote_port}")
 Endpoint_Connects_Udp :: struct {
-	local_port:     u64,
-	remote_port:    u64,
-	owner:          value_kinds.Module_Name_Field,
+	local_port:  u64,
+	remote_port: u64,
+	owner:       value_kinds.Module_Name_Field,
 	remote_address: [16]u8,
 }
 
@@ -85,7 +85,7 @@ Endpoint_Grant_Changed_To_None :: struct {
 Endpoint_Ended :: struct {
 	datagrams_sent:     u64,
 	datagrams_received: u64,
-	owner:              value_kinds.Module_Name_Field,
+	owner: value_kinds.Module_Name_Field,
 }
 
 // The frame service did not answer a command by the bound of an answer:
@@ -102,7 +102,7 @@ Frame_Service_Silent :: struct {
 @(log_fact = "network: the frame service refused the datagram region of {owner} as a read region: outcome {outcome}")
 Read_Region_Refused :: struct {
 	outcome: call_outcome.Call_Outcome_Word,
-	owner:        value_kinds.Module_Name_Field,
+	owner:   value_kinds.Module_Name_Field,
 }
 
 // The tool reads the length of a Text field as a literal: the constants
@@ -149,7 +149,7 @@ Tcp_Passes_Measured :: struct {
 	sent_bytes:      u64,
 	sent_units:      u64,
 	data_bytes_read: u64,
-	owner:           value_kinds.Module_Name_Field,
+	owner: value_kinds.Module_Name_Field,
 }
 
 // A measure of an endpoint of UDP that ends, as for TCP.
@@ -162,7 +162,7 @@ Udp_Passes_Measured :: struct {
 	sent_bytes:      u64,
 	sent_units:      u64,
 	data_bytes_read: u64,
-	owner:           value_kinds.Module_Name_Field,
+	owner: value_kinds.Module_Name_Field,
 }
 
 // The service is ready, and the link of the device is up. The address of
@@ -195,8 +195,8 @@ Headers_Measured :: struct {
 Payload_Passes_Checked :: struct {
 	header_bytes:    value_kinds.Size_In_Bytes,
 	data_bytes_read: value_kinds.Size_In_Bytes,
-	owner:           value_kinds.Module_Name_Field,
-	protocol:        [8]u8,
+	owner:    value_kinds.Module_Name_Field,
+	protocol: [8]u8,
 }
 
 // The passes of the service over the data of an endpoint that ends are
@@ -205,8 +205,8 @@ Payload_Passes_Checked :: struct {
 Payload_Passes_Wrong :: struct {
 	header_bytes:    value_kinds.Size_In_Bytes,
 	data_bytes_read: value_kinds.Size_In_Bytes,
-	owner:           value_kinds.Module_Name_Field,
-	protocol:        [8]u8,
+	owner:    value_kinds.Module_Name_Field,
+	protocol: [8]u8,
 }
 
 // owner_field gives the Text field of the name of the process of an
@@ -245,7 +245,7 @@ Address_Static_Refused :: struct {
 
 // The bytes of the Text field of a problem of a static address: the
 // longest of network.INTERFACE_TEXT_PROBLEM_TEXTS, and a zero byte.
-ADDRESS_PROBLEM_FIELD_BYTES :: size_of(Address_Static_Refused{}.address_problem)
+ADDRESS_PROBLEM_FIELD_BYTES :: size_of(Address_Static_Refused {} .address_problem)
 
 @(log_fact = "network: no fresh bytes for the transaction words of DHCP: the machine holds no address")
 Address_No_Seed :: struct {}
@@ -282,7 +282,7 @@ Carrier_Lost :: struct {}
 // the line before the fact.
 address_field :: proc "contextless" (address: u32) -> [ADDRESS_FIELD_BYTES]u8 {
 	text: [ADDRESS_FIELD_BYTES]u8
-	writer := system.Writer{buffer = text[:]}
+	writer := system.Writer {buffer = text[:]}
 	network.address_write(&writer, address)
 	return value_kinds.text_field(system.written(&writer), ADDRESS_FIELD_BYTES)
 }

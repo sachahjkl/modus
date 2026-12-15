@@ -83,21 +83,21 @@ DEVICE_GRANT_ALLOWED_RIGHTS_MASK :: u64((u32(1) << u32(op.Right.Read)) | (u32(1)
 // Closed set of device class roles bound by the devices service.
 // Zero means unset and is refused at the border.
 Device_Class_Role :: enum u32 {
-	None                = 0,
-	Block_Device        = 1,
-	Network_Device      = 2,
-	Sound_Device        = 3,
-	Entropy_Device      = 4,
-	Tpm_Device          = 5,
-	Input_Device        = 6,
-	Gpu_Device          = 7,
+	None         = 0,
+	Block_Device = 1,
+	Network_Device = 2,
+	Sound_Device   = 3,
+	Entropy_Device = 4,
+	Tpm_Device     = 5,
+	Input_Device   = 6,
+	Gpu_Device     = 7,
 	Usb_Host_Controller = 8,
 	Wireless_Device     = 9,
 }
 
 // Commands accepted on the delegated devices service ring.
 Devices_Ring_Command :: enum u32 {
-	None              = 0,
+	None = 0,
 	Register_Identity = 1,
 	Bind_Device       = 2,
 	Release_Device    = 3,
@@ -107,33 +107,33 @@ Devices_Ring_Command :: enum u32 {
 
 // Completion statuses returned on the delegated devices service ring.
 Devices_Ring_Status :: enum u32 {
-	Ok          = 0,
-	Refused     = 1,
+	Ok      = 0,
+	Refused = 1,
 	Bad_Command = 2,
 }
 
 // Why a Device_Identity_Table operation refused an identity or lookup.
 Device_Identity_Refusal :: enum u8 {
-	None                 = 0,
+	None = 0,
 	Invalid_Pci_Id       = 1,
 	Unknown_Device_Class = 2,
 	Invalid_Bar_Count    = 3,
 	Duplicate_Identity   = 4,
-	Table_Full           = 5,
-	Unknown_Identity     = 6,
-	Corrupt_Table_Count  = 7,
+	Table_Full       = 5,
+	Unknown_Identity = 6,
+	Corrupt_Table_Count = 7,
 }
 
 // Why validate_device_grant_spec refused a Device_Grant_Spec.
 Device_Grant_Refusal :: enum u8 {
-	None                     = 0,
-	Invalid_Pci_Location     = 1,
-	Unknown_Device_Identity  = 2,
-	Role_Mismatch            = 3,
-	Config_Write_Forbidden   = 4,
-	Insufficient_Bars        = 5,
-	Too_Many_Bars            = 6,
-	Invalid_Bar_Range        = 7,
+	None = 0,
+	Invalid_Pci_Location    = 1,
+	Unknown_Device_Identity = 2,
+	Role_Mismatch = 3,
+	Config_Write_Forbidden = 4,
+	Insufficient_Bars      = 5,
+	Too_Many_Bars     = 6,
+	Invalid_Bar_Range = 7,
 	Overlapping_Bar_Ranges   = 8,
 	Trailing_Bar_Data        = 9,
 	Missing_Interrupt        = 10,
@@ -145,9 +145,9 @@ Device_Grant_Refusal :: enum u8 {
 
 // One PCI (vendor, device) -> Device_Class_Role entry in the identity table.
 Device_Identity_Entry :: struct {
-	pci_vendor_id:      u16,
-	pci_device_id:      u16,
-	role:               Device_Class_Role,
+	pci_vendor_id: u16,
+	pci_device_id: u16,
+	role: Device_Class_Role,
 	required_bar_count: u8,
 	needs_iommu:        bool,
 	needs_interrupt:    bool,
@@ -176,31 +176,31 @@ Device_Bar_Range :: struct {
 // Raw PCI discovery record that the core reads from the configuration of a
 // device after it armed the device, sent with Bind_Device.
 Pci_Discovered_Device :: struct {
-	location:             Pci_Location,
-	pci_vendor_id:        u16,
-	pci_device_id:        u16,
-	bars:                 [PCI_BAR_CAPACITY]Device_Bar_Range,
-	bar_count:            u8,
+	location:      Pci_Location,
+	pci_vendor_id: u16,
+	pci_device_id: u16,
+	bars:      [PCI_BAR_CAPACITY]Device_Bar_Range,
+	bar_count: u8,
 	interrupt_vector:     u32,
 	has_interrupt:        bool,
 	iommu_group_id:       u32,
 	shared_iommu_group:   bool,
 	shared_group_granted: bool,
 	combined_group_owner: bool,
-	from_disk:            bool,
-	iommu_covered:        bool,
-	device_grant_serial:  u64,
+	from_disk:     bool,
+	iommu_covered: bool,
+	device_grant_serial: u64,
 }
 
 // Attenuated per-device grant minted by the devices service for one device
 // service process.
 Device_Grant_Spec :: struct {
-	location:              Pci_Location,
-	pci_vendor_id:         u16,
-	pci_device_id:         u16,
-	role:                  Device_Class_Role,
-	bars:                  [PCI_BAR_CAPACITY]Device_Bar_Range,
-	bar_count:             u8,
+	location:      Pci_Location,
+	pci_vendor_id: u16,
+	pci_device_id: u16,
+	role:      Device_Class_Role,
+	bars:      [PCI_BAR_CAPACITY]Device_Bar_Range,
+	bar_count: u8,
 	interrupt_vector:      u32,
 	has_interrupt:         bool,
 	iommu_allowed:         bool,
@@ -238,8 +238,8 @@ devices_ring_command_from_word :: proc "contextless" (word: u32) -> (command: De
 device_identity_answer_values :: proc "contextless" (entry: Device_Identity_Entry) -> (values: [7]u64) {
 	values[0] = u64(entry.role)
 	values[1] = u64(entry.required_bar_count)
-	values[2] = entry.needs_iommu ? 1 : 0
-	values[3] = entry.needs_interrupt ? 1 : 0
+	values[2] = entry.needs_iommu ?1: 0
+	values[3] = entry.needs_interrupt ?1: 0
 	return values
 }
 
@@ -252,15 +252,17 @@ device_identity_answer_of_values :: proc "contextless" (values: [7]u64, vendor_i
 	if values[1] == 0 || values[1] > PCI_BAR_CAPACITY || values[2] > 1 || values[3] > 1 {
 		return {}, false
 	}
-	for index in 4 ..< len(values) {
+
+	for index in 4..<len(values) {
 		if values[index] != 0 {
 			return {}, false
 		}
 	}
+
 	return {
-		pci_vendor_id      = vendor_id,
-		pci_device_id      = device_id,
-		role               = role,
+		pci_vendor_id = vendor_id,
+		pci_device_id = device_id,
+		role = role,
 		required_bar_count = u8(values[1]),
 		needs_iommu        = values[2] == 1,
 		needs_interrupt    = values[3] == 1,
@@ -276,11 +278,13 @@ device_identity_answer_of_values :: proc "contextless" (values: [7]u64, vendor_i
 // again, so a damaged table never classifies a device as absent.
 device_identity_refusal_of_values :: proc "contextless" (values: [7]u64) -> (refusal: Device_Identity_Refusal, answered: bool) {
 	refusal = enum_word.member_of_word(Device_Identity_Refusal, values[0]) or_return
-	for index in 1 ..< len(values) {
+
+	for index in 1..<len(values) {
 		if values[index] != 0 {
 			return refusal, false
 		}
 	}
+
 	switch refusal {
 	case .Unknown_Identity, .Invalid_Pci_Id:
 		return refusal, true
@@ -405,7 +409,7 @@ device_rights_from_word :: proc "contextless" (word: u64) -> (rights: op.Rights,
 	if word == 0 || (word &~ DEVICE_GRANT_ALLOWED_RIGHTS_MASK) != 0 {
 		return {}, false
 	}
-	return transmute(op.Rights)u32(word), true
+	return transmute(op.Rights) u32(word), true
 }
 
 // device_identity_table_add inserts one validated PCI identity mapping into
@@ -426,12 +430,14 @@ device_identity_table_add :: proc "contextless" (table: ^Device_Identity_Table, 
 	if entry.required_bar_count == 0 || entry.required_bar_count > PCI_BAR_CAPACITY {
 		return .Invalid_Bar_Count
 	}
-	for index in u32(0) ..< table.count {
+
+	for index in u32(0)..<table.count {
 		existing := table.entries[index]
 		if existing.pci_vendor_id == entry.pci_vendor_id && existing.pci_device_id == entry.pci_device_id {
 			return .Duplicate_Identity
 		}
 	}
+
 	if table.count >= DEVICE_IDENTITY_CAPACITY {
 		return .Table_Full
 	}
@@ -445,7 +451,7 @@ device_identity_table_add :: proc "contextless" (table: ^Device_Identity_Table, 
 // Intel Ethernet controllers (I225-V, 82576 igb, 82574L e1000e), AMD Matisse,
 // Intel Sunrise Point-LP and QEMU xHCI controllers, and TPM 2.0.
 device_identity_table_default :: proc "contextless" () -> (table: Device_Identity_Table) {
-	defaults := Device_Identity_Entry .[
+	defaults := Device_Identity_Entry.[
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_BLOCK, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_QEMU_NVME, pci_device_id = PCI_DEVICE_QEMU_NVME, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_SAMSUNG, pci_device_id = PCI_DEVICE_SAMSUNG_NVME_SM981, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
@@ -464,9 +470,11 @@ device_identity_table_default :: proc "contextless" () -> (table: Device_Identit
 		{pci_vendor_id = PCI_VENDOR_AMD, pci_device_id = PCI_DEVICE_AMD_MATISSE_XHCI, role = .Usb_Host_Controller, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_QEMU_NVME, pci_device_id = PCI_DEVICE_QEMU_XHCI, role = .Usb_Host_Controller, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 	]
+
 	for entry in defaults {
 		_ = device_identity_table_add(&table, entry)
 	}
+
 	return table
 }
 
@@ -479,7 +487,8 @@ device_identity_table_lookup :: proc "contextless" (table: ^Device_Identity_Tabl
 	if !pci_id_valid(vendor_id, device_id) {
 		return {}, .Invalid_Pci_Id
 	}
-	for index in u32(0) ..< table.count {
+
+	for index in u32(0)..<table.count {
 		candidate := table.entries[index]
 		if candidate.pci_vendor_id == vendor_id && candidate.pci_device_id == device_id {
 			if _, role_ok := device_class_role_from_word(u64(candidate.role)); !role_ok {
@@ -488,6 +497,7 @@ device_identity_table_lookup :: proc "contextless" (table: ^Device_Identity_Tabl
 			return candidate, .None
 		}
 	}
+
 	return {}, .Unknown_Identity
 }
 
@@ -497,7 +507,8 @@ device_identity_table_validate :: proc "contextless" (table: ^Device_Identity_Ta
 	if table == nil || table.count > DEVICE_IDENTITY_CAPACITY {
 		return .Corrupt_Table_Count
 	}
-	for index in u32(0) ..< table.count {
+
+	for index in u32(0)..<table.count {
 		entry := table.entries[index]
 		if !pci_id_valid(entry.pci_vendor_id, entry.pci_device_id) {
 			return .Invalid_Pci_Id
@@ -508,13 +519,15 @@ device_identity_table_validate :: proc "contextless" (table: ^Device_Identity_Ta
 		if entry.required_bar_count == 0 || entry.required_bar_count > PCI_BAR_CAPACITY {
 			return .Invalid_Bar_Count
 		}
-		for earlier in u32(0) ..< index {
+
+		for earlier in u32(0)..<index {
 			prev := table.entries[earlier]
 			if prev.pci_vendor_id == entry.pci_vendor_id && prev.pci_device_id == entry.pci_device_id {
 				return .Duplicate_Identity
 			}
 		}
 	}
+
 	return .None
 }
 
@@ -542,7 +555,8 @@ validate_device_grant_spec :: proc "contextless" (spec: ^Device_Grant_Spec, tabl
 	if spec.bar_count < entry.required_bar_count {
 		return .Insufficient_Bars
 	}
-	for index in 0 ..< int(spec.bar_count) {
+
+	for index in 0..<int(spec.bar_count) {
 		bar := spec.bars[index]
 		if bar.base_address == 0 || (bar.base_address & (op.PAGE_SIZE - 1)) != 0 {
 			return .Invalid_Bar_Range
@@ -555,19 +569,22 @@ validate_device_grant_spec :: proc "contextless" (spec: ^Device_Grant_Spec, tabl
 			return .Invalid_Bar_Range
 		}
 		bar_end := bar.base_address + byte_size
-		for earlier in 0 ..< index {
-			prev := spec.bars[earlier]
+
+		for earlier in 0..<index {
+			prev     := spec.bars[earlier]
 			prev_end := prev.base_address + u64(prev.page_count) * op.PAGE_SIZE
 			if bar.base_address < prev_end && prev.base_address < bar_end {
 				return .Overlapping_Bar_Ranges
 			}
 		}
 	}
-	for index in int(spec.bar_count) ..< PCI_BAR_CAPACITY {
+
+	for index in int(spec.bar_count)..<PCI_BAR_CAPACITY {
 		if spec.bars[index].base_address != 0 || spec.bars[index].page_count != 0 {
 			return .Trailing_Bar_Data
 		}
 	}
+
 	if entry.needs_interrupt && (!spec.has_interrupt || spec.interrupt_vector == 0) {
 		return .Missing_Interrupt
 	}

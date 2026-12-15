@@ -7,10 +7,11 @@ _ft :: #import "std:testing"
 
 @(test)
 canvas_pages_of_refuses_bad_edges_and_rounds_up :: proc(t: ^testing.T) {
-	for bad in ([][2]int{{0, 0}, {0, 100}, {100, 0}, {-1, 100}, {100, -1}, {DISPLAY_DIMENSION_LIMIT + 1, 1}, {1, DISPLAY_DIMENSION_LIMIT + 1}, {min(int), min(int)}, {max(int), max(int)}}) {
+	for bad in ([][2]int { { 0, 0 }, { 0, 100 }, { 100, 0 }, { -1, 100 }, { 100, -1 }, { DISPLAY_DIMENSION_LIMIT + 1, 1 }, { 1, DISPLAY_DIMENSION_LIMIT + 1 }, { min(int), min(int) }, { max(int), max(int) } }) {
 		pages, ok := canvas_pages_of(bad[0], bad[1])
 		testing.expect(t, !ok && pages == 0, "expected refusal for %v, got pages=%d ok=%v")
 	}
+
 	one_pages, one_ok := canvas_pages_of(1, 1)
 	testing.expect(t, one_ok && one_pages == 1)
 	hd_pages, hd_ok := canvas_pages_of(1920, 1080)
@@ -51,11 +52,13 @@ display_resize_during_boot_defers_until_ready_then_applies :: proc(t: ^testing.T
 @(test)
 display_resize_plan_enforces_bounds_and_budget_headroom :: proc(t: ^testing.T) {
 	MAX_BYTES :: u64(1920 * 1200 * 4)
+
 	// Invalid dimensions: below minimum, above maximum, past byte cap, or bad bounds.
-	for bad in ([][2]int{{0, 0}, {639, 400}, {640, 399}, {1921, 1080}, {1920, 1201}, {-10, 500}}) {
+	for bad in ([][2]int { { 0, 0 }, { 639, 400 }, { 640, 399 }, { 1921, 1080 }, { 1920, 1201 }, { -10, 500 } }) {
 		plan := display_resize_plan(true, 1, 0, bad[0], bad[1], 640, 400, 1920, 1200, MAX_BYTES, 1024, 768, 10000)
 		testing.expect(t, plan.action == .Refuse_Invalid, "expected Refuse_Invalid for %v, got %v")
 	}
+
 	tight_bytes := display_resize_plan(true, 1, 0, 1920, 1080, 640, 400, 1920, 1200, 1920 * 1080 * 4 - 4, 1024, 768, 10000)
 	testing.expect_value(t, tight_bytes.action, Display_Resize_Action.Refuse_Invalid)
 

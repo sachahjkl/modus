@@ -27,7 +27,7 @@ Cases_Passed :: struct {
 // The time of one cycle of a lend and of a copy of a handle.
 @(log_fact = "origin: lend a handle and take it back: {lend} with 4 kernel entries; copy and close: {copy_and_close} with 2")
 Handle_Cycles_Measured :: struct {
-	lend:           value_kinds.Time_In_Nanoseconds,
+	lend: value_kinds.Time_In_Nanoseconds,
 	copy_and_close: value_kinds.Time_In_Nanoseconds,
 }
 

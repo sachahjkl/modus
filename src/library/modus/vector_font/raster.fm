@@ -49,16 +49,18 @@ accumulation_of :: proc "contextless" (cells: []i32, width, height: int) -> (tar
 	if width < 1 || height < 1 || (width + 1) * height > len(cells) {
 		return {}, false
 	}
+
 	for &cell in cells[:(width + 1) * height] {
 		cell = 0
 	}
+
 	return {cells = cells[:(width + 1) * height], width = width, height = height}, true
 }
 
 // divide_rounded gives numerator / denominator rounded to the nearest
 // integer, half up, for a denominator above 0 and a numerator of any sign.
 divide_rounded :: #force_inline proc "contextless" (numerator, denominator: i64) -> i64 {
-	twice := 2 * numerator + denominator
+	twice    := 2 * numerator + denominator
 	quotient := twice / (2 * denominator)
 	if twice % (2 * denominator) < 0 {
 		quotient -= 1 // Division to minus infinity.
@@ -83,9 +85,9 @@ line_add :: proc "contextless" (target: ^Accumulation, x0, y0, x1, y1: i32) {
 		return // A segment past the limit is dropped: the overflow argument holds.
 	}
 	target.segments += 1
-	sign: i64 = 1
-	from_x, from_y := i64(x0) + target.move_x, i64(y0) + target.move_y
-	to_x, to_y := i64(x1) + target.move_x, i64(y1) + target.move_y
+	sign: i64        = 1
+	from_x, from_y  := i64(x0) + target.move_x, i64(y0) + target.move_y
+	to_x, to_y      := i64(x1) + target.move_x, i64(y1) + target.move_y
 	if from_y > to_y {
 		sign = -1
 		from_x, from_y, to_x, to_y = to_x, to_y, from_x, from_y
@@ -100,11 +102,12 @@ line_add :: proc "contextless" (target: ^Accumulation, x0, y0, x1, y1: i32) {
 		}
 		return from_x + divide_rounded((to_x - from_x) * (y - from_y), to_y - from_y)
 	}
-	limit_x := i64(target.width * SUBUNITS_PER_PIXEL)
+	limit_x   := i64(target.width * SUBUNITS_PER_PIXEL)
 	first_row := max(floor_divide(from_y, SUBUNITS_PER_PIXEL), 0)
-	last_row := min(floor_divide(to_y - 1, SUBUNITS_PER_PIXEL), i64(target.height - 1))
-	for row in first_row ..= last_row {
-		top := max(from_y, row * SUBUNITS_PER_PIXEL)
+	last_row  := min(floor_divide(to_y - 1, SUBUNITS_PER_PIXEL), i64(target.height - 1))
+
+	for row in first_row..=last_row {
+		top    := max(from_y, row * SUBUNITS_PER_PIXEL)
 		bottom := min(to_y, (row + 1) * SUBUNITS_PER_PIXEL)
 		if top >= bottom {
 			continue
@@ -112,8 +115,8 @@ line_add :: proc "contextless" (target: ^Accumulation, x0, y0, x1, y1: i32) {
 		// What is left of the accumulation lies on its left side, what is
 		// right of it on its right side: the coverage of each pixel inside
 		// stays exact.
-		top_x := clamp(x_at(from_x, from_y, to_x, to_y, top), 0, limit_x)
-		bottom_x := clamp(x_at(from_x, from_y, to_x, to_y, bottom), 0, limit_x)
+		top_x     := clamp(x_at(from_x, from_y, to_x, to_y, top), 0, limit_x)
+		bottom_x  := clamp(x_at(from_x, from_y, to_x, to_y, bottom), 0, limit_x)
 		row_cells := target.cells[int(row) * (target.width + 1):][:target.width + 1]
 		row_add(row_cells, top_x, top, bottom_x, bottom, sign, target.width)
 	}
@@ -130,7 +133,7 @@ row_add :: proc "contextless" (cells: []i32, top_x, top, bottom_x, bottom: i64, 
 		left_x, left_y, right_x, right_y = bottom_x, bottom, top_x, top
 	}
 	first_column := min(floor_divide(left_x, SUBUNITS_PER_PIXEL), i64(width - 1))
-	last_column := max(floor_divide(right_x - 1, SUBUNITS_PER_PIXEL), first_column)
+	last_column  := max(floor_divide(right_x - 1, SUBUNITS_PER_PIXEL), first_column)
 	// The y of the piece at an x: a function of the piece and of x only.
 	y_at :: #force_inline proc "contextless" (left_x, left_y, right_x, right_y, x: i64) -> i64 {
 		if x <= left_x {
@@ -142,7 +145,8 @@ row_add :: proc "contextless" (cells: []i32, top_x, top, bottom_x, bottom: i64, 
 		return left_y + divide_rounded((right_y - left_y) * (x - left_x), right_x - left_x)
 	}
 	from_x, from_y := left_x, left_y
-	for column in first_column ..= last_column {
+
+	for column in first_column..=last_column {
 		// The last piece ends at the end of the segment: also for a vertical
 		// piece, whose two ends have one x.
 		to_x, to_y := right_x, right_y
@@ -151,11 +155,11 @@ row_add :: proc "contextless" (cells: []i32, top_x, top, bottom_x, bottom: i64, 
 			to_y = y_at(left_x, left_y, right_x, right_y, to_x)
 		}
 		height := abs(to_y - from_y) * sign
-		start := column * SUBUNITS_PER_PIXEL
-		sum := (from_x - start) + (to_x - start) // 0 to 512.
-		cells[column] += i32(height * (512 - sum))
+		start  := column * SUBUNITS_PER_PIXEL
+		sum    := (from_x - start) + (to_x - start) // 0 to 512.
+		cells[column]     += i32(height * (512 - sum))
 		cells[column + 1] += i32(height * sum)
-		from_x, from_y = to_x, to_y
+		from_x, from_y     = to_x, to_y
 	}
 }
 
@@ -166,17 +170,20 @@ row_add :: proc "contextless" (cells: []i32, top_x, top, bottom_x, bottom: i64, 
 quadratic_add :: proc "contextless" (target: ^Accumulation, x0, y0, control_x, control_y, x1, y1: i32) {
 	// The distance of the curve from its chord is at most |p0 - 2c + p1| / 4;
 	// with n segments, a quarter of that over n * n.
-	bend := abs(i64(x0) - 2 * i64(control_x) + i64(x1)) + abs(i64(y0) - 2 * i64(control_y) + i64(y1))
+	bend      := abs(i64(x0) - 2 * i64(control_x) + i64(x1)) + abs(i64(y0) - 2 * i64(control_y) + i64(y1))
 	count: i64 = 1
+
 	for count < CURVE_SEGMENT_LIMIT && bend > 128 * count * count {
 		count += 1
 	}
+
 	previous_x, previous_y := x0, y0
 	square := count * count
-	for step in 1 ..= count {
+
+	for step in 1..=count {
 		before := count - step
-		x := divide_rounded(before * before * i64(x0) + 2 * step * before * i64(control_x) + step * step * i64(x1), square)
-		y := divide_rounded(before * before * i64(y0) + 2 * step * before * i64(control_y) + step * step * i64(y1), square)
+		x      := divide_rounded(before * before * i64(x0) + 2 * step * before * i64(control_x) + step * step * i64(x1), square)
+		y      := divide_rounded(before * before * i64(y0) + 2 * step * before * i64(control_y) + step * step * i64(y1), square)
 		line_add(target, previous_x, previous_y, i32(x), i32(y))
 		previous_x, previous_y = i32(x), i32(y)
 	}
@@ -188,17 +195,21 @@ quadratic_add :: proc "contextless" (target: ^Accumulation, x0, y0, control_x, c
 // contours that overlap with one direction) is the coverage of one.
 coverage_finish :: proc "contextless" (target: ^Accumulation, coverage: []u8) {
 	stride := target.width + 1
-	for row in 0 ..< target.height {
+
+	for row in 0..<target.height {
 		sum: i32
 		cells := target.cells[row * stride:][:stride]
-		out := coverage[row * target.width:][:target.width]
-		for column in 0 ..< target.width {
+		out   := coverage[row * target.width:][:target.width]
+
+		for column in 0..<target.width {
 			sum += cells[column]
 			cells[column] = 0
-			out[column] = u8((min(abs(sum), FULL_PIXEL) * 255 + FULL_PIXEL / 2) / FULL_PIXEL)
+			out[column]   = u8((min(abs(sum), FULL_PIXEL) * 255 + FULL_PIXEL / 2) / FULL_PIXEL)
 		}
+
 		cells[target.width] = 0
 	}
+
 	target.segments = 0
 }
 
@@ -208,13 +219,16 @@ coverage_finish :: proc "contextless" (target: ^Accumulation, coverage: []u8) {
 coverage_sum :: proc "contextless" (target: ^Accumulation) -> i64 {
 	total: i64
 	stride := target.width + 1
-	for row in 0 ..< target.height {
+
+	for row in 0..<target.height {
 		sum: i64
-		for column in 0 ..< target.width {
-			sum += i64(target.cells[row * stride + column])
+
+		for column in 0..<target.width {
+			sum   += i64(target.cells[row * stride + column])
 			total += sum
 		}
 	}
+
 	return total
 }
 
@@ -230,9 +244,9 @@ Stripe_Filter :: enum u8 {
 // The five weights of each filter, out of 256: the share of the coverage of
 // each third of a pixel that goes to a stripe.
 stripe_filter_weights := [Stripe_Filter][5]i32 {
-	.Five_Taps  = {8, 77, 86, 77, 8},
+	.Five_Taps = {8, 77, 86, 77, 8},
 	.Three_Taps = {0, 85, 86, 85, 0},
-	.None       = {0, 0, 256, 0, 0},
+	.None = {0, 0, 256, 0, 0},
 }
 
 // stripes_filter filters one row of thirds: out[i] = the weighted sum of
@@ -240,15 +254,18 @@ stripe_filter_weights := [Stripe_Filter][5]i32 {
 // a third outside the row is 0.
 stripes_filter :: proc "contextless" (thirds: []u8, out: []u8, filter: Stripe_Filter) {
 	weights := stripe_filter_weights[filter]
-	count := len(thirds)
-	for index in 0 ..< count {
+	count   := len(thirds)
+
+	for index in 0..<count {
 		sum: i32
+
 		for weight, offset in weights {
 			at := index + offset - 2
 			if at >= 0 && at < count {
 				sum += weight * i32(thirds[at])
 			}
 		}
+
 		out[index] = u8(min((sum + 128) >> 8, 255))
 	}
 }

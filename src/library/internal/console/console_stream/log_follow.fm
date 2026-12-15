@@ -60,20 +60,20 @@ Follow_Row_Wire :: struct {
 
 // Closed set of refusals returned when parsing or lowering a log.follow line.
 Log_Follow_Refusal :: enum u8 {
-	None                 = 0,
+	None = 0,
 	Malformed_Pipe       = 1,
 	Not_Log_Follow       = 2,
 	Unsupported_Stage    = 3,
 	Too_Many_Conditions  = 4,
 	Bad_Condition_Syntax = 5,
 	Unknown_Field        = 6,
-	No_Order             = 7,
-	Member_Is_A_Name     = 8,
-	Unknown_Member       = 9,
-	Wrong_Kind           = 10,
-	Out_Of_Range         = 11,
-	Bad_Own_Slot         = 12,
-	Trailing_Tokens      = 13,
+	No_Order         = 7,
+	Member_Is_A_Name = 8,
+	Unknown_Member   = 9,
+	Wrong_Kind       = 10,
+	Out_Of_Range     = 11,
+	Bad_Own_Slot     = 12,
+	Trailing_Tokens  = 13,
 }
 
 // Self-contained lowered where(...) condition with no stack-buffer slice.
@@ -97,9 +97,9 @@ Log_Follow_Plan :: struct {
 	self_slot_terms:      output.Condition_Terms,
 	self_slot_check:      output.Checked_Condition,
 	condition_count:      int,
-	conditions:           [MAX_FOLLOW_CONDITIONS]Log_Follow_Condition,
-	terms:                [MAX_FOLLOW_CONDITIONS]output.Condition_Terms,
-	checks:               [MAX_FOLLOW_CONDITIONS]output.Checked_Condition,
+	conditions: [MAX_FOLLOW_CONDITIONS]Log_Follow_Condition,
+	terms:      [MAX_FOLLOW_CONDITIONS]output.Condition_Terms,
+	checks:     [MAX_FOLLOW_CONDITIONS]output.Checked_Condition,
 	has_wiring_condition: bool,
 	wiring_terms:         output.Condition_Terms,
 }
@@ -107,17 +107,17 @@ Log_Follow_Plan :: struct {
 // Guard token paired with follow_render_begin / follow_render_end to suppress
 // echoing log.follow drawn lines back into the console's own kernel log.
 Follow_Render_Guard :: struct {
-	active:              bool,
+	active: bool,
 	saved_output_logged: bool,
 }
 
 // Closed set of decisions returned by follow_filter_record for each record.
 Follow_Record_Decision :: enum u8 {
-	Pass                 = 0,
+	Pass = 0,
 	Suppressed_Self_Slot = 1,
 	Suppressed_Self_Echo = 2,
 	Filtered_Out         = 3,
-	Bad_Record           = 4,
+	Bad_Record = 4,
 }
 
 // Runtime self-feedback loop breaker for an active log.follow stream.
@@ -128,11 +128,11 @@ Follow_Loop_Breaker :: struct {
 	echo_suppressed:      bool,
 	render_depth:         u32,
 	user_condition_count: int,
-	user_checks:          [MAX_FOLLOW_CONDITIONS]output.Checked_Condition,
-	has_self_slot_check:  bool,
-	self_slot_check:      output.Checked_Condition,
-	records_seen:         u64,
-	records_passed:       u64,
+	user_checks:         [MAX_FOLLOW_CONDITIONS]output.Checked_Condition,
+	has_self_slot_check: bool,
+	self_slot_check:     output.Checked_Condition,
+	records_seen:        u64,
+	records_passed:      u64,
 	self_slot_suppressed: u64,
 	self_echo_suppressed: u64,
 	filtered_out:         u64,
@@ -154,17 +154,17 @@ is_log_follow_name :: proc "contextless" (owner, stream: string) -> bool {
 
 @(private = "file")
 Follow_Row_Field :: struct {
-	name:          string,
-	offset:        u32,
-	type:          module.Type,
-	detail:        u32,
-	unsigned:      bool,
-	kind:          value_kinds.Field_Kind,
+	name:     string,
+	offset:   u32,
+	type:     module.Type,
+	detail:   u32,
+	unsigned: bool,
+	kind:     value_kinds.Field_Kind,
 	contract_enum: value_kinds.Contract_Enum,
 }
 
 @(private = "file", rodata)
-follow_row_fields := Follow_Row_Field .[
+follow_row_fields := Follow_Row_Field.[
 	{"number", u32(offset_of(Follow_Row_Wire, number)), .Integer, 0, false, .Plain, .None},
 	{"time", u32(offset_of(Follow_Row_Wire, time)), .Integer, 0, false, .Plain, .None},
 	{"slot", u32(offset_of(Follow_Row_Wire, slot)), .Integer, 0, false, .Plain, .None},
@@ -183,13 +183,15 @@ FOLLOW_ROW_RECORD_NAME :: "Follow_Row"
 // log.Follow_Row into into at output.DESCRIPTION_RECORD_INDEX (1).
 follow_row_description_write :: proc "contextless" (into: []u8) -> (size: int, ok: bool) {
 	directory_end := size_of(module.Header) + module.TABLE_COUNT * size_of(module.Table_Entry)
-	records_at := directory_end
-	fields_at := records_at + 2 * size_of(module.Record)
-	strings_at := fields_at + (len(follow_row_fields) + 1) * size_of(module.Field)
+	records_at    := directory_end
+	fields_at     := records_at + 2 * size_of(module.Record)
+	strings_at    := fields_at + (len(follow_row_fields) + 1) * size_of(module.Field)
 	strings_count := 1 + len(FOLLOW_ROW_RECORD_NAME)
+
 	for item in follow_row_fields {
 		strings_count += len(item.name)
 	}
+
 	size = strings_at + strings_count
 	if size > len(into) {
 		return 0, false
@@ -206,27 +208,29 @@ follow_row_description_write :: proc "contextless" (into: []u8) -> (size: int, o
 	}
 	cursor += u32(len(FOLLOW_ROW_RECORD_NAME))
 	intrinsics.mem_copy_non_overlapping(&into[records_at + size_of(module.Record)], &record, size_of(record))
+
 	for item, number in follow_row_fields {
 		copy(into[strings_at + int(cursor):], item.name)
 		field := module.Field {
-			name_offset   = cursor,
-			name_count    = u32(len(item.name)),
-			offset        = item.offset,
-			type          = u8(item.type),
-			unsigned      = item.unsigned,
-			detail        = item.detail,
-			kind          = u8(item.kind),
+			name_offset = cursor,
+			name_count  = u32(len(item.name)),
+			offset      = item.offset,
+			type        = u8(item.type),
+			unsigned    = item.unsigned,
+			detail      = item.detail,
+			kind        = u8(item.kind),
 			contract_enum = u8(item.contract_enum),
 		}
 		cursor += u32(len(item.name))
 		intrinsics.mem_copy_non_overlapping(&into[fields_at + (number + 1) * size_of(module.Field)], &field, size_of(field))
 	}
+
 	directory: [module.TABLE_COUNT]module.Table_Entry
 	directory[module.Table_Kind.Records] = {offset = u64(records_at), count = 2, record_size = size_of(module.Record)}
-	directory[module.Table_Kind.Fields] = {offset = u64(fields_at), count = u32(len(follow_row_fields)) + 1, record_size = size_of(module.Field)}
+	directory[module.Table_Kind.Fields]  = {offset = u64(fields_at), count = u32(len(follow_row_fields)) + 1, record_size = size_of(module.Field)}
 	directory[module.Table_Kind.Strings] = {offset = u64(strings_at), count = u32(strings_count), record_size = 1}
 	header := module.Header {
-		format       = module.file_format_header(),
+		format      = module.file_format_header(),
 		header_size = size_of(module.Header),
 		machine     = .X86_64,
 		table_count = module.TABLE_COUNT,
@@ -251,10 +255,10 @@ wire_descriptor_lower :: proc "contextless" (
 	condition: output.Condition_Terms = {},
 ) -> (row: Short_Form_Wiring_Row, refusal: Short_Form_Refusal) {
 	from_owner, from_stream, from_ok := typed_name_split(from_name)
-	to_owner, to_input, to_ok := typed_name_split(to_name)
+	to_owner, to_input, to_ok        := typed_name_split(to_name)
 	if !from_ok || !to_ok ||
-	   !short_form_owner_valid(from_owner) || !short_form_name_valid(from_stream) ||
-	   !short_form_owner_valid(to_owner) || !short_form_name_valid(to_input) {
+	!short_form_owner_valid(from_owner) || !short_form_name_valid(from_stream) ||
+	!short_form_owner_valid(to_owner) || !short_form_name_valid(to_input) {
 		return {}, .Invalid_Target
 	}
 	if from_owner == to_owner {
@@ -262,9 +266,9 @@ wire_descriptor_lower :: proc "contextless" (
 	}
 
 	// Resolve source end: either implicit log or a declared record output.
-	is_log := from_stream == LOG_STREAM_NAME
+	is_log        := from_stream == LOG_STREAM_NAME
 	writer_stream := output.Writer_Stream.Record_Output
-	writer_index := u32(0)
+	writer_index  := u32(0)
 	source_desc_file: []u8
 	source_desc_detail := u32(0)
 	log_desc_buf: [LOG_OUTPUT_DESCRIPTION_CAPACITY]u8
@@ -274,9 +278,9 @@ wire_descriptor_lower :: proc "contextless" (
 			return {}, .Log_Not_Allowed
 		}
 		writer_stream = .Log
-		writer_index = 0
+		writer_index  = 0
 		if desc_size, desc_ok := output.log_output_file_write(log_desc_buf[:]); desc_ok {
-			source_desc_file = log_desc_buf[:desc_size]
+			source_desc_file   = log_desc_buf[:desc_size]
 			source_desc_detail = output.DESCRIPTION_RECORD_INDEX
 		}
 	} else {
@@ -284,8 +288,8 @@ wire_descriptor_lower :: proc "contextless" (
 			found_idx, found_rec, how := record_output_find(from_file, from_stream)
 			switch how {
 			case .Found:
-				writer_index = found_idx
-				source_desc_file = from_file
+				writer_index       = found_idx
+				source_desc_file   = from_file
 				source_desc_detail = found_rec
 			case .Generic:
 				return {}, .Generic_Output_Refused
@@ -326,12 +330,12 @@ wire_descriptor_lower :: proc "contextless" (
 		writer_index  = writer_index,
 		target_owner  = to_owner,
 		target_input  = to_input,
-		pace          = .Writer_Chooses,
+		pace = .Writer_Chooses,
 		has_condition = has_condition,
 		condition     = condition,
 	}
 	if to_owner == COLLECTOR_MODULE_NAME {
-		built.pace = .Always_Holds_Writer
+		built.pace       = .Always_Holds_Writer
 		built.space_kind = .Audit
 		built.space_block_limit = u64(AUDIT_BLOCK_LIMIT_DEFAULT)
 	}
@@ -394,6 +398,7 @@ canonical_follow_field_name :: proc "contextless" (name: string) -> (canonical: 
 			return item.name, true
 		}
 	}
+
 	return "", false
 }
 
@@ -422,7 +427,7 @@ follow_condition_compile :: proc "contextless" (
 		return {}, {}, {}, .Unknown_Field
 	}
 
-	cond.field = canonical_field
+	cond.field      = canonical_field
 	cond.comparison = head.comparison
 
 	val_tok := console_language.token_next(slice, head.value_start)
@@ -430,7 +435,7 @@ follow_condition_compile :: proc "contextless" (
 		return {}, {}, {}, .Bad_Condition_Syntax
 	}
 
-	is_text := false
+	is_text      := false
 	raw_text_arg := ""
 	which_enum, is_status := console_condition.field_is_status(item)
 	switch {
@@ -446,11 +451,11 @@ follow_condition_compile :: proc "contextless" (
 			return {}, {}, {}, .Trailing_Tokens
 		}
 		raw_text := slice[val_tok.start + 1:val_tok.end - 1]
-		if len(raw_text) > output.CONDITION_TEXT_BYTES_MOST || !text_encoding.text_valid(transmute([]u8)raw_text) {
+		if len(raw_text) > output.CONDITION_TEXT_BYTES_MOST || !text_encoding.text_valid(transmute([]u8) raw_text) {
 			return {}, {}, {}, .Out_Of_Range
 		}
 		cond.text_length = u32(copy(cond.text_bytes[:], raw_text))
-		raw_text_arg = raw_text
+		raw_text_arg     = raw_text
 		is_text = true
 
 	case is_status:
@@ -475,10 +480,10 @@ follow_condition_compile :: proc "contextless" (
 
 	case item.type == u8(module.Type.Integer):
 		negative := false
-		num_tok := val_tok
+		num_tok  := val_tok
 		if val_tok.kind == .Operator && slice[val_tok.start] == '-' {
 			negative = true
-			num_tok = console_language.token_next(slice, val_tok.end)
+			num_tok  = console_language.token_next(slice, val_tok.end)
 		}
 		if num_tok.kind != .Number {
 			return {}, {}, {}, .Wrong_Kind
@@ -518,12 +523,12 @@ follow_condition_compile :: proc "contextless" (
 	if !terms_ok {
 		return {}, {}, {}, .Bad_Condition_Syntax
 	}
-	terms_bytes := transmute([size_of(output.Condition_Terms)]u8)terms
+	terms_bytes := transmute([size_of(output.Condition_Terms)]u8) terms
 	resolved, _, resolved_ok := output.writer_condition_of_terms(terms_bytes[:], desc_file, described)
 	if !resolved_ok {
 		return {}, {}, {}, .Out_Of_Range
 	}
-	resolved_bytes := transmute([size_of(output.Writer_Condition)]u8)resolved
+	resolved_bytes := transmute([size_of(output.Writer_Condition)]u8) resolved
 	checked_ok: bool
 	checked, checked_ok = output.writer_condition_check(resolved_bytes[:], u32(described.size))
 	if !checked_ok {
@@ -540,14 +545,14 @@ build_self_slot_filter :: proc "contextless" (
 	described: module.Record,
 	own_process_slot: i64,
 ) -> (terms: output.Condition_Terms, checked: output.Checked_Condition, ok: bool) {
-	terms = output.condition_terms_of_field(desc_file, described, "slot", .Not_Equal, own_process_slot, "", false) or_return
-	terms_bytes := transmute([size_of(output.Condition_Terms)]u8)terms
+	terms        = output.condition_terms_of_field(desc_file, described, "slot", .Not_Equal, own_process_slot, "", false) or_return
+	terms_bytes := transmute([size_of(output.Condition_Terms)]u8) terms
 	resolved, _, resolved_ok := output.writer_condition_of_terms(terms_bytes[:], desc_file, described)
 	if !resolved_ok {
 		return {}, {}, false
 	}
-	resolved_bytes := transmute([size_of(output.Writer_Condition)]u8)resolved
-	checked = output.writer_condition_check(resolved_bytes[:], u32(described.size)) or_return
+	resolved_bytes := transmute([size_of(output.Writer_Condition)]u8) resolved
+	checked         = output.writer_condition_check(resolved_bytes[:], u32(described.size)) or_return
 	return terms, checked, true
 }
 
@@ -568,9 +573,10 @@ follow_call_cond_span :: proc "contextless" (text: string, call_name_end: int, n
 	if open_tok.kind != .Operator || text[open_tok.start] != '(' {
 		return 0, 0, false
 	}
-	depth := 1
+	depth     := 1
 	comma_pos := -1
 	close_pos := -1
+
 	for scan := console_language.token_next(text, open_tok.end); scan.kind != .None; scan = console_language.token_next(text, scan.end) {
 		if scan.kind == .Operator {
 			ch := text[scan.start]
@@ -590,6 +596,7 @@ follow_call_cond_span :: proc "contextless" (text: string, call_name_end: int, n
 			}
 		}
 	}
+
 	if close_pos < 0 {
 		return 0, 0, false
 	}
@@ -624,7 +631,7 @@ log_follow_lower :: proc "contextless" (
 	int_consts: [16]i64
 	conditions: [MAX_FOLLOW_CONDITIONS + 4]lex_parser.Condition_Extra
 	storage := lex_parser.Tree_Storage {
-		nodes            = nodes[:],
+		nodes = nodes[:],
 		extra_children   = extra[:],
 		scratch_children = scratch[:],
 		int_consts       = int_consts[:],
@@ -635,25 +642,25 @@ log_follow_lower :: proc "contextless" (
 
 	switch tree.refusal.refusal {
 	case .Pipe_No_Left, .Pipe_Line_End, .Pipe_Not_A_Call, .Lone_Bar,
-	     .Placeholder_Not_Whole, .Placeholder_Twice, .Placeholder_Nested, .Placeholder_Without_Pipe:
+		.Placeholder_Not_Whole, .Placeholder_Twice, .Placeholder_Nested, .Placeholder_Without_Pipe:
 		return {}, .Malformed_Pipe
 	case .None, .Text_Too_Long, .Nodes_Full, .Line_Ends_Too_Soon, .Unexpected,
-	     .Number_Too_Large, .Text_Without_End_Quote, .Close_Parenthesis_Missing,
-	     .Comma_Or_Close_Missing, .Too_Many_Arguments, .Fact_Name_Missing,
-	     .Condition_Head_Refused, .Field_Name_Missing, .Literal_Close_Missing,
-	     .Literal_Name_Missing, .Literal_Equal_Missing, .Literal_Field_Twice,
-	     .Named_Argument_Twice, .Positional_After_Named, .Let_Name_Missing,
-	     .Let_Equal_Missing, .Let_In_Missing, .Let_Name_Twice, .Word_As_Name,
-	     .Parameter_Name_Missing, .Parameter_Twice, .Too_Many_Parameters,
-	     .List_Close_Missing, .Hash_Not_Valid, .If_Then_Missing, .If_Else_Missing,
-	     .Nesting_Too_Deep, .Thin_Arrow,
-	     .Escape_Not_Valid, .Interpolation_Close_Missing,
-	     .Pattern_Field_Missing, .Pattern_Close_Missing,
-	     .Pattern_Field_Twice, .Pattern_Rest_Not_Last, .Pattern_At_Missing_Brace,
-	     .Literal_Path_Conflict, .Comp_Bind_Missing, .Comp_In_Missing,
-	     .Comp_Colon_Missing, .Comp_Equal_Missing, .Match_Open_Missing, .Match_Close_Missing,
-	     .Match_Arrow_Missing, .Match_Pattern_Expected, .Match_Duplicate_Bind, .Match_Empty,
-	     .Param_Kind_Unknown, .Param_Unit_Not_Valid:
+		.Number_Too_Large, .Text_Without_End_Quote, .Close_Parenthesis_Missing,
+		.Comma_Or_Close_Missing, .Too_Many_Arguments, .Fact_Name_Missing,
+		.Condition_Head_Refused, .Field_Name_Missing, .Literal_Close_Missing,
+		.Literal_Name_Missing, .Literal_Equal_Missing, .Literal_Field_Twice,
+		.Named_Argument_Twice, .Positional_After_Named, .Let_Name_Missing,
+		.Let_Equal_Missing, .Let_In_Missing, .Let_Name_Twice, .Word_As_Name,
+		.Parameter_Name_Missing, .Parameter_Twice, .Too_Many_Parameters,
+		.List_Close_Missing, .Hash_Not_Valid, .If_Then_Missing, .If_Else_Missing,
+		.Nesting_Too_Deep, .Thin_Arrow,
+		.Escape_Not_Valid, .Interpolation_Close_Missing,
+		.Pattern_Field_Missing, .Pattern_Close_Missing,
+		.Pattern_Field_Twice, .Pattern_Rest_Not_Last, .Pattern_At_Missing_Brace,
+		.Literal_Path_Conflict, .Comp_Bind_Missing, .Comp_In_Missing,
+		.Comp_Colon_Missing, .Comp_Equal_Missing, .Match_Open_Missing, .Match_Close_Missing,
+		.Match_Arrow_Missing, .Match_Pattern_Expected, .Match_Duplicate_Bind, .Match_Empty,
+		.Param_Kind_Unknown, .Param_Unit_Not_Valid:
 	}
 
 	desc_buf: [FOLLOW_ROW_DESCRIPTION_CAPACITY]u8
@@ -719,7 +726,7 @@ log_follow_lower :: proc "contextless" (
 				return {}, .Bad_Condition_Syntax
 			}
 			spans[span_count] = {start = cstart, end = cend}
-			span_count += 1
+			span_count       += 1
 			cur = left
 			continue
 		case .Call:
@@ -739,7 +746,7 @@ log_follow_lower :: proc "contextless" (
 				return {}, .Bad_Condition_Syntax
 			}
 			spans[span_count] = {start = cstart, end = cend}
-			span_count += 1
+			span_count       += 1
 			cur = args[0]
 			continue
 		case:
@@ -764,9 +771,9 @@ log_follow_lower :: proc "contextless" (
 		}
 		out_idx := plan.condition_count
 		plan.conditions[out_idx] = cond
-		plan.terms[out_idx] = terms
-		plan.checks[out_idx] = checked
-		plan.condition_count += 1
+		plan.terms[out_idx]      = terms
+		plan.checks[out_idx]     = checked
+		plan.condition_count    += 1
 	}
 
 	// Attach source-process self-exclusion filter unless explicitly opted out.
@@ -776,18 +783,18 @@ log_follow_lower :: proc "contextless" (
 			return {}, .Bad_Own_Slot
 		}
 		plan.has_self_slot_filter = true
-		plan.self_slot_terms = self_terms
-		plan.self_slot_check = self_check
+		plan.self_slot_terms      = self_terms
+		plan.self_slot_check      = self_check
 	}
 
 	// Wiring condition: first user where(...) condition if present, otherwise
 	// push the self-slot exclusion directly into the log.follow writer ring.
 	if plan.condition_count > 0 {
 		plan.has_wiring_condition = true
-		plan.wiring_terms = plan.terms[0]
+		plan.wiring_terms         = plan.terms[0]
 	} else if plan.has_self_slot_filter {
 		plan.has_wiring_condition = true
-		plan.wiring_terms = plan.self_slot_terms
+		plan.wiring_terms         = plan.self_slot_terms
 	}
 
 	return plan, .None
@@ -809,9 +816,9 @@ follow_loop_breaker_init :: proc "contextless" (
 		own_process_name     = own_process_name,
 		include_self         = plan.include_self,
 		user_condition_count = min(plan.condition_count, MAX_FOLLOW_CONDITIONS),
-		user_checks          = plan.checks,
-		has_self_slot_check  = plan.has_self_slot_filter,
-		self_slot_check      = plan.self_slot_check,
+		user_checks         = plan.checks,
+		has_self_slot_check = plan.has_self_slot_filter,
+		self_slot_check     = plan.self_slot_check,
 	}
 	return breaker
 }
@@ -834,7 +841,7 @@ follow_loop_breaker_make :: proc "contextless" (
 			if described, rec_ok := module.record_type(desc_buf[:desc_size], output.DESCRIPTION_RECORD_INDEX); rec_ok {
 				if _, self_check, self_ok := build_self_slot_filter(desc_buf[:desc_size], described, own_process_slot); self_ok {
 					breaker.has_self_slot_check = true
-					breaker.self_slot_check = self_check
+					breaker.self_slot_check     = self_check
 				}
 			}
 		}
@@ -857,7 +864,7 @@ follow_render_begin :: proc "contextless" (
 		guard.saved_output_logged = output_logged^
 		output_logged^ = false
 	}
-	breaker.render_depth += 1
+	breaker.render_depth   += 1
 	breaker.echo_suppressed = true
 	return guard
 }
@@ -936,7 +943,7 @@ follow_filter_record :: proc "contextless" (
 	}
 
 	if len(record) == FOLLOW_ROW_SIZE {
-		for idx in 0 ..< breaker.user_condition_count {
+		for idx in 0..<breaker.user_condition_count {
 			if !output.writer_condition_holds(breaker.user_checks[idx], record) {
 				breaker.filtered_out += 1
 				return .Filtered_Out

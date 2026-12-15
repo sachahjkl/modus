@@ -22,7 +22,7 @@
 Profile :: enum u8 {
 	Strict_System  = 0,
 	Elastic_System = 1,
-	App            = 2,
+	App = 2,
 }
 
 // Minimum system headroom held outside the `apps` container ceiling (128 MiB)
@@ -35,7 +35,7 @@ SYSTEM_HEADROOM_MIN_PAGES :: u64(32_768)
 // Strictness is data-driven via `budget_strict = 1` in `default_plan_values`
 // or principal 0's live plan, never hardcoded here.
 @(rodata)
-SYSTEM_MODULES := string .[
+SYSTEM_MODULES := string.[
 	"archive_source",
 	"assemble",
 	"block",
@@ -108,6 +108,7 @@ is_system_module :: proc "contextless" (name: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -119,7 +120,7 @@ profile_of :: proc "contextless" (name: string, strict: bool = false) -> Profile
 	if !is_system_module(name) {
 		return .App
 	}
-	return strict ? .Strict_System : .Elastic_System
+	return strict ? .Strict_System: .Elastic_System
 }
 
 // apps_limit_of computes the page ceiling of the `apps` container from
@@ -133,8 +134,8 @@ apps_limit_of :: proc "contextless" (machine_pages: u64, headroom_parts: u64) ->
 	if parts == 0 || parts > root_plan_values.SYSTEM_HEADROOM_PARTS_MOST {
 		parts = root_plan_values.SYSTEM_HEADROOM_PARTS_DEFAULT
 	}
-	scaled := u64((u128(machine_pages) * u128(parts)) / u128(root_plan_values.BUDGET_SHARE_PARTS_WHOLE))
-	floor := min(SYSTEM_HEADROOM_MIN_PAGES, machine_pages / 2)
+	scaled   := u64((u128(machine_pages) * u128(parts)) / u128(root_plan_values.BUDGET_SHARE_PARTS_WHOLE))
+	floor    := min(SYSTEM_HEADROOM_MIN_PAGES, machine_pages / 2)
 	headroom := max(scaled, floor)
 	if headroom >= machine_pages {
 		return 0

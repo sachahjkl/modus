@@ -8,14 +8,14 @@ WIRE_SIZE :: tls.RECORD_HEADER_SIZE + tls.MAX_CIPHERTEXT_SIZE
 // Keep the stream at one address. Advance outbound and plaintext by the
 // accepted prefixes only. Both slices borrow the storage below.
 Stream :: struct {
-	client:     tls.Client_State,
-	outbound:   []u8,
-	plaintext:  []u8,
-	terminal:   tls.Tls_Error,
-	incoming:   [WIRE_SIZE]u8,
-	buffered:   int,
-	outgoing:   [WIRE_SIZE]u8,
-	opened:     [tls.MAX_CIPHERTEXT_SIZE - tls.AUTH_TAG_SIZE]u8,
+	client:    tls.Client_State,
+	outbound:  []u8,
+	plaintext: []u8,
+	terminal:  tls.Tls_Error,
+	incoming:  [WIRE_SIZE]u8,
+	buffered:  int,
+	outgoing:  [WIRE_SIZE]u8,
+	opened:    [tls.MAX_CIPHERTEXT_SIZE - tls.AUTH_TAG_SIZE]u8,
 }
 
 // Supply a fresh stream for each connection.
@@ -51,6 +51,7 @@ receive :: proc "contextless" (stream: ^Stream, input: []u8) -> (int, tls.Tls_Er
 	if stream.terminal != .None do return 0, stream.terminal
 	if pending(stream) do return 0, .None
 	used := 0
+
 	for {
 		total, framed := tls.record_peek_length(stream.incoming[:stream.buffered])
 		if framed == .Incomplete {
@@ -66,7 +67,7 @@ receive :: proc "contextless" (stream: ^Stream, input: []u8) -> (int, tls.Tls_Er
 			stream.terminal = framed
 			return used, framed
 		}
-		connected := stream.client.phase == .Connected
+		connected      := stream.client.phase == .Connected
 		result, opened := tls.client_process_record(&stream.client, stream.incoming[:total], stream.outgoing[:], stream.opened[:])
 		stream.buffered = 0
 		if opened != .None {
@@ -74,10 +75,11 @@ receive :: proc "contextless" (stream: ^Stream, input: []u8) -> (int, tls.Tls_Er
 			stream.terminal = opened
 			return used, opened
 		}
-		stream.outbound = result.response
+		stream.outbound  = result.response
 		stream.plaintext = result.application_data
 		break
 	}
+
 	return used, .None
 }
 

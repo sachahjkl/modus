@@ -49,7 +49,7 @@ pair_table_open :: proc "contextless" (font: ^Font_File) -> (table: Pair_Table, 
 		return {}, .Too_Short
 	}
 	kern := font.bytes[font.kern.offset:][:font.kern.length]
-	version, version_read := read_u16(kern, KERN_VERSION_PLACE)
+	version, version_read     := read_u16(kern, KERN_VERSION_PLACE)
 	subtables, subtables_read := read_u16(kern, KERN_SUBTABLE_COUNT_PLACE)
 	if !version_read || !subtables_read {
 		return {}, .Too_Short
@@ -62,7 +62,7 @@ pair_table_open :: proc "contextless" (font: ^Font_File) -> (table: Pair_Table, 
 	at := KERN_HEADER_SIZE
 	subtable_version, subtable_version_read := read_u16(kern, at + KERN_SUBTABLE_VERSION_PLACE)
 	coverage, coverage_read := read_u16(kern, at + KERN_SUBTABLE_COVERAGE_PLACE)
-	count, count_read := read_u16(kern, at + KERN_SUBTABLE_PAIR_COUNT_PLACE)
+	count, count_read       := read_u16(kern, at + KERN_SUBTABLE_PAIR_COUNT_PLACE)
 	if !subtable_version_read || !coverage_read || !count_read {
 		return {}, .Too_Short
 	}
@@ -75,14 +75,15 @@ pair_table_open :: proc "contextless" (font: ^Font_File) -> (table: Pair_Table, 
 	// than 10 920 pairs does not fit in it: fonts write it modulo 65536. The
 	// count of pairs and the length of the table are the bounds here.
 	first_pair := at + KERN_SUBTABLE_HEADER_SIZE
-	pairs_end := first_pair + count * KERN_PAIR_SIZE
+	pairs_end  := first_pair + count * KERN_PAIR_SIZE
 	if pairs_end > len(kern) {
 		return {}, .Too_Short
 	}
-	pairs := kern[first_pair:pairs_end]
+	pairs    := kern[first_pair:pairs_end]
 	previous := -1
-	for index in 0 ..< count {
-		left := read_u16(pairs, index * KERN_PAIR_SIZE + KERN_PAIR_LEFT_PLACE) or_else 0
+
+	for index in 0..<count {
+		left  := read_u16(pairs, index * KERN_PAIR_SIZE + KERN_PAIR_LEFT_PLACE) or_else 0
 		right := read_u16(pairs, index * KERN_PAIR_SIZE + KERN_PAIR_RIGHT_PLACE) or_else 0
 		if left >= font.glyph_count || right >= font.glyph_count {
 			return {}, .Unknown_Format
@@ -94,6 +95,7 @@ pair_table_open :: proc "contextless" (font: ^Font_File) -> (table: Pair_Table, 
 		}
 		previous = key
 	}
+
 	return {pairs = pairs, count = count}, .None
 }
 
@@ -101,14 +103,15 @@ pair_table_open :: proc "contextless" (font: ^Font_File) -> (table: Pair_Table, 
 // when the glyph right follows it, in units of the font: 0 for a pair that
 // the table does not have.
 pair_adjustment :: proc "contextless" (table: ^Pair_Table, left, right: int) -> int {
-	key := left << 16 | right
+	key       := left << 16 | right
 	low, high := 0, table.count
+
 	for low < high {
-		middle := low + (high - low) / 2
-		at := middle * KERN_PAIR_SIZE
-		pair_left := read_u16(table.pairs, at + KERN_PAIR_LEFT_PLACE) or_else 0
+		middle     := low + (high - low) / 2
+		at         := middle * KERN_PAIR_SIZE
+		pair_left  := read_u16(table.pairs, at + KERN_PAIR_LEFT_PLACE) or_else 0
 		pair_right := read_u16(table.pairs, at + KERN_PAIR_RIGHT_PLACE) or_else 0
-		pair_key := pair_left << 16 | pair_right
+		pair_key   := pair_left << 16 | pair_right
 		switch {
 		case pair_key == key:
 			return read_i16(table.pairs, at + KERN_PAIR_ADJUSTMENT_PLACE) or_else 0
@@ -118,13 +121,14 @@ pair_adjustment :: proc "contextless" (table: ^Pair_Table, left, right: int) -> 
 			high = middle
 		}
 	}
+
 	return 0
 }
 
 // character_pair_adjustment gives the adjustment of a pair of characters,
 // through the cmap: 0 when a character has no glyph.
 character_pair_adjustment :: proc "contextless" (font: ^Font_File, table: ^Pair_Table, left, right: rune) -> int {
-	left_glyph, left_problem := glyph_of(font, left)
+	left_glyph, left_problem   := glyph_of(font, left)
 	right_glyph, right_problem := glyph_of(font, right)
 	if left_problem != .None || right_problem != .None {
 		return 0

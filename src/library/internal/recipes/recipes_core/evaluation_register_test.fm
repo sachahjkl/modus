@@ -18,12 +18,13 @@ registered_count :: proc(registry: ^Recipe_Registry) -> (count: int) {
 			count += 1
 		}
 	}
+
 	return count
 }
 
 @(private = "file")
 evaluation_hash :: proc(tag: string) -> blake3.Hash {
-	return blake3.hash(transmute([]u8)tag)
+	return blake3.hash(transmute([]u8) tag)
 }
 
 @(private = "file")
@@ -31,10 +32,12 @@ hash_literal :: proc(hash: blake3.Hash, buf: ^[7 + 64]u8) -> string {
 	HEX :: "0123456789abcdef"
 	hex := HEX
 	copy(buf[:7], "blake3:")
+
 	for byte_value, index in hash {
-		buf[7 + index * 2] = hex[byte_value >> 4]
+		buf[7 + index * 2]     = hex[byte_value >> 4]
 		buf[7 + index * 2 + 1] = hex[byte_value & 0x0f]
 	}
+
 	return string(buf[:])
 }
 
@@ -45,13 +48,13 @@ recipe_output :: proc(buffer: []u8, here: blake3.Hash, source: string) -> (writt
 	workspace := (^lex_evaluator.Declaration_Workspace)(_rt.heap_alloc(size_of(lex_evaluator.Declaration_Workspace)))
 	defer _rt.heap_free(workspace)
 	pools := lex_evaluator.declaration_pools_of_scale(0)
-	need := lex_evaluator.declaration_workspace_bytes(pools)
-	raw := _rt.heap_alloc(need + 64)
+	need  := lex_evaluator.declaration_workspace_bytes(pools)
+	raw   := _rt.heap_alloc(need + 64)
 	defer _rt.heap_free(raw)
 	aligned_addr := (uintptr(raw) + 63) & ~uintptr(63)
-	memory := ([^]u8)(rawptr(aligned_addr))[:need]
+	memory       := ([^]u8)(rawptr(aligned_addr))[:need]
 	lex_evaluator.declaration_workspace_carve(workspace, memory, pools)
-	config := lex_evaluator.Declaration_Config{has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}
+	config := lex_evaluator.Declaration_Config {has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}
 	return lex_evaluator.declaration_evaluate_to_buffer(workspace, source, "", config, buffer)
 }
 
@@ -59,12 +62,14 @@ recipe_output :: proc(buffer: []u8, here: blake3.Hash, source: string) -> (writt
 collatz_source :: proc(buf: ^[256]u8) -> string {
 	lit_buf: [7 + 64]u8
 	builder_str := hash_literal(evaluation_hash("the C builder"), &lit_buf)
-	parts := [3]string{"recipe(module(", builder_str, "), { source = here(), path = \"collatz.c\" })"}
+	parts       := [3]string {"recipe(module(", builder_str, "), { source = here(), path = \"collatz.c\" })"}
 	at := 0
+
 	for part in parts {
 		copy(buf[at:], part)
 		at += len(part)
 	}
+
 	return string(buf[:at])
 }
 
@@ -112,7 +117,7 @@ a_refused_evaluation_registers_nothing_and_says_why :: proc(t: ^testing.T) {
 	writer = declaration_eval.output_writer_start(output, {status = .Ok})
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Recipe_Ref))
 	written := evaluation_hash("written")
-	bhash := evaluation_hash("the C builder")
+	bhash   := evaluation_hash("the C builder")
 	declaration_eval.output_write_bytes(&writer, written[:])
 	declaration_eval.output_write_bytes(&writer, bhash[:])
 	declaration_eval.output_write_string(&writer, "")
@@ -144,7 +149,7 @@ the_output_of_an_evaluation_is_registered_under_its_hash :: proc(t: ^testing.T) 
 	testing.expect(t, ok, "the recipe evaluates")
 
 	_, reader, _ := declaration_eval.output_read_header(output[:length])
-	_, _ = declaration_eval.output_read_tag(&reader)
+	_, _        = declaration_eval.output_read_tag(&reader)
 	written, _ := declaration_eval.output_read_hash(&reader)
 
 	recipe, refusal := register_evaluation(registry, output[:length], spec)
@@ -173,11 +178,12 @@ each_refusal_record_carries_its_refusal :: proc(t: ^testing.T) {
 		if member == .None {
 			continue
 		}
-		record := recipe_refusal_record(member, 1)
+		record   := recipe_refusal_record(member, 1)
 		read, ok := pr.recipe_refusal_of_word(u64(record.found))
 		testing.expect(t, ok && read == member, "refusal record carries its refusal")
 		testing.expect_value(t, record.argument, i64(1))
 	}
+
 	// The bound that a refusal names is its limit.
 	testing.expect_value(t, recipe_refusal_record(.Input_Too_Large, 1).limit, i64(builder.MAX_INPUT_OBJECTS))
 	testing.expect_value(t, recipe_refusal_record(.Builder_Timed_Out, 1).limit, i64(builder.BUILD_TIME_BOUND_MILLISECONDS))
@@ -189,8 +195,8 @@ each_refusal_record_carries_its_refusal :: proc(t: ^testing.T) {
 @(test)
 each_refusal_record_has_a_kind_of_its_outcome :: proc(t: ^testing.T) {
 	for member in pr.Recipe_Refusal {
-		outcome := recipe_refusal_outcome(member)
-		record := recipe_refusal_record(member, 1)
+		outcome     := recipe_refusal_outcome(member)
+		record      := recipe_refusal_record(member, 1)
 		kind, known := errors.kind_of_word(record.kind)
 		testing.expect(t, known && kind in call_outcome.KINDS_OF[outcome], "refusal record kind belongs to its outcome")
 	}

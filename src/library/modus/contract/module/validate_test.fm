@@ -38,7 +38,7 @@ records_of_no_byte_are_refused :: proc(t: ^testing.T) {
 
 	// The same file with each count at its edges: 1 record, and the largest
 	// count, both of no byte. Each one is refused.
-	for count in ([2]u32{1, max(u32)}) {
+	for count in ([2]u32 { 1, max(u32) }) {
 		file := finding_of_this_version()
 		segments_entry := size_of(Header) + int(Table_Kind.Segments) * size_of(Table_Entry)
 		(^u32)(&file[segments_entry + 8])^ = count
@@ -47,9 +47,9 @@ records_of_no_byte_are_refused :: proc(t: ^testing.T) {
 
 	// A record of one byte bounds the count by the bytes of the file: one
 	// record more than the file holds is a table out of the file.
-	bounded := finding_of_this_version()
+	bounded       := finding_of_this_version()
 	bounded_entry := size_of(Header) + int(Table_Kind.Segments) * size_of(Table_Entry)
-	(^u32)(&bounded[bounded_entry + 8])^ = u32(len(bounded)) + 1
+	(^u32)(&bounded[bounded_entry + 8])^  = u32(len(bounded)) + 1
 	(^u32)(&bounded[bounded_entry + 12])^ = 1
 	testing.expect_value(t, validate(bounded[:]), Error.Bad_Table)
 }

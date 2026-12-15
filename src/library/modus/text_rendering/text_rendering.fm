@@ -131,11 +131,11 @@ Outline_Font :: enum u8 {
 }
 // The fonts of the font outlines of the boot image, and the fonts of the
 // script font set.
-BOOT_FONTS :: Outline_Fonts{.B612, .B612_Bold, .Paper_Mono, .Paper_Mono_Semibold, .Noto_Sans}
+BOOT_FONTS :: Outline_Fonts {.B612, .B612_Bold, .Paper_Mono, .Paper_Mono_Semibold, .Noto_Sans}
 // The fonts of the boot image: the room of a set that opens them only
 // (font_set_test checks it against BOOT_FONTS).
 BOOT_FONT_COUNT :: 5
-SCRIPT_FONTS :: Outline_Fonts{.Noto_Sans_Hebrew, .Noto_Sans_Arabic, .Noto_Sans_Symbols_2, .Noto_Emoji, .Noto_Sans_CJK, .Noto_Sans_Thai, .Noto_Sans_Devanagari, .Noto_Sans_Bengali, .Noto_Sans_Gurmukhi, .Noto_Sans_Gujarati, .Noto_Sans_Oriya, .Noto_Sans_Tamil, .Noto_Sans_Telugu, .Noto_Sans_Kannada, .Noto_Sans_Malayalam, .Noto_Sans_Khmer, .Noto_Sans_Myanmar, .Noto_Serif_Tibetan, .Noto_Sans_Balinese, .Noto_Sans_Javanese, .Noto_Sans_Sundanese}
+SCRIPT_FONTS :: Outline_Fonts {.Noto_Sans_Hebrew, .Noto_Sans_Arabic, .Noto_Sans_Symbols_2, .Noto_Emoji, .Noto_Sans_CJK, .Noto_Sans_Thai, .Noto_Sans_Devanagari, .Noto_Sans_Bengali, .Noto_Sans_Gurmukhi, .Noto_Sans_Gujarati, .Noto_Sans_Oriya, .Noto_Sans_Tamil, .Noto_Sans_Telugu, .Noto_Sans_Kannada, .Noto_Sans_Malayalam, .Noto_Sans_Khmer, .Noto_Sans_Myanmar, .Noto_Serif_Tibetan, .Noto_Sans_Balinese, .Noto_Sans_Javanese, .Noto_Sans_Sundanese}
 Outline_Fonts :: bit_set[Outline_Font]
 // The font field of the key of the private glyph cache and of a direct
 // glyph (src/md/features/script_fonts.md, "Subtle points"): wide enough for
@@ -233,12 +233,12 @@ Chain_Kind :: enum u8 {
 // no face, as in a process with no outlines; each of its characters draws
 // the replacement glyph.
 Face :: enum u8 {
-	None                   = 0,
-	Interface              = 1, // B612 Regular: proportional.
-	Interface_Bold         = 2, // B612 Bold: proportional.
-	Cells                  = 3, // Paper Mono with the grid fit.
+	None      = 0,
+	Interface = 1, // B612 Regular: proportional.
+	Interface_Bold = 2, // B612 Bold: proportional.
+	Cells = 3, // Paper Mono with the grid fit.
 	Cells_Without_Grid_Fit = 4, // Paper Mono with no grid fit.
-	Cells_Bold             = 5, // Paper Mono SemiBold.
+	Cells_Bold = 5, // Paper Mono SemiBold.
 }
 // The face is 4 bits in the key of the private glyph cache.
 #assert(int(max(Face)) < 1 << 4)
@@ -252,6 +252,7 @@ face_of_word :: proc "contextless" (word: i64) -> (face: Face, ok: bool) {
 			return member, true
 		}
 	}
+
 	return .None, false
 }
 
@@ -266,10 +267,10 @@ POSITION_LIMIT :: 3
 // position, so the error is at most half of a step. A position_count under
 // 1 is taken as 1.
 position_of :: proc "contextless" (place: i64, position_count: int) -> (pixel: i64, position: int) {
-	count := i64(max(position_count, 1))
-	steps := place * count + SUBPIXEL / 2
-	nearest := steps >= 0 ? steps / SUBPIXEL : -((-steps + SUBPIXEL - 1) / SUBPIXEL)
-	pixel = nearest >= 0 ? nearest / count : -((-nearest + count - 1) / count)
+	count   := i64(max(position_count, 1))
+	steps   := place * count + SUBPIXEL / 2
+	nearest := steps >= 0 ?steps / SUBPIXEL: -((-steps + SUBPIXEL - 1) / SUBPIXEL)
+	pixel    = nearest >= 0 ?nearest / count: -((-nearest + count - 1) / count)
 	return pixel, int(nearest - pixel * count)
 }
 
@@ -295,7 +296,7 @@ face_forms := [Face]Face_Form {
 // positions_of gives the positions across a pixel of a face at any size:
 // three for a proportional face, one for a face of cells.
 positions_of :: #force_inline proc "contextless" (face: Face) -> int {
-	return face_forms[face].proportional ? POSITION_LIMIT : 1
+	return face_forms[face].proportional ?POSITION_LIMIT: 1
 }
 
 // The scripts that have chains of their own. A character of no script
@@ -382,7 +383,7 @@ Script_Row :: struct {
 	// The log of the compositor counts what the chains draw of it; the
 	// scripts of the planes of the ideographs and of the emoji are too
 	// large to count at each start.
-	counted:     bool,
+	counted: bool,
 }
 
 // The fallback chains by script: the data of the choice of a font. A new
@@ -425,10 +426,10 @@ scripts := [Script]Script_Row {
 // first, so a letter that it has keeps its cell.
 @(rodata)
 default_chains := [Chain_Kind]Chain {
-	.Interface      = {.B612, .Noto_Sans, .Paper_Mono, .Noto_Sans_Symbols_2, .Noto_Sans_CJK},
+	.Interface = {.B612, .Noto_Sans, .Paper_Mono, .Noto_Sans_Symbols_2, .Noto_Sans_CJK},
 	.Interface_Bold = {.B612_Bold, .Noto_Sans, .Paper_Mono_Semibold, .Noto_Sans_Symbols_2, .Noto_Sans_CJK},
-	.Cells          = {.Paper_Mono, .B612, .Noto_Sans, .Noto_Sans_Symbols_2, .Noto_Sans_CJK},
-	.Cells_Bold     = {.Paper_Mono_Semibold, .B612, .Noto_Sans, .Noto_Sans_Symbols_2, .Noto_Sans_CJK},
+	.Cells = {.Paper_Mono, .B612, .Noto_Sans, .Noto_Sans_Symbols_2, .Noto_Sans_CJK},
+	.Cells_Bold = {.Paper_Mono_Semibold, .B612, .Noto_Sans, .Noto_Sans_Symbols_2, .Noto_Sans_CJK},
 }
 
 // Where a glyph comes from.
@@ -454,7 +455,7 @@ Font :: struct {
 	// The pair adjustments of its table kern. Empty for a font with no such
 	// table, and for a table that the reader refuses: the font still draws
 	// and measures, with no pair.
-	pairs:  vector_font.Pair_Table,
+	pairs: vector_font.Pair_Table,
 }
 
 // Font_Set: the fonts of one resource of outlines, opened. A process has
@@ -500,8 +501,8 @@ font_slot :: proc "contextless" (set: ^Font_Set, font: Outline_Font) -> (slot: ^
 	if set.used >= len(set.room) {
 		return nil, false
 	}
-	slot = &set.room[set.used]
-	slot^ = {}
+	slot      = &set.room[set.used]
+	slot^     = {}
 	set.used += 1
 	set.fonts[font] = slot
 	return slot, true
@@ -510,16 +511,16 @@ font_slot :: proc "contextless" (set: ^Font_Set, font: Outline_Font) -> (slot: ^
 // State: the state of this copy of the package. All zero: nothing is
 // opened, and no face draws: each caller draws in Spleen.
 State :: struct {
-	using font_set:    Font_Set,
-	frame:             u64, // The number of the frame: frame_begin adds one.
+	using font_set: Font_Set,
+	frame: u64, // The number of the frame: frame_begin adds one.
 	// The parts of the pool of the caches that the fonts of this state took
 	// (layout_cache_pool): a state of all zero takes it from its start.
 	layout_entries_used, layout_indices_used: int,
-	cff_caches_used:                          int,
-	layout_refused:                           Outline_Fonts, // The script fonts refused at their open (layout_cache_of).
-	layout_uncached:                          Outline_Fonts, // Valid script fonts that passed the inline cache pool and walk GSUB/GPOS uncached.
-	layout_cache_overflows:                   u64, // Count of moves to the slower uncached table walk tier.
-	layout_fill_reads:                        [Outline_Font]int, // The reads of the fill of each, a measure for the tests.
+	cff_caches_used:        int,
+	layout_refused:         Outline_Fonts, // The script fonts refused at their open (layout_cache_of).
+	layout_uncached:        Outline_Fonts, // Valid script fonts that passed the inline cache pool and walk GSUB/GPOS uncached.
+	layout_cache_overflows: u64, // Count of moves to the slower uncached table walk tier.
+	layout_fill_reads:      [Outline_Font]int, // The reads of the fill of each, a measure for the tests.
 }
 
 state: State
@@ -563,7 +564,7 @@ layout_cache_pool: Layout_Cache_Pool
 // records the move in state.layout_uncached and state.layout_cache_overflows.
 @(private)
 layout_cache_of :: proc "contextless" (font: Outline_Font, file: ^vector_font.Font_File) -> bool {
-	pool := &layout_cache_pool
+	pool  := &layout_cache_pool
 	cache := &pool.caches[font]
 	cache^ = {entries = pool.entries[state.layout_entries_used:], indices = pool.indices[state.layout_indices_used:]}
 	fill_status, reads := vector_font.layout_cache_fill(file, cache)
@@ -572,12 +573,12 @@ layout_cache_of :: proc "contextless" (font: Outline_Font, file: ^vector_font.Fo
 		return false
 	case .Pool_Full:
 		state.layout_fill_reads[font] = reads
-		state.layout_uncached += {font}
+		state.layout_uncached        += {font}
 		state.layout_cache_overflows += 1
 	case .Complete:
 		state.layout_fill_reads[font] = reads
-		state.layout_entries_used += cache.entry_count
-		state.layout_indices_used += cache.index_count
+		state.layout_entries_used    += cache.entry_count
+		state.layout_indices_used    += cache.index_count
 	}
 	if file.cff.version != 0 && state.cff_caches_used < CFF_CACHE_FONT_LIMIT {
 		vector_font.cff_private_cache_fill(file, &pool.cff_caches[state.cff_caches_used])
@@ -628,7 +629,7 @@ fonts_open :: proc "contextless" (set: ^Font_Set, outlines: ^font_outlines.Outli
 	if set.opened {
 		return {}
 	}
-	missing = fonts_of_outlines_open(set, outlines, outline, wanted & BOOT_FONTS)
+	missing    = fonts_of_outlines_open(set, outlines, outline, wanted & BOOT_FONTS)
 	set.opened = true
 	return missing
 }
@@ -664,11 +665,13 @@ written_part_places :: proc "contextless" () -> (boot_bytes, scripts_bytes: []u8
 // script_fonts_open_in is script_fonts_open over a set of fonts.
 script_fonts_open_in :: proc "contextless" (set: ^Font_Set, outlines: ^font_outlines.Outlines, outline: ^vector_font.Outline) -> (missing: Outline_Fonts) {
 	wanted: Outline_Fonts
+
 	for font in SCRIPT_FONTS {
 		if !font_at(set, font).opened {
 			wanted += {font}
 		}
 	}
+
 	return fonts_of_outlines_open(set, outlines, outline, wanted)
 }
 
@@ -681,8 +684,9 @@ fonts_of_outlines_open :: proc "contextless" (set: ^Font_Set, outlines: ^font_ou
 			continue
 		}
 		missing += {font}
-		name := outline_font_name(font)
-		for index in 0 ..< min(outlines.count, len(outlines.records)) {
+		name    := outline_font_name(font)
+
+		for index in 0..<min(outlines.count, len(outlines.records)) {
 			record := &outlines.records[index]
 			if font_outlines.name_of(record) != name {
 				continue
@@ -704,6 +708,7 @@ fonts_of_outlines_open :: proc "contextless" (set: ^Font_Set, outlines: ^font_ou
 			}
 		}
 	}
+
 	return missing
 }
 
@@ -748,10 +753,10 @@ font_file_open :: proc "contextless" (set: ^Font_Set, font: Outline_Font, bytes:
 	if font in BOOT_FONTS && opened.file.cff.version != 0 {
 		return .Unknown_Format
 	}
-	measure := outline^
+	measure       := outline^
 	measure.points = measure.points[:min(len(measure.points), MEASURE_POINT_LIMIT)]
 	measure.contour_ends = measure.contour_ends[:min(len(measure.contour_ends), MEASURE_CONTOUR_LIMIT)]
-	opened.own, problem = vector_font.font_measures_of_outline(&opened.file, &measure)
+	opened.own, problem  = vector_font.font_measures_of_outline(&opened.file, &measure)
 	if problem != .None && font in SCRIPT_FONTS {
 		// A font of one script has no Latin letters to measure: the
 		// heights that it states give its frame (it is never the first
@@ -807,12 +812,14 @@ character_valid :: #force_inline proc "contextless" (character: rune) -> bool {
 script_of :: proc "contextless" (character: rune) -> (script: Script, found: bool) {
 	for each in Script {
 		row := scripts[each]
-		for index in 0 ..< min(row.range_count, RANGE_LIMIT) {
+
+		for index in 0..<min(row.range_count, RANGE_LIMIT) {
 			if character >= row.ranges[index].first && character <= row.ranges[index].last {
 				return each, true
 			}
 		}
 	}
+
 	return {}, false
 }
 
@@ -839,11 +846,13 @@ chain_fonts :: proc "contextless" (face: Face) -> (fonts: Outline_Fonts) {
 	if face == .None || !state.opened {
 		return {}
 	}
+
 	for font in fonts_of_face(face) {
 		if font_at(&state.font_set, font).opened {
 			fonts += {font}
 		}
 	}
+
 	return fonts
 }
 
@@ -862,9 +871,11 @@ fonts_of_face :: proc "contextless" (face: Face) -> (fonts: Outline_Fonts) {
 		}
 	}
 	kind := face_forms[face].chain
+
 	for script in Script {
 		chain_add(&fonts, scripts[script].chains[kind])
 	}
+
 	chain_add(&fonts, default_chains[kind])
 	// Each chain of the syllabic scripts past India names the font of its
 	// script, and only fonts of the boot image besides.
@@ -910,9 +921,9 @@ measures_in_frame :: proc "contextless" (face: Face, font: Outline_Font) -> vect
 // measures_in_frame_of is measures_in_frame over a set of fonts.
 @(private)
 measures_in_frame_of :: proc "contextless" (set: ^Font_Set, face: Face, font: Outline_Font) -> vector_font.Font_Measures {
-	form := face_forms[face]
-	first := font_at(set, form.primary)
-	primary := form.proportional ? first.stated : first.own
+	form    := face_forms[face]
+	first   := font_at(set, form.primary)
+	primary := form.proportional ?first.stated: first.own
 	if font == form.primary {
 		return primary
 	}
@@ -996,15 +1007,18 @@ glyph_pair_in :: proc "contextless" (set: ^Font_Set, face: Face, font: Outline_F
 // draws.
 coverage :: proc "contextless" (face: Face, script: Script) -> (drawn, total: int) {
 	row := scripts[script]
-	for index in 0 ..< min(row.range_count, RANGE_LIMIT) {
+
+	for index in 0..<min(row.range_count, RANGE_LIMIT) {
 		range := row.ranges[index]
-		for character in range.first ..= range.last {
+
+		for character in range.first..=range.last {
 			total += 1
 			if has(face, character) {
 				drawn += 1
 			}
 		}
 	}
+
 	return drawn, total
 }
 

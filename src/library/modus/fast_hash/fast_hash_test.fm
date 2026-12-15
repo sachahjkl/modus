@@ -26,11 +26,12 @@ reference_input :: proc() -> (input: [1000]u8) {
 	for &value, place in input {
 		value = u8(place * 7 + 3)
 	}
+
 	return
 }
 
 @(private = "file")
-REFERENCE_VECTORS :: Reference_Vector .[
+REFERENCE_VECTORS :: Reference_Vector.[
 	{length = 0, seed = 0x0000000000000000, hash = 0x0338DC4BE2CECDAE},
 	{length = 1, seed = 0x0000000000000000, hash = 0xC6939E8FB00709FF},
 	{length = 2, seed = 0x0000000000000000, hash = 0xAD801A47DF89B990},
@@ -140,8 +141,9 @@ REFERENCE_VECTORS :: Reference_Vector .[
 
 @(test)
 hash_gives_each_vector_of_the_reference :: proc(t: ^testing.T) {
-	input := reference_input()
+	input   := reference_input()
 	vectors := REFERENCE_VECTORS
+
 	for vector in vectors {
 		got := hash_bytes(input[:vector.length], vector.seed)
 		testing.expect(t, got == vector.hash, "reference vector hash mismatch")
@@ -154,15 +156,19 @@ hash_gives_each_vector_of_the_reference :: proc(t: ^testing.T) {
 hash_reads_only_its_bytes :: proc(t: ^testing.T) {
 	input := reference_input()
 	copy_of_input: [1000 + 32]u8
+
 	for &value in copy_of_input {
 		value = 0xA5
 	}
+
 	vectors := REFERENCE_VECTORS
+
 	for vector in vectors {
-		for offset in 0 ..< 16 {
+		for offset in 0..<16 {
 			copy(copy_of_input[offset:][:vector.length], input[:vector.length])
 			got := hash_bytes(copy_of_input[offset:][:vector.length], vector.seed)
 			testing.expect(t, got == vector.hash, "hash at offset mismatch")
+
 			for &value in copy_of_input {
 				value = ~value
 			}
@@ -176,11 +182,12 @@ hash_reads_only_its_bytes :: proc(t: ^testing.T) {
 hash_of_a_word_is_the_hash_of_its_bytes :: proc(t: ^testing.T) {
 	words := u64.[0, 1, 0x80, 0xFF, 0x7FFF_FFFF_FFFF_FFFF, 0x8000_0000_0000_0000, 0xFFFF_FFFF_FFFF_FFFE, 0xFFFF_FFFF_FFFF_FFFF, 0x0123_4567_89AB_CDEF]
 	seeds := u64.[0, 1, 0xFFFF_FFFF_FFFF_FFFF, 0x0123_4567_89AB_CDEF]
+
 	for word in words {
 		for seed in seeds {
-			bytes := transmute([8]u8)u64le(word)
+			bytes      := transmute([8]u8) u64le(word)
 			from_bytes := hash_bytes(bytes[:], seed)
-			from_word := hash_word_with_prepared_seed(word, seed_prepare(seed))
+			from_word  := hash_word_with_prepared_seed(word, seed_prepare(seed))
 			testing.expect(t, from_bytes == from_word, "word hash does not match bytes hash")
 		}
 	}
@@ -196,6 +203,7 @@ MEASURE :: #config(MEASURE, false)
 hash_of_nil_slice :: proc(t: ^testing.T) {
 	empty: [0]u8
 	seeds := u64.[0, 1, 0x0123_4567_89AB_CDEF, max(u64)]
+
 	for seed in seeds {
 		testing.expect_value(t, hash_bytes(nil, seed), hash_bytes(empty[:], seed))
 	}
@@ -207,9 +215,10 @@ hash_of_nil_slice :: proc(t: ^testing.T) {
 single_bit_changes_word_hashes :: proc(t: ^testing.T) {
 	base_word := u64(0x0123_4567_89AB_CDEF)
 	base_seed := seed_prepare(0xFEDC_BA98_7654_3210)
-	base_mix := mix_word_with_prepared_seed(base_word, base_seed)
+	base_mix  := mix_word_with_prepared_seed(base_word, base_seed)
 	base_hash := hash_word_with_prepared_seed(base_word, base_seed)
-	for bit in uint(0) ..< 64 {
+
+	for bit in uint(0)..<64 {
 		mask := u64(1) << bit
 		testing.expect(t, mix_word_with_prepared_seed(base_word ~ mask, base_seed) != base_mix, "mix_word unchanged on word bit")
 		testing.expect(t, mix_word_with_prepared_seed(base_word, base_seed ~ mask) != base_mix, "mix_word unchanged on seed bit")
@@ -227,27 +236,33 @@ hash_cost_of_short_keys :: proc(t: ^testing.T) {
 		return
 	}
 	BATCH :: 100_000
-	input := reference_input()
+	input   := reference_input()
 	lengths := int.[8, 16, 32, 64]
+
 	for length in lengths {
 		least := max(i64)
 		sum: u64
-		for _ in 0 ..< 20 {
+
+		for _ in 0..<20 {
 			start := os.monotonic_nanoseconds()
-			for count in 0 ..< BATCH {
+
+			for count in 0..<BATCH {
 				// The seed changes at each hash, so no hash is the same.
 				sum += hash_bytes_with_prepared_seed(input[count & 255:][:length], sum)
 			}
+
 			elapsed := os.monotonic_nanoseconds() - start
 			if elapsed < least {
 				least = elapsed
 			}
 		}
+
 		backing: [256]u8
 		if line, err := format.to_buffer(backing[:], "fast_hash: one hash of {0} bytes on the host: {1:.2f} ns (sum {2:x})\n", length, f64(least) / f64(BATCH), sum); err == .None {
 			_ = os.write_standard_output(line)
 		}
 	}
+
 	testing.expect(t, true)
 }
 

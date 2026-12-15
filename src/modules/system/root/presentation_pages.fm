@@ -30,7 +30,7 @@ presentation_pages_create :: proc "contextless" () {
 		address, status = system.memory_map(presentation_memory)
 	}
 	if status != .Succeeded {
-		system.log_fact(.Warning, Presentation_Pages_Failed{status = status})
+		system.log_fact(.Warning, Presentation_Pages_Failed {status = status})
 		if presentation_memory != 0 {
 			system.close(presentation_memory)
 		}

@@ -55,7 +55,7 @@ block_value :: proc "contextless" (bytes: ^Block, index: u64) -> Value {
 // pair_value gives the value of two halves of a whole part: zero when both
 // are holes, else the BLAKE3 parent of the two.
 pair_value :: proc "contextless" (left, right: Value) -> Value {
-	if left == (Value{}) && right == (Value{}) {
+	if left == (Value {}) && right == (Value {}) {
 		return {}
 	}
 	return blake3.parent_chaining_value(left, right)
@@ -65,22 +65,27 @@ pair_value :: proc "contextless" (left, right: Value) -> Value {
 // the chunks of a whole subtree. It changes `values`.
 values_join :: proc "contextless" (values: []Value) -> Value {
 	count := len(values)
+
 	for count > 1 {
-		for index in 0 ..< count / 2 {
+		for index in 0..<count / 2 {
 			values[index] = pair_value(values[2 * index], values[2 * index + 1])
 		}
+
 		count /= 2
 	}
-	return count == 1 ? values[0] : Value{}
+
+	return count == 1 ?values[0]: Value {}
 }
 
 // children_value gives the value of `count` children of a node from the
 // child `first`: count is a power of two, and first a multiple of it.
 children_value :: proc "contextless" (node: ^Node, first: int, count: int) -> Value {
 	values: [FANOUT]Value
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		values[index] = node.children[first + index].value
 	}
+
 	return values_join(values[:count])
 }
 
@@ -92,16 +97,19 @@ node_value :: proc "contextless" (node: ^Node) -> Value {
 // is_zero says if each byte is zero.
 is_zero :: proc "contextless" (bytes: []u8) -> bool {
 	words := len(bytes) / 8
-	for index in 0 ..< words {
+
+	for index in 0..<words {
 		if intrinsics.unaligned_load((^u64)(&bytes[index * 8])) != 0 {
 			return false
 		}
 	}
-	for index in words * 8 ..< len(bytes) {
+
+	for index in words * 8..<len(bytes) {
 		if bytes[index] != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -116,19 +124,19 @@ Hash_Source :: struct {
 	// before the last block.
 	range_value: proc "contextless" (source: ^Hash_Source, first: u64, count: u64) -> (value: Value, outcome: Read),
 	// last_block gives the bytes of the block `index`: zero bytes for a hole.
-	last_block:  proc "contextless" (source: ^Hash_Source, index: u64, into: ^Block) -> Read,
-	data:        rawptr, // The state of the caller.
+	last_block: proc "contextless" (source: ^Hash_Source, index: u64, into: ^Block) -> Read,
+	data:       rawptr, // The state of the caller.
 }
 
 // The state of `object_hash` while it joins the values.
 @(private)
 Hash_Walk :: struct {
-	source:     ^Hash_Source, // Where the values and the last block come from.
-	size:       u64, // The bytes of the object.
-	last_index: u64, // The index of its last block.
-	last:       Block, // The bytes of the last block, once loaded.
-	loaded:     bool, // `last` holds them.
-	outcome:    Read, // The first read that was not Good.
+	source:      ^Hash_Source, // Where the values and the last block come from.
+	size:        u64, // The bytes of the object.
+	last_index:  u64, // The index of its last block.
+	last:        Block, // The bytes of the last block, once loaded.
+	loaded:      bool, // `last` holds them.
+	outcome:     Read, // The first read that was not Good.
 	last_hashed: bool, // The bytes of the last block were hashed.
 }
 
@@ -136,9 +144,11 @@ Hash_Walk :: struct {
 // least 2): the largest power of two that is less than count.
 left_chunks :: proc "contextless" (count: u64) -> u64 {
 	power: u64 = 1
+
 	for power * 2 < count {
 		power *= 2
 	}
+
 	return power
 }
 
@@ -149,7 +159,7 @@ left_chunks :: proc "contextless" (count: u64) -> u64 {
 // their size. last_hashed says that the bytes of the last block were read
 // and hashed.
 object_hash :: proc "contextless" (size: u64, source: ^Hash_Source) -> (hash: blake3.Hash, outcome: Read, last_hashed: bool) {
-	walk := Hash_Walk{source = source, size = size, outcome = .Good}
+	walk := Hash_Walk {source = source, size = size, outcome = .Good}
 	if size <= BLOCK_SIZE {
 		if size > 0 {
 			if outcome = source.last_block(source, 0, &walk.last); outcome != .Good {
@@ -158,10 +168,10 @@ object_hash :: proc "contextless" (size: u64, source: ^Hash_Source) -> (hash: bl
 		}
 		return blake3.hash(walk.last[:size]), .Good, size > 0
 	}
-	chunks := (size + CHUNK_SIZE - 1) / CHUNK_SIZE
+	chunks         := (size + CHUNK_SIZE - 1) / CHUNK_SIZE
 	walk.last_index = (size - 1) / BLOCK_SIZE
-	left := left_chunks(chunks)
-	left_value := hash_part(&walk, 0, left)
+	left        := left_chunks(chunks)
+	left_value  := hash_part(&walk, 0, left)
 	right_value := hash_part(&walk, left, chunks)
 	if walk.outcome != .Good {
 		return {}, walk.outcome, false
@@ -184,11 +194,11 @@ hash_part :: proc "contextless" (walk: ^Hash_Walk, first: u64, end: u64) -> Valu
 			if walk.outcome != .Good {
 				return {}
 			}
-			walk.loaded = true
+			walk.loaded      = true
 			walk.last_hashed = true
 		}
 		start := (first - last_first_chunk) * CHUNK_SIZE
-		stop := min((end - last_first_chunk) * CHUNK_SIZE, walk.size - walk.last_index * BLOCK_SIZE)
+		stop  := min((end - last_first_chunk) * CHUNK_SIZE, walk.size - walk.last_index * BLOCK_SIZE)
 		return blake3.subtree_chaining_value(walk.last[start:stop], first)
 	}
 	if end <= last_first_chunk {
@@ -200,8 +210,8 @@ hash_part :: proc "contextless" (walk: ^Hash_Walk, first: u64, end: u64) -> Valu
 		}
 		return value
 	}
-	left := left_chunks(end - first)
-	left_value := hash_part(walk, first, first + left)
+	left        := left_chunks(end - first)
+	left_value  := hash_part(walk, first, first + left)
 	right_value := hash_part(walk, first + left, end)
 	return blake3.parent_chaining_value(left_value, right_value)
 }
@@ -214,19 +224,19 @@ Source :: struct {
 	// read_node reads an object node and compares it with the check of its
 	// Pointer (the hash of its block). For encrypted stores, read_node also
 	// opens and authenticates the node before returning .Good.
-	read_node:            proc "contextless" (source: ^Source, pointer: Pointer, into: ^Block) -> Read,
+	read_node: proc "contextless" (source: ^Source, pointer: Pointer, into: ^Block) -> Read,
 	// read_block reads a block with no check: Good or Device, and Wrong for
 	// a number that names no block of the disk.
-	read_block:           proc "contextless" (source: ^Source, number: u64, into: ^Block) -> Read,
+	read_block: proc "contextless" (source: ^Source, number: u64, into: ^Block) -> Read,
 	// read_encrypted_block verifies the ciphertext check of pointer, reads
 	// and decrypts an encrypted data block using data_check.
 	read_encrypted_block: proc "contextless" (source: ^Source, pointer: Pointer, data_check: u64, into: ^Block) -> Read,
 	// value gives the value of a block of data that read_block gave, at the
 	// block `index` of its object. nil: block_value. The modus tool gives
 	// the value that it computed before for the same bytes.
-	value:                proc "contextless" (source: ^Source, number: u64, index: u64, bytes: ^Block) -> Value,
-	data:                 rawptr, // The state of the caller.
-	encrypted:            bool, // True when reading an encrypted store: data block checks are ciphertext checks.
+	value:     proc "contextless" (source: ^Source, number: u64, index: u64, bytes: ^Block) -> Value,
+	data:      rawptr, // The state of the caller.
+	encrypted: bool, // True when reading an encrypted store: data block checks are ciphertext checks.
 }
 
 // One state of an object: the root of its block tree and its size. An entry
@@ -248,12 +258,13 @@ node_valid :: proc "contextless" (node: ^Node, level: int, base: u64, size: u64,
 	if head.kind != u32(format.Block_Kind.Object_Node) || int(head.level) != level || level < 1 || level > LEVEL_LIMIT {
 		return false
 	}
-	span := format.object_span(level - 1)
+	span  := format.object_span(level - 1)
 	count := format.object_blocks(size)
 	present: u32
+
 	for &child, index in node.children {
 		if child.block == 0 {
-			if child.check != 0 || child.blocks != 0 || child.value != (Value{}) {
+			if child.check != 0 || child.blocks != 0 || child.value != (Value {}) {
 				return false
 			}
 			continue
@@ -266,6 +277,7 @@ node_valid :: proc "contextless" (node: ^Node, level: int, base: u64, size: u64,
 		}
 		present += 1
 	}
+
 	return present != 0 && present == head.count
 }
 
@@ -289,7 +301,7 @@ block_check :: proc "contextless" (source: ^Source, pointer: Pointer, index: u64
 		if outcome != .Good {
 			return {}, outcome
 		}
-		value = source.value != nil ? source.value(source, pointer.block, index, into) : block_value(into, index)
+		value = source.value != nil ?source.value(source, pointer.block, index, into): block_value(into, index)
 		if format.value_check(value) != data_check || (value_known && value != expected_value) || is_zero(into[:]) {
 			intrinsics.mem_zero_volatile(into, size_of(Block))
 			return {}, .Wrong
@@ -300,7 +312,7 @@ block_check :: proc "contextless" (source: ^Source, pointer: Pointer, index: u64
 	if outcome != .Good {
 		return {}, outcome
 	}
-	value = source.value != nil ? source.value(source, pointer.block, index, into) : block_value(into, index)
+	value = source.value != nil ?source.value(source, pointer.block, index, into): block_value(into, index)
 	if format.value_check(value) != pointer.check || (value_known && value != expected_value) || is_zero(into[:]) {
 		return value, .Wrong
 	}
@@ -320,11 +332,12 @@ block_target :: proc "contextless" (source: ^Source, state: State, index: u64, n
 	}
 	pointer = state.root
 	base: u64
+
 	for level := levels; level >= 1; level -= 1 {
 		if outcome = node_load(source, pointer, level, base, state.size, node); outcome != .Good {
 			return {}, 0, {}, false, outcome
 		}
-		span := format.object_span(level - 1)
+		span  := format.object_span(level - 1)
 		place := (index - base) / span
 		child := node.children[place]
 		if child.block == 0 {
@@ -336,6 +349,7 @@ block_target :: proc "contextless" (source: ^Source, state: State, index: u64, n
 		}
 		base += place * span
 	}
+
 	return pointer, 0, {}, false, .Good
 }
 
@@ -374,17 +388,19 @@ range_read :: proc "contextless" (source: ^Source, state: State, offset: u64, in
 		return 0, .Good
 	}
 	end := offset + min(u64(len(into)), state.size - offset)
+
 	for at := offset; at < end; {
-		index := at / BLOCK_SIZE
+		index  := at / BLOCK_SIZE
 		inside := at % BLOCK_SIZE
-		part := min(BLOCK_SIZE - inside, end - at)
+		part   := min(BLOCK_SIZE - inside, end - at)
 		if outcome = block_read(source, state, index, block, node); outcome != .Good {
 			return count, outcome
 		}
 		copy(into[at - offset:][:part], block[inside:][:part])
-		at += part
+		at    += part
 		count += part
 	}
+
 	return count, .Good
 }
 
@@ -397,6 +413,7 @@ node_at :: proc "contextless" (source: ^Source, state: State, level: int, index:
 		return 0, false, .Good
 	}
 	pointer := state.root
+
 	for current := levels; current >= level; current -= 1 {
 		if outcome = node_load(source, pointer, current, base, state.size, node); outcome != .Good {
 			return 0, false, outcome
@@ -404,15 +421,16 @@ node_at :: proc "contextless" (source: ^Source, state: State, level: int, index:
 		if current == level {
 			return base, true, .Good
 		}
-		span := format.object_span(current - 1)
+		span  := format.object_span(current - 1)
 		place := (index - base) / span
 		child := node.children[place]
 		if child.block == 0 {
 			return 0, false, .Good
 		}
 		pointer = {block = child.block, check = child.check}
-		base += place * span
+		base   += place * span
 	}
+
 	return 0, false, .Good
 }
 
@@ -421,9 +439,11 @@ node_at :: proc "contextless" (source: ^Source, state: State, level: int, index:
 // count, and at most `levels`.
 unit_level :: proc "contextless" (count: u64, levels: int) -> int {
 	level := 1
+
 	for level < levels && format.object_span(level) <= count {
 		level += 1
 	}
+
 	return level
 }
 
@@ -442,9 +462,9 @@ range_value :: proc "contextless" (source: ^Source, state: State, first: u64, co
 // The walk of the hash of a state on the disk.
 State_Hash :: struct {
 	using hash_source: Hash_Source,
-	source:      ^Source, // Where the blocks come from.
-	state:       State, // The state whose hash is computed.
-	node:        Node, // A node that the walk reads into.
+	source: ^Source, // Where the blocks come from.
+	state:  State, // The state whose hash is computed.
+	node:   Node, // A node that the walk reads into.
 }
 
 // state_range_value is the `range_value` of a state on the disk.
@@ -464,7 +484,7 @@ state_last_block :: proc "contextless" (from: ^Hash_Source, index: u64, into: ^B
 // state_hash gives the hash of a state on the disk: the path of its last
 // block, and the values of the nodes on it.
 state_hash :: proc "contextless" (source: ^Source, state: State, room: ^State_Room) -> (hash: blake3.Hash, outcome: Read) {
-	room.walk = {hash_source = {range_value = state_range_value, last_block = state_last_block}, source = source, state = state}
+	room.walk        = {hash_source = {range_value = state_range_value, last_block = state_last_block}, source = source, state = state}
 	hash, outcome, _ = object_hash(state.size, &room.walk.hash_source)
 	return hash, outcome
 }
@@ -488,9 +508,11 @@ state_blocks :: proc "contextless" (source: ^Source, state: State, node: ^Node) 
 		return 0, outcome
 	}
 	blocks = 1
+
 	for &child in node.children {
 		blocks += child.blocks
 	}
+
 	return blocks, .Good
 }
 
@@ -516,9 +538,10 @@ next_under :: proc "contextless" (source: ^Source, state: State, pointer: Pointe
 	if outcome = node_load(source, pointer, level, base, state.size, node); outcome != .Good {
 		return 0, {}, false, outcome
 	}
-	span := format.object_span(level - 1)
-	first := from > base ? int((from - base) / span) : 0
-	for place in first ..< FANOUT {
+	span  := format.object_span(level - 1)
+	first := from > base ?int((from - base) / span): 0
+
+	for place in first..<FANOUT {
 		child := node.children[place]
 		if child.block == 0 {
 			continue
@@ -533,6 +556,7 @@ next_under :: proc "contextless" (source: ^Source, state: State, pointer: Pointe
 			return
 		}
 	}
+
 	return 0, {}, false, .Good
 }
 
@@ -561,7 +585,8 @@ walk_under :: proc "contextless" (source: ^Source, state: State, pointer: Pointe
 		return outcome
 	}
 	span := format.object_span(level - 1)
-	for place in 0 ..< FANOUT {
+
+	for place in 0..<FANOUT {
 		child := node.children[place]
 		if child.block == 0 {
 			continue
@@ -571,9 +596,10 @@ walk_under :: proc "contextless" (source: ^Source, state: State, pointer: Pointe
 			visit(data, child_base, {block = child.block, check = child.check}, child.value)
 			continue
 		}
-		if outcome := walk_under(source, state, {block = child.block, check = child.check}, level - 1, child_base, visit, data, nodes); outcome != .Good {
+		if outcome := walk_under(source, state, { block = child.block, check = child.check }, level - 1, child_base, visit, data, nodes); outcome != .Good {
 			return outcome
 		}
 	}
+
 	return .Good
 }

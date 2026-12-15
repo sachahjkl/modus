@@ -63,12 +63,14 @@ test_capture_revoke_all_for_caller_and_capacity :: proc(t: ^testing.T) {
 
 	// Fill all MAX_CAPTURE_SESSIONS slots across two callers.
 	ids: [MAX_CAPTURE_SESSIONS]u64
-	for i in 0 ..< MAX_CAPTURE_SESSIONS {
-		caller := u64(i < 3 ? 100 : 200)
+
+	for i in 0..<MAX_CAPTURE_SESSIONS {
+		caller := u64(i < 3 ?100: 200)
 		id, ok := capture_request(&table, caller, .Output, u64(i), false)
 		testing.expect(t, ok)
 		ids[i] = id
 	}
+
 	// 9th concurrent session refused when all slots are Pending_Consent or Active.
 	_, full := capture_request(&table, 300, .Region, 1, false)
 	testing.expect(t, !full)

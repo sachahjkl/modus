@@ -9,12 +9,12 @@ _ft :: #import "std:testing"
 
 @(private = "file")
 test_text_bytes :: proc(label: string) -> []u8 {
-	return transmute([]u8)label
+	return transmute([]u8) label
 }
 
 @(private = "file")
 test_blake3 :: proc(label: string) -> blake3.Hash {
-	raw := transmute([]u8)label
+	raw := transmute([]u8) label
 	return blake3.hash(raw)
 }
 
@@ -30,6 +30,7 @@ test_persistence_and_refusal_border_parsers :: proc(t: ^testing.T) {
 	if _, ok := powerbox_choice_persistence_from_word(max(u64)); ok {
 		testing.fail_now(t, "powerbox_choice_persistence_from_word accepted max(u64)")
 	}
+
 	for expected in Powerbox_Choice_Persistence {
 		if expected == .None {
 			continue
@@ -45,6 +46,7 @@ test_persistence_and_refusal_border_parsers :: proc(t: ^testing.T) {
 	if _, ok := powerbox_persistent_refusal_from_word(max(u64)); ok {
 		testing.fail_now(t, "powerbox_persistent_refusal_from_word accepted max(u64)")
 	}
+
 	for expected in Powerbox_Persistent_Refusal {
 		parsed, ok := powerbox_persistent_refusal_from_word(u64(expected))
 		testing.expect(t, ok && parsed == expected)
@@ -54,9 +56,9 @@ test_persistence_and_refusal_border_parsers :: proc(t: ^testing.T) {
 @(test)
 test_persistent_module_grant_refuses_boot_modules_zero_hashes_and_bad_edges :: proc(t: ^testing.T) {
 	table: Persistent_Grant_Table
-	mod_hash := test_blake3("disk-module-v1")
+	mod_hash    := test_blake3("disk-module-v1")
 	target_hash := test_blake3("store:notes")
-	store_rw := u64(Store_Access_Mode.Read_Write)
+	store_rw    := u64(Store_Access_Mode.Read_Write)
 	disk_origin := u64(Module_Origin.Disk_Module)
 	boot_origin := u64(Module_Origin.Boot_Image)
 
@@ -183,15 +185,17 @@ test_persistent_module_grant_refuses_boot_modules_zero_hashes_and_bad_edges :: p
 @(test)
 test_persistent_grant_table_capacity_bound :: proc(t: ^testing.T) {
 	table: Persistent_Grant_Table
-	mod_hash := test_blake3("disk-module-cap")
+	mod_hash    := test_blake3("disk-module-cap")
 	disk_origin := u64(Module_Origin.Disk_Module)
-	for index in 0 ..< PERSISTENT_GRANT_TABLE_CAPACITY {
-		target := test_blake3("target")
+
+	for index in 0..<PERSISTENT_GRANT_TABLE_CAPACITY {
+		target   := test_blake3("target")
 		target[0] = u8(index)
 		target[1] = u8(index >> 8)
-		refusal := persistent_grant_record(&table, disk_origin, mod_hash, u64(Request_Item_Kind.Service_Connection), target, 1, u64(Powerbox_Choice_Persistence.Always_For_Module))
+		refusal  := persistent_grant_record(&table, disk_origin, mod_hash, u64(Request_Item_Kind.Service_Connection), target, 1, u64(Powerbox_Choice_Persistence.Always_For_Module))
 		testing.expect_value(t, refusal, Powerbox_Persistent_Refusal.None)
 	}
+
 	overflow_target := test_blake3("overflow")
 	testing.expect_value(
 		t,
@@ -222,14 +226,14 @@ test_requestable_service_validation_and_lookup :: proc(t: ^testing.T) {
 
 	// Duplicate service in table refused.
 	sound_entry, _ := requestable_service_build("sound", true)
-	date_entry, _ := requestable_service_build("date", false)
-	dup_table := Requestable_Service_Entry.[sound_entry, date_entry, sound_entry]
+	date_entry, _  := requestable_service_build("date", false)
+	dup_table      := Requestable_Service_Entry.[sound_entry, date_entry, sound_entry]
 	dup_refusal, dup_idx := requestable_service_table_validate(dup_table[:])
 	testing.expect_value(t, dup_refusal, Powerbox_Persistent_Refusal.Duplicate_Service)
 	testing.expect_value(t, dup_idx, u32(2))
 
 	// Valid allowlist lookup succeeds and skips tampered wide entry.
-	valid_table := Requestable_Service_Entry.[sound_entry, date_entry, wide_entry]
+	valid_table        := Requestable_Service_Entry.[sound_entry, date_entry, wide_entry]
 	found_entry, found := requestable_service_table_find(valid_table[:], test_text_bytes("sound"))
 	testing.expect(t, found && found_entry.requires_consent)
 	_, wide_found := requestable_service_table_find(valid_table[:], test_text_bytes("display"))
@@ -238,10 +242,10 @@ test_requestable_service_validation_and_lookup :: proc(t: ^testing.T) {
 
 @(test)
 test_console_missing_handle_request_enforces_single_call_edges :: proc(t: ^testing.T) {
-	service := test_text_bytes("storage")
+	service     := test_text_bytes("storage")
 	export_name := test_text_bytes("read_object")
-	store_ro := u64(Store_Access_Mode.Read_Only)
-	once_word := u64(Powerbox_Choice_Persistence.Once)
+	store_ro    := u64(Store_Access_Mode.Read_Only)
+	once_word   := u64(Powerbox_Choice_Persistence.Once)
 
 	// Zero request serial refused.
 	_, r := console_missing_handle_request(0, 3, 1, service, export_name, 1, u64(Request_Item_Kind.Store_Share), store_ro, once_word)

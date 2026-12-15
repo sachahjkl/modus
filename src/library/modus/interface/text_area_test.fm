@@ -23,7 +23,7 @@ Area_Harness :: struct {
 }
 
 @(private = "file")
-AREA :: Area{0, 0, 400, 200}
+AREA :: Area {0, 0, 400, 200}
 
 @(private = "file")
 area_identity :: proc() -> Element_Identity {
@@ -32,12 +32,12 @@ area_identity :: proc() -> Element_Identity {
 
 @(private = "file")
 harness_new :: proc(text := "") -> ^Area_Harness {
-	h := (^Area_Harness)(_rt.heap_alloc(size_of(Area_Harness)))
-	h.table = Draw_Table{records = h.records[:], text = h.text[:]}
-	h.area = (^Text_Area_State)(_rt.heap_alloc(size_of(Text_Area_State)))
+	h      := (^Area_Harness)(_rt.heap_alloc(size_of(Area_Harness)))
+	h.table = Draw_Table {records = h.records[:], text = h.text[:]}
+	h.area  = (^Text_Area_State)(_rt.heap_alloc(size_of(Text_Area_State)))
 	h.state.focus = area_identity()
 	if text != "" {
-		problem := text_area_set(h.area, transmute([]u8)text)
+		problem := text_area_set(h.area, transmute([]u8) text)
 		assert(problem == .None)
 	}
 	return h
@@ -53,7 +53,7 @@ harness_free :: proc(h: ^Area_Harness) {
 // the harness, then empties the input.
 @(private = "file")
 frame_run :: proc(h: ^Area_Harness, area := AREA, line_numbers := false) -> (result: Element_Result, frame: Frame) {
-	frame = frame_begin(&h.table, &h.state, &h.input)
+	frame  = frame_begin(&h.table, &h.state, &h.input)
 	result = text_area(&frame, area, area_identity(), h.area, line_numbers = line_numbers)
 	frame_end(&frame)
 	h.input = {}
@@ -63,6 +63,7 @@ frame_run :: proc(h: ^Area_Harness, area := AREA, line_numbers := false) -> (res
 @(private = "file")
 keys_give :: proc(h: ^Area_Harness, presses: ..Key_Press) {
 	h.input = {}
+
 	for press in presses {
 		assert(input_key_add(&h.input, press))
 	}
@@ -94,11 +95,12 @@ a_control_character_and_a_key_with_control_or_alt_are_refused_and_left_untaken :
 		{character = 'x', modifiers = display.MODIFIER_CONTROL},
 		{character = 'x', modifiers = display.MODIFIER_ALT},
 	]
+
 	for press in refused {
 		keys_give(h, press)
-		frame := frame_begin(&h.table, &h.state, &h.input)
+		frame  := frame_begin(&h.table, &h.state, &h.input)
 		result := text_area(&frame, AREA, area_identity(), h.area)
-		taken := h.input.keys[0].taken
+		taken  := h.input.keys[0].taken
 		frame_end(&frame)
 		h.input = {}
 		testing.expect(t, !result.changed)
@@ -185,12 +187,14 @@ a_long_line_wraps_by_word_and_the_numbers_stay_on_first_rows :: proc(t: ^testing
 	testing.expect_value(t, layout.line_count, 2)
 	testing.expect(t, layout.row_count > 2)
 	testing.expect_value(t, layout.wrap, text_model.Wrap.Word)
+
 	// Each row but the first of a line starts after a space: no word is cut.
-	for row in 1 ..< layout.row_count {
+	for row in 1..<layout.row_count {
 		if !text_model.row_first_of_line(layout, row) {
 			testing.expect_value(t, text_model.byte_at(&h.area.text, int(layout.rows[row].start) - 1), u8(' '))
 		}
 	}
+
 	// Up and Down go by display row, not by line.
 	caret_place(h, 0)
 	keys_give(h, {code = display.KEY_DOWN})
@@ -204,12 +208,14 @@ lines_past_the_old_bound_of_256_each_keep_their_row :: proc(t: ^testing.T) {
 	LINES :: 300
 	bytes := ([^]u8)(_rt.heap_alloc(2 * LINES - 1))[:2 * LINES - 1]
 	defer _rt.heap_free(raw_data(bytes))
-	for index in 0 ..< LINES {
+
+	for index in 0..<LINES {
 		bytes[2 * index] = 'a' + u8(index % 26)
 		if index + 1 < LINES {
 			bytes[2 * index + 1] = '\n'
 		}
 	}
+
 	h := harness_new(string(bytes))
 	defer harness_free(h)
 	frame_run(h, line_numbers = true)
@@ -259,8 +265,8 @@ a_press_places_the_caret_by_the_cells_of_the_font :: proc(t: ^testing.T) {
 	defer harness_free(h)
 	frame_run(h)
 	advance := advance_of_cells()
-	text_x := AREA.x + 1 + TEXT_AREA_TEXT_MARGIN
-	text_y := AREA.y + 4
+	text_x  := AREA.x + 1 + TEXT_AREA_TEXT_MARGIN
+	text_y  := AREA.y + 4
 	Case :: struct {
 		column, row: int,
 		place:       int,
@@ -274,6 +280,7 @@ a_press_places_the_caret_by_the_cells_of_the_font :: proc(t: ^testing.T) {
 		{40, 0, 7}, // Past the end: the end of the line.
 		{3, 1, 11},
 	]
+
 	for item in cases {
 		h.state.click_count = 0
 		h.input = {pointer_x = text_x + item.column * advance + 1, pointer_y = text_y + item.row * TEXT_AREA_ROW_HEIGHT + 2, pointer_known = true, pressed = true, button_held = true}
@@ -281,6 +288,7 @@ a_press_places_the_caret_by_the_cells_of_the_font :: proc(t: ^testing.T) {
 		testing.expect_value(t, h.area.text.caret, item.place)
 		testing.expect_value(t, h.area.text.anchor, item.place)
 	}
+
 	// A press left of the text and above it.
 	h.state.click_count = 0
 	h.input = {pointer_x = AREA.x + 2, pointer_y = AREA.y + 1, pointer_known = true, pressed = true, button_held = true}
@@ -305,8 +313,8 @@ a_double_press_selects_a_word_and_a_triple_press_its_line :: proc(t: ^testing.T)
 	defer harness_free(h)
 	frame_run(h)
 	advance := advance_of_cells()
-	press := Input{pointer_x = AREA.x + 1 + TEXT_AREA_TEXT_MARGIN + 5 * advance + 1, pointer_y = AREA.y + 6, pointer_known = true, pressed = true, button_held = true}
-	h.input = press
+	press   := Input {pointer_x = AREA.x + 1 + TEXT_AREA_TEXT_MARGIN + 5 * advance + 1, pointer_y = AREA.y + 6, pointer_known = true, pressed = true, button_held = true}
+	h.input  = press
 	frame_run(h)
 	h.input = {pointer_x = press.pointer_x, pointer_y = press.pointer_y, pointer_known = true, released = true}
 	frame_run(h)
@@ -329,13 +337,13 @@ a_copy_gives_the_selection_or_nothing_and_a_cut_waits_for_its_copy :: proc(t: ^t
 	h := harness_new("one two three")
 	defer harness_free(h)
 	// No selection: no copy, and the window declines it.
-	h.input = {copy_asked = true, copy_action = .Copy}
+	h.input   = {copy_asked = true, copy_action = .Copy}
 	_, frame := frame_run(h)
 	testing.expect(t, !frame.copy_given)
 	testing.expect(t, frame.cut_area == nil)
 	// A copy of the selection: the slice of the selected bytes.
 	text_model.selection_set(&h.area.text, 4, 7)
-	h.input = {copy_asked = true, copy_action = .Copy}
+	h.input  = {copy_asked = true, copy_action = .Copy}
 	_, frame = frame_run(h)
 	testing.expect(t, frame.copy_given)
 	testing.expect_value(t, string(frame.copied), "two")
@@ -363,7 +371,7 @@ a_copy_gives_the_selection_or_nothing_and_a_cut_waits_for_its_copy :: proc(t: ^t
 	// An element with no focus takes no copy.
 	h.state.focus = identity("another element")
 	text_model.selection_set(&h.area.text, 0, 3)
-	h.input = {copy_asked = true, copy_action = .Copy}
+	h.input  = {copy_asked = true, copy_action = .Copy}
 	_, frame = frame_run(h)
 	testing.expect(t, !frame.copy_given)
 }
@@ -373,10 +381,12 @@ a_set_refuses_what_is_not_text_and_keeps_the_text :: proc(t: ^testing.T) {
 	h := harness_new("kept")
 	defer harness_free(h)
 	bad_inputs := string.["\r\n", "a\x00", "\xff", "\xc3", "\x1b[2J"]
+
 	for bytes in bad_inputs {
-		testing.expect_value(t, text_area_set(h.area, transmute([]u8)bytes), text_model.Edit_Problem.Not_Text)
+		testing.expect_value(t, text_area_set(h.area, transmute([]u8) bytes), text_model.Edit_Problem.Not_Text)
 		testing.expect_value(t, text_area_text(h.area), "kept")
 	}
+
 	testing.expect_value(t, text_area_set(h.area, nil), text_model.Edit_Problem.None)
 	testing.expect_value(t, text_area_text(h.area), "")
 	testing.expect_value(t, h.area.text.caret, 0)
@@ -387,20 +397,24 @@ a_set_refuses_what_is_not_text_and_keeps_the_text :: proc(t: ^testing.T) {
 @(test)
 the_wheel_moves_the_view_inside_its_rows :: proc(t: ^testing.T) {
 	bytes: [99]u8
-	for index in 0 ..< len(bytes) {
-		bytes[index] = index % 2 == 0 ? 'x' : '\n'
+
+	for index in 0..<len(bytes) {
+		bytes[index] = index % 2 == 0 ?'x': '\n'
 	}
+
 	h := harness_new(string(bytes[:]))
 	defer harness_free(h)
 	frame_run(h)
-	visible := max((AREA.height - 8) / TEXT_AREA_ROW_HEIGHT, 1)
+	visible  := max((AREA.height - 8) / TEXT_AREA_ROW_HEIGHT, 1)
 	top_most := h.area.layout.row_count - visible
-	wheels := int.[-1, min(int) / 2]
+	wheels   := int.[-1, min(int) / 2]
+
 	for wheel in wheels {
 		h.input = {pointer_x = 20, pointer_y = 20, pointer_known = true, wheel = wheel}
 		frame_run(h)
 		testing.expect_value(t, h.area.top_row, 0)
 	}
+
 	h.input = {pointer_x = 20, pointer_y = 20, pointer_known = true, wheel = 3}
 	frame_run(h)
 	testing.expect_value(t, h.area.top_row, 3)
@@ -443,9 +457,11 @@ the_inline_tier_refuses_a_key_with_no_growth_and_a_growth_goes_on_counted :: pro
 	// rows.
 	full := ([^]u8)(_rt.heap_alloc(text_model.TEXT_CAPACITY))[:text_model.TEXT_CAPACITY]
 	defer _rt.heap_free(raw_data(full))
-	for index in 0 ..< len(full) {
+
+	for index in 0..<len(full) {
 		full[index] = '\n'
 	}
+
 	h := harness_new()
 	defer harness_free(h)
 	testing.expect_value(t, text_area_set(h.area, full), text_model.Edit_Problem.None)
@@ -462,10 +478,10 @@ the_inline_tier_refuses_a_key_with_no_growth_and_a_growth_goes_on_counted :: pro
 	// inline rows.
 	text_backing := ([^]u8)(_rt.heap_alloc(4 * text_model.TEXT_CAPACITY))[:4 * text_model.TEXT_CAPACITY]
 	defer _rt.heap_free(raw_data(text_backing))
-	text_budget := Test_Budget{backing = text_backing}
+	text_budget := Test_Budget {backing = text_backing}
 	row_backing := ([^]u8)(_rt.heap_alloc(4 * text_model.ROW_CAPACITY * size_of(text_model.Row)))[:4 * text_model.ROW_CAPACITY * size_of(text_model.Row)]
 	defer _rt.heap_free(raw_data(row_backing))
-	row_budget := Test_Budget{backing = row_backing}
+	row_budget := Test_Budget {backing = row_backing}
 	text_area_init(h.area, bytes_grow, &text_budget, rows_grow, &row_budget)
 	testing.expect_value(t, text_area_set(h.area, full), text_model.Edit_Problem.None)
 	keys_give(h, {code = display.KEY_ENTER})

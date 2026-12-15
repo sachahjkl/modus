@@ -55,9 +55,11 @@ owner_authorization_set :: proc "contextless" (permanent: u32) -> bool {
 @(private = "file")
 is_all_zero_bytes :: proc "contextless" (bytes: []u8) -> bool {
 	acc: u8
+
 	for b in bytes {
 		acc |= b
 	}
+
 	return acc == 0
 }
 
@@ -153,7 +155,7 @@ ecdsa_p256_key_name :: proc "contextless" (
 	}
 	// Format property: TPMT_PUBLIC of ECDSA P-256 is 2+2+4+2+2+2+2+2+2+(2+32)+(2+32) = 88 bytes.
 	public_body: [96]u8
-	writer := Command_Writer{buffer = public_body[:]}
+	writer := Command_Writer {buffer = public_body[:]}
 	write_ecdsa_p256_public_body(&writer, pub_x, pub_y)
 	if writer.overflowed {
 		return {}, false
@@ -227,7 +229,7 @@ verify_signature_answer :: proc "contextless" (
 	}
 	tag := take_u16(&reader)
 	hierarchy_word := take_u32(&reader)
-	_, digest := take_sized(&reader)
+	_, digest      := take_sized(&reader)
 	if reader.failed || reader.place != len(reader.bytes) || tag != TAG_VERIFIED || len(digest) == 0 || len(digest) > TICKET_DIGEST_LIMIT {
 		return {}, code, .Malformed
 	}
@@ -235,7 +237,7 @@ verify_signature_answer :: proc "contextless" (
 	if !hierarchy_ok || is_all_zero_bytes(digest) {
 		return {}, code, .Malformed
 	}
-	ticket.hierarchy = hierarchy
+	ticket.hierarchy  = hierarchy
 	ticket.digest_len = u16(len(digest))
 	copy(ticket.digest[:len(digest)], digest)
 	return ticket, code, .None
@@ -332,9 +334,9 @@ authorized_sealed_object_policy :: proc "contextless" (
 	authorized: bool,
 ) -> (policy: [DIGEST_SIZE]u8, ok: bool) {
 	if len(publisher_key_name) != tpm_attestation.KEY_NAME_SIZE ||
-	   byte_order.read_u16_big_endian(publisher_key_name, 0) != ALGORITHM_SHA256 ||
-	   is_all_zero_bytes(publisher_key_name[2:]) ||
-	   len(policy_ref) > tpm_attestation.POLICY_REFERENCE_LIMIT {
+	byte_order.read_u16_big_endian(publisher_key_name, 0) != ALGORITHM_SHA256 ||
+	is_all_zero_bytes(publisher_key_name[2:]) ||
+	len(policy_ref) > tpm_attestation.POLICY_REFERENCE_LIMIT {
 		return {}, false
 	}
 	zeros: [DIGEST_SIZE]u8

@@ -52,7 +52,7 @@ LEGACY_CODEBASE_OBJECT_NAME :: "formula_module.ast"
 DEFAULT_MODULE_NAME :: "demo"
 
 // The tool counts the module, its load, its stacks and 2 threads, its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
 
 // Plan value: maximum transfer size of one encoded Formula AST store object.
 STORE_BUFFER_BYTES :: 65536
@@ -87,21 +87,21 @@ tokens: box_layout.Element_Tokens
 
 // Closed set of status-band problem messages obeying docs/WRITING.md.
 Window_Problem :: enum u8 {
-	None          = 0,
-	No_Store      = 1,
-	Not_Kept      = 2,
-	Full          = 3,
-	Edit_Refused  = 4,
+	None         = 0,
+	No_Store     = 1,
+	Not_Kept     = 2,
+	Full         = 3,
+	Edit_Refused = 4,
 	Corrupt_Store = 5,
 }
 
 @(rodata)
 window_problem_texts := [Window_Problem]string {
-	.None          = "",
-	.No_Store      = "No store: changes are not kept after this window stops.",
-	.Not_Kept      = "The store refused the module: changes are not kept.",
-	.Full          = "The module reached its capacity limit.",
-	.Edit_Refused  = "That value cannot be used here: check the syntax and uniqueness.",
+	.None = "",
+	.No_Store = "No store: changes are not kept after this window stops.",
+	.Not_Kept = "The store refused the module: changes are not kept.",
+	.Full = "The module reached its capacity limit.",
+	.Edit_Refused = "That value cannot be used here: check the syntax and uniqueness.",
 	.Corrupt_Store = "The stored module could not be read: loaded the sample module.",
 }
 
@@ -131,32 +131,32 @@ Store_Outcome :: enum u8 {
 
 // Closed set of toolbar button actions.
 Toolbar_Action :: enum u32 {
-	None          = 0,
-	Add_Proc      = 1,
-	Add_Struct    = 2,
-	Add_Enum      = 3,
-	Add_Const     = 4,
-	Add_Param     = 5,
-	Add_Field     = 6,
-	Pick_Stmt     = 7,
-	Undo          = 8,
-	Redo          = 9,
+	None       = 0,
+	Add_Proc   = 1,
+	Add_Struct = 2,
+	Add_Enum   = 3,
+	Add_Const  = 4,
+	Add_Param  = 5,
+	Add_Field  = 6,
+	Pick_Stmt  = 7,
+	Undo       = 8,
+	Redo       = 9,
 	Toggle_Source = 10,
 	Type_Preset   = 11,
 	Toggle_Focus  = 12,
-	Save          = 13,
+	Save = 13,
 }
 
 // Closed set of right-click context menu item IDs.
 Ctx_Menu_Action :: enum u32 {
-	None         = 0,
-	Goto_Def     = 1,
-	Rename       = 2,
-	Change_Type  = 3,
-	Insert_Stmt  = 4,
-	Copy         = 5,
-	Paste        = 6,
-	Delete       = 7,
+	None        = 0,
+	Goto_Def    = 1,
+	Rename      = 2,
+	Change_Type = 3,
+	Insert_Stmt = 4,
+	Copy        = 5,
+	Paste       = 6,
+	Delete      = 7,
 }
 
 Inline_Plus_Button :: struct {
@@ -180,12 +180,12 @@ editor: Formula_Editor
 history: Undo_History
 view_mode: View_Mode = .Ast_Editor
 problem_shown: Window_Problem = .None
-top_line: int = 0
+top_line: int      = 0
 visible_lines: int = 1
-sidebar_first_row: int = 0
+sidebar_first_row: int         = 0
 active_window: ^display.Window = nil
 control_held: bool = false
-hover_token: int = -1
+hover_token: int   = -1
 hover_pinned: bool = false
 context_menu: interface.Context_Menu_State
 icon_toolbar_state: interface.Icon_Toolbar_State
@@ -194,8 +194,8 @@ icon_toolbar_state: interface.Icon_Toolbar_State
 stored_modules: [MAX_STORED_MODULES]Stored_Module_Entry
 stored_module_count: int = 0
 active_module_index: int = 0
-module_serial: int = 2
-unsaved_changes: bool = false
+module_serial: int       = 2
+unsaved_changes: bool    = false
 
 // Precomputed rendered Formula source lines (updated only on edit or Ctrl+E, never in draw()).
 source_preview_buf: [SOURCE_PREVIEW_BYTES]u8
@@ -208,9 +208,9 @@ source_preview_line_count: int = 0
 // (updated off-frame on edits via modus:contract/language_analysis).
 la_workspace: la.Formula_Analyzer_Workspace
 la_snapshot_buf: [65536]u8
-la_snapshot_len: int = 0
+la_snapshot_len: int    = 0
 la_snapshot_valid: bool = false
-la_doc_gen: u64 = 0
+la_doc_gen: u64         = 0
 
 // Cached hit-test geometry from the last frame.
 sidebar_modules_area: interface.Area
@@ -219,16 +219,16 @@ sidebar_rows_area: interface.Area
 toolbar_area_cached: interface.Area
 toolbar_overflow_area: interface.Area
 code_view_area: interface.Area
-code_text_left: int = 0
-code_text_top: int = 0
-code_fold_left: int = 0
+code_text_left: int    = 0
+code_text_top: int     = 0
+code_fold_left: int    = 0
 code_gutter_right: int = 0
 inline_plus_buttons: [MAX_INLINE_PLUS_BUTTONS]Inline_Plus_Button
 inline_plus_count: int = 0
 picker_card_area: interface.Area
 picker_row_areas: [PICKER_MAX_VISIBLE_ROWS]interface.Area
 picker_row_indices: [PICKER_MAX_VISIBLE_ROWS]int
-picker_visible_count: int = 0
+picker_visible_count: int   = 0
 pointer_buttons_before: u32 = 0
 
 // Background store worker state (all storage calls run off the window thread).
@@ -236,9 +236,9 @@ store_work: interface.Background_Work
 store_ctx: ^system.Context
 store_client: storage.Client
 store_open_attempted: bool = false
-store_available: bool = false
+store_available: bool      = false
 store_job_kind: Store_Job_Kind = .None
-store_outcome: Store_Outcome = .None
+store_outcome: Store_Outcome   = .None
 store_generation: i64 = 0
 store_target_obj: [IDENT_LIMIT + 8]u8
 store_target_obj_len: int = 0
@@ -268,18 +268,20 @@ ensure_module_in_list :: proc "contextless" (name: string) -> int {
 	if !ident_valid(name) {
 		return -1
 	}
-	for i in 0 ..< stored_module_count {
+
+	for i in 0..<stored_module_count {
 		if stored_module_name(i) == name {
 			return i
 		}
 	}
+
 	if stored_module_count >= MAX_STORED_MODULES {
 		return -1
 	}
 	idx := stored_module_count
-	e := &stored_modules[idx]
-	e^ = {}
-	n := min(len(name), IDENT_LIMIT)
+	e   := &stored_modules[idx]
+	e^   = {}
+	n   := min(len(name), IDENT_LIMIT)
 	copy(e.name[:n], name[:n])
 	e.name_len = u8(n)
 	stored_module_count += 1
@@ -310,6 +312,7 @@ worker_discover_modules :: proc "contextless" () {
 	if status != .Ok {
 		return
 	}
+
 	for row in page {
 		off := int(row.name_offset)
 		cnt := int(row.name_count)
@@ -343,7 +346,7 @@ store_worker_job :: proc "contextless" (parameter: rawptr) {
 		store_open_attempted = true
 		client, ok := storage.open(store_ctx)
 		if ok {
-			store_client = client
+			store_client    = client
 			store_available = true
 		} else {
 			store_available = false
@@ -367,34 +370,34 @@ store_worker_job :: proc "contextless" (parameter: rawptr) {
 		switch read_outcome {
 		case .Read:
 			store_read_len = len(bytes)
-			store_outcome = .Loaded
+			store_outcome  = .Loaded
 		case .Absent:
 			store_read_len = 0
-			store_outcome = .Absent
+			store_outcome  = .Absent
 		case .Too_Long, .Refused:
 			_ = status
 			store_read_len = 0
-			store_outcome = .Refused
+			store_outcome  = .Refused
 		}
 	case .Load_Module:
 		bytes, read_outcome, status := storage.read_whole(&store_client, storage.ROOT, target, store_read_room, nil)
 		switch read_outcome {
 		case .Read:
 			store_read_len = len(bytes)
-			store_outcome = .Loaded
+			store_outcome  = .Loaded
 		case .Absent:
 			store_read_len = 0
-			store_outcome = .Absent
+			store_outcome  = .Absent
 		case .Too_Long, .Refused:
 			_ = status
 			store_read_len = 0
-			store_outcome = .Refused
+			store_outcome  = .Refused
 		}
 	case .Write:
 		gen, status := storage.write_whole(&store_client, storage.ROOT, target, store_write_buf[:store_write_len])
 		if status == .Ok {
 			store_generation = gen
-			store_outcome = .Written
+			store_outcome    = .Written
 		} else {
 			store_outcome = .Refused
 		}
@@ -409,14 +412,14 @@ schedule_store_write :: proc "contextless" () {
 	written, err := formula_encode(&module_ast, store_write_buf[:])
 	if err != .Ok {
 		problem_shown = .Full
-		commit_dirty = false
+		commit_dirty  = false
 		return
 	}
 	set_store_target_for_module(module_name_str(&module_ast))
 	store_write_len = written
-	store_job_kind = .Write
-	store_outcome = .None
-	commit_dirty = false
+	store_job_kind  = .Write
+	store_outcome   = .None
+	commit_dirty    = false
 	_ = interface.background_work_ask(&store_work, store_worker_job, nil)
 }
 
@@ -440,13 +443,13 @@ request_load_module :: proc "contextless" (idx: int) {
 		if mname == DEFAULT_MODULE_NAME {
 			module_seed_sample(&module_ast)
 		} else {
-			_ = module_init(&module_ast, mname)
+			_    = module_init(&module_ast, mname)
 			_, _ = module_add_decl(&module_ast, .Proc, "main")
 		}
 		editor_init(&editor, &module_ast, 0)
 		history_reset(&history, &module_ast, editor.active_decl)
 		unsaved_changes = false
-		top_line = 0
+		top_line        = 0
 		if view_mode == .Formula_Source {
 			refresh_source_preview()
 		}
@@ -458,7 +461,7 @@ request_load_module :: proc "contextless" (idx: int) {
 	}
 	set_store_target_for_module(mname)
 	store_job_kind = .Load_Module
-	store_outcome = .None
+	store_outcome  = .None
 	_ = interface.background_work_ask(&store_work, store_worker_job, nil)
 }
 
@@ -469,21 +472,25 @@ create_new_module :: proc "contextless" () {
 	}
 	nbuf: [32]u8
 	new_name := ""
-	for _ in 0 ..< 64 {
+
+	for _ in 0..<64 {
 		cand := system.format(nbuf[:], "mod_", u64(module_serial))
 		module_serial += 1
-		exists := false
-		for i in 0 ..< stored_module_count {
+		exists        := false
+
+		for i in 0..<stored_module_count {
 			if stored_module_name(i) == cand {
 				exists = true
 				break
 			}
 		}
+
 		if !exists {
 			new_name = cand
 			break
 		}
 	}
+
 	if len(new_name) == 0 {
 		return
 	}
@@ -492,12 +499,12 @@ create_new_module :: proc "contextless" () {
 		return
 	}
 	active_module_index = idx
-	_ = module_init(&module_ast, new_name)
+	_    = module_init(&module_ast, new_name)
 	_, _ = module_add_decl(&module_ast, .Proc, "main")
 	editor_init(&editor, &module_ast, 0)
 	history_reset(&history, &module_ast, editor.active_decl)
-	view_mode = .Ast_Editor
-	top_line = 0
+	view_mode       = .Ast_Editor
+	top_line        = 0
 	unsaved_changes = true
 	schedule_store_write()
 }
@@ -511,38 +518,40 @@ refresh_source_preview :: proc "contextless" () {
 		return
 	}
 	source_preview_len = written
-	la_doc_gen += 1
+	la_doc_gen        += 1
 	la_written, la_refusal := la.formula_analyze_into_snapshot_with_workspace(&la_workspace, source_preview_buf[:source_preview_len], la_doc_gen, la_snapshot_buf[:])
 	la_valid := false
 	if la_refusal == .None && la_written > 0 {
 		_, val_refusal := la.snapshot_validate(la_snapshot_buf[:la_written])
-		la_valid = val_refusal == .None
+		la_valid        = val_refusal == .None
 	}
 	if la_valid {
-		la_snapshot_len = la_written
+		la_snapshot_len   = la_written
 		la_snapshot_valid = true
 	} else {
-		la_snapshot_len = 0
+		la_snapshot_len   = 0
 		la_snapshot_valid = false
 	}
 	line_start := 0
-	carry := text_model.Syntax_Carry(0)
-	for i in 0 ..< source_preview_len {
+	carry      := text_model.Syntax_Carry(0)
+
+	for i in 0..<source_preview_len {
 		if source_preview_buf[i] == '\n' {
 			if source_preview_line_count < SOURCE_PREVIEW_MAX_LINES {
-				span := Line_Span{start = u32(line_start), len = u32(i - line_start)}
-				source_preview_lines[source_preview_line_count] = span
+				span := Line_Span {start = u32(line_start), len = u32(i - line_start)}
+				source_preview_lines[source_preview_line_count]   = span
 				source_preview_carries[source_preview_line_count] = carry
 				line_bytes := source_preview_buf[span.start:span.start + span.len]
-				carry = text_model.syntax_highlight_row(.C, line_bytes, carry, true, nil) & ~text_model.SYNTAX_CARRY_STRING
+				carry       = text_model.syntax_highlight_row(.C, line_bytes, carry, true, nil) & ~text_model.SYNTAX_CARRY_STRING
 				source_preview_line_count += 1
 			}
 			line_start = i + 1
 		}
 	}
+
 	if line_start < source_preview_len && source_preview_line_count < SOURCE_PREVIEW_MAX_LINES {
-		span := Line_Span{start = u32(line_start), len = u32(source_preview_len - line_start)}
-		source_preview_lines[source_preview_line_count] = span
+		span := Line_Span {start = u32(line_start), len = u32(source_preview_len - line_start)}
+		source_preview_lines[source_preview_line_count]   = span
 		source_preview_carries[source_preview_line_count] = carry
 		source_preview_line_count += 1
 	}
@@ -551,7 +560,7 @@ refresh_source_preview :: proc "contextless" () {
 mark_edited :: proc "contextless" () {
 	unsaved_changes = true
 	if problem_shown == .Edit_Refused || problem_shown == .Full {
-		problem_shown = store_available ? .None : .No_Store
+		problem_shown = store_available ? .None: .No_Store
 	}
 	history_push(&history, &module_ast, editor.active_decl)
 	if view_mode == .Formula_Source {
@@ -561,7 +570,7 @@ mark_edited :: proc "contextless" () {
 }
 
 scroll_to_cursor :: proc "contextless" () {
-	total := view_mode == .Formula_Source ? source_preview_line_count : editor.line_count
+	total := view_mode == .Formula_Source ?source_preview_line_count: editor.line_count
 	if view_mode == .Ast_Editor {
 		if editor.cursor_line < top_line {
 			top_line = editor.cursor_line
@@ -639,15 +648,15 @@ open_code_context_menu :: proc "contextless" (x, y: int) {
 	if active_window == nil {
 		return
 	}
-	hover_token = -1
+	hover_token  = -1
 	hover_pinned = false
 	_, can_goto := editor_resolve_target_decl(&editor, &module_ast, editor.cursor_token)
-	can_stmt := editor.active_decl >= 0 && editor.active_decl < int(module_ast.decl_count) && module_ast.decls[editor.active_decl].kind == .Proc
-	can_type := false
+	can_stmt    := editor.active_decl >= 0 && editor.active_decl < int(module_ast.decl_count) && module_ast.decls[editor.active_decl].kind == .Proc
+	can_type    := false
 	if tok := editor_focused_token(&editor); tok != nil {
 		can_type = is_type_slot(tok.slot) || tok.slot == .Param_Name || tok.slot == .Field_Name || tok.slot == .Decl_Name
 	}
-	items := [7]interface.Context_Menu_Item{
+	items := [7]interface.Context_Menu_Item {
 		{id = u32(Ctx_Menu_Action.Goto_Def), label = "Go to definition", shortcut = "F12", disabled = !can_goto},
 		{id = u32(Ctx_Menu_Action.Rename), label = "Rename", shortcut = "F2"},
 		{id = u32(Ctx_Menu_Action.Change_Type), label = "Change type", shortcut = "t", disabled = !can_type},
@@ -691,15 +700,18 @@ handle_pasted :: proc "contextless" (window: ^display.Window, event: display.Eve
 		for ch in pasted {
 			_ = editor_inline_type_char(&editor, &module_ast, ch)
 		}
+
 		return
 	}
 	if editor.mode == .Navigate && editor_begin_inline_for_focused(&editor, &module_ast) {
-		editor.inline_buf = {}
-		editor.inline_len = 0
+		editor.inline_buf    = {}
+		editor.inline_len    = 0
 		editor.inline_cursor = 0
+
 		for ch in pasted {
 			_ = editor_inline_type_char(&editor, &module_ast, ch)
 		}
+
 		if editor_commit_inline(&editor, &module_ast) {
 			mark_edited()
 		} else {
@@ -713,9 +725,11 @@ handle_pasted :: proc "contextless" (window: ^display.Window, event: display.Eve
 
 open_command_palette :: proc "contextless" () {
 	editor_palette_begin(&editor, &module_ast)
-	for i in 0 ..< stored_module_count {
+
+	for i in 0..<stored_module_count {
 		editor_palette_push_item(&editor, stored_module_name(i), .Module, u8(i))
 	}
+
 	editor_palette_push_item(&editor, "+ New module", .Command, u8(Palette_Command.New_Module))
 	editor_palette_push_item(&editor, "Toggle Whole / Single view", .Command, u8(Palette_Command.Toggle_Focus))
 	editor_palette_push_item(&editor, "Toggle Formula Source preview", .Command, u8(Palette_Command.Toggle_Source))
@@ -746,12 +760,12 @@ confirm_command_palette :: proc "contextless" () {
 		editor.mode = .Navigate
 		return
 	}
-	item := editor.picker_items[editor.picker_filtered[editor.picker_selected]]
+	item       := editor.picker_items[editor.picker_filtered[editor.picker_selected]]
 	editor.mode = .Navigate
 	switch item.badge {
 	case .Proc, .Struct, .Enum, .Const:
 		view_mode = .Ast_Editor
-		_ = editor_select_decl(&editor, &module_ast, int(item.tag))
+		_         = editor_select_decl(&editor, &module_ast, int(item.tag))
 		scroll_to_decl(int(item.tag))
 	case .Module:
 		request_load_module(int(item.tag))
@@ -806,8 +820,8 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 	}
 
 	control := press.modifiers & display.MODIFIER_CONTROL != 0
-	shift := press.modifiers & display.MODIFIER_SHIFT != 0
-	alt := press.modifiers & display.MODIFIER_ALT != 0
+	shift   := press.modifiers & display.MODIFIER_SHIFT != 0
+	alt     := press.modifiers & display.MODIFIER_ALT != 0
 
 	if control {
 		switch press.code {
@@ -866,7 +880,7 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 			editor_open_decl_picker(&editor, &module_ast)
 		case 'r', 'R':
 			view_mode = .Ast_Editor
-			_ = editor_begin_rename(&editor, &module_ast)
+			_         = editor_begin_rename(&editor, &module_ast)
 		case 'e', 'E':
 			toggle_view_mode()
 		case 'z', 'Z':
@@ -964,7 +978,7 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 
 	// Inline text editing mode (includes live-filtered Type Picker when on a type slot).
 	if editor.mode == .Inline_Text {
-		on_type := is_type_slot(editor.inline_slot)
+		on_type   := is_type_slot(editor.inline_slot)
 		on_member := is_expr_slot(editor.inline_slot) && editor.picker_filtered_count > 0
 		switch press.code {
 		case display.KEY_ENTER:
@@ -975,11 +989,11 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 				}
 			}
 			was_decl_rename := editor.inline_slot == .Decl_Name
-			committed := on_type ? editor_type_picker_confirm(&editor, &module_ast) : editor_commit_inline(&editor, &module_ast)
+			committed       := on_type ?editor_type_picker_confirm(&editor, &module_ast): editor_commit_inline(&editor, &module_ast)
 			if committed {
 				if was_decl_rename && editor.active_decl >= 0 && editor.active_decl < int(module_ast.decl_count) {
 					dname := decl_name_str(&module_ast.decls[editor.active_decl])
-					system.log_fact(.Info, Definition_Renamed{name = value_kinds.text_field(dname, NAME_FIELD_BYTES)})
+					system.log_fact(.Info, Definition_Renamed {name = value_kinds.text_field(dname, NAME_FIELD_BYTES)})
 				}
 				mark_edited()
 			} else {
@@ -1148,7 +1162,7 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 			}
 		case 'k', 'K':
 			if editor.cursor_token >= 0 {
-				hover_token = editor.cursor_token
+				hover_token  = editor.cursor_token
 				hover_pinned = true
 			}
 		case 'J':
@@ -1215,7 +1229,7 @@ run_toolbar_action :: proc "contextless" (action: Toolbar_Action, param: int) {
 		}
 	case .Pick_Stmt:
 		view_mode = .Ast_Editor
-		_ = editor_open_stmt_picker(&editor, &module_ast, false)
+		_         = editor_open_stmt_picker(&editor, &module_ast, false)
 	case .Undo:
 		if editor_undo(&history, &module_ast, &editor) {
 			unsaved_changes = true
@@ -1274,10 +1288,10 @@ is_picker_open :: proc "contextless" () -> bool {
 }
 
 pointer_event :: proc "contextless" (event: display.Event) {
-	left := event.buttons & display.BUTTON_LEFT != 0
-	right := event.buttons & display.BUTTON_RIGHT != 0
+	left    := event.buttons & display.BUTTON_LEFT != 0
+	right   := event.buttons & display.BUTTON_RIGHT != 0
 	pressed := left && pointer_buttons_before & display.BUTTON_LEFT == 0
-	right_pressed := right && pointer_buttons_before & display.BUTTON_RIGHT == 0
+	right_pressed         := right && pointer_buttons_before & display.BUTTON_RIGHT == 0
 	pointer_buttons_before = event.buttons
 
 	if context_menu.open {
@@ -1294,8 +1308,8 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	if !pressed && !right_pressed {
 		if !hover_pinned {
 			if view_mode == .Ast_Editor && !is_picker_open() && inside(code_view_area, event.x, event.y) && event.x >= code_text_left {
-				line := top_line + (event.y - code_text_top) / graphics.CELL_HEIGHT
-				col := (event.x - code_text_left) / graphics.CELL_WIDTH
+				line       := top_line + (event.y - code_text_top) / graphics.CELL_HEIGHT
+				col        := (event.x - code_text_left) / graphics.CELL_WIDTH
 				hover_token = editor_token_at(&editor, line, col)
 			} else {
 				hover_token = -1
@@ -1308,7 +1322,7 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	if right_pressed {
 		if view_mode == .Ast_Editor && inside(code_view_area, event.x, event.y) {
 			line := top_line + (event.y - code_text_top) / graphics.CELL_HEIGHT
-			col := event.x < code_text_left ? 0 : (event.x - code_text_left) / graphics.CELL_WIDTH
+			col  := event.x < code_text_left ?0: (event.x - code_text_left) / graphics.CELL_WIDTH
 			if tok_idx := editor_nearest_token_at(&editor, line, col); tok_idx >= 0 {
 				if editor.mode == .Inline_Text {
 					_ = editor_commit_inline(&editor, &module_ast)
@@ -1328,9 +1342,9 @@ pointer_event :: proc "contextless" (event: display.Event) {
 
 	// Click inside open anchored picker popover.
 	if is_picker_open() && inside(picker_card_area, event.x, event.y) {
-		for r in 0 ..< picker_visible_count {
+		for r in 0..<picker_visible_count {
 			if inside(picker_row_areas[r], event.x, event.y) {
-				editor.picker_selected = picker_row_indices[r]
+				editor.picker_selected  = picker_row_indices[r]
 				editor.picker_navigated = true
 				if editor.mode == .Palette {
 					confirm_command_palette()
@@ -1354,6 +1368,7 @@ pointer_event :: proc "contextless" (event: display.Event) {
 				return
 			}
 		}
+
 		return
 	}
 	if editor.mode == .Palette {
@@ -1385,7 +1400,7 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	if inside(sidebar_rows_area, event.x, event.y) {
 		row := sidebar_first_row + (event.y - sidebar_rows_area.y) / SIDEBAR_ROW_HEIGHT
 		if row >= 0 && row < int(module_ast.decl_count) {
-			_ = editor_select_decl(&editor, &module_ast, row)
+			_         = editor_select_decl(&editor, &module_ast, row)
 			view_mode = .Ast_Editor
 			scroll_to_decl(row)
 		}
@@ -1394,10 +1409,10 @@ pointer_event :: proc "contextless" (event: display.Event) {
 
 	// Code area clicks (inline '+', fold chevron, Ctrl+Click Go to Def, or token focus/edit).
 	if view_mode == .Ast_Editor && inside(code_view_area, event.x, event.y) {
-		for i in 0 ..< inline_plus_count {
+		for i in 0..<inline_plus_count {
 			if inside(inline_plus_buttons[i].area, event.x, event.y) {
 				d_idx := inline_plus_buttons[i].decl_index
-				_ = editor_select_decl(&editor, &module_ast, d_idx)
+				_      = editor_select_decl(&editor, &module_ast, d_idx)
 				if d_idx >= 0 && d_idx < int(module_ast.decl_count) {
 					switch module_ast.decls[d_idx].kind {
 					case .Proc:
@@ -1422,7 +1437,7 @@ pointer_event :: proc "contextless" (event: display.Event) {
 			}
 		}
 
-		col := event.x < code_text_left ? 0 : (event.x - code_text_left) / graphics.CELL_WIDTH
+		col := event.x < code_text_left ?0: (event.x - code_text_left) / graphics.CELL_WIDTH
 		if control_held {
 			if tok_idx := editor_nearest_token_at(&editor, line, col); tok_idx >= 0 {
 				if editor_goto_definition(&editor, &module_ast, tok_idx) {
@@ -1436,15 +1451,15 @@ pointer_event :: proc "contextless" (event: display.Event) {
 }
 
 handle_store_completion :: proc "contextless" () {
-	outcome := store_outcome
-	kind := store_job_kind
+	outcome      := store_outcome
+	kind         := store_job_kind
 	store_outcome = .None
 	store_job_kind = .None
 
 	if kind == .Init_Load && store_discovered_count > 0 {
-		for i in 0 ..< store_discovered_count {
+		for i in 0..<store_discovered_count {
 			mname := string(store_discovered[i].name[:store_discovered[i].name_len])
-			_ = ensure_module_in_list(mname)
+			_      = ensure_module_in_list(mname)
 		}
 	}
 
@@ -1452,16 +1467,16 @@ handle_store_completion :: proc "contextless" () {
 	case .None:
 	case .No_Store:
 		problem_shown = .No_Store
-		system.log_fact(.Info, No_Store{})
+		system.log_fact(.Info, No_Store {})
 	case .Absent:
 		if kind == .Load_Module {
 			mname := stored_module_name(active_module_index)
-			_ = module_init(&module_ast, mname)
-			_, _ = module_add_decl(&module_ast, .Proc, "main")
+			_      = module_init(&module_ast, mname)
+			_, _   = module_add_decl(&module_ast, .Proc, "main")
 			editor_init(&editor, &module_ast, 0)
 			history_reset(&history, &module_ast, editor.active_decl)
 			unsaved_changes = false
-			top_line = 0
+			top_line        = 0
 		} else {
 			schedule_store_write()
 		}
@@ -1471,25 +1486,25 @@ handle_store_completion :: proc "contextless" () {
 			editor_init(&editor, &module_ast, 0)
 			history_reset(&history, &module_ast, editor.active_decl)
 			unsaved_changes = false
-			top_line = 0
+			top_line        = 0
 			if view_mode == .Formula_Source {
 				refresh_source_preview()
 			}
 			problem_shown = .None
-			system.log_fact(.Info, Codebase_Restored{definitions = u64(module_ast.decl_count), bytes = u64(store_read_len)})
+			system.log_fact(.Info, Codebase_Restored {definitions = u64(module_ast.decl_count), bytes = u64(store_read_len)})
 		} else {
 			module_seed_sample(&module_ast)
 			editor_init(&editor, &module_ast, 0)
 			history_reset(&history, &module_ast, editor.active_decl)
 			unsaved_changes = false
-			problem_shown = .Corrupt_Store
+			problem_shown   = .Corrupt_Store
 		}
 	case .Written:
 		unsaved_changes = false
 		if problem_shown == .Not_Kept {
 			problem_shown = .None
 		}
-		system.log_fact(.Info, Codebase_Committed{generation = store_generation, bytes = u64(store_write_len)})
+		system.log_fact(.Info, Codebase_Committed {generation = store_generation, bytes = u64(store_write_len)})
 		if commit_dirty {
 			schedule_store_write()
 		} else if pending_load_module_idx >= 0 {
@@ -1521,19 +1536,19 @@ area_of :: proc "contextless" (index: box_layout.Box_Index) -> interface.Area {
 layout_build :: proc "contextless" (window: ^display.Window) -> (boxes: Window_Boxes) {
 	w := i32(clamp(window.width, 0, box_layout.LENGTH_LIMIT))
 	h := i32(clamp(window.height, 0, box_layout.LENGTH_LIMIT))
-	_ = box_layout.tree_begin(&box_tree, w, h, {label = "code", child_axis = .Y})
+	_  = box_layout.tree_begin(&box_tree, w, h, {label = "code", child_axis = .Y})
 
-	_, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .X, overflow = {.X = .Clip, .Y = .Clip}})
-	sidebar_w := window.width >= 600 ? i32(SIDEBAR_WIDTH) : i32(0)
-	divider_w := sidebar_w > 0 ? i32(DIVIDER_WIDTH) : i32(0)
+	_, _       = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .X, overflow = {.X = .Clip, .Y = .Clip}})
+	sidebar_w := window.width >= 600 ?i32(SIDEBAR_WIDTH): i32(0)
+	divider_w := sidebar_w > 0 ?i32(DIVIDER_WIDTH): i32(0)
 	boxes.sidebar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(sidebar_w), .Y = box_layout.fill()}})
 	boxes.divider, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(divider_w), .Y = box_layout.fill()}})
 
 	boxes.right_col, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .Y})
-	boxes.header, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(HEADER_HEIGHT)}})
-	boxes.toolbar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(TOOLBAR_HEIGHT)}})
+	boxes.header, _    = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(HEADER_HEIGHT)}})
+	boxes.toolbar, _   = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(TOOLBAR_HEIGHT)}})
 	_, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .X})
-	boxes.code_area, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}})
+	boxes.code_area, _  = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}})
 	boxes.scroll_bar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(interface.SCROLL_BAR_THICKNESS), .Y = box_layout.fill()}})
 	_ = box_layout.box_close(&box_tree)
 	_ = box_layout.box_close(&box_tree)
@@ -1634,7 +1649,7 @@ format_active_slot_label :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formu
 	if ed.active_decl < 0 || ed.active_decl >= int(mod.decl_count) {
 		return ""
 	}
-	d := &mod.decls[ed.active_decl]
+	d   := &mod.decls[ed.active_decl]
 	tok := editor_focused_token(ed)
 	if tok == nil {
 		return ""
@@ -1679,7 +1694,7 @@ draw_sidebar :: proc "contextless" (table: ^interface.Draw_Table, area: interfac
 	interface.draw_clip_push(table, area.x, area.y, area.width, area.height)
 	defer interface.draw_clip_pop(table)
 
-	left := area.x + SIDEBAR_PADDING
+	left  := area.x + SIDEBAR_PADDING
 	cap_h := interface.line_height(interface.FONT_CAPTION)
 
 	// Section 1: MODULES header band with Lucide FOLDER icon + bordered "+ New" button.
@@ -1689,12 +1704,12 @@ draw_sidebar :: proc "contextless" (table: ^interface.Draw_Table, area: interfac
 	interface.draw_icon(table, left, mod_hdr_y + (SIDEBAR_HEADING_HEIGHT - 13) / 2, 13, lucide.FOLDER, graphics.colors.dim)
 	interface.draw_text(table, left + 19, mod_hdr_y + (SIDEBAR_HEADING_HEIGHT - cap_h) / 2, "MODULES", graphics.colors.dim, interface.FONT_CAPTION)
 
-	new_lbl := "New"
+	new_lbl     := "New"
 	new_icon_sz := 12
-	new_w := 6 + new_icon_sz + 4 + interface.text_measured_width(table, interface.FONT_CAPTION, new_lbl) + 6
-	new_h := 20
-	new_x := area.x + area.width - SIDEBAR_PADDING - new_w
-	new_y := mod_hdr_y + (SIDEBAR_HEADING_HEIGHT - new_h) / 2
+	new_w       := 6 + new_icon_sz + 4 + interface.text_measured_width(table, interface.FONT_CAPTION, new_lbl) + 6
+	new_h       := 20
+	new_x       := area.x + area.width - SIDEBAR_PADDING - new_w
+	new_y       := mod_hdr_y + (SIDEBAR_HEADING_HEIGHT - new_h) / 2
 	new_module_btn_area = {new_x, new_y, new_w, new_h}
 	interface.draw_bordered_box(table, new_x, new_y, new_w, new_h, graphics.colors.recess, graphics.colors.edge)
 	interface.draw_icon(table, new_x + 6, new_y + (new_h - new_icon_sz) / 2, new_icon_sz, lucide.PLUS, graphics.colors.text)
@@ -1703,18 +1718,19 @@ draw_sidebar :: proc "contextless" (table: ^interface.Draw_Table, area: interfac
 	shown_mods := min(stored_module_count, 5)
 	mod_list_y := mod_hdr_y + SIDEBAR_HEADING_HEIGHT + 2
 	sidebar_modules_area = {area.x, mod_list_y, area.width, shown_mods * SIDEBAR_ROW_HEIGHT}
-	for row in 0 ..< shown_mods {
-		y := mod_list_y + row * SIDEBAR_ROW_HEIGHT
+
+	for row in 0..<shown_mods {
+		y      := mod_list_y + row * SIDEBAR_ROW_HEIGHT
 		is_cur := row == active_module_index
 		if is_cur {
 			interface.draw_bordered_box(table, area.x + 4, y + 1, area.width - 8, SIDEBAR_ROW_HEIGHT - 2, graphics.colors.track, graphics.colors.edge)
 			interface.draw_rectangle(table, area.x + 4, y + 1, 2, SIDEBAR_ROW_HEIGHT - 2, graphics.colors.chosen)
 		}
-		icon_col := is_cur ? graphics.colors.chosen : graphics.colors.dim
+		icon_col := is_cur ?graphics.colors.chosen: graphics.colors.dim
 		interface.draw_icon(table, left + 2, y + (SIDEBAR_ROW_HEIGHT - 14) / 2, 14, lucide.FILE_CODE, icon_col)
 		text_y := y + (SIDEBAR_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2
-		fg := is_cur ? graphics.colors.text_strong : graphics.colors.text
-		mname := stored_module_name(row)
+		fg     := is_cur ?graphics.colors.text_strong: graphics.colors.text
+		mname  := stored_module_name(row)
 		interface.draw_text(table, left + 22, text_y, interface.text_fit(table, {}, mname, max(area.width - 2 * SIDEBAR_PADDING - 24, 24)), fg)
 	}
 
@@ -1727,7 +1743,7 @@ draw_sidebar :: proc "contextless" (table: ^interface.Draw_Table, area: interfac
 	interface.draw_text(table, left + 19, decl_hdr_y + (SIDEBAR_HEADING_HEIGHT - cap_h) / 2, "DECLARATIONS", graphics.colors.dim, interface.FONT_CAPTION)
 
 	sidebar_rows_area = {area.x, decl_hdr_y + SIDEBAR_HEADING_HEIGHT + 2, area.width, max(area.y + area.height - (decl_hdr_y + SIDEBAR_HEADING_HEIGHT + 2), 0)}
-	row_room := max(sidebar_rows_area.height / SIDEBAR_ROW_HEIGHT, 1)
+	row_room         := max(sidebar_rows_area.height / SIDEBAR_ROW_HEIGHT, 1)
 	total := int(module_ast.decl_count)
 	if editor.active_decl >= 0 {
 		if editor.active_decl < sidebar_first_row {
@@ -1739,32 +1755,32 @@ draw_sidebar :: proc "contextless" (table: ^interface.Draw_Table, area: interfac
 	}
 	sidebar_first_row = clamp(sidebar_first_row, 0, max(total - row_room, 0))
 
-	for row in sidebar_first_row ..< min(total, sidebar_first_row + row_room) {
-		y := sidebar_rows_area.y + (row - sidebar_first_row) * SIDEBAR_ROW_HEIGHT
+	for row in sidebar_first_row..<min(total, sidebar_first_row + row_room) {
+		y         := sidebar_rows_area.y + (row - sidebar_first_row) * SIDEBAR_ROW_HEIGHT
 		is_active := row == editor.active_decl
 		if is_active {
 			interface.draw_bordered_box(table, area.x + 4, y + 1, area.width - 8, SIDEBAR_ROW_HEIGHT - 2, graphics.colors.track, graphics.colors.edge)
 			interface.draw_rectangle(table, area.x + 4, y + 1, 2, SIDEBAR_ROW_HEIGHT - 2, graphics.colors.chosen)
 		}
-		d := &module_ast.decls[row]
-		icon_col := is_active ? graphics.colors.chosen : decl_kind_color(d.kind)
+		d        := &module_ast.decls[row]
+		icon_col := is_active ?graphics.colors.chosen: decl_kind_color(d.kind)
 		interface.draw_icon(table, left + 2, y + (SIDEBAR_ROW_HEIGHT - 14) / 2, 14, decl_kind_icon(d.kind), icon_col)
 
 		hex_buf: [16]u8
-		badge := hash_hex_prefix(d.hash, hex_buf[:], 6)
-		pill_w := interface.text_measured_width(table, interface.FONT_CAPTION, badge) + 10
-		pill_h := 18
-		pill_x := area.x + area.width - SIDEBAR_PADDING - pill_w
-		pill_y := y + (SIDEBAR_ROW_HEIGHT - pill_h) / 2
-		pill_bg := is_active ? graphics.colors.card_bottom : graphics.colors.recess
+		badge   := hash_hex_prefix(d.hash, hex_buf[:], 6)
+		pill_w  := interface.text_measured_width(table, interface.FONT_CAPTION, badge) + 10
+		pill_h  := 18
+		pill_x  := area.x + area.width - SIDEBAR_PADDING - pill_w
+		pill_y  := y + (SIDEBAR_ROW_HEIGHT - pill_h) / 2
+		pill_bg := is_active ?graphics.colors.card_bottom: graphics.colors.recess
 		interface.draw_bordered_box(table, pill_x, pill_y, pill_w, pill_h, pill_bg, graphics.colors.edge)
 		interface.draw_text(table, pill_x + 5, pill_y + (pill_h - cap_h) / 2, badge, graphics.colors.dim, interface.FONT_CAPTION)
 
-		text_y := y + (SIDEBAR_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2
-		name_x := left + 22
-		name_room := max(pill_x - name_x - 6, 20)
-		name_color := is_active ? graphics.colors.text_strong : graphics.colors.text
-		dname := decl_name_str(d)
+		text_y     := y + (SIDEBAR_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2
+		name_x     := left + 22
+		name_room  := max(pill_x - name_x - 6, 20)
+		name_color := is_active ?graphics.colors.text_strong: graphics.colors.text
+		dname      := decl_name_str(d)
 		interface.draw_text(table, name_x, text_y, interface.text_fit(table, {}, dname, name_room), name_color)
 	}
 }
@@ -1775,8 +1791,8 @@ draw_header :: proc "contextless" (table: ^interface.Draw_Table, area: interface
 	interface.draw_clip_push(table, area.x, area.y, area.width, area.height)
 	defer interface.draw_clip_pop(table)
 
-	text_y := area.y + (area.height - graphics.CELL_HEIGHT) / 2
-	cap_h := interface.line_height(interface.FONT_CAPTION)
+	text_y      := area.y + (area.height - graphics.CELL_HEIGHT) / 2
+	cap_h       := interface.line_height(interface.FONT_CAPTION)
 	right_limit := area.x + area.width - CODE_PADDING
 
 	// Right-aligned bordered blake3:... badge with Lucide HASH icon.
@@ -1787,9 +1803,9 @@ draw_header :: proc "contextless" (table: ^interface.Draw_Table, area: interface
 		hdr_buf: [64]u8
 		hdr := system.format(hdr_buf[:], "blake3:", hex16)
 		hash_icon_sz := 12
-		badge_w := 6 + hash_icon_sz + 5 + interface.text_measured_width(table, interface.FONT_CAPTION, hdr) + 6
-		badge_h := 22
-		badge_y := area.y + (area.height - badge_h) / 2
+		badge_w      := 6 + hash_icon_sz + 5 + interface.text_measured_width(table, interface.FONT_CAPTION, hdr) + 6
+		badge_h      := 22
+		badge_y      := area.y + (area.height - badge_h) / 2
 		bx := area.x + area.width - CODE_PADDING - badge_w
 		if bx > area.x + CODE_PADDING + 280 {
 			interface.draw_bordered_box(table, bx, badge_y, badge_w, badge_h, graphics.colors.recess, graphics.colors.edge)
@@ -1800,21 +1816,21 @@ draw_header :: proc "contextless" (table: ^interface.Draw_Table, area: interface
 	}
 
 	// Left-aligned icon breadcrumb: FILE_CODE + module > decl > active slot.
-	cx := area.x + CODE_PADDING
+	cx      := area.x + CODE_PADDING
 	icon_sz := 14
 	chev_sz := 12
-	iy := area.y + (area.height - icon_sz) / 2
-	cy := area.y + (area.height - chev_sz) / 2
+	iy      := area.y + (area.height - icon_sz) / 2
+	cy      := area.y + (area.height - chev_sz) / 2
 
 	if view_mode == .Formula_Source {
 		interface.draw_icon(table, cx, iy, icon_sz, lucide.CODE_2, graphics.colors.chosen)
-		cx += icon_sz + 6
+		cx  += icon_sz + 6
 		lbl := "Formula Source"
-		cx = interface.draw_text(table, cx, text_y, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, lbl, max(right_limit - cx, 0)), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+		cx   = interface.draw_text(table, cx, text_y, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, lbl, max(right_limit - cx, 0)), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
 		if cx + chev_sz + 16 < right_limit {
 			cx += 5
 			interface.draw_icon(table, cx, cy, chev_sz, lucide.CHEVRON_RIGHT, graphics.colors.dim)
-			cx += chev_sz + 5
+			cx    += chev_sz + 5
 			mname := module_name_str(&module_ast)
 			interface.draw_text(table, cx, text_y, interface.text_fit(table, {}, mname, max(right_limit - cx, 0)), graphics.colors.dim)
 		}
@@ -1822,19 +1838,19 @@ draw_header :: proc "contextless" (table: ^interface.Draw_Table, area: interface
 	}
 
 	interface.draw_icon(table, cx, iy, icon_sz, lucide.FILE_CODE, graphics.colors.chosen)
-	cx += icon_sz + 6
+	cx    += icon_sz + 6
 	mname := module_name_str(&module_ast)
-	cx = interface.draw_text(table, cx, text_y, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, mname, max(right_limit - cx, 0)), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+	cx     = interface.draw_text(table, cx, text_y, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, mname, max(right_limit - cx, 0)), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
 
 	if editor.active_decl >= 0 && editor.active_decl < int(module_ast.decl_count) && cx + chev_sz + 24 < right_limit {
-		d := &module_ast.decls[editor.active_decl]
+		d  := &module_ast.decls[editor.active_decl]
 		cx += 5
 		interface.draw_icon(table, cx, cy, chev_sz, lucide.CHEVRON_RIGHT, graphics.colors.dim)
 		cx += chev_sz + 5
 		interface.draw_icon(table, cx, iy, icon_sz, decl_kind_icon(d.kind), decl_kind_color(d.kind))
-		cx += icon_sz + 5
+		cx    += icon_sz + 5
 		dname := decl_name_str(d)
-		cx = interface.draw_text(table, cx, text_y, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, dname, max(right_limit - cx, 0)), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+		cx     = interface.draw_text(table, cx, text_y, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, dname, max(right_limit - cx, 0)), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
 
 		slot_buf: [64]u8
 		slot_lbl := format_active_slot_label(&editor, &module_ast, slot_buf[:])
@@ -1851,27 +1867,29 @@ build_toolbar_items :: proc "contextless" (out: []interface.Icon_Toolbar_Item) -
 	n := 0
 	if editor.mode == .Inline_Text && is_type_slot(editor.inline_slot) {
 		cur := editor_inline_text(&editor)
-		for i in 0 ..< TYPE_PRESET_COUNT {
+
+		for i in 0..<TYPE_PRESET_COUNT {
 			if n >= len(out) {
 				break
 			}
-			out[n] = interface.Icon_Toolbar_Item{
+			out[n] = interface.Icon_Toolbar_Item {
 				id         = TOOLBAR_TYPE_PRESET_BASE + u32(i),
-				icon       = i == 0 ? lucide.TYPE : 0,
+				icon       = i == 0 ?lucide.TYPE: 0,
 				label      = TYPE_PRESETS[i],
 				active     = cur == TYPE_PRESETS[i],
 				keep_label = true,
 			}
 			n += 1
 		}
+
 		return n
 	}
 
 	// View mode toggle (always keeps its label in compact mode).
 	out[n] = {
 		id         = u32(Toolbar_Action.Toggle_Focus),
-		icon       = editor.whole_module_view ? lucide.MAXIMIZE_2 : lucide.MINIMIZE_2,
-		label      = editor.whole_module_view ? "Whole" : "Focus",
+		icon       = editor.whole_module_view ?lucide.MAXIMIZE_2: lucide.MINIMIZE_2,
+		label      = editor.whole_module_view ?"Whole": "Focus",
 		shortcut   = "Alt+F",
 		active     = !editor.whole_module_view,
 		keep_label = true,
@@ -1880,45 +1898,45 @@ build_toolbar_items :: proc "contextless" (out: []interface.Icon_Toolbar_Item) -
 
 	// Declaration creation group.
 	out[n] = {id = u32(Toolbar_Action.Add_Proc), icon = lucide.BRACES, label = "+ Proc", separator_before = true}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Toolbar_Action.Add_Struct), icon = lucide.BOX, label = "+ Struct"}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Toolbar_Action.Add_Enum), icon = lucide.LIST, label = "+ Enum"}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Toolbar_Action.Add_Const), icon = lucide.HASH, label = "+ Const"}
-	n += 1
+	n     += 1
 
 	// Contextual member/statement group.
 	if editor.active_decl >= 0 && editor.active_decl < int(module_ast.decl_count) {
 		switch module_ast.decls[editor.active_decl].kind {
 		case .Proc:
 			out[n] = {id = u32(Toolbar_Action.Add_Param), icon = lucide.PLUS, label = "+ Param", shortcut = "p", separator_before = true}
-			n += 1
+			n     += 1
 			out[n] = {id = u32(Toolbar_Action.Pick_Stmt), icon = lucide.CORNER_DOWN_RIGHT, label = "+ Stmt", shortcut = "o", active = editor.mode == .Pick_Add_Stmt}
-			n += 1
+			n     += 1
 		case .Struct:
 			out[n] = {id = u32(Toolbar_Action.Add_Field), icon = lucide.PLUS, label = "+ Field", shortcut = "f", separator_before = true}
-			n += 1
+			n     += 1
 		case .Enum:
 			out[n] = {id = u32(Toolbar_Action.Add_Field), icon = lucide.PLUS, label = "+ Variant", shortcut = "f", separator_before = true}
-			n += 1
+			n     += 1
 		case .Const:
 		}
 	}
 
 	// History group.
 	out[n] = {id = u32(Toolbar_Action.Undo), icon = lucide.UNDO_2, label = "Undo", shortcut = "Ctrl+Z", disabled = !history_can_undo(&history), separator_before = true}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Toolbar_Action.Redo), icon = lucide.REDO_2, label = "Redo", shortcut = "Ctrl+Y", disabled = !history_can_redo(&history)}
-	n += 1
+	n     += 1
 
 	// Source preview & Save group.
 	out[n] = {
-		id               = u32(Toolbar_Action.Toggle_Source),
-		icon             = lucide.CODE_2,
-		label            = view_mode == .Formula_Source ? "AST" : "Source",
-		shortcut         = "Ctrl+E",
-		active           = view_mode == .Formula_Source,
+		id       = u32(Toolbar_Action.Toggle_Source),
+		icon     = lucide.CODE_2,
+		label    = view_mode == .Formula_Source ?"AST": "Source",
+		shortcut = "Ctrl+E",
+		active   = view_mode == .Formula_Source,
 		separator_before = true,
 	}
 	n += 1
@@ -1947,8 +1965,9 @@ draw_ast_lines :: proc "contextless" (table: ^interface.Draw_Table, area: interf
 	interface.draw_rectangle(table, code_gutter_right, area.y, 1, area.height, graphics.colors.edge)
 
 	inline_plus_count = 0
-	end_line := min(top_line + visible_lines, editor.line_count)
-	for line_idx in top_line ..< end_line {
+	end_line         := min(top_line + visible_lines, editor.line_count)
+
+	for line_idx in top_line..<end_line {
 		y := code_text_top + (line_idx - top_line) * graphics.CELL_HEIGHT
 		is_active_line := line_idx == editor.cursor_line && editor.cursor_token >= 0
 		if is_active_line {
@@ -1958,43 +1977,45 @@ draw_ast_lines :: proc "contextless" (table: ^interface.Draw_Table, area: interf
 			interface.draw_rectangle(table, code_gutter_right + 1, y, max(area.x + area.width - (code_gutter_right + 1), 0), graphics.CELL_HEIGHT, graphics.colors.card_bottom)
 		}
 
-		line := &editor.lines[line_idx]
+		line  := &editor.lines[line_idx]
 		start := int(line.token_start)
-		end := start + int(line.token_count)
+		end   := start + int(line.token_count)
 
 		// Per-line diagnostic icon in the gutter (O(tokens on visible line)).
 		line_diag := Diag_Severity.None
-		for tok_idx in start ..< end {
+
+		for tok_idx in start..<end {
 			sev := editor.tokens[tok_idx].diag_severity
 			if sev > line_diag {
 				line_diag = sev
 			}
 		}
+
 		if line_diag != .None {
-			diag_icon := line_diag == .Error ? lucide.ALERT_CIRCLE : lucide.ALERT_TRIANGLE
-			diag_col := line_diag == .Error ? graphics.colors.failed : graphics.colors.warning
+			diag_icon := line_diag == .Error ?lucide.ALERT_CIRCLE: lucide.ALERT_TRIANGLE
+			diag_col  := line_diag == .Error ?graphics.colors.failed: graphics.colors.warning
 			interface.draw_icon(table, area.x + 4, y + (graphics.CELL_HEIGHT - 12) / 2, 12, diag_icon, diag_col)
 		}
 
 		num_buf: [12]u8
 		num_str := system.format(num_buf[:], u64(line_idx + 1))
-		num_col := is_active_line ? graphics.colors.text_strong : graphics.colors.dim
+		num_col := is_active_line ?graphics.colors.text_strong: graphics.colors.dim
 		interface.draw_text_right(table, code_fold_left - 4, y, num_str, num_col)
 
 		// Lucide collapse/expand chevron on multi-line declaration headers.
 		if line.is_decl_header && line.decl_index >= 0 && int(line.decl_index) < int(module_ast.decl_count) {
 			d_idx := int(line.decl_index)
 			if module_ast.decls[d_idx].kind != .Const {
-				chev_icon := editor.decl_collapsed[d_idx] ? lucide.CHEVRON_RIGHT : lucide.CHEVRON_DOWN
-				chev_col := is_active_line ? graphics.colors.text_strong : graphics.colors.dim
+				chev_icon := editor.decl_collapsed[d_idx] ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN
+				chev_col  := is_active_line ?graphics.colors.text_strong: graphics.colors.dim
 				interface.draw_icon(table, code_fold_left + 2, y + (graphics.CELL_HEIGHT - 13) / 2, 13, chev_icon, chev_col)
 			}
 		}
 
-		for tok_idx in start ..< end {
+		for tok_idx in start..<end {
 			tok := &editor.tokens[tok_idx]
-			tx := code_text_left + int(tok.col_start) * graphics.CELL_WIDTH
-			tw := max(int(tok.col_end - tok.col_start), 1) * graphics.CELL_WIDTH
+			tx  := code_text_left + int(tok.col_start) * graphics.CELL_WIDTH
+			tw  := max(int(tok.col_end - tok.col_start), 1) * graphics.CELL_WIDTH
 			txt := token_text(tok)
 
 			is_cursor := tok_idx == editor.cursor_token
@@ -2011,7 +2032,7 @@ draw_ast_lines :: proc "contextless" (table: ^interface.Draw_Table, area: interf
 
 			// Inline diagnostic underline (O(1) precomputed flag).
 			if tok.diag_severity != .None {
-				ucol := tok.diag_severity == .Error ? graphics.colors.failed : graphics.colors.warning
+				ucol := tok.diag_severity == .Error ?graphics.colors.failed: graphics.colors.warning
 				interface.draw_rectangle(table, tx, y + graphics.CELL_HEIGHT - 2, tw, 2, ucol)
 			}
 		}
@@ -2019,15 +2040,15 @@ draw_ast_lines :: proc "contextless" (table: ^interface.Draw_Table, area: interf
 		// Inline Lucide '+' insertion affordance at end of expanded proc/struct/enum header lines.
 		if line.is_decl_header && line.decl_index >= 0 && int(line.decl_index) < int(module_ast.decl_count) && inline_plus_count < MAX_INLINE_PLUS_BUTTONS {
 			d_idx := int(line.decl_index)
-			dk := module_ast.decls[d_idx].kind
+			dk    := module_ast.decls[d_idx].kind
 			if (dk == .Proc || dk == .Struct || dk == .Enum) && !editor.decl_collapsed[d_idx] {
 				px := code_text_left + int(line.total_cols) * graphics.CELL_WIDTH + 10
 				pw := 18
 				if px + pw < area.x + area.width - 8 {
-					parea := interface.Area{px, y, pw, graphics.CELL_HEIGHT}
+					parea := interface.Area {px, y, pw, graphics.CELL_HEIGHT}
 					interface.draw_bordered_box(table, parea.x, parea.y, parea.width, parea.height, graphics.colors.card_top, graphics.colors.edge)
 					interface.draw_icon(table, parea.x + (pw - 11) / 2, parea.y + (graphics.CELL_HEIGHT - 11) / 2, 11, lucide.PLUS, graphics.colors.process)
-					inline_plus_buttons[inline_plus_count] = Inline_Plus_Button{area = parea, decl_index = d_idx}
+					inline_plus_buttons[inline_plus_count] = Inline_Plus_Button {area = parea, decl_index = d_idx}
 					inline_plus_count += 1
 				}
 			}
@@ -2040,30 +2061,34 @@ draw_source_preview_lines :: proc "contextless" (table: ^interface.Draw_Table, a
 	interface.draw_rectangle(table, area.x, area.y, gutter_w, area.height, graphics.colors.card_bottom)
 	interface.draw_rectangle(table, code_gutter_right, area.y, 1, area.height, graphics.colors.edge)
 
-	room := max(area.x + area.width - code_text_left - CODE_PADDING, 16)
+	room     := max(area.x + area.width - code_text_left - CODE_PADDING, 16)
 	max_cols := min(room / graphics.CELL_WIDTH, SOURCE_LINE_HIGHLIGHT_LIMIT)
 	end_line := min(top_line + visible_lines, source_preview_line_count)
 	classes: [SOURCE_LINE_HIGHLIGHT_LIMIT]graphics.Code_Class
-	for line_idx in top_line ..< end_line {
+
+	for line_idx in top_line..<end_line {
 		y := code_text_top + (line_idx - top_line) * graphics.CELL_HEIGHT
 		num_buf: [12]u8
 		num_str := system.format(num_buf[:], u64(line_idx + 1))
 		interface.draw_text_right(table, code_fold_left - 4, y, num_str, graphics.colors.dim)
 
-		span := source_preview_lines[line_idx]
+		span       := source_preview_lines[line_idx]
 		line_bytes := source_preview_buf[span.start:span.start + span.len]
-		vis_len := min(len(line_bytes), max_cols)
+		vis_len    := min(len(line_bytes), max_cols)
 		if vis_len <= 0 {
 			continue
 		}
 		_ = text_model.syntax_highlight_row(.C, line_bytes[:vis_len], source_preview_carries[line_idx], true, classes[:vis_len])
 		run_start := 0
+
 		for run_start < vis_len {
 			run_class := classes[run_start]
-			run_end := run_start + 1
+			run_end   := run_start + 1
+
 			for run_end < vis_len && classes[run_end] == run_class {
 				run_end += 1
 			}
+
 			interface.draw_text(table, code_text_left + run_start * graphics.CELL_WIDTH, y, string(line_bytes[run_start:run_end]), token_draw_color(run_class))
 			run_start = run_end
 		}
@@ -2074,7 +2099,7 @@ draw_source_preview_lines :: proc "contextless" (table: ^interface.Draw_Table, a
 // focused AST token (clamped to the window viewport).
 draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window: ^display.Window) {
 	picker_visible_count = 0
-	picker_card_area = {}
+	picker_card_area     = {}
 	if !is_picker_open() {
 		return
 	}
@@ -2087,8 +2112,8 @@ draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window
 	}
 
 	vis_rows := max(min(editor.picker_filtered_count, PICKER_MAX_VISIBLE_ROWS), 1)
-	card_w := editor.mode == .Palette ? min(420, max(window.width - 24, PICKER_WIDTH)) : PICKER_WIDTH
-	card_h := PICKER_HEADER_HEIGHT + PICKER_FILTER_HEIGHT + vis_rows * PICKER_ROW_HEIGHT + 10
+	card_w   := editor.mode == .Palette ?min(420, max(window.width - 24, PICKER_WIDTH)): PICKER_WIDTH
+	card_h   := PICKER_HEADER_HEIGHT + PICKER_FILTER_HEIGHT + vis_rows * PICKER_ROW_HEIGHT + 10
 
 	px := clamp(anchor_x, 8, max(8, window.width - card_w - 8))
 	py := anchor_y
@@ -2104,20 +2129,20 @@ draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window
 	interface.draw_rectangle(table, px + 3, py + 3, card_w, card_h, graphics.colors.shadow)
 	interface.draw_bordered_box(table, px, py, card_w, card_h, graphics.colors.card_top, graphics.colors.edge)
 
-	title := "Select type"
-	title_icon := lucide.TYPE
+	title         := "Select type"
+	title_icon    := lucide.TYPE
 	member_picker := editor.mode == .Inline_Text && is_expr_slot(editor.inline_slot)
 	if member_picker {
-		title = "Members"
+		title      = "Members"
 		title_icon = lucide.BOX
 	} else if editor.mode == .Palette {
-		title = "Command & Jump Palette"
+		title      = "Command & Jump Palette"
 		title_icon = lucide.SEARCH
 	} else if editor.mode == .Pick_Add_Decl {
-		title = "Add declaration"
+		title      = "Add declaration"
 		title_icon = lucide.LAYERS_2
 	} else if editor.mode == .Pick_Add_Stmt {
-		title = editor.picker_insert_above ? "Insert statement above" : "Insert statement below"
+		title      = editor.picker_insert_above ?"Insert statement above": "Insert statement below"
 		title_icon = lucide.CORNER_DOWN_RIGHT
 	}
 	cap_h := interface.line_height(interface.FONT_CAPTION)
@@ -2130,14 +2155,14 @@ draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window
 	fh := PICKER_FILTER_HEIGHT - 2
 	interface.draw_bordered_box(table, px + 6, fy, card_w - 12, fh, graphics.colors.recess, graphics.colors.edge)
 	interface.draw_icon(table, px + 11, fy + (fh - 13) / 2, 13, lucide.SEARCH, graphics.colors.dim)
-	ftxt := (editor.mode == .Inline_Text && !member_picker) ? editor_inline_text(&editor) : picker_filter_text(&editor)
-	fshown := len(ftxt) > 0 ? ftxt : "Type to filter..."
-	fcol := len(ftxt) > 0 ? graphics.colors.text_strong : graphics.colors.dim
+	ftxt   := (editor.mode == .Inline_Text && !member_picker) ?editor_inline_text(&editor): picker_filter_text(&editor)
+	fshown := len(ftxt) > 0 ?ftxt: "Type to filter..."
+	fcol   := len(ftxt) > 0 ?graphics.colors.text_strong: graphics.colors.dim
 	interface.draw_text(table, px + 29, fy + (fh - graphics.CELL_HEIGHT) / 2, interface.text_fit(table, {}, fshown, card_w - 40), fcol)
 
 	list_y := fy + fh + 4
 	if editor.picker_filtered_count == 0 {
-		empty_msg := editor.mode == .Palette ? "No matching command or symbol" : "No match (Enter uses typed text)"
+		empty_msg := editor.mode == .Palette ?"No matching command or symbol": "No match (Enter uses typed text)"
 		interface.draw_text(table, px + 10, list_y + 4, empty_msg, graphics.colors.dim)
 		return
 	}
@@ -2147,12 +2172,13 @@ draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window
 		first_row = editor.picker_selected - PICKER_MAX_VISIBLE_ROWS + 1
 	}
 	count := min(editor.picker_filtered_count - first_row, PICKER_MAX_VISIBLE_ROWS)
-	for r in 0 ..< count {
+
+	for r in 0..<count {
 		f_idx := first_row + r
-		item := &editor.picker_items[editor.picker_filtered[f_idx]]
-		ry := list_y + r * PICKER_ROW_HEIGHT
-		rarea := interface.Area{px + 5, ry, card_w - 10, PICKER_ROW_HEIGHT}
-		picker_row_areas[r] = rarea
+		item  := &editor.picker_items[editor.picker_filtered[f_idx]]
+		ry    := list_y + r * PICKER_ROW_HEIGHT
+		rarea := interface.Area {px + 5, ry, card_w - 10, PICKER_ROW_HEIGHT}
+		picker_row_areas[r]   = rarea
 		picker_row_indices[r] = f_idx
 		picker_visible_count += 1
 
@@ -2160,16 +2186,16 @@ draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window
 		if selected {
 			interface.draw_bordered_box(table, rarea.x, rarea.y, rarea.width, rarea.height, graphics.colors.chosen, graphics.shade(graphics.colors.chosen, 130))
 		}
-		ty := ry + (PICKER_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2
-		fg := selected ? graphics.COLOR_WHITE : graphics.colors.text
-		bg_fg := selected ? graphics.COLOR_WHITE : graphics.colors.dim
+		ty    := ry + (PICKER_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2
+		fg    := selected ?graphics.COLOR_WHITE: graphics.colors.text
+		bg_fg := selected ?graphics.COLOR_WHITE: graphics.colors.dim
 		picon, pcol := picker_item_icon(item)
 		if picon != 0 {
-			interface.draw_icon(table, rarea.x + 6, ry + (PICKER_ROW_HEIGHT - 13) / 2, 13, picon, selected ? graphics.COLOR_WHITE : pcol)
+			interface.draw_icon(table, rarea.x + 6, ry + (PICKER_ROW_HEIGHT - 13) / 2, 13, picon, selected ?graphics.COLOR_WHITE: pcol)
 		}
-		btxt := item.badge == .Member ? string(item.detail[:item.detail_len]) : picker_badge_text(item.badge)
-		bw := len(btxt) > 0 ? interface.text_measured_width(table, interface.FONT_CAPTION, btxt) + 12 : 0
-		lbl_x := rarea.x + 24
+		btxt     := item.badge == .Member ?string(item.detail[:item.detail_len]): picker_badge_text(item.badge)
+		bw       := len(btxt) > 0 ?interface.text_measured_width(table, interface.FONT_CAPTION, btxt) + 12: 0
+		lbl_x    := rarea.x + 24
 		lbl_room := max(rarea.x + rarea.width - 8 - bw - lbl_x, 20)
 		interface.draw_text(table, lbl_x, ty, interface.text_fit(table, {}, picker_item_label(item), lbl_room), fg)
 		if len(btxt) > 0 {
@@ -2193,10 +2219,10 @@ draw_hover_tooltip :: proc "contextless" (table: ^interface.Draw_Table, window: 
 	hash_buf: [64]u8
 	hash_line := ""
 	if target_decl, ok := editor_resolve_target_decl(&editor, &module_ast, hover_token); ok {
-		d := &module_ast.decls[target_decl]
+		d       := &module_ast.decls[target_decl]
 		sig_line = decl_format_signature(d, sig_buf[:])
 		hex_buf: [24]u8
-		hex16 := hash_hex_prefix(d.hash, hex_buf[:], 16)
+		hex16    := hash_hex_prefix(d.hash, hex_buf[:], 16)
 		hash_line = system.format(hash_buf[:], "blake3:", hex16)
 	}
 	diag_buf: [128]u8
@@ -2206,9 +2232,10 @@ draw_hover_tooltip :: proc "contextless" (table: ^interface.Draw_Table, window: 
 	}
 
 	// Find display line of hover_token (bounded to visible lines).
-	tok := &editor.tokens[hover_token]
+	tok      := &editor.tokens[hover_token]
 	tok_line := editor.cursor_line
-	for l in top_line ..< min(top_line + visible_lines, editor.line_count) {
+
+	for l in top_line..<min(top_line + visible_lines, editor.line_count) {
 		s := int(editor.lines[l].token_start)
 		e := s + int(editor.lines[l].token_count)
 		if hover_token >= s && hover_token < e {
@@ -2218,15 +2245,15 @@ draw_hover_tooltip :: proc "contextless" (table: ^interface.Draw_Table, window: 
 	}
 
 	lines_cnt := 0
-	max_w := 168
+	max_w     := 168
 	if len(sig_line) > 0 {
 		lines_cnt += 2
-		max_w = max(max_w, interface.text_measured_width(table, {}, sig_line) + 24)
-		max_w = max(max_w, interface.text_measured_width(table, interface.FONT_CAPTION, hash_line) + 40)
+		max_w      = max(max_w, interface.text_measured_width(table, {}, sig_line) + 24)
+		max_w      = max(max_w, interface.text_measured_width(table, interface.FONT_CAPTION, hash_line) + 40)
 	}
 	if has_diag {
 		lines_cnt += 1
-		max_w = max(max_w, interface.text_measured_width(table, {}, diag_line) + 40)
+		max_w      = max(max_w, interface.text_measured_width(table, {}, diag_line) + 40)
 	}
 	card_w := min(max_w, max(window.width - 24, 180))
 	card_h := lines_cnt * (graphics.CELL_HEIGHT + 3) + 12
@@ -2251,8 +2278,8 @@ draw_hover_tooltip :: proc "contextless" (table: ^interface.Draw_Table, window: 
 		cur_y += graphics.CELL_HEIGHT + 3
 	}
 	if has_diag {
-		dcol := tok.diag_severity == .Error ? graphics.colors.failed : graphics.colors.warning
-		dicon := tok.diag_severity == .Error ? lucide.ALERT_CIRCLE : lucide.ALERT_TRIANGLE
+		dcol  := tok.diag_severity == .Error ?graphics.colors.failed: graphics.colors.warning
+		dicon := tok.diag_severity == .Error ?lucide.ALERT_CIRCLE: lucide.ALERT_TRIANGLE
 		interface.draw_icon(table, px + 10, cur_y + (graphics.CELL_HEIGHT - 12) / 2, 12, dicon, dcol)
 		interface.draw_text(table, px + 26, cur_y, interface.text_fit(table, {}, diag_line, card_w - 36), dcol)
 	}
@@ -2263,11 +2290,11 @@ Chrome_Tip :: enum u8 {
 	None        = 0,
 	Problem     = 1,
 	Diagnostics = 2,
-	Ok          = 3,
-	View        = 4,
-	Palette     = 5,
-	Decls       = 6,
-	Save        = 7,
+	Ok      = 3,
+	View    = 4,
+	Palette = 5,
+	Decls   = 6,
+	Save    = 7,
 }
 
 // Hit rectangles of the status bar badges from the last draw, one per segment.
@@ -2291,9 +2318,9 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 			badge_bg = graphics.colors.recess,
 		}
 		kinds[count] = .Problem
-		count += 1
+		count       += 1
 	} else if editor.diagnostic_count > 0 {
-		diag_lbl := editor.diagnostic_count == 1 ? system.format(diag_cnt_buf[:], u64(editor.diagnostic_count), " diag") : system.format(diag_cnt_buf[:], u64(editor.diagnostic_count), " diags")
+		diag_lbl := editor.diagnostic_count == 1 ?system.format(diag_cnt_buf[:], u64(editor.diagnostic_count), " diag"): system.format(diag_cnt_buf[:], u64(editor.diagnostic_count), " diags")
 		segs[count] = {
 			icon     = lucide.ALERT_TRIANGLE,
 			text     = diag_lbl,
@@ -2302,7 +2329,7 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 			badge_bg = graphics.colors.recess,
 		}
 		kinds[count] = .Diagnostics
-		count += 1
+		count       += 1
 	} else {
 		segs[count] = {
 			icon     = lucide.CHECK_CIRCLE_2,
@@ -2312,55 +2339,55 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 			badge_bg = graphics.colors.recess,
 		}
 		kinds[count] = .Ok
-		count += 1
+		count       += 1
 	}
 
 	// Left .Normal: active view mode.
 	if view_mode == .Formula_Source {
 		segs[count] = {icon = lucide.CODE_2, text = "Source preview", color = graphics.colors.text, priority = .Normal}
 	} else {
-		segs[count] = {icon = lucide.EYE, text = editor.whole_module_view ? "Whole view" : "Focus view", color = graphics.colors.text, priority = .Normal}
+		segs[count] = {icon = lucide.EYE, text = editor.whole_module_view ?"Whole view": "Focus view", color = graphics.colors.text, priority = .Normal}
 	}
 	kinds[count] = .View
-	count += 1
+	count       += 1
 
 	// Left .Optional: focused diagnostic message, mode hint, or the palette badge.
 	diag_msg_buf: [128]u8
 	opt_text := "Ctrl+P Palette"
 	opt_icon := lucide.SEARCH
 	opt_kind := Chrome_Tip.Palette
-	opt_col := graphics.colors.dim
+	opt_col  := graphics.colors.dim
 	if problem_shown == .None && view_mode == .Ast_Editor && editor.mode == .Navigate {
 		if dmsg, has_d := editor_diagnostic_at_token(&editor, editor.cursor_token, diag_msg_buf[:]); has_d {
 			opt_text = dmsg
 			opt_icon = 0
 			opt_kind = .None
-			tok := editor_focused_token(&editor)
-			opt_col = (tok != nil && tok.diag_severity == .Error) ? graphics.colors.failed : graphics.colors.warning
+			tok     := editor_focused_token(&editor)
+			opt_col  = (tok != nil && tok.diag_severity == .Error) ?graphics.colors.failed: graphics.colors.warning
 		}
 	} else if editor.mode == .Inline_Text {
 		opt_icon = 0
 		opt_kind = .None
-		opt_text = is_type_slot(editor.inline_slot) ? "Type to filter · Enter Pick · [/^ Wrap · Esc Cancel" : (is_expr_slot(editor.inline_slot) ? "Type . for members · Enter Confirm · Esc Cancel" : "Left/Right/Home/End · Enter Confirm · Esc Cancel")
-		opt_col = graphics.colors.link
+		opt_text = is_type_slot(editor.inline_slot) ?"Type to filter · Enter Pick · [/^ Wrap · Esc Cancel": (is_expr_slot(editor.inline_slot) ?"Type . for members · Enter Confirm · Esc Cancel": "Left/Right/Home/End · Enter Confirm · Esc Cancel")
+		opt_col  = graphics.colors.link
 	} else if editor.mode == .Pick_Add_Decl || editor.mode == .Pick_Add_Stmt {
 		opt_icon = 0
 		opt_kind = .None
 		opt_text = "Type to filter · Up/Down Move · Enter Insert · Esc Cancel"
-		opt_col = graphics.colors.link
+		opt_col  = graphics.colors.link
 	} else if editor.mode == .Palette {
 		opt_icon = 0
 		opt_kind = .None
 		opt_text = "Type to filter · Up/Down Move · Enter Run · Esc Close"
-		opt_col = graphics.colors.link
+		opt_col  = graphics.colors.link
 	}
-	segs[count] = {icon = opt_icon, text = opt_text, color = opt_col, priority = .Optional}
+	segs[count]  = {icon = opt_icon, text = opt_text, color = opt_col, priority = .Optional}
 	kinds[count] = opt_kind
-	count += 1
+	count       += 1
 
 	// Right .Normal: declaration count (placed immediately left of the Essential save badge).
 	decl_buf: [32]u8
-	decl_lbl := module_ast.decl_count == 1 ? system.format(decl_buf[:], u64(module_ast.decl_count), " decl") : system.format(decl_buf[:], u64(module_ast.decl_count), " decls")
+	decl_lbl := module_ast.decl_count == 1 ?system.format(decl_buf[:], u64(module_ast.decl_count), " decl"): system.format(decl_buf[:], u64(module_ast.decl_count), " decls")
 	segs[count] = {
 		icon        = lucide.LAYERS_2,
 		text        = decl_lbl,
@@ -2369,7 +2396,7 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 		priority    = .Normal,
 	}
 	kinds[count] = .Decls
-	count += 1
+	count       += 1
 
 	// Right .Essential: save status badge (anchored at far right).
 	save_icon, save_text, save_col := save_badge()
@@ -2382,14 +2409,15 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 		badge_bg    = graphics.colors.recess,
 	}
 	kinds[count] = .Save
-	count += 1
+	count       += 1
 
 	interface.status_bar_draw(table, area, segs[:count])
 
 	// Keep the badge rectangles for the hover tooltip (computed here, never per pointer move).
 	layout := interface.status_bar_layout_compute(table, area, segs[:count])
 	status_tip_count = 0
-	for i in 0 ..< layout.count {
+
+	for i in 0..<layout.count {
 		item := layout.items[i]
 		if !item.visible || kinds[item.segment_index] == .None {
 			continue
@@ -2476,29 +2504,31 @@ draw_chrome_tooltip :: proc "contextless" (table: ^interface.Draw_Table, window:
 
 	if inside(toolbar_area, px, py) {
 		layout := interface.icon_toolbar_layout_compute(table, toolbar_area, items)
-		for i in 0 ..< layout.visible_count {
+
+		for i in 0..<layout.visible_count {
 			btn := layout.visible[i]
 			if inside(btn.rect, px, py) {
-				item := items[btn.item_index]
-				card = {icon = item.icon, title = item.label, shortcut = item.shortcut, text = toolbar_item_text(item.id)}
+				item  := items[btn.item_index]
+				card   = {icon = item.icon, title = item.label, shortcut = item.shortcut, text = toolbar_item_text(item.id)}
 				anchor = btn.rect
-				found = true
+				found  = true
 				break
 			}
 		}
+
 		if !found && layout.has_overflow && inside(layout.overflow_button, px, py) {
-			card = {icon = lucide.ELLIPSIS, title = "More actions", text = "Show the actions that do not fit in the toolbar."}
+			card   = {icon = lucide.ELLIPSIS, title = "More actions", text = "Show the actions that do not fit in the toolbar."}
 			anchor = layout.overflow_button
-			found = true
+			found  = true
 		}
 	} else {
-		for i in 0 ..< status_tip_count {
+		for i in 0..<status_tip_count {
 			if !inside(status_tip_areas[i], px, py) {
 				continue
 			}
 			anchor = status_tip_areas[i]
-			below = false
-			found = true
+			below  = false
+			found  = true
 			switch status_tip_kinds[i] {
 			case .None:
 				found = false
@@ -2525,29 +2555,31 @@ draw_chrome_tooltip :: proc "contextless" (table: ^interface.Draw_Table, window:
 		return
 	}
 
-	cap_h := interface.line_height(interface.FONT_CAPTION)
-	pad := 8
-	max_w := max(window.width - 16, 120)
+	cap_h   := interface.line_height(interface.FONT_CAPTION)
+	pad     := 8
+	max_w   := max(window.width - 16, 120)
 	title_w := interface.text_measured_width(table, interface.FONT_INTERFACE_BOLD, card.title)
-	pill_w := 0
+	pill_w  := 0
 	if len(card.shortcut) > 0 {
 		pill_w = interface.text_measured_width(table, interface.FONT_CAPTION, card.shortcut) + 10
 	}
-	head_w := 16 + 6 + title_w + (pill_w > 0 ? 8 + pill_w : 0)
+	head_w := 16 + 6 + title_w + (pill_w > 0 ?8 + pill_w: 0)
 
 	// Wrap the description to at most 3 lines so an error message is never cut.
 	lines: [3]string
 	line_count := 0
-	rest := card.text
+	rest       := card.text
 	text_limit := min(max_w - 2 * pad, 360)
+
 	for len(rest) > 0 && line_count < len(lines) {
 		if line_count == len(lines) - 1 || interface.text_measured_width(table, interface.FONT_CAPTION, rest) <= text_limit {
 			lines[line_count] = rest
-			line_count += 1
+			line_count       += 1
 			break
 		}
 		cut := -1
-		for k in 0 ..< len(rest) {
+
+		for k in 0..<len(rest) {
 			if rest[k] == ' ' {
 				if interface.text_measured_width(table, interface.FONT_CAPTION, rest[:k]) > text_limit {
 					break
@@ -2555,48 +2587,53 @@ draw_chrome_tooltip :: proc "contextless" (table: ^interface.Draw_Table, window:
 				cut = k
 			}
 		}
+
 		if cut <= 0 {
 			cut = len(rest)
 			lines[line_count] = rest
-			line_count += 1
+			line_count       += 1
 			break
 		}
 		lines[line_count] = rest[:cut]
-		line_count += 1
+		line_count       += 1
 		rest = rest[cut + 1:]
 	}
+
 	body_w := 0
-	for l in 0 ..< line_count {
+
+	for l in 0..<line_count {
 		body_w = max(body_w, interface.text_measured_width(table, interface.FONT_CAPTION, lines[l]))
 	}
+
 	card_w := min(max(head_w, body_w) + 2 * pad, max_w)
 	head_h := 20
 	card_h := head_h + line_count * (cap_h + 2) + 2 * pad - 2
 
 	cx := clamp(anchor.x, 8, max(8, window.width - card_w - 8))
-	cy := below ? anchor.y + anchor.height + 4 : anchor.y - card_h - 4
-	cy = clamp(cy, 4, max(4, window.height - card_h - 4))
+	cy := below ?anchor.y + anchor.height + 4: anchor.y - card_h - 4
+	cy  = clamp(cy, 4, max(4, window.height - card_h - 4))
 
 	interface.draw_rectangle(table, cx + 3, cy + 3, card_w, card_h, graphics.colors.shadow)
 	interface.draw_bordered_box(table, cx, cy, card_w, card_h, graphics.colors.card_top, graphics.colors.edge)
 	if card.icon != 0 {
 		interface.draw_icon(table, cx + pad, cy + pad + 2, 14, card.icon, graphics.colors.chosen)
 	}
-	tx := cx + pad + (card.icon != 0 ? 20 : 0)
+	tx := cx + pad + (card.icon != 0 ?20: 0)
 	interface.draw_text(table, tx, cy + pad, card.title, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
 	if pill_w > 0 {
 		pill_x := tx + title_w + 8
 		interface.draw_bordered_box(table, pill_x, cy + pad, pill_w, 18, graphics.colors.recess, graphics.colors.edge)
 		interface.draw_text(table, pill_x + 5, cy + pad + (18 - cap_h) / 2, card.shortcut, graphics.colors.dim, interface.FONT_CAPTION)
 	}
-	for l in 0 ..< line_count {
+
+	for l in 0..<line_count {
 		interface.draw_text(table, cx + pad, cy + pad + head_h + l * (cap_h + 2), lines[l], graphics.colors.text, interface.FONT_CAPTION)
 	}
 }
 
 draw :: proc "contextless" (window: ^display.Window) {
-	frame := interface.window_frame_start(&window_memory, window)
-	table := frame.table
+	frame    := interface.window_frame_start(&window_memory, window)
+	table    := frame.table
 	tokens, _ = box_layout.tokens_for(graphics.appearance, .Standard)
 
 	boxes := layout_build(window)
@@ -2610,11 +2647,11 @@ draw :: proc "contextless" (window: ^display.Window) {
 	draw_header(table, area_of(boxes.header))
 
 	// Responsive 3-pass Lucide icon toolbar (icon+label -> icon-only -> "..." overflow).
-	toolbar_area := area_of(boxes.toolbar)
+	toolbar_area       := area_of(boxes.toolbar)
 	toolbar_area_cached = toolbar_area
 	tb_items: [interface.ICON_TOOLBAR_MAX_ITEMS]interface.Icon_Toolbar_Item
 	tb_count := build_toolbar_items(tb_items[:])
-	tb_input: ^interface.Input = (context_menu.open || is_picker_open()) ? nil : frame.input
+	tb_input: ^interface.Input = (context_menu.open || is_picker_open()) ? nil: frame.input
 	if triggered_id := interface.icon_toolbar_draw_and_handle(table, &icon_toolbar_state, toolbar_area, tb_items[:tb_count], tb_input); triggered_id != 0 {
 		run_toolbar_item_id(triggered_id)
 		// Rebuild toolbar items if the action changed mode/history/save state.
@@ -2627,27 +2664,27 @@ draw :: proc "contextless" (window: ^display.Window) {
 		toolbar_overflow_area = {}
 	}
 
-	code_area := area_of(boxes.code_area)
-	code_view_area = code_area
-	line_count_now := view_mode == .Formula_Source ? source_preview_line_count : editor.line_count
-	extra_digits := 0
+	code_area      := area_of(boxes.code_area)
+	code_view_area  = code_area
+	line_count_now := view_mode == .Formula_Source ?source_preview_line_count: editor.line_count
+	extra_digits   := 0
 	if line_count_now >= 1000 {
 		extra_digits = 2
 	} else if line_count_now >= 100 {
 		extra_digits = 1
 	}
-	code_fold_left = code_area.x + LINE_NUM_WIDTH + extra_digits * graphics.CELL_WIDTH
+	code_fold_left    = code_area.x + LINE_NUM_WIDTH + extra_digits * graphics.CELL_WIDTH
 	code_gutter_right = code_fold_left + FOLD_GUTTER_WIDTH
-	code_text_left = code_gutter_right + 8
-	code_text_top = code_area.y + CODE_PADDING
-	lines_now := max((code_area.height - 2 * CODE_PADDING) / graphics.CELL_HEIGHT, 1)
+	code_text_left    = code_gutter_right + 8
+	code_text_top     = code_area.y + CODE_PADDING
+	lines_now        := max((code_area.height - 2 * CODE_PADDING) / graphics.CELL_HEIGHT, 1)
 	if lines_now != visible_lines {
 		visible_lines = lines_now
 		scroll_to_cursor()
 	}
-	total_lines := view_mode == .Formula_Source ? source_preview_line_count : editor.line_count
-	top_line = clamp(top_line, 0, max(total_lines - visible_lines, 0))
-	scrolled := interface.scroll_bar(&frame, area_of(boxes.scroll_bar), interface.identity("code scroll bar"), .Vertical, {total = max(total_lines, 1), visible = visible_lines, first = top_line}, {}, "", code_area)
+	total_lines := view_mode == .Formula_Source ?source_preview_line_count: editor.line_count
+	top_line     = clamp(top_line, 0, max(total_lines - visible_lines, 0))
+	scrolled    := interface.scroll_bar(&frame, area_of(boxes.scroll_bar), interface.identity("code scroll bar"), .Vertical, {total = max(total_lines, 1), visible = visible_lines, first = top_line}, {}, "", code_area)
 	if scrolled.changed {
 		top_line = scrolled.first
 	}
@@ -2674,18 +2711,18 @@ draw :: proc "contextless" (window: ^display.Window) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "code")
 	if !ok {
 		system.stop(.Failed)
 	}
 	active_window = &window
 	_, _ = display.resizable_set(&window, {
-		least_width    = LEAST_WIDTH,
-		least_height   = LEAST_HEIGHT,
-		largest_width  = LARGEST_WIDTH,
-		largest_height = LARGEST_HEIGHT,
-	})
+			least_width    = LEAST_WIDTH,
+			least_height   = LEAST_HEIGHT,
+			largest_width  = LARGEST_WIDTH,
+			largest_height = LARGEST_HEIGHT,
+		})
 
 	// Seed immediately so the first frame presents real Formula AST content with zero stall.
 	module_seed_sample(&module_ast)
@@ -2698,11 +2735,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if interface.background_work_start(&store_work) == .Succeeded {
 		set_store_target_for_module(DEFAULT_MODULE_NAME)
 		store_job_kind = .Init_Load
-		store_outcome = .None
+		store_outcome  = .None
 		_ = interface.background_work_ask(&store_work, store_worker_job, nil)
 	}
 
 	first_frame := true
+
 	for {
 		if interface.background_work_take(&store_work) {
 			handle_store_completion()
@@ -2711,13 +2749,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		draw(&window)
 		if first_frame {
 			first_frame = false
-			system.log_fact(.Info, Window_Ready{definitions = u64(module_ast.decl_count)})
+			system.log_fact(.Info, Window_Ready {definitions = u64(module_ast.decl_count)})
 		}
 
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		work_ready := interface.background_work_wait(&wait, &store_work)
-		system.wait_end(&wait, work_ready ? system.time() : system.WAIT_FOREVER)
+		system.wait_end(&wait, work_ready ?system.time(): system.WAIT_FOREVER)
 
 		for event in display.next_event(&window) {
 			switch event.kind {
@@ -2733,7 +2771,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				if !event.pressed {
 					continue
 				}
-				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
+				press := interface.Key_Press {code = event.code, character = event.character, modifiers = event.modifiers}
 				key_run(press)
 			case .Resized:
 				if display.surface_resize(&window, event.width, event.height) == .Succeeded {

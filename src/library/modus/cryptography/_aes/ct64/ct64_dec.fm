@@ -41,14 +41,14 @@ inv_sub_bytes :: proc "contextless" (q: ^[8]u64) {
 	// already quite faster than CBC encryption because we can
 	// process four blocks in parallel.
 
-	q0 := ~q[0]
-	q1 := ~q[1]
-	q2 := q[2]
-	q3 := q[3]
-	q4 := q[4]
-	q5 := ~q[5]
-	q6 := ~q[6]
-	q7 := q[7]
+	q0  := ~q[0]
+	q1  := ~q[1]
+	q2  := q[2]
+	q3  := q[3]
+	q4  := q[4]
+	q5  := ~q[5]
+	q6  := ~q[6]
+	q7  := q[7]
 	q[7] = q1 ~ q4 ~ q6
 	q[6] = q0 ~ q3 ~ q5
 	q[5] = q7 ~ q2 ~ q4
@@ -60,14 +60,14 @@ inv_sub_bytes :: proc "contextless" (q: ^[8]u64) {
 
 	sub_bytes(q)
 
-	q0 = ~q[0]
-	q1 = ~q[1]
-	q2 = q[2]
-	q3 = q[3]
-	q4 = q[4]
-	q5 = ~q[5]
-	q6 = ~q[6]
-	q7 = q[7]
+	q0   = ~q[0]
+	q1   = ~q[1]
+	q2   = q[2]
+	q3   = q[3]
+	q4   = q[4]
+	q5   = ~q[5]
+	q6   = ~q[6]
+	q7   = q[7]
 	q[7] = q1 ~ q4 ~ q6
 	q[6] = q0 ~ q3 ~ q5
 	q[5] = q7 ~ q2 ~ q4
@@ -81,13 +81,13 @@ inv_sub_bytes :: proc "contextless" (q: ^[8]u64) {
 inv_shift_rows :: proc "contextless" (q: ^[8]u64) {
 	for x, i in q {
 		q[i] =
-			(x & 0x000000000000FFFF) |
-			((x & 0x000000000FFF0000) << 4) |
-			((x & 0x00000000F0000000) >> 12) |
-			((x & 0x000000FF00000000) << 8) |
-			((x & 0x0000FF0000000000) >> 8) |
-			((x & 0x000F000000000000) << 12) |
-			((x & 0xFFF0000000000000) >> 4)
+		(x & 0x000000000000FFFF) |
+		((x & 0x000000000FFF0000) << 4) |
+		((x & 0x00000000F0000000) >> 12) |
+		((x & 0x000000FF00000000) << 8) |
+		((x & 0x0000FF0000000000) >> 8) |
+		((x & 0x000F000000000000) << 12) |
+		((x & 0xFFF0000000000000) >> 4)
 	}
 }
 
@@ -122,12 +122,14 @@ inv_mix_columns :: proc "contextless" (q: ^[8]u64) {
 @(private)
 _decrypt :: proc "contextless" (q: ^[8]u64, skey: []u64, num_rounds: int) {
 	add_round_key(q, skey[num_rounds << 3:])
+
 	for u := num_rounds - 1; u > 0; u -= 1 {
 		inv_shift_rows(q)
 		inv_sub_bytes(q)
 		add_round_key(q, skey[u << 3:])
 		inv_mix_columns(q)
 	}
+
 	inv_shift_rows(q)
 	inv_sub_bytes(q)
 	add_round_key(q, skey)

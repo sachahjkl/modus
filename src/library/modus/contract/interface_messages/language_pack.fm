@@ -51,23 +51,23 @@ PACK_MESSAGE_ID_HASH_CONTEXT :: "MODUS_INTERFACE_MESSAGE_ID_V1"
 
 // Closed set of outcomes from encoding, validating, or querying a interface language pack pack.
 Pack_Status :: enum u32 {
-	Ok                   = 0,
-	Too_Short            = 1,
-	Bad_Magic            = 2,
+	Ok        = 0,
+	Too_Short = 1,
+	Bad_Magic = 2,
 	Unsupported_Version  = 3,
 	Invalid_Language_Tag = 4,
 	Non_Zero_Reserved    = 5,
 	Too_Many_Entries     = 6,
 	Size_Mismatch        = 7,
-	Bad_Digest           = 8,
-	Unsorted_Entries     = 9,
-	Duplicate_Entry      = 10,
-	Truncated_Payload    = 11,
-	Overlapping_Payload  = 12,
-	Corrupted_Payload    = 13,
-	Invalid_Message_Id   = 14,
-	Buffer_Too_Small     = 15,
-	Not_Found            = 16,
+	Bad_Digest        = 8,
+	Unsorted_Entries  = 9,
+	Duplicate_Entry   = 10,
+	Truncated_Payload = 11,
+	Overlapping_Payload = 12,
+	Corrupted_Payload   = 13,
+	Invalid_Message_Id  = 14,
+	Buffer_Too_Small    = 15,
+	Not_Found = 16,
 }
 
 // One input message supplied to pack_encode.
@@ -78,19 +78,19 @@ Pack_Entry_Input :: struct {
 
 // Decoded header fields of a validated interface language pack pack.
 Pack_Header :: struct {
-	version:             u32,
-	entry_count:         u32,
-	payload_offset:      u32,
-	payload_length:      u32,
+	version:        u32,
+	entry_count:    u32,
+	payload_offset: u32,
+	payload_length: u32,
 	language_tag_length: u8,
 	language_tag_bytes:  [LANGUAGE_TAG_CAPACITY]u8,
-	digest:              blake3.Hash,
+	digest: blake3.Hash,
 }
 
 // message_id_valid checks whether a message identifier is a non-empty bounded
 // ASCII identifier.
 message_id_valid :: proc "contextless" (message_id: string) -> bool {
-	raw := transmute([]u8)message_id
+	raw := transmute([]u8) message_id
 	if len(raw) == 0 || len(raw) > PACK_MESSAGE_ID_MAX_BYTES {
 		return false
 	}
@@ -100,7 +100,7 @@ message_id_valid :: proc "contextless" (message_id: string) -> bool {
 // message_id_hash computes the deterministic 64-bit domain-separated BLAKE3
 // hash used as the sorted key in interface language pack index tables.
 message_id_hash :: proc "contextless" (message_id: string) -> u64 {
-	digest := blake3.derive_key(PACK_MESSAGE_ID_HASH_CONTEXT, transmute([]u8)message_id)
+	digest := blake3.derive_key(PACK_MESSAGE_ID_HASH_CONTEXT, transmute([]u8) message_id)
 	return byte_order.read_u64_little_endian(digest[:], 0)
 }
 
@@ -123,6 +123,7 @@ pack_encoded_size :: proc "contextless" (entries: []Pack_Entry_Input) -> (size: 
 		return 0, .Too_Many_Entries
 	}
 	payload_total: u64 = 0
+
 	for entry in entries {
 		if !message_id_valid(entry.message_id) {
 			return 0, .Invalid_Message_Id
@@ -135,6 +136,7 @@ pack_encoded_size :: proc "contextless" (entries: []Pack_Entry_Input) -> (size: 
 			return 0, .Size_Mismatch
 		}
 	}
+
 	total := u64(PACK_HEADER_SIZE) + u64(len(entries)) * u64(PACK_ENTRY_SIZE) + payload_total + u64(PACK_DIGEST_SIZE)
 	return int(total), .Ok
 }
@@ -146,11 +148,12 @@ index_slot_swap :: proc "contextless" (destination: []u8, first_index, second_in
 	if first_index == second_index {
 		return
 	}
-	first_off := PACK_HEADER_SIZE + first_index * PACK_ENTRY_SIZE
+	first_off  := PACK_HEADER_SIZE + first_index * PACK_ENTRY_SIZE
 	second_off := PACK_HEADER_SIZE + second_index * PACK_ENTRY_SIZE
-	for byte_index in 0 ..< PACK_ENTRY_SIZE {
+
+	for byte_index in 0..<PACK_ENTRY_SIZE {
 		saved := destination[first_off + byte_index]
-		destination[first_off + byte_index] = destination[second_off + byte_index]
+		destination[first_off + byte_index]  = destination[second_off + byte_index]
 		destination[second_off + byte_index] = saved
 	}
 }
@@ -169,8 +172,9 @@ index_table_heapsort :: proc "contextless" (destination: []u8, entry_count: int)
 	}
 	sift_down :: proc "contextless" (destination: []u8, start_index, end_index: int) {
 		root := start_index
+
 		for root * 2 + 1 < end_index {
-			child := root * 2 + 1
+			child       := root * 2 + 1
 			swap_target := root
 			if index_slot_hash(destination, swap_target) < index_slot_hash(destination, child) {
 				swap_target = child
@@ -189,6 +193,7 @@ index_table_heapsort :: proc "contextless" (destination: []u8, entry_count: int)
 	for start := entry_count / 2 - 1; start >= 0; start -= 1 {
 		sift_down(destination, start, entry_count)
 	}
+
 	for end := entry_count - 1; end > 0; end -= 1 {
 		index_slot_swap(destination, 0, end)
 		sift_down(destination, 0, end)
@@ -208,15 +213,18 @@ pack_encode :: proc "contextless" (language: string, entries: []Pack_Entry_Input
 
 	// Validate all IDs, duplicates, and MF2 payloads before modifying destination.
 	payload_total: u64 = 0
+
 	for entry, index in entries {
 		if !message_id_valid(entry.message_id) {
 			return 0, .Invalid_Message_Id
 		}
-		for earlier in 0 ..< index {
+
+		for earlier in 0..<index {
 			if entries[earlier].message_id == entry.message_id {
 				return 0, .Duplicate_Entry
 			}
 		}
+
 		_, parse_status, _ := message_parse(entry.message_pattern)
 		if parse_status != .Ok {
 			return 0, .Corrupted_Payload
@@ -227,26 +235,29 @@ pack_encode :: proc "contextless" (language: string, entries: []Pack_Entry_Input
 		}
 	}
 
-	entry_count := len(entries)
+	entry_count    := len(entries)
 	payload_offset := PACK_HEADER_SIZE + entry_count * PACK_ENTRY_SIZE
-	total_size := payload_offset + int(payload_total) + PACK_DIGEST_SIZE
+	total_size     := payload_offset + int(payload_total) + PACK_DIGEST_SIZE
 	if len(destination) < total_size {
 		return 0, .Buffer_Too_Small
 	}
 
 	// Write 64-byte header (zeroed first so padding and reserved stay zero).
-	for byte_index in 0 ..< PACK_HEADER_SIZE {
+	for byte_index in 0..<PACK_HEADER_SIZE {
 		destination[byte_index] = 0
 	}
+
 	format_header.header_write(destination, .Interface_Language_Pack)
 	byte_order.write_u32_little_endian(destination, 12, u32(entry_count))
 	byte_order.write_u32_little_endian(destination, 16, u32(payload_offset))
 	byte_order.write_u32_little_endian(destination, 20, u32(payload_total))
 	destination[24] = u8(len(language))
-	lang_raw := transmute([]u8)language
-	for byte_index in 0 ..< len(lang_raw) {
+	lang_raw       := transmute([]u8) language
+
+	for byte_index in 0..<len(lang_raw) {
 		destination[25 + byte_index] = lang_raw[byte_index]
 	}
+
 	byte_order.write_u32_little_endian(destination, 60, 0)
 
 	// Populate temporary index slots with (id_hash, input_index, pattern_length).
@@ -261,34 +272,40 @@ pack_encode :: proc "contextless" (language: string, entries: []Pack_Entry_Input
 	index_table_heapsort(destination, entry_count)
 
 	// Guard against 64-bit hash collision across distinct IDs.
-	for index in 1 ..< entry_count {
+	for index in 1..<entry_count {
 		if index_slot_hash(destination, index) == index_slot_hash(destination, index - 1) {
-			for byte_index in 0 ..< total_size {
+			for byte_index in 0..<total_size {
 				destination[byte_index] = 0
 			}
+
 			return 0, .Duplicate_Entry
 		}
 	}
 
 	// Copy payloads in sorted index order and write final relative offsets.
 	payload_cursor := 0
-	for index in 0 ..< entry_count {
-		slot_off := PACK_HEADER_SIZE + index * PACK_ENTRY_SIZE
+
+	for index in 0..<entry_count {
+		slot_off       := PACK_HEADER_SIZE + index * PACK_ENTRY_SIZE
 		original_index := int(byte_order.read_u32_little_endian(destination, slot_off + 8))
-		pattern_bytes := transmute([]u8)entries[original_index].message_pattern
+		pattern_bytes  := transmute([]u8) entries[original_index].message_pattern
 		byte_order.write_u32_little_endian(destination, slot_off + 8, u32(payload_cursor))
-		for byte_index in 0 ..< len(pattern_bytes) {
+
+		for byte_index in 0..<len(pattern_bytes) {
 			destination[payload_offset + payload_cursor + byte_index] = pattern_bytes[byte_index]
 		}
+
 		payload_cursor += len(pattern_bytes)
 	}
 
 	// Write trailing 32-byte BLAKE3 integrity digest over header + index + payload.
 	digest_offset := total_size - PACK_DIGEST_SIZE
-	digest := blake3.hash(destination[:digest_offset])
-	for byte_index in 0 ..< PACK_DIGEST_SIZE {
+	digest        := blake3.hash(destination[:digest_offset])
+
+	for byte_index in 0..<PACK_DIGEST_SIZE {
 		destination[digest_offset + byte_index] = digest[byte_index]
 	}
+
 	return total_size, .Ok
 }
 
@@ -306,12 +323,12 @@ pack_read_header :: proc "contextless" (pack_bytes: []u8) -> (header: Pack_Heade
 	case .Other_Version:
 		return {}, .Unsupported_Version
 	}
-	version := reading.found_version
-	entry_count := byte_order.read_u32_little_endian(pack_bytes, 12)
+	version        := reading.found_version
+	entry_count    := byte_order.read_u32_little_endian(pack_bytes, 12)
 	payload_offset := byte_order.read_u32_little_endian(pack_bytes, 16)
 	payload_length := byte_order.read_u32_little_endian(pack_bytes, 20)
-	tag_length := pack_bytes[24]
-	reserved := byte_order.read_u32_little_endian(pack_bytes, 60)
+	tag_length     := pack_bytes[24]
+	reserved       := byte_order.read_u32_little_endian(pack_bytes, 60)
 
 	if reserved != 0 {
 		return {}, .Non_Zero_Reserved
@@ -319,13 +336,15 @@ pack_read_header :: proc "contextless" (pack_bytes: []u8) -> (header: Pack_Heade
 	if tag_length == 0 || int(tag_length) > LANGUAGE_TAG_CAPACITY {
 		return {}, .Invalid_Language_Tag
 	}
-	for byte_index in 0 ..< LANGUAGE_TAG_CAPACITY {
+
+	for byte_index in 0..<LANGUAGE_TAG_CAPACITY {
 		value := pack_bytes[25 + byte_index]
 		if byte_index >= int(tag_length) && value != 0 {
 			return {}, .Invalid_Language_Tag
 		}
 		header.language_tag_bytes[byte_index] = value
 	}
+
 	header.language_tag_length = tag_length
 	if language_tag.canonical_check(string(header.language_tag_bytes[:tag_length])) != .None {
 		return {}, .Invalid_Language_Tag
@@ -346,14 +365,16 @@ pack_read_header :: proc "contextless" (pack_bytes: []u8) -> (header: Pack_Heade
 		return {}, .Size_Mismatch
 	}
 
-	header.version = version
-	header.entry_count = entry_count
+	header.version        = version
+	header.entry_count    = entry_count
 	header.payload_offset = payload_offset
 	header.payload_length = payload_length
-	digest_offset := len(pack_bytes) - PACK_DIGEST_SIZE
-	for byte_index in 0 ..< PACK_DIGEST_SIZE {
+	digest_offset        := len(pack_bytes) - PACK_DIGEST_SIZE
+
+	for byte_index in 0..<PACK_DIGEST_SIZE {
 		header.digest[byte_index] = pack_bytes[digest_offset + byte_index]
 	}
+
 	return header, .Ok
 }
 
@@ -367,7 +388,7 @@ pack_validate :: proc "contextless" (pack_bytes: []u8) -> (header: Pack_Header, 
 		return {}, status
 	}
 
-	digest_offset := len(pack_bytes) - PACK_DIGEST_SIZE
+	digest_offset   := len(pack_bytes) - PACK_DIGEST_SIZE
 	computed_digest := blake3.hash(pack_bytes[:digest_offset])
 	if computed_digest != header.digest {
 		return {}, .Bad_Digest
@@ -375,8 +396,9 @@ pack_validate :: proc "contextless" (pack_bytes: []u8) -> (header: Pack_Header, 
 
 	// Pass 1: verify index table is strictly ascending with no duplicate hashes.
 	previous_hash: u64 = 0
-	for index in u32(0) ..< header.entry_count {
-		slot_off := PACK_HEADER_SIZE + int(index) * PACK_ENTRY_SIZE
+
+	for index in u32(0)..<header.entry_count {
+		slot_off   := PACK_HEADER_SIZE + int(index) * PACK_ENTRY_SIZE
 		entry_hash := byte_order.read_u64_little_endian(pack_bytes, slot_off)
 		if index > 0 {
 			if entry_hash == previous_hash {
@@ -391,8 +413,9 @@ pack_validate :: proc "contextless" (pack_bytes: []u8) -> (header: Pack_Header, 
 
 	// Pass 2: verify contiguous non-overlapping payload bounds and MF2 syntax.
 	expected_cursor: u64 = 0
-	for index in u32(0) ..< header.entry_count {
-		slot_off := PACK_HEADER_SIZE + int(index) * PACK_ENTRY_SIZE
+
+	for index in u32(0)..<header.entry_count {
+		slot_off     := PACK_HEADER_SIZE + int(index) * PACK_ENTRY_SIZE
 		entry_offset := byte_order.read_u32_little_endian(pack_bytes, slot_off + 8)
 		entry_length := byte_order.read_u32_little_endian(pack_bytes, slot_off + 12)
 
@@ -410,7 +433,7 @@ pack_validate :: proc "contextless" (pack_bytes: []u8) -> (header: Pack_Header, 
 		}
 
 		abs_start := int(header.payload_offset) + int(entry_offset)
-		abs_end := abs_start + int(entry_length)
+		abs_end   := abs_start + int(entry_length)
 		_, parse_status, _ := message_parse(string(pack_bytes[abs_start:abs_end]))
 		if parse_status != .Ok {
 			return {}, .Corrupted_Payload
@@ -439,20 +462,21 @@ pack_lookup :: proc "contextless" (pack_bytes: []u8, message_id: string) -> (pat
 	}
 
 	target_hash := message_id_hash(message_id)
-	low := 0
-	high := int(header.entry_count)
+	low         := 0
+	high        := int(header.entry_count)
+
 	for low < high {
-		mid := low + (high - low) / 2
+		mid      := low + (high - low) / 2
 		slot_off := PACK_HEADER_SIZE + mid * PACK_ENTRY_SIZE
 		mid_hash := byte_order.read_u64_little_endian(pack_bytes, slot_off)
 		if mid_hash == target_hash {
-			rel_offset := byte_order.read_u32_little_endian(pack_bytes, slot_off + 8)
+			rel_offset   := byte_order.read_u32_little_endian(pack_bytes, slot_off + 8)
 			entry_length := byte_order.read_u32_little_endian(pack_bytes, slot_off + 12)
 			if u64(rel_offset) + u64(entry_length) > u64(header.payload_length) || entry_length > MESSAGE_PATTERN_MAX_BYTES {
 				return "", .Truncated_Payload
 			}
 			abs_start := int(header.payload_offset) + int(rel_offset)
-			abs_end := abs_start + int(entry_length)
+			abs_end   := abs_start + int(entry_length)
 			return string(pack_bytes[abs_start:abs_end]), .Ok
 		}
 		if mid_hash < target_hash {
@@ -461,6 +485,7 @@ pack_lookup :: proc "contextless" (pack_bytes: []u8, message_id: string) -> (pat
 			high = mid
 		}
 	}
+
 	return "", .Not_Found
 }
 
@@ -480,7 +505,7 @@ pack_format_message :: proc "contextless" (
 	if lookup_status != .Ok {
 		return 0, lookup_status, .Ok
 	}
-	locale_tag := pack_language_tag(&header)
+	locale_tag        := pack_language_tag(&header)
 	count, fmt_status := message_format(pattern, locale_tag, arguments, destination)
 	return count, .Ok, fmt_status
 }

@@ -120,7 +120,7 @@ Field_Range :: struct {
 
 // The fields of the owner `root`.
 @(rodata)
-ROOT_FIELDS := Field_Range .[
+ROOT_FIELDS := Field_Range.[
 	{BUDGET_SHARE_FIELD, BUDGET_SHARE_LEAST, BUDGET_SHARE_MOST},
 	{DEFAULT_GROWTH_FACTOR_FIELD, DEFAULT_GROWTH_FACTOR_LEAST, DEFAULT_GROWTH_FACTOR_MOST},
 	{SYSTEM_HEADROOM_PARTS_FIELD, SYSTEM_HEADROOM_PARTS_LEAST, SYSTEM_HEADROOM_PARTS_MOST},
@@ -137,7 +137,7 @@ ROOT_FIELDS := Field_Range .[
 // The plan-only fields that each module or role owner (other than `root`)
 // accepts.
 @(rodata)
-OWNER_FIELDS := Field_Range .[
+OWNER_FIELDS := Field_Range.[
 	{STORE_BLOCKS_FIELD, STORE_BLOCKS_LEAST, STORE_BLOCKS_MOST},
 	{BUDGET_PAGES_FIELD, BUDGET_PAGES_LEAST, BUDGET_PAGES_MOST},
 	{BUDGET_SHARE_PARTS_FIELD, BUDGET_SHARE_PARTS_LEAST, BUDGET_SHARE_PARTS_MOST},
@@ -149,7 +149,7 @@ OWNER_FIELDS := Field_Range .[
 ]
 
 // The field of the quota of a store, which each owner of a store has.
-STORE_BLOCKS_RANGE :: Field_Range{STORE_BLOCKS_FIELD, STORE_BLOCKS_LEAST, STORE_BLOCKS_MOST}
+STORE_BLOCKS_RANGE :: Field_Range {STORE_BLOCKS_FIELD, STORE_BLOCKS_LEAST, STORE_BLOCKS_MOST}
 
 // field_range_of gives the range of a field that the core reads: a field of
 // the owner `root`, or one of OWNER_FIELDS of any other owner. found is
@@ -161,13 +161,16 @@ field_range_of :: proc "contextless" (owner, field: string) -> (range: Field_Ran
 				return item, true
 			}
 		}
+
 		return {}, false
 	}
+
 	for item in OWNER_FIELDS {
 		if item.name == field {
 			return item, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -178,6 +181,7 @@ root_text_field_is :: proc "contextless" (field: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -188,13 +192,15 @@ hex_key_parse :: proc "contextless" (text: string) -> (key: [32]u8, ok: bool) {
 		return {}, false
 	}
 	non_zero := u8(0)
-	for index in 0 ..< 32 {
-		hi := hex_nibble(text[index * 2]) or_return
-		lo := hex_nibble(text[index * 2 + 1]) or_return
-		value := (hi << 4) | lo
+
+	for index in 0..<32 {
+		hi        := hex_nibble(text[index * 2]) or_return
+		lo        := hex_nibble(text[index * 2 + 1]) or_return
+		value     := (hi << 4) | lo
 		key[index] = value
-		non_zero |= value
+		non_zero  |= value
 	}
+
 	if non_zero == 0 {
 		return {}, false
 	}
@@ -211,9 +217,9 @@ hex_key_valid :: proc "contextless" (text: string) -> bool {
 @(private = "file")
 hex_nibble :: proc "contextless" (ch: u8) -> (nibble: u8, ok: bool) {
 	switch ch {
-	case '0' ..= '9':
+	case '0'..='9':
 		return ch - '0', true
-	case 'a' ..= 'f':
+	case 'a'..='f':
 		return ch - 'a' + 10, true
 	}
 	return 0, false
@@ -222,30 +228,30 @@ hex_nibble :: proc "contextless" (ch: u8) -> (nibble: u8, ok: bool) {
 // The values in force of the owner `root`, each with the layer that gives
 // it. A zero disk_processes_* field means the contract default holds.
 Root_Plan :: struct {
-	budget_share:                     u64,
-	default_growth_factor:            u64,
-	system_headroom_parts:            u64,
-	disk_processes_pages:             u64,
-	disk_processes_processes:         u64,
-	disk_processes_threads:           u64,
-	disk_processes_processor:         u64,
-	memory_screen_start_width:        u32,
-	memory_screen_start_height:       u32,
-	memory_screen_most_width:         u32,
-	memory_screen_most_height:        u32,
-	script_fonts_cache_key:           [32]u8,
-	script_fonts_manifest_hash:       [32]u8,
-	budget_share_layer:               chosen_values.Layer,
-	growth_factor_layer:              chosen_values.Layer,
-	system_headroom_layer:            chosen_values.Layer,
-	memory_screen_layer:              chosen_values.Layer, // The layer of the four sizes: they hold together.
+	budget_share: u64,
+	default_growth_factor:      u64,
+	system_headroom_parts:      u64,
+	disk_processes_pages:       u64,
+	disk_processes_processes:   u64,
+	disk_processes_threads:     u64,
+	disk_processes_processor:   u64,
+	memory_screen_start_width:  u32,
+	memory_screen_start_height: u32,
+	memory_screen_most_width:   u32,
+	memory_screen_most_height:  u32,
+	script_fonts_cache_key:     [32]u8,
+	script_fonts_manifest_hash: [32]u8,
+	budget_share_layer:         chosen_values.Layer,
+	growth_factor_layer:        chosen_values.Layer,
+	system_headroom_layer:      chosen_values.Layer,
+	memory_screen_layer:        chosen_values.Layer, // The layer of the four sizes: they hold together.
 	script_fonts_cache_key_layer:     chosen_values.Layer,
 	script_fonts_manifest_hash_layer: chosen_values.Layer,
 }
 
 // The defaults of the contract: what holds when the plan gives nothing.
 ROOT_PLAN_DEFAULTS :: Root_Plan {
-	budget_share               = BUDGET_SHARE_DEFAULT,
+	budget_share = BUDGET_SHARE_DEFAULT,
 	default_growth_factor      = DEFAULT_GROWTH_FACTOR_DEFAULT,
 	system_headroom_parts      = SYSTEM_HEADROOM_PARTS_DEFAULT,
 	memory_screen_start_width  = memory_screen.DEFAULT_WIDTH,
@@ -265,16 +271,16 @@ Budget_Size_Kind :: enum u8 {
 // values. Each optional field has an explicit presence flag so 0 (for example
 // budget_log_records = 0) stays distinct from absent.
 Module_Budget_Policy :: struct {
-	size_kind:        Budget_Size_Kind,
-	pages:            u64,
-	share_parts:      u64,
-	ceiling_pages:    u64,
-	has_ceiling:      bool,
-	strict:           bool,
-	has_strict:       bool,
-	processor:        u64,
-	has_processor:    bool,
-	log_records:      u64,
+	size_kind:     Budget_Size_Kind,
+	pages:         u64,
+	share_parts:   u64,
+	ceiling_pages: u64,
+	has_ceiling:   bool,
+	strict:        bool,
+	has_strict:    bool,
+	processor:     u64,
+	has_processor: bool,
+	log_records:   u64,
 	has_log_records:  bool,
 	screen_pages:     u64,
 	has_screen_pages: bool,
@@ -388,12 +394,14 @@ root_plan_of :: proc "contextless" (values: plan_values.Owner_Values) -> (plan: 
 		{MEMORY_SCREEN_MOST_WIDTH_FIELD, width_valid, &plan.memory_screen_most_width},
 		{MEMORY_SCREEN_MOST_HEIGHT_FIELD, height_valid, &plan.memory_screen_most_height},
 	}
+
 	for size in sizes {
 		if word, layer, found := plan_values.value_in_force(size.field, empty, values, size.border); found {
 			size.place^ = u32(word)
 			plan.memory_screen_layer = max(plan.memory_screen_layer, layer)
 		}
 	}
+
 	if text, layer, found := plan_values.text_in_force(SCRIPT_FONTS_CACHE_KEY_FIELD, empty, values, hex_key_valid); found {
 		if key, ok := hex_key_parse(text); ok {
 			plan.script_fonts_cache_key, plan.script_fonts_cache_key_layer = key, layer
@@ -407,7 +415,7 @@ root_plan_of :: proc "contextless" (values: plan_values.Owner_Values) -> (plan: 
 	if plan.memory_screen_start_width > plan.memory_screen_most_width || plan.memory_screen_start_height > plan.memory_screen_most_height {
 		defaults := ROOT_PLAN_DEFAULTS
 		plan.memory_screen_start_width, plan.memory_screen_start_height = defaults.memory_screen_start_width, defaults.memory_screen_start_height
-		plan.memory_screen_most_width, plan.memory_screen_most_height = defaults.memory_screen_most_width, defaults.memory_screen_most_height
+		plan.memory_screen_most_width, plan.memory_screen_most_height   = defaults.memory_screen_most_width, defaults.memory_screen_most_height
 		plan.memory_screen_layer = .Contract_Default
 		return plan, true
 	}
@@ -425,9 +433,9 @@ module_budget_policy_of :: proc "contextless" (values: plan_values.Owner_Values)
 		size_conflict = true
 	} else if has_pages {
 		policy.size_kind = .Pages
-		policy.pages = pages_word
+		policy.pages     = pages_word
 	} else if has_share {
-		policy.size_kind = .Share_Parts
+		policy.size_kind   = .Share_Parts
 		policy.share_parts = share_word
 	}
 	if word, _, found := plan_values.value_in_force(BUDGET_CEILING_PAGES_FIELD, empty, values, pages_valid); found {
@@ -455,28 +463,28 @@ module_budget_policy_of :: proc "contextless" (values: plan_values.Owner_Values)
 module_budget_policy_merge :: proc "contextless" (override, base: Module_Budget_Policy) -> (merged: Module_Budget_Policy) {
 	merged = base
 	if override.size_kind != .Default {
-		merged.size_kind = override.size_kind
-		merged.pages = override.pages
+		merged.size_kind   = override.size_kind
+		merged.pages       = override.pages
 		merged.share_parts = override.share_parts
 	}
 	if override.has_ceiling {
 		merged.ceiling_pages = override.ceiling_pages
-		merged.has_ceiling = true
+		merged.has_ceiling   = true
 	}
 	if override.has_strict {
-		merged.strict = override.strict
+		merged.strict     = override.strict
 		merged.has_strict = true
 	}
 	if override.has_processor {
-		merged.processor = override.processor
+		merged.processor     = override.processor
 		merged.has_processor = true
 	}
 	if override.has_log_records {
-		merged.log_records = override.log_records
+		merged.log_records     = override.log_records
 		merged.has_log_records = true
 	}
 	if override.has_screen_pages {
-		merged.screen_pages = override.screen_pages
+		merged.screen_pages     = override.screen_pages
 		merged.has_screen_pages = true
 	}
 	return merged
@@ -499,7 +507,7 @@ planned_pages_of :: proc "contextless" (policy: Module_Budget_Policy, machine_pa
 		return pages, true
 	case .Share_Parts:
 		scaled := (u128(machine_pages) * u128(policy.share_parts)) / u128(BUDGET_SHARE_PARTS_WHOLE)
-		pages = u64(min(scaled, u128(max(u64))))
+		pages   = u64(min(scaled, u128(max(u64))))
 		if policy.has_ceiling && policy.ceiling_pages < pages {
 			pages = policy.ceiling_pages
 		}

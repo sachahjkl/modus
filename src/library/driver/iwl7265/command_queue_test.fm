@@ -10,34 +10,34 @@ _rt :: #import "base:runtime"
 
 @(private = "file")
 Command_Registers :: struct {
-	registers: [0x2000/4]u32,
-	peripheral: [0x4000/4]u32,
-	writes: int,
-	words: int,
+	registers:     [0x2000 / 4]u32,
+	peripheral:    [0x4000 / 4]u32,
+	writes:        int,
+	words:         int,
 	queue_context: u32,
-	now: u64,
+	now:       u64,
 	doorbells: int,
 }
 
 @(private = "file")
 command_test_read :: proc "contextless" (user: rawptr, offset: u64) -> u32 {
 	m := (^Command_Registers)(user)
-	if offset == 0x450 do return m.peripheral[(m.registers[0x448/4] & 0xfffff)/4]
-	return m.registers[offset/4]
+	if offset == 0x450 do return m.peripheral[(m.registers[0x448 / 4] & 0xfffff) / 4]
+	return m.registers[offset / 4]
 }
 
 @(private = "file")
 command_test_write :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
-	m := (^Command_Registers)(user)
+	m        := (^Command_Registers)(user)
 	m.writes += 1
-	m.registers[offset/4] = value
+	m.registers[offset / 4] = value
 	switch offset {
 	case 0x44c:
-		m.peripheral[(m.registers[0x444/4] & 0xfffff)/4] = value
+		m.peripheral[(m.registers[0x444 / 4] & 0xfffff) / 4] = value
 	case 0x418:
 		m.words += 1
-		if m.registers[0x410/4] == 0x800604 do m.queue_context = value
-		m.registers[0x410/4] += 4
+		if m.registers[0x410 / 4] == 0x800604 do m.queue_context = value
+		m.registers[0x410 / 4] += 4
 	case 0x460:
 		m.doorbells += 1
 	}
@@ -56,23 +56,25 @@ command_test_yield :: proc "contextless" (user: rawptr) {
 @(test)
 command_checks_memory_and_scheduler_before_start :: proc(t: ^testing.T) {
 	m: Command_Registers
-	io := driver_harness.Register_IO{user = &m, read_32 = command_test_read, write_32 = command_test_write}
+	io := driver_harness.Register_IO {user = &m, read_32 = command_test_read, write_32 = command_test_write}
 	q: Command_Queue
 	size :: COMMAND_PAGES * 4096
 	storage: [size + 4095]u8
 	address := (uintptr(&storage[0]) + 4095) &~ uintptr(4095)
-	dma := driver_harness.Dma_Memory{address, 0x1000, size}
-	first := (^u32)(address)
-	first^ = 0x12345678
+	dma     := driver_harness.Dma_Memory {address, 0x1000, size}
+	first   := (^u32)(address)
+	first^   = 0x12345678
 	cases := driver_harness.Dma_Memory.[
 		{}, {address + 1, 0x1000, size}, {address, 1, size},
 		{address, 0x1000, size - 4096}, {address, 0x1000, size + 4096},
 		{address, (1 << 36) - size + 4096, size}, {address, max(u64) - 4095, size},
 	]
+
 	for bad in cases {
 		testing.expect(t, !command_prepare(&q, io, bad))
 	}
-	missing := io
+
+	missing        := io
 	missing.read_32 = nil
 	testing.expect(t, !command_prepare(&q, missing, dma))
 	missing = io
@@ -80,22 +82,24 @@ command_checks_memory_and_scheduler_before_start :: proc(t: ^testing.T) {
 	testing.expect(t, !command_prepare(&q, missing, dma))
 	testing.expect(t, !command_start(&q, 0x800000))
 	testing.expect(t, m.writes == 0 && first^ == 0x12345678)
-	m.peripheral[0x2da8/4] = max(u32)
+	m.peripheral[0x2da8 / 4] = max(u32)
 	testing.expect(t, !command_prepare(&q, io, dma))
 	testing.expect(t, first^ == 0x12345678)
-	m.peripheral[0x2da8/4] = 0
+	m.peripheral[0x2da8 / 4] = 0
 	testing.expect(t, command_prepare(&q, io, dma))
 	testing.expect(t, !command_prepare(&q, io, dma))
 	testing.expect(t, first^ == 0)
 	bases := u32.[0, 0x7ffffc, 0x800001, 0x8171e8, max(u32)]
+
 	for base in bases {
-		m.peripheral[0x2c00/4] = base
+		m.peripheral[0x2c00 / 4] = base
 		testing.expect(t, !command_start(&q, base))
 	}
+
 	testing.expect(t, !command_start(&q, 0x800000))
 	_, sent := command_send(&q, .Nvm, nil)
 	testing.expect(t, !sent && m.words == 0 && m.doorbells == 0)
-	m.peripheral[0x2c00/4] = 0x8171e4
+	m.peripheral[0x2c00 / 4] = 0x8171e4
 	testing.expect(t, command_start(&q, 0x8171e4))
 	testing.expect(t, !command_start(&q, 0x8171e4))
 }
@@ -103,39 +107,44 @@ command_checks_memory_and_scheduler_before_start :: proc(t: ^testing.T) {
 @(test)
 command_publishes_high_addresses_and_wraps_queue_zero :: proc(t: ^testing.T) {
 	m: Command_Registers
-	io := driver_harness.Register_IO{user = &m, read_32 = command_test_read, write_32 = command_test_write}
+	io := driver_harness.Register_IO {user = &m, read_32 = command_test_read, write_32 = command_test_write}
 	q: Command_Queue
 	size :: COMMAND_PAGES * 4096
 	storage: [size + 4095]u8
 	address := (uintptr(&storage[0]) + 4095) &~ uintptr(4095)
-	dma := driver_harness.Dma_Memory{address, (1 << 36) - size, size}
-	m.peripheral[0x2c00/4] = 0x800000
-	m.peripheral[0x2e48/4] = 3
+	dma     := driver_harness.Dma_Memory {address, (1 << 36) - size, size}
+	m.peripheral[0x2c00 / 4] = 0x800000
+	m.peripheral[0x2e48 / 4] = 3
 	testing.expect(t, command_prepare(&q, io, dma))
-	testing.expect(t, m.registers[0x197c/4] == 0xffff_ff00)
-	testing.expect(t, m.registers[0x19d0/4] == u32(dma.phys >> 8))
+	testing.expect(t, m.registers[0x197c / 4] == 0xffff_ff00)
+	testing.expect(t, m.registers[0x19d0 / 4] == u32(dma.phys >> 8))
 	testing.expect(t, command_start(&q, 0x800000))
 	testing.expect(t, m.words == 136 && m.queue_context == 0x0040_0040)
-	testing.expect(t, m.peripheral[0x2c08/4] == u32((dma.phys + 0x9000) >> 10))
-	testing.expect(t, m.peripheral[0x2d0c/4] == 0x017f_001f && m.peripheral[0x2e54/4] == 1)
-	testing.expect(t, m.peripheral[0x2e48/4] == 2 && m.peripheral[0x2c10/4] == 0xff)
-	for channel in 0 ..< 8 {
-		testing.expect(t, m.registers[(0x1d00 + channel * 0x20)/4] == 0x8000_0008)
+	testing.expect(t, m.peripheral[0x2c08 / 4] == u32((dma.phys + 0x9000) >> 10))
+	testing.expect(t, m.peripheral[0x2d0c / 4] == 0x017f_001f && m.peripheral[0x2e54 / 4] == 1)
+	testing.expect(t, m.peripheral[0x2e48 / 4] == 2 && m.peripheral[0x2c10 / 4] == 0xff)
+
+	for channel in 0..<8 {
+		testing.expect(t, m.registers[(0x1d00 + channel * 0x20) / 4] == 0x8000_0008)
 	}
+
 	payload: [4089]u8
-	payload[4087] = 0x5a
-	_, oversized := command_send(&q, .Calibration_Data, payload[:])
+	payload[4087]    = 0x5a
+	_, oversized    := command_send(&q, .Calibration_Data, payload[:])
 	_, notification := command_send(&q, .Init_Complete, nil)
-	for size in (int.[0,1,3,5,4088]) {
+
+	for size in (int.[0, 1, 3, 5, 4088]) {
 		_, accepted := command_send(&q, .Enable_Queues, payload[:size])
 		testing.expect(t, !accepted && q.state == .Ready && m.doorbells == 1)
 	}
+
 	testing.expect(t, !oversized && !notification && !command_complete(&q, 0) && m.doorbells == 1)
 	body := ([^]u8)(address + 0x8000)
-	for index in 0 ..< 257 {
+
+	for index in 0..<257 {
 		sequence, ok := command_send(&q, .Calibration_Data, payload[:4088])
 		testing.expect(t, ok && sequence == u16(index & 255))
-		testing.expect(t, m.registers[0x460/4] == u32((index + 1) & 255))
+		testing.expect(t, m.registers[0x460 / 4] == u32((index + 1) & 255))
 		descriptor := ([^]u8)(address + uintptr(index & 255) * 128)
 		testing.expect(t, descriptor[3] == 1 && descriptor[4] == 0 && descriptor[5] == 0x90)
 		testing.expect(t, descriptor[6] == 0xff && descriptor[7] == 0xff)
@@ -148,15 +157,17 @@ command_publishes_high_addresses_and_wraps_queue_zero :: proc(t: ^testing.T) {
 		testing.expect(t, command_complete(&q, sequence) && !command_complete(&q, sequence))
 	}
 
-	clock := Power_Clock{user = &m, now = command_test_now, yield_cpu = command_test_yield}
+	clock := Power_Clock {user = &m, now = command_test_now, yield_cpu = command_test_yield}
 	testing.expect(t, !command_stop(&q, clock))
 	testing.expect(t, !command_prepare(&q, io, dma))
 	_, stopped := command_send(&q, .Nvm, nil)
-	testing.expect(t, !stopped && m.peripheral[0x2c10/4] == 0)
-	for channel in 0 ..< 8 {
-		testing.expect(t, m.registers[(0x1d00 + channel * 0x20)/4] == 0)
+	testing.expect(t, !stopped && m.peripheral[0x2c10 / 4] == 0)
+
+	for channel in 0..<8 {
+		testing.expect(t, m.registers[(0x1d00 + channel * 0x20) / 4] == 0)
 	}
-	m.registers[0x1eb0/4] = 0x00ff_0000
+
+	m.registers[0x1eb0 / 4] = 0x00ff_0000
 	testing.expect(t, command_stop(&q, clock))
 	testing.expect(t, command_prepare(&q, io, dma) && command_start(&q, 0x800000))
 	sequence, ok := command_send(&q, .Nvm, payload[:8])
@@ -166,20 +177,22 @@ command_publishes_high_addresses_and_wraps_queue_zero :: proc(t: ^testing.T) {
 @(test)
 command_timeout_samples_only_the_live_queue :: proc(t: ^testing.T) {
 	registers: Command_Registers
-	queue := Command_Queue{
-		io = {user = &registers, read_32 = command_test_read, write_32 = command_test_write},
+	queue := Command_Queue {
+		io    = {user = &registers, read_32 = command_test_read, write_32 = command_test_write},
 		index = 255,
 	}
+
 	for state in (Command_State.[.Empty, .Prepared, .Stopping]) {
 		queue.state = state
 		testing.expect(t, command_timeout_snapshot(&queue) == .Unavailable)
 	}
+
 	testing.expect(t, registers.writes == 0)
 	queue.state = .Outstanding
 
 	Case :: struct {
 		interrupt, write_index, read_index: u32,
-		expected: wifi_startup.Init_Timeout_Snapshot,
+		expected:       wifi_startup.Init_Timeout_Snapshot,
 		address_writes: int,
 	}
 	cases := Case.[
@@ -194,24 +207,26 @@ command_timeout_samples_only_the_live_queue :: proc(t: ^testing.T) {
 		{0, 0, 255, .Read_Index_Pending, 2},
 		{1 << 31, 0x1234_5600, 0x6543_2100, .Read_Index_Advanced, 2},
 	]
+
 	for item in cases {
-		registers.registers[0x08/4] = item.interrupt
-		registers.peripheral[0x2c18/4] = item.write_index
-		registers.peripheral[0x2c68/4] = item.read_index
+		registers.registers[0x08 / 4]    = item.interrupt
+		registers.peripheral[0x2c18 / 4] = item.write_index
+		registers.peripheral[0x2c68 / 4] = item.read_index
 		registers.writes = 0
 		testing.expect(t, command_timeout_snapshot(&queue) == item.expected)
 		testing.expect(t, registers.writes == item.address_writes)
-		testing.expect(t, registers.registers[0x08/4] == item.interrupt)
+		testing.expect(t, registers.registers[0x08 / 4] == item.interrupt)
 		testing.expect(t, queue.state == .Outstanding && queue.index == 255)
 	}
+
 	testing.expect(t, command_complete(&queue, 255))
 	testing.expect(t, queue.state == .Ready && queue.index == 0)
 	testing.expect(t, command_timeout_snapshot(&queue) == .Read_Index_Advanced)
 
-	queue.state, queue.index = .Outstanding, 0
-	registers.peripheral[0x2c18/4] = 1
+	queue.state, queue.index         = .Outstanding, 0
+	registers.peripheral[0x2c18 / 4] = 1
 	testing.expect(t, command_timeout_snapshot(&queue) == .Read_Index_Pending)
-	registers.peripheral[0x2c68/4] = 1
+	registers.peripheral[0x2c68 / 4] = 1
 	testing.expect(t, command_timeout_snapshot(&queue) == .Read_Index_Advanced)
 }
 

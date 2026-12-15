@@ -21,13 +21,13 @@ Method :: enum u8 {
 
 // The head of a request or of a response of the test of TCP.
 Head :: struct {
-	size:           int, // The bytes of the head, with the empty line at its end.
-	method:         Method, // A request: its method.
-	path:           [64]u8, // A request: its path.
-	path_length:    int, // The bytes of the path.
-	status:         int, // A response: its status code.
+	size:        int, // The bytes of the head, with the empty line at its end.
+	method:      Method, // A request: its method.
+	path:        [64]u8, // A request: its path.
+	path_length: int, // The bytes of the path.
+	status:      int, // A response: its status code.
 	content_length: int, // -1: the head has no Content-Length.
-	close:          bool, // "Connection: close".
+	close: bool, // "Connection: close".
 }
 
 // pattern gives the byte at an offset of the page /large.
@@ -46,9 +46,11 @@ pattern_fill :: proc "contextless" (buffer: []u8, offset: int) {
 // side of the test computes it over a body and compares.
 fnv :: proc "contextless" (hash: u64, bytes: []u8) -> u64 {
 	hash := hash
+
 	for byte in bytes {
 		hash = (hash ~ u64(byte)) * 0x0000_0100_0000_01B3
 	}
+
 	return hash
 }
 
@@ -56,11 +58,13 @@ fnv :: proc "contextless" (hash: u64, bytes: []u8) -> u64 {
 pattern_hash :: proc "contextless" (count: int) -> u64 {
 	hash := u64(FNV_START)
 	chunk: [4096]u8
+
 	for offset := 0; offset < count; offset += len(chunk) {
 		part := min(len(chunk), count - offset)
 		pattern_fill(chunk[:part], offset)
 		hash = fnv(hash, chunk[:part])
 	}
+
 	return hash
 }
 
@@ -75,18 +79,19 @@ head_end :: proc "contextless" (bytes: []u8) -> int {
 // end can be. Else a head that comes one byte at a time costs each byte
 // again on each read.
 head_end_from :: proc "contextless" (bytes: []u8, scanned_length: int) -> int {
-	for index in max(scanned_length, 3) ..< len(bytes) {
+	for index in max(scanned_length, 3)..<len(bytes) {
 		if bytes[index - 3] == '\r' && bytes[index - 2] == '\n' && bytes[index - 1] == '\r' && bytes[index] == '\n' {
 			return index + 1
 		}
 	}
+
 	return 0
 }
 
 // lower gives the lower case of an ASCII letter.
 @(private)
 lower :: proc "contextless" (byte: u8) -> u8 {
-	return byte >= 'A' && byte <= 'Z' ? byte + 32 : byte
+	return byte >= 'A' && byte <= 'Z' ?byte + 32: byte
 }
 
 // same_name says if a line starts with a name of a field, in any case.
@@ -96,11 +101,13 @@ same_name :: proc "contextless" (line: []u8, name: string) -> bool {
 	if len(line) < len(name) {
 		return false
 	}
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		if lower(line[index]) != name[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -108,22 +115,24 @@ same_name :: proc "contextless" (line: []u8, name: string) -> bool {
 @(private)
 number :: proc "contextless" (bytes: []u8) -> (value: int, ok: bool) {
 	digits := 0
+
 	for byte in bytes {
 		switch byte {
 		case ' ', '\t':
 			if digits > 0 {
 				return value, true
 			}
-		case '0' ..= '9':
+		case '0'..='9':
 			if digits == 12 {
 				return 0, false
 			}
-			value = value * 10 + int(byte - '0')
+			value   = value * 10 + int(byte - '0')
 			digits += 1
 		case:
 			return 0, false
 		}
 	}
+
 	return value, digits > 0
 }
 
@@ -136,13 +145,16 @@ head_read :: proc "contextless" (bytes: []u8) -> (head: Head, ok: bool) {
 		return {}, false
 	}
 	head.content_length = -1
-	text := bytes[:head.size]
+	text  := bytes[:head.size]
 	first := true
+
 	for start := 0; start < len(text); {
 		end := start
+
 		for end + 1 < len(text) && !(text[end] == '\r' && text[end + 1] == '\n') {
 			end += 1
 		}
+
 		line := text[start:end]
 		start = end + 2
 		if len(line) == 0 {
@@ -158,12 +170,15 @@ head_read :: proc "contextless" (bytes: []u8) -> (head: Head, ok: bool) {
 			head.content_length = number(line[len("content-length:"):]) or_return
 		case same_name(line, "connection:"):
 			rest := line[len("connection:"):]
+
 			for len(rest) > 0 && rest[0] == ' ' {
 				rest = rest[1:]
 			}
+
 			head.close = same_name(rest, "close")
 		}
 	}
+
 	return head, !first
 }
 
@@ -177,9 +192,11 @@ first_line :: proc "contextless" (head: ^Head, line: []u8) -> bool {
 		return ok
 	}
 	space := 0
+
 	for space < len(line) && line[space] != ' ' {
 		space += 1
 	}
+
 	switch string(line[:space]) {
 	case "GET":
 		head.method = .Get
@@ -189,9 +206,11 @@ first_line :: proc "contextless" (head: ^Head, line: []u8) -> bool {
 		return false
 	}
 	path_end := space + 1
+
 	for path_end < len(line) && line[path_end] != ' ' {
 		path_end += 1
 	}
+
 	if path_end >= len(line) || path_end - space - 1 > len(head.path) || string(line[path_end:]) != " HTTP/1.1" {
 		return false
 	}

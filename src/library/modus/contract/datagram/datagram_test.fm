@@ -13,17 +13,21 @@ _ft :: #import "std:testing"
 @(test)
 ring_words_refuse_a_word_that_names_no_member :: proc(t: ^testing.T) {
 	commands_refused := u32.[u32(Command.None), u32(max(Command)) + 1, max(u32)]
+
 	for word in commands_refused {
 		read, ok := command_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no command, and it is taken")
 		testing.expect_value(t, read, Command.None)
 	}
+
 	controls_refused := u32.[u32(Control.None), u32(max(Control)) + 1, max(u32)]
+
 	for word in controls_refused {
 		read, ok := control_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no control, and it is taken")
 		testing.expect_value(t, read, Control.None)
 	}
+
 	for member in Command {
 		if member == .None {
 			continue
@@ -32,6 +36,7 @@ ring_words_refuse_a_word_that_names_no_member :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, read, member)
 	}
+
 	for member in Control {
 		if member == .None {
 			continue
@@ -48,7 +53,7 @@ ring_words_refuse_a_word_that_names_no_member :: proc(t: ^testing.T) {
 expect_refused :: proc(t: ^testing.T, value: u64, location := #caller_location) {
 	grant, known := grant_unpack(value)
 	testing.expect(t, !known, "a word with a bit outside GRANT_KNOWN_BITS is refused", loc = location)
-	testing.expect_value(t, grant, Grant{}, loc = location)
+	testing.expect_value(t, grant, Grant {}, loc = location)
 	testing.expect(t, !granted(grant), "a refused word names no remote", loc = location)
 }
 
@@ -64,7 +69,8 @@ a_word_with_each_unknown_bit_is_refused :: proc(t: ^testing.T) {
 	// Each bit above the flags, alone and beside a whole valid grant: a
 	// valid part does not save the word.
 	whole := grant_pack({address = 0x0A00_0264, port = 80, inspect = true, tcp = true, listen = true})
-	for bit in uint(51) ..< 64 {
+
+	for bit in uint(51)..<64 {
 		unknown := u64(1) << bit
 		expect_refused(t, unknown)
 		expect_refused(t, whole | unknown)
@@ -92,18 +98,18 @@ the_known_bits_are_the_flags_and_the_remote :: proc(t: ^testing.T) {
 the_zero_word_is_no_grant :: proc(t: ^testing.T) {
 	grant, known := grant_unpack(0)
 	testing.expect(t, known, "0 is the word of no grant, a known word")
-	testing.expect_value(t, grant, Grant{})
+	testing.expect_value(t, grant, Grant {})
 	testing.expect(t, !granted(grant), "the zero grant names no remote")
 }
 
 @(test)
 each_flag_alone :: proc(t: ^testing.T) {
 	inspect, inspect_known := grant_unpack(GRANT_INSPECT)
-	testing.expect(t, inspect_known && inspect == Grant{inspect = true})
+	testing.expect(t, inspect_known && inspect == Grant {inspect = true})
 	tcp, tcp_known := grant_unpack(GRANT_TCP)
-	testing.expect(t, tcp_known && tcp == Grant{tcp = true})
+	testing.expect(t, tcp_known && tcp == Grant {tcp = true})
 	listen, listen_known := grant_unpack(GRANT_LISTEN)
-	testing.expect(t, listen_known && listen == Grant{listen = true})
+	testing.expect(t, listen_known && listen == Grant {listen = true})
 	// A listen grant names a port, so it is a grant even with no address;
 	// the flags Inspect and TCP alone name no remote.
 	testing.expect(t, granted(listen) && !granted(inspect) && !granted(tcp))
@@ -111,12 +117,13 @@ each_flag_alone :: proc(t: ^testing.T) {
 
 @(test)
 the_edges_of_the_address_and_the_port :: proc(t: ^testing.T) {
-	edges := Grant .[
+	edges := Grant.[
 		{address = 1, port = 0},
 		{address = 0, port = 1, listen = true},
 		{address = max(u32), port = max(u16)},
 		{address = max(u32), port = max(u16), inspect = true, tcp = true, listen = true},
 	]
+
 	for edge in edges {
 		value := grant_pack(edge)
 		testing.expect_value(t, value & ~GRANT_KNOWN_BITS, 0)
@@ -124,20 +131,22 @@ the_edges_of_the_address_and_the_port :: proc(t: ^testing.T) {
 		testing.expect(t, known, "a word that grant_pack made is known")
 		testing.expect_value(t, unpacked, edge)
 	}
+
 	// All the known bits set: the largest known word.
 	largest, known := grant_unpack(GRANT_KNOWN_BITS)
 	testing.expect(t, known)
-	testing.expect_value(t, largest, Grant{address = max(u32), port = max(u16), inspect = true, tcp = true, listen = true})
+	testing.expect_value(t, largest, Grant {address = max(u32), port = max(u16), inspect = true, tcp = true, listen = true})
 }
 
 @(test)
 the_grants_of_the_processes_pass_through_the_word :: proc(t: ^testing.T) {
-	grants := Grant .[
+	grants := Grant.[
 		{address = 0x0A00_0202, port = 7}, // A client grant of UDP.
 		{address = 0x0A00_0264, port = 80, tcp = true}, // A client grant of TCP.
 		{port = 80, tcp = true, listen = true}, // A listen grant of TCP.
 		{address = 0x0A00_0202, port = 4433, listen = true, inspect = true}, // A listen grant of UDP for one address, with Inspect.
 	]
+
 	for grant in grants {
 		unpacked, known := grant_unpack(grant_pack(grant))
 		testing.expect(t, known)
@@ -149,37 +158,43 @@ the_grants_of_the_processes_pass_through_the_word :: proc(t: ^testing.T) {
 @(test)
 redirect_names_are_distinct_and_indexed_from_one :: proc(t: ^testing.T) {
 	list: Redirect_Hosts
+
 	for text in (string.[",a", "a,", "a,,b", "*.test", "a:443", "a..b", "A.Test", "a,B,b", "a,b,A"]) {
 		list.length = u16(len(text))
 		copy(list.bytes[:], text)
 		testing.expect(t, !redirects_valid(&list, "a.test"))
 	}
+
 	for length in (u16.[u16(len(list.bytes) + 1), max(u16)]) {
 		list.length = length
 		testing.expect(t, !redirects_valid(&list, "a.test"))
 		_, found := redirect_host(&list, 1)
 		testing.expect(t, !found)
 	}
+
 	list.length = 0
-	_, empty := redirect_host(&list, 1)
+	_, empty   := redirect_host(&list, 1)
 	testing.expect(t, !empty && redirects_valid(&list, "a.test"))
 
 	// Fill the whole text with distinct three-digit names and a final suffix.
-	for n in 0 ..< len(list.bytes) / 4 {
-		list.bytes[n * 4] = '0' + u8(n / 100)
+	for n in 0..<len(list.bytes) / 4 {
+		list.bytes[n * 4]     = '0' + u8(n / 100)
 		list.bytes[n * 4 + 1] = '0' + u8(n / 10 % 10)
 		list.bytes[n * 4 + 2] = '0' + u8(n % 10)
 		list.bytes[n * 4 + 3] = ','
 	}
+
 	list.length = u16(len(list.bytes))
 	list.bytes[len(list.bytes) - 1] = 'x'
+
 	for index in (u64.[0, u64(len(list.bytes) / 4 + 1), max(u64)]) {
 		_, found := redirect_host(&list, index)
 		testing.expect(t, !found)
 	}
+
 	testing.expect(t, redirects_valid(&list, "a.test"))
 	first, first_ok := redirect_host(&list, 1)
-	last, last_ok := redirect_host(&list, u64(len(list.bytes) / 4))
+	last, last_ok   := redirect_host(&list, u64(len(list.bytes) / 4))
 	testing.expect(t, first_ok && first == "000" && last_ok && last == "255x")
 }
 

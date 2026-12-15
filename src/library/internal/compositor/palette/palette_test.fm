@@ -26,13 +26,13 @@ Panel_Memory :: struct {
 
 @(private = "file")
 panel_make_sized :: proc(provider_capacity, total_capacity: int) -> ^Panel {
-	mem := (^Panel_Memory)(_rt.heap_alloc(size_of(Panel_Memory)))
+	mem       := (^Panel_Memory)(_rt.heap_alloc(size_of(Panel_Memory)))
 	bytes, ok := list_memory_bytes(provider_capacity, total_capacity)
 	assert(ok)
 	mem.storage = ([^]u8)(_rt.heap_alloc(int(bytes)))[:int(bytes)]
-	bound := list_bind_memory(&mem.list, mem.storage, provider_capacity, total_capacity)
+	bound      := list_bind_memory(&mem.list, mem.storage, provider_capacity, total_capacity)
 	assert(bound)
-	mem.panel.list = &mem.list
+	mem.panel.list        = &mem.list
 	mem.panel.pressed_row = NO_ROW
 	return &mem.panel
 }
@@ -88,12 +88,14 @@ row_text :: proc(panel: ^Panel, row: int) -> string {
 	case .Entry:
 		entry := &panel.list.entries[item.entry]
 		parts := string.[entry_name(entry), " (", kind_words(entry.kind), ")"]
-		buf := &row_text_ring[row_text_ring_index % len(row_text_ring)]
+		buf   := &row_text_ring[row_text_ring_index % len(row_text_ring)]
 		row_text_ring_index += 1
 		count := 0
+
 		for part in parts {
 			count += copy(buf[count:], part)
 		}
+
 		return string(buf[:count])
 	}
 	return ""
@@ -104,11 +106,13 @@ colors_equal :: proc(a, b: []graphics.Color) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		if a[i] != b[i] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -116,40 +120,43 @@ colors_equal :: proc(a, b: []graphics.Color) -> bool {
 @(test)
 each_key_in_each_state :: proc(t: ^testing.T) {
 	for key in Key {
-		testing.expect_value(t, key_action(.Closed, key), key == .Super ? Action.Open : Action.None)
+		testing.expect_value(t, key_action(.Closed, key), key == .Super ?Action.Open: Action.None)
 	}
-	search := [Key]Action{
-		.Other         = .None,
-		.Super         = .Close,
-		.Escape        = .Close,
-		.Enter         = .Run,
-		.Up            = .Choose_Previous,
-		.Down          = .Choose_Next,
-		.Page_Up       = .Choose_Page_Before,
-		.Page_Down     = .Choose_Page_After,
-		.Left          = .Edit,
-		.Right         = .Edit,
-		.Home          = .Edit,
-		.End           = .Edit,
-		.Backspace     = .Edit,
-		.Delete        = .Edit,
-		.Character     = .Edit,
-		.Tab           = .None,
-		.Shift_Tab     = .None,
+
+	search := [Key]Action {
+		.Other = .None,
+		.Super = .Close,
+		.Escape = .Close,
+		.Enter = .Run,
+		.Up = .Choose_Previous,
+		.Down = .Choose_Next,
+		.Page_Up = .Choose_Page_Before,
+		.Page_Down = .Choose_Page_After,
+		.Left = .Edit,
+		.Right = .Edit,
+		.Home = .Edit,
+		.End = .Edit,
+		.Backspace = .Edit,
+		.Delete = .Edit,
+		.Character = .Edit,
+		.Tab = .None,
+		.Shift_Tab = .None,
 		.Control_Enter = .Open_In_Console,
-		.Shift_Enter   = .Go_To,
-		.Select_Left   = .Edit,
-		.Select_Right  = .Edit,
-		.Select_Home   = .Edit,
-		.Select_End    = .Edit,
-		.Select_All    = .Edit,
-		.Copy          = .Copy,
-		.Cut           = .Cut,
-		.Paste         = .Paste,
+		.Shift_Enter = .Go_To,
+		.Select_Left = .Edit,
+		.Select_Right = .Edit,
+		.Select_Home = .Edit,
+		.Select_End = .Edit,
+		.Select_All = .Edit,
+		.Copy = .Copy,
+		.Cut = .Cut,
+		.Paste = .Paste,
 	}
+
 	for key in Key {
 		testing.expect(t, key_action(.Search, key) == search[key], "Search key_action mismatch")
 	}
+
 	// The question: Enter confirms, the key super closes, each other key
 	// only goes back: it never edits and never destroys.
 	for key in Key {
@@ -180,7 +187,8 @@ the_state_after_each_action :: proc(t: ^testing.T) {
 	// An action that a state does not give changes nothing.
 	testing.expect_value(t, state_after(.Search, .Confirm, .Destroys), State.Search)
 	testing.expect_value(t, state_after(.Closed, .Run, .Runs), State.Closed)
-	for action in ([]Action{.None, .Edit, .Choose_Previous, .Choose_Next, .Choose_Page_Before, .Choose_Page_After}) {
+
+	for action in ([]Action { .None, .Edit, .Choose_Previous, .Choose_Next, .Choose_Page_Before, .Choose_Page_After }) {
 		for state in State {
 			testing.expect_value(t, state_after(state, action, .Runs), state)
 		}
@@ -205,14 +213,16 @@ entries_of_the_two_sources :: proc(t: ^testing.T) {
 	testing.expect_value(t, panel.list.entries[0].mark, Entry_Mark.Has_Focus)
 	testing.expect_value(t, panel.list.entries[0].number, u32(3))
 	testing.expect_value(t, panel.list.entries[1].mark, Entry_Mark.Window)
-	for i in 0 ..< panel.list.entry_count {
+
+	for i in 0..<panel.list.entry_count {
 		entry := &panel.list.entries[i]
 		if entry.kind != .Module {
 			continue
 		}
 		has_window := entry_name(entry) == "console" || entry_name(entry) == "plasma"
-		testing.expect_value(t, entry.mark, has_window ? Entry_Mark.Has_Window : Entry_Mark.No_Window)
+		testing.expect_value(t, entry.mark, has_window ?Entry_Mark.Has_Window: Entry_Mark.No_Window)
 	}
+
 	last := &panel.list.entries[panel.list.entry_count - 1]
 	testing.expect_value(t, entry_name(last), "close plasma")
 	testing.expect_value(t, last.kind, Entry_Kind.Close_Window)
@@ -229,29 +239,30 @@ the_window_in_front_moves_and_resizes_by_keys :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
 	count_of :: proc(panel: ^Panel, kind: Entry_Kind) -> (count: int, number: u32) {
-		for i in 0 ..< panel.list.entry_count {
+		for i in 0..<panel.list.entry_count {
 			entry := &panel.list.entries[i]
 			if entry.kind == kind {
 				count += 1
 				number = entry.number
 			}
 		}
+
 		return
 	}
 	// No window: no act on a window.
 	_ = entries_collect(panel, MODULE_NAMES[:], nil)
 	moves, number := count_of(panel, .Move_Window)
-	resizes, _ := count_of(panel, .Resize_Window)
+	resizes, _    := count_of(panel, .Resize_Window)
 	testing.expect(t, moves == 0 && resizes == 0)
 	// Windows, none with the focus, resizable or not: no act either.
-	_ = entries_collect(panel, MODULE_NAMES[:], {{title = "console", number = 3, resizable = true}, {title = "plasma", number = 7}})
+	_        = entries_collect(panel, MODULE_NAMES[:], {{title = "console", number = 3, resizable = true}, {title = "plasma", number = 7}})
 	moves, _ = count_of(panel, .Move_Window)
 	resizes, _ = count_of(panel, .Resize_Window)
 	testing.expect(t, moves == 0 && resizes == 0)
 	// A fixed window in front moves and does not resize.
 	_ = entries_collect(panel, MODULE_NAMES[:], {{title = "plasma", number = 7, focus = true}, {title = "console", number = 3, resizable = true}})
 	moves, number = count_of(panel, .Move_Window)
-	resizes, _ = count_of(panel, .Resize_Window)
+	resizes, _    = count_of(panel, .Resize_Window)
 	testing.expect(t, moves == 1 && number == 7 && resizes == 0)
 	// A resizable window in front: one move and one resize, of that window.
 	_ = entries_collect(panel, MODULE_NAMES[:], {{title = "console", number = 3, focus = true, resizable = true}, {title = "plasma", number = 7}})
@@ -276,14 +287,15 @@ the_window_in_front_maximizes_or_restores :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
 	maximize_of :: proc(panel: ^Panel) -> (count: int, number: u32, name: string) {
-		for i in 0 ..< panel.list.entry_count {
+		for i in 0..<panel.list.entry_count {
 			entry := &panel.list.entries[i]
 			if entry.kind == .Maximize_Window {
 				count += 1
 				number = entry.number
-				name = entry_name(entry)
+				name   = entry_name(entry)
 			}
 		}
+
 		return
 	}
 	_ = entries_collect(panel, MODULE_NAMES[:], nil)
@@ -319,11 +331,13 @@ a_name_too_long_is_not_listed :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
 	long: [NAME_CAPACITY + 1]u8
-	for i in 0 ..< len(long) {
+
+	for i in 0..<len(long) {
 		long[i] = 'a'
 	}
+
 	names := string.["clock", string(long[:]), "", string(long[:NAME_CAPACITY])]
-	_ = entries_collect(panel, names[:], nil)
+	_      = entries_collect(panel, names[:], nil)
 	testing.expect_value(t, panel.list.entry_count, 2)
 	testing.expect_value(t, entry_name(&panel.list.entries[1]), string(long[:NAME_CAPACITY]))
 	testing.expect_value(t, panel.list.entries[1].number, u32(3))
@@ -383,8 +397,8 @@ one_ranked_list_over_the_kinds :: proc(t: ^testing.T) {
 	testing.expect_value(t, row_text(panel, 2), "close plasma (close a window)")
 	testing.expect_value(t, panel.choice, 0)
 	// The matched characters of each name: the places that the row marks.
-	testing.expect_value(t, panel.list.rows[0].places, line_editor.Match_Places{0, 1, 2})
-	testing.expect_value(t, panel.list.rows[2].places, line_editor.Match_Places{6, 7, 8})
+	testing.expect_value(t, panel.list.rows[0].places, line_editor.Match_Places {0, 1, 2})
+	testing.expect_value(t, panel.list.rows[2].places, line_editor.Match_Places {6, 7, 8})
 	// The match is fuzzy: the characters in their order, not side by side.
 	line_editor.line_clear(&panel.line)
 	type_text(panel, "closepla")
@@ -408,12 +422,14 @@ a_recent_choice_wins_a_tie_only :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
 	panel_of_test(panel)
-	for i in 0 ..< panel.list.entry_count {
+
+	for i in 0..<panel.list.entry_count {
 		entry := &panel.list.entries[i]
 		if entry.kind == .Module && (entry_name(entry) == "paint" || entry_name(entry) == "sample") {
 			recent_note(panel, entry)
 		}
 	}
+
 	panel_of_test(panel)
 	// "p": each name that starts with p has one score; the recent one first,
 	// then the window, then the modules in the order of their table.
@@ -438,7 +454,7 @@ the_frecency_of_the_runs :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
 	names := string.["abxc", "axxbc"]
-	_ = entries_collect(panel, names[:], {{title = "w"}})
+	_      = entries_collect(panel, names[:], {{title = "w"}})
 	type_text(panel, "abc")
 	testing.expect_value(t, row_text(panel, 0), "abxc (module)")
 	testing.expect_value(t, row_text(panel, 1), "axxbc (module)")
@@ -450,7 +466,7 @@ the_frecency_of_the_runs :: proc(t: ^testing.T) {
 	testing.expect_value(t, row_text(panel, 0), "axxbc (module)")
 	testing.expect_value(t, row_text(panel, 1), "abxc (module)")
 	// The places stay the places of the match.
-	testing.expect_value(t, panel.list.rows[0].places, line_editor.Match_Places{0, 3, 4})
+	testing.expect_value(t, panel.list.rows[0].places, line_editor.Match_Places {0, 3, 4})
 }
 
 // With no typed part: the windows, the front one first, then the modules
@@ -469,9 +485,11 @@ the_first_open_shows_groups :: proc(t: ^testing.T) {
 	testing.expect_value(t, row_text(panel, 4), "boot (module)")
 	testing.expect_value(t, panel.choice, 1)
 	testing.expect_value(t, panel.list.matched_count, 2 + len(MODULE_NAMES))
+
 	for row in panel.list.rows[:panel.list.row_count] {
 		testing.expect(t, row.kind != .Entry || panel.list.entries[row.entry].kind != .Close_Window)
 	}
+
 	// After a choice: the group "recent" is first, the newest choice first.
 	recent_note(panel, &panel.list.entries[2 + 5]) // plasma, the module.
 	recent_note(panel, &panel.list.entries[1]) // plasma, the window.
@@ -520,8 +538,9 @@ the_choice_wraps_and_skips_headings :: proc(t: ^testing.T) {
 	testing.expect_value(t, panel.choice, 4)
 	testing.expect(t, choice_move(panel, .Previous))
 	testing.expect_value(t, panel.choice, 2)
+
 	// Each row of a whole turn is an entry, and the view holds it.
-	for _ in 0 ..< panel.list.row_count {
+	for _ in 0..<panel.list.row_count {
 		_ = choice_move(panel, .Next)
 		testing.expect(t, row_is_entry(panel, panel.choice))
 		testing.expect(t, panel.choice >= panel.first_row && panel.choice < panel.first_row + LIST_ROWS)
@@ -581,9 +600,11 @@ the_typed_part :: proc(t: ^testing.T) {
 	drawn, _ = typed_edit(panel, .Character, 7)
 	testing.expect(t, !drawn, "a byte that the font does not draw")
 	line_editor.line_clear(&panel.line)
-	for _ in 0 ..< TYPED_CAPACITY + 8 {
+
+	for _ in 0..<TYPED_CAPACITY + 8 {
 		_, _ = typed_edit(panel, .Character, 'a')
 	}
+
 	testing.expect_value(t, len(typed_text(panel)), TYPED_CAPACITY)
 	// The close empties the typed part and makes the list of the next open.
 	panel.state = .Search
@@ -603,13 +624,17 @@ the_remembered_choices :: proc(t: ^testing.T) {
 	defer panel_free(panel)
 	names: [RECENT_CAPACITY + 4]string
 	letters := "abcdefghijklmnopqrstuvwxyz"
-	for index in 0 ..< len(names) {
-		names[index] = letters[index : index + 1]
+
+	for index in 0..<len(names) {
+		names[index] = letters[index:index + 1]
 	}
+
 	_ = entries_collect(panel, names[:], {{title = "w"}})
-	for index in 0 ..< len(names) {
+
+	for index in 0..<len(names) {
 		recent_note(panel, &panel.list.entries[1 + index])
 	}
+
 	testing.expect_value(t, panel.recent_count, RECENT_CAPACITY)
 	testing.expect_value(t, recent_age(panel, .Module, names[len(names) - 1]), 1)
 	testing.expect_value(t, recent_age(panel, .Module, names[0]), 0)
@@ -653,11 +678,13 @@ the_parts_under_the_pointer :: proc(t: ^testing.T) {
 	testing.expect_value(t, y, 96)
 	narrow_x, _ := panel_place(320)
 	testing.expect_value(t, narrow_x, 0)
+
 	// The middle, to the pixel: no screen moves the panel to a step of 8.
-	for width in ([]int{0, PANEL_WIDTH - 1, PANEL_WIDTH, PANEL_WIDTH + 1}) {
+	for width in ([]int { 0, PANEL_WIDTH - 1, PANEL_WIDTH, PANEL_WIDTH + 1 }) {
 		edge_x, _ := panel_place(width)
 		testing.expect(t, edge_x == 0, "narrow screen did not clamp panel x to 0")
 	}
+
 	odd_x, _ := panel_place(PANEL_WIDTH + 2)
 	testing.expect_value(t, odd_x, 1)
 	middle_x, _ := panel_place(1036)
@@ -707,8 +734,8 @@ Screen :: struct {
 
 @(private = "file")
 screen_make :: proc() -> ^Screen {
-	screen := (^Screen)(_rt.heap_alloc(size_of(Screen)))
-	screen.table = {records = screen.records[:], text = screen.text[:]}
+	screen       := (^Screen)(_rt.heap_alloc(size_of(Screen)))
+	screen.table  = {records = screen.records[:], text = screen.text[:]}
 	screen.pixels = ([^]graphics.Color)(_rt.heap_alloc(SCREEN_WIDTH * SCREEN_HEIGHT * size_of(graphics.Color)))[:SCREEN_WIDTH * SCREEN_HEIGHT]
 	screen.canvas = {pixels = raw_data(screen.pixels), width = SCREEN_WIDTH, height = SCREEN_HEIGHT, stride = SCREEN_WIDTH}
 	return screen
@@ -728,7 +755,7 @@ panel_build :: proc(screen: ^Screen, panel: ^Panel) {
 	state: interface.Interface_State
 	input: interface.Input
 	frame := interface.frame_begin(&screen.table, &state, &input)
-	x, y := panel_place(SCREEN_WIDTH)
+	x, y  := panel_place(SCREEN_WIDTH)
 	panel_draw(&frame, panel, x, y)
 	interface.frame_end(&frame)
 }
@@ -750,7 +777,8 @@ the_input_band_is_flush_with_three_edges :: proc(t: ^testing.T) {
 	defer panel_free(panel)
 	panel_of_test(panel)
 	panel_open(panel)
-	for typed in ([]string{"", "pla"}) {
+
+	for typed in ([]string { "", "pla" }) {
 		line_editor.line_clear(&panel.line)
 		_ = list_build(panel)
 		type_text(panel, typed)
@@ -760,47 +788,52 @@ the_input_band_is_flush_with_three_edges :: proc(t: ^testing.T) {
 		panel_build(screen, panel)
 		testing.expect(t, !screen.table.full, "the draw table holds the panel")
 		interface.execute(&screen.table, screen.canvas)
-		x, y := panel_place(SCREEN_WIDTH)
-		right := x + PANEL_WIDTH - 1
+		x, y     := panel_place(SCREEN_WIDTH)
+		right    := x + PANEL_WIDTH - 1
 		line_top := y + INPUT_BAND_HEIGHT - 2
+
 		// The top edge: each pixel of the first row is the fill of the band.
-		for column in x ..= right {
+		for column in x..=right {
 			if pixel(screen, column, y) != graphics.colors.track {
 				testing.expect(t, false, "top row is not the fill of the band")
 				break
 			}
 		}
+
 		// The left and the right edge of the band: the fill, on each row.
-		for row in y ..< line_top {
+		for row in y..<line_top {
 			if pixel(screen, x, row) != graphics.colors.track || pixel(screen, right, row) != graphics.colors.track {
 				testing.expect(t, false, "edge of the band is not its fill")
 				break
 			}
 		}
+
 		// The line of 2 pixels, from edge to edge.
-		for row in line_top ..< line_top + 2 {
-			for column in x ..= right {
+		for row in line_top..<line_top + 2 {
+			for column in x..=right {
 				if pixel(screen, column, row) != graphics.colors.title {
 					testing.expect(t, false, "line under the band has wrong color")
 					break
 				}
 			}
 		}
+
 		// Under the band: a border at the left, the right and the bottom;
 		// the pixel inside it is the surface of a card, also on the first
 		// row: the rest has no border at its top.
 		body_top := y + INPUT_BAND_HEIGHT
-		bottom := y + PANEL_HEIGHT - 1
+		bottom   := y + PANEL_HEIGHT - 1
 		// With no typed part the first row is a heading, on the surface of
 		// the card; with a typed part it is the chosen row. A list with
 		// more rows than the panel shows has its scroll bar between
 		// the rows and the right border: the row ends before the bar.
-		inside_color := graphics.Color(typed == "" ? graphics.colors.card_top : graphics.colors.chosen)
-		bar_width := panel.list.row_count > LIST_ROWS ? interface.LIST_ROW_SCROLL_WIDTH : 0
-		testing.expect_value(t, bar_width, typed == "" ? interface.LIST_ROW_SCROLL_WIDTH : 0)
+		inside_color := graphics.Color(typed == "" ?graphics.colors.card_top: graphics.colors.chosen)
+		bar_width    := panel.list.row_count > LIST_ROWS ?interface.LIST_ROW_SCROLL_WIDTH: 0
+		testing.expect_value(t, bar_width, typed == "" ?interface.LIST_ROW_SCROLL_WIDTH: 0)
 		testing.expect_value(t, pixel(screen, x + BORDER, body_top), inside_color)
 		testing.expect_value(t, pixel(screen, right - BORDER - bar_width, body_top), inside_color)
-		for row in body_top ..= bottom {
+
+		for row in body_top..=bottom {
 			left_pixel, right_pixel := pixel(screen, x, row), pixel(screen, right, row)
 			border := interface_border_color(row - body_top, PANEL_HEIGHT - INPUT_BAND_HEIGHT)
 			if left_pixel != border || right_pixel != border {
@@ -808,19 +841,23 @@ the_input_band_is_flush_with_three_edges :: proc(t: ^testing.T) {
 				break
 			}
 		}
-		for column in x ..= right {
+
+		for column in x..=right {
 			if pixel(screen, column, bottom) != pixel(screen, x, bottom) {
 				testing.expect(t, false, "bottom border pixel mismatch")
 				break
 			}
 		}
+
 		testing.expect(t, pixel(screen, x + 8, bottom - 1) != pixel(screen, x, bottom), "the row over the bottom border is the surface of the card")
+
 		// Nothing around the panel: the pixels beside each edge keep their color.
-		for column in x - 1 ..= right + 1 {
+		for column in x - 1..=right + 1 {
 			testing.expect_value(t, pixel(screen, column, y - 1), OUTSIDE_COLOR)
 			testing.expect_value(t, pixel(screen, column, bottom + 1), OUTSIDE_COLOR)
 		}
-		for row in y ..= bottom {
+
+		for row in y..=bottom {
 			testing.expect_value(t, pixel(screen, x - 1, row), OUTSIDE_COLOR)
 			testing.expect_value(t, pixel(screen, right + 1, row), OUTSIDE_COLOR)
 		}
@@ -834,7 +871,7 @@ the_input_band_is_flush_with_three_edges :: proc(t: ^testing.T) {
 @(private = "file")
 interface_border_color :: proc(row, height: int) -> graphics.Color {
 	records: [1]interface.Draw_Record
-	table := interface.Draw_Table{records = records[:]}
+	table := interface.Draw_Table {records = records[:]}
 	interface.draw_vertical_gradient(&table, 0, 0, 1, height, graphics.shade(graphics.colors.kernel, 28), graphics.shade(graphics.colors.kernel, 14))
 	pixels := ([^]graphics.Color)(_rt.heap_alloc(height * size_of(graphics.Color)))[:height]
 	defer _rt.heap_free(raw_data(pixels))
@@ -852,14 +889,16 @@ the_caret_follows_the_typed_part :: proc(t: ^testing.T) {
 	panel_of_test(panel)
 	panel_open(panel)
 	x, y := panel_place(SCREEN_WIDTH)
-	for typed, count in ([]string{"", "p", "pl"}) {
+
+	for typed, count in ([]string { "", "p", "pl" }) {
 		line_editor.line_clear(&panel.line)
 		type_text(panel, typed)
 		screen := screen_make()
 		defer screen_free(screen)
 		panel_build(screen, panel)
 		caret_x := x + interface.TEXT_INPUT_LINE_MARGIN + count * graphics.CELL_WIDTH * INPUT_SCALE
-		found := false
+		found   := false
+
 		for record in screen.table.records[:screen.table.record_count] {
 			// In the input band only: under it, a part of the icon of a
 			// window can have the same color and the same width.
@@ -871,6 +910,7 @@ the_caret_follows_the_typed_part :: proc(t: ^testing.T) {
 				testing.expect_value(t, place.bottom - place.top, graphics.CELL_HEIGHT * INPUT_SCALE)
 			}
 		}
+
 		testing.expect(t, found, "the panel has a caret")
 	}
 }
@@ -885,14 +925,14 @@ the_icon_of_each_entry :: proc(t: ^testing.T) {
 	table := table_make(GIVEN[:])
 	defer table_free(table)
 	testing.expect_value(t, collect_with_table(panel, table), palette_table.Problem.None)
-	window_icon := kind_icons.cells_of_desktop_kind(.Window)
-	setting_icon := kind_icons.cells_of_desktop_kind(.Setting)
-	export_icon := kind_icons.cells_of_desktop_kind(.Export)
-	stop_icon := kind_icons.cells_of_desktop_kind(.Stop)
-	module_icon := kind_icons.cells_of_value_kind(.Module)
-	command_icon := kind_icons.cells_of_value_kind(.Command)
-	grant_icon := kind_icons.cells_of_value_kind(.Grant)
-	module_color := graphics.value_kind_color(.Module, graphics.appearance)
+	window_icon   := kind_icons.cells_of_desktop_kind(.Window)
+	setting_icon  := kind_icons.cells_of_desktop_kind(.Setting)
+	export_icon   := kind_icons.cells_of_desktop_kind(.Export)
+	stop_icon     := kind_icons.cells_of_desktop_kind(.Stop)
+	module_icon   := kind_icons.cells_of_value_kind(.Module)
+	command_icon  := kind_icons.cells_of_value_kind(.Command)
+	grant_icon    := kind_icons.cells_of_value_kind(.Grant)
+	module_color  := graphics.value_kind_color(.Module, graphics.appearance)
 	command_color := graphics.value_kind_color(.Command, graphics.appearance)
 	Expected :: struct {
 		kind:  Entry_Kind,
@@ -909,9 +949,11 @@ the_icon_of_each_entry :: proc(t: ^testing.T) {
 		{.Command, "stop", command_icon, icon_color_quiet()}, // It needs arguments: the panel asks nothing yet.
 		{.Command, "shutdown", stop_icon, icon_color_of_stop()}, // It destroys: the icon of the act, not of the kind.
 	]
+
 	for item in expected {
 		found := false
-		for i in 0 ..< panel.list.entry_count {
+
+		for i in 0..<panel.list.entry_count {
 			entry := &panel.list.entries[i]
 			if entry.kind != item.kind || entry_name(entry) != item.name {
 				continue
@@ -920,19 +962,22 @@ the_icon_of_each_entry :: proc(t: ^testing.T) {
 			cells, cells_color := entry_icon(entry, false)
 			testing.expect(t, cells == item.icon && cells_color == item.color, "entry icon or color mismatch")
 		}
+
 		testing.expect(t, found, "expected entry missing from list")
 	}
+
 	// Each entry of the list has an icon, in a color of the icons.
-	for i in 0 ..< panel.list.entry_count {
+	for i in 0..<panel.list.entry_count {
 		entry := &panel.list.entries[i]
 		cells, cells_color := entry_icon(entry, false)
 		testing.expect(t, cells != nil && cells_color != 0, "entry has no icon")
 	}
+
 	// A window that has not the focus, a setting and an export.
-	other_window := Entry{kind = .Window, mark = .Window}
-	setting := Entry{kind = .Setting}
-	export_entry := Entry{kind = .Export}
-	export_with_parameters := Entry{kind = .Export, flags = {.Needs_Arguments}}
+	other_window := Entry {kind = .Window, mark = .Window}
+	setting      := Entry {kind = .Setting}
+	export_entry := Entry {kind = .Export}
+	export_with_parameters := Entry {kind = .Export, flags = {.Needs_Arguments}}
 	icon, color := entry_icon(&other_window, false)
 	testing.expect(t, icon == window_icon && color == icon_color_quiet())
 	icon, color = entry_icon(&setting, true)
@@ -957,11 +1002,12 @@ the_icon_of_each_entry :: proc(t: ^testing.T) {
 // set_cells_of counts the cells of an icon.
 @(private = "file")
 set_cells_of :: proc(icon: ^kind_icons.Cells) -> (count: int) {
-	for cell_y in 0 ..< kind_icons.ICON_SIZE {
-		for cell_x in 0 ..< kind_icons.ICON_SIZE {
-			count += kind_icons.cell_is_set(icon, cell_x, cell_y) ? 1 : 0
+	for cell_y in 0..<kind_icons.ICON_SIZE {
+		for cell_x in 0..<kind_icons.ICON_SIZE {
+			count += kind_icons.cell_is_set(icon, cell_x, cell_y) ?1: 0
 		}
 	}
+
 	return
 }
 
@@ -977,16 +1023,17 @@ each_row_shows_the_icon_of_its_entry :: proc(t: ^testing.T) {
 	panel_open(panel)
 	screen := screen_make()
 	defer screen_free(screen)
-	x, y := panel_place(SCREEN_WIDTH)
+	x, y         := panel_place(SCREEN_WIDTH)
 	rows_checked := 0
 	check :: proc(t: ^testing.T, screen: ^Screen, panel: ^Panel, panel_x, panel_y: int, what: string) -> (entries: int) {
 		_ = what
 		panel_build(screen, panel)
 		testing.expect(t, !screen.table.full, "the draw table holds the panel and its icons")
-		for shown in 0 ..< min(panel.list.row_count - panel.first_row, LIST_ROWS) {
-			row := panel.list.rows[panel.first_row + shown]
+
+		for shown in 0..<min(panel.list.row_count - panel.first_row, LIST_ROWS) {
+			row      := panel.list.rows[panel.first_row + shown]
 			box_left := panel_x + BORDER + interface.LIST_ROW_ICON_X
-			box_top := panel_y + LIST_TOP + shown * ROW_HEIGHT + (ROW_HEIGHT - interface.LIST_ROW_ICON_SIZE) / 2
+			box_top  := panel_y + LIST_TOP + shown * ROW_HEIGHT + (ROW_HEIGHT - interface.LIST_ROW_ICON_SIZE) / 2
 			icon: ^kind_icons.Cells
 			color: graphics.Color
 			if row.kind == .Entry {
@@ -997,6 +1044,7 @@ each_row_shows_the_icon_of_its_entry :: proc(t: ^testing.T) {
 				entries += 1
 			}
 			pixels, others := 0, 0
+
 			for record in screen.table.records[:screen.table.record_count] {
 				place, record_color, is_rectangle := rectangle_of_record(record)
 				if !is_rectangle || place.left < box_left || place.top < box_top || place.right > box_left + interface.LIST_ROW_ICON_SIZE || place.bottom > box_top + interface.LIST_ROW_ICON_SIZE {
@@ -1008,8 +1056,10 @@ each_row_shows_the_icon_of_its_entry :: proc(t: ^testing.T) {
 					others += 1
 				}
 			}
+
 			testing.expect(t, pixels == set_cells_of(icon) && others == 0, "row icon pixels mismatch")
 		}
+
 		return
 	}
 	// The groups: windows and modules, with and without a window.
@@ -1046,8 +1096,10 @@ the_chosen_row_and_the_question :: proc(t: ^testing.T) {
 				return true
 			}
 		}
+
 		return false
 	}
+
 	row_fill :: proc(table: ^interface.Draw_Table, panel_x, panel_y: int) -> (color: graphics.Color, found: bool) {
 		for record in table.records[:table.record_count] {
 			place, fill, is_rectangle := rectangle_of_record(record)
@@ -1055,6 +1107,7 @@ the_chosen_row_and_the_question :: proc(t: ^testing.T) {
 				return fill, true
 			}
 		}
+
 		return 0, false
 	}
 	panel_build(screen, panel)
@@ -1119,11 +1172,12 @@ the_damage_of_a_key_is_never_too_small :: proc(t: ^testing.T) {
 		character: rune,
 	}
 	steps := Step.[{.Down, 0}, {.Character, 'p'}, {.Character, 'l'}, {.Down, 0}, {.Backspace, 0}, {.Page_Down, 0}, {.Character, 'x'}, {.Character, 'y'}, {.Backspace, 0}, {.Backspace, 0}, {.Backspace, 0}, {.Up, 0}]
+
 	for step in steps {
 		#partial switch key_action(panel.state, step.key) {
 		case .Edit:
 			_, _ = typed_edit(panel, step.key, step.character)
-			_ = list_build(panel)
+			_    = list_build(panel)
 		case .Choose_Next:
 			_ = choice_move(panel, .Next)
 		case .Choose_Previous:
@@ -1136,7 +1190,7 @@ the_damage_of_a_key_is_never_too_small :: proc(t: ^testing.T) {
 		interface.damage_by_difference(&before.table, &now.table, &damage)
 		// The frame before, then the new records in the damage only.
 		interface.execute_in_rectangles(&now.table, before.canvas, damage.rectangles[:damage.count])
-		whole_canvas := graphics.Canvas{pixels = raw_data(whole), width = SCREEN_WIDTH, height = SCREEN_HEIGHT, stride = SCREEN_WIDTH}
+		whole_canvas := graphics.Canvas {pixels = raw_data(whole), width = SCREEN_WIDTH, height = SCREEN_HEIGHT, stride = SCREEN_WIDTH}
 		graphics.clear(whole_canvas, OUTSIDE_COLOR)
 		interface.execute(&now.table, whole_canvas)
 		testing.expect(t, colors_equal(before.pixels, whole), "panel in its damage differs from whole panel")
@@ -1172,25 +1226,28 @@ GIVEN := Given.[
 table_make :: proc(given: []Given) -> []u8 {
 	bytes, ok := palette_table.table_bytes_for(u64(len(given)))
 	assert(ok)
-	mem := ([^]u8)(_rt.heap_alloc(int(bytes)))[:int(bytes)]
+	mem    := ([^]u8)(_rt.heap_alloc(int(bytes)))[:int(bytes)]
 	header := (^palette_table.Header)(raw_data(mem))
 	header^ = {state = u32(palette_table.Table_State.Written), change_count = 6, entry_count = u32(len(given)), byte_length = bytes}
+
 	for item, index in given {
-		entry := (^palette_table.Entry)(&mem[palette_table.ENTRIES_OFFSET + index * size_of(palette_table.Entry)])
+		entry     := (^palette_table.Entry)(&mem[palette_table.ENTRIES_OFFSET + index * size_of(palette_table.Entry)])
 		entry.kind = u8(palette_table.Entry_Kind.Command)
 		if item.destroys {
 			entry.flags = {.Destroys}
 		}
 		entry.parameter_count = item.parameters
-		entry.result = u8(item.result)
+		entry.result      = u8(item.result)
 		entry.name_length = u8(copy(entry.name[:], item.name))
 		entry.signature_length = u8(copy(entry.signature[:], item.signature))
-		entry.about_length = u8(copy(entry.about[:], item.about))
+		entry.about_length     = u8(copy(entry.about[:], item.about))
+
 		for kind, number in item.kinds {
 			entry.parameters[number] = u8(kind)
 			entry.parameter_name_lengths[number] = u8(copy(entry.parameter_names[number][:], item.names[number]))
-			entry.parameter_units[number] = item.units[number]
+			entry.parameter_units[number]        = item.units[number]
 		}
+
 		if item.setting {
 			entry.kind = u8(palette_table.Entry_Kind.Provider_Setting)
 			if item.in_use {
@@ -1198,6 +1255,7 @@ table_make :: proc(given: []Given) -> []u8 {
 			}
 		}
 	}
+
 	return mem
 }
 
@@ -1228,10 +1286,12 @@ the_entries_of_a_provider :: proc(t: ^testing.T) {
 	testing.expect_value(t, panel.list.provider, Provider_State.Ready)
 	testing.expect_value(t, panel.list.snapshot.generation, u32(6))
 	testing.expect_value(t, panel.list.entry_count, 1 + len(MODULE_NAMES) + 1 + 1 + len(GIVEN))
+
 	// With no typed part the commands do not show.
 	for row in panel.list.rows[:panel.list.row_count] {
 		testing.expect(t, row.kind != .Entry || !entry_of_provider(&panel.list.entries[row.entry]))
 	}
+
 	type_text(panel, "mem")
 	testing.expect_value(t, row_text(panel, 0), "memory (command)")
 	testing.expect_value(t, chosen_of(panel), Chosen.Sends)
@@ -1260,6 +1320,7 @@ the_entries_of_a_provider :: proc(t: ^testing.T) {
 				return true
 			}
 		}
+
 		return false
 	}
 	panel.state = .Search
@@ -1282,7 +1343,7 @@ the_entries_of_a_provider :: proc(t: ^testing.T) {
 a_hostile_table_gives_no_entry :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
-	expected_problems := [25]palette_table.Problem{
+	expected_problems := [25]palette_table.Problem {
 		.Not_Written,
 		.Not_Written,
 		.Not_Written,
@@ -1309,10 +1370,11 @@ a_hostile_table_gives_no_entry :: proc(t: ^testing.T) {
 		.Bad_Setting,
 		.Bad_Length,
 	}
+
 	for expected_problem, number in expected_problems {
 		table := table_make(GIVEN[:])
 		// The second entry: the check reads each entry, not the first only.
-		entry := (^palette_table.Entry)(&table[palette_table.ENTRIES_OFFSET + size_of(palette_table.Entry)])
+		entry  := (^palette_table.Entry)(&table[palette_table.ENTRIES_OFFSET + size_of(palette_table.Entry)])
 		header := (^palette_table.Header)(raw_data(table))
 		switch number {
 		case 0:
@@ -1326,7 +1388,7 @@ a_hostile_table_gives_no_entry :: proc(t: ^testing.T) {
 		case 4:
 			header.entry_count = 4096
 		case 5:
-			header.entry_count = 4096
+			header.entry_count    = 4096
 			header.byte_length, _ = palette_table.table_bytes_for(4096)
 		case 6:
 			header.change_count = 7
@@ -1355,7 +1417,7 @@ a_hostile_table_gives_no_entry :: proc(t: ^testing.T) {
 		case 18:
 			entry.parameters[0] = max(u8)
 		case 19:
-			entry.flags = transmute(palette_table.Entry_Flags)u8(0x80)
+			entry.flags = transmute(palette_table.Entry_Flags) u8(0x80)
 		case 20:
 			entry.signature[0] = 'x'
 		case 21:
@@ -1375,6 +1437,7 @@ a_hostile_table_gives_no_entry :: proc(t: ^testing.T) {
 		testing.expect_value(t, panel.list.entry_count, 1 + len(MODULE_NAMES) + 1 + 1)
 		testing.expect_value(t, panel.list.snapshot.entry_count, 0)
 	}
+
 	// A memory smaller than a table is no table.
 	small: [4096]u8
 	testing.expect_value(t, collect_with_table(panel, small[:]), palette_table.Problem.Too_Small)
@@ -1384,12 +1447,14 @@ a_hostile_table_gives_no_entry :: proc(t: ^testing.T) {
 	panel_open(panel)
 	panel_build(screen, panel)
 	found := false
+
 	for record in screen.table.records[:screen.table.record_count] {
 		shown, _, is_text := interface.text_of_record(&screen.table, record)
 		if is_text && shown == NOTE_REFUSED_PROVIDER {
 			found = true
 		}
 	}
+
 	testing.expect(t, found)
 }
 
@@ -1403,18 +1468,20 @@ twelve_parameter_form_and_range_choice_candidates :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	mem := ([^]u8)(_rt.heap_alloc(int(bytes)))[:int(bytes)]
 	defer _rt.heap_free(raw_data(mem))
-	header := (^palette_table.Header)(raw_data(mem))
-	header^ = {state = u32(palette_table.Table_State.Written), change_count = 2, entry_count = 1, byte_length = bytes}
-	entry := (^palette_table.Entry)(&mem[palette_table.ENTRIES_OFFSET])
+	header    := (^palette_table.Header)(raw_data(mem))
+	header^    = {state = u32(palette_table.Table_State.Written), change_count = 2, entry_count = 1, byte_length = bytes}
+	entry     := (^palette_table.Entry)(&mem[palette_table.ENTRIES_OFFSET])
 	entry.kind = u8(palette_table.Entry_Kind.Export)
 	entry.parameter_count = palette_table.PARAMETER_CAPACITY
-	entry.result = u8(palette_table.Value_Kind.Integer)
+	entry.result      = u8(palette_table.Value_Kind.Integer)
 	entry.name_length = u8(copy(entry.name[:], "sample.weigh"))
 	entry.signature_length = u8(copy(entry.signature[:], "sample.weigh(...) -> Integer"))
-	for i in 0 ..< palette_table.PARAMETER_CAPACITY {
-		entry.parameters[i] = i == 0 ? u8(palette_table.Value_Kind.Text) : u8(palette_table.Value_Kind.Integer)
+
+	for i in 0..<palette_table.PARAMETER_CAPACITY {
+		entry.parameters[i] = i == 0 ?u8(palette_table.Value_Kind.Text): u8(palette_table.Value_Kind.Integer)
 		entry.parameter_name_lengths[i] = u8(copy(entry.parameter_names[i][:], "p"))
 	}
+
 	testing.expect_value(t, collect_with_table(panel, mem), palette_table.Problem.None)
 	type_text(panel, "sample.weigh")
 	picked := chosen_entry(panel)
@@ -1423,17 +1490,21 @@ twelve_parameter_form_and_range_choice_candidates :: proc(t: ^testing.T) {
 	testing.expect_value(t, panel.form.field_count, palette_table.PARAMETER_CAPACITY)
 	// Paste a 120-byte text into field 0 (past 48-byte inline fast path, fits in 1024-byte bound).
 	long_text: [120]u8
-	for i in 0 ..< len(long_text) {
+
+	for i in 0..<len(long_text) {
 		long_text[i] = 'x'
 	}
+
 	drawn, changed, pasted := form_field_paste(panel, string(long_text[:]))
 	testing.expect(t, drawn && changed && pasted)
 	testing.expect_value(t, form_argument_chunks(&panel.form, 0), 3)
 	assembly: palette_table.Argument_Assembly
-	for chunk in 0 ..< 3 {
+
+	for chunk in 0..<3 {
 		vals, _ := form_argument_chunk(&panel.form, 0, chunk)
 		testing.expect(t, palette_table.argument_assembly_take(&assembly, vals))
 	}
+
 	testing.expect_value(t, string(assembly.values[0].text[:assembly.values[0].length]), string(long_text[:]))
 	testing.expect_value(t, assembly.chunked_arguments, u64(1))
 	// Candidate_Kind.Range_Stop (suggestions) and .Choice (closed buttons) both render cleanly.
@@ -1459,9 +1530,10 @@ twelve_parameter_form_and_range_choice_candidates :: proc(t: ^testing.T) {
 running_and_result :: proc(t: ^testing.T) {
 	for key in Key {
 		closes := key == .Super || key == .Escape
-		testing.expect_value(t, key_action(.Running, key), closes ? Action.Close : Action.None)
-		testing.expect_value(t, key_action(.Result, key), closes ? Action.Close : Action.Back)
+		testing.expect_value(t, key_action(.Running, key), closes ?Action.Close: Action.None)
+		testing.expect_value(t, key_action(.Result, key), closes ?Action.Close: Action.Back)
 	}
+
 	testing.expect_value(t, state_after(.Result, .Back, .Nothing), State.Search)
 	testing.expect_value(t, state_after(.Running, .Close, .Sends), State.Closed)
 	panel := panel_make()
@@ -1473,12 +1545,14 @@ running_and_result :: proc(t: ^testing.T) {
 	sent_set(panel, chosen_entry(panel))
 	result_area := table[palette_table.RESULT_OFFSET:][:palette_table.RESULT_CAPACITY]
 	write :: proc(area: []u8, lines: [][2]string) -> u64 {
-		writer := palette_table.Result_Writer{buffer = area, fits = true}
+		writer := palette_table.Result_Writer {buffer = area, fits = true}
+
 		for line in lines {
 			palette_table.result_run(&writer, .Label, line[0])
 			palette_table.result_run(&writer, .Number, line[1])
 			palette_table.result_line_end(&writer)
 		}
+
 		return u64(writer.count)
 	}
 	// A panel that waits for no answer takes none.
@@ -1486,7 +1560,7 @@ running_and_result :: proc(t: ^testing.T) {
 	result_set(panel, u64(palette_table.Outcome.Shown_In_Panel), 3, table, 0)
 	testing.expect_value(t, panel.state, State.Search)
 	// A Record: its lines in the panel.
-	length := write(result_area, [][2]string{{"memory_megabytes  ", "256"}, {"free_megabytes  ", "198"}})
+	length     := write(result_area, [][2]string {{"memory_megabytes  ", "256"}, {"free_megabytes  ", "198"}})
 	panel.state = .Running
 	result_set(panel, u64(palette_table.Outcome.Shown_In_Panel), u64(palette_table.Value_Kind.Record), table, length)
 	testing.expect_value(t, panel.state, State.Result)
@@ -1495,28 +1569,34 @@ running_and_result :: proc(t: ^testing.T) {
 	defer screen_free(screen)
 	panel_build(screen, panel)
 	texts := string.["memory()", "memory_megabytes  ", "256", "free_megabytes  ", "198", KEYS_OF_RESULT]
+
 	for text in texts {
 		found := false
+
 		for record in screen.table.records[:screen.table.record_count] {
 			shown, _, is_text := interface.text_of_record(&screen.table, record)
 			if is_text && shown == text {
 				found = true
 			}
 		}
+
 		testing.expect(t, found, "expected text missing in result panel")
 	}
+
 	// An Integer: its one number at the largest text size.
-	length = write(result_area, [][2]string{{"", "42"}})
+	length      = write(result_area, [][2]string {{"", "42"}})
 	panel.state = .Running
 	result_set(panel, u64(palette_table.Outcome.Shown_In_Panel), u64(palette_table.Value_Kind.Integer), table, length)
 	panel_build(screen, panel)
 	large := false
+
 	for record in screen.table.records[:screen.table.record_count] {
 		shown, size, is_text := interface.text_of_record(&screen.table, record)
 		if is_text && size == interface.font_text_size(interface.FONT_LARGEST) && shown == "42" {
 			large = true
 		}
 	}
+
 	testing.expect(t, large)
 	// The window of the provider has the result: the panel closes.
 	panel.state = .Running
@@ -1532,20 +1612,23 @@ running_and_result :: proc(t: ^testing.T) {
 		bytes:   []u8,
 	}
 	many: [2 * (palette_table.RESULT_LINE_CAPACITY + 1)]u8
-	for index in 0 ..< palette_table.RESULT_LINE_CAPACITY + 1 {
+
+	for index in 0..<palette_table.RESULT_LINE_CAPACITY + 1 {
 		many[2 * index] = u8(palette_table.Run_Part.End_Line)
 	}
+
 	hostile := Hostile.[
 		{1, palette_table.RESULT_CAPACITY + 1, nil},
-		{1, 4, []u8{0, 200, 'a', 'b'}},
-		{1, 3, []u8{0, 1, 7}},
-		{1, 3, []u8{99, 1, 'a'}},
-		{1, 1, []u8{0}},
-		{1, 2, []u8{255, 3}},
+		{1, 4, []u8 {0, 200, 'a', 'b'}},
+		{1, 3, []u8 {0, 1, 7}},
+		{1, 3, []u8 {99, 1, 'a'}},
+		{1, 1, []u8 {0}},
+		{1, 2, []u8 {255, 3}},
 		{1, u64(len(many)), many[:]},
-		{77, 3, []u8{0, 1, 'a'}},
+		{77, 3, []u8 {0, 1, 'a'}},
 		{1, 0, nil},
 	]
+
 	for item in hostile {
 		copy(result_area, item.bytes)
 		panel.state = .Running
@@ -1553,20 +1636,23 @@ running_and_result :: proc(t: ^testing.T) {
 		testing.expect(t, panel.state == .Result && panel.result.outcome == .Refused, "hostile answer was not refused")
 		testing.expect(t, palette_table.result_valid(panel.result.runs[:panel.result.count]))
 	}
+
 	// A valid area with a word that names no outcome or no kind: the
 	// panel refuses the answer, and the kind of the result before goes.
-	valid_length := write(result_area, [][2]string{{"", "42"}})
+	valid_length := write(result_area, [][2]string {{"", "42"}})
 	words := ([2]u64).[
 		{u64(max(palette_table.Outcome)) + 1, u64(palette_table.Value_Kind.Integer)},
 		{max(u64), u64(palette_table.Value_Kind.Integer)},
 		{u64(palette_table.Outcome.Shown_In_Panel), u64(max(palette_table.Value_Kind)) + 1},
 		{u64(palette_table.Outcome.Shown_In_Panel), max(u64)},
 	]
+
 	for word in words {
 		panel.state = .Running
 		result_set(panel, word[0], word[1], table, valid_length)
 		testing.expect(t, panel.state == .Result && panel.result.outcome == .Refused && panel.result.kind == .None, "bad outcome/kind word was not refused")
 	}
+
 	// The provider left while the panel waited.
 	panel.state = .Running
 	result_sentence(panel, "the console stopped")
@@ -1605,10 +1691,12 @@ the_form_of_an_entry :: proc(t: ^testing.T) {
 	testing.expect_value(t, panel.state, State.Arguments)
 	testing.expect_value(t, form.field_count, 2)
 	testing.expect_value(t, chosen_of(panel), Chosen.Form_Sends)
+
 	// A Text field takes each character but a quote.
 	for character in "ab" {
 		_, _ = form_field_edit(panel, .Character, character)
 	}
+
 	drawn, leave := form_field_edit(panel, .Character, '"')
 	testing.expect(t, drawn && !leave)
 	testing.expect_value(t, field_text(form, 0), "ab")
@@ -1642,9 +1730,11 @@ the_form_of_an_entry :: proc(t: ^testing.T) {
 	testing.expect_value(t, state_after(.Arguments, .Submit, chosen_of(panel)), State.Running)
 	// An empty field: the check moves the caret there and says why.
 	_ = form_field_move(panel, 1)
-	for _ in 0 ..< 2 {
+
+	for _ in 0..<2 {
 		_, _ = form_field_edit(panel, .Backspace, 0)
 	}
+
 	_ = form_field_move(panel, 1)
 	ready, moved = form_submit(panel, true)
 	testing.expect(t, !ready && moved)
@@ -1673,10 +1763,12 @@ the_form_of_an_entry :: proc(t: ^testing.T) {
 		ok:    bool,
 	}
 	numbers := Number.[{"0", 0, true}, {"-0", 0, true}, {"9223372036854775807", max(i64), true}, {"9223372036854775808", 0, false}, {"-9223372036854775808", min(i64), true}, {"-9223372036854775809", 0, false}, {"", 0, false}, {"-", 0, false}, {"1a", 0, false}]
+
 	for number in numbers {
 		value, good := integer_of(number.text)
 		testing.expect(t, good == number.ok && (!good || value == number.value), "integer_of mismatch")
 	}
+
 	// The keys of the state.
 	testing.expect_value(t, key_action(.Arguments, .Tab), Action.Field_Next)
 	testing.expect_value(t, key_action(.Arguments, .Shift_Tab), Action.Field_Previous)
@@ -1690,19 +1782,24 @@ the_form_of_an_entry :: proc(t: ^testing.T) {
 	// caret in the current field.
 	screen := screen_make()
 	defer screen_free(screen)
+
 	for character in "net" {
 		_, _ = form_field_edit(panel, .Character, character)
 	}
+
 	panel_build(screen, panel)
 	texts := string.["revoke", "name", "net", "grant"]
+
 	for text in texts {
 		found := false
+
 		for record in screen.table.records[:screen.table.record_count] {
 			shown, size, is_text := interface.text_of_record(&screen.table, record)
 			if is_text && size == INPUT_SIZE && strings.contains(shown, text) {
 				found = true
 			}
 		}
+
 		testing.expect(t, found, "form band missing expected text")
 	}
 }
@@ -1718,12 +1815,14 @@ the_candidates_of_a_field :: proc(t: ^testing.T) {
 	_ = collect_with_table(panel, table)
 	type_text(panel, "start")
 	form_open(panel, chosen_entry(panel))
-	form := &panel.form
+	form  := &panel.form
 	names := string.["console", "plasma", "paint", "life"]
+
 	for name, index in names {
-		candidate := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
+		candidate       := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
 		candidate.length = u8(copy(candidate.name[:], name))
 	}
+
 	form_candidates_set(form, table, u64(len(names)), u64(palette_table.Candidate_Kind.Process), 0, u64(len(names)), 0)
 	testing.expect_value(t, form.shown_count, 4)
 	testing.expect_value(t, form.candidate_choice, 0)
@@ -1764,6 +1863,7 @@ the_prefixes :: proc(t: ^testing.T) {
 				kinds += {panel.list.entries[row.entry].kind}
 			}
 		}
+
 		return
 	}
 	Case :: struct {
@@ -1771,15 +1871,18 @@ the_prefixes :: proc(t: ^testing.T) {
 		kinds: bit_set[Entry_Kind],
 	}
 	cases := Case.[{">", {.Command}}, {"@", {.Window, .Close_Window, .Move_Window}}, {":", {.Setting}}, {"?", {.Module}}, {">re", {.Command}}, {"?pla", {.Module}}]
+
 	for item in cases {
 		line_editor.line_clear(&panel.line)
 		type_text(panel, item.typed)
 		testing.expect(t, kinds_of(panel) == item.kinds, "prefix entry kinds mismatch")
+
 		// A prefix alone: no heading, each row is an entry.
 		for row in panel.list.rows[:panel.list.row_count] {
 			testing.expect_value(t, row.kind, Row_Kind.Entry)
 		}
 	}
+
 	prefix, rest := prefix_of(":font")
 	testing.expect(t, prefix == .Settings && rest == "font")
 	prefix, rest = prefix_of("font")
@@ -1789,7 +1892,7 @@ the_prefixes :: proc(t: ^testing.T) {
 	line_editor.line_clear(&panel.line)
 	type_text(panel, ">rev")
 	testing.expect_value(t, row_text(panel, 0), "revoke (command)")
-	testing.expect_value(t, panel.list.rows[0].places, line_editor.Match_Places{0, 1, 2})
+	testing.expect_value(t, panel.list.rows[0].places, line_editor.Match_Places {0, 1, 2})
 	// With the prefix of the manual, a module is sent to the provider.
 	line_editor.line_clear(&panel.line)
 	type_text(panel, "?pla")
@@ -1862,10 +1965,12 @@ the_choice_follows_its_entry :: proc(t: ^testing.T) {
 	testing.expect_value(t, panel.choice, 0)
 	testing.expect_value(t, row_text(panel, 0), "plasma (window)")
 	testing.expect(t, panel.choice_undrawn)
+
 	for action in Action {
 		runs := action == .Run || action == .Confirm || action == .Submit || action == .Submit_All || action == .Open_In_Console || action == .Go_To
 		testing.expect_value(t, action_runs(action), runs)
 	}
+
 	panel_drawn(panel)
 	testing.expect(t, !panel.choice_undrawn)
 	// A list for a new typed part is the answer to the keys of the input:
@@ -1881,7 +1986,7 @@ the_choice_follows_its_entry :: proc(t: ^testing.T) {
 	type_text(panel, "close")
 	testing.expect_value(t, row_text(panel, panel.choice), "close plasma (close a window)")
 	panel.state = .Confirm
-	adoption = entries_collect(panel, MODULE_NAMES[:], {{title = "console", number = 3, focus = true}, {title = "plasma", number = 7}})
+	adoption    = entries_collect(panel, MODULE_NAMES[:], {{title = "console", number = 3, focus = true}, {title = "plasma", number = 7}})
 	testing.expect_value(t, adoption, Adoption.Kept)
 	testing.expect_value(t, panel.state, State.Confirm)
 	testing.expect_value(t, row_text(panel, panel.choice), "close plasma (close a window)")
@@ -1907,6 +2012,7 @@ first_entry_row :: proc(panel: ^Panel) -> int {
 			return index
 		}
 	}
+
 	return NO_ROW
 }
 
@@ -2008,13 +2114,16 @@ tab_waits_for_the_candidates :: proc(t: ^testing.T) {
 	testing.expect_value(t, form_tab(form), Tab_Effect.Waits)
 	testing.expect_value(t, form.current, 0)
 	names := string.["console", "plasma", "paint"]
+
 	for name, index in names {
-		candidate := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
+		candidate       := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
 		candidate.length = u8(copy(candidate.name[:], name))
 	}
+
 	for character in "pa" {
 		_, _ = form_field_edit(panel, .Character, character)
 	}
+
 	// The answer: the wait ends, and Tab takes the candidate that the
 	// typed text chose.
 	form_candidates_set(form, table, u64(len(names)), u64(palette_table.Candidate_Kind.Process), 0, u64(len(names)), 0)
@@ -2051,10 +2160,12 @@ a_press_in_a_field_puts_the_caret_there :: proc(t: ^testing.T) {
 	type_text(panel, "revoke")
 	form_open(panel, chosen_entry(panel))
 	form := &panel.form
+
 	for character in "plasma" {
 		_, _ = form_field_edit(panel, .Character, character)
 	}
-	x, _ := panel_place(1024)
+
+	x, _   := panel_place(1024)
 	text_x := x + interface.TEXT_INPUT_LINE_MARGIN
 	// On the name of the command, and left of the text: no field.
 	_, _, in_a_field := form_place_at(form, x, text_x + 2 * BAND_CELL_WIDTH + 4)
@@ -2117,10 +2228,10 @@ the_scroll_bar_moves_the_view_and_the_choice :: proc(t: ^testing.T) {
 	panel_open(panel)
 	// Two headings, two windows and ten modules: two rows more than the panel shows.
 	testing.expect_value(t, panel.list.row_count, LIST_ROWS + 2)
-	x, y := panel_place(1024)
+	x, y        := panel_place(1024)
 	area, shown := scroll_bar_area(panel, x, y)
 	testing.expect(t, shown)
-	testing.expect_value(t, area, interface.Area{x + PANEL_WIDTH - BORDER - interface.LIST_ROW_SCROLL_WIDTH, y + LIST_TOP, interface.LIST_ROW_SCROLL_WIDTH, LIST_HEIGHT})
+	testing.expect_value(t, area, interface.Area {x + PANEL_WIDTH - BORDER - interface.LIST_ROW_SCROLL_WIDTH, y + LIST_TOP, interface.LIST_ROW_SCROLL_WIDTH, LIST_HEIGHT})
 	testing.expect_value(t, row_at(panel, x, y, area.x - 1, y + LIST_TOP + 4), 0)
 	testing.expect_value(t, row_at(panel, x, y, area.x, y + LIST_TOP + 4), NO_ROW)
 	// A frame with a press on the arrow button at the bottom.
@@ -2128,7 +2239,7 @@ the_scroll_bar_moves_the_view_and_the_choice :: proc(t: ^testing.T) {
 	defer screen_free(screen)
 	state: interface.Interface_State
 	press_x, press_y := area.x + area.width / 2, area.y + area.height - 8
-	input := interface.Input{pointer_known = true, pointer_x = press_x, pointer_y = press_y, pressed = true, button_held = true, press_x = press_x, press_y = press_y}
+	input := interface.Input {pointer_known = true, pointer_x = press_x, pointer_y = press_y, pressed = true, button_held = true, press_x = press_x, press_y = press_y}
 	frame := interface.frame_begin(&screen.table, &state, &input)
 	panel_draw(&frame, panel, x, y)
 	interface.frame_end(&frame)
@@ -2151,7 +2262,7 @@ the_scroll_bar_moves_the_view_and_the_choice :: proc(t: ^testing.T) {
 	testing.expect_value(t, panel.choice, 2)
 	// The choice on the last row, then the view from the row 0: the
 	// choice goes to the last row that the view shows.
-	panel.choice = panel.list.row_count - 1
+	panel.choice   = panel.list.row_count - 1
 	panel.scrolled = {changed = true, first = 0}
 	testing.expect(t, view_scrolled(panel))
 	testing.expect_value(t, panel.choice, LIST_ROWS - 1)
@@ -2166,7 +2277,7 @@ the_scroll_bar_moves_the_view_and_the_choice :: proc(t: ^testing.T) {
 	// The question of an entry that destroys has no scroll bar that the
 	// pointer moves; a list that the panel shows whole has none.
 	panel.state = .Confirm
-	_, shown = scroll_bar_area(panel, x, y)
+	_, shown    = scroll_bar_area(panel, x, y)
 	testing.expect(t, !shown)
 	panel.state = .Search
 	type_text(panel, "pla")
@@ -2189,11 +2300,13 @@ the_pointer_on_the_candidates :: proc(t: ^testing.T) {
 	form_open(panel, chosen_entry(panel))
 	form := &panel.form
 	COUNT :: 20
-	for index in 0 ..< COUNT {
+
+	for index in 0..<COUNT {
 		candidate := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
-		name := [2]u8{'a' + u8(index), 'x'}
+		name      := [2]u8 {'a' + u8(index), 'x'}
 		candidate.length = u8(copy(candidate.name[:], name[:]))
 	}
+
 	form_candidates_set(form, table, COUNT, u64(palette_table.Candidate_Kind.Module), 0, COUNT, 0)
 	testing.expect_value(t, form.shown_count, COUNT)
 	testing.expect_value(t, candidate_at(panel, x, y, x + 8, y + LIST_TOP + 4), 0)
@@ -2224,7 +2337,7 @@ the_pointer_on_the_candidates :: proc(t: ^testing.T) {
 	// A text that narrows the candidates to a few: the view starts at
 	// the first one.
 	panel.scrolled = {changed = true, first = 8}
-	_ = view_scrolled(panel)
+	_    = view_scrolled(panel)
 	_, _ = form_field_edit(panel, .Character, 'c')
 	testing.expect_value(t, form.shown_count, 1)
 	testing.expect_value(t, candidates_first(form), 0)
@@ -2245,9 +2358,9 @@ the_strategy_in_use_is_the_mark_of_the_provider :: proc(t: ^testing.T) {
 	]
 	table := table_make(given[:])
 	defer table_free(table)
-	entries := ([^]palette_table.Entry)(&table[palette_table.ENTRIES_OFFSET])
-	entries[0].kind = u8(palette_table.Entry_Kind.Provider_Setting)
-	entries[1].kind = u8(palette_table.Entry_Kind.Provider_Setting)
+	entries         := ([^]palette_table.Entry)(&table[palette_table.ENTRIES_OFFSET])
+	entries[0].kind  = u8(palette_table.Entry_Kind.Provider_Setting)
+	entries[1].kind  = u8(palette_table.Entry_Kind.Provider_Setting)
 	entries[1].flags = {.In_Use}
 	testing.expect_value(t, collect_with_table(panel, table), palette_table.Problem.None)
 	// The entry of a row of the list, by its name: the order of two
@@ -2258,12 +2371,13 @@ the_strategy_in_use_is_the_mark_of_the_provider :: proc(t: ^testing.T) {
 				return &panel.list.entries[row.entry]
 			}
 		}
+
 		return nil
 	}
 	type_text(panel, ":strat")
 	testing.expect_value(t, panel.list.row_count, 2)
 	testing.expect_value(t, chosen_of(panel), Chosen.Sends)
-	fair := listed(panel, "set strategy to fair")
+	fair  := listed(panel, "set strategy to fair")
 	eevdf := listed(panel, "set strategy to eevdf")
 	if !testing.expect(t, fair != nil && eevdf != nil, "the two strategies are entries of the prefix of the settings") {
 		return
@@ -2273,7 +2387,7 @@ the_strategy_in_use_is_the_mark_of_the_provider :: proc(t: ^testing.T) {
 	testing.expect(t, setting_in_use(panel, eevdf))
 	// The mark is a part of what the panel shows: a table that moves it
 	// gives a list with another content, which the panel draws again.
-	content_before := panel.list.content
+	content_before  := panel.list.content
 	entries[0].flags = {.In_Use}
 	entries[1].flags = {}
 	_ = collect_with_table(panel, table)
@@ -2289,9 +2403,9 @@ the_strategy_in_use_is_the_mark_of_the_provider :: proc(t: ^testing.T) {
 // name, the name of its setting row and the name of its value.
 @(private = "file")
 row_texts_set :: proc(entry: ^palette_table.Entry, act_name, setting_name, value_name: string) {
-	entry.act_name_length = u8(copy(entry.act_name[:], act_name))
+	entry.act_name_length     = u8(copy(entry.act_name[:], act_name))
 	entry.setting_name_length = u8(copy(entry.setting_name[:], setting_name))
-	entry.value_name_length = u8(copy(entry.value_name[:], value_name))
+	entry.value_name_length   = u8(copy(entry.value_name[:], value_name))
 }
 
 // The entries of one setting, side by side in the table, are one row of
@@ -2322,17 +2436,21 @@ the_values_of_one_setting_are_one_row :: proc(t: ^testing.T) {
 	entries := ([^]palette_table.Entry)(&table[palette_table.ENTRIES_OFFSET])
 	row_texts_set(&entries[1], "settings.set:font", "font", "vector")
 	row_texts_set(&entries[2], "settings.set:font", "font", "spleen")
-	strategies := [3]string{"round_robin", "fair", "eevdf"}
+	strategies := [3]string {"round_robin", "fair", "eevdf"}
+
 	for value, index in strategies {
 		entries[3 + index].kind = u8(palette_table.Entry_Kind.Provider_Setting)
 		row_texts_set(&entries[3 + index], "strategy", "strategy", value)
 	}
+
 	entries[5].flags = {.In_Use}
-	shades := [7]string{"a", "b", "c", "d", "e", "f", "g"}
+	shades := [7]string {"a", "b", "c", "d", "e", "f", "g"}
+
 	for value, index in shades {
 		entries[6 + index].kind = u8(palette_table.Entry_Kind.Provider_Setting)
 		row_texts_set(&entries[6 + index], "shade", "shade", value)
 	}
+
 	testing.expect_value(t, collect_with_table(panel, table), palette_table.Problem.None)
 	// One fixed window, its move, its close, the modules, the
 	// command, two rows, and the seven shades one by one.
@@ -2377,6 +2495,7 @@ the_values_of_one_setting_are_one_row :: proc(t: ^testing.T) {
 				return true
 			}
 		}
+
 		return false
 	}
 	panel_build(screen, panel)
@@ -2387,7 +2506,7 @@ the_values_of_one_setting_are_one_row :: proc(t: ^testing.T) {
 	testing.expect(t, !screen.table.full)
 	// A press on a button finds its row and its value, by the layout that
 	// the drawing used.
-	x, y := panel_place(SCREEN_WIDTH)
+	x, y    := panel_place(SCREEN_WIDTH)
 	buttons := value_buttons_layout(&screen.table, panel.list, row, row_area(panel, x, y, panel.choice), entry_words(row))
 	testing.expect_value(t, buttons.count, 2)
 	testing.expect(t, buttons.areas[0].x + buttons.areas[0].width <= buttons.areas[1].x)
@@ -2408,9 +2527,11 @@ the_values_of_one_setting_are_one_row :: proc(t: ^testing.T) {
 	line_editor.line_clear(&panel.line)
 	type_text(panel, ":set shade")
 	testing.expect_value(t, panel.list.matched_count, 7)
+
 	for listed in panel.list.rows[:panel.list.row_count] {
 		testing.expect(t, !entry_is_setting_row(&panel.list.entries[listed.entry]))
 	}
+
 	testing.expect_value(t, key_action_for(panel, .Right), Action.Edit)
 	// The next open starts the font at its value in use again.
 	panel_close(panel)
@@ -2438,10 +2559,12 @@ the_control_of_a_field :: proc(t: ^testing.T) {
 	form := &panel.form
 	testing.expect_value(t, field_control(form, 0), Field_Control.Text)
 	names := string.["round_robin", "fair", "eevdf", "four", "five", "six", "seven"]
+
 	for name, index in names {
-		candidate := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
+		candidate       := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
 		candidate.length = u8(copy(candidate.name[:], name))
 	}
+
 	form_candidates_set(form, table, 3, u64(palette_table.Candidate_Kind.Strategy), palette_table.CANDIDATES_CLOSED, 3, 0)
 	testing.expect_value(t, field_control(form, 0), Field_Control.Buttons)
 	testing.expect_value(t, key_action_for(panel, .Right), Action.Candidate_Next)
@@ -2468,12 +2591,14 @@ the_control_of_a_field :: proc(t: ^testing.T) {
 	screen := screen_make()
 	defer screen_free(screen)
 	panel_build(screen, panel)
-	x, y := panel_place(SCREEN_WIDTH)
+	x, y    := panel_place(SCREEN_WIDTH)
 	buttons := form_buttons_layout(&screen.table, form, x, y)
 	testing.expect(t, buttons.count >= 1)
+
 	for area in buttons.areas[:buttons.count] {
 		testing.expect(t, area.x >= x && area.x + area.width <= x + PANEL_WIDTH - TEXT_MARGIN)
 	}
+
 	// An Integer field with no candidate is typed as an Integer.
 	form_close(panel)
 	panel.state = .Search
@@ -2516,13 +2641,13 @@ a_number_with_its_unit :: proc(t: ^testing.T) {
 	testing.expect_value(t, band.classes[16], Band_Class.Size_Unit)
 	// A unit is no digit: the field holds the number alone.
 	testing.expect_value(t, field_text(form, 0), "4")
-	x, _ := panel_place(SCREEN_WIDTH)
+	x, _   := panel_place(SCREEN_WIDTH)
 	text_x := x + interface.TEXT_INPUT_LINE_MARGIN
 	field, caret, in_a_field := form_place_at(form, x, text_x + 18 * BAND_CELL_WIDTH + 4)
 	testing.expect(t, in_a_field)
 	testing.expect_value(t, field, 0)
 	testing.expect_value(t, caret, 1)
-	argument := form_argument(form, 0)
+	argument     := form_argument(form, 0)
 	_, value, ok := palette_table.argument_unpack(argument)
 	testing.expect(t, ok)
 	testing.expect_value(t, value.integer, i64(4))
@@ -2532,6 +2657,7 @@ a_number_with_its_unit :: proc(t: ^testing.T) {
 	_, _ = form_field_edit(panel, .Backspace, 0)
 	panel_build(screen, panel)
 	unit_found, prompt_found := false, false
+
 	for record in screen.table.records[:screen.table.record_count] {
 		text, _, is_text := interface.text_of_record(&screen.table, record)
 		if !is_text {
@@ -2544,6 +2670,7 @@ a_number_with_its_unit :: proc(t: ^testing.T) {
 			prompt_found = true
 		}
 	}
+
 	testing.expect(t, unit_found)
 	testing.expect(t, prompt_found)
 	// A time has the unit of a time.
@@ -2570,24 +2697,28 @@ a_press_on_a_button_of_a_field :: proc(t: ^testing.T) {
 	panel.state = .Search
 	type_text(panel, "strategy")
 	form_open(panel, chosen_entry(panel))
-	form := &panel.form
+	form  := &panel.form
 	names := string.["round_robin", "fair", "eevdf"]
+
 	for name, index in names {
-		candidate := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
+		candidate       := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
 		candidate.length = u8(copy(candidate.name[:], name))
 	}
+
 	form_candidates_set(form, table, 3, u64(palette_table.Candidate_Kind.Strategy), palette_table.CANDIDATES_CLOSED, 3, 0)
 	screen := screen_make()
 	defer screen_free(screen)
 	panel_build(screen, panel)
-	x, y := panel_place(SCREEN_WIDTH)
+	x, y    := panel_place(SCREEN_WIDTH)
 	buttons := form_buttons_layout(&screen.table, form, x, y)
 	testing.expect_value(t, buttons.count, 3)
+
 	for area, index in buttons.areas[:buttons.count] {
 		testing.expect_value(t, form_button_at(panel, &screen.table, x, y, area.x + area.width / 2, area.y + area.height / 2), index)
 		// The gap after a button is on no button.
 		testing.expect_value(t, form_button_at(panel, &screen.table, x, y, area.x + area.width + VALUE_BUTTON_GAP / 2, area.y + area.height / 2), NO_ROW)
 	}
+
 	first := buttons.areas[0]
 	testing.expect_value(t, form_button_at(panel, &screen.table, x, y, first.x - 1, first.y + first.height / 2), NO_ROW)
 	// The press takes the value as Tab does after Left and Right.
@@ -2605,24 +2736,24 @@ a_press_on_a_button_of_a_field :: proc(t: ^testing.T) {
 // go to takes the window in front of the others that names the act.
 @(test)
 the_match_of_an_act_name :: proc(t: ^testing.T) {
-	font := display.act_name_hash("settings.set:font")
+	font     := display.act_name_hash("settings.set:font")
 	strategy := display.act_name_hash("strategy")
 	testing.expect(t, font != 0 && strategy != 0 && font != strategy)
-	front, ok := act_name_set_of_record([7]u64{1, u64(font), 0, 0, 0, 0, 0})
+	front, ok := act_name_set_of_record([7]u64 {1, u64(font), 0, 0, 0, 0, 0})
 	testing.expect(t, ok)
 	testing.expect_value(t, front.count, 1)
 	back: Act_Name_Set
-	back, ok = act_name_set_of_record([7]u64{2, u64(font) | (u64(strategy) << 32), 0, 0, 0, 0, 0})
+	back, ok = act_name_set_of_record([7]u64 {2, u64(font) | (u64(strategy) << 32), 0, 0, 0, 0, 0})
 	testing.expect(t, ok)
 	testing.expect(t, act_name_set_has(&back, strategy) && act_name_set_has(&back, font))
 	testing.expect(t, !act_name_set_has(&front, strategy))
 	testing.expect(t, !act_name_set_has(&back, 0))
 	// A count past the record, a hash of 0 in the count, a value after it.
-	_, ok = act_name_set_of_record([7]u64{display.ACT_NAME_SET_CAPACITY + 1, 0, 0, 0, 0, 0, 0})
+	_, ok = act_name_set_of_record([7]u64 {display.ACT_NAME_SET_CAPACITY + 1, 0, 0, 0, 0, 0, 0})
 	testing.expect(t, !ok)
-	_, ok = act_name_set_of_record([7]u64{2, u64(font), 0, 0, 0, 0, 0})
+	_, ok = act_name_set_of_record([7]u64 {2, u64(font), 0, 0, 0, 0, 0})
 	testing.expect(t, !ok)
-	_, ok = act_name_set_of_record([7]u64{1, u64(font), 0, u64(strategy), 0, 0, 0})
+	_, ok = act_name_set_of_record([7]u64 {1, u64(font), 0, u64(strategy), 0, 0, 0})
 	testing.expect(t, !ok)
 	empty, empty_ok := act_name_set_of_record({})
 	testing.expect(t, empty_ok && empty.count == 0)
@@ -2658,12 +2789,14 @@ the_match_of_an_act_name :: proc(t: ^testing.T) {
 	panel.go_to_offered = true
 	panel_build(screen, panel)
 	found := false
+
 	for record in screen.table.records[:screen.table.record_count] {
 		shown, _, is_text := interface.text_of_record(&screen.table, record)
 		if is_text && strings.contains(shown, MODE_GO_TO) {
 			found = true
 		}
 	}
+
 	testing.expect(t, found)
 }
 
@@ -2674,8 +2807,8 @@ the_match_of_an_act_name :: proc(t: ^testing.T) {
 @(private = "file")
 rectangle_of_record :: proc(record: interface.Draw_Record) -> (place: interface.Rectangle, color: graphics.Color, is_rectangle: bool) {
 	primitive, problem := draw_record.read(record)
-	fields, is_kind := primitive.(draw_record.Draw_Rectangle)
-	if problem != .None || !is_kind || fields.repetition != (draw_record.Repetition{}) || draw_record.alpha_of(fields.color) != 255 {
+	fields, is_kind    := primitive.(draw_record.Draw_Rectangle)
+	if problem != .None || !is_kind || fields.repetition != (draw_record.Repetition {}) || draw_record.alpha_of(fields.color) != 255 {
 		return {}, 0, false
 	}
 	return interface.record_rectangle(record), draw_record.channels_of(fields.color), true
@@ -2687,12 +2820,13 @@ rectangle_of_record :: proc(record: interface.Draw_Record) -> (place: interface.
 table_make_numbered :: proc(count: int) -> []u8 {
 	bytes, ok := palette_table.table_bytes_for(u64(count))
 	assert(ok)
-	mem := ([^]u8)(_rt.heap_alloc(int(bytes)))[:int(bytes)]
+	mem    := ([^]u8)(_rt.heap_alloc(int(bytes)))[:int(bytes)]
 	header := (^palette_table.Header)(raw_data(mem))
 	header^ = {state = u32(palette_table.Table_State.Written), change_count = 2, entry_count = u32(count), byte_length = bytes}
-	for index in 0 ..< count {
-		entry := (^palette_table.Entry)(&mem[palette_table.ENTRIES_OFFSET + index * size_of(palette_table.Entry)])
-		entry.kind = u8(palette_table.Entry_Kind.Command)
+
+	for index in 0..<count {
+		entry       := (^palette_table.Entry)(&mem[palette_table.ENTRIES_OFFSET + index * size_of(palette_table.Entry)])
+		entry.kind   = u8(palette_table.Entry_Kind.Command)
 		entry.result = u8(palette_table.Value_Kind.Integer)
 		name_buf: [16]u8
 		name_buf[0], name_buf[1], name_buf[2], name_buf[3] = 'c', 'm', 'd', '_'
@@ -2704,14 +2838,15 @@ table_make_numbered :: proc(count: int) -> []u8 {
 		name_buf[5] = u8('0' + v % 10)
 		v /= 10
 		name_buf[4] = u8('0' + v % 10)
-		name := string(name_buf[:8])
+		name       := string(name_buf[:8])
 		entry.name_length = u8(copy(entry.name[:], name))
 		sig_buf: [24]u8
 		copy(sig_buf[:8], name)
 		sig_buf[8], sig_buf[9] = '(', ')'
 		entry.signature_length = u8(copy(entry.signature[:], string(sig_buf[:10])))
-		entry.about_length = u8(copy(entry.about[:], "numbered command"))
+		entry.about_length     = u8(copy(entry.about[:], "numbered command"))
 	}
+
 	return mem
 }
 
@@ -2723,10 +2858,11 @@ any_count_of_entries_0_1_500_5000 :: proc(t: ^testing.T) {
 	screen := screen_make()
 	defer screen_free(screen)
 	draw_records_by_count: [4]int
-	counts := [4]int{0, 1, 500, 5000}
+	counts := [4]int {0, 1, 500, 5000}
+
 	for count, case_index in counts {
-		panel := panel_make_sized(max(count, 1), max(count, 1) + 16)
-		table := table_make_numbered(count)
+		panel      := panel_make_sized(max(count, 1), max(count, 1) + 16)
+		table      := table_make_numbered(count)
 		problem, _ := list_collect(panel.list, panel_uses(panel), nil, nil, table, palette_table.entries_of_table(table))
 		testing.expect_value(t, problem, palette_table.Problem.None)
 		testing.expect_value(t, panel.list.provider, Provider_State.Ready)
@@ -2758,6 +2894,7 @@ any_count_of_entries_0_1_500_5000 :: proc(t: ^testing.T) {
 		table_free(table)
 		panel_free(panel)
 	}
+
 	// Virtualization bound: 5,000 entries must emit the exact same O(LIST_ROWS)
 	// draw record count as 500 entries (bounded well below 300 records).
 	testing.expect(t, draw_records_by_count[2] > 0 && draw_records_by_count[3] > 0)
@@ -2798,6 +2935,7 @@ virtual_viewport_scroll_offsets :: proc(t: ^testing.T) {
 		{COUNT, COUNT - LIST_ROWS, "cmd_4988"},
 		{999_999, COUNT - LIST_ROWS, "cmd_4988"},
 	]
+
 	for c in checks {
 		panel.first_row = c.requested_first
 		testing.expect_value(t, list_first_row(panel), c.expected_first)
@@ -2807,9 +2945,10 @@ virtual_viewport_scroll_offsets :: proc(t: ^testing.T) {
 		panel_build(screen, panel)
 		// Confirm the expected first visible row's name appears in the draw
 		// table and an entry outside the viewport does not.
-		found_first := false
+		found_first   := false
 		found_outside := false
-		outside_name := c.expected_first == 0 ? "cmd_4999" : "cmd_0000"
+		outside_name  := c.expected_first == 0 ?"cmd_4999": "cmd_0000"
+
 		for record in screen.table.records[:screen.table.record_count] {
 			shown, _, is_text := interface.text_of_record(&screen.table, record)
 			if is_text {
@@ -2821,6 +2960,7 @@ virtual_viewport_scroll_offsets :: proc(t: ^testing.T) {
 				}
 			}
 		}
+
 		testing.expect(t, found_first, "expected visible row missing")
 		testing.expect(t, !found_outside, "off-screen row must not be drawn")
 	}
@@ -2831,7 +2971,7 @@ virtual_viewport_scroll_offsets :: proc(t: ^testing.T) {
 @(test)
 malformed_header_and_truncated_region_refused :: proc(t: ^testing.T) {
 	// list_bind_memory edge refusals leave List unchanged.
-	sentinel_list := List{entry_count = 7, row_count = 3}
+	sentinel_list := List {entry_count = 7, row_count = 3}
 	tiny: [16]u8
 	testing.expect(t, !list_bind_memory(&sentinel_list, tiny[:], -1, 10))
 	testing.expect(t, !list_bind_memory(&sentinel_list, tiny[:], 10, -1))
@@ -2844,7 +2984,7 @@ malformed_header_and_truncated_region_refused :: proc(t: ^testing.T) {
 	valid := table_make_numbered(4)
 	defer table_free(valid)
 	entries_buf: [4]palette_table.Entry
-	snap := palette_table.Snapshot{entries = entries_buf[:]}
+	snap       := palette_table.Snapshot {entries = entries_buf[:]}
 	problem, _ := palette_table.snapshot_take(valid, palette_table.entries_of_table(valid), &snap)
 	testing.expect_value(t, problem, palette_table.Problem.None)
 	saved_first := entries_buf[0]
@@ -2867,24 +3007,26 @@ malformed_header_and_truncated_region_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, entries_buf[0], saved_first)
 
 	// Mismatched byte_length (0, +1, max(u64)) -> Bad_Byte_Length, entries_buf untouched.
-	header := (^palette_table.Header)(raw_data(valid))
+	header   := (^palette_table.Header)(raw_data(valid))
 	orig_len := header.byte_length
-	for bad_len in ([3]u64{0, orig_len + 1, max(u64)}) {
+
+	for bad_len in ([3]u64 { 0, orig_len + 1, max(u64) }) {
 		header.byte_length = bad_len
-		problem, _ = palette_table.snapshot_take(valid, palette_table.entries_of_table(valid), &snap)
+		problem, _         = palette_table.snapshot_take(valid, palette_table.entries_of_table(valid), &snap)
 		testing.expect_value(t, problem, palette_table.Problem.Bad_Byte_Length)
 		testing.expect_value(t, entries_buf[0], saved_first)
 	}
+
 	header.byte_length = orig_len
 
 	// A state that is not Written, or a reserved word that is not 0 -> refused, entries_buf untouched.
 	header.state = u32(palette_table.Table_State.Not_Written)
-	problem, _ = palette_table.snapshot_take(valid, palette_table.entries_of_table(valid), &snap)
+	problem, _   = palette_table.snapshot_take(valid, palette_table.entries_of_table(valid), &snap)
 	testing.expect_value(t, problem, palette_table.Problem.Not_Written)
 	testing.expect_value(t, entries_buf[0], saved_first)
-	header.state = u32(palette_table.Table_State.Written)
+	header.state    = u32(palette_table.Table_State.Written)
 	header.reserved = 1
-	problem, _ = palette_table.snapshot_take(valid, palette_table.entries_of_table(valid), &snap)
+	problem, _      = palette_table.snapshot_take(valid, palette_table.entries_of_table(valid), &snap)
 	testing.expect_value(t, problem, palette_table.Problem.Bad_Reserved)
 	testing.expect_value(t, entries_buf[0], saved_first)
 	header.reserved = 0
@@ -2909,10 +3051,12 @@ palette_selection_cut_copy_paste :: proc(t: ^testing.T) {
 
 	// Type "console", select "sole" via Shift+Left (reversed anchor).
 	type_text(panel, "console")
-	for _ in 0 ..< 4 {
+
+	for _ in 0..<4 {
 		drawn, changed := typed_edit(panel, .Select_Left, 0)
 		testing.expect(t, drawn && !changed, "selection move redraws without re-ranking")
 	}
+
 	copied, ok = panel_copy(panel, buf[:])
 	testing.expect(t, ok && copied == 4 && string(buf[:copied]) == "sole")
 	testing.expect_value(t, typed_text(panel), "console")
@@ -2937,16 +3081,18 @@ palette_selection_cut_copy_paste :: proc(t: ^testing.T) {
 	// Control characters and invisible direction marks refused without altering text.
 	drawn, changed, paste_ok = panel_paste(panel, "bad\nline")
 	testing.expect(t, !drawn && !changed && !paste_ok)
-	bidi_bytes := [10]u8{'b', 'a', 'd', 0xE2, 0x80, 0xAE, 't', 'e', 'x', 't'}
+	bidi_bytes := [10]u8 {'b', 'a', 'd', 0xE2, 0x80, 0xAE, 't', 'e', 'x', 't'}
 	drawn, changed, paste_ok = panel_paste(panel, string(bidi_bytes[:]))
 	testing.expect(t, !drawn && !changed && !paste_ok)
 	testing.expect_value(t, typed_text(panel), "monitor")
 
 	// Overflow past TYPED_CAPACITY refused whole (no truncation).
 	too_long: [TYPED_CAPACITY]u8
-	for i in 0 ..< len(too_long) {
+
+	for i in 0..<len(too_long) {
 		too_long[i] = 'x'
 	}
+
 	drawn, changed, paste_ok = panel_paste(panel, string(too_long[:]))
 	testing.expect(t, !drawn && !changed && !paste_ok)
 	testing.expect_value(t, typed_text(panel), "monitor")
@@ -2959,13 +3105,13 @@ palette_selection_cut_copy_paste :: proc(t: ^testing.T) {
 
 	// Form field paste: Integer field refuses non-digits and accepts valid integer;
 	// Text field refuses quotes and overflow past ARGUMENT_TEXT_CAPACITY.
-	panel.state = .Arguments
+	panel.state       = .Arguments
 	panel.form.active = true
 	panel.form.field_count = 2
-	panel.form.current = 0
+	panel.form.current     = 0
 	panel.form.given.parameter_count = 2
-	panel.form.given.parameters[0] = u8(palette_table.Value_Kind.Integer)
-	panel.form.given.parameters[1] = u8(palette_table.Value_Kind.Text)
+	panel.form.given.parameters[0]   = u8(palette_table.Value_Kind.Integer)
+	panel.form.given.parameters[1]   = u8(palette_table.Value_Kind.Text)
 	line_editor.line_clear(&panel.form.fields[0])
 	line_editor.line_clear(&panel.form.fields[1])
 
@@ -2986,14 +3132,16 @@ palette_selection_cut_copy_paste :: proc(t: ^testing.T) {
 	testing.expect_value(t, field_text(&panel.form, 0), "")
 
 	// Text field refuses quote and > ARGUMENT_TEXT_CAPACITY.
-	panel.form.current = 1
+	panel.form.current       = 1
 	drawn, changed, paste_ok = panel_paste(panel, "a\"b")
 	testing.expect(t, drawn && !changed && !paste_ok)
 	testing.expect_value(t, field_text(&panel.form, 1), "")
 	long_arg: [palette_table.ARGUMENT_TEXT_CAPACITY + 1]u8
-	for i in 0 ..< len(long_arg) {
+
+	for i in 0..<len(long_arg) {
 		long_arg[i] = 'z'
 	}
+
 	drawn, changed, paste_ok = panel_paste(panel, string(long_arg[:]))
 	testing.expect(t, drawn && !changed && !paste_ok)
 	testing.expect_value(t, field_text(&panel.form, 1), "")
@@ -3020,18 +3168,20 @@ the_candidates_of_a_field_come_by_pages :: proc(t: ^testing.T) {
 	PAGE :: palette_table.CANDIDATE_CAPACITY
 	write_page :: proc(table: []u8, first: int) -> (count: int) {
 		count = min(PAGE, TOTAL - first)
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			candidate := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
-			name := [5]u8{'m', u8('0' + (first + index) / 100), u8('0' + (first + index) / 10 % 10), u8('0' + (first + index) % 10), 0}
+			name      := [5]u8 {'m', u8('0' + (first + index) / 100), u8('0' + (first + index) / 10 % 10), u8('0' + (first + index) % 10), 0}
 			candidate.length = u8(copy(candidate.name[:], name[:4]))
 		}
+
 		return
 	}
 	module_kind := u64(palette_table.Candidate_Kind.Module)
 
 	// Pages that break their list are refused: past the list, a short page
 	// that does not end it, a count past the area.
-	for bad in (([3]u64).[{PAGE, TOTAL, TOTAL}, {10, TOTAL, 0}, {PAGE + 1, TOTAL, 0}, {1, 0, 0}]) {
+	for bad in (([3]u64).[{ PAGE, TOTAL, TOTAL }, { 10, TOTAL, 0 }, { PAGE + 1, TOTAL, 0 }, { 1, 0, 0 }]) {
 		form_candidates_set(form, table, bad[0], module_kind, 0, bad[1], bad[2])
 		testing.expect(t, form.candidate_count == 0, "invalid candidate page was not refused")
 	}
@@ -3046,16 +3196,18 @@ the_candidates_of_a_field_come_by_pages :: proc(t: ^testing.T) {
 	testing.expect(t, !wanted)
 	_, wanted = form_candidate_page_wanted(form, -1)
 	testing.expect(t, !wanted, "the first page has no page before")
-	for _ in 0 ..< PAGE - 1 {
+
+	for _ in 0..<PAGE - 1 {
 		_ = form_candidate_move(form, 1)
 	}
+
 	next_first, next_wanted := form_candidate_page_wanted(form, 1)
 	testing.expect(t, next_wanted)
 	testing.expect_value(t, next_first, PAGE)
 
 	// The last page: 300 - 288 = 12 candidates, which end the list.
 	last_first := TOTAL - TOTAL % PAGE
-	count = write_page(table, last_first)
+	count       = write_page(table, last_first)
 	// A page that starts at another place than the one asked is no answer.
 	form_candidates_set(form, table, u64(count), module_kind, 0, TOTAL, u64(last_first))
 	testing.expect_value(t, form.candidate_count, 0)
@@ -3063,15 +3215,17 @@ the_candidates_of_a_field_come_by_pages :: proc(t: ^testing.T) {
 	form_candidates_set(form, table, u64(count), module_kind, 0, TOTAL, u64(last_first))
 	testing.expect_value(t, form.candidate_count, TOTAL % PAGE)
 	testing.expect_value(t, candidate_name(form, form.candidate_count - 1), "m299")
-	for _ in 0 ..< form.candidate_count - 1 {
+
+	for _ in 0..<form.candidate_count - 1 {
 		_ = form_candidate_move(form, 1)
 	}
+
 	_, wanted = form_candidate_page_wanted(form, 1)
 	testing.expect(t, !wanted, "the last page has no page after")
 
 	// Up from the first candidate of a page: the page before, its last
 	// candidate chosen when it comes.
-	form.candidate_choice = 0
+	form.candidate_choice        = 0
 	before_first, before_wanted := form_candidate_page_wanted(form, -1)
 	testing.expect(t, before_wanted)
 	testing.expect_value(t, before_first, last_first - PAGE)

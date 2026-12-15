@@ -105,8 +105,8 @@ Tone_Refused :: struct {
 // The tone played from another frame than the frame of its time.
 @(log_fact = "tone: the tone played from the frame {frame} at {played_time}; its time names the frame {expected_frame} at {expected_time}")
 Tone_At_Another_Frame :: struct {
-	frame:          u64,
-	played_time:    value_kinds.Time_In_Nanoseconds,
+	frame:       u64,
+	played_time: value_kinds.Time_In_Nanoseconds,
 	expected_frame: u64,
 	expected_time:  value_kinds.Time_In_Nanoseconds,
 }

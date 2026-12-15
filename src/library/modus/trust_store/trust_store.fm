@@ -7,8 +7,8 @@
 
 Root :: struct {
 	subject: []u8,
-	der: []u8,
-	cutoff: i64,
+	der:     []u8,
+	cutoff:  i64,
 }
 
 @(private)
@@ -24,13 +24,15 @@ encode :: proc(roots: []Root, output: []u8) -> (object: []u8, ok: bool) {
 	if !format_header.header_write(output, .Trust_Store) do return nil, false
 	w := bytes.writer_make(output[format_header.HEADER_SIZE:])
 	if !bytes.write_u32_le(&w, u32(len(roots))) do return nil, false
+
 	for root, i in roots {
-		if i > 0 && !before(roots[i-1], root) do return nil, false
+		if i > 0 && !before(roots[i - 1], root) do return nil, false
 		if root.cutoff < 0 || len(root.der) == 0 || u64(len(root.der)) > u64(max(u32)) do return nil, false
 		if !bytes.write_u32_le(&w, u32(len(root.der))) ||
-		   !bytes.write_u64_le(&w, u64(root.cutoff)) ||
-		   !bytes.write_bytes(&w, root.der) do return nil, false
+		!bytes.write_u64_le(&w, u64(root.cutoff)) ||
+		!bytes.write_bytes(&w, root.der) do return nil, false
 	}
+
 	return output[:format_header.HEADER_SIZE + len(bytes.writer_written(&w))], true
 }
 
@@ -38,7 +40,7 @@ encode :: proc(roots: []Root, output: []u8) -> (object: []u8, ok: bool) {
 // The count only sizes the workspace. decode still checks every certificate.
 root_count :: proc "contextless" (object: []u8) -> (int, bool) {
 	if format_header.header_read(object, .Trust_Store).refusal != .Accepted do return 0, false
-	r := bytes.reader_make(object[format_header.HEADER_SIZE:])
+	r     := bytes.reader_make(object[format_header.HEADER_SIZE:])
 	count := bytes.read_u32_le(&r) or { return 0, false }
 	// Each record needs a length, a cutoff and at least one DER byte.
 	if count == 0 || u64(count) > u64(bytes.reader_remaining(&r)) / (4 + 8 + 1) do return 0, false
@@ -50,19 +52,21 @@ decode :: proc "contextless" (object: []u8, scratch: []tls.X509_Certificate) -> 
 	if count > len(scratch) do return nil, false
 	r := bytes.reader_make(object[format_header.HEADER_SIZE + size_of(u32):])
 	previous: Root
-	for i in 0 ..< int(count) {
-		size := bytes.read_u32_le(&r) or { return nil, false }
+
+	for i in 0..<int(count) {
+		size   := bytes.read_u32_le(&r) or { return nil, false }
 		cutoff := bytes.read_u64_le(&r) or { return nil, false }
 		if cutoff > u64(max(i64)) || u64(size) > u64(bytes.reader_remaining(&r)) do return nil, false
 		der := bytes.read_bytes(&r, int(size)) or { return nil, false }
 		cert, status := tls.x509_parse(der)
 		if status != .None do return nil, false
 		cert.server_distrust_after_unix = i64(cutoff)
-		root := Root{subject = cert.subject_raw, der = der, cutoff = i64(cutoff)}
+		root := Root {subject = cert.subject_raw, der = der, cutoff = i64(cutoff)}
 		if i > 0 && !before(previous, root) do return nil, false
 		scratch[i] = cert
-		previous = root
+		previous   = root
 	}
+
 	if bytes.reader_remaining(&r) != 0 do return nil, false
 	return scratch[:int(count)], true
 }

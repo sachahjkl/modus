@@ -17,7 +17,7 @@ set_pending :: proc(pending: ^Pending_Words, vector: u8) -> bool {
 take_pending :: proc(pending: ^Pending_Words) -> (u8, bool) {
 	vector, found := highest_pending(pending^)
 	if found {
-		index, mask, _ := vector_bit(vector)
+		index, mask, _  := vector_bit(vector)
 		pending[index] &~= mask
 	}
 	return vector, found
@@ -31,6 +31,7 @@ exception_vectors_are_refused :: proc(t: ^testing.T) {
 		_, mask, ok := vector_bit(vector)
 		testing.expect(t, !ok && mask == 0, "exception vector has a bit")
 	}
+
 	index, mask, ok := vector_bit(32)
 	testing.expect(t, ok && index == 0 && mask == u64(1) << 32, "the vector 32 has the wrong bit")
 	index, mask, ok = vector_bit(255)
@@ -53,14 +54,18 @@ exception_bits_are_never_given :: proc(t: ^testing.T) {
 @(private = "file")
 vectors_come_highest_first_and_once :: proc(t: ^testing.T) {
 	pending: Pending_Words
+
 	for vector in (u8.[48, 63, 64, 49, 255, 127, 128, 32, 49]) {
 		testing.expect(t, set_pending(&pending, vector))
 	}
+
 	want := u8.[255, 128, 127, 64, 63, 49, 48, 32]
+
 	for expected in want {
 		vector, taken := take_pending(&pending)
 		testing.expect(t, taken && vector == expected, "wrong highest pending vector")
 	}
+
 	_, taken := take_pending(&pending)
 	testing.expect(t, !taken, "a vector came twice")
 }
@@ -72,7 +77,7 @@ a_wrong_timer_is_refused :: proc(t: ^testing.T) {
 	timer: Timer
 	testing.expect(t, !timer_arm(&timer, 100, 0, 48), "a period of 0 is accepted")
 	testing.expect(t, !timer_arm(&timer, 100, 10, 31), "an exception vector is accepted")
-	testing.expect(t, timer == Timer{}, "a refused arm changed the timer")
+	testing.expect(t, timer == Timer {}, "a refused arm changed the timer")
 	testing.expect(t, !timer_check(&timer, max(u64)), "a timer that is not armed fires")
 	testing.expect_value(t, wait_bound(timer, 0, 7), u64(7))
 }

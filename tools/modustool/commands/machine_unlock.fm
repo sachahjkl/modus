@@ -36,34 +36,36 @@ unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 	// Wait for the root service to reap unlock (Itself, Done). Only one
 	// instance can run, including the initial scan of the empty disk.
 	stopped :: "01i01i756e6c6f636b"
-	cursor := qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
+	cursor  := qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
 	scanned := machine_fact(arena, sess, "[root] #", stopped, 0, timeout_ms) or { return false }
-	cursor = max(cursor, scanned)
+	cursor   = max(cursor, scanned)
 	if !qmp_type_ascii_line(arena, sess, `principal_create("orchard")`) do return false
 	cursor = qemu_session_wait_for(arena, sess, window, cursor, timeout_ms) or { return false }
+
 	// A mismatched confirmation must return to the first field.
 	for line in (string.["notthesame", "different", "applepie", "applepie"]) {
 		if !qmp_type_ascii_line(arena, sess, line) do return false
 	}
+
 	cursor = machine_fact(arena, sess, "[root] #", principal, cursor, timeout_ms) or { return false }
 	cursor = machine_fact(arena, sess, "[root] #", stopped, cursor, timeout_ms) or { return false }
 	// Creating the first account replaces the boot desktop and its terminal.
 	cursor = qemu_session_wait_for(arena, sess, "[root] #00000000:cfca9d 7368656c6c\r", cursor, timeout_ms) or { return false }
 	cursor = unlock_console(arena, sess, cursor, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "lock()") do return false
-	cursor = machine_fact(arena, sess, "[unlock] #", principal, cursor, timeout_ms) or { return false }
-	locked := cursor
-	cursor = qemu_session_wait_for(arena, sess, window, locked, timeout_ms) or { return false }
+	cursor   = machine_fact(arena, sess, "[unlock] #", principal, cursor, timeout_ms) or { return false }
+	locked  := cursor
+	cursor   = qemu_session_wait_for(arena, sess, window, locked, timeout_ms) or { return false }
 	initial := machine_fact(arena, sess, "[compositor] #", mode, locked, timeout_ms) or { return false }
-	cursor = max(cursor, initial)
+	cursor   = max(cursor, initial)
 
 	// The compositor ignores an unchanged mode. Require a change on each
 	// arrow, then accept the original tiling mode with Enter.
-	if !qmp_tap_keys(arena, sess, []string{"f2", "down"}) do return false
+	if !qmp_tap_keys(arena, sess, []string { "f2", "down" }) do return false
 	cursor = machine_fact(arena, sess, "[compositor] #", mode, cursor, timeout_ms) or { return false }
-	if !qmp_tap_keys(arena, sess, []string{"up"}) do return false
+	if !qmp_tap_keys(arena, sess, []string { "up" }) do return false
 	cursor = machine_fact(arena, sess, "[compositor] #", mode, cursor, timeout_ms) or { return false }
-	if !qmp_tap_keys(arena, sess, []string{"ret"}) do return false
+	if !qmp_tap_keys(arena, sess, []string { "ret" }) do return false
 	refusal_start := cursor
 	if !qmp_type_ascii_line(arena, sess, "notthepie") do return false
 	cursor = machine_fact(arena, sess, "[unlock] #", refusal, cursor, timeout_ms) or { return false }
@@ -72,7 +74,7 @@ unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 		return false
 	}
 	// A stale prefix or a missed edit leaves the seal closed.
-	if !qmp_tap_keys(arena, sess, []string{"x", "esc", "a", "z", "backspace"}) do return false
+	if !qmp_tap_keys(arena, sess, []string { "x", "esc", "a", "z", "backspace" }) do return false
 	if !qmp_type_ascii_line(arena, sess, "pplepie") do return false
 	cursor = machine_fact(arena, sess, "[root] #", principal, cursor, timeout_ms) or { return false }
 	cursor = machine_fact(arena, sess, "[root] #", stopped, cursor, timeout_ms) or { return false }
@@ -83,9 +85,11 @@ unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 	second :: "02m6d6561646f77"
 	if !qmp_type_ascii_line(arena, sess, `principal_create("meadow")`) do return false
 	cursor = qemu_session_wait_for(arena, sess, window, cursor, timeout_ms) or { return false }
-	for _ in 0 ..< 2 {
+
+	for _ in 0..<2 {
 		if !qmp_type_ascii_line(arena, sess, "grassland") do return false
 	}
+
 	cursor = machine_fact(arena, sess, "[root] #", second, cursor, timeout_ms) or { return false }
 	cursor = machine_fact(arena, sess, "[root] #", stopped, cursor, timeout_ms) or { return false }
 	cursor = unlock_console(arena, sess, cursor, timeout_ms, "02m636f6e736f6c65zk6d6561646f77") or { return false }
@@ -96,18 +100,20 @@ unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 	// The other account's valid passphrase must not open the selected account.
 	if !qmp_type_ascii_line(arena, sess, "grassland") do return false
 	cursor = machine_fact(arena, sess, "[unlock] #", refusal, cursor, timeout_ms) or { return false }
+
 	// Leave an unfinished edit before each change. A retained prefix
 	// prevents the final sign-in to the first account.
-	for key, index in ([4]string{"tab", "up", "up", "down"}) {
-		if !qmp_tap_keys(arena, sess, []string{"x", key}) do return false
+	for key, index in ([4]string { "tab", "up", "up", "down" }) {
+		if !qmp_tap_keys(arena, sess, []string { "x", key }) do return false
 		expected := second if index % 2 == 0 else principal
-		cursor = machine_fact(arena, sess, "[unlock] #", expected, cursor, timeout_ms) or { return false }
+		cursor    = machine_fact(arena, sess, "[unlock] #", expected, cursor, timeout_ms) or { return false }
 	}
+
 	if !qmp_type_ascii_line(arena, sess, "applepie") do return false
 	cursor = machine_fact(arena, sess, "[root] #", principal, cursor, timeout_ms) or { return false }
 	cursor = machine_fact(arena, sess, "[root] #", stopped, cursor, timeout_ms) or { return false }
 	cursor = unlock_console(arena, sess, cursor, timeout_ms) or { return false }
-	_ = unlock_store(arena, sess, cursor, timeout_ms, "orchard-only", false) or { return false }
+	_      = unlock_store(arena, sess, cursor, timeout_ms, "orchard-only", false) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
 	out_str("modustool: [PASS] two accounts, separate stores, passphrase refusal, chooser wraparound and the restored console\n")
 	return true

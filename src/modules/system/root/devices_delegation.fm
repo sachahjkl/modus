@@ -96,11 +96,11 @@ devices_service_start :: proc "contextless" () -> bool {
 	slot := part_place_take()
 	file := image_file_checked("devices")
 	if slot == nil {
-		system.log_fact(.Warning, Devices_Service_Start_Failed{status = .Budget_Or_Capacity_Exhausted})
+		system.log_fact(.Warning, Devices_Service_Start_Failed {status = .Budget_Or_Capacity_Exhausted})
 		return false
 	}
 	if len(file) == 0 {
-		system.log_fact(.Warning, Devices_Service_Start_Failed{status = .Argument_Refused})
+		system.log_fact(.Warning, Devices_Service_Start_Failed {status = .Argument_Refused})
 		return false
 	}
 	ring_memory, ring_opened, status := system.ring_create()
@@ -136,12 +136,14 @@ devices_service_start :: proc "contextless" () -> bool {
 		if ring_opened.head != nil {
 			system.ring_close(&ring_opened)
 		}
-		for handle in ([2]system.Handle{ring_memory, region_memory}) {
+
+		for handle in ([2]system.Handle { ring_memory, region_memory }) {
 			if handle != 0 {
 				system.close(handle)
 			}
 		}
-		system.log_fact(.Warning, Devices_Service_Start_Failed{status = status})
+
+		system.log_fact(.Warning, Devices_Service_Start_Failed {status = status})
 		return false
 	}
 	part_place_fill(slot, "devices", process)
@@ -149,13 +151,15 @@ devices_service_start :: proc "contextless" () -> bool {
 	devices_process = slot
 	devices_ring_memory, devices_ring = ring_memory, ring_opened
 	devices_region_memory = region_memory
-	devices_region = ([^]u8)(region_address)[:rd.devices_region_pages(len(started)) * system.PAGE_SIZE]
-	system.log_fact(.Info, Devices_Service_Started{starts = u64(devices_starts), start_limit = u64(DEVICES_RESTART_LIMIT)})
+	devices_region        = ([^]u8)(region_address)[:rd.devices_region_pages(len(started)) * system.PAGE_SIZE]
+	system.log_fact(.Info, Devices_Service_Started {starts = u64(devices_starts), start_limit = u64(DEVICES_RESTART_LIMIT)})
+
 	for present, index in bound_device_present {
 		if present {
 			devices_bind_send(index)
 		}
 	}
+
 	return true
 }
 
@@ -172,20 +176,22 @@ devices_service_end :: proc "contextless" (item: ^Started) {
 	if devices_ring.head != nil {
 		system.ring_close(&devices_ring)
 	}
-	for handle in ([2]system.Handle{devices_ring_memory, devices_region_memory}) {
+
+	for handle in ([2]system.Handle { devices_ring_memory, devices_region_memory }) {
 		if handle != 0 {
 			system.close(handle)
 		}
 	}
+
 	devices_ring_memory, devices_region_memory = 0, 0
 	devices_process = nil
-	system.log_fact(.Warning, Devices_Service_Stopped{})
+	system.log_fact(.Warning, Devices_Service_Stopped {})
 }
 
 @(private = "file")
 devices_tag_next :: proc "contextless" () -> u32 {
 	tag := devices_next_tag
-	devices_next_tag = devices_next_tag == max(u32) ? 1 : devices_next_tag + 1
+	devices_next_tag = devices_next_tag == max(u32) ?1: devices_next_tag + 1
 	return tag
 }
 
@@ -196,13 +202,15 @@ devices_tag_next :: proc "contextless" () -> u32 {
 @(private = "file")
 devices_lookup :: proc "contextless" (vendor_id, device_id: u16) -> (entry: rd.Device_Identity_Entry, known, answered: bool) {
 	tag := devices_tag_next()
-	if !system.send(&devices_ring.commands, ring.Record{kind = u32(rd.Devices_Ring_Command.Lookup_Identity), tag = tag, values = {0 = u64(vendor_id), 1 = u64(device_id)}}) {
+	if !system.send(&devices_ring.commands, ring.Record { kind = u32(rd.Devices_Ring_Command.Lookup_Identity), tag = tag, values = { 0 = u64(vendor_id), 1 = u64(device_id) } }) {
 		return {}, false, false
 	}
 	limit := system.time() + DEVICES_ANSWER_BOUND_MILLISECONDS
 	foreign_answers := 0
+
 	for {
 		wait := system.wait_begin()
+
 		for record in root_receive(&devices_ring.completions, "the devices service") {
 			if record.tag != tag {
 				// The answer of a notice of a binding: nothing waits for it.
@@ -232,6 +240,7 @@ devices_lookup :: proc "contextless" (vendor_id, device_id: u16) -> (entry: rd.D
 				return {}, false, false
 			}
 		}
+
 		if state, _, _ := system.process_state(devices_process.process); state == .Stopped {
 			return {}, false, false
 		}
@@ -255,15 +264,17 @@ bus_classify_pass :: proc "contextless" () -> (looked_up: int, ok: bool) {
 	_ = pci_topology.topology_add_root_bus(&bus_topology, 0, 0, 255, DEFAULT_ROOT_ECAM_BASE)
 	buses_seen: [PCI_BUS_COUNT]bool
 	buses: [PCI_BUS_COUNT]u32
-	bus_count := 1
-	buses_seen[0] = true
-	capacity_told := false
+	bus_count        := 1
+	buses_seen[0]     = true
+	capacity_told    := false
 	no_block_devices := system.image_resource_find(image, "no_block_devices") != nil
+
 	for next := 0; next < bus_count; next += 1 {
 		bus := buses[next]
-		for device in u32(0) ..< 32 {
-			for function in u32(0) ..< 8 {
-				place := pci.Place{bus = bus, device = device, function = function}
+
+		for device in u32(0)..<32 {
+			for function in u32(0)..<8 {
+				place    := pci.Place {bus = bus, device = device, function = function}
 				identity := pci.read_32(place, 0)
 				if identity & 0xFFFF == 0xFFFF {
 					if function == 0 {
@@ -284,13 +295,13 @@ bus_classify_pass :: proc "contextless" () -> (looked_up: int, ok: bool) {
 					}
 					// The first other disk can otherwise become the data disk.
 					if no_block_devices && entry.role == .Block_Device {
-						system.log_fact(.Info, Block_Device_Excluded{bus = u64(bus), device = u64(device), function = u64(function)})
+						system.log_fact(.Info, Block_Device_Excluded {bus = u64(bus), device = u64(device), function = u64(function)})
 						break
 					}
 					if classified_device_count == CLASSIFIED_DEVICE_CAPACITY {
 						if !capacity_told {
 							capacity_told = true
-							system.log_fact(.Warning, Classified_Devices_Full{capacity = CLASSIFIED_DEVICE_CAPACITY})
+							system.log_fact(.Warning, Classified_Devices_Full {capacity = CLASSIFIED_DEVICE_CAPACITY})
 						}
 						break
 					}
@@ -304,7 +315,7 @@ bus_classify_pass :: proc "contextless" () -> (looked_up: int, ok: bool) {
 					// numbers of the firmware: a walk would not end.
 					if secondary > bus && !buses_seen[secondary] {
 						buses_seen[secondary] = true
-						buses[bus_count] = secondary
+						buses[bus_count]      = secondary
 						bus_count += 1
 					}
 				}
@@ -314,6 +325,7 @@ bus_classify_pass :: proc "contextless" () -> (looked_up: int, ok: bool) {
 			}
 		}
 	}
+
 	return looked_up, true
 }
 
@@ -324,9 +336,10 @@ bus_classify_pass :: proc "contextless" () -> (looked_up: int, ok: bool) {
 // line.
 bus_classify :: proc "contextless" () {
 	if status := configuration_open(); status != .Succeeded {
-		system.log_fact(.Warning, Bus_Configuration_Unread{status = status})
+		system.log_fact(.Warning, Bus_Configuration_Unread {status = status})
 		return
 	}
+
 	for devices_starts < DEVICES_RESTART_LIMIT {
 		if !devices_service_start() {
 			continue
@@ -334,10 +347,10 @@ bus_classify :: proc "contextless" () {
 		looked_up, ok := bus_classify_pass()
 		if ok {
 			bus_classified = true
-			system.log_fact(.Info, Bus_Classified{classified = u64(classified_device_count), looked_up = u64(looked_up)})
+			system.log_fact(.Info, Bus_Classified {classified = u64(classified_device_count), looked_up = u64(looked_up)})
 			return
 		}
-		system.log_fact(.Warning, Devices_Service_Silent{starts = u64(devices_starts)})
+		system.log_fact(.Warning, Devices_Service_Silent {starts = u64(devices_starts)})
 		classified_device_count = 0
 		// The reap of the loop frees its place: this service forgets it
 		// now, so the next start makes a new ring.
@@ -345,7 +358,8 @@ bus_classify :: proc "contextless" () {
 		root_stop_ask(stopped)
 		devices_service_end(stopped)
 	}
-	system.log_fact(.Error, Devices_Service_Absent{start_limit = DEVICES_RESTART_LIMIT})
+
+	system.log_fact(.Error, Devices_Service_Absent {start_limit = DEVICES_RESTART_LIMIT})
 }
 
 // classified_device_at gives the device that the devices service
@@ -356,6 +370,7 @@ classified_device_at :: proc "contextless" (place: pci.Place) -> (device: Classi
 			return item, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -367,6 +382,7 @@ classified_device_of_role :: proc "contextless" (role: rd.Device_Class_Role) -> 
 			return item, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -376,7 +392,7 @@ started_index_of :: proc "contextless" (item: ^Started) -> (index: int, ok: bool
 	if len(started) == 0 {
 		return 0, false
 	}
-	first := uintptr(&started[0])
+	first   := uintptr(&started[0])
 	address := uintptr(item)
 	if address < first || address >= first + uintptr(len(started)) * size_of(Started) || (address - first) % size_of(Started) != 0 {
 		return 0, false
@@ -400,7 +416,7 @@ devices_bind_send :: proc "contextless" (index: int) {
 		return
 	}
 	intrinsics.mem_copy_non_overlapping(&devices_region[discovered_offset], &bound_devices[index], size_of(rd.Pci_Discovered_Device))
-	_ = system.send(&devices_ring.commands, ring.Record{kind = u32(rd.Devices_Ring_Command.Bind_Device), tag = devices_tag_next(), values = {0 = discovered_offset, 1 = service_slot, 2 = spec_offset, 3 = rd.device_bind_identity_word(&bound_devices[index])}})
+	_ = system.send(&devices_ring.commands, ring.Record {kind = u32(rd.Devices_Ring_Command.Bind_Device), tag = devices_tag_next(), values = {0 = discovered_offset, 1 = service_slot, 2 = spec_offset, 3 = rd.device_bind_identity_word(&bound_devices[index])}})
 }
 
 // devices_bind_tell records the device of a device service that started,
@@ -412,23 +428,23 @@ devices_bind_tell :: proc "contextless" (driver: ^Started, armed: ^Armed_Device)
 	if !ok || armed == nil {
 		return
 	}
-	discovered := rd.Pci_Discovered_Device{
-		location             = {bus = u8(armed.place.bus), device = u8(armed.place.device), function = u8(armed.place.function)},
-		pci_vendor_id        = u16(armed.identity & 0xFFFF),
-		pci_device_id        = u16(armed.identity >> 16),
-		bars                 = armed.granted_bars,
-		bar_count            = armed.granted_bar_count,
+	discovered := rd.Pci_Discovered_Device {
+		location      = {bus = u8(armed.place.bus), device = u8(armed.place.device), function = u8(armed.place.function)},
+		pci_vendor_id = u16(armed.identity & 0xFFFF),
+		pci_device_id = u16(armed.identity >> 16),
+		bars      = armed.granted_bars,
+		bar_count = armed.granted_bar_count,
 		interrupt_vector     = armed.interrupt_vector,
 		has_interrupt        = true,
 		iommu_group_id       = armed.iommu_group_id,
 		shared_iommu_group   = armed.shared_iommu_group,
 		shared_group_granted = driver.shared_group_granted,
 		combined_group_owner = driver.combined_group_owner,
-		from_disk            = driver.from_disk,
-		iommu_covered        = armed.iommu_covered,
-		device_grant_serial  = driver.device_grant_serial,
+		from_disk     = driver.from_disk,
+		iommu_covered = armed.iommu_covered,
+		device_grant_serial = driver.device_grant_serial,
 	}
-	bound_devices[index] = discovered
+	bound_devices[index]        = discovered
 	bound_device_present[index] = true
 	if devices_process == nil {
 		// Started again within its bound, it gets each binding.
@@ -447,11 +463,11 @@ devices_release_tell :: proc "contextless" (driver: ^Started) {
 	}
 	location := bound_devices[index].location
 	bound_device_present[index] = false
-	bound_devices[index] = {}
+	bound_devices[index]        = {}
 	if devices_ring.head == nil {
 		return
 	}
-	_ = system.send(&devices_ring.commands, ring.Record{kind = u32(rd.Devices_Ring_Command.Release_Device), tag = devices_tag_next(), values = {0 = u64(location.bus), 1 = u64(location.device), 2 = u64(location.function)}})
+	_ = system.send(&devices_ring.commands, ring.Record {kind = u32(rd.Devices_Ring_Command.Release_Device), tag = devices_tag_next(), values = {0 = u64(location.bus), 1 = u64(location.device), 2 = u64(location.function)}})
 }
 
 // devices_answers reads the answers of the notices of the bindings, and
@@ -466,20 +482,22 @@ devices_answers :: proc "contextless" (wait: ^system.Wait) {
 	// A bounded count of answers in one pass: the records past it stay in
 	// the ring, and the wait below ends at once while the ring holds one.
 	read := 0
+
 	for record in root_receive(&devices_ring.completions, "the devices service") {
 		read += 1
 		status := rd.devices_ring_status_from_word(record.kind) or {
-			system.log_fact(.Warning, Devices_Answer_Refused{status_word = u64(record.kind)})
+			system.log_fact(.Warning, Devices_Answer_Refused {status_word = u64(record.kind)})
 			continue
 		}
 		switch status {
 		case .Ok:
 		case .Refused, .Bad_Command:
-			system.log_fact(.Warning, Devices_Notice_Refused{status_word = u64(record.kind), first_value = record.values[0], second_value = record.values[1]})
+			system.log_fact(.Warning, Devices_Notice_Refused {status_word = u64(record.kind), first_value = record.values[0], second_value = record.values[1]})
 		}
 		if read >= DEVICES_ANSWERS_PER_PASS {
 			break
 		}
 	}
+
 	system.wait_records(wait, &devices_ring.completions)
 }

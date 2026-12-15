@@ -31,7 +31,7 @@ management_packet :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
 	p[3] = 0x80
 	if m.phy_pending {
 		m.phy_pending = false
-		p[0] = 0xc0
+		p[0]  = 0xc0
 		p[26] = 6 if m.fault == .Wrong_Channel else m.channel
 		return p[:72]
 	}
@@ -46,25 +46,28 @@ management_packet :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
 exercise_association :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session) -> iwl7265.Init_Refusal {
 	// Refresh the selection after the empty scan. Only the second access
 	// point with this name offers the requested profile.
-	target := [6]u8{2,0,0,0,0,2}
+	target := [6]u8 {2, 0, 0, 0, 0, 2}
 
 	if iwl7265.associate_open(s, target) != .Configuration do return .Association
 	configured := m.link != nil && m.link.profile != nil
 	if !configured {
 		results: [2]iwl7265.Network
-		found, problem := iwl7265.discover(s, []u16{6,36}, results[:], &target)
+		found, problem := iwl7265.discover(s, []u16 {6, 36}, results[:], &target)
 		if problem != .None do return problem
 		if len(found) != 2 || s.selected.bssid != target do return .Association
 	}
 	input: iwl7265.Wpa2_Input
+
 	for &value, i in input.pmk do value = u8(i)
+
 	for &value, i in input.nonce do value = u8(i + 32)
+
 	if m.fault == .Wrong_Pmk do input.pmk[0] ~= 1
 	issue: iwl7265.Init_Refusal
 	if configured {
-		profile := m.link.profile
+		profile  := m.link.profile
 		input.pmk = profile.pmk
-		issue = iwl7265.associate_profile(s, profile.ssid[:profile.length], profile.bssid, profile.channel, &input)
+		issue     = iwl7265.associate_profile(s, profile.ssid[:profile.length], profile.bssid, profile.channel, &input)
 	} else if m.access_point.wpa2 {
 		if iwl7265.associate_open(s, target) != .Configuration do return .Association
 		issue = iwl7265.associate_wpa2(s, target, &input)
@@ -83,7 +86,7 @@ exercise_association :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Sessi
 		if !m.report.keys_verified do return .Key_Exchange
 	}
 	m.report.active_association = m.running && m.report.stops == 1 && s.state == .Associated &&
-	                              m.access_point.associated && s.selected.bssid == target
+	m.access_point.associated && s.selected.bssid == target
 	if !m.report.active_association || s.association_id != 42 || m.report.management_frames != 2 do return .Association
 	if iwl7265.associate_open(s, target) != .Configuration do return .Association
 	return .None

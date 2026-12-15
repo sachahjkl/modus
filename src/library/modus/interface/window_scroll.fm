@@ -19,7 +19,7 @@
 Window_Scroll_View :: struct {
 	scrolls_x, scrolls_y:      bool,
 	inner_width, inner_height: int,
-	most_x, most_y:            int,
+	most_x, most_y: int,
 }
 
 // window_scroll_view_of gives the view of a layout in a view. A bar takes
@@ -28,15 +28,17 @@ Window_Scroll_View :: struct {
 window_scroll_view_of :: proc "contextless" (layout_width, layout_height, view_width, view_height: int) -> (view: Window_Scroll_View) {
 	view.scrolls_x = layout_width > view_width
 	view.scrolls_y = layout_height > view_height
+
 	// Two passes: a bar only adds a bar, on the other axis.
-	for _ in 0 ..< 2 {
-		view.scrolls_x = layout_width > view_width - (view.scrolls_y ? SCROLL_BAR_THICKNESS : 0)
-		view.scrolls_y = layout_height > view_height - (view.scrolls_x ? SCROLL_BAR_THICKNESS : 0)
+	for _ in 0..<2 {
+		view.scrolls_x = layout_width > view_width - (view.scrolls_y ?SCROLL_BAR_THICKNESS: 0)
+		view.scrolls_y = layout_height > view_height - (view.scrolls_x ?SCROLL_BAR_THICKNESS: 0)
 	}
-	view.inner_width = max(view_width - (view.scrolls_y ? SCROLL_BAR_THICKNESS : 0), 0)
-	view.inner_height = max(view_height - (view.scrolls_x ? SCROLL_BAR_THICKNESS : 0), 0)
-	view.most_x = view.scrolls_x ? max(layout_width - view.inner_width, 0) : 0
-	view.most_y = view.scrolls_y ? max(layout_height - view.inner_height, 0) : 0
+
+	view.inner_width  = max(view_width - (view.scrolls_y ?SCROLL_BAR_THICKNESS: 0), 0)
+	view.inner_height = max(view_height - (view.scrolls_x ?SCROLL_BAR_THICKNESS: 0), 0)
+	view.most_x       = view.scrolls_x ?max(layout_width - view.inner_width, 0): 0
+	view.most_y       = view.scrolls_y ?max(layout_height - view.inner_height, 0): 0
 	return
 }
 
@@ -66,7 +68,7 @@ window_scroll_to_show :: proc "contextless" (scroll, inner, first, length, gap: 
 // one line.
 window_scroll_page :: proc "contextless" (scroll, inner, line: int, down: bool) -> int {
 	step := max(inner - line, line, 1)
-	return down ? scroll + step : scroll - step
+	return down ?scroll + step: scroll - step
 }
 
 // The place of the pointer while it is over a bar strip of a window that
@@ -83,7 +85,7 @@ WINDOW_SCROLL_GAP :: 8
 // past the view, as a drag held past the edge, maps as a place inside it.
 @(private)
 layout_point_of_view :: proc "contextless" (view: Window_Scroll_View, scroll_x, scroll_y, view_width, view_height, x, y: int) -> (layout_x, layout_y: int, in_layout: bool) {
-	over_vertical := view.scrolls_y && x >= view.inner_width && x < view_width && y >= 0 && y < view_height
+	over_vertical   := view.scrolls_y && x >= view.inner_width && x < view_width && y >= 0 && y < view_height
 	over_horizontal := view.scrolls_x && y >= view.inner_height && y < view_height && x >= 0 && x < view_width
 	if over_vertical || over_horizontal {
 		return WINDOW_POINTER_AWAY, WINDOW_POINTER_AWAY, false
@@ -102,7 +104,7 @@ layout_point_of_view :: proc "contextless" (view: Window_Scroll_View, scroll_x, 
 // window_scroll_event.
 window_layout_point :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.Window, view_x, view_y: int) -> (x, y: int, in_layout: bool) {
 	view_width, view_height := display.view_size(window)
-	view := window_scroll_view_of(window.width, window.height, view_width, view_height)
+	view     := window_scroll_view_of(window.width, window.height, view_width, view_height)
 	scroll_x := window_scroll_clamp(drawing.scroll_x, view.most_x)
 	scroll_y := window_scroll_clamp(drawing.scroll_y, view.most_y)
 	return layout_point_of_view(view, scroll_x, scroll_y, view_width, view_height, view_x, view_y)
@@ -123,14 +125,14 @@ window_layout_point :: proc "contextless" (drawing: ^Window_Drawing, window: ^di
 // a pointer over a bar or a lit or held bar, or a page key. A caller skips
 // an event with in_layout false: no drag of its own is active then.
 window_scroll_event :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.Window, event: display.Event, pointer_input := Pointer_Input.Scroll_Only) -> (layout_event: display.Event, in_layout: bool, show_due: bool) {
-	layout_event, in_layout = event, true
+	layout_event, in_layout  = event, true
 	view_width, view_height := display.view_size(window)
-	view := window_scroll_view_of(window.width, window.height, view_width, view_height)
+	view    := window_scroll_view_of(window.width, window.height, view_width, view_height)
 	scrolls := view.scrolls_x || view.scrolls_y
 	switch event.kind {
 	case .Pointer:
-		scroll_x := window_scroll_clamp(drawing.scroll_x, view.most_x)
-		scroll_y := window_scroll_clamp(drawing.scroll_y, view.most_y)
+		scroll_x    := window_scroll_clamp(drawing.scroll_x, view.most_x)
+		scroll_y    := window_scroll_clamp(drawing.scroll_y, view.most_y)
 		held_before := drawing.input.button_held
 		// A window whose frames take no pointer gets none while it fits: no
 		// hover and no press that it never took.
@@ -190,7 +192,7 @@ Pointer_Input :: enum u8 {
 // when its own state changes also draws when window_scroll_frame_take says
 // so.
 window_next_event :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.Window, pointer_input := Pointer_Input.Scroll_Only) -> (event: display.Event, ok: bool) {
-	read := display.next_event(window) or_return
+	read       := display.next_event(window) or_return
 	event, _, _ = window_scroll_event(drawing, window, read, pointer_input)
 	return event, true
 }
@@ -213,8 +215,8 @@ window_scroll_frame_take :: proc "contextless" (drawing: ^Window_Drawing) -> (du
 @(private)
 window_scroll_begin :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.Window, focus_before: Element_Identity) {
 	window_input_unshift(drawing)
-	drawing.focus_before = focus_before
-	drawing.bar_first = -1
+	drawing.focus_before     = focus_before
+	drawing.bar_first        = -1
 	view_width, view_height := display.view_size(window)
 	view := window_scroll_view_of(window.width, window.height, view_width, view_height)
 	drawing.scroll_x = window_scroll_clamp(drawing.scroll_x, view.most_x)
@@ -224,12 +226,12 @@ window_scroll_begin :: proc "contextless" (drawing: ^Window_Drawing, window: ^di
 	}
 	input := &drawing.input
 	drawing.view_pointer_x, drawing.view_pointer_y = input.pointer_x, input.pointer_y
-	drawing.view_press_x, drawing.view_press_y = input.press_x, input.press_y
+	drawing.view_press_x, drawing.view_press_y     = input.press_x, input.press_y
 	drawing.view_right_press_x, drawing.view_right_press_y = input.right_press_x, input.right_press_y
 	drawing.input_moved = true
 	press_in_layout, pointer_in_layout: bool
-	input.press_x, input.press_y, press_in_layout = layout_point_of_view(view, drawing.scroll_x, drawing.scroll_y, view_width, view_height, input.press_x, input.press_y)
-	input.right_press_x, input.right_press_y, _ = layout_point_of_view(view, drawing.scroll_x, drawing.scroll_y, view_width, view_height, input.right_press_x, input.right_press_y)
+	input.press_x, input.press_y, press_in_layout       = layout_point_of_view(view, drawing.scroll_x, drawing.scroll_y, view_width, view_height, input.press_x, input.press_y)
+	input.right_press_x, input.right_press_y, _         = layout_point_of_view(view, drawing.scroll_x, drawing.scroll_y, view_width, view_height, input.right_press_x, input.right_press_y)
 	input.pointer_x, input.pointer_y, pointer_in_layout = layout_point_of_view(view, drawing.scroll_x, drawing.scroll_y, view_width, view_height, input.pointer_x, input.pointer_y)
 	// A drag that a press in the layout started stays in the layout over a
 	// bar: the element that holds it follows the pointer.
@@ -248,7 +250,7 @@ window_input_unshift :: proc "contextless" (drawing: ^Window_Drawing) {
 	}
 	input := &drawing.input
 	input.pointer_x, input.pointer_y = drawing.view_pointer_x, drawing.view_pointer_y
-	input.press_x, input.press_y = drawing.view_press_x, drawing.view_press_y
+	input.press_x, input.press_y     = drawing.view_press_x, drawing.view_press_y
 	input.right_press_x, input.right_press_y = drawing.view_right_press_x, drawing.view_right_press_y
 	drawing.input_moved = false
 }
@@ -266,7 +268,7 @@ window_input_unshift :: proc "contextless" (drawing: ^Window_Drawing) {
 // them (hand_picture_show).
 @(private)
 window_scroll_end :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame, window: ^display.Window, bars: bool) {
-	drawing.bar_first = -1
+	drawing.bar_first        = -1
 	view_width, view_height := display.view_size(window)
 	view := window_scroll_view_of(window.width, window.height, view_width, view_height)
 	if !view.scrolls_x && !view.scrolls_y {
@@ -279,14 +281,16 @@ window_scroll_end :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame
 		drawing.scroll_logged = true
 		system.log(.Info, "interface: ", title, ": the layout of ", u64(window.width), "x", u64(window.height), " scrolls in a view of ", u64(view_width), "x", u64(view_height))
 	}
+
 	for &key in frame.input.keys[:frame.input.key_count] {
 		if key.taken || !view.scrolls_y || key.code != display.KEY_PAGE_UP && key.code != display.KEY_PAGE_DOWN {
 			continue
 		}
-		key.taken = true
+		key.taken        = true
 		drawing.scroll_y = window_scroll_clamp(window_scroll_page(drawing.scroll_y, view.inner_height, LINE, key.code == display.KEY_PAGE_DOWN), view.most_y)
 		system.log(.Info, "interface: ", title, ": the keys move the view to ", u64(drawing.scroll_x), ",", u64(drawing.scroll_y))
 	}
+
 	if frame.state.focus != drawing.focus_before && frame.focus_area_known {
 		area := frame.focus_area
 		before_x, before_y := drawing.scroll_x, drawing.scroll_y
@@ -303,8 +307,8 @@ window_scroll_end :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame
 		}
 	}
 	start_x, start_y := drawing.scroll_x, drawing.scroll_y
-	drawing.scroll_x = window_scroll_clamp(drawing.scroll_x, view.most_x)
-	drawing.scroll_y = window_scroll_clamp(drawing.scroll_y, view.most_y)
+	drawing.scroll_x  = window_scroll_clamp(drawing.scroll_x, view.most_x)
+	drawing.scroll_y  = window_scroll_clamp(drawing.scroll_y, view.most_y)
 	if !bars {
 		if drawing.scroll_x != start_x || drawing.scroll_y != start_y {
 			frame.scroll_moved = true
@@ -314,7 +318,7 @@ window_scroll_end :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame
 	// A bar inside a clip of the frame would be cut by it.
 	draw_clips_close(frame.table)
 	window_input_unshift(drawing)
-	inner := Area{0, 0, view.inner_width, view.inner_height}
+	inner := Area {0, 0, view.inner_width, view.inner_height}
 	drawing.bar_first = frame.table.record_count
 	if view.scrolls_y {
 		bar := scroll_bar(frame, {view.inner_width, 0, SCROLL_BAR_THICKNESS, view.inner_height}, identity("interface: the vertical scroll bar of the window"), .Vertical, {total = window.height, visible = view.inner_height, first = drawing.scroll_y}, {line = LINE}, "the window", inner)
@@ -345,8 +349,9 @@ window_scroll_move :: proc "contextless" (drawing: ^Window_Drawing) {
 	if drawing.scroll_x == 0 && drawing.scroll_y == 0 {
 		return
 	}
-	end := drawing.bar_first >= 0 ? min(drawing.bar_first, table.record_count) : table.record_count
+	end := drawing.bar_first >= 0 ?min(drawing.bar_first, table.record_count): table.record_count
 	units_x, units_y := -draw_record.units_of_pixels(drawing.scroll_x), -draw_record.units_of_pixels(drawing.scroll_y)
+
 	for &record in table.records[:end] {
 		moved, ok := draw_record.record_moved(record, units_x, units_y)
 		if ok {
@@ -356,7 +361,7 @@ window_scroll_move :: proc "contextless" (drawing: ^Window_Drawing) {
 				}
 			}
 		}
-		record = ok ? moved : draw_record.record_hidden(record)
+		record = ok ?moved: draw_record.record_hidden(record)
 	}
 }
 

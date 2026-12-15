@@ -43,13 +43,14 @@ merged: system.Record_Output(system.Any_Record)
 record: [module.RECORD_SIZE_LIMIT]u8
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	first_error: errors.Error_Record
 	ended_with_error := false
 	seen := false
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
 		item, status := system.input_read_any(&sources, record[:])
 		switch status {
@@ -68,7 +69,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// The root service fixed one record for each source: a
 				// ring of another size comes from no root service.
 				if !ended_with_error {
-					first_error = errors.error_make(.Bad_Value, .Record_Types, 0, i64(item.record_size), i64(merged.record_size), i64(item.tag))
+					first_error      = errors.error_make(.Bad_Value, .Record_Types, 0, i64(item.record_size), i64(merged.record_size), i64(item.tag))
 					ended_with_error = true
 				}
 				continue

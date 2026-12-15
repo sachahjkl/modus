@@ -23,7 +23,8 @@ partition_window_find :: proc "contextless" (layout: Gpt_Layout, type_guid: Gpt_
 	if limit > GPT_MAX_PARTITIONS {
 		limit = GPT_MAX_PARTITIONS
 	}
-	for i in 0 ..< limit {
+
+	for i in 0..<limit {
 		part := layout.partitions[i]
 		if !gpt_guid_equal(part.type_guid, type_guid) {
 			continue
@@ -35,12 +36,13 @@ partition_window_find :: proc "contextless" (layout: Gpt_Layout, type_guid: Gpt_
 		if span == max(u64) {
 			return {}, false
 		}
-		return Partition_Window{
+		return Partition_Window {
 			first_lba    = part.first_lba,
 			sector_count = span + 1,
 			active       = true,
 		}, true
 	}
+
 	return {}, false
 }
 

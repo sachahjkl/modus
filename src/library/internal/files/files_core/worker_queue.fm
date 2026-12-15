@@ -10,11 +10,11 @@
 QUEUE_CAPACITY :: 16
 
 Request_Kind :: enum u8 {
-	None            = 0,
-	Open_Initial    = 1,
-	Select_Store    = 2,
-	Enter_Tree      = 3,
-	Navigate_Up     = 4,
+	None         = 0,
+	Open_Initial = 1,
+	Select_Store = 2,
+	Enter_Tree   = 3,
+	Navigate_Up  = 4,
 	Navigate_Depth  = 5,
 	Select_Entry    = 6,
 	Apply_Filter    = 7,
@@ -29,17 +29,17 @@ Request_Kind :: enum u8 {
 }
 
 Result_Kind :: enum u8 {
-	None              = 0,
-	Opened            = 1,
-	Tree_Loaded       = 2,
-	Object_Inspected  = 3,
-	Filtered          = 4,
-	Entry_Changed     = 5,
-	Versions_Listed   = 6,
+	None        = 0,
+	Opened      = 1,
+	Tree_Loaded = 2,
+	Object_Inspected = 3,
+	Filtered         = 4,
+	Entry_Changed    = 5,
+	Versions_Listed  = 6,
 	Version_Previewed = 7,
 	Version_Restored  = 8,
-	Failed            = 9,
-	Editor_Opened     = 10,
+	Failed        = 9,
+	Editor_Opened = 10,
 }
 
 Worker_Request :: struct {
@@ -52,16 +52,16 @@ Worker_Request :: struct {
 }
 
 Worker_Result :: struct {
-	kind:            Result_Kind,
-	serial:          u64,
-	has_snapshot:    bool, // True only when worker wrote snapshots[snapshot_index] and awaits UI ack.
+	kind:         Result_Kind,
+	serial:       u64,
+	has_snapshot: bool, // True only when worker wrote snapshots[snapshot_index] and awaits UI ack.
 	snapshot_index:  int,
 	problem:         Problem_Kind,
 	store_connected: bool,
 	read_only:       bool,
 }
 
-Ring_Queue :: struct($T: typeid) {
+Ring_Queue :: struct ($T: typeid) {
 	items: [QUEUE_CAPACITY]T,
 	head:  int,
 	tail:  int,
@@ -73,7 +73,7 @@ queue_push :: proc "contextless" (q: ^Ring_Queue($T), item: ^T) -> bool {
 		return false
 	}
 	q.items[q.tail] = item^
-	q.tail = (q.tail + 1) % QUEUE_CAPACITY
+	q.tail   = (q.tail + 1) % QUEUE_CAPACITY
 	q.count += 1
 	return true
 }
@@ -82,8 +82,8 @@ queue_pop :: proc "contextless" (q: ^Ring_Queue($T), out: ^T) -> bool {
 	if q.count <= 0 {
 		return false
 	}
-	out^ = q.items[q.head]
-	q.head = (q.head + 1) % QUEUE_CAPACITY
+	out^     = q.items[q.head]
+	q.head   = (q.head + 1) % QUEUE_CAPACITY
 	q.count -= 1
 	return true
 }
@@ -108,16 +108,16 @@ inspect_object_stream :: proc "contextless" (
 	ast_text_buf: []u8 = nil,
 ) -> Problem_Kind {
 	snap.has_object = true
-	name_n := min(len(name), ENTRY_NAME_MAX_BYTES)
+	name_n         := min(len(name), ENTRY_NAME_MAX_BYTES)
 	copy(snap.object_name[:name_n], name[:name_n])
-	snap.object_name_len = u16(name_n)
-	snap.object_size = max(size, 0)
+	snap.object_name_len   = u16(name_n)
+	snap.object_size       = max(size, 0)
 	snap.object_generation = generation
-	snap.preview_len = 0
+	snap.preview_len       = 0
 	snap.preview_truncated = false
 	snap.has_hash = false
 	snap.preview_line_count = 0
-	snap.preview_language = .Plain
+	snap.preview_language   = .Plain
 
 	if size < 0 || read_fn == nil || len(chunk_buf) == 0 {
 		return .Object_Unreadable
@@ -125,8 +125,9 @@ inspect_object_stream :: proc "contextless" (
 
 	hasher := blake3.hasher_make()
 
-	total := u64(size)
+	total  := u64(size)
 	filled := u64(0)
+
 	for filled < total {
 		want := min(u64(len(chunk_buf)), total - filled)
 		part := read_fn(user_data, filled, chunk_buf[:want]) or prob {
@@ -145,17 +146,19 @@ inspect_object_stream :: proc "contextless" (
 	}
 
 	snap.object_hash = blake3.hasher_finish(&hasher)
-	snap.has_hash = true
+	snap.has_hash    = true
 	snap.preview_truncated = u64(snap.preview_len) < total
 	// If truncation sliced a multi-byte UTF-8 sequence at PREVIEW_MAX_BYTES,
 	// trim the incomplete trailing sequence (at most 3 bytes) for text check.
 	check_len := snap.preview_len
 	if snap.preview_truncated && check_len > 0 {
 		trimmed := 0
+
 		for trimmed < 3 && check_len > 0 && (snap.preview_bytes[check_len - 1] & 0xC0) == 0x80 {
 			check_len -= 1
-			trimmed += 1
+			trimmed   += 1
 		}
+
 		if check_len > 0 && snap.preview_bytes[check_len - 1] >= 0xC0 {
 			check_len -= 1
 		}

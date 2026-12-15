@@ -45,7 +45,7 @@ Page :: struct {
 
 // page_of gives the fresh bytes page of a process, or nil.
 page_of :: proc "contextless" (ctx: ^op.Context) -> ^Page {
-	return .Fresh_Bytes_Page in fixed_addresses.ranges_mapped(&ctx.values) ? (^Page)(uintptr(PAGE_ADDRESS)) : nil
+	return .Fresh_Bytes_Page in fixed_addresses.ranges_mapped(&ctx.values) ? (^Page)(uintptr(PAGE_ADDRESS)): nil
 }
 
 // READ_TRIES is the most reads of a page that changes, or that the root
@@ -61,7 +61,8 @@ read :: proc "contextless" (page: ^Page, last_change_count: u32) -> (bytes: [BYT
 	if page == nil {
 		return {}, last_change_count, false
 	}
-	for _ in 0 ..< READ_TRIES {
+
+	for _ in 0..<READ_TRIES {
 		before := intrinsics.atomic_load_explicit(&page.change_count, .Acquire)
 		if before == last_change_count || before == 0 {
 			return {}, last_change_count, false
@@ -71,17 +72,20 @@ read :: proc "contextless" (page: ^Page, last_change_count: u32) -> (bytes: [BYT
 			continue
 		}
 		words: [WORDS]u64
+
 		for &word, index in words {
 			word = intrinsics.atomic_load_explicit(&page.bytes[index], .Acquire)
 		}
+
 		if intrinsics.atomic_load_explicit(&page.change_count, .Acquire) != before {
 			intrinsics.mem_zero_volatile(&words, size_of(words))
 			continue
 		}
-		bytes = transmute([BYTES]u8)words
+		bytes = transmute([BYTES]u8) words
 		intrinsics.mem_zero_volatile(&words, size_of(words))
 		return bytes, before, true
 	}
+
 	return {}, last_change_count, false
 }
 
@@ -91,12 +95,14 @@ write :: proc "contextless" (page: ^Page, bytes: ^[BYTES]u8) {
 	if page == nil {
 		return
 	}
-	words := transmute([WORDS]u64)bytes^
+	words  := transmute([WORDS]u64) bytes^
 	before := page.change_count
 	intrinsics.atomic_store_explicit(&page.change_count, before + 1, .Release)
+
 	for word, index in words {
 		intrinsics.atomic_store_explicit(&page.bytes[index], word, .Release)
 	}
+
 	intrinsics.atomic_store_explicit(&page.change_count, before + CHANGE_STEP, .Release)
 	intrinsics.mem_zero_volatile(&words, size_of(words))
 }
@@ -108,8 +114,10 @@ clear :: proc "contextless" (page: ^Page) {
 	if page == nil {
 		return
 	}
-	for index in 0 ..< WORDS {
+
+	for index in 0..<WORDS {
 		intrinsics.atomic_store_explicit(&page.bytes[index], 0, .Release)
 	}
+
 	intrinsics.atomic_store_explicit(&page.change_count, 0, .Release)
 }

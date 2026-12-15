@@ -56,36 +56,36 @@ Act_Kind :: enum u8 {
 // The name of each kind in a model reply.
 @(rodata)
 ACT_KIND_NAMES := [Act_Kind]string {
-	.Eval_Lex       = "eval_lex",
-	.Eval_Step      = "eval_step",
-	.Read_Screen    = "read_screen",
+	.Eval_Lex = "eval_lex",
+	.Eval_Step = "eval_step",
+	.Read_Screen = "read_screen",
 	.Read_Log_Facts = "read_log_facts",
-	.Send_Key       = "send_key",
-	.Send_Pointer   = "send_pointer",
+	.Send_Key = "send_key",
+	.Send_Pointer = "send_pointer",
 }
 
 // Where an act stands. The runner writes the outcome of the bridge; the
 // window writes the decision of the principal.
 Act_State :: enum u8 {
-	Proposed             = 1, // The window shows it; the bridge has not answered yet.
-	Done                 = 2, // The bridge ran it: the text is its result.
-	Refused              = 3, // The bridge refused it at its border: the text says why.
+	Proposed = 1, // The window shows it; the bridge has not answered yet.
+	Done     = 2, // The bridge ran it: the text is its result.
+	Refused  = 3, // The bridge refused it at its border: the text says why.
 	Awaiting_Principal   = 4, // The bridge stopped it with Awaiting_Principal_Approval: the act dialog decides.
 	Allowed_By_Principal = 5, // The principal allowed it on the trusted display; eligible for verified single-use execution under an active wide grant when not gated by principal proof.
 	Refused_By_Principal = 6, // The principal refused it on the trusted display. Nothing runs.
-	Not_Shown            = 7, // The trusted display refused its act dialog for a cause other than Busy, or the window has no connection to it. Nothing runs.
+	Not_Shown = 7, // The trusted display refused its act dialog for a cause other than Busy, or the window has no connection to it. Nothing runs.
 }
 
 // Why the agent loop of one request ended. The values cross the border of
 // the export loop_end: 0 names no member.
 Agent_Loop_End :: enum u8 {
-	Final_Reply          = 1, // The model gave its final answer with no act.
-	Step_Limit           = 2, // The loop reached AGENT_LOOP_STEP_CAPACITY steps.
-	Repeated_Step        = 3, // A step repeated the exact acts of the step before.
+	Final_Reply   = 1, // The model gave its final answer with no act.
+	Step_Limit    = 2, // The loop reached AGENT_LOOP_STEP_CAPACITY steps.
+	Repeated_Step = 3, // A step repeated the exact acts of the step before.
 	Stopped_By_Principal = 4, // The principal stopped the loop from the window.
 	Model_Failed         = 5, // The model gave no reply or a reply that failed the border.
 	Window_Failed        = 6, // A call to the window failed.
-	Grant_Ended          = 7, // The grant or client access ended.
+	Grant_Ended = 7, // The grant or client access ended.
 }
 
 // agent_loop_end_of_word is the border of the word of a loop end cause:
@@ -137,6 +137,7 @@ act_kind_of_name :: proc "contextless" (name: string) -> (kind: Act_Kind, ok: bo
 			return candidate, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -203,13 +204,15 @@ act_name_valid :: proc "contextless" (text: string) -> bool {
 	if len(text) == 0 || len(text) > ACT_NAME_BYTES || text[0] < 'a' || text[0] > 'z' {
 		return false
 	}
-	for character in transmute([]u8)text {
+
+	for character in transmute([]u8) text {
 		letter := character >= 'a' && character <= 'z'
-		digit := character >= '0' && character <= '9'
+		digit  := character >= '0' && character <= '9'
 		if !letter && !digit && character != '_' {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -229,7 +232,7 @@ text_check :: proc "contextless" (text: string, bound: int) -> Text_Refusal {
 		return .Empty
 	case len(text) > bound:
 		return .Too_Long
-	case !text_encoding.text_valid(transmute([]u8)text):
+	case !text_encoding.text_valid(transmute([]u8) text):
 		return .Not_Text
 	}
 	return .None
@@ -288,17 +291,20 @@ act_table_shape_of_word :: proc "contextless" (word: i64) -> (shape: Act_Table_S
 // control byte. An empty text is a text: a cell can be empty.
 fixed_text :: proc "contextless" (bytes: []u8) -> (text: string, ok: bool) {
 	end := len(bytes)
+
 	for value, index in bytes {
 		if value == 0 {
 			end = index
 			break
 		}
 	}
+
 	for value in bytes[end:] {
 		if value != 0 {
 			return "", false
 		}
 	}
+
 	text = string(bytes[:end])
 	if end > 0 && !text_encoding.text_valid(bytes[:end]) {
 		return "", false

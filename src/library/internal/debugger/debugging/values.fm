@@ -52,7 +52,7 @@ located_integer :: proc "contextless" (ctx: ^Value_Context, located: Located, si
 	value = integer_of_bytes(bytes[:size])
 	bits := uint(size) * 8
 	if located.bit_size != 0 && uint(located.bit_size) < 64 && uint(located.bit_shift) < 64 {
-		bits = uint(located.bit_size)
+		bits  = uint(located.bit_size)
 		value = value >> uint(located.bit_shift) & (u64(1) << bits - 1)
 	}
 	if signed && bits < 64 && value & (u64(1) << (bits - 1)) != 0 {
@@ -138,7 +138,8 @@ slice_words :: proc "contextless" (ctx: ^Value_Context, located: Located) -> (ad
 	// The field table gives the two fields: the address is the field of a
 	// pointer type, the count the other one.
 	address_offset, count_offset := u64(0), u64(8)
-	for number in 0 ..< u32(2) {
+
+	for number in 0..<u32(2) {
 		field := debug_object.field_of_type(ctx.object, located.type, number) or {
 			break
 		}
@@ -149,8 +150,9 @@ slice_words :: proc "contextless" (ctx: ^Value_Context, located: Located) -> (ad
 			count_offset = u64(field.offset)
 		}
 	}
+
 	address = memory_word(ctx.reader, located.address + address_offset) or_return
-	count = memory_word(ctx.reader, located.address + count_offset) or_return
+	count   = memory_word(ctx.reader, located.address + count_offset) or_return
 	return address, count, true
 }
 
@@ -197,7 +199,7 @@ value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context
 			unreadable_write(writer, type.size)
 			return
 		}
-		text: string = value != 0 ? "true" : "false"
+		text: string = value != 0 ?"true": "false"
 		sentence.write_part(writer, text)
 	case .Float:
 		value := located_integer(ctx, located, type.size, false) or {
@@ -223,7 +225,8 @@ value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context
 			unreadable_write(writer, type.size)
 			return
 		}
-		for number in 0 ..< min(type.count, ENUMERATION_VALUES_SEARCHED) {
+
+		for number in 0..<min(type.count, ENUMERATION_VALUES_SEARCHED) {
 			name, named_value, has := debug_object.enumeration_value_of_type(ctx.object, located.type, number)
 			if !has {
 				break
@@ -233,6 +236,7 @@ value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context
 				return
 			}
 		}
+
 		if backing.kind == .Signed_Integer {
 			sentence.write_part(writer, i64(value))
 		} else {
@@ -245,7 +249,8 @@ value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context
 			return
 		}
 		sentence.write_part(writer, "{")
-		for number in 0 ..< type.count {
+
+		for number in 0..<type.count {
 			if number == RECORD_FIELDS_SHOWN {
 				sentence.write_part(writer, ", ... ")
 				sentence.write_part(writer, u64(type.count))
@@ -263,6 +268,7 @@ value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context
 			sentence.write_part(writer, " = ")
 			value_write(writer, ctx, part, depth + 1)
 		}
+
 		sentence.write_part(writer, "}")
 	case .Array:
 		if depth >= VALUE_DEPTH_LIMIT {
@@ -270,7 +276,8 @@ value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context
 			return
 		}
 		sentence.write_part(writer, "[")
-		for number in 0 ..< type.count {
+
+		for number in 0..<type.count {
 			if number == ARRAY_ELEMENTS_SHOWN {
 				sentence.write_part(writer, ", ... ")
 				sentence.write_part(writer, u64(type.count))
@@ -285,6 +292,7 @@ value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context
 			}
 			value_write(writer, ctx, part, depth + 1)
 		}
+
 		sentence.write_part(writer, "]")
 	case .String:
 		address, count, ok := slice_words(ctx, located)
@@ -302,11 +310,13 @@ value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context
 			sentence.write_part(writer, ", not readable")
 			return
 		}
+
 		for &b in bytes[:shown] {
 			if b < 0x20 || b > 0x7E {
 				b = '.'
 			}
 		}
+
 		sentence.write_part(writer, "\"")
 		sentence.write_part(writer, string(bytes[:shown]))
 		sentence.write_part(writer, "\"")
@@ -328,7 +338,7 @@ value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context
 		sentence.write_hex(writer, address)
 	case .None, .Union, .Other:
 		// The bytes of these kinds have no one reading: their size says it.
-		what: string = type.kind == .Union ? "a union of " : "a value of "
+		what: string = type.kind == .Union ?"a union of ": "a value of "
 		sentence.write_part(writer, what)
 		sentence.write_part(writer, u64(type.size))
 		sentence.write_part(writer, " bytes")
@@ -349,10 +359,10 @@ unreadable_write :: proc "contextless" (writer: ^sentence.Writer, size: u32) {
 // A value in a register gives only a field inside its 8 bytes.
 record_field :: proc "contextless" (ctx: ^Value_Context, located: Located, number: u32) -> (part: Located, name: string, found: bool) {
 	field := debug_object.field_of_type(ctx.object, located.type, number) or_return
-	part = {type = field.type, bit_shift = field.bit_shift, bit_size = field.bit_size}
+	part   = {type = field.type, bit_shift = field.bit_shift, bit_size = field.bit_size}
 	if located.in_memory {
 		part.in_memory = true
-		part.address = located.address + u64(field.offset)
+		part.address   = located.address + u64(field.offset)
 		return part, field.name, true
 	}
 	if field.offset >= 8 {
@@ -375,9 +385,9 @@ array_element :: proc "contextless" (ctx: ^Value_Context, located: Located, type
 
 // Why a path names no value.
 Resolve_Problem :: enum {
-	None           = 0,
-	No_Field       = 1, // The record has no field with the name of the step.
-	Not_A_Record   = 2, // A field of a value that is not a record, a union, a slice or a string.
+	None         = 0,
+	No_Field     = 1, // The record has no field with the name of the step.
+	Not_A_Record = 2, // A field of a value that is not a record, a union, a slice or a string.
 	Not_Indexable  = 3, // An index of a value that is not an array or a slice.
 	Index_Past_End = 4, // An index that is not below the count of the elements.
 	Not_A_Pointer  = 5, // A `^` after a value that is not a pointer, or after a pointer with no type.
@@ -405,7 +415,8 @@ pointer_target :: proc "contextless" (ctx: ^Value_Context, located: Located, typ
 // the step, from 0, where a problem was found.
 path_resolve :: proc "contextless" (ctx: ^Value_Context, start: Located, path: ^Path) -> (located: Located, problem: Resolve_Problem, step: int) {
 	located = start
-	for number in 0 ..< path.step_count {
+
+	for number in 0..<path.step_count {
 		item := path.steps[number]
 		type, has_type := debug_object.type_by_index(ctx.object, located.type)
 		switch item.kind {
@@ -431,7 +442,8 @@ path_resolve :: proc "contextless" (ctx: ^Value_Context, start: Located, path: ^
 				return {}, .Not_A_Record, number
 			}
 			found := false
-			for field_number in 0 ..< type.count {
+
+			for field_number in 0..<type.count {
 				part, name, has := record_field(ctx, located, field_number)
 				if !has {
 					break
@@ -441,6 +453,7 @@ path_resolve :: proc "contextless" (ctx: ^Value_Context, start: Located, path: ^
 					break
 				}
 			}
+
 			if !found {
 				return {}, .No_Field, number
 			}
@@ -451,7 +464,7 @@ path_resolve :: proc "contextless" (ctx: ^Value_Context, start: Located, path: ^
 			switch type.kind {
 			case .Array:
 				part := array_element(ctx, located, type, item.index) or {
-					return {}, located.in_memory ? .Index_Past_End : .Not_Indexable, number
+					return {}, located.in_memory ? .Index_Past_End: .Not_Indexable, number
 				}
 				located = part
 			case .Slice:
@@ -472,6 +485,7 @@ path_resolve :: proc "contextless" (ctx: ^Value_Context, start: Located, path: ^
 			}
 		}
 	}
+
 	return located, .None, 0
 }
 
@@ -493,7 +507,7 @@ value_part :: proc "contextless" (ctx: ^Value_Context, located: Located, number:
 		return located, "", number == 0
 	}
 	element_name :: proc "contextless" (buffer: []u8, number: u32) -> string {
-		writer := sentence.Writer{buffer = buffer}
+		writer := sentence.Writer {buffer = buffer}
 		sentence.write_part(&writer, "[")
 		sentence.write_part(&writer, u64(number))
 		sentence.write_part(&writer, "]")

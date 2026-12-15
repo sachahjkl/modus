@@ -9,24 +9,24 @@
 @(rodata)
 test_disks := Candidate_Disk.[
 	{
-		name          = "Modus Live USB / Boot Volume",
-		device_path   = "virtio-blk0",
-		iface         = .VirtIO_Blk,
+		name        = "Modus Live USB / Boot Volume",
+		device_path = "virtio-blk0",
+		iface       = .VirtIO_Blk,
 		total_sectors = 4096 * SECTORS_PER_MIB, // 4 GiB
 		is_live_media = true,
 	},
 	{
-		name          = "VirtIO-Blk System Disk",
-		device_path   = "virtio-blk1",
-		iface         = .VirtIO_Blk,
+		name        = "VirtIO-Blk System Disk",
+		device_path = "virtio-blk1",
+		iface       = .VirtIO_Blk,
 		total_sectors = 16384 * SECTORS_PER_MIB, // 16 GiB
 		esp_min_mib = 34, esp_max_mib = 16382,
 		is_live_media = false,
 	},
 	{
-		name          = "NVMe Workstation SSD",
-		device_path   = "nvme0n1",
-		iface         = .NVMe,
+		name        = "NVMe Workstation SSD",
+		device_path = "nvme0n1",
+		iface       = .NVMe,
 		total_sectors = 65536 * SECTORS_PER_MIB, // 64 GiB
 		esp_min_mib = 34, esp_max_mib = 65534,
 		is_live_media = false,
@@ -44,7 +44,9 @@ installer_target_view :: proc(t: ^testing.T) {
 	wizard_init(&s)
 	// Cross the former six-disk limit and keep the last row in view on resize.
 	disks: [9]Candidate_Disk
+
 	for &disk in disks do disk = test_disks[1]
+
 	disks[6] = test_disks[0]
 	wizard_start(&s, disks[:])
 	testing.expect(t, wizard_select_disk(&s, 8))
@@ -73,9 +75,11 @@ installer_without_a_disk :: proc(t: ^testing.T) {
 	wizard_init(&s)
 	wizard_start(&s)
 	testing.expect(t, len(s.disks) == 0 && s.selected_disk == -1 && s.cursor_disk == -1)
+
 	for key in (u32.[display.KEY_TAB, display.KEY_DOWN, display.KEY_ENTER, display.KEY_SPACE]) {
 		testing.expect(t, !wizard_handle_key(&s, key, 0))
 	}
+
 	testing.expect(t, !wizard_select_disk(&s, 0) && !wizard_next(&s))
 	testing.expect(t, s.step == .Target_Disk && s.planned_layout.partition_count == 0 && !s.confirm_erase)
 }
@@ -148,7 +152,7 @@ installer_pointer_confirmation :: proc(t: ^testing.T) {
 	handle_pointer_click(&s, 310, 320)
 	handle_pointer_click(&s, 310, 320)
 	testing.expect(t, s.step == .Review && !s.confirm_erase)
-	hit_rects.step = .Review
+	hit_rects.step    = .Review
 	hit_rects.confirm = {x = 16, y = 244, width = 448, height = 40}
 	handle_pointer_click(&s, 310, 320)
 	testing.expect(t, s.step == .Review && !s.confirm_erase)
@@ -179,7 +183,7 @@ installer_gpt_plan_write_and_validate_roundtrip :: proc(t: ^testing.T) {
 	testing.expect(t, gpt_disk.gpt_write_table_regions(head[:], tail[:], s.planned_layout) == .None)
 	layout, problem := gpt_disk.gpt_validate_regions(head[:], tail[:], disks[0].total_sectors)
 	testing.expect(t, problem == .None && layout.partition_count == 2)
-	esp := layout.partitions[0]
+	esp   := layout.partitions[0]
 	store := layout.partitions[1]
 	testing.expect(t, gpt_disk.gpt_guid_equal(esp.type_guid, gpt_disk.GUID_EFI_SYSTEM))
 	testing.expect(t, gpt_disk.gpt_guid_equal(store.type_guid, gpt_disk.GUID_MODUS_STORE))

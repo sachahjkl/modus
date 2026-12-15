@@ -18,7 +18,7 @@ LOG_COMPARTMENT_SIZE :: 320
 @(private = "file")
 compartment_memory :: proc(page_count: u64) -> []u8 {
 	total := int(page_count * PAGE_SIZE)
-	raw := _rt.heap_alloc(total)
+	raw   := _rt.heap_alloc(total)
 	slice := ([^]u8)(raw)[:total]
 	mem.bytes_zero(slice)
 	return slice
@@ -31,6 +31,7 @@ fill_numbered_compartment :: proc(buf: []u8, number: u8) -> []u8 {
 	for &value in buf {
 		value = number
 	}
+
 	return buf
 }
 
@@ -45,17 +46,21 @@ compartment_open_refuses_each_size_that_no_ring_of_compartments_has :: proc(t: ^
 	memory := compartment_memory(compartment_pages(CAPACITY, COMPARTMENT_SIZE_LIMIT))
 	defer _rt.heap_free(raw_data(memory))
 	address := raw_data(memory)
+
 	for size in (u32.[0, 1, size_of(Record) - 1, size_of(Record) + 8, LOG_COMPARTMENT_SIZE - 1, COMPARTMENT_SIZE_LIMIT + size_of(Record), max(u32)]) {
 		_, ok := compartment_open(address, compartment_pages(CAPACITY, size_of(Record)), size)
 		testing.expect(t, !ok, "invalid compartment size was taken")
 	}
+
 	_, nil_ok := compartment_open(nil, compartment_pages(CAPACITY, LOG_COMPARTMENT_SIZE), LOG_COMPARTMENT_SIZE)
 	testing.expect(t, !nil_ok)
 	smallest := compartment_pages(CAPACITY, LOG_COMPARTMENT_SIZE)
+
 	for page_count in (u64.[0, 1, smallest - 1, smallest + 1, compartment_pages(CAPACITY_LIMIT, LOG_COMPARTMENT_SIZE) + 1, max(u64)]) {
 		_, ok := compartment_open(address, page_count, LOG_COMPARTMENT_SIZE)
 		testing.expect(t, !ok, "invalid page count was taken for compartments")
 	}
+
 	// The ring of open, at each capacity.
 	for capacity := u32(CAPACITY); capacity <= CAPACITY_LIMIT; capacity *= 2 {
 		testing.expect_value(t, compartment_pages(capacity, size_of(Record)), pages(capacity))
@@ -63,6 +68,7 @@ compartment_open_refuses_each_size_that_no_ring_of_compartments_has :: proc(t: ^
 		records, records_ok := open(address, pages(capacity))
 		testing.expect(t, compartments_ok && records_ok && compartment_capacity(&compartments.commands) == capacity && uintptr(rawptr(compartments.completions.records)) == uintptr(rawptr(records.completions.records)))
 	}
+
 	// The ring of a log record at 256 compartments: 25 pages; the largest compartment.
 	testing.expect_value(t, compartment_pages(256, LOG_COMPARTMENT_SIZE), u64(25))
 	log_ring, log_ok := compartment_open(address, 25, LOG_COMPARTMENT_SIZE)
@@ -79,11 +85,13 @@ compartment_open_refuses_each_size_that_no_ring_of_compartments_has :: proc(t: ^
 @(test)
 a_queue_of_compartments_moves_each_compartment_whole_and_in_order :: proc(t: ^testing.T) {
 	page_count := compartment_pages(CAPACITY, LOG_COMPARTMENT_SIZE)
-	memory := compartment_memory(page_count)
+	memory     := compartment_memory(page_count)
 	defer _rt.heap_free(raw_data(memory))
+
 	for &value in memory[PAGE_SIZE:] {
 		value = UNTOUCHED_BYTE
 	}
+
 	stream, ok := compartment_open(raw_data(memory), page_count, LOG_COMPARTMENT_SIZE)
 	testing.expect(t, ok)
 	if !ok {
@@ -98,10 +106,12 @@ a_queue_of_compartments_moves_each_compartment_whole_and_in_order :: proc(t: ^te
 	testing.expect(t, !compartment_push(queue, fill_numbered_compartment(scratch[:LOG_COMPARTMENT_SIZE + 1], 1)))
 	testing.expect(t, !compartment_push(queue, nil))
 	testing.expect(t, queue.counters.write == 0 && memory[PAGE_SIZE] == UNTOUCHED_BYTE)
+
 	// Fill the queue, then one more.
-	for number in 0 ..< CAPACITY {
+	for number in 0..<CAPACITY {
 		testing.expect(t, compartment_push(queue, fill_numbered_compartment(scratch[:LOG_COMPARTMENT_SIZE], u8(number + 1))))
 	}
+
 	testing.expect(t, compartment_full(queue) && compartment_count(queue) == CAPACITY)
 	testing.expect(t, !compartment_push(queue, fill_numbered_compartment(scratch[:LOG_COMPARTMENT_SIZE], 0xEE)))
 	testing.expect_value(t, queue.counters.write, u32(CAPACITY))
@@ -112,8 +122,10 @@ a_queue_of_compartments_moves_each_compartment_whole_and_in_order :: proc(t: ^te
 	// A pop into memory of another size takes nothing.
 	short: [LOG_COMPARTMENT_SIZE - 1]u8
 	testing.expect(t, !compartment_pop(queue, short[:]) && queue.counters.read == 0)
-	for number in 0 ..< CAPACITY {
+
+	for number in 0..<CAPACITY {
 		testing.expect(t, compartment_pop(queue, into[:]))
+
 		for value in into {
 			if value != u8(number + 1) {
 				testing.expect(t, false, "the compartment is not whole")
@@ -121,6 +133,7 @@ a_queue_of_compartments_moves_each_compartment_whole_and_in_order :: proc(t: ^te
 			}
 		}
 	}
+
 	testing.expect(t, !compartment_pop(queue, into[:]) && !compartment_full(queue))
 }
 
@@ -130,10 +143,10 @@ a_queue_of_compartments_moves_each_compartment_whole_and_in_order :: proc(t: ^te
 @(test)
 hostile_counters_of_a_queue_of_compartments_are_refused :: proc(t: ^testing.T) {
 	page_count := compartment_pages(CAPACITY, LOG_COMPARTMENT_SIZE)
-	memory := compartment_memory(page_count)
+	memory     := compartment_memory(page_count)
 	defer _rt.heap_free(raw_data(memory))
 	stream, _ := compartment_open(raw_data(memory), page_count, LOG_COMPARTMENT_SIZE)
-	queue := &stream.commands
+	queue     := &stream.commands
 	into: [LOG_COMPARTMENT_SIZE]u8
 	scratch: [LOG_COMPARTMENT_SIZE]u8
 	queue.counters.write = CAPACITY + 1

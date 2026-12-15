@@ -9,20 +9,20 @@ _ft :: #import "std:testing"
 
 @(private = "file")
 test_hash :: proc(label: string) -> blake3.Hash {
-	raw := transmute([]u8)label
+	raw := transmute([]u8) label
 	return blake3.hash(raw)
 }
 
 @(private = "file")
 make_valid_terms :: proc() -> Wide_Grant_Terms {
 	terms := Wide_Grant_Terms {
-		principal_id          = 0,
+		principal_id = 0,
 		grantee_identity_hash = test_hash("agent-key-1"),
 		authorities_word      = wide_authorities_to_word({.View_Screen, .Send_Input, .Read_Semantic_Tree}),
 		target_window_count   = 2,
 		target_window_ids     = {0 = 101, 1 = 202},
-		duration_ms           = DEFAULT_WIDE_GRANT_DURATION_MS,
-		survives_restart      = false,
+		duration_ms      = DEFAULT_WIDE_GRANT_DURATION_MS,
+		survives_restart = false,
 	}
 	_ = wide_grant_terms_seal(&terms)
 	return terms
@@ -31,11 +31,12 @@ make_valid_terms :: proc() -> Wide_Grant_Terms {
 @(private = "file")
 build_chain :: proc(records: []Act_Record, grant_serial: u64, start_ts: u64) {
 	prev := GENESIS_PREVIOUS_HASH
-	for index in 0 ..< len(records) {
-		kind := Act_Kind.Frame_Read
+
+	for index in 0..<len(records) {
+		kind      := Act_Kind.Frame_Read
 		window_id := u64(101)
 		if index == 0 {
-			kind = .Grant_Started
+			kind      = .Grant_Started
 			window_id = 0
 		} else if index % 2 == 1 {
 			kind = .Key_Injected
@@ -50,7 +51,7 @@ build_chain :: proc(records: []Act_Record, grant_serial: u64, start_ts: u64) {
 			detail_word_1    = u64(index * 7),
 			previous_hash    = prev,
 		}
-		_ = act_record_seal(&records[index])
+		_    = act_record_seal(&records[index])
 		prev = records[index].record_hash
 	}
 }
@@ -67,6 +68,7 @@ test_enum_border_parsers_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 	if _, ok := wide_authority_from_word(max(u64)); ok {
 		testing.fail_now(t, "wide_authority_from_word accepted max(u64)")
 	}
+
 	for expected in Wide_Authority {
 		parsed, ok := wide_authority_from_word(u64(expected))
 		testing.expect(t, ok && parsed == expected)
@@ -74,11 +76,13 @@ test_enum_border_parsers_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 
 	// Wide_Authorities bitmask parser: refuses 0, bit 0, bit 6, high bits, max(u64)
 	bad_masks := u64.[0, 1, 1 << 6, 1 << 63, WIDE_AUTHORITY_KNOWN_MASK | 1, WIDE_AUTHORITY_KNOWN_MASK | (1 << 6), max(u64)]
+
 	for mask in bad_masks {
 		if _, ok := wide_authorities_from_word(mask); ok {
 			testing.fail_now(t, "wide_authorities_from_word accepted invalid mask")
 		}
 	}
+
 	all_word := wide_authorities_to_word({.View_Screen, .Send_Input, .Read_Semantic_Tree})
 	decoded, decoded_ok := wide_authorities_from_word(all_word)
 	testing.expect(t, decoded_ok && decoded == {.View_Screen, .Send_Input, .Read_Semantic_Tree})
@@ -107,6 +111,7 @@ test_enum_border_parsers_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 	if _, ok := wide_grant_state_from_word(max(u64)); ok {
 		testing.fail_now(t, "wide_grant_state_from_word accepted max(u64)")
 	}
+
 	for expected in Wide_Grant_State {
 		if expected == .None {
 			continue
@@ -125,6 +130,7 @@ test_enum_border_parsers_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 	if _, ok := act_kind_from_word(max(u64)); ok {
 		testing.fail_now(t, "act_kind_from_word accepted max(u64)")
 	}
+
 	for expected in Act_Kind {
 		if expected == .None {
 			continue
@@ -140,6 +146,7 @@ test_enum_border_parsers_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 	if _, ok := wide_grant_refusal_from_word(max(u64)); ok {
 		testing.fail_now(t, "wide_grant_refusal_from_word accepted max(u64)")
 	}
+
 	for expected in Wide_Grant_Refusal {
 		parsed, ok := wide_grant_refusal_from_word(u64(expected))
 		testing.expect(t, ok && parsed == expected)
@@ -259,13 +266,13 @@ test_terms_validation_refuses_every_invalid_edge :: proc(t: ^testing.T) {
 	// Boundary valid cases: 1 window + 1 ms, and 16 windows + MAX_WIDE_GRANT_DURATION_MS
 	{
 		min_terms := Wide_Grant_Terms {
-			principal_id          = 0,
+			principal_id = 0,
 			grantee_identity_hash = test_hash("agent-min"),
 			authorities_word      = wide_authorities_to_word({.View_Screen}),
 			target_window_count   = 1,
 			target_window_ids     = {0 = 1},
-			duration_ms           = 1,
-			survives_restart      = false,
+			duration_ms      = 1,
+			survives_restart = false,
 		}
 		testing.expect_value(t, wide_grant_terms_seal(&min_terms), Wide_Grant_Refusal.None)
 		testing.expect_value(t, wide_grant_terms_validate(&min_terms), Wide_Grant_Refusal.None)
@@ -274,16 +281,18 @@ test_terms_validation_refuses_every_invalid_edge :: proc(t: ^testing.T) {
 		testing.expect(t, !wide_grant_terms_contains_window(&min_terms, 2))
 
 		max_terms := Wide_Grant_Terms {
-			principal_id          = 42,
+			principal_id = 42,
 			grantee_identity_hash = test_hash("agent-max"),
 			authorities_word      = wide_authorities_to_word({.Read_Semantic_Tree}),
 			target_window_count   = MAX_TARGET_WINDOWS,
-			duration_ms           = MAX_WIDE_GRANT_DURATION_MS,
-			survives_restart      = false,
+			duration_ms      = MAX_WIDE_GRANT_DURATION_MS,
+			survives_restart = false,
 		}
-		for i in 0 ..< MAX_TARGET_WINDOWS {
+
+		for i in 0..<MAX_TARGET_WINDOWS {
 			max_terms.target_window_ids[i] = u64(i + 1)
 		}
+
 		testing.expect_value(t, wide_grant_terms_seal(&max_terms), Wide_Grant_Refusal.None)
 		testing.expect_value(t, wide_grant_terms_validate(&max_terms), Wide_Grant_Refusal.None)
 		testing.expect(t, wide_grant_terms_contains_window(&max_terms, 16))
@@ -293,10 +302,10 @@ test_terms_validation_refuses_every_invalid_edge :: proc(t: ^testing.T) {
 
 @(test)
 test_proof_validation_refuses_every_forgery :: proc(t: ^testing.T) {
-	terms := make_valid_terms()
+	terms         := make_valid_terms()
 	authority_key := test_hash("unlock-authority-key")
-	host_key := test_hash("host-principal-signing-key")
-	unlock_token := test_hash("local-unlock-session-token")
+	host_key      := test_hash("host-principal-signing-key")
+	unlock_token  := test_hash("local-unlock-session-token")
 
 	// The all-zero authority key is refused when a proof is made and when it is checked.
 	{
@@ -305,7 +314,7 @@ test_proof_validation_refuses_every_forgery :: proc(t: ^testing.T) {
 		good, _ := wide_grant_proof_make(authority_key, &terms, .Passphrase_Verified, .Local_Unlock_Dialog, 1, unlock_token, 1000)
 		testing.expect_value(t, wide_grant_proof_validate({}, &terms, &good, host_key, 0), Wide_Grant_Refusal.Invalid_Proof)
 		// A proof tagged under the zero key by a forger who calls the keyed hash itself.
-		forged := good
+		forged         := good
 		forged_payload := forged
 		forged_payload.proof_tag = {}
 		_, forged_ok := wide_grant_proof_tag({}, &forged_payload)
@@ -314,7 +323,7 @@ test_proof_validation_refuses_every_forgery :: proc(t: ^testing.T) {
 	}
 
 	// Missing proof (zero kind or zero tag)
-	empty_proof := Wide_Grant_Proof{}
+	empty_proof := Wide_Grant_Proof {}
 	testing.expect_value(t, wide_grant_proof_validate(authority_key, &terms, &empty_proof, host_key, 0), Wide_Grant_Refusal.Missing_Proof)
 
 	// Passphrase proof valid path
@@ -348,12 +357,12 @@ test_proof_validation_refuses_every_forgery :: proc(t: ^testing.T) {
 		testing.expect_value(t, wide_grant_proof_validate(authority_key, &terms, &bad, {}, 0), Wide_Grant_Refusal.Invalid_Proof)
 
 		bad = pass_proof
-		bad.origin_word = 0
+		bad.origin_word  = 0
 		bad.proof_tag, _ = wide_grant_proof_tag(authority_key, &bad)
 		testing.expect_value(t, wide_grant_proof_validate(authority_key, &terms, &bad, {}, 0), Wide_Grant_Refusal.Invalid_Proof)
 
 		bad = pass_proof
-		bad.origin_word = 99
+		bad.origin_word  = 99
 		bad.proof_tag, _ = wide_grant_proof_tag(authority_key, &bad)
 		testing.expect_value(t, wide_grant_proof_validate(authority_key, &terms, &bad, {}, 0), Wide_Grant_Refusal.Invalid_Proof)
 
@@ -378,7 +387,7 @@ test_proof_validation_refuses_every_forgery :: proc(t: ^testing.T) {
 	// The windows: a proof of other terms is refused for these terms.
 	{
 		wider := terms
-		wider.target_window_count = 3
+		wider.target_window_count  = 3
 		wider.target_window_ids[2] = 303
 		testing.expect_value(t, wide_grant_terms_seal(&wider), Wide_Grant_Refusal.None)
 		testing.expect_value(t, wide_grant_proof_validate(authority_key, &wider, &pass_proof, {}, 0), Wide_Grant_Refusal.Invalid_Proof)
@@ -438,10 +447,12 @@ test_authority_key_and_new_enums_at_the_border :: proc(t: ^testing.T) {
 		_, origin_ok := proof_origin_from_word(word)
 		testing.expect(t, !origin_ok, "proof origin word %d accepted")
 	}
+
 	for word in (u64.[0, u64(max(Revocation_Reason)) + 1, 99, max(u64)]) {
 		_, reason_ok := revocation_reason_from_word(word)
 		testing.expect(t, !reason_ok, "revocation reason word %d accepted")
 	}
+
 	origin, origin_ok := proof_origin_from_word(1)
 	testing.expect(t, origin_ok && origin == .Local_Unlock_Dialog)
 	reason, reason_ok := revocation_reason_from_word(3)
@@ -461,17 +472,17 @@ test_act_record_and_chain_verification_detects_every_tampering :: proc(t: ^testi
 
 	// Single record invalid edges
 	{
-		rec := Act_Record{sequence_number = 0, grant_serial = 0, act_kind_word = u64(Act_Kind.Frame_Read)}
+		rec := Act_Record {sequence_number = 0, grant_serial = 0, act_kind_word = u64(Act_Kind.Frame_Read)}
 		testing.expect_value(t, act_record_seal(&rec), Wide_Grant_Refusal.Chain_Tampered)
 
-		rec = Act_Record{sequence_number = 0, grant_serial = 1, act_kind_word = 0}
+		rec = Act_Record {sequence_number = 0, grant_serial = 1, act_kind_word = 0}
 		testing.expect_value(t, act_record_seal(&rec), Wide_Grant_Refusal.Chain_Tampered)
 
-		rec = Act_Record{sequence_number = 0, grant_serial = 1, act_kind_word = 99}
+		rec = Act_Record {sequence_number = 0, grant_serial = 1, act_kind_word = 99}
 		testing.expect_value(t, act_record_seal(&rec), Wide_Grant_Refusal.Chain_Tampered)
 
 		// Window-scoped input act with window 0 refused
-		rec = Act_Record{sequence_number = 0, grant_serial = 1, act_kind_word = u64(Act_Kind.Key_Injected), target_window_id = 0}
+		rec = Act_Record {sequence_number = 0, grant_serial = 1, act_kind_word = u64(Act_Kind.Key_Injected), target_window_id = 0}
 		testing.expect_value(t, act_record_seal(&rec), Wide_Grant_Refusal.Window_Not_In_Scope)
 	}
 
@@ -494,7 +505,7 @@ test_act_record_and_chain_verification_detects_every_tampering :: proc(t: ^testi
 		deleted[2] = base_chain[3]
 		deleted[3] = base_chain[4]
 		deleted[4] = base_chain[5]
-		r, idx := act_chain_verify(deleted[:])
+		r, idx    := act_chain_verify(deleted[:])
 		testing.expect_value(t, r, Wide_Grant_Refusal.Chain_Tampered)
 		testing.expect_value(t, idx, u64(2))
 	}
@@ -546,10 +557,12 @@ test_act_record_and_chain_verification_detects_every_tampering :: proc(t: ^testi
 		backward := base_chain
 		backward[2].timestamp_ms = backward[1].timestamp_ms - 1
 		testing.expect_value(t, act_record_seal(&backward[2]), Wide_Grant_Refusal.None)
-		for i in 3 ..< len(backward) {
+
+		for i in 3..<len(backward) {
 			backward[i].previous_hash = backward[i - 1].record_hash
 			testing.expect_value(t, act_record_seal(&backward[i]), Wide_Grant_Refusal.None)
 		}
+
 		r, idx := act_chain_verify(backward[:])
 		testing.expect_value(t, r, Wide_Grant_Refusal.Chain_Tampered)
 		testing.expect_value(t, idx, u64(2))
@@ -559,19 +572,19 @@ test_act_record_and_chain_verification_detects_every_tampering :: proc(t: ^testi
 	{
 		overflow_pair: [2]Act_Record
 		overflow_pair[0] = Act_Record {
-			sequence_number  = max(u64),
-			grant_serial     = 1,
-			timestamp_ms     = 10,
-			act_kind_word    = u64(Act_Kind.Grant_Started),
-			previous_hash    = GENESIS_PREVIOUS_HASH,
+			sequence_number = max(u64),
+			grant_serial    = 1,
+			timestamp_ms    = 10,
+			act_kind_word   = u64(Act_Kind.Grant_Started),
+			previous_hash   = GENESIS_PREVIOUS_HASH,
 		}
 		testing.expect_value(t, act_record_seal(&overflow_pair[0]), Wide_Grant_Refusal.None)
 		overflow_pair[1] = Act_Record {
-			sequence_number  = 0,
-			grant_serial     = 1,
-			timestamp_ms     = 20,
-			act_kind_word    = u64(Act_Kind.Frame_Read),
-			previous_hash    = overflow_pair[0].record_hash,
+			sequence_number = 0,
+			grant_serial    = 1,
+			timestamp_ms    = 20,
+			act_kind_word   = u64(Act_Kind.Frame_Read),
+			previous_hash   = overflow_pair[0].record_hash,
 		}
 		testing.expect_value(t, act_record_seal(&overflow_pair[1]), Wide_Grant_Refusal.None)
 		r, idx := act_chain_verify(overflow_pair[:], max(u64), GENESIS_PREVIOUS_HASH)

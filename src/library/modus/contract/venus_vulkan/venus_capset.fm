@@ -11,15 +11,15 @@ VENUS_CAPSET_BYTES :: 160
 VENUS_EXTENSION_MASK_WORDS :: 32
 
 Venus_Capset :: struct {
-	wire_format_version:                       u32,
-	vk_xml_version:                            u32,
+	wire_format_version: u32,
+	vk_xml_version:      u32,
 	vk_ext_command_serialization_spec_version: u32,
 	vk_mesa_venus_protocol_spec_version:       u32,
-	supports_blob_id_0:                        bool,
-	allow_vk_wait_syncs:                       bool,
-	supports_multiple_timelines:               bool,
-	use_guest_vram:                            bool,
-	vk_extension_mask:                         [VENUS_EXTENSION_MASK_WORDS]u32,
+	supports_blob_id_0:  bool,
+	allow_vk_wait_syncs: bool,
+	supports_multiple_timelines: bool,
+	use_guest_vram:    bool,
+	vk_extension_mask: [VENUS_EXTENSION_MASK_WORDS]u32,
 }
 
 @(private = "file")
@@ -51,20 +51,24 @@ venus_capset_decode :: proc "contextless" (data: []u8) -> (capset: Venus_Capset,
 	}
 	capset.vk_xml_version = capset_word(data, 1)
 	capset.vk_ext_command_serialization_spec_version = capset_word(data, 2)
-	capset.vk_mesa_venus_protocol_spec_version = capset_word(data, 3)
+	capset.vk_mesa_venus_protocol_spec_version       = capset_word(data, 3)
 	flag_ok: [4]bool
 	capset.supports_blob_id_0, flag_ok[0] = capset_flag(data, 4)
-	for index in 0 ..< VENUS_EXTENSION_MASK_WORDS {
+
+	for index in 0..<VENUS_EXTENSION_MASK_WORDS {
 		capset.vk_extension_mask[index] = capset_word(data, 5 + index)
 	}
-	capset.allow_vk_wait_syncs, flag_ok[1] = capset_flag(data, 37)
+
+	capset.allow_vk_wait_syncs, flag_ok[1]         = capset_flag(data, 37)
 	capset.supports_multiple_timelines, flag_ok[2] = capset_flag(data, 38)
 	capset.use_guest_vram, flag_ok[3] = capset_flag(data, 39)
+
 	for ok in flag_ok {
 		if !ok {
 			return {}, .Capset_Boolean_Invalid
 		}
 	}
+
 	return capset, .None
 }
 
@@ -78,12 +82,14 @@ venus_capset_encode :: proc "contextless" (capset: Venus_Capset, destination: []
 	byte_order.write_u32_little_endian(destination, 4, capset.vk_xml_version)
 	byte_order.write_u32_little_endian(destination, 8, capset.vk_ext_command_serialization_spec_version)
 	byte_order.write_u32_little_endian(destination, 12, capset.vk_mesa_venus_protocol_spec_version)
-	byte_order.write_u32_little_endian(destination, 16, capset.supports_blob_id_0 ? 1 : 0)
-	for index in 0 ..< VENUS_EXTENSION_MASK_WORDS {
+	byte_order.write_u32_little_endian(destination, 16, capset.supports_blob_id_0 ?1: 0)
+
+	for index in 0..<VENUS_EXTENSION_MASK_WORDS {
 		byte_order.write_u32_little_endian(destination, 20 + index * 4, capset.vk_extension_mask[index])
 	}
-	byte_order.write_u32_little_endian(destination, 148, capset.allow_vk_wait_syncs ? 1 : 0)
-	byte_order.write_u32_little_endian(destination, 152, capset.supports_multiple_timelines ? 1 : 0)
-	byte_order.write_u32_little_endian(destination, 156, capset.use_guest_vram ? 1 : 0)
+
+	byte_order.write_u32_little_endian(destination, 148, capset.allow_vk_wait_syncs ?1: 0)
+	byte_order.write_u32_little_endian(destination, 152, capset.supports_multiple_timelines ?1: 0)
+	byte_order.write_u32_little_endian(destination, 156, capset.use_guest_vram ?1: 0)
 	return VENUS_CAPSET_BYTES, .None
 }

@@ -16,8 +16,8 @@
 // ============================================================================
 
 // Upper bounds for agent screen wait requests so no wait can stay unbounded.
-AGENT_HANG_BOUND_MAX_MS :: u64(3_600_000)   // 1 hour maximum wait bound.
-AGENT_SETTLE_WINDOW_MAX_MS :: u64(60_000)   // 60 seconds maximum quiet settle window.
+AGENT_HANG_BOUND_MAX_MS :: u64(3_600_000) // 1 hour maximum wait bound.
+AGENT_SETTLE_WINDOW_MAX_MS :: u64(60_000) // 60 seconds maximum quiet settle window.
 
 // Closed capture mode for an agent screen request. Value 0 is refused.
 Agent_Capture_Mode :: enum u8 {
@@ -28,15 +28,15 @@ Agent_Capture_Mode :: enum u8 {
 
 // Closed outcome returned by settle tracker and agent screen evaluation.
 Agent_Screen_Status :: enum u8 {
-	Ready                         = 1,  // Immediate capture succeeded, or Wait_Changed observed a new generation.
-	Settled                       = 2,  // Wait_Settled met the quiet settle window with zero pending surfaces.
-	Changing                      = 3,  // Hang bound expired while still changing (or before any change arrived).
-	Waiting                       = 4,  // Condition not yet satisfied and hang bound has not expired.
-	Refused_Nil_Tracker           = 5,
+	Ready    = 1, // Immediate capture succeeded, or Wait_Changed observed a new generation.
+	Settled  = 2, // Wait_Settled met the quiet settle window with zero pending surfaces.
+	Changing = 3, // Hang bound expired while still changing (or before any change arrived).
+	Waiting  = 4, // Condition not yet satisfied and hang bound has not expired.
+	Refused_Nil_Tracker = 5,
 	Refused_Uninitialized_Tracker = 6,
-	Refused_Invalid_Mode          = 7,
-	Refused_Zero_Bound            = 8,
-	Refused_Bound_Too_Large       = 9,
+	Refused_Invalid_Mode    = 7,
+	Refused_Zero_Bound      = 8,
+	Refused_Bound_Too_Large = 9,
 	Refused_Invalid_Settle_Window = 10,
 	Refused_Timestamp_Backwards   = 11,
 	Refused_Generation_Backwards  = 12,
@@ -55,7 +55,7 @@ agent_screen_status_of_word :: proc "contextless" (word: u64) -> (status: Agent_
 
 // One agent screen capture or wait request.
 Agent_Screen_Request :: struct {
-	mode:             Agent_Capture_Mode,
+	mode: Agent_Capture_Mode,
 	since_generation: u64, // Used by Wait_Changed: wait until damage_generation > since_generation.
 	settle_ms:        u64, // Used by Wait_Settled: required quiet window in milliseconds (> 0).
 	hang_bound_ms:    u64, // Maximum wait duration in milliseconds (> 0 for wait modes).
@@ -64,23 +64,23 @@ Agent_Screen_Request :: struct {
 
 // One agent screen evaluation response.
 Agent_Screen_Response :: struct {
-	status:            Agent_Screen_Status,
-	mode:              Agent_Capture_Mode,
+	status: Agent_Screen_Status,
+	mode:   Agent_Capture_Mode,
 	damage_generation: u64,
-	screen:            Screen,
-	observed_at_ms:    u64,
-	quiet_elapsed_ms:  u64,
+	screen:         Screen,
+	observed_at_ms: u64,
+	quiet_elapsed_ms: u64,
 }
 
 // Tracks monotonic compositor damage generations, pending surface counts, and
 // quiet time since the last damage or pending surface.
 Settle_Tracker :: struct {
-	initialized:        bool,
-	damage_generation:  u64,
-	last_damage_at_ms:  u64,
+	initialized:         bool,
+	damage_generation:   u64,
+	last_damage_at_ms:   u64,
 	last_observed_at_ms: u64,
-	surfaces_pending:   u32,
-	screen:             Screen,
+	surfaces_pending:    u32,
+	screen: Screen,
 }
 
 // settle_tracker_init initializes tracker with a valid screen size, initial
@@ -104,7 +104,7 @@ settle_tracker_init :: proc "contextless" (
 		last_damage_at_ms   = now_ms,
 		last_observed_at_ms = now_ms,
 		surfaces_pending    = 0,
-		screen              = screen,
+		screen = screen,
 	}
 	return .Ready
 }
@@ -133,8 +133,8 @@ settle_tracker_observe :: proc "contextless" (
 	if damage_generation > tracker.damage_generation || surfaces_pending > 0 || tracker.surfaces_pending > 0 {
 		tracker.last_damage_at_ms = now_ms
 	}
-	tracker.damage_generation = damage_generation
-	tracker.surfaces_pending = surfaces_pending
+	tracker.damage_generation   = damage_generation
+	tracker.surfaces_pending    = surfaces_pending
 	tracker.last_observed_at_ms = now_ms
 	return .Ready
 }
@@ -168,12 +168,12 @@ agent_screen_evaluate :: proc "contextless" (
 		quiet_ms = now_ms - tracker.last_damage_at_ms
 	}
 
-	base := Agent_Screen_Response{
-		mode              = mode,
+	base := Agent_Screen_Response {
+		mode = mode,
 		damage_generation = tracker.damage_generation,
-		screen            = tracker.screen,
-		observed_at_ms    = now_ms,
-		quiet_elapsed_ms  = quiet_ms,
+		screen         = tracker.screen,
+		observed_at_ms = now_ms,
+		quiet_elapsed_ms = quiet_ms,
 	}
 
 	switch mode {
@@ -233,9 +233,9 @@ DISPLAY_TOKEN_PUBLIC_KEY_SIZE :: 32
 DISPLAY_TOKEN_SIGNATURE_SIZE :: 64
 
 // Validity window bounds, in seconds.
-DISPLAY_TOKEN_MAX_WINDOW_SECONDS :: u64(86_400)         // 1 day per issue or renewal.
+DISPLAY_TOKEN_MAX_WINDOW_SECONDS :: u64(86_400) // 1 day per issue or renewal.
 DISPLAY_TOKEN_DEFAULT_ABSOLUTE_SECONDS :: u64(7 * 86_400) // 7 days default absolute ceiling.
-DISPLAY_TOKEN_MAX_ABSOLUTE_SECONDS :: u64(30 * 86_400)  // 30 days hard absolute ceiling.
+DISPLAY_TOKEN_MAX_ABSOLUTE_SECONDS :: u64(30 * 86_400) // 30 days hard absolute ceiling.
 
 // Domain separation prefix for Ed25519 signatures over browser display tokens.
 DISPLAY_TOKEN_SIGNING_DOMAIN :: "modus display token v1"
@@ -279,24 +279,24 @@ Display_Token_Rights :: bit_set[Display_Token_Right; u64]
 
 // Closed verification and renewal status for browser display tokens.
 Display_Token_Status :: enum u8 {
-	Valid                             = 1,
-	Renewed                           = 2,
-	Refused_Nil_Input                 = 3,
-	Refused_Zero_Token_Id             = 4,
-	Refused_Zero_Public_Key           = 5,
-	Refused_Unknown_Transport         = 6,
-	Refused_Invalid_Rights            = 7,
-	Refused_Invalid_Window            = 8,
-	Refused_Absolute_End_Past_Limit   = 9,
-	Refused_Not_Yet_Valid             = 10,
-	Refused_Expired                   = 11,
-	Refused_Revoked                   = 12,
+	Valid   = 1,
+	Renewed = 2,
+	Refused_Nil_Input         = 3,
+	Refused_Zero_Token_Id     = 4,
+	Refused_Zero_Public_Key   = 5,
+	Refused_Unknown_Transport = 6,
+	Refused_Invalid_Rights    = 7,
+	Refused_Invalid_Window    = 8,
+	Refused_Absolute_End_Past_Limit = 9,
+	Refused_Not_Yet_Valid = 10,
+	Refused_Expired       = 11,
+	Refused_Revoked       = 12,
 	Refused_Invalid_Signature         = 13,
 	Refused_Renewal_Past_Absolute_End = 14,
 	Refused_Renewal_Window_Invalid    = 15,
 	Refused_Revocation_List_Full      = 16,
-	Refused_Buffer_Too_Small          = 17,
-	Refused_Malformed_Wire            = 18,
+	Refused_Buffer_Too_Small = 17,
+	Refused_Malformed_Wire   = 18,
 }
 
 // Border converters for browser gateway token enums and bit sets.
@@ -310,7 +310,7 @@ display_token_status_of_word :: proc "contextless" (word: u64) -> (status: Displ
 }
 
 display_token_rights_word :: proc "contextless" (rights: Display_Token_Rights) -> u64 {
-	return transmute(u64)rights
+	return transmute(u64) rights
 }
 
 // display_token_rights_of_word converts a transport u64 word into a valid
@@ -321,7 +321,7 @@ display_token_rights_of_word :: proc "contextless" (word: u64) -> (rights: Displ
 	if word == 0 || word & ~known != 0 {
 		return {}, false
 	}
-	rights = transmute(Display_Token_Rights)word
+	rights = transmute(Display_Token_Rights) word
 	if .Input in rights && .View not_in rights {
 		return {}, false
 	}
@@ -340,11 +340,11 @@ Token_Signature_Verify_Proc :: #type proc "contextless" (
 // Signed browser display token bound to one principal, transport, rights set,
 // 1-day sliding validity window, and immutable absolute_end_unix ceiling.
 Display_Token :: struct {
-	token_id:          u64,
-	principal_id:      u64,
-	transport:         Gateway_Transport,
-	rights:            Display_Token_Rights,
-	issued_at_unix:    u64,
+	token_id:       u64,
+	principal_id:   u64,
+	transport:      Gateway_Transport,
+	rights:         Display_Token_Rights,
+	issued_at_unix: u64,
 	expires_at_unix:   u64,
 	absolute_end_unix: u64,
 	signature:         [DISPLAY_TOKEN_SIGNATURE_SIZE]u8,
@@ -359,9 +359,11 @@ Token_Revocation_List :: struct {
 @(private = "file")
 public_key_is_zero :: proc "contextless" (key: [DISPLAY_TOKEN_PUBLIC_KEY_SIZE]u8) -> bool {
 	accumulated: u8 = 0
+
 	for b in key {
 		accumulated |= b
 	}
+
 	return accumulated == 0
 }
 
@@ -371,13 +373,15 @@ token_revocation_contains :: proc "contextless" (list: ^Token_Revocation_List, t
 	if list == nil || token_id == 0 {
 		return false
 	}
-	limit := min(int(list.count), TOKEN_REVOCATION_CAPACITY)
+	limit       := min(int(list.count), TOKEN_REVOCATION_CAPACITY)
 	matched: u64 = 0
-	for index in 0 ..< limit {
-		diff := list.revoked_ids[index] ~ token_id
-		is_equal := u64(diff == 0 ? 1 : 0)
-		matched |= is_equal
+
+	for index in 0..<limit {
+		diff     := list.revoked_ids[index] ~ token_id
+		is_equal := u64(diff == 0 ?1: 0)
+		matched  |= is_equal
 	}
+
 	return matched != 0
 }
 
@@ -446,9 +450,11 @@ display_token_signing_bytes :: proc "contextless" (
 	signing_bytes[22] = 0
 	signing_bytes[23] = DISPLAY_TOKEN_VERSION
 	signing_bytes[24] = u8(transport)
-	for index in 25 ..< 32 {
+
+	for index in 25..<32 {
 		signing_bytes[index] = 0
 	}
+
 	byte_order.write_u64_little_endian(signing_bytes[:], 32, token.token_id)
 	byte_order.write_u64_little_endian(signing_bytes[:], 40, token.principal_id)
 	byte_order.write_u64_little_endian(signing_bytes[:], 48, display_token_rights_word(rights))
@@ -486,19 +492,23 @@ display_token_wire_decode :: proc "contextless" (
 		return {}, .Refused_Malformed_Wire
 	}
 	domain := DISPLAY_TOKEN_SIGNING_DOMAIN
-	for i in 0 ..< len(domain) {
+
+	for i in 0..<len(domain) {
 		if wire_bytes[i] != domain[i] {
 			return {}, .Refused_Malformed_Wire
 		}
 	}
+
 	if wire_bytes[22] != 0 || wire_bytes[23] != DISPLAY_TOKEN_VERSION {
 		return {}, .Refused_Malformed_Wire
 	}
-	for i in 25 ..< 32 {
+
+	for i in 25..<32 {
 		if wire_bytes[i] != 0 {
 			return {}, .Refused_Malformed_Wire
 		}
 	}
+
 	transport := gateway_transport_of_word(u64(wire_bytes[24])) or {
 		return {}, .Refused_Unknown_Transport
 	}
@@ -506,12 +516,12 @@ display_token_wire_decode :: proc "contextless" (
 	rights := display_token_rights_of_word(rights_word) or {
 		return {}, .Refused_Invalid_Rights
 	}
-	parsed := Display_Token{
-		token_id          = byte_order.read_u64_little_endian(wire_bytes, 32),
-		principal_id      = byte_order.read_u64_little_endian(wire_bytes, 40),
-		transport         = transport,
-		rights            = rights,
-		issued_at_unix    = byte_order.read_u64_little_endian(wire_bytes, 56),
+	parsed := Display_Token {
+		token_id       = byte_order.read_u64_little_endian(wire_bytes, 32),
+		principal_id   = byte_order.read_u64_little_endian(wire_bytes, 40),
+		transport      = transport,
+		rights         = rights,
+		issued_at_unix = byte_order.read_u64_little_endian(wire_bytes, 56),
 		expires_at_unix   = byte_order.read_u64_little_endian(wire_bytes, 64),
 		absolute_end_unix = byte_order.read_u64_little_endian(wire_bytes, 72),
 	}
@@ -582,9 +592,9 @@ display_token_verify_and_renew :: proc "contextless" (
 	}
 
 	renewed := token^
-	renewed.issued_at_unix = now_unix
+	renewed.issued_at_unix  = now_unix
 	renewed.expires_at_unix = requested_new_expiry
-	renewed.signature = {}
+	renewed.signature       = {}
 	return renewed, .Renewed
 }
 
@@ -605,11 +615,11 @@ GATEWAY_FRAME_PAYLOAD_LIMIT :: u32(RECORD_HEADER_SIZE + SERVICE_BODY_LIMIT)
 
 // Closed kind of a binary gateway frame. Value 0 is refused.
 Gateway_Frame_Kind :: enum u8 {
-	Auth_Token           = 1, // First frame of a browser session carrying a serialized Display_Token.
+	Auth_Token = 1, // First frame of a browser session carrying a serialized Display_Token.
 	Token_Renew_Request  = 2, // Browser requests a sliding renewal before expiry.
 	Token_Renew_Response = 3, // Gateway returns a freshly signed renewed Display_Token.
 	Display_Record       = 4, // Carries one remote_display Record_Header + body verbatim.
-	Close                = 5, // Explicit session close with Display_Error word.
+	Close = 5, // Explicit session close with Display_Error word.
 }
 
 // Closed flag bits for a binary gateway frame.
@@ -622,9 +632,9 @@ GATEWAY_FRAME_FLAGS_VALID_MASK :: u8(1)
 
 // Closed refusal reasons returned by gateway_frame_encode and gateway_frame_decode.
 Gateway_Frame_Problem :: enum u8 {
-	None                = 0,
-	Truncated           = 1,
-	Bad_Magic           = 2,
+	None      = 0,
+	Truncated = 1,
+	Bad_Magic = 2,
 	Unsupported_Version = 3,
 	Unknown_Transport   = 4,
 	Unknown_Kind        = 5,
@@ -645,7 +655,7 @@ gateway_frame_flags_of_word :: proc "contextless" (word: u8) -> (flags: Gateway_
 	if word & ~GATEWAY_FRAME_FLAGS_VALID_MASK != 0 {
 		return {}, false
 	}
-	return transmute(Gateway_Frame_Flags)word, true
+	return transmute(Gateway_Frame_Flags) word, true
 }
 
 gateway_frame_problem_of_word :: proc "contextless" (word: u64) -> (problem: Gateway_Frame_Problem, ok: bool) {
@@ -663,10 +673,10 @@ gateway_frame_problem_of_word :: proc "contextless" (word: u64) -> (problem: Gat
 //   [8..12]  sequence (u32 LE)
 //   [12..16] payload_length (u32 LE)
 Gateway_Frame_Header :: struct {
-	transport:      Gateway_Transport,
-	kind:           Gateway_Frame_Kind,
-	flags:          Gateway_Frame_Flags,
-	sequence:       u32,
+	transport: Gateway_Transport,
+	kind:      Gateway_Frame_Kind,
+	flags:     Gateway_Frame_Flags,
+	sequence:  u32,
 	payload_length: u32,
 }
 
@@ -685,7 +695,7 @@ gateway_frame_encode :: proc "contextless" (
 	kind := gateway_frame_kind_of_word(u64(header.kind)) or {
 		return 0, .Unknown_Kind
 	}
-	flags_word := transmute(u8)header.flags
+	flags_word := transmute(u8) header.flags
 	if _, flags_ok := gateway_frame_flags_of_word(flags_word); !flags_ok {
 		return 0, .Invalid_Flags
 	}
@@ -739,7 +749,7 @@ gateway_frame_decode :: proc "contextless" (
 	if frame_bytes[15] != 0 {
 		return {}, nil, .Non_Zero_Reserved
 	}
-	sequence := byte_order.read_u32_little_endian(frame_bytes, 16)
+	sequence       := byte_order.read_u32_little_endian(frame_bytes, 16)
 	payload_length := byte_order.read_u32_little_endian(frame_bytes, 20)
 	if payload_length > GATEWAY_FRAME_PAYLOAD_LIMIT {
 		return {}, nil, .Payload_Too_Large
@@ -752,11 +762,11 @@ gateway_frame_decode :: proc "contextless" (
 		return {}, nil, .Trailing_Bytes
 	}
 
-	header = Gateway_Frame_Header{
-		transport      = transport,
-		kind           = kind,
-		flags          = flags,
-		sequence       = sequence,
+	header = Gateway_Frame_Header {
+		transport = transport,
+		kind      = kind,
+		flags     = flags,
+		sequence  = sequence,
 		payload_length = payload_length,
 	}
 	return header, frame_bytes[GATEWAY_FRAME_HEADER_SIZE:], .None

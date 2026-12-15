@@ -91,38 +91,38 @@ CALLS_AT_ONCE :: 4
 // The application error code of a RESET_STREAM or a STOP_SENDING of a call
 // stream, and of a CONNECTION_CLOSE of the application.
 Stream_Error :: enum u64 {
-	None      = 0, // No error: a CONNECTION_CLOSE of a normal end.
+	None = 0, // No error: a CONNECTION_CLOSE of a normal end.
 	// The request has more than REQUEST_LIMIT bytes: the remote service
 	// sends STOP_SENDING and RESET_STREAM before any call.
 	Too_Large = 1,
 	// A bound of time of the remote service passed: a request that was not
 	// complete, or an answer that the host did not take, in its bound. The
 	// remote service logs which one.
-	Timeout   = 2,
+	Timeout = 2,
 	// The host gave up the call: a reset of the host. A call that ran keeps
 	// its effects.
 	Cancelled = 3,
 	// A CONNECTION_CLOSE of the remote service: the grant of the key of the
 	// client ended while the connection was open. Its principal revoked it,
 	// or locked its session (client_table.odin).
-	Revoked   = 4,
+	Revoked = 4,
 }
 
 // The name of each code, for the log of the two sides.
 @(rodata)
 STREAM_ERROR_NAMES := [Stream_Error]string {
-	.None      = "None",
+	.None = "None",
 	.Too_Large = "Too_Large",
-	.Timeout   = "Timeout",
+	.Timeout = "Timeout",
 	.Cancelled = "Cancelled",
-	.Revoked   = "Revoked",
+	.Revoked = "Revoked",
 }
 
 // stream_error_name gives the name of an application error code, or "" for
 // a code that this contract does not name.
 stream_error_name :: proc "contextless" (code: u64) -> string {
 	stream_error, known := enum_word.member_of_word(Stream_Error, code)
-	return known ? STREAM_ERROR_NAMES[stream_error] : ""
+	return known ?STREAM_ERROR_NAMES[stream_error]: ""
 }
 
 // stream_header_read is the one border of the stream header: the first
@@ -144,7 +144,7 @@ stream_header_error :: proc "contextless" (reading: format_header.Header_Reading
 		return refuse(.Too_Small, .Bytes, FIELD_FORMAT, i64(reading.byte_count), STREAM_HEADER_SIZE)
 	case .Other_Magic:
 		found_magic := reading.found_magic
-		return refuse(.Bad_Value, .None, FIELD_FORMAT, transmute(i64)found_magic)
+		return refuse(.Bad_Value, .None, FIELD_FORMAT, transmute(i64) found_magic)
 	case .Other_Version:
 		return refuse(.Bad_Value, .Versions, FIELD_FORMAT, i64(reading.found_version), i64(format_header.identity(.Remote_Stream).version))
 	}
@@ -205,8 +205,8 @@ Request :: struct {
 	// (isolated.Table_Field, 32 bytes) in the argument record. 0: the export
 	// has none. The end and not the start, because a field at offset 0 is
 	// valid.
-	details_end:  u32,
-	_:            [2]u32, // The error record of a call comes back in the answer, never from the call region.
+	details_end: u32,
+	_: [2]u32, // The error record of a call comes back in the answer, never from the call region.
 }
 #assert(size_of(Request) == 116)
 #assert(offset_of(Request, kind) == KIND_OFFSET)
@@ -237,8 +237,8 @@ Answer :: struct {
 	total:         u32, // The bytes of the result after this header.
 	value:         i64, // The value of the export; 0 when the outcome is not Succeeded.
 	details:       u32, // A call that failed: the count of its error details, of the full answer, at most the largest u32. The bytes of the answer are the details that fit.
-	hash:          [32]u8, // The hash of the module of the service that runs, when the remote service knows it.
-	error:         errors.Error_Record, // The record of a refusal, or of an export that failed.
+	hash:  [32]u8, // The hash of the module of the service that runs, when the remote service knows it.
+	error: errors.Error_Record, // The record of a refusal, or of an export that failed.
 }
 #assert(size_of(Answer) == 128)
 #assert(offset_of(Answer, relay_outcome) == KIND_OFFSET)
@@ -312,7 +312,7 @@ request_check :: proc "contextless" (bytes: []u8, region_size: u64) -> (request:
 	if len(bytes) < REQUEST_SIZE {
 		return {}, nil, refuse(.Too_Small, .Bytes, 0, i64(len(bytes)), REQUEST_SIZE), false
 	}
-	request = read(bytes, Request)
+	request        = read(bytes, Request)
 	kind, kind_ok := request_kind_of_word(request.kind)
 	rest := u64(len(bytes) - REQUEST_SIZE)
 	switch {
@@ -430,7 +430,7 @@ details_bytes :: proc "contextless" (request: Request, region: []u8) -> (bytes: 
 // and the host says so.
 details_shown :: proc "contextless" (answer: Answer, byte_count: u64) -> (shown: u64, sound: bool) {
 	records := byte_count / isolated.ERROR_RECORD_SIZE
-	shown = min(records, u64(answer.details))
+	shown    = min(records, u64(answer.details))
 	return shown, byte_count % isolated.ERROR_RECORD_SIZE == 0 && records <= u64(answer.details)
 }
 
@@ -442,9 +442,9 @@ answer_write :: proc "contextless" (out: []u8, header: Answer, result: []u8) -> 
 	if total > REGION_SIZE || u64(len(out)) < ANSWER_SIZE + total {
 		return nil, false
 	}
-	header := header
+	header       := header
 	header.format = format_header.header_of(.Remote_Stream)
-	header.total = u32(total)
+	header.total  = u32(total)
 	write(out, header)
 	if total > 0 {
 		intrinsics.mem_copy_non_overlapping(raw_data(out[ANSWER_SIZE:]), raw_data(result), int(total))
@@ -464,7 +464,7 @@ answer_check :: proc "contextless" (bytes: []u8) -> (header: Answer, result: []u
 		return {}, nil, false
 	}
 	header = read(bytes, Answer)
-	rest := u64(len(bytes) - ANSWER_SIZE)
+	rest  := u64(len(bytes) - ANSWER_SIZE)
 	if u64(header.total) != rest || u64(header.total) > REGION_SIZE {
 		return {}, nil, false
 	}
@@ -478,7 +478,7 @@ request_write :: proc "contextless" (out: []u8, header: Request, arguments: []u8
 	if len(arguments) > REGION_SIZE || len(out) < REQUEST_SIZE + len(arguments) {
 		return nil, false
 	}
-	header := header
+	header       := header
 	header.format = format_header.header_of(.Remote_Stream)
 	header.arguments = u32(len(arguments))
 	write(out, header)
@@ -503,8 +503,10 @@ name_set :: proc "contextless" (name: ^[32]u8, text: string) -> bool {
 // first zero byte.
 name_text :: proc "contextless" (name: ^[32]u8) -> string {
 	count := 0
+
 	for count < len(name) && name[count] != 0 {
 		count += 1
 	}
+
 	return string(name[:count])
 }

@@ -67,15 +67,15 @@ Input_Closure :: struct {
 	local_pending: [builder.MAX_INPUT_OBJECTS]Pending_Tree,
 	pending:       []Pending_Tree,
 	pending_count: int,
-	tree:          [tree_hash.MAX_ENCODED_TREE_BYTES]u8,
+	tree: [tree_hash.MAX_ENCODED_TREE_BYTES]u8,
 	// A hash names a slot by its first 8 bytes: the hashes are BLAKE3 hashes
 	// that the walk checked, and a hash that a caller chose to collide only
 	// makes its own build slower, up to the bound of the walk.
-	local_seen:    [CLOSURE_SEEN_CAPACITY]Seen_Hash,
-	local_slots:   [CLOSURE_SLOT_COUNT]u32,
-	seen:          []Seen_Hash,
-	seen_count:    int,
-	slots:         []u32, // 1 + the index in seen; 0: an empty slot.
+	local_seen:  [CLOSURE_SEEN_CAPACITY]Seen_Hash,
+	local_slots: [CLOSURE_SLOT_COUNT]u32,
+	seen:        []Seen_Hash,
+	seen_count:  int,
+	slots:       []u32, // 1 + the index in seen; 0: an empty slot.
 }
 
 // A tree that the walk reads next, and how deep it is under its input.
@@ -93,15 +93,17 @@ input_closure_take :: proc "contextless" (walk: ^Input_Closure, inputs: []pr.Rec
 	if walk == nil || read_tree == nil || take_object == nil {
 		return .Buffer_Too_Small
 	}
-	walk.taken_count = 0
+	walk.taken_count   = 0
 	walk.pending_count = 0
-	walk.seen_count = 0
+	walk.seen_count    = 0
 	if walk.pending == nil {
 		walk.pending = walk.local_pending[:]
-		walk.seen = walk.local_seen[:]
-		walk.slots = walk.local_slots[:]
+		walk.seen    = walk.local_seen[:]
+		walk.slots   = walk.local_slots[:]
 	}
+
 	for &slot in walk.slots do slot = 0
+
 	for &input in inputs {
 		switch input.kind {
 		case .Blob:
@@ -114,6 +116,7 @@ input_closure_take :: proc "contextless" (walk: ^Input_Closure, inputs: []pr.Rec
 			}
 		}
 	}
+
 	for walk.pending_count > 0 {
 		walk.pending_count -= 1
 		next := walk.pending[walk.pending_count]
@@ -131,7 +134,8 @@ input_closure_take :: proc "contextless" (walk: ^Input_Closure, inputs: []pr.Rec
 			return refusal
 		}
 		count, _ := tree_hash.tree_validate(bytes)
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			entry := tree_hash.tree_entry_at(bytes, index) or {
 				return .Store_Damaged
 			}
@@ -147,6 +151,7 @@ input_closure_take :: proc "contextless" (walk: ^Input_Closure, inputs: []pr.Rec
 			}
 		}
 	}
+
 	return .None
 }
 
@@ -155,14 +160,16 @@ input_closure_take :: proc "contextless" (walk: ^Input_Closure, inputs: []pr.Rec
 @(private = "file")
 seen_find :: proc "contextless" (walk: ^Input_Closure, hash: blake3.Hash) -> (seen: ^Seen_Hash, slot: int) {
 	key := u64(hash[0]) | u64(hash[1]) << 8 | u64(hash[2]) << 16 | u64(hash[3]) << 24 | u64(hash[4]) << 32 | u64(hash[5]) << 40 | u64(hash[6]) << 48 | u64(hash[7]) << 56
-	slot = int(key & u64(len(walk.slots)-1))
+	slot = int(key & u64(len(walk.slots) - 1))
+
 	for walk.slots[slot] != 0 {
 		item := &walk.seen[walk.slots[slot] - 1]
 		if item.hash == hash {
 			return item, slot
 		}
-		slot = (slot + 1) & (len(walk.slots)-1)
+		slot = (slot + 1) & (len(walk.slots) - 1)
 	}
+
 	return nil, slot
 }
 
@@ -203,7 +210,7 @@ closure_take_once :: proc "contextless" (walk: ^Input_Closure, hash: blake3.Hash
 	take_object(hash, data) or refusal {
 		return refusal
 	}
-	seen.taken = true
+	seen.taken        = true
 	walk.taken_count += 1
 	return .None
 }

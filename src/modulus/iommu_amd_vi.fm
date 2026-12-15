@@ -90,10 +90,10 @@ amd_unit_check :: proc "contextless" (unit: ^Iommu_Unit, block: iommu.Amd_Unit) 
 	if place := u32(block.capability_offset); place >= 0x40 && place <= 0xFC && place % 4 == 0 {
 		unit.caches_not_present = iommu.amd_caches_not_present(configuration_read(bus, device, function, place))
 	}
-	unit.requester = requester
-	unit.levels = iommu.AMD_LEVELS
+	unit.requester   = requester
+	unit.levels      = iommu.AMD_LEVELS
 	unit.address_end = iommu.domain_address_end(iommu.AMD_LEVELS)
-	unit.windows = true
+	unit.windows     = true
 	return true
 }
 
@@ -103,9 +103,11 @@ amd_unit_check :: proc "contextless" (unit: ^Iommu_Unit, block: iommu.Amd_Unit) 
 amd_message_capability :: proc "contextless" (requester: u16) -> u32 {
 	bus, device, function := iommu.requester_bus(requester), iommu.requester_device(requester), iommu.requester_function(requester)
 	configuration: [bridge_requester.CONFIGURATION_WORDS]u32
+
 	for &word, index in configuration {
 		word = configuration_read(bus, device, function, u32(index) * 4)
 	}
+
 	return iommu.capability_offset(&configuration, iommu.CAPABILITY_MESSAGE)
 }
 
@@ -140,19 +142,21 @@ amd_tables_make :: proc "contextless" (remapping: bool) -> bool {
 	// bus that the root service numbers later, or past the buses of the
 	// table MCFG, has an entry that refuses it too.
 	amd_device_table = frames_allocate(iommu.AMD_DEVICE_TABLE_PAGES)
-	amd_empty_table = frames_allocate(1)
+	amd_empty_table  = frames_allocate(1)
 	if remapping {
 		amd_interrupt_tables = frames_allocate(1)
 	}
 	if amd_device_table == 0 || amd_empty_table == 0 || (remapping && amd_interrupt_tables == 0) {
 		return false
 	}
-	empty := iommu.amd_translation_words(amd_empty_table, iommu.AMD_LEVELS, 0, false)
+	empty      := iommu.amd_translation_words(amd_empty_table, iommu.AMD_LEVELS, 0, false)
 	interrupts := iommu.amd_interrupt_word(remapping, 0, 0)
-	for requester in u64(0) ..< iommu.AMD_DEVICE_TABLE_ENTRIES {
+
+	for requester in u64(0)..<iommu.AMD_DEVICE_TABLE_ENTRIES {
 		entry := direct(amd_device_table + requester * iommu.AMD_DEVICE_ENTRY_SIZE, [4]u64)
 		entry^ = {empty[0], empty[1], interrupts, 0}
 	}
+
 	if remapping {
 		// The settings of each range that names a requester add up: the
 		// table names a device of the chipset in one entry, often with the
@@ -162,8 +166,9 @@ amd_tables_make :: proc "contextless" (remapping: bool) -> bool {
 			if pass == 0 {
 				continue
 			}
-			for requester in u64(item.first) ..= u64(item.last) {
-				entry := direct(amd_device_table + requester * iommu.AMD_DEVICE_ENTRY_SIZE, [4]u64)
+
+			for requester in u64(item.first)..=u64(item.last) {
+				entry    := direct(amd_device_table + requester * iommu.AMD_DEVICE_ENTRY_SIZE, [4]u64)
 				entry[2] |= pass
 			}
 		}
@@ -217,13 +222,15 @@ amd_translation_write :: proc "contextless" (requester: u16, present: bool, top:
 // that no walk finds (a virtual function, a bus numbered later) is refused
 // there too. round_trip_cycles: the first invalidation of the first unit.
 amd_units_start :: proc "contextless" () -> (started: bool, round_trip_cycles: u64) {
-	for index in 0 ..< iommu_unit_count {
+	for index in 0..<iommu_unit_count {
 		unit := &iommu_units[index]
 		register_write_64(unit, iommu.AMD_REGISTER_EXCLUSION_BASE, 0)
 		register_write_64(unit, iommu.AMD_REGISTER_EXCLUSION_LIMIT, 0)
-		for register in u64(0) ..< iommu.AMD_MARC_REGISTER_COUNT {
+
+		for register in u64(0)..<iommu.AMD_MARC_REGISTER_COUNT {
 			register_write_64(unit, iommu.AMD_REGISTER_MARC_FIRST + register * 8, 0)
 		}
+
 		register_write_64(unit, iommu.AMD_REGISTER_DEVICE_TABLE, iommu.amd_device_table_register(amd_device_table, iommu.AMD_DEVICE_TABLE_PAGES))
 		register_write_64(unit, iommu.AMD_REGISTER_INVALIDATION_QUEUE, iommu.amd_ring_register(unit.queue))
 		register_write_64(unit, iommu.AMD_REGISTER_COMMAND_HEAD, 0)
@@ -237,13 +244,13 @@ amd_units_start :: proc "contextless" () -> (started: bool, round_trip_cycles: u
 		amd_message_interrupt_start(unit)
 		register_write_64(unit, iommu.AMD_REGISTER_CONTROL, iommu.AMD_CONTROL_STARTED)
 		unit_started := amd_status_wait(unit, iommu.AMD_STATUS_RUNS, true)
-		invalidated := true
+		invalidated  := true
 		if unit_started {
 			forget: Descriptor_Batch
 			if iommu.amd_extended_invalidate_all(unit.extended) {
 				batch_add(&forget, iommu.amd_command_all())
 			}
-			before := cycles_now()
+			before     := cycles_now()
 			invalidated = invalidate_unit_at_start(unit, forget)
 			if index == 0 {
 				round_trip_cycles = cycles_now() - before
@@ -256,6 +263,7 @@ amd_units_start :: proc "contextless" () -> (started: bool, round_trip_cycles: u
 			for &earlier in iommu_units[:index + 1] {
 				amd_unit_off(&earlier)
 			}
+
 			if !invalidated {
 				log(IOMMU_FIRST_INVALIDATION_LINE)
 			} else {
@@ -264,6 +272,7 @@ amd_units_start :: proc "contextless" () -> (started: bool, round_trip_cycles: u
 			return false, 0
 		}
 	}
+
 	// Every unit, for every requester: an invalidation on a unit that does
 	// not translate a requester changes nothing, and the table IVRS of
 	// QEMU does not name each function that QEMU sends through its unit.
@@ -273,13 +282,15 @@ amd_units_start :: proc "contextless" () -> (started: bool, round_trip_cycles: u
 	// every unit off, as above.
 	for &unit in iommu_units[:iommu_unit_count] {
 		batch: Descriptor_Batch
-		for requester in u32(0) ..< iommu.AMD_DEVICE_TABLE_ENTRIES {
+
+		for requester in u32(0)..<iommu.AMD_DEVICE_TABLE_ENTRIES {
 			batch_add(&batch, iommu.amd_command_device_entry(u16(requester)))
 			if int(batch.count) == len(batch.descriptors) || requester == iommu.AMD_DEVICE_TABLE_ENTRIES - 1 {
 				if !invalidate_unit_at_start(&unit, batch) {
 					for &each_unit in iommu_units[:iommu_unit_count] {
 						amd_unit_off(&each_unit)
 					}
+
 					log(IOMMU_FIRST_INVALIDATION_LINE)
 					return false, 0
 				}
@@ -287,6 +298,7 @@ amd_units_start :: proc "contextless" () -> (started: bool, round_trip_cycles: u
 			}
 		}
 	}
+
 	return true, round_trip_cycles
 }
 
@@ -298,7 +310,7 @@ amd_units_start :: proc "contextless" () -> (started: bool, round_trip_cycles: u
 @(private = "file")
 amd_message_interrupt_start :: proc "contextless" (unit: ^Iommu_Unit) {
 	capability := amd_message_capability(unit.requester)
-	control := configuration_read_16(unit.requester, capability + 2)
+	control    := configuration_read_16(unit.requester, capability + 2)
 	address_low, address_high, value := iommu.message_registers(capability, control)
 	configuration_write_32(unit.requester, address_low, u32(iommu.amd_message_address(u8(processors[0].apic_id & 0xFF))))
 	if address_high != 0 {
@@ -320,6 +332,7 @@ amd_message_interrupt_start :: proc "contextless" (unit: ^Iommu_Unit) {
 @(private = "file")
 amd_status_wait :: proc "contextless" (unit: ^Iommu_Unit, bits: u32, set: bool) -> bool {
 	bound := wait_bound()
+
 	for {
 		status := register_read_32(unit, iommu.AMD_REGISTER_STATUS) & bits
 		if (set && status == bits) || (!set && status == 0) {
@@ -352,11 +365,12 @@ amd_commands_run :: proc "contextless" (unit: ^Iommu_Unit, batch: Descriptor_Bat
 	buffer := direct(unit.queue, [iommu.AMD_RING_RECORDS][2]u64)
 	unit.wait_number += 1
 	number := unit.wait_number
-	wait := iommu.amd_command_wait(unit.wait_status, number)
-	tail := unit.queue_tail
+	wait   := iommu.amd_command_wait(unit.wait_status, number)
+	tail   := unit.queue_tail
+
 	// The unit reads the commands only after the write of the tail
 	// register: each word is a volatile store before it.
-	for index in u32(0) ..= batch.count {
+	for index in u32(0)..=batch.count {
 		command := wait
 		if index < batch.count {
 			command = batch.descriptors[index]
@@ -366,15 +380,18 @@ amd_commands_run :: proc "contextless" (unit: ^Iommu_Unit, batch: Descriptor_Bat
 		write_back(unit.queue + u64(tail) * iommu.AMD_RECORD_SIZE, iommu.AMD_RECORD_SIZE)
 		tail = (tail + 1) % iommu.AMD_RING_RECORDS
 	}
+
 	unit.queue_tail = tail
 	register_write_64(unit, iommu.AMD_REGISTER_COMMAND_TAIL, iommu.amd_ring_register_of(tail))
 	status := direct(unit.wait_status, u32)
-	bound := wait_bound()
+	bound  := wait_bound()
+
 	for intrinsics.volatile_load(status) != number {
 		if register_read_32(unit, iommu.AMD_REGISTER_STATUS) & iommu.AMD_STATUS_INVALIDATION_QUEUE_RUNS == 0 || !wait_turn(bound) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -386,7 +403,8 @@ amd_commands_run :: proc "contextless" (unit: ^Iommu_Unit, batch: Descriptor_Bat
 // interrupts excludes.
 amd_message_bind :: proc "contextless" (index: u32, requester: u16) -> bool {
 	table := -1
-	free := -1
+	free  := -1
+
 	for &owner, place in amd_interrupt_table_owners {
 		if owner.entries != 0 && owner.requester == requester {
 			table = place
@@ -396,6 +414,7 @@ amd_message_bind :: proc "contextless" (index: u32, requester: u16) -> bool {
 			free = place
 		}
 	}
+
 	made := table < 0
 	if made {
 		if free < 0 {
@@ -407,7 +426,7 @@ amd_message_bind :: proc "contextless" (index: u32, requester: u16) -> bool {
 	amd_interrupt_table_owners[table].entries += 1
 	amd_message_tables[index] = u8(table + 1)
 	table_address := amd_interrupt_tables + u64(table) * iommu.AMD_INTERRUPT_TABLE_SPACING
-	entry := direct(table_address + u64(index) * iommu.AMD_INTERRUPT_ENTRY_SIZE, u32)
+	entry         := direct(table_address + u64(index) * iommu.AMD_INTERRUPT_ENTRY_SIZE, u32)
 	intrinsics.volatile_store(entry, iommu.amd_interrupt_entry(u8(VECTOR_MESSAGE_BASE + index), u8(processors[0].apic_id & 0xFF)))
 	write_back(physical_of(entry), iommu.AMD_INTERRUPT_ENTRY_SIZE)
 	if made {
@@ -433,7 +452,7 @@ amd_message_end :: proc "contextless" (index: u32) {
 	intrinsics.volatile_store(entry, 0)
 	write_back(physical_of(entry), iommu.AMD_INTERRUPT_ENTRY_SIZE)
 	owner.entries -= 1
-	emptied := owner.entries == 0
+	emptied       := owner.entries == 0
 	if emptied {
 		amd_interrupt_word_write(owner.requester, 0)
 	}
@@ -447,7 +466,7 @@ amd_message_end :: proc "contextless" (index: u32) {
 @(private = "file")
 amd_interrupt_word_write :: proc "contextless" (requester: u16, table: u64) {
 	entry := amd_device_entry(requester)
-	pass := intrinsics.volatile_load(&entry[2]) & iommu.AMD_PASS_BITS
+	pass  := intrinsics.volatile_load(&entry[2]) & iommu.AMD_PASS_BITS
 	intrinsics.volatile_store(&entry[2], iommu.amd_interrupt_word(true, table, pass))
 	write_back(physical_of(&entry[2]), 8)
 }
@@ -483,25 +502,28 @@ amd_interrupts_invalidate :: proc "contextless" (requester: u16, entry_changed: 
 // kernel starts it again, and counts it. left: a record came during the
 // read, or was not written yet, for the next tick.
 amd_events_take :: proc "contextless" () -> (left: bool) {
-	for index in 0 ..< iommu_unit_count {
-		unit := &iommu_units[index]
+	for index in 0..<iommu_unit_count {
+		unit   := &iommu_units[index]
 		status := register_read_32(unit, iommu.AMD_REGISTER_STATUS)
 		register_write_32(unit, iommu.AMD_REGISTER_STATUS, iommu.AMD_STATUS_EVENT_INTERRUPT)
 		// The unit writes the tail: a value past the log is cut, and the
 		// count of the reads ends the pass whatever it holds.
-		tail := iommu.amd_ring_offset(register_read_64(unit, iommu.AMD_REGISTER_EVENT_TAIL)) % iommu.AMD_RING_BYTES
-		head := unit.event_head
+		tail        := iommu.amd_ring_offset(register_read_64(unit, iommu.AMD_REGISTER_EVENT_TAIL)) % iommu.AMD_RING_BYTES
+		head        := unit.event_head
 		not_written := false
+
 		for read := 0; head != tail && read < iommu.AMD_RING_RECORDS; read += 1 {
 			record := direct(unit.event_log + u64(head), [2]u64)
-			low := intrinsics.volatile_load(&record[0])
-			for _ in 0 ..< AMD_EVENT_RECORD_READS {
+			low    := intrinsics.volatile_load(&record[0])
+
+			for _ in 0..<AMD_EVENT_RECORD_READS {
 				if iommu.amd_event_read(low, 0).kind != iommu.AMD_EVENT_NOT_WRITTEN {
 					break
 				}
 				intrinsics.cpu_relax()
 				low = intrinsics.volatile_load(&record[0])
 			}
+
 			if iommu.amd_event_read(low, 0).kind == iommu.AMD_EVENT_NOT_WRITTEN {
 				not_written = true
 				break
@@ -512,6 +534,7 @@ amd_events_take :: proc "contextless" () -> (left: bool) {
 			amd_event_write(low, high)
 			head = (head + iommu.AMD_RECORD_SIZE) % iommu.AMD_RING_BYTES
 		}
+
 		left ||= not_written
 		unit.event_head = head
 		register_write_64(unit, iommu.AMD_REGISTER_EVENT_HEAD, u64(head))
@@ -520,6 +543,7 @@ amd_events_take :: proc "contextless" () -> (left: bool) {
 		}
 		left ||= iommu.amd_ring_offset(register_read_64(unit, iommu.AMD_REGISTER_EVENT_TAIL)) % iommu.AMD_RING_BYTES != unit.event_head
 	}
+
 	return left
 }
 

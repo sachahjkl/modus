@@ -11,15 +11,16 @@
 
 @(private = "file")
 test_hash :: proc(seed: u8) -> blake3.Hash {
-	input := [4]u8{seed, seed ~ 0x5A, seed + 19, 0xC3}
+	input := [4]u8 {seed, seed ~ 0x5A, seed + 19, 0xC3}
 	return blake3.hash(input[:])
 }
 
 @(private = "file")
 test_keypair :: proc(seed_byte: u8) -> (seed: ed25519.Seed, public_bytes: [ATTESTATION_PUBLIC_KEY_SIZE]u8) {
-	for index in 0 ..< len(seed) {
+	for index in 0..<len(seed) {
 		seed[index] = seed_byte + u8(index * 13 + 7)
 	}
+
 	public_bytes = ed25519.public_key(seed)
 	return seed, public_bytes
 }
@@ -45,13 +46,13 @@ make_signed_attestation :: proc(
 ) -> Attestation_Payload {
 	seed, pub := test_keypair(seed_byte)
 	payload := Attestation_Payload {
-		version               = format_header.identity(.Attestation_Quote).version,
+		version = format_header.identity(.Attestation_Quote).version,
 		boot_description_hash = boot_hash,
-		pcr_digest            = pcr_digest,
-		active_plan_hash      = plan_hash,
-		roles_digest          = roles_digest,
-		nonce                 = nonce,
-		signer_public_key     = pub,
+		pcr_digest       = pcr_digest,
+		active_plan_hash = plan_hash,
+		roles_digest     = roles_digest,
+		nonce = nonce,
+		signer_public_key = pub,
 	}
 	signing_buf: [ATTESTATION_SIGNING_BYTES_SIZE]u8
 	written, refusal := attestation_signing_bytes(&payload, &signing_buf)
@@ -70,12 +71,12 @@ make_signed_plan :: proc(
 	plan_hash: blake3.Hash,
 ) -> Signed_Plan_Envelope {
 	envelope := Signed_Plan_Envelope {
-		version              = SIGNED_PLAN_VERSION,
+		version = SIGNED_PLAN_VERSION,
 		authority_public_key = pub,
 		target_machine_id    = machine_id,
-		generation           = generation,
-		scope_mask           = scope,
-		plan_hash            = plan_hash,
+		generation = generation,
+		scope_mask = scope,
+		plan_hash  = plan_hash,
 	}
 	signing_buf: [SIGNED_PLAN_SIGNING_BYTES_SIZE]u8
 	written, refusal := signed_plan_signing_bytes(&envelope, &signing_buf)
@@ -98,20 +99,23 @@ role_measurement_refuses_bad_inputs :: proc(t: ^testing.T) {
 
 	// One past ROLE_HOLDER_CAPACITY.
 	too_many: [ROLE_HOLDER_CAPACITY + 1]Measured_Role_Holder
-	for index in 0 ..< len(too_many) {
+
+	for index in 0..<len(too_many) {
 		too_many[index] = Measured_Role_Holder {
 			role_word   = u64(role_contract.Role.Display),
 			module_name = "compositor",
 			module_hash = test_hash(u8(index + 1)),
 		}
 	}
+
 	_, cap_refusal := measure_role_holders_checked(too_many[:])
 	testing.expect_value(t, cap_refusal, Role_Measurement_Refusal.Too_Many_Holders)
 
 	// Unknown roles: 0 (None), one past max, and max(u64).
 	unknown_words := u64.[0, u64(max(role_contract.Role)) + 1, max(u64)]
+
 	for word in unknown_words {
-		bad := [1]Measured_Role_Holder{{role_word = word, module_name = "compositor", module_hash = test_hash(1)}}
+		bad    := [1]Measured_Role_Holder {{role_word = word, module_name = "compositor", module_hash = test_hash(1)}}
 		_, ref := measure_role_holders_checked(bad[:])
 		testing.expect_value(t, ref, Role_Measurement_Refusal.Unknown_Role)
 	}
@@ -126,29 +130,32 @@ role_measurement_refuses_bad_inputs :: proc(t: ^testing.T) {
 	testing.expect_value(t, dup_refusal, Role_Measurement_Refusal.Duplicate_Role)
 
 	// Empty module name.
-	empty_name := [1]Measured_Role_Holder{{role_word = u64(role_contract.Role.Display), module_name = "", module_hash = test_hash(1)}}
+	empty_name        := [1]Measured_Role_Holder {{role_word = u64(role_contract.Role.Display), module_name = "", module_hash = test_hash(1)}}
 	_, empty_name_ref := measure_role_holders_checked(empty_name[:])
 	testing.expect_value(t, empty_name_ref, Role_Measurement_Refusal.Empty_Module_Name)
 
 	// Name one byte past ROLE_HOLDER_NAME_LIMIT.
 	long_bytes: [ROLE_HOLDER_NAME_LIMIT + 1]u8
+
 	for &b in long_bytes {
 		b = 'a'
 	}
-	long_name := [1]Measured_Role_Holder{{role_word = u64(role_contract.Role.Display), module_name = string(long_bytes[:]), module_hash = test_hash(1)}}
+
+	long_name   := [1]Measured_Role_Holder {{role_word = u64(role_contract.Role.Display), module_name = string(long_bytes[:]), module_hash = test_hash(1)}}
 	_, long_ref := measure_role_holders_checked(long_name[:])
 	testing.expect_value(t, long_ref, Role_Measurement_Refusal.Module_Name_Too_Long)
 
 	// Disallowed bytes in module name.
 	bad_names := string.["bad name", "bad/name", "bad\x00name", "bad\nname"]
+
 	for bad_name in bad_names {
-		entry := [1]Measured_Role_Holder{{role_word = u64(role_contract.Role.Display), module_name = bad_name, module_hash = test_hash(1)}}
+		entry := [1]Measured_Role_Holder {{role_word = u64(role_contract.Role.Display), module_name = bad_name, module_hash = test_hash(1)}}
 		_, bad_byte_ref := measure_role_holders_checked(entry[:])
 		testing.expect_value(t, bad_byte_ref, Role_Measurement_Refusal.Bad_Module_Name_Byte)
 	}
 
 	// Zero module hash.
-	zero_hash := [1]Measured_Role_Holder{{role_word = u64(role_contract.Role.Display), module_name = "compositor", module_hash = {}}}
+	zero_hash   := [1]Measured_Role_Holder {{role_word = u64(role_contract.Role.Display), module_name = "compositor", module_hash = {}}}
 	_, zero_ref := measure_role_holders_checked(zero_hash[:])
 	testing.expect_value(t, zero_ref, Role_Measurement_Refusal.Zero_Module_Hash)
 
@@ -163,13 +170,13 @@ role_measurement_refuses_bad_inputs :: proc(t: ^testing.T) {
 
 @(test)
 role_measurement_is_canonical_and_sensitive :: proc(t: ^testing.T) {
-	a := Measured_Role_Holder{role_word = u64(role_contract.Role.Display), module_name = "compositor", module_hash = test_hash(1)}
-	b := Measured_Role_Holder{role_word = u64(role_contract.Role.Storage), module_name = "storage", module_hash = test_hash(2)}
-	c := Measured_Role_Holder{role_word = u64(role_contract.Role.Settings), module_name = "settings_stand_in", module_hash = test_hash(3)}
+	a := Measured_Role_Holder {role_word = u64(role_contract.Role.Display), module_name = "compositor", module_hash = test_hash(1)}
+	b := Measured_Role_Holder {role_word = u64(role_contract.Role.Storage), module_name = "storage", module_hash = test_hash(2)}
+	c := Measured_Role_Holder {role_word = u64(role_contract.Role.Settings), module_name = "settings_stand_in", module_hash = test_hash(3)}
 
-	order_1 := [3]Measured_Role_Holder{a, b, c}
-	order_2 := [3]Measured_Role_Holder{c, a, b}
-	order_3 := [3]Measured_Role_Holder{b, c, a}
+	order_1 := [3]Measured_Role_Holder {a, b, c}
+	order_2 := [3]Measured_Role_Holder {c, a, b}
+	order_3 := [3]Measured_Role_Holder {b, c, a}
 
 	d1, ok1 := measure_role_holders(order_1[:])
 	d2, ok2 := measure_role_holders(order_2[:])
@@ -181,10 +188,12 @@ role_measurement_is_canonical_and_sensitive :: proc(t: ^testing.T) {
 
 	// Exact bound: name of length ROLE_HOLDER_NAME_LIMIT succeeds.
 	exact_name_bytes: [ROLE_HOLDER_NAME_LIMIT]u8
+
 	for &ch in exact_name_bytes {
 		ch = 'm'
 	}
-	exact := [1]Measured_Role_Holder{{role_word = u64(role_contract.Role.Plans), module_name = string(exact_name_bytes[:]), module_hash = test_hash(9)}}
+
+	exact       := [1]Measured_Role_Holder {{role_word = u64(role_contract.Role.Plans), module_name = string(exact_name_bytes[:]), module_hash = test_hash(9)}}
 	_, exact_ok := measure_role_holders(exact[:])
 	testing.expect(t, exact_ok)
 
@@ -208,9 +217,9 @@ role_measurement_is_canonical_and_sensitive :: proc(t: ^testing.T) {
 
 @(test)
 attestation_wire_and_verify_refusals :: proc(t: ^testing.T) {
-	boot := test_hash(10)
-	pcr := test_hash(11)
-	plan := test_hash(12)
+	boot  := test_hash(10)
+	pcr   := test_hash(11)
+	plan  := test_hash(12)
 	roles := test_hash(13)
 	nonce := test_hash(14)
 
@@ -222,9 +231,11 @@ attestation_wire_and_verify_refusals :: proc(t: ^testing.T) {
 
 	// Encode refuses short destination without writing to it.
 	short_dst: [ATTESTATION_PAYLOAD_WIRE_SIZE - 1]u8
+
 	for &b in short_dst {
 		b = 0xAA
 	}
+
 	short_written, short_ref := attestation_encode(&valid, short_dst[:])
 	testing.expect_value(t, short_ref, Attestation_Refusal.Bad_Wire_Length)
 	testing.expect_value(t, short_written, 0)
@@ -239,12 +250,13 @@ attestation_wire_and_verify_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec_long, Attestation_Refusal.Bad_Wire_Length)
 
 	// Decode refuses bad magic, bad version, and nonzero reserved word.
-	bad_magic := wire
+	bad_magic    := wire
 	bad_magic[7] ~= 0x01
 	_, ref_magic := attestation_decode(bad_magic[:])
 	testing.expect_value(t, ref_magic, Attestation_Refusal.Bad_Magic)
 
-	bad_versions := [4]u32{0, format_header.identity(.Attestation_Quote).version - 1, format_header.identity(.Attestation_Quote).version + 1, max(u32)}
+	bad_versions := [4]u32 {0, format_header.identity(.Attestation_Quote).version - 1, format_header.identity(.Attestation_Quote).version + 1, max(u32)}
+
 	for version in bad_versions {
 		bad_ver := wire
 		byte_order.write_u32_little_endian(bad_ver[:], format_header.VERSION_OFFSET, version)
@@ -318,9 +330,9 @@ attestation_round_trip_and_verify_succeed :: proc(t: ^testing.T) {
 	roles_digest, roles_ok := measure_role_holders(holders[:])
 	testing.expect(t, roles_ok)
 
-	boot := test_hash(30)
-	pcr := test_hash(31)
-	plan := test_hash(32)
+	boot  := test_hash(30)
+	pcr   := test_hash(31)
+	plan  := test_hash(32)
 	nonce := test_hash(33)
 
 	payload := make_signed_attestation(7, boot, pcr, plan, roles_digest, nonce)
@@ -330,6 +342,7 @@ attestation_round_trip_and_verify_succeed :: proc(t: ^testing.T) {
 	testing.expect_value(t, written, ATTESTATION_PAYLOAD_WIRE_SIZE)
 
 	decoded, dec_ref := attestation_decode(wire[:])
+
 	// Each case of the format header: the version 0, one before, one after,
 	// the largest u32, another magic and 11 bytes are refused.
 	for header_case in format_header.Header_Case {
@@ -338,6 +351,7 @@ attestation_round_trip_and_verify_succeed :: proc(t: ^testing.T) {
 		_, case_refusal := attestation_decode(format_header.header_case_write(changed[:], .Attestation_Quote, header_case))
 		testing.expect(t, case_refusal != .None, "header_case was accepted")
 	}
+
 	testing.expect_value(t, dec_ref, Attestation_Refusal.None)
 	testing.expect_value(t, decoded, payload)
 	testing.expect_value(t, attestation_verify(&decoded, payload.signer_public_key, nonce, boot, plan, roles_digest, ed25519_verify_callback), Attestation_Refusal.None)
@@ -355,12 +369,12 @@ attestation_round_trip_and_verify_succeed :: proc(t: ^testing.T) {
 
 @(test)
 signed_plan_refuses_all_bad_edges :: proc(t: ^testing.T) {
-	seed_org, pub_org := test_keypair(50)
+	seed_org, pub_org     := test_keypair(50)
 	seed_other, pub_other := test_keypair(51)
 	machine_a := test_hash(60)
 	machine_b := test_hash(61)
 	plan_hash := test_hash(62)
-	allowed := Plan_Field_Scope{.Role_Holders, .Plan_Values, .Signer_Policy}
+	allowed   := Plan_Field_Scope {.Role_Holders, .Plan_Values, .Signer_Policy}
 	authority := Enrolled_Authority {
 		public_key    = pub_org,
 		machine_id    = machine_a,
@@ -373,7 +387,7 @@ signed_plan_refuses_all_bad_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, signed_plan_verify(&authority, &valid, 1, {.Role_Holders}, nil), Signed_Plan_Refusal.Missing_Verifier)
 
 	// Wrong version.
-	bad_ver := valid
+	bad_ver        := valid
 	bad_ver.version = 0
 	testing.expect_value(t, signed_plan_verify(&authority, &bad_ver, 1, {.Role_Holders}, ed25519_verify_callback), Signed_Plan_Refusal.Unsupported_Version)
 	bad_ver.version = 2
@@ -419,8 +433,8 @@ signed_plan_refuses_all_bad_edges :: proc(t: ^testing.T) {
 	testing.expect(t, !bit6_ok)
 	_, high_ok := plan_field_scope_from_word(max(u64))
 	testing.expect(t, !high_ok)
-	unknown_bits := u64(1) << 6
-	unknown_scope := transmute(Plan_Field_Scope)unknown_bits
+	unknown_bits  := u64(1) << 6
+	unknown_scope := transmute(Plan_Field_Scope) unknown_bits
 	testing.expect_value(t, signed_plan_verify(&authority, &valid, 1, unknown_scope, ed25519_verify_callback), Signed_Plan_Refusal.Unknown_Scope_Bits)
 
 	// Out-of-scope field: envelope exceeds enrolled authority scope.
@@ -456,9 +470,9 @@ signed_plan_refuses_all_bad_edges :: proc(t: ^testing.T) {
 
 @(test)
 signed_plan_round_trip_succeeds :: proc(t: ^testing.T) {
-	seed, pub := test_keypair(77)
+	seed, pub  := test_keypair(77)
 	machine_id := test_hash(88)
-	plan_hash := test_hash(89)
+	plan_hash  := test_hash(89)
 	authority := Enrolled_Authority {
 		public_key    = pub,
 		machine_id    = machine_id,

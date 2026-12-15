@@ -24,6 +24,7 @@ replacement_of :: proc "contextless" (catalog: Catalog, hash: [32]u8) -> (to: [3
 			return item.to, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -43,7 +44,7 @@ item :: proc "contextless" (catalog: Catalog, index: int) -> (found: Item, ok: b
 		return {}, false
 	}
 	entry := &entries[index]
-	found = {name = system.name_of(entry.name[:]), hash = entry.hash}
+	found  = {name = system.name_of(entry.name[:]), hash = entry.hash}
 	if entry.offset <= u64(len(catalog.image)) && entry.size <= u64(len(catalog.image)) - entry.offset {
 		found.file = catalog.image[entry.offset:][:entry.size]
 	}
@@ -55,11 +56,12 @@ item :: proc "contextless" (catalog: Catalog, index: int) -> (found: Item, ok: b
 // what check found in the file.
 find :: proc "contextless" (catalog: Catalog, name: string) -> (found: Item, problem: Problem) {
 	hash, is_hash := hash_parse(name)
-	for index := 0; ; index += 1 {
+
+	for index := 0;; index += 1 {
 		candidate := item(catalog, index) or {
 			return {}, {kind = .No_Module}
 		}
-		if is_hash ? candidate.hash == hash : candidate.name == name {
+		if is_hash ?candidate.hash == hash: candidate.name == name {
 			return candidate, check(candidate.file)
 		}
 	}
@@ -68,7 +70,7 @@ find :: proc "contextless" (catalog: Catalog, name: string) -> (found: Item, pro
 // find_hash gives the module of the catalog with a hash. ok is false when
 // the catalog has none.
 find_hash :: proc "contextless" (catalog: Catalog, hash: [32]u8) -> (found: Item, ok: bool) {
-	for index := 0; ; index += 1 {
+	for index := 0;; index += 1 {
 		found = item(catalog, index) or_return
 		if found.hash == hash {
 			return found, true
@@ -81,24 +83,27 @@ hash_parse :: proc "contextless" (text: string) -> (hash: [32]u8, ok: bool) {
 	if len(text) != 64 {
 		return {}, false
 	}
-	for i in 0 ..< 64 {
+
+	for i in 0..<64 {
 		c := text[i]
 		digit: u8 = switch c {
-		case '0' ..= '9':
+		case '0'..='9':
 			c - '0'
-		case 'a' ..= 'f':
+		case 'a'..='f':
 			c - 'a' + 10
 		case:
 			return {}, false
 		}
-		hash[i / 2] |= i % 2 == 0 ? digit << 4 : digit
+		hash[i / 2] |= i % 2 == 0 ?digit << 4: digit
 	}
+
 	return hash, true
 }
 
 // hash_text writes a hash in hexadecimal: 64 digits.
 hash_text :: proc "contextless" (hash: [32]u8, into: ^[64]u8) {
 	digits := system.HEX_DIGITS
+
 	for b, index in hash {
 		into[2 * index], into[2 * index + 1] = digits[b >> 4], digits[b & 0xF]
 	}
@@ -111,7 +116,8 @@ text_put :: proc "contextless" (field: []u8, text: string) {
 	for &b in field {
 		b = 0
 	}
-	count := copy(field, text)
+
+	count  := copy(field, text)
 	_, _, _ = cut_mark.apply(field, count, len(text) - count)
 }
 
@@ -129,13 +135,14 @@ described_export :: proc "contextless" (file: []u8, index: u32) -> (function: mo
 // where it breaks a rule, and its counts are 0.
 // count is the count of modules: the rows that fit are written.
 modules :: proc "contextless" (catalog: Catalog, rows: []Module) -> (count: int) {
-	for index := 0; ; index += 1 {
+	for index := 0;; index += 1 {
 		found := item(catalog, index) or_break
 		if count < len(rows) {
 			module_row(found, &rows[count])
 		}
 		count += 1
 	}
+
 	return count
 }
 
@@ -152,9 +159,10 @@ module_row :: proc "contextless" (found: Item, row: ^Module) {
 		row.index, row.offset = i64(problem.index), i64(problem.offset)
 		return
 	}
-	file := found.file
+	file    := found.file
 	head, _ := module.header(file)
-	for index in 1 ..< module.count(file, .Segments) {
+
+	for index in 1..<module.count(file, .Segments) {
 		segment, _ := module.record(file, .Segments, index, module.Segment)
 		switch {
 		case .Execute in segment.flags:
@@ -166,11 +174,14 @@ module_row :: proc "contextless" (found: Item, row: ^Module) {
 			row.zero += i64(segment.memory_size - segment.file_size)
 		}
 	}
+
 	row.entry = i64(head.entry_export != 0)
-	for index in 1 ..< module.count(file, .Exports) {
+
+	for index in 1..<module.count(file, .Exports) {
 		_, described := described_export(file, index)
-		row.exports += i64(described)
+		row.exports  += i64(described)
 	}
+
 	row.imports = i64(max(module.count(file, .Imports), 1) - 1)
 	row.records = i64(max(module.count(file, .Records), 1) - 1)
 }
@@ -228,12 +239,14 @@ export_rows :: proc "contextless" (catalog: Catalog, name: string, filter: Expor
 		}
 		return module_exports(found, filter, rows, 0), {}
 	}
-	for index := 0; ; index += 1 {
+
+	for index := 0;; index += 1 {
 		found := item(catalog, index) or_break
 		if check(found.file).kind == .None {
 			count = module_exports(found, filter, rows, count)
 		}
 	}
+
 	return count, {}
 }
 
@@ -242,8 +255,9 @@ export_rows :: proc "contextless" (catalog: Catalog, name: string, filter: Expor
 @(private)
 module_exports :: proc "contextless" (found: Item, filter: Export_Filter, rows: []Export, count: int) -> int {
 	count := count
-	file := found.file
-	for index in 1 ..< module.count(file, .Exports) {
+	file  := found.file
+
+	for index in 1..<module.count(file, .Exports) {
 		function := described_export(file, index) or_continue
 		if filter.name != "" && module.string_at(file, function.name_offset, function.name_count) != filter.name {
 			continue
@@ -260,6 +274,7 @@ module_exports :: proc "contextless" (found: Item, filter: Export_Filter, rows: 
 		}
 		count += 1
 	}
+
 	return count
 }
 
@@ -267,6 +282,7 @@ module_exports :: proc "contextless" (found: Item, filter: Export_Filter, rows: 
 // takes: each Handle parameter, and each Handle field of a Record parameter.
 rights_of :: proc "contextless" (file: []u8, function: module.Function) -> (rights: op.Rights) {
 	function := function
+
 	for word, number in function.parameters[:min(int(function.parameter_count), module.PARAMETER_CAPACITY)] {
 		// A byte that names no type asks no right: the check of the file
 		// refuses it.
@@ -275,44 +291,46 @@ rights_of :: proc "contextless" (file: []u8, function: module.Function) -> (righ
 		case .None, .Integer, .Text, .Table, .Bytes, .Enum, .Enum_Set:
 			// No handle: the parameter asks no right.
 		case .Handle:
-			rights += transmute(op.Rights)function.parameter_details[number]
+			rights += transmute(op.Rights) function.parameter_details[number]
 		case .Record:
 			described := module.record_type(file, function.parameter_details[number]) or_continue
-			for field in 0 ..< described.field_count {
+
+			for field in 0..<described.field_count {
 				item := module.field(file, described, field) or_continue
 				if item.type == u8(module.Type.Handle) {
-					rights += transmute(op.Rights)item.detail
+					rights += transmute(op.Rights) item.detail
 				}
 			}
 		}
 	}
+
 	return rights
 }
 
 @(rodata)
 result_names := [module.Type]string {
-	.None     = "",
-	.Integer  = "Integer",
-	.Text     = "Text",
-	.Record   = "Record",
-	.Handle   = "Handle",
-	.Table    = "Table",
-	.Bytes    = "Bytes",
-	.Enum     = "Enum",
+	.None = "",
+	.Integer = "Integer",
+	.Text = "Text",
+	.Record = "Record",
+	.Handle = "Handle",
+	.Table = "Table",
+	.Bytes = "Bytes",
+	.Enum = "Enum",
 	.Enum_Set = "Enum_Set",
 }
 
 @(private)
 export_row :: proc "contextless" (found: Item, index: u32, function: module.Function, rights: op.Rights, row: ^Export) {
-	row^ = {}
+	row^  = {}
 	file := found.file
 	text_put(row.module[:], found.name)
 	text_put(row.name[:], module.string_at(file, function.name_offset, function.name_count))
-	row.number = i64(index)
+	row.number     = i64(index)
 	row.parameters = i64(function.parameter_count)
 	// A byte that names no type has no name: "?", as the signature writes it.
 	result_type, result_ok := module.function_result_type(function)
-	text_put(row.result[:], result_ok ? result_names[result_type] : "?")
+	text_put(row.result[:], result_ok ?result_names[result_type]: "?")
 	buffer: [256]u8
 	writer := system.Writer {
 		buffer = buffer[:],
@@ -330,12 +348,14 @@ signature_write :: proc "contextless" (writer: ^system.Writer, file: []u8, funct
 	function := function
 	system.write_part(writer, module.string_at(file, function.name_offset, function.name_count))
 	system.write_part(writer, "(")
+
 	for word, parameter in function.parameters[:min(int(function.parameter_count), module.PARAMETER_CAPACITY)] {
-		system.write_part(writer, parameter > 0 ? ", " : "")
+		system.write_part(writer, parameter > 0 ?", ": "")
 		system.write_part(writer, module.string_at(file, function.parameter_names[parameter], u32(function.parameter_name_counts[parameter])))
 		system.write_part(writer, ": ")
 		system.write_parameter_type_word(writer, file, word, function.parameter_details[parameter], function.parameter_directions[parameter])
 	}
+
 	system.write_part(writer, ")")
 	if function.result != u8(module.Type.None) {
 		system.write_part(writer, " -> ")
@@ -364,12 +384,14 @@ imports :: proc "contextless" (catalog: Catalog, name: string, rows: []Import) -
 		}
 		return module_imports(catalog, found, false, {}, rows, 0), {}
 	}
-	for index := 0; ; index += 1 {
+
+	for index := 0;; index += 1 {
 		found := item(catalog, index) or_break
 		if check(found.file).kind == .None {
 			count = module_imports(catalog, found, false, {}, rows, count)
 		}
 	}
+
 	return count, {}
 }
 
@@ -379,20 +401,22 @@ imports :: proc "contextless" (catalog: Catalog, name: string, rows: []Import) -
 // two rows. The field `replacement` of a row says which imports a
 // replacement gives.
 importers :: proc "contextless" (catalog: Catalog, hash: [32]u8, rows: []Import) -> (count: int) {
-	for index := 0; ; index += 1 {
+	for index := 0;; index += 1 {
 		found := item(catalog, index) or_break
 		if check(found.file).kind == .None {
 			count = module_imports(catalog, found, true, hash, rows, count)
 		}
 	}
+
 	return count
 }
 
 @(private)
 module_imports :: proc "contextless" (catalog: Catalog, found: Item, by_hash: bool, hash: [32]u8, rows: []Import, count: int) -> int {
 	count := count
-	file := found.file
-	for index in 1 ..< module.count(file, .Imports) {
+	file  := found.file
+
+	for index in 1..<module.count(file, .Imports) {
 		imported, _ := module.record(file, .Imports, index, module.Import)
 		replaced, has_replacement := replacement_of(catalog, imported.hash)
 		if by_hash && imported.hash != hash && !(has_replacement && replaced == hash) {
@@ -409,13 +433,15 @@ module_imports :: proc "contextless" (catalog: Catalog, found: Item, by_hash: bo
 			if has_replacement {
 				text_put(row.replacement[:], name_of_hash(catalog, replaced))
 			}
-			for import_slot_index in 1 ..< module.count(file, .Import_Slots) {
-				import_slot, _ := module.record(file, .Import_Slots, import_slot_index, module.Import_Slot)
+
+			for import_slot_index in 1..<module.count(file, .Import_Slots) {
+				import_slot, _   := module.record(file, .Import_Slots, import_slot_index, module.Import_Slot)
 				row.import_slots += i64(import_slot.import_index == index)
 			}
 		}
 		count += 1
 	}
+
 	return count
 }
 
@@ -429,7 +455,8 @@ import_slots :: proc "contextless" (catalog: Catalog, name: string, rows: []Impo
 		return 0, problem
 	}
 	file := found.file
-	for index in 1 ..< module.count(file, .Import_Slots) {
+
+	for index in 1..<module.count(file, .Import_Slots) {
 		import_slot, _ := module.record(file, .Import_Slots, index, module.Import_Slot)
 		if count < len(rows) {
 			row := &rows[count]
@@ -445,11 +472,12 @@ import_slots :: proc "contextless" (catalog: Catalog, name: string, rows: []Impo
 		}
 		count += 1
 	}
+
 	return count, {}
 }
 
 @(rodata)
-segment_kinds := [4]string{"code", "constants", "constants after load", "data"}
+segment_kinds := [4]string {"code", "constants", "constants after load", "data"}
 
 // segments fills one row for each segment of a module, by name or by hash.
 segments :: proc "contextless" (catalog: Catalog, name: string, rows: []Segment) -> (count: int, problem: Problem) {
@@ -459,7 +487,8 @@ segments :: proc "contextless" (catalog: Catalog, name: string, rows: []Segment)
 		return 0, problem
 	}
 	file := found.file
-	for index in 1 ..< module.count(file, .Segments) {
+
+	for index in 1..<module.count(file, .Segments) {
 		segment, _ := module.record(file, .Segments, index, module.Segment)
 		if count < len(rows) {
 			row := &rows[count]
@@ -478,6 +507,7 @@ segments :: proc "contextless" (catalog: Catalog, name: string, rows: []Segment)
 		}
 		count += 1
 	}
+
 	return count, {}
 }
 
@@ -498,7 +528,8 @@ running :: proc "contextless" (machine: system.Handle, catalog: Catalog, rows: [
 	if slots, problem = process_slots(machine); problem.kind != .None {
 		return 0, problem
 	}
-	for slot in 1 ..< slots {
+
+	for slot in 1..<slots {
 		process: op.Process_Report
 		modules: op.Module_Report
 		runs: bool
@@ -508,6 +539,7 @@ running :: proc "contextless" (machine: system.Handle, catalog: Catalog, rows: [
 		if !runs {
 			continue
 		}
+
 		for record in modules.modules[:min(modules.count, op.PROCESS_MODULE_CAPACITY)] {
 			if count < len(rows) {
 				row := &rows[count]
@@ -532,6 +564,7 @@ running :: proc "contextless" (machine: system.Handle, catalog: Catalog, rows: [
 			count += 1
 		}
 	}
+
 	return count, {}
 }
 
@@ -571,7 +604,8 @@ edges :: proc "contextless" (machine: system.Handle, catalog: Catalog, rows: []E
 	if slots, problem = process_slots(machine); problem.kind != .None {
 		return 0, problem
 	}
-	for slot in 1 ..< slots {
+
+	for slot in 1..<slots {
 		process: op.Process_Report
 		modules: op.Module_Report
 		runs: bool
@@ -583,6 +617,7 @@ edges :: proc "contextless" (machine: system.Handle, catalog: Catalog, rows: []E
 		}
 		count = process_edges(catalog, system.name_of(process.name[:]), i64(slot), modules.modules[:min(modules.count, op.PROCESS_MODULE_CAPACITY)], rows, count)
 	}
+
 	return count, {}
 }
 
@@ -600,15 +635,19 @@ edges :: proc "contextless" (machine: system.Handle, catalog: Catalog, rows: []E
 // that imports B twice gives one row.
 process_edges :: proc "contextless" (catalog: Catalog, process: string, slot: i64, records: []op.Module_Record, rows: []Edge, count: int) -> int {
 	count := count
+
 	for record in records {
 		if record.size == 0 {
 			continue
 		}
 		replaced_in_process := false
+
 		for other in records {
 			replaced_in_process ||= other.size != 0 && other.replaces != {} && other.replaces == record.hash
 		}
+
 		importer_count := 0
+
 		for importer in records {
 			if importer.size == 0 {
 				continue
@@ -617,8 +656,9 @@ process_edges :: proc "contextless" (catalog: Catalog, process: string, slot: i6
 			if !known || check(found.file).kind != .None {
 				continue
 			}
-			for index in 1 ..< module.count(found.file, .Imports) {
-				imported, _ := module.record(found.file, .Imports, index, module.Import)
+
+			for index in 1..<module.count(found.file, .Imports) {
+				imported, _         := module.record(found.file, .Imports, index, module.Import)
 				through_replacement := record.replaces != {} && imported.hash == record.replaces
 				direct := imported.hash == record.hash && !replaced_in_process
 				if !through_replacement && !direct {
@@ -632,6 +672,7 @@ process_edges :: proc "contextless" (catalog: Catalog, process: string, slot: i6
 				break
 			}
 		}
+
 		if importer_count == 0 {
 			if count < len(rows) {
 				edge_row(catalog, process, slot, record, {}, false, &rows[count])
@@ -639,6 +680,7 @@ process_edges :: proc "contextless" (catalog: Catalog, process: string, slot: i6
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -685,6 +727,7 @@ replacements :: proc "contextless" (catalog: Catalog, rows: []Replacement) -> (c
 		}
 		count += 1
 	}
+
 	return count
 }
 
@@ -692,7 +735,7 @@ replacements :: proc "contextless" (catalog: Catalog, rows: []Replacement) -> (c
 // catalog has no module with this hash.
 name_of_hash :: proc "contextless" (catalog: Catalog, hash: [32]u8) -> string {
 	found, known := find_hash(catalog, hash)
-	return known ? found.name : ""
+	return known ?found.name: ""
 }
 
 // padded_write writes a text, then the spaces that make it one character
@@ -701,6 +744,7 @@ name_of_hash :: proc "contextless" (catalog: Catalog, hash: [32]u8) -> string {
 // a loop on the count alone would never end.
 padded_write :: proc "contextless" (writer: ^system.Writer, text: string, width: int) {
 	system.write_part(writer, text)
+
 	for writer.count < width + 1 && writer.dropped == 0 && !writer.marked {
 		system.write_part(writer, " ")
 	}
@@ -711,10 +755,12 @@ contains :: proc "contextless" (text, part: string) -> bool {
 	if len(part) > len(text) {
 		return false
 	}
-	for start in 0 ..= len(text) - len(part) {
+
+	for start in 0..=len(text) - len(part) {
 		if text[start:][:len(part)] == part {
 			return true
 		}
 	}
+
 	return false
 }

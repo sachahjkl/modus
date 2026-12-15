@@ -129,9 +129,11 @@ call_with_error :: proc "contextless" (error: ^errors.Error_Record, operation: o
 	command := ring.Record {
 		kind = u32(operation),
 	}
+
 	for value, index in values {
 		command.values[index] = value
 	}
+
 	return command_call(error, command)
 }
 
@@ -139,7 +141,7 @@ call_with_error :: proc "contextless" (error: ^errors.Error_Record, operation: o
 // call_with_error, through commands_call.
 @(private = "package")
 command_call :: proc "contextless" (error: ^errors.Error_Record, command: ring.Record) -> (results: [7]u64, status: call_outcome.Call_Outcome) {
-	commands := [1]ring.Record{command}
+	commands := [1]ring.Record {command}
 	completions: [1]ring.Record
 	_, status = commands_call(commands[:], completions[:], 0, error)
 	if status != .Succeeded {
@@ -211,17 +213,17 @@ kernel_commands_push :: proc "contextless" (kernel: ^ring.Ring, commands: []ring
 	refusal_outcome: call_outcome.Call_Outcome
 	switch {
 	case len(commands) == 0:
-		refusal = {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Records), argument = 1, value = 0, limit = 1}
+		refusal         = {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Records), argument = 1, value = 0, limit = 1}
 		refusal_outcome = .Argument_Refused
 	case len(commands) > capacity_of_ring:
-		refusal = {kind = i64(errors.Kind.Too_Long), unit = i64(errors.Unit.Records), argument = 1, value = i64(len(commands)), limit = i64(capacity_of_ring)}
+		refusal         = {kind = i64(errors.Kind.Too_Long), unit = i64(errors.Unit.Records), argument = 1, value = i64(len(commands)), limit = i64(capacity_of_ring)}
 		refusal_outcome = .Argument_Refused
 	case completion_places < len(commands):
-		refusal = {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Records), argument = 2, value = i64(completion_places), limit = i64(len(commands))}
+		refusal         = {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Records), argument = 2, value = i64(completion_places), limit = i64(len(commands))}
 		refusal_outcome = .Argument_Refused
 	case !ring.empty(&kernel.commands) || !ring.empty(&kernel.completions):
-		waiting := u64(ring.count(&kernel.commands)) + u64(ring.count(&kernel.completions))
-		refusal = {kind = i64(errors.Kind.Busy), unit = i64(errors.Unit.Requests), operation = i64(commands[0].kind &~ op.COMMAND_NAMES_ERROR_DETAILS), value = i64(waiting)}
+		waiting        := u64(ring.count(&kernel.commands)) + u64(ring.count(&kernel.completions))
+		refusal         = {kind = i64(errors.Kind.Busy), unit = i64(errors.Unit.Requests), operation = i64(commands[0].kind &~ op.COMMAND_NAMES_ERROR_DETAILS), value = i64(waiting)}
 		refusal_outcome = .Callee_Busy
 	}
 	if refusal.kind != i64(errors.Kind.None) {
@@ -231,12 +233,13 @@ kernel_commands_push :: proc "contextless" (kernel: ^ring.Ring, commands: []ring
 		return 0, refusal_outcome
 	}
 	first_tag = intrinsics.atomic_add(&kernel_command_tag, u32(len(commands))) + 1
+
 	// The ring is empty and the batch fits it, so each push takes its record
 	// while only its own thread writes the ring. A refused push means that
 	// another thread wrote it: the records before stay, and the batch does
 	// not enter the kernel.
 	for command, index in commands {
-		tagged := command
+		tagged    := command
 		tagged.tag = first_tag + u32(index)
 		if !ring.push(&kernel.commands, tagged) {
 			if error != nil {
@@ -245,6 +248,7 @@ kernel_commands_push :: proc "contextless" (kernel: ^ring.Ring, commands: []ring
 			return 0, .Callee_Busy
 		}
 	}
+
 	return first_tag, .Succeeded
 }
 
@@ -265,6 +269,7 @@ kernel_completions_take :: proc "contextless" (kernel: ^ring.Ring, first_tag: u3
 		}
 		completions[index] = popped
 	}
+
 	return true
 }
 
@@ -289,8 +294,8 @@ cycle_frequency :: proc "contextless" () -> u64 {
 // the two constants of the time page: it does not enter the kernel, and it
 // does not wait for a tick. The same time 0 as time().
 nanoseconds :: proc "contextless" () -> u64 {
-	record := (^op.Time_Record)(uintptr(op.TIME_ADDRESS))
-	passed := cycles() - record.cycle_start
+	record    := (^op.Time_Record)(uintptr(op.TIME_ADDRESS))
+	passed    := cycles() - record.cycle_start
 	frequency := max(record.cycle_frequency, 1)
 	// The seconds and the rest are divided apart: no product overflows.
 	return passed / frequency * 1_000_000_000 + passed % frequency * 1_000_000_000 / frequency
@@ -332,13 +337,14 @@ sleep :: proc "contextless" (deadline: u64) -> u64 {
 // Example: `system.stop(.Done)` at the end of the work; `system.stop(.Failed)`
 // after a check of a test that failed, with its line on the log before;
 // `system.stop(.Refused)` for a context or an argument that it refuses.
-stop :: proc "contextless" (outcome: op.Stop_Outcome, error: ^errors.Error_Record = nil) -> ! {
+stop :: proc "contextless" (outcome: op.Stop_Outcome, error: ^errors.Error_Record = nil) -> !{
 	// A process that runs once and stops never waited for work: its whole
 	// life was its start, and its starter reads its peak now, while its
 	// budget lives (ready.odin).
 	ready_at_end()
 	kernel := kernel_ring()
-	for round := 0; ; round += 1 {
+
+	for round := 0;; round += 1 {
 		switch stop_step(&kernel, round) {
 		case .Enter_For_Held_Commands:
 			enter(0)
@@ -357,9 +363,9 @@ stop :: proc "contextless" (outcome: op.Stop_Outcome, error: ^errors.Error_Recor
 // What stop does next with its kernel ring.
 @(private = "package")
 Stop_Step :: enum u8 {
-	Send_Stop,               // The ring is empty: the stop command fits.
+	Send_Stop, // The ring is empty: the stop command fits.
 	Enter_For_Held_Commands, // Commands wait: an entry runs them, and their completions are dropped at the next step.
-	Stop_By_Fault,           // The ring does not empty: counters that the process wrote false, or the bound of the rounds.
+	Stop_By_Fault, // The ring does not empty: counters that the process wrote false, or the bound of the rounds.
 }
 
 // stop_step drops each completion that waits in the kernel ring, then
@@ -370,12 +376,13 @@ Stop_Step :: enum u8 {
 // the host tests it.
 @(private = "package")
 stop_step :: proc "contextless" (kernel: ^ring.Ring, round: int) -> Stop_Step {
-	for _ in 0 ..< ring.capacity(&kernel.completions) {
+	for _ in 0..<ring.capacity(&kernel.completions) {
 		if _, popped := ring.pop(&kernel.completions); !popped {
 			break
 		}
 	}
-	commands_empty := ring.empty(&kernel.commands)
+
+	commands_empty    := ring.empty(&kernel.commands)
 	completions_empty := ring.empty(&kernel.completions)
 	switch {
 	case commands_empty && completions_empty:
@@ -393,8 +400,9 @@ stop_step :: proc "contextless" (kernel: ^ring.Ring, round: int) -> Stop_Step {
 // fault handler or a debugger, so it stops the process, with the stop cause
 // Fault and the report of a page fault.
 @(private = "file")
-stop_by_fault :: proc "contextless" () -> ! {
+stop_by_fault :: proc "contextless" () -> !{
 	intrinsics.volatile_store((^u64)(uintptr(op.TIME_ADDRESS)), 0)
+
 	for {}
 }
 
@@ -429,7 +437,7 @@ own_budget :: proc "contextless" () -> Handle {
 // ```
 budget_create :: proc "contextless" (amounts: Budget_Amounts, from: Handle = 0, error: ^errors.Error_Record = nil) -> (budget: Handle, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Budget_Create, u64(from == 0 ? own_budget() : from), amounts.pages, amounts.processes, amounts.threads, amounts.processor, amounts.log_records, amounts.limit_pages)
+	results, status = call_with_error(error, .Budget_Create, u64(from == 0 ?own_budget(): from), amounts.pages, amounts.processes, amounts.threads, amounts.processor, amounts.log_records, amounts.limit_pages)
 	return Handle(results[0]), status
 }
 
@@ -441,7 +449,7 @@ budget_create :: proc "contextless" (amounts: Budget_Amounts, from: Handle = 0, 
 // that came from it; neither is what is left in this period.
 budget_read :: proc "contextless" (budget: Handle = 0, error: ^errors.Error_Record = nil) -> (amounts: Budget_Amounts, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Budget_Read, u64(budget == 0 ? own_budget() : budget), u64(op.Budget_Read_Kind.Amounts))
+	results, status = call_with_error(error, .Budget_Read, u64(budget == 0 ?own_budget(): budget), u64(op.Budget_Read_Kind.Amounts))
 	return {pages = results[0], processes = results[1], threads = results[2], processor = results[3], log_records = results[4]}, status
 }
 
@@ -449,14 +457,14 @@ budget_read :: proc "contextless" (budget: Handle = 0, error: ^errors.Error_Reco
 // (0: the budget of this process). The handle needs **Read**.
 budget_read_pages :: proc "contextless" (budget: Handle = 0, error: ^errors.Error_Record = nil) -> (bounds: Budget_Page_Bounds, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Budget_Read, u64(budget == 0 ? own_budget() : budget), u64(op.Budget_Read_Kind.Page_Bounds))
+	results, status = call_with_error(error, .Budget_Read, u64(budget == 0 ?own_budget(): budget), u64(op.Budget_Read_Kind.Page_Bounds))
 	return {
-		reserved         = results[0],
-		limit            = results[1],
-		own              = results[2],
-		sub_used         = results[3],
-		charge           = results[4],
-		peak_used        = results[5],
+		reserved  = results[0],
+		limit     = results[1],
+		own       = results[2],
+		sub_used  = results[3],
+		charge    = results[4],
+		peak_used = results[5],
 		elastic_refusals = results[6],
 	}, status
 }
@@ -466,7 +474,7 @@ budget_read_pages :: proc "contextless" (budget: Handle = 0, error: ^errors.Erro
 // and subscribe to transitions with `word_wait(&page.level, seen)`.
 budget_read_pressure_page :: proc "contextless" (budget: Handle = 0, error: ^errors.Error_Record = nil) -> (memory: Handle, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Budget_Read, u64(budget == 0 ? own_budget() : budget), u64(op.Budget_Read_Kind.Pressure_Page))
+	results, status = call_with_error(error, .Budget_Read, u64(budget == 0 ?own_budget(): budget), u64(op.Budget_Read_Kind.Pressure_Page))
 	return Handle(results[0]), status
 }
 
@@ -482,7 +490,7 @@ budget_update :: proc "contextless" (budget: Handle, reserved: u64, limit: u64 =
 // budget of this process) used since it was made, with the budgets that came
 // from it, and the log records that the kernel refused.
 budget_used :: proc "contextless" (budget: Handle = 0) -> (processor_time: u64, refused: u64) {
-	results, _ := call(.Budget_Read, u64(budget == 0 ? own_budget() : budget))
+	results, _ := call(.Budget_Read, u64(budget == 0 ?own_budget(): budget))
 	return results[5], results[6]
 }
 
@@ -506,7 +514,7 @@ budget_used :: proc "contextless" (budget: Handle = 0) -> (processor_time: u64, 
 // ```
 memory_create :: proc "contextless" (page_count: u64, budget: Handle = 0, flags: op.Memory_Flags = {}, error: ^errors.Error_Record = nil) -> (memory: Handle, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Memory_Create, u64(budget == 0 ? own_budget() : budget), page_count, transmute(u64)flags)
+	results, status = call_with_error(error, .Memory_Create, u64(budget == 0 ?own_budget(): budget), page_count, transmute(u64) flags)
 	return Handle(results[0]), status
 }
 
@@ -555,9 +563,9 @@ table_make :: proc "contextless" ($T: typeid, count: int) -> (table: []T, status
 // ```odin
 // address := system.memory_map(memory, {}) or_return // Read only.
 // ```
-memory_map :: proc "contextless" (memory: Handle, flags: op.Map_Flags = {.Write}, process: Handle = 0, address: u64 = 0, first: u64 = 0, page_count: u64 = 0, error: ^errors.Error_Record = nil) -> (result: rawptr, status: call_outcome.Call_Outcome) {
+memory_map :: proc "contextless" (memory: Handle, flags: op.Map_Flags = { .Write }, process: Handle = 0, address: u64 = 0, first: u64 = 0, page_count: u64 = 0, error: ^errors.Error_Record = nil) -> (result: rawptr, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Memory_Map, u64(memory), u64(process), address, transmute(u64)flags, first, page_count)
+	results, status = call_with_error(error, .Memory_Map, u64(memory), u64(process), address, transmute(u64) flags, first, page_count)
 	return rawptr(uintptr(results[0])), status
 }
 
@@ -583,7 +591,7 @@ memory_unmap :: proc "contextless" (address: rawptr, process: Handle = 0, error:
 // ```
 memory_commit :: proc "contextless" (memory: Handle, ranges: []op.Page_Range, budget: Handle = 0, error: ^errors.Error_Record = nil, flags: op.Commit_Flags = {}) -> (changed: u64, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Memory_Commit, u64(memory), u64(budget == 0 ? own_budget() : budget), u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64)flags)
+	results, status = call_with_error(error, .Memory_Commit, u64(memory), u64(budget == 0 ?own_budget(): budget), u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64) flags)
 	return results[0], status
 }
 
@@ -593,7 +601,7 @@ memory_commit :: proc "contextless" (memory: Handle, ranges: []op.Page_Range, bu
 // this process only.
 memory_decommit :: proc "contextless" (memory: Handle, ranges: []op.Page_Range, error: ^errors.Error_Record = nil) -> (changed: u64, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Memory_Commit, u64(memory), 0, u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64)op.Commit_Flags{.Decommit})
+	results, status = call_with_error(error, .Memory_Commit, u64(memory), 0, u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64) op.Commit_Flags {.Decommit})
 	return results[0], status
 }
 
@@ -602,7 +610,7 @@ memory_decommit :: proc "contextless" (memory: Handle, ranges: []op.Page_Range, 
 // kernel can synchronously reclaim them under memory pressure.
 memory_reclaimable :: proc "contextless" (memory: Handle, ranges: []op.Page_Range, error: ^errors.Error_Record = nil) -> (marked: u64, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Memory_Commit, u64(memory), 0, u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64)op.Commit_Flags{.Reclaimable})
+	results, status = call_with_error(error, .Memory_Commit, u64(memory), 0, u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64) op.Commit_Flags {.Reclaimable})
 	return results[0], status
 }
 
@@ -612,7 +620,7 @@ memory_reclaimable :: proc "contextless" (memory: Handle, ranges: []op.Page_Rang
 // and `discarded` is the count of pages reclaimed while reclaimable.
 memory_pin :: proc "contextless" (memory: Handle, ranges: []op.Page_Range, error: ^errors.Error_Record = nil) -> (intact: u64, discarded: u64, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Memory_Commit, u64(memory), 0, u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64)op.Commit_Flags{.Pin})
+	results, status = call_with_error(error, .Memory_Commit, u64(memory), 0, u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64) op.Commit_Flags {.Pin})
 	return results[0], results[1], status
 }
 
@@ -631,7 +639,7 @@ memory_pin :: proc "contextless" (memory: Handle, ranges: []op.Page_Range, error
 // ```
 memory_protect :: proc "contextless" (ranges: []op.Address_Range, flags: op.Map_Flags, error: ^errors.Error_Record = nil, process: Handle = 0) -> (changed: u64, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Memory_Protect, u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64)flags, u64(process))
+	results, status = call_with_error(error, .Memory_Protect, u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64) flags, u64(process))
 	return results[0], status
 }
 
@@ -652,7 +660,7 @@ memory_protect :: proc "contextless" (ranges: []op.Address_Range, flags: op.Map_
 // }
 // ```
 fault_handler_set :: proc "contextless" (thread: Handle = 0, kinds: op.Fault_Kinds = {}, error: ^errors.Error_Record = nil) -> call_outcome.Call_Outcome {
-	_, status := call_with_error(error, .Fault_Handler_Set, u64(thread), u64(op.Fault_Handler_Action.Set), transmute(u64)kinds)
+	_, status := call_with_error(error, .Fault_Handler_Set, u64(thread), u64(op.Fault_Handler_Action.Set), transmute(u64) kinds)
 	return status
 }
 
@@ -678,9 +686,10 @@ fault_answer :: proc "contextless" (record: op.Fault_Record, answer: op.Fault_An
 // deadline (false).
 fault_record_next :: proc "contextless" (deadline: u64 = WAIT_FOREVER) -> (record: op.Fault_Record, ok: bool) {
 	own := thread_record()
+
 	for {
 		written := intrinsics.atomic_load(&own.fault_written)
-		read := intrinsics.atomic_load(&own.fault_read)
+		read    := intrinsics.atomic_load(&own.fault_read)
 		if written != read {
 			record = own.fault_records[read % op.FAULT_RECORD_CAPACITY]
 			// The place is free again for the kernel after this store.
@@ -723,7 +732,7 @@ fault_record_next :: proc "contextless" (deadline: u64 = WAIT_FOREVER) -> (recor
 // the last handle with Debug closes, and when the process stops: the
 // process then gets back each thread that the debugger held.
 debug_attach :: proc "contextless" (process: Handle, kinds: op.Fault_Kinds = {}, thread: Handle = 0, error: ^errors.Error_Record = nil) -> call_outcome.Call_Outcome {
-	_, status := call_with_error(error, .Fault_Handler_Set, u64(thread), u64(op.Fault_Handler_Action.Set), transmute(u64)kinds, u64(process))
+	_, status := call_with_error(error, .Fault_Handler_Set, u64(thread), u64(op.Fault_Handler_Action.Set), transmute(u64) kinds, u64(process))
 	return status
 }
 
@@ -780,7 +789,7 @@ thread_registers_read :: proc "contextless" (thread: Handle, number: u64, error:
 // with them. Bad_Operation for registers that a thread of a process cannot
 // have; the error record names the refused part.
 thread_registers_write :: proc "contextless" (thread: Handle, number: u64, registers: op.Thread_Registers, error: ^errors.Error_Record = nil) -> (status: call_outcome.Call_Outcome) {
-	written := registers
+	written  := registers
 	_, status = call_with_error(error, .Thread_Control, u64(thread), number, u64(op.Thread_Control_Command.Write_Registers), u64(uintptr(&written)), size_of(written))
 	return status
 }
@@ -800,7 +809,7 @@ thread_breakpoints_read :: proc "contextless" (thread: Handle, number: u64, erro
 // status of its record. Bad_Operation for a breakpoint that a thread
 // cannot have; the error record names the refused part.
 thread_breakpoints_write :: proc "contextless" (thread: Handle, number: u64, breakpoints: op.Thread_Breakpoints, error: ^errors.Error_Record = nil) -> (status: call_outcome.Call_Outcome) {
-	written := breakpoints
+	written  := breakpoints
 	_, status = call_with_error(error, .Thread_Control, u64(thread), number, u64(op.Thread_Control_Command.Write_Breakpoints), u64(uintptr(&written)), size_of(written))
 	return status
 }
@@ -880,7 +889,7 @@ memory_size_and_flags :: proc "contextless" (memory: Handle, error: ^errors.Erro
 	if status != .Succeeded {
 		return 0, {}, status
 	}
-	return results[0], transmute(op.Memory_Flags)results[1], .Succeeded
+	return results[0], transmute(op.Memory_Flags) results[1], .Succeeded
 }
 
 // give copies a handle to another process. target is a process handle, or a
@@ -898,7 +907,7 @@ memory_size_and_flags :: proc "contextless" (memory: Handle, error: ^errors.Erro
 // ```
 give :: proc "contextless" (target: Handle, handle: Handle, rights: Rights, error: ^errors.Error_Record = nil) -> (result: Handle, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Handle_Give, u64(target), u64(handle), u64(transmute(u32)rights))
+	results, status = call_with_error(error, .Handle_Give, u64(target), u64(handle), u64(transmute(u32) rights))
 	return Handle(results[0]), status
 }
 
@@ -919,6 +928,7 @@ memory_read :: proc "contextless" (memory: Handle, offset: u64, into: []u8, erro
 		}
 		copied += part
 	}
+
 	return copied, .Succeeded
 }
 
@@ -945,14 +955,14 @@ handle_state :: proc "contextless" (handle: Handle, memory: Handle = 0) -> (kind
 	if !known {
 		kernel_word_refused("the kind of an object", results[0])
 	}
-	return object_kind, transmute(Rights)u32(results[1]), results[2] != 0
+	return object_kind, transmute(Rights) u32(results[1]), results[2] != 0
 }
 
 // kernel_word_refused writes the line of a word of a result of the kernel
 // that names no member of its enum, and stops the process with `Failed`.
 // The kernel and this library come from one build: such a word is a fault
 // of the build, and no member stands in for it.
-kernel_word_refused :: proc "contextless" (what: string, word: u64) -> ! {
+kernel_word_refused :: proc "contextless" (what: string, word: u64) -> !{
 	log(.Error, "system: the kernel gave the word ", word, " for ", what, ", which names no member")
 	stop(.Failed)
 }
@@ -977,14 +987,14 @@ handle_revoke :: proc "contextless" (handle: Handle, process: Handle = 0, error:
 // a handle of this service, and the client learns nothing of them.
 region_refusal :: proc "contextless" (handle: Handle, ring_memory: Handle, command: u32) -> (values: [7]u64, outcome: call_outcome.Call_Outcome, refused: bool) {
 	kind, rights, through := handle_state(handle, ring_memory)
-	needed := Rights{.Read, .Write}
+	needed := Rights {.Read, .Write}
 	switch {
 	case !through:
 		return errors.ring_fail(command, .Handle_Absent, .Lent_Handles, 1, i64(handle)), lent_handle_outcome(true, false, false), true
 	case kind != .Memory:
 		return errors.ring_fail(command, .Handle_Kind, .None, 1, i64(handle), i64(op.Object_Kind.Memory), i64(kind)), lent_handle_outcome(false, true, false), true
 	case !(needed <= rights):
-		return errors.ring_fail(command, .Handle_Rights, .None, 1, i64(handle), i64(transmute(u32)needed), i64(transmute(u32)rights)), lent_handle_outcome(false, false, true), true
+		return errors.ring_fail(command, .Handle_Rights, .None, 1, i64(handle), i64(transmute(u32) needed), i64(transmute(u32) rights)), lent_handle_outcome(false, false, true), true
 	}
 	return {}, .Succeeded, false
 }
@@ -1001,7 +1011,7 @@ handle_holdings :: proc "contextless" (handle: Handle) -> u64 {
 // the export has it, and the caller lends no other right.
 //   fill :: proc "c" (memory: system.Lent({.Read, .Write}), value: i64) -> i64
 // In a register and in a record, it is the 32 bits of the handle.
-Lent :: struct($RIGHTS: Rights) {
+Lent :: struct ($RIGHTS: Rights) {
 	handle: Handle,
 }
 
@@ -1027,7 +1037,7 @@ ring_create :: proc "contextless" (capacity: u32 = ring.CAPACITY, receive_handle
 	if capacity < ring.CAPACITY || capacity > ring.CAPACITY_LIMIT || capacity & (capacity - 1) != 0 {
 		return 0, {}, .Argument_Refused
 	}
-	memory = memory_create(ring.pages(capacity)) or_return
+	memory         = memory_create(ring.pages(capacity)) or_return
 	mapped, status = ring_open(memory, receive_handles = receive_handles)
 	if status != .Succeeded {
 		close(memory)
@@ -1053,7 +1063,7 @@ ring_open :: proc "contextless" (memory: Handle, error: ^errors.Error_Record = n
 		}
 		return {}, .Argument_Refused
 	}
-	flags := op.Map_Flags{.Write}
+	flags := op.Map_Flags {.Write}
 	if receive_handles {
 		flags += {.Receive_Handles}
 	}
@@ -1099,7 +1109,7 @@ shared_create :: proc "contextless" (capacity: u32 = ring.SHARED_CAPACITY) -> (m
 	if capacity < ring.SHARED_CAPACITY || capacity > ring.SHARED_CAPACITY_LIMIT || capacity & (capacity - 1) != 0 {
 		return 0, {}, .Argument_Refused
 	}
-	memory = memory_create(ring.shared_pages(capacity)) or_return
+	memory         = memory_create(ring.shared_pages(capacity)) or_return
 	mapped, status = shared_open(memory)
 	if status != .Succeeded {
 		close(memory)
@@ -1169,7 +1179,7 @@ thread_start :: proc "contextless" (entry: proc "c" (parameter: rawptr) -> !, pa
 	defer close(memory)
 	thread.stack = memory_map(memory, error = error) or_return
 	results: [7]u64
-	results, status = call_with_error(error, .Thread_Create, u64(budget == 0 ? own_budget() : budget), u64(uintptr(rawptr(entry))), u64(uintptr(thread.stack)) + stack_pages * PAGE_SIZE, u64(uintptr(parameter)), weight, request)
+	results, status = call_with_error(error, .Thread_Create, u64(budget == 0 ?own_budget(): budget), u64(uintptr(rawptr(entry))), u64(uintptr(thread.stack)) + stack_pages * PAGE_SIZE, u64(uintptr(parameter)), weight, request)
 	if status != .Succeeded {
 		memory_unmap(thread.stack)
 		return {}, status
@@ -1214,7 +1224,7 @@ thread_schedule_read :: proc "contextless" (thread: Handle, number: u64, error: 
 // status := system.thread_schedule_write(worker.handle, 0, {weight = 2048})
 // ```
 thread_schedule_write :: proc "contextless" (thread: Handle, number: u64, schedule: op.Thread_Schedule, error: ^errors.Error_Record = nil) -> (status: call_outcome.Call_Outcome) {
-	written := schedule
+	written  := schedule
 	_, status = call_with_error(error, .Thread_Control, u64(thread), number, u64(op.Thread_Control_Command.Write_Schedule), u64(uintptr(&written)), size_of(written))
 	return status
 }
@@ -1242,7 +1252,7 @@ process_schedule_read :: proc "contextless" (machine: Handle, slot, serial: u64,
 // status := system.process_schedule_write(machine, slot, report.process_serial, {new_thread_weight_limit = 32})
 // ```
 process_schedule_write :: proc "contextless" (machine: Handle, slot, serial: u64, schedule: op.Process_Schedule, error: ^errors.Error_Record = nil) -> (status: call_outcome.Call_Outcome) {
-	written := schedule
+	written  := schedule
 	_, status = call_with_error(error, .Thread_Control, u64(machine), op.process_slot_and_serial(slot, serial), u64(op.Thread_Control_Command.Write_Process_Schedule), u64(uintptr(&written)), size_of(written))
 	return status
 }
@@ -1278,7 +1288,7 @@ thread_placement_read :: proc "contextless" (thread: Handle, number: u64, error:
 // status := system.thread_placement_write(worker.handle, 0, {processors = 0b0011})
 // ```
 thread_placement_write :: proc "contextless" (thread: Handle, number: u64, placement: op.Thread_Placement, error: ^errors.Error_Record = nil) -> (status: call_outcome.Call_Outcome) {
-	written := placement
+	written  := placement
 	_, status = call_with_error(error, .Thread_Control, u64(thread), number, u64(op.Thread_Control_Command.Write_Placement), u64(uintptr(&written)), size_of(written))
 	return status
 }
@@ -1286,11 +1296,11 @@ thread_placement_write :: proc "contextless" (thread: Handle, number: u64, place
 // One exit of a guest processor: the results of `Guest_Run`
 // (`op.Guest_Exit_Kind` says what `a`, `b` and `c` hold).
 Guest_Exit :: struct {
-	kind:          op.Guest_Exit_Kind,
-	a, b, c:       u64,
-	next:          u64, // The address after the instruction of the exit, for a port, `hlt`, `cpuid`, `rdmsr`, `wrmsr`, `rdtsc` and `rdtscp`.
-	code:          u64, // The exit code of the processor.
-	information:   u64, // The first exit information of the processor.
+	kind:        op.Guest_Exit_Kind,
+	a, b, c:     u64,
+	next:        u64, // The address after the instruction of the exit, for a port, `hlt`, `cpuid`, `rdmsr`, `wrmsr`, `rdtsc` and `rdtscp`.
+	code:        u64, // The exit code of the processor.
+	information: u64, // The first exit information of the processor.
 }
 
 // guest_run runs one guest processor of a process on this thread until an
@@ -1330,8 +1340,9 @@ guest_run :: proc "contextless" (process: Handle, registers: ^op.Guest_Registers
 // thread_stop ends the thread that calls it. Its stack stays until another
 // thread calls `thread_end` or `thread_wait`. The end of the last thread
 // ends the process with the stop cause Last_Thread_Ended.
-thread_stop :: proc "contextless" () -> ! {
+thread_stop :: proc "contextless" () -> !{
 	call(.Thread_Stop, 0)
+
 	for {}
 }
 
@@ -1358,5 +1369,6 @@ thread_wait :: proc "contextless" (thread: Thread) {
 		}
 		wait_end(&wait)
 	}
+
 	thread_end(thread)
 }

@@ -36,15 +36,19 @@ test_workspace_name_validation :: proc(t: ^testing.T) {
 
 	// Exactly 64 bytes is accepted; 65 bytes is refused.
 	exact: [WORKSPACE_NAME_CAPACITY]u8
-	for i in 0 ..< len(exact) {
+
+	for i in 0..<len(exact) {
 		exact[i] = 'a'
 	}
+
 	testing.expect(t, workspace_name_valid(string(exact[:])))
 
 	too_long: [WORKSPACE_NAME_CAPACITY + 1]u8
-	for i in 0 ..< len(too_long) {
+
+	for i in 0..<len(too_long) {
 		too_long[i] = 'a'
 	}
+
 	testing.expect(t, !workspace_name_valid(string(too_long[:])))
 }
 
@@ -67,9 +71,9 @@ test_workspace_path_validation_and_split :: proc(t: ^testing.T) {
 
 	// Rejected paths: traversal, absolute, trailing slash, empty segment, NUL, control.
 	bad_paths := (struct {
-		path:     string,
-		expected: store.Object_Path_Problem,
-	}).[
+			path:     string,
+			expected: store.Object_Path_Problem,
+		}).[
 		{"/etc/passwd", .Leading_Slash},
 		{"src/", .Trailing_Slash},
 		{"src//main.fm", .Empty_Segment},
@@ -80,6 +84,7 @@ test_workspace_path_validation_and_split :: proc(t: ^testing.T) {
 		{"src/a\x00b", .Bad_Byte},
 		{"src/bad\tname", .Bad_Byte},
 	]
+
 	for tc in bad_paths {
 		_, got := workspace_path_validate(tc.path, false)
 		testing.expectf(t, got == tc.expected, "path %q: expected %v, got %v", tc.path, tc.expected, got)
@@ -94,7 +99,7 @@ test_dir_entry_name_clamping :: proc(t: ^testing.T) {
 	entry.name_length = -5
 	testing.expect_value(t, dir_entry_name(&entry), "")
 
-	copy(entry.name[:], transmute([]u8)string("main.fm"))
+	copy(entry.name[:], transmute([]u8) string("main.fm"))
 	entry.name_length = 7
 	testing.expect_value(t, dir_entry_name(&entry), "main.fm")
 

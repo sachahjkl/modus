@@ -55,34 +55,34 @@ Stream_Control :: enum u8 {
 // peer acknowledged. The receiving part does the same for the bytes of the
 // peer. The stream ends when both parts ended (`stream_release_when_ended`).
 Stream_State :: struct {
-	in_use:              bool, // The record holds an open stream. false: the record is free, and the other fields have no meaning.
-	identifier:          u64, // The stream identifier (RFC 9000, section 2.1): 4 times the index of the stream, so 0, 4, 8... for the bidirectional streams of the client. An identifier names one stream for the life of the connection.
+	in_use:     bool, // The record holds an open stream. false: the record is free, and the other fields have no meaning.
+	identifier: u64, // The stream identifier (RFC 9000, section 2.1): 4 times the index of the stream, so 0, 4, 8... for the bidirectional streams of the client. An identifier names one stream for the life of the connection.
 	// Sending: the bytes that the application wrote, in the ring send by
 	// offset.
-	send_length:         u64, // The bytes that the application wrote, from offset 0: the end of the data to send. After a reset of this side it is the final size instead: the largest offset sent.
-	send_next:           u64, // The first offset that was never sent: new bytes go from here.
-	send_again:          Range_Set, // The ranges of offsets of lost packets, and of the packets that a probe chose: they go before any new byte.
-	send_acknowledged:   Range_Set, // The ranges of offsets that the peer acknowledged. The bytes below its range from 0 leave the ring: `stream_write` can write over them.
-	send_finish:         bool, // The application wrote its last byte (`stream_write` with `finish`): the stream takes no more bytes.
-	finish_sent:         bool, // A STREAM frame with the FIN bit went. It is false again when that packet is lost, so the end goes again.
+	send_length:       u64, // The bytes that the application wrote, from offset 0: the end of the data to send. After a reset of this side it is the final size instead: the largest offset sent.
+	send_next:         u64, // The first offset that was never sent: new bytes go from here.
+	send_again:        Range_Set, // The ranges of offsets of lost packets, and of the packets that a probe chose: they go before any new byte.
+	send_acknowledged: Range_Set, // The ranges of offsets that the peer acknowledged. The bytes below its range from 0 leave the ring: `stream_write` can write over them.
+	send_finish:       bool, // The application wrote its last byte (`stream_write` with `finish`): the stream takes no more bytes.
+	finish_sent:       bool, // A STREAM frame with the FIN bit went. It is false again when that packet is lost, so the end goes again.
 	finish_acknowledged: bool, // The peer acknowledged a packet that carried the FIN bit.
-	send_limit:          u64, // The flow control limit of the stream that the peer gave (MAX_STREAM_DATA): this side sends no byte at or past this offset. It starts at the value of the transport parameters of the peer, and only grows.
-	reset_sent:          bool, // This side ended its sending part with RESET_STREAM: at a STOP_SENDING of the peer, or at a call of `stream_reset`. No more data and no FIN go.
-	reset_code:          u64, // The application error code of that reset.
-	reset_acknowledged:  bool, // The peer acknowledged a packet that carried the RESET_STREAM: the sending part ended.
+	send_limit:         u64, // The flow control limit of the stream that the peer gave (MAX_STREAM_DATA): this side sends no byte at or past this offset. It starts at the value of the transport parameters of the peer, and only grows.
+	reset_sent:         bool, // This side ended its sending part with RESET_STREAM: at a STOP_SENDING of the peer, or at a call of `stream_reset`. No more data and no FIN go.
+	reset_code:         u64, // The application error code of that reset.
+	reset_acknowledged: bool, // The peer acknowledged a packet that carried the RESET_STREAM: the sending part ended.
 	// Receiving: the bytes of the peer, in the ring receive by offset.
-	received:            Range_Set, // The ranges of offsets of the peer that came. Its range from 0 is what the application can read.
-	read_offset:         u64, // The first offset that the application did not read: `stream_read` gives bytes from here.
-	receive_limit:       u64, // The flow control limit of the stream that this side gave the peer (MAX_STREAM_DATA): data at or past this offset is a FLOW_CONTROL_ERROR. It is always `read_offset` of some time plus `STREAM_BUFFER_SIZE`, so the bytes within it fit the ring.
-	highest_received:    u64, // The end of the data of the peer so far: its largest offset plus 1. It counts against the flow control limit of the connection.
-	has_final_size:      bool, // The peer gave the end of the stream: a STREAM frame with the FIN bit, or a RESET_STREAM.
-	final_size:          u64, // The final size: the bytes of the stream of the peer in all. It never changes once known (RFC 9000, section 4.5).
-	reset_received:      bool, // The peer ended its sending part with RESET_STREAM: the application gets no more of its bytes.
-	peer_reset_code:     u64, // The application error code of the reset of the peer.
-	end_read:            bool, // The application read the end of the peer through `stream_read`: its last byte, or its reset. The receiving part ended.
-	stop_sending_sent:   bool, // This side asked the peer to stop (`stream_stop_sending`): a second call does nothing.
-	stop_sending_code:   u64, // The application error code of that STOP_SENDING.
-	pending_controls:    bit_set[Stream_Control], // The control frames of this stream that wait to be sent.
+	received:         Range_Set, // The ranges of offsets of the peer that came. Its range from 0 is what the application can read.
+	read_offset:      u64, // The first offset that the application did not read: `stream_read` gives bytes from here.
+	receive_limit:    u64, // The flow control limit of the stream that this side gave the peer (MAX_STREAM_DATA): data at or past this offset is a FLOW_CONTROL_ERROR. It is always `read_offset` of some time plus `STREAM_BUFFER_SIZE`, so the bytes within it fit the ring.
+	highest_received: u64, // The end of the data of the peer so far: its largest offset plus 1. It counts against the flow control limit of the connection.
+	has_final_size:   bool, // The peer gave the end of the stream: a STREAM frame with the FIN bit, or a RESET_STREAM.
+	final_size:       u64, // The final size: the bytes of the stream of the peer in all. It never changes once known (RFC 9000, section 4.5).
+	reset_received:   bool, // The peer ended its sending part with RESET_STREAM: the application gets no more of its bytes.
+	peer_reset_code:  u64, // The application error code of the reset of the peer.
+	end_read:         bool, // The application read the end of the peer through `stream_read`: its last byte, or its reset. The receiving part ended.
+	stop_sending_sent: bool, // This side asked the peer to stop (`stream_stop_sending`): a second call does nothing.
+	stop_sending_code: u64, // The application error code of that STOP_SENDING.
+	pending_controls:  bit_set[Stream_Control], // The control frames of this stream that wait to be sent.
 }
 
 // One stream record of the table of the caller: the state of a stream and its
@@ -116,6 +116,7 @@ stream_of :: proc "contextless" (connection: ^Connection, identifier: u64) -> ^S
 			return &stream
 		}
 	}
+
 	return nil
 }
 
@@ -154,6 +155,7 @@ stream_record_take :: proc "contextless" (connection: ^Connection, identifier: u
 		}
 		return &stream
 	}
+
 	return nil
 }
 
@@ -188,7 +190,7 @@ stream_of_frame :: proc "contextless" (connection: ^Connection, identifier: u64,
 	opened_by_peer := stream_is_of_client(identifier) == (role == .Server)
 	index := identifier >> 2
 	if identifier & 0x02 != 0 {
-		code := opened_by_peer ? Transport_Error.Stream_Limit_Error : Transport_Error.Stream_State_Error
+		code := opened_by_peer ?Transport_Error.Stream_Limit_Error: Transport_Error.Stream_State_Error
 		return nil, connection_fail(connection, u64(code), frame_type, now)
 	}
 	if opened_by_peer {
@@ -196,6 +198,7 @@ stream_of_frame :: proc "contextless" (connection: ^Connection, identifier: u64,
 			// A client gives the server no stream.
 			return nil, connection_fail(connection, u64(Transport_Error.Stream_Limit_Error), frame_type, now)
 		}
+
 		for connection.streams_opened_by_peer <= index {
 			next := connection.streams_opened_by_peer << 2 | identifier & 0x03
 			if stream_record_take(connection, next) == nil {
@@ -248,7 +251,7 @@ stream_data_receive :: proc "contextless" (connection: ^Connection, stream: ^Str
 	}
 	if finish {
 		stream.has_final_size = true
-		stream.final_size = end
+		stream.final_size     = end
 	}
 	// The bytes that were read already are not written again; the limit
 	// above keeps each other byte inside the ring.
@@ -287,7 +290,7 @@ stream_received_offset_allowed :: proc "contextless" (connection: ^Connection, s
 			return connection_fail(connection, u64(Transport_Error.Flow_Control_Error), frame_type, now)
 		}
 		connection.data_received_total += growth
-		stream.highest_received = end
+		stream.highest_received         = end
 	}
 	return true
 }
@@ -314,9 +317,9 @@ stream_reset_receive :: proc "contextless" (connection: ^Connection, stream: ^St
 		return false
 	}
 	stream.has_final_size = true
-	stream.final_size = final_size
+	stream.final_size     = final_size
 	if !stream.reset_received {
-		stream.reset_received = true
+		stream.reset_received  = true
 		stream.peer_reset_code = code
 		connection.data_consumed_total += final_size - min(stream.read_offset, final_size)
 		connection_receive_window_update(connection)
@@ -350,10 +353,10 @@ stream_reset_send :: proc "contextless" (stream: ^Stream, code: u64) {
 	if stream.reset_sent || all_acknowledged {
 		return
 	}
-	stream.reset_sent = true
-	stream.reset_code = code
-	stream.send_again = {}
-	stream.send_length = stream.send_next
+	stream.reset_sent        = true
+	stream.reset_code        = code
+	stream.send_again        = {}
+	stream.send_length       = stream.send_next
 	stream.pending_controls += {.Reset_Stream}
 }
 
@@ -367,7 +370,7 @@ stream_reset_send :: proc "contextless" (stream: ^Stream, code: u64) {
 @(private)
 connection_receive_window_update :: proc "contextless" (connection: ^Connection) {
 	if connection.data_consumed_total + connection.receive_window - connection.receive_max_data >= connection.receive_window / 2 {
-		connection.receive_max_data = connection.data_consumed_total + connection.receive_window
+		connection.receive_max_data  = connection.data_consumed_total + connection.receive_window
 		connection.pending_controls += {.Max_Data}
 	}
 }
@@ -398,7 +401,7 @@ stream_release_when_ended :: proc "contextless" (connection: ^Connection, stream
 	stream_buffers_erase(stream)
 	if stream_is_of_client(stream.identifier) == (connection.configuration.tls.role == .Server) {
 		connection.streams_limit_given += 1
-		connection.pending_controls += {.Max_Streams}
+		connection.pending_controls    += {.Max_Streams}
 	}
 }
 
@@ -413,7 +416,7 @@ stream_release_when_ended :: proc "contextless" (connection: ^Connection, stream
 @(private)
 stream_buffers_erase :: proc "contextless" (stream: ^Stream) {
 	received := int(min(stream.highest_received, STREAM_BUFFER_SIZE))
-	sent := stream.reset_sent ? STREAM_BUFFER_SIZE : int(min(stream.send_length, STREAM_BUFFER_SIZE))
+	sent     := stream.reset_sent ?STREAM_BUFFER_SIZE: int(min(stream.send_length, STREAM_BUFFER_SIZE))
 	if received > 0 {
 		secret_erase(&stream.receive[0], received)
 	}
@@ -494,8 +497,8 @@ stream_write :: proc "contextless" (connection: ^Connection, identifier: u64, by
 		return 0
 	}
 	acknowledged := range_set_prefix(&stream.send_acknowledged)
-	free := STREAM_BUFFER_SIZE - (stream.send_length - acknowledged)
-	count := int(min(u64(len(bytes)), free))
+	free         := STREAM_BUFFER_SIZE - (stream.send_length - acknowledged)
+	count        := int(min(u64(len(bytes)), free))
 	ring_write(stream.send[:], stream.send_length, bytes[:count])
 	stream.send_length += u64(count)
 	if finish && count == len(bytes) {
@@ -548,13 +551,13 @@ stream_read :: proc "contextless" (connection: ^Connection, identifier: u64, buf
 		return 0, false, true
 	}
 	available := range_set_prefix(&stream.received) - stream.read_offset
-	count = int(min(available, u64(len(buffer))))
+	count      = int(min(available, u64(len(buffer))))
 	ring_read(stream.receive[:], stream.read_offset, buffer[:count])
 	stream.read_offset += u64(count)
 	connection.data_consumed_total += u64(count)
 	// Flow control: a new limit when half of the window was read.
 	if stream.read_offset + STREAM_BUFFER_SIZE - stream.receive_limit >= STREAM_BUFFER_SIZE / 2 && !stream.has_final_size {
-		stream.receive_limit = stream.read_offset + STREAM_BUFFER_SIZE
+		stream.receive_limit     = stream.read_offset + STREAM_BUFFER_SIZE
 		stream.pending_controls += {.Max_Stream_Data}
 	}
 	connection_receive_window_update(connection)

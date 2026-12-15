@@ -20,15 +20,15 @@ collect_body :: proc "contextless" (user: rawptr, bytes: []u8) -> bool {
 
 Download :: struct {
 	final_host_index: int,
-	redirects: uint,
+	redirects:        uint,
 	body: []u8,
-	close, chunked: bool,
-	terminal: tls.Tls_Error,
-	rejected_digest: Maybe(blake3.Hash),
+	close, chunked:   bool,
+	terminal:         tls.Tls_Error,
+	rejected_digest:  Maybe(blake3.Hash),
 	redirect_problem: http_client.Problem,
 }
 
-Git_Step :: enum {Discovery, References, Pack}
+Git_Step :: enum { Discovery, References, Pack }
 
 // The next body must outlive the response arena. An empty body ends
 // the transaction and keeps the current response for the caller.
@@ -36,7 +36,7 @@ Git_Command :: proc "contextless" (user: rawptr, step: Git_Step, reply: []u8) ->
 
 Git_Transfer :: struct {
 	skip_references: bool,
-	command: Git_Command,
+	command:         Git_Command,
 	user: rawptr,
 }
 
@@ -50,24 +50,28 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 	defer if problem != .None do system.arena_reset(response)
 	target, placed := system.arena_take(work, u8, len(url) + 1)
 	if placed != .Succeeded do return {}, .Setup
-	initial := [1]string{host}
-	hosts := initial[:]
+	initial       := [1]string {host}
+	hosts         := initial[:]
 	request, made := http_client.request_make(target, hosts, url, .Get)
 	if made != .None do return {}, .Request
 	if git == nil {
 		redirects := source_trust.redirects(ctx)
-		names := 1
+		names     := 1
+
 		for {
 			if _, present := datagram.redirect_host(redirects, u64(names)); !present do break
 			names += 1
 		}
+
 		if names > 1 {
 			list, allocated := system.arena_take(work, string, names)
 			if allocated != .Succeeded do return {}, .Setup
 			list[0] = host
-			for index in 1 ..< names {
+
+			for index in 1..<names {
 				list[index], _ = datagram.redirect_host(redirects, u64(index))
 			}
+
 			hosts = list
 		}
 	}
@@ -94,22 +98,25 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 	generator: random.Generator
 	if !random.generator_from_context(&generator, ctx) do return {}, .Entropy
 	mark := work.used_bytes
+
 	for {
-		reader := http_client.Response_Reader{scratch = &scratch, sink = collect_body, user = response, allow_redirects = true}
+		reader         := http_client.Response_Reader {scratch = &scratch, sink = collect_body, user = response, allow_redirects = true}
 		size, measured := http_client.request_size(hosts[:], request)
 		if measured != .None do return {}, .Request
 		wire, allocated := system.arena_take(work, u8, size)
 		if allocated != .Succeeded do return {}, .Setup
 		// request_size validated the name against this ordered grant.
 		index := 0
+
 		for index < len(hosts) && hosts[index] != request.host do index += 1
+
 		if index == len(hosts) do return {}, .Request
 		status := exchange(client, ctx, &generator, roots, handshake, request, wire, http_client.response_receive, &reader, deadline, u64(index))
 		if status == .Tls {
 			result.terminal = client.stream.terminal
 			if result.terminal == .Transport_Error && client.connections[0].state == .Close_Wait &&
-			   reader.head.status == .Ok && reader.done && !reader.refused {
-				result.rejected_digest = blake3.hash(response.base[:response.used_bytes])
+			reader.head.status == .Ok && reader.done && !reader.refused {
+				result.rejected_digest       = blake3.hash(response.base[:response.used_bytes])
 				result.close, result.chunked = reader.close, reader.chunked
 			}
 			return result, status
@@ -119,11 +126,11 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 		next: http_client.Request
 		if reader.head.status == .Ok {
 			body := response.base[:response.used_bytes]
-			if git == nil do return {body = body, final_host_index = index, redirects = request.redirects, close = reader.close, chunked = reader.chunked}, .None
+			if git == nil do return { body = body, final_host_index = index, redirects = request.redirects, close = reader.close, chunked = reader.chunked }, .None
 			if !http_client.git_response_valid(request, reader.head) do return {}, .Response
 			command, accepted := git.command(git.user, step, body)
 			if !accepted do return {}, .Response
-			if len(command) == 0 do return {body = body, close = reader.close, chunked = reader.chunked}, .None
+			if len(command) == 0 do return { body = body, close = reader.close, chunked = reader.chunked }, .None
 			switch step {
 			case .Discovery: step = .Pack if git.skip_references else .References
 			case .References: step = .Pack
@@ -132,21 +139,21 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 			space, reserved_target := system.arena_take(&scratch, u8, len(request.target))
 			if reserved_target != .Succeeded do return {}, .Setup
 			next, made = http_client.git_post(space, request, command)
-			if made != .None do return {redirect_problem = made}, .Request
+			if made != .None do return { redirect_problem = made }, .Request
 		} else {
 			// A relative Location can retain the previous path and query.
 			space, reserved_target := system.arena_take(&scratch, u8, len(request.target) + int(reader.head.consumed) + 1)
 			if reserved_target != .Succeeded do return {}, .Setup
 			next, made = http_client.redirect(space, hosts[:], request, reader.head)
-			if made != .None do return {redirect_problem = made}, .Request
-			if git != nil && next.method != request.method do return {redirect_problem = .Method}, .Request
+			if made != .None do return { redirect_problem = made }, .Request
+			if git != nil && next.method != request.method do return { redirect_problem = .Method }, .Request
 		}
 		system.arena_reset(response)
 		system.arena_reset_to(work, mark)
 		saved, kept := system.arena_take(work, u8, len(next.target))
 		if kept != .Succeeded do return {}, .Setup
 		copy(saved, next.target)
-		request = next
+		request        = next
 		request.target = string(saved)
 		system.arena_reset(&scratch)
 	}

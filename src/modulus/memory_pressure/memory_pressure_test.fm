@@ -10,7 +10,7 @@ memory_pressure_hysteresis_cycle :: proc(t: ^testing.T) {
 
 	// Rising: stays Normal through 79%, enters High at 80%, Critical at 95%.
 	lvl := Level.Normal
-	lvl = next_level(lvl, 0, LIMIT, false)
+	lvl  = next_level(lvl, 0, LIMIT, false)
 	testing.expect_value(t, lvl, Level.Normal)
 	lvl = next_level(lvl, 700, LIMIT, false)
 	testing.expect_value(t, lvl, Level.Normal)

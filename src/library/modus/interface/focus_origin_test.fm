@@ -21,19 +21,19 @@ Origin_Memory :: struct {
 }
 
 @(private = "file")
-FIRST_AREA :: Area{4, 4, 40, 20}
+FIRST_AREA :: Area {4, 4, 40, 20}
 @(private = "file")
-SECOND_AREA :: Area{56, 4, 40, 20}
+SECOND_AREA :: Area {56, 4, 40, 20}
 @(private = "file")
-FIELD_AREA :: Area{4, 40, 120, 24}
+FIELD_AREA :: Area {4, 40, 120, 24}
 
 // What one frame of the scene gave: the results of its elements and the
 // count of outline records around each one.
 @(private = "file")
 Origin_Frame :: struct {
-	first, second, field:                   Element_Result,
+	first, second, field: Element_Result,
 	first_rings, second_rings, field_rings: int,
-	focused_element:                        u32, // The element of the node that the semantic tree marks focused, or 0.
+	focused_element: u32, // The element of the node that the semantic tree marks focused, or 0.
 }
 
 // rings_around counts the rectangles of the strong text that lie outside an
@@ -41,6 +41,7 @@ Origin_Frame :: struct {
 @(private = "file")
 rings_around :: proc(table: ^Draw_Table, area: Area) -> (count: int) {
 	ring := focus_ring_area(area)
+
 	for record in table.records[:table.record_count] {
 		view := record_view(record)
 		if !view.read || view.kind != .Rectangle || view.color != graphics.colors.text_strong {
@@ -52,6 +53,7 @@ rings_around :: proc(table: ^Draw_Table, area: Area) -> (count: int) {
 			count += 1
 		}
 	}
+
 	return
 }
 
@@ -59,19 +61,19 @@ rings_around :: proc(table: ^Draw_Table, area: Area) -> (count: int) {
 // already added to the input, then clears the input for the next frame.
 @(private = "file")
 scene :: proc(t: ^testing.T, memory: ^Origin_Memory, state: ^Interface_State, input: ^Input) -> (result: Origin_Frame) {
-	table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+	table := Draw_Table {records = memory.records[:], text = memory.text[:]}
 	typed: [16]u8
-	count := copy(typed[:], "text")
-	frame := frame_begin(&table, state, input)
-	result.first = button(&frame, FIRST_AREA, identity("first"), "first")
+	count        := copy(typed[:], "text")
+	frame        := frame_begin(&table, state, input)
+	result.first  = button(&frame, FIRST_AREA, identity("first"), "first")
 	result.second = button(&frame, SECOND_AREA, identity("second"), "second")
-	result.field = text_input(&frame, FIELD_AREA, identity("field"), typed[:], &count)
+	result.field  = text_input(&frame, FIELD_AREA, identity("field"), typed[:], &count)
 	frame_end(&frame)
 	input_clear(input)
-	result.first_rings = rings_around(&table, FIRST_AREA)
+	result.first_rings  = rings_around(&table, FIRST_AREA)
 	result.second_rings = rings_around(&table, SECOND_AREA)
-	result.field_rings = rings_around(&table, FIELD_AREA)
-	refusal, _ := accessibility.semantic_tree_extract(table.records[:table.record_count], table.text[:table.text_count], &memory.tree)
+	result.field_rings  = rings_around(&table, FIELD_AREA)
+	refusal, _         := accessibility.semantic_tree_extract(table.records[:table.record_count], table.text[:table.text_count], &memory.tree)
 	testing.expect_value(t, refusal, accessibility.Semantic_Tree_Refusal.None)
 	if memory.tree.focused_node >= 0 {
 		result.focused_element = memory.tree.nodes[memory.tree.focused_node].element
@@ -168,6 +170,7 @@ the_keys_that_show_the_outline :: proc(t: ^testing.T) {
 		{"Control+Alt+Delete", display.KEY_DELETE, 0, display.MODIFIER_CONTROL | display.MODIFIER_ALT, false},
 		{"Control+Tab", KEY_TAB, 0, display.MODIFIER_CONTROL, true},
 	]
+
 	for each in cases {
 		state: Interface_State
 		input: Input
@@ -177,8 +180,8 @@ the_keys_that_show_the_outline :: proc(t: ^testing.T) {
 		testing.expect(t, key(&input, each.code, each.character, each.modifiers), each.name)
 		after := scene(t, memory, &state, &input)
 		rings := after.first_rings + after.second_rings + after.field_rings
-		testing.expect(t, rings == (each.shown ? 4 : 0), each.name)
-		testing.expect(t, state.focus_origin == (each.shown ? Focus_Origin.Keyboard : Focus_Origin.Pointer), each.name)
+		testing.expect(t, rings == (each.shown ?4: 0), each.name)
+		testing.expect(t, state.focus_origin == (each.shown ?Focus_Origin.Keyboard: Focus_Origin.Pointer), each.name)
 		testing.expect(t, after.focused_element != 0, each.name)
 	}
 }
@@ -241,9 +244,10 @@ the_events_that_leave_the_origin :: proc(t: ^testing.T) {
 	_, known = origin_of(&input)
 	testing.expect(t, !known)
 
-	for _ in 0 ..< KEY_CAPACITY {
+	for _ in 0..<KEY_CAPACITY {
 		testing.expect(t, key(&input, 0x1E, 'a'))
 	}
+
 	origin: Focus_Origin
 	origin, known = origin_of(&input)
 	testing.expect(t, known && origin == .Keyboard)
@@ -265,9 +269,9 @@ the_events_that_leave_the_origin :: proc(t: ^testing.T) {
 	testing.expect(t, !known)
 
 	// A frame with no event leaves the origin of the state.
-	state := Interface_State{focus_origin = .Keyboard}
+	state := Interface_State {focus_origin = .Keyboard}
 	records: [8]Draw_Record
-	table := Draw_Table{records = records[:]}
+	table := Draw_Table {records = records[:]}
 	frame := frame_begin(&table, &state, &input)
 	frame_end(&frame)
 	testing.expect_value(t, state.focus_origin, Focus_Origin.Keyboard)
@@ -288,7 +292,7 @@ a_move_of_the_focus_by_the_palette_shows_the_outline :: proc(t: ^testing.T) {
 	scene(t, memory, &state, &input)
 	testing.expect_value(t, state.focus_origin, Focus_Origin.Pointer)
 
-	table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+	table := Draw_Table {records = memory.records[:], text = memory.text[:]}
 	frame := frame_begin(&table, &state, &input)
 	button(&frame, FIRST_AREA, identity("first"), "first")
 	button(&frame, SECOND_AREA, identity("second"), "second")

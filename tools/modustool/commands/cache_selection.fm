@@ -8,46 +8,55 @@ cache_module_names :: proc(arena: ^memory.Arena, release: bool) -> ([]string, bo
 	selected := memory.arena_allocate_slice(arena, bool, len(descriptions)) or { return nil, false }
 
 	// Keep only membership across evaluations. Each catalog can reuse the same scratch space.
-	mark := memory.arena_mark(arena)
-	tree := image_catalog(arena) or { return nil, false }
-	boot := boot_run_selection(arena, &tree, release, descriptions) or { return nil, false }
+	mark       := memory.arena_mark(arena)
+	tree       := image_catalog(arena) or { return nil, false }
+	boot       := boot_run_selection(arena, &tree, release, descriptions) or { return nil, false }
 	has_kernel := false
+
 	for item, index in descriptions {
 		if item.name == "kernel" do has_kernel = true
 		selected[index] = item.name == "kernel" || image_has_module(boot, item.name)
 	}
+
 	memory.arena_reset(arena, mark)
 	if !has_kernel do return nil, false
+
 	for profile in (Image_Profile.[.Console, .Desktop, .Browser_Desktop, .Browser_Console]) {
 		image := image_selection(arena, release, profile) or { return nil, false }
+
 		for item, index in descriptions {
 			if image_has_module(image.modules, item.name) do selected[index] = true
 		}
+
 		memory.arena_reset(arena, mark)
 	}
 
 	// Restrict the graph before checking dependencies. An unselected module
 	// cannot satisfy an import or child. Discovery gives equal levels name order.
 	count := 0
+
 	for item, index in descriptions {
 		if !selected[index] do continue
 		descriptions[count] = item
 		count += 1
 	}
+
 	modules := descriptions[:count]
 	levels, highest, problem := compute_module_levels(arena, modules)
 	if problem != "" {
 		err_fmt(arena, "modustool: cache: {}\n", problem)
 		return nil, false
 	}
-	names := memory.arena_allocate_slice(arena, string, count) or { return nil, false }
+	names    := memory.arena_allocate_slice(arena, string, count) or { return nil, false }
 	position := 0
-	for level in 0 ..= highest {
+
+	for level in 0..=highest {
 		for item, index in modules {
 			if levels[index] != level do continue
 			names[position] = item.name
-			position += 1
+			position       += 1
 		}
 	}
+
 	return names, true
 }

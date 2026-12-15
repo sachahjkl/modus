@@ -20,20 +20,20 @@ TYPED_OBJECT_COPY_BYTES :: 64 * 1024
 // Why a helper of this file refused a typed object. The record of the
 // contract package says the detail.
 Typed_Object_Refusal :: enum u8 {
-	None                     = 0,
-	Object_Too_Large         = 1, // More bytes than TYPED_OBJECT_COPY_BYTES.
-	Invalid_Object           = 2, // The border refused the object: Typed_Object_Check.object_validation.
+	None = 0,
+	Object_Too_Large = 1, // More bytes than TYPED_OBJECT_COPY_BYTES.
+	Invalid_Object   = 2, // The border refused the object: Typed_Object_Check.object_validation.
 	Unknown_Description_Hash = 3, // A table has a description hash that the caller does not expect.
 	Migration_Refused        = 4, // The migration refused: Typed_Object_Migration.migration.
 }
 
 // The outcome of storage_typed_object_validate.
 Typed_Object_Check :: struct {
-	refusal:           Typed_Object_Refusal,
+	refusal: Typed_Object_Refusal,
 	object_validation: data_evolution.Object_Validation_Result,
 	table_index:       u32, // The table whose hash is unknown, for Unknown_Description_Hash.
-	view:              data_evolution.Typed_Object_View, // Offsets into the checked copy.
-	checked_copy:      []u8, // The checked copy; it holds until the next call of a helper of this file.
+	view:         data_evolution.Typed_Object_View, // Offsets into the checked copy.
+	checked_copy: []u8, // The checked copy; it holds until the next call of a helper of this file.
 }
 
 // The outcome of a migration helper. On a refusal, the helper wrote no byte
@@ -74,16 +74,16 @@ storage_typed_object_validate :: proc "contextless" (bytes: []u8, expected_hashe
 	if validation.err != .None {
 		check.refusal = .Invalid_Object
 		check.object_validation = validation
-		check.table_index = validation.table_index
+		check.table_index       = validation.table_index
 		return check
 	}
 	known, mismatched_table := data_evolution.typed_object_check_expected_hashes(&view, expected_hashes)
 	if !known {
-		check.refusal = .Unknown_Description_Hash
+		check.refusal     = .Unknown_Description_Hash
 		check.table_index = mismatched_table
 		return check
 	}
-	check.view = view
+	check.view         = view
 	check.checked_copy = copied
 	return check
 }

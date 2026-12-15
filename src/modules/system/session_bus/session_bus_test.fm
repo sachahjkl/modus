@@ -12,8 +12,8 @@ pubsub_fanout_and_retained_snapshot :: proc(t: ^testing.T) {
 	broker_init(&b)
 
 	c_monitor, st1 := broker_register_client(&b, "monitor", 10)
-	c_shell, st2 := broker_register_client(&b, "shell", 20)
-	c_wm, st3 := broker_register_client(&b, "wm", 0)
+	c_shell, st2   := broker_register_client(&b, "shell", 20)
+	c_wm, st3      := broker_register_client(&b, "wm", 0)
 	testing.expect(t, st1 == .Ok && st2 == .Ok && st3 == .Ok)
 	testing.expect_value(t, b.client_count, u32(3))
 
@@ -63,9 +63,9 @@ pubsub_fanout_and_retained_snapshot :: proc(t: ^testing.T) {
 	// Publish Wm_State_Snapshot -> delivered only to shell.
 	wm_snap := bus.Wm_State_Snapshot {
 		active_workspace = 2,
-		mode             = .Tiling,
-		occupied_mask    = 0b0000_0111,
-		modifier_is_alt  = true,
+		mode = .Tiling,
+		occupied_mask   = 0b0000_0111,
+		modifier_is_alt = true,
 	}
 	testing.expect_value(t, bus.wm_state_snapshot_set_title(&wm_snap, "terminal"), bus.Bus_Status.Ok)
 	wm_buf: [bus.WM_STATE_SNAPSHOT_SIZE]u8
@@ -94,20 +94,20 @@ action_registration_listing_and_invocation :: proc(t: ^testing.T) {
 	b: Bus_Broker
 	broker_init(&b)
 
-	c_term, _ := broker_register_client(&b, "terminal", 42)
+	c_term, _  := broker_register_client(&b, "terminal", 42)
 	c_shell, _ := broker_register_client(&b, "shell", 0)
 
-	act_copy, _ := bus.action_descriptor_make(1, 42, 0x2E, 0x03, "Copy selection", {.Enabled})
-	act_clear, _ := bus.action_descriptor_make(2, 42, 0x26, 0x01, "Clear scrollback", {.Enabled, .Destructive})
+	act_copy, _     := bus.action_descriptor_make(1, 42, 0x2E, 0x03, "Copy selection", {.Enabled})
+	act_clear, _    := bus.action_descriptor_make(2, 42, 0x26, 0x01, "Clear scrollback", {.Enabled, .Destructive})
 	act_disabled, _ := bus.action_descriptor_make(3, 42, 0, 0, "Disabled action", {})
-	act_global, _ := bus.action_descriptor_make(100, 0, 0x19, 0x04, "Open palette", {.Enabled, .Global})
+	act_global, _   := bus.action_descriptor_make(100, 0, 0x19, 0x04, "Open palette", {.Enabled, .Global})
 
-	term_actions := [3]bus.Action_Descriptor{act_copy, act_clear, act_disabled}
+	term_actions      := [3]bus.Action_Descriptor {act_copy, act_clear, act_disabled}
 	reg_count, reg_st := broker_register_actions(&b, c_term, term_actions[:])
 	testing.expect(t, reg_st == .Ok && reg_count == 3)
 
-	global_actions := [1]bus.Action_Descriptor{act_global}
-	g_count, g_st := broker_register_actions(&b, c_shell, global_actions[:])
+	global_actions := [1]bus.Action_Descriptor {act_global}
+	g_count, g_st  := broker_register_actions(&b, c_shell, global_actions[:])
 	testing.expect(t, g_st == .Ok && g_count == 1)
 
 	// Listing surface 42 without globals returns 3 actions; with globals returns 4.
@@ -151,7 +151,7 @@ launcher_spawn_dispatch_and_validation :: proc(t: ^testing.T) {
 	broker_init(&b)
 
 	c_launcher, _ := broker_register_client(&b, "root_launcher", 0)
-	c_shell, _ := broker_register_client(&b, "shell", 5)
+	c_shell, _    := broker_register_client(&b, "shell", 5)
 	testing.expect_value(t, broker_set_launcher(&b, c_launcher), bus.Bus_Status.Ok)
 
 	// Invalid app_ids (empty, whitespace/control chars) are refused.

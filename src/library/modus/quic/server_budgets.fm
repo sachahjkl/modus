@@ -55,7 +55,7 @@ work_bucket_take :: proc "contextless" (bucket: ^Work_Bucket, per_second: int, d
 	capacity := u64(max(depth, 0)) * WORK_UNIT
 	switch {
 	case !bucket.filled:
-		bucket.level = capacity
+		bucket.level  = capacity
 		bucket.filled = true
 	case now > bucket.updated_at && per_second > 0:
 		elapsed := now - bucket.updated_at
@@ -156,6 +156,7 @@ Address_Budget_Result :: enum u8 {
 server_address_budget_take :: proc "contextless" (server: ^Server, address: u32, now: u64) -> Address_Budget_Result {
 	rate, depth := server.limits.initial_checks_per_address_per_second, server.limits.initial_checks_per_address_depth
 	place, free := -1, -1
+
 	for &item, index in server.address_budgets {
 		if item.used && item.address == address {
 			place = index
@@ -165,6 +166,7 @@ server_address_budget_take :: proc "contextless" (server: ^Server, address: u32,
 			free = index
 		}
 	}
+
 	if place < 0 {
 		if free < 0 {
 			return .Table_Full
@@ -209,6 +211,7 @@ server_token_was_used :: proc "contextless" (server: ^Server, counter: u64) -> b
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -225,6 +228,7 @@ server_token_was_used :: proc "contextless" (server: ^Server, counter: u64) -> b
 @(private)
 server_token_mark_used :: proc "contextless" (server: ^Server, counter: u64, issued_at: u64, now: u64) {
 	place := -1
+
 	for &item, index in server.used_tokens {
 		if !item.used || now - min(item.issued_at, now) > RETRY_TOKEN_LIFETIME {
 			place = index
@@ -234,6 +238,7 @@ server_token_mark_used :: proc "contextless" (server: ^Server, counter: u64, iss
 			place = index
 		}
 	}
+
 	if server.used_tokens[place].used && now - min(server.used_tokens[place].issued_at, now) <= RETRY_TOKEN_LIFETIME {
 		server.counters.used_tokens_forgotten += 1
 	}

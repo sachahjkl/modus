@@ -62,6 +62,7 @@ table_answer_failure :: proc "contextless" (failure: rd.Table_Call_Failure) -> T
 table_key_take :: proc "contextless" (command: ^ring.Record) -> Table_Answer {
 	defer {
 		ring_slot_erase(&service_ring.commands)
+
 		for &value in command.values {
 			intrinsics.volatile_store(&value, 0)
 		}
@@ -85,6 +86,7 @@ table_key_take :: proc "contextless" (command: ^ring.Record) -> Table_Answer {
 ring_slot_erase :: proc "contextless" (queue: ^ring.Queue) {
 	read := intrinsics.atomic_load_explicit(&queue.counters.read, .Relaxed)
 	slot := &queue.records[(read - 1) & queue.mask]
+
 	for &value in slot.values {
 		intrinsics.volatile_store(&value, 0)
 	}
@@ -102,8 +104,8 @@ handle_proof :: proc "contextless" (word: u64, kind: op.Object_Kind, needed: sys
 // ring and that no client holds.
 @(private = "file")
 table_handles_close :: proc "contextless" (values: [7]u64) {
-	for index in 0 ..< 3 {
-		kind := index == 0 ? op.Object_Kind.Process : op.Object_Kind.Memory
+	for index in 0..<3 {
+		kind := index == 0 ?op.Object_Kind.Process: op.Object_Kind.Memory
 		if handle_proof(values[index], kind, {}) {
 			system.close(system.Handle(values[index]))
 		}
@@ -120,11 +122,13 @@ table_client_end :: proc "contextless" (client: ^storage.Client, service: system
 	if client.region != nil {
 		system.memory_unmap(raw_data(client.region))
 	}
-	for handle in ([3]system.Handle{client.ring_memory, client.region_memory, service}) {
+
+	for handle in ([3]system.Handle { client.ring_memory, client.region_memory, service }) {
 		if handle != 0 {
 			system.close(handle)
 		}
 	}
+
 	client^ = {}
 }
 
@@ -133,7 +137,7 @@ table_client_end :: proc "contextless" (client: ^storage.Client, service: system
 // load, then the answer. The call ring of the storage service is the one
 // wait of this service while the call runs.
 table_call :: proc "contextless" (command: ring.Record, write: bool) -> Table_Answer {
-	valid := handle_proof(command.values[0], .Process, {.Read}) && handle_proof(command.values[1], .Memory, {.Read, .Write}) && handle_proof(command.values[2], .Memory, {.Read, .Write})
+	valid  := handle_proof(command.values[0], .Process, {.Read}) && handle_proof(command.values[1], .Memory, {.Read, .Write}) && handle_proof(command.values[2], .Memory, {.Read, .Write})
 	offset := command.values[3]
 	if !valid || command.values[4] != 0 || command.values[5] != 0 || command.values[6] != 0 || !region_range_valid(offset, size_of(rd.Table_Call_Input)) {
 		table_handles_close(command.values)
@@ -150,7 +154,7 @@ table_call :: proc "contextless" (command: ring.Record, write: bool) -> Table_An
 		return table_answer_failure(.No_Key)
 	}
 	storage_module := string(copied_table_input.storage_module[:copied_table_input.storage_module_length])
-	file := system.image_find(image, storage_module)
+	file    := system.image_find(image, storage_module)
 	service := system.Handle(command.values[0])
 	client: storage.Client
 	opened := false
@@ -166,15 +170,15 @@ table_call :: proc "contextless" (command: ring.Record, write: bool) -> Table_An
 	arguments: [3]isolated.Argument
 	arguments[0].integer = u64(storage.ROOT)
 	// The name is a constant: its bytes stay after this procedure returns.
-	object_name := disk_process.TABLE_OBJECT_NAME
-	arguments[1].text = transmute([]u8)object_name
-	argument_count := 2
+	object_name      := disk_process.TABLE_OBJECT_NAME
+	arguments[1].text = transmute([]u8) object_name
+	argument_count   := 2
 	export := "read"
 	if write {
 		table_bytes = copied_table_input.table
 		disk_process.table_tag_put(&table_keys[principal].key, &table_bytes)
 		arguments[2].text = table_bytes[:]
-		argument_count = 3
+		argument_count    = 3
 		export = "write"
 	}
 	sent, send_status := storage.call_send(&client, export, arguments[:argument_count])
@@ -182,6 +186,7 @@ table_call :: proc "contextless" (command: ring.Record, write: bool) -> Table_An
 		return table_answer_failure(.Call_Not_Taken)
 	}
 	limit := system.time() + disk_process.LOAD_DEADLINE_MILLISECONDS
+
 	for {
 		error: errors.Error_Record
 		_, text, status, outcome, answered := storage.call_answer(&client, &sent, arguments[:argument_count], &error)
@@ -206,7 +211,7 @@ table_call :: proc "contextless" (command: ring.Record, write: bool) -> Table_An
 table_answer_of :: proc "contextless" (principal: u64, write: bool, outcome: call_outcome.Call_Outcome, text: []u8, status: storage_status.Status, error: ^errors.Error_Record, offset: u64) -> Table_Answer {
 	if write {
 		if status != .Ok {
-			return {status = .Storage_Refused, values = transmute([7]u64)error^}
+			return {status = .Storage_Refused, values = transmute([7]u64) error^}
 		}
 		return {status = .Ok}
 	}
@@ -214,7 +219,7 @@ table_answer_of :: proc "contextless" (principal: u64, write: bool, outcome: cal
 		return {status = .Ok, values = {0 = u64(rd.Table_Read_Outcome.Absent)}}
 	}
 	if status != .Ok {
-		return {status = .Storage_Refused, values = transmute([7]u64)error^}
+		return {status = .Storage_Refused, values = transmute([7]u64) error^}
 	}
 	// The bytes are copied once out of the call region, which the storage
 	// service can write at any time: the tag is verified on that copy, and

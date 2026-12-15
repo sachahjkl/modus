@@ -93,16 +93,17 @@ stop_report :: proc "c" (process: ^string, result: ^[]Stop_Frame_Row, error: ^er
 	if module_object == nil && disk_debug_object.object != nil && disk_debug_object.module_hash == kept.module_hash && disk_debug_object.principal == completion.values[4] {
 		module_object = disk_debug_object.object
 	}
-	report := &kept.report
+	report      := &kept.report
 	frame_count := int(min(report.frame_count, op.STOP_FRAME_CAPACITY))
-	named := 0
-	for index in 0 ..< frame_count {
+	named       := 0
+
+	for index in 0..<frame_count {
 		if index >= len(result^) {
 			break
 		}
 		frame := report.frames[index]
-		row := &result[index]
-		row^ = {frame = i64(index)}
+		row   := &result[index]
+		row^   = {frame = i64(index)}
 		if index == 0 {
 			stop_cause_write(row.stop[:], report)
 		}
@@ -115,12 +116,12 @@ stop_report :: proc "c" (process: ^string, result: ^[]Stop_Frame_Row, error: ^er
 		offset := frame.address - frame.base
 		// A return address is the instruction after the call: the
 		// procedure and the line are those of the byte before it.
-		looked := index > 0 && offset > 0 ? offset - 1 : offset
+		looked := index > 0 && offset > 0 ?offset - 1: offset
 		frame_object: []u8
 		module_text := ""
 		if frame.hash == kept.module_hash {
 			frame_object = module_object
-			module_text = name
+			module_text  = name
 		} else {
 			frame_object = system.debug_object_of(&debug_names, frame.hash)
 			if entry := system.image_entry_of(image, frame.hash); entry != nil {
@@ -140,16 +141,17 @@ stop_report :: proc "c" (process: ^string, result: ^[]Stop_Frame_Row, error: ^er
 		row.offset = i64(place.offset_in_procedure + (offset - looked))
 		system.format(row.file[:], place.file)
 		row.line = i64(place.line)
-		named += 1
+		named   += 1
 	}
-	system.log_fact(.Info, Stop_Report_Read{frames = u64(frame_count), named = u64(named), debugged_process = value_kinds.module_name_field(name)})
+
+	system.log_fact(.Info, Stop_Report_Read {frames = u64(frame_count), named = u64(named), debugged_process = value_kinds.module_name_field(name)})
 	return .Succeeded, i64(frame_count)
 }
 
 // stop_cause_write writes what stopped the process: "page fault at 0x0",
 // or the vector of another fault.
 stop_cause_write :: proc "contextless" (column: []u8, report: ^op.Stop_Report) {
-	writer := system.Writer{buffer = column}
+	writer := system.Writer {buffer = column}
 	if report.vector == 14 {
 		system.write_part(&writer, "page fault at ")
 		system.write_number(&writer, report.address)

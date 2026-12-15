@@ -75,7 +75,7 @@ Character_Range :: struct {
 // the mathematical operators, some geometric shapes and symbols. B612 has
 // no capital pi (U+03A0) and no small rho (U+03C1).
 @(rodata)
-interface_past_cache_ranges := Character_Range .[
+interface_past_cache_ranges := Character_Range.[
 	{0x0152, 0x0153}, {0x0160, 0x0161}, {0x0178, 0x0178}, {0x0192, 0x0192}, {0x02C6, 0x02C7},
 	{0x02D8, 0x02DD}, {0x0391, 0x039F}, {0x03A1, 0x03A1}, {0x03A3, 0x03A9}, {0x03B1, 0x03C0},
 	{0x03C2, 0x03C9}, {0x03D1, 0x03D2}, {0x03D5, 0x03D6}, {0x2010, 0x2010}, {0x2013, 0x2016},
@@ -103,7 +103,7 @@ INTERFACE_PAST_CACHE_COUNT :: 326 // The characters of interface_past_cache_rang
 // Greek letters, General Punctuation, the arrows, some mathematical
 // operators, the box-drawing characters and the block elements.
 @(rodata)
-cell_past_cache_ranges := Character_Range .[
+cell_past_cache_ranges := Character_Range.[
 	{0x0100, 0x0113}, {0x0116, 0x012B}, {0x012E, 0x0137}, {0x0139, 0x0148}, {0x014A, 0x014D},
 	{0x0150, 0x017E}, {0x018F, 0x018F}, {0x0192, 0x0192}, {0x01CD, 0x01CE}, {0x01E4, 0x01E9},
 	{0x0218, 0x021B}, {0x0237, 0x0237}, {0x0259, 0x0259}, {0x02C6, 0x02C7}, {0x02D8, 0x02DD},
@@ -130,7 +130,7 @@ CELL_PAST_CACHE_COUNT :: 467 // The characters of cell_past_cache_ranges.
 // Additional (Vietnamese), the whole Greek and Cyrillic blocks, General
 // Punctuation and the currency signs. It closes each fallback chain.
 @(rodata)
-script_fallback_past_cache_ranges := Character_Range .[
+script_fallback_past_cache_ranges := Character_Range.[
 	{0x0100, 0x0377}, {0x037A, 0x037F}, {0x0384, 0x038A}, {0x038C, 0x038C}, {0x038E, 0x03A1},
 	{0x03A3, 0x03E1}, {0x03F0, 0x052F}, {0x10FB, 0x10FB}, {0x1AB0, 0x1AC0}, {0x1AC5, 0x1AC5},
 	{0x1AC7, 0x1ACE}, {0x1C80, 0x1C88}, {0x1D00, 0x1DF9}, {0x1DFB, 0x1F15}, {0x1F18, 0x1F1D},
@@ -181,15 +181,15 @@ Problem_Kind :: enum u8 {
 
 // The words of each problem, for the log.
 problem_sentences := [Problem_Kind]string {
-	.None         = "none",
-	.Not_Mapped   = "the starter did not map them",
-	.Too_Short    = "they are shorter than their header or their records",
-	.Bad_Magic    = "they do not start with the magic of the format",
-	.Bad_Version  = "they have another version of the format",
-	.Bad_Size     = "their size is under their header or past their range",
-	.Bad_Count    = "their count of fonts is 0 or past the limit",
-	.No_Room      = "their count of fonts is past the room of the reader",
-	.Bad_Name     = "a font has a name that is not printable bytes, or the name of another font",
+	.None = "none",
+	.Not_Mapped = "the starter did not map them",
+	.Too_Short = "they are shorter than their header or their records",
+	.Bad_Magic = "they do not start with the magic of the format",
+	.Bad_Version = "they have another version of the format",
+	.Bad_Size = "their size is under their header or past their range",
+	.Bad_Count = "their count of fonts is 0 or past the limit",
+	.No_Room = "their count of fonts is past the room of the reader",
+	.Bad_Name = "a font has a name that is not printable bytes, or the name of another font",
 	.Font_Outside = "a font file is empty or passes their end",
 	.Hash_Mismatch = "their bytes do not give the hash that names them",
 }
@@ -216,9 +216,11 @@ Outlines :: struct {
 // name_of gives the name of a record of a valid resource.
 name_of :: proc "contextless" (record: ^Font_Record) -> string {
 	length := 0
+
 	for length < NAME_SIZE && record.name[length] != 0 {
 		length += 1
 	}
+
 	return string(record.name[:length])
 }
 
@@ -227,20 +229,24 @@ name_of :: proc "contextless" (record: ^Font_Record) -> string {
 @(private)
 name_valid :: proc "contextless" (name: [NAME_SIZE]u8) -> bool {
 	length := 0
+
 	for length < NAME_SIZE && name[length] != 0 {
 		if name[length] < 33 || name[length] > 126 {
 			return false
 		}
 		length += 1
 	}
+
 	if length == 0 || length == NAME_SIZE {
 		return false
 	}
-	for index in length ..< NAME_SIZE {
+
+	for index in length..<NAME_SIZE {
 		if name[index] != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -255,12 +261,12 @@ validate :: proc "contextless" (bytes: []u8, room: []Font_Record) -> (outlines: 
 		return {}, {kind = .Too_Short, value = u64(len(bytes)), limit = HEADER_SIZE}
 	}
 	outlines.header = intrinsics.volatile_load((^Header)(raw_data(bytes)))
-	header := &outlines.header
-	reading := format_header.header_check(header.format, .Font_Outlines)
+	header         := &outlines.header
+	reading        := format_header.header_check(header.format, .Font_Outlines)
 	switch reading.refusal {
 	case .Accepted:
 	case .Truncated, .Other_Magic:
-		return {}, {kind = .Bad_Magic, value = transmute(u64)reading.found_magic, limit = transmute(u64)format_header.header_of(.Font_Outlines).magic}
+		return {}, {kind = .Bad_Magic, value = transmute(u64) reading.found_magic, limit = transmute(u64) format_header.header_of(.Font_Outlines).magic}
 	case .Other_Version:
 		return {}, {kind = .Bad_Version, value = u64(reading.found_version), limit = u64(format_header.identity(.Font_Outlines).version)}
 	}
@@ -275,27 +281,31 @@ validate :: proc "contextless" (bytes: []u8, room: []Font_Record) -> (outlines: 
 		return {}, {kind = .No_Room, value = u64(count), limit = u64(len(room))}
 	}
 	outlines.records = room[:count]
-	records_end := u64(RECORDS_OFFSET) + u64(count) * RECORD_SIZE
+	records_end     := u64(RECORDS_OFFSET) + u64(count) * RECORD_SIZE
 	if records_end > u64(len(bytes)) {
 		return {}, {kind = .Too_Short, value = u64(len(bytes)), limit = records_end}
 	}
 	in_bytes := ([^]Font_Record)(&bytes[RECORDS_OFFSET])
-	for index in 0 ..< int(count) {
+
+	for index in 0..<int(count) {
 		outlines.records[index] = intrinsics.volatile_load(&in_bytes[index])
 		record := &outlines.records[index]
 		if !name_valid(record.name) {
 			return {}, {kind = .Bad_Name, index = u32(index)}
 		}
+
 		for &before in outlines.records[:index] {
 			if before.name == record.name {
 				return {}, {kind = .Bad_Name, index = u32(index)}
 			}
 		}
+
 		// No sum wraps: each value is under the size of the resource first.
 		if record.size == 0 || record.offset < records_end || record.offset > u64(len(bytes)) || record.size > u64(len(bytes)) - record.offset {
 			return {}, {kind = .Font_Outside, index = u32(index), value = record.offset, limit = u64(len(bytes))}
 		}
 	}
+
 	outlines.count = int(count)
 	outlines.bytes = bytes
 	return outlines, {}
@@ -341,11 +351,13 @@ script_fonts_check :: proc "contextless" (bytes: []u8, named: [32]u8, room: []Fo
 	if problem.kind != .None {
 		return {}, problem
 	}
-	for index in 0 ..< outlines.count {
+
+	for index in 0..<outlines.count {
 		if blake3.hash(font_bytes(&outlines, index)) != outlines.records[index].hash {
 			return {}, {kind = .Hash_Mismatch, index = u32(index)}
 		}
 	}
+
 	return outlines, {}
 }
 
@@ -368,9 +380,11 @@ FONT_ALIGNMENT :: 8
 // resource_size gives the bytes of the resource of a list of fonts.
 resource_size :: proc "contextless" (fonts: []Font_Input) -> int {
 	size := RECORDS_OFFSET + len(fonts) * RECORD_SIZE
+
 	for font in fonts {
 		size = (size + FONT_ALIGNMENT - 1) / FONT_ALIGNMENT * FONT_ALIGNMENT + len(font.bytes)
 	}
+
 	return size
 }
 
@@ -385,36 +399,43 @@ resource_write :: proc "contextless" (fonts: []Font_Input, out: []u8) -> (size: 
 	if len(fonts) == 0 || len(fonts) > FONT_LIMIT || len(out) < size || uintptr(raw_data(out)) % 8 != 0 {
 		return 0, false
 	}
+
 	for font, index in fonts {
 		if len(font.name) == 0 || len(font.name) >= NAME_SIZE || len(font.bytes) == 0 {
 			return 0, false
 		}
-		for name_byte in transmute([]u8)font.name {
+
+		for name_byte in transmute([]u8) font.name {
 			if name_byte < 33 || name_byte > 126 {
 				return 0, false
 			}
 		}
+
 		for before in fonts[:index] {
 			if before.name == font.name {
 				return 0, false
 			}
 		}
 	}
+
 	for &cleared in out[:size] {
 		cleared = 0
 	}
-	header := (^Header)(raw_data(out))
-	header^ = {format = format_header.header_of(.Font_Outlines), font_count = u32(len(fonts)), file_size = u64(size)}
+
+	header  := (^Header)(raw_data(out))
+	header^  = {format = format_header.header_of(.Font_Outlines), font_count = u32(len(fonts)), file_size = u64(size)}
 	records := ([^]Font_Record)(&out[RECORDS_OFFSET])[:len(fonts)]
-	place := RECORDS_OFFSET + len(fonts) * RECORD_SIZE
+	place   := RECORDS_OFFSET + len(fonts) * RECORD_SIZE
+
 	for font, index in fonts {
 		place = (place + FONT_ALIGNMENT - 1) / FONT_ALIGNMENT * FONT_ALIGNMENT
 		copy(records[index].name[:], font.name)
-		records[index].hash = blake3.hash(font.bytes)
+		records[index].hash   = blake3.hash(font.bytes)
 		records[index].offset = u64(place)
-		records[index].size = u64(len(font.bytes))
+		records[index].size   = u64(len(font.bytes))
 		copy(out[place:][:len(font.bytes)], font.bytes)
 		place += len(font.bytes)
 	}
+
 	return size, true
 }

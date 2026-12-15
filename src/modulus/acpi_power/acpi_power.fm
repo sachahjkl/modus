@@ -9,15 +9,19 @@ table_valid :: proc "contextless" (table: []u8, signature: string) -> bool {
 	if len(table) < HEADER_SIZE || int(byte_order.read_u32_little_endian(table, 4)) != len(table) {
 		return false
 	}
-	for index in 0 ..< 4 {
+
+	for index in 0..<4 {
 		if table[index] != signature[index] {
 			return false
 		}
 	}
+
 	sum: u8
+
 	for value in table {
 		sum += value
 	}
+
 	return sum == 0
 }
 
@@ -40,7 +44,7 @@ fixed_control :: proc "contextless" (fadt: []u8) -> (dsdt: u64, port: u16, ok: b
 		return 0, 0, false
 	}
 	if fadt[89] != 2 || byte_order.read_u32_little_endian(fadt, 68) != 0 ||
-	   byte_order.read_u32_little_endian(fadt, 112) & (1 << 20) != 0 {
+	byte_order.read_u32_little_endian(fadt, 112) & (1 << 20) != 0 {
 		return 0, 0, false
 	}
 	address := u64(byte_order.read_u32_little_endian(fadt, 40))
@@ -58,7 +62,7 @@ fixed_control :: proc "contextless" (fadt: []u8) -> (dsdt: u64, port: u16, ok: b
 			if control != 0 && control != register { return 0, 0, false }
 			// System I/O, 16 bits at offset zero, unspecified or word access.
 			if fadt[172] != 1 || fadt[173] != 16 || fadt[174] != 0 ||
-			   (fadt[175] != 0 && fadt[175] != 2) {
+			(fadt[175] != 0 && fadt[175] != 2) {
 				return 0, 0, false
 			}
 			control = register
@@ -76,10 +80,11 @@ fixed_control :: proc "contextless" (fadt: []u8) -> (dsdt: u64, port: u16, ok: b
 package_bounds :: proc "contextless" (bytes: []u8) -> (start, end: int, ok: bool) {
 	if len(bytes) == 0 { return 0, 0, false }
 	follow := int(bytes[0] >> 6)
-	size := int(bytes[0] & 0x3f)
+	size   := int(bytes[0] & 0x3f)
 	if follow > 0 {
 		if size > 15 || len(bytes) <= follow { return 0, 0, false }
-		for index in 0 ..< follow {
+
+		for index in 0..<follow {
 			size |= int(bytes[index + 1]) << uint(4 + 8 * index)
 		}
 	}
@@ -112,12 +117,14 @@ sleep_package :: proc "contextless" (body: []u8) -> (u16, bool) {
 	if len(body) == 0 || body[0] != 4 { return 0, false }
 	offset := 1
 	first: u16
-	for index in 0 ..< 4 {
+
+	for index in 0..<4 {
 		number, size := integer_literal(body[offset:])
 		if size == 0 || (index < 2 && number > 7) { return 0, false }
 		if index == 0 { first = u16(number) }
 		offset += size
 	}
+
 	if offset != len(body) { return 0, false }
 	return first, true
 }
@@ -131,20 +138,22 @@ name_size :: proc "contextless" (bytes: []u8) -> int {
 	count := 1
 	switch bytes[offset] {
 	case 0x2e:
-		count = 2
+		count   = 2
 		offset += 1
 	case 0x2f:
-		if len(bytes)-offset < 2 { return 0 }
-		count = int(bytes[offset+1])
+		if len(bytes) - offset < 2 { return 0 }
+		count = int(bytes[offset + 1])
 		if count == 0 { return 0 }
 		offset += 2
 	}
-	if len(bytes)-offset < count*4 { return 0 }
-	for byte, index in bytes[offset:offset+count*4] {
+	if len(bytes) - offset < count * 4 { return 0 }
+
+	for byte, index in bytes[offset:offset + count * 4] {
 		if byte == '_' || byte >= 'A' && byte <= 'Z' { continue }
-		if index%4 == 0 || byte < '0' || byte > '9' { return 0 }
+		if index % 4 == 0 || byte < '0' || byte > '9' { return 0 }
 	}
-	return offset + count*4
+
+	return offset + count * 4
 }
 
 @(private = "file")
@@ -159,16 +168,16 @@ region_operand :: proc "contextless" (bytes: []u8) -> int {
 @(private = "file")
 region_size :: proc "contextless" (bytes: []u8) -> int {
 	offset := name_size(bytes)
-	if offset == 0 || len(bytes)-offset < 2 { return 0 }
+	if offset == 0 || len(bytes) - offset < 2 { return 0 }
 	offset += 1 // RegionSpace
-	add := bytes[offset] == 0x72
+	add    := bytes[offset] == 0x72
 	if add { offset += 1 }
 	base := region_operand(bytes[offset:])
 	if base == 0 { return 0 }
 	offset += base
 	if add {
 		_, delta := integer_literal(bytes[offset:])
-		offset += delta
+		offset   += delta
 		if delta == 0 || offset == len(bytes) || bytes[offset] != 0 { return 0 }
 		offset += 1
 	}
@@ -182,7 +191,8 @@ region_size :: proc "contextless" (bytes: []u8) -> int {
 sleep_type :: proc "contextless" (table: []u8) -> (value: u16, ok: bool) {
 	if !table_valid(table, "DSDT") { return 0, false }
 	found := false
-	dsdt := table
+	dsdt  := table
+
 	for offset := HEADER_SIZE; offset < len(table); {
 		if offset == len(dsdt) { dsdt = table }
 		opcode := dsdt[offset]
@@ -191,16 +201,18 @@ sleep_type :: proc "contextless" (table: []u8) -> (value: u16, ok: bool) {
 		switch opcode {
 		case 0x08: // Name
 			size := name_size(dsdt[offset:])
-			if size == 0 || size >= len(dsdt)-offset { return 0, false }
+			if size == 0 || size >= len(dsdt) - offset { return 0, false }
 			offset += size
-			target = size <= 5 && string(dsdt[offset-4:offset]) == "_S5_"
+			target  = size <= 5 && string(dsdt[offset - 4:offset]) == "_S5_"
 			if target && (found || dsdt[offset] != 0x12) { return 0, false }
 			switch dsdt[offset] {
 			case 0x11, 0x12, 0x13: // Buffer, Package, VarPackage
 				offset += 1
 			case 0x0d:
 				offset += 1
+
 				for offset < len(dsdt) && dsdt[offset] != 0 { offset += 1 }
+
 				if offset == len(dsdt) { return 0, false }
 				offset += 1
 				continue
@@ -216,7 +228,7 @@ sleep_type :: proc "contextless" (table: []u8) -> (value: u16, ok: bool) {
 		case 0x5b:
 			if offset == len(dsdt) { return 0, false }
 			extended := dsdt[offset]
-			offset += 1
+			offset   += 1
 			switch extended {
 			case 1, 2: // Mutex and Event
 				size := name_size(dsdt[offset:])
@@ -243,19 +255,20 @@ sleep_type :: proc "contextless" (table: []u8) -> (value: u16, ok: bool) {
 		if !valid { return 0, false }
 		// Scope (RootChar NullName) continues the root namespace. Bound
 		// each object to the scope so a short package cannot borrow its tail.
-		if opcode == 0x10 && end-start >= 2 && dsdt[offset+start] == 0x5c && dsdt[offset+start+1] == 0 {
+		if opcode == 0x10 && end - start >= 2 && dsdt[offset + start] == 0x5c && dsdt[offset + start + 1] == 0 {
 			if len(dsdt) != len(table) { return 0, false }
-			dsdt = table[:offset+end]
+			dsdt    = table[:offset + end]
 			offset += start + 2
 			continue
 		}
 		if target {
-			kind, literal := sleep_package(dsdt[offset+start:offset+end])
+			kind, literal := sleep_package(dsdt[offset + start:offset + end])
 			if !literal { return 0, false }
 			value = kind
 			found = true
 		}
 		offset += end
 	}
+
 	return value, found
 }

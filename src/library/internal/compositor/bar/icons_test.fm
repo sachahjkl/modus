@@ -12,12 +12,14 @@ _ft :: #import "std:testing"
 @(test)
 each_icon_stays_in_its_square :: proc(t: ^testing.T) {
 	UNITS :: 64 // A coordinate of a record is in 1/64 pixel.
+
 	for icon in Icon {
-		for corner in (([2]int).[{0, 0}, {37, 5}, {-16, -16}]) {
+		for corner in (([2]int).[{ 0, 0 }, { 37, 5 }, { -16, -16 }]) {
 			records: [32]interface.Draw_Record
-			table := interface.Draw_Table{records = records[:]}
+			table := interface.Draw_Table {records = records[:]}
 			icon_records(&table, corner.x, corner.y, icon, 0xFFFFFF, 0x3F7CC4)
 			testing.expect(t, table.record_count >= 2 && !table.full, "%v draws its parts")
+
 			for record in records[:table.record_count] {
 				inside_square := int(record.left) >= corner.x * UNITS && int(record.top) >= corner.y * UNITS && int(record.right) <= (corner.x + ICON_SIZE) * UNITS && int(record.bottom) <= (corner.y + ICON_SIZE) * UNITS
 				testing.expect(t, inside_square, "%v at %v: a part leaves the square: %v")
@@ -47,6 +49,7 @@ a_name_gets_the_icon_of_its_kind :: proc(t: ^testing.T) {
 	testing.expect_value(t, icon_of("consol"), Icon.Window)
 	testing.expect_value(t, icon_of("console "), Icon.Window)
 	testing.expect_value(t, icon_of("my_nickname"), Icon.Window)
+
 	for name, index in names {
 		testing.expect(t, icon_of(name) == name_icons[index], "%s has the icon of its line")
 	}
@@ -58,7 +61,8 @@ a_name_gets_the_icon_of_its_kind :: proc(t: ^testing.T) {
 each_name_is_listed_once :: proc(t: ^testing.T) {
 	for name, index in names {
 		testing.expect(t, name != "", "the name %v is empty")
-		for other in index + 1 ..< len(names) {
+
+		for other in index + 1..<len(names) {
 			testing.expect(t, names[other] != name, "%s is listed twice")
 		}
 	}

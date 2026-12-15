@@ -35,8 +35,8 @@ SERIAL_READ_LIMIT :: 32
 
 // The state of the UART of a renderer.
 Serial_Port :: struct {
-	present:      bool,
-	decoder:      Vt_Decoder,
+	present: bool,
+	decoder: Vt_Decoder,
 	// The time of the system when the decoder took an Escape that no byte
 	// followed yet; 0: none waits.
 	escape_since: u64,
@@ -69,20 +69,24 @@ serial_port_write :: proc "contextless" (port: ^Serial_Port, bytes: []u8) -> boo
 	if !port.present {
 		return true
 	}
+
 	for b in bytes {
 		room := false
-		for _ in 0 ..< SERIAL_TRANSMIT_TRIES {
+
+		for _ in 0..<SERIAL_TRANSMIT_TRIES {
 			if (system.port_read_8(SERIAL_LINE_STATUS) & SERIAL_TRANSMIT_EMPTY) != 0 {
 				room = true
 				break
 			}
 		}
+
 		if !room {
 			port.present = false
 			return false
 		}
 		system.port_write_8(SERIAL_DATA, b)
 	}
+
 	return true
 }
 
@@ -107,11 +111,11 @@ serial_port_room_needed :: proc "contextless" (decoder: ^Vt_Decoder) -> u32 {
 // byte decoded by decoder. A false read counter from the peer returns false so
 // no byte is read and dropped.
 serial_port_can_read :: proc "contextless" (decoder: ^Vt_Decoder, queue: ^ring.Queue) -> (ok: bool, needed: u32) {
-	needed = serial_port_room_needed(decoder)
+	needed    = serial_port_room_needed(decoder)
 	capacity := ring.capacity(queue)
-	written := intrinsics.atomic_load_explicit(&queue.counters.write, .Relaxed)
-	read := intrinsics.atomic_load_explicit(&queue.counters.read, .Acquire)
-	held := written - read
+	written  := intrinsics.atomic_load_explicit(&queue.counters.write, .Relaxed)
+	read     := intrinsics.atomic_load_explicit(&queue.counters.read, .Acquire)
+	held     := written - read
 	if held > capacity {
 		return false, needed
 	}
@@ -121,10 +125,10 @@ serial_port_can_read :: proc "contextless" (decoder: ^Vt_Decoder, queue: ^ring.Q
 @(private = "file")
 serial_key_send :: proc "contextless" (terminal_ring: ^ring.Ring, key: Key) -> bool {
 	return system.send(&terminal_ring.completions, ring.Record {
-		kind   = u32(Input.Key),
-		tag    = key.code,
-		values = {0 = u64(key.character), 1 = u64(key.modifiers), 2 = key.serial},
-	})
+			kind   = u32(Input.Key),
+			tag    = key.code,
+			values = {0 = u64(key.character), 1 = u64(key.modifiers), 2 = key.serial},
+		})
 }
 
 // serial_port_poll reads the bytes that came, and sends each key on the
@@ -147,6 +151,7 @@ serial_port_poll :: proc "contextless" (port: ^Serial_Port, terminal_ring: ^ring
 		}
 	}
 	read := 0
+
 	for read < SERIAL_READ_LIMIT {
 		if (system.port_read_8(SERIAL_LINE_STATUS) & SERIAL_DATA_READY) == 0 {
 			break
@@ -155,7 +160,7 @@ serial_port_poll :: proc "contextless" (port: ^Serial_Port, terminal_ring: ^ring
 		if !can_read {
 			return {ring_full = true, room_needed = needed}
 		}
-		raw := system.port_read_8(SERIAL_DATA)
+		raw  := system.port_read_8(SERIAL_DATA)
 		read += 1
 		if key, ready := vt_decode_byte(&port.decoder, raw); ready {
 			_ = serial_key_send(terminal_ring, key)
@@ -166,6 +171,7 @@ serial_port_poll :: proc "contextless" (port: ^Serial_Port, terminal_ring: ^ring
 			}
 		}
 	}
+
 	if read == SERIAL_READ_LIMIT && (system.port_read_8(SERIAL_LINE_STATUS) & SERIAL_DATA_READY) != 0 {
 		result.more_input = true
 	}

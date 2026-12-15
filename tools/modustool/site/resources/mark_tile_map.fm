@@ -38,13 +38,15 @@ form_cells_equal :: proc(a, b: ^mark.Form_Cells) -> bool {
 	if a.columns != b.columns || a.rows != b.rows || a.first_column != b.first_column || a.first_row != b.first_row {
 		return false
 	}
-	for row in 0 ..< mark.FORM_ROWS_MOST {
-		for col in 0 ..< mark.FORM_COLUMNS_MOST {
+
+	for row in 0..<mark.FORM_ROWS_MOST {
+		for col in 0..<mark.FORM_COLUMNS_MOST {
 			if a.cells[row][col] != b.cells[row][col] {
 				return false
 			}
 		}
 	}
+
 	return true
 }
 
@@ -58,15 +60,17 @@ form_cells_equal :: proc(a, b: ^mark.Form_Cells) -> bool {
 mark_forms :: proc(sprites: ^Mark_Sprites, with_forms := true) -> (forms: Mark_Forms, ok: bool) {
 	forms.drawn = rt.arr_make(mark.Form_Cells)
 	forms.forms = rt.arr_make(mark.Form)
+
 	for animation in mark.Animation {
 		if len(sprites.of_frame[animation]) == 0 {
 			continue
 		}
-		duration := mark.animation_duration(animation)
-		steps := rt.arr_make(Mark_Play_Step)
-		frame := 1
+		duration    := mark.animation_duration(animation)
+		steps       := rt.arr_make(Mark_Play_Step)
+		frame       := 1
 		frame_start := 0
 		at := 0
+
 		for at < duration {
 			row := mark.animation_frame(animation, frame) or {
 				rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", mark.animation_names[animation], frame))
@@ -76,12 +80,14 @@ mark_forms :: proc(sprites: ^Mark_Sprites, with_forms := true) -> (forms: Mark_F
 			// The next time where the picture can change: the end of the
 			// frame, or the next key of the move.
 			change := min(frame_end, duration)
+
 			for key in mark.move_keys {
 				if key.animation == animation && key.at_milliseconds > at && key.at_milliseconds < change {
 					change = key.at_milliseconds
 				}
 			}
-			pose := mark.move_pose(animation, at, mark.Move_Travel{})
+
+			pose := mark.move_pose(animation, at, mark.Move_Travel {})
 			step := Mark_Play_Step {
 				milliseconds = change - at,
 				sprite       = sprites.of_frame[animation][frame - 1],
@@ -93,12 +99,14 @@ mark_forms :: proc(sprites: ^Mark_Sprites, with_forms := true) -> (forms: Mark_F
 					return {}, false
 				}
 				drawn_slice := rt.arr_slice(&forms.drawn)
-				for index in 0 ..< len(drawn_slice) {
+
+				for index in 0..<len(drawn_slice) {
 					if form_cells_equal(&drawn_slice[index], &drawn) {
 						step.form = index
 						break
 					}
 				}
+
 				if step.form < 0 {
 					step.form = forms.drawn.count
 					rt.arr_push(&forms.drawn, drawn)
@@ -113,12 +121,14 @@ mark_forms :: proc(sprites: ^Mark_Sprites, with_forms := true) -> (forms: Mark_F
 			}
 			at = change
 			if at >= frame_end {
-				frame += 1
+				frame      += 1
 				frame_start = frame_end
 			}
 		}
+
 		forms.steps[animation] = rt.arr_slice(&steps)
 	}
+
 	return forms, true
 }
 
@@ -135,10 +145,10 @@ MARK_FORM_BOX_ROWS :: mark.BODY_ROWS + mark.FORM_REACH_UP
 // sheet, in pixels. The frames are at the top, in rows; the forms are
 // under them, in rows of their own box.
 Mark_Sheet_Layout :: struct {
-	width:          int, // The sheet.
-	height:         int,
-	sprite_width:   int, // One sprite of a frame.
-	sprite_height:  int,
+	width:         int, // The sheet.
+	height:        int,
+	sprite_width:  int, // One sprite of a frame.
+	sprite_height: int,
 	sprite_columns: int, // The sprites in one row.
 	form_width:     int, // One drawing of a form.
 	form_height:    int,
@@ -155,7 +165,7 @@ MARK_TILE_MAP_COLUMNS :: 16
 // a sheet of a count of sprites, in rows of at most columns_most.
 mark_sheet_shape :: proc(sprite_count: int, columns_most := MARK_TILE_MAP_COLUMNS) -> (columns, rows: int) {
 	columns = max(1, min(sprite_count, columns_most))
-	rows = (sprite_count + columns - 1) / columns
+	rows    = (sprite_count + columns - 1) / columns
 	return
 }
 
@@ -169,20 +179,20 @@ mark_sheet_layout :: proc(picture: Mark_Picture, sprite_count, form_count: int, 
 	if width_most > 0 {
 		columns_most = max(1, width_most / layout.sprite_width)
 	}
-	columns, rows := mark_sheet_shape(sprite_count, columns_most)
+	columns, rows        := mark_sheet_shape(sprite_count, columns_most)
 	layout.sprite_columns = columns_most
-	layout.width = layout.sprite_width * columns
-	layout.height = layout.sprite_height * rows
-	layout.form_top = layout.height
-	layout.form_width = MARK_FORM_BOX_COLUMNS * picture.mark_cell
-	layout.form_height = MARK_FORM_BOX_ROWS * picture.mark_cell
+	layout.width        = layout.sprite_width * columns
+	layout.height       = layout.sprite_height * rows
+	layout.form_top     = layout.height
+	layout.form_width   = MARK_FORM_BOX_COLUMNS * picture.mark_cell
+	layout.form_height  = MARK_FORM_BOX_ROWS * picture.mark_cell
 	layout.form_columns = 1
 	if form_count > 0 {
-		layout.width = max(layout.width, layout.form_width)
+		layout.width        = max(layout.width, layout.form_width)
 		layout.form_columns = layout.width / layout.form_width
 		if width_most > 0 {
 			layout.form_columns = max(1, width_most / layout.form_width)
-			layout.width = max(layout.width, layout.form_width * min(form_count, layout.form_columns))
+			layout.width        = max(layout.width, layout.form_width * min(form_count, layout.form_columns))
 		}
 		layout.height += layout.form_height * ((form_count + layout.form_columns - 1) / layout.form_columns)
 	}
@@ -192,12 +202,13 @@ mark_sheet_layout :: proc(picture: Mark_Picture, sprite_count, form_count: int, 
 // mark_form_pixels draws one form in its box, in the colors of a
 // picture of the mark: four bytes for each pixel, by row.
 mark_form_pixels :: proc(picture: Mark_Picture, drawn: ^mark.Form_Cells) -> []u8 {
-	cell := picture.mark_cell
-	width := MARK_FORM_BOX_COLUMNS * cell
+	cell   := picture.mark_cell
+	width  := MARK_FORM_BOX_COLUMNS * cell
 	height := MARK_FORM_BOX_ROWS * cell
 	pixels := rt.alloc_bytes(width * height * 4, 1)
-	for y in 0 ..< height {
-		for x in 0 ..< width {
+
+	for y in 0..<height {
+		for x in 0..<width {
 			c := mark.form_cells_pixel(drawn, cell, x - mark.FORM_REACH_LEFT * cell, y - mark.FORM_REACH_UP * cell, picture.variant, picture.on_light) or {
 				continue // Transparent: the four bytes stay 0.
 			}
@@ -208,6 +219,7 @@ mark_form_pixels :: proc(picture: Mark_Picture, drawn: ^mark.Form_Cells) -> []u8
 			pixels[base + 3] = 0xFF
 		}
 	}
+
 	return pixels
 }
 
@@ -228,8 +240,8 @@ Mark_Tile_Map :: struct {
 mark_tile_map_build :: proc(picture: Mark_Picture, has_animation: bool, animation: mark.Animation, with_forms: bool, width_most: int) -> (tile_map: Mark_Tile_Map, ok: bool) {
 	tile_map.picture = picture
 	tile_map.sprites = mark_sprites(has_animation, animation) or_return
-	tile_map.forms = mark_forms(&tile_map.sprites, with_forms) or_return
-	tile_map.layout = mark_sheet_layout(picture, tile_map.sprites.cells.count, tile_map.forms.drawn.count, width_most)
+	tile_map.forms   = mark_forms(&tile_map.sprites, with_forms) or_return
+	tile_map.layout  = mark_sheet_layout(picture, tile_map.sprites.cells.count, tile_map.forms.drawn.count, width_most)
 	return tile_map, true
 }
 
@@ -239,35 +251,41 @@ mark_tile_map_build :: proc(picture: Mark_Picture, has_animation: bool, animatio
 // form in the box of a form. Four bytes for each pixel: a tile map is
 // transparent.
 mark_tile_map_pixels :: proc(tile_map: ^Mark_Tile_Map) -> (pixels: []u8, width, height, channels: int) {
-	layout := tile_map.layout
-	channels = 4
-	width = layout.width
-	height = layout.height
-	pixels = rt.alloc_bytes(width * height * channels, 1)
+	layout       := tile_map.layout
+	channels      = 4
+	width         = layout.width
+	height        = layout.height
+	pixels        = rt.alloc_bytes(width * height * channels, 1)
 	sprite_cells := rt.arr_slice(&tile_map.sprites.cells)
-	for index in 0 ..< len(sprite_cells) {
-		sprite := mark_picture_pixels(tile_map.picture, &sprite_cells[index])
+
+	for index in 0..<len(sprite_cells) {
+		sprite    := mark_picture_pixels(tile_map.picture, &sprite_cells[index])
 		row_bytes := layout.sprite_width * channels
-		left := (index % layout.sprite_columns) * layout.sprite_width
-		top := (index / layout.sprite_columns) * layout.sprite_height
-		for row in 0 ..< layout.sprite_height {
+		left      := (index % layout.sprite_columns) * layout.sprite_width
+		top       := (index / layout.sprite_columns) * layout.sprite_height
+
+		for row in 0..<layout.sprite_height {
 			dst_off := ((top + row) * width + left) * channels
 			src_off := row * row_bytes
-			_ = memory.bytes_copy(pixels[dst_off:dst_off + row_bytes], sprite[src_off:src_off + row_bytes])
+			_        = memory.bytes_copy(pixels[dst_off:dst_off + row_bytes], sprite[src_off:src_off + row_bytes])
 		}
 	}
+
 	form_drawn := rt.arr_slice(&tile_map.forms.drawn)
-	for index in 0 ..< len(form_drawn) {
-		form := mark_form_pixels(tile_map.picture, &form_drawn[index])
+
+	for index in 0..<len(form_drawn) {
+		form      := mark_form_pixels(tile_map.picture, &form_drawn[index])
 		row_bytes := layout.form_width * channels
-		left := (index % layout.form_columns) * layout.form_width
-		top := layout.form_top + (index / layout.form_columns) * layout.form_height
-		for row in 0 ..< layout.form_height {
+		left      := (index % layout.form_columns) * layout.form_width
+		top       := layout.form_top + (index / layout.form_columns) * layout.form_height
+
+		for row in 0..<layout.form_height {
 			dst_off := ((top + row) * width + left) * channels
 			src_off := row * row_bytes
-			_ = memory.bytes_copy(pixels[dst_off:dst_off + row_bytes], form[src_off:src_off + row_bytes])
+			_        = memory.bytes_copy(pixels[dst_off:dst_off + row_bytes], form[src_off:src_off + row_bytes])
 		}
 	}
+
 	return
 }
 
@@ -303,6 +321,7 @@ mark_tile_map_table_fields_write :: proc(b: ^strings.Builder, tile_map: ^Mark_Ti
 	mark_forms_table_write(b, tile_map.picture, &tile_map.forms, layout)
 	rt.sb_write(b, ",\"animations\":[")
 	first_animation := true
+
 	for animation in mark.Animation {
 		frames := tile_map.sprites.of_frame[animation]
 		if len(frames) == 0 {
@@ -317,6 +336,7 @@ mark_tile_map_table_fields_write :: proc(b: ^strings.Builder, tile_map: ^Mark_Ti
 		rt.sb_write(b, ",\"duration\":")
 		rt.sb_write_int(b, mark.animation_duration(animation))
 		rt.sb_write(b, ",\"frames\":[")
+
 		for sprite, frame_index in frames {
 			row, _ := mark.animation_frame(animation, frame_index + 1)
 			if frame_index > 0 {
@@ -328,10 +348,12 @@ mark_tile_map_table_fields_write :: proc(b: ^strings.Builder, tile_map: ^Mark_Ti
 			rt.sb_write_int(b, int(row.duration_milliseconds))
 			rt.sb_write_byte(b, ']')
 		}
+
 		rt.sb_write_byte(b, ']')
 		mark_animation_play_write(b, animation, &tile_map.forms)
 		rt.sb_write_byte(b, '}')
 	}
+
 	rt.sb_write_byte(b, ']')
 }
 
@@ -347,33 +369,39 @@ Mark_Sprites :: struct {
 mark_sprites :: proc(has_animation := false, only := mark.Animation.Blink) -> (sprites: Mark_Sprites, ok: bool) {
 	sprites.cells = rt.arr_make(mark.Mark_Cells)
 	rt.arr_push(&sprites.cells, mark.still_cells(.Modus_Heron))
+
 	for animation in mark.Animation {
 		if has_animation && animation != only {
 			continue
 		}
-		count := mark.animation_frame_count(animation)
+		count  := mark.animation_frame_count(animation)
 		places := rt.alloc_slice(int, count)
-		for frame in 1 ..= count {
+
+		for frame in 1..=count {
 			cells := mark.animation_frame_cells(animation, frame) or {
 				rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", mark.animation_names[animation], frame))
 				return {}, false
 			}
-			place := -1
+			place       := -1
 			known_slice := rt.arr_slice(&sprites.cells)
-			for index in 0 ..< len(known_slice) {
+
+			for index in 0..<len(known_slice) {
 				if mark.cells_differ_count(&known_slice[index], &cells) == 0 {
 					place = index
 					break
 				}
 			}
+
 			if place < 0 {
 				place = sprites.cells.count
 				rt.arr_push(&sprites.cells, cells)
 			}
 			places[frame - 1] = place
 		}
+
 		sprites.of_frame[animation] = places
 	}
+
 	return sprites, true
 }
 
@@ -404,7 +432,7 @@ mark_move_fault_text :: proc(table: []mark.Move_Key) -> string {
 // mark_forms_table_write writes the part of the table of the script
 // that says where the drawn forms are in a sheet of the home, in pixels.
 mark_forms_table_write :: proc(b: ^strings.Builder, home: Mark_Picture, forms: ^Mark_Forms, layout: Mark_Sheet_Layout) {
-	names := [9]string{"count", "columns", "top", "width", "height", "left", "up", "reachLeft", "reachRight"}
+	names := [9]string {"count", "columns", "top", "width", "height", "left", "up", "reachLeft", "reachRight"}
 	values := [9]int {
 		forms.drawn.count,
 		layout.form_columns,
@@ -417,6 +445,7 @@ mark_forms_table_write :: proc(b: ^strings.Builder, home: Mark_Picture, forms: ^
 		mark.FORM_REACH_RIGHT,
 	}
 	rt.sb_write_byte(b, '{')
+
 	for name, index in names {
 		if index > 0 {
 			rt.sb_write_byte(b, ',')
@@ -425,12 +454,14 @@ mark_forms_table_write :: proc(b: ^strings.Builder, home: Mark_Picture, forms: ^
 		rt.sb_write_byte(b, ':')
 		rt.sb_write_int(b, values[index])
 	}
+
 	rt.sb_write_byte(b, '}')
 }
 
 // mark_animation_play_write writes, for one animation, what the script plays.
 mark_animation_play_write :: proc(b: ^strings.Builder, animation: mark.Animation, forms: ^Mark_Forms) {
 	rt.sb_write(b, ",\"steps\":[")
+
 	for step, index in forms.steps[animation] {
 		if index > 0 {
 			rt.sb_write_byte(b, ',')
@@ -443,12 +474,14 @@ mark_animation_play_write :: proc(b: ^strings.Builder, animation: mark.Animation
 		rt.sb_write_int(b, step.form)
 		rt.sb_write_byte(b, ']')
 	}
+
 	rt.sb_write_byte(b, ']')
 	if !mark.animation_moves(animation) {
 		return
 	}
 	rt.sb_write(b, ",\"motion\":[")
 	first := true
+
 	for key in mark.move_keys {
 		if key.animation != animation {
 			continue
@@ -469,6 +502,7 @@ mark_animation_play_write :: proc(b: ^strings.Builder, animation: mark.Animation
 		rt.sb_write_int(b, int(key.pace))
 		rt.sb_write_byte(b, ']')
 	}
+
 	rt.sb_write_byte(b, ']')
 }
 
@@ -491,15 +525,19 @@ mark_animation_forms_height :: proc(animation: mark.Animation) -> int {
 // mark_animation_forms_width gives the width of the widest row of forms.
 mark_animation_forms_width :: proc(forms: ^Mark_Forms) -> int {
 	most := 0
+
 	for animation in mark.Animation {
 		count := 0
+
 		for step in forms.steps[animation] {
 			if step.form >= 0 {
 				count += 1
 			}
 		}
+
 		most = max(most, count)
 	}
+
 	return most * (MARK_ANIMATIONS_FORM_BOX_WIDTH + MARK_ANIMATIONS_GAP)
 }
 
@@ -509,13 +547,14 @@ mark_animation_forms_draw :: proc(canvas: graphics.Canvas, x, y: int, animation:
 	cell := MARK_ANIMATIONS_CELL_SIZE
 	graphics.text(canvas, x, y, rt.fmt1("the forms of the move of {}: whole cells; the standing leg and the water keep their place", mark.animation_names[animation]), graphics.DARK_DIM)
 	box_x := x
-	at := 0
-	drawn_slice := rt.arr_slice(&forms.drawn)
-	forms_slice := rt.arr_slice(&forms.forms)
+	at    := 0
+	drawn_slice  := rt.arr_slice(&forms.drawn)
+	forms_slice  := rt.arr_slice(&forms.forms)
 	sprite_cells := rt.arr_slice(&sprites.cells)
+
 	for step in forms.steps[animation] {
 		start := at
-		at += step.milliseconds
+		at    += step.milliseconds
 		if step.form < 0 {
 			continue
 		}
@@ -548,10 +587,12 @@ mark_animation_forms_draw :: proc(canvas: graphics.Canvas, x, y: int, animation:
 			rt.fmt4("{} ms: {}, {} by {}", start, mark.form_names[forms_slice[step.form]], drawn.columns, drawn.rows),
 			origin,
 		}
+
 		for line, index in caption {
 			assert(len(line) * MARK_ANIMATIONS_CHARACTER_WIDTH <= MARK_ANIMATIONS_FORM_BOX_WIDTH)
 			graphics.text(canvas, box_x, box_y + MARK_ANIMATIONS_FORM_BOX_HEIGHT + 4 + index * MARK_ANIMATIONS_LINE, line, graphics.DARK_DIM)
 		}
+
 		box_x += MARK_ANIMATIONS_FORM_BOX_WIDTH + MARK_ANIMATIONS_GAP
 	}
 }

@@ -67,15 +67,15 @@ pin_read :: proc "contextless" (kind: tpm_service.Pin_Kind, principal: u64) -> (
 	state_ok: bool
 	state, state_ok = tpm_service.pin_state_of_word(completion.values[1])
 	if !state_ok {
-		system.log_fact(.Info, Pin_State_Unknown{state_word = completion.values[1]})
+		system.log_fact(.Info, Pin_State_Unknown {state_word = completion.values[1]})
 		return {}, 0, false
 	}
 	// The count comes from the service: the payload of its kind, only for a
 	// state that holds one.
-	holds := tpm_service.pin_state_holds_payload(state)
-	expected := holds ? u64(tpm_service.pin_payload_size(kind)) : 0
+	holds    := tpm_service.pin_state_holds_payload(state)
+	expected := holds ?u64(tpm_service.pin_payload_size(kind)): 0
 	if completion.values[0] != expected {
-		system.log_fact(.Info, Pin_Payload_Size_Wrong{payload_bytes = completion.values[0]})
+		system.log_fact(.Info, Pin_Payload_Size_Wrong {payload_bytes = completion.values[0]})
 		return {}, 0, false
 	}
 	count = int(expected)
@@ -94,11 +94,11 @@ pin_write :: proc "contextless" (kind: tpm_service.Pin_Kind, principal: u64, pay
 	// word of its refusal as the value found; a refusal at the border has
 	// the word 0.
 	if answered && outcome == .Argument_Refused && record.found != 0 {
-		refusal, refusal_ok := tpm_attestation.pin_refusal_of_word(cast(u64)record.found)
+		refusal, refusal_ok := tpm_attestation.pin_refusal_of_word(cast(u64) record.found)
 		if refusal_ok {
-			system.log_fact(.Info, Pin_Refused_By_Tpm_Service{pin_refusal = pin_refusal_field(refusal)})
+			system.log_fact(.Info, Pin_Refused_By_Tpm_Service {pin_refusal = pin_refusal_field(refusal)})
 		} else {
-			system.log_fact(.Info, Pin_Refusal_Unknown{refusal_word = cast(u64)record.found})
+			system.log_fact(.Info, Pin_Refusal_Unknown {refusal_word = cast(u64) record.found})
 		}
 		return false
 	}
@@ -121,18 +121,18 @@ machine_record_pin_check :: proc "contextless" (record: []u8, present: bool) -> 
 	}
 	state, count, read_ok := pin_read(.Machine_Key, 0)
 	if !read_ok {
-		system.log_fact(.Info, Machine_Pin_Not_Read{})
+		system.log_fact(.Info, Machine_Pin_Not_Read {})
 		return true
 	}
 	verdict, pin, refusal := tpm_service.machine_record_pin_verdict(state, pin_payload[:count], record, present)
 	switch verdict {
 	case .Record_Pin_Mismatch, .Principal_File_Pin_Mismatch, .Free_Slot:
-		system.log_fact(.Info, Record_Pin_Mismatch{pin_refusal = pin_refusal_field(refusal)})
+		system.log_fact(.Info, Record_Pin_Mismatch {pin_refusal = pin_refusal_field(refusal)})
 		return true
 	case .Accepted, .Accepted_Next, .Not_Pinned:
 	}
 	machine_pin, machine_pin_read = pin, true
-	machine_record_kept_count = len(record)
+	machine_record_kept_count     = len(record)
 	copy(machine_record_kept[:], record)
 	// A record with no pin gets its first one; a pin that names two records
 	// is settled on the one that the store holds.
@@ -150,18 +150,18 @@ principal_file_pin_check :: proc "contextless" (principal: u64, file: []u8) -> (
 	}
 	state, count, read_ok := pin_read(.Principal_File, principal)
 	if !read_ok {
-		system.log_fact(.Info, Principal_Pin_Not_Read{principal = principal})
+		system.log_fact(.Info, Principal_Pin_Not_Read {principal = principal})
 		return true
 	}
 	verdict, pin, refusal := tpm_service.principal_file_pin_verdict(state, pin_payload[:count], principal, identifier, file, true)
 	switch verdict {
 	case .Record_Pin_Mismatch, .Principal_File_Pin_Mismatch, .Free_Slot:
-		system.log_fact(.Info, Principal_File_Pin_Mismatch{principal = principal, pin_refusal = pin_refusal_field(refusal)})
+		system.log_fact(.Info, Principal_File_Pin_Mismatch {principal = principal, pin_refusal = pin_refusal_field(refusal)})
 		return true
 	case .Accepted, .Accepted_Next, .Not_Pinned:
 	}
 	principal_pin, principal_pin_read = pin, true
-	principal_file_kept_count = len(file)
+	principal_file_kept_count         = len(file)
 	copy(principal_file_kept[:], file)
 	if verdict == .Not_Pinned || pin.next_digest != {} {
 		pin_settle(.Principal_File, file)
@@ -179,17 +179,18 @@ principal_file_removed_check :: proc "contextless" () -> (removed: bool) {
 	if !tpm_granted {
 		return false
 	}
-	for principal in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+
+	for principal in u64(1)..<principals.PRINCIPAL_CAPACITY {
 		state, count, read_ok := pin_read(.Principal_File, principal)
 		if !read_ok {
-			system.log_fact(.Info, Principal_Pin_Not_Read{principal = principal})
+			system.log_fact(.Info, Principal_Pin_Not_Read {principal = principal})
 			removed = true
 			continue
 		}
 		verdict, free_pin, refusal := tpm_service.principal_file_pin_verdict(state, pin_payload[:count], principal, identifier, nil, false)
 		switch verdict {
 		case .Principal_File_Pin_Mismatch, .Record_Pin_Mismatch:
-			system.log_fact(.Info, Principal_File_Pin_Mismatch{principal = principal, pin_refusal = pin_refusal_field(refusal)})
+			system.log_fact(.Info, Principal_File_Pin_Mismatch {principal = principal, pin_refusal = pin_refusal_field(refusal)})
 			removed = true
 		case .Free_Slot:
 			// Deliberately freed slot: preserve its Free pin generation so a
@@ -198,6 +199,7 @@ principal_file_removed_check :: proc "contextless" () -> (removed: bool) {
 		case .Not_Pinned, .Accepted, .Accepted_Next:
 		}
 	}
+
 	return removed
 }
 
@@ -215,15 +217,15 @@ principal_creation_allowed_for :: proc "contextless" (slot: u64) -> bool {
 	}
 	state, count, read_ok := pin_read(.Principal_File, slot)
 	if !read_ok {
-		system.log_fact(.Info, Principal_Pin_Not_Read{principal = slot})
-		system.log_fact(.Info, Principal_Creation_Refused_By_Pin{})
+		system.log_fact(.Info, Principal_Pin_Not_Read {principal = slot})
+		system.log_fact(.Info, Principal_Creation_Refused_By_Pin {})
 		return false
 	}
 	verdict, free_pin, refusal := tpm_service.principal_file_pin_verdict(state, pin_payload[:count], slot, {}, nil, false)
 	switch verdict {
 	case .Principal_File_Pin_Mismatch, .Record_Pin_Mismatch:
-		system.log_fact(.Info, Principal_File_Pin_Mismatch{principal = slot, pin_refusal = pin_refusal_field(refusal)})
-		system.log_fact(.Info, Principal_Creation_Refused_By_Pin{})
+		system.log_fact(.Info, Principal_File_Pin_Mismatch {principal = slot, pin_refusal = pin_refusal_field(refusal)})
+		system.log_fact(.Info, Principal_Creation_Refused_By_Pin {})
 		return false
 	case .Free_Slot:
 		principal_pin, principal_pin_read = free_pin, true
@@ -313,14 +315,14 @@ pin_announce :: proc "contextless" (kind: tpm_service.Pin_Kind, new_bytes: []u8)
 	switch kind {
 	case .Machine_Key:
 		if !machine_pin_read {
-			system.log_fact(.Info, Machine_Pin_Not_Read{})
+			system.log_fact(.Info, Machine_Pin_Not_Read {})
 			return false
 		}
 		if machine_pin.form == .None {
 			return true
 		}
 		if !seal_allowed {
-			system.log_fact(.Info, Pinned_Write_Without_Secure_Boot{})
+			system.log_fact(.Info, Pinned_Write_Without_Secure_Boot {})
 			return false
 		}
 		if machine_pin.next_digest != {} {
@@ -332,24 +334,24 @@ pin_announce :: proc "contextless" (kind: tpm_service.Pin_Kind, new_bytes: []u8)
 			count, refusal = tpm_attestation.machine_key_pin_encode(proposed, payload[:])
 		}
 		if refusal != .None {
-			system.log_fact(.Info, Pin_Change_Refused{pin_refusal = pin_refusal_field(refusal)})
+			system.log_fact(.Info, Pin_Change_Refused {pin_refusal = pin_refusal_field(refusal)})
 			return false
 		}
 		if !pin_write(kind, 0, payload[:count]) {
-			system.log_fact(.Info, Pin_Announce_Not_Written{})
+			system.log_fact(.Info, Pin_Announce_Not_Written {})
 			return false
 		}
 		machine_pin = proposed
 	case .Principal_File:
 		if !principal_pin_read {
-			system.log_fact(.Info, Principal_Pin_Not_Read{principal = number})
+			system.log_fact(.Info, Principal_Pin_Not_Read {principal = number})
 			return false
 		}
 		if principal_pin.generation == 0 {
 			return true
 		}
 		if !seal_allowed {
-			system.log_fact(.Info, Pinned_Write_Without_Secure_Boot{})
+			system.log_fact(.Info, Pinned_Write_Without_Secure_Boot {})
 			return false
 		}
 		if principal_pin.next_digest != {} {
@@ -361,11 +363,11 @@ pin_announce :: proc "contextless" (kind: tpm_service.Pin_Kind, new_bytes: []u8)
 			count, refusal = tpm_attestation.principal_file_pin_encode(proposed, payload[:])
 		}
 		if refusal != .None {
-			system.log_fact(.Info, Pin_Change_Refused{pin_refusal = pin_refusal_field(refusal)})
+			system.log_fact(.Info, Pin_Change_Refused {pin_refusal = pin_refusal_field(refusal)})
 			return false
 		}
 		if !pin_write(kind, u64(principal_pin.principal), payload[:count]) {
-			system.log_fact(.Info, Pin_Announce_Not_Written{})
+			system.log_fact(.Info, Pin_Announce_Not_Written {})
 			return false
 		}
 		principal_pin = proposed
@@ -395,17 +397,17 @@ pin_settle :: proc "contextless" (kind: tpm_service.Pin_Kind, kept: []u8) {
 			count, refusal = tpm_attestation.machine_key_pin_encode(proposed, payload[:])
 		}
 		if refusal != .None {
-			system.log_fact(.Info, Pin_Change_Refused{pin_refusal = pin_refusal_field(refusal)})
+			system.log_fact(.Info, Pin_Change_Refused {pin_refusal = pin_refusal_field(refusal)})
 			return
 		}
 		if !pin_write(kind, 0, payload[:count]) {
-			system.log_fact(.Info, Pin_Settle_Not_Written{})
+			system.log_fact(.Info, Pin_Settle_Not_Written {})
 			return
 		}
 		machine_pin = proposed
 		machine_record_kept_count = len(kept)
 		copy(machine_record_kept[:], kept)
-		system.log_fact(.Info, Machine_Record_Pinned{epoch = proposed.epoch})
+		system.log_fact(.Info, Machine_Record_Pinned {epoch = proposed.epoch})
 	case .Principal_File:
 		if !principal_pin_read || number == 0 || len(kept) > len(principal_file_kept) {
 			return
@@ -416,17 +418,17 @@ pin_settle :: proc "contextless" (kind: tpm_service.Pin_Kind, kept: []u8) {
 			count, refusal = tpm_attestation.principal_file_pin_encode(proposed, payload[:])
 		}
 		if refusal != .None {
-			system.log_fact(.Info, Pin_Change_Refused{pin_refusal = pin_refusal_field(refusal)})
+			system.log_fact(.Info, Pin_Change_Refused {pin_refusal = pin_refusal_field(refusal)})
 			return
 		}
 		if !pin_write(kind, number, payload[:count]) {
-			system.log_fact(.Info, Pin_Settle_Not_Written{})
+			system.log_fact(.Info, Pin_Settle_Not_Written {})
 			return
 		}
 		principal_pin = proposed
 		principal_file_kept_count = len(kept)
 		copy(principal_file_kept[:], kept)
-		system.log_fact(.Info, Principal_File_Pinned{principal = number, generation = proposed.generation})
+		system.log_fact(.Info, Principal_File_Pinned {principal = number, generation = proposed.generation})
 	}
 }
 
@@ -439,7 +441,7 @@ principal_pin_after_creation :: proc "contextless" (file: []u8) {
 	}
 	state, count, read_ok := pin_read(.Principal_File, number)
 	if !read_ok {
-		system.log_fact(.Info, Principal_Pin_Not_Read{principal = number})
+		system.log_fact(.Info, Principal_Pin_Not_Read {principal = number})
 		return
 	}
 	// If the slot holds a Free pin ("free, generation g") from a prior
@@ -449,15 +451,15 @@ principal_pin_after_creation :: proc "contextless" (file: []u8) {
 	if tpm_service.pin_state_holds_payload(state) {
 		decoded, dec_ref := tpm_attestation.principal_file_pin_decode(pin_payload[:count])
 		if dec_ref != .None || decoded.state != .Free || decoded.principal != u32(number) {
-			system.log_fact(.Info, Principal_Creation_Refused_By_Pin{})
+			system.log_fact(.Info, Principal_Creation_Refused_By_Pin {})
 			return
 		}
-		principal_pin = decoded
+		principal_pin      = decoded
 		principal_pin_read = true
 		pin_settle(.Principal_File, file)
 		return
 	}
-	principal_pin = {}
+	principal_pin      = {}
 	principal_pin_read = true
 	pin_settle(.Principal_File, file)
 }

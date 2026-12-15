@@ -29,23 +29,23 @@ Module :: struct {
 // One row for each export with a description: exports(), exporters(),
 // described(), handles().
 Export :: struct {
-	module:    [32]u8, // The module that exports it.
-	name:      [32]u8, // The name of the export.
-	number:    i64, // The index of the export in its module, from 1.
+	module:     [32]u8, // The module that exports it.
+	name:       [32]u8, // The name of the export.
+	number:     i64, // The index of the export in its module, from 1.
 	parameters: i64, // The count of its parameters, from 0 to 6.
-	result:    [8]u8, // "Integer", "Text", "Record", "Table", or empty.
-	rights:    [40]u8, // The rights that the export asks of the handles that it takes: in a Handle parameter or in a Handle field of a Record parameter.
-	signature: [112]u8, // "name(parameter: Type, ...) -> Type". A longer signature ends with "...".
+	result:     [8]u8, // "Integer", "Text", "Record", "Table", or empty.
+	rights:     [40]u8, // The rights that the export asks of the handles that it takes: in a Handle parameter or in a Handle field of a Record parameter.
+	signature:  [112]u8, // "name(parameter: Type, ...) -> Type". A longer signature ends with "...".
 }
 
 // One row for each import of a module: imports(), importers().
 Import :: struct {
-	module:      [32]u8, // The module that imports.
-	number:      i64, // The index of the import in that module, from 1.
-	hash:        [64]u8, // The hash of the imported module, as the file names it, in hexadecimal.
-	name:        [32]u8, // The name of the imported module in the catalog. Empty: the catalog has no module with this hash.
+	module:       [32]u8, // The module that imports.
+	number:       i64, // The index of the import in that module, from 1.
+	hash:         [64]u8, // The hash of the imported module, as the file names it, in hexadecimal.
+	name:         [32]u8, // The name of the imported module in the catalog. Empty: the catalog has no module with this hash.
 	import_slots: i64, // The import slots of the module that use this import: one for each export that it calls.
-	replacement: [32]u8, // The module that a loader gives in place of the import on this machine (the replacement table). Empty: none.
+	replacement:  [32]u8, // The module that a loader gives in place of the import on this machine (the replacement table). Empty: none.
 }
 
 // One row for each import slot of a module: import_slots(). An import slot receives the address
@@ -61,9 +61,9 @@ Import_Slot :: struct {
 
 // One row for each segment of a module: segments().
 Segment :: struct {
-	module:        [32]u8, // The module of the segment.
-	number:        i64, // The index of the segment, from 1.
-	kind:          [24]u8, // "code", "constants", "constants after load" or "data".
+	module: [32]u8, // The module of the segment.
+	number: i64, // The index of the segment, from 1.
+	kind:   [24]u8, // "code", "constants", "constants after load" or "data".
 	memory_offset: i64, // From the base of the module.
 	memory_size:   i64, // The bytes of addresses.
 	file_offset:   i64, // From the start of the file.

@@ -7,9 +7,9 @@
 // types, glossary, gallery, search, browser machine), and zero broken links.
 #module modustool_fm_test
 
-#collection modus  "../../../src/library/modus"
+#collection modus "../../../src/library/modus"
 #collection driver "../../../src/library/driver"
-#collection lex    "../../../src/library/lex"
+#collection lex "../../../src/library/lex"
 #collection internal "../../../src/library/internal"
 #collection sysmod "../../../src/modules/system"
 
@@ -28,38 +28,38 @@ run_site_suite :: proc(t: ^testing.T) {
 
 test_site_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// Default `site` command.
-	a0 := [1]string{"site"}
+	a0 := [1]string {"site"}
 	o0 := commands.parse_cli_args(arena, a0[:])
 	testing.expect_value(t, o0.command, .Site)
 	testing.expect_value(t, o0.out_dir, "")
 	testing.expect_value(t, o0.error_message, "")
 
 	// `--out=DIR` form.
-	a1 := [2]string{"site", "--out=/tmp/custom_site"}
+	a1 := [2]string {"site", "--out=/tmp/custom_site"}
 	o1 := commands.parse_cli_args(arena, a1[:])
 	testing.expect_value(t, o1.command, .Site)
 	testing.expect_value(t, o1.out_dir, "/tmp/custom_site")
 	testing.expect_value(t, o1.error_message, "")
 
 	// `--out DIR` and `-o DIR` forms.
-	a2 := [3]string{"site", "--out", "build/preview"}
+	a2 := [3]string {"site", "--out", "build/preview"}
 	o2 := commands.parse_cli_args(arena, a2[:])
 	testing.expect_value(t, o2.command, .Site)
 	testing.expect_value(t, o2.out_dir, "build/preview")
 	testing.expect_value(t, o2.error_message, "")
 
-	a3 := [3]string{"site", "-o", "build/short"}
+	a3 := [3]string {"site", "-o", "build/short"}
 	o3 := commands.parse_cli_args(arena, a3[:])
 	testing.expect_value(t, o3.command, .Site)
 	testing.expect_value(t, o3.out_dir, "build/short")
 	testing.expect_value(t, o3.error_message, "")
 
 	// Refusals: missing `--out` value and empty `--out=`.
-	b0 := [2]string{"site", "--out"}
+	b0  := [2]string {"site", "--out"}
 	ob0 := commands.parse_cli_args(arena, b0[:])
 	testing.expect(t, len(ob0.error_message) > 0)
 
-	b1 := [2]string{"site", "--out="}
+	b1  := [2]string {"site", "--out="}
 	ob1 := commands.parse_cli_args(arena, b1[:])
 	testing.expect(t, len(ob1.error_message) > 0)
 }
@@ -92,7 +92,7 @@ test_real_site_output_fidelity :: proc(t: ^testing.T, arena: ^memory.Arena) {
 		return
 	}
 
-	required_non_empty := [18]string{
+	required_non_empty := [18]string {
 		out_dir + "/index.html",
 		out_dir + "/style.css",
 		out_dir + "/fonts/modus_mark.ttf",
@@ -112,6 +112,7 @@ test_real_site_output_fidelity :: proc(t: ^testing.T, arena: ^memory.Arena) {
 		out_dir + "/gallery/index.html",
 		out_dir + "/try/index.html",
 	}
+
 	for req in required_non_empty {
 		testing.expect(t, commands.is_regular_file(req))
 		sz, serr := os.file_size_path(req)

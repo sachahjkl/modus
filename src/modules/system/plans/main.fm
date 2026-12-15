@@ -28,8 +28,8 @@ service_state: plans_core.Plans_State
 service_display: plans_core.Trusted_Display_Port
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -109,7 +109,7 @@ rollback_generation :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_
 // entry binds the private store, the way to the trusted display and the
 // roles page of the core, then serves the exports until stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	export_service, export_ok := system.service_open(ctx)
 	if !export_ok {
 		fail("no service ring")
@@ -128,7 +128,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// of the generation in force (plans_core.roles_start).
 	values_port_bind(&service_state)
 	roles_open := roles_port_bind(&service_state)
-	system.log_fact(.Info, Service_Ready{store = store_open ? 1 : 0, display = service_display.ask != nil ? 1 : 0, roles = roles_open ? 1 : 0})
+	system.log_fact(.Info, Service_Ready {store = store_open ?1: 0, display = service_display.ask != nil ?1: 0, roles = roles_open ?1: 0})
 
 	for {
 		wait := system.wait_begin()

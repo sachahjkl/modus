@@ -109,7 +109,7 @@ plan_rows_of_argument :: proc "contextless" (found: ^Command, index: int, argume
 	rows := ([^]pr.Plan_Entry_Row)(raw_data(plan_rows_bytes[:]))[:PLAN_ROWS_OF_A_CALL]
 	count, refusal := plan_reader.read(&line_evaluation, argument^, console_image_of_plans(), rows)
 	if refusal.problem != .None {
-		writer := sentence.Writer{buffer = scratch[scratch_count:]}
+		writer := sentence.Writer {buffer = scratch[scratch_count:]}
 		plan_reader.refusal_write(&writer, refusal)
 		text := sentence.written(&writer)
 		scratch_count += len(text)
@@ -146,6 +146,7 @@ console_image_of_plans :: proc "contextless" () -> plan_reader.Image {
 	of_name :: proc "contextless" (user: rawptr, name: string) -> []u8 {
 		return system.image_find(image, name)
 	}
+
 	of_hash :: proc "contextless" (user: rawptr, hash: blake3.Hash) -> []u8 {
 		entry := system.image_entry_of(image, hash)
 		if entry == nil {
@@ -155,4 +156,3 @@ console_image_of_plans :: proc "contextless" () -> plan_reader.Image {
 	}
 	return {module_of_name = of_name, module_of_hash = of_hash}
 }
-

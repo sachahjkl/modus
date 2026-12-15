@@ -24,7 +24,7 @@ PLACED_POSITION_LIMIT :: 3
 // Placed_Box: the box of the ink of one glyph in the work row, in pixels.
 // left is from the column of the origin; a glyph with no ink has a box of 0.
 Placed_Box :: struct {
-	left, width:          int,
+	left, width: int,
 	first_row, row_count: int,
 	first_column:         int, // In the work row: the column of the first word.
 }
@@ -46,7 +46,7 @@ proportional_measures :: proc "contextless" (font: ^Font_File, measures: Font_Me
 	placed = measures
 	stated_x_height, stated_cap_height := stated_heights(font)
 	if stated_x_height > 0 && stated_cap_height > stated_x_height && stated_cap_height <= measures.top {
-		placed.x_height = stated_x_height
+		placed.x_height   = stated_x_height
 		placed.cap_height = stated_cap_height
 	}
 	placed.advance = int(divide_rounded(i64(placed.cap_height) * 8, PROPORTIONAL_CAP_HEIGHT_ROWS))
@@ -63,7 +63,7 @@ stated_heights :: proc "contextless" (font: ^Font_File) -> (x_height, cap_height
 	if font.os2.length == 0 || font.os2.offset < 0 || font.os2.offset + font.os2.length > len(font.bytes) {
 		return 0, 0
 	}
-	table := font.bytes[font.os2.offset:][:font.os2.length]
+	table   := font.bytes[font.os2.offset:][:font.os2.length]
 	version := read_u16(table, 0) or_else 0
 	if version < 2 {
 		return 0, 0
@@ -86,11 +86,13 @@ glyph_render_placed :: proc "contextless" (font: ^Font_File, measures: Font_Meas
 		return {}, .Too_Many_Points
 	}
 	pixels := memory.placed[:width * height]
+
 	for &pixel in pixels {
 		pixel = 0
 	}
-	glyph := glyph_of(font, character) or_return
-	outline := Outline{points = memory.points[:], contour_ends = memory.contours[:]}
+
+	glyph   := glyph_of(font, character) or_return
+	outline := Outline {points = memory.points[:], contour_ends = memory.contours[:]}
 	glyph_outline(font, glyph, &outline) or_return
 	row_length := 3 * width + 2 * STRIPE_MARGIN
 	target := accumulation_of(memory.cells[:], row_length, height) or {
@@ -102,25 +104,28 @@ glyph_render_placed :: proc "contextless" (font: ^Font_File, measures: Font_Meas
 	placement.origin_x += i64(3 * PLACED_ORIGIN_COLUMN) * SUBUNITS_PER_PIXEL + i64(3 * position) * SUBUNITS_PER_PIXEL / i64(position_count)
 	outline_add(&target, &outline, &placement)
 	coverage_finish(&target, memory.thirds[:])
-	first_row, last_row := height, -1
+	first_row, last_row       := height, -1
 	first_column, last_column := width, -1
-	for row in 0 ..< height {
+
+	for row in 0..<height {
 		thirds := memory.thirds[row * row_length:][:row_length]
 		stripes_filter(thirds, memory.filtered[:row_length], style.filter)
-		for column in 0 ..< width {
+
+		for column in 0..<width {
 			at := STRIPE_MARGIN + 3 * column
 			red, green, blue := u32(memory.filtered[at]), u32(memory.filtered[at + 1]), u32(memory.filtered[at + 2])
 			gray := (u32(thirds[at]) + u32(thirds[at + 1]) + u32(thirds[at + 2]) + 1) / 3
 			word := gray << 24 | red << 16 | green << 8 | blue
 			pixels[row * width + column] = word
 			if word != 0 {
-				first_row = min(first_row, row)
-				last_row = max(last_row, row)
+				first_row    = min(first_row, row)
+				last_row     = max(last_row, row)
 				first_column = min(first_column, column)
-				last_column = max(last_column, column)
+				last_column  = max(last_column, column)
 			}
 		}
 	}
+
 	if last_row < 0 {
 		return {}, .None // No ink: a space.
 	}

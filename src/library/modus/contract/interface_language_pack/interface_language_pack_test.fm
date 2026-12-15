@@ -17,9 +17,11 @@ cldr_tags_refuse_malformed_and_canonicalize_aliases :: proc(t: ^testing.T) {
 	testing.expect_value(t, ref, Tag_Refusal.Empty)
 
 	long_buf: [CLDR_TAG_TEXT_LIMIT + 1]u8
-	for i in 0 ..< len(long_buf) {
+
+	for i in 0..<len(long_buf) {
 		long_buf[i] = 'a'
 	}
+
 	_, ref = cldr_tag_parse(string(long_buf[:]))
 	testing.expect_value(t, ref, Tag_Refusal.Too_Long)
 
@@ -58,6 +60,7 @@ cldr_tags_refuse_malformed_and_canonicalize_aliases :: proc(t: ^testing.T) {
 		{"en-1997-1996", "en-1996-1997"},
 	]
 	buf: [CLDR_TAG_TEXT_LIMIT]u8
+
 	for pair in cases {
 		parsed, ok_ref := cldr_tag_parse(pair[0])
 		testing.expect_value(t, ok_ref, Tag_Refusal.None)
@@ -98,16 +101,17 @@ compiled_english_mf2_messages_format_plurals_and_refuse_faults :: proc(t: ^testi
 		{2, "2 blocks"},
 		{max(u64), "18446744073709551615 blocks"},
 	]
+
 	for c in cases {
-		args := [1]Message_Arg{{kind = .Unsigned, unsigned_value = c.count}}
+		args       := [1]Message_Arg {{kind = .Unsigned, unsigned_value = c.count}}
 		n, fmt_ref := message_table_format(table, u32(English_Message_Id.Disk_Blocks_Free), args[:], out[:])
 		testing.expect_value(t, fmt_ref, Message_Resource_Refusal.None)
 		testing.expect_value(t, string(out[:n]), c.expected)
 	}
 
 	// Typed text variable formatting.
-	grant_args := [1]Message_Arg{{kind = .Text, text_value = "store"}}
-	n, g_ref := message_table_format(table, u32(English_Message_Id.Grant_Refused), grant_args[:], out[:])
+	grant_args := [1]Message_Arg {{kind = .Text, text_value = "store"}}
+	n, g_ref   := message_table_format(table, u32(English_Message_Id.Grant_Refused), grant_args[:], out[:])
 	testing.expect_value(t, g_ref, Message_Resource_Refusal.None)
 	testing.expect_value(t, string(out[:n]), "grant store refused")
 
@@ -118,8 +122,8 @@ compiled_english_mf2_messages_format_plurals_and_refuse_faults :: proc(t: ^testi
 	_, err = message_table_format(table, u32(English_Message_Id.Disk_Blocks_Free), nil, out[:])
 	testing.expect_value(t, err, Message_Resource_Refusal.Variable_Out_Of_Range)
 
-	wrong_args := [1]Message_Arg{{kind = .Text, text_value = "oops"}}
-	_, err = message_table_format(table, u32(English_Message_Id.Disk_Blocks_Free), wrong_args[:], out[:])
+	wrong_args := [1]Message_Arg {{kind = .Text, text_value = "oops"}}
+	_, err      = message_table_format(table, u32(English_Message_Id.Disk_Blocks_Free), wrong_args[:], out[:])
 	testing.expect_value(t, err, Message_Resource_Refusal.Variable_Kind_Mismatch)
 
 	tiny_out: [3]u8
@@ -131,7 +135,7 @@ compiled_english_mf2_messages_format_plurals_and_refuse_faults :: proc(t: ^testi
 	corrupt := corrupt_buf[:written]
 	copy(corrupt, table)
 	corrupt[0] = '!'
-	_, v_err := message_table_validate(corrupt)
+	_, v_err  := message_table_validate(corrupt)
 	testing.expect_value(t, v_err, Message_Resource_Refusal.Bad_Magic)
 
 	for version in (u32.[0, 99, max(u32)]) {
@@ -152,35 +156,35 @@ content_addressed_language_and_script_font_manifests_round_trip_and_refuse_fault
 	ja_tag, ja_ref := cldr_tag_parse("ja")
 	testing.expect_value(t, ja_ref, Tag_Refusal.None)
 
-	hash_fr := blake3.hash(transmute([]u8)string("fr-pack-v1"))
-	hash_ja := blake3.hash(transmute([]u8)string("ja-pack-v1"))
-	hash_arab := blake3.hash(transmute([]u8)string("noto-arabic-v1"))
-	hash_cjk := blake3.hash(transmute([]u8)string("noto-cjk-v1"))
+	hash_fr   := blake3.hash(transmute([]u8) string("fr-pack-v1"))
+	hash_ja   := blake3.hash(transmute([]u8) string("ja-pack-v1"))
+	hash_arab := blake3.hash(transmute([]u8) string("noto-arabic-v1"))
+	hash_cjk  := blake3.hash(transmute([]u8) string("noto-cjk-v1"))
 
 	// Refuse zero hash and zero byte size.
 	bad_lang: Language_Pack_Manifest
 	bad_lang.cldr_version = 49
-	bad_lang.entry_count = 1
-	bad_lang.entries[0] = {tag = fr_tag, object_hash = {}, byte_size = 1024}
+	bad_lang.entry_count  = 1
+	bad_lang.entries[0]   = {tag = fr_tag, object_hash = {}, byte_size = 1024}
 	wire: [4096]u8
 	_, ref := language_pack_manifest_encode(&bad_lang, wire[:])
 	testing.expect_value(t, ref, Pack_Manifest_Refusal.Zero_Hash)
 
 	bad_lang.entries[0].object_hash = hash_fr
-	bad_lang.entries[0].byte_size = 0
+	bad_lang.entries[0].byte_size   = 0
 	_, ref = language_pack_manifest_encode(&bad_lang, wire[:])
 	testing.expect_value(t, ref, Pack_Manifest_Refusal.Zero_Byte_Size)
 
 	// Duplicate language tag refused.
 	bad_lang.entries[0].byte_size = 32768
-	bad_lang.entries[1] = {tag = fr_tag, object_hash = hash_ja, byte_size = 16384}
+	bad_lang.entries[1]  = {tag = fr_tag, object_hash = hash_ja, byte_size = 16384}
 	bad_lang.entry_count = 2
 	_, ref = language_pack_manifest_encode(&bad_lang, wire[:])
 	testing.expect_value(t, ref, Pack_Manifest_Refusal.Duplicate_Entry)
 
 	// Valid two-pack language manifest round-trip and truncation refusal.
 	bad_lang.entries[1].tag = ja_tag
-	lang_len, l_ref := language_pack_manifest_encode(&bad_lang, wire[:])
+	lang_len, l_ref        := language_pack_manifest_encode(&bad_lang, wire[:])
 	testing.expect_value(t, l_ref, Pack_Manifest_Refusal.None)
 
 	decoded_lang: Language_Pack_Manifest
@@ -192,9 +196,9 @@ content_addressed_language_and_script_font_manifests_round_trip_and_refuse_fault
 	// Script font manifest round-trip and unknown Script_Code refusal.
 	font_manifest: Script_Font_Pack_Manifest
 	font_manifest.unicode_version = 18
-	font_manifest.entry_count = 2
-	font_manifest.entries[0] = {script = .Arabic, object_hash = hash_arab, byte_size = 682836}
-	font_manifest.entries[1] = {script = .Han_Cjk, object_hash = hash_cjk, byte_size = 32682580}
+	font_manifest.entry_count     = 2
+	font_manifest.entries[0]      = {script = .Arabic, object_hash = hash_arab, byte_size = 682836}
+	font_manifest.entries[1]      = {script = .Han_Cjk, object_hash = hash_cjk, byte_size = 32682580}
 
 	font_wire: [2048]u8
 	font_len, f_ref := script_font_manifest_encode(&font_manifest, font_wire[:])
@@ -208,8 +212,8 @@ content_addressed_language_and_script_font_manifests_round_trip_and_refuse_fault
 	testing.expect_value(t, script_font_manifest_decode(font_wire[:font_len], &decoded_font), Pack_Manifest_Refusal.None)
 
 	// Selective fetch collects ONLY the hashes requested by the plan (fr + Han_Cjk, not ja or Arabic).
-	wanted_langs := [1]Cldr_Language_Tag{fr_tag}
-	wanted_scripts := [1]Script_Code{.Han_Cjk}
+	wanted_langs   := [1]Cldr_Language_Tag {fr_tag}
+	wanted_scripts := [1]Script_Code {.Han_Cjk}
 	fetch_hashes: [4]blake3.Hash
 	n_fetch, p_ref := plan_fetch_hashes_collect(&decoded_lang, wanted_langs[:], &decoded_font, wanted_scripts[:], fetch_hashes[:])
 	testing.expect_value(t, p_ref, Pack_Manifest_Refusal.None)
@@ -240,11 +244,13 @@ each_manifest_refuses_a_broken_format_header :: proc(t: ^testing.T) {
 	testing.expect_value(t, language_pack_manifest_decode(script_bytes[:], &decoded_language), Pack_Manifest_Refusal.Bad_Magic)
 	testing.expect_value(t, script_font_manifest_decode(language_bytes[:], &decoded_script), Pack_Manifest_Refusal.Bad_Magic)
 	testing.expect_value(t, language_pack_manifest_decode(language_bytes[:PACK_MANIFEST_HEADER_SIZE - 1], &decoded_language), Pack_Manifest_Refusal.Buffer_Too_Small)
-	for place in 0 ..< 8 {
-		changed := language_bytes
+
+	for place in 0..<8 {
+		changed        := language_bytes
 		changed[place] ~= 0x20
 		testing.expect_value(t, language_pack_manifest_decode(changed[:], &decoded_language), Pack_Manifest_Refusal.Bad_Magic)
 	}
+
 	for version in (u32.[0, format_header.identity(.Language_Pack_Manifest).version + 1, max(u32)]) {
 		changed := language_bytes
 		byte_order.write_u32_little_endian(changed[:], 8, version)
@@ -253,6 +259,7 @@ each_manifest_refuses_a_broken_format_header :: proc(t: ^testing.T) {
 		byte_order.write_u32_little_endian(changed[:], 8, version)
 		testing.expect_value(t, script_font_manifest_decode(changed[:], &decoded_script), Pack_Manifest_Refusal.Unsupported_Version)
 	}
+
 	testing.expect_value(t, language_pack_manifest_decode(language_bytes[:], &decoded_language), Pack_Manifest_Refusal.None)
 	testing.expect_value(t, decoded_language.cldr_version, u32(49))
 	testing.expect_value(t, script_font_manifest_decode(script_bytes[:], &decoded_script), Pack_Manifest_Refusal.None)

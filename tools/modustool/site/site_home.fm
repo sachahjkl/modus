@@ -24,54 +24,54 @@ Site_Boot_Stage_Text :: struct {
 	heading: string, // A heading of that guide, or "".
 }
 
-site_boot_stage_texts := Site_Boot_Stage_Text .[
+site_boot_stage_texts := Site_Boot_Stage_Text.[
 	{
-		stage = "firmware",
-		does = "The UEFI firmware of the machine runs before any code of the system. With Secure Boot on, it verifies the signature of the boot program before it starts it. The time is from the start of the machine to the first instruction of the boot program: the system does not decide it.",
-		runs = "The UEFI firmware of the machine. It is not a part of the system.",
-		guide = "docs/TRUSTED_BOOT.md",
+		stage   = "firmware",
+		does    = "The UEFI firmware of the machine runs before any code of the system. With Secure Boot on, it verifies the signature of the boot program before it starts it. The time is from the start of the machine to the first instruction of the boot program: the system does not decide it.",
+		runs    = "The UEFI firmware of the machine. It is not a part of the system.",
+		guide   = "docs/TRUSTED_BOOT.md",
 		heading = "7. Secure Boot",
 	},
 	{
-		stage = "boot program: load the kernel, the boot image",
-		does = "The boot program verifies the signature of the system description, then compares the kernel module and each module and resource of the boot image with it. It asks the firmware to measure the description into the TPM, then loads the kernel module. A failed check stops the start here, with the file and the two hashes on the screen.",
-		runs = "The boot program, a UEFI program.",
-		guide = "docs/ARCHITECTURE.md",
+		stage   = "boot program: load the kernel, the boot image",
+		does    = "The boot program verifies the signature of the system description, then compares the kernel module and each module and resource of the boot image with it. It asks the firmware to measure the description into the TPM, then loads the kernel module. A failed check stops the start here, with the file and the two hashes on the screen.",
+		runs    = "The boot program, a UEFI program.",
+		guide   = "docs/ARCHITECTURE.md",
 		heading = "U1. Boot program",
 	},
 	{
-		stage = "boot program: page tables, memory map, jump",
-		does = "The boot program builds the page tables that the kernel starts on, reads the memory map of the firmware and leaves the firmware services. Then it starts the entry of the kernel, with one record that holds the memory map, the framebuffer, the boot image and the trust record.",
-		runs = "The boot program, a UEFI program.",
-		guide = "docs/ARCHITECTURE.md",
+		stage   = "boot program: page tables, memory map, jump",
+		does    = "The boot program builds the page tables that the kernel starts on, reads the memory map of the firmware and leaves the firmware services. Then it starts the entry of the kernel, with one record that holds the memory map, the framebuffer, the boot image and the trust record.",
+		runs    = "The boot program, a UEFI program.",
+		guide   = "docs/ARCHITECTURE.md",
 		heading = "U1. Boot program",
 	},
 	{
-		stage = "kernel: page frames, kernel page table",
-		does = "The kernel takes the free page frames of the memory map and builds its own page table. From here the memory of the boot program is not kept.",
-		runs = "The kernel, on the first processor.",
-		guide = "docs/ARCHITECTURE.md",
+		stage   = "kernel: page frames, kernel page table",
+		does    = "The kernel takes the free page frames of the memory map and builds its own page table. From here the memory of the boot program is not kept.",
+		runs    = "The kernel, on the first processor.",
+		guide   = "docs/ARCHITECTURE.md",
 		heading = "K2. Memory",
 	},
 	{
-		stage = "kernel: first processor, timer",
-		does = "The kernel starts the processor that it runs on: it writes its own control registers and keeps no bit that the firmware set. It measures the timer of the processor, which gives the frequency of the cycle counter that times each stage.",
-		runs = "The kernel, on the first processor.",
-		guide = "docs/ARCHITECTURE.md",
+		stage   = "kernel: first processor, timer",
+		does    = "The kernel starts the processor that it runs on: it writes its own control registers and keeps no bit that the firmware set. It measures the timer of the processor, which gives the frequency of the cycle counter that times each stage.",
+		runs    = "The kernel, on the first processor.",
+		guide   = "docs/ARCHITECTURE.md",
 		heading = "The control registers of a processor",
 	},
 	{
-		stage = "kernel: other processors",
-		does = "The kernel chooses the strategy of each run queue, then starts each other processor of the machine. Each one writes the same control registers as the first.",
-		runs = "The kernel, on each processor.",
-		guide = "docs/ARCHITECTURE.md",
+		stage   = "kernel: other processors",
+		does    = "The kernel chooses the strategy of each run queue, then starts each other processor of the machine. Each one writes the same control registers as the first.",
+		runs    = "The kernel, on each processor.",
+		guide   = "docs/ARCHITECTURE.md",
 		heading = "K3. Scheduler",
 	},
 	{
-		stage = "kernel: root service",
-		does = "The kernel builds the root service from the module `root` of the boot image and gives it every handle that exists at the start. The root service is the first process: it starts each other process with the grants of its start grant set.",
-		runs = "The kernel, then the root service.",
-		guide = "docs/ARCHITECTURE.md",
+		stage   = "kernel: root service",
+		does    = "The kernel builds the root service from the module `root` of the boot image and gives it every handle that exists at the start. The root service is the first process: it starts each other process with the grants of its start grant set.",
+		runs    = "The kernel, then the root service.",
+		guide   = "docs/ARCHITECTURE.md",
 		heading = "U2. Root service",
 	},
 ]
@@ -105,12 +105,14 @@ site_boot_stage_name :: proc(stage: Site_Boot_Stage) -> string {
 // site_boot_stage_text gives the text of the card of a stage, by its name.
 site_boot_stage_text :: proc(name: string) -> (text: Site_Boot_Stage_Text, found: bool) {
 	texts := site_boot_stage_texts
+
 	for candidate in texts {
 		if candidate.stage == name {
 			return candidate, true
 		}
 	}
-	return Site_Boot_Stage_Text{}, false
+
+	return Site_Boot_Stage_Text {}, false
 }
 
 // site_milliseconds_text gives a time in microseconds as milliseconds with
@@ -130,19 +132,23 @@ site_milliseconds_text :: proc(microseconds: int) -> string {
 // segment takes what the rounding left, so the segments fill the bar.
 site_boot_whole_segments :: proc(stages: []Site_Boot_Stage) -> []Site_Search_Chart_Segment {
 	segments := rt.alloc_slice(Site_Search_Chart_Segment, len(stages))
-	total := 0
+	total    := 0
+
 	for stage in stages {
 		total += stage.microseconds
 	}
+
 	if total == 0 {
 		return segments
 	}
 	start := 0
+
 	for stage, index in stages {
 		segments[index].start = start
 		segments[index].width = stage.microseconds * SITE_BOOT_WHOLE_PARTS / total
 		start += segments[index].width
 	}
+
 	segments[len(segments) - 1].width += SITE_BOOT_WHOLE_PARTS - start
 	return segments
 }
@@ -155,9 +161,11 @@ site_boot_system_segments :: proc(stages: []Site_Boot_Stage) -> []Site_Search_Ch
 		return nil
 	}
 	counts := rt.alloc_slice(int, len(stages) - 1)
+
 	for stage, index in stages[1:] {
 		counts[index] = stage.microseconds
 	}
+
 	return site_share_segments(counts, SITE_BOOT_SYSTEM_LEAST_SHARE)
 }
 
@@ -178,9 +186,9 @@ site_boot_parts_percent :: proc(parts: int) -> string {
 // (the cards of the stages take the other half), less the padding of the
 // row, its square, its gaps and its time.
 site_boot_name_box_width :: proc(window_width: int) -> int {
-	page := min(window_width, 1152) - 32
+	page        := min(window_width, 1152) - 32
 	inside_card := page - 34
-	column := window_width >= 900 ? (inside_card - 16) / 2 : inside_card
+	column      := window_width >= 900 ? (inside_card - 16) / 2: inside_card
 	return column - 16 - 12 - 16 - SITE_BOOT_TIME_CHARACTERS * SITE_BOOT_CHARACTER_WIDTH
 }
 
@@ -191,19 +199,22 @@ site_home_guide_link :: proc(site: ^Site, b: ^strings.Builder, from_page, docume
 	page := rt.map_str_get(&site.documents, document) or {
 		return false
 	}
-	title := ""
+	title  := ""
 	anchor := ""
+
 	for guide in rt.arr_slice(&site.guides) {
 		if guide.source != document {
 			continue
 		}
 		title = guide.title
+
 		for candidate in guide.headings {
 			if heading != "" && candidate.text == heading {
 				anchor = candidate.id
 			}
 		}
 	}
+
 	if title == "" {
 		return false
 	}
@@ -234,9 +245,11 @@ site_boot_timeline_write :: proc(site: ^Site, b: ^strings.Builder, from_page: st
 	stages := site.boot_stages
 	rt.sb_write(b, "<section class=\"card accent-kernel boot-timeline\" aria-labelledby=\"start\">\n<h2 id=\"start\">The start of the machine</h2>\n")
 	total := 0
+
 	for stage in stages {
 		total += stage.microseconds
 	}
+
 	if len(stages) == 0 || total == 0 {
 		rt.sb_write(b, "<p class=\"missing\">" + SITE_NOT_MEASURED + "</p>\n</section>\n")
 		return
@@ -245,6 +258,7 @@ site_boot_timeline_write :: proc(site: ^Site, b: ^strings.Builder, from_page: st
 	site_value(b, .Time, site_milliseconds_text(total), false)
 	rt.sb_write(b, ". One scale: a width is a time.</p>\n<svg class=\"boot-bar boot-bar-whole\" aria-hidden=\"true\">")
 	whole := site_boot_whole_segments(stages)
+
 	for stage, index in stages {
 		rt.sb_write(b, "<rect class=\"boot-segment boot-segment-")
 		rt.sb_write_int(b, index)
@@ -256,8 +270,9 @@ site_boot_timeline_write :: proc(site: ^Site, b: ^strings.Builder, from_page: st
 		rt.sb_write(b, site_boot_parts_percent(whole[index].width))
 		rt.sb_write(b, "\" height=\"100%\"/>")
 	}
+
 	rt.sb_write(b, "</svg>\n")
-	system := site_boot_system_segments(stages)
+	system      := site_boot_system_segments(stages)
 	after_first := total - stages[0].microseconds
 	if len(system) > 0 && after_first > 0 {
 		// Where the second bar starts in the first one.
@@ -265,6 +280,7 @@ site_boot_timeline_write :: proc(site: ^Site, b: ^strings.Builder, from_page: st
 		rt.sb_write(b, site_boot_parts_percent(whole[0].width))
 		rt.sb_write(b, "\" y1=\"0\" x2=\"0\" y2=\"100%\"/><line x1=\"100%\" y1=\"0\" x2=\"100%\" y2=\"100%\"/></svg>\n")
 		rt.sb_write(b, "<svg class=\"boot-bar boot-bar-system\" aria-hidden=\"true\">")
+
 		for stage, index in stages[1:] {
 			rt.sb_write(b, "<rect class=\"boot-segment boot-segment-")
 			rt.sb_write_int(b, index + 1)
@@ -276,6 +292,7 @@ site_boot_timeline_write :: proc(site: ^Site, b: ^strings.Builder, from_page: st
 			rt.sb_write(b, site_search_chart_percent(system[index].width))
 			rt.sb_write(b, "\" height=\"100%\"/>")
 		}
+
 		rt.sb_write(b, "</svg>\n<p class=\"boot-scale\">The ")
 		site_value(b, .Time, site_milliseconds_text(after_first), false)
 		rt.sb_write(b, " after the ")
@@ -293,6 +310,7 @@ site_boot_timeline_write :: proc(site: ^Site, b: ^strings.Builder, from_page: st
 	// The rows: the name and the time of each stage, readable with no
 	// pointer.
 	rt.sb_write(b, "<div class=\"boot-parts\">\n<ol class=\"boot-stages\">\n")
+
 	for stage, index in stages {
 		rt.sb_write(b, "<li class=\"boot-stage boot-stage-")
 		rt.sb_write_int(b, index)
@@ -313,6 +331,7 @@ site_boot_timeline_write :: proc(site: ^Site, b: ^strings.Builder, from_page: st
 		foundation.html_escape(b, site_milliseconds_text(stage.microseconds))
 		rt.sb_write(b, "</code></div></li>\n")
 	}
+
 	rt.sb_write(b, "</ol>\n<div class=\"boot-cards\">\n")
 
 	// The card that shows while no stage is chosen: how to choose one, and
@@ -326,6 +345,7 @@ site_boot_timeline_write :: proc(site: ^Site, b: ^strings.Builder, from_page: st
 		rt.sb_write(b, "\">The run of the measures</a>")
 	}
 	rt.sb_write(b, ".</p>\n</div>\n")
+
 	for stage, index in stages {
 		name := site_boot_stage_name(stage)
 		rt.sb_write(b, "<div class=\"boot-card boot-card-")
@@ -366,6 +386,7 @@ site_boot_timeline_write :: proc(site: ^Site, b: ^strings.Builder, from_page: st
 		}
 		rt.sb_write(b, "</dl>\n</div>\n")
 	}
+
 	rt.sb_write(b, "</div>\n</div>\n</section>\n")
 }
 
@@ -393,23 +414,23 @@ Site_Measure_Chart :: struct {
 	bars:       [SITE_CHART_BAR_LIMIT]Site_Chart_Bar, // A bar with no label is no bar.
 }
 
-site_measure_charts := Site_Measure_Chart .[
+site_measure_charts := Site_Measure_Chart.[
 	{
 		pattern = "locks: kernel entries in one second",
-		title = "Kernel entries in one second, by the count of processes",
-		unit = "kernel entries in one second",
-		kind = .Number,
-		about = "Each process enters the kernel again and again and takes only the locks of its own objects. A count that grows with the processes shows that the kernel serves several processors at once.",
-		bars = {{"1 process", "1 locker "}, {"2 processes", "2 lockers "}, {"4 processes", "4 lockers "}, {}, {}},
+		title   = "Kernel entries in one second, by the count of processes",
+		unit    = "kernel entries in one second",
+		kind    = .Number,
+		about   = "Each process enters the kernel again and again and takes only the locks of its own objects. A count that grows with the processes shows that the kernel serves several processors at once.",
+		bars    = {{"1 process", "1 locker "}, {"2 processes", "2 lockers "}, {"4 processes", "4 lockers "}, {}, {}},
 	},
 	{
-		pattern = "vector_glyphs: one glyph from its outline",
-		title = "The time to draw one glyph",
-		unit = "nanoseconds",
+		pattern    = "vector_glyphs: one glyph from its outline",
+		title      = "The time to draw one glyph",
+		unit       = "nanoseconds",
 		unit_after = " ns",
-		kind = .Time,
-		about = "A glyph of the vector font drawn from its outline at three scales, the same glyph copied from the private glyph cache of the process, and a glyph of the bitmap font. A process draws each glyph from its outline once, then copies it at each frame.",
-		bars = {{"Outline, scale 1", "scale 1 "}, {"Outline, scale 2", "scale 2 "}, {"Outline, scale 3", "scale 3 "}, {"Private glyph cache", "from the private glyph cache: "}, {"Bitmap font", "Spleen 8x16: "}},
+		kind       = .Time,
+		about      = "A glyph of the vector font drawn from its outline at three scales, the same glyph copied from the private glyph cache of the process, and a glyph of the bitmap font. A process draws each glyph from its outline once, then copies it at each frame.",
+		bars       = {{"Outline, scale 1", "scale 1 "}, {"Outline, scale 2", "scale 2 "}, {"Outline, scale 3", "scale 3 "}, {"Private glyph cache", "from the private glyph cache: "}, {"Bitmap font", "Spleen 8x16: "}},
 	},
 ]
 
@@ -426,18 +447,21 @@ site_chart_values :: proc(chart: Site_Measure_Chart, line: string) -> (values: [
 		if place < 0 {
 			return values, 0, false
 		}
-		rest := line[place + len(bar.before):]
+		rest   := line[place + len(bar.before):]
 		digits := 0
+
 		for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
 			digits += 1
 		}
+
 		value := foundation.decimal_digits_value(rest[:digits])
 		if value < 0 || !rt.str_has_prefix(rest[digits:], chart.unit_after) {
 			return values, 0, false
 		}
 		values[count] = value
-		count += 1
+		count        += 1
 	}
+
 	return values, count, count > 0
 }
 
@@ -445,13 +469,15 @@ site_chart_values :: proc(chart: Site_Measure_Chart, line: string) -> (values: [
 // group of three digits: "4 487 253".
 site_grouped_number :: proc(value: int) -> string {
 	digits := rt.fmt_int(value)
-	b := rt.sb_make()
-	for index in 0 ..< len(digits) {
+	b      := rt.sb_make()
+
+	for index in 0..<len(digits) {
 		if index > 0 && (len(digits) - index) % 3 == 0 {
 			rt.sb_write_byte(&b, ' ')
 		}
 		rt.sb_write_byte(&b, digits[index])
 	}
+
 	return rt.sb_str(&b)
 }
 
@@ -471,9 +497,10 @@ site_chart_bar_width :: proc(value, most: int) -> int {
 // site_measure_charts_write writes the charts of the measures that the
 // build has. It writes nothing, not a heading, when no chart can be drawn.
 site_measure_charts_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string) {
-	charts := site_measure_charts
-	drawn := 0
+	charts       := site_measure_charts
+	drawn        := 0
 	numbers_page := site_page_file(SITE_NUMBERS_FOLDER)
+
 	for chart in charts {
 		for number in site.measured {
 			if !number.found || number.measure.pattern != chart.pattern {
@@ -487,16 +514,19 @@ site_measure_charts_write :: proc(site: ^Site, b: ^strings.Builder, from_page: s
 				rt.sb_write(b, "<section aria-labelledby=\"numbers\">\n<h2 id=\"numbers\">Measured</h2>\n<div class=\"measure-charts\">\n")
 			}
 			drawn += 1
-			most := 0
+			most  := 0
+
 			for value in values[:count] {
 				most = max(most, value)
 			}
+
 			rt.sb_write(b, "<article class=\"card measure-chart ")
 			rt.sb_write(b, site_accent_class(number.measure.accent))
 			rt.sb_write(b, "\">\n<h3>")
 			foundation.html_escape(b, chart.title)
 			rt.sb_write(b, "</h3>\n<ul class=\"measure-bars\">\n")
 			shown := 0
+
 			for bar in chart.bars {
 				if bar.label == "" {
 					continue
@@ -512,6 +542,7 @@ site_measure_charts_write :: proc(site: ^Site, b: ^strings.Builder, from_page: s
 				rt.sb_write(b, "</code></li>\n")
 				shown += 1
 			}
+
 			rt.sb_write(b, "</ul>\n<p class=\"measure-unit\">In ")
 			foundation.html_escape(b, chart.unit)
 			rt.sb_write(b, ". Each bar starts at zero.</p>\n<p>")
@@ -527,6 +558,7 @@ site_measure_charts_write :: proc(site: ^Site, b: ^strings.Builder, from_page: s
 			break
 		}
 	}
+
 	if drawn == 0 {
 		return
 	}
@@ -568,9 +600,9 @@ site_release_band_write :: proc(site: ^Site, b: ^strings.Builder, from_page: str
 	if len(site.changelog.releases) == 0 {
 		return
 	}
-	newest := site.changelog.releases[0]
+	newest        := site.changelog.releases[0]
 	releases_link := site_page_link(site, from_page, site_section_page(.Releases))
-	types := checks.CHANGE_TYPES
+	types         := checks.CHANGE_TYPES
 	rt.sb_write(b, "<section class=\"card accent-boot release-band\" aria-labelledby=\"release\">\n<h2 id=\"release\">The newest release</h2>\n<p class=\"release-head\"><span class=\"value value-")
 	rt.sb_write(b, value_kinds.VALUE_KIND_NAMES[value_kinds.Value_Kind.Version])
 	rt.sb_write(b, " release-number\">")
@@ -585,6 +617,7 @@ site_release_band_write :: proc(site: ^Site, b: ^strings.Builder, from_page: str
 	shown := min(len(newest.entries), SITE_RELEASE_BAND_CHANGE_COUNT)
 	if shown > 0 {
 		rt.sb_write(b, "<ul class=\"release-changes\">\n")
+
 		for entry, index in newest.entries[:shown] {
 			rt.sb_write(b, "<li><span class=\"release-change-type\">")
 			rt.sb_write(b, types[entry.type_index])
@@ -596,6 +629,7 @@ site_release_band_write :: proc(site: ^Site, b: ^strings.Builder, from_page: str
 			site_inline(b, site_change_summary(entry))
 			rt.sb_write(b, "</a></li>\n")
 		}
+
 		rt.sb_write(b, "</ul>\n")
 	}
 	rt.sb_write(b, "<p class=\"release-more\">")
@@ -709,24 +743,30 @@ site_boot_card_rules :: proc() -> string {
 	site_boot_rules_write(&b, "  :where(.boot-card) { visibility: hidden; }\n")
 	site_boot_rules_write(&b, "  :where(.boot-card-hint) { visibility: visible; }\n")
 	site_boot_rules_write(&b, "  :where(.boot-timeline:has(.boot-stage:focus-within) .boot-card-hint) { visibility: hidden; }\n")
-	for index in 0 ..< SITE_BOOT_STAGE_RULE_COUNT {
+
+	for index in 0..<SITE_BOOT_STAGE_RULE_COUNT {
 		number := rt.fmt_int(index)
 		site_boot_rules_write(&b, "  :where(.boot-timeline:has(.boot-stage-", number, ":focus-within) .boot-card-", number, ") { visibility: visible; }\n")
 	}
+
 	site_boot_rules_write(&b, "  :where(.boot-timeline:has(.boot-stage-row:hover, .boot-segment:hover) .boot-card) { visibility: hidden; }\n")
-	for index in 0 ..< SITE_BOOT_STAGE_RULE_COUNT {
+
+	for index in 0..<SITE_BOOT_STAGE_RULE_COUNT {
 		number := rt.fmt_int(index)
 		site_boot_rules_write(&b, "  :where(.boot-timeline:has(.boot-stage-", number, " > .boot-stage-row:hover, .boot-segment-", number, ":hover) .boot-card-", number, ") { visibility: visible; }\n")
 	}
+
 	site_boot_rules_write(&b, "  :where(.boot-cards:has(.boot-card:hover) .boot-card) { visibility: hidden; }\n")
 	site_boot_rules_write(&b, "  :where(.boot-card:hover) { visibility: visible; }\n")
+
 	// The segment of the stage that a row names, and the row of the stage
 	// that a segment names: a line around the segment, the band of a row.
-	for index in 0 ..< SITE_BOOT_STAGE_RULE_COUNT {
+	for index in 0..<SITE_BOOT_STAGE_RULE_COUNT {
 		number := rt.fmt_int(index)
 		site_boot_rules_write(&b, "  .boot-timeline:has(.boot-stage-", number, ":hover, .boot-stage-", number, ":focus-within) .boot-segment-", number, ", .boot-segment-", number, ":hover { stroke: var(--text); stroke-width: 2px; }\n")
 		site_boot_rules_write(&b, "  .boot-timeline:has(.boot-segment-", number, ":hover) .boot-stage-", number, " > .boot-stage-row { background: var(--track); border-left-color: var(--line); }\n")
 	}
+
 	site_boot_rules_write(&b, "}\n")
 	return rt.sb_str(&b)
 }

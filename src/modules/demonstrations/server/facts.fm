@@ -106,10 +106,10 @@ Connection_Ended :: struct {
 	bytes_sent:      u64,
 	round_trip:      value_kinds.Time_In_Microseconds,
 	retransmissions: u64,
-	probes:          u64,
-	challenges:      u64,
-	peer:            [32]u8,
-	how:             [56]u8,
+	probes:     u64,
+	challenges: u64,
+	peer:       [32]u8,
+	how:        [56]u8,
 }
 
 // The most connections open at one time so far.

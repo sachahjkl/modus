@@ -50,11 +50,11 @@ Guest_Mode_Load :: enum u8 {
 // runs the guest to the instruction after `sti`, then ends with
 // `Interrupt_Window`; the next run with the same record delivers 0x30.
 Guest_Inject_Kind :: enum u8 {
-	None                   = 0, // Nothing to deliver.
+	None = 0, // Nothing to deliver.
 	External_Interrupt     = 1, // An interrupt of a device, at a vector from `GUEST_VECTOR_FIRST_EXTERNAL`, with no error code, when the guest takes interrupts.
 	Non_Maskable_Interrupt = 2, // The non-maskable interrupt: the vector 2.
-	Exception              = 3, // An exception of the vectors 0 to 31, with its error code for the vectors that have one.
-	Software_Interrupt     = 4, // `int n`: the guest returns to `rip`, the address after the instruction.
+	Exception = 3, // An exception of the vectors 0 to 31, with its error code for the vectors that have one.
+	Software_Interrupt = 4, // `int n`: the guest returns to `rip`, the address after the instruction.
 }
 
 // The registers of a guest processor that `Guest_Run` takes and gives: the
@@ -98,22 +98,22 @@ Guest_Registers :: struct {
 	cr3:    u64, // The top table of the guest: the bits from 52 are 0.
 	cr4:    u64, // Only the bits of `GUEST_CONTROL_4_DEFINED`.
 	efer:   u64, // Only the bits of `GUEST_EFER_DEFINED`; the kernel sets SVME (bit 12), which the processor needs.
-	inject_error_code:       u32, // The error code of an `Exception` with `inject_error_code_valid`, else 0.
-	inject_vector:           u8, // The vector of the event to deliver.
-	inject_kind:             u8, // The word of a `Guest_Inject_Kind`.
+	inject_error_code: u32, // The error code of an `Exception` with `inject_error_code_valid`, else 0.
+	inject_vector:     u8, // The vector of the event to deliver.
+	inject_kind:       u8, // The word of a `Guest_Inject_Kind`.
 	inject_error_code_valid: u8, // 1: the exception pushes `inject_error_code`. 0 or 1.
-	mode_load:               u8, // The word of a `Guest_Mode_Load`.
-	code_selector:           u16, // The selector of the code segment of a mode load; after the exit, the selector of `cs` of the guest.
-	data_selector:           u16, // The selector of the data segments of a mode load; after the exit, the selector of `ds` of the guest.
-	interrupt_shadow:        u8, // 1: the guest is just after `sti` or `mov ss`, and takes no interrupt before the next instruction completes. 0 or 1.
-	event_pending:           u8, // Written by the kernel: 1 when the guest processor holds an event that an exit interrupted, which its next entry delivers before any request. Not read; 0 or 1.
-	reserved:                [2]u8, // 0.
-	star:                    u64, // STAR: bits 32 to 47 the selectors of `syscall`, 48 to 63 those of `sysret`. Any value.
-	lstar:                   u64, // LSTAR: the address that `syscall` enters in 64-bit mode. Canonical.
-	sfmask:                  u64, // SFMASK: the flags that `syscall` clears. Bits 32 to 63 are 0.
-	fs_base:                 u64, // The base of `fs` (FS_BASE). Canonical. A mode load does not change it.
-	gs_base:                 u64, // The base of `gs` (GS_BASE). Canonical. A mode load does not change it.
-	kernel_gs_base:          u64, // KERNEL_GS_BASE: the base that `swapgs` exchanges with `gs_base`. Canonical.
+	mode_load:        u8, // The word of a `Guest_Mode_Load`.
+	code_selector:    u16, // The selector of the code segment of a mode load; after the exit, the selector of `cs` of the guest.
+	data_selector:    u16, // The selector of the data segments of a mode load; after the exit, the selector of `ds` of the guest.
+	interrupt_shadow: u8, // 1: the guest is just after `sti` or `mov ss`, and takes no interrupt before the next instruction completes. 0 or 1.
+	event_pending:    u8, // Written by the kernel: 1 when the guest processor holds an event that an exit interrupted, which its next entry delivers before any request. Not read; 0 or 1.
+	reserved:         [2]u8, // 0.
+	star:    u64, // STAR: bits 32 to 47 the selectors of `syscall`, 48 to 63 those of `sysret`. Any value.
+	lstar:   u64, // LSTAR: the address that `syscall` enters in 64-bit mode. Canonical.
+	sfmask:  u64, // SFMASK: the flags that `syscall` clears. Bits 32 to 63 are 0.
+	fs_base: u64, // The base of `fs` (FS_BASE). Canonical. A mode load does not change it.
+	gs_base: u64, // The base of `gs` (GS_BASE). Canonical. A mode load does not change it.
+	kernel_gs_base: u64, // KERNEL_GS_BASE: the base that `swapgs` exchanges with `gs_base`. Canonical.
 }
 #assert(size_of(Guest_Registers) == 240)
 #assert(offset_of(Guest_Registers, interrupt_shadow) == 188)
@@ -175,32 +175,32 @@ GUEST_FLAGS_INTERRUPT :: u64(1) << 9
 // Why `Guest_Run` refuses a registers record, with `Bad_Operation`: the
 // first field that the rules refuse, in the order of the checks.
 Guest_Registers_Refusal :: enum u8 {
-	None                = 0, // The record is accepted.
-	Flags               = 1, // `rflags` has a bit outside `GUEST_FLAGS_DEFINED`.
-	Control_0           = 2, // `cr0` has a bit past 31, NW without CD, or PG without PE.
-	Control_3           = 3, // `cr3` has a bit from 52.
-	Control_4           = 4, // `cr4` has a bit outside `GUEST_CONTROL_4_DEFINED`.
-	Efer                = 5, // `efer` has a bit outside `GUEST_EFER_DEFINED`.
-	Long_Mode           = 6, // LMA without LME, PG and PAE; or LME and PG without LMA.
+	None      = 0, // The record is accepted.
+	Flags     = 1, // `rflags` has a bit outside `GUEST_FLAGS_DEFINED`.
+	Control_0 = 2, // `cr0` has a bit past 31, NW without CD, or PG without PE.
+	Control_3 = 3, // `cr3` has a bit from 52.
+	Control_4 = 4, // `cr4` has a bit outside `GUEST_CONTROL_4_DEFINED`.
+	Efer      = 5, // `efer` has a bit outside `GUEST_EFER_DEFINED`.
+	Long_Mode = 6, // LMA without LME, PG and PAE; or LME and PG without LMA.
 	Instruction_Address = 7, // In long mode, `rip` is not canonical.
-	Mode_Load           = 8, // `mode_load` names no `Guest_Mode_Load`, or the control registers do not fit the mode.
-	Inject_Kind         = 9, // `inject_kind` names no `Guest_Inject_Kind`, or `inject_error_code_valid` is not 0 or 1.
-	Inject_Vector       = 10, // A vector that the kind does not take.
-	Inject_Error_Code   = 11, // An error code for an event that pushes none.
-	Reserved            = 12, // A byte of `reserved` is not 0.
+	Mode_Load         = 8, // `mode_load` names no `Guest_Mode_Load`, or the control registers do not fit the mode.
+	Inject_Kind       = 9, // `inject_kind` names no `Guest_Inject_Kind`, or `inject_error_code_valid` is not 0 or 1.
+	Inject_Vector     = 10, // A vector that the kind does not take.
+	Inject_Error_Code = 11, // An error code for an event that pushes none.
+	Reserved = 12, // A byte of `reserved` is not 0.
 	System_Call_Address = 13, // `lstar` is not canonical.
 	System_Call_Mask    = 14, // `sfmask` has a bit outside `GUEST_SYSTEM_CALL_MASK_DEFINED`.
 	Segment_Base        = 15, // `fs_base`, `gs_base` or `kernel_gs_base` is not canonical.
 	Interrupt_Shadow    = 16, // `interrupt_shadow` is not 0 or 1.
 	Inject_In_Interrupt_Shadow = 17, // A `Non_Maskable_Interrupt` while `interrupt_shadow` is 1: it would come one instruction early.
-	Event_Pending              = 18, // `event_pending` is not 0 or 1.
+	Event_Pending = 18, // `event_pending` is not 0 or 1.
 }
 
 // guest_address_canonical says if an address is canonical: each bit from
 // the width of the addresses copies the last bit below it.
 guest_address_canonical :: proc "contextless" (address: u64, five_level: bool) -> bool {
-	width := u64(five_level ? 57 : 48)
-	high := address >> (width - 1)
+	width := u64(five_level ?57: 48)
+	high  := address >> (width - 1)
 	return high == 0 || high == (u64(1) << (65 - width)) - 1
 }
 
@@ -209,7 +209,7 @@ guest_address_canonical :: proc "contextless" (address: u64, five_level: bool) -
 // the bases that it writes back with it, so that a process can always pass
 // the record back.
 guest_address_canonical_of :: proc "contextless" (address: u64, five_level: bool) -> u64 {
-	shift := u64(five_level ? 64 - 57 : 64 - 48)
+	shift := u64(five_level ?64 - 57: 64 - 48)
 	return u64(i64(address << shift) >> shift)
 }
 
@@ -246,8 +246,8 @@ guest_registers_check :: proc "contextless" (registers: Guest_Registers) -> (req
 		return {}, .Flags
 	}
 	cr0, cr4, efer := registers.cr0, registers.cr4, registers.efer
-	protection := cr0 & GUEST_CONTROL_0_PROTECTION != 0
-	paging := cr0 & GUEST_CONTROL_0_PAGING != 0
+	protection     := cr0 & GUEST_CONTROL_0_PROTECTION != 0
+	paging         := cr0 & GUEST_CONTROL_0_PAGING != 0
 	if cr0 &~ GUEST_CONTROL_0_DEFINED != 0 || cr0 & GUEST_CONTROL_0_NOT_WRITE_THROUGH != 0 && cr0 & GUEST_CONTROL_0_CACHE_DISABLE == 0 || paging && !protection {
 		return {}, .Control_0
 	}
@@ -261,8 +261,8 @@ guest_registers_check :: proc "contextless" (registers: Guest_Registers) -> (req
 		return {}, .Efer
 	}
 	long_enabled := efer & GUEST_EFER_LONG_MODE_ENABLE != 0
-	long_active := efer & GUEST_EFER_LONG_MODE_ACTIVE != 0
-	extension := cr4 & GUEST_CONTROL_4_PHYSICAL_ADDRESS_EXTENSION != 0
+	long_active  := efer & GUEST_EFER_LONG_MODE_ACTIVE != 0
+	extension    := cr4 & GUEST_CONTROL_4_PHYSICAL_ADDRESS_EXTENSION != 0
 	if long_active && !(long_enabled && paging && extension) || long_enabled && paging && !long_active {
 		return {}, .Long_Mode
 	}

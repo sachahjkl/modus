@@ -30,12 +30,12 @@ ecam_refusal_border_and_validation_edges :: proc(t: ^testing.T) {
 
 	// Overflowing region refused.
 	top_1m := max(u64) &~ ECAM_BUS_ALIGN_MASK
-	_, r = ecam_function_page_address({base_physical_address = top_1m, start_bus = 0, end_bus = 1}, 0, 0, 0)
+	_, r    = ecam_function_page_address({base_physical_address = top_1m, start_bus = 0, end_bus = 1}, 0, 0, 0)
 	testing.expect_value(t, r, Ecam_Refusal.Address_Overflow)
 
 	// Out-of-range bus, device, and function refused.
-	region := Ecam_Region{base_physical_address = 0xE000_0000, start_bus = 2, end_bus = 5}
-	_, r = ecam_function_page_address(region, 1, 0, 0)
+	region := Ecam_Region {base_physical_address = 0xE000_0000, start_bus = 2, end_bus = 5}
+	_, r    = ecam_function_page_address(region, 1, 0, 0)
 	testing.expect_value(t, r, Ecam_Refusal.Bus_Out_Of_Range)
 	_, r = ecam_function_page_address(region, 6, 0, 0)
 	testing.expect_value(t, r, Ecam_Refusal.Bus_Out_Of_Range)
@@ -51,7 +51,7 @@ ecam_refusal_border_and_validation_edges :: proc(t: ^testing.T) {
 
 @(test)
 ecam_function_pages_are_exact_and_pairwise_disjoint :: proc(t: ^testing.T) {
-	region := Ecam_Region{base_physical_address = 0xE000_0000, start_bus = 4, end_bus = 7}
+	region := Ecam_Region {base_physical_address = 0xE000_0000, start_bus = 4, end_bus = 7}
 
 	// Exact formula on first, middle, and last functions.
 	p0, r0 := ecam_function_page_address(region, 4, 0, 0)
@@ -70,8 +70,9 @@ ecam_function_pages_are_exact_and_pairwise_disjoint :: proc(t: ^testing.T) {
 	// Exhaustively check all 256 functions on bus 4 are strictly increasing by 4 KiB
 	// and never collide with any other function or with bus 5.
 	prev: u64 = 0
-	for dev in u8(0) ..< ECAM_DEVICES_PER_BUS {
-		for fn in u8(0) ..< ECAM_FUNCTIONS_PER_DEVICE {
+
+	for dev in u8(0)..<ECAM_DEVICES_PER_BUS {
+		for fn in u8(0)..<ECAM_FUNCTIONS_PER_DEVICE {
 			addr, ref := ecam_function_page_address(region, 4, dev, fn)
 			testing.expect_value(t, ref, Ecam_Refusal.None)
 			testing.expect_value(t, addr % ECAM_FUNCTION_PAGE_BYTES, u64(0))

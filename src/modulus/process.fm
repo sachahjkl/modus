@@ -76,23 +76,23 @@ Region :: struct {
 	// their cache types (device_cache_type_claim). Other device memory (the time page, the log, the
 	// images of the boot) is normal memory that the kernel names, and never counts.
 	cache_types_counted: bool,
-	cache_mappings: page_attributes.Mapping_Cache_Counts, // With cache_types_counted: the live mappings of each cache type. Frame lock.
+	cache_mappings:      page_attributes.Mapping_Cache_Counts, // With cache_types_counted: the live mappings of each cache type. Frame lock.
 	wx: memory_wx.Counts, // Live writable, executable, and switching mappings of this object across all processes. Frame lock.
-	uncommitted: bool, // Made Uncommitted: a page is paid when it is committed (the bit SLOT_COMMITTED of its slot).
+	uncommitted:    bool, // Made Uncommitted: a page is paid when it is committed (the bit SLOT_COMMITTED of its slot).
 	zeroing_active: bool, // A thread holds a resumable 1 GiB Frames_Now continuation on this object. Region lock.
-	committed:  u64, // Uncommitted: the committed pages. Region lock and frame lock to change it.
-	marked_pages: u64, // The pages whose slot has a mark of protection (Memory_Protect of a part). Region lock; read atomically.
-	serial:     u64, // A number that no other memory object has had: a slot of the table serves many objects in time.
-	requester:  u32, // Device memory over the registers of a function of the bus: 1 + the requester identifier that the unit sees for its accesses, when the IOMMU is in use and a unit gives it a domain (iommu.odin). 0: none.
+	committed:      u64, // Uncommitted: the committed pages. Region lock and frame lock to change it.
+	marked_pages:   u64, // The pages whose slot has a mark of protection (Memory_Protect of a part). Region lock; read atomically.
+	serial:         u64, // A number that no other memory object has had: a slot of the table serves many objects in time.
+	requester:      u32, // Device memory over the registers of a function of the bus: 1 + the requester identifier that the unit sees for its accesses, when the IOMMU is in use and a unit gives it a domain (iommu.odin). 0: none.
 	bridge_function: u32, // A function behind a conventional bridge: 1 + its own requester identifier, while `requester` names the one that it shares with the devices behind the bridge. 0: a function with its own requester.
 	iommu_group:     u32, // Hardware IOMMU group identifier of the function (non-zero when the IOMMU gives it a domain). 0: none.
-	declared:          u32, // A bit for each device slot of the IOMMU whose domain maps the pages (iommu.odin). Frame lock.
+	declared:        u32, // A bit for each device slot of the IOMMU whose domain maps the pages (iommu.odin). Frame lock.
 	declared_writable: u32, // The slots of `declared` whose device can also write the pages. Frame lock.
 	// The mappings of this object in every process, and those with Write
 	// (map_region, unmap, Memory_Protect of a whole mapping). Atomic. A
 	// recording asks whether another process maps the object, and these
 	// counts answer no with no read of the mappings of each process.
-	mapping_count:          u32,
+	mapping_count: u32,
 	writable_mapping_count: u32,
 	// The IOMMU window of an object that is not contiguous, from its first
 	// declaration until it ends (iommu.odin). 0: none. Frame lock.
@@ -147,20 +147,20 @@ reserved_pages: u64
 Object_Kind :: op.Object_Kind
 
 // The rights of the handle of a new object, by kind.
-RIGHTS_MEMORY :: op.Rights{.Give, .Read, .Write, .Execute}
+RIGHTS_MEMORY :: op.Rights {.Give, .Read, .Write, .Execute}
 // A process: Debug makes its holder the debugger of the process
 // (fault_ring.odin). The process that creates a process has it, as it has
 // the memory that it maps in that process; a copy that it gives has it only
 // when the giver names it.
-RIGHTS_PROCESS :: op.Rights{.Give, .Read, .Control, .Debug}
+RIGHTS_PROCESS :: op.Rights {.Give, .Read, .Control, .Debug}
 // A thread: Control ends it; Inspect holds it and reads its registers;
 // Write writes them (op.thread_control_rights).
-RIGHTS_THREAD :: op.Rights{.Give, .Read, .Write, .Control, .Inspect}
-RIGHTS_PORTS :: op.Rights{.Give}
-RIGHTS_INTERRUPT :: op.Rights{.Give, .Read}
-RIGHTS_MACHINE :: op.Rights{.Give, .Inspect, .Devices, .Stop, .Physical, .Schedule, .Counters}
-RIGHTS_BUDGET :: op.Rights{.Give, .Read, .Spend, .Commit, .Control}
-RIGHTS_LOG :: op.Rights{.Give, .Write}
+RIGHTS_THREAD :: op.Rights {.Give, .Read, .Write, .Control, .Inspect}
+RIGHTS_PORTS :: op.Rights {.Give}
+RIGHTS_INTERRUPT :: op.Rights {.Give, .Read}
+RIGHTS_MACHINE :: op.Rights {.Give, .Inspect, .Devices, .Stop, .Physical, .Schedule, .Counters}
+RIGHTS_BUDGET :: op.Rights {.Give, .Read, .Spend, .Commit, .Control}
+RIGHTS_LOG :: op.Rights {.Give, .Write}
 
 Handle_Slot :: struct {
 	kind:       Object_Kind,
@@ -210,7 +210,6 @@ page_bits :: proc "contextless" (mapping: ^Mapping, state: u64) -> u64 {
 	return bits
 }
 
-
 // A thread: one flow of execution in a process. It is a register state and
 // a kernel ring. Its stack is memory of the process: the kernel does not
 // know it.
@@ -218,11 +217,11 @@ page_bits :: proc "contextless" (mapping: ^Mapping, state: u64) -> u64 {
 // The first 64 bytes are the hot line of the scheduler: what a pick, a wake
 // and a tick read (docs/SCHEDULING.md, "The hot data"). The record is
 // aligned on 64 bytes, so the line is one cache line.
-Thread :: struct #align (64) {
+Thread :: struct #align(64) {
 	// Scheduling (schedule.odin, strategy.odin), under the run lock of home.
-	state:          op.Process_State, // None, Ready, Waiting or Stopped.
-	home:           u32, // The processor whose run queue the thread is in, or was in last.
-	queue_next:     u32,
+	state:      op.Process_State, // None, Ready, Waiting or Stopped.
+	home:       u32, // The processor whose run queue the thread is in, or was in last.
+	queue_next: u32,
 	queue_previous: u32,
 	processor:      u32, // 1 + the index of the processor that runs the thread. 0: none.
 	budget:         u32, // The budget that paid for the slot. Written under the frame lock (atomic).
@@ -230,17 +229,17 @@ Thread :: struct #align (64) {
 	request:        u32, // Microseconds: the request of EEVDF. Written at the creation, then by thread_schedule_write.
 	// The fields of the strategy of the queue of home (strategy.odin). Zero
 	// is valid for each strategy: the thread is not placed.
-	virtual:          u64, // The virtual time.
+	virtual: u64, // The virtual time.
 	virtual_deadline: u64, // EEVDF.
-	lag:              i64, // At the last wait: EEVDF, the lag; fair, the distance to the queue clock.
-	queued:           bool,
-	placed:           bool, // The strategy placed the thread: virtual means something.
+	lag:    i64, // At the last wait: EEVDF, the lag; fair, the distance to the queue clock.
+	queued: bool,
+	placed: bool, // The strategy placed the thread: virtual means something.
 	// The thread has breakpoints (breakpoints.odin): the processor that
 	// takes it loads its debug registers. It is in this line so that a
 	// switch to a thread with no breakpoint reads no other line for it.
 	// Written under the process lock, while the thread is held or to clear
 	// it (atomic: a switch and a debug exception read it).
-	has_breakpoints:  bool,
+	has_breakpoints: bool,
 	// The set `processors` below does not hold every processor of the
 	// machine: a processor that takes the thread from the queue of another
 	// one, the processor that the thread leaves, and a waker that looks
@@ -260,32 +259,32 @@ Thread :: struct #align (64) {
 	// kernel entry returns 0, and wall-clock deadlines do not apply.
 	// Kept in the hot line so switching normal threads reads no extra line.
 	no_clock: bool,
-	frame:        Frame,
+	frame:    Frame,
 	extended_state: Extended_State_Area, // Complete while the thread is on no processor: schedule saves it when a processor leaves the thread, and restores it when a processor takes it (docs/ARCHITECTURE.md, "The extended state of the processor").
-	process:      u32,
-	number:       u32, // The index of the thread area in the process.
-	ring:         ring.Ring,
-	record:       u64, // The address of the thread record in the process.
-	events:       ^u32, // The `events` word of the thread record, for the kernel.
-	deadline:     u64,
-	references:   u32, // Handles to this thread.
-	in_enter:     bool,
-	run_time:     u64,
+	process:        u32,
+	number:         u32, // The index of the thread area in the process.
+	ring:       ring.Ring,
+	record:     u64, // The address of the thread record in the process.
+	events:     ^u32, // The `events` word of the thread record, for the kernel.
+	deadline:   u64,
+	references: u32, // Handles to this thread.
+	in_enter:   bool,
+	run_time:   u64,
 	// The word wait of the entry in progress or of the wait in progress:
 	// its entries are in wait_entries, then in the wait room (wait.odin).
-	word_count:   u32, // The words registered in the wait table (wait.odin).
+	word_count: u32, // The words registered in the wait table (wait.odin).
 	// The wait room of the thread: the page that names the pages of its
 	// entries past op.WORD_WAIT_INLINE, 0 for none; its pages with that one.
 	// The budget of the process pays them. Only the thread changes them, in
 	// its own entry with no word registered, or its end (wait_room_set).
-	wait_room:        u64,
-	wait_room_pages:  u32,
-	word_changed: bool, // A word did not hold the value: this entry does not wait.
-	wait_serial:  u32, // Changes when a wait ends: wait.odin. Run lock of home.
-	woken:        bool, // A waker came while the thread registered its words. Run lock of home.
+	wait_room:       u64,
+	wait_room_pages: u32,
+	word_changed:    bool, // A word did not hold the value: this entry does not wait.
+	wait_serial:     u32, // Changes when a wait ends: wait.odin. Run lock of home.
+	woken: bool, // A waker came while the thread registered its words. Run lock of home.
 	stop_requested: bool, // Another processor ends the thread: its processor ends it (atomic).
-	finished:     bool, // thread_finish ran: the thread area is free. Control lock.
-	serial:       u32, // Changes for each new thread in the slot (the record of the gs register).
+	finished:       bool, // thread_finish ran: the thread area is free. Control lock.
+	serial:         u32, // Changes for each new thread in the slot (the record of the gs register).
 	// The thread record of the thread through the direct map: the kernel
 	// writes the fault ring there when this thread is the fault handler of
 	// its process. nil after thread_finish. Process lock.
@@ -392,13 +391,13 @@ Commit_Continuation_Kind :: enum u8 {
 // Per-thread state for a resumable 1 GiB Frames_Now Memory_Commit that yields
 // across schedule() between 2 MiB slices without holding locks across interrupts.
 Commit_Continuation :: struct {
-	kind:                   Commit_Continuation_Kind,
-	region:                 u32,   // Holds one region reference while kind != .None.
-	command:                ring.Record, // Popped Memory_Commit command.
-	changed_total:          u64,   // Pages committed by this call (completion.values[0]).
-	zero_progress:          frame_runs.Zero_Run_Progress, // Active when kind == .Run_1G.
-	fallback_slice_index:   u32,   // Next 2 MiB slice (0..512) when kind == .Fallback_2M.
-	fallback_reserved_left: u64,   // Pre-reserved pages not yet installed into region slots (Fallback_2M).
+	kind:    Commit_Continuation_Kind,
+	region:  u32, // Holds one region reference while kind != .None.
+	command: ring.Record, // Popped Memory_Commit command.
+	changed_total:        u64, // Pages committed by this call (completion.values[0]).
+	zero_progress:        frame_runs.Zero_Run_Progress, // Active when kind == .Run_1G.
+	fallback_slice_index: u32, // Next 2 MiB slice (0..512) when kind == .Fallback_2M.
+	fallback_reserved_left: u64, // Pre-reserved pages not yet installed into region slots (Fallback_2M).
 }
 
 #assert(offset_of(Thread, placed) < 64)
@@ -446,16 +445,15 @@ word_address :: proc "contextless" (process: ^Process, address: u64, write := fa
 		return 0
 	}
 	physical, ok := word_table.word_physical_of_size(entry^, address, entry_size)
-	return ok ? physical : 0
+	return ok ?physical: 0
 }
 
-
 Process :: struct {
-	state:        op.Process_State, // None, Created, Ready or Stopped.
-	cause:        op.Stop_Cause, // Why it stopped: set with the state Stopped, under the process lock.
-	outcome:      op.Stop_Outcome, // What it said of its work: None but for the cause Itself; set with the cause.
-	name:         [op.PROCESS_NAME_BYTES_MOST + 1]u8, // Zero bytes after the name.
-	table:        u64,
+	state:   op.Process_State, // None, Created, Ready or Stopped.
+	cause:   op.Stop_Cause, // Why it stopped: set with the state Stopped, under the process lock.
+	outcome: op.Stop_Outcome, // What it said of its work: None but for the cause Itself; set with the cause.
+	name:    [op.PROCESS_NAME_BYTES_MOST + 1]u8, // Zero bytes after the name.
+	table:   u64,
 	// Parked zeroed page table frames paid at map time for active 2 MiB (1
 	// page) and 1 GiB (513 pages) entries, linked through word 0. Popped on
 	// demotion so demotion never allocates a frame, and freed on unmap.
@@ -475,8 +473,8 @@ Process :: struct {
 	// machine handle changes it, under the process lock (atomic: a creation
 	// reads it with no lock).
 	new_thread_weight_limit: u32,
-	run_time:     u64,
-	start_time:   u64, // Microseconds since the machine started.
+	run_time:      u64,
+	start_time:    u64, // Microseconds since the machine started.
 	entries:       u64,
 	mapped_pages:  u64,
 	handles_held:  u32, // Handles currently in `handles`. Process lock.
@@ -489,37 +487,37 @@ Process :: struct {
 	// table. A holder that closed its handle stays in the set; the stop then
 	// reads its table and finds none. Written with atomic or by the
 	// processors that insert a handle.
-	holders:       Process_Set,
+	holders: Process_Set,
 	// The words that the threads of the process hold in the table of the
 	// word wait (wait_register, wait_unregister), atomic. It grows only in
 	// a kernel entry of a thread of the process, under the process lock, so
 	// a holder of that lock that reads 0 knows that no thread of the
 	// process waits: an unmap then reads no thread (waiting_words_collect).
 	// It falls with no lock, at the start of the next entry of a thread.
-	waited_words:  u32,
+	waited_words: u32,
 	// The handles of kind Ports of this process: a switch to it opens their
 	// ports with no read of the other handles. Process lock to write; a
 	// switch reads it with atomic loads.
 	ports_handles: slot_set.Slot_Set(HANDLE_CAPACITY),
-	mappings:     [MAPPING_CAPACITY]Mapping,
+	mappings:      [MAPPING_CAPACITY]Mapping,
 	// The places of the live mappings in the order of their addresses
 	// (modulus:mapping_order): a lookup by address is a binary search, and a
 	// map at a chosen address walks it once. Process lock.
 	mapping_order:       [MAPPING_CAPACITY]u16,
 	mapping_order_count: int,
-	stop:         op.Stop_Report, // A process that stopped on a fault: where.
+	stop: op.Stop_Report, // A process that stopped on a fault: where.
 	// The processors that run a thread of the process, plus 1 while a stop
 	// marks the threads; HOLDS_STOPPED when the marks are done (atomic).
-	holds:        u64,
-	ports_serial: u64, // Changes with each Ports handle of the process. It stays when the slot serves a new process.
-	cleaned:      bool, // process_cleanup ran: the slot can be free when no handle names it. Control lock.
-	serial:       u32, // Changes for each new process in the slot. It stays when the slot serves a new process.
-	parent_slot:  u32, // Process slot of the creator (0 for root).
+	holds:         u64,
+	ports_serial:  u64, // Changes with each Ports handle of the process. It stays when the slot serves a new process.
+	cleaned:       bool, // process_cleanup ran: the slot can be free when no handle names it. Control lock.
+	serial:        u32, // Changes for each new process in the slot. It stays when the slot serves a new process.
+	parent_slot:   u32, // Process slot of the creator (0 for root).
 	parent_serial: u64, // Serial of the creator when this process was created (0 for root).
 	// The log records of this process: the count of its next record, whose
 	// low 32 bits are its own number (op.Log_Record.own_number). Log lock;
 	// process_create sets it to 0, when no thread of the slot runs.
-	log_records_written:  u64,
+	log_records_written: u64,
 	// The Log operations of this process that its log limit refused since
 	// its last accepted one. Process lock (Log runs under it); the cleanup
 	// reads it after the threads ended, and writes it on the log when it is
@@ -527,16 +525,16 @@ Process :: struct {
 	log_lines_refused: u64,
 	// The fault ring (fault_ring.odin), under the process lock. 0: no fault
 	// handler, and every fault stops the process.
-	fault_handler:        u32, // The thread whose thread record holds the fault ring.
+	fault_handler: u32, // The thread whose thread record holds the fault ring.
 	// The fault kinds of the handler: bit n is the vector n. 0 with no
 	// handler. Written under the process lock with an atomic store, and read
 	// with no lock by a fault first, so that a fault that is not delivered
 	// takes no lock.
-	fault_kinds:          u64,
+	fault_kinds: u64,
 	fault_handler_serial: u32,
 	fault_written:        u32, // The records that the kernel wrote in that ring: the kernel's own count, not the one in memory of the process.
-	fault_full:           u32, // The faults that found the ring full.
-	fault_serial:         u64, // The faults given to a ring: the serial of the next record is one more. A count of this process only.
+	fault_full:   u32, // The faults that found the ring full.
+	fault_serial: u64, // The faults given to a ring: the serial of the next record is one more. A count of this process only.
 	// The debugger of the process (fault_ring.odin), under the process
 	// lock. debug_handler is a thread of
 	// another process, the debugger: its debug handler. 0: no debugger.
@@ -546,12 +544,12 @@ Process :: struct {
 	// ring that takes the records. The end of the debug handler clears it
 	// under the process lock before the record is unmapped, so a fault of
 	// this process never writes a record that is gone.
-	debug_record:  ^op.Thread_Record,
+	debug_record: ^op.Thread_Record,
 	// The fault kinds of the debugger: bit n is the vector n. 0 with no
 	// debugger. Written and read as fault_kinds.
-	debug_kinds:   u64,
-	debug_written: u32, // The records that the kernel wrote in the ring of the debug handler: the kernel's own count.
-	debug_full:    u32, // The faults that found that ring full, since the debugger attached.
+	debug_kinds:       u64,
+	debug_written:     u32, // The records that the kernel wrote in the ring of the debug handler: the kernel's own count.
+	debug_full:        u32, // The faults that found that ring full, since the debugger attached.
 	debug_full_logged: bool, // The log has the line of the full ring: no other line until a record finds room.
 }
 
@@ -573,16 +571,16 @@ ROOT_BUDGET :: u32(1)
 // what returned to no budget. Page bounds and accounting live in the parallel
 // `budget_page_nodes` array managed exclusively by `budget_tree` under frame_lock.
 Budget :: struct {
-	live:        bool,
-	parent:      u32, // The budget that this budget came from. It is live, or it is 0.
-	references:  u32, // Handles to this budget.
-	amounts:     op.Budget_Amounts, // Non-page amounts (processes, threads, processor, log_records); pages live in budget_page_nodes.
+	live:       bool,
+	parent:     u32, // The budget that this budget came from. It is live, or it is 0.
+	references: u32, // Handles to this budget.
+	amounts:    op.Budget_Amounts, // Non-page amounts (processes, threads, processor, log_records); pages live in budget_page_nodes.
 	// limit.odin:
 	spent:       u64, // Cycles of processor time in this period, and what was above the part of the periods before.
 	spent_total: u64, // Cycles of processor time since the budget was made.
-	logged:            u64, // The second (high 32 bits) and the log records in it (low 32 bits): limit.odin.
-	refused:           u64, // Log records that the kernel refused.
-	ended:             bool, // The slot held a budget that ended: a tick can still walk through it (budget_create).
+	logged:      u64, // The second (high 32 bits) and the log records in it (low 32 bits): limit.odin.
+	refused:     u64, // Log records that the kernel refused.
+	ended:       bool, // The slot held a budget that ended: a tick can still walk through it (budget_create).
 	pressure_region:   u32, // Optional 1-page read-only Budget_Pressure_Page region (0: none). Frame lock.
 	pressure_physical: u64, // Physical address of pressure_region (0: none). Frame lock.
 	pressure_level:    memory_pressure.Level, // Current pressure state published on pressure_region. Frame lock.
@@ -627,10 +625,11 @@ reclaim_for_budget_held :: proc "contextless" (caller: u32, bottleneck: u32, def
 		return 0
 	}
 	reclaimed_total: u64 = 0
-	scanned_total: u64 = 0
+	scanned_total: u64   = 0
 	at := reclaim_lru.head
+
 	for at != 0 && reclaimed_total < deficit && scanned_total < RECLAIM_WORK_BOUND {
-		next := reclaim_queue.next_of(reclaim_links, at)
+		next   := reclaim_queue.next_of(reclaim_links, at)
 		region := &regions[at]
 		if !region.uncommitted || region.reclaimable_pages == 0 || region.page_count == 0 {
 			reclaim_queue.remove(&reclaim_lru, reclaim_links, at)
@@ -646,14 +645,15 @@ reclaim_for_budget_held :: proc "contextless" (caller: u32, bottleneck: u32, def
 			cursor = 0
 		}
 		visited: u64 = 0
+
 		for visited < region.page_count && region.reclaimable_pages > 0 && reclaimed_total < deficit && scanned_total < RECLAIM_WORK_BOUND {
 			if !budget_tree.can_reclaim_victim(budget_page_nodes[:], ROOT_BUDGET, caller, bottleneck, region.budget) {
 				break
 			}
-			slot := region_slot(region, cursor)
+			slot  := region_slot(region, cursor)
 			value := intrinsics.atomic_load(slot)
 			scanned_total += 1
-			visited += 1
+			visited       += 1
 			if value & SLOT_COMMITTED != 0 && value & SLOT_RECLAIMABLE != 0 {
 				if frame := value & PAGE_ADDRESS; frame != 0 {
 					frames_free_held(frame, 1)
@@ -674,12 +674,14 @@ reclaim_for_budget_held :: proc "contextless" (caller: u32, bottleneck: u32, def
 				cursor = 0
 			}
 		}
+
 		region.reclaim_cursor = cursor
 		if region.reclaimable_pages == 0 {
 			reclaim_queue.remove(&reclaim_lru, reclaim_links, at)
 		}
 		at = next
 	}
+
 	return reclaimed_total
 }
 
@@ -690,7 +692,8 @@ budget_pages_try_reclaim_held :: proc "contextless" (index: u32, count: u64, now
 	if count == 0 || reclaim_lru.head == 0 {
 		return
 	}
-	for _ in 0 ..< 4 {
+
+	for _ in 0..<4 {
 		outcome, bottleneck, deficit := budget_tree.probe_spend(budget_page_nodes[:], index, count, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
 		if outcome != .Own_Limit && outcome != .Shared_Pool {
 			break
@@ -707,13 +710,14 @@ budget_pages_try_reclaim_held :: proc "contextless" (index: u32, count: u64, now
 // on any level transition (lock order: Frame < Wait < Run). Caller holds frame_lock.
 budget_pressure_refresh_ancestors_held :: proc "contextless" (index: u32, reclaim_exhausted_at: u32 = 0) {
 	at := index
+
 	for steps := 0; at != 0 && int(at) < len(budgets) && steps < len(budgets); steps += 1 {
 		b := &budgets[at]
 		if b.pressure_physical != 0 && b.live {
-			node := &budget_page_nodes[at]
-			non_rec := budget_tree.non_reclaimable(node)
+			node      := &budget_page_nodes[at]
+			non_rec   := budget_tree.non_reclaimable(node)
 			exhausted := at == reclaim_exhausted_at
-			page := direct(b.pressure_physical, op.Budget_Pressure_Page)
+			page      := direct(b.pressure_physical, op.Budget_Pressure_Page)
 			old_level := b.pressure_level
 			new_level := memory_pressure.next_level(old_level, non_rec, node.limit, exhausted)
 			intrinsics.atomic_store(&page.limit_pages, node.limit)
@@ -767,16 +771,16 @@ budget_pressure_region_open :: proc "contextless" (budget_index: u32, payer_budg
 		return existing, .Succeeded
 	}
 	regions[created].references = 1
-	budgets[budget_index].pressure_region = created
+	budgets[budget_index].pressure_region   = created
 	budgets[budget_index].pressure_physical = regions[created].physical
-	node := &budget_page_nodes[budget_index]
+	node    := &budget_page_nodes[budget_index]
 	non_rec := budget_tree.non_reclaimable(node)
-	level := memory_pressure.next_level(.Normal, non_rec, node.limit, false)
+	level   := memory_pressure.next_level(.Normal, non_rec, node.limit, false)
 	budgets[budget_index].pressure_level = level
 	page := direct(regions[created].physical, op.Budget_Pressure_Page)
 	page^ = {
-		level                 = u32(level),
-		limit_pages           = node.limit,
+		level       = u32(level),
+		limit_pages = node.limit,
 		non_reclaimable_pages = non_rec,
 		reclaimable_pages     = node.sub_reclaimable,
 	}
@@ -870,6 +874,7 @@ budget_create :: proc "contextless" (parent: u32, amounts: op.Budget_Amounts) ->
 	if page_check != .Ok {
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
+
 	for &budget, slot in budgets[1:] {
 		if !budget.live {
 			if budget.ended {
@@ -880,7 +885,7 @@ budget_create :: proc "contextless" (parent: u32, amounts: op.Budget_Amounts) ->
 			child_index := u32(slot + 1)
 			budget_tree.commit_create_child(budget_page_nodes[:], parent, child_index, amounts.pages, amounts.limit_pages)
 			from.amounts.processes -= amounts.processes
-			from.amounts.threads -= amounts.threads
+			from.amounts.threads   -= amounts.threads
 			// Log reads it with no lock (budget_log).
 			intrinsics.atomic_sub(&from.amounts.log_records, amounts.log_records)
 			budget = {
@@ -898,6 +903,7 @@ budget_create :: proc "contextless" (parent: u32, amounts: op.Budget_Amounts) ->
 			return child_index, .Succeeded
 		}
 	}
+
 	return 0, .Callee_Busy
 }
 
@@ -912,8 +918,8 @@ budget_update :: proc "contextless" (index: u32, new_reserved: u64, new_limit: u
 	if index == 0 || index == ROOT_BUDGET || !budgets[index].live {
 		return .Argument_Refused
 	}
-	now_ms := intrinsics.atomic_load(&time_milliseconds)
-	node := &budget_page_nodes[index]
+	now_ms     := intrinsics.atomic_load(&time_milliseconds)
+	node       := &budget_page_nodes[index]
 	new_charge := max(new_reserved, node.own + node.child_charge)
 	if new_charge > node.charge && node.parent != 0 {
 		budget_pages_try_reclaim_held(node.parent, new_charge - node.charge, now_ms)
@@ -948,27 +954,32 @@ budget_release :: proc "contextless" (index: u32) {
 	budget_tree.release_child(budget_page_nodes[:], index)
 	frame_runs.on_budget_ended(&frame_runs_table, index)
 	budgets[parent].amounts.processes += budget.amounts.processes
-	budgets[parent].amounts.threads += budget.amounts.threads
+	budgets[parent].amounts.threads   += budget.amounts.threads
+
 	for &region in regions {
 		if region.page_count != 0 && region.budget == index {
 			region.budget = parent
 		}
 	}
+
 	for &process in processes {
 		if process.state != .None && process.budget == index {
 			intrinsics.atomic_store(&process.budget, parent) // read_log_count reads it with an atomic load.
 		}
 	}
+
 	for &thread in threads {
 		if thread.state != .None && thread.budget == index {
 			intrinsics.atomic_store(&thread.budget, parent)
 		}
 	}
+
 	for &other in budgets {
 		if other.live && other.parent == index {
 			intrinsics.atomic_store(&other.parent, parent)
 		}
 	}
+
 	// After its processes and threads moved: the records that it wrote in
 	// this second stay spent in its parent. Its amount returns after its
 	// count, so a Log of the parent meanwhile is checked against the
@@ -993,14 +1004,14 @@ uncommitted_base_cost :: proc "contextless" (page_count: u64) -> u64 {
 
 // region_cost gives the pages that a budget pays for a memory object.
 region_cost :: proc "contextless" (page_count: u64, contiguous: bool) -> u64 {
-	return contiguous ? page_count : op.memory_cost(page_count)
+	return contiguous ?page_count: op.memory_cost(page_count)
 }
 
 // region_create_cost gives the pages that region_create takes from a
 // budget for an object of this kind. The error record of a refused
 // Memory_Create names this cost, so it names what the kernel charges.
 region_create_cost :: proc "contextless" (page_count: u64, contiguous: bool, uncommitted: bool) -> u64 {
-	return uncommitted ? uncommitted_base_cost(page_count) : region_cost(page_count, contiguous)
+	return uncommitted ?uncommitted_base_cost(page_count): region_cost(page_count, contiguous)
 }
 
 // frame_take gives one page frame, not zero, for a page that a budget
@@ -1065,11 +1076,13 @@ region_create :: proc "contextless" (budget: u32, page_count: u64, contiguous :=
 		lists := list_pages(page_count)
 		if lists != 0 {
 			tops := op.memory_top_pages(page_count)
-			for slot in 0 ..< max(tops, 1) {
+
+			for slot in 0..<max(tops, 1) {
 				region.frames[slot] = frame_take()
 			}
+
 			if tops != 0 {
-				for slot in 0 ..< lists - tops {
+				for slot in 0..<lists - tops {
 					region_list_entry(region, slot)^ = frame_take()
 				}
 			}
@@ -1093,11 +1106,14 @@ region_create :: proc "contextless" (budget: u32, page_count: u64, contiguous :=
 			frames_zero(region.frames[0], 1)
 		} else {
 			leaves := lists - tops
-			for slot in 0 ..< leaves {
+
+			for slot in 0..<leaves {
 				frames_zero(region_list_entry(region, slot)^, 1)
 			}
+
 			// Only the last top page can have unused entries.
 			last := direct(region.frames[tops - 1], [LIST_ENTRIES]u64)
+
 			for &entry in last[leaves - (tops - 1) * LIST_ENTRIES:] {
 				entry = 0
 			}
@@ -1115,15 +1131,16 @@ region_hint: u32 // Where the search of a free slot starts. Frame lock.
 // gives it a new serial. The caller holds the frame lock. 0: none.
 @(private = "file")
 region_slot_take :: proc "contextless" () -> u32 {
-	for step in 0 ..< region_capacity - 1 {
+	for step in 0..<region_capacity - 1 {
 		index := 1 + (region_hint + step) % (region_capacity - 1)
 		if regions[index].page_count == 0 {
-			region_hint = index
+			region_hint    = index
 			region_serial += 1
 			regions[index].serial = region_serial
 			return index
 		}
 	}
+
 	return 0
 }
 
@@ -1133,14 +1150,14 @@ region_device :: proc "contextless" (physical: u64, page_count: u64, uncached: b
 	index := region_slot_take()
 	if index != 0 {
 		regions[index] = {
-			physical            = physical,
-			page_count          = page_count,
-			present             = page_count,
-			device              = true,
-			contiguous          = true,
-			uncached            = uncached,
+			physical   = physical,
+			page_count = page_count,
+			present    = page_count,
+			device     = true,
+			contiguous = true,
+			uncached   = uncached,
 			cache_types_counted = cache_types_counted,
-			serial              = regions[index].serial,
+			serial = regions[index].serial,
 		}
 	}
 	return index
@@ -1172,6 +1189,7 @@ device_cache_type_claim :: proc "contextless" (region_index: u32, type: page_att
 // frame lock.
 device_cache_type_conflict :: proc "contextless" (region_index: u32, type: page_attributes.Mapping_Cache_Type) -> bool {
 	region := &regions[region_index]
+
 	for &other in regions[1:] {
 		if other.page_count == 0 || !other.cache_types_counted {
 			continue
@@ -1180,9 +1198,9 @@ device_cache_type_conflict :: proc "contextless" (region_index: u32, type: page_
 			return true
 		}
 	}
+
 	return false
 }
-
 
 // device_cache_type_release counts one mapping of a cache type less, at an
 // unmap or at a map that failed after its claim.
@@ -1250,7 +1268,7 @@ region_frame :: proc "contextless" (region: ^Region, page: u64, give: bool) -> u
 	if region.contiguous {
 		return region.physical + page * PAGE_SIZE
 	}
-	slot := region_slot(region, page)
+	slot  := region_slot(region, page)
 	value := intrinsics.atomic_load(slot)
 	if !page_committed(region, value) {
 		return 0 // Uncommitted or reclaimable pages have no mapped frame.
@@ -1298,9 +1316,11 @@ region_release :: proc "contextless" (index: u32) {
 	#if TEST_BUILD_CHECKS_FRAME_SUMS {
 		if region.uncommitted {
 			committed_slots: u64
-			for page in 0 ..< region.page_count {
+
+			for page in 0..<region.page_count {
 				committed_slots += intrinsics.atomic_load(region_slot(region, page)) & SLOT_COMMITTED
 			}
+
 			if committed_slots != region.committed {
 				intrinsics.atomic_store(&log_serial_only, true)
 				log("kernel: the committed pages of a memory object do not add up: slots ", committed_slots, ", count ", region.committed)
@@ -1331,30 +1351,33 @@ region_release :: proc "contextless" (index: u32) {
 		cache := &processor_self().frame_cache
 		lock_take(&cache.lock, .Cache)
 		found: u64
+
 		for page := u64(0); page < region.page_count && found < region.present; page += 1 {
 			if frame := intrinsics.atomic_load(region_slot(region, page)) & PAGE_ADDRESS; frame != 0 {
 				frame_release_held(cache, frame)
 				found += 1
 			}
 		}
+
 		lock_free(&cache.lock, .Cache)
 		lists := list_pages(region.page_count)
 		if lists != 0 {
 			tops := op.memory_top_pages(region.page_count)
 			if tops != 0 {
-				for slot in 0 ..< lists - tops {
+				for slot in 0..<lists - tops {
 					frames_free_held(region_list_entry(region, slot)^, 1)
 				}
 			}
-			for slot in 0 ..< max(tops, 1) {
+
+			for slot in 0..<max(tops, 1) {
 				frames_free_held(region.frames[slot], 1)
 			}
 		}
 		// The pages that the budget paid: all, or the committed ones; each
 		// paid page with no frame is a reserved page.
-		paid := region.uncommitted ? region.committed : region.page_count
+		paid := region.uncommitted ?region.committed: region.page_count
 		reserved_pages -= paid - region.present
-		base := region.uncommitted ? uncommitted_base_cost(region.page_count) : list_pages(region.page_count)
+		base := region.uncommitted ?uncommitted_base_cost(region.page_count): list_pages(region.page_count)
 		reserved_pages -= base - list_pages(region.page_count) // The page with no frame of a small Uncommitted object.
 		if region.reclaimable_pages != 0 {
 			budget_pages_sub_reclaimable(region.budget, region.reclaimable_pages)
@@ -1375,7 +1398,7 @@ handle_insert :: proc "contextless" (process: ^Process, slot: Handle_Slot) -> op
 			continue
 		}
 		generation := entry.generation
-		entry = slot
+		entry       = slot
 		entry.generation = generation
 		switch slot.kind {
 		case .Memory:
@@ -1408,6 +1431,7 @@ handle_insert :: proc "contextless" (process: ^Process, slot: Handle_Slot) -> op
 		}
 		return op.Handle(u32(index + 1) | u32(generation) << 16)
 	}
+
 	return 0
 }
 
@@ -1416,7 +1440,7 @@ handle_insert :: proc "contextless" (process: ^Process, slot: Handle_Slot) -> op
 // tree refuses only a path with no control lock, so the handle is never of
 // a kind that handle_needs_control names.
 handle_insert_undo :: proc "contextless" (process: ^Process, handle: op.Handle, previous_peak: u32) {
-	slot := &process.handles[u32(handle) & 0xFFFF]
+	slot     := &process.handles[u32(handle) & 0xFFFF]
 	was_held := slot.kind != .None
 	switch slot.kind {
 	case .Memory:
@@ -1618,7 +1642,7 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 		return 0, .Argument_Refused
 	}
 	address := address
-	chosen := address == 0 && !at_zero
+	chosen  := address == 0 && !at_zero
 	if chosen {
 		// Align chosen addresses for non-contiguous mappings large enough to
 		// hold 1 GiB or 2 MiB runs; fall back to smaller alignment if no
@@ -1653,12 +1677,14 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 		return 0, .Argument_Refused
 	}
 	mapping: ^Mapping
+
 	for &candidate in process.mappings {
 		if candidate.page_count == 0 {
 			mapping = &candidate
 			break
 		}
 	}
+
 	if mapping == nil {
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
@@ -1674,7 +1700,7 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 	limit_bits |= cache_bits[cache_type]
 	// No_Access: the mapping has its addresses and no access until
 	// Memory_Protect gives it some.
-	bits := .No_Access in flags ? 0 : limit_bits
+	bits := .No_Access in flags ?0: limit_bits
 	// One cache type over the memory of a device, across its memory objects
 	// (device_cache_type_claim), after each check of the arguments: a
 	// conflict is the last refusal of a map that is otherwise right. A map
@@ -1692,7 +1718,7 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 	// W^X across all mappings of a memory object (modulus:memory_wx): claim
 	// before modifying any page table entry, and release on any refusal before
 	// the mapping takes ownership.
-	wx_access := memory_wx.access_of_bits(bits, limit_bits, PAGE_PRESENT, PAGE_WRITE, PAGE_NO_EXECUTE)
+	wx_access  := memory_wx.access_of_bits(bits, limit_bits, PAGE_PRESENT, PAGE_WRITE, PAGE_NO_EXECUTE)
 	wx_claimed := false
 	if !region_wx_claim(region_index, wx_access) {
 		processor_self().operation.memory_wx_conflict = true
@@ -1710,22 +1736,25 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 	}
 	// The tables that a failed map emptied: freed after its shoot-down.
 	freed: Freed_Tables
+
 	// Pass 1: hold every last-level page table across the mapping so that
 	// neither page faults nor demotions ever need to allocate a table frame.
 	// Entry installation runs only after all tables succeed, so an undo never
 	// has present or parked tables to unwind.
 	for page := u64(0); page < count; {
 		run_address := address + page * PAGE_SIZE
-		run := min(512 - (run_address >> 12 & 511), count - page)
+		run         := min(512 - (run_address >> 12 & 511), count - page)
 		run_first_entry := page_entry_hold(process.table, run_address, run, &process.budget, &freed)
 		if run_first_entry == nil {
 			refusal: Operation_Outcome = .Budget_Or_Capacity_Exhausted
+
 			for undo := u64(0); undo < page; {
 				undo_address := address + undo * PAGE_SIZE
-				undo_run := min(512 - (undo_address >> 12 & 511), page - undo)
+				undo_run     := min(512 - (undo_address >> 12 & 511), page - undo)
 				page_entries_release(process.table, undo_address, 1, undo_run, &freed)
 				undo += undo_run
 			}
+
 			intrinsics.atomic_thread_fence(.Seq_Cst)
 			processor_sync(processors_with_table(process.table))
 			page_tables_free(process.table, &process.budget, &freed)
@@ -1734,6 +1763,7 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 		}
 		page += run
 	}
+
 	// Under the process lock of the process: each caller of map_region holds
 	// it (Memory_Map through target_lock in enter.odin, process_create and
 	// thread_create in this file, the start of the root service in main.odin).
@@ -1758,9 +1788,9 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 	// The mapping owns its count of the cache type and W^X access now: its
 	// unmap gives them back, and the deferred releases must not run again.
 	cache_claimed = false
-	wx_claimed = false
+	wx_claimed    = false
 	intrinsics.atomic_add(&region.references, 1)
-	process.mapped_pages += count
+	process.mapped_pages  += count
 	process.mappings_held += 1
 	if process.mappings_held > process.mappings_peak {
 		process.mappings_peak = process.mappings_held
@@ -1783,9 +1813,9 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 chosen_address :: proc "contextless" (process: ^Process, count: u64, alignment: u64 = PAGE_SIZE) -> u64 {
 	align_up :: mapping_order.align_up
 	candidate := align_up(u64(op.CHOSEN_BASE), alignment)
-	size := count * PAGE_SIZE
-	order := process.mapping_order[:process.mapping_order_count]
-	candidate = mapping_order.free_range(order, process.mappings[:], candidate, size, alignment, PAGE_SIZE)
+	size      := count * PAGE_SIZE
+	order     := process.mapping_order[:process.mapping_order_count]
+	candidate  = mapping_order.free_range(order, process.mappings[:], candidate, size, alignment, PAGE_SIZE)
 	// The range of the chosen addresses ends where the modules start.
 	if candidate + size > op.MODULE_BASE {
 		return 0
@@ -1809,6 +1839,7 @@ unmap :: proc "contextless" (process: ^Process, mapping: ^Mapping) {
 	self := processor_self()
 	walked_present_pages: u64
 	freed: Freed_Tables
+
 	// One table of the last level at a time (one walk of the upper levels
 	// for 512 pages). Each page of the mapping is a held entry, present or
 	// not, so each table of the mapping loses its run of held entries with
@@ -1828,9 +1859,11 @@ unmap :: proc "contextless" (process: ^Process, mapping: ^Mapping) {
 					page_flush(address)
 				}
 				page_entries_release(process.table, address, 3, 1, &freed)
-				for _ in 0 ..< 513 {
+
+				for _ in 0..<513 {
 					freed_tables_add(&freed, demotion_table_pop(process))
 				}
+
 				page += frame_runs.RUN_1G_PAGES
 				continue
 			}
@@ -1849,7 +1882,7 @@ unmap :: proc "contextless" (process: ^Process, mapping: ^Mapping) {
 				continue
 			}
 		}
-		run := min(512 - (address >> 12 & 511), mapping.page_count - page)
+		run   := min(512 - (address >> 12 & 511), mapping.page_count - page)
 		entry := page_entry(process.table, address)
 		if entry == nil {
 			// The mapping holds its tables: a missing one is a wrong count.
@@ -1860,7 +1893,8 @@ unmap :: proc "contextless" (process: ^Process, mapping: ^Mapping) {
 			read_entries = true
 		}
 		entries := ([^]u64)(entry)
-		for at in 0 ..< (read_entries ? run : 0) {
+
+		for at in 0..<(read_entries ?run: 0) {
 			if entries[at] & PAGE_PRESENT != 0 {
 				walked_present_pages += 1
 				entries[at] = 0
@@ -1869,9 +1903,11 @@ unmap :: proc "contextless" (process: ^Process, mapping: ^Mapping) {
 				}
 			}
 		}
+
 		page_entries_release(process.table, address, 1, run, &freed)
 		page += run
 	}
+
 	// The entries are 0 before the read of the tables of the processors: a
 	// processor that loads the table after the read sees the 0 entries.
 	intrinsics.atomic_thread_fence(.Seq_Cst)
@@ -1891,10 +1927,12 @@ unmap :: proc "contextless" (process: ^Process, mapping: ^Mapping) {
 	if region := &regions[mapping.region]; intrinsics.atomic_load(&region.marked_pages) != 0 && !region.contiguous {
 		lock := &region_locks[mapping.region]
 		lock_take(lock, .Region)
-		for page in mapping.first ..< mapping.first + mapping.page_count {
+
+		for page in mapping.first..<mapping.first + mapping.page_count {
 			slot := region_slot(region, page)
 			intrinsics.atomic_store(slot, intrinsics.atomic_load(slot) &~ SLOT_MARKS)
 		}
+
 		intrinsics.atomic_store(&region.marked_pages, 0)
 		lock_free(lock, .Region)
 	}
@@ -1927,11 +1965,13 @@ unmap :: proc "contextless" (process: ^Process, mapping: ^Mapping) {
 // all_other_processors gives the set of the processors but this one.
 all_other_processors :: proc "contextless" () -> (set: u64) {
 	self := processor_self()
+
 	for cpu in processors[:processor_count] {
 		if cpu != self {
 			set |= 1 << cpu.index
 		}
 	}
+
 	return set
 }
 
@@ -1940,18 +1980,20 @@ all_other_processors :: proc "contextless" () -> (set: u64) {
 // (guest.odin).
 processors_with_table :: proc "contextless" (table: u64) -> (set: u64) {
 	self := processor_self()
+
 	for cpu in processors[:processor_count] {
 		if cpu != self && table != 0 && (intrinsics.atomic_load(&cpu.table) == table || intrinsics.atomic_load(&guest_tables_running[cpu.index]) == table) {
 			set |= 1 << cpu.index
 		}
 	}
+
 	return set
 }
 
 // mapping_at gives the mapping of a process that holds an address, or nil.
 mapping_at :: proc "contextless" (process: ^Process, address: u64) -> ^Mapping {
 	place, found := mapping_order.containing(process.mapping_order[:process.mapping_order_count], process.mappings[:], address)
-	return found ? &process.mappings[place] : nil
+	return found ? & process.mappings[place]: nil
 }
 
 // page_give makes the page of an address present in a process, for an
@@ -1968,10 +2010,10 @@ page_give :: proc "contextless" (process: ^Process, address: u64, write: bool, e
 	if mapping == nil {
 		return false
 	}
-	page := (address - mapping.address) / PAGE_SIZE
+	page   := (address - mapping.address) / PAGE_SIZE
 	region := &regions[mapping.region]
-	state := region_page_state(region, mapping.first + page)
-	bits := page_bits(mapping, state)
+	state  := region_page_state(region, mapping.first + page)
+	bits   := page_bits(mapping, state)
 	// No access, a page that is not committed, or an access that the
 	// protection of the page refuses: a fault of the process.
 	if bits == 0 || !page_committed(region, state) || write && bits & PAGE_WRITE == 0 || execute && bits & PAGE_NO_EXECUTE != 0 {
@@ -1988,7 +2030,7 @@ page_give :: proc "contextless" (process: ^Process, address: u64, write: bool, e
 		}
 		entry^ = frame | bits
 		mapping.present_page_count += 1 // Under the process lock: the caller holds it (see above).
-		mapping.entries_4k += 1
+		mapping.entries_4k         += 1
 	}
 	return true
 }
@@ -1998,7 +2040,7 @@ page_give :: proc "contextless" (process: ^Process, address: u64, write: bool, e
 // cause: a fault of the kernel, which no process can cause, since each
 // operation names the cause itself and the dispatch refuses the outcome
 // word before.
-stop_cause_missing :: proc "contextless" (index: u32) -> ! {
+stop_cause_missing :: proc "contextless" (index: u32) -> !{
 	fault_report_begin()
 	log("kernel: the kernel stopped the process slot ", u64(index), " with no stop cause, or with a stop outcome that does not fit its cause")
 	machine_stop(.Invariant_Broken)
@@ -2006,7 +2048,7 @@ stop_cause_missing :: proc "contextless" (index: u32) -> ! {
 
 // present_count_broken stops the machine of the test when the count of the
 // present pages of a mapping is not what its page table holds.
-present_count_broken :: proc "contextless" (mapping: ^Mapping, walked: u64) -> ! {
+present_count_broken :: proc "contextless" (mapping: ^Mapping, walked: u64) -> !{
 	fault_report_begin()
 	log("kernel: the count of the present pages of a mapping is ", mapping.present_page_count, ", its page table holds ", walked)
 	machine_stop(.Invariant_Broken)
@@ -2018,6 +2060,7 @@ present_pages :: proc "contextless" (process: ^Process) -> (count: u64) {
 	for mapping in process.mappings {
 		count += mapping.present_page_count
 	}
+
 	return count
 }
 
@@ -2032,6 +2075,7 @@ maps_region_consent :: proc "contextless" (process: ^Process, region: u32) -> (m
 			}
 		}
 	}
+
 	return maps, false
 }
 
@@ -2049,7 +2093,7 @@ time_page_create :: proc "contextless" () -> bool {
 	regions[time_region].references = 1
 	time_record = direct(physical, op.Time_Record)
 	direct(physical, [PAGE_SIZE]u8)^ = {}
-	time_record.cycle_frequency = cycle_frequency // timer_calibrate measured it.
+	time_record.cycle_frequency      = cycle_frequency // timer_calibrate measured it.
 	cycle_start = cycles_now()
 	time_record.cycle_start = cycle_start
 	return true
@@ -2061,7 +2105,7 @@ time_page_create :: proc "contextless" () -> bool {
 process_reset :: proc "contextless" (process: ^Process, ports_serial: u64, serial: u32) {
 	intrinsics.mem_zero(process, size_of(Process))
 	process.ports_serial = ports_serial
-	process.serial = serial
+	process.serial       = serial
 }
 
 // process_create makes a process with no memory. The budget pays for the
@@ -2070,21 +2114,22 @@ process_create :: proc "contextless" (budget: u32, name: []u8, no_clock: bool = 
 	if !budgets[budget].live || budgets[budget].amounts.processes == 0 {
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
+
 	for &process, slot in processes[1:] {
 		if process.state != .None {
 			continue
 		}
-		index = u32(slot + 1)
+		index  = u32(slot + 1)
 		taken := process_lock(index)
 		defer process_unlock(index, taken)
 		ports_serial := process.ports_serial
-		serial := process.serial + 1
+		serial       := process.serial + 1
 		// Written in place: a composite literal of the whole record can be
 		// built on the kernel stack first, and the record holds the handle
 		// table and the mappings, about 90 KiB.
 		process_reset(&process, ports_serial, serial)
 		process.budget = budget
-		process.table = address_space_create(&process.budget)
+		process.table  = address_space_create(&process.budget)
 		if process.table == 0 {
 			process_reset(&process, ports_serial, serial)
 			return 0, .Budget_Or_Capacity_Exhausted
@@ -2102,12 +2147,13 @@ process_create :: proc "contextless" (budget: u32, name: []u8, no_clock: bool = 
 				return 0, map_status
 			}
 		}
-		process.state = .Created
-		process.parent_slot = parent_slot
+		process.state         = .Created
+		process.parent_slot   = parent_slot
 		process.parent_serial = parent_serial
-		process.start_time = microseconds(cycles_now())
+		process.start_time    = microseconds(cycles_now())
 		return index, .Succeeded
 	}
+
 	return 0, .Callee_Busy
 }
 
@@ -2123,7 +2169,7 @@ process_free :: proc "contextless" (process: ^Process) {
 	// A slot with no process has no stop cause and no stop outcome. Its
 	// other facts (the name, the counts) stay until a new process takes the
 	// slot: the reports of Inspect give none of them for a free slot.
-	process.cause = .None
+	process.cause   = .None
 	process.outcome = .None
 	budgets[process.budget].amounts.processes += 1
 }
@@ -2139,7 +2185,7 @@ thread_free :: proc "contextless" (thread: ^Thread) {
 // process: the stored value, where 0 is the full weight.
 process_new_thread_weight_limit :: proc "contextless" (process: ^Process) -> u32 {
 	value := intrinsics.atomic_load(&process.new_thread_weight_limit)
-	return value == 0 ? u32(op.WEIGHT_FULL) : value
+	return value == 0 ?u32(op.WEIGHT_FULL): value
 }
 
 // creation_weight_limit gives the weight limit of a thread that the thread
@@ -2180,7 +2226,7 @@ thread_create :: proc "contextless" (process_index: u32, budget: u32, entry, sta
 		return 0, .Argument_Refused
 	}
 	process := &processes[process_index]
-	taken := process_lock(process_index)
+	taken   := process_lock(process_index)
 	defer process_unlock(process_index, taken)
 	// A stop marks each thread of the process once: a thread made after it
 	// would run in a process that ends.
@@ -2195,18 +2241,21 @@ thread_create :: proc "contextless" (process_index: u32, budget: u32, entry, sta
 		placement_limit = every_processor
 	}
 	number := u32(op.THREAD_CAPACITY)
-	for candidate in 0 ..< u32(op.THREAD_CAPACITY) {
+
+	for candidate in 0..<u32(op.THREAD_CAPACITY) {
 		if !slot_set.has(&process.thread_areas, candidate) {
 			number = candidate
 			break
 		}
 	}
+
 	for &candidate, slot in threads[1:] {
 		if candidate.state == .None && intrinsics.atomic_load(&candidate.references) == 0 {
 			index = u32(slot + 1)
 			break
 		}
 	}
+
 	if number == op.THREAD_CAPACITY {
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
@@ -2220,48 +2269,48 @@ thread_create :: proc "contextless" (process_index: u32, budget: u32, entry, sta
 	// block: it is contiguous.
 	region := region_create(budget, 1 + ring.PAGE_COUNT, contiguous = true) or_return
 	record := op.THREAD_AREA_BASE + u64(number) * op.THREAD_AREA_PAGES * PAGE_SIZE
-	if _, map_status := map_region(process, region, record, {.Write}, 0, 0); map_status != .Succeeded {
+	if _, map_status := map_region(process, region, record, { .Write }, 0, 0); map_status != .Succeeded {
 		regions[region].references = 1
 		region_release(region)
 		return 0, map_status
 	}
 	direct(regions[region].physical, op.Thread_Record)^ = {
-		self      = record,
-		parameter = parameter,
-		number    = u64(number),
+		self       = record,
+		parameter  = parameter,
+		number     = u64(number),
 		processors = u32(processor_count),
 	}
 	thread_ring, _ := ring.open(direct(regions[region].physical + PAGE_SIZE, u8), ring.PAGE_COUNT)
-	thread := &threads[index]
-	serial := thread.serial + 1
-	wait_serial := thread.wait_serial
+	thread         := &threads[index]
+	serial         := thread.serial + 1
+	wait_serial    := thread.wait_serial
 	home := thread.home
 	// Written in place: a composite literal of the whole entry can be built
 	// on the kernel stack first, and the entry holds an extended state area
 	// of 2688 bytes.
 	intrinsics.mem_zero(thread, size_of(Thread))
-	thread.state = .Ready
-	thread.process = process_index
+	thread.state    = .Ready
+	thread.process  = process_index
 	thread.no_clock = process.no_clock
-	thread.budget = budget
-	thread.number = number
-	thread.ring = thread_ring
-	thread.record = record
-	thread.events = &direct(regions[region].physical, op.Thread_Record).events
+	thread.budget   = budget
+	thread.number   = number
+	thread.ring     = thread_ring
+	thread.record   = record
+	thread.events   = &direct(regions[region].physical, op.Thread_Record).events
 	thread.record_in_kernel = direct(regions[region].physical, op.Thread_Record)
-	thread.serial = serial
+	thread.serial      = serial
 	thread.wait_serial = wait_serial
-	thread.home = home
+	thread.home        = home
 	// The caller checked the values against the same limit, so ok is true.
-	schedule, _ := op.thread_schedule_of_new_thread(weight_limit, weight, request)
+	schedule, _        := op.thread_schedule_of_new_thread(weight_limit, weight, request)
 	thread.weight_limit = schedule.weight_limit
 	thread.new_thread_weight_limit = schedule.new_thread_weight_limit
-	thread.weight = schedule.weight
+	thread.weight  = schedule.weight
 	thread.request = schedule.request
 	// The limit of a thread that lives is never empty and holds only
 	// processors of the machine; 0 here is the first thread of the root
 	// service, or a caller with no limit to give.
-	thread.processors = placement_limit
+	thread.processors       = placement_limit
 	thread.processors_limit = placement_limit
 	thread.placement_restricted = placement_limit != every_processor
 	thread.frame = {
@@ -2287,7 +2336,7 @@ thread_create :: proc "contextless" (process_index: u32, budget: u32, entry, sta
 // the control lock.
 thread_stop :: proc "contextless" (index: u32) {
 	thread := &threads[index]
-	home := run_lock(thread)
+	home   := run_lock(thread)
 	if thread.state == .None || thread.state == .Stopped {
 		run_unlock(home)
 		return
@@ -2327,7 +2376,7 @@ thread_finish :: proc "contextless" (index: u32, serial: u32) {
 	commit_continuation_abort(thread)
 	wait_unregister(thread)
 	process_index := thread.process
-	process := &processes[process_index]
+	process       := &processes[process_index]
 	// Before the thread leaves its process below: the pages return to the
 	// budget of the process now, the parent of a budget that ended.
 	wait_room_end(thread, process)
@@ -2337,7 +2386,7 @@ thread_finish :: proc "contextless" (index: u32, serial: u32) {
 	if debugged := intrinsics.atomic_load(&thread.debugs_process); debugged != 0 {
 		debug_handler_end(debugged)
 	}
-	taken := process_lock(process_index)
+	taken        := process_lock(process_index)
 	thread.events = nil
 	thread.record_in_kernel = nil
 	thread.ring = {}
@@ -2353,7 +2402,7 @@ thread_finish :: proc "contextless" (index: u32, serial: u32) {
 	// never reads this slot as a thread of the process again, also when a
 	// new thread of another process takes the slot.
 	thread.process = 0
-	running := process.state != .Stopped
+	running       := process.state != .Stopped
 	last := false
 	if running {
 		if mapping := mapping_at(process, thread.record); mapping != nil && mapping.address == thread.record {
@@ -2385,6 +2434,7 @@ thread_finish :: proc "contextless" (index: u32, serial: u32) {
 process_event :: proc "contextless" (index: u32) {
 	taken := process_lock(index)
 	defer process_unlock(index, taken)
+
 	for &thread in threads[1:] {
 		if thread.process != index || thread.events == nil {
 			continue
@@ -2401,11 +2451,13 @@ process_state :: proc "contextless" (index: u32) -> op.Process_State {
 	if process.state != .Ready {
 		return process.state
 	}
+
 	for &thread in threads[1:] {
 		if thread.process == index && intrinsics.atomic_load(&thread.state) == .Ready {
 			return .Ready
 		}
 	}
+
 	return .Waiting
 }
 
@@ -2423,7 +2475,7 @@ process_stop :: proc "contextless" (index: u32, cause: op.Stop_Cause, outcome: o
 		stop_cause_missing(index)
 	}
 	process := &processes[index]
-	taken := process_lock(index)
+	taken   := process_lock(index)
 	if process.state == .None || process.state == .Stopped {
 		// Another stop marked the threads, and some can still be on their
 		// processors: this operation also returns only after they left.
@@ -2437,8 +2489,8 @@ process_stop :: proc "contextless" (index: u32, cause: op.Stop_Cause, outcome: o
 	intrinsics.atomic_add(&process.holds, 1)
 	// The state changes first: a handle that this process closes later can
 	// name this process, and an operation of the process sees it.
-	process.state = .Stopped
-	process.cause = cause
+	process.state   = .Stopped
+	process.cause   = cause
 	process.outcome = outcome
 	if stop_error != {} {
 		process.stop.error = stop_error
@@ -2451,6 +2503,7 @@ process_stop :: proc "contextless" (index: u32, cause: op.Stop_Cause, outcome: o
 	self := processor_self()
 	running: u64
 	ended: slot_set.Slot_Set(THREAD_TABLE_CAPACITY_MOST)
+
 	for &thread, slot in threads[1:] {
 		if thread.process != index {
 			continue
@@ -2469,6 +2522,7 @@ process_stop :: proc "contextless" (index: u32, cause: op.Stop_Cause, outcome: o
 		}
 		run_unlock(home)
 	}
+
 	// A guest of this process runs on a processor with no thread of the
 	// process: that processor gets the interrupt too, which ends the run at
 	// once, and the stop waits for the hold of the run (guest.odin).
@@ -2479,14 +2533,17 @@ process_stop :: proc "contextless" (index: u32, cause: op.Stop_Cause, outcome: o
 			}
 		}
 	}
+
 	for slot in slot_set.take(&ended) {
 		thread_finish(slot, threads[slot].serial)
 	}
+
 	for cpu in processors[:processor_count] {
 		if running & (1 << cpu.index) != 0 && cpu != self {
 			apic_send(cpu.apic_id, VECTOR_WAKE)
 		}
 	}
+
 	// The operation returns after the threads left their processors.
 	if running &~ (1 << self.index) != 0 && self.operation.running {
 		slot_set.add(&self.operation.stopped_processes, index)
@@ -2501,17 +2558,19 @@ process_stop :: proc "contextless" (index: u32, cause: op.Stop_Cause, outcome: o
 // a thread of it. The caller holds the control lock.
 process_cleanup :: proc "contextless" (index: u32) {
 	process := &processes[index]
+
 	for &thread, slot in threads[1:] {
 		if thread.process == index && thread.state == .Stopped && !thread.finished {
 			thread_finish(u32(slot + 1), thread.serial)
 		}
 	}
+
 	// The lines that its log limit refused and that no later line of the
 	// process said: no thread of it runs a Log now. The control lock comes
 	// before the log lock.
 	if refused := process.log_lines_refused; refused != 0 {
 		process.log_lines_refused = 0
-		log("kernel: ", Module_Name{process_name(process)}, ": ", refused, " lines were refused by its log limit, the last ones before its stop")
+		log("kernel: ", Module_Name {process_name(process)}, ": ", refused, " lines were refused by its log limit, the last ones before its stop")
 	}
 	taken := process_lock(index)
 	process.thread_count = 0
@@ -2526,16 +2585,19 @@ process_cleanup :: proc "contextless" (index: u32) {
 	// The devices of a device service reach no page from now: before its
 	// handles close, which can free the pages.
 	iommu_process_end(index)
+
 	for &mapping in process.mappings {
 		if mapping.page_count != 0 {
 			unmap(process, &mapping)
 		}
 	}
+
 	for &slot in process.handles {
 		if slot.kind != .None {
 			handle_close(process, &slot)
 		}
 	}
+
 	// The control block and the extended state of a guest: no run holds
 	// the process now.
 	guest_end(index)
@@ -2550,17 +2612,18 @@ process_cleanup :: proc "contextless" (index: u32) {
 	// holder of the process handle, such as the starter, still reads the
 	// last records of a process that stopped.
 	process.cleaned = true
-	holders := slot_set_copy_shared(&process.holders)
+	holders        := slot_set_copy_shared(&process.holders)
 	process_unlock(index, taken)
+
 	// Only the processes that received a handle to this one: a stop reads
 	// their handle tables, never the table of each process of the machine.
 	for other_slot in slot_set.take(&holders) {
 		if other_slot == 0 || other_slot >= process_capacity {
 			continue
 		}
-		other := &processes[other_slot]
+		other       := &processes[other_slot]
 		other_taken := process_lock(other_slot)
-		holds := false
+		holds       := false
 		if other.state != .None && other.state != .Stopped {
 			for slot in other.handles {
 				if slot.kind == .Process && slot.object == index {
@@ -2574,6 +2637,7 @@ process_cleanup :: proc "contextless" (index: u32) {
 			process_event(other_slot)
 		}
 	}
+
 	if intrinsics.atomic_load(&process.references) == 0 {
 		process_free(process)
 	}
@@ -2596,6 +2660,7 @@ ports_switch :: proc "contextless" (cpu: ^Processor, index: u32) {
 		// Only the handles of kind Ports: a process holds a thousand
 		// handles, and a switch reads none of the others.
 		places := slot_set_copy_shared(&processes[index].ports_handles)
+
 		for place in slot_set.take(&places) {
 			slot := &processes[index].handles[place]
 			if intrinsics.atomic_load(&slot.kind) == .Ports {
@@ -2608,15 +2673,15 @@ ports_switch :: proc "contextless" (cpu: ^Processor, index: u32) {
 }
 
 EXCEPTION_NAMES := [32]string {
-	0  = "division by zero",
-	1  = "debug",
-	2  = "non-maskable interrupt",
-	3  = "breakpoint",
-	4  = "overflow",
-	5  = "bound range",
-	6  = "invalid instruction",
-	7  = "device not available",
-	8  = "double fault",
+	0 = "division by zero",
+	1 = "debug",
+	2 = "non-maskable interrupt",
+	3 = "breakpoint",
+	4 = "overflow",
+	5 = "bound range",
+	6 = "invalid instruction",
+	7 = "device not available",
+	8 = "double fault",
 	10 = "invalid task state",
 	11 = "segment not present",
 	12 = "stack fault",
@@ -2671,7 +2736,7 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 	}
 	if !from_process && frame.vector < VECTOR_INTERRUPT_BASE {
 		// The processor can hold any lock: it takes none.
-		name := EXCEPTION_NAMES[frame.vector]
+		name    := EXCEPTION_NAMES[frame.vector]
 		address := fault_address
 		if frame.vector != VECTOR_PAGE_FAULT {
 			address = control_register_2_read()
@@ -2692,7 +2757,7 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 	// processor: no other processor takes it away.
 	thread: ^Thread
 	if from_process {
-		thread = &threads[cpu.current]
+		thread       = &threads[cpu.current]
 		thread.frame = frame^
 		// The status of a debug exception is in a register of the
 		// processor, which keeps it until the kernel clears it: it is read
@@ -2724,7 +2789,7 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 		enter(cpu, cpu.current)
 	case frame.vector == VECTOR_TIMER:
 		if from_process {
-			cpu.busy_time += 1
+			cpu.busy_time   += 1
 			thread.run_time += 1
 			intrinsics.atomic_add(&processes[thread.process].run_time, 1)
 			stint_ended := strategy_tick(cpu, thread, budget_charge(cpu))
@@ -2743,6 +2808,7 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 			budget_period(now)
 			// The fault records that the last fault event of the IOMMU left.
 			iommu_tick()
+
 			// The deadlines: read with no lock, then checked under the run
 			// lock by thread_wake.
 			for &waiting in threads[1:] {
@@ -2769,7 +2835,7 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 		// for a thread that left its processor before the interrupt ends
 		// the stint of the next thread (one more pass through schedule).
 		if intrinsics.atomic_exchange(&cpu.preempt, false) && from_process {
-			cpu.slice_left = 0
+			cpu.slice_left   = 0
 			cpu.preemptions += 1
 			cpu.preempt_from = cycles_now()
 		}
@@ -2797,7 +2863,7 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 		// in the kernel; a fault handler never sees it, so a repair cannot
 		// hide it in a loop of faults.
 		fault_report_begin()
-		log("kernel: a page table entry of process ", Module_Name{process_name(&processes[thread.process])}, " has a reserved bit: page fault error ", Hex(frame.error), " at ", Hex(frame.rip), " address ", Hex(fault_address))
+		log("kernel: a page table entry of process ", Module_Name {process_name(&processes[thread.process])}, " has a reserved bit: page fault error ", Hex(frame.error), " at ", Hex(frame.rip), " address ", Hex(fault_address))
 		machine_stop(.Fault)
 	case frame.vector == VECTOR_PAGE_FAULT && frame.error & FAULT_PRESENT == 0 && page_fault(thread.process, fault_address, frame.error):
 		// A page on first use, or a page that another thread made present
@@ -2871,8 +2937,8 @@ process_fault :: proc "contextless" (index: u32, frame: ^Frame, address: u64) {
 // process with the cause.
 process_fault_report :: proc "contextless" (index: u32, frame: ^Frame, address: u64) -> (cause: op.Stop_Cause) {
 	process := &processes[index]
-	taken := process_lock(index)
-	name := frame.vector < 32 ? EXCEPTION_NAMES[frame.vector] : ""
+	taken   := process_lock(index)
+	name    := frame.vector < 32 ?EXCEPTION_NAMES[frame.vector]: ""
 	// The first stop is the one that the report keeps: a process that a stop
 	// or another fault already stopped keeps its cause and its report.
 	first := process.state != .Stopped && process.state != .None
@@ -2882,10 +2948,10 @@ process_fault_report :: proc "contextless" (index: u32, frame: ^Frame, address: 
 	if frame.vector == VECTOR_PAGE_FAULT && process.table != 0 {
 		if mapping := mapping_at(process, address); mapping != nil && mapping.region < region_capacity {
 			region := &regions[mapping.region]
-			page := mapping.first + (address - mapping.address) / PAGE_SIZE
+			page   := mapping.first + (address - mapping.address) / PAGE_SIZE
 			if region.uncommitted && !page_committed(region, region_page_state(region, page)) {
 				cause = .Not_Committed
-				name = "page fault on a page that is not committed"
+				name  = "page fault on a page that is not committed"
 			}
 		}
 	}
@@ -2895,7 +2961,7 @@ process_fault_report :: proc "contextless" (index: u32, frame: ^Frame, address: 
 			process.stop.address = address
 		}
 	}
-	log_with_level(.Warning, "kernel: process ", Module_Name{process_name(process)}, " stopped: ", name, " vector ", frame.vector, " error ", Hex(frame.error), " at ", Hex(frame.rip), " address ", Hex(address))
+	log_with_level(.Warning, "kernel: process ", Module_Name {process_name(process)}, " stopped: ", name, " vector ", frame.vector, " error ", Hex(frame.error), " at ", Hex(frame.rip), " address ", Hex(address))
 	// The stack trace: the page table of the process is the one of this
 	// processor, and the process lock is held (user_range, user_copy_from_process, user_copy_to_process).
 	if first {
@@ -2907,8 +2973,10 @@ process_fault_report :: proc "contextless" (index: u32, frame: ^Frame, address: 
 
 process_name :: proc "contextless" (process: ^Process) -> string {
 	count := 0
+
 	for count < len(process.name) && process.name[count] != 0 {
 		count += 1
 	}
+
 	return string(process.name[:count])
 }

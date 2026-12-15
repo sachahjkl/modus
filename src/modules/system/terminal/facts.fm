@@ -82,7 +82,7 @@ Interface_Text_In_Cell_Font :: struct {
 // the process writes on.
 @(log_fact = "terminal: the view stays at line {line}, {shown_process} continues")
 View_Stays :: struct {
-	line:          u64,
+	line: u64,
 	shown_process: value_kinds.Module_Name_Field,
 }
 
@@ -135,20 +135,20 @@ Stopped_After_Refused_Records :: struct {
 // terminal.
 @(log_fact = "terminal: {shown_process} wrote {lines_per_second} lines in one second, {records_per_second} records, with {kernel_entries_per_million} kernel entries for one million records; the terminal drew {pictures_per_second} pictures")
 Second_Measured :: struct {
-	lines_per_second:          u64,
-	records_per_second:        u64,
+	lines_per_second:   u64,
+	records_per_second: u64,
 	kernel_entries_per_million: u64,
-	pictures_per_second:       u64,
-	shown_process:             value_kinds.Module_Name_Field,
+	pictures_per_second:        u64,
+	shown_process: value_kinds.Module_Name_Field,
 }
 
 // A press on a part of the scroll bar of the completion list asked the
 // process for its rows from a first row.
 @(log_fact = "terminal: a press on {scroll_part} of the scroll bar of the completion list of {shown_process}: the rows from {first_row} of {rows}")
 List_Scroll_Pressed :: struct {
-	first_row:     u64,
-	rows:          u64,
-	scroll_part:   [32]u8,
+	first_row:   u64,
+	rows:        u64,
+	scroll_part: [32]u8,
 	shown_process: value_kinds.Module_Name_Field,
 }
 
@@ -156,16 +156,16 @@ List_Scroll_Pressed :: struct {
 // first row.
 @(log_fact = "terminal: the wheel moves the completion list of {shown_process}: the rows from {first_row} of {rows}")
 List_Wheel_Moved :: struct {
-	first_row:     u64,
-	rows:          u64,
+	first_row: u64,
+	rows:      u64,
 	shown_process: value_kinds.Module_Name_Field,
 }
 
 // A drag of the thumb of the scroll bar of the completion list ended.
 @(log_fact = "terminal: a drag of the thumb of the scroll bar of the completion list of {shown_process}: the rows from {first_row} of {rows}")
 List_Thumb_Dragged :: struct {
-	first_row:     u64,
-	rows:          u64,
+	first_row: u64,
+	rows:      u64,
 	shown_process: value_kinds.Module_Name_Field,
 }
 
@@ -193,8 +193,8 @@ Wheel_Follows :: struct {
 // The wheel moved the view of the lines to a line.
 @(log_fact = "terminal: the wheel moves the view of {shown_process}: the view starts at line {line} of {lines}")
 Wheel_At_Line :: struct {
-	line:          u64,
-	lines:         u64,
+	line:  u64,
+	lines: u64,
 	shown_process: value_kinds.Module_Name_Field,
 }
 
@@ -210,10 +210,10 @@ Scroll_Follows :: struct {
 // The pointer moved the view of the lines to a line, by the scroll bar.
 @(log_fact = "terminal: {scroll_act} {scroll_part} of the scroll bar of {shown_process}: the view starts at line {line} of {lines}")
 Scroll_At_Line :: struct {
-	line:          u64,
-	lines:         u64,
-	scroll_act:    [16]u8,
-	scroll_part:   [32]u8,
+	line:        u64,
+	lines:       u64,
+	scroll_act:  [16]u8,
+	scroll_part: [32]u8,
 	shown_process: value_kinds.Module_Name_Field,
 }
 
@@ -227,8 +227,8 @@ Paste_Without_Process :: struct {
 // typed.
 @(log_fact = "terminal: the paste of {characters} characters is larger than the room of {room} keys of {shown_process}: nothing is typed")
 Paste_Too_Large :: struct {
-	characters:    u64,
-	room:          u64,
+	characters: u64,
+	room:       u64,
 	shown_process: value_kinds.Module_Name_Field,
 }
 

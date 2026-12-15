@@ -53,12 +53,12 @@ TURNS_SIN_8 :: 0.10422916220813984
 
 @(private = "file")
 turns_finite_f32 :: #force_inline proc "contextless" (v: f32) -> bool {
-	return (transmute(u32)v & 0x7F80_0000) != 0x7F80_0000
+	return (transmute(u32) v & 0x7F80_0000) != 0x7F80_0000
 }
 
 @(private = "file")
 turns_finite_f64 :: #force_inline proc "contextless" (v: f64) -> bool {
-	return (transmute(u64)v & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000
+	return (transmute(u64) v & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000
 }
 
 @(private = "file")
@@ -130,6 +130,7 @@ matrix_4x4_is_finite :: proc "contextless" (m: Matrix_4x4) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -144,31 +145,31 @@ matrix_4x4_transform_vec4 :: proc "contextless" (m: Matrix_4x4, v: [4]f32) -> [4
 }
 
 matrix_4x4_rotate_x :: proc "contextless" (angle_turns: f64) -> Matrix_4x4 {
-	c := f32(cosine_turns(angle_turns))
-	s := f32(sine_turns(angle_turns))
-	m := matrix_4x4_identity()
-	m[5] = c
-	m[6] = s
-	m[9] = -s
+	c    := f32(cosine_turns(angle_turns))
+	s    := f32(sine_turns(angle_turns))
+	m    := matrix_4x4_identity()
+	m[5]  = c
+	m[6]  = s
+	m[9]  = -s
 	m[10] = c
 	return m
 }
 
 matrix_4x4_rotate_y :: proc "contextless" (angle_turns: f64) -> Matrix_4x4 {
-	c := f32(cosine_turns(angle_turns))
-	s := f32(sine_turns(angle_turns))
-	m := matrix_4x4_identity()
-	m[0] = c
-	m[2] = -s
-	m[8] = s
+	c    := f32(cosine_turns(angle_turns))
+	s    := f32(sine_turns(angle_turns))
+	m    := matrix_4x4_identity()
+	m[0]  = c
+	m[2]  = -s
+	m[8]  = s
 	m[10] = c
 	return m
 }
 
 matrix_4x4_rotate_z :: proc "contextless" (angle_turns: f64) -> Matrix_4x4 {
-	c := f32(cosine_turns(angle_turns))
-	s := f32(sine_turns(angle_turns))
-	m := matrix_4x4_identity()
+	c   := f32(cosine_turns(angle_turns))
+	s   := f32(sine_turns(angle_turns))
+	m   := matrix_4x4_identity()
 	m[0] = c
 	m[1] = s
 	m[4] = -s
@@ -195,8 +196,8 @@ matrix_4x4_perspective_turns :: proc "contextless" (
 		return {}, false
 	}
 	half := fov_y_turns * 0.5
-	s := sine_turns(half)
-	c := cosine_turns(half)
+	s    := sine_turns(half)
+	c    := cosine_turns(half)
 	if !turns_finite_f64(s) || !turns_finite_f64(c) || s <= 0 {
 		return {}, false
 	}
@@ -217,11 +218,13 @@ sqrt_f64_positive :: proc "contextless" (x: f64) -> f64 {
 		return 0
 	}
 	// Bit-seeded Newton-Raphson reaches full f64 precision in 6 iterations.
-	bits := transmute(u64)x
+	bits  := transmute(u64) x
 	guess := transmute(f64)((bits >> 1) + (0x3FF0_0000_0000_0000 >> 1))
-	for _ in 0 ..< 6 {
+
+	for _ in 0..<6 {
 		guess = 0.5 * (guess + x / guess)
 	}
+
 	return guess
 }
 
@@ -237,9 +240,9 @@ matrix_4x4_look_at :: proc "contextless" (eye, target, up: [3]f32) -> (m: Matrix
 	if !vec3_finite(eye) || !vec3_finite(target) || !vec3_finite(up) {
 		return {}, false
 	}
-	fx := f64(target[0]) - f64(eye[0])
-	fy := f64(target[1]) - f64(eye[1])
-	fz := f64(target[2]) - f64(eye[2])
+	fx   := f64(target[0]) - f64(eye[0])
+	fy   := f64(target[1]) - f64(eye[1])
+	fz   := f64(target[2]) - f64(eye[2])
 	flen := sqrt_f64_positive(fx * fx + fy * fy + fz * fz)
 	if flen <= 1e-9 {
 		return {}, false
@@ -249,10 +252,10 @@ matrix_4x4_look_at :: proc "contextless" (eye, target, up: [3]f32) -> (m: Matrix
 	fz /= flen
 
 	ux, uy, uz := f64(up[0]), f64(up[1]), f64(up[2])
-	sx := fy * uz - fz * uy
-	sy := fz * ux - fx * uz
-	sz := fx * uy - fy * ux
-	slen := sqrt_f64_positive(sx * sx + sy * sy + sz * sz)
+	sx         := fy * uz - fz * uy
+	sy         := fz * ux - fx * uz
+	sz         := fx * uy - fy * ux
+	slen       := sqrt_f64_positive(sx * sx + sy * sy + sz * sz)
 	if slen <= 1e-9 {
 		return {}, false
 	}

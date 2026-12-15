@@ -41,8 +41,8 @@ execute_bit_test :: proc "contextless" (
 	offset_from_register: bool,
 ) -> Step_Outcome {
 	width := operand_width_from_prefixes(prefixes)
-	bits := u64(width_bit_count(width))
-	bit := offset & (bits - 1)
+	bits  := u64(width_bit_count(width))
+	bit   := offset & (bits - 1)
 	value: u64
 	address: u64
 	if modrm.is_register {
@@ -50,7 +50,7 @@ execute_bit_test :: proc "contextless" (
 	} else {
 		address = resolve_effective_address(cpu, modrm, cursor.current_rip, true)
 		if offset_from_register {
-			signed := sign_extend_to_i64(offset, width)
+			signed  := sign_extend_to_i64(offset, width)
 			address += u64(signed >> uint(trailing_zero_count(bits))) * u64(width)
 		}
 		read_value, read_outcome := read_memory_width(cpu, physical_memory, cursor.start_rip, address, width)
@@ -60,7 +60,7 @@ execute_bit_test :: proc "contextless" (
 		value = read_value
 	}
 	selected := (value >> bit) & 1
-	result := value
+	result   := value
 	switch operation {
 	case .Test:
 	case .Set:
@@ -97,15 +97,15 @@ execute_double_shift :: proc "contextless" (cpu: ^Processor_State, destination, 
 	mask := width_mask(width)
 	bits := u64(width_bit_count(width))
 	destination_masked := destination & mask
-	source_masked := source & mask
+	source_masked      := source & mask
 	carry: bool
 	if count < bits {
 		if left {
 			result = ((destination_masked << count) | (source_masked >> (bits - count))) & mask
-			carry = (destination_masked >> (bits - count)) & 1 != 0
+			carry  = (destination_masked >> (bits - count)) & 1 != 0
 		} else {
 			result = ((destination_masked >> count) | (source_masked << (bits - count))) & mask
-			carry = (destination_masked >> (count - 1)) & 1 != 0
+			carry  = (destination_masked >> (count - 1)) & 1 != 0
 		}
 	} else {
 		// Only a 16-bit operand reaches here: the processor shifts the
@@ -113,10 +113,10 @@ execute_double_shift :: proc "contextless" (cpu: ^Processor_State, destination, 
 		joined := (destination_masked << 16) | source_masked if left else (source_masked << 16) | destination_masked
 		if left {
 			result = ((joined << count) >> 16) & mask
-			carry = (joined >> (32 - count)) & 1 != 0
+			carry  = (joined >> (32 - count)) & 1 != 0
 		} else {
 			result = (joined >> count) & mask
-			carry = (joined >> (count - 1)) & 1 != 0
+			carry  = (joined >> (count - 1)) & 1 != 0
 		}
 	}
 	set_flag(cpu, RFLAGS_CF, carry)
@@ -208,7 +208,7 @@ integer_two_byte_step :: proc "contextless" (cpu: ^Processor_State, physical_mem
 			return modrm_outcome, true
 		}
 		operation, _ := enum_word_bit_test((opcode >> 3) & 3)
-		offset := read_register(cpu, modrm.reg_index, width, prefixes.has_rex)
+		offset       := read_register(cpu, modrm.reg_index, width, prefixes.has_rex)
 		return execute_bit_test(cpu, physical_memory, cursor, prefixes, operation, modrm, offset, true), true
 	case 0xBA:
 		modrm, modrm_outcome := decode_modrm(cpu, physical_memory, cursor, prefixes)
@@ -239,8 +239,8 @@ integer_two_byte_step :: proc "contextless" (cpu: ^Processor_State, physical_mem
 			return read_outcome, true
 		}
 		masked := source & width_mask(width)
-		ones := intrinsics.count_ones(masked)
-		flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_SF | RFLAGS_AF | RFLAGS_PF | RFLAGS_ZF)
+		ones   := intrinsics.count_ones(masked)
+		flags  := cpu.rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_SF | RFLAGS_AF | RFLAGS_PF | RFLAGS_ZF)
 		if masked == 0 {
 			flags |= RFLAGS_ZF
 		}
@@ -305,12 +305,12 @@ integer_two_byte_step :: proc "contextless" (cpu: ^Processor_State, physical_mem
 			return integer_invalid(cpu, cursor), true
 		}
 		store_width := Operand_Width.Bits_64 if prefixes.rex_w else Operand_Width.Bits_32
-		value := read_register(cpu, modrm.reg_index, store_width, prefixes.has_rex)
+		value       := read_register(cpu, modrm.reg_index, store_width, prefixes.has_rex)
 		if write_outcome := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, store_width, prefixes.has_rex, value); write_outcome != .Running {
 			return write_outcome, true
 		}
 		return integer_finish(cpu, cursor), true
-	case 0xC8 ..= 0xCF:
+	case 0xC8..=0xCF:
 		// bswap. With a 16-bit operand the result is not defined; the
 		// processors clear the low word, and so does this one.
 		register := (opcode - 0xC8) | (u8(8) if prefixes.rex_b else 0)

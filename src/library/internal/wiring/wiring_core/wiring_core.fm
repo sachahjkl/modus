@@ -40,7 +40,7 @@ LIST_PAGE_ASKERS_MOST :: 4
 // needs them (payer, its index in the processes), so one asker fills no
 // more of the table than its own budget pays.
 Wiring_Tables_Port :: struct {
-	user:           rawptr,
+	user: rawptr,
 	processes_grow: proc "contextless" (user: rawptr, count: int) -> []Process_Entry,
 	wirings_grow:   proc "contextless" (user: rawptr, count: int, payer: int) -> []Wiring_Entry,
 }
@@ -72,9 +72,9 @@ Generic_Type_Kept :: struct {
 
 // Tracked state of one registered process.
 Process_Entry :: struct {
-	active:             bool,
-	id:                 ws.Process_Identity,
-	flags:              ws.Process_Flags,
+	active: bool,
+	id:     ws.Process_Identity,
+	flags:  ws.Process_Flags,
 	module_offset:      u64,
 	module_size:        u64,
 	has_list_page:      bool,
@@ -84,30 +84,30 @@ Process_Entry :: struct {
 	generic_types:      [GENERIC_TYPES_OF_A_PROCESS_MOST]Generic_Type_Kept,
 	generic_type_count: int,
 	visit_mark:         u32, // The search of a cycle that reached the process last (graph_reaches).
-	principal:          u64, // The principal of its session, which the root service gave with Register_Process.
+	principal: u64, // The principal of its session, which the root service gave with Register_Process.
 }
 
 // Tracked state of one active wiring.
 Wiring_Entry :: struct {
-	active:              bool,
-	number:              u32, // Unique non-zero wiring number (tag of its ends).
-	asker_index:         int, // Process index of asker, or DETACHED_PROCESS_INDEX.
-	writer_index:        int, // Process index of writer, or DETACHED_PROCESS_INDEX.
-	reader_index:        int, // Process index of reader (asker for Asker), or DETACHED_PROCESS_INDEX.
+	active:       bool,
+	number:       u32, // Unique non-zero wiring number (tag of its ends).
+	asker_index:  int, // Process index of asker, or DETACHED_PROCESS_INDEX.
+	writer_index: int, // Process index of writer, or DETACHED_PROCESS_INDEX.
+	reader_index: int, // Process index of reader (asker for Asker), or DETACHED_PROCESS_INDEX.
 	writer_stream_index: u32, // Record output index (0 for log).
 	reader_stream_index: u32, // Record input index (0 for asker).
-	pace:                output.Wiring_Pace,
-	writer_is_log:       bool,
-	reader_is_asker:     bool,
-	writer_counted:      bool,
-	reader_counted:      bool,
-	writer_answered:     bool,
-	reader_answered:     bool,
-	writer_closed:       bool,
-	reader_closed:       bool,
-	asked_counted:       bool,
-	end_written:         bool,
-	dropped_told:        bool,
+	pace: output.Wiring_Pace,
+	writer_is_log:   bool,
+	reader_is_asker: bool,
+	writer_counted:  bool,
+	reader_counted:  bool,
+	writer_answered: bool,
+	reader_answered: bool,
+	writer_closed:   bool,
+	reader_closed:   bool,
+	asked_counted:   bool,
+	end_written:     bool,
+	dropped_told:    bool,
 	// Stall-deadline tracking for Always_Holds_Writer wirings whose ring
 	// stays full with no reader progress.
 	stall_active:        bool,
@@ -117,48 +117,48 @@ Wiring_Entry :: struct {
 
 // Whole pure state of the delegated wiring service.
 State :: struct {
-	processes:           []Process_Entry, // In the memory of tables: they grow and never move.
-	wirings:             []Wiring_Entry,
-	tables:              Wiring_Tables_Port,
-	visit_generation:    u32, // The number of the last search of a cycle.
-	wiring_number_next:  u32,
-	wirings_running:     int,
-	list_page_holders:   int,
-	log_output_bytes:    [output.DESCRIPTION_FILE_BYTES_MOST]u8,
-	log_output_size:     int,
+	processes: []Process_Entry, // In the memory of tables: they grow and never move.
+	wirings:   []Wiring_Entry,
+	tables:    Wiring_Tables_Port,
+	visit_generation:   u32, // The number of the last search of a cycle.
+	wiring_number_next: u32,
+	wirings_running:    int,
+	list_page_holders:  int,
+	log_output_bytes:   [output.DESCRIPTION_FILE_BYTES_MOST]u8,
+	log_output_size:    int,
 }
 
 // One resolved row of a wiring list plan.
 Row_Plan :: struct {
-	row:                   output.Checked_Wiring,
-	writer_index:          int, // Process index, or CHILD_PROCESS_INDEX.
-	reader_index:          int, // Process index, or CHILD_PROCESS_INDEX.
-	writer_is_log_file:    bool,
-	writer_file_offset:    u64,
-	writer_file_size:      u64,
-	description:           u32,
-	terms_size:            u32,
-	condition:             output.Writer_Condition,
-	has_condition:         bool,
-	deferred:              bool,
-	resolved:              bool,
-	fixes:                 bool,
-	keeps_type:            bool,
-	paired:                bool, // The writer is a record output Paired: its ring pairs with the source of row.paired_row.
-	by_principal:          bool, // The writer is a record output By_Principal: its ring takes the records of the principal of its reader.
-	allocated_slot:        int, // Wiring slot index allocated in State.wirings, or -1.
-	allocated_number:      u32,
+	row: output.Checked_Wiring,
+	writer_index:       int, // Process index, or CHILD_PROCESS_INDEX.
+	reader_index:       int, // Process index, or CHILD_PROCESS_INDEX.
+	writer_is_log_file: bool,
+	writer_file_offset: u64,
+	writer_file_size:   u64,
+	description:        u32,
+	terms_size:         u32,
+	condition:     output.Writer_Condition,
+	has_condition: bool,
+	deferred:      bool,
+	resolved:      bool,
+	fixes:         bool,
+	keeps_type:    bool,
+	paired:        bool, // The writer is a record output Paired: its ring pairs with the source of row.paired_row.
+	by_principal:  bool, // The writer is a record output By_Principal: its ring takes the records of the principal of its reader.
+	allocated_slot:   int, // Wiring slot index allocated in State.wirings, or -1.
+	allocated_number: u32,
 }
 
 // Scratch workspace for resolving one wiring list without heap allocation.
 Plan_Work :: struct {
-	asker_index: int,
-	command_op:  u32,
-	form:        output.Wiring_List_Form,
-	list:        output.Checked_Wiring_List,
+	asker_index:  int,
+	command_op:   u32,
+	form:         output.Wiring_List_Form,
+	list:         output.Checked_Wiring_List,
 	child_offset: u64,
 	child_size:   u64,
-	plans:       [output.WIRING_LIST_ROW_LIMIT]Row_Plan,
+	plans:        [output.WIRING_LIST_ROW_LIMIT]Row_Plan,
 }
 
 // Callback queried by plan_resolve to inspect a running process's wiring
@@ -175,13 +175,13 @@ Completion_Effect :: enum u8 {
 }
 
 Completion_Action :: struct {
-	effect:       Completion_Effect,
-	wiring_slot:  int, // Index into State.wirings, or -1.
+	effect:        Completion_Effect,
+	wiring_slot:   int, // Index into State.wirings, or -1.
 	wiring_number: u32,
-	end_word:     output.End_Word,
-	first_drop:   bool, // True on the first Dropped_Word for this wiring.
-	side_status:  call_outcome.Call_Outcome,
-	border_ok:    bool,
+	end_word:      output.End_Word,
+	first_drop:    bool, // True on the first Dropped_Word for this wiring.
+	side_status:   call_outcome.Call_Outcome,
+	border_ok:     bool,
 }
 
 // Action returned for each wiring affected by a process stop or revocation.
@@ -191,8 +191,8 @@ Stop_Action_Kind :: enum u8 {
 }
 
 Stop_Action :: struct {
-	kind:          Stop_Action_Kind,
-	wiring_slot:   int,
+	kind:        Stop_Action_Kind,
+	wiring_slot: int,
 	wiring_number: u32,
 	end_word:      output.End_Word,
 	stop_cause:    op.Stop_Cause,
@@ -205,7 +205,7 @@ Stop_Action :: struct {
 // wiring_number_next = 1 and the built-in description file for
 // output.Log_Output_Record.
 state_init :: proc "contextless" (s: ^State, tables: Wiring_Tables_Port) {
-	s^ = {}
+	s^       = {}
 	s.tables = tables
 	s.wiring_number_next = 1
 	if size, ok := output.log_output_file_write(s.log_output_bytes[:]); ok {
@@ -281,11 +281,13 @@ process_find :: proc "contextless" (s: ^State, id: ws.Process_Identity) -> (inde
 	if !ws.process_identity_valid(id) {
 		return -1, false
 	}
+
 	for &entry, idx in s.processes {
 		if entry.active && entry.id == id {
 			return idx, true
 		}
 	}
+
 	return -1, false
 }
 
@@ -302,6 +304,7 @@ process_register :: proc "contextless" (s: ^State, id: ws.Process_Identity, modu
 		return -1, .Argument_Refused, make_error(command_op, .Bad_Value, .Modules, 0, i64(min(module_offset, 1 << 62)), i64(min(module_size, 1 << 62)))
 	}
 	free_index := -1
+
 	for &entry, idx in s.processes {
 		if !entry.active {
 			if free_index < 0 {
@@ -315,12 +318,13 @@ process_register :: proc "contextless" (s: ^State, id: ws.Process_Identity, modu
 			if entry.id.serial != id.serial {
 				return -1, .Name_Already_Taken, make_error(command_op, .Exists, .Processes, 0, i64(id.slot), 0, i64(entry.id.serial))
 			}
-			entry.flags = flags
+			entry.flags         = flags
 			entry.module_offset = module_offset
-			entry.module_size = module_size
+			entry.module_size   = module_size
 			return idx, .Succeeded, {}
 		}
 	}
+
 	if free_index < 0 {
 		// No free entry: the table grows, as the budget pays.
 		free_index = len(s.processes)
@@ -329,9 +333,9 @@ process_register :: proc "contextless" (s: ^State, id: ws.Process_Identity, modu
 		}
 	}
 	s.processes[free_index] = {
-		active        = true,
-		id            = id,
-		flags         = flags,
+		active = true,
+		id     = id,
+		flags  = flags,
 		module_offset = module_offset,
 		module_size   = module_size,
 	}
@@ -396,12 +400,13 @@ make_error :: proc "contextless" (operation: u32, kind: errors.Kind, unit: error
 
 @(private = "file")
 generic_input_of :: proc "contextless" (file: []u8) -> (index: u32, wirings: module.Wiring_Count, ok: bool) {
-	for row in 1 ..= module.count(file, .Record_Inputs) {
+	for row in 1..=module.count(file, .Record_Inputs) {
 		value, row_wirings, _, _, row_ok := module.record_input(file, row)
 		if row_ok && value.record == 0 {
 			return row, row_wirings, true
 		}
 	}
+
 	return 0, {}, false
 }
 
@@ -430,14 +435,17 @@ generic_type_fixed :: proc "contextless" (s: ^State, work: ^Plan_Work, image: []
 	if input_index == 0 || proc_index == DETACHED_PROCESS_INDEX {
 		return nil, false, 0, 0, 0, false
 	}
-	for other in 1 ..= work.list.row_count {
+
+	for other in 1..=work.list.row_count {
 		plan := &work.plans[other - 1]
 		if other != number && plan.fixes && plan.reader_index == proc_index && plan.row.reader_index == input_index {
 			return plan_file_slice(s, image, plan.writer_is_log_file, plan.writer_file_offset, plan.writer_file_size), plan.writer_is_log_file, plan.writer_file_offset, plan.writer_file_size, plan.description, true
 		}
 	}
+
 	if process_index_valid(s, proc_index) {
 		entry := &s.processes[proc_index]
+
 		for kept in entry.generic_types[:entry.generic_type_count] {
 			if kept.index == input_index {
 				return plan_file_slice(s, image, kept.is_log_file, kept.file_offset, kept.file_size), kept.is_log_file, kept.file_offset, kept.file_size, kept.description, true
@@ -449,18 +457,19 @@ generic_type_fixed :: proc "contextless" (s: ^State, work: ^Plan_Work, image: []
 
 @(private = "file")
 generic_types_listed :: proc "contextless" (work: ^Plan_Work, number: u32, proc_index: int) -> (listed: int) {
-	for other in 1 ..= work.list.row_count {
+	for other in 1..=work.list.row_count {
 		plan := &work.plans[other - 1]
 		if other != number && plan.fixes && plan.reader_index == proc_index {
 			listed += 1
 		}
 	}
+
 	return listed
 }
 
 @(private = "file")
 deferred_type_fixed :: proc "contextless" (s: ^State, work: ^Plan_Work, image: []u8, number: u32) -> bool {
-	plan := &work.plans[number - 1]
+	plan        := &work.plans[number - 1]
 	writer_file := plan_file_slice(s, image, plan.writer_is_log_file, plan.writer_file_offset, plan.writer_file_size)
 	if len(writer_file) == 0 {
 		return false
@@ -488,20 +497,23 @@ deferred_type_fixed :: proc "contextless" (s: ^State, work: ^Plan_Work, image: [
 // wiring in an earlier row of this list or among active wirings.
 @(private = "file")
 record_input_taken :: proc "contextless" (s: ^State, work: ^Plan_Work, number: u32, reader_idx: int, reader_stream: u32) -> bool {
-	for before in 1 ..< number {
+	for before in 1..<number {
 		plan := &work.plans[before - 1]
 		if plan.reader_index == reader_idx && plan.row.reader_end != .Asker && plan.row.reader_index == reader_stream {
 			return true
 		}
 	}
+
 	if reader_idx < 0 {
 		return false
 	}
+
 	for &kept in s.wirings {
 		if kept.active && kept.reader_index == reader_idx && !kept.reader_is_asker && kept.reader_stream_index == reader_stream {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -528,6 +540,7 @@ graph_reaches :: proc "contextless" (s: ^State, work: ^Plan_Work, row_limit: u32
 		for &entry in s.processes {
 			entry.visit_mark = 0
 		}
+
 		s.visit_generation = 1
 	}
 	mark := s.visit_generation
@@ -538,6 +551,7 @@ graph_reaches :: proc "contextless" (s: ^State, work: ^Plan_Work, row_limit: u32
 		}
 		return idx >= 0 && idx < len(s.processes) && s.processes[idx].visit_mark == mark
 	}
+
 	reach :: proc "contextless" (s: ^State, idx: int, mark: u32, child_reached: ^bool) -> (added: bool) {
 		if idx == CHILD_PROCESS_INDEX {
 			added = !child_reached^
@@ -551,8 +565,10 @@ graph_reaches :: proc "contextless" (s: ^State, work: ^Plan_Work, row_limit: u32
 		return true
 	}
 	_ = reach(s, from_proc, mark, &child_reached)
+
 	for {
 		added := false
+
 		for &kept in s.wirings {
 			if !kept.active || kept.writer_index < 0 || kept.reader_index < 0 || !reached(s, kept.writer_index, mark, child_reached) {
 				continue
@@ -562,7 +578,8 @@ graph_reaches :: proc "contextless" (s: ^State, work: ^Plan_Work, row_limit: u32
 			}
 			added = reach(s, kept.reader_index, mark, &child_reached) || added
 		}
-		for row_num in 1 ..< row_limit {
+
+		for row_num in 1..<row_limit {
 			plan := &work.plans[row_num - 1]
 			if !node_valid(s, plan.writer_index) || !node_valid(s, plan.reader_index) || !reached(s, plan.writer_index, mark, child_reached) {
 				continue
@@ -572,6 +589,7 @@ graph_reaches :: proc "contextless" (s: ^State, work: ^Plan_Work, row_limit: u32
 			}
 			added = reach(s, plan.reader_index, mark, &child_reached) || added
 		}
+
 		if !added {
 			return false
 		}
@@ -594,29 +612,30 @@ resolve_end_from_request :: proc "contextless" (s: ^State, work: ^Plan_Work, req
 		if lent.present == 0 {
 			return -1, facts, false
 		}
-		idx := process_find(s, {lent.process_slot, lent.process_serial}) or {
+		idx := process_find(s, { lent.process_slot, lent.process_serial }) or {
 			return -1, facts, false
 		}
-		facts.started_by_asker = lent.started_by_asker != 0
+		facts.started_by_asker        = lent.started_by_asker != 0
 		facts.started_by_start_policy = lent.started_by_start_policy != 0
-		facts.audit_wired_by_root = lent.audit_wired_by_root != 0
+		facts.audit_wired_by_root     = lent.audit_wired_by_root != 0
 		return idx, facts, true
 	case .Connected:
-		for i in 0 ..< req.connected_count {
+		for i in 0..<req.connected_count {
 			conn := &req.connected[i]
 			if conn.handle_number == place {
 				if conn.present == 0 {
 					return -1, facts, false
 				}
-				idx := process_find(s, {conn.process_slot, conn.process_serial}) or {
+				idx := process_find(s, { conn.process_slot, conn.process_serial }) or {
 					return -1, facts, false
 				}
 				facts.asker_acts_for_principal = conn.asker_acts_for_principal != 0
-				facts.process_is_a_service = conn.process_is_a_service != 0
+				facts.process_is_a_service     = conn.process_is_a_service != 0
 				facts.asker_holds_a_connection = conn.asker_holds_a_connection != 0
 				return idx, facts, true
 			}
 		}
+
 		return -1, facts, false
 	case .None:
 	}
@@ -648,9 +667,9 @@ audit_row_allowed :: proc "contextless" (form: output.Wiring_List_Form, row: out
 // Each refusal names the field and the row, and changes no state.
 @(private = "file")
 paired_source_of :: proc "contextless" (work: ^Plan_Work, number: u32, writer_idx: int, input_index: u32, has_input: bool) -> (source: ^Row_Plan, status: call_outcome.Call_Outcome, refusal: errors.Error_Record) {
-	plan := &work.plans[number - 1]
-	row := plan.row
-	found := i64(number)
+	plan    := &work.plans[number - 1]
+	row     := plan.row
+	found   := i64(number)
 	op_code := work.command_op
 	if row.writer_end == .Child {
 		return nil, .Operation_Unsupported, make_error(op_code, .Unsupported, .Wiring_Rows, i64(output.Wiring_Field.Writer_End), i64(row.writer_end), 0, found)
@@ -670,19 +689,21 @@ paired_source_of :: proc "contextless" (work: ^Plan_Work, number: u32, writer_id
 	if !has_input || source.row.reader_end == .Asker || source.reader_index != writer_idx || source.row.reader_index != input_index || source.writer_index == writer_idx {
 		return nil, .Argument_Refused, make_error(op_code, .Bad_Value, .Wiring_Rows, i64(output.Wiring_Field.Paired_Row), i64(pair), 0, found)
 	}
-	for other in 1 ..= work.list.row_count {
+
+	for other in 1..=work.list.row_count {
 		if other != number && work.plans[other - 1].paired && work.plans[other - 1].row.paired_row == pair {
 			return nil, .Name_Already_Taken, make_error(op_code, .Exists, .Wirings, i64(output.Wiring_Field.Paired_Row), i64(pair), 0, found)
 		}
 	}
+
 	return source, .Succeeded, {}
 }
 
 @(private = "file")
 resolve_row :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req: ^ws.Resolved_Wiring_Request, work: ^Plan_Work, number: u32, first_pass: bool) -> (status: call_outcome.Call_Outcome, refusal: errors.Error_Record) {
-	plan := &work.plans[number - 1]
-	row := plan.row
-	found := i64(number)
+	plan    := &work.plans[number - 1]
+	row     := plan.row
+	found   := i64(number)
 	op_code := work.command_op
 
 	if req.asker_is_start_policy != 0 {
@@ -735,8 +756,8 @@ resolve_row :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req:
 		}
 		plan.writer_is_log_file = true
 		plan.writer_file_offset = 0
-		plan.writer_file_size = 0
-		plan.description = output.DESCRIPTION_RECORD_INDEX
+		plan.writer_file_size   = 0
+		plan.description        = output.DESCRIPTION_RECORD_INDEX
 	} else {
 		wf, woff, wsize := process_file_slice(s, work, image, writer_idx)
 		if len(wf) == 0 {
@@ -745,7 +766,7 @@ resolve_row :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req:
 		writer_file = wf
 		plan.writer_is_log_file = false
 		plan.writer_file_offset = woff
-		plan.writer_file_size = wsize
+		plan.writer_file_size   = wsize
 		output_row, pairing, _, output_ok := module.record_output(writer_file, row.writer_index)
 		if !output_ok {
 			outputs := max(module.count(writer_file, .Record_Outputs), 1) - 1
@@ -776,8 +797,8 @@ resolve_row :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req:
 				writer_file = fixed_file
 				plan.writer_is_log_file = fixed_is_log
 				plan.writer_file_offset = fixed_off
-				plan.writer_file_size = fixed_size
-				plan.description = fixed_desc
+				plan.writer_file_size   = fixed_size
+				plan.description        = fixed_desc
 			case .Not_Fixed:
 				return .Argument_Refused, make_error(op_code, .Bad_Value, .Record_Types, 0, i64(output.Description_Difference.Not_Fixed), 0, found)
 			case .Paired_Source:
@@ -788,14 +809,14 @@ resolve_row :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req:
 				writer_file = plan_file_slice(s, image, source.writer_is_log_file, source.writer_file_offset, source.writer_file_size)
 				plan.writer_is_log_file = source.writer_is_log_file
 				plan.writer_file_offset = source.writer_file_offset
-				plan.writer_file_size = source.writer_file_size
-				plan.description = source.description
+				plan.writer_file_size   = source.writer_file_size
+				plan.description        = source.description
 				plan.paired = true
 			}
 		}
 	}
 
-	reader_file := writer_file
+	reader_file        := writer_file
 	reader_description := plan.description
 	if row.reader_end != .Asker {
 		rf, _, _ := process_file_slice(s, work, image, reader_idx)
@@ -848,14 +869,14 @@ resolve_row :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req:
 	plan.has_condition = false
 	if row.condition_offset != 0 {
 		description, _ := module.record_stream_type(writer_file, plan.description)
-		terms_slice := list_copy[row.condition_offset:][:size_of(output.Condition_Terms)]
+		terms_slice    := list_copy[row.condition_offset:][:size_of(output.Condition_Terms)]
 		condition, cond_refusal, condition_ok := output.writer_condition_of_terms(terms_slice, writer_file, description)
 		if !condition_ok {
 			cond_refusal.operation = i64(op_code)
-			cond_refusal.found = found
+			cond_refusal.found     = found
 			return .Argument_Refused, cond_refusal
 		}
-		plan.condition = condition
+		plan.condition     = condition
 		plan.has_condition = true
 	}
 	return .Succeeded, {}
@@ -863,7 +884,7 @@ resolve_row :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req:
 
 @(private = "file")
 ends_needed :: proc "contextless" (work: ^Plan_Work, proc_idx: int) -> (needed: u32) {
-	for number in 1 ..= work.list.row_count {
+	for number in 1..=work.list.row_count {
 		plan := &work.plans[number - 1]
 		if plan.writer_index == proc_idx {
 			needed += 1
@@ -872,12 +893,13 @@ ends_needed :: proc "contextless" (work: ^Plan_Work, proc_idx: int) -> (needed: 
 			needed += 1
 		}
 	}
+
 	return needed
 }
 
 @(private = "file")
 connected_ends_needed :: proc "contextless" (work: ^Plan_Work, proc_idx: int) -> (needed: u32) {
-	for number in 1 ..= work.list.row_count {
+	for number in 1..=work.list.row_count {
 		plan := &work.plans[number - 1]
 		if plan.writer_index == proc_idx && plan.row.writer_end == .Connected {
 			needed += 1
@@ -886,6 +908,7 @@ connected_ends_needed :: proc "contextless" (work: ^Plan_Work, proc_idx: int) ->
 			needed += 1
 		}
 	}
+
 	return needed
 }
 
@@ -902,13 +925,14 @@ asker_ends_in :: proc "contextless" (s: ^State, asker_idx: int, proc_idx: int) -
 			held += 1
 		}
 	}
+
 	return held
 }
 
 @(private = "file")
 check_limits :: proc "contextless" (s: ^State, work: ^Plan_Work, ring_room: Ring_Room_Proc, ring_room_data: rawptr) -> (status: call_outcome.Call_Outcome, refusal: errors.Error_Record) {
 	op_code := work.command_op
-	rows := int(work.list.row_count)
+	rows    := int(work.list.row_count)
 	// No count of the wirings of an asker or of the machine: the wiring
 	// budget of the asker pays the rings, and the table grows here for each
 	// row of the list before any of them takes a place, so an allocation
@@ -916,10 +940,12 @@ check_limits :: proc "contextless" (s: ^State, work: ^Plan_Work, ring_room: Ring
 	if !wirings_ensure(s, s.wirings_running + rows, work.asker_index) {
 		return .Budget_Or_Capacity_Exhausted, make_error(op_code, .Full, .Wirings, 0, i64(s.wirings_running + rows), i64(len(s.wirings)))
 	}
-	for number in 1 ..= work.list.row_count {
-		plan := &work.plans[number - 1]
-		ends := [2]int{plan.writer_index, plan.reader_index}
-		connected := [2]bool{plan.row.writer_end == .Connected, plan.row.reader_end == .Connected}
+
+	for number in 1..=work.list.row_count {
+		plan      := &work.plans[number - 1]
+		ends      := [2]int {plan.writer_index, plan.reader_index}
+		connected := [2]bool {plan.row.writer_end == .Connected, plan.row.reader_end == .Connected}
+
 		for proc_idx, side in ends {
 			// The ends of a process are what its budget pays: its library
 			// refuses an end that it cannot place, and the wiring ends.
@@ -945,6 +971,7 @@ check_limits :: proc "contextless" (s: ^State, work: ^Plan_Work, ring_room: Ring
 			}
 		}
 	}
+
 	return .Succeeded, {}
 }
 
@@ -964,16 +991,17 @@ plan_resolve :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req
 		list_refusal.operation = i64(command_op)
 		return .Argument_Refused, list_refusal
 	}
-	work.asker_index = asker_idx
-	work.command_op = command_op
-	work.form = form
+	work.asker_index  = asker_idx
+	work.command_op   = command_op
+	work.form         = form
 	work.child_offset = req.child_module_offset
-	work.child_size = req.child_module_size
+	work.child_size   = req.child_module_size
 
 	asker_rows := 0
-	for number in 1 ..= work.list.row_count {
+
+	for number in 1..=work.list.row_count {
 		work.plans[number - 1] = {
-			row            = work.list.rows[number - 1],
+			row = work.list.rows[number - 1],
 			allocated_slot = -1,
 		}
 		row_status, row_refusal := resolve_row(s, image, list_copy, req, work, number, true)
@@ -984,10 +1012,12 @@ plan_resolve :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req
 			asker_rows += 1
 		}
 	}
+
 	// Resolve deferred generic record outputs in topological sweeps.
-	for _ in 1 ..= work.list.row_count {
+	for _ in 1..=work.list.row_count {
 		progress := false
-		for number in 1 ..= work.list.row_count {
+
+		for number in 1..=work.list.row_count {
 			plan := &work.plans[number - 1]
 			if plan.deferred && !plan.resolved && deferred_type_fixed(s, work, image, number) {
 				row_status, row_refusal := resolve_row(s, image, list_copy, req, work, number, false)
@@ -995,14 +1025,16 @@ plan_resolve :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req
 					return row_status, row_refusal
 				}
 				plan.resolved = true
-				progress = true
+				progress      = true
 			}
 		}
+
 		if !progress {
 			break
 		}
 	}
-	for number in 1 ..= work.list.row_count {
+
+	for number in 1..=work.list.row_count {
 		plan := &work.plans[number - 1]
 		if plan.deferred && !plan.resolved {
 			row_status, row_refusal := resolve_row(s, image, list_copy, req, work, number, false)
@@ -1012,6 +1044,7 @@ plan_resolve :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req
 			plan.resolved = true
 		}
 	}
+
 	if form == .Start && asker_rows > output.WIRING_ASKER_ROWS_OF_A_START {
 		return .Argument_Refused, make_error(command_op, .Bad_Value, .Wiring_Rows, i64(output.Wiring_Field.Reader_End), i64(asker_rows), output.WIRING_ASKER_ROWS_OF_A_START)
 	}
@@ -1023,16 +1056,19 @@ wiring_number_take :: proc "contextless" (s: ^State) -> u32 {
 	if s.wiring_number_next == 0 {
 		s.wiring_number_next = 1
 	}
+
 	for {
 		number := s.wiring_number_next
-		s.wiring_number_next = number == max(u32) ? 1 : number + 1
+		s.wiring_number_next = number == max(u32) ?1: number + 1
 		in_use := false
+
 		for &kept in s.wirings {
 			if kept.active && kept.number == number {
 				in_use = true
 				break
 			}
 		}
+
 		if number != 0 && !in_use {
 			return number
 		}
@@ -1042,30 +1078,32 @@ wiring_number_take :: proc "contextless" (s: ^State) -> u32 {
 // wiring_slot_allocate claims a free slot in State.wirings for one resolved row.
 wiring_slot_allocate :: proc "contextless" (s: ^State, asker_index: int, plan: ^Row_Plan) -> (slot: int, number: u32, ok: bool) {
 	free_slot := -1
+
 	for &kept, idx in s.wirings {
 		if !kept.active {
 			free_slot = idx
 			break
 		}
 	}
+
 	if free_slot < 0 {
 		return -1, 0, false
 	}
 	number = wiring_number_take(s)
 	s.wirings[free_slot] = {
-		active              = true,
-		number              = number,
-		asker_index         = asker_index,
-		writer_index        = plan.writer_index,
-		reader_index        = plan.reader_index,
+		active       = true,
+		number       = number,
+		asker_index  = asker_index,
+		writer_index = plan.writer_index,
+		reader_index = plan.reader_index,
 		writer_stream_index = plan.row.writer_index,
 		reader_stream_index = plan.row.reader_index,
-		pace                = plan.row.pace,
-		writer_is_log       = plan.row.writer_stream == .Log,
-		reader_is_asker     = plan.row.reader_end == .Asker,
+		pace = plan.row.pace,
+		writer_is_log   = plan.row.writer_stream == .Log,
+		reader_is_asker = plan.row.reader_end == .Asker,
 	}
-	s.wirings_running += 1
-	plan.allocated_slot = free_slot
+	s.wirings_running    += 1
+	plan.allocated_slot   = free_slot
 	plan.allocated_number = number
 	return free_slot, number, true
 }
@@ -1119,6 +1157,7 @@ generic_type_keep :: proc "contextless" (entry: ^Process_Entry, plan: ^Row_Plan)
 			return
 		}
 	}
+
 	if entry.generic_type_count < len(entry.generic_types) {
 		entry.generic_types[entry.generic_type_count] = {
 			index       = plan.row.reader_index,
@@ -1138,7 +1177,7 @@ wiring_end_slot :: proc "contextless" (s: ^State, wiring_slot: int, asked: outpu
 	if !wiring_slot_valid(s, wiring_slot) {
 		return .None, false
 	}
-	kept := &s.wirings[wiring_slot]
+	kept        := &s.wirings[wiring_slot]
 	end_to_write = output.end_word_to_write(kept.end_written, asked)
 	if end_to_write != .None {
 		kept.end_written = true
@@ -1170,12 +1209,14 @@ wiring_end_slot :: proc "contextless" (s: ^State, wiring_slot: int, asked: outpu
 wiring_completion_apply :: proc "contextless" (s: ^State, proc_index: int, record: ring.Record) -> Completion_Action {
 	status, tag, answer, _, ok := output.wiring_completion_of_record(record)
 	wiring_slot := -1
+
 	for &kept, idx in s.wirings {
 		if kept.active && kept.number == record.tag && (kept.writer_index == proc_index || kept.reader_index == proc_index) {
 			wiring_slot = idx
 			break
 		}
 	}
+
 	if wiring_slot >= 0 {
 		kept := &s.wirings[wiring_slot]
 		// The end of log came in the writer's context, never through its wiring ring.
@@ -1186,11 +1227,11 @@ wiring_completion_apply :: proc "contextless" (s: ^State, proc_index: int, recor
 	if wiring_slot < 0 {
 		return {effect = .Unknown_Word, wiring_slot = -1, wiring_number = record.tag}
 	}
-	kept := &s.wirings[wiring_slot]
+	kept      := &s.wirings[wiring_slot]
 	is_writer := kept.writer_index == proc_index
-	answered := is_writer ? &kept.writer_answered : &kept.reader_answered
-	closed := is_writer ? &kept.writer_closed : &kept.reader_closed
-	counted := is_writer ? &kept.writer_counted : &kept.reader_counted
+	answered  := is_writer ? & kept.writer_answered: &kept.reader_answered
+	closed    := is_writer ? & kept.writer_closed: &kept.reader_closed
+	counted   := is_writer ? & kept.writer_counted: &kept.reader_counted
 
 	if counted^ && !answered^ {
 		answered^ = true
@@ -1208,12 +1249,12 @@ wiring_completion_apply :: proc "contextless" (s: ^State, proc_index: int, recor
 		}
 	}
 	if counted^ && !closed^ && ok && status == .Succeeded && answer == .Closed {
-		closed^ = true
+		closed^  = true
 		counted^ = false
 		s.processes[proc_index].ends_given -= 1
 		if kept.writer_closed && kept.reader_closed {
 			number := kept.number
-			_, _ = wiring_end_slot(s, wiring_slot, .None)
+			_, _    = wiring_end_slot(s, wiring_slot, .None)
 			return {effect = .End_Wiring, wiring_slot = wiring_slot, wiring_number = number, end_word = .None}
 		}
 		end_word := output.end_word_to_write(kept.end_written, .Side_Closed)
@@ -1222,7 +1263,7 @@ wiring_completion_apply :: proc "contextless" (s: ^State, proc_index: int, recor
 		}
 		return {effect = .Write_End_Word, wiring_slot = wiring_slot, wiring_number = kept.number, end_word = end_word}
 	}
-	first_drop := !kept.dropped_told
+	first_drop       := !kept.dropped_told
 	kept.dropped_told = true
 	return {effect = .Dropped_Word, wiring_slot = wiring_slot, wiring_number = kept.number, first_drop = first_drop}
 }
@@ -1236,6 +1277,7 @@ unwire_apply :: proc "contextless" (s: ^State, asker_id: ws.Process_Identity, wi
 	asker_idx := process_find(s, asker_id) or {
 		return -1, .None, false, .Nothing_Has_That_Name, make_error(command_op, .Absent, .Processes)
 	}
+
 	for &kept, idx in s.wirings {
 		if kept.active && kept.number == wiring_number {
 			if kept.asker_index != asker_idx {
@@ -1245,6 +1287,7 @@ unwire_apply :: proc "contextless" (s: ^State, asker_id: ws.Process_Identity, wi
 			return idx, written, empty, .Succeeded, {}
 		}
 	}
+
 	return -1, .None, false, .Nothing_Has_That_Name, make_error(command_op, .Absent, .Wirings)
 }
 
@@ -1254,7 +1297,8 @@ revoke_asker_apply :: proc "contextless" (s: ^State, asker_id: ws.Process_Identi
 	asker_idx := process_find(s, asker_id) or {
 		return 0, false
 	}
-	for idx in 0 ..< len(s.wirings) {
+
+	for idx in 0..<len(s.wirings) {
 		kept := &s.wirings[idx]
 		if !kept.active || kept.asker_index != asker_idx {
 			continue
@@ -1263,8 +1307,8 @@ revoke_asker_apply :: proc "contextless" (s: ^State, asker_id: ws.Process_Identi
 		end_word, asker_empty := wiring_end_slot(s, idx, .Revoked)
 		if count < len(actions) {
 			actions[count] = {
-				kind          = .End_Wiring,
-				wiring_slot   = idx,
+				kind        = .End_Wiring,
+				wiring_slot = idx,
 				wiring_number = number,
 				end_word      = end_word,
 				asker_index   = asker_idx,
@@ -1273,6 +1317,7 @@ revoke_asker_apply :: proc "contextless" (s: ^State, asker_id: ws.Process_Identi
 		}
 		count += 1
 	}
+
 	return count, true
 }
 
@@ -1282,11 +1327,12 @@ revoke_asker_apply :: proc "contextless" (s: ^State, asker_id: ws.Process_Identi
 // naming the process is detached (if its side already closed while the peer
 // stays open) or ended with the proper End_Word, and the process slot is freed.
 process_stop_apply :: proc "contextless" (s: ^State, notice: ws.Process_Stop_Notice, actions: []Stop_Action) -> (action_count: int, proc_index: int, matched: bool) {
-	idx := process_find(s, {notice.process_slot, notice.process_serial}) or {
+	idx := process_find(s, { notice.process_slot, notice.process_serial }) or {
 		return 0, -1, false
 	}
 	stopped_by_kernel := notice.kind == .Process_Stopped && notice.cause != .None
-	for w_idx in 0 ..< len(s.wirings) {
+
+	for w_idx in 0..<len(s.wirings) {
 		kept := &s.wirings[w_idx]
 		if !kept.active {
 			continue
@@ -1303,7 +1349,7 @@ process_stop_apply :: proc "contextless" (s: ^State, notice: ws.Process_Stop_Not
 		if end == .None {
 			continue
 		}
-		number := kept.number
+		number    := kept.number
 		asker_idx := kept.asker_index
 		if end == .Writer_Stopped && output.stop_step_of(kept.writer_closed, kept.reader_closed) == .Detach {
 			kept.writer_index = DETACHED_PROCESS_INDEX
@@ -1323,12 +1369,12 @@ process_stop_apply :: proc "contextless" (s: ^State, notice: ws.Process_Stop_Not
 		}
 		// If the process was both writer and asker, or stopped without kernel
 		// record, compute the final end word and stop fields.
-		cause := op.Stop_Cause.None
+		cause   := op.Stop_Cause.None
 		outcome := op.Stop_Outcome.None
-		asked := end
+		asked   := end
 		if end == .Writer_Stopped {
 			if stopped_by_kernel {
-				cause = notice.cause
+				cause   = notice.cause
 				outcome = notice.outcome
 			} else {
 				asked = .Revoked
@@ -1337,8 +1383,8 @@ process_stop_apply :: proc "contextless" (s: ^State, notice: ws.Process_Stop_Not
 		end_word, asker_empty := wiring_end_slot(s, w_idx, asked)
 		if action_count < len(actions) {
 			actions[action_count] = {
-				kind          = .End_Wiring,
-				wiring_slot   = w_idx,
+				kind        = .End_Wiring,
+				wiring_slot = w_idx,
 				wiring_number = number,
 				end_word      = end_word,
 				stop_cause    = cause,
@@ -1349,6 +1395,7 @@ process_stop_apply :: proc "contextless" (s: ^State, notice: ws.Process_Stop_Not
 		}
 		action_count += 1
 	}
+
 	if s.processes[idx].has_list_page && s.list_page_holders > 0 {
 		s.list_page_holders -= 1
 	}
@@ -1369,27 +1416,27 @@ wiring_stall_observe :: proc "contextless" (s: ^State, wiring_slot: int, ring_fu
 	}
 	kept := &s.wirings[wiring_slot]
 	if !kept.active || kept.pace != .Always_Holds_Writer {
-		kept.stall_active = false
-		kept.stalled_since_ms = 0
+		kept.stall_active        = false
+		kept.stalled_since_ms    = 0
 		kept.stalled_read_cursor = 0
 		return
 	}
 	if !ring_full {
-		kept.stall_active = false
-		kept.stalled_since_ms = 0
+		kept.stall_active        = false
+		kept.stalled_since_ms    = 0
 		kept.stalled_read_cursor = read_cursor
 		return
 	}
 	if !kept.stall_active {
-		kept.stall_active = true
-		kept.stalled_since_ms = now_ms
+		kept.stall_active        = true
+		kept.stalled_since_ms    = now_ms
 		kept.stalled_read_cursor = read_cursor
 		return
 	}
 	if read_cursor != kept.stalled_read_cursor {
 		// Reader made progress: clear the stall deadline immediately.
-		kept.stall_active = false
-		kept.stalled_since_ms = 0
+		kept.stall_active        = false
+		kept.stalled_since_ms    = 0
 		kept.stalled_read_cursor = read_cursor
 	}
 }
@@ -1403,7 +1450,8 @@ wiring_stall_expire :: proc "contextless" (s: ^State, now_ms: u64, actions: []St
 	if len(actions) == 0 {
 		return 0
 	}
-	for idx in 0 ..< len(s.wirings) {
+
+	for idx in 0..<len(s.wirings) {
 		if count >= len(actions) {
 			break
 		}
@@ -1414,12 +1462,12 @@ wiring_stall_expire :: proc "contextless" (s: ^State, now_ms: u64, actions: []St
 		if now_ms < kept.stalled_since_ms || now_ms - kept.stalled_since_ms < STALL_HANG_BOUND_MS {
 			continue
 		}
-		number := kept.number
+		number    := kept.number
 		asker_idx := kept.asker_index
 		end_word, asker_empty := wiring_end_slot(s, idx, .Revoked)
 		actions[count] = {
-			kind          = .End_Wiring,
-			wiring_slot   = idx,
+			kind        = .End_Wiring,
+			wiring_slot = idx,
 			wiring_number = number,
 			end_word      = end_word,
 			asker_index   = asker_idx,
@@ -1427,6 +1475,7 @@ wiring_stall_expire :: proc "contextless" (s: ^State, now_ms: u64, actions: []St
 		}
 		count += 1
 	}
+
 	return count
 }
 
@@ -1436,19 +1485,21 @@ wiring_stall_expire :: proc "contextless" (s: ^State, now_ms: u64, actions: []St
 // active so the loop can sleep indefinitely.
 wiring_stall_next_deadline :: proc "contextless" (s: ^State, now_ms: u64, poll_interval_ms: u64) -> (deadline_ms: u64, has_watched: bool) {
 	best := max(u64)
+
 	for &kept in s.wirings {
 		if !kept.active || kept.pace != .Always_Holds_Writer {
 			continue
 		}
 		has_watched = true
-		poll_at := now_ms > max(u64) - poll_interval_ms ? max(u64) : now_ms + poll_interval_ms
-		candidate := poll_at
+		poll_at    := now_ms > max(u64) - poll_interval_ms ?max(u64): now_ms + poll_interval_ms
+		candidate  := poll_at
 		if kept.stall_active {
-			expire_at := kept.stalled_since_ms > max(u64) - STALL_HANG_BOUND_MS ? max(u64) : kept.stalled_since_ms + STALL_HANG_BOUND_MS
-			candidate = min(candidate, expire_at)
+			expire_at := kept.stalled_since_ms > max(u64) - STALL_HANG_BOUND_MS ?max(u64): kept.stalled_since_ms + STALL_HANG_BOUND_MS
+			candidate  = min(candidate, expire_at)
 		}
 		best = min(best, candidate)
 	}
+
 	if !has_watched {
 		return 0, false
 	}
@@ -1462,5 +1513,6 @@ registered_process_count :: proc "contextless" (s: ^State) -> (count: u64) {
 			count += 1
 		}
 	}
+
 	return count
 }

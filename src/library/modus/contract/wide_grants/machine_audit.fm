@@ -27,21 +27,21 @@ MACHINE_AUDIT_IDENTIFIER_SIZE :: 32
 MACHINE_AUDIT_RECORD_SIZE :: 128
 
 // Machine wide-grant authority scopes allowed in principal 0's wide grants.
-MACHINE_AUTHORITIES :: Wide_Authorities{.Machine_Principals, .Machine_System}
+MACHINE_AUTHORITIES :: Wide_Authorities {.Machine_Principals, .Machine_System}
 
 // Closed set of act kinds recorded in the machine audit space.
 // Zero means unset and is refused at the border.
 Machine_Audit_Act_Kind :: enum u64 {
-	None                       = 0,
+	None = 0,
 	Machine_Grant_Granted      = 1, // First-principal bootstrap or grant of machine scopes.
 	Machine_Grant_Revoked      = 2, // Revocation of machine scopes from a principal.
 	Machine_Grant_Recovered    = 3, // Machine recovery key restored both scopes on the chooser.
 	Machine_Wide_Grant_Started = 4, // Holder proved passphrase and opened a machine wide grant for principal 0.
 	Machine_Wide_Grant_Ended   = 5, // Machine wide grant ended (revoked, expired, or session locked); exempt from full space.
 	Principal_Admitted         = 6, // Holder of Principals admitted a new named principal.
-	Principal_Removed          = 7, // Holder of Principals removed a named principal without consent.
-	Principal_Budget_Changed   = 8, // Holder of Principals changed session budgets.
-	System_Action              = 9, // Holder of System changed plan, start policy, trusted path, device grant, machine passphrase, or update.
+	Principal_Removed        = 7, // Holder of Principals removed a named principal without consent.
+	Principal_Budget_Changed = 8, // Holder of Principals changed session budgets.
+	System_Action = 9, // Holder of System changed plan, start policy, trusted path, device grant, machine passphrase, or update.
 }
 
 // Fixed-layout 128-byte act record stored in the machine audit space.
@@ -99,13 +99,17 @@ space_is_machine_audit :: proc "contextless" (space: ^Collector_Space) -> bool {
 		return false
 	}
 	src_len := 0
+
 	for src_len < SPACE_NAME_BYTES && space.source[src_len] != 0 {
 		src_len += 1
 	}
+
 	out_len := 0
+
 	for out_len < SPACE_NAME_BYTES && space.output[out_len] != 0 {
 		out_len += 1
 	}
+
 	return space_names_machine_audit(space.source[:src_len], space.output[:out_len])
 }
 
@@ -161,10 +165,10 @@ machine_audit_record_decode :: proc "contextless" (bytes: []u8) -> (record: Mach
 			return {}, false
 		}
 	}
-	record.grant_serial = byte_order.read_u64_little_endian(bytes, 0)
-	record.timestamp_ms = byte_order.read_u64_little_endian(bytes, 8)
+	record.grant_serial  = byte_order.read_u64_little_endian(bytes, 0)
+	record.timestamp_ms  = byte_order.read_u64_little_endian(bytes, 8)
 	record.act_kind_word = act_kind_word
-	record.scopes_word = scopes_word
+	record.scopes_word   = scopes_word
 	copy(record.actor_identifier[:], bytes[32:64])
 	copy(record.target_identifier[:], bytes[64:96])
 	record.detail_word_0 = byte_order.read_u64_little_endian(bytes, 96)

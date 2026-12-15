@@ -6,22 +6,22 @@ vgpu :: #import "modus:contract/virtio_gpu"
 
 @(private = "file")
 Mock_Venus_Backend :: struct {
-	ctx_creates:        int,
-	ctx_destroys:       int,
-	submits:            int,
-	blob_creates:       int,
-	blob_destroys:      int,
-	last_owner_pid:     u64,
-	last_ctx_id:        u32,
-	last_res_id:        u32,
-	last_fence_id:      u64,
-	last_submit_bytes:  int,
-	last_submit_first:  u8,
-	fail_ctx_create:    bool,
-	fail_ctx_destroy:   bool,
-	fail_submit_3d:     bool,
-	fail_blob_create:   bool,
-	fail_blob_destroy:  bool,
+	ctx_creates:    int,
+	ctx_destroys:   int,
+	submits:        int,
+	blob_creates:   int,
+	blob_destroys:  int,
+	last_owner_pid: u64,
+	last_ctx_id:    u32,
+	last_res_id:    u32,
+	last_fence_id:  u64,
+	last_submit_bytes: int,
+	last_submit_first: u8,
+	fail_ctx_create:   bool,
+	fail_ctx_destroy:  bool,
+	fail_submit_3d:    bool,
+	fail_blob_create:  bool,
+	fail_blob_destroy: bool,
 }
 
 @(private = "file")
@@ -30,9 +30,9 @@ mock_on_ctx_create :: proc "contextless" (user_data: rawptr, owner_pid: u64, ctx
 	if m.fail_ctx_create || capset != .Venus || len(name) > vgpu.CTX_CREATE_NAME_BYTES {
 		return false
 	}
-	m.ctx_creates += 1
+	m.ctx_creates   += 1
 	m.last_owner_pid = owner_pid
-	m.last_ctx_id = ctx_id
+	m.last_ctx_id    = ctx_id
 	return true
 }
 
@@ -42,9 +42,9 @@ mock_on_ctx_destroy :: proc "contextless" (user_data: rawptr, owner_pid: u64, ct
 	if m.fail_ctx_destroy {
 		return false
 	}
-	m.ctx_destroys += 1
+	m.ctx_destroys  += 1
 	m.last_owner_pid = owner_pid
-	m.last_ctx_id = ctx_id
+	m.last_ctx_id    = ctx_id
 	return true
 }
 
@@ -54,10 +54,10 @@ mock_on_submit_3d :: proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_
 	if m.fail_submit_3d {
 		return false
 	}
-	m.submits += 1
+	m.submits       += 1
 	m.last_owner_pid = owner_pid
-	m.last_ctx_id = ctx_id
-	m.last_fence_id = fence_id
+	m.last_ctx_id    = ctx_id
+	m.last_fence_id  = fence_id
 	m.last_submit_bytes = len(cmd_bytes)
 	m.last_submit_first = cmd_bytes[0]
 	return true
@@ -74,18 +74,18 @@ mock_on_blob_create :: proc "contextless" (
 	blob_id: u64,
 	size: u64,
 ) -> bool {
-	_ = ctx_id
-	_ = blob_mem
-	_ = blob_flags
-	_ = blob_id
-	_ = size
+	_  = ctx_id
+	_  = blob_mem
+	_  = blob_flags
+	_  = blob_id
+	_  = size
 	m := (^Mock_Venus_Backend)(user_data)
 	if m.fail_blob_create {
 		return false
 	}
-	m.blob_creates += 1
+	m.blob_creates  += 1
 	m.last_owner_pid = owner_pid
-	m.last_res_id = res_id
+	m.last_res_id    = res_id
 	return true
 }
 
@@ -97,13 +97,13 @@ mock_on_blob_destroy :: proc "contextless" (user_data: rawptr, owner_pid: u64, r
 	}
 	m.blob_destroys += 1
 	m.last_owner_pid = owner_pid
-	m.last_res_id = res_id
+	m.last_res_id    = res_id
 	return true
 }
 
 @(private = "file")
 mock_backend_ops :: proc "contextless" (m: ^Mock_Venus_Backend) -> Venus_Backend_Ops {
-	return Venus_Backend_Ops{
+	return Venus_Backend_Ops {
 		user_data       = m,
 		on_ctx_create   = mock_on_ctx_create,
 		on_ctx_destroy  = mock_on_ctx_destroy,
@@ -126,14 +126,14 @@ venus_multi_client_isolation_refuses_cross_owner_access :: proc() -> int {
 	if venus_ctx_create(&ctxs, COMPOSITOR_PID, 1, .Venus, "compositor") != .None do return 1
 	if venus_ctx_create(&ctxs, LINUX_PID, 2, .Venus, "linux") != .None do return 2
 
-	flags := vgpu.Blob_Flags{.Use_Mappable, .Use_Shareable}
+	flags := vgpu.Blob_Flags {.Use_Mappable, .Use_Shareable}
 	if venus_blob_create(&blobs, COMPOSITOR_PID, 101, 1, .Host3D, flags, 1, 8192) != .None do return 3
 	if venus_blob_create(&blobs, LINUX_PID, 201, 2, .Host3D, flags, 2, 8192) != .None do return 4
 
 	if venus_ctx_attach_resource(&ctxs, COMPOSITOR_PID, 1, 101, &blobs) != .None do return 5
 	if _, err := venus_blob_map(&blobs, COMPOSITOR_PID, 101, 0); err != .None do return 6
 
-	cmd := [8]u8{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
+	cmd := [8]u8 {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
 
 	// Cross-owner context operations by Linux (PID 20) against compositor's context 1.
 	if venus_ctx_submit_3d(&ctxs, LINUX_PID, 1, cmd[:], 1) != .Permission_Denied do return 10
@@ -176,7 +176,7 @@ venus_blob_lifecycle_host_visible_allocator_and_cleanup :: proc() -> int {
 	venus_blob_table_init(&blobs, 16384)
 
 	if venus_ctx_create(&ctxs, COMPOSITOR_PID, 1, .Venus, "compositor-main", &ops) != .None do return 30
-	if venus_blob_create(&blobs, COMPOSITOR_PID, 10, 1, .Host3D, {.Use_Mappable}, 100, 4097, &ops) != .None do return 31
+	if venus_blob_create(&blobs, COMPOSITOR_PID, 10, 1, .Host3D, { .Use_Mappable }, 100, 4097, &ops) != .None do return 31
 	if venus_ctx_attach_resource(&ctxs, COMPOSITOR_PID, 1, 10, &blobs) != .None do return 32
 
 	// Misaligned offset refused.
@@ -190,18 +190,18 @@ venus_blob_lifecycle_host_visible_allocator_and_cleanup :: proc() -> int {
 	if venus_blob_destroy(&blobs, COMPOSITOR_PID, 10, &ops) != .Blob_Still_Mapped do return 35
 
 	// Submit 3D command on context 1.
-	cmd := [12]u8{0xAA, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B}
+	cmd := [12]u8 {0xAA, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B}
 	if venus_ctx_submit_3d(&ctxs, COMPOSITOR_PID, 1, cmd[:], 1, &ops) != .None do return 36
 
 	// Guest blob (Cached) placed at offset 8192 (next 2 pages), filling the 16 KiB window.
-	if venus_blob_create(&blobs, COMPOSITOR_PID, 11, 0, .Guest, {.Use_Mappable}, 0, 8192, &ops) != .None do return 37
+	if venus_blob_create(&blobs, COMPOSITOR_PID, 11, 0, .Guest, { .Use_Mappable }, 0, 8192, &ops) != .None do return 37
 	// Explicit overlap at 4096 refused.
 	if _, err := venus_blob_map(&blobs, COMPOSITOR_PID, 11, 4096); err != .Invalid_Offset do return 38
 	off11, map11, err11 := venus_blob_map_auto(&blobs, COMPOSITOR_PID, 11)
 	if err11 != .None || off11 != 8192 || map11 != u32(vgpu.Map_Cache.Cached) do return 39
 
 	// Window is now full (8192 + 8192 == 16384); another mappable blob fails allocation.
-	if venus_blob_create(&blobs, COMPOSITOR_PID, 12, 1, .Host3D, {.Use_Mappable}, 102, 4096, &ops) != .None do return 40
+	if venus_blob_create(&blobs, COMPOSITOR_PID, 12, 1, .Host3D, { .Use_Mappable }, 102, 4096, &ops) != .None do return 40
 	if _, _, err := venus_blob_map_auto(&blobs, COMPOSITOR_PID, 12); err != .Host_Visible_Out_Of_Space do return 41
 
 	// Complete lifecycle for blob 10: unmap -> detach -> destroy.
@@ -216,7 +216,7 @@ venus_blob_lifecycle_host_visible_allocator_and_cleanup :: proc() -> int {
 	// Now create Linux client (PID 20) with 2 contexts and 2 blobs (one mapped & attached).
 	if venus_ctx_create(&ctxs, LINUX_PID, 2, .Venus, "linux-a", &ops) != .None do return 46
 	if venus_ctx_create(&ctxs, LINUX_PID, 3, .Venus, "linux-b", &ops) != .None do return 47
-	if venus_blob_create(&blobs, LINUX_PID, 20, 2, .Host3D, {.Use_Mappable}, 200, 4096, &ops) != .None do return 48
+	if venus_blob_create(&blobs, LINUX_PID, 20, 2, .Host3D, { .Use_Mappable }, 200, 4096, &ops) != .None do return 48
 	if venus_blob_create(&blobs, LINUX_PID, 21, 3, .Host3D, {}, 201, 4096, &ops) != .None do return 49
 	// Non-mappable blob 21 refuses map.
 	if _, err := venus_blob_map(&blobs, LINUX_PID, 21, 4096); err != .Blob_Not_Mappable do return 50
@@ -271,8 +271,8 @@ venus_backend_forwarding_fence_progression_and_validation :: proc() -> int {
 	if venus_ctx_create(&ctxs, 10, 1, .Venus, "dup", &ops) != .Context_Already_Exists do return 80
 
 	// Submit_3D forwarding + monotonic fence progression.
-	cmd1 := [4]u8{0x11, 0x22, 0x33, 0x44}
-	cmd2 := [8]u8{0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC}
+	cmd1 := [4]u8 {0x11, 0x22, 0x33, 0x44}
+	cmd2 := [8]u8 {0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC}
 
 	if venus_ctx_submit_3d(&ctxs, 10, 1, nil, 1, &ops) != .Invalid_Command_Stream do return 81
 	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd1[:], 1, &ops) != .None do return 82
@@ -295,10 +295,10 @@ venus_backend_forwarding_fence_progression_and_validation :: proc() -> int {
 	if !found || ctx.submitted_commands != 3 || ctx.submitted_bytes != 16 || ctx.last_fence_id != 5 do return 89
 
 	// Blob validation: Host3D requires ctx_id != 0, size > 0, and backend failure does not leak slot.
-	if venus_blob_create(&blobs, 10, 1, 0, .Host3D, {.Use_Mappable}, 1, 4096) != .Invalid_Context_Id do return 90
-	if venus_blob_create(&blobs, 10, 1, 1, .Host3D, {.Use_Mappable}, 1, 0) != .Invalid_Size do return 91
+	if venus_blob_create(&blobs, 10, 1, 0, .Host3D, { .Use_Mappable }, 1, 4096) != .Invalid_Context_Id do return 90
+	if venus_blob_create(&blobs, 10, 1, 1, .Host3D, { .Use_Mappable }, 1, 0) != .Invalid_Size do return 91
 	mock.fail_blob_create = true
-	if venus_blob_create(&blobs, 10, 1, 1, .Host3D, {.Use_Mappable}, 1, 4096, &ops) != .Backend_Failed do return 92
+	if venus_blob_create(&blobs, 10, 1, 1, .Host3D, { .Use_Mappable }, 1, 4096, &ops) != .Backend_Failed do return 92
 	if blobs.count != 0 do return 93
 	mock.fail_blob_create = false
 
@@ -325,21 +325,21 @@ Mock_Pci_Packet :: struct {
 @(private = "file")
 Mock_Pci_Controlq :: struct {
 	// Capset table advertised by the mock host device.
-	capsets:          [4]vgpu.Capset_Info_Response,
-	capset_count:     u32,
-	venus_cfg:        vgpu.Venus_Capset_Config,
-	map_cache:        vgpu.Map_Cache,
+	capsets:      [4]vgpu.Capset_Info_Response,
+	capset_count: u32,
+	venus_cfg:    vgpu.Venus_Capset_Config,
+	map_cache:    vgpu.Map_Cache,
 
 	// Fault injection knobs.
-	fail_transport:   bool,
-	inject_error:     vgpu.Command_Type,
-	error_on_cmd:     vgpu.Command_Type, // 0 = any command when inject_error != 0
-	corrupt_fence:    bool,
-	omit_fence_flag:  bool,
+	fail_transport:  bool,
+	inject_error:    vgpu.Command_Type,
+	error_on_cmd:    vgpu.Command_Type, // 0 = any command when inject_error != 0
+	corrupt_fence:   bool,
+	omit_fence_flag: bool,
 
 	// Recorded outbound wire packets.
-	recorded:         [MOCK_PCI_MAX_RECORDED]Mock_Pci_Packet,
-	recorded_count:   int,
+	recorded:       [MOCK_PCI_MAX_RECORDED]Mock_Pci_Packet,
+	recorded_count: int,
 }
 
 @(private = "file")
@@ -347,11 +347,13 @@ mock_pci_bytes_equal :: proc "contextless" (a, b: []u8) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		if a[i] != b[i] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -366,12 +368,14 @@ mock_pci_controlq_submit :: proc "contextless" (
 		return 0, false
 	}
 	if m.recorded_count < MOCK_PCI_MAX_RECORDED {
-		slot := &m.recorded[m.recorded_count]
-		n := min(len(request_bytes), MOCK_PCI_MAX_PACKET)
+		slot    := &m.recorded[m.recorded_count]
+		n       := min(len(request_bytes), MOCK_PCI_MAX_PACKET)
 		slot.len = n
-		for i in 0 ..< n {
+
+		for i in 0..<n {
 			slot.bytes[i] = request_bytes[i]
 		}
+
 		m.recorded_count += 1
 	}
 
@@ -380,7 +384,7 @@ mock_pci_controlq_submit :: proc "contextless" (
 	}
 
 	// Build response header echoing fence per VIRTIO 1.2 section 5.7.6.7.
-	resp_hdr := vgpu.Ctrl_Header{
+	resp_hdr := vgpu.Ctrl_Header {
 		flags    = req_hdr.flags,
 		fence_id = req_hdr.fence_id,
 		ctx_id   = req_hdr.ctx_id,
@@ -410,7 +414,7 @@ mock_pci_controlq_submit :: proc "contextless" (
 			w, _ := vgpu.ctrl_header_encode(resp_hdr, response_buf)
 			return w, true
 		}
-		info := m.capsets[req.capset_index]
+		info       := m.capsets[req.capset_index]
 		info.header = resp_hdr
 		w := vgpu.capset_info_response_encode(info, response_buf) or {
 			return 0, false
@@ -439,7 +443,7 @@ mock_pci_controlq_submit :: proc "contextless" (
 			w, _ := vgpu.ctrl_header_encode(resp_hdr, response_buf)
 			return w, true
 		}
-		info := vgpu.Map_Info_Response{
+		info := vgpu.Map_Info_Response {
 			header = resp_hdr,
 			cache  = m.map_cache,
 		}
@@ -463,20 +467,20 @@ mock_pci_controlq_submit :: proc "contextless" (
 
 @(private = "file")
 make_default_mock_pci :: proc "contextless" () -> Mock_Pci_Controlq {
-	m := Mock_Pci_Controlq{
+	m := Mock_Pci_Controlq {
 		capset_count = 3,
-		venus_cfg    = vgpu.Venus_Capset_Config{
-			wire_format_version                       = vgpu.VENUS_WIRE_FORMAT_VERSION,
-			vk_xml_version                            = 0x0040_3100, // Vulkan 1.3.256
+		venus_cfg = vgpu.Venus_Capset_Config {
+			wire_format_version = vgpu.VENUS_WIRE_FORMAT_VERSION,
+			vk_xml_version      = 0x0040_3100, // Vulkan 1.3.256
 			vk_ext_command_serialization_spec_version = 1,
 			vk_mesa_venus_protocol_spec_version       = 100000,
-			supports_blob_id_0                        = 1,
+			supports_blob_id_0 = 1,
 		},
 		map_cache = .Write_Combined,
 	}
-	m.capsets[0] = vgpu.Capset_Info_Response{capset_id = .Virgl, capset_max_version = 1, capset_max_size = 512}
-	m.capsets[1] = vgpu.Capset_Info_Response{capset_id = .Virgl2, capset_max_version = 2, capset_max_size = 512}
-	m.capsets[2] = vgpu.Capset_Info_Response{capset_id = .Venus, capset_max_version = 0, capset_max_size = 160}
+	m.capsets[0] = vgpu.Capset_Info_Response {capset_id = .Virgl, capset_max_version = 1, capset_max_size = 512}
+	m.capsets[1] = vgpu.Capset_Info_Response {capset_id = .Virgl2, capset_max_version = 2, capset_max_size = 512}
+	m.capsets[2] = vgpu.Capset_Info_Response {capset_id = .Venus, capset_max_version = 0, capset_max_size = 160}
 	return m
 }
 
@@ -531,11 +535,13 @@ venus_pci_negotiation_and_capset_discovery :: proc() -> int {
 	// Verify exact wire bytes emitted during discovery: 3x Get_Capset_Info + 1x Get_Capset.
 	if mock.recorded_count != 4 do return 122
 	expected_buf: [128]u8
-	for idx in u32(0) ..< u32(3) {
-		w := vgpu.get_capset_info_encode(idx, expected_buf[:]) or { return 123 }
+
+	for idx in u32(0)..<u32(3) {
+		w   := vgpu.get_capset_info_encode(idx, expected_buf[:]) or { return 123 }
 		pkt := &mock.recorded[idx]
 		if !mock_pci_bytes_equal(pkt.bytes[:pkt.len], expected_buf[:w]) do return 124
 	}
+
 	w_cap := vgpu.get_capset_encode(.Venus, 0, expected_buf[:]) or { return 125 }
 	if !mock_pci_bytes_equal(mock.recorded[3].bytes[:mock.recorded[3].len], expected_buf[:w_cap]) do return 126
 	return 0
@@ -560,20 +566,20 @@ venus_pci_multi_client_forwarding_and_exact_wire_bytes :: proc() -> int {
 
 	// Client 1 (compositor) creates context 1, blob 101, maps it, submits 3D with fence 1.
 	if venus_ctx_create(&ctxs, COMPOSITOR_PID, 1, .Venus, "compositor", &ops) != .None do return 131
-	if venus_blob_create(&blobs, COMPOSITOR_PID, 101, 1, .Host3D, {.Use_Mappable}, 1, 8192, &ops) != .None do return 132
+	if venus_blob_create(&blobs, COMPOSITOR_PID, 101, 1, .Host3D, { .Use_Mappable }, 1, 8192, &ops) != .None do return 132
 	if venus_pci_ctx_attach_resource(&backend, 1, 101) != .None do return 133
 	cache, map_err := venus_pci_map_blob(&backend, 101, 4096, 10)
 	if map_err != .None || cache != .Write_Combined do return 134
 	if backend.last_completed_fence != 10 || backend.fences_completed != 1 do return 135
 
-	cmd_comp := [8]u8{0x01, 0x02, 0x03, 0x04, 0xAA, 0xBB, 0xCC, 0xDD}
+	cmd_comp := [8]u8 {0x01, 0x02, 0x03, 0x04, 0xAA, 0xBB, 0xCC, 0xDD}
 	if venus_ctx_submit_3d(&ctxs, COMPOSITOR_PID, 1, cmd_comp[:], 11, &ops) != .None do return 136
 	if backend.last_submitted_fence != 11 || backend.last_completed_fence != 11 || backend.fences_completed != 2 do return 137
 
 	// Client 2 (Linux guest) creates context 2, blob 201, submits 3D with fence 1 (independent per-context fence).
 	if venus_ctx_create(&ctxs, LINUX_PID, 2, .Venus, "linux-vk", &ops) != .None do return 138
-	if venus_blob_create(&blobs, LINUX_PID, 201, 2, .Host3D, {.Use_Mappable, .Use_Shareable}, 2, 16384, &ops) != .None do return 139
-	cmd_linux := [4]u8{0xDE, 0xAD, 0xBE, 0xEF}
+	if venus_blob_create(&blobs, LINUX_PID, 201, 2, .Host3D, { .Use_Mappable, .Use_Shareable }, 2, 16384, &ops) != .None do return 139
+	cmd_linux := [4]u8 {0xDE, 0xAD, 0xBE, 0xEF}
 	if venus_ctx_submit_3d(&ctxs, LINUX_PID, 2, cmd_linux[:], 1, &ops) != .None do return 140
 	if backend.last_completed_fence != 1 || backend.fences_completed != 3 do return 141
 
@@ -675,7 +681,7 @@ venus_pci_fail_closed_on_host_errors_and_fence_mismatch :: proc() -> int {
 	// Host refuses Resource_Create_Blob -> table leaks no blob slot.
 	mock.inject_error = .Response_Err_Invalid_Parameter
 	mock.error_on_cmd = .Resource_Create_Blob
-	if venus_blob_create(&blobs, 10, 50, 1, .Host3D, {.Use_Mappable}, 1, 4096, &ops) != .Backend_Failed do return 178
+	if venus_blob_create(&blobs, 10, 50, 1, .Host3D, { .Use_Mappable }, 1, 4096, &ops) != .Backend_Failed do return 178
 	if blobs.count != 0 || backend.last_device_response != .Response_Err_Invalid_Parameter do return 179
 	mock.inject_error = vgpu.Command_Type(0)
 
@@ -687,7 +693,7 @@ venus_pci_fail_closed_on_host_errors_and_fence_mismatch :: proc() -> int {
 	mock.inject_error = vgpu.Command_Type(0)
 
 	// Host refuses Submit_3D with Response_Err_Invalid_Context_Id -> context counters stay untouched.
-	cmd := [4]u8{1, 2, 3, 4}
+	cmd := [4]u8 {1, 2, 3, 4}
 	mock.inject_error = .Response_Err_Invalid_Context_Id
 	mock.error_on_cmd = .Submit_3D
 	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd[:], 1, &ops) != .Backend_Failed do return 182

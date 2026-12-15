@@ -81,25 +81,25 @@ OPERATION_FUZZING_NAME :: "operation_fuzzing"
 // list of such a name, and the tool refuses a wiring row whose writer row
 // names one. One table names them for the three.
 Root_Procedure :: enum u8 {
-	None              = 0, // The name starts with the grants of its start grant set, and takes a list.
-	Input             = 1,
+	None  = 0, // The name starts with the grants of its start grant set, and takes a list.
+	Input = 1,
 	// The holder of the role Display, whatever its module: the row names
 	// the role, and the root service starts the module that holds it.
-	Display           = 2,
-	Settings          = 3,
-	Unlock            = 4,
-	Shortage          = 5,
+	Display  = 2,
+	Settings = 3,
+	Unlock   = 4,
+	Shortage = 5,
 	Operation_Fuzzing = 6,
 }
 
 @(rodata)
 ROOT_PROCEDURE_NAMES := [Root_Procedure]string {
-	.None              = "",
-	.Input             = "input",
-	.Display           = "display",
-	.Settings          = "settings",
-	.Unlock            = "unlock",
-	.Shortage          = "shortage",
+	.None = "",
+	.Input = "input",
+	.Display = "display",
+	.Settings = "settings",
+	.Unlock = "unlock",
+	.Shortage = "shortage",
 	.Operation_Fuzzing = OPERATION_FUZZING_NAME,
 }
 
@@ -109,11 +109,13 @@ root_procedure_of :: proc "contextless" (name: string) -> Root_Procedure {
 	if name == "" {
 		return .None
 	}
+
 	for procedure in Root_Procedure {
 		if ROOT_PROCEDURE_NAMES[procedure] == name {
 			return procedure
 		}
 	}
+
 	return .None
 }
 // The bytes of the name of a module in a row, with zero bytes after it: the
@@ -150,7 +152,7 @@ Restart_Window :: struct {
 	// window keeps no time: only taken counts.
 	times_milliseconds: [RESTART_LIMIT]u64,
 	first_index:        u32,
-	taken:              u32, // The restarts that still count against the bound.
+	taken: u32, // The restarts that still count against the bound.
 }
 
 // restart_window_take decides one restart of a row with restart_count
@@ -172,13 +174,14 @@ restart_window_take :: proc "contextless" (window: ^Restart_Window, restart_coun
 	}
 	if restart_window_seconds != 0 {
 		window_milliseconds := u64(restart_window_seconds) * 1000
+
 		for window.taken > 0 {
 			oldest := window.times_milliseconds[window.first_index]
 			if now_milliseconds <= oldest || now_milliseconds - oldest < window_milliseconds {
 				break
 			}
 			window.first_index = (window.first_index + 1) % RESTART_LIMIT
-			window.taken -= 1
+			window.taken      -= 1
 		}
 	}
 	if window.taken >= restart_count {
@@ -213,7 +216,7 @@ Stop_Asker :: enum u64 {
 	Not_A_Principal = 0,
 	// The principal closed the window of the process, or the window of the
 	// terminal that it writes in.
-	Principal       = 1,
+	Principal = 1,
 }
 
 // stop_asker_of_word reads the word of a completion of Row_Stop_Asker: a
@@ -264,10 +267,10 @@ Busy_Wait :: struct {
 // per waiting episode so the caller logs the refusal once, and schedules
 // the next retry after BUSY_ROW_RETRY_MILLISECONDS.
 busy_wait_begin :: proc "contextless" (wait: ^Busy_Wait, now: u64) -> (should_log: bool) {
-	should_log = !wait.logged
-	wait.waiting = true
-	wait.logged = true
-	wait.next_retry_at = now > max(u64) - BUSY_ROW_RETRY_MILLISECONDS ? max(u64) : now + BUSY_ROW_RETRY_MILLISECONDS
+	should_log         = !wait.logged
+	wait.waiting       = true
+	wait.logged        = true
+	wait.next_retry_at = now > max(u64) - BUSY_ROW_RETRY_MILLISECONDS ?max(u64): now + BUSY_ROW_RETRY_MILLISECONDS
 	return should_log
 }
 
@@ -325,7 +328,7 @@ principal_close_cause_allowed :: proc "contextless" (cause: op.Stop_Cause) -> bo
 // reads the time. restarts_left: what the window allows after a restart.
 row_stop_step :: proc "contextless" (row: ^Start_Row, window: ^Restart_Window, asker: Stop_Asker, cause: op.Stop_Cause, outcome: op.Stop_Outcome, clock: proc "contextless" () -> u64) -> (step: Row_Stop_Step, restarts_left: u32) {
 	if !stop_restarts(outcome) {
-		return row.restart_count == 0 ? .Silent : .Not_Restarted, 0
+		return row.restart_count == 0 ? .Silent: .Not_Restarted, 0
 	}
 	now: u64
 	if row.restart_window_seconds != 0 {
@@ -354,12 +357,12 @@ Machine_Part :: enum u8 {
 	Network_Device = 3,
 	Sound_Device   = 4,
 	Entropy_Device = 5,
-	Tpm            = 6, // The TPM into which the boot program measured the system.
+	Tpm = 6, // The TPM into which the boot program measured the system.
 	// No member for the PS/2 controller: the input service reads its
 	// absence at its status port, as the one reader of it, and stops with
 	// its line (src/md/features/missing_hardware.md).
 }
-Machine_Parts :: bit_set[Machine_Part;u64]
+Machine_Parts :: bit_set[Machine_Part; u64]
 
 // first_part gives the first part of a set, in the order of the members,
 // for the line of a row that a missing part leaves out; Screen for an
@@ -370,19 +373,20 @@ first_part :: proc "contextless" (parts: Machine_Parts) -> Machine_Part {
 			return part
 		}
 	}
+
 	return .Screen
 }
 
 // The words of the parts in a sentence of the log.
 @(rodata)
 PART_NAMES := [Machine_Part]string {
-	.Screen         = "screen",
-	.Data_Disk      = "data disk",
-	.Scratch_Disk   = "disk of the measures",
+	.Screen = "screen",
+	.Data_Disk = "data disk",
+	.Scratch_Disk = "disk of the measures",
 	.Network_Device = "network device",
-	.Sound_Device   = "sound device",
+	.Sound_Device = "sound device",
 	.Entropy_Device = "entropy device",
-	.Tpm            = "TPM",
+	.Tpm = "TPM",
 }
 
 // What the start policy does with a row when a part that the row needs is
@@ -426,7 +430,7 @@ Wiring_Row_Record :: struct {
 	// The terms of the row, which the start policy writes after the lent
 	// handles of the list of its start: the terms of an audit space of the
 	// collector. Zero bytes with no terms.
-	terms:      [START_LIST_TERMS_BYTES]u8,
+	terms: [START_LIST_TERMS_BYTES]u8,
 }
 #assert(size_of(Wiring_Row_Record) == 104)
 
@@ -485,13 +489,15 @@ list_starter_facts :: proc "contextless" (bytes: []u8) -> (audits: int, wiring_p
 		return 0, 0, false
 	}
 	wirings_start := size_of(List_Header) + int(header.row_count) * size_of(Row_Record)
-	for index in 0 ..< int(header.wiring_count) {
+
+	for index in 0..<int(header.wiring_count) {
 		record: Wiring_Row_Record
 		intrinsics.mem_copy_non_overlapping(&record, raw_data(bytes[wirings_start + index * size_of(Wiring_Row_Record):]), size_of(Wiring_Row_Record))
 		if record.wiring.terms_count == START_LIST_TERMS_BYTES {
 			audits += 1
 		}
 	}
+
 	return audits, u64(header.wiring_pages), true
 }
 
@@ -521,12 +527,12 @@ Row_Record :: struct {
 
 // One row after the border: its words are members.
 Start_Row :: struct {
-	module_name:            [MODULE_NAME_SIZE]u8,
-	name_length:            int,
-	needs:                  Machine_Parts,
-	absent_rule:            Absent_Part_Rule,
-	usable_mark:            Usable_Mark,
-	restart_count:          u32,
+	module_name:   [MODULE_NAME_SIZE]u8,
+	name_length:   int,
+	needs:         Machine_Parts,
+	absent_rule:   Absent_Part_Rule,
+	usable_mark:   Usable_Mark,
+	restart_count: u32,
 	restart_window_seconds: u32, // 0: the whole run.
 	// The size of a screen of memory of the row display; 0 x 0: none.
 	screen_of_memory_width:  u32,
@@ -541,20 +547,20 @@ row_name :: proc "contextless" (row: ^Start_Row) -> string {
 // What list_read refuses, with the row that it names when the fault is in
 // a row.
 List_Problem :: enum u8 {
-	None                = 0,
-	Too_Short           = 1, // Fewer bytes than the header, or than the rows that it counts.
-	Wrong_Magic         = 2,
-	Wrong_Version       = 3,
-	No_Row              = 4,
-	Too_Many_Rows       = 5, // Past ROW_CAPACITY.
-	Bytes_After_Rows    = 6, // More bytes than the header and the rows.
-	Bad_Name            = 7, // No byte, a byte that is not a-z, 0-9 or _, or a byte after the zero bytes.
-	Unknown_Part        = 8, // A bit of needs that names no Machine_Part.
-	Unknown_Rule        = 9,
-	Unknown_Mark        = 10,
+	None        = 0,
+	Too_Short   = 1, // Fewer bytes than the header, or than the rows that it counts.
+	Wrong_Magic = 2,
+	Wrong_Version = 3,
+	No_Row        = 4,
+	Too_Many_Rows = 5, // Past ROW_CAPACITY.
+	Bytes_After_Rows = 6, // More bytes than the header and the rows.
+	Bad_Name         = 7, // No byte, a byte that is not a-z, 0-9 or _, or a byte after the zero bytes.
+	Unknown_Part     = 8, // A bit of needs that names no Machine_Part.
+	Unknown_Rule     = 9,
+	Unknown_Mark     = 10,
 	Reserved_Not_Zero   = 11,
 	Restarts_Past_Limit = 12,
-	Name_Twice          = 13, // Two rows of one module: one start of each name.
+	Name_Twice = 13, // Two rows of one module: one start of each name.
 	// The wiring rows: place is the wiring row from 0.
 	Too_Many_Wirings     = 14, // More wiring rows than the place that the reader gave them.
 	Wiring_Row_Unknown   = 15, // A writer row of 0 or past the start rows.
@@ -569,55 +575,57 @@ List_Problem :: enum u8 {
 	Screen_Size_Not_Display = 23, // A size of a screen of memory on a row that is not the row display.
 	Screen_Size_Refused     = 24, // A size of a screen of memory with one side 0, or outside the bounds of memory_screen.
 	// A wiring row again.
-	Bad_Terms               = 25, // Terms of another size, an offset of terms, terms that name no space Audit that keeps (wide_grants.server_audit_terms_valid), or bytes of terms in a row with no terms.
+	Bad_Terms = 25, // Terms of another size, an offset of terms, terms that name no space Audit that keeps (wide_grants.server_audit_terms_valid), or bytes of terms in a row with no terms.
 	// The header again.
-	Bad_Wiring_Pages        = 26, // Wiring pages with no wiring row, or wiring rows with no page.
+	Bad_Wiring_Pages = 26, // Wiring pages with no wiring row, or wiring rows with no page.
 }
 
 @(rodata)
 LIST_PROBLEM_TEXTS := [List_Problem]string {
-	.None                = "no fault",
-	.Too_Short           = "it is shorter than its header and its rows",
-	.Wrong_Magic         = "it does not start with the bytes STARTLST",
-	.Wrong_Version       = "its version is not the version of this format",
-	.No_Row              = "it has no row",
-	.Too_Many_Rows       = "it has more rows than a list holds",
-	.Bytes_After_Rows    = "it has bytes after its rows",
-	.Bad_Name            = "a row has a module name that is not a name",
-	.Unknown_Part        = "a row needs a part that names no part of the machine",
-	.Unknown_Rule        = "a row has a rule for an absent part that names no rule",
-	.Unknown_Mark        = "a row has a mark that is neither needed nor not needed",
-	.Reserved_Not_Zero   = "a reserved word is not 0",
+	.None = "no fault",
+	.Too_Short = "it is shorter than its header and its rows",
+	.Wrong_Magic = "it does not start with the bytes STARTLST",
+	.Wrong_Version = "its version is not the version of this format",
+	.No_Row = "it has no row",
+	.Too_Many_Rows = "it has more rows than a list holds",
+	.Bytes_After_Rows = "it has bytes after its rows",
+	.Bad_Name = "a row has a module name that is not a name",
+	.Unknown_Part = "a row needs a part that names no part of the machine",
+	.Unknown_Rule = "a row has a rule for an absent part that names no rule",
+	.Unknown_Mark = "a row has a mark that is neither needed nor not needed",
+	.Reserved_Not_Zero = "a reserved word is not 0",
 	.Restarts_Past_Limit = "a row has more restarts than a row holds",
-	.Name_Twice          = "two rows name one module",
-	.Too_Many_Wirings     = "it has more wiring rows than a list holds",
-	.Wiring_Row_Unknown   = "a wiring row names no start row as its writer",
-	.Wiring_Refused       = "a wiring row is refused by its border",
-	.End_Not_Held         = "a wiring row names an end that no start policy holds",
-	.Wiring_Loops         = "a wiring row has one start row at both ends",
+	.Name_Twice = "two rows name one module",
+	.Too_Many_Wirings = "it has more wiring rows than a list holds",
+	.Wiring_Row_Unknown = "a wiring row names no start row as its writer",
+	.Wiring_Refused = "a wiring row is refused by its border",
+	.End_Not_Held = "a wiring row names an end that no start policy holds",
+	.Wiring_Loops = "a wiring row has one start row at both ends",
 	.Writer_Before_Reader = "a wiring row has its writer before its reader",
-	.Log_Wired_Twice      = "two wiring rows wire the log of one row",
-	.Writer_Restarts      = "a wiring row has a writer row with restarts",
+	.Log_Wired_Twice = "two wiring rows wire the log of one row",
+	.Writer_Restarts = "a wiring row has a writer row with restarts",
 	// A start row again.
 	.Window_Without_Restarts = "a row has a restart window and no restart",
 	.Screen_Size_Not_Display = "a row that is not the row display has a size of a screen of memory",
-	.Screen_Size_Refused     = "a row has a size of a screen of memory outside 320 x 240 to 7680 x 4320",
-	.Bad_Terms               = "a wiring row has terms of another size, terms that name no audit of what leaves a server, or bytes of terms with no terms",
+	.Screen_Size_Refused = "a row has a size of a screen of memory outside 320 x 240 to 7680 x 4320",
+	.Bad_Terms = "a wiring row has terms of another size, terms that name no audit of what leaves a server, or bytes of terms with no terms",
 	// The header again.
-	.Bad_Wiring_Pages        = "its header gives pages of wirings with no wiring row, or wiring rows with no page",
+	.Bad_Wiring_Pages = "its header gives pages of wirings with no wiring row, or wiring rows with no page",
 }
 
 // parts_of_word is the border of a word of Machine_Parts: a bit that names
 // no member refuses the whole word.
 parts_of_word :: proc "contextless" (word: u64) -> (parts: Machine_Parts, ok: bool) {
 	known: u64
+
 	for part in Machine_Part {
 		known |= u64(1) << u64(part)
 	}
+
 	if word & ~known != 0 {
 		return {}, false
 	}
-	return transmute(Machine_Parts)word, true
+	return transmute(Machine_Parts) word, true
 }
 
 // name_valid says if the bytes of a name field are 1 to 31 bytes of a-z,
@@ -630,14 +638,17 @@ name_valid :: proc "contextless" (field: ^[MODULE_NAME_SIZE]u8) -> (length: int,
 		}
 		length += 1
 	}
+
 	if length == 0 || length == MODULE_NAME_SIZE {
 		return 0, false
 	}
-	for index in length ..< MODULE_NAME_SIZE {
+
+	for index in length..<MODULE_NAME_SIZE {
 		if field[index] != 0 {
 			return 0, false
 		}
 	}
+
 	return length, true
 }
 
@@ -692,6 +703,7 @@ list_audit_count :: proc "contextless" (list: ^List) -> (count: int) {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -741,9 +753,9 @@ list_read_rows :: proc "contextless" (bytes: []u8, list: ^List, with_wirings: bo
 		// Rows cost pages, and pages need rows.
 		return .Bad_Wiring_Pages, 0, {}
 	}
-	row_count := int(header.row_count)
+	row_count    := int(header.row_count)
 	wiring_count := int(header.wiring_count)
-	whole := list_size(row_count, wiring_count)
+	whole        := list_size(row_count, wiring_count)
 	if len(bytes) < whole {
 		return .Too_Short, 0, {}
 	}
@@ -754,39 +766,46 @@ list_read_rows :: proc "contextless" (bytes: []u8, list: ^List, with_wirings: bo
 	if with_wirings && wiring_count > len(list.wirings) {
 		return .Too_Many_Wirings, 0, {}
 	}
-	for index in 0 ..< row_count {
+
+	for index in 0..<row_count {
 		record: Row_Record
 		intrinsics.mem_copy_non_overlapping(&record, raw_data(bytes[size_of(List_Header) + index * size_of(Row_Record):]), size_of(Row_Record))
 		row := row_of_record(&record) or row_problem {
 			return row_problem, index, {}
 		}
-		for earlier in 0 ..< index {
+
+		for earlier in 0..<index {
 			if row_name(&list.rows[earlier]) == row_name(&row) {
 				return .Name_Twice, index, {}
 			}
 		}
+
 		list.rows[index] = row
 	}
+
 	list.row_count = row_count
 	if !with_wirings {
 		return .None, 0, {}
 	}
 	wirings_start := size_of(List_Header) + row_count * size_of(Row_Record)
-	for index in 0 ..< wiring_count {
+
+	for index in 0..<wiring_count {
 		record: Wiring_Row_Record
 		intrinsics.mem_copy_non_overlapping(&record, raw_data(bytes[wirings_start + index * size_of(Wiring_Row_Record):]), size_of(Wiring_Row_Record))
 		wiring_row, wiring_problem, wiring_refusal := wiring_row_of_record(&record, index, row_count)
 		if wiring_problem != .None {
 			return wiring_problem, index, wiring_refusal
 		}
+
 		// One wiring list names the log of its child once: the wiring rows
 		// of one writer row are the list of its start.
-		for earlier in 0 ..< index {
+		for earlier in 0..<index {
 			before := &list.wirings[earlier]
 			if before.writer_row == wiring_row.writer_row && before.wiring.writer_stream == u32(output.Writer_Stream.Log) && wiring_row.wiring.writer_stream == u32(output.Writer_Stream.Log) {
 				return .Log_Wired_Twice, index, {}
 			}
 		}
+
 		// A restart of the writer applies its rows again while the ring
 		// before it may still hold its reader: a record input of one
 		// wiring is then refused or not by the speed of that reader.
@@ -795,6 +814,7 @@ list_read_rows :: proc "contextless" (bytes: []u8, list: ^List, with_wirings: bo
 		}
 		list.wirings[index] = wiring_row
 	}
+
 	list.wiring_count = wiring_count
 	list.wiring_pages = u64(header.wiring_pages)
 	return .None, 0, {}
@@ -819,14 +839,14 @@ wiring_row_of_record :: proc "contextless" (record: ^Wiring_Row_Record, index: i
 	// The terms are in the row: the start policy gives them their place.
 	// The row holds no offset, and no byte of terms when it has none.
 	has_terms := record.wiring.terms_count == START_LIST_TERMS_BYTES
-	if record.wiring.terms_offset != 0 || (record.wiring.terms_count != 0 && !has_terms) || (!has_terms && record.terms != ([START_LIST_TERMS_BYTES]u8{})) {
+	if record.wiring.terms_offset != 0 || (record.wiring.terms_count != 0 && !has_terms) || (!has_terms && record.terms != ([START_LIST_TERMS_BYTES]u8 {})) {
 		return {}, .Bad_Terms, {}
 	}
 	// Terms name a space Audit that keeps what leaves a server, and nothing
 	// else: a kind, a forwarding, a bound or a size out of range is refused
 	// here, not by the collector at the start of the machine.
 	#assert(size_of(wide_grants.Space_Terms) == START_LIST_TERMS_BYTES)
-	if has_terms && !wide_grants.server_audit_terms_valid(transmute(wide_grants.Space_Terms)record.terms) {
+	if has_terms && !wide_grants.server_audit_terms_valid(transmute(wide_grants.Space_Terms) record.terms) {
 		return {}, .Bad_Terms, {}
 	}
 	// A list of 0 bytes: a condition needs bytes that a start list does not
@@ -886,25 +906,29 @@ list_write :: proc "contextless" (rows: []Start_Row, wirings: []Wiring_Row_Recor
 	if len(rows) > ROW_CAPACITY || u64(len(wirings)) > u64(max(u32)) || len(bytes) < list_size(len(rows), len(wirings)) {
 		return 0, false
 	}
-	header := List_Header{format = format_header.header_of(.Start_List), row_count = u32(len(rows)), wiring_count = u32(len(wirings)), wiring_pages = wiring_pages}
+	header := List_Header {format = format_header.header_of(.Start_List), row_count = u32(len(rows)), wiring_count = u32(len(wirings)), wiring_pages = wiring_pages}
 	intrinsics.mem_copy_non_overlapping(raw_data(bytes), &header, size_of(List_Header))
+
 	for &row, index in rows {
 		record := Row_Record {
-			module_name            = row.module_name,
-			needs                  = transmute(u64)row.needs,
-			absent_rule            = u32(row.absent_rule),
-			usable_mark            = u32(row.usable_mark),
-			restart_count          = row.restart_count,
-			restart_window_seconds = row.restart_window_seconds,
+			module_name   = row.module_name,
+			needs         = transmute(u64) row.needs,
+			absent_rule   = u32(row.absent_rule),
+			usable_mark   = u32(row.usable_mark),
+			restart_count = row.restart_count,
+			restart_window_seconds  = row.restart_window_seconds,
 			screen_of_memory_width  = row.screen_of_memory_width,
 			screen_of_memory_height = row.screen_of_memory_height,
 		}
 		intrinsics.mem_copy_non_overlapping(raw_data(bytes[size_of(List_Header) + index * size_of(Row_Record):]), &record, size_of(Row_Record))
 	}
+
 	wirings_start := size_of(List_Header) + len(rows) * size_of(Row_Record)
+
 	for &record, index in wirings {
 		intrinsics.mem_copy_non_overlapping(raw_data(bytes[wirings_start + index * size_of(Wiring_Row_Record):]), &record, size_of(Wiring_Row_Record))
 	}
+
 	return list_size(len(rows), len(wirings)), true
 }
 
@@ -929,7 +953,7 @@ wiring_pages_of_row :: proc "contextless" (capacity: u32, record_size: u32) -> u
 	if compartment == 0 {
 		return 0
 	}
-	ring_capacity := capacity == 0 ? output.WIRING_CAPACITY_DEFAULT : capacity
+	ring_capacity := capacity == 0 ?output.WIRING_CAPACITY_DEFAULT: capacity
 	return ring.compartment_pages(ring_capacity, compartment) + 1 + output.DESCRIPTION_FILE_BYTES_MOST / ring.PAGE_SIZE
 }
 
@@ -945,6 +969,7 @@ wiring_pages_of_list :: proc "contextless" (list: ^List, record_sizes: []u32) ->
 		return 0, true
 	}
 	pages = WIRING_PAGES_OF_THE_ASKER + list_table_pages(list.wiring_count)
+
 	for &wiring_row, index in list.wirings[:list.wiring_count] {
 		row_pages := wiring_pages_of_row(wiring_row.wiring.capacity, record_sizes[index])
 		if row_pages == 0 {
@@ -952,6 +977,7 @@ wiring_pages_of_list :: proc "contextless" (list: ^List, record_sizes: []u32) ->
 		}
 		pages += row_pages
 	}
+
 	return pages, true
 }
 
@@ -963,6 +989,7 @@ screen_of_memory_of_list :: proc "contextless" (list: ^List) -> (width, height: 
 			return row.screen_of_memory_width, row.screen_of_memory_height
 		}
 	}
+
 	return 0, 0
 }
 
@@ -1004,6 +1031,7 @@ wiring_pages_of_records :: proc "contextless" (records: []Wiring_Row_Record, rec
 		return 0, true
 	}
 	pages = WIRING_PAGES_OF_THE_ASKER + list_table_pages(len(records))
+
 	for &record, index in records {
 		row_pages := wiring_pages_of_row(record.wiring.capacity, record_sizes[index])
 		if row_pages == 0 {
@@ -1011,6 +1039,7 @@ wiring_pages_of_records :: proc "contextless" (records: []Wiring_Row_Record, rec
 		}
 		pages += row_pages
 	}
+
 	return pages, true
 }
 
@@ -1023,6 +1052,7 @@ list_has_usable_row :: proc "contextless" (rows: []Start_Row) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -1064,8 +1094,8 @@ parts_page_read :: proc "contextless" (page: rawptr) -> (parts: Machine_Parts, s
 	known_parts := parts_of_word(copied.present) or {
 		return {}, 0, 0, false
 	}
-	parts = known_parts
-	sized := copied.screen_width != 0 && copied.screen_height != 0
+	parts    = known_parts
+	sized   := copied.screen_width != 0 && copied.screen_height != 0
 	unsized := copied.screen_width == 0 && copied.screen_height == 0
 	if .Screen in parts && !sized || .Screen not_in parts && !unsized {
 		return {}, 0, 0, false
@@ -1075,5 +1105,5 @@ parts_page_read :: proc "contextless" (page: rawptr) -> (parts: Machine_Parts, s
 
 // parts_page_write is for the root service: the page of these parts.
 parts_page_write :: proc "contextless" (page: ^Machine_Parts_Page, parts: Machine_Parts, screen_width, screen_height: u32) {
-	page^ = {state = u32(Parts_Page_State.Written), present = transmute(u64)parts, screen_width = screen_width, screen_height = screen_height}
+	page^ = {state = u32(Parts_Page_State.Written), present = transmute(u64) parts, screen_width = screen_width, screen_height = screen_height}
 }

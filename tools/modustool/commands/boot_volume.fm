@@ -62,13 +62,15 @@ signed_boot_image_encode :: proc(
 
 // Reads a 32-byte hex-encoded Ed25519 seed from `key_path`.
 read_ed25519_seed_hex :: proc(arena: ^memory.Arena, key_path: string) -> (seed: ed25519.Seed, ok: bool) {
-	text := read_text_file(arena, key_path) or { return seed, false }
+	text    := read_text_file(arena, key_path) or { return seed, false }
 	trimmed := strings.trim_space(text)
 	if len(trimmed) != 64 do return seed, false
-	for i in 0 ..< 32 {
-		b := parse_hex_byte(trimmed[i * 2], trimmed[i * 2 + 1]) or { return seed, false }
+
+	for i in 0..<32 {
+		b      := parse_hex_byte(trimmed[i * 2], trimmed[i * 2 + 1]) or { return seed, false }
 		seed[i] = b
 	}
+
 	return seed, true
 }
 
@@ -86,7 +88,7 @@ Qemu_Boot_Result :: struct {
 }
 
 @(private = "file")
-BOOT_MILESTONES :: [5]string{
+BOOT_MILESTONES :: [5]string {
 	"boot program: started",
 	"boot program: the kernel and each module and resource have the hash of the system description",
 	"boot program: ok",
@@ -95,7 +97,7 @@ BOOT_MILESTONES :: [5]string{
 }
 
 @(private = "file")
-BOOT_FAILURE_MARKERS :: [3]string{
+BOOT_FAILURE_MARKERS :: [3]string {
 	"boot program: stop",
 	"kernel: cannot start the root service",
 	"kernel: panic",
@@ -105,7 +107,7 @@ BOOT_FAILURE_MARKERS :: [3]string{
 cstr_alloc :: proc(arena: ^memory.Arena, text: string) -> (ptr: [^]u8, ok: bool) {
 	buf := memory.arena_allocate_bytes(arena, len(text) + 1, 1) or { return nil, false }
 	if len(text) > 0 {
-		_ = memory.bytes_copy(buf[:len(text)], transmute([]u8)text)
+		_ = memory.bytes_copy(buf[:len(text)], transmute([]u8) text)
 	}
 	buf[len(text)] = 0
 	return raw_data(buf), true
@@ -114,10 +116,10 @@ cstr_alloc :: proc(arena: ^memory.Arena, text: string) -> (ptr: [^]u8, ok: bool)
 // Launches QEMU/OVMF headless with `volume_path` and streams serial stdout until
 // all Modus boot milestones appear or `timeout_seconds` elapses.
 run_qemu_boot_verify :: proc(
-	arena:           ^memory.Arena,
-	tc:              Toolchain,
-	volume_path:     string,
-	ovmf_vars_copy:  string,
+	arena: ^memory.Arena,
+	tc: Toolchain,
+	volume_path: string,
+	ovmf_vars_copy: string,
 	timeout_seconds: int,
 ) -> Qemu_Boot_Result {
 	res: Qemu_Boot_Result
@@ -134,24 +136,24 @@ run_qemu_boot_verify :: proc(
 	_ = collections.append(&qargs, "-no-reboot")
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "if=pflash,format=raw,readonly=on,file=")
-		_ = sb_append_str(&b, tc.ovmf_code)
-		_ = collections.append(&qargs, "-drive")
-		_ = collections.append(&qargs, strings.to_string(&b))
+		_  = sb_append_str(&b, "if=pflash,format=raw,readonly=on,file=")
+		_  = sb_append_str(&b, tc.ovmf_code)
+		_  = collections.append(&qargs, "-drive")
+		_  = collections.append(&qargs, strings.to_string(&b))
 	}
 	if len(ovmf_vars_copy) > 0 && is_regular_file(ovmf_vars_copy) {
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "if=pflash,format=raw,file=")
-		_ = sb_append_str(&b, ovmf_vars_copy)
-		_ = collections.append(&qargs, "-drive")
-		_ = collections.append(&qargs, strings.to_string(&b))
+		_  = sb_append_str(&b, "if=pflash,format=raw,file=")
+		_  = sb_append_str(&b, ovmf_vars_copy)
+		_  = collections.append(&qargs, "-drive")
+		_  = collections.append(&qargs, strings.to_string(&b))
 	}
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "format=raw,file=")
-		_ = sb_append_str(&b, volume_path)
-		_ = collections.append(&qargs, "-drive")
-		_ = collections.append(&qargs, strings.to_string(&b))
+		_  = sb_append_str(&b, "format=raw,file=")
+		_  = sb_append_str(&b, volume_path)
+		_  = collections.append(&qargs, "-drive")
+		_  = collections.append(&qargs, strings.to_string(&b))
 	}
 
 	arg_slice := collections.to_slice(&qargs)
@@ -164,17 +166,19 @@ run_qemu_boot_verify :: proc(
 		return res
 	}
 	argv[0] = exec_cstr
-	for i in 0 ..< len(arg_slice) {
+
+	for i in 0..<len(arg_slice) {
 		p := cstr_alloc(arena, arg_slice[i]) or {
 			res.failure_reason = "cannot allocate qemu arg"
 			return res
 		}
 		argv[i + 1] = p
 	}
+
 	argv[len(arg_slice) + 1] = nil
 
 	// Minimal child environment (QEMU runs with absolute path and explicit files).
-	envp := [1][^]u8{nil}
+	envp := [1][^]u8 {nil}
 
 	out_read, out_write, pipe_ok := linux.pipe_open(linux.O_CLOEXEC)
 	if !pipe_ok {
@@ -200,7 +204,7 @@ run_qemu_boot_verify :: proc(
 		return res
 	}
 
-	_ = linux.file_close(out_write)
+	_      = linux.file_close(out_write)
 	flags := linux.descriptor_fcntl(out_read, linux.F_GETFL, 0)
 	if flags >= 0 {
 		_ = linux.descriptor_fcntl(out_read, linux.F_SETFL, u64(flags) | u64(linux.O_NONBLOCK))
@@ -212,9 +216,9 @@ run_qemu_boot_verify :: proc(
 
 	log_builder := strings.builder_make(0, memory.arena_allocator(arena))
 	chunk: [4096]u8
-	pipe_open := true
+	pipe_open  := true
 	milestones := BOOT_MILESTONES
-	failures := BOOT_FAILURE_MARKERS
+	failures   := BOOT_FAILURE_MARKERS
 
 	for pipe_open {
 		now := os.monotonic_nanoseconds()
@@ -226,7 +230,7 @@ run_qemu_boot_verify :: proc(
 		if rem_ms > 100 do rem_ms = 100
 		if rem_ms < 1 do rem_ms = 1
 
-		fds := [1]linux.Poll_Descriptor{{descriptor = out_read, events = linux.POLLIN}}
+		fds   := [1]linux.Poll_Descriptor {{descriptor = out_read, events = linux.POLLIN}}
 		ready := linux.poll_wait(fds[:], i32(rem_ms))
 		if ready == linux.EINTR do continue
 		if ready < 0 {
@@ -250,7 +254,9 @@ run_qemu_boot_verify :: proc(
 					break
 				}
 			}
+
 			current := strings.to_string(&log_builder)
+
 			for marker in failures {
 				if strings.contains(current, marker) {
 					res.failure_reason = marker
@@ -258,14 +264,17 @@ run_qemu_boot_verify :: proc(
 					break
 				}
 			}
+
 			if len(res.failure_reason) > 0 do break
 
 			matched := 0
+
 			for m in milestones {
 				if strings.contains(current, m) {
 					matched += 1
 				}
 			}
+
 			res.matched_count = matched
 			if matched == len(milestones) {
 				res.passed = true
@@ -278,13 +287,14 @@ run_qemu_boot_verify :: proc(
 	_ = intrinsics.syscall(SYS_KILL, uintptr(child_pid), SIGKILL)
 	_ = linux.file_close(out_read)
 	wait_status: i32 = 0
+
 	for {
 		w := linux.process_wait(i32(child_pid), &wait_status, 0)
 		if w == linux.EINTR do continue
 		break
 	}
 
-	res.boot_ns = os.monotonic_nanoseconds() - t0
+	res.boot_ns    = os.monotonic_nanoseconds() - t0
 	res.serial_log = strings.to_string(&log_builder)
 	if !res.passed && len(res.failure_reason) == 0 {
 		res.failure_reason = "qemu exited before all Modus boot milestones appeared"
@@ -298,7 +308,7 @@ run_qemu_boot_verify :: proc(
 
 cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	t_all := os.monotonic_nanoseconds()
-	tc := discover_toolchain(arena)
+	tc    := discover_toolchain(arena)
 
 	if len(tc.qemu_bin) == 0 {
 		err_str("modustool: boot-run requires `qemu-system-x86_64` on PATH (run inside `nix develop`)\n")
@@ -328,7 +338,7 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, filter, opts.clean)
 	if !mres.ok do return EXIT_FAILURE
-	signed_img := boot_run_sign(arena, kres.module_path, WORK_MODULES_DIR, boot_mods) or { return EXIT_FAILURE }
+	signed_img      := boot_run_sign(arena, kres.module_path, WORK_MODULES_DIR, boot_mods) or { return EXIT_FAILURE }
 	signed_img_path := WORK_BOOT_RUN_DIR + "/boot_signed.image"
 	if os.write_entire_file(signed_img_path, signed_img) != .None {
 		err_str("modustool: boot-run: cannot write signed boot image\n")
@@ -345,8 +355,8 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 
 	// 6. Encode standalone UEFI FAT32 disk image in a dedicated temporary slab.
-	vol_files := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
-	vlayout := volume_layout_of(vol_files[:])
+	vol_files      := [1]Volume_File {{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
+	vlayout        := volume_layout_of(vol_files[:])
 	vol_slab_bytes := vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024
 	vol_slab := os.memory_allocate(vol_slab_bytes) or {
 		err_str("modustool: boot-run: cannot allocate FAT32 volume buffer\n")
@@ -380,7 +390,7 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	// 7. Boot live headless in QEMU/OVMF and assert clean Modus boot milestones.
 	timeout := opts.timeout_seconds
 	if timeout <= 0 do timeout = 20
-	qres := run_qemu_boot_verify(arena, tc, vol_path, vars_copy, timeout)
+	qres     := run_qemu_boot_verify(arena, tc, vol_path, vars_copy, timeout)
 	total_ns := os.monotonic_nanoseconds() - t_all
 
 	if !qres.passed {

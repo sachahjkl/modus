@@ -38,16 +38,15 @@ No_Inspect_Grant :: struct {}
 @(log_fact = "monitor: ok")
 Window_Ready :: struct {}
 
-
 @(log_fact = "monitor: Resources sampled {measured} processors and shows {displayed} bars")
 Processor_Samples :: struct {
-	measured: u64,
+	measured:  u64,
 	displayed: u64,
 }
 
 // The bytes of the Text field of a problem of the kept record: the longest
 // of chosen_values.RECORD_PROBLEM_NAMES, and a zero byte.
-SETTINGS_PROBLEM_FIELD_BYTES :: size_of(Settings_Unreadable{}.problem)
+SETTINGS_PROBLEM_FIELD_BYTES :: size_of(Settings_Unreadable {} .problem)
 
 @(log_fact = "monitor: no private store: the settings hold for this run only")
 Settings_Not_Kept :: struct {}

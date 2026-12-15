@@ -48,14 +48,14 @@ export: u32
 // error record and its call outcome.
 post :: proc "contextless" (title: string, body := "the border of notify") -> (result: i64, error: errors.Error_Record, outcome: call_outcome.Call_Outcome) {
 	arguments: [2]isolated.Argument
-	arguments[0].text = transmute([]u8)title
-	arguments[1].text = transmute([]u8)body
-	result, outcome = system.call_isolated(&connection, file, export, arguments[:], &error)
+	arguments[0].text = transmute([]u8) title
+	arguments[1].text = transmute([]u8) body
+	result, outcome   = system.call_isolated(&connection, file, export, arguments[:], &error)
 	return result, error, outcome
 }
 
-wrong :: proc "contextless" (what: string) -> ! {
-	system.log_fact(.Warning, Wrong{what = value_kinds.text_field(what, 96)})
+wrong :: proc "contextless" (what: string) -> !{
+	system.log_fact(.Warning, Wrong {what = value_kinds.text_field(what, 96)})
 	system.stop(.Failed)
 }
 
@@ -65,13 +65,13 @@ is_refusal :: proc "contextless" (error: errors.Error_Record, kind: errors.Kind,
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	address, mapped := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 	if mapped != .Succeeded {
 		wrong("the boot image does not map")
 	}
 	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
-	file = system.image_find(image, "compositor")
+	file   = system.image_find(image, "compositor")
 	if file == nil {
 		wrong("the boot image has no module compositor")
 	}
@@ -92,12 +92,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The refused posts: each changes nothing.
 	long_title: [97]u8
 	long_body: [257]u8
+
 	for &byte in long_title {
 		byte = 't'
 	}
+
 	for &byte in long_body {
 		byte = 'b'
 	}
+
 	refused_posts := [3]struct {
 		title, body: string,
 		kind:        errors.Kind,
@@ -108,6 +111,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{string(long_title[:]), "a body", .Too_Long, 1, 96},
 		{"a title", string(long_body[:]), .Too_Long, 2, 256},
 	}
+
 	for refused_post in refused_posts {
 		_, error, outcome := post(refused_post.title, refused_post.body)
 		if system.connection_to_renew(outcome) {
@@ -143,7 +147,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	// The bound: posts 500 ms apart until the compositor refuses one.
 	refused := false
-	for _ in 0 ..< POST_LIMIT {
+
+	for _ in 0..<POST_LIMIT {
 		system.sleep(system.time() + RATE_MILLISECONDS + 100)
 		result, error, outcome = post("a card toward the bound")
 		if system.connection_to_renew(outcome) {
@@ -163,9 +168,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		refused = true
 		break
 	}
+
 	if !refused {
 		wrong("the compositor took each post: no bound")
 	}
-	system.log_fact(.Info, Border_Held{limit = CARDS_LIMIT, name_bytes = len(PROCESS_NAME)})
+	system.log_fact(.Info, Border_Held {limit = CARDS_LIMIT, name_bytes = len(PROCESS_NAME)})
 	system.stop(.Done)
 }

@@ -14,7 +14,7 @@ sm :: #import "modus:contract/software_machine"
 terminal :: #import "modus:terminal"
 
 // Stated budget for the Linuxulator process (plan value).
-MODULE_BUDGET :: system.Stated_Budget{processes = 1, threads = 1, working_memory_pages = 512}
+MODULE_BUDGET :: system.Stated_Budget {processes = 1, threads = 1, working_memory_pages = 512}
 
 // Default user stack geometry for executed Linux ELF64 images (plan values).
 LINUX_STACK_TOP :: u64(0x0000_0000_7FFF_0000)
@@ -99,7 +99,8 @@ read_workspace_whole_file :: proc "contextless" (
 		return nil, false
 	}
 	total := int(st.size)
-	off := 0
+	off   := 0
+
 	for off < total {
 		n, err := rt.fs.read_file(rt.fs.user_data, rel_path, u64(off), dst[off:total])
 		if err != linux_elf.Linux_Errno(0) || n <= 0 {
@@ -107,6 +108,7 @@ read_workspace_whole_file :: proc "contextless" (
 		}
 		off += n
 	}
+
 	return dst[:total], true
 }
 
@@ -178,24 +180,26 @@ load_elf_image_into_space :: proc "contextless" (
 		return 0, 0, .Memory_Write_Failed
 	}
 
-	rand_bytes := [16]u8{
+	rand_bytes := [16]u8 {
 		0x4D, 0x4F, 0x44, 0x55, 0x53, 0x2D, 0x4C, 0x49,
 		0x4E, 0x55, 0x58, 0x55, 0x4C, 0x41, 0x54, 0x52,
 	}
 	execfn := ""
 	if len(argv) > 0 {
-		execfn = argv[0]
+		execfn    = argv[0]
 		copy_len := len(execfn)
 		if copy_len > MAX_PATH_BYTES {
 			copy_len = MAX_PATH_BYTES
 		}
-		for i in 0 ..< copy_len {
+
+		for i in 0..<copy_len {
 			rt.exec_path[i] = execfn[i]
 		}
+
 		rt.exec_path_length = u16(copy_len)
 	}
 	rsp := linux_elf.sysv_stack_build(
-		linux_elf.Sysv_Stack_Input{
+		linux_elf.Sysv_Stack_Input {
 			stack_bottom = LINUX_STACK_BOTTOM,
 			stack_top    = LINUX_STACK_TOP,
 			argv         = argv,
@@ -205,11 +209,11 @@ load_elf_image_into_space :: proc "contextless" (
 			phnum        = loaded.phnum,
 			entry_vaddr  = loaded.main_entry,
 			interp_base  = loaded.interp_base,
-			uid          = u64(rt.uid),
-			euid         = u64(rt.euid),
-			gid          = u64(rt.gid),
-			egid         = u64(rt.egid),
-			execfn       = execfn,
+			uid    = u64(rt.uid),
+			euid   = u64(rt.euid),
+			gid    = u64(rt.gid),
+			egid   = u64(rt.egid),
+			execfn = execfn,
 			random_bytes = rand_bytes,
 		},
 		elf_ops,
@@ -218,14 +222,16 @@ load_elf_image_into_space :: proc "contextless" (
 	}
 
 	// Configure runtime brk above the loaded ELF image and wire guest memory.
-	rt.brk_base = loaded.brk_start
+	rt.brk_base    = loaded.brk_start
 	rt.brk_current = loaded.brk_start
 	if rt.brk_limit < loaded.brk_start + 0x10_0000 {
 		rt.brk_limit = loaded.brk_start + 0x10_0000
 	}
-	for i in 0 ..< MAX_MMAP_REGIONS {
+
+	for i in 0..<MAX_MMAP_REGIONS {
 		rt.vmas[i] = {}
 	}
+
 	rt.guest_mem = address_space_guest_mem_ops(space)
 
 	space.cpu.rip = loaded.initial_pc
@@ -237,7 +243,7 @@ load_elf_image_into_space :: proc "contextless" (
 
 @(private = "file")
 retain_all_fds_for_fork :: proc "contextless" (rt: ^Linuxulator_Runtime) {
-	for i in 0 ..< FD_TABLE_CAPACITY {
+	for i in 0..<FD_TABLE_CAPACITY {
 		switch s in rt.fd_table.slots[i] {
 		case Fd_Pipe_Read:
 			if int(s.pipe_index) < PIPE_POOL_CAPACITY {
@@ -266,7 +272,7 @@ retain_all_fds_for_fork :: proc "contextless" (rt: ^Linuxulator_Runtime) {
 
 @(private = "file")
 close_all_fds_on_exit :: proc "contextless" (rt: ^Linuxulator_Runtime) {
-	for i in 0 ..< FD_TABLE_CAPACITY {
+	for i in 0..<FD_TABLE_CAPACITY {
 		if !fd_is_closed(rt.fd_table.slots[i]) {
 			_ = fd_close_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, i64(i), &rt.portals, &rt.capture)
 		}
@@ -281,14 +287,15 @@ run_cpu_loop :: proc "contextless" (
 	allow_fork: bool,
 ) -> (syscalls: u64, steps_ran: u64, final_outcome: sm.Step_Outcome) {
 	steps_left := max_total_steps
+
 	for !rt.exited && steps_left > 0 {
 		slice := steps_left
 		if slice > LINUX_EXEC_STEP_SLICE {
 			slice = LINUX_EXEC_STEP_SLICE
 		}
-		before := space.cpu.steps_executed
-		outcome := sm.processor_run(&space.cpu, space.ram, slice)
-		ran := space.cpu.steps_executed - before
+		before    := space.cpu.steps_executed
+		outcome   := sm.processor_run(&space.cpu, space.ram, slice)
+		ran       := space.cpu.steps_executed - before
 		steps_ran += ran
 		if ran >= steps_left {
 			steps_left = 0
@@ -298,14 +305,14 @@ run_cpu_loop :: proc "contextless" (
 
 		if outcome == .Syscall {
 			syscalls += 1
-			num := space.cpu.registers[int(sm.General_Register.Rax)]
-			a1 := space.cpu.registers[int(sm.General_Register.Rdi)]
-			a2 := space.cpu.registers[int(sm.General_Register.Rsi)]
-			a3 := space.cpu.registers[int(sm.General_Register.Rdx)]
-			a4 := space.cpu.registers[int(sm.General_Register.R10)]
-			a5 := space.cpu.registers[int(sm.General_Register.R8)]
-			a6 := space.cpu.registers[int(sm.General_Register.R9)]
-			ret := linuxulator_syscall(rt, num, a1, a2, a3, a4, a5, a6)
+			num      := space.cpu.registers[int(sm.General_Register.Rax)]
+			a1       := space.cpu.registers[int(sm.General_Register.Rdi)]
+			a2       := space.cpu.registers[int(sm.General_Register.Rsi)]
+			a3       := space.cpu.registers[int(sm.General_Register.Rdx)]
+			a4       := space.cpu.registers[int(sm.General_Register.R10)]
+			a5       := space.cpu.registers[int(sm.General_Register.R8)]
+			a6       := space.cpu.registers[int(sm.General_Register.R9)]
+			ret      := linuxulator_syscall(rt, num, a1, a2, a3, a4, a5, a6)
 			space.cpu.registers[int(sm.General_Register.Rax)] = u64(ret)
 			space.cpu.fs_base = rt.fs_base
 			space.cpu.gs_base = rt.gs_base
@@ -316,24 +323,24 @@ run_cpu_loop :: proc "contextless" (
 				rt.pending_fork = {}
 				if allow_fork && space.next_frame * 2 <= u64(len(space.ram)) {
 					retain_all_fds_for_fork(rt)
-					fork_child_space = {}
+					fork_child_space     = {}
 					fork_child_space.ram = space.ram[int(space.next_frame):]
 					if address_space_clone(&fork_child_space, space) {
-						fork_child_rt = rt^
-						fork_child_rt.pid = pf.child_pid
-						fork_child_rt.ppid = rt.pid
-						fork_child_rt.tid = pf.child_pid
+						fork_child_rt        = rt^
+						fork_child_rt.pid    = pf.child_pid
+						fork_child_rt.ppid   = rt.pid
+						fork_child_rt.tid    = pf.child_pid
 						fork_child_rt.exited = false
-						fork_child_rt.exit_code = 0
+						fork_child_rt.exit_code    = 0
 						fork_child_rt.pending_fork = {}
 						fork_child_rt.pending_exec = {}
-						fork_child_rt.guest_mem = address_space_guest_mem_ops(&fork_child_space)
+						fork_child_rt.guest_mem    = address_space_guest_mem_ops(&fork_child_space)
 						fork_child_space.cpu.registers[int(sm.General_Register.Rax)] = 0
 						if pf.child_stack != 0 {
 							fork_child_space.cpu.registers[int(sm.General_Register.Rsp)] = pf.child_stack
 						}
 						if (pf.clone_flags & linux_elf.CLONE_SETTLS) != 0 {
-							fork_child_rt.fs_base = pf.tls
+							fork_child_rt.fs_base        = pf.tls
 							fork_child_space.cpu.fs_base = pf.tls
 						}
 						// Share the decoded block cache across the cooperative child run,
@@ -345,12 +352,12 @@ run_cpu_loop :: proc "contextless" (
 						if space.cpu.blocks != nil {
 							sm.block_cache_bump_epoch(space.cpu.blocks)
 						}
-						syscalls += child_sys
+						syscalls  += child_sys
 						steps_ran += child_steps
 						close_all_fds_on_exit(&fork_child_rt)
 						// Sync pipe buffers back to parent so child->parent pipe IPC works.
 						rt.pipes = fork_child_rt.pipes
-						_ = process_mark_zombie(&rt.procs, pf.child_pid, fork_child_rt.exit_code)
+						_        = process_mark_zombie(&rt.procs, pf.child_pid, fork_child_rt.exit_code)
 					}
 				}
 			}
@@ -359,21 +366,25 @@ run_cpu_loop :: proc "contextless" (
 			if rt.pending_exec.active {
 				pe := rt.pending_exec
 				rt.pending_exec = {}
-				rel := string(pe.rel_path[:pe.rel_len])
+				rel         := string(pe.rel_path[:pe.rel_len])
 				new_elf, ok := read_workspace_whole_file(rt, rel, exec_elf_buf[:])
 				if !ok || !address_space_reset(space) {
-					rt.exited = true
+					rt.exited    = true
 					rt.exit_code = 127
 					return syscalls, steps_ran, .Halted
 				}
 				argv_strs: [MAX_EXEC_ARGS]string
-				for i in 0 ..< pe.argc {
+
+				for i in 0..<pe.argc {
 					argv_strs[i] = string(pe.argv_buf[i][:pe.argv_lens[i]])
 				}
+
 				envp_strs: [MAX_EXEC_ENVS]string
-				for i in 0 ..< pe.envc {
+
+				for i in 0..<pe.envc {
 					envp_strs[i] = string(pe.envp_buf[i][:pe.envp_lens[i]])
 				}
+
 				_, _, reload_err := load_elf_image_into_space(
 					space,
 					rt,
@@ -382,7 +393,7 @@ run_cpu_loop :: proc "contextless" (
 					envp_strs[:pe.envc],
 				)
 				if reload_err != .None {
-					rt.exited = true
+					rt.exited    = true
 					rt.exit_code = 127
 					return syscalls, steps_ran, .Halted
 				}
@@ -394,6 +405,7 @@ run_cpu_loop :: proc "contextless" (
 		}
 		return syscalls, steps_ran, outcome
 	}
+
 	return syscalls, steps_ran, space.cpu.outcome
 }
 
@@ -415,11 +427,11 @@ linuxulator_execute_elf :: proc "contextless" (
 	}
 	initial_pc, initial_rsp, load_err := load_elf_image_into_space(space, rt, elf_bytes, argv, envp)
 	if load_err != .None {
-		return Linuxulator_Run_Result{elf_error = load_err}
+		return Linuxulator_Run_Result {elf_error = load_err}
 	}
 
 	syscalls, steps_ran, outcome := run_cpu_loop(space, rt, max_total_steps, true)
-	return Linuxulator_Run_Result{
+	return Linuxulator_Run_Result {
 		elf_error      = .None,
 		final_outcome  = outcome,
 		exited         = rt.exited,
@@ -453,7 +465,7 @@ live_capture_portal: Live_Capture_Portal
 live_write_terminal :: proc "contextless" (user_data: rawptr, data: []u8) -> int {
 	term := (^terminal.Terminal)(user_data)
 	if term != nil && len(data) > 0 {
-		terminal.write(term, terminal.Run{text = string(data)})
+		terminal.write(term, terminal.Run {text = string(data)})
 	}
 	return len(data)
 }
@@ -472,7 +484,7 @@ live_elf_room :: proc "contextless" (_: rawptr, minimum: int) -> ([]u8, bool) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	term, has_term := terminal.open(ctx)
 	if has_term {
 		live_terminal = term
@@ -480,7 +492,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	store_client, has_store := storage.open(ctx)
 	if !has_store {
-		system.log_fact(.Error, Program_Missing{status = u64(storage_status.Status.Absent)})
+		system.log_fact(.Error, Program_Missing {status = u64(storage_status.Status.Absent)})
 		system.stop(.Refused)
 	}
 	live_storage_client = store_client
@@ -502,29 +514,29 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			}
 		}
 		if len(elf_bytes) == 0 {
-			system.log_fact(.Error, Program_Missing{status = u64(read_status)})
+			system.log_fact(.Error, Program_Missing {status = u64(read_status)})
 			system.stop(.Failed)
 		}
 	}
 
 	if !address_space_init(&live_space, live_arena[:]) {
-		system.log_fact(.Error, Elf_Load_Failed{error_code = u32(linux_elf.Elf64_Error.Memory_Write_Failed)})
+		system.log_fact(.Error, Elf_Load_Failed {error_code = u32(linux_elf.Elf64_Error.Memory_Write_Failed)})
 		system.stop(.Failed)
 	}
 
 	// Mount the granted Modus storage workspace directly as the Linuxulator filesystem.
-	live_storage_fs = Storage_Workspace_Fs{
+	live_storage_fs = Storage_Workspace_Fs {
 		client = &live_storage_client,
 		root   = place,
 	}
 	linuxulator_runtime_init(&live_runtime)
 	live_runtime.fs = storage_workspace_fs_ops(&live_storage_fs)
-	live_runtime.clock = Clock_Ops{
+	live_runtime.clock = Clock_Ops {
 		now_realtime_ns  = live_clock_monotonic,
 		now_monotonic_ns = live_clock_monotonic,
 	}
 	if has_term {
-		live_runtime.io = Console_Io_Ops{
+		live_runtime.io = Console_Io_Ops {
 			user_data    = &live_terminal,
 			write_stdout = live_write_terminal,
 			write_stderr = live_write_terminal,
@@ -534,20 +546,20 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		live_runtime.capture = live_capture_portal_ops(&live_capture_portal)
 	}
 
-	argv := [1]string{"/program"}
-	envp := [1]string{"HOME=/"}
-	res := linuxulator_execute_elf(&live_space, &live_runtime, elf_bytes, argv[:], envp[:], 500_000_000)
+	argv := [1]string {"/program"}
+	envp := [1]string {"HOME=/"}
+	res  := linuxulator_execute_elf(&live_space, &live_runtime, elf_bytes, argv[:], envp[:], 500_000_000)
 	close_all_fds_on_exit(&live_runtime)
 	if res.elf_error != .None {
-		system.log_fact(.Error, Elf_Load_Failed{error_code = u32(res.elf_error)})
+		system.log_fact(.Error, Elf_Load_Failed {error_code = u32(res.elf_error)})
 		system.stop(.Failed)
 	}
-	system.log_fact(.Info, Elf_Started{entry = res.entry_vaddr, rsp = res.initial_rsp})
+	system.log_fact(.Info, Elf_Started {entry = res.entry_vaddr, rsp = res.initial_rsp})
 	if !res.exited {
-		system.log_fact(.Error, Elf_Faulted{outcome = u64(res.final_outcome), rip = live_space.cpu.rip})
+		system.log_fact(.Error, Elf_Faulted {outcome = u64(res.final_outcome), rip = live_space.cpu.rip})
 		system.stop(.Failed)
 	}
-	system.log_fact(.Info, Elf_Exited{exit_code = res.exit_code, syscalls = res.syscalls})
+	system.log_fact(.Info, Elf_Exited {exit_code = res.exit_code, syscalls = res.syscalls})
 	if res.exit_code == 0 {
 		system.stop(.Done)
 	}

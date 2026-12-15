@@ -38,7 +38,7 @@ DEFAULT_RING_AND_REGION_PAGES :: u64(ring.PAGE_COUNT + isolated.REGION_PAGES + C
 // The one kernel right a service requires on a client's work budget handle.
 // The service cannot transfer the budget (no Give) and cannot inspect the
 // client's parent budget.
-WORK_BUDGET_REQUIRED_RIGHTS :: op.Rights{.Spend}
+WORK_BUDGET_REQUIRED_RIGHTS :: op.Rights {.Spend}
 
 // Largest page count accepted by a work budget contract record, bounded by the
 // kernel memory object page limit so page arithmetic never overflows.
@@ -64,7 +64,7 @@ Work_Account_State :: enum u64 {
 // Closed set of reasons why a work budget check or state transition refused an
 // operation. Explicit values cross transport borders.
 Work_Budget_Refusal :: enum u64 {
-	None                 = 0,
+	None = 0,
 	Missing_Spend_Right  = 1,
 	Too_Few_Pages        = 2,
 	Too_Little_Time      = 3,
@@ -79,59 +79,59 @@ Work_Budget_Refusal :: enum u64 {
 // Budget requirements declared by a service contract so a client or starter can
 // create an exact child work budget with Spend right only.
 Work_Budget_Requirements :: struct {
-	stack_pages:                    u64, // Stack pages for the connection work thread (at least 1).
-	scratch_pages:                  u64, // Minimum working-state pages for the connection (tables, arenas, scratch).
-	ring_pages:                     u64, // Pages for the call ring, call region, and connection page.
+	stack_pages:   u64, // Stack pages for the connection work thread (at least 1).
+	scratch_pages: u64, // Minimum working-state pages for the connection (tables, arenas, scratch).
+	ring_pages:    u64, // Pages for the call ring, call region, and connection page.
 	minimum_processor_microseconds: u64, // Minimum processor time limit in microseconds per second (at least 1).
-	maximum_pages:                  u64, // Optional upper page limit accepted per connection (0: MAX_WORK_BUDGET_PAGES).
+	maximum_pages: u64, // Optional upper page limit accepted per connection (0: MAX_WORK_BUDGET_PAGES).
 }
 
 // Live accounting state held by a service for one client connection.
 Client_Work_Account :: struct {
-	connection_identifier:        u64,
-	client_budget_handle:         op.Handle,
-	work_thread_handle:           op.Handle,
-	state:                        Work_Account_State,
-	pages_limit:                  u64,
-	pages_charged:                u64,
-	pages_peak:                   u64,
+	connection_identifier: u64,
+	client_budget_handle:  op.Handle,
+	work_thread_handle:    op.Handle,
+	state:         Work_Account_State,
+	pages_limit:   u64,
+	pages_charged: u64,
+	pages_peak:    u64,
 	processor_limit_microseconds: u64,
 	processor_nanoseconds:        u64,
 	step_debt_nanoseconds:        u64,
-	requests_served:              u64,
-	exhaustion_count:             u64,
-	in_flight_request:            bool,
+	requests_served:   u64,
+	exhaustion_count:  u64,
+	in_flight_request: bool,
 }
 
 // Validated snapshot of one client connection's work accounting.
 Accounting_Snapshot :: struct {
-	connection_identifier:        u64,
-	state:                        Work_Account_State,
-	pages_limit:                  u64,
-	pages_charged:                u64,
-	pages_peak:                   u64,
+	connection_identifier: u64,
+	state:         Work_Account_State,
+	pages_limit:   u64,
+	pages_charged: u64,
+	pages_peak:    u64,
 	processor_limit_microseconds: u64,
 	processor_nanoseconds:        u64,
 	step_debt_nanoseconds:        u64,
-	requests_served:              u64,
-	exhaustion_count:             u64,
+	requests_served:  u64,
+	exhaustion_count: u64,
 }
 
 // Fixed-layout transport form of Accounting_Snapshot. Untrusted readers decode
 // state_word through accounting_snapshot_decode so unknown state words never
 // enter typed code.
 Accounting_Snapshot_Record :: struct {
-	version:                      u64,
-	connection_identifier:        u64,
-	state_word:                   u64,
-	pages_limit:                  u64,
-	pages_charged:                u64,
-	pages_peak:                   u64,
+	version: u64,
+	connection_identifier: u64,
+	state_word:    u64,
+	pages_limit:   u64,
+	pages_charged: u64,
+	pages_peak:    u64,
 	processor_limit_microseconds: u64,
 	processor_nanoseconds:        u64,
 	step_debt_nanoseconds:        u64,
-	requests_served:              u64,
-	exhaustion_count:             u64,
+	requests_served:  u64,
+	exhaustion_count: u64,
 }
 #assert(size_of(Accounting_Snapshot_Record) == 88)
 
@@ -144,15 +144,15 @@ Connection_Worker_Slot :: struct {
 // Fixed-capacity pure state machine tracking one work thread and one work
 // budget per client connection.
 Connection_Worker_Table :: struct {
-	initialized:           bool,
-	requirements:          Work_Budget_Requirements,
-	service_own_budget:    op.Handle, // Never accepted as a client work budget.
-	slots:                 [MAX_ACCOUNTED_CONNECTIONS]Connection_Worker_Slot,
-	occupied_count:        int,
-	revoked_ring:          [MAX_ACCOUNTED_CONNECTIONS]u64,
-	revoked_ring_cursor:   int,
-	revoked_total:         u64,
-	closed_total:          u64,
+	initialized:        bool,
+	requirements:       Work_Budget_Requirements,
+	service_own_budget: op.Handle, // Never accepted as a client work budget.
+	slots: [MAX_ACCOUNTED_CONNECTIONS]Connection_Worker_Slot,
+	occupied_count:      int,
+	revoked_ring:        [MAX_ACCOUNTED_CONNECTIONS]u64,
+	revoked_ring_cursor: int,
+	revoked_total:       u64,
+	closed_total:        u64,
 }
 
 // work_account_state_from_word converts a transport word into a
@@ -174,7 +174,7 @@ work_budget_refusal_to_error_record :: proc "contextless" (refusal: Work_Budget_
 	case .None:
 		return {}
 	case .Missing_Spend_Right:
-		return errors.error_make(.Handle_Rights, .Budgets, argument, value, i64(transmute(u32)WORK_BUDGET_REQUIRED_RIGHTS), found)
+		return errors.error_make(.Handle_Rights, .Budgets, argument, value, i64(transmute(u32) WORK_BUDGET_REQUIRED_RIGHTS), found)
 	case .Too_Few_Pages:
 		return errors.error_make(.Budget, .Pages, argument, value, limit, found)
 	case .Too_Little_Time:
@@ -219,7 +219,7 @@ work_budget_base_pages :: proc "contextless" (requirements: Work_Budget_Requirem
 		return 0, false
 	}
 	total := checked_add_u64(stack_cost, WORK_THREAD_AREA_PAGES) or_return
-	total = checked_add_u64(total, requirements.ring_pages) or_return
+	total  = checked_add_u64(total, requirements.ring_pages) or_return
 	if total > MAX_WORK_BUDGET_PAGES {
 		return 0, false
 	}
@@ -236,8 +236,8 @@ work_budget_minimum_pages :: proc "contextless" (requirements: Work_Budget_Requi
 	if requirements.minimum_processor_microseconds == 0 || requirements.minimum_processor_microseconds > MAX_PROCESSOR_MICROSECONDS_PER_SECOND {
 		return 0, false
 	}
-	base := work_budget_base_pages(requirements) or_return
-	scratch_cost := requirements.scratch_pages == 0 ? u64(0) : op.memory_cost(requirements.scratch_pages)
+	base         := work_budget_base_pages(requirements) or_return
+	scratch_cost := requirements.scratch_pages == 0 ?u64(0): op.memory_cost(requirements.scratch_pages)
 	if scratch_cost == max(u64) || scratch_cost > MAX_WORK_BUDGET_PAGES {
 		return 0, false
 	}
@@ -270,7 +270,7 @@ work_budget_child_amounts :: proc "contextless" (requirements: Work_Budget_Requi
 		return {}, false
 	}
 	total_pages := checked_add_u64(minimum_pages, extra_scratch_pages) or_return
-	upper := requirements.maximum_pages == 0 ? MAX_WORK_BUDGET_PAGES : requirements.maximum_pages
+	upper       := requirements.maximum_pages == 0 ?MAX_WORK_BUDGET_PAGES: requirements.maximum_pages
 	if total_pages > upper {
 		return {}, false
 	}
@@ -319,16 +319,16 @@ work_budget_check_rights :: proc "contextless" (requirements: Work_Budget_Requir
 // account_snapshot builds an Accounting_Snapshot from a live Client_Work_Account.
 account_snapshot :: proc "contextless" (account: Client_Work_Account) -> Accounting_Snapshot {
 	return {
-		connection_identifier        = account.connection_identifier,
-		state                        = account.state,
-		pages_limit                  = account.pages_limit,
-		pages_charged                = account.pages_charged,
-		pages_peak                   = account.pages_peak,
+		connection_identifier = account.connection_identifier,
+		state         = account.state,
+		pages_limit   = account.pages_limit,
+		pages_charged = account.pages_charged,
+		pages_peak    = account.pages_peak,
 		processor_limit_microseconds = account.processor_limit_microseconds,
 		processor_nanoseconds        = account.processor_nanoseconds,
 		step_debt_nanoseconds        = account.step_debt_nanoseconds,
-		requests_served              = account.requests_served,
-		exhaustion_count             = account.exhaustion_count,
+		requests_served  = account.requests_served,
+		exhaustion_count = account.exhaustion_count,
 	}
 }
 
@@ -377,17 +377,17 @@ accounting_snapshot_validate :: proc "contextless" (snapshot: Accounting_Snapsho
 // border-crossing record form.
 accounting_snapshot_encode :: proc "contextless" (snapshot: Accounting_Snapshot) -> Accounting_Snapshot_Record {
 	return {
-		version                      = u64(ACCOUNTING_SNAPSHOT_VERSION),
-		connection_identifier        = snapshot.connection_identifier,
-		state_word                   = u64(snapshot.state),
-		pages_limit                  = snapshot.pages_limit,
-		pages_charged                = snapshot.pages_charged,
-		pages_peak                   = snapshot.pages_peak,
+		version = u64(ACCOUNTING_SNAPSHOT_VERSION),
+		connection_identifier = snapshot.connection_identifier,
+		state_word    = u64(snapshot.state),
+		pages_limit   = snapshot.pages_limit,
+		pages_charged = snapshot.pages_charged,
+		pages_peak    = snapshot.pages_peak,
 		processor_limit_microseconds = snapshot.processor_limit_microseconds,
 		processor_nanoseconds        = snapshot.processor_nanoseconds,
 		step_debt_nanoseconds        = snapshot.step_debt_nanoseconds,
-		requests_served              = snapshot.requests_served,
-		exhaustion_count             = snapshot.exhaustion_count,
+		requests_served  = snapshot.requests_served,
+		exhaustion_count = snapshot.exhaustion_count,
 	}
 }
 
@@ -402,16 +402,16 @@ accounting_snapshot_decode :: proc "contextless" (record: Accounting_Snapshot_Re
 		return {}, .Invalid_State
 	}
 	candidate := Accounting_Snapshot {
-		connection_identifier        = record.connection_identifier,
-		state                        = state,
-		pages_limit                  = record.pages_limit,
-		pages_charged                = record.pages_charged,
-		pages_peak                   = record.pages_peak,
+		connection_identifier = record.connection_identifier,
+		state         = state,
+		pages_limit   = record.pages_limit,
+		pages_charged = record.pages_charged,
+		pages_peak    = record.pages_peak,
 		processor_limit_microseconds = record.processor_limit_microseconds,
 		processor_nanoseconds        = record.processor_nanoseconds,
 		step_debt_nanoseconds        = record.step_debt_nanoseconds,
-		requests_served              = record.requests_served,
-		exhaustion_count             = record.exhaustion_count,
+		requests_served  = record.requests_served,
+		exhaustion_count = record.exhaustion_count,
 	}
 	accounting_snapshot_validate(candidate) or check {
 		return {}, check
@@ -424,10 +424,10 @@ accounting_snapshot_decode :: proc "contextless" (record: Accounting_Snapshot_Re
 // charges no work budget yet is unaccounted: its numbers are zero because
 // the service paid the work itself, not because the work was free.
 Work_Row :: struct {
-	accounted:              bool, // false: no accounting snapshot exists for the connection.
-	state:                  Work_Account_State, // Read only when accounted.
-	pages_charged:          u64, // Pages of the work budget in use.
-	pages_limit:            u64, // Pages of the work budget in total.
+	accounted:     bool, // false: no accounting snapshot exists for the connection.
+	state:         Work_Account_State, // Read only when accounted.
+	pages_charged: u64, // Pages of the work budget in use.
+	pages_limit:   u64, // Pages of the work budget in total.
 	processor_microseconds: u64, // Processor time of the work thread since the connection.
 	step_debt_microseconds: u64, // Time of the shared steps of the connection.
 }
@@ -452,10 +452,10 @@ work_row_of_snapshot_record :: proc "contextless" (record: Accounting_Snapshot_R
 		return {}, decoded
 	}
 	return {
-		accounted              = true,
-		state                  = snapshot.state,
-		pages_charged          = snapshot.pages_charged,
-		pages_limit            = snapshot.pages_limit,
+		accounted     = true,
+		state         = snapshot.state,
+		pages_charged = snapshot.pages_charged,
+		pages_limit   = snapshot.pages_limit,
 		processor_microseconds = microseconds_of_nanoseconds(snapshot.processor_nanoseconds),
 		step_debt_microseconds = microseconds_of_nanoseconds(snapshot.step_debt_nanoseconds),
 	}, .None
@@ -507,11 +507,13 @@ table_find_slot :: proc "contextless" (table: ^Connection_Worker_Table, connecti
 	if table == nil || !table.initialized || connection_identifier == 0 {
 		return nil
 	}
+
 	for &slot in table.slots {
 		if slot.occupied && slot.account.connection_identifier == connection_identifier {
 			return &slot
 		}
 	}
+
 	return nil
 }
 
@@ -520,11 +522,13 @@ table_is_recently_revoked :: proc "contextless" (table: ^Connection_Worker_Table
 	if table == nil || connection_identifier == 0 {
 		return false
 	}
+
 	for identifier in table.revoked_ring {
 		if identifier == connection_identifier {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -545,8 +549,9 @@ table_clear_revoked :: proc "contextless" (table: ^Connection_Worker_Table, conn
 
 @(private = "file")
 table_least_active_step_debt :: proc "contextless" (table: ^Connection_Worker_Table) -> u64 {
-	found := false
+	found     := false
 	least: u64 = 0
+
 	for &slot in table.slots {
 		if !slot.occupied || slot.account.state != .Active {
 			continue
@@ -556,6 +561,7 @@ table_least_active_step_debt :: proc "contextless" (table: ^Connection_Worker_Ta
 			found = true
 		}
 	}
+
 	return least
 }
 
@@ -606,28 +612,30 @@ connection_open :: proc "contextless" (
 		return .Too_Few_Pages
 	}
 	free_index := -1
+
 	for &slot, index in table.slots {
 		if !slot.occupied {
 			free_index = index
 			break
 		}
 	}
+
 	if free_index < 0 {
 		return .Too_Many_Connections
 	}
-	initial_debt := table_least_active_step_debt(table)
-	initial_state := work_thread_handle == 0 ? Work_Account_State.Inactive : Work_Account_State.Active
+	initial_debt  := table_least_active_step_debt(table)
+	initial_state := work_thread_handle == 0 ?Work_Account_State.Inactive: Work_Account_State.Active
 	table_clear_revoked(table, connection_identifier)
 	table.slots[free_index] = {
 		occupied = true,
 		account = {
-			connection_identifier        = connection_identifier,
-			client_budget_handle         = client_budget_handle,
-			work_thread_handle           = work_thread_handle,
-			state                        = initial_state,
-			pages_limit                  = offered_pages,
-			pages_charged                = base_pages,
-			pages_peak                   = base_pages,
+			connection_identifier = connection_identifier,
+			client_budget_handle  = client_budget_handle,
+			work_thread_handle    = work_thread_handle,
+			state         = initial_state,
+			pages_limit   = offered_pages,
+			pages_charged = base_pages,
+			pages_peak    = base_pages,
 			processor_limit_microseconds = offered_time,
 			step_debt_nanoseconds        = initial_debt,
 		},
@@ -644,7 +652,7 @@ connection_activate :: proc "contextless" (table: ^Connection_Worker_Table, conn
 	}
 	slot := table_find_slot(table, connection_identifier)
 	if slot == nil {
-		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
+		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked: .Invalid_State
 	}
 	if !account_budget_is_client_owned(table, slot.account.client_budget_handle) {
 		return .Invalid_State
@@ -674,7 +682,7 @@ connection_begin_request :: proc "contextless" (table: ^Connection_Worker_Table,
 	}
 	slot := table_find_slot(table, connection_identifier)
 	if slot == nil {
-		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
+		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked: .Invalid_State
 	}
 	if !account_budget_is_client_owned(table, slot.account.client_budget_handle) {
 		return .Invalid_State
@@ -706,7 +714,7 @@ connection_charge_pages :: proc "contextless" (table: ^Connection_Worker_Table, 
 	}
 	slot := table_find_slot(table, connection_identifier)
 	if slot == nil {
-		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
+		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked: .Invalid_State
 	}
 	if !account_budget_is_client_owned(table, slot.account.client_budget_handle) {
 		return .Invalid_State
@@ -744,7 +752,7 @@ connection_release_pages :: proc "contextless" (table: ^Connection_Worker_Table,
 	}
 	slot := table_find_slot(table, connection_identifier)
 	if slot == nil {
-		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
+		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked: .Invalid_State
 	}
 	base_pages := work_budget_base_pages(table.requirements) or {
 		return .Invalid_State
@@ -772,14 +780,14 @@ connection_charge_processor_time :: proc "contextless" (table: ^Connection_Worke
 	}
 	slot := table_find_slot(table, connection_identifier)
 	if slot == nil {
-		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
+		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked: .Invalid_State
 	}
 	if !account_budget_is_client_owned(table, slot.account.client_budget_handle) {
 		return .Invalid_State
 	}
 	switch slot.account.state {
 	case .Active:
-		next_cpu, cpu_ok := checked_add_u64(slot.account.processor_nanoseconds, delta_nanoseconds)
+		next_cpu, cpu_ok   := checked_add_u64(slot.account.processor_nanoseconds, delta_nanoseconds)
 		next_debt, debt_ok := checked_add_u64(slot.account.step_debt_nanoseconds, shared_step_nanoseconds)
 		if !cpu_ok || !debt_ok {
 			return .Invalid_State
@@ -806,7 +814,7 @@ connection_complete_request :: proc "contextless" (table: ^Connection_Worker_Tab
 	}
 	slot := table_find_slot(table, connection_identifier)
 	if slot == nil {
-		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
+		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked: .Invalid_State
 	}
 	if !account_budget_is_client_owned(table, slot.account.client_budget_handle) {
 		return .Invalid_State
@@ -816,15 +824,15 @@ connection_complete_request :: proc "contextless" (table: ^Connection_Worker_Tab
 		if !slot.account.in_flight_request {
 			return .Invalid_State
 		}
-		next_cpu, cpu_ok := checked_add_u64(slot.account.processor_nanoseconds, delta_nanoseconds)
+		next_cpu, cpu_ok   := checked_add_u64(slot.account.processor_nanoseconds, delta_nanoseconds)
 		next_debt, debt_ok := checked_add_u64(slot.account.step_debt_nanoseconds, shared_step_nanoseconds)
 		if !cpu_ok || !debt_ok {
 			return .Invalid_State
 		}
 		slot.account.processor_nanoseconds = next_cpu
 		slot.account.step_debt_nanoseconds = next_debt
-		slot.account.requests_served += 1
-		slot.account.in_flight_request = false
+		slot.account.requests_served      += 1
+		slot.account.in_flight_request     = false
 		return .None
 	case .Exhausted:
 		return .Budget_Exhausted
@@ -845,7 +853,7 @@ connection_mark_exhausted :: proc "contextless" (table: ^Connection_Worker_Table
 	}
 	slot := table_find_slot(table, connection_identifier)
 	if slot == nil {
-		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
+		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked: .Invalid_State
 	}
 	switch slot.account.state {
 	case .Active:
@@ -872,7 +880,7 @@ connection_replenish :: proc "contextless" (table: ^Connection_Worker_Table, con
 	}
 	slot := table_find_slot(table, connection_identifier)
 	if slot == nil {
-		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
+		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked: .Invalid_State
 	}
 	switch slot.account.state {
 	case .Exhausted:
@@ -906,16 +914,16 @@ connection_revoke :: proc "contextless" (table: ^Connection_Worker_Table, connec
 	}
 	slot := table_find_slot(table, connection_identifier)
 	if slot == nil {
-		return {}, table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
+		return {}, table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked: .Invalid_State
 	}
 	slot.account.state = .Revoked
-	slot.account.in_flight_request = false
+	slot.account.in_flight_request  = false
 	slot.account.work_thread_handle = 0
-	slot.account.pages_charged = 0
+	slot.account.pages_charged      = 0
 	final_snapshot = account_snapshot(slot.account)
 	slot^ = {}
 	table.occupied_count -= 1
-	table.revoked_total += 1
+	table.revoked_total  += 1
 	table_record_revoked(table, connection_identifier)
 	return final_snapshot, .None
 }
@@ -929,16 +937,16 @@ connection_close :: proc "contextless" (table: ^Connection_Worker_Table, connect
 	}
 	slot := table_find_slot(table, connection_identifier)
 	if slot == nil {
-		return {}, table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
+		return {}, table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked: .Invalid_State
 	}
 	slot.account.state = .Closed
-	slot.account.in_flight_request = false
+	slot.account.in_flight_request  = false
 	slot.account.work_thread_handle = 0
-	slot.account.pages_charged = 0
+	slot.account.pages_charged      = 0
 	final_snapshot = account_snapshot(slot.account)
 	slot^ = {}
 	table.occupied_count -= 1
-	table.closed_total += 1
+	table.closed_total   += 1
 	return final_snapshot, .None
 }
 
@@ -950,7 +958,7 @@ connection_snapshot :: proc "contextless" (table: ^Connection_Worker_Table, conn
 	}
 	slot := table_find_slot(table, connection_identifier)
 	if slot == nil {
-		return {}, table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
+		return {}, table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked: .Invalid_State
 	}
 	return account_snapshot(slot.account), .None
 }
@@ -973,6 +981,7 @@ connection_next_shared_step :: proc "contextless" (table: ^Connection_Worker_Tab
 		return 0, false
 	}
 	best_debt: u64 = 0
+
 	for candidate in waiting_connections {
 		slot := table_find_slot(table, candidate)
 		if slot == nil || slot.account.state != .Active {
@@ -981,9 +990,10 @@ connection_next_shared_step :: proc "contextless" (table: ^Connection_Worker_Tab
 		if !ok || slot.account.step_debt_nanoseconds < best_debt || (slot.account.step_debt_nanoseconds == best_debt && candidate < connection_identifier) {
 			connection_identifier = candidate
 			best_debt = slot.account.step_debt_nanoseconds
-			ok = true
+			ok        = true
 		}
 	}
+
 	return connection_identifier, ok
 }
 
@@ -993,11 +1003,13 @@ table_active_count :: proc "contextless" (table: ^Connection_Worker_Table) -> in
 		return 0
 	}
 	count := 0
+
 	for &slot in table.slots {
 		if slot.occupied && slot.account.state == .Active {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -1016,10 +1028,12 @@ table_total_pages_charged :: proc "contextless" (table: ^Connection_Worker_Table
 		return 0
 	}
 	total: u64 = 0
+
 	for &slot in table.slots {
 		if slot.occupied {
 			total += slot.account.pages_charged
 		}
 	}
+
 	return total
 }

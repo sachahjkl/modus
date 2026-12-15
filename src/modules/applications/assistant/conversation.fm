@@ -19,24 +19,24 @@ talk: conversation.Conversation
 
 @(rodata)
 STATE_WORDS := [assistant_contract.Act_State]string {
-	.Proposed             = "proposed",
-	.Done                 = "done",
-	.Refused              = "refused by the bridge",
-	.Awaiting_Principal   = "waiting for the principal",
+	.Proposed = "proposed",
+	.Done = "done",
+	.Refused = "refused by the bridge",
+	.Awaiting_Principal = "waiting for the principal",
 	.Allowed_By_Principal = "allowed by the principal",
 	.Refused_By_Principal = "refused by the principal",
-	.Not_Shown            = "not shown by the trusted display",
+	.Not_Shown = "not shown by the trusted display",
 }
 
 @(rodata)
 LOOP_END_WORDS := [assistant_contract.Agent_Loop_End]string {
-	.Final_Reply          = "final reply",
-	.Step_Limit           = "step limit",
-	.Repeated_Step        = "repeated step",
+	.Final_Reply = "final reply",
+	.Step_Limit = "step limit",
+	.Repeated_Step = "repeated step",
 	.Stopped_By_Principal = "stopped by the principal",
-	.Model_Failed         = "model did not answer",
-	.Window_Failed        = "window call stopped",
-	.Grant_Ended          = "grant ended",
+	.Model_Failed = "model did not answer",
+	.Window_Failed = "window call stopped",
+	.Grant_Ended = "grant ended",
 }
 
 // caller_acts_for_principal says if the caller of the export that runs
@@ -55,7 +55,7 @@ request_keep :: proc "contextless" (text: string) -> bool {
 		return false
 	}
 	store_mark_dirty()
-	system.log_fact(.Info, Request_Kept{serial = entry.serial, text = value_kinds.text_field(text, FACT_TEXT_BYTES)})
+	system.log_fact(.Info, Request_Kept {serial = entry.serial, text = value_kinds.text_field(text, FACT_TEXT_BYTES)})
 	return true
 }
 
@@ -64,7 +64,7 @@ request_keep :: proc "contextless" (text: string) -> bool {
 request_stop :: proc "contextless" () {
 	if entry := conversation.principal_stop(&talk); entry != nil {
 		store_mark_dirty()
-		system.log_fact(.Info, Loop_Stop_Requested{serial = entry.serial})
+		system.log_fact(.Info, Loop_Stop_Requested {serial = entry.serial})
 	}
 }
 
@@ -90,7 +90,7 @@ request_text_export :: proc "c" (serial: i64, result: ^[]u8, error: ^errors.Erro
 	read, count, taken := conversation.request_text(&talk, caller_acts_for_principal(), serial, result^, error)
 	if taken != nil {
 		store_mark_dirty()
-		system.log_fact(.Info, Request_Taken{serial = taken.serial})
+		system.log_fact(.Info, Request_Taken {serial = taken.serial})
 	}
 	return read, count
 }
@@ -111,7 +111,7 @@ reply_export :: proc "c" (serial: i64, text: ^string, acts: i64, error: ^errors.
 	ended, result, kept := conversation.reply(&talk, caller_acts_for_principal(), serial, text^, acts, error)
 	if kept != nil {
 		store_mark_dirty()
-		system.log_fact(.Info, Reply_Shown{serial = kept.serial, bytes = u64(kept.text_count), text = value_kinds.text_field(text^, FACT_TEXT_BYTES)})
+		system.log_fact(.Info, Reply_Shown {serial = kept.serial, bytes = u64(kept.text_count), text = value_kinds.text_field(text^, FACT_TEXT_BYTES)})
 	}
 	return ended, result
 }
@@ -128,7 +128,7 @@ reply_refused_export :: proc "c" (serial, kind, unit, argument, value, limit: i6
 		store_mark_dirty()
 		kind_member, _ := errors.kind_of_word(kept.error.kind)
 		unit_member, _ := errors.unit_of_word(kept.error.unit)
-		system.log_fact(.Info, Reply_Refused_Shown{serial = kept.serial, argument = argument, value = value, limit = limit, kind = value_kinds.text_field(errors.KIND_NAMES[kind_member], FACT_NAME_BYTES), unit = value_kinds.text_field(errors.UNIT_NAMES[unit_member], FACT_NAME_BYTES)})
+		system.log_fact(.Info, Reply_Refused_Shown {serial = kept.serial, argument = argument, value = value, limit = limit, kind = value_kinds.text_field(errors.KIND_NAMES[kind_member], FACT_NAME_BYTES), unit = value_kinds.text_field(errors.UNIT_NAMES[unit_member], FACT_NAME_BYTES)})
 	}
 	return ended, result
 }
@@ -151,7 +151,7 @@ act_export :: proc "c" (serial, kind: i64, line: ^string, service: ^string, expo
 	ended, result, kept := conversation.act(&talk, caller_acts_for_principal(), serial, kind, line^, service^, export^, error)
 	if kept != nil {
 		store_mark_dirty()
-		system.log_fact(.Info, Act_Proposed{act = kept.act, serial = kept.serial, line = value_kinds.text_field(line^, FACT_TEXT_BYTES)})
+		system.log_fact(.Info, Act_Proposed {act = kept.act, serial = kept.serial, line = value_kinds.text_field(line^, FACT_TEXT_BYTES)})
 	}
 	return ended, result
 }
@@ -171,7 +171,7 @@ act_result_export :: proc "c" (act, state: i64, text: ^string, error: ^errors.Er
 	ended, result, kept := conversation.act_result(&talk, caller_acts_for_principal(), act, state, text^, error)
 	if kept != nil {
 		store_mark_dirty()
-		system.log_fact(.Info, Act_Outcome{act = kept.act, state = value_kinds.text_field(STATE_WORDS[kept.state], FACT_NAME_BYTES), text = value_kinds.text_field(text^, FACT_TEXT_BYTES)})
+		system.log_fact(.Info, Act_Outcome {act = kept.act, state = value_kinds.text_field(STATE_WORDS[kept.state], FACT_NAME_BYTES), text = value_kinds.text_field(text^, FACT_TEXT_BYTES)})
 	}
 	return ended, result
 }
@@ -190,8 +190,8 @@ Act_Table_Cell :: struct {
 	integer: i64,
 }
 
-#assert(size_of(Act_Table_Column) == size_of(assistant_contract.Act_Table_Column) && len(Act_Table_Column{}.name) == assistant_contract.ACT_TABLE_NAME_BYTES)
-#assert(size_of(Act_Table_Cell) == size_of(assistant_contract.Act_Table_Cell) && len(Act_Table_Cell{}.text) == assistant_contract.ACT_TABLE_CELL_BYTES)
+#assert(size_of(Act_Table_Column) == size_of(assistant_contract.Act_Table_Column) && len(Act_Table_Column {} .name) == assistant_contract.ACT_TABLE_NAME_BYTES)
+#assert(size_of(Act_Table_Cell) == size_of(assistant_contract.Act_Table_Cell) && len(Act_Table_Cell {} .text) == assistant_contract.ACT_TABLE_CELL_BYTES)
 
 // act_table gives the typed result of an act that is done, a table or a record, so the window draws it as the console does: a line of heads, aligned columns, the first rows and the count of the others.
 //
@@ -222,12 +222,12 @@ act_table_export :: proc "c" (act, shape: i64, name: ^string, total_rows: i64, c
 	if cells.count > assistant_contract.ACT_TABLE_ROW_CAPACITY * assistant_contract.ACT_TABLE_COLUMN_CAPACITY {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Records, 6, i64(min(cells.count, u64(max(i64)))), assistant_contract.ACT_TABLE_ROW_CAPACITY * assistant_contract.ACT_TABLE_COLUMN_CAPACITY)
 	}
-	column_records := transmute([]assistant_contract.Act_Table_Column)columns.records[:columns.count]
-	cell_records := transmute([]assistant_contract.Act_Table_Cell)cells.records[:cells.count]
+	column_records      := transmute([]assistant_contract.Act_Table_Column) columns.records[:columns.count]
+	cell_records        := transmute([]assistant_contract.Act_Table_Cell) cells.records[:cells.count]
 	ended, result, kept := conversation.act_table(&talk, caller_acts_for_principal(), act, shape, name^, total_rows, column_records, cell_records, error)
 	if kept != nil {
 		if kept_table := conversation.act_table_of(&talk, kept); kept_table != nil {
-			system.log_fact(.Info, Act_Table_Shown{act = kept.act, rows = u64(kept_table.row_count), total_rows = u64(kept_table.total_rows), columns = u64(kept_table.column_count), name = value_kinds.text_field(conversation.act_table_name(kept_table), FACT_NAME_BYTES)})
+			system.log_fact(.Info, Act_Table_Shown {act = kept.act, rows = u64(kept_table.row_count), total_rows = u64(kept_table.total_rows), columns = u64(kept_table.column_count), name = value_kinds.text_field(conversation.act_table_name(kept_table), FACT_NAME_BYTES)})
 		}
 	}
 	return ended, result
@@ -249,7 +249,7 @@ act_table_rows_export :: proc "c" (act: i64, cells: ^system.Table_To_Read(Act_Ta
 	if cells.count > assistant_contract.ACT_TABLE_ROW_CAPACITY * assistant_contract.ACT_TABLE_COLUMN_CAPACITY {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Records, 2, i64(min(cells.count, u64(max(i64)))), assistant_contract.ACT_TABLE_ROW_CAPACITY * assistant_contract.ACT_TABLE_COLUMN_CAPACITY)
 	}
-	cell_records := transmute([]assistant_contract.Act_Table_Cell)cells.records[:cells.count]
+	cell_records     := transmute([]assistant_contract.Act_Table_Cell) cells.records[:cells.count]
 	ended, result, _ := conversation.act_table_rows(&talk, caller_acts_for_principal(), act, cell_records, error)
 	return ended, result
 }
@@ -298,7 +298,7 @@ loop_end_export :: proc "c" (serial, cause: i64, error: ^errors.Error_Record) ->
 	ended, result, kept := conversation.loop_end(&talk, caller_acts_for_principal(), serial, cause, error)
 	if kept != nil {
 		store_mark_dirty()
-		system.log_fact(.Info, Loop_Ended{serial = kept.serial, steps = u64(kept.step), cause = value_kinds.text_field(LOOP_END_WORDS[kept.end_cause], FACT_NAME_BYTES)})
+		system.log_fact(.Info, Loop_Ended {serial = kept.serial, steps = u64(kept.step), cause = value_kinds.text_field(LOOP_END_WORDS[kept.end_cause], FACT_NAME_BYTES)})
 	}
 	return ended, result
 }
@@ -313,16 +313,16 @@ acts_waiting_step :: proc "contextless" () -> (waiting: bool) {
 	switch event {
 	case .None:
 	case .Shown:
-		system.log_fact(.Info, Act_Dialog_Shown{act = entry.act, dialog = entry.dialog})
+		system.log_fact(.Info, Act_Dialog_Shown {act = entry.act, dialog = entry.dialog})
 	case .Not_Shown:
 		store_mark_dirty()
-		system.log_fact(.Info, Act_Dialog_Refused{act = entry.act, cause = value_kinds.text_field(cause, FACT_TEXT_BYTES)})
+		system.log_fact(.Info, Act_Dialog_Refused {act = entry.act, cause = value_kinds.text_field(cause, FACT_TEXT_BYTES)})
 	case .Decided:
 		store_mark_dirty()
 		if entry.state == .Allowed_By_Principal {
-			system.log_fact(.Info, Act_Allowed{act = entry.act, state = value_kinds.text_field(STATE_WORDS[entry.state], FACT_NAME_BYTES)})
+			system.log_fact(.Info, Act_Allowed {act = entry.act, state = value_kinds.text_field(STATE_WORDS[entry.state], FACT_NAME_BYTES)})
 		} else {
-			system.log_fact(.Info, Act_Decided{act = entry.act, state = value_kinds.text_field(STATE_WORDS[entry.state], FACT_NAME_BYTES)})
+			system.log_fact(.Info, Act_Decided {act = entry.act, state = value_kinds.text_field(STATE_WORDS[entry.state], FACT_NAME_BYTES)})
 		}
 	}
 	return waiting

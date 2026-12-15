@@ -56,7 +56,7 @@ Client_Key_Refused :: struct {
 @(log_fact = "remote: {peer}: the grant of the client key {client_key_head} ended during the handshake: the connection ends with the code Revoked, before any call")
 Client_Key_Grant_Ended_In_Handshake :: struct {
 	client_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // A host proved a client key that a principal allowed: the connection is
@@ -65,15 +65,15 @@ Client_Key_Grant_Ended_In_Handshake :: struct {
 Client_Key_Proved :: struct {
 	principal:       u64,
 	client_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // An agent asked for a wide grant for its key: the trusted display shows
 // the screen of the flow.
 @(log_fact = "remote: the client key {client_key_head} of principal {principal} asked for a wide grant: screen {flow}")
 Wide_Grant_Asked_By_Agent :: struct {
-	principal:       u64,
-	flow:            u64,
+	principal: u64,
+	flow:      u64,
 	client_key_head: [24]u8,
 }
 
@@ -97,7 +97,7 @@ Second_Connection_Not_Told :: struct {
 @(log_fact = "remote: {peer} proved the machine identity key {client_key_head}: a paired machine, whose streams carry mesh frames only")
 Mesh_Peer_Proved :: struct {
 	client_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // The handshake of an outbound link proved the identity key that the link
@@ -105,7 +105,7 @@ Mesh_Peer_Proved :: struct {
 @(log_fact = "remote: the outbound link to the machine identity key {client_key_head} at {peer} is up: the handshake proved the pinned key")
 Mesh_Link_Up :: struct {
 	client_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // An outbound link ended: each request in flight ended in doubt when the
@@ -115,7 +115,7 @@ Mesh_Link_Ended :: struct {
 	in_doubt:        u64,
 	unreachable:     u64,
 	client_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // The row of a paired machine ended while its connection was open: a newer
@@ -123,7 +123,7 @@ Mesh_Link_Ended :: struct {
 @(log_fact = "remote: the machine identity key {client_key_head} is no longer paired: the connection from {peer} ends with the code Revoked")
 Mesh_Peer_Ended :: struct {
 	client_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // The grant of the client key of an open connection ended: the connection
@@ -132,7 +132,7 @@ Mesh_Peer_Ended :: struct {
 Client_Key_Grant_Ended :: struct {
 	principal:       u64,
 	client_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // A host opened a connection, before its handshake.
@@ -168,7 +168,7 @@ Idle_End_Not_Held :: struct {
 Request_Too_Large :: struct {
 	stream_identifier: u64,
 	request_limit:     value_kinds.Size_In_Bytes,
-	peer:              [32]u8,
+	peer: [32]u8,
 }
 
 // A request was not whole by its bound: its stream is reset. The service
@@ -178,10 +178,10 @@ Request_Too_Large :: struct {
 @(log_fact = "remote: {peer}, the stream {stream_identifier}: no whole request in {bound} ({bytes_received} came): reset with the code Timeout after {elapsed} of the machine; the bound of a request held")
 Request_Timeout :: struct {
 	stream_identifier: u64,
-	bound:             value_kinds.Time_In_Milliseconds,
-	bytes_received:    value_kinds.Size_In_Bytes,
-	elapsed:           value_kinds.Time_In_Milliseconds,
-	peer:              [32]u8,
+	bound: value_kinds.Time_In_Milliseconds,
+	bytes_received: value_kinds.Size_In_Bytes,
+	elapsed:        value_kinds.Time_In_Milliseconds,
+	peer: [32]u8,
 }
 
 // The host did not take an answer by its bound: its stream is reset, as a
@@ -189,20 +189,20 @@ Request_Timeout :: struct {
 @(log_fact = "remote: {peer}, the stream {stream_identifier}: the host did not take the answer in {bound} ({bytes_written} of {answer_length} in the stream): reset with the code Timeout after {elapsed} of the machine; the bound of an answer held")
 Answer_Timeout :: struct {
 	stream_identifier: u64,
-	bound:             value_kinds.Time_In_Milliseconds,
-	bytes_written:     u64,
-	answer_length:     value_kinds.Size_In_Bytes,
-	elapsed:           value_kinds.Time_In_Milliseconds,
-	peer:              [32]u8,
+	bound:         value_kinds.Time_In_Milliseconds,
+	bytes_written: u64,
+	answer_length: value_kinds.Size_In_Bytes,
+	elapsed:       value_kinds.Time_In_Milliseconds,
+	peer: [32]u8,
 }
 
 // The host did not end a stream after its reset: the connection ends.
 @(log_fact = "remote: {peer}, the stream {stream_identifier}: the host did not end it {bound} after its reset: the connection ends with the code Timeout after {elapsed} of the machine")
 Stream_Not_Ended_After_Reset :: struct {
 	stream_identifier: u64,
-	bound:             value_kinds.Time_In_Milliseconds,
-	elapsed:           value_kinds.Time_In_Milliseconds,
-	peer:              [32]u8,
+	bound:   value_kinds.Time_In_Milliseconds,
+	elapsed: value_kinds.Time_In_Milliseconds,
+	peer:    [32]u8,
 }
 
 // The grants of connections to services ended: their slots are free.
@@ -273,8 +273,8 @@ Public_Key_Made :: struct {
 // The service listens for the calls of the host.
 @(log_fact = "remote: listening on the UDP port {listen_port}, for the host 10.0.2.2 only, and for the client keys that a principal allowed: {connection_capacity} connections, each with {calls_per_connection} calls at one time")
 Listening :: struct {
-	listen_port:          u64,
-	connection_capacity:  u64,
+	listen_port:         u64,
+	connection_capacity: u64,
 	calls_per_connection: u64,
 }
 
@@ -325,7 +325,7 @@ Window_Drawn :: struct {
 // A measure: the work of the interface for that picture.
 @(log_fact = "remote: the interface: {records} records, {damage_rectangles} damage rectangles; build {build_time}, difference {difference_time}, draw {draw_time}")
 Interface_Measured :: struct {
-	records:           u64,
+	records: u64,
 	damage_rectangles: u64,
 	build_time:        value_kinds.Time_In_Microseconds,
 	difference_time:   value_kinds.Time_In_Microseconds,

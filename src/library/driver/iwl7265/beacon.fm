@@ -8,9 +8,9 @@ Network :: struct {
 	length:  int,
 	channel: u16,
 	beacon_interval: u16,
-	privacy: bool,
+	privacy:         bool,
 	wpa2: bool,
-	advertisement: wpa2.Announcement,
+	advertisement:  wpa2.Announcement,
 	infrastructure: bool,
 }
 
@@ -21,7 +21,7 @@ Network :: struct {
 @(private)
 protected_element :: proc "contextless" (id: u8, value: []u8) -> bool {
 	return id == 48 || id == 221 && len(value) >= 4 &&
-	       value[0] == 0 && value[1] == 0x50 && value[2] == 0xf2 && value[3] == 1
+	value[0] == 0 && value[1] == 0x50 && value[2] == 0xf2 && value[3] == 1
 }
 
 parse_beacon :: proc "contextless" (frame: []u8, channel: u16) -> (network: Network, ok: bool) {
@@ -34,27 +34,30 @@ parse_beacon :: proc "contextless" (frame: []u8, channel: u16) -> (network: Netw
 	if frame[0] != 0x80 || frame[1] & 0xc7 != 0 || frame[22] & 0x0f != 0 {
 		return {}, false
 	}
-	for index in 0 ..< len(network.bssid) {
+
+	for index in 0..<len(network.bssid) {
 		network.bssid[index] = frame[16 + index]
 	}
-	if network.bssid[0] & 1 != 0 || network.bssid == ([6]u8{}) {
+
+	if network.bssid[0] & 1 != 0 || network.bssid == ([6]u8 {}) {
 		return {}, false
 	}
-	network.channel = channel
+	network.channel         = channel
 	network.beacon_interval = u16(frame[32]) | u16(frame[33]) << 8
-	network.privacy = frame[34] & 0x10 != 0
-	network.infrastructure = frame[34] & 3 == 1
+	network.privacy         = frame[34] & 0x10 != 0
+	network.infrastructure  = frame[34] & 3 == 1
 
-	found_name := false
-	found_ds := false
-	found_ht := false
+	found_name       := false
+	found_ds         := false
+	found_ht         := false
 	found_protection := false
-	elements := frame[36:]
+	elements         := frame[36:]
+
 	for len(elements) > 0 {
 		if len(elements) < 2 || int(elements[1]) > len(elements) - 2 {
 			return {}, false
 		}
-		size := int(elements[1])
+		size  := int(elements[1])
 		value := elements[2:2 + size]
 		if protected_element(elements[0], value) {
 			if found_protection do return {}, false
@@ -70,8 +73,9 @@ parse_beacon :: proc "contextless" (frame: []u8, channel: u16) -> (network: Netw
 			if found_name || size > len(network.ssid) {
 				return {}, false
 			}
-			found_name = true
+			found_name     = true
 			network.length = size
+
 			for byte, index in value {
 				network.ssid[index] = byte
 			}
@@ -88,6 +92,7 @@ parse_beacon :: proc "contextless" (frame: []u8, channel: u16) -> (network: Netw
 		}
 		elements = elements[2 + size:]
 	}
+
 	if !found_name {
 		return {}, false
 	}

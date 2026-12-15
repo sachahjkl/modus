@@ -41,7 +41,7 @@ sound_device_driver_status_allows_silent :: proc "contextless" (status: call_out
 // process: disable_bus_master_before_stop runs before stop_process.
 Stop_Actions :: struct {
 	disable_bus_master_before_stop: bool,
-	stop_process:                   bool,
+	stop_process: bool,
 }
 
 // Reap_Actions names what the root service does when it reaps a stopped
@@ -51,8 +51,8 @@ Stop_Actions :: struct {
 // 3. close_queues (release DMA memory).
 Reap_Actions :: struct {
 	disable_bus_master: bool,
-	run_flr:            bool,
-	close_queues:       bool,
+	run_flr:      bool,
+	close_queues: bool,
 }
 
 // Revoke_Actions names the strict live-revocation teardown sequence executed
@@ -63,7 +63,7 @@ Reap_Actions :: struct {
 Revoke_Actions :: struct {
 	disable_bus_master: bool,
 	stop_process:       bool,
-	run_flr:            bool,
+	run_flr: bool,
 }
 
 // live_revoke_decide gives the immediate live-revocation teardown actions for
@@ -84,7 +84,7 @@ live_revoke_decide :: proc "contextless" (has_process, is_driver: bool, bus_mast
 	return {
 		disable_bus_master = disable,
 		stop_process       = true,
-		run_flr            = flr,
+		run_flr = flr,
 	}
 }
 
@@ -126,7 +126,7 @@ RESTART_FAILURE_LIMIT :: u32(5)
 Restart_Backoff :: struct {
 	consecutive_failures: u32,
 	next_allowed_ms:      u64,
-	exhausted:            bool,
+	exhausted: bool,
 }
 
 // restart_backoff_record_failure records one device service failure at now_ms,
@@ -141,7 +141,7 @@ restart_backoff_record_failure :: proc "contextless" (state: ^Restart_Backoff, n
 	}
 	state.consecutive_failures += 1
 	if state.consecutive_failures >= RESTART_FAILURE_LIMIT {
-		state.exhausted = true
+		state.exhausted       = true
 		state.next_allowed_ms = max(u64)
 		return 0, true
 	}
@@ -150,7 +150,7 @@ restart_backoff_record_failure :: proc "contextless" (state: ^Restart_Backoff, n
 	if delay > RESTART_BACKOFF_MAX_MS {
 		delay = RESTART_BACKOFF_MAX_MS
 	}
-	state.next_allowed_ms = delay > max(u64) - now_ms ? max(u64) : now_ms + delay
+	state.next_allowed_ms = delay > max(u64) - now_ms ?max(u64): now_ms + delay
 	return delay, false
 }
 

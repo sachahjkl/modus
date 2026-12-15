@@ -6,8 +6,8 @@
 
 // now returns monotonic nanoseconds and must advance across yields.
 Power_Clock :: struct {
-	user: rawptr,
-	now: proc "contextless" (user: rawptr) -> u64,
+	user:      rawptr,
+	now:       proc "contextless" (user: rawptr) -> u64,
 	yield_cpu: proc "contextless" (user: rawptr),
 }
 
@@ -30,14 +30,14 @@ Power_Refusal :: enum {
 // uses this path. Keep MAC access across RX setup and the polled boot.
 @(private = "file")
 Power_Port :: struct {
-	io: driver_harness.Register_IO,
-	clock: Power_Clock,
+	io:      driver_harness.Register_IO,
+	clock:   Power_Clock,
 	refusal: Power_Refusal,
 }
 
 @(private = "file")
 power_port :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock) -> Power_Port {
-	port := Power_Port{io = io, clock = clock}
+	port := Power_Port {io = io, clock = clock}
 	if io.user == nil || io.read_32 == nil || io.write_32 == nil || clock.now == nil || clock.yield_cpu == nil {
 		port.refusal = .Missing_Interface
 	}
@@ -92,6 +92,7 @@ peripheral_change :: proc "contextless" (p: ^Power_Port, address, clear_bits, se
 power_delay :: proc "contextless" (p: ^Power_Port, nanoseconds: u64) {
 	if p.refusal != .None do return
 	start := p.clock.now(p.clock.user)
+
 	for p.clock.now(p.clock.user) - start < nanoseconds {
 		p.clock.yield_cpu(p.clock.user)
 	}
@@ -101,6 +102,7 @@ power_delay :: proc "contextless" (p: ^Power_Port, nanoseconds: u64) {
 power_wait :: proc "contextless" (p: ^Power_Port, offset: u64, mask, expected: u32, nanoseconds: u64) -> bool {
 	if p.refusal != .None do return false
 	start := p.clock.now(p.clock.user)
+
 	for {
 		value := power_read(p, offset)
 		if p.refusal != .None do return false
@@ -121,6 +123,7 @@ power_claim :: proc "contextless" (p: ^Power_Port) {
 		power_delay(p, 1_000_000)
 		power_set(p, 0, 0x0800_0000)
 		start := p.clock.now(p.clock.user)
+
 		for p.refusal == .None {
 			power_set(p, 0, ready)
 			if power_wait(p, 0, ready, ready, 50_000) do break
@@ -192,7 +195,7 @@ power_on :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clo
 	// Both firmware PHY_SKU records specify type 0, step 2, dash 1.
 	// The MAC step and dash come from the physical adapter instead.
 	revision := power_read(&p, 0x28)
-	config := power_read(&p, 0)
+	config   := power_read(&p, 0)
 	power_write(&p, 0, (config &~ 0xff0f) | 0x9200 | (revision & 15))
 	power_write(&p, 0x5c, 2)
 	power_write(&p, 0x5c, 4)
@@ -215,9 +218,10 @@ power_transfer :: proc "contextless" (p: ^Power_Port, destination: u32, source: 
 
 	// Plan value: the firmware loader allows five seconds per DMA transfer.
 	start := p.clock.now(p.clock.user)
+
 	for {
 		status := power_read(p, 0x08)
-		flow := power_read(p, 0x10)
+		flow   := power_read(p, 0x10)
 		power_check_radio(p)
 		if p.refusal != .None do return
 		if status & 0x2200_0000 != 0 || flow & 0x8000_0000 != 0 {
@@ -245,6 +249,7 @@ power_transfer :: proc "contextless" (p: ^Power_Port, destination: u32, source: 
 @(private = "file")
 power_sections_valid :: proc "contextless" (sections: ^iwl_firmware.Sections) -> bool {
 	if sections == nil || sections.count < 2 || sections.count > len(sections.sections) do return false
+
 	for section, index in sections.sections[:sections.count] {
 		size := len(section.payload)
 		if size == 0 || size % 4 != 0 do return false
@@ -254,10 +259,12 @@ power_sections_valid :: proc "contextless" (sections: ^iwl_firmware.Sections) ->
 		case 0x40000: if sections.count != 3 || size > 0x10e94 do return false
 		case: return false
 		}
+
 		for previous in sections.sections[:index] {
 			if previous.address == section.address do return false
 		}
 	}
+
 	return true
 }
 
@@ -273,18 +280,22 @@ upload_firmware :: proc "contextless" (io: driver_harness.Register_IO, clock: Po
 	power_write(&p, 0x5c, 2)
 	power_write(&p, 0x5c, 2)
 	page := ([^]u8)(staging.virt)[:4096]
+
 	for section in sections.sections[:sections.count] {
 		// The 7265D aliases the extended code bank through LMPM_CHICK.
 		extended := section.address == 0x40000
 		if extended do peripheral_change(&p, 0x1ff8, 0, 1)
+
 		for offset := 0; offset < len(section.payload); offset += len(page) {
 			if p.refusal != .None do return p.refusal
 			count := min(len(page), len(section.payload) - offset)
-			copy(page[:count], section.payload[offset:offset+count])
+			copy(page[:count], section.payload[offset:offset + count])
 			power_transfer(&p, section.address + u32(offset), staging.phys, u32(count))
 		}
+
 		if extended do peripheral_change(&p, 0x1ff8, 1, 0)
 	}
+
 	power_check_radio(&p)
 	// The caller polls the RX ring for ALIVE with interrupts masked.
 	power_write(&p, 0x20, 0)
@@ -292,7 +303,7 @@ upload_firmware :: proc "contextless" (io: driver_harness.Register_IO, clock: Po
 }
 
 power_off :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock) -> Power_Refusal {
-	p := power_port(io, clock)
+	p       := power_port(io, clock)
 	control := power_read(&p, 0x24)
 	power_write(&p, 0x0c, 0)
 	if control & 0x1d == 0x0d {

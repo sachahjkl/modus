@@ -13,32 +13,34 @@ test_plan :: proc(out: []u8, changes: []chosen_values.Change, locked: bool = fal
 	empty: [chosen_values.HEADER_SIZE]u8
 	count, _ := chosen_values.write_record({}, changes, record[:])
 	chosen_values.write_record({}, nil, empty[:])
-	block := plan_values.Owner_Block{owner = "source", defaults = record[:count], locks = empty[:]}
+	block := plan_values.Owner_Block {owner = "source", defaults = record[:count], locks = empty[:]}
 	if locked do block.defaults, block.locks = block.locks, block.defaults
 	blocks := plan_values.Owner_Block.[block]
-	size := plan_values.set_write(out, 0, 1, blocks[:])
+	size   := plan_values.set_write(out, 0, 1, blocks[:])
 	return out[:size]
 }
 
 @(test)
 name_grants_are_scoped_and_replace_address_grants :: proc(t: ^testing.T) {
 	base, overlay: [plan_values.SET_SIZE]u8
-	host := chosen_values.Change{name = "network_host", kind = .Choose_Text, text = "source.example"}
-	port := chosen_values.Change{name = "network_port", kind = .Choose, value = 443}
+	host     := chosen_values.Change {name = "network_host", kind = .Choose_Text, text = "source.example"}
+	port     := chosen_values.Change {name = "network_port", kind = .Choose, value = 443}
 	defaults := test_plan(base[:], {host, port})
-	pin := chosen_values.Change{name = "trust_store", kind = .Choose_Text, text = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+	pin      := chosen_values.Change {name = "trust_store", kind = .Choose_Text, text = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 	trust: Trust
-	destinations := chosen_values.Change{name = "network_redirect_hosts", kind = .Choose_Text, text = "assets.test,Etc.test"}
+	destinations := chosen_values.Change {name = "network_redirect_hosts", kind = .Choose_Text, text = "assets.test,Etc.test"}
+
 	for fields in (([]chosen_values.Change).[
-		{destinations}, {host, port, destinations}, {host, pin, destinations}, {port, pin, destinations},
-		{host, port, pin, {name = destinations.name, kind = .Choose, value = 1}},
-		{host, port, pin, {name = destinations.name, kind = .Choose_Text, text = ""}},
-		{host, port, pin, {name = destinations.name, kind = .Choose_Text, text = "SOURCE.example"}},
-		{host, port, pin, {name = destinations.name, kind = .Choose_Text, text = "a.test,A.test"}},
-	]) {
+			{destinations}, {host, port, destinations}, {host, pin, destinations}, {port, pin, destinations},
+			{host, port, pin, {name = destinations.name, kind = .Choose, value = 1}},
+			{host, port, pin, {name = destinations.name, kind = .Choose_Text, text = ""}},
+			{host, port, pin, {name = destinations.name, kind = .Choose_Text, text = "SOURCE.example"}},
+			{host, port, pin, {name = destinations.name, kind = .Choose_Text, text = "a.test,A.test"}},
+		]) {
 		refused, accepted := lookup(defaults, test_plan(overlay[:], fields), 0, "source", &trust)
-		testing.expect(t, !accepted && !trust.selected && refused == datagram.Name_Grant{})
+		testing.expect(t, !accepted && !trust.selected && refused == datagram.Name_Grant {})
 	}
+
 	_, locked := lookup(defaults, test_plan(overlay[:], {destinations}, true), 0, "source", &trust)
 	testing.expect(t, !locked && !trust.selected)
 	full := test_plan(overlay[:], {host, port, pin, destinations})
@@ -49,14 +51,16 @@ name_grants_are_scoped_and_replace_address_grants :: proc(t: ^testing.T) {
 	overlay = {}
 	second, present := datagram.redirect_host(&snapshot.redirects, 2)
 	testing.expect(t, present && second == "Etc.test")
+
 	for fields in (([]chosen_values.Change).[
-		{pin}, {host, pin}, {port, pin},
-		{host, port, {name = "trust_store", kind = .Choose, value = 1}},
-		{host, port, {name = "trust_store", kind = .Choose_Text, text = "bad"}},
-	]) {
+			{pin}, {host, pin}, {port, pin},
+			{host, port, {name = "trust_store", kind = .Choose, value = 1}},
+			{host, port, {name = "trust_store", kind = .Choose_Text, text = "bad"}},
+		]) {
 		_, accepted := lookup(defaults, test_plan(overlay[:], fields), 0, "source", &trust)
 		testing.expect(t, !accepted && !trust.selected)
 	}
+
 	with_roots := test_plan(overlay[:], {host, port, pin})
 	_, trusted := lookup(defaults, with_roots, 0, "source", &trust)
 	testing.expect(t, trusted && trust.selected && trust.hash[0] == 1 && trust.hash[31] == 239)
@@ -72,10 +76,12 @@ name_grants_are_scoped_and_replace_address_grants :: proc(t: ^testing.T) {
 		{{name = "network_host", kind = .Choose_Text, text = "a..b"}, port},
 		{{name = "network_host", kind = .Choose_Text, text = ""}, port},
 	]
+
 	for changes in bad {
 		grant, ok := lookup(defaults, test_plan(overlay[:], changes), 0, "source")
-		testing.expect(t, !ok && grant == datagram.Name_Grant{})
+		testing.expect(t, !ok && grant == datagram.Name_Grant {})
 	}
+
 	_, locks_ok := lookup(defaults, test_plan(overlay[:], {host, port}, true), 0, "source")
 	testing.expect(t, !locks_ok)
 	other, other_ok := lookup(defaults, nil, 1, "source")
@@ -87,13 +93,15 @@ name_grants_are_scoped_and_replace_address_grants :: proc(t: ^testing.T) {
 	testing.expect(t, ok && grant.port == 443 && !grant.inspect)
 	testing.expect_value(t, string(grant.host[:grant.length]), "source.example")
 	long: [powerbox.MAX_HOST_BYTES + 1]u8
+
 	for &byte, i in long {
-		byte = i % (powerbox.MAX_HOST_LABEL_BYTES + 1) == powerbox.MAX_HOST_LABEL_BYTES ? '.' : 'a'
+		byte = i % (powerbox.MAX_HOST_LABEL_BYTES + 1) == powerbox.MAX_HOST_LABEL_BYTES ?'.': 'a'
 	}
-	host.text = string(long[:])
+
+	host.text       = string(long[:])
 	_, too_long_ok := lookup(defaults, test_plan(overlay[:], {host, port}), 0, "source")
 	testing.expect(t, !too_long_ok)
-	host.text = string(long[:powerbox.MAX_HOST_BYTES])
+	host.text  = string(long[:powerbox.MAX_HOST_BYTES])
 	port.value = u64(max(u16))
 	replacement, accepted := lookup(defaults, test_plan(overlay[:], {host, port}), 0, "source")
 	testing.expect(t, accepted && replacement.port == max(u16) && replacement.length == powerbox.MAX_HOST_BYTES)

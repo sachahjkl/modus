@@ -17,10 +17,10 @@ PRESS_STILL_DISTANCE :: 4
 
 // The last press on a title bar that can start a double press.
 Double_Press :: struct {
-	armed:             bool, // A first press waits for its second.
+	armed: bool, // A first press waits for its second.
 	time_milliseconds: u64,
-	x, y:              int,
-	window:            int, // The index of the window in the table of the compositor.
+	x, y:   int,
+	window: int, // The index of the window in the table of the compositor.
 }
 
 // double_press_take takes a press on the title bar of a window, and says
@@ -87,18 +87,18 @@ title_buttons_layout :: proc "contextless" (
 	x, outer_width, border, close_size, control_pitch, minimum_left, title_text_offset: int,
 	resizable, maximized: bool,
 ) -> Title_Buttons {
-	close_x := x + outer_width - border - close_size
+	close_x       := x + outer_width - border - close_size
 	show_maximize := resizable || maximized
-	buttons := Title_Buttons{close_x = close_x}
+	buttons       := Title_Buttons {close_x = close_x}
 	control_count := 1
 	if show_maximize {
-		buttons.maximize_x = close_x - control_pitch
+		buttons.maximize_x   = close_x - control_pitch
 		buttons.has_maximize = buttons.maximize_x > x + minimum_left
-		buttons.minimize_x = buttons.maximize_x - control_pitch
+		buttons.minimize_x   = buttons.maximize_x - control_pitch
 		buttons.has_minimize = buttons.minimize_x > x + minimum_left
-		control_count = 2
+		control_count        = 2
 	} else {
-		buttons.minimize_x = close_x - control_pitch
+		buttons.minimize_x   = close_x - control_pitch
 		buttons.has_minimize = buttons.minimize_x > x + minimum_left
 	}
 	buttons.title_room = max(24, outer_width - close_size - control_count * control_pitch - 20 - (title_text_offset - 8))

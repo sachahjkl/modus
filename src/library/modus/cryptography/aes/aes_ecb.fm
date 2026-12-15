@@ -8,7 +8,7 @@
 // WARNING: Using ECB mode is strongly discouraged unless it is being
 // used to implement higher level constructs.
 Context_ECB :: struct {
-	_impl:           Context_Impl,
+	_impl: Context_Impl,
 	_is_initialized: bool,
 }
 

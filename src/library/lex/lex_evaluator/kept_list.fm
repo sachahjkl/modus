@@ -23,14 +23,14 @@ List_Keeping :: struct {
 
 // Why a list was not kept.
 List_Keep_Refusal :: enum u8 {
-	None                = 0,
-	Items_Full          = 1,
-	Bytes_Full          = 2,
-	Function            = 3,
-	Table               = 4,
-	Hash                = 5,
+	None       = 0,
+	Items_Full = 1,
+	Bytes_Full = 2,
+	Function   = 3,
+	Table      = 4,
+	Hash       = 5,
 	Description_Of_Line = 6,
-	Kind                = 7,
+	Kind = 7,
 }
 
 List_Keep_Result :: struct {
@@ -42,7 +42,7 @@ List_Keep_Result :: struct {
 // list_keep copies a List of an evaluation into keeping, emptying keeping first.
 list_keep :: proc "contextless" (keeping: ^List_Keeping, evaluation: ^Evaluation, value: Host_Value, description_of_line: proc "contextless" (file: []u8) -> bool = nil) -> List_Keep_Result {
 	keeping.item_count, keeping.byte_count = 0, 0
-	vm_val := value.vm_value.kind == .List ? value.vm_value : Value{kind = .List, data = u64(value.integer), meta = value.detail}
+	vm_val    := value.vm_value.kind == .List ?value.vm_value: Value {kind = .List, data = u64(value.integer), meta = value.detail}
 	_, result := list_keep_items(keeping, evaluation, vm_val, description_of_line)
 	return result
 }
@@ -56,13 +56,14 @@ list_keep_items :: proc "contextless" (keeping: ^List_Keeping, evaluation: ^Eval
 	}
 	first = keeping.item_count
 	keeping.item_count += len(items)
+
 	for item, index in items {
-		hv := value_to_host(evaluation, item)
+		hv         := value_to_host(evaluation, item)
 		hv.vm_value = {}
 		switch hv.kind {
 		case .Integer, .Boolean, .Handle, .Enum, .Enum_Set:
 		case .Text:
-			bytes := kept_bytes_add(keeping, transmute([]u8)hv.text, 1) or {
+			bytes := kept_bytes_add(keeping, transmute([]u8) hv.text, 1) or {
 				return 0, kept_bytes_refusal(keeping, len(hv.text))
 			}
 			hv.text = string(bytes)
@@ -80,7 +81,7 @@ list_keep_items :: proc "contextless" (keeping: ^List_Keeping, evaluation: ^Eval
 				return 0, nested_result
 			}
 			hv.integer = i64(nested)
-			hv.detail = item.meta
+			hv.detail  = item.meta
 		case .Function:
 			return 0, {refusal = .Function, kind = .Function}
 		case .Table:
@@ -92,6 +93,7 @@ list_keep_items :: proc "contextless" (keeping: ^List_Keeping, evaluation: ^Eval
 		}
 		keeping.items[first + index] = hv
 	}
+
 	return first, {}
 }
 
@@ -120,18 +122,20 @@ list_keeping_commit :: proc "contextless" (keeping: ^List_Keeping, items: []Host
 	}
 	destination := bytes[:keeping.byte_count]
 	copy(destination, keeping.bytes[:keeping.byte_count])
-	base := uintptr(&keeping.bytes[0])
+	base  := uintptr(&keeping.bytes[0])
 	count := copy(items, keeping.items[:keeping.item_count])
+
 	for &item in items[:count] {
 		if item.kind == .Text && len(item.text) > 0 {
-			offset := int(uintptr(raw_data(item.text)) - base)
+			offset   := int(uintptr(raw_data(item.text)) - base)
 			item.text = string(destination[offset:][:len(item.text)])
 		}
 		if item.kind == .Record && len(item.record) > 0 {
-			offset := int(uintptr(raw_data(item.record)) - base)
+			offset     := int(uintptr(raw_data(item.record)) - base)
 			item.record = destination[offset:][:len(item.record)]
 		}
 	}
+
 	return count
 }
 
@@ -141,6 +145,7 @@ kept_list_read :: proc "contextless" (evaluation: ^Evaluation, items: []Host_Val
 		return {}, errors.error_make(.Over_Limit, .None, 0, i64(evaluation.list_item_count + len(items)), i64(len(evaluation.list_items))), false
 	}
 	first := evaluation.list_item_count
+
 	for hv, idx in items {
 		if hv.kind == .List {
 			evaluation.list_items[first + idx] = {kind = .List, data = u64(first) + u64(hv.integer), meta = hv.detail}
@@ -151,7 +156,8 @@ kept_list_read :: proc "contextless" (evaluation: ^Evaluation, items: []Host_Val
 			evaluation.list_items[first + idx] = v
 		}
 	}
+
 	evaluation.list_item_count += len(items)
-	vm_list := Value{kind = .List, data = u64(first), meta = top_count}
+	vm_list := Value {kind = .List, data = u64(first), meta = top_count}
 	return {kind = .List, integer = i64(first), detail = top_count, vm_value = vm_list}, {}, true
 }

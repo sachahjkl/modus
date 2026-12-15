@@ -29,23 +29,23 @@ STORAGE_MODULE_NAME_BYTES :: 32
 // For a read, the service writes there the table that it read, whose tag
 // verified under the key.
 Table_Call_Input :: struct {
-	principal:             u64,
+	principal: u64,
 	storage_module_length: u64,
 	storage_module:        [STORAGE_MODULE_NAME_BYTES]u8,
-	table:                 [TABLE_BYTES]u8,
+	table: [TABLE_BYTES]u8,
 }
 
 // Why the service could not make the call of a table, in values[0] of a
 // completion Refused. A refusal of the storage service itself is the status
 // Storage_Refused, with its error record.
 Table_Call_Failure :: enum u64 {
-	None            = 0,
-	Not_Mapped      = 1, // The call ring and the call region of the storage service do not map.
+	None       = 0,
+	Not_Mapped = 1, // The call ring and the call region of the storage service do not map.
 	Call_Not_Taken  = 2, // The storage service took no call.
 	Storage_Stopped = 3, // The storage service stopped.
 	No_Answer       = 4, // The storage service gave no answer in time.
-	No_Key          = 5, // The service holds no key for the table: it started again since the key came.
-	Bad_Input       = 6, // The handles or the input of the command do not pass the border of the service.
+	No_Key    = 5, // The service holds no key for the table: it started again since the key came.
+	Bad_Input = 6, // The handles or the input of the command do not pass the border of the service.
 }
 
 // What the read of a table found, in values[0] of a completion Ok of a
@@ -65,7 +65,7 @@ table_key_check :: proc "contextless" (values: [7]u64, principal_capacity: u64) 
 	if principal >= principal_capacity || values[5] != 0 || values[6] != 0 {
 		return 0, {}, .Bad_Input
 	}
-	key = transmute([32]u8)[4]u64{values[0], values[1], values[2], values[3]}
+	key = transmute([32]u8)[4]u64 {values[0], values[1], values[2], values[3]}
 	if key == {} {
 		return 0, {}, .Bad_Input
 	}
@@ -83,11 +83,13 @@ table_call_input_check :: proc "contextless" (input: ^Table_Call_Input, principa
 	if input.storage_module_length == 0 || input.storage_module_length > STORAGE_MODULE_NAME_BYTES {
 		return .Bad_Input
 	}
+
 	for after in input.storage_module[input.storage_module_length:] {
 		if after != 0 {
 			return .Bad_Input
 		}
 	}
+
 	return .None
 }
 

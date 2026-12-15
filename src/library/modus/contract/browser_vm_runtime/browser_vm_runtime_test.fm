@@ -32,7 +32,7 @@ browser_vm_opfs_journal_non_coi_scheduler_and_compiled_tier_cache :: proc(t: ^te
 	// Compiled-tier basic-block IR cache.
 	cache: Compiled_Block_Cache
 	testing.expect(t, cache_lookup(&cache, 0x401000) == nil)
-	ops := [2]Ir_Op{{kind = .Mov_Imm, dst = 0, imm = 42}, {kind = .Add_Reg, dst = 0, src = 1}}
+	ops := [2]Ir_Op {{kind = .Mov_Imm, dst = 0, imm = 42}, {kind = .Add_Reg, dst = 0, src = 1}}
 	testing.expect(t, cache_insert(&cache, 0x401000, 10, ops[:]))
 	hit := cache_lookup(&cache, 0x401000)
 	testing.expect(t, hit != nil && hit.op_count == 2 && hit.exec_count == 1)

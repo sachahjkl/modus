@@ -27,7 +27,7 @@ fake_budget :: proc "contextless" () -> (pages: u64, status: call_outcome.Call_O
 
 @(private = "file")
 fake_arena_create :: proc "contextless" (reserve_pages: u64) -> (arena: system.Arena, status: call_outcome.Call_Outcome) {
-	fake_creates += 1
+	fake_creates       += 1
 	fake_reserved_pages = reserve_pages
 	if fake_creates > fake_creates_before_refusal {
 		return {}, .Budget_Or_Capacity_Exhausted
@@ -39,7 +39,7 @@ fake_arena_create :: proc "contextless" (reserve_pages: u64) -> (arena: system.A
 fake_tables :: proc() -> Wiring_Tables {
 	fake_creates = 0
 	fake_creates_before_refusal = max(int)
-	fake_budget_pages = 300
+	fake_budget_pages  = 300
 	fake_budget_status = .Succeeded
 	return {reservation = {budget_pages = fake_budget, arena_create = fake_arena_create}}
 }
@@ -66,7 +66,7 @@ test_reserve_refused_budget :: proc() -> int {
 	fake_budget_status = .Argument_Refused
 	if wiring_tables_reserve(&tables) do return 10
 	fake_budget_status = .Succeeded
-	fake_budget_pages = 0
+	fake_budget_pages  = 0
 	if wiring_tables_reserve(&tables) do return 11
 	if tables.reserved do return 12
 	if fake_creates != 0 do return 13
@@ -75,27 +75,32 @@ test_reserve_refused_budget :: proc() -> int {
 
 @(private = "file")
 test_reserve_refusal_at_each_arena_then_retry :: proc() -> int {
-	for refused in 0 ..< 7 {
+	for refused in 0..<7 {
 		tables := fake_tables()
 		fake_creates_before_refusal = refused
 		if wiring_tables_reserve(&tables) do return 20
 		if tables.reserved do return 21
 		if fake_creates != refused + 1 do return 22
+
 		for arena in arenas_of(&tables) {
 			if arena.base != nil do return 23
 		}
+
 		fake_creates_before_refusal = max(int)
 		if !wiring_tables_reserve(&tables) do return 24
 		if !tables.reserved do return 25
+
 		for arena in arenas_of(&tables) {
 			if arena.base == nil do return 26
 			if !arena.exact_commits do return 27
 		}
+
 		if fake_reserved_pages != system.arena_reservation_pages(300) do return 28
 		creates := fake_creates
 		if !wiring_tables_reserve(&tables) do return 29
 		if fake_creates != creates do return 30
 	}
+
 	return 0
 }
 

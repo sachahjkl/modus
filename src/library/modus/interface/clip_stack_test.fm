@@ -49,7 +49,7 @@ clip_draw :: proc(table: ^Draw_Table, pixels: []graphics.Color) {
 clip_draw_in_parts :: proc(table: ^Draw_Table, pixels: []graphics.Color) {
 	canvas := clip_canvas(pixels)
 	graphics.clear(canvas, CLIP_BACKGROUND)
-	parts := [4]Rectangle{{0, 0, 23, 17}, {23, 0, CLIP_CANVAS_WIDTH, 17}, {0, 17, 23, CLIP_CANVAS_HEIGHT}, {23, 17, CLIP_CANVAS_WIDTH, CLIP_CANVAS_HEIGHT}}
+	parts := [4]Rectangle {{0, 0, 23, 17}, {23, 0, CLIP_CANVAS_WIDTH, 17}, {0, 17, 23, CLIP_CANVAS_HEIGHT}, {23, 17, CLIP_CANVAS_WIDTH, CLIP_CANVAS_HEIGHT}}
 	execute_in_rectangles(table, canvas, parts[:])
 }
 
@@ -60,6 +60,7 @@ clip_same_pixels :: proc(first, second: []graphics.Color) -> bool {
 			return false
 		}
 	}
+
 	return len(first) == len(second)
 }
 
@@ -84,17 +85,17 @@ clip_after_damage :: proc(before, now: ^Draw_Table) -> bool {
 
 @(private = "file")
 clip_push_record :: proc(left, top, right, bottom: int) -> Draw_Record {
-	return draw_record.record_of(draw_record.Draw_Clip_Push{}, 0, draw_record.units_of_pixels(left), draw_record.units_of_pixels(top), draw_record.units_of_pixels(right), draw_record.units_of_pixels(bottom))
+	return draw_record.record_of(draw_record.Draw_Clip_Push {}, 0, draw_record.units_of_pixels(left), draw_record.units_of_pixels(top), draw_record.units_of_pixels(right), draw_record.units_of_pixels(bottom))
 }
 
 @(private = "file")
 clip_pop_record :: proc() -> Draw_Record {
-	return draw_record.record_of(draw_record.Draw_Clip_Pop{}, 0, 0, 0, 0, 0)
+	return draw_record.record_of(draw_record.Draw_Clip_Pop {}, 0, 0, 0, 0, 0)
 }
 
 @(private = "file")
 clip_fill_record :: proc(left, top, right, bottom: int) -> Draw_Record {
-	return draw_record.record_of(draw_record.Draw_Rectangle{color = draw_record.opaque(CLIP_FILL)}, 0, draw_record.units_of_pixels(left), draw_record.units_of_pixels(top), draw_record.units_of_pixels(right), draw_record.units_of_pixels(bottom))
+	return draw_record.record_of(draw_record.Draw_Rectangle {color = draw_record.opaque(CLIP_FILL)}, 0, draw_record.units_of_pixels(left), draw_record.units_of_pixels(top), draw_record.units_of_pixels(right), draw_record.units_of_pixels(bottom))
 }
 
 // A pop with no push open is not written and sets refused; the table
@@ -109,7 +110,7 @@ draw_clip_pop_with_no_push_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, table.refused, "a pop with no push is not refused")
 	testing.expect_value(t, table.record_count, 1)
 	testing.expect_value(t, table.clip_depth, 0)
-	testing.expect(t, table.records[0] == kept && table.records[1] == Draw_Record{}, "a refused pop changed the table")
+	testing.expect(t, table.records[0] == kept && table.records[1] == Draw_Record {}, "a refused pop changed the table")
 	// After a push and its pop, one pop more is refused too.
 	draw_table_clear(&table)
 	draw_clip_push(&table, 0, 0, 8, 8)
@@ -133,9 +134,11 @@ draw_clip_push_past_the_bound_is_refused :: proc(t: ^testing.T) {
 	AFTER_FILL :: graphics.Color(0x0020E040)
 	memory: Clip_Tables
 	table := clip_table_of(&memory)
-	for depth in 0 ..< draw_record.CLIP_DEPTH_LIMIT {
+
+	for depth in 0..<draw_record.CLIP_DEPTH_LIMIT {
 		draw_clip_push(&table, depth, depth, CLIP_CANVAS_WIDTH - 2 * depth, CLIP_CANVAS_HEIGHT - 2 * depth)
 	}
+
 	testing.expect(t, !table.refused, "a push at the bound is refused")
 	testing.expect_value(t, table.record_count, draw_record.CLIP_DEPTH_LIMIT)
 	draw_clip_push(&table, 30, 20, 2, 2)
@@ -153,9 +156,11 @@ draw_clip_push_past_the_bound_is_refused :: proc(t: ^testing.T) {
 	// After its pop, a record is written again, under the 16 clips.
 	draw_rectangle(&table, 0, 0, CLIP_CANVAS_WIDTH, CLIP_CANVAS_HEIGHT, AFTER_FILL)
 	testing.expect_value(t, table.record_count, draw_record.CLIP_DEPTH_LIMIT + 1)
-	for _ in 0 ..< draw_record.CLIP_DEPTH_LIMIT {
+
+	for _ in 0..<draw_record.CLIP_DEPTH_LIMIT {
 		draw_clip_pop(&table)
 	}
+
 	testing.expect_value(t, table.record_count, 2 * draw_record.CLIP_DEPTH_LIMIT + 1)
 	problem, _ := draw_record.clip_order_check(table.records[:table.record_count])
 	testing.expect_value(t, problem, draw_record.Clip_Order_Problem.None)
@@ -164,9 +169,10 @@ draw_clip_push_past_the_bound_is_refused :: proc(t: ^testing.T) {
 	pixels: [CLIP_CANVAS_WIDTH * CLIP_CANVAS_HEIGHT]graphics.Color
 	clip_draw(&table, pixels[:])
 	last := draw_record.CLIP_DEPTH_LIMIT - 1
-	for y in 0 ..< CLIP_CANVAS_HEIGHT {
-		for x in 0 ..< CLIP_CANVAS_WIDTH {
-			pixel := pixels[y * CLIP_CANVAS_WIDTH + x]
+
+	for y in 0..<CLIP_CANVAS_HEIGHT {
+		for x in 0..<CLIP_CANVAS_WIDTH {
+			pixel  := pixels[y * CLIP_CANVAS_WIDTH + x]
 			inside := x >= last && x < CLIP_CANVAS_WIDTH - last && y >= last && y < CLIP_CANVAS_HEIGHT - last
 			testing.expect(t, pixel != CLIP_FILL, "pixel of rectangle under unwritten push")
 			testing.expect(t, (pixel == AFTER_FILL) == inside, "pixel after pop of 17th push")
@@ -180,7 +186,7 @@ draw_clip_push_past_the_bound_is_refused :: proc(t: ^testing.T) {
 @(test)
 draw_clip_push_with_no_room_hides_its_records :: proc(t: ^testing.T) {
 	records: [3]Draw_Record
-	table := Draw_Table{records = records[:]}
+	table := Draw_Table {records = records[:]}
 	draw_rectangle(&table, 0, 0, 4, 4, CLIP_FILL)
 	draw_rectangle(&table, 4, 0, 4, 4, CLIP_FILL)
 	testing.expect_value(t, table.record_count, 2)
@@ -207,7 +213,7 @@ draw_clip_push_with_no_room_hides_its_records :: proc(t: ^testing.T) {
 @(test)
 draw_clip_keeps_room_for_its_pop :: proc(t: ^testing.T) {
 	records: [3]Draw_Record
-	table := Draw_Table{records = records[:]}
+	table := Draw_Table {records = records[:]}
 	draw_clip_push(&table, 0, 0, 8, 8)
 	draw_rectangle(&table, 0, 0, 4, 4, CLIP_FILL)
 	testing.expect(t, !table.full)
@@ -221,7 +227,7 @@ draw_clip_keeps_room_for_its_pop :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, draw_record.Clip_Order_Problem.None)
 	// One place: no room for a push and its pop.
 	one: [1]Draw_Record
-	small := Draw_Table{records = one[:]}
+	small := Draw_Table {records = one[:]}
 	draw_clip_push(&small, 0, 0, 8, 8)
 	testing.expect(t, small.full && small.record_count == 0, "a push with no room for its pop is written")
 	draw_clip_pop(&small)
@@ -269,10 +275,10 @@ execute_draws_less_for_a_table_out_of_order :: proc(t: ^testing.T) {
 	// A pop with no push, between a clip and its records: the cut stays.
 	{
 		records := Draw_Record.[clip_pop_record(), clip_push_record(4, 4, 20, 20), clip_pop_record(), clip_pop_record(), clip_fill_record(0, 0, 30, 30)]
-		table := Draw_Table{records = records[:], record_count = len(records)}
+		table   := Draw_Table {records = records[:], record_count = len(records)}
 		clip_draw(&table, pixels[:])
-		reference := Draw_Record.[clip_fill_record(0, 0, 30, 30)]
-		reference_table := Draw_Table{records = reference[:], record_count = 1}
+		reference       := Draw_Record.[clip_fill_record(0, 0, 30, 30)]
+		reference_table := Draw_Table {records = reference[:], record_count = 1}
 		clip_draw(&reference_table, expected[:])
 		testing.expect(t, clip_same_pixels(pixels[:], expected[:]), "pops with no push change the pixels")
 	}
@@ -281,11 +287,13 @@ execute_draws_less_for_a_table_out_of_order :: proc(t: ^testing.T) {
 	{
 		records: [2 * draw_record.CLIP_DEPTH_LIMIT + 6]Draw_Record
 		count := 0
-		for _ in 0 ..< draw_record.CLIP_DEPTH_LIMIT {
+
+		for _ in 0..<draw_record.CLIP_DEPTH_LIMIT {
 			records[count] = clip_push_record(2, 2, 40, 40)
-			count += 1
+			count         += 1
 		}
-		records[count] = clip_push_record(0, 0, CLIP_CANVAS_WIDTH, CLIP_CANVAS_HEIGHT)
+
+		records[count]     = clip_push_record(0, 0, CLIP_CANVAS_WIDTH, CLIP_CANVAS_HEIGHT)
 		records[count + 1] = clip_fill_record(0, 0, CLIP_CANVAS_WIDTH, CLIP_CANVAS_HEIGHT)
 		records[count + 2] = clip_pop_record()
 		records[count + 3] = clip_fill_record(10, 10, 50, 50)
@@ -293,10 +301,10 @@ execute_draws_less_for_a_table_out_of_order :: proc(t: ^testing.T) {
 		problem, index := draw_record.clip_order_check(records[:count])
 		testing.expect_value(t, problem, draw_record.Clip_Order_Problem.Push_Past_Depth_Limit)
 		testing.expect_value(t, index, draw_record.CLIP_DEPTH_LIMIT)
-		table := Draw_Table{records = records[:], record_count = count}
+		table := Draw_Table {records = records[:], record_count = count}
 		clip_draw(&table, pixels[:])
-		reference := Draw_Record.[clip_fill_record(10, 10, 40, 40)]
-		reference_table := Draw_Table{records = reference[:], record_count = 1}
+		reference       := Draw_Record.[clip_fill_record(10, 10, 40, 40)]
+		reference_table := Draw_Table {records = reference[:], record_count = 1}
 		clip_draw(&reference_table, expected[:])
 		testing.expect(t, clip_same_pixels(pixels[:], expected[:]), "a push past the bound draws its records")
 		clip_draw_in_parts(&table, pixels[:])
@@ -305,10 +313,10 @@ execute_draws_less_for_a_table_out_of_order :: proc(t: ^testing.T) {
 	// A push open at the end cuts the records after it, and nothing else.
 	{
 		records := Draw_Record.[clip_push_record(8, 8, 16, 16), clip_fill_record(0, 0, 30, 30)]
-		table := Draw_Table{records = records[:], record_count = len(records)}
+		table   := Draw_Table {records = records[:], record_count = len(records)}
 		clip_draw(&table, pixels[:])
-		reference := Draw_Record.[clip_fill_record(8, 8, 16, 16)]
-		reference_table := Draw_Table{records = reference[:], record_count = 1}
+		reference       := Draw_Record.[clip_fill_record(8, 8, 16, 16)]
+		reference_table := Draw_Table {records = reference[:], record_count = 1}
 		clip_draw(&reference_table, expected[:])
 		testing.expect(t, clip_same_pixels(pixels[:], expected[:]), "a push with no pop draws outside its clip")
 	}
@@ -343,28 +351,29 @@ a_clipped_rectangle_is_the_rectangle_of_the_intersection :: proc(t: ^testing.T) 
 	]
 	pixels: [CLIP_CANVAS_WIDTH * CLIP_CANVAS_HEIGHT]graphics.Color
 	expected: [CLIP_CANVAS_WIDTH * CLIP_CANVAS_HEIGHT]graphics.Color
+
 	for item in cases {
 		records: [6]Draw_Record
-		count := 0
+		count         := 0
 		records[count] = clip_push_record(item.clips[0].left, item.clips[0].top, item.clips[0].right, item.clips[0].bottom)
-		count += 1
+		count         += 1
 		if item.nested {
 			records[count] = clip_push_record(item.clips[1].left, item.clips[1].top, item.clips[1].right, item.clips[1].bottom)
-			count += 1
+			count         += 1
 		}
 		records[count] = clip_fill_record(item.fill.left, item.fill.top, item.fill.right, item.fill.bottom)
-		count += 1
+		count         += 1
 		records[count] = clip_pop_record()
-		count += 1
+		count         += 1
 		if item.nested {
 			records[count] = clip_pop_record()
-			count += 1
+			count         += 1
 		}
 		problem, _ := draw_record.clip_order_check(records[:count])
 		testing.expect(t, problem == .None, item.name)
-		table := Draw_Table{records = records[:], record_count = count}
+		table := Draw_Table {records = records[:], record_count = count}
 		reference: [1]Draw_Record
-		reference_table := Draw_Table{records = reference[:]}
+		reference_table := Draw_Table {records = reference[:]}
 		if !empty(item.intersection) {
 			reference[0] = clip_fill_record(item.intersection.left, item.intersection.top, item.intersection.right, item.intersection.bottom)
 			reference_table.record_count = 1
@@ -383,21 +392,26 @@ a_clipped_rectangle_is_the_rectangle_of_the_intersection :: proc(t: ^testing.T) 
 // in four parts.
 @(test)
 each_depth_to_the_bound_cuts_to_the_deepest_clip :: proc(t: ^testing.T) {
-	_ = blend_table()
-	depths := [3]int{0, 1, draw_record.CLIP_DEPTH_LIMIT}
+	_       = blend_table()
+	depths := [3]int {0, 1, draw_record.CLIP_DEPTH_LIMIT}
 	pixels: [CLIP_CANVAS_WIDTH * CLIP_CANVAS_HEIGHT]graphics.Color
 	expected: [CLIP_CANVAS_WIDTH * CLIP_CANVAS_HEIGHT]graphics.Color
 	color := draw_record.with_alpha(0x0040A0E0, 128)
+
 	for depth in depths {
 		memory, reference_memory: Clip_Tables
 		table, reference := clip_table_of(&memory), clip_table_of(&reference_memory)
-		for level in 0 ..< depth {
+
+		for level in 0..<depth {
 			draw_clip_push(&table, level + 1, level + 1, CLIP_CANVAS_WIDTH - 2 * (level + 1), CLIP_CANVAS_HEIGHT - 2 * (level + 1))
 		}
+
 		draw_rectangle_with_alpha(&table, 0, 0, CLIP_CANVAS_WIDTH, CLIP_CANVAS_HEIGHT, color)
-		for _ in 0 ..< depth {
+
+		for _ in 0..<depth {
 			draw_clip_pop(&table)
 		}
+
 		testing.expect(t, !table.refused && !table.full, "the depth is not written")
 		draw_rectangle_with_alpha(&reference, depth, depth, CLIP_CANVAS_WIDTH - 2 * depth, CLIP_CANVAS_HEIGHT - 2 * depth, color)
 		clip_draw(&reference, expected[:])
@@ -421,19 +435,19 @@ the_damage_of_clips_is_never_too_small :: proc(t: ^testing.T) {
 		build: Build,
 	}
 	cases := Damage_Case.[
-		{"a push whose box moves", proc(table: ^Draw_Table, variant: int) {
+		{ "a push whose box moves", proc(table: ^Draw_Table, variant: int) {
 				draw_clip_push(table, 4 + variant * 9, 4, 30, 20)
 				draw_rectangle(table, 0, 0, 64, 48, CLIP_FILL)
 				draw_clip_pop(table)
 			}},
-		{"an inner push whose box moves outside its parent", proc(table: ^Draw_Table, variant: int) {
+		{ "an inner push whose box moves outside its parent", proc(table: ^Draw_Table, variant: int) {
 				draw_clip_push(table, 10, 10, 30, 30)
-				draw_clip_push(table, variant == 0 ? 12 : 30, 12, 30, 10)
+				draw_clip_push(table, variant == 0 ?12: 30, 12, 30, 10)
 				draw_rectangle(table, 0, 0, 64, 48, CLIP_FILL)
 				draw_clip_pop(table)
 				draw_clip_pop(table)
 			}},
-		{"a pop that moves", proc(table: ^Draw_Table, variant: int) {
+		{ "a pop that moves", proc(table: ^Draw_Table, variant: int) {
 				draw_clip_push(table, 4, 4, 20, 20)
 				draw_rectangle(table, 0, 0, 30, 30, CLIP_FILL)
 				if variant == 0 {
@@ -444,12 +458,12 @@ the_damage_of_clips_is_never_too_small :: proc(t: ^testing.T) {
 					draw_clip_pop(table)
 				}
 			}},
-		{"a record under a clip that changes", proc(table: ^Draw_Table, variant: int) {
+		{ "a record under a clip that changes", proc(table: ^Draw_Table, variant: int) {
 				draw_clip_push(table, 4, 4, 20, 20)
 				draw_rectangle(table, variant * 7, 0, 30, 30, CLIP_FILL)
 				draw_clip_pop(table)
 			}},
-		{"a clip added around the records", proc(table: ^Draw_Table, variant: int) {
+		{ "a clip added around the records", proc(table: ^Draw_Table, variant: int) {
 				if variant == 1 {
 					draw_clip_push(table, 8, 8, 16, 16)
 				}
@@ -460,8 +474,9 @@ the_damage_of_clips_is_never_too_small :: proc(t: ^testing.T) {
 				draw_rectangle(table, 50, 30, 8, 8, graphics.colors.kernel)
 			}},
 	]
+
 	for item in cases {
-		for order in 0 ..< 2 {
+		for order in 0..<2 {
 			first, second: Clip_Tables
 			before, now := clip_table_of(&first), clip_table_of(&second)
 			item.build(&before, order)
@@ -469,13 +484,14 @@ the_damage_of_clips_is_never_too_small :: proc(t: ^testing.T) {
 			testing.expect(t, clip_after_damage(&before, &now), item.name)
 		}
 	}
+
 	// A push that the border refuses in the frame now only: the records
 	// under it draw nothing now.
-	before_records := [3]Draw_Record{clip_push_record(4, 4, 30, 30), clip_fill_record(0, 0, 64, 48), clip_pop_record()}
-	now_records := before_records
+	before_records := [3]Draw_Record {clip_push_record(4, 4, 30, 30), clip_fill_record(0, 0, 64, 48), clip_pop_record()}
+	now_records    := before_records
 	now_records[0].reserved[0] = 1
-	before := Draw_Table{records = before_records[:], record_count = 3}
-	now := Draw_Table{records = now_records[:], record_count = 3}
+	before := Draw_Table {records = before_records[:], record_count = 3}
+	now    := Draw_Table {records = now_records[:], record_count = 3}
 	testing.expect(t, clip_after_damage(&before, &now), "a push that becomes refused")
 	testing.expect(t, clip_after_damage(&now, &before), "a refused push that becomes read")
 	// Two equal frames with clips damage nothing.
@@ -494,7 +510,7 @@ a_list_pushes_the_clip_of_its_area :: proc(t: ^testing.T) {
 	table := clip_table_of(&memory)
 	state: Interface_State
 	input: Input
-	rows := [3]List_Row{{name = "first"}, {name = "second"}, {name = "third"}}
+	rows  := [3]List_Row {{name = "first"}, {name = "second"}, {name = "third"}}
 	frame := frame_begin(&table, &state, &input)
 	draw_clip_push(frame.table, 0, 0, 40, 30)
 	list_of_rows(&frame, {4, 4, 60, 3 * TABLE_LINE}, rows[:], {chosen = 0, total = len(rows)})
@@ -514,23 +530,26 @@ a_list_pushes_the_clip_of_its_area :: proc(t: ^testing.T) {
 	testing.expect_value(t, table_problem, draw_record.Table_Order_Problem.None)
 	pixels: [CLIP_CANVAS_WIDTH * CLIP_CANVAS_HEIGHT]graphics.Color
 	clip_draw(&table, pixels[:])
-	for y in 0 ..< CLIP_CANVAS_HEIGHT {
-		for x in 0 ..< CLIP_CANVAS_WIDTH {
+
+	for y in 0..<CLIP_CANVAS_HEIGHT {
+		for x in 0..<CLIP_CANVAS_WIDTH {
 			if x >= 40 || y >= 30 || x < 4 || y < 4 {
 				testing.expect(t, pixels[y * CLIP_CANVAS_WIDTH + x] == CLIP_BACKGROUND, "the list drew outside the clip of its card")
 			}
 		}
 	}
+
 	// A list with a choice in an area of 10 pixels: its one line is cut.
-	names := [2]string{"one", "two"}
+	names  := [2]string {"one", "two"}
 	choice := 0
-	frame = frame_begin(&table, &state, &input)
+	frame   = frame_begin(&table, &state, &input)
 	list_with_choice(&frame, {0, 0, 50, 10}, identity("list"), names[:], &choice)
 	frame_end(&frame)
 	testing.expect(t, !table.refused && !table.full)
 	clip_draw(&table, pixels[:])
-	for y in 10 ..< CLIP_CANVAS_HEIGHT {
-		for x in 0 ..< CLIP_CANVAS_WIDTH {
+
+	for y in 10..<CLIP_CANVAS_HEIGHT {
+		for x in 0..<CLIP_CANVAS_WIDTH {
 			testing.expect(t, pixels[y * CLIP_CANVAS_WIDTH + x] == CLIP_BACKGROUND, "the list drew below its area")
 		}
 	}

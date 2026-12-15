@@ -22,15 +22,15 @@ Dns_Status :: enum {
 Dns_Phase :: enum { Idle, Route, Neighbor, Send, Reply, Ready, Admitted, No_Answer, Invalidated, Expired }
 
 Dns_Request :: struct {
-	phase: Dns_Phase,
-	tag: u32,
-	name: [powerbox.MAX_HOST_BYTES]u8,
+	phase:  Dns_Phase,
+	tag:    u32,
+	name:   [powerbox.MAX_HOST_BYTES]u8,
 	length: int,
 	server_index: int,
-	hop: u32,
+	hop:      u32,
 	question: network.Dns_Question,
 	deadline: u64,
-	answer: network.Dns_Answer,
+	answer:   network.Dns_Answer,
 }
 
 dns_requests: [ENDPOINT_CAPACITY]Dns_Request
@@ -45,12 +45,12 @@ dns_available :: proc "contextless" (now: u64) -> bool {
 // The caller supplies the name from the grant, never a view of client
 // memory. A refusal leaves the previous request and its result alone.
 dns_start :: proc "contextless" (index: int, tag: u32, host: string, now: u64) -> Dns_Status {
-	if !powerbox.host_name_valid(transmute([]u8)host) do return .Bad_Name
+	if !powerbox.host_name_valid(transmute([]u8) host) do return .Bad_Name
 	request := &dns_requests[index]
 	if request.phase != .Idle && request.phase != .Admitted do return .Busy
 	if !dns_available(now) do return .Unavailable
 	request^ = {phase = .Route, tag = tag, length = len(host)}
-	copy(request.name[:], transmute([]u8)host)
+	copy(request.name[:], transmute([]u8) host)
 	return .Pending
 }
 
@@ -59,7 +59,7 @@ dns_cancel :: proc "contextless" (index: int) {
 }
 
 dns_invalidate :: proc "contextless" () {
-	for index in 0 ..< ENDPOINT_CAPACITY do dns_invalidate_endpoint(index)
+	for index in 0..<ENDPOINT_CAPACITY do dns_invalidate_endpoint(index)
 }
 
 dns_invalidate_endpoint :: proc "contextless" (index: int) {
@@ -113,9 +113,11 @@ dns_take :: proc "contextless" (index: int, now: u64) -> (status: Dns_Status, ta
 dns_admits :: proc "contextless" (index: int, address: u32, now: u64) -> bool {
 	request := &dns_requests[index]
 	if request.phase != .Admitted || now >= request.deadline || !dns_available(now) do return false
+
 	for candidate in request.answer.addresses[:request.answer.count] {
 		if candidate == address do return true
 	}
+
 	return false
 }
 
@@ -123,6 +125,7 @@ dns_waiting :: proc "contextless" (port: u16) -> ^Dns_Request {
 	for &request in dns_requests {
 		if request.phase == .Reply && request.question.local_port == port do return &request
 	}
+
 	return nil
 }
 
@@ -132,19 +135,21 @@ dns_send :: proc "contextless" (request: ^Dns_Request, destination: network.Hard
 	COUNT :: 65536 - FIRST
 	draw: [4]u8
 	random.fill(&dhcp_generator, draw[:])
-	word := transmute(u32)draw
+	word   := transmute(u32) draw
 	offset := int(word >> 16) % COUNT
-	port := u16(FIRST + offset)
+	port   := u16(FIRST + offset)
+
 	for udp_endpoint_of(port) != nil || dns_waiting(port) != nil {
 		// Each endpoint can hold at most one listener and one request.
 		offset = (offset + 1) % COUNT
-		port = u16(FIRST + offset)
+		port   = u16(FIRST + offset)
 	}
+
 	#assert(COUNT > 2 * ENDPOINT_CAPACITY)
-	question := &request.question
+	question     := &request.question
 	question.host = string(request.name[:request.length])
 	question.transaction, question.local_port = u16(word), port
-	frame := place_bytes(place)
+	frame    := place_bytes(place)
 	datagram := frame[network.IPV4_DATA:]
 	message, problem := network.dns_query(question^, datagram[network.UDP_HEADER:])
 	if problem != .None {
@@ -153,7 +158,7 @@ dns_send :: proc "contextless" (request: ^Dns_Request, destination: network.Hard
 		return
 	}
 	length := network.udp_header_write(datagram, local_address, question.server, port, network.DNS_SERVER_PORT, len(message))
-	total := network.ipv4_frame(frame, destination, hardware, local_address, question.server, network.PROTOCOL_UDP, length, next_identification())
+	total  := network.ipv4_frame(frame, destination, hardware, local_address, question.server, network.PROTOCOL_UDP, length, next_identification())
 	frame_send(place, total)
 	request.phase, request.deadline = .Reply, now + ANSWER_TIME
 }
@@ -168,9 +173,9 @@ dns_arrived :: proc "contextless" (packet: network.Packet, now: u64) -> bool {
 	}
 	answer, problem := network.dns_answer_read(request.question, packet.source_address, packet.source_port, packet.destination_port, data)
 	if problem == .None {
-		request.answer = answer
+		request.answer   = answer
 		request.deadline = now + u64(answer.seconds) * 1000
-		request.phase = .Ready
+		request.phase    = .Ready
 	}
 	return true
 }
@@ -179,6 +184,7 @@ dns_neighbor_deadline :: proc "contextless" (address: u32, now: u64) -> u64 {
 	for &request in dns_requests {
 		if request.phase == .Neighbor && request.hop == address && now < request.deadline do return request.deadline
 	}
+
 	return 0
 }
 
@@ -241,11 +247,13 @@ dns_step :: proc "contextless" (now: u64, wait: ^system.Wait = nil) -> u64 {
 		return max(u64)
 	}
 	deadline := max(u64)
-	blocked := false
+	blocked  := false
+
 	for &request in dns_requests {
 		if request.phase != .Idle do deadline = min(deadline, dns_progress(&request, now))
 		if request.phase == .Send do blocked = true
 	}
+
 	// With no place, only a frame completion can let us send.
 	if blocked && free_send_count != 0 && wait != nil do system.wait_room(wait, &frames.commands)
 	return deadline

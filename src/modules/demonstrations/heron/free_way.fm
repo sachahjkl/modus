@@ -31,7 +31,7 @@ Free_Box :: struct {
 @(private = "file")
 free_key_box :: proc "contextless" (key: mark.Move_Key, travel: mark.Move_Travel, cell: int) -> Free_Box {
 	columns, rows := mark.form_size(key.form)
-	right, up := mark.move_key_place(key, travel)
+	right, up     := mark.move_key_place(key, travel)
 	return {(mark.form_first_column(key.form) + right) * cell, (mark.form_first_row(key.form) - up) * cell, columns * cell, rows * cell}
 }
 
@@ -45,6 +45,7 @@ free_key_box :: proc "contextless" (key: mark.Move_Key, travel: mark.Move_Travel
 free_box_at :: proc "contextless" (animation: mark.Animation, at_milliseconds: int, travel: mark.Move_Travel, cell: int) -> Free_Box {
 	first, second: mark.Move_Key
 	has_first, has_second := false, false
+
 	for key in mark.move_keys {
 		if key.animation != animation {
 			continue
@@ -55,17 +56,18 @@ free_box_at :: proc "contextless" (animation: mark.Animation, at_milliseconds: i
 			second, has_second = key, true
 		}
 	}
+
 	if !has_first {
 		return {0, 0, mark.BODY_COLUMNS * cell, mark.BODY_ROWS * cell}
 	}
-	box := free_key_box(first, travel, cell)
+	box  := free_key_box(first, travel, cell)
 	span := second.at_milliseconds - first.at_milliseconds
 	if has_second && first.pace == .Step && span > 0 {
-		next := free_key_box(second, travel, cell)
-		passed := at_milliseconds - first.at_milliseconds
-		box.left += (next.left - box.left) * passed / span
-		box.top += (next.top - box.top) * passed / span
-		box.width += (next.width - box.width) * passed / span
+		next       := free_key_box(second, travel, cell)
+		passed     := at_milliseconds - first.at_milliseconds
+		box.left   += (next.left - box.left) * passed / span
+		box.top    += (next.top - box.top) * passed / span
+		box.width  += (next.width - box.width) * passed / span
 		box.height += (next.height - box.height) * passed / span
 	}
 	return box
@@ -105,13 +107,16 @@ free_draw :: proc "contextless" (canvas: graphics.Canvas, picture: graphics.Canv
 	// The column of the picture under each column of the rectangle: one
 	// division for a column, not one for each pixel.
 	source_columns: [FREE_WIDTH_MOST]i32
-	for x in cut.left ..< cut.right {
+
+	for x in cut.left..<cut.right {
 		source_columns[x - body.left] = i32(scaled_source_pixel(x - body.left, width, picture.width))
 	}
-	for y in cut.top ..< cut.bottom {
+
+	for y in cut.top..<cut.bottom {
 		source_line := picture.pixels[scaled_source_pixel(y - body.top, height, picture.height) * picture.stride:]
 		target_line := canvas.pixels[y * canvas.stride:]
-		for x in cut.left ..< cut.right {
+
+		for x in cut.left..<cut.right {
 			if color := source_line[source_columns[x - body.left]]; color != empty {
 				target_line[x] = color
 			}

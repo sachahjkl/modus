@@ -128,13 +128,13 @@ Diff_State :: struct {
 
 @(private = "file")
 Diff_Arena :: struct {
-	base:        rawptr,
-	bytes:       []u8,
-	va:          u64,
-	blocks:      Block_Cache,
-	sw_machine:  Test_Machine,
-	code_frame:  u64,
-	data_frame:  u64,
+	base:       rawptr,
+	bytes:      []u8,
+	va:         u64,
+	blocks:     Block_Cache,
+	sw_machine: Test_Machine,
+	code_frame: u64,
+	data_frame: u64,
 	stack_frame: u64,
 }
 
@@ -145,16 +145,16 @@ Diff_Prng :: struct {
 
 @(private = "file")
 prng_next :: proc(p: ^Diff_Prng) -> u64 {
-	x := p.state
-	x ~= x >> 12
-	x ~= x << 25
-	x ~= x >> 27
+	x      := p.state
+	x      ~= x >> 12
+	x      ~= x << 25
+	x      ~= x >> 27
 	p.state = x
 	return x * 0x2545_F491_4F6C_DD1D
 }
 
 @(private = "file")
-EDGE_VALUES_U64 := u64 .[
+EDGE_VALUES_U64 := u64.[
 	0x0000_0000_0000_0000,
 	0x0000_0000_0000_0001,
 	0x0000_0000_0000_0002,
@@ -197,7 +197,7 @@ Emit_Buf :: struct {
 emit_b :: proc(e: ^Emit_Buf, bytes: ..u8) {
 	for b in bytes {
 		e.code[e.pos] = b
-		e.pos += 1
+		e.pos        += 1
 	}
 }
 
@@ -214,9 +214,9 @@ emit_i32 :: proc(e: ^Emit_Buf, v: i32) {
 // Emits: mov [rip + target_off], reg64 (opcode 0x89, mod=0, rm=5).
 @(private = "file")
 emit_store_gpr_rip :: proc(e: ^Emit_Buf, reg: u8, target_off: int) {
-	rex := u8(0x48) | (reg >= 8 ? u8(0x04) : u8(0))
+	rex   := u8(0x48) | (reg >= 8 ?u8(0x04): u8(0))
 	modrm := u8(0x05) | ((reg & 7) << 3)
-	disp := i32(target_off - (e.pos + 7))
+	disp  := i32(target_off - (e.pos + 7))
 	emit_b(e, rex, 0x89, modrm)
 	emit_i32(e, disp)
 }
@@ -224,9 +224,9 @@ emit_store_gpr_rip :: proc(e: ^Emit_Buf, reg: u8, target_off: int) {
 // Emits: mov reg64, [rip + target_off] (opcode 0x8B, mod=0, rm=5).
 @(private = "file")
 emit_load_gpr_rip :: proc(e: ^Emit_Buf, reg: u8, target_off: int) {
-	rex := u8(0x48) | (reg >= 8 ? u8(0x04) : u8(0))
+	rex   := u8(0x48) | (reg >= 8 ?u8(0x04): u8(0))
 	modrm := u8(0x05) | ((reg & 7) << 3)
-	disp := i32(target_off - (e.pos + 7))
+	disp  := i32(target_off - (e.pos + 7))
 	emit_b(e, rex, 0x8B, modrm)
 	emit_i32(e, disp)
 }
@@ -234,9 +234,9 @@ emit_load_gpr_rip :: proc(e: ^Emit_Buf, reg: u8, target_off: int) {
 // Emits: movdqu xmm, [rip + target_off] (F3 [REX] 0F 6F modrm disp32).
 @(private = "file")
 emit_load_xmm_rip :: proc(e: ^Emit_Buf, xmm: u8, target_off: int) {
-	has_rex := xmm >= 8
-	insn_len := has_rex ? 9 : 8
-	disp := i32(target_off - (e.pos + insn_len))
+	has_rex  := xmm >= 8
+	insn_len := has_rex ?9: 8
+	disp     := i32(target_off - (e.pos + insn_len))
 	emit_b(e, 0xF3)
 	if has_rex {
 		emit_b(e, 0x44)
@@ -248,9 +248,9 @@ emit_load_xmm_rip :: proc(e: ^Emit_Buf, xmm: u8, target_off: int) {
 // Emits: movdqu [rip + target_off], xmm (F3 [REX] 0F 7F modrm disp32).
 @(private = "file")
 emit_store_xmm_rip :: proc(e: ^Emit_Buf, xmm: u8, target_off: int) {
-	has_rex := xmm >= 8
-	insn_len := has_rex ? 9 : 8
-	disp := i32(target_off - (e.pos + insn_len))
+	has_rex  := xmm >= 8
+	insn_len := has_rex ?9: 8
+	disp     := i32(target_off - (e.pos + insn_len))
 	emit_b(e, 0xF3)
 	if has_rex {
 		emit_b(e, 0x44)
@@ -306,17 +306,17 @@ diff_arena_create :: proc(t: ^testing.T) -> (arena: ^Diff_Arena, ok: bool) {
 	}
 	arena = (^Diff_Arena)(_rt.heap_alloc(size_of(Diff_Arena)))
 	intrinsics.mem_zero(arena, size_of(Diff_Arena))
-	arena.base = raw_data(mapped)
+	arena.base  = raw_data(mapped)
 	arena.bytes = mapped
-	arena.va = u64(uintptr(arena.base))
+	arena.va    = u64(uintptr(arena.base))
 
 	// Fill code page with INT3 so any unexpected jump traps immediately.
-	for i in 0 ..< int(PAGE_SIZE) {
+	for i in 0..<int(PAGE_SIZE) {
 		arena.bytes[i] = 0xCC
 	}
 
 	// Assemble Prologue at DIFF_CODE_OFFSET (0x0000).
-	e := Emit_Buf{code = arena.bytes[:PAGE_SIZE], pos = DIFF_CODE_OFFSET}
+	e := Emit_Buf {code = arena.bytes[:PAGE_SIZE], pos = DIFF_CODE_OFFSET}
 	emit_store_gpr_rip(&e, u8(General_Register.Rbx), DIFF_HOST_RBX)
 	emit_store_gpr_rip(&e, u8(General_Register.Rbp), DIFF_HOST_RBP)
 	emit_store_gpr_rip(&e, u8(General_Register.R12), DIFF_HOST_R12)
@@ -329,29 +329,37 @@ diff_arena_create :: proc(t: ^testing.T) -> (arena: ^Diff_Arena, ok: bool) {
 	emit_store_gpr_rip(&e, u8(General_Register.Rax), DIFF_HOST_RFLAGS)
 
 	emit_ldmxcsr_rip(&e, DIFF_GUEST_MXCSR)
-	for i in u8(0) ..< 16 {
+
+	for i in u8(0)..<16 {
 		emit_load_xmm_rip(&e, i, DIFF_GUEST_XMM + int(i) * 16)
 	}
+
 	emit_load_gpr_rip(&e, u8(General_Register.Rax), DIFF_GUEST_RFLAGS)
 	emit_b(&e, 0x50, 0x9D) // push rax; popfq
-	for r in u8(0) ..< 16 {
+
+	for r in u8(0)..<16 {
 		emit_load_gpr_rip(&e, r, DIFF_GUEST_GPRS + int(r) * 8)
 	}
+
 	emit_jmp_rel32(&e, DIFF_SNIPPET_OFFSET)
 	testing.expect(t, e.pos <= DIFF_EPILOGUE_OFFSET, "prologue overflowed epilogue offset")
 
 	// Assemble Epilogue at DIFF_EPILOGUE_OFFSET (0x0200).
 	e.pos = DIFF_EPILOGUE_OFFSET
-	for r in u8(0) ..< 16 {
+
+	for r in u8(0)..<16 {
 		emit_store_gpr_rip(&e, r, DIFF_GUEST_GPRS + int(r) * 8)
 	}
+
 	emit_load_gpr_rip(&e, u8(General_Register.Rsp), DIFF_HOST_RSP)
 	emit_b(&e, 0x9C, 0xFC, 0x58) // pushfq; cld; pop rax
 	emit_store_gpr_rip(&e, u8(General_Register.Rax), DIFF_GUEST_RFLAGS)
 	emit_stmxcsr_rip(&e, DIFF_GUEST_MXCSR)
-	for i in u8(0) ..< 16 {
+
+	for i in u8(0)..<16 {
 		emit_store_xmm_rip(&e, i, DIFF_GUEST_XMM + int(i) * 16)
 	}
+
 	emit_ldmxcsr_rip(&e, DIFF_HOST_MXCSR)
 	emit_load_gpr_rip(&e, u8(General_Register.Rax), DIFF_HOST_RFLAGS)
 	emit_b(&e, 0x50, 0x9D) // push rax; popfq
@@ -374,9 +382,9 @@ diff_arena_create :: proc(t: ^testing.T) -> (arena: ^Diff_Arena, ok: bool) {
 	emit_jmp_rel32(&e, DIFF_EPILOGUE_OFFSET)
 
 	// Build software_machine page tables once and reuse across all snippets.
-	arena.sw_machine = test_machine_create(DIFF_SW_RAM_BYTES)
-	arena.code_frame = test_alloc_frame(&arena.sw_machine)
-	arena.data_frame = test_alloc_frame(&arena.sw_machine)
+	arena.sw_machine  = test_machine_create(DIFF_SW_RAM_BYTES)
+	arena.code_frame  = test_alloc_frame(&arena.sw_machine)
+	arena.data_frame  = test_alloc_frame(&arena.sw_machine)
 	arena.stack_frame = test_alloc_frame(&arena.sw_machine)
 	test_map_4k_page(&arena.sw_machine, arena.va + DIFF_CODE_OFFSET, arena.code_frame, PAGE_PRESENT | PAGE_USER)
 	test_map_4k_page(&arena.sw_machine, arena.va + DIFF_DATA_OFFSET, arena.data_frame, PAGE_PRESENT | PAGE_WRITE | PAGE_USER | PAGE_NO_EXECUTE)
@@ -395,7 +403,7 @@ diff_arena_destroy :: proc(arena: ^Diff_Arena) {
 	test_machine_destroy(&arena.sw_machine)
 	if arena.bytes != nil {
 		_ = linux.memory_free(arena.bytes)
-		arena.base = nil
+		arena.base  = nil
 		arena.bytes = nil
 	}
 	_rt.heap_free(arena)
@@ -405,7 +413,7 @@ diff_arena_destroy :: proc(arena: ^Diff_Arena) {
 diff_run_native :: proc(arena: ^Diff_Arena, code: []u8, input: ^Diff_State) -> (out: Diff_State) {
 	// Write snippet + jmp epilogue into code page.
 	copy(arena.bytes[DIFF_SNIPPET_OFFSET:], code)
-	e := Emit_Buf{code = arena.bytes[:PAGE_SIZE], pos = DIFF_SNIPPET_OFFSET + len(code)}
+	e := Emit_Buf {code = arena.bytes[:PAGE_SIZE], pos = DIFF_SNIPPET_OFFSET + len(code)}
 	emit_jmp_rel32(&e, DIFF_EPILOGUE_OFFSET)
 
 	// Write guest state into bridge + data + stack pages.
@@ -441,16 +449,17 @@ diff_run_software :: proc(arena: ^Diff_Arena, code: []u8, input: ^Diff_State, us
 	cpu: Processor_State
 	processor_init(&cpu, m.cr3, arena.va + DIFF_SNIPPET_OFFSET, input.gprs[int(General_Register.Rsp)])
 	cpu.registers = input.gprs
-	cpu.rflags = (input.rflags & DIFF_FLAGS_ALL) | USER_INITIAL_RFLAGS
-	cpu.xmm = input.xmm
-	cpu.mxcsr = input.mxcsr & MXCSR_MASK
+	cpu.rflags    = (input.rflags & DIFF_FLAGS_ALL) | USER_INITIAL_RFLAGS
+	cpu.xmm       = input.xmm
+	cpu.mxcsr     = input.mxcsr & MXCSR_MASK
 
 	if use_blocks {
 		cpu.blocks = &arena.blocks
-		outcome = processor_run(&cpu, m.ram, DIFF_STEP_BUDGET)
+		outcome    = processor_run(&cpu, m.ram, DIFF_STEP_BUDGET)
 	} else {
 		outcome = .Running
-		for _ in 0 ..< DIFF_STEP_BUDGET {
+
+		for _ in 0..<DIFF_STEP_BUDGET {
 			outcome = processor_step(&cpu, m.ram)
 			if outcome != .Running {
 				break
@@ -458,10 +467,10 @@ diff_run_software :: proc(arena: ^Diff_Arena, code: []u8, input: ^Diff_State, us
 		}
 	}
 
-	out.gprs = cpu.registers
+	out.gprs   = cpu.registers
 	out.rflags = cpu.rflags
-	out.xmm = cpu.xmm
-	out.mxcsr = cpu.mxcsr
+	out.xmm    = cpu.xmm
+	out.mxcsr  = cpu.mxcsr
 	copy(out.data[:], m.ram[arena.data_frame:arena.data_frame + PAGE_SIZE])
 	copy(out.stack[:], m.ram[arena.stack_frame:arena.stack_frame + PAGE_SIZE])
 	return out, outcome, cpu.rip
@@ -488,6 +497,7 @@ diff_default_options :: proc(rflags_mask := DIFF_FLAGS_ALL) -> Diff_Compare_Opti
 diff_check :: proc(t: ^testing.T, arena: ^Diff_Arena, label: string, code: []u8, input: ^Diff_State, opts: Diff_Compare_Options) -> bool {
 	if opts.check_probe {
 		off := 0
+
 		for off < len(code) {
 			p := instruction_probe(code[off:])
 			if p.status != .Supported || p.length <= 0 {
@@ -499,7 +509,7 @@ diff_check :: proc(t: ^testing.T, arena: ^Diff_Arena, label: string, code: []u8,
 	}
 
 	native := diff_run_native(arena, code, input)
-	sw_step, step_outcome, step_rip := diff_run_software(arena, code, input, false)
+	sw_step, step_outcome, step_rip    := diff_run_software(arena, code, input, false)
 	sw_block, block_outcome, block_rip := diff_run_software(arena, code, input, true)
 
 	expected_rip := arena.va + DIFF_EPILOGUE_OFFSET + 1
@@ -512,9 +522,10 @@ diff_check :: proc(t: ^testing.T, arena: ^Diff_Arena, label: string, code: []u8,
 		return false
 	}
 
-	for mode_idx in 0 ..< 2 {
-		sw := mode_idx == 0 ? &sw_step : &sw_block
-		for r in 0 ..< 16 {
+	for mode_idx in 0..<2 {
+		sw := mode_idx == 0 ? & sw_step: &sw_block
+
+		for r in 0..<16 {
 			if (opts.ignore_reg_mask & (u16(1) << uint(r))) != 0 {
 				continue
 			}
@@ -523,6 +534,7 @@ diff_check :: proc(t: ^testing.T, arena: ^Diff_Arena, label: string, code: []u8,
 				return false
 			}
 		}
+
 		nf := native.rflags & opts.rflags_mask
 		sf := sw.rflags & opts.rflags_mask
 		if nf != sf {
@@ -535,12 +547,14 @@ diff_check :: proc(t: ^testing.T, arena: ^Diff_Arena, label: string, code: []u8,
 			testing.expect(t, false, label)
 			return false
 		}
-		for x in 0 ..< 16 {
+
+		for x in 0..<16 {
 			if native.xmm[x] != sw.xmm[x] {
 				testing.expect(t, false, label)
 				return false
 			}
 		}
+
 		if !memory.bytes_equal(native.data[:], sw.data[:]) {
 			testing.expect(t, false, label)
 			return false
@@ -550,31 +564,37 @@ diff_check :: proc(t: ^testing.T, arena: ^Diff_Arena, label: string, code: []u8,
 			return false
 		}
 	}
+
 	return true
 }
 
 @(private = "file")
 diff_seed_state :: proc(arena: ^Diff_Arena, p: ^Diff_Prng) -> (s: Diff_State) {
-	for r in 0 ..< 16 {
+	for r in 0..<16 {
 		s.gprs[r] = prng_edge_or_rand(p)
 	}
+
 	s.gprs[int(General_Register.Rsp)] = arena.va + DIFF_INITIAL_STACK_OFFSET
 	s.rflags = (prng_next(p) & DIFF_FLAGS_ARITH) | USER_INITIAL_RFLAGS
-	s.mxcsr = MXCSR_START
-	for x in 0 ..< 16 {
+	s.mxcsr  = MXCSR_START
+
+	for x in 0..<16 {
 		lo := prng_next(p)
 		hi := prng_next(p)
 		intrinsics.mem_copy(&s.xmm[x][0], &lo, 8)
 		intrinsics.mem_copy(&s.xmm[x][8], &hi, 8)
 	}
+
 	for i := 0; i < len(s.data); i += 8 {
 		v := prng_next(p)
 		intrinsics.mem_copy(&s.data[i], &v, 8)
 	}
+
 	for i := 0; i < len(s.stack); i += 8 {
 		v := prng_next(p)
 		intrinsics.mem_copy(&s.stack[i], &v, 8)
 	}
+
 	return s
 }
 
@@ -589,15 +609,15 @@ diff_fuzz_alu_all_widths_and_encodings :: proc(t: ^testing.T) {
 	}
 	defer diff_arena_destroy(arena)
 
-	prng := Diff_Prng{state = DIFF_PRNG_SEED}
+	prng := Diff_Prng {state = DIFF_PRNG_SEED}
 
-	for alu in 0 ..< 8 {
+	for alu in 0..<8 {
 		is_logic := alu == 1 || alu == 4 || alu == 6
-		mask := is_logic ? DIFF_FLAGS_LOGIC : DIFF_FLAGS_ALL
-		opts := diff_default_options(mask)
-		base_op := u8(alu << 3)
+		mask     := is_logic ?DIFF_FLAGS_LOGIC: DIFF_FLAGS_ALL
+		opts     := diff_default_options(mask)
+		base_op  := u8(alu << 3)
 
-		for iter in 0 ..< 16 {
+		for iter in 0..<16 {
 			s := diff_seed_state(arena, &prng)
 			s.gprs[int(General_Register.Rbx)] = arena.va + DIFF_DATA_OFFSET + u64((iter * 16) & 0x3F0)
 			if (iter & 1) != 0 {
@@ -644,9 +664,9 @@ diff_fuzz_alu_all_widths_and_encodings :: proc(t: ^testing.T) {
 				return
 			}
 
-			imm8 := u8(prng_edge_or_rand(&prng))
+			imm8  := u8(prng_edge_or_rand(&prng))
 			imm32 := u32(prng_edge_or_rand(&prng))
-			c_al := u8.[base_op + 4, imm8]
+			c_al  := u8.[base_op + 4, imm8]
 			if !diff_check(t, arena, "alu_al_imm8", c_al[:], &s, opts) {
 				return
 			}
@@ -677,9 +697,9 @@ diff_fuzz_shifts_rotates_and_double_shifts :: proc(t: ^testing.T) {
 	}
 	defer diff_arena_destroy(arena)
 
-	prng := Diff_Prng{state = DIFF_PRNG_SEED ~ 0x1111_2222}
+	prng       := Diff_Prng {state = DIFF_PRNG_SEED ~ 0x1111_2222}
 	shift_subs := u8.[0, 1, 4, 5, 7] // ROL, ROR, SHL, SHR, SAR
-	counts := u8.[0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255]
+	counts     := u8.[0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255]
 
 	Width_Spec :: struct {
 		bits:   uint,
@@ -695,13 +715,14 @@ diff_fuzz_shifts_rotates_and_double_shifts :: proc(t: ^testing.T) {
 
 	for sub in shift_subs {
 		is_rot := sub == 0 || sub == 1
+
 		for count in counts {
 			s := diff_seed_state(arena, &prng)
 			s.gprs[int(General_Register.Rcx)] = (s.gprs[int(General_Register.Rcx)] & ~u64(0xFF)) | u64(count)
 			s.gprs[int(General_Register.Rbx)] = arena.va + DIFF_DATA_OFFSET + 64
 
 			for w in widths {
-				mask_val := w.bits == 64 ? u8(63) : u8(31)
+				mask_val  := w.bits == 64 ?u8(63): u8(31)
 				eff_count := uint(count & mask_val)
 				fmask: u64
 				if eff_count == 0 {
@@ -729,22 +750,22 @@ diff_fuzz_shifts_rotates_and_double_shifts :: proc(t: ^testing.T) {
 				n := 0
 				if w.prefix != 0 {
 					buf[n] = w.prefix
-					n += 1
+					n     += 1
 				}
-				buf[n] = w.is8 ? u8(0xC0) : u8(0xC1)
+				buf[n]     = w.is8 ?u8(0xC0): u8(0xC1)
 				buf[n + 1] = 0xC0 | (sub << 3) | 0
 				buf[n + 2] = count
 				if !diff_check(t, arena, "shift_imm", buf[:n + 3], &s, opts) {
 					return
 				}
 
-				buf[n] = w.is8 ? u8(0xD2) : u8(0xD3)
+				buf[n]     = w.is8 ?u8(0xD2): u8(0xD3)
 				buf[n + 1] = 0xC0 | (sub << 3) | 0
 				if !diff_check(t, arena, "shift_cl", buf[:n + 2], &s, opts) {
 					return
 				}
 
-				buf[n] = w.is8 ? u8(0xD2) : u8(0xD3)
+				buf[n]     = w.is8 ?u8(0xD2): u8(0xD3)
 				buf[n + 1] = 0x40 | (sub << 3) | 3
 				buf[n + 2] = 8
 				if !diff_check(t, arena, "shift_mem_cl", buf[:n + 3], &s, opts) {
@@ -753,8 +774,8 @@ diff_fuzz_shifts_rotates_and_double_shifts :: proc(t: ^testing.T) {
 			}
 
 			if count == 1 {
-				fmask1 := !is_rot ? (RFLAGS_CF | RFLAGS_OF | RFLAGS_SF | RFLAGS_ZF | RFLAGS_PF | RFLAGS_DF) : (RFLAGS_CF | RFLAGS_OF | RFLAGS_SF | RFLAGS_ZF | RFLAGS_AF | RFLAGS_PF | RFLAGS_DF)
-				c_d1 := u8.[0x48, 0xD1, 0xC0 | (sub << 3) | 2]
+				fmask1 := !is_rot ? (RFLAGS_CF | RFLAGS_OF | RFLAGS_SF | RFLAGS_ZF | RFLAGS_PF | RFLAGS_DF): (RFLAGS_CF | RFLAGS_OF | RFLAGS_SF | RFLAGS_ZF | RFLAGS_AF | RFLAGS_PF | RFLAGS_DF)
+				c_d1   := u8.[0x48, 0xD1, 0xC0 | (sub << 3) | 2]
 				if !diff_check(t, arena, "shift_d1", c_d1[:], &s, diff_default_options(fmask1)) {
 					return
 				}
@@ -764,34 +785,37 @@ diff_fuzz_shifts_rotates_and_double_shifts :: proc(t: ^testing.T) {
 
 	// Double shifts: SHLD (0F A4/A5) and SHRD (0F AC/AD) across 16/32/64-bit.
 	ds_counts := u8.[0, 1, 5, 15, 16, 31, 32, 63, 64]
+
 	for count in ds_counts {
 		s := diff_seed_state(arena, &prng)
 		s.gprs[int(General_Register.Rcx)] = (s.gprs[int(General_Register.Rcx)] & ~u64(0xFF)) | u64(count)
+
 		for op2 in (u8.[0xA4, 0xA5, 0xAC, 0xAD]) {
 			has_imm := op2 == 0xA4 || op2 == 0xAC
-			for w_idx in 0 ..< 3 {
-				bits := w_idx == 0 ? uint(16) : (w_idx == 1 ? uint(32) : uint(64))
-				eff := uint(count & (bits == 64 ? u8(63) : u8(31)))
+
+			for w_idx in 0..<3 {
+				bits := w_idx == 0 ?uint(16): (w_idx == 1 ?uint(32): uint(64))
+				eff  := uint(count & (bits == 64 ?u8(63): u8(31)))
 				if bits == 16 && eff >= 16 {
 					continue
 				}
-				fmask := eff == 0 ? DIFF_FLAGS_ALL : (eff == 1 ? DIFF_FLAGS_NO_AF : DIFF_FLAGS_SHLD_MULTI)
+				fmask := eff == 0 ?DIFF_FLAGS_ALL: (eff == 1 ?DIFF_FLAGS_NO_AF: DIFF_FLAGS_SHLD_MULTI)
 				buf: [8]u8
 				n := 0
 				if w_idx == 0 {
 					buf[n] = 0x66
-					n += 1
+					n     += 1
 				} else if w_idx == 2 {
 					buf[n] = 0x48
-					n += 1
+					n     += 1
 				}
-				buf[n] = 0x0F
+				buf[n]     = 0x0F
 				buf[n + 1] = op2
 				buf[n + 2] = 0xD0
-				n += 3
+				n         += 3
 				if has_imm {
 					buf[n] = count
-					n += 1
+					n     += 1
 				}
 				if !diff_check(t, arena, "dshift", buf[:n], &s, diff_default_options(fmask)) {
 					return
@@ -808,9 +832,9 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 	}
 	defer diff_arena_destroy(arena)
 
-	prng := Diff_Prng{state = DIFF_PRNG_SEED ~ 0x3333_4444}
+	prng := Diff_Prng {state = DIFF_PRNG_SEED ~ 0x3333_4444}
 
-	mul_insns := Diff_Insn .[
+	mul_insns := Diff_Insn.[
 		{2, {0xF6, 0xE2}},
 		{3, {0x66, 0xF7, 0xE2}},
 		{2, {0xF7, 0xE2}},
@@ -826,7 +850,7 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 		{7, {0x48, 0x69, 0xC2, 0x78, 0x56, 0x34, 0x12}},
 	]
 
-	bsf_insns := Diff_Insn .[
+	bsf_insns := Diff_Insn.[
 		{4, {0x48, 0x0F, 0xBC, 0xC2}},
 		{4, {0x48, 0x0F, 0xBD, 0xC2}},
 		{3, {0x0F, 0xBC, 0xC2}},
@@ -835,7 +859,7 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 		{4, {0x66, 0x0F, 0xBD, 0xC2}},
 	]
 
-	misc_int_insns := Diff_Insn .[
+	misc_int_insns := Diff_Insn.[
 		{3, {0x48, 0x0F, 0xC8}},
 		{2, {0x0F, 0xC8}},
 		{3, {0x41, 0x0F, 0xCF}},
@@ -861,7 +885,7 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 		{4, {0x48, 0x0F, 0xC3, 0x13}},
 	]
 
-	atomic_insns := Diff_Insn .[
+	atomic_insns := Diff_Insn.[
 		{4, {0xF0, 0x0F, 0xB0, 0x13}},
 		{5, {0xF0, 0x66, 0x0F, 0xB1, 0x13}},
 		{4, {0xF0, 0x0F, 0xB1, 0x13}},
@@ -873,7 +897,7 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 		{4, {0xF0, 0x48, 0x29, 0x13}},
 	]
 
-	for iter in 0 ..< 32 {
+	for iter in 0..<32 {
 		s := diff_seed_state(arena, &prng)
 		s.gprs[int(General_Register.Rbx)] = arena.va + DIFF_DATA_OFFSET + 128
 
@@ -919,7 +943,7 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 
 		// Safe non-overflowing DIV and IDIV across 8/16/32/64-bit.
 		{
-			ds := s
+			ds      := s
 			div_val := (prng_next(&prng) % 0x7FFF_FFFF) + 1
 			ds.gprs[int(General_Register.Rcx)] = div_val
 			ds.gprs[int(General_Register.Rdx)] = prng_next(&prng) % div_val
@@ -936,7 +960,7 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 				return
 			}
 			idiv_s := s
-			d64 := i64(prng_edge_or_rand(&prng))
+			d64    := i64(prng_edge_or_rand(&prng))
 			if d64 == 0 || d64 == -1 {
 				d64 = -7
 			}
@@ -946,11 +970,11 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 				return
 			}
 			c_idiv32 := u8.[0x99, 0xF7, 0xF9]
-			idiv_s.gprs[int(General_Register.Rcx)] = u64(u32((iter & 1) == 0 ? i32(-13) : i32(17)))
+			idiv_s.gprs[int(General_Register.Rcx)] = u64(u32((iter & 1) == 0 ?i32(-13): i32(17)))
 			if !diff_check(t, arena, "cdq_idiv32", c_idiv32[:], &idiv_s, diff_default_options(DIFF_FLAGS_NONE)) {
 				return
 			}
-			idiv_s.gprs[int(General_Register.Rcx)] = u64(u8((iter & 1) == 0 ? i8(-5) : i8(7)))
+			idiv_s.gprs[int(General_Register.Rcx)] = u64(u8((iter & 1) == 0 ?i8(-5): i8(7)))
 			c_idiv8 := u8.[0x66, 0x98, 0xF6, 0xF9]
 			if !diff_check(t, arena, "cbw_idiv8", c_idiv8[:], &idiv_s, diff_default_options(DIFF_FLAGS_NONE)) {
 				return
@@ -964,6 +988,7 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 			off_i := i64(prng_next(&prng) % 512) - 256
 			bs.gprs[int(General_Register.Rdx)] = u64(off_i)
 			bt_opts := diff_default_options(RFLAGS_CF | RFLAGS_ZF | RFLAGS_DF)
+
 			for op2 in (u8.[0xA3, 0xAB, 0xB3, 0xBB]) {
 				c_bt_reg := u8.[0x48, 0x0F, op2, 0xD0]
 				if !diff_check(t, arena, "bt_reg", c_bt_reg[:], &bs, bt_opts) {
@@ -978,8 +1003,9 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 					return
 				}
 			}
-			for sub in u8(4) ..= 7 {
-				imm := u8(prng_next(&prng))
+
+			for sub in u8(4)..=7 {
+				imm  := u8(prng_next(&prng))
 				c_ba := u8.[0x48, 0x0F, 0xBA, 0xC0 | (sub << 3) | 0, imm]
 				if !diff_check(t, arena, "ba_reg", c_ba[:], &bs, bt_opts) {
 					return
@@ -994,7 +1020,7 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 		// BSF / BSR, BSWAP, MOVZX, MOVSX, MOVSXD, CBW/CWDE/CDQE.
 		{
 			for entry in bsf_insns {
-				e := entry
+				e    := entry
 				opts := diff_default_options(RFLAGS_ZF | RFLAGS_DF)
 				if (s.gprs[int(General_Register.Rdx)] & 0xFFFF) == 0 {
 					opts.ignore_reg_mask = u16(1) << uint(General_Register.Rax)
@@ -1003,6 +1029,7 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 					return
 				}
 			}
+
 			for entry in misc_int_insns {
 				e := entry
 				if !diff_check(t, arena, "misc_int", e.b[:e.n], &s, diff_default_options(DIFF_FLAGS_ALL)) {
@@ -1018,6 +1045,7 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 			if (iter & 1) == 0 {
 				intrinsics.mem_copy(&as.data[256], &as.gprs[int(General_Register.Rax)], 8)
 			}
+
 			for entry in atomic_insns {
 				e := entry
 				if !diff_check(t, arena, "lock_atomic", e.b[:e.n], &as, diff_default_options(DIFF_FLAGS_ALL)) {
@@ -1039,10 +1067,10 @@ diff_fuzz_branches_cmov_setcc_addressing_and_strings :: proc(t: ^testing.T) {
 	}
 	defer diff_arena_destroy(arena)
 
-	prng := Diff_Prng{state = DIFF_PRNG_SEED ~ 0x5555_6666}
+	prng := Diff_Prng {state = DIFF_PRNG_SEED ~ 0x5555_6666}
 
-	for cc in u8(0) ..< 16 {
-		for flags_idx in u64(0) ..< 32 {
+	for cc in u8(0)..<16 {
+		for flags_idx in u64(0)..<32 {
 			s := diff_seed_state(arena, &prng)
 			s.gprs[int(General_Register.Rbx)] = arena.va + DIFF_DATA_OFFSET + 32
 			rflags := USER_INITIAL_RFLAGS
@@ -1053,11 +1081,12 @@ diff_fuzz_branches_cmov_setcc_addressing_and_strings :: proc(t: ^testing.T) {
 			if (flags_idx & 16) != 0 { rflags |= RFLAGS_OF }
 			s.rflags = rflags
 
-			c_cmov16 := u8.[0x66, 0x0F, 0x40 + cc, 0xC2]
-			c_cmov32 := u8.[0x0F, 0x40 + cc, 0xC2]
-			c_cmov64 := u8.[0x48, 0x0F, 0x40 + cc, 0x03]
+			c_cmov16  := u8.[0x66, 0x0F, 0x40 + cc, 0xC2]
+			c_cmov32  := u8.[0x0F, 0x40 + cc, 0xC2]
+			c_cmov64  := u8.[0x48, 0x0F, 0x40 + cc, 0x03]
 			c_setcc_r := u8.[0x0F, 0x90 + cc, 0xC0]
 			c_setcc_m := u8.[0x0F, 0x90 + cc, 0x03]
+
 			for c in (([]u8).[c_cmov16[:], c_cmov32[:], c_cmov64[:], c_setcc_r[:], c_setcc_m[:]]) {
 				if !diff_check(t, arena, "cc", c, &s, diff_default_options(DIFF_FLAGS_ALL)) {
 					return
@@ -1065,8 +1094,8 @@ diff_fuzz_branches_cmov_setcc_addressing_and_strings :: proc(t: ^testing.T) {
 			}
 
 			if (flags_idx & 3) == 0 {
-				j8 := [12]u8{}
-				e := Emit_Buf{code = j8[:], pos = 0}
+				j8 := [12]u8 {}
+				e  := Emit_Buf {code = j8[:], pos = 0}
 				emit_b(&e, 0x70 + cc, 5)
 				rel_fall := i32(DIFF_FALLTHROUGH_PAD_OFFSET - (DIFF_SNIPPET_OFFSET + 7))
 				emit_b(&e, 0xE9)
@@ -1078,8 +1107,8 @@ diff_fuzz_branches_cmov_setcc_addressing_and_strings :: proc(t: ^testing.T) {
 					return
 				}
 
-				j32 := [11]u8{}
-				e2 := Emit_Buf{code = j32[:], pos = 0}
+				j32 := [11]u8 {}
+				e2  := Emit_Buf {code = j32[:], pos = 0}
 				emit_b(&e2, 0x0F, 0x80 + cc)
 				emit_i32(&e2, i32(DIFF_TAKEN_PAD_OFFSET - (DIFF_SNIPPET_OFFSET + 6)))
 				emit_b(&e2, 0xE9)
@@ -1100,7 +1129,7 @@ diff_fuzz_branches_cmov_setcc_addressing_and_strings :: proc(t: ^testing.T) {
 		s.gprs[int(General_Register.R13)] = arena.va + DIFF_DATA_OFFSET + 384
 		s.gprs[int(General_Register.Rbp)] = arena.va + DIFF_INITIAL_STACK_OFFSET + 32
 
-		addr_insns := Diff_Insn .[
+		addr_insns := Diff_Insn.[
 			{5, {0x48, 0x8D, 0x44, 0xCB, 0x20}},
 			{5, {0x4C, 0x8D, 0x4C, 0x8B, 0xF0}},
 			{7, {0x48, 0x8D, 0x05, 0x10, 0x00, 0x00, 0x00}},
@@ -1116,6 +1145,7 @@ diff_fuzz_branches_cmov_setcc_addressing_and_strings :: proc(t: ^testing.T) {
 			{12, {0xE8, 0x02, 0x00, 0x00, 0x00, 0xEB, 0x05, 0x48, 0x83, 0xC0, 0x07, 0xC3}},
 			{11, {0x50, 0xE8, 0x02, 0x00, 0x00, 0x00, 0xEB, 0x03, 0xC2, 0x08, 0x00}},
 		]
+
 		for entry in addr_insns {
 			e := entry
 			if !diff_check(t, arena, "addr_stack_call", e.b[:e.n], &s, diff_default_options(DIFF_FLAGS_ALL)) {
@@ -1125,7 +1155,7 @@ diff_fuzz_branches_cmov_setcc_addressing_and_strings :: proc(t: ^testing.T) {
 	}
 
 	// String operations: MOVSB/W/D/Q, REP MOVSB/W/D/Q, STOSB/W/D/Q, REP STOSB/W/D/Q.
-	string_insns := Diff_Insn .[
+	string_insns := Diff_Insn.[
 		{1, {0xA4}},
 		{2, {0x66, 0xA5}},
 		{1, {0xA5}},
@@ -1143,7 +1173,8 @@ diff_fuzz_branches_cmov_setcc_addressing_and_strings :: proc(t: ^testing.T) {
 		{2, {0xF3, 0xAB}},
 		{3, {0xF3, 0x48, 0xAB}},
 	]
-	for df in 0 ..< 2 {
+
+	for df in 0..<2 {
 		for rcx_val in (u64.[0, 1, 7, 19, 65]) {
 			s := diff_seed_state(arena, &prng)
 			if df == 1 {
@@ -1179,7 +1210,7 @@ diff_fuzz_branches_cmov_setcc_addressing_and_strings :: proc(t: ^testing.T) {
 // -----------------------------------------------------------------------------
 
 @(private = "file")
-EDGE_F32_BITS := u32 .[
+EDGE_F32_BITS := u32.[
 	0x0000_0000,
 	0x8000_0000,
 	0x3F80_0000,
@@ -1200,7 +1231,7 @@ EDGE_F32_BITS := u32 .[
 ]
 
 @(private = "file")
-EDGE_F64_BITS := u64 .[
+EDGE_F64_BITS := u64.[
 	0x0000_0000_0000_0000,
 	0x8000_0000_0000_0000,
 	0x3FF0_0000_0000_0000,
@@ -1230,9 +1261,9 @@ diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
 	}
 	defer diff_arena_destroy(arena)
 
-	prng := Diff_Prng{state = DIFF_PRNG_SEED ~ 0x7777_8888}
+	prng := Diff_Prng {state = DIFF_PRNG_SEED ~ 0x7777_8888}
 
-	vec_int_ops := u8 .[
+	vec_int_ops := u8.[
 		0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D,
 		0x74, 0x75, 0x76,
 		0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD8, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF,
@@ -1241,11 +1272,11 @@ diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
 	]
 
 	for op2 in vec_int_ops {
-		for iter in 0 ..< 4 {
+		for iter in 0..<4 {
 			s := diff_seed_state(arena, &prng)
 			s.gprs[int(General_Register.Rbx)] = arena.va + DIFF_DATA_OFFSET + 64
 			if op2 == 0xD1 || op2 == 0xD2 || op2 == 0xD3 || op2 == 0xE1 || op2 == 0xE2 || op2 == 0xF1 || op2 == 0xF2 || op2 == 0xF3 {
-				cnt := u64(iter * 17)
+				cnt  := u64(iter * 17)
 				zero := u64(0)
 				intrinsics.mem_copy(&s.xmm[1][0], &cnt, 8)
 				intrinsics.mem_copy(&s.xmm[1][8], &zero, 8)
@@ -1263,13 +1294,13 @@ diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
 	}
 
 	// Moves, shuffles, unpacks, immediate shifts, pinsrw/pextrw/pmovmskb/movmsk/maskmovdqu/stmxcsr/ldmxcsr.
-	for _ in 0 ..< 8 {
+	for _ in 0..<8 {
 		s := diff_seed_state(arena, &prng)
 		s.gprs[int(General_Register.Rbx)] = arena.va + DIFF_DATA_OFFSET + 128
 		s.gprs[int(General_Register.Rdi)] = arena.va + DIFF_DATA_OFFSET + 192
 		imm := u8(prng_next(&prng))
 
-		sse_misc_insns := Diff_Insn .[
+		sse_misc_insns := Diff_Insn.[
 			{4, {0x0F, 0x10, 0x43, 0x03}},
 			{4, {0x0F, 0x11, 0x43, 0x05}},
 			{5, {0x66, 0x0F, 0x10, 0x43, 0x07}},
@@ -1342,6 +1373,7 @@ diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
 			{3, {0x0F, 0xAE, 0xF0}},
 			{3, {0x0F, 0xAE, 0xF8}},
 		]
+
 		for entry in sse_misc_insns {
 			e := entry
 			if !diff_check(t, arena, "sse_misc", e.b[:e.n], &s, diff_default_options(DIFF_FLAGS_ALL)) {
@@ -1350,14 +1382,14 @@ diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
 		}
 	}
 
-	ucomis_insns := Diff_Insn .[
+	ucomis_insns := Diff_Insn.[
 		{3, {0x0F, 0x2E, 0xC1}},
 		{3, {0x0F, 0x2F, 0xC1}},
 		{4, {0x66, 0x0F, 0x2E, 0xD3}},
 		{4, {0x66, 0x0F, 0x2F, 0xD3}},
 	]
 
-	cvt_rm_insns := Diff_Insn .[
+	cvt_rm_insns := Diff_Insn.[
 		{4, {0xF3, 0x0F, 0x2C, 0xC0}},
 		{5, {0xF3, 0x48, 0x0F, 0x2C, 0xC0}},
 		{4, {0xF3, 0x0F, 0x2D, 0xC0}},
@@ -1372,7 +1404,7 @@ diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
 		{4, {0x66, 0x0F, 0xE6, 0xDA}},
 	]
 
-	cvt_f_insns := Diff_Insn .[
+	cvt_f_insns := Diff_Insn.[
 		{4, {0xF3, 0x0F, 0x2A, 0xC0}},
 		{5, {0xF3, 0x48, 0x0F, 0x2A, 0xC0}},
 		{4, {0xF2, 0x0F, 0x2A, 0xD0}},
@@ -1386,24 +1418,25 @@ diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
 	]
 
 	// Floating-point scalar & packed arithmetic, sqrt, min/max, cmp, ucomis/comis, conversions.
-	for i in 0 ..< len(EDGE_F32_BITS) {
+	for i in 0..<len(EDGE_F32_BITS) {
 		j := (i * 5 + 3) % len(EDGE_F32_BITS)
 		s := diff_seed_state(arena, &prng)
 		s.gprs[int(General_Register.Rbx)] = arena.va + DIFF_DATA_OFFSET + 64
-		f32_a := [4]u32{EDGE_F32_BITS[i], EDGE_F32_BITS[(i + 1) % len(EDGE_F32_BITS)], EDGE_F32_BITS[(i + 2) % len(EDGE_F32_BITS)], EDGE_F32_BITS[(i + 3) % len(EDGE_F32_BITS)]}
-		f32_b := [4]u32{EDGE_F32_BITS[j], EDGE_F32_BITS[(j + 1) % len(EDGE_F32_BITS)], EDGE_F32_BITS[(j + 2) % len(EDGE_F32_BITS)], EDGE_F32_BITS[(j + 3) % len(EDGE_F32_BITS)]}
-		f64_a := [2]u64{EDGE_F64_BITS[i % len(EDGE_F64_BITS)], EDGE_F64_BITS[(i + 1) % len(EDGE_F64_BITS)]}
-		f64_b := [2]u64{EDGE_F64_BITS[(i * 7 + 2) % len(EDGE_F64_BITS)], EDGE_F64_BITS[(i * 7 + 3) % len(EDGE_F64_BITS)]}
-		s.xmm[0] = transmute([16]u8)f32_a
-		s.xmm[1] = transmute([16]u8)f32_b
-		s.xmm[2] = transmute([16]u8)f64_a
-		s.xmm[3] = transmute([16]u8)f64_b
+		f32_a   := [4]u32 {EDGE_F32_BITS[i], EDGE_F32_BITS[(i + 1) % len(EDGE_F32_BITS)], EDGE_F32_BITS[(i + 2) % len(EDGE_F32_BITS)], EDGE_F32_BITS[(i + 3) % len(EDGE_F32_BITS)]}
+		f32_b   := [4]u32 {EDGE_F32_BITS[j], EDGE_F32_BITS[(j + 1) % len(EDGE_F32_BITS)], EDGE_F32_BITS[(j + 2) % len(EDGE_F32_BITS)], EDGE_F32_BITS[(j + 3) % len(EDGE_F32_BITS)]}
+		f64_a   := [2]u64 {EDGE_F64_BITS[i % len(EDGE_F64_BITS)], EDGE_F64_BITS[(i + 1) % len(EDGE_F64_BITS)]}
+		f64_b   := [2]u64 {EDGE_F64_BITS[(i * 7 + 2) % len(EDGE_F64_BITS)], EDGE_F64_BITS[(i * 7 + 3) % len(EDGE_F64_BITS)]}
+		s.xmm[0] = transmute([16]u8) f32_a
+		s.xmm[1] = transmute([16]u8) f32_b
+		s.xmm[2] = transmute([16]u8) f64_a
+		s.xmm[3] = transmute([16]u8) f64_b
 
 		for op2 in (u8.[0x58, 0x59, 0x5C, 0x5D, 0x5E, 0x5F, 0x51]) {
 			c_ps := u8.[0x0F, op2, 0xC1]
 			c_ss := u8.[0xF3, 0x0F, op2, 0xC1]
 			c_pd := u8.[0x66, 0x0F, op2, 0xD3]
 			c_sd := u8.[0xF2, 0x0F, op2, 0xD3]
+
 			for c in (([]u8).[c_ps[:], c_ss[:], c_pd[:], c_sd[:]]) {
 				if !diff_check(t, arena, "fp_op", c, &s, diff_default_options(DIFF_FLAGS_ALL)) {
 					return
@@ -1411,17 +1444,19 @@ diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
 			}
 		}
 
-		for pred in u8(0) ..< 8 {
+		for pred in u8(0)..<8 {
 			c_cmpps := u8.[0x0F, 0xC2, 0xC1, pred]
 			c_cmpss := u8.[0xF3, 0x0F, 0xC2, 0xC1, pred]
 			c_cmppd := u8.[0x66, 0x0F, 0xC2, 0xD3, pred]
 			c_cmpsd := u8.[0xF2, 0x0F, 0xC2, 0xD3, pred]
+
 			for c in (([]u8).[c_cmpps[:], c_cmpss[:], c_cmppd[:], c_cmpsd[:]]) {
 				if !diff_check(t, arena, "cmp_pred", c, &s, diff_default_options(DIFF_FLAGS_ALL)) {
 					return
 				}
 			}
 		}
+
 		for entry in ucomis_insns {
 			e := entry
 			if !diff_check(t, arena, "ucomis", e.b[:e.n], &s, diff_default_options(DIFF_FLAGS_ALL)) {
@@ -1429,9 +1464,10 @@ diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
 			}
 		}
 
-		for rm in u32(0) ..< 4 {
-			rs := s
+		for rm in u32(0)..<4 {
+			rs      := s
 			rs.mxcsr = MXCSR_START | (rm << MXCSR_ROUNDING_SHIFT)
+
 			for entry in cvt_rm_insns {
 				e := entry
 				if !diff_check(t, arena, "cvt_rm", e.b[:e.n], &rs, diff_default_options(DIFF_FLAGS_ALL)) {
@@ -1450,17 +1486,19 @@ diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
 
 	// RCPPS/RSQRTPS: verify within Intel SDM 1.5 * 2^-12 bound against hardware.
 	{
-		s := diff_seed_state(arena, &prng)
-		vals := [4]f32{1.0, 2.0, 0.25, 16.0}
-		s.xmm[1] = transmute([16]u8)vals
+		s       := diff_seed_state(arena, &prng)
+		vals    := [4]f32 {1.0, 2.0, 0.25, 16.0}
+		s.xmm[1] = transmute([16]u8) vals
+
 		for op2 in (u8.[0x52, 0x53]) {
-			c := u8.[0x0F, op2, 0xC1]
+			c      := u8.[0x0F, op2, 0xC1]
 			native := diff_run_native(arena, c[:], &s)
 			sw, outcome, _ := diff_run_software(arena, c[:], &s, false)
 			testing.expect_value(t, outcome, Step_Outcome.Breakpoint)
-			nf := transmute([4]f32)native.xmm[0]
-			sf := transmute([4]f32)sw.xmm[0]
-			for lane in 0 ..< 4 {
+			nf := transmute([4]f32) native.xmm[0]
+			sf := transmute([4]f32) sw.xmm[0]
+
+			for lane in 0..<4 {
 				rel := math.absolute(f64(nf[lane]) - f64(sf[lane])) / max(math.absolute(f64(sf[lane])), 1e-30)
 				testing.expect(t, rel <= 1.5 / 4096.0, "rcp/rsqrt relative error exceeded bound")
 			}
@@ -1479,25 +1517,25 @@ diff_fuzz_random_multi_instruction_sequences :: proc(t: ^testing.T) {
 	}
 	defer diff_arena_destroy(arena)
 
-	prng := Diff_Prng{state = DIFF_PRNG_SEED ~ 0xAAAA_BBBB_CCCC_DDDD}
+	prng := Diff_Prng {state = DIFF_PRNG_SEED ~ 0xAAAA_BBBB_CCCC_DDDD}
 
 	SEQUENCE_COUNT :: 128
 	INSNS_PER_SEQUENCE :: 12
 
-	for _ in 0 ..< SEQUENCE_COUNT {
+	for _ in 0..<SEQUENCE_COUNT {
 		s := diff_seed_state(arena, &prng)
 		s.gprs[int(General_Register.Rbx)] = arena.va + DIFF_DATA_OFFSET + 256
 		s.gprs[int(General_Register.R12)] = arena.va + DIFF_DATA_OFFSET + 512
 
 		code: [256]u8
-		e := Emit_Buf{code = code[:], pos = 0}
+		e := Emit_Buf {code = code[:], pos = 0}
 		mutable_regs := u8.[0, 1, 2, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15]
 
-		for _ in 0 ..< INSNS_PER_SEQUENCE {
-			dst := mutable_regs[prng_next(&prng) % u64(len(mutable_regs))]
-			src := mutable_regs[prng_next(&prng) % u64(len(mutable_regs))]
-			kind := prng_next(&prng) % 10
-			rex := u8(0x48) | (src >= 8 ? u8(0x04) : u8(0)) | (dst >= 8 ? u8(0x01) : u8(0))
+		for _ in 0..<INSNS_PER_SEQUENCE {
+			dst      := mutable_regs[prng_next(&prng) % u64(len(mutable_regs))]
+			src      := mutable_regs[prng_next(&prng) % u64(len(mutable_regs))]
+			kind     := prng_next(&prng) % 10
+			rex      := u8(0x48) | (src >= 8 ?u8(0x04): u8(0)) | (dst >= 8 ?u8(0x01): u8(0))
 			modrm_rr := u8(0xC0) | ((src & 7) << 3) | (dst & 7)
 
 			switch kind {
@@ -1506,27 +1544,27 @@ diff_fuzz_random_multi_instruction_sequences :: proc(t: ^testing.T) {
 				emit_b(&e, rex, ops[prng_next(&prng) % 4], modrm_rr)
 			case 1: // AND/OR/XOR r32, r32 (tests zero-extension)
 				ops := u8.[0x09, 0x21, 0x31]
-				r32 := u8(0x40) | (src >= 8 ? u8(0x04) : u8(0)) | (dst >= 8 ? u8(0x01) : u8(0))
+				r32 := u8(0x40) | (src >= 8 ?u8(0x04): u8(0)) | (dst >= 8 ?u8(0x01): u8(0))
 				emit_b(&e, r32, ops[prng_next(&prng) % 3], modrm_rr)
 			case 2: // LEA r64, [rbx + disp8]
-				r_lea := u8(0x48) | (dst >= 8 ? u8(0x04) : u8(0))
-				disp := u8(prng_next(&prng) & 0x7F)
+				r_lea := u8(0x48) | (dst >= 8 ?u8(0x04): u8(0))
+				disp  := u8(prng_next(&prng) & 0x7F)
 				emit_b(&e, r_lea, 0x8D, 0x43 | ((dst & 7) << 3), disp)
 			case 3: // Store + load memory roundtrip on [rbx + aligned disp8]
-				off := u8((prng_next(&prng) & 0xF) * 8)
-				r_mem := u8(0x48) | (src >= 8 ? u8(0x04) : u8(0))
+				off   := u8((prng_next(&prng) & 0xF) * 8)
+				r_mem := u8(0x48) | (src >= 8 ?u8(0x04): u8(0))
 				emit_b(&e, r_mem, 0x89, 0x43 | ((src & 7) << 3), off)
-				r_ld := u8(0x48) | (dst >= 8 ? u8(0x04) : u8(0))
+				r_ld := u8(0x48) | (dst >= 8 ?u8(0x04): u8(0))
 				emit_b(&e, r_ld, 0x8B, 0x43 | ((dst & 7) << 3), off)
 			case 4: // Shift by 1 (SHL/SHR/SAR/ROL/ROR)
 				subs := u8.[0, 1, 4, 5, 7]
-				sub := subs[prng_next(&prng) % 5]
-				r_sh := u8(0x48) | (dst >= 8 ? u8(0x01) : u8(0))
+				sub  := subs[prng_next(&prng) % 5]
+				r_sh := u8(0x48) | (dst >= 8 ?u8(0x01): u8(0))
 				emit_b(&e, r_sh, 0xD1, 0xC0 | (sub << 3) | (dst & 7))
 			case 5: // CMP + CMOVcc r64, r64
 				emit_b(&e, rex, 0x39, modrm_rr)
-				cc := u8(prng_next(&prng) & 0xF)
-				r_cm := u8(0x48) | (dst >= 8 ? u8(0x04) : u8(0)) | (src >= 8 ? u8(0x01) : u8(0))
+				cc   := u8(prng_next(&prng) & 0xF)
+				r_cm := u8(0x48) | (dst >= 8 ?u8(0x04): u8(0)) | (src >= 8 ?u8(0x01): u8(0))
 				emit_b(&e, r_cm, 0x0F, 0x40 + cc, 0xC0 | ((dst & 7) << 3) | (src & 7))
 			case 6: // PUSH src; POP dst
 				if src >= 8 { emit_b(&e, 0x41) }
@@ -1534,7 +1572,7 @@ diff_fuzz_random_multi_instruction_sequences :: proc(t: ^testing.T) {
 				if dst >= 8 { emit_b(&e, 0x41) }
 				emit_b(&e, 0x58 + (dst & 7))
 			case 7: // IMUL r64, r64, imm8
-				r_im := u8(0x48) | (dst >= 8 ? u8(0x04) : u8(0)) | (src >= 8 ? u8(0x01) : u8(0))
+				r_im := u8(0x48) | (dst >= 8 ?u8(0x04): u8(0)) | (src >= 8 ?u8(0x01): u8(0))
 				emit_b(&e, r_im, 0x6B, 0xC0 | ((dst & 7) << 3) | (src & 7), u8(prng_next(&prng)))
 			case 8: // SSE2 packed integer op + movdqu store to [r12 + disp8]
 				x_dst := u8(prng_next(&prng) & 7)
@@ -1544,9 +1582,9 @@ diff_fuzz_random_multi_instruction_sequences :: proc(t: ^testing.T) {
 				off := u8((prng_next(&prng) & 7) * 16)
 				emit_b(&e, 0xF3, 0x41, 0x0F, 0x7F, 0x44 | (x_dst << 3), 0x24, off)
 			case 9: // MOVZX / MOVSX + BSWAP + NEG
-				r_zx := u8(0x48) | (dst >= 8 ? u8(0x04) : u8(0)) | (src >= 8 ? u8(0x01) : u8(0))
+				r_zx := u8(0x48) | (dst >= 8 ?u8(0x04): u8(0)) | (src >= 8 ?u8(0x01): u8(0))
 				emit_b(&e, r_zx, 0x0F, 0xB6, 0xC0 | ((dst & 7) << 3) | (src & 7))
-				r_bs := u8(0x48) | (dst >= 8 ? u8(0x01) : u8(0))
+				r_bs := u8(0x48) | (dst >= 8 ?u8(0x01): u8(0))
 				emit_b(&e, r_bs, 0x0F, 0xC8 + (dst & 7))
 			}
 		}
@@ -1562,25 +1600,25 @@ diff_fuzz_random_multi_instruction_sequences :: proc(t: ^testing.T) {
 @(test)
 instruction_probe_refuses_invalid_and_truncated_forms :: proc(t: ^testing.T) {
 	testing.expect_value(t, instruction_probe(nil).status, Instruction_Probe_Status.Truncated)
-	t1 := [1]u8{0x0F}
+	t1 := [1]u8 {0x0F}
 	testing.expect_value(t, instruction_probe(t1[:]).status, Instruction_Probe_Status.Truncated)
-	t2 := [3]u8{0x48, 0x8B, 0x45}
+	t2 := [3]u8 {0x48, 0x8B, 0x45}
 	testing.expect_value(t, instruction_probe(t2[:]).status, Instruction_Probe_Status.Truncated)
-	overlong := [16]u8{0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x90}
+	overlong := [16]u8 {0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x90}
 	testing.expect_value(t, instruction_probe(overlong[:]).status, Instruction_Probe_Status.Exceeds_Max_Length)
-	hlt := [1]u8{0xF4}
+	hlt := [1]u8 {0xF4}
 	testing.expect_value(t, instruction_probe(hlt[:]).status, Instruction_Probe_Status.Unsupported_Opcode)
-	lea_reg := [3]u8{0x48, 0x8D, 0xC0}
+	lea_reg := [3]u8 {0x48, 0x8D, 0xC0}
 	testing.expect_value(t, instruction_probe(lea_reg[:]).status, Instruction_Probe_Status.Invalid_Modrm_Form)
-	x87 := [2]u8{0xD9, 0xE8}
+	x87 := [2]u8 {0xD9, 0xE8}
 	testing.expect_value(t, instruction_probe(x87[:]).status, Instruction_Probe_Status.Unsupported_Opcode)
-	vex := [3]u8{0xC5, 0xF8, 0x77}
+	vex := [3]u8 {0xC5, 0xF8, 0x77}
 	testing.expect_value(t, instruction_probe(vex[:]).status, Instruction_Probe_Status.Unsupported_Opcode)
-	v1 := [5]u8{0x48, 0x8D, 0x44, 0xCB, 0x20}
+	v1 := [5]u8 {0x48, 0x8D, 0x44, 0xCB, 0x20}
 	p1 := instruction_probe(v1[:])
 	testing.expect_value(t, p1.status, Instruction_Probe_Status.Supported)
 	testing.expect_value(t, p1.length, 5)
-	v2 := [5]u8{0xF3, 0x0F, 0x7F, 0x43, 0x05}
+	v2 := [5]u8 {0xF3, 0x0F, 0x7F, 0x43, 0x05}
 	p2 := instruction_probe(v2[:])
 	testing.expect_value(t, p2.status, Instruction_Probe_Status.Supported)
 	testing.expect_value(t, p2.length, 5)

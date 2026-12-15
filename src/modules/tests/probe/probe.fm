@@ -60,7 +60,8 @@ spin :: proc "c" () -> i64 {
 	// the call: a test waits for this line before it presses Escape. An
 	// Escape before the call is a key of the next line, by design
 	// (docs/CONSOLE.md, "When a line ends, and the keys typed during a line").
-	system.log_fact(.Info, Spin_Runs{})
+	system.log_fact(.Info, Spin_Runs {})
+
 	for {
 		intrinsics.volatile_store(&calls, intrinsics.volatile_load(&calls) + 1)
 	}
@@ -82,9 +83,11 @@ stop_machine :: proc "c" (handle: i64) -> i64 {
 @(export, link_name = "checksum")
 checksum :: proc "c" (text: ^string) -> i64 {
 	sum: i64
-	for i in 0 ..< len(text) {
+
+	for i in 0..<len(text) {
 		sum += i64(text[i])
 	}
+
 	return sum
 }
 
@@ -92,10 +95,11 @@ checksum :: proc "c" (text: ^string) -> i64 {
 // result is in the call region: the caller reads the text there.
 @(export, link_name = "shout")
 shout :: proc "c" (text: ^string, result: ^[]u8) -> i64 {
-	for i in 0 ..< min(len(text), len(result)) {
-		c := text[i]
-		result[i] = c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c
+	for i in 0..<min(len(text), len(result)) {
+		c        := text[i]
+		result[i] = c >= 'a' && c <= 'z' ?c - 'a' + 'A': c
 	}
+
 	return i64(len(text))
 }
 
@@ -119,9 +123,11 @@ log_long :: proc "c" (count: i64) -> i64 {
 	END :: " the end of the long text"
 	size := int(clamp(count, len(END), LONG_TEXT_LIMIT))
 	body := size - len(END)
-	for index in 0 ..< body {
+
+	for index in 0..<body {
 		long_text[index] = u8('0' + index % 10)
 	}
+
 	system.log(.Info, string(long_text[:body]), END)
 	return i64(size)
 }

@@ -53,8 +53,8 @@ tree :: #import "internal:storage/storage_tree"
 //   (created Uncommitted and marked Reclaimable while idle).
 // - offline_repair workspace: 4096 sparse leaves + staging + hash tables = 7378 pages
 //   (freed immediately when offline repair finishes before ready).
-STATE_MEMORY_PAGES_MOST     :: 5919
-COUNT_CACHE_PAGES_MOST      :: 4152
+STATE_MEMORY_PAGES_MOST :: 5919
+COUNT_CACHE_PAGES_MOST :: 4152
 REPAIR_WORKSPACE_PAGES_MOST :: 7378
 
 // The memory objects created at start: the block data region (REGION_BLOCKS),
@@ -66,7 +66,6 @@ MODULE_START_OBJECTS :: system.Start_Object.[REGION_BLOCKS, STATE_MEMORY_PAGES_M
 STORAGE_MODULE_PAGES_BOUND :: 10240
 #assert(REGION_BLOCKS + STATE_MEMORY_PAGES_MOST + COUNT_CACHE_PAGES_MOST + REPAIR_WORKSPACE_PAGES_MOST + STORAGE_MODULE_PAGES_BOUND <= module.TEST_MACHINE_LARGEST_BUDGET_PAGES)
 #assert(REGION_BLOCKS + STORAGE_MODULE_PAGES_BOUND <= module.LARGEST_BUDGET_LEAST_PAGES)
-
 
 // refuse writes the error record of a refusal and gives its call outcome:
 // the last result of a procedure of this service that gives the outcome of
@@ -114,12 +113,12 @@ Caller :: struct {
 	connection: ^system.Connection,
 	store:      Store_Of,
 	acts_for_principal: bool, // The root service granted it to act for its principal.
-	principal:  u64, // The principal of the session of the caller (isolated.caller_principal).
-	read_only:  bool,
+	principal:       u64, // The principal of the session of the caller (isolated.caller_principal).
+	read_only:       bool,
 	erases_versions: bool, // The root service gave it the grant Versions_Erase (isolated.CALLER_ERASES_VERSIONS).
 	unversioned:     bool, // The root service gave its private store Store_Flag.Unversioned by default (isolated.CALLER_UNVERSIONED).
-	depth:           int,
-	path:            [NESTING_LIMIT]Entry_Name, // The root of the connection.
+	depth: int,
+	path:  [NESTING_LIMIT]Entry_Name, // The root of the connection.
 }
 
 share_of :: proc "contextless" (connection: ^system.Connection) -> ^Share {
@@ -128,6 +127,7 @@ share_of :: proc "contextless" (connection: ^system.Connection) -> ^Share {
 			return &item
 		}
 	}
+
 	return nil
 }
 
@@ -145,17 +145,20 @@ connection_store :: proc "contextless" (ring_memory: system.Handle, steps: int) 
 	if steps > SHARE_CAPACITY || ring_memory == 0 {
 		return {}, false, false
 	}
+
 	for &connection in service.connections {
 		if connection.calls.head != nil && connection.ring_memory == ring_memory {
 			return {name = system.name_of(connection.caller[:]), limit = store_grant_limit(connection.grant)}, true, true
 		}
 	}
+
 	for &item in shares {
 		if item.connection.calls.head != nil && item.connection.ring_memory == ring_memory {
 			store, _, found = connection_store(item.maker, steps + 1)
 			return store, false, found
 		}
 	}
+
 	return {}, false, false
 }
 
@@ -164,14 +167,14 @@ connection_store :: proc "contextless" (ring_memory: system.Handle, steps: int) 
 // so Caller (over 8 KiB) is never copied or scalarized by value.
 caller_of :: proc "contextless" (caller: ^Caller) {
 	caller.connection = nil
-	caller.store = {}
+	caller.store      = {}
 	caller.acts_for_principal = false
-	caller.principal = 0
-	caller.read_only = false
+	caller.principal       = 0
+	caller.read_only       = false
 	caller.erases_versions = false
-	caller.unversioned = false
+	caller.unversioned     = false
 	caller.depth = 0
-	connection := system.service_caller()
+	connection  := system.service_caller()
 	if connection == nil {
 		return
 	}
@@ -188,7 +191,7 @@ caller_of :: proc "contextless" (caller: ^Caller) {
 		caller.read_only = connection.grant & isolated.CALLER_READS_ONLY != 0
 		// A share never has it: the field stays false below.
 		caller.erases_versions = connection.grant & isolated.CALLER_ERASES_VERSIONS != 0
-		caller.unversioned = unversioned
+		caller.unversioned     = unversioned
 		return
 	}
 	store, _, found := connection_store(item.maker, 0)
@@ -197,10 +200,10 @@ caller_of :: proc "contextless" (caller: ^Caller) {
 		caller.connection = nil
 		return
 	}
-	caller.store = {name = store.name, limit = store.limit, share_limit = item.block_limit}
+	caller.store     = {name = store.name, limit = store.limit, share_limit = item.block_limit}
 	caller.principal = owned_slot(store.name)
 	caller.read_only = item.read_only
-	caller.depth = item.depth
+	caller.depth     = item.depth
 	copy(caller.path[:item.depth], item.path[:item.depth])
 }
 
@@ -229,6 +232,7 @@ writable_tree_share_open :: proc "contextless" (store_name: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -249,23 +253,23 @@ path_names :: proc "contextless" (path: ^Path) -> []Entry_Name {
 // pointer so Path (over 8 KiB) is never returned by value.
 place_path :: proc "contextless" (caller: ^Caller, place: i64, path: ^Path, error: ^errors.Error_Record, argument: i64) -> bool {
 	path.store = {}
-	path.own = false
+	path.own   = false
 	path.depth = 0
 	if place == 0 {
 		path.store = caller.store
-		path.own = true
+		path.own   = true
 		path.depth = caller.depth
 		copy(path.names[:], caller.path[:caller.depth])
 		return true
 	}
-	index := int(place & 0xFFFF_FFFF) - 1
+	index      := int(place & 0xFFFF_FFFF) - 1
 	generation := u32(u64(place) >> 32)
 	if place < 0 || index < 0 || index >= PLACE_CAPACITY || places[index].holder == 0 || places[index].holder != caller.connection.ring_memory || places[index].generation != generation {
 		refuse(error, .Argument_Refused, .Absent, .Places, argument, place)
 		return false
 	}
-	item := &places[index]
-	name := system.name_of(item.store[:])
+	item    := &places[index]
+	name    := system.name_of(item.store[:])
 	path.own = name == caller.store.name
 	if path.own {
 		path.store = caller.store
@@ -313,9 +317,11 @@ connection_ended :: proc "contextless" (_: ^system.Service, connection: ^system.
 	holder := connection.ring_memory
 	ended_handles: [SHARE_CAPACITY + 1]system.Handle
 	ended_handles[0] = holder
-	ended_count := 1
+	ended_count     := 1
+
 	for pass := 0; pass < ended_count; pass += 1 {
 		dead := ended_handles[pass]
+
 		for &item in shares {
 			if item.connection.calls.head != nil && item.maker == dead {
 				share_ring := item.connection.ring_memory
@@ -327,11 +333,13 @@ connection_ended :: proc "contextless" (_: ^system.Service, connection: ^system.
 			}
 		}
 	}
+
 	connection_tree_grants_clear(holder)
 	pending_drop_of(holder)
+
 	for &item in places {
 		if item.holder == holder {
-			item.holder = 0
+			item.holder      = 0
 			item.generation += 1
 		}
 	}
@@ -345,28 +353,30 @@ places_sweep :: proc "contextless" () {
 		}
 		_, _, found := connection_store(item.holder, 0)
 		if !found {
-			item.holder = 0
+			item.holder      = 0
 			item.generation += 1
 		}
 	}
 }
 
 place_new :: proc "contextless" (caller: ^Caller, path: ^Path) -> (place: i64, ok: bool) {
-	for attempt in 0 ..< 2 {
+	for attempt in 0..<2 {
 		for &item, index in places {
 			if item.holder != 0 {
 				continue
 			}
 			item.holder = caller.connection.ring_memory
-			item.store = system.name_unpack(system.name_pack(path.store.name))
-			item.depth = path.depth
+			item.store  = system.name_unpack(system.name_pack(path.store.name))
+			item.depth  = path.depth
 			copy(item.path[:], path.names[:path.depth])
 			return i64(index + 1) | i64(item.generation) << 32, true
 		}
+
 		if attempt == 0 {
 			places_sweep()
 		}
 	}
+
 	return 0, false
 }
 
@@ -442,7 +452,7 @@ write :: proc "c" (place: i64, name: ^string, data: ^string, error: ^errors.Erro
 	if refused := named_of(place, name^, &named, error, 1, true); refused != .Succeeded {
 		return refused, 0
 	}
-	value, outcome = object_change(named.caller.store, path_names(&named.path), named.name, .Write, transmute([]u8)data^, {}, reaches_whole_store(&named.caller), error, 2)
+	value, outcome = object_change(named.caller.store, path_names(&named.path), named.name, .Write, transmute([]u8) data^, {}, reaches_whole_store(&named.caller), error, 2)
 	return
 }
 
@@ -530,8 +540,8 @@ add :: proc "c" (place: i64, rows: ^system.Table_To_Read(Add_Row_Export), names:
 	if !path.own {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store, 1)
 	}
-	records := system.table_records(rows)
-	given := ([^]Add_Row)(raw_data(records))[:len(records)]
+	records       := system.table_records(rows)
+	given         := ([^]Add_Row)(raw_data(records))[:len(records)]
 	value, outcome = entries_add(path.store, path_names(&path), given, names.bytes[:names.count], error)
 	return
 }
@@ -594,7 +604,7 @@ close :: proc "c" (place: i64, error: ^errors.Error_Record) -> (outcome: call_ou
 	if !place_path(&caller, place, &ignored, error, 1) {
 		return .Argument_Refused, 0
 	}
-	item := &places[int(place & 0xFFFF_FFFF) - 1]
+	item       := &places[int(place & 0xFFFF_FFFF) - 1]
 	item.holder = 0
 	item.generation += 1
 	return .Succeeded, 0
@@ -662,17 +672,18 @@ list :: proc "c" (place: i64, after: ^string, rows: ^system.Table_To_Append(List
 		}
 		return lookup_refusal(lookup, error, 1), 0
 	}
-	work := tree.Work{pool = &reading_pool, source = &node_source, shape = tree.TREE_SHAPE, root = root_node}
+	work         := tree.Work {pool = &reading_pool, source = &node_source, shape = tree.TREE_SHAPE, root = root_node}
 	initial_rows := rows.count
 	initial_names := names.count
 	written: i64
+
 	for rows.count < rows.capacity {
 		key: Entry_Name
 		value: Entry
 		if !tree.first_from(&work, cursor[:], from_after, key[:], entry_bytes(&value)) {
 			if reading_pool.failure != .None {
 				// Restore counts so the client does not receive partial rows on refusal.
-				rows.count = initial_rows
+				rows.count  = initial_rows
 				names.count = initial_names
 				return lookup_refusal(reading_outcome(store_index), error, 1), 0
 			}
@@ -682,12 +693,13 @@ list :: proc "c" (place: i64, after: ^string, rows: ^system.Table_To_Append(List
 		if names.count + u64(len(name)) > names.capacity {
 			break // The names hold no more: the next page starts here.
 		}
-		offset := system.bytes_append(names, transmute([]u8)name)
-		system.table_append(rows, Listed{name_offset = i64(offset), name_count = i64(len(name)), kind = i64(value.kind), size = i64(value.size), generation = i64(value.generation)})
-		written += 1
-		cursor = key
+		offset := system.bytes_append(names, transmute([]u8) name)
+		system.table_append(rows, Listed {name_offset = i64(offset), name_count = i64(len(name)), kind = i64(value.kind), size = i64(value.size), generation = i64(value.generation)})
+		written   += 1
+		cursor     = key
 		from_after = true
 	}
+
 	return .Succeeded, written
 }
 
@@ -769,12 +781,14 @@ share :: proc "c" (place: i64, read_only: i64, block_limit: i64, result: ^[]Shar
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store, 1)
 	}
 	free: ^Share
+
 	for &item in shares {
 		if item.connection.calls.head == nil {
 			free = &item
 			break
 		}
 	}
+
 	if free == nil {
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .Connections, 0, 0, SHARE_CAPACITY)
 	}
@@ -813,9 +827,9 @@ share :: proc "c" (place: i64, read_only: i64, block_limit: i64, result: ^[]Shar
 		result[0] = {share = number, ring = i64(given_ring), region = i64(given_region)}
 	}
 	if free.read_only {
-		system.log_fact(.Info, Read_Only_Share_Made{share = u64(number), store = store_field(caller.store.name)})
+		system.log_fact(.Info, Read_Only_Share_Made {share = u64(number), store = store_field(caller.store.name)})
 	} else {
-		system.log_fact(.Info, Share_Made{share = u64(number), store = store_field(caller.store.name)})
+		system.log_fact(.Info, Share_Made {share = u64(number), store = store_field(caller.store.name)})
 	}
 	return .Succeeded, 1
 }
@@ -826,15 +840,18 @@ share_end :: proc "contextless" (item: ^Share) {
 	system.handle_revoke(item.connection.ring_memory)
 	system.handle_revoke(item.connection.region_memory)
 	holder := item.connection.ring_memory
+
 	for &place in places {
 		if place.holder == holder {
-			place.holder = 0
+			place.holder      = 0
 			place.generation += 1
 		}
 	}
+
 	pending_drop_of(holder)
 	system.connection_end(&item.connection)
 	item^ = {}
+
 	// Each share that this share made ends with it: a holder that stopped
 	// never calls again, so no later call would end them. share refuses a
 	// share of a share, so this finds one only after a change of that rule.
@@ -862,7 +879,7 @@ unshare :: proc "c" (number: i64, error: ^errors.Error_Record) -> (outcome: call
 		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Connections, 1, number)
 	}
 	share_end(item)
-	system.log_fact(.Info, Share_Ended{share = u64(number)})
+	system.log_fact(.Info, Share_Ended {share = u64(number)})
 	return .Succeeded, 0
 }
 
@@ -908,10 +925,10 @@ usage :: proc "c" (result: ^[]Usage) -> i64 {
 	} else if caller.connection != nil {
 		row.limit = i64(share_quota.effective_usage_limit(caller.store.share_limit, caller.store.limit))
 		if index := store_find(caller.store.name); index >= 0 {
-			row.objects = i64(store_blocks[index].objects)
-			row.trees = i64(store_blocks[index].trees)
+			row.objects  = i64(store_blocks[index].objects)
+			row.trees    = i64(store_blocks[index].trees)
 			row.versions = i64(opened.store_versions[index])
-			row.blocks = i64(store_cell(index).used)
+			row.blocks   = i64(store_cell(index).used)
 			row.removing = i64(store_blocks[index].removing)
 		}
 		// A share must not disclose how much space the owner's other stores use.
@@ -941,12 +958,14 @@ stores :: proc "c" (result: ^[]u8, error: ^errors.Error_Record) -> (outcome: cal
 	if !caller.acts_for_principal {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
-	writer := system.Writer{buffer = result^}
-	parts := system.Part.["generation ", root.generation, ", ", blocks_in_use(), " of ", root.disk_blocks, " blocks in use, ", commits, " commits, ", commits_refused, " commits refused, ", commits_undecided, " commits for the next open to decide, ", blocks_written, " blocks written and ", blocks_read_back, " blocks read back in ", read_back_nanoseconds / 1000, " microseconds, ", group_commit_batches, " grouped commits (", group_commit_members, " changes), ", block_requests_sent, " block requests for ", blocks_transferred, " blocks since the start"]
+	writer := system.Writer {buffer = result^}
+	parts  := system.Part.["generation ", root.generation, ", ", blocks_in_use(), " of ", root.disk_blocks, " blocks in use, ", commits, " commits, ", commits_refused, " commits refused, ", commits_undecided, " commits for the next open to decide, ", blocks_written, " blocks written and ", blocks_read_back, " blocks read back in ", read_back_nanoseconds / 1000, " microseconds, ", group_commit_batches, " grouped commits (", group_commit_members, " changes), ", block_requests_sent, " block requests for ", blocks_transferred, " blocks since the start"]
+
 	for part in parts {
 		system.write_part(&writer, part)
 	}
-	for index in 0 ..< store_numbers() {
+
+	for index in 0..<store_numbers() {
 		// The one rule of the stores that a caller may name: here, the
 		// stores that it sees. The name of a store of a principal opens
 		// with the keys of that principal only.
@@ -954,27 +973,32 @@ stores :: proc "c" (result: ^[]u8, error: ^errors.Error_Record) -> (outcome: cal
 			continue
 		}
 		name_buffer: [format.OWNER_FIELD_SIZE]u8
-		store_name := owned_cell(index) ? owned_name_into(index, caller.principal, &name_buffer) : store_name_of(index)
+		store_name := owned_cell(index) ?owned_name_into(index, caller.principal, &name_buffer): store_name_of(index)
 		if store_name == "" || !may_name_store(&caller, store_name) {
 			continue
 		}
 		store := store_cell(index)
 		holders: u64
+
 		for &connection in service.connections {
 			if connection.calls.head != nil && system.name_of(connection.caller[:]) == store_name && connection.grant & isolated.CALLER_AMOUNT_MASK != 0 {
 				holders += 1
 			}
 		}
+
 		counts := &store_blocks[index]
-		line := system.Part.["\n", store_name, ": ", counts.objects, " objects, ", counts.trees, " trees, ", opened.store_versions[index], " versions, ", store.used, " of ", store.limit, " blocks, ", opened.store_shared[index], " shared, ", holders, holders == 1 ? string(" connection") : string(" connections")]
+		line   := system.Part.["\n", store_name, ": ", counts.objects, " objects, ", counts.trees, " trees, ", opened.store_versions[index], " versions, ", store.used, " of ", store.limit, " blocks, ", opened.store_shared[index], " shared, ", holders, holders == 1 ?string(" connection"):string(" connections")]
+
 		for part in line {
 			system.write_part(&writer, part)
 		}
+
 		if .Unversioned in counts.flags {
 			system.write_part(&writer, ", unversioned")
 		}
 		if counts.removing != 0 {
 			tail := system.Part.[", ", counts.removing, " trees to free"]
+
 			for part in tail {
 				system.write_part(&writer, part)
 			}
@@ -983,11 +1007,13 @@ stores :: proc "c" (result: ^[]u8, error: ^errors.Error_Record) -> (outcome: cal
 			system.write_part(&writer, ", a node of its trees has a wrong check")
 		} else if opened.store_damaged_objects[index] != 0 {
 			tail := system.Part.[", ", opened.store_damaged_objects[index], " damaged"]
+
 			for part in tail {
 				system.write_part(&writer, part)
 			}
 		}
 	}
+
 	return .Succeeded, i64(writer.count + writer.dropped)
 }
 
@@ -1009,10 +1035,10 @@ store_flags :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome.
 		return refuse(error, .Grant_Or_Right_Missing, .No_Grant, .Store), 0
 	}
 	if index := store_find(caller.store.name); index >= 0 {
-		return .Succeeded, i64(transmute(u64)store_blocks[index].flags)
+		return .Succeeded, i64(transmute(u64) store_blocks[index].flags)
 	}
 	if caller.unversioned {
-		return .Succeeded, i64(transmute(u64)format.Store_Flags{.Unversioned})
+		return .Succeeded, i64(transmute(u64) format.Store_Flags {.Unversioned})
 	}
 	return .Succeeded, 0
 }
@@ -1037,7 +1063,7 @@ set_store_flags :: proc "c" (flags: bit_set[format.Store_Flag; u64], error: ^err
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
 	}
 	validated := enum_word.set_of_argument(flags) or {
-		return call_outcome.fail(error, .Argument_Refused, .Bad_Flags, .None, 1, i64(transmute(u64)flags), i64(format.STORE_FLAGS_KNOWN))
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Flags, .None, 1, i64(transmute(u64) flags), i64(format.STORE_FLAGS_KNOWN))
 	}
 	gen, call_res := store_flags_set(caller.store, validated, error)
 	return call_res, gen
@@ -1066,7 +1092,7 @@ open_store :: proc "c" (store: ^string, error: ^errors.Error_Record) -> (outcome
 	// The name is copied one time: the caller can change the call region.
 	copied: system.Name
 	count := copy(copied[:len(copied) - 1], store^)
-	name := string(copied[:count])
+	name  := string(copied[:count])
 	if !may_name_store(&caller, name) {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
@@ -1076,7 +1102,7 @@ open_store :: proc "c" (store: ^string, error: ^errors.Error_Record) -> (outcome
 	}
 	// The name that the caller gave: a store of a principal keeps only its
 	// name tag in its cell.
-	path := Path{store = {name = name, limit = store_cell(index).limit}}
+	path := Path {store = {name = name, limit = store_cell(index).limit}}
 	opened_place := place_new(&caller, &path) or {
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .Places, 0, 0, PLACE_CAPACITY)
 	}
@@ -1123,12 +1149,14 @@ versions :: proc "c" (place: i64, name: ^string, result: ^[]Version, error: ^err
 		return listed_outcome, 0
 	}
 	rows := listed_count + 1
+
 	// The blocks that only one state holds: the walk of each state goes
 	// down the nodes that only it names.
-	for row in 0 ..< min(rows, len(result)) {
-		entry := row < listed_count ? listed[row] : Version_Entry{generation = object.generation, size = object.size, time = object.time, date = object.date, root = object.pointer, data_check = object.data_check}
+	for row in 0..<min(rows, len(result)) {
+		entry      := row < listed_count ?listed[row]: Version_Entry {generation = object.generation, size = object.size, time = object.time, date = object.date, root = object.pointer, data_check = object.data_check}
 		result[row] = {generation = i64(entry.generation), time = i64(entry.time), date = i64(entry.date), bytes = i64(entry.size), own_blocks = i64(own_blocks(store_index, entry.root, entry.size)), current = i64(row == listed_count)}
 	}
+
 	return .Succeeded, i64(rows)
 }
 
@@ -1254,70 +1282,79 @@ compare :: proc "c" (place: i64, name: ^string, first: i64, second: i64, result:
 	}
 	defer store_crypto_leave(&scope)
 	states: [2]State_Of_Object
-	for generation, index in ([2]i64{first, second}) {
+
+	for generation, index in ([2]i64 { first, second }) {
 		state, state_refused := state_at(store_index, &object, generation, 3 + i64(index), error)
 		if state_refused != .Succeeded {
 			return state_refused, 0
 		}
 		states[index] = state
 	}
+
 	for state, index in states {
 		if state.size > format.OBJECT_SIZE_LIMIT || state_damaged(state.root) {
 			return call_outcome.fail(error, .Data_Damaged, .Damaged, .Objects, 3 + i64(index))
 		}
 	}
+
 	ranges: i64
 	open_first: i64 = -1
-	sizes := [2]i64{i64(states[0].size), i64(states[1].size)}
+	sizes     := [2]i64 {i64(states[0].size), i64(states[1].size)}
 	low, high := min(sizes[0], sizes[1]), max(sizes[0], sizes[1])
-	trees := [2]block_tree.State{tree_state(states[0]), tree_state(states[1])}
+	trees     := [2]block_tree.State {tree_state(states[0]), tree_state(states[1])}
 	// The blocks that one of the two states holds, in their order: a hole in
 	// both, and a block that both name, are equal bytes and are not read.
 	end_blocks := max(blocks_of(states[0].size), blocks_of(states[1].size))
+
 	for at: u64 = 0; at < end_blocks; {
 		found_at: [2]u64
 		found_pointer: [2]Pointer
 		next := end_blocks
-		for side in 0 ..< 2 {
+
+		for side in 0..<2 {
 			found_at[side] = end_blocks
 			index, pointer, found, block_outcome := block_tree.next_block(&object_source, trees[side], at, &object_nodes)
 			if block_outcome != .Good {
-				return call_outcome.fail(error, block_outcome == .Device ? .Callee_Unavailable : .Data_Damaged, block_outcome == .Device ? .Device : .Damaged, .Objects, 3 + i64(side))
+				return call_outcome.fail(error, block_outcome == .Device ? .Callee_Unavailable: .Data_Damaged, block_outcome == .Device ? .Device: .Damaged, .Objects, 3 + i64(side))
 			}
 			if found {
 				found_at[side], found_pointer[side] = index, pointer
 				next = min(next, index)
 			}
 		}
+
 		compare_span(result^, &ranges, &open_first, i64(at * BLOCK_SIZE), i64(next * BLOCK_SIZE), low, high)
 		if next >= end_blocks {
 			break
 		}
 		here: [2]Pointer
-		for side in 0 ..< 2 {
+
+		for side in 0..<2 {
 			if found_at[side] == next {
 				here[side] = found_pointer[side]
 			}
 		}
+
 		base := i64(next * BLOCK_SIZE)
 		if here[0] == here[1] {
 			compare_span(result^, &ranges, &open_first, base, base + BLOCK_SIZE, low, high)
 		} else {
-			for side in 0 ..< 2 {
+			for side in 0..<2 {
 				compare_blocks[side] = {}
 				if here[side].block == 0 {
 					continue
 				}
 				if block_outcome := block_tree.block_read(&object_source, trees[side], next, &compare_blocks[side], &object_node); block_outcome != .Good {
-					return call_outcome.fail(error, block_outcome == .Device ? .Callee_Unavailable : .Data_Damaged, block_outcome == .Device ? .Device : .Damaged, .Objects, 3 + i64(side))
+					return call_outcome.fail(error, block_outcome == .Device ? .Callee_Unavailable: .Data_Damaged, block_outcome == .Device ? .Device: .Damaged, .Objects, 3 + i64(side))
 				}
 			}
-			for offset in 0 ..< i64(BLOCK_SIZE) {
+
+			for offset in 0..<i64(BLOCK_SIZE) {
 				at_byte := base + offset
 				if at_byte >= high {
 					break
 				}
-				inside := [2]bool{at_byte < sizes[0], at_byte < sizes[1]}
+				inside  := [2]bool {at_byte < sizes[0], at_byte < sizes[1]}
 				differs := inside[0] != inside[1] || compare_blocks[0][offset] != compare_blocks[1][offset]
 				if differs && open_first < 0 {
 					open_first = at_byte
@@ -1328,6 +1365,7 @@ compare :: proc "c" (place: i64, name: ^string, first: i64, second: i64, result:
 		}
 		at = next + 1
 	}
+
 	compare_close(result^, &ranges, &open_first, high)
 	return .Succeeded, ranges
 }
@@ -1388,7 +1426,7 @@ compare_close :: proc "contextless" (result: []Byte_Range, ranges: ^i64, open_fi
 	if ranges^ < i64(len(result)) {
 		result[ranges^] = {first = open_first^, count = end - open_first^}
 	}
-	ranges^ += 1
+	ranges^    += 1
 	open_first^ = -1
 }
 
@@ -1443,7 +1481,7 @@ service: system.Service
 // with `Device`, and `usage` gives no count. It does not stop: the root service would start it again, with a new
 // block service and a reset of a device that still holds a request (src/md/features/missing_hardware.md).
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	date_page = date.page_of(ctx)
 	retention_rule_read(ctx)
 	// The key of the slots of the hash index: a new one at each start, so
@@ -1454,7 +1492,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// a salt is public, and a generator that erases each key it served
 	// keeps no state of the key of the slots.
 	if !random.generator_from_context(&salt_generator, ctx) {
-		system.log_fact(.Error, No_Seed{})
+		system.log_fact(.Error, No_Seed {})
 		system.stop(.Refused)
 	}
 	slot_key: [8]u8
@@ -1462,14 +1500,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	opened.hash_index.slot_key = intrinsics.unaligned_load((^u64)(&slot_key[0]))
 	ok: bool
 	if service, ok = system.service_open(ctx); !ok {
-		system.log_fact(.Error, No_Service_Ring{})
+		system.log_fact(.Error, No_Service_Ring {})
 		system.stop(.Refused)
 	}
 	group_exports_init(service.file)
-	service.disconnected = connection_ended
-	service.principal_keys = storage_principal_keys // principal_keys.odin
+	service.disconnected      = connection_ended
+	service.principal_keys    = storage_principal_keys // principal_keys.odin
 	service.principal_reclaim = storage_principal_reclaim // reclaim.odin
-	service.tree_grant = storage_tree_grant // object_cache_wiring.odin
+	service.tree_grant        = storage_tree_grant // object_cache_wiring.odin
 	service.public_object_publish = storage_public_object_publish // object_cache_wiring.odin
 	// Initialize the read-only object cache, durable pin table, and boot-image
 	// tree manifest BEFORE opening any data disk so image-tree objects serve
@@ -1480,17 +1518,17 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if ring_memory == 0 {
 		// No data disk on this machine: readiness.disk_state stays .Absent.
 		if !readiness.image_tree_ready {
-			system.log_fact(.Error, No_Block_Ring{})
+			system.log_fact(.Error, No_Block_Ring {})
 			system.stop(.Failed)
 		}
-		system.log_fact(.Info, Disk_Absent_Image_Tree_Serving{})
+		system.log_fact(.Info, Disk_Absent_Image_Tree_Serving {})
 	} else {
 		// Advance to .Opening as soon as a block ring handle is present so any
 		// early setup failure transitions cleanly into .Unusable or .Silent.
 		disk_state_advance(.Begin_Open)
 		status: call_outcome.Call_Outcome
 		if blocks, status = system.ring_open(ring_memory); status != .Succeeded {
-			system.log_fact(.Error, No_Block_Ring{})
+			system.log_fact(.Error, No_Block_Ring {})
 			if !readiness.image_tree_ready {
 				system.stop(.Failed)
 			}
@@ -1499,7 +1537,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		} else {
 			block_service = ctx.handles[block.GRANT_SERVICE]
 			if kind, rights, _ := system.handle_state(block_service); kind != .Process || .Read not_in rights {
-				system.log_fact(.Error, No_Block_Service_Handle{})
+				system.log_fact(.Error, No_Block_Service_Handle {})
 				if !readiness.image_tree_ready {
 					system.stop(.Failed)
 				}
@@ -1516,7 +1554,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					if memory_status == .Succeeded && memory != 0 {
 						system.close(memory)
 					}
-					system.log_fact(.Error, No_Data_Region{})
+					system.log_fact(.Error, No_Data_Region {})
 					if !readiness.image_tree_ready {
 						system.stop(.Failed)
 					}
@@ -1527,11 +1565,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					// The block service maps the ring when it starts.
 					given: system.Handle
 					give_status := call_outcome.Call_Outcome.Argument_Refused
+
 					for attempt := 0; attempt < 2000 && give_status != .Succeeded; attempt += 1 {
-						if given, give_status = system.give(ring_memory, memory, {.Read, .Write}); give_status != .Succeeded {
+						if given, give_status = system.give(ring_memory, memory, { .Read, .Write }); give_status != .Succeeded {
 							system.sleep(system.time() + 1)
 						}
 					}
+
 					// A block service that stopped before it mapped the ring: the disk is
 					// silent, as at a stop during a wait.
 					if give_status != .Succeeded {
@@ -1548,7 +1588,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 							system.memory_unmap(address)
 							system.close(memory)
 							region = nil
-							system.log_fact(.Error, Data_Region_Refused{})
+							system.log_fact(.Error, Data_Region_Refused {})
 							if !readiness.image_tree_ready {
 								system.stop(.Failed)
 							}
@@ -1562,6 +1602,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			}
 		}
 	}
+
 	// A removal or orphaned store reclamation runs when no call waits. While
 	// idle in wait_end, the Count_Tree LRU cache is marked Reclaimable so the
 	// kernel can synchronously reclaim its pages under memory pressure.
@@ -1569,11 +1610,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if !disk_opened || broken || !removal_waits() && !reclaim_waits() {
 			wait: system.Wait
 			system.service_wait(&wait, &service)
+
 			for &item in shares {
 				if item.connection.calls.head != nil {
 					system.wait_records(&wait, &item.connection.calls.commands)
 				}
 			}
+
 			system.plan_values_wait(&wait, &ctx.values, &retention_plan_copy)
 			if disk_opened && !broken {
 				count_cache_release_to_kernel()
@@ -1615,7 +1658,7 @@ retention_rule_read :: proc "contextless" (ctx: ^system.Context) {
 		return
 	}
 	retention_rule = rule
-	system.log_fact(.Info, Retention_Rule_Of_The_Plan{keep_all = value_kinds.Time_In_Milliseconds(i64(rule.keep_all_milliseconds)), hours_end = value_kinds.Time_In_Milliseconds(i64(rule.hours_end_milliseconds)), order_refused = order_refused ? 1 : 0})
+	system.log_fact(.Info, Retention_Rule_Of_The_Plan {keep_all = value_kinds.Time_In_Milliseconds(i64(rule.keep_all_milliseconds)), hours_end = value_kinds.Time_In_Milliseconds(i64(rule.hours_end_milliseconds)), order_refused = order_refused ?1: 0})
 }
 
 // disk_open opens the disk (mount) and writes its lines. A disk that goes
@@ -1626,8 +1669,8 @@ disk_open :: proc "contextless" () {
 	if disk_silent {
 		return
 	}
-	max_blocks_per_request = info.values[1] == 0 ? 1 : min(info.values[1], REGION_BLOCKS)
-	start := system.time()
+	max_blocks_per_request = info.values[1] == 0 ?1: min(info.values[1], REGION_BLOCKS)
+	start   := system.time()
 	mounted := mount(info.values[0])
 	elapsed := system.time() - start
 	if disk_silent {
@@ -1644,7 +1687,7 @@ disk_open :: proc "contextless" () {
 		system.stop(.Failed)
 	case mounted.failed && mounted.other_format_version:
 		disk_state_advance(.Open_Unusable)
-		system.log_fact(.Error, Disk_Of_Another_Format_Version{found_version = u64(mounted.found_format_version), expected_version = u64(format_header.identity(.Store_Root).version)})
+		system.log_fact(.Error, Disk_Of_Another_Format_Version {found_version = u64(mounted.found_format_version), expected_version = u64(format_header.identity(.Store_Root).version)})
 		if readiness.image_tree_ready {
 			broken = true
 			return
@@ -1652,7 +1695,7 @@ disk_open :: proc "contextless" () {
 		system.stop(.Failed)
 	case mounted.failed:
 		disk_state_advance(.Open_Unusable)
-		system.log_fact(.Error, No_Valid_Root{})
+		system.log_fact(.Error, No_Valid_Root {})
 		if readiness.image_tree_ready {
 			broken = true
 			return
@@ -1660,44 +1703,46 @@ disk_open :: proc "contextless" () {
 		system.stop(.Failed)
 	case mounted.needs_format:
 		if mounted.first_cut {
-			system.log_fact(.Warning, First_Root_Cut{})
+			system.log_fact(.Warning, First_Root_Cut {})
 		}
-		system.log_fact(.Info, New_Disk_Formatted{blocks = blocks_field(root.disk_blocks)})
+		system.log_fact(.Info, New_Disk_Formatted {blocks = blocks_field(root.disk_blocks)})
 	case:
 		if mounted.cut != 0 {
-			system.log_fact(.Warning, Cut_Root_Skipped{generation = mounted.cut})
+			system.log_fact(.Warning, Cut_Root_Skipped {generation = mounted.cut})
 		}
 		if mounted.older {
-			system.log_fact(.Warning, Newest_Root_Refused{})
+			system.log_fact(.Warning, Newest_Root_Refused {})
 		}
 		if mounted.wrong != 0 {
-			system.log_fact(.Warning, Blocks_Damaged{blocks = mounted.wrong, objects = mounted.damaged_objects, stores = mounted.damaged_stores})
+			system.log_fact(.Warning, Blocks_Damaged {blocks = mounted.wrong, objects = mounted.damaged_objects, stores = mounted.damaged_stores})
 		}
 		if mounted.damaged_versions != 0 {
-			system.log_fact(.Warning, Versions_Damaged{versions = mounted.damaged_versions})
+			system.log_fact(.Warning, Versions_Damaged {versions = mounted.damaged_versions})
 		}
 		if mounted.damaged_store_pages != 0 {
-			system.log_fact(.Warning, Store_Pages_Damaged{pages = mounted.damaged_store_pages})
+			system.log_fact(.Warning, Store_Pages_Damaged {pages = mounted.damaged_store_pages})
 		}
 		if mounted.named_twice != 0 || mounted.named_by_two_stores != 0 || mounted.reference_overflow != 0 {
 			faulty: u64
+
 			for flag in opened.store_faulty {
 				faulty += u64(flag)
 			}
+
 			// One store and several are two sentences: each one is a fact
 			// type.
 			if faulty == 1 {
-				system.log_fact(.Error, Engine_Fault_In_One_Store{named_twice = u64(mounted.named_twice), named_by_two_stores = u64(mounted.named_by_two_stores), reference_overflow = u64(mounted.reference_overflow), faulty_stores = faulty})
+				system.log_fact(.Error, Engine_Fault_In_One_Store {named_twice = u64(mounted.named_twice), named_by_two_stores = u64(mounted.named_by_two_stores), reference_overflow = u64(mounted.reference_overflow), faulty_stores = faulty})
 			} else {
-				system.log_fact(.Error, Engine_Fault{named_twice = u64(mounted.named_twice), named_by_two_stores = u64(mounted.named_by_two_stores), reference_overflow = u64(mounted.reference_overflow), faulty_stores = faulty})
+				system.log_fact(.Error, Engine_Fault {named_twice = u64(mounted.named_twice), named_by_two_stores = u64(mounted.named_by_two_stores), reference_overflow = u64(mounted.reference_overflow), faulty_stores = faulty})
 			}
 		}
 		if mounted.stores_recounted != 0 || mounted.stores_with_wrong_count != 0 {
-			system.log_fact(.Warning, Store_Counts_Differ{stores_recounted = mounted.stores_recounted, stores_with_wrong_count = mounted.stores_with_wrong_count})
+			system.log_fact(.Warning, Store_Counts_Differ {stores_recounted = mounted.stores_recounted, stores_with_wrong_count = mounted.stores_with_wrong_count})
 		}
-		system.log_fact(.Info, Disk_Opened{generation = mounted.generation, stores = mounted.stores, objects = mounted.objects, trees = mounted.trees, versions = mounted.versions, in_use = blocks_field(blocks_in_use()), shared = mounted.shared, checked = mounted.checked, wrong = mounted.wrong, elapsed = milliseconds_field(elapsed)})
+		system.log_fact(.Info, Disk_Opened {generation = mounted.generation, stores = mounted.stores, objects = mounted.objects, trees = mounted.trees, versions = mounted.versions, in_use = blocks_field(blocks_in_use()), shared = mounted.shared, checked = mounted.checked, wrong = mounted.wrong, elapsed = milliseconds_field(elapsed)})
 		if mounted.removing != 0 {
-			system.log_fact(.Info, Trees_Wait_To_Be_Freed{trees = mounted.removing})
+			system.log_fact(.Info, Trees_Wait_To_Be_Freed {trees = mounted.removing})
 		}
 	}
 	disk_state_advance(.Open_Succeeded)

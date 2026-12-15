@@ -82,18 +82,18 @@ Privilege_Level :: enum u8 {
 
 // Outcome of translating or accessing a virtual address.
 Memory_Translation_Status :: enum u8 {
-	Ok                             = 0,
-	Page_Fault                     = 1,
-	Non_Canonical_Address          = 2,
+	Ok         = 0,
+	Page_Fault = 1,
+	Non_Canonical_Address = 2,
 	Physical_Address_Out_Of_Bounds = 3,
 }
 
 // Permission and state flags packed into `Tlb_Entry.flags` so each entry is 32 bytes.
-TLB_FLAG_VALID      :: u8(1 << 0)
-TLB_FLAG_WRITABLE   :: u8(1 << 1)
-TLB_FLAG_USER       :: u8(1 << 2)
+TLB_FLAG_VALID :: u8(1 << 0)
+TLB_FLAG_WRITABLE :: u8(1 << 1)
+TLB_FLAG_USER :: u8(1 << 2)
 TLB_FLAG_EXECUTABLE :: u8(1 << 3)
-TLB_FLAG_DIRTY      :: u8(1 << 4)
+TLB_FLAG_DIRTY :: u8(1 << 4)
 TLB_FLAG_LARGE_PAGE :: u8(1 << 5)
 
 // One cached 4 KiB virtual-to-physical translation in the software TLB.
@@ -104,33 +104,33 @@ Tlb_Entry :: struct {
 	physical_page:   u64,
 	page_table_root: u64,
 	generation:      u32,
-	flags:           u8,
+	flags: u8,
 }
 #assert(size_of(Tlb_Entry) == 32)
 
 // Direct-mapped per-processor software TLB.
 Software_Tlb :: struct {
-	entries:                [TLB_ENTRY_COUNT]Tlb_Entry,
-	generation:             u32,
+	entries:    [TLB_ENTRY_COUNT]Tlb_Entry,
+	generation: u32,
 	has_large_page_entries: bool,
-	hits:                   u64,
-	misses:                 u64,
+	hits:   u64,
+	misses: u64,
 	// The page of the last instruction fetch: the next byte of the same
 	// page is one read of the frame, with no lookup. It holds only a
 	// translation that the walk allowed for an execute, and every flush of
 	// the TLB empties it, as the TLB of instructions of a processor.
-	fetch_page:             Fetch_Page,
+	fetch_page: Fetch_Page,
 	// The frame of the decoded block that runs, while code_frame_active:
 	// each write of this processor into it, and each accessed or dirty bit
 	// that a walk sets in it, sets code_frame_written, and the block ends
 	// after the instruction (blocks.odin). A port access sets it too: a
 	// device model can write any frame.
-	code_frame:             u64,
-	code_frame_active:      bool,
-	code_frame_written:     bool,
+	code_frame:         u64,
+	code_frame_active:  bool,
+	code_frame_written: bool,
 	// Active block cache for O(1) self-modifying-code epoch invalidation on
 	// writes to any frame that holds cached decoded blocks.
-	code_blocks:            ^Block_Cache,
+	code_blocks: ^Block_Cache,
 }
 
 // code_frame_write_note marks a write of this processor into the frame of
@@ -153,7 +153,7 @@ Fetch_Page :: struct {
 	physical_page:   u64,
 	page_table_root: u64,
 	privilege:       Privilege_Level,
-	valid:           bool,
+	valid: bool,
 }
 
 // Result of a virtual-to-physical translation or memory access.
@@ -161,7 +161,7 @@ Translation_Result :: struct {
 	physical_address: u64,
 	fault_error_code: u64,
 	fault_address:    u64,
-	status:           Memory_Translation_Status,
+	status: Memory_Translation_Status,
 }
 
 // is_canonical_virtual_address reports whether an address lies in the lower
@@ -183,7 +183,7 @@ tlb_flush_all :: proc "contextless" (tlb: ^Software_Tlb) {
 		}
 	}
 	tlb.has_large_page_entries = false
-	tlb.fetch_page.valid = false
+	tlb.fetch_page.valid       = false
 }
 
 // tlb_flush_page invalidates translations matching `virtual_address` (`invlpg`).
@@ -196,7 +196,7 @@ tlb_flush_page :: proc "contextless" (tlb: ^Software_Tlb, virtual_address: u64) 
 	// The fetch page can be a subpage of the same large page: an invlpg
 	// empties it whatever its address, which costs one walk at most.
 	tlb.fetch_page.valid = false
-	target_page := virtual_address & ~PAGE_OFFSET_MASK
+	target_page         := virtual_address & ~PAGE_OFFSET_MASK
 	slot := (target_page >> 12) & TLB_INDEX_MASK
 	if (tlb.entries[slot].flags & TLB_FLAG_VALID) != 0 && tlb.entries[slot].generation == tlb.generation && tlb.entries[slot].virtual_page == target_page {
 		tlb.entries[slot].flags = 0
@@ -204,8 +204,9 @@ tlb_flush_page :: proc "contextless" (tlb: ^Software_Tlb, virtual_address: u64) 
 	if !tlb.has_large_page_entries {
 		return
 	}
-	target_large_page := virtual_address & ~LARGE_PAGE_OFFSET_MASK
+	target_large_page   := virtual_address & ~LARGE_PAGE_OFFSET_MASK
 	any_large_remaining := false
+
 	for &entry in tlb.entries {
 		if (entry.flags & (TLB_FLAG_VALID | TLB_FLAG_LARGE_PAGE)) != (TLB_FLAG_VALID | TLB_FLAG_LARGE_PAGE) || entry.generation != tlb.generation {
 			continue
@@ -216,6 +217,7 @@ tlb_flush_page :: proc "contextless" (tlb: ^Software_Tlb, virtual_address: u64) 
 			any_large_remaining = true
 		}
 	}
+
 	tlb.has_large_page_entries = any_large_remaining
 }
 
@@ -235,7 +237,7 @@ page_table_entry_set_bits :: proc "contextless" (physical_memory: []u8, byte_off
 	if bits == 0 || !physical_range_in_bounds(physical_memory, byte_offset, 8) {
 		return
 	}
-	index := int(byte_offset)
+	index   := int(byte_offset)
 	current := byte_order.read_u64_little_endian(physical_memory, index)
 	if (current & bits) == bits {
 		return
@@ -287,15 +289,15 @@ translate_virtual_address_internal :: proc "contextless" (
 	}
 
 	virtual_page := virtual_address & ~PAGE_OFFSET_MASK
-	page_offset := virtual_address & PAGE_OFFSET_MASK
+	page_offset  := virtual_address & PAGE_OFFSET_MASK
 
 	// Fast path: check the direct-mapped software TLB. On a permission or dirty
 	// mismatch, fall through to the full page-table walk so upgraded permissions
 	// work without requiring a prior invlpg, matching x86-64 hardware.
 	if commit_side_effects && tlb != nil {
-		slot := (virtual_page >> 12) & TLB_INDEX_MASK
+		slot   := (virtual_page >> 12) & TLB_INDEX_MASK
 		cached := &tlb.entries[slot]
-		req := TLB_FLAG_VALID
+		req    := TLB_FLAG_VALID
 		if privilege == .User {
 			req |= TLB_FLAG_USER
 		}
@@ -313,7 +315,7 @@ translate_virtual_address_internal :: proc "contextless" (
 			}
 			return Translation_Result {
 				physical_address = cached.physical_page | page_offset,
-				status           = .Ok,
+				status = .Ok,
 			}
 		}
 		tlb.misses += 1
@@ -329,28 +331,28 @@ translate_virtual_address_internal :: proc "contextless" (
 
 	base_fault_bits := fault_access_base_bits(privilege, access)
 
-	effective_writable := true
-	effective_user := true
+	effective_writable   := true
+	effective_user       := true
 	effective_no_execute := false
 
 	walked_offsets: [4]u64
 	walked_count := 0
 
-	current_table := page_table_root
+	current_table  := page_table_root
 	resolved_frame := u64(0)
 	resolved_large := false
 
 	// Walk levels 3 (PML4), 2 (PDPT), 1 (PD), and 0 (PT).
-	for level := uint(3); ; level -= 1 {
-		entry_index := (virtual_address >> (12 + 9 * level)) & PAGE_TABLE_INDEX_MASK
+	for level := uint(3);; level -= 1 {
+		entry_index  := (virtual_address >> (12 + 9 * level)) & PAGE_TABLE_INDEX_MASK
 		entry_offset := current_table + entry_index * 8
-		entry := byte_order.read_u64_little_endian(physical_memory, int(entry_offset))
+		entry        := byte_order.read_u64_little_endian(physical_memory, int(entry_offset))
 
 		if (entry & PAGE_PRESENT) == 0 {
 			return Translation_Result {
 				fault_error_code = base_fault_bits,
 				fault_address    = virtual_address,
-				status           = .Page_Fault,
+				status = .Page_Fault,
 			}
 		}
 
@@ -362,21 +364,21 @@ translate_virtual_address_internal :: proc "contextless" (
 			return Translation_Result {
 				fault_error_code = base_fault_bits | PAGE_FAULT_PRESENT | PAGE_FAULT_RESERVED,
 				fault_address    = virtual_address,
-				status           = .Page_Fault,
+				status = .Page_Fault,
 			}
 		}
 		if level == 2 && (entry & PAGE_LARGE) != 0 {
 			return Translation_Result {
 				fault_error_code = base_fault_bits | PAGE_FAULT_PRESENT | PAGE_FAULT_RESERVED,
 				fault_address    = virtual_address,
-				status           = .Page_Fault,
+				status = .Page_Fault,
 			}
 		}
 		if level == 1 && (entry & PAGE_LARGE) != 0 && (entry & LARGE_PAGE_RESERVED_MASK) != 0 {
 			return Translation_Result {
 				fault_error_code = base_fault_bits | PAGE_FAULT_PRESENT | PAGE_FAULT_RESERVED,
 				fault_address    = virtual_address,
-				status           = .Page_Fault,
+				status = .Page_Fault,
 			}
 		}
 
@@ -402,8 +404,8 @@ translate_virtual_address_internal :: proc "contextless" (
 				}
 			}
 			subpage_offset := (virtual_address & LARGE_PAGE_OFFSET_MASK) & ~PAGE_OFFSET_MASK
-			resolved_frame = large_base + subpage_offset
-			resolved_large = true
+			resolved_frame  = large_base + subpage_offset
+			resolved_large  = true
 			break
 		}
 
@@ -434,27 +436,27 @@ translate_virtual_address_internal :: proc "contextless" (
 		return Translation_Result {
 			fault_error_code = base_fault_bits | PAGE_FAULT_PRESENT,
 			fault_address    = virtual_address,
-			status           = .Page_Fault,
+			status = .Page_Fault,
 		}
 	}
 	if access == .Write && !effective_writable {
 		return Translation_Result {
 			fault_error_code = base_fault_bits | PAGE_FAULT_PRESENT,
 			fault_address    = virtual_address,
-			status           = .Page_Fault,
+			status = .Page_Fault,
 		}
 	}
 	if access == .Execute && effective_no_execute {
 		return Translation_Result {
 			fault_error_code = base_fault_bits | PAGE_FAULT_PRESENT,
 			fault_address    = virtual_address,
-			status           = .Page_Fault,
+			status = .Page_Fault,
 		}
 	}
 
 	if commit_side_effects {
 		// Set Accessed on every walked entry and Dirty on the leaf entry when writing.
-		for index in 0 ..< walked_count {
+		for index in 0..<walked_count {
 			bits_to_set := PAGE_ACCESSED
 			if access == .Write && index == walked_count - 1 {
 				bits_to_set |= PAGE_DIRTY
@@ -469,8 +471,8 @@ translate_virtual_address_internal :: proc "contextless" (
 			if access == .Write {
 				code_frame_write_note(tlb, resolved_frame)
 			}
-			leaf_entry := byte_order.read_u64_little_endian(physical_memory, int(walked_offsets[walked_count - 1]))
-			slot := (virtual_page >> 12) & TLB_INDEX_MASK
+			leaf_entry  := byte_order.read_u64_little_endian(physical_memory, int(walked_offsets[walked_count - 1]))
+			slot        := (virtual_page >> 12) & TLB_INDEX_MASK
 			entry_flags := TLB_FLAG_VALID
 			if effective_writable {
 				entry_flags |= TLB_FLAG_WRITABLE
@@ -492,7 +494,7 @@ translate_virtual_address_internal :: proc "contextless" (
 				physical_page   = resolved_frame,
 				page_table_root = page_table_root,
 				generation      = tlb.generation,
-				flags           = entry_flags,
+				flags = entry_flags,
 			}
 			if resolved_large {
 				tlb.has_large_page_entries = true
@@ -502,7 +504,7 @@ translate_virtual_address_internal :: proc "contextless" (
 
 	return Translation_Result {
 		physical_address = resolved_frame | page_offset,
-		status           = .Ok,
+		status = .Ok,
 	}
 }
 
@@ -545,7 +547,7 @@ mmu_read_bytes :: proc "contextless" (
 ) -> Translation_Result {
 	total := u64(len(destination))
 	if total == 0 {
-		return Translation_Result{status = .Ok}
+		return Translation_Result {status = .Ok}
 	}
 	if virtual_address > max(u64) - (total - 1) {
 		return Translation_Result {
@@ -567,6 +569,7 @@ mmu_read_bytes :: proc "contextless" (
 
 	// Pass 1: prove every spanned page is mapped and permits `access`.
 	cursor := u64(0)
+
 	for cursor < total {
 		current_virtual := virtual_address + cursor
 		chunk := min(total - cursor, PAGE_SIZE - (current_virtual & PAGE_OFFSET_MASK))
@@ -580,9 +583,10 @@ mmu_read_bytes :: proc "contextless" (
 	// Pass 2: commit translations and copy bytes into `destination`.
 	cursor = 0
 	first_physical := u64(0)
+
 	for cursor < total {
 		current_virtual := virtual_address + cursor
-		chunk := min(total - cursor, PAGE_SIZE - (current_virtual & PAGE_OFFSET_MASK))
+		chunk      := min(total - cursor, PAGE_SIZE - (current_virtual & PAGE_OFFSET_MASK))
 		translated := translate_virtual_address_internal(tlb, physical_memory, page_table_root, current_virtual, privilege, access, true)
 		if translated.status != .Ok {
 			return translated
@@ -596,7 +600,7 @@ mmu_read_bytes :: proc "contextless" (
 
 	return Translation_Result {
 		physical_address = first_physical,
-		status           = .Ok,
+		status = .Ok,
 	}
 }
 
@@ -613,7 +617,7 @@ mmu_write_bytes :: proc "contextless" (
 ) -> Translation_Result {
 	total := u64(len(source))
 	if total == 0 {
-		return Translation_Result{status = .Ok}
+		return Translation_Result {status = .Ok}
 	}
 	if virtual_address > max(u64) - (total - 1) {
 		return Translation_Result {
@@ -635,6 +639,7 @@ mmu_write_bytes :: proc "contextless" (
 
 	// Pass 1: prove every spanned page is writable before modifying any byte.
 	cursor := u64(0)
+
 	for cursor < total {
 		current_virtual := virtual_address + cursor
 		chunk := min(total - cursor, PAGE_SIZE - (current_virtual & PAGE_OFFSET_MASK))
@@ -648,9 +653,10 @@ mmu_write_bytes :: proc "contextless" (
 	// Pass 2: commit accessed/dirty bits and write every spanned chunk.
 	cursor = 0
 	first_physical := u64(0)
+
 	for cursor < total {
 		current_virtual := virtual_address + cursor
-		chunk := min(total - cursor, PAGE_SIZE - (current_virtual & PAGE_OFFSET_MASK))
+		chunk      := min(total - cursor, PAGE_SIZE - (current_virtual & PAGE_OFFSET_MASK))
 		translated := translate_virtual_address_internal(tlb, physical_memory, page_table_root, current_virtual, privilege, .Write, true)
 		if translated.status != .Ok {
 			return translated
@@ -664,7 +670,7 @@ mmu_write_bytes :: proc "contextless" (
 
 	return Translation_Result {
 		physical_address = first_physical,
-		status           = .Ok,
+		status = .Ok,
 	}
 }
 
@@ -699,7 +705,7 @@ mmu_fetch_translate :: #force_inline proc "contextless" (
 	if tlb != nil {
 		page := &tlb.fetch_page
 		if page.valid && page.virtual_page == virtual_page && page.page_table_root == page_table_root && page.privilege == privilege {
-			return Translation_Result{physical_address = page.physical_page | (virtual_address & PAGE_OFFSET_MASK), status = .Ok}
+			return Translation_Result {physical_address = page.physical_page | (virtual_address & PAGE_OFFSET_MASK), status = .Ok}
 		}
 	}
 	return mmu_fetch_translate_slow(tlb, physical_memory, page_table_root, virtual_address, privilege)
@@ -723,7 +729,7 @@ mmu_fetch_translate_slow :: proc "contextless" (
 			physical_page   = translated.physical_address & ~PAGE_OFFSET_MASK,
 			page_table_root = page_table_root,
 			privilege       = privilege,
-			valid           = true,
+			valid = true,
 		}
 	}
 	return translated
@@ -744,8 +750,8 @@ tlb_translate_fast :: #force_inline proc "contextless" (
 		return 0, false
 	}
 	virtual_page := virtual_address & ~PAGE_OFFSET_MASK
-	slot := (virtual_page >> 12) & TLB_INDEX_MASK
-	cached := &tlb.entries[slot]
+	slot         := (virtual_page >> 12) & TLB_INDEX_MASK
+	cached       := &tlb.entries[slot]
 	req := TLB_FLAG_VALID
 	if privilege == .User {
 		req |= TLB_FLAG_USER
@@ -776,7 +782,7 @@ mmu_read_u8 :: #force_inline proc "contextless" (
 	privilege: Privilege_Level,
 ) -> (value: u8, result: Translation_Result) {
 	if phys, ok := tlb_translate_fast(tlb, page_table_root, virtual_address, privilege, .Read); ok {
-		return physical_memory[int(phys)], Translation_Result{physical_address = phys, status = .Ok}
+		return physical_memory[int(phys)], Translation_Result {physical_address = phys, status = .Ok}
 	}
 	translated := translate_virtual_address_internal(tlb, physical_memory, page_table_root, virtual_address, privilege, .Read, true)
 	if translated.status != .Ok {
@@ -795,7 +801,7 @@ mmu_read_u16 :: #force_inline proc "contextless" (
 ) -> (value: u16, result: Translation_Result) {
 	if (virtual_address & PAGE_OFFSET_MASK) <= PAGE_SIZE - 2 {
 		if phys, ok := tlb_translate_fast(tlb, page_table_root, virtual_address, privilege, .Read); ok {
-			return intrinsics.unaligned_load((^u16)(&physical_memory[int(phys)])), Translation_Result{physical_address = phys, status = .Ok}
+			return intrinsics.unaligned_load((^u16)(&physical_memory[int(phys)])), Translation_Result {physical_address = phys, status = .Ok}
 		}
 	}
 	buffer: [2]u8
@@ -816,7 +822,7 @@ mmu_read_u32 :: #force_inline proc "contextless" (
 ) -> (value: u32, result: Translation_Result) {
 	if (virtual_address & PAGE_OFFSET_MASK) <= PAGE_SIZE - 4 {
 		if phys, ok := tlb_translate_fast(tlb, page_table_root, virtual_address, privilege, .Read); ok {
-			return intrinsics.unaligned_load((^u32)(&physical_memory[int(phys)])), Translation_Result{physical_address = phys, status = .Ok}
+			return intrinsics.unaligned_load((^u32)(&physical_memory[int(phys)])), Translation_Result {physical_address = phys, status = .Ok}
 		}
 	}
 	buffer: [4]u8
@@ -837,7 +843,7 @@ mmu_read_u64 :: #force_inline proc "contextless" (
 ) -> (value: u64, result: Translation_Result) {
 	if (virtual_address & PAGE_OFFSET_MASK) <= PAGE_SIZE - 8 {
 		if phys, ok := tlb_translate_fast(tlb, page_table_root, virtual_address, privilege, .Read); ok {
-			return intrinsics.unaligned_load((^u64)(&physical_memory[int(phys)])), Translation_Result{physical_address = phys, status = .Ok}
+			return intrinsics.unaligned_load((^u64)(&physical_memory[int(phys)])), Translation_Result {physical_address = phys, status = .Ok}
 		}
 	}
 	buffer: [8]u8
@@ -859,7 +865,7 @@ mmu_read_u128 :: proc "contextless" (
 	if (virtual_address & PAGE_OFFSET_MASK) <= PAGE_SIZE - 16 {
 		if phys, ok := tlb_translate_fast(tlb, page_table_root, virtual_address, privilege, .Read); ok {
 			intrinsics.mem_copy_non_overlapping(&value[0], &physical_memory[int(phys)], 16)
-			return value, Translation_Result{physical_address = phys, status = .Ok}
+			return value, Translation_Result {physical_address = phys, status = .Ok}
 		}
 	}
 	result = mmu_read_bytes(tlb, physical_memory, page_table_root, virtual_address, privilege, .Read, value[:])
@@ -880,7 +886,7 @@ mmu_write_u8 :: #force_inline proc "contextless" (
 ) -> Translation_Result {
 	if phys, ok := tlb_translate_fast(tlb, page_table_root, virtual_address, privilege, .Write); ok {
 		physical_memory[int(phys)] = value
-		return Translation_Result{physical_address = phys, status = .Ok}
+		return Translation_Result {physical_address = phys, status = .Ok}
 	}
 	translated := translate_virtual_address_internal(tlb, physical_memory, page_table_root, virtual_address, privilege, .Write, true)
 	if translated.status != .Ok {
@@ -902,7 +908,7 @@ mmu_write_u16 :: #force_inline proc "contextless" (
 	if (virtual_address & PAGE_OFFSET_MASK) <= PAGE_SIZE - 2 {
 		if phys, ok := tlb_translate_fast(tlb, page_table_root, virtual_address, privilege, .Write); ok {
 			intrinsics.unaligned_store((^u16)(&physical_memory[int(phys)]), value)
-			return Translation_Result{physical_address = phys, status = .Ok}
+			return Translation_Result {physical_address = phys, status = .Ok}
 		}
 	}
 	buffer: [2]u8
@@ -922,7 +928,7 @@ mmu_write_u32 :: #force_inline proc "contextless" (
 	if (virtual_address & PAGE_OFFSET_MASK) <= PAGE_SIZE - 4 {
 		if phys, ok := tlb_translate_fast(tlb, page_table_root, virtual_address, privilege, .Write); ok {
 			intrinsics.unaligned_store((^u32)(&physical_memory[int(phys)]), value)
-			return Translation_Result{physical_address = phys, status = .Ok}
+			return Translation_Result {physical_address = phys, status = .Ok}
 		}
 	}
 	buffer: [4]u8
@@ -942,7 +948,7 @@ mmu_write_u64 :: #force_inline proc "contextless" (
 	if (virtual_address & PAGE_OFFSET_MASK) <= PAGE_SIZE - 8 {
 		if phys, ok := tlb_translate_fast(tlb, page_table_root, virtual_address, privilege, .Write); ok {
 			intrinsics.unaligned_store((^u64)(&physical_memory[int(phys)]), value)
-			return Translation_Result{physical_address = phys, status = .Ok}
+			return Translation_Result {physical_address = phys, status = .Ok}
 		}
 	}
 	buffer: [8]u8
@@ -963,7 +969,7 @@ mmu_write_u128 :: proc "contextless" (
 		if phys, ok := tlb_translate_fast(tlb, page_table_root, virtual_address, privilege, .Write); ok {
 			buffer := value
 			intrinsics.mem_copy_non_overlapping(&physical_memory[int(phys)], &buffer[0], 16)
-			return Translation_Result{physical_address = phys, status = .Ok}
+			return Translation_Result {physical_address = phys, status = .Ok}
 		}
 	}
 	buffer := value

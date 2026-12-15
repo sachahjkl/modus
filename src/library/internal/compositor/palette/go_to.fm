@@ -34,11 +34,13 @@ act_name_set_has :: proc "contextless" (set: ^Act_Name_Set, hash: u32) -> bool {
 	if hash == 0 {
 		return false
 	}
+
 	for held in set.hashes[:clamp(set.count, 0, display.ACT_NAME_SET_CAPACITY)] {
 		if held == hash {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -52,5 +54,6 @@ act_name_front :: proc "contextless" (sets: []^Act_Name_Set, hash: u32) -> int {
 			return index
 		}
 	}
+
 	return NO_ROW
 }

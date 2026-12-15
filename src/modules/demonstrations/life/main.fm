@@ -50,7 +50,7 @@ HEIGHT :: 320
 // The tool counts the module, the stack and the window at the largest
 // scale (measured peak at ready 818 pages for a floor of 1767 pages); glyph
 // memory and page tables fit inside the floor.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = WIDTH, window_height = HEIGHT}
 STEP_INTERVAL :: 80
 
 cells: [2][ROWS][COLUMNS]u8
@@ -70,6 +70,7 @@ fill_random :: proc "contextless" () {
 			cell = u8(random() % 4 == 0)
 		}
 	}
+
 	board_generation += 1
 }
 
@@ -80,11 +81,13 @@ fill_random :: proc "contextless" () {
 @(export, link_name = "population")
 population :: proc "c" () -> i64 {
 	count: i64
+
 	for &line in cells[shown] {
 		for cell in line {
 			count += i64(cell)
 		}
 	}
+
 	return count
 }
 
@@ -94,7 +97,7 @@ population :: proc "c" () -> i64 {
 // empty board stays empty until a cell is added.
 @(export, link_name = "empty")
 empty :: proc "c" () {
-	cells[shown] = {}
+	cells[shown]      = {}
 	board_generation += 1
 }
 
@@ -117,10 +120,12 @@ glider :: proc "c" (column, row: i64, error: ^errors.Error_Record) -> (outcome: 
 	}
 	// The modulo comes before the sum: a sum of the largest integer and an
 	// offset of the shape would be negative.
-	shape := [5][2]i64{{1, 0}, {2, 1}, {0, 2}, {1, 2}, {2, 2}}
+	shape := [5][2]i64 {{1, 0}, {2, 1}, {0, 2}, {1, 2}, {2, 2}}
+
 	for cell in shape {
 		cells[shown][(row % ROWS + cell[1]) % ROWS][(column % COLUMNS + cell[0]) % COLUMNS] = 1
 	}
+
 	board_generation += 1
 	return .Succeeded, 1
 }
@@ -144,13 +149,15 @@ board_draw :: proc "contextless" () {
 		return
 	}
 	graphics.clear(board, 0x0C1210)
-	for y in 0 ..< ROWS {
-		for x in 0 ..< COLUMNS {
+
+	for y in 0..<ROWS {
+		for x in 0..<COLUMNS {
 			if cells[shown][y][x] != 0 {
 				graphics.fill(board, x * CELL, y * CELL, CELL - 1, CELL - 1, 0x60E090)
 			}
 		}
 	}
+
 	board_drawn_generation = board_generation
 }
 
@@ -163,7 +170,7 @@ board_draw :: proc "contextless" () {
 // changed. It then waits for an event, a call, or the next step (with no
 // end while paused). With no window, it stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	service, _ := system.service_open(ctx)
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "life")
 	if !ok {
@@ -171,15 +178,17 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	board = {pixels = raw_data(board_pixels[:]), width = COLUMNS * CELL, height = ROWS * CELL, stride = COLUMNS * CELL}
 	picture_memories[0] = board_pixels[:]
-	window_memory.drawing.now.picture_memories = picture_memories[:]
+	window_memory.drawing.now.picture_memories    = picture_memories[:]
 	window_memory.drawing.before.picture_memories = picture_memories[:]
 	random_state = system.time() * 0x9E3779B97F4A7C15 + 0x1234567
 	fill_random()
 	paused := false
-	next := system.time()
+	next   := system.time()
 	logged := false
+
 	for {
 		system.service_run(&service)
+
 		for event in interface.window_next_event(&window_memory.drawing, &window) {
 			switch event.kind {
 			case .Key:
@@ -200,12 +209,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				x, y := event.x / CELL, event.y / CELL
 				if event.buttons & display.BUTTON_LEFT != 0 && event.x >= 0 && event.y >= 0 && x < COLUMNS && y < ROWS {
 					cells[shown][y][x] = 1
-					board_generation += 1
+					board_generation  += 1
 				}
 			case .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Surface_Answer, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed, .Close_Asked:
 				// next_event never gives None, and this window does nothing for the other events.
 			}
 		}
+
 		now := system.time()
 		if !paused && now >= next {
 			step()
@@ -217,13 +227,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		interface.draw_picture(frame.table, 0, 0, board, board_generation)
 		interface.window_frame_end(&window_memory.drawing, &frame, &window)
 		if !logged {
-			system.log_fact(.Info, Running{})
+			system.log_fact(.Info, Running {})
 			logged = true
 		}
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		system.service_wait(&wait, &service)
-		system.wait_end(&wait, paused ? system.WAIT_FOREVER : next)
+		system.wait_end(&wait, paused ?system.WAIT_FOREVER: next)
 	}
 }
 
@@ -231,19 +241,23 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 // a cell lives with 3 live neighbours, or with 2 when it was alive.
 step :: proc "contextless" () {
 	from := &cells[shown]
-	to := &cells[1 - shown]
-	for y in 0 ..< ROWS {
-		for x in 0 ..< COLUMNS {
+	to   := &cells[1 - shown]
+
+	for y in 0..<ROWS {
+		for x in 0..<COLUMNS {
 			neighbours := 0
-			for dy in -1 ..= 1 {
-				for dx in -1 ..= 1 {
+
+			for dy in -1..=1 {
+				for dx in -1..=1 {
 					if dx != 0 || dy != 0 {
 						neighbours += int(from[(y + dy + ROWS) % ROWS][(x + dx + COLUMNS) % COLUMNS])
 					}
 				}
 			}
+
 			to[y][x] = u8(neighbours == 3 || neighbours == 2 && from[y][x] != 0)
 		}
 	}
+
 	shown = 1 - shown
 }

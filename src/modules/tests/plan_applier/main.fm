@@ -73,24 +73,24 @@ PLAN_COMMITTED :: "settings stand-in"
 POLL_MILLISECONDS :: 100
 
 Plans_Connection :: struct {
-	connection:         system.Call_Connection,
-	file:               []u8,
-	apply_export:       u32,
-	poll_export:        u32,
-	generation_export:  u32,
+	connection:   system.Call_Connection,
+	file:         []u8,
+	apply_export: u32,
+	poll_export:  u32,
+	generation_export: u32,
 }
 
 plans: Plans_Connection
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 @(private = "file")
-wrong_call :: proc "contextless" (text: string, outcome: call_outcome.Call_Outcome, error: errors.Error_Record) -> ! {
-	system.log_fact(.Error, Wrong_Call{outcome = call_outcome.Call_Outcome_Word(outcome), error_kind = u64(error.kind), error_unit = u64(error.unit), error_argument = error.argument, error_value = error.value, error_found = error.found}, text)
+wrong_call :: proc "contextless" (text: string, outcome: call_outcome.Call_Outcome, error: errors.Error_Record) -> !{
+	system.log_fact(.Error, Wrong_Call {outcome = call_outcome.Call_Outcome_Word(outcome), error_kind = u64(error.kind), error_unit = u64(error.unit), error_argument = error.argument, error_value = error.value, error_found = error.found}, text)
 	system.stop(.Failed)
 }
 
@@ -102,8 +102,8 @@ bytes_of :: proc "contextless" (value: ^$T) -> []u8 {
 // holder_row gives the one row of a plan: hash as the holder of Settings.
 @(private = "file")
 holder_row :: proc "contextless" (hash: blake3.Hash, name: string) -> (row: pr.Plan_Entry_Row) {
-	row.kind_word = i64(pr.Plan_Entry_Kind.Role_Holder)
-	row.role_word = i64(role_contract.Role.Settings)
+	row.kind_word   = i64(pr.Plan_Entry_Kind.Role_Holder)
+	row.role_word   = i64(role_contract.Role.Settings)
 	row.module_hash = value_kinds.Hash_Field(hash)
 	copy(row.name[:], name)
 	return row
@@ -119,8 +119,8 @@ KEEP_ALL_MINUTES :: 90
 keep_all_row :: proc "contextless" () -> (row: pr.Plan_Entry_Row) {
 	row.kind_word = i64(pr.Plan_Entry_Kind.Value)
 	copy(row.name[:], "storage.keep_all_minutes")
-	row.value_kind_word = i64(chosen_values.Entry_Kind.Word)
-	row.value_word = KEEP_ALL_MINUTES
+	row.value_kind_word  = i64(chosen_values.Entry_Kind.Word)
+	row.value_word       = KEEP_ALL_MINUTES
 	row.value_layer_word = i64(chosen_values.Layer.Plan_Default)
 	return row
 }
@@ -134,9 +134,9 @@ apply :: proc "contextless" (plan_name: string, row: ^pr.Plan_Entry_Row, expecte
 // apply_rows calls plans.apply with a table of rows.
 @(private = "file")
 apply_rows :: proc "contextless" (plan_name: string, rows: []pr.Plan_Entry_Row, expected: ^pr.Plan_Expected, error: ^errors.Error_Record) -> (ticket: i64, outcome: call_outcome.Call_Outcome) {
-	name := plan_name
-	arguments := [3]isolated.Argument{{text = transmute([]u8)name}, {table = {records = ([^]u8)(raw_data(rows))[:len(rows) * size_of(pr.Plan_Entry_Row)], count = u64(len(rows))}}, {record = bytes_of(expected)}}
-	error^ = {}
+	name      := plan_name
+	arguments := [3]isolated.Argument {{text = transmute([]u8) name}, {table = {records = ([^]u8)(raw_data(rows))[:len(rows) * size_of(pr.Plan_Entry_Row)], count = u64(len(rows))}}, {record = bytes_of(expected)}}
+	error^     = {}
 	return system.call_isolated(&plans.connection, plans.file, plans.apply_export, arguments[:], error)
 }
 
@@ -144,12 +144,13 @@ apply_rows :: proc "contextless" (plan_name: string, rows: []pr.Plan_Entry_Row, 
 // and writes the line of the arm time once.
 @(private = "file")
 decision_wait :: proc "contextless" (plan_name: string, ticket: i64, asked_at: u64, generation_row: ^pr.Plan_Generation_Row, error: ^errors.Error_Record) -> (generation: i64, outcome: call_outcome.Call_Outcome) {
-	armed := false
+	armed    := false
 	deadline := asked_at + powerbox.CONSENT_ARM_MILLISECONDS + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for {
 		rows: [1]pr.Plan_Generation_Row
-		arguments := [1]isolated.Argument{{integer = u64(ticket)}}
-		error^ = {}
+		arguments := [1]isolated.Argument {{integer = u64(ticket)}}
+		error^     = {}
 		generation, outcome = system.call_isolated(&plans.connection, plans.file, plans.poll_export, arguments[:], error, false, bytes_of(&rows))
 		if outcome != .Succeeded || generation != 0 {
 			generation_row^ = rows[0]
@@ -158,7 +159,7 @@ decision_wait :: proc "contextless" (plan_name: string, ticket: i64, asked_at: u
 		now := system.time()
 		if !armed && now >= asked_at + powerbox.CONSENT_ARM_MILLISECONDS {
 			armed = true
-			system.log_fact(.Info, Dialog_Armed{ticket = u64(ticket)}, plan_name)
+			system.log_fact(.Info, Dialog_Armed {ticket = u64(ticket)}, plan_name)
 		}
 		if now >= deadline {
 			wrong("no decision of the principal came within the hang bound, in milliseconds:", system.TEST_HANG_BOUND_MILLISECONDS)
@@ -174,11 +175,11 @@ decision_wait :: proc "contextless" (plan_name: string, ticket: i64, asked_at: u
 @(private = "file")
 refusal_check :: proc "contextless" (what: string, result: i64, outcome: call_outcome.Call_Outcome, error: errors.Error_Record, wanted_outcome: call_outcome.Call_Outcome, kind: errors.Kind, unit: errors.Unit, argument: i64, refusal: pr.Plan_Refusal) {
 	if outcome != wanted_outcome || result != 0 || error.kind != i64(kind) || error.unit != i64(unit) || error.argument != argument || error.found != i64(refusal) {
-		system.log_fact(.Error, Wrong_Refusal{result = result, outcome = call_outcome.Call_Outcome_Word(outcome), error_kind = error.kind, error_unit = error.unit, error_argument = error.argument, error_found = error.found, wanted_kind = i64(kind), wanted_unit = i64(unit), wanted_argument = argument, wanted_found = i64(refusal)}, what)
+		system.log_fact(.Error, Wrong_Refusal {result = result, outcome = call_outcome.Call_Outcome_Word(outcome), error_kind = error.kind, error_unit = error.unit, error_argument = error.argument, error_found = error.found, wanted_kind = i64(kind), wanted_unit = i64(unit), wanted_argument = argument, wanted_found = i64(refusal)}, what)
 		system.stop(.Failed)
 	}
 	current_check(what)
-	system.log_fact(.Info, Refused_As_It_Must{refusal_code = u64(refusal)}, what)
+	system.log_fact(.Info, Refused_As_It_Must {refusal_code = u64(refusal)}, what)
 }
 
 // current_check checks that no plan of principal 0 is current.
@@ -187,7 +188,7 @@ current_check :: proc "contextless" (what: string) {
 	error: errors.Error_Record
 	generation, outcome := system.call_isolated(&plans.connection, plans.file, plans.generation_export, nil, &error)
 	if outcome != .Succeeded || generation != 0 {
-		system.log_fact(.Error, Wrong_Generation{generation = generation, outcome = call_outcome.Call_Outcome_Word(outcome)}, what)
+		system.log_fact(.Error, Wrong_Generation {generation = generation, outcome = call_outcome.Call_Outcome_Word(outcome)}, what)
 		system.stop(.Failed)
 	}
 }
@@ -202,28 +203,28 @@ refused_after_dialog :: proc "contextless" (plan_name: string, row: ^pr.Plan_Ent
 	if applied != .Succeeded || ticket <= 0 {
 		wrong_call("plans.apply refused a plan before its dialog", applied, error)
 	}
-	system.log_fact(.Info, Difference_Shown{ticket = u64(ticket)}, plan_name)
+	system.log_fact(.Info, Difference_Shown {ticket = u64(ticket)}, plan_name)
 	generation_row: pr.Plan_Generation_Row
 	result, outcome := decision_wait(plan_name, ticket, system.time(), &generation_row, &error)
 	refusal_check(plan_name, result, outcome, error, wanted_outcome, kind, unit, argument, refusal)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	image_handle := ctx.handles[system.GRANT_IMAGE]
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	image_handle        := ctx.handles[system.GRANT_IMAGE]
 	address, map_status := system.memory_map(image_handle, {})
 	if image_handle == 0 || map_status != .Succeeded {
 		wrong("the boot image does not map; the status word", u64(map_status))
 	}
-	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	image       := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	holder_file := system.image_find(image, HOLDER_MODULE)
 	not_filling_file := system.image_find(image, NOT_FILLING_MODULE)
 	if len(holder_file) == 0 || len(not_filling_file) == 0 {
 		wrong("the boot image lacks settings_stand_in or generic_source; the size of the first", u64(len(holder_file)))
 	}
-	plans.file = system.image_find(image, "plans")
+	plans.file         = system.image_find(image, "plans")
 	plans.apply_export = module.export_find(plans.file, "apply")
-	plans.poll_export = module.export_find(plans.file, "apply_poll")
+	plans.poll_export  = module.export_find(plans.file, "apply_poll")
 	plans.generation_export = module.export_find(plans.file, "current_generation")
 	if plans.apply_export == 0 || plans.poll_export == 0 || plans.generation_export == 0 {
 		wrong("the module plans lacks apply, apply_poll or current_generation; the size of its file", u64(len(plans.file)))
@@ -244,11 +245,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	current_check("the start")
 
 	holder_hash := blake3.hash(holder_file)
-	holder := holder_row(holder_hash, HOLDER_MODULE)
+	holder      := holder_row(holder_hash, HOLDER_MODULE)
 
 	// 1. A current plan that does not exist: no dialog.
 	{
-		expected := pr.Plan_Expected{current_plan_hash = value_kinds.Hash_Field(blake3.hash(transmute([]u8)string("no plan was applied")))}
+		expected := pr.Plan_Expected {current_plan_hash = value_kinds.Hash_Field(blake3.hash(transmute([]u8) string("no plan was applied")))}
 		error: errors.Error_Record
 		result, outcome := apply(PLAN_COMMITTED, &holder, &expected, &error)
 		refusal_check("a Plan_Expected of a plan that is not current", result, outcome, error, .Another_Change_Came_First, .State, .Versions, 2, .Stale_Current_Plan)
@@ -257,7 +258,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	refused_after_dialog(PLAN_REFUSED_BY_PRINCIPAL, &holder, .Refused_By_Principal, .Grant_Or_Right_Missing, .Refused, .Display, 0)
 	// 3. A hash of no module of the image.
 	{
-		absent := holder_row(blake3.hash(transmute([]u8)string("no module has these bytes")), HOLDER_MODULE)
+		absent := holder_row(blake3.hash(transmute([]u8) string("no module has these bytes")), HOLDER_MODULE)
 		refused_after_dialog(PLAN_NOT_IN_IMAGE, &absent, .Roles_Refused, .Argument_Refused, .Refused, .Grants, 1)
 	}
 	// 4. A module of the image that does not fill the contract of Settings.
@@ -269,14 +270,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The plan that commits, last: the holder of Settings, and a value of
 	// the plan for storage, which started before plans and gets it at the
 	// apply and at each later start of the machine.
-	rows := [2]pr.Plan_Entry_Row{0 = holder, 1 = keep_all_row()}
+	rows := [2]pr.Plan_Entry_Row {0 = holder, 1 = keep_all_row()}
 	expected: pr.Plan_Expected
 	error: errors.Error_Record
 	ticket, applied := apply_rows(PLAN_COMMITTED, rows[:], &expected, &error)
 	if applied != .Succeeded || ticket <= 0 {
 		wrong_call("plans.apply refused the plan", applied, error)
 	}
-	system.log_fact(.Info, Difference_Shown{ticket = u64(ticket)}, PLAN_COMMITTED)
+	system.log_fact(.Info, Difference_Shown {ticket = u64(ticket)}, PLAN_COMMITTED)
 	generation_row: pr.Plan_Generation_Row
 	generation, polled := decision_wait(PLAN_COMMITTED, ticket, system.time(), &generation_row, &error)
 	if polled != .Succeeded || generation <= 0 {
@@ -285,7 +286,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if generation_row.generation != generation || generation_row.standing != .Current {
 		wrong("the row of the applied generation does not name it as the current one; its generation", u64(generation_row.generation))
 	}
-	system.log_fact(.Info, Plan_Accepted{generation = u64(generation)})
+	system.log_fact(.Info, Plan_Accepted {generation = u64(generation)})
 	system.call_connection_end(&plans.connection)
 	system.stop(.Done)
 }

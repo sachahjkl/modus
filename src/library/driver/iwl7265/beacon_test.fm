@@ -11,35 +11,41 @@ _rt :: #import "base:runtime"
 @(private = "file")
 expect_beacon_refusal :: proc(t: ^testing.T, frame: []u8, channel: u16) {
 	network, ok := parse_beacon(frame, channel)
-	testing.expect(t, !ok && network == Network{})
+	testing.expect(t, !ok && network == Network {})
 }
 
 @(test)
 beacon_checks_header_and_elements :: proc(t: ^testing.T) {
 	frame: [71]u8
-	frame[0] = 0x80
+	frame[0]  = 0x80
 	frame[16] = 2
 	frame[34] = 0x10
 	frame[37] = 3
 	frame[38] = 0xff
 	frame[40] = 1
-	for end in 0 ..< 41 {
+
+	for end in 0..<41 {
 		expect_beacon_refusal(t, frame[:end], 1)
 	}
+
 	channels := u16.[0, 256, max(u16)]
+
 	for channel in channels {
 		expect_beacon_refusal(t, frame[:41], channel)
 	}
+
 	cases := ([2]u8).[
 		{0, 0x50}, {0, 0x81}, {1, 1}, {1, 2}, {1, 4}, {1, 0x40},
 		{1, 0x80}, {16, 0}, {16, 3}, {22, 1}, {36, 1},
 	]
+
 	for pair in cases {
-		saved := frame[pair[0]]
+		saved         := frame[pair[0]]
 		frame[pair[0]] = pair[1]
 		expect_beacon_refusal(t, frame[:41], 1)
 		frame[pair[0]] = saved
 	}
+
 	expect_beacon_refusal(t, frame[:42], 1)
 	expect_beacon_refusal(t, frame[:43], 1)
 	frame[41] = 3
@@ -63,14 +69,14 @@ beacon_checks_header_and_elements :: proc(t: ^testing.T) {
 
 	network, ok := parse_beacon(frame[:68], 6)
 	testing.expect(t, ok && network.channel == 6 && network.privacy)
-	testing.expect(t, network.bssid == [6]u8{2, 0, 0, 0, 0, 0})
+	testing.expect(t, network.bssid == [6]u8 {2, 0, 0, 0, 0, 0})
 	testing.expect(t, network.length == 3 && network.ssid[0] == 0xff && network.ssid[1] == 0 && network.ssid[2] == 1)
 }
 
 @(test)
 beacon_accepts_hidden_and_full_names :: proc(t: ^testing.T) {
 	frame: [71]u8
-	frame[0] = 0x80
+	frame[0]  = 0x80
 	frame[21] = 1
 	frame[37] = 33
 	expect_beacon_refusal(t, frame[:], 36)
@@ -78,13 +84,14 @@ beacon_accepts_hidden_and_full_names :: proc(t: ^testing.T) {
 	frame[69] = 0x80
 	full, ok := parse_beacon(frame[:70], 36)
 	testing.expect(t, ok && full.length == 32 && full.ssid[31] == 0x80)
-	frame[37] = 0
-	frame[38] = 221
-	frame[39] = 2
+	frame[37]         = 0
+	frame[38]         = 221
+	frame[39]         = 2
 	hidden, accepted := parse_beacon(frame[:42], 36)
 	testing.expect(t, accepted && hidden.length == 0 && !hidden.privacy && hidden.channel == 36)
 	frame[34] = 1
-	for element in ([][6]u8{{48,0}, {221,4,0,0x50,0xf2,1}}) {
+
+	for element in ([][6]u8 { { 48, 0 }, { 221, 4, 0, 0x50, 0xf2, 1 } }) {
 		copy(frame[38:], element[:])
 		protected, valid := parse_beacon(frame[:40 + int(element[1])], 36)
 		testing.expect(t, valid && protected.infrastructure && protected.privacy)
@@ -106,12 +113,14 @@ beacon_requires_one_supported_profile :: proc(t: ^testing.T) {
 	wpa := u8.[221, 4, 0, 0x50, 0xf2, 1]
 	copy(frame[61:], wpa[:])
 	expect_beacon_refusal(t, frame[:67], 36)
-	for index in 41 ..< 61 {
+
+	for index in 41..<61 {
 		frame[index] ~= 1
 		bad, visible := parse_beacon(frame[:61], 36)
 		testing.expect(t, visible && bad.privacy && !bad.wpa2)
 		frame[index] ~= 1
 	}
+
 	network, ok := parse_beacon(frame[:61], 36)
 	testing.expect(t, ok && network.privacy && network.wpa2)
 }
@@ -142,22 +151,25 @@ beacon_selects_psk_from_transition_network :: proc(t: ^testing.T) {
 	expect_beacon_refusal(t, frame[:end - 1], 36)
 
 	// Keep the outer element complete when testing the inner lengths.
-	for size in ([]int{23, 25}) {
+	for size in ([]int { 23, 25 }) {
 		rsn[1] = u8(size)
 		expect_unsupported_beacon(t, frame[:41 + size])
 	}
+
 	rsn[1] = 24
+
 	// Refuse inconsistent AKM counts, foreign selectors, repeated suites and required PMF.
-	for change in ([][2]u8{
-		{14, 0}, {14, 1}, {14, 3}, {15, 1},
-		{4, 1}, {7, 2}, {10, 1}, {13, 2},
-		{16, 1}, {19, 1}, {19, 8}, {20, 1}, {23, 1}, {23, 2},
-		{24, 0xcc},
-	}) {
+	for change in ([][2]u8 {
+			{14, 0}, {14, 1}, {14, 3}, {15, 1},
+			{4, 1}, {7, 2}, {10, 1}, {13, 2},
+			{16, 1}, {19, 1}, {19, 8}, {20, 1}, {23, 1}, {23, 2},
+			{24, 0xcc},
+		}) {
 		rsn[change[0]] = change[1]
 		expect_unsupported_beacon(t, frame[:end])
 		rsn[change[0]] = transition[change[0]]
 	}
+
 	// Remove PSK and keep the SAE selector and capabilities together.
 	rsn[1], rsn[14] = 20, 1
 	copy(rsn[16:], transition[20:])
@@ -166,7 +178,7 @@ beacon_selects_psk_from_transition_network :: proc(t: ^testing.T) {
 	copy(rsn, transition[:])
 	network, ok := parse_beacon(frame[:end], 36)
 	testing.expect(t, ok && network.privacy && network.wpa2)
-	rsn[19], rsn[23] = 8, 2
+	rsn[19], rsn[23]    = 8, 2
 	reversed, accepted := parse_beacon(frame[:end], 36)
 	testing.expect(t, accepted && reversed.privacy && reversed.wpa2)
 }

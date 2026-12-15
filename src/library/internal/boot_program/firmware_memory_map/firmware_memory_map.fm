@@ -64,7 +64,7 @@ read_outcome :: proc "contextless" (read: int, status: u64) -> Read_Outcome {
 	case EFI_SUCCESS:
 		return .Read
 	case EFI_BUFFER_TOO_SMALL:
-		return read < READ_TRY_LIMIT ? .Larger_Buffer : .Still_Growing
+		return read < READ_TRY_LIMIT ? .Larger_Buffer: .Still_Growing
 	}
 	return .Refused
 }
@@ -144,11 +144,11 @@ descriptor_count :: proc "contextless" (map_bytes: u64, descriptor_size: u64) ->
 // keeps each usable range, `Free` and `Boot`, and drops only `Reserved`
 // ranges, which the kernel reads as it reads an address of no range.
 Range_List :: struct {
-	ranges:          []info.Memory_Range, // The room.
-	count:           int, // The ranges kept.
-	reserved_room:   int, // The Reserved ranges that the room still takes.
-	dropped_count:   u64, // The Reserved ranges dropped.
-	dropped_pages:   u64, // Their pages; the largest u64 when the sum passes it.
+	ranges:        []info.Memory_Range, // The room.
+	count:         int, // The ranges kept.
+	reserved_room: int, // The Reserved ranges that the room still takes.
+	dropped_count: u64, // The Reserved ranges dropped.
+	dropped_pages: u64, // Their pages; the largest u64 when the sum passes it.
 }
 
 // list_begin starts a list in ranges for a map with usable_count ranges
@@ -203,7 +203,7 @@ list_add :: proc "contextless" (list: ^Range_List, start: u64, page_count: u64, 
 	case .Reserved:
 		if list.reserved_room == 0 || list.count == len(list.ranges) {
 			list.dropped_count += 1
-			list.dropped_pages = page_count > max(u64) - list.dropped_pages ? max(u64) : list.dropped_pages + page_count
+			list.dropped_pages  = page_count > max(u64) - list.dropped_pages ?max(u64): list.dropped_pages + page_count
 			return .Added
 		}
 		list.reserved_room -= 1

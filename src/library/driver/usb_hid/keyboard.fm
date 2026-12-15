@@ -4,7 +4,7 @@
 // positions, with bit 8 for an extended key. Layout translation comes later.
 keyboard_position :: proc "contextless" (usage: u64) -> (position: u32, ok: bool) {
 	// Format property: the keyboard report carries one byte per usage.
-	positions :: [256]u16{
+	positions :: [256]u16 {
 		4 = 0x1e, 5 = 0x30, 6 = 0x2e, 7 = 0x20, 8 = 0x12, 9 = 0x21,
 		10 = 0x22, 11 = 0x23, 12 = 0x17, 13 = 0x24, 14 = 0x25, 15 = 0x26,
 		16 = 0x32, 17 = 0x31, 18 = 0x18, 19 = 0x19, 20 = 0x10, 21 = 0x13,

@@ -21,21 +21,22 @@ blit_test_vector_pixels: [1280 * 800 + 16]graphics.Color
 
 @(private = "file")
 next_prng :: proc(state: ^u64) -> u64 {
-	x := state^
-	x ~= x << 13
-	x ~= x >> 7
-	x ~= x << 17
+	x     := state^
+	x     ~= x << 13
+	x     ~= x >> 7
+	x     ~= x << 17
 	state^ = x
 	return x
 }
 
 @(private = "file")
 fill_test_palette :: proc(palette: ^[256]graphics.Color, seed: ^u64) {
-	palette[0] = 0x0000_0000
-	palette[1] = 0x0001_0101
+	palette[0]   = 0x0000_0000
+	palette[1]   = 0x0001_0101
 	palette[254] = 0x00FE_FEFE
 	palette[255] = 0x00FF_FFFF
-	for i in 2 ..< 254 {
+
+	for i in 2..<254 {
 		palette[i] = graphics.Color(next_prng(seed) & 0x00FF_FFFF)
 	}
 }
@@ -47,7 +48,8 @@ indexed_row_blit_matches_scalar_across_edge_widths_and_alignments :: proc(t: ^te
 	fill_test_palette(&palette, &seed)
 
 	src: [128]u8
-	for i in 0 ..< len(src) {
+
+	for i in 0..<len(src) {
 		switch i % 8 {
 		case 0: src[i] = 0
 		case 1: src[i] = 1
@@ -59,19 +61,21 @@ indexed_row_blit_matches_scalar_across_edge_widths_and_alignments :: proc(t: ^te
 
 	// Test every width from 0 to 67 and every alignment offset 0..3 against
 	// guard words before and after the written slice.
-	for width in 0 ..= 67 {
-		for align in 0 ..< 4 {
+	for width in 0..=67 {
+		for align in 0..<4 {
 			scalar_buf: [160]graphics.Color
 			vector_buf: [160]graphics.Color
-			for i in 0 ..< len(scalar_buf) {
+
+			for i in 0..<len(scalar_buf) {
 				scalar_buf[i] = GUARD_WORD
 				vector_buf[i] = GUARD_WORD
 			}
+
 			start := 4 + align
 			blit_indexed_row_scalar(raw_data(scalar_buf[start:]), raw_data(src[align:]), &palette, width)
 			blit_indexed_row(raw_data(vector_buf[start:]), raw_data(src[align:]), &palette, width)
 
-			for i in 0 ..< len(scalar_buf) {
+			for i in 0..<len(scalar_buf) {
 				if scalar_buf[i] != vector_buf[i] {
 					testing.expect(t, false)
 					return
@@ -92,24 +96,28 @@ indexed_row_2x_and_scaled_blit_match_scalar :: proc(t: ^testing.T) {
 	fill_test_palette(&palette, &seed)
 
 	src: [DOOM_WIDTH]u8
-	for i in 0 ..< len(src) {
+
+	for i in 0..<len(src) {
 		src[i] = u8(next_prng(&seed) & 0xFF)
 	}
 
 	// 2x expansion across widths 0..67 and alignments 0..3.
-	for width in 0 ..= 67 {
-		for align in 0 ..< 4 {
+	for width in 0..=67 {
+		for align in 0..<4 {
 			scalar_buf: [200]graphics.Color
 			vector_buf: [200]graphics.Color
-			for i in 0 ..< len(scalar_buf) {
+
+			for i in 0..<len(scalar_buf) {
 				scalar_buf[i] = GUARD_WORD
 				vector_buf[i] = GUARD_WORD
 			}
+
 			start := 4 + align
 			blit_indexed_row_2x_scalar(raw_data(scalar_buf[start:]), raw_data(src[:]), &palette, width)
 			blit_indexed_row_2x(raw_data(vector_buf[start:]), raw_data(src[:]), &palette, width)
 			out_len := width * 2
-			for i in 0 ..< len(scalar_buf) {
+
+			for i in 0..<len(scalar_buf) {
 				testing.expect(t, scalar_buf[i] == vector_buf[i])
 				if i < start || i >= start + out_len {
 					testing.expect_value(t, vector_buf[i], GUARD_WORD)
@@ -120,17 +128,21 @@ indexed_row_2x_and_scaled_blit_match_scalar :: proc(t: ^testing.T) {
 
 	// Scaled row across edge widths and HiDPI widths (320, 640, 800, 960, 1280).
 	dst_widths := int.[0, 1, 2, 3, 4, 5, 15, 16, 17, 63, 64, 65, 67, 320, 640, 800, 960, 1280]
+
 	for dst_w in dst_widths {
 		scalar_buf := blit_test_scalar_row[:dst_w + 16]
 		vector_buf := blit_test_vector_row[:dst_w + 16]
-		for i in 0 ..< len(scalar_buf) {
+
+		for i in 0..<len(scalar_buf) {
 			scalar_buf[i] = GUARD_WORD
 			vector_buf[i] = GUARD_WORD
 		}
+
 		start := 5
 		blit_indexed_row_scaled_scalar(raw_data(scalar_buf[start:]), dst_w, raw_data(src[:]), DOOM_WIDTH, &palette)
 		blit_indexed_row_scaled(raw_data(vector_buf[start:]), dst_w, raw_data(src[:]), DOOM_WIDTH, &palette)
-		for i in 0 ..< len(scalar_buf) {
+
+		for i in 0..<len(scalar_buf) {
 			if scalar_buf[i] != vector_buf[i] {
 				testing.expect(t, false)
 				return
@@ -150,7 +162,8 @@ full_frame_blit_matches_scalar_at_all_scales :: proc(t: ^testing.T) {
 	fill_test_palette(&palette, &seed)
 
 	src := blit_test_src[:]
-	for i in 0 ..< len(src) {
+
+	for i in 0..<len(src) {
 		src[i] = u8(next_prng(&seed) & 0xFF)
 	}
 
@@ -168,19 +181,23 @@ full_frame_blit_matches_scalar_at_all_scales :: proc(t: ^testing.T) {
 		{960, 600, 960},
 		{1280, 800, 1280},
 	]
+
 	for c in cases {
-		total := max(c.stride * c.h, 0) + 16
+		total         := max(c.stride * c.h, 0) + 16
 		scalar_pixels := blit_test_scalar_pixels[:total]
 		vector_pixels := blit_test_vector_pixels[:total]
-		for i in 0 ..< total {
+
+		for i in 0..<total {
 			scalar_pixels[i] = GUARD_WORD
 			vector_pixels[i] = GUARD_WORD
 		}
-		scalar_canvas := graphics.Canvas{pixels = raw_data(scalar_pixels[8:]), width = c.w, height = c.h, stride = c.stride}
-		vector_canvas := graphics.Canvas{pixels = raw_data(vector_pixels[8:]), width = c.w, height = c.h, stride = c.stride}
+
+		scalar_canvas := graphics.Canvas {pixels = raw_data(scalar_pixels[8:]), width = c.w, height = c.h, stride = c.stride}
+		vector_canvas := graphics.Canvas {pixels = raw_data(vector_pixels[8:]), width = c.w, height = c.h, stride = c.stride}
 		blit_indexed_frame_scalar(scalar_canvas, raw_data(src), DOOM_WIDTH, DOOM_HEIGHT, &palette)
 		blit_indexed_frame(vector_canvas, raw_data(src), DOOM_WIDTH, DOOM_HEIGHT, &palette)
-		for i in 0 ..< total {
+
+		for i in 0..<total {
 			if scalar_pixels[i] != vector_pixels[i] {
 				testing.expect(t, false)
 				return
@@ -192,34 +209,41 @@ full_frame_blit_matches_scalar_at_all_scales :: proc(t: ^testing.T) {
 @(private = "file")
 fit_rect_keeps_aspect_and_centers :: proc(t: ^testing.T) {
 	r := fit_rect(1920, 1050, 640, 400)
-	testing.expect(t, r == Fit_Rect{x = 120, y = 0, width = 1680, height = 1050})
+	testing.expect(t, r == Fit_Rect {x = 120, y = 0, width = 1680, height = 1050})
 	r = fit_rect(640, 400, 640, 400)
-	testing.expect(t, r == Fit_Rect{x = 0, y = 0, width = 640, height = 400})
+	testing.expect(t, r == Fit_Rect {x = 0, y = 0, width = 640, height = 400})
 	r = fit_rect(640, 800, 640, 400)
-	testing.expect(t, r == Fit_Rect{x = 0, y = 200, width = 640, height = 400})
+	testing.expect(t, r == Fit_Rect {x = 0, y = 200, width = 640, height = 400})
 	r = fit_rect(0, 800, 640, 400)
-	testing.expect(t, r == Fit_Rect{})
+	testing.expect(t, r == Fit_Rect {})
 }
 
 @(private = "file")
 fit_blit_fills_rect_and_clears_bars :: proc(t: ^testing.T) {
 	palette: [256]graphics.Color
-	for i in 0 ..< 256 {
+
+	for i in 0..<256 {
 		palette[i] = graphics.Color(0xFF000000 | u32(i + 1))
 	}
+
 	src: [4 * 2]u8
-	for i in 0 ..< len(src) {
+
+	for i in 0..<len(src) {
 		src[i] = u8(i)
 	}
+
 	// 12x4 canvas, 4x2 source: fits 8x4 at x=2.
 	pixels: [12 * 4]graphics.Color
-	for i in 0 ..< len(pixels) {
+
+	for i in 0..<len(pixels) {
 		pixels[i] = GUARD_WORD
 	}
-	canvas := graphics.Canvas{pixels = raw_data(pixels[:]), width = 12, height = 4, stride = 12}
+
+	canvas := graphics.Canvas {pixels = raw_data(pixels[:]), width = 12, height = 4, stride = 12}
 	blit_indexed_frame_fit(canvas, raw_data(src[:]), 4, 2, &palette)
-	for y in 0 ..< 4 {
-		for x in 0 ..< 12 {
+
+	for y in 0..<4 {
+		for x in 0..<12 {
 			got := pixels[y * 12 + x]
 			if x < 2 || x >= 10 {
 				testing.expect(t, got == graphics.Color(0xFF000000))

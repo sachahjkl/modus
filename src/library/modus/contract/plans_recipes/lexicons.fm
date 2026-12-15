@@ -42,9 +42,9 @@ Source_Resolver_Action :: enum u8 {
 
 // Closed set of statuses returned by a source module resolver or fetcher.
 Source_Resolver_Status :: enum u8 {
-	None              = 0,
-	Ok                = 1,
-	Refused           = 2,
+	None    = 0,
+	Ok      = 1,
+	Refused = 2,
 	Network_Denied    = 3,
 	Hash_Mismatch     = 4,
 	Signature_Invalid = 5,
@@ -54,10 +54,10 @@ Source_Resolver_Status :: enum u8 {
 // Closed set of refusal reasons for the pins, source resolution, and the
 // development field of a lexicon.
 Lexicon_Refusal :: enum u8 {
-	None                  = 0,
-	Invalid_Pin_Name      = 1,
-	Zero_Hash             = 2,
-	Too_Many_Pins         = 4,
+	None = 0,
+	Invalid_Pin_Name = 1,
+	Zero_Hash        = 2,
+	Too_Many_Pins    = 4,
 	Invalid_Upstream_Ref  = 5,
 	Buffer_Too_Small      = 6,
 	Unknown_Field         = 9,
@@ -77,11 +77,11 @@ Lexicon_Refusal :: enum u8 {
 	Bad_Store_Rights      = 24,
 	Undeclared_Store      = 25,
 	Store_Rights_Exceeded = 26,
-	Pin_Not_Found          = 27,
-	Console_Limit_Reached  = 28,
-	Unknown_Console        = 29,
-	Empty_Development      = 30,
-	Unknown_Lexicon        = 31,
+	Pin_Not_Found         = 27,
+	Console_Limit_Reached = 28,
+	Unknown_Console       = 29,
+	Empty_Development     = 30,
+	Unknown_Lexicon       = 31,
 	Nesting_Depth_Exceeded = 32,
 	No_Active_Console      = 33,
 	Consent_Required       = 34,
@@ -90,14 +90,14 @@ Lexicon_Refusal :: enum u8 {
 	Lexicon_Limit_Reached  = 37,
 	Bad_Evaluation         = 38,
 	Evaluation_Refused     = 39,
-	Not_A_Lexicon          = 40,
-	Store_Failed           = 41, // The private store did not take the write: the lexicon and its pins did not change.
-	Store_Damaged          = 42, // The lexicon object of the private store does not decode, or names another lexicon.
-	Pins_Refused           = 43, // The evaluation of pins.lex is not the one form of the pins (modus:contract/lexicon_pins).
-	Metadata_Refused       = 44, // A metadata field of the lexicon or of an output broke a rule of lexicon_metadata.
-	Output_Without_About   = 45, // A first-level output has no described(..., { about = "..." }) description.
-	Path_Absent            = 46, // A documentation, changelog, mark, screenshot, or LicenseRef file is absent from the tree.
-	Known_Vulnerability    = 47, // An output carries an .Affected vulnerability statement not accepted by the caller.
+	Not_A_Lexicon        = 40,
+	Store_Failed         = 41, // The private store did not take the write: the lexicon and its pins did not change.
+	Store_Damaged        = 42, // The lexicon object of the private store does not decode, or names another lexicon.
+	Pins_Refused         = 43, // The evaluation of pins.lex is not the one form of the pins (modus:contract/lexicon_pins).
+	Metadata_Refused     = 44, // A metadata field of the lexicon or of an output broke a rule of lexicon_metadata.
+	Output_Without_About = 45, // A first-level output has no described(..., { about = "..." }) description.
+	Path_Absent         = 46, // A documentation, changelog, mark, screenshot, or LicenseRef file is absent from the tree.
+	Known_Vulnerability = 47, // An output carries an .Affected vulnerability statement not accepted by the caller.
 }
 
 // Optional refusal detail naming the exact metadata refusal and offending
@@ -120,7 +120,7 @@ Lexicon_Input_Source :: struct {
 // Closed set of commands accepted on the lexicons service ring. The pins
 // of a lexicon are read and moved through the exports of the service.
 Lexicons_Ring_Command :: enum u32 {
-	None          = 0,
+	None = 0,
 	Enter_Lexicon = 3,
 	Exit_Lexicon  = 4,
 }
@@ -138,9 +138,9 @@ Source_Resolver_Request :: struct {
 	allowed_host_length: u16,
 	requested_ref_bytes: [MAX_UPSTREAM_REF_BYTES]u8,
 	requested_ref_length: u16,
-	expected_tree_hash:  blake3.Hash,
+	expected_tree_hash:   blake3.Hash,
 	publisher_public_key: [object_cache.PUBLIC_KEY_SIZE]u8,
-	has_publisher_key:   bool,
+	has_publisher_key:    bool,
 }
 
 // Unified resolver-plus-fetch response returned by a source module.
@@ -157,7 +157,7 @@ Source_Resolver_Response :: struct {
 Lexicon_Entry_Resolver :: #type proc "contextless" (state: rawptr, recipe: blake3.Hash, entry: string) -> (module_hash: blake3.Hash, refusal: Lexicon_Refusal)
 
 Lexicon_Caller :: enum u64 {
-	Ordinary = 0,
+	Ordinary      = 0,
 	Image_Console = 1,
 }
 
@@ -197,9 +197,9 @@ Lexicon_Development_Spec :: struct {
 	principal:         u64,
 	parent_console_id: u64,
 	module_count:      u32,
-	modules:           [MAX_DEVELOPMENT_MODULES]Lexicon_Development_Module,
-	store_count:       u32,
-	stores:            [MAX_DEVELOPMENT_STORES]Lexicon_Development_Store,
+	modules:     [MAX_DEVELOPMENT_MODULES]Lexicon_Development_Module,
+	store_count: u32,
+	stores:      [MAX_DEVELOPMENT_STORES]Lexicon_Development_Store,
 }
 
 // The low byte names the caller. The next 32 bits hold the serial of
@@ -217,7 +217,7 @@ development_store_valid :: proc "contextless" (spec: ^Lexicon_Development_Spec, 
 	if spec == nil || serial == 0 || serial > u64(max(u32)) do return false
 	if spec.store_count == 0 do return true
 	if spec.store_count != 1 do return false
-	store := &spec.stores[0]
+	store         := &spec.stores[0]
 	rights, known := plan_store_rights_of_word(store.rights_word)
 	if !known || (rights != .Read_Only && !(rights == .Read_Write && spec.parent_console_id != 0)) do return false
 	return int(store.name_length) == len("console") && string(store.name_bytes[:store.name_length]) == "console"
@@ -226,9 +226,9 @@ development_store_valid :: proc "contextless" (spec: ^Lexicon_Development_Spec, 
 // The root service copies this record at offset zero before it checks the pins.
 Development_Console :: struct {
 	parent_connection: u64,
-	console_id: u64,
-	depth:      u32,
-	spec:       Lexicon_Development_Spec,
+	console_id:        u64,
+	depth: u32,
+	spec:  Lexicon_Development_Spec,
 }
 
 development_console_valid :: proc "contextless" (console: ^Development_Console, principal: u64) -> bool {
@@ -243,7 +243,7 @@ development_console_valid :: proc "contextless" (console: ^Development_Console, 
 // Itemized grants added beyond the caller's current console session when
 // entering a lexicon console. Any non-empty diff requires verified consent.
 Lexicon_Development_Grant_Diff :: struct {
-	spec_hash:          blake3.Hash,
+	spec_hash: blake3.Hash,
 	added_module_count: u32,
 	added_modules:      [MAX_DEVELOPMENT_MODULES]Lexicon_Development_Module,
 	added_store_count:  u32,
@@ -254,21 +254,21 @@ Lexicon_Development_Grant_Diff :: struct {
 // Evaluated lexicon declaration carrying its development field (or output
 // builders and source store when the lexicon omits the development field).
 Lexicon_Declaration :: struct {
-	name_bytes:               [MAX_ENTRY_NAME_BYTES]u8,
-	name_length:              u8,
-	lexicon_tree_hash:        blake3.Hash,
-	inputs_offset:            int, // Zero when the evaluation has no inputs field.
-	metadata:                 lexicon_metadata.Lexicon_Metadata,
+	name_bytes:        [MAX_ENTRY_NAME_BYTES]u8,
+	name_length:       u8,
+	lexicon_tree_hash: blake3.Hash,
+	inputs_offset:     int, // Zero when the evaluation has no inputs field.
+	metadata: lexicon_metadata.Lexicon_Metadata,
 	has_development_field:    bool,
 	development_module_count: u32,
 	development_modules:      [MAX_DEVELOPMENT_MODULES]Development_Module_Reference,
 	development_store_count:  u32,
 	development_stores:       [MAX_DEVELOPMENT_STORES]Lexicon_Development_Store,
 	builder_module_count:     u32,
-	builder_modules:          [MAX_DEVELOPMENT_MODULES]Lexicon_Development_Module,
-	has_source_store:         bool,
-	source_store_bytes:       [MAX_ENTRY_NAME_BYTES]u8,
-	source_store_length:      u8,
+	builder_modules:     [MAX_DEVELOPMENT_MODULES]Lexicon_Development_Module,
+	has_source_store:    bool,
+	source_store_bytes:  [MAX_ENTRY_NAME_BYTES]u8,
+	source_store_length: u8,
 }
 
 // Single borders converting transport words into closed enum members.
@@ -308,23 +308,27 @@ lex_field_name_valid :: proc "contextless" (bytes: []u8) -> bool {
 	if len(bytes) == 0 || len(bytes) > MAX_ENTRY_NAME_BYTES {
 		return false
 	}
-	first := bytes[0]
+	first    := bytes[0]
 	first_ok := (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_'
 	if !first_ok {
 		return false
 	}
+
 	for item in bytes[1:] {
 		char_ok := (item >= 'a' && item <= 'z') || (item >= 'A' && item <= 'Z') || (item >= '0' && item <= '9') || item == '_'
 		if !char_ok {
 			return false
 		}
 	}
+
 	candidate := string(bytes)
+
 	for reserved in LEX_RESERVED_WORDS {
 		if candidate == reserved {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -341,11 +345,13 @@ upstream_ref_valid :: proc "contextless" (bytes: []u8) -> bool {
 	if !text_encoding.text_valid(bytes) {
 		return false
 	}
+
 	for item in bytes {
 		if item == '"' || item == '\\' {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -353,9 +359,9 @@ upstream_ref_valid :: proc "contextless" (bytes: []u8) -> bool {
 // "http://host/..." address (stripping optional :port) for host-grant matching.
 @(private = "file")
 extract_address_host :: proc "contextless" (address: []u8) -> (host: []u8, ok: bool) {
-	rest := address
-	https_prefix := transmute([]u8)string("https://")
-	http_prefix := transmute([]u8)string("http://")
+	rest         := address
+	https_prefix := transmute([]u8) string("https://")
+	http_prefix  := transmute([]u8) string("http://")
 	if len(rest) > len(https_prefix) && bytes_equal(rest[:len(https_prefix)], https_prefix) {
 		rest = rest[len(https_prefix):]
 	} else if len(rest) > len(http_prefix) && bytes_equal(rest[:len(http_prefix)], http_prefix) {
@@ -364,9 +370,11 @@ extract_address_host :: proc "contextless" (address: []u8) -> (host: []u8, ok: b
 		return nil, false
 	}
 	end := 0
+
 	for end < len(rest) && rest[end] != '/' && rest[end] != ':' && rest[end] != '?' {
 		end += 1
 	}
+
 	if end == 0 {
 		return nil, false
 	}
@@ -386,11 +394,13 @@ hosts_equal_case_insensitive :: proc "contextless" (first, second: []u8) -> bool
 	if len(first) != len(second) {
 		return false
 	}
-	for index in 0 ..< len(first) {
+
+	for index in 0..<len(first) {
 		if ascii_lower_byte(first[index]) != ascii_lower_byte(second[index]) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -496,7 +506,7 @@ store_rights_cover :: proc "contextless" (held, requested: Plan_Store_Rights) ->
 
 // lexicon_development_module_make constructs a validated Lexicon_Development_Module.
 lexicon_development_module_make :: proc "contextless" (name: string, module_hash: blake3.Hash) -> (mod: Lexicon_Development_Module, refusal: Lexicon_Refusal) {
-	raw := transmute([]u8)name
+	raw := transmute([]u8) name
 	if !lex_field_name_valid(raw) {
 		return {}, .Invalid_Module_Name
 	}
@@ -511,7 +521,7 @@ lexicon_development_module_make :: proc "contextless" (name: string, module_hash
 
 // lexicon_development_store_make constructs a validated Lexicon_Development_Store.
 lexicon_development_store_make :: proc "contextless" (name: string, rights: Plan_Store_Rights) -> (store: Lexicon_Development_Store, refusal: Lexicon_Refusal) {
-	raw := transmute([]u8)name
+	raw := transmute([]u8) name
 	if len(raw) == 0 || len(raw) > MAX_ENTRY_NAME_BYTES {
 		return {}, .Invalid_Store_Name
 	}
@@ -547,20 +557,23 @@ lexicon_development_spec_validate_structure :: proc "contextless" (
 		return .Empty_Development, 0
 	}
 
-	for index in u32(0) ..< spec.module_count {
+	for index in u32(0)..<spec.module_count {
 		mod := &spec.modules[index]
 		if int(mod.name_length) == 0 || int(mod.name_length) > MAX_ENTRY_NAME_BYTES || !lex_field_name_valid(mod.name_bytes[:mod.name_length]) {
 			return .Invalid_Module_Name, index
 		}
+
 		for pad in mod.name_bytes[mod.name_length:] {
 			if pad != 0 {
 				return .Invalid_Module_Name, index
 			}
 		}
+
 		if hash_is_zero(mod.module_hash) {
 			return .Zero_Hash, index
 		}
-		for earlier in u32(0) ..< index {
+
+		for earlier in u32(0)..<index {
 			prev := &spec.modules[earlier]
 			if prev.module_hash == mod.module_hash || bytes_equal(prev.name_bytes[:prev.name_length], mod.name_bytes[:mod.name_length]) {
 				return .Duplicate_Module, index
@@ -568,7 +581,7 @@ lexicon_development_spec_validate_structure :: proc "contextless" (
 		}
 	}
 
-	for index in u32(0) ..< spec.store_count {
+	for index in u32(0)..<spec.store_count {
 		req_store := &spec.stores[index]
 		if !entry_name_valid(req_store.name_bytes[:], req_store.name_length) {
 			return .Invalid_Store_Name, index
@@ -576,13 +589,15 @@ lexicon_development_spec_validate_structure :: proc "contextless" (
 		if _, rights_ok := plan_store_rights_of_word(req_store.rights_word); !rights_ok {
 			return .Bad_Store_Rights, index
 		}
-		for earlier in u32(0) ..< index {
+
+		for earlier in u32(0)..<index {
 			prev := &spec.stores[earlier]
 			if bytes_equal(prev.name_bytes[:prev.name_length], req_store.name_bytes[:req_store.name_length]) {
 				return .Duplicate_Store, index
 			}
 		}
 	}
+
 	return .None, 0
 }
 
@@ -599,13 +614,14 @@ lexicon_development_spec_validate :: proc "contextless" (
 		return struct_ref, struct_bad
 	}
 
-	for index in u32(0) ..< spec.store_count {
-		req_store := &spec.stores[index]
+	for index in u32(0)..<spec.store_count {
+		req_store     := &spec.stores[index]
 		req_rights, _ := plan_store_rights_of_word(req_store.rights_word)
 
 		// Verify caller holds the declared store with covering rights.
-		matched_store := false
+		matched_store  := false
 		rights_covered := false
+
 		for &held_store in caller_stores {
 			if int(held_store.name_length) > MAX_ENTRY_NAME_BYTES {
 				continue
@@ -613,13 +629,14 @@ lexicon_development_spec_validate :: proc "contextless" (
 			if !bytes_equal(held_store.name_bytes[:held_store.name_length], req_store.name_bytes[:req_store.name_length]) {
 				continue
 			}
-			matched_store = true
+			matched_store         = true
 			held_rights, held_ok := plan_store_rights_of_word(held_store.rights_word)
 			if held_ok && store_rights_cover(held_rights, req_rights) {
 				rights_covered = true
 			}
 			break
 		}
+
 		if !matched_store {
 			return .Undeclared_Store, index
 		}
@@ -627,6 +644,7 @@ lexicon_development_spec_validate :: proc "contextless" (
 			return .Store_Rights_Exceeded, index
 		}
 	}
+
 	return .None, 0
 }
 
@@ -639,13 +657,16 @@ lexicon_development_spec_hash :: proc "contextless" (spec: ^Lexicon_Development_
 	}
 
 	mod_order: [MAX_DEVELOPMENT_MODULES]u32
-	for i in u32(0) ..< spec.module_count {
+
+	for i in u32(0)..<spec.module_count {
 		mod_order[i] = i
 	}
-	for i in u32(1) ..< spec.module_count {
-		key := mod_order[i]
+
+	for i in u32(1)..<spec.module_count {
+		key      := mod_order[i]
 		key_name := spec.modules[key].name_bytes[:spec.modules[key].name_length]
-		j := int(i) - 1
+		j        := int(i) - 1
+
 		for j >= 0 {
 			cur := &spec.modules[mod_order[j]]
 			if compare_bytes(cur.name_bytes[:cur.name_length], key_name) <= 0 {
@@ -654,17 +675,21 @@ lexicon_development_spec_hash :: proc "contextless" (spec: ^Lexicon_Development_
 			mod_order[j + 1] = mod_order[j]
 			j -= 1
 		}
+
 		mod_order[j + 1] = key
 	}
 
 	store_order: [MAX_DEVELOPMENT_STORES]u32
-	for i in u32(0) ..< spec.store_count {
+
+	for i in u32(0)..<spec.store_count {
 		store_order[i] = i
 	}
-	for i in u32(1) ..< spec.store_count {
-		key := store_order[i]
+
+	for i in u32(1)..<spec.store_count {
+		key      := store_order[i]
 		key_name := spec.stores[key].name_bytes[:spec.stores[key].name_length]
-		j := int(i) - 1
+		j        := int(i) - 1
+
 		for j >= 0 {
 			cur := &spec.stores[store_order[j]]
 			if compare_bytes(cur.name_bytes[:cur.name_length], key_name) <= 0 {
@@ -673,25 +698,30 @@ lexicon_development_spec_hash :: proc "contextless" (spec: ^Lexicon_Development_
 			store_order[j + 1] = store_order[j]
 			j -= 1
 		}
+
 		store_order[j + 1] = key
 	}
 
 	buf: [MAX_DEVELOPMENT_CANONICAL_BYTES]u8
-	enc := Canonical_Encoder{buffer = buf[:]}
+	enc := Canonical_Encoder {buffer = buf[:]}
 	encoder_raw_bytes(&enc, spec.lexicon_tree_hash[:])
 	encoder_u64(&enc, spec.principal)
 	encoder_u32(&enc, spec.module_count)
-	for pos in u32(0) ..< spec.module_count {
+
+	for pos in u32(0)..<spec.module_count {
 		mod := &spec.modules[mod_order[pos]]
 		encoder_bytes(&enc, mod.name_bytes[:mod.name_length])
 		encoder_raw_bytes(&enc, mod.module_hash[:])
 	}
+
 	encoder_u32(&enc, spec.store_count)
-	for pos in u32(0) ..< spec.store_count {
+
+	for pos in u32(0)..<spec.store_count {
 		st := &spec.stores[store_order[pos]]
 		encoder_bytes(&enc, st.name_bytes[:st.name_length])
 		encoder_u64(&enc, st.rights_word)
 	}
+
 	if enc.overflow {
 		return {}, .Buffer_Too_Small
 	}
@@ -711,29 +741,32 @@ lexicon_development_grant_diff :: proc "contextless" (
 	}
 	diff.spec_hash = spec_hash
 
-	for index in u32(0) ..< spec.module_count {
+	for index in u32(0)..<spec.module_count {
 		req_mod := spec.modules[index]
 		covered := false
+
 		for &held_mod in session_modules {
 			if int(held_mod.name_length) > MAX_ENTRY_NAME_BYTES {
 				continue
 			}
 			if bytes_equal(held_mod.name_bytes[:held_mod.name_length], req_mod.name_bytes[:req_mod.name_length]) &&
-			   held_mod.module_hash == req_mod.module_hash {
+			held_mod.module_hash == req_mod.module_hash {
 				covered = true
 				break
 			}
 		}
+
 		if !covered {
 			diff.added_modules[diff.added_module_count] = req_mod
 			diff.added_module_count += 1
 		}
 	}
 
-	for index in u32(0) ..< spec.store_count {
-		req_store := spec.stores[index]
+	for index in u32(0)..<spec.store_count {
+		req_store     := spec.stores[index]
 		req_rights, _ := plan_store_rights_of_word(req_store.rights_word)
-		covered := false
+		covered       := false
+
 		for &held_store in session_stores {
 			if int(held_store.name_length) > MAX_ENTRY_NAME_BYTES {
 				continue
@@ -747,6 +780,7 @@ lexicon_development_grant_diff :: proc "contextless" (
 			}
 			break
 		}
+
 		if !covered {
 			diff.added_stores[diff.added_store_count] = req_store
 			diff.added_store_count += 1
@@ -767,11 +801,13 @@ development_module_resolve :: proc "contextless" (
 		return {}, .Zero_Hash
 	}
 	raw := reference.name_bytes[:reference.name_length]
+
 	for pad in reference.name_bytes[reference.name_length:] {
 		if pad != 0 {
 			return {}, .Invalid_Module_Name
 		}
 	}
+
 	switch reference.kind {
 	case .Module_Ref:
 		if len(raw) > MAX_ENTRY_NAME_BYTES {
@@ -810,7 +846,7 @@ lexicon_development_spec_from_declaration :: proc "contextless" (
 		return {}, .Unknown_Lexicon
 	}
 	spec.lexicon_tree_hash = decl.lexicon_tree_hash
-	spec.principal = principal
+	spec.principal         = principal
 	spec.parent_console_id = parent_console_id
 
 	if decl.has_development_field {
@@ -821,14 +857,17 @@ lexicon_development_spec_from_declaration :: proc "contextless" (
 			return {}, .Too_Many_Stores
 		}
 		spec.module_count = decl.development_module_count
-		for i in u32(0) ..< decl.development_module_count {
+
+		for i in u32(0)..<decl.development_module_count {
 			module := development_module_resolve(&decl.development_modules[i], resolve_entry, state) or module_refusal {
 				return {}, module_refusal
 			}
 			spec.modules[i] = module
 		}
+
 		spec.store_count = decl.development_store_count
-		for i in u32(0) ..< decl.development_store_count {
+
+		for i in u32(0)..<decl.development_store_count {
 			spec.stores[i] = decl.development_stores[i]
 		}
 	} else {
@@ -836,9 +875,11 @@ lexicon_development_spec_from_declaration :: proc "contextless" (
 			return {}, .Too_Many_Modules
 		}
 		spec.module_count = decl.builder_module_count
-		for i in u32(0) ..< decl.builder_module_count {
+
+		for i in u32(0)..<decl.builder_module_count {
 			spec.modules[i] = decl.builder_modules[i]
 		}
+
 		if decl.has_source_store {
 			if !entry_name_valid(decl.source_store_bytes[:], decl.source_store_length) {
 				return {}, .Invalid_Store_Name

@@ -24,12 +24,12 @@ MAX_WASM_PARAMS :: 8
 MAX_WASM_FUEL :: u64(1_000_000)
 
 Wasm_Refusal :: enum u8 {
-	None                 = 0,
-	Bad_Magic            = 1,
-	Bad_Version          = 2,
-	Truncated            = 3,
-	Bad_Section_Order    = 4,
-	Bad_Leb128           = 5,
+	None        = 0,
+	Bad_Magic   = 1,
+	Bad_Version = 2,
+	Truncated   = 3,
+	Bad_Section_Order = 4,
+	Bad_Leb128        = 5,
 	Unsupported_Feature  = 6,
 	Capacity_Exceeded    = 7,
 	Unknown_Export       = 8,
@@ -41,7 +41,7 @@ Wasm_Refusal :: enum u8 {
 	Trap_Stack_Overflow  = 14,
 	Trap_Call_Depth      = 15,
 	Trap_Out_Of_Fuel     = 16,
-	Bad_Opcode           = 17,
+	Bad_Opcode = 17,
 }
 
 wasm_refusal_of_word :: proc "contextless" (word: u64) -> (r: Wasm_Refusal, ok: bool) {
@@ -76,22 +76,22 @@ Import_Entry :: struct {
 }
 
 Code_Body :: struct {
-	offset:      u32,
-	length:      u32,
+	offset:       u32,
+	length:       u32,
 	extra_locals: u8,
 }
 
 Wasm_Module :: struct {
-	valid:            bool,
-	type_count:       int,
-	types:            [MAX_WASM_TYPES]Func_Type,
-	import_count:     int,
-	imports:          [MAX_WASM_IMPORTS]Import_Entry,
-	func_count:       int, // Defined (non-imported) functions.
+	valid:        bool,
+	type_count:   int,
+	types:        [MAX_WASM_TYPES]Func_Type,
+	import_count: int,
+	imports:      [MAX_WASM_IMPORTS]Import_Entry,
+	func_count:   int, // Defined (non-imported) functions.
 	func_type_indices: [MAX_WASM_FUNCS]u32,
-	bodies:           [MAX_WASM_FUNCS]Code_Body,
-	export_count:     int,
-	exports:          [MAX_WASM_EXPORTS]Export_Entry,
+	bodies:       [MAX_WASM_FUNCS]Code_Body,
+	export_count: int,
+	exports:      [MAX_WASM_EXPORTS]Export_Entry,
 	min_memory_pages: u32,
 	has_memory:       bool,
 }
@@ -106,12 +106,13 @@ Host_Import_Callback :: #type proc "contextless" (
 @(private = "file")
 read_uleb128_u32 :: proc "contextless" (bytes: []u8, pos: ^int) -> (val: u32, ok: bool) {
 	shift := u32(0)
-	res := u32(0)
-	for _ in 0 ..< 5 {
+	res   := u32(0)
+
+	for _ in 0..<5 {
 		if pos^ >= len(bytes) {
 			return 0, false
 		}
-		b := bytes[pos^]
+		b    := bytes[pos^]
 		pos^ += 1
 		if shift == 28 && (b & 0xF0) != 0 {
 			return 0, false
@@ -122,20 +123,22 @@ read_uleb128_u32 :: proc "contextless" (bytes: []u8, pos: ^int) -> (val: u32, ok
 		}
 		shift += 7
 	}
+
 	return 0, false
 }
 
 @(private = "file")
 read_sleb128_i32 :: proc "contextless" (bytes: []u8, pos: ^int) -> (val: i32, ok: bool) {
 	shift := u32(0)
-	res := u32(0)
-	for _ in 0 ..< 5 {
+	res   := u32(0)
+
+	for _ in 0..<5 {
 		if pos^ >= len(bytes) {
 			return 0, false
 		}
-		b := bytes[pos^]
-		pos^ += 1
-		res |= u32(b & 0x7F) << shift
+		b     := bytes[pos^]
+		pos^  += 1
+		res   |= u32(b & 0x7F) << shift
 		shift += 7
 		if (b & 0x80) == 0 {
 			if shift < 32 && (b & 0x40) != 0 {
@@ -144,6 +147,7 @@ read_sleb128_i32 :: proc "contextless" (bytes: []u8, pos: ^int) -> (val: i32, ok
 			return i32(res), true
 		}
 	}
+
 	return 0, false
 }
 
@@ -162,11 +166,11 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 
 	pos := 8
 	last_section_id := u8(0)
-	code_count := 0
+	code_count      := 0
 
 	for pos < len(bytes) {
 		sec_id := bytes[pos]
-		pos += 1
+		pos    += 1
 		sec_size, ok_sz := read_uleb128_u32(bytes, &pos)
 		if !ok_sz || int(sec_size) > len(bytes) - pos {
 			return .Truncated
@@ -185,26 +189,29 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 		case 1: // Type section.
 			cnt, ok := read_uleb128_u32(bytes, &pos)
 			if !ok || int(cnt) > MAX_WASM_TYPES {
-				return !ok ? .Bad_Leb128 : .Capacity_Exceeded
+				return !ok ? .Bad_Leb128: .Capacity_Exceeded
 			}
-			for i in 0 ..< int(cnt) {
+
+			for i in 0..<int(cnt) {
 				if pos >= sec_end || bytes[pos] != 0x60 {
 					return .Unsupported_Feature
 				}
-				pos += 1
+				pos       += 1
 				pcnt, okp := read_uleb128_u32(bytes, &pos)
 				if !okp || int(pcnt) > MAX_WASM_PARAMS || pos + int(pcnt) > sec_end {
 					return .Capacity_Exceeded
 				}
 				ft: Func_Type
 				ft.param_count = u8(pcnt)
-				for p in 0 ..< int(pcnt) {
+
+				for p in 0..<int(pcnt) {
 					vt := enum_word.member_of_word(Wasm_Val_Type, u64(bytes[pos])) or {
 						return .Unsupported_Feature
 					}
 					ft.params[p] = vt
-					pos += 1
+					pos         += 1
 				}
+
 				rcnt, okr := read_uleb128_u32(bytes, &pos)
 				if !okr || rcnt > 1 || pos + int(rcnt) > sec_end {
 					return .Unsupported_Feature
@@ -215,17 +222,19 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 						return .Unsupported_Feature
 					}
 					ft.result = vt
-					pos += 1
+					pos      += 1
 				}
 				mod.types[i] = ft
 			}
+
 			mod.type_count = int(cnt)
 		case 2: // Import section (function imports only).
 			cnt, ok := read_uleb128_u32(bytes, &pos)
 			if !ok || int(cnt) > MAX_WASM_IMPORTS {
-				return !ok ? .Bad_Leb128 : .Capacity_Exceeded
+				return !ok ? .Bad_Leb128: .Capacity_Exceeded
 			}
-			for i in 0 ..< int(cnt) {
+
+			for i in 0..<int(cnt) {
 				mlen, okm := read_uleb128_u32(bytes, &pos)
 				if !okm || int(mlen) > 32 || pos + int(mlen) > sec_end {
 					return .Truncated
@@ -233,7 +242,7 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 				imp: Import_Entry
 				copy(imp.module_name[:], bytes[pos:pos + int(mlen)])
 				imp.module_len = u8(mlen)
-				pos += int(mlen)
+				pos       += int(mlen)
 				flen, okf := read_uleb128_u32(bytes, &pos)
 				if !okf || int(flen) > 32 || pos + int(flen) > sec_end {
 					return .Truncated
@@ -244,7 +253,7 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 				if pos >= sec_end || bytes[pos] != 0x00 { // func import kind
 					return .Unsupported_Feature
 				}
-				pos += 1
+				pos       += 1
 				tidx, okt := read_uleb128_u32(bytes, &pos)
 				if !okt || int(tidx) >= mod.type_count {
 					return .Bad_Leb128
@@ -252,19 +261,22 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 				imp.type_index = tidx
 				mod.imports[i] = imp
 			}
+
 			mod.import_count = int(cnt)
 		case 3: // Function section.
 			cnt, ok := read_uleb128_u32(bytes, &pos)
 			if !ok || int(cnt) > MAX_WASM_FUNCS {
-				return !ok ? .Bad_Leb128 : .Capacity_Exceeded
+				return !ok ? .Bad_Leb128: .Capacity_Exceeded
 			}
-			for i in 0 ..< int(cnt) {
+
+			for i in 0..<int(cnt) {
 				tidx, okt := read_uleb128_u32(bytes, &pos)
 				if !okt || int(tidx) >= mod.type_count {
 					return .Bad_Leb128
 				}
 				mod.func_type_indices[i] = tidx
 			}
+
 			mod.func_count = int(cnt)
 		case 5: // Memory section.
 			cnt, ok := read_uleb128_u32(bytes, &pos)
@@ -272,7 +284,7 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 				return .Unsupported_Feature
 			}
 			flags := bytes[pos]
-			pos += 1
+			pos   += 1
 			min_p := read_uleb128_u32(bytes, &pos) or {
 				return .Bad_Leb128
 			}
@@ -284,14 +296,15 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 			} else if flags != 0 {
 				return .Unsupported_Feature
 			}
-			mod.has_memory = true
+			mod.has_memory       = true
 			mod.min_memory_pages = min_p
 		case 7: // Export section.
 			cnt, ok := read_uleb128_u32(bytes, &pos)
 			if !ok || int(cnt) > MAX_WASM_EXPORTS {
-				return !ok ? .Bad_Leb128 : .Capacity_Exceeded
+				return !ok ? .Bad_Leb128: .Capacity_Exceeded
 			}
-			for i in 0 ..< int(cnt) {
+
+			for i in 0..<int(cnt) {
 				nlen, okn := read_uleb128_u32(bytes, &pos)
 				if !okn || int(nlen) > 32 || pos + int(nlen) + 1 > sec_end {
 					return .Truncated
@@ -299,22 +312,24 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 				exp: Export_Entry
 				copy(exp.name[:], bytes[pos:pos + int(nlen)])
 				exp.name_len = u8(nlen)
-				pos += int(nlen)
-				exp.kind = bytes[pos]
-				pos += 1
+				pos         += int(nlen)
+				exp.kind     = bytes[pos]
+				pos         += 1
 				idx := read_uleb128_u32(bytes, &pos) or {
 					return .Bad_Leb128
 				}
 				exp.func_index = idx
 				mod.exports[i] = exp
 			}
+
 			mod.export_count = int(cnt)
 		case 10: // Code section.
 			cnt, ok := read_uleb128_u32(bytes, &pos)
 			if !ok || int(cnt) != mod.func_count {
 				return .Truncated
 			}
-			for i in 0 ..< int(cnt) {
+
+			for i in 0..<int(cnt) {
 				bsz, okb := read_uleb128_u32(bytes, &pos)
 				if !okb || int(bsz) > sec_end - pos {
 					return .Truncated
@@ -324,7 +339,8 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 					return .Bad_Leb128
 				}
 				extra := u32(0)
-				for _ in 0 ..< int(decl_cnt) {
+
+				for _ in 0..<int(decl_cnt) {
 					lcnt, okl := read_uleb128_u32(bytes, &pos)
 					if !okl || pos >= body_end {
 						return .Truncated
@@ -333,19 +349,21 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 					if !vok {
 						return .Unsupported_Feature
 					}
-					pos += 1
+					pos   += 1
 					extra += lcnt
 					if extra > MAX_WASM_LOCALS {
 						return .Capacity_Exceeded
 					}
 				}
-				mod.bodies[i] = Code_Body{
+
+				mod.bodies[i] = Code_Body {
 					offset       = u32(pos),
 					length       = u32(body_end - pos),
 					extra_locals = u8(extra),
 				}
 				pos = body_end
 			}
+
 			code_count = int(cnt)
 		case:
 			return .Unsupported_Feature
@@ -354,6 +372,7 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 			return .Truncated
 		}
 	}
+
 	if code_count != mod.func_count {
 		return .Truncated
 	}
@@ -383,24 +402,28 @@ wasm_execute_export :: proc "contextless" (
 		return 0, .Trap_Memory_Oob
 	}
 
-	exp_bytes := transmute([]u8)export_name
+	exp_bytes   := transmute([]u8) export_name
 	target_func := -1
-	for i in 0 ..< mod.export_count {
+
+	for i in 0..<mod.export_count {
 		e := &mod.exports[i]
 		if e.kind == 0 && int(e.name_len) == len(exp_bytes) {
 			same := true
-			for k in 0 ..< len(exp_bytes) {
+
+			for k in 0..<len(exp_bytes) {
 				if e.name[k] != exp_bytes[k] {
 					same = false
 					break
 				}
 			}
+
 			if same {
 				target_func = int(e.func_index)
 				break
 			}
 		}
 	}
+
 	if target_func < 0 {
 		return 0, .Unknown_Export
 	}
@@ -428,7 +451,7 @@ exec_func :: proc "contextless" (
 		if host_import == nil {
 			return 0, .Import_Not_Granted
 		}
-		imp := &mod.imports[func_idx]
+		imp   := &mod.imports[func_idx]
 		m_str := string(imp.module_name[:imp.module_len])
 		f_str := string(imp.field_name[:imp.field_len])
 		res := host_import(m_str, f_str, args, host_user_data) or {
@@ -441,7 +464,7 @@ exec_func :: proc "contextless" (
 	if def_idx < 0 || def_idx >= mod.func_count {
 		return 0, .Unknown_Export
 	}
-	ft := &mod.types[mod.func_type_indices[def_idx]]
+	ft   := &mod.types[mod.func_type_indices[def_idx]]
 	body := &mod.bodies[def_idx]
 	if len(args) != int(ft.param_count) {
 		return 0, .Trap_Stack_Underflow
@@ -452,13 +475,14 @@ exec_func :: proc "contextless" (
 	}
 
 	locals: [MAX_WASM_LOCALS]i64
-	for i in 0 ..< len(args) {
+
+	for i in 0..<len(args) {
 		locals[i] = args[i]
 	}
 
 	stack: [MAX_WASM_STACK]i64
-	sp := 0
-	pc := int(body.offset)
+	sp     := 0
+	pc     := int(body.offset)
 	end_pc := int(body.offset) + int(body.length)
 
 	push :: proc "contextless" (stack: ^[MAX_WASM_STACK]i64, sp: ^int, v: i64) -> bool {
@@ -466,9 +490,10 @@ exec_func :: proc "contextless" (
 			return false
 		}
 		stack[sp^] = v
-		sp^ += 1
+		sp^       += 1
 		return true
 	}
+
 	pop :: proc "contextless" (stack: ^[MAX_WASM_STACK]i64, sp: ^int) -> (i64, bool) {
 		if sp^ <= 0 {
 			return 0, false
@@ -482,8 +507,8 @@ exec_func :: proc "contextless" (
 			return 0, .Trap_Out_Of_Fuel
 		}
 		fuel^ -= 1
-		op := bytes[pc]
-		pc += 1
+		op    := bytes[pc]
+		pc    += 1
 		switch op {
 		case 0x00: // unreachable
 			return 0, .Trap_Unreachable
@@ -518,12 +543,14 @@ exec_func :: proc "contextless" (
 			}
 			ct := &mod.types[callee_type_idx]
 			call_args: [MAX_WASM_PARAMS]i64
+
 			for i := int(ct.param_count) - 1; i >= 0; i -= 1 {
 				v := pop(&stack, &sp) or {
 					return 0, .Trap_Stack_Underflow
 				}
 				call_args[i] = v
 			}
+
 			cres := exec_func(bytes, mod, int(callee), call_args[:ct.param_count], memory, fuel, depth + 1, host_import, host_user_data) or cref {
 				return 0, cref
 			}
@@ -554,7 +581,7 @@ exec_func :: proc "contextless" (
 			}
 			locals[lidx] = v
 		case 0x28: // i32.load
-			_, oka := read_uleb128_u32(bytes, &pc)
+			_, oka   := read_uleb128_u32(bytes, &pc)
 			off, oko := read_uleb128_u32(bytes, &pc)
 			if !oka || !oko {
 				return 0, .Bad_Leb128
@@ -571,12 +598,12 @@ exec_func :: proc "contextless" (
 				return 0, .Trap_Stack_Overflow
 			}
 		case 0x36: // i32.store
-			_, oka := read_uleb128_u32(bytes, &pc)
+			_, oka   := read_uleb128_u32(bytes, &pc)
 			off, oko := read_uleb128_u32(bytes, &pc)
 			if !oka || !oko {
 				return 0, .Bad_Leb128
 			}
-			val, okv := pop(&stack, &sp)
+			val, okv  := pop(&stack, &sp)
 			base, okb := pop(&stack, &sp)
 			if !okv || !okb {
 				return 0, .Trap_Stack_Underflow
@@ -637,5 +664,6 @@ exec_func :: proc "contextless" (
 			return 0, .Bad_Opcode
 		}
 	}
+
 	return 0, .Truncated
 }

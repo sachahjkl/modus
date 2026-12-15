@@ -36,7 +36,7 @@ output: grid_renderer.Grid_Output
 @(private = "file")
 framebuffer_open :: proc "contextless" (ctx: ^system.Context) -> graphics.Canvas {
 	handle := ctx.handles[terminal_records.GRANT_DEVICE]
-	width := ctx.values[terminal_records.VALUE_SCREEN_WIDTH]
+	width  := ctx.values[terminal_records.VALUE_SCREEN_WIDTH]
 	height := ctx.values[terminal_records.VALUE_SCREEN_HEIGHT]
 	pixels_per_line := ctx.values[terminal_records.VALUE_SCREEN_PIXELS_PER_LINE]
 	if handle == 0 || width == 0 || height == 0 || pixels_per_line < width || width > SCREEN_SIDE_LIMIT || height > SCREEN_SIDE_LIMIT || pixels_per_line > SCREEN_SIDE_LIMIT {
@@ -50,7 +50,7 @@ framebuffer_open :: proc "contextless" (ctx: ^system.Context) -> graphics.Canvas
 }
 
 @(export)
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	ring_handle := ctx.handles[terminal_records.GRANT_RING]
 	text_handle := ctx.handles[terminal_records.GRANT_TEXT]
 	if ring_handle == 0 || text_handle == 0 {
@@ -58,12 +58,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.stop(.Failed)
 	}
 	terminal_ring, ring_status := system.ring_open(ring_handle)
-	text_address, map_status := system.memory_map(text_handle, {})
+	text_address, map_status   := system.memory_map(text_handle, {})
 	if ring_status != .Succeeded || map_status != .Succeeded {
 		system.log(.Error, "grid_terminal: cannot map terminal ring or text region")
 		system.stop(.Failed)
 	}
-	intake = terminal_records.renderer_intake_make(([^]u8)(text_address)[:terminal_records.TEXT_SIZE])
+	intake  = terminal_records.renderer_intake_make(([^]u8)(text_address)[:terminal_records.TEXT_SIZE])
 	canvas := framebuffer_open(ctx)
 	if canvas.pixels == nil {
 		system.log(.Error, "grid_terminal: no framebuffer of a size that a screen has")
@@ -81,7 +81,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	// The grid of the process, cut to the cells that the screen holds.
 	columns := DEFAULT_COLUMNS
-	rows := DEFAULT_ROWS
+	rows    := DEFAULT_ROWS
 	if value := ctx.values[terminal_records.VALUE_COLUMNS]; value >= 20 && value <= grid_renderer.GRID_COLUMNS_LIMIT {
 		columns = int(value)
 	}
@@ -89,7 +89,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		rows = int(value)
 	}
 	columns = max(min(columns, canvas.width / graphics.CELL_WIDTH), 1)
-	rows = max(min(rows, canvas.height / graphics.CELL_HEIGHT), 2)
+	rows    = max(min(rows, canvas.height / graphics.CELL_HEIGHT), 2)
 	grid_renderer.grid_init(&screen, columns, rows, .Dark)
 	palette := graphics.colors_for_contrast_mode(.Standard, true)
 	// The screen outside the grid: the background, once.
@@ -105,24 +105,25 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if has_input {
 			for record in system.receive(&input_ring.commands) {
 				if key, ok := grid_renderer.key_of_input_record(record); ok {
-					_ = system.send(&terminal_ring.completions, ring.Record{kind = u32(terminal_records.Input.Key), tag = key.code, values = {0 = u64(key.character), 1 = u64(key.modifiers), 2 = key.serial}})
+					_ = system.send(&terminal_ring.completions, ring.Record {kind = u32(terminal_records.Input.Key), tag = key.code, values = {0 = u64(key.character), 1 = u64(key.modifiers), 2 = key.serial}})
 				}
 			}
 		}
+
 		for record in system.receive(&terminal_ring.commands) {
 			event := terminal_records.renderer_intake_take(&intake, record)
 			switch event.step {
 			case .None, .Status, .Hint:
-			// The grid keeps no status line and no hint line.
+				// The grid keeps no status line and no hint line.
 			case .List:
 				grid_renderer.grid_list_changed(&screen)
 			case .Clear:
 				grid_renderer.grid_init(&screen, columns, rows, .Dark)
 				output = {}
 			case .Text:
-				style := event.style
-				tone, ok := terminal_records.tone_of_byte(style.tone)
-				foreground := grid_renderer.grid_tone_color(ok ? tone : .Default, .Dark)
+				style      := event.style
+				tone, ok   := terminal_records.tone_of_byte(style.tone)
+				foreground := grid_renderer.grid_tone_color(ok ?tone: .Default, .Dark)
 				if .Color in style.flags {
 					foreground = graphics.Color(style.color & 0x00FF_FFFF)
 				}
@@ -132,11 +133,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 				grid_renderer.grid_write_output(&screen, &output, intake.text[:intake.text_length], foreground, background, .End_Line in style.flags, edit_row, .Dark)
 			case .Edit:
-				edit := &intake.edit
-				cursor := edit.has_cursor ? u64(edit.cursor) : terminal_records.NO_CURSOR
+				edit   := &intake.edit
+				cursor := edit.has_cursor ?u64(edit.cursor): terminal_records.NO_CURSOR
 				grid_renderer.grid_write_edit_line(&screen, edit_row, edit.text[:edit.length], edit.code.runs[:clamp(edit.code.count, 0, len(edit.code.runs))], cursor, .Dark)
 			}
 		}
+
 		_ = grid_renderer.grid_present_dirty(&screen, canvas, &intake.list.shown, edit_row, .Dark)
 		// The grid has no blinking cursor: it waits for a record of one of
 		// its two rings, with no deadline.

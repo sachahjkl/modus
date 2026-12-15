@@ -6,35 +6,35 @@
 
 // Configuration supplied by the caller to initialize a TLS 1.3 session.
 Tls_Config :: struct {
-	role:                      Tls_Role,
-	preferred_suite:           Tls_Cipher_Suite,
-	restrict_to_preferred:     bool, // When true on client, offer only preferred_suite.
-	server_name:               [MAX_SERVER_NAME_LEN]u8,
-	server_name_len:           int,
-	ephemeral_private_key:     [X25519_KEY_SIZE]u8,
-	random_bytes:              [32]u8,
+	role: Tls_Role,
+	preferred_suite:       Tls_Cipher_Suite,
+	restrict_to_preferred: bool, // When true on client, offer only preferred_suite.
+	server_name:     [MAX_SERVER_NAME_LEN]u8,
+	server_name_len: int,
+	ephemeral_private_key: [X25519_KEY_SIZE]u8,
+	random_bytes: [32]u8,
 	server_ed25519_private_key: [ED25519_KEY_SIZE]u8, // Server role only.
-	pinned_server_public_key:  [ED25519_KEY_SIZE]u8, // Client role only.
+	pinned_server_public_key:   [ED25519_KEY_SIZE]u8, // Client role only.
 }
 
 // Complete in-memory state of one TLS 1.3 over TCP endpoint.
 Tls_Session :: struct {
-	config:          Tls_Config,
-	state:           Tls_State,
-	last_refusal:    Tls_Refusal,
+	config:       Tls_Config,
+	state:        Tls_State,
+	last_refusal: Tls_Refusal,
 	last_peer_alert: Tls_Alert_Description,
 	peer_closed:     bool,
 
-	negotiated_suite: Tls_Cipher_Suite,
-	peer_server_name: [MAX_SERVER_NAME_LEN]u8,
+	negotiated_suite:     Tls_Cipher_Suite,
+	peer_server_name:     [MAX_SERVER_NAME_LEN]u8,
 	peer_server_name_len: int,
 
-	schedule:                 Key_Schedule,
-	send_keys:                Traffic_Keys,
-	recv_keys:                Traffic_Keys,
+	schedule:  Key_Schedule,
+	send_keys: Traffic_Keys,
+	recv_keys: Traffic_Keys,
 	pending_recv_app_keys:    Traffic_Keys,
 	expected_client_finished: [HASH_SIZE]u8,
-	ccs_received:             u8,
+	ccs_received: u8,
 
 	transcript:     [MAX_TRANSCRIPT_SIZE]u8,
 	transcript_len: int,
@@ -67,41 +67,41 @@ tls_session_erase_secrets :: proc "contextless" (session: ^Tls_Session) {
 tls_session_init :: proc "contextless" (session: ^Tls_Session, cfg: ^Tls_Config) -> Tls_Refusal {
 	session^ = {}
 	role := tls_role_of_word(u8(cfg.role)) or {
-		session.state = .Failed
+		session.state        = .Failed
 		session.last_refusal = .Invalid_Role
 		return .Invalid_Role
 	}
 	suite := cipher_suite_of_word(u16(cfg.preferred_suite)) or {
-		session.state = .Failed
+		session.state        = .Failed
 		session.last_refusal = .Invalid_Cipher_Suite
 		return .Invalid_Cipher_Suite
 	}
 	if cfg.server_name_len < 0 || cfg.server_name_len > MAX_SERVER_NAME_LEN {
-		session.state = .Failed
+		session.state        = .Failed
 		session.last_refusal = .Invalid_Configuration
 		return .Invalid_Configuration
 	}
 	if is_all_zero(cfg.ephemeral_private_key[:]) || is_all_zero(cfg.random_bytes[:]) {
-		session.state = .Failed
+		session.state        = .Failed
 		session.last_refusal = .Invalid_Configuration
 		return .Invalid_Configuration
 	}
 	switch role {
 	case .Client:
 		if is_all_zero(cfg.pinned_server_public_key[:]) {
-			session.state = .Failed
+			session.state        = .Failed
 			session.last_refusal = .Invalid_Configuration
 			return .Invalid_Configuration
 		}
 	case .Server:
 		if is_all_zero(cfg.server_ed25519_private_key[:]) {
-			session.state = .Failed
+			session.state        = .Failed
 			session.last_refusal = .Invalid_Configuration
 			return .Invalid_Configuration
 		}
 	}
 
-	session.config = cfg^
+	session.config      = cfg^
 	session.config.role = role
 	session.config.preferred_suite = suite
 	switch role {
@@ -179,6 +179,7 @@ tls_send_application_data :: proc "contextless" (session: ^Tls_Session, data: []
 		return .Invalid_State
 	}
 	offset := 0
+
 	for offset < len(data) {
 		chunk := min(len(data) - offset, MAX_PLAINTEXT_SIZE)
 		queue_encrypted_record(session, .Application_Data, data[offset:offset + chunk]) or r {
@@ -186,6 +187,7 @@ tls_send_application_data :: proc "contextless" (session: ^Tls_Session, data: []
 		}
 		offset += chunk
 	}
+
 	return .None
 }
 
@@ -194,7 +196,7 @@ tls_send_close_notify :: proc "contextless" (session: ^Tls_Session) -> Tls_Refus
 	if session.state != .Connected {
 		return .Invalid_State
 	}
-	alert := [2]u8{u8(Tls_Alert_Level.Warning), u8(Tls_Alert_Description.Close_Notify)}
+	alert := [2]u8 {u8(Tls_Alert_Level.Warning), u8(Tls_Alert_Description.Close_Notify)}
 	queue_encrypted_record(session, .Alert, alert[:]) or r {
 		return fail_session(session, r)
 	}
@@ -232,7 +234,7 @@ tls_feed_incoming :: proc "contextless" (session: ^Tls_Session, data: []u8) -> T
 
 		// Process one complete record.
 		rec_ref := process_incoming_record(session, header, session.recv_buf[:total_rec])
-		rem := session.recv_len - total_rec
+		rem     := session.recv_len - total_rec
 		if rem > 0 {
 			copy(session.recv_buf[:rem], session.recv_buf[total_rec:session.recv_len])
 		}
@@ -245,6 +247,7 @@ tls_feed_incoming :: proc "contextless" (session: ^Tls_Session, data: []u8) -> T
 			break
 		}
 	}
+
 	return .None
 }
 
@@ -252,7 +255,7 @@ tls_feed_incoming :: proc "contextless" (session: ^Tls_Session, data: []u8) -> T
 
 @(private = "file")
 fail_session :: proc "contextless" (session: ^Tls_Session, reason: Tls_Refusal) -> Tls_Refusal {
-	session.state = .Failed
+	session.state        = .Failed
 	session.last_refusal = reason
 	tls_session_erase_secrets(session)
 	return reason
@@ -295,10 +298,10 @@ process_incoming_record :: proc "contextless" (session: ^Tls_Session, header: Re
 	// Middlebox compatibility ChangeCipherSpec is ignored once during an active handshake (RFC 8446 section 5).
 	if header.content_type == .Change_Cipher_Spec {
 		in_handshake := session.state != .Initial &&
-			session.state != .Server_Wait_Client_Hello &&
-			session.state != .Connected &&
-			session.state != .Closed &&
-			session.state != .Failed
+		session.state != .Server_Wait_Client_Hello &&
+		session.state != .Connected &&
+		session.state != .Closed &&
+		session.state != .Failed
 		if !in_handshake || session.handshake_len > 0 || session.ccs_received >= 1 || len(payload) != 1 || payload[0] != 0x01 {
 			return fail_session(session, .Malformed_Message)
 		}
@@ -357,14 +360,14 @@ handle_alert_payload :: proc "contextless" (session: ^Tls_Session, payload: []u8
 		return fail_session(session, .Malformed_Message)
 	}
 	level, level_ok := alert_level_of_word(payload[0])
-	desc, desc_ok := alert_description_of_word(payload[1])
+	desc, desc_ok   := alert_description_of_word(payload[1])
 	if !level_ok || !desc_ok {
 		return fail_session(session, .Malformed_Message)
 	}
 	session.last_peer_alert = desc
 	if desc == .Close_Notify && level == .Warning {
 		session.peer_closed = true
-		session.state = .Closed
+		session.state       = .Closed
 		tls_session_erase_secrets(session)
 		return .None
 	}
@@ -386,7 +389,7 @@ ingest_handshake_bytes :: proc "contextless" (session: ^Tls_Session, bytes: []u8
 		msg_type := handshake_type_of_word(session.handshake_buf[0]) or {
 			return fail_session(session, .Unexpected_Handshake_Message)
 		}
-		body_len := int(session.handshake_buf[1]) << 16 | int(session.handshake_buf[2]) << 8 | int(session.handshake_buf[3])
+		body_len  := int(session.handshake_buf[1]) << 16 | int(session.handshake_buf[2]) << 8 | int(session.handshake_buf[3])
 		total_msg := HANDSHAKE_HEADER_SIZE + body_len
 		if total_msg > MAX_HANDSHAKE_REASSEMBLY {
 			return fail_session(session, .Record_Too_Large)
@@ -398,9 +401,9 @@ ingest_handshake_bytes :: proc "contextless" (session: ^Tls_Session, bytes: []u8
 		// Dispatch directly from handshake_buf without allocating a 64 KiB
 		// stack copy: none of the handshake handlers read or mutate
 		// handshake_buf or handshake_len. Shift the tail after dispatch.
-		rem := session.handshake_len - total_msg
+		rem        := session.handshake_len - total_msg
 		key_change := false
-		ref := dispatch_handshake_message(session, msg_type, session.handshake_buf[:total_msg], &key_change)
+		ref        := dispatch_handshake_message(session, msg_type, session.handshake_buf[:total_msg], &key_change)
 		if ref != .None {
 			session.handshake_len = 0
 			return ref
@@ -414,6 +417,7 @@ ingest_handshake_bytes :: proc "contextless" (session: ^Tls_Session, bytes: []u8
 			return fail_session(session, .Unexpected_Handshake_Message)
 		}
 	}
+
 	return .None
 }
 
@@ -495,7 +499,7 @@ build_client_hello :: proc "contextless" (session: ^Tls_Session, x25519_pub: []u
 	pos += 32
 	// legacy_session_id (empty).
 	out[pos] = 0
-	pos += 1
+	pos     += 1
 
 	// cipher_suites.
 	if session.config.restrict_to_preferred {
@@ -517,14 +521,14 @@ build_client_hello :: proc "contextless" (session: ^Tls_Session, x25519_pub: []u
 	}
 
 	// legacy_compression_methods = [0].
-	out[pos] = 1
+	out[pos]     = 1
 	out[pos + 1] = 0
-	pos += 2
+	pos         += 2
 
 	// Reserve extensions total length.
 	ext_len_pos := pos
-	pos += 2
-	ext_start := pos
+	pos         += 2
+	ext_start   := pos
 
 	// Optional SNI extension (server_name = 0).
 	if session.config.server_name_len > 0 {
@@ -579,19 +583,19 @@ build_server_hello :: proc "contextless" (session: ^Tls_Session, session_id: []u
 	byte_order.write_u16_big_endian(out, pos, TLS_LEGACY_VERSION)
 	pos += 2
 	copy(out[pos:pos + 32], session.config.random_bytes[:])
-	pos += 32
+	pos     += 32
 	out[pos] = u8(len(session_id))
-	pos += 1
+	pos     += 1
 	copy(out[pos:], session_id)
 	pos += len(session_id)
 	byte_order.write_u16_big_endian(out, pos, u16(suite))
-	pos += 2
+	pos     += 2
 	out[pos] = 0 // legacy_compression_method
-	pos += 1
+	pos     += 1
 
 	ext_len_pos := pos
-	pos += 2
-	ext_start := pos
+	pos         += 2
+	ext_start   := pos
 
 	// supported_versions (43): 0x0304.
 	byte_order.write_u16_big_endian(out, pos, u16(Tls_Extension_Type.Supported_Versions))
@@ -621,19 +625,19 @@ build_encrypted_extensions :: proc "contextless" (out: []u8) -> int {
 
 @(private = "file")
 build_certificate :: proc "contextless" (server_pub_key: []u8, out: []u8) -> int {
-	pos := HANDSHAKE_HEADER_SIZE
-	out[pos] = 0 // certificate_request_context len = 0
-	pos += 1
-	entry_len := 3 + ED25519_SPKI_SIZE + 2 // 49 bytes
-	out[pos] = 0
+	pos         := HANDSHAKE_HEADER_SIZE
+	out[pos]     = 0 // certificate_request_context len = 0
+	pos         += 1
+	entry_len   := 3 + ED25519_SPKI_SIZE + 2 // 49 bytes
+	out[pos]     = 0
 	out[pos + 1] = u8((entry_len >> 8) & 0xFF)
 	out[pos + 2] = u8(entry_len & 0xFF)
-	pos += 3
-	out[pos] = 0
+	pos         += 3
+	out[pos]     = 0
 	out[pos + 1] = 0
 	out[pos + 2] = u8(ED25519_SPKI_SIZE)
-	pos += 3
-	prefix := ED25519_SPKI_PREFIX
+	pos         += 3
+	prefix      := ED25519_SPKI_PREFIX
 	copy(out[pos:pos + 12], prefix[:])
 	pos += 12
 	copy(out[pos:pos + ED25519_KEY_SIZE], server_pub_key)
@@ -672,7 +676,7 @@ handle_client_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 		return fail_session(session, .Malformed_Message)
 	}
 	legacy_ver := byte_order.read_u16_big_endian(body, pos)
-	pos += 2
+	pos        += 2
 	if legacy_ver != TLS_LEGACY_VERSION {
 		return fail_session(session, .Downgrade_Refused)
 	}
@@ -682,26 +686,27 @@ handle_client_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 		return fail_session(session, .Malformed_Message)
 	}
 	sid_len := int(body[pos])
-	pos += 1
+	pos     += 1
 	if sid_len > 32 || pos + sid_len > len(body) {
 		return fail_session(session, .Malformed_Message)
 	}
 	session_id := body[pos:pos + sid_len]
-	pos += sid_len
+	pos        += sid_len
 
 	// Cipher suites list.
 	if pos + 2 > len(body) {
 		return fail_session(session, .Malformed_Message)
 	}
 	cs_len := int(byte_order.read_u16_big_endian(body, pos))
-	pos += 2
+	pos    += 2
 	if cs_len < 2 || cs_len % 2 != 0 || pos + cs_len > len(body) {
 		return fail_session(session, .Malformed_Message)
 	}
-	offered_aes := false
+	offered_aes    := false
 	offered_chacha := false
+
 	for i := 0; i < cs_len; i += 2 {
-		word := byte_order.read_u16_big_endian(body, pos + i)
+		word      := byte_order.read_u16_big_endian(body, pos + i)
 		suite, ok := cipher_suite_of_word(word)
 		if ok {
 			switch suite {
@@ -712,6 +717,7 @@ handle_client_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 			}
 		}
 	}
+
 	pos += cs_len
 
 	chosen_suite: Tls_Cipher_Suite
@@ -732,7 +738,7 @@ handle_client_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 		return fail_session(session, .Malformed_Message)
 	}
 	comp_len := int(body[pos])
-	pos += 1
+	pos      += 1
 	if comp_len != 1 || pos + comp_len > len(body) || body[pos] != 0 {
 		return fail_session(session, .Malformed_Message)
 	}
@@ -743,36 +749,39 @@ handle_client_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 		return fail_session(session, .Missing_Required_Extension)
 	}
 	ext_total := int(byte_order.read_u16_big_endian(body, pos))
-	pos += 2
+	pos       += 2
 	if pos + ext_total != len(body) {
 		return fail_session(session, .Malformed_Message)
 	}
 
 	seen_exts: [32]u16
-	seen_count := 0
-	has_tls13 := false
+	seen_count       := 0
+	has_tls13        := false
 	has_x25519_group := false
-	has_ed25519_sig := false
+	has_ed25519_sig  := false
 	has_x25519_share := false
 	client_pub_key: [X25519_KEY_SIZE]u8
 
 	end := pos + ext_total
+
 	for pos < end {
 		if pos + 4 > end {
 			return fail_session(session, .Malformed_Message)
 		}
 		ext_word := byte_order.read_u16_big_endian(body, pos)
-		ext_len := int(byte_order.read_u16_big_endian(body, pos + 2))
-		pos += 4
+		ext_len  := int(byte_order.read_u16_big_endian(body, pos + 2))
+		pos      += 4
 		if pos + ext_len > end {
 			return fail_session(session, .Malformed_Message)
 		}
+
 		// Reject duplicate extension types.
 		for k := 0; k < seen_count; k += 1 {
 			if seen_exts[k] == ext_word {
 				return fail_session(session, .Duplicate_Extension)
 			}
 		}
+
 		if seen_count >= len(seen_exts) {
 			return fail_session(session, .Malformed_Message)
 		}
@@ -780,7 +789,7 @@ handle_client_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 		seen_count += 1
 
 		ext_data := body[pos:pos + ext_len]
-		pos += ext_len
+		pos      += ext_len
 
 		ext_type := extension_type_of_word(ext_word) or {
 			continue
@@ -808,6 +817,7 @@ handle_client_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 			if vlen < 2 || vlen % 2 != 0 || 1 + vlen != len(ext_data) {
 				return fail_session(session, .Malformed_Message)
 			}
+
 			for i := 1; i < 1 + vlen; i += 2 {
 				if byte_order.read_u16_big_endian(ext_data, i) == TLS_VERSION_1_3 {
 					has_tls13 = true
@@ -821,6 +831,7 @@ handle_client_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 			if glen < 2 || glen % 2 != 0 || 2 + glen != len(ext_data) {
 				return fail_session(session, .Malformed_Message)
 			}
+
 			for i := 2; i < 2 + glen; i += 2 {
 				if byte_order.read_u16_big_endian(ext_data, i) == NAMED_GROUP_X25519 {
 					has_x25519_group = true
@@ -834,6 +845,7 @@ handle_client_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 			if slen < 2 || slen % 2 != 0 || 2 + slen != len(ext_data) {
 				return fail_session(session, .Malformed_Message)
 			}
+
 			for i := 2; i < 2 + slen; i += 2 {
 				if byte_order.read_u16_big_endian(ext_data, i) == SIGNATURE_SCHEME_ED25519 {
 					has_ed25519_sig = true
@@ -848,13 +860,14 @@ handle_client_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 				return fail_session(session, .Malformed_Message)
 			}
 			kp := 2
+
 			for kp < len(ext_data) {
 				if kp + 4 > len(ext_data) {
 					return fail_session(session, .Malformed_Message)
 				}
 				grp := byte_order.read_u16_big_endian(ext_data, kp)
-				el := int(byte_order.read_u16_big_endian(ext_data, kp + 2))
-				kp += 4
+				el  := int(byte_order.read_u16_big_endian(ext_data, kp + 2))
+				kp  += 4
 				if kp + el > len(ext_data) {
 					return fail_session(session, .Malformed_Message)
 				}
@@ -1011,7 +1024,7 @@ handle_server_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 		return fail_session(session, .Malformed_Message)
 	}
 	legacy_ver := byte_order.read_u16_big_endian(body, pos)
-	pos += 2
+	pos        += 2
 	if legacy_ver != TLS_LEGACY_VERSION {
 		return fail_session(session, .Downgrade_Refused)
 	}
@@ -1031,13 +1044,13 @@ handle_server_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 
 	// Client sent an empty legacy_session_id, so ServerHello must echo length 0.
 	sid_len := int(body[pos])
-	pos += 1
+	pos     += 1
 	if sid_len != 0 || pos + 3 > len(body) {
 		return fail_session(session, .Malformed_Message)
 	}
 
 	suite_word := byte_order.read_u16_big_endian(body, pos)
-	pos += 2
+	pos        += 2
 	suite := cipher_suite_of_word(suite_word) or {
 		return fail_session(session, .Unsupported_Cipher_Suite)
 	}
@@ -1058,33 +1071,36 @@ handle_server_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 		return fail_session(session, .Malformed_Message)
 	}
 	ext_total := int(byte_order.read_u16_big_endian(body, pos))
-	pos += 2
+	pos       += 2
 	if pos + ext_total != len(body) {
 		return fail_session(session, .Malformed_Message)
 	}
 
-	has_tls13 := false
+	has_tls13     := false
 	has_key_share := false
 	server_pub_key: [X25519_KEY_SIZE]u8
 	seen_exts: [16]u16
 	seen_count := 0
 
 	end := pos + ext_total
+
 	for pos < end {
 		if pos + 4 > end {
 			return fail_session(session, .Malformed_Message)
 		}
 		ext_word := byte_order.read_u16_big_endian(body, pos)
-		ext_len := int(byte_order.read_u16_big_endian(body, pos + 2))
-		pos += 4
+		ext_len  := int(byte_order.read_u16_big_endian(body, pos + 2))
+		pos      += 4
 		if pos + ext_len > end {
 			return fail_session(session, .Malformed_Message)
 		}
+
 		for k := 0; k < seen_count; k += 1 {
 			if seen_exts[k] == ext_word {
 				return fail_session(session, .Duplicate_Extension)
 			}
 		}
+
 		if seen_count >= len(seen_exts) {
 			return fail_session(session, .Malformed_Message)
 		}
@@ -1092,7 +1108,7 @@ handle_server_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 		seen_count += 1
 
 		ext_data := body[pos:pos + ext_len]
-		pos += ext_len
+		pos      += ext_len
 
 		ext_type := extension_type_of_word(ext_word) or {
 			return fail_session(session, .Malformed_Message)
@@ -1107,7 +1123,7 @@ handle_server_hello :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8,
 			if len(ext_data) != 4 + X25519_KEY_SIZE {
 				return fail_session(session, .Invalid_Key_Share)
 			}
-			grp := byte_order.read_u16_big_endian(ext_data, 0)
+			grp  := byte_order.read_u16_big_endian(ext_data, 0)
 			klen := byte_order.read_u16_big_endian(ext_data, 2)
 			if grp != NAMED_GROUP_X25519 || klen != X25519_KEY_SIZE {
 				return fail_session(session, .Invalid_Key_Share)
@@ -1169,27 +1185,30 @@ handle_encrypted_extensions :: proc "contextless" (session: ^Tls_Session, raw_ms
 	end := 2 + ext_total
 	seen_exts: [16]u16
 	seen_count := 0
+
 	for pos < end {
 		if pos + 4 > end {
 			return fail_session(session, .Malformed_Message)
 		}
 		ext_word := byte_order.read_u16_big_endian(body, pos)
-		el := int(byte_order.read_u16_big_endian(body, pos + 2))
-		pos += 4
+		el       := int(byte_order.read_u16_big_endian(body, pos + 2))
+		pos      += 4
 		if pos + el > end {
 			return fail_session(session, .Malformed_Message)
 		}
+
 		for k := 0; k < seen_count; k += 1 {
 			if seen_exts[k] == ext_word {
 				return fail_session(session, .Duplicate_Extension)
 			}
 		}
+
 		if seen_count >= len(seen_exts) {
 			return fail_session(session, .Malformed_Message)
 		}
 		seen_exts[seen_count] = ext_word
 		seen_count += 1
-		pos += el
+		pos        += el
 
 		ext_type := extension_type_of_word(ext_word) or {
 			return fail_session(session, .Malformed_Message)
@@ -1204,6 +1223,7 @@ handle_encrypted_extensions :: proc "contextless" (session: ^Tls_Session, raw_ms
 			return fail_session(session, .Malformed_Message)
 		}
 	}
+
 	append_transcript(session, raw_msg) or r {
 		return fail_session(session, r)
 	}
@@ -1228,7 +1248,7 @@ handle_certificate :: proc "contextless" (session: ^Tls_Session, raw_msg: []u8, 
 	if entry_data_len != ED25519_SPKI_SIZE || 7 + entry_data_len + 2 > len(body) {
 		return fail_session(session, .Invalid_Certificate)
 	}
-	spki := body[7:7 + ED25519_SPKI_SIZE]
+	spki   := body[7:7 + ED25519_SPKI_SIZE]
 	prefix := ED25519_SPKI_PREFIX
 	if !constant_time_equal(spki[:12], prefix[:]) {
 		return fail_session(session, .Invalid_Certificate)
@@ -1252,7 +1272,7 @@ handle_certificate_verify :: proc "contextless" (session: ^Tls_Session, raw_msg:
 	if len(body) != 4 + ED25519_SIGNATURE_SIZE {
 		return fail_session(session, .Invalid_Certificate_Verify)
 	}
-	scheme := byte_order.read_u16_big_endian(body, 0)
+	scheme  := byte_order.read_u16_big_endian(body, 0)
 	sig_len := byte_order.read_u16_big_endian(body, 2)
 	if scheme != SIGNATURE_SCHEME_ED25519 || sig_len != ED25519_SIGNATURE_SIZE {
 		return fail_session(session, .Invalid_Certificate_Verify)

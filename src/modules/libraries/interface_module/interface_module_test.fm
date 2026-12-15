@@ -31,17 +31,17 @@ answer_of :: proc(outcome: call_outcome.Call_Outcome, value: i64) -> Answer {
 @(private = "file")
 hostile_capacity_is_refused :: proc(t: ^testing.T) {
 	memory: [4]interface.Draw_Record
-	drawn := system.Table_To_Append(interface.Draw_Record){records = &memory[0], count = 0, capacity = 1 << 63}
-	area := Area{0, 0, 8, 8}
+	drawn := system.Table_To_Append(interface.Draw_Record) {records = &memory[0], count = 0, capacity = 1 << 63}
+	area  := Area {0, 0, 8, 8}
 	error: errors.Error_Record
-	testing.expect_value(t, answer_of(draw_background(&drawn, &area, &error)), Answer{.Argument_Refused, 0})
+	testing.expect_value(t, answer_of(draw_background(&drawn, &area, &error)), Answer {.Argument_Refused, 0})
 	testing.expect_value(t, error.kind, i64(errors.Kind.Too_Long))
 	testing.expect_value(t, error.unit, i64(errors.Unit.Records))
 	testing.expect_value(t, error.argument, i64(ARGUMENT_DRAWN))
 	testing.expect_value(t, error.value, max(i64)) // The capacity, past the largest i64.
 	testing.expect_value(t, error.limit, i64(TABLE_LIMIT))
 	drawn = {records = &memory[0], count = 0, capacity = 4}
-	testing.expect_value(t, answer_of(draw_background(&drawn, &area, nil)), Answer{.Succeeded, 2})
+	testing.expect_value(t, answer_of(draw_background(&drawn, &area, nil)), Answer {.Succeeded, 2})
 }
 
 // A text table past 2^32 bytes: a text record names its bytes with a u32,
@@ -50,13 +50,13 @@ hostile_capacity_is_refused :: proc(t: ^testing.T) {
 @(private = "file")
 text_table_past_two_to_the_32_is_refused :: proc(t: ^testing.T) {
 	memory: [4]interface.Draw_Record
-	drawn := system.Table_To_Append(interface.Draw_Record){records = &memory[0], count = 0, capacity = 4}
+	drawn := system.Table_To_Append(interface.Draw_Record) {records = &memory[0], count = 0, capacity = 4}
 	text_memory: [8]u8
-	text := system.Bytes_To_Append{bytes = &text_memory[0], count = u64(max(u32)), capacity = 4}
-	cell := Area{0, 0, 64, 16}
+	text  := system.Bytes_To_Append {bytes = &text_memory[0], count = u64(max(u32)), capacity = 4}
+	cell  := Area {0, 0, 64, 16}
 	words := "abc"
 	error: errors.Error_Record
-	testing.expect_value(t, answer_of(draw_cell_text(&drawn, &text, &cell, &words, 0, 0, &error)), Answer{.Argument_Refused, 0})
+	testing.expect_value(t, answer_of(draw_cell_text(&drawn, &text, &cell, &words, 0, 0, &error)), Answer {.Argument_Refused, 0})
 	testing.expect_value(t, error.kind, i64(errors.Kind.Out_Of_Range))
 	testing.expect_value(t, error.unit, i64(errors.Unit.Bytes))
 	testing.expect_value(t, error.argument, i64(ARGUMENT_TEXT))
@@ -73,20 +73,20 @@ text_table_past_two_to_the_32_is_refused :: proc(t: ^testing.T) {
 counts_of_the_full_answer_across_calls :: proc(t: ^testing.T) {
 	memory: [4]interface.Draw_Record // 3 places, then a guard record.
 	memory[3] = {element = 0xA5A5_A5A5}
-	drawn := system.Table_To_Append(interface.Draw_Record){records = &memory[0], count = 0, capacity = 3}
+	drawn    := system.Table_To_Append(interface.Draw_Record) {records = &memory[0], count = 0, capacity = 3}
 	text_memory: [8]u8
 	text_memory[4] = 0xA5
-	text := system.Bytes_To_Append{bytes = &text_memory[0], count = 0, capacity = 4}
-	area := Area{0, 0, 8, 8}
-	testing.expect_value(t, answer_of(draw_background(&drawn, &area, nil)), Answer{.Succeeded, 2}) // A rectangle and the grid.
-	testing.expect_value(t, answer_of(draw_background(&drawn, &area, nil)), Answer{.Succeeded, 4}) // 1 of 2 fits.
+	text := system.Bytes_To_Append {bytes = &text_memory[0], count = 0, capacity = 4}
+	area := Area {0, 0, 8, 8}
+	testing.expect_value(t, answer_of(draw_background(&drawn, &area, nil)), Answer {.Succeeded, 2}) // A rectangle and the grid.
+	testing.expect_value(t, answer_of(draw_background(&drawn, &area, nil)), Answer {.Succeeded, 4}) // 1 of 2 fits.
 	// A cell wide enough for the six characters: a text is cut to its cell,
 	// and this test is about the counts, not about the cut.
-	wide := Area{0, 0, 64, 16}
+	wide  := Area {0, 0, 64, 16}
 	empty := ""
-	testing.expect_value(t, answer_of(draw_cell_text(&drawn, &text, &wide, &empty, 0, 0, nil)), Answer{.Succeeded, 4}) // Appends nothing.
+	testing.expect_value(t, answer_of(draw_cell_text(&drawn, &text, &wide, &empty, 0, 0, nil)), Answer {.Succeeded, 4}) // Appends nothing.
 	words := "abcdef"
-	testing.expect_value(t, answer_of(draw_cell_text(&drawn, &text, &wide, &words, 0, 0, nil)), Answer{.Succeeded, 5})
+	testing.expect_value(t, answer_of(draw_cell_text(&drawn, &text, &wide, &words, 0, 0, nil)), Answer {.Succeeded, 5})
 	testing.expect_value(t, text.count, u64(6)) // The 6 bytes of the full answer; 4 fit.
 	testing.expect_value(t, string(text_memory[:4]), "abcd")
 	testing.expect_value(t, text_memory[4], u8(0xA5))
@@ -140,21 +140,21 @@ interface_font_unlatched_retry_and_concurrency :: proc(t: ^testing.T) {
 	if !alloc_ok do return
 	defer _ = os.memory_free(slab)
 	outlines_bytes := slab[:size]
-	_, written := font_outlines.resource_write(fonts[:], outlines_bytes)
+	_, written     := font_outlines.resource_write(fonts[:], outlines_bytes)
 	testing.expect(t, written)
 
 	// Reset module font state before and after the test.
 	defer {
 		intrinsics.atomic_store_explicit(&module_interface_font_state, .Unchecked, .Release)
 		module_interface_font = {}
-		text_rendering.state = {}
-		test_places_boot = nil
+		text_rendering.state  = {}
+		test_places_boot      = nil
 		intrinsics.atomic_store_explicit(&test_places_ready, false, .Release)
 	}
 	intrinsics.atomic_store_explicit(&module_interface_font_state, .Unchecked, .Seq_Cst)
 	module_interface_font = {}
-	text_rendering.state = {}
-	test_places_boot = outlines_bytes
+	text_rendering.state  = {}
+	test_places_boot      = outlines_bytes
 	intrinsics.atomic_store_explicit(&test_places_ready, false, .Seq_Cst)
 	intrinsics.atomic_store_explicit(&test_places_calls, 0, .Seq_Cst)
 
@@ -172,17 +172,21 @@ interface_font_unlatched_retry_and_concurrency :: proc(t: ^testing.T) {
 	sync.wait_group_add(&barrier, WORKERS)
 	workers: [WORKERS]Font_Race_Worker
 	worker_threads: [WORKERS]threads.Thread
-	for i in 0 ..< WORKERS {
-		workers[i] = {barrier = &barrier}
+
+	for i in 0..<WORKERS {
+		workers[i]   = {barrier = &barrier}
 		th, spawned := threads.thread_spawn(font_race_worker_entry, &workers[i])
 		testing.expect(t, spawned, "worker thread spawned")
 		worker_threads[i] = th
 	}
-	for i in 0 ..< WORKERS {
+
+	for i in 0..<WORKERS {
 		testing.expect(t, threads.thread_join(&worker_threads[i]), "worker thread joined")
 	}
+
 	testing.expect_value(t, intrinsics.atomic_load_explicit(&module_interface_font_state, .Acquire), Interface_Font_State.Given)
 	testing.expect_value(t, intrinsics.atomic_load_explicit(&test_places_calls, .Acquire), u32(1))
+
 	for w in workers {
 		testing.expect(t, w.result == &module_interface_font, "every racing thread receives the opened interface font")
 	}

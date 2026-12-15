@@ -57,12 +57,14 @@ plans_ensure_connected :: proc "contextless" () -> (sandbox_number: int, plans_f
 			break
 		}
 	}
+
 	if sandbox_number == 0 {
-		connect_args := [1]Value{{kind = .Text, text = "plans"}}
+		connect_args := [1]Value {{kind = .Text, text = "plans"}}
 		_ = connect_service(connect_args[:])
 		if failed {
 			return 0, nil, false
 		}
+
 		for &item, index in sandboxes {
 			if item.service && item.name == "plans" && item.process != 0 {
 				sandbox_number = index + 1
@@ -91,7 +93,7 @@ plans_export_command :: proc "contextless" (sandbox_number: int, plans_file: []u
 		_ = fail(display_name, ": the plans service does not export ", export_name)
 		return {}, false
 	}
-	cmd.name = display_name
+	cmd.name    = display_name
 	cmd.sandbox = sandbox_number
 	return cmd, true
 }
@@ -117,7 +119,7 @@ plans_rows_from_argument :: proc "contextless" (argument: Value) -> (rows_bytes:
 		rows := ([^]pr.Plan_Entry_Row)(raw_data(plan_rows_bytes[:]))[:PLAN_ROWS_OF_A_CALL]
 		count, refusal := plan_reader.read(&line_evaluation, argument, console_image_of_plans(), rows)
 		if refusal.problem != .None {
-			writer := sentence.Writer{buffer = scratch[scratch_count:]}
+			writer := sentence.Writer {buffer = scratch[scratch_count:]}
 			plan_reader.refusal_write(&writer, refusal)
 			text := sentence.written(&writer)
 			scratch_count += len(text)
@@ -159,25 +161,26 @@ plans_poll_until_decided :: proc "contextless" (command_name: string, sandbox_nu
 	call_stoppable_enter()
 	defer call_stoppable_leave()
 	deadline := system.time() + PLANS_DECISION_BOUND_MILLISECONDS
+
 	for {
 		if intrinsics.atomic_load_explicit(&work.cancel, .Relaxed) != 0 {
 			return fail(command_name, ": stopped before a decision was made on the trusted display")
 		}
-		saved_table_used := table_used
+		saved_table_used    := table_used
 		saved_scratch_count := scratch_count
-		poll_args := [1]Value{{kind = .Integer, integer = ticket}}
-		result := call_isolated(&poll_cmd, poll_args[:])
+		poll_args := [1]Value {{kind = .Integer, integer = ticket}}
+		result    := call_isolated(&poll_cmd, poll_args[:])
 		if failed {
 			return {}
 		}
 		if len(result.record) >= size_of(pr.Plan_Generation_Row) {
 			// Keep only the single committed generation row written at result[0].
 			result.record = result.record[:size_of(pr.Plan_Generation_Row)]
-			table_used = saved_table_used + size_of(pr.Plan_Generation_Row)
+			table_used    = saved_table_used + size_of(pr.Plan_Generation_Row)
 			return result
 		}
 		// Still waiting on the trusted display: reclaim temporary scratch/table space.
-		table_used = saved_table_used
+		table_used    = saved_table_used
 		scratch_count = saved_scratch_count
 		now := system.time()
 		if now >= deadline {
@@ -215,7 +218,7 @@ plans_apply_command :: proc "contextless" (arguments: []Value) -> Value {
 	apply_cmd := plans_export_command(sandbox_number, plans_file, "apply", "plans.apply") or {
 		return {}
 	}
-	apply_args := [3]Value{
+	apply_args := [3]Value {
 		{kind = .Text, text = plan_name},
 		{kind = .Table, record = rows_bytes, file = plans_file, detail = apply_cmd.function.parameter_details[1]},
 		{kind = .Record, record = expected_bytes[:], file = plans_file, detail = apply_cmd.function.parameter_details[2]},
@@ -252,7 +255,7 @@ plans_rollback_command :: proc "contextless" (arguments: []Value) -> Value {
 		rb_cmd := plans_export_command(sandbox_number, plans_file, "rollback_to", "plans.rollback") or {
 			return {}
 		}
-		rb_args := [1]Value{{kind = .Integer, integer = target_generation}}
+		rb_args   := [1]Value {{kind = .Integer, integer = target_generation}}
 		ticket_val = call_isolated(&rb_cmd, rb_args[:])
 	} else {
 		rb_cmd := plans_export_command(sandbox_number, plans_file, "rollback", "plans.rollback") or {

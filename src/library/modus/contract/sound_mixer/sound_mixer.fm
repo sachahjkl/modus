@@ -80,13 +80,13 @@ Capture_Indicator_State :: enum u32 {
 
 // Explicit refusal reason returned by mixer, capture, and clock drift borders.
 Mixer_Refusal :: enum u32 {
-	None                     = 0,
-	Too_Many_Streams         = 1,
-	Invalid_Slot             = 2,
-	Slot_Not_Open            = 3,
-	Gain_Out_Of_Range        = 4,
-	Empty_Buffer             = 5,
-	Frame_Range_Overflow     = 6,
+	None = 0,
+	Too_Many_Streams     = 1,
+	Invalid_Slot         = 2,
+	Slot_Not_Open        = 3,
+	Gain_Out_Of_Range    = 4,
+	Empty_Buffer         = 5,
+	Frame_Range_Overflow = 6,
 	Too_Many_Capture_Readers = 7,
 	Invalid_Capture_Reader   = 8,
 	Capture_Reader_Not_Open  = 9,
@@ -111,10 +111,10 @@ mixer_refusal_of_word :: proc "contextless" (word: u32) -> (refusal: Mixer_Refus
 
 // One client playback stream slot inside Mixer_State.
 Mixer_Stream_Slot :: struct {
-	state:          Stream_Slot_State,
-	gain_q16:       u32, // Fixed-point Q16 gain in [0, GAIN_UNITY].
-	start_frame:    u64, // Timeline frame index corresponding to frames[0].
-	frames:         []Stereo_Frame, // Caller-owned PCM frames; not owned or freed by the mixer.
+	state:       Stream_Slot_State,
+	gain_q16:    u32, // Fixed-point Q16 gain in [0, GAIN_UNITY].
+	start_frame: u64, // Timeline frame index corresponding to frames[0].
+	frames:      []Stereo_Frame, // Caller-owned PCM frames; not owned or freed by the mixer.
 	underrun_count: u64, // Periods where this active stream ran short before period end.
 	frames_mixed:   u64, // Total frames read from this stream across rendered periods.
 }
@@ -122,7 +122,7 @@ Mixer_Stream_Slot :: struct {
 // Multi-stream 48 kHz stereo PCM mixer state. Zero-initialized state has zero
 // active streams and renders silence.
 Mixer_State :: struct {
-	slots:               [MAX_MIXER_STREAMS]Mixer_Stream_Slot,
+	slots: [MAX_MIXER_STREAMS]Mixer_Stream_Slot,
 	active_stream_count: u32,
 	total_underruns:     u64,
 	periods_rendered:    u64,
@@ -133,7 +133,7 @@ Mixer_State :: struct {
 Capture_State :: struct {
 	reader_open:         [MAX_CAPTURE_READERS]bool,
 	active_reader_count: u32,
-	indicator:           Capture_Indicator_State,
+	indicator: Capture_Indicator_State,
 }
 
 // Pure integer fixed-point hardware clock drift estimator.
@@ -187,7 +187,8 @@ mixer_open_stream :: proc "contextless" (mixer: ^Mixer_State, start_frame: u64 =
 	if gain_q16 > GAIN_UNITY {
 		return 0, .Gain_Out_Of_Range
 	}
-	for index in u32(0) ..< MAX_MIXER_STREAMS {
+
+	for index in u32(0)..<MAX_MIXER_STREAMS {
 		if mixer.slots[index].state == .Free {
 			mixer.slots[index] = Mixer_Stream_Slot {
 				state       = .Active,
@@ -198,6 +199,7 @@ mixer_open_stream :: proc "contextless" (mixer: ^Mixer_State, start_frame: u64 =
 			return index, .None
 		}
 	}
+
 	return 0, .Too_Many_Streams
 }
 
@@ -240,7 +242,7 @@ mixer_set_muted :: proc "contextless" (mixer: ^Mixer_State, slot_index: u32, mut
 	if mixer.slots[slot_index].state == .Free {
 		return .Slot_Not_Open
 	}
-	mixer.slots[slot_index].state = muted ? .Muted : .Active
+	mixer.slots[slot_index].state = muted ? .Muted: .Active
 	return .None
 }
 
@@ -261,7 +263,7 @@ mixer_submit_frames :: proc "contextless" (mixer: ^Mixer_State, slot_index: u32,
 		return .Frame_Range_Overflow
 	}
 	mixer.slots[slot_index].start_frame = start_frame
-	mixer.slots[slot_index].frames = frames
+	mixer.slots[slot_index].frames      = frames
 	return .None
 }
 
@@ -286,7 +288,7 @@ mixer_render_period :: proc "contextless" (mixer: ^Mixer_State, out_stereo_frame
 	// Account per-stream underruns once per rendered period for active slots
 	// whose start_frame is inside or before this period yet whose queued buffer
 	// ends before period_end.
-	for index in 0 ..< MAX_MIXER_STREAMS {
+	for index in 0..<MAX_MIXER_STREAMS {
 		slot := &mixer.slots[index]
 		switch slot.state {
 		case .Free, .Muted:
@@ -294,7 +296,7 @@ mixer_render_period :: proc "contextless" (mixer: ^Mixer_State, out_stereo_frame
 		case .Active:
 			slot_end := slot.start_frame + u64(len(slot.frames))
 			if slot.start_frame < period_end && slot_end < period_end {
-				slot.underrun_count += 1
+				slot.underrun_count   += 1
 				mixer.total_underruns += 1
 			}
 		}
@@ -306,17 +308,18 @@ mixer_render_period :: proc "contextless" (mixer: ^Mixer_State, out_stereo_frame
 	accum_right: [RENDER_CHUNK_FRAMES]i32
 
 	offset := u64(0)
-	for offset < period_count {
-		chunk_len := min(u64(RENDER_CHUNK_FRAMES), period_count - offset)
-		chunk_start := period_start_frame + offset
-		chunk_end := chunk_start + chunk_len
 
-		for i in u64(0) ..< chunk_len {
-			accum_left[i] = 0
+	for offset < period_count {
+		chunk_len   := min(u64(RENDER_CHUNK_FRAMES), period_count - offset)
+		chunk_start := period_start_frame + offset
+		chunk_end   := chunk_start + chunk_len
+
+		for i in u64(0)..<chunk_len {
+			accum_left[i]  = 0
 			accum_right[i] = 0
 		}
 
-		for slot_idx in 0 ..< MAX_MIXER_STREAMS {
+		for slot_idx in 0..<MAX_MIXER_STREAMS {
 			slot := &mixer.slots[slot_idx]
 			switch slot.state {
 			case .Free, .Muted:
@@ -325,31 +328,34 @@ mixer_render_period :: proc "contextless" (mixer: ^Mixer_State, out_stereo_frame
 				if len(slot.frames) == 0 {
 					continue
 				}
-				slot_end := slot.start_frame + u64(len(slot.frames))
+				slot_end      := slot.start_frame + u64(len(slot.frames))
 				overlap_start := max(chunk_start, slot.start_frame)
-				overlap_end := min(chunk_end, slot_end)
+				overlap_end   := min(chunk_end, slot_end)
 				if overlap_start >= overlap_end {
 					continue
 				}
-				gain := slot.gain_q16
+				gain       := slot.gain_q16
 				local_base := overlap_start - chunk_start
-				src_base := overlap_start - slot.start_frame
-				count := overlap_end - overlap_start
-				for i in u64(0) ..< count {
+				src_base   := overlap_start - slot.start_frame
+				count      := overlap_end - overlap_start
+
+				for i in u64(0)..<count {
 					frame := slot.frames[src_base + i]
-					accum_left[local_base + i] += scale_sample_q16(frame.left, gain)
+					accum_left[local_base + i]  += scale_sample_q16(frame.left, gain)
 					accum_right[local_base + i] += scale_sample_q16(frame.right, gain)
 				}
+
 				slot.frames_mixed += count
 			}
 		}
 
-		for i in u64(0) ..< chunk_len {
+		for i in u64(0)..<chunk_len {
 			out_stereo_frames[offset + i] = Stereo_Frame {
 				left  = clamp_i32_to_i16(accum_left[i]),
 				right = clamp_i32_to_i16(accum_right[i]),
 			}
 		}
+
 		offset += chunk_len
 	}
 
@@ -363,14 +369,16 @@ capture_open_reader :: proc "contextless" (state: ^Capture_State) -> (reader_ind
 	if state == nil {
 		return 0, .Invalid_Capture_Reader
 	}
-	for index in u32(0) ..< MAX_CAPTURE_READERS {
+
+	for index in u32(0)..<MAX_CAPTURE_READERS {
 		if !state.reader_open[index] {
-			state.reader_open[index] = true
+			state.reader_open[index]   = true
 			state.active_reader_count += 1
 			state.indicator = .Active
 			return index, .None
 		}
 	}
+
 	return 0, .Too_Many_Capture_Readers
 }
 
@@ -387,7 +395,7 @@ capture_close_reader :: proc "contextless" (state: ^Capture_State, reader_index:
 	if state.active_reader_count > 0 {
 		state.active_reader_count -= 1
 	}
-	state.indicator = state.active_reader_count > 0 ? .Active : .Off
+	state.indicator = state.active_reader_count > 0 ? .Active: .Off
 	return .None
 }
 
@@ -420,18 +428,20 @@ capture_clear_indicator :: proc "contextless" (state: ^Capture_State) -> Mixer_R
 @(private = "file")
 div_u128_by_u64 :: proc "contextless" (dividend: u128, divisor: u64) -> (quotient: u128, remainder: u64) {
 	rem: u128 = 0
-	q: u128 = 0
-	div := u128(divisor)
-	for shift := u32(127); ; shift -= 1 {
+	q: u128   = 0
+	div      := u128(divisor)
+
+	for shift := u32(127);; shift -= 1 {
 		rem = (rem << 1) | ((dividend >> shift) & 1)
 		if rem >= div {
 			rem -= div
-			q |= u128(1) << shift
+			q   |= u128(1) << shift
 		}
 		if shift == 0 {
 			break
 		}
 	}
+
 	return q, u64(rem)
 }
 
@@ -446,29 +456,29 @@ compute_raw_drift_ppm :: proc "contextless" (elapsed_frames: u64, elapsed_ns: u6
 	// Avoid overflowing u64 divisor (elapsed_ns * 6). When elapsed_ns exceeds
 	// max(u64)/6 (~3.07e18 ns, >97 years), scale both sides down by 8.
 	frames_u128 := u128(elapsed_frames)
-	ns_u64 := elapsed_ns
+	ns_u64      := elapsed_ns
 	if ns_u64 > max(u64) / timed_stream.FRAMES_IN_A_STEP {
 		frames_u128 >>= 3
-		ns_u64 >>= 3
+		ns_u64      >>= 3
 		if ns_u64 == 0 {
 			return 0, false
 		}
 	}
-	actual_scaled := frames_u128 * u128(timed_stream.NANOSECONDS_IN_A_STEP)
+	actual_scaled  := frames_u128 * u128(timed_stream.NANOSECONDS_IN_A_STEP)
 	nominal_scaled := u128(ns_u64) * u128(timed_stream.FRAMES_IN_A_STEP)
-	denominator := ns_u64 * timed_stream.FRAMES_IN_A_STEP
+	denominator    := ns_u64 * timed_stream.FRAMES_IN_A_STEP
 
 	negative := actual_scaled < nominal_scaled
-	diff := negative ? (nominal_scaled - actual_scaled) : (actual_scaled - nominal_scaled)
+	diff     := negative ? (nominal_scaled - actual_scaled): (actual_scaled - nominal_scaled)
 
 	// Scale difference by 1_000_000 (parts per million) and round to nearest.
 	numerator := diff * u128(PPM_SCALE) + u128(denominator / 2)
-	q, _ := div_u128_by_u64(numerator, denominator)
+	q, _      := div_u128_by_u64(numerator, denominator)
 	if q > u128(max(i64) - 1) {
-		return negative ? -max(i64) : max(i64), true
+		return negative ? - max(i64): max(i64), true
 	}
 	magnitude := i64(q)
-	return negative ? -magnitude : magnitude, true
+	return negative ? - magnitude: magnitude, true
 }
 
 // clamp_drift_ppm clamps a raw ppm measurement to [-DRIFT_PPM_LIMIT, DRIFT_PPM_LIMIT].
@@ -494,16 +504,16 @@ clock_drift_observe :: proc "contextless" (tracker: ^Clock_Drift_Tracker, frame_
 		return .Invalid_Clock_Sample
 	}
 	if !tracker.initialized {
-		tracker.initialized = true
-		tracker.anchor_frame = frame_count
-		tracker.anchor_time_ns = monotonic_ns
-		tracker.last_frame = frame_count
-		tracker.last_time_ns = monotonic_ns
+		tracker.initialized       = true
+		tracker.anchor_frame      = frame_count
+		tracker.anchor_time_ns    = monotonic_ns
+		tracker.last_frame        = frame_count
+		tracker.last_time_ns      = monotonic_ns
 		tracker.total_good_frames = 0
-		tracker.total_good_ns = 0
-		tracker.sample_count = 1
-		tracker.outlier_count = 0
-		tracker.drift_ppm = 0
+		tracker.total_good_ns     = 0
+		tracker.sample_count      = 1
+		tracker.outlier_count     = 0
+		tracker.drift_ppm         = 0
 		return .None
 	}
 	if monotonic_ns < tracker.last_time_ns || frame_count < tracker.last_frame {
@@ -514,7 +524,7 @@ clock_drift_observe :: proc "contextless" (tracker: ^Clock_Drift_Tracker, frame_
 	}
 
 	step_frames := frame_count - tracker.last_frame
-	step_ns := monotonic_ns - tracker.last_time_ns
+	step_ns     := monotonic_ns - tracker.last_time_ns
 
 	step_ppm := compute_raw_drift_ppm(step_frames, step_ns) or {
 		return .Invalid_Clock_Sample
@@ -522,8 +532,8 @@ clock_drift_observe :: proc "contextless" (tracker: ^Clock_Drift_Tracker, frame_
 	if step_ppm > DRIFT_OUTLIER_PPM_LIMIT || step_ppm < -DRIFT_OUTLIER_PPM_LIMIT {
 		// Advance the reference point past the transient stall so the next
 		// normal completion interval measures cleanly without including the gap.
-		tracker.last_frame = frame_count
-		tracker.last_time_ns = monotonic_ns
+		tracker.last_frame     = frame_count
+		tracker.last_time_ns   = monotonic_ns
 		tracker.outlier_count += 1
 		return .None
 	}
@@ -532,10 +542,10 @@ clock_drift_observe :: proc "contextless" (tracker: ^Clock_Drift_Tracker, frame_
 		return .Frame_Range_Overflow
 	}
 	tracker.total_good_frames += step_frames
-	tracker.total_good_ns += step_ns
-	tracker.last_frame = frame_count
-	tracker.last_time_ns = monotonic_ns
-	tracker.sample_count += 1
+	tracker.total_good_ns     += step_ns
+	tracker.last_frame         = frame_count
+	tracker.last_time_ns       = monotonic_ns
+	tracker.sample_count      += 1
 
 	cumulative_ppm := compute_raw_drift_ppm(tracker.total_good_frames, tracker.total_good_ns) or {
 		return .Invalid_Clock_Sample
@@ -548,12 +558,12 @@ clock_drift_observe :: proc "contextless" (tracker: ^Clock_Drift_Tracker, frame_
 // over elapsed_ns monotonic nanoseconds at the tracker's adjusted rate,
 // rounded to the nearest frame, with zero floating-point drift.
 clock_drift_predict_frames :: proc "contextless" (tracker: ^Clock_Drift_Tracker, elapsed_ns: u64) -> (frames: u64, ok: bool) {
-	ppm := tracker != nil ? clamp_drift_ppm(tracker.drift_ppm) : 0
+	ppm        := tracker != nil ?clamp_drift_ppm(tracker.drift_ppm): 0
 	rate_scale := u64(PPM_SCALE + ppm) // Always in [999_500, 1_000_500].
 	// frames = round(elapsed_ns * 6 * (1_000_000 + ppm) / (125_000 * 1_000_000))
 	denominator := u64(timed_stream.NANOSECONDS_IN_A_STEP) * u64(PPM_SCALE)
-	numerator := u128(elapsed_ns) * u128(u64(timed_stream.FRAMES_IN_A_STEP) * rate_scale) + u128(denominator / 2)
-	q, _ := div_u128_by_u64(numerator, denominator)
+	numerator   := u128(elapsed_ns) * u128(u64(timed_stream.FRAMES_IN_A_STEP) * rate_scale) + u128(denominator / 2)
+	q, _        := div_u128_by_u64(numerator, denominator)
 	if q > u128(max(u64)) {
 		return 0, false
 	}
@@ -564,12 +574,12 @@ clock_drift_predict_frames :: proc "contextless" (tracker: ^Clock_Drift_Tracker,
 // for elapsed_frames hardware frames at the tracker's adjusted rate, rounded
 // to the nearest nanosecond.
 clock_drift_predict_time_ns :: proc "contextless" (tracker: ^Clock_Drift_Tracker, elapsed_frames: u64) -> (elapsed_ns: u64, ok: bool) {
-	ppm := tracker != nil ? clamp_drift_ppm(tracker.drift_ppm) : 0
+	ppm        := tracker != nil ?clamp_drift_ppm(tracker.drift_ppm): 0
 	rate_scale := u64(PPM_SCALE + ppm)
 	// ns = round(elapsed_frames * 125_000 * 1_000_000 / (6 * (1_000_000 + ppm)))
 	denominator := u64(timed_stream.FRAMES_IN_A_STEP) * rate_scale
-	numerator := u128(elapsed_frames) * u128(u64(timed_stream.NANOSECONDS_IN_A_STEP) * u64(PPM_SCALE)) + u128(denominator / 2)
-	q, _ := div_u128_by_u64(numerator, denominator)
+	numerator   := u128(elapsed_frames) * u128(u64(timed_stream.NANOSECONDS_IN_A_STEP) * u64(PPM_SCALE)) + u128(denominator / 2)
+	q, _        := div_u128_by_u64(numerator, denominator)
 	if q > u128(max(u64)) {
 		return 0, false
 	}
@@ -579,7 +589,7 @@ clock_drift_predict_time_ns :: proc "contextless" (tracker: ^Clock_Drift_Tracker
 // clock_drift_adjusted_rate_milli_hz returns the exact adjusted sample rate in
 // millihertz (48_000_000 at 0 ppm, 48_004_800 at +100 ppm, 47_988_000 at -250 ppm).
 clock_drift_adjusted_rate_milli_hz :: proc "contextless" (tracker: ^Clock_Drift_Tracker) -> u64 {
-	ppm := tracker != nil ? clamp_drift_ppm(tracker.drift_ppm) : 0
+	ppm := tracker != nil ?clamp_drift_ppm(tracker.drift_ppm): 0
 	// 48000 Hz * 1000 mHz/Hz * (1_000_000 + ppm) / 1_000_000 = 48 * (1_000_000 + ppm)
 	return u64(48) * u64(PPM_SCALE + ppm)
 }

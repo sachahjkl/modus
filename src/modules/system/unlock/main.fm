@@ -145,15 +145,15 @@ MODULE_START_OBJECTS :: system.Start_Object.[DERIVATION_MEMORY_PAGES]
 
 // The tool counts the module, its stack, its window at the largest scale and
 // the Argon2id work buffer in MODULE_START_OBJECTS.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WIDTH, window_height = WIFI_HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {threads = 2, window_width = WIDTH, window_height = WIFI_HEIGHT}
 
 // The cost record of the export argon2id of the module cryptography: the
 // same fields, in the same order (src/modules/libraries/cryptography).
 Argon2id_Cost :: struct {
 	memory_kibibytes: i64,
-	passes:           i64,
-	lanes:            i64,
-	tag_bytes:        i64,
+	passes:    i64,
+	lanes:     i64,
+	tag_bytes: i64,
 }
 
 #foreign _ {
@@ -189,8 +189,8 @@ Session_Picker_State :: enum u8 {
 }
 
 Session_Picker_UI :: struct {
-	state:            Session_Picker_State,
-	hover:            int,
+	state: Session_Picker_State,
+	hover: int,
 	pointer_was_down: bool,
 	select_box:       Login_Rect,
 	dropdown_boxes:   [SESSION_CAPACITY]Login_Rect,
@@ -372,15 +372,15 @@ removal_target_name_length: int
 
 // principal_file_object returns the store object name of `slot`.
 principal_file_object :: proc "contextless" (out: ^[32]u8, slot: u64) -> string {
-	resolved := slot != principals.MACHINE && slot < principals.PRINCIPAL_CAPACITY ? slot : 1
-	obj, _ := principals.principal_file_object_name(out, resolved)
+	resolved := slot != principals.MACHINE && slot < principals.PRINCIPAL_CAPACITY ?slot: 1
+	obj, _   := principals.principal_file_object_name(out, resolved)
 	return obj
 }
 
 // principal_recovery_object returns the non-TPM recovery object name of `slot`.
 principal_recovery_object :: proc "contextless" (out: ^[32]u8, slot: u64) -> string {
-	resolved := slot != principals.MACHINE && slot < principals.PRINCIPAL_CAPACITY ? slot : 1
-	obj, _ := principals.principal_recovery_object_name(out, resolved)
+	resolved := slot != principals.MACHINE && slot < principals.PRINCIPAL_CAPACITY ?slot: 1
+	obj, _   := principals.principal_recovery_object_name(out, resolved)
 	return obj
 }
 
@@ -402,11 +402,11 @@ object_versions_erase :: proc "contextless" (object: string) {
 	switch {
 	case status == .Failed:
 		fields := errors.error_record_fact_fields(error)
-		system.log_fact(.Info, Versions_Erase_Failed{kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, object = object_field(object)})
+		system.log_fact(.Info, Versions_Erase_Failed {kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, object = object_field(object)})
 	case status != .Ok:
-		system.log_fact(.Info, Versions_Not_Erased{status_word = u64(status), object = object_field(object)})
+		system.log_fact(.Info, Versions_Not_Erased {status_word = u64(status), object = object_field(object)})
 	case measure.versions != 0 || measure.damaged != 0:
-		system.log_fact(.Info, Versions_Erased{versions = u64(measure.versions), zeroed = u64(measure.zeroed), kept = u64(measure.kept), damaged = u64(measure.damaged), object = object_field(object)})
+		system.log_fact(.Info, Versions_Erased {versions = u64(measure.versions), zeroed = u64(measure.zeroed), kept = u64(measure.kept), damaged = u64(measure.damaged), object = object_field(object)})
 	}
 }
 
@@ -414,8 +414,8 @@ object_versions_erase :: proc "contextless" (object: string) {
 // waits for its completion. values is passed by pointer so key commands leave
 // no copy in the call parameter slot.
 root_command :: proc "contextless" (kind: root_ring.Root_Command, values: ^[7]u64) -> (completion: ring.Record, answered: bool) {
-	request_tag += 1
-	command_record := ring.Record{kind = u32(kind), tag = request_tag, values = values^}
+	request_tag    += 1
+	command_record := ring.Record {kind = u32(kind), tag = request_tag, values = values^}
 	sent := system.send(&requests.commands, command_record)
 	// Key commands carry secrets in values: leave no copy on this stack.
 	erase(([^]u8)(&command_record)[:size_of(command_record)])
@@ -423,12 +423,14 @@ root_command :: proc "contextless" (kind: root_ring.Root_Command, values: ^[7]u6
 		return {}, false
 	}
 	limit := system.time() + ROOT_ANSWER_LIMIT
+
 	for {
 		for record in system.receive(&requests.completions) {
 			if record.tag == request_tag {
 				return record, true
 			}
 		}
+
 		wait: system.Wait
 		system.wait_records(&wait, &requests.completions)
 		if system.wait_end(&wait, limit) >= limit {
@@ -440,24 +442,24 @@ root_command :: proc "contextless" (kind: root_ring.Root_Command, values: ^[7]u6
 // record_give gives the public part of the record and its explicit slot to
 // the root service, and checks that the root service assigned that exact slot.
 record_give :: proc "contextless" (slot: u64) -> bool {
-	key := transmute([4]u64)signing_public_key
+	key    := transmute([4]u64) signing_public_key
 	packed := principals.record_name_and_slot_pack(the_name(), slot)
-	record_values := [7]u64{key[0], key[1], key[2], key[3], packed[0], packed[1], packed[2]}
+	record_values        := [7]u64 {key[0], key[1], key[2], key[3], packed[0], packed[1], packed[2]}
 	completion, answered := root_command(.Principal_Record, &record_values)
 	if !answered || completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
-		system.log_fact(.Info, Record_Not_Taken{outcome = outcome_field(completion.kind), principal_name = principal_name_field()})
+		system.log_fact(.Info, Record_Not_Taken {outcome = outcome_field(completion.kind), principal_name = principal_name_field()})
 		return false
 	}
 	if slot != principals.MACHINE && completion.values[0] != slot {
-		system.log_fact(.Info, Record_Not_Taken{outcome = outcome_field(u32(call_outcome.Call_Outcome.Wrong_State)), principal_name = principal_name_field()})
+		system.log_fact(.Info, Record_Not_Taken {outcome = outcome_field(u32(call_outcome.Call_Outcome.Wrong_State)), principal_name = principal_name_field()})
 		return false
 	}
-	number = completion.values[0]
-	words := transmute([4]u64)identifier
-	id_values := [7]u64{words[0], words[1], words[2], words[3], number, 0, 0}
+	number     = completion.values[0]
+	words     := transmute([4]u64) identifier
+	id_values := [7]u64 {words[0], words[1], words[2], words[3], number, 0, 0}
 	identified, identifier_answered := root_command(.Principal_Identifier, &id_values)
 	if !identifier_answered || identified.kind != u32(call_outcome.Call_Outcome.Succeeded) {
-		system.log_fact(.Info, Record_Not_Taken{outcome = outcome_field(identified.kind), principal_name = principal_name_field()})
+		system.log_fact(.Info, Record_Not_Taken {outcome = outcome_field(identified.kind), principal_name = principal_name_field()})
 		return false
 	}
 	return true
@@ -468,7 +470,7 @@ record_give :: proc "contextless" (slot: u64) -> bool {
 identifier_draw :: proc "contextless" () -> bool {
 	error: errors.Error_Record
 	if !random.fill_for_a_key(&generator, identifier[:], .Processor, &error) || principals.identifier_is_zero(identifier[:]) {
-		system.log_fact(.Info, Principal_Not_Created_Seed_Too_Weak{})
+		system.log_fact(.Info, Principal_Not_Created_Seed_Too_Weak {})
 		message, message_failed = "The seed of the machine is too weak for a key.", true
 		return false
 	}
@@ -479,18 +481,18 @@ identifier_draw :: proc "contextless" () -> bool {
 // record.
 derive :: proc "contextless" (passphrase: []u8, salt_bytes: []u8, key: ^[principals.KEY_SIZE]u8) -> bool {
 	password := string(passphrase)
-	salt := string(salt_bytes)
-	result := key^[:]
+	salt     := string(salt_bytes)
+	result   := key^[:]
 	error: errors.Error_Record
 	cost := Argon2id_Cost {
 		memory_kibibytes = principals.DERIVATION_MEMORY_KIBIBYTES,
-		passes           = principals.DERIVATION_PASSES,
-		lanes            = 1,
-		tag_bytes        = principals.KEY_SIZE,
+		passes    = principals.DERIVATION_PASSES,
+		lanes     = 1,
+		tag_bytes = principals.KEY_SIZE,
 	}
 	outcome, count := argon2id(&password, &salt, &cost, &work, &result, &error)
 	if outcome != .Succeeded || count != principals.KEY_SIZE {
-		system.log_fact(.Info, Derivation_Refused{error_kind = error.kind, error_argument = error.argument})
+		system.log_fact(.Info, Derivation_Refused {error_kind = error.kind, error_argument = error.argument})
 		return false
 	}
 	return true
@@ -506,8 +508,8 @@ public_keys_of :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SIZE]u8)
 	}
 	base_point: [32]u8
 	base_point[0] = 9 // The base point of X25519 (RFC 7748, section 4.1).
-	scalar := string(secrets^[32:])
-	point := string(base_point[:])
+	scalar       := string(secrets^[32:])
+	point        := string(base_point[:])
 	unlocking_result := unlocking[:]
 	if crypto_outcome, crypto_count := x25519(&scalar, &point, &unlocking_result, &error); crypto_outcome != .Succeeded || crypto_count != 32 {
 		return {}, {}, false
@@ -524,9 +526,9 @@ create :: proc "contextless" () {
 		return
 	}
 	if has_tpm {
-		system.log_fact(.Info, New_Principal_Sealed_Without_Secure_Boot{})
+		system.log_fact(.Info, New_Principal_Sealed_Without_Secure_Boot {})
 	} else {
-		system.log_fact(.Info, New_Principal_Sealed_Without_Tpm{})
+		system.log_fact(.Info, New_Principal_Sealed_Without_Tpm {})
 	}
 	secrets: [principals.SECRET_KEYS_SIZE]u8
 	defer erase(secrets[:])
@@ -534,7 +536,7 @@ create :: proc "contextless" () {
 	// The keys come from the generator of this process, seeded by the root
 	// service from the sources of the processor; a weak seed is refused.
 	if !random.fill_for_a_key(&generator, secrets[:], .Processor, &error) {
-		system.log_fact(.Info, Principal_Not_Created_Seed_Too_Weak{})
+		system.log_fact(.Info, Principal_Not_Created_Seed_Too_Weak {})
 		message, message_failed = "The seed of the machine is too weak for a key.", true
 		return
 	}
@@ -549,8 +551,8 @@ create :: proc "contextless" () {
 	}
 	file.name, file.name_length = name, name_length
 	file.identifier = identifier
-	file.hints = unlock_hints_capture()
-	unlock_hints = file.hints
+	file.hints      = unlock_hints_capture()
+	unlock_hints    = file.hints
 	signing_public_key, unlock_public_key = file.signing_public_key, file.unlock_public_key
 	principal_form = .Passphrase
 	derived := passphrase_file_seal(&secrets, &file, &file_bytes) or {
@@ -559,7 +561,7 @@ create :: proc "contextless" () {
 	file_obj_buf: [32]u8
 	file_obj := principal_file_object(&file_obj_buf, creation_slot)
 	if _, status := storage.write(&client, storage.ROOT, file_obj, file_bytes[:]); status != .Ok {
-		system.log_fact(.Info, Principal_File_Not_Kept{status_word = u64(status)})
+		system.log_fact(.Info, Principal_File_Not_Kept {status_word = u64(status)})
 		message, message_failed = "The store did not keep the account.", true
 		return
 	}
@@ -568,7 +570,7 @@ create :: proc "contextless" () {
 		return
 	}
 	principal_pin_after_creation(file_bytes[:])
-	system.log_fact(.Info, Principal_Created{principal = number, derivation = derivation_field(derived), principal_name = principal_name_field()})
+	system.log_fact(.Info, Principal_Created {principal = number, derivation = derivation_field(derived), principal_name = principal_name_field()})
 	session_start(&secrets, root_ring.Principal_Key_Origin.New)
 }
 
@@ -605,7 +607,7 @@ passphrase_file_seal :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SI
 	// A new salt and a new nonce at each seal: a nonce is never used again
 	// under one key.
 	if !random.fill_for_a_key(&generator, sealed_file.salt[:], .Processor, &error) || !random.fill_for_a_key(&generator, sealed_file.nonce[:], .Processor, &error) {
-		system.log_fact(.Info, Keys_Not_Sealed_Seed_Too_Weak{})
+		system.log_fact(.Info, Keys_Not_Sealed_Seed_Too_Weak {})
 		message, message_failed = "The seed of the machine is too weak for a key.", true
 		return 0, false
 	}
@@ -616,11 +618,11 @@ passphrase_file_seal :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SI
 	}
 	derived = system.time() - started
 	principals.file_encode(sealed_file, sealed_bytes)
-	key_text := string(key[:])
+	key_text   := string(key[:])
 	nonce_text := string(sealed_file.nonce[:])
 	additional := string(principals.file_additional_data(sealed_bytes))
-	text := string(secrets^[:])
-	sealed := sealed_file.sealed[:]
+	text       := string(secrets^[:])
+	sealed     := sealed_file.sealed[:]
 	if crypto_outcome, crypto_count := seal_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &text, &sealed, &error); crypto_outcome != .Succeeded || crypto_count != principals.SEALED_SIZE {
 		message, message_failed = "The keys were not sealed: cryptography refused the seal.", true
 		return 0, false
@@ -660,11 +662,11 @@ principal_keys_open :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SIZ
 		return .Derivation_Failed
 	}
 	error: errors.Error_Record
-	key_text := string(key[:])
+	key_text   := string(key[:])
 	nonce_text := string(file.nonce[:])
 	additional := string(principals.file_additional_data(&file_bytes))
-	sealed := string(file.sealed[:])
-	result := secrets^[:]
+	sealed     := string(file.sealed[:])
+	result     := secrets^[:]
 	if crypto_outcome, crypto_count := open_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &sealed, &result, &error); crypto_outcome != .Succeeded || crypto_count != principals.SECRET_KEYS_SIZE {
 		return .Wrong
 	}
@@ -689,30 +691,30 @@ passphrase_try :: proc "contextless" () {
 	case .Wrong:
 		refusals += 1
 		if sealed_by_the_tpm {
-			system.log_fact(.Info, Passphrase_Wrong_Counted_By_Tpm{principal = number, refusals = refusals, principal_name = principal_name_field()})
+			system.log_fact(.Info, Passphrase_Wrong_Counted_By_Tpm {principal = number, refusals = refusals, principal_name = principal_name_field()})
 			message, message_failed = "Wrong passphrase: the TPM counts each wrong try.", true
 		} else {
-			system.log_fact(.Info, Passphrase_Wrong{principal = number, refusals = refusals, principal_name = principal_name_field()})
+			system.log_fact(.Info, Passphrase_Wrong {principal = number, refusals = refusals, principal_name = principal_name_field()})
 			message, message_failed = "Wrong passphrase: nothing is unlocked.", true
 		}
 	case .Locked_Out:
-		system.log_fact(.Info, Passphrase_Locked_Out{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Passphrase_Locked_Out {principal = number, principal_name = principal_name_field()})
 		principal_recovery_ask("The TPM refuses tries for now: type your recovery key.")
 	case .Tpm_Refused:
 		principal_recovery_ask("The TPM refused: type your recovery key.")
 	case .Not_Consistent:
 		if sealed_by_the_tpm {
-			system.log_fact(.Info, Keys_Not_Consistent_With_Tpm_Secret{principal = number})
+			system.log_fact(.Info, Keys_Not_Consistent_With_Tpm_Secret {principal = number})
 			principal_recovery_ask("The file is not consistent: type your recovery key.")
 		} else {
-			system.log_fact(.Info, Keys_Do_Not_Match_Public_Keys{principal = number})
+			system.log_fact(.Info, Keys_Do_Not_Match_Public_Keys {principal = number})
 			message, message_failed = "The record is not consistent: nothing is unlocked.", true
 		}
 	case .Opened:
 		if sealed_by_the_tpm {
-			system.log_fact(.Info, Keys_Released_By_Tpm{principal = number, principal_name = principal_name_field()})
+			system.log_fact(.Info, Keys_Released_By_Tpm {principal = number, principal_name = principal_name_field()})
 		} else {
-			system.log_fact(.Info, Passphrase_Opened_Seal{principal = number, principal_name = principal_name_field()})
+			system.log_fact(.Info, Passphrase_Opened_Seal {principal = number, principal_name = principal_name_field()})
 		}
 		session_start(&secrets, root_ring.Principal_Key_Origin.Opened)
 	}
@@ -731,14 +733,14 @@ machine_key_give :: proc "contextless" (machine_key: ^[principals.MACHINE_KEY_SI
 		object_versions_erase(principals.MACHINE_OBJECT)
 	}
 	table_key := disk_process.table_key_of_machine_key(machine_key)
-	values := transmute([4]u64)table_key
+	values    := transmute([4]u64) table_key
 	defer erase(table_key[:])
 	defer erase(([^]u8)(rawptr(&values))[:size_of(values)])
-	cmd_values := [7]u64{values[0], values[1], values[2], values[3], u64(origin), 0, 0}
+	cmd_values := [7]u64 {values[0], values[1], values[2], values[3], u64(origin), 0, 0}
 	defer erase(([^]u8)(&cmd_values)[:size_of(cmd_values)])
 	completion, answered := root_command(.Machine_Key, &cmd_values)
 	if !answered || completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
-		system.log_fact(.Info, Machine_Table_Key_Not_Taken{outcome = outcome_field(completion.kind)})
+		system.log_fact(.Info, Machine_Table_Key_Not_Taken {outcome = outcome_field(completion.kind)})
 		return false
 	}
 	return true
@@ -761,25 +763,25 @@ after_machine :: proc "contextless" () {
 // service runs.
 principal_ask :: proc "contextless" () {
 	if principal_form == .Sealed_By_The_Tpm && !has_tpm {
-		system.log_fact(.Info, Principal_Keys_Need_Tpm{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Principal_Keys_Need_Tpm {principal = number, principal_name = principal_name_field()})
 		principal_recovery_ask("No TPM: type your recovery key.")
 		return
 	}
 	mode = .Unlock
 	message, message_failed = "", false
-	system.log_fact(.Info, Principal_Locked{principal = number, principal_name = principal_name_field()})
+	system.log_fact(.Info, Principal_Locked {principal = number, principal_name = principal_name_field()})
 }
 
 // no_screen_stop ends a run that needs typing on a machine with no screen,
 // with one line that names what cannot be typed and what stays absent. The
 // root service starts no `unlock` again on such a machine.
-no_screen_stop :: proc "contextless" () -> ! {
+no_screen_stop :: proc "contextless" () -> !{
 	if mode == .Machine_Unlock || mode == .Machine_Recovery {
-		system.log_fact(.Info, No_Screen_For_Machine_Passphrase{})
+		system.log_fact(.Info, No_Screen_For_Machine_Passphrase {})
 	} else if mode == .Unlock || mode == .Principal_Recovery {
-		system.log_fact(.Info, No_Screen_For_Passphrase{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, No_Screen_For_Passphrase {principal = number, principal_name = principal_name_field()})
 	} else {
-		system.log_fact(.Info, No_Screen_For_Window{})
+		system.log_fact(.Info, No_Screen_For_Window {})
 	}
 	system.stop(.Done)
 }
@@ -788,7 +790,7 @@ no_screen_stop :: proc "contextless" () -> ! {
 principal_recovery_ask :: proc "contextless" (sentence: string) {
 	mode = .Principal_Recovery
 	message, message_failed = sentence, true
-	system.log_fact(.Info, Principal_Recovery_Awaited{principal = number, principal_name = principal_name_field()})
+	system.log_fact(.Info, Principal_Recovery_Awaited {principal = number, principal_name = principal_name_field()})
 }
 
 // machine_try opens the record of the machine with the machine passphrase
@@ -814,7 +816,7 @@ machine_passphrase_alone_try :: proc "contextless" () {
 		message, message_failed = "The root service did not take the key.", true
 		return
 	}
-	system.log_fact(.Info, Machine_Passphrase_Opened{})
+	system.log_fact(.Info, Machine_Passphrase_Opened {})
 	after_machine()
 }
 
@@ -828,14 +830,14 @@ machine_passphrase_alone_open :: proc "contextless" (machine_key: ^[principals.M
 		return false
 	}
 	error: errors.Error_Record
-	key_text := string(key[:])
+	key_text   := string(key[:])
 	nonce_text := string(machine_file.nonce[:])
 	additional := string(principals.machine_file_additional_data(&machine_file_bytes))
-	sealed := string(machine_file.sealed[:])
-	result := machine_key^[:]
+	sealed     := string(machine_file.sealed[:])
+	result     := machine_key^[:]
 	if crypto_outcome, crypto_count := open_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &sealed, &result, &error); crypto_outcome != .Succeeded || crypto_count != principals.MACHINE_KEY_SIZE {
 		machine_refusals += 1
-		system.log_fact(.Info, Machine_Passphrase_Wrong{refusals = machine_refusals})
+		system.log_fact(.Info, Machine_Passphrase_Wrong {refusals = machine_refusals})
 		message, message_failed = "Wrong passphrase: nothing is opened.", true
 		return false
 	}
@@ -851,9 +853,9 @@ machine_create :: proc "contextless" () {
 		return
 	}
 	if has_tpm {
-		system.log_fact(.Info, Machine_Passphrase_Set_Without_Secure_Boot{})
+		system.log_fact(.Info, Machine_Passphrase_Set_Without_Secure_Boot {})
 	} else {
-		system.log_fact(.Info, Machine_Passphrase_Set_Without_Tpm{})
+		system.log_fact(.Info, Machine_Passphrase_Set_Without_Tpm {})
 	}
 	machine_passphrase_alone_create()
 }
@@ -872,7 +874,7 @@ machine_passphrase_alone_create :: proc "contextless" () {
 	// The key comes from the generator of this process, seeded by the root
 	// service from the sources of the processor; a weak seed is refused.
 	if !random.fill_for_a_key(&generator, machine_key[:], .Processor, &error) || !random.fill_for_a_key(&generator, machine_file.salt[:], .Processor, &error) || !random.fill_for_a_key(&generator, machine_file.nonce[:], .Processor, &error) {
-		system.log_fact(.Info, Machine_Passphrase_Not_Set_Seed_Too_Weak{})
+		system.log_fact(.Info, Machine_Passphrase_Not_Set_Seed_Too_Weak {})
 		message, message_failed = "The seed of the machine is too weak for a key.", true
 		return
 	}
@@ -883,11 +885,11 @@ machine_passphrase_alone_create :: proc "contextless" () {
 	}
 	derived := system.time() - started
 	principals.machine_file_encode(&machine_file, &machine_file_bytes)
-	key_text := string(key[:])
+	key_text   := string(key[:])
 	nonce_text := string(machine_file.nonce[:])
 	additional := string(principals.machine_file_additional_data(&machine_file_bytes))
-	text := string(machine_key[:])
-	sealed := machine_file.sealed[:]
+	text       := string(machine_key[:])
+	sealed     := machine_file.sealed[:]
 	if crypto_outcome, crypto_count := seal_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &text, &sealed, &error); crypto_outcome != .Succeeded || crypto_count != principals.MACHINE_SEALED_SIZE {
 		message, message_failed = "The key was not sealed: cryptography refused the seal.", true
 		return
@@ -898,17 +900,17 @@ machine_passphrase_alone_create :: proc "contextless" () {
 		return
 	}
 	if _, status := storage.write(&client, storage.ROOT, principals.MACHINE_OBJECT, machine_file_bytes[:]); status != .Ok {
-		system.log_fact(.Info, Machine_Passphrase_Record_Not_Kept{status_word = u64(status)})
+		system.log_fact(.Info, Machine_Passphrase_Record_Not_Kept {status_word = u64(status)})
 		message, message_failed = "The store did not keep the record.", true
 		return
 	}
 	pin_settle(.Machine_Key, machine_file_bytes[:])
-	system.log_fact(.Info, Machine_Passphrase_Set{derivation = derivation_field(derived)})
+	system.log_fact(.Info, Machine_Passphrase_Set {derivation = derivation_field(derived)})
 	// The record is on the disk now: this run never writes a second one.
 	// A root service that answers late can still take this key, and a new
 	// record would then hold another key than the root service.
 	if !machine_key_give(&machine_key, root_ring.Machine_Key_State.New) {
-		system.log_fact(.Info, Machine_Passphrase_Key_Not_Taken{})
+		system.log_fact(.Info, Machine_Passphrase_Key_Not_Taken {})
 		erase(machine_key[:])
 		erase(key[:])
 		erase(typed[:])
@@ -932,18 +934,18 @@ tpm_open :: proc "contextless" (ctx: ^system.Context) {
 	// check pass (pins.odin).
 	tpm_granted = true
 	if !tpm_service_runs() {
-		system.log_fact(.Info, Tpm_Service_Stopped_At_Start{})
+		system.log_fact(.Info, Tpm_Service_Stopped_At_Start {})
 		return
 	}
 	status: call_outcome.Call_Outcome
 	if tpm_requests, status = system.ring_open(ctx.handles[tpm_service.GRANT_RING]); status != .Succeeded {
-		system.log_fact(.Info, Tpm_Ring_Not_Opened{status = status_field(u32(status))})
+		system.log_fact(.Info, Tpm_Ring_Not_Opened {status = status_field(u32(status))})
 		return
 	}
 	address, map_status := system.memory_map(ctx.handles[tpm_service.GRANT_REGION], {.Write})
 	if map_status != .Succeeded {
 		system.ring_close(&tpm_requests)
-		system.log_fact(.Info, Tpm_Region_Not_Mapped{status = status_field(u32(map_status))})
+		system.log_fact(.Info, Tpm_Region_Not_Mapped {status = status_field(u32(map_status))})
 		return
 	}
 	tpm_region = ([^]u8)(address)[:tpm_service.REGION_SIZE]
@@ -951,15 +953,17 @@ tpm_open :: proc "contextless" (ctx: ^system.Context) {
 	// left an authorization value or a secret in the region.
 	erase(tpm_region[tpm_service.REGION_AUTHORIZATION:][:tpm_service.AUTHORIZATION_SIZE])
 	erase(tpm_region[tpm_service.REGION_SECRET:][:tpm_service.SECRET_SIZE])
+
 	for {
 		_, has_record := system.receive(&tpm_requests.completions)
 		if !has_record {
 			break
 		}
 	}
+
 	tag_bytes: [4]u8
 	random.fill(&generator, tag_bytes[:])
-	tpm_tag = transmute(u32)tag_bytes
+	tpm_tag = transmute(u32) tag_bytes
 	has_tpm = true
 }
 
@@ -976,14 +980,16 @@ tpm_service_runs :: proc "contextless" () -> bool {
 // and record the error record of a failure, read only when answered.
 tpm_request :: proc "contextless" (command: tpm_service.Command, values: [7]u64) -> (completion: ring.Record, outcome: call_outcome.Call_Outcome, record: errors.Error_Record, answered: bool) {
 	tpm_tag += 1
-	if !system.send(&tpm_requests.commands, ring.Record{kind = u32(command), tag = tpm_tag, values = values}) {
+	if !system.send(&tpm_requests.commands, ring.Record { kind = u32(command), tag = tpm_tag, values = values }) {
 		return {}, .Callee_Unavailable, {}, false
 	}
-	reports := tpm_service.wait_reports_start(system.time())
-	limit := reports.started + TPM_ANSWER_LIMIT
+	reports       := tpm_service.wait_reports_start(system.time())
+	limit         := reports.started + TPM_ANSWER_LIMIT
 	request_words := tpm_request_field(command)
+
 	for {
 		wait := system.wait_begin()
+
 		for record in system.receive(&tpm_requests.completions) {
 			if record.tag != tpm_tag {
 				continue
@@ -992,13 +998,14 @@ tpm_request :: proc "contextless" (command: tpm_service.Command, values: [7]u64)
 			// cannot read is said here, and the caller takes it as no answer.
 			read, failure := call_outcome.completion_outcome(record.kind, record.values)
 			if read == .Answer_Unreadable {
-				system.log_fact(.Info, Tpm_Status_Unknown{outcome_word = u64(record.kind), command = u64(command)})
+				system.log_fact(.Info, Tpm_Status_Unknown {outcome_word = u64(record.kind), command = u64(command)})
 				return record, read, failure, false
 			}
 			return record, read, failure, true
 		}
+
 		if !tpm_service_runs() {
-			system.log_fact(.Info, Tpm_Service_Stopped_During_Request{})
+			system.log_fact(.Info, Tpm_Service_Stopped_During_Request {})
 			has_tpm = false
 			return {}, .Callee_Unavailable, {}, false
 		}
@@ -1009,11 +1016,11 @@ tpm_request :: proc "contextless" (command: tpm_service.Command, values: [7]u64)
 		// is long").
 		now := system.wait_end(&wait, min(limit, tpm_service.wait_report_next(reports)))
 		if now >= limit {
-			system.log_fact(.Warning, Tpm_Wait_Bound_Reached{waited_milliseconds = now - reports.started, tpm_request = request_words})
+			system.log_fact(.Warning, Tpm_Wait_Bound_Reached {waited_milliseconds = now - reports.started, tpm_request = request_words})
 			return {}, .Deadline_Passed_During_The_Call, {}, false
 		}
 		if due, passed_seconds := tpm_service.wait_report_due(&reports, now); due {
-			system.log_fact(.Warning, Tpm_Wait_Passed{passed_seconds = passed_seconds, waited_milliseconds = now - reports.started, tpm_request = request_words})
+			system.log_fact(.Warning, Tpm_Wait_Passed {passed_seconds = passed_seconds, waited_milliseconds = now - reports.started, tpm_request = request_words})
 		}
 	}
 }
@@ -1023,38 +1030,38 @@ tpm_request :: proc "contextless" (command: tpm_service.Command, values: [7]u64)
 // outcome is read only when answered.
 tpm_refusal_log :: proc "contextless" (what: string, outcome: call_outcome.Call_Outcome, record: errors.Error_Record, answered: bool) {
 	if !answered {
-		system.log_fact(.Info, Tpm_No_Answer{request = request_field(what)})
+		system.log_fact(.Info, Tpm_No_Answer {request = request_field(what)})
 		return
 	}
 	switch outcome {
 	case .Succeeded:
 		// No refusal: nothing to write.
 	case .Wrong_State:
-		system.log_fact(.Info, Tpm_Policy_Fails{request = request_field(what)})
+		system.log_fact(.Info, Tpm_Policy_Fails {request = request_field(what)})
 	case .Callee_Unavailable:
 		if record.kind != i64(errors.Kind.Device) {
-			system.log_fact(.Info, Tpm_Refused_With_Response_Code{response_code = sixteen_digits_field(cast(u64)record.found), command_code = sixteen_digits_field(cast(u64)record.value), request = request_field(what)})
-		} else if step, step_ok := tpm_service.device_step_of_word(cast(u64)record.found); step_ok && step != .None {
+			system.log_fact(.Info, Tpm_Refused_With_Response_Code {response_code = sixteen_digits_field(cast(u64) record.found), command_code = sixteen_digits_field(cast(u64) record.value), request = request_field(what)})
+		} else if step, step_ok := tpm_service.device_step_of_word(cast(u64) record.found); step_ok && step != .None {
 			// .None is no failed step: a failure of the device with it
 			// names no step.
-			system.log_fact(.Info, Tpm_Interface_Failed{request = request_field(what), step = step_field(step)})
+			system.log_fact(.Info, Tpm_Interface_Failed {request = request_field(what), step = step_field(step)})
 		} else {
-			system.log_fact(.Info, Tpm_Interface_Step_Unknown{step_word = cast(u64)record.found, request = request_field(what)})
+			system.log_fact(.Info, Tpm_Interface_Step_Unknown {step_word = cast(u64) record.found, request = request_field(what)})
 		}
 	case .Argument_Refused:
 		// A wrong authorization value: the caller says it, with the name
 		// of the principal.
 		if record.kind == i64(errors.Kind.Not_Authentic) && !tpm_service.unseal_authorization_wrong(outcome, record) {
-			system.log_fact(.Info, Tpm_Not_Authentic{request = request_field(what)})
+			system.log_fact(.Info, Tpm_Not_Authentic {request = request_field(what)})
 		}
 	case .Callee_Busy:
 		// The caller says it, with the name of the principal.
 	case .Budget_Or_Capacity_Exhausted:
 		// Only a command of the measure ring of the root service gets it:
 		// from the TPM ring it is no answer to this request.
-		system.log_fact(.Info, Tpm_Measure_Limit_Status{request = request_field(what)})
+		system.log_fact(.Info, Tpm_Measure_Limit_Status {request = request_field(what)})
 	case .Data_Damaged, .Grant_Or_Right_Missing, .Operation_Unsupported, .Nothing_Has_That_Name, .Name_Already_Taken, .Another_Change_Came_First, .Stopped_After_A_Partial_Change, .Callee_Stopped_During_The_Call, .Connection_Ended_During_The_Call, .Deadline_Passed_During_The_Call, .Answer_Unreadable:
-		system.log_fact(.Info, Tpm_Bad_Command{request = request_field(what)})
+		system.log_fact(.Info, Tpm_Bad_Command {request = request_field(what)})
 	}
 }
 
@@ -1086,17 +1093,17 @@ tpm_seal :: proc "contextless" (secret: ^[tpm_service.SECRET_SIZE]u8, authorizat
 	}
 	// The counts come from the service: they are checked before a copy.
 	if completion.values[0] > tpm2.PUBLIC_AREA_LIMIT || completion.values[1] > tpm2.PRIVATE_AREA_LIMIT || completion.values[2] != u64(tpm2.PCR_SET) || completion.values[3] > tpm2.CREATION_DATA_LIMIT || completion.values[4] > tpm2.CREATION_TICKET_LIMIT {
-		system.log_fact(.Info, Tpm_Seal_Parts_Refused{})
+		system.log_fact(.Info, Tpm_Seal_Parts_Refused {})
 		return false
 	}
-	public_bytes, private_bytes := int(completion.values[0]), int(completion.values[1])
+	public_bytes, private_bytes  := int(completion.values[0]), int(completion.values[1])
 	creation_bytes, ticket_bytes := int(completion.values[3]), int(completion.values[4])
 	object^ = {}
 	copy(object.public_area[:public_bytes], tpm_region[tpm_service.REGION_PUBLIC_AREA:][:public_bytes])
 	copy(object.private_area[:private_bytes], tpm_region[tpm_service.REGION_PRIVATE_AREA:][:private_bytes])
 	copy(object.creation_data[:creation_bytes], tpm_region[tpm_service.REGION_CREATION_DATA:][:creation_bytes])
 	copy(object.creation_ticket[:ticket_bytes], tpm_region[tpm_service.REGION_CREATION_TICKET:][:ticket_bytes])
-	object.public_bytes, object.private_bytes = public_bytes, private_bytes
+	object.public_bytes, object.private_bytes  = public_bytes, private_bytes
 	object.creation_bytes, object.ticket_bytes = creation_bytes, ticket_bytes
 	return true
 }
@@ -1107,7 +1114,7 @@ tpm_seal :: proc "contextless" (secret: ^[tpm_service.SECRET_SIZE]u8, authorizat
 // value. It gives the call outcome of the service: Succeeded with the
 // secret.
 tpm_unseal :: proc "contextless" (object: ^principals.Sealed_Object, authorization: []u8, secret: ^[tpm_service.SECRET_SIZE]u8) -> (outcome: call_outcome.Call_Outcome, record: errors.Error_Record, answered: bool) {
-	public_bytes, private_bytes := object.public_bytes, object.private_bytes
+	public_bytes, private_bytes  := object.public_bytes, object.private_bytes
 	creation_bytes, ticket_bytes := object.creation_bytes, object.ticket_bytes
 	copy(tpm_region[tpm_service.REGION_PUBLIC_AREA:][:public_bytes], object.public_area[:public_bytes])
 	copy(tpm_region[tpm_service.REGION_PRIVATE_AREA:][:private_bytes], object.private_area[:private_bytes])
@@ -1127,7 +1134,7 @@ tpm_unseal :: proc "contextless" (object: ^principals.Sealed_Object, authorizati
 		return outcome, record, true
 	}
 	if completion.values[0] != tpm_service.SECRET_SIZE {
-		system.log_fact(.Info, Tpm_Secret_Size_Wrong{secret_bytes = completion.values[0]})
+		system.log_fact(.Info, Tpm_Secret_Size_Wrong {secret_bytes = completion.values[0]})
 		return .Answer_Unreadable, errors.error_make(.Bad_Value, .None, 1, i64(completion.values[0]), tpm_service.SECRET_SIZE), true
 	}
 	copy(secret^[:], tpm_region[tpm_service.REGION_SECRET:][:tpm_service.SECRET_SIZE])
@@ -1158,39 +1165,39 @@ machine_seal_create :: proc "contextless" () -> bool {
 	// The keys come from the generator of this process, seeded by the root
 	// service from the sources of the processor; a weak seed is refused.
 	if !random.fill_for_a_key(&generator, machine_key[:], .Processor, &error) || !random.fill_for_a_key(&generator, recovery_key[:], .Processor, &error) || !random.fill_for_a_key(&generator, machine_tpm_file.recovery_nonce[:], .Processor, &error) {
-		system.log_fact(.Info, Machine_Key_Not_Sealed_Seed_Too_Weak{})
+		system.log_fact(.Info, Machine_Key_Not_Sealed_Seed_Too_Weak {})
 		return false
 	}
 	if !tpm_seal(&machine_key, nil, &machine_tpm_file.object) {
-		system.log_fact(.Info, Machine_Key_Not_Sealed_By_Tpm{})
+		system.log_fact(.Info, Machine_Key_Not_Sealed_By_Tpm {})
 		return false
 	}
-	machine_tpm_file.pcrs = principals.MACHINE_TPM_PCRS
+	machine_tpm_file.pcrs      = principals.MACHINE_TPM_PCRS
 	machine_tpm_file.key_check = principals.machine_key_check(&machine_key)
 	seal_key = principals.recovery_seal_key(&recovery_key)
 	principals.machine_tpm_file_encode(&machine_tpm_file, &machine_tpm_file_bytes)
-	key_text := string(seal_key[:])
+	key_text   := string(seal_key[:])
 	nonce_text := string(machine_tpm_file.recovery_nonce[:])
 	additional := string(principals.machine_tpm_file_additional_data(&machine_tpm_file_bytes))
-	text := string(machine_key[:])
-	sealed := machine_tpm_file.recovery_sealed[:]
+	text       := string(machine_key[:])
+	sealed     := machine_tpm_file.recovery_sealed[:]
 	if crypto_outcome, crypto_count := seal_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &text, &sealed, &error); crypto_outcome != .Succeeded || crypto_count != principals.MACHINE_SEALED_SIZE {
-		system.log_fact(.Info, Machine_Key_Recovery_Copy_Failed{})
+		system.log_fact(.Info, Machine_Key_Recovery_Copy_Failed {})
 		return false
 	}
 	principals.machine_tpm_file_encode(&machine_tpm_file, &machine_tpm_file_bytes)
 	// The record goes to the disk only when it decodes: the next start reads
 	// it with the same checks.
 	if _, _, problem := principals.machine_tpm_file_decode(machine_tpm_file_bytes[:]); problem != .None {
-		system.log_fact(.Info, Machine_Tpm_Record_Not_Decoded{problem = problem_field(principals.machine_tpm_file_problem_sentences[problem])})
+		system.log_fact(.Info, Machine_Tpm_Record_Not_Decoded {problem = problem_field(principals.machine_tpm_file_problem_sentences[problem])})
 		return false
 	}
 	// The record waits in memory until Enter: a stop before it (a lock, a
 	// close) leaves no record whose only recovery key nobody wrote down.
-	recovery_text = principals.recovery_key_text(&recovery_key)
+	recovery_text      = principals.recovery_key_text(&recovery_key)
 	opened_machine_key = machine_key
-	pending_write = .Machine_Key_Sealed
-	system.log_fact(.Info, Machine_Key_Sealed_By_Tpm{})
+	pending_write      = .Machine_Key_Sealed
+	system.log_fact(.Info, Machine_Key_Sealed_By_Tpm {})
 	return true
 }
 
@@ -1204,19 +1211,19 @@ machine_key_sealed_commit :: proc "contextless" () {
 	case .Kept:
 		erase(recovery_text[:])
 	case .Not_Kept:
-		system.log_fact(.Info, Machine_Key_Record_Not_Kept{})
+		system.log_fact(.Info, Machine_Key_Record_Not_Kept {})
 		write_failed()
 		return
 	case .Unknown:
-		system.log_fact(.Info, Machine_Key_Record_Write_Unknown{})
+		system.log_fact(.Info, Machine_Key_Record_Write_Unknown {})
 		write_unknown()
 		return
 	}
-	system.log_fact(.Info, Machine_Key_Record_Kept{})
+	system.log_fact(.Info, Machine_Key_Record_Kept {})
 	// The record holds the copy under the recovery key: a root service that
 	// does not take the key changes nothing of it.
 	if !machine_key_give(&opened_machine_key, root_ring.Machine_Key_State.New) {
-		system.log_fact(.Info, Machine_Key_Not_Taken{})
+		system.log_fact(.Info, Machine_Key_Not_Taken {})
 	}
 	mode = .Done
 }
@@ -1256,7 +1263,7 @@ Unseal_Outcome :: enum u8 {
 // check.
 machine_tpm_unseal :: proc "contextless" () -> Unseal_Outcome {
 	if !has_tpm {
-		system.log_fact(.Info, Machine_Key_Needs_Tpm{})
+		system.log_fact(.Info, Machine_Key_Needs_Tpm {})
 		return .Refused
 	}
 	machine_key: [principals.MACHINE_KEY_SIZE]u8
@@ -1265,14 +1272,14 @@ machine_tpm_unseal :: proc "contextless" () -> Unseal_Outcome {
 		return .Refused
 	}
 	if !machine_key_passes(&machine_key) {
-		system.log_fact(.Info, Machine_Key_Check_Failed{})
+		system.log_fact(.Info, Machine_Key_Check_Failed {})
 		return .Refused
 	}
 	if !machine_key_give(&machine_key, root_ring.Machine_Key_State.Opened) {
-		system.log_fact(.Info, Machine_Key_Released_Not_Taken{})
+		system.log_fact(.Info, Machine_Key_Released_Not_Taken {})
 		return .Not_Taken
 	}
-	system.log_fact(.Info, Machine_Key_Released_By_Tpm{})
+	system.log_fact(.Info, Machine_Key_Released_By_Tpm {})
 	return .Opened
 }
 
@@ -1285,17 +1292,17 @@ machine_tpm_unseal :: proc "contextless" () -> Unseal_Outcome {
 // recovery would then trust any boot program.
 machine_reseal :: proc "contextless" (machine_key: ^[principals.MACHINE_KEY_SIZE]u8) {
 	if !has_tpm {
-		system.log_fact(.Info, Machine_Key_Not_Resealed_Without_Tpm{})
+		system.log_fact(.Info, Machine_Key_Not_Resealed_Without_Tpm {})
 		return
 	}
 	if !seal_allowed {
-		system.log_fact(.Info, Machine_Key_Not_Resealed_Without_Secure_Boot{})
+		system.log_fact(.Info, Machine_Key_Not_Resealed_Without_Secure_Boot {})
 		return
 	}
 	// A failed seal leaves the parts of the record as they were.
 	renewed := machine_tpm_file.object
 	if !tpm_seal(machine_key, nil, &renewed) {
-		system.log_fact(.Info, Machine_Key_Not_Resealed{})
+		system.log_fact(.Info, Machine_Key_Not_Resealed {})
 		return
 	}
 	machine_tpm_file.object = renewed
@@ -1304,11 +1311,11 @@ machine_reseal :: proc "contextless" (machine_key: ^[principals.MACHINE_KEY_SIZE
 		return
 	}
 	if _, status := storage.write(&client, storage.ROOT, principals.MACHINE_OBJECT, machine_tpm_file_bytes[:]); status != .Ok {
-		system.log_fact(.Info, Machine_Reseal_Not_Kept{status_word = u64(status)})
+		system.log_fact(.Info, Machine_Reseal_Not_Kept {status_word = u64(status)})
 		return
 	}
 	pin_settle(.Machine_Key, machine_tpm_file_bytes[:])
-	system.log_fact(.Info, Machine_Key_Resealed{})
+	system.log_fact(.Info, Machine_Key_Resealed {})
 	// The record of before holds a seal to the system that the TPM refused:
 	// with it, a start of that older system would open the machine key.
 	object_versions_erase(principals.MACHINE_OBJECT)
@@ -1333,14 +1340,14 @@ recovery_try :: proc "contextless" () {
 	// sealed by the TPM alone has a key check, as its key from the TPM has
 	// no seal of its own; the form with the passphrase has none.
 	with_passphrase := machine_form == .Sealed_By_The_Tpm_With_Passphrase
-	key_text := string(seal_key[:])
-	nonce_text := string(machine_tpm_file.recovery_nonce[:])
-	additional := string(principals.machine_tpm_file_additional_data(&machine_tpm_file_bytes))
+	key_text        := string(seal_key[:])
+	nonce_text      := string(machine_tpm_file.recovery_nonce[:])
+	additional      := string(principals.machine_tpm_file_additional_data(&machine_tpm_file_bytes))
 	sealed := string(machine_tpm_file.recovery_sealed[:])
 	if with_passphrase {
 		nonce_text = string(machine_tpm_passphrase_file.recovery_nonce[:])
 		additional = string(principals.machine_tpm_passphrase_file_recovery_additional_data(&machine_tpm_passphrase_file_bytes))
-		sealed = string(machine_tpm_passphrase_file.recovery_sealed[:])
+		sealed     = string(machine_tpm_passphrase_file.recovery_sealed[:])
 	}
 	result := machine_key[:]
 	opened_outcome, opened_count := open_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &sealed, &result, &error)
@@ -1350,7 +1357,7 @@ recovery_try :: proc "contextless" () {
 	}
 	if !opened {
 		machine_refusals += 1
-		system.log_fact(.Info, Machine_Recovery_Key_Wrong{refusals = machine_refusals})
+		system.log_fact(.Info, Machine_Recovery_Key_Wrong {refusals = machine_refusals})
 		message, message_failed = "Wrong recovery key: nothing is opened.", true
 		return
 	}
@@ -1358,7 +1365,7 @@ recovery_try :: proc "contextless" () {
 		message, message_failed = "The root service did not take the key.", true
 		return
 	}
-	system.log_fact(.Info, Machine_Recovery_Key_Opened{})
+	system.log_fact(.Info, Machine_Recovery_Key_Opened {})
 	if with_passphrase {
 		machine_passphrase_reseal_ask(&machine_key)
 		return
@@ -1372,7 +1379,7 @@ recovery_try :: proc "contextless" () {
 machine_recovery_ask :: proc "contextless" (sentence: string) {
 	mode = .Machine_Recovery
 	message, message_failed = sentence, true
-	system.log_fact(.Info, Machine_Recovery_Awaited{})
+	system.log_fact(.Info, Machine_Recovery_Awaited {})
 }
 
 // The owner of the secret that a seal by the TPM with a passphrase guards.
@@ -1402,9 +1409,9 @@ tpm_passphrase_seal_begin :: proc "contextless" (owner: Secret_Owner, salt, nonc
 	if !random.fill_for_a_key(&generator, tpm_secret[:], .Processor, &error) || !random.fill_for_a_key(&generator, salt, .Processor, &error) || !random.fill_for_a_key(&generator, nonce, .Processor, &error) {
 		switch owner {
 		case .Machine:
-			system.log_fact(.Info, Machine_Key_Not_Sealed_With_Passphrase_Seed_Too_Weak{})
+			system.log_fact(.Info, Machine_Key_Not_Sealed_With_Passphrase_Seed_Too_Weak {})
 		case .Named_Principal:
-			system.log_fact(.Info, Keys_Not_Sealed_By_Tpm_Seed_Too_Weak{})
+			system.log_fact(.Info, Keys_Not_Sealed_By_Tpm_Seed_Too_Weak {})
 		}
 		message, message_failed = "The seed of the machine is too weak for a key.", true
 		return {}, 0, false
@@ -1426,10 +1433,10 @@ tpm_passphrase_seal_begin :: proc "contextless" (owner: Secret_Owner, salt, nonc
 	if !tpm_seal(&tpm_secret, authorization[:], object) {
 		switch owner {
 		case .Machine:
-			system.log_fact(.Info, Machine_Key_Not_Sealed_With_Passphrase{})
+			system.log_fact(.Info, Machine_Key_Not_Sealed_With_Passphrase {})
 			message, message_failed = "The TPM service did not seal the key.", true
 		case .Named_Principal:
-			system.log_fact(.Info, Principal_Keys_Not_Sealed_By_Tpm{principal_name = principal_name_field()})
+			system.log_fact(.Info, Principal_Keys_Not_Sealed_By_Tpm {principal_name = principal_name_field()})
 			message, message_failed = "The TPM service did not seal the keys.", true
 		}
 		return {}, 0, false
@@ -1458,11 +1465,11 @@ machine_tpm_passphrase_seal :: proc "contextless" (machine_key: ^[principals.MAC
 	error: errors.Error_Record
 	sealed_file.pcrs = principals.MACHINE_TPM_PASSPHRASE_PCRS
 	principals.machine_tpm_passphrase_file_encode(sealed_file, sealed_bytes)
-	key_text := string(seal_key[:])
+	key_text   := string(seal_key[:])
 	nonce_text := string(sealed_file.nonce[:])
 	additional := string(principals.machine_tpm_passphrase_file_additional_data(sealed_bytes))
-	text := string(machine_key^[:])
-	sealed := sealed_file.sealed[:]
+	text       := string(machine_key^[:])
+	sealed     := sealed_file.sealed[:]
 	if crypto_outcome, crypto_count := seal_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &text, &sealed, &error); crypto_outcome != .Succeeded || crypto_count != principals.MACHINE_SEALED_SIZE {
 		message, message_failed = "The key was not sealed: cryptography refused the seal.", true
 		return false
@@ -1471,11 +1478,11 @@ machine_tpm_passphrase_seal :: proc "contextless" (machine_key: ^[principals.MAC
 	// The record goes to the disk only when it decodes: the next start reads
 	// it with the same checks.
 	if _, _, problem := principals.machine_tpm_passphrase_file_decode(sealed_bytes^[:]); problem != .None {
-		system.log_fact(.Info, Machine_Tpm_Passphrase_Record_Not_Decoded{problem = problem_field(principals.machine_tpm_passphrase_file_problem_sentences[problem])})
+		system.log_fact(.Info, Machine_Tpm_Passphrase_Record_Not_Decoded {problem = problem_field(principals.machine_tpm_passphrase_file_problem_sentences[problem])})
 		message, message_failed = "The record does not decode.", true
 		return false
 	}
-	system.log_fact(.Info, Machine_Key_Sealed_With_Passphrase{derivation = derivation_field(derived)})
+	system.log_fact(.Info, Machine_Key_Sealed_With_Passphrase {derivation = derivation_field(derived)})
 	return true
 }
 
@@ -1492,7 +1499,7 @@ machine_tpm_passphrase_create :: proc "contextless" () {
 	error: errors.Error_Record
 	machine_tpm_passphrase_file = {}
 	if !random.fill_for_a_key(&generator, machine_key[:], .Processor, &error) || !random.fill_for_a_key(&generator, recovery_key[:], .Processor, &error) || !random.fill_for_a_key(&generator, machine_tpm_passphrase_file.recovery_nonce[:], .Processor, &error) {
-		system.log_fact(.Info, Machine_Passphrase_Not_Set_Seed_Too_Weak{})
+		system.log_fact(.Info, Machine_Passphrase_Not_Set_Seed_Too_Weak {})
 		message, message_failed = "The seed of the machine is too weak for a key.", true
 		return
 	}
@@ -1501,10 +1508,10 @@ machine_tpm_passphrase_create :: proc "contextless" () {
 	principals.machine_tpm_passphrase_file_encode(&machine_tpm_passphrase_file, &machine_tpm_passphrase_file_bytes)
 	recovery_seal_key := principals.recovery_seal_key(&recovery_key)
 	defer erase(recovery_seal_key[:])
-	key_text := string(recovery_seal_key[:])
+	key_text   := string(recovery_seal_key[:])
 	nonce_text := string(machine_tpm_passphrase_file.recovery_nonce[:])
 	additional := string(principals.machine_tpm_passphrase_file_recovery_additional_data(&machine_tpm_passphrase_file_bytes))
-	text := string(machine_key[:])
+	text       := string(machine_key[:])
 	recovery_sealed := machine_tpm_passphrase_file.recovery_sealed[:]
 	if crypto_outcome, crypto_count := seal_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &text, &recovery_sealed, &error); crypto_outcome != .Succeeded || crypto_count != principals.MACHINE_SEALED_SIZE {
 		message, message_failed = "Recovery copy not sealed: cryptography refused the seal.", true
@@ -1516,10 +1523,10 @@ machine_tpm_passphrase_create :: proc "contextless" () {
 	// The record waits in memory until Enter: a stop before it (a lock of
 	// the session whose console asked, a close) leaves no record whose only
 	// recovery key nobody wrote down, and sets no machine passphrase.
-	recovery_text = principals.recovery_key_text(&recovery_key)
+	recovery_text      = principals.recovery_key_text(&recovery_key)
 	opened_machine_key = machine_key
-	pending_write = .Machine_Passphrase_Set
-	system.log_fact(.Info, Machine_Passphrase_Recovery_Key_Shown{})
+	pending_write      = .Machine_Passphrase_Set
+	system.log_fact(.Info, Machine_Passphrase_Recovery_Key_Shown {})
 	mode = .Recovery_Shown
 	message, message_failed = "Write it down, then press Enter to set the passphrase.", false
 }
@@ -1534,20 +1541,20 @@ machine_passphrase_commit :: proc "contextless" () {
 	case .Kept:
 		erase(recovery_text[:])
 	case .Not_Kept:
-		system.log_fact(.Info, Machine_Passphrase_Tpm_Record_Not_Kept{})
+		system.log_fact(.Info, Machine_Passphrase_Tpm_Record_Not_Kept {})
 		write_failed()
 		return
 	case .Unknown:
-		system.log_fact(.Info, Machine_Passphrase_Record_Write_Unknown{})
+		system.log_fact(.Info, Machine_Passphrase_Record_Write_Unknown {})
 		write_unknown()
 		return
 	}
 	machine_form = .Sealed_By_The_Tpm_With_Passphrase
-	system.log_fact(.Info, Machine_Passphrase_Sealed_By_Tpm{})
+	system.log_fact(.Info, Machine_Passphrase_Sealed_By_Tpm {})
 	// The record holds the copy under the recovery key: a root service that
 	// does not take the key changes nothing of it.
 	if !machine_key_give(&opened_machine_key, root_ring.Machine_Key_State.New) {
-		system.log_fact(.Info, Machine_Passphrase_Key_Not_Taken{})
+		system.log_fact(.Info, Machine_Passphrase_Key_Not_Taken {})
 	}
 	mode = .Done
 }
@@ -1568,7 +1575,7 @@ machine_tpm_passphrase_try :: proc "contextless" () {
 		message, message_failed = "The root service did not take the key.", true
 		return
 	}
-	system.log_fact(.Info, Machine_Key_Released_To_Passphrase{})
+	system.log_fact(.Info, Machine_Key_Released_To_Passphrase {})
 	after_machine()
 }
 
@@ -1592,11 +1599,11 @@ machine_tpm_passphrase_open :: proc "contextless" (machine_key: ^[principals.MAC
 	case answered && unsealed == .Succeeded:
 	case answered && tpm_service.unseal_authorization_wrong(unsealed, refusal):
 		machine_refusals += 1
-		system.log_fact(.Info, Machine_Passphrase_Wrong_Counted_By_Tpm{refusals = machine_refusals})
+		system.log_fact(.Info, Machine_Passphrase_Wrong_Counted_By_Tpm {refusals = machine_refusals})
 		message, message_failed = "Wrong passphrase: the TPM counts each wrong try.", true
 		return false
 	case answered && unsealed == .Callee_Busy:
-		system.log_fact(.Info, Machine_Passphrase_Locked_Out{})
+		system.log_fact(.Info, Machine_Passphrase_Locked_Out {})
 		machine_open_refused(recovery_offered, "The TPM refuses tries for now: type the recovery key.", "The TPM refuses tries for now: no grant is given.")
 		return false
 	case:
@@ -1606,13 +1613,13 @@ machine_tpm_passphrase_open :: proc "contextless" (machine_key: ^[principals.MAC
 	seal_key := principals.machine_tpm_passphrase_seal_key(&tpm_secret, &passphrase_key)
 	defer erase(seal_key[:])
 	error: errors.Error_Record
-	key_text := string(seal_key[:])
+	key_text   := string(seal_key[:])
 	nonce_text := string(machine_tpm_passphrase_file.nonce[:])
 	additional := string(principals.machine_tpm_passphrase_file_additional_data(&machine_tpm_passphrase_file_bytes))
-	sealed := string(machine_tpm_passphrase_file.sealed[:])
-	result := machine_key^[:]
+	sealed     := string(machine_tpm_passphrase_file.sealed[:])
+	result     := machine_key^[:]
 	if crypto_outcome, crypto_count := open_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &sealed, &result, &error); crypto_outcome != .Succeeded || crypto_count != principals.MACHINE_KEY_SIZE {
-		system.log_fact(.Info, Machine_Key_Not_Consistent_With_Tpm_Secret{})
+		system.log_fact(.Info, Machine_Key_Not_Consistent_With_Tpm_Secret {})
 		machine_open_refused(recovery_offered, "The record is not consistent: type the recovery key.", "The record is not consistent: no grant is given.")
 		return false
 	}
@@ -1638,14 +1645,14 @@ machine_open_refused :: proc "contextless" (recovery_offered: bool, recovery_sen
 machine_passphrase_reseal_ask :: proc "contextless" (machine_key: ^[principals.MACHINE_KEY_SIZE]u8) {
 	switch {
 	case !has_tpm:
-		system.log_fact(.Info, Machine_Key_Not_Resealed_Without_Tpm{})
+		system.log_fact(.Info, Machine_Key_Not_Resealed_Without_Tpm {})
 	case !seal_allowed:
-		system.log_fact(.Info, Machine_Key_Not_Resealed_Without_Secure_Boot{})
+		system.log_fact(.Info, Machine_Key_Not_Resealed_Without_Secure_Boot {})
 	case:
 		opened_machine_key = machine_key^
 		mode = .Machine_Reseal_First
 		message, message_failed = "Type a machine passphrase: the TPM seals the key to it.", false
-		system.log_fact(.Info, Machine_Passphrase_Reseal_Awaited{})
+		system.log_fact(.Info, Machine_Passphrase_Reseal_Awaited {})
 		return
 	}
 	after_machine()
@@ -1664,7 +1671,7 @@ machine_passphrase_reseal :: proc "contextless" () {
 	renewed := machine_tpm_passphrase_file
 	renewed_bytes: [principals.MACHINE_TPM_PASSPHRASE_FILE_SIZE]u8
 	if !machine_tpm_passphrase_seal(&opened_machine_key, &renewed, &renewed_bytes) {
-		system.log_fact(.Info, Machine_Key_Not_Resealed{})
+		system.log_fact(.Info, Machine_Key_Not_Resealed {})
 		mode = .Machine_Reseal_Result
 		message, message_failed = "Not sealed again: the recovery key opens it next start.", true
 		return
@@ -1675,14 +1682,14 @@ machine_passphrase_reseal :: proc "contextless" () {
 		return
 	}
 	if _, status := storage.write(&client, storage.ROOT, principals.MACHINE_OBJECT, renewed_bytes[:]); status != .Ok {
-		system.log_fact(.Info, Machine_Reseal_Not_Kept{status_word = u64(status)})
+		system.log_fact(.Info, Machine_Reseal_Not_Kept {status_word = u64(status)})
 		mode = .Machine_Reseal_Result
 		message, message_failed = "Store did not keep the seal: the recovery key opens it.", true
 		return
 	}
 	pin_settle(.Machine_Key, renewed_bytes[:])
 	machine_tpm_passphrase_file, machine_tpm_passphrase_file_bytes = renewed, renewed_bytes
-	system.log_fact(.Info, Machine_Key_Resealed_With_Passphrase{})
+	system.log_fact(.Info, Machine_Key_Resealed_With_Passphrase {})
 	// The record of before holds a seal that the old passphrase opens on
 	// the system of that seal. No trial open comes first: the new record
 	// keeps the copy under the recovery key byte for byte, and that copy
@@ -1707,11 +1714,11 @@ principal_tpm_seal :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SIZE
 	error: errors.Error_Record
 	sealed_file.pcrs = principals.PRINCIPAL_TPM_PCRS
 	principals.principal_tpm_file_encode(sealed_file, sealed_bytes)
-	key_text := string(seal_key[:])
+	key_text   := string(seal_key[:])
 	nonce_text := string(sealed_file.nonce[:])
 	additional := string(principals.principal_tpm_file_additional_data(sealed_bytes))
-	text := string(secrets^[:])
-	sealed := sealed_file.sealed[:]
+	text       := string(secrets^[:])
+	sealed     := sealed_file.sealed[:]
 	if crypto_outcome, crypto_count := seal_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &text, &sealed, &error); crypto_outcome != .Succeeded || crypto_count != principals.SEALED_SIZE {
 		message, message_failed = "The keys were not sealed: cryptography refused the seal.", true
 		return false
@@ -1720,11 +1727,11 @@ principal_tpm_seal :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SIZE
 	// The file goes to the disk only when it decodes: the next start reads
 	// it with the same checks.
 	if _, _, problem := principals.principal_tpm_file_decode(sealed_bytes^[:]); problem != .None {
-		system.log_fact(.Info, Principal_Tpm_File_Not_Decoded{problem = problem_field(principals.principal_tpm_file_problem_sentences[problem])})
+		system.log_fact(.Info, Principal_Tpm_File_Not_Decoded {problem = problem_field(principals.principal_tpm_file_problem_sentences[problem])})
 		message, message_failed = "Your key file does not decode.", true
 		return false
 	}
-	system.log_fact(.Info, Principal_Keys_Sealed_By_Tpm{derivation = derivation_field(derived), principal_name = principal_name_field()})
+	system.log_fact(.Info, Principal_Keys_Sealed_By_Tpm {derivation = derivation_field(derived), principal_name = principal_name_field()})
 	return true
 }
 
@@ -1742,7 +1749,7 @@ create_sealed_by_the_tpm :: proc "contextless" () {
 	error: errors.Error_Record
 	principal_tpm_file = {}
 	if !random.fill_for_a_key(&generator, secrets[:], .Processor, &error) || !random.fill_for_a_key(&generator, recovery_key[:], .Processor, &error) || !random.fill_for_a_key(&generator, principal_tpm_file.recovery_nonce[:], .Processor, &error) {
-		system.log_fact(.Info, Principal_Not_Created_Seed_Too_Weak{})
+		system.log_fact(.Info, Principal_Not_Created_Seed_Too_Weak {})
 		message, message_failed = "The seed of the machine is too weak for a key.", true
 		return
 	}
@@ -1757,7 +1764,7 @@ create_sealed_by_the_tpm :: proc "contextless" () {
 	}
 	principal_tpm_file.name, principal_tpm_file.name_length = name, name_length
 	principal_tpm_file.identifier = identifier
-	principal_tpm_file.hints = unlock_hints_capture()
+	principal_tpm_file.hints      = unlock_hints_capture()
 	unlock_hints = principal_tpm_file.hints
 	signing_public_key, unlock_public_key = principal_tpm_file.signing_public_key, principal_tpm_file.unlock_public_key
 	principal_form = .Sealed_By_The_Tpm
@@ -1766,10 +1773,10 @@ create_sealed_by_the_tpm :: proc "contextless" () {
 	principals.principal_tpm_file_encode(&principal_tpm_file, &principal_tpm_file_bytes)
 	recovery_seal_key := principals.principal_recovery_seal_key(&recovery_key)
 	defer erase(recovery_seal_key[:])
-	key_text := string(recovery_seal_key[:])
+	key_text   := string(recovery_seal_key[:])
 	nonce_text := string(principal_tpm_file.recovery_nonce[:])
 	additional := string(principals.principal_tpm_file_recovery_additional_data(&principal_tpm_file_bytes))
-	text := string(secrets[:])
+	text       := string(secrets[:])
 	recovery_sealed := principal_tpm_file.recovery_sealed[:]
 	if crypto_outcome, crypto_count := seal_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &text, &recovery_sealed, &error); crypto_outcome != .Succeeded || crypto_count != principals.SEALED_SIZE {
 		message, message_failed = "Recovery copy not sealed: cryptography refused the seal.", true
@@ -1781,10 +1788,10 @@ create_sealed_by_the_tpm :: proc "contextless" () {
 	// The file waits in memory until Enter, and the keys with it, as the
 	// session needs the key of its disk grant table: a stop before Enter
 	// leaves no principal whose only recovery key nobody wrote down.
-	recovery_text = principals.recovery_key_text(&recovery_key)
+	recovery_text  = principals.recovery_key_text(&recovery_key)
 	opened_secrets = secrets
-	pending_write = .Principal_Created
-	system.log_fact(.Info, New_Principal_Sealed_By_Tpm{principal_name = principal_name_field()})
+	pending_write  = .Principal_Created
+	system.log_fact(.Info, New_Principal_Sealed_By_Tpm {principal_name = principal_name_field()})
 	mode = .Principal_Recovery_Shown
 	message, message_failed = "Write it down, then press Enter to create the account.", false
 }
@@ -1800,28 +1807,28 @@ principal_created_commit :: proc "contextless" () {
 	case .Kept:
 		erase(recovery_text[:])
 	case .Not_Kept:
-		system.log_fact(.Info, New_Principal_File_Not_Kept{})
+		system.log_fact(.Info, New_Principal_File_Not_Kept {})
 		write_failed()
 		return
 	case .Unknown:
-		system.log_fact(.Info, New_Principal_File_Write_Unknown{})
+		system.log_fact(.Info, New_Principal_File_Write_Unknown {})
 		write_unknown()
 		return
 	}
 	// The file holds the copy under the recovery key: a root service that
 	// does not take the record changes nothing of it.
 	if !record_give(creation_slot) {
-		system.log_fact(.Info, New_Principal_Record_Not_Taken{})
+		system.log_fact(.Info, New_Principal_Record_Not_Taken {})
 		mode = .Done
 		return
 	}
 	principal_pin_after_creation(principal_tpm_file_bytes[:])
-	system.log_fact(.Info, Principal_Created_Sealed_By_Tpm{principal = number, principal_name = principal_name_field()})
+	system.log_fact(.Info, Principal_Created_Sealed_By_Tpm {principal = number, principal_name = principal_name_field()})
 	session_start(&opened_secrets, root_ring.Principal_Key_Origin.New)
 	// The keys are erased now: a session that did not start starts at the
 	// next start of unlock, which reads the file.
 	if mode != .Done {
-		system.log_fact(.Info, Session_Not_Started_After_Creation{principal = number})
+		system.log_fact(.Info, Session_Not_Started_After_Creation {principal = number})
 		mode = .Done
 	}
 }
@@ -1853,11 +1860,11 @@ principal_tpm_open :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SIZE
 	seal_key := principals.principal_tpm_seal_key(&tpm_secret, &passphrase_key)
 	defer erase(seal_key[:])
 	error: errors.Error_Record
-	key_text := string(seal_key[:])
+	key_text   := string(seal_key[:])
 	nonce_text := string(principal_tpm_file.nonce[:])
 	additional := string(principals.principal_tpm_file_additional_data(&principal_tpm_file_bytes))
-	sealed := string(principal_tpm_file.sealed[:])
-	result := secrets^[:]
+	sealed     := string(principal_tpm_file.sealed[:])
+	result     := secrets^[:]
 	if crypto_outcome, crypto_count := open_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &sealed, &result, &error); crypto_outcome != .Succeeded || crypto_count != principals.SECRET_KEYS_SIZE || !public_keys_match(secrets) {
 		return .Not_Consistent
 	}
@@ -1879,23 +1886,23 @@ change_proof_try :: proc "contextless" () {
 	case .Wrong:
 		refusals += 1
 		if sealed_by_the_tpm {
-			system.log_fact(.Info, Current_Passphrase_Wrong_Counted_By_Tpm{principal = number, refusals = refusals, principal_name = principal_name_field()})
+			system.log_fact(.Info, Current_Passphrase_Wrong_Counted_By_Tpm {principal = number, refusals = refusals, principal_name = principal_name_field()})
 			message, message_failed = "Wrong passphrase: the TPM counts each wrong try.", true
 		} else {
-			system.log_fact(.Info, Current_Passphrase_Wrong{principal = number, refusals = refusals, principal_name = principal_name_field()})
+			system.log_fact(.Info, Current_Passphrase_Wrong {principal = number, refusals = refusals, principal_name = principal_name_field()})
 			message, message_failed = "Wrong passphrase: nothing changes.", true
 		}
 	case .Locked_Out:
-		system.log_fact(.Info, Change_Locked_Out{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Change_Locked_Out {principal = number, principal_name = principal_name_field()})
 		message, message_failed = "The TPM refuses tries for now: nothing changes.", true
 	case .Tpm_Refused:
-		system.log_fact(.Info, Change_Tpm_Refused{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Change_Tpm_Refused {principal = number, principal_name = principal_name_field()})
 		message, message_failed = "The TPM refused: nothing changes.", true
 	case .Not_Consistent:
-		system.log_fact(.Info, Change_Keys_Not_Consistent{principal = number})
+		system.log_fact(.Info, Change_Keys_Not_Consistent {principal = number})
 		message, message_failed = "The file is not consistent: nothing changes.", true
 	case .Opened:
-		system.log_fact(.Info, Current_Passphrase_Opened{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Current_Passphrase_Opened {principal = number, principal_name = principal_name_field()})
 		if change_mode == .Prove_Wide_Grant {
 			proof_given()
 			return
@@ -1932,8 +1939,8 @@ principal_remove_record_write :: proc "contextless" (record: principals.Removal_
 // encrypted store belonging to the removed principal for keyless reclamation.
 @(private = "file")
 principal_stores_reclaim :: proc "contextless" (slot: u64, id: principals.Principal_Identifier) -> bool {
-	words := transmute([4]u64)id
-	cmd := [7]u64{words[0], words[1], words[2], words[3], slot, 0, 0}
+	words := transmute([4]u64) id
+	cmd   := [7]u64 {words[0], words[1], words[2], words[3], slot, 0, 0}
 	completion, answered := root_command(.Principal_Stores_Reclaim, &cmd)
 	return answered && completion.kind == u32(call_outcome.Call_Outcome.Succeeded)
 }
@@ -1949,7 +1956,8 @@ principal_remove_run_steps :: proc "contextless" (start_record: principals.Remov
 	has_tpm_pin := tpm_granted && current.pin_generation != 0
 	file_obj_buf, rec_obj_buf: [32]u8
 	file_obj := principal_file_object(&file_obj_buf, u64(current.slot))
-	rec_obj := principal_recovery_object(&rec_obj_buf, u64(current.slot))
+	rec_obj  := principal_recovery_object(&rec_obj_buf, u64(current.slot))
+
 	for {
 		action := principals.removal_next_action(current, has_tpm_pin)
 		switch action {
@@ -1958,56 +1966,56 @@ principal_remove_run_steps :: proc "contextless" (start_record: principals.Remov
 			object_versions_erase(rec_obj)
 			next, prob := principals.removal_step_advance(current, .Keys_Erased)
 			if prob != .None || !principal_remove_record_write(next) {
-				system.log_fact(.Info, Principal_Removal_Failed{principal = u64(current.slot), step = u64(current.step)})
+				system.log_fact(.Info, Principal_Removal_Failed {principal = u64(current.slot), step = u64(current.step)})
 				return false
 			}
 			current = next
 		case .Delete_File:
 			_, file_status := storage.remove(&client, storage.ROOT, file_obj)
 			if file_status != .Ok && file_status != .Absent {
-				system.log_fact(.Info, Principal_Removal_Failed{principal = u64(current.slot), step = u64(current.step)})
+				system.log_fact(.Info, Principal_Removal_Failed {principal = u64(current.slot), step = u64(current.step)})
 				return false
 			}
 			_, rec_status := storage.remove(&client, storage.ROOT, rec_obj)
 			if rec_status != .Ok && rec_status != .Absent {
-				system.log_fact(.Info, Principal_Removal_Failed{principal = u64(current.slot), step = u64(current.step)})
+				system.log_fact(.Info, Principal_Removal_Failed {principal = u64(current.slot), step = u64(current.step)})
 				return false
 			}
 			next, prob := principals.removal_step_advance(current, .File_Deleted)
 			if prob != .None || !principal_remove_record_write(next) {
-				system.log_fact(.Info, Principal_Removal_Failed{principal = u64(current.slot), step = u64(current.step)})
+				system.log_fact(.Info, Principal_Removal_Failed {principal = u64(current.slot), step = u64(current.step)})
 				return false
 			}
 			current = next
 		case .Mark_Stores:
 			if !principal_stores_reclaim(u64(current.slot), current.identifier) {
-				system.log_fact(.Info, Principal_Removal_Failed{principal = u64(current.slot), step = u64(current.step)})
+				system.log_fact(.Info, Principal_Removal_Failed {principal = u64(current.slot), step = u64(current.step)})
 				return false
 			}
 			next, prob := principals.removal_step_advance(current, .Stores_Marked)
 			if prob != .None || !principal_remove_record_write(next) {
-				system.log_fact(.Info, Principal_Removal_Failed{principal = u64(current.slot), step = u64(current.step)})
+				system.log_fact(.Info, Principal_Removal_Failed {principal = u64(current.slot), step = u64(current.step)})
 				return false
 			}
 			current = next
 		case .Free_Pin:
 			if !principal_pin_free(u64(current.slot), current.identifier, has_tpm_pin) {
-				system.log_fact(.Info, Principal_Removal_Failed{principal = u64(current.slot), step = u64(current.step)})
+				system.log_fact(.Info, Principal_Removal_Failed {principal = u64(current.slot), step = u64(current.step)})
 				return false
 			}
 			next, prob := principals.removal_step_advance(current, .Pin_Freed)
 			if prob != .None || !principal_remove_record_write(next) {
-				system.log_fact(.Info, Principal_Removal_Failed{principal = u64(current.slot), step = u64(current.step)})
+				system.log_fact(.Info, Principal_Removal_Failed {principal = u64(current.slot), step = u64(current.step)})
 				return false
 			}
 			current = next
 		case .Clear_Marker:
 			_, clear_status := storage.remove(&client, storage.ROOT, principals.REMOVAL_OBJECT)
 			if clear_status != .Ok && clear_status != .Absent {
-				system.log_fact(.Info, Principal_Removal_Failed{principal = u64(current.slot), step = u64(current.step)})
+				system.log_fact(.Info, Principal_Removal_Failed {principal = u64(current.slot), step = u64(current.step)})
 				return false
 			}
-			system.log_fact(.Info, Principal_Removed{principal = u64(current.slot)})
+			system.log_fact(.Info, Principal_Removed {principal = u64(current.slot)})
 			return true
 		}
 	}
@@ -2019,13 +2027,13 @@ principal_remove_run_steps :: proc "contextless" (start_record: principals.Remov
 @(private = "file")
 principal_remove_execute :: proc "contextless" () {
 	record := principals.Removal_Record {
-		slot           = u32(number),
-		step           = .Marked,
+		slot = u32(number),
+		step = .Marked,
 		pin_generation = principal_pin.generation,
 		identifier     = identifier,
 	}
 	if !principal_remove_record_write(record) {
-		system.log_fact(.Info, Principal_Removal_Failed{principal = number, step = u64(record.step)})
+		system.log_fact(.Info, Principal_Removal_Failed {principal = number, step = u64(record.step)})
 		change_end(.Store_Failed)
 		return
 	}
@@ -2042,13 +2050,13 @@ principal_remove_execute :: proc "contextless" () {
 @(private = "file")
 principal_remove_by_grant_execute :: proc "contextless" () {
 	record := principals.Removal_Record {
-		slot           = u32(removal_target_slot),
-		step           = .Marked,
+		slot = u32(removal_target_slot),
+		step = .Marked,
 		pin_generation = removal_target_pin_generation,
 		identifier     = removal_target_identifier,
 	}
 	if !principal_remove_record_write(record) {
-		system.log_fact(.Info, Principal_Removal_Failed{principal = removal_target_slot, step = u64(record.step)})
+		system.log_fact(.Info, Principal_Removal_Failed {principal = removal_target_slot, step = u64(record.step)})
 		change_end(.Store_Failed)
 		return
 	}
@@ -2067,7 +2075,7 @@ principal_removal_resume :: proc "contextless" () {
 	buffer: [principals.REMOVAL_RECORD_SIZE + 1]u8
 	bytes, present, read_status := storage.read(&client, storage.ROOT, principals.REMOVAL_OBJECT, buffer[:])
 	if read_status != .Ok {
-		system.log_fact(.Info, Principal_File_Not_Read{status_word = u64(read_status)})
+		system.log_fact(.Info, Principal_File_Not_Read {status_word = u64(read_status)})
 		system.stop(.Failed)
 	}
 	if !present {
@@ -2075,10 +2083,10 @@ principal_removal_resume :: proc "contextless" () {
 	}
 	record, problem := principals.removal_record_decode(bytes)
 	if problem != .None {
-		system.log_fact(.Info, Principal_Removal_Failed{principal = 0, step = u64(problem)})
+		system.log_fact(.Info, Principal_Removal_Failed {principal = 0, step = u64(problem)})
 		system.stop(.Refused)
 	}
-	system.log_fact(.Info, Principal_Removal_Resumed{principal = u64(record.slot), step = u64(record.step)})
+	system.log_fact(.Info, Principal_Removal_Resumed {principal = u64(record.slot), step = u64(record.step)})
 	if !principal_remove_run_steps(record) {
 		system.stop(.Failed)
 	}
@@ -2095,23 +2103,23 @@ proof_by_machine_passphrase: bool
 // proves it here (no record, or a machine key that the TPM alone seals)
 // ends the run with Refused: no grant.
 prove_start :: proc "contextless" (requested_principal: u64) {
-	change_mode = .Prove_Wide_Grant
+	change_mode     = .Prove_Wide_Grant
 	proof_principal = requested_principal
-	present := false
+	present        := false
 	if requested_principal == principals.MACHINE {
 		present = machine_record_read() == .Present
 	} else if requested_principal < principals.PRINCIPAL_CAPACITY {
 		present = principal_file_read_slot(requested_principal)
 	}
 	if problem := principals.proof_problem(requested_principal, present, machine_form, has_tpm, number); problem != .None {
-		system.log_fact(.Info, Wide_Grant_Proof_Not_Possible{principal = requested_principal, problem_code = u64(problem)})
+		system.log_fact(.Info, Wide_Grant_Proof_Not_Possible {principal = requested_principal, problem_code = u64(problem)})
 		proof_end(.Refused)
 		system.stop(.Refused)
 	}
 	proof_by_machine_passphrase = requested_principal == principals.MACHINE
-	message = proof_by_machine_passphrase ? "type the machine passphrase to give the wide grant" : "type your passphrase to give the wide grant"
-	mode = .Change_Current
-	system.log_fact(.Info, Wide_Grant_Proof_Asked{principal = requested_principal})
+	message = proof_by_machine_passphrase ?"type the machine passphrase to give the wide grant": "type your passphrase to give the wide grant"
+	mode    = .Change_Current
+	system.log_fact(.Info, Wide_Grant_Proof_Asked {principal = requested_principal})
 }
 
 // proof_try opens the keys of the principal, or the machine key, with the
@@ -2140,7 +2148,7 @@ proof_try :: proc "contextless" () {
 
 // proof_given ends a proof that opened the keys.
 proof_given :: proc "contextless" () {
-	system.log_fact(.Info, Wide_Grant_Proof_Given{principal = proof_principal})
+	system.log_fact(.Info, Wide_Grant_Proof_Given {principal = proof_principal})
 	proof_end(.Proved)
 	mode = .Done
 }
@@ -2148,10 +2156,10 @@ proof_given :: proc "contextless" () {
 // proof_end tells the root service how the proof ended. The root service
 // binds it to the terms of the screen; this process sees no terms.
 proof_end :: proc "contextless" (outcome: root_ring.Wide_Grant_Proof_Outcome) {
-	proof_values := [7]u64{4 = proof_principal, 5 = u64(outcome)}
+	proof_values         := [7]u64 {4 = proof_principal, 5 = u64(outcome)}
 	completion, answered := root_command(.Wide_Grant_Proof, &proof_values)
 	if !answered || call_outcome.Call_Outcome(completion.kind) != .Succeeded {
-		system.log_fact(.Info, Wide_Grant_Proof_Not_Taken{status = status_field(completion.kind)})
+		system.log_fact(.Info, Wide_Grant_Proof_Not_Taken {status = status_field(completion.kind)})
 	}
 }
 
@@ -2170,12 +2178,12 @@ recovery_key_prepare :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SI
 	if principal_form == .Passphrase {
 		nonce: [principals.NONCE_SIZE]u8
 		if !random.fill_for_a_key(&generator, recovery_key[:], .Processor, &error) || !random.fill_for_a_key(&generator, nonce[:], .Processor, &error) {
-			system.log_fact(.Info, Recovery_Key_Kept_Seed_Too_Weak{principal = number})
+			system.log_fact(.Info, Recovery_Key_Kept_Seed_Too_Weak {principal = number})
 			change_end(.Seed_Too_Weak)
 			return
 		}
 		if principals.non_tpm_recovery_seal(number, the_name(), secrets, &recovery_key, &nonce, &renewed_non_tpm_recovery_bytes) != .None {
-			system.log_fact(.Info, Recovery_Key_Kept_Seal_Failed{principal = number})
+			system.log_fact(.Info, Recovery_Key_Kept_Seal_Failed {principal = number})
 			change_end(.Seal_Failed)
 			return
 		}
@@ -2184,32 +2192,32 @@ recovery_key_prepare :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SI
 		reopened: [principals.SECRET_KEYS_SIZE]u8
 		defer erase(reopened[:])
 		if _, open_problem := principals.non_tpm_recovery_open(renewed_non_tpm_recovery_bytes[:], &recovery_key, number, &reopened); open_problem != .None || reopened != secrets^ {
-			system.log_fact(.Info, Recovery_Key_Kept_Seal_Failed{principal = number})
+			system.log_fact(.Info, Recovery_Key_Kept_Seal_Failed {principal = number})
 			change_end(.Seal_Failed)
 			return
 		}
 		recovery_text = principals.recovery_key_text(&recovery_key)
-		system.log_fact(.Info, Recovery_Key_Renewed{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Recovery_Key_Renewed {principal = number, principal_name = principal_name_field()})
 		mode = .Principal_Recovery_Shown
 		message, message_failed = "Write it down, then press Enter to write the file.", false
 		return
 	}
 	renewed_recovery_file = principal_tpm_file
 	if !random.fill_for_a_key(&generator, recovery_key[:], .Processor, &error) || !random.fill_for_a_key(&generator, renewed_recovery_file.recovery_nonce[:], .Processor, &error) {
-		system.log_fact(.Info, Recovery_Key_Kept_Seed_Too_Weak{principal = number})
+		system.log_fact(.Info, Recovery_Key_Kept_Seed_Too_Weak {principal = number})
 		change_end(.Seed_Too_Weak)
 		return
 	}
 	recovery_seal_key := principals.principal_recovery_seal_key(&recovery_key)
 	defer erase(recovery_seal_key[:])
 	principals.principal_tpm_file_encode(&renewed_recovery_file, &renewed_recovery_bytes)
-	key_text := string(recovery_seal_key[:])
+	key_text   := string(recovery_seal_key[:])
 	nonce_text := string(renewed_recovery_file.recovery_nonce[:])
 	additional := string(principals.principal_tpm_file_recovery_additional_data(&renewed_recovery_bytes))
-	text := string(secrets^[:])
+	text       := string(secrets^[:])
 	recovery_sealed := renewed_recovery_file.recovery_sealed[:]
 	if crypto_outcome, crypto_count := seal_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &text, &recovery_sealed, &error); crypto_outcome != .Succeeded || crypto_count != principals.SEALED_SIZE {
-		system.log_fact(.Info, Recovery_Key_Kept_Seal_Failed{principal = number})
+		system.log_fact(.Info, Recovery_Key_Kept_Seal_Failed {principal = number})
 		change_end(.Seal_Failed)
 		return
 	}
@@ -2217,12 +2225,12 @@ recovery_key_prepare :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SI
 	// The file goes to the disk only when it decodes: the next start reads
 	// it with the same checks.
 	if _, _, problem := principals.principal_tpm_file_decode(renewed_recovery_bytes[:]); problem != .None {
-		system.log_fact(.Info, Renewed_Recovery_File_Not_Decoded{problem = problem_field(principals.principal_tpm_file_problem_sentences[problem])})
+		system.log_fact(.Info, Renewed_Recovery_File_Not_Decoded {problem = problem_field(principals.principal_tpm_file_problem_sentences[problem])})
 		change_end(.Seal_Failed)
 		return
 	}
 	recovery_text = principals.recovery_key_text(&recovery_key)
-	system.log_fact(.Info, Recovery_Key_Renewed{principal = number, principal_name = principal_name_field()})
+	system.log_fact(.Info, Recovery_Key_Renewed {principal = number, principal_name = principal_name_field()})
 	mode = .Principal_Recovery_Shown
 	message, message_failed = "Write it down, then press Enter to write the file.", false
 }
@@ -2237,16 +2245,16 @@ recovery_key_commit :: proc "contextless" () {
 		rec_obj := principal_recovery_object(&rec_obj_buf, number)
 		switch object_write(rec_obj, renewed_non_tpm_recovery_bytes[:]) {
 		case .Kept:
-			principal_non_tpm_recovery_bytes = renewed_non_tpm_recovery_bytes
+			principal_non_tpm_recovery_bytes   = renewed_non_tpm_recovery_bytes
 			principal_non_tpm_recovery_present = true
-			system.log_fact(.Info, Recovery_Key_Renewal_Kept{principal = number, principal_name = principal_name_field()})
+			system.log_fact(.Info, Recovery_Key_Renewal_Kept {principal = number, principal_name = principal_name_field()})
 			object_versions_erase(rec_obj)
 			change_end(.Recovery_Key_Changed)
 		case .Not_Kept:
-			system.log_fact(.Info, Recovery_Key_Renewal_Not_Kept{principal = number})
+			system.log_fact(.Info, Recovery_Key_Renewal_Not_Kept {principal = number})
 			change_end(.Store_Failed)
 		case .Unknown:
-			system.log_fact(.Info, Recovery_Key_Renewal_Unknown{principal = number})
+			system.log_fact(.Info, Recovery_Key_Renewal_Unknown {principal = number})
 			change_end(.Store_Unknown)
 		}
 		return
@@ -2254,15 +2262,15 @@ recovery_key_commit :: proc "contextless" () {
 	switch principal_file_write(renewed_recovery_bytes[:]) {
 	case .Kept:
 		principal_tpm_file, principal_tpm_file_bytes = renewed_recovery_file, renewed_recovery_bytes
-		system.log_fact(.Info, Recovery_Key_Renewal_Kept{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Recovery_Key_Renewal_Kept {principal = number, principal_name = principal_name_field()})
 		file_obj_buf: [32]u8
 		object_versions_erase(principal_file_object(&file_obj_buf, number))
 		change_end(.Recovery_Key_Changed)
 	case .Not_Kept:
-		system.log_fact(.Info, Recovery_Key_Renewal_Not_Kept{principal = number})
+		system.log_fact(.Info, Recovery_Key_Renewal_Not_Kept {principal = number})
 		change_end(.Store_Failed)
 	case .Unknown:
-		system.log_fact(.Info, Recovery_Key_Renewal_Unknown{principal = number})
+		system.log_fact(.Info, Recovery_Key_Renewal_Unknown {principal = number})
 		change_end(.Store_Unknown)
 	}
 }
@@ -2276,11 +2284,11 @@ passphrase_change_seal :: proc "contextless" () {
 	defer erase(opened_secrets[:])
 	switch principal_form {
 	case .Sealed_By_The_Tpm:
-		renewed := principal_tpm_file
+		renewed      := principal_tpm_file
 		renewed.hints = unlock_hints_capture()
 		renewed_bytes: [principals.PRINCIPAL_TPM_FILE_SIZE]u8
 		if !principal_tpm_seal(&opened_secrets, &renewed, &renewed_bytes) {
-			system.log_fact(.Info, Passphrase_Not_Changed_Tpm_Seal_Failed{principal = number})
+			system.log_fact(.Info, Passphrase_Not_Changed_Tpm_Seal_Failed {principal = number})
 			change_end(.Seal_Failed)
 			return
 		}
@@ -2292,11 +2300,11 @@ passphrase_change_seal :: proc "contextless" () {
 		// new seal leaves that way back, so the versions can go.
 		passphrase_change_report(outcome, "the TPM seals its keys to PCR 7 and PCR 11 and to the new passphrase", true)
 	case .Passphrase:
-		renewed := file
+		renewed      := file
 		renewed.hints = unlock_hints_capture()
 		renewed_bytes: [principals.FILE_SIZE]u8
 		if _, sealed := passphrase_file_seal(&opened_secrets, &renewed, &renewed_bytes); !sealed {
-			system.log_fact(.Info, Passphrase_Not_Changed_Seal_Failed{principal = number})
+			system.log_fact(.Info, Passphrase_Not_Changed_Seal_Failed {principal = number})
 			change_end(.Seal_Failed)
 			return
 		}
@@ -2304,14 +2312,14 @@ passphrase_change_seal :: proc "contextless" () {
 		// the new passphrase to the exact keys being sealed: a fault of the
 		// seal then never replaces the old file.
 		if _, _, problem := principals.file_decode(renewed_bytes[:]); problem != .None {
-			system.log_fact(.Info, Changed_File_Not_Decoded{problem = problem_field(principals.file_problem_sentences[problem])})
+			system.log_fact(.Info, Changed_File_Not_Decoded {problem = problem_field(principals.file_problem_sentences[problem])})
 			change_end(.Seal_Failed)
 			return
 		}
 		verify_key: [principals.KEY_SIZE]u8
 		defer erase(verify_key[:])
 		if !derive(typed[:typed_count], renewed.salt[:], &verify_key) || principals.record_open_verify(renewed_bytes[:], &verify_key, &opened_secrets) != .None {
-			system.log_fact(.Info, Changed_File_Does_Not_Open{principal = number})
+			system.log_fact(.Info, Changed_File_Does_Not_Open {principal = number})
 			change_end(.Seal_Failed)
 			return
 		}
@@ -2332,17 +2340,17 @@ passphrase_change_seal :: proc "contextless" () {
 passphrase_change_report :: proc "contextless" (outcome: Write_Outcome, how: string, erases: bool) {
 	switch outcome {
 	case .Kept:
-		system.log_fact(.Info, Passphrase_Changed{principal = number, principal_name = principal_name_field(), how = how_field(how)})
+		system.log_fact(.Info, Passphrase_Changed {principal = number, principal_name = principal_name_field(), how = how_field(how)})
 		if erases {
 			file_obj_buf: [32]u8
 			object_versions_erase(principal_file_object(&file_obj_buf, number))
 		}
 		change_end(.Passphrase_Changed)
 	case .Not_Kept:
-		system.log_fact(.Info, Passphrase_Not_Changed_Not_Kept{principal = number})
+		system.log_fact(.Info, Passphrase_Not_Changed_Not_Kept {principal = number})
 		change_end(.Store_Failed)
 	case .Unknown:
-		system.log_fact(.Info, Passphrase_Change_Unknown{principal = number})
+		system.log_fact(.Info, Passphrase_Change_Unknown {principal = number})
 		change_end(.Store_Unknown)
 	}
 }
@@ -2351,12 +2359,12 @@ passphrase_change_report :: proc "contextless" (outcome: Write_Outcome, how: str
 // to the console that asked, and shows it in the window until Enter: a
 // change never ends with a silent close.
 change_end :: proc "contextless" (end: principals.Change_End, problem: principals.Change_Problem = .None) {
-	end_values := [7]u64{4 = u64(end), 5 = u64(problem)}
+	end_values := [7]u64 {4 = u64(end), 5 = u64(problem)}
 	completion, answered := root_command(.Principal_Change_End, &end_values)
 	if !answered || completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
-		system.log_fact(.Info, Change_End_Not_Taken{outcome = outcome_field(completion.kind)})
+		system.log_fact(.Info, Change_End_Not_Taken {outcome = outcome_field(completion.kind)})
 	}
-	mode = .Change_Result
+	mode    = .Change_Result
 	message = principals.change_end_sentences[end]
 	message_failed = end != .Passphrase_Changed && end != .Recovery_Key_Changed && end != .Principal_Removed
 }
@@ -2376,7 +2384,7 @@ principal_file_write :: proc "contextless" (bytes: []u8) -> Write_Outcome {
 	if !pin_announce(.Principal_File, bytes) {
 		return .Not_Kept
 	}
-	target := number != principals.MACHINE ? number : creation_slot
+	target := number != principals.MACHINE ?number: creation_slot
 	file_obj_buf: [32]u8
 	outcome := object_write(principal_file_object(&file_obj_buf, target), bytes)
 	if outcome == .Kept {
@@ -2395,7 +2403,7 @@ object_write :: proc "contextless" (object: string, bytes: []u8) -> Write_Outcom
 	if status == .Ok {
 		return .Kept
 	}
-	system.log_fact(.Info, Object_Write_Not_Answered{status_word = u64(status), object = object_field(object)})
+	system.log_fact(.Info, Object_Write_Not_Answered {status_word = u64(status), object = object_field(object)})
 	buffer: [max(principals.PRINCIPAL_FILE_LIMIT, principals.MACHINE_RECORD_LIMIT) + 1]u8
 	read, found, read_status := storage.read(&client, storage.ROOT, object, buffer[:])
 	if read_status != .Ok {
@@ -2427,42 +2435,42 @@ principal_recovery_try :: proc "contextless" () {
 		}
 		if _, open_problem := principals.non_tpm_recovery_open(principal_non_tpm_recovery_bytes[:], &recovery_key, number, &secrets); open_problem != .None || !public_keys_match(&secrets) {
 			refusals += 1
-			system.log_fact(.Info, Principal_Recovery_Key_Wrong{principal = number, refusals = refusals, principal_name = principal_name_field()})
+			system.log_fact(.Info, Principal_Recovery_Key_Wrong {principal = number, refusals = refusals, principal_name = principal_name_field()})
 			message, message_failed = "Wrong recovery key: nothing is unlocked.", true
 			return
 		}
-		system.log_fact(.Info, Principal_Recovery_Key_Opened{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Principal_Recovery_Key_Opened {principal = number, principal_name = principal_name_field()})
 		opened_secrets = secrets
 		mode = .New_Passphrase_First
 		message, message_failed = "Type a new passphrase.", false
-		system.log_fact(.Info, Principal_Reseal_Awaited{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Principal_Reseal_Awaited {principal = number, principal_name = principal_name_field()})
 		return
 	}
 	seal_key := principals.principal_recovery_seal_key(&recovery_key)
 	defer erase(seal_key[:])
 	error: errors.Error_Record
-	key_text := string(seal_key[:])
+	key_text   := string(seal_key[:])
 	nonce_text := string(principal_tpm_file.recovery_nonce[:])
 	additional := string(principals.principal_tpm_file_recovery_additional_data(&principal_tpm_file_bytes))
-	sealed := string(principal_tpm_file.recovery_sealed[:])
-	result := secrets[:]
+	sealed     := string(principal_tpm_file.recovery_sealed[:])
+	result     := secrets[:]
 	if crypto_outcome, crypto_count := open_with_chacha20_poly1305(&key_text, &nonce_text, &additional, &sealed, &result, &error); crypto_outcome != .Succeeded || crypto_count != principals.SECRET_KEYS_SIZE || !public_keys_match(&secrets) {
 		refusals += 1
-		system.log_fact(.Info, Principal_Recovery_Key_Wrong{principal = number, refusals = refusals, principal_name = principal_name_field()})
+		system.log_fact(.Info, Principal_Recovery_Key_Wrong {principal = number, refusals = refusals, principal_name = principal_name_field()})
 		message, message_failed = "Wrong recovery key: nothing is unlocked.", true
 		return
 	}
-	system.log_fact(.Info, Principal_Recovery_Key_Opened{principal = number, principal_name = principal_name_field()})
+	system.log_fact(.Info, Principal_Recovery_Key_Opened {principal = number, principal_name = principal_name_field()})
 	switch {
 	case !has_tpm:
-		system.log_fact(.Info, Principal_Not_Resealed_Without_Tpm{principal = number})
+		system.log_fact(.Info, Principal_Not_Resealed_Without_Tpm {principal = number})
 	case !seal_allowed:
-		system.log_fact(.Info, Principal_Not_Resealed_Without_Secure_Boot{principal = number})
+		system.log_fact(.Info, Principal_Not_Resealed_Without_Secure_Boot {principal = number})
 	case:
 		opened_secrets = secrets
 		mode = .New_Passphrase_First
 		message, message_failed = "Type a passphrase: the TPM seals the keys to it again.", false
-		system.log_fact(.Info, Principal_Reseal_Awaited{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Principal_Reseal_Awaited {principal = number, principal_name = principal_name_field()})
 		return
 	}
 	session_start(&secrets, root_ring.Principal_Key_Origin.Opened)
@@ -2477,7 +2485,7 @@ principal_recovery_try :: proc "contextless" () {
 principal_reseal :: proc "contextless" () {
 	defer erase(opened_secrets[:])
 	if principal_form == .Passphrase {
-		renewed := file
+		renewed      := file
 		renewed.hints = unlock_hints_capture()
 		renewed_bytes: [principals.FILE_SIZE]u8
 		defer erase(renewed_bytes[:])
@@ -2486,42 +2494,42 @@ principal_reseal :: proc "contextless" () {
 		file_obj_buf: [32]u8
 		file_obj := principal_file_object(&file_obj_buf, number)
 		if _, sealed := passphrase_file_seal(&opened_secrets, &renewed, &renewed_bytes); !sealed || !derive(typed[:typed_count], renewed.salt[:], &verify_key) || principals.record_open_verify(renewed_bytes[:], &verify_key, &opened_secrets) != .None {
-			system.log_fact(.Info, Principal_Not_Resealed{principal = number})
+			system.log_fact(.Info, Principal_Not_Resealed {principal = number})
 		} else if !pin_announce(.Principal_File, renewed_bytes[:]) {
-			system.log_fact(.Info, Principal_Not_Resealed{principal = number})
+			system.log_fact(.Info, Principal_Not_Resealed {principal = number})
 		} else if _, status := storage.write(&client, storage.ROOT, file_obj, renewed_bytes[:]); status != .Ok {
-			system.log_fact(.Info, Principal_Reseal_Not_Kept{principal = number, status_word = u64(status)})
+			system.log_fact(.Info, Principal_Reseal_Not_Kept {principal = number, status_word = u64(status)})
 		} else {
 			pin_settle(.Principal_File, renewed_bytes[:])
 			file, file_bytes = renewed, renewed_bytes
-			system.log_fact(.Info, Principal_Resealed{principal = number, principal_name = principal_name_field()})
+			system.log_fact(.Info, Principal_Resealed {principal = number, principal_name = principal_name_field()})
 			object_versions_erase(file_obj)
 		}
 		session_start(&opened_secrets, root_ring.Principal_Key_Origin.Opened)
 		if mode != .Done {
-			system.log_fact(.Info, Session_Not_Started_After_Recovery{principal = number})
+			system.log_fact(.Info, Session_Not_Started_After_Recovery {principal = number})
 			mode = .Done
 		}
 		return
 	}
-	renewed := principal_tpm_file
+	renewed      := principal_tpm_file
 	renewed.hints = unlock_hints_capture()
 	renewed_bytes: [principals.PRINCIPAL_TPM_FILE_SIZE]u8
 	defer erase(renewed_bytes[:])
 	switch {
 	case !principal_tpm_seal(&opened_secrets, &renewed, &renewed_bytes):
-		system.log_fact(.Info, Principal_Not_Resealed{principal = number})
+		system.log_fact(.Info, Principal_Not_Resealed {principal = number})
 	case !pin_announce(.Principal_File, renewed_bytes[:]):
-		system.log_fact(.Info, Principal_Not_Resealed{principal = number})
+		system.log_fact(.Info, Principal_Not_Resealed {principal = number})
 	case:
 		file_obj_buf: [32]u8
 		file_obj := principal_file_object(&file_obj_buf, number)
 		if _, status := storage.write(&client, storage.ROOT, file_obj, renewed_bytes[:]); status != .Ok {
-			system.log_fact(.Info, Principal_Reseal_Not_Kept{principal = number, status_word = u64(status)})
+			system.log_fact(.Info, Principal_Reseal_Not_Kept {principal = number, status_word = u64(status)})
 		} else {
 			pin_settle(.Principal_File, renewed_bytes[:])
 			principal_tpm_file, principal_tpm_file_bytes = renewed, renewed_bytes
-			system.log_fact(.Info, Principal_Resealed{principal = number, principal_name = principal_name_field()})
+			system.log_fact(.Info, Principal_Resealed {principal = number, principal_name = principal_name_field()})
 			object_versions_erase(file_obj)
 		}
 	}
@@ -2529,7 +2537,7 @@ principal_reseal :: proc "contextless" () {
 	// The keys are erased now: the window cannot ask for a passphrase to
 	// seal them again, so it ends even when the session did not start.
 	if mode != .Done {
-		system.log_fact(.Info, Session_Not_Started_After_Recovery{principal = number})
+		system.log_fact(.Info, Session_Not_Started_After_Recovery {principal = number})
 		mode = .Done
 	}
 }
@@ -2550,7 +2558,7 @@ machine_record_read :: proc "contextless" () -> Record_State {
 	buffer: [principals.MACHINE_RECORD_LIMIT + 1]u8
 	bytes, found, read_status := storage.read(&client, storage.ROOT, principals.MACHINE_OBJECT, buffer[:])
 	if read_status != .Ok {
-		system.log_fact(.Info, Machine_Record_Not_Read{status_word = u64(read_status)})
+		system.log_fact(.Info, Machine_Record_Not_Read {status_word = u64(read_status)})
 		return .Unreadable
 	}
 	if !found {
@@ -2567,23 +2575,23 @@ machine_record_read :: proc "contextless" () -> Record_State {
 	case .Passphrase:
 		machine_file, machine_file_bytes, problem = principals.machine_file_decode(bytes)
 		if problem != .None {
-			system.log_fact(.Info, Machine_Record_Refused{problem = problem_field(principals.machine_file_problem_sentences[problem])})
+			system.log_fact(.Info, Machine_Record_Refused {problem = problem_field(principals.machine_file_problem_sentences[problem])})
 			return .Unreadable
 		}
 	case .Sealed_By_The_Tpm:
 		machine_tpm_file, machine_tpm_file_bytes, problem = principals.machine_tpm_file_decode(bytes)
 		if problem != .None {
-			system.log_fact(.Info, Machine_Tpm_Record_Refused{problem = problem_field(principals.machine_tpm_file_problem_sentences[problem])})
+			system.log_fact(.Info, Machine_Tpm_Record_Refused {problem = problem_field(principals.machine_tpm_file_problem_sentences[problem])})
 			return .Unreadable
 		}
 	case .Sealed_By_The_Tpm_With_Passphrase:
 		machine_tpm_passphrase_file, machine_tpm_passphrase_file_bytes, problem = principals.machine_tpm_passphrase_file_decode(bytes)
 		if problem != .None {
-			system.log_fact(.Info, Machine_Tpm_Passphrase_Record_Refused{problem = problem_field(principals.machine_tpm_passphrase_file_problem_sentences[problem])})
+			system.log_fact(.Info, Machine_Tpm_Passphrase_Record_Refused {problem = problem_field(principals.machine_tpm_passphrase_file_problem_sentences[problem])})
 			return .Unreadable
 		}
 	case .Unknown:
-		system.log_fact(.Info, Machine_Record_Form_Unknown{})
+		system.log_fact(.Info, Machine_Record_Form_Unknown {})
 		return .Unreadable
 	}
 	// The record decodes: it must also be the record that the TPM pins. A
@@ -2618,33 +2626,33 @@ session_start :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SIZE]u8, 
 	unlock_key: [disk_process.KEY_SIZE]u8
 	copy(unlock_key[:], secrets^[principals.SECRET_KEYS_SIZE - disk_process.KEY_SIZE:])
 	table_key := disk_process.table_key_of_principal_key(&unlock_key)
-	values := transmute([4]u64)table_key
+	values    := transmute([4]u64) table_key
 	defer erase(unlock_key[:])
 	defer erase(table_key[:])
 	defer erase(([^]u8)(rawptr(&values))[:size_of(values)])
 	// The storage key first: the stores of the session open with it
 	// (src/md/features/store_encryption.md, "The keys").
-	storage_key := principals.principal_storage_key(&unlock_key)
-	storage_words := transmute([4]u64)storage_key
+	storage_key   := principals.principal_storage_key(&unlock_key)
+	storage_words := transmute([4]u64) storage_key
 	defer erase(storage_key[:])
 	defer erase(([^]u8)(rawptr(&storage_words))[:size_of(storage_words)])
-	storage_cmd := [7]u64{storage_words[0], storage_words[1], storage_words[2], storage_words[3], number, 0, 0}
+	storage_cmd := [7]u64 {storage_words[0], storage_words[1], storage_words[2], storage_words[3], number, 0, 0}
 	defer erase(([^]u8)(&storage_cmd)[:size_of(storage_cmd)])
 	stored, stored_answered := root_command(.Principal_Storage_Key, &storage_cmd)
 	erase(([^]u8)(&storage_cmd)[:size_of(storage_cmd)])
 	if !stored_answered || stored.kind != u32(call_outcome.Call_Outcome.Succeeded) {
-		system.log_fact(.Info, Session_Not_Started{principal = number, outcome = outcome_field(stored.kind)})
+		system.log_fact(.Info, Session_Not_Started {principal = number, outcome = outcome_field(stored.kind)})
 		message, message_failed = "The root service did not start the session.", true
 		return
 	}
 	session_mode_send(active_window)
 	session_mode_save()
-	unlock_cmd := [7]u64{values[0], values[1], values[2], values[3], number, u64(origin), 0}
+	unlock_cmd := [7]u64 {values[0], values[1], values[2], values[3], number, u64(origin), 0}
 	defer erase(([^]u8)(&unlock_cmd)[:size_of(unlock_cmd)])
 	completion, answered := root_command(.Principal_Unlock, &unlock_cmd)
 	erase(([^]u8)(&unlock_cmd)[:size_of(unlock_cmd)])
 	if !answered || completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
-		system.log_fact(.Info, Session_Not_Started{principal = number, outcome = outcome_field(completion.kind)})
+		system.log_fact(.Info, Session_Not_Started {principal = number, outcome = outcome_field(completion.kind)})
 		message, message_failed = "The root service did not start the session.", true
 		return
 	}
@@ -2714,8 +2722,8 @@ session_mode_send :: proc "contextless" (window: ^display.Window) {
 	if window == nil {
 		return
 	}
-	hashes := [1]u32{session_mode_hash(sessions_current_mode(&sessions))}
-	_ = display.act_names_send(window, hashes[:])
+	hashes := [1]u32 {session_mode_hash(sessions_current_mode(&sessions))}
+	_       = display.act_names_send(window, hashes[:])
 }
 
 sessions_load_from_system :: proc "contextless" (ctx: ^system.Context) {
@@ -2767,7 +2775,7 @@ session_mode_save :: proc "contextless" () {
 		_, _ = storage.write(&client, storage.ROOT, SESSION_MODE_OBJECT, entry.id[:entry.id_len])
 		return
 	}
-	buf := [1]u8{u8(sessions_current_mode(&sessions))}
+	buf := [1]u8 {u8(sessions_current_mode(&sessions))}
 	_, _ = storage.write(&client, storage.ROOT, SESSION_MODE_OBJECT, buf[:])
 }
 
@@ -2797,15 +2805,17 @@ session_picker_close :: proc "contextless" (next: Session_Picker_State = .Idle) 
 login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int, buttons: u32) -> bool {
 	if session_picker_visible() && session_ui.state == .Open {
 		hovered := -1
-		for i in 0 ..< sessions.count {
+
+		for i in 0..<sessions.count {
 			if login_rect_contains(session_ui.dropdown_boxes[i], x, y) {
 				hovered = i
 				break
 			}
 		}
+
 		session_ui.hover = hovered
 	}
-	down := (buttons & display.BUTTON_LEFT) != 0
+	down    := (buttons & display.BUTTON_LEFT) != 0
 	clicked := down && !session_ui.pointer_was_down
 	session_ui.pointer_was_down = down
 	if !clicked {
@@ -2828,7 +2838,7 @@ login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int,
 	}
 	// When the Session dropdown is open, clicks pick an entry or dismiss it.
 	if session_picker_visible() && session_ui.state == .Open {
-		for i in 0 ..< sessions.count {
+		for i in 0..<sessions.count {
 			if login_rect_contains(session_ui.dropdown_boxes[i], x, y) {
 				_ = sessions_select_index(&sessions, i)
 				session_picker_close(.Focused)
@@ -2836,6 +2846,7 @@ login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int,
 				return true
 			}
 		}
+
 		if login_rect_contains(session_ui.select_box, x, y) {
 			session_picker_close(.Focused)
 			return true
@@ -2845,13 +2856,13 @@ login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int,
 	}
 	// Principal selector pills in Unlock mode.
 	if mode == .Unlock && discovered_count > 1 {
-		for i in 0 ..< discovered_count {
+		for i in 0..<discovered_count {
 			if login_rect_contains(session_ui.principal_boxes[i], x, y) {
 				session_picker_close(.Idle)
 				if i != discovered_selected {
 					erase(typed[:])
-					typed_count = 0
-					unlock_dead_key = {}
+					typed_count         = 0
+					unlock_dead_key     = {}
 					discovered_selected = i
 					if principal_file_read_slot(discovered_principals[discovered_selected].slot) {
 						principal_ask()
@@ -2879,9 +2890,9 @@ login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int,
 
 draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Result {
 	if drawing.now.records == nil {
-		text_now := ([^]u8)(&text_words_now[0])[:len(text_words_now) * 4]
+		text_now    := ([^]u8)(&text_words_now[0])[:len(text_words_now) * 4]
 		text_before := ([^]u8)(&text_words_before[0])[:len(text_words_before) * 4]
-		drawing = interface.window_drawing_of(records_now[:], records_before[:], text_now, text_before)
+		drawing      = interface.window_drawing_of(records_now[:], records_before[:], text_now, text_before)
 	}
 	frame := interface.window_frame_begin(&drawing, window)
 	if !wifi_layout_menu.open do interface.action_bar_input_take(&frame, &bar)
@@ -2892,93 +2903,93 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	// What the window asks for: the passphrase of a named principal, the
 	// machine passphrase or the recovery key of principal 0, or what it
 	// shows: a new recovery key.
-	label := "Sign In"
+	label   := "Sign In"
 	subject := the_name()
-	prompt := "Passphrase  "
+	prompt  := "Passphrase  "
 	// The keys of the mode, in the action bar (docs/INTERFACE.md, "4.4 The
 	// action bar"): Enter, and Escape that clears what is typed. A mode
 	// whose Enter does another thing with nothing typed says it in the
 	// name of the item.
 	enter_name := "Sign In"
-	clears := true
-	note := "" // A fact at the left of the bar.
+	clears     := true
+	note       := "" // A fact at the left of the bar.
 	switch mode {
 	case .Unlock, .Done:
 		if mode == .Unlock && discovered_count > 1 {
 			note = "Tab: switch account"
 		}
 	case .Create_First:
-		label = "New account  "
+		label      = "New account  "
 		enter_name = "Create"
 	case .Create_Again:
-		label = "New account  "
-		prompt = "Again  "
+		label      = "New account  "
+		prompt     = "Again  "
 		enter_name = "Create"
 	case .Wifi:
 		label, subject = "Wi-Fi", string(wifi_target.ssid[:wifi_target.length])
-		enter_name = typed_count == 0 ? "Skip" : "Connect"
+		enter_name     = typed_count == 0 ?"Skip": "Connect"
 	case .Machine_Session:
 		label, subject = "Desktop", "Machine (0)"
-		prompt = "No named accounts on this diskless image."
+		prompt         = "No named accounts on this diskless image."
 		enter_name, clears = "Continue", false
 	case .Machine_Unlock:
 		label, subject = "Machine passphrase", ""
-		enter_name = "Unlock; empty: skip"
+		enter_name     = "Unlock; empty: skip"
 	case .Machine_Create_First:
 		label, subject = "New machine passphrase", ""
-		enter_name = "Set"
+		enter_name     = "Set"
 	case .Machine_Create_Again:
 		label, subject = "New machine passphrase", ""
-		prompt = "Again  "
-		enter_name = "Set"
+		prompt         = "Again  "
+		enter_name     = "Set"
 	case .Machine_Recovery:
 		label, subject = "Machine key", ""
-		prompt = "Recovery key  "
-		enter_name = "Open; empty: skip"
+		prompt         = "Recovery key  "
+		enter_name     = "Open; empty: skip"
 		if machine_passphrase_back() {
 			enter_name, clears = "Open; empty: passphrase", false
 		}
 	case .Machine_Reseal_Result:
 		label, subject = "Machine key", ""
-		prompt = "New seal  "
+		prompt         = "New seal  "
 		enter_name, clears = "Done", false
 	case .Machine_Reseal_First:
 		label, subject = "New machine passphrase", ""
-		enter_name = "Seal; empty: skip"
+		enter_name     = "Seal; empty: skip"
 	case .Machine_Reseal_Again:
 		label, subject = "New machine passphrase", ""
-		prompt = "Again  "
-		enter_name = "Seal"
+		prompt         = "Again  "
+		enter_name     = "Seal"
 	case .Recovery_Shown:
 		label, subject = "Machine key sealed by the TPM", ""
-		prompt = "Recovery key  "
+		prompt         = "Recovery key  "
 		enter_name, clears, note = "Done", false, "Shown one time"
 	case .Principal_Recovery:
-		label = "Recover  "
-		prompt = "Recovery key  "
+		label      = "Recover  "
+		prompt     = "Recovery key  "
 		enter_name = "Open"
 		if has_tpm || principal_form == .Passphrase {
 			enter_name, clears = "Open; empty: passphrase", false
 		}
 	case .Principal_Recovery_Shown:
-		label = principal_form == .Passphrase ? "Recovery copy  " : "Keys sealed by the TPM  "
+		label  = principal_form == .Passphrase ?"Recovery copy  ": "Keys sealed by the TPM  "
 		prompt = "Recovery key  "
 		enter_name, clears, note = "Done", false, "Shown one time"
 	case .New_Passphrase_First:
-		label = "Passphrase  "
-		prompt = "New passphrase  "
-		enter_name = change_mode == .Change_Passphrase ? "Seal; empty: cancel" : "Seal"
+		label      = "Passphrase  "
+		prompt     = "New passphrase  "
+		enter_name = change_mode == .Change_Passphrase ?"Seal; empty: cancel": "Seal"
 	case .New_Passphrase_Again:
-		label = "Passphrase  "
-		prompt = "Again  "
+		label      = "Passphrase  "
+		prompt     = "Again  "
 		enter_name = "Seal"
 	case .Change_Current:
 		// 54 cells of 8 pixels after a margin of 12: it fits in 520 pixels.
-		label = "Passphrase  "
-		prompt = "Current passphrase  "
+		label      = "Passphrase  "
+		prompt     = "Current passphrase  "
 		enter_name = "Check; empty: cancel"
 		if change_mode == .Prove_Wide_Grant {
-			prompt = proof_by_machine_passphrase ? "Machine passphrase  " : "Passphrase  "
+			prompt     = proof_by_machine_passphrase ?"Machine passphrase  ": "Passphrase  "
 			enter_name = "Give; empty: cancel"
 		} else if change_mode == .Remove_Principal || change_mode == .Remove_Principal_By_Grant {
 			label = "Remove account  "
@@ -2988,7 +2999,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 			enter_name = "Remove; empty: cancel"
 		}
 	case .Change_Result:
-		label = "Passphrase  "
+		label  = "Passphrase  "
 		prompt = "Change  "
 		enter_name, clears = "Done", false
 	case .Write_Result:
@@ -3024,22 +3035,25 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	ux := interface.draw_text(table, 16, USER_Y + 5, row_label, graphics.colors.dim)
 	if mode == .Unlock && discovered_count > 0 {
 		widths: [principals.PRINCIPAL_CAPACITY]int
-		for i in 0 ..< discovered_count {
+
+		for i in 0..<discovered_count {
 			widths[i] = max(64, discovered_principals[i].name_length * graphics.CELL_WIDTH + 20)
 		}
+
 		row := account_row(widths[:discovered_count], discovered_selected, WIDTH - ux - 16)
-		for place in 0 ..< row.count {
-			i := (row.first + place) % discovered_count
+
+		for place in 0..<row.count {
+			i      := (row.first + place) % discovered_count
 			active := i == discovered_selected
-			pname := string(discovered_principals[i].name[:discovered_principals[i].name_length])
+			pname  := string(discovered_principals[i].name[:discovered_principals[i].name_length])
 			pill_w := widths[i]
 			if row.compact && !active {
-				pname = place == 0 ? "Previous" : "Next"
+				pname  = place == 0 ?"Previous": "Next"
 				pill_w = len(pname) * graphics.CELL_WIDTH + 20
 			}
-			bg := active ? graphics.Color(0x285577) : graphics.Color(0x161B22)
-			border := active ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
-			fg := active ? graphics.COLOR_WHITE : graphics.colors.dim
+			bg     := active ?graphics.Color(0x285577): graphics.Color(0x161B22)
+			border := active ?graphics.Color(0x4C7899): graphics.Color(0x333D4A)
+			fg     := active ?graphics.COLOR_WHITE: graphics.colors.dim
 			session_ui.principal_boxes[i] = {ux, USER_Y, pill_w, USER_H}
 			interface.draw_rectangle(table, ux, USER_Y, pill_w, USER_H, bg)
 			interface.draw_outline(table, ux, USER_Y, pill_w, USER_H, 1, border)
@@ -3070,45 +3084,47 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		interface.draw_rectangle(table, end + 2, FIELD_Y + 4, 2, 16, graphics.colors.text)
 	case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Wifi, .Machine_Create_First, .Machine_Create_Again, .Machine_Reseal_First, .Machine_Reseal_Again, .New_Passphrase_First, .New_Passphrase_Again, .Change_Current, .Done:
 		// Recessed dark passphrase field with dots and cursor.
-		field_w := max(120, WIDTH - x - 16)
-		field_border := session_ui.state == .Idle ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
+		field_w      := max(120, WIDTH - x - 16)
+		field_border := session_ui.state == .Idle ?graphics.Color(0x4C7899): graphics.Color(0x333D4A)
 		interface.draw_rectangle(table, x, FIELD_Y, field_w, 26, graphics.Color(0x0B0F17))
 		interface.draw_outline(table, x, FIELD_Y, field_w, 26, 1, field_border)
 		if mode == .Wifi && wifi_visible {
 			// WPA2 accepts printable ASCII. Keep the last character and caret in view.
 			start := max(0, typed_count - (field_w - 18) / graphics.CELL_WIDTH)
-			end := interface.draw_text(table, x + 8, FIELD_Y + 4, string(typed[start:typed_count]), graphics.colors.text)
+			end   := interface.draw_text(table, x + 8, FIELD_Y + 4, string(typed[start:typed_count]), graphics.colors.text)
 			interface.draw_rectangle(table, end, FIELD_Y + 5, 2, 16, graphics.colors.text)
 		} else {
-			dots := text_encoding.character_count(typed[:typed_count])
-			max_dots := max(0, (field_w - 16) / 10)
+			dots       := text_encoding.character_count(typed[:typed_count])
+			max_dots   := max(0, (field_w - 16) / 10)
 			shown_dots := min(dots, max_dots)
-			for index in 0 ..< shown_dots {
+
+			for index in 0..<shown_dots {
 				interface.draw_rectangle(table, x + 8 + index * 10, FIELD_Y + 10, 6, 6, graphics.COLOR_WHITE)
 			}
+
 			interface.draw_rectangle(table, x + 8 + shown_dots * 10, FIELD_Y + 5, 2, 16, graphics.Color(0x4C7899))
 		}
 	}
 
 	// Session Dropdown / Select control (y = 140..166).
-	session_ui.select_box = {}
+	session_ui.select_box     = {}
 	session_ui.dropdown_boxes = {}
 	if session_picker_visible() {
 		SESSION_Y :: 140
 		SESSION_H :: 26
-		sx := interface.draw_text(table, 16, SESSION_Y + 5, "Session   ", graphics.colors.dim)
+		sx       := interface.draw_text(table, 16, SESSION_Y + 5, "Session   ", graphics.colors.dim)
 		select_w := WIDTH - sx - 16
 		session_ui.select_box = {sx, SESSION_Y, select_w, SESSION_H}
-		focused := session_ui.state != .Idle
-		select_border := focused ? graphics.Color(0x4C7899) : graphics.Color(0x333333)
+		focused       := session_ui.state != .Idle
+		select_border := focused ?graphics.Color(0x4C7899): graphics.Color(0x333333)
 		interface.draw_rectangle(table, sx, SESSION_Y, select_w, SESSION_H, graphics.Color(0x0E131B))
 		interface.draw_outline(table, sx, SESSION_Y, select_w, SESSION_H, 1, select_border)
 		if cur, ok := sessions_current(&sessions); ok {
 			cur_label := session_entry_label(cur)
 			interface.draw_text(table, sx + 10, SESSION_Y + 5, cur_label, graphics.COLOR_WHITE)
 		}
-		chevron := session_ui.state == .Open ? "^" : "v"
-		chevron_col := focused ? graphics.Color(0x4C7899) : graphics.colors.dim
+		chevron     := session_ui.state == .Open ?"^": "v"
+		chevron_col := focused ?graphics.Color(0x4C7899): graphics.colors.dim
 		interface.draw_text(table, sx + select_w - 18, SESSION_Y + 5, chevron, chevron_col)
 	}
 
@@ -3117,18 +3133,19 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 			interface.draw_rectangle(table, box.x, box.y, box.width, box.height, graphics.Color(0x192638))
 			interface.draw_outline(table, box.x, box.y, box.width, box.height, 1, graphics.Color(0x4C7899))
 		}
+
 		at := interface.draw_text(table, wifi_layout_box.x + 10, wifi_layout_box.y + 6, "F2  ", graphics.colors.dim)
 		interface.element_name(&frame, {wifi_layout_box.x, wifi_layout_box.y, wifi_layout_box.width, wifi_layout_box.height}, keyboard_layout.info_of(unlock_hints.keyboard_layout).label)
 		interface.draw_text(table, at, wifi_layout_box.y + 6, keyboard_layout.info_of(unlock_hints.keyboard_layout).label, graphics.colors.text)
-		interface.draw_text(table, wifi_layout_box.x + wifi_layout_box.width - 22, wifi_layout_box.y + 6, wifi_layout_menu.open ? "^" : "v", graphics.colors.text)
-		preview := wifi_visible ? "F3  Hide password" : "F3  Show password"
+		interface.draw_text(table, wifi_layout_box.x + wifi_layout_box.width - 22, wifi_layout_box.y + 6, wifi_layout_menu.open ?"^": "v", graphics.colors.text)
+		preview := wifi_visible ?"F3  Hide password": "F3  Show password"
 		interface.element_name(&frame, {wifi_preview_box.x, wifi_preview_box.y, wifi_preview_box.width, wifi_preview_box.height}, preview)
 		interface.draw_text(table, wifi_preview_box.x + 10, wifi_preview_box.y + 6, preview, graphics.colors.text)
 	}
 	// Primary Sign In / submit button (y = 182..210).
 	BTN_Y :: 182
 	BTN_H :: 28
-	btn_label := mode == .Unlock ? "Sign In" : enter_name
+	btn_label := mode == .Unlock ?"Sign In": enter_name
 	if len(btn_label) > 16 {
 		btn_label = "Continue"
 	}
@@ -3139,7 +3156,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	interface.draw_text(table, session_ui.sign_in_box.x + (session_ui.sign_in_box.width - len(btn_label) * graphics.CELL_WIDTH) / 2, BTN_Y + 6, btn_label, graphics.COLOR_WHITE)
 
 	if message != "" {
-		interface.draw_text(table, 16, 224, message, message_failed ? graphics.colors.failed : graphics.colors.process)
+		interface.draw_text(table, 16, 224, message, message_failed ?graphics.colors.failed: graphics.colors.process)
 	}
 	if mode == .Wifi {
 		interface.draw_text(table, 16, 260, usb_status_text(), graphics.colors.dim)
@@ -3147,22 +3164,23 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	bar_y := window.height - interface.ACTION_BAR_ROW_HEIGHT
 	// Render the open Session dropdown list on top of the Sign In button and message.
 	if session_picker_visible() && session_ui.state == .Open && sessions.count > 0 {
-		item_h := session_ui.select_box.height
+		item_h       := session_ui.select_box.height
 		panel_height := item_h * sessions.count + 2
-		panel_y := session_panel_top(session_ui.select_box.y + item_h, bar_y, panel_height)
-		panel := Login_Rect{session_ui.select_box.x, panel_y, session_ui.select_box.width, panel_height}
+		panel_y      := session_panel_top(session_ui.select_box.y + item_h, bar_y, panel_height)
+		panel        := Login_Rect {session_ui.select_box.x, panel_y, session_ui.select_box.width, panel_height}
 		interface.draw_rectangle(table, panel.x, panel.y, panel.width, panel.height, graphics.Color(0x0E131B))
 		interface.draw_outline(table, panel.x, panel.y, panel.width, panel.height, 1, graphics.Color(0x4C7899))
-		for i in 0 ..< sessions.count {
-			iy := panel_y + 1 + i * item_h
-			item_box := Login_Rect{session_ui.select_box.x + 1, iy, session_ui.select_box.width - 2, item_h}
+
+		for i in 0..<sessions.count {
+			iy       := panel_y + 1 + i * item_h
+			item_box := Login_Rect {session_ui.select_box.x + 1, iy, session_ui.select_box.width - 2, item_h}
 			session_ui.dropdown_boxes[i] = item_box
 			highlighted := (session_ui.hover >= 0 && i == session_ui.hover) || (session_ui.hover < 0 && i == sessions.selected)
 			if highlighted {
 				interface.draw_rectangle(table, item_box.x, item_box.y, item_box.width, item_box.height, graphics.Color(0x285577))
 			}
 			slabel := session_entry_label(&sessions.entries[i])
-			fg := (highlighted || i == sessions.selected) ? graphics.COLOR_WHITE : graphics.colors.dim
+			fg     := (highlighted || i == sessions.selected) ?graphics.COLOR_WHITE: graphics.colors.dim
 			interface.draw_text(table, item_box.x + 9, iy + max(0, (item_h - graphics.CELL_HEIGHT) / 2), slabel, fg)
 		}
 	}
@@ -3173,19 +3191,19 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		bar_left = interface.draw_text(table, 12, bar_y + (interface.ACTION_BAR_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2, note, graphics.colors.dim) + 16
 	}
 	items: [3]interface.Action_Bar_Item
-	item_count := 0
+	item_count       := 0
 	items[item_count] = interface.action_bar_item(enter_name, 2, "Enter")
-	item_count += 1
+	item_count       += 1
 	// A lost passphrase reaches its recovery key with no wrong try: each
 	// wrong try counts in the TPM, against the machine passphrase and each
 	// named principal together.
 	if machine_recovery_offered() || principal_recovery_offered() {
 		items[item_count] = interface.action_bar_item("Recovery key", 1, "Ctrl", "r")
-		item_count += 1
+		item_count       += 1
 	}
 	if clears {
 		items[item_count] = interface.action_bar_item("Clear", 1, "Esc")
-		item_count += 1
+		item_count       += 1
 	}
 	// The items stand from the right edge: the fact at the left changes
 	// with the mode, and the items keep their places.
@@ -3220,7 +3238,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 			return
 		}
 		wifi_visible = false
-		mode = .Machine_Session
+		mode         = .Machine_Session
 		return
 	case .Machine_Session:
 		session_mode_send(window)
@@ -3230,7 +3248,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 		// Enter with nothing skips the machine passphrase: the machine runs,
 		// and the disk grants of principal 0 stay absent.
 		if typed_count == 0 {
-			system.log_fact(.Info, Machine_Passphrase_Not_Typed{})
+			system.log_fact(.Info, Machine_Passphrase_Not_Typed {})
 			after_machine()
 			return
 		}
@@ -3243,12 +3261,12 @@ enter :: proc "contextless" (window: ^display.Window) {
 		// stay absent.
 		if typed_count == 0 {
 			if machine_passphrase_back() {
-				system.log_fact(.Info, Machine_Recovery_Key_Not_Typed_Passphrase_Asked{})
+				system.log_fact(.Info, Machine_Recovery_Key_Not_Typed_Passphrase_Asked {})
 				mode = .Machine_Unlock
 				message, message_failed = "The disk grants of the machine wait for it.", false
 				return
 			}
-			system.log_fact(.Info, Machine_Recovery_Key_Not_Typed{})
+			system.log_fact(.Info, Machine_Recovery_Key_Not_Typed {})
 			after_machine()
 			return
 		}
@@ -3260,7 +3278,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 		// service runs, or for a non-TPM principal using its recovery copy.
 		if typed_count == 0 {
 			if has_tpm || principal_form == .Passphrase {
-				system.log_fact(.Info, Principal_Recovery_Key_Not_Typed{principal = number})
+				system.log_fact(.Info, Principal_Recovery_Key_Not_Typed {principal = number})
 				mode = .Unlock
 				message, message_failed = "", false
 			}
@@ -3282,7 +3300,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 			// The line that a machine test waits for in order: nothing is
 			// written, and nothing reaches the root service, before it.
 			if pending_write != .None {
-				system.log_fact(.Info, Recovery_Key_Written_Down{})
+				system.log_fact(.Info, Recovery_Key_Written_Down {})
 			}
 			// pending_write stays: the screen of a failed write names what
 			// was not written.
@@ -3314,7 +3332,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 		// Enter with nothing ends the change: nothing changes, and the
 		// session goes on.
 		if typed_count == 0 {
-			system.log_fact(.Info, Current_Passphrase_Not_Typed{principal = number})
+			system.log_fact(.Info, Current_Passphrase_Not_Typed {principal = number})
 			if change_mode == .Prove_Wide_Grant {
 				proof_end(.Cancelled)
 			} else {
@@ -3335,7 +3353,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 		// opened must not wait for anyone at the keyboard.
 		if mode == .New_Passphrase_First && typed_count == 0 && change_mode == .Change_Passphrase {
 			erase(opened_secrets[:])
-			system.log_fact(.Info, New_Passphrase_Not_Typed{principal = number})
+			system.log_fact(.Info, New_Passphrase_Not_Typed {principal = number})
 			change_end(.Cancelled)
 			mode = .Done
 			return
@@ -3344,7 +3362,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 		// new seal: the root service has the key of the table already.
 		if mode == .Machine_Reseal_First && typed_count == 0 {
 			erase(opened_machine_key[:])
-			system.log_fact(.Info, Machine_Reseal_Passphrase_Not_Typed{})
+			system.log_fact(.Info, Machine_Reseal_Passphrase_Not_Typed {})
 			after_machine()
 			return
 		}
@@ -3465,7 +3483,7 @@ principal_file_read_slot :: proc "contextless" (slot: u64) -> (found: bool) {
 	buffer: [principals.PRINCIPAL_FILE_LIMIT + 1]u8
 	bytes, present, read_status := storage.read(&client, storage.ROOT, file_obj, buffer[:])
 	if read_status != .Ok {
-		system.log_fact(.Info, Principal_File_Not_Read{status_word = u64(read_status)})
+		system.log_fact(.Info, Principal_File_Not_Read {status_word = u64(read_status)})
 		system.stop(.Failed)
 	}
 	if !present {
@@ -3477,29 +3495,29 @@ principal_file_read_slot :: proc "contextless" (slot: u64) -> (found: bool) {
 	case .Passphrase:
 		file, file_bytes, problem = principals.file_decode(bytes)
 		if problem != .None {
-			system.log_fact(.Info, Principal_File_Refused{problem = problem_field(principals.file_problem_sentences[problem])})
+			system.log_fact(.Info, Principal_File_Refused {problem = problem_field(principals.file_problem_sentences[problem])})
 			system.stop(.Refused)
 		}
 		name, name_length = file.name, file.name_length
-		identifier = file.identifier
-		unlock_hints = file.hints
+		identifier        = file.identifier
+		unlock_hints      = file.hints
 		unlock_hints_loaded = true
-		unlock_dead_key = {}
+		unlock_dead_key     = {}
 		signing_public_key, unlock_public_key = file.signing_public_key, file.unlock_public_key
 	case .Sealed_By_The_Tpm:
 		principal_tpm_file, principal_tpm_file_bytes, problem = principals.principal_tpm_file_decode(bytes)
 		if problem != .None {
-			system.log_fact(.Info, Principal_Tpm_File_Refused{problem = problem_field(principals.principal_tpm_file_problem_sentences[problem])})
+			system.log_fact(.Info, Principal_Tpm_File_Refused {problem = problem_field(principals.principal_tpm_file_problem_sentences[problem])})
 			system.stop(.Refused)
 		}
 		name, name_length = principal_tpm_file.name, principal_tpm_file.name_length
-		identifier = principal_tpm_file.identifier
-		unlock_hints = principal_tpm_file.hints
+		identifier        = principal_tpm_file.identifier
+		unlock_hints      = principal_tpm_file.hints
 		unlock_hints_loaded = true
-		unlock_dead_key = {}
+		unlock_dead_key     = {}
 		signing_public_key, unlock_public_key = principal_tpm_file.signing_public_key, principal_tpm_file.unlock_public_key
 	case .Unknown:
-		system.log_fact(.Info, Principal_File_Form_Unknown{})
+		system.log_fact(.Info, Principal_File_Form_Unknown {})
 		system.stop(.Refused)
 	}
 	if !record_give(slot) {
@@ -3519,7 +3537,7 @@ principal_file_read_slot :: proc "contextless" (slot: u64) -> (found: bool) {
 		recovery_bytes, recovery_present, recovery_status := storage.read(&client, storage.ROOT, rec_obj, recovery_buffer[:])
 		if recovery_status == .Ok && recovery_present {
 			if decoded, kept, decode_problem := principals.non_tpm_recovery_decode(recovery_bytes); decode_problem == .None && decoded.principal_number == number && decoded.signing_public_key == signing_public_key && decoded.unlock_public_key == unlock_public_key {
-				principal_non_tpm_recovery_bytes = kept
+				principal_non_tpm_recovery_bytes   = kept
 				principal_non_tpm_recovery_present = true
 			}
 		}
@@ -3531,9 +3549,10 @@ principal_file_read_slot :: proc "contextless" (slot: u64) -> (found: bool) {
 // on unlock start, records every valid principal with root, and selects the
 // first valid principal for unlock.
 principals_scan_all :: proc "contextless" () -> (found: bool) {
-	discovered_count = 0
+	discovered_count    = 0
 	discovered_selected = 0
-	for slot in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+
+	for slot in u64(1)..<principals.PRINCIPAL_CAPACITY {
 		if principal_file_read_slot(slot) {
 			discovered_principals[discovered_count] = {
 				slot        = slot,
@@ -3543,6 +3562,7 @@ principals_scan_all :: proc "contextless" () -> (found: bool) {
 			discovered_count += 1
 		}
 	}
+
 	if discovered_count == 0 {
 		_ = principal_file_removed_check()
 		return false
@@ -3561,19 +3581,19 @@ principals_scan_all :: proc "contextless" () -> (found: bool) {
 // unlock does, has the TPM release a key sealed with no passphrase, and
 // stops. It asks for no passphrase and no recovery key: the run of unlock
 // of the start list does, in its window.
-machine_key_without_window :: proc "contextless" () -> ! {
+machine_key_without_window :: proc "contextless" () -> !{
 	switch machine_record_read() {
 	case .Absent:
-		system.log_fact(.Info, No_Machine_Record{})
+		system.log_fact(.Info, No_Machine_Record {})
 		system.stop(.Done)
 	case .Unreadable:
-		unreadable_cmd := [7]u64{4 = u64(root_ring.Machine_Key_State.Unreadable)}
+		unreadable_cmd       := [7]u64 {4 = u64(root_ring.Machine_Key_State.Unreadable)}
 		completion, answered := root_command(.Machine_Key, &unreadable_cmd)
 		taken := answered && completion.kind == u32(call_outcome.Call_Outcome.Succeeded)
 		if !taken {
-			system.log_fact(.Info, Machine_State_Not_Taken{outcome = outcome_field(completion.kind)})
+			system.log_fact(.Info, Machine_State_Not_Taken {outcome = outcome_field(completion.kind)})
 		}
-		system.log_fact(.Info, Machine_Record_Unreadable_Before_Start_Policy{})
+		system.log_fact(.Info, Machine_Record_Unreadable_Before_Start_Policy {})
 		// The work of this mode is the report to the root service: a report
 		// that it did not take is a failure.
 		if !taken {
@@ -3583,19 +3603,19 @@ machine_key_without_window :: proc "contextless" () -> ! {
 	case .Present:
 	}
 	sealed_by_the_tpm := machine_form == .Sealed_By_The_Tpm
-	key_form := sealed_by_the_tpm ? root_ring.Machine_Key_Form.Sealed_By_The_Tpm : root_ring.Machine_Key_Form.Passphrase
-	awaited_cmd := [7]u64{4 = u64(root_ring.Machine_Key_State.Awaited), 5 = u64(key_form)}
+	key_form    := sealed_by_the_tpm ?root_ring.Machine_Key_Form.Sealed_By_The_Tpm: root_ring.Machine_Key_Form.Passphrase
+	awaited_cmd := [7]u64 {4 = u64(root_ring.Machine_Key_State.Awaited), 5 = u64(key_form)}
 	completion, answered := root_command(.Machine_Key, &awaited_cmd)
 	if !answered || completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
-		system.log_fact(.Info, Machine_State_Not_Taken{outcome = outcome_field(completion.kind)})
+		system.log_fact(.Info, Machine_State_Not_Taken {outcome = outcome_field(completion.kind)})
 		system.stop(.Failed)
 	}
 	if !sealed_by_the_tpm {
-		system.log_fact(.Info, Machine_Key_Opens_With_Passphrase{})
+		system.log_fact(.Info, Machine_Key_Opens_With_Passphrase {})
 		system.stop(.Done)
 	}
 	if machine_tpm_unseal() != .Opened {
-		system.log_fact(.Info, Machine_Key_Not_Released_Before_Start_Policy{})
+		system.log_fact(.Info, Machine_Key_Not_Released_Before_Start_Policy {})
 	}
 	system.stop(.Done)
 }
@@ -3658,26 +3678,26 @@ machine_key_without_window :: proc "contextless" () -> ! {
 // starts the session. It then stops with `Done`. A wrong passphrase
 // keeps the window open.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	// With no seed, each key is refused (create).
 	if !random.generator_from_context(&generator, ctx) {
-		system.log_fact(.Info, No_Random_Seed{})
+		system.log_fact(.Info, No_Random_Seed {})
 	}
 	status: call_outcome.Call_Outcome
 	if requests, status = system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true); status != .Succeeded {
-		system.log_fact(.Info, No_Root_Ring{})
+		system.log_fact(.Info, No_Root_Ring {})
 		system.stop(.Refused)
 	}
 	ok: bool
 	if ctx.values[principals.VALUE_MODE] == u64(principals.Unlock_Mode.Unlock) && wifi_requested() {
-		mode = .Wifi
+		mode    = .Wifi
 		message = "Type the Wi-Fi passphrase for this session."
 		if ctx.handles[system.GRANT_DISPLAY] == 0 do system.stop(.Refused)
 		if client, ok = storage.open(ctx); ok do display.fonts_map_from_storage(&client)
 		unlock_window(ctx)
 	}
 	if client, ok = storage.open(ctx); !ok {
-		system.log_fact(.Info, No_Store{})
+		system.log_fact(.Info, No_Store {})
 		system.stop(.Failed)
 	}
 	// The TPM service, when the system is measured into a TPM.
@@ -3686,7 +3706,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// what the starter did not ask for.
 	start_mode, start_mode_ok := principals.unlock_mode_of_word(ctx.values[principals.VALUE_MODE])
 	if !start_mode_ok {
-		system.log_fact(.Info, Mode_Unknown{mode_word = ctx.values[principals.VALUE_MODE]})
+		system.log_fact(.Info, Mode_Unknown {mode_word = ctx.values[principals.VALUE_MODE]})
 		system.stop(.Refused)
 	}
 	switch start_mode {
@@ -3698,40 +3718,40 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// record of the machine key; the store is read again here, as the
 		// store is the truth.
 		if !has_tpm {
-			system.log_fact(.Info, Machine_Key_Seal_Without_Tpm{})
+			system.log_fact(.Info, Machine_Key_Seal_Without_Tpm {})
 			system.stop(.Refused)
 		}
 		if !seal_allowed {
-			system.log_fact(.Info, Machine_Key_Seal_Without_Secure_Boot{})
+			system.log_fact(.Info, Machine_Key_Seal_Without_Secure_Boot {})
 			system.stop(.Refused)
 		}
 		switch machine_record_read() {
 		case .Absent:
 		case .Present:
-			system.log_fact(.Info, Machine_Key_Record_Exists{})
+			system.log_fact(.Info, Machine_Key_Record_Exists {})
 			system.stop(.Refused)
 		case .Unreadable:
-			system.log_fact(.Info, Machine_Key_Record_Unreadable{})
+			system.log_fact(.Info, Machine_Key_Record_Unreadable {})
 			system.stop(.Refused)
 		}
 		if !machine_seal_create() {
 			system.stop(.Failed)
 		}
-		mode = .Recovery_Shown
+		mode    = .Recovery_Shown
 		message = "Write it down, then press Enter to write the record."
 	case .Create_Principal:
 		principal_removal_resume()
 		name, name_length = principals.name_unpack({ctx.values[principals.VALUE_NAME], ctx.values[principals.VALUE_NAME + 1], ctx.values[principals.VALUE_NAME + 2]})
 		if principals.name_problem(the_name()) != .None {
-			system.log_fact(.Info, New_Principal_Name_Refused{})
+			system.log_fact(.Info, New_Principal_Name_Refused {})
 			system.stop(.Refused)
 		}
-		target_slot := ctx.values[principals.VALUE_TARGET_PRINCIPAL]
-		creation_slot = target_slot != principals.MACHINE && target_slot < principals.PRINCIPAL_CAPACITY ? target_slot : 1
+		target_slot  := ctx.values[principals.VALUE_TARGET_PRINCIPAL]
+		creation_slot = target_slot != principals.MACHINE && target_slot < principals.PRINCIPAL_CAPACITY ?target_slot: 1
 		if !principal_creation_allowed_for(creation_slot) {
 			system.stop(.Refused)
 		}
-		mode = .Create_First
+		mode    = .Create_First
 		message = "Type a passphrase of 8 bytes at least."
 	case .Set_Machine_Passphrase:
 		// The root service refuses a second machine passphrase; the record
@@ -3740,13 +3760,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		switch machine_record_read() {
 		case .Absent:
 		case .Present:
-			system.log_fact(.Info, Machine_Passphrase_Exists{})
+			system.log_fact(.Info, Machine_Passphrase_Exists {})
 			system.stop(.Refused)
 		case .Unreadable:
-			system.log_fact(.Info, Machine_Passphrase_Record_Unreadable{})
+			system.log_fact(.Info, Machine_Passphrase_Record_Unreadable {})
 			system.stop(.Refused)
 		}
-		mode = .Machine_Create_First
+		mode    = .Machine_Create_First
 		message = "Type a passphrase of 8 bytes at least."
 	case .Change_Passphrase, .New_Recovery_Key, .Remove_Principal:
 		principal_removal_resume()
@@ -3762,7 +3782,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			system.stop(.Refused)
 		}
 		if !principal_file_read_slot(requested_principal) {
-			system.log_fact(.Info, No_Principal_To_Change{})
+			system.log_fact(.Info, No_Principal_To_Change {})
 			change_end(.Refused, .Unknown_Form)
 			system.stop(.Refused)
 		}
@@ -3786,14 +3806,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		} else {
 			message = "Type your current passphrase."
 		}
-		system.log_fact(.Info, Change_Asked{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Change_Asked {principal = number, principal_name = principal_name_field()})
 	case .Remove_Principal_By_Grant:
 		principal_removal_resume()
 		// Actor at VALUE_PRINCIPAL removes target at VALUE_TARGET_PRINCIPAL
 		// under the Principals machine grant: read only target's public header
 		// (never its secrets), then prove only the actor's passphrase.
-		change_mode = start_mode
-		actor_slot := ctx.values[principals.VALUE_PRINCIPAL]
+		change_mode  = start_mode
+		actor_slot  := ctx.values[principals.VALUE_PRINCIPAL]
 		target_slot := ctx.values[principals.VALUE_TARGET_PRINCIPAL]
 		if !principals.change_principal_valid(actor_slot) || !principals.change_principal_valid(target_slot) {
 			change_refusal_log(.Wrong_Principal)
@@ -3802,7 +3822,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		target_id, target_nm, target_nm_len, target_form, target_found := principal_header_read_slot(target_slot)
 		if !target_found {
-			system.log_fact(.Info, No_Principal_To_Change{})
+			system.log_fact(.Info, No_Principal_To_Change {})
 			change_end(.Refused, .Unknown_Form)
 			system.stop(.Refused)
 		}
@@ -3817,19 +3837,19 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			change_end(.Refused, .No_Tpm_Service)
 			system.stop(.Refused)
 		}
-		removal_target_slot = target_slot
+		removal_target_slot       = target_slot
 		removal_target_identifier = target_id
 		removal_target_pin_generation = target_pin_gen
-		removal_target_name = target_nm
+		removal_target_name        = target_nm
 		removal_target_name_length = target_nm_len
 		if !principal_file_read_slot(actor_slot) || !principals.change_principal_matches(actor_slot, number) {
 			change_refusal_log(.Wrong_Principal)
 			change_end(.Refused, .Wrong_Principal)
 			system.stop(.Refused)
 		}
-		mode = .Change_Current
+		mode    = .Change_Current
 		message = "Type your passphrase to remove the selected account."
-		system.log_fact(.Info, Change_Asked{principal = target_slot, principal_name = principal_name_field()})
+		system.log_fact(.Info, Change_Asked {principal = target_slot, principal_name = principal_name_field()})
 	case .Prove_Wide_Grant:
 		principal_removal_resume()
 		prove_start(ctx.values[principals.VALUE_PRINCIPAL])
@@ -3842,21 +3862,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if start_mode != .Unlock_Machine_Key_Held {
 			record_state = machine_record_read()
 		}
-		machine_asked := false
+		machine_asked    := false
 		machine_recovery := false // The TPM did not release the machine key: the window asks for the recovery key.
 		switch record_state {
 		case .Absent:
 		case .Present:
 			sealed_by_the_tpm := machine_form == .Sealed_By_The_Tpm
-			key_form := sealed_by_the_tpm ? root_ring.Machine_Key_Form.Sealed_By_The_Tpm : root_ring.Machine_Key_Form.Passphrase
-			awaited_cmd := [7]u64{4 = u64(root_ring.Machine_Key_State.Awaited), 5 = u64(key_form)}
+			key_form    := sealed_by_the_tpm ?root_ring.Machine_Key_Form.Sealed_By_The_Tpm: root_ring.Machine_Key_Form.Passphrase
+			awaited_cmd := [7]u64 {4 = u64(root_ring.Machine_Key_State.Awaited), 5 = u64(key_form)}
 			completion, answered := root_command(.Machine_Key, &awaited_cmd)
 			switch {
 			case !answered || completion.kind != u32(call_outcome.Call_Outcome.Succeeded):
-				system.log_fact(.Info, Machine_State_Not_Taken{outcome = outcome_field(completion.kind)})
+				system.log_fact(.Info, Machine_State_Not_Taken {outcome = outcome_field(completion.kind)})
 			case machine_form == .Sealed_By_The_Tpm_With_Passphrase && !has_tpm:
 				// The passphrase opens nothing without the TPM.
-				system.log_fact(.Info, Machine_Key_With_Passphrase_Needs_Tpm{})
+				system.log_fact(.Info, Machine_Key_With_Passphrase_Needs_Tpm {})
 				machine_asked, machine_recovery = true, true
 			case !sealed_by_the_tpm:
 				machine_asked = true
@@ -3870,26 +3890,26 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			// service refuses each change of the table of principal 0, and
 			// a new machine passphrase, so nothing is written over a table
 			// or a record that can be good.
-			unreadable_cmd := [7]u64{4 = u64(root_ring.Machine_Key_State.Unreadable)}
+			unreadable_cmd       := [7]u64 {4 = u64(root_ring.Machine_Key_State.Unreadable)}
 			completion, answered := root_command(.Machine_Key, &unreadable_cmd)
 			if !answered || completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
-				system.log_fact(.Info, Machine_State_Not_Taken{outcome = outcome_field(completion.kind)})
+				system.log_fact(.Info, Machine_State_Not_Taken {outcome = outcome_field(completion.kind)})
 			}
-			system.log_fact(.Info, Machine_Record_Unreadable{})
+			system.log_fact(.Info, Machine_Record_Unreadable {})
 		}
 		switch {
 		case machine_recovery:
-			mode = .Machine_Recovery
+			mode    = .Machine_Recovery
 			message = "The TPM refused: type the machine recovery key."
-			system.log_fact(.Info, Machine_Recovery_Awaited{})
+			system.log_fact(.Info, Machine_Recovery_Awaited {})
 		case machine_asked:
-			mode = .Machine_Unlock
+			mode    = .Machine_Unlock
 			message = "The disk grants of the machine wait for it."
-			system.log_fact(.Info, Machine_Passphrase_Awaited{})
+			system.log_fact(.Info, Machine_Passphrase_Awaited {})
 		case principal_found:
 			principal_ask()
 		case:
-			system.log_fact(.Info, No_Named_Principal{})
+			system.log_fact(.Info, No_Named_Principal {})
 			system.stop(.Done)
 		}
 	}
@@ -3906,7 +3926,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		address, memory_status = system.memory_map(memory)
 	}
 	if memory_status != .Succeeded {
-		system.log_fact(.Info, Derivation_Memory_Refused{status = status_field(u32(memory_status))})
+		system.log_fact(.Info, Derivation_Memory_Refused {status = status_field(u32(memory_status))})
 		system.stop(.Failed)
 	}
 	work = {bytes = ([^]u8)(address), count = 0, capacity = principals.DERIVATION_MEMORY_KIBIBYTES * 1024}
@@ -3927,9 +3947,9 @@ machine_session_begin :: proc "contextless" (window: ^display.Window) {
 	session_mode_send(window)
 }
 
-unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
-	title := "wifi" if mode == .Wifi else "unlock"
-	height := mode == .Wifi ? WIFI_HEIGHT : HEIGHT
+unlock_window :: proc "contextless" (ctx: ^system.Context) -> !{
+	title  := "wifi" if mode == .Wifi else "unlock"
+	height := mode == .Wifi ?WIFI_HEIGHT: HEIGHT
 	window, opened := display.open(ctx, WIDTH, height, title)
 	if !opened {
 		system.stop(.Failed)
@@ -3938,16 +3958,17 @@ unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 	if mode == .Wifi {
 		unlock_hints.keyboard_layout = active_settings_layout()
 		unlock_hints_loaded = true
-		system.log_fact(.Info, Wifi_Prompt{})
+		system.log_fact(.Info, Wifi_Prompt {})
 	}
 	if mode != .Wifi do session_mode_send(&window)
+
 	for mode != .Done {
 		choosing_desktop := mode == .Machine_Session && wifi_target.length != 0
 		if choosing_desktop do machine_session_begin(&window)
 		// A press on an item of the action bar runs its key, as the key
 		// does; the next turn draws what it changed.
 		bar_result := draw(&window)
-		if choosing_desktop do system.log_fact(.Info, Machine_Session_Choice{})
+		if choosing_desktop do system.log_fact(.Info, Machine_Session_Choice {})
 		if bar_result.ran {
 			key_run(&window, bar_result.run)
 			continue
@@ -3955,6 +3976,7 @@ unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		system.wait_end(&wait)
+
 		for event in interface.window_next_event(&drawing, &window, .Every_Event) {
 			switch event.kind {
 			case .Pointer:
@@ -3968,7 +3990,7 @@ unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 					continue
 				}
 				// The open list of the action bar takes its keys first.
-				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
+				press := interface.Key_Press {code = event.code, character = event.character, modifiers = event.modifiers}
 				if wifi_layout_menu.open {
 					wifi_layout_key(press)
 					continue
@@ -3994,7 +4016,7 @@ unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 				}
 				if !outcome.taken {
 					if accent_alone != 0 {
-						key_run(&window, interface.Key_Press{character = accent_alone, modifiers = event.modifiers})
+						key_run(&window, interface.Key_Press {character = accent_alone, modifiers = event.modifiers})
 					}
 					key_run(&window, press)
 				}
@@ -4006,6 +4028,7 @@ unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 			}
 		}
 	}
+
 	system.stop(.Done)
 }
 
@@ -4063,7 +4086,7 @@ key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Pre
 		// any typed bytes and loading the newly selected principal's file and
 		// unlock keyboard layout hints.
 		erase(typed[:])
-		typed_count = 0
+		typed_count     = 0
 		unlock_dead_key = {}
 		if press.code == display.KEY_UP {
 			discovered_selected = (discovered_selected + discovered_count - 1) % discovered_count
@@ -4076,7 +4099,7 @@ key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Pre
 	case press.code == display.KEY_ESCAPE:
 		session_picker_close(.Idle)
 		erase(typed[:])
-		typed_count = 0
+		typed_count     = 0
 		unlock_dead_key = {}
 	case press.character == '\n':
 		unlock_dead_key = {}
@@ -4096,7 +4119,7 @@ key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Pre
 		case machine_recovery_offered():
 			erase(typed[:])
 			typed_count = 0
-			system.log_fact(.Info, Machine_Recovery_Asked{})
+			system.log_fact(.Info, Machine_Recovery_Asked {})
 			machine_recovery_ask("Type the machine recovery key.")
 		case principal_recovery_offered():
 			erase(typed[:])
@@ -4105,7 +4128,7 @@ key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Pre
 			// and here the TPM was not asked.
 			mode = .Principal_Recovery
 			message, message_failed = "Type your recovery key.", false
-			system.log_fact(.Info, Principal_Recovery_Asked{principal = number, principal_name = principal_name_field()})
+			system.log_fact(.Info, Principal_Recovery_Asked {principal = number, principal_name = principal_name_field()})
 		}
 	case mode != .Machine_Session && text_encoding.character_in_text(press.character):
 		session_picker_close(.Idle)
@@ -4115,7 +4138,7 @@ key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Pre
 		}
 		// A character whose bytes do not fit is not typed.
 		recovery := mode == .Machine_Recovery || mode == .Principal_Recovery
-		limit := recovery ? RECOVERY_TYPED_LIMIT : len(typed)
+		limit    := recovery ?RECOVERY_TYPED_LIMIT: len(typed)
 		if typed_count < limit {
 			typed_count += text_encoding.character_encode(press.character, typed[typed_count:limit])
 		}

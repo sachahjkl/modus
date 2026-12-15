@@ -19,7 +19,7 @@ Folder_Shape :: struct {
 	part_fanout:  int, // 2 ..= PART_FANOUT.
 }
 
-FOLDER_SHAPE :: Folder_Shape{node_entries = MAX_TREE_ENTRIES, part_fanout = PART_FANOUT}
+FOLDER_SHAPE :: Folder_Shape {node_entries = MAX_TREE_ENTRIES, part_fanout = PART_FANOUT}
 
 // folder_shape_valid says if a shape fits the bounds of the format.
 folder_shape_valid :: proc "contextless" (shape: Folder_Shape) -> bool {
@@ -36,7 +36,7 @@ Node_Writer :: struct {
 
 // Why a cut stops.
 Cut_Refusal :: enum u8 {
-	None            = 0,
+	None = 0,
 	Writer_Failed   = 1, // The writer of a node answered false: its cause is in the writer.
 	Too_Many_Levels = 2, // More levels of parts than PART_LEVEL_LIMIT: more entries than the format holds.
 	Pool_Full       = 3, // A pool of the caller has no room for one more entry or part.
@@ -67,7 +67,7 @@ cut_folder_start :: proc "contextless" (pools: ^Cut_Pools) -> Cut_Folder {
 
 // part_of gives the part of a node: the first name under it, and its hash.
 part_of :: proc "contextless" (first: ^Tree_Entry, hash: blake3.Hash) -> Tree_Entry {
-	part := first^
+	part     := first^
 	part.kind = .Part
 	part.hash = hash
 	return part
@@ -125,13 +125,13 @@ cut_entry_add :: proc "contextless" (pools: ^Cut_Pools, folder: ^Cut_Folder, sha
 			return part_refusal
 		}
 		folder.entry_count = 0
-		pools.entry_top = folder.entry_start
+		pools.entry_top    = folder.entry_start
 	}
 	if pools.entry_top >= len(pools.entries) {
 		return .Pool_Full
 	}
 	pools.entries[pools.entry_top] = entry
-	pools.entry_top += 1
+	pools.entry_top    += 1
 	folder.entry_count += 1
 	return .None
 }
@@ -142,7 +142,7 @@ cut_entry_add :: proc "contextless" (pools: ^Cut_Pools, folder: ^Cut_Folder, sha
 // each level, up to the root of parts.
 cut_folder_finish :: proc "contextless" (pools: ^Cut_Pools, folder: ^Cut_Folder, shape: Folder_Shape, writer: Node_Writer) -> (hash: blake3.Hash, refusal: Cut_Refusal) {
 	node := pools.entries[folder.entry_start:][:folder.entry_count]
-	hash = node_write(writer, node) or_return
+	hash  = node_write(writer, node) or_return
 	pools.entry_top = folder.entry_start
 	if folder.level_counts[1] == 0 {
 		return hash, .None
@@ -150,14 +150,17 @@ cut_folder_finish :: proc "contextless" (pools: ^Cut_Pools, folder: ^Cut_Folder,
 	// A folder of several nodes: its last node of entries holds at least
 	// one entry, since a node is written only when one more entry comes.
 	part_add(pools, folder, shape, writer, 1, part_of(&node[0], hash)) or_return
-	for level in 1 ..= PART_LEVEL_LIMIT {
-		count := folder.level_counts[level]
+
+	for level in 1..=PART_LEVEL_LIMIT {
+		count  := folder.level_counts[level]
 		higher := false
-		for above in level + 1 ..= PART_LEVEL_LIMIT {
+
+		for above in level + 1..=PART_LEVEL_LIMIT {
 			higher ||= folder.level_counts[above] != 0
 		}
-		run := pools.parts[pools.part_top - count:pools.part_top]
-		hash = node_write(writer, run) or_return
+
+		run   := pools.parts[pools.part_top - count:pools.part_top]
+		hash   = node_write(writer, run) or_return
 		upper := part_of(&run[0], hash)
 		pools.part_top -= count
 		folder.level_counts[level] = 0
@@ -168,5 +171,6 @@ cut_folder_finish :: proc "contextless" (pools: ^Cut_Pools, folder: ^Cut_Folder,
 		}
 		part_add(pools, folder, shape, writer, level + 1, upper) or_return
 	}
+
 	return {}, .Too_Many_Levels
 }

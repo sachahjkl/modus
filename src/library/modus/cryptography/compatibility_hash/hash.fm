@@ -21,17 +21,17 @@ Algorithm :: enum {
 // The bytes of the digest of each hash.
 DIGEST_SIZES := [Algorithm]int {
 	.Invalid = 0,
-	.SHA256  = sha2.DIGEST_SIZE_256,
-	.SHA384  = sha2.DIGEST_SIZE_384,
-	.SHA512  = sha2.DIGEST_SIZE_512,
+	.SHA256 = sha2.DIGEST_SIZE_256,
+	.SHA384 = sha2.DIGEST_SIZE_384,
+	.SHA512 = sha2.DIGEST_SIZE_512,
 }
 
 // The bytes of the block of each hash.
 BLOCK_SIZES := [Algorithm]int {
 	.Invalid = 0,
-	.SHA256  = sha2.BLOCK_SIZE_256,
-	.SHA384  = sha2.BLOCK_SIZE_512,
-	.SHA512  = sha2.BLOCK_SIZE_512,
+	.SHA256 = sha2.BLOCK_SIZE_256,
+	.SHA384 = sha2.BLOCK_SIZE_512,
+	.SHA512 = sha2.BLOCK_SIZE_512,
 }
 
 // The state of one hash in progress.
@@ -48,13 +48,13 @@ init :: proc(ctx: ^Context, algorithm: Algorithm) {
 	ctx._algo = algorithm
 	switch algorithm {
 	case .SHA256:
-		ctx._impl = sha2.Context_256{}
+		ctx._impl = sha2.Context_256 {}
 		sha2.init_256(&ctx._impl.(sha2.Context_256))
 	case .SHA384:
-		ctx._impl = sha2.Context_512{}
+		ctx._impl = sha2.Context_512 {}
 		sha2.init_384(&ctx._impl.(sha2.Context_512))
 	case .SHA512:
-		ctx._impl = sha2.Context_512{}
+		ctx._impl = sha2.Context_512 {}
 		sha2.init_512(&ctx._impl.(sha2.Context_512))
 	case .Invalid:
 		panic("crypto/hash: invalid algorithm")
@@ -98,10 +98,10 @@ clone :: proc(ctx, other: ^Context) {
 	ctx._algo = other._algo
 	switch &src_impl in other._impl {
 	case sha2.Context_256:
-		ctx._impl = sha2.Context_256{}
+		ctx._impl = sha2.Context_256 {}
 		sha2.clone(&ctx._impl.(sha2.Context_256), &src_impl)
 	case sha2.Context_512:
-		ctx._impl = sha2.Context_512{}
+		ctx._impl = sha2.Context_512 {}
 		sha2.clone(&ctx._impl.(sha2.Context_512), &src_impl)
 	case:
 		panic("crypto/hash: uninitialized algorithm")

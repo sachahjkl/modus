@@ -86,11 +86,11 @@ Avx_Not_Usable :: struct {}
 @(log_fact = "extended_state: WRONG: thread {thread_number}, {register}, {moment} {pass}: expected {expected}, found {found}")
 Register_Wrong :: struct {
 	thread_number: u64,
-	pass:          u64,
-	expected:      value_kinds.Hexadecimal_Sixteen_Digits,
-	found:         value_kinds.Hexadecimal_Sixteen_Digits,
-	register:      [24]u8,
-	moment:        [24]u8,
+	pass:     u64,
+	expected: value_kinds.Hexadecimal_Sixteen_Digits,
+	found:    value_kinds.Hexadecimal_Sixteen_Digits,
+	register: [24]u8,
+	moment:   [24]u8,
 }
 
 // The measure of one part of a save and a restore, alone in this process:
@@ -125,9 +125,9 @@ Instruction_Not_Measured :: struct {
 // The measure of a hand-over between two threads by the word wait.
 @(log_fact = "extended_state: a hand-over between two threads by the word wait (a wake, a wait, and the save and restore of the thread that waits and of the thread that runs): {x87_and_sse_time} ns with x87 and SSE in use, {ymm_time} ns with the ymm high halves in use (0: not usable); {x87_and_sse_hand_overs} and {ymm_hand_overs} hand-overs in {period} ms each")
 Hand_Over_Measured :: struct {
-	x87_and_sse_time:       u64,
-	ymm_time:               u64,
+	x87_and_sse_time: u64,
+	ymm_time:         u64,
 	x87_and_sse_hand_overs: u64,
 	ymm_hand_overs:         u64,
-	period:                 u64,
+	period: u64,
 }

@@ -45,7 +45,7 @@ Boot_Protocol_Code :: enum u8 {
 
 // Closed set of classified USB HID Boot devices.
 Hid_Device_Kind :: enum u8 {
-	None          = 0,
+	None = 0,
 	Boot_Keyboard = 1,
 	Boot_Mouse    = 2,
 }
@@ -77,7 +77,7 @@ Hid_Report_Type :: enum u8 {
 
 // Closed set of reserved HID Usage Page 0x07 special status keycodes (0x00..0x03).
 Special_Keycode :: enum u8 {
-	None            = 0x00,
+	None = 0x00,
 	Error_Rollover  = 0x01,
 	Post_Fail       = 0x02,
 	Error_Undefined = 0x03,
@@ -85,7 +85,7 @@ Special_Keycode :: enum u8 {
 
 // Closed set of refusals returned by USB HID classification and report parsing.
 Hid_Refusal :: enum u8 {
-	None                = 0,
+	None = 0,
 	Not_Hid_Boot_Device = 1,
 	Bad_Descriptor      = 2,
 	Short_Report        = 3,
@@ -93,7 +93,7 @@ Hid_Refusal :: enum u8 {
 	Rollover_Error      = 5,
 	Device_Error_Code   = 6,
 	Output_Too_Small    = 7,
-	Bad_State           = 8,
+	Bad_State = 8,
 }
 
 // Closed set of boot keyboard modifier bits in report byte 0 (HID 1.11 Appendix B.1).
@@ -126,8 +126,8 @@ Mouse_Buttons :: bit_set[Mouse_Button; u8]
 
 // Closed set of press/release transitions for keys, modifiers, and buttons.
 Key_Action :: enum u8 {
-	None    = 0,
-	Pressed = 1,
+	None     = 0,
+	Pressed  = 1,
 	Released = 2,
 }
 
@@ -167,7 +167,7 @@ Mouse_Event :: struct {
 // Result of matching a Boot HID interface and its Interrupt-IN endpoint inside
 // a raw USB Configuration Descriptor tree.
 Boot_Hid_Match :: struct {
-	kind:                Hid_Device_Kind,
+	kind: Hid_Device_Kind,
 	configuration_value: u8,
 	interface_number:    u8,
 	has_interrupt_in:    bool,
@@ -221,9 +221,11 @@ classify_interface_codes :: proc "contextless" (
 boot_input :: proc "contextless" (iface: usb.Interface_Descriptor, endpoints: []usb.Endpoint_Descriptor) -> bool {
 	_, recognized := classify_interface(iface)
 	if !recognized do return false
+
 	for ep in endpoints {
 		if ep.direction == .In && ep.transfer_type == .Interrupt do return true
 	}
+
 	return false
 }
 
@@ -259,23 +261,24 @@ find_boot_hid_interface :: proc "contextless" (config_raw: []u8) -> (match: Boot
 	if int(cfg.total_length) > len(config_raw) {
 		return {}, .Bad_Descriptor
 	}
-	limit := int(cfg.total_length)
+	limit  := int(cfg.total_length)
 	offset := int(config_raw[0])
 	if offset > limit {
 		return {}, .Bad_Descriptor
 	}
 	in_matched_iface := false
 	found := false
+
 	for offset < limit {
 		if offset + 2 > limit {
 			return {}, .Bad_Descriptor
 		}
-		desc_len := int(config_raw[offset])
+		desc_len  := int(config_raw[offset])
 		desc_type := config_raw[offset + 1]
 		if desc_len < 2 || offset + desc_len > limit {
 			return {}, .Bad_Descriptor
 		}
-		sub := config_raw[offset : offset + desc_len]
+		sub := config_raw[offset:offset + desc_len]
 		if desc_type == u8(usb.Descriptor_Type.Interface) {
 			iface := usb.parse_interface_descriptor(sub) or {
 				return {}, .Bad_Descriptor
@@ -283,7 +286,7 @@ find_boot_hid_interface :: proc "contextless" (config_raw: []u8) -> (match: Boot
 			if !found {
 				if kind, is_boot := classify_interface(iface); is_boot {
 					match = {
-						kind                = kind,
+						kind = kind,
 						configuration_value = cfg.configuration_value,
 						interface_number    = iface.interface_number,
 					}
@@ -300,12 +303,13 @@ find_boot_hid_interface :: proc "contextless" (config_raw: []u8) -> (match: Boot
 				return {}, .Bad_Descriptor
 			}
 			if in_matched_iface && !match.has_interrupt_in && ep.direction == .In && ep.transfer_type == .Interrupt {
-				match.interrupt_in = ep
+				match.interrupt_in     = ep
 				match.has_interrupt_in = true
 			}
 		}
 		offset += desc_len
 	}
+
 	if !found {
 		return {}, .Not_Hid_Boot_Device
 	}
@@ -379,6 +383,7 @@ keycode_in_slice :: proc "contextless" (keys: []u8, keycode: u8) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -405,7 +410,8 @@ keyboard_parse_report :: proc "contextless" (
 
 	next_keys: [BOOT_KEYBOARD_KEY_SLOTS]u8
 	next_count: u8 = 0
-	for slot_idx in 0 ..< BOOT_KEYBOARD_KEY_SLOTS {
+
+	for slot_idx in 0..<BOOT_KEYBOARD_KEY_SLOTS {
 		code := raw[2 + slot_idx]
 		if special, is_special := enum_word.member_of_word(Special_Keycode, u64(code)); is_special {
 			switch special {
@@ -424,8 +430,8 @@ keyboard_parse_report :: proc "contextless" (
 		}
 	}
 
-	prev_mods := state.modifiers
-	next_mods := transmute(Modifiers)raw[0]
+	prev_mods  := state.modifiers
+	next_mods  := transmute(Modifiers) raw[0]
 	prev_count := min(int(state.pressed_count), BOOT_KEYBOARD_KEY_SLOTS)
 	prev_slice := state.pressed_keys[:prev_count]
 	next_slice := next_keys[:next_count]
@@ -481,13 +487,14 @@ keyboard_parse_report :: proc "contextless" (
 	if count > len(out_events) {
 		return 0, .Output_Too_Small
 	}
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		out_events[i] = staged[i]
 	}
 
-	state.modifiers = next_mods
-	state.pressed_keys = next_keys
-	state.pressed_count = next_count
+	state.modifiers       = next_mods
+	state.pressed_keys    = next_keys
+	state.pressed_count   = next_count
 	state.reports_parsed += 1
 	return count, .None
 }
@@ -513,10 +520,10 @@ mouse_parse_report :: proc "contextless" (
 	}
 
 	prev_buttons := state.buttons
-	next_buttons := transmute(Mouse_Buttons)raw[0]
-	dx := i8(raw[1])
-	dy := i8(raw[2])
-	wheel: i8 = len(raw) == BOOT_MOUSE_REPORT_WHEEL_BYTES ? i8(raw[3]) : 0
+	next_buttons := transmute(Mouse_Buttons) raw[0]
+	dx       := i8(raw[1])
+	dy       := i8(raw[2])
+	wheel: i8 = len(raw) == BOOT_MOUSE_REPORT_WHEEL_BYTES ?i8(raw[3]): 0
 
 	staged: [MAX_MOUSE_EVENTS]Mouse_Event
 	count := 0
@@ -561,14 +568,15 @@ mouse_parse_report :: proc "contextless" (
 	if count > len(out_events) {
 		return 0, .Output_Too_Small
 	}
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		out_events[i] = staged[i]
 	}
 
-	state.buttons = next_buttons
-	state.total_dx += i64(dx)
-	state.total_dy += i64(dy)
-	state.total_wheel += i64(wheel)
+	state.buttons         = next_buttons
+	state.total_dx       += i64(dx)
+	state.total_dy       += i64(dy)
+	state.total_wheel    += i64(wheel)
 	state.reports_parsed += 1
 	return count, .None
 }

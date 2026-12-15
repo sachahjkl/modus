@@ -16,27 +16,30 @@ _ft :: #import "std:testing"
 @(test)
 the_border_of_each_setting_refuses_its_edges :: proc(t: ^testing.T) {
 	refused := [Setting][]u64 {
-		.Bar_Edge               = {0, 5, 255, 256 + 3, max(u64)},
-		.Do_Not_Disturb         = {2, max(u64)},
+		.Bar_Edge = {0, 5, 255, 256 + 3, max(u64)},
+		.Do_Not_Disturb = {2, max(u64)},
 		.Notification_Show_Time = {0, 999, 60_001, max(u64)},
-		.Magnifier_Factor       = {0, 11, 65, max(u64)},
-		.Consent_Arm_Time       = {0, 1, powerbox.CONSENT_ARM_MILLISECONDS - 1, 10_001, max(u64)},
+		.Magnifier_Factor = {0, 11, 65, max(u64)},
+		.Consent_Arm_Time = {0, 1, powerbox.CONSENT_ARM_MILLISECONDS - 1, 10_001, max(u64)},
 	}
 	taken := [Setting][]u64 {
-		.Bar_Edge               = {1, 2, 3, 4},
-		.Do_Not_Disturb         = {0, 1},
+		.Bar_Edge = {1, 2, 3, 4},
+		.Do_Not_Disturb = {0, 1},
 		.Notification_Show_Time = {1_000, 8_000, 60_000},
-		.Magnifier_Factor       = {12, 16, 64},
-		.Consent_Arm_Time       = {powerbox.CONSENT_ARM_MILLISECONDS, 10_000},
+		.Magnifier_Factor = {12, 16, 64},
+		.Consent_Arm_Time = {powerbox.CONSENT_ARM_MILLISECONDS, 10_000},
 	}
+
 	for setting in Setting {
 		for word in refused[setting] {
 			testing.expect(t, !word_valid(setting, word), "setting takes refused word")
 		}
+
 		for word in taken[setting] {
 			testing.expect(t, word_valid(setting, word), "setting refuses valid word")
 		}
 	}
+
 	_, unknown := setting_of_word(5)
 	testing.expect(t, !unknown)
 	_, largest := setting_of_word(max(u64))
@@ -60,11 +63,11 @@ each_default_passes_its_border :: proc(t: ^testing.T) {
 a_kept_word_that_the_border_refuses_holds_as_no_choice :: proc(t: ^testing.T) {
 	buffer: [chosen_values.HEADER_SIZE + 4 * chosen_values.ENTRY_SIZE]u8
 	written, problem := chosen_values.write_record({}, {
-		{name = "bar_edge", kind = .Choose, value = 2},
-		{name = "notification_show_milliseconds", kind = .Choose, value = 70_000},
-		{name = "consent_arm_milliseconds", kind = .Choose, value = 1_500},
-		{name = "from_a_later_release", kind = .Choose, value = 3},
-	}, buffer[:])
+			{name = "bar_edge", kind = .Choose, value = 2},
+			{name = "notification_show_milliseconds", kind = .Choose, value = 70_000},
+			{name = "consent_arm_milliseconds", kind = .Choose, value = 1_500},
+			{name = "from_a_later_release", kind = .Choose, value = 3},
+		}, buffer[:])
 	testing.expect_value(t, problem, chosen_values.Record_Problem.None)
 	record, read_problem := chosen_values.read_record(buffer[:written])
 	testing.expect_value(t, read_problem, chosen_values.Record_Problem.None)
@@ -94,42 +97,50 @@ a_set_that_its_border_refuses_changes_nothing :: proc(t: ^testing.T) {
 		arguments: Set_Arguments,
 		argument:  int,
 	}
-	quiet_given := Set_Arguments{do_not_disturb_presence = .Given, do_not_disturb = .On}
+	quiet_given := Set_Arguments {do_not_disturb_presence = .Given, do_not_disturb = .On}
 	cases: [64]Case
 	case_count := 0
+
 	// 0 and each word after the right name no edge.
 	for word in (u8.[0, 5, 6, 0xFE, 0xFF]) {
 		with := quiet_given
 		with.bar_edge_presence, with.bar_edge = .Given, desktop_shell.Bar_Position(word)
-		cases[case_count] = Case{with, 1}
-		case_count += 1
+		cases[case_count] = Case {with, 1}
+		case_count       += 1
 	}
+
 	for presence in (u64.[2, max(u64)]) {
 		with := quiet_given
 		with.bar_edge_presence, with.bar_edge = module.Presence(presence), .Bottom
-		cases[case_count] = Case{with, 1}
-		case_count += 1
+		cases[case_count] = Case {with, 1}
+		case_count       += 1
 	}
-	cases[case_count] = Case{{do_not_disturb_presence = .Given, do_not_disturb = Do_Not_Disturb(2)}, 2}
-	case_count += 1
+
+	cases[case_count] = Case {{do_not_disturb_presence = .Given, do_not_disturb = Do_Not_Disturb(2)}, 2}
+	case_count       += 1
+
 	for value in (i64.[i64(notifications.SHOW_MILLISECONDS_LEAST) - 1, i64(notifications.SHOW_MILLISECONDS_MOST) + 1, 0, -1, min(i64), max(i64)]) {
-		cases[case_count] = Case{{notification_show_milliseconds_presence = .Given, notification_show_milliseconds = value}, 3}
-		case_count += 1
+		cases[case_count] = Case {{notification_show_milliseconds_presence = .Given, notification_show_milliseconds = value}, 3}
+		case_count       += 1
 	}
+
 	for value in (i64.[i64(MAGNIFIER_EIGHTHS_LEAST) - 1, i64(MAGNIFIER_EIGHTHS_MOST) + 1, 0, -12]) {
-		cases[case_count] = Case{{magnifier_eighths_presence = .Given, magnifier_eighths = value}, 4}
-		case_count += 1
+		cases[case_count] = Case {{magnifier_eighths_presence = .Given, magnifier_eighths = value}, 4}
+		case_count       += 1
 	}
+
 	for value in (i64.[i64(CONSENT_ARM_MILLISECONDS_LEAST) - 1, i64(CONSENT_ARM_MILLISECONDS_MOST) + 1, 0, -500]) {
-		cases[case_count] = Case{{consent_arm_milliseconds_presence = .Given, consent_arm_milliseconds = value}, 5}
-		case_count += 1
+		cases[case_count] = Case {{consent_arm_milliseconds_presence = .Given, consent_arm_milliseconds = value}, 5}
+		case_count       += 1
 	}
+
 	for item in cases[:case_count] {
 		_, refused_count, argument, problem := changes_of_set(item.arguments)
 		testing.expect(t, problem == .Bad_Value && argument == item.argument && refused_count == 0, "changes_of_set did not refuse bad value at expected argument")
 	}
+
 	// Absent with a value that would be refused: not read.
-	absent := Set_Arguments{bar_edge = desktop_shell.Bar_Position(0xFF), notification_show_milliseconds = -1, do_not_disturb_presence = .Given, do_not_disturb = .On}
+	absent := Set_Arguments {bar_edge = desktop_shell.Bar_Position(0xFF), notification_show_milliseconds = -1, do_not_disturb_presence = .Given, do_not_disturb = .On}
 	changes, given, _, fine := changes_of_set(absent)
 	testing.expect(t, fine == .None && given == 1 && changes[0].name == "do_not_disturb" && changes[0].value == 1)
 	edges := Set_Arguments {
@@ -152,10 +163,10 @@ PLAN_BUF_SIZE :: chosen_values.HEADER_SIZE + 16 * chosen_values.ENTRY_SIZE
 // plan_of writes the defaults and the locks of a plan of one owner.
 @(private = "file")
 plan_of :: proc(defaults, locks: []chosen_values.Change, defaults_bytes, locks_bytes: []u8) -> (plan: plan_values.Owner_Values) {
-	written, _ := chosen_values.write_record({}, defaults, defaults_bytes)
+	written, _      := chosen_values.write_record({}, defaults, defaults_bytes)
 	plan.defaults, _ = chosen_values.read_record(defaults_bytes[:written])
-	written, _ = chosen_values.write_record({}, locks, locks_bytes)
-	plan.locks, _ = chosen_values.read_record(locks_bytes[:written])
+	written, _       = chosen_values.write_record({}, locks, locks_bytes)
+	plan.locks, _    = chosen_values.read_record(locks_bytes[:written])
 	return plan
 }
 
@@ -166,7 +177,7 @@ plan_of :: proc(defaults, locks: []chosen_values.Change, defaults_bytes, locks_b
 a_lock_of_the_role_hides_a_choice :: proc(t: ^testing.T) {
 	buffer: [chosen_values.HEADER_SIZE + 8 * chosen_values.ENTRY_SIZE]u8
 	written, _ := chosen_values.write_record({}, {{name = "consent_arm_milliseconds", kind = .Choose, value = 2_000}}, buffer[:])
-	record, _ := chosen_values.read_record(buffer[:written])
+	record, _  := chosen_values.read_record(buffer[:written])
 	defaults_buf: [PLAN_BUF_SIZE]u8
 	locks_buf: [PLAN_BUF_SIZE]u8
 	plan := plan_of(
@@ -195,7 +206,7 @@ a_call_that_gives_a_locked_setting_of_the_role_is_named :: proc(t: ^testing.T) {
 		locks_buf[:],
 	)
 	presences: [Setting]module.Presence
-	presences[.Bar_Edge] = .Given
+	presences[.Bar_Edge]         = .Given
 	presences[.Magnifier_Factor] = module.Presence(2)
 	_, found := first_locked(plan, presences)
 	testing.expect(t, !found)

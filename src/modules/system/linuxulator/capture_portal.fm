@@ -18,24 +18,24 @@
 #import "modus:system"
 
 // Compositor capture session states (matches compositor `capture_state` export).
-CAPTURE_STATE_FREE            :: i64(0)
+CAPTURE_STATE_FREE :: i64(0)
 CAPTURE_STATE_PENDING_CONSENT :: i64(1)
-CAPTURE_STATE_ACTIVE          :: i64(2)
-CAPTURE_STATE_REVOKED         :: i64(3)
+CAPTURE_STATE_ACTIVE :: i64(2)
+CAPTURE_STATE_REVOKED :: i64(3)
 
 // Plan value: bounded concurrent capture portal sessions per Linuxulator process.
-CAPTURE_PORTAL_CAPACITY       :: 2
+CAPTURE_PORTAL_CAPACITY :: 2
 // Plan value: inline chunk size per `capture_read_frame` IPC call (fits inside
 // `isolated.REGION_PAGES * 4096` = 64 KiB call region without out-of-band memory objects).
-CAPTURE_IPC_CHUNK_BYTES       :: 48 * 1024
+CAPTURE_IPC_CHUNK_BYTES :: 48 * 1024
 // Plan value: bounded consent poll iterations (~30 s at 50 ms per poll in live mode).
-CAPTURE_CONSENT_MAX_POLLS     :: 600
-CAPTURE_CONSENT_POLL_MS       :: u64(50)
+CAPTURE_CONSENT_MAX_POLLS :: 600
+CAPTURE_CONSENT_POLL_MS :: u64(50)
 // Plan value: timeout per isolated IPC call to compositor.
-CAPTURE_CALL_BOUND_MS         :: u64(2000)
+CAPTURE_CALL_BOUND_MS :: u64(2000)
 
-CAPTURE_PORTAL_PATH_ROOT      :: "/dev/modus/capture"
-CAPTURE_PORTAL_PATH_PREFIX    :: "/dev/modus/capture/"
+CAPTURE_PORTAL_PATH_ROOT :: "/dev/modus/capture"
+CAPTURE_PORTAL_PATH_PREFIX :: "/dev/modus/capture/"
 
 // Injectable backend for `/dev/modus/capture` (live compositor IPC or host test mock).
 Capture_Portal_Ops :: struct {
@@ -68,15 +68,15 @@ Capture_Portal_Pool :: struct {
 capture_portal_chunk_bufs: [CAPTURE_PORTAL_CAPACITY][CAPTURE_IPC_CHUNK_BYTES]u8
 
 capture_portal_pool_init :: proc "contextless" (pool: ^Capture_Portal_Pool) {
-	for i in 0 ..< CAPTURE_PORTAL_CAPACITY {
+	for i in 0..<CAPTURE_PORTAL_CAPACITY {
 		pool.slots[i] = {}
 	}
 }
 
 capture_portal_alloc :: proc "contextless" (pool: ^Capture_Portal_Pool, session_id: i64) -> (index: u16, ok: bool) {
-	for i in 0 ..< CAPTURE_PORTAL_CAPACITY {
+	for i in 0..<CAPTURE_PORTAL_CAPACITY {
 		if !pool.slots[i].in_use {
-			pool.slots[i] = Capture_Portal_Slot{
+			pool.slots[i] = Capture_Portal_Slot {
 				in_use     = true,
 				refcount   = 1,
 				session_id = session_id,
@@ -84,6 +84,7 @@ capture_portal_alloc :: proc "contextless" (pool: ^Capture_Portal_Pool, session_
 			return u16(i), true
 		}
 	}
+
 	return 0, false
 }
 
@@ -96,11 +97,13 @@ capture_portal_parse_path :: proc "contextless" (abs_path: string) -> (target_wi
 	prefix := CAPTURE_PORTAL_PATH_PREFIX
 	if len(abs_path) > len(prefix) && abs_path[:len(prefix)] == prefix {
 		rest := abs_path[len(prefix):]
-		for i in 0 ..< len(rest) {
+
+		for i in 0..<len(rest) {
 			if rest[i] == '/' {
 				return "", false
 			}
 		}
+
 		return rest, true
 	}
 	return "", false
@@ -133,7 +136,8 @@ capture_portal_open :: proc "contextless" (
 	}
 
 	approved := false
-	for _ in 0 ..< CAPTURE_CONSENT_MAX_POLLS {
+
+	for _ in 0..<CAPTURE_CONSENT_MAX_POLLS {
 		st := rt.capture.state(rt.capture.user_data, session_id)
 		if st == CAPTURE_STATE_ACTIVE {
 			approved = true
@@ -161,7 +165,7 @@ capture_portal_open :: proc "contextless" (
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
 
-	fd := fd_alloc(&rt.fd_table, Fd_Capture_Portal{portal_index = portal_idx}, cloexec, nonblock) or {
+	fd := fd_alloc(&rt.fd_table, Fd_Capture_Portal { portal_index = portal_idx }, cloexec, nonblock) or {
 		rt.portals.slots[int(portal_idx)] = {}
 		if rt.capture.stop != nil {
 			rt.capture.stop(rt.capture.user_data, session_id)
@@ -199,9 +203,9 @@ capture_portal_read_into_guest :: proc "contextless" (
 	// If continuing a partially-consumed chunk, check revocation once per read() syscall.
 	if slot.chunk_offset < slot.chunk_len {
 		if rt.capture.state != nil && rt.capture.state(rt.capture.user_data, slot.session_id) != CAPTURE_STATE_ACTIVE {
-			slot.revoked = true
-			slot.chunk_offset = 0
-			slot.chunk_len = 0
+			slot.revoked       = true
+			slot.chunk_offset  = 0
+			slot.chunk_len     = 0
 			slot.stream_offset = 0
 			return i64(linux_elf.Linux_Errno.EPERM)
 		}
@@ -210,14 +214,14 @@ capture_portal_read_into_guest :: proc "contextless" (
 	chunk_buf := capture_portal_chunk_bufs[int(portal_index)][:]
 	if slot.chunk_offset >= slot.chunk_len {
 		slot.chunk_offset = 0
-		slot.chunk_len = 0
+		slot.chunk_len    = 0
 		if rt.capture.read_chunk == nil {
 			slot.revoked = true
 			return i64(linux_elf.Linux_Errno.EPERM)
 		}
 		got, ok := rt.capture.read_chunk(rt.capture.user_data, slot.session_id, slot.stream_offset, chunk_buf)
 		if !ok || got < 0 || got > CAPTURE_IPC_CHUNK_BYTES {
-			slot.revoked = true
+			slot.revoked       = true
 			slot.stream_offset = 0
 			return i64(linux_elf.Linux_Errno.EPERM)
 		}
@@ -234,23 +238,24 @@ capture_portal_read_into_guest :: proc "contextless" (
 			}
 		}
 		slot.stream_offset += u64(got)
-		slot.chunk_len = u32(got)
+		slot.chunk_len      = u32(got)
 	}
 
-	avail := u64(slot.chunk_len - slot.chunk_offset)
+	avail   := u64(slot.chunk_len - slot.chunk_offset)
 	to_copy := count
 	if to_copy > avail {
 		to_copy = avail
 	}
 
 	written := u64(0)
+
 	for written < to_copy {
 		step := to_copy - written
 		if step > SYSCALL_IO_CHUNK {
 			step = SYSCALL_IO_CHUNK
 		}
 		src_start := int(slot.chunk_offset)
-		src_end := src_start + int(step)
+		src_end   := src_start + int(step)
 		if !write_guest_bytes(rt, buf_ptr + written, chunk_buf[src_start:src_end]) {
 			if written > 0 {
 				return i64(written)
@@ -263,7 +268,7 @@ capture_portal_read_into_guest :: proc "contextless" (
 
 	if slot.chunk_offset >= slot.chunk_len {
 		slot.chunk_offset = 0
-		slot.chunk_len = 0
+		slot.chunk_len    = 0
 	}
 	return i64(written)
 }
@@ -271,9 +276,9 @@ capture_portal_read_into_guest :: proc "contextless" (
 // --- Live Modus compositor IPC backend ---
 
 Live_Capture_Portal :: struct {
-	root_ring:         ring.Ring,
-	has_root:          bool,
-	image:             []u8,
+	root_ring: ring.Ring,
+	has_root:  bool,
+	image:     []u8,
 	compositor_file:   []u8,
 	connection:        system.Call_Connection,
 	connected:         bool,
@@ -301,13 +306,13 @@ live_capture_portal_init :: proc "contextless" (portal: ^Live_Capture_Portal, ct
 	if mem_status != .Succeeded {
 		return false
 	}
-	portal.image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	portal.image         = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	opened, ring_status := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true)
 	if ring_status != .Succeeded {
 		return false
 	}
 	portal.root_ring = opened
-	portal.has_root = true
+	portal.has_root  = true
 	return true
 }
 
@@ -326,20 +331,20 @@ live_capture_connect :: proc "contextless" (portal: ^Live_Capture_Portal) -> boo
 	if portal.compositor_file == nil {
 		return false
 	}
-	portal.export_request = module.export_find(portal.compositor_file, "capture_request")
-	portal.export_state = module.export_find(portal.compositor_file, "capture_state")
+	portal.export_request    = module.export_find(portal.compositor_file, "capture_request")
+	portal.export_state      = module.export_find(portal.compositor_file, "capture_state")
 	portal.export_read_frame = module.export_find(portal.compositor_file, "capture_read_frame")
-	portal.export_stop = module.export_find(portal.compositor_file, "capture_stop")
+	portal.export_stop       = module.export_find(portal.compositor_file, "capture_stop")
 	if portal.export_request == 0 || portal.export_state == 0 || portal.export_read_frame == 0 || portal.export_stop == 0 {
 		return false
 	}
 	portal.connect_tag += 1
-	conn, outcome := system.service_connection(&portal.root_ring, portal.connect_tag, "compositor")
+	conn, outcome      := system.service_connection(&portal.root_ring, portal.connect_tag, "compositor")
 	if outcome != .Succeeded {
 		return false
 	}
 	portal.connection = conn
-	portal.connected = true
+	portal.connected  = true
 	return true
 }
 
@@ -350,8 +355,8 @@ live_capture_request :: proc "contextless" (user_data: rawptr, process_name: str
 		return 0
 	}
 	args: [2]isolated.Argument
-	args[0].text = transmute([]u8)process_name
-	args[1].text = transmute([]u8)target_window
+	args[0].text = transmute([]u8) process_name
+	args[1].text = transmute([]u8) target_window
 	error: errors.Error_Record
 	value, outcome := system.call_isolated(
 		&portal.connection,
@@ -404,8 +409,8 @@ live_capture_read_chunk :: proc "contextless" (user_data: rawptr, session_id: i6
 		return 0, true
 	}
 	args: [3]isolated.Argument
-	args[0] = {presence = .Given, integer = u64(session_id)}
-	args[1] = {presence = .Given, integer = offset}
+	args[0]       = {presence = .Given, integer = u64(session_id)}
+	args[1]       = {presence = .Given, integer = offset}
 	args[2].table = {records = out[:chunk_cap], count = 0}
 	error: errors.Error_Record
 	value, outcome := system.call_isolated(
@@ -452,7 +457,7 @@ live_capture_poll_wait :: proc "contextless" (_: rawptr) {
 }
 
 live_capture_portal_ops :: proc "contextless" (portal: ^Live_Capture_Portal) -> Capture_Portal_Ops {
-	return Capture_Portal_Ops{
+	return Capture_Portal_Ops {
 		user_data  = portal,
 		request    = live_capture_request,
 		state      = live_capture_state,

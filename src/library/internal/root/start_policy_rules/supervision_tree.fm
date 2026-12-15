@@ -24,38 +24,38 @@ RESTART_WINDOW_RING_CAPACITY :: start_list.RESTART_LIMIT
 // When window_milliseconds == 0, only total_restarts is consulted or updated;
 // no clock value is read or stored.
 Restart_Window_State :: struct {
-	total_restarts:              u64,
-	timestamps:                  [RESTART_WINDOW_RING_CAPACITY]u64,
-	ring_head:                   u32,
-	ring_count:                  u32,
+	total_restarts: u64,
+	timestamps:     [RESTART_WINDOW_RING_CAPACITY]u64,
+	ring_head:      u32,
+	ring_count:     u32,
 	last_timestamp_milliseconds: u64,
-	has_last_timestamp:          bool,
+	has_last_timestamp: bool,
 }
 
 // Configuration passed when registering a child in a supervision tree.
 Supervised_Child_Config :: struct {
-	child_id:            u32, // Non-zero unique identifier of the child.
-	parent_id:           u32, // 0 for a direct child of the root starter, else an active child_id.
-	child_strategy:      supervision.Restart_Strategy, // Strategy applied if this node supervises its own children.
-	needed:              bool, // When true, exhausting restarts escalates to parent or root; when false, stops permanently.
-	max_restarts:        u32, // 0 ..= start_list.RESTART_LIMIT.
+	child_id:       u32, // Non-zero unique identifier of the child.
+	parent_id:      u32, // 0 for a direct child of the root starter, else an active child_id.
+	child_strategy: supervision.Restart_Strategy, // Strategy applied if this node supervises its own children.
+	needed:         bool, // When true, exhausting restarts escalates to parent or root; when false, stops permanently.
+	max_restarts:   u32, // 0 ..= start_list.RESTART_LIMIT.
 	window_milliseconds: u64, // 0: whole-uptime bound (no clock); > 0: sliding window in milliseconds.
 }
 
 // One active node in a Supervision_Tree.
 Supervised_Child :: struct {
-	active:              bool,
-	child_id:            u32,
-	parent_id:           u32,
-	start_order:         u32,
-	child_strategy:      supervision.Restart_Strategy,
-	needed:              bool,
-	max_restarts:        u32,
+	active:         bool,
+	child_id:       u32,
+	parent_id:      u32,
+	start_order:    u32,
+	child_strategy: supervision.Restart_Strategy,
+	needed:         bool,
+	max_restarts:   u32,
 	window_milliseconds: u64,
 	dependency_ids:      [SUPERVISION_DEPENDENCY_CAPACITY]u32,
 	dependency_count:    u8,
 	permanently_stopped: bool,
-	history:             Restart_Window_State,
+	history: Restart_Window_State,
 }
 
 // Fixed-capacity supervision tree. Initialize with supervision_tree_init.
@@ -63,25 +63,25 @@ Supervision_Tree :: struct {
 	initialized:      bool,
 	root_strategy:    supervision.Restart_Strategy,
 	next_start_order: u32,
-	nodes:            [SUPERVISION_NODE_CAPACITY]Supervised_Child,
+	nodes: [SUPERVISION_NODE_CAPACITY]Supervised_Child,
 }
 
 // Why an operation on a Supervision_Tree was refused. Any refusal leaves the
 // tree completely unchanged.
 Supervision_Refusal :: enum u8 {
-	None                      = 0,
-	Null_Tree                 = 1,
-	Tree_Not_Initialized      = 2,
-	Invalid_Strategy          = 3,
-	Zero_Child_Id             = 4,
-	Duplicate_Child           = 5,
-	Unknown_Parent            = 6,
-	Unknown_Child             = 7,
-	Unknown_Dependency        = 8,
-	Duplicate_Dependency      = 9,
-	Dependency_Cycle          = 10,
-	Too_Many_Dependencies     = 11,
-	Tree_Full                 = 12,
+	None      = 0,
+	Null_Tree = 1,
+	Tree_Not_Initialized  = 2,
+	Invalid_Strategy      = 3,
+	Zero_Child_Id         = 4,
+	Duplicate_Child       = 5,
+	Unknown_Parent        = 6,
+	Unknown_Child         = 7,
+	Unknown_Dependency    = 8,
+	Duplicate_Dependency  = 9,
+	Dependency_Cycle      = 10,
+	Too_Many_Dependencies = 11,
+	Tree_Full = 12,
 	Restart_Limit_Exceeded    = 13,
 	Invalid_Stop_Words        = 14,
 	Clock_Moved_Backwards     = 15,
@@ -90,8 +90,8 @@ Supervision_Refusal :: enum u8 {
 
 // Result of handling a child stop event in a Supervision_Tree.
 Supervision_Stop_Decision :: struct {
-	refusal:            Supervision_Refusal,
-	action:             supervision.Escalation_Action,
+	refusal: Supervision_Refusal,
+	action:  supervision.Escalation_Action,
 	escalated_to_id:    u32, // Parent node ID that absorbed the escalation, or 0 when escalated to the root starter.
 	stop_order:         [SUPERVISION_NODE_CAPACITY]u32, // Active children to stop, dependents first.
 	stop_count:         int,
@@ -105,11 +105,13 @@ tree_find_node :: proc "contextless" (tree: ^Supervision_Tree, child_id: u32) ->
 	if child_id == 0 {
 		return -1, false
 	}
+
 	for &node, idx in tree.nodes {
 		if node.active && node.child_id == child_id {
 			return idx, true
 		}
 	}
+
 	return -1, false
 }
 
@@ -120,6 +122,7 @@ tree_find_free_slot :: proc "contextless" (tree: ^Supervision_Tree) -> (index: i
 			return idx, true
 		}
 	}
+
 	return -1, false
 }
 
@@ -130,11 +133,13 @@ node_depends_directly_on :: proc "contextless" (node: ^Supervised_Child, target_
 	if node.parent_id != 0 && node.parent_id == target_id {
 		return true
 	}
-	for idx in 0 ..< int(node.dependency_count) {
+
+	for idx in 0..<int(node.dependency_count) {
 		if node.dependency_ids[idx] == target_id {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -157,13 +162,13 @@ node_reaches_target :: proc "contextless" (tree: ^Supervision_Tree, start_id: u3
 		return false
 	}
 	visited[start_idx] = true
-	stack[stack_len] = start_idx
-	stack_len += 1
+	stack[stack_len]   = start_idx
+	stack_len         += 1
 
 	for stack_len > 0 {
 		stack_len -= 1
-		cur_idx := stack[stack_len]
-		cur := &tree.nodes[cur_idx]
+		cur_idx   := stack[stack_len]
+		cur       := &tree.nodes[cur_idx]
 
 		// Follow parent edge.
 		if cur.parent_id != 0 {
@@ -171,24 +176,26 @@ node_reaches_target :: proc "contextless" (tree: ^Supervision_Tree, start_id: u3
 				return true
 			}
 			if p_idx, p_ok := tree_find_node(tree, cur.parent_id); p_ok && !visited[p_idx] {
-				visited[p_idx] = true
+				visited[p_idx]   = true
 				stack[stack_len] = p_idx
-				stack_len += 1
+				stack_len       += 1
 			}
 		}
+
 		// Follow explicit dependency edges.
-		for dep_pos in 0 ..< int(cur.dependency_count) {
+		for dep_pos in 0..<int(cur.dependency_count) {
 			dep_id := cur.dependency_ids[dep_pos]
 			if dep_id == target_id {
 				return true
 			}
 			if d_idx, d_ok := tree_find_node(tree, dep_id); d_ok && !visited[d_idx] {
-				visited[d_idx] = true
+				visited[d_idx]   = true
 				stack[stack_len] = d_idx
-				stack_len += 1
+				stack_len       += 1
 			}
 		}
 	}
+
 	return false
 }
 
@@ -246,13 +253,13 @@ supervision_tree_add_child :: proc "contextless" (tree: ^Supervision_Tree, confi
 	}
 
 	tree.nodes[free_slot] = {
-		active              = true,
-		child_id            = config.child_id,
-		parent_id           = config.parent_id,
-		start_order         = tree.next_start_order,
-		child_strategy      = valid_strategy,
-		needed              = config.needed,
-		max_restarts        = config.max_restarts,
+		active         = true,
+		child_id       = config.child_id,
+		parent_id      = config.parent_id,
+		start_order    = tree.next_start_order,
+		child_strategy = valid_strategy,
+		needed         = config.needed,
+		max_restarts   = config.max_restarts,
 		window_milliseconds = config.window_milliseconds,
 	}
 	tree.next_start_order += 1
@@ -290,11 +297,13 @@ supervision_tree_add_dependency :: proc "contextless" (
 		return .Unknown_Dependency
 	}
 	dependent := &tree.nodes[dep_idx]
-	for idx in 0 ..< int(dependent.dependency_count) {
+
+	for idx in 0..<int(dependent.dependency_count) {
 		if dependent.dependency_ids[idx] == provider_id {
 			return .Duplicate_Dependency
 		}
 	}
+
 	if int(dependent.dependency_count) >= SUPERVISION_DEPENDENCY_CAPACITY {
 		return .Too_Many_Dependencies
 	}
@@ -345,12 +354,13 @@ restart_window_try_consume :: proc "contextless" (
 	for node.history.ring_count > 0 {
 		oldest := node.history.timestamps[node.history.ring_head]
 		if now_milliseconds - oldest > node.window_milliseconds {
-			node.history.ring_head = (node.history.ring_head + 1) % RESTART_WINDOW_RING_CAPACITY
+			node.history.ring_head   = (node.history.ring_head + 1) % RESTART_WINDOW_RING_CAPACITY
 			node.history.ring_count -= 1
 		} else {
 			break
 		}
 	}
+
 	node.history.last_timestamp_milliseconds = now_milliseconds
 	node.history.has_last_timestamp = true
 
@@ -359,8 +369,8 @@ restart_window_try_consume :: proc "contextless" (
 	}
 	tail := (node.history.ring_head + node.history.ring_count) % RESTART_WINDOW_RING_CAPACITY
 	node.history.timestamps[tail] = now_milliseconds
-	node.history.ring_count += 1
-	node.history.total_restarts += 1
+	node.history.ring_count      += 1
+	node.history.total_restarts  += 1
 	return true, u64(node.history.ring_count)
 }
 
@@ -372,16 +382,18 @@ restart_window_would_allow :: proc "contextless" (node: ^Supervised_Child, now_m
 		return node.history.total_restarts < u64(node.max_restarts)
 	}
 	remaining := node.history.ring_count
-	head := node.history.ring_head
+	head      := node.history.ring_head
+
 	for remaining > 0 {
 		oldest := node.history.timestamps[head]
 		if now_milliseconds - oldest > node.window_milliseconds {
-			head = (head + 1) % RESTART_WINDOW_RING_CAPACITY
+			head       = (head + 1) % RESTART_WINDOW_RING_CAPACITY
 			remaining -= 1
 		} else {
 			break
 		}
 	}
+
 	return remaining < node.max_restarts
 }
 
@@ -408,7 +420,7 @@ compute_restart_and_stop_orders :: proc "contextless" (
 	target_idx: int,
 	decision: ^Supervision_Stop_Decision,
 ) {
-	target := &tree.nodes[target_idx]
+	target   := &tree.nodes[target_idx]
 	strategy := tree.root_strategy
 	if target.parent_id != 0 {
 		if parent_idx, ok := tree_find_node(tree, target.parent_id); ok {
@@ -442,18 +454,21 @@ compute_restart_and_stop_orders :: proc "contextless" (
 	// Step 2: transitive closure over descendants and explicit dependents.
 	for {
 		added := false
+
 		for &node, idx in tree.nodes {
 			if !node.active || node.permanently_stopped || in_set[idx] {
 				continue
 			}
+
 			for &provider, prov_idx in tree.nodes {
 				if in_set[prov_idx] && node_depends_directly_on(&node, provider.child_id) {
 					in_set[idx] = true
-					added = true
+					added       = true
 					break
 				}
 			}
 		}
+
 		if !added {
 			break
 		}
@@ -463,13 +478,15 @@ compute_restart_and_stop_orders :: proc "contextless" (
 	in_degree: [SUPERVISION_NODE_CAPACITY]int
 	emitted: [SUPERVISION_NODE_CAPACITY]bool
 	total := 0
-	for idx in 0 ..< SUPERVISION_NODE_CAPACITY {
+
+	for idx in 0..<SUPERVISION_NODE_CAPACITY {
 		if !in_set[idx] {
 			continue
 		}
 		total += 1
-		node := &tree.nodes[idx]
-		for prov_idx in 0 ..< SUPERVISION_NODE_CAPACITY {
+		node  := &tree.nodes[idx]
+
+		for prov_idx in 0..<SUPERVISION_NODE_CAPACITY {
 			if prov_idx != idx && in_set[prov_idx] && node_depends_directly_on(node, tree.nodes[prov_idx].child_id) {
 				in_degree[idx] += 1
 			}
@@ -477,18 +494,21 @@ compute_restart_and_stop_orders :: proc "contextless" (
 	}
 
 	count := 0
+
 	for count < total {
-		best_idx := -1
+		best_idx   := -1
 		best_order := max(u32)
-		for idx in 0 ..< SUPERVISION_NODE_CAPACITY {
+
+		for idx in 0..<SUPERVISION_NODE_CAPACITY {
 			if !in_set[idx] || emitted[idx] || in_degree[idx] != 0 {
 				continue
 			}
 			if tree.nodes[idx].start_order < best_order {
 				best_order = tree.nodes[idx].start_order
-				best_idx = idx
+				best_idx   = idx
 			}
 		}
+
 		if best_idx < 0 {
 			break
 		}
@@ -497,18 +517,21 @@ compute_restart_and_stop_orders :: proc "contextless" (
 		count += 1
 
 		emitted_id := tree.nodes[best_idx].child_id
-		for idx in 0 ..< SUPERVISION_NODE_CAPACITY {
+
+		for idx in 0..<SUPERVISION_NODE_CAPACITY {
 			if in_set[idx] && !emitted[idx] && node_depends_directly_on(&tree.nodes[idx], emitted_id) {
 				in_degree[idx] -= 1
 			}
 		}
 	}
+
 	decision.restart_count = count
 
 	// Step 4: stop order is the reverse of start order (dependents first).
-	for pos in 0 ..< count {
+	for pos in 0..<count {
 		decision.stop_order[pos] = decision.restart_order[count - 1 - pos]
 	}
+
 	decision.stop_count = count
 }
 
@@ -518,22 +541,26 @@ compute_restart_and_stop_orders :: proc "contextless" (
 mark_subtree_permanently_stopped :: proc "contextless" (tree: ^Supervision_Tree, root_idx: int) {
 	in_sub: [SUPERVISION_NODE_CAPACITY]bool
 	in_sub[root_idx] = true
+
 	for {
 		added := false
+
 		for &node, idx in tree.nodes {
 			if !node.active || in_sub[idx] || node.parent_id == 0 {
 				continue
 			}
 			if p_idx, ok := tree_find_node(tree, node.parent_id); ok && in_sub[p_idx] {
 				in_sub[idx] = true
-				added = true
+				added       = true
 			}
 		}
+
 		if !added {
 			break
 		}
 	}
-	for idx in 0 ..< SUPERVISION_NODE_CAPACITY {
+
+	for idx in 0..<SUPERVISION_NODE_CAPACITY {
 		if in_sub[idx] {
 			tree.nodes[idx].permanently_stopped = true
 		}
@@ -546,22 +573,26 @@ mark_subtree_permanently_stopped :: proc "contextless" (tree: ^Supervision_Tree,
 reset_descendant_histories :: proc "contextless" (tree: ^Supervision_Tree, root_idx: int, now_milliseconds: u64) {
 	in_sub: [SUPERVISION_NODE_CAPACITY]bool
 	in_sub[root_idx] = true
+
 	for {
 		added := false
+
 		for &node, idx in tree.nodes {
 			if !node.active || in_sub[idx] || node.parent_id == 0 {
 				continue
 			}
 			if p_idx, ok := tree_find_node(tree, node.parent_id); ok && in_sub[p_idx] {
 				in_sub[idx] = true
-				added = true
+				added       = true
 			}
 		}
+
 		if !added {
 			break
 		}
 	}
-	for idx in 0 ..< SUPERVISION_NODE_CAPACITY {
+
+	for idx in 0..<SUPERVISION_NODE_CAPACITY {
 		if in_sub[idx] && idx != root_idx {
 			restart_window_reset(&tree.nodes[idx], now_milliseconds)
 		}
@@ -615,9 +646,9 @@ supervision_tree_record_stop :: proc "contextless" (
 	if !start_list.stop_restarts(valid_outcome) {
 		child.permanently_stopped = true
 		return {
-			refusal            = .None,
-			action             = .Stop_Permanently,
-			restarts_in_window = child.window_milliseconds == 0 ? child.history.total_restarts : u64(child.history.ring_count),
+			refusal = .None,
+			action  = .Stop_Permanently,
+			restarts_in_window = child.window_milliseconds == 0 ?child.history.total_restarts: u64(child.history.ring_count),
 		}
 	}
 
@@ -629,7 +660,8 @@ supervision_tree_record_stop :: proc "contextless" (
 	}
 	if !restart_window_would_allow(child, now_milliseconds) && child.needed {
 		walk_idx := child_idx
-		for _ in 0 ..< SUPERVISION_NODE_CAPACITY {
+
+		for _ in 0..<SUPERVISION_NODE_CAPACITY {
 			if tree.nodes[walk_idx].parent_id == 0 {
 				break
 			}
@@ -650,11 +682,11 @@ supervision_tree_record_stop :: proc "contextless" (
 	allowed, count := restart_window_try_consume(child, now_milliseconds)
 	if allowed {
 		decision := Supervision_Stop_Decision {
-			refusal            = .None,
+			refusal = .None,
 			restarts_in_window = count,
 		}
 		compute_restart_and_stop_orders(tree, child_idx, &decision)
-		decision.action = decision.restart_count > 1 ? .Restart_Group : .Restart_Child
+		decision.action = decision.restart_count > 1 ? .Restart_Group: .Restart_Child
 		return decision
 	}
 
@@ -662,8 +694,8 @@ supervision_tree_record_stop :: proc "contextless" (
 	if !child.needed {
 		mark_subtree_permanently_stopped(tree, child_idx)
 		return {
-			refusal            = .None,
-			action             = .Stop_Permanently,
+			refusal = .None,
+			action  = .Stop_Permanently,
 			restarts_in_window = count,
 		}
 	}
@@ -671,13 +703,14 @@ supervision_tree_record_stop :: proc "contextless" (
 	// Escalate up the supervision tree until an ancestor absorbs the restart,
 	// a non-needed ancestor stops permanently, or the root starter is reached.
 	cur_idx := child_idx
-	for _ in 0 ..< SUPERVISION_NODE_CAPACITY {
+
+	for _ in 0..<SUPERVISION_NODE_CAPACITY {
 		parent_id := tree.nodes[cur_idx].parent_id
 		if parent_id == 0 {
 			mark_subtree_permanently_stopped(tree, cur_idx)
 			return {
-				refusal            = .None,
-				action             = .Escalate_To_Parent,
+				refusal = .None,
+				action  = .Escalate_To_Parent,
 				escalated_to_id    = 0,
 				restarts_in_window = count,
 			}
@@ -685,8 +718,8 @@ supervision_tree_record_stop :: proc "contextless" (
 		parent_idx := tree_find_node(tree, parent_id) or {
 			mark_subtree_permanently_stopped(tree, cur_idx)
 			return {
-				refusal            = .None,
-				action             = .Escalate_To_Parent,
+				refusal = .None,
+				action  = .Escalate_To_Parent,
 				escalated_to_id    = 0,
 				restarts_in_window = count,
 			}
@@ -698,8 +731,8 @@ supervision_tree_record_stop :: proc "contextless" (
 			// and restart the parent's group and subtree cleanly.
 			reset_descendant_histories(tree, parent_idx, now_milliseconds)
 			decision := Supervision_Stop_Decision {
-				refusal            = .None,
-				action             = .Escalate_To_Parent,
+				refusal = .None,
+				action  = .Escalate_To_Parent,
 				escalated_to_id    = parent.child_id,
 				restarts_in_window = count,
 			}
@@ -709,8 +742,8 @@ supervision_tree_record_stop :: proc "contextless" (
 		if !parent.needed {
 			mark_subtree_permanently_stopped(tree, parent_idx)
 			return {
-				refusal            = .None,
-				action             = .Stop_Permanently,
+				refusal = .None,
+				action  = .Stop_Permanently,
 				restarts_in_window = count,
 			}
 		}
@@ -719,8 +752,8 @@ supervision_tree_record_stop :: proc "contextless" (
 
 	mark_subtree_permanently_stopped(tree, cur_idx)
 	return {
-		refusal            = .None,
-		action             = .Stop_Permanently,
+		refusal = .None,
+		action  = .Stop_Permanently,
 		restarts_in_window = count,
 	}
 }

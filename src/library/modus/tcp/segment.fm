@@ -33,7 +33,7 @@ Flag :: enum u8 {
 	Ece = 6, // ECN echo: this library ignores it.
 	Cwr = 7, // Congestion window reduced: this library ignores it.
 }
-Flags :: bit_set[Flag;u8] // The byte 13 of the header.
+Flags :: bit_set[Flag; u8] // The byte 13 of the header.
 
 // Header is what header_read found in a segment. data is a part of the segment.
 Header :: struct {
@@ -41,12 +41,12 @@ Header :: struct {
 	destination_port: u16, // The TCP port of the receiver.
 	sequence:         u32, // The sequence number of the first byte of data, or of the SYN.
 	acknowledgment:   u32, // The next sequence number that the sender expects, with Ack.
-	flags:            Flags, // The control bits.
-	window:           u16, // The window field: the bytes that the sender can receive after `acknowledgment`, shifted right by its window scale (never in a SYN).
-	mss:              u16, // The MSS option. 0: the segment has none.
+	flags:  Flags, // The control bits.
+	window: u16, // The window field: the bytes that the sender can receive after `acknowledgment`, shifted right by its window scale (never in a SYN).
+	mss:    u16, // The MSS option. 0: the segment has none.
 	window_scale:     u8, // The window scale option: the shift of the windows of its sender, at most WINDOW_SCALE_LIMIT.
 	has_window_scale: bool, // The segment has the window scale option.
-	data:             []u8, // The data of the segment, after the header.
+	data: []u8, // The data of the segment, after the header.
 }
 
 // The order of sequence numbers is modulo 2^32 (RFC 9293 3.4): a is before
@@ -107,14 +107,15 @@ header_read :: proc "contextless" (segment: []u8) -> (header: Header, ok: bool) 
 	if offset < HEADER || offset > len(segment) {
 		return {}, false
 	}
-	header.source_port = byte_order.read_u16_big_endian(segment, 0)
+	header.source_port      = byte_order.read_u16_big_endian(segment, 0)
 	header.destination_port = byte_order.read_u16_big_endian(segment, 2)
-	header.sequence = byte_order.read_u32_big_endian(segment, 4)
-	header.acknowledgment = byte_order.read_u32_big_endian(segment, 8)
-	header.flags = transmute(Flags)segment[13]
+	header.sequence         = byte_order.read_u32_big_endian(segment, 4)
+	header.acknowledgment   = byte_order.read_u32_big_endian(segment, 8)
+	header.flags  = transmute(Flags) segment[13]
 	header.window = byte_order.read_u16_big_endian(segment, 14)
-	header.data = segment[offset:]
-	options := segment[HEADER:offset]
+	header.data   = segment[offset:]
+	options      := segment[HEADER:offset]
+
 	for place := 0; place < len(options); {
 		kind := options[place]
 		if kind == 0 {
@@ -137,11 +138,12 @@ header_read :: proc "contextless" (segment: []u8) -> (header: Header, ok: bool) 
 		if kind == 3 && length == 3 {
 			// A shift past the limit is taken as the limit (RFC 7323,
 			// section 2.3), so a window never passes 1 GiB.
-			header.window_scale = min(options[place + 2], WINDOW_SCALE_LIMIT)
+			header.window_scale     = min(options[place + 2], WINDOW_SCALE_LIMIT)
 			header.has_window_scale = true
 		}
 		place += length
 	}
+
 	return header, true
 }
 
@@ -149,7 +151,7 @@ header_read :: proc "contextless" (segment: []u8) -> (header: Header, ok: bool) 
 // HEADER, 4 more for the MSS option, 4 more for a no-operation and the
 // window scale option.
 header_size :: proc "contextless" (header: Header) -> int {
-	return HEADER + (header.mss != 0 ? 4 : 0) + (header.has_window_scale ? 4 : 0)
+	return HEADER + (header.mss != 0 ?4: 0) + (header.has_window_scale ?4: 0)
 }
 
 // window_scale_of_buffer gives the shift that a receive buffer needs so
@@ -157,9 +159,11 @@ header_size :: proc "contextless" (header: Header) -> int {
 // holds the buffer, at most WINDOW_SCALE_LIMIT.
 window_scale_of_buffer :: proc "contextless" (receive_size: u32) -> u8 {
 	shift: u8
+
 	for shift < WINDOW_SCALE_LIMIT && u64(WINDOW_LIMIT) << shift < u64(receive_size) {
 		shift += 1
 	}
+
 	return shift
 }
 
@@ -173,19 +177,19 @@ header_write :: proc "contextless" (segment: []u8, source, destination: u32, hea
 	byte_order.write_u32_big_endian(segment, 4, header.sequence)
 	byte_order.write_u32_big_endian(segment, 8, header.acknowledgment)
 	segment[12] = u8(offset / 4) << 4
-	segment[13] = transmute(u8)header.flags
+	segment[13] = transmute(u8) header.flags
 	byte_order.write_u16_big_endian(segment, 14, header.window)
 	byte_order.write_u16_big_endian(segment, 16, 0)
 	byte_order.write_u16_big_endian(segment, 18, 0) // No urgent data.
 	option := HEADER
 	if header.mss != 0 {
-		segment[option] = 2
+		segment[option]     = 2
 		segment[option + 1] = 4
 		byte_order.write_u16_big_endian(segment, option + 2, header.mss)
 		option += 4
 	}
 	if header.has_window_scale {
-		segment[option] = 1 // A no-operation: the option of 3 bytes ends on a word.
+		segment[option]     = 1 // A no-operation: the option of 3 bytes ends on a word.
 		segment[option + 1] = 3
 		segment[option + 2] = 3
 		segment[option + 3] = min(header.window_scale, WINDOW_SCALE_LIMIT)

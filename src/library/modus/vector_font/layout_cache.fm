@@ -50,8 +50,9 @@ Layout_Cache_Fill_Status :: enum u8 {
 layout_cache_fill :: proc "contextless" (font: ^Font_File, cache: ^Layout_Cache) -> (status: Layout_Cache_Fill_Status, reads: int) {
 	cache.entry_count, cache.index_count = 0, 0
 	status = .Complete
+
 	for kind in Layout_Kind {
-		table_status := layout_cache_fill_table(font, cache, kind, &reads)
+		table_status        := layout_cache_fill_table(font, cache, kind, &reads)
 		cache.complete[kind] = table_status == .Complete
 		if table_status == .Refused {
 			status = .Refused
@@ -59,6 +60,7 @@ layout_cache_fill :: proc "contextless" (font: ^Font_File, cache: ^Layout_Cache)
 			status = .Pool_Full
 		}
 	}
+
 	if status == .Complete {
 		font.layout_cache = cache
 	} else {
@@ -69,7 +71,7 @@ layout_cache_fill :: proc "contextless" (font: ^Font_File, cache: ^Layout_Cache)
 
 @(private)
 layout_cache_fill_table :: proc "contextless" (font: ^Font_File, cache: ^Layout_Cache, kind: Layout_Kind, reads: ^int) -> Layout_Cache_Fill_Status {
-	place := kind == .Substitution ? font.gsub : font.gpos
+	place := kind == .Substitution ?font.gsub: font.gpos
 	cache.script_counts[kind] = 0
 	if place.length == 0 {
 		return .Complete
@@ -78,18 +80,18 @@ layout_cache_fill_table :: proc "contextless" (font: ^Font_File, cache: ^Layout_
 		return .Refused
 	}
 	table := font.bytes[place.offset:][:place.length]
-	script_list_offset, ok1 := read_u16(table, 4)
+	script_list_offset, ok1  := read_u16(table, 4)
 	feature_list_offset, ok2 := read_u16(table, 6)
 	if !ok1 || !ok2 {
 		return .Refused
 	}
-	script_list, ok3 := part_at(table, script_list_offset)
+	script_list, ok3  := part_at(table, script_list_offset)
 	feature_list, ok4 := part_at(table, feature_list_offset)
 	if !ok3 || !ok4 {
 		return .Refused
 	}
 	feature_count, ok5 := read_u16(feature_list, 0)
-	script_count, ok6 := read_u16(script_list, 0)
+	script_count, ok6  := read_u16(script_list, 0)
 	if !ok5 || !ok6 {
 		return .Refused
 	}
@@ -98,7 +100,8 @@ layout_cache_fill_table :: proc "contextless" (font: ^Font_File, cache: ^Layout_
 	// record of the same tag is never read, so the cache skips it too.
 	seen: [LAYOUT_CACHE_SCRIPT_LIMIT]Feature_Tag
 	seen_count := 0
-	scripts: for script_number in 0 ..< script_count {
+
+	scripts: for script_number in 0..<script_count {
 		reads^ += 1
 		if reads^ > LAYOUT_FILL_READ_LIMIT {
 			return .Refused
@@ -112,10 +115,11 @@ layout_cache_fill_table :: proc "contextless" (font: ^Font_File, cache: ^Layout_
 					continue scripts
 				}
 			}
+
 			seen[seen_count] = script_tag
-			seen_count += 1
+			seen_count      += 1
 		} else {
-			for earlier_number in 0 ..< script_number {
+			for earlier_number in 0..<script_number {
 				reads^ += 1
 				if reads^ > LAYOUT_FILL_READ_LIMIT {
 					return .Refused
@@ -150,7 +154,8 @@ layout_cache_fill_table :: proc "contextless" (font: ^Font_File, cache: ^Layout_
 		index_count := read_u16(system, 4) or {
 			return .Refused
 		}
-		for index_number in 0 ..< index_count {
+
+		for index_number in 0..<index_count {
 			reads^ += 1
 			if reads^ > LAYOUT_FILL_READ_LIMIT {
 				return .Refused
@@ -180,7 +185,8 @@ layout_cache_fill_table :: proc "contextless" (font: ^Font_File, cache: ^Layout_
 			cache.index_count += lookups.count
 		}
 	}
-	return pool_full ? .Pool_Full : .Complete
+
+	return pool_full ? .Pool_Full: .Complete
 }
 
 @(private)
@@ -190,6 +196,7 @@ layout_cache_find :: proc "contextless" (cache: ^Layout_Cache, kind: Layout_Kind
 			return &entry
 		}
 	}
+
 	return nil
 }
 
@@ -204,12 +211,14 @@ layout_cache_lookups :: proc "contextless" (font: ^Font_File, place: Table, scri
 		return problem, found
 	}
 	out.count = 0
+
 	for index in indices[:min(len(indices), SUBSTITUTION_LOOKUP_LIMIT)] {
 		lookup := layout_lookup_of(font, place, int(index)) or_return
 		out.indices[out.count] = index
-		out.parts[out.count] = lookup
+		out.parts[out.count]   = lookup
 		out.count += 1
 	}
+
 	return .None, true
 }
 
@@ -235,17 +244,20 @@ layout_cache_indices :: proc "contextless" (font: ^Font_File, place: Table, scri
 	}
 	chosen: Feature_Tag
 	has := false
-	for wanted in ([2]Feature_Tag{script, other_script}) {
+
+	for wanted in ([2]Feature_Tag { script, other_script }) {
 		for present in cache.scripts[kind][:cache.script_counts[kind]] {
 			if present == wanted {
 				chosen, has = wanted, true
 				break
 			}
 		}
+
 		if has {
 			break
 		}
 	}
+
 	if !has {
 		return nil, .No_Feature, true
 	}
@@ -271,7 +283,7 @@ layout_feature_indices :: proc "contextless" (font: ^Font_File, place: Table, sc
 @(private)
 layout_feature_indices_walked :: #force_no_inline proc "contextless" (font: ^Font_File, place: Table, script, other_script, tag: Feature_Tag, room: []u16) -> (indices: []u16, used: int, problem: Font_Problem) {
 	lookups: Layout_Lookups
-	reads := 0
+	reads  := 0
 	problem = layout_lookups_walk(font, place, script, other_script, tag, &lookups, &reads)
 	if problem != .None {
 		return nil, 0, problem

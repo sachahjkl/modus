@@ -38,11 +38,13 @@ role_of_name :: proc "contextless" (name: string) -> role_contract.Role {
 	if name == "" {
 		return .None
 	}
+
 	for role in role_contract.Role {
 		if role != .None && role_contract.role_properties(role).name == name {
 			return role
 		}
 	}
+
 	return .None
 }
 
@@ -51,11 +53,13 @@ role_of_module :: proc "contextless" (names: ^Holder_Names, module_name: string)
 	if module_name == "" {
 		return .None
 	}
+
 	for role in role_contract.Role {
 		if role != .None && holder_name(names, role) == module_name {
 			return role
 		}
 	}
+
 	return .None
 }
 

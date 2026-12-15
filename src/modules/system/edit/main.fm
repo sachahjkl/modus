@@ -132,7 +132,7 @@ LEAST_HEIGHT :: 320
 LARGEST_WIDTH :: 2560
 LARGEST_HEIGHT :: 1440
 // The tool counts the module, its load, its stacks and its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = WIDTH, window_least_height = LEAST_HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = WIDTH, window_least_height = LEAST_HEIGHT}
 CARET_WIDTH :: 2
 // The bytes of one display row as the frame draws it: each cell is one
 // character of at most 4 bytes, or a space of a tab.
@@ -144,12 +144,12 @@ VERSION_ROWS_CAPACITY :: 1024
 
 // The problem that the status line shows.
 Window_Problem :: enum u8 {
-	None               = 0,
-	No_Store           = 1, // No store, or the text cannot be read: nothing is kept.
-	Damaged            = 2, // The object is damaged: the next change writes a new text.
-	Too_Long           = 3, // The budget of the editor cannot hold the object: nothing is kept.
-	Not_Kept           = 4, // The store refused a commit: the changes after it are not kept.
-	Full               = 5, // The budget of the editor holds no more bytes: a key or paste that adds one is refused.
+	None     = 0,
+	No_Store = 1, // No store, or the text cannot be read: nothing is kept.
+	Damaged  = 2, // The object is damaged: the next change writes a new text.
+	Too_Long = 3, // The budget of the editor cannot hold the object: nothing is kept.
+	Not_Kept = 4, // The store refused a commit: the changes after it are not kept.
+	Full     = 5, // The budget of the editor holds no more bytes: a key or paste that adds one is refused.
 	Selection_Too_Long = 6, // The budget of the editor cannot hold a copy of the selection: copy or cut is refused.
 	Invalid_Target     = 7, // The target store or object path is invalid: nothing is kept.
 	No_Such_Line       = 8, // The field of Ctrl+G names no line of the text: the caret did not move.
@@ -158,40 +158,40 @@ Window_Problem :: enum u8 {
 // The text of each problem. Each fits on one line of the status.
 @(rodata)
 window_problem_texts := [Window_Problem]string {
-	.None               = "",
-	.No_Store           = "No store: the text is not kept.",
-	.Damaged            = "The text in the store is damaged: the next change writes a new text.",
-	.Too_Long           = "The text in the store is larger than the memory of the editor: nothing is kept.",
-	.Not_Kept           = "The store refused the text: the changes are not kept.",
-	.Full               = "The memory of the editor is full: a key that adds a byte is refused.",
+	.None = "",
+	.No_Store = "No store: the text is not kept.",
+	.Damaged = "The text in the store is damaged: the next change writes a new text.",
+	.Too_Long = "The text in the store is larger than the memory of the editor: nothing is kept.",
+	.Not_Kept = "The store refused the text: the changes are not kept.",
+	.Full = "The memory of the editor is full: a key that adds a byte is refused.",
 	.Selection_Too_Long = "The memory of the editor cannot hold a copy of the selection.",
-	.Invalid_Target     = "The target object path is refused: nothing is kept.",
-	.No_Such_Line       = "The caret did not move: the text has no line of that number.",
+	.Invalid_Target = "The target object path is refused: nothing is kept.",
+	.No_Such_Line = "The caret did not move: the text has no line of that number.",
 }
 
 // Closed set of actions in the editor right-click menu and Ctrl+K palette.
 Edit_Menu_Action :: enum u32 {
-	None            = 0,
-	Select_All      = 1,
-	Find            = 2,
-	Undo            = 3,
-	Redo            = 4,
+	None       = 0,
+	Select_All = 1,
+	Find       = 2,
+	Undo       = 3,
+	Redo       = 4,
 	Toggle_Versions = 5,
 	Format_Lex      = 6,
 	Go_Start        = 7,
-	Go_End          = 8,
-	Open_Palette    = 9,
-	Replace         = 10,
-	Go_To_Line      = 11,
+	Go_End       = 8,
+	Open_Palette = 9,
+	Replace      = 10,
+	Go_To_Line   = 11,
 	Duplicate_Lines = 12,
 	Move_Lines_Up   = 13,
 	Move_Lines_Down = 14,
 	Toggle_Comment  = 15,
 	Toggle_Wrap     = 16,
-	Save            = 17,
-	Copy            = 18,
-	Cut             = 19,
-	Paste           = 20,
+	Save  = 17,
+	Copy  = 18,
+	Cut   = 19,
+	Paste = 20,
 }
 
 edit_ctx_menu: interface.Context_Menu_State
@@ -218,8 +218,8 @@ edit_ctx_menu_open :: proc "contextless" (x, y, w, h: int) {
 	items[n] = {id = u32(Edit_Menu_Action.Move_Lines_Down), label = "Move lines down", shortcut = "Alt+Down"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Undo), label = "Undo", shortcut = "Ctrl+Z", separator_before = true}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Redo), label = "Redo", shortcut = "Ctrl+Y"}; n += 1
-	items[n] = {id = u32(Edit_Menu_Action.Toggle_Versions), label = versions_shown ? "Hide versions" : "Show versions", shortcut = "Ctrl+H", separator_before = true}; n += 1
-	items[n] = {id = u32(Edit_Menu_Action.Toggle_Wrap), label = row_wrap == .Character ? "Wrap at words" : "Wrap at characters", shortcut = "Alt+Z"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Toggle_Versions), label = versions_shown ?"Hide versions": "Show versions", shortcut = "Ctrl+H", separator_before = true}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Toggle_Wrap), label = row_wrap == .Character ?"Wrap at words": "Wrap at characters", shortcut = "Alt+Z"}; n += 1
 	if syntax_language == .Lex {
 		items[n] = {id = u32(Edit_Menu_Action.Format_Lex), label = "Format Lex", shortcut = "Ctrl+Shift+F"}; n += 1
 	}
@@ -241,11 +241,11 @@ edit_palette_open :: proc "contextless" (h: int) {
 	items[n] = {id = u32(Edit_Menu_Action.Duplicate_Lines), label = "Duplicate lines", category = "Edit", shortcut = "Ctrl+D"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Move_Lines_Up), label = "Move lines up", category = "Edit", shortcut = "Alt+Up"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Move_Lines_Down), label = "Move lines down", category = "Edit", shortcut = "Alt+Down"}; n += 1
-	items[n] = {id = u32(Edit_Menu_Action.Toggle_Wrap), label = row_wrap == .Character ? "Wrap long lines at words" : "Wrap long lines at characters", category = "View", shortcut = "Alt+Z"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Toggle_Wrap), label = row_wrap == .Character ?"Wrap long lines at words": "Wrap long lines at characters", category = "View", shortcut = "Alt+Z"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Select_All), label = "Select all text", category = "Edit", shortcut = "Ctrl+A"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Undo), label = "Undo change", category = "History", shortcut = "Ctrl+Z"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Redo), label = "Redo change", category = "History", shortcut = "Ctrl+Y"}; n += 1
-	items[n] = {id = u32(Edit_Menu_Action.Toggle_Versions), label = versions_shown ? "Hide versions pane" : "Show versions pane", category = "History", shortcut = "Ctrl+H"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Toggle_Versions), label = versions_shown ?"Hide versions pane": "Show versions pane", category = "History", shortcut = "Ctrl+H"}; n += 1
 	if syntax_language == .Lex {
 		items[n] = {id = u32(Edit_Menu_Action.Format_Lex), label = "Format Lex document", category = "Format", shortcut = "Ctrl+Shift+F"}; n += 1
 	}
@@ -405,10 +405,10 @@ version_generations: [VERSION_ROWS_CAPACITY]i64
 // reservation that the budget refuses leaves its zero arena, which refuses
 // each growth: the text then keeps the buffers inside the model.
 arenas_start :: proc "contextless" () {
-	text_arena, _ = system.arena_create(TEXT_RESERVE_PAGES)
-	rows_arena, _ = system.arena_create(ROWS_RESERVE_PAGES)
-	syntax_arena, _ = system.arena_create(SYNTAX_RESERVE_PAGES)
-	matches_arena, _ = system.arena_create(MATCHES_RESERVE_PAGES)
+	text_arena, _     = system.arena_create(TEXT_RESERVE_PAGES)
+	rows_arena, _     = system.arena_create(ROWS_RESERVE_PAGES)
+	syntax_arena, _   = system.arena_create(SYNTAX_RESERVE_PAGES)
+	matches_arena, _  = system.arena_create(MATCHES_RESERVE_PAGES)
 	transfer_arena, _ = system.arena_create(TRANSFER_RESERVE_PAGES)
 	text_model.text_init_buffer(&text, nil, system.arena_grow, &text_arena)
 	text_model.layout_init_buffer(&layout, nil, system.arena_grow, &rows_arena)
@@ -473,7 +473,7 @@ target_read :: proc "contextless" (ctx: ^system.Context) -> string {
 		target_object_length = len(OBJECT_NAME)
 		return "edit"
 	}
-	page := (^root_ring.Edit_Target)(uintptr(fixed_addresses.EDIT_TARGET_PAGE_ADDRESS))
+	page        := (^root_ring.Edit_Target)(uintptr(fixed_addresses.EDIT_TARGET_PAGE_ADDRESS))
 	_, path, ok := root_ring.edit_target_read(page)
 	if !ok {
 		target_invalid = true
@@ -481,14 +481,14 @@ target_read :: proc "contextless" (ctx: ^system.Context) -> string {
 	}
 	copy(target_path_bytes[:len(path)], path)
 	target_path_length = len(path)
-	target_has_custom = true
-	syntax_language = text_model.syntax_language_of_path(path)
-	writer := system.Writer{buffer = target_title_bytes[:]}
+	target_has_custom  = true
+	syntax_language    = text_model.syntax_language_of_path(path)
+	writer := system.Writer {buffer = target_title_bytes[:]}
 	system.write_part(&writer, "edit: ")
-	room := len(target_title_bytes) - writer.count
+	room  := len(target_title_bytes) - writer.count
 	shown := path
 	if len(shown) > room {
-		shown = shown[:text_encoding.complete_characters(transmute([]u8)shown[:room])]
+		shown = shown[:text_encoding.complete_characters(transmute([]u8) shown[:room])]
 	}
 	system.write_part(&writer, shown)
 	target_title_length = writer.count
@@ -501,20 +501,21 @@ target_read :: proc "contextless" (ctx: ^system.Context) -> string {
 store_open :: proc "contextless" (ctx: ^system.Context) {
 	if target_invalid {
 		problem_shown = .Invalid_Target
-		system.log_fact(.Info, Target_Invalid{})
+		system.log_fact(.Info, Target_Invalid {})
 		return
 	}
 	opened: bool
 	if client, opened = storage.open(ctx); !opened {
 		problem_shown = .No_Store
-		system.log_fact(.Info, No_Store{})
+		system.log_fact(.Info, No_Store {})
 		return
 	}
 	error: errors.Error_Record
 	target_place = storage.ROOT
 	if target_has_custom {
-		path := string(target_path_bytes[:target_path_length])
+		path   := string(target_path_bytes[:target_path_length])
 		cursor := 0
+
 		for {
 			segment, next, is_last := root_ring.edit_path_next_segment(path, cursor)
 			if is_last {
@@ -536,7 +537,7 @@ store_open :: proc "contextless" (ctx: ^system.Context) {
 				_ = storage.close_tree(&client, target_place)
 			}
 			target_place = next_place
-			cursor = next
+			cursor       = next
 		}
 	}
 	bytes, outcome, read_status := object_read(&error)
@@ -545,31 +546,31 @@ store_open :: proc "contextless" (ctx: ^system.Context) {
 		// The versions of the object are still in the store: a change
 		// writes a new text, and the damaged one stays a version.
 		keeping, problem_shown = true, .Damaged
-		system.log_fact(.Info, Stored_Text_Damaged{})
+		system.log_fact(.Info, Stored_Text_Damaged {})
 	case read_status != .Ok:
 		problem_shown = .No_Store
 		log_storage_failure(.Read_Text, read_status, &error)
 	case outcome == .Absent:
 		keeping = true
-		system.log_fact(.Info, New_Store{})
+		system.log_fact(.Info, New_Store {})
 	case outcome == .Too_Long:
 		problem_shown = .Too_Long
-		system.log_fact(.Info, Stored_Text_Too_Long{length = value_kinds.Size_In_Bytes(len(bytes))})
+		system.log_fact(.Info, Stored_Text_Too_Long {length = value_kinds.Size_In_Bytes(len(bytes))})
 	case:
 		count, replaced, taken := text_take_clean(bytes)
 		system.arena_reset(&transfer_arena)
 		if !taken {
 			problem_shown = .Too_Long
-			system.log_fact(.Info, Cleaned_Text_Too_Long{length = value_kinds.Size_In_Bytes(len(bytes))})
+			system.log_fact(.Info, Cleaned_Text_Too_Long {length = value_kinds.Size_In_Bytes(len(bytes))})
 			return
 		}
 		text_model.selection_set(&text, 0, 0)
 		keeping = true
 		text_model.layout_compute(&layout, &text, ROW_COLUMNS, row_wrap)
 		if replaced > 0 {
-			system.log_fact(.Info, Text_Restored_With_Replacements{length = value_kinds.Size_In_Bytes(count), lines = u64(layout.line_count), replaced = u64(replaced)})
+			system.log_fact(.Info, Text_Restored_With_Replacements {length = value_kinds.Size_In_Bytes(count), lines = u64(layout.line_count), replaced = u64(replaced)})
 		} else {
-			system.log_fact(.Info, Text_Restored{length = value_kinds.Size_In_Bytes(count), lines = u64(layout.line_count)})
+			system.log_fact(.Info, Text_Restored {length = value_kinds.Size_In_Bytes(count), lines = u64(layout.line_count)})
 		}
 	}
 }
@@ -595,15 +596,15 @@ log_storage_failure :: proc "contextless" (step: Storage_Step, call_status: stor
 	}
 	switch step {
 	case .Read_Text:
-		system.log_fact(.Info, Text_Read_Unanswered{})
+		system.log_fact(.Info, Text_Read_Unanswered {})
 	case .Write_Text:
-		system.log_fact(.Info, Text_Write_Unanswered{})
+		system.log_fact(.Info, Text_Write_Unanswered {})
 	case .List_Versions:
-		system.log_fact(.Info, Versions_List_Unanswered{})
+		system.log_fact(.Info, Versions_List_Unanswered {})
 	case .Read_Version:
-		system.log_fact(.Info, Version_Read_Unanswered{})
+		system.log_fact(.Info, Version_Read_Unanswered {})
 	case .Restore_Version:
-		system.log_fact(.Info, Version_Restore_Unanswered{})
+		system.log_fact(.Info, Version_Restore_Unanswered {})
 	}
 }
 
@@ -628,7 +629,7 @@ group_commit :: proc "contextless" () {
 	versions_stale = true
 	// One line for each group of changes: a reader of the object, a build,
 	// knows from it that the store holds the text.
-	system.log_fact(.Info, Text_Kept{length = value_kinds.Size_In_Bytes(len(text_model.text_bytes(&text))), generation = u64(generation)})
+	system.log_fact(.Info, Text_Kept {length = value_kinds.Size_In_Bytes(len(text_model.text_bytes(&text))), generation = u64(generation)})
 }
 
 // line_of_caret gives the line that holds the caret.
@@ -803,12 +804,12 @@ Lines_Command :: enum u8 {
 
 @(rodata)
 lines_command_names := [Lines_Command]string {
-	.Indent         = "indent",
-	.Outdent        = "outdent",
+	.Indent = "indent",
+	.Outdent = "outdent",
 	.Toggle_Comment = "comment",
-	.Duplicate      = "duplicate",
-	.Move_Up        = "move up",
-	.Move_Down      = "move down",
+	.Duplicate = "duplicate",
+	.Move_Up = "move up",
+	.Move_Down = "move down",
 }
 
 // lines_command runs a command on the lines of the selection as a group
@@ -845,13 +846,13 @@ lines_command :: proc "contextless" (command: Lines_Command) {
 	}
 	change_end(.Insert)
 	group_commit()
-	system.log_fact(.Info, Lines_Changed{command = value_kinds.text_field(lines_command_names[command], COMMAND_FIELD_BYTES), length = value_kinds.Size_In_Bytes(text_model.text_length(&text)), caret = u64(text.caret)})
+	system.log_fact(.Info, Lines_Changed {command = value_kinds.text_field(lines_command_names[command], COMMAND_FIELD_BYTES), length = value_kinds.Size_In_Bytes(text_model.text_length(&text)), caret = u64(text.caret)})
 }
 
 // wrap_toggle is Alt+Z: the long lines go on the next rows at words, or
 // at characters. The rows are computed again once, at the key.
 wrap_toggle :: proc "contextless" () {
-	row_wrap = row_wrap == .Character ? .Word : .Character
+	row_wrap = row_wrap == .Character ? .Word: .Character
 	layout_refresh()
 }
 
@@ -882,12 +883,12 @@ move :: proc "contextless" (motion: text_model.Motion, extend: bool) {
 selection_log :: proc "contextless" () {
 	first, last := text_model.selection(&text)
 	if first == last {
-		system.log_fact(.Info, Nothing_Selected{})
+		system.log_fact(.Info, Nothing_Selected {})
 		return
 	}
 	first_line := layout.rows[text_model.row_of(&layout, first)].line
-	last_line := layout.rows[text_model.row_of(&layout, last)].line
-	system.log_fact(.Info, Selection_Made{selected = value_kinds.Size_In_Bytes(last - first), first = u64(first), last = u64(last), lines = u64(last_line - first_line + 1)})
+	last_line  := layout.rows[text_model.row_of(&layout, last)].line
+	system.log_fact(.Info, Selection_Made {selected = value_kinds.Size_In_Bytes(last - first), first = u64(first), last = u64(last), lines = u64(last_line - first_line + 1)})
 }
 
 // versions_list gives the generations of the versions of the text, the
@@ -900,12 +901,14 @@ versions_list :: proc "contextless" (action: string) -> (generations: []i64, ok:
 		return nil, false
 	}
 	if total > i64(len(rows)) {
-		system.log_fact(.Info, Too_Many_Versions{versions = total, listed_versions = u64(VERSION_ROWS_CAPACITY), action = value_kinds.text_field(action, ACTION_FIELD_BYTES)})
+		system.log_fact(.Info, Too_Many_Versions {versions = total, listed_versions = u64(VERSION_ROWS_CAPACITY), action = value_kinds.text_field(action, ACTION_FIELD_BYTES)})
 		return nil, false
 	}
+
 	for row, index in rows {
 		version_generations[index] = row.generation
 	}
+
 	return version_generations[:len(rows)], true
 }
 
@@ -935,7 +938,7 @@ version_restore :: proc "contextless" (generation: i64, action: string) -> bool 
 	system.arena_reset(&transfer_arena)
 	if !taken {
 		keeping, problem_shown = false, .Too_Long
-		system.log_fact(.Info, Version_Too_Long{generation = generation, action = value_kinds.text_field(action, ACTION_FIELD_BYTES)})
+		system.log_fact(.Info, Version_Too_Long {generation = generation, action = value_kinds.text_field(action, ACTION_FIELD_BYTES)})
 		return false
 	}
 	layout_refresh()
@@ -943,21 +946,21 @@ version_restore :: proc "contextless" (generation: i64, action: string) -> bool 
 	if search.query_count > 0 {
 		text_model.search_recompute(&search, &text, text.caret, false)
 	}
-	system.log_fact(.Info, Version_Restored{length = value_kinds.Size_In_Bytes(count), caret = u64(text.caret), generation = generation, action = value_kinds.text_field(action, ACTION_FIELD_BYTES), replaced_words = value_kinds.text_field(replaced > 0 ? REPLACED_WORDS : "", REPLACED_WORDS_FIELD_BYTES)})
+	system.log_fact(.Info, Version_Restored {length = value_kinds.Size_In_Bytes(count), caret = u64(text.caret), generation = generation, action = value_kinds.text_field(action, ACTION_FIELD_BYTES), replaced_words = value_kinds.text_field(replaced > 0 ?REPLACED_WORDS: "", REPLACED_WORDS_FIELD_BYTES)})
 	return true
 }
 
 undo :: proc "contextless" () {
 	group_commit()
 	if !keeping {
-		system.log_fact(.Info, Undo_Without_Version{})
+		system.log_fact(.Info, Undo_Without_Version {})
 		return
 	}
 	generations := versions_list("undo") or {
 		return
 	}
 	step := text_model.walk_back(&walk, generations) or problem {
-		system.log_fact(.Info, Walk_Refused{action = value_kinds.text_field("undo", ACTION_FIELD_BYTES), walk_problem = value_kinds.text_field(text_model.walk_problem_texts[problem], WALK_PROBLEM_FIELD_BYTES)})
+		system.log_fact(.Info, Walk_Refused {action = value_kinds.text_field("undo", ACTION_FIELD_BYTES), walk_problem = value_kinds.text_field(text_model.walk_problem_texts[problem], WALK_PROBLEM_FIELD_BYTES)})
 		return
 	}
 	if version_restore(step.to, "undo") {
@@ -968,11 +971,11 @@ undo :: proc "contextless" () {
 redo :: proc "contextless" () {
 	group_commit()
 	step := text_model.walk_forward(&walk) or problem {
-		system.log_fact(.Info, Walk_Refused{action = value_kinds.text_field("redo", ACTION_FIELD_BYTES), walk_problem = value_kinds.text_field(text_model.walk_problem_texts[problem], WALK_PROBLEM_FIELD_BYTES)})
+		system.log_fact(.Info, Walk_Refused {action = value_kinds.text_field("redo", ACTION_FIELD_BYTES), walk_problem = value_kinds.text_field(text_model.walk_problem_texts[problem], WALK_PROBLEM_FIELD_BYTES)})
 		return
 	}
 	if !keeping {
-		system.log_fact(.Info, Redo_Without_Version{})
+		system.log_fact(.Info, Redo_Without_Version {})
 		return
 	}
 	if version_restore(step.to, "redo") {
@@ -992,7 +995,7 @@ versions_toggle :: proc "contextless" () {
 // none.
 versions_refresh :: proc "contextless" () {
 	versions_stale = false
-	version_count = 0
+	version_count  = 0
 	if !keeping {
 		return
 	}
@@ -1029,7 +1032,7 @@ line_number_open :: proc "contextless" () {
 bar_close :: proc "contextless" () {
 	text_model.search_close(&search)
 	replace_shown = false
-	field_focus = .Text
+	field_focus   = .Text
 	if problem_shown == .No_Such_Line {
 		problem_shown = .None
 	}
@@ -1070,7 +1073,7 @@ find_field_key :: proc "contextless" (press: interface.Key_Press) {
 	shift := press.modifiers & display.MODIFIER_SHIFT != 0
 	switch press.code {
 	case display.KEY_ENTER, display.KEY_F3:
-		moved := shift ? text_model.search_previous(&search, &text) : text_model.search_next(&search, &text)
+		moved := shift ?text_model.search_previous(&search, &text): text_model.search_next(&search, &text)
 		if moved {
 			scroll_to_caret()
 		}
@@ -1101,7 +1104,7 @@ find_field_key :: proc "contextless" (press: interface.Key_Press) {
 // changes of its own: Ctrl+Z restores the text before it.
 replace_run :: proc "contextless" (each: bool) {
 	group_commit()
-	bytes := transmute([]u8)line_editor.line_text(&replacement)
+	bytes := transmute([]u8) line_editor.line_text(&replacement)
 	problem: text_model.Edit_Problem
 	replaced := 0
 	if each {
@@ -1116,7 +1119,7 @@ replace_run :: proc "contextless" (each: bool) {
 	change_end(.Insert)
 	group_commit()
 	if each {
-		system.log_fact(.Info, Matches_Replaced{matches = u64(replaced), length = value_kinds.Size_In_Bytes(text_model.text_length(&text))})
+		system.log_fact(.Info, Matches_Replaced {matches = u64(replaced), length = value_kinds.Size_In_Bytes(text_model.text_length(&text))})
 	}
 }
 
@@ -1131,7 +1134,8 @@ line_number_go :: proc "contextless" () {
 	// The number stops growing past the lines of the text: a long run of
 	// digits never overflows.
 	number := 0
-	for index in 0 ..< len(digits) {
+
+	for index in 0..<len(digits) {
 		if digits[index] < '0' || digits[index] > '9' {
 			problem_shown = .No_Such_Line
 			return
@@ -1141,6 +1145,7 @@ line_number_go :: proc "contextless" () {
 			break
 		}
 	}
+
 	place := text_model.place_of_line(&layout, number - 1) or {
 		problem_shown = .No_Such_Line
 		return
@@ -1152,15 +1157,15 @@ line_number_go :: proc "contextless" () {
 	}
 	bar_close()
 	scroll_to_caret()
-	system.log_fact(.Info, Line_Reached{line = u64(number)})
+	system.log_fact(.Info, Line_Reached {line = u64(number)})
 }
 
 // field_key_run runs one key while a field of the top band has the keys.
 // taken false: the field has no use for the key, and it goes to the text
 // (Ctrl+Z, Ctrl+D).
 field_key_run :: proc "contextless" (press: interface.Key_Press) -> (taken: bool) {
-	control := press.modifiers & display.MODIFIER_CONTROL != 0
-	alt := press.modifiers & display.MODIFIER_ALT != 0
+	control   := press.modifiers & display.MODIFIER_CONTROL != 0
+	alt       := press.modifiers & display.MODIFIER_ALT != 0
 	searching := field_focus == .Find || field_focus == .Replace
 	if alt && !control {
 		if searching && (press.character == 'c' || press.character == 'C') {
@@ -1201,7 +1206,7 @@ field_key_run :: proc "contextless" (press: interface.Key_Press) -> (taken: bool
 		return true
 	case display.KEY_TAB:
 		if replace_shown {
-			field_focus = field_focus == .Find ? .Replace : .Find
+			field_focus = field_focus == .Find ? .Replace: .Find
 		}
 		return true
 	}
@@ -1328,7 +1333,7 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 	case display.KEY_PAGE_DOWN:
 		move(.Page_Down, shift)
 	case display.KEY_F3:
-		moved := shift ? text_model.search_previous(&search, &text) : text_model.search_next(&search, &text)
+		moved := shift ?text_model.search_previous(&search, &text): text_model.search_next(&search, &text)
 		if moved {
 			scroll_to_caret()
 		}
@@ -1366,10 +1371,12 @@ format_lex_document :: proc "contextless" () {
 		return
 	}
 	defer system.arena_reset(&transfer_arena)
-	for i in 0 ..< length {
+
+	for i in 0..<length {
 		src_room[i] = text_model.byte_at(&text, i)
 	}
-	out_cap := max(length * 2 + 256, 4096)
+
+	out_cap  := max(length * 2 + 256, 4096)
 	out_room := transfer_bytes(length, out_cap)
 	if out_room == nil {
 		problem_shown = .Full
@@ -1406,12 +1413,12 @@ copy_event :: proc "contextless" (window: ^display.Window, action: display.Copy_
 		}
 		return
 	case .Replace, .Line_Number:
-		line := field_focus == .Replace ? &replacement : &line_number
+		line := field_focus == .Replace ? & replacement: &line_number
 		if line.count == 0 {
 			display.copy_decline(window)
 			return
 		}
-		problem, _ := display.copy_send(window, transmute([]u8)line_editor.line_text(line))
+		problem, _ := display.copy_send(window, transmute([]u8) line_editor.line_text(line))
 		if action == .Cut && problem == .None {
 			line_editor.line_clear(line)
 		}
@@ -1445,7 +1452,7 @@ copy_event :: proc "contextless" (window: ^display.Window, action: display.Copy_
 		if text_model.selection_delete(&text) {
 			change_end(.Delete)
 			group_commit()
-			system.log_fact(.Info, Selection_Cut{length = value_kinds.Size_In_Bytes(count)})
+			system.log_fact(.Info, Selection_Cut {length = value_kinds.Size_In_Bytes(count)})
 		}
 	}
 }
@@ -1474,11 +1481,12 @@ paste_event :: proc "contextless" (window: ^display.Window, event: display.Event
 		case .Line_Number:
 			// The field holds digits only: a paste with another character
 			// is refused whole.
-			for index in 0 ..< pasted {
+			for index in 0..<pasted {
 				if room[index] < '0' || room[index] > '9' {
 					return
 				}
 			}
+
 			_ = line_editor.line_paste(&line_number, string(room[:pasted]))
 		}
 		return
@@ -1494,7 +1502,7 @@ paste_event :: proc "contextless" (window: ^display.Window, event: display.Event
 	case .None:
 		change_end(.Insert)
 		group_commit()
-		system.log_fact(.Info, Text_Pasted{length = value_kinds.Size_In_Bytes(pasted)})
+		system.log_fact(.Info, Text_Pasted {length = value_kinds.Size_In_Bytes(pasted)})
 	case .Too_Long:
 		problem_shown = .Full
 	case .Empty, .Not_Text:
@@ -1506,9 +1514,9 @@ paste_event :: proc "contextless" (window: ^display.Window, event: display.Event
 // it. A point above or below the rows in the window gives the row next to
 // them, so a drag past an edge scrolls.
 place_of_pointer :: proc "contextless" (x, y: int) -> int {
-	row_in_window := y < text_top ? -1 : (y - text_top) / graphics.CELL_HEIGHT
-	row := clamp(top_row + row_in_window, 0, layout.row_count - 1)
-	column := x < text_left ? 0 : (x - text_left + graphics.CELL_WIDTH / 2) / graphics.CELL_WIDTH
+	row_in_window := y < text_top ? - 1: (y - text_top) / graphics.CELL_HEIGHT
+	row    := clamp(top_row + row_in_window, 0, layout.row_count - 1)
+	column := x < text_left ?0: (x - text_left + graphics.CELL_WIDTH / 2) / graphics.CELL_WIDTH
 	return text_model.place_at_column(&layout, &text, row, column)
 }
 
@@ -1522,7 +1530,7 @@ inside_text :: proc "contextless" (x, y: int) -> bool {
 // pointer_event places the caret and selects. The wheel goes to the scroll
 // bar of the frame, which moves the view over the text.
 pointer_event :: proc "contextless" (event: display.Event) {
-	left := event.buttons & display.BUTTON_LEFT != 0
+	left    := event.buttons & display.BUTTON_LEFT != 0
 	pressed := left && pointer_buttons_before & display.BUTTON_LEFT == 0
 	pointer_buttons_before = event.buttons
 	switch {
@@ -1532,12 +1540,12 @@ pointer_event :: proc "contextless" (event: display.Event) {
 		}
 		// A press near the last one, soon after it, counts in a row: the
 		// pointer events carry no count of their own.
-		now := system.time()
-		near := abs(event.x - press_x) <= interface.DOUBLE_CLICK_SLOP && abs(event.y - press_y) <= interface.DOUBLE_CLICK_SLOP
-		soon := now >= press_time && now - press_time <= interface.DOUBLE_CLICK_MILLISECONDS
-		press_count = press_count > 0 && near && soon ? press_count % 3 + 1 : 1
+		now        := system.time()
+		near       := abs(event.x - press_x) <= interface.DOUBLE_CLICK_SLOP && abs(event.y - press_y) <= interface.DOUBLE_CLICK_SLOP
+		soon       := now >= press_time && now - press_time <= interface.DOUBLE_CLICK_MILLISECONDS
+		press_count = press_count > 0 && near && soon ?press_count % 3 + 1: 1
 		press_time, press_x, press_y = now, event.x, event.y
-		place := place_of_pointer(event.x, event.y)
+		place       := place_of_pointer(event.x, event.y)
 		line_before := line_of_caret()
 		switch press_count {
 		case 2:
@@ -1547,7 +1555,7 @@ pointer_event :: proc "contextless" (event: display.Event) {
 			first, last := text_model.line_range_at(&text, place)
 			text_model.selection_set(&text, first, last)
 		case:
-			anchor := modifiers_held & display.MODIFIER_SHIFT != 0 ? text.anchor : place
+			anchor := modifiers_held & display.MODIFIER_SHIFT != 0 ?text.anchor: place
 			text_model.selection_set(&text, anchor, place)
 		}
 		// A drag after a double or a triple press would lose the word or
@@ -1588,11 +1596,12 @@ Run_Style :: enum u8 {
 // never scanning the full text in a frame.
 row_draw :: proc "contextless" (table: ^interface.Draw_Table, row: int, y: int, first, last: int) {
 	start := int(layout.rows[row].start)
-	end := text_model.row_bytes_end(&layout, &text, row)
+	end   := text_model.row_bytes_end(&layout, &text, row)
 	// Search match rectangles on this row (when search bar is open).
 	match_first := search.match_count
 	if search.active && search.match_count > 0 && search.query_count > 0 {
 		match_first = text_model.search_first_match_overlapping(&search, start)
+
 		for index := match_first; index < search.match_count; index += 1 {
 			m_start := int(search.matches[index])
 			if m_start >= end {
@@ -1601,7 +1610,7 @@ row_draw :: proc "contextless" (table: ^interface.Draw_Table, row: int, y: int, 
 			m_end := m_start + search.query_count
 			hl_from, hl_to := max(m_start, start), min(m_end, end)
 			if hl_from < hl_to {
-				left := text_left + text_model.column_of(&layout, &text, row, hl_from) * graphics.CELL_WIDTH
+				left  := text_left + text_model.column_of(&layout, &text, row, hl_from) * graphics.CELL_WIDTH
 				right := text_left + text_model.column_of(&layout, &text, row, hl_to) * graphics.CELL_WIDTH
 				if index == search.active_match {
 					interface.draw_rectangle(table, left, y, right - left, graphics.CELL_HEIGHT, tokens.surface_chosen)
@@ -1614,7 +1623,7 @@ row_draw :: proc "contextless" (table: ^interface.Draw_Table, row: int, y: int, 
 	}
 	from, to := max(first, start), min(last, end)
 	if from < to {
-		left := text_left + text_model.column_of(&layout, &text, row, from) * graphics.CELL_WIDTH
+		left  := text_left + text_model.column_of(&layout, &text, row, from) * graphics.CELL_WIDTH
 		right := text_left + text_model.column_of(&layout, &text, row, to) * graphics.CELL_WIDTH
 		interface.draw_rectangle(table, left, y, right - left, graphics.CELL_HEIGHT, tokens.surface_chosen)
 	}
@@ -1632,10 +1641,11 @@ row_draw :: proc "contextless" (table: ^interface.Draw_Table, row: int, y: int, 
 	}
 	buffer: [ROW_BUFFER_SIZE]u8
 	count, column, run_column := 0, 0, 0
-	run_style := Run_Style.Normal
-	run_class := graphics.Code_Class.None
+	run_style    := Run_Style.Normal
+	run_class    := graphics.Code_Class.None
 	match_cursor := match_first
-	place := start
+	place        := start
+
 	for place < end {
 		style := Run_Style.Normal
 		if place >= first && place < last {
@@ -1644,10 +1654,11 @@ row_draw :: proc "contextless" (table: ^interface.Draw_Table, row: int, y: int, 
 			for match_cursor < search.match_count && int(search.matches[match_cursor]) + search.query_count <= place {
 				match_cursor += 1
 			}
+
 			if match_cursor < search.match_count {
 				m_start := int(search.matches[match_cursor])
 				if place >= m_start && place < m_start + search.query_count {
-					style = match_cursor == search.active_match ? .Selected : .Match
+					style = match_cursor == search.active_match ? .Selected: .Match
 				}
 			}
 		}
@@ -1668,22 +1679,27 @@ row_draw :: proc "contextless" (table: ^interface.Draw_Table, row: int, y: int, 
 		value := text_model.byte_at(&text, place)
 		if value == text_model.TAB {
 			width := text_model.TAB_WIDTH - column % text_model.TAB_WIDTH
-			for _ in 0 ..< width {
+
+			for _ in 0..<width {
 				buffer[count] = ' '
-				count += 1
+				count        += 1
 			}
+
 			column += width
-			place += 1
+			place  += 1
 		} else {
 			length := text_model.character_length(&text, place)
-			for offset in 0 ..< length {
+
+			for offset in 0..<length {
 				buffer[count] = text_model.byte_at(&text, place + offset)
-				count += 1
+				count        += 1
 			}
+
 			column += 1
-			place += length
+			place  += length
 		}
 	}
+
 	if count > 0 {
 		run_draw(table, run_column, y, string(buffer[:count]), run_style, run_class)
 	}
@@ -1693,7 +1709,7 @@ run_draw :: proc "contextless" (table: ^interface.Draw_Table, column: int, y: in
 	color: graphics.Color
 	switch style {
 	case .Normal:
-		color = code_class == .None ? tokens.text : graphics.code_class_color(code_class, graphics.appearance)
+		color = code_class == .None ?tokens.text: graphics.code_class_color(code_class, graphics.appearance)
 	case .Selected:
 		color = tokens.text_on_chosen
 	case .Match:
@@ -1709,13 +1725,13 @@ run_draw :: proc "contextless" (table: ^interface.Draw_Table, column: int, y: in
 field_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area, bytes: []u8, caret: int, placeholder: string, note: string, note_color: graphics.Color, focused: bool) {
 	gap := int(tokens.gap)
 	interface.draw_rectangle(table, area.x, area.y, area.width, area.height, tokens.surface_track)
-	interface.draw_rectangle(table, area.x, area.y + area.height - 2, area.width, 2, focused ? tokens.focus_outline : tokens.border)
+	interface.draw_rectangle(table, area.x, area.y + area.height - 2, area.width, 2, focused ?tokens.focus_outline: tokens.border)
 	text_y := area.y + (area.height - graphics.CELL_HEIGHT) / 2
 	if note != "" {
 		interface.draw_text_right(table, area.x + area.width - gap, text_y, note, note_color)
 	}
-	field_left := area.x + gap
-	right_reserve := len(note) > 0 ? interface.text_measured_width(table, {}, note) + 3 * gap : 2 * gap
+	field_left    := area.x + gap
+	right_reserve := len(note) > 0 ?interface.text_measured_width(table, {}, note) + 3 * gap: 2 * gap
 	visible_cells := max((area.width - gap - right_reserve) / graphics.CELL_WIDTH, 1)
 	if len(bytes) == 0 {
 		if focused {
@@ -1727,19 +1743,23 @@ field_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.
 	// The part of the text that the field shows moves with the caret, so
 	// the caret stays in view and never passes the room of the note.
 	caret_cells := text_encoding.character_count(bytes[:caret])
-	skip_cells := caret_cells >= visible_cells ? caret_cells - visible_cells + 1 : 0
-	byte_start := 0
+	skip_cells  := caret_cells >= visible_cells ?caret_cells - visible_cells + 1: 0
+	byte_start  := 0
+
 	for skipped := 0; skipped < skip_cells && byte_start < len(bytes); skipped += 1 {
 		_, length, _ := text_encoding.character_decode(bytes, byte_start)
-		byte_start += max(length, 1)
+		byte_start   += max(length, 1)
 	}
-	byte_end := byte_start
+
+	byte_end    := byte_start
 	shown_cells := 0
+
 	for byte_end < len(bytes) && shown_cells < visible_cells {
 		_, length, _ := text_encoding.character_decode(bytes, byte_end)
-		byte_end += max(length, 1)
-		shown_cells += 1
+		byte_end     += max(length, 1)
+		shown_cells  += 1
 	}
+
 	interface.draw_text(table, field_left, text_y, string(bytes[byte_start:byte_end]), tokens.text_strong)
 	if focused {
 		caret_x := field_left + (caret_cells - skip_cells) * graphics.CELL_WIDTH
@@ -1751,8 +1771,8 @@ field_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.
 // match and the count ("2 of 5", or "no match") with a typed query, and
 // whether the search keeps the case of the letters.
 search_note :: proc "contextless" (buffer: []u8) -> (note: string, color: graphics.Color) {
-	writer := system.Writer{buffer = buffer}
-	color = tokens.text_dim
+	writer := system.Writer {buffer = buffer}
+	color   = tokens.text_dim
 	if search.query_count > 0 {
 		if search.match_count == 0 {
 			system.write_part(&writer, "no match")
@@ -1764,7 +1784,7 @@ search_note :: proc "contextless" (buffer: []u8) -> (note: string, color: graphi
 		}
 	}
 	if search.match_case {
-		system.write_part(&writer, writer.count > 0 ? ", match case" : "match case")
+		system.write_part(&writer, writer.count > 0 ?", match case": "match case")
 	}
 	return system.written(&writer), color
 }
@@ -1832,13 +1852,13 @@ state_words :: proc "contextless" () -> (words: string, color: graphics.Color) {
 // it. The workspace is split by the ratio of the divider when the pane of
 // the versions is shown.
 layout_build :: proc "contextless" (window: ^display.Window, table: ^interface.Draw_Table, split_ratio: i32, state_label_words, position, problem: string) -> (boxes: Window_Boxes) {
-	width := i32(clamp(window.width, 0, box_layout.LENGTH_LIMIT))
+	width  := i32(clamp(window.width, 0, box_layout.LENGTH_LIMIT))
 	height := i32(clamp(window.height, 0, box_layout.LENGTH_LIMIT))
-	_ = box_layout.tree_begin(&box_tree, width, height, {label = "edit", child_axis = .Y})
+	_       = box_layout.tree_begin(&box_tree, width, height, {label = "edit", child_axis = .Y})
 	// The top band: the fields of the open bar share the room, and the
 	// state label sits at the right.
 	boxes.top_band, _ = box_layout.box_open(&box_tree, {size = band(TOP_BAND_HEIGHT), child_axis = .X, cross_align = .Center, padding = {.X = tokens.gap, .Y = 0}, gap = tokens.gap})
-	field_size := [box_layout.Axis]box_layout.Size{.X = box_layout.fill(), .Y = box_layout.px(SEARCH_BAR_HEIGHT)}
+	field_size       := [box_layout.Axis]box_layout.Size {.X = box_layout.fill(), .Y = box_layout.px(SEARCH_BAR_HEIGHT)}
 	switch field_focus {
 	case .Text:
 		// An empty box that takes the room, so the state label stays at
@@ -1862,31 +1882,31 @@ layout_build :: proc "contextless" (window: ^display.Window, table: ^interface.D
 	versions_width: i32
 	if versions_shown {
 		pane, _ := box_layout.split_pane({0, 0, width, 0}, .X, split_ratio, min(DIVIDER_THICKNESS, width))
-		room := pane.first.width + pane.second.width
+		room    := pane.first.width + pane.second.width
 		// The text keeps a whole row while the window has room for both
 		// panes; past that, the pane of the versions keeps its least width.
-		editor_width = clamp(max(pane.first.width, min(EDITOR_LEAST_WIDTH, room - VERSIONS_LEAST_WIDTH)), 0, max(room - VERSIONS_LEAST_WIDTH, 0))
+		editor_width   = clamp(max(pane.first.width, min(EDITOR_LEAST_WIDTH, room - VERSIONS_LEAST_WIDTH)), 0, max(room - VERSIONS_LEAST_WIDTH, 0))
 		versions_width = room - editor_width
 	}
-	boxes.editor, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.px(editor_width), .Y = box_layout.fill()}, child_axis = .X, padding = {.X = 0, .Y = EDITOR_PADDING}, overflow = {.X = .Clip, .Y = .Clip}})
-	boxes.gutter, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(EDITOR_PADDING + GUTTER_WIDTH), .Y = box_layout.fill()}})
-	boxes.text_view, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}})
+	boxes.editor, _     = box_layout.box_open(&box_tree, {size = {.X = box_layout.px(editor_width), .Y = box_layout.fill()}, child_axis = .X, padding = {.X = 0, .Y = EDITOR_PADDING}, overflow = {.X = .Clip, .Y = .Clip}})
+	boxes.gutter, _     = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(EDITOR_PADDING + GUTTER_WIDTH), .Y = box_layout.fill()}})
+	boxes.text_view, _  = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}})
 	boxes.scroll_bar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(interface.SCROLL_BAR_THICKNESS), .Y = box_layout.fill()}})
 	_ = box_layout.box_close(&box_tree)
 	if versions_shown {
-		boxes.divider, _ = box_layout.box_add(&box_tree, {identity = box_layout.identity_of(DIVIDER_LABEL), size = {.X = box_layout.px(DIVIDER_THICKNESS), .Y = box_layout.fill()}})
+		boxes.divider, _  = box_layout.box_add(&box_tree, {identity = box_layout.identity_of(DIVIDER_LABEL), size = {.X = box_layout.px(DIVIDER_THICKNESS), .Y = box_layout.fill()}})
 		boxes.versions, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(versions_width), .Y = box_layout.fill()}})
 	}
 	_ = box_layout.box_close(&box_tree)
 	// The status band: the problem takes the room, on the lines that it
 	// needs, so no text is cut; the place of the caret sits at the right.
 	position_width := i32(interface.text_measured_width(table, {}, position))
-	problem_lines := 1
+	problem_lines  := 1
 	if problem != "" {
 		problem_room := int(width) - 4 * int(tokens.gap) - int(position_width)
 		problem_lines = clamp(interface.text_wrapped_line_count(table, {}, problem, problem_room), 1, 4)
 	}
-	boxes.status, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.children_sum()}, minimum = {.X = 0, .Y = STATUS_HEIGHT}, child_axis = .X, cross_align = .Center, padding = {.X = tokens.gap, .Y = 4}, gap = 2 * tokens.gap})
+	boxes.status, _         = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.children_sum()}, minimum = {.X = 0, .Y = STATUS_HEIGHT}, child_axis = .X, cross_align = .Center, padding = {.X = tokens.gap, .Y = 4}, gap = 2 * tokens.gap})
 	boxes.status_problem, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(i32(problem_lines) * graphics.CELL_HEIGHT)}})
 	boxes.status_position, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.text_size(), .Y = box_layout.px(graphics.CELL_HEIGHT)}, text_width = position_width})
 	_ = box_layout.box_close(&box_tree)
@@ -1905,7 +1925,7 @@ divider_ratio_at_press: i32
 divider_drag :: proc "contextless" (window: ^display.Window) -> (ratio: i32, held: bool) {
 	identity := box_layout.identity_of(DIVIDER_LABEL)
 	input, input_status := box_layout.box_input(&box_states, identity)
-	state, status := box_layout.state_of(&box_states, identity)
+	state, status       := box_layout.state_of(&box_states, identity)
 	if status != .Done || input_status != .Done {
 		return VERSIONS_SPLIT_RATIO_START, false
 	}
@@ -1932,25 +1952,26 @@ versions_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interfa
 	defer interface.draw_clip_pop(table)
 	left := area.x + gap
 	room := area.width - 2 * gap
-	y := area.y + gap
+	y    := area.y + gap
 	interface.draw_text(table, left, y, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, "VERSIONS", room), tokens.text_dim, interface.FONT_INTERFACE_BOLD)
 	y += graphics.LINE_HEIGHT + gap
 	if version_count == 0 {
-		interface.draw_text_wrapped(table, left, y, room, keeping ? "no version yet: the first commit makes one" : "the text is not kept: it has no version", tokens.text_dim)
+		interface.draw_text_wrapped(table, left, y, room, keeping ?"no version yet: the first commit makes one": "the text is not kept: it has no version", tokens.text_dim)
 		return
 	}
+
 	for index := version_count - 1; index >= 0 && y + VERSION_ROW_HEIGHT <= area.y + area.height; index -= 1 {
-		row := &version_rows[index]
-		current := row.current == 1
-		text_color := current ? tokens.text_on_chosen : tokens.text
+		row        := &version_rows[index]
+		current    := row.current == 1
+		text_color := current ?tokens.text_on_chosen: tokens.text
 		if current {
 			interface.draw_rectangle(table, area.x + gap / 2, y, area.width - gap, VERSION_ROW_HEIGHT, tokens.surface_chosen)
 		}
 		row_y := y + (VERSION_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2
 		bytes_buffer: [32]u8
-		bytes := system.format(bytes_buffer[:], u64(max(row.bytes, 0)), " bytes")
+		bytes       := system.format(bytes_buffer[:], u64(max(row.bytes, 0)), " bytes")
 		bytes_width := interface.text_measured_width(table, {}, bytes)
-		interface.draw_text_right(table, left + room, row_y, bytes, current ? tokens.text_on_chosen : tokens.text_dim)
+		interface.draw_text_right(table, left + room, row_y, bytes, current ?tokens.text_on_chosen: tokens.text_dim)
 		generation_buffer: [32]u8
 		generation := system.format(generation_buffer[:], "generation ", row.generation)
 		interface.draw_text(table, left, row_y, interface.text_fit(table, {}, generation, room - bytes_width - gap), text_color)
@@ -1962,19 +1983,19 @@ versions_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interfa
 // the rows in the pane of the text only, from the layout of the text that
 // the last change computed.
 draw :: proc "contextless" (window: ^display.Window) {
-	frame := interface.window_frame_start(&window_memory, window)
-	table := frame.table
+	frame    := interface.window_frame_start(&window_memory, window)
+	table    := frame.table
 	tokens, _ = box_layout.tokens_for(graphics.appearance, .Standard)
-	input := frame.input
-	box_layout.states_frame_begin(&box_states, {pointer_x = i32(clamp(input.pointer_x, int(min(i32)), int(max(i32)))), pointer_y = i32(clamp(input.pointer_y, int(min(i32)), int(max(i32)))), pointer_present = input.pointer_known, primary_down = input.button_held, primary_pressed = input.pressed, primary_released = input.released, primary_press_count = input.pressed ? 1 : 0})
+	input    := frame.input
+	box_layout.states_frame_begin(&box_states, {pointer_x = i32(clamp(input.pointer_x, int(min(i32)), int(max(i32)))), pointer_y = i32(clamp(input.pointer_y, int(min(i32)), int(max(i32)))), pointer_present = input.pointer_known, primary_down = input.button_held, primary_pressed = input.pressed, primary_released = input.released, primary_press_count = input.pressed ?1: 0})
 	split_ratio: i32 = VERSIONS_SPLIT_RATIO_START
-	divider_held := false
+	divider_held    := false
 	if versions_shown {
 		split_ratio, divider_held = divider_drag(window)
 	}
 	problem := window_problem_texts[problem_shown]
 	state_label_words, state_label_color := state_words()
-	caret_row := text_model.row_of(&layout, text.caret)
+	caret_row  := text_model.row_of(&layout, text.caret)
 	caret_line := layout.rows[caret_row].line
 	position_buffer: [96]u8
 	// The bytes of the text, or of the selection of the bytes of the text:
@@ -2000,15 +2021,15 @@ draw :: proc "contextless" (window: ^display.Window) {
 	// The scroll bar first: the wheel and a press on the bar move the view
 	// that this frame draws, not the next one.
 	text_view := area_of(boxes.text_view)
-	gutter := area_of(boxes.gutter)
+	gutter    := area_of(boxes.gutter)
 	text_left, text_top = text_view.x, text_view.y
-	editor_view = {gutter.x, gutter.y, gutter.width + text_view.width, text_view.height}
+	editor_view         = {gutter.x, gutter.y, gutter.width + text_view.width, text_view.height}
 	rows_now := max(text_view.height / graphics.CELL_HEIGHT, 1)
 	if rows_now != visible_rows {
 		visible_rows = rows_now
 		scroll_to_caret()
 	}
-	top_row = clamp(top_row, 0, max(layout.row_count - visible_rows, 0))
+	top_row   = clamp(top_row, 0, max(layout.row_count - visible_rows, 0))
 	scrolled := interface.scroll_bar(&frame, area_of(boxes.scroll_bar), interface.identity("edit scroll bar"), .Vertical, {total = layout.row_count, visible = visible_rows, first = top_row}, {}, "", editor_view)
 	if scrolled.changed {
 		top_row = scrolled.first
@@ -2016,8 +2037,9 @@ draw :: proc "contextless" (window: ^display.Window) {
 
 	interface.draw_clip_push(table, editor.x, editor.y, editor.width, editor.height)
 	first, last := text_model.selection(&text)
-	end_row := min(top_row + visible_rows, layout.row_count)
-	for row in top_row ..< end_row {
+	end_row     := min(top_row + visible_rows, layout.row_count)
+
+	for row in top_row..<end_row {
 		y := text_top + (row - top_row) * graphics.CELL_HEIGHT
 		on_caret_line := layout.rows[row].line == caret_line
 		// The line of the caret is on the card surface while nothing is
@@ -2027,10 +2049,11 @@ draw :: proc "contextless" (window: ^display.Window) {
 		}
 		if text_model.row_first_of_line(&layout, row) {
 			number: [12]u8
-			interface.draw_text_right(table, text_left - graphics.CELL_WIDTH, y, system.format(number[:], u64(layout.rows[row].line) + 1), on_caret_line ? tokens.text_strong : tokens.text_dim)
+			interface.draw_text_right(table, text_left - graphics.CELL_WIDTH, y, system.format(number[:], u64(layout.rows[row].line) + 1), on_caret_line ?tokens.text_strong: tokens.text_dim)
 		}
 		row_draw(table, row, y, first, last)
 	}
+
 	if field_focus == .Text && caret_row >= top_row && caret_row < end_row {
 		caret_column := text_model.column_of(&layout, &text, caret_row, text.caret)
 		interface.draw_rectangle(table, text_left + caret_column * graphics.CELL_WIDTH, text_top + (caret_row - top_row) * graphics.CELL_HEIGHT, CARET_WIDTH, graphics.CELL_HEIGHT, tokens.text_strong)
@@ -2039,7 +2062,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 
 	if versions_shown {
 		divider := area_of(boxes.divider)
-		interface.draw_rectangle(table, divider.x, divider.y, divider.width, divider.height, divider_held ? tokens.surface_pointer_over : tokens.surface_track)
+		interface.draw_rectangle(table, divider.x, divider.y, divider.width, divider.height, divider_held ?tokens.surface_pointer_over: tokens.surface_track)
 		interface.draw_rectangle(table, divider.x + divider.width / 2, divider.y, 1, divider.height, tokens.border)
 		versions_draw(table, area_of(boxes.versions))
 	}
@@ -2076,8 +2099,8 @@ draw :: proc "contextless" (window: ^display.Window) {
 // the wheel, a resize, and the clipboard events Copy_Asked (Ctrl+C,
 // Ctrl+X) and Pasted (Ctrl+V).
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	title := target_read(ctx)
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	title      := target_read(ctx)
 	window, ok := display.open(ctx, WIDTH, HEIGHT, title)
 	if !ok {
 		system.stop(.Failed)
@@ -2085,15 +2108,16 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The limits are constants of this process: a refusal is a fault of
 	// this source, and a full ring a fault of the compositor; the line says
 	// which, and the window keeps its size.
-	if problem, sent := display.resizable_set(&window, {least_width = WIDTH, least_height = LEAST_HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT}); problem != .None {
-		system.log_fact(.Info, Window_Stays_Fixed{cause = value_kinds.text_field(display.SIZE_LIMITS_PROBLEM_SENTENCES[problem], STAYS_FIXED_CAUSE_FIELD_BYTES)})
+	if problem, sent := display.resizable_set(&window, { least_width = WIDTH, least_height = LEAST_HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT }); problem != .None {
+		system.log_fact(.Info, Window_Stays_Fixed {cause = value_kinds.text_field(display.SIZE_LIMITS_PROBLEM_SENTENCES[problem], STAYS_FIXED_CAUSE_FIELD_BYTES)})
 	} else if !sent {
-		system.log_fact(.Info, Window_Stays_Fixed{cause = value_kinds.text_field("the command ring of the window is full", STAYS_FIXED_CAUSE_FIELD_BYTES)})
+		system.log_fact(.Info, Window_Stays_Fixed {cause = value_kinds.text_field("the command ring of the window is full", STAYS_FIXED_CAUSE_FIELD_BYTES)})
 	}
 	arenas_start()
 	store_open(ctx)
 	layout_refresh()
 	first_picture := true
+
 	for {
 		// The rows of the pane of the versions are read before the frame:
 		// a frame calls no service.
@@ -2103,7 +2127,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		draw(&window)
 		if first_picture {
 			first_picture = false
-			system.log_fact(.Info, Window_Ready{})
+			system.log_fact(.Info, Window_Ready {})
 		}
 		// After the events of the last turn: a close is answered when no
 		// group of changes waits for its commit
@@ -2112,6 +2136,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		system.wait_end(&wait)
+
 		for event in display.next_event(&window) {
 			switch event.kind {
 			case .Pointer:
@@ -2119,12 +2144,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// layout, which the window scrolls when it does not fit.
 				// An event over a bar with no drag of the text is the bar's.
 				place, in_layout, _ := interface.window_scroll_event(&window_memory.drawing, &window, event, .Every_Event)
-				left_pressed := (event.buttons & display.BUTTON_LEFT != 0) && (pointer_buttons_before & display.BUTTON_LEFT == 0)
-				right_pressed := (event.buttons & display.BUTTON_RIGHT != 0) && (pointer_buttons_before & display.BUTTON_RIGHT == 0)
+				left_pressed        := (event.buttons & display.BUTTON_LEFT != 0) && (pointer_buttons_before & display.BUTTON_LEFT == 0)
+				right_pressed       := (event.buttons & display.BUTTON_RIGHT != 0) && (pointer_buttons_before & display.BUTTON_RIGHT == 0)
 				if in_layout && right_pressed {
 					edit_ctx_menu_open(place.x, place.y, window.width, window.height)
 					window_memory.drawing.input.pressed = false
-					window_memory.drawing.input.wheel -= event.wheel
+					window_memory.drawing.input.wheel  -= event.wheel
 					pointer_buttons_before = event.buttons
 					continue
 				}
@@ -2134,7 +2159,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						edit_menu_action_run(&window, res.triggered_id, window.height)
 					}
 					window_memory.drawing.input.pressed = false
-					window_memory.drawing.input.wheel -= event.wheel
+					window_memory.drawing.input.wheel  -= event.wheel
 					pointer_buttons_before = event.buttons
 					continue
 				}
@@ -2144,7 +2169,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						edit_menu_action_run(&window, res.triggered_id, window.height)
 					}
 					window_memory.drawing.input.pressed = false
-					window_memory.drawing.input.wheel -= event.wheel
+					window_memory.drawing.input.wheel  -= event.wheel
 					pointer_buttons_before = event.buttons
 					continue
 				}
@@ -2186,7 +2211,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						continue
 					}
 				}
-				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
+				press := interface.Key_Press {code = event.code, character = event.character, modifiers = event.modifiers}
 				key_run(press)
 			case .Copy_Asked:
 				copy_event(&window, event.copy_action)
@@ -2207,9 +2232,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// committed now, and the next turn answers the close.
 				group_commit()
 			case .None, .Go_To, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed:
-			// next_event never gives None, and this window does nothing for the other events.
+				// next_event never gives None, and this window does nothing for the other events.
 			}
 		}
 	}
 }
-

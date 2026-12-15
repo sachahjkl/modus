@@ -14,11 +14,13 @@ MARK_END :: " bytes more" // The text after the count.
 // decimal_digits gives the count of digits of a number in decimal.
 decimal_digits :: proc "contextless" (value: u64) -> int {
 	digits := 1
-	rest := value / 10
+	rest   := value / 10
+
 	for rest != 0 {
 		digits += 1
-		rest /= 10
+		rest   /= 10
 	}
+
 	return digits
 }
 
@@ -41,21 +43,25 @@ apply :: proc "contextless" (buffer: []u8, count_given: int, dropped: int) -> (c
 		return count, count, 0
 	}
 	keep := count
+
 	for {
-		keep = text_encoding.complete_characters(buffer[:keep])
+		keep    = text_encoding.complete_characters(buffer[:keep])
 		missing = u64(dropped) + u64(count - keep)
 		if keep + mark_size(missing) <= len(buffer) || keep == 0 {
 			break
 		}
 		keep -= 1
 	}
+
 	digits: [20]u8
 	digit_count := decimal_digits(missing)
-	rest := missing
+	rest        := missing
+
 	for index := digit_count - 1; index >= 0; index -= 1 {
 		digits[index] = u8('0' + rest % 10)
-		rest /= 10
+		rest         /= 10
 	}
+
 	place := keep
 	place += copy(buffer[place:], MARK_START)
 	place += copy(buffer[place:], digits[:digit_count])

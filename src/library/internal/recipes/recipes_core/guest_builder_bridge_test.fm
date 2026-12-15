@@ -32,25 +32,25 @@ Fake_Object :: struct {
 
 @(private = "file")
 Fake_Guest :: struct {
-	mode:             Fake_Guest_Mode,
-	output_image:     []u8,
-	objects:          [64]Fake_Object,
-	resolves:         int,
-	lie:              bool, // The backend gives the bytes of the first object for each hash.
-	object_count:     int,
-	tamper:           bool, // The backend gives one wrong byte for each object.
-	runs:             int,
-	input_paths:      [8]string,
-	input_count:      int,
-	kept_blobs:       int,
-	kept_trees:       int,
-	last_tree:        blake3.Hash,
-	keep_refuses:     bool, // The store refuses each object of the output.
+	mode:         Fake_Guest_Mode,
+	output_image: []u8,
+	objects:      [64]Fake_Object,
+	resolves:     int,
+	lie: bool, // The backend gives the bytes of the first object for each hash.
+	object_count: int,
+	tamper:       bool, // The backend gives one wrong byte for each object.
+	runs:         int,
+	input_paths:  [8]string,
+	input_count:  int,
+	kept_blobs:   int,
+	kept_trees:   int,
+	last_tree:    blake3.Hash,
+	keep_refuses: bool, // The store refuses each object of the output.
 	keep_fails_after: int, // The store refuses each object past this count; 0: no bound.
 	keep_known:       bool, // The store holds each object already: no keep writes.
-	dropped:          int,
-	prepared:         int,
-	prepare_refusal:  pr.Recipe_Refusal,
+	dropped:         int,
+	prepared:        int,
+	prepare_refusal: pr.Recipe_Refusal,
 }
 
 @(private = "file")
@@ -61,7 +61,7 @@ fake_drop :: proc "contextless" (hash: blake3.Hash, user_data: rawptr) {
 
 @(private = "file")
 fake_prepare :: proc "contextless" (spec: ^gb.Guest_Build_Spec, user_data: rawptr) -> pr.Recipe_Refusal {
-	_ = spec
+	_     = spec
 	fake := (^Fake_Guest)(user_data)
 	fake.prepared += 1
 	return fake.prepare_refusal
@@ -82,7 +82,7 @@ fake_keep :: proc "contextless" (kind: object_cache.Cache_Object_Kind, hash: bla
 		fake.kept_blobs += 1
 	case .Tree:
 		fake.kept_trees += 1
-		fake.last_tree = hash
+		fake.last_tree   = hash
 	}
 	return true, !fake.keep_known
 }
@@ -94,6 +94,7 @@ fake_resolve :: proc "contextless" (input: ^pr.Recipe_Input, out_bytes: []u8, us
 	if fake.lie && fake.object_count > 0 {
 		return copy(out_bytes, fake.objects[0].bytes), len(fake.objects[0].bytes) <= len(out_bytes)
 	}
+
 	for object in fake.objects[:fake.object_count] {
 		if object.key.hash == input.hash && object.key.kind == input.kind {
 			if len(object.bytes) > len(out_bytes) {
@@ -106,20 +107,21 @@ fake_resolve :: proc "contextless" (input: ^pr.Recipe_Input, out_bytes: []u8, us
 			return count, true
 		}
 	}
+
 	return 0, false
 }
 
 @(private = "file")
 fake_exit :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, status: u64) {
-	registers := op.Guest_Registers{rip = 0x1000}
+	registers := op.Guest_Registers {rip = 0x1000}
 	gb.runner_answer_exit(runner, &registers, .Port_Write, u64(gb.Guest_Io_Port.Build_Exit_Status), 4, status, 0x1004)
 }
 
 @(private = "file")
 fake_execute :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, spec: ^gb.Guest_Build_Spec, input_disk: []u8, output_disk: []u8, user_data: rawptr) -> bool {
-	_ = spec
+	_     = spec
 	fake := (^Fake_Guest)(user_data)
-	fake.runs += 1
+	fake.runs       += 1
 	header, refusal := gb.validate_disk_image(input_disk, .Inputs_Read_Only, 0)
 	if refusal == .None {
 		fake.input_count = int(header.entry_count)
@@ -127,7 +129,8 @@ fake_execute :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, spec: ^gb.
 		if limit > len(fake.input_paths) {
 			limit = len(fake.input_paths)
 		}
-		for index in 0 ..< limit {
+
+		for index in 0..<limit {
 			entry, _ := gb.disk_image_entry_at(input_disk, index)
 			fake.input_paths[index] = entry.path
 		}
@@ -140,9 +143,10 @@ fake_execute :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, spec: ^gb.
 		copy(output_disk, fake.output_image)
 		fake_exit(runner, 3)
 	case .Damaged_Output:
-		for index in 0 ..< 64 {
+		for index in 0..<64 {
 			output_disk[index] = u8(index * 7 + 1)
 		}
+
 		fake_exit(runner, 0)
 	case .Write_Past_Bound:
 		gb.runner_report_violation(runner, .Output_Size_Exceeded)
@@ -152,6 +156,7 @@ fake_execute :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, spec: ^gb.
 	case .Interrupts_Only:
 		// The clock of the system moves; the guest never exits by itself.
 		now := runner.clock_nanoseconds
+
 		for gb.runner_exit_counted(runner, .Interrupted) {
 			now += 1_000_000_000
 			gb.runner_clock_advance(runner, now)
@@ -203,62 +208,64 @@ fake_object_add :: proc(fake: ^Fake_Guest, key: pr.Recipe_Input, bytes: []u8) {
 // before src/a.txt on the disk, and the scripted guest that runs it.
 @(private = "file")
 guest_test_make :: proc(mode: Fake_Guest_Mode) -> ^Guest_Test {
-	test := (^Guest_Test)(_rt.heap_alloc(size_of(Guest_Test)))
+	test      := (^Guest_Test)(_rt.heap_alloc(size_of(Guest_Test)))
 	test.state = (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
 	test.store = recipes_test_state_init(test.state)
-	test.fake = (^Fake_Guest)(_rt.heap_alloc(size_of(Fake_Guest)))
+	test.fake  = (^Fake_Guest)(_rt.heap_alloc(size_of(Fake_Guest)))
 	test.fake.mode = mode
 	test.workspace = (^Guest_Builder_Workspace)(_rt.heap_alloc(size_of(Guest_Builder_Workspace)))
-	test.workspace.input_disk = ([^]u8)(_rt.heap_alloc(GUEST_TEST_DISK_BYTES))[:GUEST_TEST_DISK_BYTES]
-	test.workspace.output_disk = ([^]u8)(_rt.heap_alloc(GUEST_TEST_DISK_BYTES))[:GUEST_TEST_DISK_BYTES]
+	test.workspace.input_disk    = ([^]u8)(_rt.heap_alloc(GUEST_TEST_DISK_BYTES))[:GUEST_TEST_DISK_BYTES]
+	test.workspace.output_disk   = ([^]u8)(_rt.heap_alloc(GUEST_TEST_DISK_BYTES))[:GUEST_TEST_DISK_BYTES]
 	test.workspace.input_staging = ([^]u8)(_rt.heap_alloc(GUEST_TEST_DISK_BYTES))[:GUEST_TEST_DISK_BYTES]
 	test.workspace.resolve_input = fake_resolve
 	test.workspace.execute_guest = fake_execute
-	test.workspace.keep_object = fake_keep
-	test.workspace.drop_object = fake_drop
+	test.workspace.keep_object   = fake_keep
+	test.workspace.drop_object   = fake_drop
 	test.workspace.prepare_guest = fake_prepare
-	test.workspace.user_data = test.fake
+	test.workspace.user_data     = test.fake
 
 	copy(test.blobs[0][:], "first file\n")
 	copy(test.blobs[1][:], "second file\n")
 	copy(test.blobs[2][:], "notes\n")
 	blob_hashes: [3]blake3.Hash
-	for index in 0 ..< 3 {
+
+	for index in 0..<3 {
 		blob_hashes[index] = blake3.hash(test.blobs[index][:])
 		fake_object_add(test.fake, {kind = .Blob, hash = blob_hashes[index]}, test.blobs[index][:])
 	}
-	sub_entry, _ := tree_hash.tree_entry_make(.Object, "b.txt", blob_hashes[1])
-	sub_entries := [1]tree_hash.Tree_Entry{sub_entry}
+
+	sub_entry, _   := tree_hash.tree_entry_make(.Object, "b.txt", blob_hashes[1])
+	sub_entries    := [1]tree_hash.Tree_Entry {sub_entry}
 	sub_written, _ := tree_hash.tree_encode(sub_entries[:], test.trees[1][:])
-	sub_hash, _ := tree_hash.tree_hash(test.trees[1][:sub_written])
+	sub_hash, _    := tree_hash.tree_hash(test.trees[1][:sub_written])
 	fake_object_add(test.fake, {kind = .Tree, hash = sub_hash}, test.trees[1][:sub_written])
-	a_entry, _ := tree_hash.tree_entry_make(.Object, "a.txt", blob_hashes[0])
-	dir_entry, _ := tree_hash.tree_entry_make(.Tree, "sub", sub_hash)
-	src_entries := [2]tree_hash.Tree_Entry{a_entry, dir_entry}
+	a_entry, _     := tree_hash.tree_entry_make(.Object, "a.txt", blob_hashes[0])
+	dir_entry, _   := tree_hash.tree_entry_make(.Tree, "sub", sub_hash)
+	src_entries    := [2]tree_hash.Tree_Entry {a_entry, dir_entry}
 	src_written, _ := tree_hash.tree_encode(src_entries[:], test.trees[0][:])
-	src_hash, _ := tree_hash.tree_hash(test.trees[0][:src_written])
+	src_hash, _    := tree_hash.tree_hash(test.trees[0][:src_written])
 	fake_object_add(test.fake, {kind = .Tree, hash = src_hash}, test.trees[0][:src_written])
 
-	test.guest.kernel_hash = blake3.hash([]u8{1})
-	test.guest.root_image_hash = blake3.hash([]u8{2})
-	test.guest.memory_pages = 16_384
+	test.guest.kernel_hash       = blake3.hash([]u8 {1})
+	test.guest.root_image_hash   = blake3.hash([]u8 {2})
+	test.guest.memory_pages      = 16_384
 	test.guest.output_size_bound = GUEST_TEST_OUTPUT_BOUND
 	test.guest.frozen_epoch_seconds = GUEST_TEST_EPOCH
-	test.guest.max_guest_exits = 8
+	test.guest.max_guest_exits      = 8
 	gb.build_spec_set_command(&test.guest, "make install DESTDIR=/outputs")
 	guest_spec_set(test)
 
-	test.spec.builder_hash = pr.guest_builder_hash()
-	test.spec.output_kind = .Tree
-	test.spec.source_date_unix = GUEST_TEST_EPOCH
+	test.spec.builder_hash       = pr.guest_builder_hash()
+	test.spec.output_kind        = .Tree
+	test.spec.source_date_unix   = GUEST_TEST_EPOCH
 	test.spec.output_block_limit = GUEST_TEST_OUTPUT_BOUND / gb.GUEST_PAGE_BYTES
-	test.spec.input_count = 2
-	test.spec.inputs[0], _ = pr.recipe_input_make("src", .Tree, src_hash)
-	test.spec.inputs[1], _ = pr.recipe_input_make("src-notes", .Blob, blob_hashes[2])
+	test.spec.input_count        = 2
+	test.spec.inputs[0], _       = pr.recipe_input_make("src", .Tree, src_hash)
+	test.spec.inputs[1], _       = pr.recipe_input_make("src-notes", .Blob, blob_hashes[2])
 
-	files := [2]gb.Disk_File_Input{
-		{path = "bin/hello", content = transmute([]u8)string("#!/bin/sh\necho built\n")},
-		{path = "share/doc.txt", content = transmute([]u8)string("built in a guest\n")},
+	files := [2]gb.Disk_File_Input {
+		{path = "bin/hello", content = transmute([]u8) string("#!/bin/sh\necho built\n")},
+		{path = "share/doc.txt", content = transmute([]u8) string("built in a guest\n")},
 	}
 	_, pack_refusal := gb.pack_disk_image(.Output_Writable, files[:], 0, test.output[:])
 	assert(pack_refusal == .None)
@@ -275,7 +282,7 @@ guest_test_make :: proc(mode: Fake_Guest_Mode) -> ^Guest_Test {
 @(private = "file")
 guest_spec_set :: proc(test: ^Guest_Test) {
 	test.spec.arguments = {}
-	written, refusal := gb.encode_build_spec(&test.guest, test.spec.arguments[:])
+	written, refusal   := gb.encode_build_spec(&test.guest, test.spec.arguments[:])
 	assert(refusal == .None)
 	test.spec.arguments_length = u32(written)
 }
@@ -321,6 +328,7 @@ guest_builder_bridge_refuses_each_bad_end_of_the_guest :: proc(t: ^testing.T) {
 		{.Interrupts_Only, .Builder_Timed_Out},
 		{.Write_Input, .Sandbox_Violation},
 	]
+
 	for each in cases {
 		test := guest_test_make(each.mode)
 		defer guest_test_end(test)
@@ -339,7 +347,7 @@ guest_builder_bridge_refuses_before_the_guest_runs :: proc(t: ^testing.T) {
 	{
 		test := guest_test_make(.Success)
 		defer guest_test_end(test)
-		gb.build_spec_add_input(&test.guest, "mounted", blake3.hash([]u8{9}))
+		gb.build_spec_add_input(&test.guest, "mounted", blake3.hash([]u8 {9}))
 		guest_spec_set(test)
 		expect_refused(t, test, .Damaged_Recipe)
 		testing.expect_value(t, test.fake.runs, 0)
@@ -452,7 +460,7 @@ guest_builder_bridge_failed_keep_keeps_nothing :: proc(t: ^testing.T) {
 		test := guest_test_make(.Success)
 		defer guest_test_end(test)
 		test.fake.keep_fails_after = 2
-		test.fake.keep_known = true
+		test.fake.keep_known       = true
 		expect_refused(t, test, .Store_Failed)
 		testing.expect_value(t, test.fake.dropped, 0)
 	}
@@ -473,6 +481,7 @@ guest_builder_bridge_prepares_the_guest_before_the_inputs :: proc(t: ^testing.T)
 		testing.expect_value(t, test.fake.resolves, 0)
 		testing.expect_value(t, test.fake.runs, 0)
 	}
+
 	record := recipe_refusal_record(.Memory_Past_Bound, 1)
 	testing.expect_value(t, record.kind, i64(errors.Kind.Over_Limit))
 	record = recipe_refusal_record(.Builder_Busy, 1)
@@ -489,22 +498,23 @@ Edge_Test :: struct {
 
 @(private = "file")
 edge_make :: proc(staging_bytes: int = GUEST_TEST_DISK_BYTES, disk_bytes: int = GUEST_TEST_DISK_BYTES) -> ^Edge_Test {
-	edge := (^Edge_Test)(_rt.heap_alloc(size_of(Edge_Test)))
+	edge     := (^Edge_Test)(_rt.heap_alloc(size_of(Edge_Test)))
 	edge.test = guest_test_make(.Success)
 	_rt.heap_free(raw_data(edge.test.workspace.input_staging))
 	_rt.heap_free(raw_data(edge.test.workspace.input_disk))
 	edge.test.workspace.input_staging = ([^]u8)(_rt.heap_alloc(staging_bytes))[:staging_bytes]
-	edge.test.workspace.input_disk = ([^]u8)(_rt.heap_alloc(disk_bytes))[:disk_bytes]
+	edge.test.workspace.input_disk    = ([^]u8)(_rt.heap_alloc(disk_bytes))[:disk_bytes]
 	return edge
 }
 
 @(private = "file")
 edge_end :: proc(edge: ^Edge_Test) {
-	for index in 0 ..< edge.buffer_count {
+	for index in 0..<edge.buffer_count {
 		if len(edge.buffers[index]) > 0 {
 			_rt.heap_free(raw_data(edge.buffers[index]))
 		}
 	}
+
 	guest_test_end(edge.test)
 	_rt.heap_free(edge)
 }
@@ -513,12 +523,12 @@ edge_end :: proc(edge: ^Edge_Test) {
 // guest, and gives its hash.
 @(private = "file")
 edge_tree :: proc(edge: ^Edge_Test, entries: []tree_hash.Tree_Entry) -> blake3.Hash {
-	need := tree_hash.tree_encoded_size(entries)
+	need  := tree_hash.tree_encoded_size(entries)
 	bytes := ([^]u8)(_rt.heap_alloc(need))[:need]
 	assert(edge.buffer_count < len(edge.buffers))
 	edge.buffers[edge.buffer_count] = bytes
 	edge.buffer_count += 1
-	written, refusal := tree_hash.tree_encode(entries, bytes)
+	written, refusal  := tree_hash.tree_encode(entries, bytes)
 	assert(refusal == .None)
 	hash, _ := tree_hash.tree_hash(bytes[:written])
 	fake_object_add(edge.test.fake, {kind = .Tree, hash = hash}, bytes[:written])
@@ -541,25 +551,30 @@ edge_blob :: proc(edge: ^Edge_Test, text: string) -> blake3.Hash {
 @(private = "file")
 edge_name :: proc(prefix: string, index: int, length: int, buf: ^[64]u8) -> string {
 	name := buf[:length]
-	for i in 0 ..< length {
+
+	for i in 0..<length {
 		name[i] = 'n'
 	}
+
 	copy(name, prefix)
 	digits := "0123456789"
-	place := length - 1
+	place  := length - 1
+
 	for rest := index; place >= len(prefix); place -= 1 {
 		name[place] = digits[rest % 10]
-		rest /= 10
+		rest       /= 10
 	}
+
 	return string(name)
 }
 
 // edge_inputs makes the recipe take only the inputs given.
 @(private = "file")
 edge_inputs :: proc(edge: ^Edge_Test, inputs: []pr.Recipe_Input) {
-	spec := &edge.test.spec
+	spec       := &edge.test.spec
 	spec.inputs = {}
 	spec.input_count = u32(len(inputs))
+
 	for input, index in inputs {
 		spec.inputs[index] = input
 	}
@@ -575,15 +590,17 @@ guest_builder_bridge_input_tree_depth :: proc(t: ^testing.T) {
 		defer edge_end(edge)
 		blob := edge_blob(edge, "deep\n")
 		file_entry, _ := tree_hash.tree_entry_make(.Object, "f", blob)
-		entries := [1]tree_hash.Tree_Entry{file_entry}
+		entries       := [1]tree_hash.Tree_Entry {file_entry}
 		hash := edge_tree(edge, entries[:])
-		for _ in 1 ..< levels {
+
+		for _ in 1..<levels {
 			dir_entry, _ := tree_hash.tree_entry_make(.Tree, "d", hash)
-			dirs := [1]tree_hash.Tree_Entry{dir_entry}
+			dirs         := [1]tree_hash.Tree_Entry {dir_entry}
 			hash = edge_tree(edge, dirs[:])
 		}
+
 		input, _ := pr.recipe_input_make("s", .Tree, hash)
-		edge_inputs(edge, []pr.Recipe_Input{input})
+		edge_inputs(edge, []pr.Recipe_Input {input})
 		if levels == 7 {
 			result := build_with_builders(edge.test.state, &edge.test.spec, .Build_Only, edge.test.workspace)
 			testing.expect_value(t, result.refusal, pr.Recipe_Refusal.None)
@@ -603,14 +620,14 @@ guest_builder_bridge_input_tree_depth :: proc(t: ^testing.T) {
 guest_builder_bridge_input_cycle_ends :: proc(t: ^testing.T) {
 	edge := edge_make()
 	defer edge_end(edge)
-	claimed := blake3.hash([]u8{'c', 'y', 'c', 'l', 'e'})
+	claimed       := blake3.hash([]u8 {'c', 'y', 'c', 'l', 'e'})
 	self_entry, _ := tree_hash.tree_entry_make(.Tree, "again", claimed)
-	entries := [1]tree_hash.Tree_Entry{self_entry}
+	entries       := [1]tree_hash.Tree_Entry {self_entry}
 	edge.test.fake.object_count = 0
 	_ = edge_tree(edge, entries[:])
 	edge.test.fake.lie = true
 	input, _ := pr.recipe_input_make("s", .Tree, claimed)
-	edge_inputs(edge, []pr.Recipe_Input{input})
+	edge_inputs(edge, []pr.Recipe_Input {input})
 	expect_refused(t, edge.test, .Hash_Mismatch)
 	testing.expect_value(t, edge.test.fake.resolves, 1)
 	testing.expect_value(t, edge.test.fake.runs, 0)
@@ -631,23 +648,27 @@ guest_builder_bridge_input_file_count :: proc(t: ^testing.T) {
 		files := ([^]tree_hash.Tree_Entry)(_rt.heap_alloc(size_of(tree_hash.Tree_Entry) * FILES_PER_DIR))[:FILES_PER_DIR]
 		defer _rt.heap_free(raw_data(files))
 		name_buf: [64]u8
-		for index in 0 ..< FILES_PER_DIR {
+
+		for index in 0..<FILES_PER_DIR {
 			files[index], _ = tree_hash.tree_entry_make(.Object, edge_name("f", index, 4, &name_buf), blob)
 		}
+
 		leaf := edge_tree(edge, files)
 		dirs: [8]tree_hash.Tree_Entry
-		for index in 0 ..< 8 {
+
+		for index in 0..<8 {
 			dirs[index], _ = tree_hash.tree_entry_make(.Tree, edge_name("d", index, 2, &name_buf), leaf)
 		}
+
 		root := edge_tree(edge, dirs[:])
 		tree_input, _ := pr.recipe_input_make("s", .Tree, root)
 		if extra {
 			one_more, _ := pr.recipe_input_make("t", .Blob, blob)
-			edge_inputs(edge, []pr.Recipe_Input{tree_input, one_more})
+			edge_inputs(edge, []pr.Recipe_Input {tree_input, one_more})
 			expect_refused(t, edge.test, .Too_Many_Inputs)
 			testing.expect_value(t, edge.test.fake.runs, 0)
 		} else {
-			edge_inputs(edge, []pr.Recipe_Input{tree_input})
+			edge_inputs(edge, []pr.Recipe_Input {tree_input})
 			result := build_with_builders(edge.test.state, &edge.test.spec, .Build_Only, edge.test.workspace)
 			testing.expect_value(t, result.refusal, pr.Recipe_Refusal.None)
 			testing.expect_value(t, edge.test.fake.input_count, gb.MAX_DISK_ENTRIES)
@@ -667,18 +688,22 @@ guest_builder_bridge_input_path_arena_full :: proc(t: ^testing.T) {
 	inner := ([^]tree_hash.Tree_Entry)(_rt.heap_alloc(size_of(tree_hash.Tree_Entry) * tree_hash.MAX_TREE_ENTRIES))[:tree_hash.MAX_TREE_ENTRIES]
 	defer _rt.heap_free(raw_data(inner))
 	name_buf: [64]u8
-	for index in 0 ..< tree_hash.MAX_TREE_ENTRIES {
+
+	for index in 0..<tree_hash.MAX_TREE_ENTRIES {
 		inner[index], _ = tree_hash.tree_entry_make(.Tree, edge_name("i", index, 60, &name_buf), empty)
 	}
+
 	middle := edge_tree(edge, inner)
-	outer := ([^]tree_hash.Tree_Entry)(_rt.heap_alloc(size_of(tree_hash.Tree_Entry) * tree_hash.MAX_TREE_ENTRIES))[:tree_hash.MAX_TREE_ENTRIES]
+	outer  := ([^]tree_hash.Tree_Entry)(_rt.heap_alloc(size_of(tree_hash.Tree_Entry) * tree_hash.MAX_TREE_ENTRIES))[:tree_hash.MAX_TREE_ENTRIES]
 	defer _rt.heap_free(raw_data(outer))
-	for index in 0 ..< tree_hash.MAX_TREE_ENTRIES {
+
+	for index in 0..<tree_hash.MAX_TREE_ENTRIES {
 		outer[index], _ = tree_hash.tree_entry_make(.Tree, edge_name("o", index, 60, &name_buf), middle)
 	}
-	root := edge_tree(edge, outer)
+
+	root     := edge_tree(edge, outer)
 	input, _ := pr.recipe_input_make("s", .Tree, root)
-	edge_inputs(edge, []pr.Recipe_Input{input})
+	edge_inputs(edge, []pr.Recipe_Input {input})
 	expect_refused(t, edge.test, .Too_Many_Inputs)
 	testing.expect_value(t, edge.test.fake.runs, 0)
 	// The arena holds fewer paths than the 262 656 directories of the input.
@@ -689,18 +714,19 @@ guest_builder_bridge_input_path_arena_full :: proc(t: ^testing.T) {
 @(test)
 guest_builder_bridge_input_path_length :: proc(t: ^testing.T) {
 	name_buf: [64]u8
+
 	for last in (int.[57, 58]) {
 		edge := edge_make()
 		defer edge_end(edge)
 		blob := edge_blob(edge, "long\n")
 		file_entry, _ := tree_hash.tree_entry_make(.Object, edge_name("f", 0, last, &name_buf), blob)
-		files := [1]tree_hash.Tree_Entry{file_entry}
-		inner := edge_tree(edge, files[:])
-		dir_entry, _ := tree_hash.tree_entry_make(.Tree, edge_name("d", 0, 64, &name_buf), inner)
-		dirs := [1]tree_hash.Tree_Entry{dir_entry}
-		root := edge_tree(edge, dirs[:])
+		files         := [1]tree_hash.Tree_Entry {file_entry}
+		inner         := edge_tree(edge, files[:])
+		dir_entry, _  := tree_hash.tree_entry_make(.Tree, edge_name("d", 0, 64, &name_buf), inner)
+		dirs     := [1]tree_hash.Tree_Entry {dir_entry}
+		root     := edge_tree(edge, dirs[:])
 		input, _ := pr.recipe_input_make("s", .Tree, root)
-		edge_inputs(edge, []pr.Recipe_Input{input})
+		edge_inputs(edge, []pr.Recipe_Input {input})
 		if last == 57 {
 			result := build_with_builders(edge.test.state, &edge.test.spec, .Build_Only, edge.test.workspace)
 			testing.expect_value(t, result.refusal, pr.Recipe_Refusal.None)
@@ -720,11 +746,11 @@ guest_builder_bridge_input_duplicate_and_full_staging :: proc(t: ^testing.T) {
 	{
 		edge := edge_make()
 		defer edge_end(edge)
-		blob := edge_blob(edge, "same\n")
-		first, _ := pr.recipe_input_make("a", .Blob, blob)
-		other := edge_blob(edge, "other\n")
+		blob      := edge_blob(edge, "same\n")
+		first, _  := pr.recipe_input_make("a", .Blob, blob)
+		other     := edge_blob(edge, "other\n")
 		second, _ := pr.recipe_input_make("a", .Blob, other)
-		edge_inputs(edge, []pr.Recipe_Input{first, second})
+		edge_inputs(edge, []pr.Recipe_Input {first, second})
 		result := build_with_builders(edge.test.state, &edge.test.spec, .Build_Only, edge.test.workspace)
 		testing.expect_value(t, result.refusal, pr.Recipe_Refusal.Duplicate_Input)
 		testing.expect_value(t, edge.test.fake.resolves, 0)
@@ -733,9 +759,9 @@ guest_builder_bridge_input_duplicate_and_full_staging :: proc(t: ^testing.T) {
 	{
 		edge := edge_make(4)
 		defer edge_end(edge)
-		blob := edge_blob(edge, "five!")
+		blob     := edge_blob(edge, "five!")
 		input, _ := pr.recipe_input_make("a", .Blob, blob)
-		edge_inputs(edge, []pr.Recipe_Input{input})
+		edge_inputs(edge, []pr.Recipe_Input {input})
 		expect_refused(t, edge.test, .Cache_Miss)
 		testing.expect_value(t, edge.test.fake.runs, 0)
 	}

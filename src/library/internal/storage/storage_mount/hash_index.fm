@@ -56,12 +56,12 @@ Root_Record :: struct {
 
 // The index of one disk.
 Hash_Index :: struct {
-	records:   []Root_Record, // Found by the number of their block, with linear probing; a power of two.
-	slots:     []u64, // The number of a root block; 0: empty. Linear probing from the first slot of the key. As many as the records.
-	slot_bits: uint, // The bits of a number of a slot.
+	records:      []Root_Record, // Found by the number of their block, with linear probing; a power of two.
+	slots:        []u64, // The number of a root block; 0: empty. Linear probing from the first slot of the key. As many as the records.
+	slot_bits:    uint, // The bits of a number of a slot.
 	record_count: u64, // The records in use.
-	roots:     u64, // The roots that have a slot.
-	slot_key:  u64, // Mixed into the first slot of each key. The service draws it at its start; the reset keeps it.
+	roots:        u64, // The roots that have a slot.
+	slot_key:     u64, // Mixed into the first slot of each key. The service draws it at its start; the reset keeps it.
 }
 
 // hash_prefix gives the first 8 bytes of a hash.
@@ -106,7 +106,8 @@ record_place :: proc "contextless" (index: ^Hash_Index, block: u64) -> (place: u
 		return 0, false
 	}
 	at := record_home(index, block)
-	for _ in 0 ..< capacity {
+
+	for _ in 0..<capacity {
 		item := index.records[at].block
 		if item == block {
 			return at, true
@@ -116,6 +117,7 @@ record_place :: proc "contextless" (index: ^Hash_Index, block: u64) -> (place: u
 		}
 		at = (at + 1) & (capacity - 1)
 	}
+
 	return 0, false
 }
 
@@ -125,7 +127,7 @@ hash_index_record :: proc "contextless" (state: ^State, block: u64) -> ^Root_Rec
 		return nil
 	}
 	place, found := record_place(&state.hash_index, block)
-	return found ? &state.hash_index.records[place] : nil
+	return found ? & state.hash_index.records[place]: nil
 }
 
 // record_take gives a new record of a block, or nil when the records are
@@ -140,7 +142,7 @@ record_take :: proc "contextless" (index: ^Hash_Index, block: u64) -> ^Root_Reco
 		return &index.records[place]
 	}
 	index.records[place] = {block = block}
-	index.record_count += 1
+	index.record_count  += 1
 	return &index.records[place]
 }
 
@@ -153,12 +155,13 @@ record_free :: proc "contextless" (index: ^Hash_Index, block: u64) {
 		return
 	}
 	capacity := u64(len(index.records))
-	mask := capacity - 1
+	mask     := capacity - 1
 	intrinsics.mem_zero_volatile(&index.records[hole], size_of(Root_Record))
 	index.record_count -= 1
 	next := hole
-	for _ in 0 ..< capacity {
-		next = (next + 1) & mask
+
+	for _ in 0..<capacity {
+		next   = (next + 1) & mask
 		moved := index.records[next]
 		if moved.block == 0 {
 			break
@@ -190,7 +193,7 @@ hash_index_reset :: proc "contextless" (state: ^State) {
 		intrinsics.mem_zero_volatile(raw_data(index.slots), len(index.slots) * size_of(u64))
 	}
 	index.record_count = 0
-	index.roots = 0
+	index.roots        = 0
 }
 
 // slot_insert gives a root a slot, unless its key has one already or no
@@ -201,12 +204,13 @@ slot_insert :: proc "contextless" (state: ^State, record: ^Root_Record) -> (repe
 	index := &state.hash_index
 	block := record.block
 	owner := record.owner
-	at := hash_home(index, record.hash_prefix)
-	for _ in 0 ..< HASH_PROBE_LIMIT {
+	at    := hash_home(index, record.hash_prefix)
+
+	for _ in 0..<HASH_PROBE_LIMIT {
 		other := index.slots[at]
 		if other == 0 {
 			index.slots[at] = block
-			index.roots += 1
+			index.roots    += 1
 			return false
 		}
 		if same_key(state, other, record.hash_prefix, record.size, owner) {
@@ -214,6 +218,7 @@ slot_insert :: proc "contextless" (state: ^State, record: ^Root_Record) -> (repe
 		}
 		at = slot_next(index, at)
 	}
+
 	return false
 }
 
@@ -225,10 +230,11 @@ slot_insert :: proc "contextless" (state: ^State, record: ^Root_Record) -> (repe
 @(private = "file")
 slot_remove :: proc "contextless" (state: ^State, record: ^Root_Record) {
 	index := &state.hash_index
-	mask := hash_slot_capacity(index) - 1
-	at := hash_home(index, record.hash_prefix)
+	mask  := hash_slot_capacity(index) - 1
+	at    := hash_home(index, record.hash_prefix)
 	found := false
-	for _ in 0 ..< HASH_PROBE_LIMIT {
+
+	for _ in 0..<HASH_PROBE_LIMIT {
 		if index.slots[at] == 0 {
 			break
 		}
@@ -238,14 +244,16 @@ slot_remove :: proc "contextless" (state: ^State, record: ^Root_Record) {
 		}
 		at = slot_next(index, at)
 	}
+
 	if !found {
 		return
 	}
 	index.roots -= 1
-	hole := at
-	next := at
+	hole        := at
+	next        := at
+
 	for (next - hole) & mask < HASH_PROBE_LIMIT {
-		next = slot_next(index, next)
+		next   = slot_next(index, next)
 		moved := index.slots[next]
 		if moved == 0 {
 			break
@@ -264,6 +272,7 @@ slot_remove :: proc "contextless" (state: ^State, record: ^Root_Record) {
 			hole = next
 		}
 	}
+
 	index.slots[hole] = 0
 }
 
@@ -277,6 +286,7 @@ hash_index_clear_store :: proc "contextless" (state: ^State, store_index: int) {
 		return
 	}
 	target := u16(store_index + 1)
+
 	for pos := 0; pos < len(index.records); {
 		record := &index.records[pos]
 		if record.block == 0 || record.owner != target {
@@ -311,8 +321,8 @@ hash_index_name :: proc "contextless" (state: ^State, hash: [32]u8, root: format
 	if record == nil {
 		return false
 	}
-	resolved_owner := owner != 0 ? owner : block_owner(state, root.block)
-	record^ = {block = root.block, hash_prefix = hash_prefix(hash), size = size, check = root.check, data_check = data_check, entries = 1, owner = resolved_owner, hidden = hidden}
+	resolved_owner := owner != 0 ?owner: block_owner(state, root.block)
+	record^         = {block = root.block, hash_prefix = hash_prefix(hash), size = size, check = root.check, data_check = data_check, entries = 1, owner = resolved_owner, hidden = hidden}
 	if hidden {
 		return false
 	}
@@ -407,18 +417,20 @@ hash_index_next :: proc "contextless" (state: ^State, search: ^Hash_Search) -> (
 	if len(index.slots) == 0 {
 		return {}, false
 	}
+
 	for search.read < HASH_PROBE_LIMIT {
 		block := index.slots[search.at]
 		if block == 0 {
 			return {}, false
 		}
-		search.at = slot_next(index, search.at)
+		search.at    = slot_next(index, search.at)
 		search.read += 1
 		if same_key(state, block, search.prefix, search.size, search.owner) {
 			record := hash_index_record(state, block)
 			return {block = block, check = record.check}, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -426,7 +438,7 @@ hash_index_next :: proc "contextless" (state: ^State, search: ^Hash_Search) -> (
 // block as their root: 0 when the index does not hold it.
 hash_index_entries :: proc "contextless" (state: ^State, block: u64) -> u32 {
 	record := hash_index_record(state, block)
-	return record != nil ? record.entries : 0
+	return record != nil ?record.entries: 0
 }
 
 // hash_index_slotted says if a root has a slot: a search can find it.
@@ -436,8 +448,9 @@ hash_index_slotted :: proc "contextless" (state: ^State, block: u64) -> bool {
 		return false
 	}
 	index := &state.hash_index
-	at := hash_home(index, record.hash_prefix)
-	for _ in 0 ..< HASH_PROBE_LIMIT {
+	at    := hash_home(index, record.hash_prefix)
+
+	for _ in 0..<HASH_PROBE_LIMIT {
 		other := index.slots[at]
 		if other == 0 {
 			return false
@@ -447,6 +460,7 @@ hash_index_slotted :: proc "contextless" (state: ^State, block: u64) -> bool {
 		}
 		at = slot_next(index, at)
 	}
+
 	return false
 }
 
@@ -460,8 +474,9 @@ hash_index_slotted :: proc "contextless" (state: ^State, block: u64) -> bool {
 // power.
 hash_index_check :: proc "contextless" (state: ^State) -> (faults: u64) {
 	index := &state.hash_index
-	mask := hash_slot_capacity(index) - 1
+	mask  := hash_slot_capacity(index) - 1
 	in_records: u64
+
 	for &record in index.records {
 		if record.block == 0 {
 			continue
@@ -471,16 +486,18 @@ hash_index_check :: proc "contextless" (state: ^State) -> (faults: u64) {
 			faults += 1
 		}
 	}
+
 	if in_records != index.record_count {
 		faults += 1
 	}
 	in_slots: u64
+
 	for block, at in index.slots {
 		if block == 0 {
 			continue
 		}
 		in_slots += 1
-		record := hash_index_record(state, block)
+		record   := hash_index_record(state, block)
 		if record == nil || record.entries == 0 || record.hidden {
 			faults += 1
 			continue
@@ -491,6 +508,7 @@ hash_index_check :: proc "contextless" (state: ^State) -> (faults: u64) {
 		}
 		// Each slot of the run before it is in use, and none has its key.
 		probe := home
+
 		for probe != u64(at) {
 			if index.slots[probe] == 0 {
 				faults += 1
@@ -503,6 +521,7 @@ hash_index_check :: proc "contextless" (state: ^State) -> (faults: u64) {
 			}
 		}
 	}
+
 	if in_slots != index.roots {
 		faults += 1
 	}

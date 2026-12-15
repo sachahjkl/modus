@@ -9,7 +9,7 @@
 #import "std:strings"
 
 cmd_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
-	tc := discover_toolchain(arena)
+	tc       := discover_toolchain(arena)
 	scenario := opts.subcommand
 
 	if len(scenario) == 0 || scenario == "list" {
@@ -49,17 +49,17 @@ cmd_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	_ = collections.append(&qargs, "-no-reboot")
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "if=pflash,format=raw,readonly=on,file=")
-		_ = sb_append_str(&b, tc.ovmf_code)
-		_ = collections.append(&qargs, "-drive")
-		_ = collections.append(&qargs, strings.to_string(&b))
+		_  = sb_append_str(&b, "if=pflash,format=raw,readonly=on,file=")
+		_  = sb_append_str(&b, tc.ovmf_code)
+		_  = collections.append(&qargs, "-drive")
+		_  = collections.append(&qargs, strings.to_string(&b))
 	}
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "format=raw,file=")
-		_ = sb_append_str(&b, vol)
-		_ = collections.append(&qargs, "-drive")
-		_ = collections.append(&qargs, strings.to_string(&b))
+		_  = sb_append_str(&b, "format=raw,file=")
+		_  = sb_append_str(&b, vol)
+		_  = collections.append(&qargs, "-drive")
+		_  = collections.append(&qargs, strings.to_string(&b))
 	}
 	code := run_process_inherit(arena, tc.qemu_bin, collections.to_slice(&qargs)) or { return EXIT_FAILURE }
 	return code

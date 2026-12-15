@@ -23,11 +23,11 @@ library_receipt_size :: proc(count: int) -> int {
 }
 
 cache_library_outputs :: proc(arena: ^memory.Arena, address: net.Socket_Address, public: [32]u8, key: ^ed25519.Seed, opts: Cli_Options, batch: Library_Batch) -> string {
-	folder := opts.positional[1]
+	folder  := opts.positional[1]
 	targets := opts.positional[2:]
-	path := join_path(arena, folder, "project.lex") or { return "missing catalog path" }
-	source := read_file_bytes(arena, path) or { return "missing library catalog" }
-	verify := opts.subcommand == "verify"
+	path    := join_path(arena, folder, "project.lex") or { return "missing catalog path" }
+	source  := read_file_bytes(arena, path) or { return "missing library catalog" }
+	verify  := opts.subcommand == "verify"
 	sdk_builder: []u8
 	if !verify {
 		sdk_builder = read_file_bytes(arena, WORK_MODULES_DIR + "/library_builder/library_builder.module") or { return "missing library builder" }
@@ -38,87 +38,96 @@ cache_library_outputs :: proc(arena: ^memory.Arena, address: net.Socket_Address,
 		receipt = read_file_bytes(arena, WORK_MACHINE_DIR + "/libraries/scratch_disk.img") or { return "missing library receipt" }
 		if len(receipt) != library_receipt_size(len(targets)) do return "wrong library receipt size"
 	}
-	ws := memory.arena_allocate(arena, lex_evaluator.Declaration_Workspace) or { return "cannot allocate evaluator" }
+	ws    := memory.arena_allocate(arena, lex_evaluator.Declaration_Workspace) or { return "cannot allocate evaluator" }
 	pools := lex_evaluator.declaration_pools_of_scale(0)
 	space := memory.arena_allocate_bytes(arena, lex_evaluator.declaration_workspace_bytes(pools), 64) or { return "cannot allocate Lex workspace" }
 	if !lex_evaluator.declaration_workspace_carve(ws, space, pools) do return "cannot open Lex workspace"
-	config := lex_evaluator.Declaration_Config{has_here = true, here_hash = blake3.hash(source)}
+	config := lex_evaluator.Declaration_Config {has_here = true, here_hash = blake3.hash(source)}
 	evaluation: [pr.MAX_RECIPE_ARG_BYTES]u8
 	outputs := memory.arena_allocate_slice(arena, []Cache_File, len(targets)) or { return "cannot allocate outputs" }
 	digests := memory.arena_allocate_slice(arena, [32]u8, len(targets)) or { return "cannot allocate digests" }
+
 	for &files, position in outputs {
-		name := targets[position]
-		field := fmt_arena(arena, "outputs.{}", name) or { return "missing library path" }
+		name   := targets[position]
+		field  := fmt_arena(arena, "outputs.{}", name) or { return "missing library path" }
 		length := lex_evaluator.declaration_evaluate_to_buffer(ws, string(source), field, config, evaluation[:]) or { return "cannot evaluate library" }
 		names: pr.Entry_Name_Table
-		spec := pr.Recipe_Spec{entry_names = &names}
-		digest := pr.recipe_spec_of_output(evaluation[:length], &spec) or { return "cannot read library recipe" }
-		empty := [1 + size_of(u32)]u8{u8(declaration_eval.Value_Tag.Record)}
-		native := name != "modus_sdk"
+		spec    := pr.Recipe_Spec {entry_names = &names}
+		digest  := pr.recipe_spec_of_output(evaluation[:length], &spec) or { return "cannot read library recipe" }
+		empty   := [1 + size_of(u32)]u8 {u8(declaration_eval.Value_Tag.Record)}
+		native  := name != "modus_sdk"
 		builder := sdk_builder
 		if native do builder = batch.builder
 		if builder != nil && spec.builder_hash != blake3.hash(builder) do return "library builder differs from the catalog"
 		if spec.output_kind != .Tree || spec.builder_source != .Object || spec.builder_hash == {} ||
-		   spec.input_count != (2 if native else 1) || !memory.bytes_equal(spec.arguments[:spec.arguments_length], empty[:]) do return "unexpected library recipe"
+		spec.input_count != (2 if native else 1) || !memory.bytes_equal(spec.arguments[:spec.arguments_length], empty[:]) do return "unexpected library recipe"
 		recipe := memory.arena_allocate_bytes(arena, pr.MAX_RECIPE_OBJECT_BYTES, 8) or { return "cannot allocate recipe" }
-		size := pr.recipe_object_encode(&spec, recipe) or { return "cannot encode recipe" }
+		size   := pr.recipe_object_encode(&spec, recipe) or { return "cannot encode recipe" }
 		// Record every input, the executable builder, the module and its tree.
-		files = memory.arena_allocate_slice(arena, Cache_File, 6 if native else 4) or { return "cannot allocate library closure" }
+		files    = memory.arena_allocate_slice(arena, Cache_File, 6 if native else 4) or { return "cannot allocate library closure" }
 		files[0] = {.Blob, blake3.hash(recipe[:size]), recipe[:size]}
 		files[1] = {.Blob, spec.builder_hash, builder}
 		variant := "sources" if native else "library"
-		input := &spec.inputs[1 if native else 0]
+		input   := &spec.inputs[1 if native else 0]
 		if input.source != .Object || input.kind != .Blob || input.hash == {} ||
-		   string(input.name_bytes[:input.name_length]) != variant do return "unexpected library input"
+		string(input.name_bytes[:input.name_length]) != variant do return "unexpected library input"
 		if native {
 			compiler := &spec.inputs[0]
 			if compiler.source != .Object || compiler.kind != .Blob || compiler.hash == {} ||
-			   string(compiler.name_bytes[:compiler.name_length]) != "compiler" do return "unexpected compiler input"
+			string(compiler.name_bytes[:compiler.name_length]) != "compiler" do return "unexpected compiler input"
 			if !verify && compiler.hash != blake3.hash(batch.seed) do return "compiler differs from the catalog"
 			files[2] = {.Blob, compiler.hash, batch.seed}
 			files[3] = {.Blob, input.hash, nil}
 		}
-		module_index := len(files)-2
-		files[module_index].kind = .Blob
-		files[module_index+1].kind = .Tree
+		module_index := len(files) - 2
+		files[module_index].kind     = .Blob
+		files[module_index + 1].kind = .Tree
 		if !native do files[module_index].hash = input.hash
 		if !verify {
 			data: []u8
+
 			for item in batch.resources {
 				if item.name == name do data = item.data
 			}
+
 			if len(data) == 0 || blake3.hash(data) != input.hash do return "library input differs from the catalog"
 			if !memory.bytes_equal(receipt[:32], digest[:]) do return "guest and host disagree on the recipe"
 			module_hash: blake3.Hash
 			copy(module_hash[:], receipt[64:96])
 			if native {
 				files[3].bytes = data
-				object := blake3_hex(arena, module_hash) or { return "cannot format module hash" }
+				object        := blake3_hex(arena, module_hash) or { return "cannot format module hash" }
 				path := fmt_arena(arena, "{}/{}.module", folder, name) or { return "cannot name compiled module" }
 				if command_store_export(WORK_MACHINE_DIR + "/libraries/data_disk.img", "recipes", object, path) != EXIT_OK do return "cannot export compiled module"
 				data = read_file_bytes(arena, path) or { return "cannot read compiled module" }
 			}
 			if !library_builder.library_valid(data, module_hash) do return "module differs from the guest receipt"
-			entry := tree_hash.tree_entry_make(.Object, "module", module_hash) or { return "cannot make library entry" }
-			tree := memory.arena_allocate_bytes(arena, tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST, 8) or { return "cannot allocate library tree" }
-			written := tree_hash.tree_encode([]tree_hash.Tree_Entry{entry}, tree) or { return "cannot encode library tree" }
-			root := tree_hash.tree_hash(tree[:written]) or { return "cannot hash library tree" }
+			entry   := tree_hash.tree_entry_make(.Object, "module", module_hash) or { return "cannot make library entry" }
+			tree    := memory.arena_allocate_bytes(arena, tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST, 8) or { return "cannot allocate library tree" }
+			written := tree_hash.tree_encode([]tree_hash.Tree_Entry { entry }, tree) or { return "cannot encode library tree" }
+			root    := tree_hash.tree_hash(tree[:written]) or { return "cannot hash library tree" }
 			if !memory.bytes_equal(receipt[32:64], root[:]) do return "guest and host disagree on the library tree"
 			receipt = receipt[96:]
-			files[module_index] = {.Blob, module_hash, data}
-			files[module_index+1] = {.Tree, root, tree[:written]}
+			files[module_index]     = {.Blob, module_hash, data}
+			files[module_index + 1] = {.Tree, root, tree[:written]}
 			out_fmt(arena, "modustool: [PASS] {} recipe, inputs and output tree match the guest receipt\n", name)
 		}
+
 		for previous in digests[:position] do if previous == digest do return "duplicate library recipe"
+
 		digests[position] = digest
 	}
+
 	for byte in receipt do if byte != 0 do return "unexpected data after library receipts"
+
 	if opts.subcommand == "build" do return ""
+
 	for &files, position in outputs {
 		mark := memory.arena_mark(arena)
 		out_fmt(arena, "modustool: {}\n", targets[position])
 		if reason := cache_exchange_output(arena, address, public, key, digests[position], files, verify); len(reason) > 0 do return reason
 		memory.arena_reset(arena, mark)
 	}
+
 	return ""
 }

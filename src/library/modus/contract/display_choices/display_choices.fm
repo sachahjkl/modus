@@ -23,22 +23,22 @@
 // The values cross the call region in the argument of reset, so they are
 // stated; setting_of_word is their border.
 Setting :: enum u32 {
-	Bar_Edge                = 0, // The edge of the screen that holds the bar.
-	Do_Not_Disturb          = 1, // Whether a notification that is not critical shows.
-	Notification_Show_Time  = 2, // How long a card shows, in milliseconds.
-	Magnifier_Factor        = 3, // The factor of the magnifier when the principal turns it on, in eighths.
-	Consent_Arm_Time        = 4, // The arm time of a dialog of the trusted display, never under the one of the contract.
+	Bar_Edge       = 0, // The edge of the screen that holds the bar.
+	Do_Not_Disturb = 1, // Whether a notification that is not critical shows.
+	Notification_Show_Time = 2, // How long a card shows, in milliseconds.
+	Magnifier_Factor       = 3, // The factor of the magnifier when the principal turns it on, in eighths.
+	Consent_Arm_Time       = 4, // The arm time of a dialog of the trusted display, never under the one of the contract.
 }
 
 // The name of each setting: its key in the kept record, and the name of
 // its parameter in the exports of the holder.
 @(rodata)
 SETTING_NAMES := [Setting]string {
-	.Bar_Edge               = "bar_edge",
-	.Do_Not_Disturb         = "do_not_disturb",
+	.Bar_Edge = "bar_edge",
+	.Do_Not_Disturb = "do_not_disturb",
 	.Notification_Show_Time = "notification_show_milliseconds",
-	.Magnifier_Factor       = "magnifier_eighths",
-	.Consent_Arm_Time       = "consent_arm_milliseconds",
+	.Magnifier_Factor = "magnifier_eighths",
+	.Consent_Arm_Time = "consent_arm_milliseconds",
 }
 
 // setting_of_word is the border of a word that names a setting.
@@ -67,22 +67,22 @@ CONSENT_ARM_MILLISECONDS_MOST :: powerbox.CONSENT_ARM_MILLISECONDS_MOST
 
 // The choices in force of the role, each with the layer that gives it.
 Choices :: struct {
-	bar_edge:                       desktop_shell.Bar_Position,
-	do_not_disturb:                 Do_Not_Disturb,
+	bar_edge:       desktop_shell.Bar_Position,
+	do_not_disturb: Do_Not_Disturb,
 	notification_show_milliseconds: u64,
-	magnifier_eighths:              u64,
-	consent_arm_milliseconds:       u64,
-	layers:                         [Setting]chosen_values.Layer,
+	magnifier_eighths:        u64,
+	consent_arm_milliseconds: u64,
+	layers: [Setting]chosen_values.Layer,
 }
 
 // The defaults of the contract: what holds while the principal chose
 // nothing.
 CONTRACT_DEFAULTS :: Choices {
-	bar_edge                       = .Top,
-	do_not_disturb                 = .Off,
+	bar_edge       = .Top,
+	do_not_disturb = .Off,
 	notification_show_milliseconds = notifications.SHOW_MILLISECONDS_DEFAULT,
-	magnifier_eighths              = MAGNIFIER_EIGHTHS_DEFAULT,
-	consent_arm_milliseconds       = CONSENT_ARM_MILLISECONDS_LEAST,
+	magnifier_eighths        = MAGNIFIER_EIGHTHS_DEFAULT,
+	consent_arm_milliseconds = CONSENT_ARM_MILLISECONDS_LEAST,
 }
 
 // word_valid is the one border of a value of a setting: the setter calls it
@@ -110,11 +110,11 @@ word_valid :: proc "contextless" (setting: Setting, word: u64) -> bool {
 // The border of the word of each setting, for the precedence.
 @(rodata)
 setting_borders := [Setting]proc "contextless" (word: u64) -> bool {
-	.Bar_Edge               = proc "contextless" (word: u64) -> bool {return word_valid(.Bar_Edge, word)},
-	.Do_Not_Disturb         = proc "contextless" (word: u64) -> bool {return word_valid(.Do_Not_Disturb, word)},
-	.Notification_Show_Time = proc "contextless" (word: u64) -> bool {return word_valid(.Notification_Show_Time, word)},
-	.Magnifier_Factor       = proc "contextless" (word: u64) -> bool {return word_valid(.Magnifier_Factor, word)},
-	.Consent_Arm_Time       = proc "contextless" (word: u64) -> bool {return word_valid(.Consent_Arm_Time, word)},
+	.Bar_Edge = proc "contextless" (word: u64) -> bool { return word_valid(.Bar_Edge, word) },
+	.Do_Not_Disturb = proc "contextless" (word: u64) -> bool { return word_valid(.Do_Not_Disturb, word) },
+	.Notification_Show_Time = proc "contextless" (word: u64) -> bool { return word_valid(.Notification_Show_Time, word) },
+	.Magnifier_Factor = proc "contextless" (word: u64) -> bool { return word_valid(.Magnifier_Factor, word) },
+	.Consent_Arm_Time = proc "contextless" (word: u64) -> bool { return word_valid(.Consent_Arm_Time, word) },
 }
 
 // setting_locked says if the plan locks a setting of the role: the setter
@@ -134,6 +134,7 @@ first_locked :: proc "contextless" (plan: plan_values.Owner_Values, presences: [
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -160,6 +161,7 @@ word_of :: proc "contextless" (choices: Choices, setting: Setting) -> u64 {
 // choice, and the caller keeps it as it was: a later release may know it.
 choices_of_record :: proc "contextless" (record: chosen_values.Record, plan: plan_values.Owner_Values = {}) -> Choices {
 	choices := CONTRACT_DEFAULTS
+
 	for setting in Setting {
 		// The precedence: a lock of the plan, a choice of the principal, a
 		// default of the plan, the default of the contract.
@@ -181,12 +183,13 @@ choices_of_record :: proc "contextless" (record: chosen_values.Record, plan: pla
 			choices.consent_arm_milliseconds = word
 		}
 	}
+
 	return choices
 }
 
 // Why a call of a setter changes nothing.
 Set_Problem :: enum u8 {
-	None          = 0,
+	None = 0,
 	Nothing_Given = 1, // Each optional parameter is absent.
 	Bad_Value     = 2, // A word that names no member, or a number out of its range: refused_argument names it, from 1.
 }
@@ -195,16 +198,16 @@ Set_Problem :: enum u8 {
 // each setting is optional, a Presence word then its value
 // (src/md/features/module_settings.md, "The description of a parameter").
 Set_Arguments :: struct {
-	bar_edge_presence:                       module.Presence,
-	bar_edge:                                desktop_shell.Bar_Position,
-	do_not_disturb_presence:                 module.Presence,
-	do_not_disturb:                          Do_Not_Disturb,
+	bar_edge_presence: module.Presence,
+	bar_edge: desktop_shell.Bar_Position,
+	do_not_disturb_presence: module.Presence,
+	do_not_disturb: Do_Not_Disturb,
 	notification_show_milliseconds_presence: module.Presence,
-	notification_show_milliseconds:          i64,
-	magnifier_eighths_presence:              module.Presence,
-	magnifier_eighths:                       i64,
-	consent_arm_milliseconds_presence:       module.Presence,
-	consent_arm_milliseconds:                i64,
+	notification_show_milliseconds: i64,
+	magnifier_eighths_presence:     module.Presence,
+	magnifier_eighths: i64,
+	consent_arm_milliseconds_presence: module.Presence,
+	consent_arm_milliseconds: i64,
 }
 
 // changes_of_set gives the changes of one call of the setter, from its
@@ -223,7 +226,7 @@ changes_of_set :: proc "contextless" (arguments: Set_Arguments) -> (changes: [le
 	edge, edge_given, edge_ok := module.optional_member_of_arguments(arguments.bar_edge_presence, arguments.bar_edge)
 	words[.Bar_Edge] = {u64(edge), edge_given, edge_ok}
 	quiet, quiet_given, quiet_ok := module.optional_member_of_arguments(arguments.do_not_disturb_presence, arguments.do_not_disturb)
-	words[.Do_Not_Disturb] = {u64(quiet), quiet_given, quiet_ok}
+	words[.Do_Not_Disturb]        = {u64(quiet), quiet_given, quiet_ok}
 	Integers :: struct {
 		setting:  Setting,
 		presence: module.Presence,
@@ -234,12 +237,14 @@ changes_of_set :: proc "contextless" (arguments: Set_Arguments) -> (changes: [le
 		{.Magnifier_Factor, arguments.magnifier_eighths_presence, arguments.magnifier_eighths},
 		{.Consent_Arm_Time, arguments.consent_arm_milliseconds_presence, arguments.consent_arm_milliseconds},
 	}
+
 	for item in integers {
 		value, given, ok := module.optional_integer_of_arguments(item.presence, item.value)
 		// A negative number is out of each range: its word would read as a
 		// large one.
 		words[item.setting] = {u64(max(value, 0)), given, ok && value >= 0}
 	}
+
 	for setting in Setting {
 		item := words[setting]
 		if !item.ok || item.given && !word_valid(setting, item.word) {
@@ -247,9 +252,10 @@ changes_of_set :: proc "contextless" (arguments: Set_Arguments) -> (changes: [le
 		}
 		if item.given {
 			changes[count] = {name = SETTING_NAMES[setting], kind = .Choose, value = item.word}
-			count += 1
+			count         += 1
 		}
 	}
+
 	if count == 0 {
 		return {}, 0, 0, .Nothing_Given
 	}

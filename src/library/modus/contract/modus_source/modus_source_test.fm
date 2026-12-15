@@ -11,26 +11,26 @@ _rt :: #import "base:runtime"
 
 @(private = "file")
 test_hash :: proc(label: string) -> blake3.Hash {
-	return blake3.hash(transmute([]u8)label)
+	return blake3.hash(transmute([]u8) label)
 }
 
 @(private = "file")
 make_tree_node :: proc(buf: []u8, name: string, target: blake3.Hash) -> (node: []u8, hash: blake3.Hash) {
-	entry, _ := tree_hash.tree_entry_make(.Object, name, target)
-	written, _ := tree_hash.tree_encode([]tree_hash.Tree_Entry{entry}, buf)
-	hash, _ = tree_hash.tree_hash(buf[:written])
+	entry, _   := tree_hash.tree_entry_make(.Object, name, target)
+	written, _ := tree_hash.tree_encode([]tree_hash.Tree_Entry {entry}, buf)
+	hash, _     = tree_hash.tree_hash(buf[:written])
 	return buf[:written], hash
 }
 
 @(test)
 modus_source_refuses_corrupt_and_invalid_inputs_then_round_trips :: proc(t: ^testing.T) {
-	blob_bytes := transmute([]u8)string("lexicon { source = here(), outputs = {} }\n")
-	blob_hash := blake3.hash(blob_bytes)
+	blob_bytes := transmute([]u8) string("lexicon { source = here(), outputs = {} }\n")
+	blob_hash  := blake3.hash(blob_bytes)
 	node_buf: [tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST]u8
 	node_bytes, node_hash := make_tree_node(node_buf[:], "lexicon.lex", blob_hash)
 
-	r_low := Realisation_Entry{recipe_hash = test_hash("recipe_a"), module_hash = test_hash("mod_a")}
-	r_high := Realisation_Entry{recipe_hash = test_hash("recipe_b"), module_hash = test_hash("mod_b")}
+	r_low  := Realisation_Entry {recipe_hash = test_hash("recipe_a"), module_hash = test_hash("mod_a")}
+	r_high := Realisation_Entry {recipe_hash = test_hash("recipe_b"), module_hash = test_hash("mod_b")}
 	if hash_compare(r_low.recipe_hash, r_high.recipe_hash) > 0 {
 		r_low, r_high = r_high, r_low
 	}
@@ -58,15 +58,15 @@ modus_source_refuses_corrupt_and_invalid_inputs_then_round_trips :: proc(t: ^tes
 	testing.expect_value(t, ref, Refusal.Unsorted_Entries)
 
 	dup_reals := Realisation_Entry.[r_low, r_low]
-	_, ref = encode(buf, node_hash, dup_reals[:], objs[:])
+	_, ref     = encode(buf, node_hash, dup_reals[:], objs[:])
 	testing.expect_value(t, ref, Refusal.Duplicate_Entry)
 
 	bad_obj := Object_Entry.[{kind = .Blob, hash = node_hash, bytes = blob_bytes}]
-	_, ref = encode(buf, node_hash, reals[:], bad_obj[:])
+	_, ref   = encode(buf, node_hash, reals[:], bad_obj[:])
 	testing.expect_value(t, ref, Refusal.Bad_Object_Hash)
 
 	bad_kind := Object_Entry.[{kind = Object_Kind(99), hash = blob_hash, bytes = blob_bytes}]
-	_, ref = encode(buf, node_hash, reals[:], bad_kind[:])
+	_, ref    = encode(buf, node_hash, reals[:], bad_kind[:])
 	testing.expect_value(t, ref, Refusal.Unknown_Object_Kind)
 
 	// Valid encode and round-trip lookups.
@@ -104,7 +104,7 @@ modus_source_refuses_corrupt_and_invalid_inputs_then_round_trips :: proc(t: ^tes
 	defer _rt.heap_free(raw_data(mutated))
 	copy(mutated, buf[:written])
 	mutated[0] = 'X'
-	_, ref = validate(mutated)
+	_, ref     = validate(mutated)
 	testing.expect_value(t, ref, Refusal.Bad_Header)
 
 	copy(mutated, buf[:written])

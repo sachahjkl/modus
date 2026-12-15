@@ -19,15 +19,15 @@
 
 MODUSTOOL_VERSION :: "0.4.1"
 
-EXIT_OK      :: 0
+EXIT_OK :: 0
 EXIT_FAILURE :: 1
-EXIT_USAGE   :: 2
+EXIT_USAGE :: 2
 
 // Linux x86-64 syscalls not yet wrapped in `formula:os` / `formula:linux`.
-SYS_KILL    :: uintptr(62)
+SYS_KILL :: uintptr(62)
 SYS_SYMLINK :: uintptr(88)
-SYS_CHMOD   :: uintptr(90)
-SIGKILL     :: uintptr(9)
+SYS_CHMOD :: uintptr(90)
+SIGKILL :: uintptr(9)
 
 // Parsed CLI command selector.
 Cli_Command :: enum u8 {
@@ -73,23 +73,23 @@ Cli_Command :: enum u8 {
 
 // Parsed CLI options shared across subcommands.
 Cli_Options :: struct {
-	command:           Cli_Command,
-	subcommand:        string,
-	release:           bool,
-	formula_all:       bool,
-	clean:             bool,
-	check_only:        bool,
-	jobs:              int,
-	timeout_seconds:   int,
-	max_requests:      int,
-	size_mib:          int,
-	module_filter:     string,
-	test_filter:       string,
-	out_dir:           string,
-	site_address:      string,
-	out_path:          string,
-	system_path:       string,
-	listen_addr:        string,
+	command:     Cli_Command,
+	subcommand:  string,
+	release:     bool,
+	formula_all: bool,
+	clean:       bool,
+	check_only:  bool,
+	jobs:        int,
+	timeout_seconds: int,
+	max_requests:    int,
+	size_mib:        int,
+	module_filter:   string,
+	test_filter:     string,
+	out_dir:         string,
+	site_address:    string,
+	out_path:        string,
+	system_path:     string,
+	listen_addr:     string,
 	status_listen_addr: string,
 	cache_endpoint:     string,
 	installed_path:     string,
@@ -98,9 +98,9 @@ Cli_Options :: struct {
 	quic_connections:   int,
 	authorized_keys:    []string,
 	signer_keys:        []string,
-	cache_dir:          string,
-	boot_image_path:   string,
-	efi_path:          string,
+	cache_dir:       string,
+	boot_image_path: string,
+	efi_path:        string,
 	linux_rootfs_path: string,
 	yes_wipe_device:   bool,
 	update_esp:        bool,
@@ -110,24 +110,24 @@ Cli_Options :: struct {
 
 // Resolved host toolchain paths discovered from environment and PATH.
 Toolchain :: struct {
-	formula_bin:         string,
-	formula_library:     string,
-	formula_source:      string,
-	lex_bin:             string,
-	clang_bin:           string,
-	chibicc_bin:         string,
-	as_bin:              string,
-	ld_bin:              string,
-	nasm_bin:            string,
-	lld_bin:             string,
-	objdump_bin:         string,
-	qemu_bin:            string,
-	ovmf_code:           string,
-	ovmf_vars:           string,
+	formula_bin:     string,
+	formula_library: string,
+	formula_source:  string,
+	lex_bin:         string,
+	clang_bin:       string,
+	chibicc_bin:     string,
+	as_bin:      string,
+	ld_bin:      string,
+	nasm_bin:    string,
+	lld_bin:     string,
+	objdump_bin: string,
+	qemu_bin:    string,
+	ovmf_code:   string,
+	ovmf_vars:   string,
 	stage0_posix_source: string,
-	mes_source: string,
+	mes_source:   string,
 	nyacc_source: string,
-	tcc_source: string,
+	tcc_source:   string,
 }
 
 // ============================================================================
@@ -166,9 +166,9 @@ format_duration_ms :: proc(arena: ^memory.Arena, elapsed_ns: i64) -> string {
 	ns := elapsed_ns
 	if ns < 0 do ns = 0
 	tenths := (ns + 50_000) / 100_000
-	whole := tenths / 10
-	frac := tenths % 10
-	text := format.to_string("{}.{} ms", whole, frac, allocator = memory.arena_allocator(arena))
+	whole  := tenths / 10
+	frac   := tenths % 10
+	text   := format.to_string("{}.{} ms", whole, frac, allocator = memory.arena_allocator(arena))
 	if len(text) == 0 do return "0.0 ms"
 	return text
 }
@@ -176,18 +176,20 @@ format_duration_ms :: proc(arena: ^memory.Arena, elapsed_ns: i64) -> string {
 // Formats a 32-byte BLAKE3 digest into 64 lowercase hexadecimal ASCII characters.
 blake3_hex :: proc(arena: ^memory.Arena, digest: blake3.Digest) -> (hex: string, ok: bool) {
 	alphabet := "0123456789abcdef"
-	buf := memory.arena_allocate_bytes(arena, 64, 1) or { return "", false }
-	for i in 0 ..< 32 {
+	buf      := memory.arena_allocate_bytes(arena, 64, 1) or { return "", false }
+
+	for i in 0..<32 {
 		b := digest[i]
 		buf[i * 2 + 0] = alphabet[b >> 4]
 		buf[i * 2 + 1] = alphabet[b & 0x0F]
 	}
-	return transmute(string)buf, true
+
+	return transmute(string) buf, true
 }
 
 // Returns the first 16 hex characters of a BLAKE3 digest for concise logs.
 blake3_short_hex :: proc(arena: ^memory.Arena, data: []u8) -> string {
-	digest := blake3.hash(data)
+	digest   := blake3.hash(data)
 	full, ok := blake3_hex(arena, digest)
 	if !ok || len(full) < 16 do return "0000000000000000"
 	return full[:16]
@@ -203,9 +205,13 @@ make_symlink :: proc(target: string, link_path: string) -> bool {
 	_ = os.remove(link_path)
 	c_target: [1024]u8
 	c_link: [1024]u8
-	for i in 0 ..< len(target) do c_target[i] = target[i]
+
+	for i in 0..<len(target) do c_target[i] = target[i]
+
 	c_target[len(target)] = 0
-	for i in 0 ..< len(link_path) do c_link[i] = link_path[i]
+
+	for i in 0..<len(link_path) do c_link[i] = link_path[i]
+
 	c_link[len(link_path)] = 0
 	return i64(intrinsics.syscall(SYS_SYMLINK, uintptr(&c_target[0]), uintptr(&c_link[0]))) == 0
 }
@@ -214,7 +220,9 @@ make_symlink :: proc(target: string, link_path: string) -> bool {
 chmod_exec :: proc(file_path: string) -> bool {
 	if len(file_path) == 0 || len(file_path) >= 1024 do return false
 	c_path: [1024]u8
-	for i in 0 ..< len(file_path) do c_path[i] = file_path[i]
+
+	for i in 0..<len(file_path) do c_path[i] = file_path[i]
+
 	c_path[len(file_path)] = 0
 	return i64(intrinsics.syscall(SYS_CHMOD, uintptr(&c_path[0]), uintptr(0o755))) == 0
 }
@@ -229,16 +237,18 @@ remove_all :: proc(target: string) -> bool {
 // Reads a file into arena as a UTF-8 string.
 read_text_file :: proc(arena: ^memory.Arena, file_path: string) -> (text: string, ok: bool) {
 	bytes := os.read_entire_file(file_path, memory.arena_allocator(arena)) or { return "", false }
-	return transmute(string)bytes, true
+	return transmute(string) bytes, true
 }
 
 file_read_exact :: proc(file: os.File, offset: int, data: []u8) -> bool {
 	start := 0
+
 	for start < len(data) {
 		count, issue := os.read_at(file, data[start:], i64(offset + start))
 		if count == 0 || (issue != .None && issue != .EOF) do return false
 		start += count
 	}
+
 	return true
 }
 
@@ -250,7 +260,7 @@ read_file_bytes :: proc(arena: ^memory.Arena, file_path: string) -> (bytes: []u8
 
 // Writes a UTF-8 string to a file.
 write_text_file :: proc(file_path: string, text: string) -> bool {
-	return os.write_entire_file(file_path, transmute([]u8)text) == .None
+	return os.write_entire_file(file_path, transmute([]u8) text) == .None
 }
 
 // Checks whether a path is a regular file (exists and is not a directory).
@@ -287,13 +297,15 @@ run_capture :: proc(
 	working_dir: string = "",
 	env: []string = nil,
 ) -> (result: os.Process_Output, ok: bool) {
-	cmd := memory.arena_allocate_slice(arena, string, 1 + len(args)) or { return os.Process_Output{}, false }
+	cmd   := memory.arena_allocate_slice(arena, string, 1 + len(args)) or { return os.Process_Output {}, false }
 	cmd[0] = executable
-	for i in 0 ..< len(args) {
+
+	for i in 0..<len(args) {
 		cmd[i + 1] = args[i]
 	}
+
 	out, err := os.process_run(
-		os.Process_Desc{working_dir = working_dir, command = cmd, env = env},
+		os.Process_Desc {working_dir = working_dir, command = cmd, env = env},
 		memory.arena_allocator(arena),
 	)
 	return out, err == .None
@@ -308,12 +320,14 @@ run_process_inherit :: proc(
 ) -> (exit_code: int, ok: bool) {
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
-	cmd := memory.arena_allocate_slice(arena, string, 1 + len(args)) or { return -1, false }
+	cmd   := memory.arena_allocate_slice(arena, string, 1 + len(args)) or { return -1, false }
 	cmd[0] = executable
-	for i in 0 ..< len(args) {
+
+	for i in 0..<len(args) {
 		cmd[i + 1] = args[i]
 	}
-	handle := os.process_start(os.Process_Desc{working_dir = working_dir, command = cmd, env = env}) or { return -1, false }
+
+	handle := os.process_start(os.Process_Desc { working_dir = working_dir, command = cmd, env = env }) or { return -1, false }
 	state, wait_err := os.process_wait(&handle)
 	_ = os.process_close(&handle)
 	if wait_err != .None do return -1, false
@@ -340,13 +354,15 @@ sb_append_bytes :: proc(b: ^strings.Builder, data: []u8) -> bool {
 
 // Returns true if text contains any byte from chars.
 contains_any_byte :: proc "contextless" (text: string, chars: string) -> bool {
-	t := transmute([]u8)text
-	c := transmute([]u8)chars
+	t := transmute([]u8) text
+	c := transmute([]u8) chars
+
 	for tb in t {
 		for cb in c {
 			if tb == cb do return true
 		}
 	}
+
 	return false
 }
 
@@ -354,51 +370,61 @@ contains_any_byte :: proc "contextless" (text: string, chars: string) -> bool {
 last_index_string :: proc "contextless" (text: string, needle: string) -> int {
 	if len(needle) == 0 do return len(text)
 	if len(needle) > len(text) do return -1
-	t := transmute([]u8)text
-	n := transmute([]u8)needle
+	t := transmute([]u8) text
+	n := transmute([]u8) needle
+
 	for start := len(t) - len(n); start >= 0; start -= 1 {
-		if memory.bytes_equal(t[start : start + len(n)], n) {
+		if memory.bytes_equal(t[start:start + len(n)], n) {
 			return start
 		}
 	}
+
 	return -1
 }
 
 // Trims trailing occurrences of any byte in cutset.
 trim_right_bytes :: proc "contextless" (text: string, cutset: string) -> string {
-	t := transmute([]u8)text
-	c := transmute([]u8)cutset
+	t   := transmute([]u8) text
+	c   := transmute([]u8) cutset
 	end := len(t)
+
 	for end > 0 {
 		matched := false
+
 		for cb in c {
 			if t[end - 1] == cb {
 				matched = true
 				break
 			}
 		}
+
 		if !matched do break
 		end -= 1
 	}
+
 	return text[:end]
 }
 
 // Trims leading occurrences of any byte in cutset.
 trim_left_bytes :: proc "contextless" (text: string, cutset: string) -> string {
-	t := transmute([]u8)text
-	c := transmute([]u8)cutset
+	t     := transmute([]u8) text
+	c     := transmute([]u8) cutset
 	start := 0
+
 	for start < len(t) {
 		matched := false
+
 		for cb in c {
 			if t[start] == cb {
 				matched = true
 				break
 			}
 		}
+
 		if !matched do break
 		start += 1
 	}
+
 	return text[start:]
 }
 
@@ -408,18 +434,20 @@ append_quoted_literal :: module_program.append_quoted_literal
 // Computes the lowercase ASCII slug used to compare roadmap/changelog summaries.
 text_slug :: proc(arena: ^memory.Arena, text: string) -> string {
 	builder := strings.builder_make(0, memory.arena_allocator(arena))
-	in_sep := true
-	bytes := transmute([]u8)text
+	in_sep  := true
+	bytes   := transmute([]u8) text
+
 	for ch in bytes {
 		lower := strings.ascii_lower_byte(ch)
 		if (lower >= 'a' && lower <= 'z') || (lower >= '0' && lower <= '9') {
-			_ = sb_append_byte(&builder, lower)
+			_      = sb_append_byte(&builder, lower)
 			in_sep = false
 		} else if !in_sep {
-			_ = sb_append_byte(&builder, '-')
+			_      = sb_append_byte(&builder, '-')
 			in_sep = true
 		}
 	}
+
 	s := strings.to_string(&builder)
 	return trim_right_bytes(s, "-")
 }
@@ -431,6 +459,7 @@ text_slug :: proc(arena: ^memory.Arena, text: string) -> string {
 find_on_path :: proc(arena: ^memory.Arena, path_env: string, name: string) -> string {
 	if len(path_env) == 0 || len(name) == 0 do return ""
 	dirs := split_by_byte(arena, path_env, ':') or { return "" }
+
 	for dir in dirs {
 		if len(dir) == 0 do continue
 		candidate := join_path(arena, dir, name) or { continue }
@@ -438,12 +467,13 @@ find_on_path :: proc(arena: ^memory.Arena, path_env: string, name: string) -> st
 			return candidate
 		}
 	}
+
 	return ""
 }
 
 discover_toolchain :: proc(arena: ^memory.Arena) -> Toolchain {
 	tc: Toolchain
-	alloc := memory.arena_allocator(arena)
+	alloc       := memory.arena_allocator(arena)
 	path_env, _ := os.lookup_env("PATH", alloc)
 
 	if bin, ok := os.lookup_env("FORMULA_BIN", alloc); ok && is_regular_file(bin) {
@@ -455,8 +485,8 @@ discover_toolchain :: proc(arena: ^memory.Arena) -> Toolchain {
 	if lib, ok := os.lookup_env("FORMULA_LIBRARY", alloc); ok && os.is_dir(lib) {
 		tc.formula_library = lib
 	} else if len(tc.formula_bin) > 0 {
-		bin_dir := path.parent(tc.formula_bin)
-		parent_dir := path.parent(bin_dir)
+		bin_dir        := path.parent(tc.formula_bin)
+		parent_dir     := path.parent(bin_dir)
 		probe, join_ok := join_path(arena, parent_dir, "share/formula/library")
 		if join_ok && os.is_dir(probe) {
 			tc.formula_library = probe
@@ -471,20 +501,20 @@ discover_toolchain :: proc(arena: ^memory.Arena) -> Toolchain {
 	} else {
 		tc.lex_bin = find_on_path(arena, path_env, "lex")
 	}
-	tc.clang_bin = find_on_path(arena, path_env, "clang")
-	tc.chibicc_bin = find_on_path(arena, path_env, "chibicc")
-	tc.as_bin = find_on_path(arena, path_env, "as")
-	tc.ld_bin = find_on_path(arena, path_env, "ld")
-	tc.nasm_bin = find_on_path(arena, path_env, "nasm")
-	tc.lld_bin = find_on_path(arena, path_env, "ld.lld")
-	tc.objdump_bin = find_on_path(arena, path_env, "llvm-objdump")
-	tc.qemu_bin = find_on_path(arena, path_env, "qemu-system-x86_64")
+	tc.clang_bin    = find_on_path(arena, path_env, "clang")
+	tc.chibicc_bin  = find_on_path(arena, path_env, "chibicc")
+	tc.as_bin       = find_on_path(arena, path_env, "as")
+	tc.ld_bin       = find_on_path(arena, path_env, "ld")
+	tc.nasm_bin     = find_on_path(arena, path_env, "nasm")
+	tc.lld_bin      = find_on_path(arena, path_env, "ld.lld")
+	tc.objdump_bin  = find_on_path(arena, path_env, "llvm-objdump")
+	tc.qemu_bin     = find_on_path(arena, path_env, "qemu-system-x86_64")
 	tc.ovmf_code, _ = os.lookup_env("OVMF_CODE", alloc)
 	tc.ovmf_vars, _ = os.lookup_env("OVMF_VARS", alloc)
 	tc.stage0_posix_source, _ = os.lookup_env("STAGE0_POSIX_SOURCE", alloc)
-	tc.mes_source, _ = os.lookup_env("MES_SOURCE", alloc)
+	tc.mes_source, _   = os.lookup_env("MES_SOURCE", alloc)
 	tc.nyacc_source, _ = os.lookup_env("NYACC_SOURCE", alloc)
-	tc.tcc_source, _ = os.lookup_env("TCC_SOURCE", alloc)
+	tc.tcc_source, _   = os.lookup_env("TCC_SOURCE", alloc)
 	return tc
 }
 
@@ -575,7 +605,7 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 			opts.error_message = "usb-kit needs create or check and a directory"
 			return opts
 		}
-		opts.command = .Usb_Kit_Create if args[1] == "create" else .Usb_Kit_Check
+		opts.command    = .Usb_Kit_Create if args[1] == "create" else .Usb_Kit_Check
 		opts.positional = args[2:]
 		return opts
 	case "hardware":
@@ -612,10 +642,11 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		return opts
 	}
 
-	pos := collections.array_make(string, 0, memory.arena_allocator(arena))
+	pos       := collections.array_make(string, 0, memory.arena_allocator(arena))
 	auth_keys := collections.array_make(string, 0, memory.arena_allocator(arena))
 	sign_keys := collections.array_make(string, 0, memory.arena_allocator(arena))
-	i := 1
+	i         := 1
+
 	for i < len(args) {
 		arg := args[i]
 		if arg == "--release" {
@@ -629,7 +660,7 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		} else if arg == "--check" {
 			opts.check_only = true
 		} else if arg == "--installed" {
-			if i + 1 >= len(args) || len(args[i+1]) == 0 || opts.installed_path != "" {
+			if i + 1 >= len(args) || len(args[i + 1]) == 0 || opts.installed_path != "" {
 				opts.error_message = "give one signed module pack after --installed"
 				return opts
 			}
@@ -642,7 +673,7 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 			}
 			i += 1
 			opts.out_path = args[i]
-			opts.out_dir = args[i]
+			opts.out_dir  = args[i]
 		} else if strings.has_prefix(arg, "--out=") {
 			val := arg[len("--out="):]
 			if len(val) == 0 {
@@ -650,7 +681,7 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 				return opts
 			}
 			opts.out_path = val
-			opts.out_dir = val
+			opts.out_dir  = val
 		} else if arg == "--system" {
 			if i + 1 >= len(args) {
 				opts.error_message = "`--system` requires a directory argument"
@@ -731,7 +762,7 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 				return opts
 			}
 			i += 1
-			_ = collections.append(&auth_keys, args[i])
+			_  = collections.append(&auth_keys, args[i])
 		} else if strings.has_prefix(arg, "--authorized-key=") {
 			val := arg[len("--authorized-key="):]
 			if len(val) == 0 {
@@ -745,7 +776,7 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 				return opts
 			}
 			i += 1
-			_ = collections.append(&sign_keys, args[i])
+			_  = collections.append(&sign_keys, args[i])
 		} else if strings.has_prefix(arg, "--signer-key=") {
 			val := arg[len("--signer-key="):]
 			if len(val) == 0 {
@@ -920,15 +951,16 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		}
 		i += 1
 	}
-	opts.positional = collections.to_slice(&pos)
+
+	opts.positional      = collections.to_slice(&pos)
 	opts.authorized_keys = collections.to_slice(&auth_keys)
-	opts.signer_keys = collections.to_slice(&sign_keys)
+	opts.signer_keys     = collections.to_slice(&sign_keys)
 	if opts.command == .Cache_Modules && opts.out_path != "" && (!opts.release || opts.subcommand != "verify") {
 		opts.error_message = "use --out with cache-modules verify --release"
 	}
 	if opts.installed_path != "" && (!opts.release ||
-	   !(opts.command == .Build && opts.subcommand == "desktop" ||
-	     opts.command == .Machine && (opts.subcommand == "development" || opts.subcommand == "recipes" || opts.subcommand == "desktop" || opts.subcommand == "install"))) {
+		!(opts.command == .Build && opts.subcommand == "desktop" ||
+			opts.command == .Machine && (opts.subcommand == "development" || opts.subcommand == "recipes" || opts.subcommand == "desktop" || opts.subcommand == "install"))) {
 		opts.error_message = "--installed needs a release desktop, installer, development or recipes test"
 	}
 	return opts
@@ -949,7 +981,7 @@ Parallel_Pool_State :: struct {
 	completed:        Atomic(int),
 	callback:         Parallel_Task_Proc,
 	user_data:        rawptr,
-	lock:             sync.Spin_Lock,
+	lock: sync.Spin_Lock,
 }
 
 @(private)
@@ -991,10 +1023,10 @@ run_parallel_tasks :: proc(
 	if workers > 32 do workers = 32
 
 	state: Parallel_Pool_State
-	state.task_count = task_count
+	state.task_count       = task_count
 	state.worker_arena_cap = worker_arena_bytes
-	state.callback = callback
-	state.user_data = user_data
+	state.callback         = callback
+	state.user_data        = user_data
 
 	if workers <= 1 {
 		parallel_worker_entry(rawptr(&state))
@@ -1003,20 +1035,24 @@ run_parallel_tasks :: proc(
 
 	handles: [32]threads.Thread
 	spawned := 0
-	for i in 0 ..< workers {
+
+	for i in 0..<workers {
 		handle, ok := threads.thread_spawn(parallel_worker_entry, rawptr(&state))
 		if ok {
 			handles[spawned] = handle
-			spawned += 1
+			spawned         += 1
 		}
 	}
+
 	if spawned == 0 {
 		// Fallback to current thread if OS thread spawn failed.
 		parallel_worker_entry(rawptr(&state))
 		return state.completed.load(.Acquire)
 	}
-	for i in 0 ..< spawned {
+
+	for i in 0..<spawned {
 		_ = threads.thread_join(&handles[i])
 	}
+
 	return state.completed.load(.Acquire)
 }

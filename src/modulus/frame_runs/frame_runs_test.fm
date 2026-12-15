@@ -16,9 +16,9 @@ Test_Machine :: struct {
 
 @(private = "file")
 make_machine :: proc(frame_count: u64, budget_capacity: u64, supports_1g: bool) -> Test_Machine {
-	words := int((frame_count + 63) / 64)
+	words  := int((frame_count + 63) / 64)
 	layout := layout_of(frame_count, budget_capacity)
-	total := words * size_of(u64) + int(layout.total_bytes) + 4096
+	total  := words * size_of(u64) + int(layout.total_bytes) + 4096
 	slab, alloc_ok := os.memory_allocate(total)
 	assert(alloc_ok)
 	arena := memory.arena_make(slab)
@@ -40,21 +40,21 @@ make_machine :: proc(frame_count: u64, budget_capacity: u64, supports_1g: bool) 
 @(private = "file")
 destroy_machine :: proc(m: ^Test_Machine) {
 	if len(m.slab) > 0 {
-		_ = os.memory_free(m.slab)
+		_      = os.memory_free(m.slab)
 		m.slab = nil
 	}
 }
 
 @(private = "file")
 bitmap_set_range :: proc(bits: []u64, first: u64, count: u64) {
-	for f in first ..< first + count {
+	for f in first..<first + count {
 		bits[f / 64] |= u64(1) << (f % 64)
 	}
 }
 
 @(private = "file")
 bitmap_clear_range :: proc(bits: []u64, first: u64, count: u64) {
-	for f in first ..< first + count {
+	for f in first..<first + count {
 		bits[f / 64] &~= u64(1) << (f % 64)
 	}
 }
@@ -74,7 +74,7 @@ edges_and_refusals :: proc(t: ^testing.T) {
 	testing.expect(t, !table_bind(&small_table, short_buf, RUN_2M_PAGES * 4, 8, true))
 	zero_table: Table
 	zero_layout := layout_of(0, 4)
-	zero_buf := short_slab[:int(zero_layout.total_bytes)]
+	zero_buf    := short_slab[:int(zero_layout.total_bytes)]
 	testing.expect(t, table_bind(&zero_table, zero_buf, 0, 4, true))
 	table_init(&zero_table, nil)
 	testing.expect(t, zero_table.block_2m_count == 0 && zero_table.block_1g_count == 0 && zero_table.free_runs_2m == 0 && zero_table.free_runs_1g == 0)

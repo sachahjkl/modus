@@ -14,7 +14,7 @@ pr :: #import "modus:contract/plans_recipes"
 
 // sandbox_entries_realise resolves each output entry of the sandbox of spec.
 sandbox_entries_realise :: proc "contextless" (state: ^Recipes_State, spec: ^pr.Recipe_Spec, sandbox: ^pr.Builder_Sandbox_Spec, policy: object_cache.Substitution_Policy) -> pr.Recipe_Refusal {
-	for index in 0 ..< int(sandbox.input_count) {
+	for index in 0..<int(sandbox.input_count) {
 		input := &sandbox.inputs[index]
 		switch input.source {
 		case .Object:
@@ -28,6 +28,7 @@ sandbox_entries_realise :: proc "contextless" (state: ^Recipes_State, spec: ^pr.
 			}
 		}
 	}
+
 	switch spec.builder_source {
 	case .Object:
 	case .Output_Entry:
@@ -63,7 +64,7 @@ entry_realise :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash,
 	if known == nil && state.remote_cache_fetch != nil && policy.mode != .Build_Only {
 		fetched: object_cache.Realisation_Record
 		length: u64
-		cache_policy := object_cache.Substitution_Policy{mode = .Prefer_Cache, trusted_signers = policy.trusted_signers}
+		cache_policy := object_cache.Substitution_Policy {mode = .Prefer_Cache, trusted_signers = policy.trusted_signers}
 		found := state.remote_cache_fetch(state, .Tree, recipe, cache_policy, &fetched, &length, state.remote_cache_user) or fetch_refusal {
 			return {}, {}, fetch_refusal
 		}
@@ -83,7 +84,8 @@ entry_realise :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash,
 	// The node of the output, then the node of the part that holds name
 	// when the output is a large folder.
 	node_hash := known.record.output_hash
-	for _ in 0 ..= tree_hash.PART_LEVEL_LIMIT {
+
+	for _ in 0..=tree_hash.PART_LEVEL_LIMIT {
 		node := output_read(state, node_hash, state.cache_staging[:]) or {
 			return {}, {}, .Input_Absent
 		}
@@ -99,7 +101,8 @@ entry_realise :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash,
 			continue
 		}
 		offset := tree_hash.HEADER_SIZE
-		for _ in 0 ..< tree_hash.tree_entry_count(node) {
+
+		for _ in 0..<tree_hash.tree_entry_count(node) {
 			entry, next, ok := tree_hash.tree_entry_next(node, offset)
 			if !ok {
 				return {}, {}, .Store_Damaged
@@ -116,7 +119,9 @@ entry_realise :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash,
 			}
 			offset = next
 		}
+
 		return {}, {}, .Entry_Absent
 	}
+
 	return {}, {}, .Entry_Absent
 }

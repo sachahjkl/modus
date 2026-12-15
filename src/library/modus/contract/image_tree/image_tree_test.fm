@@ -12,7 +12,7 @@ info :: #import "modus:contract/boot_info"
 
 @(private = "file")
 sample_hash :: proc(seed: u8) -> blake3.Hash {
-	data := [4]u8{seed, seed ~ 0x5A, seed + 13, 0xC3}
+	data := [4]u8 {seed, seed ~ 0x5A, seed + 13, 0xC3}
 	return blake3.hash(data[:])
 }
 
@@ -31,24 +31,29 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		_, ok := entry_kind_of_word(word)
 		testing.expect(t, !ok)
 	}
+
 	for member in Entry_Kind {
 		got, ok := entry_kind_of_word(u64(member))
 		testing.expect(t, ok)
 		testing.expect_value(t, got, member)
 	}
+
 	for word in (u64.[u64(max(Problem)) + 1, 255, max(u64)]) {
 		_, ok := problem_of_word(word)
 		testing.expect(t, !ok)
 	}
+
 	for member in Problem {
 		got, ok := problem_of_word(u64(member))
 		testing.expect(t, ok)
 		testing.expect_value(t, got, member)
 	}
+
 	for word in (u64.[u64(max(Lookup_Problem)) + 1, 255, max(u64)]) {
 		_, ok := lookup_problem_of_word(word)
 		testing.expect(t, !ok)
 	}
+
 	for member in Lookup_Problem {
 		got, ok := lookup_problem_of_word(u64(member))
 		testing.expect(t, ok)
@@ -80,8 +85,8 @@ corrupt_headers_truncation_and_trailing_bytes_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, trail4, Problem.Trailing_Bytes)
 
 	// Corrupt magic.
-	bad_magic := buf
-	bad_magic[7] ~= 1
+	bad_magic     := buf
+	bad_magic[7]  ~= 1
 	_, magic_prob := validate(bad_magic[:written])
 	testing.expect_value(t, magic_prob, Problem.Bad_Magic)
 
@@ -116,9 +121,11 @@ corrupt_headers_truncation_and_trailing_bytes_refused :: proc(t: ^testing.T) {
 
 	// Output buffer too small leaves caller buffer completely untouched.
 	small: [HEADER_SIZE]u8
+
 	for &b in small {
 		b = 0xAA
 	}
+
 	w_small, p_small := encode_from_objects(specs[:], nodes_scratch[:], entries_scratch[:], small[:])
 	testing.expect_value(t, w_small, 0)
 	testing.expect_value(t, p_small, Problem.Truncated)
@@ -133,7 +140,7 @@ structural_corruption_cycles_and_ordering_refused :: proc(t: ^testing.T) {
 	out: [1024]u8
 
 	// Unsorted entries in encode_nodes.
-	nodes_one := [1]Build_Node{{first_entry = 0, entry_count = 2, parent_node = ROOT_PARENT}}
+	nodes_one := [1]Build_Node {{first_entry = 0, entry_count = 2, parent_node = ROOT_PARENT}}
 	unsorted := [2]Build_Entry {
 		{kind = .Object, name = "beta", target_index = 0, size = 1, hash = sample_hash(1)},
 		{kind = .Object, name = "alpha", target_index = 1, size = 1, hash = sample_hash(2)},
@@ -152,8 +159,8 @@ structural_corruption_cycles_and_ordering_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, p_dup, Problem.Duplicate_Name)
 
 	// Self-cycle (root Tree entry pointing to node 0).
-	self_cycle_entries := [1]Build_Entry{{kind = .Tree, name = "loop", target_index = 0}}
-	nodes_self := [1]Build_Node{{first_entry = 0, entry_count = 1, parent_node = ROOT_PARENT}}
+	self_cycle_entries := [1]Build_Entry {{kind = .Tree, name = "loop", target_index = 0}}
+	nodes_self         := [1]Build_Node {{first_entry = 0, entry_count = 1, parent_node = ROOT_PARENT}}
 	_, p_self := encode_nodes(nodes_self[:], self_cycle_entries[:], out[:])
 	testing.expect_value(t, p_self, Problem.Cycle_Or_Order)
 
@@ -190,7 +197,7 @@ structural_corruption_cycles_and_ordering_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, p_orphan, Problem.Orphan_Node)
 
 	// Tree entry with non-zero size or non-zero hash is refused.
-	bad_tree_entries := [1]Build_Entry{{kind = .Tree, name = "dir", target_index = 1, size = 4}}
+	bad_tree_entries := [1]Build_Entry {{kind = .Tree, name = "dir", target_index = 1, size = 4}}
 	valid_two_nodes := [2]Build_Node {
 		{first_entry = 0, entry_count = 1, parent_node = ROOT_PARENT},
 		{first_entry = 1, entry_count = 0, parent_node = 0},
@@ -261,7 +268,7 @@ reserved_boot_records_refused_by_name_and_by_resource_index :: proc(t: ^testing.
 	out: [1024]u8
 
 	for reserved in RESERVED_BOOT_RECORDS {
-		specs := [1]Object_Spec{{path = reserved, image_entry_index = 0, size = 4, hash = sample_hash(1)}}
+		specs   := [1]Object_Spec {{path = reserved, image_entry_index = 0, size = 4, hash = sample_hash(1)}}
 		w, prob := encode_from_objects(specs[:], nodes_scratch[:], entries_scratch[:], out[:])
 		testing.expect_value(t, w, 0)
 		testing.expect(t, prob == .Reserved_Name, "reserved name %q must be refused")
@@ -269,12 +276,12 @@ reserved_boot_records_refused_by_name_and_by_resource_index :: proc(t: ^testing.
 
 	// Aliasing attack: benign path "fonts/harmless" pointing to a boot-image
 	// resource whose actual Image_Entry name is "system_description".
-	h_desc := sample_hash(77)
-	alias_specs := [1]Object_Spec{{path = "fonts/harmless", image_entry_index = 0, size = 64, hash = h_desc}}
+	h_desc      := sample_hash(77)
+	alias_specs := [1]Object_Spec {{path = "fonts/harmless", image_entry_index = 0, size = 64, hash = h_desc}}
 	written, enc_prob := encode_from_objects(alias_specs[:], nodes_scratch[:], entries_scratch[:], out[:])
 	testing.expect_value(t, enc_prob, Problem.None)
 
-	resources := [1]info.Image_Entry{make_image_entry("system_description", 64, h_desc)}
+	resources   := [1]info.Image_Entry {make_image_entry("system_description", 64, h_desc)}
 	_, res_prob := validate_against_resources(out[:written], resources[:])
 	testing.expect_value(t, res_prob, Problem.Reserved_Name)
 
@@ -283,16 +290,16 @@ reserved_boot_records_refused_by_name_and_by_resource_index :: proc(t: ^testing.
 	testing.expect_value(t, oor_prob, Problem.Resource_Out_Of_Range)
 
 	// Mismatched resource size or hash.
-	wrong_size := [1]info.Image_Entry{make_image_entry("harmless", 65, h_desc)}
+	wrong_size := [1]info.Image_Entry {make_image_entry("harmless", 65, h_desc)}
 	_, ws_prob := validate_against_resources(out[:written], wrong_size[:])
 	testing.expect_value(t, ws_prob, Problem.Resource_Mismatch)
 
-	wrong_hash := [1]info.Image_Entry{make_image_entry("harmless", 64, sample_hash(78))}
+	wrong_hash := [1]info.Image_Entry {make_image_entry("harmless", 64, sample_hash(78))}
 	_, wh_prob := validate_against_resources(out[:written], wrong_hash[:])
 	testing.expect_value(t, wh_prob, Problem.Resource_Mismatch)
 
 	// Matching non-reserved resource succeeds.
-	good_res := [1]info.Image_Entry{make_image_entry("harmless", 64, h_desc)}
+	good_res     := [1]info.Image_Entry {make_image_entry("harmless", 64, h_desc)}
 	_, good_prob := validate_against_resources(out[:written], good_res[:])
 	testing.expect_value(t, good_prob, Problem.None)
 }
@@ -316,17 +323,18 @@ empty_tree_zero_byte_objects_subtrees_ambiguity_and_hash_pins :: proc(t: ^testin
 	testing.expect_value(t, empty_header.node_count, u32(1))
 	testing.expect_value(t, empty_header.entry_count, u32(0))
 
-	root_only := [1]Subtree_Grant{{tree_name = "image", root_node = ROOT_NODE}}
+	root_only     := [1]Subtree_Grant {{tree_name = "image", root_node = ROOT_NODE}}
 	_, m0, lp0, _ := lookup_in_grants(out_a[:empty_len], root_only[:], "anything", false, {}, nil)
 	testing.expect_value(t, lp0, Lookup_Problem.Not_Found)
 	testing.expect_value(t, m0, 0)
 
 	// 2. Invalid paths and path conflicts refused by encode_from_objects.
 	for bad_path in (string.["", "/a", "a/", "a//b", "a/../b", "a/./b"]) {
-		bad_specs := [1]Object_Spec{{path = bad_path, image_entry_index = 0, size = 1, hash = sample_hash(1)}}
-		_, bp := encode_from_objects(bad_specs[:], nodes_scratch[:], entries_scratch[:], out_a[:])
+		bad_specs := [1]Object_Spec {{path = bad_path, image_entry_index = 0, size = 1, hash = sample_hash(1)}}
+		_, bp     := encode_from_objects(bad_specs[:], nodes_scratch[:], entries_scratch[:], out_a[:])
 		testing.expect_value(t, bp, Problem.Invalid_Path)
 	}
+
 	conflict_a := [2]Object_Spec {
 		{path = "fonts", image_entry_index = 0, size = 1, hash = sample_hash(1)},
 		{path = "fonts/b612", image_entry_index = 1, size = 2, hash = sample_hash(2)},
@@ -342,15 +350,15 @@ empty_tree_zero_byte_objects_subtrees_ambiguity_and_hash_pins :: proc(t: ^testin
 	testing.expect_value(t, cb_prob, Problem.Path_Conflict)
 
 	// 3. Canonical encoding: two different input orders yield byte-for-byte identical output.
-	h_zero := blake3.hash(nil)
-	h_posy := sample_hash(10)
-	h_sys := sample_hash(11)
-	h_hebrew := sample_hash(12)
+	h_zero     := blake3.hash(nil)
+	h_posy     := sample_hash(10)
+	h_sys      := sample_hash(11)
+	h_hebrew   := sample_hash(12)
 	h_shared_a := sample_hash(20)
 	h_shared_b := sample_hash(21)
 	h_shared_c := sample_hash(22)
 
-	specs_order_1 := Object_Spec .[
+	specs_order_1 := Object_Spec.[
 		{path = "pointer_themes/posy", image_entry_index = 0, size = 4096, hash = h_posy},
 		{path = "pointer_themes/system", image_entry_index = 1, size = 2048, hash = h_sys},
 		{path = "fonts/noto_sans_hebrew", image_entry_index = 2, size = 35508, hash = h_hebrew},
@@ -359,7 +367,7 @@ empty_tree_zero_byte_objects_subtrees_ambiguity_and_hash_pins :: proc(t: ^testin
 		{path = "tree_b/common", image_entry_index = 5, size = 32, hash = h_shared_b},
 		{path = "tree_c/common", image_entry_index = 6, size = 64, hash = h_shared_c},
 	]
-	specs_order_2 := Object_Spec .[
+	specs_order_2 := Object_Spec.[
 		specs_order_1[6],
 		specs_order_1[3],
 		specs_order_1[1],
@@ -374,9 +382,11 @@ empty_tree_zero_byte_objects_subtrees_ambiguity_and_hash_pins :: proc(t: ^testin
 	testing.expect_value(t, pa, Problem.None)
 	testing.expect_value(t, pb, Problem.None)
 	testing.expect_value(t, len_a, len_b)
-	for i in 0 ..< len_a {
+
+	for i in 0..<len_a {
 		testing.expect_value(t, out_a[i], out_b[i])
 	}
+
 	manifest := out_a[:len_a]
 
 	// 4. 0-byte object resolves cleanly from root.
@@ -392,7 +402,7 @@ empty_tree_zero_byte_objects_subtrees_ambiguity_and_hash_pins :: proc(t: ^testin
 	//    for "pointer_themes", and refuses "fonts/noto_sans_hebrew" and "empty_marker".
 	pt_node, pt_lp, _ := subtree_resolve(manifest, "pointer_themes")
 	testing.expect_value(t, pt_lp, Lookup_Problem.None)
-	pt_grants := [1]Subtree_Grant{{tree_name = "pointer_themes", root_node = pt_node}}
+	pt_grants := [1]Subtree_Grant {{tree_name = "pointer_themes", root_node = pt_node}}
 
 	posy_res, posy_m, posy_lp, _ := lookup_in_grants(manifest, pt_grants[:], "posy", true, h_posy, nil)
 	testing.expect_value(t, posy_lp, Lookup_Problem.None)
@@ -422,7 +432,7 @@ empty_tree_zero_byte_objects_subtrees_ambiguity_and_hash_pins :: proc(t: ^testin
 	testing.expect_value(t, bad_pp, store.Object_Path_Problem.Dot_Segment)
 
 	// Out-of-range grant root_node returns Bad_Grant.
-	bad_grants := [1]Subtree_Grant{{tree_name = "bad", root_node = 999}}
+	bad_grants     := [1]Subtree_Grant {{tree_name = "bad", root_node = 999}}
 	_, _, bg_lp, _ := lookup_in_grants(manifest, bad_grants[:], "posy", false, {}, nil)
 	testing.expect_value(t, bg_lp, Lookup_Problem.Bad_Grant)
 
@@ -534,8 +544,9 @@ the_image_tree_refuses_each_header_case :: proc(t: ^testing.T) {
 	specs := Object_Spec.[{path = "a", image_entry_index = 0, size = 10, hash = sample_hash(1)}]
 	written, encode_problem := encode_from_objects(specs[:], nodes_scratch[:], entries_scratch[:], buffer[:])
 	testing.expect_value(t, encode_problem, Problem.None)
+
 	for header_case in format_header.Header_Case {
-		changed := buffer
+		changed    := buffer
 		_, problem := validate(format_header.header_case_write(changed[:written], .Image_Tree, header_case))
 		wanted: Problem
 		switch header_case {
@@ -548,6 +559,7 @@ the_image_tree_refuses_each_header_case :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, problem == wanted, "%v gives %v, not %v")
 	}
+
 	_, good_problem := validate(buffer[:written])
 	testing.expect_value(t, good_problem, Problem.None)
 }

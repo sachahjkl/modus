@@ -21,7 +21,7 @@ EDGES_HEIGHT :: 37
 
 // The rectangles of a damage that cut the canvas into parts.
 @(private = "file")
-EDGES_PARTS :: [4]Rectangle{{0, 0, 7, EDGES_HEIGHT}, {7, 0, 30, 11}, {7, 11, 30, EDGES_HEIGHT}, {30, 0, EDGES_WIDTH, EDGES_HEIGHT}}
+EDGES_PARTS :: [4]Rectangle {{0, 0, 7, EDGES_HEIGHT}, {7, 0, 30, 11}, {7, 11, 30, EDGES_HEIGHT}, {30, 0, EDGES_WIDTH, EDGES_HEIGHT}}
 
 @(private = "file")
 Edges_Tables :: struct {
@@ -37,9 +37,11 @@ edges_canvas_of :: proc(pixels: []graphics.Color) -> graphics.Canvas {
 @(private = "file")
 edges_colors_equal :: proc(a, b: []graphics.Color) -> bool {
 	if len(a) != len(b) do return false
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		if a[i] != b[i] do return false
 	}
+
 	return true
 }
 
@@ -63,7 +65,7 @@ covered_units :: proc(start, end: i32, pixel: int) -> int {
 pixel_reference :: proc(canvas: graphics.Canvas, record: Draw_Record, x, y: int, color: u32, square_root: ^[4096]u8) {
 	covered_x := covered_units(record.left, record.right, x)
 	covered_y := covered_units(record.top, record.bottom, y)
-	alpha := ((color >> 24) * u32(covered_x) * u32(covered_y) + 2048) >> 12
+	alpha     := ((color >> 24) * u32(covered_x) * u32(covered_y) + 2048) >> 12
 	if alpha != 0 {
 		graphics.blend_fill(canvas, x, y, 1, 1, alpha << 24 | color & 0x00FFFFFF, square_root)
 	}
@@ -75,12 +77,14 @@ pixel_reference :: proc(canvas: graphics.Canvas, record: Draw_Record, x, y: int,
 @(private = "file")
 records_reference :: proc(canvas: graphics.Canvas, table: ^Draw_Table, square_root: ^[4096]u8) {
 	HALF :: draw_record.UNITS_PER_PIXEL / 2
+
 	for record in table.records[:table.record_count] {
 		primitive := draw_record.read(record) or {
 			continue
 		}
-		for y in 0 ..< canvas.height {
-			for x in 0 ..< canvas.width {
+
+		for y in 0..<canvas.height {
+			for x in 0..<canvas.width {
 				switch fields in primitive {
 				case draw_record.Draw_Rectangle:
 					pixel_reference(canvas, record, x, y, u32(fields.color), square_root)
@@ -100,9 +104,9 @@ records_reference :: proc(canvas: graphics.Canvas, table: ^Draw_Table, square_ro
 @(private = "file")
 draws_as_the_reference :: proc(table: ^Draw_Table) -> (whole_equal, parts_equal: bool) {
 	square_root := blend_table()
-	drawn := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
-	parts := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
-	expected := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
+	drawn       := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
+	parts       := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
+	expected    := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
 	defer _rt.heap_free(raw_data(drawn))
 	defer _rt.heap_free(raw_data(parts))
 	defer _rt.heap_free(raw_data(expected))
@@ -135,13 +139,16 @@ rectangles_inside_the_pixels_draw_their_coverage :: proc(t: ^testing.T) {
 		{55 * UNITS + 3, 30 * UNITS + 63, 70 * UNITS + 5, 40 * UNITS + 1},
 		{10 * UNITS, 25 * UNITS, 22 * UNITS, 31 * UNITS},
 	]
-	colors := [2]Draw_Color{draw_record.opaque(0x00C08040), draw_record.with_alpha(0x0020A0F0, 140)}
+	colors := [2]Draw_Color {draw_record.opaque(0x00C08040), draw_record.with_alpha(0x0020A0F0, 140)}
+
 	for color in colors {
 		memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
-		table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+		table  := Draw_Table {records = memory.records[:], text = memory.text[:]}
+
 		for box in boxes {
 			draw_rectangle_in_units(&table, box.left, box.top, box.right, box.bottom, color)
 		}
+
 		testing.expect_value(t, table.record_count, len(boxes))
 		testing.expect(t, !table.refused, "a box of the test is refused")
 		whole, parts := draws_as_the_reference(&table)
@@ -149,12 +156,13 @@ rectangles_inside_the_pixels_draw_their_coverage :: proc(t: ^testing.T) {
 		testing.expect(t, parts, "the rectangles in parts draw other pixels than the reference")
 		_rt.heap_free(memory)
 	}
+
 	// On whole pixels and opaque: the pixels of fill.
 	memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
 	defer _rt.heap_free(memory)
-	table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+	table := Draw_Table {records = memory.records[:], text = memory.text[:]}
 	draw_rectangle_in_units(&table, 2 * UNITS, 3 * UNITS, 40 * UNITS, 30 * UNITS, draw_record.opaque(0x00123456))
-	drawn := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
+	drawn    := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
 	expected := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
 	defer _rt.heap_free(raw_data(drawn))
 	defer _rt.heap_free(raw_data(expected))
@@ -174,7 +182,7 @@ gradients_along_a_line_draw_the_level_of_each_pixel :: proc(t: ^testing.T) {
 	UNITS :: draw_record.UNITS_PER_PIXEL
 	memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
 	defer _rt.heap_free(memory)
-	table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+	table      := Draw_Table {records = memory.records[:], text = memory.text[:]}
 	start, end := draw_record.opaque(0x00FF2010), draw_record.with_alpha(0x001040FF, 90)
 	draw_gradient(&table, 2 * UNITS, 1 * UNITS, 25 * UNITS, 16 * UNITS, 2 * UNITS + 32, 1 * UNITS + 32, 2 * UNITS + 32, 15 * UNITS + 32, start, end)
 	draw_gradient(&table, 26 * UNITS + 13, 1 * UNITS + 50, 58 * UNITS + 7, 12 * UNITS + 20, 26 * UNITS, 0, 58 * UNITS, 0, end, start)
@@ -197,10 +205,10 @@ gradients_along_a_line_draw_the_level_of_each_pixel :: proc(t: ^testing.T) {
 // is a rectangle of the first color.
 @(test)
 gradients_of_the_two_axes_keep_their_pixels :: proc(t: ^testing.T) {
-	_ = blend_table()
+	_       = blend_table()
 	memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
 	defer _rt.heap_free(memory)
-	table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+	table := Draw_Table {records = memory.records[:], text = memory.text[:]}
 	TOP, BOTTOM :: graphics.Color(0x00102030), graphics.Color(0x00F0E0D0)
 	LEFT, RIGHT :: graphics.Color(0x00FF0000), graphics.Color(0x000000FF)
 	draw_vertical_gradient(&table, -3, 20, 30, 25, TOP, BOTTOM)
@@ -212,8 +220,8 @@ gradients_of_the_two_axes_keep_their_pixels :: proc(t: ^testing.T) {
 	testing.expect_value(t, record_view(table.records[1]).axis, Gradient_Axis.Across)
 	testing.expect_value(t, record_view(table.records[2]).kind, Draw_Kind.Rectangle)
 	testing.expect_value(t, record_view(table.records[3]).kind, Draw_Kind.Rectangle)
-	drawn := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
-	parts := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
+	drawn    := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
+	parts    := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
 	expected := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
 	defer _rt.heap_free(raw_data(drawn))
 	defer _rt.heap_free(raw_data(parts))
@@ -225,21 +233,26 @@ gradients_of_the_two_axes_keep_their_pixels :: proc(t: ^testing.T) {
 	rectangles := EDGES_PARTS
 	execute_in_rectangles(&table, edges_canvas_of(parts), rectangles[:])
 	canvas := edges_canvas_of(expected)
-	for row in 0 ..< 25 {
+
+	for row in 0..<25 {
 		graphics.fill(canvas, -3, 20 + row, 30, 1, graphics.mix(TOP, BOTTOM, u32(row * 255 / 24)))
 	}
+
 	// The gradient across of before, to bound the difference.
 	before: [40]graphics.Color
 	graphics.gradient(before[:], LEFT, RIGHT, len(before), 0)
-	shifts := [3]uint{0, 8, 16}
-	for column in 0 ..< 40 {
+	shifts := [3]uint {0, 8, 16}
+
+	for column in 0..<40 {
 		color := graphics.mix(LEFT, RIGHT, u32(column * 255 / 39))
 		graphics.fill(canvas, 28 + column, -5, 1, 20, color)
+
 		for shift in shifts {
 			new_channel, old_channel := int(color >> shift & 0xFF), int(before[column] >> shift & 0xFF)
 			testing.expect(t, abs(new_channel - old_channel) <= GRADIENT_ACROSS_BOUND, "the column across differs too much from before")
 		}
 	}
+
 	graphics.fill(canvas, 5, 2, 10, 1, TOP)
 	graphics.fill(canvas, 20, 2, 1, 10, LEFT)
 	testing.expect(t, edges_colors_equal(drawn, expected), "the gradients of the two axes draw other pixels")
@@ -275,23 +288,28 @@ a_gradient_across_is_within_its_bound_of_before :: proc(t: ^testing.T) {
 	pairs[pair_count] = {255, 0}; pair_count += 1
 	pairs[pair_count] = {13, 200}; pair_count += 1
 	pairs[pair_count] = {1, 254}; pair_count += 1
-	values := [7]u32{0, 1, 2, 127, 128, 254, 255}
+	values := [7]u32 {0, 1, 2, 127, 128, 254, 255}
+
 	for first in values {
 		for second in values {
 			pairs[pair_count] = {first, second}
-			pair_count += 1
+			pair_count       += 1
 		}
 	}
+
 	before := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * WIDEST))[:WIDEST]
 	defer _rt.heap_free(raw_data(before))
 	largest := 0
-	for width in 2 ..= WIDEST {
-		gradient := draw_record.Draw_Gradient{start_x = HALF, end_x = i32(width - 1) * draw_record.UNITS_PER_PIXEL + HALF}
+
+	for width in 2..=WIDEST {
+		gradient := draw_record.Draw_Gradient {start_x = HALF, end_x = i32(width - 1) * draw_record.UNITS_PER_PIXEL + HALF}
+
 		for pair in pairs[:pair_count] {
 			graphics.gradient(before[:width], pair.first, pair.second, width, 0)
-			for column in 0 ..< width {
-				level := draw_record.gradient_level(gradient, i64(column) * draw_record.UNITS_PER_PIXEL + HALF, 0)
-				now := int(graphics.mix(pair.first, pair.second, level) & 0xFF)
+
+			for column in 0..<width {
+				level      := draw_record.gradient_level(gradient, i64(column) * draw_record.UNITS_PER_PIXEL + HALF, 0)
+				now        := int(graphics.mix(pair.first, pair.second, level) & 0xFF)
 				difference := abs(now - int(before[column] & 0xFF))
 				if difference > largest {
 					largest = difference
@@ -299,6 +317,7 @@ a_gradient_across_is_within_its_bound_of_before :: proc(t: ^testing.T) {
 			}
 		}
 	}
+
 	testing.expect(t, largest <= GRADIENT_ACROSS_BOUND, "a gradient across differs by more than GRADIENT_ACROSS_BOUND from before")
 	testing.expect(t, largest == GRADIENT_ACROSS_BOUND, "the bound is not reached")
 }
@@ -312,17 +331,17 @@ a_rectangle_inside_the_pixels_that_moves_damages_its_pixels :: proc(t: ^testing.
 	_ = blend_table()
 	UNITS :: draw_record.UNITS_PER_PIXEL
 	before_memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
-	now_memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
+	now_memory    := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
 	defer _rt.heap_free(before_memory)
 	defer _rt.heap_free(now_memory)
-	before := Draw_Table{records = before_memory.records[:], text = before_memory.text[:]}
-	now := Draw_Table{records = now_memory.records[:], text = now_memory.text[:]}
-	color := draw_record.with_alpha(0x00FF0000, 180)
+	before := Draw_Table {records = before_memory.records[:], text = before_memory.text[:]}
+	now    := Draw_Table {records = now_memory.records[:], text = now_memory.text[:]}
+	color  := draw_record.with_alpha(0x00FF0000, 180)
 	draw_rectangle_in_units(&before, 10 * UNITS + 63, 5 * UNITS + 1, 20 * UNITS + 1, 9 * UNITS + 63, color)
 	draw_rectangle_in_units(&now, 10 * UNITS + 64, 5 * UNITS + 1, 20 * UNITS + 2, 9 * UNITS + 63, color)
-	testing.expect_value(t, record_rectangle(before.records[0]), Rectangle{10, 5, 21, 10})
+	testing.expect_value(t, record_rectangle(before.records[0]), Rectangle {10, 5, 21, 10})
 	surface := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
-	whole := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
+	whole   := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
 	defer _rt.heap_free(raw_data(surface))
 	defer _rt.heap_free(raw_data(whole))
 	graphics.clear(edges_canvas_of(surface), graphics.colors.background)
@@ -348,16 +367,18 @@ the_writers_inside_the_pixels_refuse_what_the_border_refuses :: proc(t: ^testing
 		start_x, start_y, end_x, end_y: i32,
 	}
 	refused := Line.[{5, 5, 5, 5}, {0, 0, SPAN + 1, 0}, {0, 0, 0, -SPAN - 1}, {draw_record.COORDINATE_UNIT_LIMIT + 1, 0, 0, 0}]
+
 	for line in refused {
 		memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
-		table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+		table  := Draw_Table {records = memory.records[:], text = memory.text[:]}
 		draw_gradient(&table, 0, 0, 10 * UNITS, 10 * UNITS, line.start_x, line.start_y, line.end_x, line.end_y, color, color)
 		testing.expect(t, table.record_count == 0 && table.refused, "refused gradient line was written")
 		_rt.heap_free(memory)
 	}
+
 	memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
 	defer _rt.heap_free(memory)
-	table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+	table := Draw_Table {records = memory.records[:], text = memory.text[:]}
 	draw_rectangle_in_units(&table, 0, 0, draw_record.COORDINATE_UNIT_LIMIT + 1, 10, color)
 	testing.expect(t, table.record_count == 0 && table.refused, "a rectangle past the limit is written")
 	table.refused = false
@@ -373,9 +394,10 @@ the_writers_inside_the_pixels_refuse_what_the_border_refuses :: proc(t: ^testing
 		Vertical,
 		Horizontal,
 	}
+
 	for writer in Writer {
 		axis_memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
-		axes := Draw_Table{records = axis_memory.records[:], text = axis_memory.text[:]}
+		axes        := Draw_Table {records = axis_memory.records[:], text = axis_memory.text[:]}
 		write :: proc(writer: Writer, table: ^Draw_Table, x, y, size: int, first, second: graphics.Color) {
 			switch writer {
 			case .Vertical:
@@ -403,19 +425,19 @@ the_writers_inside_the_pixels_refuse_what_the_border_refuses :: proc(t: ^testing
 a_text_with_alpha_blends_its_ink :: proc(t: ^testing.T) {
 	process_drawing_begin()
 	defer process_drawing_end()
-	_ = blend_table()
+	_       = blend_table()
 	memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
 	defer _rt.heap_free(memory)
-	table := Draw_Table{records = memory.records[:], text = memory.text[:]}
+	table := Draw_Table {records = memory.records[:], text = memory.text[:]}
 	draw_text_with_alpha(&table, 3, 4, "Aa#", draw_record.with_alpha(0x00FFFFFF, 120))
 	draw_text_with_alpha(&table, 3, 20, "Aa#", draw_record.with_alpha(0x00FFFFFF, 0))
 	testing.expect_value(t, table.record_count, 2)
 	testing.expect_value(t, record_view(table.records[0]).alpha, u8(120))
 	view := record_view(table.records[1])
 	testing.expect(t, view.read && view.color == 0 && view.alpha == 0, "a text of alpha 0 is not the color 0")
-	drawn := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
+	drawn    := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
 	expected := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
-	opaque := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
+	opaque   := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (EDGES_WIDTH * EDGES_HEIGHT)))[:EDGES_WIDTH * EDGES_HEIGHT]
 	defer _rt.heap_free(raw_data(drawn))
 	defer _rt.heap_free(raw_data(expected))
 	defer _rt.heap_free(raw_data(opaque))

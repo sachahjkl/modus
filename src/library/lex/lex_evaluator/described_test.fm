@@ -32,10 +32,10 @@ test_described_eval :: proc(t: ^testing.T, source: string, field_path: string = 
 	testing.expect(t, back_ok)
 	ws_mem, ws_ok := os.memory_allocate(size_of(Declaration_Workspace))
 	testing.expect(t, ws_ok)
-	ws := (^Declaration_Workspace)(raw_data(ws_mem))
+	ws      := (^Declaration_Workspace)(raw_data(ws_mem))
 	aligned := (uintptr(raw_data(backing)) + 63) &~ uintptr(63)
-	off := int(aligned - uintptr(raw_data(backing)))
-	ok := declaration_workspace_carve(ws, backing[off:], pools)
+	off     := int(aligned - uintptr(raw_data(backing)))
+	ok      := declaration_workspace_carve(ws, backing[off:], pools)
 	testing.expect(t, ok)
 	res = declaration_evaluate(ws, source, field_path)
 	return {ws = ws, ws_mem = ws_mem, backing = backing}, res
@@ -44,8 +44,8 @@ test_described_eval :: proc(t: ^testing.T, source: string, field_path: string = 
 @(test)
 described_recipe_hash_is_unchanged :: proc(t: ^testing.T) {
 	builder_hex :: "blake3:0101010101010101010101010101010101010101010101010101010101010101"
-	src_a := `described(recipe(module(` + builder_hex + `), { flag = described(1, { about = "First." }) }), { about = "Builds A." })`
-	src_b := `described(recipe(module(` + builder_hex + `), { flag = described(1, { about = "Changed." }) }), { about = "Builds B differently." })`
+	src_a     := `described(recipe(module(` + builder_hex + `), { flag = described(1, { about = "First." }) }), { about = "Builds A." })`
+	src_b     := `described(recipe(module(` + builder_hex + `), { flag = described(1, { about = "Changed." }) }), { about = "Builds B differently." })`
 	src_plain := `recipe(module(` + builder_hex + `), { flag = 1 })`
 
 	alloc_a, res_a := test_described_eval(t, src_a)
@@ -84,7 +84,7 @@ described_recipe_hash_is_unchanged :: proc(t: ^testing.T) {
 
 @(test)
 described_nested_replaces_whole :: proc(t: ^testing.T) {
-	src := `described(described(42, { about = "Old.", license = "MIT" }), { about = "New." })`
+	src        := `described(described(42, { about = "Old.", license = "MIT" }), { about = "New." })`
 	alloc, res := test_described_eval(t, src)
 	defer test_described_free(alloc)
 	ws := alloc.ws
@@ -105,7 +105,7 @@ described_nested_replaces_whole :: proc(t: ^testing.T) {
 
 @(test)
 described_with_drops_description :: proc(t: ^testing.T) {
-	src := `described({ x = 1, y = 2 }, { about = "A pair." }) with { x = 9 }`
+	src        := `described({ x = 1, y = 2 }, { about = "A pair." }) with { x = 9 }`
 	alloc, res := test_described_eval(t, src)
 	defer test_described_free(alloc)
 	ws := alloc.ws

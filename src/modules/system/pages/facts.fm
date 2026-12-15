@@ -16,8 +16,8 @@
 // The mappings of the kernel half.
 @(log_fact = "pages: the kernel half: {mapped} in {runs} runs, {write_execute_pages} write and execute, {guard_pages} guard pages of {guards_expected}")
 Kernel_Half_Read :: struct {
-	mapped:              value_kinds.Size_In_Pages,
-	runs:                u64,
+	mapped: value_kinds.Size_In_Pages,
+	runs:   u64,
 	write_execute_pages: u64,
 	guard_pages:         u64,
 	guards_expected:     u64,
@@ -42,7 +42,7 @@ Kernel_Guard_Absent :: struct {}
 // The mappings of the half of this process.
 @(log_fact = "pages: this process: {mapped} in {runs} runs, {write_execute_pages} write and execute")
 Process_Half_Read :: struct {
-	mapped:              value_kinds.Size_In_Pages,
-	runs:                u64,
+	mapped: value_kinds.Size_In_Pages,
+	runs:   u64,
 	write_execute_pages: u64,
 }

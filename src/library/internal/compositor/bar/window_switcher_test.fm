@@ -42,7 +42,7 @@ the_card_keeps_the_windows_of_its_open_when_the_order_changes :: proc(t: ^testin
 	switcher_key(&switcher, display.KEY_TAB, true, ALT, at_open[:])
 	// The order of the compositor moved after the open: the line chosen
 	// still names the window that it showed.
-	moved := int.[9, 4]
+	moved   := int.[9, 4]
 	outcome := switcher_key(&switcher, SWITCHER_ALT_KEY, false, 0, moved[:])
 	testing.expect(t, outcome.finish)
 	testing.expect_value(t, outcome.window, 9)
@@ -77,11 +77,11 @@ a_tab_with_no_alt_with_control_or_with_no_window_goes_to_the_window :: proc(t: ^
 	switcher: Window_Switcher
 	three := int.[0, 1, 2]
 	cases := (struct {
-		code:      u32,
-		pressed:   bool,
-		modifiers: u32,
-		windows:   []int,
-	} ).[
+			code:      u32,
+			pressed:   bool,
+			modifiers: u32,
+			windows:   []int,
+		}).[
 		{display.KEY_TAB, true, 0, three[:]},
 		{display.KEY_TAB, true, SHIFT, three[:]},
 		{display.KEY_TAB, true, ALT | CONTROL, three[:]},
@@ -92,6 +92,7 @@ a_tab_with_no_alt_with_control_or_with_no_window_goes_to_the_window :: proc(t: ^
 		{display.KEY_ESCAPE, true, ALT, three[:]},
 		{'a', true, ALT, three[:]},
 	]
+
 	for item in cases {
 		outcome := switcher_key(&switcher, item.code, item.pressed, item.modifiers, item.windows)
 		testing.expect(t, !outcome.taken && !outcome.finish && !outcome.changed, "%v is not a key of the switcher")
@@ -103,9 +104,11 @@ a_tab_with_no_alt_with_control_or_with_no_window_goes_to_the_window :: proc(t: ^
 more_windows_than_the_capacity_list_the_first_ones :: proc(t: ^testing.T) {
 	switcher: Window_Switcher
 	many: [SWITCHER_WINDOW_CAPACITY + 5]int
+
 	for &window, index in many {
 		window = index
 	}
+
 	switcher_key(&switcher, display.KEY_TAB, true, ALT | SHIFT, many[:])
 	testing.expect_value(t, switcher.window_count, SWITCHER_WINDOW_CAPACITY)
 	testing.expect_value(t, switcher.chosen, SWITCHER_WINDOW_CAPACITY - 1)
@@ -116,9 +119,10 @@ more_windows_than_the_capacity_list_the_first_ones :: proc(t: ^testing.T) {
 @(test)
 a_damaged_state_closes_the_card_with_no_choice :: proc(t: ^testing.T) {
 	windows := int.[1, 2]
-	for bad in (([2]int).[{0, 0}, {-1, 0}, {SWITCHER_WINDOW_CAPACITY + 1, 0}, {2, -1}, {2, 2}, {2, max(int)}]) {
-		switcher := Window_Switcher{open = true, window_count = bad[0], chosen = bad[1]}
-		outcome := switcher_key(&switcher, SWITCHER_ALT_KEY, false, 0, windows[:])
+
+	for bad in (([2]int).[{ 0, 0 }, { -1, 0 }, { SWITCHER_WINDOW_CAPACITY + 1, 0 }, { 2, -1 }, { 2, 2 }, { 2, max(int) }]) {
+		switcher := Window_Switcher {open = true, window_count = bad[0], chosen = bad[1]}
+		outcome  := switcher_key(&switcher, SWITCHER_ALT_KEY, false, 0, windows[:])
 		testing.expect(t, outcome.taken && !outcome.finish && !switcher.open, "the state %v closes with no choice")
 	}
 }

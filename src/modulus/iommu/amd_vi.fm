@@ -78,22 +78,22 @@ Amd_Reserved_Scope_Kind :: enum u8 {
 
 // Which PCI requesters an AMD-Vi IVMD reserved memory range covers.
 Amd_Reserved_Scope :: struct {
-	kind:            Amd_Reserved_Scope_Kind,
+	kind: Amd_Reserved_Scope_Kind,
 	requester_first: u16,
 	requester_last:  u16,
-	flags:           u8,
+	flags: u8,
 }
 
 // What the kernel found in the table IVRS.
 Ivrs :: struct {
-	unit_kind:                  u8, // The kind of the unit blocks that the kernel read.
-	unit_count:                 u32,
-	units:                      [UNIT_CAPACITY]Amd_Unit,
-	range_count:                u32,
-	ranges:                     [AMD_REQUESTER_RANGE_CAPACITY]Requester_Range,
-	reserved_range_count:       u32,
-	reserved_ranges:            [RESERVED_RANGE_CAPACITY]Reserved_Range,
-	reserved_scopes:            [RESERVED_RANGE_CAPACITY]Amd_Reserved_Scope,
+	unit_kind:   u8, // The kind of the unit blocks that the kernel read.
+	unit_count:  u32,
+	units:       [UNIT_CAPACITY]Amd_Unit,
+	range_count: u32,
+	ranges:      [AMD_REQUESTER_RANGE_CAPACITY]Requester_Range,
+	reserved_range_count: u32,
+	reserved_ranges:      [RESERVED_RANGE_CAPACITY]Reserved_Range,
+	reserved_scopes:      [RESERVED_RANGE_CAPACITY]Amd_Reserved_Scope,
 	names_interrupt_controller: bool, // A unit names an IOAPIC: the platform remaps interrupts.
 }
 
@@ -113,15 +113,15 @@ Ivrs_Problem :: enum u8 {
 // The text of each problem, after "no IOMMU in use: " on the log.
 @(rodata)
 IVRS_PROBLEM_TEXTS := [Ivrs_Problem]string {
-	.None                    = "none",
-	.Too_Short               = "the I/O virtualization table is too short",
-	.Bad_Structure           = "a block or a device entry of the I/O virtualization table has a wrong length, a range of devices has no end, or a reserved range is not whole pages",
-	.No_Unit                 = "the I/O virtualization table has no unit",
-	.Too_Many_Units          = "the I/O virtualization table has more than 4 units",
-	.Other_Segment           = "a unit is of a segment of PCI other than 0",
-	.Too_Many_Ranges         = "the I/O virtualization table has more than 8 reserved memory ranges",
+	.None = "none",
+	.Too_Short = "the I/O virtualization table is too short",
+	.Bad_Structure = "a block or a device entry of the I/O virtualization table has a wrong length, a range of devices has no end, or a reserved range is not whole pages",
+	.No_Unit = "the I/O virtualization table has no unit",
+	.Too_Many_Units = "the I/O virtualization table has more than 4 units",
+	.Other_Segment = "a unit is of a segment of PCI other than 0",
+	.Too_Many_Ranges = "the I/O virtualization table has more than 8 reserved memory ranges",
 	.Too_Many_Device_Entries = "the I/O virtualization table names more than 256 ranges of devices",
-	.Units_Overlap           = "two units of the I/O virtualization table name one device",
+	.Units_Overlap = "two units of the I/O virtualization table name one device",
 }
 
 // amd_unit_block_kind says if a block kind is a unit block that the kernel
@@ -139,8 +139,9 @@ ivrs_read :: proc "contextless" (table: []u8) -> (ivrs: Ivrs, problem: Ivrs_Prob
 		return {}, .Too_Short
 	}
 	scan := AMD_IVRS_BLOCKS_START
+
 	for scan + 4 <= len(table) {
-		kind := table[scan]
+		kind   := table[scan]
 		length := int(load_16(table, scan + 2))
 		if length < 4 || length > len(table) - scan {
 			return {}, .Bad_Structure
@@ -150,14 +151,16 @@ ivrs_read :: proc "contextless" (table: []u8) -> (ivrs: Ivrs, problem: Ivrs_Prob
 		}
 		scan += length
 	}
+
 	offset := AMD_IVRS_BLOCKS_START
+
 	for offset + 4 <= len(table) {
-		kind := table[offset]
+		kind   := table[offset]
 		length := int(load_16(table, offset + 2))
-		block := table[offset:offset + length]
+		block  := table[offset:offset + length]
 		switch {
 		case ivrs.unit_kind != 0 && kind == ivrs.unit_kind:
-			header := kind == AMD_BLOCK_UNIT_FIRST_FORM ? AMD_BLOCK_UNIT_FIRST_FORM_HEADER : AMD_BLOCK_UNIT_HEADER
+			header := kind == AMD_BLOCK_UNIT_FIRST_FORM ?AMD_BLOCK_UNIT_FIRST_FORM_HEADER: AMD_BLOCK_UNIT_HEADER
 			if length < header {
 				return ivrs, .Bad_Structure
 			}
@@ -185,26 +188,26 @@ ivrs_read :: proc "contextless" (table: []u8) -> (ivrs: Ivrs, problem: Ivrs_Prob
 			if start % 4096 != 0 || size == 0 || size % 4096 != 0 || size > max(u64) - start {
 				return ivrs, .Bad_Structure
 			}
-			scope := Amd_Reserved_Scope{flags = block[1]}
+			scope := Amd_Reserved_Scope {flags = block[1]}
 			switch kind {
 			case AMD_BLOCK_RESERVED_EVERY_DEVICE:
 				scope.kind = .Every_Device
 				scope.requester_first = 0
-				scope.requester_last = max(u16)
+				scope.requester_last  = max(u16)
 			case AMD_BLOCK_RESERVED_ONE_DEVICE:
-				dev := load_16(block, 4)
+				dev       := load_16(block, 4)
 				scope.kind = .One_Device
 				scope.requester_first = dev
-				scope.requester_last = dev
+				scope.requester_last  = dev
 			case AMD_BLOCK_RESERVED_DEVICE_RANGE:
 				first := load_16(block, 4)
-				last := load_16(block, 6)
+				last  := load_16(block, 6)
 				if first > last {
 					return ivrs, .Bad_Structure
 				}
 				scope.kind = .Device_Range
 				scope.requester_first = first
-				scope.requester_last = last
+				scope.requester_last  = last
 			}
 			ivrs.reserved_ranges[ivrs.reserved_range_count] = {start = start, end = start + size}
 			ivrs.reserved_scopes[ivrs.reserved_range_count] = scope
@@ -212,6 +215,7 @@ ivrs_read :: proc "contextless" (table: []u8) -> (ivrs: Ivrs, problem: Ivrs_Prob
 		}
 		offset += length
 	}
+
 	if ivrs.unit_count == 0 {
 		return ivrs, .No_Unit
 	}
@@ -219,14 +223,16 @@ ivrs_read :: proc "contextless" (table: []u8) -> (ivrs: Ivrs, problem: Ivrs_Prob
 	// invalidation sent to the wrong unit would leave the translations of
 	// the right one in place after the end of a grant.
 	count := min(int(ivrs.range_count), AMD_REQUESTER_RANGE_CAPACITY)
-	for first in 0 ..< count {
-		for second in first + 1 ..< count {
+
+	for first in 0..<count {
+		for second in first + 1..<count {
 			a, b := ivrs.ranges[first], ivrs.ranges[second]
 			if a.unit != b.unit && a.first <= b.last && b.first <= a.last {
 				return ivrs, .Units_Overlap
 			}
 		}
 	}
+
 	return ivrs, .None
 }
 
@@ -246,6 +252,7 @@ device_entries_read :: proc "contextless" (ivrs: ^Ivrs, entries: []u8, unit: u8)
 	range_settings: u8
 	range_target: u16
 	offset := 0
+
 	for offset < len(entries) {
 		kind := entries[offset]
 		size := int(4) << uint(kind >> 6)
@@ -259,8 +266,8 @@ device_entries_read :: proc "contextless" (ivrs: ^Ivrs, entries: []u8, unit: u8)
 			return .Bad_Structure
 		}
 		requester := load_16(entries, offset + 1)
-		settings := entries[offset + 3]
-		problem := Ivrs_Problem.None
+		settings  := entries[offset + 3]
+		problem   := Ivrs_Problem.None
 		switch kind {
 		case AMD_ENTRY_EVERY_DEVICE:
 			problem = requester_range_add(ivrs, 0, max(u16), unit, false, settings)
@@ -279,26 +286,27 @@ device_entries_read :: proc "contextless" (ivrs: ^Ivrs, entries: []u8, unit: u8)
 			range_open, range_first, range_aliased, range_settings, range_target = true, requester, kind == AMD_ENTRY_ALIAS_RANGE_START, settings, 0
 			if kind == AMD_ENTRY_ALIAS_RANGE_START {
 				range_target = load_16(entries, offset + 5)
-				problem = requester_range_add(ivrs, range_target, range_target, unit, true, settings, range_target)
+				problem      = requester_range_add(ivrs, range_target, range_target, unit, true, settings, range_target)
 			}
 		case AMD_ENTRY_RANGE_END:
 			if !range_open || requester < range_first {
 				return .Bad_Structure
 			}
-			problem = requester_range_add(ivrs, range_first, requester, unit, range_aliased, range_settings, range_target)
+			problem    = requester_range_add(ivrs, range_first, requester, unit, range_aliased, range_settings, range_target)
 			range_open = false
 		case AMD_ENTRY_SPECIAL:
 			if entries[offset + 7] == AMD_SPECIAL_VARIETY_INTERRUPT_CONTROLLER {
 				ivrs.names_interrupt_controller = true
 			}
 			special := load_16(entries, offset + 5)
-			problem = requester_range_add(ivrs, special, special, unit, false, settings)
+			problem  = requester_range_add(ivrs, special, special, unit, false, settings)
 		}
 		if problem != .None {
 			return problem
 		}
 		offset += size
 	}
+
 	if range_open {
 		return .Bad_Structure
 	}
@@ -332,13 +340,14 @@ requester_range_add :: proc "contextless" (ivrs: ^Ivrs, first, last: u16, unit: 
 // aliased: one range that names it is an alias, as its source or as its
 // target, so its requester is shared with another device.
 amd_unit_of :: proc "contextless" (ivrs: ^Ivrs, requester: u16) -> (unit: u32, covered: bool, aliased: bool) {
-	for index in 0 ..< min(int(ivrs.range_count), AMD_REQUESTER_RANGE_CAPACITY) {
+	for index in 0..<min(int(ivrs.range_count), AMD_REQUESTER_RANGE_CAPACITY) {
 		item := &ivrs.ranges[index]
 		if requester >= item.first && requester <= item.last {
 			unit, covered = u32(item.unit), true
-			aliased ||= item.aliased
+			aliased     ||= item.aliased
 		}
 	}
+
 	return unit, covered, aliased
 }
 
@@ -360,9 +369,10 @@ amd_reserved_range_meets :: proc "contextless" (ivrs: ^Ivrs, requester: u16, phy
 	if size == 0 || size > max(u64) - physical {
 		return true
 	}
-	end := physical + size
+	end   := physical + size
 	count := min(int(ivrs.reserved_range_count), RESERVED_RANGE_CAPACITY)
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		if !amd_reserved_range_applies(ivrs, index, requester) {
 			continue
 		}
@@ -371,6 +381,7 @@ amd_reserved_range_meets :: proc "contextless" (ivrs: ^Ivrs, requester: u16, phy
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -382,13 +393,14 @@ amd_reserved_range_meets :: proc "contextless" (ivrs: ^Ivrs, requester: u16, phy
 // device with the domain of the group. The target itself is not a source.
 // It reads each bus of each range once: at most 256 for a range.
 amd_alias_sources_behind :: proc "contextless" (ivrs: ^Ivrs, shared: u16, shared_of_bus: ^[256]u32) -> bool {
-	for index in 0 ..< min(int(ivrs.range_count), AMD_REQUESTER_RANGE_CAPACITY) {
+	for index in 0..<min(int(ivrs.range_count), AMD_REQUESTER_RANGE_CAPACITY) {
 		item := &ivrs.ranges[index]
 		if !item.aliased || item.alias_target != shared {
 			continue
 		}
-		for bus in u32(item.first >> 8) ..= u32(item.last >> 8) {
-			low := max(u32(item.first), bus << 8)
+
+		for bus in u32(item.first >> 8)..=u32(item.last >> 8) {
+			low  := max(u32(item.first), bus << 8)
 			high := min(u32(item.last), bus << 8 | 0xFF)
 			if low == u32(shared) && high == u32(shared) {
 				continue // The target of the alias, alone on this bus in the range.
@@ -398,6 +410,7 @@ amd_alias_sources_behind :: proc "contextless" (ivrs: ^Ivrs, shared: u16, shared
 			}
 		}
 	}
+
 	return true
 }
 
@@ -406,12 +419,13 @@ amd_alias_sources_behind :: proc "contextless" (ivrs: ^Ivrs, shared: u16, shared
 // table then says what the walk of the bus found behind a conventional
 // bridge. A requester that no alias names agrees: the bus alone decides.
 amd_alias_agrees :: proc "contextless" (ivrs: ^Ivrs, requester: u16, shared: u16) -> bool {
-	for index in 0 ..< min(int(ivrs.range_count), AMD_REQUESTER_RANGE_CAPACITY) {
+	for index in 0..<min(int(ivrs.range_count), AMD_REQUESTER_RANGE_CAPACITY) {
 		item := &ivrs.ranges[index]
 		if item.aliased && requester >= item.first && requester <= item.last && item.alias_target != shared {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -647,7 +661,7 @@ amd_table_entry :: proc "contextless" (table: u64, level: u32) -> u64 {
 // amd_page_entry gives an entry of the last level: a page of 4096 bytes
 // that a device reads, and writes only when writable.
 amd_page_entry :: proc "contextless" (address: u64, writable: bool) -> u64 {
-	return address & ENTRY_ADDRESS | AMD_ENTRY_PRESENT | AMD_ENTRY_READ | (writable ? AMD_ENTRY_WRITE : 0)
+	return address & ENTRY_ADDRESS | AMD_ENTRY_PRESENT | AMD_ENTRY_READ | (writable ?AMD_ENTRY_WRITE: 0)
 }
 
 amd_entry_present :: proc "contextless" (entry: u64) -> bool {
@@ -755,7 +769,8 @@ capability_offset :: proc "contextless" (configuration: ^[bridge_requester.CONFI
 		return 0
 	}
 	offset := configuration[0x34 / 4] & 0xFC
-	for _ in 0 ..< 48 {
+
+	for _ in 0..<48 {
 		if offset < 0x40 || offset > 0xFC {
 			return 0
 		}
@@ -765,6 +780,7 @@ capability_offset :: proc "contextless" (configuration: ^[bridge_requester.CONFI
 		}
 		offset = word >> 8 & 0xFC
 	}
+
 	return 0
 }
 
@@ -794,7 +810,7 @@ message_mask_register :: proc "contextless" (offset: u32, control: u16) -> u32 {
 	if control & MESSAGE_CONTROL_MASKS == 0 {
 		return 0
 	}
-	return control & MESSAGE_CONTROL_64_BITS != 0 ? offset + 16 : offset + 12
+	return control & MESSAGE_CONTROL_64_BITS != 0 ?offset + 16: offset + 12
 }
 
 // The class of the function of a unit of AMD, in the bits 31:16 of the

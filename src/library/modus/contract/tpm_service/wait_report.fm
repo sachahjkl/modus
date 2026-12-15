@@ -57,13 +57,13 @@ wait_report_due :: proc "contextless" (reports: ^Wait_Reports, now: u64) -> (due
 
 // The bound that ended a wait of the interface.
 Wait_Bound :: enum u8 {
-	Step,             // The bound of the step of the interface.
+	Step, // The bound of the step of the interface.
 	Deadline_Of_Work, // The deadline of the work that runs: a request, a flush, a check.
 }
 
 @(rodata)
 wait_bound_words := [Wait_Bound]string {
-	.Step             = "the bound of the step",
+	.Step = "the bound of the step",
 	.Deadline_Of_Work = "the deadline of the work",
 }
 
@@ -73,7 +73,7 @@ wait_bound_words := [Wait_Bound]string {
 // is the earlier one. On a tie, the step names the bound: the step is
 // what waited.
 wait_bound_reached :: proc "contextless" (now, step_limit, work_deadline: u64) -> (reached: bool, bound: Wait_Bound) {
-	bound = work_deadline < step_limit ? .Deadline_Of_Work : .Step
+	bound = work_deadline < step_limit ? .Deadline_Of_Work: .Step
 	return now >= min(step_limit, work_deadline), bound
 }
 
@@ -82,13 +82,13 @@ wait_bound_reached :: proc "contextless" (now, step_limit, work_deadline: u64) -
 // check of the lockout hierarchy, the orderly shutdown.
 @(rodata)
 command_words := [Command]string {
-	.None                 = "the work of the service itself",
-	.Seal                 = "a seal",
-	.Unseal               = "an unseal",
+	.None = "the work of the service itself",
+	.Seal = "a seal",
+	.Unseal = "an unseal",
 	.Measure_Start_Policy = "a measure of a start policy",
-	.Pin_Read             = "a pin read",
-	.Pin_Write            = "a pin write",
-	.Seal_Authorized      = "an authorized seal",
-	.Unseal_Authorized    = "an authorized unseal",
-	.Owner_Protect        = "the owner hierarchy protection",
+	.Pin_Read = "a pin read",
+	.Pin_Write = "a pin write",
+	.Seal_Authorized = "an authorized seal",
+	.Unseal_Authorized = "an authorized unseal",
+	.Owner_Protect = "the owner hierarchy protection",
 }

@@ -12,28 +12,28 @@ _rt :: #import "base:runtime"
 // Redirect otherwise valid DMA data into the staging page to check isolation.
 queue_regions :: proc(t: ^testing.T, dma: driver_harness.Dma_Memory) {
 	image: iwl_firmware.Image
-	m := Adapter{dma = dma, image = &image, running = true, tx_index = 255}
+	m := Adapter {dma = dma, image = &image, running = true, tx_index = 255}
 	m.report.starts = 1
-	io := driver_harness.Register_IO{user = &m, read_32 = radio_read, write_32 = radio_write}
+	io := driver_harness.Register_IO {user = &m, read_32 = radio_read, write_32 = radio_write}
 	offset :: iwl7265.RECEIVE_PAGES * 4096
-	tx := driver_harness.Dma_Memory{virt = dma.virt + offset, phys = dma.phys + offset, size = iwl7265.COMMAND_PAGES * 4096}
+	tx := driver_harness.Dma_Memory {virt = dma.virt + offset, phys = dma.phys + offset, size = iwl7265.COMMAND_PAGES * 4096}
 	q: iwl7265.Command_Queue
 	testing.expect(t, iwl7265.command_prepare(&q, io, tx) && iwl7265.command_start(&q, SCHEDULER_BASE))
-	q.index = 255
-	sequence, ok := iwl7265.command_send(&q, .Nvm, []u8{0,0,0,0,42,0,6,0})
+	q.index       = 255
+	sequence, ok := iwl7265.command_send(&q, .Nvm, []u8 {0, 0, 0, 0, 42, 0, 6, 0})
 	testing.expect(t, ok && sequence == 255 && m.tx_index == 0 && m.responding && !m.report.bad_transfer)
 
 	staging := dma.phys + dma.size - system.PAGE_SIZE
 	m.registers[0x1bc8 / 4] = 24
 	m.registers[0x1bc0 / 4] = u32((dma.phys + 128) >> 4)
 	m.registers[0x1bc4 / 4] = u32(dma.phys >> 8)
-	(^u32)(dma.virt)^ = u32(staging >> 8)
+	(^u32)(dma.virt)^       = u32(staging >> 8)
 	deliver(&m)
 	testing.expect(t, m.report.bad_transfer && m.report.responses == 0)
 
 	// A valid copy outside the command page must still be refused.
 	copy(([^]u8)(dma.virt + uintptr(dma.size) - system.PAGE_SIZE)[:12], ([^]u8)(tx.virt + 0x8000)[:12])
-	m.tx_index = 255
+	m.tx_index        = 255
 	m.report.commands = 0
 	(^u32)(tx.virt + 255 * 128 + 4)^ = u32(staging)
 	testing.expect(t, !doorbell(&m, 0) && m.report.commands == 0)
@@ -42,30 +42,30 @@ queue_regions :: proc(t: ^testing.T, dma: driver_harness.Dma_Memory) {
 // A caller cannot replace an active grant or reuse a session whose
 // controller did not acknowledge shutdown.
 radio_lifetime :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8) {
-	m := Adapter{dma = dma, image = image}
-	io := driver_harness.Register_IO{user = &m, read_32 = radio_read, write_32 = radio_write}
-	clock := iwl7265.Power_Clock{user = &m, now = radio_time, yield_cpu = radio_step}
+	m     := Adapter {dma = dma, image = image}
+	io    := driver_harness.Register_IO {user = &m, read_32 = radio_read, write_32 = radio_write}
+	clock := iwl7265.Power_Clock {user = &m, now = radio_time, yield_cpu = radio_step}
 	s: iwl7265.Radio_Session
-	_, idle := iwl7265.discover(&s, []u16{6}, nil)
+	_, idle := iwl7265.discover(&s, []u16 {6}, nil)
 	testing.expect(t, idle == .Scan && m.report.commands == 0)
 	testing.expect(t, iwl7265.start_radio(&s, io, clock, dma, image, storage) == .None)
 	testing.expect(t, iwl7265.start_radio(&s, io, clock, dma, image, storage) == .Configuration)
-	_, duplicate := iwl7265.discover(&s, []u16{6,6}, nil)
+	_, duplicate := iwl7265.discover(&s, []u16 {6, 6}, nil)
 	testing.expect(t, duplicate == .Configuration && m.report.commands == COMMANDS)
 	testing.expect(t, s.state == .Ready && m.running && m.report.starts == 2 && m.report.stops == 1)
 	m.stop_during_scan = &s
-	s.selected = {bssid = {2,0,0,0,0,2}, infrastructure = true, channel = 36, length = 3}
+	s.selected         = {bssid = {2, 0, 0, 0, 0, 2}, infrastructure = true, channel = 36, length = 3}
 
 	testing.expect(t, iwl7265.associate_open(&s, s.selected.bssid) == .Configuration)
 	testing.expect(t, s.state == .Ready && m.running && m.report.management_frames == 0)
 	results: [2]iwl7265.Network
-	found, scan := iwl7265.discover(&s, []u16{6,36}, results[:])
+	found, scan := iwl7265.discover(&s, []u16 {6, 36}, results[:])
 	testing.expect(t, scan == .None && len(found) == 2 && m.stop_during_scan == nil)
 	testing.expect(t, m.running && s.state == .Ready && !m.report.bad_transfer && m.report.stops == 1)
 	m.fault = .Stop
 	testing.expect(t, iwl7265.stop_radio(&s) == .Stop && s.state == .Blocked)
 	testing.expect(t, iwl7265.start_radio(&s, io, clock, dma, image, storage) == .Configuration)
-	_, blocked := iwl7265.discover(&s, []u16{6}, nil)
+	_, blocked := iwl7265.discover(&s, []u16 {6}, nil)
 	testing.expect(t, blocked == .Scan && m.report.commands == COMMANDS + 1 && m.report.starts == 2)
 }
 
@@ -74,24 +74,27 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	size :: iwl7265.DMA_PAGES * system.PAGE_SIZE
 	raw := _rt.heap_alloc(size + system.PAGE_SIZE)
 	defer _rt.heap_free(raw)
-	dma := driver_harness.Dma_Memory{phys = (1 << 36) - size, virt = (uintptr(raw) + 4095) &~ uintptr(4095), size = size}
+	dma := driver_harness.Dma_Memory {phys = (1 << 36) - size, virt = (uintptr(raw) + 4095) &~ uintptr(4095), size = size}
 	queue_regions(t, dma)
 	data: [4100]u8
+
 	for &value in data[:4096] do value = 0x31
+
 	for &value in data[4096:] do value = 0x32
-	code := [4]u8{0x33, 0x33, 0x33, 0x33}
-	runtime := [4]u8{4,5,6,7}
+
+	code    := [4]u8 {0x33, 0x33, 0x33, 0x33}
+	runtime := [4]u8 {4, 5, 6, 7}
 	image: iwl_firmware.Image
-	image.init.count = 2
+	image.init.count       = 2
 	image.init.sections[0] = {address = 0x800000, payload = data[:]}
 	image.init.sections[1] = {address = 0, payload = code[:]}
-	image.runtime.count = 2
+	image.runtime.count    = 2
 	image.runtime.sections[0] = {address = 0x800000, payload = code[:]}
 	image.runtime.sections[1] = {address = 0, payload = runtime[:]}
 	image.radio = {phy = 0x330018, init = {0x8c15fb, 0}, runtime = {0x8c35fb, 0xb133}}
 	storage: [STORAGE_BYTES]u8
 	radio_lifetime(t, &image, dma, storage[:])
-	Case :: struct {fault: Fault, refusal: iwl7265.Init_Refusal, starts: int}
+	Case :: struct { fault: Fault, refusal: iwl7265.Init_Refusal, starts: int }
 
 	cases := Case.[
 		{.Silent_Init, .Alive_Timeout, 1}, {.Rejected_Init, .Alive_Refused, 1},
@@ -120,6 +123,7 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 		{.Silent_Runtime, .Alive_Timeout, 2},
 		{.Stale_Init, .Alive_Refused, 2}, {.Replay, .Command, 2}, {.Runtime_Phy, .Command, 2},
 	]
+
 	for item in cases {
 		result := simulate(&image, dma, storage[:], item.fault)
 		testing.expect_value(t, result.refusal, item.refusal)
@@ -129,13 +133,14 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 		testing.expect(t, !result.active_association && result.association_id == 0)
 		if item.fault == .Authentication_Refused do testing.expect(t, result.management_frames == 1)
 		if item.fault == .Queue_Refused || item.fault == .Queue_Group || item.fault == .Channel_Refused ||
-		   item.fault == .Mac_Refused || item.fault == .Binding_Refused || item.fault == .Station_Refused ||
-		   item.fault == .Short_Station do testing.expect(t, result.management_descriptors == 0)
+		item.fault == .Mac_Refused || item.fault == .Binding_Refused || item.fault == .Station_Refused ||
+		item.fault == .Short_Station do testing.expect(t, result.management_descriptors == 0)
 		if item.fault == .Send_Refused do testing.expect(t, result.management_frames == 0)
 		if item.fault == .Tx_Missing do testing.expect(t, result.management_frames == 2 && result.tx_completions == 1)
 	}
+
 	check_startup_timeouts(t, &image, dma, storage[:])
-	short := simulate(&image, dma, storage[:STORAGE_BYTES-1])
+	short := simulate(&image, dma, storage[:STORAGE_BYTES - 1])
 	testing.expect(t, short.refusal == .Calibration && short.starts == 1 && short.stops == 1)
 	result := simulate(&image, dma, storage[:])
 	test_protected(t, &image, dma, storage[:])
@@ -147,13 +152,13 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	testing.expect(t, result.management_descriptors == 2 && result.tx_completions == 2)
 	testing.expect(t, result.transfers == 5 && result.bytes == 4112 && result.commands == 22 && result.replayed == 7)
 	testing.expect(t, result.descriptors == 22 && result.responses == 55 && result.reposts >= 3)
-	testing.expect(t, result.radio.address == ([6]u8{2,0x11,0x22,0x33,0x44,0x55}) && result.radio.version == 0xc11 && result.radio.records == 7)
+	testing.expect(t, result.radio.address == ([6]u8 {2, 0x11, 0x22, 0x33, 0x44, 0x55}) && result.radio.version == 0xc11 && result.radio.records == 7)
 
 	// API 29 uses different triggers and a third bank in both stages.
 	image.init.count, image.runtime.count = 3, 3
-	image.init.sections[2] = {0x40000, runtime[:]}
+	image.init.sections[2]    = {0x40000, runtime[:]}
 	image.runtime.sections[2] = {0x40000, data[:]}
-	image.radio.runtime = {0x8c15fb, 0x9133}
+	image.radio.runtime       = {0x8c15fb, 0x9133}
 	check_startup_timeouts(t, &image, dma, storage[:])
 	revision := simulate(&image, dma, storage[:])
 	test_protected(t, &image, dma, storage[:])
@@ -163,15 +168,16 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 }
 
 check_startup_timeouts :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8) {
-	Case :: struct {fault: Fault, refusal: iwl7265.Init_Refusal, starts, commands, responses: int}
+	Case :: struct { fault: Fault, refusal: iwl7265.Init_Refusal, starts, commands, responses: int }
+
 	for item in (Case.[
-		{.Lost_Tx, .Init_Hardware_Nvm_Timeout, 1, 1, 0},
-		{.Software_Nvm_No_Reply, .Init_Software_Nvm_Timeout, 1, 2, 1},
-		{.Init_Antennas_No_Reply, .Init_Antennas_Timeout, 1, 3, 2},
-		{.No_Response, .Init_Phy_Reply_Timeout, 1, 4, 11},
-		{.No_Complete, .Init_Calibration_Timeout, 1, 4, 11},
-		{.Runtime_Antennas_No_Reply, .Command_Timeout, 2, 5, 12},
-	]) {
+			{.Lost_Tx, .Init_Hardware_Nvm_Timeout, 1, 1, 0},
+			{.Software_Nvm_No_Reply, .Init_Software_Nvm_Timeout, 1, 2, 1},
+			{.Init_Antennas_No_Reply, .Init_Antennas_Timeout, 1, 3, 2},
+			{.No_Response, .Init_Phy_Reply_Timeout, 1, 4, 11},
+			{.No_Complete, .Init_Calibration_Timeout, 1, 4, 11},
+			{.Runtime_Antennas_No_Reply, .Command_Timeout, 2, 5, 12},
+		]) {
 		result := simulate(image, dma, storage, item.fault)
 		testing.expect_value(t, result.refusal, item.refusal)
 		testing.expect_value(t, result.starts, item.starts)
@@ -184,12 +190,13 @@ check_startup_timeouts :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: d
 }
 
 test_protected :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8) {
-	Case :: struct {fault: Fault, refusal: iwl7265.Init_Refusal}
+	Case :: struct { fault: Fault, refusal: iwl7265.Init_Refusal }
+
 	for item in (Case.[
-		{.Wrong_Pmk, .Command_Timeout}, {.Bad_Mic, .Key_Exchange}, {.Stale_Key, .Key_Exchange},
-		{.Wrong_Key_Peer, .Key_Exchange}, {.Silent_Key, .Command_Timeout}, {.Final_Tx_Refused, .Transmit},
-		{.Pairwise_Refused, .Key_Installation}, {.Group_Refused, .Key_Installation}, {.Short_Key_Status, .Key_Installation},
-	]) {
+			{.Wrong_Pmk, .Command_Timeout}, {.Bad_Mic, .Key_Exchange}, {.Stale_Key, .Key_Exchange},
+			{.Wrong_Key_Peer, .Key_Exchange}, {.Silent_Key, .Command_Timeout}, {.Final_Tx_Refused, .Transmit},
+			{.Pairwise_Refused, .Key_Installation}, {.Group_Refused, .Key_Installation}, {.Short_Key_Status, .Key_Installation},
+		]) {
 		result := simulate(image, dma, storage, item.fault, true)
 		testing.expect_value(t, result.refusal, item.refusal)
 		testing.expect(t, !result.bad_transfer && result.stops == 2 && !result.keys_verified)
@@ -197,16 +204,19 @@ test_protected :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_ha
 		testing.expect(t, result.installed_keys == (1 if incomplete else 0) && result.encrypted_frames == 0)
 		testing.expect(t, !result.active_association && result.association_id == 0)
 	}
-	for item in (Case.[{.Data_Refused, .Transmit}, {.Data_Silent, .Command_Timeout}]) {
+
+	for item in (Case.[{ .Data_Refused, .Transmit }, { .Data_Silent, .Command_Timeout }]) {
 		result := simulate(image, dma, storage, item.fault, true)
 		testing.expect_value(t, result.refusal, item.refusal)
 		testing.expect(t, !result.bad_transfer && result.stops == 2 && result.installed_keys == 2)
 		// Loss of the completion does not prove that the peer missed the data.
 		testing.expect(t, result.encrypted_frames == (1 if item.fault == .Data_Silent else 0))
 	}
+
 	interleaved := simulate(image, dma, storage, .Interleaved_Data, true)
 	testing.expect_value(t, interleaved.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, !interleaved.bad_transfer && interleaved.downlink_frames == 2 && interleaved.downlink_bytes == 82 && interleaved.tx_completions == 6)
+
 	// Both replies have valid MICs. Reordering also preserves the wrapped length.
 	for mismatch_kind in (Rsn_Fixture.[.Transition_With_Psk_Reply, .Transition_With_Reordered_Reply]) {
 		mismatch := simulate_fixture(image, dma, storage, .None, true, nil, mismatch_kind)
@@ -233,16 +243,18 @@ check_protected_exchange :: proc(t: ^testing.T, result: Report) {
 }
 
 protected_send_refusals :: proc(t: ^testing.T) {
-	receiver := iwl7265.Downlink_Receiver{deliver = receive_during_send}
+	receiver := iwl7265.Downlink_Receiver {deliver = receive_during_send}
 	// Missing or exhausted packet numbers must not reach the DMA queue.
-	s := iwl7265.Radio_Session{state = .Associated, selected = {wpa2 = true, privacy = true}}
-	destination := [6]u8{2,0,0,0,0,3}
+	s := iwl7265.Radio_Session {state = .Associated, selected = {wpa2 = true, privacy = true}}
+	destination := [6]u8 {2, 0, 0, 0, 0, 3}
 	payload: [2305]u8
+
 	for number in (u64.[0, 1 << 48, max(u64)]) {
 		s.next_packet = number
 		testing.expect(t, iwl7265.send_protected(&s, destination, payload[:1], receiver) == .Configuration)
 		testing.expect(t, s.next_packet == number && s.state == .Associated && !s.management.outstanding)
 	}
+
 	s.next_packet = 1
 	testing.expect(t, iwl7265.send_protected(&s, destination, nil, receiver) == .Configuration)
 	testing.expect(t, iwl7265.send_protected(&s, destination, payload[:], receiver) == .Configuration)

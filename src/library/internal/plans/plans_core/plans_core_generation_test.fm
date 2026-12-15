@@ -7,7 +7,7 @@ pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 generation_test_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [4]u8{'g', 'e', 'n', tag}
+	data := [4]u8 {'g', 'e', 'n', tag}
 	return blake3.hash(data[:])
 }
 
@@ -35,7 +35,7 @@ test_plans_generation_queries_refuse_and_change_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, highest_generation(state, max(u64)), u64(0))
 	_, no_history := rollback_target(state, 0)
 	testing.expect_value(t, no_history, pr.Plan_Refusal.Empty_History)
-	testing.expect_value(t, state.counters, Plans_Counters{})
+	testing.expect_value(t, state.counters, Plans_Counters {})
 
 	// One generation: a rollback with no target has nothing to select.
 	first := apply_zero_grant_plan(t, state, 0, 1, {}, 100)
@@ -44,12 +44,12 @@ test_plans_generation_queries_refuse_and_change_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, at_first, pr.Plan_Refusal.Empty_History)
 
 	second := apply_zero_grant_plan(t, state, 0, 2, first.plan_hash, 200)
-	third := apply_zero_grant_plan(t, state, 0, 3, second.plan_hash, 300)
+	third  := apply_zero_grant_plan(t, state, 0, 3, second.plan_hash, 300)
 	testing.expect_value(t, third.generation, u64(3))
 
 	// The query selects the generation before the current one and changes no
 	// state: the current generation and every counter stay the same.
-	counters_before := state.counters
+	counters_before        := state.counters
 	target, target_refusal := rollback_target(state, 0)
 	testing.expect_value(t, target_refusal, pr.Plan_Refusal.None)
 	testing.expect_value(t, target.generation, u64(2))
@@ -71,19 +71,21 @@ test_plans_rollback_refuses_bad_targets_and_keeps_the_highest_generation :: proc
 	store := plans_test_state_init(state, 5)
 	defer test_store_free(store)
 
-	first := apply_zero_grant_plan(t, state, 0, 1, {}, 100)
+	first  := apply_zero_grant_plan(t, state, 0, 1, {}, 100)
 	second := apply_zero_grant_plan(t, state, 0, 2, first.plan_hash, 200)
-	_ = apply_zero_grant_plan(t, state, 0, 3, second.plan_hash, 300)
+	_       = apply_zero_grant_plan(t, state, 0, 3, second.plan_hash, 300)
 
 	// Each target that names no generation is refused, and the current
 	// generation stays 3.
 	bad_targets := u64.[0, 4, 99, max(u64)]
+
 	for bad in bad_targets {
 		_, refusal := rollback_commit(state, 0, bad, true)
 		testing.expect_value(t, refusal, pr.Plan_Refusal.Unknown_Generation)
 		_, record, _ := current_plan(state, 0)
 		testing.expect_value(t, record.generation, u64(3))
 	}
+
 	_, same := rollback_commit(state, 0, 3, true)
 	testing.expect_value(t, same, pr.Plan_Refusal.Already_At_Generation)
 	_, unknown_principal := rollback_commit(state, 7)
@@ -115,10 +117,10 @@ test_plans_rollback_refuses_a_damaged_history :: proc(t: ^testing.T) {
 	store := plans_test_state_init(state, 5)
 	defer test_store_free(store)
 
-	first := apply_zero_grant_plan(t, state, 0, 1, {}, 100)
+	first  := apply_zero_grant_plan(t, state, 0, 1, {}, 100)
 	second := apply_zero_grant_plan(t, state, 0, 2, first.plan_hash, 200)
-	_ = apply_zero_grant_plan(t, state, 0, 3, second.plan_hash, 300)
-	entry := &state.principals[0]
+	_       = apply_zero_grant_plan(t, state, 0, 3, second.plan_hash, 300)
+	entry  := &state.principals[0]
 	testing.expect(t, entry.active && entry.history_count == 3, "principal 0 holds three generations")
 
 	// A zero plan hash in the history: the query and the rollback refuse, and
@@ -156,7 +158,7 @@ test_plans_rollback_refuses_a_damaged_history :: proc(t: ^testing.T) {
 
 	// With the history restored, the rollback passes.
 	entry.current_generation = 3
-	selected, restored := rollback_commit(state, 0)
+	selected, restored      := rollback_commit(state, 0)
 	testing.expect_value(t, restored, pr.Plan_Refusal.None)
 	testing.expect_value(t, selected.generation, u64(2))
 }

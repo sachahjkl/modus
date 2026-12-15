@@ -16,7 +16,7 @@ WM_MAX_APP_RULES :: 16
 WM_APP_NAME_CAPACITY :: 32
 
 Wm_Config_Error :: enum u8 {
-	None           = 0,
+	None = 0,
 	Invalid_Syntax = 1,
 	Invalid_Value  = 2,
 	Out_Of_Range   = 3,
@@ -30,32 +30,32 @@ Wm_App_Rule :: struct {
 	floating:       bool,
 	has_decoration: bool,
 	decoration:     Decoration_Mode,
-	width:          u32,
-	height:         u32,
+	width:  u32,
+	height: u32,
 }
 
 // Data-driven WM policy loaded from `wm.lex` and hot-reloaded on change.
 Wm_Config :: struct {
-	modifier:            Wm_Modifier,
-	workspaces:          u8,
-	gaps_inner:          u16,
-	gaps_outer:          u16,
-	border_px:           u16,
+	modifier:   Wm_Modifier,
+	workspaces: u8,
+	gaps_inner: u16,
+	gaps_outer: u16,
+	border_px:  u16,
 	focus_follows_mouse: bool,
 	default_decoration:  Decoration_Mode,
-	rule_count:          u8,
-	rules:               [WM_MAX_APP_RULES]Wm_App_Rule,
+	rule_count: u8,
+	rules:      [WM_MAX_APP_RULES]Wm_App_Rule,
 }
 
 // wm_config_default returns the baseline WM policy. Inside a VM, the modifier
 // defaults to Alt so host-WM Super shortcuts do not collide with guest hotkeys.
 wm_config_default :: proc "contextless" (in_vm: bool) -> Wm_Config {
 	return Wm_Config {
-		modifier            = in_vm ? .Alt : .Super,
-		workspaces          = 9,
-		gaps_inner          = 6,
-		gaps_outer          = 6,
-		border_px           = 2,
+		modifier   = in_vm ? .Alt: .Super,
+		workspaces = 9,
+		gaps_inner = 6,
+		gaps_outer = 6,
+		border_px  = 2,
 		focus_follows_mouse = true,
 		default_decoration  = .Server,
 	}
@@ -77,11 +77,13 @@ wm_config_find_rule :: proc "contextless" (cfg: ^Wm_Config, app_name: string) ->
 		return {}, false
 	}
 	count := min(int(cfg.rule_count), WM_MAX_APP_RULES)
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		if wm_app_rule_name(&cfg.rules[i]) == app_name {
 			return cfg.rules[i], true
 		}
 	}
+
 	return {}, false
 }
 
@@ -103,9 +105,11 @@ skip_ws_and_comments :: proc "contextless" (s: ^Lex_Scanner) {
 		}
 		if c == '/' && s.pos + 1 < len(s.src) && s.src[s.pos + 1] == '/' {
 			s.pos += 2
+
 			for s.pos < len(s.src) && s.src[s.pos] != '\n' {
 				s.pos += 1
 			}
+
 			continue
 		}
 		break
@@ -121,9 +125,11 @@ is_ident_char :: proc "contextless" (c: u8) -> bool {
 scan_ident :: proc "contextless" (s: ^Lex_Scanner) -> (ident: string, ok: bool) {
 	skip_ws_and_comments(s)
 	start := s.pos
+
 	for s.pos < len(s.src) && is_ident_char(s.src[s.pos]) {
 		s.pos += 1
 	}
+
 	if s.pos == start {
 		return "", false
 	}
@@ -138,18 +144,20 @@ scan_string :: proc "contextless" (s: ^Lex_Scanner) -> (text: string, ok: bool) 
 	}
 	s.pos += 1
 	start := s.pos
+
 	for s.pos < len(s.src) && s.src[s.pos] != '"' {
 		if s.src[s.pos] == '\n' || s.src[s.pos] == '\r' {
 			return "", false
 		}
 		s.pos += 1
 	}
+
 	if s.pos >= len(s.src) {
 		return "", false
 	}
-	end := s.pos
+	end   := s.pos
 	s.pos += 1
-	raw := s.src[start:end]
+	raw   := s.src[start:end]
 	if len(raw) > 0 && !text_encoding.text_valid(raw) {
 		return "", false
 	}
@@ -159,8 +167,9 @@ scan_string :: proc "contextless" (s: ^Lex_Scanner) -> (text: string, ok: bool) 
 @(private = "file")
 scan_u32 :: proc "contextless" (s: ^Lex_Scanner) -> (value: u32, ok: bool) {
 	skip_ws_and_comments(s)
-	start := s.pos
+	start   := s.pos
 	acc: u64 = 0
+
 	for s.pos < len(s.src) && s.src[s.pos] >= '0' && s.src[s.pos] <= '9' {
 		acc = acc * 10 + u64(s.src[s.pos] - '0')
 		if acc > u64(max(u32)) {
@@ -168,6 +177,7 @@ scan_u32 :: proc "contextless" (s: ^Lex_Scanner) -> (value: u32, ok: bool) {
 		}
 		s.pos += 1
 	}
+
 	if s.pos == start {
 		return 0, false
 	}
@@ -205,6 +215,7 @@ skip_balanced :: proc "contextless" (s: ^Lex_Scanner, open_ch: u8, close_ch: u8)
 		return false
 	}
 	depth := 1
+
 	for s.pos < len(s.src) && depth > 0 {
 		skip_ws_and_comments(s)
 		if s.pos >= len(s.src) {
@@ -224,6 +235,7 @@ skip_balanced :: proc "contextless" (s: ^Lex_Scanner, open_ch: u8, close_ch: u8)
 		}
 		s.pos += 1
 	}
+
 	return depth == 0
 }
 
@@ -245,6 +257,7 @@ parse_rule_object :: proc "contextless" (s: ^Lex_Scanner) -> (rule: Wm_App_Rule,
 	if !consume_char(s, '{') {
 		return {}, .Invalid_Syntax
 	}
+
 	for {
 		skip_ws_and_comments(s)
 		if s.pos >= len(s.src) {
@@ -264,10 +277,12 @@ parse_rule_object :: proc "contextless" (s: ^Lex_Scanner) -> (rule: Wm_App_Rule,
 			if !n_ok || len(name) == 0 || len(name) > WM_APP_NAME_CAPACITY {
 				return {}, .Invalid_Value
 			}
-			raw := transmute([]u8)name
-			for i in 0 ..< len(raw) {
+			raw := transmute([]u8) name
+
+			for i in 0..<len(raw) {
 				rule.app_name[i] = raw[i]
 			}
+
 			rule.app_name_len = u8(len(raw))
 		case "floating":
 			v := scan_bool(s) or {
@@ -282,7 +297,7 @@ parse_rule_object :: proc "contextless" (s: ^Lex_Scanner) -> (rule: Wm_App_Rule,
 				return {}, .Invalid_Value
 			}
 			rule.has_decoration = true
-			rule.decoration = mode
+			rule.decoration     = mode
 		case "width":
 			w := scan_u32(s) or {
 				return {}, .Invalid_Value
@@ -298,6 +313,7 @@ parse_rule_object :: proc "contextless" (s: ^Lex_Scanner) -> (rule: Wm_App_Rule,
 		}
 		_ = consume_char(s, ',')
 	}
+
 	if rule.app_name_len == 0 {
 		return {}, .Invalid_Value
 	}
@@ -309,13 +325,13 @@ parse_rule_object :: proc "contextless" (s: ^Lex_Scanner) -> (rule: Wm_App_Rule,
 // and out-of-range parameters fail-closed.
 wm_config_from_lex :: proc "contextless" (source: []u8, in_vm: bool) -> (cfg: Wm_Config, err: Wm_Config_Error) {
 	cfg = wm_config_default(in_vm)
-	s := Lex_Scanner{src = source, pos = 0}
+	s  := Lex_Scanner {src = source, pos = 0}
 	skip_ws_and_comments(&s)
 	if s.pos >= len(s.src) {
 		return cfg, .None
 	}
 
-	wrapped := false
+	wrapped   := false
 	saved_pos := s.pos
 	first_ident, has_first := scan_ident(&s)
 	if has_first && first_ident == "wm" && consume_char(&s, '{') {
@@ -410,6 +426,7 @@ wm_config_from_lex :: proc "contextless" (source: []u8, in_vm: bool) -> (cfg: Wm
 			if !consume_char(&s, '[') {
 				return {}, .Invalid_Syntax
 			}
+
 			for {
 				skip_ws_and_comments(&s)
 				if s.pos >= len(s.src) {

@@ -76,10 +76,10 @@ log_output_wired :: #force_inline proc "contextless" () -> bool {
 log_output_open :: proc "contextless" () {
 	log_output_state_set(.Ended)
 	ring_memory := Handle(context_record().handles[op.CONTEXT_LOG_OUTPUT])
-	end_memory := Handle(context_record().handles[op.CONTEXT_LOG_OUTPUT_END])
+	end_memory  := Handle(context_record().handles[op.CONTEXT_LOG_OUTPUT_END])
 	ring_kind, ring_rights, _ := handle_state(ring_memory)
-	end_kind, end_rights, _ := handle_state(end_memory)
-	if ring_kind != .Memory || !({.Read, .Write} <= ring_rights) || end_kind != .Memory || .Read not_in end_rights {
+	end_kind, end_rights, _   := handle_state(end_memory)
+	if ring_kind != .Memory || !({ .Read, .Write } <= ring_rights) || end_kind != .Memory || .Read not_in end_rights {
 		return
 	}
 	pages, size_status := memory_size(ring_memory)
@@ -128,17 +128,19 @@ log_output_close :: proc "contextless" () {
 log_output_push :: proc "contextless" (record: ^output.Log_Output_Record) {
 	commands := &log_output_queue.commands
 	counters := commands.counters
-	size := int(commands.compartment_size)
+	size     := int(commands.compartment_size)
+
 	for log_output_state == .Open {
 		if end, _, _, ok := output.end_of_words(output.end_words_read(log_output_end_words)); !ok || end != .None {
 			log_output_close()
 			return
 		}
+
 		// The completions of the reader: a reader that refused a
 		// compartment closed its side, and a word that names no completion
 		// comes from no reader. Both end the output, as for a record
 		// output; and a queue that nobody pops would fill.
-		for _ in 0 ..< ring.count(&log_output_queue.completions) {
+		for _ in 0..<ring.count(&log_output_queue.completions) {
 			completion := ring.pop(&log_output_queue.completions) or {
 				break
 			}
@@ -148,12 +150,13 @@ log_output_push :: proc "contextless" (record: ^output.Log_Output_Record) {
 				return
 			}
 		}
+
 		needed := u32(1)
 		if !log_output_joined {
 			needed += 1
 		}
 		write := intrinsics.atomic_load_explicit(&counters.write, .Relaxed)
-		read := intrinsics.atomic_load_explicit(&counters.read, .Acquire)
+		read  := intrinsics.atomic_load_explicit(&counters.read, .Acquire)
 		switch output.ring_room_of(write, read, ring.compartment_capacity(commands), needed, .Always_Holds_Writer) {
 		case .Room:
 			if !log_output_joined {
@@ -222,8 +225,9 @@ log_output_copy :: proc "contextless" (bytes: ^u8, count: int, level: op.Log_Lev
 		copy(log_output_text[:], ([^]u8)(bytes)[:text_count])
 		text := log_output_text[:text_count]
 		text_encoding.invalid_sequences_replace(text)
-		runs := ([^]value_kinds.Value_Run_In_Call)(rawptr(uintptr(bytes) + uintptr(count)))[:run_count]
+		runs  := ([^]value_kinds.Value_Run_In_Call)(rawptr(uintptr(bytes) + uintptr(count)))[:run_count]
 		start := 0
+
 		for {
 			record, next := output.log_output_text_part(text, runs, start, level, time)
 			log_output_push(&record)
@@ -234,7 +238,8 @@ log_output_copy :: proc "contextless" (bytes: ^u8, count: int, level: op.Log_Lev
 		}
 	case .Fact:
 		body := ([^]u8)(bytes)[:count]
-		for part in 0 ..< op.log_fact_part_count(count - op.LOG_FACT_HEAD_BYTES) {
+
+		for part in 0..<op.log_fact_part_count(count - op.LOG_FACT_HEAD_BYTES) {
 			record, ok := output.log_output_fact_part(body, part, level, time)
 			if !ok || log_output_state != .Open {
 				break

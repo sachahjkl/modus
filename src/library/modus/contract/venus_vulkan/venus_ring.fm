@@ -100,22 +100,24 @@ ring_init :: proc "contextless" (shared: []u8, buffer_size, extra_size: u32) -> 
 	if problem = ring_memory_check(shared, buffer_size, extra_size); problem != .None {
 		return {}, problem
 	}
-	for index in 0 ..< RING_BUFFER_OFFSET {
+
+	for index in 0..<RING_BUFFER_OFFSET {
 		shared[index] = 0
 	}
-	return Ring{shared = shared, buffer_size = buffer_size, extra_size = extra_size}, .None
+
+	return Ring {shared = shared, buffer_size = buffer_size, extra_size = extra_size}, .None
 }
 
 // ring_create_info describes the ring for vkCreateRingMESA, with the ring at
 // offset of the blob resource.
 ring_create_info :: proc "contextless" (ring: ^Ring, resource_id: u32, offset: u64, idle_timeout_nanoseconds: u64) -> Ring_Create_Info {
-	return Ring_Create_Info{
-		resource_id   = resource_id,
-		offset        = offset,
-		size          = ring_shared_bytes(ring.buffer_size, ring.extra_size),
-		idle_timeout  = idle_timeout_nanoseconds,
-		head_offset   = RING_HEAD_OFFSET,
-		tail_offset   = RING_TAIL_OFFSET,
+	return Ring_Create_Info {
+		resource_id  = resource_id,
+		offset       = offset,
+		size         = ring_shared_bytes(ring.buffer_size, ring.extra_size),
+		idle_timeout = idle_timeout_nanoseconds,
+		head_offset  = RING_HEAD_OFFSET,
+		tail_offset  = RING_TAIL_OFFSET,
 		status_offset = RING_STATUS_OFFSET,
 		buffer_offset = RING_BUFFER_OFFSET,
 		buffer_size   = u64(ring.buffer_size),
@@ -145,7 +147,7 @@ ring_status :: proc "contextless" (ring: ^Ring) -> (status: Ring_Status, problem
 	if word & ~RING_STATUS_KNOWN_BITS != 0 {
 		return {}, .Ring_Status_Invalid
 	}
-	return transmute(Ring_Status)word, .None
+	return transmute(Ring_Status) word, .None
 }
 
 // ring_free_bytes is the room for the next write.
@@ -177,7 +179,7 @@ ring_write :: proc "contextless" (ring: ^Ring, commands: []u8) -> (seqno: u32, p
 	}
 	buffer := ring.shared[RING_BUFFER_OFFSET:][:ring.buffer_size]
 	offset := int(ring.tail & (ring.buffer_size - 1))
-	first := min(len(commands), int(ring.buffer_size) - offset)
+	first  := min(len(commands), int(ring.buffer_size) - offset)
 	copy(buffer[offset:offset + first], commands[:first])
 	copy(buffer[:len(commands) - first], commands[first:])
 	ring.tail += u32(len(commands))
@@ -214,7 +216,7 @@ ring_reader_init :: proc "contextless" (shared: []u8, buffer_size: u32) -> (read
 	if problem = ring_memory_check(shared, buffer_size, 0); problem != .None {
 		return {}, problem
 	}
-	return Ring_Reader{shared = shared, buffer_size = buffer_size}, .None
+	return Ring_Reader {shared = shared, buffer_size = buffer_size}, .None
 }
 
 // ring_reader_read copies the published bytes, at most len(destination)
@@ -235,15 +237,15 @@ ring_reader_release :: proc "contextless" (reader: ^Ring_Reader) {
 // ring_reader_take copies the published bytes as ring_reader_read does, and
 // keeps the stored head until ring_reader_release.
 ring_reader_take :: proc "contextless" (reader: ^Ring_Reader, destination: []u8) -> (read: int, problem: Venus_Problem) {
-	tail := intrinsics.atomic_load_explicit(control_word(reader.shared, RING_TAIL_OFFSET), .Acquire)
+	tail      := intrinsics.atomic_load_explicit(control_word(reader.shared, RING_TAIL_OFFSET), .Acquire)
 	available := tail - reader.head
 	if available > reader.buffer_size || available % 4 != 0 {
 		return 0, .Ring_Tail_Invalid
 	}
-	read = min(int(available), len(destination) & ~int(3))
+	read    = min(int(available), len(destination) & ~int(3))
 	buffer := reader.shared[RING_BUFFER_OFFSET:][:reader.buffer_size]
 	offset := int(reader.head & (reader.buffer_size - 1))
-	first := min(read, int(reader.buffer_size) - offset)
+	first  := min(read, int(reader.buffer_size) - offset)
 	copy(destination[:first], buffer[offset:offset + first])
 	copy(destination[first:read], buffer[:read - first])
 	reader.head += u32(read)
@@ -252,5 +254,5 @@ ring_reader_take :: proc "contextless" (reader: ^Ring_Reader, destination: []u8)
 
 // ring_reader_set_status stores the status word of the renderer side.
 ring_reader_set_status :: proc "contextless" (reader: ^Ring_Reader, status: Ring_Status) {
-	intrinsics.atomic_store_explicit(control_word(reader.shared, RING_STATUS_OFFSET), transmute(u32)status, .Seq_Cst)
+	intrinsics.atomic_store_explicit(control_word(reader.shared, RING_STATUS_OFFSET), transmute(u32) status, .Seq_Cst)
 }

@@ -10,10 +10,10 @@ _ft :: #import "std:testing"
 @(test)
 storage_key_border_and_ring_room_refusals :: proc(t: ^testing.T) {
 	flow: Flow
-	good_key := [7]u64{1, 2, 3, 4, 1, 0, 0}
+	good_key := [7]u64 {1, 2, 3, 4, 1, 0, 0}
 
 	// Trailing non-zero words refused before any state check.
-	for bad_index in ([2]int{5, 6}) {
+	for bad_index in ([2]int { 5, 6 }) {
 		bad := good_key
 		bad[bad_index] = 1
 		d := storage_key_check(&flow, bad, .Locked, false, true, 8)
@@ -22,10 +22,10 @@ storage_key_border_and_ring_room_refusals :: proc(t: ^testing.T) {
 	}
 
 	// Machine slot (0), bound (PRINCIPAL_CAPACITY), and max(u64) refused.
-	for bad_slot in ([3]u64{principals.MACHINE, principals.PRINCIPAL_CAPACITY, max(u64)}) {
-		bad := good_key
+	for bad_slot in ([3]u64 { principals.MACHINE, principals.PRINCIPAL_CAPACITY, max(u64) }) {
+		bad   := good_key
 		bad[4] = bad_slot
-		d := storage_key_check(&flow, bad, .Locked, false, true, 8)
+		d     := storage_key_check(&flow, bad, .Locked, false, true, 8)
 		testing.expect(t, !d.send)
 		testing.expect_value(t, d.outcome, call_outcome.Call_Outcome.Nothing_Has_That_Name)
 	}
@@ -39,7 +39,7 @@ storage_key_border_and_ring_room_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, storage_key_check(&flow, good_key, .In_Front, false, true, 8).outcome, call_outcome.Call_Outcome.Wrong_State)
 
 	// All-zero key refused.
-	zero_key := [7]u64{0, 0, 0, 0, 1, 0, 0}
+	zero_key := [7]u64 {0, 0, 0, 0, 1, 0, 0}
 	testing.expect_value(t, storage_key_check(&flow, zero_key, .Locked, false, true, 8).outcome, call_outcome.Call_Outcome.Argument_Refused)
 
 	// Missing storage holder refused.
@@ -69,7 +69,7 @@ storage_key_border_and_ring_room_refusals :: proc(t: ^testing.T) {
 @(test)
 failed_unlock_and_abandoned_unlock_owe_storage_key_erase :: proc(t: ^testing.T) {
 	flow: Flow
-	good_key := [7]u64{9, 8, 7, 6, 1, 0, 0}
+	good_key := [7]u64 {9, 8, 7, 6, 1, 0, 0}
 
 	// Send storage key, then principal_unlock fails (e.g. bad table key or seat refusal):
 	// awaiting clears and erase becomes owed.
@@ -108,7 +108,7 @@ failed_unlock_and_abandoned_unlock_owe_storage_key_erase :: proc(t: ^testing.T) 
 @(test)
 full_ring_at_lock_keeps_erase_owed_and_retries_until_room_or_stop :: proc(t: ^testing.T) {
 	flow: Flow
-	good_key := [7]u64{1, 1, 1, 1, 1, 0, 0}
+	good_key := [7]u64 {1, 1, 1, 1, 1, 0, 0}
 
 	// Lock owes erase; ring is full -> debt stays owed and blocks next key.
 	erase_owe(&flow, 1)
@@ -142,11 +142,13 @@ seat_check_refuses_before_taking_key_and_machine_alone_refused_past_starting :: 
 		{state = .Unlock_Window},
 		{state = .Session, in_front = 1},
 	]
+
 	for s in non_starting {
 		next, ok := principals.seat_next(s, .Machine_Alone)
 		testing.expect(t, !ok, "Machine_Alone must be refused past Starting")
 		testing.expect_value(t, next, s)
 	}
+
 	// Machine_Alone succeeds from Starting only, and puts Machine in front.
 	started, ok := principals.seat_next({state = .Starting}, .Machine_Alone)
 	testing.expect(t, ok)
@@ -155,7 +157,7 @@ seat_check_refuses_before_taking_key_and_machine_alone_refused_past_starting :: 
 
 	// unlock_precheck refuses out-of-range, Absent, non-Locked, zero id, and seats
 	// that refuse Session_Unlocked (Starting, or already in a named Session).
-	unlock_window := principals.Seat{state = .Unlock_Window}
+	unlock_window := principals.Seat {state = .Unlock_Window}
 	testing.expect_value(t, unlock_precheck(0, .Locked, false, unlock_window).outcome, call_outcome.Call_Outcome.Nothing_Has_That_Name)
 	testing.expect_value(t, unlock_precheck(principals.PRINCIPAL_CAPACITY, .Locked, false, unlock_window).outcome, call_outcome.Call_Outcome.Nothing_Has_That_Name)
 	testing.expect_value(t, unlock_precheck(max(u64), .Locked, false, unlock_window).outcome, call_outcome.Call_Outcome.Nothing_Has_That_Name)
@@ -168,6 +170,7 @@ seat_check_refuses_before_taking_key_and_machine_alone_refused_past_starting :: 
 		{state = .Starting},
 		{state = .Session, in_front = 1},
 	]
+
 	for bad_seat in refusing_seats {
 		c := unlock_precheck(1, .Locked, false, bad_seat)
 		testing.expect(t, !c.ok)
@@ -175,7 +178,7 @@ seat_check_refuses_before_taking_key_and_machine_alone_refused_past_starting :: 
 	}
 
 	// Chooser, Unlock_Window, and Machine-in-front allow Session_Unlocked for principal 1.
-	for good_seat in ([3]principals.Seat{{state = .Chooser}, {state = .Unlock_Window}, {state = .Session, in_front = principals.MACHINE}}) {
+	for good_seat in ([3]principals.Seat { { state = .Chooser }, { state = .Unlock_Window }, { state = .Session, in_front = principals.MACHINE } }) {
 		c := unlock_precheck(1, .Locked, false, good_seat)
 		testing.expect(t, c.ok)
 		testing.expect_value(t, c.outcome, call_outcome.Call_Outcome.Succeeded)

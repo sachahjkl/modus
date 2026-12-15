@@ -23,24 +23,29 @@ probe_checks_configuration_and_mapping_before_read :: proc(t: ^testing.T) {
 	config := probe_configuration()
 	injector: driver_harness.Fault_Injector
 	registers := driver_harness.fault_injector_io(&injector)
-	for length in 0 ..< len(config) {
+
+	for length in 0..<len(config) {
 		api, refusal := probe(config[:length], registers, 44)
 		testing.expect(t, api == 0 && refusal == .Short_Configuration)
 	}
+
 	offsets := int.[0, 1, 2, 3, 9, 10, 11, 14, 44, 45, 46, 47]
+
 	for offset in offsets {
-		other := config
+		other         := config
 		other[offset] += 1
-		api, refusal := probe(other[:], registers, 44)
+		api, refusal  := probe(other[:], registers, 44)
 		testing.expect(t, api == 0 && refusal == .Wrong_Device)
 	}
-	for extent in 0 ..< 44 {
+
+	for extent in 0..<44 {
 		api, refusal := probe(config[:], registers, u64(extent))
 		testing.expect(t, api == 0 && refusal == .Registers_Unavailable)
 	}
-	missing := registers
+
+	missing        := registers
 	missing.read_32 = nil
-	api, refusal := probe(config[:], missing, 44)
+	api, refusal   := probe(config[:], missing, 44)
 	testing.expect(t, api == 0 && refusal == .Registers_Unavailable)
 	api, refusal = probe(config[:], driver_harness.mmio_register_io(nil), 44)
 	testing.expect(t, api == 0 && refusal == .Registers_Unavailable)
@@ -51,10 +56,10 @@ probe_checks_configuration_and_mapping_before_read :: proc(t: ^testing.T) {
 probe_reads_only_the_hardware_revision :: proc(t: ^testing.T) {
 	config := probe_configuration()
 	cases := (struct {
-		revision: u32,
-		api:      u32,
-		refusal:  Probe_Refusal,
-	}).[
+			revision: u32,
+			api:      u32,
+			refusal:  Probe_Refusal,
+		}).[
 		{0xffff_ffff, 0, .Device_Removed},
 		{0, 0, .Unknown_Revision},
 		{1, 0, .Unknown_Revision},
@@ -67,6 +72,7 @@ probe_reads_only_the_hardware_revision :: proc(t: ^testing.T) {
 		{0x210, 29, .None},
 		{0x21f, 29, .None},
 	]
+
 	for item in cases {
 		injector: driver_harness.Fault_Injector
 		driver_harness.fault_injector_arm_forced_read(&injector, 0x28, u64(item.revision))

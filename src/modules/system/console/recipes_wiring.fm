@@ -70,12 +70,14 @@ recipes_storage_borrow :: proc "contextless" () -> (client: storage.Client, sand
 			break
 		}
 	}
+
 	if sandbox == nil {
-		connect_args := [1]Value{{kind = .Text, text = "storage"}}
+		connect_args := [1]Value {{kind = .Text, text = "storage"}}
 		_ = connect_service(connect_args[:])
 		if failed {
 			return {}, nil, false
 		}
+
 		for &item in sandboxes {
 			if item.service && item.name == "storage" && item.process != 0 {
 				sandbox = &item
@@ -98,8 +100,8 @@ recipes_storage_borrow :: proc "contextless" () -> (client: storage.Client, sand
 		service       = sandbox.process,
 		calls         = sandbox.ring,
 		region        = sandbox.region,
-		file          = storage_file,
-		tag           = sandbox.calls,
+		file = storage_file,
+		tag  = sandbox.calls,
 	}
 	return client, sandbox, true
 }
@@ -126,7 +128,7 @@ recipes_put_memory_bytes :: proc "contextless" (kind: object_cache.Cache_Object_
 		return false
 	}
 	defer system.close(mem)
-	args := [3]Value{
+	args := [3]Value {
 		{kind = .Integer, integer = i64(kind)},
 		{kind = .Handle, integer = i64(mem)},
 		{kind = .Integer, integer = i64(len(data))},
@@ -179,8 +181,9 @@ recipes_ingest_object :: proc "contextless" (client: ^storage.Client, sandbox: ^
 	}
 	defer system.memory_unmap(addr)
 
-	dst := ([^]u8)(addr)[:size]
+	dst        := ([^]u8)(addr)[:size]
 	offset: i64 = 0
+
 	for offset < size {
 		piece, rd_status := storage.read_range(client, place, name, u64(offset), dst[offset:])
 		recipes_storage_sync(client, sandbox)
@@ -190,9 +193,10 @@ recipes_ingest_object :: proc "contextless" (client: ^storage.Client, sandbox: ^
 		}
 		offset += i64(len(piece))
 	}
+
 	digest = blake3.hash(dst)
 
-	args := [3]Value{
+	args := [3]Value {
 		{kind = .Integer, integer = i64(object_cache.Cache_Object_Kind.Blob)},
 		{kind = .Handle, integer = i64(mem)},
 		{kind = .Integer, integer = size},
@@ -243,12 +247,13 @@ recipes_ingest_place :: proc "contextless" (client: ^storage.Client, sandbox: ^S
 		if len(page) == 0 {
 			break
 		}
+
 		for row in page {
 			if row.name_offset < 0 || row.name_count <= 0 || row.name_offset + row.name_count > i64(len(names)) {
 				_ = fail("recipes.ingest_tree: storage returned an out-of-range entry name")
 				return {}, false
 			}
-			entry_name := string(names[row.name_offset : row.name_offset + row.name_count])
+			entry_name := string(names[row.name_offset:row.name_offset + row.name_count])
 			entry_kind := storage.entry_kind_of_word(row.kind) or {
 				_ = fail("recipes.ingest_tree: storage returned an unknown entry kind")
 				return {}, false
@@ -287,9 +292,10 @@ recipes_ingest_place :: proc "contextless" (client: ^storage.Client, sandbox: ^S
 	}
 
 	local_end := recipes_entry_pool_used
-	for index in base ..< local_end {
+
+	for index in base..<local_end {
 		entry := &recipes_entry_pool[index]
-		name := string(entry.name[:entry.name_length])
+		name  := string(entry.name[:entry.name_length])
 		switch entry.kind {
 		case .Object:
 			digest := recipes_ingest_object(client, sandbox, place, name) or {
@@ -378,8 +384,9 @@ recipes_read_small_store_file :: proc "contextless" (client: ^storage.Client, sa
 		_ = fail("recipes.build_lexicon: declaration files exceed bundle arena")
 		return "", false
 	}
-	dst := ([^]u8)(raw_ptr)[:size]
+	dst        := ([^]u8)(raw_ptr)[:size]
 	offset: i64 = 0
+
 	for offset < size {
 		piece, rd_status := storage.read_range(client, place, name, u64(offset), dst[offset:])
 		recipes_storage_sync(client, sandbox)
@@ -389,6 +396,7 @@ recipes_read_small_store_file :: proc "contextless" (client: ^storage.Client, sa
 		}
 		offset += i64(len(piece))
 	}
+
 	return string(dst), true
 }
 
@@ -425,6 +433,7 @@ recipes_collect_lex_entries :: proc "contextless" (
 	names: [RECIPES_LIST_PAGE_NAMES]u8
 	after_buf: [tree_hash.ENTRY_NAME_CAPACITY]u8
 	after_len := 0
+
 	for {
 		page, list_status := storage.list(client, place, string(after_buf[:after_len]), rows[:], names[:])
 		recipes_storage_sync(client, sandbox)
@@ -435,11 +444,12 @@ recipes_collect_lex_entries :: proc "contextless" (
 		if len(page) == 0 {
 			break
 		}
+
 		for row in page {
 			if row.name_offset < 0 || row.name_count <= 0 || row.name_offset + row.name_count > i64(len(names)) {
 				continue
 			}
-			entry_name := string(names[row.name_offset : row.name_offset + row.name_count])
+			entry_name := string(names[row.name_offset:row.name_offset + row.name_count])
 			if len(entry_name) <= len(after_buf) {
 				copy(after_buf[:], entry_name)
 				after_len = len(entry_name)
@@ -447,7 +457,7 @@ recipes_collect_lex_entries :: proc "contextless" (
 			entry_kind := storage.entry_kind_of_word(row.kind) or {
 				continue
 			}
-			rel_len := len(prefix) > 0 ? len(prefix) + 1 + len(entry_name) : len(entry_name)
+			rel_len := len(prefix) > 0 ?len(prefix) + 1 + len(entry_name): len(entry_name)
 			switch entry_kind {
 			case .Tree:
 				if rel_len > declaration_eval.DECLARATION_PATH_LIMIT {
@@ -470,7 +480,7 @@ recipes_collect_lex_entries :: proc "contextless" (
 					return false
 				}
 				sub_ok := recipes_collect_lex_entries(client, sandbox, sub_place, string(sub_path_buf[:at]), depth + 1, arena, table)
-				_ = storage.close_tree(client, sub_place)
+				_       = storage.close_tree(client, sub_place)
 				recipes_storage_sync(client, sandbox)
 				if !sub_ok {
 					return false
@@ -505,14 +515,15 @@ recipes_collect_lex_entries :: proc "contextless" (
 					return false
 				}
 				if !recipes_bundle_append(table, {
-					kind    = .File_Path,
-					path    = string(path_slice),
-					content = content,
-				}) do return false
+						kind    = .File_Path,
+						path    = string(path_slice),
+						content = content,
+					}) do return false
 			case .Release, .None:
 			}
 		}
 	}
+
 	return true
 }
 
@@ -523,7 +534,7 @@ recipes_parse_blake3_literal :: proc "contextless" (text: string) -> (hash: blak
 	if len(text) != len(PREFIX) + 2 * blake3.HASH_SIZE || text[:len(PREFIX)] != PREFIX {
 		return {}, false
 	}
-	return pr.hash_of_hexadecimal(transmute([]u8)text[len(PREFIX):])
+	return pr.hash_of_hexadecimal(transmute([]u8) text[len(PREFIX):])
 }
 
 @(private = "file")
@@ -533,6 +544,7 @@ recipes_bundle_has_object :: proc "contextless" (entries: []declaration_eval.Bun
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -543,6 +555,7 @@ recipes_bundle_has_hash :: proc "contextless" (entries: []declaration_eval.Bundl
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -573,7 +586,8 @@ recipes_image_modus_source :: proc "contextless" () -> (bytes: []u8, hdr: modus_
 recipes_append_modus_source_objects :: proc "contextless" (ms_bytes: []u8, ms_hdr: modus_source.Header, table: ^system.Arena) -> bool {
 	// Validation guarantees unique keys within modus_source.
 	previous := recipes_bundle_entries(table)
-	for idx in 0 ..< int(ms_hdr.object_count) {
+
+	for idx in 0..<int(ms_hdr.object_count) {
 		obj := modus_source.object_at(ms_bytes, idx) or {
 			return false
 		}
@@ -588,11 +602,12 @@ recipes_append_modus_source_objects :: proc "contextless" (ms_bytes: []u8, ms_hd
 			continue
 		}
 		if !recipes_bundle_append(table, {
-			kind    = entry_kind,
-			hash    = obj.hash,
-			content = string(obj.bytes),
-		}) do return false
+				kind    = entry_kind,
+				hash    = obj.hash,
+				content = string(obj.bytes),
+			}) do return false
 	}
+
 	return true
 }
 
@@ -610,7 +625,7 @@ recipes_fetch_bundle_object :: proc "contextless" (
 	}
 	hex: [64]u8
 	disk_process.hash_write(&hex, absent_hash)
-	fetch_args := [3]Value{
+	fetch_args := [3]Value {
 		{kind = .Text, text = string(hex[:])},
 		{kind = .Integer, integer = 1},
 		{},
@@ -659,10 +674,10 @@ recipes_fetch_bundle_object :: proc "contextless" (
 		copy(dst_slice, raw)
 	}
 	if !recipes_bundle_append(table, {
-		kind    = entry_kind,
-		hash    = absent_hash,
-		content = string(dst_slice),
-	}) do return false
+			kind    = entry_kind,
+			hash    = absent_hash,
+			content = string(dst_slice),
+		}) do return false
 	return true
 }
 
@@ -671,9 +686,11 @@ recipes_fetch_bundle_object :: proc "contextless" (
 @(private = "file")
 recipes_bundle_encode_memory :: proc "contextless" (entries: []declaration_eval.Bundle_Input_Entry, here_hash: blake3.Hash) -> (mem: system.Handle, size: int, ok: bool) {
 	need := u64(declaration_eval.BUNDLE_HEADER_BYTES) + u64(len(entries)) * u64(declaration_eval.BUNDLE_ENTRY_BYTES)
+
 	for entry in entries {
 		need += u64(len(entry.path)) + u64(len(entry.content))
 	}
+
 	if need > declaration_eval.BUNDLE_BYTES_MOST {
 		_ = fail("recipes.build_lexicon: the declaration bundle exceeds the format size")
 		return 0, 0, false
@@ -707,7 +724,7 @@ recipes_ensure_connected :: proc "contextless" () -> bool {
 	if service_connected("recipes") {
 		return true
 	}
-	connect_args := [1]Value{{kind = .Text, text = "recipes"}}
+	connect_args := [1]Value {{kind = .Text, text = "recipes"}}
 	_ = connect_service(connect_args[:])
 	if failed {
 		return false
@@ -721,7 +738,7 @@ recipes_ensure_connected :: proc "contextless" () -> bool {
 
 @(private = "file")
 recipes_evaluate_bundle :: proc "contextless" (source, path: string, bundle_mem: system.Handle, bundle_len: int) -> (memory: system.Handle, address: rawptr, output: []u8, ok: bool) {
-	args := [5]Value{
+	args := [5]Value {
 		{kind = .Text, text = source},
 		{kind = .Text, text = path},
 		{kind = .Handle, integer = i64(bundle_mem)},
@@ -746,29 +763,29 @@ recipes_evaluate_bundle :: proc "contextless" (source, path: string, bundle_mem:
 }
 
 recipes_archive_pin :: proc "contextless" (output: []u8, name: string) -> (pin: lexicon_pins.Pin, ok: bool) {
-	pin = lexicon_pins.selected_pin(output, name) or_return
+	pin         = lexicon_pins.selected_pin(output, name) or_return
 	_, archive := pin.bytes.?
 	return pin, archive
 }
 
 recipes_git_pin :: proc "contextless" (output: []u8, name: string) -> (pin: lexicon_pins.Pin, ok: bool) {
-	pin = lexicon_pins.selected_pin(output, name) or_return
-	_, signed := pin.signature.?
+	pin         = lexicon_pins.selected_pin(output, name) or_return
+	_, signed  := pin.signature.?
 	_, archive := pin.bytes.?
 	return pin, !signed && !archive && pin.path_length == 0 && pin.version_length == 0 && pin.nix_archive_hash_length == 0 &&
-		(lexicon_pins.git_branch_valid(lexicon_pins.pin_branch(&pin)) || lexicon_pins.git_tag_valid(lexicon_pins.pin_tag(&pin))) && lexicon_pins.git_address_valid(lexicon_pins.pin_address(&pin)) &&
-		lexicon_pins.commit_valid(lexicon_pins.pin_commit(&pin))
+	(lexicon_pins.git_branch_valid(lexicon_pins.pin_branch(&pin)) || lexicon_pins.git_tag_valid(lexicon_pins.pin_tag(&pin))) && lexicon_pins.git_address_valid(lexicon_pins.pin_address(&pin)) &&
+	lexicon_pins.commit_valid(lexicon_pins.pin_commit(&pin))
 }
 
 recipes_git_matches :: proc "contextless" (result: Value, pin: ^lexicon_pins.Pin) -> bool {
 	table := table_of(result) or { return false }
 	if table.size != size_of(pr.Git_Reference) || len(result.record) != table.size || table.record.field_count != 2 do return false
-	commit := table_field(table, "commit") or { return false }
-	tree := table_field(table, "tree_hash") or { return false }
+	commit      := table_field(table, "commit") or { return false }
+	tree        := table_field(table, "tree_hash") or { return false }
 	commit_kind := module.field_kind(commit) or { return false }
-	tree_kind := module.field_kind(tree) or { return false }
+	tree_kind   := module.field_kind(tree) or { return false }
 	if commit_kind != .Plain || commit.type != u8(module.Type.Text) || commit.offset != 0 || commit.detail != lexicon_pins.COMMIT_LENGTH ||
-	   tree_kind != .Hash || tree.type != u8(module.Type.Bytes) || tree.offset != lexicon_pins.COMMIT_LENGTH || tree.detail != size_of(blake3.Hash) do return false
+	tree_kind != .Hash || tree.type != u8(module.Type.Bytes) || tree.offset != lexicon_pins.COMMIT_LENGTH || tree.detail != size_of(blake3.Hash) do return false
 	reference := (^pr.Git_Reference)(raw_data(result.record))^
 	return reference.commit == pin.commit && blake3.Hash(reference.tree_hash) == pin.tree
 }
@@ -779,6 +796,7 @@ recipes_load_input :: proc "contextless" (
 	arena: ^system.Arena, table: ^system.Arena,
 ) -> bool {
 	entries := recipes_bundle_entries(table)
+
 	for entry in entries {
 		if entry.kind != .File_Path || entry.path != "pins.lex" do continue
 		mem, addr, output, evaluated := recipes_evaluate_bundle(entry.content, name, bundle_mem, bundle_len)
@@ -802,7 +820,7 @@ recipes_load_input :: proc "contextless" (
 		}
 		tree_hex: [64]u8
 		disk_process.hash_write(&tree_hex, pin.tree)
-		args := [3]Value{
+		args := [3]Value {
 			{kind = .Text, text = lexicon_pins.pin_address(&pin)},
 			{kind = .Text, text = lexicon_pins.pin_commit(&pin)},
 			{kind = .Text, text = string(tree_hex[:])},
@@ -816,7 +834,7 @@ recipes_load_input :: proc "contextless" (
 		archive_hex: [64]u8
 		disk_process.hash_write(&archive_hex, bytes)
 		args[1].text = string(archive_hex[:])
-		result := recipes_fetch_pinned_command(args[:])
+		result      := recipes_fetch_pinned_command(args[:])
 		if failed do return false
 		reference := (^pr.Archive_Reference)(raw_data(result.record))^
 		if blake3.Hash(reference.archive_hash) != bytes || blake3.Hash(reference.tree_hash) != pin.tree {
@@ -825,12 +843,13 @@ recipes_load_input :: proc "contextless" (
 		}
 		return recipes_fetch_bundle_object(pin.tree, arena, table)
 	}
+
 	_ = fail("recipes.build_lexicon: the root lexicon has no pins.lex")
 	return false
 }
 
 Store_Evaluation :: struct {
-	memory, pins_memory: system.Handle,
+	memory, pins_memory:   system.Handle,
 	address, pins_address: rawptr,
 	output, pins: []u8,
 }
@@ -847,14 +866,14 @@ lexicons_load_store_command :: proc "contextless" (arguments: []Value) -> Value 
 	name := arguments[0].text
 	if !recipes_ensure_connected() do return {}
 	if !service_connected("lexicons") {
-		connect_args := [1]Value{{kind = .Text, text = "lexicons"}}
+		connect_args := [1]Value {{kind = .Text, text = "lexicons"}}
 		_ = connect_service(connect_args[:])
 		if failed do return {}
 	}
-	here_hash := recipes_ingest_store(name) or { return {} }
+	here_hash  := recipes_ingest_store(name) or { return {} }
 	evaluation := evaluate_store(name, "", here_hash) or { return {} }
 	defer evaluation_end(&evaluation)
-	args := [3]Value{
+	args := [3]Value {
 		{kind = .Text, text = name},
 		{kind = .Bytes, record = evaluation.output},
 		{kind = .Bytes, record = evaluation.pins},
@@ -923,9 +942,10 @@ evaluate_store :: proc "contextless" (lexicon, path: string, here_hash: blake3.H
 	defer unload_handle_id(eval_handle)
 
 	ms_bytes, ms_hdr, has_ms := recipes_image_modus_source()
-	modus_source_loaded := false
+	modus_source_loaded      := false
 
 	previous_count := -1
+
 	for {
 		count := len(recipes_bundle_entries(&table_arena))
 		if count <= previous_count {
@@ -974,7 +994,7 @@ evaluate_store :: proc "contextless" (lexicon, path: string, here_hash: blake3.H
 			continue
 		}
 		if header.failure_kind == .Tree_Absent {
-			detail, detail_ref := declaration_eval.output_read_string(&reader)
+			detail, detail_ref  := declaration_eval.output_read_string(&reader)
 			absent_hash, parsed := recipes_parse_blake3_literal(detail)
 			system.memory_unmap(round_addr)
 			system.close(round_mem)
@@ -1018,7 +1038,7 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 	eval_bytes := evaluation.output
 
 	// 4. Register the evaluated recipe with recipes and build it.
-	reg_args := [1]Value{{kind = .Bytes, record = eval_bytes}}
+	reg_args      := [1]Value {{kind = .Bytes, record = eval_bytes}}
 	reg_table_val := call_run("recipes.register_evaluation", reg_args[:])
 	if failed {
 		return
@@ -1028,11 +1048,11 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 		_ = fail("recipes.register_evaluation: did not return a recipe hash")
 		return
 	}
-	ref := (^pr.Recipe_Reference)(raw_data(table_row(reg_table, reg_table_val, 0)))^
+	ref        := (^pr.Recipe_Reference)(raw_data(table_row(reg_table, reg_table_val, 0)))^
 	recipe_hash = blake3.Hash(ref.recipe_hash)
 	disk_process.hash_write(&recipe_hex, recipe_hash)
 
-	build_args := [2]Value{
+	build_args := [2]Value {
 		{kind = .Text, text = string(recipe_hex[:])},
 		{kind = .Integer, integer = i64(mode)},
 	}
@@ -1070,8 +1090,8 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 // declaration_eval call host, registers the evaluation with recipes, and runs
 // recipes.build_stored in the requested build mode.
 recipes_build_lexicon_command :: proc "contextless" (arguments: []Value) -> Value {
-	lexicon := arguments[0].text
-	mode_text := len(arguments) > 1 ? arguments[1].text : ""
+	lexicon   := arguments[0].text
+	mode_text := len(arguments) > 1 ?arguments[1].text: ""
 	mode := recipes_build_mode_of_text(mode_text) or {
 		return fail("recipes.build_lexicon: unknown build mode \"", mode_text, "\"; use prefer_cache, build_only, cache_only, or verify")
 	}
@@ -1085,7 +1105,7 @@ recipes_build_lexicon_command :: proc "contextless" (arguments: []Value) -> Valu
 	if !built {
 		return {}
 	}
-	columns := [3]Column{text_column("outcome", 16), text_column("recipe", 65), text_column("output", 65)}
+	columns := [3]Column {text_column("outcome", 16), text_column("recipe", 65), text_column("output", 65)}
 	res_table := made_table("Lexicon_Build", columns[:]) or {
 		return fail("recipes.build_lexicon: the line has no room for the description of its result")
 	}
@@ -1108,7 +1128,8 @@ recipes_provenance_lookup :: proc "contextless" (caller: string, target_hash: bl
 		_ = fail(caller, ": recipes.realisations did not return a table")
 		return
 	}
-	for index in 0 ..< table.rows {
+
+	for index in 0..<table.rows {
 		raw := table_row(table, table_val, index)
 		if len(raw) < size_of(pr.Realisation_Row) {
 			continue
@@ -1136,6 +1157,7 @@ recipes_provenance_lookup :: proc "contextless" (caller: string, target_hash: bl
 		disk_process.hash_write(&signer_hex, blake3.Hash(row.signer_public_key))
 		return origin_label, out_hex, signer_hex, true
 	}
+
 	hash_hex: [64]u8
 	disk_process.hash_write(&hash_hex, target_hash)
 	_ = fail(caller, ": no realisation exists for recipe ", string(hash_hex[:]))
@@ -1147,14 +1169,14 @@ recipes_provenance_lookup :: proc "contextless" (caller: string, target_hash: bl
 // and signer fields.
 recipes_provenance_command :: proc "contextless" (arguments: []Value) -> Value {
 	hex_arg := arguments[0].text
-	target_hash := pr.hash_of_hexadecimal(transmute([]u8)hex_arg) or {
+	target_hash := pr.hash_of_hexadecimal(transmute([]u8) hex_arg) or {
 		return fail("recipes.provenance: expected 64 lowercase hexadecimal digits for the recipe hash")
 	}
 	origin_label, out_hex, signer_hex, ok := recipes_provenance_lookup("recipes.provenance", target_hash)
 	if !ok {
 		return {}
 	}
-	columns := [3]Column{text_column("origin", 16), text_column("output", 65), text_column("signer", 65)}
+	columns := [3]Column {text_column("origin", 16), text_column("output", 65), text_column("signer", 65)}
 	res_table := made_table("Provenance", columns[:]) or {
 		return fail("recipes.provenance: the line has no room for the description of its result")
 	}
@@ -1175,7 +1197,7 @@ lexicons_install_command :: proc "contextless" (arguments: []Value) -> Value {
 	if refusal := disk_process.nickname_refusal(lexicon_name, len(lexicon_name), 1, .Make); refusal.kind != 0 {
 		return fail("lexicons.install: \"", lexicon_name, "\" cannot be used as a lexicon module nickname")
 	}
-	mode_text := len(arguments) > 1 ? arguments[1].text : ""
+	mode_text := len(arguments) > 1 ?arguments[1].text: ""
 	mode := recipes_build_mode_of_text(mode_text) or {
 		return fail("lexicons.install: unknown build mode \"", mode_text, "\"; use prefer_cache, build_only, cache_only, or verify")
 	}
@@ -1192,7 +1214,7 @@ lexicons_install_command :: proc "contextless" (arguments: []Value) -> Value {
 	if outcome_label == "building" {
 		return fail("lexicons.install: build of \"", lexicon_name, "\" is still running and has no completed output yet")
 	}
-	deliver_args := [3]Value{
+	deliver_args := [3]Value {
 		{kind = .Text, text = string(output_hex[:])},
 		{kind = .Text, text = "module"},
 		{kind = .Text, text = lexicon_name},
@@ -1217,7 +1239,7 @@ lexicons_install_command :: proc "contextless" (arguments: []Value) -> Value {
 	// outcome (16) + origin (16) + signer (32 Hash) + recipe (65 Text) +
 	// output (32 Hash) + module (65 Text) = 226 bytes. recipe and module stay
 	// Text so callers can pipe inst.recipe or pass inst.module to start_from_disk.
-	columns := [6]Column{
+	columns := [6]Column {
 		text_column("outcome", 16),
 		text_column("origin", 16),
 		{name = "signer", type = .Bytes, detail = blake3.HASH_SIZE, kind = .Hash},
@@ -1248,14 +1270,14 @@ lexicons_install_command :: proc "contextless" (arguments: []Value) -> Value {
 recipes_deliver_module_command :: proc "contextless" (arguments: []Value) -> Value {
 	output_hex := arguments[0].text
 	entry_name := arguments[1].text
-	nickname := arguments[2].text
-	if _, hash_ok := pr.hash_of_hexadecimal(transmute([]u8)output_hex); !hash_ok {
+	nickname   := arguments[2].text
+	if _, hash_ok := pr.hash_of_hexadecimal(transmute([]u8) output_hex); !hash_ok {
 		return fail("recipes.deliver_module: argument 1 must be 64 lowercase hexadecimal digits")
 	}
 	if refusal := disk_process.nickname_refusal(nickname, len(nickname), 3, .Make); refusal.kind != 0 {
 		return fail("recipes.deliver_module: \"", nickname, "\" is not a valid module nickname")
 	}
-	read_args := [3]Value{
+	read_args := [3]Value {
 		{kind = .Text, text = output_hex},
 		{kind = .Text, text = entry_name},
 		{},
@@ -1277,7 +1299,7 @@ recipes_deliver_module_command :: proc "contextless" (arguments: []Value) -> Val
 	if !valid {
 		return fail("recipes.deliver_module: output bytes are not a valid modus module")
 	}
-	put_args := [3]Value{
+	put_args := [3]Value {
 		{kind = .Text, text = nickname},
 		{kind = .Handle, integer = i64(mod_mem)},
 		size_val,
@@ -1310,12 +1332,14 @@ recipes_ensure_connected_sandbox :: proc "contextless" (caller: string) -> (sand
 			break
 		}
 	}
+
 	if sandbox_number == 0 {
-		connect_args := [1]Value{{kind = .Text, text = "recipes"}}
+		connect_args := [1]Value {{kind = .Text, text = "recipes"}}
 		_ = connect_service(connect_args[:])
 		if failed {
 			return 0, nil, false
 		}
+
 		for &item, index in sandboxes {
 			if item.service && item.name == "recipes" {
 				sandbox_number = index + 1
@@ -1345,7 +1369,7 @@ recipes_export_command :: proc "contextless" (sandbox_number: int, recipes_file:
 		_ = fail(display_name, ": the recipes service does not export ", export_name)
 		return {}, false
 	}
-	cmd.name = display_name
+	cmd.name    = display_name
 	cmd.sandbox = sandbox_number
 	return cmd, true
 }
@@ -1374,11 +1398,11 @@ recipes_fetch_pinned_command :: proc "contextless" (arguments: []Value) -> Value
 recipes_fetch_git_command :: proc "contextless" (arguments: []Value) -> Value {
 	sandbox, file, connected := recipes_ensure_connected_sandbox("recipes.fetch_git")
 	if !connected do return {}
-	cmd := recipes_export_command(sandbox, file, "fetch_git", "recipes.fetch_git") or { return {} }
+	cmd   := recipes_export_command(sandbox, file, "fetch_git", "recipes.fetch_git") or { return {} }
 	reply := call_isolated(&cmd, arguments)
 	if failed do return {}
 	pin: lexicon_pins.Pin
-	tree := pr.hash_of_hexadecimal(transmute([]u8)arguments[2].text) or {
+	tree := pr.hash_of_hexadecimal(transmute([]u8) arguments[2].text) or {
 		return fail("recipes.fetch_git: the tree hash does not match the request")
 	}
 	pin.tree = tree
@@ -1408,7 +1432,7 @@ recipes_forget_file_command :: proc "contextless" (arguments: []Value) -> Value 
 archive_call :: proc "contextless" (arguments: []Value, export_name, command_name: string, download_host: string = "") -> Value {
 	sandbox_number, file, connected := recipes_ensure_connected_sandbox(command_name)
 	if !connected do return {}
-	cmd := recipes_export_command(sandbox_number, file, export_name, command_name) or { return {} }
+	cmd    := recipes_export_command(sandbox_number, file, export_name, command_name) or { return {} }
 	result := call_isolated(&cmd, arguments, download_host)
 	if failed do return {}
 	if export_name == "forget_archive" || export_name == "forget_file" || export_name == "forget_git" do return result
@@ -1421,13 +1445,15 @@ recipes_fetch_record :: proc "contextless" (result: Value, command_name: string 
 	if !ok || table.size != size_of(pr.Archive_Reference) || len(result.record) != table.size || table.record.field_count != 2 {
 		return fail(command_name, ": the service did not return one archive reference")
 	}
+
 	for name, index in (string.["archive_hash", "tree_hash"]) {
 		field, found := table_field(table, name)
-		kind, known := module.field_kind(field)
+		kind, known  := module.field_kind(field)
 		if !found || !known || kind != .Hash || field.detail != size_of(blake3.Hash) || field.offset != u32(index * size_of(blake3.Hash)) {
 			return fail(command_name, ": the archive reference has no hash field named ", name)
 		}
 	}
+
 	return {kind = .Record, record = result.record, file = result.file, detail = result.detail}
 }
 
@@ -1474,8 +1500,8 @@ recipes_publisher_key_command :: proc "contextless" (_: []Value) -> Value {
 // connects recipes when needed, stores the publisher key inside recipes, and
 // returns only the 64-hex public key.
 recipes_configure_publisher_command :: proc "contextless" (arguments: []Value) -> Value {
-	seed_hex := arguments[0].text
-	seed, seed_ok := pr.hash_of_hexadecimal(transmute([]u8)seed_hex)
+	seed_hex      := arguments[0].text
+	seed, seed_ok := pr.hash_of_hexadecimal(transmute([]u8) seed_hex)
 	defer intrinsics.mem_zero_volatile(&seed[0], len(seed))
 	if !seed_ok || object_cache.hash_is_zero(seed) {
 		return fail("recipes.configure_publisher: argument 1 must be 64 non-zero lowercase hexadecimal digits")
@@ -1487,7 +1513,7 @@ recipes_configure_publisher_command :: proc "contextless" (arguments: []Value) -
 	cmd := recipes_export_command(sandbox_number, recipes_file, "configure_publisher", "recipes.configure_publisher") or {
 		return {}
 	}
-	args := [1]Value{{kind = .Text, text = seed_hex}}
+	args := [1]Value {{kind = .Text, text = seed_hex}}
 	return call_isolated(&cmd, args[:])
 }
 
@@ -1495,8 +1521,8 @@ recipes_configure_publisher_command :: proc "contextless" (arguments: []Value) -
 // needed, publishes the recipe's verified output closure and signed realisation
 // to the caller principal's QUIC cache, and returns a typed Publish_Result record.
 recipes_publish_command :: proc "contextless" (arguments: []Value) -> Value {
-	recipe_hex_arg := arguments[0].text
-	recipe_hash, hash_ok := pr.hash_of_hexadecimal(transmute([]u8)recipe_hex_arg)
+	recipe_hex_arg       := arguments[0].text
+	recipe_hash, hash_ok := pr.hash_of_hexadecimal(transmute([]u8) recipe_hex_arg)
 	if !hash_ok || object_cache.hash_is_zero(recipe_hash) {
 		return fail("recipes.publish: argument 1 must be 64 non-zero lowercase hexadecimal digits")
 	}
@@ -1507,7 +1533,7 @@ recipes_publish_command :: proc "contextless" (arguments: []Value) -> Value {
 	cmd := recipes_export_command(sandbox_number, recipes_file, "publish", "recipes.publish") or {
 		return {}
 	}
-	args := [1]Value{{kind = .Text, text = recipe_hex_arg}}
+	args      := [1]Value {{kind = .Text, text = recipe_hex_arg}}
 	row_table := call_isolated(&cmd, args[:])
 	if failed {
 		return {}
@@ -1528,7 +1554,7 @@ recipes_publish_command :: proc "contextless" (arguments: []Value) -> Value {
 	disk_process.hash_write(&output_hex, blake3.Hash(row.output_hash))
 	disk_process.hash_write(&signer_hex, blake3.Hash(row.signer_public_key))
 
-	columns := [6]Column{
+	columns := [6]Column {
 		text_column("recipe", 65),
 		text_column("output", 65),
 		text_column("signer", 65),

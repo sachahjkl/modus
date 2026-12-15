@@ -19,9 +19,11 @@ zero_explicit :: proc "contextless" (data: rawptr, len: int) -> rawptr {
 // set writes value in len bytes at data.
 set :: proc "contextless" (data: rawptr, value: byte, len: int) -> rawptr {
 	bytes := ([^]byte)(data)[:len]
+
 	for &item in bytes {
 		item = value
 	}
+
 	return data
 }
 
@@ -42,18 +44,22 @@ compare_byte_ptrs_constant_time :: proc "contextless" (a, b: ^byte, n: int) -> i
 	x := ([^]byte)(a)[:n]
 	y := ([^]byte)(b)[:n]
 	v: byte
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		v |= x[i] ~ y[i]
 	}
+
 	return int(subtle.eq(0, v))
 }
 
 // is_zero_constant_time gives 1 when each byte of b is 0, else 0.
 is_zero_constant_time :: proc "contextless" (b: []byte) -> int {
 	v: byte
+
 	for b_ in b {
 		v |= b_
 	}
+
 	return int(subtle.byte_eq(0, v))
 }
 

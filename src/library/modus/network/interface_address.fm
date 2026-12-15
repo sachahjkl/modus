@@ -47,7 +47,7 @@ interface_address_check :: proc "contextless" (address: Interface_Address) -> (m
 		return 0, .Prefix_Length
 	}
 	mask, _ = prefix_mask(address.prefix_length)
-	local := address.local
+	local  := address.local
 	switch {
 	case local == 0, local == 0xFFFF_FFFF, local >> 28 == 0xE:
 		return 0, .Local_Address
@@ -73,5 +73,5 @@ on_link :: proc "contextless" (address: Interface_Address, mask: u32, other: u32
 // next_hop gives the address whose hardware address a frame to other needs:
 // other itself on the link, else the gateway.
 next_hop :: proc "contextless" (address: Interface_Address, mask: u32, other: u32) -> u32 {
-	return on_link(address, mask, other) ? other : address.gateway
+	return on_link(address, mask, other) ?other: address.gateway
 }

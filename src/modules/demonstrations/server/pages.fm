@@ -25,7 +25,7 @@ PAGE_NAME_LIMIT :: web.PAGE_NAME_LIMIT
 // The name of a page in a row of server.pages(): a row has at most 256
 // bytes, so a longer name is cut on a whole character, with the cut mark.
 PAGE_ROW_NAME_BYTES :: 208
-#assert(size_of(Page_Row{}.name) == PAGE_ROW_NAME_BYTES && size_of(Page_Row) <= 256)
+#assert(size_of(Page_Row {} .name) == PAGE_ROW_NAME_BYTES && size_of(Page_Row) <= 256)
 PAGE_INDEX_NAME :: web.PAGE_INDEX_NAME
 PAGE_MEMORY_PAGES :: PAGE_CAPACITY * PAGE_SIZE_LIMIT / system.PAGE_SIZE
 
@@ -48,16 +48,16 @@ Page_Row :: struct {
 
 // What server.served() gives.
 Served :: struct {
-	requests:             i64, // Requests answered.
-	answers_2xx:          i64,
-	answers_4xx:          i64,
-	answers_5xx:          i64,
+	requests:    i64, // Requests answered.
+	answers_2xx: i64,
+	answers_4xx: i64,
+	answers_5xx: i64,
 	connections_accepted: i64,
 	connections_open:     i64,
-	bytes_in:             i64, // Bytes of data that arrived on connections that ended.
-	bytes_out:            i64,
-	pages:                i64,
-	calls:                i64, // The calls of its exports.
+	bytes_in:  i64, // Bytes of data that arrived on connections that ended.
+	bytes_out: i64,
+	pages:     i64,
+	calls:     i64, // The calls of its exports.
 }
 
 pages: [PAGE_CAPACITY]Page_Entry
@@ -90,32 +90,34 @@ page_find :: proc "contextless" (name: string) -> int {
 			return index
 		}
 	}
+
 	return -1
 }
 
 // pages_load opens the private store and reads the pages into memory.
 pages_load :: proc "contextless" (ctx: ^system.Context) {
 	memory, memory_status := system.memory_create(PAGE_MEMORY_PAGES)
-	address, map_status := system.memory_map(memory, {.Write})
+	address, map_status   := system.memory_map(memory, {.Write})
 	if memory_status != .Succeeded || map_status != .Succeeded {
 		fail("no memory for the pages")
 	}
 	page_memory = ([^]u8)(address)[:PAGE_MEMORY_PAGES * system.PAGE_SIZE]
 	store_client, store_connected = storage.open(ctx)
 	if !store_connected {
-		system.log_fact(.Info, No_Private_Store{})
+		system.log_fact(.Info, No_Private_Store {})
 		return
 	}
 	index: [PAGE_CAPACITY * web.PAGE_INDEX_ENTRY_SIZE]u8
 	bytes, found, status := storage.read(&store_client, storage.ROOT, PAGE_INDEX_NAME, index[:])
 	if status != .Ok || !found || len(bytes) != size_of(index) {
-		system.log_fact(.Info, New_Store{})
+		system.log_fact(.Info, New_Store {})
 		return
 	}
 	// The store is hostile input too: each name
 	// must follow the rules and come once, each page must fit.
 	loaded, refused := 0, 0
-	for place in 0 ..< PAGE_CAPACITY {
+
+	for place in 0..<PAGE_CAPACITY {
 		name := web.page_index_entry(index[:], place) or {
 			refused += 1
 			continue
@@ -133,20 +135,22 @@ pages_load :: proc "contextless" (ctx: ^system.Context) {
 		}
 		copy(page_memory[place * PAGE_SIZE_LIMIT:][:PAGE_SIZE_LIMIT], text)
 		pages[place] = {name_length = copy(pages[place].name[:], name), length = len(text), used = true, generation = page_generation_new()}
-		loaded += 1
+		loaded      += 1
 	}
-	system.log_fact(.Info, Pages_Read{loaded = u64(loaded), refused = u64(refused)})
+
+	system.log_fact(.Info, Pages_Read {loaded = u64(loaded), refused = u64(refused)})
 }
 
 // counts_html writes the page / : the counts of the server as HTML, and
 // the links to its pages.
 counts_html :: proc "contextless" (buffer: []u8) -> string {
-	writer := system.Writer{buffer = buffer}
+	writer := system.Writer {buffer = buffer}
 	text :: proc "contextless" (writer: ^system.Writer, parts: ..system.Part) {
 		for part in parts {
 			system.write_part(writer, part)
 		}
 	}
+
 	row :: proc "contextless" (writer: ^system.Writer, name: string, value: u64) {
 		text(writer, "<tr><td>", name, "</td><td>", value, "</td></tr>\n")
 	}
@@ -163,6 +167,7 @@ counts_html :: proc "contextless" (buffer: []u8) -> string {
 	row(&writer, "milliseconds since the start", system.time() - start_time)
 	row(&writer, "kernel entries of this process", system.kernel_entries())
 	text(&writer, "</table>\n<p>pages:")
+
 	for &item, index in pages {
 		if item.used {
 			// The names follow the rules of web.page_name_valid; they are
@@ -172,6 +177,7 @@ counts_html :: proc "contextless" (buffer: []u8) -> string {
 			text(&writer, " <a href=\"/", name, "\">", name, "</a>")
 		}
 	}
+
 	text(&writer, "</p>\n</body></html>\n")
 	return system.written(&writer)
 }
@@ -183,10 +189,12 @@ counts_json :: proc "contextless" (buffer: []u8) -> string {
 
 tcp_open_count :: proc "contextless" () -> int {
 	count := 0
+
 	for &item in connections {
 		if item.state != .Closed && item.state != .Time_Wait {
 			count += 1
 		}
 	}
+
 	return count
 }

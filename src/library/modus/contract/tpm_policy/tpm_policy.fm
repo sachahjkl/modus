@@ -56,34 +56,34 @@ AUTHORIZED_POLICY_SIGNING_SIZE :: len(TPM_POLICY_DOMAIN) + AUTHORIZED_POLICY_UNS
 
 // Closed set of authorized TPM policy targets.
 Tpm_Policy_Kind :: enum u8 {
-	None             = 0,
+	None = 0,
 	Machine_Key_Seal = 1, // Publisher-signed TPM2_PolicyAuthorize + TPM2_PolicyNV seal of the machine key.
 	Rollback_Floor   = 2, // Publisher-signed TPM2_PolicyAuthorize policy for NV key and version floors across PCR 7 changes.
 }
 
 // Closed set of refusal reasons for storage hierarchy seals and authorized policy envelopes.
 Tpm_Policy_Refusal :: enum u8 {
-	None                       = 0,
-	Bad_Wire_Length            = 1,
-	Bad_Magic                  = 2,
-	Unsupported_Version        = 3,
-	Nonzero_Reserved           = 4,
-	Unknown_Policy_Kind        = 5,
-	Zero_Auth_Value            = 6,
-	Zero_Persistent_Handle     = 7,
-	Zero_Policy_Digest         = 8,
-	Zero_Publisher_Key         = 9,
-	Zero_Pcr7_Digest           = 10,
-	Zero_Signature             = 11,
-	Integrity_Mismatch         = 12,
+	None = 0,
+	Bad_Wire_Length = 1,
+	Bad_Magic       = 2,
+	Unsupported_Version    = 3,
+	Nonzero_Reserved       = 4,
+	Unknown_Policy_Kind    = 5,
+	Zero_Auth_Value        = 6,
+	Zero_Persistent_Handle = 7,
+	Zero_Policy_Digest     = 8,
+	Zero_Publisher_Key     = 9,
+	Zero_Pcr7_Digest       = 10,
+	Zero_Signature         = 11,
+	Integrity_Mismatch     = 12,
 	Key_Number_Out_Of_Range    = 13,
 	Version_Floor_Out_Of_Range = 14,
-	Key_Revoked                = 15,
-	Version_Downgrade          = 16,
-	Untrusted_Publisher_Key    = 17,
-	Policy_Kind_Mismatch       = 18,
-	Missing_Verifier           = 19,
-	Bad_Signature              = 20,
+	Key_Revoked       = 15,
+	Version_Downgrade = 16,
+	Untrusted_Publisher_Key = 17,
+	Policy_Kind_Mismatch    = 18,
+	Missing_Verifier        = 19,
+	Bad_Signature = 20,
 }
 
 // tpm_policy_kind_from_word converts a transport word into a Tpm_Policy_Kind
@@ -106,11 +106,11 @@ tpm_policy_refusal_from_word :: proc "contextless" (word: u64) -> (refusal: Tpm_
 // record under a persistent TPM storage key so unseal runs before the owner
 // authorization value is known, and another system cannot undefine NV floors.
 Storage_Hierarchy_Auth_Seal :: struct {
-	version:                   u32,
+	version: u32,
 	persistent_storage_handle: u32,
-	policy_digest:             [TPM_POLICY_DIGEST_SIZE]u8,
-	auth_value:                [STORAGE_HIERARCHY_AUTH_SIZE]u8,
-	integrity_tag:             blake3.Hash,
+	policy_digest: [TPM_POLICY_DIGEST_SIZE]u8,
+	auth_value:    [STORAGE_HIERARCHY_AUTH_SIZE]u8,
+	integrity_tag: blake3.Hash,
 }
 
 // Publisher-signed TPM2_PolicyAuthorize envelope binding a policy digest,
@@ -118,14 +118,14 @@ Storage_Hierarchy_Auth_Seal :: struct {
 // firmware or dbx updates keep rollback floors and machine-key seals valid
 // while rejecting older signed systems.
 Authorized_Policy_Envelope :: struct {
-	version:                u32,
-	kind:                   Tpm_Policy_Kind,
-	key_number:             u32,
-	version_floor:          u32,
-	publisher_key_tag:      [PUBLISHER_KEY_TAG_SIZE]u8,
+	version:    u32,
+	kind:       Tpm_Policy_Kind,
+	key_number: u32,
+	version_floor:     u32,
+	publisher_key_tag: [PUBLISHER_KEY_TAG_SIZE]u8,
 	approved_policy_digest: [TPM_POLICY_DIGEST_SIZE]u8,
-	pcr7_digest:            [TPM_POLICY_DIGEST_SIZE]u8,
-	signature:              [TPM_POLICY_SIGNATURE_SIZE]u8,
+	pcr7_digest: [TPM_POLICY_DIGEST_SIZE]u8,
+	signature:   [TPM_POLICY_SIGNATURE_SIZE]u8,
 }
 
 // Callback supplied by callers to verify a publisher ECDSA P-256 or Ed25519
@@ -141,9 +141,11 @@ Tpm_Policy_Verify_Proc :: #type proc "contextless" (
 @(private = "file")
 is_zero_bytes :: proc "contextless" (bytes: []u8) -> bool {
 	acc: u8 = 0
+
 	for b in bytes {
 		acc |= b
 	}
+
 	return acc == 0
 }
 
@@ -154,9 +156,11 @@ constant_time_equal :: proc "contextless" (left, right: []u8) -> bool {
 		return false
 	}
 	diff: u8 = 0
-	for index in 0 ..< len(left) {
+
+	for index in 0..<len(left) {
 		diff |= left[index] ~ right[index]
 	}
+
 	return diff == 0
 }
 
@@ -256,10 +260,10 @@ storage_auth_seal_decode :: proc "contextless" (
 	case .Other_Version:
 		return {}, .Unsupported_Version
 	}
-	version := format_header.identity(.Storage_Authorization_Seal).version
-	offset := format_header.HEADER_SIZE
+	version  := format_header.identity(.Storage_Authorization_Seal).version
+	offset   := format_header.HEADER_SIZE
 	reserved := byte_order.read_u32_little_endian(wire, offset)
-	offset += 4
+	offset   += 4
 	if reserved != 0 {
 		return {}, .Nonzero_Reserved
 	}
@@ -317,12 +321,12 @@ authorized_policy_unsigned_check :: proc "contextless" (envelope: ^Authorized_Po
 @(private = "file")
 authorized_policy_write_unsigned :: proc "contextless" (envelope: ^Authorized_Policy_Envelope, dst: []u8) {
 	format_header.header_write(dst, .Authorized_Tpm_Policy)
-	offset := format_header.HEADER_SIZE
-	dst[offset] = u8(envelope.kind)
+	offset         := format_header.HEADER_SIZE
+	dst[offset]     = u8(envelope.kind)
 	dst[offset + 1] = 0
 	dst[offset + 2] = 0
 	dst[offset + 3] = 0
-	offset += 4
+	offset         += 4
 	byte_order.write_u32_little_endian(dst, offset, envelope.key_number)
 	offset += 4
 	byte_order.write_u32_little_endian(dst, offset, envelope.version_floor)
@@ -390,7 +394,7 @@ authorized_policy_decode :: proc "contextless" (
 		return {}, .Unsupported_Version
 	}
 	version := format_header.identity(.Authorized_Tpm_Policy).version
-	offset := format_header.HEADER_SIZE
+	offset  := format_header.HEADER_SIZE
 	kind := tpm_policy_kind_from_word(u64(wire[offset])) or {
 		return {}, .Unknown_Policy_Kind
 	}
@@ -399,8 +403,8 @@ authorized_policy_decode :: proc "contextless" (
 	}
 	offset += 4
 	decoded: Authorized_Policy_Envelope
-	decoded.version = version
-	decoded.kind = kind
+	decoded.version    = version
+	decoded.kind       = kind
 	decoded.key_number = byte_order.read_u32_little_endian(wire, offset)
 	offset += 4
 	decoded.version_floor = byte_order.read_u32_little_endian(wire, offset)

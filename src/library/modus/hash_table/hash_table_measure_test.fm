@@ -31,7 +31,7 @@ Chained_Entry :: struct {
 #assert(size_of(Chained_Entry) == 40)
 
 @(private = "file")
-Chained_Table :: struct($ENTRY_CAPACITY: int, $PLACE_BITS: uint) {
+Chained_Table :: struct ($ENTRY_CAPACITY: int, $PLACE_BITS: uint) {
 	entries: [ENTRY_CAPACITY]Chained_Entry,
 	places:  [1 << PLACE_BITS]u32, // The first entry of each chain, plus one.
 	used:    int,
@@ -44,9 +44,9 @@ chained_place :: #force_inline proc(key: u64, $PLACE_BITS: uint) -> int {
 
 @(private = "file")
 chained_insert :: proc(table: ^Chained_Table($E, $B), key: u64) {
-	index := table.used
+	index      := table.used
 	table.used += 1
-	place := &table.places[chained_place(key, B)]
+	place      := &table.places[chained_place(key, B)]
 	table.entries[index] = {key = key, next = place^}
 	place^ = u32(index + 1)
 }
@@ -54,6 +54,7 @@ chained_insert :: proc(table: ^Chained_Table($E, $B), key: u64) {
 @(private = "file")
 chained_find :: proc(table: ^Chained_Table($E, $B), key: u64) -> int #no_bounds_check {
 	next := table.places[chained_place(key, B)]
+
 	for next != 0 {
 		entry := &table.entries[next - 1]
 		if entry.key == key {
@@ -61,6 +62,7 @@ chained_find :: proc(table: ^Chained_Table($E, $B), key: u64) -> int #no_bounds_
 		}
 		next = entry.next
 	}
+
 	return -1
 }
 
@@ -76,11 +78,11 @@ Key_Form :: enum {
 key_of_number :: #force_inline proc(form: Key_Form, number: int, miss: bool) -> u64 {
 	switch form {
 	case .Glyph:
-		return 1 | u64(number & 0xFFFF) << 8 | u64(1024 + number >> 16) << 24 | (miss ? u64(1) : u64(0)) << 40
+		return 1 | u64(number & 0xFFFF) << 8 | u64(1024 + number >> 16) << 24 | (miss ?u64(1): u64(0)) << 40
 	case .Random:
-		z := u64(number) * 0x9E37_79B9_7F4A_7C15 + (miss ? u64(0x5555) : u64(0))
-		z = (z ~ (z >> 30)) * 0xBF58_476D_1CE4_E5B9
-		z = (z ~ (z >> 27)) * 0x94D0_49BB_1331_11EB
+		z := u64(number) * 0x9E37_79B9_7F4A_7C15 + (miss ?u64(0x5555): u64(0))
+		z  = (z ~ (z >> 30)) * 0xBF58_476D_1CE4_E5B9
+		z  = (z ~ (z >> 27)) * 0x94D0_49BB_1331_11EB
 		return z ~ (z >> 31)
 	}
 	return 0
@@ -95,55 +97,65 @@ MEASURE :: #config(MEASURE, false)
 ROUNDS :: 15
 
 @(private = "file")
-measure_size :: proc(t: ^testing.T, form: Key_Form, swiss: ^$S/Hash_Table(u64, $V, $N), chained: ^$C/Chained_Table($E, $B), count: int) {
+measure_size :: proc(t: ^testing.T, form: Key_Form, swiss: ^$S / Hash_Table(u64, $V, $N), chained: ^$C / Chained_Table($E, $B), count: int) {
 	// The keys first, so the loops read a key and look it up, the same
 	// work for both tables: the order jumps across the table.
 	keys := ([^]u64)(_rt.heap_alloc(size_of(u64) * 2 * count))[:2 * count]
 	defer _rt.heap_free(raw_data(keys))
-	for place in 0 ..< count {
-		number := (place * 40503) % count
+
+	for place in 0..<count {
+		number     := (place * 40503) % count
 		keys[place] = key_of_number(form, number, false)
 		keys[count + place] = key_of_number(form, number, true)
 	}
-	for number in 0 ..< count {
+
+	for number in 0..<count {
 		insert(swiss, key_of_number(form, number, false), V(number))
 		chained_insert(chained, key_of_number(form, number, false))
 	}
+
 	lookups := max(count, 100_000)
-	names := [2]string{"hit", "miss"}
-	for miss in 0 ..< 2 {
+	names   := [2]string {"hit", "miss"}
+
+	for miss in 0..<2 {
 		looked_up := keys[miss * count:][:count]
 		swiss_least, chained_least := max(i64), max(i64)
 		swiss_found, chained_found := 0, 0
-		for _ in 0 ..< ROUNDS {
+
+		for _ in 0..<ROUNDS {
 			swiss_found, chained_found = 0, 0
 			start := os.monotonic_nanoseconds()
-			for lookup in 0 ..< lookups {
+
+			for lookup in 0..<lookups {
 				if _, found := find(swiss, looked_up[lookup % count]); found {
 					swiss_found += 1
 				}
 			}
+
 			swiss_elapsed := os.monotonic_nanoseconds() - start
 			if swiss_elapsed < swiss_least {
 				swiss_least = swiss_elapsed
 			}
 			start = os.monotonic_nanoseconds()
-			for lookup in 0 ..< lookups {
+
+			for lookup in 0..<lookups {
 				if chained_find(chained, looked_up[lookup % count]) >= 0 {
 					chained_found += 1
 				}
 			}
+
 			chained_elapsed := os.monotonic_nanoseconds() - start
 			if chained_elapsed < chained_least {
 				chained_least = chained_elapsed
 			}
 		}
-		wanted := miss == 0 ? lookups : 0
+
+		wanted := miss == 0 ?lookups: 0
 		testing.expect(t, swiss_found == wanted && chained_found == wanted, "lookup match count mismatch")
-		swiss_nanoseconds := f64(swiss_least) / f64(lookups)
+		swiss_nanoseconds   := f64(swiss_least) / f64(lookups)
 		chained_nanoseconds := f64(chained_least) / f64(lookups)
 		backing: [256]u8
-		form_name := form == .Glyph ? "Glyph" : "Random"
+		form_name := form == .Glyph ?"Glyph": "Random"
 		if line, err := format.to_buffer(
 			backing[:],
 			"hash_table: {0} keys, {1} entries, {2}: Swiss table {3:.2f} ns ({4:.0f} million lookups a second), chained table {5:.2f} ns ({6:.0f} million)\n",
@@ -165,11 +177,12 @@ lookup_cost_against_the_chained_table :: proc(t: ^testing.T) {
 	if !MEASURE {
 		return
 	}
+
 	for form in Key_Form {
 		{
 			swiss := (^Hash_Table(u64, u16, 2))(_rt.heap_alloc(size_of(Hash_Table(u64, u16, 2))))
 			defer _rt.heap_free(swiss)
-			swiss^ = {}
+			swiss^   = {}
 			chained := (^Chained_Table(16, 5))(_rt.heap_alloc(size_of(Chained_Table(16, 5))))
 			defer _rt.heap_free(chained)
 			chained^ = {}
@@ -178,7 +191,7 @@ lookup_cost_against_the_chained_table :: proc(t: ^testing.T) {
 		{
 			swiss := (^Hash_Table(u64, u16, 128))(_rt.heap_alloc(size_of(Hash_Table(u64, u16, 128))))
 			defer _rt.heap_free(swiss)
-			swiss^ = {}
+			swiss^   = {}
 			chained := (^Chained_Table(1000, 11))(_rt.heap_alloc(size_of(Chained_Table(1000, 11))))
 			defer _rt.heap_free(chained)
 			chained^ = {}
@@ -188,7 +201,7 @@ lookup_cost_against_the_chained_table :: proc(t: ^testing.T) {
 			// The size of the private glyph cache: 4096 entries.
 			swiss := (^Hash_Table(u64, u16, 512))(_rt.heap_alloc(size_of(Hash_Table(u64, u16, 512))))
 			defer _rt.heap_free(swiss)
-			swiss^ = {}
+			swiss^   = {}
 			chained := (^Chained_Table(4096, 13))(_rt.heap_alloc(size_of(Chained_Table(4096, 13))))
 			defer _rt.heap_free(chained)
 			chained^ = {}
@@ -197,7 +210,7 @@ lookup_cost_against_the_chained_table :: proc(t: ^testing.T) {
 		{
 			swiss := (^Hash_Table(u64, u32, 8192))(_rt.heap_alloc(size_of(Hash_Table(u64, u32, 8192))))
 			defer _rt.heap_free(swiss)
-			swiss^ = {}
+			swiss^   = {}
 			chained := (^Chained_Table(100_000, 18))(_rt.heap_alloc(size_of(Chained_Table(100_000, 18))))
 			defer _rt.heap_free(chained)
 			chained^ = {}

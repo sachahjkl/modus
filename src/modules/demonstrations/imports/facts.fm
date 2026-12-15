@@ -16,19 +16,19 @@
 // least of the runs, in nanoseconds.
 @(log_fact = "imports: a call through an import slot: {call} ns to calendar, {replaced_call} ns to calendar_fixed in its place, the least of {runs} runs of {calls} calls")
 Import_Call_Measured :: struct {
-	call:          value_kinds.Hundredths,
+	call: value_kinds.Hundredths,
 	replaced_call: value_kinds.Hundredths,
-	runs:          u64,
-	calls:         u64,
+	runs:  u64,
+	calls: u64,
 }
 
 // The bind of agenda, with and with no check of a replacement, and its
 // load.
 @(log_fact = "imports: the bind of agenda: {bind} ns, and {checked_bind} ns with the check of the replacement; the load of agenda and its import: {load}, and {replaced_load}")
 Import_Bind_Measured :: struct {
-	bind:          value_kinds.Hundredths,
-	checked_bind:  value_kinds.Hundredths,
-	load:          value_kinds.Time_In_Microseconds,
+	bind:         value_kinds.Hundredths,
+	checked_bind: value_kinds.Hundredths,
+	load:         value_kinds.Time_In_Microseconds,
 	replaced_load: value_kinds.Time_In_Microseconds,
 }
 

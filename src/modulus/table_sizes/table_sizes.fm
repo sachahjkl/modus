@@ -46,7 +46,7 @@ Table_Sizes :: struct {
 // and 16 384 memory objects.
 sizes_of_memory :: proc "contextless" (usable_pages: u64) -> Table_Sizes {
 	slots := min(usable_pages / PAGES_OF_A_PROCESS_SLOT, u64(op.PROCESS_SLOTS_MOST))
-	slots = (slots + PROCESS_SLOTS_STEP - 1) / PROCESS_SLOTS_STEP * PROCESS_SLOTS_STEP
-	slots = clamp(slots, u64(op.PROCESS_SLOTS_LEAST), u64(op.PROCESS_SLOTS_MOST))
+	slots  = (slots + PROCESS_SLOTS_STEP - 1) / PROCESS_SLOTS_STEP * PROCESS_SLOTS_STEP
+	slots  = clamp(slots, u64(op.PROCESS_SLOTS_LEAST), u64(op.PROCESS_SLOTS_MOST))
 	return {process_slots = u32(slots), threads = u32(slots * THREADS_OF_A_PROCESS_SLOT), regions = u32(slots * REGIONS_OF_A_PROCESS_SLOT)}
 }

@@ -28,10 +28,10 @@ Wiring_Heap_Tables :: struct {
 // the test that made them: a host test does not free them.
 wiring_tables_heap :: proc "contextless" (processes_paid: int = 256, wirings_paid: int = 256) -> (port: Wiring_Tables_Port, tables: ^Wiring_Heap_Tables) {
 	tables = (^Wiring_Heap_Tables)(runtime.heap_alloc(size_of(Wiring_Heap_Tables)))
-	tables.processes = (^[WIRING_HEAP_ENTRIES_MOST]Process_Entry)(runtime.heap_alloc(size_of([WIRING_HEAP_ENTRIES_MOST]Process_Entry)))
-	tables.wirings = (^[WIRING_HEAP_ENTRIES_MOST]Wiring_Entry)(runtime.heap_alloc(size_of([WIRING_HEAP_ENTRIES_MOST]Wiring_Entry)))
+	tables.processes      = (^[WIRING_HEAP_ENTRIES_MOST]Process_Entry)(runtime.heap_alloc(size_of([WIRING_HEAP_ENTRIES_MOST]Process_Entry)))
+	tables.wirings        = (^[WIRING_HEAP_ENTRIES_MOST]Wiring_Entry)(runtime.heap_alloc(size_of([WIRING_HEAP_ENTRIES_MOST]Wiring_Entry)))
 	tables.processes_paid = min(processes_paid, WIRING_HEAP_ENTRIES_MOST)
-	tables.wirings_paid = min(wirings_paid, WIRING_HEAP_ENTRIES_MOST)
+	tables.wirings_paid   = min(wirings_paid, WIRING_HEAP_ENTRIES_MOST)
 	processes :: proc "contextless" (user: rawptr, count: int) -> []Process_Entry {
 		tables := (^Wiring_Heap_Tables)(user)
 		if count > tables.processes_paid {
@@ -39,6 +39,7 @@ wiring_tables_heap :: proc "contextless" (processes_paid: int = 256, wirings_pai
 		}
 		return tables.processes[:count]
 	}
+
 	wirings :: proc "contextless" (user: rawptr, count: int, payer: int) -> []Wiring_Entry {
 		tables := (^Wiring_Heap_Tables)(user)
 		if count > tables.wirings_paid || payer < 0 || payer >= WIRING_HEAP_ENTRIES_MOST {
@@ -50,7 +51,7 @@ wiring_tables_heap :: proc "contextless" (processes_paid: int = 256, wirings_pai
 			return nil
 		}
 		tables.asker_charged[payer] += added
-		tables.wirings_grown = count
+		tables.wirings_grown         = count
 		return tables.wirings[:count]
 	}
 	return {user = tables, processes_grow = processes, wirings_grow = wirings}, tables

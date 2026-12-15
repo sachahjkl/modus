@@ -24,7 +24,7 @@ Wrong_Call :: struct {
 	error_argument: i64,
 	error_value:    i64,
 	error_found:    i64,
-	what:           value_kinds.Text_View,
+	what: value_kinds.Text_View,
 }
 
 // The set that the plan names: the font outlines of the boot image, whole

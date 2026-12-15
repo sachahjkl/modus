@@ -17,6 +17,7 @@ disk_state_border_refuses_unknown_words :: proc(t: ^testing.T) {
 		_, ok := disk_state_of_word(word)
 		testing.expect(t, !ok, "word %d must not map to a Disk_State")
 	}
+
 	for member in Disk_State {
 		got, ok := disk_state_of_word(u64(member))
 		testing.expect(t, ok)
@@ -30,12 +31,12 @@ disk_state_border_refuses_unknown_words :: proc(t: ^testing.T) {
 @(test)
 image_tree_is_decoupled_from_every_disk_state :: proc(t: ^testing.T) {
 	// Zero value: neither ready.
-	zero := Service_Readiness{}
+	zero := Service_Readiness {}
 	testing.expect(t, !image_tree_available(zero))
 	testing.expect(t, !disk_store_available(zero))
 
 	for state in Disk_State {
-		ready := Service_Readiness{image_tree_ready = true, disk_state = state}
+		ready := Service_Readiness {image_tree_ready = true, disk_state = state}
 		testing.expect(t, image_tree_available(ready), "image tree must stay available in disk state %v")
 		testing.expect_value(t, disk_store_available(ready), state == .Opened)
 
@@ -162,44 +163,45 @@ fonts_only_connection_refused_store_access :: proc(t: ^testing.T) {
 @(test)
 public_object_publish_handle_checks :: proc(t: ^testing.T) {
 	VALID_KIND :: u64(isolated.Public_Object_Kind.Script_Fonts)
-	VALID_RIGHTS :: op.Rights{.Read, .Give}
+	VALID_RIGHTS :: op.Rights {.Read, .Give}
 	PAGE :: u64(4096)
 
 	// Zero handle or unverified handle (!through): Ignore (never close).
-	testing.expect_value(t, public_object_publish_decide(0, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, true, 1, PAGE), Public_Object_Publish_Decision{action = .Ignore})
-	testing.expect_value(t, public_object_publish_decide(99, 7, false, .Memory, VALID_RIGHTS, VALID_KIND, 100, true, 1, PAGE), Public_Object_Publish_Decision{action = .Ignore})
-	testing.expect_value(t, public_object_publish_decide(7, 7, false, .Memory, {.Write}, 999, 0, false, 0, PAGE), Public_Object_Publish_Decision{action = .Ignore})
+	testing.expect_value(t, public_object_publish_decide(0, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, true, 1, PAGE), Public_Object_Publish_Decision {action = .Ignore})
+	testing.expect_value(t, public_object_publish_decide(99, 7, false, .Memory, VALID_RIGHTS, VALID_KIND, 100, true, 1, PAGE), Public_Object_Publish_Decision {action = .Ignore})
+	testing.expect_value(t, public_object_publish_decide(7, 7, false, .Memory, {.Write}, 999, 0, false, 0, PAGE), Public_Object_Publish_Decision {action = .Ignore})
 
 	// Refused verified handle that aliases existing_handle: Ignore (no self-close UAF).
-	testing.expect_value(t, public_object_publish_decide(7, 7, true, .Memory, VALID_RIGHTS, u64(isolated.Public_Object_Kind.None), 100, true, 1, PAGE), Public_Object_Publish_Decision{action = .Ignore})
-	testing.expect_value(t, public_object_publish_decide(7, 7, true, .Memory, {.Read, .Write, .Give}, VALID_KIND, 100, true, 1, PAGE), Public_Object_Publish_Decision{action = .Ignore})
+	testing.expect_value(t, public_object_publish_decide(7, 7, true, .Memory, VALID_RIGHTS, u64(isolated.Public_Object_Kind.None), 100, true, 1, PAGE), Public_Object_Publish_Decision {action = .Ignore})
+	testing.expect_value(t, public_object_publish_decide(7, 7, true, .Memory, {.Read, .Write, .Give}, VALID_KIND, 100, true, 1, PAGE), Public_Object_Publish_Decision {action = .Ignore})
 
 	// Refused verified distinct handles: Close_Incoming.
 	bad_cases := Public_Object_Publish_Decision.[
-		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, 0, 100, true, 1, PAGE),                  // .None kind
-		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, 99, 100, true, 1, PAGE),                 // unknown kind
-		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, 0, true, 1, PAGE),           // zero size
-		public_object_publish_decide(10, 7, true, .Process, VALID_RIGHTS, VALID_KIND, 100, true, 1, PAGE),        // non-memory
-		public_object_publish_decide(10, 7, true, .Memory, {.Read}, VALID_KIND, 100, true, 1, PAGE),              // missing Give
-		public_object_publish_decide(10, 7, true, .Memory, {.Give}, VALID_KIND, 100, true, 1, PAGE),              // missing Read
+		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, 0, 100, true, 1, PAGE), // .None kind
+		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, 99, 100, true, 1, PAGE), // unknown kind
+		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, 0, true, 1, PAGE), // zero size
+		public_object_publish_decide(10, 7, true, .Process, VALID_RIGHTS, VALID_KIND, 100, true, 1, PAGE), // non-memory
+		public_object_publish_decide(10, 7, true, .Memory, {.Read}, VALID_KIND, 100, true, 1, PAGE), // missing Give
+		public_object_publish_decide(10, 7, true, .Memory, {.Give}, VALID_KIND, 100, true, 1, PAGE), // missing Read
 		public_object_publish_decide(10, 7, true, .Memory, {.Read, .Give, .Write}, VALID_KIND, 100, true, 1, PAGE),
 		public_object_publish_decide(10, 7, true, .Memory, {.Read, .Give, .Execute}, VALID_KIND, 100, true, 1, PAGE),
-		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, false, 1, PAGE),        // memory_size failed
-		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, PAGE + 1, true, 1, PAGE),    // size > pages * PAGE
-		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, true, max(u64), PAGE),  // pages * PAGE overflow
+		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, false, 1, PAGE), // memory_size failed
+		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, PAGE + 1, true, 1, PAGE), // size > pages * PAGE
+		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, true, max(u64), PAGE), // pages * PAGE overflow
 	]
+
 	for decision, idx in bad_cases {
-		testing.expect(t, decision == Public_Object_Publish_Decision{action = .Close_Incoming}, "bad case %d: got %v")
+		testing.expect(t, decision == Public_Object_Publish_Decision {action = .Close_Incoming}, "bad case %d: got %v")
 	}
 
 	// Valid first install (existing == 0): Install, close_existing = false.
-	testing.expect_value(t, public_object_publish_decide(10, 0, true, .Memory, VALID_RIGHTS, VALID_KIND, PAGE, true, 1, PAGE), Public_Object_Publish_Decision{action = .Install, close_existing = false, kind = .Script_Fonts})
+	testing.expect_value(t, public_object_publish_decide(10, 0, true, .Memory, VALID_RIGHTS, VALID_KIND, PAGE, true, 1, PAGE), Public_Object_Publish_Decision {action = .Install, close_existing = false, kind = .Script_Fonts})
 
 	// Valid replacement with distinct handle: Install, close_existing = true.
-	testing.expect_value(t, public_object_publish_decide(11, 10, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, true, 1, PAGE), Public_Object_Publish_Decision{action = .Install, close_existing = true, kind = .Script_Fonts})
+	testing.expect_value(t, public_object_publish_decide(11, 10, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, true, 1, PAGE), Public_Object_Publish_Decision {action = .Install, close_existing = true, kind = .Script_Fonts})
 
 	// Valid re-publish of same handle: Install, close_existing = false (never self-close).
-	testing.expect_value(t, public_object_publish_decide(10, 10, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, true, 1, PAGE), Public_Object_Publish_Decision{action = .Install, close_existing = false, kind = .Script_Fonts})
+	testing.expect_value(t, public_object_publish_decide(10, 10, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, true, 1, PAGE), Public_Object_Publish_Decision {action = .Install, close_existing = false, kind = .Script_Fonts})
 }
 
 run_service_state_test :: proc() -> int {

@@ -22,17 +22,17 @@ Test_Pair :: struct {
 
 @(private = "file")
 test_pair_make :: proc(t: ^testing.T) -> ^Test_Pair {
-	pair := (^Test_Pair)(_rt.heap_alloc(size_of(Test_Pair)))
-	pair^ = {}
+	pair      := (^Test_Pair)(_rt.heap_alloc(size_of(Test_Pair)))
+	pair^      = {}
 	ring_size := int(ring.pages(64)) * system.PAGE_SIZE
 	pair.ring_memory = ([^]u8)(_rt.heap_alloc(ring_size))[:ring_size]
 	memory.bytes_zero(pair.ring_memory)
 	region_size := 1 << 16
-	pair.region = ([^]u8)(_rt.heap_alloc(region_size))[:region_size]
+	pair.region  = ([^]u8)(_rt.heap_alloc(region_size))[:region_size]
 	memory.bytes_zero(pair.region)
 	opened, ok := ring.open(raw_data(pair.ring_memory), ring.pages(64))
 	testing.expect(t, ok)
-	pair.sender = Terminal{ring = opened, text = pair.region}
+	pair.sender = Terminal {ring = opened, text = pair.region}
 	pair.intake = renderer_intake_make(pair.region)
 	return pair
 }
@@ -58,9 +58,11 @@ test_pair_read :: proc(pair: ^Test_Pair) -> (last: Renderer_Step) {
 @(private = "file")
 test_line :: proc(length: int) -> string {
 	bytes := ([^]u8)(_rt.heap_alloc(length))[:length]
+
 	for &value in bytes {
 		value = 'a'
 	}
+
 	return string(bytes)
 }
 
@@ -90,7 +92,8 @@ an_edit_line_keeps_its_code_runs_past_one_record :: proc(t: ^testing.T) {
 		kind:  code_runs.Code_Kind,
 	}
 	expected := Expected.[{249, .None}, {250, .Function}, {255, .Function}, {256, .Function}, {261, .Function}, {262, .None}, {299, .None}, {300, .Number}, {309, .Number}, {310, .None}, {589, .None}, {590, .Text}, {599, .Text}]
-	cursor := 0
+	cursor   := 0
+
 	for item in expected {
 		kind := code_runs.code_runs_kind_at(&edit_line.code, item.place, &cursor)
 		testing.expect(t, kind == item.kind, "unexpected code kind at byte position")
@@ -107,9 +110,11 @@ an_edit_line_takes_the_runs_of_several_records :: proc(t: ^testing.T) {
 	line := test_line(1000)
 	defer _rt.heap_free(raw_data(line))
 	runs: [3 * code_runs.CODE_RUN_LIMIT]code_runs.Code_Run
+
 	for &run, index in runs {
 		run = {start = u16(index * 5), length = 3, kind = u8(code_runs.Code_Kind.Operator)}
 	}
+
 	code_runs_send(&pair.sender, .Edit, 0, runs[:])
 	edit(&pair.sender, line, NO_CURSOR)
 	testing.expect_value(t, test_pair_read(pair), Renderer_Step.Edit)
@@ -141,8 +146,8 @@ edit_code_runs_refused_past_the_line_and_past_the_limit :: proc(t: ^testing.T) {
 	pending := (^code_runs.Edit_Code_Runs)(_rt.heap_alloc(size_of(code_runs.Edit_Code_Runs)))
 	defer _rt.heap_free(pending)
 	pending^ = {}
-	one := [1]code_runs.Code_Run{{start = 1, length = 1, kind = u8(code_runs.Code_Kind.Number)}}
-	bytes := ([^]u8)(&one)[:size_of(code_runs.Code_Run)]
+	one     := [1]code_runs.Code_Run {{start = 1, length = 1, kind = u8(code_runs.Code_Kind.Number)}}
+	bytes   := ([^]u8)(&one)[:size_of(code_runs.Code_Run)]
 	pending.count = code_runs.EDIT_CODE_RUN_LIMIT - 1
 	testing.expect(t, code_runs.edit_code_runs_add(pending, bytes, nil))
 	testing.expect_value(t, pending.count, code_runs.EDIT_CODE_RUN_LIMIT)

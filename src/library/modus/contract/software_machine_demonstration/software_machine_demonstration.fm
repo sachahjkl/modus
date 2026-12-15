@@ -54,30 +54,30 @@ VM_POINTER_BUTTON_VALID_MASK :: u32(0x1F)
 
 // Status codes returned by the exported C-ABI calls.
 Vm_Call_Status :: enum u32 {
-	Ok                       = 0,
-	Not_Initialized          = 1,
+	Ok = 0,
+	Not_Initialized = 1,
 	Invalid_Framebuffer_Size = 2,
 	Load_Out_Of_Bounds       = 3,
 	Load_Empty_Or_Null       = 4,
 	Invalid_Step_Budget      = 5,
 	Invalid_Key_Event        = 6,
 	Invalid_Pointer_Event    = 7,
-	Ring_Full                = 8,
-	Invalid_Entry_Address    = 9,
+	Ring_Full = 8,
+	Invalid_Entry_Address = 9,
 }
 
 // Machine lifecycle and stop state returned by `modus_vm_state_word`.
 Vm_Run_State :: enum u32 {
-	Uninitialized              = 0,
-	Ready                      = 1,
-	Running                    = 2,
-	Halted                     = 3,
+	Uninitialized = 0,
+	Ready         = 1,
+	Running       = 2,
+	Halted        = 3,
 	Faulted_Page_Fault         = 4,
 	Faulted_General_Protection = 5,
 	Faulted_Invalid_Opcode     = 6,
 	Faulted_Divide_Error       = 7,
 	Faulted_Invalid_Syscall    = 8,
-	Breakpoint                 = 9,
+	Breakpoint = 9,
 }
 
 // Closed set of keyboard event actions accepted at the browser border.
@@ -102,7 +102,7 @@ Vm_Syscall_Number :: enum u64 {
 	Read_Key_Event       = 3,
 	Read_Pointer_Event   = 4,
 	Get_Framebuffer_Info = 5,
-	Halt                 = 6,
+	Halt = 6,
 }
 
 // One validated keyboard event stored in the input ring.
@@ -124,19 +124,19 @@ Vm_Pointer_Event :: struct {
 // guest_ram and staging_buffer sit first with multiples of 8 bytes so both
 // are 8-byte aligned for atomic page-table updates.
 Browser_Vm_State :: struct #align(8) {
-	guest_ram:       [VM_GUEST_RAM_BYTES]u8,
-	staging_buffer:  [VM_STAGING_BYTES]u8,
-	initialized:     bool,
-	run_state:       Vm_Run_State,
-	fb_width:        u32,
-	fb_height:       u32,
-	fb_bytes:        u32,
-	cpu:             software.Processor_State,
-	key_ring:        [VM_INPUT_RING_CAPACITY]Vm_Key_Event,
-	key_head:        u32,
-	key_tail:        u32,
-	key_count:       u32,
-	key_dropped:     u32,
+	guest_ram:      [VM_GUEST_RAM_BYTES]u8,
+	staging_buffer: [VM_STAGING_BYTES]u8,
+	initialized:    bool,
+	run_state:      Vm_Run_State,
+	fb_width:       u32,
+	fb_height:      u32,
+	fb_bytes:       u32,
+	cpu:         software.Processor_State,
+	key_ring:    [VM_INPUT_RING_CAPACITY]Vm_Key_Event,
+	key_head:    u32,
+	key_tail:    u32,
+	key_count:   u32,
+	key_dropped: u32,
 	pointer_ring:    [VM_INPUT_RING_CAPACITY]Vm_Pointer_Event,
 	pointer_head:    u32,
 	pointer_tail:    u32,
@@ -177,7 +177,7 @@ vm_syscall_number_from_word :: proc "contextless" (word: u64) -> (number: Vm_Sys
 // vm_zero_bytes clears a byte slice without calling a host runtime routine.
 @(private = "file")
 vm_zero_bytes :: proc "contextless" (target: []u8) {
-	for index in 0 ..< len(target) {
+	for index in 0..<len(target) {
 		target[index] = 0
 	}
 }
@@ -190,9 +190,10 @@ vm_map_identity_range :: proc "contextless" (ram: []u8, start_address: u64, byte
 		return
 	}
 	page_count := (byte_count + software.PAGE_SIZE - 1) / software.PAGE_SIZE
-	for page_index in u64(0) ..< page_count {
-		address := start_address + page_index * software.PAGE_SIZE
-		pt_index := (address >> 12) & software.PAGE_TABLE_INDEX_MASK
+
+	for page_index in u64(0)..<page_count {
+		address      := start_address + page_index * software.PAGE_SIZE
+		pt_index     := (address >> 12) & software.PAGE_TABLE_INDEX_MASK
 		entry_offset := int(VM_PT_OFFSET + pt_index * 8)
 		byte_order.write_u64_little_endian(ram, entry_offset, (address & software.PAGE_ADDRESS_MASK) | leaf_flags)
 	}
@@ -207,7 +208,7 @@ vm_serial_push_byte :: proc "contextless" (vm: ^Browser_Vm_State, value: u8) -> 
 		return false
 	}
 	vm.serial_ring[vm.serial_tail] = value
-	vm.serial_tail = (vm.serial_tail + 1) % VM_SERIAL_RING_CAPACITY
+	vm.serial_tail   = (vm.serial_tail + 1) % VM_SERIAL_RING_CAPACITY
 	vm.serial_count += 1
 	return true
 }
@@ -226,11 +227,11 @@ vm_handle_syscall :: proc "contextless" (vm: ^Browser_Vm_State) {
 	switch syscall_number {
 	case .Write_Serial_Byte:
 		byte_val := u8(vm.cpu.registers[int(software.General_Register.Rdi)] & 0xFF)
-		pushed := vm_serial_push_byte(vm, byte_val)
+		pushed   := vm_serial_push_byte(vm, byte_val)
 		vm.cpu.registers[int(software.General_Register.Rax)] = 0 if pushed else 1
 
 	case .Write_Serial_Slice:
-		guest_ptr := vm.cpu.registers[int(software.General_Register.Rdi)]
+		guest_ptr     := vm.cpu.registers[int(software.General_Register.Rdi)]
 		requested_len := vm.cpu.registers[int(software.General_Register.Rsi)]
 		if requested_len > u64(VM_SERIAL_RING_CAPACITY) {
 			vm.cpu.registers[int(software.General_Register.Rax)] = max(u64)
@@ -238,16 +239,17 @@ vm_handle_syscall :: proc "contextless" (vm: ^Browser_Vm_State) {
 			return
 		}
 		if requested_len > 0 && guest_ptr > max(u64) - (requested_len - 1) {
-			vm.cpu.fault_address = guest_ptr
+			vm.cpu.fault_address    = guest_ptr
 			vm.cpu.fault_error_code = 0
 			vm.run_state = .Faulted_General_Protection
 			return
 		}
 		written := u64(0)
-		for offset in u64(0) ..< requested_len {
+
+		for offset in u64(0)..<requested_len {
 			byte_val, read_res := software.mmu_read_u8(&vm.cpu.tlb, vm.guest_ram[:], vm.cpu.cr3, guest_ptr + offset, .User)
 			if read_res.status != .Ok {
-				vm.cpu.fault_address = read_res.fault_address
+				vm.cpu.fault_address    = read_res.fault_address
 				vm.cpu.fault_error_code = read_res.fault_error_code
 				vm.run_state = .Faulted_Page_Fault if read_res.status == .Page_Fault else .Faulted_General_Protection
 				return
@@ -257,6 +259,7 @@ vm_handle_syscall :: proc "contextless" (vm: ^Browser_Vm_State) {
 			}
 			written += 1
 		}
+
 		vm.cpu.registers[int(software.General_Register.Rax)] = written
 
 	case .Read_Key_Event:
@@ -266,8 +269,8 @@ vm_handle_syscall :: proc "contextless" (vm: ^Browser_Vm_State) {
 			vm.cpu.registers[int(software.General_Register.Rsi)] = 0
 			vm.cpu.registers[int(software.General_Register.Rdx)] = 0
 		} else {
-			event := vm.key_ring[vm.key_head]
-			vm.key_head = (vm.key_head + 1) % VM_INPUT_RING_CAPACITY
+			event        := vm.key_ring[vm.key_head]
+			vm.key_head   = (vm.key_head + 1) % VM_INPUT_RING_CAPACITY
 			vm.key_count -= 1
 			vm.cpu.registers[int(software.General_Register.Rax)] = 1
 			vm.cpu.registers[int(software.General_Register.Rdi)] = u64(event.key_code)
@@ -283,7 +286,7 @@ vm_handle_syscall :: proc "contextless" (vm: ^Browser_Vm_State) {
 			vm.cpu.registers[int(software.General_Register.Rdx)] = 0
 		} else {
 			event := vm.pointer_ring[vm.pointer_head]
-			vm.pointer_head = (vm.pointer_head + 1) % VM_INPUT_RING_CAPACITY
+			vm.pointer_head   = (vm.pointer_head + 1) % VM_INPUT_RING_CAPACITY
 			vm.pointer_count -= 1
 			vm.cpu.registers[int(software.General_Register.Rax)] = 1
 			vm.cpu.registers[int(software.General_Register.Rdi)] = u64(event.x)
@@ -299,7 +302,7 @@ vm_handle_syscall :: proc "contextless" (vm: ^Browser_Vm_State) {
 
 	case .Halt:
 		vm.cpu.outcome = .Halted
-		vm.run_state = .Halted
+		vm.run_state   = .Halted
 	}
 }
 
@@ -309,28 +312,28 @@ vm_handle_syscall :: proc "contextless" (vm: ^Browser_Vm_State) {
 @(export)
 modus_vm_init :: proc "c" (framebuffer_width: u32, framebuffer_height: u32) -> u32 {
 	if framebuffer_width == 0 || framebuffer_width > VM_MAX_FRAMEBUFFER_WIDTH ||
-		framebuffer_height == 0 || framebuffer_height > VM_MAX_FRAMEBUFFER_HEIGHT {
+	framebuffer_height == 0 || framebuffer_height > VM_MAX_FRAMEBUFFER_HEIGHT {
 		return u32(Vm_Call_Status.Invalid_Framebuffer_Size)
 	}
 
 	vm := &vm_instance
-	vm.initialized = false
-	vm.run_state = .Uninitialized
-	vm.fb_width = framebuffer_width
-	vm.fb_height = framebuffer_height
-	vm.fb_bytes = framebuffer_width * framebuffer_height * VM_PIXEL_BYTES
-	vm.key_head = 0
-	vm.key_tail = 0
-	vm.key_count = 0
-	vm.key_dropped = 0
-	vm.pointer_head = 0
-	vm.pointer_tail = 0
-	vm.pointer_count = 0
+	vm.initialized     = false
+	vm.run_state       = .Uninitialized
+	vm.fb_width        = framebuffer_width
+	vm.fb_height       = framebuffer_height
+	vm.fb_bytes        = framebuffer_width * framebuffer_height * VM_PIXEL_BYTES
+	vm.key_head        = 0
+	vm.key_tail        = 0
+	vm.key_count       = 0
+	vm.key_dropped     = 0
+	vm.pointer_head    = 0
+	vm.pointer_tail    = 0
+	vm.pointer_count   = 0
 	vm.pointer_dropped = 0
-	vm.serial_head = 0
-	vm.serial_tail = 0
-	vm.serial_count = 0
-	vm.serial_dropped = 0
+	vm.serial_head     = 0
+	vm.serial_tail     = 0
+	vm.serial_count    = 0
+	vm.serial_dropped  = 0
 
 	vm_zero_bytes(vm.guest_ram[:])
 	vm_zero_bytes(vm.staging_buffer[:])
@@ -349,7 +352,7 @@ modus_vm_init :: proc "c" (framebuffer_width: u32, framebuffer_height: u32) -> u
 
 	software.processor_init(&vm.cpu, VM_PML4_OFFSET, VM_CODE_BASE, VM_STACK_INITIAL_RSP)
 	vm.initialized = true
-	vm.run_state = .Ready
+	vm.run_state   = .Ready
 	return u32(Vm_Call_Status.Ok)
 }
 
@@ -366,16 +369,18 @@ modus_vm_load_bytes :: proc "c" (guest_offset: u32, source_ptr: [^]u8, byte_coun
 		return u32(Vm_Call_Status.Load_Empty_Or_Null)
 	}
 	offset_u64 := u64(guest_offset)
-	count_u64 := u64(byte_count)
-	ram_limit := u64(VM_GUEST_RAM_BYTES)
+	count_u64  := u64(byte_count)
+	ram_limit  := u64(VM_GUEST_RAM_BYTES)
 	if offset_u64 < VM_CODE_BASE || offset_u64 > ram_limit || count_u64 > ram_limit - offset_u64 {
 		return u32(Vm_Call_Status.Load_Out_Of_Bounds)
 	}
 
 	destination_start := int(guest_offset)
-	for index in 0 ..< int(byte_count) {
+
+	for index in 0..<int(byte_count) {
 		vm.guest_ram[destination_start + index] = source_ptr[index]
 	}
+
 	software.tlb_flush_all(&vm.cpu.tlb)
 	return u32(Vm_Call_Status.Ok)
 }
@@ -391,7 +396,7 @@ modus_vm_set_entry :: proc "c" (entry_rip: u64) -> u32 {
 	if entry_rip < VM_CODE_BASE || entry_rip >= VM_CODE_BASE + u64(VM_CODE_BYTES) {
 		return u32(Vm_Call_Status.Invalid_Entry_Address)
 	}
-	vm.cpu.rip = entry_rip
+	vm.cpu.rip   = entry_rip
 	vm.run_state = .Ready
 	return u32(Vm_Call_Status.Ok)
 }
@@ -418,7 +423,7 @@ modus_vm_step_budget :: proc "c" (max_steps: u32) -> u32 {
 		vm.run_state = .Running
 	}
 
-	for _ in u32(0) ..< max_steps {
+	for _ in u32(0)..<max_steps {
 		outcome := software.processor_step(&vm.cpu, vm.guest_ram[:])
 		switch outcome {
 		case .Running:
@@ -450,6 +455,7 @@ modus_vm_step_budget :: proc "c" (max_steps: u32) -> u32 {
 			return u32(Vm_Call_Status.Ok)
 		}
 	}
+
 	return u32(Vm_Call_Status.Ok)
 }
 
@@ -526,7 +532,7 @@ modus_vm_push_key :: proc "c" (key_code: u32, action_word: u32, modifiers_word: 
 		action    = action,
 		modifiers = modifiers_word,
 	}
-	vm.key_tail = (vm.key_tail + 1) % VM_INPUT_RING_CAPACITY
+	vm.key_tail   = (vm.key_tail + 1) % VM_INPUT_RING_CAPACITY
 	vm.key_count += 1
 	return u32(Vm_Call_Status.Ok)
 }
@@ -554,7 +560,7 @@ modus_vm_push_pointer :: proc "c" (event_kind_word: u32, x: u32, y: u32, buttons
 		y       = y,
 		buttons = buttons_word,
 	}
-	vm.pointer_tail = (vm.pointer_tail + 1) % VM_INPUT_RING_CAPACITY
+	vm.pointer_tail   = (vm.pointer_tail + 1) % VM_INPUT_RING_CAPACITY
 	vm.pointer_count += 1
 	return u32(Vm_Call_Status.Ok)
 }
@@ -567,7 +573,7 @@ modus_vm_pop_serial :: proc "c" () -> i32 {
 	if !vm.initialized || vm.serial_count == 0 {
 		return -1
 	}
-	value := vm.serial_ring[vm.serial_head]
+	value         := vm.serial_ring[vm.serial_head]
 	vm.serial_head = (vm.serial_head + 1) % VM_SERIAL_RING_CAPACITY
 	vm.serial_count -= 1
 	return i32(value)

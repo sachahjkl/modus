@@ -28,13 +28,13 @@ Replay_Position :: struct {
 
 // One saved checkpoint of a replayed process kept by the debugger service.
 Replay_Checkpoint :: struct {
-	id:                  u64,             // Monotonic non-zero identifier; 0 means empty slot.
-	position:            Replay_Position, // Execution position captured by this checkpoint.
-	history_byte_offset: u64,             // Byte offset in the input history stream at capture.
-	instruction_address: u64,             // Instruction pointer at capture (< op.USER_END).
-	stack_pointer:       u64,             // Stack pointer at capture (< op.USER_END).
-	memory_object_count: u32,             // Count of copied memory objects in this checkpoint.
-	thread_count:        u32,             // Count of saved thread states in this checkpoint.
+	id:       u64, // Monotonic non-zero identifier; 0 means empty slot.
+	position: Replay_Position, // Execution position captured by this checkpoint.
+	history_byte_offset: u64, // Byte offset in the input history stream at capture.
+	instruction_address: u64, // Instruction pointer at capture (< op.USER_END).
+	stack_pointer:       u64, // Stack pointer at capture (< op.USER_END).
+	memory_object_count: u32, // Count of copied memory objects in this checkpoint.
+	thread_count:        u32, // Count of saved thread states in this checkpoint.
 }
 
 // Fixed-capacity chronological ring of replay checkpoints. When full, pushing
@@ -49,18 +49,18 @@ Checkpoint_Ring :: struct {
 
 // Outcome of planning a reverse step.
 Step_Back_Status :: enum u8 {
-	Ok                  = 0, // Valid prior checkpoint selected with exact forward replay range.
-	At_Start            = 1, // Target steps past the beginning of the replay (0, 0).
+	Ok       = 0, // Valid prior checkpoint selected with exact forward replay range.
+	At_Start = 1, // Target steps past the beginning of the replay (0, 0).
 	No_Prior_Checkpoint = 2, // No retained checkpoint exists at or before the target position.
 	Invalid_Request     = 3, // Invalid ring or request parameters (nil ring, steps_back == 0, etc.).
 }
 
 // Exact forward replay plan from a checkpoint to a reverse-step target.
 Step_Back_Plan :: struct {
-	status:                   Step_Back_Status,
-	checkpoint:               Replay_Checkpoint,
-	start_position:           Replay_Position,
-	target_position:          Replay_Position,
+	status:         Step_Back_Status,
+	checkpoint:     Replay_Checkpoint,
+	start_position: Replay_Position,
+	target_position: Replay_Position,
 	replay_points_to_advance: u64,
 	single_steps_after_point: u64,
 	history_start_offset:     u64,
@@ -68,9 +68,9 @@ Step_Back_Plan :: struct {
 
 // Outcome of planning a reverse data watchpoint search.
 Watch_Back_Status :: enum u8 {
-	Scan_Window         = 0, // Replay forward over [range_start, range_end) with watchpoint armed.
-	Replay_To_Hit       = 1, // Matching prior write found; replay forward from checkpoint to range_end.
-	Not_Found           = 2, // Searched back to replay entry (0, 0) with no matching write.
+	Scan_Window   = 0, // Replay forward over [range_start, range_end) with watchpoint armed.
+	Replay_To_Hit = 1, // Matching prior write found; replay forward from checkpoint to range_end.
+	Not_Found     = 2, // Searched back to replay entry (0, 0) with no matching write.
 	No_Prior_Checkpoint = 3, // No retained checkpoint exists strictly before search_end.
 	Invalid_Watchpoint  = 4, // Watch address or length violates x86-64 debug watchpoint rules.
 	Invalid_Request     = 5, // Nil or uninitialized checkpoint ring.
@@ -78,25 +78,25 @@ Watch_Back_Status :: enum u8 {
 
 // One hardware data watchpoint hit observed during a forward window scan.
 Watch_Hit :: struct {
-	position:            Replay_Position, // Execution position of the write instruction.
-	write_address:       u64,             // Starting virtual address written by the instruction.
-	write_length:        u32,             // Byte length of the write (> 0).
-	instruction_address: u64,             // Instruction pointer that performed the write.
+	position:      Replay_Position, // Execution position of the write instruction.
+	write_address: u64, // Starting virtual address written by the instruction.
+	write_length:  u32, // Byte length of the write (> 0).
+	instruction_address: u64, // Instruction pointer that performed the write.
 }
 
 // Exact plan for one step of reverse watchpoint execution.
 Watch_Back_Plan :: struct {
-	status:                   Watch_Back_Status,
-	checkpoint:               Replay_Checkpoint,
-	range_start:              Replay_Position,
-	range_end:                Replay_Position,
-	next_search_end:          Replay_Position,
+	status:      Watch_Back_Status,
+	checkpoint:  Replay_Checkpoint,
+	range_start: Replay_Position,
+	range_end:   Replay_Position,
+	next_search_end: Replay_Position,
 	replay_points_to_advance: u64,
 	single_steps_after_point: u64,
 	history_start_offset:     u64,
-	watch_address:            u64,
-	watch_length:             u32,
-	hit:                      Watch_Hit,
+	watch_address: u64,
+	watch_length:  u32,
+	hit: Watch_Hit,
 }
 
 // replay_position_compare orders two Replay_Positions lexicographically:
@@ -136,7 +136,7 @@ checkpoint_ring_init :: proc "contextless" (checkpoints: ^Checkpoint_Ring, capac
 	if checkpoints == nil || capacity == 0 || capacity > CHECKPOINT_RING_CAPACITY {
 		return false
 	}
-	checkpoints^ = Checkpoint_Ring{capacity = capacity}
+	checkpoints^ = Checkpoint_Ring {capacity = capacity}
 	return true
 }
 
@@ -187,7 +187,7 @@ checkpoint_ring_push :: proc "contextless" (checkpoints: ^Checkpoint_Ring, check
 	if checkpoints.count < checkpoints.capacity {
 		slot := u32((u64(checkpoints.head) + u64(checkpoints.count)) % u64(checkpoints.capacity))
 		checkpoints.entries[slot] = checkpoint
-		checkpoints.count += 1
+		checkpoints.count        += 1
 	} else {
 		// Evict oldest slot at head and advance head.
 		checkpoints.entries[checkpoints.head] = checkpoint
@@ -203,12 +203,14 @@ checkpoint_ring_nearest_at_or_before :: proc "contextless" (checkpoints: ^Checkp
 	if checkpoints == nil || checkpoints.capacity == 0 || checkpoints.capacity > CHECKPOINT_RING_CAPACITY || checkpoints.count == 0 {
 		return {}, false
 	}
+
 	for reverse := checkpoints.count; reverse > 0; reverse -= 1 {
 		candidate, ok := checkpoint_ring_get(checkpoints, reverse - 1)
 		if ok && replay_position_compare(candidate.position, target) <= 0 {
 			return candidate, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -218,12 +220,14 @@ checkpoint_ring_nearest_before :: proc "contextless" (checkpoints: ^Checkpoint_R
 	if checkpoints == nil || checkpoints.capacity == 0 || checkpoints.capacity > CHECKPOINT_RING_CAPACITY || checkpoints.count == 0 {
 		return {}, false
 	}
+
 	for reverse := checkpoints.count; reverse > 0; reverse -= 1 {
 		candidate, ok := checkpoint_ring_get(checkpoints, reverse - 1)
 		if ok && replay_position_compare(candidate.position, limit) < 0 {
 			return candidate, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -238,10 +242,10 @@ step_back_to_position_plan :: proc "contextless" (checkpoints: ^Checkpoint_Ring,
 	}
 	points, steps := forward_range_steps(chosen.position, target)
 	return Step_Back_Plan {
-		status                   = .Ok,
-		checkpoint               = chosen,
-		start_position           = chosen.position,
-		target_position          = target,
+		status         = .Ok,
+		checkpoint     = chosen,
+		start_position = chosen.position,
+		target_position = target,
 		replay_points_to_advance = points,
 		single_steps_after_point = steps,
 		history_start_offset     = chosen.history_byte_offset,
@@ -375,22 +379,23 @@ watch_back_plan :: proc "contextless" (
 	if !has_observed_hits && observed_hits == nil {
 		points, steps := forward_range_steps(chosen.position, search_end)
 		return Watch_Back_Plan {
-			status                   = .Scan_Window,
-			checkpoint               = chosen,
-			range_start              = chosen.position,
-			range_end                = search_end,
-			next_search_end          = chosen.position,
+			status      = .Scan_Window,
+			checkpoint  = chosen,
+			range_start = chosen.position,
+			range_end   = search_end,
+			next_search_end = chosen.position,
 			replay_points_to_advance = points,
 			single_steps_after_point = steps,
 			history_start_offset     = chosen.history_byte_offset,
-			watch_address            = watch_address,
-			watch_length             = watch_length,
+			watch_address = watch_address,
+			watch_length  = watch_length,
 		}
 	}
 
 	// Select the latest matching write strictly inside [chosen.position, search_end).
 	best_hit: Watch_Hit
 	has_best := false
+
 	for candidate in observed_hits {
 		if candidate.write_length == 0 || candidate.write_address >= op.USER_END {
 			continue
@@ -413,17 +418,17 @@ watch_back_plan :: proc "contextless" (
 	if has_best {
 		points, steps := forward_range_steps(chosen.position, best_hit.position)
 		return Watch_Back_Plan {
-			status                   = .Replay_To_Hit,
-			checkpoint               = chosen,
-			range_start              = chosen.position,
-			range_end                = best_hit.position,
-			next_search_end          = chosen.position,
+			status      = .Replay_To_Hit,
+			checkpoint  = chosen,
+			range_start = chosen.position,
+			range_end   = best_hit.position,
+			next_search_end = chosen.position,
 			replay_points_to_advance = points,
 			single_steps_after_point = steps,
 			history_start_offset     = chosen.history_byte_offset,
-			watch_address            = watch_address,
-			watch_length             = watch_length,
-			hit                      = best_hit,
+			watch_address = watch_address,
+			watch_length  = watch_length,
+			hit = best_hit,
 		}
 	}
 
@@ -441,15 +446,15 @@ watch_back_plan :: proc "contextless" (
 	}
 	points, steps := forward_range_steps(prior.position, chosen.position)
 	return Watch_Back_Plan {
-		status                   = .Scan_Window,
-		checkpoint               = prior,
-		range_start              = prior.position,
-		range_end                = chosen.position,
-		next_search_end          = prior.position,
+		status      = .Scan_Window,
+		checkpoint  = prior,
+		range_start = prior.position,
+		range_end   = chosen.position,
+		next_search_end = prior.position,
 		replay_points_to_advance = points,
 		single_steps_after_point = steps,
 		history_start_offset     = prior.history_byte_offset,
-		watch_address            = watch_address,
-		watch_length             = watch_length,
+		watch_address = watch_address,
+		watch_length  = watch_length,
 	}
 }

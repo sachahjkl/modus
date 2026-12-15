@@ -32,28 +32,28 @@ Step_Filter :: enum u8 {
 
 // High-level live loop state shown in the header badge.
 Loop_Badge_State :: enum u8 {
-	Idle               = 0,
-	Queued             = 1, // Request kept, waiting for a host runner to take it.
-	Running            = 2, // Active agent loop running steps.
+	Idle    = 0,
+	Queued  = 1, // Request kept, waiting for a host runner to take it.
+	Running = 2, // Active agent loop running steps.
 	Awaiting_Principal = 3, // One or more acts wait for a decision on the trusted display.
-	Stopping           = 4, // Principal asked to stop the running loop.
-	Finished           = 5, // Newest request ended with a final reply.
-	Attention          = 6, // Newest request ended on a limit, repeat, stop, or failure.
+	Stopping  = 4, // Principal asked to stop the running loop.
+	Finished  = 5, // Newest request ended with a final reply.
+	Attention = 6, // Newest request ended on a limit, repeat, stop, or failure.
 }
 
 // Closed set of actions for the right-click context menu and Ctrl+K palette.
 Assistant_Menu_Action :: enum u32 {
-	None                 = 0,
-	Show_Conversation    = 1,
-	Show_Steps           = 2,
+	None = 0,
+	Show_Conversation = 1,
+	Show_Steps        = 2,
 	Review_Next_Waiting  = 3,
 	Fold_All_Results     = 4,
 	Expand_All_Results   = 5,
 	Filter_All_Steps     = 6,
 	Filter_Waiting_Steps = 7,
 	Filter_Refused_Steps = 8,
-	Stop_Loop            = 9,
-	Open_Palette         = 10,
+	Stop_Loop    = 9,
+	Open_Palette = 10,
 }
 
 // Computed: maximum visible rows formatted per frame for interface.list_of_rows,
@@ -82,73 +82,73 @@ Code_Step_Row :: struct {
 
 // Cached code-mode state owned by the assistant window.
 Code_Mode_State :: struct {
-	active_tab:     Assistant_View_Tab,
-	filter:         Step_Filter,
-	synced:         bool,
-	layout_serial:  u64,
-	synced_filter:  Step_Filter,
+	active_tab:    Assistant_View_Tab,
+	filter:        Step_Filter,
+	synced:        bool,
+	layout_serial: u64,
+	synced_filter: Step_Filter,
 
-	rows:           [assistant_contract.CONVERSATION_ENTRY_CAPACITY]Code_Step_Row,
-	row_count:      int,
-	selected_row:   int,
-	selected_act:   u64,
-	first_row:      int,
+	rows:         [assistant_contract.CONVERSATION_ENTRY_CAPACITY]Code_Step_Row,
+	row_count:    int,
+	selected_row: int,
+	selected_act: u64,
+	first_row:    int,
 
-	total_acts:     int,
-	done_acts:      int,
-	waiting_acts:   int,
-	allowed_acts:   int,
-	refused_acts:   int,
-	active_step:    u8,
-	newest_serial:  u64,
-	badge_state:    Loop_Badge_State,
-	end_cause:      assistant_contract.Agent_Loop_End,
-	has_foldable:   bool,
+	total_acts:    int,
+	done_acts:     int,
+	waiting_acts:  int,
+	allowed_acts:  int,
+	refused_acts:  int,
+	active_step:   u8,
+	newest_serial: u64,
+	badge_state:   Loop_Badge_State,
+	end_cause:     assistant_contract.Agent_Loop_End,
+	has_foldable:  bool,
 }
 
 @(rodata)
 ASSISTANT_TAB_LABELS := [Assistant_View_Tab]string {
 	.Conversation = "Conversation",
-	.Steps        = "Code steps",
+	.Steps = "Code steps",
 }
 
 @(rodata)
 STEP_FILTER_LABELS := [Step_Filter]string {
-	.All      = "All",
+	.All = "All",
 	.Awaiting = "Waiting",
-	.Refused  = "Refused",
+	.Refused = "Refused",
 }
 
 @(rodata)
 ACT_KIND_LABELS := [assistant_contract.Act_Kind]string {
-	.Eval_Lex       = "Lex call",
-	.Eval_Step      = "Lex step",
-	.Read_Screen    = "Read screen",
+	.Eval_Lex = "Lex call",
+	.Eval_Step = "Lex step",
+	.Read_Screen = "Read screen",
 	.Read_Log_Facts = "Log facts",
-	.Send_Key       = "Send key",
-	.Send_Pointer   = "Send pointer",
+	.Send_Key = "Send key",
+	.Send_Pointer = "Send pointer",
 }
 
 @(rodata)
 STEP_STATE_SHORT := [assistant_contract.Act_State]string {
-	.Proposed             = "proposed",
-	.Done                 = "done",
-	.Refused              = "refused",
-	.Awaiting_Principal   = "waiting",
+	.Proposed = "proposed",
+	.Done = "done",
+	.Refused = "refused",
+	.Awaiting_Principal = "waiting",
 	.Allowed_By_Principal = "allowed",
 	.Refused_By_Principal = "denied",
-	.Not_Shown            = "not shown",
+	.Not_Shown = "not shown",
 }
 
 @(rodata)
 STEP_BADGE_WORDS := [assistant_contract.Act_State]string {
-	.Proposed             = "Proposed",
-	.Done                 = "Done",
-	.Refused              = "Refused",
-	.Awaiting_Principal   = "Waiting",
+	.Proposed = "Proposed",
+	.Done = "Done",
+	.Refused = "Refused",
+	.Awaiting_Principal = "Waiting",
 	.Allowed_By_Principal = "Allowed",
 	.Refused_By_Principal = "Refused",
-	.Not_Shown            = "Not shown",
+	.Not_Shown = "Not shown",
 }
 
 // code_mode_state_color gives the semantic accent color of an act state.
@@ -202,26 +202,26 @@ code_mode_sync :: proc "contextless" (cm: ^Code_Mode_State, conv: ^conversation.
 	if cm.synced && cm.layout_serial == conv.layout_serial && cm.synced_filter == cm.filter {
 		return
 	}
-	cm.synced = true
+	cm.synced        = true
 	cm.layout_serial = conv.layout_serial
 	cm.synced_filter = cm.filter
 
-	cm.row_count = 0
-	cm.total_acts = 0
-	cm.done_acts = 0
-	cm.waiting_acts = 0
-	cm.allowed_acts = 0
-	cm.refused_acts = 0
-	cm.active_step = 0
+	cm.row_count     = 0
+	cm.total_acts    = 0
+	cm.done_acts     = 0
+	cm.waiting_acts  = 0
+	cm.allowed_acts  = 0
+	cm.refused_acts  = 0
+	cm.active_step   = 0
 	cm.newest_serial = conv.last_serial
-	cm.end_cause = .Final_Reply
-	cm.has_foldable = false
+	cm.end_cause     = .Final_Reply
+	cm.has_foldable  = false
 
 	newest_request: ^conversation.Entry
-	has_untaken := false
+	has_untaken      := false
 	matched_selected := -1
 
-	for index in 0 ..< conv.entry_count {
+	for index in 0..<conv.entry_count {
 		entry := conversation.entry_at(conv, index)
 		switch entry.kind {
 		case .Request:
@@ -249,7 +249,7 @@ code_mode_sync :: proc "contextless" (cm: ^Code_Mode_State, conv: ^conversation.
 				cm.refused_acts += 1
 			}
 			if code_mode_filter_matches(cm.filter, entry.state) && cm.row_count < len(cm.rows) {
-				tbl := entry.state == .Done ? conversation.act_table_of(conv, entry) : nil
+				tbl := entry.state == .Done ?conversation.act_table_of(conv, entry): nil
 				cm.rows[cm.row_count] = {
 					entry_index = u16(index),
 					entry_num   = entry.number,
@@ -259,8 +259,8 @@ code_mode_sync :: proc "contextless" (cm: ^Code_Mode_State, conv: ^conversation.
 					kind        = entry.act_kind,
 					state       = entry.state,
 					has_table   = tbl != nil,
-					table_rows  = tbl != nil ? u16(tbl.row_count) : 0,
-					total_rows  = tbl != nil ? u16(tbl.total_rows) : 0,
+					table_rows  = tbl != nil ?u16(tbl.row_count): 0,
+					total_rows  = tbl != nil ?u16(tbl.total_rows): 0,
 				}
 				if cm.selected_act != 0 && entry.act == cm.selected_act {
 					matched_selected = cm.row_count
@@ -288,8 +288,8 @@ code_mode_sync :: proc "contextless" (cm: ^Code_Mode_State, conv: ^conversation.
 		cm.badge_state = .Queued
 	case newest_request != nil && newest_request.turn == .Ended:
 		cm.active_step = newest_request.step_count
-		cm.end_cause = newest_request.end_cause
-		cm.badge_state = newest_request.end_cause == .Final_Reply ? .Finished : .Attention
+		cm.end_cause   = newest_request.end_cause
+		cm.badge_state = newest_request.end_cause == .Final_Reply ? .Finished: .Attention
 	case:
 		cm.badge_state = .Idle
 	}
@@ -298,7 +298,7 @@ code_mode_sync :: proc "contextless" (cm: ^Code_Mode_State, conv: ^conversation.
 	if cm.row_count == 0 {
 		cm.selected_row = -1
 		cm.selected_act = 0
-		cm.first_row = 0
+		cm.first_row    = 0
 	} else if matched_selected >= 0 {
 		cm.selected_row = matched_selected
 	} else {
@@ -324,7 +324,7 @@ code_mode_set_filter :: proc "contextless" (cm: ^Code_Mode_State, conv: ^convers
 	if cm == nil {
 		return
 	}
-	cm.filter = filter
+	cm.filter    = filter
 	cm.first_row = 0
 	code_mode_sync(cm, conv)
 }
@@ -334,7 +334,7 @@ code_mode_select :: proc "contextless" (cm: ^Code_Mode_State, index, visible_row
 	if cm == nil || cm.row_count == 0 {
 		return
 	}
-	clamped := clamp(index, 0, cm.row_count - 1)
+	clamped        := clamp(index, 0, cm.row_count - 1)
 	cm.selected_row = clamped
 	cm.selected_act = cm.rows[clamped].act
 	vis := max(visible_rows, 1)
@@ -343,7 +343,7 @@ code_mode_select :: proc "contextless" (cm: ^Code_Mode_State, index, visible_row
 	} else if cm.selected_row >= cm.first_row + vis {
 		cm.first_row = cm.selected_row - vis + 1
 	}
-	max_first := max(cm.row_count - vis, 0)
+	max_first   := max(cm.row_count - vis, 0)
 	cm.first_row = clamp(cm.first_row, 0, max_first)
 }
 
@@ -352,7 +352,7 @@ code_mode_move_selection :: proc "contextless" (cm: ^Code_Mode_State, delta, vis
 	if cm == nil || cm.row_count == 0 {
 		return
 	}
-	base := cm.selected_row >= 0 ? cm.selected_row : 0
+	base := cm.selected_row >= 0 ?cm.selected_row: 0
 	code_mode_select(cm, base + delta, visible_rows)
 }
 
@@ -372,12 +372,14 @@ code_mode_review_next_waiting :: proc "contextless" (cm: ^Code_Mode_State, conv:
 		cm.filter = .Awaiting
 		code_mode_sync(cm, conv)
 	}
-	for i in 0 ..< cm.row_count {
+
+	for i in 0..<cm.row_count {
 		if cm.rows[i].state == .Awaiting_Principal {
 			code_mode_select(cm, i, visible_rows)
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -403,7 +405,8 @@ code_mode_fold_all :: proc "contextless" (conv: ^conversation.Conversation, fold
 	if conv == nil {
 		return 0
 	}
-	for index in 0 ..< conv.entry_count {
+
+	for index in 0..<conv.entry_count {
 		entry := conversation.entry_at(conv, index)
 		if !conversation.act_folded_by_default(conv, entry) {
 			continue
@@ -415,6 +418,7 @@ code_mode_fold_all :: proc "contextless" (conv: ^conversation.Conversation, fold
 			changed += 1
 		}
 	}
+
 	return changed
 }
 
@@ -424,12 +428,14 @@ code_mode_scroll_to_entry :: proc "contextless" (scroll: ^conversation_view.Scro
 	if scroll == nil || places == nil || entry_number == 0 {
 		return false
 	}
-	for index in 0 ..< places.count {
+
+	for index in 0..<places.count {
 		if places.numbers[index] == entry_number {
 			conversation_view.scroll_set(scroll, places, view_height, places.tops[index])
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -515,21 +521,21 @@ code_mode_build_context_menu :: proc "contextless" (cm: ^Code_Mode_State, runnin
 	if cm == nil || len(out) < 8 {
 		return 0
 	}
-	n := 0
+	n     := 0
 	out[n] = {id = u32(Assistant_Menu_Action.Show_Conversation), label = "Conversation", shortcut = "Ctrl+1", disabled = cm.active_tab == .Conversation}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Show_Steps), label = "Code steps", shortcut = "Ctrl+2", disabled = cm.active_tab == .Steps}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Review_Next_Waiting), label = "Review waiting act", disabled = cm.waiting_acts == 0, separator_before = true}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Fold_All_Results), label = "Fold older results", disabled = !cm.has_foldable, separator_before = true}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Expand_All_Results), label = "Expand older results", disabled = !cm.has_foldable}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Stop_Loop), label = "Stop agent loop", shortcut = "Esc", danger = true, disabled = !running, separator_before = true}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Open_Palette), label = "Command palette", shortcut = "Ctrl+K", separator_before = true}
-	n += 1
+	n     += 1
 	return n
 }
 
@@ -538,25 +544,25 @@ code_mode_build_palette :: proc "contextless" (cm: ^Code_Mode_State, running: bo
 	if cm == nil || len(out) < 9 {
 		return 0
 	}
-	n := 0
+	n     := 0
 	out[n] = {id = u32(Assistant_Menu_Action.Show_Conversation), label = "Show conversation", category = "View", shortcut = "Ctrl+1"}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Show_Steps), label = "Show code steps", category = "View", shortcut = "Ctrl+2"}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Review_Next_Waiting), label = "Review waiting act", category = "Approval", disabled = cm.waiting_acts == 0}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Filter_All_Steps), label = "Show all steps", category = "Filter"}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Filter_Waiting_Steps), label = "Filter waiting steps", category = "Filter"}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Filter_Refused_Steps), label = "Filter refused steps", category = "Filter"}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Fold_All_Results), label = "Fold older results", category = "Results", disabled = !cm.has_foldable}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Expand_All_Results), label = "Expand older results", category = "Results", disabled = !cm.has_foldable}
-	n += 1
+	n     += 1
 	out[n] = {id = u32(Assistant_Menu_Action.Stop_Loop), label = "Stop agent loop", category = "Agent", shortcut = "Esc", danger = true, disabled = !running}
-	n += 1
+	n     += 1
 	return n
 }
 

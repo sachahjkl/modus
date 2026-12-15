@@ -34,10 +34,11 @@ Measure_Tables :: struct {
 measure_path :: proc(table: ^Draw_Table, width, height: int) -> (whole_nanoseconds, parts_nanoseconds: i64) {
 	pixels := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (width * height)))[:width * height]
 	defer _rt.heap_free(raw_data(pixels))
-	canvas := graphics.Canvas{pixels = raw_data(pixels), width = width, height = height, stride = width}
-	parts := [4]Rectangle{{0, 0, width / 2, height / 2}, {width / 2, 0, width, height / 2}, {0, height / 2, width / 2, height}, {width / 2, height / 2, width, height}}
+	canvas := graphics.Canvas {pixels = raw_data(pixels), width = width, height = height, stride = width}
+	parts  := [4]Rectangle {{0, 0, width / 2, height / 2}, {width / 2, 0, width, height / 2}, {0, height / 2, width / 2, height}, {width / 2, height / 2, width, height}}
 	whole_nanoseconds, parts_nanoseconds = max(i64), max(i64)
-	for _ in 0 ..< MEASURE_ROUNDS {
+
+	for _ in 0..<MEASURE_ROUNDS {
 		start := os.monotonic_nanoseconds()
 		execute(table, canvas)
 		whole_nanoseconds = min(whole_nanoseconds, os.monotonic_nanoseconds() - start)
@@ -45,6 +46,7 @@ measure_path :: proc(table: ^Draw_Table, width, height: int) -> (whole_nanosecon
 		execute_in_rectangles(table, canvas, parts[:])
 		parts_nanoseconds = min(parts_nanoseconds, os.monotonic_nanoseconds() - start)
 	}
+
 	return
 }
 
@@ -53,7 +55,7 @@ measure_print :: proc(name: string, table: ^Draw_Table, width, height: int) {
 	whole, parts := measure_path(table, width, height)
 	line_buf: [512]u8
 	line_arena := memory.arena_make(line_buf[:])
-	b := strings.builder_make(0, memory.arena_allocator(&line_arena))
+	b   := strings.builder_make(0, memory.arena_allocator(&line_arena))
 	_, _ = strings.builder_write_string(&b, "interface: path, ")
 	_, _ = strings.builder_write_string(&b, name)
 	_, _ = strings.builder_write_string(&b, ": ")
@@ -61,13 +63,13 @@ measure_print :: proc(name: string, table: ^Draw_Table, width, height: int) {
 	_, _ = strings.builder_write_string(&b, " us whole, ")
 	_, _ = strings.builder_write_i64(&b, parts / 1000)
 	_, _ = strings.builder_write_string(&b, " us in 4 damage rectangles\n")
-	_ = os.write_standard_output(strings.to_string(&b))
+	_    = os.write_standard_output(strings.to_string(&b))
 }
 
 @(test)
 path_measure :: proc(t: ^testing.T) {
 	env_buf: [8192]u8
-	env_arena := memory.arena_make(env_buf[:])
+	env_arena       := memory.arena_make(env_buf[:])
 	env_val, env_ok := os.lookup_env("MODUS_MEASURE_PATHS", memory.arena_allocator(&env_arena))
 	if !env_ok || len(env_val) == 0 {
 		return
@@ -75,19 +77,21 @@ path_measure :: proc(t: ^testing.T) {
 	_ = blend_table()
 	memory_tables := (^Measure_Tables)(_rt.heap_alloc(size_of(Measure_Tables)))
 	defer _rt.heap_free(memory_tables)
-	table := Draw_Table{records = memory_tables.records[:], text = memory_tables.text[:]}
+	table := Draw_Table {records = memory_tables.records[:], text = memory_tables.text[:]}
 	UNITS :: draw_record.UNITS_PER_PIXEL
 	// An icon of 64 by 64: a circle of eight curves, a fill, then a stroke.
 	circle: [18]Path_Point
-	ON :: [8][2]i32{{30, 0}, {21, 21}, {0, 30}, {-21, 21}, {-30, 0}, {-21, -21}, {0, -30}, {21, -21}}
-	CONTROL :: [8][2]i32{{30, 12}, {12, 30}, {-12, 30}, {-30, 12}, {-30, -12}, {-12, -30}, {12, -30}, {30, -12}}
+	ON :: [8][2]i32 {{30, 0}, {21, 21}, {0, 30}, {-21, 21}, {-30, 0}, {-21, -21}, {0, -30}, {21, -21}}
+	CONTROL :: [8][2]i32 {{30, 12}, {12, 30}, {-12, 30}, {-30, 12}, {-30, -12}, {-12, -30}, {12, -30}, {30, -12}}
 	on, control := ON, CONTROL
-	circle[0] = {command = .Move, x = (32 + on[0][0]) * UNITS, y = (32 + on[0][1]) * UNITS}
-	for eighth in 0 ..< 8 {
+	circle[0]    = {command = .Move, x = (32 + on[0][0]) * UNITS, y = (32 + on[0][1]) * UNITS}
+
+	for eighth in 0..<8 {
 		next := on[(eighth + 1) % 8]
 		circle[1 + eighth * 2] = {command = .Curve_Control, x = (32 + control[eighth][0]) * UNITS, y = (32 + control[eighth][1]) * UNITS}
 		circle[2 + eighth * 2] = {command = .Line, x = (32 + next[0]) * UNITS, y = (32 + next[1]) * UNITS}
 	}
+
 	circle[17] = {command = .Close}
 	draw_path(&table, circle[:], draw_record.opaque(0x004080C0), 0, 0)
 	measure_print("an icon of 8 curves, filled", &table, 64, 64)
@@ -97,10 +101,12 @@ path_measure :: proc(t: ^testing.T) {
 	// A chart: a line of 512 points across 1 024 by 200 pixels, stroked.
 	chart: [512]Path_Point
 	seed: u32 = 7
+
 	for &place, index in chart {
-		seed = seed * 1103515245 + 12345
-		place = {command = index == 0 ? draw_record.Path_Command.Move : draw_record.Path_Command.Line, x = i32(index * 2) * UNITS + 32, y = i32(20 + (seed >> 16) % 160) * UNITS}
+		seed  = seed * 1103515245 + 12345
+		place = {command = index == 0 ?draw_record.Path_Command.Move: draw_record.Path_Command.Line, x = i32(index * 2) * UNITS + 32, y = i32(20 + (seed >> 16) % 160) * UNITS}
 	}
+
 	draw_table_clear(&table)
 	draw_path(&table, chart[:], 0, draw_record.opaque(0x00F0A040), 2 * UNITS)
 	measure_print("a chart of 512 points, stroked 2 pixels wide", &table, 1024, 200)
@@ -111,9 +117,11 @@ path_measure :: proc(t: ^testing.T) {
 	// The largest path: PATH_POINT_LIMIT points in a zigzag over 512 by
 	// 512 pixels, filled, then stroked.
 	largest: [draw_record.PATH_POINT_LIMIT]Path_Point
+
 	for &place, index in largest {
-		place = {command = index == 0 ? draw_record.Path_Command.Move : draw_record.Path_Command.Line, x = i32(index * 512 / len(largest)) * UNITS, y = i32(index % 2 == 0 ? 4 : 508) * UNITS}
+		place = {command = index == 0 ?draw_record.Path_Command.Move: draw_record.Path_Command.Line, x = i32(index * 512 / len(largest)) * UNITS, y = i32(index % 2 == 0 ?4: 508) * UNITS}
 	}
+
 	draw_table_clear(&table)
 	draw_path(&table, largest[:], draw_record.with_alpha(0x00FFFFFF, 128), 0, 0)
 	measure_print("the largest path, 1 024 points, filled", &table, 512, 512)

@@ -51,9 +51,9 @@ MINIMUM_HEIGHT :: 2 * graphics.MARGIN + HEADER_HEIGHT + FILTER_HEIGHT + STATUS_B
 
 // Solved rectangles for one frame of the Grants window.
 Grants_Boxes :: struct {
-	root:           interface.Area,
-	header:         interface.Area,
-	status_area:    interface.Area, // Title, count pill, and the live status text.
+	root:        interface.Area,
+	header:      interface.Area,
+	status_area: interface.Area, // Title, count pill, and the live status text.
 	refresh_button: interface.Area,
 	filter_row:     interface.Area,
 	filter_area:    interface.Area,
@@ -81,21 +81,21 @@ grants_layout :: proc "contextless" (
 	if tree == nil || width < MINIMUM_WIDTH || height < MINIMUM_HEIGHT || width > int(box_layout.LENGTH_LIMIT) || height > int(box_layout.LENGTH_LIMIT) {
 		return {}, false
 	}
-	margin := tokens.margin
-	row_gap := tokens.gap
+	margin     := tokens.margin
+	row_gap    := tokens.gap
 	inline_gap := max(tokens.gap / 2, i32(4))
 
 	// The root has no padding so the status bar spans the full width.
-	if box_layout.tree_begin(tree, i32(width), i32(height), {child_axis = .Y}) != .Done {
+	if box_layout.tree_begin(tree, i32(width), i32(height), { child_axis = .Y }) != .Done {
 		return {}, false
 	}
 	content_box, content_status := box_layout.box_open(tree, {
-		label      = "grants_content",
-		size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
-		child_axis = .Y,
-		padding    = {.X = margin, .Y = margin},
-		gap        = row_gap,
-	})
+			label      = "grants_content",
+			size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
+			child_axis = .Y,
+			padding    = {.X = margin, .Y = margin},
+			gap        = row_gap,
+		})
 	if content_status != .Done {
 		return {}, false
 	}
@@ -103,75 +103,75 @@ grants_layout :: proc "contextless" (
 
 	// Title row: icon, title, count pill, and status on the left; Refresh on the right.
 	header_box, header_status := box_layout.box_open(tree, {
-		label      = "grants_header",
-		size       = {.X = box_layout.fill(), .Y = box_layout.px(HEADER_HEIGHT)},
-		child_axis = .X,
-		gap        = inline_gap,
-	})
+			label      = "grants_header",
+			size       = {.X = box_layout.fill(), .Y = box_layout.px(HEADER_HEIGHT)},
+			child_axis = .X,
+			gap        = inline_gap,
+		})
 	if header_status != .Done {
 		return {}, false
 	}
 	status_box, status_status := box_layout.box_add(tree, {
-		label = "grants_status",
-		size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
-	})
+			label = "grants_status",
+			size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
+		})
 	if status_status != .Done {
 		return {}, false
 	}
 	refresh_box, refresh_status := box_layout.box_add(tree, {
-		label = "grants_refresh_button",
-		size  = {.X = box_layout.px(REFRESH_BUTTON_WIDTH), .Y = box_layout.fill()},
-	})
+			label = "grants_refresh_button",
+			size  = {.X = box_layout.px(REFRESH_BUTTON_WIDTH), .Y = box_layout.fill()},
+		})
 	if refresh_status != .Done || box_layout.box_close(tree) != .Done {
 		return {}, false
 	}
 
 	// Filter row: segmented filter, then the search box.
 	filter_row_box, filter_row_status := box_layout.box_open(tree, {
-		label      = "grants_filter_row",
-		size       = {.X = box_layout.fill(), .Y = box_layout.px(FILTER_HEIGHT)},
-		child_axis = .X,
-		gap        = row_gap,
-	})
+			label      = "grants_filter_row",
+			size       = {.X = box_layout.fill(), .Y = box_layout.px(FILTER_HEIGHT)},
+			child_axis = .X,
+			gap        = row_gap,
+		})
 	if filter_row_status != .Done {
 		return {}, false
 	}
 	filter_box, filter_status := box_layout.box_add(tree, {
-		label = "grants_filter",
-		size  = {.X = box_layout.px(FILTER_WIDTH), .Y = box_layout.fill()},
-	})
+			label = "grants_filter",
+			size  = {.X = box_layout.px(FILTER_WIDTH), .Y = box_layout.fill()},
+		})
 	if filter_status != .Done {
 		return {}, false
 	}
 	search_box, search_status := box_layout.box_add(tree, {
-		label = "grants_search",
-		size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
-	})
+			label = "grants_search",
+			size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
+		})
 	if search_status != .Done || box_layout.box_close(tree) != .Done {
 		return {}, false
 	}
 
 	// Main scrollable content row: viewport + vertical scroll bar.
 	body_box, body_status := box_layout.box_open(tree, {
-		label      = "grants_body",
-		size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
-		child_axis = .X,
-		gap        = inline_gap,
-	})
+			label      = "grants_body",
+			size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
+			child_axis = .X,
+			gap        = inline_gap,
+		})
 	if body_status != .Done {
 		return {}, false
 	}
 	viewport_box, viewport_status := box_layout.box_add(tree, {
-		label = "grants_viewport",
-		size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
-	})
+			label = "grants_viewport",
+			size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
+		})
 	if viewport_status != .Done {
 		return {}, false
 	}
 	scroll_box, scroll_status := box_layout.box_add(tree, {
-		label = "grants_scroll_bar",
-		size  = {.X = box_layout.px(interface.SCROLL_BAR_THICKNESS), .Y = box_layout.fill()},
-	})
+			label = "grants_scroll_bar",
+			size  = {.X = box_layout.px(interface.SCROLL_BAR_THICKNESS), .Y = box_layout.fill()},
+		})
 	if scroll_status != .Done || box_layout.box_close(tree) != .Done {
 		return {}, false
 	}
@@ -181,9 +181,9 @@ grants_layout :: proc "contextless" (
 	}
 
 	status_bar_box, status_bar_status := box_layout.box_add(tree, {
-		label = "grants_status_bar",
-		size  = {.X = box_layout.fill(), .Y = box_layout.px(STATUS_BAR_HEIGHT)},
-	})
+			label = "grants_status_bar",
+			size  = {.X = box_layout.fill(), .Y = box_layout.px(STATUS_BAR_HEIGHT)},
+		})
 	if status_bar_status != .Done {
 		return {}, false
 	}
@@ -193,9 +193,9 @@ grants_layout :: proc "contextless" (
 	}
 
 	boxes = {
-		root           = area_of(tree, box_layout.ROOT_BOX),
-		header         = area_of(tree, header_box),
-		status_area    = area_of(tree, status_box),
+		root        = area_of(tree, box_layout.ROOT_BOX),
+		header      = area_of(tree, header_box),
+		status_area = area_of(tree, status_box),
 		refresh_button = area_of(tree, refresh_box),
 		filter_row     = area_of(tree, filter_row_box),
 		filter_area    = area_of(tree, filter_box),

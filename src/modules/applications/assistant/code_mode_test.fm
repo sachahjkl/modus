@@ -35,7 +35,7 @@ code_mode_state_machine_transitions_and_filtering :: proc(t: ^testing.T) {
 	zero_in_place(&code_mode_test_conv)
 	zero_in_place(&code_mode_test_cm)
 	conv := &code_mode_test_conv
-	cm := &code_mode_test_cm
+	cm   := &code_mode_test_cm
 
 	// Idle state before any request.
 	code_mode_sync(cm, conv)
@@ -172,6 +172,7 @@ code_mode_refusal_and_boundary_edge_cases :: proc(t: ^testing.T) {
 		_, ok := code_mode_action_of_word(bad_word)
 		testing.expect(t, !ok)
 	}
+
 	for valid in Assistant_Menu_Action {
 		parsed, ok := code_mode_action_of_word(u32(valid))
 		testing.expect(t, ok && parsed == valid)
@@ -190,7 +191,8 @@ code_mode_refusal_and_boundary_edge_cases :: proc(t: ^testing.T) {
 	ctx_n := code_mode_build_context_menu(cm, false, full_ctx[:])
 	testing.expect(t, ctx_n >= 7)
 	found_review := false
-	found_stop := false
+	found_stop   := false
+
 	for item in full_ctx[:ctx_n] {
 		if item.id == u32(Assistant_Menu_Action.Review_Next_Waiting) {
 			found_review = true
@@ -201,6 +203,7 @@ code_mode_refusal_and_boundary_edge_cases :: proc(t: ^testing.T) {
 			testing.expect(t, item.disabled && item.danger)
 		}
 	}
+
 	testing.expect(t, found_review && found_stop)
 
 	// Selection clamping and action dispatch boundaries.
@@ -223,15 +226,15 @@ code_mode_renders_steps_and_inspector_into_draw_table :: proc(t: ^testing.T) {
 	zero_in_place(&code_mode_test_iface_state)
 	zero_in_place(&code_mode_test_input)
 	conv := &code_mode_test_conv
-	cm := &code_mode_test_cm
+	cm   := &code_mode_test_cm
 	tree := &code_mode_test_tree
 
 	// Populate a request with one multi-line Eval_Step and one Awaiting_Principal act.
 	req := conversation.request_keep(conv, "check system")
 	err: errors.Error_Record
 	req_buf: [64]u8
-	_, _, _ = conversation.request_text(conv, true, i64(req.serial), req_buf[:], &err)
-	_, _, _ = conversation.reply(conv, true, i64(req.serial), "Running checks.", 2, &err)
+	_, _, _    = conversation.request_text(conv, true, i64(req.serial), req_buf[:], &err)
+	_, _, _    = conversation.reply(conv, true, i64(req.serial), "Running checks.", 2, &err)
 	o1, a1, _ := conversation.act(conv, true, i64(req.serial), i64(assistant_contract.Act_Kind.Eval_Step), "p = monitor.processes() |> first(5)", "monitor", "processes", &err)
 	testing.expect_value(t, o1, call_outcome_succeeded())
 	o1r, _, _ := conversation.act_result(conv, true, a1, i64(assistant_contract.Act_State.Done), "5 rows", &err)
@@ -246,8 +249,8 @@ code_mode_renders_steps_and_inspector_into_draw_table :: proc(t: ^testing.T) {
 	testing.expect_value(t, cm.row_count, 2)
 
 	// Render into an in-memory interface.Draw_Table (no window, headless).
-	draw_tbl := interface.Draw_Table{records = code_mode_test_records[:], text = code_mode_test_text_buf[:]}
-	frame := interface.frame_begin(&draw_tbl, &code_mode_test_iface_state, &code_mode_test_input)
+	draw_tbl := interface.Draw_Table {records = code_mode_test_records[:], text = code_mode_test_text_buf[:]}
+	frame    := interface.frame_begin(&draw_tbl, &code_mode_test_iface_state, &code_mode_test_input)
 	tokens, tok_ok := box_layout.tokens_for(.Dark, .Standard)
 	testing.expect(t, tok_ok)
 

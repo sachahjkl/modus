@@ -13,9 +13,11 @@ MINUTE :: 60 * 1000
 recent_versions_stay :: proc(t: ^testing.T) {
 	times: [600]u64
 	keep: [600]bool
+
 	for &time, index in times {
 		time = 1_000_000 + u64(index) * 1000 // One each second for 10 minutes.
 	}
+
 	now := times[len(times) - 1]
 	testing.expect_value(t, keeps(times[:], now, keep[:]), 0)
 }
@@ -26,10 +28,12 @@ one_version_each_hour :: proc(t: ^testing.T) {
 	// 3 hours of versions, one each minute, seen 4 hours after the first.
 	times: [180]u64
 	keep: [180]bool
+
 	for &time, index in times {
 		time = u64(index) * MINUTE
 	}
-	now := u64(4 * HOUR_MILLISECONDS)
+
+	now     := u64(4 * HOUR_MILLISECONDS)
 	thinned := keeps(times[:], now, keep[:])
 	testing.expect_value(t, thinned, 177)
 	// The newest of hours 0, 1, 2: minutes 59, 119, 179.
@@ -56,9 +60,11 @@ one_version_each_day :: proc(t: ^testing.T) {
 	// One each hour for 3 days, seen on day 10.
 	times: [72]u64
 	keep: [72]bool
+
 	for &time, index in times {
 		time = u64(index) * HOUR_MILLISECONDS
 	}
+
 	thinned := keeps(times[:], u64(10 * DAY_MILLISECONDS), keep[:])
 	testing.expect_value(t, thinned, 69)
 	testing.expect(t, keep[23] && keep[47] && keep[71])
@@ -69,19 +75,23 @@ one_version_each_day :: proc(t: ^testing.T) {
 the_rule_is_stable :: proc(t: ^testing.T) {
 	times: [500]u64
 	keep: [500]bool
+
 	for &time, index in times {
 		time = u64(index) * 7 * MINUTE
 	}
+
 	now := u64(len(times)) * 7 * MINUTE
 	keeps(times[:], now, keep[:])
 	kept: [500]u64
 	count := 0
+
 	for time, index in times {
 		if keep[index] {
 			kept[count] = time
-			count += 1
+			count      += 1
 		}
 	}
+
 	again: [500]bool
 	testing.expect_value(t, keeps(kept[:count], now, again[:count]), 0)
 }
@@ -127,10 +137,12 @@ a_clock_that_jumps_forward_thins_nothing :: proc(t: ^testing.T) {
 	times: [8]u64
 	keep: [8]bool
 	now := rule_now(now_time, now_date)
+
 	for &time, index in times {
 		version_time := u64(11 * MINUTE) + u64(index) * MINUTE // 2 to 9 minutes of running time ago.
 		time = now - age(now_time, version_time, now_date, 946_684_800 + u64(index) * 60)
 	}
+
 	testing.expect_value(t, keeps(times[:], now, keep[:]), 0)
 }
 
@@ -140,35 +152,38 @@ a_clock_that_jumps_forward_thins_nothing :: proc(t: ^testing.T) {
 the_rule_of_the_plan_is_read_at_its_borders :: proc(t: ^testing.T) {
 	plan_buf: [chosen_values.HEADER_SIZE + 8 * chosen_values.ENTRY_SIZE]u8
 	plan_of :: proc(buf: []u8, changes: []chosen_values.Change) -> (plan: plan_values.Owner_Values) {
-		written, _ := chosen_values.write_record({}, changes, buf)
+		written, _      := chosen_values.write_record({}, changes, buf)
 		plan.defaults, _ = chosen_values.read_record(buf[:written])
 		return plan
 	}
 	none, none_refused := rule_of({})
 	testing.expect(t, none == DEFAULT_RULE && !none_refused)
+
 	for minutes in (u64.[0, KEEP_ALL_MINUTES_MOST + 1, max(u64)]) {
-		cs := [1]chosen_values.Change{{name = KEEP_ALL_FIELD, kind = .Choose, value = minutes}}
+		cs      := [1]chosen_values.Change {{name = KEEP_ALL_FIELD, kind = .Choose, value = minutes}}
 		rule, _ := rule_of(plan_of(plan_buf[:], cs[:]))
 		testing.expect(t, rule == DEFAULT_RULE, "invalid keep_all_minutes must fall back to DEFAULT_RULE")
 	}
+
 	for hours in (u64.[0, HOURS_END_HOURS_MOST + 1, max(u64)]) {
-		cs := [1]chosen_values.Change{{name = HOURS_END_FIELD, kind = .Choose, value = hours}}
+		cs      := [1]chosen_values.Change {{name = HOURS_END_FIELD, kind = .Choose, value = hours}}
 		rule, _ := rule_of(plan_of(plan_buf[:], cs[:]))
 		testing.expect(t, rule == DEFAULT_RULE, "invalid hours_end_hours must fall back to DEFAULT_RULE")
 	}
-	broken_cs := [2]chosen_values.Change{
+
+	broken_cs := [2]chosen_values.Change {
 		{name = KEEP_ALL_FIELD, kind = .Choose, value = 120},
 		{name = HOURS_END_FIELD, kind = .Choose, value = 2},
 	}
 	broken, refused := rule_of(plan_of(plan_buf[:], broken_cs[:]))
 	testing.expect(t, broken == DEFAULT_RULE && refused)
-	equal_cs := [2]chosen_values.Change{
+	equal_cs := [2]chosen_values.Change {
 		{name = KEEP_ALL_FIELD, kind = .Choose, value = 60},
 		{name = HOURS_END_FIELD, kind = .Choose, value = 1},
 	}
 	equal, equal_refused := rule_of(plan_of(plan_buf[:], equal_cs[:]))
 	testing.expect(t, equal == DEFAULT_RULE && equal_refused)
-	valid_cs := [2]chosen_values.Change{
+	valid_cs := [2]chosen_values.Change {
 		{name = KEEP_ALL_FIELD, kind = .Choose, value = KEEP_ALL_MINUTES_LEAST},
 		{name = HOURS_END_FIELD, kind = .Choose, value = HOURS_END_HOURS_MOST},
 	}
@@ -176,8 +191,8 @@ the_rule_of_the_plan_is_read_at_its_borders :: proc(t: ^testing.T) {
 	testing.expect(t, !rule_refused && rule.keep_all_milliseconds == 60_000 && rule.hours_end_milliseconds == HOURS_END_HOURS_MOST * HOUR_MILLISECONDS)
 	// Two versions 2 and 3 minutes old: the default keeps both, a rule of 1
 	// minute keeps the newest of their hour.
-	now := u64(3 * DAY_MILLISECONDS)
-	times := [2]u64{now - 3 * 60_000, now - 2 * 60_000}
+	now   := u64(3 * DAY_MILLISECONDS)
+	times := [2]u64 {now - 3 * 60_000, now - 2 * 60_000}
 	keep: [2]bool
 	testing.expect_value(t, keeps(times[:], now, keep[:]), 0)
 	testing.expect_value(t, keeps(times[:], now, keep[:], rule), 1)

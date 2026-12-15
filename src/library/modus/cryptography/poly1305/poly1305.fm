@@ -49,11 +49,11 @@ verify :: proc(tag, msg, key: []byte) -> bool {
 
 // Context is a Poly1305 instance.
 Context :: struct {
-	_r:              field.Tight_Field_Element,
-	_a:              field.Tight_Field_Element,
-	_s:              [2]u64,
-	_buffer:         [_BLOCK_SIZE]byte,
-	_leftover:       int,
+	_r:        field.Tight_Field_Element,
+	_a:        field.Tight_Field_Element,
+	_s:        [2]u64,
+	_buffer:   [_BLOCK_SIZE]byte,
+	_leftover: int,
 	_is_initialized: bool,
 }
 
@@ -85,7 +85,7 @@ init :: proc(ctx: ^Context, key: []byte) {
 update :: proc(ctx: ^Context, data: []byte) {
 	ensure(ctx._is_initialized)
 
-	msg := data
+	msg     := data
 	msg_len := len(data)
 
 	// Handle leftover
@@ -93,7 +93,7 @@ update :: proc(ctx: ^Context, data: []byte) {
 		want := min(_BLOCK_SIZE - ctx._leftover, msg_len)
 		copy_slice(ctx._buffer[ctx._leftover:], msg[:want])
 		msg_len = msg_len - want
-		msg = msg[want:]
+		msg     = msg[want:]
 		ctx._leftover = ctx._leftover + want
 		if ctx._leftover < _BLOCK_SIZE {
 			return
@@ -106,7 +106,7 @@ update :: proc(ctx: ^Context, data: []byte) {
 	if msg_len >= _BLOCK_SIZE {
 		want := msg_len & (~int(_BLOCK_SIZE - 1))
 		_blocks(ctx, msg[:want])
-		msg = msg[want:]
+		msg     = msg[want:]
 		msg_len = msg_len - want
 	}
 
@@ -130,9 +130,11 @@ final :: proc(ctx: ^Context, dst: []byte) {
 	// Process remaining block
 	if ctx._leftover > 0 {
 		ctx._buffer[ctx._leftover] = 1
+
 		for i := ctx._leftover + 1; i < _BLOCK_SIZE; i = i + 1 {
 			ctx._buffer[i] = 0
 		}
+
 		_blocks(ctx, ctx._buffer[:], true)
 	}
 
@@ -168,8 +170,9 @@ _blocks :: proc "contextless" (ctx: ^Context, msg: []byte, final := false) {
 	n: field.Tight_Field_Element = ---
 	final_byte := byte(!final)
 
-	data := msg
+	data     := msg
 	data_len := len(data)
+
 	for data_len >= _BLOCK_SIZE {
 		// n = le_bytes_to_num(msg[((i-1)*16)..*i*16] | [0x01])
 		field.fe_from_bytes(&n, data[:_BLOCK_SIZE], final_byte)
@@ -180,7 +183,7 @@ _blocks :: proc "contextless" (ctx: ^Context, msg: []byte, final := false) {
 		// a = (r * a) % p
 		field.fe_carry_mul(&ctx._a, field.fe_relax_cast(&ctx._a), field.fe_relax_cast(&ctx._r)) // _a reduced
 
-		data = data[_BLOCK_SIZE:]
+		data     = data[_BLOCK_SIZE:]
 		data_len = data_len - _BLOCK_SIZE
 	}
 }

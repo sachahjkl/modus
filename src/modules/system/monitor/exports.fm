@@ -24,25 +24,25 @@ op :: #import "modus:contract/operation"
 // A field that counts a size or a time has a type of the contract: the
 // console shows it in the color of its kind, with its unit.
 Process :: struct {
-	slot:     i64, // The place of the process in the kernel.
-	name:     [32]u8,
-	state:    [8]u8, // created, ready, waiting or stopped.
-	cause:    [40]u8, // The stop cause of a stopped process, as op.STOP_CAUSE_TEXTS words it; empty while it runs.
-	outcome:  [24]u8, // The stop outcome of a process that stopped itself, as op.STOP_OUTCOME_TEXTS words it; empty for each other process.
-	resident:      value_kinds.Size_In_Pages, // The mapped pages that have a page frame.
-	mapped:        value_kinds.Size_In_Pages, // The mapped pages.
-	handles:       i64, // Handles currently held by the process.
-	handles_peak:  i64, // Largest count of handles held at once since start.
-	mappings:      i64, // Mappings currently held by the process.
+	slot:         i64, // The place of the process in the kernel.
+	name:         [32]u8,
+	state:        [8]u8, // created, ready, waiting or stopped.
+	cause:        [40]u8, // The stop cause of a stopped process, as op.STOP_CAUSE_TEXTS words it; empty while it runs.
+	outcome:      [24]u8, // The stop outcome of a process that stopped itself, as op.STOP_OUTCOME_TEXTS words it; empty for each other process.
+	resident:     value_kinds.Size_In_Pages, // The mapped pages that have a page frame.
+	mapped:       value_kinds.Size_In_Pages, // The mapped pages.
+	handles:      i64, // Handles currently held by the process.
+	handles_peak: i64, // Largest count of handles held at once since start.
+	mappings:     i64, // Mappings currently held by the process.
 	mappings_peak: i64, // Largest count of mappings held at once since start.
 	threads:       i64,
-	time:          value_kinds.Time_In_Milliseconds, // Processor time.
-	entries:       i64, // Kernel entries.
-	started:       value_kinds.Time_In_Microseconds, // The time of the start, after the start of the machine.
+	time:    value_kinds.Time_In_Milliseconds, // Processor time.
+	entries: i64, // Kernel entries.
+	started: value_kinds.Time_In_Microseconds, // The time of the start, after the start of the machine.
 	// A disk process: the BLAKE3 hash of its module file, in hexadecimal,
 	// as the root service checked it. Empty: the root service did not start
 	// this process from a disk.
-	hash:          [64]u8,
+	hash: [64]u8,
 }
 // The field holds the 64 digits that hash_write gives, with no zero byte
 // after them: a Text field ends at its end too.
@@ -70,9 +70,9 @@ Served :: struct {
 
 @(rodata)
 state_names := [op.Process_State]string {
-	.None    = "",
+	.None = "",
 	.Created = "created",
-	.Ready   = "ready",
+	.Ready = "ready",
 	.Waiting = "waiting",
 	.Stopped = "stopped",
 }
@@ -123,7 +123,8 @@ processes :: proc "c" (result: ^[]Process, error: ^errors.Error_Record) -> (outc
 		return call_outcome.fail(error, system.own_operation_outcome(status), .Refused, .Kernel_Status, 0, 0, 0, i64(status))
 	}
 	total := 0
-	for slot in 1 ..< report.process_slots {
+
+	for slot in 1..<report.process_slots {
 		process: op.Process_Report
 		if _, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process)); status != .Succeeded || process.state == .None {
 			continue
@@ -131,17 +132,17 @@ processes :: proc "c" (result: ^[]Process, error: ^errors.Error_Record) -> (outc
 		if total < len(result^) {
 			row := &result[total]
 			row^ = {
-				slot          = i64(slot),
-				resident      = value_kinds.Size_In_Pages(process.present_pages),
-				mapped        = value_kinds.Size_In_Pages(process.mapped_pages),
-				handles       = i64(process.handle_count),
-				handles_peak  = i64(process.handles_peak),
-				mappings      = i64(process.mapping_count),
+				slot         = i64(slot),
+				resident     = value_kinds.Size_In_Pages(process.present_pages),
+				mapped       = value_kinds.Size_In_Pages(process.mapped_pages),
+				handles      = i64(process.handle_count),
+				handles_peak = i64(process.handles_peak),
+				mappings     = i64(process.mapping_count),
 				mappings_peak = i64(process.mappings_peak),
 				threads       = i64(process.thread_count),
-				time          = value_kinds.Time_In_Milliseconds(process.run_time),
-				entries       = i64(process.entries),
-				started       = value_kinds.Time_In_Microseconds(process.start_time),
+				time    = value_kinds.Time_In_Milliseconds(process.run_time),
+				entries = i64(process.entries),
+				started = value_kinds.Time_In_Microseconds(process.start_time),
 			}
 			// A disk process: the nickname and the hash that the root
 			// service checked, matched as the window matches them, by the
@@ -149,7 +150,7 @@ processes :: proc "c" (result: ^[]Process, error: ^errors.Error_Record) -> (outc
 			if page_row, from_disk := process_page.row_find(disk_processes, slot, process.process_serial); from_disk {
 				nickname := process_page.nickname_of(page_row.nickname)
 				copy(row.name[:len(row.name) - 1], process_page.nickname_text(&nickname))
-				disk_process.hash_write(&row.hash, transmute([disk_process.HASH_SIZE]u8)page_row.hash)
+				disk_process.hash_write(&row.hash, transmute([disk_process.HASH_SIZE]u8) page_row.hash)
 			} else {
 				copy(row.name[:len(row.name) - 1], system.name_of(process.name[:]))
 			}
@@ -168,6 +169,7 @@ processes :: proc "c" (result: ^[]Process, error: ^errors.Error_Record) -> (outc
 		}
 		total += 1
 	}
+
 	return .Succeeded, i64(total)
 }
 
@@ -227,11 +229,13 @@ count :: proc "c" (name: ^string, error: ^errors.Error_Record) -> (outcome: call
 	if status != .Succeeded {
 		return call_outcome.fail(error, system.own_operation_outcome(status), .Refused, .Kernel_Status, 0, 0, 0, i64(status))
 	}
+
 	for &row in rows[:total] {
 		if system.name_of(row.name[:]) == string(wanted[:copied]) {
 			return .Succeeded, row.value
 		}
 	}
+
 	return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .None, 1)
 }
 
@@ -264,17 +268,20 @@ counts_named :: proc "c" (names: ^system.Table_To_Read(Count_Name), details: ^sy
 	}
 	first_absent: errors.Error_Record
 	absent_count := 0
-	for number in 0 ..< names.count {
+
+	for number in 0..<names.count {
 		// One copy of the record: the caller can change the call region
 		// during the call (docs/MODULE_CONTRACT.md: an export copies a
 		// record before it checks it).
 		wanted := intrinsics.volatile_load(&names.records[number])
-		found := -1
+		found  := -1
+
 		for &row, index in rows[:total] {
 			if system.name_of(row.name[:]) == system.name_of(wanted.name[:]) {
 				found = index
 			}
 		}
+
 		if found < 0 {
 			absent := errors.error_make(.Absent, .None, 1, 0, 0, i64(number + 1))
 			if absent_count == 0 {
@@ -293,6 +300,7 @@ counts_named :: proc "c" (names: ^system.Table_To_Read(Count_Name), details: ^sy
 			result[number] = rows[found]
 		}
 	}
+
 	if absent_count > 0 {
 		if error != nil {
 			error^ = first_absent
@@ -311,23 +319,27 @@ counts_read :: proc "contextless" (rows: ^[COUNT_CAPACITY]Count) -> (total: int,
 		return 0, status
 	}
 	running: u64
-	for slot in 1 ..< report.process_slots {
+
+	for slot in 1..<report.process_slots {
 		process: op.Process_Report
 		if _, process_status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process)); process_status == .Succeeded && process.state != .None {
 			running += 1
 		}
 	}
+
 	takes, waits: u64
+
 	for kind in op.Lock_Kind {
 		takes += report.locks[kind].takes
 		waits += report.locks[kind].waits
 	}
+
 	Item :: struct {
 		name:  string,
 		value: u64,
 		unit:  string,
 	}
-	items := Item .[
+	items := Item.[
 		{"time", report.time, "milliseconds"},
 		{"pages", report.page_count, "pages"},
 		{"free pages", report.free_pages, "pages"},
@@ -343,11 +355,13 @@ counts_read :: proc "contextless" (rows: ^[COUNT_CAPACITY]Count) -> (total: int,
 		{"lock waits", waits, "waits"},
 	]
 	#assert(len(items) <= COUNT_CAPACITY)
+
 	for item, index in items {
 		rows[index] = {value = i64(item.value)}
 		copy(rows[index].name[:len(rows[index].name) - 1], item.name)
 		copy(rows[index].unit[:len(rows[index].unit) - 1], item.unit)
 	}
+
 	return len(items), .Succeeded
 }
 

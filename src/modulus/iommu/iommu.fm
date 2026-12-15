@@ -56,8 +56,8 @@ PATH_CAPACITY :: 4 // The pairs of a path: the bridges down to a device, plus th
 
 // A remapping unit as the table gives it.
 Unit :: struct {
-	register_base:         u64, // The physical address of its registers.
-	segment:               u16,
+	register_base: u64, // The physical address of its registers.
+	segment:       u16,
 	includes_every_device: bool, // INCLUDE_PCI_ALL: it covers each device of its segment that no other unit names.
 }
 
@@ -82,14 +82,14 @@ Scope :: struct {
 
 // What the kernel found in the table DMAR.
 Dmar :: struct {
-	host_address_width:   u32, // The bits of a physical address that a device can give.
-	interrupt_remapping:  bool, // The flag INTR_REMAP: the platform supports interrupt remapping.
-	unit_count:           u32,
-	units:                [UNIT_CAPACITY]Unit,
+	host_address_width:  u32, // The bits of a physical address that a device can give.
+	interrupt_remapping: bool, // The flag INTR_REMAP: the platform supports interrupt remapping.
+	unit_count: u32,
+	units:      [UNIT_CAPACITY]Unit,
 	reserved_range_count: u32,
 	reserved_ranges:      [RESERVED_RANGE_CAPACITY]Reserved_Range,
-	scope_count:          u32,
-	scopes:               [SCOPE_CAPACITY]Scope,
+	scope_count: u32,
+	scopes:      [SCOPE_CAPACITY]Scope,
 }
 
 // Why the kernel does not use the units of a table DMAR.
@@ -108,15 +108,15 @@ Dmar_Problem :: enum u8 {
 // The text of each problem, after "no IOMMU in use: " on the log.
 @(rodata)
 DMAR_PROBLEM_TEXTS := [Dmar_Problem]string {
-	.None            = "none",
-	.Too_Short       = "the DMA remapping table is too short",
-	.Bad_Structure   = "a structure of the DMA remapping table has a wrong length, or a reserved range is not whole pages",
-	.No_Unit         = "the DMA remapping table has no unit",
-	.Too_Many_Units  = "the DMA remapping table has more than 4 units",
-	.Other_Segment   = "a unit or a reserved range is of a segment of PCI other than 0",
+	.None = "none",
+	.Too_Short = "the DMA remapping table is too short",
+	.Bad_Structure = "a structure of the DMA remapping table has a wrong length, or a reserved range is not whole pages",
+	.No_Unit = "the DMA remapping table has no unit",
+	.Too_Many_Units = "the DMA remapping table has more than 4 units",
+	.Other_Segment = "a unit or a reserved range is of a segment of PCI other than 0",
 	.Too_Many_Ranges = "the DMA remapping table has more than 8 reserved memory ranges",
 	.Too_Many_Scopes = "the DMA remapping table has more than 64 device scopes",
-	.Long_Path       = "a device scope has a path of more than 4 bridges and devices",
+	.Long_Path = "a device scope has a path of more than 4 bridges and devices",
 }
 
 load_16 :: proc "contextless" (bytes: []u8, offset: int) -> u16 {
@@ -138,11 +138,12 @@ dmar_read :: proc "contextless" (table: []u8) -> (dmar: Dmar, problem: Dmar_Prob
 	if len(table) < DMAR_STRUCTURES_START {
 		return {}, .Too_Short
 	}
-	dmar.host_address_width = u32(table[DMAR_HOST_ADDRESS_WIDTH]) + 1
+	dmar.host_address_width  = u32(table[DMAR_HOST_ADDRESS_WIDTH]) + 1
 	dmar.interrupt_remapping = table[DMAR_FLAGS] & DMAR_FLAG_INTERRUPT_REMAPPING != 0
 	offset := DMAR_STRUCTURES_START
+
 	for offset + 4 <= len(table) {
-		kind := load_16(table, offset)
+		kind   := load_16(table, offset)
 		length := int(load_16(table, offset + 2))
 		if length < 4 || length > len(table) - offset {
 			return dmar, .Bad_Structure
@@ -160,8 +161,8 @@ dmar_read :: proc "contextless" (table: []u8) -> (dmar: Dmar, problem: Dmar_Prob
 				return dmar, .Other_Segment
 			}
 			dmar.units[dmar.unit_count] = {
-				register_base         = load_64(table, offset + 8),
-				segment               = segment,
+				register_base = load_64(table, offset + 8),
+				segment       = segment,
 				includes_every_device = table[offset + 4] & UNIT_INCLUDES_EVERY_DEVICE != 0,
 			}
 			scopes_read(&dmar, table[offset + UNIT_SIZE:offset + length], u8(dmar.unit_count), false) or scope_problem {
@@ -192,6 +193,7 @@ dmar_read :: proc "contextless" (table: []u8) -> (dmar: Dmar, problem: Dmar_Prob
 		}
 		offset += length
 	}
+
 	if dmar.unit_count == 0 {
 		return dmar, .No_Unit
 	}
@@ -203,11 +205,12 @@ dmar_read :: proc "contextless" (table: []u8) -> (dmar: Dmar, problem: Dmar_Prob
 @(private = "file")
 scopes_read :: proc "contextless" (dmar: ^Dmar, bytes: []u8, owner: u8, reserved: bool) -> Dmar_Problem {
 	scope := 0
+
 	for scope < len(bytes) {
 		if len(bytes) - scope < SCOPE_HEADER_SIZE {
 			return .Bad_Structure
 		}
-		kind := bytes[scope]
+		kind   := bytes[scope]
 		length := int(bytes[scope + 1])
 		if length < SCOPE_HEADER_SIZE || length > len(bytes) - scope {
 			return .Bad_Structure
@@ -225,13 +228,16 @@ scopes_read :: proc "contextless" (dmar: ^Dmar, bytes: []u8, owner: u8, reserved
 			}
 			item := &dmar.scopes[dmar.scope_count]
 			item^ = {owner = owner, reserved = reserved, bridge = kind == SCOPE_BRIDGE, start_bus = bytes[scope + 5], path_length = u8(path_bytes / 2)}
-			for pair in 0 ..< path_bytes / 2 {
+
+			for pair in 0..<path_bytes / 2 {
 				item.path[pair] = {bytes[scope + SCOPE_HEADER_SIZE + 2 * pair] & 31, bytes[scope + SCOPE_HEADER_SIZE + 2 * pair + 1] & 7}
 			}
+
 			dmar.scope_count += 1
 		}
 		scope += length
 	}
+
 	return .None
 }
 
@@ -258,13 +264,15 @@ scope_resolve :: proc "contextless" (scope: Scope, bridge_read: Bridge_Read) -> 
 		return {}
 	}
 	bus := u32(scope.start_bus)
-	for pair in 0 ..< int(scope.path_length) - 1 {
+
+	for pair in 0..<int(scope.path_length) - 1 {
 		secondary, _, found := bridge_read(bus, u32(scope.path[pair][0]), u32(scope.path[pair][1]))
 		if !found || secondary <= bus || secondary > 255 {
 			return {}
 		}
 		bus = secondary
 	}
+
 	last := scope.path[scope.path_length - 1]
 	resolved.requester = requester(bus, u32(last[0]), u32(last[1]))
 	if scope.bridge {
@@ -286,9 +294,10 @@ scope_resolve :: proc "contextless" (scope: Scope, bridge_read: Bridge_Read) -> 
 // resolved scope of each scope of the table, at the same index.
 unit_of :: proc "contextless" (dmar: ^Dmar, resolved: ^[SCOPE_CAPACITY]Resolved_Scope, requester: u16) -> (unit: u32, covered: bool) {
 	bus := requester_bus(requester)
-	for index in 0 ..< min(int(dmar.scope_count), SCOPE_CAPACITY) {
+
+	for index in 0..<min(int(dmar.scope_count), SCOPE_CAPACITY) {
 		scope := &dmar.scopes[index]
-		item := &resolved[index]
+		item  := &resolved[index]
 		if scope.reserved || !item.found {
 			continue
 		}
@@ -296,11 +305,13 @@ unit_of :: proc "contextless" (dmar: ^Dmar, resolved: ^[SCOPE_CAPACITY]Resolved_
 			return u32(scope.owner), true
 		}
 	}
-	for index in 0 ..< min(int(dmar.unit_count), UNIT_CAPACITY) {
+
+	for index in 0..<min(int(dmar.unit_count), UNIT_CAPACITY) {
 		if dmar.units[index].includes_every_device && dmar.units[index].segment == 0 {
 			return u32(index), true
 		}
 	}
+
 	return 0, false
 }
 
@@ -326,12 +337,13 @@ CONFIGURATION_BUS_SIZE :: u64(1) << 20
 // false when the table names none.
 mcfg_read :: proc "contextless" (table: []u8) -> (memory: Configuration_Memory, found: bool) {
 	for offset := MCFG_ENTRIES_START; offset + MCFG_ENTRY_SIZE <= len(table); offset += MCFG_ENTRY_SIZE {
-		segment := load_16(table, offset + 8)
+		segment     := load_16(table, offset + 8)
 		first, last := table[offset + 10], table[offset + 11]
 		if segment == 0 && first == 0 && last >= first {
 			return {base = load_64(table, offset), first_bus = first, last_bus = last}, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -356,6 +368,7 @@ header_memory_bases :: proc "contextless" (header: [HEADER_WORDS]u32) -> (bases:
 	if header[3] >> 16 & 0x7F == 0 {
 		register_count = 6
 	}
+
 	for index := 0; index < register_count; index += 1 {
 		value := header[4 + index]
 		if value & 1 != 0 {
@@ -364,13 +377,14 @@ header_memory_bases :: proc "contextless" (header: [HEADER_WORDS]u32) -> (bases:
 		base := u64(value &~ 0xF)
 		if value >> 1 & 3 == 2 && index + 1 < register_count {
 			index += 1
-			base |= u64(header[4 + index]) << 32
+			base  |= u64(header[4 + index]) << 32
 		}
 		if base != 0 {
 			bases[count] = base
-			count += 1
+			count       += 1
 		}
 	}
+
 	return bases, count
 }
 
@@ -463,8 +477,8 @@ Global_Status_Problem :: enum u8 {
 
 @(rodata)
 GLOBAL_STATUS_PROBLEM_TEXTS := [Global_Status_Problem]string {
-	.None                   = "none",
-	.Translation_On         = "the firmware left translation on",
+	.None = "none",
+	.Translation_On = "the firmware left translation on",
 	.Queued_Invalidation_On = "the firmware left the queue of invalidations on",
 	.Interrupt_Remapping_On = "the firmware left interrupt remapping on",
 }
@@ -595,22 +609,24 @@ Window_Table :: struct {
 // window_take gives the lowest free window. false: each of the
 // WINDOW_COUNT - 1 windows is taken, and nothing changed.
 window_take :: proc "contextless" (table: ^Window_Table) -> (window: u32, ok: bool) {
-	for candidate in u32(1) ..< u32(WINDOW_COUNT) {
+	for candidate in u32(1)..<u32(WINDOW_COUNT) {
 		if !slot_set.has(&table.taken, candidate) {
 			slot_set.add(&table.taken, candidate)
 			return candidate, true
 		}
 	}
+
 	return 0, false
 }
 
 // window_table_full says if each window is taken.
 window_table_full :: proc "contextless" (table: ^Window_Table) -> bool {
-	for candidate in u32(1) ..< u32(WINDOW_COUNT) {
+	for candidate in u32(1)..<u32(WINDOW_COUNT) {
 		if !slot_set.has(&table.taken, candidate) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -761,7 +777,7 @@ table_entry :: proc "contextless" (table: u64) -> u64 {
 // page_entry gives an entry of the last level: a page of 4096 bytes that a
 // device reads, and writes only when writable.
 page_entry :: proc "contextless" (address: u64, writable: bool) -> u64 {
-	return address & ENTRY_ADDRESS | ENTRY_READ | (writable ? ENTRY_WRITE : 0)
+	return address & ENTRY_ADDRESS | ENTRY_READ | (writable ?ENTRY_WRITE: 0)
 }
 
 entry_present :: proc "contextless" (entry: u64) -> bool {
@@ -866,8 +882,8 @@ fault_read :: proc "contextless" (low: u64, high: u64) -> (fault: Fault, recorde
 	fault = {requester = u16(high), reason = u16(high >> 32 & 0xFF), read = high >> 62 & 1 != 0}
 	if fault.reason >= FAULT_REASON_INTERRUPT_FIRST && fault.reason <= FAULT_REASON_INTERRUPT_LAST {
 		fault.interrupt = true
-		fault.index = u16(low >> 48)
-		fault.read = false
+		fault.index     = u16(low >> 48)
+		fault.read      = false
 	} else {
 		fault.address = low & ENTRY_ADDRESS
 	}
@@ -883,11 +899,11 @@ PCIE_EXT_CAP_ACS :: u16(0x000D)
 PCIE_EXT_CAP_WALK_LIMIT :: 128
 
 // ACS Capability and Control register bits.
-ACS_SOURCE_VALIDATION :: u16(1 << 0)       // SV (0x0001)
-ACS_TRANSLATION_BLOCKING :: u16(1 << 1)    // TB (0x0002)
-ACS_P2P_REQUEST_REDIRECT :: u16(1 << 2)    // RR (0x0004)
+ACS_SOURCE_VALIDATION :: u16(1 << 0) // SV (0x0001)
+ACS_TRANSLATION_BLOCKING :: u16(1 << 1) // TB (0x0002)
+ACS_P2P_REQUEST_REDIRECT :: u16(1 << 2) // RR (0x0004)
 ACS_P2P_COMPLETION_REDIRECT :: u16(1 << 3) // CR (0x0008)
-ACS_UPSTREAM_FORWARDING :: u16(1 << 4)     // UF (0x0010)
+ACS_UPSTREAM_FORWARDING :: u16(1 << 4) // UF (0x0010)
 // Bits required for peer-to-peer DMA isolation on a port or multi-function device.
 ACS_ISOLATION_MASK :: ACS_SOURCE_VALIDATION | ACS_P2P_REQUEST_REDIRECT | ACS_P2P_COMPLETION_REDIRECT | ACS_UPSTREAM_FORWARDING
 #assert(ACS_ISOLATION_MASK == 0x001D)
@@ -911,7 +927,8 @@ pcie_acs_read :: proc "contextless" (read_32: Config_Read_32, user: rawptr) -> (
 		return {}
 	}
 	offset := PCIE_EXT_CAP_START
-	for _ in 0 ..< PCIE_EXT_CAP_WALK_LIMIT {
+
+	for _ in 0..<PCIE_EXT_CAP_WALK_LIMIT {
 		if offset < PCIE_EXT_CAP_START || offset > PCIE_CONFIG_SIZE - 8 || (offset & 3) != 0 {
 			return {}
 		}
@@ -935,6 +952,7 @@ pcie_acs_read :: proc "contextless" (read_32: Config_Read_32, user: rawptr) -> (
 		}
 		offset = next
 	}
+
 	return {}
 }
 
@@ -945,7 +963,7 @@ acs_isolates :: proc "contextless" (info: Acs_Info) -> bool {
 		return false
 	}
 	return (info.capability & ACS_ISOLATION_MASK) == ACS_ISOLATION_MASK &&
-		(info.control & ACS_ISOLATION_MASK) == ACS_ISOLATION_MASK
+	(info.control & ACS_ISOLATION_MASK) == ACS_ISOLATION_MASK
 }
 
 // One memory Base Address Register window of a PCI function.
@@ -962,7 +980,7 @@ bar_window_page_aligned :: proc "contextless" (base, size: u64) -> (window: Bar_
 		return {}, false
 	}
 	aligned_base := base &~ u64(0xFFF)
-	raw_end := base + size
+	raw_end      := base + size
 	if raw_end > max(u64) - 0xFFF {
 		return {}, false
 	}
@@ -995,15 +1013,15 @@ TOPOLOGY_FUNCTION_CAPACITY :: 256
 
 // One discovered PCI function in the boot topology walk.
 Topology_Function :: struct {
-	requester:           u16,
-	is_bridge:           bool,
-	is_multi_function:   bool,
-	passes_requesters:   bool, // Bridges only: PCIe Root Port, Switch Upstream, or Switch Downstream.
-	acs_isolates:        bool,
-	has_parent_bridge:   bool,
+	requester:         u16,
+	is_bridge:         bool,
+	is_multi_function: bool,
+	passes_requesters: bool, // Bridges only: PCIe Root Port, Switch Upstream, or Switch Downstream.
+	acs_isolates:      bool,
+	has_parent_bridge: bool,
 	parent_bridge_index: u16,
-	bar_count:           u8,
-	bars:                [6]Bar_Window,
+	bar_count: u8,
+	bars:      [6]Bar_Window,
 }
 
 // All PCI functions discovered at boot.
@@ -1037,15 +1055,19 @@ Group_Table :: struct {
 @(private = "file")
 dsu_find :: proc "contextless" (parent: ^[TOPOLOGY_FUNCTION_CAPACITY]u16, idx: u16) -> u16 {
 	root := idx
+
 	for parent[root] != root {
 		root = parent[root]
 	}
+
 	curr := idx
+
 	for parent[curr] != root {
-		next := parent[curr]
+		next        := parent[curr]
 		parent[curr] = root
-		curr = next
+		curr         = next
 	}
+
 	return root
 }
 
@@ -1077,12 +1099,13 @@ groups_compute_into :: proc "contextless" (topology: ^Topology_Table, aliases: [
 		return
 	}
 	parent: [TOPOLOGY_FUNCTION_CAPACITY]u16
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		parent[i] = u16(i)
 	}
 
 	// Rule 1: Coalesce behind conventional bridges and non-ACS PCIe bridges/ports.
-	for i in 0 ..< count {
+	for i in 0..<count {
 		fn := topology.functions[i]
 		if !fn.has_parent_bridge {
 			continue
@@ -1098,10 +1121,11 @@ groups_compute_into :: proc "contextless" (topology: ^Topology_Table, aliases: [
 	}
 
 	// Rule 2: Coalesce multi-function siblings on the same (bus, device) lacking ACS.
-	for i in 0 ..< count {
-		a := topology.functions[i]
+	for i in 0..<count {
+		a      := topology.functions[i]
 		a_slot := a.requester >> 3
-		for j in i + 1 ..< count {
+
+		for j in i + 1..<count {
 			b := topology.functions[j]
 			if (b.requester >> 3) != a_slot {
 				continue
@@ -1114,10 +1138,12 @@ groups_compute_into :: proc "contextless" (topology: ^Topology_Table, aliases: [
 
 	// Rule 3: Coalesce IVRS/DMAR alias pairs and shared alias targets.
 	external_alias: [TOPOLOGY_FUNCTION_CAPACITY]bool
+
 	for alias in aliases {
 		src_idx := -1
 		tgt_idx := -1
-		for i in 0 ..< count {
+
+		for i in 0..<count {
 			req := topology.functions[i].requester
 			if req == alias.source {
 				src_idx = i
@@ -1126,6 +1152,7 @@ groups_compute_into :: proc "contextless" (topology: ^Topology_Table, aliases: [
 				tgt_idx = i
 			}
 		}
+
 		if src_idx >= 0 && tgt_idx >= 0 && src_idx != tgt_idx {
 			dsu_union(&parent, u16(src_idx), u16(tgt_idx))
 		} else if src_idx >= 0 && alias.source != alias.target {
@@ -1135,12 +1162,14 @@ groups_compute_into :: proc "contextless" (topology: ^Topology_Table, aliases: [
 				if other.target != alias.target || other.source == alias.source {
 					continue
 				}
-				for j in 0 ..< count {
+
+				for j in 0..<count {
 					if topology.functions[j].requester == other.source {
 						dsu_union(&parent, u16(src_idx), u16(j))
 					}
 				}
 			}
+
 			if tgt_idx < 0 {
 				external_alias[src_idx] = true
 			}
@@ -1151,10 +1180,11 @@ groups_compute_into :: proc "contextless" (topology: ^Topology_Table, aliases: [
 	root_to_group: [TOPOLOGY_FUNCTION_CAPACITY]u32
 	endpoint_counts: [TOPOLOGY_FUNCTION_CAPACITY]u16
 	root_external_alias: [TOPOLOGY_FUNCTION_CAPACITY]bool
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		root := dsu_find(&parent, u16(i))
 		if root_to_group[root] == 0 {
-			out.group_count += 1
+			out.group_count    += 1
 			root_to_group[root] = out.group_count
 		}
 		if !topology.functions[i].is_bridge {
@@ -1166,8 +1196,9 @@ groups_compute_into :: proc "contextless" (topology: ^Topology_Table, aliases: [
 	}
 
 	out.count = u32(count)
-	for i in 0 ..< count {
-		root := dsu_find(&parent, u16(i))
+
+	for i in 0..<count {
+		root     := dsu_find(&parent, u16(i))
 		ep_count := endpoint_counts[root]
 		out.entries[i] = {
 			requester      = topology.functions[i].requester,
@@ -1194,11 +1225,13 @@ group_lookup :: proc "contextless" (table: ^Group_Table, requester: u16) -> (ent
 		return {}, false
 	}
 	count := min(int(table.count), TOPOLOGY_FUNCTION_CAPACITY)
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		if table.entries[i].requester == requester {
 			return table.entries[i], true
 		}
 	}
+
 	return {}, false
 }
 
@@ -1210,19 +1243,22 @@ topology_find_bar_owner :: proc "contextless" (topology: ^Topology_Table, physic
 	if topology == nil || physical == 0 || (physical & 0xFFF) != 0 {
 		return -1, false
 	}
-	effective_size := size == 0 ? u64(4096) : size
+	effective_size := size == 0 ?u64(4096): size
 	count := min(int(topology.count), TOPOLOGY_FUNCTION_CAPACITY)
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		fn := &topology.functions[i]
 		if fn.is_bridge {
 			continue
 		}
 		bar_n := min(int(fn.bar_count), len(fn.bars))
-		for b in 0 ..< bar_n {
+
+		for b in 0..<bar_n {
 			if bar_subrange_matches(fn.bars[b], physical, effective_size) {
 				return i, true
 			}
 		}
 	}
+
 	return -1, false
 }

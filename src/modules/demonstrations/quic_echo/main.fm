@@ -66,7 +66,7 @@
 MODULE_START_OBJECTS :: system.Start_Object.[TABLE_PAGES]
 // The tool counts the module, its stack, its window at the largest scale and
 // the QUIC table in MODULE_START_OBJECTS.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = WIDTH, window_height = HEIGHT}
 
 #foreign _ {
 	@(require_results)
@@ -117,20 +117,20 @@ RECEIVE_PLACES :: 96 // Places 0 to 95: datagrams that arrive. The others: datag
 LOG_LIMIT :: 50 // Lines of connections in one second at most: a client that opens many must not fill the log limit of the process.
 
 cryptography := quic.Cryptography {
-	seal_with_aes_128_gcm                = seal_with_aes_128_gcm,
-	open_with_aes_128_gcm                = open_with_aes_128_gcm,
-	seal_with_chacha20_poly1305          = seal_with_chacha20_poly1305,
-	open_with_chacha20_poly1305          = open_with_chacha20_poly1305,
-	hkdf_sha256_extract                  = hkdf_sha256_extract,
-	hkdf_sha256_expand                   = hkdf_sha256_expand,
+	seal_with_aes_128_gcm       = seal_with_aes_128_gcm,
+	open_with_aes_128_gcm       = open_with_aes_128_gcm,
+	seal_with_chacha20_poly1305 = seal_with_chacha20_poly1305,
+	open_with_chacha20_poly1305 = open_with_chacha20_poly1305,
+	hkdf_sha256_extract         = hkdf_sha256_extract,
+	hkdf_sha256_expand = hkdf_sha256_expand,
 	header_protection_mask_with_aes_128  = header_protection_mask_with_aes_128,
 	header_protection_mask_with_chacha20 = header_protection_mask_with_chacha20,
-	sha256                               = sha256,
-	hmac_sha256                          = hmac_sha256,
-	x25519                               = x25519,
-	ed25519_public_key                   = ed25519_public_key,
-	ed25519_sign                         = ed25519_sign,
-	ed25519_verify                       = ed25519_verify,
+	sha256      = sha256,
+	hmac_sha256 = hmac_sha256,
+	x25519      = x25519,
+	ed25519_public_key = ed25519_public_key,
+	ed25519_sign       = ed25519_sign,
+	ed25519_verify     = ed25519_verify,
 }
 
 process_generator: random.Generator
@@ -161,13 +161,13 @@ Echo :: struct {
 echoes: [CAPACITY]Echo
 
 quic_endpoint: quic_server.Endpoint
-log_budget := quic_server.Log_Budget{limit = LOG_LIMIT}
+log_budget := quic_server.Log_Budget {limit = LOG_LIMIT}
 counters_logged: quic.Server_Counters
 sends_refused_logged: u64
 counters_second: u64
 
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Info, Start_Failed{cause = value_kinds.text_field(text, CAUSE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Info, Start_Failed {cause = value_kinds.text_field(text, CAUSE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -206,15 +206,15 @@ end_reason :: proc "contextless" (connection: ^quic.Connection) -> string {
 // so no verdict checks that side. A test reads the verdict; the numbers
 // are on the line.
 idle_end_log :: proc "contextless" (connection: ^quic.Connection, remote: quic.Remote) {
-	silence := (connection.ended_at - min(connection.last_activity, connection.ended_at)) / 1000
+	silence      := (connection.ended_at - min(connection.last_activity, connection.ended_at)) / 1000
 	idle_timeout := connection.idle_timeout / 1000
-	bound := quic.connection_idle_bound(connection) / 1000
-	held := silence >= idle_timeout
-	after_bound := silence - min(silence, bound)
+	bound        := quic.connection_idle_bound(connection) / 1000
+	held         := silence >= idle_timeout
+	after_bound  := silence - min(silence, bound)
 	if held {
-		system.log_fact(.Info, Idle_End_Held{silence = value_kinds.Time_In_Milliseconds(silence), idle_timeout = value_kinds.Time_In_Milliseconds(idle_timeout), bound = value_kinds.Time_In_Milliseconds(bound), after_bound = value_kinds.Time_In_Milliseconds(after_bound), peer = peer_field(remote)})
+		system.log_fact(.Info, Idle_End_Held {silence = value_kinds.Time_In_Milliseconds(silence), idle_timeout = value_kinds.Time_In_Milliseconds(idle_timeout), bound = value_kinds.Time_In_Milliseconds(bound), after_bound = value_kinds.Time_In_Milliseconds(after_bound), peer = peer_field(remote)})
 	} else {
-		system.log_fact(.Info, Idle_End_Not_Held{silence = value_kinds.Time_In_Milliseconds(silence), idle_timeout = value_kinds.Time_In_Milliseconds(idle_timeout), bound = value_kinds.Time_In_Milliseconds(bound), after_bound = value_kinds.Time_In_Milliseconds(after_bound), peer = peer_field(remote)})
+		system.log_fact(.Info, Idle_End_Not_Held {silence = value_kinds.Time_In_Milliseconds(silence), idle_timeout = value_kinds.Time_In_Milliseconds(idle_timeout), bound = value_kinds.Time_In_Milliseconds(bound), after_bound = value_kinds.Time_In_Milliseconds(after_bound), peer = peer_field(remote)})
 	}
 }
 
@@ -222,10 +222,12 @@ idle_end_log :: proc "contextless" (connection: ^quic.Connection, remote: quic.R
 // each byte that is not printable ASCII as '?': a log line stays one line.
 printable_text :: proc "contextless" (place: []u8, bytes: []u8) -> string {
 	count := min(len(place), len(bytes))
-	for index in 0 ..< count {
-		character := bytes[index]
-		place[index] = character >= 0x20 && character < 0x7F ? character : '?'
+
+	for index in 0..<count {
+		character   := bytes[index]
+		place[index] = character >= 0x20 && character < 0x7F ?character: '?'
 	}
+
 	return string(place[:count])
 }
 
@@ -240,10 +242,11 @@ echo_work :: proc "contextless" () {
 		if echo.generation != record.generation {
 			echo^ = {generation = record.generation}
 			if log_allowed() {
-				system.log_fact(.Info, Connection_Arrived{peer = peer_field(record.remote)})
+				system.log_fact(.Info, Connection_Arrived {peer = peer_field(record.remote)})
 			}
 		}
 		connection := &connections[place]
+
 		// Each stream is read to its end, or to the reset of the client: a
 		// stream record is freed only when the application read that end
 		// (stream_read), so a stream left unread would keep its record, and
@@ -259,6 +262,7 @@ echo_work :: proc "contextless" () {
 			}
 			stream_echo_work(connection, stream_echo, echo_buffers[place * STREAMS_PER_CONNECTION + slot][:])
 		}
+
 		if connection.state == .Closed && !echo.logged {
 			echo.logged = true
 			if log_allowed() {
@@ -268,18 +272,18 @@ echo_work :: proc "contextless" () {
 				// alert is 0x100 plus the alert.
 				reason: [quic.CLOSE_REASON_KEPT]u8
 				reason_text := printable_text(reason[:], connection.close_reason_of_peer[:connection.close_reason_of_peer_length])
-				peer := value_kinds.text_field(quic_server.address_text(text[:], record.remote), 27)
-				cause := value_kinds.text_field(end_reason(connection), 23)
+				peer        := value_kinds.text_field(quic_server.address_text(text[:], record.remote), 27)
+				cause       := value_kinds.text_field(end_reason(connection), 23)
 				client_reason := value_kinds.text_field(reason_text, 54)
-				code := value_kinds.Hexadecimal_Sixteen_Digits(connection.close_error_code)
+				code       := value_kinds.Hexadecimal_Sixteen_Digits(connection.close_error_code)
 				frame_type := value_kinds.Hexadecimal_Sixteen_Digits(connection.close_frame_type)
-				bytes_in := value_kinds.Size_In_Bytes(connection.data_consumed_total)
-				bytes_out := value_kinds.Size_In_Bytes(connection.data_sent_total)
+				bytes_in   := value_kinds.Size_In_Bytes(connection.data_consumed_total)
+				bytes_out  := value_kinds.Size_In_Bytes(connection.data_sent_total)
 				round_trip := value_kinds.Time_In_Microseconds(connection.smoothed_round_trip)
 				if connection.close_is_application {
-					system.log_fact(.Info, Connection_Ended_By_Application{code = code, frame_type = frame_type, bytes_in = bytes_in, bytes_out = bytes_out, round_trip = round_trip, peer = peer, end_cause = cause, client_reason = client_reason})
+					system.log_fact(.Info, Connection_Ended_By_Application {code = code, frame_type = frame_type, bytes_in = bytes_in, bytes_out = bytes_out, round_trip = round_trip, peer = peer, end_cause = cause, client_reason = client_reason})
 				} else {
-					system.log_fact(.Info, Connection_Ended{code = code, frame_type = frame_type, bytes_in = bytes_in, bytes_out = bytes_out, round_trip = round_trip, peer = peer, end_cause = cause, client_reason = client_reason})
+					system.log_fact(.Info, Connection_Ended {code = code, frame_type = frame_type, bytes_in = bytes_in, bytes_out = bytes_out, round_trip = round_trip, peer = peer, end_cause = cause, client_reason = client_reason})
 				}
 				if connection.closed_by_idle_timeout {
 					idle_end_log(connection, record.remote)
@@ -311,12 +315,13 @@ stream_echo_work :: proc "contextless" (connection: ^quic.Connection, stream_ech
 			quic.stream_reset(connection, stream_echo.identifier, code)
 			return
 		}
-		stream_echo.end = count
+		stream_echo.end      = count
 		stream_echo.finished = stream_echo.finished || finished
 		if count == 0 {
 			break
 		}
 	}
+
 	if stream_echo.finished && stream_echo.start == stream_echo.end && !stream_echo.finish_written {
 		quic.stream_write(connection, stream_echo.identifier, nil, true)
 		stream_echo.finish_written = true
@@ -338,11 +343,11 @@ counters_log :: proc "contextless" () {
 	if counters == counters_logged && quic_endpoint.sends_refused == sends_refused_logged {
 		return
 	}
-	counters_second = second
-	counters_logged = server.counters
+	counters_second      = second
+	counters_logged      = server.counters
 	sends_refused_logged = quic_endpoint.sends_refused
-	system.log_fact(.Info, Server_Counts{accepted = counters.accepted, ended = counters.ended, retries = counters.retries, tokens_refused = counters.tokens_refused + counters.tokens_expired, not_authentic = counters.not_authentic, too_small = counters.too_small, refused_by_limit = counters.refused_remote_limit + counters.refused_handshake_limit, refused_full = counters.refused_full})
-	system.log_fact(.Info, Server_Budget_Counts{over_budget = counters.over_budget, over_address_budget = counters.over_address_budget, address_table_full = counters.address_table_full, tokens_used_again = counters.tokens_used_again, version_negotiations = counters.version_negotiations, sends_refused = quic_endpoint.sends_refused, last_send_status = u64(quic_endpoint.send_refusal_last)})
+	system.log_fact(.Info, Server_Counts {accepted = counters.accepted, ended = counters.ended, retries = counters.retries, tokens_refused = counters.tokens_refused + counters.tokens_expired, not_authentic = counters.not_authentic, too_small = counters.too_small, refused_by_limit = counters.refused_remote_limit + counters.refused_handshake_limit, refused_full = counters.refused_full})
+	system.log_fact(.Info, Server_Budget_Counts {over_budget = counters.over_budget, over_address_budget = counters.over_address_budget, address_table_full = counters.address_table_full, tokens_used_again = counters.tokens_used_again, version_negotiations = counters.version_negotiations, sends_refused = quic_endpoint.sends_refused, last_send_status = u64(quic_endpoint.send_refusal_last)})
 }
 
 // key_make makes the Ed25519 key of this server from the generator of the
@@ -384,7 +389,7 @@ key_make :: proc "contextless" (configuration: ^quic.Connection_Configuration) -
 // window at most ten times in one second. It waits for a datagram, an event
 // of the window, the next deadline of QUIC, or one second.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	if !random.generator_from_context(&process_generator, ctx) {
 		fail("no random seed in the context")
 	}
@@ -392,24 +397,26 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !ok {
 		system.stop(.Failed)
 	}
-	configuration := quic.Connection_Configuration{idle_timeout_milliseconds = IDLE_TIMEOUT_MILLISECONDS}
+	configuration    := quic.Connection_Configuration {idle_timeout_milliseconds = IDLE_TIMEOUT_MILLISECONDS}
 	configuration.tls = {role = .Server, least_seed_strength = .Processor}
 	configuration.tls.application_protocol_length = copy(configuration.tls.application_protocol[:], APPLICATION_PROTOCOL)
 	if !key_make(&configuration) {
 		// The rule on a weak seed: the process chooses what it
 		// accepts, and a seed under it is an error that it shows.
 		weak_seed = true
-		system.log_fact(.Info, Seed_Weak{})
+		system.log_fact(.Info, Seed_Weak {})
+
 		for {
 			draw(&window)
 			display.wait(&window, system.time() + 1000)
+
 			for event in interface.window_next_event(&window_memory.drawing, &window) {
 				_ = event
 			}
 		}
 	}
 	text: [64]u8
-	system.log_fact(.Info, Public_Key_Made{public_key = value_kinds.text_field(quic_server.hex_text(text[:], public_key[:]), PUBLIC_KEY_FIELD_BYTES)})
+	system.log_fact(.Info, Public_Key_Made {public_key = value_kinds.text_field(quic_server.hex_text(text[:], public_key[:]), PUBLIC_KEY_FIELD_BYTES)})
 	switch quic_server.endpoint_open(&quic_endpoint, ctx, RECEIVE_PLACES, CAPACITY) {
 	case .None:
 	case .No_Ring:
@@ -423,12 +430,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	listen_port = quic_endpoint.listen_port
 	// The connections and their echo: one mapping of this process.
 	memory, memory_status := system.memory_create(TABLE_PAGES)
-	table, table_status := system.memory_map(memory, {.Write})
+	table, table_status   := system.memory_map(memory, {.Write})
 	if memory_status != .Succeeded || table_status != .Succeeded {
 		fail("no memory for the table of connections")
 	}
-	connections = ([^]quic.Connection)(table)[:CAPACITY]
-	streams = ([^]quic.Stream)(rawptr(uintptr(table) + CONNECTION_BYTES))[:CAPACITY * STREAMS_PER_CONNECTION]
+	connections  = ([^]quic.Connection)(table)[:CAPACITY]
+	streams      = ([^]quic.Stream)(rawptr(uintptr(table) + CONNECTION_BYTES))[:CAPACITY * STREAMS_PER_CONNECTION]
 	echo_buffers = ([^][ECHO_BUFFER_SIZE]u8)(rawptr(uintptr(table) + CONNECTION_BYTES + STREAM_BYTES))[:CAPACITY * STREAMS_PER_CONNECTION]
 	error: errors.Error_Record
 	if !quic.server_init(&server, connections, records[:], streams, &configuration, &cryptography, &process_generator, quic.SERVER_LIMITS_DEFAULT, &error) {
@@ -439,26 +446,29 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	quic.secret_erase(&configuration.tls.server_private_key, size_of(configuration.tls.server_private_key))
 	quic_server.endpoint_post_receives(&quic_endpoint)
 	quic_server.endpoint_wake(&quic_endpoint)
-	system.log_fact(.Info, Listening{listen_port = u64(listen_port), capacity = u64(CAPACITY), connection_size = value_kinds.Size_In_Kibibytes(size_of(quic.Connection) / 1024), streams = u64(STREAMS_PER_CONNECTION), stream_size = value_kinds.Size_In_Kibibytes(size_of(quic.Stream) / 1024)})
+	system.log_fact(.Info, Listening {listen_port = u64(listen_port), capacity = u64(CAPACITY), connection_size = value_kinds.Size_In_Kibibytes(size_of(quic.Connection) / 1024), streams = u64(STREAMS_PER_CONNECTION), stream_size = value_kinds.Size_In_Kibibytes(size_of(quic.Stream) / 1024)})
 
 	arrived: [RECEIVE_PLACES]ring.Record
 	last_draw: u64
 	changed := true
+
 	for {
-		wait := system.wait_begin()
-		count := quic_server.completions_drain(&quic_endpoint, &server, records[:], arrived[:])
+		wait     := system.wait_begin()
+		count    := quic_server.completions_drain(&quic_endpoint, &server, records[:], arrived[:])
 		deadline := quic_server.exchange(&quic_endpoint, &server, records[:], arrived[:count], now_microseconds(), echo_work)
 		counters_log()
 		quic_server.endpoint_wake(&quic_endpoint)
 		if count > 0 {
 			changed = true
 		}
+
 		for event in interface.window_next_event(&window_memory.drawing, &window) {
 			_ = event
 		}
+
 		// The bars, the wheel and the page keys of a window that scrolls.
 		changed ||= interface.window_scroll_frame_take(&window_memory.drawing)
-		now := system.time()
+		now      := system.time()
 		// This service never waits for the compositor: while the
 		// compositor did not take the last picture, the picture waits,
 		// and the wait below ends when the compositor has read.
@@ -467,7 +477,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if display.canvas_free(&window) {
 				draw(&window)
 				last_draw = now
-				changed = false
+				changed   = false
 			} else {
 				picture_waits = true
 			}
@@ -477,7 +487,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		system.wait_records(&wait, &quic_endpoint.datagrams.completions)
 		display.wait_events(&wait, &window)
-		limit := changed && !picture_waits ? last_draw + 100 : now + 1000
+		limit := changed && !picture_waits ?last_draw + 100: now + 1000
 		if deadline != max(u64) {
 			limit = min(limit, deadline / 1000 + 1)
 		}

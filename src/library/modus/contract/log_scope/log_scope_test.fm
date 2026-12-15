@@ -85,7 +85,7 @@ no_amount_reads_no_record :: proc(t: ^testing.T) {
 	testing.expect(t, !reads_whole_ring(none))
 	testing.expect(t, !reads_own_records(none))
 	amount, _ := own_records_amount(5, 7)
-	own := scope_of(isolated.caller_grant_make(amount, 0, false))
+	own       := scope_of(isolated.caller_grant_make(amount, 0, false))
 	testing.expect(t, reads_own_records(own))
 	principal := scope_of(isolated.caller_grant_make(amount, 1, true))
 	testing.expect_value(t, principal.kind, Scope_Kind.Principal_Records)
@@ -125,9 +125,11 @@ the_session_table_refuses_each_row_past_its_fields :: proc(t: ^testing.T) {
 	testing.expect(t, !session_entry_put(table, 5, OWN_SERIAL_MASK + 1, 0), "a serial past 32 bits")
 	testing.expect(t, !session_entry_put(table, 5, 1, isolated.CALLER_PRINCIPAL_LIMIT), "a principal past the field")
 	testing.expect(t, !session_entry_put(table, 5, 1, max(u64)), "the largest principal")
+
 	for entry in table {
 		testing.expect(t, entry == {}, "a refused row changed the table")
 	}
+
 	// The edges that pass: the last slot, the largest serial and principal.
 	testing.expect(t, session_entry_put(table, SESSION_TABLE_ENTRIES - 1, OWN_SERIAL_MASK, isolated.CALLER_PRINCIPAL_LIMIT - 1))
 	principal, known := record_principal(table, SESSION_TABLE_ENTRIES - 1, OWN_SERIAL_MASK)
@@ -150,10 +152,12 @@ a_record_of_no_row_reaches_no_principal :: proc(t: ^testing.T) {
 	testing.expect(t, !known)
 	_, known = record_principal(table, max(u64), 1)
 	testing.expect(t, !known)
+
 	for principal in (u64.[0, 1]) {
-		scope := Scope{kind = .Principal_Records, principal = principal}
+		scope := Scope {kind = .Principal_Records, principal = principal}
 		testing.expect(t, !record_in_scope(scope, principal, false), "an unknown record reached a principal")
 	}
+
 	// The kernel is principal 0.
 	principal, kernel_known := record_principal(table, 0, 0)
 	testing.expect(t, kernel_known)
@@ -171,8 +175,8 @@ no_reader_receives_the_records_of_another_principal :: proc(t: ^testing.T) {
 	SLOT :: 9
 	testing.expect(t, session_entry_put(table, SLOT, 3, 0))
 	testing.expect(t, session_entry_put(table, SLOT, 4, 1))
-	machine_reader := Scope{kind = .Principal_Records, principal = 0}
-	named_reader := Scope{kind = .Principal_Records, principal = 1}
+	machine_reader   := Scope {kind = .Principal_Records, principal = 0}
+	named_reader     := Scope {kind = .Principal_Records, principal = 1}
 	principal, known := record_principal(table, SLOT, 3)
 	testing.expect(t, known && principal == 0)
 	testing.expect(t, record_in_scope(machine_reader, principal, known))
@@ -189,9 +193,9 @@ no_reader_receives_the_records_of_another_principal :: proc(t: ^testing.T) {
 	_, known = record_principal(table, SLOT, 3)
 	testing.expect(t, !known, "the third process pushes the first one out")
 	// An own-records scope never reads the whole ring.
-	testing.expect(t, !record_in_scope(Scope{kind = .Own_Records, process = SLOT, process_serial = 4}, 1, true))
+	testing.expect(t, !record_in_scope(Scope {kind = .Own_Records, process = SLOT, process_serial = 4}, 1, true))
 	// The log service itself reads each record, known or not.
-	testing.expect(t, record_in_scope(Scope{kind = .Whole_Log}, 0, false))
+	testing.expect(t, record_in_scope(Scope {kind = .Whole_Log}, 0, false))
 }
 
 // A record of no row waits for its row only while the row can come: a

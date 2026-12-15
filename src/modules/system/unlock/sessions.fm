@@ -10,7 +10,7 @@
 
 Account_Row :: struct {
 	first, count: int,
-	compact: bool,
+	compact:      bool,
 }
 
 ACCOUNT_GAP :: 8
@@ -18,10 +18,12 @@ ACCOUNT_GAP :: 8
 account_row :: proc "contextless" (widths: []int, selected, room: int) -> Account_Row {
 	if selected < 0 || selected >= len(widths) do return {}
 	needed := (len(widths) - 1) * ACCOUNT_GAP
+
 	for width in widths do needed += width
+
 	// Two maximum-length names fit the card. The three compact targets
 	// must refer to distinct accounts so each has one hit box.
-	if needed <= room || len(widths) <= 2 do return {0, len(widths), false}
+	if needed <= room || len(widths) <= 2 do return { 0, len(widths), false }
 	return {(selected + len(widths) - 1) % len(widths), 3, true}
 }
 
@@ -34,24 +36,24 @@ Session_Mode :: enum u8 {
 	Floating = 1, // Floating desktop session.
 }
 
-SESSION_ID_LIMIT         :: 32
-SESSION_LABEL_LIMIT      :: 48
+SESSION_ID_LIMIT :: 32
+SESSION_LABEL_LIMIT :: 48
 SESSION_COMPOSITOR_LIMIT :: 32
-SESSION_CAPACITY         :: 8
+SESSION_CAPACITY :: 8
 
-SESSION_MODE_OBJECT          :: "session_mode"
-SESSIONS_RESOURCE_NAME       :: "sessions"
-UNLOCK_SESSION_I3_HASH       :: u32(0x53455331)
+SESSION_MODE_OBJECT :: "session_mode"
+SESSIONS_RESOURCE_NAME :: "sessions"
+UNLOCK_SESSION_I3_HASH :: u32(0x53455331)
 UNLOCK_SESSION_FLOATING_HASH :: u32(0x53455332)
 
 Session_Entry :: struct {
-	id:             [SESSION_ID_LIMIT]u8,
-	id_len:         int,
-	label:          [SESSION_LABEL_LIMIT]u8,
-	label_len:      int,
-	compositor:     [SESSION_COMPOSITOR_LIMIT]u8,
+	id:         [SESSION_ID_LIMIT]u8,
+	id_len:     int,
+	label:      [SESSION_LABEL_LIMIT]u8,
+	label_len:  int,
+	compositor: [SESSION_COMPOSITOR_LIMIT]u8,
 	compositor_len: int,
-	mode:           Session_Mode,
+	mode: Session_Mode,
 }
 
 Session_Registry :: struct {
@@ -63,7 +65,7 @@ Session_Registry :: struct {
 DEFAULT_SESSIONS_LEX :: "sessions = [\n  { id = \"i3\", label = \"i3 Tiling\", compositor = \"compositor\", mode = \"tiling\" },\n  { id = \"floating\", label = \"Modus Desktop\", compositor = \"compositor\", mode = \"floating\" },\n]\n"
 
 session_mode_hash :: proc "contextless" (m: Session_Mode) -> u32 {
-	return m == .Floating ? UNLOCK_SESSION_FLOATING_HASH : UNLOCK_SESSION_I3_HASH
+	return m == .Floating ?UNLOCK_SESSION_FLOATING_HASH: UNLOCK_SESSION_I3_HASH
 }
 
 session_entry_id :: proc "contextless" (entry: ^Session_Entry) -> string {
@@ -103,9 +105,11 @@ session_lex_skip_ws :: proc "contextless" (r: ^Session_Lex_Reader) {
 		}
 		if ch == '/' && r.pos + 1 < len(r.data) && r.data[r.pos + 1] == '/' {
 			r.pos += 2
+
 			for r.pos < len(r.data) && r.data[r.pos] != '\n' {
 				r.pos += 1
 			}
+
 			continue
 		}
 		break
@@ -139,9 +143,11 @@ session_lex_read_ident :: proc "contextless" (r: ^Session_Lex_Reader) -> (ident:
 	}
 	start := r.pos
 	r.pos += 1
+
 	for r.pos < len(r.data) && session_lex_is_ident_cont(r.data[r.pos]) {
 		r.pos += 1
 	}
+
 	return r.data[start:r.pos], true
 }
 
@@ -152,8 +158,9 @@ session_lex_read_string_into :: proc "contextless" (r: ^Session_Lex_Reader, dst:
 		return 0, false
 	}
 	r.pos += 1
+
 	for r.pos < len(r.data) {
-		ch := r.data[r.pos]
+		ch    := r.data[r.pos]
 		r.pos += 1
 		if ch == '"' {
 			return written, true
@@ -162,7 +169,7 @@ session_lex_read_string_into :: proc "contextless" (r: ^Session_Lex_Reader, dst:
 			if r.pos >= len(r.data) {
 				return 0, false
 			}
-			esc := r.data[r.pos]
+			esc   := r.data[r.pos]
 			r.pos += 1
 			switch esc {
 			case '"':
@@ -181,9 +188,10 @@ session_lex_read_string_into :: proc "contextless" (r: ^Session_Lex_Reader, dst:
 		}
 		if written < len(dst) {
 			dst[written] = ch
-			written += 1
+			written     += 1
 		}
 	}
+
 	return 0, false
 }
 
@@ -192,11 +200,13 @@ session_bytes_equal :: proc "contextless" (a: []u8, b: string) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		if a[i] != b[i] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -205,7 +215,8 @@ session_ascii_equal_fold :: proc "contextless" (a: []u8, b: string) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		ca := a[i]
 		if ca >= 'A' && ca <= 'Z' {
 			ca += 'a' - 'A'
@@ -218,6 +229,7 @@ session_ascii_equal_fold :: proc "contextless" (a: []u8, b: string) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -241,7 +253,7 @@ Session_Field :: enum u8 {
 }
 
 @(private = "file")
-SESSION_ALL_FIELDS :: bit_set[Session_Field]{.Id, .Label, .Compositor, .Mode}
+SESSION_ALL_FIELDS :: bit_set[Session_Field] {.Id, .Label, .Compositor, .Mode}
 
 @(private = "file")
 session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry: Session_Entry, valid: bool, syntax_ok: bool) {
@@ -313,7 +325,7 @@ session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry
 				return {}, false, false
 			}
 			mode, mode_ok := session_mode_parse(mode_buf[:n])
-			entry.mode = mode
+			entry.mode     = mode
 			if !mode_ok {
 				bad_field = true
 			}
@@ -347,7 +359,7 @@ sessions_parse :: proc "contextless" (data: []u8, reg: ^Session_Registry) -> int
 		return 0
 	}
 	reg^ = {}
-	r := Session_Lex_Reader{data = data, pos = 0}
+	r   := Session_Lex_Reader {data = data, pos = 0}
 
 	top_key, key_ok := session_lex_read_ident(&r)
 	if !key_ok || !session_bytes_equal(top_key, "sessions") {
@@ -405,7 +417,7 @@ sessions_load_default :: proc "contextless" (reg: ^Session_Registry) {
 		return
 	}
 	raw := DEFAULT_SESSIONS_LEX
-	_ = sessions_parse(transmute([]u8)raw, reg)
+	_    = sessions_parse(transmute([]u8) raw, reg)
 }
 
 sessions_current :: proc "contextless" (reg: ^Session_Registry) -> (entry: ^Session_Entry, ok: bool) {
@@ -449,12 +461,14 @@ sessions_select_by_id :: proc "contextless" (reg: ^Session_Registry, id: string)
 	if reg == nil || len(id) == 0 {
 		return false
 	}
-	for i in 0 ..< reg.count {
+
+	for i in 0..<reg.count {
 		if session_entry_id(&reg.entries[i]) == id {
 			reg.selected = i
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -462,11 +476,13 @@ sessions_select_by_mode :: proc "contextless" (reg: ^Session_Registry, target: S
 	if reg == nil {
 		return false
 	}
-	for i in 0 ..< reg.count {
+
+	for i in 0..<reg.count {
 		if reg.entries[i].mode == target {
 			reg.selected = i
 			return true
 		}
 	}
+
 	return false
 }

@@ -77,7 +77,7 @@ debug_start :: proc "contextless" (holder: ^Started, name: string, record_values
 			start_grant_set = start_grant_set_of(name),
 		}
 		if grant, refuses := debug_refusing_grant(caller, &probe); refuses {
-			system.log_fact(.Info, Debug_Access_Refused{caller = module_name_field(system.name_of(caller.name[:])), target = module_name_field(name), grant = text_field(start_grant.GRANT_NAMES[grant], 24)})
+			system.log_fact(.Info, Debug_Access_Refused {caller = module_name_field(system.name_of(caller.name[:])), target = module_name_field(name), grant = text_field(start_grant.GRANT_NAMES[grant], 24)})
 			return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Debug_Access, 1, 0, 0, 1 + i64(grant))
 		}
 	}
@@ -97,7 +97,7 @@ debug_start :: proc "contextless" (holder: ^Started, name: string, record_values
 		started_process_stop(place)
 		return outcome
 	}
-	system.log_fact(.Info, Process_Held_For_Debugger{held_process = module_name_field(name), caller = module_name_field(system.name_of(caller.name[:]))})
+	system.log_fact(.Info, Process_Held_For_Debugger {held_process = module_name_field(name), caller = module_name_field(system.name_of(caller.name[:]))})
 	return .Succeeded
 }
 
@@ -109,6 +109,7 @@ held_process_of :: proc "contextless" (holder: ^Started, caller: ^Started, calle
 			return &item
 		}
 	}
+
 	return nil
 }
 

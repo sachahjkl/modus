@@ -3,36 +3,36 @@
 // Offsets are in bits after the report ID. The finger fields are relative
 // to the start of each repeated Finger collection.
 Touchpad_Layout :: struct {
-	report_id: u8,
+	report_id:     u8,
 	payload_bytes: u16,
-	first_finger: u16,
+	first_finger:  u16,
 	finger_stride: u16,
-	finger_slots: u8,
-	confidence: u16,
-	tip: u16,
+	finger_slots:  u8,
+	confidence:    u16,
+	tip:        u16,
 	identifier: Field,
-	x: Field,
-	y: Field,
-	count: Field,
+	x:      Field,
+	y:      Field,
+	count:  Field,
 	button: u16,
 }
 
 Field :: struct {
-	offset: u16,
-	width: u8,
+	offset:  u16,
+	width:   u8,
 	maximum: u16,
 }
 
 Touchpad_State :: struct {
-	tracking: bool,
+	tracking:   bool,
 	identifier: u16,
-	x, y: u16,
-	pressed: bool,
+	x, y:       u16,
+	pressed:    bool,
 }
 
 Pointer_Update :: struct {
-	dx, dy: i32,
-	pressed: bool,
+	dx, dy:         i32,
+	pressed:        bool,
 	button_changed: bool,
 }
 
@@ -50,21 +50,21 @@ Refusal :: enum {
 fits :: proc "contextless" (field: Field, bits: int) -> bool {
 	// Positions and identifiers must fit the state without truncation.
 	return field.width > 0 && field.width <= 16 &&
-	       int(field.offset) + int(field.width) <= bits &&
-	       u32(field.maximum) < (u32(1) << field.width)
+	int(field.offset) + int(field.width) <= bits &&
+	u32(field.maximum) < (u32(1) << field.width)
 }
 
 @(private)
 valid_layout :: proc "contextless" (layout: Touchpad_Layout) -> bool {
-	bits := int(layout.payload_bytes) * 8
+	bits   := int(layout.payload_bytes) * 8
 	stride := int(layout.finger_stride)
 	// The I²C length word counts itself and the report ID.
 	return layout.report_id != 0 && int(layout.payload_bytes) + 3 <= 0xffff &&
-	       layout.finger_slots > 0 &&
-	       int(layout.first_finger) + stride * int(layout.finger_slots) <= bits &&
-	       int(layout.confidence) < stride && int(layout.tip) < stride &&
-	       fits(layout.identifier, stride) && fits(layout.x, stride) && fits(layout.y, stride) &&
-	       fits(layout.count, bits) && int(layout.button) < bits
+	layout.finger_slots > 0 &&
+	int(layout.first_finger) + stride * int(layout.finger_slots) <= bits &&
+	int(layout.confidence) < stride && int(layout.tip) < stride &&
+	fits(layout.identifier, stride) && fits(layout.x, stride) && fits(layout.y, stride) &&
+	fits(layout.count, bits) && int(layout.button) < bits
 }
 
 @(private)
@@ -75,11 +75,13 @@ bit :: proc "contextless" (payload: []u8, offset: int) -> bool {
 @(private)
 value :: proc "contextless" (payload: []u8, base: int, field: Field) -> u16 {
 	result: u16
+
 	for i in 0..<int(field.width) {
 		if bit(payload, base + int(field.offset) + i) {
 			result |= u16(1) << u8(i)
 		}
 	}
+
 	return result
 }
 
@@ -98,27 +100,30 @@ decode_touchpad :: proc "contextless" (
 	if transfer[2] != layout.report_id do return {}, .Wrong_Report
 
 	payload := transfer[3:length]
-	count := value(payload, 0, layout.count)
+	count   := value(payload, 0, layout.count)
 	if count > layout.count.maximum || count > u16(layout.finger_slots) do return {}, .Bad_Count
 
-	next := Touchpad_State{pressed = bit(payload, int(layout.button))}
-	update := Pointer_Update{pressed = next.pressed, button_changed = next.pressed != state.pressed}
+	next   := Touchpad_State {pressed = bit(payload, int(layout.button))}
+	update := Pointer_Update {pressed = next.pressed, button_changed = next.pressed != state.pressed}
+
 	// Unused slots can retain coordinates from an earlier scan.
 	for i in 0..<int(count) {
 		base := int(layout.first_finger) + i * int(layout.finger_stride)
-		id := value(payload, base, layout.identifier)
-		x := value(payload, base, layout.x)
-		y := value(payload, base, layout.y)
+		id   := value(payload, base, layout.identifier)
+		x    := value(payload, base, layout.x)
+		y    := value(payload, base, layout.y)
 		if id > layout.identifier.maximum || x > layout.x.maximum || y > layout.y.maximum {
 			return {}, .Bad_Contact
 		}
+
 		// Each finger in one scan must have its own identifier.
 		for previous in 0..<i {
 			offset := int(layout.first_finger) + previous * int(layout.finger_stride)
 			if value(payload, offset, layout.identifier) == id do return {}, .Bad_Contact
 		}
+
 		if count == 1 && bit(payload, base + int(layout.tip)) && bit(payload, base + int(layout.confidence)) {
-			next.tracking = true
+			next.tracking   = true
 			next.identifier = id
 			next.x = x
 			next.y = y
@@ -128,6 +133,7 @@ decode_touchpad :: proc "contextless" (
 			}
 		}
 	}
+
 	state^ = next
 	return update, .None
 }

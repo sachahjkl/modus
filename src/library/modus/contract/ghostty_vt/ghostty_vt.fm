@@ -17,10 +17,10 @@ MAX_ARENA_BLOCKS :: 256
 MAX_ALIGNMENT :: uintptr(64)
 
 Vt_Refusal :: enum u8 {
-	None             = 0,
-	Nil_Input        = 1,
-	Invalid_Cols     = 2,
-	Invalid_Rows     = 3,
+	None         = 0,
+	Nil_Input    = 1,
+	Invalid_Cols = 2,
+	Invalid_Rows = 3,
 	Scrollback_Limit = 4,
 	Arena_Too_Small  = 5,
 	Out_Of_Memory    = 6,
@@ -45,8 +45,8 @@ Ghostty_Allocator :: struct {
 }
 
 Terminal_Options :: struct {
-	cols:                 u16,
-	rows:                 u16,
+	cols: u16,
+	rows: u16,
 	max_scrollback_bytes: u64,
 }
 
@@ -72,14 +72,14 @@ Arena_Block :: struct {
 // Fixed_Arena provides a bounded, alignment-safe, zero-heap allocator backing
 // Ghostty_Allocator with live/peak tracking and last-block reuse + free coalescing.
 Fixed_Arena :: struct {
-	backing:          [^]u8,
-	capacity:         uint,
-	cursor:           uint,
-	live_bytes:       uint,
-	peak_bytes:       uint,
-	failed_allocs:    u64,
-	blocks:           [MAX_ARENA_BLOCKS]Arena_Block,
-	active_blocks:    int,
+	backing:       [^]u8,
+	capacity:      uint,
+	cursor:        uint,
+	live_bytes:    uint,
+	peak_bytes:    uint,
+	failed_allocs: u64,
+	blocks:        [MAX_ARENA_BLOCKS]Arena_Block,
+	active_blocks: int,
 }
 
 fixed_arena_init :: proc "contextless" (arena: ^Fixed_Arena, backing: []u8) -> Vt_Refusal {
@@ -114,22 +114,25 @@ find_block_by_ptr :: proc "contextless" (arena: ^Fixed_Arena, ptr: [^]u8) -> int
 		return -1
 	}
 	base := uintptr(arena.backing)
-	p := uintptr(ptr)
+	p    := uintptr(ptr)
 	if p < base {
 		return -1
 	}
 	off := uint(p - base)
+
 	for &b, i in arena.blocks {
 		if b.active && b.offset == off {
 			return i
 		}
 	}
+
 	return -1
 }
 
 @(private = "file")
 arena_rewind_cursor :: proc "contextless" (arena: ^Fixed_Arena) {
 	highest := uint(0)
+
 	for &b in arena.blocks {
 		if b.active {
 			end := b.offset + b.size
@@ -138,6 +141,7 @@ arena_rewind_cursor :: proc "contextless" (arena: ^Fixed_Arena) {
 			}
 		}
 	}
+
 	arena.cursor = highest
 }
 
@@ -156,20 +160,22 @@ ghostty_fixed_alloc :: proc "c" (ctx: rawptr, size: uint, alignment_log2: u8, _:
 		return nil
 	}
 	slot := -1
+
 	for &b, i in arena.blocks {
 		if !b.active {
 			slot = i
 			break
 		}
 	}
+
 	if slot < 0 {
 		arena.failed_allocs += 1
 		return nil
 	}
-	arena.blocks[slot] = {active = true, offset = aligned_off, size = size}
+	arena.blocks[slot]   = {active = true, offset = aligned_off, size = size}
 	arena.active_blocks += 1
-	arena.cursor = aligned_off + size
-	arena.live_bytes += size
+	arena.cursor         = aligned_off + size
+	arena.live_bytes    += size
 	if arena.live_bytes > arena.peak_bytes {
 		arena.peak_bytes = arena.live_bytes
 	}
@@ -187,7 +193,7 @@ ghostty_fixed_resize :: proc "c" (ctx: rawptr, memory: [^]u8, memory_len: uint, 
 	}
 	blk := &arena.blocks[idx]
 	if new_len <= blk.size {
-		diff := blk.size - new_len
+		diff    := blk.size - new_len
 		blk.size = new_len
 		arena.live_bytes -= diff
 		arena_rewind_cursor(arena)
@@ -200,8 +206,8 @@ ghostty_fixed_resize :: proc "c" (ctx: rawptr, memory: [^]u8, memory_len: uint, 
 	if new_len > arena.capacity || blk.offset > arena.capacity - new_len {
 		return false
 	}
-	diff := new_len - blk.size
-	blk.size = new_len
+	diff        := new_len - blk.size
+	blk.size     = new_len
 	arena.cursor = blk.offset + new_len
 	arena.live_bytes += diff
 	if arena.live_bytes > arena.peak_bytes {
@@ -219,8 +225,8 @@ ghostty_fixed_free :: proc "c" (ctx: rawptr, memory: [^]u8, memory_len: uint, _:
 	if idx < 0 || arena.blocks[idx].size != memory_len {
 		return
 	}
-	arena.live_bytes -= arena.blocks[idx].size
-	arena.blocks[idx] = {}
+	arena.live_bytes    -= arena.blocks[idx].size
+	arena.blocks[idx]    = {}
 	arena.active_blocks -= 1
 	arena_rewind_cursor(arena)
 }
@@ -234,16 +240,18 @@ ghostty_fixed_remap :: proc "c" (ctx: rawptr, memory: [^]u8, memory_len: uint, a
 		return nil
 	}
 	copy_n := min(memory_len, new_len)
-	for i in uint(0) ..< copy_n {
+
+	for i in uint(0)..<copy_n {
 		fresh[i] = memory[i]
 	}
+
 	ghostty_fixed_free(ctx, memory, memory_len, alignment_log2, ret_addr)
 	return fresh
 }
 
 // fixed_arena_allocator returns the C-ABI Ghostty_Allocator bound to arena.
 fixed_arena_allocator :: proc "contextless" (arena: ^Fixed_Arena) -> Ghostty_Allocator {
-	return Ghostty_Allocator{
+	return Ghostty_Allocator {
 		ctx    = arena,
 		alloc  = ghostty_fixed_alloc,
 		resize = ghostty_fixed_resize,

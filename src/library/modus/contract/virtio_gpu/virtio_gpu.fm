@@ -91,49 +91,49 @@ CONTEXT_INIT_CAPSET_ID_MASK :: u32(0x0000_00FF)
 // Closed set of VirtIO-GPU 1.2 control queue command and response type words.
 Command_Type :: enum u32 {
 	// 2D commands.
-	Get_Display_Info                 = 0x0100,
-	Resource_Create_2D               = 0x0101,
-	Resource_Unref                   = 0x0102,
-	Set_Scanout                      = 0x0103,
-	Resource_Flush                   = 0x0104,
-	Transfer_To_Host_2D              = 0x0105,
-	Resource_Attach_Backing          = 0x0106,
-	Resource_Detach_Backing          = 0x0107,
-	Get_Capset_Info                  = 0x0108,
-	Get_Capset                       = 0x0109,
-	Get_Edid                         = 0x010A,
-	Resource_Assign_Uuid             = 0x010B,
-	Resource_Create_Blob             = 0x010C,
-	Set_Scanout_Blob                 = 0x010D,
+	Get_Display_Info    = 0x0100,
+	Resource_Create_2D  = 0x0101,
+	Resource_Unref      = 0x0102,
+	Set_Scanout         = 0x0103,
+	Resource_Flush      = 0x0104,
+	Transfer_To_Host_2D = 0x0105,
+	Resource_Attach_Backing = 0x0106,
+	Resource_Detach_Backing = 0x0107,
+	Get_Capset_Info         = 0x0108,
+	Get_Capset = 0x0109,
+	Get_Edid   = 0x010A,
+	Resource_Assign_Uuid = 0x010B,
+	Resource_Create_Blob = 0x010C,
+	Set_Scanout_Blob     = 0x010D,
 
 	// 3D and Venus context commands.
-	Ctx_Create                       = 0x0200,
-	Ctx_Destroy                      = 0x0201,
-	Ctx_Attach_Resource              = 0x0202,
-	Ctx_Detach_Resource              = 0x0203,
-	Resource_Create_3D               = 0x0204,
-	Transfer_To_Host_3D              = 0x0205,
-	Transfer_From_Host_3D            = 0x0206,
-	Submit_3D                        = 0x0207,
-	Resource_Map_Blob                = 0x0208,
-	Resource_Unmap_Blob              = 0x0209,
+	Ctx_Create  = 0x0200,
+	Ctx_Destroy = 0x0201,
+	Ctx_Attach_Resource   = 0x0202,
+	Ctx_Detach_Resource   = 0x0203,
+	Resource_Create_3D    = 0x0204,
+	Transfer_To_Host_3D   = 0x0205,
+	Transfer_From_Host_3D = 0x0206,
+	Submit_3D         = 0x0207,
+	Resource_Map_Blob = 0x0208,
+	Resource_Unmap_Blob = 0x0209,
 
 	// Cursor commands.
-	Update_Cursor                    = 0x0300,
-	Move_Cursor                      = 0x0301,
+	Update_Cursor = 0x0300,
+	Move_Cursor   = 0x0301,
 
 	// Success responses.
-	Response_Ok_Nodata               = 0x1100,
-	Response_Ok_Display_Info         = 0x1101,
-	Response_Ok_Capset_Info          = 0x1102,
-	Response_Ok_Capset               = 0x1103,
-	Response_Ok_Edid                 = 0x1104,
-	Response_Ok_Resource_Uuid        = 0x1105,
-	Response_Ok_Map_Info             = 0x1106,
+	Response_Ok_Nodata       = 0x1100,
+	Response_Ok_Display_Info = 0x1101,
+	Response_Ok_Capset_Info  = 0x1102,
+	Response_Ok_Capset       = 0x1103,
+	Response_Ok_Edid         = 0x1104,
+	Response_Ok_Resource_Uuid = 0x1105,
+	Response_Ok_Map_Info      = 0x1106,
 
 	// Error responses.
-	Response_Err_Unspec              = 0x1200,
-	Response_Err_Out_Of_Memory       = 0x1201,
+	Response_Err_Unspec        = 0x1200,
+	Response_Err_Out_Of_Memory = 0x1201,
 	Response_Err_Invalid_Scanout_Id  = 0x1202,
 	Response_Err_Invalid_Resource_Id = 0x1203,
 	Response_Err_Invalid_Context_Id  = 0x1204,
@@ -157,15 +157,15 @@ Capset_Id :: enum u32 {
 	Gfxstream    = 3,
 	Venus        = 4,
 	Cross_Domain = 5,
-	Drm          = 6,
+	Drm = 6,
 }
 
 // The cache type of a mapped blob, in the low four bits of map_info
 // (VIRTIO_GPU_MAP_CACHE_*). The kernel maps the host-visible pages with it.
 Map_Cache :: enum u32 {
-	None           = 0,
-	Cached         = 1,
-	Uncached       = 2,
+	None     = 0,
+	Cached   = 1,
+	Uncached = 2,
 	Write_Combined = 3,
 }
 
@@ -251,8 +251,8 @@ Validation_Problem :: enum u8 {
 // (src/md/infrastructure/whole_frame.md, "The screen through the scanout
 // of the virtual GPU").
 Service_Command :: enum u32 {
-	None               = 0,
-	Display_Info       = 1,
+	None         = 0,
+	Display_Info = 1,
 	Attach_Framebuffer = 2,
 	Present_Frame      = 3,
 	Venus_Info         = 4,
@@ -297,11 +297,13 @@ present_list_encode :: proc "contextless" (list: []u8, rectangles: []Rect, width
 	if len(list) < len(rectangles) * PRESENT_RECTANGLE_BYTES {
 		return .Buffer_Too_Short
 	}
+
 	for rectangle in rectangles {
 		rect_fits_in_bounds(rectangle, width, height) or problem {
 			return problem
 		}
 	}
+
 	for rectangle, index in rectangles {
 		place := index * PRESENT_RECTANGLE_BYTES
 		byte_order.write_u32_little_endian(list, place, rectangle.x)
@@ -309,6 +311,7 @@ present_list_encode :: proc "contextless" (list: []u8, rectangles: []Rect, width
 		byte_order.write_u32_little_endian(list, place + 8, rectangle.width)
 		byte_order.write_u32_little_endian(list, place + 12, rectangle.height)
 	}
+
 	return .None
 }
 
@@ -324,7 +327,8 @@ present_list_decode :: proc "contextless" (list: []u8, count: u64, width, height
 	if u64(len(list)) < count * PRESENT_RECTANGLE_BYTES {
 		return {}, .Buffer_Too_Short
 	}
-	for index in 0 ..< int(count) {
+
+	for index in 0..<int(count) {
 		place := index * PRESENT_RECTANGLE_BYTES
 		rectangle := Rect {
 			x      = byte_order.read_u32_little_endian(list, place),
@@ -337,6 +341,7 @@ present_list_decode :: proc "contextless" (list: []u8, count: u64, width, height
 		}
 		rectangles[index] = rectangle
 	}
+
 	return rectangles, .None
 }
 
@@ -344,7 +349,7 @@ present_list_decode :: proc "contextless" (list: []u8, count: u64, width, height
 // Display_Changed is an unsolicited event record (tag 0) carrying values[0]=width,
 // values[1]=height, values[2]=scanout_id when the host display geometry changes.
 Service_Status :: enum u32 {
-	Ok              = 0,
+	Ok = 0,
 	Bad_Command     = 1,
 	Out_Of_Range    = 2,
 	No_Framebuffer  = 3,
@@ -435,8 +440,8 @@ Get_Capset_Info_Request :: struct {
 
 // Decoded Response_Ok_Capset_Info payload.
 Capset_Info_Response :: struct {
-	header:             Ctrl_Header,
-	capset_id:          Capset_Id,
+	header:    Ctrl_Header,
+	capset_id: Capset_Id,
 	capset_max_version: u32,
 	capset_max_size:    u32,
 }
@@ -520,11 +525,11 @@ Set_Scanout_Blob_Request :: struct {
 // Core Mesa Venus capability set header (first 20 bytes of
 // virgl_renderer_capset_venus). Zero-padded, little-endian on the wire.
 Venus_Capset_Config :: struct {
-	wire_format_version:                       u32,
-	vk_xml_version:                            u32,
+	wire_format_version: u32,
+	vk_xml_version:      u32,
 	vk_ext_command_serialization_spec_version: u32,
 	vk_mesa_venus_protocol_spec_version:       u32,
-	supports_blob_id_0:                        u32,
+	supports_blob_id_0: u32,
 }
 #assert(size_of(Venus_Capset_Config) == VENUS_CAPSET_CONFIG_SIZE)
 
@@ -577,20 +582,20 @@ blob_memory_of_word :: proc "contextless" (word: u32) -> (memory: Blob_Memory, o
 
 // header_flags_of_word refuses any unknown bit outside Header_Flag.
 header_flags_of_word :: proc "contextless" (word: u32) -> (flags: Header_Flags, ok: bool) {
-	known := transmute(u32)(Header_Flags{.Fence, .Info_Ring_Idx})
+	known := transmute(u32)(Header_Flags {.Fence, .Info_Ring_Idx})
 	if word & ~known != 0 {
 		return {}, false
 	}
-	return transmute(Header_Flags)word, true
+	return transmute(Header_Flags) word, true
 }
 
 // blob_flags_of_word refuses any unknown bit outside Blob_Flag.
 blob_flags_of_word :: proc "contextless" (word: u32) -> (flags: Blob_Flags, ok: bool) {
-	known := transmute(u32)(Blob_Flags{.Use_Mappable, .Use_Shareable, .Use_Cross_Device})
+	known := transmute(u32)(Blob_Flags {.Use_Mappable, .Use_Shareable, .Use_Cross_Device})
 	if word & ~known != 0 {
 		return {}, false
 	}
-	return transmute(Blob_Flags)word, true
+	return transmute(Blob_Flags) word, true
 }
 
 // service_command_of_ring_word decodes a client service ring command word.
@@ -617,21 +622,23 @@ display_event_pending :: proc "contextless" (events_read: u32) -> bool {
 // target stays within 320..4096 x 200..2160.
 display_resize_dimensions_valid :: proc "contextless" (width, height: u32) -> bool {
 	return width >= DISPLAY_RESIZE_MIN_WIDTH &&
-		width <= DISPLAY_RESIZE_MAX_WIDTH &&
-		height >= DISPLAY_RESIZE_MIN_HEIGHT &&
-		height <= DISPLAY_RESIZE_MAX_HEIGHT
+	width <= DISPLAY_RESIZE_MAX_WIDTH &&
+	height >= DISPLAY_RESIZE_MIN_HEIGHT &&
+	height <= DISPLAY_RESIZE_MAX_HEIGHT
 }
 
 // display_info_primary_mode selects the first enabled scanout with non-zero
 // dimensions from a decoded Display_Info_Response.
 display_info_primary_mode :: proc "contextless" (info: Display_Info_Response, num_scanouts: u32) -> (scanout: u32, width: u32, height: u32, ok: bool) {
 	limit := min(num_scanouts, u32(MAX_SCANOUTS))
-	for index in u32(0) ..< limit {
+
+	for index in u32(0)..<limit {
 		entry := info.displays[index]
 		if entry.enabled != 0 && entry.rect.width > 0 && entry.rect.height > 0 {
 			return index, entry.rect.width, entry.rect.height, true
 		}
 	}
+
 	return 0, 0, 0, false
 }
 
@@ -666,45 +673,45 @@ display_changed_record_decode :: proc "contextless" (kind: u32, tag: u32, values
 command_type_is_error :: proc "contextless" (command_type: Command_Type) -> bool {
 	switch command_type {
 	case .Get_Display_Info,
-	     .Resource_Create_2D,
-	     .Resource_Unref,
-	     .Set_Scanout,
-	     .Resource_Flush,
-	     .Transfer_To_Host_2D,
-	     .Resource_Attach_Backing,
-	     .Resource_Detach_Backing,
-	     .Get_Capset_Info,
-	     .Get_Capset,
-	     .Get_Edid,
-	     .Resource_Assign_Uuid,
-	     .Resource_Create_Blob,
-	     .Set_Scanout_Blob,
-	     .Ctx_Create,
-	     .Ctx_Destroy,
-	     .Ctx_Attach_Resource,
-	     .Ctx_Detach_Resource,
-	     .Resource_Create_3D,
-	     .Transfer_To_Host_3D,
-	     .Transfer_From_Host_3D,
-	     .Submit_3D,
-	     .Resource_Map_Blob,
-	     .Resource_Unmap_Blob,
-	     .Update_Cursor,
-	     .Move_Cursor,
-	     .Response_Ok_Nodata,
-	     .Response_Ok_Display_Info,
-	     .Response_Ok_Capset_Info,
-	     .Response_Ok_Capset,
-	     .Response_Ok_Edid,
-	     .Response_Ok_Resource_Uuid,
-	     .Response_Ok_Map_Info:
+		.Resource_Create_2D,
+		.Resource_Unref,
+		.Set_Scanout,
+		.Resource_Flush,
+		.Transfer_To_Host_2D,
+		.Resource_Attach_Backing,
+		.Resource_Detach_Backing,
+		.Get_Capset_Info,
+		.Get_Capset,
+		.Get_Edid,
+		.Resource_Assign_Uuid,
+		.Resource_Create_Blob,
+		.Set_Scanout_Blob,
+		.Ctx_Create,
+		.Ctx_Destroy,
+		.Ctx_Attach_Resource,
+		.Ctx_Detach_Resource,
+		.Resource_Create_3D,
+		.Transfer_To_Host_3D,
+		.Transfer_From_Host_3D,
+		.Submit_3D,
+		.Resource_Map_Blob,
+		.Resource_Unmap_Blob,
+		.Update_Cursor,
+		.Move_Cursor,
+		.Response_Ok_Nodata,
+		.Response_Ok_Display_Info,
+		.Response_Ok_Capset_Info,
+		.Response_Ok_Capset,
+		.Response_Ok_Edid,
+		.Response_Ok_Resource_Uuid,
+		.Response_Ok_Map_Info:
 		return false
 	case .Response_Err_Unspec,
-	     .Response_Err_Out_Of_Memory,
-	     .Response_Err_Invalid_Scanout_Id,
-	     .Response_Err_Invalid_Resource_Id,
-	     .Response_Err_Invalid_Context_Id,
-	     .Response_Err_Invalid_Parameter:
+		.Response_Err_Out_Of_Memory,
+		.Response_Err_Invalid_Scanout_Id,
+		.Response_Err_Invalid_Resource_Id,
+		.Response_Err_Invalid_Context_Id,
+		.Response_Err_Invalid_Parameter:
 		return true
 	}
 	return false
@@ -743,7 +750,7 @@ rect_write :: proc "contextless" (destination: []u8, offset: int, rect: Rect) {
 
 @(private = "file")
 rect_read :: proc "contextless" (source: []u8, offset: int) -> Rect {
-	return Rect{
+	return Rect {
 		x      = byte_order.read_u32_little_endian(source, offset + 0),
 		y      = byte_order.read_u32_little_endian(source, offset + 4),
 		width  = byte_order.read_u32_little_endian(source, offset + 8),
@@ -759,7 +766,7 @@ ctrl_header_encode :: proc "contextless" (header: Ctrl_Header, destination: []u8
 	if _, known := command_type_of_word(u32(header.command_type)); !known {
 		return 0, .Unknown_Command_Type
 	}
-	flags_word := transmute(u32)header.flags
+	flags_word := transmute(u32) header.flags
 	if _, flags_ok := header_flags_of_word(flags_word); !flags_ok {
 		return 0, .Unknown_Header_Flags
 	}
@@ -788,7 +795,7 @@ ctrl_header_decode :: proc "contextless" (source: []u8) -> (header: Ctrl_Header,
 	if source[21] != 0 || source[22] != 0 || source[23] != 0 {
 		return {}, .Non_Zero_Padding
 	}
-	return Ctrl_Header{
+	return Ctrl_Header {
 		command_type = command_type,
 		flags        = flags,
 		fence_id     = byte_order.read_u64_little_endian(source, 8),
@@ -815,11 +822,11 @@ nodata_response_decode :: proc "contextless" (source: []u8) -> (header: Ctrl_Hea
 
 // get_display_info_encode writes a Get_Display_Info command (24 bytes).
 get_display_info_encode :: proc "contextless" (destination: []u8, fence_id: u64 = 0) -> (written: int, problem: Validation_Problem) {
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	return ctrl_header_encode(Ctrl_Header{command_type = .Get_Display_Info, flags = flags, fence_id = fence_id}, destination)
+	return ctrl_header_encode(Ctrl_Header {command_type = .Get_Display_Info, flags = flags, fence_id = fence_id}, destination)
 }
 
 // display_info_response_encode serializes a Response_Ok_Display_Info record (408 bytes).
@@ -833,13 +840,15 @@ display_info_response_encode :: proc "contextless" (response: Display_Info_Respo
 	if problem != .None {
 		return 0, problem
 	}
-	for index in 0 ..< MAX_SCANOUTS {
-		base := CTRL_HEADER_SIZE + index * DISPLAY_ONE_SIZE
+
+	for index in 0..<MAX_SCANOUTS {
+		base  := CTRL_HEADER_SIZE + index * DISPLAY_ONE_SIZE
 		entry := response.displays[index]
 		rect_write(destination, base, entry.rect)
 		byte_order.write_u32_little_endian(destination, base + 16, entry.enabled)
 		byte_order.write_u32_little_endian(destination, base + 20, entry.flags)
 	}
+
 	return RESP_DISPLAY_INFO_SIZE, .None
 }
 
@@ -849,7 +858,7 @@ display_info_response_decode :: proc "contextless" (source: []u8) -> (response: 
 		return {}, header_problem
 	}
 	if command_type_is_error(header.command_type) {
-		return Display_Info_Response{header = header}, .Device_Error_Response
+		return Display_Info_Response {header = header}, .Device_Error_Response
 	}
 	if header.command_type != .Response_Ok_Display_Info {
 		return {}, .Unexpected_Response_Type
@@ -858,14 +867,16 @@ display_info_response_decode :: proc "contextless" (source: []u8) -> (response: 
 		return {}, .Buffer_Too_Short
 	}
 	response.header = header
-	for index in 0 ..< MAX_SCANOUTS {
+
+	for index in 0..<MAX_SCANOUTS {
 		base := CTRL_HEADER_SIZE + index * DISPLAY_ONE_SIZE
-		response.displays[index] = Display_One{
+		response.displays[index] = Display_One {
 			rect    = rect_read(source, base),
 			enabled = byte_order.read_u32_little_endian(source, base + 16),
 			flags   = byte_order.read_u32_little_endian(source, base + 20),
 		}
 	}
+
 	return response, .None
 }
 
@@ -883,11 +894,11 @@ resource_create_2d_encode :: proc "contextless" (resource_id: u32, format: Pixel
 	if len(destination) < RESOURCE_CREATE_2D_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Resource_Create_2D, flags = flags, fence_id = fence_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Resource_Create_2D, flags = flags, fence_id = fence_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -916,12 +927,12 @@ resource_create_2d_decode :: proc "contextless" (source: []u8) -> (request: Reso
 	format := pixel_format_of_word(byte_order.read_u32_little_endian(source, 28)) or {
 		return {}, .Unknown_Pixel_Format
 	}
-	width := byte_order.read_u32_little_endian(source, 32)
+	width  := byte_order.read_u32_little_endian(source, 32)
 	height := byte_order.read_u32_little_endian(source, 36)
 	dimensions_validate(width, height) or dim_problem {
 		return {}, dim_problem
 	}
-	return Resource_Create_2D_Request{
+	return Resource_Create_2D_Request {
 		header      = header,
 		resource_id = resource_id,
 		format      = format,
@@ -938,11 +949,11 @@ resource_unref_encode :: proc "contextless" (resource_id: u32, destination: []u8
 	if len(destination) < RESOURCE_UNREF_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Resource_Unref, flags = flags, fence_id = fence_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Resource_Unref, flags = flags, fence_id = fence_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -969,7 +980,7 @@ resource_unref_decode :: proc "contextless" (source: []u8) -> (request: Resource
 	if byte_order.read_u32_little_endian(source, 28) != 0 {
 		return {}, .Non_Zero_Padding
 	}
-	return Resource_Unref_Request{header = header, resource_id = resource_id}, .None
+	return Resource_Unref_Request {header = header, resource_id = resource_id}, .None
 }
 
 // resource_attach_backing_encode validates and writes a Resource_Attach_Backing
@@ -984,6 +995,7 @@ resource_attach_backing_encode :: proc "contextless" (resource_id: u32, entries:
 	if len(entries) > MAX_BACKING_ENTRIES {
 		return 0, .Too_Many_Backing_Entries
 	}
+
 	for entry in entries {
 		if entry.length == 0 {
 			return 0, .Zero_Backing_Length
@@ -992,26 +1004,29 @@ resource_attach_backing_encode :: proc "contextless" (resource_id: u32, entries:
 			return 0, .Backing_Address_Overflow
 		}
 	}
+
 	total_bytes := RESOURCE_ATTACH_BACKING_HEADER_SIZE + len(entries) * MEM_ENTRY_SIZE
 	if len(destination) < total_bytes {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Resource_Attach_Backing, flags = flags, fence_id = fence_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Resource_Attach_Backing, flags = flags, fence_id = fence_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
 	byte_order.write_u32_little_endian(destination, 24, resource_id)
 	byte_order.write_u32_little_endian(destination, 28, u32(len(entries)))
+
 	for entry, index in entries {
 		base := RESOURCE_ATTACH_BACKING_HEADER_SIZE + index * MEM_ENTRY_SIZE
 		byte_order.write_u64_little_endian(destination, base + 0, entry.address)
 		byte_order.write_u32_little_endian(destination, base + 8, entry.length)
 		byte_order.write_u32_little_endian(destination, base + 12, 0)
 	}
+
 	return total_bytes, .None
 }
 
@@ -1043,10 +1058,11 @@ resource_attach_backing_decode :: proc "contextless" (source: []u8, entries_outp
 	if len(source) < total_bytes || len(entries_output) < int(entry_count) {
 		return {}, 0, 0, .Buffer_Too_Short
 	}
-	for index in 0 ..< int(entry_count) {
-		base := RESOURCE_ATTACH_BACKING_HEADER_SIZE + index * MEM_ENTRY_SIZE
+
+	for index in 0..<int(entry_count) {
+		base    := RESOURCE_ATTACH_BACKING_HEADER_SIZE + index * MEM_ENTRY_SIZE
 		address := byte_order.read_u64_little_endian(source, base + 0)
-		length := byte_order.read_u32_little_endian(source, base + 8)
+		length  := byte_order.read_u32_little_endian(source, base + 8)
 		padding := byte_order.read_u32_little_endian(source, base + 12)
 		if padding != 0 {
 			return {}, 0, 0, .Non_Zero_Padding
@@ -1057,8 +1073,9 @@ resource_attach_backing_decode :: proc "contextless" (source: []u8, entries_outp
 		if address > max(u64) - u64(length) {
 			return {}, 0, 0, .Backing_Address_Overflow
 		}
-		entries_output[index] = Mem_Entry{address = address, length = length}
+		entries_output[index] = Mem_Entry {address = address, length = length}
 	}
+
 	return header, resource_id, entry_count, .None
 }
 
@@ -1080,11 +1097,11 @@ set_scanout_encode :: proc "contextless" (scanout_id, resource_id: u32, rect: Re
 	if len(destination) < SET_SCANOUT_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Set_Scanout, flags = flags, fence_id = fence_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Set_Scanout, flags = flags, fence_id = fence_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -1105,8 +1122,8 @@ set_scanout_decode :: proc "contextless" (source: []u8, resource_width, resource
 	if header.command_type != .Set_Scanout {
 		return {}, .Unexpected_Response_Type
 	}
-	rect := rect_read(source, 24)
-	scanout_id := byte_order.read_u32_little_endian(source, 40)
+	rect        := rect_read(source, 24)
+	scanout_id  := byte_order.read_u32_little_endian(source, 40)
 	resource_id := byte_order.read_u32_little_endian(source, 44)
 	if scanout_id >= MAX_SCANOUTS {
 		return {}, .Scanout_Id_Out_Of_Range
@@ -1120,7 +1137,7 @@ set_scanout_decode :: proc "contextless" (source: []u8, resource_width, resource
 	rect_fits_in_bounds(rect, resource_width, resource_height) or rect_problem {
 		return {}, rect_problem
 	}
-	return Set_Scanout_Request{
+	return Set_Scanout_Request {
 		header      = header,
 		rect        = rect,
 		scanout_id  = scanout_id,
@@ -1142,11 +1159,11 @@ transfer_to_host_2d_encode :: proc "contextless" (resource_id: u32, rect: Rect, 
 	if len(destination) < TRANSFER_TO_HOST_2D_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Transfer_To_Host_2D, flags = flags, fence_id = fence_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Transfer_To_Host_2D, flags = flags, fence_id = fence_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -1168,8 +1185,8 @@ transfer_to_host_2d_decode :: proc "contextless" (source: []u8, resource_width, 
 	if header.command_type != .Transfer_To_Host_2D {
 		return {}, .Unexpected_Response_Type
 	}
-	rect := rect_read(source, 24)
-	offset := byte_order.read_u64_little_endian(source, 40)
+	rect        := rect_read(source, 24)
+	offset      := byte_order.read_u64_little_endian(source, 40)
 	resource_id := byte_order.read_u32_little_endian(source, 48)
 	if byte_order.read_u32_little_endian(source, 52) != 0 {
 		return {}, .Non_Zero_Padding
@@ -1183,7 +1200,7 @@ transfer_to_host_2d_decode :: proc "contextless" (source: []u8, resource_width, 
 	rect_fits_in_bounds(rect, resource_width, resource_height) or rect_problem {
 		return {}, rect_problem
 	}
-	return Transfer_To_Host_2D_Request{
+	return Transfer_To_Host_2D_Request {
 		header      = header,
 		rect        = rect,
 		offset      = offset,
@@ -1205,11 +1222,11 @@ resource_flush_encode :: proc "contextless" (resource_id: u32, rect: Rect, resou
 	if len(destination) < RESOURCE_FLUSH_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Resource_Flush, flags = flags, fence_id = fence_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Resource_Flush, flags = flags, fence_id = fence_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -1230,7 +1247,7 @@ resource_flush_decode :: proc "contextless" (source: []u8, resource_width, resou
 	if header.command_type != .Resource_Flush {
 		return {}, .Unexpected_Response_Type
 	}
-	rect := rect_read(source, 24)
+	rect        := rect_read(source, 24)
 	resource_id := byte_order.read_u32_little_endian(source, 40)
 	if byte_order.read_u32_little_endian(source, 44) != 0 {
 		return {}, .Non_Zero_Padding
@@ -1244,7 +1261,7 @@ resource_flush_decode :: proc "contextless" (source: []u8, resource_width, resou
 	rect_fits_in_bounds(rect, resource_width, resource_height) or rect_problem {
 		return {}, rect_problem
 	}
-	return Resource_Flush_Request{
+	return Resource_Flush_Request {
 		header      = header,
 		rect        = rect,
 		resource_id = resource_id,
@@ -1256,11 +1273,11 @@ get_capset_info_encode :: proc "contextless" (capset_index: u32, destination: []
 	if len(destination) < GET_CAPSET_INFO_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Get_Capset_Info, flags = flags, fence_id = fence_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Get_Capset_Info, flags = flags, fence_id = fence_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -1283,7 +1300,7 @@ get_capset_info_decode :: proc "contextless" (source: []u8) -> (request: Get_Cap
 	if byte_order.read_u32_little_endian(source, 28) != 0 {
 		return {}, .Non_Zero_Padding
 	}
-	return Get_Capset_Info_Request{
+	return Get_Capset_Info_Request {
 		header       = header,
 		capset_index = byte_order.read_u32_little_endian(source, 24),
 	}, .None
@@ -1316,7 +1333,7 @@ capset_info_response_decode :: proc "contextless" (source: []u8) -> (response: C
 		return {}, header_problem
 	}
 	if command_type_is_error(header.command_type) {
-		return Capset_Info_Response{header = header}, .Device_Error_Response
+		return Capset_Info_Response {header = header}, .Device_Error_Response
 	}
 	if header.command_type != .Response_Ok_Capset_Info {
 		return {}, .Unexpected_Response_Type
@@ -1330,9 +1347,9 @@ capset_info_response_decode :: proc "contextless" (source: []u8) -> (response: C
 	if byte_order.read_u32_little_endian(source, 36) != 0 {
 		return {}, .Non_Zero_Padding
 	}
-	return Capset_Info_Response{
-		header             = header,
-		capset_id          = capset_id,
+	return Capset_Info_Response {
+		header    = header,
+		capset_id = capset_id,
 		capset_max_version = byte_order.read_u32_little_endian(source, 28),
 		capset_max_size    = byte_order.read_u32_little_endian(source, 32),
 	}, .None
@@ -1353,19 +1370,21 @@ ctx_create_encode :: proc "contextless" (ctx_id: u32, capset_id: Capset_Id, debu
 	if len(destination) < CTX_CREATE_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Ctx_Create, flags = flags, fence_id = fence_id, ctx_id = ctx_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Ctx_Create, flags = flags, fence_id = fence_id, ctx_id = ctx_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
 	byte_order.write_u32_little_endian(destination, 24, u32(len(debug_name)))
 	byte_order.write_u32_little_endian(destination, 28, u32(capset_id) & CONTEXT_INIT_CAPSET_ID_MASK)
-	for index in 0 ..< CTX_CREATE_NAME_BYTES {
-		destination[32 + index] = index < len(debug_name) ? debug_name[index] : 0
+
+	for index in 0..<CTX_CREATE_NAME_BYTES {
+		destination[32 + index] = index < len(debug_name) ?debug_name[index]: 0
 	}
+
 	return CTX_CREATE_SIZE, .None
 }
 
@@ -1394,12 +1413,14 @@ ctx_create_decode :: proc "contextless" (source: []u8) -> (request: Ctx_Create_R
 	capset_id := capset_id_of_word(context_init & CONTEXT_INIT_CAPSET_ID_MASK) or {
 		return {}, .Unknown_Capset_Id
 	}
-	request.header = header
-	request.capset_id = capset_id
+	request.header      = header
+	request.capset_id   = capset_id
 	request.name_length = name_length
-	for index in 0 ..< CTX_CREATE_NAME_BYTES {
+
+	for index in 0..<CTX_CREATE_NAME_BYTES {
 		request.debug_name[index] = source[32 + index]
 	}
+
 	return request, .None
 }
 
@@ -1408,11 +1429,11 @@ ctx_destroy_encode :: proc "contextless" (ctx_id: u32, destination: []u8, fence_
 	if ctx_id == 0 {
 		return 0, .Zero_Context_Id
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	return ctrl_header_encode(Ctrl_Header{command_type = .Ctx_Destroy, flags = flags, fence_id = fence_id, ctx_id = ctx_id}, destination)
+	return ctrl_header_encode(Ctrl_Header {command_type = .Ctx_Destroy, flags = flags, fence_id = fence_id, ctx_id = ctx_id}, destination)
 }
 
 // ctx_destroy_decode validates and decodes a 24-byte Ctx_Destroy command.
@@ -1452,11 +1473,11 @@ ctx_resource_encode :: proc "contextless" (command_type: Command_Type, ctx_id, r
 	if len(destination) < CTX_RESOURCE_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = command_type, flags = flags, fence_id = fence_id, ctx_id = ctx_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = command_type, flags = flags, fence_id = fence_id, ctx_id = ctx_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -1486,7 +1507,7 @@ ctx_resource_decode :: proc "contextless" (source: []u8) -> (request: Ctx_Resour
 	if byte_order.read_u32_little_endian(source, 28) != 0 {
 		return {}, .Non_Zero_Padding
 	}
-	return Ctx_Resource_Request{header = header, resource_id = resource_id}, .None
+	return Ctx_Resource_Request {header = header, resource_id = resource_id}, .None
 }
 
 // get_capset_encode writes a Get_Capset command (32 bytes) that asks for the
@@ -1498,11 +1519,11 @@ get_capset_encode :: proc "contextless" (capset_id: Capset_Id, capset_version: u
 	if len(destination) < GET_CAPSET_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Get_Capset, flags = flags, fence_id = fence_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Get_Capset, flags = flags, fence_id = fence_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -1525,7 +1546,7 @@ get_capset_decode :: proc "contextless" (source: []u8) -> (request: Get_Capset_R
 	capset_id := capset_id_of_word(byte_order.read_u32_little_endian(source, 24)) or {
 		return {}, .Unknown_Capset_Id
 	}
-	return Get_Capset_Request{
+	return Get_Capset_Request {
 		header         = header,
 		capset_id      = capset_id,
 		capset_version = byte_order.read_u32_little_endian(source, 28),
@@ -1559,7 +1580,7 @@ capset_response_decode :: proc "contextless" (source: []u8) -> (response: Capset
 		return {}, header_problem
 	}
 	if command_type_is_error(header.command_type) {
-		return Capset_Response{header = header}, .Device_Error_Response
+		return Capset_Response {header = header}, .Device_Error_Response
 	}
 	if header.command_type != .Response_Ok_Capset {
 		return {}, .Unexpected_Response_Type
@@ -1567,7 +1588,7 @@ capset_response_decode :: proc "contextless" (source: []u8) -> (response: Capset
 	if len(source) - CTRL_HEADER_SIZE > MAX_CAPSET_DATA_BYTES {
 		return {}, .Capset_Data_Too_Large
 	}
-	return Capset_Response{header = header, data = source[CTRL_HEADER_SIZE:]}, .None
+	return Capset_Response {header = header, data = source[CTRL_HEADER_SIZE:]}, .None
 }
 
 // resource_map_blob_encode writes a Resource_Map_Blob command (40 bytes): the
@@ -1582,11 +1603,11 @@ resource_map_blob_encode :: proc "contextless" (resource_id: u32, offset: u64, d
 	if len(destination) < RESOURCE_MAP_BLOB_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Resource_Map_Blob, flags = flags, fence_id = fence_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Resource_Map_Blob, flags = flags, fence_id = fence_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -1618,7 +1639,7 @@ resource_map_blob_decode :: proc "contextless" (source: []u8) -> (request: Resou
 	if offset % MAP_BLOB_OFFSET_ALIGNMENT != 0 {
 		return {}, .Misaligned_Offset
 	}
-	return Resource_Map_Blob_Request{header = header, resource_id = resource_id, offset = offset}, .None
+	return Resource_Map_Blob_Request {header = header, resource_id = resource_id, offset = offset}, .None
 }
 
 // map_info_response_encode writes a Response_Ok_Map_Info (32 bytes).
@@ -1646,7 +1667,7 @@ map_info_response_decode :: proc "contextless" (source: []u8) -> (response: Map_
 		return {}, header_problem
 	}
 	if command_type_is_error(header.command_type) {
-		return Map_Info_Response{header = header}, .Device_Error_Response
+		return Map_Info_Response {header = header}, .Device_Error_Response
 	}
 	if header.command_type != .Response_Ok_Map_Info {
 		return {}, .Unexpected_Response_Type
@@ -1660,7 +1681,7 @@ map_info_response_decode :: proc "contextless" (source: []u8) -> (response: Map_
 	if byte_order.read_u32_little_endian(source, 28) != 0 {
 		return {}, .Non_Zero_Padding
 	}
-	return Map_Info_Response{header = header, cache = cache}, .None
+	return Map_Info_Response {header = header, cache = cache}, .None
 }
 
 // resource_unmap_blob_encode writes a Resource_Unmap_Blob command (32 bytes).
@@ -1671,11 +1692,11 @@ resource_unmap_blob_encode :: proc "contextless" (resource_id: u32, destination:
 	if len(destination) < RESOURCE_UNMAP_BLOB_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Resource_Unmap_Blob, flags = flags, fence_id = fence_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Resource_Unmap_Blob, flags = flags, fence_id = fence_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -1702,7 +1723,7 @@ resource_unmap_blob_decode :: proc "contextless" (source: []u8) -> (request: Res
 	if byte_order.read_u32_little_endian(source, 28) != 0 {
 		return {}, .Non_Zero_Padding
 	}
-	return Resource_Unmap_Blob_Request{header = header, resource_id = resource_id}, .None
+	return Resource_Unmap_Blob_Request {header = header, resource_id = resource_id}, .None
 }
 
 // blob_rules_check refuses the blob forms that the device cannot honour: a
@@ -1751,7 +1772,7 @@ resource_create_blob_encode :: proc "contextless" (
 	if _, memory_ok := blob_memory_of_word(u32(blob_memory)); !memory_ok {
 		return 0, .Unknown_Blob_Memory
 	}
-	flags_word := transmute(u32)blob_flags
+	flags_word := transmute(u32) blob_flags
 	if _, flags_ok := blob_flags_of_word(flags_word); !flags_ok {
 		return 0, .Unknown_Blob_Flags
 	}
@@ -1767,11 +1788,11 @@ resource_create_blob_encode :: proc "contextless" (
 	if len(destination) < RESOURCE_CREATE_BLOB_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	header_flags := Header_Flags{}
+	header_flags := Header_Flags {}
 	if fence_id != 0 {
 		header_flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Resource_Create_Blob, flags = header_flags, fence_id = fence_id, ctx_id = ctx_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Resource_Create_Blob, flags = header_flags, fence_id = fence_id, ctx_id = ctx_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -1813,11 +1834,11 @@ resource_create_blob_decode :: proc "contextless" (source: []u8) -> (request: Re
 		return {}, rules_problem
 	}
 	blob_id := byte_order.read_u64_little_endian(source, 40)
-	size := byte_order.read_u64_little_endian(source, 48)
+	size    := byte_order.read_u64_little_endian(source, 48)
 	if size == 0 {
 		return {}, .Zero_Blob_Size
 	}
-	return Resource_Create_Blob_Request{
+	return Resource_Create_Blob_Request {
 		header      = header,
 		resource_id = resource_id,
 		blob_memory = blob_memory,
@@ -1841,11 +1862,11 @@ submit_3d_header_encode :: proc "contextless" (ctx_id: u32, payload_bytes: int, 
 	if len(destination) < SUBMIT_3D_HEADER_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Submit_3D, flags = flags, fence_id = fence_id, ctx_id = ctx_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Submit_3D, flags = flags, fence_id = fence_id, ctx_id = ctx_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -1900,7 +1921,7 @@ submit_3d_decode :: proc "contextless" (source: []u8) -> (frame: Submit_3D_Frame
 	if len(source) < total_bytes {
 		return {}, .Buffer_Too_Short
 	}
-	return Submit_3D_Frame{
+	return Submit_3D_Frame {
 		header  = header,
 		payload = source[SUBMIT_3D_HEADER_SIZE:total_bytes],
 	}, .None
@@ -1934,11 +1955,11 @@ set_scanout_blob_encode :: proc "contextless" (
 	if len(destination) < SET_SCANOUT_BLOB_SIZE {
 		return 0, .Buffer_Too_Short
 	}
-	flags := Header_Flags{}
+	flags := Header_Flags {}
 	if fence_id != 0 {
 		flags = {.Fence}
 	}
-	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Set_Scanout_Blob, flags = flags, fence_id = fence_id}, destination)
+	_, problem = ctrl_header_encode(Ctrl_Header {command_type = .Set_Scanout_Blob, flags = flags, fence_id = fence_id}, destination)
 	if problem != .None {
 		return 0, problem
 	}
@@ -1949,10 +1970,12 @@ set_scanout_blob_encode :: proc "contextless" (
 	byte_order.write_u32_little_endian(destination, 52, height)
 	byte_order.write_u32_little_endian(destination, 56, u32(format))
 	byte_order.write_u32_little_endian(destination, 60, 0)
-	for plane in 0 ..< 4 {
+
+	for plane in 0..<4 {
 		byte_order.write_u32_little_endian(destination, 64 + plane * 4, strides[plane])
 		byte_order.write_u32_little_endian(destination, 80 + plane * 4, offsets[plane])
 	}
+
 	return SET_SCANOUT_BLOB_SIZE, .None
 }
 
@@ -1967,13 +1990,13 @@ set_scanout_blob_decode :: proc "contextless" (source: []u8) -> (request: Set_Sc
 	if header.command_type != .Set_Scanout_Blob {
 		return {}, .Unexpected_Response_Type
 	}
-	rect := rect_read(source, 24)
-	scanout_id := byte_order.read_u32_little_endian(source, 40)
+	rect        := rect_read(source, 24)
+	scanout_id  := byte_order.read_u32_little_endian(source, 40)
 	resource_id := byte_order.read_u32_little_endian(source, 44)
-	width := byte_order.read_u32_little_endian(source, 48)
-	height := byte_order.read_u32_little_endian(source, 52)
+	width       := byte_order.read_u32_little_endian(source, 48)
+	height      := byte_order.read_u32_little_endian(source, 52)
 	format_word := byte_order.read_u32_little_endian(source, 56)
-	padding := byte_order.read_u32_little_endian(source, 60)
+	padding     := byte_order.read_u32_little_endian(source, 60)
 	if scanout_id >= MAX_SCANOUTS {
 		return {}, .Scanout_Id_Out_Of_Range
 	}
@@ -1994,11 +2017,13 @@ set_scanout_blob_decode :: proc "contextless" (source: []u8) -> (request: Set_Sc
 	}
 	strides: [4]u32
 	offsets: [4]u32
-	for plane in 0 ..< 4 {
+
+	for plane in 0..<4 {
 		strides[plane] = byte_order.read_u32_little_endian(source, 64 + plane * 4)
 		offsets[plane] = byte_order.read_u32_little_endian(source, 80 + plane * 4)
 	}
-	return Set_Scanout_Blob_Request{
+
+	return Set_Scanout_Blob_Request {
 		header      = header,
 		rect        = rect,
 		scanout_id  = scanout_id,
@@ -2037,11 +2062,11 @@ venus_capset_decode :: proc "contextless" (source: []u8) -> (config: Venus_Capse
 	if supports_blob_id_0 > 1 {
 		return {}, .Invalid_Venus_Capset
 	}
-	return Venus_Capset_Config{
-		wire_format_version                       = byte_order.read_u32_little_endian(source, 0),
-		vk_xml_version                            = byte_order.read_u32_little_endian(source, 4),
+	return Venus_Capset_Config {
+		wire_format_version = byte_order.read_u32_little_endian(source, 0),
+		vk_xml_version      = byte_order.read_u32_little_endian(source, 4),
 		vk_ext_command_serialization_spec_version = byte_order.read_u32_little_endian(source, 8),
 		vk_mesa_venus_protocol_spec_version       = byte_order.read_u32_little_endian(source, 12),
-		supports_blob_id_0                        = supports_blob_id_0,
+		supports_blob_id_0 = supports_blob_id_0,
 	}, .None
 }

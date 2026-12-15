@@ -78,10 +78,12 @@ site_headline :: proc(title: string) -> string {
 // site_html_unescape gives the text of an attribute that html_escape wrote.
 site_html_unescape :: proc(text: string) -> string {
 	result := text
-	pairs := [5][2]string{{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}, {"&#39;", "'"}, {"&amp;", "&"}}
+	pairs  := [5][2]string {{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}, {"&#39;", "'"}, {"&amp;", "&"}}
+
 	for pair in pairs {
 		result = rt.str_replace_all(result, pair[0], pair[1])
 	}
+
 	return result
 }
 
@@ -102,18 +104,22 @@ site_license_address :: proc(site: ^Site) -> string {
 // <holder>": the words after the mark and the years, with no final period.
 // It gives "" when no word is left.
 site_copyright_holder :: proc(line: string) -> string {
-	rest := rt.str_trim_space(line)
-	rest = rt.str_trim_prefix(rest, "Copyright")
-	rest = rt.str_trim_space(rest)
-	marks := [3]string{"(c)", "(C)", "©"}
+	rest  := rt.str_trim_space(line)
+	rest   = rt.str_trim_prefix(rest, "Copyright")
+	rest   = rt.str_trim_space(rest)
+	marks := [3]string {"(c)", "(C)", "©"}
+
 	for copyright_mark in marks {
 		rest = rt.str_trim_space(rt.str_trim_prefix(rest, copyright_mark))
 	}
+
 	// The years: digits, "-", "," and spaces, as "2025-2026, 2027".
 	index := 0
+
 	for index < len(rest) && ((rest[index] >= '0' && rest[index] <= '9') || rest[index] == '-' || rest[index] == ',' || rest[index] == ' ') {
 		index += 1
 	}
+
 	return rt.str_trim_right(rt.str_trim_space(rest[index:]), ".")
 }
 
@@ -130,8 +136,8 @@ site_account_address :: proc() -> string {
 // "Copyright" of LICENSE and the account that owns the repository, or the
 // system and its repository when LICENSE names no holder.
 site_feed_author :: proc(site: ^Site, b: ^strings.Builder) {
-	name := site.author != "" ? site.author : SITE_SYSTEM_NAME
-	address := site.author != "" ? site_account_address() : checks.REPOSITORY_ADDRESS
+	name    := site.author != "" ?site.author: SITE_SYSTEM_NAME
+	address := site.author != "" ?site_account_address(): checks.REPOSITORY_ADDRESS
 	rt.sb_write(b, "<author><name>")
 	site_xml_escape(b, name)
 	rt.sb_write(b, "</name><uri>")
@@ -154,6 +160,7 @@ site_guide_index :: proc(site: ^Site, p: string) -> int {
 			return index
 		}
 	}
+
 	return -1
 }
 
@@ -203,7 +210,7 @@ site_head_metadata :: proc(site: ^Site, page: Site_Page, b: ^strings.Builder) {
 	rt.sb_write(b, "<link rel=\"canonical\" href=\"")
 	foundation.html_escape(b, page_address)
 	rt.sb_write(b, "\">\n")
-	meta(b, "og:type", site_guide_index(site, page.path) >= 0 ? "article" : "website")
+	meta(b, "og:type", site_guide_index(site, page.path) >= 0 ?"article": "website")
 	meta(b, "og:site_name", SITE_SYSTEM_NAME)
 	meta(b, "og:title", page.title)
 	meta(b, "og:description", page.description)
@@ -231,7 +238,7 @@ Site_Json_Object :: struct {
 
 site_json_open :: proc(builder: ^strings.Builder, type_name: string, id: string = "") -> Site_Json_Object {
 	rt.sb_write_byte(builder, '{')
-	object := Site_Json_Object{builder = builder, first = true}
+	object := Site_Json_Object {builder = builder, first = true}
 	if type_name != "" {
 		site_json_text(&object, "@type", type_name)
 	}
@@ -289,8 +296,9 @@ Site_Shown_Picture :: struct {
 // picture.
 site_shown_pictures :: proc(page: Site_Page) -> []Site_Shown_Picture {
 	pictures := rt.arr_make(Site_Shown_Picture)
-	folder := page.path[:max(rt.str_last_index_byte(page.path, '/'), 0)]
-	rest := page.body
+	folder   := page.path[:max(rt.str_last_index_byte(page.path, '/'), 0)]
+	rest     := page.body
+
 	for {
 		start := rt.str_index(rest, "<img ")
 		if start < 0 {
@@ -300,30 +308,33 @@ site_shown_pictures :: proc(page: Site_Page) -> []Site_Shown_Picture {
 		if end < 0 {
 			break
 		}
-		tag := rest[start:start + end]
-		rest = rest[start + end:]
+		tag    := rest[start:start + end]
+		rest    = rest[start + end:]
 		source := site_first_attribute_value(tag, "src=\"")
 		if source == "" || source == "\x00" || rt.str_has_prefix(source, "https://") || rt.str_has_prefix(source, "http://") {
 			continue
 		}
-		picture := Site_Shown_Picture{
+		picture := Site_Shown_Picture {
 			path    = site_path_join(folder, source),
 			caption = site_html_unescape(site_first_attribute_value(tag, "alt=\"")),
 		}
 		width_ok, height_ok: bool
-		picture.width, width_ok = site_decimal(site_first_attribute_value(tag, "width=\""))
+		picture.width, width_ok   = site_decimal(site_first_attribute_value(tag, "width=\""))
 		picture.height, height_ok = site_decimal(site_first_attribute_value(tag, "height=\""))
 		if !width_ok || !height_ok {
 			continue
 		}
 		known := false
+
 		for other in rt.arr_slice(&pictures) {
 			known = known || other.path == picture.path
 		}
+
 		if !known {
 			rt.arr_push(&pictures, picture)
 		}
 	}
+
 	return rt.arr_slice(&pictures)
 }
 
@@ -331,7 +342,7 @@ site_shown_pictures :: proc(page: Site_Page) -> []Site_Shown_Picture {
 // element, or "".
 site_first_attribute_value :: proc(tag, attribute: string) -> string {
 	values := site_attribute_values(tag, attribute)
-	return len(values) > 0 ? values[0] : ""
+	return len(values) > 0 ?values[0]: ""
 }
 
 // site_decimal reads a whole number of decimal digits.
@@ -339,12 +350,14 @@ site_decimal :: proc(text: string) -> (value: int, ok: bool) {
 	if text == "" || len(text) > 9 {
 		return 0, false
 	}
-	for character in transmute([]u8)text {
+
+	for character in transmute([]u8) text {
 		if character < '0' || character > '9' {
 			return 0, false
 		}
 		value = value * 10 + int(character - '0')
 	}
+
 	return value, true
 }
 
@@ -352,19 +365,19 @@ site_decimal :: proc(text: string) -> (value: int, ok: bool) {
 // "The graph of each page"). Each node is built from the data that the
 // page shows; nodes name each other by their ids.
 site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
-	address := site.address
-	website_id := foundation.join(site_page_address(address, SITE_PAGE), "#website")
-	system_id := foundation.join(site_page_address(address, SITE_PAGE), "#system")
-	source_id := foundation.join(site_page_address(address, SITE_PAGE), "#source")
-	card_id := foundation.join(site_page_address(address, SITE_PAGE), "#card")
-	author_id := site.author != "" ? foundation.join(site_page_address(address, SITE_PAGE), "#author") : ""
-	page_address := site_page_address(address, page.path)
-	page_id := foundation.join(page_address, "#page")
+	address       := site.address
+	website_id    := foundation.join(site_page_address(address, SITE_PAGE), "#website")
+	system_id     := foundation.join(site_page_address(address, SITE_PAGE), "#system")
+	source_id     := foundation.join(site_page_address(address, SITE_PAGE), "#source")
+	card_id       := foundation.join(site_page_address(address, SITE_PAGE), "#card")
+	author_id     := site.author != "" ?foundation.join(site_page_address(address, SITE_PAGE), "#author"): ""
+	page_address  := site_page_address(address, page.path)
+	page_id       := foundation.join(page_address, "#page")
 	breadcrumb_id := foundation.join(page_address, "#breadcrumb")
-	license := site_license_address(site)
+	license       := site_license_address(site)
 	home_description := site_description_cut(site.readme.lead)
-	is_guide := site_guide_index(site, page.path) >= 0
-	pictures := site_shown_pictures(page)
+	is_guide         := site_guide_index(site, page.path) >= 0
+	pictures         := site_shown_pictures(page)
 
 	b := rt.sb_make()
 	rt.sb_write(&b, "{\"@context\":\"https://schema.org\",\"@graph\":[")
@@ -445,6 +458,7 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 		site_json_text(&node, "caption", site.readme.mark_description)
 		site_json_close(&node)
 	}
+
 	// The pictures that the page shows.
 	for picture in pictures {
 		rt.sb_write_byte(&b, ',')
@@ -474,7 +488,7 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 	{
 		rt.sb_write_byte(&b, ',')
 		is_collection := page.is_index && page.path != SITE_PAGE
-		node := site_json_open(&b, is_collection ? "CollectionPage" : "WebPage", page_id)
+		node := site_json_open(&b, is_collection ?"CollectionPage": "WebPage", page_id)
 		site_json_text(&node, "url", page_address)
 		site_json_text(&node, "name", page.title)
 		site_json_text(&node, "description", page.description)
@@ -490,6 +504,7 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 		if len(pictures) > 0 {
 			site_json_key(&node, "image")
 			rt.sb_write_byte(&b, '[')
+
 			for picture, index in pictures {
 				if index > 0 {
 					rt.sb_write_byte(&b, ',')
@@ -498,6 +513,7 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 				site_json_text(&reference, "@id", site_file_address(address, picture.path))
 				site_json_close(&reference)
 			}
+
 			rt.sb_write_byte(&b, ']')
 		}
 		site_json_close(&node)
@@ -508,6 +524,7 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 		node := site_json_open(&b, "BreadcrumbList", breadcrumb_id)
 		site_json_key(&node, "itemListElement")
 		rt.sb_write_byte(&b, '[')
+
 		for crumb, index in page.crumbs {
 			item := site_json_open(&b, "ListItem")
 			site_json_number(&item, "position", index + 1)
@@ -516,6 +533,7 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 			site_json_close(&item)
 			rt.sb_write_byte(&b, ',')
 		}
+
 		last_item := site_json_open(&b, "ListItem")
 		site_json_number(&last_item, "position", len(page.crumbs) + 1)
 		site_json_text(&last_item, "name", page.title)
@@ -554,22 +572,25 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 		if is_index {
 			site_json_key(&node, "hasPart")
 			rt.sb_write_byte(&b, '[')
+
 			for group, group_index in site.glossary.groups {
 				if group_index > 0 {
 					rt.sb_write_byte(&b, ',')
 				}
 				group_address := site_page_address(address, site_glossary_group_page(group.id))
-				group_entity := foundation.join(group_address, "#terms")
+				group_entity  := foundation.join(group_address, "#terms")
 				part := site_json_open(&b, "DefinedTermSet", group_entity)
 				site_json_text(&part, "name", group.name)
 				site_json_text(&part, "url", group_address)
 				site_json_close(&part)
 			}
+
 			rt.sb_write_byte(&b, ']')
 		} else {
 			site_json_key(&node, "hasDefinedTerm")
 			rt.sb_write_byte(&b, '[')
 			written_terms := 0
+
 			for term in site.terms {
 				if term.page != page.path {
 					continue
@@ -578,14 +599,15 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 					rt.sb_write_byte(&b, ',')
 				}
 				written_terms += 1
-				term_address := foundation.join(site_page_address(address, term.page), "#", term.id)
-				term_node := site_json_open(&b, "DefinedTerm", term_address)
+				term_address  := foundation.join(site_page_address(address, term.page), "#", term.id)
+				term_node     := site_json_open(&b, "DefinedTerm", term_address)
 				site_json_text(&term_node, "name", term.name)
 				site_json_text(&term_node, "description", site_plain_text(term.definition))
 				site_json_text(&term_node, "url", term_address)
 				site_json_reference(&term_node, "inDefinedTermSet", main_entity)
 				site_json_close(&term_node)
 			}
+
 			rt.sb_write_byte(&b, ']')
 		}
 		site_json_close(&node)
@@ -594,14 +616,17 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 		node := site_json_open(&b, "ItemList", main_entity)
 		site_json_text(&node, "name", page.title)
 		modules := site.reference.modules
-		count := 0
+		count   := 0
+
 		for item in modules {
-			count += site_page_exists(site, item.page) ? 1 : 0
+			count += site_page_exists(site, item.page) ?1: 0
 		}
+
 		site_json_number(&node, "numberOfItems", count)
 		site_json_key(&node, "itemListElement")
 		rt.sb_write_byte(&b, '[')
 		position := 0
+
 		for item in modules {
 			if !site_page_exists(site, item.page) {
 				continue
@@ -609,13 +634,14 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 			if position > 0 {
 				rt.sb_write_byte(&b, ',')
 			}
-			position += 1
+			position  += 1
 			list_item := site_json_open(&b, "ListItem")
 			site_json_number(&list_item, "position", position)
 			site_json_text(&list_item, "name", item.build.name)
 			site_json_text(&list_item, "url", site_page_address(address, item.page))
 			site_json_close(&list_item)
 		}
+
 		rt.sb_write_byte(&b, ']')
 		site_json_close(&node)
 	case page.path == site_section_page(.News) && len(site.news) > 0:
@@ -631,6 +657,7 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 		site_json_reference(&node, "about", system_id)
 		site_json_key(&node, "blogPost")
 		rt.sb_write_byte(&b, '[')
+
 		for item, index in site.news {
 			if index > 0 {
 				rt.sb_write_byte(&b, ',')
@@ -657,6 +684,7 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 			}
 			site_json_close(&post)
 		}
+
 		rt.sb_write_byte(&b, ']')
 		site_json_close(&node)
 	}
@@ -671,13 +699,16 @@ site_structured_data :: proc(site: ^Site, page: Site_Page) -> string {
 // foot, and the tool does not read the history of their sources.
 site_sitemap :: proc(site: ^Site) -> string {
 	paths := rt.arr_make(string)
+
 	for page in rt.arr_slice(&site.pages) {
 		rt.arr_push(&paths, page.path)
 	}
+
 	paths_slice := rt.arr_slice(&paths)
 	rt.str_sort(paths_slice)
 	b := rt.sb_make()
 	rt.sb_write(&b, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+
 	for page_path in paths_slice {
 		rt.sb_write(&b, "<url><loc>")
 		site_xml_escape(&b, site_page_address(site.address, page_path))
@@ -695,6 +726,7 @@ site_sitemap :: proc(site: ^Site) -> string {
 		}
 		rt.sb_write(&b, "</url>\n")
 	}
+
 	rt.sb_write(&b, "</urlset>\n")
 	return rt.sb_str(&b)
 }
@@ -713,7 +745,7 @@ site_robots :: proc(site: ^Site) -> string {
 // master: a release is never renamed, so the id never changes, also when
 // the site gets an address.
 site_releases_feed :: proc(site: ^Site) -> string {
-	types := checks.CHANGE_TYPES
+	types    := checks.CHANGE_TYPES
 	releases := site.changelog.releases
 	changelog_address := foundation.join(checks.REPOSITORY_ADDRESS, "/blob/master/", checks.CHANGELOG_FILE)
 	b := rt.sb_make()
@@ -743,6 +775,7 @@ site_releases_feed :: proc(site: ^Site) -> string {
 	rt.sb_write(&b, "<icon>")
 	rt.sb_write(&b, site_feed_address(site, resources.SITE_PICTURE_FOLDER + "/" + resources.SITE_ICON_192))
 	rt.sb_write(&b, "</icon>\n")
+
 	for changelog_release in releases {
 		number := checks.release_number_text(changelog_release.number)
 		anchor := site_release_id(number)
@@ -770,8 +803,9 @@ site_releases_feed :: proc(site: ^Site) -> string {
 		}
 		// The content is the HTML of the page of the releases for this
 		// release, as a text: its markup is escaped once more.
-		html := rt.sb_make()
+		html       := rt.sb_make()
 		type_index := -1
+
 		for entry in changelog_release.entries {
 			if entry.type_index != type_index {
 				if type_index >= 0 {
@@ -786,6 +820,7 @@ site_releases_feed :: proc(site: ^Site) -> string {
 			site_inline(&html, checks.entry_joined(entry.lines))
 			rt.sb_write(&html, "</li>")
 		}
+
 		if type_index >= 0 {
 			rt.sb_write(&html, "</ul>")
 		}
@@ -793,6 +828,7 @@ site_releases_feed :: proc(site: ^Site) -> string {
 		site_xml_escape(&b, rt.sb_str(&html))
 		rt.sb_write(&b, "</content>\n</entry>\n")
 	}
+
 	rt.sb_write(&b, "</feed>\n")
 	return rt.sb_str(&b)
 }
@@ -801,7 +837,7 @@ site_releases_feed :: proc(site: ^Site) -> string {
 // of the site for a browser that installs it or shows it in a list. Its
 // addresses are relative to the manifest, so it needs no address.
 site_manifest :: proc(site: ^Site) -> string {
-	b := rt.sb_make()
+	b    := rt.sb_make()
 	node := site_json_open(&b, "")
 	site_json_text(&node, "name", SITE_SYSTEM_NAME)
 	site_json_text(&node, "short_name", SITE_SYSTEM_NAME)
@@ -816,6 +852,7 @@ site_manifest :: proc(site: ^Site) -> string {
 	site_json_text(&node, "theme_color", site_color(site_dark_colors().background))
 	site_json_key(&node, "icons")
 	rt.sb_write_byte(&b, '[')
+
 	// The size of each icon is the size of its row of the table of the uses
 	// of the mark.
 	for icon, icon_index in site_manifest_icons {
@@ -828,9 +865,10 @@ site_manifest :: proc(site: ^Site) -> string {
 		site_json_text(&entry, "src", foundation.join(resources.SITE_PICTURE_FOLDER, "/", icon.file_name))
 		site_json_text(&entry, "sizes", rt.fmt2("{}x{}", icon_width, icon_height))
 		site_json_text(&entry, "type", "image/png")
-		site_json_text(&entry, "purpose", icon.maskable ? "maskable" : "any")
+		site_json_text(&entry, "purpose", icon.maskable ?"maskable": "any")
 		site_json_close(&entry)
 	}
+
 	rt.sb_write_byte(&b, ']')
 	site_json_close(&node)
 	rt.sb_write_byte(&b, '\n')
@@ -867,8 +905,10 @@ site_language_model_index :: proc(site: ^Site) -> string {
 		rt.sb_write_byte(b, '\n')
 	}
 	pages := rt.arr_slice(&site.pages)
+
 	for section in Site_Section {
 		heading_written := false
+
 		for page in pages {
 			is_module_page := rt.str_has_prefix(page.path, SITE_MODULES_FOLDER + "/") && page.path != site_page_file(SITE_MODULES_FOLDER)
 			if page.section != section || is_module_page {
@@ -883,7 +923,9 @@ site_language_model_index :: proc(site: ^Site) -> string {
 			line(site, &b, page)
 		}
 	}
+
 	optional_written := false
+
 	for page in pages {
 		if !rt.str_has_prefix(page.path, SITE_MODULES_FOLDER + "/") || page.path == site_page_file(SITE_MODULES_FOLDER) {
 			continue
@@ -894,6 +936,7 @@ site_language_model_index :: proc(site: ^Site) -> string {
 		}
 		line(site, &b, page)
 	}
+
 	return rt.sb_str(&b)
 }
 
@@ -909,9 +952,10 @@ site_png_is_opaque :: proc(data: []u8) -> bool {
 		return false
 	}
 	offset := 8
+
 	for offset + 8 <= len(data) {
-		length := int(data[offset]) << 24 | int(data[offset + 1]) << 16 | int(data[offset + 2]) << 8 | int(data[offset + 3])
-		chunk_type := transmute(string)data[offset + 4:offset + 8]
+		length     := int(data[offset]) << 24 | int(data[offset + 1]) << 16 | int(data[offset + 2]) << 8 | int(data[offset + 3])
+		chunk_type := transmute(string) data[offset + 4:offset + 8]
 		if chunk_type == "tRNS" {
 			return false
 		}
@@ -920,6 +964,7 @@ site_png_is_opaque :: proc(data: []u8) -> bool {
 		}
 		offset += 12 + length
 	}
+
 	return true
 }
 
@@ -927,12 +972,12 @@ site_png_is_opaque :: proc(data: []u8) -> bool {
 // a page with this property, as the head writes it.
 site_meta_content :: proc(html, property: string) -> (value: string, found: bool) {
 	prefix := foundation.join("<meta property=\"", property, "\" content=\"")
-	start := rt.str_index(html, prefix)
+	start  := rt.str_index(html, prefix)
 	if start < 0 {
 		return "", false
 	}
 	rest := html[start + len(prefix):]
-	end := rt.str_index_byte(rest, '"')
+	end  := rt.str_index_byte(rest, '"')
 	if end < 0 {
 		return "", false
 	}
@@ -943,7 +988,8 @@ site_meta_content :: proc(html, property: string) -> (value: string, found: bool
 // page.
 site_structured_data_texts :: proc(html: string) -> []string {
 	texts := rt.arr_make(string)
-	rest := html
+	rest  := html
+
 	for {
 		start := rt.str_index(rest, SITE_STRUCTURED_DATA_OPEN)
 		if start < 0 {
@@ -958,6 +1004,7 @@ site_structured_data_texts :: proc(html: string) -> []string {
 		rt.arr_push(&texts, rest[:end])
 		rest = rest[end:]
 	}
+
 	return rt.arr_slice(&texts)
 }
 
@@ -977,12 +1024,14 @@ site_structured_data_walk :: proc(tape: ^json.Tape, value: json.Value_Index, def
 			}
 		}
 		_, child, has_pair := json.tape_object_first(tape, value)
+
 		for has_pair {
 			site_structured_data_walk(tape, child, defined, referenced)
 			_, child, has_pair = json.tape_object_next(tape, value, child)
 		}
 	} else if kind == .Array {
 		child, has_elem := json.tape_array_first(tape, value)
+
 		for has_elem {
 			site_structured_data_walk(tape, child, defined, referenced)
 			child, has_elem = json.tape_array_next(tape, value, child)
@@ -995,7 +1044,7 @@ site_structured_data_walk :: proc(tape: ^json.Tape, value: json.Value_Index, def
 // a node of the graph or the address of a page of the site.
 site_structured_data_problems :: proc(text: string, page_addresses: collections.Map(string, bool)) -> []string {
 	addresses_map := page_addresses
-	problems := rt.arr_make(string)
+	problems      := rt.arr_make(string)
 	tape := rt.json_parse(text) or {
 		rt.arr_push(&problems, "the JSON-LD does not parse")
 		return rt.arr_slice(&problems)
@@ -1017,14 +1066,16 @@ site_structured_data_problems :: proc(text: string, page_addresses: collections.
 	if graph, has_graph := json.tape_object_get(&tape, root, "@graph"); !has_graph || json.tape_kind(&tape, graph) != .Array {
 		rt.arr_push(&problems, "the JSON-LD has no @graph")
 	}
-	defined := rt.map_str_make(bool)
+	defined    := rt.map_str_make(bool)
 	referenced := rt.arr_make(string)
 	site_structured_data_walk(&tape, root, &defined, &referenced)
+
 	for id in rt.arr_slice(&referenced) {
 		if !rt.map_str_has(&defined, id) && !rt.map_str_has(&addresses_map, id) {
 			rt.arr_push(&problems, rt.fmt1("the JSON-LD names the id {}, which is not a node of the graph or a page of the site", id))
 		}
 	}
+
 	return rt.arr_slice(&problems)
 }
 
@@ -1039,8 +1090,8 @@ site_structured_data_problems :: proc(text: string, page_addresses: collections.
 // The picture sizes are those of the PNG files that the command wrote.
 site_check_metadata :: proc(address: string, pages: []Site_Page, written: collections.Map(string, string), sitemap: string, picture_sizes: collections.Map(string, [2]int)) -> []string {
 	written_map := written
-	sizes_map := picture_sizes
-	problems := rt.arr_make(string)
+	sizes_map   := picture_sizes
+	problems    := rt.arr_make(string)
 	if address == "" {
 		for page in pages {
 			html, _ := rt.map_str_get(&written_map, page.path)
@@ -1048,19 +1099,23 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 				rt.arr_push(&problems, rt.fmt1("{}: an absolute address (canonical, Open Graph or JSON-LD) with no address of the site", page.path))
 			}
 		}
+
 		if sitemap != "" {
 			rt.arr_push(&problems, "a sitemap with no address of the site")
 		}
 		return rt.arr_slice(&problems)
 	}
 	page_addresses := rt.map_str_make(bool)
+
 	for page in pages {
 		rt.map_str_set(&page_addresses, site_page_address(address, page.path), true)
 	}
+
 	canonical_pages := rt.map_str_make(string)
 	prefix :: "<link rel=\"canonical\" href=\""
+
 	for page in pages {
-		html, _ := rt.map_str_get(&written_map, page.path)
+		html, _  := rt.map_str_get(&written_map, page.path)
 		expected := site_page_address(address, page.path)
 		if count := rt.str_count(html, "<link rel=\"canonical\""); count != 1 {
 			rt.arr_push(&problems, rt.fmt2("{}: {} canonical addresses; a page has one", page.path, count))
@@ -1084,18 +1139,20 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 		if url, has_url := site_meta_content(html, "og:url"); !has_url || url != expected {
 			rt.arr_push(&problems, rt.fmt1("{}: og:url is not the address of the page", page.path))
 		}
-		properties := [5]string{"og:type", "og:title", "og:description", "og:site_name", "og:image:alt"}
+		properties := [5]string {"og:type", "og:title", "og:description", "og:site_name", "og:image:alt"}
+
 		for property in properties {
 			if value, found := site_meta_content(html, property); !found || value == "" {
 				rt.arr_push(&problems, rt.fmt2("{}: no {}", page.path, property))
 			}
 		}
-		image, has_image := site_meta_content(html, "og:image")
-		width_text, _ := site_meta_content(html, "og:image:width")
-		height_text, _ := site_meta_content(html, "og:image:height")
-		width, width_ok := site_decimal(width_text)
+
+		image, has_image  := site_meta_content(html, "og:image")
+		width_text, _     := site_meta_content(html, "og:image:width")
+		height_text, _    := site_meta_content(html, "og:image:height")
+		width, width_ok   := site_decimal(width_text)
 		height, height_ok := site_decimal(height_text)
-		site_prefix := foundation.join(address, "/")
+		site_prefix       := foundation.join(address, "/")
 		if !has_image || !rt.str_has_prefix(image, site_prefix) {
 			rt.arr_push(&problems, rt.fmt1("{}: og:image is not a picture of the site", page.path))
 		} else if size, is_picture := rt.map_str_get(&sizes_map, image[len(site_prefix):]); !is_picture {
@@ -1108,15 +1165,18 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 		if len(texts) != 1 {
 			rt.arr_push(&problems, rt.fmt2("{}: {} JSON-LD scripts; a page has one", page.path, len(texts)))
 		}
+
 		for text in texts {
 			for problem in site_structured_data_problems(text, page_addresses) {
 				rt.arr_push(&problems, rt.fmt2("{}: {}", page.path, problem))
 			}
 		}
 	}
+
 	// The sitemap: each written page once, and nothing else.
 	listed := rt.map_str_make(int)
-	rest := sitemap
+	rest   := sitemap
+
 	for {
 		start := rt.str_index(rest, "<loc>")
 		if start < 0 {
@@ -1128,11 +1188,12 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 			rt.arr_push(&problems, "the sitemap has a <loc> with no end")
 			break
 		}
-		loc := site_html_unescape(rest[:end])
+		loc     := site_html_unescape(rest[:end])
 		prev, _ := rt.map_str_get(&listed, loc)
 		rt.map_str_set(&listed, loc, prev + 1)
 		rest = rest[end:]
 	}
+
 	for entry in listed.entries {
 		if entry.state != .Occupied {
 			continue
@@ -1144,6 +1205,7 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 			rt.arr_push(&problems, rt.fmt2("the sitemap lists {} {} times", entry.key, entry.value))
 		}
 	}
+
 	for entry in page_addresses.entries {
 		if entry.state != .Occupied {
 			continue
@@ -1152,5 +1214,6 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 			rt.arr_push(&problems, rt.fmt1("the sitemap does not list {}", entry.key))
 		}
 	}
+
 	return rt.arr_slice(&problems)
 }

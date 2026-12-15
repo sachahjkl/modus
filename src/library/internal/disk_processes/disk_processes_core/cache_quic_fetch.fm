@@ -41,18 +41,18 @@ Cache_Quic_Transport :: struct {
 
 // Complete zero-allocation state of the single-stream QUIC object-cache fetcher.
 Cache_Quic_Fetcher :: struct {
-	configured:          bool,
-	connected:           bool,
-	server_public_key:   [object_cache.PUBLIC_KEY_SIZE]u8,
-	cryptography:        ^quic.Cryptography,
-	generator:           ^random.Generator,
-	transport:           Cache_Quic_Transport,
+	configured:        bool,
+	connected:         bool,
+	server_public_key: [object_cache.PUBLIC_KEY_SIZE]u8,
+	cryptography:      ^quic.Cryptography,
+	generator:         ^random.Generator,
+	transport:         Cache_Quic_Transport,
 	exchange_timeout_us: u64,
-	connection:          quic.Connection,
-	streams:             [1]quic.Stream,
-	request_buf:         [object_cache.FRAME_HEADER_SIZE + object_cache.GET_OBJECT_BODY_SIZE]u8,
-	response_buf:        [object_cache.FRAME_HEADER_SIZE + object_cache.MAX_RESPONSE_BODY_BYTES]u8,
-	datagram_buf:        [quic.DATAGRAM_LIMIT]u8,
+	connection:   quic.Connection,
+	streams:      [1]quic.Stream,
+	request_buf:  [object_cache.FRAME_HEADER_SIZE + object_cache.GET_OBJECT_BODY_SIZE]u8,
+	response_buf: [object_cache.FRAME_HEADER_SIZE + object_cache.MAX_RESPONSE_BODY_BYTES]u8,
+	datagram_buf: [quic.DATAGRAM_LIMIT]u8,
 }
 
 // saturating_add_u64 adds two microsecond timestamps without wrapping past max(u64).
@@ -68,8 +68,8 @@ saturating_add_u64 :: proc "contextless" (a, b: u64) -> u64 {
 @(private = "file")
 fetcher_reset_connection :: proc "contextless" (fetcher: ^Cache_Quic_Fetcher) {
 	fetcher.connection = {}
-	fetcher.streams = {}
-	fetcher.connected = false
+	fetcher.streams    = {}
+	fetcher.connected  = false
 }
 
 // cache_quic_fetcher_init configures fetcher with a pinned Ed25519 server
@@ -83,7 +83,7 @@ cache_quic_fetcher_init :: proc "contextless" (
 	exchange_timeout_us: u64 = CACHE_FETCHER_EXCHANGE_TIMEOUT_US,
 ) -> bool {
 	if fetcher == nil || cryptography == nil || generator == nil ||
-	   transport.send == nil || transport.recv == nil || transport.now_us == nil {
+	transport.send == nil || transport.recv == nil || transport.now_us == nil {
 		return false
 	}
 	key_copy := server_public_key
@@ -91,12 +91,12 @@ cache_quic_fetcher_init :: proc "contextless" (
 		return false
 	}
 	fetcher_reset_connection(fetcher)
-	fetcher.configured = true
+	fetcher.configured        = true
 	fetcher.server_public_key = server_public_key
-	fetcher.cryptography = cryptography
-	fetcher.generator = generator
-	fetcher.transport = transport
-	fetcher.exchange_timeout_us = exchange_timeout_us > 0 ? exchange_timeout_us : CACHE_FETCHER_EXCHANGE_TIMEOUT_US
+	fetcher.cryptography      = cryptography
+	fetcher.generator         = generator
+	fetcher.transport         = transport
+	fetcher.exchange_timeout_us = exchange_timeout_us > 0 ?exchange_timeout_us: CACHE_FETCHER_EXCHANGE_TIMEOUT_US
 	return true
 }
 
@@ -108,8 +108,8 @@ cache_quic_fetcher_close :: proc "contextless" (fetcher: ^Cache_Quic_Fetcher, se
 		return
 	}
 	if send_close && !fetcher_cancelled(fetcher) &&
-	   fetcher.connection.state == .Connected &&
-	   fetcher.transport.now_us != nil && fetcher.transport.send != nil {
+	fetcher.connection.state == .Connected &&
+	fetcher.transport.now_us != nil && fetcher.transport.send != nil {
 		now := fetcher.transport.now_us(fetcher.transport.user_data)
 		quic.connection_close(&fetcher.connection, 0, now)
 		_ = fetcher_drain_sends(fetcher, now)
@@ -149,7 +149,7 @@ fetcher_step_io :: proc "contextless" (fetcher: ^Cache_Quic_Fetcher, deadline: u
 		return false
 	}
 	conn_deadline := quic.connection_deadline(&fetcher.connection)
-	wait_until := deadline
+	wait_until    := deadline
 	if conn_deadline != quic.NO_DEADLINE && conn_deadline < wait_until {
 		wait_until = conn_deadline
 	}
@@ -185,7 +185,7 @@ fetcher_connect :: proc "contextless" (fetcher: ^Cache_Quic_Fetcher, deadline: u
 	cfg := quic.Connection_Configuration {
 		idle_timeout_milliseconds = CACHE_FETCHER_IDLE_TIMEOUT_MS,
 		tls = {
-			role                = .Client,
+			role = .Client,
 			least_seed_strength = .Processor,
 			server_public_key   = fetcher.server_public_key,
 		},
@@ -217,9 +217,9 @@ fetcher_connect :: proc "contextless" (fetcher: ^Cache_Quic_Fetcher, deadline: u
 			return .Ok
 		}
 		if fetcher.connection.state == .Closing || fetcher.connection.state == .Draining || fetcher.connection.state == .Closed {
-			_ = fetcher_drain_sends(fetcher, fetcher.transport.now_us(fetcher.transport.user_data))
+			_        = fetcher_drain_sends(fetcher, fetcher.transport.now_us(fetcher.transport.user_data))
 			bad_key := fetcher.connection.close_error_code == u64(quic.CRYPTO_ERROR_BASE) + u64(quic.Alert.Bad_Certificate) ||
-			           fetcher.connection.tls.alert == .Bad_Certificate
+			fetcher.connection.tls.alert == .Bad_Certificate
 			fetcher_reset_connection(fetcher)
 			if bad_key {
 				return .Bad_Server_Key
@@ -257,6 +257,7 @@ fetcher_exchange_once :: proc "contextless" (
 
 	stream_id: u64
 	opened := false
+
 	for !opened {
 		if fetcher_cancelled(fetcher) {
 			fetcher_reset_connection(fetcher)
@@ -280,8 +281,8 @@ fetcher_exchange_once :: proc "contextless" (
 		}
 	}
 
-	sent := 0
-	recv_len := 0
+	sent         := 0
+	recv_len     := 0
 	expected_len := object_cache.FRAME_HEADER_SIZE
 	header_parsed := false
 	peer_finished := false
@@ -297,12 +298,12 @@ fetcher_exchange_once :: proc "contextless" (
 		}
 		if sent < req_len {
 			wrote := quic.stream_write(&fetcher.connection, stream_id, fetcher.request_buf[sent:req_len], true)
-			sent += wrote
+			sent  += wrote
 		}
 
 		for !peer_finished {
 			if !header_parsed {
-				need := object_cache.FRAME_HEADER_SIZE - recv_len
+				need        := object_cache.FRAME_HEADER_SIZE - recv_len
 				n, fin, rst := quic.stream_read(&fetcher.connection, stream_id, fetcher.response_buf[recv_len:recv_len + need])
 				if rst {
 					fetcher_reset_connection(fetcher)
@@ -320,7 +321,7 @@ fetcher_exchange_once :: proc "contextless" (
 						fetcher_reset_connection(fetcher)
 						return {}, .Bad_Response
 					}
-					expected_len = object_cache.FRAME_HEADER_SIZE + body_len
+					expected_len  = object_cache.FRAME_HEADER_SIZE + body_len
 					header_parsed = true
 				}
 				if n == 0 {
@@ -402,10 +403,11 @@ cache_quic_fetcher_get_frame :: proc "contextless" (
 		object_kind = .Blob,
 		offset      = offset,
 	}
-	frame_deadline := saturating_add_u64(fetcher.transport.now_us(fetcher.transport.user_data), fetcher.exchange_timeout_us)
-	last_built: u64 = 0
+	frame_deadline      := saturating_add_u64(fetcher.transport.now_us(fetcher.transport.user_data), fetcher.exchange_timeout_us)
+	last_built: u64      = 0
 	expected_frames: u64 = 0
-	for _ in 0 ..< CACHE_FETCHER_BUSY_LIMIT {
+
+	for _ in 0..<CACHE_FETCHER_BUSY_LIMIT {
 		if fetcher_cancelled(fetcher) {
 			fetcher_reset_connection(fetcher)
 			return {kind = .Network_Failed}
@@ -448,6 +450,7 @@ cache_quic_fetcher_get_frame :: proc "contextless" (
 			payload     = resp.payload,
 		}
 	}
+
 	fetcher_reset_connection(fetcher)
 	return {kind = .Bad_Response}
 }

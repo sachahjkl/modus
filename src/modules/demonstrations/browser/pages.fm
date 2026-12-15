@@ -30,15 +30,15 @@ DOCUMENT_SOURCE_CAPACITY :: PAGE_SOURCE_CAPACITY + 4096
 // never leaves the browser. The origin of an address is its scheme, its
 // host and its port only.
 Address :: struct {
-	scheme:         html_css.Document_Scheme,
-	port:           u16,
-	host:           [HOST_CAPACITY]u8,
-	host_count:     int,
-	path:           [PATH_CAPACITY]u8,
-	path_count:     int,
-	query:          [QUERY_CAPACITY]u8,
-	query_count:    int,
-	fragment:       [FRAGMENT_CAPACITY]u8,
+	scheme:      html_css.Document_Scheme,
+	port:        u16,
+	host:        [HOST_CAPACITY]u8,
+	host_count:  int,
+	path:        [PATH_CAPACITY]u8,
+	path_count:  int,
+	query:       [QUERY_CAPACITY]u8,
+	query_count: int,
+	fragment:    [FRAGMENT_CAPACITY]u8,
 	fragment_count: int,
 }
 
@@ -59,22 +59,22 @@ Address_Problem :: enum u8 {
 
 @(rodata)
 ADDRESS_PROBLEM_SENTENCES := [Address_Problem]string {
-	.None              = "",
-	.Empty             = "the address is empty",
-	.Too_Long          = "the address is longer than the field holds",
-	.Scheme_Unknown    = "the address names no scheme that the browser reads: modus, http or https",
-	.Host_Empty        = "the address names no host",
-	.Host_Too_Long     = "the host of the address is longer than 253 bytes",
+	.None = "",
+	.Empty = "the address is empty",
+	.Too_Long = "the address is longer than the field holds",
+	.Scheme_Unknown = "the address names no scheme that the browser reads: modus, http or https",
+	.Host_Empty = "the address names no host",
+	.Host_Too_Long = "the host of the address is longer than 253 bytes",
 	.Host_Byte_Refused = "the host holds a byte that no host name holds",
-	.Port_Refused      = "the port of the address is not a number from 1 to 65535",
-	.Path_Too_Long     = "the path of the address is longer than 1024 bytes",
-	.Query_Too_Long    = "the query of the address is longer than 1024 bytes",
+	.Port_Refused = "the port of the address is not a number from 1 to 65535",
+	.Path_Too_Long = "the path of the address is longer than 1024 bytes",
+	.Query_Too_Long = "the query of the address is longer than 1024 bytes",
 	.Fragment_Too_Long = "the fragment of the address is longer than 256 bytes",
 }
 
 @(rodata)
 SCHEME_NAMES := [html_css.Document_Scheme]string {
-	.Http  = "http",
+	.Http = "http",
 	.Https = "https",
 	.Modus = "modus",
 }
@@ -82,7 +82,7 @@ SCHEME_NAMES := [html_css.Document_Scheme]string {
 // The port of a scheme when the address names none.
 @(rodata)
 SCHEME_PORTS := [html_css.Document_Scheme]u16 {
-	.Http  = 80,
+	.Http = 80,
 	.Https = 443,
 	.Modus = 0,
 }
@@ -98,10 +98,10 @@ Built_In_Page :: enum u8 {
 
 @(rodata)
 BUILT_IN_HOSTS := [Built_In_Page]string {
-	.Welcome    = "welcome",
+	.Welcome = "welcome",
 	.Properties = "properties",
-	.Guide      = "guide",
-	.Forms      = "forms",
+	.Guide = "guide",
+	.Forms = "forms",
 }
 
 // What the page of an address is. The fact of the load names it.
@@ -116,12 +116,12 @@ Page_Kind :: enum u8 {
 
 @(rodata)
 PAGE_KIND_WORDS := [Page_Kind]string {
-	.Built_In          = "a page built into the browser",
-	.Form_Result       = "the answer to a form",
+	.Built_In = "a page built into the browser",
+	.Form_Result = "the answer to a form",
 	.Cross_Origin_Read = "a read of another origin, refused",
-	.Not_Found         = "no such page",
-	.No_Network        = "no network in this window",
-	.Address_Refused   = "an address that the browser refuses",
+	.Not_Found = "no such page",
+	.No_Network = "no network in this window",
+	.Address_Refused = "an address that the browser refuses",
 }
 
 is_host_byte :: proc "contextless" (byte: u8) -> bool {
@@ -129,18 +129,20 @@ is_host_byte :: proc "contextless" (byte: u8) -> bool {
 }
 
 lower :: proc "contextless" (byte: u8) -> u8 {
-	return byte >= 'A' && byte <= 'Z' ? byte + 32 : byte
+	return byte >= 'A' && byte <= 'Z' ?byte + 32: byte
 }
 
 text_contains :: proc "contextless" (text: string, part: string) -> (place: int, found: bool) {
 	if len(part) == 0 || len(part) > len(text) {
 		return 0, false
 	}
-	for start in 0 ..= len(text) - len(part) {
+
+	for start in 0..=len(text) - len(part) {
 		if text[start:start + len(part)] == part {
 			return start, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -149,12 +151,15 @@ text_contains :: proc "contextless" (text: string, part: string) -> (place: int,
 // HTTPS when it holds one, as a reader types "guide" or "example.org".
 address_parse :: proc "contextless" (text: string) -> (address: Address, problem: Address_Problem) {
 	rest := text
+
 	for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
 		rest = rest[1:]
 	}
+
 	for len(rest) > 0 && (rest[len(rest) - 1] == ' ' || rest[len(rest) - 1] == '\t') {
 		rest = rest[:len(rest) - 1]
 	}
+
 	if len(rest) == 0 {
 		return {}, .Empty
 	}
@@ -163,30 +168,35 @@ address_parse :: proc "contextless" (text: string) -> (address: Address, problem
 	}
 	if place, found := text_contains(rest, "://"); found {
 		scheme_text := rest[:place]
-		known := false
+		known       := false
+
 		for name, scheme in SCHEME_NAMES {
 			if len(name) != len(scheme_text) {
 				continue
 			}
 			same := true
-			for index in 0 ..< len(name) {
+
+			for index in 0..<len(name) {
 				same &&= lower(scheme_text[index]) == name[index]
 			}
+
 			if same {
 				address.scheme, known = scheme, true
 			}
 		}
+
 		if !known {
 			return {}, .Scheme_Unknown
 		}
 		rest = rest[place + 3:]
 	} else {
-		_, has_dot := text_contains(rest, ".")
-		address.scheme = has_dot ? .Https : .Modus
+		_, has_dot    := text_contains(rest, ".")
+		address.scheme = has_dot ? .Https: .Modus
 	}
 	address.port = SCHEME_PORTS[address.scheme]
+
 	// The fragment is cut first: a '?' or a '/' in it is part of it.
-	for index in 0 ..< len(rest) {
+	for index in 0..<len(rest) {
 		if rest[index] == '#' {
 			fragment := rest[index + 1:]
 			if len(fragment) > FRAGMENT_CAPACITY {
@@ -197,50 +207,59 @@ address_parse :: proc "contextless" (text: string) -> (address: Address, problem
 			break
 		}
 	}
+
 	// The host ends at the first '/', '?' or ':'.
 	host_end := 0
+
 	for host_end < len(rest) && rest[host_end] != '/' && rest[host_end] != '?' && rest[host_end] != ':' {
 		host_end += 1
 	}
+
 	if host_end == 0 {
 		return {}, .Host_Empty
 	}
 	if host_end > HOST_CAPACITY {
 		return {}, .Host_Too_Long
 	}
-	for index in 0 ..< host_end {
+
+	for index in 0..<host_end {
 		byte := lower(rest[index])
 		if !is_host_byte(byte) {
 			return {}, .Host_Byte_Refused
 		}
 		address.host[index] = byte
 	}
+
 	address.host_count = host_end
 	rest = rest[host_end:]
 	if len(rest) > 0 && rest[0] == ':' {
 		rest = rest[1:]
 		port: u32
 		digits := 0
+
 		for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
-			port = port * 10 + u32(rest[digits] - '0')
+			port    = port * 10 + u32(rest[digits] - '0')
 			digits += 1
 			if port > 65535 {
 				return {}, .Port_Refused
 			}
 		}
+
 		if digits == 0 || port == 0 {
 			return {}, .Port_Refused
 		}
 		address.port = u16(port)
-		rest = rest[digits:]
+		rest         = rest[digits:]
 	}
 	if len(rest) > 0 && rest[0] != '/' && rest[0] != '?' {
 		return {}, .Port_Refused
 	}
 	path_end := 0
+
 	for path_end < len(rest) && rest[path_end] != '?' {
 		path_end += 1
 	}
+
 	if path_end > PATH_CAPACITY {
 		return {}, .Path_Too_Long
 	}
@@ -310,9 +329,9 @@ SESSION_PRINCIPAL :: 1
 // only when html_css.origins_equal says that their origins are one.
 origin_of :: proc "contextless" (address: ^Address) -> (origin: html_css.Document_Origin) {
 	origin.principal_id = SESSION_PRINCIPAL
-	origin.scheme = address.scheme
-	origin.port = address.port
-	origin.host_len = u16(copy(origin.host[:], address.host[:address.host_count]))
+	origin.scheme       = address.scheme
+	origin.port         = address.port
+	origin.host_len     = u16(copy(origin.host[:], address.host[:address.host_count]))
 	return
 }
 
@@ -377,7 +396,7 @@ put_number :: proc "contextless" (writer: ^Source_Writer, value: u64) {
 // open a tag, an attribute or a character reference is written as its
 // reference, so a query never adds markup to the page.
 put_escaped :: proc "contextless" (writer: ^Source_Writer, text: string) {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		switch text[index] {
 		case '<':
 			put(writer, "&lt;")
@@ -407,39 +426,47 @@ QUERY_STORAGE_KEY :: "query"
 // space, and %XX is the byte XX. A broken escape is kept as its bytes.
 query_value :: proc "contextless" (query: string, name: string, buffer: []u8) -> (value: string, found: bool) {
 	rest := query
+
 	for len(rest) > 0 {
 		end := 0
+
 		for end < len(rest) && rest[end] != '&' {
 			end += 1
 		}
-		pair := rest[:end]
-		rest = end < len(rest) ? rest[end + 1:] : ""
+
+		pair  := rest[:end]
+		rest   = end < len(rest) ?rest[end + 1:]: ""
 		equal := 0
+
 		for equal < len(pair) && pair[equal] != '=' {
 			equal += 1
 		}
+
 		if pair[:equal] != name {
 			continue
 		}
-		encoded := equal < len(pair) ? pair[equal + 1:] : ""
-		count := 0
+		encoded := equal < len(pair) ?pair[equal + 1:]: ""
+		count   := 0
+
 		for index := 0; index < len(encoded) && count < len(buffer); index += 1 {
 			byte := encoded[index]
 			if byte == '+' {
 				byte = ' '
 			} else if byte == '%' && index + 2 < len(encoded) {
 				high, high_ok := hex_digit(encoded[index + 1])
-				low, low_ok := hex_digit(encoded[index + 2])
+				low, low_ok   := hex_digit(encoded[index + 2])
 				if high_ok && low_ok {
-					byte = high << 4 | low
+					byte   = high << 4 | low
 					index += 2
 				}
 			}
 			buffer[count] = byte
-			count += 1
+			count        += 1
 		}
+
 		return string(buffer[:count]), true
 	}
+
 	return "", false
 }
 
@@ -459,7 +486,8 @@ hex_digit :: proc "contextless" (byte: u8) -> (value: u8, ok: bool) {
 // but a letter, a digit, '-', '_' and '.' as %XX, and a space as '+'.
 put_query_encoded :: proc "contextless" (writer: ^Source_Writer, value: string) {
 	digits := "0123456789ABCDEF"
-	for index in 0 ..< len(value) {
+
+	for index in 0..<len(value) {
 		byte := value[index]
 		switch {
 		case byte >= 'a' && byte <= 'z', byte >= 'A' && byte <= 'Z', byte >= '0' && byte <= '9', byte == '-', byte == '_', byte == '.':
@@ -467,7 +495,7 @@ put_query_encoded :: proc "contextless" (writer: ^Source_Writer, value: string) 
 		case byte == ' ':
 			put(writer, "+")
 		case:
-			escape := [3]u8{'%', digits[byte >> 4], digits[byte & 0xF]}
+			escape := [3]u8 {'%', digits[byte >> 4], digits[byte & 0xF]}
 			put(writer, string(escape[:]))
 		}
 	}
@@ -477,7 +505,7 @@ put_query_encoded :: proc "contextless" (writer: ^Source_Writer, value: string) 
 // page reads well on the dark and on the light appearance.
 @(rodata)
 APPEARANCE_STYLES := [graphics.Appearance]string {
-	.Dark  = `
+	.Dark = `
 body { background: #15181e; color: #d6dbe4; padding: 20px 24px; }
 h1 { color: #ffffff; margin-bottom: 8px; }
 h2 { color: #e8ecf3; margin-top: 18px; margin-bottom: 8px; }
@@ -574,7 +602,7 @@ NAVIGATION :: `<p class="dim"><a href="modus://welcome">welcome</a> | <a href="m
 
 @(rodata)
 BUILT_IN_SOURCES := [Built_In_Page]string {
-	.Welcome    = `<title>Welcome</title>
+	.Welcome = `<title>Welcome</title>
 <body>
 <div class="rail"></div>
 <div class="hero">
@@ -619,7 +647,7 @@ BUILT_IN_SOURCES := [Built_In_Page]string {
 <p>This window keeps them: it has no grant but its window, it allocates nothing, and it draws each page through the draw table.</p>
 <p><a href="modus://welcome">Back to the welcome page</a></p>
 </body>`,
-	.Guide      = `<title>The guide</title>
+	.Guide = `<title>The guide</title>
 <body>
 ` + NAVIGATION + `
 <h1>The guide of the browser</h1>
@@ -637,7 +665,7 @@ BUILT_IN_SOURCES := [Built_In_Page]string {
 <p>A text with no scheme and no dot is a page of the browser: <a href="modus://guide">guide</a> is modus://guide. A text with a dot is an address of HTTPS.</p>
 <p class="dim">This window has no grant of the network. For a page of HTTP or HTTPS, the worker of its origin writes the request, and shows it.</p>
 </body>`,
-	.Forms      = `<title>Forms</title>
+	.Forms = `<title>Forms</title>
 <body>
 ` + NAVIGATION + `
 <h1>A form</h1>
@@ -656,6 +684,7 @@ built_in_of :: proc "contextless" (host: string) -> (page: Built_In_Page, found:
 			return candidate, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -715,9 +744,9 @@ page_write :: proc "contextless" (writer: ^Source_Writer, address: ^Address) -> 
 // origin only, and why the window does not send it.
 offline_write :: proc "contextless" (writer: ^Source_Writer, address: ^Address) {
 	origin_buffer: [ADDRESS_CAPACITY]u8
-	origin_text := Source_Writer{bytes = origin_buffer[:]}
+	origin_text := Source_Writer {bytes = origin_buffer[:]}
 	origin_write(&origin_text, address)
-	own := origin_of(address)
+	own     := origin_of(address)
 	cookies := origin_request_make(.Cookie_Header, &own, &own)
 	cookie_reply := origin_ask(&cookies)
 	request: [REQUEST_CAPACITY]u8
@@ -742,11 +771,14 @@ offline_write :: proc "contextless" (writer: ^Source_Writer, address: ^Address) 
 	put(writer, `:</p><pre class="code">`)
 	// The request line and the headers, one line each.
 	text := string(request[:request_count])
+
 	for len(text) > 0 {
 		end := 0
+
 		for end < len(text) && text[end] != '\r' {
 			end += 1
 		}
+
 		if end > 0 {
 			put(writer, `<p>`)
 			put_escaped(writer, text[:end])
@@ -754,6 +786,7 @@ offline_write :: proc "contextless" (writer: ^Source_Writer, address: ^Address) 
 		}
 		text = text[min(end + 2, len(text)):]
 	}
+
 	put(writer, `</pre><p>The process of each origin holds the network grant of that origin only; the window starts none yet.</p></div></body>`)
 }
 

@@ -74,60 +74,60 @@ Sync_Object_Kind :: enum u8 {
 
 // Closed set of explicit sync refusal reasons sent over the wire.
 Sync_Refusal_Reason :: enum u8 {
-	Unauthorized    = 1,
-	Unknown_Store   = 2,
-	Hash_Mismatch   = 3,
+	Unauthorized     = 1,
+	Unknown_Store    = 2,
+	Hash_Mismatch    = 3,
 	Object_Too_Large = 4,
-	Protocol_Error  = 5,
-	Revoked         = 6,
+	Protocol_Error   = 5,
+	Revoked = 6,
 }
 
 // Closed set of framing and validation refusals for sync wire encoding/decoding.
 Sync_Wire_Refusal :: enum u8 {
-	None                = 0,
-	Truncated           = 1,
-	Bad_Magic           = 2,
+	None      = 0,
+	Truncated = 1,
+	Bad_Magic = 2,
 	Unsupported_Version = 3,
 	Bad_Frame_Kind      = 4,
 	Bad_Object_Kind     = 5,
 	Bad_Refusal_Reason  = 6,
 	Reserved_Nonzero    = 7,
-	Zero_Hash           = 8,
-	Bad_Count           = 9,
-	Duplicate_Hash      = 10,
-	Too_Large           = 11,
-	Trailing_Bytes      = 12,
-	Buffer_Too_Small    = 13,
-	Bad_Flag            = 14,
+	Zero_Hash        = 8,
+	Bad_Count        = 9,
+	Duplicate_Hash   = 10,
+	Too_Large        = 11,
+	Trailing_Bytes   = 12,
+	Buffer_Too_Small = 13,
+	Bad_Flag         = 14,
 }
 
 // Decoded or buildable store delta sync wire frame.
 // For Send_Object, payload borrows directly from the input slice during decode.
 Sync_Frame :: struct {
-	kind:                 Sync_Frame_Kind,
-	store_id:             blake3.Hash,
-	has_common_base:      bool,
-	common_base_hash:     blake3.Hash,
-	head_count:           u8,
-	heads:                [MAX_SYNC_HEADS]blake3.Hash,
-	want_count:           u8,
-	want_hashes:          [MAX_SYNC_WANT_OBJECTS]blake3.Hash,
-	object_hash:          blake3.Hash,
-	object_kind:          Sync_Object_Kind,
-	object_total_bytes:   u64, // Send_Object: the size of the whole object.
-	chunk_offset:         u64, // Send_Object: the offset of the piece in the object.
-	payload:              []u8, // Send_Object: the bytes of the piece.
-	acked_head_hash:      blake3.Hash,
+	kind:     Sync_Frame_Kind,
+	store_id: blake3.Hash,
+	has_common_base:  bool,
+	common_base_hash: blake3.Hash,
+	head_count:       u8,
+	heads:       [MAX_SYNC_HEADS]blake3.Hash,
+	want_count:  u8,
+	want_hashes: [MAX_SYNC_WANT_OBJECTS]blake3.Hash,
+	object_hash: blake3.Hash,
+	object_kind: Sync_Object_Kind,
+	object_total_bytes: u64, // Send_Object: the size of the whole object.
+	chunk_offset:       u64, // Send_Object: the offset of the piece in the object.
+	payload:         []u8, // Send_Object: the bytes of the piece.
+	acked_head_hash: blake3.Hash,
 	new_common_base_hash: blake3.Hash,
 	refusal_reason:       Sync_Refusal_Reason,
 }
 
 // Closed outcome of three-way version head reconciliation.
 Reconcile_Outcome :: enum u8 {
-	Already_Up_To_Date     = 1,
-	Fast_Forward_Local     = 2,
-	Remote_Behind_Local    = 3,
-	Conflict_Fork          = 4,
+	Already_Up_To_Date  = 1,
+	Fast_Forward_Local  = 2,
+	Remote_Behind_Local = 3,
+	Conflict_Fork       = 4,
 	Refused_Invalid_Hashes = 5,
 }
 
@@ -143,7 +143,7 @@ Conflict_Fork_Record :: struct {
 
 // Result of reconciling a local store head against a remote store head.
 Reconcile_Result :: struct {
-	outcome:              Reconcile_Outcome,
+	outcome: Reconcile_Outcome,
 	resulting_head_hash:  blake3.Hash,
 	new_common_base_hash: blake3.Hash,
 	conflict_fork:        Conflict_Fork_Record,
@@ -151,25 +151,25 @@ Reconcile_Result :: struct {
 
 // Closed per-object three-way merge decision.
 Object_Merge_Decision :: enum u8 {
-	Unchanged          = 1,
-	Take_Local         = 2,
-	Take_Remote        = 3,
-	Both_Same          = 4,
+	Unchanged   = 1,
+	Take_Local  = 2,
+	Take_Remote = 3,
+	Both_Same   = 4,
 	Conflict_Keep_Both = 5,
 }
 
 // Conflict value kept directly in the store when both machines modified one
 // object differently from the common base.
 Conflict_Value :: struct {
-	base_hash:           blake3.Hash,
-	local_hash:          blake3.Hash,
-	remote_hash:         blake3.Hash,
+	base_hash:   blake3.Hash,
+	local_hash:  blake3.Hash,
+	remote_hash: blake3.Hash,
 	conflict_value_hash: blake3.Hash,
 }
 
 // Closed state of one store sync session state machine.
 Sync_Session_State :: enum u8 {
-	Idle            = 1,
+	Idle = 1,
 	Waiting_Objects = 2,
 	Reconciled      = 3,
 	Refused         = 4,
@@ -183,24 +183,24 @@ Expected_Sync_Object :: struct {
 
 // Pure state machine tracking one peer's delta sync session for a single store.
 Sync_Session :: struct {
-	state:                Sync_Session_State,
-	store_id:             blake3.Hash,
-	has_common_base:      bool,
-	common_base_hash:     blake3.Hash,
-	local_head_hash:      blake3.Hash,
-	remote_head_hash:     blake3.Hash,
-	expected_count:       u8,
-	expected_hashes:      [MAX_SYNC_WANT_OBJECTS]blake3.Hash,
-	expected_kinds:       [MAX_SYNC_WANT_OBJECTS]Sync_Object_Kind,
-	received_mask:        u64,
+	state:    Sync_Session_State,
+	store_id: blake3.Hash,
+	has_common_base:  bool,
+	common_base_hash: blake3.Hash,
+	local_head_hash:  blake3.Hash,
+	remote_head_hash: blake3.Hash,
+	expected_count:   u8,
+	expected_hashes:  [MAX_SYNC_WANT_OBJECTS]blake3.Hash,
+	expected_kinds:   [MAX_SYNC_WANT_OBJECTS]Sync_Object_Kind,
+	received_mask:    u64,
 	// The object that arrives in pieces now: its slot of the expected
 	// objects, its size, and the bytes received in the buffer of the caller.
-	assembly_active:      bool,
-	assembly_slot:        int,
-	assembly_total:       u64,
-	assembly_received:    u64,
-	reconcile_result:     Reconcile_Result,
-	last_refusal_reason:  Sync_Refusal_Reason,
+	assembly_active:     bool,
+	assembly_slot:       int,
+	assembly_total:      u64,
+	assembly_received:   u64,
+	reconcile_result:    Reconcile_Result,
+	last_refusal_reason: Sync_Refusal_Reason,
 }
 
 // Single borders converting raw wire bytes into closed enum members.
@@ -258,31 +258,37 @@ validate_sync_frame :: proc "contextless" (frame: ^Sync_Frame) -> (checked_kind:
 		if frame.head_count == 0 || int(frame.head_count) > MAX_SYNC_HEADS {
 			return {}, 0, .Bad_Count
 		}
-		for index in 0 ..< int(frame.head_count) {
+
+		for index in 0..<int(frame.head_count) {
 			if key_is_zero(frame.heads[index]) {
 				return {}, 0, .Zero_Hash
 			}
-			for earlier in 0 ..< index {
+
+			for earlier in 0..<index {
 				if keys_equal_constant_time(frame.heads[earlier], frame.heads[index]) {
 					return {}, 0, .Duplicate_Hash
 				}
 			}
 		}
+
 		return kind, SYNC_HEADS_OFFER_HEADER_SIZE + int(frame.head_count) * blake3.HASH_SIZE, .None
 	case .Want_Objects:
 		if frame.want_count == 0 || int(frame.want_count) > MAX_SYNC_WANT_OBJECTS {
 			return {}, 0, .Bad_Count
 		}
-		for index in 0 ..< int(frame.want_count) {
+
+		for index in 0..<int(frame.want_count) {
 			if key_is_zero(frame.want_hashes[index]) {
 				return {}, 0, .Zero_Hash
 			}
-			for earlier in 0 ..< index {
+
+			for earlier in 0..<index {
 				if keys_equal_constant_time(frame.want_hashes[earlier], frame.want_hashes[index]) {
 					return {}, 0, .Duplicate_Hash
 				}
 			}
 		}
+
 		return kind, SYNC_WANT_OBJECTS_HEADER_SIZE + int(frame.want_count) * blake3.HASH_SIZE, .None
 	case .Send_Object:
 		if key_is_zero(frame.object_hash) {
@@ -342,11 +348,12 @@ sync_frame_encode :: proc "contextless" (frame: ^Sync_Frame, output: []u8) -> (w
 	switch kind {
 	case .Heads_Offer:
 		copy(body[32:64], frame.common_base_hash[:])
-		body[64] = frame.has_common_base ? 1 : 0
+		body[64] = frame.has_common_base ?1: 0
 		body[65] = frame.head_count
 		body[66] = 0
 		body[67] = 0
-		for index in 0 ..< int(frame.head_count) {
+
+		for index in 0..<int(frame.head_count) {
 			offset := SYNC_HEADS_OFFER_HEADER_SIZE + index * blake3.HASH_SIZE
 			copy(body[offset:offset + blake3.HASH_SIZE], frame.heads[index][:])
 		}
@@ -355,7 +362,8 @@ sync_frame_encode :: proc "contextless" (frame: ^Sync_Frame, output: []u8) -> (w
 		body[33] = 0
 		body[34] = 0
 		body[35] = 0
-		for index in 0 ..< int(frame.want_count) {
+
+		for index in 0..<int(frame.want_count) {
 			offset := SYNC_WANT_OBJECTS_HEADER_SIZE + index * blake3.HASH_SIZE
 			copy(body[offset:offset + blake3.HASH_SIZE], frame.want_hashes[index][:])
 		}
@@ -464,13 +472,15 @@ sync_frame_decode :: proc "contextless" (input: []u8) -> (frame: Sync_Frame, ref
 			return {}, .Trailing_Bytes
 		}
 		frame.head_count = head_count
-		for index in 0 ..< int(head_count) {
+
+		for index in 0..<int(head_count) {
 			offset := SYNC_HEADS_OFFER_HEADER_SIZE + index * blake3.HASH_SIZE
 			copy(frame.heads[index][:], body[offset:offset + blake3.HASH_SIZE])
 			if key_is_zero(frame.heads[index]) {
 				return {}, .Zero_Hash
 			}
-			for earlier in 0 ..< index {
+
+			for earlier in 0..<index {
 				if keys_equal_constant_time(frame.heads[earlier], frame.heads[index]) {
 					return {}, .Duplicate_Hash
 				}
@@ -495,13 +505,15 @@ sync_frame_decode :: proc "contextless" (input: []u8) -> (frame: Sync_Frame, ref
 			return {}, .Trailing_Bytes
 		}
 		frame.want_count = want_count
-		for index in 0 ..< int(want_count) {
+
+		for index in 0..<int(want_count) {
 			offset := SYNC_WANT_OBJECTS_HEADER_SIZE + index * blake3.HASH_SIZE
 			copy(frame.want_hashes[index][:], body[offset:offset + blake3.HASH_SIZE])
 			if key_is_zero(frame.want_hashes[index]) {
 				return {}, .Zero_Hash
 			}
-			for earlier in 0 ..< index {
+
+			for earlier in 0..<index {
 				if keys_equal_constant_time(frame.want_hashes[earlier], frame.want_hashes[index]) {
 					return {}, .Duplicate_Hash
 				}
@@ -522,7 +534,7 @@ sync_frame_decode :: proc "contextless" (input: []u8) -> (frame: Sync_Frame, ref
 			return {}, .Reserved_Nonzero
 		}
 		raw_payload_length := byte_order.read_u32_little_endian(body, 68)
-		total := byte_order.read_u64_little_endian(body, 72)
+		total  := byte_order.read_u64_little_endian(body, 72)
 		offset := byte_order.read_u64_little_endian(body, 80)
 		if u64(raw_payload_length) > SYNC_CHUNK_BYTES || total > sync_object_payload_bound(obj_kind) {
 			return {}, .Too_Large
@@ -531,7 +543,7 @@ sync_frame_decode :: proc "contextless" (input: []u8) -> (frame: Sync_Frame, ref
 			return {}, .Bad_Count
 		}
 		frame.object_total_bytes = total
-		frame.chunk_offset = offset
+		frame.chunk_offset       = offset
 		expected_body := SYNC_SEND_OBJECT_HEADER_SIZE + int(raw_payload_length)
 		if len(body) < expected_body {
 			return {}, .Truncated
@@ -540,7 +552,7 @@ sync_frame_decode :: proc "contextless" (input: []u8) -> (frame: Sync_Frame, ref
 			return {}, .Trailing_Bytes
 		}
 		frame.object_kind = obj_kind
-		frame.payload = body[SYNC_SEND_OBJECT_HEADER_SIZE:expected_body]
+		frame.payload     = body[SYNC_SEND_OBJECT_HEADER_SIZE:expected_body]
 	case .Sync_Ack:
 		if len(body) < SYNC_ACK_BODY_SIZE {
 			return {}, .Truncated
@@ -576,11 +588,12 @@ sync_frame_decode :: proc "contextless" (input: []u8) -> (frame: Sync_Frame, ref
 // itself local or remote.
 @(private)
 compare_hashes_lexicographically :: proc "contextless" (left, right: blake3.Hash) -> int {
-	for index in 0 ..< blake3.HASH_SIZE {
+	for index in 0..<blake3.HASH_SIZE {
 		if left[index] != right[index] {
-			return left[index] < right[index] ? -1 : 1
+			return left[index] < right[index] ? - 1: 1
 		}
 	}
+
 	return 0
 }
 
@@ -593,14 +606,14 @@ compute_conflict_fork_hash :: proc "contextless" (
 	local_head_hash: blake3.Hash,
 	remote_head_hash: blake3.Hash,
 ) -> blake3.Hash {
-	first := local_head_hash
+	first  := local_head_hash
 	second := remote_head_hash
 	if compare_hashes_lexicographically(first, second) > 0 {
 		first, second = second, first
 	}
 	input: [1 + blake3.HASH_SIZE * 3]u8
 	base_copy := common_base_hash
-	input[0] = has_common_base ? 1 : 0
+	input[0]   = has_common_base ?1: 0
 	copy(input[1:33], base_copy[:])
 	copy(input[33:65], first[:])
 	copy(input[65:97], second[:])
@@ -624,63 +637,63 @@ reconcile_heads :: proc "contextless" (
 	remote_head_hash: blake3.Hash,
 ) -> Reconcile_Result {
 	if has_common_base && key_is_zero(common_base_hash) {
-		return Reconcile_Result{outcome = .Refused_Invalid_Hashes}
+		return Reconcile_Result {outcome = .Refused_Invalid_Hashes}
 	}
 	if !has_common_base && !key_is_zero(common_base_hash) {
-		return Reconcile_Result{outcome = .Refused_Invalid_Hashes}
+		return Reconcile_Result {outcome = .Refused_Invalid_Hashes}
 	}
-	local_zero := key_is_zero(local_head_hash)
+	local_zero  := key_is_zero(local_head_hash)
 	remote_zero := key_is_zero(remote_head_hash)
 	if local_zero && remote_zero {
-		return Reconcile_Result{outcome = .Refused_Invalid_Hashes}
+		return Reconcile_Result {outcome = .Refused_Invalid_Hashes}
 	}
 	if local_zero {
 		if has_common_base {
-			return Reconcile_Result{outcome = .Refused_Invalid_Hashes}
+			return Reconcile_Result {outcome = .Refused_Invalid_Hashes}
 		}
 		return Reconcile_Result {
-			outcome              = .Fast_Forward_Local,
+			outcome = .Fast_Forward_Local,
 			resulting_head_hash  = remote_head_hash,
 			new_common_base_hash = remote_head_hash,
 		}
 	}
 	if remote_zero {
 		if has_common_base {
-			return Reconcile_Result{outcome = .Refused_Invalid_Hashes}
+			return Reconcile_Result {outcome = .Refused_Invalid_Hashes}
 		}
 		// Keep common base empty until the remote has pulled and acknowledged
 		// local_head_hash; advancing it now would lose local commits if the
 		// remote commits offline before pulling.
 		return Reconcile_Result {
-			outcome              = .Remote_Behind_Local,
+			outcome = .Remote_Behind_Local,
 			resulting_head_hash  = local_head_hash,
 			new_common_base_hash = {},
 		}
 	}
 	if keys_equal_constant_time(local_head_hash, remote_head_hash) {
 		return Reconcile_Result {
-			outcome              = .Already_Up_To_Date,
+			outcome = .Already_Up_To_Date,
 			resulting_head_hash  = local_head_hash,
 			new_common_base_hash = local_head_hash,
 		}
 	}
 	if has_common_base && keys_equal_constant_time(local_head_hash, common_base_hash) {
 		return Reconcile_Result {
-			outcome              = .Fast_Forward_Local,
+			outcome = .Fast_Forward_Local,
 			resulting_head_hash  = remote_head_hash,
 			new_common_base_hash = remote_head_hash,
 		}
 	}
 	if has_common_base && keys_equal_constant_time(remote_head_hash, common_base_hash) {
 		return Reconcile_Result {
-			outcome              = .Remote_Behind_Local,
+			outcome = .Remote_Behind_Local,
 			resulting_head_hash  = local_head_hash,
 			new_common_base_hash = common_base_hash,
 		}
 	}
 	merge_hash := compute_conflict_fork_hash(has_common_base, common_base_hash, local_head_hash, remote_head_hash)
 	return Reconcile_Result {
-		outcome              = .Conflict_Fork,
+		outcome = .Conflict_Fork,
 		resulting_head_hash  = merge_hash,
 		new_common_base_hash = merge_hash,
 		conflict_fork = Conflict_Fork_Record {
@@ -702,7 +715,7 @@ reconcile_object :: proc "contextless" (
 	local_hash: blake3.Hash,
 	remote_hash: blake3.Hash,
 ) -> (decision: Object_Merge_Decision, chosen_hash: blake3.Hash, conflict: Conflict_Value) {
-	local_same_as_base := keys_equal_constant_time(local_hash, base_hash)
+	local_same_as_base  := keys_equal_constant_time(local_hash, base_hash)
 	remote_same_as_base := keys_equal_constant_time(remote_hash, base_hash)
 	if local_same_as_base && remote_same_as_base {
 		return .Unchanged, base_hash, {}
@@ -716,7 +729,7 @@ reconcile_object :: proc "contextless" (
 	if keys_equal_constant_time(local_hash, remote_hash) {
 		return .Both_Same, local_hash, {}
 	}
-	first := local_hash
+	first  := local_hash
 	second := remote_hash
 	if compare_hashes_lexicographically(first, second) > 0 {
 		first, second = second, first
@@ -728,9 +741,9 @@ reconcile_object :: proc "contextless" (
 	copy(input[64:96], second[:])
 	conflict_hash := blake3.derive_key(CONFLICT_VALUE_HASH_DOMAIN, input[:])
 	return .Conflict_Keep_Both, conflict_hash, Conflict_Value {
-		base_hash           = base_hash,
-		local_hash          = local_hash,
-		remote_hash         = remote_hash,
+		base_hash   = base_hash,
+		local_hash  = local_hash,
+		remote_hash = remote_hash,
 		conflict_value_hash = conflict_hash,
 	}
 }
@@ -787,36 +800,41 @@ sync_session_begin_receive :: proc "contextless" (
 	missing_objects: []Expected_Sync_Object,
 ) -> (session: Sync_Session, ok: bool) {
 	if key_is_zero(store_id) || len(missing_objects) > MAX_SYNC_WANT_OBJECTS {
-		return Sync_Session{state = .Refused, last_refusal_reason = .Protocol_Error}, false
+		return Sync_Session {state = .Refused, last_refusal_reason = .Protocol_Error}, false
 	}
 	preview := reconcile_heads(has_common_base, common_base_hash, local_head_hash, remote_head_hash)
 	if preview.outcome == .Refused_Invalid_Hashes {
-		return Sync_Session{state = .Refused, last_refusal_reason = .Protocol_Error}, false
+		return Sync_Session {state = .Refused, last_refusal_reason = .Protocol_Error}, false
 	}
+
 	for item, index in missing_objects {
 		if key_is_zero(item.hash) {
-			return Sync_Session{state = .Refused, last_refusal_reason = .Protocol_Error}, false
+			return Sync_Session {state = .Refused, last_refusal_reason = .Protocol_Error}, false
 		}
 		if _, kind_ok := sync_object_kind_of_word(u64(item.kind)); !kind_ok {
-			return Sync_Session{state = .Refused, last_refusal_reason = .Protocol_Error}, false
+			return Sync_Session {state = .Refused, last_refusal_reason = .Protocol_Error}, false
 		}
-		for earlier in 0 ..< index {
+
+		for earlier in 0..<index {
 			if keys_equal_constant_time(missing_objects[earlier].hash, item.hash) {
-				return Sync_Session{state = .Refused, last_refusal_reason = .Protocol_Error}, false
+				return Sync_Session {state = .Refused, last_refusal_reason = .Protocol_Error}, false
 			}
 		}
 	}
-	session.store_id = store_id
-	session.has_common_base = has_common_base
+
+	session.store_id         = store_id
+	session.has_common_base  = has_common_base
 	session.common_base_hash = common_base_hash
-	session.local_head_hash = local_head_hash
+	session.local_head_hash  = local_head_hash
 	session.remote_head_hash = remote_head_hash
-	session.expected_count = u8(len(missing_objects))
+	session.expected_count   = u8(len(missing_objects))
+
 	for item, index in missing_objects {
 		checked_kind, _ := sync_object_kind_of_word(u64(item.kind))
 		session.expected_hashes[index] = item.hash
-		session.expected_kinds[index] = checked_kind
+		session.expected_kinds[index]  = checked_kind
 	}
+
 	if len(missing_objects) == 0 {
 		session.reconcile_result = preview
 		session.state = .Reconciled
@@ -854,12 +872,14 @@ sync_session_receive_object :: proc "contextless" (
 		return .Protocol_Error, false
 	}
 	slot := -1
-	for index in 0 ..< int(session.expected_count) {
+
+	for index in 0..<int(session.expected_count) {
 		if keys_equal_constant_time(session.expected_hashes[index], frame.object_hash) {
 			slot = index
 			break
 		}
 	}
+
 	if slot < 0 {
 		return .Protocol_Error, false
 	}
@@ -879,9 +899,9 @@ sync_session_receive_object :: proc "contextless" (
 			session.assembly_active = false
 			return .Object_Too_Large, false
 		}
-		session.assembly_active = true
-		session.assembly_slot = slot
-		session.assembly_total = frame.object_total_bytes
+		session.assembly_active   = true
+		session.assembly_slot     = slot
+		session.assembly_total    = frame.object_total_bytes
 		session.assembly_received = 0
 	} else if !session.assembly_active || session.assembly_slot != slot || session.assembly_total != frame.object_total_bytes || session.assembly_received != frame.chunk_offset {
 		session.assembly_active = false

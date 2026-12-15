@@ -12,16 +12,17 @@
 PEER_ADDRESS :: 0x0A000264
 PEER_PORT :: 443
 
-wrong :: proc "contextless" (tag: u32, record: ring.Record) -> ! {
-	system.log_fact(.Error, Wrong_Reply{request = u64(tag), reply = u64(record.tag), status = u64(record.kind), first = record.values[0], second = record.values[1]})
+wrong :: proc "contextless" (tag: u32, record: ring.Record) -> !{
+	system.log_fact(.Error, Wrong_Reply {request = u64(tag), reply = u64(record.tag), status = u64(record.kind), first = record.values[0], second = record.values[1]})
 	system.stop(.Failed)
 }
 
 request :: proc "contextless" (endpoint: ^ring.Ring, tag: u32, command: datagram.Command, expected: call_outcome.Call_Outcome, port: u64 = 0, address: u64 = 0) -> ring.Record {
-	if !system.send(&endpoint.commands, ring.Record{kind = u32(command), tag = tag, values = {0 = port, 1 = address}}) {
+	if !system.send(&endpoint.commands, ring.Record { kind = u32(command), tag = tag, values = { 0 = port, 1 = address } }) {
 		wrong(tag, {})
 	}
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for {
 		if record, ready := system.receive(&endpoint.completions); ready {
 			if record.tag != tag || record.kind != u32(expected) {
@@ -47,20 +48,22 @@ handshake :: proc "contextless" (endpoint: ^ring.Ring, region: []u8, local: u32,
 	table.port_first, table.port_count = port, 1
 	_, problem := tcp.connect(&table, PEER_ADDRESS, PEER_PORT, system.nanoseconds() / 1000)
 	if problem.kind != 0 do wrong(8, {})
-	places := [1]u32{0}
+	places := [1]u32 {0}
 	segments: [1]tcp.Outgoing
 	events: [1]tcp.Event
 	incoming: []tcp.Incoming
 	reply: [1]tcp.Incoming
 	ROOM :: datagram.SEGMENT_LIMIT
-	if !system.send(&endpoint.commands, ring.Record{kind = u32(datagram.Command.Receive), tag = 8, values = {0 = ROOM, 1 = ROOM}}) do wrong(8, {})
-	for tag in ([2]u32{9, 10}) {
-		output := tcp.Output{memory = region[:ROOM], place_size = ROOM, places = places[:], segments = segments[:]}
+	if !system.send(&endpoint.commands, ring.Record { kind = u32(datagram.Command.Receive), tag = 8, values = { 0 = ROOM, 1 = ROOM } }) do wrong(8, {})
+
+	for tag in ([2]u32 { 9, 10 }) {
+		output   := tcp.Output {memory = region[:ROOM], place_size = ROOM, places = places[:], segments = segments[:]}
 		_, count := tcp.step(&table, incoming, system.nanoseconds() / 1000, &output, events[:])
 		if output.count != 1 || (tag == 10 && (count != 1 || .Opened not_in events[0].kinds)) do wrong(tag, {})
-		if !system.send(&endpoint.commands, ring.Record{kind = u32(datagram.Command.Send), tag = tag, values = {1 = u64(segments[0].length), 2 = PEER_ADDRESS}}) do wrong(tag, {})
-		sent := false
+		if !system.send(&endpoint.commands, ring.Record { kind = u32(datagram.Command.Send), tag = tag, values = { 1 = u64(segments[0].length), 2 = PEER_ADDRESS } }) do wrong(tag, {})
+		sent     := false
 		deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 		for !sent || len(incoming) == 0 {
 			if record, ready := system.receive(&endpoint.completions); ready {
 				if record.kind != u32(call_outcome.Call_Outcome.Succeeded) do wrong(tag, record)
@@ -83,14 +86,14 @@ handshake :: proc "contextless" (endpoint: ^ring.Ring, region: []u8, local: u32,
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	endpoint, status := system.ring_open(ctx.handles[datagram.GRANT_RING])
 	if status != .Succeeded {
-		wrong(0, ring.Record{kind = u32(status)})
+		wrong(0, ring.Record {kind = u32(status)})
 	}
-	info := request(&endpoint, 1, .Info, .Succeeded)
+	info         := request(&endpoint, 1, .Info, .Succeeded)
 	grant, known := datagram.grant_unpack(info.values[6])
-	first := info.values[1]
+	first        := info.values[1]
 	if !known || !datagram.by_name(grant) || grant.inspect || grant.port != PEER_PORT || first == 0 || first > 65536 - datagram.PORT_BLOCK {
 		wrong(1, info)
 	}
@@ -104,6 +107,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !address_known || address_error.operation != i64(datagram.Command.Open_Name) || address_error.argument != 2 || address_error.kind != i64(errors.Kind.Bad_Value) {
 		wrong(3, injected)
 	}
+
 	// The second open must reuse the local port after the first close.
 	for tag := u32(4); tag <= 6; tag += 2 {
 		opened := request(&endpoint, tag, .Open_Name, .Succeeded, first)
@@ -118,6 +122,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		request(&endpoint, tag + 1, .Close_Name, .Succeeded, first)
 	}
-	system.log_fact(.Info, Name_Checked{})
+
+	system.log_fact(.Info, Name_Checked {})
 	system.stop(.Done)
 }

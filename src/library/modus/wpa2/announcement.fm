@@ -5,22 +5,25 @@
 MAX_ANNOUNCEMENT :: 22 + 4 + 2 + 4
 Announcement :: struct {
 	bytes: [MAX_ANNOUNCEMENT]u8,
-	size: int,
+	size:  int,
 }
 
 select_psk :: proc "contextless" (element: []u8) -> (Announcement, bool) {
 	result: Announcement
 	station := wpa2_element()
 	if len(element) < len(station) || len(element) > len(result.bytes) ||
-	   element[0] != 48 || int(element[1]) != len(element) - 2 do return {}, false
+	element[0] != 48 || int(element[1]) != len(element) - 2 do return {}, false
+
 	// Version, group cipher, pairwise count and pairwise cipher.
-	for index in 2 ..< 14 do if element[index] != station[index] do return {}, false
+	for index in 2..<14 do if element[index] != station[index] do return {}, false
+
 	count := int(element[14])
 	if element[15] != 0 || (count != 1 && count != 2) do return {}, false
 	end := 16 + 4 * count
 	if len(element) < end + 2 do return {}, false
 	psk, sae := false, false
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		suite := element[16 + 4 * index:][:4]
 		if suite[0] != 0 || suite[1] != 15 || suite[2] != 172 do return {}, false
 		if suite[3] == 2 && !psk {
@@ -31,6 +34,7 @@ select_psk :: proc "contextless" (element: []u8) -> (Announcement, bool) {
 			return {}, false
 		}
 	}
+
 	// Bits 2..5 describe replay counters. MFPC is optional; MFPR is not.
 	if !psk || element[end] & ~u8(0xbc) != 0 || element[end + 1] != 0 do return {}, false
 	tail := element[end + 2:]
@@ -38,7 +42,7 @@ select_psk :: proc "contextless" (element: []u8) -> (Announcement, bool) {
 		if len(tail) != 2 && len(tail) != 6 || tail[0] != 0 || tail[1] != 0 do return {}, false
 		// With optional management protection, accept the default BIP-CMAC-128.
 		if len(tail) == 6 && (element[end] & 0x80 == 0 || tail[2] != 0 ||
-		   tail[3] != 15 || tail[4] != 172 || tail[5] != 6) do return {}, false
+			tail[3] != 15 || tail[4] != 172 || tail[5] != 6) do return {}, false
 	}
 	result.size = len(element)
 	copy(result.bytes[:], element)

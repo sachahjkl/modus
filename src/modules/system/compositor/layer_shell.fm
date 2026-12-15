@@ -17,9 +17,9 @@ wmp :: #import "modus:contract/wm_protocol"
 #import "modus:system"
 
 Layer_Surface :: struct {
-	entry:               layer_layout.Layer_Entry,
-	client_index:        int, // Index into clients[], or -1 when free.
-	rect:                wmp.Layer_Rect, // Solved logical screen rect.
+	entry:        layer_layout.Layer_Entry,
+	client_index: int, // Index into clients[], or -1 when free.
+	rect:         wmp.Layer_Rect, // Solved logical screen rect.
 	custom_input_region: bool, // False: full solved rect; True: client-provided Layer_Input_Region.
 	pending_region:      wmp.Layer_Input_Region,
 	pending_region_next: int,
@@ -30,8 +30,8 @@ layer_work_area: wmp.Layer_Rect
 layer_work_area_valid: bool
 layer_next_serial: u64
 layer_on_demand_focus: int = -1
-layer_keyboard_focus: int = -1
-layer_pointer_grab: int = -1
+layer_keyboard_focus: int  = -1
+layer_pointer_grab: int    = -1
 layer_refused_count: u64
 
 // Resets all layer-shell runtime state (used at session reset and in host tests).
@@ -39,13 +39,14 @@ layer_shell_reset :: proc "contextless" () {
 	for &s in layer_surfaces {
 		s = {client_index = -1}
 	}
-	layer_work_area = {}
+
+	layer_work_area       = {}
 	layer_work_area_valid = false
-	layer_next_serial = 0
+	layer_next_serial     = 0
 	layer_on_demand_focus = -1
-	layer_keyboard_focus = -1
-	layer_pointer_grab = -1
-	layer_refused_count = 0
+	layer_keyboard_focus  = -1
+	layer_pointer_grab    = -1
+	layer_refused_count   = 0
 }
 
 // Reports whether client is authorized to use modus.layer.v1 commands.
@@ -68,11 +69,13 @@ layer_find_by_client :: proc "contextless" (client_index: int) -> int {
 	if client_index < 0 || client_index >= CLIENT_CAPACITY {
 		return -1
 	}
-	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+
+	for i in 0..<layer_layout.MAX_LAYER_SURFACES {
 		if layer_surfaces[i].entry.active && layer_surfaces[i].client_index == client_index {
 			return i
 		}
 	}
+
 	return -1
 }
 
@@ -82,12 +85,14 @@ layer_find_or_alloc :: proc "contextless" (client_index: int) -> int {
 	if existing := layer_find_by_client(client_index); existing >= 0 {
 		return existing
 	}
-	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+
+	for i in 0..<layer_layout.MAX_LAYER_SURFACES {
 		if !layer_surfaces[i].entry.active {
 			layer_surfaces[i] = {client_index = client_index}
 			return i
 		}
 	}
+
 	return -1
 }
 
@@ -95,20 +100,22 @@ layer_find_or_alloc :: proc "contextless" (client_index: int) -> int {
 // it transitions into a Layer-Shell surface.
 @(private = "file")
 layer_detach_normal_window :: proc "contextless" (client_index: int) {
-	for pos in 0 ..< order_count {
+	for pos in 0..<order_count {
 		if order[pos] == client_index {
 			copy(order[pos:order_count - 1], order[pos + 1:order_count])
 			order_count -= 1
 			break
 		}
 	}
-	for pos in 0 ..< opened_count {
+
+	for pos in 0..<opened_count {
 		if opened[pos] == client_index {
 			copy(opened[pos:opened_count - 1], opened[pos + 1:opened_count])
 			opened_count -= 1
 			break
 		}
 	}
+
 	tiling_notify_window_closed(client_index)
 }
 
@@ -117,18 +124,19 @@ layer_detach_normal_window :: proc "contextless" (client_index: int) {
 layer_recompute :: proc "contextless" () {
 	entries: [layer_layout.MAX_LAYER_SURFACES]layer_layout.Layer_Entry
 	rects: [layer_layout.MAX_LAYER_SURFACES]wmp.Layer_Rect
-	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+
+	for i in 0..<layer_layout.MAX_LAYER_SURFACES {
 		entries[i] = layer_surfaces[i].entry
 	}
 
-	out_w := i32(max(desktop_width, 0))
-	out_h := i32(max(desktop_height, 0))
+	out_w    := i32(max(desktop_width, 0))
+	out_h    := i32(max(desktop_height, 0))
 	new_work := layer_layout.layer_solve(out_w, out_h, entries[:], rects[:])
 
-	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
-		s := &layer_surfaces[i]
+	for i in 0..<layer_layout.MAX_LAYER_SURFACES {
+		s        := &layer_surfaces[i]
 		old_rect := s.rect
-		s.rect = rects[i]
+		s.rect    = rects[i]
 		if s.entry.active && s.entry.mapped {
 			if !s.custom_input_region {
 				s.entry.input_region = {
@@ -157,11 +165,11 @@ layer_recompute :: proc "contextless" () {
 			layer_on_demand_focus = -1
 		}
 	}
-	kb_idx, kb_grabs := layer_layout.layer_keyboard_target(entries[:], layer_on_demand_focus)
-	layer_keyboard_focus = kb_grabs ? kb_idx : -1
+	kb_idx, kb_grabs    := layer_layout.layer_keyboard_target(entries[:], layer_on_demand_focus)
+	layer_keyboard_focus = kb_grabs ?kb_idx: -1
 
-	work_changed := !layer_work_area_valid || new_work != layer_work_area
-	layer_work_area = new_work
+	work_changed         := !layer_work_area_valid || new_work != layer_work_area
+	layer_work_area       = new_work
 	layer_work_area_valid = true
 	if work_changed {
 		tiling_notify_work_area_changed()
@@ -179,7 +187,7 @@ layer_command :: proc "contextless" (client_index: int, command: display.Command
 	client := &clients[client_index]
 	if !layer_client_allowed(client) {
 		client.commands_refused += 1
-		layer_refused_count += 1
+		layer_refused_count     += 1
 		return false
 	}
 
@@ -187,25 +195,25 @@ layer_command :: proc "contextless" (client_index: int, command: display.Command
 	case .Layer_Configure:
 		cfg := display.layer_config_of_values(record.values) or {
 			client.commands_refused += 1
-			layer_refused_count += 1
+			layer_refused_count     += 1
 			return false
 		}
 		slot := layer_find_or_alloc(client_index)
 		if slot < 0 {
 			client.commands_refused += 1
-			layer_refused_count += 1
+			layer_refused_count     += 1
 			return false
 		}
-		s := &layer_surfaces[slot]
+		s         := &layer_surfaces[slot]
 		was_layer := client.is_layer_surface
 		client.is_layer_surface = true
-		client.decoration = .Client
+		client.decoration       = .Client
 		if !was_layer {
 			layer_detach_normal_window(client_index)
 		}
 		s.client_index = client_index
 		s.entry.active = true
-		s.entry.id = client.window_serial != 0 ? client.window_serial : u64(client_index + 1)
+		s.entry.id     = client.window_serial != 0 ?client.window_serial: u64(client_index + 1)
 		s.entry.config = cfg
 		layer_recompute()
 		return true
@@ -214,34 +222,36 @@ layer_command :: proc "contextless" (client_index: int, command: display.Command
 		slot := layer_find_by_client(client_index)
 		if slot < 0 {
 			client.commands_refused += 1
-			layer_refused_count += 1
+			layer_refused_count     += 1
 			return false
 		}
 		total_count, first, rects, part_len, last, ok := display.layer_input_region_part_of_values(record.values)
 		if !ok {
 			client.commands_refused += 1
-			layer_refused_count += 1
+			layer_refused_count     += 1
 			return false
 		}
 		s := &layer_surfaces[slot]
 		if first == 0 {
-			s.pending_region = {count = u8(total_count)}
+			s.pending_region      = {count = u8(total_count)}
 			s.pending_region_next = 0
 		} else if first != s.pending_region_next || u8(total_count) != s.pending_region.count {
-			s.pending_region = {}
-			s.pending_region_next = 0
+			s.pending_region         = {}
+			s.pending_region_next    = 0
 			client.commands_refused += 1
-			layer_refused_count += 1
+			layer_refused_count     += 1
 			return false
 		}
-		for i in 0 ..< part_len {
+
+		for i in 0..<part_len {
 			s.pending_region.rects[first + i] = rects[i]
 		}
+
 		s.pending_region_next = first + part_len
 		if last {
-			s.entry.input_region = s.pending_region
+			s.entry.input_region  = s.pending_region
 			s.custom_input_region = true
-			s.pending_region = {}
+			s.pending_region      = {}
 			s.pending_region_next = 0
 		}
 		return true
@@ -250,12 +260,12 @@ layer_command :: proc "contextless" (client_index: int, command: display.Command
 		slot := layer_find_by_client(client_index)
 		if slot < 0 {
 			client.commands_refused += 1
-			layer_refused_count += 1
+			layer_refused_count     += 1
 			return false
 		}
 		mapped := display.layer_mapped_of_values(record.values) or {
 			client.commands_refused += 1
-			layer_refused_count += 1
+			layer_refused_count     += 1
 			return false
 		}
 		s := &layer_surfaces[slot]
@@ -296,7 +306,8 @@ layer_client_remove :: proc "contextless" (client_index: int) {
 		return
 	}
 	removed := false
-	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+
+	for i in 0..<layer_layout.MAX_LAYER_SURFACES {
 		s := &layer_surfaces[i]
 		if !s.entry.active || s.client_index != client_index {
 			continue
@@ -310,9 +321,10 @@ layer_client_remove :: proc "contextless" (client_index: int) {
 		if layer_on_demand_focus == i {
 			layer_on_demand_focus = -1
 		}
-		s^ = {client_index = -1}
+		s^      = {client_index = -1}
 		removed = true
 	}
+
 	if removed {
 		layer_recompute()
 	}
@@ -323,9 +335,9 @@ layer_intersect_work_rect :: proc "contextless" (base: Tiling_Rect) -> Tiling_Re
 	if !layer_work_area_valid {
 		return base
 	}
-	left := max(base.x, int(layer_work_area.x))
-	top := max(base.y, int(layer_work_area.y))
-	right := min(base.x + base.width, int(layer_work_area.x + layer_work_area.width))
+	left   := max(base.x, int(layer_work_area.x))
+	top    := max(base.y, int(layer_work_area.y))
+	right  := min(base.x + base.width, int(layer_work_area.x + layer_work_area.width))
 	bottom := min(base.y + base.height, int(layer_work_area.y + layer_work_area.height))
 	return {
 		x      = left,
@@ -346,10 +358,12 @@ layer_intersect_work_box :: proc "contextless" (base: bar.Box) -> bar.Box {
 layer_hit_test_screen :: proc "contextless" (x, y: int) -> (slot: int, hit: bool) {
 	entries: [layer_layout.MAX_LAYER_SURFACES]layer_layout.Layer_Entry
 	rects: [layer_layout.MAX_LAYER_SURFACES]wmp.Layer_Rect
-	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+
+	for i in 0..<layer_layout.MAX_LAYER_SURFACES {
 		entries[i] = layer_surfaces[i].entry
-		rects[i] = layer_surfaces[i].rect
+		rects[i]   = layer_surfaces[i].rect
 	}
+
 	return layer_layout.layer_hit_test(entries[:], rects[:], i32(x), i32(y))
 }
 
@@ -384,8 +398,8 @@ layer_send_pointer :: proc "contextless" (slot: int, x, y: int, buttons: u32, wh
 		return
 	}
 	client := &clients[s.client_index]
-	lx := x - int(s.rect.x)
-	ly := y - int(s.rect.y)
+	lx     := x - int(s.rect.x)
+	ly     := y - int(s.rect.y)
 	if buttons != 0 {
 		client.last_pointer_input_ms = tiling_now_ms()
 	}
@@ -416,7 +430,7 @@ layer_pointer_event :: proc "contextless" (x, y: int, buttons: u32, pressed, rig
 		above_windows := s.entry.config.level == .Overlay || s.entry.config.level == .Top
 		if !above_windows {
 			i3_session := tiling_session_is_i3()
-			in_bar := i3_session ? tiling_i3bar_contains(x, y) : bar.inside_bar(bar_layout, x, y)
+			in_bar     := i3_session ?tiling_i3bar_contains(x, y): bar.inside_bar(bar_layout, x, y)
 			if in_bar || window_position_at(x, y) >= 0 {
 				hit = false
 			}
@@ -452,12 +466,14 @@ layer_blit_alpha :: proc "contextless" (dst: graphics.Canvas, src: graphics.Canv
 	if w <= 0 || h <= 0 || dst.pixels == nil || src.pixels == nil {
 		return
 	}
-	for row in 0 ..< h {
+
+	for row in 0..<h {
 		drow := dst.pixels[row * dst.stride:]
 		srow := src.pixels[row * src.stride:]
-		for col in 0 ..< w {
+
+		for col in 0..<w {
 			sp := srow[col]
-			a := sp >> 24
+			a  := sp >> 24
 			if a == 0 {
 				continue
 			}
@@ -465,17 +481,17 @@ layer_blit_alpha :: proc "contextless" (dst: graphics.Canvas, src: graphics.Canv
 				drow[col] = sp & 0x00FFFFFF
 				continue
 			}
-			dp := drow[col]
-			inv := 255 - a
-			sr := (sp >> 16) & 0xFF
-			sg := (sp >> 8) & 0xFF
-			sb := sp & 0xFF
-			dr := (dp >> 16) & 0xFF
-			dg := (dp >> 8) & 0xFF
-			db := dp & 0xFF
-			or := (sr * a + dr * inv + 127) / 255
-			og := (sg * a + dg * inv + 127) / 255
-			ob := (sb * a + db * inv + 127) / 255
+			dp       := drow[col]
+			inv      := 255 - a
+			sr       := (sp >> 16) & 0xFF
+			sg       := (sp >> 8) & 0xFF
+			sb       := sp & 0xFF
+			dr       := (dp >> 16) & 0xFF
+			dg       := (dp >> 8) & 0xFF
+			db       := dp & 0xFF
+			or       := (sr * a + dr * inv + 127) / 255
+			og       := (sg * a + dg * inv + 127) / 255
+			ob       := (sb * a + db * inv + 127) / 255
 			drow[col] = (or << 16) | (og << 8) | ob
 		}
 	}
@@ -490,7 +506,8 @@ layer_composite_band :: proc "contextless" (band: wmp.Layer_Level, areas: []Rect
 	}
 	ordered: [layer_layout.MAX_LAYER_SURFACES]int
 	count := 0
-	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+
+	for i in 0..<layer_layout.MAX_LAYER_SURFACES {
 		s := &layer_surfaces[i]
 		if !s.entry.active || !s.entry.mapped || s.entry.config.level != band {
 			continue
@@ -503,34 +520,40 @@ layer_composite_band :: proc "contextless" (band: wmp.Layer_Level, areas: []Rect
 			continue
 		}
 		ordered[count] = i
-		count += 1
+		count         += 1
 	}
+
 	if count == 0 {
 		return
 	}
+
 	// Insertion sort by ascending map_serial so newer surfaces draw on top.
-	for i in 1 ..< count {
-		key := ordered[i]
+	for i in 1..<count {
+		key        := ordered[i]
 		key_serial := layer_surfaces[key].entry.map_serial
 		j := i - 1
+
 		for j >= 0 && layer_surfaces[ordered[j]].entry.map_serial > key_serial {
 			ordered[j + 1] = ordered[j]
 			j -= 1
 		}
+
 		ordered[j + 1] = key
 	}
 
 	alpha_blend := band == .Top || band == .Overlay
+
 	for idx in ordered[:count] {
-		s := &layer_surfaces[idx]
-		client := &clients[s.client_index]
-		box := screen_rectangle_of(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height))
+		s        := &layer_surfaces[idx]
+		client   := &clients[s.client_index]
+		box      := screen_rectangle_of(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height))
 		origin_x := box.left
 		origin_y := box.top
+
 		for area in areas {
-			left := max(max(box.left, area.left), 0)
-			top := max(max(box.top, area.top), 0)
-			right := min(min(box.right, area.right), frame.width)
+			left   := max(max(box.left, area.left), 0)
+			top    := max(max(box.top, area.top), 0)
+			right  := min(min(box.right, area.right), frame.width)
 			bottom := min(min(box.bottom, area.bottom), frame.height)
 			if right <= left || bottom <= top {
 				continue

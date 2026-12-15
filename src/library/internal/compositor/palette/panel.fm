@@ -65,7 +65,7 @@ part_at :: proc "contextless" (panel_x, panel_y, x, y: int) -> Part {
 // does not show each row. A point at the right of it is on no row.
 @(private)
 rows_right :: proc "contextless" (panel_x, row_count: int) -> int {
-	return panel_x + PANEL_WIDTH - BORDER - (row_count > LIST_ROWS ? interface.LIST_ROW_SCROLL_WIDTH : 0)
+	return panel_x + PANEL_WIDTH - BORDER - (row_count > LIST_ROWS ?interface.LIST_ROW_SCROLL_WIDTH: 0)
 }
 
 // row_at gives the row of the list at a point of the screen, or NO_ROW: a
@@ -79,7 +79,7 @@ row_at :: proc "contextless" (panel: ^Panel, panel_x, panel_y, x, y: int) -> int
 		return NO_ROW
 	}
 	row := list_first_row(panel) + (y - panel_y - LIST_TOP) / ROW_HEIGHT
-	return row < panel.list.row_count ? row : NO_ROW
+	return row < panel.list.row_count ?row: NO_ROW
 }
 
 // candidate_at gives the candidate of the form at a point of the screen,
@@ -96,7 +96,7 @@ candidate_at :: proc "contextless" (panel: ^Panel, panel_x, panel_y, x, y: int) 
 		return NO_ROW
 	}
 	shown := candidates_first(form) + (y - panel_y - LIST_TOP) / ROW_HEIGHT
-	return shown < form.shown_count ? shown : NO_ROW
+	return shown < form.shown_count ?shown: NO_ROW
 }
 
 // The name of the scroll bar of the panel, for its identity: the list of
@@ -154,7 +154,7 @@ scroll_view_area :: proc "contextless" (panel_x, panel_y: int) -> interface.Area
 // shows. It gives true when the view moved: the owner draws the
 // panel again.
 view_scrolled :: proc "contextless" (panel: ^Panel) -> bool {
-	moved := panel.scrolled
+	moved         := panel.scrolled
 	panel.scrolled = {}
 	if !moved.changed {
 		return false
@@ -174,7 +174,7 @@ view_scrolled :: proc "contextless" (panel: ^Panel) -> bool {
 		panel.first_row = first
 		last := first + LIST_ROWS - 1
 		if panel.choice < first {
-			for row in first ..= last {
+			for row in first..=last {
 				if row_is_entry(panel, row) {
 					panel.choice = row
 					break
@@ -236,7 +236,7 @@ kind_words :: proc "contextless" (kind: Entry_Kind) -> string {
 // kind, and that the panel cannot run it when it has parameters.
 entry_words :: proc "contextless" (entry: ^Entry) -> string {
 	if .Needs_Arguments in entry.flags {
-		return entry.kind == .Command ? "command, needs arguments" : "export, needs arguments"
+		return entry.kind == .Command ?"command, needs arguments": "export, needs arguments"
 	}
 	return kind_words(entry.kind)
 }
@@ -263,7 +263,7 @@ entry_hint :: proc "contextless" (entry: ^Entry, form: bool, manual: bool) -> st
 		if .Needs_Arguments not_in entry.flags {
 			return "enter: run"
 		}
-		return form ? "enter: arguments" : "enter: arguments in the console"
+		return form ?"enter: arguments": "enter: arguments in the console"
 	case .Setting:
 		return "enter: set"
 	}
@@ -302,7 +302,7 @@ entry_about :: proc "contextless" (builder: ^interface.Text_Builder, list: ^List
 		} else {
 			interface.text_put(builder, " one more time. It has ")
 			interface.text_put_number(builder, u64(entry.windows))
-			interface.text_put(builder, entry.windows == 1 ? " window now." : " windows now.")
+			interface.text_put(builder, entry.windows == 1 ?" window now.": " windows now.")
 		}
 	case .Close_Window:
 		interface.text_put(builder, "Stops the process ")
@@ -330,7 +330,7 @@ setting_in_use :: proc "contextless" (panel: ^Panel, entry: ^Entry) -> bool {
 	}
 	// A setting row: one of its values is in use; its line says which.
 	if entry_is_setting_row(entry) {
-		for value in 0 ..< int(entry.value_count) {
+		for value in 0..<int(entry.value_count) {
 			if value_in_use(panel, entry, value) {
 				return true
 			}
@@ -350,8 +350,9 @@ signature_fit :: proc "contextless" (detail: string, cells: int, buffer: []u8) -
 	// The end of each parameter: the place of ", " at the level of the
 	// parentheses of the call.
 	depth := 0
-	best := 0
-	for index in 0 ..< len(detail) {
+	best  := 0
+
+	for index in 0..<len(detail) {
 		switch detail[index] {
 		case '(':
 			depth += 1
@@ -363,9 +364,10 @@ signature_fit :: proc "contextless" (detail: string, cells: int, buffer: []u8) -
 			}
 		}
 	}
+
 	if best == 0 {
 		short := "(...)"
-		return len(short) <= cells ? short : ""
+		return len(short) <= cells ?short: ""
 	}
 	count := copy(buffer, detail[:best])
 	count += copy(buffer[count:], ", ...)")
@@ -404,23 +406,23 @@ entry_icon :: proc "contextless" (entry: ^Entry, in_use: bool) -> (icon: ^kind_i
 	case .Window, .Move_Window, .Resize_Window, .Maximize_Window:
 		// The move, the resize and the maximize are acts on the window in front: the
 		// icon of a window, in the color of the focus.
-		icon = kind_icons.cells_of_desktop_kind(.Window)
+		icon  = kind_icons.cells_of_desktop_kind(.Window)
 		color = graphics.colors.title
 		quiet = entry.mark != .Has_Focus
 	case .Module:
-		icon = kind_icons.cells_of_value_kind(.Module)
+		icon  = kind_icons.cells_of_value_kind(.Module)
 		color = graphics.value_kind_color(value_kinds.Value_Kind.Module, graphics.appearance)
 		quiet = entry.mark != .Has_Window
 	case .Close_Window:
 	case .Command:
-		icon = kind_icons.cells_of_value_kind(.Command)
+		icon  = kind_icons.cells_of_value_kind(.Command)
 		color = graphics.value_kind_color(value_kinds.Value_Kind.Command, graphics.appearance)
 	case .Export:
 		// An export is a part of a module: the color of a module.
-		icon = kind_icons.cells_of_desktop_kind(.Export)
+		icon  = kind_icons.cells_of_desktop_kind(.Export)
 		color = graphics.value_kind_color(value_kinds.Value_Kind.Module, graphics.appearance)
 	case .Setting:
-		icon = kind_icons.cells_of_desktop_kind(.Setting)
+		icon  = kind_icons.cells_of_desktop_kind(.Setting)
 		color = graphics.colors.text
 		quiet = !in_use
 	}
@@ -506,7 +508,7 @@ RESULT_LINES_TOP :: 40 // From the top of the list area to the first line of a r
 // says it: "enter: run", "enter enter: destroy", and "shift enter: go to"
 // after it when an open window names the act name of the entry.
 mode_words :: proc "contextless" (builder: ^interface.Text_Builder, entry: ^Entry, go_to: bool) {
-	interface.text_put(builder, entry_destroys(entry) ? MODE_DESTROY : MODE_RUN)
+	interface.text_put(builder, entry_destroys(entry) ?MODE_DESTROY: MODE_RUN)
 	if go_to {
 		interface.text_put(builder, MODE_GAP)
 		interface.text_put(builder, MODE_GO_TO)
@@ -518,10 +520,10 @@ mode_words :: proc "contextless" (builder: ^interface.Text_Builder, entry: ^Entr
 // placeholder: the words at the right of the band start 16 pixels after it
 // at the least. The numbers are those of interface.text_input_line.
 band_text_end :: proc "contextless" (table: ^interface.Draw_Table, typed: string) -> int {
-	cell := graphics.CELL_WIDTH * INPUT_SCALE
+	cell  := graphics.CELL_WIDTH * INPUT_SCALE
 	caret := 2 * INPUT_SCALE
 	if len(typed) == 0 {
-		return interface.TEXT_INPUT_LINE_MARGIN + cell + interface.text_measured_width(table, interface.Font{kind = .Interface, size = INPUT_SIZE}, PLACEHOLDER)
+		return interface.TEXT_INPUT_LINE_MARGIN + cell + interface.text_measured_width(table, interface.Font {kind = .Interface, size = INPUT_SIZE}, PLACEHOLDER)
 	}
 	fit := max((PANEL_WIDTH - 2 * interface.TEXT_INPUT_LINE_MARGIN - caret) / cell, 1)
 	return interface.TEXT_INPUT_LINE_MARGIN + min(len(typed), fit) * cell + caret
@@ -549,10 +551,10 @@ band_words_draw :: proc "contextless" (table: ^interface.Draw_Table, panel: ^Pan
 	text := ""
 	switch {
 	case interface.text_measured_width(table, interface.FONT_INTERFACE, interface.text_of(&both)) <= room:
-		text = interface.text_of(&both)
+		text       = interface.text_of(&both)
 		mode_shown = chosen != nil
 	case chosen != nil && interface.text_measured_width(table, interface.FONT_INTERFACE, interface.text_of(&mode)) <= room:
-		text = interface.text_of(&mode)
+		text       = interface.text_of(&mode)
 		mode_shown = true
 	case interface.text_measured_width(table, interface.FONT_INTERFACE, word) <= room:
 		text = word
@@ -573,12 +575,12 @@ band_words_draw :: proc "contextless" (table: ^interface.Draw_Table, panel: ^Pan
 // left, the right and the bottom.
 panel_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: int) {
 	table := frame.table
-	list := panel.list
+	list  := panel.list
 	// What the pointer did to the scroll bar is of this draw only: a draw
 	// that has no scroll bar leaves nothing for view_scrolled.
 	panel.scrolled = {}
-	with_form := panel.form.active && panel.state != .Result
-	prefix, _ := prefix_of(typed_text(panel))
+	with_form     := panel.form.active && panel.state != .Result
+	prefix, _     := prefix_of(typed_text(panel))
 	// The band says the mode of the chosen entry in the search and in its
 	// question; the footer says the act of Enter on it.
 	if with_form {
@@ -598,7 +600,7 @@ panel_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: 
 	// Under the band: the border, as the menus of the bar have it, then
 	// the surface of a card. The border has no top side: the line of the
 	// band is the edge there.
-	body_top := y + INPUT_BAND_HEIGHT
+	body_top    := y + INPUT_BAND_HEIGHT
 	body_height := PANEL_HEIGHT - INPUT_BAND_HEIGHT
 	border_top, border_bottom := graphics.card_border_colors(graphics.colors.kernel, graphics.appearance)
 	interface.draw_vertical_gradient(table, x, body_top, PANEL_WIDTH, body_height, border_top, border_bottom)
@@ -607,7 +609,7 @@ panel_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: 
 		return
 	}
 	text_room := PANEL_WIDTH - 2 * TEXT_MARGIN
-	chosen := chosen_entry(panel)
+	chosen    := chosen_entry(panel)
 
 	if panel.state == .Arguments || panel.state == .Confirm && with_form {
 		form_list_draw(frame, panel, x, y)
@@ -623,10 +625,11 @@ panel_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: 
 		rows: [LIST_ROWS]interface.List_Row
 		setting_rows: [LIST_ROWS]int // The shown rows that are setting rows, as indexes in `rows`.
 		setting_row_count := 0
-		first := list_first_row(panel)
-		shown_count := clamp(list.row_count - first, 0, LIST_ROWS)
+		first        := list_first_row(panel)
+		shown_count  := clamp(list.row_count - first, 0, LIST_ROWS)
 		chosen_shown := NO_ROW
-		for index in 0 ..< shown_count {
+
+		for index in 0..<shown_count {
 			row := list.rows[first + index]
 			switch row.kind {
 			case .Heading_Recent:
@@ -639,18 +642,18 @@ panel_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: 
 				if int(row.entry) >= list.entry_count {
 					continue
 				}
-				entry := &list.entries[row.entry]
+				entry  := &list.entries[row.entry]
 				in_use := entry.kind == .Setting && setting_in_use(panel, entry)
 				icon, icon_color := entry_icon(entry, in_use)
-				rows[index] = {kind = .Entry, name = entry_name(entry), matched_places = transmute(u128)row.places, icon = icon, icon_color = icon_color, right_text = entry_words(entry)}
+				rows[index]       = {kind = .Entry, name = entry_name(entry), matched_places = transmute(u128) row.places, icon = icon, icon_color = icon_color, right_text = entry_words(entry)}
 				if prefix := entry_hash_prefix(entry); prefix != "" {
 					// A window of a disk process: the hash prefix of its
 					// file, faded after its nickname, one cell apart, as the
 					// menu of the windows shows it. A nickname that looks
 					// like the name of another process is told apart.
-					detail := signatures[index][:]
+					detail   := signatures[index][:]
 					detail[0] = ' '
-					count := 1 + copy(detail[1:], prefix)
+					count    := 1 + copy(detail[1:], prefix)
 					rows[index].detail = string(detail[:count])
 				}
 				if entry_is_setting_row(entry) {
@@ -669,11 +672,11 @@ panel_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: 
 					// then its parameters and its result, quiet. A command
 					// that the panel cannot run is dim.
 					rows[index].name_in_cells = true
-					rows[index].name_color = .Needs_Arguments in entry.flags ? graphics.Color(graphics.colors.dim) : graphics.code_class_color(.Name, graphics.appearance)
+					rows[index].name_color    = .Needs_Arguments in entry.flags ?graphics.Color(graphics.colors.dim): graphics.code_class_color(.Name, graphics.appearance)
 					// The room of the signature: the row, less its name and the
 					// words at its right. It is cut at the end of a parameter.
 					words_width := interface.text_measured_width(table, interface.FONT_INTERFACE, rows[index].right_text)
-					room := list_area.width - (list.row_count > LIST_ROWS ? interface.LIST_ROW_SCROLL_WIDTH : 0) - interface.LIST_ROW_NAME_X - interface.LIST_ROW_RIGHT_MARGIN - words_width - 16 - int(given.name_length) * graphics.CELL_WIDTH
+					room        := list_area.width - (list.row_count > LIST_ROWS ?interface.LIST_ROW_SCROLL_WIDTH: 0) - interface.LIST_ROW_NAME_X - interface.LIST_ROW_RIGHT_MARGIN - words_width - 16 - int(given.name_length) * graphics.CELL_WIDTH
 					rows[index].detail = signature_fit(string(given.signature[given.name_length:given.signature_length]), room / graphics.CELL_WIDTH, signatures[index][:])
 				}
 				if first + index == panel.choice {
@@ -687,19 +690,21 @@ panel_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: 
 				}
 			}
 		}
+
 		// The chosen row keeps its kind at its right, in white: two rows
 		// with one name stay two things. What Enter does is in the footer.
-		options := interface.List_Rows_Options{chosen = chosen_shown, first = first, total = list.row_count}
+		options := interface.List_Rows_Options {chosen = chosen_shown, first = first, total = list.row_count}
 		if panel.state == .Confirm {
 			options.chosen_color = graphics.colors.stop_process
 		} else {
 			// The scroll bar takes the pointer in the search. The question
 			// of an entry that destroys keeps its row: its bar only shows.
-			options.scroll_bar = scroll_bar_identity()
+			options.scroll_bar      = scroll_bar_identity()
 			options.scroll_bar_name = SCROLL_BAR_ELEMENT_NAME
-			options.scrolled = &panel.scrolled
+			options.scrolled        = &panel.scrolled
 		}
 		interface.list_of_rows(frame, list_area, rows[:shown_count], options)
+
 		for shown in setting_rows[:setting_row_count] {
 			row_entry := list.rows[first + shown].entry
 			if int(row_entry) >= list.entry_count {
@@ -708,9 +713,10 @@ panel_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: 
 			entry := &list.entries[row_entry]
 			// The area of the row as list_of_rows drew it: the rows less the
 			// scroll bar of a list that does not show each row.
-			area := interface.Area{list_area.x, list_area.y + shown * ROW_HEIGHT, rows_right(x, list.row_count) - list_area.x, ROW_HEIGHT}
+			area := interface.Area {list_area.x, list_area.y + shown * ROW_HEIGHT, rows_right(x, list.row_count) - list_area.x, ROW_HEIGHT}
 			value_buttons_draw(frame, panel, entry, area, rows[shown].right_text, shown == chosen_shown)
 		}
+
 		if list.row_count == 0 {
 			// No entry has the typed part: one dim line says so.
 			empty: interface.Text_Builder
@@ -755,7 +761,7 @@ panel_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: 
 			// what the list lacks.
 			interface.text_put(&keys, KEYS_OF_PREFIXES)
 		} else {
-			interface.text_put(&keys, chosen != nil ? entry_hint(chosen, form_can_open(given_of(list, chosen)), prefix == .Manual) : "enter: run")
+			interface.text_put(&keys, chosen != nil ?entry_hint(chosen, form_can_open(given_of(list, chosen)), prefix == .Manual): "enter: run")
 			interface.text_put(&keys, KEYS_END)
 		}
 	case .Confirm:
@@ -765,7 +771,7 @@ panel_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: 
 	case .Result:
 		interface.text_put(&keys, KEYS_OF_RESULT)
 	case .Arguments:
-		interface.text_put(&keys, panel.form.field_count > 1 ? KEYS_OF_ARGUMENTS_MORE : KEYS_OF_ARGUMENTS)
+		interface.text_put(&keys, panel.form.field_count > 1 ?KEYS_OF_ARGUMENTS_MORE: KEYS_OF_ARGUMENTS)
 	}
 	keys_width := interface.text_measured_width(table, interface.FONT_INTERFACE, interface.text_of(&keys))
 	interface.draw_text_right(table, x + PANEL_WIDTH - TEXT_MARGIN, y + FOOTER_TOP + 4, interface.text_of(&keys), graphics.colors.dim, interface.FONT_INTERFACE)
@@ -826,10 +832,10 @@ Band_Layout :: struct {
 
 @(private)
 band_put :: proc "contextless" (band: ^Band_Layout, text: string, class: Band_Class) {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		if band.count < BAND_CAPACITY {
 			band.characters[band.count] = text[index]
-			band.classes[band.count] = class
+			band.classes[band.count]    = class
 			band.count += 1
 		}
 	}
@@ -842,35 +848,37 @@ form_band_layout :: proc "contextless" (form: ^Form, band: ^Band_Layout) {
 	band.count, band.caret, band.sel_start, band.sel_end = 0, 0, 0, 0
 	band_put(band, entry_name(&form.entry), .Name)
 	band_put(band, "(", .Quiet)
-	for field in 0 ..< min(form.field_count, FIELD_CAPACITY) {
+
+	for field in 0..<min(form.field_count, FIELD_CAPACITY) {
 		if field > 0 {
 			band_put(band, ", ", .Quiet)
 		}
 		band.field_starts[field] = band.count
 		if name := field_name(form, field); name != "" {
-			band_put(band, name, field == form.current ? Band_Class.Label : Band_Class.Quiet)
+			band_put(band, name, field == form.current ?Band_Class.Label: Band_Class.Quiet)
 			band_put(band, ": ", .Quiet)
 		}
 		band.value_starts[field] = band.count
 		if field == form.current {
-			band.caret = band.count + clamp(form.fields[field].caret, 0, form.fields[field].count)
+			band.caret       = band.count + clamp(form.fields[field].caret, 0, form.fields[field].count)
 			s0, s1, has_sel := line_editor.line_selection_range(&form.fields[field])
 			if has_sel {
 				band.sel_start = band.count + s0
-				band.sel_end = band.count + s1
+				band.sel_end   = band.count + s1
 			}
 		}
 		band_put(band, field_text(form, field), .Value)
 		band.value_counts[field] = band.count - band.value_starts[field]
 		// The unit stays while the field is empty: it says what to type.
 		// A press on it puts the caret at the end of the number.
-		band_put(band, field_unit_text(form, field), field_unit(form, field).kind == .Time ? Band_Class.Time_Unit : Band_Class.Size_Unit)
+		band_put(band, field_unit_text(form, field), field_unit(form, field).kind == .Time ?Band_Class.Time_Unit: Band_Class.Size_Unit)
 	}
+
 	band_put(band, ")", .Quiet)
 	band.caret = min(band.caret, band.count)
-	fit := (PANEL_WIDTH - 2 * interface.TEXT_INPUT_LINE_MARGIN - BAND_CARET_WIDTH) / BAND_CELL_WIDTH
-	band.first = band.count > fit ? clamp(band.caret - fit + 4, 0, band.count - fit) : 0
-	band.last = min(band.first + fit, band.count)
+	fit       := (PANEL_WIDTH - 2 * interface.TEXT_INPUT_LINE_MARGIN - BAND_CARET_WIDTH) / BAND_CELL_WIDTH
+	band.first = band.count > fit ?clamp(band.caret - fit + 4, 0, band.count - fit): 0
+	band.last  = min(band.first + fit, band.count)
 }
 
 // form_place_at gives the field of a form and the place of the caret in it
@@ -887,16 +895,18 @@ form_place_at :: proc "contextless" (form: ^Form, panel_x, x: int) -> (field: in
 	if x < text_x {
 		return 0, 0, false
 	}
-	place := band.first + (x - text_x + BAND_CELL_WIDTH / 2) / BAND_CELL_WIDTH
+	place  := band.first + (x - text_x + BAND_CELL_WIDTH / 2) / BAND_CELL_WIDTH
 	fields := min(form.field_count, FIELD_CAPACITY)
 	if place > band.last || fields == 0 || place < band.field_starts[0] {
 		return 0, 0, false
 	}
+
 	for index := fields - 1; index >= 0; index -= 1 {
 		if place >= band.field_starts[index] {
 			return index, clamp(place - band.value_starts[index], 0, band.value_counts[index]), true
 		}
 	}
+
 	return 0, 0, false
 }
 
@@ -920,27 +930,31 @@ form_buttons_layout :: proc "contextless" (table: ^interface.Draw_Table, form: ^
 	count := min(form.shown_count, BUTTON_CAPACITY)
 	widths: [BUTTON_CAPACITY]int
 	total := 0
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		widths[index] = interface.text_measured_width(table, interface.FONT_INTERFACE, candidate_name(form, index)) + 2 * VALUE_BUTTON_PADDING
-		total += widths[index] + (index > 0 ? VALUE_BUTTON_GAP : 0)
+		total        += widths[index] + (index > 0 ?VALUE_BUTTON_GAP: 0)
 	}
+
 	right := x + PANEL_WIDTH - TEXT_MARGIN
 	band: Band_Layout
 	form_band_layout(form, &band)
 	start := x + interface.TEXT_INPUT_LINE_MARGIN + (band.last - band.first) * BAND_CELL_WIDTH + BAND_CARET_WIDTH + graphics.MARGIN
-	top := y + (INPUT_BAND_HEIGHT - 2 - VALUE_BUTTON_HEIGHT) / 2
+	top   := y + (INPUT_BAND_HEIGHT - 2 - VALUE_BUTTON_HEIGHT) / 2
 	buttons.in_band = start + total <= right
 	if !buttons.in_band {
 		start = x + TEXT_MARGIN
-		top = y + LIST_TOP + VALUE_BUTTON_TOP
+		top   = y + LIST_TOP + VALUE_BUTTON_TOP
 		if start + total > right {
 			return {}
 		}
 	}
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		buttons.areas[index] = {start, top, widths[index], VALUE_BUTTON_HEIGHT}
 		start += widths[index] + VALUE_BUTTON_GAP
 	}
+
 	buttons.count = count
 	return buttons
 }
@@ -955,11 +969,13 @@ form_button_at :: proc "contextless" (panel: ^Panel, table: ^interface.Draw_Tabl
 		return NO_ROW
 	}
 	buttons := form_buttons_layout(table, &panel.form, panel_x, panel_y)
+
 	for area, index in buttons.areas[:buttons.count] {
 		if interface.area_contains(area, x, y) {
 			return index
 		}
 	}
+
 	return NO_ROW
 }
 
@@ -971,12 +987,13 @@ form_button_at :: proc "contextless" (panel: ^Panel, table: ^interface.Draw_Tabl
 @(private)
 form_buttons_draw :: proc "contextless" (frame: ^interface.Frame, form: ^Form, buttons: ^Form_Buttons) {
 	table := frame.table
-	for index in 0 ..< buttons.count {
+
+	for index in 0..<buttons.count {
 		area := buttons.areas[index]
 		interface.element_name(frame, area, candidate_name(form, index))
 		chosen := index == form.candidate_choice
-		fill := graphics.Color(buttons.in_band ? graphics.colors.card_top : graphics.colors.track)
-		color := graphics.Color(graphics.colors.text)
+		fill   := graphics.Color(buttons.in_band ?graphics.colors.card_top: graphics.colors.track)
+		color  := graphics.Color(graphics.colors.text)
 		// The chosen candidate is a reversed plate: the strong text as its
 		// fill, the background as its label. A white plate vanishes on the
 		// white card of the light appearance.
@@ -999,7 +1016,7 @@ form_band_draw :: proc "contextless" (frame: ^interface.Frame, form: ^Form, x, y
 	band: Band_Layout
 	form_band_layout(form, &band)
 	characters, classes := &band.characters, &band.classes
-	caret, first, last := band.caret, band.first, band.last
+	caret, first, last  := band.caret, band.first, band.last
 
 	text_height := graphics.CELL_HEIGHT * INPUT_SCALE
 	interface.draw_rectangle(table, x, y, PANEL_WIDTH, INPUT_BAND_HEIGHT - 2, graphics.colors.track)
@@ -1008,20 +1025,23 @@ form_band_draw :: proc "contextless" (frame: ^interface.Frame, form: ^Form, x, y
 	text_y := y + (INPUT_BAND_HEIGHT - text_height) / 2
 	if band.sel_end > band.sel_start {
 		sel_first := clamp(band.sel_start, first, last)
-		sel_last := clamp(band.sel_end, sel_first, last)
+		sel_last  := clamp(band.sel_end, sel_first, last)
 		if sel_last > sel_first {
 			interface.draw_rectangle(table, text_x + (sel_first - first) * BAND_CELL_WIDTH, text_y, (sel_last - sel_first) * BAND_CELL_WIDTH, text_height, graphics.colors.chosen)
 		}
 	}
 	interface.draw_rectangle(table, text_x + (caret - first) * BAND_CELL_WIDTH, text_y, BAND_CARET_WIDTH, text_height, graphics.colors.title)
-	font := interface.Font{size = INPUT_SIZE}
+	font := interface.Font {size = INPUT_SIZE}
 	// One text record for each run of one class.
 	start := first
+
 	for start < last {
 		end := start + 1
+
 		for end < last && classes[end] == classes[start] {
 			end += 1
 		}
+
 		color: graphics.Color
 		switch classes[start] {
 		case .Name:
@@ -1040,28 +1060,31 @@ form_band_draw :: proc "contextless" (frame: ^interface.Frame, form: ^Form, x, y
 		interface.draw_text(table, text_x + (start - first) * BAND_CELL_WIDTH, text_y, string(characters[start:end]), color, font)
 		start = end
 	}
+
 	// Each field that the band shows is an element: "field 1", from the
 	// first character of its name to the end of its unit, as much of it as
 	// the band shows. A press there puts the caret in it (form_place_at).
 	// The number of a field has two digits at most.
 	#assert(FIELD_CAPACITY <= 100)
-	for field in 0 ..< min(form.field_count, FIELD_CAPACITY) {
+
+	for field in 0..<min(form.field_count, FIELD_CAPACITY) {
 		field_start := max(band.field_starts[field], first)
-		field_end := min(band.value_starts[field] + band.value_counts[field] + len(field_unit_text(form, field)), last)
+		field_end   := min(band.value_starts[field] + band.value_counts[field] + len(field_unit_text(form, field)), last)
 		if field_end <= field_start {
 			continue
 		}
 		digits: [2]u8
 		digit_count := 0
 		if field >= 10 {
-			digits[0] = u8('0' + field / 10)
+			digits[0]   = u8('0' + field / 10)
 			digit_count = 1
 		}
 		digits[digit_count] = u8('0' + field % 10)
-		digit_count += 1
-		area := interface.Area{text_x + (field_start - first) * BAND_CELL_WIDTH, y, (field_end - field_start) * BAND_CELL_WIDTH, INPUT_BAND_HEIGHT - 2}
+		digit_count        += 1
+		area := interface.Area {text_x + (field_start - first) * BAND_CELL_WIDTH, y, (field_end - field_start) * BAND_CELL_WIDTH, INPUT_BAND_HEIGHT - 2}
 		interface.element_name_joined(frame, area, "field", string(digits[:digit_count]))
 	}
+
 	// A field with a few closed values: its buttons at the right of the
 	// call, when the band has the room.
 	if buttons := form_buttons_layout(table, form, x, y); buttons.in_band {
@@ -1076,8 +1099,8 @@ form_band_draw :: proc "contextless" (frame: ^interface.Frame, form: ^Form, x, y
 // area has the one row that says the act.
 @(private)
 form_list_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: int) {
-	table := frame.table
-	form := &panel.form
+	table     := frame.table
+	form      := &panel.form
 	list_area := scroll_view_area(x, y)
 	text_room := PANEL_WIDTH - 2 * TEXT_MARGIN
 	rows: [LIST_ROWS]interface.List_Row
@@ -1085,11 +1108,13 @@ form_list_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x,
 		act: interface.Text_Builder
 		interface.text_put(&act, entry_name(&form.entry))
 		interface.text_put(&act, "(")
-		for field in 0 ..< form.field_count {
-			interface.text_put(&act, field > 0 ? ", " : "")
+
+		for field in 0..<form.field_count {
+			interface.text_put(&act, field > 0 ?", ": "")
 			interface.text_put(&act, field_text(form, field))
 			interface.text_put(&act, field_unit_text(form, field))
 		}
+
 		interface.text_put(&act, "): ")
 		interface.text_put(&act, string(form.given.about[:form.given.about_length]))
 		rows[0] = {kind = .Entry, name = interface.text_of(&act), icon = kind_icons.cells_of_desktop_kind(.Stop), icon_color = icon_color_of_stop(), right_text = entry_words(&form.entry)}
@@ -1120,25 +1145,27 @@ form_list_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x,
 		if !buttons.in_band {
 			form_buttons_draw(frame, form, &buttons)
 		}
-		hint_top := buttons.in_band ? y + LIST_TOP + 4 : y + LIST_TOP + ROW_HEIGHT + 4
+		hint_top := buttons.in_band ?y + LIST_TOP + 4: y + LIST_TOP + ROW_HEIGHT + 4
 		interface.draw_text(table, x + TEXT_MARGIN, hint_top, interface.text_fit(table, interface.FONT_INTERFACE, WORDS_OF_BUTTONS, text_room), graphics.colors.dim, interface.FONT_INTERFACE)
 	} else {
 		candidates_icon, candidates_color := candidate_icon(form.candidate_kind)
-		choice := form.candidate_choice
-		first := candidates_first(form)
+		choice      := form.candidate_choice
+		first       := candidates_first(form)
 		shown_count := clamp(form.shown_count - first, 0, LIST_ROWS)
-		for index in 0 ..< shown_count {
+
+		for index in 0..<shown_count {
 			rows[index] = {kind = .Entry, name = candidate_name(form, first + index), icon = candidates_icon, icon_color = candidates_color, right_text = words}
 		}
-		chosen_shown := choice >= first && choice < first + shown_count ? choice - first : NO_ROW
+
+		chosen_shown := choice >= first && choice < first + shown_count ?choice - first: NO_ROW
 		interface.list_of_rows(frame, list_area, rows[:shown_count], {chosen = chosen_shown, first = first, total = form.shown_count, scroll_bar = scroll_bar_identity(), scrolled = &panel.scrolled, scroll_bar_name = SCROLL_BAR_ELEMENT_NAME})
 	}
 	if form.shown_count == 0 {
 		prompt: interface.Text_Builder
 		interface.text_put(&prompt, "type the value of ")
 		name := field_name(form, form.current)
-		interface.text_put(&prompt, name != "" ? name : "the parameter")
-		interface.text_put(&prompt, field_is_integer(form, form.current) ? ": an Integer" : ": a Text")
+		interface.text_put(&prompt, name != "" ?name: "the parameter")
+		interface.text_put(&prompt, field_is_integer(form, form.current) ?": an Integer": ": a Text")
 		if unit_text := field_unit_text(form, form.current); unit_text != "" {
 			interface.text_put(&prompt, ", in")
 			interface.text_put(&prompt, unit_text)
@@ -1151,12 +1178,12 @@ form_list_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x,
 	}
 	// The whole signature, as code, then the help sentence.
 	signature := string(form.given.signature[:form.given.signature_length])
-	after := interface.draw_text(table, x + TEXT_MARGIN, y + DETAIL_TOP + 4, interface.text_fit(table, {}, signature, text_room), graphics.code_class_color(.Punctuation, graphics.appearance))
+	after     := interface.draw_text(table, x + TEXT_MARGIN, y + DETAIL_TOP + 4, interface.text_fit(table, {}, signature, text_room), graphics.code_class_color(.Punctuation, graphics.appearance))
 	// The help sentence is a help line: the caption size, on the baseline
 	// of the signature.
-	about := string(form.given.about[:form.given.about_length])
+	about      := string(form.given.about[:form.given.about_length])
 	about_left := after + 2 * graphics.GAP
-	about_top := interface.text_top_on_baseline(table, {}, y + DETAIL_TOP + 4, interface.FONT_CAPTION)
+	about_top  := interface.text_top_on_baseline(table, {}, y + DETAIL_TOP + 4, interface.FONT_CAPTION)
 	interface.draw_text(table, about_left, about_top, interface.text_fit(table, interface.FONT_CAPTION, about, x + TEXT_MARGIN + text_room - about_left), graphics.colors.dim, interface.FONT_CAPTION)
 }
 
@@ -1168,7 +1195,7 @@ form_list_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x,
 // more, so a fault of the check draws less and reads nothing else.
 @(private)
 result_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y: int) {
-	table := frame.table
+	table  := frame.table
 	result := &panel.result
 	call: interface.Text_Builder
 	interface.text_put(&call, sent_text(panel))
@@ -1178,13 +1205,14 @@ result_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y:
 		interface.draw_text(table, after_call + 16, y + LIST_TOP + RESULT_CALL_TOP, WORDS_OF_RUNNING, graphics.colors.dim, interface.FONT_INTERFACE)
 		return
 	}
-	runs := result.runs[:clamp(result.count, 0, len(result.runs))]
-	large := result.outcome == .Shown_In_Panel && result.kind == .Integer
+	runs        := result.runs[:clamp(result.count, 0, len(result.runs))]
+	large       := result.outcome == .Shown_In_Panel && result.kind == .Integer
 	place, line := 0, 0
-	run_x := x + TEXT_MARGIN
+	run_x       := x + TEXT_MARGIN
+
 	for place + 2 <= len(runs) && line < palette_table.RESULT_LINE_CAPACITY {
 		part, length := runs[place], int(runs[place + 1])
-		place += 2
+		place        += 2
 		if part == u8(palette_table.Run_Part.End_Line) {
 			line += 1
 			run_x = x + TEXT_MARGIN
@@ -1194,8 +1222,8 @@ result_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, x, y:
 		if !run_part_known || part > u8(palette_table.RUN_PART_LAST) || length > len(runs) - place {
 			return
 		}
-		text := string(runs[place:][:length])
-		place += length
+		text   := string(runs[place:][:length])
+		place  += length
 		line_y := y + LIST_TOP + RESULT_LINES_TOP + line * interface.LINE
 		if large && line == 0 {
 			// The one number that the panel is about: the largest size,

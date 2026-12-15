@@ -13,13 +13,13 @@ op :: #import "modus:contract/operation"
 #import "std:strings"
 
 Build :: struct {
-	disk: system.Handle,
+	disk:    system.Handle,
 	compile: Compile,
-	space: system.Module_Space,
+	space:   system.Module_Space,
 	compiler_index: int,
-	arena: memory.Arena,
+	arena:   memory.Arena,
 	modules: [module_count]boot_image.Boot_Image_File,
-	count: int,
+	count:   int,
 	kernel, image, target: []u8,
 	self: []u8,
 	c_image, c_rebases: []u8,
@@ -30,7 +30,7 @@ Build :: struct {
 
 // The EFI workspaces and interpreter regions scale with the signed
 // image. The test desktop also carries the compiler and source table.
-MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = 1572864, threads = 2}
+MODULE_BUDGET :: system.Stated_Budget {working_memory_pages = 1572864, threads = 2}
 
 Define :: module_build.Binding
 kernel_reference := #load("kernel_formula.o")
@@ -41,9 +41,9 @@ compare_compiler :: proc(plan: ^Build) -> string {
 	start := system.nanoseconds()
 	system.log_text("formula.module")
 	reference := #load("formula.module")
-	first := stage_driver()
-	sources := compiler_sources()
-	request := module_build.Request{root = compiler_root, library = "vendor/std", files = sources[:], release = compiler_release}
+	first     := stage_driver()
+	sources   := compiler_sources()
+	request   := module_build.Request {root = compiler_root, library = "vendor/std", files = sources[:], release = compiler_release}
 	if len(first) == 0 {
 		first = memory.arena_allocate_bytes(&plan.arena, len(reference), 8) or { return "cannot reserve the first compiler" }
 		request.output = first
@@ -55,15 +55,15 @@ compare_compiler :: proc(plan: ^Build) -> string {
 	system.log(.Info, "time formula.module us ", (system.nanoseconds() - start) / 1000)
 	start = system.nanoseconds()
 	system.log_text("loading the first compiler")
-	space := &plan.space
+	space     := &plan.space
 	space.next = op.MODULE_BASE
 	error: module.Load_Error
 	index := system.module_space_load(space, first, &error) or { return "cannot load the first compiler" }
 	plan.compiler_index = index
-	address := module.export_address(first, uintptr(space.modules[index].base), module.export_find(first, "compile_module")) or { return "missing compile_module export" }
-	compile := transmute(Compile)address
-	plan.compile = compile
-	second := memory.arena_allocate_bytes(&plan.arena, len(first), 8) or { return "cannot reserve the second compiler" }
+	address       := module.export_address(first, uintptr(space.modules[index].base), module.export_find(first, "compile_module")) or { return "missing compile_module export" }
+	compile       := transmute(Compile) address
+	plan.compile   = compile
+	second        := memory.arena_allocate_bytes(&plan.arena, len(first), 8) or { return "cannot reserve the second compiler" }
 	request.output = second
 	system.log_text("running the first compiler")
 	if reason := compiler_recipe(&plan.arena, first, &request, compile); len(reason) > 0 do return reason
@@ -75,8 +75,8 @@ compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool
 	start := system.nanoseconds()
 	system.log_text(name)
 	sources := load_sources(plan)
-	size := efi_size if name == "BOOTX64.EFI" else len(reference)
-	request := module_build.Request{
+	size    := efi_size if name == "BOOTX64.EFI" else len(reference)
+	request := module_build.Request {
 		root = build, library = "vendor/std", files = sources[:], release = build_release,
 		output_name = name, collections = collections[:], defines = defines, no_simd = kernel,
 	}
@@ -84,7 +84,7 @@ compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool
 	// The EFI program contains this process. Query its size after the image exists.
 	if rebuild_desktop && name == "BOOTX64.EFI" do size = int(plan.compile(u64(uintptr(&request))))
 	if size <= 0 do return "missing build reference or output size"
-	bytes := memory.arena_allocate_bytes(&plan.arena, size, 8) or { return "cannot reserve the build output" }
+	bytes         := memory.arena_allocate_bytes(&plan.arena, size, 8) or { return "cannot reserve the build output" }
 	request.output = bytes
 	if plan.compile(u64(uintptr(&request))) != u64(len(bytes)) do return "the rebuilt compiler did not produce the requested output"
 	if name == "BOOTX64.EFI" {
@@ -94,7 +94,7 @@ compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool
 	start = system.nanoseconds()
 	if name == "BOOTX64.EFI" {
 		system.log_text("FAT32")
-		files := [1]boot_image.Volume_File{{path = boot_image.BOOT_PROGRAM_VOLUME_PATH, data = bytes}}
+		files  := [1]boot_image.Volume_File {{path = boot_image.BOOT_PROGRAM_VOLUME_PATH, data = bytes}}
 		volume := boot_image.volume_encode(&plan.arena, files[:]) or { return "cannot build the FAT32 volume" }
 		if !rebuild_desktop && blake3.hash(volume) != volume_hash do return "the FAT32 hash differs"
 		system.log(.Info, "time FAT32 us ", (system.nanoseconds() - start) / 1000)
@@ -107,11 +107,11 @@ compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool
 		return ""
 	}
 	system.log_text("kernel.module")
-	code, issue := assembler.assemble(transmute(string)#load("processor.asm"), memory.arena_allocator(&plan.arena))
+	code, issue := assembler.assemble(transmute(string) #load("processor.asm"), memory.arena_allocator(&plan.arena))
 	if len(issue) > 0 do return issue
 	if mismatch := verify(code, #load("processor.asm.o")); len(mismatch) > 0 do return mismatch
-	module, reason := linker.link([][]u8{bytes, code}, "entry", memory.arena_allocator(&plan.arena))
-	plan.kernel = module
+	module, reason := linker.link([][]u8 {bytes, code}, "entry", memory.arena_allocator(&plan.arena))
+	plan.kernel     = module
 	if len(reason) > 0 do return reason
 	mismatch := verify(module, #load("kernel.module"))
 	system.log(.Info, "time assembly and link us ", (system.nanoseconds() - start) / 1000)
@@ -120,12 +120,14 @@ compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool
 
 verify :: proc(bytes, reference: []u8) -> string {
 	if len(bytes) != len(reference) do return "the output sizes differ"
+
 	for byte, index in bytes {
 		if byte != reference[index] {
 			system.log(.Warning, "first difference at offset ", u64(index), ": native ", u64(byte), ", reference ", u64(reference[index]))
 			return "the output differs from the Linux reference"
 		}
 	}
+
 	if blake3.hash(bytes) != blake3.hash(reference) do return "the output hashes differ"
 	return ""
 }
@@ -139,13 +141,13 @@ resource_bytes :: proc(image: []u8, name: string) -> []u8 {
 build_system :: proc(ctx: ^system.Context) -> string {
 	// Keep the module set, linker sections, signed image and PE output together.
 	// Each output is bounded by the matching reference in the comparison.
-	plan := Build{disk = ctx.handles[block.GRANT_RING]}
+	plan     := Build {disk = ctx.handles[block.GRANT_RING]}
 	capacity := (128 << 20) + 4 * efi_size + volume_size
 	prefix, suffix: []u8
 	if rebuild_desktop {
 		address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 		if status != .Succeeded do return "cannot map the running image"
-		running := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+		running  := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 		plan.self = system.image_find(running, "formula_probe")
 		if len(plan.self) == 0 do return "cannot find the running build process"
 		prefix = resource_bytes(running, "desktop_prefix")
@@ -166,7 +168,7 @@ build_system :: proc(ctx: ^system.Context) -> string {
 		plan.target = memory.arena_allocate_bytes(&plan.arena, len(prefix) + len(plan.self) + len(suffix), 8) or { return "cannot reserve the desktop reference" }
 		copy(plan.target, prefix)
 		copy(plan.target[len(prefix):], plan.self)
-		copy(plan.target[len(prefix)+len(plan.self):], suffix)
+		copy(plan.target[len(prefix) + len(plan.self):], suffix)
 	}
 	plan.compiler_index = -1
 	defer {
@@ -208,7 +210,7 @@ build_system :: proc(ctx: ^system.Context) -> string {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	// Generic instantiation in the kernel exceeds the 256 KiB entry stack.
 	// Use the 8 MiB stack of a host compiler thread for the same workload.
 	worker, status := system.thread_start(run_builds, rawptr(ctx), 2048)
@@ -220,9 +222,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.stop(.Done)
 }
 
-run_builds :: proc "c" (parameter: rawptr) -> ! {
+run_builds :: proc "c" (parameter: rawptr) -> !{
 	system.log_text("formula_probe: starting")
-	context = Context{}
+	context = Context {}
 	reason := build_system((^system.Context)(parameter))
 	if len(reason) > 0 {
 		system.log_text(reason)

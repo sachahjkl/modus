@@ -28,16 +28,16 @@ Load_Stage :: enum u32 {
 // `functions_compare` gives it, and the loader writes it in
 // `Load_Error.difference` at the stage `Check`.
 Difference :: enum u32 {
-	None            = 0, // The two descriptions agree.
-	Missing_Export  = 1, // The module of the replacement has no export with the name.
-	Parameter_Count = 2, // expected.detail and found.detail are the counts.
-	Parameter_Type  = 3, // Parameter `parameter` has another type.
-	Parameter_Detail = 4, // Parameter `parameter`: a Handle with other rights, another Record, an Integer in another unit, another Enum, or an Enum that one side may leave out and the other needs.
-	Result_Type     = 5, // The result has another type.
-	Result_Detail   = 6, // A Record or Table result with another record, or an Enum result with another enum.
-	Error_Record    = 7, // One gives an error record and the other does not, or the two records differ.
+	None = 0, // The two descriptions agree.
+	Missing_Export      = 1, // The module of the replacement has no export with the name.
+	Parameter_Count     = 2, // expected.detail and found.detail are the counts.
+	Parameter_Type      = 3, // Parameter `parameter` has another type.
+	Parameter_Detail    = 4, // Parameter `parameter`: a Handle with other rights, another Record, an Integer in another unit, another Enum, or an Enum that one side may leave out and the other needs.
+	Result_Type         = 5, // The result has another type.
+	Result_Detail       = 6, // A Record or Table result with another record, or an Enum result with another enum.
+	Error_Record        = 7, // One gives an error record and the other does not, or the two records differ.
 	Parameter_Direction = 8, // Parameter `parameter`: a Table or Bytes with another direction.
-	Parameter_Range = 9, // Parameter `parameter`: an Integer with another range in the table Parameter_Settings, or a range on one side only.
+	Parameter_Range     = 9, // Parameter `parameter`: an Integer with another range in the table Parameter_Settings, or a range on one side only.
 }
 
 // One side of a difference: a type, its detail (the rights of a Handle, or a
@@ -65,8 +65,8 @@ Described :: struct {
 	type:      u8, // The type of the parameter or of the result: the byte of a Type as the file holds it, read through type_of_word.
 	direction: u8, // A Table or Bytes parameter: the byte of a Direction (direction_of_word).
 	_:         [2]u8,
-	detail: u32, // The detail of the type: the rights of a Handle, the index of a record, or a count of parameters.
-	record: [NAME_SIZE]u8, // A Record or a Table: the name of its record; an Enum: the name of its enum; zero bytes after it.
+	detail:    u32, // The detail of the type: the rights of a Handle, the index of a record, or a count of parameters.
+	record:    [NAME_SIZE]u8, // A Record or a Table: the name of its record; an Enum: the name of its enum; zero bytes after it.
 }
 
 // A module, as the load source names it.
@@ -84,13 +84,13 @@ Named :: struct {
 // `{stage = u32(Load_Stage.Find), module = <the importer>, imported = <the hash of the
 // import>}`.
 Load_Error :: struct {
-	stage:       u32, // The word of a Load_Stage (load_stage_of_word). 0 (None): no error.
-	status:      u32, // Map, Unmap: the call_outcome.Call_Outcome word of the kernel operation.
-	file_error:  u32, // Read: the word of an Error (file_error_of_word); 0 (None) when the hash differs.
+	stage:        u32, // The word of a Load_Stage (load_stage_of_word). 0 (None): no error.
+	status:       u32, // Map, Unmap: the call_outcome.Call_Outcome word of the kernel operation.
+	file_error:   u32, // Read: the word of an Error (file_error_of_word); 0 (None) when the hash differs.
 	file_version: u32, // Read, Unknown_Version: the version that the file states, for a text that names it beside the version of this loader.
-	difference:  u32, // Check: the word of a Difference (difference_of_word).
-	module:      Named, // The module that was being loaded: the importer, when the stage concerns one of its imports.
-	imported:    Named, // The import of `module` that the stage concerns, as the file of `module` names it. Zero: the stage concerns `module` itself.
+	difference:   u32, // Check: the word of a Difference (difference_of_word).
+	module:       Named, // The module that was being loaded: the importer, when the stage concerns one of its imports.
+	imported:     Named, // The import of `module` that the stage concerns, as the file of `module` names it. Zero: the stage concerns `module` itself.
 	// A replacement on the path of the load: where a module imported
 	// `replaced`, the loader gave `replacement` in its place. It says who
 	// decided: the party that gave the replacements.
@@ -107,7 +107,8 @@ Load_Error :: struct {
 // `NAME_SIZE - 1` bytes is cut, so that a zero byte always ends it.
 name_set :: proc "contextless" (field: ^[NAME_SIZE]u8, name: string) {
 	field^ = {}
-	for index in 0 ..< min(len(name), NAME_SIZE - 1) {
+
+	for index in 0..<min(len(name), NAME_SIZE - 1) {
 		field[index] = name[index]
 	}
 }
@@ -115,9 +116,11 @@ name_set :: proc "contextless" (field: ^[NAME_SIZE]u8, name: string) {
 // name_get gives the name of a field: the bytes before the first zero.
 name_get :: proc "contextless" (field: ^[NAME_SIZE]u8) -> string {
 	count := 0
+
 	for count < NAME_SIZE && field[count] != 0 {
 		count += 1
 	}
+
 	return string(field[:count])
 }
 
@@ -153,9 +156,10 @@ functions_compare :: proc "contextless" (file: []u8, index: u32, other_file: []u
 	if a.parameter_count != b.parameter_count || a.parameter_count > PARAMETER_CAPACITY {
 		return .Parameter_Count, 0, {detail = u32(a.parameter_count)}, {detail = u32(b.parameter_count)}
 	}
-	for number in 0 ..< u32(a.parameter_count) {
+
+	for number in 0..<u32(a.parameter_count) {
 		expected = side(file, a.parameters[number], a.parameter_details[number])
-		found = side(other_file, b.parameters[number], b.parameter_details[number])
+		found    = side(other_file, b.parameters[number], b.parameter_details[number])
 		if expected.type != found.type {
 			return .Parameter_Type, number + 1, expected, found
 		}
@@ -170,8 +174,9 @@ functions_compare :: proc "contextless" (file: []u8, index: u32, other_file: []u
 			return .Parameter_Direction, number + 1, expected, found
 		}
 	}
+
 	expected = side(file, a.result, a.result_detail)
-	found = side(other_file, b.result, b.result_detail)
+	found    = side(other_file, b.result, b.result_detail)
 	if expected.type != found.type {
 		return .Result_Type, 0, expected, found
 	}
@@ -195,7 +200,7 @@ details_equal :: proc "contextless" (file, other_file: []u8, expected, found: De
 	}
 	if expected.type == u8(Type.Enum) || expected.type == u8(Type.Enum_Set) {
 		expected_enum, _ := enum_detail_of(expected.detail)
-		found_enum, _ := enum_detail_of(found.detail)
+		found_enum, _    := enum_detail_of(found.detail)
 		return enums_equal(file, expected_enum, other_file, found_enum)
 	}
 	return expected.detail == found.detail

@@ -27,7 +27,7 @@ MACHINE_IDENTITY_QUOTE_NONCE_SIZE :: 32
 
 // Closed set of refusals returned by machine identity seed and quote helpers.
 Machine_Identity_Seed_Refusal :: enum u8 {
-	None              = 0,
+	None = 0,
 	Zero_Machine_Key  = 1,
 	Zero_Identity_Key = 2,
 	Zero_Nonce        = 3,
@@ -36,7 +36,7 @@ Machine_Identity_Seed_Refusal :: enum u8 {
 // Closed outcome of preparing an unsigned successor machine list that revokes
 // one active machine entry for offline root signing.
 Machine_Revocation_Status :: enum u8 {
-	Prepared                  = 1,
+	Prepared = 1,
 	Refused_Nil_Input         = 2,
 	Refused_Invalid_List      = 3,
 	Refused_Zero_Machine_Id   = 4,
@@ -120,12 +120,14 @@ machine_list_prepare_revocation :: proc "contextless" (
 	}
 
 	found_index := -1
-	for index in 0 ..< int(current.entry_count) {
+
+	for index in 0..<int(current.entry_count) {
 		if keys_equal_constant_time(current.entries[index].machine_id, revoked_machine_id) {
 			found_index = index
 			break
 		}
 	}
+
 	if found_index < 0 {
 		return .Refused_Machine_Absent
 	}
@@ -139,8 +141,8 @@ machine_list_prepare_revocation :: proc "contextless" (
 
 	updated := current^
 	updated.sequence_number = current.sequence_number + 1
-	updated.signature = {}
-	updated.entries[found_index].state = .Revoked
+	updated.signature       = {}
+	updated.entries[found_index].state         = .Revoked
 	updated.entries[found_index].revoked_at_ms = revoked_at_ms
 	next^ = updated
 	return .Prepared

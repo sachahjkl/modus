@@ -121,12 +121,14 @@ record_stream_place_valid :: proc "contextless" (file: []u8, place: u64) -> bool
 	if place % RECORD_STREAM_PLACE_SIZE != 0 || !writable_range(file, place, RECORD_STREAM_PLACE_SIZE) {
 		return false
 	}
-	for index in 1 ..< count(file, .Segments) {
+
+	for index in 1..<count(file, .Segments) {
 		segment, _ := record(file, .Segments, index, Segment)
 		if range_holds(segment.memory_offset, segment.memory_size, place, RECORD_STREAM_PLACE_SIZE) && .Read_Only_After_Load in segment.flags {
 			return false
 		}
 	}
+
 	if hash_place, present := own_hash_place(file); present && ranges_meet(hash_place, HASH_SIZE, place, RECORD_STREAM_PLACE_SIZE) {
 		return false
 	}
@@ -148,11 +150,12 @@ ranges_meet :: proc "contextless" (first, first_size, second, second_size: u64) 
 // only, no row: validate calls it before the check of the places, whose
 // work it bounds.
 record_stream_counts_valid :: proc "contextless" (file: []u8) -> bool {
-	for kind in ([2]Table_Kind{.Record_Outputs, .Record_Inputs}) {
+	for kind in ([2]Table_Kind { .Record_Outputs, .Record_Inputs }) {
 		if max(count(file, kind), 1) - 1 > RECORD_STREAM_INDEX_MOST {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -171,8 +174,9 @@ record_stream_places_valid :: proc "contextless" (file: []u8) -> bool {
 	// check: two tables of RECORD_STREAM_INDEX_MOST rows at most.
 	sorted_places: [2 * RECORD_STREAM_INDEX_MOST]u64
 	sorted_count := 0
-	for kind in ([2]Table_Kind{.Record_Outputs, .Record_Inputs}) {
-		for index in 1 ..< count(file, kind) {
+
+	for kind in ([2]Table_Kind { .Record_Outputs, .Record_Inputs }) {
+		for index in 1..<count(file, kind) {
 			place, ok := record_stream_place_of_row(file, kind, index)
 			if !ok || !record_stream_place_valid(file, place) {
 				return false
@@ -182,36 +186,43 @@ record_stream_places_valid :: proc "contextless" (file: []u8) -> bool {
 			}
 			// An insertion into the sorted run: at most 128 places.
 			at := sorted_count
+
 			for at > 0 && sorted_places[at - 1] > place {
 				sorted_places[at] = sorted_places[at - 1]
 				at -= 1
 			}
+
 			sorted_places[at] = place
-			sorted_count += 1
+			sorted_count     += 1
 		}
 	}
+
 	places := sorted_places[:sorted_count]
 	if len(places) == 0 {
 		return true
 	}
+
 	// Two rows at one place: the loader would write the index of the
 	// second over the first, and one variable would name two streams. The
 	// places are aligned on their size, so two that meet are equal, and
 	// equal places are neighbours in the sorted run.
-	for index in 1 ..< len(places) {
+	for index in 1..<len(places) {
 		if places[index - 1] == places[index] {
 			return false
 		}
 	}
-	for index in 1 ..< count(file, .Import_Slots) {
+
+	for index in 1..<count(file, .Import_Slots) {
 		import_slot, _ := record(file, .Import_Slots, index, Import_Slot)
 		if location_meets_a_place(places, import_slot.memory_offset) {
 			return false
 		}
 	}
+
 	// The walk of rebase_range, with no write.
 	cursor: u64
-	for index in 0 ..< count(file, .Rebases) {
+
+	for index in 0..<count(file, .Rebases) {
 		word, _ := record(file, .Rebases, index, u64)
 		if word & 1 == 0 {
 			if location_meets_a_place(places, word) {
@@ -220,13 +231,16 @@ record_stream_places_valid :: proc "contextless" (file: []u8) -> bool {
 			cursor = word + REBASE_WORD_SIZE
 			continue
 		}
-		for bit in u64(1) ..= REBASE_BITMAP_LOCATIONS {
+
+		for bit in u64(1)..=REBASE_BITMAP_LOCATIONS {
 			if word >> bit & 1 != 0 && location_meets_a_place(places, cursor + REBASE_WORD_SIZE * (bit - 1)) {
 				return false
 			}
 		}
+
 		cursor += REBASE_WORD_SIZE * REBASE_BITMAP_LOCATIONS
 	}
+
 	return true
 }
 
@@ -241,6 +255,7 @@ location_meets_a_place :: proc "contextless" (places: []u64, location: u64) -> b
 	// validate took each place inside a segment, so a place + its size does
 	// not wrap.
 	low, high := 0, len(places)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		if places[middle] + RECORD_STREAM_PLACE_SIZE <= location {
@@ -249,6 +264,7 @@ location_meets_a_place :: proc "contextless" (places: []u64, location: u64) -> b
 			high = middle
 		}
 	}
+
 	return low < len(places) && ranges_meet(location, REBASE_WORD_SIZE, places[low], RECORD_STREAM_PLACE_SIZE)
 }
 
@@ -259,9 +275,10 @@ location_meets_a_place :: proc "contextless" (places: []u64, location: u64) -> b
 // 0 writes nothing. false: a place is not one that validate takes, or is
 // outside memory; the module must not run. Call validate first.
 record_stream_indexes_write :: proc "contextless" (file: []u8, memory: []u8, first: u64 = 0, end: u64 = max(u64)) -> bool {
-	for kind in ([2]Table_Kind{.Record_Outputs, .Record_Inputs}) {
+	for kind in ([2]Table_Kind { .Record_Outputs, .Record_Inputs }) {
 		rows := min(max(count(file, kind), 1) - 1, RECORD_STREAM_INDEX_MOST)
-		for index in 1 ..= rows {
+
+		for index in 1..=rows {
 			place, ok := record_stream_place_of_row(file, kind, index)
 			if !ok || !record_stream_place_valid(file, place) {
 				return false
@@ -272,11 +289,13 @@ record_stream_indexes_write :: proc "contextless" (file: []u8, memory: []u8, fir
 			if !range_holds(0, u64(len(memory)), place, RECORD_STREAM_PLACE_SIZE) {
 				return false
 			}
-			for byte_index in 0 ..< RECORD_STREAM_PLACE_SIZE {
+
+			for byte_index in 0..<RECORD_STREAM_PLACE_SIZE {
 				memory[place + u64(byte_index)] = u8(index >> (8 * uint(byte_index)))
 			}
 		}
 	}
+
 	return true
 }
 
@@ -288,6 +307,7 @@ record_output_pairing_of_word :: proc "contextless" (word: u8) -> (pairing: Reco
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -297,6 +317,7 @@ wiring_count_of_word :: proc "contextless" (word: u8) -> (wirings: Wiring_Count,
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -318,13 +339,15 @@ record_stream_type :: proc "contextless" (file: []u8, index: u32) -> (value: Rec
 // from its first byte to its last one, with no byte between them.
 record_covers_each_byte :: proc "contextless" (file: []u8, of: Record) -> bool {
 	end: u32 = 0
-	for number in 0 ..< of.field_count {
+
+	for number in 0..<of.field_count {
 		item := field(file, of, number) or_return
 		if item.offset != end {
 			return false
 		}
 		end += field_size(item)
 	}
+
 	return end == of.size
 }
 
@@ -340,7 +363,7 @@ record_output :: proc "contextless" (file: []u8, index: u32) -> (value: Record_O
 		return {}, {}, {}, false
 	}
 	value = record(file, .Record_Outputs, index, Record_Output) or_return
-	if (value.reserved != [3]u8{}) || !record_stream_texts_valid(file, value.name_offset, value.name_count, value.about_offset, value.about_count, value.text_offset, value.text_count) {
+	if (value.reserved != [3]u8 {}) || !record_stream_texts_valid(file, value.name_offset, value.name_count, value.about_offset, value.about_count, value.text_offset, value.text_count) {
 		return {}, {}, {}, false
 	}
 	pairing = record_output_pairing_of_word(value.pairing) or_return
@@ -363,7 +386,7 @@ record_input :: proc "contextless" (file: []u8, index: u32) -> (value: Record_In
 		return {}, {}, {}, {}, false
 	}
 	value = record(file, .Record_Inputs, index, Record_Input) or_return
-	if (value.reserved != [7]u8{}) || !record_stream_texts_valid(file, value.name_offset, value.name_count, value.about_offset, value.about_count, value.text_offset, value.text_count) {
+	if (value.reserved != [7]u8 {}) || !record_stream_texts_valid(file, value.name_offset, value.name_count, value.about_offset, value.about_count, value.text_offset, value.text_count) {
 		return {}, {}, {}, {}, false
 	}
 	wirings = wiring_count_of_word(value.wirings) or_return
@@ -397,15 +420,15 @@ record_stream_texts_valid :: proc "contextless" (file: []u8, name_offset, name_c
 // Why the tables Record_Outputs and Record_Inputs of a file break a rule
 // (record_streams_check).
 Record_Stream_Fault :: enum u8 {
-	None                  = 0, // The tables keep each rule.
-	Too_Many_Outputs      = 1, // The table Record_Outputs has more than RECORD_STREAM_INDEX_MOST rows.
-	Too_Many_Inputs       = 2, // The table Record_Inputs has more than RECORD_STREAM_INDEX_MOST rows.
-	Bad_Output            = 3, // record_output refuses a row.
-	Bad_Input             = 4, // record_input refuses a row.
-	Outputs_Out_Of_Order  = 5, // A name of a record output is not after the name of the row before: the rows are not sorted, or two have one name.
-	Inputs_Out_Of_Order   = 6, // The same for a record input.
-	Name_Of_Both          = 7, // A record output and a record input have one name: `server.name` would name two streams.
-	Generic_Output_Alone  = 8, // A generic record output in a module with no generic record input, or with two: it takes its type from the one generic record input.
+	None = 0, // The tables keep each rule.
+	Too_Many_Outputs = 1, // The table Record_Outputs has more than RECORD_STREAM_INDEX_MOST rows.
+	Too_Many_Inputs  = 2, // The table Record_Inputs has more than RECORD_STREAM_INDEX_MOST rows.
+	Bad_Output       = 3, // record_output refuses a row.
+	Bad_Input        = 4, // record_input refuses a row.
+	Outputs_Out_Of_Order = 5, // A name of a record output is not after the name of the row before: the rows are not sorted, or two have one name.
+	Inputs_Out_Of_Order  = 6, // The same for a record input.
+	Name_Of_Both         = 7, // A record output and a record input have one name: `server.name` would name two streams.
+	Generic_Output_Alone = 8, // A generic record output in a module with no generic record input, or with two: it takes its type from the one generic record input.
 }
 
 // record_streams_check checks the tables Record_Outputs and Record_Inputs
@@ -419,7 +442,7 @@ Record_Stream_Fault :: enum u8 {
 // Generic_Output_Alone at 1.
 record_streams_check :: proc "contextless" (file: []u8) -> (fault: Record_Stream_Fault, place: u32) {
 	outputs := max(count(file, .Record_Outputs), 1) - 1
-	inputs := max(count(file, .Record_Inputs), 1) - 1
+	inputs  := max(count(file, .Record_Inputs), 1) - 1
 	if outputs > RECORD_STREAM_INDEX_MOST {
 		return .Too_Many_Outputs, RECORD_STREAM_INDEX_MOST + 1
 	}
@@ -427,8 +450,9 @@ record_streams_check :: proc "contextless" (file: []u8) -> (fault: Record_Stream
 		return .Too_Many_Inputs, RECORD_STREAM_INDEX_MOST + 1
 	}
 	generic_inputs := 0
-	before := ""
-	for index in 1 ..= inputs {
+	before         := ""
+
+	for index in 1..=inputs {
 		value, _, _, _, ok := record_input(file, index)
 		if !ok {
 			return .Bad_Input, index
@@ -442,8 +466,10 @@ record_streams_check :: proc "contextless" (file: []u8) -> (fault: Record_Stream
 			generic_inputs += 1
 		}
 	}
+
 	before = ""
-	for index in 1 ..= outputs {
+
+	for index in 1..=outputs {
 		value, _, _, ok := record_output(file, index)
 		if !ok {
 			return .Bad_Output, index
@@ -457,13 +483,15 @@ record_streams_check :: proc "contextless" (file: []u8) -> (fault: Record_Stream
 			return .Generic_Output_Alone, index
 		}
 	}
+
 	// Both tables are sorted: one walk of the two finds a name of both.
 	output_index, input_index := u32(1), u32(1)
+
 	for output_index <= outputs && input_index <= inputs {
 		output_row, _ := record(file, .Record_Outputs, output_index, Record_Output)
-		input_row, _ := record(file, .Record_Inputs, input_index, Record_Input)
-		output_name := string_at(file, output_row.name_offset, output_row.name_count)
-		input_name := string_at(file, input_row.name_offset, input_row.name_count)
+		input_row, _  := record(file, .Record_Inputs, input_index, Record_Input)
+		output_name   := string_at(file, output_row.name_offset, output_row.name_count)
+		input_name    := string_at(file, input_row.name_offset, input_row.name_count)
 		switch {
 		case output_name < input_name:
 			output_index += 1
@@ -473,5 +501,6 @@ record_streams_check :: proc "contextless" (file: []u8) -> (fault: Record_Stream
 			return .Name_Of_Both, output_index
 		}
 	}
+
 	return .None, 0
 }

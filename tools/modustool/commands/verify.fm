@@ -14,33 +14,35 @@ release_signature_valid :: proc(arena: ^memory.Arena, checksums: []u8, signature
 	key: [32]u8
 	signature: [64]u8
 	public_bytes := encoding.base64url_decode_into(key[:], strings.trim_suffix(key_text, "\n")) or { return false }
-	signed := encoding.base64url_decode_into(signature[:], strings.trim_suffix(signature_text, "\n")) or { return false }
+	signed       := encoding.base64url_decode_into(signature[:], strings.trim_suffix(signature_text, "\n")) or { return false }
 	if len(public_bytes) != len(key) || len(signed) != len(signature) do return false
 	message := memory.arena_allocate_bytes(arena, len(signature_context) + len(checksums), 1) or { return false }
-	copy(message[:len(signature_context)], transmute([]u8)string(signature_context))
+	copy(message[:len(signature_context)], transmute([]u8) string(signature_context))
 	copy(message[len(signature_context):], checksums)
 	return ed25519.verify(key, message, signature)
 }
 
 release_checksum :: proc(arena: ^memory.Arena, image: string) -> (hex: string, ok: bool) {
-	file := os.open(image, {.Read}) or { return "", false }
+	file := os.open(image, { .Read }) or { return "", false }
 	defer _ = os.close(file)
 	state := sha256.init()
 	// A page per read keeps memory use independent of the image size.
 	buffer: [4096]u8
+
 	for {
 		n, issue := os.read(file, buffer[:])
 		if n > 0 do sha256.update(&state, buffer[:n])
 		if issue == .EOF do break
 		if issue != .None || n == 0 do return "", false
 	}
+
 	digest := sha256.final(&state)
-	hex = encoding.hex_encode(digest[:], false, memory.arena_allocator(arena)) or { return "", false }
+	hex     = encoding.hex_encode(digest[:], false, memory.arena_allocator(arena)) or { return "", false }
 	return hex, true
 }
 
 cmd_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
-	image, list := opts.positional[0], opts.positional[1]
+	image, list    := opts.positional[0], opts.positional[1]
 	signature_path := fmt_arena(arena, "{}.sig", list) or { return EXIT_FAILURE }
 	checksums := read_file_bytes(arena, list) or {
 		err_fmt(arena, "modustool: cannot read the checksum list {}\n", list)

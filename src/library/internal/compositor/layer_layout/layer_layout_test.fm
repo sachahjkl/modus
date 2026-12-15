@@ -18,26 +18,26 @@ test_day1_overlay_toast_click_through :: proc(t: ^testing.T) {
 		mapped     = true,
 		id         = 10,
 		map_serial = 5,
-		config     = wm_protocol.Layer_Config {
-			anchor           = {.Top, .Right},
-			level            = .Overlay,
+		config = wm_protocol.Layer_Config {
+			anchor = {.Top, .Right},
+			level  = .Overlay,
 			kb_interactivity = .None,
-			width            = 336,
-			height           = 300,
-			margin_top       = 0,
-			margin_right     = 0,
+			width        = 336,
+			height       = 300,
+			margin_top   = 0,
+			margin_right = 0,
 		},
 		input_region = wm_protocol.Layer_Input_Region {
 			count = 1,
 			rects = {
-				0 = wm_protocol.Layer_Rect{x = 0, y = 0, width = 336, height = 84},
+				0 = wm_protocol.Layer_Rect {x = 0, y = 0, width = 336, height = 84},
 			},
 		},
 	}
 
 	work := layer_solve(1920, 1080, entries[:1], rects[:1])
-	testing.expect_value(t, work, wm_protocol.Layer_Rect{x = 0, y = 0, width = 1920, height = 1080})
-	testing.expect_value(t, rects[0], wm_protocol.Layer_Rect{x = 1920 - 336, y = 0, width = 336, height = 300})
+	testing.expect_value(t, work, wm_protocol.Layer_Rect {x = 0, y = 0, width = 1920, height = 1080})
+	testing.expect_value(t, rects[0], wm_protocol.Layer_Rect {x = 1920 - 336, y = 0, width = 336, height = 300})
 
 	// Local (160, 200) -> screen (1584 + 160, 200) misses the input_region.
 	miss_idx, miss_hit := layer_hit_test(entries[:1], rects[:1], rects[0].x + 160, rects[0].y + 200)
@@ -66,13 +66,13 @@ test_day1_exclusive_zone_and_crash_reclamation :: proc(t: ^testing.T) {
 		mapped     = true,
 		id         = 1,
 		map_serial = 1,
-		config     = wm_protocol.Layer_Config {
-			anchor           = {.Top, .Left, .Right},
-			level            = .Top,
+		config = wm_protocol.Layer_Config {
+			anchor = {.Top, .Left, .Right},
+			level  = .Top,
 			kb_interactivity = .None,
 			exclusive_zone   = 28,
-			width            = 0,
-			height           = 28,
+			width  = 0,
+			height = 28,
 		},
 	}
 	// Stretched Left dock (Top+Bottom with height=0) below the top bar.
@@ -81,26 +81,26 @@ test_day1_exclusive_zone_and_crash_reclamation :: proc(t: ^testing.T) {
 		mapped     = true,
 		id         = 2,
 		map_serial = 2,
-		config     = wm_protocol.Layer_Config {
-			anchor           = {.Left, .Top, .Bottom},
-			level            = .Top,
+		config = wm_protocol.Layer_Config {
+			anchor = {.Left, .Top, .Bottom},
+			level  = .Top,
 			kb_interactivity = .None,
 			exclusive_zone   = 48,
-			width            = 48,
-			height           = 0,
+			width  = 48,
+			height = 0,
 		},
 	}
 
 	work := layer_solve(1920, 1080, entries[:], rects[:])
-	testing.expect_value(t, rects[0], wm_protocol.Layer_Rect{x = 0, y = 0, width = 1920, height = 28})
-	testing.expect_value(t, rects[1], wm_protocol.Layer_Rect{x = 0, y = 28, width = 48, height = 1052})
-	testing.expect_value(t, work, wm_protocol.Layer_Rect{x = 48, y = 28, width = 1872, height = 1052})
+	testing.expect_value(t, rects[0], wm_protocol.Layer_Rect {x = 0, y = 0, width = 1920, height = 28})
+	testing.expect_value(t, rects[1], wm_protocol.Layer_Rect {x = 0, y = 28, width = 48, height = 1052})
+	testing.expect_value(t, work, wm_protocol.Layer_Rect {x = 48, y = 28, width = 1872, height = 1052})
 
 	// Simulate crash/unmap of both bar and dock -> full output restored.
 	entries[0].mapped = false
 	entries[1].active = false
-	restored := layer_solve(1920, 1080, entries[:], rects[:])
-	testing.expect_value(t, restored, wm_protocol.Layer_Rect{x = 0, y = 0, width = 1920, height = 1080})
+	restored         := layer_solve(1920, 1080, entries[:], rects[:])
+	testing.expect_value(t, restored, wm_protocol.Layer_Rect {x = 0, y = 0, width = 1920, height = 1080})
 
 	// Excessive exclusive_zone clamps work_area safely >= 0.
 	entries[0].mapped = true
@@ -122,8 +122,8 @@ test_day1_exclusive_keyboard_grab_and_crash_recovery :: proc(t: ^testing.T) {
 		mapped     = true,
 		id         = 1,
 		map_serial = 1,
-		config     = wm_protocol.Layer_Config {
-			level            = .Top,
+		config = wm_protocol.Layer_Config {
+			level = .Top,
 			kb_interactivity = .On_Demand,
 		},
 	}
@@ -132,8 +132,8 @@ test_day1_exclusive_keyboard_grab_and_crash_recovery :: proc(t: ^testing.T) {
 		mapped     = true,
 		id         = 2,
 		map_serial = 2,
-		config     = wm_protocol.Layer_Config {
-			level            = .Top,
+		config = wm_protocol.Layer_Config {
+			level = .Top,
 			kb_interactivity = .Exclusive,
 		},
 	}
@@ -142,8 +142,8 @@ test_day1_exclusive_keyboard_grab_and_crash_recovery :: proc(t: ^testing.T) {
 		mapped     = true,
 		id         = 3,
 		map_serial = 3,
-		config     = wm_protocol.Layer_Config {
-			level            = .Overlay,
+		config = wm_protocol.Layer_Config {
+			level = .Overlay,
 			kb_interactivity = .Exclusive,
 		},
 	}
@@ -154,17 +154,17 @@ test_day1_exclusive_keyboard_grab_and_crash_recovery :: proc(t: ^testing.T) {
 
 	// Overlay Exclusive crashes -> Top Exclusive wins.
 	entries[2].mapped = false
-	idx, grabs = layer_keyboard_target(entries[:], 0)
+	idx, grabs        = layer_keyboard_target(entries[:], 0)
 	testing.expect(t, grabs && idx == 1)
 
 	// Top Exclusive crashes -> active On_Demand surface wins.
 	entries[1].active = false
-	idx, grabs = layer_keyboard_target(entries[:], 0)
+	idx, grabs        = layer_keyboard_target(entries[:], 0)
 	testing.expect(t, grabs && idx == 0)
 
 	// No On_Demand focus (or On_Demand unmaps) -> returns (-1, false).
 	entries[0].mapped = false
-	idx, grabs = layer_keyboard_target(entries[:], 0)
+	idx, grabs        = layer_keyboard_target(entries[:], 0)
 	testing.expect(t, !grabs && idx == -1)
 }
 
@@ -174,23 +174,23 @@ test_z_band_and_map_serial_hit_ordering :: proc(t: ^testing.T) {
 	rects: [3]wm_protocol.Layer_Rect
 	full_box := wm_protocol.Layer_Input_Region {
 		count = 1,
-		rects = {0 = wm_protocol.Layer_Rect{x = 0, y = 0, width = 200, height = 200}},
+		rects = {0 = wm_protocol.Layer_Rect {x = 0, y = 0, width = 200, height = 200}},
 	}
 
 	// Older Overlay (serial 10), newer Overlay (serial 20), and Top (serial 99).
 	entries[0] = Layer_Entry {
 		active = true, mapped = true, id = 1, map_serial = 10,
-		config = wm_protocol.Layer_Config{anchor = {.Top, .Left}, level = .Overlay, width = 200, height = 200},
+		config       = wm_protocol.Layer_Config {anchor = {.Top, .Left}, level = .Overlay, width = 200, height = 200},
 		input_region = full_box,
 	}
 	entries[1] = Layer_Entry {
 		active = true, mapped = true, id = 2, map_serial = 20,
-		config = wm_protocol.Layer_Config{anchor = {.Top, .Left}, level = .Overlay, width = 200, height = 200},
+		config       = wm_protocol.Layer_Config {anchor = {.Top, .Left}, level = .Overlay, width = 200, height = 200},
 		input_region = full_box,
 	}
 	entries[2] = Layer_Entry {
 		active = true, mapped = true, id = 3, map_serial = 99,
-		config = wm_protocol.Layer_Config{anchor = {.Top, .Left}, level = .Top, width = 200, height = 200},
+		config       = wm_protocol.Layer_Config {anchor = {.Top, .Left}, level = .Top, width = 200, height = 200},
 		input_region = full_box,
 	}
 

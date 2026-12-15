@@ -19,33 +19,37 @@
 @(private = "file")
 syllables_cover :: proc(t: ^testing.T, text: []u8) -> (count: int) {
 	place := 0
+
 	for place < len(text) {
 		syllable := indic_syllable_read(text, place) or {
 			// A character that no syllable takes: one cluster of its own.
 			_, length, _ := text_encoding.character_decode(text, place)
-			place += max(length, 1)
-			count += 1
+			place        += max(length, 1)
+			count        += 1
 			continue
 		}
 		testing.expect(t, syllable.end > place && syllable.count >= 1 && syllable.count <= INDIC_SYLLABLE_LIMIT, "syllable bounds violated")
 		if syllable.end <= place {
 			return count
 		}
-		place = syllable.end
+		place  = syllable.end
 		count += 1
 	}
+
 	testing.expect_value(t, place, len(text))
 	return count
 }
 
 @(private = "file")
 build_repeated :: proc(arena: ^memory.Arena, prefix: string, unit: string, count: int, suffix: string = "") -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = strings.reserve(&b, len(prefix) + len(unit) * count + len(suffix))
+	b   := strings.builder_make(0, memory.arena_allocator(arena))
+	_    = strings.reserve(&b, len(prefix) + len(unit) * count + len(suffix))
 	_, _ = strings.builder_write_string(&b, prefix)
-	for _ in 0 ..< count {
+
+	for _ in 0..<count {
 		_, _ = strings.builder_write_string(&b, unit)
 	}
+
 	_, _ = strings.builder_write_string(&b, suffix)
 	return strings.to_string(&b)
 }
@@ -60,24 +64,25 @@ build_repeated :: proc(arena: ^memory.Arena, prefix: string, unit: string, count
 @(test)
 a_syllable_meets_its_bounds :: proc(t: ^testing.T) {
 	buf: [1024]u8
-	arena := memory.arena_make(buf[:])
+	arena   := memory.arena_make(buf[:])
 	sixteen := build_repeated(&arena, "", "क्", 7, "कि")
-	syllable, read := indic_syllable_read(transmute([]u8)sixteen, 0)
+	syllable, read := indic_syllable_read(transmute([]u8) sixteen, 0)
 	testing.expect(t, read && syllable.count == INDIC_SYLLABLE_LIMIT && syllable.end == len(sixteen), "16-character syllable bound mismatch")
-	seventeen := build_repeated(&arena, sixteen, "", 0, "ं")
-	syllable, read = indic_syllable_read(transmute([]u8)seventeen, 0)
+	seventeen     := build_repeated(&arena, sixteen, "", 0, "ं")
+	syllable, read = indic_syllable_read(transmute([]u8) seventeen, 0)
 	testing.expect(t, read && syllable.count == INDIC_SYLLABLE_LIMIT && syllable.end == len(sixteen))
-	after, after_read := indic_syllable_read(transmute([]u8)seventeen, len(sixteen))
+	after, after_read := indic_syllable_read(transmute([]u8) seventeen, len(sixteen))
 	testing.expect(t, after_read && after.characters[0] == DOTTED_CIRCLE && after.count == 2 && after.end == len(seventeen))
 	split := build_repeated(&arena, "", "क्", 7, "क्क़")
-	testing.expect_value(t, syllables_cover(t, transmute([]u8)split), 2)
-	first, _ := indic_syllable_read(transmute([]u8)split, 0)
-	second, second_read := indic_syllable_read(transmute([]u8)split, first.end)
+	testing.expect_value(t, syllables_cover(t, transmute([]u8) split), 2)
+	first, _ := indic_syllable_read(transmute([]u8) split, 0)
+	second, second_read := indic_syllable_read(transmute([]u8) split, first.end)
 	testing.expect(t, second_read && second.count == 2 && second.characters[0] == 0x0915 && second.characters[1] == 0x093C, "split nukta consonant mismatch")
+
 	for text in (string.["कर्", "र्‍", "र्‌", "र्"]) {
-		syllable, read = indic_syllable_read(transmute([]u8)text, 0)
+		syllable, read = indic_syllable_read(transmute([]u8) text, 0)
 		testing.expect(t, read)
-		testing.expect(t, syllables_cover(t, transmute([]u8)text) >= 1, "trailing ra-virama must cover at least one syllable")
+		testing.expect(t, syllables_cover(t, transmute([]u8) text) >= 1, "trailing ra-virama must cover at least one syllable")
 	}
 }
 
@@ -90,7 +95,7 @@ a_syllable_meets_its_bounds :: proc(t: ^testing.T) {
 hostile_text_of_the_scripts_of_india :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	names := [2]string{"noto_sans_devanagari", "noto_sans_telugu"}
+	names := [2]string {"noto_sans_devanagari", "noto_sans_telugu"}
 	words, script_words, _ := script_set_open(t, names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
@@ -100,15 +105,17 @@ hostile_text_of_the_scripts_of_india :: proc(t: ^testing.T) {
 		return
 	}
 	defer test_slab_free(work_slab)
-	arena := memory.arena_make(work_slab)
+	arena   := memory.arena_make(work_slab)
 	mixed_b := strings.builder_make(0, memory.arena_allocator(&arena))
-	_ = strings.reserve(&mixed_b, 40_000)
-	for index in 0 ..< 10_000 {
+	_        = strings.reserve(&mixed_b, 40_000)
+
+	for index in 0..<10_000 {
 		character := rune(0x0915 + 0x80 * rune(index % 8))
 		bytes: [4]u8
 		length := text_encoding.character_encode(character, bytes[:])
-		_, _ = strings.builder_write_bytes(&mixed_b, bytes[:length])
+		_, _    = strings.builder_write_bytes(&mixed_b, bytes[:length])
 	}
+
 	texts := string.[
 		build_repeated(&arena, "क", "्", 10_000),
 		build_repeated(&arena, "क", "ं", 10_000),
@@ -122,8 +129,9 @@ hostile_text_of_the_scripts_of_india :: proc(t: ^testing.T) {
 		return
 	}
 	spacing, _ := spacing_of(.Interface, TEXT_SIZE_OF_SCALE_ONE)
+
 	for text in texts {
-		bytes := transmute([]u8)text
+		bytes     := transmute([]u8) text
 		syllables := syllables_cover(t, bytes)
 		count, width, ok := shape(&spacing, bytes, placed)
 		testing.expect(t, ok && count >= syllables && count <= (1 + CLUSTER_MARK_LIMIT) * syllables, "hostile Indic text glyph count out of bounds")
@@ -140,20 +148,22 @@ hostile_text_of_the_scripts_of_india :: proc(t: ^testing.T) {
 a_spent_budget_draws_the_plain_glyphs :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	names := [1]string{"noto_sans_devanagari"}
+	names := [1]string {"noto_sans_devanagari"}
 	words, script_words, _ := script_set_open(t, names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
 	spacing, _ := spacing_of(.Interface, TEXT_SIZE_OF_SCALE_ONE)
-	text := transmute([]u8)string("क्षि")
-	shaper := shaper_of(&spacing, text)
+	text       := transmute([]u8) string("क्षि")
+	shaper     := shaper_of(&spacing, text)
 	shaper.budget.work = shaper.budget.limit
 	shaped: Shaped
 	count := 0
+
 	for shaper_next(&shaper, &shaped) {
 		testing.expect(t, !shaped.syllable)
 		count += 1 + shaped.mark_count
 	}
+
 	testing.expect_value(t, count, 4)
 }
 

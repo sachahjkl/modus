@@ -25,13 +25,13 @@ collation_locale_of_word :: proc "contextless" (word: u64) -> (locale: Collation
 }
 
 // Combining diacritical marks relevant to Latin NFC and UAX #29.
-COMBINING_GRAVE     :: rune(0x0300)
-COMBINING_ACUTE     :: rune(0x0301)
+COMBINING_GRAVE :: rune(0x0300)
+COMBINING_ACUTE :: rune(0x0301)
 COMBINING_CIRCUMFLEX :: rune(0x0302)
-COMBINING_TILDE     :: rune(0x0303)
+COMBINING_TILDE :: rune(0x0303)
 COMBINING_DIAERESIS :: rune(0x0308)
-COMBINING_RING      :: rune(0x030A)
-COMBINING_CEDILLA   :: rune(0x0327)
+COMBINING_RING :: rune(0x030A)
+COMBINING_CEDILLA :: rune(0x0327)
 
 // Canonical combining class (CCC) for Latin combining marks (0 = starter).
 combining_class :: proc "contextless" (r: rune) -> u8 {
@@ -104,6 +104,7 @@ latin_compose :: proc "contextless" (base, mark: rune) -> (composed: rune, ok: b
 			return pair.composed, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -153,14 +154,15 @@ utf8_encode_rune :: proc "contextless" (r: rune, out: []u8) -> (n: int, ok: bool
 // rejects invalid UTF-8, out-of-order combining classes, and any starter +
 // combining mark that has a canonical Latin NFC composition.
 is_nfc_latin :: proc "contextless" (text: string) -> bool {
-	if !text_encoding.text_valid(transmute([]u8)text) {
+	if !text_encoding.text_valid(transmute([]u8) text) {
 		return false
 	}
-	bytes := transmute([]u8)text
-	pos := 0
+	bytes := transmute([]u8) text
+	pos   := 0
 	last_starter := rune(0)
-	has_starter := false
-	last_ccc := u8(0)
+	has_starter  := false
+	last_ccc     := u8(0)
+
 	for pos < len(bytes) {
 		r, width, ok := text_encoding.character_decode(bytes, pos)
 		if !ok || width <= 0 {
@@ -170,8 +172,8 @@ is_nfc_latin :: proc "contextless" (text: string) -> bool {
 		ccc := combining_class(r)
 		if ccc == 0 {
 			last_starter = r
-			has_starter = true
-			last_ccc = 0
+			has_starter  = true
+			last_ccc     = 0
 			continue
 		}
 		if last_ccc > ccc {
@@ -184,19 +186,20 @@ is_nfc_latin :: proc "contextless" (text: string) -> bool {
 		}
 		last_ccc = ccc
 	}
+
 	return true
 }
 
 // normalize_nfc_latin writes the NFC-composed form of Latin UTF-8 text into out.
 // Refuses invalid UTF-8 or insufficient output capacity without partial claims.
 normalize_nfc_latin :: proc "contextless" (text: string, out: []u8) -> (written: int, ok: bool) {
-	if !text_encoding.text_valid(transmute([]u8)text) {
+	if !text_encoding.text_valid(transmute([]u8) text) {
 		return 0, false
 	}
-	bytes := transmute([]u8)text
-	pos := 0
+	bytes       := transmute([]u8) text
+	pos         := 0
 	has_pending := false
-	pending := rune(0)
+	pending     := rune(0)
 	w := 0
 
 	flush_pending :: proc "contextless" (has: ^bool, r: rune, out: []u8, w: ^int) -> bool {
@@ -206,7 +209,7 @@ normalize_nfc_latin :: proc "contextless" (text: string, out: []u8) -> (written:
 		n := utf8_encode_rune(r, out[w^:]) or {
 			return false
 		}
-		w^ += n
+		w^  += n
 		has^ = false
 		return true
 	}
@@ -226,9 +229,10 @@ normalize_nfc_latin :: proc "contextless" (text: string, out: []u8) -> (written:
 		if !flush_pending(&has_pending, pending, out, &w) {
 			return 0, false
 		}
-		pending = r
+		pending     = r
 		has_pending = true
 	}
+
 	if !flush_pending(&has_pending, pending, out, &w) {
 		return 0, false
 	}
@@ -243,7 +247,7 @@ normalize_nfc_latin :: proc "contextless" (text: string, out: []u8) -> (written:
 // starting at offset (keeping CRLF, base + combining marks, and regional
 // indicator pairs intact).
 grapheme_next :: proc "contextless" (text: string, offset: int) -> int {
-	bytes := transmute([]u8)text
+	bytes := transmute([]u8) text
 	if offset < 0 {
 		return 0
 	}
@@ -266,6 +270,7 @@ grapheme_next :: proc "contextless" (text: string, offset: int) -> int {
 			pos += w1
 		}
 	}
+
 	// Attach following combining marks and ZWJ sequences.
 	for pos < len(bytes) {
 		r, wn, ok_next := text_encoding.character_decode(bytes, pos)
@@ -288,27 +293,30 @@ grapheme_next :: proc "contextless" (text: string, offset: int) -> int {
 		}
 		break
 	}
+
 	return pos
 }
 
 // grapheme_prev returns the byte offset of the start of the grapheme cluster
 // immediately preceding offset.
 grapheme_prev :: proc "contextless" (text: string, offset: int) -> int {
-	bytes := transmute([]u8)text
+	bytes := transmute([]u8) text
 	if offset <= 0 {
 		return 0
 	}
 	target := min(offset, len(bytes))
-	prev := 0
-	cur := 0
+	prev   := 0
+	cur    := 0
+
 	for cur < target {
 		next := grapheme_next(text, cur)
 		if next <= cur {
 			break
 		}
 		prev = cur
-		cur = next
+		cur  = next
 	}
+
 	return prev
 }
 
@@ -335,12 +343,12 @@ is_non_starting_punctuation :: proc "contextless" (r: rune) -> bool {
 // line_break_next computes the byte end of the next wrapped line starting at
 // start_offset within max_columns grapheme clusters.
 line_break_next :: proc "contextless" (text: string, start_offset: int, max_columns: int) -> (end_offset: int, kind: Line_Break_Kind) {
-	bytes := transmute([]u8)text
+	bytes := transmute([]u8) text
 	if start_offset < 0 || start_offset >= len(bytes) || max_columns <= 0 {
 		return clamp(start_offset, 0, len(bytes)), .None
 	}
-	pos := start_offset
-	cols := 0
+	pos       := start_offset
+	cols      := 0
 	last_soft := -1
 
 	for pos < len(bytes) {
@@ -357,9 +365,9 @@ line_break_next :: proc "contextless" (text: string, start_offset: int, max_colu
 			if last_soft > start_offset {
 				return last_soft, .Soft
 			}
-			return pos > start_offset ? pos : next, .Forced
+			return pos > start_offset ?pos: next, .Forced
 		}
-		pos = next
+		pos   = next
 		cols += 1
 		// Record break opportunity after space or hyphen unless followed by non-starting punctuation.
 		if r == ' ' || r == '-' {
@@ -375,6 +383,7 @@ line_break_next :: proc "contextless" (text: string, start_offset: int, max_colu
 			}
 		}
 	}
+
 	return len(bytes), .None
 }
 
@@ -384,16 +393,16 @@ line_break_next :: proc "contextless" (text: string, start_offset: int, max_colu
 
 Collation_Weight :: struct {
 	primary:   u16, // Base letter weight ('a'..'z' mapped uniformly).
-	secondary: u8,  // Diacritic weight (0 = base, 1 = acute, 2 = grave, 3 = circumflex, 4 = diaeresis, 5 = cedilla, 6 = tilde, 7 = ring).
-	tertiary:  u8,  // Case weight (0 = lowercase, 1 = uppercase).
+	secondary: u8, // Diacritic weight (0 = base, 1 = acute, 2 = grave, 3 = circumflex, 4 = diaeresis, 5 = cedilla, 6 = tilde, 7 = ring).
+	tertiary:  u8, // Case weight (0 = lowercase, 1 = uppercase).
 }
 
 @(private = "file")
 latin_weight :: proc "contextless" (r: rune) -> Collation_Weight {
 	switch r {
-	case 'a' ..= 'z':
+	case 'a'..='z':
 		return {primary = u16(r), secondary = 0, tertiary = 0}
-	case 'A' ..= 'Z':
+	case 'A'..='Z':
 		return {primary = u16(r - 'A' + 'a'), secondary = 0, tertiary = 1}
 	case 'á': return {primary = 'a', secondary = 1, tertiary = 0}
 	case 'Á': return {primary = 'a', secondary = 1, tertiary = 1}
@@ -459,34 +468,37 @@ latin_weight :: proc "contextless" (r: rune) -> Collation_Weight {
 // (diacritic; backwards in French per CLDR/UCA), and tertiary (case) order.
 // Returns -1 (a < b), 0 (a == b), or +1 (a > b).
 collate_latin :: proc "contextless" (a, b: string, locale: Collation_Locale) -> int {
-	a_bytes := transmute([]u8)a
-	b_bytes := transmute([]u8)b
+	a_bytes := transmute([]u8) a
+	b_bytes := transmute([]u8) b
 	MAX_WEIGHTS :: 128
 	wa: [MAX_WEIGHTS]Collation_Weight
 	wb: [MAX_WEIGHTS]Collation_Weight
 	na, nb := 0, 0
+
 	for pos := 0; pos < len(a_bytes) && na < MAX_WEIGHTS; {
 		r, width, ok := text_encoding.character_decode(a_bytes, pos)
 		if !ok || width <= 0 {
 			break
 		}
-		pos += width
+		pos   += width
 		wa[na] = latin_weight(r)
-		na += 1
+		na    += 1
 	}
+
 	for pos := 0; pos < len(b_bytes) && nb < MAX_WEIGHTS; {
 		r, width, ok := text_encoding.character_decode(b_bytes, pos)
 		if !ok || width <= 0 {
 			break
 		}
-		pos += width
+		pos   += width
 		wb[nb] = latin_weight(r)
-		nb += 1
+		nb    += 1
 	}
 
 	// Pass 1: primary (base letters).
 	nmin := min(na, nb)
-	for i in 0 ..< nmin {
+
+	for i in 0..<nmin {
 		if wa[i].primary < wb[i].primary {
 			return -1
 		}
@@ -494,8 +506,9 @@ collate_latin :: proc "contextless" (a, b: string, locale: Collation_Locale) -> 
 			return 1
 		}
 	}
+
 	if na != nb {
-		return na < nb ? -1 : 1
+		return na < nb ? - 1: 1
 	}
 
 	// Pass 2: secondary (diacritics; backwards for French per CLDR).
@@ -510,7 +523,7 @@ collate_latin :: proc "contextless" (a, b: string, locale: Collation_Locale) -> 
 			}
 		}
 	case .English:
-		for i in 0 ..< na {
+		for i in 0..<na {
 			if wa[i].secondary < wb[i].secondary {
 				return -1
 			}
@@ -521,7 +534,7 @@ collate_latin :: proc "contextless" (a, b: string, locale: Collation_Locale) -> 
 	}
 
 	// Pass 3: tertiary (case).
-	for i in 0 ..< na {
+	for i in 0..<na {
 		if wa[i].tertiary < wb[i].tertiary {
 			return -1
 		}
@@ -529,5 +542,6 @@ collate_latin :: proc "contextless" (a, b: string, locale: Collation_Locale) -> 
 			return 1
 		}
 	}
+
 	return 0
 }

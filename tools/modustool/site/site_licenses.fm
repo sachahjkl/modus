@@ -21,10 +21,10 @@ SITE_POSY_MANIFEST :: "resources/pointers/posy.manifest"
 SITE_SYSTEM_POINTER_MANIFEST :: "resources/pointers/system.manifest"
 
 Site_License_Row :: struct {
-	what:           string,
-	place:          string, // A path of the repository, or "".
-	license:        string, // An SPDX identifier, or the words of the file when it names no identifier.
-	author:         string,
+	what:    string,
+	place:   string, // A path of the repository, or "".
+	license: string, // An SPDX identifier, or the words of the file when it names no identifier.
+	author:  string,
 	author_address: string, // The address that the file records beside the author, or "".
 	version:        string, // A version, a pinned commit, a hash.
 	in_boot_image:  string,
@@ -42,6 +42,7 @@ site_spdx :: proc(words: string) -> string {
 			return pair[1]
 		}
 	}
+
 	return words
 }
 
@@ -102,23 +103,26 @@ site_package_after :: proc(line: string) -> string {
 		return ""
 	}
 	rest := line[start + len("${pkgs."):]
-	end := 0
+	end  := 0
+
 	for end < len(rest) && rest[end] != '.' && rest[end] != '}' {
 		end += 1
 	}
+
 	return rest[:end]
 }
 
 site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string) {
-	flake.fetchers = rt.map_str_make(Site_Flake_Fetcher)
+	flake.fetchers     = rt.map_str_make(Site_Flake_Fetcher)
 	flake.font_sources = rt.map_str_make(Site_Flake_Source)
 	lines := foundation.lines_of_text(content)
-	in_build_tools := false
-	build_tools := rt.arr_make(string)
+	in_build_tools  := false
+	build_tools     := rt.arr_make(string)
 	current_fetcher := ""
 	// A file of a fetcher bound to a name, so that the list of the software
 	// bill of materials reads the same fetch.
 	bound_files := rt.map_str_make(Site_Flake_Source)
+
 	for raw_line, index in lines {
 		line := rt.str_trim_space(raw_line)
 		if in_build_tools {
@@ -139,6 +143,7 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 		switch {
 		case rt.str_has_prefix(line, "buildTools = [") && rt.str_has_suffix(line, "];"):
 			inner := line[len("buildTools = ["):len(line) - len("];")]
+
 			for item in rt.str_split(inner, " ") {
 				if item != "" {
 					rt.arr_push(&build_tools, item)
@@ -146,7 +151,8 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 			}
 		case rt.str_has_prefix(line, "buildTools = ["):
 			in_build_tools = true
-			rest_bt := rt.str_trim_space(line[len("buildTools = ["):])
+			rest_bt       := rt.str_trim_space(line[len("buildTools = ["):])
+
 			for item in rt.str_split(rest_bt, " ") {
 				if item != "" {
 					rt.arr_push(&build_tools, item)
@@ -158,22 +164,22 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 			current_fetcher = line[:len(line) - len(" = name: hash:")]
 		case current_fetcher != "" && rt.str_has_prefix(line, "url = \"https://raw.githubusercontent.com/"):
 			address, _, _ := foundation.quoted_text_after(line)
-			parts := rt.str_split(address[len("https://raw.githubusercontent.com/"):], "/")
+			parts         := rt.str_split(address[len("https://raw.githubusercontent.com/"):], "/")
 			if len(parts) >= 3 {
-				rt.map_str_set(&flake.fetchers, current_fetcher, Site_Flake_Fetcher{owner = parts[0], repository = parts[1], commit = parts[2]})
+				rt.map_str_set(&flake.fetchers, current_fetcher, Site_Flake_Fetcher {owner = parts[0], repository = parts[1], commit = parts[2]})
 			}
 			current_fetcher = ""
 		case rt.str_has_suffix(line, "\";") && rt.str_index_byte(line, ' ') > 0 && rt.str_index_byte(line, ' ') == rt.str_index(line, " = ") && !rt.str_has_prefix(line[rt.str_index(line, " = ") + len(" = "):], "\""):
 			// "<binding> = <fetcher> "<file>" "<hash>";" when <fetcher> is a fetcher.
 			binding := line[:rt.str_index(line, " = ")]
-			rest := line[len(binding) + len(" = "):]
-			space := rt.str_index_byte(rest, ' ')
+			rest    := line[len(binding) + len(" = "):]
+			space   := rt.str_index_byte(rest, ' ')
 			if space > 0 {
 				if rt.map_str_has(&flake.fetchers, rest[:space]) {
-					source := Site_Flake_Source{fetcher = rest[:space]}
+					source := Site_Flake_Source {fetcher = rest[:space]}
 					end: int
 					found, hash_found: bool
-					source.file, end, found = foundation.quoted_text_after(rest, space)
+					source.file, end, found    = foundation.quoted_text_after(rest, space)
 					source.hash, _, hash_found = foundation.quoted_text_after(rest, end)
 					if found && hash_found {
 						rt.map_str_set(&bound_files, binding, source)
@@ -187,8 +193,8 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 		case rt.str_has_prefix(line, "\"") && rt.str_contains(line, "=${"):
 			// A vector font source: "<font>=${...}".
 			equal := rt.str_index(line, "=${")
-			name := line[1:equal]
-			rest := line[equal + len("=${"):]
+			name  := line[1:equal]
+			rest  := line[equal + len("=${"):]
 			source: Site_Flake_Source
 			if rt.str_has_prefix(rest, "pkgs.") {
 				source.nix_package = site_package_after(line)
@@ -197,7 +203,7 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 			} else {
 				space := rt.str_index_byte(rest, ' ')
 				if space < 0 {
-					return Site_Flake{}, foundation.join(SITE_FLAKE_FILE, ", line ", rt.fmt_int(index + 1), ": a font source \"<font>=${<fetcher> \"<file>\" \"<hash>\"}\" is expected")
+					return Site_Flake {}, foundation.join(SITE_FLAKE_FILE, ", line ", rt.fmt_int(index + 1), ": a font source \"<font>=${<fetcher> \"<file>\" \"<hash>\"}\" is expected")
 				}
 				source.fetcher = rest[:space]
 				end: int
@@ -206,20 +212,21 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 				hash_found: bool
 				source.hash, _, hash_found = foundation.quoted_text_after(rest, end)
 				if !found || !hash_found {
-					return Site_Flake{}, foundation.join(SITE_FLAKE_FILE, ", line ", rt.fmt_int(index + 1), ": a font source \"<font>=${<fetcher> \"<file>\" \"<hash>\"}\" is expected")
+					return Site_Flake {}, foundation.join(SITE_FLAKE_FILE, ", line ", rt.fmt_int(index + 1), ": a font source \"<font>=${<fetcher> \"<file>\" \"<hash>\"}\" is expected")
 				}
 			}
 			rt.map_str_set(&flake.font_sources, name, source)
 		}
 	}
+
 	flake.build_tools = rt.arr_slice(&build_tools)
 	switch {
 	case len(flake.build_tools) == 0:
-		return Site_Flake{}, SITE_FLAKE_FILE + ": the line buildTools = [<item> ...]; is expected"
+		return Site_Flake {}, SITE_FLAKE_FILE + ": the line buildTools = [<item> ...]; is expected"
 	case flake.firmware_package == "":
-		return Site_Flake{}, SITE_FLAKE_FILE + ": the line OVMF_CODE = \"${pkgs.<package>.fd}/...\" is expected"
+		return Site_Flake {}, SITE_FLAKE_FILE + ": the line OVMF_CODE = \"${pkgs.<package>.fd}/...\" is expected"
 	case flake.font_sources.count == 0:
-		return Site_Flake{}, SITE_FLAKE_FILE + ": no font source \"<font>=${...}\""
+		return Site_Flake {}, SITE_FLAKE_FILE + ": no font source \"<font>=${...}\""
 	}
 	return flake, ""
 }
@@ -232,16 +239,17 @@ site_flake_lock_input :: proc(content: string, node_name: string) -> (input: Sit
 		Locked,
 		Original,
 	}
-	header := foundation.join("\"", node_name, "\": {")
+	header  := foundation.join("\"", node_name, "\": {")
 	in_node := false
-	depth := 0
+	depth   := 0
 	section := Section.None
+
 	for raw_line in foundation.lines_of_text(content) {
 		line := rt.str_trim_space(raw_line)
 		if !in_node {
 			if line == header {
 				in_node = true
-				depth = 1
+				depth   = 1
 			}
 			continue
 		}
@@ -283,8 +291,9 @@ site_flake_lock_input :: proc(content: string, node_name: string) -> (input: Sit
 			}
 		}
 	}
+
 	if !in_node || input.rev == "" {
-		return Site_Flake_Lock_Input{}, foundation.join(SITE_FLAKE_LOCK_FILE, ": no line \"rev\": \"<commit>\" in node ", header)
+		return Site_Flake_Lock_Input {}, foundation.join(SITE_FLAKE_LOCK_FILE, ": no line \"rev\": \"<commit>\" in node ", header)
 	}
 	return input, ""
 }
@@ -306,30 +315,32 @@ site_flake_lock_input_version :: proc(input: Site_Flake_Lock_Input) -> string {
 
 site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: string) -> (licenses: Site_Licenses, ok: bool) {
 	system_rows := rt.arr_make(Site_License_Row)
-	build_rows := rt.arr_make(Site_License_Row)
-	gaps := rt.arr_make(string)
+	build_rows  := rt.arr_make(Site_License_Row)
+	gaps        := rt.arr_make(string)
 	fail :: proc(problem: string) -> bool {
 		rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 		return false
 	}
+
 	in_image :: proc(boot_image: []Site_Image_Entry, name: string) -> string {
 		for entry in boot_image {
 			if entry.name == name {
 				return "yes"
 			}
 		}
+
 		return "no"
 	}
 
 	flake_text := foundation.read_text_file(SITE_FLAKE_FILE) or_return
 	flake, flake_problem := site_flake_parse(flake_text)
 	if flake_problem != "" {
-		return Site_Licenses{}, fail(flake_problem)
+		return Site_Licenses {}, fail(flake_problem)
 	}
 	lock_text := foundation.read_text_file(SITE_FLAKE_LOCK_FILE) or_return
 	nixpkgs_input, lock_problem := site_flake_lock_input(lock_text, "nixpkgs")
 	if lock_problem != "" {
-		return Site_Licenses{}, fail(lock_problem)
+		return Site_Licenses {}, fail(lock_problem)
 	}
 	nixpkgs_version := foundation.join("nixpkgs ", nixpkgs_input.rev[:min(12, len(nixpkgs_input.rev))])
 	formula_input, formula_problem := site_flake_lock_input(lock_text, "formula")
@@ -337,20 +348,20 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 		if formula_problem == "" {
 			formula_problem = SITE_FLAKE_LOCK_FILE + ": node \"formula\" must record owner, repo, rev and narHash"
 		}
-		return Site_Licenses{}, fail(formula_problem)
+		return Site_Licenses {}, fail(formula_problem)
 	}
 	lex_input, lex_problem := site_flake_lock_input(lock_text, "lex")
 	has_lex_input := lex_problem == "" && lex_input.owner != "" && lex_input.repo != ""
 
 	// The system itself.
-	license_text := foundation.read_text_file(resources.REPOSITORY_LICENSE_FILE) or_return
+	license_text  := foundation.read_text_file(resources.REPOSITORY_LICENSE_FILE) or_return
 	license_lines := foundation.lines_of_text(license_text)
 	system_row := Site_License_Row {
-		what          = SITE_SYSTEM_NAME,
-		place         = resources.REPOSITORY_LICENSE_FILE,
-		license       = site_spdx(rt.str_trim_space(license_lines[0])),
-		author        = checks.line_after(license_text, "Copyright "),
-		version       = release_number,
+		what    = SITE_SYSTEM_NAME,
+		place   = resources.REPOSITORY_LICENSE_FILE,
+		license = site_spdx(rt.str_trim_space(license_lines[0])),
+		author  = checks.line_after(license_text, "Copyright "),
+		version = release_number,
 		in_boot_image = "yes",
 	}
 	if system_row.author != "" {
@@ -366,18 +377,19 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 	rt.arr_push_slice(&fonts, resources.vector_font_emphasis[:])
 	rt.arr_push_slice(&fonts, resources.vector_font_interface[:])
 	rt.arr_push_slice(&fonts, resources.vector_font_script_fallback[:])
+
 	for candidate in rt.arr_slice(&fonts) {
 		file_name := foundation.join(checks.FONT_FOLDER, "/", candidate.name, ".license")
-		text := foundation.read_text_file(file_name) or_return
+		text      := foundation.read_text_file(file_name) or_return
 		font, font_problem := checks.font_license_parse(file_name, text)
 		if font_problem != "" {
-			return Site_Licenses{}, fail(font_problem)
+			return Site_Licenses {}, fail(font_problem)
 		}
 		row := Site_License_Row {
-			what           = font.family,
-			place          = foundation.join(checks.FONT_FOLDER, "/", candidate.name, ".ttf"),
-			license        = site_spdx(font.license),
-			author         = font.copyright,
+			what    = font.family,
+			place   = foundation.join(checks.FONT_FOLDER, "/", candidate.name, ".ttf"),
+			license = site_spdx(font.license),
+			author  = font.copyright,
 			author_address = font.address,
 		}
 		if source, found := rt.map_str_get(&flake.font_sources, candidate.name); found {
@@ -390,23 +402,25 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 		// The font outlines of the boot image hold the fonts of the faces
 		// (vector_fonts.fm, FONT_OUTLINES_FONTS).
 		row.in_boot_image = "no"
-		outline_fonts := resources.FONT_OUTLINES_FONTS
+		outline_fonts    := resources.FONT_OUTLINES_FONTS
+
 		for name in outline_fonts {
 			if candidate.name == name && in_image(boot_image, "font_outlines") == "yes" {
 				row.in_boot_image = "yes, in the font outlines"
 			}
 		}
+
 		rt.arr_push(&system_rows, row)
 	}
 
 	// Spleen: the fallback font, compiled into src/library/modus/graphics.
-	spleen_text := foundation.read_text_file(resources.SPLEEN_LICENSE_FILE) or_return
+	spleen_text  := foundation.read_text_file(resources.SPLEEN_LICENSE_FILE) or_return
 	spleen_lines := foundation.lines_of_text(spleen_text)
 	spleen := Site_License_Row {
-		what          = "Spleen 8x16",
-		place         = resources.SPLEEN_LICENSE_FILE,
-		license       = checks.line_after(spleen_text, checks.SPDX_IDENTIFIER_LINE_START),
-		author        = checks.line_after(spleen_text, "Copyright "),
+		what    = "Spleen 8x16",
+		place   = resources.SPLEEN_LICENSE_FILE,
+		license = checks.line_after(spleen_text, checks.SPDX_IDENTIFIER_LINE_START),
+		author  = checks.line_after(spleen_text, "Copyright "),
 		in_boot_image = "yes, in each process that draws text",
 	}
 	SPLEEN_ORIGIN :: "comes from Spleen 8x16 "
@@ -425,12 +439,13 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 	rt.arr_push(&system_rows, spleen)
 
 	// The pointer themes.
-	manifest_paths := [2]string{SITE_SYSTEM_POINTER_MANIFEST, SITE_POSY_MANIFEST}
+	manifest_paths := [2]string {SITE_SYSTEM_POINTER_MANIFEST, SITE_POSY_MANIFEST}
+
 	for manifest_path in manifest_paths {
 		text := foundation.read_text_file(manifest_path) or_return
 		manifest, manifest_problem := checks.pointer_manifest_head_parse(manifest_path, text)
 		if manifest_problem != "" {
-			return Site_Licenses{}, fail(manifest_problem)
+			return Site_Licenses {}, fail(manifest_problem)
 		}
 		row := Site_License_Row {
 			what    = foundation.join("Pointer theme ", manifest.theme),
@@ -440,29 +455,31 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 		if len(manifest.attribution) > 0 {
 			row.author = manifest.attribution[0]
 		}
-		resource := manifest_path == SITE_POSY_MANIFEST ? "pointers_posy" : "pointers_system"
+		resource         := manifest_path == SITE_POSY_MANIFEST ?"pointers_posy": "pointers_system"
 		row.in_boot_image = in_image(boot_image, resource)
 		if manifest_path == SITE_POSY_MANIFEST {
-			row.version = flake.unfree_allowed != "" ? foundation.join("package ", flake.unfree_allowed, ", ", nixpkgs_version) : ""
+			row.version = flake.unfree_allowed != "" ?foundation.join("package ", flake.unfree_allowed, ", ", nixpkgs_version): ""
 		}
 		rt.arr_push(&system_rows, row)
 	}
 
 	// The cryptography taken from Odin.
 	odin_license_text := foundation.read_text_file(checks.ODIN_LICENSE_FILE) or_return
-	fiat_text := foundation.read_text_file(checks.FIAT_LICENSE_FILE) or_return
-	manifest_text := foundation.read_text_file(foundation.CRYPTOGRAPHY_MANIFEST) or_return
+	fiat_text         := foundation.read_text_file(checks.FIAT_LICENSE_FILE) or_return
+	manifest_text     := foundation.read_text_file(foundation.CRYPTOGRAPHY_MANIFEST) or_return
 	taken := 0
+
 	for line in foundation.lines_of_text(manifest_text) {
 		if rt.str_trim_space(line) != "" && !rt.str_has_prefix(line, "#") {
 			taken += 1
 		}
 	}
+
 	crypto := Site_License_Row {
-		what          = rt.fmt1("Cryptography taken from Odin's core:crypto ({} files)", taken),
-		place         = foundation.CRYPTOGRAPHY_FOLDER,
-		license       = rt.str_contains(odin_license_text, "(zlib)") ? "Zlib" : SITE_NOT_RECORDED,
-		author        = checks.line_after(odin_license_text, "Copyright "),
+		what    = rt.fmt1("Cryptography taken from Odin's core:crypto ({} files)", taken),
+		place   = foundation.CRYPTOGRAPHY_FOLDER,
+		license = rt.str_contains(odin_license_text, "(zlib)") ?"Zlib": SITE_NOT_RECORDED,
+		author  = checks.line_after(odin_license_text, "Copyright "),
 		in_boot_image = in_image(boot_image, "cryptography"),
 	}
 	if crypto.author != "" {
@@ -483,11 +500,11 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 	}
 	rt.arr_push(&system_rows, crypto)
 	fiat := Site_License_Row {
-		what          = "Field arithmetic of fiat-crypto, in Odin's port",
-		place         = checks.FIAT_LICENSE_FILE,
-		license       = rt.str_contains(fiat_text, "(BSD-1-Clause)") ? "BSD-1-Clause" : SITE_NOT_RECORDED,
-		author        = checks.line_after(fiat_text, "Copyright "),
-		version       = crypto.version,
+		what    = "Field arithmetic of fiat-crypto, in Odin's port",
+		place   = checks.FIAT_LICENSE_FILE,
+		license = rt.str_contains(fiat_text, "(BSD-1-Clause)") ?"BSD-1-Clause": SITE_NOT_RECORDED,
+		author  = checks.line_after(fiat_text, "Copyright "),
+		version = crypto.version,
 		in_boot_image = crypto.in_boot_image,
 	}
 	if open := rt.str_index(fiat_text, "(https://"); open >= 0 {
@@ -506,18 +523,19 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 	// holds, so the card of the module links each row.
 	credits, credits_problem := resources.hall_of_fame_credits_read()
 	if credits_problem != "" {
-		return Site_Licenses{}, fail(credits_problem)
+		return Site_Licenses {}, fail(credits_problem)
 	}
+
 	for credit in credits {
 		rt.arr_push(&system_rows, Site_License_Row {
-			what           = foundation.join("Portrait of ", credit.person, " in the module hall_of_fame"),
-			place          = resources.hall_of_fame_pixels_path(credit.file),
-			license        = site_spdx(credit.license),
-			author         = credit.author,
-			author_address = credit.address,
-			version        = rt.fmt4("a crop of {} x {} pixels of the source, reduced to {} x {}", resources.HALL_OF_FAME_SOURCE_WIDTH, resources.HALL_OF_FAME_SOURCE_HEIGHT, resources.HALL_OF_FAME_PORTRAIT_WIDTH, resources.HALL_OF_FAME_PORTRAIT_HEIGHT),
-			in_boot_image  = in_image(boot_image, "hall_of_fame"),
-		})
+				what    = foundation.join("Portrait of ", credit.person, " in the module hall_of_fame"),
+				place   = resources.hall_of_fame_pixels_path(credit.file),
+				license = site_spdx(credit.license),
+				author  = credit.author,
+				author_address = credit.address,
+				version        = rt.fmt4("a crop of {} x {} pixels of the source, reduced to {} x {}", resources.HALL_OF_FAME_SOURCE_WIDTH, resources.HALL_OF_FAME_SOURCE_HEIGHT, resources.HALL_OF_FAME_PORTRAIT_WIDTH, resources.HALL_OF_FAME_PORTRAIT_HEIGHT),
+				in_boot_image  = in_image(boot_image, "hall_of_fame"),
+			})
 	}
 
 	// What builds and tests the system: the tools of the development shell,
@@ -529,28 +547,31 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 			in_boot_image = "no",
 		}
 		if tool == "formula" {
-			row.what = "Formula compiler"
+			row.what    = "Formula compiler"
 			row.version = site_flake_lock_input_version(formula_input)
 			row.author_address = foundation.join("https://github.com/", formula_input.owner, "/", formula_input.repo)
 		} else if tool == "lex" && has_lex_input {
-			row.what = "Lex evaluator"
+			row.what    = "Lex evaluator"
 			row.version = site_flake_lock_input_version(lex_input)
 			row.author_address = foundation.join("https://github.com/", lex_input.owner, "/", lex_input.repo)
 		} else if rt.str_has_prefix(tool, "pkgs.") {
-			row.what = foundation.join("package ", tool[len("pkgs."):])
+			row.what    = foundation.join("package ", tool[len("pkgs."):])
 			row.version = nixpkgs_version
 		} else {
 			row.what = tool
 		}
 		rt.arr_push(&build_rows, row)
 	}
-	rt.arr_push(&build_rows, Site_License_Row{what = "UEFI firmware of the test machine", place = SITE_FLAKE_FILE, license = SITE_NOT_RECORDED, version = foundation.join("package ", flake.firmware_package, ", ", nixpkgs_version), in_boot_image = "no"})
+
+	rt.arr_push(&build_rows, Site_License_Row {what = "UEFI firmware of the test machine", place = SITE_FLAKE_FILE, license = SITE_NOT_RECORDED, version = foundation.join("package ", flake.firmware_package, ", ", nixpkgs_version), in_boot_image = "no"})
 
 	// The cells with no source.
-	row_lists := [2][]Site_License_Row{rt.arr_slice(&system_rows), rt.arr_slice(&build_rows)}
+	row_lists := [2][]Site_License_Row {rt.arr_slice(&system_rows), rt.arr_slice(&build_rows)}
+
 	for rows in row_lists {
 		for &row in rows {
-			cells := [4]Site_License_Cell{{"license", &row.license}, {"author", &row.author}, {"version", &row.version}, {"in the boot image", &row.in_boot_image}}
+			cells := [4]Site_License_Cell {{"license", &row.license}, {"author", &row.author}, {"version", &row.version}, {"in the boot image", &row.in_boot_image}}
+
 			for cell in cells {
 				if cell.value^ == "" {
 					cell.value^ = SITE_NOT_RECORDED
@@ -561,9 +582,10 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 			}
 		}
 	}
+
 	licenses.system_rows = rt.arr_slice(&system_rows)
-	licenses.build_rows = rt.arr_slice(&build_rows)
-	licenses.gaps = rt.arr_slice(&gaps)
+	licenses.build_rows  = rt.arr_slice(&build_rows)
+	licenses.gaps        = rt.arr_slice(&gaps)
 	return licenses, true
 }
 
@@ -604,19 +626,23 @@ site_boot_image_entries :: proc(data: []u8, path: string) -> (entries: []Site_Im
 		return nil, foundation.join(path, ": the table of the boot image does not fit in the file")
 	}
 	list := rt.alloc_slice(Site_Image_Entry, len(modules) + len(res_entries))
-	for index in 0 ..< len(list) {
-		entry := index < len(modules) ? modules[index] : res_entries[index - len(modules)]
+
+	for index in 0..<len(list) {
+		entry := index < len(modules) ?modules[index]: res_entries[index - len(modules)]
 		if _, valid := info.image_entry_bytes(data, &entry); !valid || (index < len(modules) && entry.size == 0) {
 			return nil, foundation.join(path, ": the boot image has an incomplete entry")
 		}
 		name_end := 0
+
 		for name_end < len(entry.name) && entry.name[name_end] != 0 {
 			name_end += 1
 		}
-		list[index].name = rt.str_clone(transmute(string)entry.name[:name_end])
-		list[index].hash = entry.hash
-		list[index].size = entry.size
+
+		list[index].name     = rt.str_clone(transmute(string) entry.name[:name_end])
+		list[index].hash     = entry.hash
+		list[index].size     = entry.size
 		list[index].resource = index >= len(modules)
 	}
+
 	return list, ""
 }

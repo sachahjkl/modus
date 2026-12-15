@@ -10,7 +10,7 @@
 // fit; a text that is not simple is refused by the fast part.
 
 @(private = "file")
-FAST_TEXTS := string .[
+FAST_TEXTS := string.[
 	"",
 	"a",
 	"Settings",
@@ -27,7 +27,7 @@ FAST_TEXTS := string .[
 ]
 
 @(private = "file")
-NOT_SIMPLE_TEXTS := string .[
+NOT_SIMPLE_TEXTS := string.[
 	"é",
 	"שלום",
 	"بيت",
@@ -48,8 +48,9 @@ fast_and_written_compare :: proc(t: ^testing.T) -> (simple_count: int) {
 	for face in FAST_FACES {
 		spacing, ok := spacing_of(face, TEXT_SIZE_OF_SCALE_ONE)
 		testing.expect(t, ok)
+
 		for text in FAST_TEXTS {
-			bytes := transmute([]u8)text
+			bytes := transmute([]u8) text
 			fast: [128]Placed_Glyph
 			written: [128]Placed_Glyph
 			fast_count, fast_width, simple := shape_simple(&spacing, bytes, fast[:], false)
@@ -59,22 +60,26 @@ fast_and_written_compare :: proc(t: ^testing.T) -> (simple_count: int) {
 			simple_count += 1
 			written_count, written_width, _ := shape_written(&spacing, bytes, written[:])
 			testing.expect(t, fast_count == written_count && fast_width == written_width, "fast and written glyph count/width mismatch")
-			for index in 0 ..< min(fast_count, written_count, len(fast)) {
+
+			for index in 0..<min(fast_count, written_count, len(fast)) {
 				testing.expect(t, fast[index] == written[index], "fast and written placed glyph mismatch")
 			}
-			for room in ([6]i64{-1, 0, 1, 64 * 8, 64 * 40, 1 << 30}) {
+
+			for room in ([6]i64 { -1, 0, 1, 64 * 8, 64 * 40, 1 << 30 }) {
 				fast_fit, _ := text_fit_simple(&spacing, bytes, room, false)
 				written_fit := text_fit_written(&spacing, bytes, room)
 				testing.expect(t, fast_fit == written_fit, "fast and written text_fit mismatch")
 			}
 		}
+
 		for text in NOT_SIMPLE_TEXTS {
-			_, _, simple := shape_simple(&spacing, transmute([]u8)text, nil, false)
+			_, _, simple := shape_simple(&spacing, transmute([]u8) text, nil, false)
 			testing.expect(t, !simple, "non-simple text must be refused by shape_simple")
-			_, fit_simple := text_fit_simple(&spacing, transmute([]u8)text, 1 << 30, false)
+			_, fit_simple := text_fit_simple(&spacing, transmute([]u8) text, 1 << 30, false)
 			testing.expect(t, !fit_simple, "non-simple text must be refused by text_fit_simple")
 		}
 	}
+
 	return simple_count
 }
 
@@ -82,7 +87,7 @@ fast_and_written_compare :: proc(t: ^testing.T) -> (simple_count: int) {
 the_fast_part_places_a_simple_text_as_the_written_part :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	fonts := repository_fonts()
+	fonts    := repository_fonts()
 	_, words := outlines_open(t, fonts[:])
 	defer test_slab_free(words)
 	// The texts of Latin, Greek, Cyrillic, the punctuation, the symbols of
@@ -107,11 +112,11 @@ the_fast_part_stops_at_a_font_of_the_set :: proc(t: ^testing.T) {
 	spacing, _ := spacing_of(.Interface, TEXT_SIZE_OF_SCALE_ONE)
 	// U+2B1B, a large square, is drawn by Noto Sans Symbols 2 only: its
 	// chain reaches that font first.
-	_, _, simple := shape_simple(&spacing, transmute([]u8)string("⬛"), nil, false)
+	_, _, simple := shape_simple(&spacing, transmute([]u8) string("⬛"), nil, false)
 	testing.expect(t, !simple, "a character of a font of the set goes to the written part")
 	// Each character still draws in the module with no written part: past
 	// the font of the set, the box.
-	count, _, every := shape_simple(&spacing, transmute([]u8)string("a⬛b"), nil, true)
+	count, _, every := shape_simple(&spacing, transmute([]u8) string("a⬛b"), nil, true)
 	testing.expect(t, every && count == 3, "one character at a time places each character")
 }
 
@@ -119,13 +124,14 @@ the_fast_part_stops_at_a_font_of_the_set :: proc(t: ^testing.T) {
 // table of Unicode, at each code point.
 @(test)
 the_cluster_breaks_are_the_classes_of_unicode :: proc(t: ^testing.T) {
-	for character in rune(0) ..= 0x10FFFF {
-		class := bidi_class_of(character)
+	for character in rune(0)..=0x10FFFF {
+		class  := bidi_class_of(character)
 		breaks := class == .WS || class == .S || class == .B
 		if is_cluster_break(character) != breaks {
 			testing.expect(t, false, "is_cluster_break mismatch with Unicode bidi class")
 		}
 	}
+
 	testing.expect(t, !is_cluster_break(-1) && !is_cluster_break(0x110000))
 }
 
@@ -135,10 +141,12 @@ the_cluster_breaks_are_the_classes_of_unicode :: proc(t: ^testing.T) {
 @(test)
 the_simple_characters_need_no_shaping :: proc(t: ^testing.T) {
 	previous_last := rune(-1)
+
 	for range in simple_ranges {
 		testing.expect(t, range.first > previous_last && range.first <= range.last && range.last <= 0x10FFFF, "simple_ranges must be sorted and valid")
 		previous_last = range.last
-		for character in range.first ..= range.last {
+
+		for character in range.first..=range.last {
 			class := bidi_class_of(character)
 			switch class {
 			case .L, .EN, .ES, .ET, .CS, .WS, .ON:
@@ -150,9 +158,11 @@ the_simple_characters_need_no_shaping :: proc(t: ^testing.T) {
 			}
 		}
 	}
+
 	// The edges: the first and the last character of a range, and the
 	// characters around them.
 	testing.expect(t, is_simple('a') && is_simple(' ') && !is_simple(0x0301) && !is_simple(0x05D0) && !is_simple(0x200D) && !is_simple(-1) && !is_simple(0x110000))
+
 	for range in simple_ranges {
 		testing.expect(t, is_simple(range.first) && is_simple(range.last))
 		testing.expect(t, !is_simple(range.last + 1) || range.last + 1 > 0x10FFFF, "character past simple range must not be simple")

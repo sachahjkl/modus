@@ -27,15 +27,15 @@ DEVICE_BUCKETS :: 64
 
 // One word of the wait of one thread. 64 bytes on each target, also where
 // a pointer has 4 bytes: a page of a wait room holds a fixed count of them.
-Entry :: struct #align (64) {
+Entry :: struct #align(64) {
 	// The first entries of the distinct words of a bucket. Only a first
 	// entry is in this list.
 	bucket_next, bucket_previous: ^Entry,
 	// The entries of one word: the first entry has no previous.
-	word_next, word_previous:     ^Entry,
-	word:                         u64, // The physical address of the word.
-	thread:                       u32, // The place of the thread in its table.
-	serial:                       u32, // The wait serial of the thread at the registration.
+	word_next, word_previous: ^Entry,
+	word:   u64, // The physical address of the word.
+	thread: u32, // The place of the thread in its table.
+	serial: u32, // The wait serial of the thread at the registration.
 }
 #assert(size_of(Entry) == 64)
 
@@ -92,7 +92,7 @@ word_physical_of_size :: proc "contextless" (entry: u64, address: u64, size: Ent
 // (src/md/data/table_sizes.md, "The word of a wait is a frame of its
 // process"); this is the check that it did.
 word_physical :: proc "contextless" (entry: u64, address: u64) -> (physical: u64, ok: bool) {
-	return word_physical_of_size(entry, address, entry & ENTRY_LARGE != 0 ? .Size_2M : .Size_4K)
+	return word_physical_of_size(entry, address, entry & ENTRY_LARGE != 0 ? .Size_2M: .Size_4K)
 }
 
 // The buckets: frames buckets, one for each frame, then DEVICE_BUCKETS.
@@ -125,6 +125,7 @@ first_of_word :: proc "contextless" (table: ^Table, word: u64) -> (first: ^Entry
 			return entry, steps
 		}
 	}
+
 	return nil, steps
 }
 
@@ -133,7 +134,7 @@ first_of_word :: proc "contextless" (table: ^Table, word: u64) -> (first: ^Entry
 // first entries of the bucket up to the word, and the entries of the word.
 insert :: proc "contextless" (table: ^Table, entry: ^Entry, word: u64, thread: u32, serial: u32) -> (inserted: bool, steps: int) {
 	first, first_steps := first_of_word(table, word)
-	steps = first_steps
+	steps  = first_steps
 	entry^ = {word = word, thread = thread, serial = serial}
 	if first == nil {
 		bucket := &table.heads[bucket_of(table, word)]
@@ -144,6 +145,7 @@ insert :: proc "contextless" (table: ^Table, entry: ^Entry, word: u64, thread: u
 		bucket^ = entry
 		return true, steps
 	}
+
 	for other := first; other != nil; other = other.word_next {
 		steps += 1
 		if other.thread == thread {
@@ -151,9 +153,10 @@ insert :: proc "contextless" (table: ^Table, entry: ^Entry, word: u64, thread: u
 			return false, steps
 		}
 	}
+
 	// After the first entry: the first entry keeps its place in the bucket.
 	entry.word_previous = first
-	entry.word_next = first.word_next
+	entry.word_next     = first.word_next
 	if first.word_next != nil {
 		first.word_next.word_previous = entry
 	}
@@ -173,10 +176,10 @@ remove :: proc "contextless" (table: ^Table, entry: ^Entry) {
 		return
 	}
 	bucket := &table.heads[bucket_of(table, entry.word)]
-	next := entry.word_next
+	next   := entry.word_next
 	if next != nil {
-		next.word_previous = nil
-		next.bucket_next = entry.bucket_next
+		next.word_previous   = nil
+		next.bucket_next     = entry.bucket_next
 		next.bucket_previous = entry.bucket_previous
 		if entry.bucket_next != nil {
 			entry.bucket_next.bucket_previous = next

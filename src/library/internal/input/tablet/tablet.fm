@@ -30,21 +30,21 @@ Tablet_Event :: struct {
 
 // Per-device state that batches raw virtio input events until SYN_REPORT.
 Tablet_State :: struct {
-	x_range:                virtio_input.Axis_Range,
-	y_range:                virtio_input.Axis_Range,
-	screen_width:           u32,
-	screen_height:          u32,
-	initialized:            bool,
-	pending_x:              i32,
-	pending_y:              i32,
-	has_pending_x:          bool,
-	has_pending_y:          bool,
-	pending_buttons:        u32,
-	pending_wheel:          i32,
-	has_pending_changes:    bool,
-	committed_x:            u32,
-	committed_y:            u32,
-	committed_buttons:      u32,
+	x_range:         virtio_input.Axis_Range,
+	y_range:         virtio_input.Axis_Range,
+	screen_width:    u32,
+	screen_height:   u32,
+	initialized:     bool,
+	pending_x:       i32,
+	pending_y:       i32,
+	has_pending_x:   bool,
+	has_pending_y:   bool,
+	pending_buttons: u32,
+	pending_wheel:   i32,
+	has_pending_changes: bool,
+	committed_x:         u32,
+	committed_y:         u32,
+	committed_buttons:   u32,
 	unknown_events_ignored: u64,
 }
 
@@ -69,11 +69,11 @@ tablet_state_init :: proc "contextless" (x_range, y_range: virtio_input.Axis_Ran
 		return {}, .Zero_Screen_Extent
 	}
 	return {
-		x_range = x_range,
-		y_range = y_range,
-		screen_width = screen_width,
+		x_range       = x_range,
+		y_range       = y_range,
+		screen_width  = screen_width,
 		screen_height = screen_height,
-		initialized = true,
+		initialized   = true,
 	}, .None
 }
 
@@ -94,11 +94,11 @@ tablet_state_feed :: proc "contextless" (state: ^Tablet_State, raw: virtio_input
 	case .Abs:
 		switch decoded.abs_axis {
 		case .X:
-			state.pending_x = decoded.value
+			state.pending_x     = decoded.value
 			state.has_pending_x = true
 			state.has_pending_changes = true
 		case .Y:
-			state.pending_y = decoded.value
+			state.pending_y     = decoded.value
 			state.has_pending_y = true
 			state.has_pending_changes = true
 		}
@@ -124,7 +124,7 @@ tablet_state_feed :: proc "contextless" (state: ^Tablet_State, raw: virtio_input
 		switch decoded.rel_axis {
 		case .Wheel:
 			sum := clamp(i64(state.pending_wheel) + i64(decoded.value), -i64(WHEEL_NOTCHES_LIMIT), i64(WHEEL_NOTCHES_LIMIT))
-			state.pending_wheel = i32(sum)
+			state.pending_wheel       = i32(sum)
 			state.has_pending_changes = true
 		}
 		return {}, false, .None
@@ -150,13 +150,13 @@ tablet_state_feed :: proc "contextless" (state: ^Tablet_State, raw: virtio_input
 			}
 			state.committed_buttons = state.pending_buttons
 			wheel := state.pending_wheel
-			state.pending_wheel = 0
+			state.pending_wheel       = 0
 			state.has_pending_changes = false
-			return Tablet_Event{
-				x = state.committed_x,
-				y = state.committed_y,
+			return Tablet_Event {
+				x       = state.committed_x,
+				y       = state.committed_y,
 				buttons = state.committed_buttons,
-				wheel = wheel,
+				wheel   = wheel,
 			}, true, .None
 		}
 	}
@@ -175,10 +175,10 @@ tablet_wheel_toward_end :: proc "contextless" (rel_wheel: i32) -> i64 {
 // when the backlog is full and a button transition cannot be merged.
 tablet_backlog_add :: proc "contextless" (backlog: ^Tablet_Backlog, event: Tablet_Event) -> bool {
 	if backlog.count > 0 && backlog.events[backlog.count - 1].buttons == event.buttons {
-		last := &backlog.events[backlog.count - 1]
-		last.x = event.x
-		last.y = event.y
-		sum := clamp(i64(last.wheel) + i64(event.wheel), -i64(WHEEL_NOTCHES_LIMIT), i64(WHEEL_NOTCHES_LIMIT))
+		last      := &backlog.events[backlog.count - 1]
+		last.x     = event.x
+		last.y     = event.y
+		sum       := clamp(i64(last.wheel) + i64(event.wheel), -i64(WHEEL_NOTCHES_LIMIT), i64(WHEEL_NOTCHES_LIMIT))
 		last.wheel = i32(sum)
 		backlog.merged += 1
 		return true
@@ -212,6 +212,7 @@ tablet_backlog_drain :: proc "contextless" (backlog: ^Tablet_Backlog, sender: ra
 		tablet_backlog_remove_first(backlog)
 		sent += 1
 	}
+
 	return sent
 }
 
@@ -220,9 +221,11 @@ tablet_backlog_remove_first :: proc "contextless" (backlog: ^Tablet_Backlog) {
 	if backlog.count == 0 {
 		return
 	}
-	for index in 0 ..< backlog.count - 1 {
+
+	for index in 0..<backlog.count - 1 {
 		backlog.events[index] = backlog.events[index + 1]
 	}
+
 	backlog.events[backlog.count - 1] = {}
 	backlog.count -= 1
 }

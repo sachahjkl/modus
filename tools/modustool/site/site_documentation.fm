@@ -28,7 +28,7 @@ SITE_TREE_LINES_LIST_OPEN :: "<ul class=\"" + SITE_TREE_LINES_CLASS + "\">"
 // The files of the site whose bytes change between builds. A proxy keeps a
 // file for hours, so each link to one of them carries a version of its
 // bytes: the same bytes give the same address, new bytes a new address.
-SITE_VERSIONED_FILES :: [8]string{SITE_STYLE_SHEET, SITE_SEARCH_SCRIPT, SITE_MARK_ANIMATION_SCRIPT, SITE_MODULE_GRAPH_SCRIPT, SITE_GLOSSARY_SCRIPT, SITE_CAROUSEL_SCRIPT, SITE_GUIDE_CONSOLE_SCRIPT, SITE_SEARCH_INDEX}
+SITE_VERSIONED_FILES :: [8]string {SITE_STYLE_SHEET, SITE_SEARCH_SCRIPT, SITE_MARK_ANIMATION_SCRIPT, SITE_MODULE_GRAPH_SCRIPT, SITE_GLOSSARY_SCRIPT, SITE_CAROUSEL_SCRIPT, SITE_GUIDE_CONSOLE_SCRIPT, SITE_SEARCH_INDEX}
 // The bytes of the hash in a version: 8 bytes, 16 hexadecimal digits.
 SITE_VERSION_BYTES :: 8
 
@@ -46,15 +46,15 @@ Site_Module_Group :: enum {
 }
 
 site_module_group_titles := [Site_Module_Group]string {
-	.Kernel  = "Kernel",
-	.Entry   = "Modules with an entry",
-	.Module  = "Modules with no entry",
+	.Kernel = "Kernel",
+	.Entry = "Modules with an entry",
+	.Module = "Modules with no entry",
 }
 
 site_module_group_ids := [Site_Module_Group]string {
-	.Kernel  = "kernel",
-	.Entry   = "entry",
-	.Module  = "modules",
+	.Kernel = "kernel",
+	.Entry = "entry",
+	.Module = "modules",
 }
 
 // site_module_group gives the group of a module: a kernel runs in kernel
@@ -73,11 +73,13 @@ site_module_group :: proc(item: Site_Module) -> Site_Module_Group {
 // site_bytes_version gives the version of the bytes of a file: the first
 // bytes of their BLAKE3 hash, in hexadecimal.
 site_bytes_version :: proc(data: []u8) -> string {
-	hash := blake3.hash(data)
+	hash    := blake3.hash(data)
 	builder := rt.sb_make()
-	for index in 0 ..< SITE_VERSION_BYTES {
+
+	for index in 0..<SITE_VERSION_BYTES {
 		rt.sb_write_hex(&builder, u64(hash[index]), false, 2)
 	}
+
 	return rt.sb_str(&builder)
 }
 
@@ -87,7 +89,7 @@ site_bytes_version :: proc(data: []u8) -> string {
 site_file_link :: proc(site: ^Site, from_page, file: string) -> string {
 	link := site_relative(from_page, file)
 	if version, found := rt.map_str_get(&site.file_versions, file); found {
-		parts := [3]string{link, "?v=", version}
+		parts := [3]string {link, "?v=", version}
 		return rt.str_concat(parts[:])
 	}
 	return link
@@ -143,21 +145,24 @@ site_tree_html :: proc(site: ^Site, page: Site_Page) -> string {
 		rt.sb_write(&b, "<li>")
 		site_tree_link(site, &b, page.path, guides_page, site_section_titles[.Guides], false)
 		rt.sb_write(&b, "\n" + SITE_TREE_LINES_LIST_OPEN + "\n")
+
 		for guide in rt.arr_slice(&site.guides) {
 			rt.sb_write(&b, "<li>")
 			site_tree_link(site, &b, page.path, guide.path, guide.title, false)
 			rt.sb_write(&b, "</li>\n")
 		}
+
 		rt.sb_write(&b, "</ul>\n</li>\n</ul>\n</nav>\n")
 		return rt.sb_str(&b)
 	}
 
-	modules_page := site_page_file(SITE_MODULES_FOLDER)
+	modules_page   := site_page_file(SITE_MODULES_FOLDER)
 	reference_page := site_section_page(.Reference)
 	if site_page_exists(site, reference_page) {
 		rt.sb_write(&b, "<li>")
 		site_tree_link(site, &b, page.path, reference_page, site_section_titles[.Reference], false)
 		rt.sb_write(&b, "\n" + SITE_TREE_LINES_LIST_OPEN + "\n")
+
 		for entry in site.reference_entries {
 			if entry.path == modules_page {
 				continue // The modules have their own part of the tree.
@@ -168,6 +173,7 @@ site_tree_html :: proc(site: ^Site, page: Site_Page) -> string {
 			// under it, each with the count of its terms.
 			if entry.path == site_page_file(SITE_GLOSSARY_FOLDER) && len(site.glossary.groups) > 0 {
 				rt.sb_write(&b, "\n" + SITE_TREE_LINES_LIST_OPEN + "\n")
+
 				for group in site.glossary.groups {
 					group_page := site_glossary_group_page(group.id)
 					if !site_page_exists(site, group_page) {
@@ -185,10 +191,12 @@ site_tree_html :: proc(site: ^Site, page: Site_Page) -> string {
 					rt.sb_write_int(&b, len(group.terms))
 					rt.sb_write(&b, "</span></a></li>\n")
 				}
+
 				rt.sb_write(&b, "</ul>\n")
 			}
 			rt.sb_write(&b, "</li>\n")
 		}
+
 		rt.sb_write(&b, "</ul>\n</li>\n")
 	}
 
@@ -196,13 +204,16 @@ site_tree_html :: proc(site: ^Site, page: Site_Page) -> string {
 		rt.sb_write(&b, "<li>")
 		site_tree_link(site, &b, page.path, modules_page, "Modules", false)
 		rt.sb_write(&b, "\n" + SITE_TREE_LINES_LIST_OPEN + "\n")
+
 		for group in Site_Module_Group {
 			count := 0
+
 			for item in site.reference.modules {
 				if site_module_group(item) == group {
 					count += 1
 				}
 			}
+
 			if count == 0 {
 				continue
 			}
@@ -211,6 +222,7 @@ site_tree_html :: proc(site: ^Site, page: Site_Page) -> string {
 			rt.sb_write(&b, " <span class=\"tree-count\">")
 			rt.sb_write_int(&b, count)
 			rt.sb_write(&b, "</span></span>\n" + SITE_TREE_LINES_LIST_OPEN + "\n")
+
 			for item in site.reference.modules {
 				if site_module_group(item) != group {
 					continue
@@ -219,8 +231,10 @@ site_tree_html :: proc(site: ^Site, page: Site_Page) -> string {
 				site_tree_link(site, &b, page.path, item.page, item.build.name, true)
 				rt.sb_write(&b, "</li>\n")
 			}
+
 			rt.sb_write(&b, "</ul>\n</li>\n")
 		}
+
 		rt.sb_write(&b, "</ul>\n</li>\n")
 	}
 
@@ -244,14 +258,14 @@ Site_Outline_Entry :: struct {
 // site_tag_attribute gives the value of an attribute of one tag, as the
 // pages write it (` name="value"`), or "".
 site_tag_attribute :: proc(tag, name: string) -> string {
-	parts := [3]string{" ", name, "=\""}
-	key := rt.str_concat(parts[:])
+	parts := [3]string {" ", name, "=\""}
+	key   := rt.str_concat(parts[:])
 	start := rt.str_index(tag, key)
 	if start < 0 {
 		return ""
 	}
 	rest := tag[start + len(key):]
-	end := rt.str_index_byte(rest, '"')
+	end  := rt.str_index_byte(rest, '"')
 	if end < 0 {
 		return ""
 	}
@@ -261,9 +275,10 @@ site_tag_attribute :: proc(tag, name: string) -> string {
 // site_tags_removed gives an HTML text with no tag. The text of a page is
 // escaped, so each "<" and ">" is a part of a tag.
 site_tags_removed :: proc(html: string) -> string {
-	b := rt.sb_make()
+	b      := rt.sb_make()
 	inside := false
-	for index in 0 ..< len(html) {
+
+	for index in 0..<len(html) {
 		character := html[index]
 		switch {
 		case character == '<':
@@ -274,6 +289,7 @@ site_tags_removed :: proc(html: string) -> string {
 			rt.sb_write_byte(&b, character)
 		}
 	}
+
 	return rt.sb_str(&b)
 }
 
@@ -283,27 +299,28 @@ site_tags_removed :: proc(html: string) -> string {
 // command or export, or a row of a reference table. The writer of a page
 // states its symbols with that attribute; nothing is guessed.
 site_outline_entries :: proc(body: string) -> []Site_Outline_Entry {
-	entries := rt.arr_make(Site_Outline_Entry)
+	entries  := rt.arr_make(Site_Outline_Entry)
 	position := 0
+
 	for position < len(body) {
 		start := rt.str_index_byte(body[position:], '<')
 		if start < 0 {
 			break
 		}
 		start += position
-		end := rt.str_index_byte(body[start:], '>')
+		end   := rt.str_index_byte(body[start:], '>')
 		if end < 0 {
 			break
 		}
-		end += start
-		tag := body[start:end + 1]
+		end     += start
+		tag     := body[start:end + 1]
 		position = end + 1
-		id := site_tag_attribute(tag, "id")
+		id      := site_tag_attribute(tag, "id")
 		if id == "" {
 			continue
 		}
 		if symbol := site_tag_attribute(tag, "data-outline"); symbol != "" {
-			rt.arr_push(&entries, Site_Outline_Entry{id = id, text = symbol, level = 0})
+			rt.arr_push(&entries, Site_Outline_Entry {id = id, text = symbol, level = 0})
 			continue
 		}
 		level := 0
@@ -313,14 +330,15 @@ site_outline_entries :: proc(body: string) -> []Site_Outline_Entry {
 		if level == 0 {
 			continue
 		}
-		closing: string = level == 2 ? "</h2>" : "</h3>"
-		closing_index := rt.str_index(body[position:], closing)
+		closing: string = level == 2 ?"</h2>": "</h3>"
+		closing_index  := rt.str_index(body[position:], closing)
 		if closing_index < 0 {
 			continue
 		}
 		text := rt.str_trim_space(site_tags_removed(body[position:position + closing_index]))
-		rt.arr_push(&entries, Site_Outline_Entry{id = id, text = text, level = level})
+		rt.arr_push(&entries, Site_Outline_Entry {id = id, text = text, level = level})
 	}
+
 	return rt.arr_slice(&entries)
 }
 
@@ -344,6 +362,7 @@ site_outline_html :: proc(page: Site_Page) -> string {
 	// An item of the first list stays open until the next one, so that
 	// its branches are inside it.
 	branches_are_open := false
+
 	for entry in site_outline_entries(page.body) {
 		class: string = switch entry.level {
 		case 2:
@@ -382,6 +401,7 @@ site_outline_html :: proc(page: Site_Page) -> string {
 			rt.sb_write(&b, "</li>\n")
 		}
 	}
+
 	if branches_are_open {
 		rt.sb_write(&b, "</ul>\n")
 	}
@@ -407,20 +427,21 @@ site_tag_is :: proc(tag, name: string) -> bool {
 // by its indentation alone.
 site_tree_lines_problem :: proc(html: string) -> string {
 	navigations_open := 0
-	items_open := 0 // The items that are open inside a nav element.
-	position := 0
+	items_open       := 0 // The items that are open inside a nav element.
+	position         := 0
+
 	for position < len(html) {
 		start := rt.str_index_byte(html[position:], '<')
 		if start < 0 {
 			break
 		}
 		start += position
-		end := rt.str_index_byte(html[start:], '>')
+		end   := rt.str_index_byte(html[start:], '>')
 		if end < 0 {
 			break
 		}
-		end += start
-		tag := html[start:end + 1]
+		end     += start
+		tag     := html[start:end + 1]
 		position = end + 1
 		switch {
 		case site_tag_is(tag, "nav"):
@@ -440,16 +461,19 @@ site_tree_lines_problem :: proc(html: string) -> string {
 				continue
 			}
 			has_class := false
+
 			for class in rt.str_fields(site_tag_attribute(tag, "class")) {
 				if class == SITE_TREE_LINES_CLASS {
 					has_class = true
 				}
 			}
+
 			if !has_class {
 				return rt.fmt2("a list under an item of a navigation has no class \"{}\": {}", SITE_TREE_LINES_CLASS, tag)
 			}
 		}
 	}
+
 	return ""
 }
 
@@ -458,7 +482,7 @@ site_tree_lines_problem :: proc(html: string) -> string {
 // each link of the list names an id of the page; a presentation page has
 // neither.
 site_layout_problem :: proc(page: Site_Page, html: string, page_ids: ^collections.Map(string, bool)) -> string {
-	trees := rt.str_count(html, SITE_TREE_OPEN)
+	trees    := rt.str_count(html, SITE_TREE_OPEN)
 	outlines := rt.str_count(html, SITE_OUTLINE_OPEN)
 	if page.layout == .Presentation {
 		if trees != 0 || outlines != 0 {
@@ -473,7 +497,7 @@ site_layout_problem :: proc(page: Site_Page, html: string, page_ids: ^collection
 		return rt.fmt1("{} lists \"On this page\"; a documentation page has one", outlines)
 	}
 	start := rt.str_index(html, SITE_OUTLINE_OPEN)
-	end := rt.str_index(html[start:], "</details>")
+	end   := rt.str_index(html[start:], "</details>")
 	if end < 0 {
 		return "the list \"On this page\" has no end"
 	}
@@ -481,6 +505,7 @@ site_layout_problem :: proc(page: Site_Page, html: string, page_ids: ^collection
 	if len(links) == 0 {
 		return "the list \"On this page\" has no link"
 	}
+
 	for value in links {
 		if len(value) < 2 || value[0] != '#' {
 			return rt.fmt1("the list \"On this page\" has the link \"{}\"; each of its links names an id of the page", value)
@@ -489,6 +514,7 @@ site_layout_problem :: proc(page: Site_Page, html: string, page_ids: ^collection
 			return rt.fmt1("the list \"On this page\" names the id \"{}\", which the page does not have", value[1:])
 		}
 	}
+
 	return ""
 }
 
@@ -503,18 +529,18 @@ Site_Symbol_Fact :: struct {
 // A documented symbol: an operation of the kernel, a command, or an export
 // of a module, as a package page of a programming language shows one.
 Site_Symbol :: struct {
-	id:               string, // The id of its heading: the target of the links to it.
-	name:             string,
-	signature:        string, // "" when the source states none.
+	id:        string, // The id of its heading: the target of the links to it.
+	name:      string,
+	signature: string, // "" when the source states none.
 	// The signature as HTML, with each type as a reference to its card;
 	// written in place of signature when it is not "".
-	signature_html:   string,
-	description:      string, // The text of its source comment, one paragraph a line; "" when the source has none.
-	page:             string, // The page that shows it: the references of its text are relative to it.
-	facts:            []Site_Symbol_Fact,
+	signature_html: string,
+	description:    string, // The text of its source comment, one paragraph a line; "" when the source has none.
+	page:  string, // The page that shows it: the references of its text are relative to it.
+	facts: []Site_Symbol_Fact,
 	after_facts_html: string, // A table of the symbol after its facts (the fields of a type), or "".
-	source:           string, // Its file in the repository, or "".
-	line:             int,
+	source: string, // Its file in the repository, or "".
+	line:   int,
 }
 
 // site_symbol_write writes a documented symbol: its name as a heading that
@@ -545,6 +571,7 @@ site_symbol_write :: proc(site: ^Site, b: ^strings.Builder, symbol: Site_Symbol)
 	site_source_comment(site, b, symbol.page, symbol.description, .Paragraphs)
 	if len(symbol.facts) > 0 || symbol.source != "" {
 		rt.sb_write(b, "<dl class=\"symbol-facts\">\n")
+
 		for fact in symbol.facts {
 			if fact.kind != .None {
 				rt.sb_write(b, "<dt class=\"value-head value-icon value-")
@@ -558,6 +585,7 @@ site_symbol_write :: proc(site: ^Site, b: ^strings.Builder, symbol: Site_Symbol)
 			rt.sb_write(b, fact.html)
 			rt.sb_write(b, "</dd>\n")
 		}
+
 		if symbol.source != "" {
 			rt.sb_write(b, "<dt class=\"value-head value-icon value-file\">Source</dt><dd>")
 			if symbol.line > 0 {
@@ -597,13 +625,15 @@ site_whole_word_at :: proc(text: string, index: int, name: string) -> bool {
 // words, in the order of the list.
 site_names_in_text :: proc(text: string, names: []string) -> []string {
 	found := rt.arr_make(string)
+
 	for name in names {
-		for index in 0 ..< len(text) {
+		for index in 0..<len(text) {
 			if site_whole_word_at(text, index, name) {
 				rt.arr_push(&found, name)
 				break
 			}
 		}
 	}
+
 	return rt.arr_slice(&found)
 }

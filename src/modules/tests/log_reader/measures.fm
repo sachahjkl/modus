@@ -56,7 +56,7 @@ Measured_Connected :: struct {
 // series, in nanoseconds, as numbers: the sentence says the unit once.
 @(log_fact = "log_reader: measure: the write of one line, in ns, the least and the median of {calls} calls: a bad block as text {bad_block_text_least} and {bad_block_text_median}, as a fact {bad_block_fact_least} and {bad_block_fact_median}; a connection as text {connected_text_least} and {connected_text_median}, as a fact {connected_fact_least} and {connected_fact_median}")
 Write_Measured :: struct {
-	calls:                 u64,
+	calls: u64,
 	bad_block_text_least:  u64,
 	bad_block_text_median: u64,
 	bad_block_fact_least:  u64,
@@ -71,12 +71,12 @@ Write_Measured :: struct {
 // series, in nanoseconds.
 @(log_fact = "log_reader: measure: the operation Log, in ns from the call to the return, the least and the median of {calls} calls: the text of a bad block {text_least} and {text_median}, its fact {fact_least} and {fact_median}, a call that the kernel refuses at the border of the form {refused_least} and {refused_median}")
 Log_Operation_Measured :: struct {
-	calls:          u64,
-	text_least:     u64,
-	text_median:    u64,
-	fact_least:     u64,
-	fact_median:    u64,
-	refused_least:  u64,
+	calls:         u64,
+	text_least:    u64,
+	text_median:   u64,
+	fact_least:    u64,
+	fact_median:   u64,
+	refused_least: u64,
 	refused_median: u64,
 }
 
@@ -84,10 +84,10 @@ Log_Operation_Measured :: struct {
 // the window of the log at the median.
 @(log_fact = "log_reader: measure: the render of a log fact by module.fact_sentence_write, in ns, the least and the median of {renders} renders of two fact types of this module: {render_least} and {render_median}; {window_rows} rows of the window of the log at the median: {window_rows_time} ns")
 Render_Measured :: struct {
-	renders:          u64,
-	render_least:     u64,
-	render_median:    u64,
-	window_rows:      u64,
+	renders:       u64,
+	render_least:  u64,
+	render_median: u64,
+	window_rows:   u64,
 	window_rows_time: u64,
 }
 
@@ -115,7 +115,7 @@ measure_runs: [op.LOG_CALL_RUN_LIMIT]value_kinds.Value_Run_In_Call
 
 // bad_block_of gives the fact of a bad block of one call.
 bad_block_of :: proc "contextless" (block: u64) -> Measured_Bad_Block {
-	return Measured_Bad_Block{block = block, check = MEASURED_CHECK, expected = MEASURED_EXPECTED}
+	return Measured_Bad_Block {block = block, check = MEASURED_CHECK, expected = MEASURED_EXPECTED}
 }
 
 // measured_call makes one call of a series.
@@ -125,11 +125,11 @@ measured_call :: proc "contextless" (call: Measured_Call, log: u64, index: u64) 
 		// The support library writes a hexadecimal number in 16 digits.
 		system.log(.Info, "log_reader: the block ", index, " has a wrong check 0x", system.Hex(MEASURED_CHECK), ", expected 0x", system.Hex(MEASURED_EXPECTED))
 	case .Bad_Block_Fact:
-		system.log_fact(.Info, Measured_Bad_Block{block = index, check = MEASURED_CHECK, expected = MEASURED_EXPECTED})
+		system.log_fact(.Info, Measured_Bad_Block {block = index, check = MEASURED_CHECK, expected = MEASURED_EXPECTED})
 	case .Connected_Text:
 		system.log(.Info, "log_reader: connected ", MEASURED_CALLER, " to the service ", MEASURED_SERVICE, ", for principal ", index)
 	case .Connected_Fact:
-		system.log_fact(.Info, Measured_Connected{principal = index, caller = value_kinds.module_name_field(MEASURED_CALLER), service = value_kinds.module_name_field(MEASURED_SERVICE)})
+		system.log_fact(.Info, Measured_Connected {principal = index, caller = value_kinds.module_name_field(MEASURED_CALLER), service = value_kinds.module_name_field(MEASURED_SERVICE)})
 	case .Log_Text:
 		_, _ = system.call(.Log, log, u64(uintptr(&measure_text[0])), u64(measure_text_count), u64(op.Log_Level.Info), 0)
 	case .Log_Fact:
@@ -143,15 +143,19 @@ measured_call :: proc "contextless" (call: Measured_Call, log: u64, index: u64) 
 // the median.
 least_and_median :: proc "contextless" (count: int) -> (least: u64, median: u64) {
 	times := measure_times[:count]
-	for index in 1 ..< len(times) {
+
+	for index in 1..<len(times) {
 		value := times[index]
 		place := index
+
 		for place > 0 && times[place - 1] > value {
 			times[place] = times[place - 1]
-			place -= 1
+			place       -= 1
 		}
+
 		times[place] = value
 	}
+
 	return times[0], times[count / 2]
 }
 
@@ -159,11 +163,13 @@ least_and_median :: proc "contextless" (count: int) -> (least: u64, median: u64)
 // a second, and gives the least and the median in nanoseconds.
 measured_series :: proc "contextless" (call: Measured_Call, log: u64) -> (least: u64, median: u64) {
 	next_second()
-	for index in 0 ..< MEASURE_CALLS {
+
+	for index in 0..<MEASURE_CALLS {
 		started := system.nanoseconds()
 		measured_call(call, log, u64(index))
 		measure_times[index] = system.nanoseconds() - started
 	}
+
 	return least_and_median(MEASURE_CALLS)
 }
 
@@ -175,17 +181,19 @@ log_measures :: proc "contextless" (ctx: ^system.Context) -> string {
 	// before them, so the series time the operation only.
 	text := system.format(measure_text[:], "log_reader: the block ", u64(12), " has a wrong check 0x", system.Hex(MEASURED_CHECK), ", expected 0x", system.Hex(MEASURED_EXPECTED))
 	measure_text_count = len(text)
-	measure_fact = {module_hash = system.own_hash, key = transmute(u64)typeid_of(Measured_Bad_Block)}
-	bad_block := bad_block_of(12)
+	measure_fact       = {module_hash = system.own_hash, key = transmute(u64) typeid_of(Measured_Bad_Block)}
+	bad_block         := bad_block_of(12)
 	copy(measure_fact.values[:], ([^]u8)(&bad_block)[:size_of(Measured_Bad_Block)])
 
 	least: [Measured_Call]u64
 	median: [Measured_Call]u64
+
 	for call in Measured_Call {
 		least[call], median[call] = measured_series(call, log)
 	}
-	system.log_fact(.Info, Write_Measured{calls = u64(MEASURE_CALLS), bad_block_text_least = least[.Bad_Block_Text], bad_block_text_median = median[.Bad_Block_Text], bad_block_fact_least = least[.Bad_Block_Fact], bad_block_fact_median = median[.Bad_Block_Fact], connected_text_least = least[.Connected_Text], connected_text_median = median[.Connected_Text], connected_fact_least = least[.Connected_Fact], connected_fact_median = median[.Connected_Fact]})
-	system.log_fact(.Info, Log_Operation_Measured{calls = u64(MEASURE_CALLS), text_least = least[.Log_Text], text_median = median[.Log_Text], fact_least = least[.Log_Fact], fact_median = median[.Log_Fact], refused_least = least[.Log_Refused], refused_median = median[.Log_Refused]})
+
+	system.log_fact(.Info, Write_Measured {calls = u64(MEASURE_CALLS), bad_block_text_least = least[.Bad_Block_Text], bad_block_text_median = median[.Bad_Block_Text], bad_block_fact_least = least[.Bad_Block_Fact], bad_block_fact_median = median[.Bad_Block_Fact], connected_text_least = least[.Connected_Text], connected_text_median = median[.Connected_Text], connected_fact_least = least[.Connected_Fact], connected_fact_median = median[.Connected_Fact]})
+	system.log_fact(.Info, Log_Operation_Measured {calls = u64(MEASURE_CALLS), text_least = least[.Log_Text], text_median = median[.Log_Text], fact_least = least[.Log_Fact], fact_median = median[.Log_Fact], refused_least = least[.Log_Refused], refused_median = median[.Log_Refused]})
 
 	// The render: the module file of this process from the boot image that
 	// check mapped, checked once, as a reader checks each module that it
@@ -194,24 +202,26 @@ log_measures :: proc "contextless" (ctx: ^system.Context) -> string {
 	if file == nil || module.validate(file) != .None {
 		return "the module file of log_reader is not in the boot image, or its checks refuse it"
 	}
-	connected := Measured_Connected{principal = MEASURED_PRINCIPAL, caller = value_kinds.module_name_field(MEASURED_CALLER), service = value_kinds.module_name_field(MEASURED_SERVICE)}
-	bad_block_key := transmute(u64)typeid_of(Measured_Bad_Block)
-	connected_key := transmute(u64)typeid_of(Measured_Connected)
-	for index in 0 ..< MEASURE_RENDERS {
-		key := bad_block_key
+	connected     := Measured_Connected {principal = MEASURED_PRINCIPAL, caller = value_kinds.module_name_field(MEASURED_CALLER), service = value_kinds.module_name_field(MEASURED_SERVICE)}
+	bad_block_key := transmute(u64) typeid_of(Measured_Bad_Block)
+	connected_key := transmute(u64) typeid_of(Measured_Connected)
+
+	for index in 0..<MEASURE_RENDERS {
+		key    := bad_block_key
 		values := ([^]u8)(&bad_block)[:size_of(Measured_Bad_Block)]
 		if index % 2 == 1 {
-			key = connected_key
+			key    = connected_key
 			values = ([^]u8)(&connected)[:size_of(Measured_Connected)]
 		}
-		started := system.nanoseconds()
+		started       := system.nanoseconds()
 		_, _, refusal := module.fact_sentence_write(file, key, values, measure_sentence[:], measure_runs[:])
 		measure_times[index] = system.nanoseconds() - started
 		if refusal != .None {
 			return "the one render refused a fact of this module"
 		}
 	}
+
 	render_least, render_median := least_and_median(MEASURE_RENDERS)
-	system.log_fact(.Info, Render_Measured{renders = u64(MEASURE_RENDERS), render_least = render_least, render_median = render_median, window_rows = u64(MEASURE_WINDOW_ROWS), window_rows_time = u64(MEASURE_WINDOW_ROWS) * render_median})
+	system.log_fact(.Info, Render_Measured {renders = u64(MEASURE_RENDERS), render_least = render_least, render_median = render_median, window_rows = u64(MEASURE_WINDOW_ROWS), window_rows_time = u64(MEASURE_WINDOW_ROWS) * render_median})
 	return ""
 }

@@ -15,7 +15,7 @@ Frame :: struct {
 // before these two instructions the frame pointer is still the one of the
 // caller, and the return address is at the stack pointer.
 Entry_Place :: enum {
-	In_Body                  = 0, // After the two instructions, or not known: the frame pointer is the one of the frame.
+	In_Body = 0, // After the two instructions, or not known: the frame pointer is the one of the frame.
 	At_First_Instruction     = 1, // Before `push rbp`: the return address is the word at the stack pointer.
 	After_Frame_Pointer_Push = 2, // After `push rbp`, before `mov rbp, rsp`: the return address is the word 8 bytes above the stack pointer.
 }
@@ -36,12 +36,12 @@ frames_walk :: proc "contextless" (reader: Memory_Reader, instruction, frame_poi
 		return 0
 	}
 	frames[0] = {instruction = instruction, frame_pointer = frame_pointer}
-	count = 1
-	current := 0
+	count     = 1
+	current  := 0
 	if entry != .In_Body {
 		// The procedure has no frame of its own yet: its caller is the
 		// frame of the frame pointer.
-		return_address := memory_word(reader, stack_pointer + (entry == .After_Frame_Pointer_Push ? 8 : 0)) or {
+		return_address := memory_word(reader, stack_pointer + (entry == .After_Frame_Pointer_Push ?8: 0)) or {
 			return count
 		}
 		frames[0].return_address = return_address
@@ -49,9 +49,10 @@ frames_walk :: proc "contextless" (reader: Memory_Reader, instruction, frame_poi
 			return count
 		}
 		frames[1] = {instruction = return_address, frame_pointer = frame_pointer}
-		count = 2
-		current = 1
+		count     = 2
+		current   = 1
 	}
+
 	for {
 		pointer := frames[current].frame_pointer
 		if pointer == 0 || pointer % 8 != 0 {
@@ -72,9 +73,10 @@ frames_walk :: proc "contextless" (reader: Memory_Reader, instruction, frame_poi
 			break
 		}
 		frames[count] = {instruction = return_address, frame_pointer = caller_pointer}
-		current = count
-		count += 1
+		current       = count
+		count        += 1
 	}
+
 	return count
 }
 

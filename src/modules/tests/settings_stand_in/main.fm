@@ -71,12 +71,12 @@ settings_state :: proc "c" (result: ^[]Setting_State, error: ^errors.Error_Recor
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	pass, known := settings.pass_of_word(ctx.values[settings.VALUE_PASS])
 	if !known {
-		system.log_fact(.Error, Wrong_Pass{word = ctx.values[settings.VALUE_PASS]})
+		system.log_fact(.Error, Wrong_Pass {word = ctx.values[settings.VALUE_PASS]})
 		system.stop(.Failed)
 	}
-	system.log_fact(.Info, Started_As_Holder{pass_code = u64(pass)})
+	system.log_fact(.Info, Started_As_Holder {pass_code = u64(pass)})
 	system.stop(.Done)
 }

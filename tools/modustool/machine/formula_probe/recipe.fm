@@ -10,32 +10,34 @@ pr :: #import "modus:contract/plans_recipes"
 Compiler_Build :: struct {
 	compile: Compile,
 	request: ^module_build.Request,
-	recipe: [32]u8,
-	calls: int,
+	recipe:  [32]u8,
+	calls:   int,
 }
 
 // Fixed-size digests separate the fields even when a source contains zero bytes.
 manifest_hash :: proc(request: ^module_build.Request) -> [32]u8 {
-	hash := blake3.init()
-	root := blake3.hash(request.root)
+	hash    := blake3.init()
+	root    := blake3.hash(request.root)
 	library := blake3.hash(request.library)
 	blake3.update(&hash, root[:])
 	blake3.update(&hash, library[:])
+
 	for file in request.files {
-		path := blake3.hash(file.path)
+		path   := blake3.hash(file.path)
 		source := blake3.hash(file.source)
 		blake3.update(&hash, path[:])
 		blake3.update(&hash, source[:])
 	}
+
 	return blake3.final(&hash)
 }
 
 invoke_compiler :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, staging: []u8, data: rawptr) -> ([]u8, bool) {
-	_ = staging
+	_      = staging
 	build := (^Compiler_Build)(data)
 	if sandbox.recipe_hash != build.recipe || build.calls != 0 do return nil, false
 	build.calls += 1
-	size := build.compile(u64(uintptr(build.request)))
+	size        := build.compile(u64(uintptr(build.request)))
 	if size != u64(len(build.request.output)) do return nil, false
 	return build.request.output, true
 }
@@ -48,12 +50,12 @@ compiler_recipe :: proc(arena: ^memory.Arena, first: []u8, request: ^module_buil
 	store.large_bytes = memory.arena_allocate_bytes(arena, len(first), 8) or { return "cannot reserve the compiler object" }
 	port := pr.memory_private_store_port(store)
 	recipes_core.state_init(state, port)
-	spec := pr.Recipe_Spec{builder_hash = blake3.hash(first), output_kind = .Blob, input_count = 1, arguments_length = 1}
+	spec := pr.Recipe_Spec {builder_hash = blake3.hash(first), output_kind = .Blob, input_count = 1, arguments_length = 1}
 	spec.arguments[0] = 1 if request.release else 0
-	spec.inputs[0] = pr.recipe_input_make("sources", .Blob, manifest_hash(request)) or { return "cannot name the source manifest" }
-	build := Compiler_Build{compile = compile, request = request}
+	spec.inputs[0]    = pr.recipe_input_make("sources", .Blob, manifest_hash(request)) or { return "cannot name the source manifest" }
+	build       := Compiler_Build {compile = compile, request = request}
 	build.recipe = pr.recipe_hash(&spec) or { return "cannot hash the compiler recipe" }
-	if transmute(string)build.recipe[:] != transmute(string)#load("formula.recipe.hash") do return "the host and native compiler recipes differ"
+	if transmute(string) build.recipe[:] != transmute(string) #load("formula.recipe.hash") do return "the host and native compiler recipes differ"
 	miss := recipes_core.build_recipe(state, &spec, .Cache_Only, {}, nil, invoke_compiler, nil, nil, &build)
 	if miss.refusal != .Cache_Miss || build.calls != 0 do return "the empty cache did not report a miss"
 	system.log_text("compiler recipe: cache miss")

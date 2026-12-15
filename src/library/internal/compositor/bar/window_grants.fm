@@ -97,11 +97,13 @@ window_grant_find :: proc "contextless" (table: ^Window_Grant_Table, grant_id: u
 	if grant_id == 0 {
 		return -1
 	}
-	for slot in 0 ..< table.count {
+
+	for slot in 0..<table.count {
 		if table.grants[slot].grant_id == grant_id {
 			return slot
 		}
 	}
+
 	return -1
 }
 
@@ -124,7 +126,8 @@ window_grant_revoke :: proc "contextless" (table: ^Window_Grant_Table, grant_id:
 // their count: a grant for this run ends with its process.
 window_grants_end_of_process :: proc "contextless" (table: ^Window_Grant_Table, process_name: string) -> int {
 	kept, ended := 0, 0
-	for slot in 0 ..< table.count {
+
+	for slot in 0..<table.count {
 		if window_grant_process(&table.grants[slot]) == process_name {
 			ended += 1
 			continue
@@ -132,9 +135,11 @@ window_grants_end_of_process :: proc "contextless" (table: ^Window_Grant_Table, 
 		table.grants[kept] = table.grants[slot]
 		kept += 1
 	}
-	for slot in kept ..< table.count {
+
+	for slot in kept..<table.count {
 		table.grants[slot] = {}
 	}
+
 	table.count = kept
 	return ended
 }
@@ -158,22 +163,25 @@ Windows_Menu_Row :: struct {
 // room of rows has no row.
 windows_menu_rows :: proc "contextless" (table: ^Window_Grant_Table, window_names: []string, rows: []Windows_Menu_Row) -> int {
 	count := 0
+
 	for name, window in window_names {
 		if count >= len(rows) {
 			break
 		}
 		rows[count] = {kind = .Window, window = window, grant = -1}
-		count += 1
-		for slot in 0 ..< table.count {
+		count      += 1
+
+		for slot in 0..<table.count {
 			if count >= len(rows) {
 				break
 			}
 			if window_grant_process(&table.grants[slot]) == name {
 				rows[count] = {kind = .Grant, window = window, grant = slot}
-				count += 1
+				count      += 1
 			}
 		}
 	}
+
 	return count
 }
 
@@ -215,7 +223,7 @@ windows_menu_act :: proc "contextless" (rows: []Windows_Menu_Row, row: int, revo
 	case .Window:
 		return .Raise_Window
 	case .Grant:
-		return revoke_asked ? .Revoke_Grant : .Stay_Open
+		return revoke_asked ? .Revoke_Grant: .Stay_Open
 	}
 	return .Close
 }

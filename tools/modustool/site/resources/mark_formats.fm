@@ -34,21 +34,21 @@ Mark_Format :: enum {
 // read the first one: it is what a request with no format has.
 mark_format_names := [Mark_Format]string {
 	.Usual = "usual",
-	.PNG   = "png",
-	.ICO   = "ico",
-	.SVG   = "svg",
-	.APNG  = "apng",
-	.JSON  = "json",
+	.PNG = "png",
+	.ICO = "ico",
+	.SVG = "svg",
+	.APNG = "apng",
+	.JSON = "json",
 }
 
 // The end of the name of a file of each format.
 mark_format_extensions := [Mark_Format]string {
 	.Usual = "",
-	.PNG   = ".png",
-	.ICO   = ".ico",
-	.SVG   = ".svg",
-	.APNG  = ".apng",
-	.JSON  = ".json",
+	.PNG = ".png",
+	.ICO = ".ico",
+	.SVG = ".svg",
+	.APNG = ".apng",
+	.JSON = ".json",
 }
 
 // The longest side of an entry of an icon file: the directory holds a side
@@ -61,6 +61,7 @@ mark_icon_file_refusal :: proc(entries: []Mark_Picture) -> string {
 	if len(entries) == 0 {
 		return "an icon file has at least one entry"
 	}
+
 	for entry, index in entries {
 		if refusal := mark_picture_refusal(entry); refusal != "" {
 			return refusal
@@ -72,6 +73,7 @@ mark_icon_file_refusal :: proc(entries: []Mark_Picture) -> string {
 		if width > MARK_ICON_FILE_SIDE_MOST || height > MARK_ICON_FILE_SIDE_MOST {
 			return rt.fmt3("an entry of an icon file is at most {} pixels on a side, not {} by {}", MARK_ICON_FILE_SIDE_MOST, width, height)
 		}
+
 		for other in entries[:index] {
 			other_width, other_height := mark_picture_size(other)
 			if other_width == width && other_height == height {
@@ -79,6 +81,7 @@ mark_icon_file_refusal :: proc(entries: []Mark_Picture) -> string {
 			}
 		}
 	}
+
 	return ""
 }
 
@@ -87,10 +90,12 @@ mark_icon_file_refusal :: proc(entries: []Mark_Picture) -> string {
 // The caller asks mark_icon_file_refusal first.
 mark_icon_file :: proc(entries: []Mark_Picture, cells: ^mark.Mark_Cells) -> (file: []u8, ok: bool) {
 	pictures := rt.arr_make([]u8)
+
 	for entry in entries {
 		data := mark_frame_png(entry, cells) or_return
 		rt.arr_push(&pictures, data)
 	}
+
 	return mark_ico_encode(rt.arr_slice(&pictures))
 }
 
@@ -118,6 +123,7 @@ mark_ico_encode :: proc(pictures: [][]u8) -> (file: []u8, ok: bool) {
 		rt.arr_push(out, u8(value))
 		rt.arr_push(out, u8(value >> 8))
 	}
+
 	little_32 :: proc(out: ^collections.Array(u8), value: int) {
 		rt.arr_push(out, u8(value))
 		rt.arr_push(out, u8(value >> 8))
@@ -128,6 +134,7 @@ mark_ico_encode :: proc(pictures: [][]u8) -> (file: []u8, ok: bool) {
 	little_16(&output, 1)
 	little_16(&output, len(pictures))
 	offset := MARK_ICO_HEADER_SIZE + MARK_ICO_ENTRY_SIZE * len(pictures)
+
 	for picture in pictures {
 		width, height, is_png := foundation.png_size(picture)
 		if !is_png || width < 1 || width > MARK_ICON_FILE_SIDE_MOST || height < 1 || height > MARK_ICON_FILE_SIDE_MOST {
@@ -143,9 +150,11 @@ mark_ico_encode :: proc(pictures: [][]u8) -> (file: []u8, ok: bool) {
 		little_32(&output, offset)
 		offset += len(picture)
 	}
+
 	for picture in pictures {
 		rt.arr_push_slice(&output, picture)
 	}
+
 	return rt.arr_slice(&output), true
 }
 
@@ -154,9 +163,11 @@ mark_ico_encode :: proc(pictures: [][]u8) -> (file: []u8, ok: bool) {
 mark_ico_read :: proc(file: []u8) -> (entries: []Mark_Icon_File_Entry, problem: string) {
 	little :: proc(bytes: []u8) -> int {
 		value := 0
+
 		for index := len(bytes) - 1; index >= 0; index -= 1 {
 			value = (value << 8) | int(bytes[index])
 		}
+
 		return value
 	}
 	if len(file) < MARK_ICO_HEADER_SIZE || little(file[0:2]) != 0 || little(file[2:4]) != 1 {
@@ -167,12 +178,13 @@ mark_ico_read :: proc(file: []u8) -> (entries: []Mark_Icon_File_Entry, problem: 
 		return nil, "no entry, or a directory longer than the file"
 	}
 	list := rt.alloc_slice(Mark_Icon_File_Entry, count)
-	for index in 0 ..< count {
-		base := MARK_ICO_HEADER_SIZE + MARK_ICO_ENTRY_SIZE * index
+
+	for index in 0..<count {
+		base        := MARK_ICO_HEADER_SIZE + MARK_ICO_ENTRY_SIZE * index
 		entry_bytes := file[base:base + MARK_ICO_ENTRY_SIZE]
 		entry := Mark_Icon_File_Entry {
-			width  = int(entry_bytes[0]) == 0 ? 256 : int(entry_bytes[0]),
-			height = int(entry_bytes[1]) == 0 ? 256 : int(entry_bytes[1]),
+			width  = int(entry_bytes[0]) == 0 ?256: int(entry_bytes[0]),
+			height = int(entry_bytes[1]) == 0 ?256: int(entry_bytes[1]),
 			bytes  = little(entry_bytes[8:12]),
 			offset = little(entry_bytes[12:16]),
 		}
@@ -185,6 +197,7 @@ mark_ico_read :: proc(file: []u8) -> (entries: []Mark_Icon_File_Entry, problem: 
 		}
 		list[index] = entry
 	}
+
 	return list, ""
 }
 
@@ -220,7 +233,7 @@ mark_vector_refusal :: proc(picture: Mark_Picture, dark_rule: bool) -> string {
 // 0 is not.
 @(private = "file")
 mark_pixel_color :: proc(pixels: []u8, channels, index: int) -> (c: u32, covered: bool) {
-	base := index * channels
+	base  := index * channels
 	pixel := pixels[base:base + channels]
 	if channels == 4 && pixel[3] == 0 {
 		return 0, false
@@ -233,23 +246,25 @@ mark_pixel_color :: proc(pixels: []u8, channels, index: int) -> (c: u32, covered
 // The caller asks mark_vector_refusal first.
 mark_picture_svg :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells, dark_rule: bool) -> string {
 	width, height := mark_picture_size(picture)
-	channels := mark_picture_channels(picture)
-	row_bytes := width * channels
-	pixels := mark_picture_pixels(picture, cells)
+	channels      := mark_picture_channels(picture)
+	row_bytes     := width * channels
+	pixels        := mark_picture_pixels(picture, cells)
 	// The same picture in the dark scheme: the same pixels are covered.
 	dark_pixels := pixels
 	if dark_rule {
-		dark_picture := picture
+		dark_picture         := picture
 		dark_picture.on_light = false
 		dark_pixels = mark_picture_pixels(dark_picture, cells)
 	}
-	rectangles := rt.sb_make()
-	dark_colors := rt.arr_make(u32) // The dark color of each class.
+	rectangles   := rt.sb_make()
+	dark_colors  := rt.arr_make(u32) // The dark color of each class.
 	light_colors := rt.arr_make(u32) // The light color of the rectangles of each class.
 	y := 0
+
 	for y < height {
 		// The rows after this one that have its pixels, in both schemes.
 		band_end := y + 1
+
 		for band_end < height {
 			same := memory.bytes_equal(pixels[band_end * row_bytes:band_end * row_bytes + row_bytes], pixels[y * row_bytes:y * row_bytes + row_bytes])
 			if same {
@@ -260,22 +275,26 @@ mark_picture_svg :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells, dark_ru
 			}
 			band_end += 1
 		}
+
 		x := 0
+
 		for x < width {
 			c := mark_pixel_color(pixels, channels, y * width + x) or {
 				x += 1
 				continue
 			}
 			dark_color, _ := mark_pixel_color(dark_pixels, channels, y * width + x)
-			run_end := x + 1
+			run_end       := x + 1
+
 			for run_end < width {
 				next_color, next_covered := mark_pixel_color(pixels, channels, y * width + run_end)
-				next_dark_color, _ := mark_pixel_color(dark_pixels, channels, y * width + run_end)
+				next_dark_color, _       := mark_pixel_color(dark_pixels, channels, y * width + run_end)
 				if !next_covered || next_color != c || next_dark_color != dark_color {
 					break
 				}
 				run_end += 1
 			}
+
 			rt.sb_write(&rectangles, "<rect x=\"")
 			rt.sb_write_int(&rectangles, x)
 			rt.sb_write(&rectangles, "\" y=\"")
@@ -286,15 +305,17 @@ mark_picture_svg :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells, dark_ru
 			rt.sb_write_int(&rectangles, band_end - y)
 			rt.sb_write_byte(&rectangles, '"')
 			if dark_color != c {
-				class := -1
-				dark_slice := rt.arr_slice(&dark_colors)
+				class       := -1
+				dark_slice  := rt.arr_slice(&dark_colors)
 				light_slice := rt.arr_slice(&light_colors)
+
 				for known, index in dark_slice {
 					if known == dark_color && light_slice[index] == c {
 						class = index
 						break
 					}
 				}
+
 				if class < 0 {
 					class = dark_colors.count
 					rt.arr_push(&dark_colors, dark_color)
@@ -310,8 +331,10 @@ mark_picture_svg :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells, dark_ru
 			rt.sb_write(&rectangles, "\"/>\n")
 			x = run_end
 		}
+
 		y = band_end
 	}
+
 	b := rt.sb_make()
 	rt.sb_write(&b, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ")
 	rt.sb_write_int(&b, width)
@@ -324,6 +347,7 @@ mark_picture_svg :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells, dark_ru
 	rt.sb_write(&b, "\" shape-rendering=\"crispEdges\">\n")
 	if dark_colors.count > 0 {
 		rt.sb_write(&b, "<style>\n@media (prefers-color-scheme: dark) {\n")
+
 		for dark_color, class in rt.arr_slice(&dark_colors) {
 			rt.sb_write_byte(&b, '.')
 			rt.sb_write(&b, MARK_VECTOR_DARK_CLASS)
@@ -332,6 +356,7 @@ mark_picture_svg :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells, dark_ru
 			rt.sb_write(&b, mark_color_hex(dark_color))
 			rt.sb_write(&b, "; }\n")
 		}
+
 		rt.sb_write(&b, "}\n</style>\n")
 	}
 	rt.sb_write(&b, rt.sb_str(&rectangles))
@@ -352,14 +377,15 @@ Mark_Png_Chunk :: struct {
 // its data and a sum of 4 bytes. Each length is checked against the size
 // of the file before its use. The type and the data are views of the file.
 mark_png_chunks :: proc(file: []u8) -> (chunks: []Mark_Png_Chunk, ok: bool) {
-	if len(file) < len(PNG_SIGNATURE) || transmute(string)file[:len(PNG_SIGNATURE)] != PNG_SIGNATURE {
+	if len(file) < len(PNG_SIGNATURE) || transmute(string) file[:len(PNG_SIGNATURE)] != PNG_SIGNATURE {
 		return nil, false
 	}
 	big_u32 :: proc(bytes: []u8) -> u32 {
 		return (u32(bytes[0]) << 24) | (u32(bytes[1]) << 16) | (u32(bytes[2]) << 8) | u32(bytes[3])
 	}
 	list := rt.arr_make(Mark_Png_Chunk)
-	at := len(PNG_SIGNATURE)
+	at   := len(PNG_SIGNATURE)
+
 	for at < len(file) {
 		if len(file) - at < 12 {
 			return nil, false
@@ -368,15 +394,16 @@ mark_png_chunks :: proc(file: []u8) -> (chunks: []Mark_Png_Chunk, ok: bool) {
 		if length < 0 || length > len(file) - at - 12 {
 			return nil, false
 		}
-		summed := file[at + 4:at + 8 + length]
+		summed       := file[at + 4:at + 8 + length]
 		expected_crc := big_u32(file[at + 8 + length:at + 12 + length])
-		rt.arr_push(&list, Mark_Png_Chunk{
-			type         = transmute(string)summed[:4],
-			data         = summed[4:],
-			sum_is_right = hash.crc32_bytes(summed) == expected_crc,
-		})
+		rt.arr_push(&list, Mark_Png_Chunk {
+				type         = transmute(string) summed[:4],
+				data         = summed[4:],
+				sum_is_right = hash.crc32_bytes(summed) == expected_crc,
+			})
 		at += 12 + length
 	}
+
 	return rt.arr_slice(&list), true
 }
 
@@ -391,7 +418,7 @@ mark_png_chunk_write :: proc(output: ^collections.Array(u8), type: string, data:
 	}
 	big_32(output, u32(len(data)))
 	start := output.count
-	rt.arr_push_slice(output, transmute([]u8)type)
+	rt.arr_push_slice(output, transmute([]u8) type)
 	rt.arr_push_slice(output, data)
 	slice_now := rt.arr_slice(output)
 	big_32(output, hash.crc32_bytes(slice_now[start:]))
@@ -413,26 +440,28 @@ mark_animation_png :: proc(picture: Mark_Picture, animation: mark.Animation) -> 
 		rt.arr_push(out, u8(value >> 8))
 		rt.arr_push(out, u8(value))
 	}
+
 	big_32 :: proc(out: ^collections.Array(u8), value: int) {
 		rt.arr_push(out, u8(value >> 24))
 		rt.arr_push(out, u8(value >> 16))
 		rt.arr_push(out, u8(value >> 8))
 		rt.arr_push(out, u8(value))
 	}
-	count := mark.animation_frame_count(animation)
+	count         := mark.animation_frame_count(animation)
 	width, height := mark_picture_size(picture)
-	output := rt.arr_make(u8)
-	rt.arr_push_slice(&output, transmute([]u8)string(PNG_SIGNATURE))
+	output        := rt.arr_make(u8)
+	rt.arr_push_slice(&output, transmute([]u8) string(PNG_SIGNATURE))
 	header: []u8
 	sequence := 0
-	for frame in 1 ..= count {
+
+	for frame in 1..=count {
 		cells, cells_found := mark.animation_frame_cells(animation, frame)
-		row, row_found := mark.animation_frame(animation, frame)
+		row, row_found     := mark.animation_frame(animation, frame)
 		if !cells_found || !row_found {
 			rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", mark.animation_names[animation], frame))
 			return nil, false
 		}
-		data := mark_frame_png(picture, &cells) or_return
+		data   := mark_frame_png(picture, &cells) or_return
 		chunks := mark_png_chunks(data) or_return
 		if len(chunks) == 0 || chunks[0].type != "IHDR" {
 			rt.err_str(rt.fmt2("modustool: the PNG file of the frame {} of {} has no header\n", frame, picture.file_name))
@@ -462,6 +491,7 @@ mark_animation_png :: proc(picture: Mark_Picture, animation: mark.Animation) -> 
 		rt.arr_push(&frame_control, u8(0)) // The next frame replaces every pixel, also with a transparent one.
 		assert(frame_control.count == MARK_APNG_FRAME_CONTROL_SIZE)
 		mark_png_chunk_write(&output, "fcTL", rt.arr_slice(&frame_control))
+
 		for chunk in chunks[1:] {
 			if chunk.type == "IDAT" {
 				if frame == 1 {
@@ -482,6 +512,7 @@ mark_animation_png :: proc(picture: Mark_Picture, animation: mark.Animation) -> 
 			}
 		}
 	}
+
 	mark_png_chunk_write(&output, "IEND", nil)
 	return rt.arr_slice(&output), true
 }

@@ -8,8 +8,8 @@
 
 LINUX_BOOT_HEADER_MAGIC :: u32(0x53726448) // "HdrS"
 E820_MAX_ENTRIES :: 16
-PE_DOS_MAGIC :: u16(0x5A4D)                // "MZ"
-PE_NT_SIGNATURE :: u32(0x00004550)         // "PE00"
+PE_DOS_MAGIC :: u16(0x5A4D) // "MZ"
+PE_NT_SIGNATURE :: u32(0x00004550) // "PE00"
 PE_MACHINE_AMD64 :: u16(0x8664)
 PE_OPT_MAGIC_PE32_PLUS :: u16(0x020B)
 
@@ -20,12 +20,12 @@ E820_Type :: enum u32 {
 }
 
 Vm_Exit_Kind :: enum u8 {
-	Hlt       = 1,
-	Io_In     = 2,
-	Io_Out    = 3,
-	Mmio_Read = 4,
-	Mmio_Write = 5,
-	Cpuid     = 6,
+	Hlt         = 1,
+	Io_In       = 2,
+	Io_Out      = 3,
+	Mmio_Read   = 4,
+	Mmio_Write  = 5,
+	Cpuid       = 6,
 	Virtio_Kick = 7,
 }
 
@@ -41,15 +41,15 @@ E820_Entry :: struct #packed {
 #assert(size_of(E820_Entry) == 20)
 
 Linux_Boot_Config :: struct {
-	ram_bytes:     u64,
-	kernel_load:   u64,
-	initrd_load:   u64,
-	initrd_size:   u64,
-	cmdline_addr:  u64,
-	vcpu_count:    u8,
-	virtio_gpu:    bool,
-	virtio_net:    bool,
-	virtio_blk:    bool,
+	ram_bytes:    u64,
+	kernel_load:  u64,
+	initrd_load:  u64,
+	initrd_size:  u64,
+	cmdline_addr: u64,
+	vcpu_count:   u8,
+	virtio_gpu:   bool,
+	virtio_net:   bool,
+	virtio_blk:   bool,
 }
 
 // build_linux_e820 constructs a clean non-overlapping e820 map for a Linux
@@ -88,7 +88,7 @@ linux_bzimage_valid :: proc "contextless" (image: []u8) -> (protocol_version: u1
 // ============================================================================
 
 Nt_Syscall_Action :: enum u8 {
-	Refuse              = 0,
+	Refuse = 0,
 	Map_Virtual_Memory  = 1,
 	Free_Virtual_Memory = 2,
 	Terminate_Process   = 3,
@@ -97,11 +97,11 @@ Nt_Syscall_Action :: enum u8 {
 }
 
 Pe64_Info :: struct {
-	entry_rva:        u32,
-	image_base:       u64,
-	size_of_image:    u32,
-	section_count:    u16,
-	subsystem:        u16,
+	entry_rva:     u32,
+	image_base:    u64,
+	size_of_image: u32,
+	section_count: u16,
+	subsystem:     u16,
 }
 
 // parse_pe64_header validates an AMD64 PE32+ executable header strictly within
@@ -120,7 +120,7 @@ parse_pe64_header :: proc "contextless" (bytes: []u8) -> (info: Pe64_Info, ok: b
 	if byte_order.read_u32_little_endian(bytes, pe_off) != PE_NT_SIGNATURE {
 		return {}, false
 	}
-	machine := byte_order.read_u16_little_endian(bytes, pe_off + 4)
+	machine  := byte_order.read_u16_little_endian(bytes, pe_off + 4)
 	sections := byte_order.read_u16_little_endian(bytes, pe_off + 6)
 	opt_size := byte_order.read_u16_little_endian(bytes, pe_off + 20)
 	if machine != PE_MACHINE_AMD64 || sections == 0 || sections > 64 || opt_size < 112 {
@@ -147,11 +147,11 @@ parse_pe64_header :: proc "contextless" (bytes: []u8) -> (info: Pe64_Info, ok: b
 // modus kernel/service operations, refusing every ungranted/unknown syscall.
 nt_translate_syscall :: proc "contextless" (nt_number: u32) -> Nt_Syscall_Action {
 	switch nt_number {
-	case 0x0008: return .Write_File_Console  // NtWriteFile (stdout/stderr only)
-	case 0x0018: return .Map_Virtual_Memory  // NtAllocateVirtualMemory
+	case 0x0008: return .Write_File_Console // NtWriteFile (stdout/stderr only)
+	case 0x0018: return .Map_Virtual_Memory // NtAllocateVirtualMemory
 	case 0x001E: return .Free_Virtual_Memory // NtFreeVirtualMemory
-	case 0x002C: return .Terminate_Process   // NtTerminateProcess
-	case 0x0034: return .Delay_Execution     // NtDelayExecution
+	case 0x002C: return .Terminate_Process // NtTerminateProcess
+	case 0x0034: return .Delay_Execution // NtDelayExecution
 	}
 	return .Refuse
 }

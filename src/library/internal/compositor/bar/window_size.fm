@@ -42,10 +42,10 @@ Size_Range :: struct {
 
 // The window at the press that started a drag of its edges.
 Resize_Start :: struct {
-	edges:                Resize_Edges,
+	edges: Resize_Edges,
 	pointer_x, pointer_y: int, // The place of the press.
-	x, y:                 int, // The top left corner of the frame.
-	width, height:        int, // The surface.
+	x, y: int, // The top left corner of the frame.
+	width, height: int, // The surface.
 }
 
 // resize_edges_at gives the edges of a frame at a place of the pointer:
@@ -58,7 +58,7 @@ Resize_Start :: struct {
 // corner is that corner: the grip. A place far from the frame, or inside it
 // elsewhere, gives no edge.
 resize_edges_at :: proc "contextless" (outer: Outer_Rectangle, border, pointer_x, pointer_y: int) -> (edges: Resize_Edges) {
-	left, top := outer.x, outer.y
+	left, top     := outer.x, outer.y
 	right, bottom := outer.x + outer.width, outer.y + outer.height
 	if pointer_x < left - RESIZE_REACH || pointer_x >= right + RESIZE_REACH || pointer_y < top - RESIZE_REACH || pointer_y >= bottom + RESIZE_REACH {
 		return {}
@@ -123,6 +123,7 @@ resize_target :: proc "contextless" (windows: []Window_Hit, border, pointer_x, p
 		}
 		return -1, {}
 	}
+
 	for window, index in windows {
 		if window.resizable {
 			if found := resize_edges_at(window.outer, border, pointer_x, pointer_y); found != {} {
@@ -130,26 +131,26 @@ resize_target :: proc "contextless" (windows: []Window_Hit, border, pointer_x, p
 			}
 		}
 	}
+
 	return -1, {}
 }
-
 
 // What the compositor knows when a window gives a surface of a new size
 // (the record Surface_Resize): the facts of the handle, the words of the
 // record, and the state of the window.
 Surface_Resize_Facts :: struct {
-	is_budget:    bool, // The handle names a budget: the compositor makes the surface with it.
-	can_spend:    bool, // The handle has Spend and Read.
-	budget_pages: u64, // The pages that the budget can pay. 0 when the kernel refused to read them.
+	is_budget:     bool, // The handle names a budget: the compositor makes the surface with it.
+	can_spend:     bool, // The handle has Spend and Read.
+	budget_pages:  u64, // The pages that the budget can pay. 0 when the kernel refused to read them.
 	width, height: u64, // The words of the record.
-	resizable:    bool, // The window is resizable.
-	limits:       Size_Range, // Its limits.
-	asked:        bool, // The compositor sent Resized, and no answer came since.
+	resizable:     bool, // The window is resizable.
+	limits:        Size_Range, // Its limits.
+	asked:         bool, // The compositor sent Resized, and no answer came since.
 	asked_width, asked_height: int, // The size that it asked.
 	// The ask was a clamp to the work area (window_fit): the compositor
 	// chose the size, below the least size of a resizable window, and the
 	// window scrolls its layout in it (src/md/features/window_scroll.md).
-	clamp:        bool,
+	clamp: bool,
 	screen_side_limit: u64, // surface_screen_side_limit of the screen in force.
 }
 
@@ -218,11 +219,11 @@ surface_resize_refusal :: proc "contextless" (facts: Surface_Resize_Facts) -> Su
 // room of the edge that it holds, which counts from a place off the screen.
 resize_drag :: proc "contextless" (start: Resize_Start, pointer_x, pointer_y: int, sizes: Size_Range, frame_width, frame_height, screen_width, screen_height: int) -> (x, y, width, height: int) {
 	x, y, width, height = start.x, start.y, start.width, start.height
-	work_width := max(screen_width - frame_width, 0)
-	work_height := max(screen_height - HEIGHT - frame_height, 0)
+	work_width         := max(screen_width - frame_width, 0)
+	work_height        := max(screen_height - HEIGHT - frame_height, 0)
 	step_x := pointer_x - start.pointer_x
 	step_y := pointer_y - start.pointer_y
-	right := start.x + frame_width + start.width
+	right  := start.x + frame_width + start.width
 	bottom := start.y + frame_height + start.height
 	if .Right in start.edges {
 		room := min(max(screen_width - start.x - frame_width, start.width), work_width)
@@ -230,15 +231,15 @@ resize_drag :: proc "contextless" (start: Resize_Start, pointer_x, pointer_y: in
 	} else if .Left in start.edges {
 		room := min(max(right - frame_width, start.width), work_width)
 		width = clamp(start.width - step_x, sizes.least_width, min(sizes.largest_width, room))
-		x = right - frame_width - width
+		x     = right - frame_width - width
 	}
 	if .Bottom in start.edges {
-		room := min(max(screen_height - start.y - frame_height, start.height), work_height)
+		room  := min(max(screen_height - start.y - frame_height, start.height), work_height)
 		height = clamp(start.height + step_y, sizes.least_height, min(sizes.largest_height, room))
 	} else if .Top in start.edges {
-		room := min(max(bottom - frame_height - HEIGHT, start.height), work_height)
+		room  := min(max(bottom - frame_height - HEIGHT, start.height), work_height)
 		height = clamp(start.height - step_y, sizes.least_height, min(sizes.largest_height, room))
-		y = bottom - frame_height - height
+		y      = bottom - frame_height - height
 	}
 	return
 }
@@ -247,18 +248,18 @@ resize_drag :: proc "contextless" (start: Resize_Start, pointer_x, pointer_y: in
 // window (src/md/features/window_resize.md, "The drag"). It keeps no handles
 // or pointers so host tests exercise every transition directly.
 Live_Resize_Drag :: struct {
-	active:          bool,
-	edges:           Resize_Edges,
-	anchor_valid:    bool,
-	anchor_right:    int, // x + width at drag start; stays invariant across live and post-release commits.
-	anchor_bottom:   int, // y + height at drag start; stays invariant across live and post-release commits.
-	target_width:    int,
-	target_height:   int,
-	final_due:       bool,
-	final_width:     int,
-	final_height:    int,
-	final_edges:     Resize_Edges,
-	has_declined:    bool,
+	active:        bool,
+	edges:         Resize_Edges,
+	anchor_valid:  bool,
+	anchor_right:  int, // x + width at drag start; stays invariant across live and post-release commits.
+	anchor_bottom: int, // y + height at drag start; stays invariant across live and post-release commits.
+	target_width:  int,
+	target_height: int,
+	final_due:     bool,
+	final_width:   int,
+	final_height:  int,
+	final_edges:   Resize_Edges,
+	has_declined:  bool,
 	declined_width:  int,
 	declined_height: int,
 }
@@ -308,7 +309,7 @@ live_resize_move :: proc "contextless" (state: ^Live_Resize_Drag, target_width, 
 	if state.has_declined && (target_width != state.declined_width || target_height != state.declined_height) {
 		state.has_declined = false
 	}
-	state.target_width = target_width
+	state.target_width  = target_width
 	state.target_height = target_height
 	if busy || (target_width == shown_width && target_height == shown_height) {
 		return {}
@@ -327,11 +328,11 @@ live_resize_release :: proc "contextless" (state: ^Live_Resize_Drag, final_width
 	if state == nil || !state.active {
 		return {}
 	}
-	edges := state.edges
+	edges         := state.edges
 	declined_same := state.has_declined && final_width == state.declined_width && final_height == state.declined_height
-	state.active = false
-	state.has_declined = false
-	state.target_width = final_width
+	state.active   = false
+	state.has_declined  = false
+	state.target_width  = final_width
 	state.target_height = final_height
 	if declined_same {
 		state.final_due = false
@@ -341,10 +342,10 @@ live_resize_release :: proc "contextless" (state: ^Live_Resize_Drag, final_width
 		return {}
 	}
 	if busy {
-		state.final_due = true
-		state.final_width = final_width
+		state.final_due    = true
+		state.final_width  = final_width
 		state.final_height = final_height
-		state.final_edges = edges
+		state.final_edges  = edges
 		return {}
 	}
 	state.final_due = false
@@ -373,7 +374,7 @@ live_resize_settled :: proc "contextless" (state: ^Live_Resize_Drag, shown_width
 	}
 	if state.final_due {
 		width, height, edges := state.final_width, state.final_height, state.final_edges
-		state.final_due = false
+		state.final_due       = false
 		if width == shown_width && height == shown_height {
 			state.anchor_valid = false
 			return {}
@@ -393,8 +394,8 @@ live_resize_declined :: proc "contextless" (state: ^Live_Resize_Drag, declined_w
 		return
 	}
 	if state.active {
-		state.has_declined = true
-		state.declined_width = declined_width
+		state.has_declined    = true
+		state.declined_width  = declined_width
 		state.declined_height = declined_height
 	}
 	if state.final_due && state.final_width == declined_width && state.final_height == declined_height {

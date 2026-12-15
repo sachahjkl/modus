@@ -121,8 +121,8 @@ Origin_Request :: struct {
 }
 
 Origin_Reply_Status :: enum u8 {
-	Done                 = 1,
-	Nothing_Kept         = 2,
+	Done         = 1,
+	Nothing_Kept = 2,
 	Refused_Other_Origin = 3, // The requester is not the owner: it learns nothing, not even whether a state exists.
 	Refused_Malformed    = 4, // The bytes of the request break the contract.
 }
@@ -136,18 +136,18 @@ Origin_Reply :: struct {
 // The answer to a render: what the window shows of the document. The draw
 // records and their text are in the lent buffers of the document.
 Origin_Render_Tree :: struct {
-	status:          Origin_Reply_Status,
-	origin:          html_css.Document_Origin,
-	node_count:      u32,
-	rule_count:      u32,
-	box_count:       u32,
-	record_count:    u32,
-	text_count:      u32,
+	status:       Origin_Reply_Status,
+	origin:       html_css.Document_Origin,
+	node_count:   u32,
+	rule_count:   u32,
+	box_count:    u32,
+	record_count: u32,
+	text_count:   u32,
 	document_height: i32,
 	truncated:       bool,
 	style_reused:    bool,
-	title:           [TITLE_CAPACITY]u8,
-	title_count:     int,
+	title:       [TITLE_CAPACITY]u8,
+	title_count: int,
 }
 
 // Why the bytes of a message are refused.
@@ -204,9 +204,11 @@ put_u64 :: proc "contextless" (target: ^Message_Writer, value: u64) {
 @(private = "file")
 put_array :: proc "contextless" (target: ^Message_Writer, array: []u8, count: int) {
 	written := copy(target.bytes[target.count:target.count + len(array)], array[:clamp(count, 0, len(array))])
-	for index in written ..< len(array) {
+
+	for index in written..<len(array) {
 		target.bytes[target.count + index] = 0
 	}
+
 	target.count += len(array)
 }
 
@@ -286,12 +288,12 @@ take_flag :: proc "contextless" (reader: ^Message_Reader, problem: ^Message_Prob
 @(private = "file")
 take_origin :: proc "contextless" (reader: ^Message_Reader, problem: ^Message_Problem) -> (origin: html_css.Document_Origin) {
 	origin.principal_id = take_u64(reader)
-	scheme, known := html_css.document_scheme_of_word(take_u8(reader))
+	scheme, known      := html_css.document_scheme_of_word(take_u8(reader))
 	if !known && problem^ == .None {
 		problem^ = .Scheme_Unknown
 	}
-	origin.scheme = scheme
-	origin.port = take_u16(reader)
+	origin.scheme   = scheme
+	origin.port     = take_u16(reader)
 	origin.host_len = take_u16(reader)
 	take_array(reader, origin.host[:])
 	if int(origin.host_len) > html_css.MAX_ORIGIN_HOST_LEN && problem^ == .None {
@@ -304,7 +306,7 @@ origin_request_encode :: proc "contextless" (request: ^Origin_Request, bytes: []
 	if len(bytes) < ORIGIN_REQUEST_BYTES {
 		return 0
 	}
-	writer := Message_Writer{bytes = bytes[:ORIGIN_REQUEST_BYTES]}
+	writer := Message_Writer {bytes = bytes[:ORIGIN_REQUEST_BYTES]}
 	put_u8(&writer, u8(request.kind))
 	put_origin(&writer, &request.requester)
 	put_origin(&writer, &request.owner)
@@ -324,13 +326,13 @@ origin_request_decode :: proc "contextless" (bytes: []u8) -> (request: Origin_Re
 	if len(bytes) != ORIGIN_REQUEST_BYTES {
 		return {}, .Size_Wrong
 	}
-	reader := Message_Reader{bytes = bytes}
+	reader := Message_Reader {bytes = bytes}
 	kind := enum_word.member_of_word(Origin_Request_Kind, u64(take_u8(&reader))) or {
 		return {}, .Kind_Unknown
 	}
-	request.kind = kind
-	request.requester = take_origin(&reader, &problem)
-	request.owner = take_origin(&reader, &problem)
+	request.kind       = kind
+	request.requester  = take_origin(&reader, &problem)
+	request.owner      = take_origin(&reader, &problem)
 	request.view_width = i32(take_u32(&reader))
 	if (request.view_width < 0 || request.view_width > LARGEST_WIDTH) && problem == .None {
 		problem = .Width_Refused
@@ -349,7 +351,7 @@ origin_reply_encode :: proc "contextless" (reply: ^Origin_Reply, bytes: []u8) ->
 	if len(bytes) < ORIGIN_REPLY_BYTES {
 		return 0
 	}
-	writer := Message_Writer{bytes = bytes[:ORIGIN_REPLY_BYTES]}
+	writer := Message_Writer {bytes = bytes[:ORIGIN_REPLY_BYTES]}
 	put_u8(&writer, u8(reply.status))
 	put_u8(&writer, u8(clamp(reply.value_count, 0, ORIGIN_VALUE_CAPACITY)))
 	put_array(&writer, reply.value[:], reply.value_count)
@@ -360,11 +362,11 @@ origin_reply_decode :: proc "contextless" (bytes: []u8) -> (reply: Origin_Reply,
 	if len(bytes) != ORIGIN_REPLY_BYTES {
 		return {}, .Size_Wrong
 	}
-	reader := Message_Reader{bytes = bytes}
+	reader := Message_Reader {bytes = bytes}
 	status := enum_word.member_of_word(Origin_Reply_Status, u64(take_u8(&reader))) or {
 		return {}, .Status_Unknown
 	}
-	reply.status = status
+	reply.status      = status
 	reply.value_count = take_count(&reader, ORIGIN_VALUE_CAPACITY, &problem)
 	take_array(&reader, reply.value[:])
 	if problem != .None {
@@ -377,7 +379,7 @@ origin_render_tree_encode :: proc "contextless" (tree: ^Origin_Render_Tree, byte
 	if len(bytes) < ORIGIN_RENDER_TREE_BYTES {
 		return 0
 	}
-	writer := Message_Writer{bytes = bytes[:ORIGIN_RENDER_TREE_BYTES]}
+	writer := Message_Writer {bytes = bytes[:ORIGIN_RENDER_TREE_BYTES]}
 	put_u8(&writer, u8(tree.status))
 	put_origin(&writer, &tree.origin)
 	put_u32(&writer, tree.node_count)
@@ -399,17 +401,17 @@ origin_render_tree_decode :: proc "contextless" (bytes: []u8) -> (tree: Origin_R
 	if len(bytes) != ORIGIN_RENDER_TREE_BYTES {
 		return {}, .Size_Wrong
 	}
-	reader := Message_Reader{bytes = bytes}
+	reader := Message_Reader {bytes = bytes}
 	status := enum_word.member_of_word(Origin_Reply_Status, u64(take_u8(&reader))) or {
 		return {}, .Status_Unknown
 	}
-	tree.status = status
-	tree.origin = take_origin(&reader, &problem)
-	tree.node_count = take_u32(&reader)
-	tree.rule_count = take_u32(&reader)
-	tree.box_count = take_u32(&reader)
+	tree.status       = status
+	tree.origin       = take_origin(&reader, &problem)
+	tree.node_count   = take_u32(&reader)
+	tree.rule_count   = take_u32(&reader)
+	tree.box_count    = take_u32(&reader)
 	tree.record_count = take_u32(&reader)
-	tree.text_count = take_u32(&reader)
+	tree.text_count   = take_u32(&reader)
 	tree.document_height = i32(take_u32(&reader))
 	// The counts name entries of the memory of the document, which grows:
 	// past an index of a node, a count names no entry. A node gives one box
@@ -419,9 +421,9 @@ origin_render_tree_decode :: proc "contextless" (bytes: []u8) -> (tree: Origin_R
 	if (int(tree.node_count) > html_css.NODE_INDEX_LIMIT || int(tree.box_count) > int(tree.node_count) || int(tree.record_count) > DOCUMENT_RECORDS_OF_A_BOX * int(tree.box_count) || tree.document_height < 0) && problem == .None {
 		problem = .Count_Too_Large
 	}
-	tree.truncated = take_flag(&reader, &problem)
+	tree.truncated    = take_flag(&reader, &problem)
 	tree.style_reused = take_flag(&reader, &problem)
-	tree.title_count = take_count(&reader, TITLE_CAPACITY, &problem)
+	tree.title_count  = take_count(&reader, TITLE_CAPACITY, &problem)
 	take_array(&reader, tree.title[:])
 	if problem != .None {
 		return {}, problem
@@ -440,10 +442,12 @@ origin_state_find :: proc "contextless" (origin: ^html_css.Document_Origin, crea
 			return &state
 		}
 	}
+
 	if !create {
 		return nil
 	}
 	chosen := &origin_states[0]
+
 	for &state in origin_states {
 		if !state.used {
 			chosen = &state
@@ -453,11 +457,12 @@ origin_state_find :: proc "contextless" (origin: ^html_css.Document_Origin, crea
 			chosen = &state
 		}
 	}
+
 	if chosen.used {
 		browser_origin_release_slot(chosen.process_id)
 	}
-	chosen^ = {}
-	chosen.used = true
+	chosen^       = {}
+	chosen.used   = true
 	chosen.origin = origin^
 	pid, acq_ref := browser_origin_acquire_slot(origin)
 	if origin.scheme != .Modus && (acq_ref != .None || pid == 0) {
@@ -475,6 +480,7 @@ key_value_find :: proc "contextless" (slots: []Key_Value, key: []u8) -> ^Key_Val
 			return &slot
 		}
 	}
+
 	return nil
 }
 
@@ -496,7 +502,7 @@ key_value_put :: proc "contextless" (slots: []Key_Value, key, value: []u8) {
 		slot = &slots[len(slots) - 1]
 	}
 	slot^ = {used = true}
-	slot.key_count = copy(slot.key[:], key)
+	slot.key_count   = copy(slot.key[:], key)
 	slot.value_count = copy(slot.value[:], value)
 }
 
@@ -504,20 +510,25 @@ key_value_put :: proc "contextless" (slots: []Key_Value, key, value: []u8) {
 // each block closed by a zero byte.
 style_source_hash :: proc "contextless" (tree: ^html_css.Dom_Tree) -> u64 {
 	hash: u64 = 0xCBF29CE484222325
-	for index in 0 ..< int(tree.node_count) {
+
+	for index in 0..<int(tree.node_count) {
 		node := &tree.nodes[index]
 		if node.kind != .Element || node.tag != .Style {
 			continue
 		}
 		child := node.first_child
+
 		for child != html_css.NO_NODE {
 			for byte in html_css.dom_node_text(tree, child) {
 				hash = (hash ~ u64(byte)) * 0x100000001B3
 			}
+
 			child = tree.nodes[child].next_sibling
 		}
+
 		hash = (hash ~ 0) * 0x100000001B3
 	}
+
 	return hash
 }
 
@@ -527,29 +538,29 @@ style_source_hash :: proc "contextless" (tree: ^html_css.Dom_Tree) -> u64 {
 origin_render :: proc "contextless" (state: ^Origin_State, request: ^Origin_Request, source: []u8) -> (tree: Origin_Render_Tree) {
 	document_workspace_clear()
 	html_css.parse_html(&document_tree, request.owner, source)
-	hash := style_source_hash(&document_tree)
+	hash   := style_source_hash(&document_tree)
 	reused := state.style.valid && state.style.source_hash == hash && sheet_valid && sheet_source_hash == hash && html_css.origins_equal(&sheet_origin, &request.owner)
 	if reused {
 		state.style.reuses += 1
 	} else {
 		html_css.stylesheet_clear(&sheet)
 		html_css.parse_document_styles(&document_tree, &sheet)
-		sheet_valid = true
-		sheet_origin = request.owner
+		sheet_valid       = true
+		sheet_origin      = request.owner
 		sheet_source_hash = hash
-		state.style = {valid = true, source_hash = hash, rule_count = sheet.rule_count, reuses = state.style.reuses}
+		state.style       = {valid = true, source_hash = hash, rule_count = sheet.rule_count, reuses = state.style.reuses}
 	}
 	document_targets_read()
 	document_lay_out(request.view_width, 0)
 	document_memory_trim()
 	tree = {
-		status          = .Done,
-		origin          = request.owner,
-		node_count      = document_tree.node_count,
-		rule_count      = sheet.rule_count,
-		box_count       = document_layout.box_count,
-		record_count    = u32(document_record_count),
-		text_count      = u32(document_text_count),
+		status       = .Done,
+		origin       = request.owner,
+		node_count   = document_tree.node_count,
+		rule_count   = sheet.rule_count,
+		box_count    = document_layout.box_count,
+		record_count = u32(document_record_count),
+		text_count   = u32(document_text_count),
 		document_height = i32(clamp(document_height, 0, int(max(i32)))),
 		truncated       = document_tree.truncated,
 		style_reused    = reused,
@@ -571,20 +582,20 @@ origin_worker_serve :: proc "contextless" (request_bytes: []u8, source: []u8, re
 	if !html_css.origins_equal(&request.requester, &request.owner) {
 		reply.status = .Refused_Other_Origin
 		if request.kind == .Render {
-			refused := Origin_Render_Tree{status = .Refused_Other_Origin, origin = request.requester}
+			refused := Origin_Render_Tree {status = .Refused_Other_Origin, origin = request.requester}
 			return origin_render_tree_encode(&refused, reply_bytes)
 		}
 		return origin_reply_encode(&reply, reply_bytes)
 	}
-	key := request.key[:request.key_count]
-	value := request.value[:request.value_count]
-	reads := request.kind == .Storage_Read || request.kind == .Forms_Restore || request.kind == .Cookie_Header
-	state := origin_state_find(&request.owner, !reads)
+	key         := request.key[:request.key_count]
+	value       := request.value[:request.value_count]
+	reads       := request.kind == .Storage_Read || request.kind == .Forms_Restore || request.kind == .Cookie_Header
+	state       := origin_state_find(&request.owner, !reads)
 	reply.status = .Nothing_Kept
 	if state == nil && !reads {
 		reply.status = .Refused_Other_Origin
 		if request.kind == .Render {
-			refused := Origin_Render_Tree{status = .Refused_Other_Origin, origin = request.requester}
+			refused := Origin_Render_Tree {status = .Refused_Other_Origin, origin = request.requester}
 			return origin_render_tree_encode(&refused, reply_bytes)
 		}
 		return origin_reply_encode(&reply, reply_bytes)
@@ -593,7 +604,7 @@ origin_worker_serve :: proc "contextless" (request_bytes: []u8, source: []u8, re
 		if browser_origin_enforce(state.process_id, &request.requester) != .None {
 			reply.status = .Refused_Other_Origin
 			if request.kind == .Render {
-				refused := Origin_Render_Tree{status = .Refused_Other_Origin, origin = request.requester}
+				refused := Origin_Render_Tree {status = .Refused_Other_Origin, origin = request.requester}
 				return origin_render_tree_encode(&refused, reply_bytes)
 			}
 			return origin_reply_encode(&reply, reply_bytes)
@@ -611,7 +622,7 @@ origin_worker_serve :: proc "contextless" (request_bytes: []u8, source: []u8, re
 		if state != nil {
 			if slot := key_value_find(state.storage[:], key); slot != nil {
 				reply.value_count = copy(reply.value[:], slot.value[:slot.value_count])
-				reply.status = .Done
+				reply.status      = .Done
 			}
 		}
 	case .Cookie_Store:
@@ -619,7 +630,8 @@ origin_worker_serve :: proc "contextless" (request_bytes: []u8, source: []u8, re
 		reply.status = .Done
 	case .Cookie_Header:
 		if state != nil {
-			writer := Source_Writer{bytes = reply.value[:]}
+			writer := Source_Writer {bytes = reply.value[:]}
+
 			for &cookie in state.cookies {
 				if !cookie.used {
 					continue
@@ -631,6 +643,7 @@ origin_worker_serve :: proc "contextless" (request_bytes: []u8, source: []u8, re
 				put(&writer, "=")
 				put(&writer, string(cookie.value[:cookie.value_count]))
 			}
+
 			reply.value_count = writer.count
 			if writer.count > 0 {
 				reply.status = .Done
@@ -656,12 +669,14 @@ origin_worker_serve :: proc "contextless" (request_bytes: []u8, source: []u8, re
 @(private = "file")
 forms_save :: proc "contextless" (state: ^Origin_State, path: []u8) {
 	memory: ^Form_Memory
+
 	for &candidate in state.forms {
 		if candidate.used && string(candidate.path[:candidate.path_count]) == string(path) {
 			memory = &candidate
 			break
 		}
 	}
+
 	if memory == nil {
 		for &candidate in state.forms {
 			if !candidate.used {
@@ -676,11 +691,12 @@ forms_save :: proc "contextless" (state: ^Origin_State, path: []u8) {
 	}
 	memory^ = {used = true}
 	memory.path_count = copy(memory.path[:], path)
+
 	for &field in form_fields[:form_field_count] {
 		remembered := &memory.fields[memory.field_count]
 		remembered.name_count = copy(remembered.name[:], field.name[:field.name_count])
-		remembered.count = copy(remembered.text[:], field.text[:field.count])
-		memory.field_count += 1
+		remembered.count      = copy(remembered.text[:], field.text[:field.count])
+		memory.field_count   += 1
 	}
 }
 
@@ -690,6 +706,7 @@ forms_restore :: proc "contextless" (state: ^Origin_State, path: []u8) -> bool {
 		if !memory.used || string(memory.path[:memory.path_count]) != string(path) {
 			continue
 		}
+
 		for &field in form_fields[:form_field_count] {
 			for &remembered in memory.fields[:memory.field_count] {
 				if string(remembered.name[:remembered.name_count]) == string(field.name[:field.name_count]) {
@@ -697,18 +714,20 @@ forms_restore :: proc "contextless" (state: ^Origin_State, path: []u8) -> bool {
 				}
 			}
 		}
+
 		return true
 	}
+
 	return false
 }
 
 // The window side of the border.
 
 origin_request_make :: proc "contextless" (kind: Origin_Request_Kind, requester, owner: ^html_css.Document_Origin, key: string = "", value: string = "") -> (request: Origin_Request) {
-	request.kind = kind
-	request.requester = requester^
-	request.owner = owner^
-	request.key_count = copy(request.key[:], key)
+	request.kind        = kind
+	request.requester   = requester^
+	request.owner       = owner^
+	request.key_count   = copy(request.key[:], key)
 	request.value_count = copy(request.value[:], value)
 	return
 }
@@ -717,7 +736,7 @@ origin_request_make :: proc "contextless" (kind: Origin_Request_Kind, requester,
 origin_ask :: proc "contextless" (request: ^Origin_Request) -> Origin_Reply {
 	request_bytes: [ORIGIN_REQUEST_BYTES]u8
 	reply_bytes: [max(ORIGIN_REPLY_BYTES, ORIGIN_RENDER_TREE_BYTES)]u8
-	sent := origin_request_encode(request, request_bytes[:])
+	sent  := origin_request_encode(request, request_bytes[:])
 	count := origin_worker_serve(request_bytes[:sent], nil, reply_bytes[:])
 	reply := origin_reply_decode(reply_bytes[:count]) or {
 		return {status = .Refused_Malformed}
@@ -732,7 +751,7 @@ origin_render_ask :: proc "contextless" (origin: ^html_css.Document_Origin, sour
 	request.view_width = clamp(view_width, 0, LARGEST_WIDTH)
 	request_bytes: [ORIGIN_REQUEST_BYTES]u8
 	reply_bytes: [max(ORIGIN_REPLY_BYTES, ORIGIN_RENDER_TREE_BYTES)]u8
-	sent := origin_request_encode(&request, request_bytes[:])
+	sent  := origin_request_encode(&request, request_bytes[:])
 	count := origin_worker_serve(request_bytes[:sent], source, reply_bytes[:])
 	tree := origin_render_tree_decode(reply_bytes[:count]) or {
 		return {status = .Refused_Malformed}
@@ -744,7 +763,7 @@ origin_render_ask :: proc "contextless" (origin: ^html_css.Document_Origin, sour
 // of requester.
 origin_storage_read :: proc "contextless" (requester, owner: ^html_css.Document_Origin, key: string, buffer: []u8) -> (value: string, status: Origin_Reply_Status) {
 	request := origin_request_make(.Storage_Read, requester, owner, key)
-	reply := origin_ask(&request)
+	reply   := origin_ask(&request)
 	return string(buffer[:copy(buffer, reply.value[:reply.value_count])]), reply.status
 }
 

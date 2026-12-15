@@ -8,9 +8,11 @@ lfs_oid :: proc "contextless" (value: string) -> bool {
 	// Git LFS v1 encodes each SHA-256 byte as two lowercase hex digits.
 	prefix :: "sha256:"
 	if len(value) != len(prefix) + 64 || !strings.has_prefix(value, prefix) do return false
-	for c in transmute([]u8)value[len(prefix):] {
+
+	for c in transmute([]u8) value[len(prefix):] {
 		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') do return false
 	}
+
 	return true
 }
 
@@ -21,22 +23,26 @@ lfs_pointer :: proc "contextless" (data: []u8) -> bool {
 	rest := string(data[len(version):])
 	// Extension priorities are unique single digits in ascending order.
 	previous: u8 = 0
+
 	for strings.has_prefix(rest, "ext-") {
 		line, tail, ended := strings.cut(rest, "\n")
 		key, value, found := strings.cut(line, " ")
 		if !ended || !found || len(key) < 7 || key[5] != '-' do return false
 		if key[4] < '0' || key[4] > '9' || key[4] <= previous do return false
-		for c in transmute([]u8)key[6:] {
+
+		for c in transmute([]u8) key[6:] {
 			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-') do return false
 		}
+
 		if !lfs_oid(value) do return false
 		previous = key[4]
-		rest = tail
+		rest     = tail
 	}
+
 	oid, size, found := strings.cut(rest, "\n")
 	if !found || !strings.has_prefix(oid, "oid ") || !lfs_oid(oid[4:]) do return false
 	if !strings.has_prefix(size, "size ") || !strings.has_suffix(size, "\n") do return false
-	digits := size[5:len(size)-1]
+	digits := size[5:len(size) - 1]
 	if len(digits) == 0 || digits[0] < '0' || digits[0] > '9' do return false
 	if len(digits) > 1 && digits[0] == '0' do return false
 	_, ok := strconv.parse_i64(digits, 10)

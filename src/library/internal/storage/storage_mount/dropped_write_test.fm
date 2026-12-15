@@ -59,10 +59,10 @@ dropped_root_into :: proc(out: []u8, generation: u64, state: Dropped_State) {
 dropped_state :: proc(disk: ^Test_Disk, text: string) -> (state: Dropped_State) {
 	bytes: block_tree.Block
 	copy(bytes[:], text)
-	data, _ := disk_data(disk, &bytes, 0)
+	data, _    := disk_data(disk, &bytes, 0)
 	state.store = disk_store(disk, {root = data, data = data, size = u64(len(text))}, {})
-	cells := [1]format.Store_Entry{store_s(state.store, STATE_BLOCKS)}
-	state.page = disk_page(disk, cells[:])
+	cells      := [1]format.Store_Entry {store_s(state.store, STATE_BLOCKS)}
+	state.page  = disk_page(disk, cells[:])
 	return state
 }
 
@@ -83,7 +83,7 @@ dropped_check :: proc(t: ^testing.T, state: ^State, image_disk: ^Test_Disk, befo
 	testing.expect(t, opened.wrong == 0 && opened.damaged_objects == 0 && opened.damaged_stores == 0, what)
 	testing.expect(t, opened.objects == 1, what)
 	store := store_cell(state, 0).store
-	next = opened.generation == DROPPED_BEFORE_GENERATION + 1
+	next   = opened.generation == DROPPED_BEFORE_GENERATION + 1
 	if next {
 		testing.expect(t, store == next_store, what)
 	} else {
@@ -104,16 +104,18 @@ dropped_model :: proc(t: ^testing.T, next_text: string) {
 	// the root of the commit before it, which names the same state here.
 	store_before := dropped_state(&disk, "the version that the disk keeps")
 	dropped_root_into(disk.bytes[:BLOCK_SIZE], DROPPED_BEFORE_GENERATION, store_before)
-	dropped_root_into(disk.bytes[BLOCK_SIZE : 2 * BLOCK_SIZE], DROPPED_BEFORE_GENERATION - 1, store_before)
+	dropped_root_into(disk.bytes[BLOCK_SIZE:2 * BLOCK_SIZE], DROPPED_BEFORE_GENERATION - 1, store_before)
 
 	// The blocks of the refused commit. The disk did not keep its block of
 	// data, which holds the zero bytes of a free block, and the read back
 	// refused the commit before its root.
 	refused_first := disk.next
 	_ = dropped_state(&disk, DROPPED_TEXT)
-	for &byte in disk.bytes[refused_first * BLOCK_SIZE : (refused_first + 1) * BLOCK_SIZE] {
+
+	for &byte in disk.bytes[refused_first * BLOCK_SIZE:(refused_first + 1) * BLOCK_SIZE] {
 		byte = 0
 	}
+
 	base := ([^]u8)(_rt.heap_alloc(len(disk.bytes)))[:len(disk.bytes)]
 	defer _rt.heap_free(raw_data(base))
 	copy(base, disk.bytes)
@@ -123,16 +125,18 @@ dropped_model :: proc(t: ^testing.T, next_text: string) {
 	// again. The allocator of the service takes them again only after a wrap
 	// of the disk; the model takes them at once, the worst case, so that its
 	// block of data is the dropped block.
-	disk.next = refused_first
+	disk.next   = refused_first
 	store_next := dropped_state(&disk, next_text)
-	writes := (^[16]Dropped_Write_Model_Write)(_rt.heap_alloc(size_of([16]Dropped_Write_Model_Write)))
+	writes     := (^[16]Dropped_Write_Model_Write)(_rt.heap_alloc(size_of([16]Dropped_Write_Model_Write)))
 	defer _rt.heap_free(writes)
 	write_count := 0
-	for number in refused_first ..< disk.next {
+
+	for number in refused_first..<disk.next {
 		writes[write_count].number = number
-		copy(writes[write_count].bytes[:], disk.bytes[number * BLOCK_SIZE : (number + 1) * BLOCK_SIZE])
+		copy(writes[write_count].bytes[:], disk.bytes[number * BLOCK_SIZE:(number + 1) * BLOCK_SIZE])
 		write_count += 1
 	}
+
 	// Its root goes to the other place of the root before.
 	next_root := write_count
 	writes[write_count].number = 1
@@ -141,8 +145,8 @@ dropped_model :: proc(t: ^testing.T, next_text: string) {
 
 	image := ([^]u8)(_rt.heap_alloc(len(base)))[:len(base)]
 	defer _rt.heap_free(raw_data(image))
-	image_disk := Test_Disk{reader = {read = test_read}, bytes = image}
-	state := test_state_make()
+	image_disk := Test_Disk {reader = {read = test_read}, bytes = image}
+	state      := test_state_make()
 	defer test_state_free(state)
 
 	// The image that the refusal leaves: the root before, with no fallback.
@@ -150,32 +154,38 @@ dropped_model :: proc(t: ^testing.T, next_text: string) {
 	testing.expect(t, !dropped_check(t, state, &image_disk, store_before, store_next, "the refused commit"))
 
 	// A loss of power after each write of the next commit.
-	for count in 0 ..= write_count {
+	for count in 0..=write_count {
 		copy(image, base)
-		for i in 0 ..< count {
+
+		for i in 0..<count {
 			w := &writes[i]
-			copy(image[w.number * BLOCK_SIZE : (w.number + 1) * BLOCK_SIZE], w.bytes[:])
+			copy(image[w.number * BLOCK_SIZE:(w.number + 1) * BLOCK_SIZE], w.bytes[:])
 		}
+
 		next := dropped_check(t, state, &image_disk, store_before, store_next, "a loss of power after a write of the next commit")
 		testing.expect(t, next == (count > next_root), "next commit visibility mismatch")
 	}
+
 	// Each write of a block alone: the writes before a Flush reach the disk
 	// in any subset. The write of the dropped block alone is the case that
 	// a root of the refused commit on the disk would have made whole.
-	for i in 0 ..< next_root {
+	for i in 0..<next_root {
 		w := &writes[i]
 		copy(image, base)
-		copy(image[w.number * BLOCK_SIZE : (w.number + 1) * BLOCK_SIZE], w.bytes[:])
+		copy(image[w.number * BLOCK_SIZE:(w.number + 1) * BLOCK_SIZE], w.bytes[:])
 		testing.expect(t, !dropped_check(t, state, &image_disk, store_before, store_next, "one block of the next commit alone"))
 	}
+
 	// The root of the next commit cut in its middle: the open takes the
 	// root before.
 	copy(image, base)
-	for i in 0 ..< next_root {
+
+	for i in 0..<next_root {
 		w := &writes[i]
-		copy(image[w.number * BLOCK_SIZE : (w.number + 1) * BLOCK_SIZE], w.bytes[:])
+		copy(image[w.number * BLOCK_SIZE:(w.number + 1) * BLOCK_SIZE], w.bytes[:])
 	}
-	copy(image[BLOCK_SIZE : BLOCK_SIZE + BLOCK_SIZE / 2], writes[next_root].bytes[:BLOCK_SIZE / 2])
+
+	copy(image[BLOCK_SIZE:BLOCK_SIZE + BLOCK_SIZE / 2], writes[next_root].bytes[:BLOCK_SIZE / 2])
 	testing.expect(t, !dropped_check(t, state, &image_disk, store_before, store_next, "the root of the next commit cut"))
 }
 
@@ -206,8 +216,8 @@ a_dropped_second_root_and_the_commit_after_it :: proc(t: ^testing.T) {
 
 	// P: the state with the version, in the blocks 2 to 4.
 	first_freed := disk.next
-	store_p := dropped_state(&disk, "the version that the erase ends")
-	dropped_root_into(disk.bytes[BLOCK_SIZE : 2 * BLOCK_SIZE], DROPPED_BEFORE_GENERATION - 1, store_p)
+	store_p     := dropped_state(&disk, "the version that the erase ends")
+	dropped_root_into(disk.bytes[BLOCK_SIZE:2 * BLOCK_SIZE], DROPPED_BEFORE_GENERATION - 1, store_p)
 	// N: the commit of the end, in the blocks after them.
 	store_n := dropped_state(&disk, "the current version")
 	dropped_root_into(disk.bytes[:BLOCK_SIZE], DROPPED_BEFORE_GENERATION, store_n)
@@ -216,18 +226,20 @@ a_dropped_second_root_and_the_commit_after_it :: proc(t: ^testing.T) {
 	copy(base, disk.bytes)
 
 	// The next commit from N, on the blocks that only P names.
-	after_n := disk.next
-	disk.next = first_freed
+	after_n    := disk.next
+	disk.next   = first_freed
 	store_next := dropped_state(&disk, "the next version")
 	testing.expect(t, disk.next <= after_n)
 	writes := (^[16]Dropped_Write_Model_Write)(_rt.heap_alloc(size_of([16]Dropped_Write_Model_Write)))
 	defer _rt.heap_free(writes)
 	write_count := 0
-	for number in first_freed ..< disk.next {
+
+	for number in first_freed..<disk.next {
 		writes[write_count].number = number
-		copy(writes[write_count].bytes[:], disk.bytes[number * BLOCK_SIZE : (number + 1) * BLOCK_SIZE])
+		copy(writes[write_count].bytes[:], disk.bytes[number * BLOCK_SIZE:(number + 1) * BLOCK_SIZE])
 		write_count += 1
 	}
+
 	next_root := write_count
 	writes[write_count].number = 1
 	dropped_root_into(writes[write_count].bytes[:], DROPPED_BEFORE_GENERATION + 1, store_next)
@@ -235,31 +247,37 @@ a_dropped_second_root_and_the_commit_after_it :: proc(t: ^testing.T) {
 
 	image := ([^]u8)(_rt.heap_alloc(len(base)))[:len(base)]
 	defer _rt.heap_free(raw_data(image))
-	image_disk := Test_Disk{reader = {read = test_read}, bytes = image}
-	state := test_state_make()
+	image_disk := Test_Disk {reader = {read = test_read}, bytes = image}
+	state      := test_state_make()
 	defer test_state_free(state)
 
-	for count in 0 ..= write_count {
+	for count in 0..=write_count {
 		copy(image, base)
-		for i in 0 ..< count {
+
+		for i in 0..<count {
 			w := &writes[i]
-			copy(image[w.number * BLOCK_SIZE : (w.number + 1) * BLOCK_SIZE], w.bytes[:])
+			copy(image[w.number * BLOCK_SIZE:(w.number + 1) * BLOCK_SIZE], w.bytes[:])
 		}
+
 		next := dropped_check(t, state, &image_disk, store_n, store_next, "a loss of power after a write of the commit after a dropped second root")
 		testing.expect(t, next == (count > next_root), "next commit visibility mismatch after dropped second root")
 	}
-	for i in 0 ..< next_root {
+
+	for i in 0..<next_root {
 		w := &writes[i]
 		copy(image, base)
-		copy(image[w.number * BLOCK_SIZE : (w.number + 1) * BLOCK_SIZE], w.bytes[:])
+		copy(image[w.number * BLOCK_SIZE:(w.number + 1) * BLOCK_SIZE], w.bytes[:])
 		testing.expect(t, !dropped_check(t, state, &image_disk, store_n, store_next, "one block of the commit after a dropped second root alone"))
 	}
+
 	copy(image, base)
-	for i in 0 ..< next_root {
+
+	for i in 0..<next_root {
 		w := &writes[i]
-		copy(image[w.number * BLOCK_SIZE : (w.number + 1) * BLOCK_SIZE], w.bytes[:])
+		copy(image[w.number * BLOCK_SIZE:(w.number + 1) * BLOCK_SIZE], w.bytes[:])
 	}
-	copy(image[BLOCK_SIZE : BLOCK_SIZE + BLOCK_SIZE / 2], writes[next_root].bytes[:BLOCK_SIZE / 2])
+
+	copy(image[BLOCK_SIZE:BLOCK_SIZE + BLOCK_SIZE / 2], writes[next_root].bytes[:BLOCK_SIZE / 2])
 	testing.expect(t, !dropped_check(t, state, &image_disk, store_n, store_next, "the root of the commit after a dropped second root cut"))
 }
 

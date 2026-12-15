@@ -33,17 +33,17 @@ Text_Selection_Unit :: enum u8 {
 Text_Cell_Rune_Proc :: #type proc "contextless" (user_data: rawptr, col, row: int) -> rune
 
 Text_Selection :: struct {
-	state:             Text_Selection_State,
-	unit:              Text_Selection_Unit,
-	anchor:            Text_Cell,
-	active:            Text_Cell,
+	state:  Text_Selection_State,
+	unit:   Text_Selection_Unit,
+	anchor: Text_Cell,
+	active: Text_Cell,
 	word_anchor_start: Text_Cell,
 	word_anchor_end:   Text_Cell,
 	line_anchor_row:   int,
-	moved:             bool,
-	click_count:       int,
-	last_press_ms:     u64,
-	last_press_cell:   Text_Cell,
+	moved:         bool,
+	click_count:   int,
+	last_press_ms: u64,
+	last_press_cell: Text_Cell,
 }
 
 @(private = "file")
@@ -75,10 +75,10 @@ text_cell_clamp :: proc "contextless" (cell: Text_Cell, cols, rows: int) -> Text
 // text_cell_compare orders cells lexicographically by (row, col).
 text_cell_compare :: proc "contextless" (a, b: Text_Cell) -> int {
 	if a.row != b.row {
-		return a.row < b.row ? -1 : 1
+		return a.row < b.row ? - 1: 1
 	}
 	if a.col != b.col {
-		return a.col < b.col ? -1 : 1
+		return a.col < b.col ? - 1: 1
 	}
 	return 0
 }
@@ -98,14 +98,18 @@ text_word_bounds :: proc "contextless" (
 		return {col, cell.row}, {col, cell.row}
 	}
 	target := text_rune_class(cell_rune(user_data, col, cell.row))
-	left := col
+	left   := col
+
 	for left > 0 && text_rune_class(cell_rune(user_data, left - 1, cell.row)) == target {
 		left -= 1
 	}
+
 	right := col
+
 	for right + 1 < cols && text_rune_class(cell_rune(user_data, right + 1, cell.row)) == target {
 		right += 1
 	}
+
 	return {left, cell.row}, {right, cell.row}
 }
 
@@ -114,14 +118,14 @@ text_selection_clear :: proc "contextless" (sel: ^Text_Selection) {
 	if sel == nil {
 		return
 	}
-	sel.state = .Idle
-	sel.unit = .Character
+	sel.state  = .Idle
+	sel.unit   = .Character
 	sel.anchor = {}
 	sel.active = {}
 	sel.word_anchor_start = {}
-	sel.word_anchor_end = {}
-	sel.line_anchor_row = 0
-	sel.moved = false
+	sel.word_anchor_end   = {}
+	sel.line_anchor_row   = 0
+	sel.moved       = false
 	sel.click_count = 0
 }
 
@@ -150,7 +154,7 @@ text_selection_contains :: proc "contextless" (sel: ^Text_Selection, col, row: i
 	if !ok {
 		return false
 	}
-	cell := Text_Cell{col, row}
+	cell := Text_Cell {col, row}
 	return text_cell_compare(cell, start) >= 0 && text_cell_compare(cell, end) <= 0
 }
 
@@ -168,37 +172,37 @@ text_selection_press :: proc "contextless" (
 	if sel == nil || cols <= 0 || rows <= 0 {
 		return
 	}
-	clamped := text_cell_clamp(cell, cols, rows)
+	clamped     := text_cell_clamp(cell, cols, rows)
 	within_time := sel.click_count > 0 && now_ms >= sel.last_press_ms && now_ms - sel.last_press_ms <= DOUBLE_CLICK_MILLISECONDS
 	if within_time && clamped == sel.last_press_cell {
 		sel.click_count = (sel.click_count % 3) + 1
 	} else {
 		sel.click_count = 1
 	}
-	sel.last_press_ms = now_ms
+	sel.last_press_ms   = now_ms
 	sel.last_press_cell = clamped
 	sel.state = .Selecting
 
 	switch sel.click_count {
 	case 2:
-		sel.unit = .Word
+		sel.unit        = .Word
 		w_start, w_end := text_word_bounds(clamped, cols, cell_rune, user_data)
-		sel.anchor = w_start
-		sel.active = w_end
+		sel.anchor      = w_start
+		sel.active      = w_end
 		sel.word_anchor_start = w_start
-		sel.word_anchor_end = w_end
+		sel.word_anchor_end   = w_end
 		sel.moved = true
 	case 3:
 		sel.unit = .Line
 		sel.line_anchor_row = clamped.row
 		sel.anchor = {0, clamped.row}
 		sel.active = {cols - 1, clamped.row}
-		sel.moved = true
+		sel.moved  = true
 	case:
-		sel.unit = .Character
+		sel.unit   = .Character
 		sel.anchor = clamped
 		sel.active = clamped
-		sel.moved = false
+		sel.moved  = false
 	}
 }
 
@@ -276,18 +280,19 @@ extract_selected_utf8 :: proc "contextless" (
 		return 0
 	}
 	row_start := clamp(start.row, 0, rows - 1)
-	row_end := clamp(end.row, 0, rows - 1)
-	written := 0
+	row_end   := clamp(end.row, 0, rows - 1)
+	written   := 0
 
-	for row in row_start ..= row_end {
-		c_start := row == row_start ? clamp(start.col, 0, cols - 1) : 0
-		c_end := row == row_end ? clamp(end.col, 0, cols - 1) : cols - 1
+	for row in row_start..=row_end {
+		c_start := row == row_start ?clamp(start.col, 0, cols - 1): 0
+		c_end   := row == row_end ?clamp(end.col, 0, cols - 1): cols - 1
 		if c_start > c_end {
 			continue
 		}
 
 		// Trim trailing empty/space cells on this row.
 		trimmed_end := c_end
+
 		for trimmed_end >= c_start {
 			r := cell_rune(user_data, trimmed_end, row)
 			if r != 0 && r != ' ' {
@@ -296,7 +301,7 @@ extract_selected_utf8 :: proc "contextless" (
 			trimmed_end -= 1
 		}
 
-		for col in c_start ..= trimmed_end {
+		for col in c_start..=trimmed_end {
 			r := cell_rune(user_data, col, row)
 			if r == 0 {
 				r = ' '
@@ -313,9 +318,10 @@ extract_selected_utf8 :: proc "contextless" (
 				return written
 			}
 			out[written] = '\n'
-			written += 1
+			written     += 1
 		}
 	}
+
 	return written
 }
 
@@ -345,16 +351,18 @@ draw_text_grid_selected :: proc "contextless" (
 		return
 	}
 	row_start := clamp(start.row, 0, drawn.rows - 1)
-	row_end := clamp(end.row, 0, drawn.rows - 1)
-	for row in row_start ..= row_end {
-		c_start := row == row_start ? clamp(start.col, 0, drawn.columns - 1) : 0
-		c_end := row == row_end ? clamp(end.col, 0, drawn.columns - 1) : drawn.columns - 1
-		for col in c_start ..= c_end {
-			cell := &drawn.cells[row * drawn.stride + col]
-			cell.filled = true
+	row_end   := clamp(end.row, 0, drawn.rows - 1)
+
+	for row in row_start..=row_end {
+		c_start := row == row_start ?clamp(start.col, 0, drawn.columns - 1): 0
+		c_end   := row == row_end ?clamp(end.col, 0, drawn.columns - 1): drawn.columns - 1
+
+		for col in c_start..=c_end {
+			cell        := &drawn.cells[row * drawn.stride + col]
+			cell.filled  = true
 			cell.reverse = false
 			cell.background = highlight_bg
-			cell.color = highlight_fg
+			cell.color      = highlight_fg
 		}
 	}
 }

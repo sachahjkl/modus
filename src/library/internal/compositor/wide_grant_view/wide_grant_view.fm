@@ -20,12 +20,12 @@ Line_Kind :: enum u8 {
 LINE_FIRST_WINDOW :: int(Line_Kind.Window)
 
 Screen :: struct {
-	open:          bool,
-	show:          wide_grants.Screen_Show,
-	chosen:        wide_grants.Wide_Authorities,
-	until_lock:    bool,
-	window_count:  int,
-	window_ids:    [wide_grants.SCREEN_WINDOWS_MOST]u64,
+	open:         bool,
+	show:         wide_grants.Screen_Show,
+	chosen:       wide_grants.Wide_Authorities,
+	until_lock:   bool,
+	window_count: int,
+	window_ids:   [wide_grants.SCREEN_WINDOWS_MOST]u64,
 	window_chosen: [wide_grants.SCREEN_WINDOWS_MOST]bool,
 	focus:         int,
 }
@@ -35,11 +35,12 @@ Screen :: struct {
 // The window in front is chosen; an id of 0 is no window.
 screen_open :: proc "contextless" (screen: ^Screen, show: wide_grants.Screen_Show, windows: []u64) {
 	screen^ = {open = true, show = show, chosen = show.authorities}
+
 	for id in windows {
 		if id == 0 || screen.window_count >= wide_grants.SCREEN_WINDOWS_MOST {
 			continue
 		}
-		screen.window_ids[screen.window_count] = id
+		screen.window_ids[screen.window_count]    = id
 		screen.window_chosen[screen.window_count] = screen.window_count == 0
 		screen.window_count += 1
 	}
@@ -50,7 +51,7 @@ screen_line_count :: proc "contextless" (screen: ^Screen) -> int {
 }
 
 @(rodata, private)
-fixed_line_kinds := [LINE_FIRST_WINDOW]Line_Kind{.View_Screen, .Send_Input, .Until_Lock}
+fixed_line_kinds := [LINE_FIRST_WINDOW]Line_Kind {.View_Screen, .Send_Input, .Until_Lock}
 
 screen_line_kind :: proc "contextless" (line: int) -> Line_Kind {
 	if line >= 0 && line < len(fixed_line_kinds) {
@@ -127,7 +128,7 @@ screen_toggle :: proc "contextless" (screen: ^Screen, line: int) {
 // screen_focus_move moves the focus one line down (step 1) or up (-1),
 // around the end.
 screen_focus_move :: proc "contextless" (screen: ^Screen, step: int) {
-	count := screen_line_count(screen)
+	count       := screen_line_count(screen)
 	screen.focus = ((screen.focus + step) % count + count) % count
 }
 
@@ -141,15 +142,17 @@ screen_answer :: proc "contextless" (screen: ^Screen, give: bool) -> (answer: wi
 	if !give {
 		return answer, true
 	}
-	answer.decision = .Give
+	answer.decision    = .Give
 	answer.authorities = screen.chosen
-	answer.duration_ms = screen.until_lock ? screen.show.duration_ms : min(screen.show.duration_ms, wide_grants.SCREEN_DURATION_ONE_HOUR)
-	for index in 0 ..< screen.window_count {
+	answer.duration_ms = screen.until_lock ?screen.show.duration_ms: min(screen.show.duration_ms, wide_grants.SCREEN_DURATION_ONE_HOUR)
+
+	for index in 0..<screen.window_count {
 		if screen.window_chosen[index] {
 			answer.window_ids[answer.window_count] = screen.window_ids[index]
 			answer.window_count += 1
 		}
 	}
+
 	return answer, answer.authorities != {} && answer.window_count > 0
 }
 
@@ -157,30 +160,33 @@ screen_answer :: proc "contextless" (screen: ^Screen, give: bool) -> (answer: wi
 // screen: no answer names a window that is gone.
 screen_window_closed :: proc "contextless" (screen: ^Screen, id: u64) {
 	kept := 0
-	for index in 0 ..< screen.window_count {
+
+	for index in 0..<screen.window_count {
 		if screen.window_ids[index] == id {
 			continue
 		}
-		screen.window_ids[kept] = screen.window_ids[index]
+		screen.window_ids[kept]    = screen.window_ids[index]
 		screen.window_chosen[kept] = screen.window_chosen[index]
 		kept += 1
 	}
-	for index in kept ..< wide_grants.SCREEN_WINDOWS_MOST {
-		screen.window_ids[index] = 0
+
+	for index in kept..<wide_grants.SCREEN_WINDOWS_MOST {
+		screen.window_ids[index]    = 0
 		screen.window_chosen[index] = false
 	}
+
 	screen.window_count = kept
-	screen.focus = min(screen.focus, screen_line_count(screen) - 1)
+	screen.focus        = min(screen.focus, screen_line_count(screen) - 1)
 }
 
 // The mark of the grant that holds, and the windows that bound the input
 // of a viewer.
 Display :: struct {
-	active:        bool,
-	mark:          wide_grants.Mark,
-	given:         wide_grants.Screen_Answer, // The last answer of Give that left.
-	bound:         wide_grants.Screen_Answer,
-	card_open:     bool,
+	active:    bool,
+	mark:      wide_grants.Mark,
+	given:     wide_grants.Screen_Answer, // The last answer of Give that left.
+	bound:     wide_grants.Screen_Answer,
+	card_open: bool,
 	acts_recorded: u64,
 	dropped_acts:  u64,
 	dropped_input: u64,
@@ -204,21 +210,21 @@ display_mark_take :: proc "contextless" (display: ^Display, screen: ^Screen, val
 	mark := wide_grants.mark_of_values(values) or_return
 	if mark.grant_serial == 0 {
 		display^ = {}
-		screen^ = {}
+		screen^  = {}
 		return false, true
 	}
 	started = !display.active || display.mark.grant_serial != mark.grant_serial
-	bound := display.given
+	bound  := display.given
 	if bound.flow_serial != mark.flow_serial {
 		bound = {}
 	}
 	if !started {
 		// The same grant again keeps its counts and its target.
-		display.mark = mark
+		display.mark  = mark
 		display.bound = bound
 		return false, true
 	}
-	given := display.given
+	given   := display.given
 	display^ = {active = true, mark = mark, bound = bound, given = given}
 	return true, true
 }

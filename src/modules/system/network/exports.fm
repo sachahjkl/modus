@@ -58,8 +58,8 @@ mgmt_refused :: proc "contextless" (error: ^errors.Error_Record, refusal: networ
 // baseline sample.
 adapters_init :: proc "contextless" (now: u64) {
 	adapter_table = {}
-	eth0_enabled = true
-	eth0_id, _ = network_mgmt.adapter_add(&adapter_table, "eth0", .Ethernet, hardware, 0, network_mgmt.SIGNAL_WIRED)
+	eth0_enabled  = true
+	eth0_id, _    = network_mgmt.adapter_add(&adapter_table, "eth0", .Ethernet, hardware, 0, network_mgmt.SIGNAL_WIRED)
 	adapters_sync_eth0()
 
 	lo_id, _ = network_mgmt.adapter_add(&adapter_table, "lo", .Loopback, {}, 0, network_mgmt.SIGNAL_WIRED)
@@ -102,17 +102,17 @@ eth0_active :: proc "contextless" () -> bool {
 // Traffic_Sample byte-for-byte so modustool's module descriptor emits table
 // metadata for list_adapters and traffic_history.
 Adapter_Row :: struct {
-	id:              i64,
-	name:            [16]u8,
-	kind:            i64,
-	state:           i64,
-	enabled:         i64,
-	dhcp:            i64,
-	ipv4:            [4]u8,
-	prefix_len:      u8,
-	gateway:         [4]u8,
-	dns:             [4]u8,
-	mac:             [6]u8,
+	id:         i64,
+	name:       [16]u8,
+	kind:       i64,
+	state:      i64,
+	enabled:    i64,
+	dhcp:       i64,
+	ipv4:       [4]u8,
+	prefix_len: u8,
+	gateway:    [4]u8,
+	dns:        [4]u8,
+	mac:        [6]u8,
 	link_speed_mbps: i64,
 	signal_percent:  i64,
 	rx_bytes:        i64,
@@ -121,8 +121,8 @@ Adapter_Row :: struct {
 	tx_packets:      i64,
 	rx_errors:       i64,
 	tx_errors:       i64,
-	rx_bps:          i64,
-	tx_bps:          i64,
+	rx_bps: i64,
+	tx_bps: i64,
 }
 #assert(size_of(Adapter_Row) == size_of(network_mgmt.Adapter_Snapshot))
 
@@ -140,11 +140,13 @@ Traffic_Row :: struct {
 list_adapters :: proc "c" (result: ^[]Adapter_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	snaps: [network_mgmt.MAX_ADAPTERS]network_mgmt.Adapter_Snapshot
 	count := network_mgmt.table_snapshots(&adapter_table, snaps[:])
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		if i < len(result^) {
-			result[i] = transmute(Adapter_Row)snaps[i]
+			result[i] = transmute(Adapter_Row) snaps[i]
 		}
 	}
+
 	return .Succeeded, i64(count)
 }
 
@@ -158,11 +160,13 @@ traffic_history :: proc "c" (adapter_id: i64, result: ^[]Traffic_Row, error: ^er
 	count := network_mgmt.table_traffic_history(&adapter_table, adapter_id, samples[:]) or {
 		return mgmt_refused(error, .No_Such_Adapter, 1, adapter_id)
 	}
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		if i < len(result^) {
-			result[i] = transmute(Traffic_Row)samples[i]
+			result[i] = transmute(Traffic_Row) samples[i]
 		}
 	}
+
 	return .Succeeded, i64(count)
 }
 
@@ -180,7 +184,7 @@ toggle_adapter :: proc "c" (adapter_id: i64, enabled: i64, error: ^errors.Error_
 	}
 	if adapter_id == eth0_id && eth0_enabled != (enabled != 0) {
 		dns_invalidate()
-		neighbors = {}
+		neighbors    = {}
 		eth0_enabled = enabled != 0
 	}
 	return .Succeeded, 1
@@ -218,7 +222,7 @@ configure_adapter :: proc "c" (adapter_id: i64, dhcp: i64, ipv4_word: i64, prefi
 		} else {
 			dhcp_in_use = false
 			dns_address = u32(dns_word)
-			mask := network_mgmt.prefix_to_mask(cfg.prefix_len)
+			mask       := network_mgmt.prefix_to_mask(cfg.prefix_len)
 			address_take(u32(ipv4_word), mask, cfg.prefix_len, u32(gw_word))
 		}
 	}

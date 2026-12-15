@@ -8,27 +8,27 @@ Mix_Answer :: struct { outcome: call_outcome.Call_Outcome, value: i64 }
 Mix_Audio :: #type proc "c" (source, destination: ^module.Table_Place, channels, gain: i64, error: ^errors.Error_Record) -> Mix_Answer
 
 check_miniaudio :: proc(file: []u8, base: uintptr) {
-	mix := transmute(Mix_Audio)library_export(file, base, "miniaudio_mix")
+	mix := transmute(Mix_Audio) library_export(file, base, "miniaudio_mix")
 	// The first stereo frame clips in both directions. The second keeps the half gain.
-	input := i16.[8000, -8000, 600, -200]
-	output := i16.[30000, -30000, -100, 400]
-	before := output
-	source := module.Table_Place{address = u64(uintptr(&input[0])), count = size_of(input), capacity = size_of(input)}
-	destination := module.Table_Place{address = u64(uintptr(&output[0])), count = size_of(output), capacity = size_of(output)}
-	original := destination
+	input       := i16.[8000, -8000, 600, -200]
+	output      := i16.[30000, -30000, -100, 400]
+	before      := output
+	source      := module.Table_Place {address = u64(uintptr(&input[0])), count = size_of(input), capacity = size_of(input)}
+	destination := module.Table_Place {address = u64(uintptr(&output[0])), count = size_of(output), capacity = size_of(output)}
+	original    := destination
 	error: errors.Error_Record
 	half_gain :: 128 // The gain unit is 1/256.
-	answer := mix(&source, &destination, 2, -1, &error)
-	expected := errors.Error_Record{kind = i64(errors.Kind.Out_Of_Range), operation = 2, argument = 4, value = -1}
+	answer   := mix(&source, &destination, 2, -1, &error)
+	expected := errors.Error_Record {kind = i64(errors.Kind.Out_Of_Range), operation = 2, argument = 4, value = -1}
 	if answer.outcome != .Argument_Refused || answer.value != 0 || error != expected || destination != original || output != before do fail("negative mix gain")
 
 	source.count -= 1
-	answer = mix(&source, &destination, 2, half_gain, &error)
-	expected = {kind = i64(errors.Kind.Not_Multiple), unit = i64(errors.Unit.Bytes), operation = 2, argument = 1, value = 7, limit = 4, found = 3}
+	answer        = mix(&source, &destination, 2, half_gain, &error)
+	expected      = {kind = i64(errors.Kind.Not_Multiple), unit = i64(errors.Unit.Bytes), operation = 2, argument = 1, value = 7, limit = 4, found = 3}
 	if answer.outcome != .Argument_Refused || answer.value != 0 || error != expected || destination != original || output != before do fail("partial stereo frame")
 
 	source.count += 1
-	answer = mix(&source, &destination, 2, half_gain, &error)
-	mixed := i16.[32767, -32768, 200, 300]
+	answer        = mix(&source, &destination, 2, half_gain, &error)
+	mixed        := i16.[32767, -32768, 200, 300]
 	if answer.outcome != .Succeeded || answer.value != 2 || destination != original || output != mixed do fail("stereo mix")
 }

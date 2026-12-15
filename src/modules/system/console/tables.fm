@@ -43,10 +43,12 @@ table_bytes :: proc "contextless" (size: int) -> []u8 {
 		return nil
 	}
 	table_used = start + size
-	bytes := table_memory[start:table_used]
+	bytes     := table_memory[start:table_used]
+
 	for &b in bytes {
 		b = 0
 	}
+
 	return bytes
 }
 
@@ -83,22 +85,25 @@ table_row :: proc "contextless" (table: Table, value: Value, index: int) -> []u8
 }
 
 table_field :: proc "contextless" (table: Table, name: string) -> (item: module.Field, ok: bool) {
-	for number in 0 ..< table.record.field_count {
+	for number in 0..<table.record.field_count {
 		item = module.field(table.file, table.record, number) or_return
 		if module.string_at(table.file, item.name_offset, item.name_count) == name {
 			return item, true
 		}
 	}
+
 	return {}, false
 }
 
 // field_names writes the names of the fields of a table, for an error.
 field_names :: proc "contextless" (table: Table) -> string {
 	start := scratch_count
-	for number in 0 ..< table.record.field_count {
+
+	for number in 0..<table.record.field_count {
 		item, _ := module.field(table.file, table.record, number)
-		scratch_text(number > 0 ? ", " : "", module.string_at(table.file, item.name_offset, item.name_count))
+		scratch_text(number > 0 ?", ": "", module.string_at(table.file, item.name_offset, item.name_count))
 	}
+
 	return string(scratch[start:scratch_count])
 }
 
@@ -109,12 +114,12 @@ field_names :: proc "contextless" (table: Table) -> string {
 // a table and "its" for one record. The text lasts for one line.
 fields_text :: proc "contextless" (table: Table, wanted: string, owner := "their") -> string {
 	nearest := console_condition.nearest_fields(table.file, table.record, wanted)
-	near := nearest_names_text(&nearest)
+	near    := nearest_names_text(&nearest)
 	if near == "" {
 		return scratch_text("; ", owner, " fields are ", field_names(table))
 	}
 	start := scratch_count - len(near)
-	scratch_text(owner == "its" ? " Its" : " Their", " fields are ")
+	scratch_text(owner == "its" ?" Its": " Their", " fields are ")
 	field_names(table)
 	return string(scratch[start:scratch_count])
 }
@@ -372,7 +377,7 @@ table_sum_value :: proc "contextless" (left, right: Value) -> Value {
 	}
 	into := table_memory[start:]
 	written := console_stream.table_sum(left.file, left.detail, left.record, right.file, right.detail, right.record, into) or refusal {
-		left_record, _ := module.record_type(left.file, left.detail)
+		left_record, _  := module.record_type(left.file, left.detail)
 		right_record, _ := module.record_type(right.file, right.detail)
 		writer := sentence.Writer {
 			buffer = scratch[scratch_count:],
@@ -397,7 +402,7 @@ table_where :: proc "contextless" (arguments: []Value) -> Value {
 	if arguments[0].kind == .Stream {
 		return stream_where(arguments[0], arguments[1].condition)
 	}
-	condition := arguments[1].condition^
+	condition       := arguments[1].condition^
 	table, item, ok := table_argument("where", arguments[0], condition.field)
 	if !ok {
 		return {}
@@ -409,28 +414,32 @@ table_where :: proc "contextless" (arguments: []Value) -> Value {
 		// area, so a long text with the length and the prefix of the
 		// condition cannot be decided, and the line fails: a row is never
 		// kept or left by a guess.
-		for index in 0 ..< table.rows {
+		for index in 0..<table.rows {
 			_, _, decided := console_condition.text_view_condition_holds(table_row(table, arguments[0], index), item, nil, condition)
 			if !decided {
 				return fail("where: a row holds in ", condition.field, " a text of more than ", i64(value_kinds.TEXT_VIEW_INLINE_BYTES_MOST), " bytes with the length and the start of \"", condition.text, "\", whose next bytes the table does not carry")
 			}
 		}
 	}
-	for index in 0 ..< table.rows {
+
+	for index in 0..<table.rows {
 		count += int(table_row_holds(table_row(table, arguments[0], index), item, condition))
 	}
+
 	bytes := table_bytes(count * table.size)
 	if bytes == nil && count > 0 {
 		return fail("where: the line has no room for ", i64(count), " rows")
 	}
 	place := 0
-	for index in 0 ..< table.rows {
+
+	for index in 0..<table.rows {
 		row := table_row(table, arguments[0], index)
 		if table_row_holds(row, item, condition) {
 			copy(bytes[place:], row)
 			place += table.size
 		}
 	}
+
 	return {kind = .Table, record = bytes, file = arguments[0].file, detail = arguments[0].detail}
 }
 
@@ -500,7 +509,7 @@ condition_evaluate :: proc "contextless" (command_name: string, before: []Value,
 	if refusal = console_condition.field_check(details.item, head.comparison); refusal != .None {
 		return condition_fail(refusal, details)
 	}
-	condition := Condition{field = head.field, comparison = head.comparison}
+	condition     := Condition {field = head.field, comparison = head.comparison}
 	which, status := console_condition.field_is_status(details.item)
 	if status {
 		word: u64
@@ -546,18 +555,22 @@ table_sort :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("sort: the line has no room for ", i64(table.rows), " rows")
 	}
 	copy(bytes, arguments[0].record)
-	sorted := Value{kind = .Table, record = bytes, file = arguments[0].file, detail = arguments[0].detail}
+	sorted := Value {kind = .Table, record = bytes, file = arguments[0].file, detail = arguments[0].detail}
 	held: [module.RECORD_SIZE_LIMIT]u8
-	for index in 1 ..< table.rows {
+
+	for index in 1..<table.rows {
 		copy(held[:], table_row(table, sorted, index))
-		key := row_field(held[:table.size], item)
+		key   := row_field(held[:table.size], item)
 		place := index
+
 		for place > 0 && console_condition.values_compare(row_field(table_row(table, sorted, place - 1), item), key) > 0 {
 			copy(table_row(table, sorted, place), table_row(table, sorted, place - 1))
 			place -= 1
 		}
+
 		copy(table_row(table, sorted, place), held[:table.size])
 	}
+
 	return sorted
 }
 
@@ -576,9 +589,9 @@ description_make :: proc "contextless" (name: string, columns: []Column) -> (fil
 // columns_of adds the fields of a table to a list of columns. With skip,
 // it leaves out each field whose name the list has.
 columns_of :: proc "contextless" (table: Table, side: int, list: ^[COLUMN_CAPACITY]Column, count: ^int, skip: bool) -> bool {
-	each: for number in 0 ..< table.record.field_count {
+	each: for number in 0..<table.record.field_count {
 		item, _ := module.field(table.file, table.record, number)
-		name := module.string_at(table.file, item.name_offset, item.name_count)
+		name    := module.string_at(table.file, item.name_offset, item.name_count)
 		if skip {
 			for column in list[:count^] {
 				if column.name == name {
@@ -593,10 +606,11 @@ columns_of :: proc "contextless" (table: Table, side: int, list: ^[COLUMN_CAPACI
 		if count^ == COLUMN_CAPACITY || !column_ok {
 			return false
 		}
-		column.side = side
+		column.side  = side
 		list[count^] = column
-		count^ += 1
+		count^      += 1
 	}
+
 	return true
 }
 
@@ -622,40 +636,48 @@ table_join :: proc "contextless" (arguments: []Value) -> Value {
 	if !columns_of(left, 0, &columns, &count, false) || !columns_of(right, 1, &columns, &count, true) {
 		return fail("join: the new record has more than ", i64(COLUMN_CAPACITY), " fields")
 	}
-	left_name := module.string_at(left.file, left.record.name_offset, left.record.name_count)
-	right_name := module.string_at(right.file, right.record.name_offset, right.record.name_count)
+	left_name        := module.string_at(left.file, left.record.name_offset, left.record.name_count)
+	right_name       := module.string_at(right.file, right.record.name_offset, right.record.name_count)
 	file, size, made := description_make(scratch_text(left_name, "_", right_name), columns[:count])
 	if !made {
 		return fail("join: the new record has ", u64(size), " bytes, the limit is ", u64(module.RECORD_SIZE_LIMIT), "; choose fewer fields with columns()")
 	}
 	rows := 0
-	for a in 0 ..< left.rows {
+
+	for a in 0..<left.rows {
 		key := row_field(table_row(left, arguments[0], a), left_item)
-		for b in 0 ..< right.rows {
+
+		for b in 0..<right.rows {
 			rows += int(console_condition.values_compare(key, row_field(table_row(right, arguments[1], b), right_item)) == 0)
 		}
 	}
+
 	bytes := table_bytes(rows * int(size))
 	if bytes == nil && rows > 0 {
 		return fail("join: the line has no room for ", i64(rows), " rows")
 	}
 	place := 0
-	for a in 0 ..< left.rows {
+
+	for a in 0..<left.rows {
 		row_left := table_row(left, arguments[0], a)
-		key := row_field(row_left, left_item)
-		for b in 0 ..< right.rows {
+		key      := row_field(row_left, left_item)
+
+		for b in 0..<right.rows {
 			row_right := table_row(right, arguments[1], b)
 			if console_condition.values_compare(key, row_field(row_right, right_item)) != 0 {
 				continue
 			}
+
 			for column in columns[:count] {
-				source := column.side == 0 ? row_left : row_right
-				width := module.field_size(console_results.column_field(column))
+				source := column.side == 0 ?row_left: row_right
+				width  := module.field_size(console_results.column_field(column))
 				copy(bytes[place + int(column.offset):][:width], source[column.from:][:width])
 			}
+
 			place += int(size)
 		}
 	}
+
 	return {kind = .Table, record = bytes, file = file, detail = 1}
 }
 
@@ -675,14 +697,17 @@ table_columns :: proc "contextless" (arguments: []Value) -> Value {
 	}
 	columns: [COLUMN_CAPACITY]Column
 	count := 0
-	rest := arguments[1].text
+	rest  := arguments[1].text
+
 	for len(rest) > 0 {
 		end := 0
+
 		for end < len(rest) && rest[end] != ' ' && rest[end] != ',' {
 			end += 1
 		}
+
 		name := rest[:end]
-		rest = rest[min(end + 1, len(rest)):]
+		rest  = rest[min(end + 1, len(rest)):]
 		if name == "" {
 			continue
 		}
@@ -696,8 +721,9 @@ table_columns :: proc "contextless" (arguments: []Value) -> Value {
 			return fail("columns: the field ", name, " has a type or a kind that names nothing")
 		}
 		columns[count] = column
-		count += 1
+		count         += 1
 	}
+
 	if count == 0 {
 		return fail("columns: no field is named; the fields are ", field_names(table))
 	}
@@ -709,13 +735,16 @@ table_columns :: proc "contextless" (arguments: []Value) -> Value {
 	if bytes == nil && table.rows > 0 {
 		return fail("columns: the line has no room for ", i64(table.rows), " rows")
 	}
-	for index in 0 ..< table.rows {
+
+	for index in 0..<table.rows {
 		row := table_row(table, arguments[0], index)
+
 		for column in columns[:count] {
 			width := module.field_size(console_results.column_field(column))
 			copy(bytes[index * int(size) + int(column.offset):][:width], row[column.from:][:width])
 		}
 	}
+
 	return {kind = .Table, record = bytes, file = file, detail = 1}
 }
 
@@ -726,8 +755,8 @@ table_first :: proc "contextless" (arguments: []Value) -> Value {
 	table := table_of(arguments[0]) or {
 		return fail("first: the table has no valid description")
 	}
-	kept := clamp(int(arguments[1].integer), 0, table.rows)
-	result := arguments[0]
+	kept         := clamp(int(arguments[1].integer), 0, table.rows)
+	result       := arguments[0]
 	result.record = result.record[:kept * table.size]
 	return result
 }
@@ -736,8 +765,8 @@ table_skip :: proc "contextless" (arguments: []Value) -> Value {
 	table := table_of(arguments[0]) or {
 		return fail("skip: the table has no valid description")
 	}
-	skipped := arguments[1].integer <= 0 ? 0 : arguments[1].integer >= i64(table.rows) ? table.rows : int(arguments[1].integer)
-	result := arguments[0]
+	skipped      := arguments[1].integer <= 0 ?0: arguments[1].integer >= i64(table.rows) ?table.rows: int(arguments[1].integer)
+	result       := arguments[0]
 	result.record = result.record[skipped * table.size:]
 	return result
 }
@@ -772,13 +801,13 @@ Table_Buffer :: struct {
 		address:  uintptr,
 		capacity: u64, // In records.
 	},
-	size:  int,
+	size: int,
 }
 
 table_buffer :: proc "contextless" (file: []u8, detail: u32) -> (buffer: Table_Buffer) {
 	described, _ := module.record_type(file, detail)
-	buffer.size = int(described.size)
-	start := (table_used + 7) &~ 7
+	buffer.size   = int(described.size)
+	start        := (table_used + 7) &~ 7
 	if buffer.size == 0 || start > len(table_memory) {
 		return buffer
 	}
@@ -793,8 +822,8 @@ table_take :: proc "contextless" (item: ^Command, buffer: ^Table_Buffer, count: 
 		return fail("the result of ", item.name, " has ", count, " records; ", buffer.slice.capacity, " fit in the memory of the line")
 	}
 	// The records stay where the export wrote them: the line keeps them.
-	start := (table_used + 7) &~ 7
+	start     := (table_used + 7) &~ 7
 	table_used = start + int(count) * buffer.size
-	bytes := table_memory[start:table_used]
+	bytes     := table_memory[start:table_used]
 	return {kind = .Table, record = bytes, file = item.file, detail = item.function.result_detail}
 }

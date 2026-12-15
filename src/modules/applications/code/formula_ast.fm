@@ -99,13 +99,13 @@ Stmt_Kind :: enum u8 {
 
 // Closed set of binary codec outcomes.
 Codec_Error :: enum u8 {
-	Ok             = 0,
+	Ok = 0,
 	Buffer_Too_Small = 1,
-	Bad_Magic      = 2,
-	Bad_Version    = 3,
-	Truncated      = 4,
-	Trailing_Bytes = 5,
-	Bad_Data       = 6,
+	Bad_Magic        = 2,
+	Bad_Version      = 3,
+	Truncated        = 4,
+	Trailing_Bytes   = 5,
+	Bad_Data         = 6,
 }
 
 // One named, typed member: a procedure parameter, struct field, or enum variant.
@@ -118,51 +118,51 @@ Member :: struct {
 
 // One structured statement inside a procedure body.
 Stmt :: struct {
-	kind:          Stmt_Kind,
-	target:        [IDENT_LIMIT]u8,
-	target_len:    u8,
-	type_text:     [TYPE_LIMIT]u8,
-	type_len:      u8,
-	expr:          [EXPR_LIMIT]u8,
-	expr_len:      u8,
-	body_expr:     [EXPR_LIMIT]u8,
+	kind:       Stmt_Kind,
+	target:     [IDENT_LIMIT]u8,
+	target_len: u8,
+	type_text:  [TYPE_LIMIT]u8,
+	type_len:   u8,
+	expr:       [EXPR_LIMIT]u8,
+	expr_len:   u8,
+	body_expr:  [EXPR_LIMIT]u8,
 	body_expr_len: u8,
 }
 
 // One top-level Formula declaration.
 Decl :: struct {
-	kind:             Decl_Kind,
-	name:             [IDENT_LIMIT]u8,
-	name_len:         u8,
-	hash:             [32]u8,
+	kind:     Decl_Kind,
+	name:     [IDENT_LIMIT]u8,
+	name_len: u8,
+	hash:     [32]u8,
 	// Proc fields.
-	params:           [MAX_PARAMS]Member,
-	param_count:      u8,
-	return_type:      [TYPE_LIMIT]u8,
-	return_type_len:  u8,
-	stmts:            [MAX_STMTS]Stmt,
-	stmt_count:       u16,
+	params:      [MAX_PARAMS]Member,
+	param_count: u8,
+	return_type: [TYPE_LIMIT]u8,
+	return_type_len: u8,
+	stmts:      [MAX_STMTS]Stmt,
+	stmt_count: u16,
 	// Struct fields.
-	fields:           [MAX_FIELDS]Member,
-	field_count:      u8,
+	fields:      [MAX_FIELDS]Member,
+	field_count: u8,
 	// Enum fields.
 	backing_type:     [TYPE_LIMIT]u8,
 	backing_type_len: u8,
 	variants:         [MAX_VARIANTS]Member,
 	variant_count:    u8,
 	// Const fields.
-	const_type:       [TYPE_LIMIT]u8,
-	const_type_len:   u8,
-	const_value:      [EXPR_LIMIT]u8,
-	const_value_len:  u8,
+	const_type:      [TYPE_LIMIT]u8,
+	const_type_len:  u8,
+	const_value:     [EXPR_LIMIT]u8,
+	const_value_len: u8,
 }
 
 // Complete fixed-capacity Formula module AST. Keep in module static memory.
 Formula_Module :: struct {
 	module_name:     [IDENT_LIMIT]u8,
 	module_name_len: u8,
-	decls:           [MAX_DECLS]Decl,
-	decl_count:      u16,
+	decls:      [MAX_DECLS]Decl,
+	decl_count: u16,
 }
 
 // --- Text accessors and validation ---
@@ -251,11 +251,12 @@ stmt_kind_tag :: proc "contextless" (kind: Stmt_Kind) -> string {
 
 // is_builtin_type reports whether base_type is a Formula built-in primitive type.
 is_builtin_type :: proc "contextless" (base_type: string) -> bool {
-	for i in 0 ..< BUILTIN_TYPE_COUNT {
+	for i in 0..<BUILTIN_TYPE_COUNT {
 		if BUILTIN_TYPES[i] == base_type {
 			return true
 		}
 	}
+
 	return base_type == "rune" || base_type == "uint" || base_type == "uintptr" || base_type == "byte" || base_type == "any"
 }
 
@@ -263,6 +264,7 @@ is_builtin_type :: proc "contextless" (base_type: string) -> bool {
 // modifiers from a Formula type annotation to yield its base type identifier.
 strip_type_prefixes :: proc "contextless" (s: string) -> string {
 	i := 0
+
 	for i < len(s) {
 		if i + 1 < len(s) && s[i] == '[' && s[i + 1] == ']' {
 			i += 2
@@ -272,6 +274,7 @@ strip_type_prefixes :: proc "contextless" (s: string) -> string {
 			break
 		}
 	}
+
 	return s[i:]
 }
 
@@ -284,13 +287,15 @@ ident_valid :: proc "contextless" (s: string) -> bool {
 	if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_') {
 		return false
 	}
-	for i in 1 ..< len(s) {
+
+	for i in 1..<len(s) {
 		ch := s[i]
 		ok := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
 		if !ok {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -305,8 +310,9 @@ type_text_valid :: proc "contextless" (s: string, allow_empty: bool) -> bool {
 		return false
 	}
 	has_ident_char := false
-	for i in 0 ..< len(s) {
-		ch := s[i]
+
+	for i in 0..<len(s) {
+		ch       := s[i]
 		is_alpha := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
 		is_digit := ch >= '0' && ch <= '9'
 		is_type_punct := ch == '[' || ch == ']' || ch == '^' || ch == '.' || ch == '$' || ch == '(' || ch == ')' || ch == ',' || ch == ' '
@@ -317,6 +323,7 @@ type_text_valid :: proc "contextless" (s: string, allow_empty: bool) -> bool {
 			has_ident_char = true
 		}
 	}
+
 	return has_ident_char
 }
 
@@ -328,18 +335,20 @@ expr_text_valid :: proc "contextless" (s: string, allow_empty: bool) -> bool {
 	if len(s) > EXPR_LIMIT {
 		return false
 	}
-	for i in 0 ..< len(s) {
+
+	for i in 0..<len(s) {
 		if s[i] < 0x20 || s[i] > 0x7E {
 			return false
 		}
 	}
+
 	return true
 }
 
 @(private = "file")
 copy_ident :: proc "contextless" (dst: ^[IDENT_LIMIT]u8, dst_len: ^u8, src: string) {
 	dst^ = {}
-	n := min(len(src), IDENT_LIMIT)
+	n   := min(len(src), IDENT_LIMIT)
 	copy(dst[:n], src[:n])
 	dst_len^ = u8(n)
 }
@@ -347,7 +356,7 @@ copy_ident :: proc "contextless" (dst: ^[IDENT_LIMIT]u8, dst_len: ^u8, src: stri
 @(private = "file")
 copy_type :: proc "contextless" (dst: ^[TYPE_LIMIT]u8, dst_len: ^u8, src: string) {
 	dst^ = {}
-	n := min(len(src), TYPE_LIMIT)
+	n   := min(len(src), TYPE_LIMIT)
 	copy(dst[:n], src[:n])
 	dst_len^ = u8(n)
 }
@@ -355,7 +364,7 @@ copy_type :: proc "contextless" (dst: ^[TYPE_LIMIT]u8, dst_len: ^u8, src: string
 @(private = "file")
 copy_expr :: proc "contextless" (dst: ^[EXPR_LIMIT]u8, dst_len: ^u8, src: string) {
 	dst^ = {}
-	n := min(len(src), EXPR_LIMIT)
+	n   := min(len(src), EXPR_LIMIT)
 	copy(dst[:n], src[:n])
 	dst_len^ = u8(n)
 }
@@ -368,7 +377,7 @@ hash_feed_len_bytes :: proc "contextless" (h: ^blake3.Hasher, data: string) {
 	byte_order.write_u16_little_endian(len_buf[:], 0, u16(len(data)))
 	blake3.hasher_update(h, len_buf[:])
 	if len(data) > 0 {
-		blake3.hasher_update(h, transmute([]u8)data)
+		blake3.hasher_update(h, transmute([]u8) data)
 	}
 }
 
@@ -376,26 +385,29 @@ hash_feed_len_bytes :: proc "contextless" (h: ^blake3.Hasher, data: string) {
 // declaration's canonical structure (excluding its own display name so renaming
 // preserves content identity).
 decl_recompute_hash :: proc "contextless" (decl: ^Decl) {
-	h := blake3.hasher_make()
+	h      := blake3.hasher_make()
 	domain := DECL_HASH_DOMAIN
-	blake3.hasher_update(&h, transmute([]u8)domain)
-	tag := [1]u8{u8(decl.kind)}
+	blake3.hasher_update(&h, transmute([]u8) domain)
+	tag := [1]u8 {u8(decl.kind)}
 	blake3.hasher_update(&h, tag[:])
 
 	switch decl.kind {
 	case .Proc:
-		cnt := [1]u8{decl.param_count}
+		cnt := [1]u8 {decl.param_count}
 		blake3.hasher_update(&h, cnt[:])
-		for i in 0 ..< int(decl.param_count) {
+
+		for i in 0..<int(decl.param_count) {
 			hash_feed_len_bytes(&h, member_type_str(&decl.params[i]))
 		}
+
 		hash_feed_len_bytes(&h, decl_return_type_str(decl))
 		scnt: [2]u8
 		byte_order.write_u16_little_endian(scnt[:], 0, decl.stmt_count)
 		blake3.hasher_update(&h, scnt[:])
-		for i in 0 ..< int(decl.stmt_count) {
-			s := &decl.stmts[i]
-			sk := [1]u8{u8(s.kind)}
+
+		for i in 0..<int(decl.stmt_count) {
+			s  := &decl.stmts[i]
+			sk := [1]u8 {u8(s.kind)}
 			blake3.hasher_update(&h, sk[:])
 			hash_feed_len_bytes(&h, stmt_target_str(s))
 			hash_feed_len_bytes(&h, stmt_type_str(s))
@@ -403,17 +415,19 @@ decl_recompute_hash :: proc "contextless" (decl: ^Decl) {
 			hash_feed_len_bytes(&h, stmt_body_str(s))
 		}
 	case .Struct:
-		cnt := [1]u8{decl.field_count}
+		cnt := [1]u8 {decl.field_count}
 		blake3.hasher_update(&h, cnt[:])
-		for i in 0 ..< int(decl.field_count) {
+
+		for i in 0..<int(decl.field_count) {
 			hash_feed_len_bytes(&h, member_name_str(&decl.fields[i]))
 			hash_feed_len_bytes(&h, member_type_str(&decl.fields[i]))
 		}
 	case .Enum:
 		hash_feed_len_bytes(&h, decl_backing_type_str(decl))
-		cnt := [1]u8{decl.variant_count}
+		cnt := [1]u8 {decl.variant_count}
 		blake3.hasher_update(&h, cnt[:])
-		for i in 0 ..< int(decl.variant_count) {
+
+		for i in 0..<int(decl.variant_count) {
 			hash_feed_len_bytes(&h, member_name_str(&decl.variants[i]))
 			hash_feed_len_bytes(&h, member_type_str(&decl.variants[i]))
 		}
@@ -429,23 +443,26 @@ decl_recompute_hash :: proc "contextless" (decl: ^Decl) {
 hash_hex_prefix :: proc "contextless" (digest: [32]u8, out: []u8, hex_chars: int) -> string {
 	@(rodata)
 	HEX := "0123456789abcdef"
-	n := min(hex_chars, min(len(out), 64))
-	for i in 0 ..< n {
-		b := digest[i / 2]
-		nib := (i & 1) == 0 ? (b >> 4) : (b & 0x0F)
+	n   := min(hex_chars, min(len(out), 64))
+
+	for i in 0..<n {
+		b     := digest[i / 2]
+		nib   := (i & 1) == 0 ? (b >> 4): (b & 0x0F)
 		out[i] = HEX[nib]
 	}
+
 	return string(out[:n])
 }
 
 // --- Module seeding and declaration lookup ---
 
 module_find_decl :: proc "contextless" (mod: ^Formula_Module, name: string) -> (index: int, found: bool) {
-	for i in 0 ..< int(mod.decl_count) {
+	for i in 0..<int(mod.decl_count) {
 		if decl_name_str(&mod.decls[i]) == name {
 			return i, true
 		}
 	}
+
 	return -1, false
 }
 
@@ -526,16 +543,16 @@ module_add_decl :: proc "contextless" (mod: ^Formula_Module, kind: Decl_Kind, na
 	if _, exists := module_find_decl(mod, name); exists {
 		return -1, false
 	}
-	idx := int(mod.decl_count)
-	d := &mod.decls[idx]
-	d^ = {}
+	idx   := int(mod.decl_count)
+	d     := &mod.decls[idx]
+	d^     = {}
 	d.kind = kind
 	copy_ident(&d.name, &d.name_len, name)
 
 	switch kind {
 	case .Proc:
 		copy_type(&d.return_type, &d.return_type_len, "int")
-		d.stmt_count = 1
+		d.stmt_count    = 1
 		d.stmts[0].kind = .Return
 		copy_expr(&d.stmts[0].expr, &d.stmts[0].expr_len, "0")
 	case .Struct:
@@ -562,9 +579,11 @@ module_delete_decl :: proc "contextless" (mod: ^Formula_Module, decl_idx: int) -
 		return false
 	}
 	last := int(mod.decl_count) - 1
-	for i in decl_idx ..< last {
+
+	for i in decl_idx..<last {
 		mod.decls[i] = mod.decls[i + 1]
 	}
+
 	mod.decls[last] = {}
 	mod.decl_count -= 1
 	return true
@@ -580,7 +599,7 @@ module_move_decl :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, del
 	}
 	tmp := mod.decls[decl_idx]
 	mod.decls[decl_idx] = mod.decls[target]
-	mod.decls[target] = tmp
+	mod.decls[target]   = tmp
 	return target, true
 }
 
@@ -608,11 +627,13 @@ decl_add_param :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, name:
 	if !ident_valid(name) || !type_text_valid(type_text, false) {
 		return -1, false
 	}
-	for i in 0 ..< int(d.param_count) {
+
+	for i in 0..<int(d.param_count) {
 		if member_name_str(&d.params[i]) == name {
 			return -1, false
 		}
 	}
+
 	idx := int(d.param_count)
 	copy_ident(&d.params[idx].name, &d.params[idx].name_len, name)
 	copy_type(&d.params[idx].type_text, &d.params[idx].type_len, type_text)
@@ -630,9 +651,11 @@ decl_delete_param :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, pa
 		return false
 	}
 	last := int(d.param_count) - 1
-	for i in param_idx ..< last {
+
+	for i in param_idx..<last {
 		d.params[i] = d.params[i + 1]
 	}
+
 	d.params[last] = {}
 	d.param_count -= 1
 	decl_recompute_hash(d)
@@ -653,7 +676,7 @@ decl_move_param :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, para
 	}
 	tmp := d.params[param_idx]
 	d.params[param_idx] = d.params[target]
-	d.params[target] = tmp
+	d.params[target]    = tmp
 	decl_recompute_hash(d)
 	return target, true
 }
@@ -666,11 +689,13 @@ decl_rename_param :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, pa
 	if d.kind != .Proc || param_idx < 0 || param_idx >= int(d.param_count) {
 		return false
 	}
-	for i in 0 ..< int(d.param_count) {
+
+	for i in 0..<int(d.param_count) {
 		if i != param_idx && member_name_str(&d.params[i]) == new_name {
 			return false
 		}
 	}
+
 	copy_ident(&d.params[param_idx].name, &d.params[param_idx].name_len, new_name)
 	return true
 }
@@ -714,11 +739,13 @@ decl_add_field :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, name:
 	if !ident_valid(name) || !type_text_valid(type_text, false) {
 		return -1, false
 	}
-	for i in 0 ..< int(d.field_count) {
+
+	for i in 0..<int(d.field_count) {
 		if member_name_str(&d.fields[i]) == name {
 			return -1, false
 		}
 	}
+
 	idx := int(d.field_count)
 	copy_ident(&d.fields[idx].name, &d.fields[idx].name_len, name)
 	copy_type(&d.fields[idx].type_text, &d.fields[idx].type_len, type_text)
@@ -736,9 +763,11 @@ decl_delete_field :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, fi
 		return false
 	}
 	last := int(d.field_count) - 1
-	for i in field_idx ..< last {
+
+	for i in field_idx..<last {
 		d.fields[i] = d.fields[i + 1]
 	}
+
 	d.fields[last] = {}
 	d.field_count -= 1
 	decl_recompute_hash(d)
@@ -759,7 +788,7 @@ decl_move_field :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, fiel
 	}
 	tmp := d.fields[field_idx]
 	d.fields[field_idx] = d.fields[target]
-	d.fields[target] = tmp
+	d.fields[target]    = tmp
 	decl_recompute_hash(d)
 	return target, true
 }
@@ -772,11 +801,13 @@ decl_rename_field :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, fi
 	if d.kind != .Struct || field_idx < 0 || field_idx >= int(d.field_count) {
 		return false
 	}
-	for i in 0 ..< int(d.field_count) {
+
+	for i in 0..<int(d.field_count) {
 		if i != field_idx && member_name_str(&d.fields[i]) == new_name {
 			return false
 		}
 	}
+
 	copy_ident(&d.fields[field_idx].name, &d.fields[field_idx].name_len, new_name)
 	decl_recompute_hash(d)
 	return true
@@ -821,11 +852,13 @@ decl_add_variant :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, nam
 	if !ident_valid(name) || len(value_text) > TYPE_LIMIT || !expr_text_valid(value_text, true) {
 		return -1, false
 	}
-	for i in 0 ..< int(d.variant_count) {
+
+	for i in 0..<int(d.variant_count) {
 		if member_name_str(&d.variants[i]) == name {
 			return -1, false
 		}
 	}
+
 	idx := int(d.variant_count)
 	copy_ident(&d.variants[idx].name, &d.variants[idx].name_len, name)
 	copy_type(&d.variants[idx].type_text, &d.variants[idx].type_len, value_text)
@@ -843,9 +876,11 @@ decl_delete_variant :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, 
 		return false
 	}
 	last := int(d.variant_count) - 1
-	for i in var_idx ..< last {
+
+	for i in var_idx..<last {
 		d.variants[i] = d.variants[i + 1]
 	}
+
 	d.variants[last] = {}
 	d.variant_count -= 1
 	decl_recompute_hash(d)
@@ -866,7 +901,7 @@ decl_move_variant :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, va
 	}
 	tmp := d.variants[var_idx]
 	d.variants[var_idx] = d.variants[target]
-	d.variants[target] = tmp
+	d.variants[target]  = tmp
 	decl_recompute_hash(d)
 	return target, true
 }
@@ -879,11 +914,13 @@ decl_rename_variant :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, 
 	if d.kind != .Enum || var_idx < 0 || var_idx >= int(d.variant_count) {
 		return false
 	}
-	for i in 0 ..< int(d.variant_count) {
+
+	for i in 0..<int(d.variant_count) {
 		if i != var_idx && member_name_str(&d.variants[i]) == new_name {
 			return false
 		}
 	}
+
 	copy_ident(&d.variants[var_idx].name, &d.variants[var_idx].name_len, new_name)
 	decl_recompute_hash(d)
 	return true
@@ -942,11 +979,13 @@ decl_insert_stmt :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, aft
 		return -1, false
 	}
 	insert_at := clamp(after_idx + 1, 0, int(d.stmt_count))
+
 	for i := int(d.stmt_count); i > insert_at; i -= 1 {
 		d.stmts[i] = d.stmts[i - 1]
 	}
-	s := &d.stmts[insert_at]
-	s^ = {}
+
+	s     := &d.stmts[insert_at]
+	s^     = {}
 	s.kind = kind
 	switch kind {
 	case .Return:
@@ -985,9 +1024,11 @@ decl_delete_stmt :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, stm
 		return false
 	}
 	last := int(d.stmt_count) - 1
-	for i in stmt_idx ..< last {
+
+	for i in stmt_idx..<last {
 		d.stmts[i] = d.stmts[i + 1]
 	}
+
 	d.stmts[last] = {}
 	d.stmt_count -= 1
 	decl_recompute_hash(d)
@@ -1008,7 +1049,7 @@ decl_move_stmt :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, stmt_
 	}
 	tmp := d.stmts[stmt_idx]
 	d.stmts[stmt_idx] = d.stmts[target]
-	d.stmts[target] = tmp
+	d.stmts[target]   = tmp
 	decl_recompute_hash(d)
 	return target, true
 }
@@ -1173,7 +1214,8 @@ emit_decl_source :: proc "contextless" (w: ^Source_Writer, d: ^Decl) {
 	case .Proc:
 		sw_put(w, decl_name_str(d))
 		sw_put(w, " :: proc(")
-		for i in 0 ..< int(d.param_count) {
+
+		for i in 0..<int(d.param_count) {
 			if i > 0 {
 				sw_put(w, ", ")
 			}
@@ -1181,26 +1223,31 @@ emit_decl_source :: proc "contextless" (w: ^Source_Writer, d: ^Decl) {
 			sw_put(w, ": ")
 			sw_put(w, member_type_str(&d.params[i]))
 		}
+
 		sw_put(w, ")")
 		if d.return_type_len > 0 {
 			sw_put(w, " -> ")
 			sw_put(w, decl_return_type_str(d))
 		}
 		sw_put(w, " {\n")
-		for i in 0 ..< int(d.stmt_count) {
+
+		for i in 0..<int(d.stmt_count) {
 			emit_stmt_source(w, &d.stmts[i])
 		}
+
 		sw_put(w, "}\n")
 	case .Struct:
 		sw_put(w, decl_name_str(d))
 		sw_put(w, " :: struct {\n")
-		for i in 0 ..< int(d.field_count) {
+
+		for i in 0..<int(d.field_count) {
 			sw_put(w, "    ")
 			sw_put(w, member_name_str(&d.fields[i]))
 			sw_put(w, ": ")
 			sw_put(w, member_type_str(&d.fields[i]))
 			sw_put(w, ",\n")
 		}
+
 		sw_put(w, "}\n")
 	case .Enum:
 		sw_put(w, decl_name_str(d))
@@ -1210,7 +1257,8 @@ emit_decl_source :: proc "contextless" (w: ^Source_Writer, d: ^Decl) {
 			sw_put(w, decl_backing_type_str(d))
 		}
 		sw_put(w, " {\n")
-		for i in 0 ..< int(d.variant_count) {
+
+		for i in 0..<int(d.variant_count) {
 			sw_put(w, "    ")
 			sw_put(w, member_name_str(&d.variants[i]))
 			if d.variants[i].type_len > 0 {
@@ -1219,6 +1267,7 @@ emit_decl_source :: proc "contextless" (w: ^Source_Writer, d: ^Decl) {
 			}
 			sw_put(w, ",\n")
 		}
+
 		sw_put(w, "}\n")
 	case .Const:
 		sw_put(w, decl_name_str(d))
@@ -1236,13 +1285,14 @@ emit_decl_source :: proc "contextless" (w: ^Source_Writer, d: ^Decl) {
 
 // decl_format_signature formats a one-line hover signature for d into out.
 decl_format_signature :: proc "contextless" (d: ^Decl, out: []u8) -> string {
-	w := Source_Writer{buf = out}
+	w := Source_Writer {buf = out}
 	switch d.kind {
 	case .Proc:
 		sw_put(&w, "proc ")
 		sw_put(&w, decl_name_str(d))
 		sw_put(&w, "(")
-		for i in 0 ..< int(d.param_count) {
+
+		for i in 0..<int(d.param_count) {
 			if i > 0 {
 				sw_put(&w, ", ")
 			}
@@ -1250,6 +1300,7 @@ decl_format_signature :: proc "contextless" (d: ^Decl, out: []u8) -> string {
 			sw_put(&w, ": ")
 			sw_put(&w, member_type_str(&d.params[i]))
 		}
+
 		sw_put(&w, ")")
 		if d.return_type_len > 0 {
 			sw_put(&w, " -> ")
@@ -1259,7 +1310,8 @@ decl_format_signature :: proc "contextless" (d: ^Decl, out: []u8) -> string {
 		sw_put(&w, "struct ")
 		sw_put(&w, decl_name_str(d))
 		sw_put(&w, " { ")
-		for i in 0 ..< min(int(d.field_count), 4) {
+
+		for i in 0..<min(int(d.field_count), 4) {
 			if i > 0 {
 				sw_put(&w, ", ")
 			}
@@ -1267,6 +1319,7 @@ decl_format_signature :: proc "contextless" (d: ^Decl, out: []u8) -> string {
 			sw_put(&w, ": ")
 			sw_put(&w, member_type_str(&d.fields[i]))
 		}
+
 		if d.field_count > 4 {
 			sw_put(&w, ", ...")
 		}
@@ -1279,12 +1332,14 @@ decl_format_signature :: proc "contextless" (d: ^Decl, out: []u8) -> string {
 			sw_put(&w, decl_backing_type_str(d))
 		}
 		sw_put(&w, " { ")
-		for i in 0 ..< min(int(d.variant_count), 4) {
+
+		for i in 0..<min(int(d.variant_count), 4) {
 			if i > 0 {
 				sw_put(&w, ", ")
 			}
 			sw_put(&w, member_name_str(&d.variants[i]))
 		}
+
 		if d.variant_count > 4 {
 			sw_put(&w, ", ...")
 		}
@@ -1307,7 +1362,7 @@ formula_emit_decl :: proc "contextless" (d: ^Decl, out: []u8) -> (written: int, 
 	if len(out) == 0 || d == nil {
 		return 0, false
 	}
-	w := Source_Writer{buf = out}
+	w := Source_Writer {buf = out}
 	emit_decl_source(&w, d)
 	if w.overflow {
 		return 0, false
@@ -1320,14 +1375,16 @@ formula_emit_module :: proc "contextless" (mod: ^Formula_Module, out: []u8) -> (
 	if len(out) == 0 {
 		return 0, false
 	}
-	w := Source_Writer{buf = out}
+	w := Source_Writer {buf = out}
 	sw_put(&w, "#module ")
 	sw_put(&w, module_name_str(mod))
 	sw_put(&w, "\n")
-	for i in 0 ..< int(mod.decl_count) {
+
+	for i in 0..<int(mod.decl_count) {
 		sw_put(&w, "\n")
 		emit_decl_source(&w, &mod.decls[i])
 	}
+
 	if w.overflow {
 		return 0, false
 	}
@@ -1350,7 +1407,7 @@ bw_u8 :: proc "contextless" (w: ^Bin_Writer, v: u8) {
 		return
 	}
 	w.buf[w.pos] = v
-	w.pos += 1
+	w.pos       += 1
 }
 
 @(private = "file")
@@ -1390,7 +1447,7 @@ formula_encode :: proc "contextless" (mod: ^Formula_Module, out: []u8) -> (writt
 	if len(out) < FORMULA_CODEC_HEADER_BYTES {
 		return 0, .Buffer_Too_Small
 	}
-	w := Bin_Writer{buf = out}
+	w := Bin_Writer {buf = out}
 	copy(w.buf[0:8], FORMULA_CODEC_MAGIC)
 	w.pos = 8
 	bw_u32(&w, FORMULA_CODEC_VERSION)
@@ -1398,20 +1455,23 @@ formula_encode :: proc "contextless" (mod: ^Formula_Module, out: []u8) -> (writt
 	bw_u16(&w, 0) // Reserved flags.
 	bw_str(&w, module_name_str(mod))
 
-	for i in 0 ..< int(mod.decl_count) {
+	for i in 0..<int(mod.decl_count) {
 		d := &mod.decls[i]
 		bw_u8(&w, u8(d.kind))
 		bw_str(&w, decl_name_str(d))
 		switch d.kind {
 		case .Proc:
 			bw_u8(&w, d.param_count)
-			for p in 0 ..< int(d.param_count) {
+
+			for p in 0..<int(d.param_count) {
 				bw_str(&w, member_name_str(&d.params[p]))
 				bw_str(&w, member_type_str(&d.params[p]))
 			}
+
 			bw_str(&w, decl_return_type_str(d))
 			bw_u16(&w, d.stmt_count)
-			for s_idx in 0 ..< int(d.stmt_count) {
+
+			for s_idx in 0..<int(d.stmt_count) {
 				s := &d.stmts[s_idx]
 				bw_u8(&w, u8(s.kind))
 				bw_str(&w, stmt_target_str(s))
@@ -1421,14 +1481,16 @@ formula_encode :: proc "contextless" (mod: ^Formula_Module, out: []u8) -> (writt
 			}
 		case .Struct:
 			bw_u8(&w, d.field_count)
-			for f in 0 ..< int(d.field_count) {
+
+			for f in 0..<int(d.field_count) {
 				bw_str(&w, member_name_str(&d.fields[f]))
 				bw_str(&w, member_type_str(&d.fields[f]))
 			}
 		case .Enum:
 			bw_str(&w, decl_backing_type_str(d))
 			bw_u8(&w, d.variant_count)
-			for v in 0 ..< int(d.variant_count) {
+
+			for v in 0..<int(d.variant_count) {
 				bw_str(&w, member_name_str(&d.variants[v]))
 				bw_str(&w, member_type_str(&d.variants[v]))
 			}
@@ -1437,6 +1499,7 @@ formula_encode :: proc "contextless" (mod: ^Formula_Module, out: []u8) -> (writt
 			bw_str(&w, decl_const_value_str(d))
 		}
 	}
+
 	if w.overflow {
 		return 0, .Buffer_Too_Small
 	}
@@ -1454,7 +1517,7 @@ br_u8 :: proc "contextless" (r: ^Bin_Reader) -> (v: u8, ok: bool) {
 	if r.pos + 1 > len(r.buf) {
 		return 0, false
 	}
-	v = r.buf[r.pos]
+	v      = r.buf[r.pos]
 	r.pos += 1
 	return v, true
 }
@@ -1464,7 +1527,7 @@ br_u16 :: proc "contextless" (r: ^Bin_Reader) -> (v: u16, ok: bool) {
 	if r.pos + 2 > len(r.buf) {
 		return 0, false
 	}
-	v = byte_order.read_u16_little_endian(r.buf, r.pos)
+	v      = byte_order.read_u16_little_endian(r.buf, r.pos)
 	r.pos += 2
 	return v, true
 }
@@ -1474,7 +1537,7 @@ br_u32 :: proc "contextless" (r: ^Bin_Reader) -> (v: u32, ok: bool) {
 	if r.pos + 4 > len(r.buf) {
 		return 0, false
 	}
-	v = byte_order.read_u32_little_endian(r.buf, r.pos)
+	v      = byte_order.read_u32_little_endian(r.buf, r.pos)
 	r.pos += 4
 	return v, true
 }
@@ -1485,7 +1548,7 @@ br_str :: proc "contextless" (r: ^Bin_Reader, limit: int) -> (s: string, ok: boo
 	if !len_ok || int(slen) > limit || r.pos + int(slen) > len(r.buf) {
 		return "", false
 	}
-	s = string(r.buf[r.pos:r.pos + int(slen)])
+	s      = string(r.buf[r.pos:r.pos + int(slen)])
 	r.pos += int(slen)
 	return s, true
 }
@@ -1533,7 +1596,7 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 	if string(data[0:8]) != FORMULA_CODEC_MAGIC {
 		return .Bad_Magic
 	}
-	r := Bin_Reader{buf = data, pos = 8}
+	r := Bin_Reader {buf = data, pos = 8}
 	ver := br_u32(&r) or {
 		return .Truncated
 	}
@@ -1541,7 +1604,7 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 		return .Bad_Version
 	}
 	decl_count, dc_ok := br_u16(&r)
-	flags, fl_ok := br_u16(&r)
+	flags, fl_ok      := br_u16(&r)
 	if !dc_ok || !fl_ok {
 		return .Truncated
 	}
@@ -1559,7 +1622,7 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 	copy_ident(&out.module_name, &out.module_name_len, mname)
 	out.decl_count = decl_count
 
-	for i in 0 ..< int(decl_count) {
+	for i in 0..<int(decl_count) {
 		d := &out.decls[i]
 		kb := br_u8(&r) or {
 			return .Truncated
@@ -1585,7 +1648,8 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 				return .Bad_Data
 			}
 			d.param_count = pc
-			for p in 0 ..< int(pc) {
+
+			for p in 0..<int(pc) {
 				pn, pn_ok := br_str(&r, IDENT_LIMIT)
 				pt, pt_ok := br_str(&r, TYPE_LIMIT)
 				if !pn_ok || !pt_ok {
@@ -1597,6 +1661,7 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 				copy_ident(&d.params[p].name, &d.params[p].name_len, pn)
 				copy_type(&d.params[p].type_text, &d.params[p].type_len, pt)
 			}
+
 			rt := br_str(&r, TYPE_LIMIT) or {
 				return .Truncated
 			}
@@ -1611,16 +1676,17 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 				return .Bad_Data
 			}
 			d.stmt_count = sc
-			for s_idx in 0 ..< int(sc) {
+
+			for s_idx in 0..<int(sc) {
 				sb := br_u8(&r) or {
 					return .Truncated
 				}
 				sk := stmt_kind_from_byte(sb) or {
 					return .Bad_Data
 				}
-				st, st_ok := br_str(&r, IDENT_LIMIT)
+				st, st_ok   := br_str(&r, IDENT_LIMIT)
 				sty, sty_ok := br_str(&r, TYPE_LIMIT)
-				se, se_ok := br_str(&r, EXPR_LIMIT)
+				se, se_ok   := br_str(&r, EXPR_LIMIT)
 				sbo, sbo_ok := br_str(&r, EXPR_LIMIT)
 				if !st_ok || !sty_ok || !se_ok || !sbo_ok {
 					return .Truncated
@@ -1628,7 +1694,7 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 				if !type_text_valid(sty, true) || !expr_text_valid(se, true) || !expr_text_valid(sbo, true) {
 					return .Bad_Data
 				}
-				s := &d.stmts[s_idx]
+				s     := &d.stmts[s_idx]
 				s.kind = sk
 				copy_ident(&s.target, &s.target_len, st)
 				copy_type(&s.type_text, &s.type_len, sty)
@@ -1643,7 +1709,8 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 				return .Bad_Data
 			}
 			d.field_count = fc
-			for f in 0 ..< int(fc) {
+
+			for f in 0..<int(fc) {
 				fn, fn_ok := br_str(&r, IDENT_LIMIT)
 				ft, ft_ok := br_str(&r, TYPE_LIMIT)
 				if !fn_ok || !ft_ok {
@@ -1670,7 +1737,8 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 				return .Bad_Data
 			}
 			d.variant_count = vc
-			for v in 0 ..< int(vc) {
+
+			for v in 0..<int(vc) {
 				vn, vn_ok := br_str(&r, IDENT_LIMIT)
 				vv, vv_ok := br_str(&r, TYPE_LIMIT)
 				if !vn_ok || !vv_ok {

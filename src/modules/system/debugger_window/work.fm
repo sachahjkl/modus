@@ -32,22 +32,22 @@ Job_Request :: struct {
 // found. Only the job reads and writes it, but for the two handles that
 // the window writes before its first ask.
 Service :: struct {
-	image_handle:   system.Handle, // The grant Image.
-	image_size:     u64,
-	root_handle:    system.Handle, // The grant of the root ring.
-	checked:        bool, // The boot image holds the service, and each record has the size of its description.
-	broken:         bool, // The check failed: no later job tries again.
-	file:           []u8, // The file of the service in the boot image: the description of its exports.
+	image_handle: system.Handle, // The grant Image.
+	image_size:   u64,
+	root_handle:  system.Handle, // The grant of the root ring.
+	checked:      bool, // The boot image holds the service, and each record has the size of its description.
+	broken:       bool, // The check failed: no later job tries again.
+	file:         []u8, // The file of the service in the boot image: the description of its exports.
 	export_indexes: [Export]u32,
 	requests:       ring.Ring,
 	connection:     system.Call_Connection,
 	connected:      bool,
-	lost:           bool, // A connection was lost: the next one says that the service answers again.
-	connect_tag:    u32,
+	lost:        bool, // A connection was lost: the next one says that the service answers again.
+	connect_tag: u32,
 	// The last sentence of a refusal that the log has: a read again that
 	// fails each period writes its line once.
-	last_refusal:   [STATUS_BYTES]u8,
-	last_count:     int,
+	last_refusal: [STATUS_BYTES]u8,
+	last_count:   int,
 }
 
 service: Service
@@ -96,9 +96,9 @@ service_reach :: proc "contextless" (view: ^Debugger_View) -> bool {
 	if !service.checked {
 		if problem := service_check(); problem != "" {
 			service.broken = true
-			view.reached = false
+			view.reached   = false
 			status_set(view, true, problem)
-			system.log_fact(.Info, Service_Not_Reached{problem = value_kinds.text_field(problem, SERVICE_PROBLEM_FIELD_BYTES)})
+			system.log_fact(.Info, Service_Not_Reached {problem = value_kinds.text_field(problem, SERVICE_PROBLEM_FIELD_BYTES)})
 			return false
 		}
 		service.checked = true
@@ -112,7 +112,7 @@ service_reach :: proc "contextless" (view: ^Debugger_View) -> bool {
 	if outcome != .Succeeded {
 		view.reached = false
 		buffer: [STATUS_BYTES]u8
-		writer := sentence.Writer{buffer = buffer[:]}
+		writer := sentence.Writer {buffer = buffer[:]}
 		sentence.write_part(&writer, "the root service gave no connection to the service debugger: ")
 		record := errors.completion_record(refused.values)
 		if record.kind != i64(errors.Kind.None) {
@@ -130,7 +130,7 @@ service_reach :: proc "contextless" (view: ^Debugger_View) -> bool {
 		status_set(view, false, "the service debugger answers again")
 	}
 	service.last_count = 0
-	system.log_fact(.Info, Window_Ready{exports = u64(len(Export))})
+	system.log_fact(.Info, Window_Ready {exports = u64(len(Export))})
 	return true
 }
 
@@ -147,6 +147,7 @@ service_check :: proc "contextless" () -> (problem: string) {
 	if service.file == nil {
 		return "the boot image has no module debugger"
 	}
+
 	for export in Export {
 		index := module.export_find(service.file, export_names[export])
 		function, described := module.function(service.file, index)
@@ -159,6 +160,7 @@ service_check :: proc "contextless" () -> (problem: string) {
 		}
 		service.export_indexes[export] = index
 	}
+
 	if service.root_handle == 0 {
 		return "this process has no ring to the root service"
 	}
@@ -176,11 +178,11 @@ service_check :: proc "contextless" () -> (problem: string) {
 connection_lost :: proc "contextless" (view: ^Debugger_View) {
 	system.call_connection_end(&service.connection)
 	service.connected, service.lost = false, true
-	view.reached = false
+	view.reached  = false
 	view.attached = false
 	view_tables_clear(view)
 	view.memory_place_count = 0
-	view.process_count = 0
+	view.process_count      = 0
 }
 
 // refusal_say puts the sentence of a refusal on the status line, and on
@@ -189,7 +191,7 @@ refusal_say :: proc "contextless" (view: ^Debugger_View, text: string) {
 	status_set(view, true, text)
 	if text != string(service.last_refusal[:service.last_count]) {
 		service.last_count = copy(service.last_refusal[:], text)
-		system.log_fact(.Info, Call_Refused{}, text)
+		system.log_fact(.Info, Call_Refused {}, text)
 	}
 }
 
@@ -202,11 +204,11 @@ call :: proc "contextless" (view: ^Debugger_View, export: Export, arguments: []i
 		return 0, false
 	}
 	error: errors.Error_Record
-	deadline := system.answer_deadline(system.time())
+	deadline        := system.answer_deadline(system.time())
 	result, outcome := system.call_isolated(&service.connection, service.file, service.export_indexes[export], arguments, &error, false, rows, deadline)
 	if outcome != .Succeeded {
 		buffer: [STATUS_BYTES]u8
-		writer := sentence.Writer{buffer = buffer[:]}
+		writer := sentence.Writer {buffer = buffer[:]}
 		sentence.export_error_text(&writer, service.file, service.export_indexes[export], "debugger", &error, outcome)
 		if system.connection_to_renew(outcome) {
 			connection_lost(view)
@@ -268,7 +270,7 @@ tables_read :: proc "contextless" (view: ^Debugger_View) {
 		view.thread_count = 0
 		return
 	}
-	view.thread_count = min(count, THREAD_ROWS)
+	view.thread_count  = min(count, THREAD_ROWS)
 	view.thread_chosen = min(view.thread_chosen, max(view.thread_count - 1, 0))
 	view.break_count, view.register_count = 0, 0
 	if breaks, read := call(view, .Breaks, nil, bytes_of(view.break_rows[:])); read {
@@ -280,7 +282,7 @@ tables_read :: proc "contextless" (view: ^Debugger_View) {
 	if !thread_can_be_read(view) {
 		return
 	}
-	thread := [1]isolated.Argument{{integer = u64(thread_number(view))}}
+	thread := [1]isolated.Argument {{integer = u64(thread_number(view))}}
 	if view.registers_shown {
 		if registers, read := call(view, .Registers, thread[:], bytes_of(view.register_rows[:])); read {
 			view.register_count = min(registers, REGISTER_ROWS)
@@ -291,7 +293,7 @@ tables_read :: proc "contextless" (view: ^Debugger_View) {
 		view.frame_count = min(frames, FRAME_ROWS)
 	}
 	view.frame_chosen = min(view.frame_chosen, max(view.frame_count - 1, 0))
-	place := [2]isolated.Argument{{integer = u64(thread_number(view))}, {integer = u64(view.frame_chosen)}}
+	place := [2]isolated.Argument {{integer = u64(thread_number(view))}, {integer = u64(view.frame_chosen)}}
 	// A frame with no debug object has no variable and no line: the two
 	// exports fail, and the cards say that they have nothing.
 	kept = status_keep(view)
@@ -312,8 +314,8 @@ memory_read :: proc "contextless" (view: ^Debugger_View) -> bool {
 	if !view.attached || view.memory_place_count == 0 {
 		return false
 	}
-	place := string(view.memory_place[:view.memory_place_count])
-	arguments := [2]isolated.Argument{{text = transmute([]u8)place}, {integer = MEMORY_BYTES}}
+	place     := string(view.memory_place[:view.memory_place_count])
+	arguments := [2]isolated.Argument {{text = transmute([]u8) place}, {integer = MEMORY_BYTES}}
 	count := call(view, .Memory, arguments[:], bytes_of(view.memory_rows[:])) or {
 		return false
 	}
@@ -368,7 +370,7 @@ act_run :: proc "contextless" (view: ^Debugger_View, act: ^Queued_Act) {
 	case .Registers_Toggle:
 		view.registers_shown = !view.registers_shown
 		tables_read(view)
-		system.log_fact(.Info, Variables_Card_Shown{rows = u64(view.registers_shown ? view.register_count : view.variable_count), card = value_kinds.text_field(view.registers_shown ? "the registers" : "the variables", CARD_WORDS_FIELD_BYTES)})
+		system.log_fact(.Info, Variables_Card_Shown {rows = u64(view.registers_shown ?view.register_count: view.variable_count), card = value_kinds.text_field(view.registers_shown ?"the registers": "the variables", CARD_WORDS_FIELD_BYTES)})
 	}
 }
 
@@ -377,19 +379,19 @@ attach :: proc "contextless" (view: ^Debugger_View, name: string) {
 		return
 	}
 	rows: [1]Attached
-	arguments := [1]isolated.Argument{{text = transmute([]u8)name}}
+	arguments := [1]isolated.Argument {{text = transmute([]u8) name}}
 	count, ok := call(view, .Attach, arguments[:], bytes_of(rows[:]))
 	if !ok || count != 1 {
 		return
 	}
-	view.attached, view.attached_row = true, rows[0]
+	view.attached, view.attached_row      = true, rows[0]
 	view.thread_chosen, view.frame_chosen = 0, 0
 	view.memory_place_count = 0
 	status_set(view, false, "attached to ", system.name_of(view.attached_row.process[:]), ": ", view.attached_row.threads, " threads, ", view.attached_row.described, " of ", view.attached_row.modules, " modules with a debug object")
 	tables_read(view)
 	// The line comes after the first read: the window shows the threads
 	// when a reader of the log sees it.
-	system.log_fact(.Info, Attached_To{debugged_process = process_field(view.attached_row.process[:])})
+	system.log_fact(.Info, Attached_To {debugged_process = process_field(view.attached_row.process[:])})
 }
 
 detach :: proc "contextless" (view: ^Debugger_View) {
@@ -406,7 +408,7 @@ detach :: proc "contextless" (view: ^Debugger_View) {
 	processes_read(view)
 	status_restore(view, &kept)
 	if detached {
-		system.log_fact(.Info, Detached_From{debugged_process = process_field(rows[0].process[:])})
+		system.log_fact(.Info, Detached_From {debugged_process = process_field(rows[0].process[:])})
 	}
 }
 
@@ -416,13 +418,13 @@ thread_act :: proc "contextless" (view: ^Debugger_View, export: Export, words: s
 	if view.thread_count == 0 {
 		return
 	}
-	number := thread_number(view)
-	arguments := [1]isolated.Argument{{integer = u64(number)}}
-	count := call(view, export, export == .Continue_All ? nil : arguments[:], bytes_of(scratch_rows[:])) or {
+	number    := thread_number(view)
+	arguments := [1]isolated.Argument {{integer = u64(number)}}
+	count := call(view, export, export == .Continue_All ? nil: arguments[:], bytes_of(scratch_rows[:])) or {
 		tables_read(view)
 		return
 	}
-	pending: string = count > 0 && scratch_rows[0].pending != 0 ? PENDING_WORDS : ""
+	pending: string = count > 0 && scratch_rows[0].pending != 0 ?PENDING_WORDS: ""
 	if export == .Continue_All {
 		status_set(view, false, words)
 	} else {
@@ -430,9 +432,9 @@ thread_act :: proc "contextless" (view: ^Debugger_View, export: Export, words: s
 	}
 	tables_read(view)
 	if export == .Continue_All {
-		system.log_fact(.Info, Act_On_Each_Thread{act = value_kinds.text_field(words, ACT_WORDS_FIELD_BYTES)})
+		system.log_fact(.Info, Act_On_Each_Thread {act = value_kinds.text_field(words, ACT_WORDS_FIELD_BYTES)})
 	} else {
-		system.log_fact(.Info, Act_On_Thread{thread = number, act = value_kinds.text_field(words, ACT_WORDS_FIELD_BYTES), pending = value_kinds.text_field(pending, PENDING_WORDS_FIELD_BYTES)})
+		system.log_fact(.Info, Act_On_Thread {thread = number, act = value_kinds.text_field(words, ACT_WORDS_FIELD_BYTES), pending = value_kinds.text_field(pending, PENDING_WORDS_FIELD_BYTES)})
 	}
 }
 
@@ -444,7 +446,7 @@ thread_choose :: proc "contextless" (view: ^Debugger_View, index: int) {
 	}
 	view.thread_chosen, view.frame_chosen = clamp(index, 0, view.thread_count - 1), 0
 	tables_read(view)
-	system.log_fact(.Info, Thread_Chosen{thread = thread_number(view)})
+	system.log_fact(.Info, Thread_Chosen {thread = thread_number(view)})
 }
 
 // frame_choose chooses a frame of the chosen thread: a click on its row,
@@ -455,7 +457,7 @@ frame_choose :: proc "contextless" (view: ^Debugger_View, index: int) {
 	tables_read(view)
 	if view.frame_chosen < view.frame_count {
 		row := &view.frame_rows[view.frame_chosen]
-		system.log_fact(.Info, Frame_Chosen{frame = row.frame, thread = thread_number(view), variables = u64(view.variable_count), source_lines = u64(view.source_count), procedure = value_kinds.text_field(system.name_of(row.procedure[:]), PROCEDURE_FIELD_BYTES)})
+		system.log_fact(.Info, Frame_Chosen {frame = row.frame, thread = thread_number(view), variables = u64(view.variable_count), source_lines = u64(view.source_count), procedure = value_kinds.text_field(system.name_of(row.procedure[:]), PROCEDURE_FIELD_BYTES)})
 	}
 }
 
@@ -464,14 +466,14 @@ frame_choose :: proc "contextless" (view: ^Debugger_View, index: int) {
 // window computes no address. It gives false when the service refused.
 break_at_place :: proc "contextless" (view: ^Debugger_View, place: string) -> bool {
 	rows: [BREAK_ROWS]Break_Row
-	arguments := [1]isolated.Argument{{text = transmute([]u8)place}}
-	_, ok := call(view, .Break_At, arguments[:], bytes_of(rows[:]))
+	arguments := [1]isolated.Argument {{text = transmute([]u8) place}}
+	_, ok     := call(view, .Break_At, arguments[:], bytes_of(rows[:]))
 	if ok {
 		status_set(view, false, "a breakpoint at ", place)
 	}
 	tables_read(view)
 	if ok {
-		system.log_fact(.Info, Breakpoint_Placed{}, place)
+		system.log_fact(.Info, Breakpoint_Placed {}, place)
 	}
 	return ok
 }
@@ -506,14 +508,14 @@ break_at_source_row :: proc "contextless" (view: ^Debugger_View, index: int) {
 // break_remove removes the breakpoint with a number.
 break_remove :: proc "contextless" (view: ^Debugger_View, number: i64) {
 	rows: [BREAK_ROWS]Break_Row
-	arguments := [1]isolated.Argument{{integer = u64(number)}}
-	_, ok := call(view, .Break_Remove, arguments[:], bytes_of(rows[:]))
+	arguments := [1]isolated.Argument {{integer = u64(number)}}
+	_, ok     := call(view, .Break_Remove, arguments[:], bytes_of(rows[:]))
 	if ok {
 		status_set(view, false, "removed the breakpoint ", number)
 	}
 	tables_read(view)
 	if ok {
-		system.log_fact(.Info, Breakpoint_Removed{breakpoint = number})
+		system.log_fact(.Info, Breakpoint_Removed {breakpoint = number})
 	}
 }
 
@@ -543,15 +545,15 @@ place_watch :: proc "contextless" (view: ^Debugger_View, text: string) {
 	}
 	place, length := watch_place_and_length(text)
 	rows: [BREAK_ROWS]Break_Row
-	arguments := [2]isolated.Argument{{text = transmute([]u8)place}, {integer = u64(length)}}
-	_, ok := call(view, .Watch, arguments[:], bytes_of(rows[:]))
+	arguments := [2]isolated.Argument {{text = transmute([]u8) place}, {integer = u64(length)}}
+	_, ok     := call(view, .Watch, arguments[:], bytes_of(rows[:]))
 	if ok {
 		status_set(view, false, "a watch of ", length, " bytes at ", place)
 		view.place_taken = true
 	}
 	tables_read(view)
 	if ok {
-		system.log_fact(.Info, Watch_Placed{watch_length = value_kinds.Size_In_Bytes(length)}, place)
+		system.log_fact(.Info, Watch_Placed {watch_length = value_kinds.Size_In_Bytes(length)}, place)
 	}
 }
 
@@ -565,6 +567,6 @@ place_memory :: proc "contextless" (view: ^Debugger_View, place: string) {
 	if memory_read(view) {
 		shown_place := string(view.memory_place[:view.memory_place_count])
 		status_set(view, false, "the memory at ", shown_place, ": ", u64(view.memory_count), " rows of 16 bytes")
-		system.log_fact(.Info, Memory_Shown{rows = u64(view.memory_count)}, shown_place)
+		system.log_fact(.Info, Memory_Shown {rows = u64(view.memory_count)}, shown_place)
 	}
 }

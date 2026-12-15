@@ -10,8 +10,9 @@ Usb_Kit_Files :: [len(USB_KIT_NAMES)]string
 
 usb_kit_manifest :: proc(arena: ^memory.Arena, files: Usb_Kit_Files) -> (string, bool) {
 	text := ""
+
 	for name, i in USB_KIT_NAMES {
-		file := files[i]
+		file        := files[i]
 		info, issue := os.lstat(file, memory.arena_allocator(arena))
 		if issue != .None || info.type != .Regular || info.size == 0 {
 			err_fmt(arena, "modustool: the USB kit needs a nonempty regular file at {}\n", file)
@@ -27,6 +28,7 @@ usb_kit_manifest :: proc(arena: ^memory.Arena, files: Usb_Kit_Files) -> (string,
 		}
 		text = fmt_arena(arena, "{}{}  {}\n", text, digest, name) or { return "", false }
 	}
+
 	return text, true
 }
 
@@ -41,11 +43,13 @@ usb_kit_directory_ok :: proc(arena: ^memory.Arena, directory: string) -> bool {
 usb_kit_check :: proc(arena: ^memory.Arena, directory: string) -> bool {
 	if !usb_kit_directory_ok(arena, directory) do return false
 	files: Usb_Kit_Files
+
 	for name, i in USB_KIT_NAMES {
 		files[i] = join_path(arena, directory, name) or { return false }
 	}
-	expected := usb_kit_manifest(arena, files) or { return false }
-	list := join_path(arena, directory, "SHA256SUMS") or { return false }
+
+	expected    := usb_kit_manifest(arena, files) or { return false }
+	list        := join_path(arena, directory, "SHA256SUMS") or { return false }
 	info, issue := os.lstat(list, memory.arena_allocator(arena))
 	if issue != .None || info.type != .Regular || info.size != i64(len(expected)) {
 		err_fmt(arena, "modustool: {} is missing or has the wrong format\n", list)
@@ -65,7 +69,6 @@ usb_kit_create :: proc(arena: ^memory.Arena, directory: string, sources: Usb_Kit
 	return usb_kit_publish(arena, directory, sources, manifest)
 }
 
-
 usb_kit_publish :: proc(arena: ^memory.Arena, directory: string, sources: Usb_Kit_Files, manifest: string) -> bool {
 	if !usb_kit_directory_ok(arena, directory) do return false
 	// A single mkdir reserves the name even when two builds choose it together.
@@ -80,11 +83,13 @@ usb_kit_publish :: proc(arena: ^memory.Arena, directory: string, sources: Usb_Ki
 			for path in created {
 				if len(path) > 0 && os.remove(path) != .None do err_fmt(arena, "modustool: cannot remove {}\n", path)
 			}
+
 			if os.remove(directory) != .None do err_fmt(arena, "modustool: cannot remove {}\n", directory)
 		}
 	}
+
 	for name, i in USB_KIT_NAMES {
-		target := join_path(arena, directory, name) or { return false }
+		target        := join_path(arena, directory, name) or { return false }
 		source, issue := os.open(sources[i], {.Read})
 		if issue != .None {
 			err_fmt(arena, "modustool: cannot open {}\n", sources[i])
@@ -98,8 +103,9 @@ usb_kit_publish :: proc(arena: ^memory.Arena, directory: string, sources: Usb_Ki
 			return false
 		}
 	}
+
 	list := join_path(arena, directory, "SHA256SUMS") or { return false }
-	text := io.slice_reader_make(transmute([]u8)manifest)
+	text := io.slice_reader_make(transmute([]u8) manifest)
 	if !write_exclusive(list, io.slice_reader_to_reader(&text), os.Permissions_Default_File, &created[len(USB_KIT_NAMES)]) {
 		err_fmt(arena, "modustool: cannot write {}\n", list)
 		return false
@@ -111,7 +117,7 @@ usb_kit_publish :: proc(arena: ^memory.Arena, directory: string, sources: Usb_Ki
 cmd_usb_kit :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	directory := opts.positional[0]
 	if opts.command == .Usb_Kit_Create {
-		sources := Usb_Kit_Files{"build/tool/work/machine/usb/modus-usb.img", "build/tool/modustool", "docs/INSTALL.md"}
+		sources := Usb_Kit_Files {"build/tool/work/machine/usb/modus-usb.img", "build/tool/modustool", "docs/INSTALL.md"}
 		if !usb_kit_create(arena, directory, sources) do return EXIT_FAILURE
 	} else if !usb_kit_check(arena, directory) {
 		return EXIT_FAILURE

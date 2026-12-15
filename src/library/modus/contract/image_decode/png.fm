@@ -19,7 +19,7 @@ build_target :: #import "base:target"
 #import "modus:contract/enum_word"
 
 // Standard 8-byte PNG file signature.
-PNG_SIGNATURE :: [8]u8{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+PNG_SIGNATURE :: [8]u8 {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
 
 // Supported PNG color types (bit depth 8).
 Png_Color_Type :: enum u8 {
@@ -41,8 +41,8 @@ Png_Filter :: enum u8 {
 
 // Closed set of RFC 1951 DEFLATE block compression types.
 Deflate_Block_Kind :: enum u8 {
-	Stored          = 0,
-	Fixed_Huffman   = 1,
+	Stored        = 0,
+	Fixed_Huffman = 1,
 	Dynamic_Huffman = 2,
 }
 
@@ -101,7 +101,7 @@ Deflate_Huffman :: struct {
 // Working memory placed in caller-provided scratch for PNG decoding (~88 KiB).
 @(private)
 Png_Workspace :: struct {
-	window:        [DEFLATE_WINDOW_SIZE]u8,
+	window: [DEFLATE_WINDOW_SIZE]u8,
 	inline_previous_row: [PNG_INLINE_ROW_BYTES]u8,
 	inline_current_row:  [PNG_INLINE_ROW_BYTES]u8,
 	inline_raw_row:      [1 + PNG_INLINE_ROW_BYTES]u8,
@@ -133,7 +133,7 @@ png_minimum_scratch_bytes :: proc "contextless" (row_bytes: int) -> u64 {
 
 // IEEE 802.3 CRC-32 lookup table.
 @(rodata, private)
-PNG_CRC32_TABLE := [256]u32{
+PNG_CRC32_TABLE := [256]u32 {
 	0x00000000, 0x77073096, 0xEE0E612C, 0x990951BA, 0x076DC419, 0x706AF48F, 0xE963A535, 0x9E6495A3,
 	0x0EDB8832, 0x79DCB8A4, 0xE0D5E91E, 0x97D2D988, 0x09B64C2B, 0x7EB17CBD, 0xE7B82D07, 0x90BF1D91,
 	0x1DB71064, 0x6AB020F2, 0xF3B97148, 0x84BE41DE, 0x1ADAD47D, 0x6DDDE4EB, 0xF4D4B551, 0x83D385C7,
@@ -170,11 +170,13 @@ PNG_CRC32_TABLE := [256]u32{
 
 // png_crc32 computes the IEEE 802.3 CRC-32 over chunk type and payload bytes.
 png_crc32 :: proc "contextless" (bytes: []u8) -> u32 #no_bounds_check {
-	crc := u32(0xFFFFFFFF)
+	crc   := u32(0xFFFFFFFF)
 	table := &PNG_CRC32_TABLE
+
 	for b in bytes {
 		crc = table[(crc ~ u32(b)) & 0xFF] ~ (crc >> 8)
 	}
+
 	return ~crc
 }
 
@@ -184,16 +186,20 @@ adler32_update :: proc "contextless" (s1_in, s2_in: u32, bytes: []u8) -> (s1, s2
 	MOD_ADLER :: 65521
 	s1, s2 = s1_in, s2_in
 	index := 0
+
 	for index < len(bytes) {
 		// Process up to 5552 bytes before modulo so s2 never overflows u32.
 		chunk_end := min(index + 5552, len(bytes))
-		for ; index < chunk_end; index += 1 {
+
+		for; index < chunk_end; index += 1 {
 			s1 += u32(bytes[index])
 			s2 += s1
 		}
+
 		s1 %= MOD_ADLER
 		s2 %= MOD_ADLER
 	}
+
 	return s1, s2
 }
 
@@ -215,9 +221,9 @@ adler32_byte :: #force_inline proc "contextless" (s1_in, s2_in: u32, b: u8) -> (
 // Parsed PNG header metadata validated across all chunks before pixel decode.
 @(private)
 Png_Metadata :: struct {
-	width:            u32,
-	height:           u32,
-	color_type:       Png_Color_Type,
+	width:      u32,
+	height:     u32,
+	color_type: Png_Color_Type,
 	bytes_per_pixel:  int,
 	row_bytes:        int,
 	output_bytes:     u64,
@@ -228,9 +234,9 @@ Png_Metadata :: struct {
 	palette_count:    int,
 	has_trns:         bool,
 	trns_gray:        u8,
-	trns_r:           u8,
-	trns_g:           u8,
-	trns_b:           u8,
+	trns_r: u8,
+	trns_g: u8,
+	trns_b: u8,
 }
 
 @(private)
@@ -261,13 +267,15 @@ png_parse_chunks :: proc "contextless" (bytes: []u8, ws: ^Png_Workspace) -> (met
 	if len(bytes) == 0 {
 		return {}, .Truncated
 	}
-	sig := PNG_SIGNATURE
+	sig       := PNG_SIGNATURE
 	check_len := min(len(bytes), len(sig))
-	for i in 0 ..< check_len {
+
+	for i in 0..<check_len {
 		if bytes[i] != sig[i] {
 			return {}, .Bad_Magic
 		}
 	}
+
 	if len(bytes) < len(sig) {
 		return {}, .Truncated
 	}
@@ -277,13 +285,13 @@ png_parse_chunks :: proc "contextless" (bytes: []u8, ws: ^Png_Workspace) -> (met
 		}
 	}
 
-	offset := len(sig)
-	seen_ihdr := false
-	seen_plte := false
-	seen_trns := false
-	seen_idat := false
+	offset     := len(sig)
+	seen_ihdr  := false
+	seen_plte  := false
+	seen_trns  := false
+	seen_idat  := false
 	ended_idat := false
-	seen_iend := false
+	seen_iend  := false
 
 	for offset < len(bytes) {
 		if len(bytes) - offset < 12 {
@@ -297,11 +305,11 @@ png_parse_chunks :: proc "contextless" (bytes: []u8, ws: ^Png_Workspace) -> (met
 		if u64(offset) + total_chunk > u64(len(bytes)) {
 			return {}, .Truncated
 		}
-		type_offset := offset + 4
-		data_offset := offset + 8
-		data_end := data_offset + int(chunk_len)
+		type_offset  := offset + 4
+		data_offset  := offset + 8
+		data_end     := data_offset + int(chunk_len)
 		expected_crc := byte_order.read_u32_big_endian(bytes, data_end)
-		actual_crc := png_crc32(bytes[type_offset:data_end])
+		actual_crc   := png_crc32(bytes[type_offset:data_end])
 		if actual_crc != expected_crc {
 			return {}, .Checksum_Mismatch
 		}
@@ -310,16 +318,16 @@ png_parse_chunks :: proc "contextless" (bytes: []u8, ws: ^Png_Workspace) -> (met
 			if seen_ihdr || offset != len(sig) || chunk_len != 13 {
 				return {}, .Corrupt_Stream
 			}
-			width := byte_order.read_u32_big_endian(bytes, data_offset)
+			width  := byte_order.read_u32_big_endian(bytes, data_offset)
 			height := byte_order.read_u32_big_endian(bytes, data_offset + 4)
 			output_bytes := validate_dimensions(width, height) or dim_refusal {
 				return {}, dim_refusal
 			}
-			bit_depth := bytes[data_offset + 8]
-			color_word := bytes[data_offset + 9]
-			compression := bytes[data_offset + 10]
+			bit_depth     := bytes[data_offset + 8]
+			color_word    := bytes[data_offset + 9]
+			compression   := bytes[data_offset + 10]
 			filter_method := bytes[data_offset + 11]
-			interlace := bytes[data_offset + 12]
+			interlace     := bytes[data_offset + 12]
 
 			color_type := png_color_type_of_word(color_word) or {
 				return {}, .Corrupt_Stream
@@ -336,15 +344,15 @@ png_parse_chunks :: proc "contextless" (bytes: []u8, ws: ^Png_Workspace) -> (met
 			if interlace != 0 {
 				return {}, .Corrupt_Stream
 			}
-			bpp := png_bytes_per_pixel(color_type)
-			row_bytes := int(width) * bpp
-			meta.width = width
+			bpp        := png_bytes_per_pixel(color_type)
+			row_bytes  := int(width) * bpp
+			meta.width  = width
 			meta.height = height
-			meta.color_type = color_type
+			meta.color_type      = color_type
 			meta.bytes_per_pixel = bpp
-			meta.row_bytes = row_bytes
-			meta.output_bytes = output_bytes
-			meta.expected_raw = u64(height) * u64(1 + row_bytes)
+			meta.row_bytes       = row_bytes
+			meta.output_bytes    = output_bytes
+			meta.expected_raw    = u64(height) * u64(1 + row_bytes)
 			seen_ihdr = true
 		} else if !seen_ihdr {
 			return {}, .Corrupt_Stream
@@ -359,10 +367,10 @@ png_parse_chunks :: proc "contextless" (bytes: []u8, ws: ^Png_Workspace) -> (met
 				return {}, .Corrupt_Stream
 			}
 			count := int(chunk_len / 3)
-			meta.has_palette = true
+			meta.has_palette   = true
 			meta.palette_count = count
 			if ws != nil {
-				for i in 0 ..< count {
+				for i in 0..<count {
 					ws.palette[i][0] = bytes[data_offset + i * 3]
 					ws.palette[i][1] = bytes[data_offset + i * 3 + 1]
 					ws.palette[i][2] = bytes[data_offset + i * 3 + 2]
@@ -379,7 +387,7 @@ png_parse_chunks :: proc "contextless" (bytes: []u8, ws: ^Png_Workspace) -> (met
 					return {}, .Corrupt_Stream
 				}
 				if ws != nil {
-					for i in 0 ..< int(chunk_len) {
+					for i in 0..<int(chunk_len) {
 						ws.palette_alpha[i] = bytes[data_offset + i]
 					}
 				}
@@ -399,7 +407,7 @@ png_parse_chunks :: proc "contextless" (bytes: []u8, ws: ^Png_Workspace) -> (met
 				return {}, .Corrupt_Stream
 			}
 			meta.has_trns = true
-			seen_trns = true
+			seen_trns     = true
 		} else if chunk_type_equals(bytes, type_offset, 'I', 'D', 'A', 'T') {
 			if ended_idat {
 				return {}, .Corrupt_Stream
@@ -446,11 +454,11 @@ png_probe :: proc "contextless" (bytes: []u8) -> (header: Image_Header, refusal:
 	meta := png_parse_chunks(bytes, nil) or parse_refusal {
 		return {}, parse_refusal
 	}
-	return Image_Header{
-		format                = .Png,
-		width                 = meta.width,
-		height                = meta.height,
-		output_bytes          = meta.output_bytes,
+	return Image_Header {
+		format       = .Png,
+		width        = meta.width,
+		height       = meta.height,
+		output_bytes = meta.output_bytes,
 		minimum_scratch_bytes = png_minimum_scratch_bytes(meta.row_bytes),
 	}, .None
 }
@@ -472,7 +480,7 @@ Idat_Cursor :: struct {
 
 @(private)
 idat_cursor_init :: proc "contextless" (bytes: []u8, first_idat_start: int) -> Idat_Cursor {
-	cursor := Idat_Cursor{bytes = bytes, chunk_start = first_idat_start}
+	cursor := Idat_Cursor {bytes = bytes, chunk_start = first_idat_start}
 	idat_cursor_enter_chunk(&cursor)
 	return cursor
 }
@@ -488,7 +496,7 @@ idat_cursor_enter_chunk :: proc "contextless" (cursor: ^Idat_Cursor) {
 			cursor.exhausted = true
 			return
 		}
-		chunk_len := int(byte_order.read_u32_big_endian(cursor.bytes, cursor.chunk_start))
+		chunk_len      := int(byte_order.read_u32_big_endian(cursor.bytes, cursor.chunk_start))
 		cursor.data_pos = cursor.chunk_start + 8
 		cursor.data_end = cursor.data_pos + chunk_len
 		if chunk_len > 0 {
@@ -523,7 +531,7 @@ idat_refill_bits :: #force_inline proc "contextless" (cursor: ^Idat_Cursor, need
 			return
 		}
 		cursor.bit_buffer |= u64(b) << cursor.bit_count
-		cursor.bit_count += 8
+		cursor.bit_count  += 8
 	}
 }
 
@@ -539,7 +547,7 @@ idat_read_bits :: #force_inline proc "contextless" (cursor: ^Idat_Cursor, count:
 	mask := (u64(1) << count) - 1
 	value = u32(cursor.bit_buffer & mask)
 	cursor.bit_buffer >>= count
-	cursor.bit_count -= count
+	cursor.bit_count   -= count
 	return value, true
 }
 
@@ -547,7 +555,7 @@ idat_read_bits :: #force_inline proc "contextless" (cursor: ^Idat_Cursor, count:
 idat_align_to_byte :: #force_inline proc "contextless" (cursor: ^Idat_Cursor) {
 	drop := cursor.bit_count & 7
 	cursor.bit_buffer >>= drop
-	cursor.bit_count -= drop
+	cursor.bit_count   -= drop
 }
 
 @(private)
@@ -555,7 +563,7 @@ idat_read_aligned_byte :: #force_inline proc "contextless" (cursor: ^Idat_Cursor
 	if cursor.bit_count >= 8 {
 		b = u8(cursor.bit_buffer & 0xFF)
 		cursor.bit_buffer >>= 8
-		cursor.bit_count -= 8
+		cursor.bit_count   -= 8
 		return b, true
 	}
 	return idat_next_byte(cursor)
@@ -564,11 +572,13 @@ idat_read_aligned_byte :: #force_inline proc "contextless" (cursor: ^Idat_Cursor
 @(private)
 reverse_bits :: #force_inline proc "contextless" (code: u32, length: u32) -> u32 {
 	result := u32(0)
-	v := code
-	for _ in 0 ..< length {
+	v      := code
+
+	for _ in 0..<length {
 		result = (result << 1) | (v & 1)
-		v >>= 1
+		v    >>= 1
 	}
+
 	return result
 }
 
@@ -576,13 +586,14 @@ reverse_bits :: #force_inline proc "contextless" (code: u32, length: u32) -> u32
 // symbol bit lengths. Rejects oversubscribed trees.
 @(private)
 deflate_huffman_build :: proc "contextless" (table: ^Deflate_Huffman, lengths: []u8) -> bool #no_bounds_check {
-	table.fast = {}
-	table.bl_count = {}
+	table.fast       = {}
+	table.bl_count   = {}
 	table.first_code = {}
-	table.offset = {}
-	table.max_bits = 0
+	table.offset     = {}
+	table.max_bits   = 0
 
 	max_bits := u32(0)
+
 	for length in lengths {
 		if length > DEFLATE_MAX_BITS {
 			return false
@@ -594,6 +605,7 @@ deflate_huffman_build :: proc "contextless" (table: ^Deflate_Huffman, lengths: [
 			}
 		}
 	}
+
 	table.max_bits = max_bits
 	if max_bits == 0 {
 		return true
@@ -601,9 +613,10 @@ deflate_huffman_build :: proc "contextless" (table: ^Deflate_Huffman, lengths: [
 
 	// Verify Kraft inequality: tree must not be oversubscribed.
 	left := i32(1)
-	for bits in u32(1) ..= max_bits {
+
+	for bits in u32(1)..=max_bits {
 		left <<= 1
-		left -= i32(table.bl_count[bits])
+		left  -= i32(table.bl_count[bits])
 		if left < 0 {
 			return false
 		}
@@ -613,34 +626,37 @@ deflate_huffman_build :: proc "contextless" (table: ^Deflate_Huffman, lengths: [
 	running_offset := u32(0)
 	next_code: [DEFLATE_MAX_BITS + 1]u32
 	next_offset: [DEFLATE_MAX_BITS + 1]u32
-	for bits in u32(1) ..= DEFLATE_MAX_BITS {
+
+	for bits in u32(1)..=DEFLATE_MAX_BITS {
 		code = (code + table.bl_count[bits - 1]) << 1
 		table.first_code[bits] = code
-		next_code[bits] = code
-		table.offset[bits] = running_offset
-		next_offset[bits] = running_offset
-		running_offset += table.bl_count[bits]
+		next_code[bits]        = code
+		table.offset[bits]     = running_offset
+		next_offset[bits]      = running_offset
+		running_offset        += table.bl_count[bits]
 	}
 
 	for length, sym in lengths {
 		if length == 0 {
 			continue
 		}
-		bits := u32(length)
+		bits     := u32(length)
 		sym_code := next_code[bits]
 		next_code[bits] += 1
 		table.symbols[next_offset[bits]] = u16(sym)
 		next_offset[bits] += 1
 
 		if bits <= DEFLATE_FAST_BITS {
-			rev := reverse_bits(sym_code, bits)
+			rev   := reverse_bits(sym_code, bits)
 			entry := u16((bits << 12) | u32(sym))
-			step := u32(1) << bits
+			step  := u32(1) << bits
+
 			for slot := rev; slot < DEFLATE_FAST_SIZE; slot += step {
 				table.fast[slot] = entry
 			}
 		}
 	}
+
 	return true
 }
 
@@ -659,90 +675,99 @@ deflate_huffman_decode :: #force_inline proc "contextless" (cursor: ^Idat_Cursor
 		bits := u32(fast_entry >> 12)
 		if cursor.bit_count >= bits {
 			cursor.bit_buffer >>= bits
-			cursor.bit_count -= bits
+			cursor.bit_count   -= bits
 			return fast_entry & 0x0FFF, true
 		}
 		return 0, false
 	}
 	// Canonical slow path for 10..15-bit codes (or invalid bit sequences).
 	code := u32(0)
-	for bits in u32(1) ..= table.max_bits {
+
+	for bits in u32(1)..=table.max_bits {
 		if cursor.bit_count < bits {
 			return 0, false
 		}
-		bit := u32((cursor.bit_buffer >> (bits - 1)) & 1)
-		code = (code << 1) | bit
+		bit   := u32((cursor.bit_buffer >> (bits - 1)) & 1)
+		code   = (code << 1) | bit
 		count := table.bl_count[bits]
 		first := table.first_code[bits]
 		if count > 0 && code >= first && code - first < count {
 			cursor.bit_buffer >>= bits
-			cursor.bit_count -= bits
+			cursor.bit_count   -= bits
 			return table.symbols[table.offset[bits] + (code - first)], true
 		}
 	}
+
 	return 0, false
 }
 
 @(rodata, private)
-DEFLATE_LENGTH_BASE := [29]u16{
+DEFLATE_LENGTH_BASE := [29]u16 {
 	3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
 	35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
 }
 
 @(rodata, private)
-DEFLATE_LENGTH_EXTRA := [29]u8{
+DEFLATE_LENGTH_EXTRA := [29]u8 {
 	0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
 	3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
 }
 
 @(rodata, private)
-DEFLATE_DIST_BASE := [30]u16{
+DEFLATE_DIST_BASE := [30]u16 {
 	1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
 	257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
 }
 
 @(rodata, private)
-DEFLATE_DIST_EXTRA := [30]u8{
+DEFLATE_DIST_EXTRA := [30]u8 {
 	0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
 	7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
 }
 
 @(rodata, private)
-DEFLATE_CODELEN_ORDER := [19]u8{
+DEFLATE_CODELEN_ORDER := [19]u8 {
 	16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 }
 
 @(private)
 deflate_build_fixed_tables :: proc "contextless" (ws: ^Png_Workspace) -> bool {
 	lit_lengths: [288]u8
-	for i in 0 ..= 143 {
+
+	for i in 0..=143 {
 		lit_lengths[i] = 8
 	}
-	for i in 144 ..= 255 {
+
+	for i in 144..=255 {
 		lit_lengths[i] = 9
 	}
-	for i in 256 ..= 279 {
+
+	for i in 256..=279 {
 		lit_lengths[i] = 7
 	}
-	for i in 280 ..= 287 {
+
+	for i in 280..=287 {
 		lit_lengths[i] = 8
 	}
+
 	dist_lengths: [32]u8
+
 	for &d in dist_lengths {
 		d = 5
 	}
+
 	return deflate_huffman_build(&ws.litlen_table, lit_lengths[:]) && deflate_huffman_build(&ws.dist_table, dist_lengths[:])
 }
 
 @(private)
 deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Png_Workspace) -> Image_Decode_Refusal #no_bounds_check {
-	hlit_bits, ok1 := idat_read_bits(cursor, 5)
+	hlit_bits, ok1  := idat_read_bits(cursor, 5)
 	hdist_bits, ok2 := idat_read_bits(cursor, 5)
 	hclen_bits, ok3 := idat_read_bits(cursor, 4)
 	if !ok1 || !ok2 || !ok3 {
 		return .Truncated
 	}
-	hlit := int(hlit_bits) + 257
+	hlit  := int(hlit_bits) + 257
 	hdist := int(hdist_bits) + 1
 	hclen := int(hclen_bits) + 4
 	if hlit > 286 || hdist > 30 {
@@ -751,12 +776,14 @@ deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Pn
 
 	codelen_order := DEFLATE_CODELEN_ORDER
 	codelen_lengths: [19]u8
-	for i in 0 ..< hclen {
+
+	for i in 0..<hclen {
 		v := idat_read_bits(cursor, 3) or {
 			return .Truncated
 		}
 		codelen_lengths[codelen_order[i]] = u8(v)
 	}
+
 	if !deflate_huffman_build(&ws.codelen_table, codelen_lengths[:]) {
 		return .Corrupt_Stream
 	}
@@ -764,6 +791,7 @@ deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Pn
 	total_codes := hlit + hdist
 	all_lengths: [286 + 30]u8
 	index := 0
+
 	for index < total_codes {
 		sym := deflate_huffman_decode(cursor, &ws.codelen_table) or {
 			return .Corrupt_Stream
@@ -783,7 +811,8 @@ deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Pn
 				return .Corrupt_Stream
 			}
 			prev := all_lengths[index - 1]
-			for _ in 0 ..< repeat {
+
+			for _ in 0..<repeat {
 				all_lengths[index] = prev
 				index += 1
 			}
@@ -795,7 +824,8 @@ deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Pn
 			if index + repeat > total_codes {
 				return .Corrupt_Stream
 			}
-			for _ in 0 ..< repeat {
+
+			for _ in 0..<repeat {
 				all_lengths[index] = 0
 				index += 1
 			}
@@ -807,7 +837,8 @@ deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Pn
 			if index + repeat > total_codes {
 				return .Corrupt_Stream
 			}
-			for _ in 0 ..< repeat {
+
+			for _ in 0..<repeat {
 				all_lengths[index] = 0
 				index += 1
 			}
@@ -837,7 +868,7 @@ deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Pn
 @(private)
 paeth_predictor :: #force_inline proc "contextless" (a, b, c: u8) -> u8 {
 	ia, ib, ic := i32(a), i32(b), i32(c)
-	p := ia + ib - ic
+	p  := ia + ib - ic
 	pa := abs(p - ia)
 	pb := abs(p - ib)
 	pc := abs(p - ic)
@@ -872,30 +903,36 @@ png_unfilter_row_scalar :: proc "contextless" (filter: Png_Filter, dst: []u8, ra
 		intrinsics.mem_copy_non_overlapping(raw_data(dst), raw_data(raw), n)
 	case .Sub:
 		limit := min(bpp, n)
-		for i in 0 ..< limit {
+
+		for i in 0..<limit {
 			dst[i] = raw[i]
 		}
-		for i in limit ..< n {
+
+		for i in limit..<n {
 			dst[i] = raw[i] + dst[i - bpp]
 		}
 	case .Up:
-		for i in 0 ..< n {
+		for i in 0..<n {
 			dst[i] = raw[i] + prev[i]
 		}
 	case .Average:
 		limit := min(bpp, n)
-		for i in 0 ..< limit {
+
+		for i in 0..<limit {
 			dst[i] = raw[i] + (prev[i] >> 1)
 		}
-		for i in limit ..< n {
+
+		for i in limit..<n {
 			dst[i] = raw[i] + u8((u16(dst[i - bpp]) + u16(prev[i])) >> 1)
 		}
 	case .Paeth:
 		limit := min(bpp, n)
-		for i in 0 ..< limit {
+
+		for i in 0..<limit {
 			dst[i] = raw[i] + paeth_predictor(0, prev[i], 0)
 		}
-		for i in limit ..< n {
+
+		for i in limit..<n {
 			dst[i] = raw[i] + paeth_predictor(dst[i - bpp], prev[i], prev[i - bpp])
 		}
 	}
@@ -911,14 +948,15 @@ png_expand_row_to_rgba :: proc "contextless" (meta: ^Png_Metadata, ws: ^Png_Work
 		if !emit_rgba {
 			return .None
 		}
-		for x in 0 ..< width {
+
+		for x in 0..<width {
 			g := row[x]
 			a := u8(255)
 			if meta.has_trns && g == meta.trns_gray {
 				a = 0
 			}
 			out := x * 4
-			dst_rgba[out] = g
+			dst_rgba[out]     = g
 			dst_rgba[out + 1] = g
 			dst_rgba[out + 2] = g
 			dst_rgba[out + 3] = a
@@ -927,28 +965,29 @@ png_expand_row_to_rgba :: proc "contextless" (meta: ^Png_Metadata, ws: ^Png_Work
 		if !emit_rgba {
 			return .None
 		}
-		for x in 0 ..< width {
-			src := x * 3
+
+		for x in 0..<width {
+			src     := x * 3
 			r, g, b := row[src], row[src + 1], row[src + 2]
-			a := u8(255)
+			a       := u8(255)
 			if meta.has_trns && r == meta.trns_r && g == meta.trns_g && b == meta.trns_b {
 				a = 0
 			}
 			out := x * 4
-			dst_rgba[out] = r
+			dst_rgba[out]     = r
 			dst_rgba[out + 1] = g
 			dst_rgba[out + 2] = b
 			dst_rgba[out + 3] = a
 		}
 	case .Indexed:
-		for x in 0 ..< width {
+		for x in 0..<width {
 			idx := int(row[x])
 			if idx >= meta.palette_count {
 				return .Corrupt_Stream
 			}
 			if emit_rgba {
 				out := x * 4
-				dst_rgba[out] = ws.palette[idx][0]
+				dst_rgba[out]     = ws.palette[idx][0]
 				dst_rgba[out + 1] = ws.palette[idx][1]
 				dst_rgba[out + 2] = ws.palette[idx][2]
 				dst_rgba[out + 3] = ws.palette_alpha[idx]
@@ -958,11 +997,12 @@ png_expand_row_to_rgba :: proc "contextless" (meta: ^Png_Metadata, ws: ^Png_Work
 		if !emit_rgba {
 			return .None
 		}
-		for x in 0 ..< width {
-			src := x * 2
+
+		for x in 0..<width {
+			src  := x * 2
 			g, a := row[src], row[src + 1]
-			out := x * 4
-			dst_rgba[out] = g
+			out  := x * 4
+			dst_rgba[out]     = g
 			dst_rgba[out + 1] = g
 			dst_rgba[out + 2] = g
 			dst_rgba[out + 3] = a
@@ -979,8 +1019,8 @@ png_expand_row_to_rgba :: proc "contextless" (meta: ^Png_Metadata, ws: ^Png_Work
 // (or into a flat scratch buffer when scratch has room for single-pass decode).
 @(private)
 Png_Inflate_Sink :: struct {
-	meta:        ^Png_Metadata,
-	ws:          ^Png_Workspace,
+	meta: ^Png_Metadata,
+	ws:   ^Png_Workspace,
 	output_rgba: []u8,
 	flat_raw:    []u8, // Non-empty when inflating into scratch in single-pass mode.
 	emit_rgba:   bool,
@@ -1013,7 +1053,7 @@ png_sink_emit_byte :: #force_inline proc "contextless" (sink: ^Png_Inflate_Sink,
 	sink.row_pos += 1
 	if sink.row_pos == sink.stride_raw {
 		sink.row_pos = 0
-		refusal := png_finish_streamed_row(sink)
+		refusal     := png_finish_streamed_row(sink)
 		if refusal != .None {
 			return refusal
 		}
@@ -1029,7 +1069,7 @@ png_finish_streamed_row :: proc "contextless" (sink: ^Png_Inflate_Sink) -> Image
 	row_bytes := sink.meta.row_bytes
 	if sink.row_index == 0 {
 		// Row 0 has an all-zero previous scanline.
-		for i in 0 ..< row_bytes {
+		for i in 0..<row_bytes {
 			sink.ws.prev_row[i] = 0
 		}
 	}
@@ -1037,8 +1077,8 @@ png_finish_streamed_row :: proc "contextless" (sink: ^Png_Inflate_Sink) -> Image
 	dst_slice: []u8
 	if sink.emit_rgba {
 		row_out_bytes := int(sink.meta.width) * RGBA_BYTES_PER_PIXEL
-		dst_offset := sink.row_index * row_out_bytes
-		dst_slice = sink.output_rgba[dst_offset:dst_offset + row_out_bytes]
+		dst_offset    := sink.row_index * row_out_bytes
+		dst_slice      = sink.output_rgba[dst_offset:dst_offset + row_out_bytes]
 	}
 	refusal := png_expand_row_to_rgba(sink.meta, sink.ws, sink.ws.curr_row[:row_bytes], dst_slice, sink.emit_rgba)
 	if refusal != .None {
@@ -1053,7 +1093,7 @@ png_finish_streamed_row :: proc "contextless" (sink: ^Png_Inflate_Sink) -> Image
 // the concatenated IDAT stream, and verifies the trailing Adler-32 checksum.
 @(private)
 png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) -> Image_Decode_Refusal #no_bounds_check {
-	cursor := idat_cursor_init(bytes, sink.meta.first_idat_start)
+	cursor      := idat_cursor_init(bytes, sink.meta.first_idat_start)
 	cmf, ok_cmf := idat_next_byte(&cursor)
 	flg, ok_flg := idat_next_byte(&cursor)
 	if !ok_cmf || !ok_flg {
@@ -1070,21 +1110,21 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 		return .Unsupported_Variant
 	}
 
-	sink.total_out = 0
+	sink.total_out  = 0
 	sink.window_pos = 0
-	sink.adler_s1 = 1
-	sink.adler_s2 = 0
-	sink.row_index = 0
-	sink.row_pos = 0
+	sink.adler_s1   = 1
+	sink.adler_s2   = 0
+	sink.row_index  = 0
+	sink.row_pos    = 0
 	sink.stride_raw = 1 + sink.meta.row_bytes
 
-	len_base := DEFLATE_LENGTH_BASE
-	len_extra := DEFLATE_LENGTH_EXTRA
-	dist_base := DEFLATE_DIST_BASE
+	len_base   := DEFLATE_LENGTH_BASE
+	len_extra  := DEFLATE_LENGTH_EXTRA
+	dist_base  := DEFLATE_DIST_BASE
 	dist_extra := DEFLATE_DIST_EXTRA
 
 	for {
-		bfinal, ok_final := idat_read_bits(&cursor, 1)
+		bfinal, ok_final    := idat_read_bits(&cursor, 1)
 		btype_word, ok_type := idat_read_bits(&cursor, 2)
 		if !ok_final || !ok_type {
 			return .Truncated
@@ -1103,7 +1143,7 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 			if !ok0 || !ok1 || !ok2 || !ok3 {
 				return .Truncated
 			}
-			stored_len := u16(l0) | (u16(l1) << 8)
+			stored_len  := u16(l0) | (u16(l1) << 8)
 			stored_nlen := u16(n0) | (u16(n1) << 8)
 			if stored_len != ~stored_nlen {
 				return .Corrupt_Stream
@@ -1111,7 +1151,8 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 			if sink.total_out + u64(stored_len) > sink.meta.expected_raw {
 				return .Decompression_Bomb
 			}
-			for _ in 0 ..< int(stored_len) {
+
+			for _ in 0..<int(stored_len) {
 				b := idat_read_aligned_byte(&cursor) or {
 					return .Truncated
 				}
@@ -1132,6 +1173,7 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 					return dyn_refusal
 				}
 			}
+
 			for {
 				sym := deflate_huffman_decode(&cursor, &sink.ws.litlen_table) or {
 					return .Corrupt_Stream
@@ -1148,7 +1190,7 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 					extra_bits := idat_read_bits(&cursor, u32(len_extra[len_idx])) or {
 						return .Truncated
 					}
-					match_len := int(len_base[len_idx]) + int(extra_bits)
+					match_len         := int(len_base[len_idx]) + int(extra_bits)
 					dist_sym, dist_ok := deflate_huffman_decode(&cursor, &sink.ws.dist_table)
 					if !dist_ok || dist_sym >= 30 {
 						return .Corrupt_Stream
@@ -1163,7 +1205,8 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 					if sink.total_out + u64(match_len) > sink.meta.expected_raw {
 						return .Decompression_Bomb
 					}
-					for _ in 0 ..< match_len {
+
+					for _ in 0..<match_len {
 						src_pos := (sink.window_pos - distance) & DEFLATE_WINDOW_MASK
 						refusal := png_sink_emit_byte(sink, sink.ws.window[src_pos])
 						if refusal != .None {
@@ -1194,7 +1237,7 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 		return .Truncated
 	}
 	expected_adler := (u32(a0) << 24) | (u32(a1) << 16) | (u32(a2) << 8) | u32(a3)
-	actual_adler := (sink.adler_s2 << 16) | sink.adler_s1
+	actual_adler   := (sink.adler_s2 << 16) | sink.adler_s1
 	if actual_adler != expected_adler {
 		return .Checksum_Mismatch
 	}
@@ -1237,10 +1280,10 @@ png_decode_rgba :: proc "contextless" (bytes: []u8, output_rgba: []u8, scratch: 
 		if len(scratch) - tail_offset < row_area {
 			return {}, .Scratch_Too_Small
 		}
-		rows := scratch[tail_offset:][:row_area]
-		ws.prev_row = rows[:meta.row_bytes]
-		ws.curr_row = rows[meta.row_bytes:][:meta.row_bytes]
-		ws.raw_row = rows[2 * meta.row_bytes:]
+		rows        := scratch[tail_offset:][:row_area]
+		ws.prev_row  = rows[:meta.row_bytes]
+		ws.curr_row  = rows[meta.row_bytes:][:meta.row_bytes]
+		ws.raw_row   = rows[2 * meta.row_bytes:]
 		tail_offset += row_area
 	}
 	tail_bytes := len(scratch) - tail_offset
@@ -1249,7 +1292,7 @@ png_decode_rgba :: proc "contextless" (bytes: []u8, output_rgba: []u8, scratch: 
 		// Single-pass mode: inflate into scratch tail, verify Adler-32 and
 		// every filter/palette index, then unfilter + expand into output_rgba.
 		flat := scratch[tail_offset:tail_offset + int(meta.expected_raw)]
-		sink := Png_Inflate_Sink{
+		sink := Png_Inflate_Sink {
 			meta     = &meta,
 			ws       = ws,
 			flat_raw = flat,
@@ -1259,16 +1302,17 @@ png_decode_rgba :: proc "contextless" (bytes: []u8, output_rgba: []u8, scratch: 
 			return {}, inflate_refusal
 		}
 		stride_raw := 1 + meta.row_bytes
+
 		// Validate all filter bytes and (for indexed images) all palette indices
 		// before touching a single byte of output_rgba.
-		for row_idx in 0 ..< int(meta.height) {
+		for row_idx in 0..<int(meta.height) {
 			row_start := row_idx * stride_raw
 			filter := png_filter_of_word(flat[row_start]) or {
 				return {}, .Corrupt_Stream
 			}
 			if meta.color_type == .Indexed {
 				if row_idx == 0 {
-					for i in 0 ..< meta.row_bytes {
+					for i in 0..<meta.row_bytes {
 						ws.prev_row[i] = 0
 					}
 				}
@@ -1280,12 +1324,14 @@ png_decode_rgba :: proc "contextless" (bytes: []u8, output_rgba: []u8, scratch: 
 				intrinsics.mem_copy_non_overlapping(raw_data(ws.prev_row[:]), raw_data(ws.curr_row[:]), meta.row_bytes)
 			}
 		}
+
 		row_out_bytes := int(meta.width) * RGBA_BYTES_PER_PIXEL
-		for row_idx in 0 ..< int(meta.height) {
+
+		for row_idx in 0..<int(meta.height) {
 			row_start := row_idx * stride_raw
 			filter, _ := png_filter_of_word(flat[row_start])
 			if row_idx == 0 {
-				for i in 0 ..< meta.row_bytes {
+				for i in 0..<meta.row_bytes {
 					ws.prev_row[i] = 0
 				}
 			}
@@ -1297,7 +1343,7 @@ png_decode_rgba :: proc "contextless" (bytes: []u8, output_rgba: []u8, scratch: 
 	} else {
 		// Compact streaming scratch mode: Pass 1 validates DEFLATE, Adler-32,
 		// every filter byte, and every palette index with zero pixel writes.
-		verify_sink := Png_Inflate_Sink{
+		verify_sink := Png_Inflate_Sink {
 			meta      = &meta,
 			ws        = ws,
 			emit_rgba = false,
@@ -1307,9 +1353,9 @@ png_decode_rgba :: proc "contextless" (bytes: []u8, output_rgba: []u8, scratch: 
 			return {}, verify_refusal
 		}
 		// Pass 2 decodes and writes validated pixels into output_rgba.
-		write_sink := Png_Inflate_Sink{
-			meta        = &meta,
-			ws          = ws,
+		write_sink := Png_Inflate_Sink {
+			meta = &meta,
+			ws   = ws,
 			output_rgba = output_rgba,
 			emit_rgba   = true,
 		}
@@ -1319,11 +1365,11 @@ png_decode_rgba :: proc "contextless" (bytes: []u8, output_rgba: []u8, scratch: 
 		}
 	}
 
-	return Image_Header{
-		format                = .Png,
-		width                 = meta.width,
-		height                = meta.height,
-		output_bytes          = meta.output_bytes,
+	return Image_Header {
+		format       = .Png,
+		width        = meta.width,
+		height       = meta.height,
+		output_bytes = meta.output_bytes,
 		minimum_scratch_bytes = png_minimum_scratch_bytes(meta.row_bytes),
 	}, .None
 }

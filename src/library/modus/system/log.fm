@@ -36,8 +36,8 @@ Log_Record :: op.Log_Record
 // `memory_map`. A reader that starts late loses the old records: the first
 // `log_next` gives their count in `lost`.
 log_open :: proc "contextless" (memory: Handle) -> (reader: Log_Reader, status: call_outcome.Call_Outcome) {
-	address := memory_map(memory, {}) or_return
-	reader.head = (^op.Log_Head)(address)
+	address       := memory_map(memory, {}) or_return
+	reader.head    = (^op.Log_Head)(address)
 	reader.records = ([^]op.Log_Record)(rawptr(uintptr(address) + size_of(op.Log_Head)))
 	return reader, .Succeeded
 }
@@ -51,9 +51,9 @@ log_next :: proc "contextless" (reader: ^Log_Reader) -> (record: Log_Record, los
 			return record, lost, false
 		}
 		next, late := op.log_first_kept(reader.next, written)
-		lost += late
+		lost       += late
 		reader.next = next
-		record = reader.records[reader.next % op.LOG_RECORD_CAPACITY]
+		record      = reader.records[reader.next % op.LOG_RECORD_CAPACITY]
 		// The kernel can write over the record during the copy: the fence
 		// keeps each load of the copy before the second load of `written`.
 		intrinsics.atomic_thread_fence(.Acquire)

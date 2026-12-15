@@ -48,9 +48,9 @@ Measure_Sample :: struct {
 @(private = "file")
 Measure_Result :: struct {
 	least_nanoseconds: f64, // The least time of one glyph, over the batches.
-	words:             int, // The words of the glyphs of one batch.
-	widest_words:      int, // The words of the largest glyph.
-	glyphs:            int, // The glyphs of one batch.
+	words:        int, // The words of the glyphs of one batch.
+	widest_words: int, // The words of the largest glyph.
+	glyphs:       int, // The glyphs of one batch.
 }
 
 // measure_glyphs draws each character of a sample at one scale, each
@@ -61,9 +61,11 @@ measure_glyphs :: proc(sample: ^Measure_Sample, scale: int, render_memory: ^Rend
 	style := glyph_style_of(sample.measures, 8 * scale, 16 * scale, sample.grid_fit)
 	least := max(i64)
 	pixels: [CELL_WIDTH_LIMIT * CELL_HEIGHT_LIMIT]u32
-	for batch in 0 ..< MEASURE_BATCHES {
+
+	for batch in 0..<MEASURE_BATCHES {
 		words, widest, glyphs := 0, 0, 0
 		start := os.monotonic_nanoseconds()
+
 		for character in sample.characters {
 			if sample.cells {
 				if glyph_render(sample.font, sample.measures, style, character, render_memory, pixels[:]) != .None {
@@ -71,14 +73,16 @@ measure_glyphs :: proc(sample: ^Measure_Sample, scale: int, render_memory: ^Rend
 				}
 				if batch == 0 {
 					first, last := style.cell_height, -1
-					for row in 0 ..< style.cell_height {
+
+					for row in 0..<style.cell_height {
 						for word in pixels[row * style.cell_width:][:style.cell_width] {
 							if word != 0 {
 								first, last = min(first, row), max(last, row)
 							}
 						}
 					}
-					count := last >= first ? (last - first + 1) * style.cell_width : 0
+
+					count := last >= first ? (last - first + 1) * style.cell_width: 0
 					words += count
 					widest = max(widest, count)
 				}
@@ -93,12 +97,14 @@ measure_glyphs :: proc(sample: ^Measure_Sample, scale: int, render_memory: ^Rend
 			}
 			glyphs += 1
 		}
+
 		elapsed := os.monotonic_nanoseconds() - start
-		least = min(least, elapsed)
+		least    = min(least, elapsed)
 		if batch == 0 {
 			result.words, result.widest_words, result.glyphs = words, widest, glyphs
 		}
 	}
+
 	result.least_nanoseconds = f64(least) / f64(max(result.glyphs, 1))
 	return result
 }
@@ -106,8 +112,9 @@ measure_glyphs :: proc(sample: ^Measure_Sample, scale: int, render_memory: ^Rend
 @(private = "file")
 measure_print :: proc(sample: ^Measure_Sample, render_memory: ^Render_Memory) {
 	line_buf: [512]u8
-	for scale in 1 ..= 3 {
-		result := measure_glyphs(sample, scale, render_memory)
+
+	for scale in 1..=3 {
+		result     := measure_glyphs(sample, scale, render_memory)
 		mean_words := f64(result.words) / f64(max(result.glyphs, 1))
 		mean_bytes := mean_words * 4 + MEASURE_ENTRY_BYTES
 		if line, err := format.to_buffer(
@@ -157,26 +164,33 @@ private_glyph_measure :: proc(t: ^testing.T) {
 
 	list_backing: [16 * 1024]u8
 	list_arena := memory.arena_make(list_backing[:])
-	latin := collections.array_make(rune, 0, memory.arena_allocator(&list_arena))
-	for character in rune(0x21) ..= 0x7E {
+	latin      := collections.array_make(rune, 0, memory.arena_allocator(&list_arena))
+
+	for character in rune(0x21)..=0x7E {
 		_ = collections.append(&latin, character)
 	}
+
 	greek := collections.array_make(rune, 0, memory.arena_allocator(&list_arena))
-	for character in rune(0x0391) ..= 0x03C9 {
+
+	for character in rune(0x0391)..=0x03C9 {
 		if _, missing := glyph_of(&b612, character); missing == .None {
 			_ = collections.append(&greek, character)
 		}
 	}
+
 	box := collections.array_make(rune, 0, memory.arena_allocator(&list_arena))
-	for character in rune(0x2500) ..= 0x259F {
+
+	for character in rune(0x2500)..=0x259F {
 		_ = collections.append(&box, character)
 	}
-	samples := Measure_Sample .[
+
+	samples := Measure_Sample.[
 		{name = "Latin of B612, placed", font = &b612, measures = b612_measures, characters = collections.to_slice(&latin), grid_fit = true},
 		{name = "Greek of B612, placed", font = &b612, measures = b612_measures, characters = collections.to_slice(&greek), grid_fit = true},
 		{name = "Latin of Paper Mono, in cells", font = &paper_mono, measures = paper_measures, characters = collections.to_slice(&latin), cells = true, grid_fit = true},
 		{name = "box drawing of Paper Mono, in cells", font = &paper_mono, measures = paper_measures, characters = collections.to_slice(&box), cells = true, grid_fit = true},
 	]
+
 	for &sample in samples {
 		measure_print(&sample, render_memory)
 	}
@@ -220,24 +234,26 @@ private_glyph_measure :: proc(t: ^testing.T) {
 	// the unified ideographs, dense and of many contours.
 	ideographs := collections.array_make(rune, 0, memory.arena_allocator(&list_arena))
 	points, most_points: int
-	outline := Outline{points = render_memory.points[:], contour_ends = render_memory.contours[:]}
-	for character in rune(0x4E00) ..= 0x9FFF {
+	outline := Outline {points = render_memory.points[:], contour_ends = render_memory.contours[:]}
+
+	for character in rune(0x4E00)..=0x9FFF {
 		glyph, missing := glyph_of(&dense, character)
 		if missing != .None || glyph_outline(&dense, glyph, &outline) != .None {
 			continue
 		}
-		points += outline.point_count
+		points     += outline.point_count
 		most_points = max(most_points, outline.point_count)
 		_ = collections.append(&ideographs, character)
 		if ideographs.count == 500 {
 			break
 		}
 	}
+
 	line_buf: [256]u8
 	if line, err := format.to_buffer(line_buf[:], "vector_font: private glyph, dense outlines: {0} ideographs, {1:.0f} points on the mean, {2} at most\n", ideographs.count, f64(points) / f64(max(ideographs.count, 1)), most_points); err == .None {
 		_ = os.write_standard_output(line)
 	}
-	dense_sample := Measure_Sample{name = "ideographs, placed", font = &dense, measures = dense_measures, characters = collections.to_slice(&ideographs), grid_fit = true}
+	dense_sample := Measure_Sample {name = "ideographs, placed", font = &dense, measures = dense_measures, characters = collections.to_slice(&ideographs), grid_fit = true}
 	measure_print(&dense_sample, render_memory)
 }
 

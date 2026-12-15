@@ -26,10 +26,10 @@ clipboard_rules :: #import "internal:compositor/clipboard"
 
 // The content of the clipboard. memory 0: the slot is empty.
 Clipboard_Content :: struct {
-	memory: system.Handle, // The gift of the process that copied, with Read and Give.
-	kind:   display.Clipboard_Kind,
-	count:  int, // Its bytes, 1 to CLIPBOARD_TEXT_LIMIT: the memory of the copier holds them.
-	owner:  int, // The client that copied: its end empties the slot.
+	memory:      system.Handle, // The gift of the process that copied, with Read and Give.
+	kind:        display.Clipboard_Kind,
+	count:       int, // Its bytes, 1 to CLIPBOARD_TEXT_LIMIT: the memory of the copier holds them.
+	owner:       int, // The client that copied: its end empties the slot.
 	owner_title: system.Name, // Its title, for the line of a paste.
 }
 
@@ -151,7 +151,7 @@ clipboard_store_local :: proc "contextless" (text: []u8, source: string) -> bool
 	owner_title: system.Name
 	copy(owner_title[:len(owner_title) - 1], source)
 	clipboard_content = {memory = memory, kind = .Text, count = len(text), owner = -1, owner_title = owner_title}
-	system.log_fact(.Info, Text_Copied{length = value_kinds.Size_In_Bytes(len(text)), window = window_field(owner_title[:])})
+	system.log_fact(.Info, Text_Copied {length = value_kinds.Size_In_Bytes(len(text)), window = window_field(owner_title[:])})
 	return true
 }
 
@@ -194,7 +194,7 @@ clipboard_copy_key :: proc "contextless" (action: display.Copy_Action = .Copy) {
 	// The window that the keys reach: a window that the screen does not
 	// show copies nothing that the principal did not see.
 	in_front := front_window_shown() or {
-		system.log_fact(.Info, Copy_Key_Without_Window{})
+		system.log_fact(.Info, Copy_Key_Without_Window {})
 		return
 	}
 	client := &clients[in_front]
@@ -203,9 +203,9 @@ clipboard_copy_key :: proc "contextless" (action: display.Copy_Action = .Copy) {
 	send(client, .Copy_Asked, {0 = serial, 1 = u64(action)})
 	switch action {
 	case .Copy:
-		system.log_fact(.Info, Copy_Key_Sent{window = window_field(client.title[:])})
+		system.log_fact(.Info, Copy_Key_Sent {window = window_field(client.title[:])})
 	case .Cut:
-		system.log_fact(.Info, Cut_Key_Sent{window = window_field(client.title[:])})
+		system.log_fact(.Info, Cut_Key_Sent {window = window_field(client.title[:])})
 	}
 }
 
@@ -218,19 +218,19 @@ clipboard_paste_key :: proc "contextless" () {
 	client: ^Client
 	index := -1
 	if in_front, shown := front_window_shown(); shown {
-		index = in_front
+		index  = in_front
 		client = &clients[index]
 	}
-	state := client != nil ? &client.clipboard : &empty_state
-	serial := clipboard_rules.serial_next(&clipboard_serials)
+	state      := client != nil ? & client.clipboard: &empty_state
+	serial     := clipboard_rules.serial_next(&clipboard_serials)
 	refusal, _ := clipboard_rules.paste_key_take(state, client != nil, clipboard_content.memory != 0, serial)
 	switch refusal {
 	case .None:
 	case .No_Window:
-		system.log_fact(.Info, Paste_Key_Without_Window{})
+		system.log_fact(.Info, Paste_Key_Without_Window {})
 		return
 	case .No_Content:
-		system.log_fact(.Info, Paste_Of_Empty_Clipboard{window = window_field(client.title[:])})
+		system.log_fact(.Info, Paste_Of_Empty_Clipboard {window = window_field(client.title[:])})
 		return
 	}
 	lent, status := system.give(0, clipboard_content.memory, {.Read, .Give})
@@ -243,12 +243,12 @@ clipboard_paste_key :: proc "contextless" () {
 	}
 	if status != .Succeeded {
 		client.clipboard.lend_serial = 0
-		system.log_fact(.Warning, Paste_Refused{window = window_field(client.title[:])})
+		system.log_fact(.Warning, Paste_Refused {window = window_field(client.title[:])})
 		return
 	}
 	clipboard_lend_client, clipboard_lend_handle, clipboard_lend_owner = index, lent, clipboard_content.owner
 	send(client, .Pasted, {0 = u64(given), 1 = u64(clipboard_content.kind), 2 = u64(clipboard_content.count), 3 = serial})
-	system.log_fact(.Info, Paste_Sent{length = value_kinds.Size_In_Bytes(clipboard_content.count), owner_window = window_field(clipboard_content.owner_title[:]), window = window_field(client.title[:])})
+	system.log_fact(.Info, Paste_Sent {length = value_kinds.Size_In_Bytes(clipboard_content.count), owner_window = window_field(clipboard_content.owner_title[:]), window = window_field(client.title[:])})
 }
 
 // clipboard_copy_take takes the record Copy of a window: the content of
@@ -261,7 +261,7 @@ clipboard_copy_take :: proc "contextless" (index: int, record: ring.Record) {
 	// of this process is neither used nor closed (surface_create), and a
 	// number of a handle that this service holds already is not closed.
 	memory := system.Handle(record.values[0])
-	kind, rights, through := system.handle_state(memory, client.ring_memory)
+	kind, rights, through    := system.handle_state(memory, client.ring_memory)
 	content_kind, kind_known := display.clipboard_kind_of_word(record.values[1])
 	serial := record.values[3]
 	facts := clipboard_rules.Copy_Facts {
@@ -292,7 +292,7 @@ clipboard_copy_take :: proc "contextless" (index: int, record: ring.Record) {
 		system.close(clipboard_content.memory)
 	}
 	clipboard_content = {memory = memory, kind = content_kind, count = int(facts.count), owner = index, owner_title = client.title}
-	system.log_fact(.Info, Text_Copied{length = value_kinds.Size_In_Bytes(facts.count), window = window_field(client.title[:])})
+	system.log_fact(.Info, Text_Copied {length = value_kinds.Size_In_Bytes(facts.count), window = window_field(client.title[:])})
 }
 
 // clipboard_answer_take takes Copy_Declined or Paste_Taken, whose first
@@ -309,7 +309,7 @@ clipboard_answer_take :: proc "contextless" (index: int, answer: clipboard_rules
 	case .Copy:
 		// A Copy goes through clipboard_copy_take.
 	case .Copy_Declined:
-		system.log_fact(.Info, Nothing_To_Copy{window = window_field(client.title[:])})
+		system.log_fact(.Info, Nothing_To_Copy {window = window_field(client.title[:])})
 	case .Paste_Taken:
 		if clipboard_lend_client == index {
 			clipboard_lend_end()
@@ -329,10 +329,10 @@ clipboard_client_remove :: proc "contextless" (index: int) {
 	if effects.content_ends {
 		system.close(clipboard_content.memory)
 		clipboard_content = {}
-		system.log_fact(.Info, Clipboard_Emptied{window = window_field(clients[index].title[:])})
+		system.log_fact(.Info, Clipboard_Emptied {window = window_field(clients[index].title[:])})
 	}
 	if clients[index].clipboard_refused != 0 {
-		system.log_fact(.Info, Window_Closed_After_Refused_Clipboard_Records{window = window_field(clients[index].title[:]), refused = clients[index].clipboard_refused})
+		system.log_fact(.Info, Window_Closed_After_Refused_Clipboard_Records {window = window_field(clients[index].title[:]), refused = clients[index].clipboard_refused})
 	}
 }
 
@@ -345,6 +345,7 @@ clipboard_reset :: proc "contextless" () {
 	}
 	clipboard_content = {}
 	clipboard_serials = {}
+
 	for &client in clients {
 		client.clipboard = {}
 	}

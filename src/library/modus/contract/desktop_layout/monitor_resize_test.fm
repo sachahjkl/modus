@@ -8,7 +8,7 @@ _ft :: #import "std:testing"
 
 @(test)
 monitor_resize_refuses_invalid_bounds_scale_and_budget :: proc(t: ^testing.T) {
-	ok_budget := Monitor_Surface_Budget{max_surface_pages = 8192, scale_eighths = 10}
+	ok_budget := Monitor_Surface_Budget {max_surface_pages = 8192, scale_eighths = 10}
 
 	// Too small.
 	_, r := monitor_compute_layout(MONITOR_MIN_WIDTH - 1, MONITOR_MIN_HEIGHT, ok_budget)
@@ -47,7 +47,7 @@ monitor_resize_refuses_invalid_bounds_scale_and_budget :: proc(t: ^testing.T) {
 
 @(test)
 monitor_compute_layout_non_overlapping_and_monotonic_with_size :: proc(t: ^testing.T) {
-	budget := Monitor_Surface_Budget{max_surface_pages = 8192, scale_eighths = 10} // 1.25x
+	budget := Monitor_Surface_Budget {max_surface_pages = 8192, scale_eighths = 10} // 1.25x
 
 	small, r1 := monitor_compute_layout(MONITOR_MIN_WIDTH, MONITOR_MIN_HEIGHT, budget)
 	testing.expect_value(t, r1, Monitor_Resize_Refusal.None)

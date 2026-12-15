@@ -50,7 +50,7 @@ Guest_Progress :: struct {
 // The guest ran hlt with its interrupts off: its halt, or its poweroff.
 @(log_fact = "linux: the guest halted after {exits} exits, with {own_page_writes} writes that the machine did for an instruction that writes its own page: the process ends")
 Guest_Halted :: struct {
-	exits:           u64,
+	exits: u64,
 	own_page_writes: u64,
 }
 

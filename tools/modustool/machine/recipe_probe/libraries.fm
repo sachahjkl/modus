@@ -12,7 +12,7 @@ pr :: #import "modus:contract/plans_recipes"
 #import "std:strings"
 
 put_library :: proc(bytes: []u8) {
-	pages := (u64(len(bytes)) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+	pages  := (u64(len(bytes)) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	handle := system.memory_create(pages) or { fail("create library input") }
 	defer system.close(handle)
 	address := system.memory_map(handle) or { fail("map library input") }
@@ -23,28 +23,29 @@ put_library :: proc(bytes: []u8) {
 	if call("put_memory", args[:], digest[:]) != 1 || digest != blake3.hash(bytes) do fail("library digest")
 }
 
-build_libraries :: proc(ctx: ^system.Context, image: []u8, source: string) -> ! {
+build_libraries :: proc(ctx: ^system.Context, image: []u8, source: string) -> !{
 	// Bind the recipe to the tree and the module read back from it.
-	size := len(recipe_modules) * 3 * blake3.HASH_SIZE
-	disk := os.memory_allocate((size + block.BLOCK_SIZE - 1) / block.BLOCK_SIZE * block.BLOCK_SIZE) or { fail("recipe disk") }
+	size    := len(recipe_modules) * 3 * blake3.HASH_SIZE
+	disk    := os.memory_allocate((size + block.BLOCK_SIZE - 1) / block.BLOCK_SIZE * block.BLOCK_SIZE) or { fail("recipe disk") }
 	receipt := disk
-	seed := system.image_resource_find(image, "compiler_seed")
+	seed    := system.image_resource_find(image, "compiler_seed")
 	if seed != nil do put_library(image[seed.offset:][:seed.size])
+
 	for name in recipe_modules {
 		entry := system.image_resource_find(image, name)
 		if entry == nil do fail("missing library")
-		bytes := image[entry.offset:][:entry.size]
-		paths := os.arena_reserve(system.PAGE_SIZE) or { fail("library path") }
-		path := strings.concatenate({"outputs.", name}, memory.arena_allocator(&paths)) or { fail("library path") }
-		recipe := register_source(source, path, {has_here = true, here_hash = blake3.hash(transmute([]u8)source)})
-		native := name != "modus_sdk"
+		bytes   := image[entry.offset:][:entry.size]
+		paths   := os.arena_reserve(system.PAGE_SIZE) or { fail("library path") }
+		path    := strings.concatenate({ "outputs.", name }, memory.arena_allocator(&paths)) or { fail("library path") }
+		recipe  := register_source(source, path, {has_here = true, here_hash = blake3.hash(transmute([]u8) source)})
+		native  := name != "modus_sdk"
 		builder := system.image_find(image, "source_builder" if native else "library_builder")
 		if len(builder) == 0 || spec.builder_hash != blake3.hash(builder) do fail("library builder pin")
 		if native {
 			if seed == nil || spec.input_count != 2 || spec.inputs[0].hash != seed.hash || spec.inputs[1].hash != entry.hash do fail("compiler or source pin")
 		} else if spec.input_count != 1 || spec.inputs[0].hash != entry.hash do fail("SDK pin")
 		put_library(bytes)
-		_ = build(&recipe, .Cache_Only, .Cache_Miss)
+		_      = build(&recipe, .Cache_Only, .Cache_Miss)
 		first := build(&recipe, .Prefer_Cache, .None)
 		if first.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.Built_Locally) do fail("missing local library build")
 		root := blake3.Hash(first.output_hash)
@@ -54,10 +55,11 @@ build_libraries :: proc(ctx: ^system.Context, image: []u8, source: string) -> ! 
 		copy(receipt[32:64], root[:])
 		copy(receipt[64:96], module_hash[:])
 		receipt = receipt[96:]
-		again := build(&recipe, .Cache_Only, .None)
+		again  := build(&recipe, .Cache_Only, .None)
 		if again.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.From_Cache) || first.output_hash != again.output_hash do fail("library cache hit")
 		system.log(.Info, "cache-only hit ", name)
 	}
+
 	if reason := volume_transfer.write(ctx.handles[block.GRANT_RING], disk); len(reason) > 0 do fail(reason)
 	system.log_text("verified catalog")
 	system.stop(.Done)

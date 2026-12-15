@@ -29,7 +29,7 @@ ADDED_FIRST_INDEX :: ASCII_COUNT + LATIN_LAST - LATIN_FIRST + 1 // 191: the char
 EURO_SIGN :: 0x20AC
 ADDED_COUNT :: 1
 @(rodata)
-added_characters := [ADDED_COUNT]rune{EURO_SIGN}
+added_characters := [ADDED_COUNT]rune {EURO_SIGN}
 CHARACTER_COUNT :: ADDED_FIRST_INDEX + ADDED_COUNT // 192: the characters of each font.
 
 // character_index gives the character index of a character: 0 to 94 for
@@ -39,9 +39,9 @@ CHARACTER_COUNT :: ADDED_FIRST_INDEX + ADDED_COUNT // 192: the characters of eac
 // past U+00FF that the list does not name.
 character_index :: #force_inline proc "contextless" (character: rune) -> (index: int, found: bool) {
 	switch character {
-	case ASCII_FIRST ..= ASCII_LAST:
+	case ASCII_FIRST..=ASCII_LAST:
 		return int(character) - ASCII_FIRST, true
-	case LATIN_FIRST ..= LATIN_LAST:
+	case LATIN_FIRST..=LATIN_LAST:
 		return int(character) - LATIN_FIRST + ASCII_COUNT, true
 	}
 	if character > LATIN_LAST {

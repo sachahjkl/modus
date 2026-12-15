@@ -20,18 +20,18 @@ RESUMABLE_PUT_WINDOW_FRAMES :: u64(RESUMABLE_PUT_BITMAP_WORDS * 64)
 
 // Closed set of refusals returned by the resumable put state machine.
 Resumable_Put_Refusal :: enum u8 {
-	None               = 0,
-	Bad_Session        = 1,
-	Bad_Object_Kind    = 2,
-	Zero_Hash          = 3,
-	Too_Large          = 4,
+	None        = 0,
+	Bad_Session = 1,
+	Bad_Object_Kind = 2,
+	Zero_Hash       = 3,
+	Too_Large       = 4,
 	Frame_Out_Of_Range = 5,
 	Bad_Frame_Length   = 6,
-	Bad_Proof          = 7,
-	Hash_Mismatch      = 8,
-	Frame_Conflict     = 9,
-	Already_Complete   = 10,
-	Window_Exceeded    = 11,
+	Bad_Proof        = 7,
+	Hash_Mismatch    = 8,
+	Frame_Conflict   = 9,
+	Already_Complete = 10,
+	Window_Exceeded  = 11,
 }
 
 // Pure zero-allocation state of one resumable Bao-verified object upload.
@@ -115,14 +115,14 @@ resumable_put_init_with :: proc "contextless" (
 @(private = "file")
 bitmap_bit_is_set :: proc "contextless" (bitmap: ^[RESUMABLE_PUT_BITMAP_WORDS]u64, rel_index: u64) -> bool {
 	word := rel_index / 64
-	bit := rel_index % 64
+	bit  := rel_index % 64
 	return (bitmap[word] & (u64(1) << bit)) != 0
 }
 
 @(private = "file")
 bitmap_bit_set :: proc "contextless" (bitmap: ^[RESUMABLE_PUT_BITMAP_WORDS]u64, rel_index: u64) {
 	word := rel_index / 64
-	bit := rel_index % 64
+	bit  := rel_index % 64
 	bitmap[word] |= u64(1) << bit
 }
 
@@ -138,9 +138,10 @@ bitmap_shift_right :: proc "contextless" (bitmap: ^[RESUMABLE_PUT_BITMAP_WORDS]u
 		return
 	}
 	word_shift := int(shift_bits / 64)
-	bit_shift := uint(shift_bits % 64)
+	bit_shift  := uint(shift_bits % 64)
+
 	for index := 0; index < RESUMABLE_PUT_BITMAP_WORDS; index += 1 {
-		src := index + word_shift
+		src     := index + word_shift
 		low: u64 = 0
 		if src < RESUMABLE_PUT_BITMAP_WORDS {
 			low = bitmap[src] >> bit_shift
@@ -216,11 +217,13 @@ resumable_put_accept_frame :: proc "contextless" (
 	session.received_count += 1
 
 	advance: u64 = 0
+
 	for advance < RESUMABLE_PUT_WINDOW_FRAMES &&
-	    session.contiguous_frames + advance < session.frame_count &&
-	    bitmap_bit_is_set(&session.received_bitmap, advance) {
+	session.contiguous_frames + advance < session.frame_count &&
+	bitmap_bit_is_set(&session.received_bitmap, advance) {
 		advance += 1
 	}
+
 	if advance > 0 {
 		bitmap_shift_right(&session.received_bitmap, advance)
 		session.contiguous_frames += advance
@@ -244,8 +247,8 @@ resumable_put_resume_offset :: proc "contextless" (session: ^Resumable_Put_Sessi
 // been cryptographically verified and the contiguous frontier covers all frames.
 resumable_put_is_complete :: proc "contextless" (session: ^Resumable_Put_Session) -> bool {
 	return session != nil &&
-	       session.initialized &&
-	       session.frame_count > 0 &&
-	       session.received_count == session.frame_count &&
-	       session.contiguous_frames == session.frame_count
+	session.initialized &&
+	session.frame_count > 0 &&
+	session.received_count == session.frame_count &&
+	session.contiguous_frames == session.frame_count
 }

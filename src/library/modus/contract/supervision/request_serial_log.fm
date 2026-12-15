@@ -14,10 +14,10 @@ Committed_Request_Entry :: struct {
 // REQUEST_SERIALS_IN_FLIGHT committed serials plus the high-water mark so even
 // ancient evicted serials are never executed a second time.
 Client_Serial_Window :: struct {
-	active:                   bool,
-	client_id:                u64,
+	active:    bool,
+	client_id: u64,
 	highest_committed_serial: u64,
-	entries:                  [REQUEST_SERIALS_IN_FLIGHT]Committed_Request_Entry,
+	entries: [REQUEST_SERIALS_IN_FLIGHT]Committed_Request_Entry,
 }
 
 // Fixed-capacity deduplication table persisted by a stateful holder alongside
@@ -38,12 +38,12 @@ Serial_Lookup_Status :: enum u8 {
 // Why committing a (client_id, request_serial, result_word) failed. On any
 // refusal, the log is unchanged.
 Serial_Commit_Refusal :: enum u8 {
-	None                = 0,
+	None = 0,
 	Zero_Client_Id      = 1,
 	Zero_Request_Serial = 2,
 	Duplicate_Serial    = 3,
 	Serial_Too_Old      = 4,
-	Table_Full          = 5,
+	Table_Full = 5,
 }
 
 @(private = "file")
@@ -53,6 +53,7 @@ find_client_slot :: proc "contextless" (log: ^Request_Serial_Log, client_id: u64
 			return slot, true
 		}
 	}
+
 	return -1, false
 }
 
@@ -63,6 +64,7 @@ find_free_client_slot :: proc "contextless" (log: ^Request_Serial_Log) -> (index
 			return slot, true
 		}
 	}
+
 	return -1, false
 }
 
@@ -95,11 +97,13 @@ request_serial_log_check :: proc "contextless" (
 		return .Execute_New, 0
 	}
 	client := &log.clients[slot]
+
 	for entry in client.entries {
 		if entry.occupied && entry.request_serial == request_serial {
 			return .Already_Committed, entry.result_word
 		}
 	}
+
 	if serial_below_retention_floor(client.highest_committed_serial, request_serial) {
 		return .Serial_Too_Old, 0
 	}
@@ -126,8 +130,8 @@ request_serial_log_commit :: proc "contextless" (
 			return .Table_Full
 		}
 		log.clients[free_slot] = {
-			active                   = true,
-			client_id                = client_id,
+			active    = true,
+			client_id = client_id,
 			highest_committed_serial = request_serial,
 		}
 		log.clients[free_slot].entries[0] = {
@@ -139,11 +143,13 @@ request_serial_log_commit :: proc "contextless" (
 	}
 
 	client := &log.clients[slot]
+
 	for entry in client.entries {
 		if entry.occupied && entry.request_serial == request_serial {
 			return .Duplicate_Serial
 		}
 	}
+
 	if serial_below_retention_floor(client.highest_committed_serial, request_serial) {
 		return .Serial_Too_Old
 	}
@@ -151,9 +157,10 @@ request_serial_log_commit :: proc "contextless" (
 	// Pick a free slot if available; otherwise evict the entry with the
 	// smallest request_serial so the newest REQUEST_SERIALS_IN_FLIGHT results
 	// remain cached.
-	target_index := -1
+	target_index  := -1
 	oldest_serial := max(u64)
-	oldest_index := 0
+	oldest_index  := 0
+
 	for entry, index in client.entries {
 		if !entry.occupied {
 			target_index = index
@@ -161,9 +168,10 @@ request_serial_log_commit :: proc "contextless" (
 		}
 		if entry.request_serial < oldest_serial {
 			oldest_serial = entry.request_serial
-			oldest_index = index
+			oldest_index  = index
 		}
 	}
+
 	if target_index < 0 {
 		target_index = oldest_index
 	}

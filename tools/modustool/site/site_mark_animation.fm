@@ -71,10 +71,10 @@ Site_Mark_Tile_Maps :: struct {
 }
 
 site_mark_tile_maps :: proc() -> (tile_maps: Site_Mark_Tile_Maps, ok: bool) {
-	dark, has_dark := resources.mark_use_picture(resources.SITE_MARK_ANIMATION_HOME)
+	dark, has_dark   := resources.mark_use_picture(resources.SITE_MARK_ANIMATION_HOME)
 	light, has_light := resources.mark_use_picture(resources.SITE_MARK_ANIMATION_HOME_LIGHT)
-	icon, has_icon := resources.mark_use_picture(resources.SITE_MARK_ANIMATION_ICON)
-	home, has_home := resources.mark_use_picture(resources.SITE_MARK_HOME)
+	icon, has_icon   := resources.mark_use_picture(resources.SITE_MARK_ANIMATION_ICON)
+	home, has_home   := resources.mark_use_picture(resources.SITE_MARK_HOME)
 	// A tile of the home is the still picture of the home, so that the
 	// heron does not change when the script starts; the two tile maps of
 	// the home differ by their colors only.
@@ -82,9 +82,9 @@ site_mark_tile_maps :: proc() -> (tile_maps: Site_Mark_Tile_Maps, ok: bool) {
 		rt.err_str("modustool: site: the tile maps of the home and of the icon of the tab are not in the table of the uses of the mark, or a tile of the home is not drawn as the still picture of the home\n")
 		return {}, false
 	}
-	tile_maps.dark = resources.mark_tile_map_build(dark, false, .Blink, true, 0) or_return
+	tile_maps.dark  = resources.mark_tile_map_build(dark, false, .Blink, true, 0) or_return
 	tile_maps.light = resources.mark_tile_map_build(light, false, .Blink, true, 0) or_return
-	tile_maps.icon = resources.mark_tile_map_build(icon, false, .Blink, false, 0) or_return
+	tile_maps.icon  = resources.mark_tile_map_build(icon, false, .Blink, false, 0) or_return
 	return tile_maps, true
 }
 
@@ -94,11 +94,13 @@ site_mark_tile_maps :: proc() -> (tile_maps: Site_Mark_Tile_Maps, ok: bool) {
 // rows of favicon.ico of the table of the uses of the mark.
 site_mark_tab_icon_picture :: proc() -> (icon: resources.Mark_Picture, ok: bool) {
 	entries, _ := resources.mark_use_entries(resources.SITE_FAVICON)
+
 	for entry in entries {
 		if width, height := resources.mark_picture_size(entry); width == SITE_MARK_ANIMATION_ICON_SIZE && height == SITE_MARK_ANIMATION_ICON_SIZE {
 			return entry, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -118,16 +120,18 @@ site_mark_sheet_path :: proc(file_name: string) -> string {
 // a script must never cut the tile map of another build that a cache kept.
 site_mark_animation_files :: proc() -> (files: collections.Map(string, []u8), ok: bool) {
 	tile_maps := site_mark_tile_maps() or_return
-	files = rt.map_str_make([]u8)
+	files      = rt.map_str_make([]u8)
 	addresses: [SITE_MARK_SHEET_COUNT]string
-	maps := [SITE_MARK_SHEET_COUNT]^resources.Mark_Tile_Map{&tile_maps.dark, &tile_maps.light, &tile_maps.icon}
+	maps := [SITE_MARK_SHEET_COUNT]^resources.Mark_Tile_Map {&tile_maps.dark, &tile_maps.light, &tile_maps.icon}
+
 	for tile_map, index in maps {
 		data := resources.mark_tile_map_png(tile_map) or_return
 		path := site_mark_sheet_path(tile_map.picture.file_name)
 		rt.map_str_set(&files, path, data)
 		addresses[index] = foundation.join(path, "?v=", site_bytes_version(data))
 	}
-	rt.map_str_set(&files, SITE_MARK_ANIMATION_SCRIPT, transmute([]u8)site_mark_animation_script(&tile_maps, addresses))
+
+	rt.map_str_set(&files, SITE_MARK_ANIMATION_SCRIPT, transmute([]u8) site_mark_animation_script(&tile_maps, addresses))
 	return files, true
 }
 
@@ -135,26 +139,29 @@ site_mark_animation_files :: proc() -> (files: collections.Map(string, []u8), ok
 // site, after the check that each sheet reads back as the frames of
 // src/library/modus/mark and that the moves agree with the frames.
 site_mark_animation_write :: proc(site: ^Site) -> bool {
-	files := site_mark_animation_files() or_return
+	files    := site_mark_animation_files() or_return
 	problems := site_mark_animation_problems(files)
 	if len(problems) > 0 {
 		for problem in problems {
 			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 		}
+
 		return false
 	}
+
 	for entry in files.entries {
 		if entry.state != .Occupied {
 			continue
 		}
 		site_write_file(site, entry.key, entry.value) or_return
 	}
+
 	sprites, _ := resources.mark_sprites()
 	still_least, still_most := mark.still_bounds()
-	home_bytes, _ := rt.map_str_get(&files, site_mark_sheet_path(resources.SITE_MARK_ANIMATION_HOME))
+	home_bytes, _       := rt.map_str_get(&files, site_mark_sheet_path(resources.SITE_MARK_ANIMATION_HOME))
 	home_light_bytes, _ := rt.map_str_get(&files, site_mark_sheet_path(resources.SITE_MARK_ANIMATION_HOME_LIGHT))
-	icon_bytes, _ := rt.map_str_get(&files, site_mark_sheet_path(resources.SITE_MARK_ANIMATION_ICON))
-	script_bytes, _ := rt.map_str_get(&files, SITE_MARK_ANIMATION_SCRIPT)
+	icon_bytes, _       := rt.map_str_get(&files, site_mark_sheet_path(resources.SITE_MARK_ANIMATION_ICON))
+	script_bytes, _     := rt.map_str_get(&files, SITE_MARK_ANIMATION_SCRIPT)
 	b := rt.sb_make()
 	rt.sb_write(&b, "modustool: site: the animations of the mark: ")
 	rt.sb_write_int(&b, mark.ANIMATION_COUNT)
@@ -193,12 +200,13 @@ site_mark_animation_write :: proc(site: ^Site) -> bool {
 // src/library/modus/mark; the script has its table; the moves agree with the frames.
 site_mark_animation_problems :: proc(files: collections.Map(string, []u8)) -> []string {
 	files_map := files
-	problems := rt.arr_make(string)
+	problems  := rt.arr_make(string)
 	tile_maps := site_mark_tile_maps() or {
 		rt.arr_push(&problems, "the tile maps of the animations of the mark cannot be built")
 		return rt.arr_slice(&problems)
 	}
-	maps := [SITE_MARK_SHEET_COUNT]^resources.Mark_Tile_Map{&tile_maps.dark, &tile_maps.light, &tile_maps.icon}
+	maps := [SITE_MARK_SHEET_COUNT]^resources.Mark_Tile_Map {&tile_maps.dark, &tile_maps.light, &tile_maps.icon}
+
 	for tile_map in maps {
 		path := site_mark_sheet_path(tile_map.picture.file_name)
 		data := rt.map_str_get(&files_map, path) or {
@@ -213,9 +221,11 @@ site_mark_animation_problems :: proc(files: collections.Map(string, []u8)) -> []
 		}
 		expected, width, height, channels := resources.mark_tile_map_pixels(tile_map)
 		same := decoded.width == width && decoded.height == height && int(header.channels) == channels && header.bit_depth == 8 && len(decoded.pixels) == len(expected)
+
 		for index := 0; same && index < len(expected); index += 1 {
 			same = decoded.pixels[index] == expected[index]
 		}
+
 		if !same {
 			rt.arr_push(&problems, rt.fmt1("{} is not the frames of the animations of " + resources.MARK_SOURCE_FOLDER, path))
 		}
@@ -223,8 +233,9 @@ site_mark_animation_problems :: proc(files: collections.Map(string, []u8)) -> []
 			rt.arr_push(&problems, rt.fmt4("{} is {} by {} pixels: a browser decodes at most {}", path, width, height, resources.MARK_PICTURE_SIDE_MOST))
 		}
 	}
+
 	script, has_script := rt.map_str_get(&files_map, SITE_MARK_ANIMATION_SCRIPT)
-	if !has_script || rt.str_contains(transmute(string)script, "/*TABLE*/") {
+	if !has_script || rt.str_contains(transmute(string) script, "/*TABLE*/") {
 		rt.arr_push(&problems, SITE_MARK_ANIMATION_SCRIPT + " has no table of the frames")
 	}
 	if fault := resources.mark_move_fault_text(mark.move_keys[:]); fault != "" {
@@ -253,6 +264,7 @@ site_mark_animation_table_json :: proc(tile_maps: ^Site_Mark_Tile_Maps, sheet_ad
 	write :: proc(b: ^strings.Builder, text: string) {
 		rt.sb_write(b, text)
 	}
+
 	number :: proc(b: ^strings.Builder, value: int) {
 		rt.sb_write_int(b, value)
 	}
@@ -278,9 +290,11 @@ site_mark_animation_table_json :: proc(tile_maps: ^Site_Mark_Tile_Maps, sheet_ad
 	write(&b, ",\"columns\":")
 	number(&b, icon_layout.sprite_columns)
 	frame_least := mark.FRAME_DURATION_LEAST
+
 	for animation in mark.Animation {
 		frame_least = min(frame_least, mark.animation_frame_duration_least[animation])
 	}
+
 	still_least, still_most := mark.still_bounds()
 	write(&b, "},\"schedule\":{\"stillLeast\":")
 	number(&b, still_least)
@@ -291,13 +305,15 @@ site_mark_animation_table_json :: proc(tile_maps: ^Site_Mark_Tile_Maps, sheet_ad
 	write(&b, "},\"check\":{\"seed\":")
 	number(&b, SITE_MARK_CHECK_SEED)
 	write(&b, ",\"steps\":[")
+
 	for step, index in site_mark_check_steps() {
-		write(&b, index > 0 ? ",[" : "[")
+		write(&b, index > 0 ?",[": "[")
 		number(&b, step.still_milliseconds)
 		write(&b, ",")
 		number(&b, step.animation)
 		write(&b, "]")
 	}
+
 	write(&b, "]},\"press\":{\"first\":")
 	number(&b, int(SITE_MARK_FIRST_PRESS_ANIMATION))
 	write(&b, "},\"limits\":{\"frameLeast\":")
@@ -343,8 +359,8 @@ SITE_MARK_NO_SMOOTHING :: "image-rendering: crisp-edges; image-rendering: pixela
 // in the page.
 site_mark_animation_rules :: proc() -> string {
 	home, _ := resources.mark_use_picture(resources.SITE_MARK_HOME)
-	factor := home.mark_cell
-	b := rt.sb_make()
+	factor  := home.mark_cell
+	b       := rt.sb_make()
 	// The braces are written as text, never through a format.
 	rt.sb_write(&b, "/* The heron of the home: its pictures have ")
 	rt.sb_write_int(&b, factor)

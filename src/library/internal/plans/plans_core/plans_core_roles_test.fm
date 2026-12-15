@@ -12,11 +12,11 @@ rd :: #import "modus:contract/root_delegation"
 // demand.
 @(private = "file")
 Test_Core :: struct {
-	serial:      u64,
-	in_force:    rd.Plan_Roles_Set,
-	calls:       int,
-	steps:       [16]rd.Plan_Roles_Step,
-	refuse:      rd.Plan_Roles_Refusal,
+	serial:   u64,
+	in_force: rd.Plan_Roles_Set,
+	calls:    int,
+	steps:    [16]rd.Plan_Roles_Step,
+	refuse:   rd.Plan_Roles_Refusal,
 	// Refuse only the sets of this step, with refuse.
 	refuse_step: rd.Plan_Roles_Step,
 	// Take the next set, and lose its answer: the port sees Stale_Serial,
@@ -26,8 +26,8 @@ Test_Core :: struct {
 	read_fails:  bool,
 	// Refuse this many sets with Grants_Busy before the rules above, as a
 	// root service whose service rings are full.
-	busy:        int,
-	pauses:      int,
+	busy:   int,
+	pauses: int,
 }
 
 @(private = "file")
@@ -48,7 +48,7 @@ test_core_replace :: proc "contextless" (user: rawptr, set: ^rd.Plan_Roles_Set, 
 		return core.refuse
 	}
 	core.in_force = set^
-	core.serial += 1
+	core.serial  += 1
 	if core.lose_answer {
 		core.lose_answer = false
 		return .Stale_Serial
@@ -58,7 +58,7 @@ test_core_replace :: proc "contextless" (user: rawptr, set: ^rd.Plan_Roles_Set, 
 
 @(private = "file")
 test_core_read :: proc "contextless" (user: rawptr) -> (serial, generation: u64, ok: bool) {
-	core := (^Test_Core)(user)
+	core       := (^Test_Core)(user)
 	core.reads += 1
 	if core.read_fails {
 		return 0, 0, false
@@ -68,7 +68,7 @@ test_core_read :: proc "contextless" (user: rawptr) -> (serial, generation: u64,
 
 @(private = "file")
 roles_test_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [4]u8{'r', 'o', 'l', tag}
+	data := [4]u8 {'r', 'o', 'l', tag}
 	return blake3.hash(data[:])
 }
 
@@ -95,7 +95,7 @@ roles_state :: proc(core: ^Test_Core) -> (state: ^Plans_State, store: ^pr.Memory
 // A trusted display on which the principal accepts each difference.
 @(private = "file")
 accepting_ask :: proc "contextless" (user: rawptr, plan_name: string, added: string, removed: string) -> (serial: u64, ok: bool) {
-	serial_count := (^u64)(user)
+	serial_count  := (^u64)(user)
 	serial_count^ += 1
 	return serial_count^, true
 }
@@ -110,7 +110,7 @@ accepting_poll :: proc "contextless" (user: rawptr, serial: u64) -> (decision: p
 @(private = "file")
 apply_now :: proc(state: ^Plans_State, plan: ^pr.Plan_Spec, expected: blake3.Hash) -> (pr.Applied_Plan_Record, pr.Plan_Refusal) {
 	serials: u64
-	display := Trusted_Display_Port{user = &serials, ask = accepting_ask, poll = accepting_poll}
+	display := Trusted_Display_Port {user = &serials, ask = accepting_ask, poll = accepting_poll}
 	difference: pr.Plan_Difference
 	lists: Plan_Display_Lists
 	defer difference_release(state, &difference)
@@ -126,7 +126,7 @@ apply_now :: proc(state: ^Plans_State, plan: ^pr.Plan_Spec, expected: blake3.Has
 // current object, and the core keeps its set.
 @(test)
 test_plans_roles_refused_by_the_core_commit_nothing :: proc(t: ^testing.T) {
-	core := Test_Core{refuse = .Contract_Not_Filled}
+	core         := Test_Core {refuse = .Contract_Not_Filled}
 	state, store := roles_state(&core)
 	defer test_plans_state_free(state)
 	defer test_store_free(store)
@@ -134,10 +134,10 @@ test_plans_roles_refused_by_the_core_commit_nothing :: proc(t: ^testing.T) {
 	record, refusal := apply_now(state, &plan, {})
 	testing.expect_value(t, refusal, pr.Plan_Refusal.Roles_Refused)
 	testing.expect_value(t, state.roles_refusal, rd.Plan_Roles_Refusal.Contract_Not_Filled)
-	testing.expect_value(t, record, pr.Applied_Plan_Record{})
+	testing.expect_value(t, record, pr.Applied_Plan_Record {})
 	testing.expect_value(t, highest_generation(state, 0), u64(0))
 	testing.expect_value(t, core.serial, u64(0))
-	testing.expect_value(t, core.in_force, rd.Plan_Roles_Set{})
+	testing.expect_value(t, core.in_force, rd.Plan_Roles_Set {})
 	current_name := pr.plan_object_name(0, 0, true)
 	testing.expect(t, pr.memory_private_store_find(store, pr.private_object_name_text(&current_name)) == nil)
 }
@@ -150,12 +150,12 @@ test_plans_no_roles_port_refuses_a_role_only :: proc(t: ^testing.T) {
 	defer test_plans_state_free(state)
 	store := plans_test_state_init(state, 0)
 	defer test_store_free(store)
-	plan := role_plan(0, .Display, 1)
+	plan       := role_plan(0, .Display, 1)
 	_, refusal := apply_now(state, &plan, {})
 	testing.expect_value(t, refusal, pr.Plan_Refusal.Roles_Refused)
 	module_only := test_plan(0, 1)
 	module_only.entries[0], _ = pr.plan_entry_make_module(.Disk_Module, "calc", roles_test_hash(9), 0)
-	record, module_refusal := apply_now(state, &module_only, {})
+	record, module_refusal   := apply_now(state, &module_only, {})
 	testing.expect_value(t, module_refusal, pr.Plan_Refusal.None)
 	testing.expect_value(t, record.generation, u64(1))
 }
@@ -168,7 +168,7 @@ test_plans_named_principal_sends_no_roles :: proc(t: ^testing.T) {
 	state, store := roles_state(&core)
 	defer test_plans_state_free(state)
 	defer test_store_free(store)
-	plan := role_plan(3, .Storage, 1)
+	plan       := role_plan(3, .Storage, 1)
 	_, refusal := apply_now(state, &plan, {})
 	testing.expect_value(t, refusal, pr.Plan_Refusal.None)
 	testing.expect_value(t, core.calls, 0)
@@ -189,7 +189,7 @@ test_plans_roles_follow_apply_and_rollback :: proc(t: ^testing.T) {
 	testing.expect_value(t, core.in_force.override_count, u64(1))
 	testing.expect_value(t, core.in_force.overrides[0].module_hash, roles_test_hash(1))
 
-	second := role_plan(0, .Storage, 2)
+	second    := role_plan(0, .Storage, 2)
 	_, refusal = apply_now(state, &second, first_record.plan_hash)
 	testing.expect_value(t, refusal, pr.Plan_Refusal.None)
 	testing.expect_value(t, core.in_force.generation, u64(2))
@@ -198,7 +198,7 @@ test_plans_roles_follow_apply_and_rollback :: proc(t: ^testing.T) {
 	// The core refuses the rollback: the second generation stays current in
 	// the store and in the core.
 	core.refuse = .Not_In_Image
-	_, refusal = rollback_commit(state, 0)
+	_, refusal  = rollback_commit(state, 0)
 	testing.expect_value(t, refusal, pr.Plan_Refusal.Roles_Refused)
 	_, current, _ := current_plan(state, 0)
 	testing.expect_value(t, current.generation, u64(2))
@@ -228,7 +228,7 @@ test_plans_store_failure_gives_the_core_its_roles_back :: proc(t: ^testing.T) {
 
 	// The generation object is written, then the current object fails.
 	store.writes_allowed = store.writes + 1
-	second := role_plan(0, .Storage, 2)
+	second    := role_plan(0, .Storage, 2)
 	_, refusal = apply_now(state, &second, first_record.plan_hash)
 	testing.expect_value(t, refusal, pr.Plan_Refusal.Store_Failed)
 	testing.expect_value(t, highest_generation(state, 0), u64(1))
@@ -261,7 +261,7 @@ test_plans_roles_set_of_refuses_two_outermost_holders :: proc(t: ^testing.T) {
 	// No plan: the set of the defaults of the image.
 	testing.expect(t, plan_roles_set_of(nil, 0, 2, &set))
 	testing.expect_value(t, set.override_count, u64(0))
-	testing.expect_value(t, set.script_fonts, blake3.Hash{})
+	testing.expect_value(t, set.script_fonts, blake3.Hash {})
 }
 
 // The script font set of a plan travels in the set of its roles, beside
@@ -277,7 +277,7 @@ test_plans_roles_set_of_carries_the_script_font_set :: proc(t: ^testing.T) {
 	testing.expect_value(t, set.script_fonts, roles_test_hash(9))
 	plan.entry_count = 1
 	testing.expect(t, plan_roles_set_of(&plan, 3, 0, &set))
-	testing.expect_value(t, set.script_fonts, blake3.Hash{})
+	testing.expect_value(t, set.script_fonts, blake3.Hash {})
 }
 
 // The answer of a set is lost after the core took it: the port reads the
@@ -295,7 +295,7 @@ test_plans_roles_lost_answer_reconciles :: proc(t: ^testing.T) {
 	testing.expect(t, state.roles.synchronized)
 
 	core.lose_answer = true
-	reads := core.reads
+	reads  := core.reads
 	second := role_plan(0, .Storage, 2)
 	record, second_refusal := apply_now(state, &second, first_record.plan_hash)
 	testing.expect_value(t, second_refusal, pr.Plan_Refusal.None)
@@ -323,18 +323,18 @@ test_plans_roles_stale_serial_reconciles :: proc(t: ^testing.T) {
 	first_record, _ := apply_now(state, &first, {})
 	// A set that the store never named.
 	core.in_force = {generation = 9}
-	core.serial += 1
-	second := role_plan(0, .Storage, 2)
-	_, refusal := apply_now(state, &second, first_record.plan_hash)
+	core.serial  += 1
+	second       := role_plan(0, .Storage, 2)
+	_, refusal   := apply_now(state, &second, first_record.plan_hash)
 	testing.expect_value(t, refusal, pr.Plan_Refusal.None)
 	testing.expect_value(t, core.in_force.generation, u64(2))
 	testing.expect_value(t, state.roles.serial, core.serial)
 
 	// A core that does not answer the read: nothing commits.
-	core.in_force = {generation = 9}
-	core.serial += 1
+	core.in_force   = {generation = 9}
+	core.serial    += 1
 	core.read_fails = true
-	third := role_plan(0, .Storage, 3)
+	third         := role_plan(0, .Storage, 3)
 	_, current, _ := current_plan(state, 0)
 	_, third_refusal := apply_now(state, &third, current.plan_hash)
 	testing.expect_value(t, third_refusal, pr.Plan_Refusal.Roles_Refused)
@@ -356,7 +356,7 @@ test_plans_roles_failed_compensation_recovers :: proc(t: ^testing.T) {
 
 	store.writes_allowed = store.writes + 1
 	core.refuse, core.refuse_step = .Not_In_Image, .Rollback
-	second := role_plan(0, .Storage, 2)
+	second     := role_plan(0, .Storage, 2)
 	_, refusal := apply_now(state, &second, first_record.plan_hash)
 	testing.expect_value(t, refusal, pr.Plan_Refusal.Store_Failed)
 	testing.expect(t, state.roles_compensation_failed)
@@ -385,12 +385,12 @@ test_plans_roles_bind_reconciles_a_restart :: proc(t: ^testing.T) {
 	state, store := roles_state(&core)
 	defer test_plans_state_free(state)
 	defer test_store_free(store)
-	first := role_plan(0, .Storage, 1)
+	first      := role_plan(0, .Storage, 1)
 	_, refusal := apply_now(state, &first, {})
 	testing.expect_value(t, refusal, pr.Plan_Refusal.None)
 	// The core took generation 2, and the service stopped before the store.
 	core.in_force = {generation = 2, override_count = 1}
-	core.serial += 1
+	core.serial  += 1
 	forget(state)
 	roles_port_bind(state, {user = &core, replace = test_core_replace, read = test_core_read, serial = core.serial, generation = 2})
 	testing.expect(t, !state.roles.synchronized)
@@ -452,7 +452,7 @@ test_plans_start_with_no_plan_asks_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, roles_start(state), rd.Plan_Roles_Load_Outcome.No_Plan)
 	testing.expect_value(t, core.calls, 0)
 	testing.expect_value(t, core.reads, 1)
-	testing.expect_value(t, core.in_force, rd.Plan_Roles_Set{})
+	testing.expect_value(t, core.in_force, rd.Plan_Roles_Set {})
 	testing.expect(t, state.roles.synchronized)
 	testing.expect_value(t, store.writes, 0)
 
@@ -474,11 +474,12 @@ test_plans_start_with_no_plan_asks_nothing :: proc(t: ^testing.T) {
 // and commits.
 @(test)
 test_plans_start_with_a_plan_that_the_image_refuses_keeps_the_image :: proc(t: ^testing.T) {
-	refusals := [2]rd.Plan_Roles_Refusal{.Not_In_Image, .Contract_Not_Filled}
+	refusals := [2]rd.Plan_Roles_Refusal {.Not_In_Image, .Contract_Not_Filled}
+
 	for content_refusal in refusals {
 		core: Test_Core
 		state, store := roles_state(&core)
-		plan := role_plan(0, .Display, 3)
+		plan         := role_plan(0, .Display, 3)
 		record, refusal := apply_now(state, &plan, {})
 		testing.expect_value(t, refusal, pr.Plan_Refusal.None)
 
@@ -489,7 +490,7 @@ test_plans_start_with_a_plan_that_the_image_refuses_keeps_the_image :: proc(t: ^
 		testing.expect(t, state.roles.synchronized)
 		// The core held the image already: no second set.
 		testing.expect_value(t, core.calls, 1)
-		testing.expect_value(t, core.in_force, rd.Plan_Roles_Set{})
+		testing.expect_value(t, core.in_force, rd.Plan_Roles_Set {})
 		testing.expect_value(t, core.serial, u64(0))
 		// The store keeps its plan: nothing is written at the start.
 		_, current, found := current_plan(state, 0)
@@ -499,7 +500,7 @@ test_plans_start_with_a_plan_that_the_image_refuses_keeps_the_image :: proc(t: ^
 		// The next apply names a module of the new image: it is sent at
 		// once, with no reconciliation that the old plan would refuse.
 		reads := core.reads
-		next := role_plan(0, .Display, 4)
+		next  := role_plan(0, .Display, 4)
 		next_record, next_refusal := apply_now(state, &next, record.plan_hash)
 		testing.expect_value(t, next_refusal, pr.Plan_Refusal.None)
 		testing.expect_value(t, next_record.generation, u64(2))
@@ -524,12 +525,14 @@ Content_Refusing_Core :: struct {
 @(private = "file")
 content_refusing_replace :: proc "contextless" (user: rawptr, set: ^rd.Plan_Roles_Set, step: rd.Plan_Roles_Step) -> rd.Plan_Roles_Refusal {
 	refusing := (^Content_Refusing_Core)(user)
+
 	for override in set.overrides[:set.override_count] {
 		if override.module_hash == refusing.refused_hash {
 			refusing.core.calls += 1
 			return .Not_In_Image
 		}
 	}
+
 	return test_core_replace(refusing.core, set, step)
 }
 
@@ -548,7 +551,7 @@ test_plans_reconcile_refused_content_gives_the_core_the_image :: proc(t: ^testin
 	state, store := roles_state(&core)
 	defer test_plans_state_free(state)
 	defer test_store_free(store)
-	plan := role_plan(0, .Storage, 1)
+	plan       := role_plan(0, .Storage, 1)
 	_, refusal := apply_now(state, &plan, {})
 	testing.expect_value(t, refusal, pr.Plan_Refusal.None)
 	// The core took a generation 5 that the store never committed.
@@ -564,7 +567,7 @@ test_plans_reconcile_refused_content_gives_the_core_the_image :: proc(t: ^testin
 
 	core.refuse, core.refuse_step = .None, .None
 	core.calls = 0
-	refusing := Content_Refusing_Core{core = &core, refused_hash = roles_test_hash(1)}
+	refusing  := Content_Refusing_Core {core = &core, refused_hash = roles_test_hash(1)}
 	roles_port_bind(state, {user = &refusing, replace = content_refusing_replace, read = content_refusing_read})
 	testing.expect_value(t, roles_reconcile(state), pr.Plan_Refusal.None)
 	testing.expect(t, state.roles.synchronized)
@@ -582,7 +585,7 @@ test_plans_start_stale_serial_is_no_fallback :: proc(t: ^testing.T) {
 	state, store := roles_state(&core)
 	defer test_plans_state_free(state)
 	defer test_store_free(store)
-	plan := role_plan(0, .Display, 3)
+	plan       := role_plan(0, .Display, 3)
 	_, refusal := apply_now(state, &plan, {})
 	testing.expect_value(t, refusal, pr.Plan_Refusal.None)
 	reboot(state, &core)
@@ -613,16 +616,17 @@ test_plans_start_with_a_damaged_store_keeps_the_image :: proc(t: ^testing.T) {
 		Generation_Bytes,
 		Store_Fails,
 	}
+
 	for damage in Damage {
 		core: Test_Core
 		state, store := roles_state(&core)
-		plan := role_plan(0, .Display, 3)
-		_, refusal := apply_now(state, &plan, {})
+		plan         := role_plan(0, .Display, 3)
+		_, refusal   := apply_now(state, &plan, {})
 		testing.expect_value(t, refusal, pr.Plan_Refusal.None)
 		reboot(state, &core)
-		current_name := pr.plan_object_name(0, 0, true)
+		current_name    := pr.plan_object_name(0, 0, true)
 		generation_name := pr.plan_object_name(0, 1, false)
-		garbage := [5]u8{0xFF, 0, 1, 2, 3}
+		garbage         := [5]u8 {0xFF, 0, 1, 2, 3}
 		switch damage {
 		case .Current_Bytes:
 			testing.expect_value(t, pr.private_store_write(&state.store, pr.private_object_name_text(&current_name), garbage[:]), pr.Private_Store_Status.Ok)
@@ -635,14 +639,14 @@ test_plans_start_with_a_damaged_store_keeps_the_image :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, roles_start(state) == .Store_Unread, "damaged store must return Store_Unread")
 		testing.expect_value(t, core.calls, 0)
-		testing.expect_value(t, core.in_force, rd.Plan_Roles_Set{})
+		testing.expect_value(t, core.in_force, rd.Plan_Roles_Set {})
 		testing.expect(t, !state.roles.synchronized)
 		// An apply on that store is refused too: nothing acts on a part of
 		// a history.
 		next := role_plan(0, .Display, 4)
 		_, next_refusal := apply_now(state, &next, {})
 		testing.expect(t, next_refusal != .None)
-		testing.expect_value(t, core.in_force, rd.Plan_Roles_Set{})
+		testing.expect_value(t, core.in_force, rd.Plan_Roles_Set {})
 		test_plans_state_free(state)
 		test_store_free(store)
 	}
@@ -657,19 +661,23 @@ test_plans_late_page_tags :: proc(t: ^testing.T) {
 	testing.expect(t, !late_page_take(&late, 0))
 	testing.expect(t, !late_page_take(&late, 7))
 	late_page_remember(&late, 0)
-	testing.expect_value(t, late, Late_Page_Tags{})
+	testing.expect_value(t, late, Late_Page_Tags {})
 	late_page_remember(&late, 7)
 	testing.expect(t, !late_page_take(&late, 8))
 	testing.expect(t, late_page_take(&late, 7))
 	testing.expect(t, !late_page_take(&late, 7))
-	for tag in u32(1) ..= LATE_PAGE_TAG_CAPACITY + 1 {
+
+	for tag in u32(1)..=LATE_PAGE_TAG_CAPACITY + 1 {
 		late_page_remember(&late, tag)
 	}
+
 	// The first tag left for the last one.
 	testing.expect(t, !late_page_take(&late, 1))
-	for tag in u32(2) ..= LATE_PAGE_TAG_CAPACITY + 1 {
+
+	for tag in u32(2)..=LATE_PAGE_TAG_CAPACITY + 1 {
 		testing.expect(t, late_page_take(&late, tag))
 	}
+
 	late_page_remember(&late, max(u32))
 	testing.expect(t, late_page_take(&late, max(u32)))
 }
@@ -683,7 +691,7 @@ Deciding_Display :: struct {
 
 @(private = "file")
 deciding_ask :: proc "contextless" (user: rawptr, plan_name: string, added: string, removed: string) -> (serial: u64, ok: bool) {
-	display := (^Deciding_Display)(user)
+	display        := (^Deciding_Display)(user)
 	display.serial += 1
 	return display.serial, true
 }
@@ -706,14 +714,14 @@ test_plans_rollback_changes_no_role_holder_before_the_principal_accepts :: proc(
 	first := role_plan(0, .Storage, 1)
 	first_record, refusal := apply_now(state, &first, {})
 	testing.expect_value(t, refusal, pr.Plan_Refusal.None)
-	second := role_plan(0, .Storage, 2)
+	second    := role_plan(0, .Storage, 2)
 	_, refusal = apply_now(state, &second, first_record.plan_hash)
 	testing.expect_value(t, refusal, pr.Plan_Refusal.None)
-	calls := core.calls
+	calls    := core.calls
 	in_force := core.in_force
 
-	display := Deciding_Display{decision = .Pending}
-	port := Trusted_Display_Port{user = &display, ask = deciding_ask, poll = deciding_poll}
+	display := Deciding_Display {decision = .Pending}
+	port    := Trusted_Display_Port {user = &display, ask = deciding_ask, poll = deciding_poll}
 	difference: pr.Plan_Difference
 	lists: Plan_Display_Lists
 	defer difference_release(state, &difference)
@@ -726,7 +734,7 @@ test_plans_rollback_changes_no_role_holder_before_the_principal_accepts :: proc(
 	testing.expect_value(t, core.in_force, in_force)
 
 	display.decision = .Refused
-	_, _, refused := rollback_poll(state, &port, 0, ticket)
+	_, _, refused   := rollback_poll(state, &port, 0, ticket)
 	testing.expect_value(t, refused, pr.Plan_Refusal.Refused_By_Principal)
 	testing.expect_value(t, core.calls, calls)
 	testing.expect_value(t, core.in_force, in_force)
@@ -734,7 +742,7 @@ test_plans_rollback_changes_no_role_holder_before_the_principal_accepts :: proc(
 	testing.expect_value(t, current.generation, u64(2))
 
 	display.decision = .Accepted
-	accepted, _ := rollback_request(state, &port, 0, &difference, &lists)
+	accepted, _     := rollback_request(state, &port, 0, &difference, &lists)
 	selected, accepted_finished, accepted_refusal := rollback_poll(state, &port, 0, accepted)
 	testing.expect(t, accepted_finished)
 	testing.expect_value(t, accepted_refusal, pr.Plan_Refusal.None)
@@ -749,7 +757,7 @@ test_plans_rollback_changes_no_role_holder_before_the_principal_accepts :: proc(
 // nothing, and the refusal names the full rings.
 @(test)
 test_plans_roles_busy_past_the_bound_commit_nothing :: proc(t: ^testing.T) {
-	core := Test_Core{busy = ROLES_BUSY_RESEND_BOUND + 1}
+	core         := Test_Core {busy = ROLES_BUSY_RESEND_BOUND + 1}
 	state, store := roles_state(&core)
 	defer test_plans_state_free(state)
 	defer test_store_free(store)
@@ -759,7 +767,7 @@ test_plans_roles_busy_past_the_bound_commit_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.roles_refusal, rd.Plan_Roles_Refusal.Grants_Busy)
 	testing.expect_value(t, state.roles_busy_resends, u32(ROLES_BUSY_RESEND_BOUND))
 	testing.expect_value(t, core.pauses, ROLES_BUSY_RESEND_BOUND)
-	testing.expect_value(t, record, pr.Applied_Plan_Record{})
+	testing.expect_value(t, record, pr.Applied_Plan_Record {})
 	testing.expect_value(t, highest_generation(state, 0), u64(0))
 	testing.expect_value(t, core.serial, u64(0))
 	current_name := pr.plan_object_name(0, 0, true)
@@ -768,10 +776,10 @@ test_plans_roles_busy_past_the_bound_commit_nothing :: proc(t: ^testing.T) {
 
 @(test)
 test_plans_roles_busy_up_to_the_bound_commit :: proc(t: ^testing.T) {
-	for busy in ([]int{0, 1, ROLES_BUSY_RESEND_BOUND}) {
-		core := Test_Core{busy = busy}
+	for busy in ([]int { 0, 1, ROLES_BUSY_RESEND_BOUND }) {
+		core         := Test_Core {busy = busy}
 		state, store := roles_state(&core)
-		plan := role_plan(0, .Storage, 1)
+		plan         := role_plan(0, .Storage, 1)
 		record, refusal := apply_now(state, &plan, {})
 		testing.expect(t, refusal == .None, "busy up to bound must commit")
 		testing.expect_value(t, record.generation, u64(1))

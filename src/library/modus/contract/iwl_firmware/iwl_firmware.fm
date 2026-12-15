@@ -47,8 +47,8 @@ Image :: struct {
 @(private)
 Calibration_Target :: enum u32 {
 	Runtime = 0,
-	Init = 1,
-	Wake = 2,
+	Init    = 1,
+	Wake    = 2,
 	Sniffer = 3,
 }
 
@@ -56,7 +56,7 @@ Calibration_Target :: enum u32 {
 calibration_target :: proc "contextless" (word: u32) -> (Calibration_Target, bool) {
 	switch word {
 	case u32(Calibration_Target.Runtime), u32(Calibration_Target.Init),
-	     u32(Calibration_Target.Wake), u32(Calibration_Target.Sniffer):
+		u32(Calibration_Target.Wake), u32(Calibration_Target.Sniffer):
 		return Calibration_Target(word), true
 	}
 	return {}, false
@@ -65,18 +65,18 @@ calibration_target :: proc "contextless" (word: u32) -> (Calibration_Target, boo
 @(private)
 Record :: enum u32 {
 	Runtime = 19,
-	Init = 20,
+	Init    = 20,
 	Default_Calibration = 22,
-	Phy_Sku = 23,
+	Phy_Sku   = 23,
 	Cpu_Count = 27,
-	Version = 36,
+	Version   = 36,
 }
 
 @(private)
 record_kind :: proc "contextless" (word: u32) -> (Record, bool) {
 	switch word {
 	case u32(Record.Runtime), u32(Record.Init), u32(Record.Default_Calibration),
-	     u32(Record.Phy_Sku), u32(Record.Cpu_Count), u32(Record.Version):
+		u32(Record.Phy_Sku), u32(Record.Cpu_Count), u32(Record.Version):
 		return Record(word), true
 	}
 	return {}, false
@@ -108,11 +108,13 @@ append_section :: proc "contextless" (group: ^Sections, body: []u8, api: u32) ->
 		return .Address
 	}
 	if len(payload) > limit do return .Section_Size
+
 	// Only bank starts are legal, so a repeated bank is the only overlap.
 	for previous in group.sections[:group.count] {
 		if previous.address == address do return .Overlap
 	}
-	group.sections[group.count] = Section{address = address, payload = payload}
+
+	group.sections[group.count] = Section {address = address, payload = payload}
 	group.count += 1
 	return .None
 }
@@ -123,7 +125,7 @@ decode :: proc "contextless" (bytes: []u8, api: u32) -> (image: Image, refusal: 
 	// build and eight reserved bytes precede the aligned records.
 	if len(bytes) < 88 do return {}, .Truncated
 	if byte_order.read_u32_little_endian(bytes, 0) != 0 ||
-	   byte_order.read_u32_little_endian(bytes, 4) != 0x0a4c5749 {
+	byte_order.read_u32_little_endian(bytes, 4) != 0x0a4c5749 {
 		return {}, .Header
 	}
 	version := byte_order.read_u32_little_endian(bytes, 72)
@@ -133,19 +135,22 @@ decode :: proc "contextless" (bytes: []u8, api: u32) -> (image: Image, refusal: 
 	// DEF_CALIB has four image targets. A zero trigger is a valid value.
 	seen: [4]bool
 	remaining := bytes[88:]
+
 	for len(remaining) != 0 {
 		if len(remaining) < 8 do return {}, .Truncated
 		kind, known := record_kind(byte_order.read_u32_little_endian(remaining, 0))
-		size := int(byte_order.read_u32_little_endian(remaining, 4))
-		remaining = remaining[8:]
+		size        := int(byte_order.read_u32_little_endian(remaining, 4))
+		remaining    = remaining[8:]
 		if size > len(remaining) do return {}, .Truncated
-		body := remaining[:size]
+		body     := remaining[:size]
 		remaining = remaining[size:]
-		padding := (4 - size % 4) % 4
+		padding  := (4 - size % 4) % 4
 		if padding > len(remaining) do return {}, .Truncated
+
 		for value in remaining[:padding] {
 			if value != 0 do return {}, .Padding
 		}
+
 		remaining = remaining[padding:]
 		// Capabilities, debug records and other images are not load requests.
 		if !known do continue
@@ -165,8 +170,8 @@ decode :: proc "contextless" (bytes: []u8, api: u32) -> (image: Image, refusal: 
 			target, valid := calibration_target(byte_order.read_u32_little_endian(body, 0))
 			if !valid || seen[int(target)] do return {}, .Metadata
 			seen[int(target)] = true
-			triggers := Calibration{
-				flow = byte_order.read_u32_little_endian(body, 4),
+			triggers := Calibration {
+				flow  = byte_order.read_u32_little_endian(body, 4),
 				event = byte_order.read_u32_little_endian(body, 8),
 			}
 			switch target {
@@ -184,6 +189,7 @@ decode :: proc "contextless" (bytes: []u8, api: u32) -> (image: Image, refusal: 
 		}
 		if refusal != .None do return {}, refusal
 	}
+
 	required := 2
 	if api == 29 do required = 3
 	if image.init.count != required || image.runtime.count != required do return {}, .Missing_Section

@@ -35,19 +35,19 @@ locale_byte_column :: proc "contextless" (name: string) -> Column {
 // locale_value gives the Record value of a locale.
 locale_value :: proc "contextless" (locale: language_tag.Locale) -> Value {
 	columns := [13]Column {
-		text_column("language", u32(size_of(language_tag.Locale{}.language))),
-		text_column("script", u32(size_of(language_tag.Locale{}.script))),
-		text_column("region", u32(size_of(language_tag.Locale{}.region))),
-		text_column("variant_first", u32(size_of(language_tag.Locale{}.variant_first))),
-		text_column("variant_second", u32(size_of(language_tag.Locale{}.variant_second))),
+		text_column("language", u32(size_of(language_tag.Locale {} .language))),
+		text_column("script", u32(size_of(language_tag.Locale {} .script))),
+		text_column("region", u32(size_of(language_tag.Locale {} .region))),
+		text_column("variant_first", u32(size_of(language_tag.Locale {} .variant_first))),
+		text_column("variant_second", u32(size_of(language_tag.Locale {} .variant_second))),
 		locale_byte_column("calendar"),
 		locale_byte_column("numbering_system"),
 		locale_byte_column("first_day"),
 		locale_byte_column("hour_cycle"),
 		locale_byte_column("measurement_system"),
 		locale_byte_column("collation"),
-		text_column("region_override", u32(size_of(language_tag.Locale{}.region_override))),
-		{name = "reserved", type = .Integer, detail = u32(size_of(language_tag.Locale{}.reserved)), unsigned = true},
+		text_column("region_override", u32(size_of(language_tag.Locale {} .region_override))),
+		{name = "reserved", type = .Integer, detail = u32(size_of(language_tag.Locale {} .reserved)), unsigned = true},
 	}
 	table, made := made_table(LOCALE_RECORD_NAME, columns[:])
 	// A size other than the size of the record is a fault of the columns
@@ -81,7 +81,7 @@ first_language :: proc "contextless" () -> language_tag.Locale {
 // language_command reads a language tag into its record. With no argument,
 // or an empty text, it gives the first language of the principal.
 language_command :: proc "contextless" (arguments: []Value) -> Value {
-	text := len(arguments) > 0 ? arguments[0].text : ""
+	text := len(arguments) > 0 ?arguments[0].text: ""
 	if text == "" {
 		return locale_value(first_language())
 	}

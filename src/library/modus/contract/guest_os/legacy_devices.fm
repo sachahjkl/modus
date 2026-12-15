@@ -27,19 +27,19 @@ SERIAL_LINE_DIVISOR_LATCH :: u8(0x80)
 SERIAL_MODEM_LOOP :: u8(0x10)
 
 Serial_Port :: struct {
-	interrupt_enable:  u8,
-	line_control:      u8,
-	modem_control:     u8,
-	scratch:           u8,
-	divisor:           u16,
-	transmit_pending:  bool, // The interrupt "holding register empty" waits.
-	capture:           [SERIAL_CAPTURE_BYTES]u8,
-	captured:          u32,
-	dropped:           u64,
-	receive:           [SERIAL_RECEIVE_BYTES]u8, // A queue: receive_count bytes from receive_first, around the end.
-	receive_first:     u32,
-	receive_count:     u32,
-	receive_dropped:   u64, // The bytes that found the queue full.
+	interrupt_enable: u8,
+	line_control:     u8,
+	modem_control:    u8,
+	scratch: u8,
+	divisor: u16,
+	transmit_pending: bool, // The interrupt "holding register empty" waits.
+	capture:         [SERIAL_CAPTURE_BYTES]u8,
+	captured:        u32,
+	dropped:         u64,
+	receive:         [SERIAL_RECEIVE_BYTES]u8, // A queue: receive_count bytes from receive_first, around the end.
+	receive_first:   u32,
+	receive_count:   u32,
+	receive_dropped: u64, // The bytes that found the queue full.
 }
 
 // serial_receive_put puts bytes in the receive queue of the port, as the
@@ -55,6 +55,7 @@ serial_receive_put :: proc "contextless" (port: ^Serial_Port, bytes: []u8) -> (t
 		port.receive_count += 1
 		taken += 1
 	}
+
 	return taken
 }
 
@@ -83,7 +84,7 @@ serial_read :: proc "contextless" (port: ^Serial_Port, offset: u16) -> u8 {
 			return 0
 		}
 		value := port.receive[port.receive_first]
-		port.receive_first = (port.receive_first + 1) % SERIAL_RECEIVE_BYTES
+		port.receive_first  = (port.receive_first + 1) % SERIAL_RECEIVE_BYTES
 		port.receive_count -= 1
 		return value
 	case 1:
@@ -108,7 +109,7 @@ serial_read :: proc "contextless" (port: ^Serial_Port, offset: u16) -> u8 {
 	case 4:
 		return port.modem_control
 	case 5:
-		return SERIAL_LINE_STATUS_TRANSMIT_EMPTY | (port.receive_count != 0 ? SERIAL_LINE_STATUS_DATA_READY : 0)
+		return SERIAL_LINE_STATUS_TRANSMIT_EMPTY | (port.receive_count != 0 ?SERIAL_LINE_STATUS_DATA_READY: 0)
 	case 6:
 		// In loop mode, the modem status echoes the modem control: the probe
 		// of Linux checks it. Else carrier, data set ready and clear to send.
@@ -177,15 +178,15 @@ INTERRUPT_CASCADE_LINE :: u8(2)
 INTERRUPT_LINES :: 16
 
 Interrupt_Chip :: struct {
-	mask:            u8,
-	request:         u8,
-	service:         u8,
-	vector_base:     u8,
-	initialisation:  u8, // The next word of initialisation: 0 none, 2 to 4.
-	fourth_word:     bool,
-	automatic_end:   bool,
-	read_service:    bool,
-	level:           u8, // The lines whose request follows the level of the device.
+	mask:        u8,
+	request:     u8,
+	service:     u8,
+	vector_base: u8,
+	initialisation: u8, // The next word of initialisation: 0 none, 2 to 4.
+	fourth_word:    bool,
+	automatic_end:  bool,
+	read_service:   bool,
+	level: u8, // The lines whose request follows the level of the device.
 }
 
 Interrupt_Controllers :: struct {
@@ -197,7 +198,7 @@ interrupt_chip_read :: proc "contextless" (chip: ^Interrupt_Chip, odd: bool) -> 
 	if odd {
 		return chip.mask
 	}
-	return chip.read_service ? chip.service : chip.request
+	return chip.read_service ?chip.service: chip.request
 }
 
 interrupt_chip_write :: proc "contextless" (chip: ^Interrupt_Chip, odd: bool, value: u8) {
@@ -209,12 +210,12 @@ interrupt_chip_write :: proc "contextless" (chip: ^Interrupt_Chip, odd: bool, va
 	if odd {
 		switch chip.initialisation {
 		case 2:
-			chip.vector_base = value & 0xF8
+			chip.vector_base    = value & 0xF8
 			chip.initialisation = 3
 		case 3:
-			chip.initialisation = chip.fourth_word ? 4 : 0
+			chip.initialisation = chip.fourth_word ?4: 0
 		case 4:
-			chip.automatic_end = value & 0x2 != 0
+			chip.automatic_end  = value & 0x2 != 0
 			chip.initialisation = 0
 		case:
 			chip.mask = value
@@ -232,7 +233,7 @@ interrupt_chip_write :: proc "contextless" (chip: ^Interrupt_Chip, odd: bool, va
 	switch value >> 5 & 0x7 {
 	case 1:
 		// Not specific: the line of the highest priority in service.
-		for line in u8(0) ..< 8 {
+		for line in u8(0)..<8 {
 			if chip.service & (1 << line) != 0 {
 				chip.service &~= 1 << line
 				break
@@ -250,8 +251,8 @@ interrupt_line_set :: proc "contextless" (controllers: ^Interrupt_Controllers, l
 	if line >= INTERRUPT_LINES {
 		return
 	}
-	chip := line < 8 ? &controllers.primary : &controllers.secondary
-	bit := u8(1) << (line & 7)
+	chip := line < 8 ? & controllers.primary: &controllers.secondary
+	bit  := u8(1) << (line & 7)
 	if high {
 		chip.request |= bit
 	} else if chip.level & bit != 0 {
@@ -263,7 +264,8 @@ interrupt_line_set :: proc "contextless" (controllers: ^Interrupt_Controllers, l
 // unmasked and above each line in service.
 interrupt_chip_next :: proc "contextless" (chip: ^Interrupt_Chip, extra: u8) -> (line: u8, ok: bool) {
 	waiting := (chip.request | extra) &~ chip.mask
-	for candidate in u8(0) ..< 8 {
+
+	for candidate in u8(0)..<8 {
 		bit := u8(1) << candidate
 		if chip.service & bit != 0 {
 			return 0, false
@@ -272,6 +274,7 @@ interrupt_chip_next :: proc "contextless" (chip: ^Interrupt_Chip, extra: u8) -> 
 			return candidate, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -279,8 +282,8 @@ interrupt_chip_next :: proc "contextless" (chip: ^Interrupt_Chip, extra: u8) -> 
 // would give now, and changes nothing: no line goes into service.
 interrupt_waiting_vector :: proc "contextless" (controllers: ^Interrupt_Controllers) -> (vector: u8, ok: bool) {
 	secondary_line, secondary_waits := interrupt_chip_next(&controllers.secondary, 0)
-	cascade := secondary_waits ? u8(1) << INTERRUPT_CASCADE_LINE : 0
-	line := interrupt_chip_next(&controllers.primary, cascade) or_return
+	cascade := secondary_waits ?u8(1) << INTERRUPT_CASCADE_LINE: 0
+	line    := interrupt_chip_next(&controllers.primary, cascade) or_return
 	if line == INTERRUPT_CASCADE_LINE && secondary_waits {
 		return controllers.secondary.vector_base + secondary_line, true
 	}
@@ -292,12 +295,12 @@ interrupt_waiting_vector :: proc "contextless" (controllers: ^Interrupt_Controll
 // the processor does; false when none waits.
 interrupt_acknowledge :: proc "contextless" (controllers: ^Interrupt_Controllers) -> (vector: u8, ok: bool) {
 	secondary_line, secondary_waits := interrupt_chip_next(&controllers.secondary, 0)
-	cascade := secondary_waits ? u8(1) << INTERRUPT_CASCADE_LINE : 0
-	line := interrupt_chip_next(&controllers.primary, cascade) or_return
+	cascade := secondary_waits ?u8(1) << INTERRUPT_CASCADE_LINE: 0
+	line    := interrupt_chip_next(&controllers.primary, cascade) or_return
 	primary := &controllers.primary
-	bit := u8(1) << line
+	bit     := u8(1) << line
 	if line == INTERRUPT_CASCADE_LINE && secondary_waits {
-		secondary := &controllers.secondary
+		secondary     := &controllers.secondary
 		secondary_bit := u8(1) << secondary_line
 		if secondary.level & secondary_bit == 0 {
 			secondary.request &~= secondary_bit
@@ -329,16 +332,16 @@ TIMER_TICKS_PER_SECOND :: u64(1_193_182)
 TIMER_CHANNELS :: 3
 
 Timer_Channel :: struct {
-	mode:          u8, // 0 to 5.
-	access:        u8, // 1 the low byte, 2 the high byte, 3 both.
-	reload:        u16, // 0 means 65 536.
-	start:         u64, // The tick of the last load.
-	loaded:        bool,
-	latched:       bool,
-	latch:         u16,
-	read_high:     bool, // The next read of an access of both bytes gives the high byte.
-	write_high:    bool,
-	fired:         u64, // The periods of the line 0 that raised it.
+	mode:       u8, // 0 to 5.
+	access:     u8, // 1 the low byte, 2 the high byte, 3 both.
+	reload:     u16, // 0 means 65 536.
+	start:      u64, // The tick of the last load.
+	loaded:     bool,
+	latched:    bool,
+	latch:      u16,
+	read_high:  bool, // The next read of an access of both bytes gives the high byte.
+	write_high: bool,
+	fired:      u64, // The periods of the line 0 that raised it.
 }
 
 Interval_Timer :: struct {
@@ -347,7 +350,7 @@ Interval_Timer :: struct {
 }
 
 timer_period :: proc "contextless" (channel: ^Timer_Channel) -> u64 {
-	return channel.reload == 0 ? 65536 : u64(channel.reload)
+	return channel.reload == 0 ?65536: u64(channel.reload)
 }
 
 // timer_count gives the count of a channel at a tick: modes 2 and 3 count
@@ -356,7 +359,7 @@ timer_count :: proc "contextless" (channel: ^Timer_Channel, now: u64) -> u16 {
 	if !channel.loaded {
 		return 0
 	}
-	period := timer_period(channel)
+	period  := timer_period(channel)
 	elapsed := now - channel.start
 	if channel.mode == 2 || channel.mode == 3 {
 		return u16(period - elapsed % period)
@@ -370,7 +373,7 @@ timer_output :: proc "contextless" (channel: ^Timer_Channel, now: u64) -> bool {
 	if !channel.loaded {
 		return false
 	}
-	period := timer_period(channel)
+	period  := timer_period(channel)
 	elapsed := now - channel.start
 	switch channel.mode {
 	case 0, 1:
@@ -383,22 +386,22 @@ timer_output :: proc "contextless" (channel: ^Timer_Channel, now: u64) -> bool {
 
 timer_read :: proc "contextless" (timer: ^Interval_Timer, port: u16, now: u64) -> u8 {
 	if port == TIMER_GATE_PORT {
-		output := timer_output(&timer.channels[2], now) ? u8(0x20) : 0
+		output := timer_output(&timer.channels[2], now) ?u8(0x20): 0
 		return timer.gate & 0x3 | output
 	}
 	if port < TIMER_PORT_BASE || port >= TIMER_PORT_BASE + TIMER_CHANNELS {
 		return 0xFF
 	}
 	channel := &timer.channels[port - TIMER_PORT_BASE]
-	value := channel.latched ? channel.latch : timer_count(channel, now)
-	high := channel.access == 2 || channel.access == 3 && channel.read_high
+	value   := channel.latched ?channel.latch: timer_count(channel, now)
+	high    := channel.access == 2 || channel.access == 3 && channel.read_high
 	if channel.access == 3 {
 		channel.read_high = !channel.read_high
 	}
 	if channel.latched && (channel.access != 3 || !channel.read_high) {
 		channel.latched = false
 	}
-	return high ? u8(value >> 8) : u8(value)
+	return high ?u8(value >> 8): u8(value)
 }
 
 timer_write :: proc "contextless" (timer: ^Interval_Timer, port: u16, value: u8, now: u64) {
@@ -411,10 +414,10 @@ timer_write :: proc "contextless" (timer: ^Interval_Timer, port: u16, value: u8,
 		if select == 3 {
 			// Read back: latch the count of each channel named by bits 1 to 3.
 			if value & 0x20 == 0 {
-				for index in 0 ..< TIMER_CHANNELS {
+				for index in 0..<TIMER_CHANNELS {
 					if value & (u8(2) << u8(index)) != 0 {
-						channel := &timer.channels[index]
-						channel.latch = timer_count(channel, now)
+						channel        := &timer.channels[index]
+						channel.latch   = timer_count(channel, now)
 						channel.latched = true
 						channel.read_high = false
 					}
@@ -423,10 +426,10 @@ timer_write :: proc "contextless" (timer: ^Interval_Timer, port: u16, value: u8,
 			return
 		}
 		channel := &timer.channels[select]
-		access := value >> 4 & 0x3
+		access  := value >> 4 & 0x3
 		if access == 0 {
-			channel.latch = timer_count(channel, now)
-			channel.latched = true
+			channel.latch     = timer_count(channel, now)
+			channel.latched   = true
 			channel.read_high = false
 			return
 		}
@@ -447,18 +450,18 @@ timer_write :: proc "contextless" (timer: ^Interval_Timer, port: u16, value: u8,
 		channel.reload = u16(value) << 8
 	case 3:
 		if !channel.write_high {
-			channel.reload = channel.reload & 0xFF00 | u16(value)
+			channel.reload     = channel.reload & 0xFF00 | u16(value)
 			channel.write_high = true
 			return
 		}
-		channel.reload = channel.reload & 0x00FF | u16(value) << 8
+		channel.reload     = channel.reload & 0x00FF | u16(value) << 8
 		channel.write_high = false
 	case:
 		return
 	}
-	channel.start = now
+	channel.start  = now
 	channel.loaded = true
-	channel.fired = 0
+	channel.fired  = 0
 }
 
 // timer_deadline gives the tick of the next interrupt of the channel 0, or
@@ -496,7 +499,7 @@ timer_advance :: proc "contextless" (timer: ^Interval_Timer, now: u64) -> (raise
 		// A guest that missed many periods catches up in one step.
 		channel := &timer.channels[0]
 		if channel.mode == 2 || channel.mode == 3 {
-			period := timer_period(channel)
+			period       := timer_period(channel)
 			channel.fired = max(channel.fired, (now - channel.start) / period)
 		}
 	}

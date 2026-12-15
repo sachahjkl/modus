@@ -60,14 +60,14 @@ processors_ran_enough_edges :: proc(t: ^testing.T) {
 
 	// CPU 0 active at bound - 1 fails; at bound succeeds; inactive CPU 1 is ignored.
 	on_cpu[0][0] = 10
-	busy[0] = 29
+	busy[0]      = 29
 	testing.expect(t, !processors_ran_enough(on_cpu, busy, 4, 30))
 	busy[0] = 30
 	testing.expect(t, processors_ran_enough(on_cpu, busy, 4, 30))
 
 	// Second active CPU below bound fails until it reaches bound.
 	on_cpu[3][2] = 5
-	busy[2] = 29
+	busy[2]      = 29
 	testing.expect(t, !processors_ran_enough(on_cpu, busy, 4, 30))
 	busy[2] = 30
 	testing.expect(t, processors_ran_enough(on_cpu, busy, 4, 30))
@@ -103,13 +103,13 @@ host_core_skew_does_not_invert_normalized_order :: proc(t: ^testing.T) {
 	// Confirm raw totals would have falsely failed under this host skew.
 	raw_without_0 := without_cpu[0][3]
 	raw_without_3 := without_cpu[3][0] + without_cpu[3][1] + without_cpu[3][2] + without_cpu[3][3]
-	raw_with_0 := with_cpu[0][3]
-	raw_with_3 := with_cpu[3][0] + with_cpu[3][1] + with_cpu[3][2] + with_cpu[3][3]
+	raw_with_0    := with_cpu[0][3]
+	raw_with_3    := with_cpu[3][0] + with_cpu[3][1] + with_cpu[3][2] + with_cpu[3][3]
 	testing.expect(t, !ratio_decreased(raw_without_0, raw_without_3, raw_with_0, raw_with_3))
 
 	// Normalized per-processor shares recover the exact kernel ordering.
 	without_norm := normalized_process_shares(without_cpu, without_busy, 4)
-	with_norm := normalized_process_shares(with_cpu, with_busy, 4)
+	with_norm    := normalized_process_shares(with_cpu, with_busy, 4)
 	testing.expect(t, ratio_decreased(without_norm[0], without_norm[3], with_norm[0], with_norm[3]))
 }
 

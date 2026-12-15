@@ -21,8 +21,8 @@ ZERO_SLICE_PAGES :: RUN_2M_PAGES
 // Closed set of refusals returned by the bounded resumable zeroing state
 // machine. Explicit values allow clean border validation.
 Zero_Run_Refusal :: enum u8 {
-	None              = 0,
-	Zero_Length       = 1,
+	None        = 0,
+	Zero_Length = 1,
 	Unaligned_Address = 2,
 	Unaligned_Length  = 3,
 	Bad_Slice_Size    = 4,
@@ -40,7 +40,7 @@ Zero_Run_Progress :: struct {
 	slices_done:     u32,
 	slices_total:    u32,
 	interrupts_seen: u32,
-	active:          bool,
+	active: bool,
 }
 
 // zero_run_refusal_of_word converts a raw word into Zero_Run_Refusal at a
@@ -73,9 +73,9 @@ zero_run_init :: proc "contextless" (
 	if base_physical > max(u64) - total_bytes {
 		return {}, .Address_Overflow
 	}
-	quotient := total_bytes / slice_bytes
-	remainder := total_bytes % slice_bytes
-	total_slices := quotient + (remainder != 0 ? u64(1) : u64(0))
+	quotient     := total_bytes / slice_bytes
+	remainder    := total_bytes % slice_bytes
+	total_slices := quotient + (remainder != 0 ?u64(1): u64(0))
 	if total_slices == 0 || total_slices > u64(max(u32)) {
 		return {}, .Bad_Slice_Size
 	}
@@ -87,7 +87,7 @@ zero_run_init :: proc "contextless" (
 		slices_done     = 0,
 		slices_total    = u32(total_slices),
 		interrupts_seen = 0,
-		active          = true,
+		active = true,
 	}, .None
 }
 
@@ -115,7 +115,7 @@ zero_run_next_slice :: proc "contextless" (progress: ^Zero_Run_Progress) -> (sli
 		return 0, 0, .Already_Done
 	}
 	remaining := progress.total_bytes - progress.zeroed_bytes
-	chunk := min(remaining, progress.slice_bytes)
+	chunk     := min(remaining, progress.slice_bytes)
 	return progress.base_physical + progress.zeroed_bytes, chunk, .None
 }
 
@@ -127,12 +127,12 @@ zero_run_commit_slice :: proc "contextless" (progress: ^Zero_Run_Progress, bytes
 		return .Already_Done
 	}
 	remaining := progress.total_bytes - progress.zeroed_bytes
-	expected := min(remaining, progress.slice_bytes)
+	expected  := min(remaining, progress.slice_bytes)
 	if bytes_zeroed == 0 || bytes_zeroed != expected {
 		return .Bad_Commit_Size
 	}
 	progress.zeroed_bytes += bytes_zeroed
-	progress.slices_done += 1
+	progress.slices_done  += 1
 	if progress.zeroed_bytes >= progress.total_bytes {
 		progress.active = false
 	}
@@ -154,8 +154,8 @@ zero_run_abort_remaining :: proc "contextless" (progress: ^Zero_Run_Progress) ->
 	if progress == nil || !progress.active || progress.zeroed_bytes >= progress.total_bytes {
 		return 0, 0
 	}
-	remaining := progress.total_bytes - progress.zeroed_bytes
-	tail_addr := progress.base_physical + progress.zeroed_bytes
+	remaining      := progress.total_bytes - progress.zeroed_bytes
+	tail_addr      := progress.base_physical + progress.zeroed_bytes
 	progress.active = false
 	return tail_addr, remaining / PAGE_SIZE
 }

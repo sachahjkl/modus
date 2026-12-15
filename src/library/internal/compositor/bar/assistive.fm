@@ -25,7 +25,7 @@ ASSISTIVE_MARK_TEXT_BYTES :: len(ASSISTIVE_MARK_WORD) + 1 + ASSISTIVE_NICKNAME_B
 
 // What a holder of the assistive role does for the principal.
 Assistive_Holder_Kind :: enum u8 {
-	None          = 0, // No holder: the word of an empty slot, refused by attach.
+	None = 0, // No holder: the word of an empty slot, refused by attach.
 	Screen_Reader = 1, // Reads the trees aloud and moves the focus.
 	Magnifier     = 2, // Tells the compositor which part of the screen to draw larger.
 	Switch_Input  = 3, // Moves the focus and acts through the switch keys.
@@ -40,11 +40,11 @@ assistive_holder_kind_of_word :: proc "contextless" (word: u64) -> (kind: Assist
 
 // A holder of the assistive role that reads the trees now.
 Assistive_Holder :: struct {
-	id:              u64, // Never 0, never given twice in one run.
-	nickname:        [ASSISTIVE_NICKNAME_BYTES]u8,
+	id:       u64, // Never 0, never given twice in one run.
+	nickname: [ASSISTIVE_NICKNAME_BYTES]u8,
 	nickname_length: int,
-	kind:            Assistive_Holder_Kind,
-	active:          bool,
+	kind:   Assistive_Holder_Kind,
+	active: bool,
 }
 
 // The holders, in slots that keep their place: a mark keeps its place in
@@ -80,6 +80,7 @@ assistive_attach :: proc "contextless" (registry: ^Assistive_Registry, nickname:
 	case registry.count >= ASSISTIVE_HOLDER_LIMIT:
 		return 0, .Full
 	}
+
 	for &holder in registry.holders {
 		if holder.active {
 			continue
@@ -90,6 +91,7 @@ assistive_attach :: proc "contextless" (registry: ^Assistive_Registry, nickname:
 		registry.count += 1
 		return holder.id, .None
 	}
+
 	return 0, .Full
 }
 
@@ -97,15 +99,17 @@ assistive_attach :: proc "contextless" (registry: ^Assistive_Registry, nickname:
 // nothing in the bar, so the mark would not name its holder.
 @(private = "file")
 nickname_valid :: proc "contextless" (nickname: string) -> bool {
-	bytes := transmute([]u8)nickname
+	bytes := transmute([]u8) nickname
 	if !text_encoding.text_valid(bytes) {
 		return false
 	}
+
 	for byte in bytes {
 		if byte < 0x20 || byte == 0x7F {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -114,11 +118,13 @@ assistive_find :: proc "contextless" (registry: ^Assistive_Registry, id: u64) ->
 	if id == 0 {
 		return -1
 	}
+
 	for &holder, slot in registry.holders {
 		if holder.active && holder.id == id {
 			return slot
 		}
 	}
+
 	return -1
 }
 
@@ -132,7 +138,7 @@ assistive_detach :: proc "contextless" (registry: ^Assistive_Registry, id: u64) 
 	}
 	detached = registry.holders[slot]
 	registry.holders[slot] = {}
-	registry.count -= 1
+	registry.count        -= 1
 	return detached, true
 }
 
@@ -182,11 +188,12 @@ Assistive_Mark_Layout :: struct {
 // out: a holder always shows that it reads.
 assistive_marks_place :: proc "contextless" (registry: ^Assistive_Registry, text_widths: [ASSISTIVE_HOLDER_LIMIT]int, layout: Layout, end: int) -> (marks: Assistive_Mark_Layout) {
 	at := end
+
 	for &holder, slot in registry.holders {
 		if !holder.active {
 			continue
 		}
-		width := max(text_widths[slot], 0) + 2 * PADDING
+		width  := max(text_widths[slot], 0) + 2 * PADDING
 		square := width > tray_room(layout, at, TRAY_PLATE_KEEP)
 		height := TRAY_HEIGHT
 		if square {
@@ -195,9 +202,10 @@ assistive_marks_place :: proc "contextless" (registry: ^Assistive_Registry, text
 		x, y, start := tray_item(layout, at, width, height)
 		marks.marks[marks.count] = {slot = slot, x = x, y = y, width = width, square = square}
 		marks.count += 1
-		marks.start = start
+		marks.start  = start
 		at = start - ASSISTIVE_MARK_GAP
 	}
+
 	if marks.count == 0 {
 		marks.start = end
 	}
@@ -229,8 +237,8 @@ assistive_magnify_check :: proc "contextless" (registry: ^Assistive_Registry, le
 		return .Factor_Out_Of_Range
 	case width < 1 || height < 1:
 		return .Empty_Rectangle
-	// Each bound subtracts from the screen and never adds to a value of the
-	// caller, so a value near the largest i64 cannot wrap past a bound.
+		// Each bound subtracts from the screen and never adds to a value of the
+		// caller, so a value near the largest i64 cannot wrap past a bound.
 	case left < 0 || top < 0 || width > screen_width || height > screen_height || left > screen_width - width || top > screen_height - height:
 		return .Outside_Screen
 	}

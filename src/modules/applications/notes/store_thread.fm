@@ -61,7 +61,7 @@ read_wait_free :: proc "contextless" () {
 prepare_read :: proc "contextless" (result: ^store_work.Result, bytes: []u8, width: int) {
 	read_wait_free()
 	result.byte_count = len(bytes)
-	replaced, ok := text_model.text_load(spare_text, bytes)
+	replaced, ok     := text_model.text_load(spare_text, bytes)
 	if !ok || text_model.layout_compute(spare_layout, spare_text, width, .Word) != .None || (result.kind == .Load && !save_load(spare_text)) {
 		result.status = .Too_Long
 		return
@@ -84,7 +84,7 @@ prepare_wrap :: proc "contextless" (result: ^store_work.Result, source: store_wo
 	case .Image, .Changes:
 		if source == .Changes do assemble_snapshot(&wrap_handoff)
 		view.external_bytes = image.bytes
-		view.before_count = image.change.before
+		view.before_count   = image.change.before
 	}
 	if text_model.layout_compute(spare_layout, view, width, .Word) != .None {
 		result.status = .Too_Long
@@ -105,7 +105,7 @@ read_room :: proc "contextless" (data: rawptr, minimum: int) -> (room: []u8, ok:
 	}
 	read_uses_inline = false
 	read_inline_used = 0
-	bytes, status := system.arena_extend_to(&read_arena, u64(minimum))
+	bytes, status   := system.arena_extend_to(&read_arena, u64(minimum))
 	if status != .Succeeded {
 		return nil, false
 	}
@@ -123,8 +123,9 @@ read_memory :: proc "contextless" () -> []u8 {
 
 // store_thread_entry runs the requests one after the other, in the order
 // in which the window thread put them.
-store_thread_entry :: proc "c" (parameter: rawptr) -> ! {
+store_thread_entry :: proc "c" (parameter: rawptr) -> !{
 	ctx := (^system.Context)(parameter)
+
 	for {
 		seen := system.event_count(&requests_event)
 		system.lock(&store_lock)
@@ -135,6 +136,7 @@ store_thread_entry :: proc "c" (parameter: rawptr) -> ! {
 			continue
 		}
 		store_request_run(ctx)
+
 		for {
 			room_seen := system.event_count(&results_taken_event)
 			if store_result.holds_read {
@@ -148,6 +150,7 @@ store_thread_entry :: proc "c" (parameter: rawptr) -> ! {
 			}
 			system.event_wait(&results_taken_event, room_seen)
 		}
+
 		system.event_wake(&results_event)
 	}
 }
@@ -160,18 +163,18 @@ store_thread_entry :: proc "c" (parameter: rawptr) -> ! {
 store_failed :: proc "contextless" (kind: store_work.Request_Kind, status: storage_status.Status, error: ^errors.Error_Record) -> store_work.Result_Status {
 	switch status {
 	case .Gone, .No_Answer:
-		system.log_fact(.Info, Storage_Unanswered{})
+		system.log_fact(.Info, Storage_Unanswered {})
 		return .Unanswered
 	case .Damaged:
 		return .Damaged
 	case .Too_Small:
 		return .Too_Long
 	case .Refused:
-		system.log_fact(.Info, Call_Refused{})
+		system.log_fact(.Info, Call_Refused {})
 		return .Refused
 	case .Ok:
 		// No failed call gives Ok: the window takes it as a refusal.
-		system.log_fact(.Info, Call_Refused{})
+		system.log_fact(.Info, Call_Refused {})
 		return .Refused
 	case .Failed, .Absent:
 		// A name that names nothing is the answer of one call, with its
@@ -196,7 +199,7 @@ store_failed :: proc "contextless" (kind: store_work.Request_Kind, status: stora
 // store_request_run does one request and writes its result.
 store_request_run :: proc "contextless" (ctx: ^system.Context) {
 	request := &store_request
-	result := &store_result
+	result  := &store_result
 	result.kind, result.serial, result.status = request.kind, request.serial, .Done
 	result.name, result.name_count = request.name, request.name_count
 	result.generation, result.byte_count, result.holds_read = 0, 0, false
@@ -238,7 +241,7 @@ store_request_run :: proc "contextless" (ctx: ^system.Context) {
 		result.generation = generation
 		// The fact of the commit, with the title of the text that it holds.
 		title, title_count := note_list.title_of(text[:min(len(text), note_list.TITLE_BYTES + 4)])
-		system.log_fact(.Info, Note_Kept{generation = generation, bytes = u64(len(text)), title = title_field(string(title[:title_count]))})
+		system.log_fact(.Info, Note_Kept {generation = generation, bytes = u64(len(text)), title = title_field(string(title[:title_count]))})
 	case .Versions:
 		room := read_room(nil, VERSION_ROWS_CAPACITY * size_of(storage.Version)) or {
 			result.status = .Too_Long
@@ -250,7 +253,7 @@ store_request_run :: proc "contextless" (ctx: ^system.Context) {
 			return
 		}
 		if total > i64(len(rows)) {
-			system.log_fact(.Info, Versions_Cut{versions = total, listed = VERSION_ROWS_CAPACITY})
+			system.log_fact(.Info, Versions_Cut {versions = total, listed = VERSION_ROWS_CAPACITY})
 		}
 		result.byte_count = len(rows) * size_of(storage.Version)
 		result.holds_read = true
@@ -259,7 +262,7 @@ store_request_run :: proc "contextless" (ctx: ^system.Context) {
 		// The size of the version comes from its row; storage.version reads
 		// it in pieces, and says Too_Small when it is larger than the row.
 		room := read_room(nil, max(request.byte_count, 0)) or {
-			result.status = .Too_Long
+			result.status     = .Too_Long
 			result.byte_count = request.byte_count
 			return
 		}
@@ -300,6 +303,7 @@ store_list :: proc "contextless" (ctx: ^system.Context) {
 	}
 	after_buffer: [note_list.NAME_BYTES]u8
 	after := ""
+
 	for {
 		error: errors.Error_Record
 		page, status := storage.list(&store_client, storage.ROOT, after, list_rows[:], list_names[:], &error)
@@ -314,14 +318,15 @@ store_list :: proc "contextless" (ctx: ^system.Context) {
 		// no name to go on from: the list ends there, and never asks for
 		// the same page again.
 		advanced := false
+
 		for row in page {
-			kind, known := storage.entry_kind_of_word(row.kind)
+			kind, known  := storage.entry_kind_of_word(row.kind)
 			start, count := int(row.name_offset), int(row.name_count)
 			if start < 0 || count <= 0 || count > note_list.NAME_BYTES || start > len(list_names) || count > len(list_names) - start {
 				continue
 			}
-			name := string(list_names[start:][:count])
-			after = string(after_buffer[:copy(after_buffer[:], name)])
+			name    := string(list_names[start:][:count])
+			after    = string(after_buffer[:copy(after_buffer[:], name)])
 			advanced = true
 			if !known || kind != .Object {
 				continue
@@ -334,12 +339,13 @@ store_list :: proc "contextless" (ctx: ^system.Context) {
 				bytes = nil
 			}
 			if _, problem := note_list.list_add_stored(&store_listed, name, bytes, row.generation); problem == .Full {
-				system.log_fact(.Info, Notes_Cut{listed = u64(store_listed.count)})
+				system.log_fact(.Info, Notes_Cut {listed = u64(store_listed.count)})
 				return
 			}
 		}
+
 		if !advanced {
-			system.log_fact(.Info, Notes_Cut{listed = u64(store_listed.count)})
+			system.log_fact(.Info, Notes_Cut {listed = u64(store_listed.count)})
 			return
 		}
 	}

@@ -17,7 +17,7 @@ layer_shell_surface_configs :: proc(t: ^testing.T) {
 
 	// Top bar: Top|Left|Right, exclusive_zone = 28, Level = .Top, Keyboard = .None.
 	bar := s.bar_layer
-	testing.expect_value(t, bar.anchor, wm.Layer_Anchor{.Top, .Left, .Right})
+	testing.expect_value(t, bar.anchor, wm.Layer_Anchor {.Top, .Left, .Right})
 	testing.expect_value(t, bar.exclusive_zone, i32(28))
 	testing.expect_value(t, bar.level, wm.Layer_Level.Top)
 	testing.expect_value(t, bar.kb_interactivity, wm.Layer_Keyboard_Interactivity.None)
@@ -32,7 +32,7 @@ layer_shell_surface_configs :: proc(t: ^testing.T) {
 
 	// Context menu popup: Top|Left anchored at pointer coordinates, Overlay, Exclusive.
 	popup := context_menu_layer_config(140, 88, 4)
-	testing.expect_value(t, popup.anchor, wm.Layer_Anchor{.Top, .Left})
+	testing.expect_value(t, popup.anchor, wm.Layer_Anchor {.Top, .Left})
 	testing.expect_value(t, popup.level, wm.Layer_Level.Overlay)
 	testing.expect_value(t, popup.kb_interactivity, wm.Layer_Keyboard_Interactivity.Exclusive)
 	testing.expect_value(t, popup.margin_left, i16(140))
@@ -41,8 +41,9 @@ layer_shell_surface_configs :: proc(t: ^testing.T) {
 
 	// All layer configs encode and decode losslessly through wm_protocol.
 	buf: [wm.LAYER_CONFIG_SIZE]u8
-	configs := [4]wm.Layer_Config{bar, pal, popup, s.notify_layer}
-	for i in 0 ..< len(configs) {
+	configs := [4]wm.Layer_Config {bar, pal, popup, s.notify_layer}
+
+	for i in 0..<len(configs) {
 		cfg := configs[i]
 		written, enc_st := wm.layer_config_encode(&cfg, buf[:])
 		testing.expect(t, enc_st == .Ok && written == wm.LAYER_CONFIG_SIZE)
@@ -59,29 +60,29 @@ context_menu_data_driven_filtering :: proc(t: ^testing.T) {
 	s: Shell_State
 	shell_init(&s)
 
-	act_copy, _ := bus.action_descriptor_make(1, 42, 0x2E, 0x03, "Copy selection", {.Enabled})
-	act_clear, _ := bus.action_descriptor_make(2, 42, 0x26, 0x01, "Clear scrollback", {.Enabled, .Destructive})
+	act_copy, _     := bus.action_descriptor_make(1, 42, 0x2E, 0x03, "Copy selection", {.Enabled})
+	act_clear, _    := bus.action_descriptor_make(2, 42, 0x26, 0x01, "Clear scrollback", {.Enabled, .Destructive})
 	act_disabled, _ := bus.action_descriptor_make(3, 42, 0, 0, "Disabled item", {})
-	act_other, _ := bus.action_descriptor_make(4, 99, 0, 0, "Other surface action", {.Enabled})
-	actions := [4]bus.Action_Descriptor{act_copy, act_clear, act_disabled, act_other}
+	act_other, _    := bus.action_descriptor_make(4, 99, 0, 0, "Other surface action", {.Enabled})
+	actions         := [4]bus.Action_Descriptor {act_copy, act_clear, act_disabled, act_other}
 
 	shell_context_menu_open_surface(&s, 42, 200, 120, wm.WM_TILING_DEFAULT_ACTIONS, actions[:])
 	testing.expect(t, s.context_menu.open)
 	testing.expect_value(t, s.context_menu.target, Context_Menu_Target.Surface)
 
-	has_minimize := false
-	has_maximize := false
+	has_minimize     := false
+	has_maximize     := false
 	has_toggle_float := false
-	has_fullscreen := false
-	has_close := false
-	has_copy := false
-	has_clear := false
-	has_disabled := false
-	has_other := false
-	close_idx: u32 = 0
-	copy_idx: u32 = 0
+	has_fullscreen   := false
+	has_close        := false
+	has_copy         := false
+	has_clear        := false
+	has_disabled     := false
+	has_other        := false
+	close_idx: u32    = 0
+	copy_idx: u32     = 0
 
-	for i in 0 ..< s.context_menu.item_count {
+	for i in 0..<s.context_menu.item_count {
 		lbl := context_menu_item_label(&s.context_menu.items[i])
 		if lbl == "Minimize" {
 			has_minimize = true
@@ -148,11 +149,12 @@ context_menu_data_driven_filtering :: proc(t: ^testing.T) {
 	shell_context_menu_open_desktop(&s, 300, 240)
 	testing.expect(t, s.context_menu.open)
 	testing.expect_value(t, s.context_menu.target, Context_Menu_Target.Desktop)
-	has_console := false
-	has_monitor := false
-	has_settings := false
+	has_console     := false
+	has_monitor     := false
+	has_settings    := false
 	console_idx: u32 = 0
-	for i in 0 ..< s.context_menu.item_count {
+
+	for i in 0..<s.context_menu.item_count {
 		lbl := context_menu_item_label(&s.context_menu.items[i])
 		if lbl == "Open console" {
 			has_console = true
@@ -165,6 +167,7 @@ context_menu_data_driven_filtering :: proc(t: ^testing.T) {
 			has_settings = true
 		}
 	}
+
 	testing.expect(t, has_console && has_monitor && has_settings)
 
 	launch_disp, launch_ok := shell_context_menu_activate(&s, console_idx)
@@ -181,11 +184,11 @@ command_palette_filter_and_dispatch :: proc(t: ^testing.T) {
 	s: Shell_State
 	shell_init(&s)
 
-	act_copy, _ := bus.action_descriptor_make(10, 77, 0x2E, 0x03, "Copy selection", {.Enabled})
-	act_find, _ := bus.action_descriptor_make(11, 77, 0x21, 0x01, "Find in scrollback", {.Enabled})
+	act_copy, _   := bus.action_descriptor_make(10, 77, 0x2E, 0x03, "Copy selection", {.Enabled})
+	act_find, _   := bus.action_descriptor_make(11, 77, 0x21, 0x01, "Find in scrollback", {.Enabled})
 	act_global, _ := bus.action_descriptor_make(200, 0, 0, 0, "Reload WM config", {.Enabled, .Global})
-	act_other, _ := bus.action_descriptor_make(12, 88, 0, 0, "Unrelated window action", {.Enabled})
-	actions := [4]bus.Action_Descriptor{act_copy, act_find, act_global, act_other}
+	act_other, _  := bus.action_descriptor_make(12, 88, 0, 0, "Unrelated window action", {.Enabled})
+	actions       := [4]bus.Action_Descriptor {act_copy, act_find, act_global, act_other}
 
 	// Open a context menu first to verify Mod+P closes it (mutual exclusion).
 	shell_context_menu_open_desktop(&s, 10, 10)
@@ -242,9 +245,9 @@ live_bus_topics_and_bar_view :: proc(t: ^testing.T) {
 	// 1. Wm_State topic.
 	wm_snap := bus.Wm_State_Snapshot {
 		active_workspace = 3,
-		mode             = .Tiling,
-		occupied_mask    = 0b0000_0101, // workspaces 1 and 3 occupied
-		modifier_is_alt  = true,
+		mode = .Tiling,
+		occupied_mask   = 0b0000_0101, // workspaces 1 and 3 occupied
+		modifier_is_alt = true,
 	}
 	testing.expect_value(t, bus.wm_state_snapshot_set_title(&wm_snap, "terminal - /home"), bus.Bus_Status.Ok)
 	wm_buf: [bus.WM_STATE_SNAPSHOT_SIZE]u8
@@ -288,7 +291,7 @@ live_bus_topics_and_bar_view :: proc(t: ^testing.T) {
 	// 4. Sys_Audio topic.
 	aud_st := Audio_Status {
 		volume_percent = 75,
-		muted          = false,
+		muted = false,
 	}
 	aud_buf: [AUDIO_STATUS_SIZE]u8
 	_, aud_enc := audio_status_encode(&aud_st, aud_buf[:])
@@ -297,19 +300,22 @@ live_bus_topics_and_bar_view :: proc(t: ^testing.T) {
 
 	// 5. Sys_Notify topic.
 	title := "Build finished"
-	body := "All checks passed"
+	body  := "All checks passed"
 	n_buf: [64]u8
 	n_buf[0] = u8(notif.Urgency.Normal)
 	n_buf[1] = u8(len(title))
 	n_buf[2] = u8(len(body))
 	n_buf[3] = 0
 	byte_order.write_u64_little_endian(n_buf[:], 4, 1_000)
-	for i in 0 ..< len(title) {
+
+	for i in 0..<len(title) {
 		n_buf[NOTIFY_TOPIC_HEADER_SIZE + i] = title[i]
 	}
-	for i in 0 ..< len(body) {
+
+	for i in 0..<len(body) {
 		n_buf[NOTIFY_TOPIC_HEADER_SIZE + len(title) + i] = body[i]
 	}
+
 	n_len := NOTIFY_TOPIC_HEADER_SIZE + len(title) + len(body)
 	testing.expect_value(t, shell_handle_topic_message(&s, .Sys_Notify, n_buf[:n_len]), bus.Bus_Status.Ok)
 
@@ -358,8 +364,8 @@ live_settings_keyboard_badge_and_volume_indicator :: proc(t: ^testing.T) {
 	choice, ok := settings.read(&page)
 	testing.expect(t, ok)
 	choice.keyboard_layout = .French
-	choice.master_volume = 80
-	choice.audio_muted = .Off
+	choice.master_volume   = 80
+	choice.audio_muted     = .Off
 	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
 
 	testing.expect(t, shell_sync_settings(&s, &page))
@@ -370,7 +376,7 @@ live_settings_keyboard_badge_and_volume_indicator :: proc(t: ^testing.T) {
 
 	// Switch to German (DE) and mute audio -> shows MUTE.
 	choice.keyboard_layout = .German
-	choice.audio_muted = .On
+	choice.audio_muted     = .On
 	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
 	testing.expect(t, shell_sync_settings(&s, &page))
 	v2 := shell_bar_view(&s)
@@ -380,8 +386,8 @@ live_settings_keyboard_badge_and_volume_indicator :: proc(t: ^testing.T) {
 
 	// Belgian (BE) at 100% unmuted and BÉPO at 0%.
 	choice.keyboard_layout = .Belgian
-	choice.master_volume = 100
-	choice.audio_muted = .Off
+	choice.master_volume   = 100
+	choice.audio_muted     = .Off
 	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
 	testing.expect(t, shell_sync_settings(&s, &page))
 	v3 := shell_bar_view(&s)
@@ -390,7 +396,7 @@ live_settings_keyboard_badge_and_volume_indicator :: proc(t: ^testing.T) {
 	testing.expect(t, bar_view_format_status_right(&v3, buf[:]) == "BE 100% 14:35")
 
 	choice.keyboard_layout = .French_Bepo
-	choice.master_volume = 0
+	choice.master_volume   = 0
 	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
 	testing.expect(t, shell_sync_settings(&s, &page))
 	v4 := shell_bar_view(&s)

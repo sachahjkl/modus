@@ -15,11 +15,13 @@ the_windows_are_taken_given_back_and_taken_again :: proc(t: ^testing.T) {
 	testing.expect(t, !window_give(&table, u32(WINDOW_COUNT)))
 	testing.expect(t, !window_give(&table, max(u32)))
 	testing.expect(t, !window_give(&table, 5))
-	for expected in u32(1) ..< u32(WINDOW_COUNT) {
+
+	for expected in u32(1)..<u32(WINDOW_COUNT) {
 		window, ok := window_take(&table)
 		testing.expect(t, ok)
 		testing.expect_value(t, window, expected)
 	}
+
 	testing.expect_value(t, WINDOW_COUNT - 1, 2047)
 	_, full := window_take(&table)
 	testing.expect(t, !full, "a window past the 2047 is given")

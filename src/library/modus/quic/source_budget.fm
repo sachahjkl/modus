@@ -25,37 +25,37 @@ SOURCE_RANGE_PREFIX_LENGTH :: 24
 
 // The admission limits for one source range.
 Source_Budget_Limits :: struct {
-	attempts_per_second:     int, // Continuous token refill rate per second for one source range.
-	burst:                   int, // Maximum burst of new-connection Initial attempts for one source range.
+	attempts_per_second: int, // Continuous token refill rate per second for one source range.
+	burst: int, // Maximum burst of new-connection Initial attempts for one source range.
 	active_handshakes_limit: int, // Maximum concurrent connections in the handshake for one source range.
-	prefix_length:           u8, // The bits of the address that name a source range: 1 to 32.
+	prefix_length: u8, // The bits of the address that name a source range: 1 to 32.
 }
 
 // One slot of the per-source-range budget table.
 Source_Budget_Entry :: struct {
-	used:              bool,        // false: the slot is empty.
-	prefix:            u32,         // The prefix of the range: the address with its bits past prefix_length cleared.
-	bucket:            Work_Bucket, // Token bucket for this range.
-	last_seen:         u64,         // Monotonic timestamp in microseconds of the last attempt for LRU eviction.
-	active_handshakes: int,         // Count of active handshakes tracked for standalone callers.
+	used:      bool, // false: the slot is empty.
+	prefix:    u32, // The prefix of the range: the address with its bits past prefix_length cleared.
+	bucket:    Work_Bucket, // Token bucket for this range.
+	last_seen: u64, // Monotonic timestamp in microseconds of the last attempt for LRU eviction.
+	active_handshakes: int, // Count of active handshakes tracked for standalone callers.
 }
 
 // Bounded, zero-allocation table of the budgets of the source ranges.
 Source_Budget_Table :: struct {
 	entries:   [SOURCE_BUDGET_CAPACITY]Source_Budget_Entry,
 	has_time:  bool, // true after the first accepted timestamp.
-	last_time: u64,  // Highest monotonic timestamp observed, in microseconds.
-	evictions: u64,  // Count of occupied slots evicted when the table was full.
+	last_time: u64, // Highest monotonic timestamp observed, in microseconds.
+	evictions: u64, // Count of occupied slots evicted when the table was full.
 }
 
 // Outcome of one per-source-range admission check.
 Source_Budget_Result :: enum u8 {
-	Admitted             = 0, // The attempt passed the active handshake cap and spent one unit from the bucket of its range.
-	Over_Rate_Budget     = 1, // The bucket of the range held less than one unit; the attempt is dropped.
+	Admitted         = 0, // The attempt passed the active handshake cap and spent one unit from the bucket of its range.
+	Over_Rate_Budget = 1, // The bucket of the range held less than one unit; the attempt is dropped.
 	Over_Handshake_Limit = 2, // The range already holds its maximum concurrent handshakes.
 	Backwards_Time       = 3, // The timestamp moved backwards relative to the table clock; nothing changed.
 	Invalid_Limits       = 4, // The supplied limits are outside their valid bounds; nothing changed.
-	Table_Full           = 5, // Each slot holds active handshakes or a non-full bucket; new prefix refused.
+	Table_Full = 5, // Each slot holds active handshakes or a non-full bucket; new prefix refused.
 }
 
 // source_range_prefix returns the prefix of the source range of an address:
@@ -93,6 +93,7 @@ source_budget_find :: proc "contextless" (table: ^Source_Budget_Table, prefix: u
 			return index
 		}
 	}
+
 	return -1
 }
 
@@ -107,7 +108,8 @@ source_budget_find :: proc "contextless" (table: ^Source_Budget_Table, prefix: u
 @(private)
 source_budget_scan :: proc "contextless" (table: ^Source_Budget_Table, prefix: u32, limits: Source_Budget_Limits, now: u64) -> (found, free: int) {
 	found, free = -1, -1
-	empty := -1
+	empty      := -1
+
 	for &entry, index in table.entries {
 		if !entry.used {
 			if empty < 0 {
@@ -125,7 +127,8 @@ source_budget_scan :: proc "contextless" (table: ^Source_Budget_Table, prefix: u
 			free = index
 		}
 	}
-	return -1, empty >= 0 ? empty : free
+
+	return -1, empty >= 0 ?empty: free
 }
 
 // source_budget_take admits or refuses one new-connection Initial attempt from
@@ -147,14 +150,14 @@ source_budget_take :: proc "contextless" (
 	if table.has_time && now < table.last_time {
 		return .Backwards_Time
 	}
-	prefix := source_range_prefix(address, limits.prefix_length)
+	prefix      := source_range_prefix(address, limits.prefix_length)
 	place, slot := source_budget_scan(table, prefix, limits, now)
 	if place >= 0 {
 		entry := &table.entries[place]
-		current_handshakes := active_handshakes >= 0 ? active_handshakes : entry.active_handshakes
-		entry.last_seen = now
-		table.has_time = true
-		table.last_time = now
+		current_handshakes := active_handshakes >= 0 ?active_handshakes: entry.active_handshakes
+		entry.last_seen     = now
+		table.has_time      = true
+		table.last_time     = now
 		if current_handshakes >= limits.active_handshakes_limit {
 			return .Over_Handshake_Limit
 		}
@@ -164,12 +167,12 @@ source_budget_take :: proc "contextless" (
 		return .Admitted
 	}
 	if active_handshakes >= limits.active_handshakes_limit {
-		table.has_time = true
+		table.has_time  = true
 		table.last_time = now
 		return .Over_Handshake_Limit
 	}
 	if slot < 0 {
-		table.has_time = true
+		table.has_time  = true
 		table.last_time = now
 		return .Table_Full
 	}
@@ -177,8 +180,8 @@ source_budget_take :: proc "contextless" (
 		table.evictions += 1
 	}
 	table.entries[slot] = {used = true, prefix = prefix, last_seen = now}
-	table.has_time = true
-	table.last_time = now
+	table.has_time      = true
+	table.last_time     = now
 	if !work_bucket_take(&table.entries[slot].bucket, limits.attempts_per_second, limits.burst, now) {
 		return .Over_Rate_Budget
 	}

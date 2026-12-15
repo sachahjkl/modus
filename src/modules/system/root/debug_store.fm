@@ -37,9 +37,9 @@ Debug_Store :: struct {
 	target:     ^Started, // The disk process whose debug access the connection is a part of. nil for a kept stop report.
 	// A connection for a kept stop report: the caller of the debugger
 	// service that asked for it, and that service. nil for a debug access.
-	report_for: ^Started,
+	report_for:     ^Started,
 	report_for_row: int, // The row of the client table of the connection of report_for (Client_Grant.place); 0: none.
-	holder:     ^Started,
+	holder:         ^Started,
 }
 
 debug_store: Debug_Store
@@ -61,7 +61,7 @@ stop_report_keep :: proc "contextless" (item: ^Started) {
 		return
 	}
 	report := system.process_stop_report(item.process)
-	name := system.name_of(item.name[:])
+	name   := system.name_of(item.name[:])
 	// A stop with no report (the process stopped itself, or a holder
 	// stopped it) leaves the report zero, its cause word too.
 	if report.cause == 0 {
@@ -70,7 +70,7 @@ stop_report_keep :: proc "contextless" (item: ^Started) {
 	}
 	disk_process.stop_report_hide(&report)
 	if disk_process.kept_stop_report_keep(&kept_stop_reports, item.principal, name, item.hash, &report) {
-		system.log_fact(.Info, Stop_Report_Kept{principal = item.principal, stopped_process = module_name_field(name), stop_report_name = module_name_field(name)})
+		system.log_fact(.Info, Stop_Report_Kept {principal = item.principal, stopped_process = module_name_field(name), stop_report_name = module_name_field(name)})
 	}
 }
 
@@ -98,13 +98,15 @@ debug_store_open :: proc "contextless" (holder: ^Started, name: string, connecti
 	caller: ^Started
 	principal: u64
 	row: int
+
 	for &connection in connections {
 		if connection.caller != nil && connection.service == holder && !connection.history && u64(connection.ring) == connection_ring {
-			caller = connection.caller
+			caller    = connection.caller
 			principal = connection_principal(&connection)
-			row = connection.client.place
+			row       = connection.client.place
 		}
 	}
+
 	if caller == nil {
 		return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Connections, 2)
 	}
@@ -116,11 +118,13 @@ debug_store_open :: proc "contextless" (holder: ^Started, name: string, connecti
 	// process is found by that access and by its name, never by its name
 	// alone: two principals can run disk processes of one nickname.
 	target: ^Started
+
 	for &item in started {
 		if item.process != 0 && item.debugger == holder && item.debug_for == caller && item.debug_for_row == row && system.name_of(item.name[:]) == name {
 			target = &item
 		}
 	}
+
 	if target == nil {
 		return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Debugged_Processes, 1)
 	}
@@ -137,7 +141,7 @@ debug_store_open :: proc "contextless" (holder: ^Started, name: string, connecti
 	}
 	debug_store.target = target
 	values^ = {u64(given[0]), u64(given[1]), u64(given[2]), 0, 0, 0, 0}
-	system.log_fact(.Info, Debug_Store_Given{principal = target.principal, debugger = module_name_field(system.name_of(holder.name[:])), target = module_name_field(name)})
+	system.log_fact(.Info, Debug_Store_Given {principal = target.principal, debugger = module_name_field(system.name_of(holder.name[:])), target = module_name_field(name)})
 	return .Succeeded
 }
 
@@ -195,11 +199,11 @@ debug_store_open_for_report :: proc "contextless" (holder: ^Started, caller: ^St
 		system.handle_revoke(page, holder.process)
 		return outcome
 	}
-	debug_store.report_for = caller
+	debug_store.report_for     = caller
 	debug_store.report_for_row = row
-	debug_store.holder = holder
+	debug_store.holder         = holder
 	values^ = {u64(given[0]), u64(given[1]), u64(given[2]), u64(given_page), principal, 0, 0}
-	system.log_fact(.Info, Debug_Stop_Report_Given{principal = principal, debugger = module_name_field(system.name_of(holder.name[:])), target = module_name_field(name), caller = module_name_field(system.name_of(caller.name[:]))})
+	system.log_fact(.Info, Debug_Stop_Report_Given {principal = principal, debugger = module_name_field(system.name_of(holder.name[:])), target = module_name_field(name), caller = module_name_field(system.name_of(caller.name[:]))})
 	return .Succeeded
 }
 
@@ -213,7 +217,7 @@ debug_store_connection_give :: proc "contextless" (holder: ^Started, principal: 
 	if debug_store.connection != nil {
 		disconnect(debug_store.connection)
 	}
-	debug_store = {}
+	debug_store        = {}
 	debug_store_reader = {}
 	copy(debug_store_reader.name[:len(debug_store_reader.name) - 1], disk_process.STORE_NAME)
 	debug_store_reader.principal = principal
@@ -226,9 +230,10 @@ debug_store_connection_give :: proc "contextless" (holder: ^Started, principal: 
 	// service; this service keeps none of the memory.
 	defer system.close(ring_memory)
 	defer system.close(region_memory)
-	sources := [3]system.Handle{service.process, ring_memory, region_memory}
-	given_rights := [3]system.Rights{{.Read}, {.Read, .Write}, {.Read, .Write}}
-	given_count := 0
+	sources      := [3]system.Handle {service.process, ring_memory, region_memory}
+	given_rights := [3]system.Rights {{.Read}, {.Read, .Write}, {.Read, .Write}}
+	given_count  := 0
+
 	for source, index in sources {
 		given[index], status = system.give(holder.requests_memory, source, given_rights[index])
 		if status != .Succeeded {
@@ -236,6 +241,7 @@ debug_store_connection_give :: proc "contextless" (holder: ^Started, principal: 
 		}
 		given_count += 1
 	}
+
 	if status != .Succeeded {
 		// A refusal names no handle, so the service closes none: the
 		// handles given before the failure are revoked here, as the page
@@ -243,6 +249,7 @@ debug_store_connection_give :: proc "contextless" (holder: ^Started, principal: 
 		for source in sources[:given_count] {
 			system.handle_revoke(source, holder.process)
 		}
+
 		disconnect(connection)
 		return kernel_refused(values, kind, status)
 	}

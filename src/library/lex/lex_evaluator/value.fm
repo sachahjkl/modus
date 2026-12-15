@@ -98,42 +98,42 @@ Evaluation_Mode :: enum u8 {
 // Kinds of values in Lex. Values 0..6 and 10 match module.Type for console
 // host borders.
 Kind :: enum u8 {
-	None           = 0,
-	Integer        = 1,
-	Text           = 2,
-	Record         = 3,
-	Handle         = 4,
-	Table          = 5,
-	Bytes          = 6,
-	Stream         = 7,
-	Record_Input   = 8,
+	None         = 0,
+	Integer      = 1,
+	Text         = 2,
+	Record       = 3,
+	Handle       = 4,
+	Table        = 5,
+	Bytes        = 6,
+	Stream       = 7,
+	Record_Input = 8,
 	Record_Literal = 9,
-	Enum           = 10,
-	Member         = 11,
-	Function       = 12,
-	List           = 13,
-	Hash           = 14,
-	Boolean        = 15,
-	Record_With    = 16,
-	Module_Ref     = 17,
-	Recipe_Ref     = 18,
-	Follow_Ref     = 19,
-	Store_Ref      = 20,
-	Plan_Value     = 21,
-	Lexicon_Value  = 22,
-	Tree_Ref       = 23,
+	Enum        = 10,
+	Member      = 11,
+	Function    = 12,
+	List        = 13,
+	Hash        = 14,
+	Boolean     = 15,
+	Record_With = 16,
+	Module_Ref  = 17,
+	Recipe_Ref  = 18,
+	Follow_Ref  = 19,
+	Store_Ref   = 20,
+	Plan_Value  = 21,
+	Lexicon_Value = 22,
+	Tree_Ref      = 23,
 	// A flag set typed by its enum (src/md/features/flag_sets.md): a host
 	// object whose integer is the word of bits, bit n the member of value
 	// n, and whose detail is the index of the enum in the table Enums.
-	Enum_Set       = 24,
+	Enum_Set = 24,
 	// A flag set of members that no receiver typed yet: data is the first
 	// of its members in list_items, meta their count, in the byte order of
 	// their names, so two equal sets have one form.
-	Flag_Set       = 25,
+	Flag_Set = 25,
 	// `described(value, description)`: pairs a value with an output
 	// description record. Transparent to every use and stripped before
 	// recipe hashing.
-	Described      = 26,
+	Described = 26,
 }
 
 // Backing storage tag in Value.flags for .Text values.
@@ -223,19 +223,19 @@ Record_Shape :: struct {
 
 // Instantiated lazy record holding per-field Thunk_Refs in canonical shape order.
 Lazy_Record :: struct {
-	shape_id:   u32,
-	refs_off:   u32, // Slice into record_thunk_refs[refs_off : refs_off + shape.field_count].
-	chunk_id:   u16,
-	flags:      u16,
-	node_idx:   lex_parser.Node_Index, // Originating Record_Literal AST node (for console diagnostics).
-	desc_id:    u32, // Originating Record_Desc (for source-order field traversal in console mode).
+	shape_id: u32,
+	refs_off: u32, // Slice into record_thunk_refs[refs_off : refs_off + shape.field_count].
+	chunk_id: u16,
+	flags:    u16,
+	node_idx: lex_parser.Node_Index, // Originating Record_Literal AST node (for console diagnostics).
+	desc_id:  u32, // Originating Record_Desc (for source-order field traversal in console mode).
 }
 
 // Lazy `base with patch` overlay. Strictly override-only: every field in
 // patch_rec exists in base_shape_id, so the resulting field set equals
 // base_shape_id without walking overlays.
 Record_Overlay :: struct {
-	base:          Value,
+	base: Value,
 	base_shape_id: u32,
 	patch_rec:     u32, // Index into VM.records.
 	depth:         u16,
@@ -302,113 +302,113 @@ Host_Value :: struct {
 
 // Why an evaluation stopped.
 Refusal :: enum u8 {
-	None                      = 0,
-	Text                      = 1,
-	Operator_Kinds            = 2,
-	Negate_Kind               = 3,
-	Overflow                  = 4,
-	Division_By_Zero          = 5,
-	Budget_Exceeded           = 6,
-	Effect_Refused            = 7,
-	Host_Refused              = 8,
-	Literal_No_Type           = 9,
-	Literal_Field_Unknown     = 10,
-	Literal_Field_Missing     = 11,
-	Literal_Field_Kind        = 12,
-	Literal_Field_Range       = 13,
-	Argument_Unknown          = 14,
-	Argument_Twice            = 15,
-	Argument_Missing          = 16,
-	With_Kinds                = 17,
-	With_Records_Differ       = 18,
-	Field_Unknown             = 19,
-	Cycle                     = 20,
-	Member_No_Type            = 21,
-	Member_Unknown            = 22,
-	Not_A_Function            = 23,
-	Function_Arguments        = 24,
-	Value_At_Border           = 25,
-	Stack_Exceeded            = 26,
-	Calls_Full                = 27,
-	Lists_Full                = 28,
-	Not_A_List                = 29,
-	List_Item_Kind            = 30,
-	Condition_Not_Boolean     = 31,
-	Depth_Exceeded            = 32,
-	With_Pairs_Full           = 33,
-	Imports_Full              = 34,
-	Assertion_Failed          = 35,
-	Interpolation_Kind        = 36,
-	Pattern_Not_A_Record      = 37,
-	Pattern_Extra_Field       = 38,
-	Unit_Mismatch             = 39,
+	None = 0,
+	Text = 1,
+	Operator_Kinds   = 2,
+	Negate_Kind      = 3,
+	Overflow         = 4,
+	Division_By_Zero = 5,
+	Budget_Exceeded  = 6,
+	Effect_Refused   = 7,
+	Host_Refused     = 8,
+	Literal_No_Type  = 9,
+	Literal_Field_Unknown = 10,
+	Literal_Field_Missing = 11,
+	Literal_Field_Kind    = 12,
+	Literal_Field_Range   = 13,
+	Argument_Unknown      = 14,
+	Argument_Twice        = 15,
+	Argument_Missing      = 16,
+	With_Kinds = 17,
+	With_Records_Differ = 18,
+	Field_Unknown       = 19,
+	Cycle = 20,
+	Member_No_Type     = 21,
+	Member_Unknown     = 22,
+	Not_A_Function     = 23,
+	Function_Arguments = 24,
+	Value_At_Border    = 25,
+	Stack_Exceeded     = 26,
+	Calls_Full         = 27,
+	Lists_Full         = 28,
+	Not_A_List         = 29,
+	List_Item_Kind     = 30,
+	Condition_Not_Boolean = 31,
+	Depth_Exceeded        = 32,
+	With_Pairs_Full       = 33,
+	Imports_Full         = 34,
+	Assertion_Failed     = 35,
+	Interpolation_Kind   = 36,
+	Pattern_Not_A_Record = 37,
+	Pattern_Extra_Field  = 38,
+	Unit_Mismatch        = 39,
 	Literal_Path_Outside_With = 40,
-	Duplicate_Field           = 41,
-	Field_Name_Invalid        = 42,
-	No_Matching_Arm           = 43,
+	Duplicate_Field    = 41,
+	Field_Name_Invalid = 42,
+	No_Matching_Arm    = 43,
 	Coalesce_Not_Field_Access = 44,
 	Index_Out_Of_Bounds       = 45,
-	Parameter_Kind            = 46,
-	Empty_Separator           = 47,
-	Set_Enums_Differ          = 48, // A flag set of typed members of two enums.
-	Not_A_Flag_Set            = 49, // A flag set given to a receiver that takes no Enum_Set, or a member whose value no bit of a word holds.
-	Set_Operand_Kind          = 50, // An operand of "|" that is no member and no flag set.
-	Set_Member_Twice          = 51, // A member named twice in one flag set.
+	Parameter_Kind   = 46,
+	Empty_Separator  = 47,
+	Set_Enums_Differ = 48, // A flag set of typed members of two enums.
+	Not_A_Flag_Set   = 49, // A flag set given to a receiver that takes no Enum_Set, or a member whose value no bit of a word holds.
+	Set_Operand_Kind = 50, // An operand of "|" that is no member and no flag set.
+	Set_Member_Twice = 51, // A member named twice in one flag set.
 }
 
 // First refusal of an evaluation, with exact diagnostic fields, byte span,
 // force/call frame stack, and OSA nearest-name suggestions.
 Refusal_Record :: struct {
-	refusal:          Refusal,
-	place:            lex_parser.Place,
-	span_start:       u32,
-	span_end:         u32,
-	node:             lex_parser.Node_Index,
-	chunk_id:         u16,
-	operator:         lex_parser.Operator,
-	left_kind:        Kind,
-	right_kind:       Kind,
-	left_unit:        value_kinds.Integer_Unit,
-	right_unit:       value_kinds.Integer_Unit,
-	expected_annot:   lex_parser.Param_Kind_Annot,
-	left:             i64,
-	right:            i64,
-	text_refusal:     lex_parser.Refusal,
-	command:          string,
-	steps:            u32,
-	parameter:        int,
-	field:            string,
-	field_item:       module.Field,
-	file:             []u8,
-	detail:           u32,
-	other_file:       []u8,
-	other_detail:     u32,
-	frames:           [DIAGNOSTIC_FRAME_LIMIT]Diagnostic_Frame,
-	frame_count:      int,
-	suggestions:      [console_language.NEAREST_NAME_CAPACITY]string,
+	refusal:    Refusal,
+	place:      lex_parser.Place,
+	span_start: u32,
+	span_end:   u32,
+	node:       lex_parser.Node_Index,
+	chunk_id:   u16,
+	operator:   lex_parser.Operator,
+	left_kind:  Kind,
+	right_kind: Kind,
+	left_unit:  value_kinds.Integer_Unit,
+	right_unit: value_kinds.Integer_Unit,
+	expected_annot: lex_parser.Param_Kind_Annot,
+	left:         i64,
+	right:        i64,
+	text_refusal: lex_parser.Refusal,
+	command:      string,
+	steps:        u32,
+	parameter:    int,
+	field:        string,
+	field_item:   module.Field,
+	file:         []u8,
+	detail:       u32,
+	other_file:   []u8,
+	other_detail: u32,
+	frames:       [DIAGNOSTIC_FRAME_LIMIT]Diagnostic_Frame,
+	frame_count:  int,
+	suggestions:  [console_language.NEAREST_NAME_CAPACITY]string,
 	suggestion_count: int,
 }
 
 // Command signature reported by the host before arguments run.
 Command_Signature :: struct {
-	has_effect:          bool,
-	parameter_count:     int,
-	optional_last:       bool,
-	optional:            [lex_parser.ARGUMENT_CAPACITY]bool,
+	has_effect:      bool,
+	parameter_count: int,
+	optional_last:   bool,
+	optional:        [lex_parser.ARGUMENT_CAPACITY]bool,
 	empty_record_zeroed: [lex_parser.ARGUMENT_CAPACITY]bool,
-	names:               [lex_parser.ARGUMENT_CAPACITY]string,
-	kinds:               [lex_parser.ARGUMENT_CAPACITY]Kind,
-	files:               [lex_parser.ARGUMENT_CAPACITY][]u8,
-	details:             [lex_parser.ARGUMENT_CAPACITY]u32,
-	untyped:             bool,
+	names:   [lex_parser.ARGUMENT_CAPACITY]string,
+	kinds:   [lex_parser.ARGUMENT_CAPACITY]Kind,
+	files:   [lex_parser.ARGUMENT_CAPACITY][]u8,
+	details: [lex_parser.ARGUMENT_CAPACITY]u32,
+	untyped: bool,
 }
 
 // Host callbacks for console mode and declaration loader hooks.
 Evaluation_Host :: struct {
 	skip_argument: proc "contextless" (data: rawptr, name: string, slot: int, chunk_id: u16, node: lex_parser.Node_Index) -> bool,
-	data:            rawptr,
-	name_value:      proc "contextless" (data: rawptr, name: string) -> (value: Host_Value, ok: bool),
-	command_find:    proc "contextless" (data: rawptr, name: string) -> (signature: Command_Signature, found: bool),
+	data:         rawptr,
+	name_value:   proc "contextless" (data: rawptr, name: string) -> (value: Host_Value, ok: bool),
+	command_find: proc "contextless" (data: rawptr, name: string) -> (signature: Command_Signature, found: bool),
 	record_memory:   proc "contextless" (data: rawptr, size: int) -> (bytes: []u8, ok: bool),
 	call_run:        proc "contextless" (data: rawptr, name: string, arguments: []Host_Value) -> (value: Host_Value, ok: bool),
 	condition_value: proc "contextless" (data: rawptr, evaluation: ^Evaluation, command_name: string, before: []Host_Value, node: lex_parser.Node_Index) -> (value: Host_Value, ok: bool),
@@ -418,17 +418,17 @@ Evaluation_Host :: struct {
 
 // Deterministic VM profiling counters (zero wall-clock reads; nil = off).
 Evaluation_Profile :: struct {
-	opcode_counts:         [len(Opcode)]u64,
-	steps_total:           u64,
-	thunks_created:        u64,
-	thunks_forced:         u64,
-	thunks_reused:         u64,
-	calls_total:           u64,
-	tail_calls_total:      u64,
-	max_frame_depth:       u32,
-	max_reg_depth:         u32,
-	overlay_compacts:      u64,
-	shape_indices_built:   u64,
+	opcode_counts:       [len(Opcode)]u64,
+	steps_total:         u64,
+	thunks_created:      u64,
+	thunks_forced:       u64,
+	thunks_reused:       u64,
+	calls_total:         u64,
+	tail_calls_total:    u64,
+	max_frame_depth:     u32,
+	max_reg_depth:       u32,
+	overlay_compacts:    u64,
+	shape_indices_built: u64,
 	shape_index_fallbacks: u64,
 	shape_hash_lookups:    u64,
 	cache_l1_hits:         u64,
@@ -461,7 +461,7 @@ value_unit :: proc "contextless" (v: Value) -> value_kinds.Integer_Unit {
 	kind := value_kinds.value_kind_of(v.flags) or {
 		return {}
 	}
-	u := value_kinds.Integer_Unit{kind = kind, unit = u8(v.aux)}
+	u := value_kinds.Integer_Unit {kind = kind, unit = u8(v.aux)}
 	if !value_kinds.integer_unit_valid(u) {
 		return {}
 	}
@@ -469,7 +469,7 @@ value_unit :: proc "contextless" (v: Value) -> value_kinds.Integer_Unit {
 }
 
 value_bool :: #force_inline proc "contextless" (v: bool) -> Value {
-	return {kind = .Boolean, data = v ? 1 : 0}
+	return {kind = .Boolean, data = v ?1: 0}
 }
 
 value_integer :: #force_inline proc "contextless" (v: Value) -> i64 {
@@ -631,7 +631,7 @@ list_items_of :: proc "contextless" (eval: ^Evaluation, v: Value) -> []Value {
 		if idx < 0 || idx >= eval.store_count {
 			return nil
 		}
-		st := eval.stores[idx]
+		st    := eval.stores[idx]
 		first := int(st.rights_off)
 		count := int(st.rights_len)
 		if first < 0 || first > eval.list_item_count || count > eval.list_item_count - first {
@@ -700,8 +700,9 @@ function_param_meta :: proc "contextless" (eval: ^Evaluation, fn_val: Value, out
 		return 0, false
 	}
 	proto := eval.protos[int(chunk.proto_start) + int(cl.proto_id)]
-	n := min(int(proto.param_count), len(out))
-	for i in 0 ..< n {
+	n     := min(int(proto.param_count), len(out))
+
+	for i in 0..<n {
 		pm := proto.params[i]
 		out[i] = {
 			name        = lex_parser.sym_text(&eval.interner, pm.name_sym),
@@ -711,6 +712,7 @@ function_param_meta :: proc "contextless" (eval: ^Evaluation, fn_val: Value, out
 			is_pattern  = pm.is_pattern,
 		}
 	}
+
 	return int(proto.param_count), true
 }
 

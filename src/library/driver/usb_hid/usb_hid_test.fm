@@ -39,32 +39,32 @@ composite_mouse_selects_its_own_endpoint :: proc(t: ^testing.T) {
 hid_descriptor_classification_and_config_tree_matching :: proc(t: ^testing.T) {
 	// Refusal cases first: wrong class, wrong subclass, unknown or none protocol.
 	for bad in (([3]u8).[
-		{0x00, 0x00, 0x00},
-		{0x08, 0x06, 0x50}, // Mass storage
-		{HID_INTERFACE_CLASS, 0x00, 0x01}, // Non-boot HID subclass
-		{HID_INTERFACE_CLASS, 0x02, 0x01}, // Reserved subclass
-		{HID_INTERFACE_CLASS, HID_BOOT_SUBCLASS, 0x00}, // Protocol None
-		{HID_INTERFACE_CLASS, HID_BOOT_SUBCLASS, 0x03}, // Unknown protocol
-		{HID_INTERFACE_CLASS, HID_BOOT_SUBCLASS, 0xFF},
-	]) {
+			{0x00, 0x00, 0x00},
+			{0x08, 0x06, 0x50}, // Mass storage
+			{HID_INTERFACE_CLASS, 0x00, 0x01}, // Non-boot HID subclass
+			{HID_INTERFACE_CLASS, 0x02, 0x01}, // Reserved subclass
+			{HID_INTERFACE_CLASS, HID_BOOT_SUBCLASS, 0x00}, // Protocol None
+			{HID_INTERFACE_CLASS, HID_BOOT_SUBCLASS, 0x03}, // Unknown protocol
+			{HID_INTERFACE_CLASS, HID_BOOT_SUBCLASS, 0xFF},
+		]) {
 		kind, ok := classify_interface_codes(bad[0], bad[1], bad[2])
 		testing.expect(t, !ok && kind == .None)
 	}
 
 	// Valid Boot Keyboard and Boot Mouse interface classifications.
-	kbd_kind, kbd_ok := classify_interface(usb.Interface_Descriptor{
-		interface_class    = HID_INTERFACE_CLASS,
-		interface_subclass = HID_BOOT_SUBCLASS,
-		interface_protocol = u8(Boot_Protocol_Code.Keyboard),
-	})
+	kbd_kind, kbd_ok := classify_interface(usb.Interface_Descriptor {
+			interface_class    = HID_INTERFACE_CLASS,
+			interface_subclass = HID_BOOT_SUBCLASS,
+			interface_protocol = u8(Boot_Protocol_Code.Keyboard),
+		})
 	testing.expect(t, kbd_ok && kbd_kind == .Boot_Keyboard)
 	testing.expect_value(t, boot_report_length(kbd_kind), u16(8))
 
-	mouse_kind, mouse_ok := classify_interface(usb.Interface_Descriptor{
-		interface_class    = HID_INTERFACE_CLASS,
-		interface_subclass = HID_BOOT_SUBCLASS,
-		interface_protocol = u8(Boot_Protocol_Code.Mouse),
-	})
+	mouse_kind, mouse_ok := classify_interface(usb.Interface_Descriptor {
+			interface_class    = HID_INTERFACE_CLASS,
+			interface_subclass = HID_BOOT_SUBCLASS,
+			interface_protocol = u8(Boot_Protocol_Code.Mouse),
+		})
 	testing.expect(t, mouse_ok && mouse_kind == .Boot_Mouse)
 	testing.expect_value(t, boot_report_length(mouse_kind), u16(4))
 	testing.expect_value(t, boot_report_length(.None), u16(0))
@@ -107,8 +107,8 @@ hid_descriptor_classification_and_config_tree_matching :: proc(t: ^testing.T) {
 	// Refusals: truncated buffer, corrupt bLength = 0, non-HID configuration.
 	_, trunc_ref := find_boot_hid_interface(mouse_cfg[:len(mouse_cfg) - 1])
 	testing.expect_value(t, trunc_ref, Hid_Refusal.Bad_Descriptor)
-	bad_len := mouse_cfg
-	bad_len[9] = 0
+	bad_len        := mouse_cfg
+	bad_len[9]      = 0
 	_, bad_len_ref := find_boot_hid_interface(bad_len[:])
 	testing.expect_value(t, bad_len_ref, Hid_Refusal.Bad_Descriptor)
 
@@ -145,40 +145,40 @@ boot_keyboard_parser_edges_rollover_and_diffing :: proc(t: ^testing.T) {
 	events: [MAX_KEYBOARD_EVENTS]Keyboard_Event
 
 	// Refusal cases first: nil state, short reports (0, 1, 7 bytes), overlong report (9 bytes).
-	_, nil_ref := keyboard_parse_report(nil, ([]u8{0, 0, 0, 0, 0, 0, 0, 0}), events[:])
+	_, nil_ref := keyboard_parse_report(nil, ([]u8 {0, 0, 0, 0, 0, 0, 0, 0}), events[:])
 	testing.expect_value(t, nil_ref, Hid_Refusal.Bad_State)
 
 	empty_buf: [0]u8
 	_, zero_ref := keyboard_parse_report(&state, empty_buf[:], events[:])
 	testing.expect_value(t, zero_ref, Hid_Refusal.Short_Report)
-	short_7 := [7]u8{0, 0, 0x04, 0, 0, 0, 0}
+	short_7      := [7]u8 {0, 0, 0x04, 0, 0, 0, 0}
 	_, short_ref := keyboard_parse_report(&state, short_7[:], events[:])
 	testing.expect_value(t, short_ref, Hid_Refusal.Short_Report)
-	over_9 := [9]u8{0, 0, 0x04, 0, 0, 0, 0, 0, 0}
+	over_9      := [9]u8 {0, 0, 0x04, 0, 0, 0, 0, 0, 0}
 	_, over_ref := keyboard_parse_report(&state, over_9[:], events[:])
 	testing.expect_value(t, over_ref, Hid_Refusal.Overlong_Report)
 	testing.expect_value(t, state.reports_parsed, u64(0))
 
 	// Device error codes (POSTFail 0x02, ErrorUndefined 0x03) refused with zero state change.
-	post_fail := [8]u8{0, 0, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02}
+	post_fail := [8]u8 {0, 0, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02}
 	_, pf_ref := keyboard_parse_report(&state, post_fail[:], events[:])
 	testing.expect_value(t, pf_ref, Hid_Refusal.Device_Error_Code)
-	err_undef := [8]u8{0, 0, 0x03, 0, 0, 0, 0, 0}
+	err_undef := [8]u8 {0, 0, 0x03, 0, 0, 0, 0, 0}
 	_, eu_ref := keyboard_parse_report(&state, err_undef[:], events[:])
 	testing.expect_value(t, eu_ref, Hid_Refusal.Device_Error_Code)
 	testing.expect_value(t, state.reports_parsed, u64(0))
 
 	// Output buffer too small refuses without mutating state.
-	press_shift_a := [8]u8{0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00} // Left_Shift + 'a'
-	_, small_ref := keyboard_parse_report(&state, press_shift_a[:], events[:1])
+	press_shift_a := [8]u8 {0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00} // Left_Shift + 'a'
+	_, small_ref  := keyboard_parse_report(&state, press_shift_a[:], events[:1])
 	testing.expect_value(t, small_ref, Hid_Refusal.Output_Too_Small)
 	testing.expect_value(t, state.reports_parsed, u64(0))
 	testing.expect_value(t, state.pressed_count, u8(0))
 	testing.expect(t, state.modifiers == {})
 
 	// Press Left_Shift + 'a' (with duplicate 0x04 slot to verify deduplication).
-	dup_press := [8]u8{0x02, 0x00, 0x04, 0x04, 0x00, 0x00, 0x00, 0x00}
-	n, ref := keyboard_parse_report(&state, dup_press[:], events[:])
+	dup_press := [8]u8 {0x02, 0x00, 0x04, 0x04, 0x00, 0x00, 0x00, 0x00}
+	n, ref    := keyboard_parse_report(&state, dup_press[:], events[:])
 	testing.expect_value(t, ref, Hid_Refusal.None)
 	testing.expect_value(t, n, 2)
 	testing.expect_value(t, events[0].kind, Keyboard_Event_Kind.Modifier)
@@ -191,7 +191,7 @@ boot_keyboard_parser_edges_rollover_and_diffing :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.pressed_count, u8(1))
 
 	// Phantom rollover report (0x01 in all 6 slots) must preserve previous state and emit 0 events.
-	rollover := [8]u8{0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01}
+	rollover := [8]u8 {0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01}
 	rn, rref := keyboard_parse_report(&state, rollover[:], events[:])
 	testing.expect_value(t, rref, Hid_Refusal.Rollover_Error)
 	testing.expect_value(t, rn, 0)
@@ -201,7 +201,7 @@ boot_keyboard_parser_edges_rollover_and_diffing :: proc(t: ^testing.T) {
 	testing.expect(t, .Left_Shift in state.modifiers)
 
 	// Hold 'a', release Left_Shift, press Right_Control and 'b' (0x05) and 'c' (0x06).
-	step2 := [8]u8{0x10, 0x00, 0x04, 0x05, 0x06, 0x00, 0x00, 0x00}
+	step2    := [8]u8 {0x10, 0x00, 0x04, 0x05, 0x06, 0x00, 0x00, 0x00}
 	n2, ref2 := keyboard_parse_report(&state, step2[:], events[:])
 	testing.expect_value(t, ref2, Hid_Refusal.None)
 	testing.expect_value(t, n2, 4) // Left_Shift release, Right_Control press, 'b' press, 'c' press.
@@ -224,7 +224,7 @@ boot_keyboard_parser_edges_rollover_and_diffing :: proc(t: ^testing.T) {
 	testing.expect_value(t, n_same, 0)
 
 	// Release everything.
-	all_up := [8]u8{0, 0, 0, 0, 0, 0, 0, 0}
+	all_up   := [8]u8 {0, 0, 0, 0, 0, 0, 0, 0}
 	n3, ref3 := keyboard_parse_report(&state, all_up[:], events[:])
 	testing.expect_value(t, ref3, Hid_Refusal.None)
 	testing.expect_value(t, n3, 4) // Right_Control release + 'a', 'b', 'c' releases.
@@ -242,19 +242,19 @@ boot_mouse_parser_edges_buttons_motion_and_wheel :: proc(t: ^testing.T) {
 	events: [MAX_MOUSE_EVENTS]Mouse_Event
 
 	// Refusal cases first: nil state, short (0, 2 bytes), overlong (5 bytes).
-	_, nil_ref := mouse_parse_report(nil, ([]u8{0, 0, 0}), events[:])
+	_, nil_ref := mouse_parse_report(nil, ([]u8 {0, 0, 0}), events[:])
 	testing.expect_value(t, nil_ref, Hid_Refusal.Bad_State)
 
-	short_2 := [2]u8{0x01, 0x05}
+	short_2  := [2]u8 {0x01, 0x05}
 	_, s_ref := mouse_parse_report(&state, short_2[:], events[:])
 	testing.expect_value(t, s_ref, Hid_Refusal.Short_Report)
-	over_5 := [5]u8{0x01, 0x05, 0x05, 0x01, 0x00}
+	over_5   := [5]u8 {0x01, 0x05, 0x05, 0x01, 0x00}
 	_, o_ref := mouse_parse_report(&state, over_5[:], events[:])
 	testing.expect_value(t, o_ref, Hid_Refusal.Overlong_Report)
 	testing.expect_value(t, state.reports_parsed, u64(0))
 
 	// Output too small refuses without mutating state.
-	combo := [4]u8{0x03, 0x0A, 0xF6, 0x01} // Left+Right pressed, dx=+10, dy=-10, wheel=+1 -> 4 events.
+	combo        := [4]u8 {0x03, 0x0A, 0xF6, 0x01} // Left+Right pressed, dx=+10, dy=-10, wheel=+1 -> 4 events.
 	_, small_ref := mouse_parse_report(&state, combo[:], events[:3])
 	testing.expect_value(t, small_ref, Hid_Refusal.Output_Too_Small)
 	testing.expect_value(t, state.reports_parsed, u64(0))
@@ -278,7 +278,7 @@ boot_mouse_parser_edges_buttons_motion_and_wheel :: proc(t: ^testing.T) {
 	testing.expect_value(t, events[3].wheel, i8(1))
 
 	// Parse 3-byte boot mouse report (no wheel byte) releasing Right, pressing Middle, extreme negative dx=-128, dy=+127.
-	step3 := [3]u8{0x05, 0x80, 0x7F}
+	step3    := [3]u8 {0x05, 0x80, 0x7F}
 	n2, ref2 := mouse_parse_report(&state, step3[:], events[:])
 	testing.expect_value(t, ref2, Hid_Refusal.None)
 	testing.expect_value(t, n2, 3) // Right released, Middle pressed, Motion (-128, +127).
@@ -294,15 +294,15 @@ boot_mouse_parser_edges_buttons_motion_and_wheel :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.total_wheel, i64(1))
 
 	// Idle report with no button changes and zero motion emits 0 events.
-	idle := [4]u8{0x05, 0x00, 0x00, 0x00}
+	idle     := [4]u8 {0x05, 0x00, 0x00, 0x00}
 	n3, ref3 := mouse_parse_report(&state, idle[:], events[:])
 	testing.expect_value(t, ref3, Hid_Refusal.None)
 	testing.expect_value(t, n3, 0)
 	testing.expect_value(t, state.reports_parsed, u64(3))
 
 	// Scroll down (-3) with zero motion and unchanged buttons emits 1 wheel event.
-	scroll_down := [4]u8{0x05, 0x00, 0x00, 0xFD}
-	n4, ref4 := mouse_parse_report(&state, scroll_down[:], events[:])
+	scroll_down := [4]u8 {0x05, 0x00, 0x00, 0xFD}
+	n4, ref4    := mouse_parse_report(&state, scroll_down[:], events[:])
 	testing.expect_value(t, ref4, Hid_Refusal.None)
 	testing.expect_value(t, n4, 1)
 	testing.expect_value(t, events[0].kind, Mouse_Event_Kind.Wheel)
@@ -320,7 +320,8 @@ keyboard_positions :: proc(t: ^testing.T) {
 		position, ok := keyboard_position(usage)
 		testing.expect(t, !ok && position == 0)
 	}
-	for pair in (([2]u32).[{4, 0x1e}, {40, 0x1c}, {82, 0x148}, {88, 0x11c}, {100, 0x56}, {225, 0x2a}, {230, 0x138}]) {
+
+	for pair in (([2]u32).[{ 4, 0x1e }, { 40, 0x1c }, { 82, 0x148 }, { 88, 0x11c }, { 100, 0x56 }, { 225, 0x2a }, { 230, 0x138 }]) {
 		position, ok := keyboard_position(u64(pair[0]))
 		testing.expect(t, ok && position == pair[1])
 	}

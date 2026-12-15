@@ -70,7 +70,8 @@ is_isolate_initiator :: #force_inline proc "contextless" (class: Bidi_Class) -> 
 @(private)
 matching_isolate_end :: proc "contextless" (classes: []Bidi_Class, start: int) -> int {
 	depth := 0
-	for index in start + 1 ..< len(classes) {
+
+	for index in start + 1..<len(classes) {
 		switch {
 		case is_isolate_initiator(classes[index]):
 			depth += 1
@@ -81,6 +82,7 @@ matching_isolate_end :: proc "contextless" (classes: []Bidi_Class, start: int) -
 			depth -= 1
 		}
 	}
+
 	return len(classes)
 }
 
@@ -99,6 +101,7 @@ first_strong_level :: proc "contextless" (classes: []Bidi_Class, start, end: int
 			index = matching_isolate_end(classes, index)
 		}
 	}
+
 	return 0
 }
 
@@ -115,7 +118,8 @@ bidi_levels :: proc "contextless" (text: []u8, placed: []Placed_Glyph, levels: [
 	count := min(len(placed), len(levels), len(scratch), BIDI_GLYPH_LIMIT)
 	classes: [BIDI_GLYPH_LIMIT]Bidi_Class
 	links: [BIDI_GLYPH_LIMIT]u8
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		character, valid, mark := placed_character(text, placed[index])
 		class: Bidi_Class = switch {
 		case mark:
@@ -133,34 +137,37 @@ bidi_levels :: proc "contextless" (text: []u8, placed: []Placed_Glyph, levels: [
 		classes[index] = class
 		rtl ||= class == .R || class == .AL || class == .AN || class == .RLI || class == .FSI
 	}
+
 	if !rtl {
-		for index in 0 ..< count {
+		for index in 0..<count {
 			levels[index] = 0
 		}
+
 		return 0, false
 	}
-	line := classes[:count]
+	line     := classes[:count]
 	paragraph = first_strong_level(line, 0, count)
 	// X1 to X10, the isolates alone: each initiator takes the level around
 	// it and opens the next odd or even level; its PDI closes it.
 	stack: [BIDI_DEPTH_LIMIT + 2]u8
-	depth := 0
+	depth   := 0
 	stack[0] = paragraph
 	overflow_isolates, valid_isolates := 0, 0
-	for index in 0 ..< count {
-		current := stack[depth]
+
+	for index in 0..<count {
+		current      := stack[depth]
 		levels[index] = current
-		links[index] = 0
-		class := classes[index]
+		links[index]  = 0
+		class        := classes[index]
 		switch {
 		case is_isolate_initiator(class):
 			right_to_left := class == .RLI || class == .FSI && first_strong_level(line, index + 1, matching_isolate_end(line, index)) == 1
-			next := right_to_left ? (current + 1) | 1 : (current + 2) & ~u8(1)
+			next := right_to_left ? (current + 1) | 1: (current + 2) & ~u8(1)
 			if int(next) <= BIDI_DEPTH_LIMIT && overflow_isolates == 0 && depth + 1 < len(stack) {
-				depth += 1
+				depth       += 1
 				stack[depth] = next
 				valid_isolates += 1
-				links[index] = ISOLATE_INITIATOR_VALID
+				links[index]    = ISOLATE_INITIATOR_VALID
 			} else {
 				overflow_isolates += 1
 			}
@@ -170,21 +177,23 @@ bidi_levels :: proc "contextless" (text: []u8, placed: []Placed_Glyph, levels: [
 			} else if valid_isolates > 0 {
 				depth -= 1
 				valid_isolates -= 1
-				levels[index] = stack[depth]
-				links[index] = ISOLATE_END_MATCHED
+				levels[index]   = stack[depth]
+				links[index]    = ISOLATE_END_MATCHED
 			}
 		}
 	}
+
 	// Each isolating run sequence: from a glyph that no glyph of its level
 	// comes before, over each isolate to its matched PDI.
-	for start in 0 ..< count {
+	for start in 0..<count {
 		if links[start] == ISOLATE_END_MATCHED || start > 0 && levels[start - 1] == levels[start] {
 			continue
 		}
 		length := 0
+
 		for index := start; index < count && length < len(scratch); {
 			scratch[length] = u16(index)
-			length += 1
+			length         += 1
 			if links[index] == ISOLATE_INITIATOR_VALID {
 				index = matching_isolate_end(line, index)
 				continue
@@ -194,42 +203,47 @@ bidi_levels :: proc "contextless" (text: []u8, placed: []Placed_Glyph, levels: [
 				break
 			}
 		}
+
 		if !sequence_resolve(line, levels[:count], links[:count], scratch[:length], paragraph, text, placed[:count]) {
 			// More pairs of brackets than N0 keeps: the line keeps the
 			// order of its text, as a line past BIDI_GLYPH_LIMIT does.
-			for index in 0 ..< count {
+			for index in 0..<count {
 				levels[index] = 0
 			}
+
 			return paragraph, false
 		}
 	}
+
 	// I1 and I2.
-	for index in 0 ..< count {
+	for index in 0..<count {
 		level := levels[index]
 		switch classes[index] {
 		case .R:
-			level += level % 2 == 0 ? 1 : 0
+			level += level % 2 == 0 ?1: 0
 		case .AN, .EN:
-			level += level % 2 == 0 ? 2 : 1
+			level += level % 2 == 0 ?2: 1
 		case .L:
-			level += level % 2 == 1 ? 1 : 0
+			level += level % 2 == 1 ?1: 0
 		case .AL, .ES, .ET, .CS, .NSM, .BN, .B, .S, .WS, .ON, .LRE, .LRO, .RLE, .RLO, .PDF, .LRI, .RLI, .FSI, .PDI:
 		}
 		levels[index] = level
 	}
+
 	// L1: a segment separator and a paragraph separator take the level of
 	// the paragraph, and so does the white space, with the isolate
 	// characters, before each of them and at the end of the line. A text
 	// holds no control character, so the one separator is U+2029
 	// (src/md/data/text_encoding.md).
 	trailing := true
+
 	for index := count - 1; index >= 0; index -= 1 {
 		character, valid, mark := placed_character(text, placed[index])
-		class := valid && !mark ? bidi_class_of(character) : Bidi_Class.ON
+		class := valid && !mark ?bidi_class_of(character): Bidi_Class.ON
 		switch class {
 		case .S, .B:
 			levels[index] = paragraph
-			trailing = true
+			trailing      = true
 		case .WS, .BN, .LRI, .RLI, .FSI, .PDI, .LRE, .LRO, .RLE, .RLO, .PDF:
 			if trailing {
 				levels[index] = paragraph
@@ -238,6 +252,7 @@ bidi_levels :: proc "contextless" (text: []u8, placed: []Placed_Glyph, levels: [
 			trailing = false
 		}
 	}
+
 	return paragraph, true
 }
 
@@ -251,29 +266,32 @@ sequence_resolve :: proc "contextless" (classes: []Bidi_Class, levels: []u8, lin
 		return true
 	}
 	first, last := int(sequence[0]), int(sequence[len(sequence) - 1])
-	level := levels[first]
+	level       := levels[first]
 	// sos and eos: the higher of the level of the sequence and of the level
 	// next to it, the paragraph at an edge of the line or after an isolate
 	// that no PDI closes.
-	before := first > 0 ? levels[first - 1] : paragraph
-	after := paragraph
+	before := first > 0 ?levels[first - 1]: paragraph
+	after  := paragraph
 	if last + 1 < len(levels) && links[last] != ISOLATE_INITIATOR_VALID {
 		after = levels[last + 1]
 	}
-	sos := max(level, before) % 2 == 1 ? Bidi_Class.R : Bidi_Class.L
-	eos := max(level, after) % 2 == 1 ? Bidi_Class.R : Bidi_Class.L
+	sos := max(level, before) % 2 == 1 ?Bidi_Class.R: Bidi_Class.L
+	eos := max(level, after) % 2 == 1 ?Bidi_Class.R: Bidi_Class.L
 	// Rule W1: a mark takes the class of the glyph before it; after an isolate
 	// initiator or a PDI, it is a neutral.
 	previous := sos
+
 	for place in sequence {
 		index := int(place)
 		if classes[index] == .NSM {
-			classes[index] = is_isolate_initiator(previous) || previous == .PDI ? .ON : previous
+			classes[index] = is_isolate_initiator(previous) || previous == .PDI ? .ON: previous
 		}
 		previous = classes[index]
 	}
+
 	// W2 and W3.
 	last_strong := sos
+
 	for place in sequence {
 		index := int(place)
 		switch classes[index] {
@@ -286,13 +304,15 @@ sequence_resolve :: proc "contextless" (classes: []Bidi_Class, levels: []u8, lin
 		case .ES, .ET, .AN, .CS, .NSM, .BN, .B, .S, .WS, .ON, .LRE, .LRO, .RLE, .RLO, .PDF, .LRI, .RLI, .FSI, .PDI:
 		}
 	}
+
 	for place in sequence {
 		if classes[place] == .AL {
 			classes[place] = .R
 		}
 	}
+
 	// Rule W4: one separator between two numbers of one kind.
-	for position in 1 ..< max(len(sequence) - 1, 1) {
+	for position in 1..<max(len(sequence) - 1, 1) {
 		index := int(sequence[position])
 		before_class, after_class := classes[sequence[position - 1]], classes[sequence[position + 1]]
 		switch {
@@ -302,6 +322,7 @@ sequence_resolve :: proc "contextless" (classes: []Bidi_Class, levels: []u8, lin
 			classes[index] = before_class
 		}
 	}
+
 	// Rule W5: a run of terminators beside a European number.
 	for position := 0; position < len(sequence); {
 		if classes[sequence[position]] != .ET {
@@ -309,18 +330,22 @@ sequence_resolve :: proc "contextless" (classes: []Bidi_Class, levels: []u8, lin
 			continue
 		}
 		end := position
+
 		for end < len(sequence) && classes[sequence[end]] == .ET {
 			end += 1
 		}
+
 		if position > 0 && classes[sequence[position - 1]] == .EN || end < len(sequence) && classes[sequence[end]] == .EN {
-			for each in position ..< end {
+			for each in position..<end {
 				classes[sequence[each]] = .EN
 			}
 		}
 		position = end
 	}
+
 	// W6 and W7.
 	last_strong = sos
+
 	for place in sequence {
 		index := int(place)
 		switch classes[index] {
@@ -335,8 +360,10 @@ sequence_resolve :: proc "contextless" (classes: []Bidi_Class, levels: []u8, lin
 		case .AL, .AN, .NSM, .BN, .B, .S, .WS, .ON, .LRE, .LRO, .RLE, .RLO, .PDF, .LRI, .RLI, .FSI, .PDI:
 		}
 	}
-	embedding := level % 2 == 1 ? Bidi_Class.R : Bidi_Class.L
+
+	embedding := level % 2 == 1 ?Bidi_Class.R: Bidi_Class.L
 	brackets_resolve(classes, sequence, sos, embedding, text, placed) or_return
+
 	// Rules N1 and N2: a run of neutrals, the isolate characters too, takes the
 	// direction around it when both sides agree, else the direction of the
 	// embedding level.
@@ -346,17 +373,22 @@ sequence_resolve :: proc "contextless" (classes: []Bidi_Class, levels: []u8, lin
 			continue
 		}
 		end := position
+
 		for end < len(sequence) && direction_of(classes[sequence[end]]) == .ON {
 			end += 1
 		}
-		side_before := position > 0 ? direction_of(classes[sequence[position - 1]]) : sos
-		side_after := end < len(sequence) ? direction_of(classes[sequence[end]]) : eos
-		direction := side_before == side_after ? side_before : embedding
-		for each in position ..< end {
+
+		side_before := position > 0 ?direction_of(classes[sequence[position - 1]]): sos
+		side_after  := end < len(sequence) ?direction_of(classes[sequence[end]]): eos
+		direction   := side_before == side_after ?side_before: embedding
+
+		for each in position..<end {
 			classes[sequence[each]] = direction
 		}
+
 		position = end
 	}
+
 	return true
 }
 
@@ -370,7 +402,6 @@ BIDI_BRACKET_STACK_LIMIT :: 63
 // stays: a sequence with more would keep the order of its text, visibly,
 // as a line past BIDI_GLYPH_LIMIT does.
 BIDI_BRACKET_PAIR_LIMIT :: BIDI_GLYPH_LIMIT / 2
-
 
 // brackets_resolve applies N0 to one isolating run sequence: each pair of
 // brackets (BD16) takes the embedding direction when a strong type inside
@@ -388,7 +419,8 @@ brackets_resolve :: proc "contextless" (classes: []Bidi_Class, sequence: []u16, 
 	openings: [BIDI_BRACKET_STACK_LIMIT]Opening
 	pairs: [BIDI_BRACKET_PAIR_LIMIT][2]u16
 	depth, pair_count := 0, 0
-	search: for position in 0 ..< len(sequence) {
+
+	search: for position in 0..<len(sequence) {
 		index := int(sequence[position])
 		if classes[index] != .ON {
 			continue
@@ -405,32 +437,36 @@ brackets_resolve :: proc "contextless" (classes: []Bidi_Class, sequence: []u16, 
 			if depth == BIDI_BRACKET_STACK_LIMIT {
 				break search
 			}
-			openings[depth] = {pair == 0x232A ? 0x3009 : pair, u16(position)}
+			openings[depth] = {pair == 0x232A ?0x3009: pair, u16(position)}
 			depth += 1
 			continue
 		}
-		closing := character == 0x232A ? 0x3009 : character
+		closing := character == 0x232A ?0x3009: character
+
 		for back := depth - 1; back >= 0; back -= 1 {
 			if openings[back].pair == closing {
 				if pair_count == len(pairs) {
 					return false
 				}
 				pairs[pair_count] = {openings[back].position, u16(position)}
-				pair_count += 1
+				pair_count       += 1
 				depth = back
 				break
 			}
 		}
 	}
+
 	// In the order of their openings.
-	for index in 1 ..< pair_count {
+	for index in 1..<pair_count {
 		for back := index; back > 0 && pairs[back][0] < pairs[back - 1][0]; back -= 1 {
 			pairs[back], pairs[back - 1] = pairs[back - 1], pairs[back]
 		}
 	}
+
 	for pair in pairs[:pair_count] {
 		has_embedding, has_opposite := false, false
-		for position in int(pair[0]) + 1 ..< int(pair[1]) {
+
+		for position in int(pair[0]) + 1..<int(pair[1]) {
 			direction := direction_of(classes[sequence[position]])
 			if direction == embedding {
 				has_embedding = true
@@ -438,29 +474,35 @@ brackets_resolve :: proc "contextless" (classes: []Bidi_Class, sequence: []u16, 
 			}
 			has_opposite ||= direction != .ON
 		}
+
 		resolved := Bidi_Class.ON
 		if has_embedding {
 			resolved = embedding
 		} else if has_opposite {
 			before := sos
+
 			for position := int(pair[0]) - 1; position >= 0; position -= 1 {
 				if direction := direction_of(classes[sequence[position]]); direction != .ON {
 					before = direction
 					break
 				}
 			}
-			resolved = before != embedding ? before : embedding
+
+			resolved = before != embedding ?before: embedding
 		}
 		if resolved == .ON {
 			continue
 		}
+
 		for side in pair {
 			classes[sequence[side]] = resolved
+
 			for position := int(side) + 1; position < len(sequence) && placed[sequence[position]].placement != .Base; position += 1 {
 				classes[sequence[position]] = resolved
 			}
 		}
 	}
+
 	return true
 }
 
@@ -482,13 +524,15 @@ bidi_line_reorder :: proc "contextless" (spacing: ^Spacing, text: []u8, placed: 
 		return
 	}
 	highest, lowest_odd := u8(0), u8(255)
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		order[index] = u16(index)
-		highest = max(highest, levels[index])
+		highest      = max(highest, levels[index])
 		if levels[index] % 2 == 1 {
 			lowest_odd = min(lowest_odd, levels[index])
 		}
 	}
+
 	for level := highest; level >= lowest_odd && level > 0; level -= 1 {
 		for start := 0; start < count; {
 			if levels[order[start]] < level {
@@ -496,28 +540,35 @@ bidi_line_reorder :: proc "contextless" (spacing: ^Spacing, text: []u8, placed: 
 				continue
 			}
 			end := start
+
 			for end < count && levels[order[end]] >= level {
 				end += 1
 			}
+
 			for low, high := start, end - 1; low < high; low, high = low + 1, high - 1 {
 				order[low], order[high] = order[high], order[low]
 			}
+
 			start = end
 		}
 	}
+
 	// A mark keeps its place from its base: the x of each mark becomes its
 	// offset from the base before it, before the bases move.
 	base := -1
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		if !(placed[index].placement != .Base) {
 			base = index
 		} else if base >= 0 {
 			placed[index].x -= placed[base].x
 		}
 	}
+
 	// The places, in the order of the screen; a mark has none of its own.
 	pen: i64
-	for visual in 0 ..< count {
+
+	for visual in 0..<count {
 		index := int(order[visual])
 		if (placed[index].placement != .Base) {
 			continue
@@ -525,9 +576,11 @@ bidi_line_reorder :: proc "contextless" (spacing: ^Spacing, text: []u8, placed: 
 		placed[index].x = i32(pen)
 		pen += i64(placed[index].advance)
 	}
+
 	base = -1
-	set := spacing.fonts != nil ? spacing.fonts : &state.font_set
-	for index in 0 ..< count {
+	set := spacing.fonts != nil ?spacing.fonts: &state.font_set
+
+	for index in 0..<count {
 		if (placed[index].placement != .Base) {
 			if base >= 0 {
 				placed[index].x += placed[base].x

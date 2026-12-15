@@ -9,19 +9,19 @@ Viewer_Frame_Phase :: enum {
 // A stream owns one receiver. Discard it and its unpublished pixels on close.
 Viewer_Session :: struct {
 	started: bool,
-	screen: Screen,
-	serial: u64,
-	phase: Viewer_Frame_Phase,
+	screen:  Screen,
+	serial:  u64,
+	phase:   Viewer_Frame_Phase,
 	missing_pixels: u32,
-	pieces_left: u32,
-	bytes_left: u64,
+	pieces_left:    u32,
+	bytes_left:     u64,
 	echo: Input_Echo_Tracker,
 }
 
 // A short output buffer must leave the acknowledgement pending.
 viewer_frame_take :: proc "contextless" (session: ^Viewer_Session, out: []u8) -> (bytes: []u8, ok: bool) {
 	if session.phase != .Awaiting_Take do return nil, false
-	bytes, ok = record_write(out, .Viewer_Frame_Taken, Viewer_Frame_Taken_Body{session.serial})
+	bytes, ok = record_write(out, .Viewer_Frame_Taken, Viewer_Frame_Taken_Body {session.serial})
 	if ok do session.phase = .Ready
 	return
 }
@@ -48,7 +48,7 @@ viewer_receive :: proc "contextless" (session: ^Viewer_Session, wire: []u8, sent
 	case .Service_Start:
 		return {}, .Bad_Field
 	case .Screen_Size:
-		session.screen = {record.screen_size.width, record.screen_size.height}
+		session.screen         = {record.screen_size.width, record.screen_size.height}
 		session.missing_pixels = session.screen.width * session.screen.height
 	case .Viewer_Frame_Start:
 		start := record.viewer_frame_start
@@ -57,10 +57,12 @@ viewer_receive :: proc "contextless" (session: ^Viewer_Session, wire: []u8, sent
 		needed := int((session.missing_pixels + 7) / 8)
 		if needed > len(coverage) do return {}, .Past_Bound
 		if input_echo_check(&session.echo, start.input_echo_count, sent_count) != .None do return {}, .Bad_Field
-		for i in 0 ..< needed do coverage[i] = 0
-		session.phase = .Receiving
+
+		for i in 0..<needed do coverage[i] = 0
+
+		session.phase       = .Receiving
 		session.pieces_left = start.screen_piece_count
-		session.bytes_left = start.bytes
+		session.bytes_left  = start.bytes
 	case .Screen_Piece:
 		if session.phase != .Receiving || session.pieces_left == 0 do return {}, .Bad_Field
 		count := int(record.screen_piece.width * record.screen_piece.height)
@@ -70,24 +72,29 @@ viewer_receive :: proc "contextless" (session: ^Viewer_Session, wire: []u8, sent
 			piece := record.screen_piece
 			if u32(count) > session.missing_pixels || (u32(count) == session.missing_pixels && session.pieces_left > 1) do return {}, .Bad_Field
 			if int((session.screen.width * session.screen.height + 7) / 8) > len(coverage) do return {}, .Past_Bound
+
 			// Check the entire piece before changing any bit.
-			for y in piece.y ..< piece.y + piece.height {
+			for y in piece.y..<piece.y + piece.height {
 				first := y * session.screen.width + piece.x
-				for i in first ..< first + piece.width {
+
+				for i in first..<first + piece.width {
 					if coverage[i / 8] & (u8(1) << (i % 8)) != 0 do return {}, .Bad_Field
 				}
 			}
-			for y in piece.y ..< piece.y + piece.height {
+
+			for y in piece.y..<piece.y + piece.height {
 				first := y * session.screen.width + piece.x
-				for i in first ..< first + piece.width do coverage[i / 8] |= u8(1) << (i % 8)
+
+				for i in first..<first + piece.width do coverage[i / 8] |= u8(1) << (i % 8)
 			}
+
 			session.missing_pixels -= u32(count)
 		}
 		session.pieces_left -= 1
-		session.bytes_left -= u64(len(wire))
+		session.bytes_left  -= u64(len(wire))
 	case .Viewer_Frame_End:
 		if session.phase != .Receiving || session.pieces_left != 0 || session.missing_pixels != 0 || record.viewer_frame_end.serial != session.serial + 1 do return {}, .Bad_Field
-		session.phase = .Awaiting_Take
+		session.phase  = .Awaiting_Take
 		session.serial = record.viewer_frame_end.serial
 	case .Pointer_Warp:
 		if input_echo_check(&session.echo, record.pointer_warp.input_echo_count, sent_count) != .None do return {}, .Bad_Field

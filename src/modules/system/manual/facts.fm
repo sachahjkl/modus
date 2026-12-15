@@ -113,15 +113,15 @@ Link_Pages_Read :: struct {
 // that it drew, the marks left, and the widest row.
 @(log_fact = "manual: the Markdown of its page: FAILED: {bold} bold, {italics} italics, {code} code, {list_items} list items, {links_that_open} links that open a page of {links}, {marks_left} marks left, the widest row {widest} of {text_width} pixels")
 Markdown_Check_Failed :: struct {
-	bold:            u64,
-	italics:         u64,
-	code:            u64,
-	list_items:      u64,
+	bold:       u64,
+	italics:    u64,
+	code:       u64,
+	list_items: u64,
 	links_that_open: u64,
-	links:           u64,
-	marks_left:      u64,
-	widest:          u64,
-	text_width:      u64,
+	links:      u64,
+	marks_left: u64,
+	widest:     u64,
+	text_width: u64,
 }
 
 // The key back has no page before the page of now.

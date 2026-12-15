@@ -6,26 +6,28 @@
 
 @(test)
 development_console_checks_the_session_and_top_level_spec :: proc(t: ^testing.T) {
-	console := Development_Console{console_id = 1, depth = 1, parent_connection = 1}
-	console.spec.principal = 7
+	console := Development_Console {console_id = 1, depth = 1, parent_connection = 1}
+	console.spec.principal         = 7
 	console.spec.lexicon_tree_hash = {0 = 1}
 	testing.expect(t, !development_console_valid(&console, 7))
-	console.spec.module_count = 1
+	console.spec.module_count  = 1
 	console.spec.modules[0], _ = lexicon_development_module_make("math", {0 = 2})
 	testing.expect(t, !development_console_valid(&console, 8))
 	console.console_id = 0
 	testing.expect(t, !development_console_valid(&console, 7))
 	console.console_id = 1
+
 	for depth in (u32.[0, 2, max(u32)]) {
 		console.depth = depth
 		testing.expect(t, !development_console_valid(&console, 7))
 	}
+
 	console.depth = 1
 	console.spec.parent_console_id = 2
 	testing.expect(t, !development_console_valid(&console, 7))
 	console.spec.parent_console_id = 0
-	console.spec.store_count = 1
-	console.spec.stores[0], _ = lexicon_development_store_make("source", .Read_Write)
+	console.spec.store_count       = 1
+	console.spec.stores[0], _      = lexicon_development_store_make("source", .Read_Write)
 	testing.expect(t, !development_console_valid(&console, 7))
 	console.spec.stores[0], _ = lexicon_development_store_make("console", .Read_Write)
 	testing.expect(t, !development_console_valid(&console, 7))
@@ -50,17 +52,19 @@ development_console_checks_the_session_and_top_level_spec :: proc(t: ^testing.T)
 	testing.expect(t, !development_console_valid(&console, 7))
 	console.depth = MAX_LEXICON_CONSOLE_DEPTH
 	testing.expect(t, development_console_valid(&console, 7))
-	console.spec.store_count = 1
+	console.spec.store_count  = 1
 	console.spec.stores[0], _ = lexicon_development_store_make("source", .Read_Write)
 	testing.expect(t, !development_console_valid(&console, 7))
 	console.spec.stores[0], _ = lexicon_development_store_make("console", .Read_Write)
-	console.spec.store_count = 2
+	console.spec.store_count  = 2
 	testing.expect(t, !development_console_valid(&console, 7))
 	console.spec.store_count = 1
+
 	for word in (u64.[0, 3, max(u64)]) {
 		console.spec.stores[0].rights_word = word
 		testing.expect(t, !development_console_valid(&console, 7))
 	}
+
 	console.spec.stores[0], _ = lexicon_development_store_make("console", .Read_Write)
 	testing.expect(t, development_console_valid(&console, 7))
 }

@@ -65,14 +65,14 @@ Search_Match :: struct {
 
 // Closed set of refusals returned by store search indexing and query routines.
 Search_Refusal :: enum u8 {
-	None                   = 0,
-	Empty_Query            = 1,
-	Nil_Index              = 2,
+	None        = 0,
+	Empty_Query = 1,
+	Nil_Index   = 2,
 	Too_Many_Files         = 3,
 	Zero_Tree_Hash         = 4,
 	Content_Count_Mismatch = 5,
-	Cache_Nil              = 6,
-	Cache_Empty            = 7,
+	Cache_Nil   = 6,
+	Cache_Empty = 7,
 }
 
 // One slot in a caller-supplied Subtree_Index_Cache.
@@ -84,9 +84,9 @@ Subtree_Cache_Slot :: struct {
 
 // Fixed-capacity O(1) cache of subtree Bigram_Index entries keyed by tree_hash.
 Subtree_Index_Cache :: struct {
-	slots:           []Subtree_Cache_Slot,
-	clock_hand:      u32,
-	cache_hits:      u64,
+	slots:      []Subtree_Cache_Slot,
+	clock_hand: u32,
+	cache_hits: u64,
 	reindexed_count: u64,
 }
 
@@ -119,19 +119,22 @@ bigram_bucket :: #force_inline proc "contextless" (first, second: u8) -> u16 {
 @(private)
 hash_is_zero :: proc "contextless" (value: blake3.Hash) -> bool {
 	accumulated: u8 = 0
+
 	for b in value {
 		accumulated |= b
 	}
+
 	return accumulated == 0
 }
 
 @(private)
 hashes_equal :: proc "contextless" (left, right: blake3.Hash) -> bool {
-	for index in 0 ..< blake3.HASH_SIZE {
+	for index in 0..<blake3.HASH_SIZE {
 		if left[index] != right[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -143,12 +146,14 @@ index_build_for_file :: proc "contextless" (content: []u8) -> (signature: File_B
 		return
 	}
 	previous := lower_ascii_byte(content[0])
-	for index in 1 ..< len(content) {
+
+	for index in 1..<len(content) {
 		current := lower_ascii_byte(content[index])
-		bucket := bigram_bucket_lowered(previous, current)
+		bucket  := bigram_bucket_lowered(previous, current)
 		signature.words[bucket >> 6] |= u64(1) << (bucket & 63)
 		previous = current
 	}
+
 	return
 }
 
@@ -163,14 +168,16 @@ signature_may_contain_query :: proc "contextless" (signature: ^File_Bigram_Signa
 		return true
 	}
 	previous := lower_ascii_byte(query[0])
-	for index in 1 ..< len(query) {
+
+	for index in 1..<len(query) {
 		current := lower_ascii_byte(query[index])
-		bucket := bigram_bucket_lowered(previous, current)
+		bucket  := bigram_bucket_lowered(previous, current)
 		if (signature.words[bucket >> 6] & (u64(1) << (bucket & 63))) == 0 {
 			return false
 		}
 		previous = current
 	}
+
 	return true
 }
 
@@ -205,12 +212,14 @@ index_add_file_signature :: proc "contextless" (
 	index.file_hashes[slot] = file_hash
 	if signature != nil {
 		word_slot := slot >> 6
-		bit_mask := u64(1) << (slot & 63)
-		for word_index in 0 ..< SIGNATURE_WORDS {
+		bit_mask  := u64(1) << (slot & 63)
+
+		for word_index in 0..<SIGNATURE_WORDS {
 			bits := signature.words[word_index]
+
 			for bits != 0 {
 				trailing := intrinsics.count_trailing_zeros(bits)
-				bucket := (u32(word_index) << 6) | u32(trailing)
+				bucket   := (u32(word_index) << 6) | u32(trailing)
 				index.postings[bucket][word_slot] |= bit_mask
 				bits &= bits - 1
 			}
@@ -245,7 +254,8 @@ index_candidate_mask :: proc "contextless" (index: ^Bigram_Index, query: []u8) -
 	if count > MAX_FILES_PER_SUBTREE {
 		return {}, .Too_Many_Files
 	}
-	for word_index in 0 ..< FILE_MASK_WORDS {
+
+	for word_index in 0..<FILE_MASK_WORDS {
 		start := word_index * 64
 		if start >= count {
 			candidates[word_index] = 0
@@ -255,46 +265,53 @@ index_candidate_mask :: proc "contextless" (index: ^Bigram_Index, query: []u8) -
 			candidates[word_index] = (u64(1) << uint(count - start)) - 1
 		}
 	}
+
 	if count == 0 || len(query) < 2 {
 		return candidates, .None
 	}
 	previous := lower_ascii_byte(query[0])
-	for index_in_query in 1 ..< len(query) {
-		current := lower_ascii_byte(query[index_in_query])
-		bucket := bigram_bucket_lowered(previous, current)
-		previous = current
-		posting := index.postings[bucket]
+
+	for index_in_query in 1..<len(query) {
+		current       := lower_ascii_byte(query[index_in_query])
+		bucket        := bigram_bucket_lowered(previous, current)
+		previous       = current
+		posting       := index.postings[bucket]
 		remaining: u64 = 0
-		for word_index in 0 ..< FILE_MASK_WORDS {
+
+		for word_index in 0..<FILE_MASK_WORDS {
 			candidates[word_index] &= posting[word_index]
 			remaining |= candidates[word_index]
 		}
+
 		if remaining == 0 {
 			break
 		}
 	}
+
 	return candidates, .None
 }
 
 // find_case_insensitive locates the first ASCII case-insensitive occurrence of
 // needle inside haystack. Works on arbitrary UTF-8 and binary byte slices.
 find_case_insensitive :: proc "contextless" (haystack: []u8, needle: []u8) -> (offset: int, found: bool) {
-	needle_length := len(needle)
+	needle_length   := len(needle)
 	haystack_length := len(haystack)
 	if needle_length == 0 || needle_length > haystack_length {
 		return 0, false
 	}
 	first := lower_ascii_byte(needle[0])
 	if needle_length == 1 {
-		for index in 0 ..< haystack_length {
+		for index in 0..<haystack_length {
 			if lower_ascii_byte(haystack[index]) == first {
 				return index, true
 			}
 		}
+
 		return 0, false
 	}
-	last := lower_ascii_byte(needle[needle_length - 1])
+	last  := lower_ascii_byte(needle[needle_length - 1])
 	limit := haystack_length - needle_length
+
 	outer: for start := 0; start <= limit; start += 1 {
 		if lower_ascii_byte(haystack[start]) != first {
 			continue
@@ -302,13 +319,16 @@ find_case_insensitive :: proc "contextless" (haystack: []u8, needle: []u8) -> (o
 		if lower_ascii_byte(haystack[start + needle_length - 1]) != last {
 			continue
 		}
-		for inner in 1 ..< needle_length - 1 {
+
+		for inner in 1..<needle_length - 1 {
 			if lower_ascii_byte(haystack[start + inner]) != lower_ascii_byte(needle[inner]) {
 				continue outer
 			}
 		}
+
 		return start, true
 	}
+
 	return 0, false
 }
 
@@ -338,12 +358,14 @@ index_search_content :: proc "contextless" (
 	candidates := index_candidate_mask(index, query) or mask_refusal {
 		return 0, 0, mask_refusal
 	}
-	for word_index in 0 ..< FILE_MASK_WORDS {
+
+	for word_index in 0..<FILE_MASK_WORDS {
 		bits := candidates[word_index]
+
 		for bits != 0 {
-			trailing := int(intrinsics.count_trailing_zeros(bits))
+			trailing   := int(intrinsics.count_trailing_zeros(bits))
 			file_index := word_index * 64 + trailing
-			bits &= bits - 1
+			bits       &= bits - 1
 			candidates_checked += 1
 			if byte_offset, matched := find_case_insensitive(file_contents[file_index], query); matched {
 				if match_count < len(results) {
@@ -356,6 +378,7 @@ index_search_content :: proc "contextless" (
 			}
 		}
 	}
+
 	return match_count, candidates_checked, .None
 }
 
@@ -367,11 +390,13 @@ cache_init :: proc "contextless" (cache: ^Subtree_Index_Cache, slots: []Subtree_
 	if len(slots) == 0 {
 		return .Cache_Empty
 	}
+
 	for &slot in slots {
-		slot.occupied = false
+		slot.occupied   = false
 		slot.referenced = false
 	}
-	cache.slots = slots
+
+	cache.slots      = slots
 	cache.clock_hand = 0
 	cache.cache_hits = 0
 	cache.reindexed_count = 0
@@ -381,7 +406,7 @@ cache_init :: proc "contextless" (cache: ^Subtree_Index_Cache, slots: []Subtree_
 @(private)
 cache_home_slot :: #force_inline proc "contextless" (tree_hash: blake3.Hash, slot_count: int) -> int {
 	copy_hash := tree_hash
-	prefix := byte_order.read_u64_little_endian(copy_hash[:], 0)
+	prefix    := byte_order.read_u64_little_endian(copy_hash[:], 0)
 	return int(prefix % u64(slot_count))
 }
 
@@ -396,17 +421,19 @@ index_reuse_subtree :: proc "contextless" (
 		return nil, false
 	}
 	slot_count := len(cache.slots)
-	home := cache_home_slot(new_tree_hash, slot_count)
-	window := min(slot_count, CACHE_PROBE_WINDOW)
-	for step in 0 ..< window {
+	home       := cache_home_slot(new_tree_hash, slot_count)
+	window     := min(slot_count, CACHE_PROBE_WINDOW)
+
+	for step in 0..<window {
 		place := (home + step) % slot_count
-		slot := &cache.slots[place]
+		slot  := &cache.slots[place]
 		if slot.occupied && hashes_equal(slot.index.tree_hash, new_tree_hash) {
-			slot.referenced = true
+			slot.referenced   = true
 			cache.cache_hits += 1
 			return &slot.index, true
 		}
 	}
+
 	return nil, false
 }
 
@@ -427,25 +454,28 @@ index_acquire_subtree_slot :: proc "contextless" (
 		return nil, .Zero_Tree_Hash
 	}
 	slot_count := len(cache.slots)
-	home := cache_home_slot(subtree_hash, slot_count)
-	window := min(slot_count, CACHE_PROBE_WINDOW)
+	home       := cache_home_slot(subtree_hash, slot_count)
+	window     := min(slot_count, CACHE_PROBE_WINDOW)
 
 	// Reuse existing matching slot or take the first unoccupied slot in window.
 	chosen := -1
-	for step in 0 ..< window {
+
+	for step in 0..<window {
 		place := (home + step) % slot_count
-		slot := &cache.slots[place]
+		slot  := &cache.slots[place]
 		if !slot.occupied || hashes_equal(slot.index.tree_hash, subtree_hash) {
 			chosen = place
 			break
 		}
 	}
+
 	if chosen < 0 {
 		// Second-chance clock eviction inside the bounded probe window.
 		start_step := int(cache.clock_hand % u32(window))
-		for pass in 0 ..< 2 {
-			for offset in 0 ..< window {
-				step := (start_step + offset) % window
+
+		for pass in 0..<2 {
+			for offset in 0..<window {
+				step  := (start_step + offset) % window
 				place := (home + step) % slot_count
 				if pass == 0 && cache.slots[place].referenced {
 					cache.slots[place].referenced = false
@@ -455,13 +485,14 @@ index_acquire_subtree_slot :: proc "contextless" (
 				cache.clock_hand = u32((step + 1) % window)
 				break
 			}
+
 			if chosen >= 0 {
 				break
 			}
 		}
 	}
 
-	target := &cache.slots[chosen]
+	target         := &cache.slots[chosen]
 	target.occupied = true
 	target.referenced = true
 	_ = index_reset(&target.index, subtree_hash)

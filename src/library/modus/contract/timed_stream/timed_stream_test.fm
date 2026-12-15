@@ -19,11 +19,13 @@ good_record :: proc() -> [7]u64 {
 @(test)
 a_ring_word_that_names_no_command_is_refused :: proc(t: ^testing.T) {
 	refused := u32.[u32(Command.None), u32(max(Command)) + 1, max(u32)]
+
 	for word in refused {
 		read, ok := command_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no command, and it is taken")
 		testing.expect_value(t, read, Command.None)
 	}
+
 	for member in Command {
 		if member == .None {
 			continue
@@ -39,10 +41,11 @@ a_ring_word_that_names_no_command_is_refused :: proc(t: ^testing.T) {
 // from its word.
 @(test)
 a_completion_word_that_names_no_status_is_refused :: proc(t: ^testing.T) {
-	for word in ([]u32{u32(max(Status)) + 1, max(u32)}) {
+	for word in ([]u32 { u32(max(Status)) + 1, max(u32) }) {
 		_, ok := status_of_completion_word(word)
 		testing.expect(t, !ok, "the word %d names no status, and it is taken")
 	}
+
 	for member in Status {
 		read, ok := status_of_completion_word(u32(member))
 		testing.expect(t, ok)
@@ -56,12 +59,13 @@ a_completion_word_that_names_no_status_is_refused :: proc(t: ^testing.T) {
 @(test)
 an_unknown_format_is_refused :: proc(t: ^testing.T) {
 	refused := u64.[u64(Format.None), u64(max(Format)) + 1, max(u64)]
+
 	for word in refused {
-		values := good_record()
-		values[1] = word
+		values        := good_record()
+		values[1]      = word
 		play, refusal := play_of_record(values)
 		testing.expect_value(t, refusal, Play_Refusal.Unknown_Format)
-		testing.expect_value(t, play, Play{})
+		testing.expect_value(t, play, Play {})
 		record := errors.completion_record(play_refusal_values(refusal, values))
 		testing.expect_value(t, record.kind, i64(errors.Kind.Bad_Value))
 		testing.expect_value(t, record.operation, i64(Command.Play))
@@ -75,8 +79,8 @@ an_unknown_format_is_refused :: proc(t: ^testing.T) {
 // too; the bound itself is taken.
 @(test)
 a_count_past_its_bound_is_refused :: proc(t: ^testing.T) {
-	values := good_record()
-	values[2] = 0
+	values     := good_record()
+	values[2]   = 0
 	_, refusal := play_of_record(values)
 	testing.expect_value(t, refusal, Play_Refusal.No_Frame)
 	record := errors.completion_record(play_refusal_values(refusal, values))
@@ -85,8 +89,8 @@ a_count_past_its_bound_is_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, record.argument, 3)
 	testing.expect_value(t, record.limit, 1)
 
-	for count in ([]u64{FRAME_COUNT_LIMIT + 1, max(u64)}) {
-		values[2] = count
+	for count in ([]u64 { FRAME_COUNT_LIMIT + 1, max(u64) }) {
+		values[2]  = count
 		_, refusal = play_of_record(values)
 		testing.expect_value(t, refusal, Play_Refusal.Too_Many_Frames)
 		record = errors.completion_record(play_refusal_values(refusal, values))
@@ -97,8 +101,8 @@ a_count_past_its_bound_is_refused :: proc(t: ^testing.T) {
 		testing.expect_value(t, record.limit, FRAME_COUNT_LIMIT)
 	}
 
-	for count in ([]u64{1, FRAME_COUNT_LIMIT}) {
-		values[2] = count
+	for count in ([]u64 { 1, FRAME_COUNT_LIMIT }) {
+		values[2]    = count
 		play, taken := play_of_record(values)
 		testing.expect_value(t, taken, Play_Refusal.None)
 		testing.expect_value(t, play.frame_count, count)
@@ -108,9 +112,9 @@ a_count_past_its_bound_is_refused :: proc(t: ^testing.T) {
 // A place that is not on a frame is refused, with the rest in found.
 @(test)
 a_place_off_a_frame_is_refused :: proc(t: ^testing.T) {
-	for place in ([]u64{1, FRAME_BYTES - 1, FRAME_BYTES + 1, max(u64)}) {
-		values := good_record()
-		values[3] = place
+	for place in ([]u64 { 1, FRAME_BYTES - 1, FRAME_BYTES + 1, max(u64) }) {
+		values     := good_record()
+		values[3]   = place
 		_, refusal := play_of_record(values)
 		testing.expect_value(t, refusal, Play_Refusal.Place_Not_Aligned)
 		record := errors.completion_record(play_refusal_values(refusal, values))
@@ -125,22 +129,23 @@ a_place_off_a_frame_is_refused :: proc(t: ^testing.T) {
 // record names the first such value, from 5.
 @(test)
 a_damaged_record_is_refused :: proc(t: ^testing.T) {
-	for index in PLAY_VALUES ..< 7 {
-		for value in ([]u64{1, max(u64)}) {
-			values := good_record()
-			values[index] = value
+	for index in PLAY_VALUES..<7 {
+		for value in ([]u64 { 1, max(u64) }) {
+			values        := good_record()
+			values[index]  = value
 			play, refusal := play_of_record(values)
 			testing.expect_value(t, refusal, Play_Refusal.Damaged)
-			testing.expect_value(t, play, Play{})
+			testing.expect_value(t, play, Play {})
 			record := errors.completion_record(play_refusal_values(refusal, values))
 			testing.expect_value(t, record.kind, i64(errors.Kind.Bad_Value))
 			testing.expect_value(t, record.argument, i64(index + 1))
 		}
 	}
+
 	// A damaged record with a wrong format too: the damage is named first.
-	values := good_record()
-	values[1] = u64(Format.None)
-	values[6] = 1
+	values     := good_record()
+	values[1]   = u64(Format.None)
+	values[6]   = 1
 	_, refusal := play_of_record(values)
 	testing.expect_value(t, refusal, Play_Refusal.Damaged)
 }
@@ -149,11 +154,11 @@ a_damaged_record_is_refused :: proc(t: ^testing.T) {
 // is a damaged record, named from 1. Then the records with zeros there.
 @(test)
 a_damaged_attach_or_start_is_refused :: proc(t: ^testing.T) {
-	for command in ([]Command{.Attach, .Start}) {
-		for index in COMMAND_VALUE_COUNTS[command] ..< 7 {
+	for command in ([]Command { .Attach, .Start }) {
+		for index in COMMAND_VALUE_COUNTS[command]..<7 {
 			values: [7]u64
-			values[0] = command == .Attach ? 5 : 0
-			values[index] = max(u64)
+			values[0]       = command == .Attach ?5: 0
+			values[index]   = max(u64)
 			found, damaged := damaged_value(command, values)
 			testing.expect(t, damaged)
 			testing.expect_value(t, found, index)
@@ -163,6 +168,7 @@ a_damaged_attach_or_start_is_refused :: proc(t: ^testing.T) {
 			testing.expect_value(t, record.argument, i64(index + 1))
 		}
 	}
+
 	_, damaged := damaged_value(.Attach, {0 = 5})
 	testing.expect(t, !damaged)
 	_, damaged = damaged_value(.Start, {})
@@ -181,9 +187,11 @@ the_frames_of_a_record_stay_in_the_region :: proc(t: ^testing.T) {
 		{place = max(u64) - 3, frame_count = 1},
 		{place = 0, frame_count = FRAME_COUNT_LIMIT},
 	]
+
 	for play in out {
 		testing.expect(t, !play_in_region(play, region_size), "the record %v passes the region, and it is in")
 	}
+
 	testing.expect(t, !play_in_region({frame_count = 1}, 0))
 	testing.expect(t, play_in_region({frame_count = 16}, region_size))
 	testing.expect(t, play_in_region({place = 15 * FRAME_BYTES, frame_count = 1}, region_size))
@@ -194,8 +202,8 @@ the_frames_of_a_record_stay_in_the_region :: proc(t: ^testing.T) {
 // largest frame whose time passes 64 bits gives false.
 @(test)
 the_map_refuses_what_is_before_the_anchor :: proc(t: ^testing.T) {
-	anchor := Anchor{frame = 100, time = 1_000}
-	_, ok := frame_of_time(anchor, 999)
+	anchor := Anchor {frame = 100, time = 1_000}
+	_, ok  := frame_of_time(anchor, 999)
 	testing.expect(t, !ok)
 	_, ok = frame_of_time(anchor, 0)
 	testing.expect(t, !ok)
@@ -216,15 +224,18 @@ the_map_refuses_what_is_before_the_anchor :: proc(t: ^testing.T) {
 // time.
 @(test)
 the_map_of_the_clocks_is_exact :: proc(t: ^testing.T) {
-	anchor := Anchor{frame = 7, time = 3_000_000}
-	times := u64.[0, 1, 10_416, 10_417, 20_833, 20_834, NANOSECONDS_IN_A_SECOND, 86_400 * NANOSECONDS_IN_A_SECOND, max(u64) - anchor.time]
+	anchor := Anchor {frame = 7, time = 3_000_000}
+	times  := u64.[0, 1, 10_416, 10_417, 20_833, 20_834, NANOSECONDS_IN_A_SECOND, 86_400 * NANOSECONDS_IN_A_SECOND, max(u64) - anchor.time]
+
 	for passed in times {
 		frame, ok := frame_of_time(anchor, anchor.time + passed)
 		testing.expect(t, ok)
 		reference := (u128(passed) * FRAME_RATE + NANOSECONDS_IN_A_SECOND / 2) / NANOSECONDS_IN_A_SECOND
 		testing.expect(t, u128(frame - anchor.frame) == reference, "%d ns after the anchor: frame %d, the reference %d")
 	}
+
 	frames := u64.[0, 1, 5, 6, 7, FRAME_RATE, 86_400 * FRAME_RATE]
+
 	for passed in frames {
 		time, ok := time_of_frame(anchor, anchor.frame + passed)
 		testing.expect(t, ok)
@@ -243,17 +254,17 @@ the_map_of_the_clocks_is_exact :: proc(t: ^testing.T) {
 // status and its record. The earliest time and the latest time are taken.
 @(test)
 a_record_out_of_its_time_is_refused :: proc(t: ^testing.T) {
-	anchor := Anchor{frame = 0, time = NANOSECONDS_IN_A_SECOND}
+	anchor         := Anchor {frame = 0, time = NANOSECONDS_IN_A_SECOND}
 	next_frame: u64 = PERIODS_GIVEN * PERIOD_FRAMES
-	earliest, _ := time_of_frame(anchor, next_frame)
+	earliest, _    := time_of_frame(anchor, next_frame)
 	one_frame_before, _ := time_of_frame(anchor, next_frame - 1)
 
-	for time in ([]u64{0, anchor.time - 1, anchor.time, one_frame_before}) {
-		play := Play{time = time, format = .Signed_16_Stereo_48000, frame_count = 1}
+	for time in ([]u64 { 0, anchor.time - 1, anchor.time, one_frame_before }) {
+		play := Play {time = time, format = .Signed_16_Stereo_48000, frame_count = 1}
 		placement, decision := play_place(play, anchor, next_frame, next_frame)
 		testing.expect(t, decision == .Late, "the time %d is before the earliest time %d, and it gives %v")
 		status, values := placement_refusal_values(decision, play, placement, next_frame)
-		record := errors.completion_record(values)
+		record         := errors.completion_record(values)
 		testing.expect_value(t, status, Status.Late)
 		testing.expect_value(t, record.kind, i64(errors.Kind.Too_Small))
 		testing.expect_value(t, record.unit, i64(errors.Unit.Nanoseconds))
@@ -261,25 +272,25 @@ a_record_out_of_its_time_is_refused :: proc(t: ^testing.T) {
 		testing.expect_value(t, record.limit, i64(earliest))
 	}
 
-	for time in ([]u64{earliest + AHEAD_LIMIT_NANOSECONDS + 1, max(u64)}) {
-		play := Play{time = time, format = .Signed_16_Stereo_48000, frame_count = 1}
+	for time in ([]u64 { earliest + AHEAD_LIMIT_NANOSECONDS + 1, max(u64) }) {
+		play := Play {time = time, format = .Signed_16_Stereo_48000, frame_count = 1}
 		placement, decision := play_place(play, anchor, next_frame, next_frame)
 		testing.expect_value(t, decision, Placement_Decision.Too_Far)
 		status, values := placement_refusal_values(decision, play, placement, next_frame)
-		record := errors.completion_record(values)
+		record         := errors.completion_record(values)
 		testing.expect_value(t, status, Status.Too_Far)
 		testing.expect_value(t, record.kind, i64(errors.Kind.Over_Limit))
 		testing.expect_value(t, record.limit, i64(earliest + AHEAD_LIMIT_NANOSECONDS))
 	}
 
 	// The record before ends one frame after the first frame of this one.
-	first, _ := frame_of_time(anchor, earliest + NANOSECONDS_IN_A_SECOND)
+	first, _    := frame_of_time(anchor, earliest + NANOSECONDS_IN_A_SECOND)
 	pending_end := first + 1
-	play := Play{time = earliest + NANOSECONDS_IN_A_SECOND, format = .Signed_16_Stereo_48000, frame_count = 1}
+	play        := Play {time = earliest + NANOSECONDS_IN_A_SECOND, format = .Signed_16_Stereo_48000, frame_count = 1}
 	placement, decision := play_place(play, anchor, next_frame, pending_end)
 	testing.expect_value(t, decision, Placement_Decision.Overlap)
 	status, values := placement_refusal_values(decision, play, placement, pending_end)
-	record := errors.completion_record(values)
+	record         := errors.completion_record(values)
 	testing.expect_value(t, status, Status.Overlap)
 	testing.expect_value(t, record.kind, i64(errors.Kind.Overlap))
 	testing.expect_value(t, record.unit, i64(errors.Unit.Frames))
@@ -288,12 +299,13 @@ a_record_out_of_its_time_is_refused :: proc(t: ^testing.T) {
 
 	// The edges that are taken: the earliest time, the latest time, and a
 	// record that starts at the end of the one before.
-	for time in ([]u64{earliest, earliest + AHEAD_LIMIT_NANOSECONDS}) {
-		taken := Play{time = time, format = .Signed_16_Stereo_48000, frame_count = 3}
+	for time in ([]u64 { earliest, earliest + AHEAD_LIMIT_NANOSECONDS }) {
+		taken := Play {time = time, format = .Signed_16_Stereo_48000, frame_count = 3}
 		placed, accepted := play_place(taken, anchor, next_frame, next_frame)
 		testing.expect_value(t, accepted, Placement_Decision.Accepted)
 		testing.expect_value(t, placed.end_frame, placed.first_frame + 3)
 	}
+
 	placed, accepted := play_place(play, anchor, next_frame, first)
 	testing.expect_value(t, accepted, Placement_Decision.Accepted)
 	testing.expect_value(t, placed.first_frame, first)
@@ -309,33 +321,35 @@ a_period_takes_only_the_frames_of_its_span :: proc(t: ^testing.T) {
 	testing.expect_value(t, period_share(period, 0, period).count, 0)
 	testing.expect_value(t, period_share(period, period + PERIOD_FRAMES, period + 2 * PERIOD_FRAMES).count, 0)
 	testing.expect_value(t, period_share(period, period + 5, period + 5).count, 0)
-	testing.expect_value(t, period_share(period, period + 5, period + 9), Period_Share{period_offset = 5, record_offset = 0, count = 4})
-	testing.expect_value(t, period_share(period, period - 3, period + 2), Period_Share{period_offset = 0, record_offset = 3, count = 2})
-	testing.expect_value(t, period_share(period, period + PERIOD_FRAMES - 1, period + PERIOD_FRAMES + 9), Period_Share{period_offset = PERIOD_FRAMES - 1, record_offset = 0, count = 1})
-	testing.expect_value(t, period_share(period, period - 7, period + PERIOD_FRAMES + 7), Period_Share{period_offset = 0, record_offset = 7, count = PERIOD_FRAMES})
+	testing.expect_value(t, period_share(period, period + 5, period + 9), Period_Share {period_offset = 5, record_offset = 0, count = 4})
+	testing.expect_value(t, period_share(period, period - 3, period + 2), Period_Share {period_offset = 0, record_offset = 3, count = 2})
+	testing.expect_value(t, period_share(period, period + PERIOD_FRAMES - 1, period + PERIOD_FRAMES + 9), Period_Share {period_offset = PERIOD_FRAMES - 1, record_offset = 0, count = 1})
+	testing.expect_value(t, period_share(period, period - 7, period + PERIOD_FRAMES + 7), Period_Share {period_offset = 0, record_offset = 7, count = PERIOD_FRAMES})
 }
 
 // The good record, last: each value as it came, the format as its member.
 @(test)
 a_good_record_is_read_whole :: proc(t: ^testing.T) {
-	values := good_record()
+	values        := good_record()
 	play, refusal := play_of_record(values)
 	testing.expect_value(t, refusal, Play_Refusal.None)
-	testing.expect_value(t, play, Play{time = values[0], format = .Signed_16_Stereo_48000, frame_count = PERIOD_FRAMES, place = 2 * FRAME_BYTES})
-	testing.expect_value(t, play_refusal_values(.None, values), [7]u64{})
+	testing.expect_value(t, play, Play {time = values[0], format = .Signed_16_Stereo_48000, frame_count = PERIOD_FRAMES, place = 2 * FRAME_BYTES})
+	testing.expect_value(t, play_refusal_values(.None, values), [7]u64 {})
 }
 
 // The names of an error record: a word that names no command names no
 // value either.
 @(test)
 a_command_that_names_no_member_has_no_name :: proc(t: ^testing.T) {
-	for word in ([]i64{-1, i64(max(Command)) + 1, max(i64), min(i64)}) {
+	for word in ([]i64 { -1, i64(max(Command)) + 1, max(i64), min(i64) }) {
 		testing.expect_value(t, command_name(word), "an unknown command")
 		testing.expect_value(t, argument_name(word, 1), "")
 	}
-	for argument in ([]i64{0, -1, PLAY_VALUES + 1, max(i64)}) {
+
+	for argument in ([]i64 { 0, -1, PLAY_VALUES + 1, max(i64) }) {
 		testing.expect_value(t, argument_name(i64(Command.Play), argument), "")
 	}
+
 	testing.expect_value(t, argument_name(i64(Command.Play), 4), "place")
 	testing.expect_value(t, command_name(i64(Command.Start)), "Start")
 }

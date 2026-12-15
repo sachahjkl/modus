@@ -22,10 +22,10 @@ l4_workspace :: proc(scale: uint = 1) -> L4_Workspace_Alloc {
 	assert(back_ok)
 	ws_mem, ws_ok := os.memory_allocate(size_of(Declaration_Workspace))
 	assert(ws_ok)
-	ws := (^Declaration_Workspace)(raw_data(ws_mem))
+	ws      := (^Declaration_Workspace)(raw_data(ws_mem))
 	aligned := (uintptr(raw_data(backing)) + 63) &~ uintptr(63)
-	off := int(aligned - uintptr(raw_data(backing)))
-	ok := declaration_workspace_carve(ws, backing[off:], pools)
+	off     := int(aligned - uintptr(raw_data(backing)))
+	ok      := declaration_workspace_carve(ws, backing[off:], pools)
 	assert(ok)
 	return {ws = ws, ws_mem = ws_mem, backing = backing}
 }
@@ -46,8 +46,8 @@ l4_workspace_free :: proc(alloc: L4_Workspace_Alloc) {
 l4_string_escapes_and_interpolation :: proc(t: ^testing.T) {
 	alloc := l4_workspace()
 	defer l4_workspace_free(alloc)
-	ws := alloc.ws
-	cfg := Declaration_Config{stack_bytes = 2 * 1024 * 1024}
+	ws  := alloc.ws
+	cfg := Declaration_Config {stack_bytes = 2 * 1024 * 1024}
 
 	// Refusals first: bad escapes, control chars, surrogate, out-of-range, unclosed interp.
 	bad_parse := string.[
@@ -63,6 +63,7 @@ l4_string_escapes_and_interpolation :: proc(t: ^testing.T) {
 		`"high \u{110000}"`,
 		`"unclosed ${1 + 2"`,
 	]
+
 	for src in bad_parse {
 		res := declaration_evaluate(ws, src, "", cfg)
 		testing.expect(t, !res.ok && res.failure_kind == .Parse_Error, "bad escape/interp must produce Parse_Error")
@@ -74,6 +75,7 @@ l4_string_escapes_and_interpolation :: proc(t: ^testing.T) {
 		`"x=${[1, 2]}"`,
 		`"x=${{ a = 1 }}"`,
 	]
+
 	for src in bad_kinds {
 		res := declaration_evaluate(ws, src, "", cfg)
 		testing.expect(t, !res.ok && res.failure_kind == .Type_Error, "non-scalar interp must produce Type_Error")
@@ -83,7 +85,7 @@ l4_string_escapes_and_interpolation :: proc(t: ^testing.T) {
 	// declaration_evaluate_to_buffer + declaration_eval.output_validate!
 	out_buf: [4096]u8
 	esc_src := `"a \"quoted\" \\ \$done \u{41}\u{1F600}"`
-	res := declaration_evaluate(ws, esc_src, "", cfg)
+	res     := declaration_evaluate(ws, esc_src, "", cfg)
 	testing.expect(t, res.ok && res.value.kind == .Text)
 	testing.expect_value(t, value_text(&ws.evaluation, res.value), "a \"quoted\" \\ $done A😀")
 	w1, ok1 := declaration_evaluate_to_buffer(ws, esc_src, "", cfg, out_buf[:])
@@ -92,7 +94,7 @@ l4_string_escapes_and_interpolation :: proc(t: ^testing.T) {
 	testing.expect_value(t, ref1, declaration_eval.Output_Refusal.None)
 
 	interp_src := `let name = "modus", ver = 2, ok = true, m = .Verify in "sys=${name} v${ver} ok=${ok} mode=${m}"`
-	res = declaration_evaluate(ws, interp_src, "", cfg)
+	res         = declaration_evaluate(ws, interp_src, "", cfg)
 	testing.expect(t, res.ok && res.value.kind == .Text)
 	testing.expect_value(t, value_text(&ws.evaluation, res.value), "sys=modus v2 ok=true mode=Verify")
 	w2, ok2 := declaration_evaluate_to_buffer(ws, interp_src, "", cfg, out_buf[:])
@@ -102,7 +104,7 @@ l4_string_escapes_and_interpolation :: proc(t: ^testing.T) {
 
 	// Nested interpolation with escaped quotes inside inner string.
 	nested_src := `let x = 7 in "outer(${"inner=\"${x * 2}\""})"`
-	res = declaration_evaluate(ws, nested_src, "", cfg)
+	res         = declaration_evaluate(ws, nested_src, "", cfg)
 	testing.expect(t, res.ok && value_text(&ws.evaluation, res.value) == `outer(inner="14")`)
 	w3, ok3 := declaration_evaluate_to_buffer(ws, nested_src, "", cfg, out_buf[:])
 	testing.expect(t, ok3 && w3 > 0)
@@ -111,7 +113,7 @@ l4_string_escapes_and_interpolation :: proc(t: ^testing.T) {
 
 	// Assert refusal buffer with escapes validates cleanly on the wire.
 	assert_src := `assert(false, "bad \"arg\" \u{2192} fix", 1)`
-	w4, ok4 := declaration_evaluate_to_buffer(ws, assert_src, "", cfg, out_buf[:])
+	w4, ok4    := declaration_evaluate_to_buffer(ws, assert_src, "", cfg, out_buf[:])
 	testing.expect(t, ok4 && w4 > 0)
 	hdr4, ref4 := declaration_eval.output_validate(out_buf[:w4])
 	testing.expect_value(t, ref4, declaration_eval.Output_Refusal.None)
@@ -125,8 +127,8 @@ l4_string_escapes_and_interpolation :: proc(t: ^testing.T) {
 l4_boolean_ops_and_list_concat :: proc(t: ^testing.T) {
 	alloc := l4_workspace()
 	defer l4_workspace_free(alloc)
-	ws := alloc.ws
-	cfg := Declaration_Config{stack_bytes = 2 * 1024 * 1024}
+	ws  := alloc.ws
+	cfg := Declaration_Config {stack_bytes = 2 * 1024 * 1024}
 
 	// Strict Boolean refusals.
 	for bad in (string.[`!1`, `1 && true`, `true && 1`, `1 || false`, `false || 1`, `1 ++ [2]`, `[1] ++ "a"`]) {
@@ -152,7 +154,7 @@ l4_boolean_ops_and_list_concat :: proc(t: ^testing.T) {
 	items := list_items_of(&ws.evaluation, res.value)
 	testing.expect_value(t, len(items), 5)
 	if len(items) == 5 {
-		for i in 0 ..< 5 {
+		for i in 0..<5 {
 			testing.expect_value(t, value_integer(items[i]), i64(i + 1))
 		}
 	}
@@ -165,8 +167,8 @@ l4_boolean_ops_and_list_concat :: proc(t: ^testing.T) {
 l4_record_destructuring :: proc(t: ^testing.T) {
 	alloc := l4_workspace()
 	defer l4_workspace_free(alloc)
-	ws := alloc.ws
-	cfg := Declaration_Config{stack_bytes = 2 * 1024 * 1024}
+	ws  := alloc.ws
+	cfg := Declaration_Config {stack_bytes = 2 * 1024 * 1024}
 
 	// Refusals: non-record, missing required field, extra field without `...`.
 	res := declaration_evaluate(ws, `let { a } = 42 in a`, "", cfg)
@@ -203,8 +205,8 @@ l4_record_destructuring :: proc(t: ^testing.T) {
 l4_pure_stdlib_and_diagnostics :: proc(t: ^testing.T) {
 	alloc := l4_workspace()
 	defer l4_workspace_free(alloc)
-	ws := alloc.ws
-	cfg := Declaration_Config{stack_bytes = 2 * 1024 * 1024}
+	ws  := alloc.ws
+	cfg := Declaration_Config {stack_bytes = 2 * 1024 * 1024}
 
 	// fold: left-associative, works with empty list and pipe.
 	res := declaration_evaluate(ws, `[1, 2, 3, 4] |> fold(0, (acc, x) => acc * 10 + x)`, "", cfg)
@@ -271,17 +273,21 @@ in "${m.net.host}:${m.net.port}:${m.dead}:${m.keep}"
 	// merge_deep step-budget protection against deep nesting / exponential blowup.
 	deep_backing: [8192]u8
 	deep_arena := memory.arena_make(deep_backing[:])
-	deep_b := strings.builder_make(0, memory.arena_allocator(&deep_arena))
-	_, _ = strings.builder_write_string(&deep_b, "let x = ")
-	for _ in 0 ..< 70 {
+	deep_b     := strings.builder_make(0, memory.arena_allocator(&deep_arena))
+	_, _        = strings.builder_write_string(&deep_b, "let x = ")
+
+	for _ in 0..<70 {
 		_, _ = strings.builder_write_string(&deep_b, "{ a = ")
 	}
+
 	_, _ = strings.builder_write_string(&deep_b, "1")
-	for _ in 0 ..< 70 {
+
+	for _ in 0..<70 {
 		_, _ = strings.builder_write_string(&deep_b, " }")
 	}
+
 	_, _ = strings.builder_write_string(&deep_b, " in merge_deep(x, x)")
-	res = declaration_evaluate(ws, strings.to_string(&deep_b), "", cfg)
+	res  = declaration_evaluate(ws, strings.to_string(&deep_b), "", cfg)
 	testing.expect(t, !res.ok && res.failure_kind == .Depth_Bound_Reached)
 
 	// assert(cond, msg, value): lazy msg when true; Assertion_Failed with msg when false.

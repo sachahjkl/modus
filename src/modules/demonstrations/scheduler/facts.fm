@@ -33,8 +33,8 @@ PROCESS_NAME_FIELD_BYTES :: 24
 // this process can give, and what the process asks.
 @(log_fact = "scheduler: the process {process_name} did not start: {status}; this process can give pages {given_pages}, processes {given_processes}, threads {given_threads}; the process asks pages {asked_pages}, threads {asked_threads}")
 Share_Process_Not_Started :: struct {
-	status:          call_outcome.Call_Outcome_Word,
-	given_pages:     u64,
+	status:      call_outcome.Call_Outcome_Word,
+	given_pages: u64,
 	given_processes: u64,
 	given_threads:   u64,
 	asked_pages:     u64,
@@ -98,8 +98,8 @@ share_load_error_log :: proc "contextless" (error: ^module.Load_Error) {
 // on each processor: ".
 @(log_fact = "scheduler: {strategy}: two threads that wake each other, a spinner on each processor: {wakes} wakes in one second ({local_stints} stints ended on the processor of the waker, {interrupt_stints} by an interrupt, {pair_moves} moves); a thread that sleeps 2 ms among 8 spinners: late by {late_middle} in the middle, {late_worst} at worst")
 Strategy_Wakes_Measured :: struct {
-	wakes:            u64,
-	local_stints:     u64,
+	wakes:        u64,
+	local_stints: u64,
 	interrupt_stints: u64,
 	pair_moves:       u64,
 	late_middle:      value_kinds.Time_In_Microseconds,
@@ -111,8 +111,8 @@ Strategy_Wakes_Measured :: struct {
 // rate.
 @(log_fact = "scheduler: {strategy}: two threads that wake each other, a spinner on each processor: {rounds} rounds of the first thread and more ({local_stints} stints ended on the processor of the waker, {interrupt_stints} by an interrupt, {pair_moves} moves)")
 Strategy_Wakes_Checked :: struct {
-	rounds:           u64,
-	local_stints:     u64,
+	rounds:       u64,
+	local_stints: u64,
 	interrupt_stints: u64,
 	pair_moves:       u64,
 	strategy:         [16]u8,
@@ -122,33 +122,33 @@ Strategy_Wakes_Checked :: struct {
 // the kernel.
 @(log_fact = "scheduler: {strategy}: 8 spinners of one weight: shares {least_share} % to {most_share} %, work {work} million in one second; 12 spinners, weights 1 2 4: a spinner of each weight {weight_one_share} %, {weight_two_share} %, {weight_four_share} %; {wake_stints} stints ended by a wake, {moves} moves, one pick {pick}, one preemption by an interrupt {interrupt_preemption} in the kernel")
 Strategy_Shares_Measured :: struct {
-	least_share:          value_kinds.Hundredths,
-	most_share:           value_kinds.Hundredths,
-	work:                 u64,
-	weight_one_share:     value_kinds.Hundredths,
-	weight_two_share:     value_kinds.Hundredths,
-	weight_four_share:    value_kinds.Hundredths,
-	wake_stints:          u64,
-	moves:                u64,
-	pick:                 value_kinds.Time_In_Nanoseconds,
+	least_share: value_kinds.Hundredths,
+	most_share:  value_kinds.Hundredths,
+	work:        u64,
+	weight_one_share:  value_kinds.Hundredths,
+	weight_two_share:  value_kinds.Hundredths,
+	weight_four_share: value_kinds.Hundredths,
+	wake_stints:       u64,
+	moves: u64,
+	pick:  value_kinds.Time_In_Nanoseconds,
 	interrupt_preemption: value_kinds.Time_In_Nanoseconds,
-	strategy:             [16]u8,
+	strategy: [16]u8,
 }
 
 // One strategy in the check of a test: the shares and the costs in the
 // kernel, with no work in one second.
 @(log_fact = "scheduler: {strategy}: 8 spinners of one weight: shares {least_share} % to {most_share} %; 12 spinners, weights 1 2 4: a spinner of each weight {weight_one_share} %, {weight_two_share} %, {weight_four_share} %; {wake_stints} stints ended by a wake, {moves} moves, one pick {pick}, one preemption by an interrupt {interrupt_preemption} in the kernel")
 Strategy_Shares_Checked :: struct {
-	least_share:          value_kinds.Hundredths,
-	most_share:           value_kinds.Hundredths,
-	weight_one_share:     value_kinds.Hundredths,
-	weight_two_share:     value_kinds.Hundredths,
-	weight_four_share:    value_kinds.Hundredths,
-	wake_stints:          u64,
-	moves:                u64,
-	pick:                 value_kinds.Time_In_Nanoseconds,
+	least_share:       value_kinds.Hundredths,
+	most_share:        value_kinds.Hundredths,
+	weight_one_share:  value_kinds.Hundredths,
+	weight_two_share:  value_kinds.Hundredths,
+	weight_four_share: value_kinds.Hundredths,
+	wake_stints:       u64,
+	moves: u64,
+	pick:  value_kinds.Time_In_Nanoseconds,
 	interrupt_preemption: value_kinds.Time_In_Nanoseconds,
-	strategy:             [16]u8,
+	strategy: [16]u8,
 }
 
 // The shares of 12 spinners whose weights the machine handle wrote while
@@ -158,17 +158,17 @@ Written_Weights_Shares :: struct {
 	weight_one_share:  value_kinds.Hundredths,
 	weight_two_share:  value_kinds.Hundredths,
 	weight_four_share: value_kinds.Hundredths,
-	strategy:          [16]u8,
+	strategy: [16]u8,
 }
 
 // The stress: changes of strategy while threads start, wake and move.
 @(log_fact = "scheduler: stress: {changes} changes of strategy while {churned_threads} threads started and stopped, two threads woke each other {wakes} times and 8 spinners ran and moved; after the last change each thread ran: {each_thread_ran}; thread slots {thread_slots} of {thread_slots_at_start}; {schedule_writes} writes of a schedule through the machine handle, {refused_writes} refused")
 Stress_Done :: struct {
-	changes:               u64,
-	churned_threads:       u64,
-	wakes:                 u64,
-	each_thread_ran:       u64,
-	thread_slots:          u64,
+	changes:         u64,
+	churned_threads: u64,
+	wakes: u64,
+	each_thread_ran: u64,
+	thread_slots:    u64,
 	thread_slots_at_start: u64,
 	schedule_writes:       u64,
 	refused_writes:        u64,
@@ -192,10 +192,10 @@ Own_Schedule_Read :: struct {
 	raised_request: u64,
 	weight_raise:   call_outcome.Call_Outcome_Word,
 	request_raise:  call_outcome.Call_Outcome_Word,
-	kept:           u64,
-	first_weight:   u64,
-	first_request:  u64,
-	verdict:        [16]u8,
+	kept:         u64,
+	first_weight: u64,
+	first_request: u64,
+	verdict:       [16]u8,
 }
 
 // The refused writes of a schedule, each with its status; control is the
@@ -231,22 +231,22 @@ Weight_Limit_Written :: struct {
 // The rounds of the own writes of the thread under the weight limit.
 @(log_fact = "scheduler: under the weight limit {limit}, {rounds} rounds of its own writes of the weights {round_weight}, 1, 8192 and {last_round_weight}, then the weight {machine_weight} through the machine handle: {accepted} of its own accepted, {refused} refused, {machine_raises} raised by the machine handle, a wrong weight or limit {above} times: {verdict}")
 Weight_Limit_Rounds :: struct {
-	limit:             u64,
-	rounds:            u64,
-	round_weight:      u64,
+	limit:        u64,
+	rounds:       u64,
+	round_weight: u64,
 	last_round_weight: u64,
 	machine_weight:    u64,
-	accepted:          u64,
-	refused:           u64,
-	machine_raises:    u64,
-	above:             u64,
-	verdict:           [16]u8,
+	accepted:       u64,
+	refused:        u64,
+	machine_raises: u64,
+	above:   u64,
+	verdict: [16]u8,
 }
 
 // A new thread under the weight limit, and the limit given back.
 @(log_fact = "scheduler: under the weight limit {limit}: a new thread with the weight {heavier_weight} {too_heavy}; a new thread with the weight 0 has the weight {child_weight} and the limit {child_limit}, and its own write of the full weight {child_raise}; after the machine handle wrote the full limit the first thread has the weight {restored_weight}: {verdict}")
 Under_Weight_Limit :: struct {
-	limit:           u64,
+	limit: u64,
 	heavier_weight:  u64,
 	too_heavy:       call_outcome.Call_Outcome_Word,
 	child_weight:    u64,
@@ -283,8 +283,8 @@ Own_Placement_Read :: struct {
 // The refused sets of a placement.
 @(log_fact = "scheduler: refused sets of a placement, on a spinner that the machine handle keeps on the processor 0: through its thread handle a wider set {wider} and a processor that the machine does not have {nowhere}, with their error records: {process_records}; through the machine handle a limit of no processor of the machine {no_limit} and a set outside its limit {outside_limit}, with their error records: {machine_records}; the placement stayed: {unchanged}: {verdict}")
 Placement_Sets_Refused :: struct {
-	wider:           call_outcome.Call_Outcome_Word,
-	nowhere:         call_outcome.Call_Outcome_Word,
+	wider:   call_outcome.Call_Outcome_Word,
+	nowhere: call_outcome.Call_Outcome_Word,
 	process_records: u64,
 	no_limit:        call_outcome.Call_Outcome_Word,
 	outside_limit:   call_outcome.Call_Outcome_Word,
@@ -312,10 +312,10 @@ Placement_Rights :: struct {
 Placement_Limit_Written :: struct {
 	last_processor: u64,
 	limited:        u64,
-	widen:          call_outcome.Call_Outcome_Word,
-	record_right:   u64,
-	kept:           u64,
-	verdict:        [16]u8,
+	widen:        call_outcome.Call_Outcome_Word,
+	record_right: u64,
+	kept:         u64,
+	verdict:      [16]u8,
 }
 
 // The rounds of the own writes of a thread under the limit of a placement.
@@ -369,16 +369,16 @@ Groups_Not_Checked :: struct {}
 // processors.
 @(log_fact = "scheduler: two groups of {group} spinners, each created under the limit of its group, the processors 0 to {first_group_last} and {second_group_first} to {second_group_last}: each spinner has that limit as its set and as its limit: {inherited}; each of the {processors} processors ran a spinner of its group: {each_seen}; in at least {samples} reports of the threads a spinner had a home or a processor of the other group {outside} times: {verdict}")
 Groups_Apart :: struct {
-	group:              u64,
+	group: u64,
 	first_group_last:   u64,
 	second_group_first: u64,
 	second_group_last:  u64,
-	inherited:          u64,
-	processors:         u64,
-	each_seen:          u64,
-	samples:            u64,
-	outside:            u64,
-	verdict:            [16]u8,
+	inherited:  u64,
+	processors: u64,
+	each_seen:  u64,
+	samples:    u64,
+	outside:    u64,
+	verdict:    [16]u8,
 }
 
 // The balance past a queue of threads of a budget with no processor time.
@@ -386,8 +386,8 @@ Groups_Apart :: struct {
 Balance_Past_Budget_Queue :: struct {
 	blockers:       u64,
 	last_processor: u64,
-	apart:          u64,
-	verdict:        [16]u8,
+	apart:   u64,
+	verdict: [16]u8,
 }
 
 // The balance past a queue of spinners that only the processor 0 can run.
@@ -395,8 +395,8 @@ Balance_Past_Budget_Queue :: struct {
 Balance_Past_Spinner_Queue :: struct {
 	blockers:       u64,
 	last_processor: u64,
-	apart:          u64,
-	verdict:        [16]u8,
+	apart:   u64,
+	verdict: [16]u8,
 }
 
 // The case of the balance does not run on a machine with too few or too
@@ -438,8 +438,8 @@ Share_Policy_Rounds :: struct {
 	two_threads_sum:      u64,
 	four_threads_sum:     u64,
 	eight_threads_sum:    u64,
-	steady:               u64,
-	verdict:              [16]u8,
+	steady:  u64,
+	verdict: [16]u8,
 }
 
 // The weights of the own threads of this process under the share policy.
@@ -451,10 +451,10 @@ Own_Threads_Weights :: struct {
 	lowered_to:     u64,
 	more_threads:   u64,
 	threads:        u64,
-	least:          u64,
-	most:           u64,
-	sum:            u64,
-	verdict:        [16]u8,
+	least:   u64,
+	most:    u64,
+	sum:     u64,
+	verdict: [16]u8,
 }
 
 // The weights after the share policy went off.
@@ -505,16 +505,16 @@ Short_Threads_Unseen :: struct {
 // thread, and the new threads under it.
 @(log_fact = "scheduler: under the share policy the first thread of this process got through the machine handle a new-thread weight limit of its own above {above}: {first_open}, and the process has the new-thread weight limit {process_limit}; a new thread with the weight {heavier_weight} {between_status}, and the error record names {error_limit}; a new thread with the weight 0 has the weight, the weight limit and the new-thread weight limit {child_weight}, {child_limit} and {child_new_thread_limit}: {verdict}")
 Own_New_Thread_Limit :: struct {
-	above:                  u64,
-	first_open:             u64,
-	process_limit:          u64,
-	heavier_weight:         u64,
-	between_status:         call_outcome.Call_Outcome_Word,
-	error_limit:            u64,
-	child_weight:           u64,
-	child_limit:            u64,
+	above:         u64,
+	first_open:    u64,
+	process_limit: u64,
+	heavier_weight: u64,
+	between_status: call_outcome.Call_Outcome_Word,
+	error_limit:    u64,
+	child_weight:   u64,
+	child_limit:    u64,
 	child_new_thread_limit: u64,
-	verdict:                [16]u8,
+	verdict: [16]u8,
 }
 
 // A write that gives the full weight limits back was refused after the case
@@ -712,7 +712,7 @@ Short_Threads_Parts :: struct {
 // verdict_field gives the Text field of the verdict of a case in the words
 // of the line: "as it must" or "WRONG".
 verdict_field :: proc "contextless" (right: bool) -> [16]u8 {
-	return value_kinds.text_field(right ? "as it must" : "WRONG", 16)
+	return value_kinds.text_field(right ?"as it must": "WRONG", 16)
 }
 
 // strategy_field gives the Text field of the one kernel strategy (EEVDF).

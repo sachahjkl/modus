@@ -101,6 +101,7 @@ path_draw :: #force_no_inline proc "contextless" (table: ^Draw_Table, view: grap
 			point.x = i32(scale_factor.screen_place(point.x, scale))
 			point.y = i32(scale_factor.screen_place(point.y, scale))
 		}
+
 		stroke_width = scale_factor.screen_place(i32(path.stroke_width), scale)
 	}
 	band: Path_Band = ---
@@ -123,19 +124,23 @@ path_draw :: #force_no_inline proc "contextless" (table: ^Draw_Table, view: grap
 path_pass_draw :: proc "contextless" (band: ^Path_Band, view: graphics.Canvas, area: Rectangle, points: []draw_record.Path_Point, pass: Path_Pass, width: i64, color: draw_record.Draw_Color) {
 	#assert(PATH_FULL_PIXEL == graphics.PATH_COVERAGE_FULL_PIXEL)
 	#assert(PATH_FULL_PIXEL_SHIFT == graphics.PATH_COVERAGE_FULL_SHIFT)
-	draw_color := u32(color)
+	draw_color  := u32(color)
 	square_root := &graphics.text_state.square_root
+
 	for top := area.top; top < area.bottom; top += PATH_BAND_ROWS {
 		bottom := min(top + PATH_BAND_ROWS, area.bottom)
+
 		for left := area.left; left < area.right; left += PATH_BAND_COLUMNS {
-			right := min(left + PATH_BAND_COLUMNS, area.right)
+			right   := min(left + PATH_BAND_COLUMNS, area.right)
 			columns := right - left
 			band.top, band.bottom, band.left, band.right = top, bottom, left, right
-			for line in 0 ..< bottom - top {
+
+			for line in 0..<bottom - top {
 				for &cell in band.cells[line][:columns + 1] {
 					cell = 0
 				}
 			}
+
 			switch pass {
 			case .Fill:
 				path_fill_add(band, points)
@@ -143,9 +148,10 @@ path_pass_draw :: proc "contextless" (band: ^Path_Band, view: graphics.Canvas, a
 				path_stroke_add(band, points, width)
 			}
 			column_offset := left - area.left
-			for line in 0 ..< bottom - top {
+
+			for line in 0..<bottom - top {
 				dst_row := view.pixels[(top + line - area.top) * view.stride + column_offset:]
-				_ = graphics.path_coverage_span(dst_row, raw_data(band.cells[line][:]), columns, draw_color, square_root)
+				_        = graphics.path_coverage_span(dst_row, raw_data(band.cells[line][:]), columns, draw_color, square_root)
 			}
 		}
 	}
@@ -159,25 +165,28 @@ path_pass_draw :: proc "contextless" (band: ^Path_Band, view: graphics.Canvas, a
 path_fill_add :: proc "contextless" (band: ^Path_Band, points: []draw_record.Path_Point) {
 	start_x, start_y, current_x, current_y: i64
 	index := 0
+
 	for index < len(points) {
 		point := points[index]
 		switch point.command {
 		case .Move:
 			band_line_add(band, current_x, current_y, start_x, start_y)
-			start_x, start_y = i64(point.x), i64(point.y)
+			start_x, start_y     = i64(point.x), i64(point.y)
 			current_x, current_y = start_x, start_y
 		case .Line:
 			band_line_add(band, current_x, current_y, i64(point.x), i64(point.y))
 			current_x, current_y = i64(point.x), i64(point.y)
 		case .Curve_Control:
-			end := points[index + 1]
+			end   := points[index + 1]
 			count := draw_record.curve_segment_count(i32(current_x), i32(current_y), point.x, point.y, end.x, end.y)
 			previous_x, previous_y := current_x, current_y
-			for step in 1 ..= count {
+
+			for step in 1..=count {
 				x, y := draw_record.curve_point(i32(current_x), i32(current_y), point.x, point.y, end.x, end.y, step, count)
 				band_line_add(band, previous_x, previous_y, i64(x), i64(y))
 				previous_x, previous_y = i64(x), i64(y)
 			}
+
 			current_x, current_y = i64(end.x), i64(end.y)
 			index += 1
 		case .Close:
@@ -186,18 +195,19 @@ path_fill_add :: proc "contextless" (band: ^Path_Band, points: []draw_record.Pat
 		}
 		index += 1
 	}
+
 	band_line_add(band, current_x, current_y, start_x, start_y)
 }
 
 // The state of the stroke of one subpath, as its segments come.
 @(private)
 Stroke_State :: struct {
-	band:                     ^Path_Band,
-	width:                    i64, // In units.
-	reach:                    i64, // The farthest that a point of the outline lies from its point of the path: half the width, and the rounding.
-	start_x, start_y:         i64, // The Move of the subpath.
-	current_x, current_y:     i64, // The end of the last segment.
-	has_previous:             bool, // A segment of the subpath came.
+	band:  ^Path_Band,
+	width: i64, // In units.
+	reach: i64, // The farthest that a point of the outline lies from its point of the path: half the width, and the rounding.
+	start_x, start_y:     i64, // The Move of the subpath.
+	current_x, current_y: i64, // The end of the last segment.
+	has_previous:         bool, // A segment of the subpath came.
 	previous_x, previous_y:   i64, // The start of the last segment.
 	first_end_x, first_end_y: i64, // The end of the first segment of the subpath.
 }
@@ -209,13 +219,14 @@ Stroke_State :: struct {
 // segment of no length has no direction: it is left out, and adds no join.
 @(private)
 path_stroke_add :: proc "contextless" (band: ^Path_Band, points: []draw_record.Path_Point, width: i64) {
-	state := Stroke_State{band = band, width = width, reach = width / 2 + 2}
+	state := Stroke_State {band = band, width = width, reach = width / 2 + 2}
 	index := 0
+
 	for index < len(points) {
 		point := points[index]
 		switch point.command {
 		case .Move:
-			state.start_x, state.start_y = i64(point.x), i64(point.y)
+			state.start_x, state.start_y     = i64(point.x), i64(point.y)
 			state.current_x, state.current_y = state.start_x, state.start_y
 			state.has_previous = false
 		case .Line:
@@ -224,10 +235,12 @@ path_stroke_add :: proc "contextless" (band: ^Path_Band, points: []draw_record.P
 			end := points[index + 1]
 			from_x, from_y := i32(state.current_x), i32(state.current_y)
 			count := draw_record.curve_segment_count(from_x, from_y, point.x, point.y, end.x, end.y)
-			for step in 1 ..= count {
+
+			for step in 1..=count {
 				x, y := draw_record.curve_point(from_x, from_y, point.x, point.y, end.x, end.y, step, count)
 				stroke_segment_add(&state, i64(x), i64(y))
 			}
+
 			index += 1
 		case .Close:
 			if state.has_previous {
@@ -254,7 +267,8 @@ stroke_segment_add :: proc "contextless" (state: ^Stroke_State, to_x, to_y: i64)
 		// its area, whatever the direction of the segment: the band is the
 		// segment turned a quarter, so the sum of overlapping bands never
 		// cancels.
-		corners := [4][2]i64{{from_x + normal_x, from_y + normal_y}, {to_x + normal_x, to_y + normal_y}, {to_x - normal_x, to_y - normal_y}, {from_x - normal_x, from_y - normal_y}}
+		corners := [4][2]i64 {{from_x + normal_x, from_y + normal_y}, {to_x + normal_x, to_y + normal_y}, {to_x - normal_x, to_y - normal_y}, {from_x - normal_x, from_y - normal_y}}
+
 		for corner, index in corners {
 			next := corners[(index + 1) % 4]
 			band_line_add(state.band, corner[0], corner[1], next[0], next[1])
@@ -267,7 +281,7 @@ stroke_segment_add :: proc "contextless" (state: ^Stroke_State, to_x, to_y: i64)
 	}
 	state.has_previous = true
 	state.previous_x, state.previous_y = from_x, from_y
-	state.current_x, state.current_y = to_x, to_y
+	state.current_x, state.current_y   = to_x, to_y
 }
 
 // stroke_join_add adds the bevel join at a point between the segment that
@@ -276,19 +290,19 @@ stroke_segment_add :: proc "contextless" (state: ^Stroke_State, to_x, to_y: i64)
 // segments on one line, in one direction or in the two, need no join.
 @(private)
 stroke_join_add :: proc "contextless" (state: ^Stroke_State, before_x, before_y, at_x, at_y, after_x, after_y: i64) {
-	in_x, in_y := at_x - before_x, at_y - before_y
+	in_x, in_y   := at_x - before_x, at_y - before_y
 	out_x, out_y := after_x - at_x, after_y - at_y
-	turn := in_x * out_y - in_y * out_x
+	turn         := in_x * out_y - in_y * out_x
 	if turn == 0 || (in_x == 0 && in_y == 0) || (out_x == 0 && out_y == 0) {
 		return
 	}
 	if !near_band(state.band, at_x - state.reach, at_y - state.reach, at_y + state.reach) {
 		return
 	}
-	in_normal_x, in_normal_y := segment_normal(in_x, in_y, state.width)
+	in_normal_x, in_normal_y   := segment_normal(in_x, in_y, state.width)
 	out_normal_x, out_normal_y := segment_normal(out_x, out_y, state.width)
 	// The outer side of the turn is the side away from the way it turns.
-	side: i64 = turn > 0 ? -1 : 1
+	side: i64         = turn > 0 ? - 1: 1
 	first_x, first_y := at_x + side * in_normal_x, at_y + side * in_normal_y
 	second_x, second_y := at_x + side * out_normal_x, at_y + side * out_normal_y
 	// The direction of the area of a band, for the triangle too.
@@ -323,10 +337,12 @@ segment_normal :: proc "contextless" (direction_x, direction_y, width: i64) -> (
 		return 0, 0
 	}
 	x, y := direction_x, direction_y
+
 	for max(abs(x), abs(y)) < 1 << 29 {
 		x, y = x * 2, y * 2
 	}
-	length := i64(square_root_floor(u64(x * x + y * y)))
+
+	length  := i64(square_root_floor(u64(x * x + y * y)))
 	normal_x = draw_record.divide_rounded(-y * width, 2 * length)
 	normal_y = draw_record.divide_rounded(x * width, 2 * length)
 	return
@@ -338,19 +354,22 @@ segment_normal :: proc "contextless" (direction_x, direction_y, width: i64) -> (
 square_root_floor :: proc "contextless" (value: u64) -> u64 {
 	result: u64
 	remaining := value
-	bit: u64 = 1 << 62
+	bit: u64   = 1 << 62
+
 	for bit > remaining {
 		bit >>= 2
 	}
+
 	for bit != 0 {
 		if remaining >= result + bit {
 			remaining -= result + bit
-			result = result >> 1 + bit
+			result     = result >> 1 + bit
 		} else {
 			result >>= 1
 		}
 		bit >>= 2
 	}
+
 	return result
 }
 
@@ -374,14 +393,15 @@ band_line_add :: proc "contextless" (band: ^Path_Band, x0, y0, x1, y1: i64) {
 		return
 	}
 	first_row := max(from_y >> draw_record.UNIT_SHIFT, i64(band.top))
-	last_row := min((to_y - 1) >> draw_record.UNIT_SHIFT, i64(band.bottom - 1))
-	for row in first_row ..= last_row {
-		top := max(from_y, row * UNITS)
+	last_row  := min((to_y - 1) >> draw_record.UNIT_SHIFT, i64(band.bottom - 1))
+
+	for row in first_row..=last_row {
+		top    := max(from_y, row * UNITS)
 		bottom := min(to_y, (row + 1) * UNITS)
 		if top >= bottom {
 			continue
 		}
-		top_x := segment_x_at(from_x, from_y, to_x, to_y, top)
+		top_x    := segment_x_at(from_x, from_y, to_x, to_y, top)
 		bottom_x := segment_x_at(from_x, from_y, to_x, to_y, bottom)
 		band_row_add(band, int(row) - band.top, top_x, top, bottom_x, bottom, sign)
 	}
@@ -449,19 +469,20 @@ band_row_add :: proc "contextless" (band: ^Path_Band, line: int, top_x, top, bot
 		end_x, end_y = band_right, piece_y_at(left_x, left_y, right_x, right_y, band_right)
 	}
 	first_column := from_x >> draw_record.UNIT_SHIFT
-	last_column := max((end_x - 1) >> draw_record.UNIT_SHIFT, first_column)
-	for column in first_column ..= last_column {
+	last_column  := max((end_x - 1) >> draw_record.UNIT_SHIFT, first_column)
+
+	for column in first_column..=last_column {
 		to_x, to_y := end_x, end_y
 		if column != last_column {
 			to_x = (column + 1) * UNITS
 			to_y = piece_y_at(left_x, left_y, right_x, right_y, to_x)
 		}
 		height := abs(to_y - from_y) * sign
-		start := column * UNITS
-		sum := (from_x - start) + (to_x - start) // 0 to 2 * UNITS.
-		index := int(column) - band.left
-		cells[index] += i32(height * (2 * UNITS - sum))
+		start  := column * UNITS
+		sum    := (from_x - start) + (to_x - start) // 0 to 2 * UNITS.
+		index  := int(column) - band.left
+		cells[index]     += i32(height * (2 * UNITS - sum))
 		cells[index + 1] += i32(height * sum)
-		from_x, from_y = to_x, to_y
+		from_x, from_y    = to_x, to_y
 	}
 }

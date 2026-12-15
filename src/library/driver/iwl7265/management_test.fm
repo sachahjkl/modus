@@ -10,35 +10,43 @@ _rt :: #import "base:runtime"
 
 @(test)
 management_requests :: proc(t: ^testing.T) {
-	station := [6]u8{2, 1, 2, 3, 4, 5}
-	network := Network{bssid = {4, 6, 7, 8, 9, 10}, channel = 36, infrastructure = true, length = 32}
+	station         := [6]u8 {2, 1, 2, 3, 4, 5}
+	network         := Network {bssid = {4, 6, 7, 8, 9, 10}, channel = 36, infrastructure = true, length = 32}
 	network.ssid[31] = 0xff
 	buffer: [MANAGEMENT_BYTES + 1]u8
+
 	for &value in buffer do value = 0xaa
+
 	before := buffer
-	for end in 0 ..< 72 {
+
+	for end in 0..<72 {
 		frame, ok := management_request(buffer[:end], .Associate, station, network)
 		testing.expect(t, !ok && len(frame) == 0 && buffer == before)
 	}
+
 	stations := ([6]u8).[{}, {3, 1, 2, 3, 4, 5}, network.bssid]
+
 	for address in stations {
 		_, ok := management_request(buffer[:], .Authenticate, address, network)
 		testing.expect(t, !ok && buffer == before)
 	}
+
 	lengths := int.[-1, 0, 1, 33, max(int)]
+
 	for length in lengths {
-		bad := network
+		bad       := network
 		bad.length = length
-		_, ok := management_request(buffer[:], .Authenticate, station, bad)
+		_, ok     := management_request(buffer[:], .Authenticate, station, bad)
 		testing.expect(t, !ok && buffer == before)
 	}
-	bad := network
+
+	bad        := network
 	bad.privacy = true
 	_, protected := management_request(buffer[:], .Authenticate, station, bad)
 	testing.expect(t, !protected && buffer == before)
 	bad = network
 	bad.bssid[0] = 5
-	_, group := management_request(buffer[:], .Associate, station, bad)
+	_, group    := management_request(buffer[:], .Associate, station, bad)
 	testing.expect(t, !group && buffer == before)
 	bad.bssid = {}
 	_, empty := management_request(buffer[:], .Associate, station, bad)
@@ -52,61 +60,75 @@ management_requests :: proc(t: ^testing.T) {
 		4, 6, 7, 8, 9, 10, 0, 0, 0, 0, 1, 0, 0, 0,
 	]
 	testing.expect(t, sent && len(auth) == len(expected) && buffer[30] == 0xaa)
+
 	for value, index in expected do testing.expect(t, buffer[index] == value)
+
 	assoc, joined := management_request(buffer[:], .Associate, station, network)
 	testing.expect(t, joined && len(assoc) == 72 && buffer[72] == 0xaa)
-	expected[0] = 0
+	expected[0]  = 0
 	expected[22] = 16
 	expected[24] = 1
 	expected[26] = 10
 	expected[29] = 32
+
 	for value, index in expected do testing.expect(t, buffer[index] == value)
+
 	for value, index in network.ssid do testing.expect(t, buffer[30 + index] == value)
+
 	rates := u8.[1, 8, 0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c]
+
 	for value, index in rates do testing.expect(t, buffer[62 + index] == value)
+
 	network.wpa2 = true
-	before = buffer
+	before       = buffer
 	_, inconsistent := management_request(buffer[:], .Associate, station, network)
 	testing.expect(t, !inconsistent && buffer == before)
 	network.privacy = true
-	for end in 0 ..< 94 {
+
+	for end in 0..<94 {
 		frame, ok := management_request(buffer[:end], .Associate, station, network)
 		testing.expect(t, !ok && len(frame) == 0 && buffer == before)
 	}
+
 	request, ok := management_request(buffer[:94], .Associate, station, network)
 	testing.expect(t, ok && len(request) == 94 && buffer[24] == 0x11 && buffer[94] == 0xaa)
 	rsn := u8.[48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 2, 0, 0]
+
 	for value, index in rsn do testing.expect(t, buffer[72 + index] == value)
 }
 
 @(test)
 management_replies :: proc(t: ^testing.T) {
-	station := [6]u8{2, 1, 2, 3, 4, 5}
-	network := Network{bssid = {4, 6, 7, 8, 9, 10}, channel = 36, infrastructure = true, length = 1}
+	station        := [6]u8 {2, 1, 2, 3, 4, 5}
+	network        := Network {bssid = {4, 6, 7, 8, 9, 10}, channel = 36, infrastructure = true, length = 1}
 	network.ssid[0] = 'a'
 	frame := u8.[
 		0xb0, 0, 0, 0, 2, 1, 2, 3, 4, 5, 4, 6, 7, 8, 9, 10,
 		4, 6, 7, 8, 9, 10, 16, 0, 0, 0, 2, 0, 0, 0, 1, 1, 0x8c,
 	]
-	for end in 0 ..< len(frame) {
+
+	for end in 0..<len(frame) {
 		if end == 30 do continue
 		aid, ok := management_reply(frame[:end], .Authenticate, station, network)
 		testing.expect(t, !ok && aid == 0)
 	}
+
 	auth_cases := ([2]u8).[
 		{0, 0x10}, {1, 1}, {1, 2}, {1, 4}, {1, 0x40}, {1, 0x80},
 		{9, 0}, {15, 0}, {21, 0}, {22, 1}, {24, 1}, {25, 1},
 		{26, 1}, {27, 1}, {28, 1}, {29, 1}, {31, 255},
 	]
+
 	for pair in auth_cases {
-		bad := frame
+		bad         := frame
 		bad[pair[0]] = pair[1]
-		aid, ok := management_reply(bad[:], .Authenticate, station, network)
+		aid, ok     := management_reply(bad[:], .Authenticate, station, network)
 		testing.expect(t, !ok && aid == 0)
 	}
+
 	zero, authenticated := management_reply(frame[:30], .Authenticate, station, network)
 	testing.expect(t, authenticated && zero == 0)
-	frame[0] = 0x10
+	frame[0]  = 0x10
 	frame[24] = 1
 	frame[26] = 0
 	frame[28] = 0xd7
@@ -115,28 +137,32 @@ management_replies :: proc(t: ^testing.T) {
 	testing.expect(t, !missing_rates)
 	extended: [39]u8
 	copy(extended[:], frame[:])
-	for element in ([][6]u8{{1,1,0x8c}, {48,0}, {221,4,0,0x50,0xf2,1}}) {
+
+	for element in ([][6]u8 { { 1, 1, 0x8c }, { 48, 0 }, { 221, 4, 0, 0x50, 0xf2, 1 } }) {
 		copy(extended[33:], element[:])
 		id, valid := management_reply(extended[:35 + int(element[1])], .Associate, station, network)
 		testing.expect(t, !valid && id == 0)
 	}
+
 	assoc_cases := ([2]u8).[
 		{0, 0}, {24, 0}, {24, 3}, {24, 0x11}, {26, 1}, {27, 1},
 		{28, 0xd8}, {29, 7}, {29, 0x47}, {29, 0x87}, {29, 255}, {31, 2}, {32, 0}, {32, 0x80},
 	]
+
 	for pair in assoc_cases {
-		bad := frame
+		bad         := frame
 		bad[pair[0]] = pair[1]
-		aid, ok := management_reply(bad[:], .Associate, station, network)
+		aid, ok     := management_reply(bad[:], .Associate, station, network)
 		testing.expect(t, !ok && aid == 0)
 	}
+
 	last, accepted := management_reply(frame[:], .Associate, station, network)
 	testing.expect(t, accepted && last == 2007)
-	frame[29] = 0xc0
-	frame[28] = 0
+	frame[29]         = 0xc0
+	frame[28]         = 0
 	missing, refused := management_reply(frame[:], .Associate, station, network)
 	testing.expect(t, !refused && missing == 0)
-	frame[28] = 1
+	frame[28]      = 1
 	first, joined := management_reply(frame[:], .Associate, station, network)
 	testing.expect(t, joined && first == 1)
 	network.privacy, network.wpa2 = true, true
@@ -147,13 +173,14 @@ management_replies :: proc(t: ^testing.T) {
 	copy(response[55:], rsn[:])
 	id, unprotected := management_reply(response[:55], .Associate, station, network)
 	testing.expect(t, !unprotected && id == 0)
-	response[24] = 0x11
+	response[24]         = 0x11
 	duplicate, repeated := management_reply(response[:], .Associate, station, network)
 	testing.expect(t, !repeated && duplicate == 0)
-	response[52] = 1
+	response[52]       = 1
 	conflict, changed := management_reply(response[:55], .Associate, station, network)
 	testing.expect(t, !changed && conflict == 0)
 	response[52] = 2
+
 	for end in (int.[33, 55]) {
 		aid, ok := management_reply(response[:end], .Associate, station, network)
 		testing.expect(t, ok && aid == 1)

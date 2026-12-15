@@ -189,9 +189,9 @@ Table_Absent_Written :: struct {
 // came.
 @(log_fact = "root: read the disk grant table of principal {principal} from the store module_files: {rows} rows, with the tag of {table_key}; {client_keys} client keys of remote; it replaces {replaced_rows} rows made before the key came")
 Table_Read_Replacing :: struct {
-	principal:     u64,
-	rows:          u64,
-	client_keys:   u64,
+	principal:   u64,
+	rows:        u64,
+	client_keys: u64,
 	replaced_rows: u64,
 	table_key:     [32]u8,
 }
@@ -254,7 +254,7 @@ Client_Key_Revoked :: struct {
 	principal:         u64,
 	connections_ended: u64,
 	client_key:        [24]u8,
-	uses:              [24]u8,
+	uses: [24]u8,
 }
 
 // A client key holds again for a principal, from its disk grant table.
@@ -325,9 +325,9 @@ Client_Key_Allowed_Kept :: struct {
 // comes twice in the sentence, and a template names a field once.
 @(log_fact = "root: the disk grant table of principal {principal} is not read: {call_failure}; the disk grants of principal {absent_grants_principal} stay absent until the machine starts again")
 Table_Not_Read :: struct {
-	principal:               u64,
+	principal: u64,
 	absent_grants_principal: u64,
-	call_failure:            [72]u8,
+	call_failure: [72]u8,
 }
 
 // A write of the disk grant table failed: this service tries again.

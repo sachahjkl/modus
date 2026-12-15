@@ -17,7 +17,7 @@ Text_Room :: struct {
 }
 
 text_put :: proc "contextless" (room: ^Text_Room, part: string) {
-	for byte in transmute([]u8)part {
+	for byte in transmute([]u8) part {
 		if room.count < len(room.bytes) {
 			room.bytes[room.count] = byte
 			room.count += 1
@@ -31,12 +31,14 @@ text_put :: proc "contextless" (room: ^Text_Room, part: string) {
 text_put_digits :: proc "contextless" (room: ^Text_Room, value: u64, digits: int) {
 	buffer: [20]u8
 	count := 0
-	rest := value
+	rest  := value
+
 	for count < len(buffer) && (rest > 0 || count < digits) {
 		buffer[len(buffer) - 1 - count] = u8('0' + rest % 10)
-		rest /= 10
+		rest  /= 10
 		count += 1
 	}
+
 	text_put(room, string(buffer[len(buffer) - count:]))
 }
 
@@ -53,7 +55,7 @@ MILLISECONDS_IN_AN_HOUR :: 60 * MILLISECONDS_IN_A_MINUTE
 // rounded up: the text never shows a time that has not come yet.
 elapsed_text :: proc "contextless" (room: ^Text_Room, milliseconds: u64) -> string {
 	room.count = 0
-	hours := milliseconds / MILLISECONDS_IN_AN_HOUR
+	hours     := milliseconds / MILLISECONDS_IN_AN_HOUR
 	if hours > 0 {
 		text_put_digits(room, hours, 1)
 		text_put(room, ":")
@@ -71,7 +73,7 @@ elapsed_text :: proc "contextless" (room: ^Text_Room, milliseconds: u64) -> stri
 // gone, then "04:59". So the text shows "00:00" only at the end.
 remaining_text :: proc "contextless" (room: ^Text_Room, milliseconds: u64) -> string {
 	room.count = 0
-	seconds := milliseconds / MILLISECONDS_IN_A_SECOND + (milliseconds % MILLISECONDS_IN_A_SECOND != 0 ? 1 : 0)
+	seconds   := milliseconds / MILLISECONDS_IN_A_SECOND + (milliseconds % MILLISECONDS_IN_A_SECOND != 0 ?1: 0)
 	if seconds >= 3600 {
 		text_put_digits(room, seconds / 3600, 1)
 		text_put(room, ":")
@@ -96,17 +98,17 @@ time_of_day_text :: proc "contextless" (room: ^Text_Room, value: calendar.Civil)
 
 @(rodata)
 WEEKDAY_NAMES := [calendar.Weekday]string {
-	.Monday    = "Monday",
-	.Tuesday   = "Tuesday",
+	.Monday = "Monday",
+	.Tuesday = "Tuesday",
 	.Wednesday = "Wednesday",
-	.Thursday  = "Thursday",
-	.Friday    = "Friday",
-	.Saturday  = "Saturday",
-	.Sunday    = "Sunday",
+	.Thursday = "Thursday",
+	.Friday = "Friday",
+	.Saturday = "Saturday",
+	.Sunday = "Sunday",
 }
 
 @(rodata)
-MONTH_NAMES := [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
+MONTH_NAMES := [12]string {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
 
 // month_name gives the name of a month from 1 to 12, or "" for a number
 // that names no month.
@@ -123,10 +125,10 @@ month_name :: proc "contextless" (month: int) -> string {
 // bound of the date page is cut to it, as local_civil cuts it, so the text
 // names the zone of the time beside it.
 zone_text :: proc "contextless" (room: ^Text_Room, zone_offset_seconds: i64) -> string {
-	zone := clamp(zone_offset_seconds, -ZONE_OFFSET_SECONDS_LIMIT, ZONE_OFFSET_SECONDS_LIMIT)
+	zone      := clamp(zone_offset_seconds, -ZONE_OFFSET_SECONDS_LIMIT, ZONE_OFFSET_SECONDS_LIMIT)
 	room.count = 0
 	text_put(room, "UTC")
-	text_put(room, zone < 0 ? "-" : "+")
+	text_put(room, zone < 0 ?"-": "+")
 	minutes := u64(abs(zone)) / 60
 	text_put_digits(room, minutes / 60, 2)
 	text_put(room, ":")
@@ -192,11 +194,11 @@ Stopwatch_State :: enum u8 {
 // wake: the elapsed time is the sum of the closed runs and the time since
 // the last start.
 Stopwatch :: struct {
-	state:           Stopwatch_State,
+	state: Stopwatch_State,
 	elapsed_of_runs: u64, // The milliseconds of the runs that a stop closed.
 	started_at:      u64, // The time of the system at the last start, in milliseconds.
-	laps:            [LAP_CAPACITY]u64, // The elapsed time at each lap, in milliseconds, the first lap first.
-	lap_count:       int,
+	laps:      [LAP_CAPACITY]u64, // The elapsed time at each lap, in milliseconds, the first lap first.
+	lap_count: int,
 }
 
 // stopwatch_elapsed gives the elapsed time at the time now of the system.
@@ -208,7 +210,7 @@ stopwatch_elapsed :: proc "contextless" (watch: ^Stopwatch, now: u64) -> u64 {
 	case .Stopped:
 		return watch.elapsed_of_runs
 	case .Running:
-		return watch.elapsed_of_runs + (now > watch.started_at ? now - watch.started_at : 0)
+		return watch.elapsed_of_runs + (now > watch.started_at ?now - watch.started_at: 0)
 	}
 	return watch.elapsed_of_runs
 }
@@ -219,7 +221,7 @@ stopwatch_start :: proc "contextless" (watch: ^Stopwatch, now: u64) -> bool {
 	if watch.state == .Running {
 		return false
 	}
-	watch.state = .Running
+	watch.state      = .Running
 	watch.started_at = now
 	return true
 }
@@ -280,8 +282,8 @@ stopwatch_lap_times :: proc "contextless" (watch: ^Stopwatch, index: int) -> (ow
 	if index < 0 || index >= watch.lap_count || index >= LAP_CAPACITY {
 		return 0, 0, false
 	}
-	total = watch.laps[index]
-	before := index > 0 ? watch.laps[index - 1] : 0
+	total   = watch.laps[index]
+	before := index > 0 ?watch.laps[index - 1]: 0
 	return total - min(before, total), total, true
 }
 
@@ -301,10 +303,10 @@ Timer_State :: enum u8 {
 // The timer keeps the time of the system at which it ends, so a late wake
 // does not move the end.
 Timer :: struct {
-	state:              Timer_State,
-	duration:           u64, // The whole duration, in milliseconds: TIMER_DURATION_LEAST to TIMER_DURATION_LIMIT.
+	state:    Timer_State,
+	duration: u64, // The whole duration, in milliseconds: TIMER_DURATION_LEAST to TIMER_DURATION_LIMIT.
 	remaining_at_pause: u64, // Ready and Paused: the milliseconds left.
-	ends_at:            u64, // Running: the time of the system at the end, in milliseconds.
+	ends_at: u64, // Running: the time of the system at the end, in milliseconds.
 }
 
 // timer_make gives a ready timer of a duration, cut to the range of a
@@ -321,7 +323,7 @@ timer_remaining :: proc "contextless" (timer: ^Timer, now: u64) -> u64 {
 	case .Ready, .Paused:
 		return timer.remaining_at_pause
 	case .Running:
-		return timer.ends_at > now ? timer.ends_at - now : 0
+		return timer.ends_at > now ?timer.ends_at - now: 0
 	case .Ended:
 		return 0
 	}
@@ -351,10 +353,10 @@ timer_duration_change :: proc "contextless" (timer: ^Timer, change: i64) -> bool
 	if change < 0 {
 		// The negation of the least i64 has no i64: take one away first.
 		taken := u64(-(change + 1)) + 1
-		wanted = timer.duration > taken ? timer.duration - taken : 0
+		wanted = timer.duration > taken ?timer.duration - taken: 0
 	} else {
-		room := TIMER_DURATION_LIMIT - min(timer.duration, TIMER_DURATION_LIMIT)
-		wanted = u64(change) > room ? TIMER_DURATION_LIMIT : timer.duration + u64(change)
+		room  := TIMER_DURATION_LIMIT - min(timer.duration, TIMER_DURATION_LIMIT)
+		wanted = u64(change) > room ?TIMER_DURATION_LIMIT: timer.duration + u64(change)
 	}
 	wanted = clamp(wanted, TIMER_DURATION_LEAST, TIMER_DURATION_LIMIT)
 	if wanted == timer.duration {
@@ -369,7 +371,7 @@ timer_start :: proc "contextless" (timer: ^Timer, now: u64) -> bool {
 	switch timer.state {
 	case .Ready, .Paused:
 		timer.ends_at = now + timer.remaining_at_pause
-		timer.state = .Running
+		timer.state   = .Running
 		return true
 	case .Running, .Ended:
 		return false
@@ -453,10 +455,10 @@ month_grid :: proc "contextless" (year: i64, month: int) -> (grid: Month_Grid, o
 	}
 	first_day := calendar.days_from_civil(year, month, 1)
 	// 1970-01-01, day 0, was a Thursday: column 3.
-	grid.first_column = int((first_day % WEEK_DAYS + WEEK_DAYS + 3) % WEEK_DAYS)
+	grid.first_column     = int((first_day % WEEK_DAYS + WEEK_DAYS + 3) % WEEK_DAYS)
 	grid.year, grid.month = year, month
-	grid.day_count = calendar.days_in_month(year, month)
-	grid.row_count = (grid.first_column + grid.day_count + WEEK_DAYS - 1) / WEEK_DAYS
+	grid.day_count        = calendar.days_in_month(year, month)
+	grid.row_count        = (grid.first_column + grid.day_count + WEEK_DAYS - 1) / WEEK_DAYS
 	return grid, true
 }
 
@@ -481,8 +483,8 @@ month_step :: proc "contextless" (year: i64, month: int, step: int) -> (new_year
 	if month < 1 || month > 12 || year < CALENDAR_YEAR_FIRST || year > CALENDAR_YEAR_LAST {
 		return year, month, false
 	}
-	index := year * 12 + i64(month - 1) + i64(step)
-	new_year = calendar.floor_divide(index, 12)
+	index    := year * 12 + i64(month - 1) + i64(step)
+	new_year  = calendar.floor_divide(index, 12)
 	new_month = int(index - new_year * 12) + 1
 	if new_year < CALENDAR_YEAR_FIRST || new_year > CALENDAR_YEAR_LAST {
 		return year, month, false

@@ -26,10 +26,10 @@ transpose_4x4_i32 :: #force_inline proc "contextless" (r0, r1, r2, r3: Four_I32)
 	t1 := intrinsics.simd_shuffle(r2, r3, 0, 4, 1, 5)
 	t2 := intrinsics.simd_shuffle(r0, r1, 2, 6, 3, 7)
 	t3 := intrinsics.simd_shuffle(r2, r3, 2, 6, 3, 7)
-	c0 = intrinsics.simd_shuffle(t0, t1, 0, 1, 4, 5)
-	c1 = intrinsics.simd_shuffle(t0, t1, 2, 3, 6, 7)
-	c2 = intrinsics.simd_shuffle(t2, t3, 0, 1, 4, 5)
-	c3 = intrinsics.simd_shuffle(t2, t3, 2, 3, 6, 7)
+	c0  = intrinsics.simd_shuffle(t0, t1, 0, 1, 4, 5)
+	c1  = intrinsics.simd_shuffle(t0, t1, 2, 3, 6, 7)
+	c2  = intrinsics.simd_shuffle(t2, t3, 0, 1, 4, 5)
+	c3  = intrinsics.simd_shuffle(t2, t3, 2, 3, 6, 7)
 	return
 }
 
@@ -39,9 +39,11 @@ transpose_8x8_i32 :: #force_inline proc "contextless" (rows: ^[8]Eight_I32) #no_
 	split_lo :: #force_inline proc "contextless" (v: Eight_I32) -> Four_I32 {
 		return intrinsics.simd_shuffle(v, v, 0, 1, 2, 3)
 	}
+
 	split_hi :: #force_inline proc "contextless" (v: Eight_I32) -> Four_I32 {
 		return intrinsics.simd_shuffle(v, v, 4, 5, 6, 7)
 	}
+
 	join :: #force_inline proc "contextless" (lo, hi: Four_I32) -> Eight_I32 {
 		return intrinsics.simd_shuffle(lo, hi, 0, 1, 2, 3, 4, 5, 6, 7)
 	}
@@ -93,14 +95,14 @@ idct_1d_8lanes :: #force_inline proc "contextless" (
 	q1 := o0 + o3
 	q2 := o1 + o2
 	p5 := (p3 + p4) * Eight_I32(IDCT_F_1_175875602)
-	o0 = o0 * Eight_I32(IDCT_F_0_298631336)
-	o1 = o1 * Eight_I32(IDCT_F_2_053119869)
-	o2 = o2 * Eight_I32(IDCT_F_3_072711026)
-	o3 = o3 * Eight_I32(IDCT_F_1_501321110)
-	q1 = p5 + q1 * Eight_I32(IDCT_F_M0_899976223)
-	q2 = p5 + q2 * Eight_I32(IDCT_F_M2_562915447)
-	p3 = p3 * Eight_I32(IDCT_F_M1_961570560)
-	p4 = p4 * Eight_I32(IDCT_F_M0_390180644)
+	o0  = o0 * Eight_I32(IDCT_F_0_298631336)
+	o1  = o1 * Eight_I32(IDCT_F_2_053119869)
+	o2  = o2 * Eight_I32(IDCT_F_3_072711026)
+	o3  = o3 * Eight_I32(IDCT_F_1_501321110)
+	q1  = p5 + q1 * Eight_I32(IDCT_F_M0_899976223)
+	q2  = p5 + q2 * Eight_I32(IDCT_F_M2_562915447)
+	p3  = p3 * Eight_I32(IDCT_F_M1_961570560)
+	p4  = p4 * Eight_I32(IDCT_F_M0_390180644)
 	o3 += q1 + p4
 	o2 += q2 + p3
 	o1 += q2 + p4
@@ -124,8 +126,9 @@ jpeg_idct_8x8_simd :: proc "contextless" (coeffs: ^[64]i32, out_pixels: ^[64]u8)
 	rows: [8]Eight_I32 = ---
 	in_min := Eight_I32(-IDCT_INPUT_LIMIT)
 	in_max := Eight_I32(IDCT_INPUT_LIMIT - 1)
-	for r in 0 ..< 8 {
-		v := intrinsics.unaligned_load((^Eight_I32)(&coeffs[r * 8]))
+
+	for r in 0..<8 {
+		v      := intrinsics.unaligned_load((^Eight_I32)(&coeffs[r * 8]))
 		rows[r] = intrinsics.simd_clamp(v, in_min, in_max)
 	}
 
@@ -154,8 +157,8 @@ jpeg_idct_8x8_simd :: proc "contextless" (coeffs: ^[64]i32, out_pixels: ^[64]u8)
 		Eight_I32(255),
 	)
 
-	for r in 0 ..< 8 {
-		packed := cast(Eight_U8)rows[r]
+	for r in 0..<8 {
+		packed := cast(Eight_U8) rows[r]
 		intrinsics.unaligned_store((^Eight_U8)(&out_pixels[r * 8]), packed)
 	}
 }
@@ -166,25 +169,26 @@ jpeg_ycbcr_to_rgba_row_simd :: proc "contextless" (y, cb, cr: [^]u8, out_rgba: [
 	if count <= 0 {
 		return
 	}
-	zero := Eight_I32(0)
-	max255 := Eight_I32(255)
-	c128 := Eight_I32(128)
+	zero       := Eight_I32(0)
+	max255     := Eight_I32(255)
+	c128       := Eight_I32(128)
 	round_half := Eight_I32(2048)
-	cr_r := Eight_I32(YCBCR_CR_TO_R)
-	cb_g := Eight_I32(YCBCR_CB_TO_G)
-	cr_g := Eight_I32(YCBCR_CR_TO_G)
-	cb_b := Eight_I32(YCBCR_CB_TO_B)
+	cr_r       := Eight_I32(YCBCR_CR_TO_R)
+	cb_g       := Eight_I32(YCBCR_CB_TO_G)
+	cr_g       := Eight_I32(YCBCR_CR_TO_G)
+	cb_b       := Eight_I32(YCBCR_CB_TO_B)
 	alpha_mask := Eight_U32(0xFF000000)
 
 	i := 0
-	for ; i + 8 <= count; i += 8 {
-		yv := intrinsics.simd_shl(cast(Eight_I32)intrinsics.unaligned_load((^Eight_U8)(&y[i])), Eight_U32(12))
-		cbv := cast(Eight_I32)intrinsics.unaligned_load((^Eight_U8)(&cb[i])) - c128
-		crv := cast(Eight_I32)intrinsics.unaligned_load((^Eight_U8)(&cr[i])) - c128
 
-		r := transmute(Eight_U32)intrinsics.simd_clamp(intrinsics.simd_shr(yv + crv * cr_r + round_half, Eight_U32(12)), zero, max255)
-		g := transmute(Eight_U32)intrinsics.simd_clamp(intrinsics.simd_shr(yv + cbv * cb_g + crv * cr_g + round_half, Eight_U32(12)), zero, max255)
-		b := transmute(Eight_U32)intrinsics.simd_clamp(intrinsics.simd_shr(yv + cbv * cb_b + round_half, Eight_U32(12)), zero, max255)
+	for; i + 8 <= count; i += 8 {
+		yv  := intrinsics.simd_shl(cast(Eight_I32) intrinsics.unaligned_load((^Eight_U8)(&y[i])), Eight_U32(12))
+		cbv := cast(Eight_I32) intrinsics.unaligned_load((^Eight_U8)(&cb[i])) - c128
+		crv := cast(Eight_I32) intrinsics.unaligned_load((^Eight_U8)(&cr[i])) - c128
+
+		r := transmute(Eight_U32) intrinsics.simd_clamp(intrinsics.simd_shr(yv + crv * cr_r + round_half, Eight_U32(12)), zero, max255)
+		g := transmute(Eight_U32) intrinsics.simd_clamp(intrinsics.simd_shr(yv + cbv * cb_g + crv * cr_g + round_half, Eight_U32(12)), zero, max255)
+		b := transmute(Eight_U32) intrinsics.simd_clamp(intrinsics.simd_shr(yv + cbv * cb_b + round_half, Eight_U32(12)), zero, max255)
 
 		// Little-endian u32 word 0xFFBBGGRR stores bytes [R, G, B, 255].
 		rgba := intrinsics.simd_bit_or(
@@ -193,6 +197,7 @@ jpeg_ycbcr_to_rgba_row_simd :: proc "contextless" (y, cb, cr: [^]u8, out_rgba: [
 		)
 		intrinsics.unaligned_store((^Eight_U32)(&out_rgba[i * 4]), rgba)
 	}
+
 	if i < count {
 		jpeg_ycbcr_to_rgba_row_scalar(y[i:], cb[i:], cr[i:], out_rgba[i * 4:], count - i)
 	}

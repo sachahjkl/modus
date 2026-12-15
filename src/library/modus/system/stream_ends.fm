@@ -40,53 +40,53 @@ reader_wait: Growing_Wait_Set
 // One end that the process holds. Free when command is None.
 @(private = "package")
 Stream_End :: struct {
-	command:            output.Wiring_Command,
-	tag:                u32, // The number of the wiring.
-	index:              u32, // The record output or the record input; 0 for the asker.
-	pace:               output.Wiring_Pace,
-	ring_memory:        Handle,
-	ring_address:       rawptr,
-	ring_pages:         u64,
-	queue:              ring.Compartment_Ring, // Opened at the first use, when the size of the record is known.
-	opened:             bool,
-	end_memory:         Handle,
-	end_words:          ^output.End_Words, // Mapped with Read only.
+	command:     output.Wiring_Command,
+	tag:         u32, // The number of the wiring.
+	index:       u32, // The record output or the record input; 0 for the asker.
+	pace:        output.Wiring_Pace,
+	ring_memory: Handle,
+	ring_address: rawptr,
+	ring_pages:   u64,
+	queue:        ring.Compartment_Ring, // Opened at the first use, when the size of the record is known.
+	opened:       bool,
+	end_memory:   Handle,
+	end_words:    ^output.End_Words, // Mapped with Read only.
 	description_memory: Handle,
 	description_file:   []u8, // Mapped with Read only: the reader checks each record against it.
 	description:        module.Record,
 	terms_memory:       Handle,
 	read_state:         output.Read_State, // A reader: what its border knows of the ring.
-	joined:             bool, // A writer: it wrote the joined record.
-	gap_count:          u32, // A writer: the records that this ring refused since its last gap record.
-	gap_first:          u32, // A writer: the serial of the first of them.
+	joined:    bool, // A writer: it wrote the joined record.
+	gap_count: u32, // A writer: the records that this ring refused since its last gap record.
+	gap_first: u32, // A writer: the serial of the first of them.
 	// The counter of the other side, as this side loaded it for its last
 	// decision: the writer waits on read with read_seen, the reader on
 	// write with write_seen. A change after the load ends the wait at once.
-	read_seen:          u32,
-	write_seen:         u32,
+	read_seen:  u32,
+	write_seen: u32,
 	// A writer end with a condition: the bytes of the page that the root
 	// service gave, copied once at the take, then taken through the border
 	// of the writer when the size of the record is known.
-	condition_given:    bool,
-	condition_bytes:    [size_of(output.Writer_Condition)]u8,
-	condition:          output.Checked_Condition,
+	condition_given: bool,
+	condition_bytes: [size_of(output.Writer_Condition)]u8,
+	condition:       output.Checked_Condition,
 	// A writer end: the record of this write fails the condition of the
 	// ring, which takes nothing of this write.
-	skips:              bool,
+	skips: bool,
 	// A writer end: this ring held the writer at the last look of the
 	// write; and the last write gave Full with this ring among the rings
 	// that held it. A writer that keeps its record on Full waits for the
 	// room of these rings only (wait_output_room): a ring that a write
 	// filled exactly holds no record that waits.
-	holds_at_look:      bool,
-	refused_full:       bool,
+	holds_at_look: bool,
+	refused_full:  bool,
 	// A writer end of a record output Paired: the number of the wiring of
 	// the source of its pair, a reader end of this process. 0 for each
 	// other end.
-	pair:               u32,
+	pair: u32,
 	// A writer end of a record output By_Principal: the principal of its
 	// reader, plus 1, which the wiring service wrote. 0 for each other end.
-	reader_principal:   u64,
+	reader_principal: u64,
 }
 
 // writer_end_in says if an end is a writer end of the record output index
@@ -105,7 +105,7 @@ writer_end_in :: proc "contextless" (end: ^Stream_End, index: u32, selector: End
 // ends that name none). any_principal takes the ends of each principal: a
 // count of the live rings, never a write.
 End_Selector :: struct {
-	pair:             u32,
+	pair: u32,
 	reader_principal: u64,
 	any_principal:    bool,
 }
@@ -172,8 +172,8 @@ stream_ends_grow :: proc "contextless" () -> bool {
 			stream_ends_host_backing[table.count] = {}
 			closed_tags_host_backing[table.count] = 0
 			table.count += 1
-			stream_ends = stream_ends_host_backing[:table.count]
-			closed_tags = closed_tags_host_backing[:table.count]
+			stream_ends  = stream_ends_host_backing[:table.count]
+			closed_tags  = closed_tags_host_backing[:table.count]
 			return true
 		}
 	}
@@ -211,9 +211,9 @@ stream_ends_grow :: proc "contextless" () -> bool {
 	}
 	intrinsics.mem_zero(end_place, size_of(Stream_End))
 	(^u32)(tag_place)^ = 0
-	table.count += 1
-	stream_ends = ([^]Stream_End)(table.ends.base)[:table.count]
-	closed_tags = ([^]u32)(table.tags.base)[:table.count]
+	table.count       += 1
+	stream_ends        = ([^]Stream_End)(table.ends.base)[:table.count]
+	closed_tags        = ([^]u32)(table.tags.base)[:table.count]
 	// A set that the budget does not pay keeps its places: the rings past
 	// them are not waited on, and wait_set_room has written why.
 	_ = wait_set_grow(&reader_wait, output.reader_wait_words(table.count))
@@ -238,6 +238,7 @@ stream_end_free_place :: proc "contextless" () -> ^Stream_End {
 			return &end
 		}
 	}
+
 	if !stream_ends_grow() {
 		return nil
 	}
@@ -274,7 +275,7 @@ wiring_ring_take :: proc "contextless" (memory: Handle) -> call_outcome.Call_Out
 	if wiring_ring.head != nil {
 		return .Wrong_State
 	}
-	wiring_ring = ring_open(memory, receive_handles = true) or_return
+	wiring_ring        = ring_open(memory, receive_handles = true) or_return
 	wiring_ring_memory = memory
 	return .Succeeded
 }
@@ -327,11 +328,13 @@ wiring_wait :: proc "contextless" (deadline: u64, index: u32 = 0) {
 	if wiring_ring_ready() {
 		wait_records(&waiting, &wiring_ring.commands)
 	}
+
 	for &end in stream_ends {
 		if end.command == .Writer_End && (index == 0 || end.index == index) && end.end_words != nil {
 			wait_word(&waiting, &end.end_words.end, u32(output.End_Word.None))
 		}
 	}
+
 	wait_end(&waiting, deadline)
 }
 
@@ -368,10 +371,10 @@ input_has_writer_with_terms :: proc "contextless" (stream: ^Record_Input_With_Te
 
 // Why a reader that waits for its full ring to hold its writer stops.
 Full_Wait_End :: enum u8 {
-	Held    = 0, // The ring is full and its writer waits for room in it.
-	No_End  = 1, // The record input has no end, or its ring is no ring of the size of its record.
-	Ended   = 2, // The end ended by its end word: the reader reads it.
-	Broken  = 3, // The counters are no counters of an honest writer: the end is closed, as a read closes it.
+	Held   = 0, // The ring is full and its writer waits for room in it.
+	No_End = 1, // The record input has no end, or its ring is no ring of the size of its record.
+	Ended  = 2, // The end ended by its end word: the reader reads it.
+	Broken = 3, // The counters are no counters of an honest writer: the end is closed, as a read closes it.
 	Past_Deadline = 4, // The deadline passed first.
 }
 
@@ -402,6 +405,7 @@ full_and_writer_waits :: proc "contextless" (command: output.Wiring_Command, key
 	for {
 		stream_ends_take()
 		end: ^Stream_End
+
 		for &item in stream_ends {
 			if item.command != command || key == 0 {
 				continue
@@ -411,6 +415,7 @@ full_and_writer_waits :: proc "contextless" (command: output.Wiring_Command, key
 				break
 			}
 		}
+
 		// With no end that opens, no counter can be read: the rule gives
 		// No_End whatever they hold (output.full_wait_step_of).
 		if end == nil {
@@ -427,14 +432,14 @@ full_and_writer_waits :: proc "contextless" (command: output.Wiring_Command, key
 		if !stream_end_open(end, end.description.size) {
 			return .No_End, 0, 0
 		}
-		word, _, _ := stream_end_ended(end)
-		commands := end.queue.commands.counters
+		word, _, _  := stream_end_ended(end)
+		commands    := end.queue.commands.counters
 		completions := end.queue.completions.counters
-		write := intrinsics.atomic_load_explicit(&commands.write, .Acquire)
-		read := intrinsics.atomic_load_explicit(&commands.read, .Relaxed)
+		write       := intrinsics.atomic_load_explicit(&commands.write, .Acquire)
+		read        := intrinsics.atomic_load_explicit(&commands.read, .Relaxed)
 		completions_write := intrinsics.atomic_load_explicit(&completions.write, .Relaxed)
-		completions_read := intrinsics.atomic_load_explicit(&completions.read, .Acquire)
-		writer_waits := intrinsics.atomic_load_explicit(&commands.writer_waits, .Acquire) != 0
+		completions_read  := intrinsics.atomic_load_explicit(&completions.read, .Acquire)
+		writer_waits      := intrinsics.atomic_load_explicit(&commands.writer_waits, .Acquire) != 0
 		capacity = ring.compartment_capacity(&end.queue.commands)
 		step, _ := output.full_wait_step_of(true, word, write, read, capacity, completions_write, completions_read, ring.capacity(&end.queue.completions), writer_waits, time(), deadline)
 		switch step {
@@ -467,7 +472,7 @@ full_and_writer_waits :: proc "contextless" (command: output.Wiring_Command, key
 		waiting := wait_begin()
 		wait_word(&waiting, &end.end_words.end, u32(output.End_Word.None))
 		wait_word(&waiting, &commands.write, write, &commands.reader_waits)
-		wait_word(&waiting, &commands.writer_waits, u32(writer_waits ? 1 : 0))
+		wait_word(&waiting, &commands.writer_waits, u32(writer_waits ?1: 0))
 		wait_end(&waiting, deadline)
 	}
 }
@@ -478,11 +483,13 @@ full_and_writer_waits :: proc "contextless" (command: output.Wiring_Command, key
 // record input has no open end.
 input_writer_counts :: proc "contextless" (stream: ^Record_Input($Record_Type, $wirings)) -> (counts: output.Writer_Counts, ok: bool) where wirings == module.Wiring_Count.One {
 	index := stream_index_read(&stream.index)
+
 	for &end in stream_ends {
 		if end.command == .Reader_End && end.index == index && index != 0 && end.opened {
 			return output.writer_counts_read(end.ring_address), true
 		}
 	}
+
 	return {}, false
 }
 
@@ -515,12 +522,14 @@ stream_end_close :: proc "contextless" (end: ^Stream_End) {
 	if raw_data(end.description_file) != nil {
 		memory_unmap(raw_data(end.description_file))
 	}
-	handles := [4]Handle{end.ring_memory, end.end_memory, end.description_memory, end.terms_memory}
+	handles := [4]Handle {end.ring_memory, end.end_memory, end.description_memory, end.terms_memory}
+
 	for handle in handles {
 		if handle != 0 {
 			close(handle)
 		}
 	}
+
 	end^ = {}
 }
 
@@ -572,9 +581,11 @@ closed_words_send :: proc "contextless" () {
 		return
 	}
 	sent := 0
+
 	for sent < closed_tag_count && send(&wiring_ring.completions, output.wiring_closed_completion(closed_tags[sent])) {
 		sent += 1
 	}
+
 	if sent == 0 {
 		return
 	}
@@ -586,7 +597,8 @@ closed_words_send :: proc "contextless" () {
 // that came through the wiring ring: the process keeps none of them.
 @(private = "file")
 given_handles_close :: proc "contextless" (record: ring.Record) {
-	places := [4]int{output.WIRING_VALUE_RING, output.WIRING_VALUE_TERMS, output.WIRING_VALUE_DESCRIPTION, output.WIRING_VALUE_END_WORDS}
+	places := [4]int {output.WIRING_VALUE_RING, output.WIRING_VALUE_TERMS, output.WIRING_VALUE_DESCRIPTION, output.WIRING_VALUE_END_WORDS}
+
 	for place in places {
 		// The word of the description of a writer end is the principal of
 		// its reader: a number, never a handle.
@@ -610,19 +622,19 @@ stream_end_take :: proc "contextless" (given: output.Given_End, record: ring.Rec
 		return output.wiring_completion(record.tag, outcome, refusal)
 	}
 	reader := given.command == .Reader_End || given.command == .Asker_End
-	if !handle_through(given.ring, {.Read, .Write}) {
+	if !handle_through(given.ring, { .Read, .Write }) {
 		return refuse(record, .Argument_Refused, errors.error_make(.Handle_Absent, .Lent_Handles, output.WIRING_VALUE_RING + 1, i64(given.ring)))
 	}
-	if !handle_through(given.end_words, {.Read}) {
+	if !handle_through(given.end_words, { .Read }) {
 		return refuse(record, .Argument_Refused, errors.error_make(.Handle_Absent, .Lent_Handles, output.WIRING_VALUE_END_WORDS + 1, i64(given.end_words)))
 	}
-	if reader && !handle_through(given.description, {.Read}) {
+	if reader && !handle_through(given.description, { .Read }) {
 		return refuse(record, .Argument_Refused, errors.error_make(.Handle_Absent, .Lent_Handles, output.WIRING_VALUE_DESCRIPTION + 1, i64(given.description)))
 	}
-	if given.terms != 0 && !handle_through(given.terms, {.Read}) {
+	if given.terms != 0 && !handle_through(given.terms, { .Read }) {
 		return refuse(record, .Argument_Refused, errors.error_make(.Handle_Absent, .Lent_Handles, output.WIRING_VALUE_TERMS + 1, i64(given.terms)))
 	}
-	if given.condition != 0 && !handle_through(given.condition, {.Read}) {
+	if given.condition != 0 && !handle_through(given.condition, { .Read }) {
 		return refuse(record, .Argument_Refused, errors.error_make(.Handle_Absent, .Lent_Handles, output.WIRING_VALUE_TERMS + 1, i64(given.condition)))
 	}
 	// A place that the budget does not pay refuses the end: the wiring
@@ -636,24 +648,26 @@ stream_end_take :: proc "contextless" (given: output.Given_End, record: ring.Rec
 	// that names no reader end of this process comes from no root service.
 	if given.command == .Writer_End && given.pair != 0 {
 		source_held := false
+
 		for &held in stream_ends {
 			source_held ||= held.command == .Reader_End && held.tag == given.pair
 		}
+
 		if !source_held {
 			return refuse(record, .Nothing_Has_That_Name, errors.error_make(.Absent, .Wirings, output.WIRING_VALUE_PAIR + 1, i64(given.pair)))
 		}
 	}
 	end := Stream_End {
-		command            = given.command,
-		tag                = given.tag,
-		index              = given.index,
-		pace               = given.pace,
-		ring_memory        = Handle(given.ring),
-		end_memory         = Handle(given.end_words),
+		command     = given.command,
+		tag         = given.tag,
+		index       = given.index,
+		pace        = given.pace,
+		ring_memory = Handle(given.ring),
+		end_memory  = Handle(given.end_words),
 		description_memory = Handle(given.description),
 		terms_memory       = Handle(given.terms),
-		pair               = given.pair,
-		reader_principal   = given.reader_principal,
+		pair = given.pair,
+		reader_principal = given.reader_principal,
 	}
 	// A ring with a condition: the writer leaves out records, so its
 	// serials move forward by any count.
@@ -694,7 +708,7 @@ stream_end_take :: proc "contextless" (given: output.Given_End, record: ring.Rec
 		}
 		if status == .Succeeded {
 			end.description_file = ([^]u8)(address)[:pages * PAGE_SIZE]
-			described, ok := module.record_stream_type(end.description_file, output.DESCRIPTION_RECORD_INDEX)
+			described, ok       := module.record_stream_type(end.description_file, output.DESCRIPTION_RECORD_INDEX)
 			if !ok {
 				status = .Argument_Refused
 			}
@@ -721,6 +735,7 @@ stream_ends_take :: proc "contextless" () {
 	// The words Closed that waited for room go first: an answer to a new
 	// command then never takes their place.
 	closed_words_send()
+
 	for !ring.full(&wiring_ring.completions) {
 		record := receive(&wiring_ring.commands) or {
 			break
@@ -764,7 +779,7 @@ stream_end_open :: proc "contextless" (end: ^Stream_End, record_size: u32) -> bo
 	if end.opened {
 		return true
 	}
-	size := output.compartment_size(record_size)
+	size       := output.compartment_size(record_size)
 	opened, ok := ring.compartment_open(end.ring_address, end.ring_pages, size)
 	// A memory that is no ring of this size comes from no root service that
 	// compared the record: the end is closed.
@@ -803,7 +818,7 @@ stream_end_ended :: proc "contextless" (end: ^Stream_End) -> (word: output.End_W
 // whole or refused over the rings that hold the writer.
 @(private = "file")
 ring_room :: proc "contextless" (end: ^Stream_End) -> output.Ring_Room {
-	queue := &end.queue.commands
+	queue  := &end.queue.commands
 	needed := u32(1)
 	if !end.joined {
 		needed += 1
@@ -811,7 +826,7 @@ ring_room :: proc "contextless" (end: ^Stream_End) -> output.Ring_Room {
 	if end.gap_count != 0 {
 		needed += 1
 	}
-	write := intrinsics.atomic_load_explicit(&queue.counters.write, .Relaxed)
+	write        := intrinsics.atomic_load_explicit(&queue.counters.write, .Relaxed)
 	end.read_seen = intrinsics.atomic_load_explicit(&queue.counters.read, .Acquire)
 	return output.ring_room_of(write, end.read_seen, ring.compartment_capacity(queue), needed, end.pace)
 }
@@ -825,6 +840,7 @@ ring_room :: proc "contextless" (end: ^Stream_End) -> output.Ring_Room {
 output_ends_of :: proc "contextless" (state: ^Output_State, record_size: u32, selector: End_Selector = {}) -> (live: int) {
 	stream_ends_take()
 	index := stream_index_read(&state.index)
+
 	for &end in stream_ends {
 		if !writer_end_in(&end, index, selector) || index == 0 {
 			continue
@@ -833,13 +849,14 @@ output_ends_of :: proc "contextless" (state: ^Output_State, record_size: u32, se
 			continue
 		}
 		if word, _, _ := stream_end_ended(&end); word != .None {
-			state.last_end = word
+			state.last_end     = word
 			state.rings_ended += 1
 			stream_end_close_by_word(&end, word)
 			continue
 		}
 		refused := false
-		for _ in 0 ..< ring.count(&end.queue.completions) {
+
+		for _ in 0..<ring.count(&end.queue.completions) {
 			completion := ring.pop(&end.queue.completions) or {
 				break
 			}
@@ -855,12 +872,14 @@ output_ends_of :: proc "contextless" (state: ^Output_State, record_size: u32, se
 				break
 			}
 		}
+
 		if refused {
 			stream_end_finish(&end)
 			continue
 		}
 		live += 1
 	}
+
 	return live
 }
 
@@ -868,9 +887,9 @@ output_ends_of :: proc "contextless" (state: ^Output_State, record_size: u32, se
 // pushes it.
 @(private = "file")
 compartment_push_to :: proc "contextless" (end: ^Stream_End, kind: output.Compartment_Kind, serial: u32, record: []u8 = nil, gap: u32 = 0, error: errors.Error_Record = {}) -> bool {
-	size := int(end.queue.commands.compartment_size)
+	size   := int(end.queue.commands.compartment_size)
 	buffer := written_compartment[:size]
-	built := false
+	built  := false
 	switch kind {
 	case .Joined:
 		built = output.joined_compartment(buffer, serial)
@@ -978,12 +997,14 @@ output_write_bytes :: proc "contextless" (state: ^Output_State, bytes: []u8, wai
 	// An earlier look of this write waited: a wake before the room counts
 	// no second hold.
 	waited := false
+
 	room_loop: for {
 		if output_ends_of(state, u32(len(bytes)), selector) == 0 {
-			cs.discarded += 1
+			cs.discarded   += 1
 			cs.next_serial += 1
 			return .No_Reader
 		}
+
 		// A ring whose condition the record fails takes nothing of this
 		// write, and holds the writer for nothing.
 		for &end in stream_ends {
@@ -991,6 +1012,7 @@ output_write_bytes :: proc "contextless" (state: ^Output_State, bytes: []u8, wai
 				end.skips = end.condition_given && !output.writer_condition_holds(end.condition, bytes)
 			}
 		}
+
 		// One pass decides and builds the wait: each ring that holds the
 		// writer is waited on with the read that its decision loaded, so a
 		// reader that reads, or reads all and waits, between the decision
@@ -1004,12 +1026,13 @@ output_write_bytes :: proc "contextless" (state: ^Output_State, bytes: []u8, wai
 			waiting = wait_begin()
 		}
 		held_by_choice, held_always, broken := false, false, false
+
 		for &end in stream_ends {
 			if !writer_end_in(&end, index, selector) || !end.opened {
 				continue
 			}
 			// A ring that skips the record is not read: it holds nothing.
-			room := end.skips ? output.Ring_Room.Room : ring_room(&end)
+			room := end.skips ?output.Ring_Room.Room: ring_room(&end)
 			end.holds_at_look = false
 			switch output.ring_part_of(end.skips, room, end.pace) {
 			case .Broken:
@@ -1031,6 +1054,7 @@ output_write_bytes :: proc "contextless" (state: ^Output_State, bytes: []u8, wai
 			case .Skipped, .Takes, .Refuses:
 			}
 		}
+
 		// A ring that closed changes the set of the rings: decide again.
 		if broken {
 			continue room_loop
@@ -1040,7 +1064,7 @@ output_write_bytes :: proc "contextless" (state: ^Output_State, bytes: []u8, wai
 		// (output.write_counts_after): a write counts once in held, and a
 		// write that waited and reached its deadline counts in held and in
 		// refused.
-		step := output.write_step_of(held_by_choice, held_always, wait)
+		step   := output.write_step_of(held_by_choice, held_always, wait)
 		looked := output.write_counts_after({refused = cs.refused, held = cs.held}, step, waited, false)
 		cs.refused, cs.held = looked.refused, looked.held
 		switch step {
@@ -1060,14 +1084,16 @@ output_write_bytes :: proc "contextless" (state: ^Output_State, bytes: []u8, wai
 			}
 		}
 	}
+
 	serial := cs.next_serial
 	// The counts before this record. Each write publishes them again, so a
 	// reader reads the counts of the last write before its read, at least
 	// as new as the compartment that it took
 	// (src/md/features/module_outputs.md, "The counts of a record output").
 	// A ring of one principal reads the counts of that principal only.
-	counts := output.Writer_Counts{written = cs.written, discarded = cs.discarded, refused = cs.refused, held = cs.held, rings_past_gap = cs.rings_past_gap}
-	taken := false
+	counts := output.Writer_Counts {written = cs.written, discarded = cs.discarded, refused = cs.refused, held = cs.held, rings_past_gap = cs.rings_past_gap}
+	taken  := false
+
 	for &end in stream_ends {
 		if !writer_end_in(&end, index, selector) || !end.opened {
 			continue
@@ -1125,6 +1151,7 @@ output_write_bytes :: proc "contextless" (state: ^Output_State, bytes: []u8, wai
 		compartment_push_to(&end, .Record, serial, bytes)
 		counters_wake_reader(end.queue.commands.counters)
 	}
+
 	cs.next_serial += 1
 	// A record that the condition of each ring left out, or that each ring
 	// refused for its reader, is taken by no ring: it counts as discarded,
@@ -1166,7 +1193,8 @@ output_end :: proc "contextless" (stream: ^Record_Output($Record_Type, $pairing)
 	}
 	output_ends_live(stream)
 	status := output.Stream_Status.Ok
-	index := stream_index_read(&state.index)
+	index  := stream_index_read(&state.index)
+
 	for &end in stream_ends {
 		if end.command != .Writer_End || end.index != index || !end.opened {
 			continue
@@ -1175,6 +1203,7 @@ output_end :: proc "contextless" (stream: ^Record_Output($Record_Type, $pairing)
 			status = .Full
 		}
 	}
+
 	state.ended = true
 	return status
 }
@@ -1184,8 +1213,9 @@ output_end :: proc "contextless" (stream: ^Record_Output($Record_Type, $pairing)
 // room by then; it ends with its end word when the process stops.
 @(private = "file")
 writer_end_close_with_record :: proc "contextless" (state: ^Output_State, end: ^Stream_End, error: errors.Error_Record, deadline: u64) -> output.Stream_Status {
-	status := output.Stream_Status.Ok
+	status   := output.Stream_Status.Ok
 	ended_by := output.End_Word.None
+
 	for {
 		// The read is loaded before the push: a reader that reads after
 		// a refused push changes it, and the wait ends at once.
@@ -1201,8 +1231,8 @@ writer_end_close_with_record :: proc "contextless" (state: ^Output_State, end: ^
 			state.rings_broken += 1
 			break
 		}
-		cs := counts_of(state, {reader_principal = end.reader_principal})
-		serial := cs != nil ? cs.next_serial : state.next_serial
+		cs     := counts_of(state, {reader_principal = end.reader_principal})
+		serial := cs != nil ?cs.next_serial: state.next_serial
 		if !end.joined {
 			end.joined = compartment_push_to(end, .Joined, serial)
 		}
@@ -1221,10 +1251,11 @@ writer_end_close_with_record :: proc "contextless" (state: ^Output_State, end: ^
 		closed_words_send()
 		if word, _, _ := stream_end_ended(end); word != .None {
 			state.last_end = word
-			ended_by = word
+			ended_by       = word
 			break
 		}
 	}
+
 	if ended_by != .None {
 		stream_end_close_by_word(end, ended_by)
 	} else {
@@ -1272,20 +1303,24 @@ output_pairs :: proc "contextless" (stream: ^Record_Output(Any_Record, module.Re
 	if index == 0 {
 		return 0
 	}
+
 	ends: for &end in stream_ends {
 		if end.command != .Writer_End || end.index != index || end.pair == 0 {
 			continue
 		}
+
 		for listed in into[:count] {
 			if listed == end.pair {
 				continue ends
 			}
 		}
+
 		if count < len(into) {
 			into[count] = end.pair
-			count += 1
+			count      += 1
 		}
 	}
+
 	return count
 }
 
@@ -1300,12 +1335,14 @@ output_pair_close :: proc "contextless" (stream: ^Record_Output(Any_Record, modu
 	if index == 0 || pair == 0 {
 		return 0
 	}
+
 	for &end in stream_ends {
-		if writer_end_in(&end, index, {pair = pair}) {
+		if writer_end_in(&end, index, { pair = pair }) {
 			stream_end_finish(&end)
 			closed += 1
 		}
 	}
+
 	return closed
 }
 
@@ -1322,15 +1359,17 @@ output_end_pair :: proc "contextless" (stream: ^Record_Output(Any_Record, module
 		return .No_Reader
 	}
 	status := output.Stream_Status.Ok
-	index := stream_index_read(&state.index)
+	index  := stream_index_read(&state.index)
+
 	for &end in stream_ends {
-		if !writer_end_in(&end, index, {pair = pair}) || !end.opened {
+		if !writer_end_in(&end, index, { pair = pair }) || !end.opened {
 			continue
 		}
 		if writer_end_close_with_record(state, &end, error, deadline) == .Full {
 			status = .Full
 		}
 	}
+
 	return status
 }
 
@@ -1431,7 +1470,8 @@ output_gap_bytes :: proc "contextless" (state: ^Output_State, record_size: u32, 
 	first := cs.next_serial
 	// The counts as of this call, in each ring, as each write publishes
 	// them: a reader that reads the gap reads counts at least as new.
-	counts := output.Writer_Counts{written = cs.written, discarded = cs.discarded, refused = cs.refused, held = cs.held, rings_past_gap = cs.rings_past_gap}
+	counts := output.Writer_Counts {written = cs.written, discarded = cs.discarded, refused = cs.refused, held = cs.held, rings_past_gap = cs.rings_past_gap}
+
 	for &end in stream_ends {
 		if !writer_end_in(&end, index, selector) || !end.opened {
 			continue
@@ -1461,16 +1501,17 @@ output_gap_bytes :: proc "contextless" (state: ^Output_State, record_size: u32, 
 		pushed := false
 		if !end.joined {
 			end.joined = compartment_push_to(&end, .Joined, first)
-			pushed = end.joined
+			pushed     = end.joined
 		}
 		if end.joined && compartment_push_to(&end, .Gap, end.gap_first, gap = end.gap_count) {
 			end.gap_count = 0
-			pushed = true
+			pushed        = true
 		}
 		if pushed {
 			counters_wake_reader(end.queue.commands.counters)
 		}
 	}
+
 	cs.next_serial += count
 	return .Ok
 }
@@ -1500,8 +1541,9 @@ wait_output_room :: proc "contextless" (waiting: ^Wait, stream: ^Record_Output($
 	if state.ended {
 		return 0
 	}
-	index := stream_index_read(&state.index)
+	index  := stream_index_read(&state.index)
 	waited := 0
+
 	for &end in stream_ends {
 		if end.command != .Writer_End || end.index != index || !end.opened {
 			continue
@@ -1513,11 +1555,12 @@ wait_output_room :: proc "contextless" (waiting: ^Wait, stream: ^Record_Output($
 			not_waited += 1
 			continue
 		}
-		waited += 1
+		waited   += 1
 		counters := end.queue.commands.counters
 		wait_word(waiting, &counters.read, end.read_seen, &counters.writer_waits, &counters.reader_waits, &counters.write)
 		wait_word(waiting, &end.end_words.end, u32(output.End_Word.None))
 	}
+
 	return not_waited
 }
 
@@ -1526,7 +1569,7 @@ wait_output_room :: proc "contextless" (waiting: ^Wait, stream: ^Record_Output($
 // value that a wait then waits on.
 @(private = "file")
 ring_room_seen :: proc "contextless" (end: ^Stream_End) -> output.Ring_Room {
-	queue := &end.queue.commands
+	queue  := &end.queue.commands
 	needed := u32(1)
 	if !end.joined {
 		needed += 1
@@ -1564,10 +1607,10 @@ Input_Item :: struct {
 	// counts Many and Many_Types reads several rings, and its reader tells
 	// them apart by it: their serials, joined records and ends are each of
 	// one ring. 0 when no ring gave the item.
-	tag:          u32,
+	tag: u32,
 	// The size of the record of that ring, from its description file: a
 	// generic reader copies that many bytes, and writes them on.
-	record_size:  u32,
+	record_size: u32,
 }
 
 // input_read reads the next compartment of a record input: a record, which
@@ -1638,12 +1681,14 @@ input_tags :: proc "contextless" (stream: ^Record_Input_With_Terms($Record_Type,
 	if index == 0 {
 		return 0
 	}
+
 	for &end in stream_ends {
 		if end.command == .Reader_End && end.index == index && count < len(into) {
 			into[count] = end.tag
-			count += 1
+			count      += 1
 		}
 	}
+
 	return count
 }
 
@@ -1692,8 +1737,9 @@ input_close :: proc "contextless" (stream: ^Record_Input_With_Terms($Record_Type
 // count of the rings past it.
 INPUT_RECORDS_WAIT_WORDS :: 3 // The write and its flag, and the end word.
 wait_input_records :: proc "contextless" (waiting: ^Wait, stream: ^Record_Input_With_Terms($Record_Type, $Terms_Type, $wirings), most: int) -> (not_waited: int) {
-	index := stream_index_read(&stream.state.index)
+	index  := stream_index_read(&stream.state.index)
 	waited := 0
+
 	for &end in stream_ends {
 		if end.command != .Reader_End || end.index != index || index == 0 || !end.opened {
 			continue
@@ -1702,11 +1748,12 @@ wait_input_records :: proc "contextless" (waiting: ^Wait, stream: ^Record_Input_
 			not_waited += 1
 			continue
 		}
-		waited += 1
+		waited   += 1
 		counters := end.queue.commands.counters
 		wait_word(waiting, &counters.write, end.write_seen, &counters.reader_waits, &counters.writer_waits, &counters.read)
 		wait_word(waiting, &end.end_words.end, u32(output.End_Word.None))
 	}
+
 	return not_waited
 }
 
@@ -1756,11 +1803,13 @@ input_end_of :: proc "contextless" (state: ^Input_State, tag: u32) -> (end: ^Str
 	if index == 0 {
 		return nil, false
 	}
+
 	for &item in stream_ends {
 		if item.command == .Reader_End && item.index == index && (tag == 0 || item.tag == tag) {
 			return &item, true
 		}
 	}
+
 	return nil, false
 }
 
@@ -1792,6 +1841,7 @@ asker_writer_counts :: proc "contextless" (number: u32) -> (counts: output.Write
 			return output.writer_counts_read(end.ring_address), true
 		}
 	}
+
 	return {}, false
 }
 
@@ -1801,15 +1851,16 @@ asker_writer_counts :: proc "contextless" (number: u32) -> (counts: output.Write
 // process holds no such end, as after the end of its stream.
 asker_close :: proc "contextless" (number: u32) -> bool {
 	stream_ends_take()
+
 	for &end in stream_ends {
 		if end.command == .Asker_End && end.tag == number {
 			stream_end_finish(&end)
 			return true
 		}
 	}
+
 	return false
 }
-
 
 // stream_read is the reader of input_read and asker_read: the ends of one
 // record input, or the one end of an asker. A record input reads its ends
@@ -1826,10 +1877,11 @@ stream_read :: proc "contextless" (command: output.Wiring_Command, index: u32, t
 		}
 		stream_ends_take()
 		found := false
-		start := turn != nil ? int(turn^) % len(stream_ends) : 0
-		for offset in 0 ..< len(stream_ends) {
+		start := turn != nil ?int(turn^) % len(stream_ends): 0
+
+		for offset in 0..<len(stream_ends) {
 			place := (start + offset) % len(stream_ends)
-			end := &stream_ends[place]
+			end   := &stream_ends[place]
 			if end.command != command || (command == .Reader_End && (end.index != index || (tag != 0 && end.tag != tag))) || (command == .Asker_End && end.tag != tag) {
 				continue
 			}
@@ -1837,7 +1889,7 @@ stream_read :: proc "contextless" (command: output.Wiring_Command, index: u32, t
 			// that the root service compared: an end of another size is no
 			// end of this variable. A generic variable takes the record of
 			// each wiring, up to the size of its buffer.
-			fits := generic ? end.description.size <= u32(len(into)) : end.description.size == u32(len(into))
+			fits := generic ?end.description.size <= u32(len(into)): end.description.size == u32(len(into))
 			if !fits || !stream_end_open(end, end.description.size) {
 				if end.command != .None {
 					stream_end_finish(end)
@@ -1845,7 +1897,7 @@ stream_read :: proc "contextless" (command: output.Wiring_Command, index: u32, t
 				continue
 			}
 			found = true
-			ring_tag, record_size := end.tag, end.description.size
+			ring_tag, record_size   := end.tag, end.description.size
 			read, read_status, done := stream_end_read(end, into[:record_size])
 			if done {
 				read.tag, read.record_size = ring_tag, record_size
@@ -1855,6 +1907,7 @@ stream_read :: proc "contextless" (command: output.Wiring_Command, index: u32, t
 				return read, read_status
 			}
 		}
+
 		if !found {
 			return {}, .No_Writer
 		}
@@ -1869,6 +1922,7 @@ stream_read :: proc "contextless" (command: output.Wiring_Command, index: u32, t
 			wait_word(&waiting, wake_word, wake_value)
 		}
 		closed_words_wait(&waiting)
+
 		for &end in stream_ends {
 			if end.command != command || !end.opened || (command == .Reader_End && (end.index != index || (tag != 0 && end.tag != tag))) || (command == .Asker_End && end.tag != tag) {
 				continue
@@ -1883,6 +1937,7 @@ stream_read :: proc "contextless" (command: output.Wiring_Command, index: u32, t
 			wait_word(&waiting, &counters.write, end.write_seen, &counters.reader_waits, &counters.writer_waits, &counters.read)
 			wait_word(&waiting, &end.end_words.end, u32(output.End_Word.None))
 		}
+
 		if wait_end(&waiting, deadline) >= deadline {
 			return {}, .No_Record
 		}
@@ -1898,19 +1953,19 @@ stream_read :: proc "contextless" (command: output.Wiring_Command, index: u32, t
 // never read again, and never waited on.
 @(private = "file")
 stream_end_read :: proc "contextless" (end: ^Stream_End, into: []u8) -> (item: Input_Item, status: output.Stream_Status, done: bool) {
-	commands := end.queue.commands.counters
+	commands    := end.queue.commands.counters
 	completions := end.queue.completions.counters
-	write := intrinsics.atomic_load_explicit(&commands.write, .Acquire)
-	read := intrinsics.atomic_load_explicit(&commands.read, .Relaxed)
-	completions_write := intrinsics.atomic_load_explicit(&completions.write, .Relaxed)
-	completions_read := intrinsics.atomic_load_explicit(&completions.read, .Acquire)
+	write       := intrinsics.atomic_load_explicit(&commands.write, .Acquire)
+	read        := intrinsics.atomic_load_explicit(&commands.read, .Relaxed)
+	completions_write        := intrinsics.atomic_load_explicit(&completions.write, .Relaxed)
+	completions_read         := intrinsics.atomic_load_explicit(&completions.read, .Acquire)
 	ring_fault, ring_refusal := output.reader_ring_fault_of(write, read, ring.compartment_capacity(&end.queue.commands), completions_write, completions_read, ring.capacity(&end.queue.completions))
 	if ring_fault != .None {
 		stream_end_finish(end)
 		return {kind = .Record, refusal = ring_refusal}, .Bad_Record, true
 	}
 	end.write_seen = write
-	size := int(end.queue.commands.compartment_size)
+	size   := int(end.queue.commands.compartment_size)
 	buffer := read_compartment[:size]
 	if write == read || !ring.compartment_pop(&end.queue.commands, buffer) {
 		// The end word only when the queue is empty: each record that the

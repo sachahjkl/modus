@@ -11,7 +11,7 @@ SPDX_LIST_VERSION :: "3.26"
 
 // Known SPDX license identifiers, in strict ascending ASCII byte order.
 @(rodata)
-SPDX_LICENSES := string .[
+SPDX_LICENSES := string.[
 	"0BSD",
 	"AAL",
 	"ADSL",
@@ -216,7 +216,7 @@ SPDX_LICENSES := string .[
 
 // Known SPDX license exceptions, in strict ascending ASCII byte order.
 @(rodata)
-SPDX_EXCEPTIONS := string .[
+SPDX_EXCEPTIONS := string.[
 	"389-exception",
 	"Autoconf-exception-2.0",
 	"Autoconf-exception-3.0",
@@ -262,8 +262,9 @@ SPDX_EXCEPTIONS := string .[
 @(private = "file")
 sorted_contains :: proc "contextless" (list: []string, target: string) -> bool {
 	lo, hi := 0, len(list)
+
 	for lo < hi {
-		mid := lo + (hi - lo) / 2
+		mid  := lo + (hi - lo) / 2
 		item := list[mid]
 		if item == target {
 			return true
@@ -274,6 +275,7 @@ sorted_contains :: proc "contextless" (list: []string, target: string) -> bool {
 			hi = mid
 		}
 	}
+
 	return false
 }
 
@@ -295,8 +297,9 @@ spdx_license_ref_name :: proc "contextless" (token: string) -> (name: string, ok
 		return "", false
 	}
 	rest := token[len(PREFIX):]
-	for index in 0 ..< len(rest) {
-		ch := rest[index]
+
+	for index in 0..<len(rest) {
+		ch    := rest[index]
 		valid := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-'
 		if !valid {
 			return "", false
@@ -305,6 +308,7 @@ spdx_license_ref_name :: proc "contextless" (token: string) -> (name: string, ok
 			return "", false
 		}
 	}
+
 	return rest, true
 }
 
@@ -328,13 +332,13 @@ Spdx_Token :: struct {
 
 @(private = "file")
 Spdx_Parser :: struct {
-	input:        string,
-	offset:       int,
-	current:      Spdx_Token,
-	depth:        int,
-	on_ref_data:  rawptr,
-	on_ref:       proc "contextless" (data: rawptr, ref_name: string) -> bool,
-	ref_stopped:  bool,
+	input:       string,
+	offset:      int,
+	current:     Spdx_Token,
+	depth:       int,
+	on_ref_data: rawptr,
+	on_ref:      proc "contextless" (data: rawptr, ref_name: string) -> bool,
+	ref_stopped: bool,
 }
 
 @(private = "file")
@@ -350,6 +354,7 @@ spdx_next :: proc "contextless" (p: ^Spdx_Parser) {
 	for p.offset < len(p.input) && p.input[p.offset] == ' ' {
 		p.offset += 1
 	}
+
 	if p.offset >= len(p.input) {
 		p.current = {kind = .End}
 		return
@@ -370,9 +375,11 @@ spdx_next :: proc "contextless" (p: ^Spdx_Parser) {
 		return
 	}
 	start := p.offset
+
 	for p.offset < len(p.input) && spdx_is_id_byte(p.input[p.offset]) {
 		p.offset += 1
 	}
+
 	word := p.input[start:p.offset]
 	switch word {
 	case "OR":
@@ -391,12 +398,14 @@ spdx_parse_or :: proc "contextless" (p: ^Spdx_Parser) -> Metadata_Refusal {
 	spdx_parse_and(p) or refusal {
 		return refusal
 	}
+
 	for p.current.kind == .Or {
 		spdx_next(p)
 		spdx_parse_and(p) or refusal {
 			return refusal
 		}
 	}
+
 	return .None
 }
 
@@ -405,12 +414,14 @@ spdx_parse_and :: proc "contextless" (p: ^Spdx_Parser) -> Metadata_Refusal {
 	spdx_parse_atom(p) or refusal {
 		return refusal
 	}
+
 	for p.current.kind == .And {
 		spdx_next(p)
 		spdx_parse_atom(p) or refusal {
 			return refusal
 		}
 	}
+
 	return .None
 }
 
@@ -441,16 +452,18 @@ spdx_parse_atom :: proc "contextless" (p: ^Spdx_Parser) -> Metadata_Refusal {
 	}
 	// A '+' suffix is allowed only at the very end of a standard license identifier.
 	has_plus := false
-	base := token
-	for index in 0 ..< len(token) {
+	base     := token
+
+	for index in 0..<len(token) {
 		if token[index] == '+' {
 			if index != len(token) - 1 || len(token) == 1 {
 				return .License_Malformed
 			}
 			has_plus = true
-			base = token[:len(token) - 1]
+			base     = token[:len(token) - 1]
 		}
 	}
+
 	if ref_name, is_ref := spdx_license_ref_name(base); is_ref {
 		if has_plus {
 			return .License_Malformed
@@ -472,11 +485,13 @@ spdx_parse_atom :: proc "contextless" (p: ^Spdx_Parser) -> Metadata_Refusal {
 			return .License_Malformed
 		}
 		exception := p.current.text
-		for index in 0 ..< len(exception) {
+
+		for index in 0..<len(exception) {
 			if exception[index] == '+' {
 				return .License_Malformed
 			}
 		}
+
 		if !spdx_exception_known(exception) {
 			return .Unknown_License
 		}
@@ -502,17 +517,19 @@ spdx_validate_with_refs :: proc "contextless" (
 	if len(expression) == 0 || len(expression) > LICENSE_BYTES_MOST {
 		return .License_Malformed
 	}
+
 	// Reject tabs, newlines, or leading/trailing spaces so canonical expressions stay clean.
-	for index in 0 ..< len(expression) {
+	for index in 0..<len(expression) {
 		ch := expression[index]
 		if ch < 0x20 || ch > 0x7E {
 			return .License_Malformed
 		}
 	}
+
 	if expression[0] == ' ' || expression[len(expression) - 1] == ' ' {
 		return .License_Malformed
 	}
-	p := Spdx_Parser{
+	p := Spdx_Parser {
 		input       = expression,
 		on_ref_data = data,
 		on_ref      = on_ref,

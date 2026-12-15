@@ -17,6 +17,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, parsed, kind)
 	}
+
 	for bad in (u64.[u64(max(History_Record_Kind)) + 1, 255, u64(max(u32)), max(u64)]) {
 		_, ok := history_record_kind_of_word(bad)
 		testing.expect(t, !ok)
@@ -27,6 +28,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, parsed, reason)
 	}
+
 	for bad in (u64.[u64(max(History_End_Reason)) + 1, u64(max(u32)), max(u64)]) {
 		_, ok := history_end_reason_of_word(bad)
 		testing.expect(t, !ok)
@@ -37,6 +39,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, parsed, mode)
 	}
+
 	for bad in (u64.[u64(max(Record_Mode)) + 1, 255, max(u64)]) {
 		_, ok := record_mode_of_word(bad)
 		testing.expect(t, !ok)
@@ -47,6 +50,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, parsed, div)
 	}
+
 	for bad in (u64.[u64(max(Divergence_Kind)) + 1, u64(max(u32)), max(u64)]) {
 		_, ok := divergence_kind_of_word(bad)
 		testing.expect(t, !ok)
@@ -75,7 +79,7 @@ reader_refuses_corrupt_headers :: proc(t: ^testing.T) {
 	base: [4096]u8
 	hash: [32]u8
 	hash[0] = 0xAB
-	_, ok = history_writer_init(base[:], hash, 2_000_000_000, 100, 7)
+	_, ok   = history_writer_init(base[:], hash, 2_000_000_000, 100, 7)
 	testing.expect(t, ok)
 
 	mutate :: proc(base_buf: []u8, edit: proc(h: ^History_Header)) -> [4096]u8 {
@@ -86,7 +90,7 @@ reader_refuses_corrupt_headers :: proc(t: ^testing.T) {
 		return buf
 	}
 
-	bad_cases := (proc(h: ^History_Header) ).[
+	bad_cases := (proc(h: ^History_Header)).[
 		proc(h: ^History_Header) { h.format.magic = {} },
 		proc(h: ^History_Header) { h.format.magic[0] ~= 1 },
 		proc(h: ^History_Header) { h.format.magic[7] ~= 1 },
@@ -111,8 +115,9 @@ reader_refuses_corrupt_headers :: proc(t: ^testing.T) {
 	// A header cut to 11 bytes, with the header cases of the version above.
 	_, cut_opened := history_reader_open(base[:format_header.HEADER_SIZE - 1])
 	testing.expect(t, !cut_opened)
+
 	for edit in bad_cases {
-		buf := mutate(base[:], edit)
+		buf       := mutate(base[:], edit)
 		_, opened := history_reader_open(buf[:])
 		testing.expect(t, !opened)
 	}
@@ -154,8 +159,8 @@ reader_refuses_corrupt_and_truncated_records :: proc(t: ^testing.T) {
 	// Unknown record kinds: 0 (None), max+1, max(u32).
 	for bad_kind in (u32.[0, u32(max(History_Record_Kind)) + 1, max(u32)]) {
 		copy_buf := buf
-		rec := (^History_Record_Header)(raw_data(copy_buf[size_of(History_Header):]))
-		rec.kind = bad_kind
+		rec      := (^History_Record_Header)(raw_data(copy_buf[size_of(History_Header):]))
+		rec.kind  = bad_kind
 		reader, open_ok := history_reader_open(copy_buf[:])
 		testing.expect(t, open_ok)
 		_, _, _, _, ok := history_reader_next(&reader)
@@ -166,9 +171,9 @@ reader_refuses_corrupt_and_truncated_records :: proc(t: ^testing.T) {
 	// Payload length past MAX_RECORD_PAYLOAD_BYTES and max(u32).
 	for bad_len in (u32.[MAX_RECORD_PAYLOAD_BYTES + 1, max(u32)]) {
 		copy_buf := buf
-		rec := (^History_Record_Header)(raw_data(copy_buf[size_of(History_Header):]))
+		rec      := (^History_Record_Header)(raw_data(copy_buf[size_of(History_Header):]))
 		rec.payload_bytes = bad_len
-		reader, open_ok := history_reader_open(copy_buf[:])
+		reader, open_ok  := history_reader_open(copy_buf[:])
 		testing.expect(t, open_ok)
 		_, _, _, _, ok := history_reader_next(&reader)
 		testing.expect(t, !ok)
@@ -198,14 +203,14 @@ reader_refuses_corrupt_and_truncated_records :: proc(t: ^testing.T) {
 
 	// Invalid Cycle_Counter payload: is_rdtscp == 2, or rdtsc with non-zero aux.
 	{
-		copy_buf := buf
+		copy_buf    := buf
 		payload_ptr := (^Cycle_Counter_Payload)(raw_data(copy_buf[size_of(History_Header) + size_of(History_Record_Header):]))
 		payload_ptr.is_rdtscp = 2
 		r, _ := history_reader_open(copy_buf[:])
 		_, _, _, _, ok := history_reader_next(&r)
 		testing.expect(t, !ok)
 
-		copy_buf = buf
+		copy_buf    = buf
 		payload_ptr = (^Cycle_Counter_Payload)(raw_data(copy_buf[size_of(History_Header) + size_of(History_Record_Header):]))
 		payload_ptr.processor_auxiliary = 1
 		r, _ = history_reader_open(copy_buf[:])
@@ -234,12 +239,12 @@ page_delta_adversarial_refusals_and_round_trip :: proc(t: ^testing.T) {
 	testing.expect(t, ok && !changed && written == 0)
 
 	// Encode three disjoint ranges: offset 0 (1 byte), offset 100 (5 bytes), offset 4095 (1 byte).
-	after[0] = 0xAA
-	after[100] = 1
-	after[101] = 2
-	after[102] = 3
-	after[103] = 4
-	after[104] = 5
+	after[0]    = 0xAA
+	after[100]  = 1
+	after[101]  = 2
+	after[102]  = 3
+	after[103]  = 4
+	after[104]  = 5
 	after[4095] = 0xEE
 	written, changed, ok = page_delta_encode(0x7000, &before, &after, scratch[:])
 	testing.expect(t, ok && changed)
@@ -256,9 +261,11 @@ page_delta_adversarial_refusals_and_round_trip :: proc(t: ^testing.T) {
 
 	// Worst-case alternating bytes: must fit within PAGE_DELTA_MAX_BYTES and round-trip.
 	alt_before, alt_after: [HISTORY_PAGE_SIZE]u8
+
 	for i := 0; i < int(HISTORY_PAGE_SIZE); i += 2 {
 		alt_after[i] = u8((i / 2) & 0xFF) | 1
 	}
+
 	alt_written, alt_changed, alt_ok := page_delta_encode(0x8000, &alt_before, &alt_after, scratch[:])
 	testing.expect(t, alt_ok && alt_changed)
 	testing.expect_value(t, alt_written, PAGE_DELTA_MAX_BYTES)
@@ -268,9 +275,11 @@ page_delta_adversarial_refusals_and_round_trip :: proc(t: ^testing.T) {
 
 	// Adversarial crafted payloads: page must remain identical to sentinel on every refusal.
 	sentinel: [HISTORY_PAGE_SIZE]u8
+
 	for &b, i in sentinel {
 		b = u8((i * 37 + 13) & 0xFF)
 	}
+
 	expect_refused :: proc(t: ^testing.T, payload: []u8, sentinel: ^[HISTORY_PAGE_SIZE]u8) {
 		page := sentinel^
 		testing.expect(t, !page_delta_apply(payload, &page))
@@ -358,24 +367,24 @@ page_delta_adversarial_refusals_and_round_trip :: proc(t: ^testing.T) {
 @(test)
 replay_step_check_catches_every_divergence_kind :: proc(t: ^testing.T) {
 	rec_header := History_Record_Header {
-		kind                = u32(History_Record_Kind.Kernel_Completion),
+		kind = u32(History_Record_Kind.Kernel_Completion),
 		payload_bytes       = size_of(Kernel_Completion_Payload),
 		point_number        = 1,
 		instruction_address = 0x40_1200,
 		stack_pointer       = 0x7FFF_DF00,
 	}
 	rec_kc := Kernel_Completion_Payload {
-		command_kind             = u32(op.Operation.Memory_Size),
-		command_tag              = 7,
-		command_values           = {1, 2, 3, 4, 5, 6, 7},
-		completion_status        = u32(call_outcome.Call_Outcome.Succeeded),
-		completion_values        = {16, 0, 0, 0, 0, 0, 0},
+		command_kind      = u32(op.Operation.Memory_Size),
+		command_tag       = 7,
+		command_values    = {1, 2, 3, 4, 5, 6, 7},
+		completion_status = u32(call_outcome.Call_Outcome.Succeeded),
+		completion_values = {16, 0, 0, 0, 0, 0, 0},
 		return_time_milliseconds = 500,
 	}
 	kc_bytes := ([^]u8)(&rec_kc)[:size_of(rec_kc)]
 
 	matching := Replay_Actual_Event {
-		kind                = .Kernel_Completion,
+		kind = .Kernel_Completion,
 		instruction_address = 0x40_1200,
 		stack_pointer       = 0x7FFF_DF00,
 		command_kind        = u32(op.Operation.Memory_Size),
@@ -391,13 +400,13 @@ replay_step_check_catches_every_divergence_kind :: proc(t: ^testing.T) {
 	res = replay_step_check(matching, false, {}, .None, nil)
 	testing.expect_value(t, res.divergence, Divergence_Kind.Missing_Record)
 
-	end_p := History_End_Payload{reason = u32(History_End_Reason.Normal_Stop)}
-	end_h := History_Record_Header{kind = u32(History_Record_Kind.History_End), payload_bytes = size_of(end_p)}
-	res = replay_step_check(matching, true, end_h, .History_End, ([^]u8)(&end_p)[:size_of(end_p)])
+	end_p := History_End_Payload {reason = u32(History_End_Reason.Normal_Stop)}
+	end_h := History_Record_Header {kind = u32(History_Record_Kind.History_End), payload_bytes = size_of(end_p)}
+	res    = replay_step_check(matching, true, end_h, .History_End, ([^]u8)(&end_p)[:size_of(end_p)])
 	testing.expect_value(t, res.divergence, Divergence_Kind.Missing_Record)
 
 	// Kind_Mismatch: actual Cycle_Counter vs recorded Kernel_Completion.
-	wrong_kind := matching
+	wrong_kind     := matching
 	wrong_kind.kind = .Cycle_Counter
 	res = replay_step_check(wrong_kind, true, rec_header, .Kernel_Completion, kc_bytes)
 	testing.expect_value(t, res.divergence, Divergence_Kind.Kind_Mismatch)
@@ -417,10 +426,10 @@ replay_step_check_catches_every_divergence_kind :: proc(t: ^testing.T) {
 	res = replay_step_check(wrong_rsp, true, rec_header, .Kernel_Completion, kc_bytes)
 	testing.expect_value(t, res.divergence, Divergence_Kind.Unexpected_Instruction)
 
-	tsc_rec := Cycle_Counter_Payload{cycles = 999, processor_auxiliary = 0, is_rdtscp = 0}
-	tsc_h := History_Record_Header{kind = u32(History_Record_Kind.Cycle_Counter), payload_bytes = size_of(tsc_rec), instruction_address = 0x40_1300, stack_pointer = 0x7FFF_DF00}
-	tsc_actual := Replay_Actual_Event{kind = .Cycle_Counter, instruction_address = 0x40_1300, stack_pointer = 0x7FFF_DF00, is_rdtscp = 1}
-	res = replay_step_check(tsc_actual, true, tsc_h, .Cycle_Counter, ([^]u8)(&tsc_rec)[:size_of(tsc_rec)])
+	tsc_rec    := Cycle_Counter_Payload {cycles = 999, processor_auxiliary = 0, is_rdtscp = 0}
+	tsc_h      := History_Record_Header {kind = u32(History_Record_Kind.Cycle_Counter), payload_bytes = size_of(tsc_rec), instruction_address = 0x40_1300, stack_pointer = 0x7FFF_DF00}
+	tsc_actual := Replay_Actual_Event {kind = .Cycle_Counter, instruction_address = 0x40_1300, stack_pointer = 0x7FFF_DF00, is_rdtscp = 1}
+	res         = replay_step_check(tsc_actual, true, tsc_h, .Cycle_Counter, ([^]u8)(&tsc_rec)[:size_of(tsc_rec)])
 	testing.expect_value(t, res.divergence, Divergence_Kind.Unexpected_Instruction)
 
 	// Unexpected_Operation: different kernel operation.
@@ -444,9 +453,9 @@ replay_step_check_catches_every_divergence_kind :: proc(t: ^testing.T) {
 	testing.expect_value(t, res.expected, u64(5))
 	testing.expect_value(t, res.actual, u64(99))
 
-	cpuid_rec := Cpuid_Payload{leaf = 7, subleaf = 0, eax = 1, ebx = 2, ecx = 3, edx = 4}
-	cpuid_h := History_Record_Header{kind = u32(History_Record_Kind.Processor_Identification), payload_bytes = size_of(cpuid_rec), instruction_address = 0x40_1400, stack_pointer = 0x7FFF_DF00}
-	cpuid_actual := Replay_Actual_Event{kind = .Processor_Identification, instruction_address = 0x40_1400, stack_pointer = 0x7FFF_DF00, cpuid_leaf = 7, cpuid_subleaf = 1}
+	cpuid_rec    := Cpuid_Payload {leaf = 7, subleaf = 0, eax = 1, ebx = 2, ecx = 3, edx = 4}
+	cpuid_h      := History_Record_Header {kind = u32(History_Record_Kind.Processor_Identification), payload_bytes = size_of(cpuid_rec), instruction_address = 0x40_1400, stack_pointer = 0x7FFF_DF00}
+	cpuid_actual := Replay_Actual_Event {kind = .Processor_Identification, instruction_address = 0x40_1400, stack_pointer = 0x7FFF_DF00, cpuid_leaf = 7, cpuid_subleaf = 1}
 	res = replay_step_check(cpuid_actual, true, cpuid_h, .Processor_Identification, ([^]u8)(&cpuid_rec)[:size_of(cpuid_rec)])
 	testing.expect_value(t, res.divergence, Divergence_Kind.Unexpected_Arguments)
 	testing.expect_value(t, res.expected, u64(0))
@@ -459,16 +468,18 @@ replay_step_check_catches_every_divergence_kind :: proc(t: ^testing.T) {
 multi_event_history_round_trip :: proc(t: ^testing.T) {
 	buf: [16384]u8
 	module_hash: [32]u8
+
 	for &b, i in module_hash {
 		b = u8(i + 1)
 	}
+
 	writer, ok := history_writer_init(buf[:], module_hash, 2_500_000_000, 123456, 7)
 	testing.expect(t, ok)
 
 	// 1. Page_Delta
 	before, after: [HISTORY_PAGE_SIZE]u8
-	after[0] = 0x10
-	after[1] = 0x20
+	after[0]    = 0x10
+	after[1]    = 0x20
 	after[2048] = 0x99
 	delta_buf: [PAGE_DELTA_MAX_BYTES]u8
 	delta_len, delta_changed, delta_ok := page_delta_encode(op.TIME_ADDRESS, &before, &after, delta_buf[:])
@@ -485,12 +496,12 @@ multi_event_history_round_trip :: proc(t: ^testing.T) {
 	// 4. Kernel_Completion with copied bytes
 	copied := u8.[0xDE, 0xAD, 0xBE, 0xEF, 0x01]
 	kc := Kernel_Completion_Payload {
-		command_kind             = u32(op.Operation.Process_State),
-		command_tag              = 42,
-		command_values           = {3, 0x10_0000, 0, 0, 0, 0, 0},
-		completion_status        = u32(call_outcome.Call_Outcome.Succeeded),
-		copied_bytes_count       = u32(len(copied)),
-		completion_values        = {2, 0, 0, 5, 1, 9, 0},
+		command_kind       = u32(op.Operation.Process_State),
+		command_tag        = 42,
+		command_values     = {3, 0x10_0000, 0, 0, 0, 0, 0},
+		completion_status  = u32(call_outcome.Call_Outcome.Succeeded),
+		copied_bytes_count = u32(len(copied)),
+		completion_values  = {2, 0, 0, 5, 1, 9, 0},
 		return_time_milliseconds = 777,
 		copied_user_address      = 0x10_0000,
 	}
@@ -554,6 +565,7 @@ multi_event_history_round_trip :: proc(t: ^testing.T) {
 	testing.expect(t, kc5_ok)
 	testing.expect_value(t, kc5.return_time_milliseconds, u64(777))
 	testing.expect_value(t, len(bytes5), len(copied))
+
 	for b, i in copied {
 		testing.expect_value(t, bytes5[i], b)
 	}
@@ -615,10 +627,12 @@ single_fetch_snapshot_reader_and_null_copy_address_refusal :: proc(t: ^testing.T
 	_, kind, payload, has_more2, read_ok2 := history_reader_next_into(&reader, scratch[:])
 	testing.expect(t, read_ok2 && has_more2)
 	testing.expect_value(t, kind, History_Record_Kind.Kernel_Completion)
+
 	// Wipe source buffer after snapshot: payload must still parse cleanly!
 	for &b in buf[size_of(History_Header):] {
 		b = 0xFF
 	}
+
 	parsed, copied, parsed_ok := kernel_completion_from_payload(payload)
 	testing.expect(t, parsed_ok)
 	testing.expect_value(t, parsed.copied_user_address, u64(0x10_0000))
@@ -636,10 +650,10 @@ single_fetch_snapshot_reader_and_null_copy_address_refusal :: proc(t: ^testing.T
 context_delta_from_the_zero_page_needs_a_zeroed_target :: proc(t: ^testing.T) {
 	zero, recorded, starter: [HISTORY_PAGE_SIZE]u8
 	scratch: [PAGE_DELTA_MAX_BYTES]u8
-	recorded[8] = 0x11 // A handle of the record.
+	recorded[8]   = 0x11 // A handle of the record.
 	recorded[200] = 0x22 // A seed byte of the record.
-	starter[8] = 0x33
-	starter[16] = 0x44 // A handle that the record did not have.
+	starter[8]    = 0x33
+	starter[16]   = 0x44 // A handle that the record did not have.
 	written, changed, ok := page_delta_encode(op.CONTEXT_ADDRESS, &zero, &recorded, scratch[:])
 	testing.expect(t, ok && changed)
 	header, valid := page_delta_validate(scratch[:written])
@@ -697,8 +711,8 @@ shared_page_delta_and_the_end_of_a_history :: proc(t: ^testing.T) {
 	header, kind, payload, has_more, next_ok = history_reader_next_into(&reader, record_scratch[:])
 	testing.expect(t, next_ok && has_more)
 	testing.expect_value(t, kind, History_Record_Kind.History_End)
-	actual := Replay_Actual_Event{kind = .Kernel_Completion, instruction_address = 0x1000, stack_pointer = 0x2000}
-	check := replay_step_check(actual, has_more, header, kind, payload)
+	actual := Replay_Actual_Event {kind = .Kernel_Completion, instruction_address = 0x1000, stack_pointer = 0x2000}
+	check  := replay_step_check(actual, has_more, header, kind, payload)
 	testing.expect_value(t, check.divergence, Divergence_Kind.Missing_Record)
 	testing.expect_value(t, check.actual, u64(History_Record_Kind.History_End))
 
@@ -723,27 +737,27 @@ replay_reached_recording_end_classifies_every_end_reason :: proc(t: ^testing.T) 
 	testing.expect(t, !reached && r == .None)
 	r, reached = replay_reached_recording_end(true, true, .History_End, nil)
 	testing.expect(t, !reached && r == .None)
-	bad := History_End_Payload{reason = u32(max(History_End_Reason)) + 1}
+	bad       := History_End_Payload {reason = u32(max(History_End_Reason)) + 1}
 	r, reached = replay_reached_recording_end(true, true, .History_End, ([^]u8)(&bad)[:size_of(bad)])
 	testing.expect(t, !reached && r == .None)
-	early := History_End_Payload{reason = u32(History_End_Reason.Recorder_Stopped)}
+	early     := History_End_Payload {reason = u32(History_End_Reason.Recorder_Stopped)}
 	r, reached = replay_reached_recording_end(true, false, .History_End, ([^]u8)(&early)[:size_of(early)])
 	testing.expect(t, !reached && r == .None)
 
 	// Normal_Stop and Divergence must NOT count as clean early recording end.
 	for non_clean in (History_End_Payload.[
-		{reason = u32(History_End_Reason.None)},
-		{reason = u32(History_End_Reason.Normal_Stop)},
-		{reason = u32(History_End_Reason.Divergence), divergence_kind = u32(Divergence_Kind.Unexpected_Arguments)},
-	]) {
-		p := non_clean
+			{reason = u32(History_End_Reason.None)},
+			{reason = u32(History_End_Reason.Normal_Stop)},
+			{reason = u32(History_End_Reason.Divergence), divergence_kind = u32(Divergence_Kind.Unexpected_Arguments)},
+		]) {
+		p         := non_clean
 		r, reached = replay_reached_recording_end(true, true, .History_End, ([^]u8)(&p)[:size_of(p)])
 		testing.expect(t, !reached && r == .None, "reason %d must not finish replay cleanly")
 	}
 
 	// Recording stops while alive at the end of the stream count as clean completion.
 	for clean in (History_End_Reason.[.Recorder_Stopped, .Stint_Bound_Reached, .Buffer_Full, .Revocation]) {
-		p := History_End_Payload{reason = u32(clean)}
+		p         := History_End_Payload {reason = u32(clean)}
 		r, reached = replay_reached_recording_end(true, true, .History_End, ([^]u8)(&p)[:size_of(p)])
 		testing.expect(t, reached)
 		testing.expect_value(t, r, clean)

@@ -21,8 +21,8 @@
 
 // The fonts of the setting "font". Zero is the default (ZII): the vector font.
 Text_Font :: enum u8 {
-	Vector,     // B612 Sans vector UI font + Paper Mono cells.
-	Spleen,     // Spleen 8x16 bitmap font.
+	Vector, // B612 Sans vector UI font + Paper Mono cells.
+	Spleen, // Spleen 8x16 bitmap font.
 	Paper_Mono, // Paper Mono vector monospace font for UI and cells.
 }
 
@@ -38,15 +38,15 @@ Subpixel_Order :: enum u8 {
 // cells, and the tables of the blend. One for the process, in
 // `text_state`.
 Text_State :: struct {
-	font:        Text_Font, // The setting "font".
-	order:       Subpixel_Order, // The setting "subpixel_order".
+	font:  Text_Font, // The setting "font".
+	order: Subpixel_Order, // The setting "subpixel_order".
 	// The face of the cells of the setting "grid_fit", which the process
 	// opened: Cells or Cells_Without_Grid_Fit. None: the vector font cannot
 	// draw, and the text is Spleen.
-	cell_face:   text_rendering.Face,
+	cell_face: text_rendering.Face,
 	// The face of the bold weight of the cells, for emphasis: the titles of
 	// the cards. None: the titles are the regular weight.
-	bold_face:   text_rendering.Face,
+	bold_face: text_rendering.Face,
 	// The blend in linear light: square_root[i] is the 8-bit value whose
 	// square is nearest to (4096 i + 2048) / 255 (docs/FONTS.md, "The blend in linear light").
 	square_root: [4096]u8,
@@ -158,7 +158,7 @@ glyph_bands_draw :: proc "contextless" (job: ^text_rendering.Raster_Job, square_
 		if row_count == 0 {
 			break
 		}
-		band := text_rendering.Glyph_Entry{first_row = u16(first_row), row_count = u16(row_count), left = i16(-job.origin_column), width = u16(job.columns)}
+		band := text_rendering.Glyph_Entry {first_row = u16(first_row), row_count = u16(row_count), left = i16(-job.origin_column), width = u16(job.columns)}
 		glyph_words_draw(band, band_words, square_root, tables, order, canvas, x, y, color, alpha)
 	}
 }
@@ -192,7 +192,7 @@ paint :: #force_inline proc "contextless" (canvas: Canvas, x, y, width, height: 
 		fill(canvas, x, y, width, height, color)
 		return
 	}
-	table := square_root != nil ? square_root : &text_state.square_root
+	table := square_root != nil ?square_root: &text_state.square_root
 	blend_fill(canvas, x, y, width, height, alpha << 24 | color & 0x00FFFFFF, table)
 }
 
@@ -213,14 +213,17 @@ cell_face :: proc "contextless" () -> text_rendering.Face {
 // 4096 i + 2048.
 square_root_table_fill :: proc "contextless" (table: ^[4096]u8) {
 	root := 0
+
 	for &value, index in table {
 		target := 4096 * index + 2048
+
 		for root < 255 && (root + 1) * (root + 1) * 255 <= target {
 			root += 1
 		}
+
 		below := target - root * root * 255
 		above := (root + 1) * (root + 1) * 255 - target
-		value = u8(min(below > above ? root + 1 : root, 255))
+		value  = u8(min(below > above ?root + 1: root, 255))
 	}
 }
 
@@ -234,7 +237,7 @@ text_state_start :: proc "contextless" () {
 
 // text_choice_set sets the font and the order of the stripes.
 text_choice_set :: proc "contextless" (font: Text_Font, order: Subpixel_Order) {
-	text_state.font = font
+	text_state.font  = font
 	text_state.order = order
 }
 
@@ -280,9 +283,9 @@ character_replacement_sized :: proc "contextless" (canvas: Canvas, x, y: int, co
 	if alpha == 0 || text_rendering.size_check(size) != .None {
 		return
 	}
-	cell := text_rendering.cell_columns(size)
-	line := 2 * cell
-	bar := max(1, line / CELL_HEIGHT)
+	cell      := text_rendering.cell_columns(size)
+	line      := 2 * cell
+	bar       := max(1, line / CELL_HEIGHT)
 	left, top := x + (cell + CELL_WIDTH / 2) / CELL_WIDTH, y + 3 * line / CELL_HEIGHT
 	width, height := 6 * cell / CELL_WIDTH, 9 * line / CELL_HEIGHT
 	paint(canvas, left, top, width, bar, color, alpha, square_root)
@@ -370,22 +373,22 @@ text_sized :: proc "contextless" (canvas: Canvas, x, y: int, characters: string,
 	if text_rendering.size_check(size) != .None {
 		return x
 	}
-	vector := text_vector_drawn()
-	advance := cell_advance(size)
+	vector       := text_vector_drawn()
+	advance      := cell_advance(size)
 	spleen_scale := spleen_scale_of(size)
 	if !vector && spleen_advance > 0 {
-		advance = spleen_advance
+		advance      = spleen_advance
 		spleen_scale = min(spleen_scale, max(1, spleen_advance / CELL_WIDTH))
 	}
 	if alpha == 0 {
-		return x + text_rendering.cell_count(transmute([]u8)characters) * advance
+		return x + text_rendering.cell_count(transmute([]u8) characters) * advance
 	}
 	face := text_state.cell_face
 	if bold && text_state.bold_face != .None {
 		face = text_state.bold_face
 	}
 	if vector {
-		return text_cells_of_face(canvas, x, y, transmute([]u8)characters, face, color, size, alpha, advance)
+		return text_cells_of_face(canvas, x, y, transmute([]u8) characters, face, color, size, alpha, advance)
 	}
 	spleen_x := (advance - CELL_WIDTH * spleen_scale) / 2
 	// The line is two cells of the size, not two advances: a wider advance
@@ -395,8 +398,9 @@ text_sized :: proc "contextless" (canvas: Canvas, x, y: int, characters: string,
 	// invalid sequence, which draws the replacement glyph; a mark takes no
 	// cell of its own and draws the replacement glyph over its base, as
 	// Spleen has no mark.
-	bytes := transmute([]u8)characters
+	bytes     := transmute([]u8) characters
 	at, place := x, 0
+
 	for place < len(bytes) {
 		character, length, valid := text_encoding.character_decode(bytes, place)
 		place += length
@@ -416,6 +420,7 @@ text_sized :: proc "contextless" (canvas: Canvas, x, y: int, characters: string,
 		}
 		at += advance
 	}
+
 	return at
 }
 
@@ -424,7 +429,7 @@ text_sized :: proc "contextless" (canvas: Canvas, x, y: int, characters: string,
 // (text_rendering.cell_count: a mark none, a wide character two, an
 // invalid sequence one). Both fonts of the cells have that width.
 text_width :: proc "contextless" (characters: string) -> int {
-	return text_rendering.cell_count(transmute([]u8)characters) * CELL_WIDTH
+	return text_rendering.cell_count(transmute([]u8) characters) * CELL_WIDTH
 }
 
 // text_cells_of_face draws a text in the cells of a face of the vector
@@ -435,15 +440,16 @@ text_width :: proc "contextless" (characters: string) -> int {
 // two cells. It gives the x after the last cell.
 @(private)
 text_cells_of_face :: proc "contextless" (canvas: Canvas, x, y: int, bytes: []u8, face: text_rendering.Face, color: Color, size: int, alpha: u32, advance: int) -> int {
-	at, place := x, 0
+	at, place     := x, 0
 	sara_am_taken := -1
+
 	for {
 		cluster := text_rendering.cluster_read(&text_rendering.state.font_set, face, bytes, place, sara_am_taken) or {
 			break
 		}
-		place = cluster.end
+		place         = cluster.end
 		sara_am_taken = cluster.sara_am_taken
-		cells := 1
+		cells        := 1
 		if cluster.base_valid && text_rendering.cell_width_of(cluster.base) == .Two {
 			cells = 2
 		}
@@ -452,12 +458,14 @@ text_cells_of_face :: proc "contextless" (canvas: Canvas, x, y: int, bytes: []u8
 			if !cluster.base_valid || !character_of_face(face, canvas, at, y, cluster.base, color, size, alpha) {
 				character_replacement_sized(canvas, at, y, color, size, alpha)
 			}
+
 			for mark in cluster.marks[:cluster.mark_count] {
 				mark_draw(face, mark, size, &text_state.square_root, &text_state.blend_tables, text_state.order, canvas, i64(at) * text_rendering.SUBPIXEL, i64(width) * text_rendering.SUBPIXEL, y, color, alpha)
 			}
 		}
 		at += width
 	}
+
 	return at
 }
 
@@ -507,12 +515,12 @@ glyph_words_draw :: proc "contextless" (entry: text_rendering.Glyph_Entry, words
 	if entry.row_count == 0 {
 		return
 	}
-	column_x := x + int(entry.left)
-	width := int(entry.width)
+	column_x     := x + int(entry.left)
+	width        := int(entry.width)
 	first_column := max(0, -column_x)
-	last_column := min(width, canvas.width - column_x)
-	first_row := max(0, -(y + int(entry.first_row)))
-	last_row := min(int(entry.row_count), canvas.height - y - int(entry.first_row))
+	last_column  := min(width, canvas.width - column_x)
+	first_row    := max(0, -(y + int(entry.first_row)))
+	last_row     := min(int(entry.row_count), canvas.height - y - int(entry.first_row))
 	if first_column >= last_column || first_row >= last_row {
 		return
 	}
@@ -531,28 +539,32 @@ character_spleen :: proc "contextless" (canvas: Canvas, x, y: int, value: rune, 
 	glyph := font[index]
 	if alpha != OPAQUE {
 		for bits, row in glyph {
-			for column in 0 ..< CELL_WIDTH {
+			for column in 0..<CELL_WIDTH {
 				if bits << uint(column) & 0x80 != 0 {
 					paint(canvas, x + column, y + row, 1, 1, color, alpha, square_root)
 				}
 			}
 		}
+
 		return
 	}
 	if x >= 0 && y >= 0 && x + CELL_WIDTH <= canvas.width && y + CELL_HEIGHT <= canvas.height {
 		// The whole glyph is inside the canvas: no test for each pixel.
 		for bits, row in glyph {
 			line := canvas.pixels[(y + row) * canvas.stride + x:]
-			for column in 0 ..< CELL_WIDTH {
+
+			for column in 0..<CELL_WIDTH {
 				if bits << uint(column) & 0x80 != 0 {
 					line[column] = color
 				}
 			}
 		}
+
 		return
 	}
+
 	for bits, row in glyph {
-		for column in 0 ..< CELL_WIDTH {
+		for column in 0..<CELL_WIDTH {
 			if bits << uint(column) & 0x80 != 0 {
 				pixel(canvas, x + column, y + row, color)
 			}
@@ -566,8 +578,9 @@ character_spleen_enlarged :: proc "contextless" (canvas: Canvas, x, y: int, valu
 	index := font_characters.character_index(value) or {
 		return
 	}
+
 	for bits, row in font[index] {
-		for column in 0 ..< CELL_WIDTH {
+		for column in 0..<CELL_WIDTH {
 			if bits << uint(column) & 0x80 != 0 {
 				paint(canvas, x + column * scale, y + row * scale, scale, scale, color, alpha, square_root)
 			}
@@ -614,6 +627,7 @@ text_proportional_with :: proc "contextless" (face: text_rendering.Face, square_
 	// The base of the marks that follow it: its place and its advance.
 	base_place, base_advance: i64
 	has_base := false
+
 	for glyph in placed {
 		// A format character that a reader never sees draws nothing.
 		if glyph.glyph == text_rendering.INVISIBLE_GLYPH {

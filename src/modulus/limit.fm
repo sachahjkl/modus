@@ -48,16 +48,18 @@ LOG_PERIOD :: 1000 // Milliseconds.
 // the thread (stolen_time.odin). The steal counter is read also when the
 // processor has no thread, so that time goes to no later thread.
 budget_charge :: proc "contextless" (cpu: ^Processor) -> (spent: u64) {
-	now := cycles_now()
+	now  := cycles_now()
 	spent = stolen_time_charged(cpu, now - cpu.charged_from)
 	cpu.charged_from = now
 	if cpu.current == 0 {
 		return 0
 	}
+
 	for index := intrinsics.atomic_load(&threads[cpu.current].budget); index != 0; index = intrinsics.atomic_load(&budgets[index].parent) {
 		intrinsics.atomic_add(&budgets[index].spent, spent)
 		intrinsics.atomic_add(&budgets[index].spent_total, spent)
 	}
+
 	return spent
 }
 
@@ -68,9 +70,9 @@ period_time: u64 // The milliseconds at the start of this period. Only the first
 // of a period, or of the true length when the period is longer.
 @(private = "file")
 allowance :: proc "contextless" (budget: ^Budget) -> u64 {
-	now := cycles_now()
-	start := intrinsics.atomic_load(&period_start)
-	length := max(cycle_frequency * LIMIT_PERIOD / 1000, now > start ? now - start : 0)
+	now    := cycles_now()
+	start  := intrinsics.atomic_load(&period_start)
+	length := max(cycle_frequency * LIMIT_PERIOD / 1000, now > start ?now - start: 0)
 	// A whole day in one period does not overflow, with 64 processors.
 	return budget.amounts.processor * (length / 1000) / 1000
 }
@@ -83,6 +85,7 @@ budget_spent :: proc "contextless" (index: u32) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -92,15 +95,17 @@ budget_spent :: proc "contextless" (index: u32) -> bool {
 budget_period :: proc "contextless" (now: u64) {
 	if now - period_time >= LIMIT_PERIOD {
 		period_time = now
-		refreshed := false
+		refreshed  := false
+
 		for &budget in budgets[1:] {
-			part := allowance(&budget)
+			part  := allowance(&budget)
 			spent := intrinsics.atomic_load(&budget.spent)
 			if spent >= part {
 				refreshed = true
 			}
 			intrinsics.atomic_sub(&budget.spent, min(spent, part))
 		}
+
 		intrinsics.atomic_store(&period_start, cycles_now())
 		if refreshed {
 			// Threads of these budgets can run again: the idle processors look.
@@ -116,14 +121,15 @@ budget_period :: proc "contextless" (now: u64) {
 // amount of its starter in one second. The caller holds the frame lock and
 // subtracted the amount of the child from the parent before.
 budget_log_count_to_child :: proc "contextless" (parent: u32, child: u32) {
-	second := intrinsics.atomic_load(&time_milliseconds) / LOG_PERIOD
-	from := &budgets[parent]
-	left := intrinsics.atomic_load(&from.amounts.log_records)
+	second       := intrinsics.atomic_load(&time_milliseconds) / LOG_PERIOD
+	from         := &budgets[parent]
+	left         := intrinsics.atomic_load(&from.amounts.log_records)
 	child_amount := budgets[child].amounts.log_records
+
 	for {
-		word := intrinsics.atomic_load(&from.logged)
-		count := word >> 32 == second ? word & 0xFFFF_FFFF : 0
-		part := min(child_amount, count > left ? count - left : 0)
+		word  := intrinsics.atomic_load(&from.logged)
+		count := word >> 32 == second ?word & 0xFFFF_FFFF: 0
+		part  := min(child_amount, count > left ?count - left: 0)
 		if part == 0 {
 			return
 		}
@@ -139,15 +145,16 @@ budget_log_count_to_child :: proc "contextless" (parent: u32, child: u32) {
 // this second stay spent. The caller holds the frame lock.
 budget_log_count_to_parent :: proc "contextless" (index: u32, parent: u32) {
 	second := intrinsics.atomic_load(&time_milliseconds) / LOG_PERIOD
-	word := intrinsics.atomic_load(&budgets[index].logged)
+	word   := intrinsics.atomic_load(&budgets[index].logged)
 	if word >> 32 != second || word & 0xFFFF_FFFF == 0 {
 		return
 	}
 	part := word & 0xFFFF_FFFF
-	to := &budgets[parent]
+	to   := &budgets[parent]
+
 	for {
 		parent_word := intrinsics.atomic_load(&to.logged)
-		count := parent_word >> 32 == second ? parent_word & 0xFFFF_FFFF : 0
+		count       := parent_word >> 32 == second ?parent_word & 0xFFFF_FFFF: 0
 		if _, swapped := intrinsics.atomic_compare_exchange_strong(&to.logged, parent_word, second << 32 | (count + part)); swapped {
 			return
 		}
@@ -180,9 +187,10 @@ budget_log :: proc "contextless" (index: u32, records: u64) -> bool {
 	// under the frame lock, and a record checked against a value that held
 	// is right.
 	limit := intrinsics.atomic_load(&budget.amounts.log_records)
+
 	for {
-		word := intrinsics.atomic_load(&budget.logged)
-		count := word >> 32 == second ? word & 0xFFFF_FFFF : 0
+		word  := intrinsics.atomic_load(&budget.logged)
+		count := word >> 32 == second ?word & 0xFFFF_FFFF: 0
 		if count + records > limit {
 			intrinsics.atomic_add(&budget.refused, records)
 			return false

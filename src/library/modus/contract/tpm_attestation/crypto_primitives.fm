@@ -30,8 +30,8 @@ Sha256_State :: struct {
 
 // Streaming HMAC-SHA-256 state built over two Sha256_State instances.
 Hmac_Sha256_State :: struct {
-	inner:    Sha256_State,
-	outer:    Sha256_State,
+	inner: Sha256_State,
+	outer: Sha256_State,
 }
 
 @(private, rodata)
@@ -78,9 +78,11 @@ constant_time_equal :: proc "contextless" (left, right: []u8) -> bool {
 		return false
 	}
 	diff: u8 = 0
-	for index in 0 ..< len(left) {
+
+	for index in 0..<len(left) {
 		diff |= left[index] ~ right[index]
 	}
+
 	return diff == 0
 }
 
@@ -88,37 +90,41 @@ constant_time_equal :: proc "contextless" (left, right: []u8) -> bool {
 @(optimization_mode = "none")
 is_all_zero :: proc "contextless" (data: []u8) -> bool {
 	acc: u8 = 0
+
 	for value in data {
 		acc |= value
 	}
+
 	return acc == 0
 }
 
 // zero_bytes overwrites data with zeroes without allowing dead-store elimination.
 @(optimization_mode = "none")
 zero_bytes :: proc "contextless" (data: []u8) {
-	for index in 0 ..< len(data) {
+	for index in 0..<len(data) {
 		data[index] = 0
 	}
 }
 
 // sha256_init resets state to the FIPS 180-4 SHA-256 initial vector.
 sha256_init :: proc "contextless" (ctx: ^Sha256_State) {
-	ctx.state = SHA256_INITIAL_STATE
-	ctx.block = {}
-	ctx.block_len = 0
+	ctx.state       = SHA256_INITIAL_STATE
+	ctx.block       = {}
+	ctx.block_len   = 0
 	ctx.total_bytes = 0
 }
 
 @(private)
 sha256_compress :: proc "contextless" (ctx: ^Sha256_State, block: []u8) {
 	w: [64]u32
-	for i in 0 ..< 16 {
+
+	for i in 0..<16 {
 		w[i] = byte_order.read_u32_big_endian(block, i * 4)
 	}
-	for i in 16 ..< 64 {
-		s0 := rotr32(w[i - 15], 7) ~ rotr32(w[i - 15], 18) ~ (w[i - 15] >> 3)
-		s1 := rotr32(w[i - 2], 17) ~ rotr32(w[i - 2], 19) ~ (w[i - 2] >> 10)
+
+	for i in 16..<64 {
+		s0  := rotr32(w[i - 15], 7) ~ rotr32(w[i - 15], 18) ~ (w[i - 15] >> 3)
+		s1  := rotr32(w[i - 2], 17) ~ rotr32(w[i - 2], 19) ~ (w[i - 2] >> 10)
 		w[i] = w[i - 16] + s0 + w[i - 7] + s1
 	}
 
@@ -131,12 +137,12 @@ sha256_compress :: proc "contextless" (ctx: ^Sha256_State, block: []u8) {
 	g := ctx.state[6]
 	h := ctx.state[7]
 
-	for i in 0 ..< 64 {
-		s1 := rotr32(e, 6) ~ rotr32(e, 11) ~ rotr32(e, 25)
-		ch := (e & f) ~ ((~e) & g)
+	for i in 0..<64 {
+		s1    := rotr32(e, 6) ~ rotr32(e, 11) ~ rotr32(e, 25)
+		ch    := (e & f) ~ ((~e) & g)
 		temp1 := h + s1 + ch + SHA256_ROUND_CONSTANTS[i] + w[i]
-		s0 := rotr32(a, 2) ~ rotr32(a, 13) ~ rotr32(a, 22)
-		maj := (a & b) ~ (a & c) ~ (b & c)
+		s0    := rotr32(a, 2) ~ rotr32(a, 13) ~ rotr32(a, 22)
+		maj   := (a & b) ~ (a & c) ~ (b & c)
 		temp2 := s0 + maj
 
 		h = g
@@ -171,16 +177,18 @@ sha256_update :: proc "contextless" (ctx: ^Sha256_State, data: []u8) {
 		take := min(need, len(data))
 		copy(ctx.block[ctx.block_len:], data[:take])
 		ctx.block_len += take
-		offset += take
+		offset        += take
 		if ctx.block_len == SHA256_BLOCK_SIZE {
 			sha256_compress(ctx, ctx.block[:])
 			ctx.block_len = 0
 		}
 	}
+
 	for offset + SHA256_BLOCK_SIZE <= len(data) {
 		sha256_compress(ctx, data[offset:offset + SHA256_BLOCK_SIZE])
 		offset += SHA256_BLOCK_SIZE
 	}
+
 	if offset < len(data) {
 		remaining := len(data) - offset
 		copy(ctx.block[:remaining], data[offset:])
@@ -201,20 +209,25 @@ sha256_final :: proc "contextless" (ctx: ^Sha256_State) -> (out: Digest) {
 	ctx.block[ctx.block_len] = 0x80
 	ctx.block_len += 1
 	if ctx.block_len > SHA256_BLOCK_SIZE - 8 {
-		for i in ctx.block_len ..< SHA256_BLOCK_SIZE {
+		for i in ctx.block_len..<SHA256_BLOCK_SIZE {
 			ctx.block[i] = 0
 		}
+
 		sha256_compress(ctx, ctx.block[:])
 		ctx.block_len = 0
 	}
-	for i in ctx.block_len ..< SHA256_BLOCK_SIZE - 8 {
+
+	for i in ctx.block_len..<SHA256_BLOCK_SIZE - 8 {
 		ctx.block[i] = 0
 	}
+
 	byte_order.write_u64_big_endian(ctx.block[:], SHA256_BLOCK_SIZE - 8, total_bits)
 	sha256_compress(ctx, ctx.block[:])
-	for i in 0 ..< 8 {
+
+	for i in 0..<8 {
 		byte_order.write_u32_big_endian(out[:], i * 4, ctx.state[i])
 	}
+
 	zero_bytes(ctx.block[:])
 	return out
 }
@@ -239,10 +252,12 @@ hmac_sha256_init :: proc "contextless" (ctx: ^Hmac_Sha256_State, key: []u8) {
 	}
 	ipad: [SHA256_BLOCK_SIZE]u8
 	opad: [SHA256_BLOCK_SIZE]u8
-	for i in 0 ..< SHA256_BLOCK_SIZE {
+
+	for i in 0..<SHA256_BLOCK_SIZE {
 		ipad[i] = key_block[i] ~ 0x36
 		opad[i] = key_block[i] ~ 0x5C
 	}
+
 	sha256_init(&ctx.inner)
 	sha256_update(&ctx.inner, ipad[:])
 	sha256_init(&ctx.outer)
@@ -279,13 +294,15 @@ gf_mul :: proc "contextless" (a_in, b_in: u8) -> u8 {
 	a := a_in
 	b := b_in
 	product: u8 = 0
-	for _ in 0 ..< 8 {
-		mask := u8(0) - (b & 1)
+
+	for _ in 0..<8 {
+		mask    := u8(0) - (b & 1)
 		product ~= a & mask
-		high := u8(0) - ((a >> 7) & 1)
-		a = (a << 1) ~ (0x1B & high)
-		b >>= 1
+		high    := u8(0) - ((a >> 7) & 1)
+		a        = (a << 1) ~ (0x1B & high)
+		b      >>= 1
 	}
+
 	return product
 }
 
@@ -300,27 +317,28 @@ gf_xtime :: #force_inline proc "contextless" (a: u8) -> u8 {
 // map so no secret-indexed cache table exists.
 @(private)
 aes_sbox :: proc "contextless" (x: u8) -> u8 {
-	a2 := gf_mul(x, x)
-	a3 := gf_mul(a2, x)
-	a6 := gf_mul(a3, a3)
-	a12 := gf_mul(a6, a6)
-	a15 := gf_mul(a12, a3)
-	a30 := gf_mul(a15, a15)
-	a60 := gf_mul(a30, a30)
+	a2   := gf_mul(x, x)
+	a3   := gf_mul(a2, x)
+	a6   := gf_mul(a3, a3)
+	a12  := gf_mul(a6, a6)
+	a15  := gf_mul(a12, a3)
+	a30  := gf_mul(a15, a15)
+	a60  := gf_mul(a30, a30)
 	a120 := gf_mul(a60, a60)
 	a240 := gf_mul(a120, a120)
 	a252 := gf_mul(a240, a12)
-	inv := gf_mul(a252, a2)
+	inv  := gf_mul(a252, a2)
 	return inv ~ rotl8(inv, 1) ~ rotl8(inv, 2) ~ rotl8(inv, 3) ~ rotl8(inv, 4) ~ 0x63
 }
 
 @(private, rodata)
-AES_RCON := [10]u8{0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36}
+AES_RCON := [10]u8 {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36}
 
 @(private)
 aes128_expand_key :: proc "contextless" (key: [AES128_KEY_SIZE]u8) -> (round_keys: [11][AES128_BLOCK_SIZE]u8) {
 	round_keys[0] = key
-	for round in 1 ..= AES128_ROUNDS {
+
+	for round in 1..=AES128_ROUNDS {
 		prev := round_keys[round - 1]
 		cur: [AES128_BLOCK_SIZE]u8
 		// RotWord + SubWord + Rcon on the final 4-byte word of the previous key.
@@ -328,11 +346,14 @@ aes128_expand_key :: proc "contextless" (key: [AES128_KEY_SIZE]u8) -> (round_key
 		cur[1] = prev[1] ~ aes_sbox(prev[14])
 		cur[2] = prev[2] ~ aes_sbox(prev[15])
 		cur[3] = prev[3] ~ aes_sbox(prev[12])
-		for i in 4 ..< 16 {
+
+		for i in 4..<16 {
 			cur[i] = prev[i] ~ cur[i - 4]
 		}
+
 		round_keys[round] = cur
 	}
+
 	return round_keys
 }
 
@@ -341,59 +362,63 @@ aes128_expand_key :: proc "contextless" (key: [AES128_KEY_SIZE]u8) -> (round_key
 aes128_encrypt_block :: proc "contextless" (key: [AES128_KEY_SIZE]u8, input: [AES128_BLOCK_SIZE]u8) -> [AES128_BLOCK_SIZE]u8 {
 	round_keys := aes128_expand_key(key)
 	state: [AES128_BLOCK_SIZE]u8
-	for i in 0 ..< 16 {
+
+	for i in 0..<16 {
 		state[i] = input[i] ~ round_keys[0][i]
 	}
 
-	for round in 1 ..= AES128_ROUNDS {
+	for round in 1..=AES128_ROUNDS {
 		// SubBytes
-		for i in 0 ..< 16 {
+		for i in 0..<16 {
 			state[i] = aes_sbox(state[i])
 		}
+
 		// ShiftRows (column-major AES state)
-		t1 := state[1]
-		state[1] = state[5]
-		state[5] = state[9]
-		state[9] = state[13]
+		t1       := state[1]
+		state[1]  = state[5]
+		state[5]  = state[9]
+		state[9]  = state[13]
 		state[13] = t1
 
-		t2 := state[2]
-		t6 := state[6]
-		state[2] = state[10]
-		state[6] = state[14]
+		t2       := state[2]
+		t6       := state[6]
+		state[2]  = state[10]
+		state[6]  = state[14]
 		state[10] = t2
 		state[14] = t6
 
-		t15 := state[15]
+		t15      := state[15]
 		state[15] = state[11]
 		state[11] = state[7]
-		state[7] = state[3]
-		state[3] = t15
+		state[7]  = state[3]
+		state[3]  = t15
 
 		// MixColumns (omitted on final round)
 		if round < AES128_ROUNDS {
-			for col in 0 ..< 4 {
+			for col in 0..<4 {
 				base := col * 4
-				s0 := state[base + 0]
-				s1 := state[base + 1]
-				s2 := state[base + 2]
-				s3 := state[base + 3]
-				all := s0 ~ s1 ~ s2 ~ s3
+				s0   := state[base + 0]
+				s1   := state[base + 1]
+				s2   := state[base + 2]
+				s3   := state[base + 3]
+				all  := s0 ~ s1 ~ s2 ~ s3
 				state[base + 0] = s0 ~ all ~ gf_xtime(s0 ~ s1)
 				state[base + 1] = s1 ~ all ~ gf_xtime(s1 ~ s2)
 				state[base + 2] = s2 ~ all ~ gf_xtime(s2 ~ s3)
 				state[base + 3] = s3 ~ all ~ gf_xtime(s3 ~ s0)
 			}
 		}
+
 		// AddRoundKey
-		for i in 0 ..< 16 {
+		for i in 0..<16 {
 			state[i] ~= round_keys[round][i]
 		}
 	}
 
-	for r in 0 ..< 11 {
+	for r in 0..<11 {
 		zero_bytes(round_keys[r][:])
 	}
+
 	return state
 }
 
@@ -402,18 +427,22 @@ aes128_encrypt_block :: proc "contextless" (key: [AES128_KEY_SIZE]u8, input: [AE
 // Caller ensures len(ciphertext) >= len(plaintext).
 aes128_cfb_encrypt :: proc "contextless" (key: [AES128_KEY_SIZE]u8, iv: [AES128_BLOCK_SIZE]u8, plaintext: []u8, ciphertext: []u8) {
 	feedback := iv
-	offset := 0
+	offset   := 0
+
 	for offset < len(plaintext) {
 		keystream := aes128_encrypt_block(key, feedback)
-		chunk := min(AES128_BLOCK_SIZE, len(plaintext) - offset)
-		for i in 0 ..< chunk {
+		chunk     := min(AES128_BLOCK_SIZE, len(plaintext) - offset)
+
+		for i in 0..<chunk {
 			cipher_byte := plaintext[offset + i] ~ keystream[i]
 			ciphertext[offset + i] = cipher_byte
 			feedback[i] = cipher_byte
 		}
+
 		zero_bytes(keystream[:])
 		offset += chunk
 	}
+
 	zero_bytes(feedback[:])
 }
 
@@ -421,17 +450,21 @@ aes128_cfb_encrypt :: proc "contextless" (key: [AES128_KEY_SIZE]u8, iv: [AES128_
 // Caller ensures len(plaintext) >= len(ciphertext). Supports in-place operation.
 aes128_cfb_decrypt :: proc "contextless" (key: [AES128_KEY_SIZE]u8, iv: [AES128_BLOCK_SIZE]u8, ciphertext: []u8, plaintext: []u8) {
 	feedback := iv
-	offset := 0
+	offset   := 0
+
 	for offset < len(ciphertext) {
 		keystream := aes128_encrypt_block(key, feedback)
-		chunk := min(AES128_BLOCK_SIZE, len(ciphertext) - offset)
-		for i in 0 ..< chunk {
+		chunk     := min(AES128_BLOCK_SIZE, len(ciphertext) - offset)
+
+		for i in 0..<chunk {
 			cipher_byte := ciphertext[offset + i]
 			plaintext[offset + i] = cipher_byte ~ keystream[i]
 			feedback[i] = cipher_byte
 		}
+
 		zero_bytes(keystream[:])
 		offset += chunk
 	}
+
 	zero_bytes(feedback[:])
 }

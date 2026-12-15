@@ -26,55 +26,55 @@ Registered_Lexicon :: struct {
 // destroyed completely on exit(). Nothing is installed globally and the
 // principal's applied plan is never modified.
 Child_Console_Context :: struct {
-	active:                     bool,
-	console_id:                 u64,
-	parent_console_id:          u64,
-	depth:                      u32,
-	principal:                  u64,
-	lexicon_tree_hash:          blake3.Hash,
-	spec_hash:                  blake3.Hash,
+	active:     bool,
+	console_id: u64,
+	parent_console_id: u64,
+	depth:     u32,
+	principal: u64,
+	lexicon_tree_hash: blake3.Hash,
+	spec_hash:         blake3.Hash,
 	applied_plan_hash_snapshot: blake3.Hash,
-	consent_verified:           bool,
-	module_count:               u32,
-	modules:                    [pr.MAX_DEVELOPMENT_MODULES]pr.Lexicon_Development_Module,
-	store_count:                u32,
-	stores:                     [pr.MAX_DEVELOPMENT_STORES]pr.Lexicon_Development_Store,
+	consent_verified: bool,
+	module_count:     u32,
+	modules:     [pr.MAX_DEVELOPMENT_MODULES]pr.Lexicon_Development_Module,
+	store_count: u32,
+	stores:      [pr.MAX_DEVELOPMENT_STORES]pr.Lexicon_Development_Store,
 }
 
 // Teardown report returned by exit(): lists every temporary module connection
 // and store share revoked and identifies the parent console restored.
 Exit_Teardown_Report :: struct {
-	exited_console_id:          u64,
-	restored_parent_id:         u64,
-	restored_depth:             u32,
-	principal:                  u64,
+	exited_console_id:  u64,
+	restored_parent_id: u64,
+	restored_depth:     u32,
+	principal: u64,
 	applied_plan_hash_snapshot: blake3.Hash,
 	revoked_module_count:       u32,
-	revoked_modules:            [pr.MAX_DEVELOPMENT_MODULES]pr.Lexicon_Development_Module,
-	revoked_store_count:        u32,
-	revoked_stores:             [pr.MAX_DEVELOPMENT_STORES]pr.Lexicon_Development_Store,
+	revoked_modules:     [pr.MAX_DEVELOPMENT_MODULES]pr.Lexicon_Development_Module,
+	revoked_store_count: u32,
+	revoked_stores:      [pr.MAX_DEVELOPMENT_STORES]pr.Lexicon_Development_Store,
 }
 
 // Aggregate counters for status inspection.
 Lexicons_Counters :: struct {
-	total_updates:         u64,
-	total_enters:          u64,
-	total_exits:           u64,
-	active_consoles:       u64,
-	total_refusals:        u64,
-	max_depth_reached:     u64,
+	total_updates:     u64,
+	total_enters:      u64,
+	total_exits:       u64,
+	active_consoles:   u64,
+	total_refusals:    u64,
+	max_depth_reached: u64,
 	total_revoked_modules: u64,
 	total_revoked_stores:  u64,
 }
 
 // Complete fixed-capacity state of the lexicons service engine.
 Lexicons_State :: struct {
-	initialized:          bool,
+	initialized: bool,
 	trusted_display_slot: u32,
 	next_console_id:      u64,
-	consoles:             [MAX_ACTIVE_CONSOLES]Child_Console_Context,
-	lexicons:             [MAX_REGISTERED_LEXICONS]Registered_Lexicon,
-	counters:             Lexicons_Counters,
+	consoles: [MAX_ACTIVE_CONSOLES]Child_Console_Context,
+	lexicons: [MAX_REGISTERED_LEXICONS]Registered_Lexicon,
+	counters: Lexicons_Counters,
 }
 
 // state_init resets state, binds the trusted Display role holder slot used to
@@ -83,7 +83,7 @@ state_init :: proc "contextless" (state: ^Lexicons_State, trusted_display_slot: 
 	state^ = {}
 	state.initialized = true
 	state.trusted_display_slot = trusted_display_slot
-	state.next_console_id = 1
+	state.next_console_id      = 1
 }
 
 @(private)
@@ -91,11 +91,13 @@ bytes_equal :: proc "contextless" (first, second: []u8) -> bool {
 	if len(first) != len(second) {
 		return false
 	}
-	for index in 0 ..< len(first) {
+
+	for index in 0..<len(first) {
 		if first[index] != second[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -116,11 +118,13 @@ register_lexicon_check :: proc "contextless" (state: ^Lexicons_State, decl: ^pr.
 		return .Zero_Hash
 	}
 	name_slice := decl.name_bytes[:decl.name_length]
+
 	for &slot in state.lexicons {
 		if !slot.active || bytes_equal(slot.declaration.name_bytes[:slot.declaration.name_length], name_slice) {
 			return .None
 		}
 	}
+
 	return .Lexicon_Limit_Reached
 }
 
@@ -134,18 +138,21 @@ register_lexicon :: proc "contextless" (state: ^Lexicons_State, decl: ^pr.Lexico
 		return .Unknown_Lexicon
 	}
 	all_zero := true
+
 	for b in decl.lexicon_tree_hash {
 		if b != 0 {
 			all_zero = false
 			break
 		}
 	}
+
 	if all_zero {
 		state.counters.total_refusals += 1
 		return .Zero_Hash
 	}
 	name_slice := decl.name_bytes[:decl.name_length]
-	free_idx := -1
+	free_idx   := -1
+
 	for &slot, idx in state.lexicons {
 		if slot.active {
 			if bytes_equal(slot.declaration.name_bytes[:slot.declaration.name_length], name_slice) {
@@ -156,6 +163,7 @@ register_lexicon :: proc "contextless" (state: ^Lexicons_State, decl: ^pr.Lexico
 			free_idx = idx
 		}
 	}
+
 	if free_idx < 0 {
 		state.counters.total_refusals += 1
 		return .Lexicon_Limit_Reached
@@ -166,15 +174,17 @@ register_lexicon :: proc "contextless" (state: ^Lexicons_State, decl: ^pr.Lexico
 
 // lookup_lexicon finds a registered Lexicon_Declaration by exact name.
 lookup_lexicon :: proc "contextless" (state: ^Lexicons_State, name: string) -> (decl: pr.Lexicon_Declaration, found: bool) {
-	raw := transmute([]u8)name
+	raw := transmute([]u8) name
 	if len(raw) == 0 || len(raw) > pr.MAX_ENTRY_NAME_BYTES {
 		return {}, false
 	}
+
 	for &slot in state.lexicons {
 		if slot.active && bytes_equal(slot.declaration.name_bytes[:slot.declaration.name_length], raw) {
 			return slot.declaration, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -183,11 +193,13 @@ find_console_slot :: proc "contextless" (state: ^Lexicons_State, console_id: u64
 	if console_id == 0 {
 		return -1
 	}
+
 	for &slot, idx in state.consoles {
 		if slot.active && slot.console_id == console_id {
 			return idx
 		}
 	}
+
 	return -1
 }
 
@@ -262,12 +274,14 @@ enter_lexicon :: proc "contextless" (
 	}
 
 	slot_index := -1
+
 	for &slot, idx in state.consoles {
 		if !slot.active {
 			slot_index = idx
 			break
 		}
 	}
+
 	if slot_index < 0 {
 		state.counters.total_refusals += 1
 		return {}, .Console_Limit_Reached
@@ -276,20 +290,20 @@ enter_lexicon :: proc "contextless" (
 	id := state.next_console_id
 	state.next_console_id += 1
 	ctx = {
-		active            = true,
-		console_id        = id,
+		active     = true,
+		console_id = id,
 		parent_console_id = spec.parent_console_id,
-		depth             = depth,
-		principal         = spec.principal,
+		depth     = depth,
+		principal = spec.principal,
 		lexicon_tree_hash = spec.lexicon_tree_hash,
 		spec_hash         = spec_hash,
 		module_count      = spec.module_count,
-		modules           = spec.modules,
-		store_count       = spec.store_count,
-		stores            = spec.stores,
+		modules     = spec.modules,
+		store_count = spec.store_count,
+		stores      = spec.stores,
 	}
-	state.consoles[slot_index] = ctx
-	state.counters.total_enters += 1
+	state.consoles[slot_index]      = ctx
+	state.counters.total_enters    += 1
 	state.counters.active_consoles += 1
 	if u64(depth) > state.counters.max_depth_reached {
 		state.counters.max_depth_reached = u64(depth)
@@ -300,10 +314,10 @@ enter_lexicon :: proc "contextless" (
 // The service owns this receipt. Only the trusted display connection can
 // supply the decision. No caller sends a receipt through the service ring.
 Nested_Consent :: struct {
-	parent: u64,
+	parent:    u64,
 	principal: u64,
 	spec_hash: blake3.Hash,
-	decision: pr.Plan_Display_Decision,
+	decision:  pr.Plan_Display_Decision,
 }
 
 // enter_lexicon_session opens a bounded, isolated child lexicon console from
@@ -332,7 +346,7 @@ enter_lexicon_session :: proc "contextless" (
 	}
 
 	depth := u32(1)
-	effective_stores := session_stores
+	effective_stores  := session_stores
 	effective_modules := session_modules
 	if spec.parent_console_id != 0 {
 		parent_idx := find_console_slot(state, spec.parent_console_id)
@@ -346,7 +360,7 @@ enter_lexicon_session :: proc "contextless" (
 			return {}, {}, .Nesting_Depth_Exceeded
 		}
 		depth = parent.depth + 1
-		effective_stores = parent.stores[:parent.store_count]
+		effective_stores  = parent.stores[:parent.store_count]
 		effective_modules = parent.modules[:parent.module_count]
 	}
 
@@ -358,7 +372,7 @@ enter_lexicon_session :: proc "contextless" (
 
 	if nested != nil {
 		if !diff.needs_consent || receipt.decision != .Accepted || receipt.parent == 0 ||
-		   receipt.parent != spec.parent_console_id || receipt.principal != spec.principal || receipt.spec_hash != diff.spec_hash {
+		receipt.parent != spec.parent_console_id || receipt.principal != spec.principal || receipt.spec_hash != diff.spec_hash {
 			state.counters.total_refusals += 1
 			return {}, diff, .Untrusted_Consent
 		}
@@ -371,12 +385,14 @@ enter_lexicon_session :: proc "contextless" (
 	}
 
 	slot_index := -1
+
 	for &slot, idx in state.consoles {
 		if !slot.active {
 			slot_index = idx
 			break
 		}
 	}
+
 	if slot_index < 0 {
 		state.counters.total_refusals += 1
 		return {}, diff, .Console_Limit_Reached
@@ -385,22 +401,22 @@ enter_lexicon_session :: proc "contextless" (
 	id := state.next_console_id
 	state.next_console_id += 1
 	ctx = {
-		active                     = true,
-		console_id                 = id,
-		parent_console_id          = spec.parent_console_id,
-		depth                      = depth,
-		principal                  = spec.principal,
-		lexicon_tree_hash          = spec.lexicon_tree_hash,
-		spec_hash                  = diff.spec_hash,
+		active     = true,
+		console_id = id,
+		parent_console_id = spec.parent_console_id,
+		depth     = depth,
+		principal = spec.principal,
+		lexicon_tree_hash = spec.lexicon_tree_hash,
+		spec_hash         = diff.spec_hash,
 		applied_plan_hash_snapshot = applied_plan_hash,
-		consent_verified           = diff.needs_consent,
-		module_count               = spec.module_count,
-		modules                    = spec.modules,
-		store_count                = spec.store_count,
-		stores                     = spec.stores,
+		consent_verified = diff.needs_consent,
+		module_count     = spec.module_count,
+		modules     = spec.modules,
+		store_count = spec.store_count,
+		stores      = spec.stores,
 	}
-	state.consoles[slot_index] = ctx
-	state.counters.total_enters += 1
+	state.consoles[slot_index]      = ctx
+	state.counters.total_enters    += 1
 	state.counters.active_consoles += 1
 	if u64(depth) > state.counters.max_depth_reached {
 		state.counters.max_depth_reached = u64(depth)
@@ -449,6 +465,7 @@ exit_lexicon_with_report :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, .Unknown_Console
 	}
+
 	for &other in state.consoles {
 		if other.active && other.parent_console_id == console_id {
 			state.counters.total_refusals += 1
@@ -458,15 +475,15 @@ exit_lexicon_with_report :: proc "contextless" (
 
 	slot := &state.consoles[idx]
 	report = {
-		exited_console_id          = slot.console_id,
-		restored_parent_id         = slot.parent_console_id,
-		restored_depth             = slot.depth > 0 ? slot.depth - 1 : 0,
-		principal                  = slot.principal,
+		exited_console_id  = slot.console_id,
+		restored_parent_id = slot.parent_console_id,
+		restored_depth     = slot.depth > 0 ?slot.depth - 1: 0,
+		principal = slot.principal,
 		applied_plan_hash_snapshot = slot.applied_plan_hash_snapshot,
 		revoked_module_count       = slot.module_count,
-		revoked_modules            = slot.modules,
-		revoked_store_count        = slot.store_count,
-		revoked_stores             = slot.stores,
+		revoked_modules     = slot.modules,
+		revoked_store_count = slot.store_count,
+		revoked_stores      = slot.stores,
 	}
 	slot^ = {}
 	if state.counters.active_consoles > 0 {
@@ -474,7 +491,7 @@ exit_lexicon_with_report :: proc "contextless" (
 	}
 	state.counters.total_exits += 1
 	state.counters.total_revoked_modules += u64(report.revoked_module_count)
-	state.counters.total_revoked_stores += u64(report.revoked_store_count)
+	state.counters.total_revoked_stores  += u64(report.revoked_store_count)
 	return report, .None
 }
 
@@ -493,17 +510,19 @@ exit_current_lexicon :: proc "contextless" (
 	state: ^Lexicons_State,
 	principal: u64,
 ) -> (report: Exit_Teardown_Report, refusal: pr.Lexicon_Refusal) {
-	best_id := u64(0)
+	best_id    := u64(0)
 	best_depth := u32(0)
+
 	for &slot in state.consoles {
 		if !slot.active || slot.principal != principal {
 			continue
 		}
 		if slot.depth > best_depth || (slot.depth == best_depth && slot.console_id > best_id) {
 			best_depth = slot.depth
-			best_id = slot.console_id
+			best_id    = slot.console_id
 		}
 	}
+
 	if best_id == 0 {
 		state.counters.total_refusals += 1
 		return {}, .No_Active_Console
@@ -514,19 +533,21 @@ exit_current_lexicon :: proc "contextless" (
 // active_console_for_principal returns the innermost active child console of
 // principal, or found = false when principal is at the root console.
 active_console_for_principal :: proc "contextless" (state: ^Lexicons_State, principal: u64) -> (ctx: Child_Console_Context, found: bool) {
-	best_idx := -1
+	best_idx   := -1
 	best_depth := u32(0)
-	best_id := u64(0)
+	best_id    := u64(0)
+
 	for &slot, idx in state.consoles {
 		if !slot.active || slot.principal != principal {
 			continue
 		}
 		if slot.depth > best_depth || (slot.depth == best_depth && slot.console_id > best_id) {
 			best_depth = slot.depth
-			best_id = slot.console_id
-			best_idx = idx
+			best_id    = slot.console_id
+			best_idx   = idx
 		}
 	}
+
 	if best_idx < 0 {
 		return {}, false
 	}
@@ -537,11 +558,13 @@ active_console_for_principal :: proc "contextless" (state: ^Lexicons_State, prin
 // consoles currently open for principal.
 active_console_count_for_principal :: proc "contextless" (state: ^Lexicons_State, principal: u64) -> u32 {
 	count := u32(0)
+
 	for &slot in state.consoles {
 		if slot.active && slot.principal == principal {
 			count += 1
 		}
 	}
+
 	return count
 }
 

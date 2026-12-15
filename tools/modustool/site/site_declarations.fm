@@ -28,17 +28,17 @@ SITE_DECLARATION_SHORTEST_NAME_IN_CODE :: 3
 // The value kind of each kind of declaration: its icon and its color.
 site_declaration_value_kinds := [build.Declaration_Kind]value_kinds.Value_Kind {
 	.Procedure = .Procedure,
-	.Type      = .Type,
-	.Constant  = .Constant,
-	.Variable  = .Variable,
+	.Type = .Type,
+	.Constant = .Constant,
+	.Variable = .Variable,
 }
 
 // What became of the code spans that name a declaration, for the summary of
 // the command: a stale name in a guide is then seen.
 Site_Declaration_Span_Counts :: struct {
-	linked:          int,
-	ambiguous:       int,
-	not_found:       int,
+	linked:    int,
+	ambiguous: int,
+	not_found: int,
 	first_ambiguous: [SITE_DECLARATION_FIRST_LISTED]string,
 	first_not_found: [SITE_DECLARATION_FIRST_LISTED]string,
 }
@@ -61,14 +61,18 @@ site_context_folders :: proc(index: ^build.Declaration_Index, text: string) -> [
 		return rt.arr_slice(&folders)
 	}
 	start := 0
+
 	for start < len(text) {
 		for start < len(text) && rt.str_index_byte(" `()[],;\"'*", text[start]) >= 0 {
 			start += 1
 		}
+
 		end := start
+
 		for end < len(text) && rt.str_index_byte(" `()[],;\"'*", text[end]) < 0 {
 			end += 1
 		}
+
 		word := rt.str_trim_right(text[start:end], ".:")
 		if colon := rt.str_index_byte(word, ':'); colon > 0 {
 			word = word[:colon]
@@ -84,6 +88,7 @@ site_context_folders :: proc(index: ^build.Declaration_Index, text: string) -> [
 		}
 		start = end
 	}
+
 	return rt.arr_slice(&folders)
 }
 
@@ -93,7 +98,7 @@ site_declaration_count :: proc(site: ^Site, resolution: build.Declaration_Resolu
 	counts := &site.declaration_spans
 	// A span is listed once, among the first ones.
 	listed :: proc(list: ^[SITE_DECLARATION_FIRST_LISTED]string, entry: string) {
-		for slot in 0 ..< SITE_DECLARATION_FIRST_LISTED {
+		for slot in 0..<SITE_DECLARATION_FIRST_LISTED {
 			if list[slot] == entry {
 				return
 			}
@@ -122,14 +127,16 @@ site_declaration_count :: proc(site: ^Site, resolution: build.Declaration_Resolu
 // found, with the first ones of the last two. A name that is not found does
 // not stop the command: many spans are words of a log or of a command.
 site_declaration_summary :: proc(site: ^Site) -> []string {
-	lines := rt.arr_make(string)
-	index := &site.declarations
+	lines  := rt.arr_make(string)
+	index  := &site.declarations
 	counts := site.declaration_spans
 	by_kind: [build.Declaration_Kind]int
 	decls := rt.arr_slice(&index.declarations)
+
 	for declaration in decls {
 		by_kind[declaration.kind] += 1
 	}
+
 	pb := rt.sb_make()
 	rt.sb_write_int(&pb, len(decls))
 	rt.sb_write(&pb, " declarations of the sources: ")
@@ -150,11 +157,13 @@ site_declaration_summary :: proc(site: ^Site) -> []string {
 	rt.arr_push(&lines, rt.sb_str(&pb))
 	first :: proc(list: [SITE_DECLARATION_FIRST_LISTED]string) -> string {
 		parts := rt.arr_make(string)
+
 		for item in list {
 			if item != "" {
 				rt.arr_push(&parts, item)
 			}
 		}
+
 		return rt.str_join(rt.arr_slice(&parts), "; ")
 	}
 	sb := rt.sb_make()
@@ -185,16 +194,19 @@ site_declaration_export_page :: proc(site: ^Site, declaration: build.Indexed_Dec
 	if declaration.kind != .Procedure {
 		return ""
 	}
+
 	for item in site.reference.modules {
 		if item.build.source != declaration.folder {
 			continue
 		}
+
 		for export in item.description.exports {
 			if export.name == declaration.name {
 				return foundation.join(item.page, "#export-", foundation.text_slug(export.name))
 			}
 		}
 	}
+
 	return ""
 }
 
@@ -227,7 +239,7 @@ site_declaration_type_key :: proc(site: ^Site, declaration: build.Indexed_Declar
 // card the script opens when the pointer rests on it or the focus reaches
 // it. With no script the link works and no card opens.
 site_declaration_reference :: proc(site: ^Site, b: ^strings.Builder, from_page, code: string, place: int) {
-	decls := rt.arr_slice(&site.declarations.declarations)
+	decls       := rt.arr_slice(&site.declarations.declarations)
 	declaration := decls[place]
 	if key := site_declaration_type_key(site, declaration); key != "" {
 		site_type_reference(site, b, key, code, true)
@@ -250,7 +262,7 @@ site_declaration_reference :: proc(site: ^Site, b: ^strings.Builder, from_page, 
 // code as a link to its declaration, with no card: the link is enough
 // inside an expression.
 site_declaration_link_in_code :: proc(site: ^Site, b: ^strings.Builder, from_page, text: string, class: Site_Code_Class, place: int) {
-	decls := rt.arr_slice(&site.declarations.declarations)
+	decls       := rt.arr_slice(&site.declarations.declarations)
 	declaration := decls[place]
 	rt.sb_write(b, "<a class=\"declaration-link\" href=\"")
 	foundation.html_escape(b, site_declaration_address(site, from_page, declaration))
@@ -268,7 +280,7 @@ site_declaration_link_in_code :: proc(site: ^Site, b: ^strings.Builder, from_pag
 }
 
 // The commands that start a code span of a shell: such a span is not Formula/Odin.
-SITE_COMMAND_NAMES :: [42]string{"modustool", "nix", "formula", "odin", "git", "gh", "qemu-system-x86_64", "qemu-img", "cargo", "make", "sh", "bash", "fish", "cd", "ls", "cat", "curl", "ssh", "sudo", "rm", "cp", "mv", "mkdir", "echo", "grep", "rg", "objdump", "readelf", "llvm-objdump", "swtpm", "sbsign", "openssl", "python", "node", "zstd", "sha256sum", "dd", "printf", "basenc", "sops", "lsblk", "sync"}
+SITE_COMMAND_NAMES :: [42]string {"modustool", "nix", "formula", "odin", "git", "gh", "qemu-system-x86_64", "qemu-img", "cargo", "make", "sh", "bash", "fish", "cd", "ls", "cat", "curl", "ssh", "sudo", "rm", "cp", "mv", "mkdir", "echo", "grep", "rg", "objdump", "readelf", "llvm-objdump", "swtpm", "sbsign", "openssl", "python", "node", "zstd", "sha256sum", "dd", "printf", "basenc", "sops", "lsblk", "sync"}
 
 // site_code_span_is_odin tells whether a code span that is not a single
 // name is a fragment of Formula/Odin that the site colors. The test leaves a span
@@ -294,15 +306,18 @@ site_code_span_is_odin :: proc(code: string) -> bool {
 		first_word = text[:space]
 	}
 	commands := SITE_COMMAND_NAMES
+
 	for command in commands {
 		if first_word == command {
 			return false
 		}
 	}
+
 	if rt.str_has_prefix(text, "./") || rt.str_has_prefix(text, "/") {
 		return false
 	}
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		if text[index] == '/' && index > 0 && index + 1 < len(text) && text[index - 1] != ' ' && text[index + 1] != ' ' {
 			return false
 		}
@@ -312,12 +327,15 @@ site_code_span_is_odin :: proc(code: string) -> bool {
 			return false
 		}
 	}
+
 	labels := 0
-	for index in 1 ..< len(text) {
+
+	for index in 1..<len(text) {
 		if text[index] == ':' && index + 1 < len(text) && text[index + 1] == ' ' && foundation.is_word_byte(text[index - 1]) {
 			labels += 1
 		}
 	}
+
 	if labels >= 2 {
 		return false
 	}
@@ -336,6 +354,7 @@ site_code_span_is_odin :: proc(code: string) -> bool {
 		return false
 	}
 	has_code_part := false
+
 	for token, index in tokens {
 		if token.kind == .Comment {
 			return false
@@ -355,6 +374,7 @@ site_code_span_is_odin :: proc(code: string) -> bool {
 		// An extension after a name and a period is a file: "build.sh".
 		if token.kind == .Ident && index >= 2 && tokens[index - 1].kind == .Punct && text[tokens[index - 1].start:tokens[index - 1].end] == "." && tokens[index - 1].start == tokens[index - 2].end {
 			extensions := build.SPAN_FILE_EXTENSIONS
+
 			for extension in extensions {
 				if tok_text == extension && token.end == len(text) {
 					return false
@@ -362,6 +382,7 @@ site_code_span_is_odin :: proc(code: string) -> bool {
 			}
 		}
 	}
+
 	return has_code_part
 }
 
@@ -392,7 +413,7 @@ site_declaration_code_span :: proc(site: ^Site, b: ^strings.Builder, from_page, 
 	if !site_code_span_is_odin(code) {
 		return false
 	}
-	links := Site_Code_Links{site = site, from_page = from_page, context_folders = context_folders}
+	links := Site_Code_Links {site = site, from_page = from_page, context_folders = context_folders}
 	rt.sb_write(b, "<code class=\"code-inline\">")
 	if !site_code_odin(site, b, code, "", &links) {
 		foundation.html_escape(b, code)
@@ -406,7 +427,8 @@ site_declaration_code_span :: proc(site: ^Site, b: ^strings.Builder, from_page, 
 // first link to it, at the end of the text, as the type cards.
 site_declaration_cards_html :: proc(site: ^Site, from_page, body: string) -> string {
 	seen := rt.map_str_make(bool)
-	b := rt.sb_make()
+	b    := rt.sb_make()
+
 	for id in site_attribute_values(body, "data-declaration-card=\"") {
 		if rt.map_str_has(&seen, id) || !rt.str_has_prefix(id, SITE_DECLARATION_CARD_PREFIX) {
 			continue
@@ -421,6 +443,7 @@ site_declaration_cards_html :: proc(site: ^Site, from_page, body: string) -> str
 		}
 		site_declaration_card_write(site, &b, from_page, place)
 	}
+
 	if rt.sb_len(&b) > 0 {
 		rt.sb_write(&b, "</div>\n")
 	}
@@ -431,9 +454,9 @@ site_declaration_cards_html :: proc(site: ^Site, from_page, body: string) -> str
 // as the link to it, its kind and its package, its one line colored, the
 // first sentence of its comment, and its file and line.
 site_declaration_card_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string, place: int) {
-	decls := rt.arr_slice(&site.declarations.declarations)
+	decls       := rt.arr_slice(&site.declarations.declarations)
 	declaration := decls[place]
-	id := site_declaration_card_id(place)
+	id      := site_declaration_card_id(place)
 	address := site_declaration_address(site, from_page, declaration)
 	rt.sb_write(b, "<div class=\"declaration-card\" id=\"")
 	rt.sb_write(b, id)

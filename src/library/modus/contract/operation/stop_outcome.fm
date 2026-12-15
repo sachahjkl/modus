@@ -18,10 +18,10 @@
 // Example: `system.stop(.Done)` at the end of the work gives the cause
 // `Itself` and the outcome `Done`.
 Stop_Outcome :: enum u32 {
-	None               = 0, // No outcome: the process did not stop itself, or it runs.
-	Done               = 1, // The work is finished. Not 0: a zeroed word or a forgotten argument must not claim a finished work.
-	Failed             = 2, // The work could not be done. The cause is in its log.
-	Refused            = 3, // Its input, its arguments or its context were refused: no fault of the process.
+	None    = 0, // No outcome: the process did not stop itself, or it runs.
+	Done    = 1, // The work is finished. Not 0: a zeroed word or a forgotten argument must not claim a finished work.
+	Failed  = 2, // The work could not be done. The cause is in its log.
+	Refused = 3, // Its input, its arguments or its context were refused: no fault of the process.
 	Stopped_On_Request = 4, // A call or an event asked it to stop, and it stopped cleanly.
 }
 
@@ -29,10 +29,10 @@ Stop_Outcome :: enum u32 {
 // of a line. A reader compares the enum, never the text. The array is
 // whole, so the compiler refuses a member with no text.
 STOP_OUTCOME_TEXTS := [Stop_Outcome]string {
-	.None               = "no outcome",
-	.Done               = "done",
-	.Failed             = "failed",
-	.Refused            = "refused",
+	.None = "no outcome",
+	.Done = "done",
+	.Failed = "failed",
+	.Refused = "refused",
 	.Stopped_On_Request = "stopped on request",
 }
 

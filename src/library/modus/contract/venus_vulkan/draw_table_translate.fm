@@ -44,64 +44,64 @@ DRAW_TABLE_VERTEX_ATTRIBUTES := [3]Vertex_Attribute {
 // The blend of the 2D pipeline: straight alpha over the target, as the
 // processor back end blends.
 DRAW_TABLE_BLEND :: Color_Blend {
-	enabled                  = true,
+	enabled = true,
 	source_color_factor      = .Source_Alpha,
 	destination_color_factor = .One_Minus_Source_Alpha,
-	color_operation          = .Add,
-	source_alpha_factor      = .One,
+	color_operation     = .Add,
+	source_alpha_factor = .One,
 	destination_alpha_factor = .One_Minus_Source_Alpha,
-	alpha_operation          = .Add,
+	alpha_operation = .Add,
 }
 
 // The target of a draw table on the GPU: the objects, the surface, and what
 // the render pass does with the contents of the last frame.
 Draw_Table_Venus_Target :: struct {
-	objects:             Translation_Objects,
-	surface_width:       u32,
-	surface_height:      u32,
-	format:              Format,
+	objects:        Translation_Objects,
+	surface_width:  u32,
+	surface_height: u32,
+	format:         Format,
 	// The sizes of the vertex and the index buffers of the GPU.
 	vertex_buffer_bytes: u64,
 	index_buffer_bytes:  u64,
 	// Clear: the frame starts from clear_color. Load: the frame starts from
 	// the last frame, which the readback left in TRANSFER_SRC_OPTIMAL.
-	load_op:             webgpu_subset.Load_Op,
-	clear_color:         webgpu_subset.Clear_Color,
-	has_damage_rect:     bool,
-	damage_rect:         webgpu_subset.Pixel_Rect,
+	load_op:         webgpu_subset.Load_Op,
+	clear_color:     webgpu_subset.Clear_Color,
+	has_damage_rect: bool,
+	damage_rect:     webgpu_subset.Pixel_Rect,
 }
 
 // The objects that encode_draw_table_venus_objects creates beside those of
 // the target, and the SPIR-V of the two shaders that the build compiled.
 Draw_Table_Venus_Setup :: struct {
-	device:                   Object_Id,
-	image_memory:             Object_Id,
-	image_memory_bytes:       u64,
-	image_view:               Object_Id,
+	device:       Object_Id,
+	image_memory: Object_Id,
+	image_memory_bytes: u64,
+	image_view:         Object_Id,
 	device_local_memory_type: u32,
 	// The memory of the vertex, the index and the readback buffer.
-	buffer_memories:          [3]Object_Id,
+	buffer_memories: [3]Object_Id,
 	host_visible_memory_type: u32,
-	vertex_shader:            Object_Id,
-	fragment_shader:          Object_Id,
-	vertex_shader_code:       []u8,
-	fragment_shader_code:     []u8,
+	vertex_shader:        Object_Id,
+	fragment_shader:      Object_Id,
+	vertex_shader_code:   []u8,
+	fragment_shader_code: []u8,
 }
 
 Draw_Table_Venus_Result :: struct {
-	written:             int,
+	written: int,
 	venus_command_count: u32,
 	translation:         webgpu_subset.Draw_Table_Translate_Result,
 }
 
 @(private = "file")
 Draw_Table_Objects :: struct {
-	image:           Object_Id,
-	render_pass:     Object_Id,
-	framebuffer:     Object_Id,
-	pipeline:        Object_Id,
-	vertex_buffer:   Object_Id,
-	index_buffer:    Object_Id,
+	image:         Object_Id,
+	render_pass:   Object_Id,
+	framebuffer:   Object_Id,
+	pipeline:      Object_Id,
+	vertex_buffer: Object_Id,
+	index_buffer:  Object_Id,
 	readback_buffer: Object_Id,
 }
 
@@ -149,12 +149,12 @@ target_check :: proc "contextless" (target: Draw_Table_Venus_Target) -> (ids: Dr
 	if target.vertex_buffer_bytes == 0 || target.index_buffer_bytes == 0 {
 		return {}, .Zero_Extent
 	}
-	ids.image = object_of(objects.image_base, DRAW_TABLE_COLOR_TEXTURE) or_return
-	ids.render_pass = object_of(objects.render_pass_base, DRAW_TABLE_COLOR_TEXTURE) or_return
-	ids.framebuffer = object_of(objects.framebuffer_base, DRAW_TABLE_COLOR_TEXTURE) or_return
-	ids.pipeline = object_of(objects.pipeline_base, DRAW_TABLE_PIPELINE) or_return
+	ids.image         = object_of(objects.image_base, DRAW_TABLE_COLOR_TEXTURE) or_return
+	ids.render_pass   = object_of(objects.render_pass_base, DRAW_TABLE_COLOR_TEXTURE) or_return
+	ids.framebuffer   = object_of(objects.framebuffer_base, DRAW_TABLE_COLOR_TEXTURE) or_return
+	ids.pipeline      = object_of(objects.pipeline_base, DRAW_TABLE_PIPELINE) or_return
 	ids.vertex_buffer = object_of(objects.buffer_base, DRAW_TABLE_VERTEX_BUFFER) or_return
-	ids.index_buffer = object_of(objects.buffer_base, DRAW_TABLE_INDEX_BUFFER) or_return
+	ids.index_buffer  = object_of(objects.buffer_base, DRAW_TABLE_INDEX_BUFFER) or_return
 	ids.readback_buffer = object_of(objects.buffer_base, DRAW_TABLE_READBACK_BUFFER) or_return
 	return ids, .None
 }
@@ -168,10 +168,10 @@ create_buffer_with_memory :: proc "contextless" (encoder: ^Encoder, device, buff
 
 @(private = "file")
 write_objects :: proc "contextless" (encoder: ^Encoder, target: Draw_Table_Venus_Target, setup: Draw_Table_Venus_Setup, ids: Draw_Table_Objects) -> Venus_Problem {
-	device := setup.device
-	width := target.surface_width
-	height := target.surface_height
-	color_range := Image_Subresource_Range{aspects = {.Color}, level_count = 1, layer_count = 1}
+	device      := setup.device
+	width       := target.surface_width
+	height      := target.surface_height
+	color_range := Image_Subresource_Range {aspects = {.Color}, level_count = 1, layer_count = 1}
 	encode_create_image(encoder, device, ids.image, {format = target.format, width = width, height = height, usage = {.Color_Attachment, .Transfer_Source}, tiling = .Optimal}) or_return
 	encode_allocate_memory(encoder, device, setup.image_memory, setup.image_memory_bytes, setup.device_local_memory_type) or_return
 	encode_bind_image_memory(encoder, device, ids.image, setup.image_memory, 0) or_return
@@ -183,15 +183,15 @@ write_objects :: proc "contextless" (encoder: ^Encoder, target: Draw_Table_Venus
 		final_layout = .Color_Attachment_Optimal,
 	}
 	if target.load_op == .Load {
-		attachment.load_op = .Load
+		attachment.load_op        = .Load
 		attachment.initial_layout = .Color_Attachment_Optimal
 	}
 	encode_create_render_pass(encoder, device, ids.render_pass, attachment) or_return
-	views := [1]Object_Id{setup.image_view}
+	views := [1]Object_Id {setup.image_view}
 	encode_create_framebuffer(encoder, device, ids.framebuffer, ids.render_pass, views[:], width, height) or_return
 	encode_create_shader_module(encoder, device, setup.vertex_shader, setup.vertex_shader_code) or_return
 	encode_create_shader_module(encoder, device, setup.fragment_shader, setup.fragment_shader_code) or_return
-	push_ranges := [1]Push_Constant_Range{{stages = {.Vertex}, offset = 0, size = DRAW_TABLE_PUSH_CONSTANT_BYTES}}
+	push_ranges := [1]Push_Constant_Range {{stages = {.Vertex}, offset = 0, size = DRAW_TABLE_PUSH_CONSTANT_BYTES}}
 	encode_create_pipeline_layout(encoder, device, target.objects.pipeline_layout, nil, push_ranges[:]) or_return
 	attributes := DRAW_TABLE_VERTEX_ATTRIBUTES
 	pipeline := Graphics_Pipeline_Description {
@@ -200,10 +200,10 @@ write_objects :: proc "contextless" (encoder: ^Encoder, target: Draw_Table_Venus
 		entry_point       = DRAW_TABLE_SHADER_ENTRY_POINT,
 		vertex_stride     = webgpu_subset.VERTEX_2D_STRIDE,
 		vertex_attributes = attributes[:],
-		topology          = .Triangle_List,
-		blend             = DRAW_TABLE_BLEND,
-		layout            = target.objects.pipeline_layout,
-		render_pass       = ids.render_pass,
+		topology    = .Triangle_List,
+		blend       = DRAW_TABLE_BLEND,
+		layout      = target.objects.pipeline_layout,
+		render_pass = ids.render_pass,
 	}
 	encode_create_graphics_pipelines(encoder, device, ids.pipeline, pipeline) or_return
 	create_buffer_with_memory(encoder, device, ids.vertex_buffer, setup.buffer_memories[0], target.vertex_buffer_bytes, {.Vertex_Buffer, .Transfer_Destination}, setup.host_visible_memory_type) or_return
@@ -225,10 +225,10 @@ encode_draw_table_venus_objects :: proc "contextless" (encoder: ^Encoder, target
 	if setup.image_memory_bytes < readback_bytes_of(target) {
 		return .Gpu_Buffer_Too_Small
 	}
-	mark := encoder.used_bytes
+	mark  := encoder.used_bytes
 	count := encoder.command_count
 	write_objects(encoder, target, setup, ids) or problem {
-		encoder.used_bytes = mark
+		encoder.used_bytes    = mark
 		encoder.command_count = count
 		return problem
 	}
@@ -237,10 +237,10 @@ encode_draw_table_venus_objects :: proc "contextless" (encoder: ^Encoder, target
 
 @(private = "file")
 Frame :: struct {
-	target:       Draw_Table_Venus_Target,
-	ids:          Draw_Table_Objects,
-	stream:       webgpu_subset.Gpu_Command_Stream,
-	resources:    webgpu_subset.Resource_Registry,
+	target:    Draw_Table_Venus_Target,
+	ids:       Draw_Table_Objects,
+	stream:    webgpu_subset.Gpu_Command_Stream,
+	resources: webgpu_subset.Resource_Registry,
 	vertex_bytes: []u8,
 	index_bytes:  []u8,
 }
@@ -253,17 +253,18 @@ upload :: proc "contextless" (encoder: ^Encoder, command_buffer, buffer: Object_
 		chunk := bytes[offset:][:min(MAX_UPDATE_BUFFER_BYTES, len(bytes) - offset)]
 		encode_cmd_update_buffer(encoder, command_buffer, buffer, u64(offset), chunk) or_return
 	}
+
 	return .None
 }
 
 @(private = "file")
 record_frame :: proc "contextless" (encoder: ^Encoder, frame: ^Frame) -> Venus_Problem {
-	target := frame.target
-	objects := target.objects
+	target         := frame.target
+	objects        := target.objects
 	command_buffer := objects.command_buffer
-	width := target.surface_width
-	height := target.surface_height
-	color_range := Image_Subresource_Range{aspects = {.Color}, level_count = 1, layer_count = 1}
+	width       := target.surface_width
+	height      := target.surface_height
+	color_range := Image_Subresource_Range {aspects = {.Color}, level_count = 1, layer_count = 1}
 	encode_begin_command_buffer(encoder, command_buffer, {.One_Time_Submit}) or_return
 	upload(encoder, command_buffer, frame.ids.vertex_buffer, frame.vertex_bytes) or_return
 	upload(encoder, command_buffer, frame.ids.index_buffer, frame.index_bytes) or_return
@@ -273,64 +274,64 @@ record_frame :: proc "contextless" (encoder: ^Encoder, frame: ^Frame) -> Venus_P
 	// layout of the last readback when the frame keeps them. The uploads
 	// become visible to the vertex input in the same barrier.
 	uploaded := len(frame.vertex_bytes) > 0
-	keep := target.load_op == .Load
-	to_attachment := [1]Image_Memory_Barrier{{
-		destination_access = {.Color_Attachment_Write},
-		old_layout         = .Undefined,
-		new_layout         = .Color_Attachment_Optimal,
-		image              = frame.ids.image,
-		range              = color_range,
-	}}
-	source_stages := Pipeline_Stages{.Top_Of_Pipe}
-	destination_stages := Pipeline_Stages{.Color_Attachment_Output}
+	keep     := target.load_op == .Load
+	to_attachment := [1]Image_Memory_Barrier {{
+			destination_access = {.Color_Attachment_Write},
+			old_layout         = .Undefined,
+			new_layout         = .Color_Attachment_Optimal,
+			image = frame.ids.image,
+			range = color_range,
+		}}
+	source_stages      := Pipeline_Stages {.Top_Of_Pipe}
+	destination_stages := Pipeline_Stages {.Color_Attachment_Output}
 	if keep {
-		to_attachment[0].source_access = {.Transfer_Read}
+		to_attachment[0].source_access      = {.Transfer_Read}
 		to_attachment[0].destination_access = {.Color_Attachment_Read, .Color_Attachment_Write}
-		to_attachment[0].old_layout = .Transfer_Source_Optimal
+		to_attachment[0].old_layout         = .Transfer_Source_Optimal
 		source_stages = {.Transfer}
 	}
-	uploads := [1]Memory_Barrier{{source_access = {.Transfer_Write}, destination_access = {.Vertex_Attribute_Read, .Index_Read}}}
+	uploads         := [1]Memory_Barrier {{source_access = {.Transfer_Write}, destination_access = {.Vertex_Attribute_Read, .Index_Read}}}
 	memory_barriers := uploads[:0]
 	if uploaded {
-		memory_barriers = uploads[:]
-		source_stages = {.Transfer}
+		memory_barriers     = uploads[:]
+		source_stages       = {.Transfer}
 		destination_stages += {.Vertex_Input}
 	}
 	encode_cmd_pipeline_barrier(encoder, command_buffer, source_stages, destination_stages, memory_barriers, to_attachment[:]) or_return
 
 	encode_cmd_set_viewport(encoder, command_buffer, {width = f32(width), height = f32(height), max_depth = 1}) or_return
 	push: [DRAW_TABLE_PUSH_CONSTANT_BYTES]u8
-	byte_order.write_u32_little_endian(push[:], 0, transmute(u32)f32(width))
-	byte_order.write_u32_little_endian(push[:], 4, transmute(u32)f32(height))
+	byte_order.write_u32_little_endian(push[:], 0, transmute(u32) f32(width))
+	byte_order.write_u32_little_endian(push[:], 4, transmute(u32) f32(height))
 	encode_cmd_push_constants(encoder, command_buffer, objects.pipeline_layout, {.Vertex}, 0, push[:]) or_return
 
 	record_webgpu_commands(encoder, frame.stream, frame.resources, objects) or_return
 
 	// The readback: the image becomes a source of transfer, its pixels go to
 	// the readback buffer, and the host reads them after the fence.
-	to_transfer := [1]Image_Memory_Barrier{{
-		source_access      = {.Color_Attachment_Write},
-		destination_access = {.Transfer_Read},
-		old_layout         = .Color_Attachment_Optimal,
-		new_layout         = .Transfer_Source_Optimal,
-		image              = frame.ids.image,
-		range              = color_range,
-	}}
+	to_transfer := [1]Image_Memory_Barrier {{
+			source_access      = {.Color_Attachment_Write},
+			destination_access = {.Transfer_Read},
+			old_layout         = .Color_Attachment_Optimal,
+			new_layout         = .Transfer_Source_Optimal,
+			image = frame.ids.image,
+			range = color_range,
+		}}
 	encode_cmd_pipeline_barrier(encoder, command_buffer, {.Color_Attachment_Output}, {.Transfer}, nil, to_transfer[:]) or_return
 	region := Buffer_Image_Copy {
 		buffer_row_length = width,
-		aspects           = {.Color},
-		layer_count       = 1,
-		width             = width,
-		height            = height,
-		depth             = 1,
+		aspects     = {.Color},
+		layer_count = 1,
+		width       = width,
+		height      = height,
+		depth       = 1,
 	}
 	encode_cmd_copy_image_to_buffer(encoder, command_buffer, frame.ids.image, .Transfer_Source_Optimal, frame.ids.readback_buffer, region) or_return
-	to_host := [1]Memory_Barrier{{source_access = {.Transfer_Write}, destination_access = {.Host_Read}}}
+	to_host := [1]Memory_Barrier {{source_access = {.Transfer_Write}, destination_access = {.Host_Read}}}
 	encode_cmd_pipeline_barrier(encoder, command_buffer, {.Transfer}, {.Host}, to_host[:], nil) or_return
 
 	encode_end_command_buffer(encoder, command_buffer) or_return
-	submitted := [1]Object_Id{command_buffer}
+	submitted := [1]Object_Id {command_buffer}
 	return encode_queue_submit(encoder, objects.queue, submitted[:], objects.fence)
 }
 
@@ -361,12 +362,12 @@ draw_table_to_venus :: proc "contextless" (
 	// the vertices and the indices in the ratio of a quad (128 bytes of
 	// vertices for 24 bytes of indices).
 	command_bytes := len(scratch) / 8 / webgpu_subset.COMMAND_RECORD_SIZE * webgpu_subset.COMMAND_RECORD_SIZE
-	rest := len(scratch) - command_bytes
+	rest         := len(scratch) - command_bytes
 	vertex_bytes := rest / 19 * 16 / int(webgpu_subset.VERTEX_2D_STRIDE) * int(webgpu_subset.VERTEX_2D_STRIDE)
-	index_bytes := (rest - vertex_bytes) / 4 * 4
+	index_bytes  := (rest - vertex_bytes) / 4 * 4
 	command_storage := scratch[:command_bytes]
-	vertex_storage := scratch[command_bytes:][:vertex_bytes]
-	index_storage := scratch[command_bytes + vertex_bytes:][:index_bytes]
+	vertex_storage  := scratch[command_bytes:][:vertex_bytes]
+	index_storage   := scratch[command_bytes + vertex_bytes:][:index_bytes]
 
 	config := webgpu_subset.Draw_Table_Translate_Config {
 		surface_width    = target.surface_width,
@@ -375,10 +376,10 @@ draw_table_to_venus :: proc "contextless" (
 		pipeline_id      = DRAW_TABLE_PIPELINE,
 		vertex_buffer_id = DRAW_TABLE_VERTEX_BUFFER,
 		index_buffer_id  = DRAW_TABLE_INDEX_BUFFER,
-		load_op          = target.load_op,
-		clear_color      = target.clear_color,
-		has_damage_rect  = target.has_damage_rect,
-		damage_rect      = target.damage_rect,
+		load_op         = target.load_op,
+		clear_color     = target.clear_color,
+		has_damage_rect = target.has_damage_rect,
+		damage_rect     = target.damage_rect,
 	}
 	translation := webgpu_subset.draw_table_translate_to_webgpu(records, text_bytes, config, command_storage, vertex_storage, index_storage) or translation_problem {
 		return {}, translation_problem, .Draw_Table_Refused
@@ -392,15 +393,15 @@ draw_table_to_venus :: proc "contextless" (
 		{size = target.index_buffer_bytes, usage = {.Index, .Copy_Dst}},
 		{size = readback_bytes_of(target), usage = {.Copy_Dst}},
 	}
-	textures := [1]webgpu_subset.Texture_Desc{{width = target.surface_width, height = target.surface_height, format = texture_format, usage = {.Render_Attachment, .Copy_Src}}}
+	textures := [1]webgpu_subset.Texture_Desc {{width = target.surface_width, height = target.surface_height, format = texture_format, usage = {.Render_Attachment, .Copy_Src}}}
 	pipelines := [1]webgpu_subset.Pipeline_Desc {
 		{topology = .Triangle_List, color_format = texture_format, src_blend = .Src_Alpha, dst_blend = .One_Minus_Src_Alpha, vertex_stride = webgpu_subset.VERTEX_2D_STRIDE},
 	}
 	frame := Frame {
-		target       = target,
-		ids          = ids,
-		stream       = translation.stream,
-		resources    = {buffers = buffers[:], textures = textures[:], pipelines = pipelines[:]},
+		target    = target,
+		ids       = ids,
+		stream    = translation.stream,
+		resources = {buffers = buffers[:], textures = textures[:], pipelines = pipelines[:]},
 		vertex_bytes = vertex_storage[:translation.vertex_bytes_used],
 		index_bytes  = index_storage[:translation.index_bytes_used],
 	}
@@ -422,5 +423,5 @@ draw_table_to_venus :: proc "contextless" (
 	record_frame(&encoder, &frame) or write_problem {
 		return {}, .None, write_problem
 	}
-	return Draw_Table_Venus_Result{written = encoder.used_bytes, venus_command_count = encoder.command_count, translation = translation}, .None, .None
+	return Draw_Table_Venus_Result {written = encoder.used_bytes, venus_command_count = encoder.command_count, translation = translation}, .None, .None
 }

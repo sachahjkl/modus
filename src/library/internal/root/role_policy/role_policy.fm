@@ -47,48 +47,48 @@ Holder_Origin :: enum u8 {
 
 // One active role holder entry in the registry.
 Role_Holder :: struct {
-	active:                bool,
-	role:                  role_contract.Role,
-	scope:                 Scope_Key,
-	module_hash:           role_contract.Contract_Hash,
-	contract_hash:         role_contract.Contract_Hash,
-	origin:                Holder_Origin,
-	chosen_by_principal:   u64,
-	process_slot:          u32,
+	active:      bool,
+	role:        role_contract.Role,
+	scope:       Scope_Key,
+	module_hash: role_contract.Contract_Hash,
+	contract_hash: role_contract.Contract_Hash,
+	origin:        Holder_Origin,
+	chosen_by_principal: u64,
+	process_slot:        u32,
 	interposed_below_slot: u32,
 }
 
 // Input to bind_holder.
 Bind_Request :: struct {
-	role:                  role_contract.Role,
-	scope:                 Scope_Key,
-	module_hash:           role_contract.Contract_Hash,
-	origin:                Holder_Origin,
-	chosen_by_principal:   u64,
-	process_slot:          u32,
+	role:        role_contract.Role,
+	scope:       Scope_Key,
+	module_hash: role_contract.Contract_Hash,
+	origin:      Holder_Origin,
+	chosen_by_principal: u64,
+	process_slot:        u32,
 	interposed_below_slot: u32,
-	module_bytes:          []u8,
-	declaration:           role_contract.Module_Role_Declaration,
-	contract:              role_contract.Role_Contract,
+	module_bytes: []u8,
+	declaration:  role_contract.Module_Role_Declaration,
+	contract:     role_contract.Role_Contract,
 }
 
 // Why bind_holder refused a binding. On any refusal, registry state is
 // unchanged.
 Bind_Refusal :: enum u8 {
-	None                                 = 0,
-	Unknown_Role                         = 1,
-	Invalid_Origin                       = 2,
-	Zero_Process_Slot                    = 3,
-	Zero_Module_Hash                     = 4,
-	Scope_Mismatch                       = 5,
-	Role_Contract_Mismatch               = 6,
-	Rescue_Refuses_Disk_Holder           = 7,
+	None         = 0,
+	Unknown_Role = 1,
+	Invalid_Origin         = 2,
+	Zero_Process_Slot      = 3,
+	Zero_Module_Hash       = 4,
+	Scope_Mismatch         = 5,
+	Role_Contract_Mismatch = 6,
+	Rescue_Refuses_Disk_Holder = 7,
 	Trusted_Path_Requires_Principal_Zero = 8,
-	Contract_Not_Filled                  = 9,
-	Role_Already_Held                    = 10,
-	Duplicate_Holder                     = 11,
-	Assistive_Limit_Reached              = 12,
-	Table_Full                           = 13,
+	Contract_Not_Filled     = 9,
+	Role_Already_Held       = 10,
+	Duplicate_Holder        = 11,
+	Assistive_Limit_Reached = 12,
+	Table_Full = 13,
 }
 
 // Outcome of bind_holder.
@@ -100,22 +100,22 @@ Bind_Result :: struct {
 
 // One plan-bound local service dependency for a single caller slot.
 Local_Service_Binding :: struct {
-	active:            bool,
-	caller_slot:       u32,
-	local_name:        [LOCAL_NAME_CAPACITY]u8,
+	active:      bool,
+	caller_slot: u32,
+	local_name:  [LOCAL_NAME_CAPACITY]u8,
 	local_name_length: u8,
 	module_hash:       role_contract.Contract_Hash,
 }
 
 // Why a local service bind or resolve failed.
 Local_Service_Refusal :: enum u8 {
-	None               = 0,
+	None = 0,
 	Zero_Caller_Slot   = 1,
 	Invalid_Local_Name = 2,
 	Zero_Module_Hash   = 3,
 	Duplicate_Binding  = 4,
 	Table_Full         = 5,
-	No_Grant           = 6,
+	No_Grant = 6,
 	Unbound_Local_Name = 7,
 }
 
@@ -191,9 +191,10 @@ bind_holder :: proc "contextless" (registry: ^Role_Registry, request: Bind_Reque
 		return {refusal = .Contract_Not_Filled, contract_check = check, holder_index = -1}
 	}
 
-	allows_multiple := role_contract.role_allows_multiple_holders(role)
+	allows_multiple   := role_contract.role_allows_multiple_holders(role)
 	existing_in_scope := 0
-	free_slot := -1
+	free_slot         := -1
+
 	for &entry, index in registry.holders {
 		if !entry.active {
 			if free_slot < 0 {
@@ -220,14 +221,14 @@ bind_holder :: proc "contextless" (registry: ^Role_Registry, request: Bind_Reque
 	}
 
 	registry.holders[free_slot] = {
-		active                = true,
-		role                  = role,
-		scope                 = request.scope,
-		module_hash           = request.module_hash,
-		contract_hash         = check.expected_hash,
-		origin                = origin,
-		chosen_by_principal   = request.chosen_by_principal,
-		process_slot          = request.process_slot,
+		active      = true,
+		role        = role,
+		scope       = request.scope,
+		module_hash = request.module_hash,
+		contract_hash = check.expected_hash,
+		origin        = origin,
+		chosen_by_principal = request.chosen_by_principal,
+		process_slot        = request.process_slot,
 		interposed_below_slot = request.interposed_below_slot,
 	}
 	return {refusal = .None, contract_check = check, holder_index = free_slot}
@@ -239,17 +240,20 @@ unbind_process :: proc "contextless" (registry: ^Role_Registry, process_slot: u3
 	if process_slot == 0 {
 		return 0
 	}
+
 	for &entry in registry.holders {
 		if entry.active && entry.process_slot == process_slot {
-			entry = {}
+			entry    = {}
 			removed += 1
 		}
 	}
+
 	for &binding in registry.local_bindings {
 		if binding.active && binding.caller_slot == process_slot {
 			binding = {}
 		}
 	}
+
 	return removed
 }
 
@@ -260,11 +264,13 @@ holder_find :: proc "contextless" (registry: ^Role_Registry, role: role_contract
 	if !ok || !scope_key_valid_for_role(valid_role, scope) {
 		return {}, false
 	}
+
 	for entry in registry.holders {
 		if entry.active && entry.role == valid_role && entry.scope == scope {
 			return entry, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -275,6 +281,7 @@ holders_for_scope :: proc "contextless" (registry: ^Role_Registry, role: role_co
 	if !ok || !scope_key_valid_for_role(valid_role, scope) {
 		return 0
 	}
+
 	for entry in registry.holders {
 		if entry.active && entry.role == valid_role && entry.scope == scope {
 			if total < len(out) {
@@ -283,6 +290,7 @@ holders_for_scope :: proc "contextless" (registry: ^Role_Registry, role: role_co
 			total += 1
 		}
 	}
+
 	return total
 }
 
@@ -291,7 +299,7 @@ local_name_valid :: proc "contextless" (name: string) -> bool {
 	if len(name) == 0 || len(name) > LOCAL_NAME_CAPACITY {
 		return false
 	}
-	return text_encoding.identifier_valid(transmute([]u8)name)
+	return text_encoding.identifier_valid(transmute([]u8) name)
 }
 
 @(private = "file")
@@ -318,6 +326,7 @@ local_service_bind :: proc "contextless" (
 		return .Zero_Module_Hash
 	}
 	free_slot := -1
+
 	for &binding, index in registry.local_bindings {
 		if !binding.active {
 			if free_slot < 0 {
@@ -329,12 +338,13 @@ local_service_bind :: proc "contextless" (
 			return .Duplicate_Binding
 		}
 	}
+
 	if free_slot < 0 {
 		return .Table_Full
 	}
 	entry := Local_Service_Binding {
-		active            = true,
-		caller_slot       = caller_slot,
+		active      = true,
+		caller_slot = caller_slot,
 		local_name_length = u8(len(local_name)),
 		module_hash       = module_hash,
 	}
@@ -360,6 +370,7 @@ local_service_resolve :: proc "contextless" (
 		return {}, .Invalid_Local_Name
 	}
 	declared := false
+
 	for allowed in caller_declared_callable {
 		if allowed == "" {
 			continue
@@ -369,13 +380,16 @@ local_service_resolve :: proc "contextless" (
 			break
 		}
 	}
+
 	if !declared {
 		return {}, .No_Grant
 	}
+
 	for &binding in registry.local_bindings {
 		if binding.active && binding.caller_slot == caller_slot && binding_name(&binding) == local_name {
 			return binding.module_hash, .None
 		}
 	}
+
 	return {}, .Unbound_Local_Name
 }

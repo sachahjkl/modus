@@ -14,9 +14,9 @@ _ft :: #import "std:testing"
 client_table_round_trip :: proc(t: ^testing.T) {
 	table := (^Client_Table)(_rt.heap_alloc(size_of(Client_Table)))
 	defer _rt.heap_free(table)
-	table^ = {}
-	first := Client{key = {0 = 0x11, 31 = 0x22}, principal = 0, serial = 1, uses = client_uses_word({.Calls})}
-	second := Client{key = {0 = 0x33}, principal_identifier = {0 = 0xA1}, principal = 1, serial = 2, uses = client_uses_word({.Calls})}
+	table^  = {}
+	first  := Client {key = {0 = 0x11, 31 = 0x22}, principal = 0, serial = 1, uses = client_uses_word({.Calls})}
+	second := Client {key = {0 = 0x33}, principal_identifier = {0 = 0xA1}, principal = 1, serial = 2, uses = client_uses_word({.Calls})}
 	client_table_write(table, 0, first)
 	client_table_write(table, CLIENT_CAPACITY - 1, second)
 	testing.expect_value(t, table.version & 1, 0)
@@ -28,11 +28,11 @@ client_table_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, client_find_for_principal(&copied, 0, first.key), 0)
 	testing.expect_value(t, client_find_for_principal(&copied, 1, first.key), -1)
 	testing.expect_value(t, client_find_for_pair(&copied, second.principal_identifier, 1, second.key), CLIENT_CAPACITY - 1)
-	testing.expect_value(t, client_find_for_pair(&copied, [32]u8{0 = 0xFF}, 1, second.key), -1)
+	testing.expect_value(t, client_find_for_pair(&copied, [32]u8 {0 = 0xFF}, 1, second.key), -1)
 	testing.expect_value(t, client_find_for_principal(&copied, 1, second.key), CLIENT_CAPACITY - 1)
-	testing.expect_value(t, client_find_for_principal(&copied, 0, [32]u8{0 = 0x44}), -1)
+	testing.expect_value(t, client_find_for_principal(&copied, 0, [32]u8 {0 = 0x44}), -1)
 	// A key of zeros names no row, though each free row has zeros.
-	testing.expect_value(t, client_find_for_principal(&copied, 0, [32]u8{}), -1)
+	testing.expect_value(t, client_find_for_principal(&copied, 0, [32]u8 {}), -1)
 	testing.expect_value(t, client_find_holding(&copied, first.key, .Calls), 0)
 	testing.expect(t, client_grant_holds(&copied, 0, first.serial, .Calls))
 	testing.expect(t, !client_grant_holds(&copied, 0, first.serial + 1, .Calls), "another serial is another grant")
@@ -66,10 +66,10 @@ client_table_round_trip :: proc(t: ^testing.T) {
 @(test)
 client_restore_and_lookup_key_by_principal_and_key :: proc(t: ^testing.T) {
 	clients: [CLIENT_CAPACITY]Client
-	own := [32]u8{0 = 0x11}
-	shared := [32]u8{0 = 0x22}
-	fresh := [32]u8{0 = 0x33}
-	id_one := [32]u8{0 = 0xA1}
+	own       := [32]u8 {0 = 0x11}
+	shared    := [32]u8 {0 = 0x22}
+	fresh     := [32]u8 {0 = 0x33}
+	id_one    := [32]u8 {0 = 0xA1}
 	clients[1] = {key = own, principal_identifier = id_one, principal = 1, serial = 5, uses = client_uses_word({.Calls})}
 	clients[2] = {key = shared, principal = 0, serial = 6, uses = client_uses_word({.Calls, .View}), not_in_front = 1}
 
@@ -106,9 +106,10 @@ client_restore_and_lookup_key_by_principal_and_key :: proc(t: ^testing.T) {
 	// Filling the table refuses any further key with No_Free_Row.
 	for &client, index in clients {
 		if client.serial == 0 {
-			client = {key = [32]u8{0 = 0x40, 1 = u8(index)}, principal = 0, serial = u64(10 + index)}
+			client = {key = [32]u8 {0 = 0x40, 1 = u8(index)}, principal = 0, serial = u64(10 + index)}
 		}
 	}
+
 	action, place = client_restore_decision(&clients, fresh, 1)
 	testing.expect(t, action == .No_Free_Row && place == -1)
 }
@@ -119,10 +120,12 @@ client_restore_and_lookup_key_by_principal_and_key :: proc(t: ^testing.T) {
 @(test)
 client_uses_refuse_each_word_that_names_no_set :: proc(t: ^testing.T) {
 	refused := u64.[0, 1 << 3, 1 << 63, max(u64), client_uses_word({.Input}), client_uses_word({.Calls, .Input})]
+
 	for word in refused {
 		_, ok := client_uses_of_word(word)
 		testing.expect(t, !ok, "invalid uses word accepted")
 	}
+
 	clients: [CLIENT_CAPACITY]Client
 	clients[0] = {key = {0 = 1}, principal = 0, serial = 3, uses = client_uses_word({.View})}
 	testing.expect(t, !client_grant_holds(&clients, 0, 3, .Calls), "a key of the view makes no call")
@@ -133,10 +136,12 @@ client_uses_refuse_each_word_that_names_no_set :: proc(t: ^testing.T) {
 	testing.expect(t, !client_grant_holds(&clients, 0, 3, .View), "a row with no use holds nothing")
 	// The sets that hold come last.
 	accepted := Client_Uses.[{.Calls}, {.View}, {.View, .Input}, {.Calls, .View, .Input}]
+
 	for uses in accepted {
 		taken, ok := client_uses_of_word(client_uses_word(uses))
 		testing.expect(t, ok && taken == uses, "valid uses set refused")
 	}
+
 	clients[0].uses = client_uses_word({.View, .Input})
 	testing.expect(t, client_grant_holds(&clients, 0, 3, .View) && client_grant_holds(&clients, 0, 3, .Input))
 }
@@ -179,17 +184,20 @@ client_table_holds_many_clients_and_refuses_one_past_the_last_row :: proc(t: ^te
 	testing.expect(t, size_of(Client_Table) > (CLIENT_TABLE_PAGES - 1) * 4096, "the client table has a page that it does not use")
 	testing.expect(t, CONNECTION_CAPACITY >= 32, "the remote service holds fewer than 32 connections")
 	clients: [CLIENT_CAPACITY]Client
-	for index in 0 ..< CLIENT_CAPACITY {
-		key := [32]u8{0 = 0x50, 1 = u8(index), 2 = u8(index >> 8)}
+
+	for index in 0..<CLIENT_CAPACITY {
+		key := [32]u8 {0 = 0x50, 1 = u8(index), 2 = u8(index >> 8)}
 		action, place := client_restore_decision(&clients, key, 0)
 		testing.expect(t, action == .Take_Row && place == index, "unexpected client_restore_decision")
 		clients[place] = {key = key, principal = 0, serial = u64(index + 1), uses = client_uses_word({.Calls})}
 		testing.expect(t, client_grant_holds(&clients, place, u64(index + 1), .Calls), "key holds no grant")
 	}
+
 	for edge in (int.[8, 32, CLIENT_CAPACITY - 1]) {
 		testing.expect_value(t, client_find_for_principal(&clients, 0, clients[edge].key), edge)
 	}
-	action, place := client_restore_decision(&clients, [32]u8{0 = 0x60}, 0)
+
+	action, place := client_restore_decision(&clients, [32]u8 {0 = 0x60}, 0)
 	testing.expect(t, action == .No_Free_Row && place == -1)
 	testing.expect(t, !client_grant_holds(&clients, CLIENT_CAPACITY, 1, .Calls))
 }
@@ -230,35 +238,42 @@ test_ring_room: int
 @(test)
 disconnects_past_the_room_of_the_ring_wait_for_the_next_pass :: proc(t: ^testing.T) {
 	RING :: 32
-	owes :: proc "contextless" (place: int) -> bool {return test_owed[place]}
+	owes :: proc "contextless" (place: int) -> bool { return test_owed[place] }
+
 	send :: proc "contextless" (place: int) -> bool {
 		if test_ring_room == 0 {
 			return false
 		}
-		test_ring_room -= 1
-		test_owed[place] = false
+		test_ring_room    -= 1
+		test_owed[place]   = false
 		test_sends[place] += 1
 		return true
 	}
+
 	for &owed in test_owed {
 		owed = true
 	}
-	test_sends = {}
+
+	test_sends     = {}
 	test_ring_room = 0
 	testing.expect_value(t, disconnects_owed_send(len(test_owed), owes, send), 0)
 	passes := 0
-	total := 0
+	total  := 0
+
 	for total < len(test_owed) && passes < 10 {
 		test_ring_room = RING // The root service read the ring.
 		sent := disconnects_owed_send(len(test_owed), owes, send)
 		testing.expect(t, sent <= RING)
-		total += sent
+		total  += sent
 		passes += 1
 	}
+
 	testing.expect_value(t, passes, (SERVICE_CONNECTIONS + RING - 1) / RING)
+
 	for count, place in test_sends {
 		testing.expect(t, count == 1 && !test_owed[place], "place did not send exactly one Disconnect")
 	}
+
 	test_ring_room = RING
 	testing.expect_value(t, disconnects_owed_send(len(test_owed), owes, send), 0)
 }
@@ -283,27 +298,32 @@ a_refused_place_keeps_its_owed_disconnect :: proc(t: ^testing.T) {
 		// The end of the connection found the ring full: the place was Ending.
 		place.state, place.owed = service_place_after_refusal(.Ending)
 	}
+
 	state, owed := service_place_after_refusal(.Free)
 	testing.expect(t, state == .Refused && !owed, "a refusal whose Disconnect went owes one")
-	owes :: proc "contextless" (place: int) -> bool {return service_place_owes_disconnect(refused_places[place].state, refused_places[place].owed)}
+	owes :: proc "contextless" (place: int) -> bool { return service_place_owes_disconnect(refused_places[place].state, refused_places[place].owed) }
+
 	send :: proc "contextless" (place: int) -> bool {
 		if refused_ring_room == 0 {
 			return false
 		}
-		refused_ring_room -= 1
+		refused_ring_room         -= 1
 		refused_places[place].owed = false
 		return true
 	}
 	refused_ring_room = 0
 	testing.expect_value(t, disconnects_owed_send(len(refused_places), owes, send), 0)
+
 	for place in refused_places {
 		testing.expect(t, place.state == .Refused && place.owed, "a full ring lost the Disconnect of a Refused place")
 	}
+
 	refused_ring_room = 2
 	testing.expect_value(t, disconnects_owed_send(len(refused_places), owes, send), 2)
 	refused_ring_room = 8
 	testing.expect_value(t, disconnects_owed_send(len(refused_places), owes, send), 2)
 	testing.expect_value(t, disconnects_owed_send(len(refused_places), owes, send), 0)
+
 	for member in Service_Place_State {
 		testing.expect_value(t, service_place_owes_disconnect(member, false), member == .Ending)
 		testing.expect_value(t, service_place_owes_disconnect(member, true), member == .Ending || member == .Giving_Up || member == .Refused)
@@ -319,12 +339,14 @@ a_call_waits_for_an_ending_place_of_its_service_and_row :: proc(t: ^testing.T) {
 	testing.expect_value(t, service_place_lookup(.Ending, true, false), Service_Place_Lookup.Pending)
 	testing.expect_value(t, service_place_lookup(.Ending, true, true), Service_Place_Lookup.Pending)
 	testing.expect_value(t, service_place_lookup(.Ending, false, true), Service_Place_Lookup.Skip)
+
 	for member in Service_Place_State {
 		testing.expect_value(t, service_place_lookup(member, false, true), Service_Place_Lookup.Skip)
 		if member != .Ending {
 			testing.expect_value(t, service_place_lookup(member, true, false), Service_Place_Lookup.Skip)
 		}
 	}
+
 	testing.expect_value(t, service_place_lookup(.Free, true, true), Service_Place_Lookup.Skip)
 	testing.expect_value(t, service_place_lookup(.Ready, true, true), Service_Place_Lookup.Use)
 	testing.expect_value(t, service_place_lookup(.Connecting, true, true), Service_Place_Lookup.Pending)
@@ -339,20 +361,20 @@ a_call_waits_for_an_ending_place_of_its_service_and_row :: proc(t: ^testing.T) {
 // connection each keep it; the key that comes twice ends it.
 @(test)
 a_second_connection_ends_the_wide_grant_of_its_key :: proc(t: ^testing.T) {
-	key := [32]u8{0 = 3, 31 = 4}
-	other := [32]u8{0 = 5}
-	row := Client{key = key, serial = 1, principal = 1, uses = client_uses_word({.Calls}), wide_grant = 9}
+	key      := [32]u8 {0 = 3, 31 = 4}
+	other    := [32]u8 {0 = 5}
+	row      := Client {key = key, serial = 1, principal = 1, uses = client_uses_word({.Calls}), wide_grant = 9}
 	no_grant := row
 	no_grant.wide_grant = 0
-	only_key := [1][32]u8{key}
-	only_other := [1][32]u8{other}
-	only_zero := [1][32]u8{{}}
-	both := [2][32]u8{other, key}
+	only_key   := [1][32]u8 {key}
+	only_other := [1][32]u8 {other}
+	only_zero  := [1][32]u8 {{}}
+	both       := [2][32]u8 {other, key}
 	testing.expect(t, !second_connection_ends_grant(no_grant, key, only_key[:]))
 	testing.expect(t, !second_connection_ends_grant(row, key, only_other[:]))
 	testing.expect(t, !second_connection_ends_grant(row, key, nil))
 	testing.expect(t, !second_connection_ends_grant(row, other, only_other[:]))
-	zero_row := row
+	zero_row    := row
 	zero_row.key = {}
 	testing.expect(t, !second_connection_ends_grant(zero_row, {}, only_zero[:]))
 	testing.expect(t, second_connection_ends_grant(row, key, both[:]))

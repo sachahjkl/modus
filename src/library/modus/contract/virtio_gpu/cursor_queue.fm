@@ -26,7 +26,7 @@ MOVE_CURSOR_SIZE :: UPDATE_CURSOR_SIZE
 
 // Closed refusal set returned by VirtIO-GPU cursor queue procedures.
 Cursor_Problem :: enum u8 {
-	None                  = 0,
+	None = 0,
 	Buffer_Too_Short      = 1,
 	Invalid_Header        = 2,
 	Wrong_Command_Type    = 3,
@@ -42,8 +42,8 @@ Cursor_Problem :: enum u8 {
 // Wire coordinates of a cursor on one scanout (virtio_gpu_cursor_pos).
 Cursor_Pos :: struct {
 	scanout_id: u32,
-	x:          u32,
-	y:          u32,
+	x: u32,
+	y: u32,
 }
 
 // Decoded UPDATE_CURSOR command (virtio_gpu_update_cursor, type 0x0300).
@@ -64,13 +64,13 @@ Move_Cursor_Request :: struct {
 
 // Hardware cursor overlay state tracked by the GPU device service / compositor.
 Cursor_State :: struct {
-	scanout_id:           u32,
-	resource_id:          u32,
-	hot_x:                u32,
-	hot_y:                u32,
-	x:                    u32,
-	y:                    u32,
-	visible:              bool,
+	scanout_id:  u32,
+	resource_id: u32,
+	hot_x:       u32,
+	hot_y:       u32,
+	x:       u32,
+	y:       u32,
+	visible: bool,
 	moves_without_redraw: u64,
 }
 
@@ -189,11 +189,11 @@ cursor_hide_encode :: proc "contextless" (
 	if scanout_id >= MAX_SCANOUTS {
 		return 0, .Scanout_Out_Of_Range
 	}
-	hdr := Ctrl_Header{command_type = .Update_Cursor, flags = flags, fence_id = fence_id}
+	hdr := Ctrl_Header {command_type = .Update_Cursor, flags = flags, fence_id = fence_id}
 	if _, hdr_p := ctrl_header_encode(hdr, dst); hdr_p != .None {
 		return 0, .Invalid_Header
 	}
-	write_cursor_body(dst, Cursor_Pos{scanout_id = scanout_id}, 0, 0, 0)
+	write_cursor_body(dst, Cursor_Pos {scanout_id = scanout_id}, 0, 0, 0)
 	return UPDATE_CURSOR_SIZE, .None
 }
 
@@ -222,15 +222,15 @@ cursor_update_decode :: proc "contextless" (
 	}
 	pos := Cursor_Pos {
 		scanout_id = byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 0),
-		x          = byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 4),
-		y          = byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 8),
+		x = byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 4),
+		y = byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 8),
 	}
 	validate_cursor_pos(pos, scanout_width, scanout_height) or pos_p {
 		return {}, pos_p
 	}
 	res_id := byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 16)
-	hot_x := byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 20)
-	hot_y := byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 24)
+	hot_x  := byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 20)
+	hot_y  := byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 24)
 	if res_id == 0 {
 		if hot_x != 0 || hot_y != 0 {
 			return {}, .Hotspot_Out_Of_Range
@@ -238,7 +238,7 @@ cursor_update_decode :: proc "contextless" (
 	} else if hot_x > CURSOR_HOTSPOT_MAX || hot_y > CURSOR_HOTSPOT_MAX {
 		return {}, .Hotspot_Out_Of_Range
 	}
-	return Update_Cursor_Request{header = hdr, pos = pos, resource_id = res_id, hot_x = hot_x, hot_y = hot_y}, .None
+	return Update_Cursor_Request {header = hdr, pos = pos, resource_id = res_id, hot_x = hot_x, hot_y = hot_y}, .None
 }
 
 // cursor_move_encode validates and encodes a MOVE_CURSOR command (0x0301) with
@@ -289,16 +289,16 @@ cursor_move_decode :: proc "contextless" (
 		return {}, .Wrong_Command_Type
 	}
 	pos_pad := byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 12)
-	hot_x := byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 20)
-	hot_y := byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 24)
+	hot_x   := byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 20)
+	hot_y   := byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 24)
 	end_pad := byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 28)
 	if pos_pad != 0 || hot_x != 0 || hot_y != 0 || end_pad != 0 {
 		return {}, .Non_Zero_Padding
 	}
 	pos := Cursor_Pos {
 		scanout_id = byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 0),
-		x          = byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 4),
-		y          = byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 8),
+		x = byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 4),
+		y = byte_order.read_u32_little_endian(src, CTRL_HEADER_SIZE + 8),
 	}
 	validate_cursor_pos(pos, scanout_width, scanout_height) or pos_p {
 		return {}, pos_p
@@ -307,7 +307,7 @@ cursor_move_decode :: proc "contextless" (
 	if res_id == 0 {
 		return {}, .Zero_Resource_Id
 	}
-	return Move_Cursor_Request{header = hdr, pos = pos, resource_id = res_id}, .None
+	return Move_Cursor_Request {header = hdr, pos = pos, resource_id = res_id}, .None
 }
 
 // cursor_state_apply_move clamps (raw_x, raw_y) to the scanout bounds, emits a

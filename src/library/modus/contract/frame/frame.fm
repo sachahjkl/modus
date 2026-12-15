@@ -64,16 +64,16 @@ GRANT_SERVICE :: 10
 
 // A command of a client, as the kind of a command record of the frame ring.
 Command :: enum u32 {
-	None       = 0, // Not a command: Operation_Unsupported.
+	None = 0, // Not a command: Operation_Unsupported.
 	// values[0]: the handle of the frame region, as the frame service names
 	// it. A new Attach replaces the region of the one before: send it when no
 	// request is in flight.
-	Attach     = 1,
+	Attach = 1,
 	// The completion: values[0] the hardware address of the device (6 bytes,
 	// the first byte in the low bits), values[1] 1 if the link is up,
 	// values[2] the most bytes of a frame, values[3] the most Receive in
 	// flight, values[4] the most Send in flight.
-	Info       = 2,
+	Info = 2,
 	// values[0]: the place of the frame in the frame region, in bytes.
 	// values[1]: its count of bytes there, 14 at least. values[2], values[3]:
 	// the offset and the count of bytes of the second part of the frame, in
@@ -81,11 +81,11 @@ Command :: enum u32 {
 	// one part, and values[2] and values[4] are not read. The two counts
 	// together are FRAME_LIMIT at most. The completion comes when the device
 	// read the frame: the client can then write both parts again.
-	Send       = 3,
+	Send = 3,
 	// values[0]: the place in the frame region, in bytes. values[1]: the room
 	// there, in bytes. The completion comes when a frame arrives: values[0]
 	// is its count of bytes.
-	Receive    = 4,
+	Receive = 4,
 	// The completion: values[0] the frames sent, values[1] the frames
 	// received, values[2] the kernel entries of the frame service, values[3]
 	// the interrupts that it received, values[4] the bytes sent, values[5]
@@ -96,7 +96,7 @@ Command :: enum u32 {
 	// the frame ring. values[1]: its place, under READ_REGION_CAPACITY. A
 	// place whose Read_Region_Remove still waits for its sends makes the
 	// command wait for them; a place that holds a region gives Argument_Refused.
-	Read_Region_Add    = 6,
+	Read_Region_Add = 6,
 	// values[0]: the place of a read region. The completion comes when no
 	// Send that reads the region is in flight: the frame service has then
 	// closed its handle, and the device no longer reaches the region.
@@ -115,6 +115,7 @@ hardware :: proc "contextless" (value: u64) -> (address: [6]u8) {
 	for &byte, index in address {
 		byte = u8(value >> (8 * uint(index)))
 	}
+
 	return address
 }
 
@@ -136,13 +137,13 @@ COMMAND_NAMES := [Command]string {
 // no named value has none.
 @(rodata)
 ARGUMENT_NAMES := [Command][]string {
-	.None               = {},
-	.Attach             = {"region"},
-	.Info               = {},
-	.Send               = {"place", "count", "data offset", "data count", "read region"},
-	.Receive            = {"place", "room"},
-	.Statistics         = {},
-	.Read_Region_Add    = {"region", "place"},
+	.None = {},
+	.Attach = {"region"},
+	.Info = {},
+	.Send = {"place", "count", "data offset", "data count", "read region"},
+	.Receive = {"place", "room"},
+	.Statistics = {},
+	.Read_Region_Add = {"region", "place"},
 	.Read_Region_Remove = {"place"},
 }
 
@@ -156,6 +157,7 @@ command_of_ring_word :: proc "contextless" (word: u32) -> (command: Command, ok:
 			return member, true
 		}
 	}
+
 	return .None, false
 }
 
@@ -167,6 +169,7 @@ command_of_word :: proc "contextless" (word: i64) -> (command: Command, ok: bool
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -174,7 +177,7 @@ command_of_word :: proc "contextless" (word: i64) -> (command: Command, ok: bool
 // unknown command" for a number out of `Command`.
 command_name :: proc "contextless" (command: i64) -> string {
 	member, ok := command_of_word(command)
-	return ok ? COMMAND_NAMES[member] : "an unknown command"
+	return ok ?COMMAND_NAMES[member]: "an unknown command"
 }
 
 // argument_name gives the name of a value of a command, from 1, or "" for
@@ -184,5 +187,5 @@ argument_name :: proc "contextless" (command: i64, argument: i64) -> string {
 		return ""
 	}
 	names := ARGUMENT_NAMES[member]
-	return argument >= 1 && argument <= i64(len(names)) ? names[argument - 1] : ""
+	return argument >= 1 && argument <= i64(len(names)) ?names[argument - 1]: ""
 }

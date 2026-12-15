@@ -46,7 +46,7 @@ wide_grant_hardware_key_approval_enforces_uv_up_and_replay_protection :: proc(t:
 	testing.expect_value(t, cref, hardware_keys.Hardware_Key_Refusal.None)
 	testing.expect_value(t, ch.purpose, hardware_keys.Hardware_Key_Purpose.Approve_Wide_Grant)
 
-	assertion := hardware_keys.Hardware_Key_Assertion{
+	assertion := hardware_keys.Hardware_Key_Assertion {
 		version    = format_header.identity(.Hardware_Key_Record).version,
 		protocol   = .Ctap2_Fido2,
 		purpose    = .Approve_Wide_Grant,
@@ -65,7 +65,7 @@ wide_grant_hardware_key_approval_enforces_uv_up_and_replay_protection :: proc(t:
 	testing.expect_value(t, table.principals[1].last_sign_count, u32(12))
 
 	// Re-enrolling an already-enrolled principal is refused and preserves last_sign_count.
-	other_pub := pub
+	other_pub   := pub
 	other_pub[1] = 0xAA
 	testing.expect_value(t, hardware_key_enroll(&table, 1, .Ctap2_Fido2, other_pub), hardware_keys.Hardware_Key_Refusal.Key_Mismatch)
 	testing.expect_value(t, table.principals[1].last_sign_count, u32(12))
@@ -75,12 +75,12 @@ wide_grant_hardware_key_approval_enforces_uv_up_and_replay_protection :: proc(t:
 	testing.expect_value(t, hardware_key_approve_verify(&table, 1, wire[:wlen], wg_test_verify), hardware_keys.Hardware_Key_Refusal.Zero_Challenge)
 
 	// Missing User_Present on a fresh challenge is refused.
-	nonce2 := nonce
+	nonce2   := nonce
 	nonce2[1] = 0xAA
-	_, _ = hardware_key_challenge_begin(&table, 1, nonce2)
-	assertion.challenge = nonce2
+	_, _      = hardware_key_challenge_begin(&table, 1, nonce2)
+	assertion.challenge  = nonce2
 	assertion.sign_count = 13
-	assertion.flags = {.User_Verified}
+	assertion.flags      = {.User_Verified}
 	wlen, _ = hardware_keys.hardware_key_assertion_encode(&assertion, wire[:])
 	testing.expect_value(t, hardware_key_approve_verify(&table, 1, wire[:wlen], wg_test_verify), hardware_keys.Hardware_Key_Refusal.User_Presence_Missing)
 }

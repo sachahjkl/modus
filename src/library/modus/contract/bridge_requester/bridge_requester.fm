@@ -40,7 +40,8 @@ express_port_type :: proc "contextless" (configuration: ^[CONFIGURATION_WORDS]u3
 		return 0, false
 	}
 	offset := configuration[0x34 / 4] & 0xFC
-	for _ in 0 ..< 48 {
+
+	for _ in 0..<48 {
 		if offset < 0x40 || offset > 0xFC {
 			return 0, false
 		}
@@ -50,6 +51,7 @@ express_port_type :: proc "contextless" (configuration: ^[CONFIGURATION_WORDS]u3
 		}
 		offset = word >> 8 & 0xFC
 	}
+
 	return 0, false
 }
 

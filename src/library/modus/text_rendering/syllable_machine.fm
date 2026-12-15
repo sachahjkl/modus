@@ -27,11 +27,12 @@ Syllable_Categories :: struct {
 // in a set; the places that no such character follows are dropped.
 @(private)
 reach_step :: proc "contextless" (reach: Reach, categories: ^Syllable_Categories, accepted: u64) -> (next: Reach) {
-	for place in 0 ..< categories.count {
+	for place in 0..<categories.count {
 		if reach & (Reach(1) << uint(place)) != 0 && accepted & (u64(1) << categories.values[place]) != 0 {
 			next |= Reach(1) << uint(place + 1)
 		}
 	}
+
 	return next
 }
 
@@ -45,6 +46,7 @@ reach_optional :: #force_inline proc "contextless" (reach: Reach, categories: ^S
 @(private)
 reach_repeated :: proc "contextless" (reach: Reach, categories: ^Syllable_Categories, accepted: u64) -> Reach {
 	result := reach
+
 	for {
 		grown := result | reach_step(result, categories, accepted)
 		if grown == result {
@@ -63,16 +65,18 @@ reach_longest :: #force_inline proc "contextless" (reach: Reach) -> int {
 		return 0
 	}
 	length := 0
+
 	for cut != 0 {
-		cut >>= 1
+		cut   >>= 1
 		length += 1
 	}
+
 	return length - 1
 }
 
 // Syllable_Match: the pattern of a grammar that matched first among the
 // longest, as a Ragel scanner chooses, and its length.
-Syllable_Match :: struct($Pattern: typeid) {
+Syllable_Match :: struct ($Pattern: typeid) {
 	pattern: Pattern,
 	length:  int,
 }

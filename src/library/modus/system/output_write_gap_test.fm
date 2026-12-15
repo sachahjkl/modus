@@ -36,12 +36,12 @@ host_output_ring_make :: proc(t: ^testing.T, record_size: u32, capacity: u32 = r
 	testing.expect(t, comp_size != 0)
 	pages := ring.compartment_pages(capacity, comp_size)
 	testing.expect(t, pages > 0)
-	u64_count := int(pages) * ring.PAGE_SIZE / size_of(u64)
+	u64_count  := int(pages) * ring.PAGE_SIZE / size_of(u64)
 	ring_bytes := u64_count * size_of(u64)
-	ring_ptr := _rt.heap_alloc(ring_bytes)
+	ring_ptr   := _rt.heap_alloc(ring_bytes)
 	memory.bytes_zero(([^]u8)(ring_ptr)[:ring_bytes])
 	allocated.ring_memory = ([^]u64)(ring_ptr)[:u64_count]
-	allocated.ring_pages = pages
+	allocated.ring_pages  = pages
 	end_ptr := _rt.heap_alloc(size_of(output.End_Words))
 	memory.bytes_zero(([^]u8)(end_ptr)[:size_of(output.End_Words)])
 	allocated.end_words = (^output.End_Words)(end_ptr)
@@ -71,10 +71,12 @@ the_table_of_the_ends_grows_with_the_budget :: proc(t: ^testing.T) {
 	wiring_memory := host_stream_seam_begin(t)
 	defer host_stream_seam_end(wiring_memory)
 	base := raw_data(stream_ends)
+
 	for &end in stream_ends {
 		end.command = .Reader_End
 	}
-	for count in HOST_STREAM_ENDS_FIRST + 1 ..= HOST_STREAM_ENDS_MOST {
+
+	for count in HOST_STREAM_ENDS_FIRST + 1..=HOST_STREAM_ENDS_MOST {
 		place := stream_end_free_place()
 		testing.expect(t, place != nil, "expected a free stream end place")
 		if place == nil {
@@ -86,6 +88,7 @@ the_table_of_the_ends_grows_with_the_budget :: proc(t: ^testing.T) {
 		testing.expect_value(t, len(closed_tags), count)
 		testing.expect(t, raw_data(stream_ends) == base, "the table moved")
 	}
+
 	testing.expect(t, stream_end_free_place() == nil, "a place past the budget is given")
 	testing.expect_value(t, len(stream_ends), HOST_STREAM_ENDS_MOST)
 	stream_ends[40].command = .None
@@ -101,25 +104,25 @@ host_stream_seam_begin :: proc(t: ^testing.T) -> (wiring_memory: []u64) {
 	// The table of the ends in host memory: 16 places from the start, as a
 	// test that seeds a place needs, and room to grow to 64.
 	ends_bytes := HOST_STREAM_ENDS_MOST * size_of(Stream_End)
-	ends_ptr := _rt.heap_alloc(ends_bytes)
+	ends_ptr   := _rt.heap_alloc(ends_bytes)
 	memory.bytes_zero(([^]u8)(ends_ptr)[:ends_bytes])
 	stream_ends_host_backing = ([^]Stream_End)(ends_ptr)[:HOST_STREAM_ENDS_MOST]
 
 	tags_bytes := HOST_STREAM_ENDS_MOST * size_of(u32)
-	tags_ptr := _rt.heap_alloc(tags_bytes)
+	tags_ptr   := _rt.heap_alloc(tags_bytes)
 	memory.bytes_zero(([^]u8)(tags_ptr)[:tags_bytes])
 	closed_tags_host_backing = ([^]u32)(tags_ptr)[:HOST_STREAM_ENDS_MOST]
 
 	stream_ends_host_paid = HOST_STREAM_ENDS_MOST
-	stream_end_table = {count = HOST_STREAM_ENDS_FIRST}
-	stream_ends = stream_ends_host_backing[:HOST_STREAM_ENDS_FIRST]
-	closed_tags = closed_tags_host_backing[:HOST_STREAM_ENDS_FIRST]
+	stream_end_table      = {count = HOST_STREAM_ENDS_FIRST}
+	stream_ends      = stream_ends_host_backing[:HOST_STREAM_ENDS_FIRST]
+	closed_tags      = closed_tags_host_backing[:HOST_STREAM_ENDS_FIRST]
 	closed_tag_count = 0
-	wiring_ring = {}
+	wiring_ring      = {}
 
 	wiring_count := int(ring.PAGE_COUNT * ring.PAGE_SIZE / size_of(u64))
 	wiring_bytes := wiring_count * size_of(u64)
-	wiring_ptr := _rt.heap_alloc(wiring_bytes)
+	wiring_ptr   := _rt.heap_alloc(wiring_bytes)
 	memory.bytes_zero(([^]u8)(wiring_ptr)[:wiring_bytes])
 	wiring_memory = ([^]u64)(wiring_ptr)[:wiring_count]
 
@@ -133,8 +136,8 @@ host_stream_seam_begin :: proc(t: ^testing.T) -> (wiring_memory: []u64) {
 @(private = "file")
 host_stream_seam_end :: proc(wiring_memory: []u64) {
 	stream_ends_host_seam_active = false
-	stream_ends = nil
-	closed_tags = nil
+	stream_ends      = nil
+	closed_tags      = nil
 	closed_tag_count = 0
 	stream_end_table = {}
 	_rt.heap_free(raw_data(stream_ends_host_backing))
@@ -163,7 +166,7 @@ host_seed_writer_end :: proc(
 	condition_given: bool = false,
 	condition: output.Checked_Condition = {},
 ) {
-	comp_size := output.compartment_size(record_size)
+	comp_size  := output.compartment_size(record_size)
 	opened, ok := ring.compartment_open(raw_data(backing.ring_memory), backing.ring_pages, comp_size)
 	testing.expect(t, ok)
 	if full {
@@ -171,21 +174,21 @@ host_seed_writer_end :: proc(
 		// or Holds (for Writer_Chooses / Always_Holds_Writer).
 		capacity := ring.compartment_capacity(&opened.commands)
 		opened.commands.counters.write = capacity
-		opened.commands.counters.read = 0
+		opened.commands.counters.read  = 0
 	}
 	stream_ends[slot] = Stream_End {
-		command         = .Writer_End,
-		tag             = tag,
-		index           = stream_index,
-		pace            = pace,
-		ring_address    = raw_data(backing.ring_memory),
-		ring_pages      = backing.ring_pages,
-		queue           = opened,
-		opened          = true,
-		end_words       = backing.end_words,
-		joined          = joined,
-		gap_count       = gap_count,
-		gap_first       = gap_first,
+		command = .Writer_End,
+		tag     = tag,
+		index   = stream_index,
+		pace    = pace,
+		ring_address = raw_data(backing.ring_memory),
+		ring_pages   = backing.ring_pages,
+		queue        = opened,
+		opened       = true,
+		end_words    = backing.end_words,
+		joined       = joined,
+		gap_count    = gap_count,
+		gap_first    = gap_first,
 		condition_given = condition_given,
 		condition       = condition,
 	}
@@ -195,7 +198,7 @@ host_seed_writer_end :: proc(
 // word and record payload.
 @(private = "file")
 host_pop_record :: proc(t: ^testing.T, backing: ^Host_Output_Ring, record_size: u32) -> (kind: output.Compartment_Kind, serial: u32, rec: Gap_Test_Record, ok: bool) {
-	comp_size := output.compartment_size(record_size)
+	comp_size         := output.compartment_size(record_size)
 	opened, opened_ok := ring.compartment_open(raw_data(backing.ring_memory), backing.ring_pages, comp_size)
 	testing.expect(t, opened_ok)
 	buf: [output.COMPARTMENT_SIZE_MOST]u8
@@ -236,12 +239,12 @@ output_write_gap_at_bound_and_past_bound :: proc(t: ^testing.T) {
 	host_seed_writer_end(t, 1, &healthy, STREAM_INDEX, HEALTHY_TAG, size_of(Gap_Test_Record), .Writer_Chooses, full = false, joined = false)
 
 	stream: Record_Output(Gap_Test_Record)
-	stream.index = STREAM_INDEX
+	stream.index       = STREAM_INDEX
 	stream.next_serial = 500
 
 	// Write 1: gap advances from bound - 1 to bound; ring stays open.
-	first_rec := Gap_Test_Record{sequence = 1, tag = 0xAABB_CCDD}
-	status1 := output_write(&stream, first_rec, wait = false)
+	first_rec := Gap_Test_Record {sequence = 1, tag = 0xAABB_CCDD}
+	status1   := output_write(&stream, first_rec, wait = false)
 	testing.expect_value(t, status1, output.Stream_Status.Ok)
 	testing.expect_value(t, stream_ends[0].command, output.Wiring_Command.Writer_End)
 	testing.expect_value(t, stream_ends[0].gap_count, BOUND)
@@ -265,8 +268,8 @@ output_write_gap_at_bound_and_past_bound :: proc(t: ^testing.T) {
 	// Write 2: gap is now at bound; refusing one more record closes the stalled
 	// ring, increments rings_past_gap by 1, sends Closed for STALLED_TAG, and
 	// still delivers the exact second record to the sibling healthy ring.
-	second_rec := Gap_Test_Record{sequence = 2, tag = 0x1122_3344}
-	status2 := output_write(&stream, second_rec, wait = false)
+	second_rec := Gap_Test_Record {sequence = 2, tag = 0x1122_3344}
+	status2    := output_write(&stream, second_rec, wait = false)
 	testing.expect_value(t, status2, output.Stream_Status.Ok)
 	testing.expect_value(t, stream_ends[0].command, output.Wiring_Command.None)
 	testing.expect_value(t, stream_ends[1].command, output.Wiring_Command.Writer_End)
@@ -292,8 +295,8 @@ output_write_gap_at_bound_and_past_bound :: proc(t: ^testing.T) {
 	testing.expect_value(t, r2, second_rec)
 
 	// Write 3 publishes updated rings_past_gap == 1 in healthy ring's Writer_Counts.
-	third_rec := Gap_Test_Record{sequence = 3, tag = 0x5566_7788}
-	status3 := output_write(&stream, third_rec, wait = false)
+	third_rec := Gap_Test_Record {sequence = 3, tag = 0x5566_7788}
+	status3   := output_write(&stream, third_rec, wait = false)
 	testing.expect_value(t, status3, output.Stream_Status.Ok)
 	published := output.writer_counts_read(raw_data(healthy.ring_memory))
 	testing.expect_value(t, published.rings_past_gap, u64(1))
@@ -330,10 +333,10 @@ output_write_multiple_stalled_rings_past_gap :: proc(t: ^testing.T) {
 	host_seed_writer_end(t, 4, &healthy_b, STREAM_INDEX, 205, size_of(Gap_Test_Record), .Always_Holds_Writer, full = false, joined = true)
 
 	stream: Record_Output(Gap_Test_Record)
-	stream.index = STREAM_INDEX
+	stream.index       = STREAM_INDEX
 	stream.next_serial = 99
 
-	rec := Gap_Test_Record{sequence = 42, tag = 0xDEAD_BEEF}
+	rec    := Gap_Test_Record {sequence = 42, tag = 0xDEAD_BEEF}
 	status := output_write(&stream, rec, wait = false)
 	testing.expect_value(t, status, output.Stream_Status.Ok)
 	testing.expect_value(t, stream.rings_past_gap, u64(2))
@@ -348,7 +351,7 @@ output_write_multiple_stalled_rings_past_gap :: proc(t: ^testing.T) {
 	testing.expect_value(t, stream_ends[3].gap_count, BOUND)
 
 	// Both healthy rings received the exact record with serial 99.
-	for backing in ([2]^Host_Output_Ring{&healthy_a, &healthy_b}) {
+	for backing in ([2]^Host_Output_Ring { &healthy_a, &healthy_b }) {
 		k, s, got, ok := host_pop_record(t, backing, size_of(Gap_Test_Record))
 		testing.expect(t, ok)
 		testing.expect_value(t, k, output.Compartment_Kind.Record)
@@ -385,10 +388,10 @@ output_write_all_rings_past_gap_counts_discarded :: proc(t: ^testing.T) {
 	host_seed_writer_end(t, 1, &stalled_b, STREAM_INDEX, 302, size_of(Gap_Test_Record), .Never_Holds_Writer, full = true, joined = true, gap_count = BOUND, gap_first = 0)
 
 	stream: Record_Output(Gap_Test_Record)
-	stream.index = STREAM_INDEX
+	stream.index       = STREAM_INDEX
 	stream.next_serial = 12
 
-	status1 := output_write(&stream, Gap_Test_Record{sequence = 1, tag = 7}, wait = false)
+	status1 := output_write(&stream, Gap_Test_Record {sequence = 1, tag = 7}, wait = false)
 	testing.expect_value(t, status1, output.Stream_Status.Ok)
 	testing.expect_value(t, stream.rings_past_gap, u64(2))
 	testing.expect_value(t, stream.written, u64(0))
@@ -396,7 +399,7 @@ output_write_all_rings_past_gap_counts_discarded :: proc(t: ^testing.T) {
 	testing.expect_value(t, stream.next_serial, u32(13))
 
 	// No live reader remains on the next write.
-	status2 := output_write(&stream, Gap_Test_Record{sequence = 2, tag = 8}, wait = false)
+	status2 := output_write(&stream, Gap_Test_Record {sequence = 2, tag = 8}, wait = false)
 	testing.expect_value(t, status2, output.Stream_Status.No_Reader)
 	testing.expect_value(t, stream.discarded, u64(2))
 	testing.expect_value(t, stream.next_serial, u32(14))
@@ -433,30 +436,31 @@ output_write_filtered_ring_gap_bound :: proc(t: ^testing.T) {
 	host_seed_writer_end(t, 1, &healthy, STREAM_INDEX, 402, size_of(Gap_Test_Record), .Writer_Chooses, full = false, joined = true)
 
 	stream: Record_Output(Gap_Test_Record)
-	stream.index = STREAM_INDEX
+	stream.index       = STREAM_INDEX
 	stream.next_serial = 70
 
 	// Matching record advances gap from FILTERED_BOUND - 1 to FILTERED_BOUND; stays open.
-	match_a := Gap_Test_Record{sequence = 100, tag = 1}
+	match_a := Gap_Test_Record {sequence = 100, tag = 1}
 	testing.expect_value(t, output_write(&stream, match_a, wait = false), output.Stream_Status.Ok)
 	testing.expect_value(t, stream_ends[0].command, output.Wiring_Command.Writer_End)
 	testing.expect_value(t, stream_ends[0].gap_count, FILTERED_BOUND)
 	testing.expect_value(t, stream.rings_past_gap, u64(0))
 
 	// Non-matching record is skipped by the filtered ring even at FILTERED_BOUND.
-	skip_rec := Gap_Test_Record{sequence = 999, tag = 2}
+	skip_rec := Gap_Test_Record {sequence = 999, tag = 2}
 	testing.expect_value(t, output_write(&stream, skip_rec, wait = false), output.Stream_Status.Ok)
 	testing.expect_value(t, stream_ends[0].command, output.Wiring_Command.Writer_End)
 	testing.expect_value(t, stream_ends[0].gap_count, FILTERED_BOUND)
 	testing.expect_value(t, stream.rings_past_gap, u64(0))
 
 	// Matching record at FILTERED_BOUND closes the filtered ring; healthy sibling gets all three.
-	match_b := Gap_Test_Record{sequence = 100, tag = 3}
+	match_b := Gap_Test_Record {sequence = 100, tag = 3}
 	testing.expect_value(t, output_write(&stream, match_b, wait = false), output.Stream_Status.Ok)
 	testing.expect_value(t, stream_ends[0].command, output.Wiring_Command.None)
 	testing.expect_value(t, stream.rings_past_gap, u64(1))
 
-	expected := [3]Gap_Test_Record{match_a, skip_rec, match_b}
+	expected := [3]Gap_Test_Record {match_a, skip_rec, match_b}
+
 	for want, idx in expected {
 		k, s, got, ok := host_pop_record(t, &healthy, size_of(Gap_Test_Record))
 		testing.expect(t, ok)
@@ -491,8 +495,8 @@ a_write_of_a_pair_reaches_the_rings_of_that_pair_only :: proc(t: ^testing.T) {
 	forward: Record_Output(Any_Record, .Paired)
 	forward.state.index = STREAM_INDEX
 
-	small := Gap_Test_Record{sequence = 1, tag = 5}
-	small_bytes := transmute([size_of(Gap_Test_Record)]u8)small
+	small       := Gap_Test_Record {sequence = 1, tag = 5}
+	small_bytes := transmute([size_of(Gap_Test_Record)]u8) small
 	testing.expect_value(t, output_write_pair(&forward, 0, small_bytes[:], wait = false), output.Stream_Status.Bad_Record)
 	testing.expect_value(t, output_write_pair(&forward, 7, small_bytes[:], wait = false), output.Stream_Status.No_Reader)
 	testing.expect_value(t, output_pair_rings(&forward, 7, size_of(Gap_Test_Record)), 0)
@@ -517,8 +521,8 @@ a_write_of_a_pair_reaches_the_rings_of_that_pair_only :: proc(t: ^testing.T) {
 	small_queue := &stream_ends[0].queue.commands
 	small_queue.counters.write = small_queue.counters.read + ring.compartment_capacity(small_queue)
 	testing.expect_value(t, output_write_pair(&forward, 5, small_bytes[:], wait = false), output.Stream_Status.Full)
-	large := Large_Record{first = {sequence = 2, tag = 6}, second = {sequence = 3, tag = 6}}
-	large_bytes := transmute([size_of(Large_Record)]u8)large
+	large       := Large_Record {first = {sequence = 2, tag = 6}, second = {sequence = 3, tag = 6}}
+	large_bytes := transmute([size_of(Large_Record)]u8) large
 	testing.expect_value(t, output_write_pair(&forward, 6, large_bytes[:], wait = false), output.Stream_Status.Ok)
 	kind, _, _, ok = host_pop_record(t, &ring_large, size_of(Large_Record))
 	testing.expect(t, ok && kind == .Joined)
@@ -575,10 +579,12 @@ the_end_of_a_pair_with_no_source_closes_alone :: proc(t: ^testing.T) {
 	testing.expect_value(t, stream_ends[0].command, output.Wiring_Command.None)
 	testing.expect_value(t, stream_ends[2].command, output.Wiring_Command.None)
 	testing.expect_value(t, stream_ends[1].command, output.Wiring_Command.Writer_End)
-	for tag in ([2]u32{11, 13}) {
+
+	for tag in ([2]u32 { 11, 13 }) {
 		closed, closed_ok := ring.pop(&wiring_ring.completions)
 		testing.expect(t, closed_ok && closed.tag == tag)
 	}
+
 	testing.expect_value(t, output_pairs(&forward, listed[:]), 1)
 	testing.expect_value(t, listed[0], u32(6))
 }
@@ -605,10 +611,10 @@ a_write_of_a_principal_reaches_the_rings_of_that_principal_only :: proc(t: ^test
 	host_seed_writer_end(t, 1, &ring_named, STREAM_INDEX, 12, size_of(Gap_Test_Record), .Writer_Chooses, full = false, joined = false)
 	stream_ends[1].reader_principal = 1 + 1
 	host_seed_writer_end(t, 2, &ring_unknown, STREAM_INDEX, 13, size_of(Gap_Test_Record), .Writer_Chooses, full = false, joined = false)
-	stream := Record_Output(Gap_Test_Record, .By_Principal){}
+	stream := Record_Output(Gap_Test_Record, .By_Principal) {}
 	stream.state.index = STREAM_INDEX
 
-	record := Gap_Test_Record{sequence = 1, tag = 5}
+	record := Gap_Test_Record {sequence = 1, tag = 5}
 	testing.expect_value(t, output_write_principal(&stream, output.READER_PRINCIPAL_LIMIT, record, wait = false), output.Stream_Status.Bad_Record)
 	testing.expect_value(t, output_write_principal(&stream, max(u64), record, wait = false), output.Stream_Status.Bad_Record)
 	testing.expect_value(t, output_write_principal(&stream, SCOPED_PRINCIPALS_MOST, record, wait = false), output.Stream_Status.Bad_Record)
@@ -619,6 +625,7 @@ a_write_of_a_principal_reaches_the_rings_of_that_principal_only :: proc(t: ^test
 	stream_ends[1].reader_principal = 0
 	testing.expect_value(t, output_write_principal(&stream, 1, record, wait = false), output.Stream_Status.No_Reader)
 	stream_ends[1].reader_principal = 1 + 1
+
 	for backing in ((^Host_Output_Ring).[&ring_machine, &ring_named, &ring_unknown]) {
 		_, _, _, has := host_pop_record(t, backing, size_of(Gap_Test_Record))
 		testing.expect(t, !has, "a refused write reached a ring")

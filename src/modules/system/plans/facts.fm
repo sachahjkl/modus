@@ -35,7 +35,7 @@ Plan_Values_Unreconciled :: struct {
 	cause:      [24]u8, // N written out: the tool reads the size of a Text field from the source.
 }
 
-VALUES_CAUSE_FIELD_BYTES :: size_of(Plan_Values_Unreconciled{}.cause)
+VALUES_CAUSE_FIELD_BYTES :: size_of(Plan_Values_Unreconciled {} .cause)
 
 // The root service refused the roles of a plan of principal 0: nothing was
 // committed.

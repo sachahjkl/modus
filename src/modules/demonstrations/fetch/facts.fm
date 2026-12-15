@@ -58,13 +58,13 @@ Syn_To_Other_Remote_Refused :: struct {
 // error record of the refusal, and the block.
 @(log_fact = "fetch: a SYN from the local port 1234: refused: kind {kind}, unit {unit}, operation {operation}, argument {argument}, value {value}, limit {limit}, found {found} (its ports are {first_local_port} to {last_local_port}){wrong_mark}")
 Syn_From_Other_Port_Refused :: struct {
-	kind:             errors.Kind_Word,
-	unit:             errors.Unit_Word,
-	operation:        i64,
-	argument:         i64,
-	value:            i64,
-	limit:            i64,
-	found:            i64,
+	kind:      errors.Kind_Word,
+	unit:      errors.Unit_Word,
+	operation: i64,
+	argument:  i64,
+	value:     i64,
+	limit:     i64,
+	found:     i64,
 	first_local_port: u64,
 	last_local_port:  u64,
 	wrong_mark:       [16]u8,
@@ -76,9 +76,9 @@ Syn_From_Other_Port_Refused :: struct {
 Large_Page_Received :: struct {
 	received_bytes: u64,
 	received_hash:  value_kinds.Hexadecimal_Sixteen_Digits,
-	rate:           value_kinds.Hundredths,
-	wrong_mark:     [16]u8,
-	hash_check:     [24]u8,
+	rate:       value_kinds.Hundredths,
+	wrong_mark: [16]u8,
+	hash_check: [24]u8,
 }
 
 // A body of 1 MiB to the remote: whether the remote got the same hash, and

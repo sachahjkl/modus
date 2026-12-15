@@ -14,32 +14,38 @@ _ft :: #import "std:testing"
 @(test)
 box_of_each_part_is_the_box_of_its_cells :: proc(t: ^testing.T) {
 	for which in Mark {
-		rows := mark_rows(which)
+		rows  := mark_rows(which)
 		parts := mark_parts(which)
 		testing.expect(t, len(parts) > 0, "the mark %s has no part")
+
 		for part, index in parts {
-			box := Cell_Box{MARK_GRID_SIZE, MARK_GRID_SIZE, -1, -1}
-			for row in 0 ..< MARK_GRID_SIZE {
-				for column in 0 ..< len(rows[row]) {
+			box := Cell_Box {MARK_GRID_SIZE, MARK_GRID_SIZE, -1, -1}
+
+			for row in 0..<MARK_GRID_SIZE {
+				for column in 0..<len(rows[row]) {
 					if rows[row][column] == part.letter {
 						box.first_column = min(box.first_column, column)
-						box.first_row = min(box.first_row, row)
-						box.last_column = max(box.last_column, column)
-						box.last_row = max(box.last_row, row)
+						box.first_row    = min(box.first_row, row)
+						box.last_column  = max(box.last_column, column)
+						box.last_row     = max(box.last_row, row)
 					}
 				}
 			}
+
 			testing.expect(t, box == part.box, "%s: the part %c has the box %v in the rows, %v in the table")
 			testing.expect(t, box.first_column >= 0 && box.first_row >= 0 && box.last_column < MARK_GRID_SIZE && box.last_row < MARK_GRID_SIZE, "%s: the part %c is outside the grid")
 			testing.expect(t, part.letter != '.', "%s: a part has the letter of an empty cell")
 			testing.expect(t, part.color_on_dark <= 0xFFFFFF && part.color_on_light <= 0xFFFFFF, "%s: the part %c has a color past 0xFFFFFF")
+
 			for other in parts[:index] {
 				testing.expect(t, other.letter != part.letter, "%s: two parts have the letter %c")
 			}
 		}
+
 		for row in rows {
 			testing.expect_value(t, len(row), MARK_GRID_SIZE)
-			for index in 0 ..< len(row) {
+
+			for index in 0..<len(row) {
 				_, found := part_of_letter(which, row[index])
 				testing.expect(t, row[index] == '.' || found, "%s: the letter %c of the rows has no part")
 			}
@@ -55,10 +61,10 @@ pinned_pixels :: proc(t: ^testing.T) {
 	Pinned :: struct {
 		cell_size, x, y: int,
 		on_light:        bool,
-		color:           u32,
-		covered:         bool,
+		color:   u32,
+		covered: bool,
 	}
-	pinned := Pinned .[
+	pinned := Pinned.[
 		{1, 6, 11, false, 0x72ACE7, true}, // The first pixel of the body.
 		{1, 14, 15, false, 0x427BB6, true}, // The last pixel of the body.
 		{24, 144, 264, false, 0x76AFEA, true}, // The first pixel of the body, large.
@@ -71,24 +77,26 @@ pinned_pixels :: proc(t: ^testing.T) {
 		{4, 24 * 4, 0, false, 0, false}, // Outside the heron.
 		{0, 0, 0, false, 0, false}, // No cell size.
 	]
+
 	for pinned_pixel in pinned {
 		// One pixel for a cell is the cells variant; more pixels, the smooth
 		// one.
-		variant := Variant.Cells if pinned_pixel.cell_size <= 1 else Variant.Smooth
+		variant        := Variant.Cells if pinned_pixel.cell_size <= 1 else Variant.Smooth
 		color, covered := mark_pixel(.Modus_Heron, pinned_pixel.cell_size, pinned_pixel.x, pinned_pixel.y, variant, pinned_pixel.on_light)
 		testing.expect(t, covered == pinned_pixel.covered && color == pinned_pixel.color, "pixel %v: 0x%06X covered %v")
 	}
+
 	// The two ends of the gradient of the body: 30 % toward white at the
 	// start, 30 % toward black at the end.
-	testing.expect_value(t, gradient_color(0x4A9CF0, Cell_Box{0, 0, 0, 0}, 1000, 0, 0), u32(0x80BAF4))
-	testing.expect_value(t, gradient_color(0x4A9CF0, Cell_Box{0, 0, 0, 0}, 1000, 999, 999), u32(0x346DA8))
+	testing.expect_value(t, gradient_color(0x4A9CF0, Cell_Box {0, 0, 0, 0}, 1000, 0, 0), u32(0x80BAF4))
+	testing.expect_value(t, gradient_color(0x4A9CF0, Cell_Box {0, 0, 0, 0}, 1000, 999, 999), u32(0x346DA8))
 }
 
 // At cell size 1, a pixel is covered exactly where the rows have a cell.
 @(test)
 cell_size_one_has_the_cells_of_the_rows :: proc(t: ^testing.T) {
-	for y in 0 ..< MARK_GRID_SIZE {
-		for x in 0 ..< MARK_GRID_SIZE {
+	for y in 0..<MARK_GRID_SIZE {
+		for x in 0..<MARK_GRID_SIZE {
 			_, covered := mark_pixel(.Modus_Heron, 1, x, y, .Cells, false)
 			testing.expect(t, covered == (heron_rows[y][x] != '.'), "cell %d, %d")
 		}
@@ -113,17 +121,20 @@ the_variants_of_the_mark :: proc(t: ^testing.T) {
 	_, smooth_at_one := mark_pixel(.Modus_Heron, 1, 6, 11, .Smooth, false)
 	testing.expect(t, !smooth_at_one)
 	CELL :: 8
-	backgrounds := [2]bool{false, true}
+	backgrounds := [2]bool {false, true}
+
 	for on_light in backgrounds {
 		cells_with_several_colors := 0
-		for row in 0 ..< MARK_GRID_SIZE {
-			for column in 0 ..< MARK_GRID_SIZE {
+
+		for row in 0..<MARK_GRID_SIZE {
+			for column in 0..<MARK_GRID_SIZE {
 				of_cell, cell_covered := mark_pixel(.Modus_Heron, 1, column, row, .Cells, on_light)
-				first_smooth, _ := mark_pixel(.Modus_Heron, CELL, column * CELL, row * CELL, .Smooth, on_light)
+				first_smooth, _       := mark_pixel(.Modus_Heron, CELL, column * CELL, row * CELL, .Smooth, on_light)
 				several := false
-				for y in row * CELL ..< (row + 1) * CELL {
-					for x in column * CELL ..< (column + 1) * CELL {
-						cells_color, cells_covered := mark_pixel(.Modus_Heron, CELL, x, y, .Cells, on_light)
+
+				for y in row * CELL..<(row + 1) * CELL {
+					for x in column * CELL..<(column + 1) * CELL {
+						cells_color, cells_covered   := mark_pixel(.Modus_Heron, CELL, x, y, .Cells, on_light)
 						smooth_color, smooth_covered := mark_pixel(.Modus_Heron, CELL, x, y, .Smooth, on_light)
 						if cells_covered != cell_covered || smooth_covered != cell_covered || cells_color != of_cell {
 							testing.expect(t, false, "the pixel %d, %d: the cells variant gives 0x%06X, the cell is 0x%06X")
@@ -134,23 +145,26 @@ the_variants_of_the_mark :: proc(t: ^testing.T) {
 						}
 					}
 				}
+
 				if several {
 					cells_with_several_colors += 1
 				}
 			}
 		}
+
 		// Most cells of the smooth heron hold several colors; the eye and
 		// the cells past an end of a gradient hold one.
 		testing.expect(t, cells_with_several_colors > 100, "%d cells of the smooth heron hold several colors")
 	}
+
 	// Pinned: the first cell of the body in the two variants. The cells
 	// variant has the color of the cell at one pixel for a cell; the first
 	// pixel of the smooth cell is lighter, nearer the start of the gradient.
-	cells_color, _ := mark_pixel(.Modus_Heron, 24, 144, 264, .Cells, false)
+	cells_color, _  := mark_pixel(.Modus_Heron, 24, 144, 264, .Cells, false)
 	smooth_color, _ := mark_pixel(.Modus_Heron, 24, 144, 264, .Smooth, false)
 	testing.expect_value(t, cells_color, u32(0x72ACE7))
 	testing.expect_value(t, smooth_color, u32(0x76AFEA))
-	eye_cells, _ := mark_pixel(.Modus_Heron, CELL, 17 * CELL + 3, 2 * CELL + 5, .Cells, true)
+	eye_cells, _  := mark_pixel(.Modus_Heron, CELL, 17 * CELL + 3, 2 * CELL + 5, .Cells, true)
 	eye_smooth, _ := mark_pixel(.Modus_Heron, CELL, 17 * CELL + 3, 2 * CELL + 5, .Smooth, true)
 	testing.expect_value(t, eye_cells, u32(BACKGROUND_DARK))
 	testing.expect_value(t, eye_smooth, u32(BACKGROUND_DARK))
@@ -168,11 +182,12 @@ the_variants_of_the_mark :: proc(t: ^testing.T) {
 @(test)
 two_calls_give_the_same_pixels :: proc(t: ^testing.T) {
 	CELL :: 8
-	backgrounds := [2]bool{false, true} // Dark, then light.
+	backgrounds := [2]bool {false, true} // Dark, then light.
+
 	for on_light in backgrounds {
-		for y in 0 ..< mark_size(CELL) {
-			for x in 0 ..< mark_size(CELL) {
-				first_color, first_covered := mark_pixel(.Modus_Heron, CELL, x, y, .Smooth, on_light)
+		for y in 0..<mark_size(CELL) {
+			for x in 0..<mark_size(CELL) {
+				first_color, first_covered   := mark_pixel(.Modus_Heron, CELL, x, y, .Smooth, on_light)
 				second_color, second_covered := mark_pixel(.Modus_Heron, CELL, x, y, .Smooth, on_light)
 				if first_color != second_color || first_covered != second_covered {
 					testing.expect(t, false, "pixel %d, %d differs between two calls")
@@ -254,17 +269,20 @@ DRAW_TEST_SENTINEL :: graphics.Color(0xABCDEF) // No pixel of the mark has this 
 mark_draw_writes_the_pixels_of_mark_pixel :: proc(t: ^testing.T) {
 	SIDE :: 64
 	buffer: [SIDE * SIDE]graphics.Color
-	backgrounds := [2]bool{false, true}
+	backgrounds := [2]bool {false, true}
+
 	for on_light in backgrounds {
 		for &pixel in buffer {
 			pixel = DRAW_TEST_SENTINEL
 		}
-		canvas := graphics.Canvas{pixels = raw_data(buffer[:]), width = SIDE, height = SIDE, stride = SIDE}
+
+		canvas := graphics.Canvas {pixels = raw_data(buffer[:]), width = SIDE, height = SIDE, stride = SIDE}
 		LEFT :: 5
 		TOP :: 7
 		mark_draw(canvas, .Modus_Heron, LEFT, TOP, 2, .Smooth, on_light)
-		for y in 0 ..< SIDE {
-			for x in 0 ..< SIDE {
+
+		for y in 0..<SIDE {
+			for x in 0..<SIDE {
 				expected := DRAW_TEST_SENTINEL
 				if color, covered := mark_pixel(.Modus_Heron, 2, x - LEFT, y - TOP, .Smooth, on_light); covered {
 					expected = color
@@ -292,20 +310,23 @@ a_place_partly_outside_writes_nothing_outside :: proc(t: ^testing.T) {
 		with_name: bool,
 	}
 	places := Place.[{-10, 20, false}, {20, -30, false}, {-47, -47, false}, {39, 39, false}, {-100, 0, false}, {-20, 30, true}, {30, -5, true}]
+
 	for place in places {
 		for &pixel in buffer {
 			pixel = DRAW_TEST_SENTINEL
 		}
-		view := graphics.Canvas{pixels = ([^]graphics.Color)(&buffer[VIEW_TOP * SIDE + VIEW_LEFT]), width = VIEW_SIDE, height = VIEW_SIDE, stride = SIDE}
+
+		view := graphics.Canvas {pixels = ([^]graphics.Color)(&buffer[VIEW_TOP * SIDE + VIEW_LEFT]), width = VIEW_SIDE, height = VIEW_SIDE, stride = SIDE}
 		if place.with_name {
 			name_draw(view, .Modus_Heron, place.x, place.y, 2, false)
 		} else {
 			mark_draw(view, .Modus_Heron, place.x, place.y, 2, .Smooth, false)
 		}
-		for y in 0 ..< SIDE {
-			for x in 0 ..< SIDE {
+
+		for y in 0..<SIDE {
+			for x in 0..<SIDE {
 				expected := DRAW_TEST_SENTINEL
-				in_view := x >= VIEW_LEFT && x < VIEW_LEFT + VIEW_SIDE && y >= VIEW_TOP && y < VIEW_TOP + VIEW_SIDE
+				in_view  := x >= VIEW_LEFT && x < VIEW_LEFT + VIEW_SIDE && y >= VIEW_TOP && y < VIEW_TOP + VIEW_SIDE
 				if in_view {
 					view_x, view_y := x - VIEW_LEFT - place.x, y - VIEW_TOP - place.y
 					color: u32
@@ -326,11 +347,13 @@ a_place_partly_outside_writes_nothing_outside :: proc(t: ^testing.T) {
 			}
 		}
 	}
+
 	// A cell size that is not accepted, and a place far outside: nothing.
 	for &pixel in buffer {
 		pixel = DRAW_TEST_SENTINEL
 	}
-	whole := graphics.Canvas{pixels = raw_data(buffer[:]), width = SIDE, height = SIDE, stride = SIDE}
+
+	whole := graphics.Canvas {pixels = raw_data(buffer[:]), width = SIDE, height = SIDE, stride = SIDE}
 	mark_draw(whole, .Modus_Heron, 0, 0, CELL_SIZE_LIMIT + 1, .Smooth, false)
 	mark_draw(whole, .Modus_Heron, 0, 0, 0, .Cells, false)
 	mark_draw(whole, .Modus_Heron, min(int), min(int), 1, .Cells, false)
@@ -338,6 +361,7 @@ a_place_partly_outside_writes_nothing_outside :: proc(t: ^testing.T) {
 	// The smooth variant has no drawing at one pixel for a cell.
 	mark_draw(whole, .Modus_Heron, 0, 0, 1, .Smooth, false)
 	name_draw(whole, .Modus_Heron, max(int) - 10, max(int) - 10, 1, false)
+
 	for pixel in buffer {
 		if pixel != DRAW_TEST_SENTINEL {
 			testing.expect(t, false, "a refused draw wrote a pixel")
@@ -351,7 +375,7 @@ a_place_partly_outside_writes_nothing_outside :: proc(t: ^testing.T) {
 @(test)
 mark_draw_with_red_in_the_low_byte :: proc(t: ^testing.T) {
 	buffer: [MARK_GRID_SIZE * MARK_GRID_SIZE]graphics.Color
-	canvas := graphics.Canvas{pixels = raw_data(buffer[:]), width = MARK_GRID_SIZE, height = MARK_GRID_SIZE, stride = MARK_GRID_SIZE}
+	canvas := graphics.Canvas {pixels = raw_data(buffer[:]), width = MARK_GRID_SIZE, height = MARK_GRID_SIZE, stride = MARK_GRID_SIZE}
 	mark_draw(canvas, .Modus_Heron, 0, 0, 1, .Cells, false, .Red_In_Low_Byte)
 	// The first pixel of the body (6, 11) is 0x72ACE7.
 	testing.expect_value(t, buffer[11 * MARK_GRID_SIZE + 6], graphics.Color(0xE7AC72))

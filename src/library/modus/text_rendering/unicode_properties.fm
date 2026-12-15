@@ -72,7 +72,7 @@ Arabic_Forms :: struct {
 
 // The ligature of lam with an alef: its isolated and its final form.
 Lam_Alef :: struct {
-	alef:            rune,
+	alef: rune,
 	isolated, final: rune,
 }
 
@@ -81,6 +81,7 @@ Lam_Alef :: struct {
 // names no such form.
 arabic_form_of :: proc "contextless" (character: rune, before, after: bool) -> rune {
 	low, high := 0, len(arabic_forms)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		switch {
@@ -101,6 +102,7 @@ arabic_form_of :: proc "contextless" (character: rune, before, after: bool) -> r
 			return arabic_forms[middle].forms[form]
 		}
 	}
+
 	return 0
 }
 
@@ -109,9 +111,10 @@ arabic_form_of :: proc "contextless" (character: rune, before, after: bool) -> r
 lam_alef_of :: proc "contextless" (alef: rune, before: bool) -> rune {
 	for entry in lam_alef_forms {
 		if entry.alef == alef {
-			return before ? entry.final : entry.isolated
+			return before ?entry.final: entry.isolated
 		}
 	}
+
 	return 0
 }
 
@@ -188,6 +191,7 @@ bracket_of :: proc "contextless" (character: rune) -> (pair: rune, opening, foun
 		wanted = 0x3009
 	}
 	low, high := 0, len(bracket_pairs)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		switch {
@@ -199,6 +203,7 @@ bracket_of :: proc "contextless" (character: rune) -> (pair: rune, opening, foun
 			return bracket_pairs[middle].pair, bracket_pairs[middle].opening, true
 		}
 	}
+
 	return 0, false, false
 }
 
@@ -212,6 +217,7 @@ Syllabic_Decomposition :: struct {
 // the scripts of USE) into two characters, when it has one.
 syllabic_decomposition_of :: proc "contextless" (character: rune) -> (first, second: rune, found: bool) {
 	low, high := 0, len(syllabic_decompositions)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		switch {
@@ -223,6 +229,7 @@ syllabic_decomposition_of :: proc "contextless" (character: rune) -> (first, sec
 			return syllabic_decompositions[middle].first, syllabic_decompositions[middle].second, true
 		}
 	}
+
 	return 0, 0, false
 }
 
@@ -387,8 +394,9 @@ indic_position_of :: proc "contextless" (character: rune) -> Indic_Position {
 // range_index gives the index of the range that holds a character in a
 // table of ranges in order, or -1.
 @(private)
-range_index :: #force_inline proc "contextless" (character: rune, ranges: []$T) -> int {
+range_index :: #force_inline proc "contextless" (character: rune, ranges: [] $T) -> int {
 	low, high := 0, len(ranges)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		switch {
@@ -400,6 +408,7 @@ range_index :: #force_inline proc "contextless" (character: rune, ranges: []$T) 
 			return middle
 		}
 	}
+
 	return -1
 }
 
@@ -443,6 +452,7 @@ joining_type_of :: proc "contextless" (character: rune) -> Joining_Type {
 // mirror_of gives the mirrored form of a character, or the character.
 mirror_of :: proc "contextless" (character: rune) -> rune {
 	low, high := 0, len(mirror_pairs)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		switch {
@@ -454,6 +464,7 @@ mirror_of :: proc "contextless" (character: rune) -> rune {
 			return mirror_pairs[middle][1]
 		}
 	}
+
 	return character
 }
 
@@ -461,9 +472,10 @@ mirror_of :: proc "contextless" (character: rune) -> rune {
 // when Unicode names none.
 compose :: proc "contextless" (first, second: rune) -> (composed: rune, found: bool) {
 	low, high := 0, len(compositions)
+
 	for low < high {
 		middle := low + (high - low) / 2
-		entry := compositions[middle]
+		entry  := compositions[middle]
 		switch {
 		case first < entry.first || first == entry.first && second < entry.second:
 			high = middle
@@ -473,5 +485,6 @@ compose :: proc "contextless" (first, second: rune) -> (composed: rune, found: b
 			return entry.composed, true
 		}
 	}
+
 	return 0, false
 }

@@ -142,9 +142,9 @@ Raster_Job :: struct {
 // the render memory.
 Raster_Box :: struct {
 	first_row, row_count: int, // From the top of the line.
-	left, width:          int, // left: from the whole pixel of the origin.
-	first_word:           int, // In the words of the raster memory: the word of the top left corner of the box.
-	stride:               int, // The words from one row to the next.
+	left, width: int, // left: from the whole pixel of the origin.
+	first_word:  int, // In the words of the raster memory: the word of the top left corner of the box.
+	stride:      int, // The words from one row to the next.
 }
 
 // Raster_Problem: why a glyph has no words.
@@ -174,7 +174,7 @@ ceiling_divide :: #force_inline proc "contextless" (value, by: i64) -> i64 {
 // vector_font.glyph_style_of places it in a cell of half the line, from 1
 // to the rows of the line.
 baseline_of :: proc "contextless" (frame: vector_font.Font_Measures, size: int) -> int {
-	twice := i64(size) * (2 * i64(frame.advance) + i64(frame.top) + i64(frame.bottom))
+	twice    := i64(size) * (2 * i64(frame.advance) + i64(frame.top) + i64(frame.bottom))
 	baseline := vector_font.divide_rounded(twice, 256 * i64(max(frame.advance, 1)))
 	return int(clamp(baseline, 1, i64(line_rows(size))))
 }
@@ -188,9 +188,9 @@ baseline_row :: proc "contextless" (face: Face, size: int) -> (row: int, ok: boo
 	if !face_opened(face) || size_check(size) != .None {
 		return 0, false
 	}
-	form := face_forms[face]
+	form  := face_forms[face]
 	first := font_at(&state.font_set, form.primary)
-	return baseline_of(form.proportional ? first.stated : first.own, size), true
+	return baseline_of(form.proportional ?first.stated: first.own, size), true
 }
 
 // placement_at gives the placement of the outlines of a font in a face at
@@ -200,22 +200,22 @@ baseline_row :: proc "contextless" (face: Face, size: int) -> (row: int, ok: boo
 @(private)
 placement_at :: proc "contextless" (measures: vector_font.Font_Measures, baseline, size: int, grid_fit: bool) -> vector_font.Placement {
 	cell_subunits := 2 * i64(size)
-	denominator := i64(max(measures.advance, 1))
+	denominator   := i64(max(measures.advance, 1))
 	placement := vector_font.Placement {
-		origin_x               = STRIPE_MARGIN * SUBUNITS,
+		origin_x = STRIPE_MARGIN * SUBUNITS,
 		horizontal_numerator   = cell_subunits * 3,
 		horizontal_denominator = denominator,
-		origin_y               = i64(baseline) * SUBUNITS,
-		vertical_numerator     = cell_subunits,
-		vertical_denominator   = denominator,
-		grid_fit               = grid_fit,
-		x_height               = i64(measures.x_height),
-		cap_height             = i64(measures.cap_height),
+		origin_y = i64(baseline) * SUBUNITS,
+		vertical_numerator   = cell_subunits,
+		vertical_denominator = denominator,
+		grid_fit   = grid_fit,
+		x_height   = i64(measures.x_height),
+		cap_height = i64(measures.cap_height),
 	}
 	whole :: proc "contextless" (units, numerator, denominator: i64) -> i64 {
 		return max(vector_font.divide_rounded(units * numerator, denominator * SUBUNITS), 1) * SUBUNITS
 	}
-	placement.x_height_place = whole(placement.x_height, cell_subunits, denominator)
+	placement.x_height_place   = whole(placement.x_height, cell_subunits, denominator)
 	placement.cap_height_place = max(whole(placement.cap_height, cell_subunits, denominator), placement.x_height_place + SUBUNITS)
 	return placement
 }
@@ -230,7 +230,7 @@ raster_begin :: proc "contextless" (face: Face, font: Outline_Font, glyph_index,
 // raster_begin_in is raster_begin over a set of fonts.
 raster_begin_in :: proc "contextless" (set: ^Font_Set, face: Face, font: Outline_Font, glyph_index, size, position: int) -> (job: Raster_Job, problem: Raster_Problem) {
 	job.outline = outline_of(&outline_memory)
-	opened := font_at(set, font)
+	opened     := font_at(set, font)
 	// A font that the library module holds: the module reads the outline.
 	#if !WRITTEN_SHAPING_COMPILED_IN {
 		if opened.held {
@@ -252,14 +252,14 @@ raster_begin_in :: proc "contextless" (set: ^Font_Set, face: Face, font: Outline
 // placement, before any cut to 32 bits, and a point past PLACE_LIMIT
 // refuses the glyph.
 raster_place :: proc "contextless" (set: ^Font_Set, face: Face, font: Outline_Font, size, position: int, outline: vector_font.Outline) -> (job: Raster_Job, problem: Raster_Problem) {
-	form := face_forms[face]
-	job.outline = outline
-	first := font_at(set, form.primary)
-	frame := form.proportional ? first.stated : first.own
-	job.baseline = baseline_of(frame, size)
+	form         := face_forms[face]
+	job.outline   = outline
+	first        := font_at(set, form.primary)
+	frame        := form.proportional ?first.stated: first.own
+	job.baseline  = baseline_of(frame, size)
 	job.placement = placement_at(measures_in_frame_of(set, face, font), job.baseline, size, form.grid_fit)
 	job.proportional = form.proportional
-	job.filter = .Five_Taps
+	job.filter       = .Five_Taps
 	rows := line_rows(size)
 	// The rows and the columns that the points reach, in subunits from the
 	// origin of the glyph. The origin across is STRIPE_MARGIN thirds here,
@@ -268,6 +268,7 @@ raster_place :: proc "contextless" (set: ^Font_Set, face: Face, font: Outline_Fo
 	// places that the accumulation sees.
 	low_x, high_x := max(i64), min(i64)
 	low_y, high_y := max(i64), min(i64)
+
 	for point in job.outline.points[:job.outline.point_count] {
 		x := vector_font.place_x_wide(&job.placement, point.x) - job.placement.origin_x
 		y := vector_font.place_y_wide(&job.placement, point.y)
@@ -277,19 +278,20 @@ raster_place :: proc "contextless" (set: ^Font_Set, face: Face, font: Outline_Fo
 		low_x, high_x = min(low_x, x), max(high_x, x)
 		low_y, high_y = min(low_y, y), max(high_y, y)
 	}
+
 	if job.outline.point_count == 0 {
 		// No ink: a space. A band job of no rows.
-		job.columns = form.proportional ? 1 : cell_columns(size) * (position == WIDE_CELL_POSITION ? 2 : 1)
-		job.thirds = 3 * job.columns + 2 * STRIPE_MARGIN
+		job.columns = form.proportional ?1: cell_columns(size) * (position == WIDE_CELL_POSITION ?2: 1)
+		job.thirds  = 3 * job.columns + 2 * STRIPE_MARGIN
 		return job, .None
 	}
 	job.row_first = int(clamp(floor_divide(low_y, SUBUNITS), 0, i64(rows)))
-	job.row_end = int(clamp(ceiling_divide(high_y, SUBUNITS), i64(job.row_first), i64(rows)))
-	job.next_row = job.row_first
+	job.row_end   = int(clamp(ceiling_divide(high_y, SUBUNITS), i64(job.row_first), i64(rows)))
+	job.next_row  = job.row_first
 	if !form.proportional && job.outline.advance != 0 {
 		// A glyph of cells is cut to its cell, as in a glyph cache; a glyph
 		// of two cells (WIDE_CELL_POSITION) to its two cells.
-		job.columns = cell_columns(size) * (position == WIDE_CELL_POSITION ? 2 : 1)
+		job.columns       = cell_columns(size) * (position == WIDE_CELL_POSITION ?2: 1)
 		job.origin_column = 0
 	} else {
 		// A proportional glyph, and a mark of a face of cells: its advance
@@ -301,7 +303,7 @@ raster_place :: proc "contextless" (set: ^Font_Set, face: Face, font: Outline_Fo
 		if !fits {
 			return {}, .Refused
 		}
-		job.columns = columns
+		job.columns       = columns
 		job.origin_column = origin_column
 		// The placement of the rasterizer of the glyph caches, with its
 		// origin at the column PLACED_ORIGIN_COLUMN of its row; the move to
@@ -333,9 +335,9 @@ place_within :: #force_inline proc "contextless" (place: i64) -> bool {
 // the left side of a band are i16 (Glyph_Entry). Each column
 // of the row is between left_pixel and right_pixel from the origin.
 work_columns :: proc "contextless" (low_x, high_x, shift: i64) -> (columns, origin_column: int, fits: bool) {
-	left_third := floor_divide(low_x + shift, SUBUNITS) - FILTER_SPREAD_THIRDS
+	left_third  := floor_divide(low_x + shift, SUBUNITS) - FILTER_SPREAD_THIRDS
 	right_third := ceiling_divide(high_x + shift, SUBUNITS) - 1 + FILTER_SPREAD_THIRDS
-	left_pixel := floor_divide(left_third, 3) - WORK_ROOM_PIXELS
+	left_pixel  := floor_divide(left_third, 3) - WORK_ROOM_PIXELS
 	right_pixel := floor_divide(right_third, 3) + WORK_ROOM_PIXELS
 	if right_pixel < left_pixel || right_pixel - left_pixel + 1 > WORK_COLUMN_LIMIT {
 		return 0, 0, false
@@ -368,11 +370,11 @@ band_next :: proc "contextless" (job: ^Raster_Job) -> (first_row, row_count: int
 	} else {
 		cells, thirds_memory, filtered, band = small_band.cells[:], small_band.thirds[:], small_band.filtered[:], small_band.band[:]
 	}
-	first_row = job.next_row
-	row_count = min(rows_limit, job.row_end - first_row)
+	first_row     = job.next_row
+	row_count     = min(rows_limit, job.row_end - first_row)
 	job.next_row += row_count
 	target := vector_font.accumulation_of(cells, job.thirds, row_count) or {
-		job.failed = true
+		job.failed   = true
 		job.next_row = job.row_end
 		return first_row, 0, nil
 	}
@@ -382,17 +384,20 @@ band_next :: proc "contextless" (job: ^Raster_Job) -> (first_row, row_count: int
 	target.move_y = -i64(first_row) * SUBUNITS
 	vector_font.outline_add(&target, &job.outline, &job.placement)
 	vector_font.coverage_finish(&target, thirds_memory)
-	for row in 0 ..< row_count {
+
+	for row in 0..<row_count {
 		thirds := thirds_memory[row * job.thirds:][:job.thirds]
 		vector_font.stripes_filter(thirds, filtered[:job.thirds], job.filter)
 		out := band[row * job.columns:][:job.columns]
-		for column in 0 ..< job.columns {
+
+		for column in 0..<job.columns {
 			at := STRIPE_MARGIN + 3 * column
 			red, green, blue := u32(filtered[at]), u32(filtered[at + 1]), u32(filtered[at + 2])
-			gray := (u32(thirds[at]) + u32(thirds[at + 1]) + u32(thirds[at + 2]) + 1) / 3
+			gray       := (u32(thirds[at]) + u32(thirds[at + 1]) + u32(thirds[at + 2]) + 1) / 3
 			out[column] = gray << 24 | red << 16 | green << 8 | blue
 		}
 	}
+
 	return first_row, row_count, raw_data(band)
 }
 
@@ -415,27 +420,31 @@ job_raster :: proc "contextless" (job: ^Raster_Job) -> (box: Raster_Box, problem
 	if job.columns * (job.row_end - job.row_first) > GLYPH_WORDS_LIMIT {
 		return {}, .Too_Large
 	}
-	first_row, last_row := job.row_end, -1
+	first_row, last_row       := job.row_end, -1
 	first_column, last_column := job.columns, -1
+
 	for {
 		band_first, band_rows, band_words := band_next(job)
 		if band_rows == 0 {
 			break
 		}
-		for row in 0 ..< band_rows {
+
+		for row in 0..<band_rows {
 			source := band_words[row * job.columns:][:job.columns]
-			line := band_first + row
+			line   := band_first + row
 			copy(memory.words[(line - job.row_first) * job.columns:][:job.columns], source)
+
 			for word, column in source {
 				if word != 0 {
-					first_row = min(first_row, line)
-					last_row = max(last_row, line)
+					first_row    = min(first_row, line)
+					last_row     = max(last_row, line)
 					first_column = min(first_column, column)
-					last_column = max(last_column, column)
+					last_column  = max(last_column, column)
 				}
 			}
 		}
 	}
+
 	if job.failed {
 		return {}, .Refused // Its first bands are not the glyph.
 	}
@@ -446,14 +455,14 @@ job_raster :: proc "contextless" (job: ^Raster_Job) -> (box: Raster_Box, problem
 		first_column, last_column = 0, job.columns - 1
 	}
 	return {
-			first_row = first_row,
-			row_count = last_row - first_row + 1,
-			left = first_column - job.origin_column,
-			width = last_column - first_column + 1,
-			first_word = (first_row - job.row_first) * job.columns + first_column,
-			stride = job.columns,
-		},
-		.None
+		first_row  = first_row,
+		row_count  = last_row - first_row + 1,
+		left       = first_column - job.origin_column,
+		width      = last_column - first_column + 1,
+		first_word = (first_row - job.row_first) * job.columns + first_column,
+		stride     = job.columns,
+	},
+	.None
 }
 
 // glyph_bands starts the draw of a glyph band by band: a glyph that is too

@@ -19,11 +19,11 @@ pr :: #import "modus:contract/plans_recipes"
 
 // Status record returned by the status() export.
 Lexicons_Status :: struct {
-	total_updates:        i64,
-	total_enters:         i64,
-	total_exits:          i64,
-	active_consoles:      i64,
-	total_refusals:       i64,
+	total_updates:   i64,
+	total_enters:    i64,
+	total_exits:     i64,
+	active_consoles: i64,
+	total_refusals:  i64,
 }
 
 // Package-level BSS state so buffers never live on the stack.
@@ -40,8 +40,8 @@ copied_caller_stores: [pr.MAX_DEVELOPMENT_STORES]pr.Lexicon_Development_Store
 staged_console_ctx: lexicons_core.Child_Console_Context
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -65,11 +65,11 @@ status :: proc "c" (result: ^Lexicons_Status, error: ^errors.Error_Record) -> ca
 		return outcome
 	}
 	result^ = {
-		total_updates        = i64(service_state.counters.total_updates),
-		total_enters         = i64(service_state.counters.total_enters),
-		total_exits          = i64(service_state.counters.total_exits),
-		active_consoles      = i64(service_state.counters.active_consoles),
-		total_refusals       = i64(service_state.counters.total_refusals),
+		total_updates   = i64(service_state.counters.total_updates),
+		total_enters    = i64(service_state.counters.total_enters),
+		total_exits     = i64(service_state.counters.total_exits),
+		active_consoles = i64(service_state.counters.active_consoles),
+		total_refusals  = i64(service_state.counters.total_refusals),
 	}
 	return .Succeeded
 }
@@ -86,9 +86,11 @@ active_console_count :: proc "c" (error: ^errors.Error_Record) -> (outcome: call
 
 process_console :: proc "contextless" (id: u64) -> bool {
 	if id == 0 do return false
+
 	for process, index in development_processes {
 		if process != 0 && service_state.consoles[index].console_id == id do return true
 	}
+
 	return false
 }
 
@@ -97,7 +99,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 	parsed := pr.lexicons_ring_command_of_word(command.kind) or {
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(pr.Service_Ring_Status.Bad_Command),
 				tag    = command.tag,
 				values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind)),
@@ -110,7 +112,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 	case .None:
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(pr.Service_Ring_Status.Bad_Command),
 				tag    = command.tag,
 				values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind)),
@@ -119,12 +121,12 @@ handle_command :: proc "contextless" (command: ring.Record) {
 	case .Enter_Lexicon:
 		spec_offset := command.values[0]
 		caller_stores_offset := command.values[1]
-		caller_stores_count := command.values[2]
-		ctx_out_offset := command.values[3]
+		caller_stores_count  := command.values[2]
+		ctx_out_offset       := command.values[3]
 		if caller_stores_count > pr.MAX_DEVELOPMENT_STORES || !region_range_valid(spec_offset, size_of(pr.Lexicon_Development_Spec)) {
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(pr.Service_Ring_Status.Bad_Command),
 					tag    = command.tag,
 					values = errors.ring_fail(command.kind, .Out_Of_Range, .Bytes, 1, i64(spec_offset), i64(service_region_bytes)),
@@ -139,7 +141,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			if !region_range_valid(caller_stores_offset, stores_bytes) {
 				ring.push(
 					&service_ring.completions,
-					ring.Record{
+					ring.Record {
 						kind   = u32(pr.Service_Ring_Status.Bad_Command),
 						tag    = command.tag,
 						values = errors.ring_fail(command.kind, .Out_Of_Range, .Bytes, 2, i64(caller_stores_offset), i64(service_region_bytes)),
@@ -151,14 +153,14 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			caller_slice = copied_caller_stores[:caller_stores_count]
 		}
 		if process_console(copied_development_spec.parent_console_id) {
-			ring.push(&service_ring.completions, ring.Record{kind = u32(pr.Service_Ring_Status.Refused), tag = command.tag, values = {0 = u64(pr.Lexicon_Refusal.Unknown_Console)}})
+			ring.push(&service_ring.completions, ring.Record {kind = u32(pr.Service_Ring_Status.Refused), tag = command.tag, values = {0 = u64(pr.Lexicon_Refusal.Unknown_Console)}})
 			return
 		}
 		ctx := lexicons_core.enter_lexicon(&service_state, &copied_development_spec, caller_slice) or refusal {
-			system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
+			system.log_fact(.Warning, Lexicon_Command_Refused {refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(pr.Service_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(refusal), 0, 0, 0, 0, 0, 0},
@@ -170,10 +172,10 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		if region_range_valid(ctx_out_offset, size_of(lexicons_core.Child_Console_Context)) {
 			intrinsics.mem_copy_non_overlapping(rawptr(&service_region_base[ctx_out_offset]), &staged_console_ctx, size_of(lexicons_core.Child_Console_Context))
 		}
-		system.log_fact(.Info, Lexicon_Entered{console_id = ctx.console_id, principal = ctx.principal})
+		system.log_fact(.Info, Lexicon_Entered {console_id = ctx.console_id, principal = ctx.principal})
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(pr.Service_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {ctx.console_id, u64(ctx.module_count), u64(ctx.store_count), u64(ctx.depth), 0, 0, 0},
@@ -181,7 +183,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		)
 	case .Exit_Lexicon:
 		console_id := command.values[0]
-		principal := command.values[1]
+		principal  := command.values[1]
 		report: lexicons_core.Exit_Teardown_Report
 		refusal: pr.Lexicon_Refusal
 		if console_id == 0 {
@@ -195,10 +197,10 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			report, refusal = lexicons_core.exit_lexicon_with_report(&service_state, console_id, principal)
 		}
 		if refusal != .None {
-			system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
+			system.log_fact(.Warning, Lexicon_Command_Refused {refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(pr.Service_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(refusal), 0, 0, 0, 0, 0, 0},
@@ -206,10 +208,10 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			)
 			return
 		}
-		system.log_fact(.Info, Lexicon_Exited{console_id = report.exited_console_id, principal = principal})
+		system.log_fact(.Info, Lexicon_Exited {console_id = report.exited_console_id, principal = principal})
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(pr.Service_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {report.exited_console_id, service_state.counters.active_consoles, report.restored_parent_id, u64(report.restored_depth), u64(report.revoked_module_count), u64(report.revoked_store_count), 0},
@@ -221,7 +223,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 // entry initializes the delegated lexicons service ring and serves lexicon
 // input, update, enter, and exit commands until stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	export_service, export_ok := system.service_open(ctx)
 	has_delegated := false
 	if ctx.handles[pr.LEXICONS_SERVICE_RING_SLOT] != 0 {
@@ -243,7 +245,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if map_status != .Succeeded {
 			fail("cannot map the lexicons data region")
 		}
-		service_region_base = ([^]u8)(address)
+		service_region_base  = ([^]u8)(address)
 		service_region_bytes = pages * system.PAGE_SIZE
 	}
 
@@ -252,19 +254,20 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		address, mapped := system.memory_map(image, {})
 		if mapped != .Succeeded do fail("cannot map the lexicons boot image")
 		resolver_image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
-		resolver_root = ctx.handles[system.GRANT_ROOT]
+		resolver_root  = ctx.handles[system.GRANT_ROOT]
 	}
 	lexicons_core.state_init(&service_state, display_slot)
 	store_port, store_open := storage_port.bind(ctx)
 	lexicons_core.loaded_lexicons_init(&loaded_lexicons, store_port)
-	system.log_fact(.Info, Service_Ready{store = store_open ? 1 : 0})
+	system.log_fact(.Info, Service_Ready {store = store_open ?1: 0})
 
 	// Two words per ring plus the event word. The other rings carry
 	// service names, pending closes, delegated commands and late starts.
-	wait_words :: 1 + 2*(isolated.SERVICE_CONNECTION_CAPACITY + lexicons_core.MAX_ACTIVE_CONSOLES + 4)
+	wait_words :: 1 + 2 * (isolated.SERVICE_CONNECTION_CAPACITY + lexicons_core.MAX_ACTIVE_CONSOLES + 4)
 	words: [wait_words]op.Word
 	parts: [wait_words]system.Wait_Part
 	set := system.wait_set_of(words[:], parts[:])
+
 	for {
 		wait := system.wait_begin(&set)
 		development_reap()
@@ -275,11 +278,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		if has_delegated {
 			answered := false
+
 			for ring.count(&service_ring.completions) < ring.capacity(&service_ring.completions) {
 				command := system.receive(&service_ring.commands) or_break
 				handle_command(command)
 				answered = true
 			}
+
 			if answered {
 				system.wake_reader(&service_ring.completions)
 			}

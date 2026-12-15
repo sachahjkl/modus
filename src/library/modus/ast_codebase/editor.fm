@@ -37,12 +37,12 @@ Edit_Slot :: enum u8 {
 
 // Closed set of editor actions driven by keys or action-bar buttons.
 Ast_Edit_Action :: enum u8 {
-	Left             = 0,
-	Right            = 1,
-	Up               = 2,
-	Down             = 3,
-	Next_Hole        = 4,
-	Prev_Hole        = 5,
+	Left      = 0,
+	Right     = 1,
+	Up        = 2,
+	Down      = 3,
+	Next_Hole = 4,
+	Prev_Hole = 5,
 	Expand_Selection = 6,
 	Shrink_Selection = 7,
 	Insert_Stmt      = 8,
@@ -88,25 +88,25 @@ Projected_Line :: struct {
 
 // Complete state of the structural editor. Keep in static/module memory.
 Ast_Editor :: struct {
-	active_def:      int,
-	lines:           [MAX_PROJECTED_LINES]Projected_Line,
-	line_count:      int,
-	tokens:          [MAX_PROJECTED_TOKENS]Projected_Token,
-	token_count:     int,
-	cursor_line:     int,
-	cursor_token:    int, // Index into tokens[] (global token index).
-	selected_node:   Node_Id,
-	selected_slot:   Edit_Slot,
-	selected_index:  u16, // Parameter index when focusing a Param_Name/Param_Type.
-	shrink_stack:    [SHRINK_STACK_CAPACITY]Node_Id,
-	shrink_depth:    int,
-	inline_active:   bool,
-	inline_target:   Inline_Target,
-	inline_def:      int,
-	inline_param:    int,
-	inline_node:     Node_Id,
-	inline_buf:      [IDENT_LIMIT]u8,
-	inline_len:      int,
+	active_def:    int,
+	lines:         [MAX_PROJECTED_LINES]Projected_Line,
+	line_count:    int,
+	tokens:        [MAX_PROJECTED_TOKENS]Projected_Token,
+	token_count:   int,
+	cursor_line:   int,
+	cursor_token:  int, // Index into tokens[] (global token index).
+	selected_node: Node_Id,
+	selected_slot: Edit_Slot,
+	selected_index:    u16, // Parameter index when focusing a Param_Name/Param_Type.
+	shrink_stack:      [SHRINK_STACK_CAPACITY]Node_Id,
+	shrink_depth:      int,
+	inline_active:     bool,
+	inline_target:     Inline_Target,
+	inline_def:        int,
+	inline_param:      int,
+	inline_node:       Node_Id,
+	inline_buf:        [IDENT_LIMIT]u8,
+	inline_len:        int,
 	last_hash_changed: bool,
 }
 
@@ -126,7 +126,7 @@ ast_editor_init :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, def_index
 		ed.active_def = -1
 		return
 	}
-	ed.active_def = clamp(def_index, 0, int(cb.def_count) - 1)
+	ed.active_def    = clamp(def_index, 0, int(cb.def_count) - 1)
 	ed.selected_node = NODE_NONE
 	ed.selected_slot = .Hole
 	ast_editor_project(ed, cb)
@@ -145,10 +145,10 @@ ast_editor_select_def :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, def
 	if ed.inline_active {
 		_ = ast_editor_commit_inline(ed, cb)
 	}
-	ed.active_def = def_index
+	ed.active_def    = def_index
 	ed.selected_node = NODE_NONE
 	ed.selected_slot = .Punctuation
-	ed.shrink_depth = 0
+	ed.shrink_depth  = 0
 	ast_editor_project(ed, cb)
 	if !focus_first_hole(ed, cb) {
 		focus_first_interactive(ed, cb)
@@ -164,7 +164,7 @@ proj_line_begin :: proc "contextless" (ed: ^Ast_Editor, indent: u8) -> bool {
 		return false
 	}
 	line := &ed.lines[ed.line_count]
-	line^ = Projected_Line{
+	line^ = Projected_Line {
 		token_start = u16(ed.token_count),
 		token_count = 0,
 		indent      = indent,
@@ -180,21 +180,21 @@ proj_emit :: proc "contextless" (ed: ^Ast_Editor, text: string, class: graphics.
 		return
 	}
 	line := &ed.lines[ed.line_count - 1]
-	tok := &ed.tokens[ed.token_count]
-	tok^ = {}
-	n := min(len(text), TOKEN_TEXT_LIMIT)
+	tok  := &ed.tokens[ed.token_count]
+	tok^  = {}
+	n    := min(len(text), TOKEN_TEXT_LIMIT)
 	copy(tok.text[:n], text[:n])
-	tok.text_len = u8(n)
-	tok.col_start = line.total_cols
-	tok.col_end = line.total_cols + u16(n)
-	tok.code_class = class
-	tok.node_id = node_id
-	tok.slot = slot
-	tok.slot_index = slot_index
+	tok.text_len    = u8(n)
+	tok.col_start   = line.total_cols
+	tok.col_end     = line.total_cols + u16(n)
+	tok.code_class  = class
+	tok.node_id     = node_id
+	tok.slot        = slot
+	tok.slot_index  = slot_index
 	tok.interactive = interactive
 	line.total_cols = tok.col_end
 	line.token_count += 1
-	ed.token_count += 1
+	ed.token_count   += 1
 }
 
 @(private = "file")
@@ -207,23 +207,27 @@ format_i64 :: proc "contextless" (buf: []u8, value: i64) -> string {
 		return string(buf[:1])
 	}
 	neg := value < 0
-	mag := neg ? u64(-(value + 1)) + 1 : u64(value)
+	mag := neg ?u64(-(value + 1)) + 1: u64(value)
 	tmp: [24]u8
 	tlen := 0
+
 	for mag > 0 && tlen < len(tmp) {
 		tmp[tlen] = u8('0' + (mag % 10))
-		mag /= 10
-		tlen += 1
+		mag      /= 10
+		tlen     += 1
 	}
+
 	pos := 0
 	if neg && pos < len(buf) {
 		buf[pos] = '-'
-		pos += 1
+		pos     += 1
 	}
+
 	for i := tlen - 1; i >= 0 && pos < len(buf); i -= 1 {
 		buf[pos] = tmp[i]
-		pos += 1
+		pos     += 1
 	}
+
 	return string(buf[:pos])
 }
 
@@ -244,13 +248,13 @@ project_expr :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, id: Node_Id,
 		if ed.inline_target == .Node_Text {
 			buf: [TOKEN_TEXT_LIMIT]u8
 			buf[0] = '"'
-			n := min(len(text), TOKEN_TEXT_LIMIT - 2)
+			n     := min(len(text), TOKEN_TEXT_LIMIT - 2)
 			copy(buf[1:1 + n], text[:n])
 			buf[1 + n] = '"'
 			proj_emit(ed, string(buf[:n + 2]), .Literal, id, .Node_Expr, true)
 			return
 		}
-		class := ed.inline_target == .Node_Int ? graphics.Code_Class.Literal : graphics.Code_Class.None
+		class := ed.inline_target == .Node_Int ?graphics.Code_Class.Literal: graphics.Code_Class.None
 		if len(text) == 0 {
 			proj_emit(ed, "?", .Directive, id, .Hole, true)
 		} else {
@@ -266,11 +270,11 @@ project_expr :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, id: Node_Id,
 		buf: [24]u8
 		proj_emit(ed, format_i64(buf[:], node.int_value), .Literal, id, .Node_Expr, true)
 	case .Bool_Lit:
-		proj_emit(ed, node.bool_value ? "true" : "false", .Literal, id, .Node_Expr, true)
+		proj_emit(ed, node.bool_value ?"true": "false", .Literal, id, .Node_Expr, true)
 	case .Text_Lit:
 		buf: [TOKEN_TEXT_LIMIT]u8
 		buf[0] = '"'
-		n := min(int(node.name_len), TOKEN_TEXT_LIMIT - 2)
+		n     := min(int(node.name_len), TOKEN_TEXT_LIMIT - 2)
 		copy(buf[1:1 + n], node.name[:n])
 		buf[1 + n] = '"'
 		proj_emit(ed, string(buf[:n + 2]), .Literal, id, .Node_Expr, true)
@@ -301,12 +305,14 @@ project_expr :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, id: Node_Id,
 	case .Call:
 		project_expr(ed, cb, node.child_a, depth + 1)
 		proj_emit(ed, "(", .Punctuation, id, .Punctuation, false)
-		for i in 0 ..< int(node.list_count) {
+
+		for i in 0..<int(node.list_count) {
 			if i > 0 {
 				proj_emit(ed, ", ", .Punctuation, id, .Punctuation, false)
 			}
 			project_expr(ed, cb, cb.list_items[int(node.list_start) + i], depth + 1)
 		}
+
 		proj_emit(ed, ")", .Punctuation, id, .Punctuation, false)
 	case .If_Expr:
 		proj_emit(ed, "if ", .Keyword, id, .Punctuation, false)
@@ -345,7 +351,7 @@ project_stmt :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, id: Node_Id,
 	}
 	switch node.kind {
 	case .Block:
-		for i in 0 ..< int(node.list_count) {
+		for i in 0..<int(node.list_count) {
 			stmt_id := cb.list_items[int(node.list_start) + i]
 			project_stmt(ed, cb, stmt_id, indent, depth + 1)
 		}
@@ -399,6 +405,7 @@ is_descendant_of :: proc "contextless" (cb: ^Codebase, id: Node_Id, ancestor: No
 		return false
 	}
 	cur := id
+
 	for step := 0; step < 256 && cur != NODE_NONE; step += 1 {
 		if cur == ancestor {
 			return true
@@ -409,16 +416,17 @@ is_descendant_of :: proc "contextless" (cb: ^Codebase, id: Node_Id, ancestor: No
 		}
 		cur = node.parent
 	}
+
 	return false
 }
 
 // ast_editor_project rebuilds all projected lines, tokens, and precomputed
 // selection highlights for the active definition. Never called inside draw().
 ast_editor_project :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) {
-	ed.line_count = 0
+	ed.line_count  = 0
 	ed.token_count = 0
 	if ed.active_def < 0 || ed.active_def >= int(cb.def_count) || !cb.defs[ed.active_def].active {
-		ed.cursor_line = 0
+		ed.cursor_line  = 0
 		ed.cursor_token = -1
 		return
 	}
@@ -436,7 +444,8 @@ ast_editor_project :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) {
 		}
 		proj_emit(ed, def_name, .Name, NODE_NONE, .Def_Name, true)
 		proj_emit(ed, "(", .Punctuation, NODE_NONE, .Punctuation, false)
-		for p in 0 ..< int(def.param_count) {
+
+		for p in 0..<int(def.param_count) {
 			if p > 0 {
 				proj_emit(ed, ", ", .Punctuation, NODE_NONE, .Punctuation, false)
 			}
@@ -448,6 +457,7 @@ ast_editor_project :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) {
 			proj_emit(ed, ": ", .Punctuation, NODE_NONE, .Punctuation, false)
 			proj_emit(ed, type_kind_name(def.params[p].type), .Type, NODE_NONE, .Param_Type, false, u16(p))
 		}
+
 		proj_emit(ed, ") -> ", .Punctuation, NODE_NONE, .Punctuation, false)
 		proj_emit(ed, type_kind_name(def.return_type), .Type, NODE_NONE, .Return_Type, false)
 		proj_emit(ed, " {", .Punctuation, NODE_NONE, .Punctuation, false)
@@ -474,14 +484,14 @@ ast_editor_project :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) {
 sync_cursor_from_selection :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) {
 	matched := -1
 	if ed.selected_slot == .Def_Name {
-		for i in 0 ..< ed.token_count {
+		for i in 0..<ed.token_count {
 			if ed.tokens[i].slot == .Def_Name {
 				matched = i
 				break
 			}
 		}
 	} else if ed.selected_slot == .Param_Name {
-		for i in 0 ..< ed.token_count {
+		for i in 0..<ed.token_count {
 			if ed.tokens[i].slot == .Param_Name && ed.tokens[i].slot_index == ed.selected_index {
 				matched = i
 				break
@@ -489,15 +499,16 @@ sync_cursor_from_selection :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase
 		}
 	} else if ed.selected_node != NODE_NONE {
 		// Prefer exact slot match first, then any interactive token of the node.
-		for i in 0 ..< ed.token_count {
+		for i in 0..<ed.token_count {
 			tok := &ed.tokens[i]
 			if tok.node_id == ed.selected_node && tok.interactive && tok.slot == ed.selected_slot {
 				matched = i
 				break
 			}
 		}
+
 		if matched < 0 {
-			for i in 0 ..< ed.token_count {
+			for i in 0..<ed.token_count {
 				tok := &ed.tokens[i]
 				if tok.node_id == ed.selected_node && tok.interactive {
 					matched = i
@@ -508,7 +519,7 @@ sync_cursor_from_selection :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase
 		if matched < 0 {
 			// Compound selection (e.g. expanded to Return_Stmt or Binary): focus
 			// its operator or first descendant token while keeping selected_node.
-			for i in 0 ..< ed.token_count {
+			for i in 0..<ed.token_count {
 				tok := &ed.tokens[i]
 				if tok.interactive && is_descendant_of(cb, tok.node_id, ed.selected_node) {
 					matched = i
@@ -518,7 +529,7 @@ sync_cursor_from_selection :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase
 		}
 	}
 	if matched < 0 {
-		for i in 0 ..< ed.token_count {
+		for i in 0..<ed.token_count {
 			if ed.tokens[i].interactive {
 				matched = i
 				break
@@ -526,10 +537,10 @@ sync_cursor_from_selection :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase
 		}
 	}
 	ed.cursor_token = matched
-	ed.cursor_line = line_of_token(ed, matched)
+	ed.cursor_line  = line_of_token(ed, matched)
 
 	// Precompute in_selection flags for O(1) rendering in draw().
-	for i in 0 ..< ed.token_count {
+	for i in 0..<ed.token_count {
 		tok := &ed.tokens[i]
 		if ed.selected_node != NODE_NONE {
 			tok.in_selection = is_descendant_of(cb, tok.node_id, ed.selected_node)
@@ -544,13 +555,15 @@ line_of_token :: proc "contextless" (ed: ^Ast_Editor, token_idx: int) -> int {
 	if token_idx < 0 || token_idx >= ed.token_count {
 		return 0
 	}
-	for l in 0 ..< ed.line_count {
+
+	for l in 0..<ed.line_count {
 		start := int(ed.lines[l].token_start)
-		end := start + int(ed.lines[l].token_count)
+		end   := start + int(ed.lines[l].token_count)
 		if token_idx >= start && token_idx < end {
 			return l
 		}
 	}
+
 	return 0
 }
 
@@ -560,29 +573,30 @@ focus_token :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, token_idx: in
 		return
 	}
 	tok := &ed.tokens[token_idx]
-	ed.cursor_token = token_idx
-	ed.cursor_line = line_of_token(ed, token_idx)
-	ed.selected_node = tok.node_id
-	ed.selected_slot = tok.slot
+	ed.cursor_token   = token_idx
+	ed.cursor_line    = line_of_token(ed, token_idx)
+	ed.selected_node  = tok.node_id
+	ed.selected_slot  = tok.slot
 	ed.selected_index = tok.slot_index
-	ed.shrink_depth = 0
+	ed.shrink_depth   = 0
 	sync_cursor_from_selection(ed, cb)
 }
 
 @(private = "file")
 focus_first_hole :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -> bool {
-	for i in 0 ..< ed.token_count {
+	for i in 0..<ed.token_count {
 		if ed.tokens[i].slot == .Hole {
 			focus_token(ed, cb, i)
 			return true
 		}
 	}
+
 	return false
 }
 
 @(private = "file")
 focus_first_interactive :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) {
-	for i in 0 ..< ed.token_count {
+	for i in 0..<ed.token_count {
 		if ed.tokens[i].interactive {
 			focus_token(ed, cb, i)
 			return
@@ -600,15 +614,16 @@ resolve_local_var_in_def :: proc "contextless" (cb: ^Codebase, def_index: int, n
 	def := &cb.defs[def_index]
 	// Walk enclosing blocks upward to check preceding Let_Stmt bindings first.
 	cur := before_node
+
 	for step := 0; step < 128 && cur != NODE_NONE; step += 1 {
 		node := node_get(cb, cur)
 		if node == nil {
 			break
 		}
 		parent_id := node.parent
-		parent := node_get(cb, parent_id)
+		parent    := node_get(cb, parent_id)
 		if parent != nil && parent.kind == .Block {
-			for i in 0 ..< int(parent.list_count) {
+			for i in 0..<int(parent.list_count) {
 				stmt_id := cb.list_items[int(parent.list_start) + i]
 				if stmt_id == cur {
 					break
@@ -625,26 +640,30 @@ resolve_local_var_in_def :: proc "contextless" (cb: ^Codebase, def_index: int, n
 		}
 		cur = parent_id
 	}
+
 	// Check function parameters.
-	for p in 0 ..< int(def.param_count) {
+	for p in 0..<int(def.param_count) {
 		if param_name(&def.params[p]) == name {
 			return u16(p), true
 		}
 	}
+
 	return UNRESOLVED_VAR_SLOT, false
 }
 
 // next_free_var_slot finds a fresh local slot number for a new Let_Stmt in def.
 @(private = "file")
 next_free_var_slot :: proc "contextless" (cb: ^Codebase, def_index: int) -> u16 {
-	def := &cb.defs[def_index]
+	def     := &cb.defs[def_index]
 	highest := u16(def.param_count)
-	for i in 0 ..< int(cb.node_count) {
+
+	for i in 0..<int(cb.node_count) {
 		n := &cb.nodes[i]
 		if n.kind == .Let_Stmt && n.var_slot != UNRESOLVED_VAR_SLOT && n.var_slot >= highest {
 			highest = n.var_slot + 1
 		}
 	}
+
 	return highest
 }
 
@@ -654,7 +673,8 @@ parse_i64_digits :: proc "contextless" (s: string) -> (val: i64, ok: bool) {
 		return 0, false
 	}
 	acc: u64 = 0
-	for i in 0 ..< len(s) {
+
+	for i in 0..<len(s) {
 		ch := s[i]
 		if ch < '0' || ch > '9' {
 			return 0, false
@@ -665,6 +685,7 @@ parse_i64_digits :: proc "contextless" (s: string) -> (val: i64, ok: bool) {
 		}
 		acc = acc * 10 + digit
 	}
+
 	return i64(acc), true
 }
 
@@ -676,47 +697,47 @@ apply_inline_expr_live :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) {
 	}
 	text := editor_inline_text(ed)
 	if len(text) == 0 {
-		node.kind = .Hole
-		node.name_len = 0
+		node.kind      = .Hole
+		node.name_len  = 0
 		node.int_value = 0
 		return
 	}
 	switch ed.inline_target {
 	case .Node_Int:
 		if val, ok := parse_i64_digits(text); ok {
-			node.kind = .Int_Lit
+			node.kind      = .Int_Lit
 			node.int_value = val
 			node.type_hint = .Int
 		}
 	case .Node_Ident:
 		if text == "true" {
-			node.kind = .Bool_Lit
+			node.kind       = .Bool_Lit
 			node.bool_value = true
-			node.type_hint = .Bool
+			node.type_hint  = .Bool
 		} else if text == "false" {
-			node.kind = .Bool_Lit
+			node.kind       = .Bool_Lit
 			node.bool_value = false
-			node.type_hint = .Bool
+			node.type_hint  = .Bool
 		} else if slot, found := resolve_local_var_in_def(cb, ed.active_def, text, ed.inline_node); found {
-			node.kind = .Var
+			node.kind     = .Var
 			node.var_slot = slot
-			node.name = {}
+			node.name     = {}
 			node.name_len = u8(len(text))
 			copy(node.name[:len(text)], text)
 		} else if name_idx, found_def := codebase_find_name(cb, text); found_def {
-			node.kind = .Def_Ref
+			node.kind     = .Def_Ref
 			node.ref_hash = cb.names[name_idx].def_hash
 			node.name_len = 0
 		} else {
-			node.kind = .Var
+			node.kind     = .Var
 			node.var_slot = UNRESOLVED_VAR_SLOT
-			node.name = {}
+			node.name     = {}
 			node.name_len = u8(len(text))
 			copy(node.name[:len(text)], text)
 		}
 	case .Node_Text:
-		node.kind = .Text_Lit
-		node.name = {}
+		node.kind     = .Text_Lit
+		node.name     = {}
 		node.name_len = u8(len(text))
 		copy(node.name[:len(text)], text)
 	case .None, .Def_Name, .Param_Name, .Let_Name:
@@ -739,11 +760,11 @@ ast_editor_begin_rename :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -
 		pname := param_name(&def.params[ed.selected_index])
 		ed.inline_active = true
 		ed.inline_target = .Param_Name
-		ed.inline_def = ed.active_def
-		ed.inline_param = int(ed.selected_index)
-		ed.inline_node = NODE_NONE
-		ed.inline_buf = {}
-		ed.inline_len = len(pname)
+		ed.inline_def    = ed.active_def
+		ed.inline_param  = int(ed.selected_index)
+		ed.inline_node   = NODE_NONE
+		ed.inline_buf    = {}
+		ed.inline_len    = len(pname)
 		copy(ed.inline_buf[:ed.inline_len], pname)
 		ast_editor_project(ed, cb)
 		return true
@@ -754,26 +775,26 @@ ast_editor_begin_rename :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -
 			lname := node_name(node)
 			ed.inline_active = true
 			ed.inline_target = .Let_Name
-			ed.inline_def = ed.active_def
-			ed.inline_node = ed.selected_node
-			ed.inline_buf = {}
-			ed.inline_len = len(lname)
+			ed.inline_def    = ed.active_def
+			ed.inline_node   = ed.selected_node
+			ed.inline_buf    = {}
+			ed.inline_len    = len(lname)
 			copy(ed.inline_buf[:ed.inline_len], lname)
 			ast_editor_project(ed, cb)
 			return true
 		}
 		if node.kind == .Var && int(node.var_slot) < int(def.param_count) {
 			pname := param_name(&def.params[node.var_slot])
-			ed.inline_active = true
-			ed.inline_target = .Param_Name
-			ed.inline_def = ed.active_def
-			ed.inline_param = int(node.var_slot)
-			ed.inline_node = NODE_NONE
-			ed.selected_slot = .Param_Name
+			ed.inline_active  = true
+			ed.inline_target  = .Param_Name
+			ed.inline_def     = ed.active_def
+			ed.inline_param   = int(node.var_slot)
+			ed.inline_node    = NODE_NONE
+			ed.selected_slot  = .Param_Name
 			ed.selected_index = node.var_slot
-			ed.selected_node = NODE_NONE
-			ed.inline_buf = {}
-			ed.inline_len = len(pname)
+			ed.selected_node  = NODE_NONE
+			ed.inline_buf     = {}
+			ed.inline_len     = len(pname)
 			copy(ed.inline_buf[:ed.inline_len], pname)
 			ast_editor_project(ed, cb)
 			return true
@@ -783,10 +804,10 @@ ast_editor_begin_rename :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -
 				dname := codebase_def_display_name(cb, target_def)
 				ed.inline_active = true
 				ed.inline_target = .Def_Name
-				ed.inline_def = target_def
-				ed.inline_node = NODE_NONE
-				ed.inline_buf = {}
-				ed.inline_len = len(dname)
+				ed.inline_def    = target_def
+				ed.inline_node   = NODE_NONE
+				ed.inline_buf    = {}
+				ed.inline_len    = len(dname)
 				copy(ed.inline_buf[:ed.inline_len], dname)
 				ast_editor_project(ed, cb)
 				return true
@@ -798,12 +819,12 @@ ast_editor_begin_rename :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -
 	dname := codebase_def_display_name(cb, ed.active_def)
 	ed.inline_active = true
 	ed.inline_target = .Def_Name
-	ed.inline_def = ed.active_def
-	ed.inline_node = NODE_NONE
+	ed.inline_def    = ed.active_def
+	ed.inline_node   = NODE_NONE
 	ed.selected_node = NODE_NONE
 	ed.selected_slot = .Def_Name
-	ed.inline_buf = {}
-	ed.inline_len = len(dname)
+	ed.inline_buf    = {}
+	ed.inline_len    = len(dname)
 	copy(ed.inline_buf[:ed.inline_len], dname)
 	ast_editor_project(ed, cb)
 	return true
@@ -816,9 +837,9 @@ ast_editor_commit_inline :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) 
 		return true
 	}
 	target := ed.inline_target
-	text := editor_inline_text(ed)
-	ed.inline_active = false
-	ed.inline_target = .None
+	text   := editor_inline_text(ed)
+	ed.inline_active     = false
+	ed.inline_target     = .None
 	ed.last_hash_changed = false
 
 	switch target {
@@ -838,7 +859,7 @@ ast_editor_commit_inline :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) 
 			return false
 		}
 		if node := node_get(cb, ed.inline_node); node != nil && node.kind == .Let_Stmt {
-			node.name = {}
+			node.name     = {}
 			node.name_len = u8(len(text))
 			copy(node.name[:len(text)], text)
 			rename_var_slot_in_subtree(cb, cb.defs[ed.active_def].root, node.var_slot, text)
@@ -846,7 +867,7 @@ ast_editor_commit_inline :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) 
 		ast_editor_project(ed, cb)
 		return true
 	case .Node_Int, .Node_Ident, .Node_Text:
-		old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+		old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 		ed.last_hash_changed = old_h != new_h
 		ast_editor_project(ed, cb)
 		return true
@@ -870,20 +891,20 @@ wrap_with_binary :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, op: Bin_
 	rhs_hole := ast_add_hole(cb, target.type_hint) or {
 		return false
 	}
-	bin_id := node_alloc(cb, Node{kind = .Binary, bin_op = op, child_a = ed.selected_node, child_b = rhs_hole}) or {
+	bin_id := node_alloc(cb, Node { kind = .Binary, bin_op = op, child_a = ed.selected_node, child_b = rhs_hole }) or {
 		return false
 	}
 	if !codebase_replace_child(cb, ed.active_def, ed.selected_node, bin_id) {
 		return false
 	}
 	cb.nodes[ed.selected_node - 1].parent = bin_id
-	cb.nodes[rhs_hole - 1].parent = bin_id
+	cb.nodes[rhs_hole - 1].parent         = bin_id
 
-	old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+	old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 	ed.last_hash_changed = old_h != new_h
-	ed.selected_node = rhs_hole
-	ed.selected_slot = .Hole
-	ed.shrink_depth = 0
+	ed.selected_node     = rhs_hole
+	ed.selected_slot     = .Hole
+	ed.shrink_depth      = 0
 	ast_editor_project(ed, cb)
 	return true
 }
@@ -897,21 +918,21 @@ wrap_with_unary :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, op: Unary
 	if target == nil {
 		return false
 	}
-	inner := ast_add_hole(cb, op == .Not ? .Bool : .Int) or {
+	inner := ast_add_hole(cb, op == .Not ? .Bool: .Int) or {
 		return false
 	}
-	unary_id := node_alloc(cb, Node{kind = .Unary, unary_op = op, child_a = inner}) or {
+	unary_id := node_alloc(cb, Node { kind = .Unary, unary_op = op, child_a = inner }) or {
 		return false
 	}
 	if !codebase_replace_child(cb, ed.active_def, ed.selected_node, unary_id) {
 		return false
 	}
 	cb.nodes[inner - 1].parent = unary_id
-	old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+	old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 	ed.last_hash_changed = old_h != new_h
-	ed.selected_node = inner
-	ed.selected_slot = .Hole
-	ed.shrink_depth = 0
+	ed.selected_node     = inner
+	ed.selected_slot     = .Hole
+	ed.shrink_depth      = 0
 	ast_editor_project(ed, cb)
 	return true
 }
@@ -930,32 +951,37 @@ wrap_with_call :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -> bool {
 	if target.kind == .Def_Ref {
 		if callee_idx, found := codebase_find_def_by_hash(cb, target.ref_hash); found {
 			arg_count = int(cb.defs[callee_idx].param_count)
-			for i in 0 ..< arg_count {
+
+			for i in 0..<arg_count {
 				arg_types[i] = cb.defs[callee_idx].params[i].type
 			}
 		}
 	}
 	args: [MAX_PARAMS]Node_Id
-	for i in 0 ..< arg_count {
+
+	for i in 0..<arg_count {
 		h := ast_add_hole(cb, arg_types[i]) or {
 			return false
 		}
 		args[i] = h
 	}
+
 	start := list_alloc(cb, args[:arg_count]) or {
 		return false
 	}
-	call_id := node_alloc(cb, Node{kind = .Call, child_a = ed.selected_node, list_start = start, list_count = u16(arg_count)}) or {
+	call_id := node_alloc(cb, Node { kind = .Call, child_a = ed.selected_node, list_start = start, list_count = u16(arg_count) }) or {
 		return false
 	}
 	if !codebase_replace_child(cb, ed.active_def, ed.selected_node, call_id) {
 		return false
 	}
 	cb.nodes[ed.selected_node - 1].parent = call_id
-	for i in 0 ..< arg_count {
+
+	for i in 0..<arg_count {
 		cb.nodes[args[i] - 1].parent = call_id
 	}
-	old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+
+	old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 	ed.last_hash_changed = old_h != new_h
 	if target.kind == .Hole {
 		ed.selected_node = ed.selected_node
@@ -978,8 +1004,9 @@ insert_statement_in_block :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase)
 		return false
 	}
 	// Walk upward from selected_node to find the enclosing Block and statement.
-	stmt_id := ed.selected_node
+	stmt_id  := ed.selected_node
 	block_id := NODE_NONE
+
 	for step := 0; step < 128 && stmt_id != NODE_NONE; step += 1 {
 		n := node_get(cb, stmt_id)
 		if n == nil {
@@ -988,7 +1015,7 @@ insert_statement_in_block :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase)
 		if n.parent == NODE_NONE {
 			if n.kind == .Block {
 				block_id = stmt_id
-				stmt_id = NODE_NONE
+				stmt_id  = NODE_NONE
 			}
 			break
 		}
@@ -999,6 +1026,7 @@ insert_statement_in_block :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase)
 		}
 		stmt_id = n.parent
 	}
+
 	if block_id == NODE_NONE {
 		root := node_get(cb, cb.defs[ed.active_def].root)
 		if root != nil && root.kind == .Block {
@@ -1023,15 +1051,16 @@ insert_statement_in_block :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase)
 	slot := next_free_var_slot(cb, ed.active_def)
 	name_buf: [16]u8
 	name_buf[0] = 'v'
-	digits := format_i64(name_buf[1:], i64(slot))
-	let_name := string(name_buf[:1 + len(digits)])
+	digits     := format_i64(name_buf[1:], i64(slot))
+	let_name   := string(name_buf[:1 + len(digits)])
 	new_stmt := ast_add_let(cb, slot, let_name, val_hole) or {
 		return false
 	}
 
 	// Determine insertion position: before Return_Stmt, else right after stmt_id.
 	insert_at := old_count
-	for i in 0 ..< old_count {
+
+	for i in 0..<old_count {
 		if cb.list_items[int(block.list_start) + i] == stmt_id {
 			stmt_node := node_get(cb, stmt_id)
 			if stmt_node != nil && stmt_node.kind == .Return_Stmt {
@@ -1044,23 +1073,27 @@ insert_statement_in_block :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase)
 	}
 
 	new_start := cb.list_count
-	for i in 0 ..< insert_at {
+
+	for i in 0..<insert_at {
 		cb.list_items[int(new_start) + i] = cb.list_items[int(block.list_start) + i]
 	}
+
 	cb.list_items[int(new_start) + insert_at] = new_stmt
-	for i in insert_at ..< old_count {
+
+	for i in insert_at..<old_count {
 		cb.list_items[int(new_start) + i + 1] = cb.list_items[int(block.list_start) + i]
 	}
-	cb.list_count += u32(old_count + 1)
+
+	cb.list_count   += u32(old_count + 1)
 	block.list_start = new_start
 	block.list_count = u16(old_count + 1)
 	cb.nodes[new_stmt - 1].parent = block_id
 
-	old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+	old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 	ed.last_hash_changed = old_h != new_h
-	ed.selected_node = val_hole
-	ed.selected_slot = .Hole
-	ed.shrink_depth = 0
+	ed.selected_node     = val_hole
+	ed.selected_slot     = .Hole
+	ed.shrink_depth      = 0
 	ast_editor_project(ed, cb)
 	return true
 }
@@ -1076,7 +1109,7 @@ handle_backspace :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -> bool 
 			ed.inline_buf[ed.inline_len] = 0
 			apply_inline_expr_live(ed, cb)
 			if ed.inline_target == .Node_Int || ed.inline_target == .Node_Ident || ed.inline_target == .Node_Text {
-				old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+				old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 				ed.last_hash_changed = old_h != new_h
 			}
 			ast_editor_project(ed, cb)
@@ -1084,28 +1117,28 @@ handle_backspace :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -> bool 
 		}
 		// Deleting the last inline character of an expression collapses it back to a `?` Hole.
 		if ed.inline_target == .Node_Int || ed.inline_target == .Node_Ident || ed.inline_target == .Node_Text {
-			ed.inline_len = 0
+			ed.inline_len    = 0
 			ed.inline_active = false
 			ed.inline_target = .None
 			if node := node_get(cb, ed.inline_node); node != nil {
-				node.kind = .Hole
-				node.name_len = 0
-				node.int_value = 0
+				node.kind       = .Hole
+				node.name_len   = 0
+				node.int_value  = 0
 				node.bool_value = false
-				node.child_a = NODE_NONE
-				node.child_b = NODE_NONE
-				node.child_c = NODE_NONE
+				node.child_a    = NODE_NONE
+				node.child_b    = NODE_NONE
+				node.child_c    = NODE_NONE
 				node.list_count = 0
 			}
-			old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+			old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 			ed.last_hash_changed = old_h != new_h
-			ed.selected_node = ed.inline_node
-			ed.selected_slot = .Hole
+			ed.selected_node     = ed.inline_node
+			ed.selected_slot     = .Hole
 			ast_editor_project(ed, cb)
 			return true
 		}
 		// Rename buffer: allow clearing to empty while staying in inline mode.
-		ed.inline_len = 0
+		ed.inline_len    = 0
 		ed.inline_buf[0] = 0
 		ast_editor_project(ed, cb)
 		return true
@@ -1122,20 +1155,20 @@ handle_backspace :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -> bool 
 			if parent.kind == .Binary && parent.child_b == ed.selected_node {
 				lhs := parent.child_a
 				if codebase_replace_child(cb, ed.active_def, node.parent, lhs) {
-					old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+					old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 					ed.last_hash_changed = old_h != new_h
-					ed.selected_node = lhs
-					ed.selected_slot = cb.nodes[lhs - 1].kind == .Hole ? .Hole : .Node_Expr
+					ed.selected_node     = lhs
+					ed.selected_slot     = cb.nodes[lhs - 1].kind == .Hole ? .Hole: .Node_Expr
 					ast_editor_project(ed, cb)
 					return true
 				}
 			} else if parent.kind == .Unary {
-				parent.kind = .Hole
+				parent.kind    = .Hole
 				parent.child_a = NODE_NONE
-				old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+				old_h, new_h  := codebase_rehash_definition(cb, ed.active_def)
 				ed.last_hash_changed = old_h != new_h
-				ed.selected_node = node.parent
-				ed.selected_slot = .Hole
+				ed.selected_node     = node.parent
+				ed.selected_slot     = .Hole
 				ast_editor_project(ed, cb)
 				return true
 			}
@@ -1143,18 +1176,18 @@ handle_backspace :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -> bool 
 		return false
 	case .Int_Lit, .Bool_Lit, .Text_Lit, .Var, .Def_Ref, .Unary, .Binary, .Call, .If_Expr:
 		// Collapse focused expression node cleanly into a `?` Hole.
-		node.kind = .Hole
-		node.name_len = 0
-		node.int_value = 0
+		node.kind       = .Hole
+		node.name_len   = 0
+		node.int_value  = 0
 		node.bool_value = false
-		node.child_a = NODE_NONE
-		node.child_b = NODE_NONE
-		node.child_c = NODE_NONE
+		node.child_a    = NODE_NONE
+		node.child_b    = NODE_NONE
+		node.child_c    = NODE_NONE
 		node.list_count = 0
-		old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+		old_h, new_h   := codebase_rehash_definition(cb, ed.active_def)
 		ed.last_hash_changed = old_h != new_h
-		ed.selected_slot = .Hole
-		ed.shrink_depth = 0
+		ed.selected_slot     = .Hole
+		ed.shrink_depth      = 0
 		ast_editor_project(ed, cb)
 		return true
 	case .Let_Stmt:
@@ -1164,10 +1197,11 @@ handle_backspace :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -> bool 
 			if u64(cb.list_count) + u64(old_count - 1) > MAX_LIST_ITEMS {
 				return false
 			}
-			new_start := cb.list_count
-			out_i := 0
+			new_start  := cb.list_count
+			out_i      := 0
 			next_focus := NODE_NONE
-			for i in 0 ..< old_count {
+
+			for i in 0..<old_count {
 				sid := cb.list_items[int(parent.list_start) + i]
 				if sid == ed.selected_node {
 					continue
@@ -1178,13 +1212,14 @@ handle_backspace :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -> bool 
 				}
 				out_i += 1
 			}
-			cb.list_count += u32(out_i)
-			parent.list_start = new_start
-			parent.list_count = u16(out_i)
-			old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+
+			cb.list_count       += u32(out_i)
+			parent.list_start    = new_start
+			parent.list_count    = u16(out_i)
+			old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 			ed.last_hash_changed = old_h != new_h
-			ed.selected_node = next_focus
-			ed.selected_slot = .Node_Expr
+			ed.selected_node     = next_focus
+			ed.selected_slot     = .Node_Expr
 			ast_editor_project(ed, cb)
 			return true
 		}
@@ -1206,29 +1241,34 @@ ast_editor_action :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, action:
 		if ed.inline_active {
 			_ = ast_editor_commit_inline(ed, cb)
 		}
+
 		for i := ed.cursor_token - 1; i >= 0; i -= 1 {
 			if ed.tokens[i].interactive {
 				focus_token(ed, cb, i)
 				return true
 			}
 		}
+
 		return false
 	case .Right:
 		if ed.inline_active {
 			_ = ast_editor_commit_inline(ed, cb)
 		}
+
 		for i := ed.cursor_token + 1; i < ed.token_count; i += 1 {
 			if ed.tokens[i].interactive {
 				focus_token(ed, cb, i)
 				return true
 			}
 		}
+
 		return false
 	case .Up:
 		if ed.inline_active {
 			_ = ast_editor_commit_inline(ed, cb)
 		}
-		cur_col := ed.cursor_token >= 0 && ed.cursor_token < ed.token_count ? int(ed.tokens[ed.cursor_token].col_start) : 0
+		cur_col := ed.cursor_token >= 0 && ed.cursor_token < ed.token_count ?int(ed.tokens[ed.cursor_token].col_start): 0
+
 		for l := ed.cursor_line - 1; l >= 0; l -= 1 {
 			best := closest_interactive_on_line(ed, l, cur_col)
 			if best >= 0 {
@@ -1236,12 +1276,14 @@ ast_editor_action :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, action:
 				return true
 			}
 		}
+
 		return false
 	case .Down:
 		if ed.inline_active {
 			_ = ast_editor_commit_inline(ed, cb)
 		}
-		cur_col := ed.cursor_token >= 0 && ed.cursor_token < ed.token_count ? int(ed.tokens[ed.cursor_token].col_start) : 0
+		cur_col := ed.cursor_token >= 0 && ed.cursor_token < ed.token_count ?int(ed.tokens[ed.cursor_token].col_start): 0
+
 		for l := ed.cursor_line + 1; l < ed.line_count; l += 1 {
 			best := closest_interactive_on_line(ed, l, cur_col)
 			if best >= 0 {
@@ -1249,6 +1291,7 @@ ast_editor_action :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, action:
 				return true
 			}
 		}
+
 		return false
 	case .Next_Hole:
 		if ed.inline_active {
@@ -1321,20 +1364,22 @@ closest_interactive_on_line :: proc "contextless" (ed: ^Ast_Editor, line_idx: in
 	if line_idx < 0 || line_idx >= ed.line_count {
 		return -1
 	}
-	start := int(ed.lines[line_idx].token_start)
-	end := start + int(ed.lines[line_idx].token_count)
-	best := -1
+	start     := int(ed.lines[line_idx].token_start)
+	end       := start + int(ed.lines[line_idx].token_count)
+	best      := -1
 	best_dist := int(max(i32))
-	for i in start ..< end {
+
+	for i in start..<end {
 		if !ed.tokens[i].interactive {
 			continue
 		}
 		d := abs(int(ed.tokens[i].col_start) - col)
 		if d < best_dist {
 			best_dist = d
-			best = i
+			best      = i
 		}
 	}
+
 	return best
 }
 
@@ -1343,8 +1388,9 @@ jump_hole :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, direction: int)
 	if ed.token_count == 0 {
 		return false
 	}
-	start := ed.cursor_token >= 0 ? ed.cursor_token : 0
-	for step in 1 ..< ed.token_count + 1 {
+	start := ed.cursor_token >= 0 ?ed.cursor_token: 0
+
+	for step in 1..<ed.token_count + 1 {
 		idx := (start + direction * step) % ed.token_count
 		if idx < 0 {
 			idx += ed.token_count
@@ -1354,6 +1400,7 @@ jump_hole :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, direction: int)
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -1422,8 +1469,8 @@ ast_editor_type_char :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, ch: 
 		return false
 	}
 	ed.last_hash_changed = false
-	b := u8(ch)
-	is_digit := b >= '0' && b <= '9'
+	b         := u8(ch)
+	is_digit  := b >= '0' && b <= '9'
 	is_letter := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
 
 	// Active rename or text-literal inline editing.
@@ -1445,7 +1492,7 @@ ast_editor_type_char :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, ch: 
 				ed.inline_buf[ed.inline_len] = b
 				ed.inline_len += 1
 				apply_inline_expr_live(ed, cb)
-				old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+				old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 				ed.last_hash_changed = old_h != new_h
 				ast_editor_project(ed, cb)
 				return true
@@ -1456,7 +1503,7 @@ ast_editor_type_char :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, ch: 
 				ed.inline_buf[ed.inline_len] = b
 				ed.inline_len += 1
 				apply_inline_expr_live(ed, cb)
-				old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+				old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 				ed.last_hash_changed = old_h != new_h
 				ast_editor_project(ed, cb)
 				return true
@@ -1468,7 +1515,7 @@ ast_editor_type_char :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, ch: 
 				ed.inline_buf[ed.inline_len] = b
 				ed.inline_len += 1
 				apply_inline_expr_live(ed, cb)
-				old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+				old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 				ed.last_hash_changed = old_h != new_h
 				ast_editor_project(ed, cb)
 				return true
@@ -1483,9 +1530,9 @@ ast_editor_type_char :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, ch: 
 	if ed.selected_slot == .Def_Name || ed.selected_slot == .Param_Name || ed.selected_slot == .Let_Name {
 		if is_letter {
 			if ast_editor_begin_rename(ed, cb) {
-				ed.inline_buf = {}
+				ed.inline_buf    = {}
 				ed.inline_buf[0] = b
-				ed.inline_len = 1
+				ed.inline_len    = 1
 				ast_editor_project(ed, cb)
 				return true
 			}
@@ -1513,13 +1560,13 @@ ast_editor_type_char :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, ch: 
 			} else {
 				return false
 			}
-			old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+			old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 			ed.last_hash_changed = old_h != new_h
 			ast_editor_project(ed, cb)
 			return true
 		}
 		if new_op, ok_op := char_to_bin_op(ch); ok_op {
-			node.bin_op = new_op
+			node.bin_op   = new_op
 			old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
 			ed.last_hash_changed = old_h != new_h
 			ast_editor_project(ed, cb)
@@ -1533,37 +1580,37 @@ ast_editor_type_char :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, ch: 
 		if is_digit {
 			ed.inline_active = true
 			ed.inline_target = .Node_Int
-			ed.inline_node = ed.selected_node
-			ed.inline_buf = {}
+			ed.inline_node   = ed.selected_node
+			ed.inline_buf    = {}
 			ed.inline_buf[0] = b
-			ed.inline_len = 1
+			ed.inline_len    = 1
 			apply_inline_expr_live(ed, cb)
-			old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+			old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 			ed.last_hash_changed = old_h != new_h
-			ed.selected_slot = .Node_Expr
+			ed.selected_slot     = .Node_Expr
 			ast_editor_project(ed, cb)
 			return true
 		}
 		if is_letter {
 			ed.inline_active = true
 			ed.inline_target = .Node_Ident
-			ed.inline_node = ed.selected_node
-			ed.inline_buf = {}
+			ed.inline_node   = ed.selected_node
+			ed.inline_buf    = {}
 			ed.inline_buf[0] = b
-			ed.inline_len = 1
+			ed.inline_len    = 1
 			apply_inline_expr_live(ed, cb)
-			old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+			old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 			ed.last_hash_changed = old_h != new_h
-			ed.selected_slot = .Node_Expr
+			ed.selected_slot     = .Node_Expr
 			ast_editor_project(ed, cb)
 			return true
 		}
 		if ch == '"' {
 			ed.inline_active = true
 			ed.inline_target = .Node_Text
-			ed.inline_node = ed.selected_node
-			ed.inline_buf = {}
-			ed.inline_len = 0
+			ed.inline_node   = ed.selected_node
+			ed.inline_buf    = {}
+			ed.inline_len    = 0
 			apply_inline_expr_live(ed, cb)
 			ed.selected_slot = .Node_Expr
 			ast_editor_project(ed, cb)
@@ -1598,13 +1645,13 @@ ast_editor_type_char :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, ch: 
 		if len(cur) + 1 <= 18 {
 			ed.inline_active = true
 			ed.inline_target = .Node_Int
-			ed.inline_node = ed.selected_node
-			ed.inline_buf = {}
+			ed.inline_node   = ed.selected_node
+			ed.inline_buf    = {}
 			copy(ed.inline_buf[:len(cur)], cur)
 			ed.inline_buf[len(cur)] = b
 			ed.inline_len = len(cur) + 1
 			apply_inline_expr_live(ed, cb)
-			old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+			old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 			ed.last_hash_changed = old_h != new_h
 			ast_editor_project(ed, cb)
 			return true
@@ -1617,13 +1664,13 @@ ast_editor_type_char :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, ch: 
 		if len(cur) + 1 <= IDENT_LIMIT {
 			ed.inline_active = true
 			ed.inline_target = .Node_Ident
-			ed.inline_node = ed.selected_node
-			ed.inline_buf = {}
+			ed.inline_node   = ed.selected_node
+			ed.inline_buf    = {}
 			copy(ed.inline_buf[:len(cur)], cur)
 			ed.inline_buf[len(cur)] = b
 			ed.inline_len = len(cur) + 1
 			apply_inline_expr_live(ed, cb)
-			old_h, new_h := codebase_rehash_definition(cb, ed.active_def)
+			old_h, new_h        := codebase_rehash_definition(cb, ed.active_def)
 			ed.last_hash_changed = old_h != new_h
 			ast_editor_project(ed, cb)
 			return true
@@ -1643,14 +1690,16 @@ ast_editor_click_at :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, line:
 		_ = ast_editor_commit_inline(ed, cb)
 	}
 	start := int(ed.lines[line].token_start)
-	end := start + int(ed.lines[line].token_count)
-	for i in start ..< end {
+	end   := start + int(ed.lines[line].token_count)
+
+	for i in start..<end {
 		tok := &ed.tokens[i]
 		if tok.interactive && col >= int(tok.col_start) && col < int(tok.col_end) {
 			focus_token(ed, cb, i)
 			return true
 		}
 	}
+
 	best := closest_interactive_on_line(ed, line, col)
 	if best >= 0 {
 		focus_token(ed, cb, best)

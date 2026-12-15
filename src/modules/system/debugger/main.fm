@@ -90,7 +90,7 @@ op :: #import "modus:contract/operation"
 // (disk debug objects up to 8 MiB, input histories, kernel point copies and
 // baselines, and replay stand-in surface mappings) draw from debugger's
 // default plan budget row (22 MiB).
-MODULE_BUDGET :: system.Stated_Budget{processes = 1, threads = 1}
+MODULE_BUDGET :: system.Stated_Budget {processes = 1, threads = 1}
 
 PROCESS_SLOTS_SEARCHED :: 256 // The process slots that an attach searches for the name.
 THREAD_CAPACITY :: op.THREAD_REPORT_CAPACITY // The threads of one process.
@@ -168,13 +168,13 @@ Step_Over :: struct {
 
 // The process that the service debugs, and for whom.
 Session :: struct {
-	attached:       bool,
-	process:        system.Handle, // The handle with the right Debug, from the root service.
-	caller_ring:    system.Handle, // The call ring of the connection of the caller: only this caller acts on the process.
-	name:           [32]u8,
-	name_count:     int,
-	hash:           [32]u8, // Module hash reported by the root service at attach.
-	slot:           u64, // The process slot, for the reports of Inspect.
+	attached:    bool,
+	process:     system.Handle, // The handle with the right Debug, from the root service.
+	caller_ring: system.Handle, // The call ring of the connection of the caller: only this caller acts on the process.
+	name:        [32]u8,
+	name_count:  int,
+	hash:        [32]u8, // Module hash reported by the root service at attach.
+	slot:        u64, // The process slot, for the reports of Inspect.
 	process_serial: u64, // The serial of the process of the slot: another serial is another process.
 	breaks:         [BREAK_CAPACITY]Break,
 	threads:        [THREAD_CAPACITY]Thread_Hold, // By the number of the thread.
@@ -243,7 +243,7 @@ text_copy :: proc "contextless" (buffer: []u8, text: ^string) -> (copied: string
 // of an operation on an own object, preserving state, absence and
 // unsupported outcomes of the debugged process.
 session_refused :: proc "contextless" (error: ^errors.Error_Record, status: call_outcome.Call_Outcome) -> call_outcome.Call_Outcome {
-	outcome := status == .Wrong_State || status == .Nothing_Has_That_Name || status == .Operation_Unsupported ? status : system.own_operation_outcome(status)
+	outcome := status == .Wrong_State || status == .Nothing_Has_That_Name || status == .Operation_Unsupported ?status: system.own_operation_outcome(status)
 	if error != nil && error.kind != i64(errors.Kind.None) {
 		return outcome
 	}
@@ -293,14 +293,16 @@ root_request_send :: proc "contextless" (name: string, connection_ring: system.H
 		return 0
 	}
 	free: ^Root_Request
+
 	for &item in root_requests {
 		if item.tag == 0 {
 			free = &item
 			break
 		}
 	}
+
 	if free == nil {
-		system.log_fact(.Info, Root_Commands_Full{capacity = u64(ROOT_REQUEST_CAPACITY)})
+		system.log_fact(.Info, Root_Commands_Full {capacity = u64(ROOT_REQUEST_CAPACITY)})
 		return 0
 	}
 	request_count += 1
@@ -319,14 +321,14 @@ root_request_send :: proc "contextless" (name: string, connection_ring: system.H
 // root_request_put writes the command of a request in the root ring.
 root_request_put :: proc "contextless" (request: ^Root_Request) -> bool {
 	if request.list {
-		return system.send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Debuggable), tag = request.tag, values = {4 = u64(request.ring), 5 = request.list_place}})
+		return system.send(&requests.commands, ring.Record {kind = u32(root_ring.Root_Command.Debuggable), tag = request.tag, values = {4 = u64(request.ring), 5 = request.list_place}})
 	}
 	packed := system.name_pack(string(request.name[:request.name_count]))
 	if request.start != .None {
-		return system.send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Debug_Start), tag = request.tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(request.ring), 5 = u64(request.start)}})
+		return system.send(&requests.commands, ring.Record {kind = u32(root_ring.Root_Command.Debug_Start), tag = request.tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(request.ring), 5 = u64(request.start)}})
 	}
-	command := request.store ? root_ring.Root_Command.Debug_Store : root_ring.Root_Command.Debug
-	return system.send(&requests.commands, ring.Record{kind = u32(command), tag = request.tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(request.ring), 5 = u64(request.end), 6 = u64(request.kept)}})
+	command := request.store ?root_ring.Root_Command.Debug_Store: root_ring.Root_Command.Debug
+	return system.send(&requests.commands, ring.Record {kind = u32(command), tag = request.tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(request.ring), 5 = u64(request.end), 6 = u64(request.kept)}})
 }
 
 // root_completion_take takes a completion that no export waits for. The
@@ -341,7 +343,7 @@ root_completion_take :: proc "contextless" (record: ring.Record) {
 			continue
 		}
 		request := item
-		item = {}
+		item     = {}
 		// A name of a list holds no handle: a late one needs nothing.
 		if request.list {
 			return
@@ -354,22 +356,26 @@ root_completion_take :: proc "contextless" (record: ring.Record) {
 		if request.store {
 			if record.kind == u32(call_outcome.Call_Outcome.Succeeded) && !request.end {
 				answered := record.values
-				count := request.kept ? 4 : 3
+				count    := request.kept ?4: 3
+
 				for word in answered[:count] {
 					handle := system.Handle(word)
 					if kind, _, through := system.handle_state(handle, requests_memory); (kind == .Process || kind == .Memory) && through {
 						system.close(handle)
 					}
 				}
+
 				// A newer open of the same caller that waits replaces this
 				// connection in the root service: an end now would end that
 				// newer connection while it reads.
 				newer_open := false
+
 				for &other in root_requests {
 					if other.tag != 0 && other.store && !other.end && other.ring == request.ring {
 						newer_open = true
 					}
 				}
+
 				if request.kept && !newer_open {
 					root_request_send(string(request.name[:request.name_count]), request.ring, true, store = true, kept = true)
 				}
@@ -409,16 +415,18 @@ root_completion_take :: proc "contextless" (record: ring.Record) {
 		// debugging at the close of the last handle with Debug, and the
 		// session holds another one.
 		in_use := session.attached && session.caller_ring == request.ring && session_name() == name
+
 		for &other in root_requests {
 			if other.tag != 0 && !other.end && !other.store && other.ring == request.ring && string(other.name[:other.name_count]) == name {
 				in_use = true
 			}
 		}
+
 		if in_use {
-			system.log_fact(.Info, Late_Attach_Answer_While_Debugging{debugged_process = value_kinds.module_name_field(name)})
+			system.log_fact(.Info, Late_Attach_Answer_While_Debugging {debugged_process = value_kinds.module_name_field(name)})
 			return
 		}
-		system.log_fact(.Info, Late_Attach_Answer{debugged_process = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Late_Attach_Answer {debugged_process = value_kinds.module_name_field(name)})
 		root_request_send(name, request.ring, true)
 		return
 	}
@@ -428,7 +436,7 @@ root_completion_take :: proc "contextless" (record: ring.Record) {
 // the completion with the tag `wanted`, when it is there; each other one
 // goes to root_completion_take.
 root_completions_take :: proc "contextless" (wanted: u32) -> (completion: ring.Record, found: bool) {
-	for _ in 0 ..< ring.CAPACITY {
+	for _ in 0..<ring.CAPACITY {
 		record := system.receive(&requests.completions) or {
 			break
 		}
@@ -438,10 +446,12 @@ root_completions_take :: proc "contextless" (wanted: u32) -> (completion: ring.R
 					item = {}
 				}
 			}
+
 			return record, true
 		}
 		root_completion_take(record)
 	}
+
 	return {}, false
 }
 
@@ -485,6 +495,7 @@ root_answer_wait :: proc "contextless" (tag: u32, limit: u64) -> (completion: ri
 					item.abandoned = true
 				}
 			}
+
 			return {}, false
 		}
 	}
@@ -515,14 +526,16 @@ root_debuggable :: proc "contextless" (connection_ring: system.Handle, place: u6
 		return {}, false
 	}
 	free: ^Root_Request
+
 	for &item in root_requests {
 		if item.tag == 0 {
 			free = &item
 			break
 		}
 	}
+
 	if free == nil {
-		system.log_fact(.Info, Root_Commands_Full{capacity = u64(ROOT_REQUEST_CAPACITY)})
+		system.log_fact(.Info, Root_Commands_Full {capacity = u64(ROOT_REQUEST_CAPACITY)})
 		return {}, false
 	}
 	request_count += 1
@@ -551,7 +564,8 @@ slot_find :: proc "contextless" (name: string, hash: [32]u8, held_only := false)
 	if !inspect_call(.System, 0, &system_report, size_of(system_report)) {
 		return 0, 0, 0
 	}
-	for candidate in 1 ..< min(system_report.process_slots, PROCESS_SLOTS_SEARCHED) {
+
+	for candidate in 1..<min(system_report.process_slots, PROCESS_SLOTS_SEARCHED) {
 		process: op.Process_Report
 		if !inspect_call(.Process, candidate, &process, size_of(process)) || process.state == .None || process.state == .Stopped || system.name_of(process.name[:]) != name {
 			continue
@@ -566,6 +580,7 @@ slot_find :: proc "contextless" (name: string, hash: [32]u8, held_only := false)
 			slot, process_serial = candidate, process.process_serial
 		}
 	}
+
 	return slot, process_serial, matches
 }
 
@@ -576,13 +591,14 @@ session_end :: proc "contextless" (why: string) {
 	if !session.attached {
 		return
 	}
-	system.log_fact(.Info, Debugging_Ended{debugged_process = value_kinds.module_name_field(session_name()), why = value_kinds.text_field(why, SESSION_END_FIELD_BYTES)})
+	system.log_fact(.Info, Debugging_Ended {debugged_process = value_kinds.module_name_field(session_name()), why = value_kinds.text_field(why, SESSION_END_FIELD_BYTES)})
 	system.close(session.process)
 	// The root service forgets the debug access: another caller can then
 	// ask for this process.
 	root_debug_end(session_name(), session.caller_ring)
 	disk_debug_object_forget()
 	session = {}
+
 	for {
 		if _, more := record_next_ready(); !more {
 			break
@@ -645,6 +661,7 @@ reports_read :: proc "contextless" () {
 	if !inspect_call(.Threads, session.slot, &report_threads, size_of(report_threads)) || report_threads.process_serial != session.process_serial {
 		report_threads = {}
 	}
+
 	// A thread that ended holds nothing.
 	for &hold, number in session.threads {
 		if (hold.held || hold.waits) && thread_report(u64(number)) == nil {
@@ -660,6 +677,7 @@ thread_report :: proc "contextless" (number: u64) -> ^op.Thread_Report {
 			return &item
 		}
 	}
+
 	return nil
 }
 
@@ -675,9 +693,9 @@ any_thread :: proc "contextless" () -> (number: u64, ok: bool) {
 // record_next_ready gives the next record of the fault ring of this
 // thread, the debug handler, with no wait.
 record_next_ready :: proc "contextless" () -> (record: op.Fault_Record, ok: bool) {
-	own := system.thread_record()
+	own     := system.thread_record()
 	written := intrinsics.atomic_load(&own.fault_written)
-	read := intrinsics.atomic_load(&own.fault_read)
+	read    := intrinsics.atomic_load(&own.fault_read)
 	if written == read {
 		return {}, false
 	}
@@ -690,7 +708,7 @@ record_next_ready :: proc "contextless" () -> (record: op.Fault_Record, ok: bool
 // records_take takes each record that waits in the fault ring: its thread
 // waits for the answer of the debugger, and the stop is an event.
 records_take :: proc "contextless" () {
-	for _ in 0 ..< op.FAULT_RECORD_CAPACITY {
+	for _ in 0..<op.FAULT_RECORD_CAPACITY {
 		record := record_next_ready() or {
 			break
 		}
@@ -708,8 +726,8 @@ record_keep :: proc "contextless" (record: op.Fault_Record, awaited_step := fals
 	if record.thread >= THREAD_CAPACITY {
 		return
 	}
-	hold := &session.threads[record.thread]
-	hold.waits = true
+	hold       := &session.threads[record.thread]
+	hold.waits  = true
 	hold.record = record
 	if hold.stepping {
 		hold.stepping = false
@@ -732,22 +750,22 @@ record_keep :: proc "contextless" (record: op.Fault_Record, awaited_step := fals
 	}
 	event := &session.events[session.event_count]
 	session.event_count += 1
-	event^ = {thread = record.thread, instruction = record.instruction}
-	writer := system.Writer{buffer = event.kind[:]}
+	event^  = {thread = record.thread, instruction = record.instruction}
+	writer := system.Writer {buffer = event.kind[:]}
 	switch {
 	case record.kind == u64(op.Fault_Kind.Breakpoint):
 		system.write_part(&writer, "int3")
 	case record.error_code & op.DEBUG_STATUS_STEP != 0:
 		system.write_part(&writer, "step")
 	case record.error_code & op.DEBUG_STATUS_BREAKPOINTS != 0:
-		for number in 0 ..< u64(BREAK_CAPACITY) {
+		for number in 0..<u64(BREAK_CAPACITY) {
 			if record.error_code & (u64(1) << number) == 0 {
 				continue
 			}
 			if writer.count > 0 {
 				system.write_part(&writer, ", ")
 			}
-			what: string = session.breaks[number].kind == .Execute ? "breakpoint " : "watch "
+			what: string = session.breaks[number].kind == .Execute ?"breakpoint ": "watch "
 			system.write_part(&writer, what)
 			system.write_part(&writer, number)
 		}
@@ -757,7 +775,7 @@ record_keep :: proc "contextless" (record: op.Fault_Record, awaited_step := fals
 	event.kind_count = len(system.written(&writer))
 	// One line of the log for each event: a reader of the log, and a
 	// caller that waits with no call, see it.
-	system.log_fact(.Info, Thread_Stopped{thread = record.thread, debugged_process = value_kinds.module_name_field(session_name()), stop_kind = value_kinds.text_field(string(event.kind[:event.kind_count]), STOP_KIND_FIELD_BYTES)})
+	system.log_fact(.Info, Thread_Stopped {thread = record.thread, debugged_process = value_kinds.module_name_field(session_name()), stop_kind = value_kinds.text_field(string(event.kind[:event.kind_count]), STOP_KIND_FIELD_BYTES)})
 }
 
 // thread_stopped says if the registers of a thread can be read: the
@@ -782,15 +800,15 @@ thread_of_argument :: proc "contextless" (thread: i64, stopped: bool, error: ^er
 // thread_release lets a thread run: the answer of its record, and the end
 // of the stop of the debugger. It gives the first outcome that is not Succeeded.
 thread_release :: proc "contextless" (number: u64) -> (status: call_outcome.Call_Outcome) {
-	hold := &session.threads[number]
+	hold  := &session.threads[number]
 	status = .Succeeded
 	if hold.waits {
-		status = system.debug_fault_answer(session.process, hold.record)
+		status     = system.debug_fault_answer(session.process, hold.record)
 		hold.waits = false
 	}
 	if hold.held {
 		_, resumed := system.thread_control_resume(session.process, number)
-		hold.held = false
+		hold.held   = false
 		if status == .Succeeded {
 			status = resumed
 		}
@@ -804,12 +822,15 @@ thread_release :: proc "contextless" (number: u64) -> (status: call_outcome.Call
 // held for the write, then released.
 breaks_apply :: proc "contextless" () -> (status: call_outcome.Call_Outcome) {
 	written: op.Thread_Breakpoints
+
 	for item, number in session.breaks {
 		if item.kind != .None {
 			written.breakpoints[number] = {address = item.address, kind = item.kind, length = item.length}
 		}
 	}
+
 	status = .Succeeded
+
 	for &item in report_threads.threads[:min(report_threads.count, op.THREAD_REPORT_CAPACITY)] {
 		number := u64(item.number)
 		if number >= THREAD_CAPACITY {
@@ -829,6 +850,7 @@ breaks_apply :: proc "contextless" () -> (status: call_outcome.Call_Outcome) {
 			system.thread_control_resume(session.process, number)
 		}
 	}
+
 	return status
 }
 
@@ -850,6 +872,7 @@ module_of_address :: proc "contextless" (address: u64) -> ^op.Module_Record {
 			return &record
 		}
 	}
+
 	return nil
 }
 
@@ -875,10 +898,10 @@ place_of_address :: proc "contextless" (looked: u64) -> (found: Address_Place) {
 		return
 	}
 	found.has_module = true
-	found.module = module_name(record.hash)
-	found.base = record.base
-	found.offset = looked - record.base
-	found.object = debug_object_for(record.hash)
+	found.module     = module_name(record.hash)
+	found.base       = record.base
+	found.offset     = looked - record.base
+	found.object     = debug_object_for(record.hash)
 	if found.object != nil {
 		found.place = debug_object.place_of(found.object, found.offset)
 	}
@@ -911,6 +934,7 @@ process_memory_read :: proc "contextless" (state: rawptr, address: u64, into: []
 		return false
 	}
 	done := 0
+
 	for done < len(into) {
 		part := into[done:][:min(len(into) - done, op.THREAD_MEMORY_READ_LIMIT)]
 		count, status := system.thread_memory_read(session.process, thread, address + u64(done), part)
@@ -919,6 +943,7 @@ process_memory_read :: proc "contextless" (state: rawptr, address: u64, into: []
 		}
 		done += len(part)
 	}
+
 	return true
 }
 
@@ -929,7 +954,7 @@ memory_reader :: proc "contextless" () -> debugging.Memory_Reader {
 // global_at gives the global of a debug object that holds an offset of its
 // module. The cost is one pass over the global table.
 global_at :: proc "contextless" (object: []u8, offset: u64) -> (global: debug_object.Global_Description, found: bool) {
-	for index in 0 ..< debug_object.global_count(object) {
+	for index in 0..<debug_object.global_count(object) {
 		candidate, has := debug_object.global_by_index(object, index)
 		if !has || candidate.address > offset {
 			break
@@ -939,6 +964,7 @@ global_at :: proc "contextless" (object: []u8, offset: u64) -> (global: debug_ob
 			return candidate, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -954,7 +980,7 @@ address_name_write :: proc "contextless" (state: rawptr, writer: ^system.Writer,
 		}
 		return
 	}
-	name := found.place.procedure
+	name   := found.place.procedure
 	inside := found.place.offset_in_procedure
 	if name == "" {
 		global := global_at(found.object, found.offset) or {
@@ -985,7 +1011,7 @@ thread_stack: Stack
 
 // stack_read reads the registers of a held thread and walks its frames.
 stack_read :: proc "contextless" (thread: u64) -> (walked: ^Stack, status: call_outcome.Call_Outcome) {
-	walked = &thread_stack
+	walked  = &thread_stack
 	walked^ = {}
 	walked.registers, status = system.thread_registers_read(session.process, thread)
 	if status != .Succeeded {
@@ -1012,8 +1038,8 @@ stack_read :: proc "contextless" (thread: u64) -> (walked: ^Stack, status: call_
 // frame_registers gives the registers of one frame of a stack, for the
 // variable locations.
 frame_registers :: proc "contextless" (walked: ^Stack, frame: int) -> (registers: debugging.Frame_Registers) {
-	registers.registers = (^[debug_object.REGISTER_COUNT]u64)(&walked.registers)^
-	registers.innermost = frame == 0
+	registers.registers     = (^[debug_object.REGISTER_COUNT]u64)(&walked.registers)^
+	registers.innermost     = frame == 0
 	registers.frame_pointer = walked.frames[frame].frame_pointer
 	return registers
 }
@@ -1031,22 +1057,23 @@ frame_has_its_pointer :: proc "contextless" (walked: ^Stack, frame: int) -> bool
 // serves its exports", and waits for calls and runs them for ever, in this
 // thread, which is also the debug handler of the process that it debugs.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	machine = ctx.handles[system.GRANT_MACHINE]
 	if address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); status == .Succeeded {
 		image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	}
-	debug_names = system.debug_names_of(ctx)
+	debug_names     = system.debug_names_of(ctx)
 	requests_memory = ctx.handles[system.GRANT_ROOT]
-	requests, _ = system.ring_open(requests_memory, receive_handles = true)
+	requests, _     = system.ring_open(requests_memory, receive_handles = true)
 	opened: bool
 	service, opened = system.service_open(ctx)
 	if !opened {
-		system.log_fact(.Info, No_Service_Ring{})
+		system.log_fact(.Info, No_Service_Ring {})
 		system.stop(.Refused)
 	}
-	system.log_fact(.Info, Serving{})
+	system.log_fact(.Info, Serving {})
 	own := system.thread_record()
+
 	for {
 		// The stops of the debugged process wake this thread as the calls
 		// do: a stop is taken, and written on the log, when it comes.
@@ -1070,7 +1097,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			records_take()
 		} else {
 			// No process is debugged: a record is of a debugging that ended.
-			for _ in 0 ..< op.FAULT_RECORD_CAPACITY {
+			for _ in 0..<op.FAULT_RECORD_CAPACITY {
 				if _, more := record_next_ready(); !more {
 					break
 				}

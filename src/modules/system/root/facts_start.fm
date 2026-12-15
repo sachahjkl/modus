@@ -19,17 +19,17 @@
 // (src/md/features/screen_of_memory.md, "The growth of the budgets").
 @(log_fact = "root: apps memory pressure level {level}: {non_reclaimable_pages} of {limit_pages} non-reclaimable, {reclaimable_pages} reclaimable")
 Apps_Memory_Pressure_Changed :: struct {
-	level:                 u64,
+	level: u64,
 	non_reclaimable_pages: value_kinds.Size_In_Pages,
-	limit_pages:           value_kinds.Size_In_Pages,
-	reclaimable_pages:     value_kinds.Size_In_Pages,
+	limit_pages:       value_kinds.Size_In_Pages,
+	reclaimable_pages: value_kinds.Size_In_Pages,
 }
 
 @(log_fact = "root: the budgets of the screen of memory grow for {width} x {height}, growth {growth}: an extra budget of {compositor_pages} for the compositor and of {service_pages} for remote_display")
 Screen_Budget_Grown :: struct {
-	width:            u64,
-	height:           u64,
-	growth:           u64,
+	width:  u64,
+	height: u64,
+	growth: u64,
 	compositor_pages: value_kinds.Size_In_Pages,
 	service_pages:    value_kinds.Size_In_Pages,
 }
@@ -95,8 +95,8 @@ Start_Refused_No_Floor :: struct {
 // part").
 @(log_fact = "root: cannot start {refused_process}: its floor is {floor}, and {paying_budget} can give {held}")
 Start_Refused_Floor :: struct {
-	floor:           value_kinds.Size_In_Pages,
-	held:            value_kinds.Size_In_Pages,
+	floor: value_kinds.Size_In_Pages,
+	held:  value_kinds.Size_In_Pages,
 	refused_process: value_kinds.Module_Name_Field,
 	paying_budget:   [24]u8,
 }
@@ -157,7 +157,7 @@ Root_Ring_Counters_Refused :: struct {
 // ends, and the floor of the process is not checked.
 @(log_fact = "root: {ready_process} sent the record {kind} on its ready ring, which carries Ready alone: its floor is not checked")
 Ready_Record_Refused :: struct {
-	kind:          u64,
+	kind: u64,
 	ready_process: value_kinds.Module_Name_Field,
 }
 
@@ -173,9 +173,9 @@ Disk_Processes_Budget_Made :: struct {
 // reserves hold pages that the budget of the disk processes needs.
 @(log_fact = "root: cannot start {refused_process}: the budget of the disk processes needs {needed}, and this service can give {held} because the start-list reserves hold {reserved}")
 Disk_Processes_Budget_Refused_Reserved :: struct {
-	needed:          value_kinds.Size_In_Pages,
-	held:            value_kinds.Size_In_Pages,
-	reserved:        value_kinds.Size_In_Pages,
+	needed:   value_kinds.Size_In_Pages,
+	held:     value_kinds.Size_In_Pages,
+	reserved: value_kinds.Size_In_Pages,
 	refused_process: value_kinds.Module_Name_Field,
 }
 
@@ -183,8 +183,8 @@ Disk_Processes_Budget_Refused_Reserved :: struct {
 // process gets.
 @(log_fact = "root: cannot start {refused_process}: it gets {needed} {budget_part}, and the budget of {paying_budget} holds {held}")
 Start_Refused_Budget_Part :: struct {
-	needed:          u64,
-	held:            u64,
+	needed: u64,
+	held:   u64,
 	refused_process: value_kinds.Module_Name_Field,
 	budget_part:     [16]u8,
 	paying_budget:   [24]u8,
@@ -215,9 +215,9 @@ Start_Refused_Processor_Time :: struct {
 // the process itself was too small for its own load.
 @(log_fact = "root: cannot start {refused_process}: its budget of {pages}, {processes} processes and {threads} threads is too small for its load: the module asks for too little")
 Start_Refused_Budget_Too_Small :: struct {
-	pages:           value_kinds.Size_In_Pages,
-	processes:       u64,
-	threads:         u64,
+	pages:     value_kinds.Size_In_Pages,
+	processes: u64,
+	threads:   u64,
 	refused_process: value_kinds.Module_Name_Field,
 }
 
@@ -226,7 +226,7 @@ Start_Refused_Budget_Too_Small :: struct {
 // negative: the line wrote its bits as an unsigned number.
 @(log_fact = "root: cannot start {refused_process}: two grants of its start grant set take the handle {slot} of its context, and a handle would be lost")
 Start_Refused_Context_Handle :: struct {
-	slot:            u64,
+	slot: u64,
 	refused_process: value_kinds.Module_Name_Field,
 }
 
@@ -410,10 +410,10 @@ Import_Scan_Started :: struct {
 // files, by the hash of its bytes.
 @(log_fact = "root: {loaded_process}: the import {hash} of {importer} is the file {file} of the store module_files, checked on its bytes")
 Import_Found :: struct {
-	hash:           value_kinds.Hash_Field,
+	hash: value_kinds.Hash_Field,
 	loaded_process: value_kinds.Module_Name_Field,
 	importer:       value_kinds.Module_Name_Field,
-	file:           [24]u8,
+	file: [24]u8,
 }
 
 // The network is refused from now on: its service did not start, or
@@ -465,7 +465,7 @@ Compositor_Record_Not_Taken :: struct {
 @(log_fact = "root: more than {device_limit} devices behind the conventional bridge in front of the bus {bus}: no service for them")
 Bridge_Devices_Too_Many :: struct {
 	device_limit: u64,
-	bus:          u64,
+	bus: u64,
 }
 
 // No virtio device of the kind of a service at its place of the bus 0.
@@ -487,7 +487,7 @@ Virtio_Device_Absent_Behind_Bridge :: struct {
 // of each other device behind it, which share its requester.
 @(log_fact = "root: {service} also holds the registers of each other device behind the conventional bridge in front of the bus {bus}, which shares its requester; other devices: {other_devices}")
 Bridge_Registers_Held :: struct {
-	bus:           u64,
+	bus: u64,
 	other_devices: u64,
 	service:       value_kinds.Module_Name_Field,
 }
@@ -547,5 +547,3 @@ Entropy_Read_Refused :: distinct errors.Error_Record_Fact_Fields
 // of its error record.
 @(log_fact = "root: the network service refused a command of its control ring: kind {kind}, unit {unit}, operation {operation}, argument {argument}, value {value}, limit {limit}, found {found}")
 Network_Control_Command_Refused :: distinct errors.Error_Record_Fact_Fields
-
-

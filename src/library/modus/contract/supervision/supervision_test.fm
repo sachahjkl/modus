@@ -16,6 +16,7 @@ border_converters_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 		strategy, ok := restart_strategy_from_word(bad)
 		testing.expect(t, !ok && strategy == .None, "restart strategy word %d must be refused")
 	}
+
 	for member in Restart_Strategy {
 		if member == .None {
 			continue
@@ -29,6 +30,7 @@ border_converters_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 		state, ok := connection_state_from_word(bad)
 		testing.expect(t, !ok && state == .None, "connection state word %d must be refused")
 	}
+
 	for member in Connection_State {
 		if member == .None {
 			continue
@@ -42,6 +44,7 @@ border_converters_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 		rule, ok := call_replay_rule_from_word(bad)
 		testing.expect(t, !ok && rule == .None, "call replay rule word %d must be refused")
 	}
+
 	for member in Call_Replay_Rule {
 		if member == .None {
 			continue
@@ -55,6 +58,7 @@ border_converters_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 		action, ok := escalation_action_from_word(bad)
 		testing.expect(t, !ok && action == .None, "escalation action word %d must be refused")
 	}
+
 	for member in Escalation_Action {
 		if member == .None {
 			continue
@@ -81,14 +85,14 @@ connection_page_border_refuses_corrupt_and_inconsistent_pages :: proc(t: ^testin
 	testing.expect_value(t, connection_page_initialize(&empty_page, 1, .Storage, 0), Connection_Page_Refusal.Zero_Holder_Generation)
 	testing.expect_value(t, connection_page_initialize(&empty_page, 1, .None, 1), Connection_Page_Refusal.Invalid_Role)
 	testing.expect_value(t, connection_page_initialize(&empty_page, 1, role_contract.Role(999), 1), Connection_Page_Refusal.Invalid_Role)
-	testing.expect_value(t, empty_page, Connection_Page{})
+	testing.expect_value(t, empty_page, Connection_Page {})
 
 	// Build a valid base page and corrupt each field one by one.
 	base: Connection_Page
 	testing.expect_value(t, connection_page_initialize(&base, 7, .Storage, 10), Connection_Page_Refusal.None)
 
 	// Non-zero word at the head of the page.
-	for idx in 0 ..< len(base.reserved_head) {
+	for idx in 0..<len(base.reserved_head) {
 		p := base
 		p.reserved_head[idx] = max(u32)
 		_, r := connection_page_read(&p)
@@ -96,7 +100,7 @@ connection_page_border_refuses_corrupt_and_inconsistent_pages :: proc(t: ^testin
 	}
 
 	// Non-zero reserved word at every slot.
-	for idx in 0 ..< len(base.reserved) {
+	for idx in 0..<len(base.reserved) {
 		p := base
 		p.reserved[idx] = 1
 		_, r := connection_page_read(&p)
@@ -121,7 +125,7 @@ connection_page_border_refuses_corrupt_and_inconsistent_pages :: proc(t: ^testin
 	for bad_role in (u64.[0, u64(max(role_contract.Role)) + 1, max(u64)]) {
 		p := base
 		p.role_word = bad_role
-		_, r := connection_page_read(&p)
+		_, r       := connection_page_read(&p)
 		testing.expect_value(t, r, Connection_Page_Refusal.Invalid_Role)
 	}
 
@@ -129,27 +133,28 @@ connection_page_border_refuses_corrupt_and_inconsistent_pages :: proc(t: ^testin
 	{
 		p := base
 		p.state_word = 0
-		_, r := connection_page_read(&p)
+		_, r        := connection_page_read(&p)
 		testing.expect_value(t, r, Connection_Page_Refusal.Not_Initialized)
 	}
+
 	// Invalid state words.
 	for bad_state in (u32.[u32(Connection_State.Closed) + 1, max(u32)]) {
 		p := base
 		p.state_word = bad_state
-		_, r := connection_page_read(&p)
+		_, r        := connection_page_read(&p)
 		testing.expect_value(t, r, Connection_Page_Refusal.Invalid_State)
 	}
 
 	// Active states (Connected, Reconnecting) must not carry stop words.
 	for active_state in (Connection_State.[.Connected, .Reconnecting]) {
 		p := base
-		p.state_word = u32(active_state)
+		p.state_word      = u32(active_state)
 		p.stop_cause_word = u32(op.Stop_Cause.Fault)
 		_, r := connection_page_read(&p)
 		testing.expect_value(t, r, Connection_Page_Refusal.Stop_Words_While_Active)
 
 		p2 := base
-		p2.state_word = u32(active_state)
+		p2.state_word        = u32(active_state)
 		p2.stop_outcome_word = u32(op.Stop_Outcome.Failed)
 		_, r2 := connection_page_read(&p2)
 		testing.expect_value(t, r2, Connection_Page_Refusal.Stop_Words_While_Active)
@@ -160,25 +165,25 @@ connection_page_border_refuses_corrupt_and_inconsistent_pages :: proc(t: ^testin
 		p := base
 		p.state_word = u32(Connection_State.Holder_Stopped)
 		// Cause None is invalid for a stopped holder.
-		p.stop_cause_word = 0
+		p.stop_cause_word   = 0
 		p.stop_outcome_word = 0
 		_, r := connection_page_read(&p)
 		testing.expect_value(t, r, Connection_Page_Refusal.Invalid_Stop_Words)
 
 		// Cause Itself with Outcome None is invalid.
-		p.stop_cause_word = u32(op.Stop_Cause.Itself)
+		p.stop_cause_word   = u32(op.Stop_Cause.Itself)
 		p.stop_outcome_word = 0
 		_, r = connection_page_read(&p)
 		testing.expect_value(t, r, Connection_Page_Refusal.Invalid_Stop_Words)
 
 		// Cause Fault with non-zero Outcome is invalid.
-		p.stop_cause_word = u32(op.Stop_Cause.Fault)
+		p.stop_cause_word   = u32(op.Stop_Cause.Fault)
 		p.stop_outcome_word = u32(op.Stop_Outcome.Failed)
 		_, r = connection_page_read(&p)
 		testing.expect_value(t, r, Connection_Page_Refusal.Invalid_Stop_Words)
 
 		// Unknown stop cause word.
-		p.stop_cause_word = 999
+		p.stop_cause_word   = 999
 		p.stop_outcome_word = 0
 		_, r = connection_page_read(&p)
 		testing.expect_value(t, r, Connection_Page_Refusal.Invalid_Stop_Words)
@@ -294,7 +299,7 @@ request_serial_log_deduplicates_and_blocks_replays :: proc(t: ^testing.T) {
 	testing.expect_value(t, request_serial_log_commit(nil, 1, 1, 10), Serial_Commit_Refusal.Zero_Client_Id)
 	testing.expect_value(t, request_serial_log_commit(&log, 0, 1, 10), Serial_Commit_Refusal.Zero_Client_Id)
 	testing.expect_value(t, request_serial_log_commit(&log, 1, 0, 10), Serial_Commit_Refusal.Zero_Request_Serial)
-	testing.expect_value(t, log, Request_Serial_Log{})
+	testing.expect_value(t, log, Request_Serial_Log {})
 
 	// Fresh serial returns Execute_New; after commit, replay returns Already_Committed with stored result_word.
 	st, _ = request_serial_log_check(&log, 10, 1)
@@ -322,17 +327,19 @@ request_serial_log_deduplicates_and_blocks_replays :: proc(t: ^testing.T) {
 	testing.expect_value(t, res, u64(0xBEEF_0001))
 
 	// Sliding window: commit serials 2..20 for client 10.
-	for serial in u64(2) ..= 20 {
+	for serial in u64(2)..=20 {
 		testing.expect_value(t, request_serial_log_commit(&log, 10, serial, 0xCAFE_0000 + serial), Serial_Commit_Refusal.None)
 	}
+
 	// Newest REQUEST_SERIALS_IN_FLIGHT (13..20) return exact cached results.
-	for serial in u64(20 - REQUEST_SERIALS_IN_FLIGHT + 1) ..= 20 {
+	for serial in u64(20 - REQUEST_SERIALS_IN_FLIGHT + 1)..=20 {
 		st, res = request_serial_log_check(&log, 10, serial)
 		testing.expect_value(t, st, Serial_Lookup_Status.Already_Committed)
 		testing.expect_value(t, res, 0xCAFE_0000 + serial)
 	}
+
 	// Evicted older serials (1..12) are blocked as Serial_Too_Old, never re-executed!
-	for serial in u64(1) ..= u64(20 - REQUEST_SERIALS_IN_FLIGHT) {
+	for serial in u64(1)..=u64(20 - REQUEST_SERIALS_IN_FLIGHT) {
 		st, res = request_serial_log_check(&log, 10, serial)
 		testing.expect_value(t, st, Serial_Lookup_Status.Serial_Too_Old)
 		testing.expect_value(t, res, u64(0))
@@ -350,11 +357,13 @@ request_serial_log_deduplicates_and_blocks_replays :: proc(t: ^testing.T) {
 
 	// Table full behavior: fill all REQUEST_LOG_CLIENT_CAPACITY slots, verify refusal, remove one, verify recovery.
 	request_serial_log_clear(&log)
-	for cid in u64(1) ..= u64(REQUEST_LOG_CLIENT_CAPACITY) {
+
+	for cid in u64(1)..=u64(REQUEST_LOG_CLIENT_CAPACITY) {
 		testing.expect_value(t, request_serial_log_commit(&log, cid, 1, cid * 100), Serial_Commit_Refusal.None)
 	}
+
 	full_before := log
-	st, _ = request_serial_log_check(&log, REQUEST_LOG_CLIENT_CAPACITY + 1, 1)
+	st, _        = request_serial_log_check(&log, REQUEST_LOG_CLIENT_CAPACITY + 1, 1)
 	testing.expect_value(t, st, Serial_Lookup_Status.Table_Full)
 	testing.expect_value(t, request_serial_log_commit(&log, REQUEST_LOG_CLIENT_CAPACITY + 1, 1, 777), Serial_Commit_Refusal.Table_Full)
 	testing.expect_value(t, log, full_before)
@@ -374,21 +383,21 @@ client_retry_refuses_invalid_inputs_and_not_idempotent_resends :: proc(t: ^testi
 	connected_gen1 := Connection_Snapshot {
 		connection_serial = 1,
 		holder_generation = 10,
-		role              = .Storage,
-		state             = .Connected,
+		role  = .Storage,
+		state = .Connected,
 	}
 	stopped_gen1 := Connection_Snapshot {
 		connection_serial = 1,
 		holder_generation = 10,
-		role              = .Storage,
-		state             = .Holder_Stopped,
-		stop_cause        = .Fault,
+		role       = .Storage,
+		state      = .Holder_Stopped,
+		stop_cause = .Fault,
 	}
 	connected_gen2 := Connection_Snapshot {
 		connection_serial = 1,
 		holder_generation = 11,
-		role              = .Storage,
-		state             = .Connected,
+		role  = .Storage,
+		state = .Connected,
 	}
 
 	// client_call_begin refuses bad rules, non-Connected states, zero gen, and zero serial for Serial_Tracked.
@@ -508,7 +517,7 @@ serial_tracked_end_to_end_guarantees_at_most_once_across_restart :: proc(t: ^tes
 			return stored, true
 		case .Execute_New:
 			holder.execution_count += 1
-			holder.counter_value += 10
+			holder.counter_value   += 10
 			res := holder.counter_value
 			if request_serial_log_commit(&holder.serial_log, client_id, request_serial, res) != .None {
 				return 0, false
@@ -526,7 +535,7 @@ serial_tracked_end_to_end_guarantees_at_most_once_across_restart :: proc(t: ^tes
 	holder: Simulated_Holder
 
 	// Case A: holder crashes AFTER committing serial 1, BEFORE sending reply to client.
-	snap1, _ := connection_page_read(&page)
+	snap1, _     := connection_page_read(&page)
 	call_a, ok_a := client_call_begin(.Serial_Tracked, 1, snap1)
 	testing.expect(t, ok_a)
 
@@ -553,7 +562,7 @@ serial_tracked_end_to_end_guarantees_at_most_once_across_restart :: proc(t: ^tes
 	testing.expect(t, replay_ok)
 	testing.expect_value(t, replay_res, u64(10))
 	testing.expect_value(t, holder.execution_count, u64(1)) // Still 1!
-	testing.expect_value(t, holder.counter_value, u64(10))  // Still 10!
+	testing.expect_value(t, holder.counter_value, u64(10)) // Still 10!
 	testing.expect_value(t, client_call_complete(&call_a, replay_res), Client_Retry_Decision.Complete_With_Answer)
 	testing.expect_value(t, call_a.completed_result_word, u64(10))
 

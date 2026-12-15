@@ -73,30 +73,30 @@ Machine_Key_Form :: enum u8 {
 
 // The refusals of a pin payload and of a change of a pin.
 Pin_Refusal :: enum u8 {
-	None                 = 0,
-	Buffer_Too_Small     = 1,
-	Truncated            = 2,
-	Trailing_Bytes       = 3,
-	Bad_Magic            = 4,
-	Unknown_Format       = 5,
-	Bad_Checksum         = 6,
-	Reserved_Not_Zero    = 7,
-	Unknown_Form         = 8,
-	Form_Downgrade       = 9,
-	Form_Change          = 10,
-	Form_Mismatch        = 11,
-	Not_Pinned           = 12,
-	Epoch_Zero           = 13,
-	Epoch_Replay         = 14,
-	Epoch_Rollback       = 15,
-	Principal_Zero       = 16,
-	Principal_Mismatch   = 17,
-	Generation_Zero      = 18,
-	Generation_Replay    = 19,
-	Generation_Rollback  = 20,
-	Zero_Digest          = 21,
-	Digest_Mismatch      = 22,
-	Epoch_Exhausted      = 23, // The epoch is the largest of its type: no pin can follow it.
+	None = 0,
+	Buffer_Too_Small  = 1,
+	Truncated         = 2,
+	Trailing_Bytes    = 3,
+	Bad_Magic         = 4,
+	Unknown_Format    = 5,
+	Bad_Checksum      = 6,
+	Reserved_Not_Zero = 7,
+	Unknown_Form      = 8,
+	Form_Downgrade    = 9,
+	Form_Change       = 10,
+	Form_Mismatch     = 11,
+	Not_Pinned        = 12,
+	Epoch_Zero        = 13,
+	Epoch_Replay      = 14,
+	Epoch_Rollback    = 15,
+	Principal_Zero    = 16,
+	Principal_Mismatch  = 17,
+	Generation_Zero     = 18,
+	Generation_Replay   = 19,
+	Generation_Rollback = 20,
+	Zero_Digest         = 21,
+	Digest_Mismatch     = 22,
+	Epoch_Exhausted     = 23, // The epoch is the largest of its type: no pin can follow it.
 	Generation_Exhausted = 24, // The generation is the largest of its type.
 	Record_Absent        = 25, // The pin names a record or a file that the disk does not hold.
 	Announce_Pending     = 26, // The pin announces a record already: it is settled first.
@@ -104,44 +104,44 @@ Pin_Refusal :: enum u8 {
 	Identifier_Mismatch  = 28, // The file names another principal identifier than the pin.
 	Unknown_State        = 29, // The state word of a principal file pin names no Principal_Pin_State.
 	Free_Pin_Not_Zero    = 30, // A Free pin carries a non-zero identifier or digest.
-	Slot_Free            = 31, // The slot pin is Free: no file may exist on disk, and Free cannot transition to Free.
+	Slot_Free = 31, // The slot pin is Free: no file may exist on disk, and Free cannot transition to Free.
 }
 
 // The words of each refusal, for a line of the log.
 @(rodata)
 pin_refusal_words := [Pin_Refusal]string {
-	.None                 = "no refusal",
-	.Buffer_Too_Small     = "the buffer is too small",
-	.Truncated            = "the bytes are truncated",
-	.Trailing_Bytes       = "bytes follow the payload",
-	.Bad_Magic            = "the magic is wrong",
-	.Unknown_Format       = "the format is not known",
-	.Bad_Checksum         = "the checksum is wrong",
-	.Reserved_Not_Zero    = "a reserved byte is not zero",
-	.Unknown_Form         = "the form is not known",
-	.Form_Downgrade       = "a form with the TPM becomes the passphrase alone",
-	.Form_Change          = "the form changes",
-	.Form_Mismatch        = "the form is not the pinned form",
-	.Not_Pinned           = "no pin",
-	.Epoch_Zero           = "the epoch is zero",
-	.Epoch_Replay         = "the epoch is the pinned epoch",
-	.Epoch_Rollback       = "the epoch is below the pinned epoch",
-	.Principal_Zero       = "the principal is zero",
-	.Principal_Mismatch   = "the principal is not the pinned principal",
-	.Generation_Zero      = "the generation is zero",
-	.Generation_Replay    = "the generation is the pinned generation",
-	.Generation_Rollback  = "the generation is below the pinned generation",
-	.Zero_Digest          = "the digest is zero",
-	.Digest_Mismatch      = "the digest is not the pinned digest",
-	.Epoch_Exhausted      = "the epoch is exhausted",
+	.None = "no refusal",
+	.Buffer_Too_Small = "the buffer is too small",
+	.Truncated = "the bytes are truncated",
+	.Trailing_Bytes = "bytes follow the payload",
+	.Bad_Magic = "the magic is wrong",
+	.Unknown_Format = "the format is not known",
+	.Bad_Checksum = "the checksum is wrong",
+	.Reserved_Not_Zero = "a reserved byte is not zero",
+	.Unknown_Form = "the form is not known",
+	.Form_Downgrade = "a form with the TPM becomes the passphrase alone",
+	.Form_Change = "the form changes",
+	.Form_Mismatch = "the form is not the pinned form",
+	.Not_Pinned = "no pin",
+	.Epoch_Zero = "the epoch is zero",
+	.Epoch_Replay = "the epoch is the pinned epoch",
+	.Epoch_Rollback = "the epoch is below the pinned epoch",
+	.Principal_Zero = "the principal is zero",
+	.Principal_Mismatch = "the principal is not the pinned principal",
+	.Generation_Zero = "the generation is zero",
+	.Generation_Replay = "the generation is the pinned generation",
+	.Generation_Rollback = "the generation is below the pinned generation",
+	.Zero_Digest = "the digest is zero",
+	.Digest_Mismatch = "the digest is not the pinned digest",
+	.Epoch_Exhausted = "the epoch is exhausted",
 	.Generation_Exhausted = "the generation is exhausted",
-	.Record_Absent        = "the pinned record is absent",
-	.Announce_Pending     = "the pin announces a record already",
-	.Identifier_Zero      = "the principal identifier is zero",
-	.Identifier_Mismatch  = "the principal identifier is not the pinned identifier",
-	.Unknown_State        = "the pin state is not known",
-	.Free_Pin_Not_Zero    = "a free pin carries a non-zero identifier or digest",
-	.Slot_Free            = "the pin marks this principal slot free",
+	.Record_Absent = "the pinned record is absent",
+	.Announce_Pending = "the pin announces a record already",
+	.Identifier_Zero = "the principal identifier is zero",
+	.Identifier_Mismatch = "the principal identifier is not the pinned identifier",
+	.Unknown_State = "the pin state is not known",
+	.Free_Pin_Not_Zero = "a free pin carries a non-zero identifier or digest",
+	.Slot_Free = "the pin marks this principal slot free",
 }
 
 // pin_refusal_of_word is the border of the word of a refusal that crosses
@@ -160,8 +160,8 @@ Pin_Match :: enum u8 {
 // each write of the pin, the digest of the record, and the digest of the
 // record whose write is announced (zero when none is).
 Machine_Key_Pin :: struct {
-	form:          Machine_Key_Form,
-	epoch:         u64,
+	form:  Machine_Key_Form,
+	epoch: u64,
 	record_digest: Digest,
 	next_digest:   Digest,
 }
@@ -223,7 +223,7 @@ pin_checksum :: proc "contextless" (domain: string, covered: []u8) -> Digest {
 	domain := domain
 	ctx: Sha256_State
 	sha256_init(&ctx)
-	sha256_update(&ctx, transmute([]u8)domain)
+	sha256_update(&ctx, transmute([]u8) domain)
 	sha256_update(&ctx, covered)
 	return sha256_final(&ctx)
 }
@@ -285,7 +285,7 @@ machine_key_pin_encode :: proc "contextless" (pin: Machine_Key_Pin, out: []u8) -
 	payload := out[:MACHINE_KEY_PIN_RECORD_SIZE]
 	record_digest, next_digest := pin.record_digest, pin.next_digest
 	format_header.header_write(payload, .Machine_Key_Pin)
-	payload[MACHINE_KEY_PIN_OFFSET_FORM] = u8(pin.form)
+	payload[MACHINE_KEY_PIN_OFFSET_FORM]     = u8(pin.form)
 	payload[MACHINE_KEY_PIN_OFFSET_RESERVED] = 0
 	byte_order.write_u64_big_endian(payload, MACHINE_KEY_PIN_OFFSET_EPOCH, pin.epoch)
 	copy(payload[MACHINE_KEY_PIN_OFFSET_RECORD_DIGEST:], record_digest[:])
@@ -411,10 +411,10 @@ machine_key_pin_announce :: proc "contextless" (current: Machine_Key_Pin, new_re
 	if current.epoch == max(u64) {
 		return {}, .Epoch_Exhausted
 	}
-	proposed = current
+	proposed       = current
 	proposed.epoch = current.epoch + 1
 	proposed.next_digest = machine_key_record_digest(new_record)
-	proposed.form = form
+	proposed.form        = form
 	refusal = machine_key_pin_advance(current, proposed)
 	if refusal != .None {
 		return {}, refusal
@@ -433,7 +433,7 @@ machine_key_pin_settle :: proc "contextless" (current: Machine_Key_Pin, kept: []
 		return {}, .Epoch_Exhausted
 	}
 	proposed = {form = form, epoch = current.epoch + 1, record_digest = machine_key_record_digest(kept)}
-	refusal = machine_key_pin_advance(current, proposed)
+	refusal  = machine_key_pin_advance(current, proposed)
 	if refusal != .None {
 		return {}, refusal
 	}
@@ -484,8 +484,8 @@ principal_file_pin_fields_check :: proc "contextless" (pin: Principal_File_Pin) 
 	if pin.generation == 0 {
 		return .Generation_Zero
 	}
-	identifier := pin.identifier
-	digest := pin.file_digest
+	identifier  := pin.identifier
+	digest      := pin.file_digest
 	next_digest := pin.next_digest
 	switch pin.state {
 	case .Active:
@@ -616,7 +616,7 @@ principal_file_pin_announce :: proc "contextless" (current: Principal_File_Pin, 
 		return {}, .Generation_Exhausted
 	}
 	proposed = current
-	proposed.generation = current.generation + 1
+	proposed.generation  = current.generation + 1
 	proposed.next_digest = principal_file_digest(new_file)
 	refusal = principal_file_pin_advance(current, proposed)
 	if refusal != .None {
@@ -634,7 +634,7 @@ principal_file_pin_settle :: proc "contextless" (current: Principal_File_Pin, pr
 		return {}, .Generation_Exhausted
 	}
 	proposed = {state = .Active, principal = principal, identifier = identifier, generation = current.generation + 1, file_digest = principal_file_digest(kept)}
-	refusal = principal_file_pin_advance(current, proposed)
+	refusal  = principal_file_pin_advance(current, proposed)
 	if refusal != .None {
 		return {}, refusal
 	}
@@ -655,7 +655,7 @@ principal_file_pin_free :: proc "contextless" (current: Principal_File_Pin) -> (
 		return {}, .Generation_Exhausted
 	}
 	proposed = {state = .Free, principal = current.principal, generation = current.generation + 1}
-	refusal = principal_file_pin_advance(current, proposed)
+	refusal  = principal_file_pin_advance(current, proposed)
 	if refusal != .None {
 		return {}, refusal
 	}

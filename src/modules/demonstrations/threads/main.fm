@@ -39,7 +39,7 @@
 // The tool counts the module, the six threads and the window at the largest
 // scale (measured peak at ready 939 pages for a floor of 2048 pages); glyph
 // memory and page tables fit inside the floor.
-MODULE_BUDGET :: system.Stated_Budget{processes = 1, threads = 6, window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {processes = 1, threads = 6, window_width = WIDTH, window_height = HEIGHT}
 
 SQUARE :: 176
 MARGIN :: 12
@@ -80,38 +80,44 @@ window_memory: interface.Window_Memory(64, 512)
 
 // The center of the path of the constant of each Julia set, and its tint.
 @(rodata)
-centers := [WORKER_COUNT][2]f32{{-0.76, 0.12}, {0.30, 0.52}, {-0.12, 0.76}, {-0.40, -0.59}}
+centers := [WORKER_COUNT][2]f32 {{-0.76, 0.12}, {0.30, 0.52}, {-0.12, 0.76}, {-0.40, -0.59}}
 @(rodata)
-tints := [WORKER_COUNT][3]u32{{2, 5, 9}, {9, 5, 2}, {3, 9, 4}, {8, 3, 9}}
+tints := [WORKER_COUNT][3]u32 {{2, 5, 9}, {9, 5, 2}, {3, 9, 4}, {8, 3, 9}}
 
 // draw_square is the entry of the four drawing threads.
-draw_square :: proc "c" (parameter: rawptr) -> ! {
+draw_square :: proc "c" (parameter: rawptr) -> !{
 	worker := (^Worker)(parameter)
 	center := centers[worker.number]
-	tint := tints[worker.number]
+	tint   := tints[worker.number]
 	// A triangle wave moves the constant: no table and no library. Its
 	// phase is in turns: the part of a period.
 	wave :: proc "contextless" (step: u64, period: u64) -> f32 {
 		phase_turns := f32(step % period) / f32(period)
-		return phase_turns < 0.5 ? 4 * phase_turns - 1 : 3 - 4 * phase_turns
+		return phase_turns < 0.5 ?4 * phase_turns - 1: 3 - 4 * phase_turns
 	}
+
 	for {
 		now := system.time()
-		cx := center.x + 0.06 * wave(now, 5000 + u64(worker.number) * 700)
-		cy := center.y + 0.06 * wave(now + 1250, 7000 - u64(worker.number) * 500)
-		for y in 0 ..< SQUARE {
+		cx  := center.x + 0.06 * wave(now, 5000 + u64(worker.number) * 700)
+		cy  := center.y + 0.06 * wave(now + 1250, 7000 - u64(worker.number) * 500)
+
+		for y in 0..<SQUARE {
 			row := worker.canvas.pixels[y * worker.canvas.stride:]
-			for x in 0 ..< SQUARE {
+
+			for x in 0..<SQUARE {
 				zx := (f32(x) - SQUARE / 2) * (3.0 / SQUARE)
 				zy := (f32(y) - SQUARE / 2) * (3.0 / SQUARE)
 				count: u32
+
 				for count < ITERATIONS && zx * zx + zy * zy < 4 {
 					zx, zy = zx * zx - zy * zy + cx, 2 * zx * zy + cy
 					count += 1
 				}
+
 				row[x] = graphics.rgb(min(count * tint[0], 255), min(count * tint[1], 255), min(count * tint[2], 255))
 			}
 		}
+
 		worker.frames += 1
 		// Each thread has its own kernel ring: it waits alone.
 		system.sleep(system.time() + FRAME_TIME)
@@ -124,11 +130,13 @@ Sum :: struct {
 	result: u64,
 }
 
-add_numbers :: proc "c" (parameter: rawptr) -> ! {
+add_numbers :: proc "c" (parameter: rawptr) -> !{
 	sum := (^Sum)(parameter)
-	for number in 1 ..= sum.last {
+
+	for number in 1..=sum.last {
 		sum.result += number
 	}
+
 	system.thread_stop()
 }
 
@@ -148,7 +156,7 @@ worker_start :: proc "contextless" (index: int) -> bool {
 // pictures that the four threads wrote, at the rate of the screen. A key 1
 // to 4 ends the thread of that square (`thread_end`), or starts a new one.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "threads")
 	if !ok {
 		system.stop(.Failed)
@@ -162,7 +170,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if adder, status := system.thread_start(add_numbers, &sum); status == .Succeeded {
 		system.thread_wait(adder)
 	}
-	system.log_fact(.Info, Sum_Added{result = sum.result})
+	system.log_fact(.Info, Sum_Added {result = sum.result})
 
 	for &worker, index in workers {
 		// A square shows the background until its thread draws it.
@@ -171,34 +179,37 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		worker.number = index
 		worker.canvas = square_pictures[index]
 		if !worker_start(index) {
-			system.log_fact(.Info, Thread_Not_Started{})
+			system.log_fact(.Info, Thread_Not_Started {})
 			system.stop(.Failed)
 		}
 	}
 
 	picture_memories[0] = ([^]graphics.Color)(&square_pixels[0][0])[:WORKER_COUNT * SQUARE * SQUARE]
-	window_memory.drawing.now.picture_memories = picture_memories[:]
+	window_memory.drawing.now.picture_memories    = picture_memories[:]
 	window_memory.drawing.before.picture_memories = picture_memories[:]
 	ready := false
+
 	for {
 		for event in interface.window_next_event(&window_memory.drawing, &window) {
 			if event.kind != .Key || !event.pressed || event.character < '1' || event.character >= '1' + WORKER_COUNT {
 				continue
 			}
-			index := int(event.character - '1')
+			index  := int(event.character - '1')
 			worker := &workers[index]
 			if worker.runs {
 				system.thread_end(worker.thread)
 				worker.runs = false
-				system.log_fact(.Info, Thread_Stopped{thread = u64(index + 1), frame = worker.frames})
+				system.log_fact(.Info, Thread_Stopped {thread = u64(index + 1), frame = worker.frames})
 			} else if worker_start(index) {
-				system.log_fact(.Info, Thread_Started{thread = u64(index + 1)})
+				system.log_fact(.Info, Thread_Started {thread = u64(index + 1)})
 			}
 		}
+
 		drawn := 0
 		frame := interface.window_frame_start(&window_memory, &window)
 		table := frame.table
 		interface.draw_text(table, MARGIN, 8, "One process. Each square is one thread.", graphics.colors.text)
+
 		for &worker, index in workers {
 			x := MARGIN + (index % 2) * (SQUARE + MARGIN)
 			y := HEADER + MARGIN + (index / 2) * (SQUARE + LABEL + MARGIN)
@@ -206,9 +217,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			// the generation and the label say the same count.
 			frames := intrinsics.volatile_load(&worker.frames)
 			interface.draw_picture(table, x, y, square_pictures[index], u32(frames))
-			y += SQUARE
+			y     += SQUARE
 			after := interface.draw_text(table, x, y + 3, "thread ", graphics.colors.text)
-			after = interface.draw_unsigned(table, after, y + 3, u64(index + 1), graphics.colors.text)
+			after  = interface.draw_unsigned(table, after, y + 3, u64(index + 1), graphics.colors.text)
 			if worker.runs {
 				after = interface.draw_text(table, after, y + 3, "  frame ", graphics.colors.dim)
 				interface.draw_unsigned(table, after, y + 3, frames, graphics.colors.dim)
@@ -222,9 +233,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				drawn += 1
 			}
 		}
+
 		if drawn == WORKER_COUNT && !ready {
 			ready = true
-			system.log_fact(.Info, Threads_Drawing{threads = u64(WORKER_COUNT)})
+			system.log_fact(.Info, Threads_Drawing {threads = u64(WORKER_COUNT)})
 		}
 		interface.window_frame_end(&window_memory.drawing, &frame, &window)
 		display.wait(&window, system.time() + FRAME_TIME)

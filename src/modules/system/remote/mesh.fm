@@ -96,14 +96,16 @@ mesh_grow_in_place :: proc "contextless" (arena: ^system.Arena, $T: typeid, tabl
 	if least <= len(table^) {
 		return true
 	}
-	base := ([^]T)(arena.base)
-	end: rawptr = len(table^) == 0 ? nil : rawptr(&base[len(table^)])
-	for wanted in ([2]int{max(least, 2 * len(table^)), least}) {
+	base       := ([^]T)(arena.base)
+	end: rawptr = len(table^) == 0 ? nil: rawptr(&base[len(table^)])
+
+	for wanted in ([2]int { max(least, 2 * len(table^)), least }) {
 		if mesh_extend(arena, end, (wanted - len(table^)) * size_of(T), align_of(T), store_pages, peer_pages) {
 			table^ = base[:wanted]
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -120,7 +122,7 @@ mesh_assembly_partner: [machine_mesh.PUBLIC_KEY_SIZE]u8
 @(private = "file")
 mesh_object_grow :: proc "contextless" (_: rawptr, store: ^machine_sync.Object_Store, bytes_least, rows_least: int) -> bool {
 	assembly_pages := u64(max(len(store.bytes) - store.bytes_used, 0)) / system.PAGE_SIZE
-	peer_pages := mesh_partner_pages(mesh_assembly_partner) + assembly_pages
+	peer_pages     := mesh_partner_pages(mesh_assembly_partner) + assembly_pages
 	return mesh_grow_in_place(&mesh_object_bytes_arena, u8, &store.bytes, bytes_least, assembly_pages, peer_pages) && mesh_grow_in_place(&mesh_object_rows_arena, machine_sync.Stored_Object, &store.objects, rows_least, 0, 0)
 }
 
@@ -133,6 +135,7 @@ mesh_partner_pages :: proc "contextless" (partner: [machine_mesh.PUBLIC_KEY_SIZE
 			pages += other.memory_pages
 		}
 	}
+
 	return
 }
 
@@ -213,10 +216,11 @@ mesh_version_grow :: proc "contextless" (_: rawptr, version: ^machine_wire.Store
 		return true
 	}
 	store, peer_pages := mesh_store_of_version(version)
-	store_pages := store != nil ? store.memory_pages : 0
-	doubled := [2]int{max(entries_least, len(version.entries) >= entries_least ? len(version.entries) : 2 * len(version.entries), 64), max(conflicts_least, len(version.conflicts) >= conflicts_least ? len(version.conflicts) : 2 * len(version.conflicts), 8)}
-	least := [2]int{max(entries_least, len(version.entries)), max(conflicts_least, len(version.conflicts))}
-	for wanted in ([2][2]int{doubled, least}) {
+	store_pages       := store != nil ?store.memory_pages: 0
+	doubled := [2]int {max(entries_least, len(version.entries) >= entries_least ?len(version.entries): 2 * len(version.entries), 64), max(conflicts_least, len(version.conflicts) >= conflicts_least ?len(version.conflicts): 2 * len(version.conflicts), 8)}
+	least   := [2]int {max(entries_least, len(version.entries)), max(conflicts_least, len(version.conflicts))}
+
+	for wanted in ([2][2]int { doubled, least }) {
 		bytes := u64(MESH_VERSION_HEAD_BYTES + wanted[0] * size_of(machine_wire.Store_Entry) + wanted[1] * size_of(machine_wire.Store_Conflict))
 		pages := (bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 		// The budget pays the frame list of the object beside its pages:
@@ -235,7 +239,7 @@ mesh_version_grow :: proc "contextless" (_: rawptr, version: ^machine_wire.Store
 			continue
 		}
 		(^Mesh_Version_Head)(address)^ = {memory = memory, paid_pages = paid_pages}
-		entries := ([^]machine_wire.Store_Entry)(uintptr(address) + MESH_VERSION_HEAD_BYTES)[:wanted[0]]
+		entries   := ([^]machine_wire.Store_Entry)(uintptr(address) + MESH_VERSION_HEAD_BYTES)[:wanted[0]]
 		conflicts := ([^]machine_wire.Store_Conflict)(uintptr(address) + MESH_VERSION_HEAD_BYTES + uintptr(wanted[0] * size_of(machine_wire.Store_Entry)))[:wanted[1]]
 		copy(entries, version.entries[:version.count])
 		copy(conflicts, version.conflicts[:version.conflict_count])
@@ -246,6 +250,7 @@ mesh_version_grow :: proc "contextless" (_: rawptr, version: ^machine_wire.Store
 		}
 		return true
 	}
+
 	return false
 }
 
@@ -262,32 +267,37 @@ mesh_version_trim :: proc "contextless" (_: rawptr, version: ^machine_wire.Store
 // budget.
 @(private = "file")
 mesh_memory_make :: proc "contextless" (error: ^errors.Error_Record) -> (memory: machine_wire.Peer_Memory, status: call_outcome.Call_Outcome) {
-	arenas := [3]^system.Arena{&mesh_object_bytes_arena, &mesh_object_rows_arena, &mesh_store_rows_arena}
+	arenas := [3]^system.Arena {&mesh_object_bytes_arena, &mesh_object_rows_arena, &mesh_store_rows_arena}
+
 	for arena in arenas {
 		system.arena_end(arena)
 	}
+
 	amounts: system.Budget_Amounts
 	amounts, status = system.budget_read(error = error)
 	if status != .Succeeded {
 		return {}, status
 	}
 	mesh_shares = machine_wire.memory_shares_of(amounts.pages, MESH_BUDGET_KEPT_PAGES)
-	reserve := system.arena_reservation_pages(amounts.pages)
+	reserve    := system.arena_reservation_pages(amounts.pages)
+
 	for arena in arenas {
 		arena^, status = system.arena_create(reserve, error = error)
 		if status != .Succeeded {
 			for other in arenas {
 				system.arena_end(other)
 			}
+
 			return {}, status
 		}
 		arena.exact_commits = true
 	}
-	memory.object_grow = mesh_object_grow
-	memory.object_trim = mesh_object_trim
+
+	memory.object_grow      = mesh_object_grow
+	memory.object_trim      = mesh_object_trim
 	memory.store_table_grow = mesh_store_table_grow
-	memory.version_grow = mesh_version_grow
-	memory.version_trim = mesh_version_trim
+	memory.version_grow     = mesh_version_grow
+	memory.version_trim     = mesh_version_trim
 	return memory, .Succeeded
 }
 
@@ -316,9 +326,9 @@ mesh_role_service_name :: proc "contextless" (role: role_contract.Role) -> (name
 	case .Recipes:
 		return "recipes", true
 	case .None, .Display, .Input, .Console, .Assistive, .Speech, .Terminal,
-	     .Start_Policy, .Network, .Block_Device, .Network_Device, .Sound_Device,
-	     .Entropy_Device, .Tpm, .Remote_Display, .Plans, .Lexicons, .Powerbox,
-	     .Disk_Processes, .Principals, .Devices:
+		.Start_Policy, .Network, .Block_Device, .Network_Device, .Sound_Device,
+		.Entropy_Device, .Tpm, .Remote_Display, .Plans, .Lexicons, .Powerbox,
+		.Disk_Processes, .Principals, .Devices:
 		return "", false
 	}
 	return "", false
@@ -346,9 +356,9 @@ mesh_waiting_role_service :: proc "contextless" (buffer: []u8, client: ^Record_C
 }
 
 mesh_role_connection_clear :: proc "contextless" () {
-	mesh_active_role_connection = nil
-	mesh_active_role_client = nil
-	mesh_active_role_refusal = .Grant_Or_Right_Missing
+	mesh_active_role_connection  = nil
+	mesh_active_role_client      = nil
+	mesh_active_role_refusal     = .Grant_Or_Right_Missing
 	mesh_active_role_frame_bytes = 0
 }
 
@@ -367,11 +377,11 @@ mesh_role_connection_prepare :: proc "contextless" (buffer: []u8, client: ^Recor
 		return true
 	}
 	if connection == nil {
-		mesh_active_role_refusal = refused_outcome != .Succeeded ? refused_outcome : .Callee_Unavailable
+		mesh_active_role_refusal = refused_outcome != .Succeeded ?refused_outcome: .Callee_Unavailable
 		return false
 	}
-	mesh_active_role_connection = connection
-	mesh_active_role_client = client
+	mesh_active_role_connection  = connection
+	mesh_active_role_client      = client
 	mesh_active_role_frame_bytes = u64(len(buffer))
 	return false
 }
@@ -392,7 +402,7 @@ mesh_role_holder :: proc "contextless" (
 	}
 	connection := mesh_active_role_connection
 	if connection == nil || connection.state != .Ready {
-		refusal := mesh_active_role_refusal != .Succeeded ? mesh_active_role_refusal : .Grant_Or_Right_Missing
+		refusal := mesh_active_role_refusal != .Succeeded ?mesh_active_role_refusal: .Grant_Or_Right_Missing
 		return 0, 0, refusal
 	}
 	if len(arguments) > len(connection.region) {
@@ -412,7 +422,7 @@ mesh_role_holder :: proc "contextless" (
 		record_size = u32(len(arguments)),
 	}
 	completion, path_outcome, _, called := isolated_call_make(connection, request, arguments)
-	connection.count += 1
+	connection.count    += 1
 	connection.last_used = system.time()
 	if !called {
 		return 0, 0, path_outcome
@@ -456,21 +466,21 @@ mesh_relay_seal :: proc "contextless" (
 		fail_outcome, _ := call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 3, i64(len(plaintext)), machine_wire.RELAY_SEALED_LIMIT - machine_wire.RELAY_SEALED_MINIMUM)
 		return {}, 0, fail_outcome
 	}
-	sender := mesh.identity.public_key
+	sender   := mesh.identity.public_key
 	receiver := peer_identity
-	dir_key := machine_wire.relay_directional_key(relay_key, sender, receiver)
+	dir_key  := machine_wire.relay_directional_key(relay_key, sender, receiver)
 	defer machine_mesh.clear_bytes_explicitly(dir_key[:])
 	token = machine_wire.relay_directional_routing_token(relay_key, sender, receiver, epoch)
-	aad := machine_wire.relay_envelope_aad(sender, receiver, token)
+	aad  := machine_wire.relay_envelope_aad(sender, receiver, token)
 	nonce: [machine_wire.RELAY_NONCE_SIZE]u8
 	if !random.fill_for_a_key(&process_generator, nonce[:], .Processor, error) {
 		return {}, 0, .Wrong_State
 	}
-	key_text := string(dir_key[:])
+	key_text   := string(dir_key[:])
 	nonce_text := string(nonce[:])
-	aad_text := string(aad[:])
+	aad_text   := string(aad[:])
 	plain_text := string(plaintext)
-	ct_slice := out_sealed[machine_wire.RELAY_NONCE_SIZE : needed]
+	ct_slice   := out_sealed[machine_wire.RELAY_NONCE_SIZE:needed]
 	crypto_outcome, ct_count := seal_with_chacha20_poly1305(&key_text, &nonce_text, &aad_text, &plain_text, &ct_slice, error)
 	if crypto_outcome != .Succeeded {
 		return {}, 0, crypto_outcome
@@ -517,15 +527,15 @@ mesh_relay_open :: proc "contextless" (
 		fail_outcome, _ := call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 4, i64(expected_plain), i64(len(out_plaintext)))
 		return 0, fail_outcome
 	}
-	sender := peer_identity
+	sender   := peer_identity
 	receiver := mesh.identity.public_key
-	dir_key := machine_wire.relay_directional_key(relay_key, sender, receiver)
+	dir_key  := machine_wire.relay_directional_key(relay_key, sender, receiver)
 	defer machine_mesh.clear_bytes_explicitly(dir_key[:])
-	aad := machine_wire.relay_envelope_aad(sender, receiver, token)
-	key_text := string(dir_key[:])
-	nonce_text := string(sealed[:machine_wire.RELAY_NONCE_SIZE])
-	aad_text := string(aad[:])
-	ct_text := string(sealed[machine_wire.RELAY_NONCE_SIZE:])
+	aad         := machine_wire.relay_envelope_aad(sender, receiver, token)
+	key_text    := string(dir_key[:])
+	nonce_text  := string(sealed[:machine_wire.RELAY_NONCE_SIZE])
+	aad_text    := string(aad[:])
+	ct_text     := string(sealed[machine_wire.RELAY_NONCE_SIZE:])
 	plain_slice := out_plaintext[:expected_plain]
 	crypto_outcome, opened_count := open_with_chacha20_poly1305(&key_text, &nonce_text, &aad_text, &ct_text, &plain_slice, error)
 	if crypto_outcome != .Succeeded || int(opened_count) != expected_plain {
@@ -545,8 +555,8 @@ mesh_signature_verify :: proc "contextless" (
 ) -> bool {
 	key := public_key
 	signature_copy := signature
-	key_text := string(key[:])
-	message_text := string(message)
+	key_text       := string(key[:])
+	message_text   := string(message)
 	signature_text := string(signature_copy[:])
 	error: errors.Error_Record
 	crypto_outcome, crypto_count := ed25519_verify(&key_text, &message_text, &signature_text, &error)
@@ -587,7 +597,7 @@ mesh_serve :: proc "contextless" (buffer: []u8, received: int, peer_identity: [3
 	serve_context := machine_wire.Serve_Context {
 		peer_identity   = peer_identity,
 		channel_binding = machine_wire.channel_binding_of_identities(mesh.identity.public_key, peer_identity),
-		now_ms          = system.time(),
+		now_ms = system.time(),
 	}
 	// The principal of the sender: a machine that the newest machine list
 	// of this principal names. The machine lists of other principals are
@@ -607,6 +617,7 @@ mesh_principal_set :: proc "contextless" (principal_root_public_key: [32]u8, err
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1)
 	}
 	index := mesh.paired.count - 1
+
 	for index >= 0 {
 		row := &mesh.paired.machines[index]
 		if row.source == .Machine_List {
@@ -616,9 +627,10 @@ mesh_principal_set :: proc "contextless" (principal_root_public_key: [32]u8, err
 		}
 		index -= 1
 	}
-	mesh.revocations = {}
+
+	mesh.revocations     = {}
 	mesh.has_revocations = false
-	mesh.has_principal = true
+	mesh.has_principal   = true
 	return .Succeeded, 0
 }
 
@@ -646,7 +658,7 @@ mesh_pairing_offer :: proc "contextless" (code_text: ^[machine_mesh.PAIRING_CODE
 		return mesh_pairing_fail(error, status, 0)
 	}
 	mesh.pairing_uses = uses
-	code_text^ = text
+	code_text^        = text
 	return .Succeeded, 0
 }
 
@@ -743,7 +755,7 @@ mesh_revocation_list_update :: proc "contextless" (candidate: ^machine_mesh.Revo
 	case .Refused_Replay_Or_Downgrade:
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Versions, 1, i64(candidate.epoch), 0, i64(mesh.revocations.epoch))
 	case .Refused_Too_Many_Entries:
-		active_limit := len(candidate.external_serials) > 0 ? i64(min(len(candidate.external_serials), machine_mesh.MAX_REVOKED_GRANTS)) : i64(machine_mesh.INLINE_REVOKED_GRANTS)
+		active_limit := len(candidate.external_serials) > 0 ?i64(min(len(candidate.external_serials), machine_mesh.MAX_REVOKED_GRANTS)): i64(machine_mesh.INLINE_REVOKED_GRANTS)
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Records, 1, i64(candidate.revoked_count), active_limit)
 	case .Refused_Buffer_Too_Small:
 		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, 1)
@@ -769,7 +781,7 @@ mesh_grant_check :: proc "contextless" (wire: []u8, grantee_root_public_key: [32
 	if decode_status != .Accepted {
 		return mesh_grant_fail(error, decode_status, &grant, 0)
 	}
-	revocations: ^machine_mesh.Revocation_List = mesh.has_revocations ? &mesh.revocations : nil
+	revocations: ^machine_mesh.Revocation_List = mesh.has_revocations ? & mesh.revocations: nil
 	now := system.time()
 	status := machine_mesh.signed_grant_check(
 		&grant,
@@ -861,7 +873,7 @@ mesh_pairing_fail :: proc "contextless" (error: ^errors.Error_Record, status: ma
 	case .Refused_Peer_Key_Mismatch, .Refused_Exchange, .Refused_Confirmation_Failed:
 		return call_outcome.fail(error, .Argument_Refused, .Not_Authentic, .None, argument, 0, 0, found)
 	case .Refused_Bad_Side, .Refused_Zero_Key, .Refused_Same_Machine, .Refused_Zero_Code, .Refused_Bad_Code_Text,
-	     .Refused_Code_Spent, .Refused_Bad_Channel_Binding, .Refused_Bad_Uses:
+		.Refused_Code_Spent, .Refused_Bad_Channel_Binding, .Refused_Bad_Uses:
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument, 0, 0, found)
 	}
 	return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument, 0, 0, found)
@@ -886,8 +898,8 @@ mesh_machine_list_fail :: proc "contextless" (error: ^errors.Error_Record, statu
 	case .Refused_Buffer_Too_Small:
 		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, 1)
 	case .Refused_Nil_Input, .Refused_Zero_Root_Key, .Refused_Zero_Sequence_Number, .Refused_Empty_List,
-	     .Refused_Bad_Entry_State, .Refused_Zero_Key, .Refused_Duplicate_Machine_Id, .Refused_Duplicate_Signing_Key,
-	     .Refused_Duplicate_Transport_Key, .Refused_Bad_Uses, .Refused_Bad_Timestamps, .Refused_Malformed_Wire:
+		.Refused_Bad_Entry_State, .Refused_Zero_Key, .Refused_Duplicate_Machine_Id, .Refused_Duplicate_Signing_Key,
+		.Refused_Duplicate_Transport_Key, .Refused_Bad_Uses, .Refused_Bad_Timestamps, .Refused_Malformed_Wire:
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, 0, 0, found)
 	}
 	return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, 0, 0, found)
@@ -904,12 +916,12 @@ mesh_grant_fail :: proc "contextless" (error: ^errors.Error_Record, status: mach
 	case .Refused_Invalid_Signature, .Refused_Wrong_Grantor, .Refused_Grantor_Key_Not_Active, .Refused_Bad_Revocation_List:
 		return call_outcome.fail(error, .Argument_Refused, .Not_Authentic, .None, 1, 0, 0, found)
 	case .Refused_Revoked, .Refused_Long_Grant_Without_Revocation, .Refused_Stale_Revocation_List, .Refused_Wrong_Grantee,
-	     .Refused_Wrong_Serving_Machine, .Refused_Serving_Machine_Not_Active, .Refused_Not_Yet_Valid:
+		.Refused_Wrong_Serving_Machine, .Refused_Serving_Machine_Not_Active, .Refused_Not_Yet_Valid:
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Grants, 1, 0, 0, found)
 	case .Refused_Buffer_Too_Small:
 		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, 1)
 	case .Refused_Nil_Input, .Refused_Zero_Serial, .Refused_Zero_Key, .Refused_Zero_Target_Hash, .Refused_Bad_Target_Kind,
-	     .Refused_Bad_Rights, .Refused_Bad_Lifetime, .Refused_Malformed_Wire:
+		.Refused_Bad_Rights, .Refused_Bad_Lifetime, .Refused_Malformed_Wire:
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, 0, 0, found)
 	}
 	return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, 0, 0, found)

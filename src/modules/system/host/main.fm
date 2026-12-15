@@ -64,22 +64,22 @@ space: system.Module_Space // The module and its imports, in this process.
 // (system.stop_outcome_of_grant). A fault of the
 // module stops it with the stop report of the fault.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	ring_memory := ctx.handles[isolated.GRANT_RING]
-	region_memory := ctx.handles[isolated.GRANT_REGION]
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	ring_memory        := ctx.handles[isolated.GRANT_RING]
+	region_memory      := ctx.handles[isolated.GRANT_REGION]
 	queue, ring_status := system.ring_open(ring_memory, receive_handles = true)
 	bytes, region_status := system.memory_map(region_memory)
 	if ring_status != .Succeeded {
-		system.log_fact(.Info, No_Call_Ring_Or_Region{})
+		system.log_fact(.Info, No_Call_Ring_Or_Region {})
 		system.stop(system.stop_outcome_of_grant(ring_memory, ring_status))
 	}
 	if region_status != .Succeeded {
-		system.log_fact(.Info, No_Call_Ring_Or_Region{})
+		system.log_fact(.Info, No_Call_Ring_Or_Region {})
 		system.stop(system.stop_outcome_of_grant(region_memory, region_status))
 	}
 	region_pages, size_status := system.memory_size(region_memory)
 	if size_status != .Succeeded {
-		system.log_fact(.Info, Call_Region_Without_Size{})
+		system.log_fact(.Info, Call_Region_Without_Size {})
 		system.stop(.Failed)
 	}
 	region = ([^]u8)(bytes)[:region_pages * system.PAGE_SIZE]
@@ -98,10 +98,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		file = files[entries[0].offset:][:entries[0].size]
 	}
 	space.source = {image = files, replacements = replacements}
-	space.next = op.MODULE_BASE
+	space.next   = op.MODULE_BASE
 	// The caller learns the end of the load in the first completion: the
 	// record of a failure is data, in the call region.
-	error := (^module.Load_Error)(raw_data(region))
+	error         := (^module.Load_Error)(raw_data(region))
 	index, loaded := system.module_space_load(&space, file, error)
 	if !loaded {
 		load_failure_log(error)
@@ -116,19 +116,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.stop(.Failed)
 	}
 	base := space.modules[index].base
-	system.log_fact(.Info, Ready{exports = u64(module.count(file, .Exports) - 1)})
+	system.log_fact(.Info, Ready {exports = u64(module.count(file, .Exports) - 1)})
 	system.send(&queue.completions, isolated.ready_record())
 
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
-		for _ in 0 ..< ring.CAPACITY {
+		for _ in 0..<ring.CAPACITY {
 			command := system.receive(&queue.commands) or {
 				break
 			}
 			system.send(&queue.completions, system.export_serve(file, base, region, ring_memory, command, true))
 		}
+
 		wait: system.Wait
 		system.wait_records(&wait, &queue.commands)
 		system.wait_end(&wait)

@@ -33,16 +33,16 @@ Entry_Kind :: enum u8 {
 // Closed set of outcomes returned by mutable workspace operations.
 // Explicit values allow crossing a contract border through workspace_status_of_word.
 Workspace_Status :: enum u8 {
-	Ok                  = 0,
-	Invalid_Name        = 1,  // Workspace name is empty, overlong, or has forbidden bytes.
-	Invalid_Path        = 2,  // Relative path has leading/trailing '/', "//", ".", "..", NUL, control bytes, invalid UTF-8, or exceeds bounds.
-	Workspace_Absent    = 3,  // Named workspace does not exist for this owner.
-	Workspace_Exists    = 4,  // Named workspace already exists for this owner.
-	Absent              = 5,  // Target path or required parent directory does not exist.
-	Already_Exists      = 6,  // Target entry already exists where creation or rename requires absence.
-	Not_A_Directory     = 7,  // An intermediate path segment or target is a file where a directory is required.
-	Not_A_File          = 8,  // Target is a directory where a file is required.
-	Directory_Not_Empty = 9,  // Non-recursive remove targeted a directory with children.
+	Ok = 0,
+	Invalid_Name     = 1, // Workspace name is empty, overlong, or has forbidden bytes.
+	Invalid_Path     = 2, // Relative path has leading/trailing '/', "//", ".", "..", NUL, control bytes, invalid UTF-8, or exceeds bounds.
+	Workspace_Absent = 3, // Named workspace does not exist for this owner.
+	Workspace_Exists = 4, // Named workspace already exists for this owner.
+	Absent         = 5, // Target path or required parent directory does not exist.
+	Already_Exists = 6, // Target entry already exists where creation or rename requires absence.
+	Not_A_Directory = 7, // An intermediate path segment or target is a file where a directory is required.
+	Not_A_File      = 8, // Target is a directory where a file is required.
+	Directory_Not_Empty = 9, // Non-recursive remove targeted a directory with children.
 	Rename_Cycle        = 10, // Rename attempted to move a directory into itself or one of its descendants.
 	Buffer_Too_Small    = 11, // Caller buffer cannot hold the file bytes or directory entries.
 	Capacity_Exceeded   = 12, // Fixed workspace, node, block, or entry limit reached.
@@ -76,11 +76,11 @@ Dir_Entry :: struct {
 // Summary returned by workspace_snapshot. Zero padding, 8-byte aligned.
 Snapshot_Result :: struct {
 	root_hash:     blake3.Hash, // 32-byte domain-separated BLAKE3 root tree hash.
-	files_hashed:  i64,         // Total file nodes hashed in this snapshot.
-	blobs_written: i64,         // Leaf blobs newly written to the immutable store.
-	blobs_reused:  i64,         // Identical leaf blobs already present in the immutable store.
-	trees_written: i64,         // Canonical MODTREEC tree nodes newly written.
-	trees_reused:  i64,         // Identical MODTREEC tree nodes already present.
+	files_hashed:  i64, // Total file nodes hashed in this snapshot.
+	blobs_written: i64, // Leaf blobs newly written to the immutable store.
+	blobs_reused:  i64, // Identical leaf blobs already present in the immutable store.
+	trees_written: i64, // Canonical MODTREEC tree nodes newly written.
+	trees_reused:  i64, // Identical MODTREEC tree nodes already present.
 }
 #assert(size_of(Snapshot_Result) == 72)
 #assert(size_of(Snapshot_Result) == size_of(blake3.Hash) + 5 * size_of(i64))
@@ -114,7 +114,7 @@ workspace_name_valid :: proc "contextless" (name: string) -> bool {
 	if len(name) == 0 || len(name) > WORKSPACE_NAME_CAPACITY {
 		return false
 	}
-	return tree_hash.tree_name_validate(transmute([]u8)name) == .None
+	return tree_hash.tree_name_validate(transmute([]u8) name) == .None
 }
 
 // workspace_path_validate validates a POSIX-like relative workspace path by

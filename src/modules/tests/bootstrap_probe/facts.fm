@@ -45,7 +45,7 @@ Lua_Verified :: struct {
 
 @(log_fact = "bootstrap_probe: zstd {version} verified ({compressed_bytes} compressed bytes, frame hash {frame_hash}), module hash {module_hash}")
 Zstd_Verified :: struct {
-	version:          u64,
+	version: u64,
 	compressed_bytes: u64,
 	frame_hash:       value_kinds.Hash_Field,
 	module_hash:      value_kinds.Hash_Field,

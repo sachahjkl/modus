@@ -12,7 +12,7 @@ _rt :: #import "base:runtime"
 room_ring_memory :: proc() -> []u64 {
 	count := int(ring.PAGE_COUNT * ring.PAGE_SIZE / size_of(u64))
 	bytes := count * size_of(u64)
-	ptr := _rt.heap_alloc(bytes)
+	ptr   := _rt.heap_alloc(bytes)
 	memory.bytes_zero(([^]u8)(ptr)[:bytes])
 	return ([^]u64)(ptr)[:count]
 }
@@ -26,7 +26,7 @@ room_ring_of :: proc(t: ^testing.T, backing: []u64) -> ring.Ring {
 
 @(private = "file")
 room_fill :: proc(queue: ^ring.Queue, count: u32) {
-	for _ in 0 ..< count {
+	for _ in 0..<count {
 		ring.push(queue, {kind = 1})
 	}
 }
@@ -38,8 +38,8 @@ room_fill :: proc(queue: ^ring.Queue, count: u32) {
 a_writer_that_needs_two_places_and_finds_one_waits_for_a_read :: proc(t: ^testing.T) {
 	backing := room_ring_memory()
 	defer _rt.heap_free(raw_data(backing))
-	opened := room_ring_of(t, backing)
-	queue := &opened.commands
+	opened   := room_ring_of(t, backing)
+	queue    := &opened.commands
 	capacity := ring.capacity(queue)
 	room_fill(queue, capacity - 1) // One place is free.
 
@@ -72,8 +72,8 @@ a_writer_that_needs_two_places_and_finds_one_waits_for_a_read :: proc(t: ^testin
 the_room_for_records_at_its_edges :: proc(t: ^testing.T) {
 	backing := room_ring_memory()
 	defer _rt.heap_free(raw_data(backing))
-	opened := room_ring_of(t, backing)
-	queue := &opened.commands
+	opened   := room_ring_of(t, backing)
+	queue    := &opened.commands
 	capacity := ring.capacity(queue)
 	testing.expect(t, room_is_enough(queue, queue.counters.read, 0), "no record needs no room")
 	testing.expect(t, room_is_enough(queue, queue.counters.read, capacity), "an empty queue has room for its capacity")
@@ -121,7 +121,7 @@ wait_take_other_wake_claims_peer_flag_once_when_wait_is_full :: proc(t: ^testing
 	testing.expect(t, !wake2)
 	testing.expect_value(t, word2, (^u32)(nil))
 
-	word3, wake3 := wait_take_other_wake(Wait_Part{})
+	word3, wake3 := wait_take_other_wake(Wait_Part {})
 	testing.expect(t, !wake3)
 	testing.expect_value(t, word3, (^u32)(nil))
 }

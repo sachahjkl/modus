@@ -12,6 +12,7 @@ scan_hash_of :: proc(value: u8) -> (hash: [HASH_SIZE]u8) {
 	for &byte in hash {
 		byte = value
 	}
+
 	return hash
 }
 
@@ -23,9 +24,11 @@ a_scan_reads_each_entry_once_and_ends_when_found :: proc(t: ^testing.T) {
 	testing.expect_value(t, scan_next(&scan), -1) // Nothing wanted: no read.
 	testing.expect_value(t, scan_want(&scan, scan_hash_of(2), -1, 1), Want_Answer.Added)
 	testing.expect_value(t, scan_want(&scan, scan_hash_of(2), -1, 1), Want_Answer.Present)
-	for name in ([]string{"first", "second", "third"}) {
+
+	for name in ([]string { "first", "second", "third" }) {
 		testing.expect(t, scan_entry_add(&scan, name, 100))
 	}
+
 	testing.expect_value(t, scan_next(&scan), 0)
 	testing.expect_value(t, scan_read_done(&scan, 0, scan_hash_of(1)), -1)
 	testing.expect_value(t, scan_next(&scan), 1)
@@ -80,9 +83,11 @@ the_entries_that_a_scan_does_not_note :: proc(t: ^testing.T) {
 	testing.expect(t, !scan_entry_add(&scan, "large", FILE_BYTES_LIMIT + 1))
 	testing.expect(t, !scan_entry_add(&scan, "negative", -1))
 	testing.expect_value(t, scan.entry_count, 0)
-	for _ in 0 ..< SCAN_ENTRY_CAPACITY {
+
+	for _ in 0..<SCAN_ENTRY_CAPACITY {
 		testing.expect(t, scan_entry_add(&scan, "file", 1))
 	}
+
 	testing.expect(t, !scan.entries_left_out)
 	testing.expect(t, !scan_entry_add(&scan, "file", 1))
 	testing.expect(t, scan.entries_left_out)
@@ -99,9 +104,11 @@ the_bounds_of_the_wanted_hashes :: proc(t: ^testing.T) {
 	testing.expect_value(t, scan_want(&scan, scan_hash_of(1), -1, SCAN_DEPTH_LIMIT + 1), Want_Answer.Too_Deep)
 	testing.expect(t, scan.bound_passed)
 	scan = {}
-	for value in 1 ..= SCAN_WANTED_CAPACITY {
+
+	for value in 1..=SCAN_WANTED_CAPACITY {
 		testing.expect_value(t, scan_want(&scan, scan_hash_of(u8(value)), -1, 1), Want_Answer.Added)
 	}
+
 	testing.expect_value(t, scan_want(&scan, scan_hash_of(200), -1, 1), Want_Answer.Full)
 	testing.expect(t, scan.bound_passed)
 }
@@ -122,11 +129,14 @@ a_skipped_entry_is_not_read_again :: proc(t: ^testing.T) {
 @(test)
 a_scan_ends_after_its_read_limit :: proc(t: ^testing.T) {
 	scan: Import_Scan
-	for value in 1 ..= SCAN_WANTED_CAPACITY {
+
+	for value in 1..=SCAN_WANTED_CAPACITY {
 		scan_want(&scan, scan_hash_of(u8(value)), -1, 1)
 	}
+
 	scan_entry_add(&scan, "changing", 10)
 	reads := 0
+
 	for index := scan_next(&scan); index >= 0; index = scan_next(&scan) {
 		// Each read gives the hash that the scan asks for next, then
 		// another: it is kept only when it matches, so it changes again.
@@ -138,6 +148,7 @@ a_scan_ends_after_its_read_limit :: proc(t: ^testing.T) {
 			break
 		}
 	}
+
 	testing.expect(t, reads <= SCAN_READ_LIMIT)
 }
 

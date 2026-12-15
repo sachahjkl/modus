@@ -29,47 +29,49 @@ rows: [4096]u8
 @(private = "file")
 refused_with_no_grant :: proc "contextless" (what: string, result: i64, status: call_outcome.Call_Outcome, error: ^errors.Error_Record) {
 	if status != .Grant_Or_Right_Missing || result != 0 || error.kind != i64(errors.Kind.No_Grant) || error.unit != i64(errors.Unit.Acts_For_Principal) {
-		system.log_fact(.Error, Wrong_Answer{status = u64(status), result = result, error_kind = error.kind, error_unit = error.unit}, what)
+		system.log_fact(.Error, Wrong_Answer {status = u64(status), result = result, error_kind = error.kind, error_unit = error.unit}, what)
 		system.stop(.Failed)
 	}
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	connection, file := display_connect(ctx)
 	grants := module.export_find(file, "window_grants")
-	pick := module.export_find(file, "powerbox_pick_store")
+	pick   := module.export_find(file, "powerbox_pick_store")
 	if grants == 0 || pick == 0 {
 		wrong("the holder of Display lacks window_grants or powerbox_pick_store", 0)
 	}
 	error: errors.Error_Record
 	result, status := system.call_isolated(&connection, file, grants, nil, &error, rows = rows[:])
 	refused_with_no_grant("window_grants", result, status, &error)
+
 	// The rows stay as they were: no byte of a grant came.
 	for value in rows {
 		if value != 0 {
 			wrong("window_grants wrote into the rows of a stranger a byte", u64(value))
 		}
 	}
-	name := "store_stranger"
-	mode := "read"
-	arguments := [2]isolated.Argument{{text = transmute([]u8)name}, {text = transmute([]u8)mode}}
-	error = {}
+
+	name      := "store_stranger"
+	mode      := "read"
+	arguments := [2]isolated.Argument {{text = transmute([]u8) name}, {text = transmute([]u8) mode}}
+	error      = {}
 	result, status = system.call_isolated(&connection, file, pick, arguments[:], &error)
 	refused_with_no_grant("powerbox_pick_store", result, status, &error)
 	system.call_connection_end(&connection)
-	system.log_fact(.Info, Saw_Nothing{})
+	system.log_fact(.Info, Saw_Nothing {})
 	system.stop(.Done)
 }
 
 @(private = "file")
 display_connect :: proc "contextless" (ctx: ^system.Context) -> (connection: system.Call_Connection, file: []u8) {
-	requests_memory := ctx.handles[system.GRANT_ROOT]
+	requests_memory       := ctx.handles[system.GRANT_ROOT]
 	requests, ring_status := system.ring_open(requests_memory, receive_handles = true)
 	if ring_status != .Succeeded {
 		wrong("no root ring; the status", u64(ring_status))
 	}
-	image_handle := ctx.handles[system.GRANT_IMAGE]
+	image_handle        := ctx.handles[system.GRANT_IMAGE]
 	address, map_status := system.memory_map(image_handle, {})
 	if image_handle == 0 || map_status != .Succeeded {
 		wrong("the boot image does not map; the status word", u64(map_status))
@@ -92,7 +94,7 @@ display_connect :: proc "contextless" (ctx: ^system.Context) -> (connection: sys
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }

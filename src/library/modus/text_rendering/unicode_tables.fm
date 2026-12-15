@@ -7,7 +7,7 @@ UNICODE_VERSION :: "17.0.0"
 
 // The bidirectional class of each character that is not L (DerivedBidiClass.txt): 828 ranges.
 @(rodata)
-bidi_class_ranges := Bidi_Range .[
+bidi_class_ranges := Bidi_Range.[
 	{0x0000, 0x0008, .BN},
 	{0x0009, 0x0009, .S},
 	{0x000A, 0x000A, .B},
@@ -840,7 +840,7 @@ bidi_class_ranges := Bidi_Range .[
 
 // The marks: the general categories Mn and Me (DerivedGeneralCategory.txt): 362 ranges.
 @(rodata)
-mark_ranges := Character_Range .[
+mark_ranges := Character_Range.[
 	{0x0300, 0x036F},
 	{0x0483, 0x0489},
 	{0x0591, 0x05BD},
@@ -1207,7 +1207,7 @@ mark_ranges := Character_Range .[
 
 // The simple characters, which the fast part places alone (Scripts.txt, DerivedGeneralCategory.txt, DerivedBidiClass.txt, DerivedCombiningClass.txt, DerivedJoiningType.txt): 186 ranges.
 @(rodata)
-simple_ranges := Character_Range .[
+simple_ranges := Character_Range.[
 	{0x0020, 0x007E},
 	{0x00A0, 0x00AC},
 	{0x00AE, 0x02E9},
@@ -1398,7 +1398,7 @@ simple_ranges := Character_Range .[
 
 // The canonical combining class of each character whose class is not 0 (DerivedCombiningClass.txt): 403 ranges.
 @(rodata)
-combining_class_ranges := Class_Range .[
+combining_class_ranges := Class_Range.[
 	{0x0300, 0x0314, 230},
 	{0x0315, 0x0315, 232},
 	{0x0316, 0x0319, 220},
@@ -1806,7 +1806,7 @@ combining_class_ranges := Class_Range .[
 
 // The joining type of each character that joins (DerivedJoiningType.txt): 529 ranges.
 @(rodata)
-joining_ranges := Joining_Range .[
+joining_ranges := Joining_Range.[
 	{0x00AD, 0x00AD, .Transparent},
 	{0x0300, 0x036F, .Transparent},
 	{0x0483, 0x0489, .Transparent},
@@ -2340,7 +2340,7 @@ joining_ranges := Joining_Range .[
 
 // The mirrored form of each character (BidiMirroring.txt): 428 pairs, by the first.
 @(rodata)
-mirror_pairs := ([2]rune ).[
+mirror_pairs := ([2]rune).[
 	{0x0028, 0x0029},
 	{0x0029, 0x0028},
 	{0x003C, 0x003E},
@@ -2773,7 +2773,7 @@ mirror_pairs := ([2]rune ).[
 
 // The primary compositions (UnicodeData.txt, DerivedNormalizationProps.txt): 961, by the first character, then the second.
 @(rodata)
-compositions := Composition .[
+compositions := Composition.[
 	{0x003C, 0x0338, 0x226E},
 	{0x003D, 0x0338, 0x2260},
 	{0x003E, 0x0338, 0x226F},
@@ -3739,7 +3739,7 @@ compositions := Composition .[
 
 // The presentation forms of each letter of Arabic (UnicodeData.txt): isolated, final, initial, medial; 0 for a form that Unicode does not name. 76 letters, by the letter.
 @(rodata)
-arabic_forms := Arabic_Forms .[
+arabic_forms := Arabic_Forms.[
 	{0x0621, {0xFE80, 0x0000, 0x0000, 0x0000}},
 	{0x0622, {0xFE81, 0xFE82, 0x0000, 0x0000}},
 	{0x0623, {0xFE83, 0xFE84, 0x0000, 0x0000}},
@@ -3820,7 +3820,7 @@ arabic_forms := Arabic_Forms .[
 
 // The ligature of lam with an alef (UnicodeData.txt): the alef, the isolated and the final form. 4, by the alef.
 @(rodata)
-lam_alef_forms := Lam_Alef .[
+lam_alef_forms := Lam_Alef.[
 	{0x0622, 0xFEF5, 0xFEF6},
 	{0x0623, 0xFEF7, 0xFEF8},
 	{0x0625, 0xFEF9, 0xFEFA},
@@ -3829,7 +3829,7 @@ lam_alef_forms := Lam_Alef .[
 
 // The syllabic category of each character of the scripts of India that has one (IndicSyllabicCategory.txt): 208 ranges.
 @(rodata)
-indic_syllabic_ranges := Indic_Syllabic_Range .[
+indic_syllabic_ranges := Indic_Syllabic_Range.[
 	{0x0900, 0x0902, .Bindu},
 	{0x0903, 0x0903, .Visarga},
 	{0x0904, 0x0914, .Vowel_Independent},
@@ -4042,7 +4042,7 @@ indic_syllabic_ranges := Indic_Syllabic_Range .[
 
 // The position of each mark of the scripts of India (IndicPositionalCategory.txt): 134 ranges.
 @(rodata)
-indic_position_ranges := Indic_Position_Range .[
+indic_position_ranges := Indic_Position_Range.[
 	{0x0900, 0x0902, .Top},
 	{0x0903, 0x0903, .Right},
 	{0x093A, 0x093A, .Top},
@@ -4181,7 +4181,7 @@ indic_position_ranges := Indic_Position_Range .[
 
 // The category of the model of Khmer of each character that a syllable of Khmer holds and that is not Other (gen-indic-table.py of HarfBuzz): 28 ranges.
 @(rodata)
-khmer_category_ranges := Khmer_Range .[
+khmer_category_ranges := Khmer_Range.[
 	{0x1780, 0x1799, .Consonant},
 	{0x179A, 0x179A, .Ro},
 	{0x179B, 0x17A2, .Consonant},
@@ -4214,7 +4214,7 @@ khmer_category_ranges := Khmer_Range .[
 
 // The category of the model of Myanmar of each character that a syllable of Myanmar holds and that is not Other (gen-indic-table.py of HarfBuzz): 70 ranges.
 @(rodata)
-myanmar_category_ranges := Myanmar_Range .[
+myanmar_category_ranges := Myanmar_Range.[
 	{0x1000, 0x1003, .Consonant},
 	{0x1004, 0x1004, .Ra},
 	{0x1005, 0x101A, .Consonant},
@@ -4289,7 +4289,7 @@ myanmar_category_ranges := Myanmar_Range .[
 
 // The category of USE of each character of the blocks that the system shapes by USE, and if it is a mark (gen-use-table.py of HarfBuzz); each other character of those blocks is Other and no mark: 77 ranges.
 @(rodata)
-universal_category_ranges := Universal_Range .[
+universal_category_ranges := Universal_Range.[
 	{0x034F, 0x034F, .Grapheme_Joiner, true},
 	{0x0F00, 0x0F01, .Base, false},
 	{0x0F04, 0x0F06, .Base, false},
@@ -4371,7 +4371,7 @@ universal_category_ranges := Universal_Range .[
 
 // The spacing marks (Mc) of the blocks of Khmer, Myanmar and USE (DerivedGeneralCategory.txt): 31 ranges.
 @(rodata)
-syllabic_spacing_mark_ranges := Character_Range .[
+syllabic_spacing_mark_ranges := Character_Range.[
 	{0x0F3E, 0x0F3F},
 	{0x0F7F, 0x0F7F},
 	{0x102B, 0x102C},
@@ -4407,7 +4407,7 @@ syllabic_spacing_mark_ranges := Character_Range .[
 
 // The paired brackets (BidiBrackets.txt): each bracket, its pair, and if it opens; by the bracket.
 @(rodata)
-bracket_pairs := Bracket_Pair .[
+bracket_pairs := Bracket_Pair.[
 	{0x0028, 0x0029, true},
 	{0x0029, 0x0028, false},
 	{0x005B, 0x005D, true},
@@ -4540,7 +4540,7 @@ bracket_pairs := Bracket_Pair .[
 
 // The canonical decompositions of two characters of the syllabic scripts (UnicodeData.txt), by the character.
 @(rodata)
-syllabic_decompositions := Syllabic_Decomposition .[
+syllabic_decompositions := Syllabic_Decomposition.[
 	{0x0929, 0x0928, 0x093C},
 	{0x0931, 0x0930, 0x093C},
 	{0x0934, 0x0933, 0x093C},

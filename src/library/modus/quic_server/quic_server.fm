@@ -74,15 +74,15 @@ Log_Budget :: struct {
 // ring, region, free send places, per-place in-flight state, held-command
 // queue, and error counters.
 Endpoint :: struct {
-	datagrams:           ring.Ring,
-	region:              []u8,
-	local_address:       u32,
-	listen_port:         u16,
-	receive_places:      int,
-	record_capacity:     int,
-	held_capacity:       int,
-	free_places:         [PLACE_COUNT]u32,
-	free_count:          int,
+	datagrams:      ring.Ring,
+	region:         []u8,
+	local_address:  u32,
+	listen_port:    u16,
+	receive_places: int,
+	record_capacity: int,
+	held_capacity:   int,
+	free_places:     [PLACE_COUNT]u32,
+	free_count:      int,
 	// Tracks whether each buffer slot (receive or send) is currently owned
 	// by an in-flight operation so duplicate or forged completions can never
 	// double-free a send slot or post overlapping receives on one slot.
@@ -123,18 +123,20 @@ endpoint_init :: proc "contextless" (
 		return false
 	}
 	endpoint^ = {
-		datagrams       = datagrams,
-		region          = region[:PLACE_COUNT * PLACE_SIZE],
-		local_address   = local_address,
-		listen_port     = listen_port,
-		receive_places  = receive_places,
+		datagrams      = datagrams,
+		region         = region[:PLACE_COUNT * PLACE_SIZE],
+		local_address  = local_address,
+		listen_port    = listen_port,
+		receive_places = receive_places,
 		record_capacity = record_capacity,
 		held_capacity   = PLACE_COUNT + 2 * receive_places + record_capacity,
 	}
-	for place in receive_places ..< PLACE_COUNT {
+
+	for place in receive_places..<PLACE_COUNT {
 		endpoint.free_places[endpoint.free_count] = u32(place)
 		endpoint.free_count += 1
 	}
+
 	return true
 }
 
@@ -190,30 +192,32 @@ endpoint_open :: proc "contextless" (
 	if ring_status != .Succeeded {
 		return .No_Ring
 	}
-	address, map_status := system.memory_map(ctx.handles[datagram.GRANT_REGION], {.Write})
+	address, map_status       := system.memory_map(ctx.handles[datagram.GRANT_REGION], {.Write})
 	region_pages, size_status := system.memory_size(ctx.handles[datagram.GRANT_REGION])
 	if map_status != .Succeeded || size_status != .Succeeded || region_pages < datagram.REGION_PAGES {
 		return .No_Region
 	}
 	region := ([^]u8)(address)[:datagram.REGION_PAGES * system.PAGE_SIZE]
-	if !system.send(&datagrams.commands, ring.Record{kind = u32(datagram.Command.Info), tag = CALL_TAG}) {
+	if !system.send(&datagrams.commands, ring.Record { kind = u32(datagram.Command.Info), tag = CALL_TAG }) {
 		return .Info_Timeout
 	}
 	info: ring.Record
 	got_info := false
 	deadline := system.time() + INFO_WAIT_MILLISECONDS
+
 	for {
-		for _ in 0 ..< system.records_of_turn(&datagrams.completions) {
+		for _ in 0..<system.records_of_turn(&datagrams.completions) {
 			record := system.receive(&datagrams.completions) or {
 				break
 			}
 			if record.tag != CALL_TAG {
 				continue
 			}
-			info = record
+			info     = record
 			got_info = true
 			break
 		}
+
 		if got_info {
 			break
 		}
@@ -225,19 +229,21 @@ endpoint_open :: proc "contextless" (
 		now := system.wait_end(&wait, deadline)
 		if now >= deadline {
 			// Check once more after waking at the deadline before timing out.
-			for _ in 0 ..< system.records_of_turn(&datagrams.completions) {
+			for _ in 0..<system.records_of_turn(&datagrams.completions) {
 				record := system.receive(&datagrams.completions) or {
 					break
 				}
 				if record.tag == CALL_TAG {
-					info = record
+					info     = record
 					got_info = true
 					break
 				}
 			}
+
 			break
 		}
 	}
+
 	if !got_info {
 		return .Info_Timeout
 	}
@@ -300,9 +306,11 @@ held_commands_push :: proc "contextless" (endpoint: ^Endpoint) -> int {
 		return 0
 	}
 	done := 0
+
 	for done < endpoint.held_command_count && ring.push(&endpoint.datagrams.commands, endpoint.held_commands[done]) {
 		done += 1
 	}
+
 	if done > 0 {
 		copy(endpoint.held_commands[:], endpoint.held_commands[done:endpoint.held_command_count])
 		endpoint.held_command_count -= done
@@ -321,7 +329,7 @@ post_receive :: proc "contextless" (endpoint: ^Endpoint, place: u32) -> bool {
 	}
 	if !command_push_or_hold(
 		endpoint,
-		ring.Record{kind = u32(datagram.Command.Receive), tag = place, values = {0 = u64(place) * PLACE_SIZE, 1 = PLACE_SIZE}},
+		ring.Record {kind = u32(datagram.Command.Receive), tag = place, values = {0 = u64(place) * PLACE_SIZE, 1 = PLACE_SIZE}},
 	) {
 		return false
 	}
@@ -334,11 +342,13 @@ endpoint_post_receives :: proc "contextless" (endpoint: ^Endpoint) -> bool {
 	if endpoint == nil || endpoint.receive_places <= 0 {
 		return false
 	}
-	for place in 0 ..< endpoint.receive_places {
+
+	for place in 0..<endpoint.receive_places {
 		if !post_receive(endpoint, u32(place)) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -409,9 +419,9 @@ send_datagram :: proc "contextless" (endpoint: ^Endpoint, place: u32, length: in
 	}
 	return command_push_or_hold(
 		endpoint,
-		ring.Record{
-			kind = u32(datagram.Command.Send),
-			tag = SEND_TAG + place,
+		ring.Record {
+			kind   = u32(datagram.Command.Send),
+			tag    = SEND_TAG + place,
 			values = {0 = u64(place) * PLACE_SIZE, 1 = u64(whole), 2 = u64(peer.address)},
 		},
 	)
@@ -448,7 +458,7 @@ validate_remote :: proc "contextless" (endpoint: ^Endpoint, peer: quic.Remote, p
 	}
 	return command_push_or_hold(
 		endpoint,
-		ring.Record{kind = u32(datagram.Command.Validate), tag = tag, values = {0 = u64(peer.address), 1 = u64(peer.port)}},
+		ring.Record {kind = u32(datagram.Command.Validate), tag = tag, values = {0 = u64(peer.address), 1 = u64(peer.port)}},
 	)
 }
 
@@ -481,7 +491,7 @@ release_remote :: proc "contextless" (endpoint: ^Endpoint, peer: quic.Remote) ->
 	}
 	return command_push_or_hold(
 		endpoint,
-		ring.Record{kind = u32(datagram.Command.Release), tag = CALL_TAG, values = {0 = u64(peer.address), 1 = u64(peer.port)}},
+		ring.Record {kind = u32(datagram.Command.Release), tag = CALL_TAG, values = {0 = u64(peer.address), 1 = u64(peer.port)}},
 	)
 }
 
@@ -499,11 +509,12 @@ completions_drain_bounded :: proc "contextless" (
 	}
 	held_commands_push(endpoint)
 	turn_limit := system.records_of_turn(&endpoint.datagrams.completions)
-	for _ in 0 ..< turn_limit {
+
+	for _ in 0..<turn_limit {
 		record := ring.pop(&endpoint.datagrams.completions) or {
 			break
 		}
-		popped += 1
+		popped    += 1
 		status, _ := call_outcome.completion_outcome(record.kind, record.values)
 		status_ok := status != .Answer_Unreadable
 		switch {
@@ -516,7 +527,7 @@ completions_drain_bounded :: proc "contextless" (
 			if status == .Succeeded {
 				if count < len(arrived) {
 					arrived[count] = record
-					count += 1
+					count         += 1
 				} else {
 					endpoint.arrivals_dropped += 1
 					post_receive(endpoint, record.tag)
@@ -540,7 +551,7 @@ completions_drain_bounded :: proc "contextless" (
 				continue
 			}
 			if status != .Succeeded {
-				endpoint.sends_refused += 1
+				endpoint.sends_refused    += 1
 				endpoint.send_refusal_last = record.kind
 			}
 		case record.tag == CALL_TAG:
@@ -551,6 +562,7 @@ completions_drain_bounded :: proc "contextless" (
 			endpoint.bad_completions += 1
 		}
 	}
+
 	return count, popped
 }
 
@@ -603,6 +615,7 @@ exchange :: proc "contextless" (
 	}
 	batch: [RECEIVE_PLACES_LIMIT]quic.Server_Datagram
 	batch_count := 0
+
 	for record in arrived {
 		if batch_count >= RECEIVE_PLACES_LIMIT {
 			break
@@ -626,11 +639,13 @@ exchange :: proc "contextless" (
 			endpoint.datagrams_malformed += 1
 			continue
 		}
-		batch[batch_count] = {data, quic.Remote{u32(record.values[2]), u16(record.values[3])}}
-		batch_count += 1
+		batch[batch_count] = {data, quic.Remote {u32(record.values[2]), u16(record.values[3])}}
+		batch_count       += 1
 	}
+
 	order: [RECEIVE_PLACES_LIMIT]int
 	count := quic.server_batch_order(server, batch[:batch_count], order[:])
+
 	for index in order[:count] {
 		bytes, peer := batch[index].bytes, batch[index].remote
 		answer_place, has_place := place_take(endpoint)
@@ -653,12 +668,15 @@ exchange :: proc "contextless" (
 			release_remote(endpoint, peer)
 		}
 	}
+
 	quic.server_time_passes(server, now_microseconds)
-	for _ in 0 ..< SEND_ROUNDS {
+
+	for _ in 0..<SEND_ROUNDS {
 		if work != nil {
 			work()
 		}
 		sent := 0
+
 		for endpoint.free_count > 0 {
 			place := place_take(endpoint) or {
 				break
@@ -674,27 +692,33 @@ exchange :: proc "contextless" (
 			}
 			sent += 1
 		}
+
 		if sent == 0 {
 			break
 		}
 	}
+
 	ended: [MAX_CAPACITY]quic.Remote
 	ended_count := quic.server_sweep(server, ended[:min(len(records), MAX_CAPACITY)])
+
 	for peer in ended[:ended_count] {
 		release_remote(endpoint, peer)
 	}
+
 	for record in arrived {
 		if record.tag < u32(endpoint.receive_places) {
 			post_receive(endpoint, record.tag)
 		}
 	}
+
 	return quic.server_deadline(server)
 }
 
 // hex_text formats bytes as lowercase hexadecimal digits into buffer.
 hex_text :: proc "contextless" (buffer: []u8, bytes: []u8) -> string {
 	digits := "0123456789abcdef"
-	count := 0
+	count  := 0
+
 	for byte in bytes {
 		if count + 2 > len(buffer) {
 			break
@@ -702,15 +726,16 @@ hex_text :: proc "contextless" (buffer: []u8, bytes: []u8) -> string {
 		buffer[count], buffer[count + 1] = digits[byte >> 4], digits[byte & 0x0F]
 		count += 2
 	}
+
 	return string(buffer[:count])
 }
 
 // address_text formats an IPv4 address and UDP port into buffer as
 // "<a.b.c.d> port <p>".
 address_text :: proc "contextless" (buffer: []u8, peer: quic.Remote) -> string {
-	output := system.Writer{buffer = buffer}
+	output := system.Writer {buffer = buffer}
 	network.address_write(&output, peer.address)
-	system.write_bytes(&output, transmute([]u8)string(" port "))
+	system.write_bytes(&output, transmute([]u8) string(" port "))
 	system.write_unsigned(&output, u64(peer.port))
 	return system.written(&output)
 }

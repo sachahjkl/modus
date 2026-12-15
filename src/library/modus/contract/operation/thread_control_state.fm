@@ -9,16 +9,16 @@
 // `thread_control_state_error`. Keeping the mapping here lets host tests
 // check every refusal path without booting a machine.
 Thread_Control_State_Refusal :: enum u8 {
-	None                 = 0,
-	Thread_Absent        = 1,  // Thread number (process-local or machine) names no live thread.
-	Process_Absent       = 2,  // Process slot and serial name no live process.
-	Thread_Ended         = 3,  // Target thread ended or is stopping.
-	Process_Stopped      = 4,  // Target process is stopped or empty.
-	Not_Debugger         = 5,  // Caller is not the attached debugger of the target process.
-	Stop_Count_Limit     = 6,  // Thread stop count reached THREAD_STOP_COUNT_LIMIT.
-	Not_Stopped          = 7,  // Resume with no stop held by this caller.
-	Not_Held             = 8,  // Registers, extended state, or breakpoints on a thread that is not held off a processor.
-	Counters_Not_Started = 9,  // Read_Counters while the calling thread is not counting.
+	None = 0,
+	Thread_Absent    = 1, // Thread number (process-local or machine) names no live thread.
+	Process_Absent   = 2, // Process slot and serial name no live process.
+	Thread_Ended     = 3, // Target thread ended or is stopping.
+	Process_Stopped  = 4, // Target process is stopped or empty.
+	Not_Debugger     = 5, // Caller is not the attached debugger of the target process.
+	Stop_Count_Limit = 6, // Thread stop count reached THREAD_STOP_COUNT_LIMIT.
+	Not_Stopped      = 7, // Resume with no stop held by this caller.
+	Not_Held         = 8, // Registers, extended state, or breakpoints on a thread that is not held off a processor.
+	Counters_Not_Started = 9, // Read_Counters while the calling thread is not counting.
 	Thread_Recording     = 10, // Write_Placement while the thread is recording or replaying.
 	Process_Recording    = 11, // Record_Start or Replay_Start while recording or replaying is already active.
 	Process_Not_Created  = 12, // Record_Start or Replay_Start on a process that is not Created, or is the caller.
@@ -61,23 +61,23 @@ thread_control_state_error :: proc "contextless" (
 	case .Not_Debugger:
 		kind, unit = .State, .Debugged_Processes
 	case .Stop_Count_Limit:
-		kind, unit = .Over_Limit, .None
+		kind, unit   = .Over_Limit, .None
 		record_limit = THREAD_STOP_COUNT_LIMIT
 	case .Not_Stopped:
-		kind, unit = .State, .Threads
+		kind, unit   = .State, .Threads
 		record_limit = 1
 	case .Not_Held:
-		kind, unit = .State, .Held_Threads
+		kind, unit   = .State, .Held_Threads
 		record_limit = 1
 	case .Counters_Not_Started:
-		kind, unit = .State, .Threads
+		kind, unit   = .State, .Threads
 		record_limit = 1
 	case .Thread_Recording:
 		kind, unit = .State, .Threads
 	case .Process_Recording, .Process_Disqualified, .No_Pinned_Processor, .Not_Recording:
 		kind, unit = .State, .Processes
 	case .Process_Not_Created:
-		kind, unit = .State, .Processes
+		kind, unit   = .State, .Processes
 		record_limit = u64(Process_State.Created)
 	case .History_In_Use:
 		kind, unit = .Object_Shared, .Memory

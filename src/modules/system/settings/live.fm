@@ -137,7 +137,7 @@ live_link_rows: [sound_graph.MAX_LINKS * size_of(sound_graph.Link_Snapshot)]u8
 // deadlines, including when a selection changes during a service call.
 Live_Demand :: struct {
 	sound, network: bool,
-	adapter: i64,
+	adapter:        i64,
 }
 
 live_requested: Live_Demand
@@ -145,7 +145,7 @@ live_active: Live_Demand
 
 live_request :: proc "contextless" (wanted: Live_Demand) {
 	system.lock(&live_lock)
-	changed := wanted != live_requested
+	changed       := wanted != live_requested
 	live_requested = wanted
 	system.unlock(&live_lock)
 	if changed {
@@ -189,7 +189,7 @@ live_action_pop :: proc "contextless" () -> (action: Live_Action, ok: bool) {
 	system.lock(&live_lock)
 	if live_action_count > 0 {
 		action = live_actions[live_action_head]
-		live_action_head = (live_action_head + 1) % LIVE_ACTION_CAPACITY
+		live_action_head   = (live_action_head + 1) % LIVE_ACTION_CAPACITY
 		live_action_count -= 1
 		ok = true
 	}
@@ -225,22 +225,22 @@ live_net_status_set :: proc "contextless" (text: string) {
 live_sync :: proc "contextless" () {
 	system.lock(&live_lock)
 	if live_shared.generation != live_view_seen {
-		live_view = live_shared
+		live_view      = live_shared
 		live_view_seen = live_shared.generation
 	}
 	if live_status_generation != live_status_seen {
-		live_status_view = live_status_shared
+		live_status_view        = live_status_shared
 		live_status_view_length = live_status_shared_length
-		live_status_seen = live_status_generation
+		live_status_seen        = live_status_generation
 	}
 	if live_net_shared.generation != live_net_view_seen {
-		live_net_view = live_net_shared
+		live_net_view      = live_net_shared
 		live_net_view_seen = live_net_shared.generation
 	}
 	if live_net_status_generation != live_net_status_seen {
-		live_net_status_view = live_net_status_shared
+		live_net_status_view        = live_net_status_shared
 		live_net_status_view_length = live_net_status_shared_length
-		live_net_status_seen = live_net_status_generation
+		live_net_status_seen        = live_net_status_generation
 	}
 	system.unlock(&live_lock)
 }
@@ -280,27 +280,27 @@ live_sound_connect :: proc "contextless" () -> bool {
 	if !discovered_has_root || now < live_retry_at || len(live_image) == 0 {
 		return false
 	}
-	live_retry_at = now + LIVE_RETRY_MILLISECONDS
+	live_retry_at   = now + LIVE_RETRY_MILLISECONDS
 	live_sound_file = system.image_find(live_image, "sound")
 	if live_sound_file == nil {
 		return false
 	}
-	live_sound_list_nodes = live_export_open("list_nodes")
-	live_sound_list_links = live_export_open("list_links")
-	live_sound_set_volume = live_export_open("set_node_volume")
-	live_sound_set_mute = live_export_open("set_node_mute")
+	live_sound_list_nodes  = live_export_open("list_nodes")
+	live_sound_list_links  = live_export_open("list_links")
+	live_sound_set_volume  = live_export_open("set_node_volume")
+	live_sound_set_mute    = live_export_open("set_node_mute")
 	live_sound_set_default = live_export_open("set_default_sink")
-	live_sound_test_tone = live_export_open("play_test_tone")
+	live_sound_test_tone   = live_export_open("play_test_tone")
 	if live_sound_list_nodes == 0 || live_sound_list_links == 0 {
 		return false
 	}
 	discovered_connect_tags += 1
-	connection, outcome := system.service_connection(&discovered_root_ring, discovered_connect_tags, "sound")
+	connection, outcome     := system.service_connection(&discovered_root_ring, discovered_connect_tags, "sound")
 	if outcome != .Succeeded {
 		return false
 	}
 	live_sound_connection = connection
-	live_sound_connected = true
+	live_sound_connected  = true
 	return true
 }
 
@@ -327,7 +327,7 @@ live_poll :: proc "contextless" () {
 		live_publish(&live_shared, &fresh)
 		return
 	}
-	fresh.connected = true
+	fresh.connected  = true
 	fresh.node_count = clamp(int(node_total), 0, sound_graph.MAX_NODES)
 	fresh.link_count = clamp(int(link_total), 0, sound_graph.MAX_LINKS)
 	intrinsics.mem_copy_non_overlapping(&fresh.nodes, raw_data(live_node_rows[:]), fresh.node_count * size_of(sound_graph.Node_Snapshot))
@@ -353,7 +353,7 @@ live_publish :: proc "contextless" (shared, fresh: ^$T) {
 @(private = "file")
 live_notify :: proc "contextless" () {
 	title := "Settings"
-	body := "Test notification from the Settings session actions."
+	body  := "Test notification from the Settings session actions."
 	// Prefer the standalone Layer-Shell `notifications` service when available.
 	if !live_notif_connected && discovered_has_root && len(live_image) > 0 {
 		live_notif_file = system.image_find(live_image, "notifications")
@@ -364,17 +364,17 @@ live_notify :: proc "contextless" () {
 				conn, outcome := system.service_connection(&discovered_root_ring, discovered_connect_tags, "notifications")
 				if outcome == .Succeeded {
 					live_notif_connection = conn
-					live_notif_connected = true
+					live_notif_connected  = true
 				}
 			}
 		}
 	}
 	if live_notif_connected {
 		args: [4]isolated.Argument
-		args[0].text = transmute([]u8)title
-		args[1].text = transmute([]u8)body
-		args[2] = {presence = .Given, integer = 2}
-		args[3] = {presence = .Given, integer = 8000}
+		args[0].text = transmute([]u8) title
+		args[1].text = transmute([]u8) body
+		args[2]      = {presence = .Given, integer = 2}
+		args[3]      = {presence = .Given, integer = 8000}
 		error: errors.Error_Record
 		_, outcome := system.call_isolated(&live_notif_connection, live_notif_file, live_notif_post, args[:], &error, deadline = system.time() + LIVE_CALL_BOUND_MILLISECONDS)
 		if outcome == .Succeeded {
@@ -404,14 +404,14 @@ live_notify :: proc "contextless" () {
 			return
 		}
 		live_compositor_connection = conn
-		live_compositor_connected = true
+		live_compositor_connected  = true
 	}
 	arguments: [2]isolated.Argument
-	arguments[0].text = transmute([]u8)title
-	arguments[1].text = transmute([]u8)body
+	arguments[0].text = transmute([]u8) title
+	arguments[1].text = transmute([]u8) body
 	error: errors.Error_Record
 	_, outcome := system.call_isolated(&live_compositor_connection, live_compositor_file, live_compositor_notify, arguments[:], &error, deadline = system.time() + LIVE_CALL_BOUND_MILLISECONDS)
-	live_status_set(outcome == .Succeeded ? "Notification sent to the desktop." : "The desktop refused the notification.")
+	live_status_set(outcome == .Succeeded ?"Notification sent to the desktop.": "The desktop refused the notification.")
 }
 
 @(private = "file")
@@ -424,24 +424,24 @@ live_net_connect :: proc "contextless" () -> bool {
 		return false
 	}
 	live_net_retry_at = now + LIVE_RETRY_MILLISECONDS
-	live_net_file = system.image_find(live_image, "network")
+	live_net_file     = system.image_find(live_image, "network")
 	if live_net_file == nil {
 		return false
 	}
-	live_net_list_adapters = module.export_find(live_net_file, "list_adapters")
-	live_net_traffic_history = module.export_find(live_net_file, "traffic_history")
-	live_net_toggle_adapter = module.export_find(live_net_file, "toggle_adapter")
+	live_net_list_adapters     = module.export_find(live_net_file, "list_adapters")
+	live_net_traffic_history   = module.export_find(live_net_file, "traffic_history")
+	live_net_toggle_adapter    = module.export_find(live_net_file, "toggle_adapter")
 	live_net_configure_adapter = module.export_find(live_net_file, "configure_adapter")
 	if live_net_list_adapters == 0 {
 		return false
 	}
 	discovered_connect_tags += 1
-	connection, outcome := system.service_connection(&discovered_root_ring, discovered_connect_tags, "network")
+	connection, outcome     := system.service_connection(&discovered_root_ring, discovered_connect_tags, "network")
 	if outcome != .Succeeded {
 		return false
 	}
 	live_net_connection = connection
-	live_net_connected = true
+	live_net_connected  = true
 	return true
 }
 
@@ -462,27 +462,29 @@ live_net_poll :: proc "contextless" () {
 		live_publish(&live_net_shared, &fresh)
 		return
 	}
-	fresh.connected = true
+	fresh.connected     = true
 	fresh.adapter_count = clamp(int(adapter_total), 0, network_mgmt.MAX_ADAPTERS)
 	if fresh.adapter_count > 0 {
 		intrinsics.mem_copy_non_overlapping(&fresh.adapters, raw_data(live_net_adapter_rows[:]), fresh.adapter_count * size_of(network_mgmt.Adapter_Snapshot))
 	}
 	target_id := live_active.adapter
-	found := false
-	for i in 0 ..< fresh.adapter_count {
+	found     := false
+
+	for i in 0..<fresh.adapter_count {
 		if fresh.adapters[i].id == target_id {
 			found = true
 			break
 		}
 	}
+
 	if !found && fresh.adapter_count > 0 {
 		target_id = fresh.adapters[0].id
 	}
 	if target_id > 0 && live_net_traffic_history != 0 {
-		args := [1]isolated.Argument{{presence = .Given, integer = u64(target_id)}}
+		args := [1]isolated.Argument {{presence = .Given, integer = u64(target_id)}}
 		hist_total, hist_ok := live_net_call(live_net_traffic_history, args[:], live_net_history_rows[:])
 		if hist_ok {
-			fresh.history_id = target_id
+			fresh.history_id    = target_id
 			fresh.history_count = clamp(int(hist_total), 0, network_mgmt.TRAFFIC_HISTORY_LEN)
 			if fresh.history_count > 0 {
 				intrinsics.mem_copy_non_overlapping(&fresh.history, raw_data(live_net_history_rows[:]), fresh.history_count * size_of(network_mgmt.Traffic_Sample))
@@ -504,24 +506,24 @@ live_action_run :: proc "contextless" (action: Live_Action) {
 			return
 		}
 		if action.kind == .Net_Toggle {
-			args := [2]isolated.Argument{
+			args := [2]isolated.Argument {
 				{presence = .Given, integer = u64(action.node)},
 				{presence = .Given, integer = u64(action.value)},
 			}
 			_, ok := live_net_call(live_net_toggle_adapter, args[:])
-			live_net_status_set(ok ? (action.value != 0 ? "Adapter enabled." : "Adapter disabled.") : "Network service refused adapter toggle.")
+			live_net_status_set(ok ? (action.value != 0 ?"Adapter enabled.": "Adapter disabled."): "Network service refused adapter toggle.")
 		} else {
 			cfg := action.net_cfg
-			args := [6]isolated.Argument{
+			args := [6]isolated.Argument {
 				{presence = .Given, integer = u64(action.node)},
-				{presence = .Given, integer = cfg.dhcp ? 1 : 0},
+				{presence = .Given, integer = cfg.dhcp ?1: 0},
 				{presence = .Given, integer = u64(network_mgmt.ipv4_to_word(cfg.ipv4))},
 				{presence = .Given, integer = u64(cfg.prefix_len)},
 				{presence = .Given, integer = u64(network_mgmt.ipv4_to_word(cfg.gateway))},
 				{presence = .Given, integer = u64(network_mgmt.ipv4_to_word(cfg.dns))},
 			}
 			_, ok := live_net_call(live_net_configure_adapter, args[:])
-			live_net_status_set(ok ? "IPv4 configuration applied." : "Network service refused IPv4 configuration.")
+			live_net_status_set(ok ?"IPv4 configuration applied.": "Network service refused IPv4 configuration.")
 		}
 		live_net_next_poll = 0
 		return
@@ -555,6 +557,7 @@ live_worker_step :: proc "contextless" () {
 		}
 		live_action_run(action)
 	}
+
 	now := system.time()
 	system.lock(&live_lock)
 	wanted := live_requested

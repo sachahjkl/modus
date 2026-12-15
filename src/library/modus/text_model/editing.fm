@@ -31,7 +31,7 @@ Indent_Unit :: enum u8 {
 // The rule of the indentation of a document: its unit, and whether a line
 // end after an open bracket adds one unit.
 Indentation :: struct {
-	unit:               Indent_Unit,
+	unit: Indent_Unit,
 	after_open_bracket: bool,
 }
 
@@ -43,16 +43,16 @@ Line_Direction :: enum u8 {
 
 @(rodata)
 indent_unit_bytes := [Indent_Unit]string {
-	.Tab         = "\t",
-	.Two_Spaces  = "  ",
+	.Tab = "\t",
+	.Two_Spaces = "  ",
 	.Four_Spaces = "    ",
 }
 
 // The cells that Shift+Tab removes from a line that starts with spaces.
 @(rodata)
 indent_unit_cells := [Indent_Unit]int {
-	.Tab         = TAB_WIDTH,
-	.Two_Spaces  = 2,
+	.Tab = TAB_WIDTH,
+	.Two_Spaces = 2,
 	.Four_Spaces = 4,
 }
 
@@ -75,16 +75,18 @@ character_class_of_byte :: proc "contextless" (value: u8) -> Character_Class {
 // next line.
 word_end_after :: proc "contextless" (text: ^Text, place: int) -> int {
 	length := text_length(text)
-	at := clamp(place, 0, length)
+	at     := clamp(place, 0, length)
 	if at >= length {
 		return length
 	}
 	if byte_at(text, at) == LINE_END {
 		return at + 1
 	}
+
 	for at < length && character_class_of_byte(byte_at(text, at)) == .Space {
 		at += 1
 	}
+
 	if at < length {
 		class := character_class_of_byte(byte_at(text, at))
 		if class != .Line_End {
@@ -107,9 +109,11 @@ word_start_before :: proc "contextless" (text: ^Text, place: int) -> int {
 	if byte_at(text, at - 1) == LINE_END {
 		return at - 1
 	}
+
 	for at > 0 && character_class_of_byte(byte_at(text, at - 1)) == .Space {
 		at -= 1
 	}
+
 	if at > 0 {
 		class := character_class_of_byte(byte_at(text, at - 1))
 		if class != .Line_End {
@@ -126,30 +130,35 @@ word_start_before :: proc "contextless" (text: ^Text, place: int) -> int {
 // the place is at the end of a line. An empty line gives an empty range.
 word_range_at :: proc "contextless" (text: ^Text, place: int) -> (first, last: int) {
 	length := text_length(text)
-	at := character_start_at_or_before(text, place)
+	at     := character_start_at_or_before(text, place)
 	if at >= length || byte_at(text, at) == LINE_END {
 		if at == 0 || byte_at(text, at - 1) == LINE_END {
 			return at, at
 		}
 		at = previous_character_start(text, at)
 	}
-	class := character_class_of_byte(byte_at(text, at))
+	class      := character_class_of_byte(byte_at(text, at))
 	first, last = at, at
+
 	for first > 0 && character_class_of_byte(byte_at(text, first - 1)) == class {
 		first -= 1
 	}
+
 	for last < length && character_class_of_byte(byte_at(text, last)) == class {
 		last += 1
 	}
+
 	return first, last
 }
 
 // line_start_of gives the start of the line that holds a place.
 line_start_of :: proc "contextless" (text: ^Text, place: int) -> int {
 	at := clamp(place, 0, text_length(text))
+
 	for at > 0 && byte_at(text, at - 1) != LINE_END {
 		at -= 1
 	}
+
 	return at
 }
 
@@ -157,10 +166,12 @@ line_start_of :: proc "contextless" (text: ^Text, place: int) -> int {
 // place, or the end of the text for the last line.
 line_end_of :: proc "contextless" (text: ^Text, place: int) -> int {
 	length := text_length(text)
-	at := clamp(place, 0, length)
+	at     := clamp(place, 0, length)
+
 	for at < length && byte_at(text, at) != LINE_END {
 		at += 1
 	}
+
 	return at
 }
 
@@ -168,7 +179,7 @@ line_end_of :: proc "contextless" (text: ^Text, place: int) -> int {
 // its line end, so a cut takes the whole line.
 line_range_at :: proc "contextless" (text: ^Text, place: int) -> (first, last: int) {
 	first = line_start_of(text, place)
-	last = line_end_of(text, place)
+	last  = line_end_of(text, place)
 	if last < text_length(text) {
 		last += 1
 	}
@@ -275,9 +286,11 @@ text_delete_word_after :: proc "contextless" (text: ^Text) -> bool {
 @(private)
 leading_space_end :: proc "contextless" (text: ^Text, line_start: int, limit: int) -> int {
 	at := line_start
+
 	for at < limit && character_class_of_byte(byte_at(text, at)) == .Space {
 		at += 1
 	}
+
 	return at
 }
 
@@ -296,14 +309,16 @@ text_insert_line_end_with_indent :: proc "contextless" (text: ^Text, rule: Inden
 		return .Not_Text
 	}
 	first, last := selection(text)
-	line_start := line_start_of(text, first)
-	indent_end := leading_space_end(text, line_start, first)
-	extra := ""
+	line_start  := line_start_of(text, first)
+	indent_end  := leading_space_end(text, line_start, first)
+	extra       := ""
 	if rule.after_open_bracket {
 		before := first
+
 		for before > line_start && character_class_of_byte(byte_at(text, before - 1)) == .Space {
 			before -= 1
 		}
+
 		if before > line_start {
 			switch byte_at(text, before - 1) {
 			case '{', '(', '[':
@@ -312,24 +327,26 @@ text_insert_line_end_with_indent :: proc "contextless" (text: ^Text, rule: Inden
 		}
 	}
 	indent_count := indent_end - line_start
-	added := 1 + indent_count + len(extra) - (last - first)
+	added        := 1 + indent_count + len(extra) - (last - first)
 	if !room_for(text, max(added, 0)) {
 		return .Too_Long
 	}
 	if last > first {
 		bytes_remove_at(text, first, last)
 	}
-	line_end := [1]u8{LINE_END}
+	line_end := [1]u8 {LINE_END}
 	bytes_insert_at(text, first, line_end[:])
 	// The indentation is before the gap, at the start of the line: the
 	// copy reads it there.
 	storage := text_storage(text)
-	for offset in 0 ..< indent_count {
+
+	for offset in 0..<indent_count {
 		storage[text.before_count + offset] = storage[line_start + offset]
 	}
+
 	text.before_count += indent_count
 	if len(extra) > 0 {
-		bytes_insert_at(text, text.before_count, transmute([]u8)extra)
+		bytes_insert_at(text, text.before_count, transmute([]u8) extra)
 	}
 	text.caret, text.anchor, text.has_goal = text.before_count, text.before_count, false
 	return .None
@@ -362,7 +379,7 @@ text_insert_indent :: proc "contextless" (text: ^Text, unit: Indent_Unit) -> Edi
 	if !unit_known(unit) {
 		return .Not_Text
 	}
-	return text_insert(text, transmute([]u8)indent_unit_bytes[unit])
+	return text_insert(text, transmute([]u8) indent_unit_bytes[unit])
 }
 
 // lines_indent is Tab over a selection of lines: one unit at the start of
@@ -371,12 +388,14 @@ lines_indent :: proc "contextless" (text: ^Text, unit: Indent_Unit) -> Edit_Prob
 	if !unit_known(unit) {
 		return .Not_Text
 	}
-	bytes := transmute([]u8)indent_unit_bytes[unit]
+	bytes := transmute([]u8) indent_unit_bytes[unit]
 	first_line_start, last_line_start := selected_lines(text)
 	lines := 1
+
 	for start := last_line_start; start > first_line_start; start = line_start_of(text, start - 1) {
 		lines += 1
 	}
+
 	if lines > max(int) / len(bytes) || !room_for(text, lines * len(bytes)) {
 		return .Too_Long
 	}
@@ -384,6 +403,7 @@ lines_indent :: proc "contextless" (text: ^Text, unit: Indent_Unit) -> Edit_Prob
 	// From the last line to the first: an insert moves only the bytes
 	// after it, so the starts of the lines before it stay true.
 	start := last_line_start
+
 	for {
 		bytes_insert_at(text, start, bytes)
 		place_after_insert(&anchor, start, len(bytes))
@@ -393,6 +413,7 @@ lines_indent :: proc "contextless" (text: ^Text, unit: Indent_Unit) -> Edit_Prob
 		}
 		start = line_start_of(text, start - 1)
 	}
+
 	text.anchor, text.caret, text.has_goal = anchor, caret, false
 	return .None
 }
@@ -407,9 +428,11 @@ outdent_width :: proc "contextless" (text: ^Text, line_start: int, unit: Indent_
 		return 1
 	}
 	at := line_start
+
 	for at < length && at - line_start < indent_unit_cells[unit] && byte_at(text, at) == ' ' {
 		at += 1
 	}
+
 	return at - line_start
 }
 
@@ -422,8 +445,9 @@ lines_outdent :: proc "contextless" (text: ^Text, unit: Indent_Unit) -> bool {
 	}
 	first_line_start, last_line_start := selected_lines(text)
 	anchor, caret := text.anchor, text.caret
-	removed := false
-	start := last_line_start
+	removed       := false
+	start         := last_line_start
+
 	for {
 		width := outdent_width(text, start, unit)
 		if width > 0 {
@@ -437,6 +461,7 @@ lines_outdent :: proc "contextless" (text: ^Text, unit: Indent_Unit) -> bool {
 		}
 		start = line_start_of(text, start - 1)
 	}
+
 	if removed {
 		text.anchor, text.caret, text.has_goal = anchor, caret, false
 	}
@@ -456,11 +481,13 @@ line_has_prefix :: proc "contextless" (text: ^Text, place: int, prefix: string) 
 	if place + len(prefix) > text_length(text) {
 		return false
 	}
-	for offset in 0 ..< len(prefix) {
+
+	for offset in 0..<len(prefix) {
 		if byte_at(text, place + offset) != prefix[offset] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -475,17 +502,20 @@ lines_toggle_comment :: proc "contextless" (text: ^Text, prefix: string) -> Edit
 	if len(prefix) == 0 {
 		return .Empty
 	}
-	if !text_valid(transmute([]u8)prefix) {
+	if !text_valid(transmute([]u8) prefix) {
 		return .Not_Text
 	}
-	for index in 0 ..< len(prefix) {
+
+	for index in 0..<len(prefix) {
 		if character_class_of_byte(prefix[index]) == .Space || prefix[index] == LINE_END {
 			return .Not_Text
 		}
 	}
+
 	first_line_start, last_line_start := selected_lines(text)
 	commented, written := 0, 0
 	start := last_line_start
+
 	for {
 		if !line_is_blank(text, start) {
 			written += 1
@@ -498,22 +528,24 @@ lines_toggle_comment :: proc "contextless" (text: ^Text, prefix: string) -> Edit
 		}
 		start = line_start_of(text, start - 1)
 	}
+
 	if written == 0 {
 		return .Empty
 	}
-	adding := commented < written
+	adding      := commented < written
 	added_bytes := len(prefix) + 1
 	if adding && (written > max(int) / added_bytes || !room_for(text, written * added_bytes)) {
 		return .Too_Long
 	}
 	anchor, caret := text.anchor, text.caret
 	start = last_line_start
+
 	for {
 		if !line_is_blank(text, start) {
 			at := leading_space_end(text, start, text_length(text))
 			if adding {
-				bytes_insert_at(text, at, transmute([]u8)prefix)
-				space := [1]u8{' '}
+				bytes_insert_at(text, at, transmute([]u8) prefix)
+				space := [1]u8 {' '}
 				bytes_insert_at(text, at + len(prefix), space[:])
 				place_after_insert(&anchor, at, added_bytes)
 				place_after_insert(&caret, at, added_bytes)
@@ -532,6 +564,7 @@ lines_toggle_comment :: proc "contextless" (text: ^Text, prefix: string) -> Edit
 		}
 		start = line_start_of(text, start - 1)
 	}
+
 	text.anchor, text.caret, text.has_goal = anchor, caret, false
 	return .None
 }
@@ -541,9 +574,10 @@ lines_toggle_comment :: proc "contextless" (text: ^Text, prefix: string) -> Edit
 @(private)
 bytes_reverse :: proc "contextless" (storage: []u8, first, last: int) {
 	low, high := first, last - 1
+
 	for low < high {
 		storage[low], storage[high] = storage[high], storage[low]
-		low += 1
+		low  += 1
 		high -= 1
 	}
 }
@@ -554,7 +588,7 @@ bytes_reverse :: proc "contextless" (storage: []u8, first, last: int) {
 @(private)
 swap_around_line_end :: proc "contextless" (text: ^Text, first, middle, last: int) {
 	gap_move(text, last)
-	storage := text_storage(text)
+	storage       := text_storage(text)
 	second_length := last - middle - 1
 	bytes_reverse(storage, first, last)
 	bytes_reverse(storage, first, first + second_length)
@@ -586,8 +620,8 @@ lines_move :: proc "contextless" (text: ^Text, direction: Line_Direction) -> boo
 	case:
 		return false
 	}
-	text.anchor += shift
-	text.caret += shift
+	text.anchor  += shift
+	text.caret   += shift
 	text.has_goal = false
 	return true
 }
@@ -596,7 +630,7 @@ lines_move :: proc "contextless" (text: ^Text, direction: Line_Direction) -> boo
 // touches goes after them, and the selection moves to the copy.
 lines_duplicate :: proc "contextless" (text: ^Text) -> Edit_Problem {
 	first_line_start, last_line_start := selected_lines(text)
-	block_end := line_end_of(text, last_line_start)
+	block_end    := line_end_of(text, last_line_start)
 	block_length := block_end - first_line_start
 	if !room_for(text, block_length + 1) {
 		return .Too_Long
@@ -608,8 +642,8 @@ lines_duplicate :: proc "contextless" (text: ^Text) -> Edit_Problem {
 	// two parts do not overlap.
 	copy(storage[text.before_count + 1:text.before_count + 1 + block_length], storage[first_line_start:block_end])
 	text.before_count += block_length + 1
-	text.anchor += block_length + 1
-	text.caret += block_length + 1
-	text.has_goal = false
+	text.anchor       += block_length + 1
+	text.caret        += block_length + 1
+	text.has_goal      = false
 	return .None
 }

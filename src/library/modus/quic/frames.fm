@@ -87,23 +87,23 @@ PATH_RESPONSE_PLACES :: 8
 // These codes are not the error codes of an application, which go in RESET_STREAM, STOP_SENDING and
 // `FRAME_CONNECTION_CLOSE_APPLICATION`, and whose meaning the application chooses.
 Transport_Error :: enum u64 {
-	No_Error                  = 0x00, // NO_ERROR: the connection closes with no fault. Also the result of a read that found none.
-	Internal_Error            = 0x01, // INTERNAL_ERROR: the side that closes failed by itself, and the peer did nothing wrong.
-	Connection_Refused        = 0x02, // CONNECTION_REFUSED: a server takes no new connection.
-	Flow_Control_Error        = 0x03, // FLOW_CONTROL_ERROR: the peer sent more bytes than a limit of flow control allowed, on a stream or on the connection.
-	Stream_Limit_Error        = 0x04, // STREAM_LIMIT_ERROR: a frame names a stream past the limit of streams that this side gave.
-	Stream_State_Error        = 0x05, // STREAM_STATE_ERROR: a frame names a stream in a state that does not allow that frame, for example a stream of this side that it did not open.
-	Final_Size_Error          = 0x06, // FINAL_SIZE_ERROR: the final size of a stream changed, or is under the bytes that already came.
-	Frame_Encoding_Error      = 0x07, // FRAME_ENCODING_ERROR: a frame is malformed: it is cut, a length passes the packet, or its type does not exist.
+	No_Error       = 0x00, // NO_ERROR: the connection closes with no fault. Also the result of a read that found none.
+	Internal_Error = 0x01, // INTERNAL_ERROR: the side that closes failed by itself, and the peer did nothing wrong.
+	Connection_Refused   = 0x02, // CONNECTION_REFUSED: a server takes no new connection.
+	Flow_Control_Error   = 0x03, // FLOW_CONTROL_ERROR: the peer sent more bytes than a limit of flow control allowed, on a stream or on the connection.
+	Stream_Limit_Error   = 0x04, // STREAM_LIMIT_ERROR: a frame names a stream past the limit of streams that this side gave.
+	Stream_State_Error   = 0x05, // STREAM_STATE_ERROR: a frame names a stream in a state that does not allow that frame, for example a stream of this side that it did not open.
+	Final_Size_Error     = 0x06, // FINAL_SIZE_ERROR: the final size of a stream changed, or is under the bytes that already came.
+	Frame_Encoding_Error = 0x07, // FRAME_ENCODING_ERROR: a frame is malformed: it is cut, a length passes the packet, or its type does not exist.
 	Transport_Parameter_Error = 0x08, // TRANSPORT_PARAMETER_ERROR: a transport parameter is malformed, repeated, out of its range, absent when it is required, or not allowed for its sender (`transport_parameters_read`).
 	Connection_Id_Limit_Error = 0x09, // CONNECTION_ID_LIMIT_ERROR: the peer gave more connection identifiers than the `active_connection_id_limit` of this side.
 	Protocol_Violation        = 0x0a, // PROTOCOL_VIOLATION: a fault of the protocol that no other code names: a frame at a level where it cannot go, reserved bits that are not 0, handshake bytes at a level that the side left.
-	Invalid_Token             = 0x0b, // INVALID_TOKEN: a server received an Initial packet with a token that it does not accept.
-	Application_Error         = 0x0c, // APPLICATION_ERROR: the application closes before the 1-RTT keys; the code of the application cannot go in an Initial or a Handshake packet.
-	Crypto_Buffer_Exceeded    = 0x0d, // CRYPTO_BUFFER_EXCEEDED: the peer sent more handshake bytes at one level than this side buffers (`CRYPTO_BUFFER_SIZE`).
-	Key_Update_Error          = 0x0e, // KEY_UPDATE_ERROR: a fault in a key update.
-	Aead_Limit_Reached        = 0x0f, // AEAD_LIMIT_REACHED: the keys protected, or failed to open, as many packets as their AEAD allows.
-	No_Viable_Path            = 0x10, // NO_VIABLE_PATH: no network path carries the connection. This library does not migrate and does not send it.
+	Invalid_Token     = 0x0b, // INVALID_TOKEN: a server received an Initial packet with a token that it does not accept.
+	Application_Error = 0x0c, // APPLICATION_ERROR: the application closes before the 1-RTT keys; the code of the application cannot go in an Initial or a Handshake packet.
+	Crypto_Buffer_Exceeded = 0x0d, // CRYPTO_BUFFER_EXCEEDED: the peer sent more handshake bytes at one level than this side buffers (`CRYPTO_BUFFER_SIZE`).
+	Key_Update_Error       = 0x0e, // KEY_UPDATE_ERROR: a fault in a key update.
+	Aead_Limit_Reached     = 0x0f, // AEAD_LIMIT_REACHED: the keys protected, or failed to open, as many packets as their AEAD allows.
+	No_Viable_Path         = 0x10, // NO_VIABLE_PATH: no network path carries the connection. This library does not migrate and does not send it.
 }
 
 // The first error code of a failure of TLS: the code of an alert n is `CRYPTO_ERROR_BASE` + n.
@@ -180,7 +180,7 @@ frame_write_bytes :: proc "contextless" (writer: ^Frame_Writer, bytes: []u8) {
 // A sender asks it before a frame whose size it can choose: the bytes of a STREAM or a CRYPTO frame
 // are cut to the room that is left after the type, the offset and the length.
 frame_room :: proc "contextless" (writer: ^Frame_Writer) -> int {
-	return writer.failed ? 0 : len(writer.bytes) - writer.position
+	return writer.failed ?0: len(writer.bytes) - writer.position
 }
 
 // frame_type_is_allowed says if a frame type can come in a packet of an encryption level.

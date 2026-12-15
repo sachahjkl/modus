@@ -14,15 +14,17 @@ the_chosen_values_refuse_each_header_case :: proc(t: ^testing.T) {
 	written, problem := write_record({}, {{name = "font", kind = .Choose, value = 1}}, buffer[:])
 	testing.expect_value(t, problem, Record_Problem.None)
 	good := buffer[:written]
+
 	for header_case in format_header.Header_Case {
 		changed_buf: [512]u8
 		changed := changed_buf[:len(good)]
 		copy(changed, good)
 		changed = format_header.header_case_write(changed, .Chosen_Values, header_case)
 		_, read_problem := read_record(changed)
-		refused := read_problem != .None
+		refused         := read_problem != .None
 		testing.expect(t, refused, "Chosen_Values header case was taken")
 	}
+
 	_, good_problem := read_record(good)
 	testing.expect_value(t, good_problem, Record_Problem.None)
 }

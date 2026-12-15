@@ -34,11 +34,11 @@ PAUSE_MILLISECONDS :: 1000
 LONGEST_WAIT_MILLISECONDS :: 5000
 
 Note :: struct {
-	name:          [NAME_BYTES]u8,
-	name_count:    int, // 0: the store does not hold the note yet; its first commit names it.
-	title:         [TITLE_BYTES]u8,
-	title_count:   int,
-	generation:    i64, // The last commit of the note; 0: none.
+	name:        [NAME_BYTES]u8,
+	name_count:  int, // 0: the store does not hold the note yet; its first commit names it.
+	title:       [TITLE_BYTES]u8,
+	title_count: int,
+	generation:  i64, // The last commit of the note; 0: none.
 	write_refused: bool, // The last write of this note was refused: the store does not hold its text.
 }
 
@@ -47,13 +47,13 @@ Note :: struct {
 Note_Grow :: #type proc "contextless" (user_data: rawptr, current: []Note, minimum_notes: int) -> (grown: []Note, ok: bool)
 
 Note_List :: struct {
-	notes:          [NOTE_CAPACITY]Note, // Inline capacity: fast tier for typical note lists.
+	notes: [NOTE_CAPACITY]Note, // Inline capacity: fast tier for typical note lists.
 	external_notes: []Note, // Slower tier: caller-supplied backing slice or arena-grown buffer.
-	grow:           Note_Grow,
-	grow_data:      rawptr,
+	grow:      Note_Grow,
+	grow_data: rawptr,
 	using_overflow: bool, // True when active entries live in external_notes.
-	count:          int,
-	next_serial:    u64, // The serial of the next new note. 0: none is left.
+	count:       int,
+	next_serial: u64, // The serial of the next new note. 0: none is left.
 	overflow_moves: u64, // Count of moves to or growths of the slower tier, visible as a measure.
 }
 
@@ -73,7 +73,7 @@ list_init_overflow :: proc "contextless" (list: ^Note_List, backing: []Note, gro
 		return
 	}
 	list.external_notes = backing
-	list.grow = grow
+	list.grow      = grow
 	list.grow_data = grow_data
 	if list.count == 0 {
 		list.using_overflow = false
@@ -143,8 +143,8 @@ list_ensure_room :: proc "contextless" (list: ^Note_List, needed: int) -> bool {
 			target = grown
 		}
 		copy(target[:list.count], list.notes[:list.count])
-		list.external_notes = target
-		list.using_overflow = true
+		list.external_notes  = target
+		list.using_overflow  = true
 		list.overflow_moves += 1
 		return true
 	}
@@ -161,7 +161,7 @@ list_ensure_room :: proc "contextless" (list: ^Note_List, needed: int) -> bool {
 	if raw_data(grown) != raw_data(list.external_notes) {
 		copy(grown[:list.count], list.external_notes[:list.count])
 	}
-	list.external_notes = grown
+	list.external_notes  = grown
 	list.overflow_moves += 1
 	return true
 }
@@ -180,6 +180,7 @@ note_title :: proc "contextless" (note: ^Note) -> string {
 // of an object can end inside a character.
 title_of :: proc "contextless" (first_bytes: []u8) -> (title: [TITLE_BYTES]u8, count: int) {
 	place := 0
+
 	for place < len(first_bytes) {
 		value := first_bytes[place]
 		if value == '\n' {
@@ -190,8 +191,8 @@ title_of :: proc "contextless" (first_bytes: []u8) -> (title: [TITLE_BYTES]u8, c
 				break
 			}
 			title[count] = ' '
-			count += 1
-			place += 1
+			count       += 1
+			place       += 1
 			continue
 		}
 		character, length, valid := text_encoding.character_decode(first_bytes, place)
@@ -202,6 +203,7 @@ title_of :: proc "contextless" (first_bytes: []u8) -> (title: [TITLE_BYTES]u8, c
 		count += length
 		place += length
 	}
+
 	return
 }
 
@@ -217,12 +219,14 @@ serial_of_name :: proc "contextless" (name: string) -> (serial: u64, ok: bool) {
 	if len(name) != len(OBJECT_NAME_PREFIX) + SERIAL_DIGITS || name[:len(OBJECT_NAME_PREFIX)] != OBJECT_NAME_PREFIX {
 		return 0, false
 	}
-	for value in transmute([]u8)name[len(OBJECT_NAME_PREFIX):] {
+
+	for value in transmute([]u8) name[len(OBJECT_NAME_PREFIX):] {
 		if value < '0' || value > '9' {
 			return 0, false
 		}
 		serial = serial * 10 + u64(value - '0')
 	}
+
 	return serial, serial != 0
 }
 
@@ -234,17 +238,19 @@ name_of_serial :: proc "contextless" (serial: u64, buffer: ^[NAME_BYTES]u8) -> (
 	}
 	copy(buffer[:], OBJECT_NAME_PREFIX)
 	rest := serial
+
 	for index := SERIAL_DIGITS - 1; index >= 0; index -= 1 {
 		buffer[len(OBJECT_NAME_PREFIX) + index] = u8('0' + rest % 10)
 		rest /= 10
 	}
+
 	return len(OBJECT_NAME_PREFIX) + SERIAL_DIGITS, true
 }
 
 // list_reset empties the list on its fast inline tier: the next new note gets
 // the serial 1. Configured overflow backing and overflow_moves persist.
 list_reset :: proc "contextless" (list: ^Note_List) {
-	list.count = 0
+	list.count       = 0
 	list.next_serial = 1
 	list.using_overflow = false
 }
@@ -260,12 +266,12 @@ list_copy_from :: proc "contextless" (dst: ^Note_List, src: ^Note_List) -> List_
 	if len(src_notes) <= NOTE_CAPACITY {
 		dst.using_overflow = false
 		copy(dst.notes[:len(src_notes)], src_notes)
-		dst.count = len(src_notes)
+		dst.count       = len(src_notes)
 		dst.next_serial = src.next_serial
 		return .None
 	}
 	// Ensure room before overwriting dst.count so a refusal keeps dst intact.
-	saved_count := dst.count
+	saved_count    := dst.count
 	saved_overflow := dst.using_overflow
 	if !list_ensure_room(dst, len(src_notes)) {
 		dst.count = saved_count
@@ -274,7 +280,7 @@ list_copy_from :: proc "contextless" (dst: ^Note_List, src: ^Note_List) -> List_
 	}
 	storage := list_storage(dst)
 	copy(storage[:len(src_notes)], src_notes)
-	dst.count = len(src_notes)
+	dst.count       = len(src_notes)
 	dst.next_serial = src.next_serial
 	return .None
 }
@@ -290,13 +296,13 @@ list_add_stored :: proc "contextless" (list: ^Note_List, name: string, first_byt
 		return -1, .Full
 	}
 	storage := list_storage(list)
-	note := &storage[list.count]
-	note^ = {}
+	note    := &storage[list.count]
+	note^    = {}
 	note.name_count = copy(note.name[:], name)
 	title_set(note, first_bytes)
 	note.generation = generation
 	if serial, has_serial := serial_of_name(name); has_serial && list.next_serial != 0 && serial >= list.next_serial {
-		list.next_serial = serial < SERIAL_LIMIT ? serial + 1 : 0
+		list.next_serial = serial < SERIAL_LIMIT ?serial + 1: 0
 	}
 	list.count += 1
 	return list.count - 1, .None
@@ -309,7 +315,7 @@ list_add_new :: proc "contextless" (list: ^Note_List) -> (index: int, problem: L
 	}
 	storage := list_storage(list)
 	storage[list.count] = {}
-	list.count += 1
+	list.count         += 1
 	return list.count - 1, .None
 }
 
@@ -326,8 +332,8 @@ note_name_take :: proc "contextless" (list: ^Note_List, index: int) -> List_Prob
 	count := name_of_serial(list.next_serial, &note.name) or {
 		return .No_Serial
 	}
-	note.name_count = count
-	list.next_serial = list.next_serial < SERIAL_LIMIT ? list.next_serial + 1 : 0
+	note.name_count  = count
+	list.next_serial = list.next_serial < SERIAL_LIMIT ?list.next_serial + 1: 0
 	return .None
 }
 
@@ -340,7 +346,7 @@ list_remove :: proc "contextless" (list: ^Note_List, index: int) -> (shown: int,
 	}
 	storage := list_storage(list)
 	copy(storage[index:list.count - 1], storage[index + 1:list.count])
-	list.count -= 1
+	list.count         -= 1
 	storage[list.count] = {}
 	if list.count == 0 {
 		return -1, .None
@@ -355,11 +361,13 @@ note_find :: proc "contextless" (list: ^Note_List, name: string) -> int {
 		return -1
 	}
 	storage := list_storage(list)
-	for index in 0 ..< list.count {
+
+	for index in 0..<list.count {
 		if note_name(&storage[index]) == name {
 			return index
 		}
 	}
+
 	return -1
 }
 
@@ -394,12 +402,14 @@ note_is_write_refused :: proc "contextless" (list: ^Note_List, index: int) -> bo
 // list. Of two with the same commit, the first.
 list_newest :: proc "contextless" (list: ^Note_List) -> int {
 	storage := list_storage(list)
-	newest := -1
-	for index in 0 ..< list.count {
+	newest  := -1
+
+	for index in 0..<list.count {
 		if newest < 0 || storage[index].generation > storage[newest].generation {
 			newest = index
 		}
 	}
+
 	return newest
 }
 
@@ -417,7 +427,7 @@ change_wait_mark :: proc "contextless" (wait: ^Change_Wait, now: u64) {
 	if !wait.waiting {
 		wait.first_change = now
 	}
-	wait.waiting = true
+	wait.waiting     = true
 	wait.last_change = now
 }
 
@@ -446,7 +456,7 @@ change_wait_deadline :: proc "contextless" (wait: ^Change_Wait) -> (deadline: u6
 	if !wait.waiting {
 		return 0, false
 	}
-	pause_end := wait.last_change > max(u64) - PAUSE_MILLISECONDS ? max(u64) : wait.last_change + PAUSE_MILLISECONDS
-	longest_end := wait.first_change > max(u64) - LONGEST_WAIT_MILLISECONDS ? max(u64) : wait.first_change + LONGEST_WAIT_MILLISECONDS
+	pause_end   := wait.last_change > max(u64) - PAUSE_MILLISECONDS ?max(u64): wait.last_change + PAUSE_MILLISECONDS
+	longest_end := wait.first_change > max(u64) - LONGEST_WAIT_MILLISECONDS ?max(u64): wait.first_change + LONGEST_WAIT_MILLISECONDS
 	return min(pause_end, longest_end), true
 }

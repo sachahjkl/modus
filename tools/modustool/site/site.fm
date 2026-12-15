@@ -28,17 +28,17 @@ Site_Measure_Source :: enum {
 
 // One number as the page shows it.
 Site_Measured :: struct {
-	measure:        checks.Measure_Entry,
-	found:          bool,
-	source:         Site_Measure_Source,
-	path:           string,
-	conditions:     string,
-	line_number:    int,
+	measure:     checks.Measure_Entry,
+	found:       bool,
+	source:      Site_Measure_Source,
+	path:        string,
+	conditions:  string,
+	line_number: int,
 	matching_lines: int,
-	text:           string, // The line, with no "[process] " label.
-	written:        string, // The time of the log, or of the measure record, in UTC.
-	log_time:       i64, // The time of the log in build/ that has the line (Unix nanoseconds).
-	missing:        string, // Why the number is absent.
+	text:     string, // The line, with no "[process] " label.
+	written:  string, // The time of the log, or of the measure record, in UTC.
+	log_time: i64, // The time of the log in build/ that has the line (Unix nanoseconds).
+	missing:  string, // Why the number is absent.
 }
 
 // The measure record as the site reads it from the work tree.
@@ -58,7 +58,7 @@ Site_Accent :: struct {
 	light_graphic_percent: u32,
 }
 
-site_accents := Site_Accent .[
+site_accents := Site_Accent.[
 	{"accent-kernel", graphics.DARK_KERNEL, 73},
 	{"accent-process", graphics.DARK_PROCESS, 58},
 	{"accent-memory", graphics.DARK_MEMORY, 65},
@@ -70,7 +70,7 @@ site_accents := Site_Accent .[
 // site_accent_graphic_color gives the color of a form in an accent, in one
 // form of the page.
 site_accent_graphic_color :: proc(accent: Site_Accent, light: bool) -> graphics.Color {
-	return light ? graphics.shade(accent.color, accent.light_graphic_percent) : accent.color
+	return light ?graphics.shade(accent.color, accent.light_graphic_percent): accent.color
 }
 
 // site_without_process_label takes the label "[process] " of the log off a line.
@@ -100,7 +100,8 @@ site_file_time :: proc(path: string) -> string {
 
 site_measure_read :: proc(measure: checks.Measure_Entry) -> (measured: Site_Measured) {
 	measured.measure = measure
-	reasons := rt.arr_make(string)
+	reasons         := rt.arr_make(string)
+
 	for path in measure.files {
 		if path == "" {
 			continue
@@ -123,19 +124,20 @@ site_measure_read :: proc(measure: checks.Measure_Entry) -> (measured: Site_Meas
 			rt.arr_push(&reasons, foundation.join(path, ": no line with \"", measure.pattern, "\""))
 			continue
 		}
-		measured.found = true
-		measured.source = .Build
-		measured.path = path
-		measured.conditions = checks.measure_output_conditions(path)
+		measured.found       = true
+		measured.source      = .Build
+		measured.path        = path
+		measured.conditions  = checks.measure_output_conditions(path)
 		measured.line_number = line_number
 		measured.matching_lines = matching_lines
-		measured.text = text
+		measured.text    = text
 		measured.written = site_file_time(path)
 		if mtime_ns, stat_ok := rt.file_mtime_ns(path); stat_ok {
 			measured.log_time = mtime_ns
 		}
 		return measured
 	}
+
 	measured.missing = rt.str_join(rt.arr_slice(&reasons), "; ")
 	return measured
 }
@@ -145,16 +147,16 @@ site_measure_read :: proc(measure: checks.Measure_Entry) -> (measured: Site_Meas
 // file that does not have its form stops the site.
 site_measure_record_read :: proc(path: string) -> (found: Site_Measure_Record, problem: string) {
 	mtime_ns := rt.file_mtime_ns(path) or {
-		return Site_Measure_Record{}, ""
+		return Site_Measure_Record {}, ""
 	}
 	data := rt.read_text(path) or {
-		return Site_Measure_Record{}, foundation.join(path, ": cannot read")
+		return Site_Measure_Record {}, foundation.join(path, ": cannot read")
 	}
 	record, parse_problem := checks.measure_record_parse(data)
 	if parse_problem != "" {
-		return Site_Measure_Record{}, foundation.join(path, ": ", parse_problem)
+		return Site_Measure_Record {}, foundation.join(path, ": ", parse_problem)
 	}
-	return Site_Measure_Record{present = true, record = record, written = mtime_ns}, ""
+	return Site_Measure_Record {present = true, record = record, written = mtime_ns}, ""
 }
 
 // site_measure_source_choose chooses where a fact of the page comes from.
@@ -180,7 +182,8 @@ site_measure_record_number :: proc(record: checks.Measure_Record, sentence: stri
 			return candidate, true
 		}
 	}
-	return checks.Measure_Record_Number{}, false
+
+	return checks.Measure_Record_Number {}, false
 }
 
 // site_measure_resolve gives a number as the page shows it, from what the
@@ -188,24 +191,24 @@ site_measure_record_number :: proc(record: checks.Measure_Record, sentence: stri
 site_measure_resolve :: proc(from_build: Site_Measured, record: Site_Measure_Record) -> Site_Measured {
 	measured := from_build
 	record_number, held := site_measure_record_number(record.record, from_build.measure.sentence)
-	measured.source = site_measure_source_choose(from_build.found, from_build.log_time, record, held && record_number.found)
+	measured.source      = site_measure_source_choose(from_build.found, from_build.log_time, record, held && record_number.found)
 	switch measured.source {
 	case .Build:
 		return measured
 	case .Record:
-		measured.found = true
-		measured.path = record_number.log
-		measured.conditions = record_number.machine
+		measured.found       = true
+		measured.path        = record_number.log
+		measured.conditions  = record_number.machine
 		measured.line_number = record_number.line_number
 		measured.matching_lines = record_number.matching_lines
-		measured.text = site_without_process_label(record_number.line)
+		measured.text    = site_without_process_label(record_number.line)
 		measured.written = record.record.time
 		measured.missing = ""
 		return measured
 	case .None:
 	}
 	measured.found = false
-	reasons := rt.arr_make(string)
+	reasons       := rt.arr_make(string)
 	if from_build.found {
 		rt.arr_push(&reasons, foundation.join(from_build.path, " is older than ", checks.MEASURE_RECORD_FILE))
 	} else if from_build.missing != "" {
@@ -279,7 +282,8 @@ site_origin_words :: proc(source: Site_Measure_Source, record: Site_Measure_Reco
 // is escaped.
 site_inline :: proc(builder: ^strings.Builder, text: string) {
 	bold_open := false
-	index := 0
+	index     := 0
+
 	for index < len(text) {
 		character := text[index]
 		if character == '`' {
@@ -293,9 +297,9 @@ site_inline :: proc(builder: ^strings.Builder, text: string) {
 			}
 		}
 		if character == '*' && index + 1 < len(text) && text[index + 1] == '*' {
-			rt.sb_write(builder, bold_open ? "</strong>" : "<strong>")
+			rt.sb_write(builder, bold_open ?"</strong>": "<strong>")
 			bold_open = !bold_open
-			index += 2
+			index    += 2
 			continue
 		}
 		if character == '[' {
@@ -315,6 +319,7 @@ site_inline :: proc(builder: ^strings.Builder, text: string) {
 		foundation.html_escape(builder, text[index:index + 1])
 		index += 1
 	}
+
 	if bold_open {
 		rt.sb_write(builder, "</strong>")
 	}
@@ -341,5 +346,6 @@ site_accent_class :: proc(color: graphics.Color) -> string {
 			return accent.class_name
 		}
 	}
+
 	return site_accents[0].class_name
 }

@@ -78,28 +78,28 @@ VARIABLE_RANGE_SIZE_LIMIT :: 0xFFFF // The bytes of one record of a range. A lon
 
 // The first 88 bytes of a debug object.
 Header :: struct {
-	format:                  format_header.Header, // The row Debug_Object of format_header.
-	procedure_count:         u32, // The records of the procedure table.
-	module_hash:             [32]u8, // The BLAKE3 hash of the module file that this object describes.
-	file_count:              u32, // With the file 0.
-	line_count:              u32, // The rows of the line table.
-	string_size:             u32, // The bytes of the strings.
-	type_count:              u32, // With the type 0.
-	field_count:             u32, // The records of the field table.
+	format: format_header.Header, // The row Debug_Object of format_header.
+	procedure_count: u32, // The records of the procedure table.
+	module_hash:     [32]u8, // The BLAKE3 hash of the module file that this object describes.
+	file_count:      u32, // With the file 0.
+	line_count:      u32, // The rows of the line table.
+	string_size:     u32, // The bytes of the strings.
+	type_count:      u32, // With the type 0.
+	field_count:     u32, // The records of the field table.
 	enumeration_value_count: u32, // The records of the enumeration value table.
-	global_count:            u32, // The records of the global table.
-	variable_count:          u32, // The records of the variable table.
-	variable_range_count:    u32, // The records of the variable range table.
-	reserved:                u32, // Zero.
+	global_count:         u32, // The records of the global table.
+	variable_count:       u32, // The records of the variable table.
+	variable_range_count: u32, // The records of the variable range table.
+	reserved: u32, // Zero.
 }
 #assert(size_of(Header) == 88)
 
 // One procedure of the module: a range of its code.
 Procedure :: struct {
-	start:         u32, // The offset of its first instruction in the memory of the module.
-	size:          u32, // Bytes, 1 at least. Two procedures never overlap.
-	name_offset:   u32, // In the strings.
-	name_count:    u16, // The bytes of the name.
+	start:       u32, // The offset of its first instruction in the memory of the module.
+	size:        u32, // Bytes, 1 at least. Two procedures never overlap.
+	name_offset: u32, // In the strings.
+	name_count:  u16, // The bytes of the name.
 	// The first package_count bytes of the name are its package, then
 	// "::" and the name of the procedure in the package. 0: the name has no
 	// package (an export, a procedure of an assembler file).
@@ -158,20 +158,20 @@ row_line :: proc "contextless" (row: Line) -> u32 {
 
 // What a type is.
 Type_Kind :: enum u32 {
-	None              = 0, // Only the type 0: "no type" (what `rawptr` points to, a procedure with no result).
-	Signed_Integer    = 1, // `size` bytes, two's complement.
-	Unsigned_Integer  = 2, // `size` bytes.
-	Boolean           = 3, // `size` bytes: 0 is false.
-	Float             = 4, // `size` bytes: 2, 4 or 8, IEEE 754.
-	Pointer           = 5, // The address of a value of the type `element`; `element` 0: of any type.
-	Array             = 6, // `count` values of the type `element`, one after the other.
-	Slice             = 7, // An address and a count of values of the type `element`. Its two fields are in the field table.
-	String            = 8, // An address and a count of bytes of text. Its two fields are in the field table.
-	Record            = 9, // `count` fields from the field `first` of the field table, in the order of their offsets.
-	Union             = 10, // As a record, and its fields share their bytes: one of them holds the value.
-	Enumeration       = 11, // An integer of the type `element`, with `count` named values from the value `first` of the enumeration value table.
+	None = 0, // Only the type 0: "no type" (what `rawptr` points to, a procedure with no result).
+	Signed_Integer   = 1, // `size` bytes, two's complement.
+	Unsigned_Integer = 2, // `size` bytes.
+	Boolean     = 3, // `size` bytes: 0 is false.
+	Float       = 4, // `size` bytes: 2, 4 or 8, IEEE 754.
+	Pointer     = 5, // The address of a value of the type `element`; `element` 0: of any type.
+	Array       = 6, // `count` values of the type `element`, one after the other.
+	Slice       = 7, // An address and a count of values of the type `element`. Its two fields are in the field table.
+	String      = 8, // An address and a count of bytes of text. Its two fields are in the field table.
+	Record      = 9, // `count` fields from the field `first` of the field table, in the order of their offsets.
+	Union       = 10, // As a record, and its fields share their bytes: one of them holds the value.
+	Enumeration = 11, // An integer of the type `element`, with `count` named values from the value `first` of the enumeration value table.
 	Procedure_Address = 12, // The address of the code of a procedure.
-	Other             = 13, // A type that the table does not describe: only its size and its name are true.
+	Other = 13, // A type that the table does not describe: only its size and its name are true.
 }
 
 // One type that a variable, a field or another type uses. The type 0 is
@@ -238,10 +238,10 @@ Location_Kind :: enum u8 {
 	// it over several registers, or computes its address. A reader says "not
 	// readable"; it never guesses.
 	Not_Readable         = 0,
-	Frame_Pointer_Offset    = 1, // In memory, at the frame pointer plus `offset`. `register` is FRAME_POINTER_REGISTER.
+	Frame_Pointer_Offset = 1, // In memory, at the frame pointer plus `offset`. `register` is FRAME_POINTER_REGISTER.
 	Stack_Pointer_Offset = 2, // In memory, at the stack pointer plus `offset`. `register` is STACK_POINTER_REGISTER.
-	Register             = 3, // In the register `register`: its low bytes are the value.
-	Register_Offset      = 4, // In memory, at the value of the register `register` plus `offset`.
+	Register        = 3, // In the register `register`: its low bytes are the value.
+	Register_Offset = 4, // In memory, at the value of the register `register` plus `offset`.
 }
 
 // What a variable of a procedure is.
@@ -300,59 +300,59 @@ Variable_Range :: struct {
 
 // Why a check refused a debug object.
 Fault :: enum u32 {
-	None               = 0, // The object is whole.
-	Too_Small          = 1, // Shorter than its header.
+	None      = 0, // The object is whole.
+	Too_Small = 1, // Shorter than its header.
 	Not_A_Debug_Object = 2, // Another magic number.
-	Version            = 3, // Another version.
-	Too_Many           = 4, // A count over its capacity.
-	Size_Differs       = 5, // The size of the file is not the size of its tables.
-	Procedure_Order    = 6, // A procedure that does not start after the end of the one before it, or with no byte.
-	Procedure_Name     = 7, // A name outside the strings, empty, or with a byte that is not a visible character (name_bytes_valid).
-	Procedure_Package  = 8, // A package that is not followed by "::" in the name.
-	File_Zero          = 9, // The file 0 is not all zero.
-	File_Path          = 10, // A path outside the strings, empty, with a byte that is not a visible character, or with a part "..".
-	Line_Order         = 11, // A row that does not come after the row before it.
-	Line_File          = 12, // A row that names a file that the table does not have, or a line 0 with a file.
-	Line_End           = 13, // The last row has a file.
-	Type_Zero          = 14, // The type 0 is not all zero, or the table has no type 0.
-	Type_Form          = 15, // A kind that the format does not have, a name outside the strings or with a byte that is not printable, an element that the table does not have, or fields or values outside their table.
-	Field_Form         = 16, // A name outside the strings or with a byte that is not printable, or a type that the table does not have.
-	Value_Name         = 17, // A name of an enumeration value outside the strings, or with a byte that is not printable.
-	Global_Order       = 18, // A global with an address below the one before it.
-	Global_Form        = 19, // A name outside the strings, empty or with a byte that is not printable, or a type that the table does not have.
-	Variable_Order     = 20, // A variable with no range, with ranges outside their table, or with a range before the range before it.
-	Variable_Range     = 21, // A range with no byte, in no procedure, in a procedure before the one of the variable before it, or outside the procedure of the first range of its variable.
-	Variable_Form      = 22, // A name outside the strings, empty or with a byte that is not printable, a type that the table does not have, or a variable location that the format does not have.
-	Reserved           = 23, // A field that must be zero is not.
+	Version         = 3, // Another version.
+	Too_Many        = 4, // A count over its capacity.
+	Size_Differs    = 5, // The size of the file is not the size of its tables.
+	Procedure_Order = 6, // A procedure that does not start after the end of the one before it, or with no byte.
+	Procedure_Name  = 7, // A name outside the strings, empty, or with a byte that is not a visible character (name_bytes_valid).
+	Procedure_Package = 8, // A package that is not followed by "::" in the name.
+	File_Zero         = 9, // The file 0 is not all zero.
+	File_Path         = 10, // A path outside the strings, empty, with a byte that is not a visible character, or with a part "..".
+	Line_Order        = 11, // A row that does not come after the row before it.
+	Line_File         = 12, // A row that names a file that the table does not have, or a line 0 with a file.
+	Line_End       = 13, // The last row has a file.
+	Type_Zero      = 14, // The type 0 is not all zero, or the table has no type 0.
+	Type_Form      = 15, // A kind that the format does not have, a name outside the strings or with a byte that is not printable, an element that the table does not have, or fields or values outside their table.
+	Field_Form     = 16, // A name outside the strings or with a byte that is not printable, or a type that the table does not have.
+	Value_Name     = 17, // A name of an enumeration value outside the strings, or with a byte that is not printable.
+	Global_Order   = 18, // A global with an address below the one before it.
+	Global_Form    = 19, // A name outside the strings, empty or with a byte that is not printable, or a type that the table does not have.
+	Variable_Order = 20, // A variable with no range, with ranges outside their table, or with a range before the range before it.
+	Variable_Range = 21, // A range with no byte, in no procedure, in a procedure before the one of the variable before it, or outside the procedure of the first range of its variable.
+	Variable_Form  = 22, // A name outside the strings, empty or with a byte that is not printable, a type that the table does not have, or a variable location that the format does not have.
+	Reserved       = 23, // A field that must be zero is not.
 }
 
 // The sentence of each fault, for the log and the console.
 @(rodata)
 fault_sentences := [Fault]string {
-	.None               = "the debug object is whole",
-	.Too_Small          = "the debug object is shorter than its header",
+	.None = "the debug object is whole",
+	.Too_Small = "the debug object is shorter than its header",
 	.Not_A_Debug_Object = "the file is not a debug object",
-	.Version            = "the debug object has another version",
-	.Too_Many           = "a table of the debug object has more records than a reader takes",
-	.Size_Differs       = "the size of the debug object is not the size of its tables",
-	.Procedure_Order    = "a procedure does not start after the end of the one before it",
-	.Procedure_Name     = "the name of a procedure is outside the strings, or has a byte that is not a visible character",
-	.Procedure_Package  = "the package of a procedure is not followed by \"::\"",
-	.File_Zero          = "the file 0 of the debug object is not all zero",
-	.File_Path          = "the path of a file is outside the strings, has a byte that is not a visible character, or has a part \"..\"",
-	.Line_Order         = "a row of the line table does not come after the row before it",
-	.Line_File          = "a row of the line table names a file that the table does not have",
-	.Line_End           = "the last row of the line table names a file",
-	.Type_Zero          = "the type 0 of the debug object is not all zero",
-	.Type_Form          = "a type has a kind that the format does not have, a name outside the strings, or an element, fields or values that the tables do not have",
-	.Field_Form         = "a field has a name outside the strings, or a type that the table does not have",
-	.Value_Name         = "the name of an enumeration value is outside the strings, or has a byte that is not printable",
-	.Global_Order       = "a global variable has an address below the one before it",
-	.Global_Form        = "a global variable has a name outside the strings, or a type that the table does not have",
-	.Variable_Order     = "a variable has no range, or its ranges are not in their order",
-	.Reserved           = "a reserved field of the debug object is not zero",
-	.Variable_Range     = "the range of a variable is empty or outside its procedure",
-	.Variable_Form      = "a variable has a name outside the strings, a type that the table does not have, or a variable location that the format does not have",
+	.Version = "the debug object has another version",
+	.Too_Many = "a table of the debug object has more records than a reader takes",
+	.Size_Differs = "the size of the debug object is not the size of its tables",
+	.Procedure_Order = "a procedure does not start after the end of the one before it",
+	.Procedure_Name = "the name of a procedure is outside the strings, or has a byte that is not a visible character",
+	.Procedure_Package = "the package of a procedure is not followed by \"::\"",
+	.File_Zero = "the file 0 of the debug object is not all zero",
+	.File_Path = "the path of a file is outside the strings, has a byte that is not a visible character, or has a part \"..\"",
+	.Line_Order = "a row of the line table does not come after the row before it",
+	.Line_File = "a row of the line table names a file that the table does not have",
+	.Line_End = "the last row of the line table names a file",
+	.Type_Zero = "the type 0 of the debug object is not all zero",
+	.Type_Form = "a type has a kind that the format does not have, a name outside the strings, or an element, fields or values that the tables do not have",
+	.Field_Form = "a field has a name outside the strings, or a type that the table does not have",
+	.Value_Name = "the name of an enumeration value is outside the strings, or has a byte that is not printable",
+	.Global_Order = "a global variable has an address below the one before it",
+	.Global_Form = "a global variable has a name outside the strings, or a type that the table does not have",
+	.Variable_Order = "a variable has no range, or its ranges are not in their order",
+	.Reserved = "a reserved field of the debug object is not zero",
+	.Variable_Range = "the range of a variable is empty or outside its procedure",
+	.Variable_Form = "a variable has a name outside the strings, a type that the table does not have, or a variable location that the format does not have",
 }
 
 // The tables of a debug object whose sizes agree with its header. A reader
@@ -395,15 +395,15 @@ tables :: proc "contextless" (object: []u8) -> (result: Tables, fault: Fault) {
 	}
 	// No product overflows: each count is under its capacity.
 	procedures_at := u64(size_of(Header))
-	files_at := procedures_at + u64(header.procedure_count) * size_of(Procedure)
-	lines_at := files_at + u64(header.file_count) * size_of(File)
-	types_at := lines_at + u64(header.line_count) * size_of(Line)
-	fields_at := types_at + u64(header.type_count) * size_of(Type)
-	values_at := fields_at + u64(header.field_count) * size_of(Field)
-	globals_at := values_at + u64(header.enumeration_value_count) * size_of(Enumeration_Value)
-	variables_at := globals_at + u64(header.global_count) * size_of(Global)
-	ranges_at := variables_at + u64(header.variable_count) * size_of(Variable)
-	strings_at := ranges_at + u64(header.variable_range_count) * size_of(Variable_Range)
+	files_at      := procedures_at + u64(header.procedure_count) * size_of(Procedure)
+	lines_at      := files_at + u64(header.file_count) * size_of(File)
+	types_at      := lines_at + u64(header.line_count) * size_of(Line)
+	fields_at     := types_at + u64(header.type_count) * size_of(Type)
+	values_at     := fields_at + u64(header.field_count) * size_of(Field)
+	globals_at    := values_at + u64(header.enumeration_value_count) * size_of(Enumeration_Value)
+	variables_at  := globals_at + u64(header.global_count) * size_of(Global)
+	ranges_at     := variables_at + u64(header.variable_count) * size_of(Variable)
+	strings_at    := ranges_at + u64(header.variable_range_count) * size_of(Variable_Range)
 	end := strings_at + u64(header.string_size)
 	if end != u64(len(object)) {
 		return {}, .Size_Differs
@@ -414,17 +414,17 @@ tables :: proc "contextless" (object: []u8) -> (result: Tables, fault: Fault) {
 	// Each table starts at a multiple of 4 bytes of the object, and the
 	// fields of its records have 4 bytes at most: an object at the start
 	// of a page of the debug image reads each field aligned.
-	result.header = header
+	result.header     = header
 	result.procedures = ([^]Procedure)(rawptr(raw_data(object[procedures_at:])))[:header.procedure_count]
-	result.files = ([^]File)(rawptr(raw_data(object[files_at:])))[:header.file_count]
-	result.lines = ([^]Line)(rawptr(raw_data(object[lines_at:])))[:header.line_count]
-	result.types = ([^]Type)(rawptr(raw_data(object[types_at:])))[:header.type_count]
-	result.fields = ([^]Field)(rawptr(raw_data(object[fields_at:])))[:header.field_count]
-	result.values = ([^]Enumeration_Value)(rawptr(raw_data(object[values_at:])))[:header.enumeration_value_count]
-	result.globals = ([^]Global)(rawptr(raw_data(object[globals_at:])))[:header.global_count]
-	result.variables = ([^]Variable)(rawptr(raw_data(object[variables_at:])))[:header.variable_count]
-	result.ranges = ([^]Variable_Range)(rawptr(raw_data(object[ranges_at:])))[:header.variable_range_count]
-	result.strings = object[strings_at:end]
+	result.files      = ([^]File)(rawptr(raw_data(object[files_at:])))[:header.file_count]
+	result.lines      = ([^]Line)(rawptr(raw_data(object[lines_at:])))[:header.line_count]
+	result.types      = ([^]Type)(rawptr(raw_data(object[types_at:])))[:header.type_count]
+	result.fields     = ([^]Field)(rawptr(raw_data(object[fields_at:])))[:header.field_count]
+	result.values     = ([^]Enumeration_Value)(rawptr(raw_data(object[values_at:])))[:header.enumeration_value_count]
+	result.globals    = ([^]Global)(rawptr(raw_data(object[globals_at:])))[:header.global_count]
+	result.variables  = ([^]Variable)(rawptr(raw_data(object[variables_at:])))[:header.variable_count]
+	result.ranges     = ([^]Variable_Range)(rawptr(raw_data(object[ranges_at:])))[:header.variable_range_count]
+	result.strings    = object[strings_at:end]
 	return result, .None
 }
 
@@ -448,11 +448,12 @@ text_of :: proc "contextless" (strings: []u8, offset: u32, count: u32) -> string
 // "__$equal$$struct{...}", "sentence::[error.odin]::rights_text"), so the
 // rule is the range of the visible characters, not a shorter list.
 name_bytes_valid :: proc "contextless" (text: string) -> bool {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		if text[index] < 0x21 || text[index] > 0x7E {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -462,11 +463,12 @@ name_bytes_valid :: proc "contextless" (text: string) -> bool {
 // do, so no control byte and no byte of UTF-8; a space is allowed, because
 // the compiler names a type "enum u8 {Info=0,Debug=1}".
 text_bytes_printable :: proc "contextless" (text: string) -> bool {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		if text[index] < 0x20 || text[index] > 0x7E {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -480,7 +482,8 @@ text_is_inside :: proc "contextless" (strings: []u8, offset: u32, count: u32) ->
 // debug object stays under the root of the repository or of the compiler.
 path_has_parent_part :: proc "contextless" (path: string) -> bool {
 	start := 0
-	for index in 0 ..= len(path) {
+
+	for index in 0..=len(path) {
 		if index == len(path) || path[index] == '/' {
 			if index - start == 2 && path[start] == '.' && path[start + 1] == '.' {
 				return true
@@ -488,6 +491,7 @@ path_has_parent_part :: proc "contextless" (path: string) -> bool {
 			start = index + 1
 		}
 	}
+
 	return false
 }
 
@@ -503,13 +507,14 @@ check :: proc "contextless" (object: []u8) -> Fault {
 		return fault
 	}
 	end_of_last := u64(0)
+
 	for &procedure in parts.procedures {
 		value := intrinsics.volatile_load(&procedure)
 		if value.size == 0 || u64(value.start) < end_of_last {
 			return .Procedure_Order
 		}
 		end_of_last = u64(value.start) + u64(value.size)
-		name := text_of(parts.strings, value.name_offset, u32(value.name_count))
+		name       := text_of(parts.strings, value.name_offset, u32(value.name_count))
 		if name == "" || !name_bytes_valid(name) {
 			return .Procedure_Name
 		}
@@ -517,16 +522,19 @@ check :: proc "contextless" (object: []u8) -> Fault {
 			return .Procedure_Package
 		}
 	}
-	if len(parts.files) == 0 || parts.files[0] != (File{}) {
+
+	if len(parts.files) == 0 || parts.files[0] != (File {}) {
 		return .File_Zero
 	}
+
 	for &file in parts.files[1:] {
 		value := intrinsics.volatile_load(&file)
-		path := text_of(parts.strings, value.path_offset, value.path_count)
+		path  := text_of(parts.strings, value.path_offset, value.path_count)
 		if value.path_count == 0 || path == "" || !name_bytes_valid(path) || path_has_parent_part(path) {
 			return .File_Path
 		}
 	}
+
 	for &row, index in parts.lines {
 		value := intrinsics.volatile_load(&row)
 		if index > 0 && value.offset <= parts.lines[index - 1].offset {
@@ -536,6 +544,7 @@ check :: proc "contextless" (object: []u8) -> Fault {
 			return .Line_File
 		}
 	}
+
 	if len(parts.lines) > 0 && row_file(parts.lines[len(parts.lines) - 1]) != 0 {
 		return .Line_End
 	}
@@ -561,9 +570,10 @@ name_is_valid :: proc "contextless" (strings: []u8, offset: u32, count: u32, may
 @(private)
 check_types_and_variables :: proc "contextless" (parts: Tables) -> Fault {
 	type_count := u64(len(parts.types))
-	if type_count == 0 || parts.types[0] != (Type{}) {
+	if type_count == 0 || parts.types[0] != (Type {}) {
 		return .Type_Zero
 	}
+
 	for &type in parts.types[1:] {
 		value := intrinsics.volatile_load(&type)
 		if value.kind == .None || u32(value.kind) > u32(max(Type_Kind)) {
@@ -585,19 +595,23 @@ check_types_and_variables :: proc "contextless" (parts: Tables) -> Fault {
 			// These kinds name no fields and no values.
 		}
 	}
+
 	for &field in parts.fields {
 		value := intrinsics.volatile_load(&field)
 		if !name_is_valid(parts.strings, value.name_offset, value.name_count, true) || u64(value.type) >= type_count {
 			return .Field_Form
 		}
 	}
+
 	for &named in parts.values {
 		value := intrinsics.volatile_load(&named)
 		if !name_is_valid(parts.strings, value.name_offset, value.name_count, true) {
 			return .Value_Name
 		}
 	}
+
 	address_of_last := u32(0)
+
 	for &global in parts.globals {
 		value := intrinsics.volatile_load(&global)
 		if value.address < address_of_last {
@@ -608,6 +622,7 @@ check_types_and_variables :: proc "contextless" (parts: Tables) -> Fault {
 			return .Global_Form
 		}
 	}
+
 	// The variables are in the order of their procedures: the procedure
 	// of each variable is found from the one of the variable before it.
 	range_count := u64(len(parts.ranges))
@@ -615,9 +630,10 @@ check_types_and_variables :: proc "contextless" (parts: Tables) -> Fault {
 		return .Variable_Order
 	}
 	procedure_index := 0
+
 	for &variable, index in parts.variables {
-		value := intrinsics.volatile_load(&variable)
-		ranges_end := index + 1 < len(parts.variables) ? u64(parts.variables[index + 1].first_range) : range_count
+		value      := intrinsics.volatile_load(&variable)
+		ranges_end := index + 1 < len(parts.variables) ?u64(parts.variables[index + 1].first_range): range_count
 		if (index == 0 && value.first_range != 0) || ranges_end <= u64(value.first_range) || ranges_end > range_count {
 			return .Variable_Order
 		}
@@ -628,7 +644,8 @@ check_types_and_variables :: proc "contextless" (parts: Tables) -> Fault {
 			return .Variable_Form
 		}
 		start_of_last := u32(0)
-		for number in u64(value.first_range) ..< ranges_end {
+
+		for number in u64(value.first_range)..<ranges_end {
 			part := intrinsics.volatile_load(&parts.ranges[number])
 			if part.size == 0 {
 				return .Variable_Range
@@ -637,6 +654,7 @@ check_types_and_variables :: proc "contextless" (parts: Tables) -> Fault {
 				for procedure_index < len(parts.procedures) && u64(part.start) >= u64(parts.procedures[procedure_index].start) + u64(parts.procedures[procedure_index].size) {
 					procedure_index += 1
 				}
+
 				if procedure_index >= len(parts.procedures) {
 					return .Variable_Range
 				}
@@ -644,7 +662,7 @@ check_types_and_variables :: proc "contextless" (parts: Tables) -> Fault {
 				return .Variable_Order
 			}
 			start_of_last = part.start
-			procedure := parts.procedures[procedure_index]
+			procedure    := parts.procedures[procedure_index]
 			if part.start < procedure.start || u64(part.start) + u64(part.size) > u64(procedure.start) + u64(procedure.size) {
 				return .Variable_Range
 			}
@@ -668,16 +686,17 @@ check_types_and_variables :: proc "contextless" (parts: Tables) -> Fault {
 			}
 		}
 	}
+
 	return .None
 }
 
 // What a debug object says of one offset of its module.
 Place :: struct {
-	procedure:           string, // The full name, "fault::three". "": no procedure holds the offset.
-	package_count:       int, // The bytes of its package in `procedure`.
+	procedure:     string, // The full name, "fault::three". "": no procedure holds the offset.
+	package_count: int, // The bytes of its package in `procedure`.
 	offset_in_procedure: u64, // The offset less the start of the procedure.
-	file:                string, // "": no source line.
-	line:                u32, // The line, from 1. 0: no source line.
+	file: string, // "": no source line.
+	line: u32, // The line, from 1. 0: no source line.
 }
 
 // place_of names an offset of the module: the procedure that holds it, and
@@ -690,6 +709,7 @@ place_of :: proc "contextless" (object: []u8, offset: u64) -> (place: Place) {
 	}
 	// The last procedure that starts at or before the offset.
 	low, high := 0, len(parts.procedures)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		if u64(parts.procedures[middle].start) <= offset {
@@ -698,16 +718,18 @@ place_of :: proc "contextless" (object: []u8, offset: u64) -> (place: Place) {
 			high = middle
 		}
 	}
+
 	if low > 0 {
 		procedure := parts.procedures[low - 1]
 		if offset - u64(procedure.start) < u64(procedure.size) {
-			place.procedure = text_of(parts.strings, procedure.name_offset, u32(procedure.name_count))
-			place.package_count = place.procedure == "" ? 0 : min(int(procedure.package_count), len(place.procedure))
+			place.procedure     = text_of(parts.strings, procedure.name_offset, u32(procedure.name_count))
+			place.package_count = place.procedure == "" ?0: min(int(procedure.package_count), len(place.procedure))
 			place.offset_in_procedure = offset - u64(procedure.start)
 		}
 	}
 	// The last row at or before the offset.
 	low, high = 0, len(parts.lines)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		if u64(parts.lines[middle].offset) <= offset {
@@ -716,12 +738,13 @@ place_of :: proc "contextless" (object: []u8, offset: u64) -> (place: Place) {
 			high = middle
 		}
 	}
+
 	if low > 0 {
 		row := parts.lines[low - 1]
 		if row_file(row) != 0 && u64(row_file(row)) < u64(len(parts.files)) {
-			file := parts.files[row_file(row)]
+			file      := parts.files[row_file(row)]
 			place.file = text_of(parts.strings, file.path_offset, file.path_count)
-			place.line = place.file == "" ? 0 : row_line(row)
+			place.line = place.file == "" ?0: row_line(row)
 		}
 	}
 	return place
@@ -740,10 +763,10 @@ describes_module :: proc "contextless" (object: []u8, module_hash: [32]u8) -> bo
 // The source line of an instruction, with what a reader needs to show the
 // text of the line.
 Source_Line :: struct {
-	path:               string, // The path of the file from the root of the repository, or with the library of the compiler as a prefix.
-	content_hash:       [32]u8, // The BLAKE3 hash of the content of the file at the build.
+	path:         string, // The path of the file from the root of the repository, or with the library of the compiler as a prefix.
+	content_hash: [32]u8, // The BLAKE3 hash of the content of the file at the build.
 	content_hash_known: bool, // False: the hash is all zero, the tool did not hash the file.
-	line:               u32, // The line, from 1.
+	line: u32, // The line, from 1.
 }
 
 // source_line_of gives the file and the line of the instruction at an
@@ -758,6 +781,7 @@ source_line_of :: proc "contextless" (object: []u8, offset: u64) -> (source: Sou
 		return {}, false
 	}
 	low, high := 0, len(parts.lines)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		if u64(parts.lines[middle].offset) <= offset {
@@ -766,6 +790,7 @@ source_line_of :: proc "contextless" (object: []u8, offset: u64) -> (source: Sou
 			high = middle
 		}
 	}
+
 	if low == 0 {
 		return {}, false
 	}
@@ -773,13 +798,13 @@ source_line_of :: proc "contextless" (object: []u8, offset: u64) -> (source: Sou
 	if row_file(row) == 0 || u64(row_file(row)) >= u64(len(parts.files)) {
 		return {}, false
 	}
-	file := parts.files[row_file(row)]
+	file       := parts.files[row_file(row)]
 	source.path = text_of(parts.strings, file.path_offset, file.path_count)
 	if source.path == "" {
 		return {}, false
 	}
-	source.content_hash = file.content_hash
-	source.content_hash_known = file.content_hash != ([32]u8{})
+	source.content_hash       = file.content_hash
+	source.content_hash_known = file.content_hash != ([32]u8 {})
 	source.line = row_line(row)
 	return source, true
 }
@@ -836,12 +861,13 @@ field_of_type :: proc "contextless" (object: []u8, type_index: u32, number: u32)
 // field_by_name gives the field of a type with a name. Its cost is one
 // pass over the fields of the type.
 field_by_name :: proc "contextless" (object: []u8, type_index: u32, name: string) -> (description: Field_Description, found: bool) {
-	for number in 0 ..< u32(FIELD_CAPACITY) {
+	for number in 0..<u32(FIELD_CAPACITY) {
 		description, found = field_of_type(object, type_index, number)
 		if !found || description.name == name {
 			return
 		}
 	}
+
 	return {}, false
 }
 
@@ -872,7 +898,7 @@ Global_Description :: struct {
 // global_count gives the count of the global variables of the object.
 global_count :: proc "contextless" (object: []u8) -> u32 {
 	parts, fault := tables(object)
-	return fault == .None ? u32(len(parts.globals)) : 0
+	return fault == .None ?u32(len(parts.globals)): 0
 }
 
 // global_by_index gives the global `index` of the table, which is in the
@@ -894,11 +920,13 @@ global_by_name :: proc "contextless" (object: []u8, name: string) -> (descriptio
 	if fault != .None || name == "" {
 		return {}, false
 	}
+
 	for global in parts.globals {
 		if text_of(parts.strings, global.name_offset, global.name_count) == name {
 			return {name = name, address = u64(global.address), type = global.type}, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -920,6 +948,7 @@ Variable_Description :: struct {
 @(private)
 procedure_index_of :: proc "contextless" (parts: Tables, offset: u64) -> (index: u32, found: bool) {
 	low, high := 0, len(parts.procedures)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		if u64(parts.procedures[middle].start) <= offset {
@@ -928,6 +957,7 @@ procedure_index_of :: proc "contextless" (parts: Tables, offset: u64) -> (index:
 			high = middle
 		}
 	}
+
 	if low == 0 {
 		return 0, false
 	}
@@ -946,7 +976,7 @@ ranges_of_variable :: proc "contextless" (parts: Tables, index: u32) -> []Variab
 		return nil
 	}
 	first := u64(parts.variables[index].first_range)
-	end := u64(index) + 1 < u64(len(parts.variables)) ? u64(parts.variables[index + 1].first_range) : u64(len(parts.ranges))
+	end   := u64(index) + 1 < u64(len(parts.variables)) ?u64(parts.variables[index + 1].first_range): u64(len(parts.ranges))
 	if first >= end || end > u64(len(parts.ranges)) {
 		return nil
 	}
@@ -958,7 +988,7 @@ ranges_of_variable :: proc "contextless" (parts: Tables, index: u32) -> []Variab
 @(private)
 start_of_variable :: proc "contextless" (parts: Tables, index: int) -> u64 {
 	first := u64(parts.variables[index].first_range)
-	return first < u64(len(parts.ranges)) ? u64(parts.ranges[first].start) : max(u64)
+	return first < u64(len(parts.ranges)) ?u64(parts.ranges[first].start): max(u64)
 }
 
 // variable_range_of_offset gives the records of the variable table of the
@@ -977,9 +1007,11 @@ variable_range_of_offset :: proc "contextless" (object: []u8, offset: u64) -> (f
 	// The first variable that starts in the procedure, then the first one
 	// that starts after it.
 	bounds: [2]int
-	wanted := [2]u64{u64(procedure.start), u64(procedure.start) + u64(procedure.size)}
+	wanted := [2]u64 {u64(procedure.start), u64(procedure.start) + u64(procedure.size)}
+
 	for bound, which in wanted {
 		low, high := 0, len(parts.variables)
+
 		for low < high {
 			middle := low + (high - low) / 2
 			if start_of_variable(parts, middle) < bound {
@@ -988,8 +1020,10 @@ variable_range_of_offset :: proc "contextless" (object: []u8, offset: u64) -> (f
 				high = middle
 			}
 		}
+
 		bounds[which] = low
 	}
+
 	// An object that did not pass check can have another order.
 	if bounds[1] < bounds[0] {
 		return 0, 0
@@ -1009,36 +1043,38 @@ variable_at :: proc "contextless" (object: []u8, index: u32, offset: u64) -> (de
 	if fault != .None || u64(index) >= u64(len(parts.variables)) {
 		return {}, false, false
 	}
-	variable := parts.variables[index]
+	variable        := parts.variables[index]
 	description.name = text_of(parts.strings, variable.name_offset, u32(variable.name_count))
 	description.role = variable.role
 	description.type = variable.type
+
 	for part in ranges_of_variable(parts, index) {
 		if offset < u64(part.start) || offset - u64(part.start) >= u64(part.size) {
 			continue
 		}
 		better := !visible
 		if visible {
-			part_readable := part.location != .Not_Readable
+			part_readable   := part.location != .Not_Readable
 			chosen_readable := description.location != .Not_Readable
-			better = part_readable != chosen_readable ? part_readable : u64(part.size) < description.size
+			better = part_readable != chosen_readable ?part_readable: u64(part.size) < description.size
 		}
 		if better {
 			visible = true
 			description.location = part.location
 			description.register = u32(part.register)
-			description.offset = part.offset
-			description.start = u64(part.start)
-			description.size = u64(part.size)
+			description.offset   = part.offset
+			description.start    = u64(part.start)
+			description.size     = u64(part.size)
 		}
 	}
+
 	return description, true, visible
 }
 
 // variable_range_count gives the count of the ranges of one variable.
 variable_range_count :: proc "contextless" (object: []u8, index: u32) -> u32 {
 	parts, fault := tables(object)
-	return fault == .None ? u32(len(ranges_of_variable(parts, index))) : 0
+	return fault == .None ?u32(len(ranges_of_variable(parts, index))): 0
 }
 
 // variable_range_by_index gives the range `number` (from 0) of one
@@ -1053,18 +1089,18 @@ variable_range_by_index :: proc "contextless" (object: []u8, index: u32, number:
 		return {}, false
 	}
 	variable := parts.variables[index]
-	part := ranges[number]
+	part     := ranges[number]
 	return {
-			name = text_of(parts.strings, variable.name_offset, u32(variable.name_count)),
-			role = variable.role,
-			type = variable.type,
-			location = part.location,
-			register = u32(part.register),
-			offset = part.offset,
-			start = u64(part.start),
-			size = u64(part.size),
-		},
-		true
+		name     = text_of(parts.strings, variable.name_offset, u32(variable.name_count)),
+		role     = variable.role,
+		type     = variable.type,
+		location = part.location,
+		register = u32(part.register),
+		offset   = part.offset,
+		start    = u64(part.start),
+		size     = u64(part.size),
+	},
+	true
 }
 
 // variable_by_name_at gives the variable with a name that is visible at an
@@ -1075,7 +1111,8 @@ variable_range_by_index :: proc "contextless" (object: []u8, index: u32, number:
 // their ranges.
 variable_by_name_at :: proc "contextless" (object: []u8, offset: u64, name: string) -> (description: Variable_Description, found: bool) {
 	first, count := variable_range_of_offset(object, offset)
-	for index in first ..< first + count {
+
+	for index in first..<first + count {
 		candidate, valid, visible := variable_at(object, index, offset)
 		if !valid || !visible || candidate.name != name {
 			continue
@@ -1083,13 +1120,14 @@ variable_by_name_at :: proc "contextless" (object: []u8, offset: u64, name: stri
 		better := !found
 		if found {
 			candidate_readable := candidate.location != .Not_Readable
-			chosen_readable := description.location != .Not_Readable
-			better = candidate_readable != chosen_readable ? candidate_readable : candidate.size < description.size
+			chosen_readable    := description.location != .Not_Readable
+			better = candidate_readable != chosen_readable ?candidate_readable: candidate.size < description.size
 		}
 		if better {
 			description, found = candidate, true
 		}
 	}
+
 	return
 }
 
@@ -1129,18 +1167,18 @@ encode :: proc "contextless" (parts: Encode_Parts, into: []u8) -> bool {
 		return false
 	}
 	header := Header {
-		format                  = format_header.header_of(.Debug_Object),
-		procedure_count         = u32(len(parts.procedures)),
-		module_hash             = parts.module_hash,
-		file_count              = u32(len(parts.files)),
-		line_count              = u32(len(parts.lines)),
-		string_size             = u32(len(parts.strings)),
-		type_count              = u32(len(parts.types)),
-		field_count             = u32(len(parts.fields)),
+		format = format_header.header_of(.Debug_Object),
+		procedure_count = u32(len(parts.procedures)),
+		module_hash     = parts.module_hash,
+		file_count      = u32(len(parts.files)),
+		line_count      = u32(len(parts.lines)),
+		string_size     = u32(len(parts.strings)),
+		type_count      = u32(len(parts.types)),
+		field_count     = u32(len(parts.fields)),
 		enumeration_value_count = u32(len(parts.values)),
-		global_count            = u32(len(parts.globals)),
-		variable_count          = u32(len(parts.variables)),
-		variable_range_count    = u32(len(parts.ranges)),
+		global_count         = u32(len(parts.globals)),
+		variable_count       = u32(len(parts.variables)),
+		variable_range_count = u32(len(parts.ranges)),
 	}
 	at := 0
 	append_bytes :: proc "contextless" (destination: []u8, place: ^int, part: []u8) {

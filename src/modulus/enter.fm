@@ -14,7 +14,6 @@ op :: #import "modus:contract/operation"
 // command records of the kernel ring
 // of the process, then makes the process wait if it asked for that.
 
-
 enter :: proc "contextless" (cpu: ^Processor, index: u32) {
 	thread := &threads[index]
 	intrinsics.atomic_add(&processes[thread.process].entries, 1)
@@ -31,9 +30,9 @@ enter_command_finish :: proc "contextless" (cpu: ^Processor, index: u32, command
 	if intrinsics.atomic_load(&thread.stop_requested) {
 		return false
 	}
-	completion := ring.Record{tag = command.tag, kind = u32(outcome), values = values}
+	completion := ring.Record {tag = command.tag, kind = u32(outcome), values = values}
 	if outcome != .Succeeded {
-		completion.values = transmute([7]u64)diagnose_command(thread.process, command, outcome)
+		completion.values = transmute([7]u64) diagnose_command(thread.process, command, outcome)
 	}
 	// The room was checked before the run, and only the reader changes
 	// the read counter: the push fails only after a thread of the
@@ -49,9 +48,10 @@ enter_command_finish :: proc "contextless" (cpu: ^Processor, index: u32, command
 // later stint. executed_already is true when a continued command already
 // completed for this kernel entry.
 enter_commands_loop :: proc "contextless" (cpu: ^Processor, index: u32, executed_already := false) {
-	thread := &threads[index]
+	thread       := &threads[index]
 	executed_any := executed_already
-	for _ in 0 ..< ring.CAPACITY {
+
+	for _ in 0..<ring.CAPACITY {
 		if ring.empty(&thread.ring.commands) {
 			break
 		}
@@ -82,6 +82,7 @@ enter_commands_loop :: proc "contextless" (cpu: ^Processor, index: u32, executed
 			return
 		}
 	}
+
 	// A word that changed before the wait: the thread reads it again.
 	wait_end(thread, thread.frame.rdi)
 }
@@ -94,15 +95,15 @@ enter_commands_loop :: proc "contextless" (cpu: ^Processor, index: u32, executed
 // before it changes anything, and command_run runs it again with the lock.
 // One value says it, so no path can ask for the lock and still run on.
 Operation_Outcome :: enum u32 {
-	Succeeded                    = u32(call_outcome.Call_Outcome.Succeeded),
-	Argument_Refused             = u32(call_outcome.Call_Outcome.Argument_Refused),
-	Nothing_Has_That_Name        = u32(call_outcome.Call_Outcome.Nothing_Has_That_Name),
-	Grant_Or_Right_Missing       = u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing),
-	Callee_Busy                  = u32(call_outcome.Call_Outcome.Callee_Busy),
+	Succeeded        = u32(call_outcome.Call_Outcome.Succeeded),
+	Argument_Refused = u32(call_outcome.Call_Outcome.Argument_Refused),
+	Nothing_Has_That_Name  = u32(call_outcome.Call_Outcome.Nothing_Has_That_Name),
+	Grant_Or_Right_Missing = u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing),
+	Callee_Busy = u32(call_outcome.Call_Outcome.Callee_Busy),
 	Budget_Or_Capacity_Exhausted = u32(call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted),
-	Wrong_State                  = u32(call_outcome.Call_Outcome.Wrong_State),
-	Operation_Unsupported        = u32(call_outcome.Call_Outcome.Operation_Unsupported),
-	Needs_Control                = u32(max(call_outcome.Call_Outcome)) + 1,
+	Wrong_State = u32(call_outcome.Call_Outcome.Wrong_State),
+	Operation_Unsupported = u32(call_outcome.Call_Outcome.Operation_Unsupported),
+	Needs_Control         = u32(max(call_outcome.Call_Outcome)) + 1,
 }
 
 // call_outcome_of_operation_outcome gives the outcome of the completion
@@ -164,14 +165,14 @@ Operation_In_Progress :: struct {
 	// The state refusal that Thread_Control hit and its fields: the error
 	// record takes them from here, so diagnose needs no second walk of
 	// locks and does not race with another thread.
-	thread_state_refusal:          op.Thread_Control_State_Refusal,
+	thread_state_refusal: op.Thread_Control_State_Refusal,
 	thread_state_refused_argument: i64,
 	thread_state_refused_value:    u64,
 	thread_state_refused_limit:    u64,
 	thread_state_refused_found:    u64,
 	// Memory_Map or Memory_Protect refused a mapping that would make a memory
 	// object both writable and executable across mappings (modulus:memory_wx).
-	memory_wx_conflict:            bool,
+	memory_wx_conflict: bool,
 }
 
 // command_run executes one command under the process lock of the caller,
@@ -182,7 +183,7 @@ command_run :: proc "contextless" (index: u32, command: ring.Record, results: ^[
 	// A guest runs with no lock held: the operation takes its own locks
 	// (guest.odin).
 	if command.kind == u32(op.Operation.Guest_Run) {
-		guest_outcome := guest_run(index, command.values, results)
+		guest_outcome        := guest_run(index, command.values, results)
 		cpu.operation.running = false
 		stop_wait(cpu)
 		return call_outcome_of_operation_outcome(guest_outcome)
@@ -203,7 +204,7 @@ command_run :: proc "contextless" (index: u32, command: ring.Record, results: ^[
 		results^ = {}
 		control_take()
 		cpu.operation = {running = true, control = true}
-		outcome = execute_locked(index, command, results)
+		outcome       = execute_locked(index, command, results)
 		cpu.operation.control = false
 		control_free()
 	}
@@ -231,7 +232,7 @@ WORD_WAIT_CHUNK :: 1024
 // (waiters_on_frames_wake, waiters_on_pages_wake), so the thread does not
 // wait on a frame that serves another process.
 word_wait_in_chunks :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u64) -> Operation_Outcome {
-	thread := &threads[index]
+	thread         := &threads[index]
 	address, count := command.values[0], command.values[1]
 	if count > op.WORD_WAIT_MOST {
 		thread.word_changed = true
@@ -246,6 +247,7 @@ word_wait_in_chunks :: proc "contextless" (index: u32, command: ring.Record, res
 		return .Argument_Refused
 	}
 	operation := &processor_self().operation
+
 	for first := u64(0); first < count; first += WORD_WAIT_CHUNK {
 		chunk := command
 		chunk.values[0] = address + first * size_of(op.Word)
@@ -257,6 +259,7 @@ word_wait_in_chunks :: proc "contextless" (index: u32, command: ring.Record, res
 			return outcome
 		}
 	}
+
 	return .Succeeded
 }
 
@@ -270,18 +273,22 @@ word_wait_in_chunks :: proc "contextless" (index: u32, command: ring.Record, res
 // Thread_Control, which also waits here: two threads that hold each other
 // would wait for each other with interrupts off.
 stop_wait :: proc "contextless" (cpu: ^Processor) {
-	self := &threads[cpu.current]
+	self      := &threads[cpu.current]
 	operation := &cpu.operation
 	if operation.stopped_thread != 0 {
 		thread := &threads[operation.stopped_thread]
+
 		for intrinsics.atomic_load(&thread.serial) == operation.stopped_thread_serial && intrinsics.atomic_load(&thread.processor) != 0 && !intrinsics.atomic_load(&self.stop_requested) && intrinsics.atomic_load(&self.control_stops) == 0 {
 			sync_acknowledge(cpu)
 			intrinsics.cpu_relax()
 		}
+
 		operation.stopped_thread = 0
 	}
+
 	for index in slot_set.take(&operation.stopped_processes) {
 		process := &processes[index]
+
 		for intrinsics.atomic_load(&process.serial) == cpu.stopped_serials[index] && intrinsics.atomic_load(&process.holds) & (HOLDS_STOPPED - 1) != 0 && !intrinsics.atomic_load(&self.stop_requested) {
 			sync_acknowledge(cpu)
 			intrinsics.cpu_relax()
@@ -291,7 +298,7 @@ stop_wait :: proc "contextless" (cpu: ^Processor) {
 
 execute_locked :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u64) -> Operation_Outcome {
 	process_index := threads[index].process
-	taken := process_lock(process_index)
+	taken         := process_lock(process_index)
 	defer process_unlock(process_index, taken)
 	return execute(index, command, results)
 }
@@ -331,7 +338,7 @@ developer_report_ready :: proc "contextless" (process: ^Process, v: [7]u64, size
 // process of the thread, and the control lock if the operation asked for it.
 execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u64) -> Operation_Outcome {
 	process_index := threads[index].process
-	process := &processes[process_index]
+	process       := &processes[process_index]
 	v := command.values
 
 	switch op.Operation(command.kind) {
@@ -365,7 +372,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		level := enum_word.member_of_word(op.Log_Level, v[3]) or {
 			return .Argument_Refused
 		}
-		name := transmute([]u8)process_name(process)
+		name     := transmute([]u8) process_name(process)
 		log_text := &processor_self().log_text
 		user_copy_from_process(log_text, v[1], v[2])
 		if !budget_log(process.budget, log_records_of_text(log_text[:v[2]])) {
@@ -394,10 +401,10 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if v[2] & ~op.MEMORY_FLAGS_KNOWN != 0 {
 			return .Argument_Refused
 		}
-		flags := transmute(op.Memory_Flags)v[2]
+		flags := transmute(op.Memory_Flags) v[2]
 		// An uncommitted object has its pages paid later: no frame now, and
 		// a frame list.
-		if .Uncommitted in flags && flags != {.Uncommitted} {
+		if .Uncommitted in flags && flags != { .Uncommitted } {
 			return .Argument_Refused
 		}
 		region := region_create(budget.object, v[1], contiguous = .Contiguous in flags, now = .Frames_Now in flags, uncommitted = .Uncommitted in flags) or_return
@@ -416,8 +423,8 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if v[3] & ~op.MAP_FLAGS_KNOWN != 0 {
 			return .Argument_Refused
 		}
-		flags := transmute(op.Map_Flags)v[3]
-		needed := op.Rights{.Read}
+		flags  := transmute(op.Map_Flags) v[3]
+		needed := op.Rights {.Read}
 		if .Write in flags {
 			needed += {.Write}
 		}
@@ -442,7 +449,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			return .Argument_Refused
 		}
 		address, status := map_region(to, slot.object, v[2], flags, v[4], v[5], holding_of_handle(process, slot), by_the_process = to == process)
-		results[0] = address
+		results[0]       = address
 		return status
 
 	case .Memory_Unmap:
@@ -454,6 +461,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if to.state == .None || to.state == .Stopped {
 			return .Wrong_State
 		}
+
 		for &mapping in to.mappings {
 			if mapping.page_count != 0 && mapping.address == v[1] && mapping.address < op.THREAD_AREA_BASE {
 				// The registers of a function behind a conventional bridge can
@@ -465,11 +473,12 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				return .Succeeded
 			}
 		}
+
 		return .Argument_Refused
 
 	case .Memory_Size:
-		slot := handle_find(process, v[0], .Memory) or_return
-		region := &regions[slot.object]
+		slot      := handle_find(process, v[0], .Memory) or_return
+		region    := &regions[slot.object]
 		results[0] = region.page_count
 		flags: op.Memory_Flags
 		if region.contiguous && !region.device {
@@ -478,7 +487,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if region.uncommitted {
 			flags += {.Uncommitted}
 		}
-		results[1] = transmute(u64)flags
+		results[1] = transmute(u64) flags
 		return .Succeeded
 
 	case .Memory_Read:
@@ -504,8 +513,8 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		}
 		// Process_Flag.No_Clock is inherited: a child of a clockless process
 		// cannot regain a clock by omitting the flag.
-		no_clock := process.no_clock || .No_Clock in transmute(op.Process_Flags)v[3]
-		created := process_create(budget.object, name[:v[2]], no_clock = no_clock, parent_slot = process_index, parent_serial = u64(process.serial)) or_return
+		no_clock := process.no_clock || .No_Clock in transmute(op.Process_Flags) v[3]
+		created  := process_create(budget.object, name[:v[2]], no_clock = no_clock, parent_slot = process_index, parent_serial = u64(process.serial)) or_return
 		#if KERNEL_EDGE_COUNTERS {
 			edge_counted_mark(created, process_index, name[:v[2]])
 		}
@@ -520,8 +529,8 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 
 	case .Process_Start:
 		require_control() or_return
-		slot := handle_find(process, v[0], .Process, {.Control}) or_return
-		to := &processes[slot.object]
+		slot  := handle_find(process, v[0], .Process, {.Control}) or_return
+		to    := &processes[slot.object]
 		taken := process_lock(slot.object)
 		defer process_unlock(slot.object, taken)
 		// A guest has no kernel half in its page table: no thread runs on it.
@@ -558,7 +567,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		// thread in the same way, and a write of it at the same time comes
 		// before this read or after it.
 		created := thread_create(process_index, budget.object, v[1], v[2], v[3], v[4], v[5], weight_limit, intrinsics.atomic_load(&threads[index].processors_limit)) or_return
-		handle := handle_insert(process, {kind = .Thread, rights = RIGHTS_THREAD, object = created})
+		handle  := handle_insert(process, {kind = .Thread, rights = RIGHTS_THREAD, object = created})
 		if handle == 0 {
 			thread_stop(created)
 			return .Budget_Or_Capacity_Exhausted
@@ -577,13 +586,13 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		return .Succeeded
 
 	case .Thread_State:
-		slot := handle_find(process, v[0], .Thread, {.Read}) or_return
+		slot      := handle_find(process, v[0], .Thread, {.Read}) or_return
 		results[0] = u64(intrinsics.atomic_load(&threads[slot.object].state))
 		// What a holder of the thread needs for Thread_Control: the stop
 		// count, and the size and the layout of the extended state area.
 		results[1] = u64(intrinsics.atomic_load(&threads[slot.object].control_stops))
 		results[2] = extended_state_size
-		results[3] = transmute(u64)extended_state_components
+		results[3] = transmute(u64) extended_state_components
 		results[4] = u64(EXTENDED_STATE_LAYOUTS[extended_state_form])
 		return .Succeeded
 
@@ -626,7 +635,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 
 	case .Process_State:
 		require_control() or_return
-		slot := handle_find(process, v[0], .Process, {.Read}) or_return
+		slot  := handle_find(process, v[0], .Process, {.Read}) or_return
 		taken := process_lock(slot.object)
 		defer process_unlock(slot.object, taken)
 		results[0] = u64(process_state(slot.object))
@@ -648,7 +657,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 
 	case .Handle_Give:
 		// A copy in this process needs no Give right: no other process receives it.
-		given := handle_find(process, v[1], .None, v[0] == 0 ? op.Rights{} : op.Rights{.Give}) or_return
+		given := handle_find(process, v[1], .None, v[0] == 0 ?op.Rights {}: op.Rights {.Give}) or_return
 		if v[0] != 0 && given.kind == .Memory && intrinsics.atomic_load(&regions[given.object].reclaimable_pages) != 0 {
 			return .Wrong_State
 		}
@@ -670,6 +679,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				to = &processes[to_slot.object]
 			case .Memory:
 				found_without_consent := false
+
 				for &other, other_index in processes[1:] {
 					if &other == process {
 						continue
@@ -689,6 +699,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 						found_without_consent = true
 					}
 				}
+
 				if to == nil && found_without_consent {
 					return .Grant_Or_Right_Missing
 				}
@@ -696,7 +707,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 					return .Wrong_State // No other process maps this memory object with Receive_Handles.
 				}
 				to_region = to_slot.object
-				through = regions[to_slot.object].serial
+				through   = regions[to_slot.object].serial
 			case .Interrupt, .Ports, .Machine, .Thread, .Budget, .Log, .None:
 				return .Argument_Refused
 			}
@@ -714,7 +725,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if to_region != 0 {
 			still_maps, still_accepts := maps_region_consent(to, to_region)
 			if !still_accepts {
-				return still_maps ? .Grant_Or_Right_Missing : .Wrong_State
+				return still_maps ? .Grant_Or_Right_Missing: .Wrong_State
 			}
 		}
 		// An object with marks of protection of a part is not given: the marks
@@ -722,8 +733,8 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if given.kind == .Memory && to != process && intrinsics.atomic_load(&regions[given.object].marked_pages) != 0 {
 			return .Wrong_State
 		}
-		copy := given^
-		copy.rights &= transmute(op.Rights)u32(v[2])
+		copy        := given^
+		copy.rights &= transmute(op.Rights) u32(v[2])
 		// A process handle that reaches the process that it names loses
 		// Control and Give: else the process gives it to a child, and the
 		// child changes the module records of its starter in its place
@@ -731,9 +742,9 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if given.kind == .Process && given.object == index_of_process(to) {
 			copy.rights -= {.Control, .Give}
 		}
-		copy.through = through
+		copy.through   = through
 		previous_peak := to.handles_peak
-		handle := handle_insert(to, copy)
+		handle        := handle_insert(to, copy)
 		if handle == 0 {
 			return .Budget_Or_Capacity_Exhausted
 		}
@@ -750,7 +761,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		only: u32
 		if v[1] != 0 {
 			in_process := handle_find(process, v[1], .Process, {.Control}) or_return
-			only = in_process.object
+			only        = in_process.object
 		}
 		results[0] = revoke(holding_of_handle(process, slot), process_index, only)
 		return .Succeeded
@@ -770,9 +781,9 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 
 	case .Budget_Create:
 		require_control() or_return
-		from := handle_find(process, v[0], .Budget, {.Spend}) or_return
+		from    := handle_find(process, v[0], .Budget, {.Spend}) or_return
 		created := budget_create(from.object, {pages = v[1], processes = v[2], threads = v[3], processor = v[4], log_records = v[5], limit_pages = v[6]}) or_return
-		handle := handle_insert(process, {kind = .Budget, rights = RIGHTS_BUDGET, object = created})
+		handle  := handle_insert(process, {kind = .Budget, rights = RIGHTS_BUDGET, object = created})
 		if handle == 0 {
 			budgets[created].references = 1
 			budget_release(created)
@@ -782,11 +793,11 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		return .Succeeded
 
 	case .Handle_State:
-		slot := handle_find(process, v[0], .None) or_return
+		slot      := handle_find(process, v[0], .None) or_return
 		results[0] = u64(slot.kind)
-		results[1] = u64(transmute(u32)slot.rights)
+		results[1] = u64(transmute(u32) slot.rights)
 		if v[1] != 0 {
-			memory := handle_find(process, v[1], .Memory) or_return
+			memory    := handle_find(process, v[1], .Memory) or_return
 			results[2] = u64(slot.through != 0 && slot.through == regions[memory.object].serial)
 		}
 		results[3] = origin_count(holding_of_handle(process, slot))
@@ -808,7 +819,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			results[3] = budget.amounts.processor
 			results[4] = budget.amounts.log_records
 			// A Process_Flag.No_Clock process cannot read elapsed CPU time.
-			results[5] = process.no_clock ? 0 : microseconds(budget.spent_total)
+			results[5] = process.no_clock ?0: microseconds(budget.spent_total)
 			results[6] = budget.refused
 		case .Page_Bounds:
 			lock_take(&frame_lock, .Frame)
@@ -822,7 +833,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			results[5] = node.peak_used
 			results[6] = node.elastic_refusals
 		case .Pressure_Page:
-			reg := budget_pressure_region_open(slot.object, process.budget) or_return
+			reg    := budget_pressure_region_open(slot.object, process.budget) or_return
 			handle := handle_insert(process, {kind = .Memory, rights = {.Read, .Give}, object = reg})
 			if handle == 0 {
 				return .Budget_Or_Capacity_Exhausted
@@ -853,7 +864,8 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			thread.word_changed = true
 			return .Argument_Refused
 		}
-		for index in 0 ..< v[1] {
+
+		for index in 0..<v[1] {
 			word: op.Word
 			user_copy_from_process(&word, v[0] + index * size_of(op.Word), size_of(op.Word))
 			physical := word_address(process, word.address)
@@ -870,11 +882,12 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				// command, past the chunks before (word_wait_in_chunks).
 				thread.word_changed = true
 				operation := &processor_self().operation
-				operation.word_wait_duplicate = true
+				operation.word_wait_duplicate      = true
 				operation.word_wait_refused_place += index
 				return .Argument_Refused
 			}
 		}
+
 		return .Succeeded
 
 	case .Word_Wake:
@@ -887,7 +900,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		return .Succeeded
 
 	case .Interrupt_Read:
-		slot := handle_find(process, v[0], .Interrupt, {.Read}) or_return
+		slot      := handle_find(process, v[0], .Interrupt, {.Read}) or_return
 		results[0] = u64(intrinsics.atomic_exchange(&interrupt_pending[slot.object], 0))
 		return .Succeeded
 
@@ -943,7 +956,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				return .Budget_Or_Capacity_Exhausted
 			}
 			results[0] = u64(handle)
-			results[1] = transmute(u64)iommu_device_facts(regions[region].requester, regions[region].iommu_group)
+			results[1] = transmute(u64) iommu_device_facts(regions[region].requester, regions[region].iommu_group)
 			results[2] = u64(regions[region].iommu_group)
 			// A function behind a conventional bridge that the check of its
 			// group did not count ends the domain of the group.
@@ -951,12 +964,14 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			return .Succeeded
 		case .Message:
 			message := u32(INTERRUPT_CAPACITY)
-			for candidate in u32(INTERRUPT_LINES) ..< INTERRUPT_CAPACITY {
+
+			for candidate in u32(INTERRUPT_LINES)..<INTERRUPT_CAPACITY {
 				if interrupt_references[candidate] == 0 {
 					message = candidate
 					break
 				}
 			}
+
 			if message == INTERRUPT_CAPACITY {
 				return .Callee_Busy
 			}
@@ -993,8 +1008,8 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				return .Argument_Refused
 			}
 			report := op.System_Report {
-				time          = intrinsics.atomic_load(&time_milliseconds),
-				page_count    = frame_count,
+				time       = intrinsics.atomic_load(&time_milliseconds),
+				page_count = frame_count,
 				process_slots = u64(process_capacity),
 				processors    = u64(processor_count),
 				locks         = lock_counts_sum(),
@@ -1006,16 +1021,19 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			report.free_runs_2m, report.free_runs_1g, report.fallback_2m, report.fallback_1g = frame_runs_report_counts(&frame_runs_table)
 			report.budget_pages = machine_total_pages - budget_page_nodes[ROOT_BUDGET].sub_used
 			lock_free(&frame_lock, .Frame)
+
 			for cpu in processors[:processor_count] {
-				report.entries += intrinsics.volatile_load(&cpu.entries)
+				report.entries    += intrinsics.volatile_load(&cpu.entries)
 				report.interrupts += intrinsics.volatile_load(&cpu.interrupts)
 				report.first_use_faults += intrinsics.volatile_load(&cpu.first_use_faults)
 			}
+
 			for region in regions {
 				if region.page_count != 0 {
 					report.region_count += 1
 				}
 			}
+
 			user_copy_to_process(v[3], &report, size_of(report))
 			results[0] = size_of(op.System_Report)
 		case .Process:
@@ -1026,7 +1044,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			require_control() or_return
 			report: op.Process_Report
 			if v[2] != 0 && v[2] < u64(process_capacity) {
-				about := &processes[v[2]]
+				about       := &processes[v[2]]
 				about_taken := process_lock(u32(v[2]))
 				defer process_unlock(u32(v[2]), about_taken)
 				// A free slot keeps the facts of its last process: the report
@@ -1038,26 +1056,26 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 					lock_take(&frame_lock, .Frame)
 					page_node := budget_page_nodes[about.budget]
 					lock_free(&frame_lock, .Frame)
-					budget_report := budgets[about.budget].amounts
+					budget_report      := budgets[about.budget].amounts
 					budget_report.pages = budget_tree.available_own(&page_node)
 					budget_report.limit_pages = page_node.limit
 					report = {
-						state             = process_state(u32(v[2])),
-						thread_count      = u64(about.thread_count),
-						stop_cause        = u32(about.cause),
-						stop_outcome      = u32(about.outcome),
-						name              = about.name,
-						mapped_pages      = about.mapped_pages,
-						handle_count      = u64(about.handles_held),
-						handles_peak      = u64(about.handles_peak),
-						mapping_count     = u64(about.mappings_held),
-						mappings_peak     = u64(about.mappings_peak),
-						present_pages     = about.table == 0 ? 0 : present_pages(about),
-						process_serial    = u64(about.serial),
-						run_time          = about.run_time,
-						start_time        = about.start_time,
-						entries           = about.entries,
-						budget            = budget_report,
+						state        = process_state(u32(v[2])),
+						thread_count = u64(about.thread_count),
+						stop_cause   = u32(about.cause),
+						stop_outcome = u32(about.outcome),
+						name         = about.name,
+						mapped_pages = about.mapped_pages,
+						handle_count = u64(about.handles_held),
+						handles_peak = u64(about.handles_peak),
+						mapping_count  = u64(about.mappings_held),
+						mappings_peak  = u64(about.mappings_peak),
+						present_pages  = about.table == 0 ?0: present_pages(about),
+						process_serial = u64(about.serial),
+						run_time       = about.run_time,
+						start_time     = about.start_time,
+						entries        = about.entries,
+						budget         = budget_report,
 						budget_peak_pages = page_node.peak_used,
 						parent_slot       = about.parent_slot,
 						parent_serial     = about.parent_serial,
@@ -1100,23 +1118,23 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			if v[2] < u64(processor_count) {
 				cpu := processors[v[2]]
 				report.busy_time = cpu.busy_time
-				report.apic_id = u64(cpu.apic_id)
+				report.apic_id   = u64(cpu.apic_id)
 				// Counts that the processor writes alone, and the queue length:
 				// read with no lock, each one whole.
-				report.queued = intrinsics.atomic_load(&run_queues[cpu.index].count)
-				report.picks = intrinsics.volatile_load(&cpu.picks)
+				report.queued      = intrinsics.atomic_load(&run_queues[cpu.index].count)
+				report.picks       = intrinsics.volatile_load(&cpu.picks)
 				report.preemptions = intrinsics.volatile_load(&cpu.preemptions)
-				report.moves = intrinsics.volatile_load(&cpu.moves)
+				report.moves       = intrinsics.volatile_load(&cpu.moves)
 				report.pick_cycles = intrinsics.volatile_load(&cpu.pick_cycles)
 				report.interrupt_preemptions = intrinsics.volatile_load(&cpu.interrupt_preemptions)
-				report.preempt_cycles = intrinsics.volatile_load(&cpu.preempt_cycles)
-				report.cache_frames = u64(intrinsics.volatile_load(&cpu.frame_cache.count))
+				report.preempt_cycles        = intrinsics.volatile_load(&cpu.preempt_cycles)
+				report.cache_frames        = u64(intrinsics.volatile_load(&cpu.frame_cache.count))
 				report.cache_batches_taken = intrinsics.volatile_load(&cpu.frame_cache.batches_taken)
 				report.cache_batches_given = intrinsics.volatile_load(&cpu.frame_cache.batches_given)
-				report.cache_drains = intrinsics.volatile_load(&cpu.frame_cache.drains)
+				report.cache_drains        = intrinsics.volatile_load(&cpu.frame_cache.drains)
 				if cpu.current != 0 {
 					report.process = u64(threads[cpu.current].process)
-					report.same = u64(processes[report.process].table == process.table)
+					report.same    = u64(processes[report.process].table == process.table)
 				}
 			}
 			user_copy_to_process(v[3], &report, size_of(report))
@@ -1162,7 +1180,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		return .Succeeded
 
 	case .Memory_Physical:
-		_ = handle_find(process, v[0], .Machine, {.Physical}) or_return
+		_     = handle_find(process, v[0], .Machine, {.Physical}) or_return
 		slot := handle_find(process, v[1], .Memory, {.Read}) or_return
 		// The call of a device service declares the object to its devices,
 		// which write it only when this handle can, and gives the address
@@ -1172,7 +1190,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 
 	case .Memory_Commit:
 		memory := handle_find(process, v[0], .Memory, {.Write}) or_return
-		flags := transmute(op.Commit_Flags)v[4]
+		flags  := transmute(op.Commit_Flags) v[4]
 		if v[3] == 0 || v[3] > op.RANGE_TABLE_CAPACITY || v[4] & ~op.COMMIT_FLAGS_KNOWN != 0 || !op.commit_flags_valid(flags) {
 			return .Argument_Refused
 		}
@@ -1182,7 +1200,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		// Reclaimable, and Pin read no budget handle.
 		if needs_budget {
 			budget := handle_find(process, v[1], .Budget) or_return
-			if budget.rights & {.Commit, .Spend} == {} {
+			if budget.rights & { .Commit, .Spend } == {} {
 				return .Grant_Or_Right_Missing
 			}
 			if budget.object != intrinsics.atomic_load(&regions[memory.object].budget) {
@@ -1195,9 +1213,11 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		table := &processor_self().range_table
 		user_copy_from_process(table, v[2], v[3] * size_of(op.Page_Range))
 		counts: [op.RANGE_TABLE_CAPACITY]u64
+
 		for range, index in table[:v[3]] {
 			counts[index] = range.page_count
 		}
+
 		if table_pages(counts[:v[3]]) > op.RANGE_TABLE_PAGE_LIMIT {
 			return .Argument_Refused
 		}
@@ -1210,7 +1230,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if v[1] == 0 || v[1] > op.RANGE_TABLE_CAPACITY || v[2] & ~op.PROTECT_FLAGS_KNOWN != 0 {
 			return .Argument_Refused
 		}
-		flags := transmute(op.Map_Flags)v[2]
+		flags := transmute(op.Map_Flags) v[2]
 		if !user_range(process, v[0], v[1] * size_of(op.Address_Range), false) {
 			return .Argument_Refused
 		}
@@ -1227,7 +1247,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if to != process && (to.state != .Created || to.thread_count != 0) {
 			return .Wrong_State
 		}
-		changed := memory_protect(to, ranges, flags) or_return
+		changed   := memory_protect(to, ranges, flags) or_return
 		results[0] = changed
 		return .Succeeded
 
@@ -1273,9 +1293,9 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				return .Succeeded
 			}
 			waiter.fault_waits = false
-			fault_frame := waiter.frame
-			fault_frame.rip = waiter.fault_instruction
-			fault_frame.rbp = waiter.fault_frame_pointer
+			fault_frame       := waiter.frame
+			fault_frame.rip    = waiter.fault_instruction
+			fault_frame.rbp    = waiter.fault_frame_pointer
 			process_stop(process_index, process_fault_report(process_index, &fault_frame, waiter.fault_address), .None)
 			return .Succeeded
 		}
@@ -1295,7 +1315,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			case .Set:
 				debug_handler := index
 				if v[0] != 0 {
-					slot := handle_find(process, v[0], .Thread, {.Control}) or_return
+					slot         := handle_find(process, v[0], .Thread, {.Control}) or_return
 					debug_handler = slot.object
 				}
 				return debug_handler_set(process_index, debug_handler, debugged.object, debugger_kinds)
@@ -1318,7 +1338,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		}
 		handler := index
 		if v[0] != 0 {
-			slot := handle_find(process, v[0], .Thread, {.Control}) or_return
+			slot   := handle_find(process, v[0], .Thread, {.Control}) or_return
 			handler = slot.object
 		}
 		return fault_handler_set(process_index, handler, kinds)
@@ -1344,7 +1364,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		// with the bit removed runs once, under the same locks
 		// (src/md/features/kernel_error_details.md).
 		if command.kind & op.COMMAND_NAMES_ERROR_DETAILS != 0 {
-			named := command
+			named       := command
 			named.kind &~= op.COMMAND_NAMES_ERROR_DETAILS
 			if operation, known := enum_word.member_of_word(op.Operation, u64(named.kind)); known && op.command_takes_error_details(operation) {
 				return execute(index, named, results)
@@ -1359,7 +1379,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 // with and without debug information (src/md/infrastructure/debug_information_and_code.md).
 @(private = "file")
 memory_read_operation :: #force_no_inline proc "contextless" (process: ^Process, v: [7]u64, results: ^[7]u64) -> Operation_Outcome {
-	slot := handle_find(process, v[0], .Memory, {.Read}) or_return
+	slot   := handle_find(process, v[0], .Memory, {.Read}) or_return
 	region := &regions[slot.object]
 	offset, address, length := v[1], v[2], v[3]
 	if op.memory_read_arguments_outcome(offset, length, region.page_count, region.device) != .Succeeded {
@@ -1370,6 +1390,7 @@ memory_read_operation :: #force_no_inline proc "contextless" (process: ^Process,
 	if !user_range(process, address, length, true) {
 		return .Argument_Refused
 	}
+
 	// A copy into a mapping of the same object would write the pages
 	// that it reads.
 	for &mapping in process.mappings {
@@ -1377,6 +1398,7 @@ memory_read_operation :: #force_no_inline proc "contextless" (process: ^Process,
 			return .Argument_Refused
 		}
 	}
+
 	if length == 0 {
 		return .Succeeded
 	}
@@ -1386,26 +1408,30 @@ memory_read_operation :: #force_no_inline proc "contextless" (process: ^Process,
 		results[0] = length
 		return .Succeeded
 	}
+
 	// A committed page with no frame yet gets its zero frame, as a read
 	// through a mapping would. A page keeps a frame that it has: a
 	// decommit needs the object alone in its process, and this handle
 	// names it.
-	for page in first_page ..< end_page {
+	for page in first_page..<end_page {
 		if region_frame(region, page, true) == 0 {
 			return .Wrong_State
 		}
 	}
+
 	// The marks and the commits of the pages change under the lock of the
 	// object: each page is checked under it before the first byte, so a
 	// refusal writes nothing.
 	lock_take(&region_locks[slot.object], .Region)
-	for page in first_page ..< end_page {
+
+	for page in first_page..<end_page {
 		value := intrinsics.atomic_load(region_slot(region, page))
 		if value & PAGE_ADDRESS == 0 || !page_committed(region, value) || value & SLOT_NO_ACCESS != 0 {
 			lock_free(&region_locks[slot.object], .Region)
 			return .Wrong_State
 		}
 	}
+
 	// The copy runs with the lock of the object free, so a first use of
 	// a page by another processor does not wait for a copy of 1 MiB. No
 	// frame that the check saw can leave the object meanwhile: the
@@ -1419,14 +1445,16 @@ memory_read_operation :: #force_no_inline proc "contextless" (process: ^Process,
 	// of the check, as a read that came just before the mark.
 	lock_free(&region_locks[slot.object], .Region)
 	copied: u64
+
 	for copied < length {
-		place := offset + copied
+		place        := offset + copied
 		page, within := place / PAGE_SIZE, place % PAGE_SIZE
-		part := min(PAGE_SIZE - within, length - copied)
-		frame := intrinsics.atomic_load(region_slot(region, page)) & PAGE_ADDRESS
+		part         := min(PAGE_SIZE - within, length - copied)
+		frame        := intrinsics.atomic_load(region_slot(region, page)) & PAGE_ADDRESS
 		user_copy_to_process(address + copied, direct(frame + within, u8), part)
 		copied += part
 	}
+
 	results[0] = copied
 	return .Succeeded
 }

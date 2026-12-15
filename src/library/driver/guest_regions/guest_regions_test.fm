@@ -15,8 +15,9 @@ region_sizes :: proc(t: ^testing.T) {
 	testing.expect_value(t, region_bytes(64 * 1024 * 1024), REGION_BYTES_LEAST)
 	testing.expect_value(t, region_bytes(REGIONS_MOST * REGION_BYTES_LEAST), REGION_BYTES_LEAST)
 	testing.expect_value(t, region_bytes(REGIONS_MOST * REGION_BYTES_LEAST + 1), 2 * REGION_BYTES_LEAST)
+
 	for pages in (u64.[16, 16_384, 32_768, 65_535, 65_536]) {
-		bytes := pages * 4096
+		bytes  := pages * 4096
 		region := region_bytes(bytes)
 		testing.expect(t, region % REGION_BYTES_LEAST == 0)
 		testing.expect(t, (bytes + region - 1) / region <= REGIONS_MOST, "%v pages make at most %v regions")
@@ -28,10 +29,12 @@ region_sizes :: proc(t: ^testing.T) {
 @(test)
 kernel_staging_refuses_counts_past_memory :: proc(t: ^testing.T) {
 	memory := u64(64 * 1024 * 1024)
+
 	for count in (u64.[0, max(u64), max(u64) - 10, max(u64) - 4095, memory, memory - 1, memory + 1]) {
 		staging, fits := kernel_staging_bytes(count, memory)
 		testing.expect(t, !fits && staging == 0, "the count %v is refused")
 	}
+
 	_, empty_fits := kernel_staging_bytes(1, 0)
 	testing.expect(t, !empty_fits)
 	staging, fits := kernel_staging_bytes(1, memory)

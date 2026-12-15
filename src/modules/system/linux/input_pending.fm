@@ -28,10 +28,12 @@ pending_push :: proc "contextless" (pending: ^Pending_Input, bytes: []u8) -> boo
 	if len(bytes) > pending_room(pending) {
 		return false
 	}
+
 	for value in bytes {
 		pending.bytes[(pending.first + pending.count) % PENDING_INPUT_BYTES] = value
 		pending.count += 1
 	}
+
 	return true
 }
 
@@ -43,14 +45,15 @@ Input_Taker :: #type proc "contextless" (machine: ^guest_os.Linux_Machine, bytes
 // in a second run.
 pending_feed :: proc "contextless" (pending: ^Pending_Input, machine: ^guest_os.Linux_Machine, take: Input_Taker = guest_os.linux_machine_console_input) -> (moved: int) {
 	for pending.count > 0 {
-		run := min(pending.count, PENDING_INPUT_BYTES - pending.first)
+		run   := min(pending.count, PENDING_INPUT_BYTES - pending.first)
 		taken := clamp(take(machine, pending.bytes[pending.first:][:run]), 0, run)
-		pending.first = (pending.first + taken) % PENDING_INPUT_BYTES
+		pending.first  = (pending.first + taken) % PENDING_INPUT_BYTES
 		pending.count -= taken
-		moved += taken
+		moved         += taken
 		if taken < run {
 			break
 		}
 	}
+
 	return moved
 }

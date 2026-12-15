@@ -17,12 +17,15 @@ data :: proc "contextless" (result: ^bootscreen.Data, machine: system.Handle) {
 	}
 	inspect(machine, .Boot, 0, &result.boot)
 	inspect(machine, .System, 0, &result.machine)
+
 	for &processor, index in result.processors[:min(result.machine.processors, bootscreen.PROCESSOR_ROWS)] {
 		inspect(machine, .Processor, u64(index), &processor)
 	}
+
 	result.process_count = 0
 	result.process_total = 0
-	for slot in 1 ..< result.machine.process_slots {
+
+	for slot in 1..<result.machine.process_slots {
 		report: op.Process_Report
 		inspect(machine, .Process, slot, &report)
 		if report.state == .None {
@@ -34,6 +37,7 @@ data :: proc "contextless" (result: ^bootscreen.Data, machine: system.Handle) {
 			result.process_count += 1
 		}
 	}
+
 	if result.processor_name[0] == 0 {
 		result.processor_name = bootscreen.processor_name()
 	}

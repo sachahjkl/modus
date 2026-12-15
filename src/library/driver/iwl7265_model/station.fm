@@ -14,27 +14,27 @@ station_request :: proc "contextless" (m: ^Adapter, command: iwl7265.Radio_Comma
 	case .Empty, .Station: return false
 	case .Queues:
 		if command != .Add_Channel || len(data) != 36 ||
-		   !same(data[:16], []u8{0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0}) ||
-		   !same(data[16:], []u8{0,36,0,0,3,0,0,0,6,0x14,0,0,0,0,0,0,0,0,0,0}) do return false
+		!same(data[:16], []u8 {0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) ||
+		!same(data[16:], []u8 {0, 36, 0, 0, 3, 0, 0, 0, 6, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) do return false
 		m.channel = data[17]
 	case .Channel:
 		if command != .Add_Mac || len(data) != 148 ||
-		   !same(data[:16], []u8{0,0,0,0,1,0,0,0,5,0,0,0,0,0,0,0}) ||
-		   !same(data[16:32], []u8{2,0x11,0x22,0x33,0x44,0x55,0,0,2,0,0,0,0,2,0,0}) ||
-		   byte_order.read_u32_little_endian(data, 32) != 0 ||
-		   byte_order.read_u32_little_endian(data, 36) != 0x15 ||
-		   byte_order.read_u32_little_endian(data, 52) != 0x44 ||
-		   byte_order.read_u32_little_endian(data, 100) != 0 ||
-		   byte_order.read_u32_little_endian(data, 116) != 100 ||
-		   byte_order.read_u32_little_endian(data, 132) != 10 do return false
+		!same(data[:16], []u8 {0, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0}) ||
+		!same(data[16:32], []u8 {2, 0x11, 0x22, 0x33, 0x44, 0x55, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0}) ||
+		byte_order.read_u32_little_endian(data, 32) != 0 ||
+		byte_order.read_u32_little_endian(data, 36) != 0x15 ||
+		byte_order.read_u32_little_endian(data, 52) != 0x44 ||
+		byte_order.read_u32_little_endian(data, 100) != 0 ||
+		byte_order.read_u32_little_endian(data, 116) != 100 ||
+		byte_order.read_u32_little_endian(data, 132) != 10 do return false
 	case .Mac:
-		if command != .Bind_Mac || !same(data, []u8{0,0,0,0,1,0,0,0,0,0,0,0,
-		   255,255,255,255,255,255,255,255,0,0,0,0}) do return false
+		if command != .Bind_Mac || !same(data, []u8 { 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+				255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0}) do return false
 	case .Bound:
 		if command != .Add_Station || len(data) != 44 ||
-		   !same(data[:20], []u8{0,0,255,255,0,0,0,0,2,0,0,0,0,2,0,0,0,0,0,0}) ||
-		   byte_order.read_u32_little_endian(data, 24) != 0x3c020000 ||
-		   byte_order.read_u32_little_endian(data, 40) != 32 do return false
+		!same(data[:20], []u8 {0, 0, 255, 255, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0}) ||
+		byte_order.read_u32_little_endian(data, 24) != 0x3c020000 ||
+		byte_order.read_u32_little_endian(data, 40) != 32 do return false
 		m.station = data[16]
 	}
 	return true
@@ -66,7 +66,7 @@ station_response :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
 	case .Bound:
 		if m.fault == .Short_Station do return p[:7]
 		if m.fault != .Station_Refused {
-			p[4] = 1
+			p[4]    = 1
 			m.setup = .Station
 			m.report.configured_channel, m.report.configured_station = m.channel, m.station
 		}

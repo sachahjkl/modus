@@ -11,7 +11,8 @@ install_keys :: proc "contextless" (s: ^Radio_Session, keys: ^wpa2.Session_Keys)
 	command: [64]u8
 	defer { #secure command = {} }
 	command[0] = s.management.station
-	for slot in 0 ..< 2 {
+
+	for slot in 0..<2 {
 		command[1] = u8(slot)
 		// CCM and key mapping. The GTK also uses key ID one and multicast.
 		command[2] = 0x0a
@@ -26,6 +27,7 @@ install_keys :: proc "contextless" (s: ^Radio_Session, keys: ^wpa2.Session_Keys)
 		clear_command_body(&s.tx)
 		if len(reply) != 4 || byte_order.read_u32_little_endian(reply, 0) != 1 do return .Key_Installation
 	}
+
 	return .None
 }
 
@@ -33,8 +35,8 @@ install_keys :: proc "contextless" (s: ^Radio_Session, keys: ^wpa2.Session_Keys)
 // and one MSDU. The controller adds the MIC after reading the descriptor.
 send_protected :: proc "contextless" (s: ^Radio_Session, destination: [6]u8, msdu: []u8, receiver: Downlink_Receiver) -> Init_Refusal {
 	if s == nil || s.state != .Associated || !s.selected.wpa2 || s.next_packet == 0 ||
-	   s.next_packet >= 1 << 48 || destination == ([6]u8{}) ||
-	   len(msdu) == 0 || len(msdu) > 2304 || receiver.deliver == nil do return .Configuration
+	s.next_packet >= 1 << 48 || destination == ([6]u8 {}) ||
+	len(msdu) == 0 || len(msdu) > 2304 || receiver.deliver == nil do return .Configuration
 	frame: [32 + 2304]u8
 	defer { #secure frame = {} }
 	frame[0], frame[1] = 8, 0x41
@@ -48,10 +50,10 @@ send_protected :: proc "contextless" (s: ^Radio_Session, destination: [6]u8, msd
 	copy(frame[32:], msdu)
 	// Reserve the number before publishing DMA. A lost completion must
 	// never allow a second encryption under the same key and nonce.
-	s.state = .Transmitting
+	s.state        = .Transmitting
 	s.next_packet += 1
-	start := s.clock.now(s.clock.user)
-	issue := Init_Refusal.Radio_Disabled
+	start         := s.clock.now(s.clock.user)
+	issue         := Init_Refusal.Radio_Disabled
 	if radio_enabled(s) {
 		issue = .Transmit
 		if management_submit(s, frame[:32 + len(msdu)], &s.keys.pairwise) {

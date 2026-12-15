@@ -40,11 +40,13 @@ op :: #import "modus:contract/operation"
 // until the time is end or the count is limit (0: no limit).
 entries :: proc "contextless" (memory: system.Handle, end, limit: u64) -> (count: u64) {
 	for system.time() < end && (limit == 0 || count < limit) {
-		for _ in 0 ..< 64 {
+		for _ in 0..<64 {
 			system.call(.Memory_Size, u64(memory))
 		}
+
 		count += 64
 	}
+
 	return count
 }
 
@@ -61,9 +63,11 @@ fault_round :: proc "contextless" () -> u64 {
 	if map_status != .Succeeded {
 		return 0
 	}
+
 	for &page in ([^][system.PAGE_SIZE]u8)(address)[:lockers.FAULT_PAGES] {
 		intrinsics.volatile_store(&page[0], 1)
 	}
+
 	system.memory_unmap(address)
 	return lockers.FAULT_PAGES
 }
@@ -74,28 +78,31 @@ faults :: proc "contextless" (end, limit: u64) -> (count: u64) {
 	for system.time() < end && (limit == 0 || count < limit) {
 		count += fault_round()
 	}
+
 	return count
 }
 
-spin :: proc "c" (parameter: rawptr) -> ! {
+spin :: proc "c" (parameter: rawptr) -> !{
 	for {
 		intrinsics.cpu_relax()
 	}
 }
 
-brief :: proc "c" (parameter: rawptr) -> ! {
+brief :: proc "c" (parameter: rawptr) -> !{
 	system.thread_stop()
 }
 
 // churn is the role of a locker in the stress case (lockers.ROLE_CHURN).
-churn :: proc "contextless" (stop_after: u64, peer: system.Handle) -> ! {
-	start := system.time()
+churn :: proc "contextless" (stop_after: u64, peer: system.Handle) -> !{
+	start      := system.time()
 	stop_after := stop_after
 	spinners: [2]system.Thread
+
 	for &spinner in spinners {
 		spinner, _ = system.thread_start(spin, nil)
 	}
-	for round := 0; ; round += 1 {
+
+	for round := 0;; round += 1 {
 		if stop_after != 0 && system.time() >= start + stop_after {
 			if peer == 0 {
 				system.stop(.Done)
@@ -123,7 +130,7 @@ churn :: proc "contextless" (stop_after: u64, peer: system.Handle) -> ! {
 // wait_room_role is the role of a locker in the case of the wait room
 // (lockers.ROLE_WAIT_ROOM). The status of the room is the count of the
 // slot, for `locks` to check.
-wait_room_role :: proc "contextless" (ctx: ^system.Context) -> ! {
+wait_room_role :: proc "contextless" (ctx: ^system.Context) -> !{
 	address, status := system.memory_map(ctx.handles[lockers.GRANT_BOARD])
 	if status != .Succeeded {
 		system.stop(.Failed)
@@ -140,11 +147,13 @@ wait_room_role :: proc "contextless" (ctx: ^system.Context) -> ! {
 	// stop of the process.
 	waited: [lockers.ROOM_WAITED]u32
 	words: [lockers.ROOM_WAITED]op.Word
+
 	for &word, index in words {
 		word = {address = u64(uintptr(&waited[index])), value = 0}
 	}
+
 	for {
-		commands := [1]ring.Record{{kind = u32(op.Operation.Word_Wait), values = {0 = u64(uintptr(&words[0])), 1 = len(words)}}}
+		commands := [1]ring.Record {{kind = u32(op.Operation.Word_Wait), values = {0 = u64(uintptr(&words[0])), 1 = len(words)}}}
 		completions: [1]ring.Record
 		system.commands_call(commands[:], completions[:], system.WAIT_FOREVER)
 	}
@@ -156,9 +165,9 @@ untouched_word: ^u32
 
 // untouched_waiter waits on the word of a page that no instruction of this
 // process touched, until a wake or the hang bound, and counts the end.
-untouched_waiter :: proc "c" (parameter: rawptr) -> ! {
-	words := [1]op.Word{{address = u64(uintptr(untouched_word)), value = 0}}
-	commands := [1]ring.Record{{kind = u32(op.Operation.Word_Wait), values = {0 = u64(uintptr(&words[0])), 1 = 1}}}
+untouched_waiter :: proc "c" (parameter: rawptr) -> !{
+	words    := [1]op.Word {{address = u64(uintptr(untouched_word)), value = 0}}
+	commands := [1]ring.Record {{kind = u32(op.Operation.Word_Wait), values = {0 = u64(uintptr(&words[0])), 1 = 1}}}
 	completions: [1]ring.Record
 	system.commands_call(commands[:], completions[:], system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
 	intrinsics.atomic_add(&untouched_slot.count, 1)
@@ -167,7 +176,7 @@ untouched_waiter :: proc "c" (parameter: rawptr) -> ! {
 
 // untouched_role is the role of a locker in the case of the untouched page
 // (lockers.ROLE_UNTOUCHED_WAIT).
-untouched_role :: proc "contextless" (ctx: ^system.Context) -> ! {
+untouched_role :: proc "contextless" (ctx: ^system.Context) -> !{
 	board, board_status := system.memory_map(ctx.handles[lockers.GRANT_BOARD])
 	index := ctx.values[lockers.VALUE_INDEX]
 	memory, memory_status := system.memory_create(1)
@@ -186,6 +195,7 @@ untouched_role :: proc "contextless" (ctx: ^system.Context) -> ! {
 	}
 	if ctx.values[lockers.VALUE_WAKES] != 0 {
 		deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 		for system.time() < deadline {
 			if woken := system.word_wake(untouched_word, system.WAKE_ALL); woken != 0 {
 				untouched_slot.entries = woken
@@ -196,6 +206,7 @@ untouched_role :: proc "contextless" (ctx: ^system.Context) -> ! {
 	}
 	intrinsics.atomic_add(&untouched_slot.done, 1)
 	system.word_wake(&untouched_slot.done, system.WAKE_ALL)
+
 	for {
 		system.word_wait(&untouched_slot.command, intrinsics.atomic_load(&untouched_slot.command))
 	}
@@ -206,13 +217,13 @@ unmap_waiter_ended: u32
 
 // The waiter of the role of the unmap: it waits on its word until the hang
 // bound, and says if the wait ended before.
-unmap_waiter :: proc "c" (parameter: rawptr) -> ! {
+unmap_waiter :: proc "c" (parameter: rawptr) -> !{
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
-	words := [1]op.Word{{address = u64(uintptr(untouched_word)), value = 0}}
-	commands := [1]ring.Record{{kind = u32(op.Operation.Word_Wait), values = {0 = u64(uintptr(&words[0])), 1 = 1}}}
+	words    := [1]op.Word {{address = u64(uintptr(untouched_word)), value = 0}}
+	commands := [1]ring.Record {{kind = u32(op.Operation.Word_Wait), values = {0 = u64(uintptr(&words[0])), 1 = 1}}}
 	completions: [1]ring.Record
 	now, _ := system.commands_call(commands[:], completions[:], deadline)
-	untouched_slot.limit = now < deadline ? 1 : 0
+	untouched_slot.limit = now < deadline ?1: 0
 	intrinsics.atomic_store(&unmap_waiter_ended, 1)
 	system.word_wake(&unmap_waiter_ended, system.WAKE_ALL)
 	system.thread_stop()
@@ -220,7 +231,7 @@ unmap_waiter :: proc "c" (parameter: rawptr) -> ! {
 
 // unmap_role is the role of a locker in the case of the unmap
 // (lockers.ROLE_UNMAP_WAIT).
-unmap_role :: proc "contextless" (ctx: ^system.Context) -> ! {
+unmap_role :: proc "contextless" (ctx: ^system.Context) -> !{
 	board, board_status := system.memory_map(ctx.handles[lockers.GRANT_BOARD])
 	index := ctx.values[lockers.VALUE_INDEX]
 	memory, memory_status := system.memory_create(1)
@@ -240,6 +251,7 @@ unmap_role :: proc "contextless" (ctx: ^system.Context) -> ! {
 		system.stop(.Failed)
 	}
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for system.time() < deadline {
 		states, _ := system.call(.Thread_State, u64(waiter.handle))
 		if op.Process_State(states[0]) == .Waiting {
@@ -247,23 +259,27 @@ unmap_role :: proc "contextless" (ctx: ^system.Context) -> ! {
 		}
 		system.sleep(system.time() + 1)
 	}
+
 	system.memory_unmap(page)
 	system.close(memory)
+
 	for intrinsics.atomic_load(&unmap_waiter_ended) == 0 && system.time() < deadline {
 		system.word_wait(&unmap_waiter_ended, 0, deadline)
 	}
+
 	intrinsics.atomic_add(&untouched_slot.done, 1)
 	system.word_wake(&untouched_slot.done, system.WAKE_ALL)
+
 	for {
 		system.word_wait(&untouched_slot.command, intrinsics.atomic_load(&untouched_slot.command))
 	}
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	role, role_ok := enum_word.member_of_word(lockers.Role, ctx.values[lockers.VALUE_ROLE])
 	if !role_ok {
-		system.log_fact(.Info, Role_Word_Unknown{role_word = ctx.values[lockers.VALUE_ROLE]})
+		system.log_fact(.Info, Role_Word_Unknown {role_word = ctx.values[lockers.VALUE_ROLE]})
 		system.stop(.Refused)
 	}
 	switch role {
@@ -280,10 +296,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	address, status := system.memory_map(ctx.handles[lockers.GRANT_BOARD])
 	index := ctx.values[lockers.VALUE_INDEX]
 	if status != .Succeeded || index >= lockers.LOCKER_CAPACITY {
-		system.log_fact(.Info, Slot_Past_Board{slot = index})
+		system.log_fact(.Info, Slot_Past_Board {slot = index})
 		system.stop(.Failed)
 	}
-	slot := &(^lockers.Board)(address).slots[index]
+	slot   := &(^lockers.Board)(address).slots[index]
 	own, _ := system.memory_create(1)
 	// The page tables of the range of the measure: the budget pays for
 	// them now, and each later page returns to the budget.
@@ -295,6 +311,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
 		command := intrinsics.atomic_load(&slot.command)
 		if command == seen {
@@ -306,17 +323,19 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// refused with a line and a stop, never read as a mode.
 		mode, mode_ok := enum_word.member_of_word(lockers.Mode, u64(slot.mode))
 		if !mode_ok {
-			system.log_fact(.Info, Mode_Word_Unknown{mode_word = u64(slot.mode)})
+			system.log_fact(.Info, Mode_Word_Unknown {mode_word = u64(slot.mode)})
 			system.stop(.Refused)
 		}
-		start := slot.start
-		end := slot.end
-		limit := slot.limit
+		start     := slot.start
+		end       := slot.end
+		limit     := slot.limit
 		before, _ := system.budget_read()
-		entered := system.kernel_entries()
+		entered   := system.kernel_entries()
+
 		for system.time() < start {
 			intrinsics.cpu_relax()
 		}
+
 		count: u64
 		switch mode {
 		case .Wait:
@@ -333,11 +352,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 			}
 		}
-		after, _ := system.budget_read()
-		slot.count = count
+		after, _    := system.budget_read()
+		slot.count   = count
 		slot.entries = system.kernel_entries() - entered
 		slot.budget_before = before.pages
-		slot.budget_after = after.pages
+		slot.budget_after  = after.pages
 		intrinsics.atomic_add(&slot.done, 1)
 		system.word_wake(&slot.done, system.WAKE_ALL)
 	}

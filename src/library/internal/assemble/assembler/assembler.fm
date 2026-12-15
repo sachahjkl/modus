@@ -60,15 +60,15 @@ Section :: enum u8 {
 // What is wrong with a text. The values are fixed: a test and a caller name
 // the member, and the module `assemble` writes the number on its log.
 Refusal :: enum u32 {
-	None                   = 0, // The text is assembled.
-	Text_Empty             = 1, // The text has no byte.
-	Text_Too_Long          = 2, // The text has more than TEXT_BYTES_MOST bytes. value: its bytes. The place is the first byte of the text.
-	Line_Too_Long          = 3, // A line has more than LINE_BYTES_MOST bytes. value: its bytes.
-	Character_Not_Valid    = 4, // A control byte other than a tab, or a byte past ASCII outside a comment. value: the byte.
-	Mnemonic_Unknown       = 5, // The first word of a statement is no instruction of the subset and no directive.
-	Register_Unknown       = 6, // A word after `%` names no register.
-	Operand_Not_Valid      = 7, // An operand that the syntax does not read: no `)`, invalid scale, `%rsp` as index, an absolute address, `%rip` alone.
-	Operand_Count_Wrong    = 8, // The instruction takes another count of operands. value: the count given.
+	None       = 0, // The text is assembled.
+	Text_Empty = 1, // The text has no byte.
+	Text_Too_Long       = 2, // The text has more than TEXT_BYTES_MOST bytes. value: its bytes. The place is the first byte of the text.
+	Line_Too_Long       = 3, // A line has more than LINE_BYTES_MOST bytes. value: its bytes.
+	Character_Not_Valid = 4, // A control byte other than a tab, or a byte past ASCII outside a comment. value: the byte.
+	Mnemonic_Unknown    = 5, // The first word of a statement is no instruction of the subset and no directive.
+	Register_Unknown    = 6, // A word after `%` names no register.
+	Operand_Not_Valid   = 7, // An operand that the syntax does not read: no `)`, invalid scale, `%rsp` as index, an absolute address, `%rip` alone.
+	Operand_Count_Wrong = 8, // The instruction takes another count of operands. value: the count given.
 	Operand_Form_Not_Valid = 9, // The instruction has no form with these kinds of operands: memory to memory, `push` of memory, `lea` of a register.
 	Operand_Size_Wrong     = 10, // Two sizes disagree (a suffix and a register, two registers), or the form has no such size (`push %eax`).
 	Operand_Size_Unknown   = 11, // No register and no suffix gives the size: `mov $1, (%rax)`.
@@ -84,20 +84,20 @@ Refusal :: enum u32 {
 	Section_Past_Capacity  = 21, // A section passes the bytes of its buffer in the workspace, or SECTION_EXTENT_MOST of extent. value: the bytes that it would reach.
 	Instruction_In_Data    = 22, // An instruction in the section data, which no processor runs.
 	Directive_Not_Valid    = 23, // A directive with a wrong form: a missing `(`, `:` or `,`, words after its end.
-	Type_Unknown           = 24, // A type of an export that the assembler does not take: parameters Integer and Text, the result Integer.
-	Too_Many_Parameters    = 25, // An export with more than module.PARAMETER_CAPACITY parameters.
-	Export_Twice           = 26, // Two exports have one name.
-	Name_Not_Valid         = 27, // The name of an export or of a parameter is not a name of the module format.
-	Labels_Full            = 28, // More labels than the workspace holds. value: its capacity.
-	References_Full        = 29, // More operands that name a label than the workspace holds. value: its capacity.
-	Exports_Full           = 30, // More exports than the workspace holds. value: its capacity.
-	No_Instruction         = 31, // The text has no byte in the section code.
-	Rebase_Not_In_Data     = 32, // A `quad` names a label in the section code: a loader rebases writable data only.
-	Rebase_Not_Aligned     = 33, // A `quad` that names a label is not on 8 bytes of the section data. value: its offset in the section.
-	Rebases_Full           = 34, // More `quad` values that name a label than the workspace holds. value: its capacity.
-	Address_Out_Of_Range   = 35, // A label with its offset is below 0 or past 2^63 - 1. value: the address with no sign, modulo 2^64.
-	Global_Twice           = 36, // Two units make one name global. value: the line of the first `global`.
-	Alignment_Not_Valid    = 37, // `align` takes a power of two from 1 to ALIGNMENT_MOST. value: the number, at most 2^64.
+	Type_Unknown        = 24, // A type of an export that the assembler does not take: parameters Integer and Text, the result Integer.
+	Too_Many_Parameters = 25, // An export with more than module.PARAMETER_CAPACITY parameters.
+	Export_Twice        = 26, // Two exports have one name.
+	Name_Not_Valid      = 27, // The name of an export or of a parameter is not a name of the module format.
+	Labels_Full         = 28, // More labels than the workspace holds. value: its capacity.
+	References_Full     = 29, // More operands that name a label than the workspace holds. value: its capacity.
+	Exports_Full        = 30, // More exports than the workspace holds. value: its capacity.
+	No_Instruction      = 31, // The text has no byte in the section code.
+	Rebase_Not_In_Data  = 32, // A `quad` names a label in the section code: a loader rebases writable data only.
+	Rebase_Not_Aligned  = 33, // A `quad` that names a label is not on 8 bytes of the section data. value: its offset in the section.
+	Rebases_Full        = 34, // More `quad` values that name a label than the workspace holds. value: its capacity.
+	Address_Out_Of_Range = 35, // A label with its offset is below 0 or past 2^63 - 1. value: the address with no sign, modulo 2^64.
+	Global_Twice         = 36, // Two units make one name global. value: the line of the first `global`.
+	Alignment_Not_Valid  = 37, // `align` takes a power of two from 1 to ALIGNMENT_MOST. value: the number, at most 2^64.
 }
 
 // Where a refusal is in the text: its first byte.
@@ -145,11 +145,11 @@ Reference_Kind :: enum u8 {
 // An operand that names a label: 4 bytes of the code that the assembler
 // writes once each label is placed.
 Reference :: struct {
-	label:           int, // The index of the label.
-	kind:            Reference_Kind,
-	field_offset:    u64, // The 4 bytes, from the start of the code.
+	label:        int, // The index of the label.
+	kind:         Reference_Kind,
+	field_offset: u64, // The 4 bytes, from the start of the code.
 	instruction_end: u64, // The end of the instruction, from the start of the code: the distance counts from there.
-	place:           Place, // The operand.
+	place: Place, // The operand.
 }
 
 // A `quad` that names a label: 8 bytes of the data that hold the address
@@ -163,13 +163,13 @@ Data_Reference :: struct {
 
 // An export as the directive declares it.
 Export_Declaration :: struct {
-	name:            string,
-	parameters:      [module.PARAMETER_CAPACITY]writer.Type,
+	name:       string,
+	parameters: [module.PARAMETER_CAPACITY]writer.Type,
 	parameter_names: [module.PARAMETER_CAPACITY]string,
 	parameter_count: int,
-	result:          writer.Type,
-	unit:            u32, // The unit of the directive: its label is a label of that unit, or a global label.
-	place:           Place, // The name in the directive.
+	result: writer.Type,
+	unit:   u32, // The unit of the directive: its label is a label of that unit, or a global label.
+	place:  Place, // The name in the directive.
 }
 
 // A slot of the table of the names of the labels. A label has one slot
@@ -191,36 +191,36 @@ LOCAL_LABEL_UNIT :: max(u32) - 1
 // the counts first. The parts that `assemble` gives are views of it and of
 // the text: both must stay until the file is written.
 Workspace :: struct {
-	code:            []u8,
-	data:            []u8,
-	extents:         [Section]u64, // The place of the next byte of each section.
-	stored:          [Section]u64, // The bytes of each section in its buffer: the zero bytes after them are not stored.
-	labels:          []Label,
-	label_count:     int,
-	label_slots:     []Label_Slot, // A power of two of slots, LABEL_SLOTS_PER_LABEL for each label.
-	references:      []Reference,
+	code:        []u8,
+	data:        []u8,
+	extents:     [Section]u64, // The place of the next byte of each section.
+	stored:      [Section]u64, // The bytes of each section in its buffer: the zero bytes after them are not stored.
+	labels:      []Label,
+	label_count: int,
+	label_slots: []Label_Slot, // A power of two of slots, LABEL_SLOTS_PER_LABEL for each label.
+	references:  []Reference,
 	reference_count: int,
 	exports:         []Export_Declaration,
 	export_count:    int,
-	data_references:      []Data_Reference,
+	data_references: []Data_Reference,
 	data_reference_count: int,
-	rebases:              []u64, // The memory offset of each data reference, in the order of the data.
+	rebases: []u64, // The memory offset of each data reference, in the order of the data.
 	// The definitions of each digit so far: `Nb` names the last one, `Nf`
 	// the next one.
 	local_label_definitions: [LOCAL_LABEL_DIGITS]u32,
-	unit:            u32, // The unit of the statements from here: each `unit` adds 1.
-	segments:        [2]writer.Segment_Part, // The code, and the data when the text has data.
-	export_parts:    []writer.Export_Part, // One for each export: the parts that the writer takes.
+	unit:         u32, // The unit of the statements from here: each `unit` adds 1.
+	segments:     [2]writer.Segment_Part, // The code, and the data when the text has data.
+	export_parts: []writer.Export_Part, // One for each export: the parts that the writer takes.
 }
 
 // The memory of a workspace with the bounds of the constants above, the
 // scale 0, as one record: a host program and a host test take one.
 Workspace_Memory :: struct {
-	code:            [CODE_BYTES_MOST]u8,
-	data:            [DATA_BYTES_MOST]u8,
-	labels:          [LABEL_CAPACITY]Label,
-	label_slots:     [LABEL_CAPACITY * LABEL_SLOTS_PER_LABEL]Label_Slot,
-	references:      [REFERENCE_CAPACITY]Reference,
+	code:        [CODE_BYTES_MOST]u8,
+	data:        [DATA_BYTES_MOST]u8,
+	labels:      [LABEL_CAPACITY]Label,
+	label_slots: [LABEL_CAPACITY * LABEL_SLOTS_PER_LABEL]Label_Slot,
+	references:  [REFERENCE_CAPACITY]Reference,
 	data_references: [REBASE_CAPACITY]Data_Reference,
 	rebases:         [REBASE_CAPACITY]u64,
 	exports:         [EXPORT_CAPACITY]Export_Declaration,
@@ -233,21 +233,23 @@ Workspace_Memory :: struct {
 // their parts, one for each.
 workspace_make :: proc "contextless" (code: []u8, data: []u8, labels: []Label, label_slots: []Label_Slot, references: []Reference, data_references: []Data_Reference, rebases: []u64, exports: []Export_Declaration, export_parts: []writer.Export_Part) -> Workspace {
 	slot_count := 1
+
 	for slot_count * 2 <= len(label_slots) {
 		slot_count *= 2
 	}
+
 	if len(label_slots) == 0 {
 		slot_count = 0
 	}
-	label_count := min(len(labels), slot_count / LABEL_SLOTS_PER_LABEL)
+	label_count     := min(len(labels), slot_count / LABEL_SLOTS_PER_LABEL)
 	reference_count := min(len(data_references), len(rebases))
-	export_count := min(len(exports), len(export_parts))
+	export_count    := min(len(exports), len(export_parts))
 	return {
-		code            = code,
-		data            = data,
-		labels          = labels[:label_count],
-		label_slots     = label_slots[:slot_count],
-		references      = references,
+		code        = code,
+		data        = data,
+		labels      = labels[:label_count],
+		label_slots = label_slots[:slot_count],
+		references  = references,
 		data_references = data_references[:reference_count],
 		rebases         = rebases[:reference_count],
 		exports         = exports[:export_count],
@@ -295,9 +297,11 @@ workspace_bounds_of_scale :: proc "contextless" (scale: uint) -> Workspace_Bound
 // WORKSPACE_SCALE_MOST.
 workspace_scale_of_text :: proc "contextless" (text_bytes: u64) -> uint {
 	scale: uint
+
 	for scale < WORKSPACE_SCALE_MOST && text_bytes > UNIT_TEXT_BYTES_MOST << scale {
 		scale += 1
 	}
+
 	return scale
 }
 
@@ -319,21 +323,21 @@ Workspace_Layout :: struct {
 @(private)
 workspace_layout :: proc "contextless" (bounds: Workspace_Bounds) -> Workspace_Layout {
 	place :: proc "contextless" (cursor: ^u64, bytes: u64) -> u64 {
-		start := (cursor^ + WORKSPACE_ALIGNMENT - 1) & ~u64(WORKSPACE_ALIGNMENT - 1)
+		start  := (cursor^ + WORKSPACE_ALIGNMENT - 1) & ~u64(WORKSPACE_ALIGNMENT - 1)
 		cursor^ = start + bytes
 		return start
 	}
 	layout: Workspace_Layout
 	cursor: u64
-	layout.labels = place(&cursor, bounds.labels * size_of(Label))
+	layout.labels      = place(&cursor, bounds.labels * size_of(Label))
 	layout.label_slots = place(&cursor, bounds.labels * LABEL_SLOTS_PER_LABEL * size_of(Label_Slot))
-	layout.references = place(&cursor, bounds.references * size_of(Reference))
+	layout.references  = place(&cursor, bounds.references * size_of(Reference))
 	layout.data_references = place(&cursor, bounds.rebases * size_of(Data_Reference))
-	layout.rebases = place(&cursor, bounds.rebases * size_of(u64))
-	layout.exports = place(&cursor, bounds.exports * size_of(Export_Declaration))
-	layout.export_parts = place(&cursor, bounds.exports * size_of(writer.Export_Part))
-	layout.code = place(&cursor, bounds.code_bytes)
-	layout.data = place(&cursor, bounds.data_bytes)
+	layout.rebases         = place(&cursor, bounds.rebases * size_of(u64))
+	layout.exports         = place(&cursor, bounds.exports * size_of(Export_Declaration))
+	layout.export_parts    = place(&cursor, bounds.exports * size_of(writer.Export_Part))
+	layout.code  = place(&cursor, bounds.code_bytes)
+	layout.data  = place(&cursor, bounds.data_bytes)
 	layout.total = cursor
 	return layout
 }
@@ -399,7 +403,7 @@ workspace_scale_after :: proc "contextless" (record: Refusal_Record, scale: uint
 #assert(CODE_BYTES_MOST == DATA_BYTES_MOST)
 
 // The refusals of a bound of the workspace.
-CAPACITY_REFUSALS :: bit_set[Refusal]{.Section_Past_Capacity, .Labels_Full, .References_Full, .Rebases_Full, .Exports_Full}
+CAPACITY_REFUSALS :: bit_set[Refusal] {.Section_Past_Capacity, .Labels_Full, .References_Full, .Rebases_Full, .Exports_Full}
 
 // workspace_of_memory gives the workspace of a Workspace_Memory.
 workspace_of_memory :: proc "contextless" (memory: ^Workspace_Memory) -> Workspace {
@@ -410,14 +414,14 @@ workspace_of_memory :: proc "contextless" (memory: ^Workspace_Memory) -> Workspa
 // table of names. The buffers keep their bytes: each byte that a part
 // gives is written by this assembly.
 workspace_reset :: proc "contextless" (workspace: ^Workspace) {
-	workspace.extents = {}
-	workspace.stored = {}
+	workspace.extents     = {}
+	workspace.stored      = {}
 	workspace.label_count = 0
-	workspace.reference_count = 0
-	workspace.export_count = 0
+	workspace.reference_count      = 0
+	workspace.export_count         = 0
 	workspace.data_reference_count = 0
 	workspace.local_label_definitions = {}
-	workspace.unit = 0
+	workspace.unit     = 0
 	workspace.segments = {}
 	if len(workspace.label_slots) > 0 {
 		intrinsics.mem_zero(raw_data(workspace.label_slots), len(workspace.label_slots) * size_of(Label_Slot))
@@ -535,14 +539,16 @@ refusal_sentence :: proc "contextless" (refusal: Refusal) -> string {
 
 // place_of_offset gives the line and the column of a byte of the text.
 place_of_offset :: proc "contextless" (text: string, offset: int) -> Place {
-	line := u32(1)
+	line       := u32(1)
 	line_start := 0
-	for index in 0 ..< min(offset, len(text)) {
+
+	for index in 0..<min(offset, len(text)) {
 		if text[index] == '\n' {
-			line += 1
+			line      += 1
 			line_start = index + 1
 		}
 	}
+
 	return {line = line, column = u32(offset - line_start + 1), offset = u32(offset)}
 }
 
@@ -572,19 +578,23 @@ refuse :: proc "contextless" (refusal: Refusal, place: Place, value: u64 = 0) ->
 // statement of it into the workspace.
 @(private)
 statements_read :: proc "contextless" (text: string, workspace: ^Workspace) -> Refusal_Record {
-	section := Section.Code
-	line := u32(1)
+	section    := Section.Code
+	line       := u32(1)
 	line_start := 0
+
 	for {
 		line_end := line_start
+
 		for line_end < len(text) && text[line_end] != '\n' {
 			line_end += 1
 		}
+
 		if line_end - line_start > LINE_BYTES_MOST {
 			return refuse(.Line_Too_Long, {line = line, column = LINE_BYTES_MOST + 1, offset = u32(line_start + LINE_BYTES_MOST)}, u64(line_end - line_start))
 		}
 		comment := line_end
-		for index in line_start ..< line_end {
+
+		for index in line_start..<line_end {
 			character := text[index]
 			if character == '#' && comment == line_end {
 				comment = index
@@ -594,12 +604,16 @@ statements_read :: proc "contextless" (text: string, workspace: ^Workspace) -> R
 				return refuse(.Character_Not_Valid, {line = line, column = u32(index - line_start + 1), offset = u32(index)}, u64(character))
 			}
 		}
+
 		statement_start := line_start
+
 		for statement_start < comment {
 			statement_end := statement_start
+
 			for statement_end < comment && text[statement_end] != ';' {
 				statement_end += 1
 			}
+
 			cursor := Cursor {
 				text       = text,
 				position   = statement_start,
@@ -613,11 +627,12 @@ statements_read :: proc "contextless" (text: string, workspace: ^Workspace) -> R
 			}
 			statement_start = statement_end + 1
 		}
+
 		if line_end >= len(text) {
 			return {}
 		}
 		line_start = line_end + 1
-		line += 1
+		line      += 1
 	}
 }
 
@@ -661,9 +676,11 @@ is_digit :: proc "contextless" (character: u8) -> bool {
 @(private)
 word_read :: proc "contextless" (cursor: ^Cursor) -> string {
 	start := cursor.position
+
 	for cursor.position < cursor.end && is_word_byte(cursor.text[cursor.position]) {
 		cursor.position += 1
 	}
+
 	return cursor.text[start:cursor.position]
 }
 
@@ -673,12 +690,13 @@ word_read :: proc "contextless" (cursor: ^Cursor) -> string {
 statement_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> Refusal_Record {
 	word: string
 	word_place: Place
+
 	for {
 		if at_end(cursor) {
 			return {}
 		}
 		word_place = place_here(cursor)
-		word = word_read(cursor)
+		word       = word_read(cursor)
 		if word == "" || cursor.position >= cursor.end || cursor.text[cursor.position] != ':' {
 			break
 		}
@@ -693,6 +711,7 @@ statement_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) ->
 			return refusal
 		}
 	}
+
 	switch word {
 	case "section":
 		return section_directive(cursor)
@@ -727,9 +746,11 @@ label_name_check :: proc "contextless" (name: string, place: Place) -> Refusal_R
 @(private)
 label_slot_first :: proc "contextless" (workspace: ^Workspace, unit: u32, name: string) -> int {
 	hash := u64(0xCBF29CE484222325)
-	for character in transmute([]u8)name {
+
+	for character in transmute([]u8) name {
 		hash = (hash ~ u64(character)) * 0x100000001B3
 	}
+
 	hash = (hash ~ u64(unit)) * 0x100000001B3
 	return int(hash & u64(len(workspace.label_slots) - 1))
 }
@@ -755,13 +776,14 @@ label_slot_find :: proc "contextless" (workspace: ^Workspace, unit: u32, name: s
 	if len(workspace.label_slots) == 0 {
 		return -1
 	}
-	mask := len(workspace.label_slots) - 1
+	mask     := len(workspace.label_slots) - 1
 	key_name := name
 	if unit == LOCAL_LABEL_UNIT {
 		// The ordinal tells two definitions of a digit apart.
 		key_name = name[:1]
 	}
-	index := label_slot_first(workspace, unit ~ (unit == LOCAL_LABEL_UNIT ? ordinal : 0), key_name)
+	index := label_slot_first(workspace, unit ~ (unit == LOCAL_LABEL_UNIT ?ordinal: 0), key_name)
+
 	for {
 		slot := workspace.label_slots[index]
 		if slot.label == 0 || label_slot_matches(workspace, slot, unit, name, ordinal) {
@@ -785,7 +807,7 @@ label_find :: proc "contextless" (workspace: ^Workspace, name: string, unit: u32
 // label, or -1 while the text has not named it.
 @(private)
 local_label_find :: proc "contextless" (workspace: ^Workspace, digit: u8, ordinal: u32) -> int {
-	name := [1]u8{'0' + digit}
+	name := [1]u8 {'0' + digit}
 	slot := label_slot_find(workspace, LOCAL_LABEL_UNIT, string(name[:]), ordinal)
 	if slot < 0 {
 		return -1
@@ -810,7 +832,7 @@ local_label_add :: proc "contextless" (workspace: ^Workspace, name: string, digi
 	}
 	index = workspace.label_count
 	workspace.labels[index] = {name = name, unit = workspace.unit, first_use = place, local = true, local_digit = digit, local_ordinal = ordinal}
-	workspace.label_count += 1
+	workspace.label_count  += 1
 	label_slot_add(workspace, label_slot_find(workspace, LOCAL_LABEL_UNIT, name, ordinal), index, LOCAL_LABEL_UNIT)
 	return index, {}
 }
@@ -819,9 +841,9 @@ local_label_add :: proc "contextless" (workspace: ^Workspace, name: string, digi
 // it names it already, and each `Nb` after it names it until the next one.
 @(private)
 local_label_define :: proc "contextless" (workspace: ^Workspace, word: string, place: Place, section: Section) -> Refusal_Record {
-	digit := word[0] - '0'
+	digit   := word[0] - '0'
 	ordinal := workspace.local_label_definitions[digit]
-	index := local_label_find(workspace, digit, ordinal)
+	index   := local_label_find(workspace, digit, ordinal)
 	if index < 0 {
 		refusal: Refusal_Record
 		if index, refusal = local_label_add(workspace, word, digit, ordinal, place); refusal.refusal != .None {
@@ -829,9 +851,9 @@ local_label_define :: proc "contextless" (workspace: ^Workspace, word: string, p
 		}
 	}
 	workspace.local_label_definitions[digit] = ordinal + 1
-	label := &workspace.labels[index]
+	label        := &workspace.labels[index]
 	label.section = section
-	label.offset = workspace.extents[section]
+	label.offset  = workspace.extents[section]
 	label.defined = true
 	label.defined_at = place
 	return {}
@@ -856,10 +878,10 @@ is_local_reference_here :: proc "contextless" (cursor: ^Cursor) -> bool {
 // `Nb` the last definition of the digit before it, `Nf` the next one.
 @(private)
 local_reference_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace, place: Place) -> (index: int, refusal: Refusal_Record) {
-	name := cursor.text[cursor.position:cursor.position + 2]
+	name  := cursor.text[cursor.position:cursor.position + 2]
 	digit := name[0] - '0'
 	cursor.position += 2
-	definitions := workspace.local_label_definitions[digit]
+	definitions     := workspace.local_label_definitions[digit]
 	if name[1] == 'b' {
 		if definitions == 0 {
 			return -1, refuse(.Label_Not_Defined, place)
@@ -901,7 +923,7 @@ label_add :: proc "contextless" (workspace: ^Workspace, name: string, place: Pla
 	}
 	index = workspace.label_count
 	workspace.labels[index] = {name = name, unit = workspace.unit, first_use = place}
-	workspace.label_count += 1
+	workspace.label_count  += 1
 	label_slot_add(workspace, label_slot_find(workspace, workspace.unit, name), index, workspace.unit)
 	return index, {}
 }
@@ -920,9 +942,9 @@ label_define :: proc "contextless" (workspace: ^Workspace, name: string, place: 
 			return refusal
 		}
 	}
-	label := &workspace.labels[index]
+	label        := &workspace.labels[index]
 	label.section = section
-	label.offset = workspace.extents[section]
+	label.offset  = workspace.extents[section]
 	label.defined = true
 	label.defined_at = place
 	return {}
@@ -978,7 +1000,7 @@ global_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) 
 		first := workspace.labels[workspace.label_slots[slot].label - 1]
 		return refuse(.Global_Twice, place, u64(first.global_at.line))
 	}
-	label.global = true
+	label.global    = true
 	label.global_at = place
 	label_slot_add(workspace, slot, index, GLOBAL_UNIT)
 	return {}
@@ -1002,7 +1024,7 @@ align_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -
 		return refuse(.Directive_Not_Valid, place_here(cursor))
 	}
 	section := cursor.section^
-	start := workspace.extents[section]
+	start   := workspace.extents[section]
 	padding := (u64(alignment) - start % u64(alignment)) % u64(alignment)
 	if section == .Data {
 		// SECTION_EXTENT_MOST is a multiple of each alignment, so the
@@ -1012,9 +1034,11 @@ align_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -
 	}
 	NOP :: 0x90
 	nops: [ALIGNMENT_MOST]u8
-	for index in 0 ..< padding {
+
+	for index in 0..<padding {
 		nops[index] = NOP
 	}
+
 	return section_write(workspace, .Code, nops[:padding], place)
 }
 
@@ -1060,11 +1084,13 @@ export_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) 
 	if !writer.is_name(declaration.name) {
 		return refuse(.Name_Not_Valid, declaration.place)
 	}
+
 	for item in workspace.exports[:workspace.export_count] {
 		if item.name == declaration.name {
 			return refuse(.Export_Twice, declaration.place)
 		}
 	}
+
 	if workspace.export_count == len(workspace.exports) {
 		return refuse(.Exports_Full, declaration.place, u64(len(workspace.exports)))
 	}
@@ -1075,7 +1101,7 @@ export_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) 
 		for {
 			blanks_skip(cursor)
 			name_place := place_here(cursor)
-			name := word_read(cursor)
+			name       := word_read(cursor)
 			if !writer.is_name(name) {
 				return refuse(.Name_Not_Valid, name_place)
 			}
@@ -1090,7 +1116,7 @@ export_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) 
 			type := type_of_word(word_read(cursor), false) or {
 				return refuse(.Type_Unknown, type_place)
 			}
-			declaration.parameters[declaration.parameter_count] = type
+			declaration.parameters[declaration.parameter_count]      = type
 			declaration.parameter_names[declaration.parameter_count] = name
 			declaration.parameter_count += 1
 			if next_is(cursor, ')') {
@@ -1134,6 +1160,7 @@ number_read :: proc "contextless" (cursor: ^Cursor) -> (value: i128, ok: bool) {
 		cursor.position += 2
 	}
 	digits := 0
+
 	for cursor.position < cursor.end && is_word_byte(cursor.text[cursor.position]) {
 		character := cursor.text[cursor.position]
 		digit: i128 = switch {
@@ -1146,10 +1173,11 @@ number_read :: proc "contextless" (cursor: ^Cursor) -> (value: i128, ok: bool) {
 		case:
 			return 0, false
 		}
-		value = min(value * base + digit, PAST_64_BITS)
+		value   = min(value * base + digit, PAST_64_BITS)
 		digits += 1
 		cursor.position += 1
 	}
+
 	return value, digits > 0
 }
 
@@ -1158,18 +1186,18 @@ number_read :: proc "contextless" (cursor: ^Cursor) -> (value: i128, ok: bool) {
 signed_number_read :: proc "contextless" (cursor: ^Cursor) -> (value: i128, ok: bool) {
 	negative := false
 	if cursor.position < cursor.end && cursor.text[cursor.position] == '-' {
-		negative = true
+		negative         = true
 		cursor.position += 1
 	}
 	value, ok = number_read(cursor)
-	return negative ? -value : value, ok
+	return negative ? - value: value, ok
 }
 
 // section_write writes bytes at the place of the next byte of a section.
 @(private)
 section_write :: proc "contextless" (workspace: ^Workspace, section: Section, bytes: []u8, place: Place) -> Refusal_Record {
-	buffer := section == .Code ? workspace.code[:] : workspace.data[:]
-	start := workspace.extents[section]
+	buffer := section == .Code ?workspace.code[:]: workspace.data[:]
+	start  := workspace.extents[section]
 	if start > u64(len(buffer)) || u64(len(bytes)) > u64(len(buffer)) - start {
 		return refuse(.Section_Past_Capacity, place, start + u64(len(bytes)))
 	}
@@ -1183,7 +1211,7 @@ section_write :: proc "contextless" (workspace: ^Workspace, section: Section, by
 		intrinsics.mem_copy_non_overlapping(&buffer[start], raw_data(bytes), len(bytes))
 	}
 	workspace.extents[section] = start + u64(len(bytes))
-	workspace.stored[section] = workspace.extents[section]
+	workspace.stored[section]  = workspace.extents[section]
 	return {}
 }
 
@@ -1198,7 +1226,7 @@ byte_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) ->
 		if value < -128 || value > 255 {
 			return refuse(.Immediate_Too_Large, place)
 		}
-		one := [1]u8{u8(value & 0xFF)}
+		one := [1]u8 {u8(value & 0xFF)}
 		if refusal := section_write(workspace, cursor.section^, one[:], place); refusal.refusal != .None {
 			return refusal
 		}
@@ -1242,7 +1270,7 @@ quad_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) ->
 			return refuse(.Number_Not_Valid, place)
 		}
 		character := cursor.text[cursor.position]
-		value := [8]u8{}
+		value     := [8]u8 {}
 		if (character == '-' || is_digit(character)) && !is_local_reference_here(cursor) {
 			number := signed_number_read(cursor) or {
 				return refuse(.Number_Not_Valid, place)
@@ -1277,7 +1305,7 @@ quad_label_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace, p
 	addend := i128(0)
 	blanks_skip(cursor)
 	if cursor.position < cursor.end && (cursor.text[cursor.position] == '+' || cursor.text[cursor.position] == '-') {
-		negative := cursor.text[cursor.position] == '-'
+		negative        := cursor.text[cursor.position] == '-'
 		cursor.position += 1
 		blanks_skip(cursor)
 		addend_place := place_here(cursor)
@@ -1304,7 +1332,7 @@ quad_label_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace, p
 	if workspace.data_reference_count == len(workspace.data_references) {
 		return refuse(.Rebases_Full, place, u64(len(workspace.data_references)))
 	}
-	zero := [8]u8{}
+	zero := [8]u8 {}
 	if refusal = section_write(workspace, .Data, zero[:], place); refusal.refusal != .None {
 		return refusal
 	}
@@ -1335,37 +1363,41 @@ references_resolve :: proc "contextless" (workspace: ^Workspace) -> Refusal_Reco
 		}
 		global := workspace.labels[workspace.label_slots[slot].label - 1]
 		if global.defined {
-			label.section = global.section
-			label.offset = global.offset
-			label.defined = true
+			label.section    = global.section
+			label.offset     = global.offset
+			label.defined    = true
 			label.defined_at = global.defined_at
 		}
 	}
+
 	for label in workspace.labels[:workspace.label_count] {
 		if !label.defined {
 			return refuse(.Label_Not_Defined, label.first_use)
 		}
 	}
+
 	bases := [Section]u64 {
 		.Code = 0,
 		.Data = page_round(workspace.extents[.Code]),
 	}
+
 	for reference in workspace.references[:workspace.reference_count] {
 		label := workspace.labels[reference.label]
 		if reference.kind == .Jump_Target && label.section != .Code {
 			return refuse(.Label_In_Wrong_Section, reference.place)
 		}
-		target := bases[label.section] + label.offset
+		target   := bases[label.section] + label.offset
 		distance := i128(target) - i128(reference.instruction_end)
 		if distance < i128(min(i32)) || distance > i128(max(i32)) {
 			return refuse(.Distance_Too_Large, reference.place, target)
 		}
 		intrinsics.unaligned_store((^i32le)(&workspace.code[reference.field_offset]), i32le(distance))
 	}
+
 	// The data references are in the order of the data, so the rebases are
 	// in order, as the module file writer requires.
 	for reference, index in workspace.data_references[:workspace.data_reference_count] {
-		label := workspace.labels[reference.label]
+		label   := workspace.labels[reference.label]
 		address := i128(bases[label.section] + label.offset) + i128(reference.addend)
 		if address < 0 || address > i128(max(i64)) {
 			return refuse(.Address_Out_Of_Range, reference.place, u64(address & i128(max(u64))))
@@ -1373,6 +1405,7 @@ references_resolve :: proc "contextless" (workspace: ^Workspace) -> Refusal_Reco
 		intrinsics.unaligned_store((^u64le)(&workspace.data[reference.data_offset]), u64le(u64(address)))
 		workspace.rebases[index] = bases[.Data] + reference.data_offset
 	}
+
 	return {}
 }
 
@@ -1399,19 +1432,20 @@ parts_fill :: proc "contextless" (workspace: ^Workspace) -> (parts: writer.Modul
 			return {}, refuse(.Label_In_Wrong_Section, declaration.place)
 		}
 		workspace.export_parts[index] = {
-			name            = declaration.name,
-			code_offset     = label.offset,
-			parameters      = declaration.parameters[:declaration.parameter_count],
+			name        = declaration.name,
+			code_offset = label.offset,
+			parameters  = declaration.parameters[:declaration.parameter_count],
 			parameter_names = declaration.parameter_names[:declaration.parameter_count],
-			result          = declaration.result,
+			result = declaration.result,
 		}
 	}
+
 	code_size := page_round(workspace.extents[.Code])
 	workspace.segments[0] = {
 		memory_offset = 0,
 		memory_size   = code_size,
 		flags         = {.Read, .Execute},
-		data          = workspace.code[:workspace.stored[.Code]],
+		data = workspace.code[:workspace.stored[.Code]],
 	}
 	segment_count := 1
 	if workspace.extents[.Data] > 0 {
@@ -1419,7 +1453,7 @@ parts_fill :: proc "contextless" (workspace: ^Workspace) -> (parts: writer.Modul
 			memory_offset = code_size,
 			memory_size   = page_round(workspace.extents[.Data]),
 			flags         = {.Read, .Write},
-			data          = workspace.data[:workspace.stored[.Data]],
+			data = workspace.data[:workspace.stored[.Data]],
 		}
 		segment_count = 2
 	}

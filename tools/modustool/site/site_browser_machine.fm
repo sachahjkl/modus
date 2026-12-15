@@ -13,7 +13,7 @@
 // live WebAssembly machines: the fast Web Console (`/console/`)
 // and the full Web Desktop (`/desktop/`).
 site_try_add :: proc(site: ^Site) {
-	path := site_section_page(.Try)
+	path         := site_section_page(.Try)
 	console_link := site_page_link(site, path, build.BROWSER_MACHINE_CONSOLE_PAGE_FILE)
 	desktop_link := site_page_link(site, path, build.BROWSER_MACHINE_DESKTOP_PAGE_FILE)
 	b := rt.sb_make()
@@ -46,16 +46,16 @@ site_try_add :: proc(site: ^Site) {
 
 	rt.sb_write(&b, "</div>\n")
 	site_page_add(site, Site_Page {
-		path        = path,
-		is_index    = true,
-		title       = "Try",
-		description = "Run modus in the browser: fast Web Console (about 5 MiB) or full Web Desktop on the WebAssembly kernel with no install.",
-		section     = .Try,
-		crumbs      = site_crumbs(.Home),
-		body        = rt.sb_str(&b),
-		sources     = site_sources("tools/modustool/site/site_browser_machine.fm", "tools/modustool/site/build/browser_machine.fm"),
-		layout      = .Presentation,
-	})
+			path        = path,
+			is_index    = true,
+			title       = "Try",
+			description = "Run modus in the browser: fast Web Console (about 5 MiB) or full Web Desktop on the WebAssembly kernel with no install.",
+			section     = .Try,
+			crumbs      = site_crumbs(.Home),
+			body        = rt.sb_str(&b),
+			sources     = site_sources("tools/modustool/site/site_browser_machine.fm", "tools/modustool/site/build/browser_machine.fm"),
+			layout      = .Presentation,
+		})
 }
 
 // site_browser_machine_copy_image copies one boot image into the site root
@@ -68,7 +68,7 @@ site_browser_machine_copy_image :: proc(site: ^Site, source_path, target_name: s
 		return false
 	}
 	site_write_file(site, target_name, bytes) or_return
-	trust_name := foundation.join(target_name, build.BROWSER_MACHINE_TRUST_SUFFIX)
+	trust_name   := foundation.join(target_name, build.BROWSER_MACHINE_TRUST_SUFFIX)
 	source_trust := foundation.join(source_path, build.BROWSER_MACHINE_TRUST_SUFFIX)
 	if rt.file_exists(source_trust) && !rt.is_dir(source_trust) {
 		trust_bytes := rt.read_file(source_trust) or {
@@ -78,7 +78,7 @@ site_browser_machine_copy_image :: proc(site: ^Site, source_path, target_name: s
 		site_write_file(site, trust_name, trust_bytes) or_return
 	} else if hex, found := build.browser_machine_trust_hash_hex(bytes); found {
 		text := foundation.join(hex, "\n")
-		site_write_file(site, trust_name, transmute([]u8)text) or_return
+		site_write_file(site, trust_name, transmute([]u8) text) or_return
 	}
 	return true
 }
@@ -114,16 +114,18 @@ site_browser_machine_copy_artifacts :: proc(site: ^Site, browser_machine_folder:
 // built WebAssembly kernel and boot images when present.
 site_browser_machine_write :: proc(site: ^Site) -> bool {
 	files := build.BROWSER_MACHINE_PAGE_FILES
+
 	for file in files {
-		site_write_file(site, file.name, transmute([]u8)file.text) or_return
+		site_write_file(site, file.name, transmute([]u8) file.text) or_return
 	}
+
 	copied := site_browser_machine_copy_artifacts(site, build.BROWSER_MACHINE_FOLDER) or {
 		return false
 	}
 	if copied > 0 {
-		wasm_bytes, _ := rt.map_str_get(&site.files, build.BROWSER_MACHINE_KERNEL_FILE)
+		wasm_bytes, _    := rt.map_str_get(&site.files, build.BROWSER_MACHINE_KERNEL_FILE)
 		console_bytes, _ := rt.map_str_get(&site.files, build.BROWSER_MACHINE_CONSOLE_IMAGE_FILE)
-		boot_bytes, _ := rt.map_str_get(&site.files, build.BROWSER_MACHINE_BOOT_IMAGE_FILE)
+		boot_bytes, _    := rt.map_str_get(&site.files, build.BROWSER_MACHINE_BOOT_IMAGE_FILE)
 		b := rt.sb_make()
 		rt.sb_write(&b, "modustool: site: browser machine artifacts copied: ")
 		rt.sb_write_int(&b, copied)

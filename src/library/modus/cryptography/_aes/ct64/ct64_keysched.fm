@@ -29,7 +29,7 @@ endian :: #import "modus:cryptography/compatibility_endian"
 
 @(private, require_results)
 sub_word :: proc "contextless" (x: u32) -> u32 {
-	q := [8]u64{u64(x), 0, 0, 0, 0, 0, 0, 0}
+	q := [8]u64 {u64(x), 0, 0, 0, 0, 0, 0, 0}
 
 	orthogonalize(&q)
 	sub_bytes(&q)
@@ -56,11 +56,14 @@ keysched :: proc "contextless" (comp_skey: []u64, key: []byte) -> int {
 	}
 
 	skey: [60]u32 = ---
-	nk, nkf := key_len >> 2, (num_rounds + 1) << 2
-	for i in 0 ..< nk {
+	nk, nkf      := key_len >> 2, (num_rounds + 1) << 2
+
+	for i in 0..<nk {
 		skey[i] = endian.unchecked_get_u32le(key[i << 2:])
 	}
+
 	tmp := skey[(key_len >> 2) - 1]
+
 	for i, j, k := nk, 0, 0; i < nkf; i += 1 {
 		if j == 0 {
 			tmp = (tmp << 24) | (tmp >> 8)
@@ -68,34 +71,35 @@ keysched :: proc "contextless" (comp_skey: []u64, key: []byte) -> int {
 		} else if nk > 6 && j == 4 {
 			tmp = sub_word(tmp)
 		}
-		tmp ~= skey[i - nk]
+		tmp    ~= skey[i - nk]
 		skey[i] = tmp
 		if j += 1; j == nk {
-			j = 0
+			j  = 0
 			k += 1
 		}
 	}
 
 	q: [8]u64 = ---
+
 	for i, j := 0, 0; i < nkf; i, j = i + 4, j + 2 {
-		q[0], q[4] = interleave_in(skey[i], skey[i+1], skey[i+2], skey[i+3])
-		q[1] = q[0]
-		q[2] = q[0]
-		q[3] = q[0]
-		q[5] = q[4]
-		q[6] = q[4]
-		q[7] = q[4]
+		q[0], q[4] = interleave_in(skey[i], skey[i + 1], skey[i + 2], skey[i + 3])
+		q[1]       = q[0]
+		q[2]       = q[0]
+		q[3]       = q[0]
+		q[5]       = q[4]
+		q[6]       = q[4]
+		q[7]       = q[4]
 		orthogonalize(&q)
 		comp_skey[j + 0] =
-			(q[0] & 0x1111111111111111) |
-			(q[1] & 0x2222222222222222) |
-			(q[2] & 0x4444444444444444) |
-			(q[3] & 0x8888888888888888)
+		(q[0] & 0x1111111111111111) |
+		(q[1] & 0x2222222222222222) |
+		(q[2] & 0x4444444444444444) |
+		(q[3] & 0x8888888888888888)
 		comp_skey[j + 1] =
-			(q[4] & 0x1111111111111111) |
-			(q[5] & 0x2222222222222222) |
-			(q[6] & 0x4444444444444444) |
-			(q[7] & 0x8888888888888888)
+		(q[4] & 0x1111111111111111) |
+		(q[5] & 0x2222222222222222) |
+		(q[6] & 0x4444444444444444) |
+		(q[7] & 0x8888888888888888)
 	}
 
 	crypto.zero_explicit(&skey, size_of(skey))
@@ -107,16 +111,17 @@ keysched :: proc "contextless" (comp_skey: []u64, key: []byte) -> int {
 @(private)
 skey_expand :: proc "contextless" (skey, comp_skey: []u64, num_rounds: int) {
 	n := (num_rounds + 1) << 1
+
 	for u, v := 0, 0; u < n; u, v = u + 1, v + 4 {
-		x0 := comp_skey[u]
+		x0         := comp_skey[u]
 		x1, x2, x3 := x0, x0, x0
-		x0 &= 0x1111111111111111
-		x1 &= 0x2222222222222222
-		x2 &= 0x4444444444444444
-		x3 &= 0x8888888888888888
-		x1 >>= 1
-		x2 >>= 2
-		x3 >>= 3
+		x0         &= 0x1111111111111111
+		x1         &= 0x2222222222222222
+		x2         &= 0x4444444444444444
+		x3         &= 0x8888888888888888
+		x1        >>= 1
+		x2        >>= 2
+		x3        >>= 3
 		skey[v + 0] = (x0 << 4) - x0
 		skey[v + 1] = (x1 << 4) - x1
 		skey[v + 2] = (x2 << 4) - x2

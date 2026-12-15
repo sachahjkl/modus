@@ -12,19 +12,19 @@ _ft :: #import "std:testing"
 no_mode_is_chosen_with_nothing_that_fits :: proc(t: ^testing.T) {
 	chosen, choice := mode_choose(nil)
 	testing.expect_value(t, choice, Mode_Choice.None)
-	testing.expect_value(t, chosen, Screen_Mode{})
+	testing.expect_value(t, chosen, Screen_Mode {})
 
-	other_format := []Screen_Mode{{number = 0, width = WIDTH, height = HEIGHT, drawable = false}, {number = 1, width = 1024, height = 768, drawable = false}}
+	other_format  := []Screen_Mode {{number = 0, width = WIDTH, height = HEIGHT, drawable = false}, {number = 1, width = 1024, height = 768, drawable = false}}
 	chosen, choice = mode_choose(other_format)
 	testing.expect_value(t, choice, Mode_Choice.None)
-	testing.expect_value(t, chosen, Screen_Mode{})
+	testing.expect_value(t, chosen, Screen_Mode {})
 
-	larger := []Screen_Mode{{number = 0, width = WIDTH + 1, height = HEIGHT, drawable = true}, {number = 1, width = WIDTH, height = HEIGHT + 1, drawable = true}, {number = 2, width = 2560, height = 1600, drawable = true}, {number = 3, width = max(u32), height = max(u32), drawable = true}}
+	larger        := []Screen_Mode {{number = 0, width = WIDTH + 1, height = HEIGHT, drawable = true}, {number = 1, width = WIDTH, height = HEIGHT + 1, drawable = true}, {number = 2, width = 2560, height = 1600, drawable = true}, {number = 3, width = max(u32), height = max(u32), drawable = true}}
 	chosen, choice = mode_choose(larger)
 	testing.expect_value(t, choice, Mode_Choice.None)
-	testing.expect_value(t, chosen, Screen_Mode{})
+	testing.expect_value(t, chosen, Screen_Mode {})
 
-	no_side := []Screen_Mode{{number = 0, width = 0, height = HEIGHT, drawable = true}, {number = 1, width = WIDTH, height = 0, drawable = true}, {number = 2, width = 0, height = 0, drawable = true}}
+	no_side       := []Screen_Mode {{number = 0, width = 0, height = HEIGHT, drawable = true}, {number = 1, width = WIDTH, height = 0, drawable = true}, {number = 2, width = 0, height = 0, drawable = true}}
 	chosen, choice = mode_choose(no_side)
 	testing.expect_value(t, choice, Mode_Choice.None)
 }
@@ -34,7 +34,7 @@ no_mode_is_chosen_with_nothing_that_fits :: proc(t: ^testing.T) {
 // the first one of two of the same size.
 @(test)
 the_largest_mode_inside_the_reference_screen_is_chosen :: proc(t: ^testing.T) {
-	one_smaller := []Screen_Mode{{number = 4, width = 1280, height = 800, drawable = true}}
+	one_smaller    := []Screen_Mode {{number = 4, width = 1280, height = 800, drawable = true}}
 	chosen, choice := mode_choose(one_smaller)
 	testing.expect_value(t, choice, Mode_Choice.Smaller)
 	testing.expect_value(t, chosen.number, u32(4))
@@ -70,7 +70,7 @@ the_exact_mode_is_chosen :: proc(t: ^testing.T) {
 	chosen, choice := mode_choose(modes)
 	testing.expect_value(t, choice, Mode_Choice.Exact)
 	testing.expect_value(t, chosen, modes[3])
-	exact_only := []Screen_Mode{{number = 9, width = WIDTH, height = HEIGHT, drawable = true}}
+	exact_only    := []Screen_Mode {{number = 9, width = WIDTH, height = HEIGHT, drawable = true}}
 	chosen, choice = mode_choose(exact_only)
 	testing.expect_value(t, choice, Mode_Choice.Exact)
 	testing.expect_value(t, chosen.number, u32(9))

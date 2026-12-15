@@ -8,17 +8,18 @@ _ft_wp :: #import "std:testing"
 @(test)
 wallpaper_gradient_non_uniform_and_bounds :: proc(t: ^testing.T) {
 	pixels: [64 * 48]graphics.Color
-	canvas := graphics.Canvas{pixels = raw_data(pixels[:]), width = 64, height = 48, stride = 64}
-	state := wallpaper_default_state(false)
+	canvas := graphics.Canvas {pixels = raw_data(pixels[:]), width = 64, height = 48, stride = 64}
+	state  := wallpaper_default_state(false)
 	testing.expect_value(t, state.kind, Wallpaper_Kind.Gradient)
 
 	wallpaper_render(&canvas, &state)
 
-	top_left := pixels[0]
+	top_left     := pixels[0]
 	bottom_right := pixels[47 * 64 + 63]
-	center := pixels[24 * 64 + 32]
+	center       := pixels[24 * 64 + 32]
 	testing.expect(t, top_left != bottom_right)
 	testing.expect(t, top_left != center)
+
 	for p in pixels {
 		// Top 8 bits remain clear (0x00RRGGBB).
 		testing.expect_value(t, p >> 24, graphics.Color(0))
@@ -28,8 +29,8 @@ wallpaper_gradient_non_uniform_and_bounds :: proc(t: ^testing.T) {
 @(test)
 wallpaper_solid_fill :: proc(t: ^testing.T) {
 	pixels: [16 * 12]graphics.Color
-	canvas := graphics.Canvas{pixels = raw_data(pixels[:]), width = 16, height = 12, stride = 16}
-	state := Wallpaper_State{kind = .Solid, solid_color = graphics.Color(0xFF1A2B3C)}
+	canvas := graphics.Canvas {pixels = raw_data(pixels[:]), width = 16, height = 12, stride = 16}
+	state  := Wallpaper_State {kind = .Solid, solid_color = graphics.Color(0xFF1A2B3C)}
 
 	wallpaper_render(&canvas, &state)
 
@@ -43,8 +44,9 @@ wallpaper_image_cover_scale_and_aspect_crop :: proc(t: ^testing.T) {
 	// Wide 8x2 source image: left 2 cols red, middle 4 cols green, right 2 cols blue.
 	// Rendering into a 4x4 square canvas cover-crops to the center 2x2 (pure green).
 	src: [8 * 2]u32
-	for y in 0 ..< 2 {
-		for x in 0 ..< 8 {
+
+	for y in 0..<2 {
+		for x in 0..<8 {
 			col: u32 = 0xFF00FF00
 			if x < 2 {
 				col = 0xFFFF0000
@@ -54,9 +56,10 @@ wallpaper_image_cover_scale_and_aspect_crop :: proc(t: ^testing.T) {
 			src[y * 8 + x] = col
 		}
 	}
+
 	dst: [4 * 4]graphics.Color
-	canvas := graphics.Canvas{pixels = raw_data(dst[:]), width = 4, height = 4, stride = 4}
-	state := Wallpaper_State{
+	canvas := graphics.Canvas {pixels = raw_data(dst[:]), width = 4, height = 4, stride = 4}
+	state := Wallpaper_State {
 		kind         = .Image,
 		image_pixels = src[:],
 		image_width  = 8,
@@ -71,7 +74,7 @@ wallpaper_image_cover_scale_and_aspect_crop :: proc(t: ^testing.T) {
 	}
 
 	// Out-of-bounds image buffer falls back cleanly to gradient instead of crashing.
-	bad := Wallpaper_State{
+	bad := Wallpaper_State {
 		kind         = .Image,
 		image_pixels = src[:4],
 		image_width  = 8,
@@ -88,13 +91,13 @@ wallpaper_zero_size_and_nil_safety :: proc(t: ^testing.T) {
 	state := wallpaper_default_state(false)
 
 	wallpaper_render(nil, &state)
-	zero_w := graphics.Canvas{pixels = raw_data(pixels[:]), width = 0, height = 2, stride = 2}
+	zero_w := graphics.Canvas {pixels = raw_data(pixels[:]), width = 0, height = 2, stride = 2}
 	wallpaper_render(&zero_w, &state)
-	zero_h := graphics.Canvas{pixels = raw_data(pixels[:]), width = 2, height = 0, stride = 2}
+	zero_h := graphics.Canvas {pixels = raw_data(pixels[:]), width = 2, height = 0, stride = 2}
 	wallpaper_render(&zero_h, &state)
-	bad_stride := graphics.Canvas{pixels = raw_data(pixels[:]), width = 4, height = 1, stride = 2}
+	bad_stride := graphics.Canvas {pixels = raw_data(pixels[:]), width = 4, height = 1, stride = 2}
 	wallpaper_render(&bad_stride, &state)
-	nil_pixels := graphics.Canvas{pixels = nil, width = 2, height = 2, stride = 2}
+	nil_pixels := graphics.Canvas {pixels = nil, width = 2, height = 2, stride = 2}
 	wallpaper_render(&nil_pixels, &state)
 
 	for p in pixels {
@@ -113,29 +116,31 @@ wallpaper_gradient_matches_exact_division_formula :: proc(t: ^testing.T) {
 		{300, 120, 300},
 	]
 	buf: [300 * 120]graphics.Color
-	state := wallpaper_default_state(false)
-	top := state.gradient_top & 0x00FFFFFF
+	state  := wallpaper_default_state(false)
+	top    := state.gradient_top & 0x00FFFFFF
 	bottom := state.gradient_bottom & 0x00FFFFFF
 	accent := state.gradient_accent & 0x00FFFFFF
 
 	for tc in cases {
 		w, h, stride := tc[0], tc[1], tc[2]
-		canvas := graphics.Canvas{pixels = raw_data(buf[:]), width = w, height = h, stride = stride}
+		canvas       := graphics.Canvas {pixels = raw_data(buf[:]), width = w, height = h, stride = stride}
 		wallpaper_render(&canvas, &state)
 		w_den := max(w - 1, 1)
 		h_den := max(h - 1, 1)
-		for y in 0 ..< h {
+
+		for y in 0..<h {
 			v := u32(i64(y) * 255 / i64(h_den))
-			for x in 0 ..< w {
-				u := u32(i64(x) * 255 / i64(w_den))
-				base_t := (v * 3 + u) / 4
+
+			for x in 0..<w {
+				u        := u32(i64(x) * 255 / i64(w_den))
+				base_t   := (v * 3 + u) / 4
 				expected := graphics.mix(top, bottom, base_t)
-				d := (u * 3 + v * 5) / 8
-				dist := d >= 140 ? d - 140 : 140 - d
+				d        := (u * 3 + v * 5) / 8
+				dist     := d >= 140 ?d - 140: 140 - d
 				if dist < 64 {
-					fall := 64 - dist
+					fall       := 64 - dist
 					band_level := (fall * fall * 180) / (64 * 64)
-					expected = graphics.mix(expected, accent, band_level)
+					expected    = graphics.mix(expected, accent, band_level)
 				}
 				testing.expect_value(t, buf[y * stride + x], expected)
 			}

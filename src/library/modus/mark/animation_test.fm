@@ -25,6 +25,7 @@ every_change_is_a_cell_of_the_grid :: proc(t: ^testing.T) {
 		base, base_found := animation_frame_cells(change.animation, int(row.base_frame))
 		testing.expect(t, base_found)
 		testing.expect(t, base[change.row][change.column] != change.letter, "change %d: the cell %d, %d of %v frame %d has that letter already")
+
 		for other in animation_changes[index + 1:] {
 			same_cell := other.animation == change.animation && other.frame == change.frame && other.column == change.column && other.row == change.row
 			testing.expect(t, !same_cell, "change %d: %v frame %d changes the cell %d, %d two times")
@@ -38,6 +39,7 @@ every_change_is_a_cell_of_the_grid :: proc(t: ^testing.T) {
 frames_are_numbered_in_order :: proc(t: ^testing.T) {
 	for animation in Animation {
 		expected := 1
+
 		for row in animation_frames {
 			if row.animation != animation {
 				continue
@@ -46,6 +48,7 @@ frames_are_numbered_in_order :: proc(t: ^testing.T) {
 			testing.expect(t, row.base_frame < row.frame, "%v frame %d: the base frame %d is not earlier")
 			expected += 1
 		}
+
 		testing.expect(t, expected > 1, "%v has no frame")
 		testing.expect_value(t, animation_frame_count(animation), expected - 1)
 		testing.expect(t, animation_names[animation] != "", "%v has no name")
@@ -59,19 +62,21 @@ frames_are_numbered_in_order :: proc(t: ^testing.T) {
 @(test)
 each_animation_starts_and_ends_at_the_still_heron :: proc(t: ^testing.T) {
 	still := still_cells(.Modus_Heron)
+
 	for animation in Animation {
 		start, start_found := animation_frame_cells(animation, 0)
 		testing.expect(t, start_found)
 		testing.expect(t, cells_differ_count(&start, &still) == 0, "%v: frame 0 is not the still heron")
-		count := animation_frame_count(animation)
+		count         := animation_frame_count(animation)
 		_, past_found := animation_frame_cells(animation, count + 1)
 		testing.expect(t, !past_found, "%v has a frame past its last")
 		previous := still
-		for frame in 1 ..= count {
+
+		for frame in 1..=count {
 			cells, found := animation_frame_cells(animation, frame)
 			testing.expect(t, found, "%v: no frame %d")
 			from_still := cells_differ_count(&cells, &still)
-			step := cells_differ_count(&cells, &previous)
+			step       := cells_differ_count(&cells, &previous)
 			testing.expect(t, from_still <= animation_change_limits[animation], "%v frame %d: %d cells from the still heron; at most %d")
 			testing.expect(t, step <= animation_change_limits[animation], "%v frame %d: %d cells from the frame before; at most %d")
 			if frame == 1 || frame == count {
@@ -79,9 +84,11 @@ each_animation_starts_and_ends_at_the_still_heron :: proc(t: ^testing.T) {
 			}
 			previous = cells
 		}
+
 		back := cells_differ_count(&previous, &still)
 		testing.expect(t, back <= animation_change_limits[animation], "%v: %d cells from the last frame back to the still heron; at most %d")
 	}
+
 	// Pinned: the blink closes the eye, and nothing else.
 	blink, _ := animation_frame_cells(.Blink, 1)
 	testing.expect_value(t, blink[2][17], u8('h'))
@@ -95,9 +102,10 @@ each_animation_starts_and_ends_at_the_still_heron :: proc(t: ^testing.T) {
 durations_are_in_range :: proc(t: ^testing.T) {
 	for row in animation_frames {
 		duration := int(row.duration_milliseconds)
-		least := animation_frame_duration_least[row.animation]
+		least    := animation_frame_duration_least[row.animation]
 		testing.expect(t, duration >= least && duration <= FRAME_DURATION_MOST, "%v frame %d: %d ms")
 	}
+
 	for animation in Animation {
 		total := animation_duration(animation)
 		testing.expect(t, total > 0 && total <= ANIMATION_DURATION_MOST, "%v: %d ms in all")
@@ -114,11 +122,12 @@ durations_are_in_range :: proc(t: ^testing.T) {
 // cells_draw writes the pixels of cells_pixel and nothing outside the canvas.
 @(test)
 frame_pixels_are_the_pixels_of_the_mark :: proc(t: ^testing.T) {
-	still := still_cells(.Modus_Heron)
-	backgrounds := [2]bool{false, true}
+	still       := still_cells(.Modus_Heron)
+	backgrounds := [2]bool {false, true}
+
 	for on_light in backgrounds {
-		for y in 0 ..< mark_size(2) {
-			for x in 0 ..< mark_size(2) {
+		for y in 0..<mark_size(2) {
+			for x in 0..<mark_size(2) {
 				frame_color, frame_covered := cells_pixel(.Modus_Heron, &still, 2, x, y, .Smooth, on_light)
 				still_color, still_covered := mark_pixel(.Modus_Heron, 2, x, y, .Smooth, on_light)
 				if frame_color != still_color || frame_covered != still_covered {
@@ -128,6 +137,7 @@ frame_pixels_are_the_pixels_of_the_mark :: proc(t: ^testing.T) {
 			}
 		}
 	}
+
 	_, refused := cells_pixel(.Modus_Heron, &still, CELL_SIZE_LIMIT + 1, 0, 0, .Smooth, false)
 	testing.expect(t, !refused)
 	look, _ := animation_frame_cells(.Look, 1)
@@ -135,15 +145,18 @@ frame_pixels_are_the_pixels_of_the_mark :: proc(t: ^testing.T) {
 	VIEW_LEFT :: 8
 	VIEW_SIDE :: 40
 	buffer: [SIDE * SIDE]graphics.Color
+
 	for &pixel in buffer {
 		pixel = DRAW_TEST_SENTINEL
 	}
-	view := graphics.Canvas{pixels = ([^]graphics.Color)(&buffer[VIEW_LEFT * SIDE + VIEW_LEFT]), width = VIEW_SIDE, height = VIEW_SIDE, stride = SIDE}
+
+	view := graphics.Canvas {pixels = ([^]graphics.Color)(&buffer[VIEW_LEFT * SIDE + VIEW_LEFT]), width = VIEW_SIDE, height = VIEW_SIDE, stride = SIDE}
 	PLACE_X :: -9
 	PLACE_Y :: 3
 	cells_draw(view, .Modus_Heron, &look, PLACE_X, PLACE_Y, 2, .Smooth, false)
-	for y in 0 ..< SIDE {
-		for x in 0 ..< SIDE {
+
+	for y in 0..<SIDE {
+		for x in 0..<SIDE {
 			expected := DRAW_TEST_SENTINEL
 			if x >= VIEW_LEFT && x < VIEW_LEFT + VIEW_SIDE && y >= VIEW_LEFT && y < VIEW_LEFT + VIEW_SIDE {
 				if color, covered := cells_pixel(.Modus_Heron, &look, 2, x - VIEW_LEFT - PLACE_X, y - VIEW_LEFT - PLACE_Y, .Smooth, false); covered {
@@ -194,33 +207,37 @@ the_limit_of_each_animation :: proc(t: ^testing.T) {
 // water, and the water is whole there.
 @(test)
 new_animations_pinned_cells :: proc(t: ^testing.T) {
-	still := still_cells(.Modus_Heron)
+	still      := still_cells(.Modus_Heron)
 	knee_in, _ := animation_frame_cells(.Leg, 2)
 	wind_up, _ := animation_frame_cells(.Dash, 1)
 	testing.expect_value(t, cells_differ_count(&wind_up, &knee_in), 0)
 	knee_half_in, _ := animation_frame_cells(.Leg, 1)
-	gather, _ := animation_frame_cells(.Hop, 1)
+	gather, _       := animation_frame_cells(.Hop, 1)
 	testing.expect_value(t, cells_differ_count(&gather, &knee_half_in), 0)
-	for frame in 1 ..= 2 {
-		wave, _ := animation_frame_cells(.Ripple, frame)
+
+	for frame in 1..=2 {
+		wave, _    := animation_frame_cells(.Ripple, frame)
 		landing, _ := animation_frame_cells(.Hop, frame + 2)
 		testing.expect_value(t, cells_differ_count(&landing, &wave), 0)
 	}
-	blink, _ := animation_frame_cells(.Blink, 1)
-	doze, _ := animation_frame_cells(.Doze, 1)
+
+	blink, _   := animation_frame_cells(.Blink, 1)
+	doze, _    := animation_frame_cells(.Doze, 1)
 	stretch, _ := animation_frame_cells(.Stretch, 1)
 	testing.expect_value(t, cells_differ_count(&doze, &blink), 0)
 	testing.expect_value(t, cells_differ_count(&stretch, &blink), 0)
 	// The run has two poses, and the fourteen steps alternate them.
-	apart, _ := animation_frame_cells(.Dash, 2)
+	apart, _    := animation_frame_cells(.Dash, 2)
 	together, _ := animation_frame_cells(.Dash, 3)
 	testing.expect_value(t, cells_differ_count(&apart, &still), 32)
 	testing.expect_value(t, cells_differ_count(&together, &still), 24)
-	for frame in 4 ..= 15 {
+
+	for frame in 4..=15 {
 		step, _ := animation_frame_cells(.Dash, frame)
-		pose := &apart if frame % 2 == 0 else &together
+		pose    := &apart if frame % 2 == 0 else &together
 		testing.expect(t, cells_differ_count(&step, pose) == 0, "the step %d of the run is not its pose")
 	}
+
 	// Out of the water: the two rows of the water hold water only, and the
 	// row 22 is whole from the column 2 to the column 18.
 	Lifted :: struct {
@@ -228,19 +245,23 @@ new_animations_pinned_cells :: proc(t: ^testing.T) {
 		frame:     int,
 	}
 	lifted := Lifted.[{.Dash, 2}, {.Dash, 3}, {.Dash, 16}, {.Hop, 2}, {.Flap, 2}, {.Flap, 3}, {.Flap, 5}]
+
 	for entry in lifted {
 		cells, found := animation_frame_cells(entry.animation, entry.frame)
 		testing.expect(t, found)
-		for row in MARK_GRID_SIZE - 2 ..< MARK_GRID_SIZE {
-			for column in 0 ..< MARK_GRID_SIZE {
+
+		for row in MARK_GRID_SIZE - 2..<MARK_GRID_SIZE {
+			for column in 0..<MARK_GRID_SIZE {
 				letter := cells[row][column]
 				testing.expect(t, letter == '.' || letter == 't', "%v frame %d: the cell %d, %d of the water is %c")
 			}
 		}
-		for column in 2 ..= 18 {
+
+		for column in 2..=18 {
 			testing.expect(t, cells[22][column] == 't', "%v frame %d: the water is open at the column %d")
 		}
 	}
+
 	// The other leg of the wade stands in the water.
 	wade, _ := animation_frame_cells(.Wade, 1)
 	testing.expect_value(t, wade[22][12], u8('o'))
@@ -275,9 +296,11 @@ preen_and_scratch_pinned_cells :: proc(t: ^testing.T) {
 	testing.expect_value(t, on_the_back[9][11], u8('k')) // The eye, lower and to the left.
 	testing.expect_value(t, on_the_back[10][7], u8('y')) // The tip of the beak on the body.
 	testing.expect_value(t, on_the_back[2][17], u8('.')) // The place of the eye of the still heron is empty.
-	for column in 0 ..< MARK_GRID_SIZE {
+
+	for column in 0..<MARK_GRID_SIZE {
 		testing.expect(t, on_the_back[0][column] == '.' && on_the_back[6][column] == '.', "the column %d above the folded head is not empty")
 	}
+
 	testing.expect_value(t, cells_differ_count(&on_the_back, &still), 47)
 	stroke, _ := animation_frame_cells(.Preen, 4)
 	testing.expect_value(t, cells_differ_count(&stroke, &on_the_back), 2)
@@ -286,7 +309,7 @@ preen_and_scratch_pinned_cells :: proc(t: ^testing.T) {
 	// The frames 5 and 7 repeat the frame 3, the frame 9 the frame 1.
 	repeated, _ := animation_frame_cells(.Preen, 7)
 	testing.expect_value(t, cells_differ_count(&repeated, &on_the_back), 0)
-	knee_in, _ := animation_frame_cells(.Leg, 2)
+	knee_in, _       := animation_frame_cells(.Leg, 2)
 	scratch_start, _ := animation_frame_cells(.Scratch, 1)
 	testing.expect_value(t, cells_differ_count(&scratch_start, &knee_in), 0)
 	forward, _ := animation_frame_cells(.Scratch, 2)

@@ -11,10 +11,12 @@ _ft :: #import "std:testing"
 @(test)
 bytes_of_a_read_come_back_in_order :: proc(t: ^testing.T) {
 	sent: [READ_BYTES_LIMIT]u8
+
 	for &byte, index in sent {
 		byte = u8(index * 7 + 1)
 	}
-	for count in 0 ..= READ_BYTES_LIMIT {
+
+	for count in 0..=READ_BYTES_LIMIT {
 		values := bytes_pack(sent[:count])
 		testing.expect_value(t, values[0], u64(count))
 		received: [READ_BYTES_LIMIT]u8
@@ -27,7 +29,7 @@ bytes_of_a_read_come_back_in_order :: proc(t: ^testing.T) {
 // never reads past the six values of the bytes.
 @(test)
 a_count_above_the_limit_gives_the_limit :: proc(t: ^testing.T) {
-	values := bytes_pack(nil)
+	values   := bytes_pack(nil)
 	values[0] = READ_BYTES_LIMIT + 1
 	received: [READ_BYTES_LIMIT]u8
 	testing.expect_value(t, bytes_unpack(values, &received), READ_BYTES_LIMIT)

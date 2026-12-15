@@ -35,7 +35,7 @@ Test_Memory :: struct {
 memory_make :: proc() -> Test_Memory {
 	buf, ok := os.memory_allocate(TEST_MEMORY_BYTES)
 	assert(ok)
-	mem := Test_Memory{
+	mem := Test_Memory {
 		bytes      = buf,
 		next_frame = software.PAGE_SIZE,
 	}
@@ -46,7 +46,7 @@ memory_make :: proc() -> Test_Memory {
 @(private = "file")
 memory_destroy :: proc(mem: ^Test_Memory) {
 	if len(mem.bytes) > 0 {
-		_ = os.memory_free(mem.bytes)
+		_         = os.memory_free(mem.bytes)
 		mem.bytes = nil
 	}
 }
@@ -63,7 +63,7 @@ frame_take :: proc(mem: ^Test_Memory) -> u64 {
 @(private = "file")
 table_of :: proc(mem: ^Test_Memory, table: u64, address: u64, level: uint, upper: u64) -> u64 {
 	offset := int(table + ((address >> (12 + 9 * level)) & software.PAGE_TABLE_INDEX_MASK) * 8)
-	entry := byte_order.read_u64_little_endian(mem.bytes, offset)
+	entry  := byte_order.read_u64_little_endian(mem.bytes, offset)
 	if entry & software.PAGE_PRESENT == 0 {
 		child := frame_take(mem)
 		byte_order.write_u64_little_endian(mem.bytes, offset, child | upper)
@@ -75,18 +75,22 @@ table_of :: proc(mem: ^Test_Memory, table: u64, address: u64, level: uint, upper
 @(private = "file")
 map_page :: proc(mem: ^Test_Memory, address: u64, frame: u64, flags: u64, upper: u64 = UPPER) {
 	table := mem.table
+
 	for level := uint(3); level >= 1; level -= 1 {
 		table = table_of(mem, table, address, level, upper)
 	}
+
 	byte_order.write_u64_little_endian(mem.bytes, int(table + ((address >> 12) & software.PAGE_TABLE_INDEX_MASK) * 8), frame | flags)
 }
 
 @(private = "file")
 map_large_page :: proc(mem: ^Test_Memory, address: u64, frame: u64, flags: u64) {
 	table := mem.table
+
 	for level := uint(3); level >= 2; level -= 1 {
 		table = table_of(mem, table, address, level, UPPER)
 	}
+
 	byte_order.write_u64_little_endian(mem.bytes, int(table + ((address >> 21) & software.PAGE_TABLE_INDEX_MASK) * 8), frame | flags | software.PAGE_LARGE)
 }
 
@@ -101,7 +105,7 @@ addresses_outside_the_table_are_refused :: proc(t: ^testing.T) {
 	testing.expect(t, b_ok)
 	defer _ = os.memory_free(before)
 	copy(before, mem.bytes)
-	buffer := [8]u8{1, 2, 3, 4, 5, 6, 7, 8}
+	buffer := [8]u8 {1, 2, 3, 4, 5, 6, 7, 8}
 	addresses := u64.[
 		0, // Page 0 is not mapped.
 		0x2000, // The page after the mapped one.
@@ -112,12 +116,14 @@ addresses_outside_the_table_are_refused :: proc(t: ^testing.T) {
 		max(u64) - 3, // Wraps past the top.
 		max(u64),
 	]
+
 	for address in addresses {
 		testing.expect(t, !copy_to_process(mem.bytes, mem.table, address, buffer[:]), "write outside table was accepted")
-		read := [8]u8{0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}
+		read := [8]u8 {0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}
 		testing.expect(t, !copy_from_process(mem.bytes, mem.table, address, read[:]), "read outside table was accepted")
-		testing.expect(t, read == [8]u8{0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}, "refused read wrote destination")
+		testing.expect(t, read == [8]u8 {0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}, "refused read wrote destination")
 	}
+
 	testing.expect(t, memory.bytes_equal(mem.bytes, before), "a refused copy changed the memory")
 }
 
@@ -134,14 +140,16 @@ a_missing_second_page_refuses_the_whole_copy :: proc(t: ^testing.T) {
 	defer _ = os.memory_free(before)
 	copy(before, mem.bytes)
 	source: [64]u8
+
 	for &value, index in source {
 		value = u8(index + 1)
 	}
+
 	testing.expect(t, !copy_to_process(mem.bytes, mem.table, 0x40_1000 - 32, source[:]), "a write over a missing page is accepted")
 	testing.expect(t, memory.bytes_equal(mem.bytes, before), "a refused write changed a byte or a bit")
 	destination: [64]u8
 	testing.expect(t, !copy_from_process(mem.bytes, mem.table, 0x40_1000 - 32, destination[:]), "a read over a missing page is accepted")
-	testing.expect(t, destination == [64]u8{}, "a refused read wrote the destination")
+	testing.expect(t, destination == [64]u8 {}, "a refused read wrote the destination")
 }
 
 // A page of the supervisor is refused to both directions, also when its
@@ -152,7 +160,8 @@ supervisor_pages_are_refused :: proc(t: ^testing.T) {
 	defer memory_destroy(&mem)
 	map_page(&mem, 0x1000, frame_take(&mem), SUPERVISOR_WRITE)
 	map_page(&mem, 0x80_0000_0000, frame_take(&mem), USER_WRITE, software.PAGE_PRESENT | software.PAGE_WRITE)
-	value := [4]u8{9, 9, 9, 9}
+	value := [4]u8 {9, 9, 9, 9}
+
 	for address in (u64.[0x1000, 0x80_0000_0000]) {
 		testing.expect(t, !copy_to_process(mem.bytes, mem.table, address, value[:]), "write to supervisor page accepted")
 		testing.expect(t, !copy_from_process(mem.bytes, mem.table, address, value[:]), "read of supervisor page accepted")
@@ -170,7 +179,7 @@ read_only_pages_refuse_a_write :: proc(t: ^testing.T) {
 	map_page(&mem, 0x3000, leaf_frame, USER_READ)
 	upper_frame := frame_take(&mem)
 	map_page(&mem, 0x100_0000_0000, upper_frame, USER_WRITE, software.PAGE_PRESENT | software.PAGE_USER)
-	value := [1]u8{0xC3}
+	value := [1]u8 {0xC3}
 	testing.expect(t, !copy_to_process(mem.bytes, mem.table, 0x3000, value[:]), "a write to a read-only leaf is accepted")
 	testing.expect(t, !copy_to_process(mem.bytes, mem.table, 0x100_0000_0000, value[:]), "a write under a read-only level is accepted")
 	testing.expect_value(t, mem.bytes[leaf_frame], u8(0x5A))
@@ -187,11 +196,13 @@ damaged_tables_are_refused :: proc(t: ^testing.T) {
 	defer memory_destroy(&mem)
 	map_page(&mem, 0x5000, u64(TEST_MEMORY_BYTES), USER_WRITE) // The frame is past the end.
 	map_large_page(&mem, 0x20_0000_0000, TEST_LARGE_FRAME | 0x2000, USER_WRITE) // A reserved bit of a large entry.
-	value := [8]u8{}
+	value := [8]u8 {}
+
 	for address in (u64.[0x5000, 0x20_0000_0000]) {
 		testing.expect(t, !copy_to_process(mem.bytes, mem.table, address, value[:]), "write to damaged table accepted")
 		testing.expect(t, !copy_from_process(mem.bytes, mem.table, address, value[:]), "read from damaged table accepted")
 	}
+
 	testing.expect(t, !copy_from_process(mem.bytes, u64(TEST_MEMORY_BYTES), 0x1000, value[:]), "a table past the end is walked")
 	testing.expect(t, !copy_from_process(mem.bytes, mem.table | 8, 0x1000, value[:]), "a table that is not aligned is walked")
 }
@@ -212,23 +223,26 @@ an_empty_copy_touches_nothing :: proc(t: ^testing.T) {
 a_copy_across_pages_follows_each_frame :: proc(t: ^testing.T) {
 	mem := memory_make()
 	defer memory_destroy(&mem)
-	first := frame_take(&mem)
-	_ = frame_take(&mem)
+	first  := frame_take(&mem)
+	_       = frame_take(&mem)
 	second := frame_take(&mem)
 	map_page(&mem, 0x7000, first, USER_WRITE)
 	map_page(&mem, 0x8000, second, USER_WRITE)
 	source: [300]u8
+
 	for &value, index in source {
 		value = u8(index * 7 + 3)
 	}
+
 	start := u64(0x8000 - 100)
 	testing.expect(t, copy_to_process(mem.bytes, mem.table, start, source[:]), "a write across two pages is refused")
-	testing.expect(t, memory.bytes_equal(mem.bytes[first + 0x1000 - 100 : first + 0x1000], source[:100]), "the first page has the wrong bytes")
-	testing.expect(t, memory.bytes_equal(mem.bytes[second : second + 200], source[100:]), "the second page has the wrong bytes")
+	testing.expect(t, memory.bytes_equal(mem.bytes[first + 0x1000 - 100:first + 0x1000], source[:100]), "the first page has the wrong bytes")
+	testing.expect(t, memory.bytes_equal(mem.bytes[second:second + 200], source[100:]), "the second page has the wrong bytes")
 	destination: [300]u8
 	testing.expect(t, copy_from_process(mem.bytes, mem.table, start, destination[:]), "a read across two pages is refused")
 	testing.expect(t, destination == source, "the read gives other bytes")
 	leaf_table := table_of(&mem, table_of(&mem, table_of(&mem, mem.table, 0x7000, 3, UPPER), 0x7000, 2, UPPER), 0x7000, 1, UPPER)
+
 	for page in (u64.[0x7000, 0x8000]) {
 		entry := byte_order.read_u64_little_endian(mem.bytes, int(leaf_table + (page >> 12) * 8))
 		testing.expect(t, entry & (software.PAGE_ACCESSED | software.PAGE_DIRTY) == software.PAGE_ACCESSED | software.PAGE_DIRTY, "missing accessed/dirty bits")
@@ -243,10 +257,10 @@ a_large_page_is_walked :: proc(t: ^testing.T) {
 	defer memory_destroy(&mem)
 	base := u64(0x4000_0000)
 	map_large_page(&mem, base, TEST_LARGE_FRAME, USER_WRITE)
-	source := [6]u8{1, 2, 3, 4, 5, 6}
+	source  := [6]u8 {1, 2, 3, 4, 5, 6}
 	address := base + 0x1F_F000 - 3
 	testing.expect(t, copy_to_process(mem.bytes, mem.table, address, source[:]), "a write in a large page is refused")
-	testing.expect(t, memory.bytes_equal(mem.bytes[TEST_LARGE_FRAME + 0x1F_F000 - 3 : TEST_LARGE_FRAME + 0x1F_F000 + 3], source[:]), "the large page has the wrong bytes")
+	testing.expect(t, memory.bytes_equal(mem.bytes[TEST_LARGE_FRAME + 0x1F_F000 - 3:TEST_LARGE_FRAME + 0x1F_F000 + 3], source[:]), "the large page has the wrong bytes")
 	read: [6]u8
 	testing.expect(t, copy_from_process(mem.bytes, mem.table, address, read[:]), "a read in a large page is refused")
 	testing.expect(t, read == source, "the read of the large page gives other bytes")

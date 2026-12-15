@@ -6,20 +6,23 @@
 
 // Use a fresh copy for each unit: the compiler stores pointers into its arena.
 invoke_c_unit :: proc(state: rawptr, call: ^contract.Compile_Call) -> i64 {
-	part := (^C_Part)(state)
+	part  := (^C_Part)(state)
 	image := linux.memory_allocate(int(part.span)) or { return -1 }
 	defer linux.memory_free(image)
 	copy(image, part.image)
 	base := uintptr(raw_data(image))
+
 	for offset in part.rebases {
-		address := (^uintptr)(base + uintptr(offset))
+		address  := (^uintptr)(base + uintptr(offset))
 		address^ += base
 	}
+
 	for seg in part.segments {
 		if seg.flags & SEG_FLAG_EXECUTE != 0 {
 			if !linux.memory_protect(image[seg.start:][:seg.size], linux.PROT_READ | linux.PROT_EXEC) do return -1
 		}
 	}
+
 	compile := transmute(c_units.Compile)(base + uintptr(part.symbols[0].offset))
 	return compile(uintptr(call))
 }

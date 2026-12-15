@@ -178,9 +178,9 @@ hostile_log :: proc "contextless" (item: ^Hostile, wrong: bool) {
 	switch item.refusal_case {
 	case .None:
 		if wrong {
-			system.log_fact(.Info, Hostile_Answer_Wrong{case_name = case_field(item.name), answer = answer_field(&item.answer)})
+			system.log_fact(.Info, Hostile_Answer_Wrong {case_name = case_field(item.name), answer = answer_field(&item.answer)})
 		} else {
-			system.log_fact(.Info, Hostile_Answer{case_name = case_field(item.name), answer = answer_field(&item.answer)})
+			system.log_fact(.Info, Hostile_Answer {case_name = case_field(item.name), answer = answer_field(&item.answer)})
 		}
 	case .Memory_Object_To_Service:
 		if wrong {
@@ -230,7 +230,7 @@ Sum_Values_Measured :: struct {
 	small_table:  value_kinds.Time_In_Nanoseconds,
 	medium_table: value_kinds.Time_In_Nanoseconds,
 	large_table:  value_kinds.Time_In_Nanoseconds,
-	way:          [32]u8,
+	way: [32]u8,
 }
 
 // Each case gave its answer in the three ways, and each hostile case its
@@ -246,5 +246,5 @@ Cases_Passed :: struct {
 
 // way_state_field gives the Text field of the state of a way.
 way_state_field :: proc "contextless" (ready: bool) -> [WAY_STATE_FIELD_BYTES]u8 {
-	return value_kinds.text_field(ready ? "ready" : "refused", WAY_STATE_FIELD_BYTES)
+	return value_kinds.text_field(ready ?"ready": "refused", WAY_STATE_FIELD_BYTES)
 }

@@ -12,7 +12,7 @@ linux_guest_boot_and_nt_pe64_compat_contracts :: proc(t: ^testing.T) {
 	_, bad_vm := vm_exit_kind_of_word(99)
 	testing.expect(t, !bad_vm)
 
-	cfg := Linux_Boot_Config{ram_bytes = 512 * 1024 * 1024, vcpu_count = 2, virtio_gpu = true, virtio_net = true}
+	cfg := Linux_Boot_Config {ram_bytes = 512 * 1024 * 1024, vcpu_count = 2, virtio_gpu = true, virtio_net = true}
 	e820: [8]E820_Entry
 	n, ok := build_linux_e820(cfg, e820[:])
 	testing.expect(t, ok && n == 3)

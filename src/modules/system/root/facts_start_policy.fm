@@ -158,7 +158,7 @@ No_Start_Policy :: struct {
 // closes full: the start policy reads the stop as no close.
 @(log_fact = "root: the close of {stopped_process} by the principal is not kept for the start policy: the table of its {rows} rows is full, so the start policy reads the stop as no close")
 Principal_Close_Not_Kept :: struct {
-	rows:            u64,
+	rows: u64,
 	stopped_process: value_kinds.Module_Name_Field,
 }
 
@@ -167,7 +167,7 @@ Principal_Close_Not_Kept :: struct {
 @(log_fact = "root: {left_processes} processes of the failed start policy did not stop within the hang bound of {bound}: the rescue start policy starts beside them")
 Start_Policy_Processes_Late :: struct {
 	left_processes: u64,
-	bound:          value_kinds.Time_In_Milliseconds,
+	bound: value_kinds.Time_In_Milliseconds,
 }
 
 // A start asked by the start policy from the disk refused: past its
@@ -218,7 +218,7 @@ Rescue_By_Refused_Record_Of_No_Module :: struct {}
 @(log_fact = "root: the start policy {start_policy_hash} did not start, with the outcome {outcome}: the rescue start policy starts")
 Start_Policy_Not_Started :: struct {
 	start_policy_hash: value_kinds.Hash_Head_Field,
-	outcome:           call_outcome.Call_Outcome_Word,
+	outcome: call_outcome.Call_Outcome_Word,
 }
 
 // The start policy did not start, and the boot image has no module of it.
@@ -232,8 +232,8 @@ Start_Policy_Not_Started_Of_No_Module :: struct {
 @(log_fact = "root: the rescue start policy {start_policy_hash} stopped before the machine was usable: {cause}, {outcome}")
 Rescue_Stopped_Before_Usable :: struct {
 	start_policy_hash: value_kinds.Hash_Head_Field,
-	cause:             op.Stop_Cause,
-	outcome:           op.Stop_Outcome,
+	cause:   op.Stop_Cause,
+	outcome: op.Stop_Outcome,
 }
 
 // The rescue stopped for another cause than itself before the machine was
@@ -241,7 +241,7 @@ Rescue_Stopped_Before_Usable :: struct {
 @(log_fact = "root: the rescue start policy {start_policy_hash} stopped before the machine was usable: {cause}")
 Rescue_Stopped_Before_Usable_Without_Outcome :: struct {
 	start_policy_hash: value_kinds.Hash_Head_Field,
-	cause:             op.Stop_Cause,
+	cause: op.Stop_Cause,
 }
 
 // The start policy stopped itself before the machine was usable: the rescue
@@ -249,14 +249,14 @@ Rescue_Stopped_Before_Usable_Without_Outcome :: struct {
 @(log_fact = "root: the start policy {start_policy_hash} stopped before the machine was usable: {cause}, {outcome}; the rescue start policy starts")
 Start_Policy_Stopped_Before_Usable :: struct {
 	start_policy_hash: value_kinds.Hash_Head_Field,
-	cause:             op.Stop_Cause,
-	outcome:           op.Stop_Outcome,
+	cause:   op.Stop_Cause,
+	outcome: op.Stop_Outcome,
 }
 
 @(log_fact = "root: the start policy {start_policy_hash} stopped before the machine was usable: {cause}; the rescue start policy starts")
 Start_Policy_Stopped_Before_Usable_Without_Outcome :: struct {
 	start_policy_hash: value_kinds.Hash_Head_Field,
-	cause:             op.Stop_Cause,
+	cause: op.Stop_Cause,
 }
 
 // The start policy stopped itself after the machine was usable: the
@@ -264,8 +264,8 @@ Start_Policy_Stopped_Before_Usable_Without_Outcome :: struct {
 @(log_fact = "root: the start policy {start_policy_hash} stopped: {cause}, {outcome}, after the machine was usable; the rescue start policy starts")
 Start_Policy_Stopped_After_Usable :: struct {
 	start_policy_hash: value_kinds.Hash_Head_Field,
-	cause:             op.Stop_Cause,
-	outcome:           op.Stop_Outcome,
+	cause:   op.Stop_Cause,
+	outcome: op.Stop_Outcome,
 }
 
 // A start from the desktop of a module that runs once on the machine while
@@ -286,7 +286,7 @@ Desktop_Start_Refused_Once_Stops :: struct {
 @(log_fact = "root: the start policy {start_policy_hash} stopped: {cause}, after the machine was usable; the rescue start policy starts")
 Start_Policy_Stopped_After_Usable_Without_Outcome :: struct {
 	start_policy_hash: value_kinds.Hash_Head_Field,
-	cause:             op.Stop_Cause,
+	cause: op.Stop_Cause,
 }
 
 // The rescue stopped itself after the machine was usable: no start policy
@@ -294,20 +294,20 @@ Start_Policy_Stopped_After_Usable_Without_Outcome :: struct {
 @(log_fact = "root: the rescue start policy {start_policy_hash} stopped: {cause}, {outcome}, after the machine was usable")
 Rescue_Stopped_After_Usable :: struct {
 	start_policy_hash: value_kinds.Hash_Head_Field,
-	cause:             op.Stop_Cause,
-	outcome:           op.Stop_Outcome,
+	cause:   op.Stop_Cause,
+	outcome: op.Stop_Outcome,
 }
 
 @(log_fact = "root: the rescue start policy {start_policy_hash} stopped: {cause}, after the machine was usable")
 Rescue_Stopped_After_Usable_Without_Outcome :: struct {
 	start_policy_hash: value_kinds.Hash_Head_Field,
-	cause:             op.Stop_Cause,
+	cause: op.Stop_Cause,
 }
 
 // The rescue sent no Machine_Usable within its bound.
 @(log_fact = "root: the rescue start policy {start_policy_hash} sent no Machine_Usable within the hang bound of {bound}")
 Rescue_Not_Usable_In_Time :: struct {
-	bound:             value_kinds.Time_In_Milliseconds,
+	bound: value_kinds.Time_In_Milliseconds,
 	start_policy_hash: value_kinds.Hash_Head_Field,
 }
 
@@ -315,7 +315,7 @@ Rescue_Not_Usable_In_Time :: struct {
 // starts.
 @(log_fact = "root: the start policy {start_policy_hash} sent no Machine_Usable within the hang bound of {bound}: the rescue start policy starts")
 Start_Policy_Not_Usable_In_Time :: struct {
-	bound:             value_kinds.Time_In_Milliseconds,
+	bound: value_kinds.Time_In_Milliseconds,
 	start_policy_hash: value_kinds.Hash_Head_Field,
 }
 
@@ -396,7 +396,7 @@ Start_Policy_Unmeasured_Tpm_Stopped_During :: struct {
 
 @(log_fact = "root: the start policy {start_policy_hash} {start_policy_words} is not measured: the TPM service gave no answer within {bound}")
 Start_Policy_Unmeasured_No_Answer :: struct {
-	bound:              value_kinds.Time_In_Milliseconds,
+	bound: value_kinds.Time_In_Milliseconds,
 	start_policy_hash:  value_kinds.Hash_Head_Field,
 	start_policy_words: [40]u8,
 }

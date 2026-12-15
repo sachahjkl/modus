@@ -27,17 +27,19 @@ read_text :: proc "contextless" (reader: ^de.Output_Reader) -> (string, bool) {
 // Compare the whole field so a hidden tail after a zero cannot alias a name.
 @(private = "file")
 find_input :: proc "contextless" (inputs: []pr.Recipe_Input_Row, name: string) -> (index: int, ok: bool) {
-	raw := transmute([]u8)name
-	if len(raw) > len(pr.Recipe_Input_Row{}.name) || !pr.lex_field_name_valid(raw) {
+	raw := transmute([]u8) name
+	if len(raw) > len(pr.Recipe_Input_Row {} .name) || !pr.lex_field_name_valid(raw) {
 		return 0, false
 	}
-	field: [len(pr.Recipe_Input_Row{}.name)]u8
+	field: [len(pr.Recipe_Input_Row {} .name)]u8
 	copy(field[:], raw)
+
 	for &row, i in inputs {
 		if row.name == field {
 			return i, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -47,17 +49,19 @@ order :: proc "contextless" (arguments: []u8, inputs: []pr.Recipe_Input_Row, ind
 	if len(inputs) < 2 || len(indices) != len(inputs) - 1 || len(names) != len(indices) {
 		return 0, 0, false
 	}
+
 	for &row in inputs {
 		kind, known := object_cache.cache_object_kind_of_word(u64(row.kind))
 		if !known || kind != .Blob || row.hash == {} {
 			return 0, 0, false
 		}
 	}
+
 	kernel, found := find_input(inputs, description.KERNEL_ENTRY_NAME)
 	if !found {
 		return 0, 0, false
 	}
-	reader := de.Output_Reader{bytes = arguments}
+	reader := de.Output_Reader {bytes = arguments}
 	tag, tag_refusal := de.output_read_tag(&reader)
 	if tag_refusal != .None || tag != .Record {
 		return 0, 0, false
@@ -67,6 +71,7 @@ order :: proc "contextless" (arguments: []u8, inputs: []pr.Recipe_Input_Row, ind
 		return 0, 0, false
 	}
 	written := 0
+
 	for field in (string.["modules", "resources"]) {
 		key, key_refusal := de.output_read_string(&reader)
 		if key_refusal != .None || key != field do return 0, 0, false
@@ -80,14 +85,15 @@ order :: proc "contextless" (arguments: []u8, inputs: []pr.Recipe_Input_Row, ind
 			}
 			module_count = count
 		}
-		for _ in 0 ..< count {
+
+		for _ in 0..<count {
 			if field == "resources" {
 				size, pair := list_count(&reader)
 				if !pair || size != 2 do return 0, 0, false
 			}
 			identifier, identifier_ok := read_text(&reader)
 			if !identifier_ok || identifier == "modules" || identifier == "resources" ||
-			   identifier == description.RESOURCE_DESCRIPTION || identifier == description.RESOURCE_SIGNATURE {
+			identifier == description.RESOURCE_DESCRIPTION || identifier == description.RESOURCE_SIGNATURE {
 				return 0, 0, false
 			}
 			name := identifier
@@ -99,23 +105,26 @@ order :: proc "contextless" (arguments: []u8, inputs: []pr.Recipe_Input_Row, ind
 				name = path
 			}
 			if len(name) >= description.NAME_SIZE || (written == 0 && name != "root") ||
-			   name == description.KERNEL_ENTRY_NAME || name == description.RESOURCE_DESCRIPTION || name == description.RESOURCE_SIGNATURE {
+			name == description.KERNEL_ENTRY_NAME || name == description.RESOURCE_DESCRIPTION || name == description.RESOURCE_SIGNATURE {
 				return 0, 0, false
 			}
 			index, present := find_input(inputs, identifier)
 			if !present || index == kernel {
 				return 0, 0, false
 			}
+
 			for previous, position in indices[:written] {
 				if previous == index || names[position] == name {
 					return 0, 0, false
 				}
 			}
+
 			indices[written] = index
-			names[written] = name
-			written += 1
+			names[written]   = name
+			written         += 1
 		}
 	}
+
 	// Distinct matches for every slot also exclude duplicate or unused rows.
 	if written != len(indices) || reader.offset != len(arguments) {
 		return 0, 0, false

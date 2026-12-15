@@ -90,7 +90,7 @@ thread_counters_processor_setup :: proc "contextless" (cpu: ^Processor) {
 	// plan whose clear a reset of this processor cut in the middle reads as
 	// no plan.
 	intrinsics.atomic_store(&counter_plan.vendor, processor_counters.Vendor.None)
-	counter_plan = {}
+	counter_plan    = {}
 	counter_absence = absence
 	counter_trial_register = register
 	// The first processor writes the line of the boot after its setup
@@ -106,6 +106,7 @@ thread_counters_processor_setup :: proc "contextless" (cpu: ^Processor) {
 // gives the outcome of the first step that fails, and its register.
 thread_counters_trial :: proc "contextless" () -> (absence: processor_counters.Absence, register: u32) {
 	steps, count := processor_counters.trial_steps_of_plan(counter_plan)
+
 	for step in steps[:count] {
 		value_read: u64
 		accepted: bool
@@ -122,6 +123,7 @@ thread_counters_trial :: proc "contextless" () -> (absence: processor_counters.A
 			return absence, step.register
 		}
 	}
+
 	return .None, 0
 }
 
@@ -129,8 +131,8 @@ thread_counters_trial :: proc "contextless" () -> (absence: processor_counters.A
 // trial of the first processor, or why the machine has none.
 thread_counters_log :: proc "contextless" () {
 	_, _, features, _ := processor_identification_read(1, 0)
-	guest := features & (1 << 31) != 0 // A hypervisor runs this machine.
-	where_text := guest ? string(" (a guest of a hypervisor)") : string("")
+	guest      := features & (1 << 31) != 0 // A hypervisor runs this machine.
+	where_text := guest ?string(" (a guest of a hypervisor)"): string("")
 	switch counter_plan.vendor {
 	case .Intel:
 		log("kernel: performance counters", where_text, ": Intel architectural monitoring, the general counters 0 to 3: instructions retired, cycles, cache misses of the last level, branch misses; the thread counters count in user mode only; the first processor passed the trial of the registers")
@@ -152,6 +154,7 @@ thread_counters_load :: proc "contextless" () {
 	for event in processor_counters.Event {
 		model_specific_register_write(counter_plan.counter_registers[event], 0)
 	}
+
 	for event in processor_counters.Event {
 		model_specific_register_write(counter_plan.select_registers[event], counter_plan.select_values[event])
 	}
@@ -165,6 +168,7 @@ thread_counters_unload :: proc "contextless" (thread: ^Thread) {
 	for event in processor_counters.Event {
 		model_specific_register_write(counter_plan.select_registers[event], 0)
 	}
+
 	for event in processor_counters.Event {
 		thread.counter_totals[event] += model_specific_register_read(counter_plan.counter_registers[event])
 	}
@@ -211,7 +215,7 @@ thread_counters_control :: proc "contextless" (caller_index: u32, caller_process
 			thread_counters_unload(thread)
 		}
 		thread.counter_totals = {}
-		thread.counting = true
+		thread.counting       = true
 		thread_counters_load()
 	case .Read_Counters:
 		size := u64(size_of(op.Thread_Counters))
@@ -224,14 +228,16 @@ thread_counters_control :: proc "contextless" (caller_index: u32, caller_process
 		// The totals up to the last take, and the counts of this processor
 		// since it: the selects stay on, so the thread goes on counting.
 		counts := thread.counter_totals
+
 		for event in processor_counters.Event {
 			counts[event] += model_specific_register_read(counter_plan.counter_registers[event])
 		}
+
 		counters := op.Thread_Counters {
 			instructions_retired = counts[.Instructions_Retired],
-			cycles               = counts[.Cycles],
-			cache_misses         = counts[.Cache_Misses],
-			branch_misses        = counts[.Branch_Misses],
+			cycles        = counts[.Cycles],
+			cache_misses  = counts[.Cache_Misses],
+			branch_misses = counts[.Branch_Misses],
 		}
 		user_copy_to_process(v[3], &counters, size)
 		results[0] = size

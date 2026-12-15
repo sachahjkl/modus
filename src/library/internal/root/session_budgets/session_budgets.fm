@@ -13,13 +13,12 @@ op :: #import "modus:contract/operation"
 
 // Amounts reserved for a named principal session across all bounded resources.
 Session_Budget_Amounts :: struct {
-	pages:          u64,
-	processes:      u64,
-	threads:        u64,
-	processor:      u64,
-	log_records:    u64,
+	pages:       u64,
+	processes:   u64,
+	threads:     u64,
+	processor:   u64,
+	log_records: u64,
 }
-
 
 // Machine reserve floors held back for principal 0 and joint processes so no
 // named session can starve the root service, display holder, unlock, the
@@ -34,11 +33,11 @@ Session_Budget_Amounts :: struct {
 // while always keeping at least one unit reserved for the machine.
 DEFAULT_MACHINE_RESERVE_PROCESSES :: u64(24)
 DEFAULT_MACHINE_RESERVE :: Session_Budget_Amounts {
-	pages          = 65_536,
-	processes      = DEFAULT_MACHINE_RESERVE_PROCESSES,
-	threads        = 48,
-	processor      = 4_000_000,
-	log_records    = (DEFAULT_MACHINE_RESERVE_PROCESSES + 1) * op.LOG_RECORDS_OF_A_PROCESS,
+	pages       = 65_536,
+	processes   = DEFAULT_MACHINE_RESERVE_PROCESSES,
+	threads     = 48,
+	processor   = 4_000_000,
+	log_records = (DEFAULT_MACHINE_RESERVE_PROCESSES + 1) * op.LOG_RECORDS_OF_A_PROCESS,
 }
 
 // machine_reserve_for adapts DEFAULT_MACHINE_RESERVE to `machine_available`:
@@ -55,11 +54,11 @@ machine_reserve_for :: proc "contextless" (machine_available: Session_Budget_Amo
 		return min(floor, max(u64(1), avail / 2))
 	}
 	return {
-		pages          = cap_part(machine_available.pages, DEFAULT_MACHINE_RESERVE.pages),
-		processes      = cap_part(machine_available.processes, DEFAULT_MACHINE_RESERVE.processes),
-		threads        = cap_part(machine_available.threads, DEFAULT_MACHINE_RESERVE.threads),
-		processor      = cap_part(machine_available.processor, DEFAULT_MACHINE_RESERVE.processor),
-		log_records    = cap_part(machine_available.log_records, DEFAULT_MACHINE_RESERVE.log_records),
+		pages       = cap_part(machine_available.pages, DEFAULT_MACHINE_RESERVE.pages),
+		processes   = cap_part(machine_available.processes, DEFAULT_MACHINE_RESERVE.processes),
+		threads     = cap_part(machine_available.threads, DEFAULT_MACHINE_RESERVE.threads),
+		processor   = cap_part(machine_available.processor, DEFAULT_MACHINE_RESERVE.processor),
+		log_records = cap_part(machine_available.log_records, DEFAULT_MACHINE_RESERVE.log_records),
 	}
 }
 
@@ -83,19 +82,19 @@ compute_session_budget :: proc "contextless" (
 		part = (avail - res) / slots
 		return part, part > 0
 	}
-	pages, pages_ok := share(machine_available.pages, reserve.pages, session_slots)
-	processes, proc_ok := share(machine_available.processes, reserve.processes, session_slots)
-	threads, thr_ok := share(machine_available.threads, reserve.threads, session_slots)
-	processor, cpu_ok := share(machine_available.processor, reserve.processor, session_slots)
+	pages, pages_ok     := share(machine_available.pages, reserve.pages, session_slots)
+	processes, proc_ok  := share(machine_available.processes, reserve.processes, session_slots)
+	threads, thr_ok     := share(machine_available.threads, reserve.threads, session_slots)
+	processor, cpu_ok   := share(machine_available.processor, reserve.processor, session_slots)
 	log_records, log_ok := share(machine_available.log_records, reserve.log_records, session_slots)
 	if !pages_ok || !proc_ok || !thr_ok || !cpu_ok || !log_ok {
 		return {}, false
 	}
 	return {
-		pages          = pages,
-		processes      = processes,
-		threads        = threads,
-		processor      = processor,
-		log_records    = log_records,
+		pages       = pages,
+		processes   = processes,
+		threads     = threads,
+		processor   = processor,
+		log_records = log_records,
 	}, true
 }

@@ -29,7 +29,7 @@ frame_runs_arch_enabled :: proc "contextless" () -> bool {
 // frame_runs_report_counts reads the current free run and fallback counts
 // under the frame lock.
 frame_runs_report_counts :: proc "contextless" (table: ^frame_runs.Table) -> (free_2m, free_1g, fallback_2m, fallback_1g: u64) {
-	return table.free_runs_2m, table.supports_1g ? table.free_runs_1g : 0, table.fallback_2m, table.fallback_1g
+	return table.free_runs_2m, table.supports_1g ?table.free_runs_1g: 0, table.fallback_2m, table.fallback_1g
 }
 
 // framebuffer_device_pages gives the page count of the firmware framebuffer on

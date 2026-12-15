@@ -31,7 +31,7 @@ ghostty_vt_options_and_fixed_arena_allocator :: proc(t: ^testing.T) {
 	p1 := vtable.alloc(vtable.ctx, 128, 6, 0)
 	testing.expect(t, p1 != nil)
 	testing.expect_value(t, arena.live_bytes, uint(128))
-	p1[0] = 0xAB
+	p1[0]   = 0xAB
 	p1[127] = 0xCD
 
 	// Tail grow in-place works; shrink works.
@@ -69,7 +69,7 @@ ghostty_vt_sgr_truecolor_and_256color :: proc(t: ^testing.T) {
 	testing.expect(t, !bad_ck)
 
 	emu: Vt_Emulator
-	opts := Terminal_Options{cols = 20, rows = 4, max_scrollback_bytes = 0}
+	opts := Terminal_Options {cols = 20, rows = 4, max_scrollback_bytes = 0}
 	testing.expect_value(t, vt_init(nil, opts, test_vt_backing[:]), Vt_Refusal.Nil_Input)
 	testing.expect_value(t, vt_init(&emu, {0, 4, 0}, test_vt_backing[:]), Vt_Refusal.Invalid_Cols)
 	testing.expect_value(t, vt_init(&emu, opts, test_vt_backing[:128]), Vt_Refusal.Out_Of_Memory)
@@ -77,41 +77,41 @@ ghostty_vt_sgr_truecolor_and_256color :: proc(t: ^testing.T) {
 
 	// Truecolor RGB fg + 256-color bg + bold/underline, then reset.
 	seq := "\x1b[1;4;38;2;12;34;56;48;5;196mA\x1b[22;38;5;240mB\x1b[0mC"
-	vt_feed_bytes(&emu, transmute([]u8)seq)
+	vt_feed_bytes(&emu, transmute([]u8) seq)
 
 	c0, ok0 := vt_cell_at(&emu, 0, 0)
 	testing.expect(t, ok0)
 	testing.expect_value(t, c0.codepoint, rune('A'))
-	testing.expect_value(t, c0.fg, Vt_Color{kind = .Truecolor_Rgb, r = 12, g = 34, b = 56})
-	testing.expect_value(t, c0.bg, Vt_Color{kind = .Indexed_256, r = 196})
+	testing.expect_value(t, c0.fg, Vt_Color {kind = .Truecolor_Rgb, r = 12, g = 34, b = 56})
+	testing.expect_value(t, c0.bg, Vt_Color {kind = .Indexed_256, r = 196})
 	testing.expect(t, .Bold in c0.attrs && .Underline in c0.attrs)
-	testing.expect_value(t, vt_color_to_rgb(c0.fg, {0, 0, 0}), [3]u8{12, 34, 56})
-	testing.expect_value(t, vt_color_to_rgb(c0.bg, {0, 0, 0}), [3]u8{0xFF, 0x00, 0x00})
+	testing.expect_value(t, vt_color_to_rgb(c0.fg, {0, 0, 0}), [3]u8 {12, 34, 56})
+	testing.expect_value(t, vt_color_to_rgb(c0.bg, {0, 0, 0}), [3]u8 {0xFF, 0x00, 0x00})
 
 	c1, ok1 := vt_cell_at(&emu, 0, 1)
 	testing.expect(t, ok1)
 	testing.expect_value(t, c1.codepoint, rune('B'))
 	testing.expect(t, !(.Bold in c1.attrs) && .Underline in c1.attrs)
-	testing.expect_value(t, c1.fg, Vt_Color{kind = .Indexed_256, r = 240})
-	testing.expect_value(t, vt_color_to_rgb(c1.fg, {0, 0, 0}), [3]u8{88, 88, 88})
+	testing.expect_value(t, c1.fg, Vt_Color {kind = .Indexed_256, r = 240})
+	testing.expect_value(t, vt_color_to_rgb(c1.fg, {0, 0, 0}), [3]u8 {88, 88, 88})
 
 	c2, ok2 := vt_cell_at(&emu, 0, 2)
 	testing.expect(t, ok2)
 	testing.expect_value(t, c2.codepoint, rune('C'))
 	testing.expect_value(t, c2.fg.kind, Color_Kind.Default)
 	testing.expect_value(t, c2.bg.kind, Color_Kind.Default)
-	testing.expect_value(t, c2.attrs, Vt_Attr_Flags{})
+	testing.expect_value(t, c2.attrs, Vt_Attr_Flags {})
 }
 
 @(test)
 ghostty_vt_cursor_ops_alt_screen_scrollback_and_resize :: proc(t: ^testing.T) {
 	emu: Vt_Emulator
 	row_bytes := u64(10) * u64(size_of(Vt_Cell))
-	opts := Terminal_Options{cols = 10, rows = 3, max_scrollback_bytes = row_bytes * 4}
+	opts      := Terminal_Options {cols = 10, rows = 3, max_scrollback_bytes = row_bytes * 4}
 	testing.expect_value(t, vt_init(&emu, opts, test_vt_backing[:]), Vt_Refusal.None)
 
 	// Cursor positioning, erase line, and scrollback capture.
-	vt_feed_bytes(&emu, transmute([]u8)string("L0\r\nL1\r\nL2\r\nL3\r\nL4"))
+	vt_feed_bytes(&emu, transmute([]u8) string("L0\r\nL1\r\nL2\r\nL3\r\nL4"))
 	testing.expect_value(t, emu.scrollback_count, u32(2))
 	sb0, sb0_ok := vt_scrollback_cell(&emu, 0, 1) // Most recent scrolled-off line: "L1"
 	sb1, sb1_ok := vt_scrollback_cell(&emu, 1, 1) // Older line: "L0"
@@ -121,12 +121,12 @@ ghostty_vt_cursor_ops_alt_screen_scrollback_and_resize :: proc(t: ^testing.T) {
 	testing.expect(t, !sb_oob)
 
 	// Primary screen now shows L2, L3, L4. Position cursor at (2, 3) and save via ?1049h.
-	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[2;3H"))
+	vt_feed_bytes(&emu, transmute([]u8) string("\x1b[2;3H"))
 	testing.expect_value(t, emu.cursor.row, u16(1))
 	testing.expect_value(t, emu.cursor.col, u16(2))
 
 	// Switch to alt screen (?1049h): cleared, cursor at (0,0), does not push scrollback.
-	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[?1049hALT\x1b[2;1H\x1b[2K\x1b[1;2H\x1b[1P"))
+	vt_feed_bytes(&emu, transmute([]u8) string("\x1b[?1049hALT\x1b[2;1H\x1b[2K\x1b[1;2H\x1b[1P"))
 	testing.expect(t, emu.using_alt_screen)
 	alt0, _ := vt_cell_at(&emu, 0, 0)
 	alt1, _ := vt_cell_at(&emu, 0, 1)
@@ -134,7 +134,7 @@ ghostty_vt_cursor_ops_alt_screen_scrollback_and_resize :: proc(t: ^testing.T) {
 	testing.expect_value(t, alt1.codepoint, rune('T')) // 'L' deleted by CSI 1 P
 
 	// Leave alt screen (?1049l): restores primary content and saved cursor (1, 2).
-	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[?1049l"))
+	vt_feed_bytes(&emu, transmute([]u8) string("\x1b[?1049l"))
 	testing.expect(t, !emu.using_alt_screen)
 	testing.expect_value(t, emu.cursor.row, u16(1))
 	testing.expect_value(t, emu.cursor.col, u16(2))
@@ -143,11 +143,11 @@ ghostty_vt_cursor_ops_alt_screen_scrollback_and_resize :: proc(t: ^testing.T) {
 
 	// Bracketed paste mode (?2004h / ?2004l) and OSC 2 title.
 	out: [32]u8
-	payload := [4]u8{'t', 'e', 's', 't'}
-	n, ok := vt_bracketed_paste_encode(&emu, payload[:], out[:])
+	payload := [4]u8 {'t', 'e', 's', 't'}
+	n, ok   := vt_bracketed_paste_encode(&emu, payload[:], out[:])
 	testing.expect(t, ok && string(out[:n]) == "test")
 
-	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[?2004h\x1b]2;vim - main.fm\x07"))
+	vt_feed_bytes(&emu, transmute([]u8) string("\x1b[?2004h\x1b]2;vim - main.fm\x07"))
 	testing.expect(t, emu.bracketed_paste)
 	testing.expect_value(t, vt_title(&emu), "vim - main.fm")
 	_, too_small := vt_bracketed_paste_encode(&emu, payload[:], out[:8])
@@ -168,21 +168,22 @@ ghostty_vt_cursor_ops_alt_screen_scrollback_and_resize :: proc(t: ^testing.T) {
 @(test)
 ghostty_vt_utf8_decoding_and_invalid_sequences :: proc(t: ^testing.T) {
 	emu: Vt_Emulator
-	opts := Terminal_Options{cols = 16, rows = 2, max_scrollback_bytes = 0}
+	opts := Terminal_Options {cols = 16, rows = 2, max_scrollback_bytes = 0}
 	testing.expect_value(t, vt_init(&emu, opts, test_vt_backing[:]), Vt_Refusal.None)
 
 	// Valid 2-byte (é U+00E9), 3-byte (€ U+20AC), 4-byte (🚀 U+1F680),
 	// followed by overlong 2-byte (0xC0 0xAF) and lone continuation (0x80) -> U+FFFD.
 	stream := u8.[
-		0xC3, 0xA9,             // é
-		0xE2, 0x82, 0xAC,       // €
+		0xC3, 0xA9, // é
+		0xE2, 0x82, 0xAC, // €
 		0xF0, 0x9F, 0x9A, 0x80, // 🚀
-		0xC0, 0xAF,             // overlong -> U+FFFD
-		0x80,                   // stray continuation -> U+FFFD
+		0xC0, 0xAF, // overlong -> U+FFFD
+		0x80, // stray continuation -> U+FFFD
 		'Z',
 	]
+
 	// Feed byte-by-byte to exercise streaming UTF-8 state across boundaries.
-	for i in 0 ..< len(stream) {
+	for i in 0..<len(stream) {
 		vt_feed_bytes(&emu, stream[i:i + 1])
 	}
 
@@ -203,16 +204,16 @@ ghostty_vt_utf8_decoding_and_invalid_sequences :: proc(t: ^testing.T) {
 @(test)
 ghostty_vt_fast_ascii_wrap_and_scroll_overlap :: proc(t: ^testing.T) {
 	emu: Vt_Emulator
-	opts := Terminal_Options{cols = 6, rows = 4, max_scrollback_bytes = 4 * 6 * u64(size_of(Vt_Cell))}
+	opts := Terminal_Options {cols = 6, rows = 4, max_scrollback_bytes = 4 * 6 * u64(size_of(Vt_Cell))}
 	testing.expect_value(t, vt_init(&emu, opts, test_vt_backing[:]), Vt_Refusal.None)
 
 	// Exact line fill sets pending_wrap; next ASCII byte wraps to row 1.
-	vt_feed_bytes(&emu, transmute([]u8)string("ABCDEF"))
+	vt_feed_bytes(&emu, transmute([]u8) string("ABCDEF"))
 	testing.expect(t, emu.cursor.pending_wrap)
 	testing.expect_value(t, emu.cursor.row, u16(0))
 	testing.expect_value(t, emu.cursor.col, u16(5))
 
-	vt_feed_bytes(&emu, transmute([]u8)string("G"))
+	vt_feed_bytes(&emu, transmute([]u8) string("G"))
 	testing.expect(t, !emu.cursor.pending_wrap)
 	testing.expect_value(t, emu.cursor.row, u16(1))
 	testing.expect_value(t, emu.cursor.col, u16(1))
@@ -220,7 +221,7 @@ ghostty_vt_fast_ascii_wrap_and_scroll_overlap :: proc(t: ^testing.T) {
 	testing.expect_value(t, c10.codepoint, rune('G'))
 
 	// Disable auto_wrap (?7l): writing past last column overwrites last cell without wrapping.
-	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[?7l\x1b[2;1H123456789"))
+	vt_feed_bytes(&emu, transmute([]u8) string("\x1b[?7l\x1b[2;1H123456789"))
 	testing.expect_value(t, emu.cursor.row, u16(1))
 	testing.expect_value(t, emu.cursor.col, u16(5))
 	testing.expect(t, !emu.cursor.pending_wrap)
@@ -228,10 +229,10 @@ ghostty_vt_fast_ascii_wrap_and_scroll_overlap :: proc(t: ^testing.T) {
 	testing.expect_value(t, c15.codepoint, rune('9'))
 
 	// Re-enable auto_wrap and populate 4 distinct rows: R0, R1, R2, R3.
-	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[?7h\x1b[2J\x1b[1;1HR0\r\nR1\r\nR2\r\nR3"))
+	vt_feed_bytes(&emu, transmute([]u8) string("\x1b[?7h\x1b[2J\x1b[1;1HR0\r\nR1\r\nR2\r\nR3"))
 
 	// Scroll down 1 (CSI 1 T): overlapping dst > src move must yield [blank, R0, R1, R2].
-	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[1T"))
+	vt_feed_bytes(&emu, transmute([]u8) string("\x1b[1T"))
 	r0, _ := vt_cell_at(&emu, 0, 1)
 	r1, _ := vt_cell_at(&emu, 1, 1)
 	r2, _ := vt_cell_at(&emu, 2, 1)
@@ -242,7 +243,7 @@ ghostty_vt_fast_ascii_wrap_and_scroll_overlap :: proc(t: ^testing.T) {
 	testing.expect_value(t, r3.codepoint, rune('2'))
 
 	// Scroll up 2 (CSI 2 S): overlapping dst < src move must yield [R1, R2, blank, blank].
-	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[2S"))
+	vt_feed_bytes(&emu, transmute([]u8) string("\x1b[2S"))
 	u0, _ := vt_cell_at(&emu, 0, 1)
 	u1, _ := vt_cell_at(&emu, 1, 1)
 	u2, _ := vt_cell_at(&emu, 2, 1)
@@ -253,7 +254,7 @@ ghostty_vt_fast_ascii_wrap_and_scroll_overlap :: proc(t: ^testing.T) {
 	testing.expect_value(t, u3.codepoint, rune(' '))
 
 	// ICH (CSI 2 @) overlap move on row 0: "R1    " -> "  R1  ".
-	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[1;1H\x1b[2@"))
+	vt_feed_bytes(&emu, transmute([]u8) string("\x1b[1;1H\x1b[2@"))
 	ic0, _ := vt_cell_at(&emu, 0, 0)
 	ic2, _ := vt_cell_at(&emu, 0, 2)
 	ic3, _ := vt_cell_at(&emu, 0, 3)

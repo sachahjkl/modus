@@ -105,18 +105,18 @@ Grant_Target_Kind :: enum u8 {
 // Signed grant issued by a grantor's active per-machine signing key to one
 // receiver principal root key, scoped to one serving machine and one target.
 Signed_Grant :: struct {
-	grant_serial:               u64,
+	grant_serial: u64,
 	grantor_root_public_key:    Principal_Root_Public_Key,
 	grantor_signing_public_key: [PUBLIC_KEY_SIZE]u8,
 	serving_machine_id:         [PUBLIC_KEY_SIZE]u8,
 	grantee_root_public_key:    Principal_Root_Public_Key,
-	target_kind:                Grant_Target_Kind,
-	target_hash:                blake3.Hash,
-	rights:                     Share_Rights,
-	issued_at_ms:               u64,
-	expires_at_ms:              u64,
-	revocation_list_epoch:      u64,
-	signature:                  [SIGNATURE_SIZE]u8,
+	target_kind:   Grant_Target_Kind,
+	target_hash:   blake3.Hash,
+	rights:        Share_Rights,
+	issued_at_ms:  u64,
+	expires_at_ms: u64,
+	revocation_list_epoch: u64,
+	signature: [SIGNATURE_SIZE]u8,
 }
 
 // Monotonic list of revoked grant serials signed by an active per-machine
@@ -127,59 +127,59 @@ Signed_Grant :: struct {
 Revocation_List :: struct {
 	grantor_root_public_key: Principal_Root_Public_Key,
 	signer_public_key:       [PUBLIC_KEY_SIZE]u8,
-	epoch:                   u64,
-	revoked_count:           u16,
-	revoked_serials:         [INLINE_REVOKED_GRANTS]u64,
-	external_serials:        []u64,
-	slow_tier_uses:          u64,
-	signature:               [SIGNATURE_SIZE]u8,
+	epoch:         u64,
+	revoked_count: u16,
+	revoked_serials:  [INLINE_REVOKED_GRANTS]u64,
+	external_serials: []u64,
+	slow_tier_uses:   u64,
+	signature:        [SIGNATURE_SIZE]u8,
 }
 
 // Closed status returned by signed_grant_check and grant wire helpers.
 Grant_Check_Status :: enum u8 {
-	Accepted                                 = 1,
-	Refused_Nil_Input                        = 2,
-	Refused_Zero_Serial                      = 3,
-	Refused_Zero_Key                         = 4,
-	Refused_Zero_Target_Hash                 = 5,
-	Refused_Bad_Target_Kind                  = 6,
-	Refused_Bad_Rights                       = 7,
-	Refused_Bad_Lifetime                     = 8,
-	Refused_Wrong_Grantor                    = 9,
-	Refused_Wrong_Serving_Machine            = 10,
-	Refused_Wrong_Grantee                    = 11,
-	Refused_Grantor_Key_Not_Active           = 12,
-	Refused_Invalid_Signature                = 13,
-	Refused_Long_Grant_Without_Revocation    = 14,
-	Refused_Bad_Revocation_List              = 15,
-	Refused_Stale_Revocation_List            = 16,
-	Refused_Revoked                          = 17,
-	Refused_Not_Yet_Valid                    = 18,
-	Refused_Expired                          = 19,
-	Refused_Buffer_Too_Small                 = 20,
-	Refused_Malformed_Wire                   = 21,
-	Refused_Serving_Machine_Not_Active       = 22,
+	Accepted = 1,
+	Refused_Nil_Input        = 2,
+	Refused_Zero_Serial      = 3,
+	Refused_Zero_Key         = 4,
+	Refused_Zero_Target_Hash = 5,
+	Refused_Bad_Target_Kind  = 6,
+	Refused_Bad_Rights       = 7,
+	Refused_Bad_Lifetime     = 8,
+	Refused_Wrong_Grantor    = 9,
+	Refused_Wrong_Serving_Machine = 10,
+	Refused_Wrong_Grantee         = 11,
+	Refused_Grantor_Key_Not_Active = 12,
+	Refused_Invalid_Signature      = 13,
+	Refused_Long_Grant_Without_Revocation = 14,
+	Refused_Bad_Revocation_List   = 15,
+	Refused_Stale_Revocation_List = 16,
+	Refused_Revoked       = 17,
+	Refused_Not_Yet_Valid = 18,
+	Refused_Expired       = 19,
+	Refused_Buffer_Too_Small = 20,
+	Refused_Malformed_Wire   = 21,
+	Refused_Serving_Machine_Not_Active = 22,
 }
 
 // Closed status returned by revocation_list_validate and revocation updates.
 Revocation_List_Status :: enum u8 {
-	Accepted                   = 1,
-	Refused_Nil_Input          = 2,
-	Refused_Zero_Key           = 3,
-	Refused_Zero_Epoch         = 4,
+	Accepted = 1,
+	Refused_Nil_Input  = 2,
+	Refused_Zero_Key   = 3,
+	Refused_Zero_Epoch = 4,
 	Refused_Replay_Or_Downgrade = 5,
-	Refused_Too_Many_Entries   = 6,
-	Refused_Zero_Serial        = 7,
+	Refused_Too_Many_Entries    = 6,
+	Refused_Zero_Serial         = 7,
 	Refused_Not_Strictly_Sorted = 8,
-	Refused_Wrong_Grantor      = 9,
-	Refused_Signer_Not_Active  = 10,
-	Refused_Invalid_Signature  = 11,
-	Refused_Buffer_Too_Small   = 12,
+	Refused_Wrong_Grantor       = 9,
+	Refused_Signer_Not_Active   = 10,
+	Refused_Invalid_Signature   = 11,
+	Refused_Buffer_Too_Small    = 12,
 }
 
 // share_rights_word encodes a Share_Rights bit_set as its transport u64 word.
 share_rights_word :: proc "contextless" (rights: Share_Rights) -> u64 {
-	return transmute(u64)rights
+	return transmute(u64) rights
 }
 
 // share_rights_of_word is the single border converting a transport word into a
@@ -191,7 +191,7 @@ share_rights_of_word :: proc "contextless" (word: u64) -> (rights: Share_Rights,
 	if word == 0 || word & ~known != 0 {
 		return {}, false
 	}
-	rights = transmute(Share_Rights)word
+	rights = transmute(Share_Rights) word
 	if .Write in rights && .Read not_in rights {
 		return {}, false
 	}
@@ -214,9 +214,9 @@ validate_signed_grant_structure :: proc "contextless" (grant: ^Signed_Grant) -> 
 		return {}, .Refused_Zero_Serial
 	}
 	if key_is_zero(grant.grantor_root_public_key) ||
-		key_is_zero(grant.grantor_signing_public_key) ||
-		key_is_zero(grant.serving_machine_id) ||
-		key_is_zero(grant.grantee_root_public_key) {
+	key_is_zero(grant.grantor_signing_public_key) ||
+	key_is_zero(grant.serving_machine_id) ||
+	key_is_zero(grant.grantee_root_public_key) {
 		return {}, .Refused_Zero_Key
 	}
 	if key_is_zero(grant.target_hash) {
@@ -308,7 +308,8 @@ validate_revocation_list_structure :: proc "contextless" (list: ^Revocation_List
 	if !ok {
 		return .Refused_Too_Many_Entries
 	}
-	for index in 0 ..< len(serials) {
+
+	for index in 0..<len(serials) {
 		serial := serials[index]
 		if serial == 0 {
 			return .Refused_Zero_Serial
@@ -317,6 +318,7 @@ validate_revocation_list_structure :: proc "contextless" (list: ^Revocation_List
 			return .Refused_Not_Strictly_Sorted
 		}
 	}
+
 	return .Accepted
 }
 
@@ -331,7 +333,7 @@ revocation_list_signing_bytes :: proc "contextless" (
 		return 0, structure_status
 	}
 	serials, _, _ := revocation_list_serials(list)
-	required := revocation_list_signing_bytes_size(list.revoked_count)
+	required      := revocation_list_signing_bytes_size(list.revoked_count)
 	if len(output) < required {
 		return 0, .Refused_Buffer_Too_Small
 	}
@@ -340,16 +342,20 @@ revocation_list_signing_bytes :: proc "contextless" (
 	output[24] = 0
 	output[25] = REVOCATION_LIST_SIGNING_VERSION
 	byte_order.write_u16_little_endian(output, 26, list.revoked_count)
-	for index in 28 ..< 32 {
+
+	for index in 28..<32 {
 		output[index] = 0
 	}
+
 	copy(output[32:64], list.grantor_root_public_key[:])
 	copy(output[64:96], list.signer_public_key[:])
 	byte_order.write_u64_little_endian(output, 96, list.epoch)
-	for index in 0 ..< len(serials) {
+
+	for index in 0..<len(serials) {
 		offset := REVOCATION_LIST_SIGNING_HEADER_SIZE + index * 8
 		byte_order.write_u64_little_endian(output, offset, serials[index])
 	}
+
 	return required, .Accepted
 }
 
@@ -393,7 +399,7 @@ revocation_list_validate :: proc "contextless" (
 		return .Refused_Invalid_Signature
 	}
 	_, slow_tier, _ := revocation_list_serials(candidate)
-	required := revocation_list_signing_bytes_size(candidate.revoked_count)
+	required        := revocation_list_signing_bytes_size(candidate.revoked_count)
 	inline_buffer: [INLINE_REVOCATION_LIST_SIGNING_BYTES]u8
 	signing_slice: []u8
 	if required <= INLINE_REVOCATION_LIST_SIGNING_BYTES {
@@ -431,15 +437,15 @@ revocation_list_apply_update :: proc "contextless" (
 	if state == nil || candidate == nil {
 		return .Refused_Nil_Input
 	}
-	prior_uses := has_current ? state.slow_tier_uses : u64(0)
+	prior_uses      := has_current ?state.slow_tier_uses: u64(0)
 	_, slow_tier, _ := revocation_list_serials(candidate)
-	current_ptr: ^Revocation_List = has_current ? state : nil
+	current_ptr: ^Revocation_List = has_current ?state: nil
 	status := revocation_list_validate(grantor_machine_list, current_ptr, candidate, verify_signature, user_data, signing_scratch)
 	if status != .Accepted {
 		return status
 	}
 	state^ = candidate^
-	state.slow_tier_uses = prior_uses + (slow_tier ? 1 : 0)
+	state.slow_tier_uses = prior_uses + (slow_tier ?1: 0)
 	return .Accepted
 }
 
@@ -453,10 +459,11 @@ revocation_list_contains_serial :: proc "contextless" (list: ^Revocation_List, s
 	if !ok {
 		return false
 	}
-	low := 0
+	low  := 0
 	high := len(serials)
+
 	for low < high {
-		middle := low + (high - low) / 2
+		middle    := low + (high - low) / 2
 		candidate := serials[middle]
 		if candidate == serial {
 			return true
@@ -467,6 +474,7 @@ revocation_list_contains_serial :: proc "contextless" (list: ^Revocation_List, s
 			high = middle
 		}
 	}
+
 	return false
 }
 
@@ -598,15 +606,15 @@ signed_grant_decode :: proc "contextless" (input: []u8) -> (grant: Signed_Grant,
 	rights := share_rights_of_word(byte_order.read_u64_little_endian(input, 184)) or {
 		return {}, .Refused_Bad_Rights
 	}
-	grant.target_kind = checked_kind
+	grant.target_kind  = checked_kind
 	grant.grant_serial = byte_order.read_u64_little_endian(input, 16)
 	copy(grant.grantor_root_public_key[:], input[24:56])
 	copy(grant.grantor_signing_public_key[:], input[56:88])
 	copy(grant.serving_machine_id[:], input[88:120])
 	copy(grant.grantee_root_public_key[:], input[120:152])
 	copy(grant.target_hash[:], input[152:184])
-	grant.rights = rights
-	grant.issued_at_ms = byte_order.read_u64_little_endian(input, 192)
+	grant.rights        = rights
+	grant.issued_at_ms  = byte_order.read_u64_little_endian(input, 192)
 	grant.expires_at_ms = byte_order.read_u64_little_endian(input, 200)
 	grant.revocation_list_epoch = byte_order.read_u64_little_endian(input, 208)
 	copy(grant.signature[:], input[216:280])

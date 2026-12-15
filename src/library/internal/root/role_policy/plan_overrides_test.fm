@@ -18,7 +18,7 @@ Test_Image :: struct {
 
 @(private = "file")
 test_hash :: proc(tag: u8) -> (hash: blake3.Hash) {
-	hash[0] = tag
+	hash[0]  = tag
 	hash[31] = tag ~ 0xA5
 	return hash
 }
@@ -32,11 +32,13 @@ test_image := Test_Image {
 @(private = "file")
 test_name_of_hash :: proc "contextless" (user: rawptr, hash: blake3.Hash) -> (name: string, found: bool) {
 	image := (^Test_Image)(user)
+
 	for item, index in image.hashes {
 		if item == hash {
 			return image.names[index], true
 		}
 	}
+
 	return "", false
 }
 
@@ -55,15 +57,15 @@ test_names :: proc() -> Holder_Names {
 	names: Holder_Names
 	names.defaults[.Display] = "compositor"
 	names.defaults[.Storage] = "storage"
-	names.defaults[.Plans] = "plans"
+	names.defaults[.Plans]   = "plans"
 	return names
 }
 
 @(private = "file")
 set_of :: proc(generation, serial: u64, overrides: ..rd.Plan_Role_Override) -> (set: rd.Plan_Roles_Set) {
-	set.generation = generation
+	set.generation      = generation
 	set.expected_serial = serial
-	set.override_count = u64(len(overrides))
+	set.override_count  = u64(len(overrides))
 	copy(set.overrides[:], overrides)
 	return set
 }
@@ -73,7 +75,7 @@ plan_overrides_refuse_each_bad_set_and_change_nothing :: proc(t: ^testing.T) {
 	names := test_names()
 	kept: Override_Names
 	resolver := test_resolver()
-	good := rd.Plan_Role_Override{role_word = u64(role_contract.Role.Display), module_hash = test_hash(1)}
+	good     := rd.Plan_Role_Override {role_word = u64(role_contract.Role.Display), module_hash = test_hash(1)}
 
 	Case :: struct {
 		set:     rd.Plan_Roles_Set,
@@ -89,7 +91,7 @@ plan_overrides_refuse_each_bad_set_and_change_nothing :: proc(t: ^testing.T) {
 	largest_count.override_count = max(u64)
 	bytes_after := set_of(1, 0, good)
 	bytes_after.overrides[rd.PLAN_ROLES_OVERRIDE_CAPACITY - 1].role_word = 1
-	cases := Case .[
+	cases := Case.[
 		{named_principal, .Apply, .Not_Machine, 0},
 		{set_of(1, 1, good), .Apply, .Stale_Serial, 0},
 		{set_of(1, max(u64), good), .Apply, .Stale_Serial, 0},
@@ -109,6 +111,7 @@ plan_overrides_refuse_each_bad_set_and_change_nothing :: proc(t: ^testing.T) {
 		{set_of(1, 0, good, {role_word = u64(role_contract.Role.Storage), module_hash = test_hash(3)}), .Apply, .Contract_Not_Filled, 1},
 		{set_of(1, 0, good, {role_word = u64(role_contract.Role.Storage), module_hash = test_hash(3)}), .Rollback, .Contract_Not_Filled, 1},
 	]
+
 	for &item in cases {
 		refusal, index := holder_overrides_replace(&names, &kept, &item.set, item.step, resolver)
 		testing.expect_value(t, refusal, item.refusal)
@@ -125,7 +128,7 @@ plan_overrides_refuse_each_bad_set_and_change_nothing :: proc(t: ^testing.T) {
 plan_overrides_refuse_with_no_resolver :: proc(t: ^testing.T) {
 	names := test_names()
 	kept: Override_Names
-	set := set_of(1, 0, {role_word = u64(role_contract.Role.Display), module_hash = test_hash(1)})
+	set        := set_of(1, 0, {role_word = u64(role_contract.Role.Display), module_hash = test_hash(1)})
 	refusal, _ := holder_overrides_replace(&names, &kept, &set, .Apply, {})
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.Not_In_Image)
 	testing.expect_value(t, holder_name(&names, .Display), "compositor")
@@ -137,7 +140,7 @@ plan_overrides_apply_then_roll_back_whole :: proc(t: ^testing.T) {
 	kept: Override_Names
 	resolver := test_resolver()
 
-	first := set_of(1, 0, {role_word = u64(role_contract.Role.Display), module_hash = test_hash(1)})
+	first      := set_of(1, 0, {role_word = u64(role_contract.Role.Display), module_hash = test_hash(1)})
 	refusal, _ := holder_overrides_replace(&names, &kept, &first, .Apply, resolver)
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.None)
 	testing.expect_value(t, holder_name(&names, .Display), "other_compositor")
@@ -151,7 +154,7 @@ plan_overrides_apply_then_roll_back_whole :: proc(t: ^testing.T) {
 	testing.expect_value(t, kept.serial, 1)
 
 	// The second generation drops the display and takes the storage.
-	second := set_of(2, 1, {role_word = u64(role_contract.Role.Storage), module_hash = test_hash(2)})
+	second    := set_of(2, 1, {role_word = u64(role_contract.Role.Storage), module_hash = test_hash(2)})
 	refusal, _ = holder_overrides_replace(&names, &kept, &second, .Apply, resolver)
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.None)
 	testing.expect_value(t, holder_name(&names, .Display), "compositor")
@@ -160,14 +163,14 @@ plan_overrides_apply_then_roll_back_whole :: proc(t: ^testing.T) {
 
 	// A refused rollback leaves the second generation whole.
 	bad_rollback := set_of(1, 2, {role_word = u64(role_contract.Role.Display), module_hash = test_hash(3)})
-	refusal, _ = holder_overrides_replace(&names, &kept, &bad_rollback, .Rollback, resolver)
+	refusal, _    = holder_overrides_replace(&names, &kept, &bad_rollback, .Rollback, resolver)
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.Contract_Not_Filled)
 	testing.expect_value(t, holder_name(&names, .Storage), "other_storage")
 	testing.expect_value(t, holder_name(&names, .Display), "compositor")
 	testing.expect_value(t, kept.generation, 2)
 
 	// The rollback to the first generation restores its holders whole.
-	rollback := set_of(1, 2, {role_word = u64(role_contract.Role.Display), module_hash = test_hash(1)})
+	rollback  := set_of(1, 2, {role_word = u64(role_contract.Role.Display), module_hash = test_hash(1)})
 	refusal, _ = holder_overrides_replace(&names, &kept, &rollback, .Rollback, resolver)
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.None)
 	testing.expect_value(t, holder_name(&names, .Display), "other_compositor")
@@ -176,7 +179,7 @@ plan_overrides_apply_then_roll_back_whole :: proc(t: ^testing.T) {
 	testing.expect_value(t, kept.generation, 1)
 
 	// The rollback to the defaults of the image: a set with no override.
-	defaults := set_of(0, 3)
+	defaults  := set_of(0, 3)
 	refusal, _ = holder_overrides_replace(&names, &kept, &defaults, .Rollback, resolver)
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.None)
 	testing.expect_value(t, holder_name(&names, .Display), "compositor")

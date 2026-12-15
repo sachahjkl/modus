@@ -26,9 +26,9 @@ a_release_ends_the_drag_of_its_window :: proc(t: ^testing.T) {
 // eight asks for nothing.
 @(test)
 the_end_of_a_drag_asks_only_a_steady_window :: proc(t: ^testing.T) {
-	for released in ([2]bool{false, true}) {
-		for pending in ([2]bool{false, true}) {
-			for same_size in ([2]bool{false, true}) {
+	for released in ([2]bool { false, true }) {
+		for pending in ([2]bool { false, true }) {
+			for same_size in ([2]bool { false, true }) {
 				asks := drag_asks_size(released, pending, same_size)
 				testing.expect(t, asks == (!released && !pending && !same_size), "released %v, pending %v, same size %v: asks %v")
 			}
@@ -45,8 +45,8 @@ the_slot_keeps_one_answer :: proc(t: ^testing.T) {
 	slot: Answer_Slot
 	_, send := answer_slot_send(&slot, true)
 	testing.expect(t, !send)
-	first := ring.Record{kind = 10, values = {0 = 1, 1 = 4}}
-	second := ring.Record{kind = 10, values = {0 = 2, 1 = 5}}
+	first  := ring.Record {kind = 10, values = {0 = 1, 1 = 4}}
+	second := ring.Record {kind = 10, values = {0 = 2, 1 = 5}}
 	testing.expect(t, answer_slot_keep(&slot, first))
 	_, send = answer_slot_send(&slot, false)
 	testing.expect(t, !send)
@@ -71,8 +71,8 @@ Count_Grid :: [COUNT_GRID_SIDE][COUNT_GRID_SIDE]u8
 
 @(private = "file")
 count_grid_paint :: proc(grid: ^Count_Grid, box: Screen_Box) {
-	for row in max(box.top, 0) ..< min(box.bottom, COUNT_GRID_SIDE) {
-		for column in max(box.left, 0) ..< min(box.right, COUNT_GRID_SIDE) {
+	for row in max(box.top, 0)..<min(box.bottom, COUNT_GRID_SIDE) {
+		for column in max(box.left, 0)..<min(box.right, COUNT_GRID_SIDE) {
 			grid[row][column] += 1
 		}
 	}
@@ -87,37 +87,45 @@ count_grid_paint :: proc(grid: ^Count_Grid, box: Screen_Box) {
 the_background_fills_only_what_the_surface_leaves :: proc(t: ^testing.T) {
 	BORDER :: 2
 	TITLE :: 24
-	scales := [2]scale_factor.Scale{.Ten_Eighths, .Eleven_Eighths}
+	scales := [2]scale_factor.Scale {.Ten_Eighths, .Eleven_Eighths}
+
 	for scale, scale_index in scales {
 		other := scales[1 - scale_index]
-		for corner in (([2]int).[{0, 0}, {3, 7}, {5, 13}, {11, 1}]) {
-			for size in (([2]int).[{7, 3}, {13, 29}, {64, 63}]) {
+
+		for corner in (([2]int).[{ 0, 0 }, { 3, 7 }, { 5, 13 }, { 11, 1 }]) {
+			for size in (([2]int).[{ 7, 3 }, { 13, 29 }, { 64, 63 }]) {
 				x, y, width, height := corner[0], corner[1], size[0], size[1]
-				outer := screen_box_of({x, y, x + width + 2 * BORDER, y + height + TITLE + BORDER}, scale)
-				interior := screen_box_of({x + BORDER, y + TITLE, x + BORDER + width, y + TITLE + height}, scale)
+				outer         := screen_box_of({x, y, x + width + 2 * BORDER, y + height + TITLE + BORDER}, scale)
+				interior      := screen_box_of({x + BORDER, y + TITLE, x + BORDER + width, y + TITLE + height}, scale)
 				logical_parts := frame_parts(x, y, width, height, BORDER, TITLE)
 				parts: [4]Screen_Box
+
 				for part, index in logical_parts {
 					parts[index] = screen_box_of(part, scale)
 				}
-				for surface_scale in ([2]scale_factor.Scale{scale, other}) {
+
+				for surface_scale in ([2]scale_factor.Scale { scale, other }) {
 					surface := surface_clip(interior.left, interior.top, int(scale_factor.screen_pixel_of_logical_pixel(i32(width), surface_scale)), int(scale_factor.screen_pixel_of_logical_pixel(i32(height), surface_scale)), interior)
-					strips := background_strips(surface, frame_inner(parts))
+					strips  := background_strips(surface, frame_inner(parts))
 					if surface_scale == scale {
-						testing.expect(t, strips == [2]Screen_Box{}, "a surface of the scale in force leaves the strips %v")
+						testing.expect(t, strips == [2]Screen_Box {}, "a surface of the scale in force leaves the strips %v")
 					}
 					covered: Count_Grid
 					in_frame: Count_Grid
+
 					for part in parts {
 						count_grid_paint(&in_frame, part)
 					}
+
 					count_grid_paint(&in_frame, surface)
+
 					for strip in strips {
 						count_grid_paint(&covered, strip)
 					}
-					for row in 0 ..< COUNT_GRID_SIDE {
-						for column in 0 ..< COUNT_GRID_SIDE {
-							inside := column >= outer.left && column < outer.right && row >= outer.top && row < outer.bottom
+
+					for row in 0..<COUNT_GRID_SIDE {
+						for column in 0..<COUNT_GRID_SIDE {
+							inside      := column >= outer.left && column < outer.right && row >= outer.top && row < outer.bottom
 							strip_count := covered[row][column]
 							if strip_count > 0 && (in_frame[row][column] > 0 || strip_count > 1 || !inside) {
 								testing.expect(t, false, "at %v, a surface at %v, the window %v at %v: the pixel %d,%d of a strip is written twice or outside")

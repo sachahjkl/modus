@@ -27,31 +27,31 @@ MAX_WIDE_GRANTS :: 16
 // records: when full, writes fail closed with Act_Log_Full and increment
 // refused_full_count.
 Act_Collector :: struct {
-	initialized:        bool,
-	space_kind:         wide_grants.Collector_Space_Kind,
-	capacity:           u32,
-	count:              u32,
-	next_sequence:      u64,
-	last_timestamp_ms:  u64,
-	head_hash:          blake3.Hash,
+	initialized:   bool,
+	space_kind:    wide_grants.Collector_Space_Kind,
+	capacity:      u32,
+	count:         u32,
+	next_sequence: u64,
+	last_timestamp_ms: u64,
+	head_hash:         blake3.Hash,
 	refused_full_count: u64,
 	verify_calls:       u64,
-	records:            [COLLECTOR_ACT_CAPACITY]wide_grants.Act_Record,
+	records: [COLLECTOR_ACT_CAPACITY]wide_grants.Act_Record,
 }
 
 // One managed wide grant tracked in memory for the current run only.
 Managed_Wide_Grant :: struct {
-	occupied:                           bool,
-	grant_serial:                       u64,
-	state:                              wide_grants.Wide_Grant_State,
-	terms:                              wide_grants.Wide_Grant_Terms,
-	authorities:                        wide_grants.Wide_Authorities,
-	proof_kind:                         wide_grants.Proof_Kind,
-	created_ms:                         u64,
-	expires_ms:                         u64,
-	revoked_ms:                         u64,
-	act_count:                          u64,
-	blocked_act_count:                  u64,
+	occupied:     bool,
+	grant_serial: u64,
+	state:        wide_grants.Wide_Grant_State,
+	terms:        wide_grants.Wide_Grant_Terms,
+	authorities:  wide_grants.Wide_Authorities,
+	proof_kind:   wide_grants.Proof_Kind,
+	created_ms:   u64,
+	expires_ms:   u64,
+	revoked_ms:   u64,
+	act_count:    u64,
+	blocked_act_count: u64,
 	suspended_for_duplicate_connection: bool,
 }
 
@@ -67,16 +67,16 @@ Manager_Counters :: struct {
 
 // Pure wide grant lifecycle manager paired with its append-only Act_Collector.
 Wide_Grant_Manager :: struct {
-	initialized:                bool,
-	principal_id:               u64,
-	authority_key:              wide_grants.Authority_Key,
-	host_principal_key:         blake3.Hash,
+	initialized:        bool,
+	principal_id:       u64,
+	authority_key:      wide_grants.Authority_Key,
+	host_principal_key: blake3.Hash,
 	last_accepted_proof_serial: u64,
-	next_grant_serial:          u64,
-	last_clock_ms:              u64,
-	grants:                     [MAX_WIDE_GRANTS]Managed_Wide_Grant,
-	collector:                  Act_Collector,
-	counters:                   Manager_Counters,
+	next_grant_serial: u64,
+	last_clock_ms:     u64,
+	grants:    [MAX_WIDE_GRANTS]Managed_Wide_Grant,
+	collector: Act_Collector,
+	counters:  Manager_Counters,
 }
 
 // collector_init initializes an append-only Audit Act_Collector with a bounded
@@ -142,10 +142,10 @@ collector_append :: proc "contextless" (
 		return {}, seal_refusal
 	}
 	collector.records[collector.count] = candidate
-	collector.count += 1
+	collector.count         += 1
 	collector.next_sequence += 1
 	collector.last_timestamp_ms = timestamp_ms
-	collector.head_hash = candidate.record_hash
+	collector.head_hash         = candidate.record_hash
 	return candidate, .None
 }
 
@@ -174,10 +174,10 @@ collector_append_prebuilt :: proc "contextless" (collector: ^Act_Collector, reco
 		return validate_refusal
 	}
 	collector.records[collector.count] = record^
-	collector.count += 1
+	collector.count         += 1
 	collector.next_sequence += 1
 	collector.last_timestamp_ms = record.timestamp_ms
-	collector.head_hash = record.record_hash
+	collector.head_hash         = record.record_hash
 	return .None
 }
 
@@ -212,17 +212,19 @@ collector_query_by_grant :: proc "contextless" (
 	if !collector.initialized || grant_serial == 0 {
 		return 0, 0
 	}
-	for index in u32(0) ..< collector.count {
+
+	for index in u32(0)..<collector.count {
 		entry := &collector.records[index]
 		if entry.grant_serial != grant_serial {
 			continue
 		}
 		if int(copied_count) < len(out) {
 			out[copied_count] = entry^
-			copied_count += 1
+			copied_count     += 1
 		}
 		total_matches += 1
 	}
+
 	return copied_count, total_matches
 }
 
@@ -246,17 +248,19 @@ collector_query_acts :: proc "contextless" (
 		return 0, 0, true
 	}
 	last := min(last_sequence, u64(collector.count) - 1)
-	for index in first_sequence ..= last {
+
+	for index in first_sequence..=last {
 		entry := &collector.records[index]
 		if grant_serial != 0 && entry.grant_serial != grant_serial {
 			continue
 		}
 		if int(copied_count) < len(out) {
 			out[copied_count] = entry^
-			copied_count += 1
+			copied_count     += 1
 		}
 		total_matches += 1
 	}
+
 	return copied_count, total_matches, true
 }
 
@@ -270,17 +274,19 @@ collector_query_by_window :: proc "contextless" (
 	if !collector.initialized || target_window_id == 0 {
 		return 0, 0
 	}
-	for index in u32(0) ..< collector.count {
+
+	for index in u32(0)..<collector.count {
 		entry := &collector.records[index]
 		if entry.target_window_id != target_window_id {
 			continue
 		}
 		if int(copied_count) < len(out) {
 			out[copied_count] = entry^
-			copied_count += 1
+			copied_count     += 1
 		}
 		total_matches += 1
 	}
+
 	return copied_count, total_matches
 }
 
@@ -294,18 +300,18 @@ manager_init :: proc "contextless" (
 	host_principal_key: blake3.Hash = {},
 	collector_capacity: u32 = COLLECTOR_ACT_CAPACITY,
 ) -> bool {
-	manager^ = Wide_Grant_Manager{}
+	manager^ = Wide_Grant_Manager {}
 	if !wide_grants.authority_key_is_valid(authority_key) {
 		return false
 	}
 	if !collector_init(&manager.collector, collector_capacity) {
 		return false
 	}
-	manager.initialized = true
-	manager.principal_id = principal_id
-	manager.authority_key = authority_key
+	manager.initialized        = true
+	manager.principal_id       = principal_id
+	manager.authority_key      = authority_key
 	manager.host_principal_key = host_principal_key
-	manager.next_grant_serial = 1
+	manager.next_grant_serial  = 1
 	return true
 }
 
@@ -314,44 +320,50 @@ find_grant_slot_by_serial :: proc "contextless" (manager: ^Wide_Grant_Manager, g
 	if grant_serial == 0 {
 		return -1, false
 	}
-	for index in 0 ..< MAX_WIDE_GRANTS {
+
+	for index in 0..<MAX_WIDE_GRANTS {
 		slot := &manager.grants[index]
 		if slot.occupied && slot.grant_serial == grant_serial {
 			return index, true
 		}
 	}
+
 	return -1, false
 }
 
 @(private = "file")
 find_active_grant_for_grantee :: proc "contextless" (manager: ^Wide_Grant_Manager, grantee_hash: blake3.Hash) -> (slot_index: int, found: bool) {
-	for index in 0 ..< MAX_WIDE_GRANTS {
+	for index in 0..<MAX_WIDE_GRANTS {
 		slot := &manager.grants[index]
 		if slot.occupied && slot.state == .Active && slot.terms.grantee_identity_hash == grantee_hash {
 			return index, true
 		}
 	}
+
 	return -1, false
 }
 
 @(private = "file")
 find_grant_allocation_slot :: proc "contextless" (manager: ^Wide_Grant_Manager) -> (slot_index: int, found: bool) {
 	// Prefer a completely empty slot first.
-	for index in 0 ..< MAX_WIDE_GRANTS {
+	for index in 0..<MAX_WIDE_GRANTS {
 		if !manager.grants[index].occupied {
 			return index, true
 		}
 	}
+
 	// Otherwise reclaim the oldest inactive (Revoked or Expired) slot.
 	oldest_inactive := -1
-	oldest_serial := max(u64)
-	for index in 0 ..< MAX_WIDE_GRANTS {
+	oldest_serial   := max(u64)
+
+	for index in 0..<MAX_WIDE_GRANTS {
 		slot := &manager.grants[index]
 		if slot.state != .Active && slot.grant_serial < oldest_serial {
-			oldest_serial = slot.grant_serial
+			oldest_serial   = slot.grant_serial
 			oldest_inactive = index
 		}
 	}
+
 	if oldest_inactive >= 0 {
 		return oldest_inactive, true
 	}
@@ -412,7 +424,7 @@ manager_create_grant :: proc "contextless" (
 	}
 
 	existing_slot, has_existing := find_active_grant_for_grantee(manager, terms.grantee_identity_hash)
-	needed_records: u32 = has_existing ? 2 : 1
+	needed_records: u32 = has_existing ?2: 1
 	if collector_remaining_capacity(&manager.collector) < needed_records {
 		manager.collector.refused_full_count += 1
 		return 0, .Act_Log_Full
@@ -432,7 +444,7 @@ manager_create_grant :: proc "contextless" (
 
 	// Replace any existing active grant for the same grantee whole.
 	if has_existing {
-		old_grant := &manager.grants[existing_slot]
+		old_grant      := &manager.grants[existing_slot]
 		old_grant.state = .Revoked
 		old_grant.revoked_ms = now_ms
 		if manager.counters.active_grants > 0 {
@@ -470,7 +482,7 @@ manager_create_grant :: proc "contextless" (
 		return 0, start_log_refusal
 	}
 
-	manager.next_grant_serial += 1
+	manager.next_grant_serial         += 1
 	manager.last_accepted_proof_serial = proof.proof_serial
 	manager.last_clock_ms = now_ms
 	manager.grants[target_slot] = Managed_Wide_Grant {
@@ -483,7 +495,7 @@ manager_create_grant :: proc "contextless" (
 		created_ms   = now_ms,
 		expires_ms   = ends_at_ms,
 	}
-	manager.counters.active_grants += 1
+	manager.counters.active_grants        += 1
 	manager.counters.total_grants_created += 1
 	return serial, .None
 }
@@ -516,7 +528,7 @@ manager_revoke_grant :: proc "contextless" (
 		if now_ms < manager.last_clock_ms {
 			return .Chain_Tampered
 		}
-		grant.state = .Revoked
+		grant.state      = .Revoked
 		grant.revoked_ms = now_ms
 		if manager.counters.active_grants > 0 {
 			manager.counters.active_grants -= 1
@@ -544,7 +556,7 @@ manager_suspend_for_duplicate_connection :: proc "contextless" (
 	}
 	grant := &manager.grants[slot_index]
 	if grant.state != .Active {
-		return grant.state == .Expired ? .Grant_Expired : .Grant_Revoked
+		return grant.state == .Expired ? .Grant_Expired: .Grant_Revoked
 	}
 	if now_ms < manager.last_clock_ms {
 		return .Chain_Tampered
@@ -560,8 +572,9 @@ manager_expire_grants :: proc "contextless" (manager: ^Wide_Grant_Manager, now_m
 		return 0
 	}
 	manager.last_clock_ms = now_ms
-	expired_count: u32 = 0
-	for index in 0 ..< MAX_WIDE_GRANTS {
+	expired_count: u32    = 0
+
+	for index in 0..<MAX_WIDE_GRANTS {
 		grant := &manager.grants[index]
 		if !grant.occupied || grant.state != .Active {
 			continue
@@ -576,6 +589,7 @@ manager_expire_grants :: proc "contextless" (manager: ^Wide_Grant_Manager, now_m
 			_, _ = collector_append(&manager.collector, grant.grant_serial, now_ms, .Grant_Expired, 0, grant.expires_ms, 0)
 		}
 	}
+
 	return expired_count
 }
 

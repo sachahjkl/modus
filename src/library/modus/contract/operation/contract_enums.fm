@@ -11,10 +11,10 @@
 // The name of each log level, as `Log_Level` names it.
 @(rodata)
 LOG_LEVEL_NAMES := [Log_Level]string {
-	.Info    = "Info",
-	.Debug   = "Debug",
+	.Info = "Info",
+	.Debug = "Debug",
 	.Warning = "Warning",
-	.Error   = "Error",
+	.Error = "Error",
 }
 
 // The name of each record form, as `Log_Record_Form` names it.
@@ -28,15 +28,15 @@ LOG_RECORD_FORM_NAMES := [Log_Record_Form]string {
 // the words of STOP_CAUSE_TEXTS in its place (module.contract_enum_member_words).
 @(rodata)
 STOP_CAUSE_NAMES := [Stop_Cause]string {
-	.None              = "None",
-	.Itself            = "Itself",
-	.Holder            = "Holder",
+	.None = "None",
+	.Itself = "Itself",
+	.Holder = "Holder",
 	.Last_Thread_Ended = "Last_Thread_Ended",
-	.Handles_Closed    = "Handles_Closed",
-	.Fault             = "Fault",
-	.Not_Committed     = "Not_Committed",
-	.Cannot_Return     = "Cannot_Return",
-	.Fault_Unanswered  = "Fault_Unanswered",
+	.Handles_Closed = "Handles_Closed",
+	.Fault = "Fault",
+	.Not_Committed = "Not_Committed",
+	.Cannot_Return = "Cannot_Return",
+	.Fault_Unanswered = "Fault_Unanswered",
 }
 
 // The name of each stop outcome, as `Stop_Outcome` names it. A sentence
@@ -44,10 +44,10 @@ STOP_CAUSE_NAMES := [Stop_Cause]string {
 // (module.contract_enum_member_words).
 @(rodata)
 STOP_OUTCOME_NAMES := [Stop_Outcome]string {
-	.None               = "None",
-	.Done               = "Done",
-	.Failed             = "Failed",
-	.Refused            = "Refused",
+	.None = "None",
+	.Done = "Done",
+	.Failed = "Failed",
+	.Refused = "Refused",
 	.Stopped_On_Request = "Stopped_On_Request",
 }
 
@@ -55,15 +55,15 @@ STOP_OUTCOME_NAMES := [Stop_Outcome]string {
 // OBJECT_KIND_NAMES gives the words of a sentence.
 @(rodata)
 OBJECT_KIND_MEMBER_NAMES := [Object_Kind]string {
-	.None      = "None",
-	.Memory    = "Memory",
-	.Process   = "Process",
+	.None = "None",
+	.Memory = "Memory",
+	.Process = "Process",
 	.Interrupt = "Interrupt",
-	.Ports     = "Ports",
-	.Machine   = "Machine",
-	.Thread    = "Thread",
-	.Budget    = "Budget",
-	.Log       = "Log",
+	.Ports = "Ports",
+	.Machine = "Machine",
+	.Thread = "Thread",
+	.Budget = "Budget",
+	.Log = "Log",
 }
 
 // The word types of the contract enums of this package: each a distinct

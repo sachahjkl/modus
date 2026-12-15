@@ -38,10 +38,10 @@ Hash_Scope :: struct {
 
 @(private = "file")
 scope_push :: proc "contextless" (scope: ^Hash_Scope, raw_slot: u16) -> u32 {
-	assigned := scope.next_slot
+	assigned        := scope.next_slot
 	scope.next_slot += 1
 	if scope.count < HASH_SCOPE_CAPACITY {
-		scope.entries[scope.count] = Scope_Binding{raw_slot = raw_slot, canonical_slot = assigned}
+		scope.entries[scope.count] = Scope_Binding {raw_slot = raw_slot, canonical_slot = assigned}
 		scope.count += 1
 	}
 	return assigned
@@ -56,12 +56,13 @@ scope_lookup :: proc "contextless" (scope: ^Hash_Scope, raw_slot: u16) -> (canon
 			return scope.entries[i].canonical_slot, true
 		}
 	}
+
 	return 0, false
 }
 
 @(private = "file")
 hash_u8 :: proc "contextless" (hasher: ^blake3.Hasher, v: u8) {
-	buf := [1]u8{v}
+	buf := [1]u8 {v}
 	blake3.hasher_update(hasher, buf[:])
 }
 
@@ -106,7 +107,7 @@ hash_node :: proc "contextless" (cb: ^Codebase, hasher: ^blake3.Hasher, scope: ^
 	case .Int_Lit:
 		hash_i64_le(hasher, node.int_value)
 	case .Bool_Lit:
-		hash_u8(hasher, node.bool_value ? 1 : 0)
+		hash_u8(hasher, node.bool_value ?1: 0)
 	case .Text_Lit:
 		hash_u32_le(hasher, u32(node.name_len))
 		if node.name_len > 0 {
@@ -133,7 +134,8 @@ hash_node :: proc "contextless" (cb: ^Codebase, hasher: ^blake3.Hasher, scope: ^
 	case .Call:
 		hash_node(cb, hasher, scope, node.child_a, depth + 1)
 		hash_u16_le(hasher, node.list_count)
-		for i in 0 ..< int(node.list_count) {
+
+		for i in 0..<int(node.list_count) {
 			arg_id := cb.list_items[int(node.list_start) + i]
 			hash_node(cb, hasher, scope, arg_id, depth + 1)
 		}
@@ -159,10 +161,12 @@ hash_node :: proc "contextless" (cb: ^Codebase, hasher: ^blake3.Hasher, scope: ^
 	case .Block:
 		saved := scope.count
 		hash_u16_le(hasher, node.list_count)
-		for i in 0 ..< int(node.list_count) {
+
+		for i in 0..<int(node.list_count) {
 			stmt_id := cb.list_items[int(node.list_start) + i]
 			hash_node(cb, hasher, scope, stmt_id, depth + 1)
 		}
+
 		scope.count = saved
 	}
 }
@@ -174,17 +178,19 @@ hash_definition :: proc "contextless" (cb: ^Codebase, def_index: int) -> (digest
 	if def_index < 0 || def_index >= int(cb.def_count) || !cb.defs[def_index].active {
 		return {}
 	}
-	def := &cb.defs[def_index]
+	def    := &cb.defs[def_index]
 	hasher := blake3.hasher_make()
-	tag := HASH_DOMAIN_TAG
-	blake3.hasher_update(&hasher, transmute([]u8)tag)
+	tag    := HASH_DOMAIN_TAG
+	blake3.hasher_update(&hasher, transmute([]u8) tag)
 
 	scope: Hash_Scope
 	hash_u8(&hasher, def.param_count)
-	for i in 0 ..< int(def.param_count) {
+
+	for i in 0..<int(def.param_count) {
 		hash_u8(&hasher, u8(def.params[i].type))
 		_ = scope_push(&scope, u16(i))
 	}
+
 	hash_u8(&hasher, u8(def.return_type))
 	hash_node(cb, &hasher, &scope, def.root, 0)
 	return blake3.hasher_finish(&hasher)
@@ -203,7 +209,7 @@ update_def_refs_in_subtree :: proc "contextless" (cb: ^Codebase, id: Node_Id, ol
 	case .Def_Ref:
 		if node.ref_hash == old_hash {
 			node.ref_hash = new_hash
-			changed = true
+			changed       = true
 		}
 	case .Hole, .Int_Lit, .Bool_Lit, .Text_Lit, .Var:
 	case .Unary, .Return_Stmt:
@@ -238,13 +244,14 @@ update_def_refs_in_subtree :: proc "contextless" (cb: ^Codebase, id: Node_Id, ol
 		if update_def_refs_in_subtree(cb, node.child_a, old_hash, new_hash) {
 			changed = true
 		}
-		for i in 0 ..< int(node.list_count) {
+
+		for i in 0..<int(node.list_count) {
 			if update_def_refs_in_subtree(cb, cb.list_items[int(node.list_start) + i], old_hash, new_hash) {
 				changed = true
 			}
 		}
 	case .Block:
-		for i in 0 ..< int(node.list_count) {
+		for i in 0..<int(node.list_count) {
 			if update_def_refs_in_subtree(cb, cb.list_items[int(node.list_start) + i], old_hash, new_hash) {
 				changed = true
 			}
@@ -266,12 +273,14 @@ codebase_rehash_definition :: proc "contextless" (cb: ^Codebase, def_index: int)
 		return old_hash, new_hash
 	}
 	cb.defs[def_index].hash = new_hash
+
 	// Update Name_Table entries attached to this specific definition index.
-	for i in 0 ..< int(cb.name_count) {
+	for i in 0..<int(cb.name_count) {
 		if cb.names[i].active && int(cb.names[i].def_index) == def_index {
 			cb.names[i].def_hash = new_hash
 		}
 	}
+
 	// Propagate Def_Ref updates and rehash affected callers up to def_count passes.
 	pending_old: [MAX_DEFS][32]u8
 	pending_new: [MAX_DEFS][32]u8
@@ -286,8 +295,9 @@ codebase_rehash_definition :: proc "contextless" (cb: ^Codebase, def_index: int)
 		next_new: [MAX_DEFS][32]u8
 		next_def: [MAX_DEFS]int
 		next_count := 0
-		for p in 0 ..< pending_count {
-			for d in 0 ..< int(cb.def_count) {
+
+		for p in 0..<pending_count {
+			for d in 0..<int(cb.def_count) {
 				if !cb.defs[d].active || d == pending_def[p] {
 					continue
 				}
@@ -296,11 +306,13 @@ codebase_rehash_definition :: proc "contextless" (cb: ^Codebase, def_index: int)
 					caller_new := hash_definition(cb, d)
 					if caller_old != caller_new {
 						cb.defs[d].hash = caller_new
-						for ni in 0 ..< int(cb.name_count) {
+
+						for ni in 0..<int(cb.name_count) {
 							if cb.names[ni].active && int(cb.names[ni].def_index) == d {
 								cb.names[ni].def_hash = caller_new
 							}
 						}
+
 						if next_count < MAX_DEFS {
 							next_old[next_count] = caller_old
 							next_new[next_count] = caller_new
@@ -311,11 +323,13 @@ codebase_rehash_definition :: proc "contextless" (cb: ^Codebase, def_index: int)
 				}
 			}
 		}
-		pending_old = next_old
-		pending_new = next_new
-		pending_def = next_def
+
+		pending_old   = next_old
+		pending_new   = next_new
+		pending_def   = next_def
 		pending_count = next_count
 	}
+
 	return old_hash, new_hash
 }
 
@@ -324,7 +338,8 @@ codebase_rehash_definition :: proc "contextless" (cb: ^Codebase, def_index: int)
 codebase_rehash_all :: proc "contextless" (cb: ^Codebase) {
 	for pass := 0; pass < int(cb.def_count) + 1; pass += 1 {
 		any_changed := false
-		for d in 0 ..< int(cb.def_count) {
+
+		for d in 0..<int(cb.def_count) {
 			if !cb.defs[d].active {
 				continue
 			}
@@ -332,24 +347,29 @@ codebase_rehash_all :: proc "contextless" (cb: ^Codebase) {
 			new_h := hash_definition(cb, d)
 			if old_h != new_h {
 				cb.defs[d].hash = new_h
-				for ni in 0 ..< int(cb.name_count) {
+
+				for ni in 0..<int(cb.name_count) {
 					if cb.names[ni].active && int(cb.names[ni].def_index) == d {
 						cb.names[ni].def_hash = new_h
 					}
 				}
-				for caller in 0 ..< int(cb.def_count) {
+
+				for caller in 0..<int(cb.def_count) {
 					if cb.defs[caller].active && caller != d {
 						_ = update_def_refs_in_subtree(cb, cb.defs[caller].root, old_h, new_h)
 					}
 				}
+
 				any_changed = true
 			}
 		}
+
 		if !any_changed {
 			break
 		}
 	}
-	for ni in 0 ..< int(cb.name_count) {
+
+	for ni in 0..<int(cb.name_count) {
 		if !cb.names[ni].active {
 			continue
 		}

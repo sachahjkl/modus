@@ -40,7 +40,7 @@ append_bytes :: proc(buf: ^collections.Array(u8), bytes: []u8) {
 @(private = "file")
 string_add :: proc(table: ^collections.Array(u8), text: string) -> (offset, count: u32) {
 	offset = u32(table.count)
-	append_bytes(table, transmute([]u8)text)
+	append_bytes(table, transmute([]u8) text)
 	return offset, u32(len(text))
 }
 
@@ -51,32 +51,32 @@ string_add :: proc(table: ^collections.Array(u8), text: string) -> (offset, coun
 @(private = "file")
 facts_file_parts :: proc(arena: ^memory.Arena) -> (parts: Facts_File) {
 	parts.records = collections.array_make(Record, 0, memory.arena_allocator(arena))
-	parts.fields = collections.array_make(Field, 0, memory.arena_allocator(arena))
+	parts.fields  = collections.array_make(Field, 0, memory.arena_allocator(arena))
 	parts.strings = collections.array_make(u8, 0, memory.arena_allocator(arena))
-	parts.facts = collections.array_make(Fact, 0, memory.arena_allocator(arena))
-	parts.places = collections.array_make(Own_Hash_Place, 0, memory.arena_allocator(arena))
+	parts.facts   = collections.array_make(Fact, 0, memory.arena_allocator(arena))
+	parts.places  = collections.array_make(Own_Hash_Place, 0, memory.arena_allocator(arena))
 	_ = collections.append(&parts.strings, 0)
 	name_offset, name_count := string_add(&parts.strings, "Probe")
-	_ = collections.append(&parts.records, Record{})
-	_ = collections.append(&parts.records, Record{name_offset = name_offset, name_count = name_count, size = 16, first_field = 1, field_count = 2})
+	_ = collections.append(&parts.records, Record {})
+	_ = collections.append(&parts.records, Record {name_offset = name_offset, name_count = name_count, size = 16, first_field = 1, field_count = 2})
 	value_offset, value_count := string_add(&parts.strings, "value")
-	mark_offset, mark_count := string_add(&parts.strings, "mark")
-	_ = collections.append(&parts.fields, Field{})
-	_ = collections.append(&parts.fields, Field{name_offset = value_offset, name_count = value_count, offset = 0, type = u8(Type.Integer), unsigned = true})
-	_ = collections.append(&parts.fields, Field{name_offset = mark_offset, name_count = mark_count, offset = 8, type = u8(Type.Integer), unsigned = true})
+	mark_offset, mark_count   := string_add(&parts.strings, "mark")
+	_ = collections.append(&parts.fields, Field {})
+	_ = collections.append(&parts.fields, Field {name_offset = value_offset, name_count = value_count, offset = 0, type = u8(Type.Integer), unsigned = true})
+	_ = collections.append(&parts.fields, Field {name_offset = mark_offset, name_count = mark_count, offset = 8, type = u8(Type.Integer), unsigned = true})
 	package_offset, package_count := string_add(&parts.strings, "probe")
-	good_offset, good_count := string_add(&parts.strings, "the value {value} and the mark {mark}")
-	bad_offset, bad_count := string_add(&parts.strings, "the value {value} and the {other}")
-	_ = collections.append(&parts.facts, Fact{})
-	_ = collections.append(&parts.facts, Fact{key = FIRST_KEY, record = 1, template_offset = good_offset, template_count = good_count, package_offset = package_offset, package_count = package_count})
-	_ = collections.append(&parts.facts, Fact{key = SECOND_KEY, record = 1, template_offset = bad_offset, template_count = bad_count, package_offset = package_offset, package_count = package_count})
-	_ = collections.append(&parts.places, Own_Hash_Place{})
-	_ = collections.append(&parts.places, Own_Hash_Place{memory_offset = PLACE})
+	good_offset, good_count       := string_add(&parts.strings, "the value {value} and the mark {mark}")
+	bad_offset, bad_count         := string_add(&parts.strings, "the value {value} and the {other}")
+	_ = collections.append(&parts.facts, Fact {})
+	_ = collections.append(&parts.facts, Fact {key = FIRST_KEY, record = 1, template_offset = good_offset, template_count = good_count, package_offset = package_offset, package_count = package_count})
+	_ = collections.append(&parts.facts, Fact {key = SECOND_KEY, record = 1, template_offset = bad_offset, template_count = bad_count, package_offset = package_offset, package_count = package_count})
+	_ = collections.append(&parts.places, Own_Hash_Place {})
+	_ = collections.append(&parts.places, Own_Hash_Place {memory_offset = PLACE})
 	return parts
 }
 
 @(private = "file")
-bytes_of :: proc(items: []$T) -> []u8 {
+bytes_of :: proc(items: [] $T) -> []u8 {
 	return ([^]u8)(raw_data(items))[:len(items) * size_of(T)]
 }
 
@@ -85,18 +85,21 @@ bytes_of :: proc(items: []$T) -> []u8 {
 @(private = "file")
 facts_file :: proc(arena: ^memory.Arena, parts: ^Facts_File) -> []u8 {
 	file := collections.array_make(u8, 0, memory.arena_allocator(arena))
-	for _ in 0 ..< size_of(Header) + TABLE_COUNT * size_of(Table_Entry) {
+
+	for _ in 0..<size_of(Header) + TABLE_COUNT * size_of(Table_Entry) {
 		_ = collections.append(&file, 0)
 	}
+
 	directory: [TABLE_COUNT]Table_Entry
 	add :: proc(file: ^collections.Array(u8), directory: ^[TABLE_COUNT]Table_Entry, kind: Table_Kind, bytes: []u8, count, record_size: u32) {
 		for file.count % 8 != 0 {
 			_ = collections.append(file, 0)
 		}
+
 		directory[kind] = {offset = u64(file.count), count = count, record_size = record_size}
 		append_bytes(file, bytes)
 	}
-	segments := [3]Segment{{}, {memory_offset = 0, memory_size = PAGE_SIZE, flags = {.Read, .Execute}}, {memory_offset = PAGE_SIZE, memory_size = PAGE_SIZE, flags = {.Read, .Write}}}
+	segments  := [3]Segment {{}, {memory_offset = 0, memory_size = PAGE_SIZE, flags = {.Read, .Execute}}, {memory_offset = PAGE_SIZE, memory_size = PAGE_SIZE, flags = {.Read, .Write}}}
 	rec_slice := collections.to_slice(&parts.records)
 	fld_slice := collections.to_slice(&parts.fields)
 	str_slice := collections.to_slice(&parts.strings)
@@ -128,23 +131,28 @@ the_own_hash_place_is_in_writable_data :: proc(t: ^testing.T) {
 	arena := memory.arena_make(backing)
 
 	refused := u64.[0, 64, PAGE_SIZE - HASH_SIZE, 2 * PAGE_SIZE - HASH_SIZE + 1, 2 * PAGE_SIZE - 1, 2 * PAGE_SIZE, max(u64) - HASH_SIZE + 1, max(u64)]
+
 	for place in refused {
-		mark := memory.arena_mark(&arena)
+		mark  := memory.arena_mark(&arena)
 		parts := facts_file_parts(&arena)
 		parts.places.data[1].memory_offset = place
 		testing.expect(t, validate(facts_file(&arena, &parts)) == .Bad_Own_Hash_Place, "invalid own-hash place accepted")
 		memory.arena_reset(&arena, mark)
 	}
+
 	hash: [HASH_SIZE]u8
+
 	for &value, index in hash {
 		value = u8(index + 1)
 	}
+
 	// A place in the code makes own_hash_write refuse too, and write nothing.
 	code_place := facts_file_parts(&arena)
 	code_place.places.data[1].memory_offset = 64
 	mem_buf := ([^]u8)(_rt.heap_alloc(2 * PAGE_SIZE))[:2 * PAGE_SIZE]
 	defer _rt.heap_free(raw_data(mem_buf))
 	testing.expect(t, !own_hash_write(facts_file(&arena, &code_place), mem_buf, hash))
+
 	for value in mem_buf {
 		testing.expect_value(t, value, u8(0))
 	}
@@ -154,7 +162,7 @@ the_own_hash_place_is_in_writable_data :: proc(t: ^testing.T) {
 	last.places.data[1].memory_offset = 2 * PAGE_SIZE - HASH_SIZE
 	testing.expect_value(t, validate(facts_file(&arena, &last)), Error.None)
 	base_parts := facts_file_parts(&arena)
-	file := facts_file(&arena, &base_parts)
+	file       := facts_file(&arena, &base_parts)
 	testing.expect_value(t, validate(file), Error.None)
 	place, present := own_hash_place(file)
 	testing.expect(t, present && place == PLACE)
@@ -164,9 +172,11 @@ the_own_hash_place_is_in_writable_data :: proc(t: ^testing.T) {
 	testing.expect(t, own_hash_write(file, mem_buf, hash, 0, PAGE_SIZE))
 	testing.expect(t, own_hash_write(file, mem_buf, hash, PLACE + 1, 2 * PAGE_SIZE))
 	testing.expect(t, !own_hash_write(file, mem_buf[:PLACE + HASH_SIZE - 1], hash))
+
 	for value in mem_buf {
 		testing.expect_value(t, value, u8(0))
 	}
+
 	// The range of the data segment holds the place: the hash is there.
 	testing.expect(t, own_hash_write(file, mem_buf, hash, PAGE_SIZE, 2 * PAGE_SIZE))
 	testing.expect(t, string(mem_buf[PLACE:][:HASH_SIZE]) == string(hash[:]))
@@ -181,6 +191,7 @@ the_own_hash_place_is_in_writable_data :: proc(t: ^testing.T) {
 	clean := ([^]u8)(_rt.heap_alloc(2 * PAGE_SIZE))[:2 * PAGE_SIZE]
 	defer _rt.heap_free(raw_data(clean))
 	testing.expect(t, !none_present && validate(none) == .None && own_hash_write(none, clean, hash))
+
 	for value in clean {
 		testing.expect_value(t, value, u8(0))
 	}
@@ -202,44 +213,48 @@ a_fact_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		name:   string,
 		change: proc(parts: ^Facts_File),
 	}
-	changes := Change .[
-		{"the key 0", proc(parts: ^Facts_File) {parts.facts.data[1].key = 0}},
-		{"a reserved word", proc(parts: ^Facts_File) {parts.facts.data[1].reserved = 1}},
-		{"the record 0", proc(parts: ^Facts_File) {parts.facts.data[1].record = 0}},
-		{"a record past the records", proc(parts: ^Facts_File) {parts.facts.data[1].record = 2}},
-		{"the largest record index", proc(parts: ^Facts_File) {parts.facts.data[1].record = max(u32)}},
-		{"a template of 0 bytes", proc(parts: ^Facts_File) {parts.facts.data[1].template_count = 0}},
-		{"a template one byte past its bound", proc(parts: ^Facts_File) {parts.facts.data[1].template_offset, parts.facts.data[1].template_count = 0, FACT_TEMPLATE_BYTES_MOST + 1}},
-		{"a template past the strings", proc(parts: ^Facts_File) {parts.facts.data[1].template_offset = u32(parts.strings.count)}},
-		{"the largest template offset", proc(parts: ^Facts_File) {parts.facts.data[1].template_offset = max(u32)}},
-		{"a package name of 0 bytes", proc(parts: ^Facts_File) {parts.facts.data[1].package_count = 0}},
-		{"a package name past the strings", proc(parts: ^Facts_File) {parts.facts.data[1].package_offset = u32(parts.strings.count)}},
-		{"values one byte past one log record", proc(parts: ^Facts_File) {
-				parts.records.data[1].size = op.LOG_FACT_VALUE_CAPACITY + 1
+	changes := Change.[
+		{ "the key 0", proc(parts: ^Facts_File) { parts.facts.data[1].key = 0 } },
+		{ "a reserved word", proc(parts: ^Facts_File) { parts.facts.data[1].reserved = 1 } },
+		{ "the record 0", proc(parts: ^Facts_File) { parts.facts.data[1].record = 0 } },
+		{ "a record past the records", proc(parts: ^Facts_File) { parts.facts.data[1].record = 2 } },
+		{ "the largest record index", proc(parts: ^Facts_File) { parts.facts.data[1].record = max(u32) } },
+		{ "a template of 0 bytes", proc(parts: ^Facts_File) { parts.facts.data[1].template_count = 0 } },
+		{ "a template one byte past its bound", proc(parts: ^Facts_File) { parts.facts.data[1].template_offset, parts.facts.data[1].template_count = 0, FACT_TEMPLATE_BYTES_MOST + 1 } },
+		{ "a template past the strings", proc(parts: ^Facts_File) { parts.facts.data[1].template_offset = u32(parts.strings.count) } },
+		{ "the largest template offset", proc(parts: ^Facts_File) { parts.facts.data[1].template_offset = max(u32) } },
+		{ "a package name of 0 bytes", proc(parts: ^Facts_File) { parts.facts.data[1].package_count = 0 } },
+		{ "a package name past the strings", proc(parts: ^Facts_File) { parts.facts.data[1].package_offset = u32(parts.strings.count) } },
+		{ "values one byte past one log record", proc(parts: ^Facts_File) {
+				parts.records.data[1].size        = op.LOG_FACT_VALUE_CAPACITY + 1
 				parts.records.data[1].field_count = 1
 				parts.fields.data[1] = {name_offset = parts.fields.data[1].name_offset, name_count = parts.fields.data[1].name_count, type = u8(Type.Text), detail = op.LOG_FACT_VALUE_CAPACITY + 1}
 			}},
 	]
+
 	for item in changes {
-		mark := memory.arena_mark(&arena)
+		mark  := memory.arena_mark(&arena)
 		parts := facts_file_parts(&arena)
 		item.change(&parts)
-		file := facts_file(&arena, &parts)
+		file     := facts_file(&arena, &parts)
 		_, _, ok := fact(file, 1)
 		testing.expect(t, !ok, item.name)
 		memory.arena_reset(&arena, mark)
 	}
+
 	base_parts := facts_file_parts(&arena)
-	file := facts_file(&arena, &base_parts)
-	for index in ([3]u32{0, 3, max(u32)}) {
+	file       := facts_file(&arena, &base_parts)
+
+	for index in ([3]u32 { 0, 3, max(u32) }) {
 		_, _, ok := fact(file, index)
 		testing.expect(t, !ok, "out-of-range fact index accepted")
 	}
+
 	// The values of one log record, exactly: taken.
 	whole := facts_file_parts(&arena)
-	whole.records.data[1].size = op.LOG_FACT_VALUE_CAPACITY
+	whole.records.data[1].size        = op.LOG_FACT_VALUE_CAPACITY
 	whole.records.data[1].field_count = 1
-	whole.fields.data[1] = {name_offset = whole.fields.data[1].name_offset, name_count = whole.fields.data[1].name_count, type = u8(Type.Text), detail = op.LOG_FACT_VALUE_CAPACITY}
+	whole.fields.data[1]       = {name_offset = whole.fields.data[1].name_offset, name_count = whole.fields.data[1].name_count, type = u8(Type.Text), detail = op.LOG_FACT_VALUE_CAPACITY}
 	_, whole_record, whole_ok := fact(facts_file(&arena, &whole), 1)
 	testing.expect(t, whole_ok && whole_record.size == op.LOG_FACT_VALUE_CAPACITY)
 	value, description, ok := fact(file, 1)
@@ -262,7 +277,7 @@ a_record_is_a_fact_type_only_when_a_fact_names_it :: proc(t: ^testing.T) {
 	parts := facts_file_parts(&arena)
 	// A second record of the same fields, which no fact names.
 	plain_offset, plain_count := string_add(&parts.strings, "Plain")
-	_ = collections.append(&parts.records, Record{name_offset = plain_offset, name_count = plain_count, size = 16, first_field = 1, field_count = 2})
+	_     = collections.append(&parts.records, Record {name_offset = plain_offset, name_count = plain_count, size = 16, first_field = 1, field_count = 2})
 	file := facts_file(&arena, &parts)
 	testing.expect(t, !record_is_fact(file, 0), "the record 0 is a fact type")
 	testing.expect(t, !record_is_fact(file, 3), "a record past the table is a fact type")
@@ -281,16 +296,18 @@ fact_find_gives_the_row_of_a_key :: proc(t: ^testing.T) {
 	arena := memory.arena_make(backing)
 
 	base_parts := facts_file_parts(&arena)
-	file := facts_file(&arena, &base_parts)
+	file       := facts_file(&arena, &base_parts)
+
 	for key in (u64.[0, 1, FIRST_KEY - 1, FIRST_KEY + 1, SECOND_KEY - 1, SECOND_KEY + 1, max(u64)]) {
 		_, _, _, found := fact_find(file, key)
 		testing.expect(t, !found, "absent key was found")
 	}
+
 	broken := facts_file_parts(&arena)
 	broken.facts.data[2].reserved = 1
-	_, _, _, broken_found := fact_find(facts_file(&arena, &broken), SECOND_KEY)
+	_, _, _, broken_found        := fact_find(facts_file(&arena, &broken), SECOND_KEY)
 	testing.expect(t, !broken_found)
-	first, first_value, _, first_found := fact_find(file, FIRST_KEY)
+	first, first_value, _, first_found    := fact_find(file, FIRST_KEY)
 	second, second_value, _, second_found := fact_find(file, SECOND_KEY)
 	testing.expect(t, first_found && first == 1 && first_value.key == FIRST_KEY)
 	testing.expect(t, second_found && second == 2 && second_value.key == SECOND_KEY)
@@ -306,13 +323,13 @@ a_template_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	names := [2]string{"block", "check"}
+	names := [2]string {"block", "check"}
 	Case :: struct {
 		template: string,
 		fault:    Fact_Template_Fault,
 		place:    int,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"", .Field_Not_Named, 0},
 		{"the block {block}", .Field_Not_Named, 1},
 		{"the block {block", .Unclosed_Brace, 10},
@@ -329,21 +346,25 @@ a_template_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		{"a\nb {block} {check}", .Not_Text, 1},
 		{"\xff {block} {check}", .Not_Text, 0},
 	]
+
 	for item in cases {
 		fault, place := fact_template_check(item.template, names[:])
 		testing.expect(t, fault == item.fault && place == item.place, "unexpected template check result")
 	}
+
 	// The length: one byte below the bound and the bound are taken, one
 	// byte more is refused. The bound holds the longest line of a module,
 	// about 380 bytes, with room.
 	#assert(FACT_TEMPLATE_BYTES_MOST == 512)
 	filled: [FACT_TEMPLATE_BYTES_MOST + 1]u8
+
 	for &value in filled {
 		value = 'x'
 	}
+
 	copy(filled[:], "{block} {check} ")
-	below_fault, _ := fact_template_check(string(filled[:FACT_TEMPLATE_BYTES_MOST - 1]), names[:])
-	bound_fault, _ := fact_template_check(string(filled[:FACT_TEMPLATE_BYTES_MOST]), names[:])
+	below_fault, _         := fact_template_check(string(filled[:FACT_TEMPLATE_BYTES_MOST - 1]), names[:])
+	bound_fault, _         := fact_template_check(string(filled[:FACT_TEMPLATE_BYTES_MOST]), names[:])
 	past_fault, past_place := fact_template_check(string(filled[:]), names[:])
 	testing.expect_value(t, below_fault, Fact_Template_Fault.None)
 	testing.expect_value(t, bound_fault, Fact_Template_Fault.None)
@@ -357,22 +378,24 @@ a_template_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, far_fault, Fact_Template_Fault.Too_Long)
 	// The count of the fields: one past the capacity is refused.
 	many: [FACT_FIELD_CAPACITY + 1]string
+
 	for &name in many {
 		name = "a"
 	}
+
 	many_fault, _ := fact_template_check("{a}", many[:])
 	testing.expect_value(t, many_fault, Fact_Template_Fault.Too_Many_Fields)
 	// No field and no brace; braces written as two; then the usual form.
-	none_fault, _ := fact_template_check("a sentence", nil)
+	none_fault, _   := fact_template_check("a sentence", nil)
 	braces_fault, _ := fact_template_check("{{block}} }} {block} {check}", names[:])
-	usual_fault, _ := fact_template_check("storage: the block {block} has a wrong check {check}", names[:])
+	usual_fault, _  := fact_template_check("storage: the block {block} has a wrong check {check}", names[:])
 	testing.expect(t, none_fault == .None && braces_fault == .None && usual_fault == .None)
 
 	// The template of a row of a file: the second row names a field that
 	// its record does not have.
 	base_parts := facts_file_parts(&arena)
-	file := facts_file(&arena, &base_parts)
-	first, first_record, _ := fact(file, 1)
+	file       := facts_file(&arena, &base_parts)
+	first, first_record, _   := fact(file, 1)
 	second, second_record, _ := fact(file, 2)
 	testing.expect_value(t, fact_template_valid(file, second, second_record), Fact_Template_Fault.Unknown_Field)
 	testing.expect_value(t, fact_template_valid(file, first, first_record), Fact_Template_Fault.None)
@@ -391,7 +414,7 @@ fact_fields_write_refuses_what_the_sentence_refuses :: proc(t: ^testing.T) {
 	arena := memory.arena_make(backing)
 
 	base_parts := facts_file_parts(&arena)
-	file := facts_file(&arena, &base_parts)
+	file       := facts_file(&arena, &base_parts)
 	values: [16]u8
 	values[0] = 7
 	values[8] = 9
@@ -405,7 +428,7 @@ fact_fields_write_refuses_what_the_sentence_refuses :: proc(t: ^testing.T) {
 		fields:  []Fact_Field_Text,
 		refusal: Fact_Render_Refusal,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"an unknown key", FIRST_KEY + 1, values[:], buffer[:], fields[:], .No_Fact_Type},
 		{"the key 0", 0, values[:], buffer[:], fields[:], .No_Fact_Type},
 		{"one value byte too few", FIRST_KEY, values[:15], buffer[:], fields[:], .Value_Count},
@@ -416,10 +439,12 @@ fact_fields_write_refuses_what_the_sentence_refuses :: proc(t: ^testing.T) {
 		{"one buffer byte too few", FIRST_KEY, values[:], buffer[:1], fields[:], .Too_Long},
 		{"no buffer", FIRST_KEY, values[:], nil, fields[:], .Too_Long},
 	]
+
 	for item in cases {
 		template, count, refusal := fact_fields_write(file, item.key, item.values, item.buffer, item.fields)
 		testing.expect(t, refusal == item.refusal && count == 0 && template == "", item.name)
 	}
+
 	more: [17]u8
 	_, more_count, more_refusal := fact_fields_write(file, FIRST_KEY, more[:], buffer[:], fields[:])
 	testing.expect(t, more_refusal == .Value_Count && more_count == 0, "one value byte too many is taken")

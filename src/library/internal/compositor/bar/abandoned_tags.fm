@@ -25,11 +25,13 @@ abandoned_tags_add :: proc "contextless" (set: ^Abandoned_Tags, tag: u32) -> boo
 	if tag == 0 || set.count < 0 || set.count >= ABANDONED_TAG_CAPACITY {
 		return false
 	}
+
 	for kept in set.tags[:set.count] {
 		if kept == tag {
 			return false
 		}
 	}
+
 	set.tags[set.count] = tag
 	set.count += 1
 	return true
@@ -41,13 +43,15 @@ abandoned_tags_take :: proc "contextless" (set: ^Abandoned_Tags, tag: u32) -> bo
 	if tag == 0 || set.count <= 0 || set.count > ABANDONED_TAG_CAPACITY {
 		return false
 	}
-	for index in 0 ..< set.count {
+
+	for index in 0..<set.count {
 		if set.tags[index] == tag {
-			set.count -= 1
+			set.count      -= 1
 			set.tags[index] = set.tags[set.count]
 			set.tags[set.count] = 0
 			return true
 		}
 	}
+
 	return false
 }

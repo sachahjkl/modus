@@ -49,9 +49,9 @@ WIRING_ASKER_ROWS_OF_A_START :: 6
 
 // One end of a wiring. The values cross the border of the root ring.
 Wiring_End :: enum u32 {
-	None      = 0, // Refused.
-	Child     = 1, // The process that the Start of the list starts. Only a Start names it.
-	Started   = 2, // A process whose start the asker asked for: a lent process handle.
+	None    = 0, // Refused.
+	Child   = 1, // The process that the Start of the list starts. Only a Start names it.
+	Started = 2, // A process whose start the asker asked for: a lent process handle.
 	// A service to which the asker holds a connection: the number of the process handle of the service that
 	// the completion of Connect gave the asker. That handle has no Give, so the asker names it and never lends it.
 	Connected = 3,
@@ -61,9 +61,9 @@ Wiring_End :: enum u32 {
 // What the writer of a row writes. The values cross the border of the
 // root ring.
 Writer_Stream :: enum u32 {
-	None          = 0, // Refused.
+	None = 0, // Refused.
 	Record_Output = 1, // A record output that the module of the writer declares.
-	Log           = 2, // The record output `log` of the child.
+	Log = 2, // The record output `log` of the child.
 }
 
 // The head of a list. The values cross the border of the root ring.
@@ -84,14 +84,14 @@ Wiring :: struct {
 	reader_end:    u32, // A Wiring_End: Child, Started, Connected or Asker.
 	reader_handle: u32, // Started: the place from 1 in the lent handles. Connected: the number that Connect gave. Child or Asker: 0.
 	reader_index:  u32, // The index of the record input, from 1. Asker: 0.
-	pace:          u32, // A Wiring_Pace.
-	capacity:      u32, // The compartments of the ring: 0 for WIRING_CAPACITY_DEFAULT, or a power of two from WIRING_CAPACITY_LEAST to WIRING_CAPACITY_MOST.
-	terms_offset:  u32, // The wiring terms, in bytes from the start of the memory of the list, after the lent handles; 0 with no terms.
-	terms_count:   u32, // The bytes of the terms; 0 with no terms.
+	pace:         u32, // A Wiring_Pace.
+	capacity:     u32, // The compartments of the ring: 0 for WIRING_CAPACITY_DEFAULT, or a power of two from WIRING_CAPACITY_LEAST to WIRING_CAPACITY_MOST.
+	terms_offset: u32, // The wiring terms, in bytes from the start of the memory of the list, after the lent handles; 0 with no terms.
+	terms_count:  u32, // The bytes of the terms; 0 with no terms.
 	condition_offset: u32, // The condition of the wiring, a Condition_Terms, in bytes from the start of the memory of the list, after the lent handles; 0 with no condition.
 	condition_count:  u32, // size_of(Condition_Terms), or 0 with no condition.
-	paired_row:    u32, // A writer that is a record output Paired: the number from 1 of an earlier row of the same list that wires the source of its pair into the generic record input of the same process. Else 0.
-	reserved:      [2]u32, // 0.
+	paired_row:       u32, // A writer that is a record output Paired: the number from 1 of an earlier row of the same list that wires the source of its pair into the generic record input of the same process. Else 0.
+	reserved:         [2]u32, // 0.
 }
 #assert(size_of(Wiring) == 64)
 
@@ -106,14 +106,14 @@ Wiring_Field :: enum i64 {
 	Reader_End    = 5,
 	Reader_Handle = 6,
 	Reader_Index  = 7,
-	Pace          = 8,
-	Capacity      = 9,
-	Terms_Offset  = 10,
-	Terms_Count   = 11,
+	Pace         = 8,
+	Capacity     = 9,
+	Terms_Offset = 10,
+	Terms_Count  = 11,
 	Condition_Offset = 12,
 	Condition_Count  = 13,
-	Paired_Row    = 14,
-	Reserved      = 15,
+	Paired_Row       = 14,
+	Reserved         = 15,
 }
 
 // One row after its border: each word is its member or a checked number.
@@ -125,12 +125,12 @@ Checked_Wiring :: struct {
 	reader_end:    Wiring_End,
 	reader_handle: u32,
 	reader_index:  u32,
-	pace:          Wiring_Pace,
-	capacity:      u32, // The default is applied: a power of two.
-	terms_offset:  u32,
-	terms_count:   u32,
+	pace:         Wiring_Pace,
+	capacity:     u32, // The default is applied: a power of two.
+	terms_offset: u32,
+	terms_count:  u32,
 	condition_offset: u32, // The condition terms, or 0: their count is size_of(Condition_Terms).
-	paired_row:    u32, // The earlier row of the source of the pair, from 1, or 0.
+	paired_row:       u32, // The earlier row of the source of the pair, from 1, or 0.
 }
 
 // Which command lends the list.
@@ -278,13 +278,13 @@ wiring_row_check :: proc "contextless" (row: Wiring, number: u32, form: Wiring_L
 		return {}, row_refusal(number, .Capacity, u64(row.capacity), WIRING_CAPACITY_MOST), false
 	}
 	if (row.terms_offset == 0) != (row.terms_count == 0) {
-		field := row.terms_offset == 0 ? Wiring_Field.Terms_Offset : Wiring_Field.Terms_Count
-		word := row.terms_offset == 0 ? row.terms_offset : row.terms_count
+		field := row.terms_offset == 0 ?Wiring_Field.Terms_Offset: Wiring_Field.Terms_Count
+		word  := row.terms_offset == 0 ?row.terms_offset: row.terms_count
 		return {}, row_refusal(number, field, u64(word), 0), false
 	}
 	if row.terms_count != 0 {
 		if reader_end == .Asker || row.terms_count > module.RECORD_SIZE_LIMIT {
-			return {}, row_refusal(number, .Terms_Count, u64(row.terms_count), reader_end == .Asker ? 0 : module.RECORD_SIZE_LIMIT), false
+			return {}, row_refusal(number, .Terms_Count, u64(row.terms_count), reader_end == .Asker ?0: module.RECORD_SIZE_LIMIT), false
 		}
 		// The sum is in 64 bits: two words near the top of 32 bits do not
 		// wrap to a small end.
@@ -296,7 +296,7 @@ wiring_row_check :: proc "contextless" (row: Wiring, number: u32, form: Wiring_L
 	// after the lent handles inside the list. The root service reads its
 	// fields against the record of the writer.
 	if (row.condition_offset == 0) != (row.condition_count == 0) {
-		field := row.condition_offset == 0 ? Wiring_Field.Condition_Offset : Wiring_Field.Condition_Count
+		field := row.condition_offset == 0 ?Wiring_Field.Condition_Offset: Wiring_Field.Condition_Count
 		return {}, row_refusal(number, field, 0, 0), false
 	}
 	if row.condition_count != 0 {
@@ -314,11 +314,13 @@ wiring_row_check :: proc "contextless" (row: Wiring, number: u32, form: Wiring_L
 	if row.paired_row != 0 && (row.paired_row >= number || writer_stream != .Record_Output) {
 		return {}, row_refusal(number, .Paired_Row, u64(row.paired_row), u64(max(number, 1) - 1)), false
 	}
+
 	for word in row.reserved {
 		if word != 0 {
 			return {}, row_refusal(number, .Reserved, u64(word), 0), false
 		}
 	}
+
 	checked = {
 		writer_end    = writer_end,
 		writer_handle = row.writer_handle,
@@ -327,12 +329,12 @@ wiring_row_check :: proc "contextless" (row: Wiring, number: u32, form: Wiring_L
 		reader_end    = reader_end,
 		reader_handle = row.reader_handle,
 		reader_index  = row.reader_index,
-		pace          = pace,
-		capacity      = capacity,
-		terms_offset  = row.terms_offset,
-		terms_count   = row.terms_count,
+		pace         = pace,
+		capacity     = capacity,
+		terms_offset = row.terms_offset,
+		terms_count  = row.terms_count,
 		condition_offset = row.condition_offset,
-		paired_row    = row.paired_row,
+		paired_row       = row.paired_row,
 	}
 	return checked, {}, true
 }
@@ -362,12 +364,14 @@ wiring_list_check :: proc "contextless" (copy_of_list: []u8, form: Wiring_List_F
 	}
 	head: Wiring_List_Head
 	intrinsics.mem_copy_non_overlapping(&head, raw_data(copy_of_list), size_of(head))
+
 	for word in head.reserved {
 		if word != 0 {
 			return errors.error_make(.Bad_Value, .Wiring_Rows, 0, i64(word), 0), false
 		}
 	}
-	rows_most: u32 = form == .Wire ? 1 : WIRING_LIST_ROW_LIMIT
+
+	rows_most: u32 = form == .Wire ?1: WIRING_LIST_ROW_LIMIT
 	if head.row_count == 0 || head.row_count > rows_most {
 		return errors.error_make(.Bad_Value, .Wiring_Rows, 0, i64(head.row_count), i64(rows_most)), false
 	}
@@ -375,13 +379,14 @@ wiring_list_check :: proc "contextless" (copy_of_list: []u8, form: Wiring_List_F
 		return errors.error_make(.Bad_Value, .Lent_Handles, 0, i64(head.handle_count), WIRING_LIST_HANDLE_LIMIT), false
 	}
 	// The counts are bounded above, so the sizes do not wrap.
-	rows_end := size_of(Wiring_List_Head) + int(head.row_count) * size_of(Wiring)
+	rows_end    := size_of(Wiring_List_Head) + int(head.row_count) * size_of(Wiring)
 	terms_start := rows_end + int(head.handle_count) * size_of(u32)
 	if terms_start > size {
 		return errors.error_make(.Out_Of_Range, .Bytes, 0, i64(terms_start), i64(size)), false
 	}
 	log_rows: u32
-	for index in 0 ..< head.row_count {
+
+	for index in 0..<head.row_count {
 		row: Wiring
 		intrinsics.mem_copy_non_overlapping(&row, &copy_of_list[size_of(Wiring_List_Head) + int(index) * size_of(Wiring)], size_of(Wiring))
 		checked, row_refused, row_ok := wiring_row_check(row, index + 1, form, head.handle_count, u32(terms_start), u32(size))
@@ -398,20 +403,24 @@ wiring_list_check :: proc "contextless" (copy_of_list: []u8, form: Wiring_List_F
 		}
 		list.rows[index] = checked
 	}
-	for index in 0 ..< head.handle_count {
+
+	for index in 0..<head.handle_count {
 		word: u32
 		intrinsics.mem_copy_non_overlapping(&word, &copy_of_list[rows_end + int(index) * size_of(u32)], size_of(u32))
+
 		// One handle in two places would be proved once and closed twice;
 		// a list names each lent handle once.
-		for before in 0 ..< index {
+		for before in 0..<index {
 			if list.handles[before] == word {
 				list^ = {}
 				return errors.error_make(.Bad_Value, .Lent_Handles, 0, i64(index) + 1, i64(before) + 1), false
 			}
 		}
+
 		list.handles[index] = word
 	}
-	list.row_count = head.row_count
+
+	list.row_count    = head.row_count
 	list.handle_count = head.handle_count
 	return {}, true
 }
@@ -424,7 +433,7 @@ wiring_list_write :: proc "contextless" (bytes: []u8, rows: []Wiring, handles: [
 	if len(rows) > WIRING_LIST_ROW_LIMIT || len(handles) > WIRING_LIST_HANDLE_LIMIT || end > len(bytes) {
 		return false
 	}
-	head := Wiring_List_Head{row_count = u32(len(rows)), handle_count = u32(len(handles))}
+	head := Wiring_List_Head {row_count = u32(len(rows)), handle_count = u32(len(handles))}
 	intrinsics.mem_copy_non_overlapping(raw_data(bytes), &head, size_of(head))
 	if len(rows) > 0 {
 		intrinsics.mem_copy_non_overlapping(&bytes[size_of(Wiring_List_Head)], raw_data(rows), len(rows) * size_of(Wiring))

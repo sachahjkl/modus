@@ -14,32 +14,34 @@ provider_bounds :: proc(t: ^testing.T) {
 	calls, opened := ring.open(&memory[0], ring.pages(frame.RING_CAPACITY))
 	region: [frame.PLACE_SIZE]u8
 	provider, other: Frame_Provider
-	s := Radio_Session{state = .Associated, selected = {wpa2 = true}}
+	s := Radio_Session {state = .Associated, selected = {wpa2 = true}}
 	testing.expect(t, opened && !attach_provider(&provider, &s, &calls, region[:]))
 	s.next_packet = 1
-	testing.expect(t, !attach_provider(&provider, &s, &calls, region[:frame.FRAME_LIMIT-1]))
+	testing.expect(t, !attach_provider(&provider, &s, &calls, region[:frame.FRAME_LIMIT - 1]))
 	testing.expect(t, attach_provider(&provider, &s, &calls, region[:]))
 	testing.expect(t, !attach_provider(&other, &s, &calls, region[:]))
-	for kind in (frame.Command.[.Send,.Receive]) {
-		for offset, index in (u64.[max(u64),frame.PLACE_SIZE-1]) {
-			command := ring.Record{kind = u32(kind), tag = 42, values = {offset,max(u64)}}
+
+	for kind in (frame.Command.[.Send, .Receive]) {
+		for offset, index in (u64.[max(u64), frame.PLACE_SIZE - 1]) {
+			command := ring.Record {kind = u32(kind), tag = 42, values = {offset, max(u64)}}
 			testing.expect(t, frame_request(&provider, command) == .None)
 			reply, found := ring.pop(&calls.completions)
-			problem := errors.completion_record(reply.values)
+			problem      := errors.completion_record(reply.values)
 			testing.expect(t, found && reply.kind == u32(call_outcome.Call_Outcome.Argument_Refused) && reply.tag == 42)
-			testing.expect(t, problem.kind == i64(errors.Kind.Out_Of_Range) && problem.argument == i64(index+1))
+			testing.expect(t, problem.kind == i64(errors.Kind.Out_Of_Range) && problem.argument == i64(index + 1))
 			if index == 1 do testing.expect(t, problem.limit == 1)
-			testing.expect(t, provider.count == 0 && s.next_packet == 1 && region == ([frame.PLACE_SIZE]u8{}))
+			testing.expect(t, provider.count == 0 && s.next_packet == 1 && region == ([frame.PLACE_SIZE]u8 {}))
 		}
 	}
-	testing.expect(t, frame_request(&provider, {kind = u32(frame.Command.Receive), values = {0,frame.PLACE_SIZE}}) == .None)
+
+	testing.expect(t, frame_request(&provider, {kind = u32(frame.Command.Receive), values = {0, frame.PLACE_SIZE}}) == .None)
 	testing.expect(t, provider.count == 1 && ring.empty(&calls.completions))
 	detach_provider(&provider)
 	testing.expect(t, s.provider == nil && provider.count == 0 && provider_step(&provider) == .Configuration)
 }
 
 Test_Regions :: struct {
-	bytes: [frame.PLACE_SIZE]u8,
+	bytes:  [frame.PLACE_SIZE]u8,
 	closed: u64,
 }
 
@@ -50,7 +52,7 @@ test_region_open :: proc "contextless" (user: rawptr, command: frame.Command, ha
 }
 
 test_region_close :: proc "contextless" (user: rawptr, mapping: Frame_Mapping) {
-	regions := (^Test_Regions)(user)
+	regions        := (^Test_Regions)(user)
 	regions.closed |= u64(1) << uint(mapping.handle)
 }
 
@@ -67,34 +69,34 @@ provider_regions :: proc(t: ^testing.T) {
 	calls, opened := ring.open(&memory[0], ring.pages(frame.RING_CAPACITY))
 	regions: Test_Regions
 	p: Frame_Provider
-	s := Radio_Session{state = .Associated, selected = {wpa2 = true}, next_packet = 1}
+	s := Radio_Session {state = .Associated, selected = {wpa2 = true}, next_packet = 1}
 	testing.expect(t, opened && ring.push(&calls.commands, {kind = u32(frame.Command.Attach), values = {0 = 9}}))
 	testing.expect(t, start_mapped_provider(&p, &s, &calls, {user = &regions, open = test_region_open, close = test_region_close}))
 	request, found := ring.pop(&calls.commands)
 	testing.expect(t, found && request.kind == u32(frame.Command.Attach))
 	region_reply(t, &p, .Attach, request.values, .Grant_Or_Right_Missing, .Handle_Rights)
-	region_reply(t, &p, .Receive, {0,frame.PLACE_SIZE}, .Argument_Refused, .Absent)
+	region_reply(t, &p, .Receive, {0, frame.PLACE_SIZE}, .Argument_Refused, .Absent)
 	region_reply(t, &p, .Attach, {0 = 1}, .Succeeded)
-	region_reply(t, &p, .Read_Region_Add, {1,0}, .Argument_Refused, .Handle_Absent)
+	region_reply(t, &p, .Read_Region_Add, {1, 0}, .Argument_Refused, .Handle_Absent)
 	testing.expect(t, regions.closed == 0 && p.region.handle == 1)
-	region_reply(t, &p, .Read_Region_Add, {2,frame.READ_REGION_CAPACITY}, .Argument_Refused, .Out_Of_Range)
+	region_reply(t, &p, .Read_Region_Add, {2, frame.READ_REGION_CAPACITY}, .Argument_Refused, .Out_Of_Range)
 	region_reply(t, &p, .Read_Region_Remove, {0 = max(u64)}, .Argument_Refused, .Absent)
-	region_reply(t, &p, .Send, {0,14,0,1,0}, .Argument_Refused, .Absent)
-	region_reply(t, &p, .Read_Region_Add, {3,0}, .Succeeded)
-	region_reply(t, &p, .Read_Region_Add, {4,0}, .Argument_Refused, .Bad_Value)
-	region_reply(t, &p, .Send, {0,14,max(u64),1,0}, .Argument_Refused, .Out_Of_Range)
-	region_reply(t, &p, .Send, {0,14,0,max(u64),0}, .Argument_Refused, .Out_Of_Range)
-	region_reply(t, &p, .Send, {0,14,frame.PLACE_SIZE,1,0}, .Argument_Refused, .Out_Of_Range)
-	region_reply(t, &p, .Send, {0,14,0,frame.FRAME_LIMIT-13,0}, .Argument_Refused, .Out_Of_Range)
+	region_reply(t, &p, .Send, {0, 14, 0, 1, 0}, .Argument_Refused, .Absent)
+	region_reply(t, &p, .Read_Region_Add, {3, 0}, .Succeeded)
+	region_reply(t, &p, .Read_Region_Add, {4, 0}, .Argument_Refused, .Bad_Value)
+	region_reply(t, &p, .Send, {0, 14, max(u64), 1, 0}, .Argument_Refused, .Out_Of_Range)
+	region_reply(t, &p, .Send, {0, 14, 0, max(u64), 0}, .Argument_Refused, .Out_Of_Range)
+	region_reply(t, &p, .Send, {0, 14, frame.PLACE_SIZE, 1, 0}, .Argument_Refused, .Out_Of_Range)
+	region_reply(t, &p, .Send, {0, 14, 0, frame.FRAME_LIMIT - 13, 0}, .Argument_Refused, .Out_Of_Range)
 	testing.expect(t, s.next_packet == 1 && p.reads[0].handle == 3 && regions.closed == 20)
 	bytes: [frame.FRAME_LIMIT]u8
-	regions.bytes[frame.PLACE_SIZE-1] = 77
-	_, refused := append_read_bytes(&p, {values = {0,14,frame.PLACE_SIZE-1500,1500,0}}, bytes[14:])
-	regions.bytes[frame.PLACE_SIZE-1] = 0
-	testing.expect(t, !refused && bytes[frame.FRAME_LIMIT-1] == 77)
+	regions.bytes[frame.PLACE_SIZE - 1] = 77
+	_, refused := append_read_bytes(&p, {values = {0, 14, frame.PLACE_SIZE - 1500, 1500, 0}}, bytes[14:])
+	regions.bytes[frame.PLACE_SIZE - 1] = 0
+	testing.expect(t, !refused && bytes[frame.FRAME_LIMIT - 1] == 77)
 	region_reply(t, &p, .Read_Region_Remove, {}, .Succeeded)
 	region_reply(t, &p, .Read_Region_Remove, {}, .Argument_Refused, .Absent)
-	testing.expect(t, frame_request(&p, {kind = u32(frame.Command.Receive), values = {0,frame.PLACE_SIZE}}) == .None)
+	testing.expect(t, frame_request(&p, {kind = u32(frame.Command.Receive), values = {0, frame.PLACE_SIZE}}) == .None)
 	region_reply(t, &p, .Attach, {0 = 5}, .Callee_Busy, .Busy)
 	testing.expect(t, p.count == 1 && p.region.handle == 1 && regions.closed == 60)
 	detach_provider(&p)

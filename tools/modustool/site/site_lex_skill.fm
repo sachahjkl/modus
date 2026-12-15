@@ -13,7 +13,7 @@ SITE_LEX_GUIDE_SOURCE :: "docs/LEX.md"
 // site_lex_skill_url gives the canonical URL of `lex/SKILL.md` for `address`
 // (empty address uses the production host `SITE_ADDRESS`).
 site_lex_skill_url :: proc(address: string) -> string {
-	host := rt.str_trim_right(address != "" ? address : SITE_ADDRESS, "/")
+	host := rt.str_trim_right(address != "" ?address: SITE_ADDRESS, "/")
 	return foundation.join(host, "/", SITE_LEX_SKILL_FILE)
 }
 
@@ -25,9 +25,9 @@ site_lex_agent_prompt :: proc(address: string) -> string {
 // site_lex_skill_markdown generates the concise, self-contained Lex `SKILL.md`
 // document for AI coding agents.
 site_lex_skill_markdown :: proc(address: string) -> string {
-	host := rt.str_trim_right(address != "" ? address : SITE_ADDRESS, "/")
+	host      := rt.str_trim_right(address != "" ?address: SITE_ADDRESS, "/")
 	guide_url := foundation.join(host, "/docs/guides/LEX/")
-	b := rt.sb_make()
+	b         := rt.sb_make()
 	rt.sb_write(&b, "---\n")
 	rt.sb_write(&b, "name: lex\n")
 	rt.sb_write(&b, "description: Write, format, lint, and evaluate Lex expressions and pure declarative .lex files (plans, recipes, and lexicons) for modus.\n")
@@ -98,7 +98,7 @@ SITE_LEX_BOT_SVG :: `<svg class="lex-agent-icon" viewBox="0 0 24 24" width="20" 
 // site_lex_agent_section_html writes the compact landing-page robot prompt
 // section shown on the Lex guide page (`docs/guides/LEX/index.html`).
 site_lex_agent_section_html :: proc(site: ^Site, from_page: string) -> string {
-	b := rt.sb_make()
+	b      := rt.sb_make()
 	prompt := site_lex_agent_prompt(site.address)
 	skill_href := site_file_link(site, from_page, SITE_LEX_SKILL_FILE)
 	rt.sb_write(&b, "<aside class=\"lex-agent\" aria-label=\"For AI agents\">\n")

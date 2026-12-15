@@ -60,31 +60,35 @@ hash_color :: proc "contextless" (hash: [32]u8) -> graphics.Color {
 connections_draw :: proc "contextless" (frame: ^interface.Frame, width, extra_height: int) {
 	table := frame.table
 	buffer: [64]u8
-	inside := interface.card(frame, {8, 208, width - 16, 144 + extra_height}, "CONNECTIONS", "root: Connect, a call ring and a call region of 64 KiB", graphics.colors.memory, system.format(buffer[:], u64(ready_count)))
+	inside  := interface.card(frame, {8, 208, width - 16, 144 + extra_height}, "CONNECTIONS", "root: Connect, a call ring and a call region of 64 KiB", graphics.colors.memory, system.format(buffer[:], u64(ready_count)))
 	visible := inside.height / LINE
 	first_connection = clamp(first_connection, 0, max(0, ready_count - visible))
 	if ready_count > visible {
-		bar := interface.Area{inside.x + inside.width - interface.SCROLL_BAR_THICKNESS, inside.y, interface.SCROLL_BAR_THICKNESS, inside.height}
+		bar := interface.Area {inside.x + inside.width - interface.SCROLL_BAR_THICKNESS, inside.y, interface.SCROLL_BAR_THICKNESS, inside.height}
 		inside.width -= bar.width + graphics.GAP
-		scroll := interface.scroll_bar(frame, bar, interface.identity("service connections"), .Vertical, {total = ready_count, visible = visible, first = first_connection}, {}, "Connections", inside)
+		scroll       := interface.scroll_bar(frame, bar, interface.identity("service connections"), .Vertical, {total = ready_count, visible = visible, first = first_connection}, {}, "Connections", inside)
 		first_connection = scroll.first
 	}
+
 	for connection, shown in ready_rows[first_connection:min(first_connection + visible, ready_count)] {
 		y := inside.y + shown * LINE
 		interface.mark(frame, inside.x, y + 2, 12, hash_color(connection.hash))
 		interface.draw_text(table, inside.x + 24, y, remote.name_text(&connection.name), graphics.colors.text)
 		hash: [16]u8
 		digits := system.HEX_DIGITS
-		for index in 0 ..< 8 {
-			hash[2 * index] = digits[connection.hash[index] >> 4]
+
+		for index in 0..<8 {
+			hash[2 * index]     = digits[connection.hash[index] >> 4]
 			hash[2 * index + 1] = digits[connection.hash[index] & 15]
 		}
+
 		interface.draw_text(table, inside.x + 160, y, string(hash[:]), hash_color(connection.hash))
 		// The principal of the row of the client table that the connection
 		// is for: "principal" and up to 5 digits end before the count.
 		interface.draw_text(table, inside.x + 304, y, system.format(buffer[:], "principal ", connection.principal), graphics.colors.dim)
 		interface.draw_text_right(table, inside.x + inside.width, y, system.format(buffer[:], connection.count, " calls"), graphics.colors.text)
 	}
+
 	if ready_count == 0 {
 		interface.draw_text(table, inside.x, inside.y, "none: a connection starts at the next call of a client to a service", graphics.colors.dim)
 	}
@@ -97,7 +101,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 }
 
 window_content :: proc "contextless" (frame: ^interface.Frame, width, height: int) {
-	table := frame.table
+	table        := frame.table
 	extra_height := height - HEIGHT
 	interface.background(frame, {0, 0, width, height})
 	buffer: [64]u8
@@ -121,7 +125,7 @@ window_content :: proc "contextless" (frame: ^interface.Frame, width, height: in
 		value: u64,
 		unit:  string,
 	}
-	facts := Fact .[
+	facts := Fact.[
 		{"whole requests", counts.requests, ""},
 		{"refused by this process", counts.refused, ""},
 		{"streams reset", counts.too_large + counts.timeouts, ""},
@@ -129,21 +133,23 @@ window_content :: proc "contextless" (frame: ^interface.Frame, width, height: in
 		{"bytes in", counts.bytes_in, " B"},
 		{"bytes out", counts.bytes_out, " B"},
 	]
+
 	for item, index in facts {
-		color := (item.name == "refused by this process" || item.name == "streams reset") && item.value != 0 ? graphics.Color(graphics.colors.failed) : graphics.colors.text
+		color := (item.name == "refused by this process" || item.name == "streams reset") && item.value != 0 ?graphics.Color(graphics.colors.failed): graphics.colors.text
 		interface.label_value_line(frame, {inside.x + COLUMN, inside.y + index * LINE, VALUE + 64 - COLUMN, LINE}, item.name, system.format(buffer[:], item.value, item.unit), color)
 	}
+
 	interface.draw_text(table, inside.x + VALUE + 96, inside.y, "listens on", graphics.colors.dim)
 	interface.draw_text(table, inside.x + VALUE + 96, inside.y + LINE, system.format(buffer[:], "UDP ", u64(listen_port)), graphics.colors.text)
 	interface.draw_text(table, inside.x + VALUE + 96, inside.y + 2 * LINE, "admits", graphics.colors.dim)
 	interface.draw_text(table, inside.x + VALUE + 96, inside.y + 3 * LINE, "10.0.2.2 only", graphics.colors.text)
 	// One bar: the width of each part is its count of requests.
 	BAR_Y :: 96
-	parts := [3]u64{counts.calls - counts.failed, counts.failed, counts.refused}
-	colors := [3]graphics.Color{graphics.colors.process, graphics.colors.boot_program, graphics.colors.failed}
+	parts  := [3]u64 {counts.calls - counts.failed, counts.failed, counts.refused}
+	colors := [3]graphics.Color {graphics.colors.process, graphics.colors.boot_program, graphics.colors.failed}
 	interface.bar_parts(frame, {inside.x, inside.y + BAR_Y, inside.width, 8}, parts[:], colors[:], max(counts.requests, 1))
 	x := interface.draw_text(table, inside.x, inside.y + BAR_Y + 12, system.format(buffer[:], counts.calls - counts.failed, " gave a result"), graphics.colors.process)
-	x = interface.draw_text(table, x + 24, inside.y + BAR_Y + 12, system.format(buffer[:], counts.failed, " gave an error record"), graphics.colors.boot_program)
+	x  = interface.draw_text(table, x + 24, inside.y + BAR_Y + 12, system.format(buffer[:], counts.failed, " gave an error record"), graphics.colors.boot_program)
 	interface.draw_text(table, x + 24, inside.y + BAR_Y + 12, system.format(buffer[:], counts.refused, " refused"), graphics.colors.failed)
 	// The key that the host pins: 64 hexadecimal digits.
 	key: [64]u8
@@ -154,10 +160,11 @@ window_content :: proc "contextless" (frame: ^interface.Frame, width, height: in
 
 	// The last calls, the last one first.
 	inside = interface.card(frame, {8, 360 + extra_height, width - 16, 184}, "LAST CALLS", "remote.Answer: outcome, value, bytes, time in this process", graphics.colors.process)
-	for row in 0 ..< min(recent_count, RECENT_CAPACITY) {
+
+	for row in 0..<min(recent_count, RECENT_CAPACITY) {
 		item := &recent[(recent_count - 1 - row) % RECENT_CAPACITY]
-		y := inside.y + int(row) * LINE
-		interface.draw_text(table, inside.x, y, item.service[0] != 0 ? remote.name_text(&item.service) : "-", graphics.colors.text)
+		y    := inside.y + int(row) * LINE
+		interface.draw_text(table, inside.x, y, item.service[0] != 0 ?remote.name_text(&item.service): "-", graphics.colors.text)
 		state, color := "ok", graphics.Color(graphics.colors.process)
 		switch {
 		case item.relay_outcome != .Succeeded:
@@ -179,6 +186,7 @@ window_content :: proc "contextless" (frame: ^interface.Frame, width, height: in
 			interface.draw_text_right(table, inside.x + inside.width, y, system.format(buffer[:], item.microseconds, " us"), graphics.colors.text)
 		}
 	}
+
 	if recent_count == 0 {
 		interface.draw_text(table, inside.x, inside.y, "none yet: modustool call <public key> \"monitor.processes()\" on the host", graphics.colors.dim)
 	}

@@ -10,10 +10,11 @@ _ft :: #import "std:testing"
 @(test)
 border_enum_refusals :: proc(t: ^testing.T) {
 	// Unknown command words: 0, 1, gaps, one past highest, max(u32).
-	for word in ([]u32{0, 1, 0x00FF, 0x010E, 0x01FF, 0x020A, 0x0302, 0x10FF, 0x1107, 0x11FF, 0x1206, max(u32)}) {
+	for word in ([]u32 { 0, 1, 0x00FF, 0x010E, 0x01FF, 0x020A, 0x0302, 0x10FF, 0x1107, 0x11FF, 0x1206, max(u32) }) {
 		_, ok := command_type_of_word(word)
 		testing.expect(t, !ok, "unknown command word 0x%x must be refused")
 	}
+
 	// Every valid Command_Type round-trips through its wire word.
 	for member in Command_Type {
 		decoded, ok := command_type_of_word(u32(member))
@@ -22,10 +23,11 @@ border_enum_refusals :: proc(t: ^testing.T) {
 	}
 
 	// Unknown pixel format words: 0, 5, 66, 69, max(u32).
-	for word in ([]u32{0, 5, 66, 69, max(u32)}) {
+	for word in ([]u32 { 0, 5, 66, 69, max(u32) }) {
 		_, ok := pixel_format_of_word(word)
 		testing.expect(t, !ok, "unknown pixel format %d must be refused")
 	}
+
 	for member in Pixel_Format {
 		decoded, ok := pixel_format_of_word(u32(member))
 		testing.expect(t, ok, "known Pixel_Format must decode")
@@ -33,10 +35,11 @@ border_enum_refusals :: proc(t: ^testing.T) {
 	}
 
 	// Unknown capset identifiers: 0, 7, max(u32).
-	for word in ([]u32{0, 7, 0xFF, max(u32)}) {
+	for word in ([]u32 { 0, 7, 0xFF, max(u32) }) {
 		_, ok := capset_id_of_word(word)
 		testing.expect(t, !ok, "unknown capset id %d must be refused")
 	}
+
 	for member in Capset_Id {
 		decoded, ok := capset_id_of_word(u32(member))
 		testing.expect(t, ok, "known Capset_Id must decode")
@@ -44,20 +47,22 @@ border_enum_refusals :: proc(t: ^testing.T) {
 	}
 
 	// Unknown header flag bits and blob flag bits.
-	for word in ([]u32{0x4, 0x8, 0x8000_0000, max(u32)}) {
+	for word in ([]u32 { 0x4, 0x8, 0x8000_0000, max(u32) }) {
 		_, ok := header_flags_of_word(word)
 		testing.expect(t, !ok, "unknown header flag bit must be refused")
 	}
-	for word in ([]u32{0x8, 0x10, 0x8000_0000, max(u32)}) {
+
+	for word in ([]u32 { 0x8, 0x10, 0x8000_0000, max(u32) }) {
 		_, ok := blob_flags_of_word(word)
 		testing.expect(t, !ok, "unknown blob flag bit must be refused")
 	}
 
 	// Service ring command border refuses 0 (None) and unknown words.
-	for word in ([]u32{0, 6, 99, max(u32)}) {
+	for word in ([]u32 { 0, 6, 99, max(u32) }) {
 		_, ok := service_command_of_ring_word(word)
 		testing.expect(t, !ok, "invalid service command must be refused")
 	}
+
 	for member in Service_Command {
 		if member == .None {
 			continue
@@ -71,7 +76,7 @@ border_enum_refusals :: proc(t: ^testing.T) {
 @(test)
 ctrl_header_edges_and_roundtrip :: proc(t: ^testing.T) {
 	short: [CTRL_HEADER_SIZE - 1]u8
-	_, enc_short := ctrl_header_encode(Ctrl_Header{command_type = .Get_Display_Info}, short[:])
+	_, enc_short := ctrl_header_encode(Ctrl_Header {command_type = .Get_Display_Info}, short[:])
 	testing.expect_value(t, enc_short, Validation_Problem.Buffer_Too_Short)
 	_, dec_short := ctrl_header_decode(short[:])
 	testing.expect_value(t, dec_short, Validation_Problem.Buffer_Too_Short)
@@ -92,16 +97,16 @@ ctrl_header_edges_and_roundtrip :: proc(t: ^testing.T) {
 
 	// Valid type & flags, non-zero padding bytes.
 	byte_order.write_u32_little_endian(wire[:], 4, 0)
-	wire[21] = 1
+	wire[21]    = 1
 	_, bad_pad := ctrl_header_decode(wire[:])
 	testing.expect_value(t, bad_pad, Validation_Problem.Non_Zero_Padding)
-	wire[21] = 0
-	wire[23] = 0x80
+	wire[21]     = 0
+	wire[23]     = 0x80
 	_, bad_pad2 := ctrl_header_decode(wire[:])
 	testing.expect_value(t, bad_pad2, Validation_Problem.Non_Zero_Padding)
 
 	// Valid roundtrip.
-	expected := Ctrl_Header{
+	expected := Ctrl_Header {
 		command_type = .Submit_3D,
 		flags        = {.Fence, .Info_Ring_Idx},
 		fence_id     = 0x0123_4567_89AB_CDEF,
@@ -121,7 +126,7 @@ display_info_and_nodata_responses :: proc(t: ^testing.T) {
 	wire: [RESP_DISPLAY_INFO_SIZE]u8
 
 	// Error response on nodata and display info.
-	_, err_enc := ctrl_header_encode(Ctrl_Header{command_type = .Response_Err_Invalid_Resource_Id, fence_id = 42}, wire[:])
+	_, err_enc := ctrl_header_encode(Ctrl_Header {command_type = .Response_Err_Invalid_Resource_Id, fence_id = 42}, wire[:])
 	testing.expect_value(t, err_enc, Validation_Problem.None)
 	hdr, nodata_prob := nodata_response_decode(wire[:CTRL_HEADER_SIZE])
 	testing.expect_value(t, nodata_prob, Validation_Problem.Device_Error_Response)
@@ -132,21 +137,21 @@ display_info_and_nodata_responses :: proc(t: ^testing.T) {
 	testing.expect_value(t, resp_err.header.command_type, Command_Type.Response_Err_Invalid_Resource_Id)
 
 	// Unexpected response type on nodata.
-	_, _ = ctrl_header_encode(Ctrl_Header{command_type = .Response_Ok_Capset_Info}, wire[:])
+	_, _ = ctrl_header_encode(Ctrl_Header {command_type = .Response_Ok_Capset_Info}, wire[:])
 	_, unexpected := nodata_response_decode(wire[:CTRL_HEADER_SIZE])
 	testing.expect_value(t, unexpected, Validation_Problem.Unexpected_Response_Type)
 
 	// Truncated display info with valid header.
-	_, _ = ctrl_header_encode(Ctrl_Header{command_type = .Response_Ok_Display_Info}, wire[:])
+	_, _ = ctrl_header_encode(Ctrl_Header {command_type = .Response_Ok_Display_Info}, wire[:])
 	_, short_disp := display_info_response_decode(wire[:RESP_DISPLAY_INFO_SIZE - 1])
 	testing.expect_value(t, short_disp, Validation_Problem.Buffer_Too_Short)
 
 	// Valid Display_Info_Response roundtrip.
-	sample := Display_Info_Response{
-		header = Ctrl_Header{command_type = .Response_Ok_Display_Info, flags = {.Fence}, fence_id = 9},
+	sample := Display_Info_Response {
+		header = Ctrl_Header {command_type = .Response_Ok_Display_Info, flags = {.Fence}, fence_id = 9},
 	}
-	sample.displays[0] = Display_One{rect = Rect{x = 0, y = 0, width = 1920, height = 1080}, enabled = 1, flags = 0}
-	sample.displays[MAX_SCANOUTS - 1] = Display_One{rect = Rect{x = 1920, y = 0, width = 1280, height = 720}, enabled = 1, flags = 2}
+	sample.displays[0] = Display_One {rect = Rect {x = 0, y = 0, width = 1920, height = 1080}, enabled = 1, flags = 0}
+	sample.displays[MAX_SCANOUTS - 1] = Display_One {rect = Rect {x = 1920, y = 0, width = 1280, height = 720}, enabled = 1, flags = 2}
 
 	written, prob := display_info_response_encode(sample, wire[:])
 	testing.expect_value(t, prob, Validation_Problem.None)
@@ -194,23 +199,25 @@ resource_2d_lifecycle_refusals_and_roundtrip :: proc(t: ^testing.T) {
 	testing.expect_value(t, bad_fmt, Validation_Problem.Unknown_Pixel_Format)
 
 	// Resource_Attach_Backing refusals: resource_id 0, empty entries, > MAX_BACKING_ENTRIES, zero length, address overflow.
-	_, b0 := resource_attach_backing_encode(0, []Mem_Entry{{address = 0x1000, length = 4096}}, wire[:])
+	_, b0 := resource_attach_backing_encode(0, []Mem_Entry {{address = 0x1000, length = 4096}}, wire[:])
 	testing.expect_value(t, b0, Validation_Problem.Zero_Resource_Id)
 	_, b1 := resource_attach_backing_encode(1, nil, wire[:])
 	testing.expect_value(t, b1, Validation_Problem.Empty_Backing_Entries)
 	too_many: [MAX_BACKING_ENTRIES + 1]Mem_Entry
+
 	for &e in too_many {
 		e = {address = 0x1000, length = 4096}
 	}
+
 	_, b2 := resource_attach_backing_encode(1, too_many[:], wire[:])
 	testing.expect_value(t, b2, Validation_Problem.Too_Many_Backing_Entries)
-	_, b3 := resource_attach_backing_encode(1, []Mem_Entry{{address = 0x1000, length = 0}}, wire[:])
+	_, b3 := resource_attach_backing_encode(1, []Mem_Entry {{address = 0x1000, length = 0}}, wire[:])
 	testing.expect_value(t, b3, Validation_Problem.Zero_Backing_Length)
-	_, b4 := resource_attach_backing_encode(1, []Mem_Entry{{address = max(u64) - 10, length = 11}}, wire[:])
+	_, b4 := resource_attach_backing_encode(1, []Mem_Entry {{address = max(u64) - 10, length = 11}}, wire[:])
 	testing.expect_value(t, b4, Validation_Problem.Backing_Address_Overflow)
 
 	// Valid Resource_Attach_Backing roundtrip.
-	backing := [2]Mem_Entry{
+	backing := [2]Mem_Entry {
 		{address = 0x0010_0000, length = 4096 * 1024},
 		{address = 0x0050_0000, length = 4096 * 1024},
 	}
@@ -226,52 +233,52 @@ resource_2d_lifecycle_refusals_and_roundtrip :: proc(t: ^testing.T) {
 	testing.expect_value(t, decoded_entries[1], backing[1])
 
 	// Set_Scanout refusals: scanout_id >= MAX_SCANOUTS, resource_id == 0, rect out of bounds, u32 wraparound.
-	_, s0 := set_scanout_encode(MAX_SCANOUTS, 1, Rect{0, 0, 1920, 1080}, 1920, 1080, wire[:])
+	_, s0 := set_scanout_encode(MAX_SCANOUTS, 1, Rect {0, 0, 1920, 1080}, 1920, 1080, wire[:])
 	testing.expect_value(t, s0, Validation_Problem.Scanout_Id_Out_Of_Range)
-	_, s1 := set_scanout_encode(0, 0, Rect{0, 0, 1920, 1080}, 1920, 1080, wire[:])
+	_, s1 := set_scanout_encode(0, 0, Rect {0, 0, 1920, 1080}, 1920, 1080, wire[:])
 	testing.expect_value(t, s1, Validation_Problem.Zero_Resource_Id)
-	_, s2 := set_scanout_encode(0, 1, Rect{0, 0, 1921, 1080}, 1920, 1080, wire[:])
+	_, s2 := set_scanout_encode(0, 1, Rect {0, 0, 1921, 1080}, 1920, 1080, wire[:])
 	testing.expect_value(t, s2, Validation_Problem.Rect_Out_Of_Bounds)
-	_, s3 := set_scanout_encode(0, 1, Rect{max(u32), 0, 2, 1}, 1920, 1080, wire[:])
+	_, s3 := set_scanout_encode(0, 1, Rect {max(u32), 0, 2, 1}, 1920, 1080, wire[:])
 	testing.expect_value(t, s3, Validation_Problem.Rect_Out_Of_Bounds)
-	_, s4 := set_scanout_encode(0, 1, Rect{0, 0, 0, 1080}, 1920, 1080, wire[:])
+	_, s4 := set_scanout_encode(0, 1, Rect {0, 0, 0, 1080}, 1920, 1080, wire[:])
 	testing.expect_value(t, s4, Validation_Problem.Zero_Dimensions)
 
 	// Valid Set_Scanout roundtrip.
-	w_scan, ok_scan := set_scanout_encode(0, 1, Rect{0, 0, 1920, 1080}, 1920, 1080, wire[:])
+	w_scan, ok_scan := set_scanout_encode(0, 1, Rect {0, 0, 1920, 1080}, 1920, 1080, wire[:])
 	testing.expect_value(t, ok_scan, Validation_Problem.None)
 	testing.expect_value(t, w_scan, SET_SCANOUT_SIZE)
 	dec_scan, dec_scan_prob := set_scanout_decode(wire[:w_scan], 1920, 1080)
 	testing.expect_value(t, dec_scan_prob, Validation_Problem.None)
 	testing.expect_value(t, dec_scan.scanout_id, u32(0))
 	testing.expect_value(t, dec_scan.resource_id, u32(1))
-	testing.expect_value(t, dec_scan.rect, Rect{0, 0, 1920, 1080})
+	testing.expect_value(t, dec_scan.rect, Rect {0, 0, 1920, 1080})
 
 	// Transfer_To_Host_2D & Resource_Flush refusals + roundtrips.
-	_, t0 := transfer_to_host_2d_encode(0, Rect{10, 20, 100, 50}, 0, 1920, 1080, wire[:])
+	_, t0 := transfer_to_host_2d_encode(0, Rect {10, 20, 100, 50}, 0, 1920, 1080, wire[:])
 	testing.expect_value(t, t0, Validation_Problem.Zero_Resource_Id)
-	_, t1 := transfer_to_host_2d_encode(1, Rect{1900, 0, 21, 10}, 0, 1920, 1080, wire[:])
+	_, t1 := transfer_to_host_2d_encode(1, Rect {1900, 0, 21, 10}, 0, 1920, 1080, wire[:])
 	testing.expect_value(t, t1, Validation_Problem.Rect_Out_Of_Bounds)
 
-	w_xfer, ok_xfer := transfer_to_host_2d_encode(1, Rect{10, 20, 100, 50}, (20 * 1920 + 10) * 4, 1920, 1080, wire[:])
+	w_xfer, ok_xfer := transfer_to_host_2d_encode(1, Rect {10, 20, 100, 50}, (20 * 1920 + 10) * 4, 1920, 1080, wire[:])
 	testing.expect_value(t, ok_xfer, Validation_Problem.None)
 	testing.expect_value(t, w_xfer, TRANSFER_TO_HOST_2D_SIZE)
 	dec_xfer, dec_xfer_prob := transfer_to_host_2d_decode(wire[:w_xfer], 1920, 1080)
 	testing.expect_value(t, dec_xfer_prob, Validation_Problem.None)
 	testing.expect_value(t, dec_xfer.offset, u64((20 * 1920 + 10) * 4))
-	testing.expect_value(t, dec_xfer.rect, Rect{10, 20, 100, 50})
+	testing.expect_value(t, dec_xfer.rect, Rect {10, 20, 100, 50})
 
-	_, f0 := resource_flush_encode(0, Rect{0, 0, 10, 10}, 1920, 1080, wire[:])
+	_, f0 := resource_flush_encode(0, Rect {0, 0, 10, 10}, 1920, 1080, wire[:])
 	testing.expect_value(t, f0, Validation_Problem.Zero_Resource_Id)
-	_, f1 := resource_flush_encode(1, Rect{0, 1080, 10, 1}, 1920, 1080, wire[:])
+	_, f1 := resource_flush_encode(1, Rect {0, 1080, 10, 1}, 1920, 1080, wire[:])
 	testing.expect_value(t, f1, Validation_Problem.Rect_Out_Of_Bounds)
 
-	w_flush, ok_flush := resource_flush_encode(1, Rect{10, 20, 100, 50}, 1920, 1080, wire[:])
+	w_flush, ok_flush := resource_flush_encode(1, Rect {10, 20, 100, 50}, 1920, 1080, wire[:])
 	testing.expect_value(t, ok_flush, Validation_Problem.None)
 	testing.expect_value(t, w_flush, RESOURCE_FLUSH_SIZE)
 	dec_flush, dec_flush_prob := resource_flush_decode(wire[:w_flush], 1920, 1080)
 	testing.expect_value(t, dec_flush_prob, Validation_Problem.None)
-	testing.expect_value(t, dec_flush.rect, Rect{10, 20, 100, 50})
+	testing.expect_value(t, dec_flush.rect, Rect {10, 20, 100, 50})
 
 	// Resource_Unref refusal + roundtrip.
 	_, u0 := resource_unref_encode(0, wire[:])
@@ -295,9 +302,9 @@ venus_context_blob_and_submit_3d_framing :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec_cap_req_prob, Validation_Problem.None)
 	testing.expect_value(t, dec_cap_req.capset_index, u32(0))
 
-	cap_resp := Capset_Info_Response{
-		header             = Ctrl_Header{command_type = .Response_Ok_Capset_Info},
-		capset_id          = .Venus,
+	cap_resp := Capset_Info_Response {
+		header    = Ctrl_Header {command_type = .Response_Ok_Capset_Info},
+		capset_id = .Venus,
 		capset_max_version = 1,
 		capset_max_size    = 4096,
 	}
@@ -319,9 +326,11 @@ venus_context_blob_and_submit_3d_framing :: proc(t: ^testing.T) {
 	_, c0 := ctx_create_encode(0, .Venus, "modus-venus", wire[:])
 	testing.expect_value(t, c0, Validation_Problem.Zero_Context_Id)
 	long_name: [CTX_CREATE_NAME_BYTES + 1]u8
+
 	for &ch in long_name {
 		ch = 'a'
 	}
+
 	_, c1 := ctx_create_encode(1, .Venus, string(long_name[:]), wire[:])
 	testing.expect_value(t, c1, Validation_Problem.Name_Too_Long)
 
@@ -362,21 +371,21 @@ venus_context_blob_and_submit_3d_framing :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec_blob_prob, Validation_Problem.None)
 	testing.expect_value(t, dec_blob.resource_id, u32(5))
 	testing.expect_value(t, dec_blob.blob_memory, Blob_Memory.Host3D_Guest)
-	testing.expect_value(t, dec_blob.blob_flags, Blob_Flags{.Use_Mappable, .Use_Shareable})
+	testing.expect_value(t, dec_blob.blob_flags, Blob_Flags {.Use_Mappable, .Use_Shareable})
 	testing.expect_value(t, dec_blob.blob_id, u64(99))
 	testing.expect_value(t, dec_blob.size, u64(65536))
 
 	// Submit_3D refusals: ctx_id 0, empty stream, unaligned byte length, truncated buffer.
-	_, sub0 := submit_3d_encode(0, []u8{1, 2, 3, 4}, wire[:])
+	_, sub0 := submit_3d_encode(0, []u8 {1, 2, 3, 4}, wire[:])
 	testing.expect_value(t, sub0, Validation_Problem.Zero_Context_Id)
 	_, sub1 := submit_3d_encode(3, nil, wire[:])
 	testing.expect_value(t, sub1, Validation_Problem.Submit_Size_Invalid)
-	_, sub2 := submit_3d_encode(3, []u8{1, 2, 3}, wire[:])
+	_, sub2 := submit_3d_encode(3, []u8 {1, 2, 3}, wire[:])
 	testing.expect_value(t, sub2, Validation_Problem.Submit_Size_Invalid)
-	_, sub3 := submit_3d_encode(3, []u8{1, 2, 3, 4}, wire[:SUBMIT_3D_HEADER_SIZE + 3])
+	_, sub3 := submit_3d_encode(3, []u8 {1, 2, 3, 4}, wire[:SUBMIT_3D_HEADER_SIZE + 3])
 	testing.expect_value(t, sub3, Validation_Problem.Buffer_Too_Short)
 
-	venus_words := [12]u8{0x01, 0x00, 0x00, 0x00, 0x10, 0x20, 0x30, 0x40, 0xAA, 0xBB, 0xCC, 0xDD}
+	venus_words   := [12]u8 {0x01, 0x00, 0x00, 0x00, 0x10, 0x20, 0x30, 0x40, 0xAA, 0xBB, 0xCC, 0xDD}
 	w_sub, ok_sub := submit_3d_encode(3, venus_words[:], wire[:], fence_id = 88)
 	testing.expect_value(t, ok_sub, Validation_Problem.None)
 	testing.expect_value(t, w_sub, SUBMIT_3D_HEADER_SIZE + len(venus_words))
@@ -385,7 +394,8 @@ venus_context_blob_and_submit_3d_framing :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec_sub.header.ctx_id, u32(3))
 	testing.expect_value(t, dec_sub.header.fence_id, u64(88))
 	testing.expect_value(t, len(dec_sub.payload), len(venus_words))
-	for index in 0 ..< len(venus_words) {
+
+	for index in 0..<len(venus_words) {
 		testing.expect_value(t, dec_sub.payload[index], venus_words[index])
 	}
 
@@ -407,12 +417,14 @@ the_present_list_is_the_page_after_the_pixels :: proc(t: ^testing.T) {
 		{1, MAX_RESOURCE_DIMENSION + 1},
 		{max(u32), max(u32)},
 	]
+
 	for pair in refused_dims {
 		off, off_ok := present_list_offset(pair[0], pair[1])
 		testing.expect(t, !off_ok && off == 0)
 		tot, tot_ok := framebuffer_bytes_with_list(pair[0], pair[1])
 		testing.expect(t, !tot_ok && tot == 0)
 	}
+
 	off_1920, ok_1920 := present_list_offset(1920, 1080)
 	testing.expect(t, ok_1920)
 	testing.expect_value(t, off_1920, u64(1920 * 1080 * 4))
@@ -443,10 +455,12 @@ the_present_list_is_the_page_after_the_pixels :: proc(t: ^testing.T) {
 @(test)
 a_present_list_refuses_what_is_outside_the_framebuffer :: proc(t: ^testing.T) {
 	list: [PRESENT_LIST_PAGE_BYTES]u8
-	for count in ([]u64{0, PRESENT_RECTANGLE_CAPACITY + 1, u64(max(u32)), max(u64)}) {
+
+	for count in ([]u64 { 0, PRESENT_RECTANGLE_CAPACITY + 1, u64(max(u32)), max(u64) }) {
 		_, problem := present_list_decode(list[:], count, 1920, 1080)
 		testing.expect_value(t, problem, Validation_Problem.Present_Count_Out_Of_Range)
 	}
+
 	_, short := present_list_decode(list[:2 * PRESENT_RECTANGLE_BYTES - 1], 2, 1920, 1080)
 	testing.expect_value(t, short, Validation_Problem.Buffer_Too_Short)
 	refused := []Rect {
@@ -457,9 +471,10 @@ a_present_list_refuses_what_is_outside_the_framebuffer :: proc(t: ^testing.T) {
 		{x = max(u32), y = 0, width = 2, height = 1},
 		{x = 0, y = max(u32) - 1, width = 1, height = 3},
 	}
+
 	for rectangle in refused {
-		encoded := [1]Rect{rectangle}
-		before := list
+		encoded := [1]Rect {rectangle}
+		before  := list
 		testing.expect(t, present_list_encode(list[:], encoded[:], 1920, 1080) != .None, "the rectangle %v is taken")
 		testing.expect(t, list == before, "a refused encode wrote bytes")
 		place := 0
@@ -470,10 +485,11 @@ a_present_list_refuses_what_is_outside_the_framebuffer :: proc(t: ^testing.T) {
 		_, problem := present_list_decode(list[:], 1, 1920, 1080)
 		testing.expect(t, problem != .None, "the rectangle %v is read")
 	}
+
 	too_many: [PRESENT_RECTANGLE_CAPACITY + 1]Rect
 	testing.expect_value(t, present_list_encode(list[:], too_many[:], 1920, 1080), Validation_Problem.Present_Count_Out_Of_Range)
 	testing.expect_value(t, present_list_encode(list[:], {}, 1920, 1080), Validation_Problem.Present_Count_Out_Of_Range)
-	one := [1]Rect{{x = 0, y = 0, width = 1, height = 1}}
+	one := [1]Rect {{x = 0, y = 0, width = 1, height = 1}}
 	testing.expect_value(t, present_list_encode(list[:PRESENT_RECTANGLE_BYTES - 1], one[:], 1920, 1080), Validation_Problem.Buffer_Too_Short)
 }
 
@@ -482,14 +498,16 @@ a_present_list_refuses_what_is_outside_the_framebuffer :: proc(t: ^testing.T) {
 a_present_list_gives_back_its_rectangles :: proc(t: ^testing.T) {
 	list: [PRESENT_LIST_PAGE_BYTES]u8
 	rectangles: [PRESENT_RECTANGLE_CAPACITY]Rect
+
 	for &rectangle, index in rectangles {
 		rectangle = {x = u32(index) * 100, y = u32(index) * 50, width = 1920 - u32(index) * 100, height = 1080 - u32(index) * 50}
 	}
+
 	testing.expect_value(t, present_list_encode(list[:], rectangles[:], 1920, 1080), Validation_Problem.None)
 	decoded, problem := present_list_decode(list[:], PRESENT_RECTANGLE_CAPACITY, 1920, 1080)
 	testing.expect_value(t, problem, Validation_Problem.None)
 	testing.expect_value(t, decoded, rectangles)
-	corner := [1]Rect{{x = 1919, y = 1079, width = 1, height = 1}}
+	corner := [1]Rect {{x = 1919, y = 1079, width = 1, height = 1}}
 	testing.expect_value(t, present_list_encode(list[:], corner[:], 1920, 1080), Validation_Problem.None)
 	one, one_problem := present_list_decode(list[:], 1, 1920, 1080)
 	testing.expect_value(t, one_problem, Validation_Problem.None)
@@ -504,9 +522,9 @@ a_present_list_gives_back_its_rectangles :: proc(t: ^testing.T) {
 @(test)
 set_scanout_blob_refusals_and_roundtrip :: proc(t: ^testing.T) {
 	wire: [SET_SCANOUT_BLOB_SIZE]u8
-	rect := Rect{x = 16, y = 32, width = 640, height = 480}
-	strides := [4]u32{5120, 0, 0, 0}
-	offsets := [4]u32{4096, 0, 0, 0}
+	rect    := Rect {x = 16, y = 32, width = 640, height = 480}
+	strides := [4]u32 {5120, 0, 0, 0}
+	offsets := [4]u32 {4096, 0, 0, 0}
 
 	// Refusals on encode.
 	_, bad_scanout := set_scanout_blob_encode(MAX_SCANOUTS, 7, rect, 1280, 720, .B8G8R8A8_Unorm, strides, offsets, wire[:])
@@ -519,7 +537,7 @@ set_scanout_blob_refusals_and_roundtrip :: proc(t: ^testing.T) {
 	testing.expect_value(t, bad_dim, Validation_Problem.Zero_Dimensions)
 	_, bad_big := set_scanout_blob_encode(0, 7, rect, MAX_RESOURCE_DIMENSION + 1, 720, .B8G8R8A8_Unorm, strides, offsets, wire[:])
 	testing.expect_value(t, bad_big, Validation_Problem.Dimension_Too_Large)
-	_, bad_rect := set_scanout_blob_encode(0, 7, Rect{x = 1000, y = 0, width = 300, height = 100}, 1280, 720, .B8G8R8A8_Unorm, strides, offsets, wire[:])
+	_, bad_rect := set_scanout_blob_encode(0, 7, Rect {x = 1000, y = 0, width = 300, height = 100}, 1280, 720, .B8G8R8A8_Unorm, strides, offsets, wire[:])
 	testing.expect_value(t, bad_rect, Validation_Problem.Rect_Out_Of_Bounds)
 	_, short_enc := set_scanout_blob_encode(0, 7, rect, 1280, 720, .B8G8R8A8_Unorm, strides, offsets, wire[:SET_SCANOUT_BLOB_SIZE - 1])
 	testing.expect_value(t, short_enc, Validation_Problem.Buffer_Too_Short)
@@ -554,7 +572,7 @@ set_scanout_blob_refusals_and_roundtrip :: proc(t: ^testing.T) {
 	// Refusals on decode: short buffer, non-zero padding, wrong command type.
 	_, short_dec := set_scanout_blob_decode(wire[:SET_SCANOUT_BLOB_SIZE - 1])
 	testing.expect_value(t, short_dec, Validation_Problem.Buffer_Too_Short)
-	wire[60] = 1
+	wire[60]    = 1
 	_, pad_dec := set_scanout_blob_decode(wire[:written])
 	testing.expect_value(t, pad_dec, Validation_Problem.Non_Zero_Padding)
 	wire[60] = 0
@@ -565,12 +583,12 @@ set_scanout_blob_refusals_and_roundtrip :: proc(t: ^testing.T) {
 
 @(test)
 venus_capset_config_roundtrip_and_refusals :: proc(t: ^testing.T) {
-	cfg := Venus_Capset_Config{
-		wire_format_version                       = VENUS_WIRE_FORMAT_VERSION,
-		vk_xml_version                            = 0x0040_3110,
+	cfg := Venus_Capset_Config {
+		wire_format_version = VENUS_WIRE_FORMAT_VERSION,
+		vk_xml_version      = 0x0040_3110,
 		vk_ext_command_serialization_spec_version = 1,
 		vk_mesa_venus_protocol_spec_version       = 100000,
-		supports_blob_id_0                        = 1,
+		supports_blob_id_0 = 1,
 	}
 	wire: [160]u8
 
@@ -603,7 +621,7 @@ venus_capset_config_roundtrip_and_refusals :: proc(t: ^testing.T) {
 
 	// Embedded in Response_Ok_Capset envelope.
 	resp_wire: [RESP_CAPSET_HEADER_SIZE + VENUS_CAPSET_CONFIG_SIZE]u8
-	resp_written, resp_prob := capset_response_encode(Ctrl_Header{}, wire[:written], resp_wire[:])
+	resp_written, resp_prob := capset_response_encode(Ctrl_Header {}, wire[:written], resp_wire[:])
 	testing.expect_value(t, resp_prob, Validation_Problem.None)
 	testing.expect_value(t, resp_written, RESP_CAPSET_HEADER_SIZE + VENUS_CAPSET_CONFIG_SIZE)
 	resp_dec, resp_dec_prob := capset_response_decode(resp_wire[:resp_written])
@@ -643,7 +661,7 @@ display_resize_event_and_record_roundtrip :: proc(t: ^testing.T) {
 	info: Display_Info_Response
 	_, _, _, none_ok := display_info_primary_mode(info, 4)
 	testing.expect(t, !none_ok)
-	info.displays[1] = {rect = {x = 0, y = 0, width = 2560, height = 1440}, enabled = 1}
+	info.displays[1]        = {rect = {x = 0, y = 0, width = 2560, height = 1440}, enabled = 1}
 	scanout, w, h, mode_ok := display_info_primary_mode(info, 4)
 	testing.expect(t, mode_ok)
 	testing.expect_value(t, scanout, u32(1))

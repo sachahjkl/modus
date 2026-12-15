@@ -51,7 +51,7 @@ Mesh_Link_Purpose :: enum u8 {
 
 // The requests that this machine sends. Each is one request message.
 Mesh_Request_Kind :: enum u8 {
-	None            = 0,
+	None = 0,
 	Pairing_Element = 1,
 	Pairing_Confirm = 2,
 	Object_Request  = 3,
@@ -104,19 +104,19 @@ mesh_status_outcome :: proc "contextless" (status: Mesh_Client_Status) -> call_o
 // The refusals of the session. A refusal changes nothing, except
 // Refused_Identity_Mismatch, which breaks the link.
 Mesh_Client_Status :: enum u8 {
-	Ok                        = 1,
-	Refused_Zero_Key          = 2, // The pinned key is zero.
-	Refused_Same_Machine      = 3, // The pinned key is the key of this machine.
-	Refused_Not_Paired        = 4, // A link of purpose Paired to a key that no row holds.
-	Refused_No_Pairing        = 5, // A link of purpose Pairing, and this machine joins no offer.
+	Ok = 1,
+	Refused_Zero_Key     = 2, // The pinned key is zero.
+	Refused_Same_Machine = 3, // The pinned key is the key of this machine.
+	Refused_Not_Paired   = 4, // A link of purpose Paired to a key that no row holds.
+	Refused_No_Pairing   = 5, // A link of purpose Pairing, and this machine joins no offer.
 	Refused_Identity_Mismatch = 6, // The handshake proved another key than the pinned key.
 	Refused_Bad_Phase         = 7, // The state of the link does not allow the step.
 	Refused_Bad_Bound         = 8, // A bound of 0, or a deadline past the largest time.
 	Refused_Bad_Request       = 9, // The frame is malformed, is no request, or does not fit the purpose of the link.
-	Refused_Full              = 10, // MESH_REQUESTS_AT_ONCE requests are in flight.
-	Unreachable               = 11, // The link is not up: the request never left.
-	Refused_Bad_Purpose       = 12, // The purpose None.
-	Refused_Code_Expired      = 13, // A link of purpose Pairing, and the code of the pairing ended, or the clock is before its start.
+	Refused_Full        = 10, // MESH_REQUESTS_AT_ONCE requests are in flight.
+	Unreachable         = 11, // The link is not up: the request never left.
+	Refused_Bad_Purpose = 12, // The purpose None.
+	Refused_Code_Expired = 13, // A link of purpose Pairing, and the code of the pairing ended, or the clock is before its start.
 }
 
 // One request in flight.
@@ -134,13 +134,13 @@ Mesh_Request_End :: struct {
 
 // The session of one link.
 Mesh_Link :: struct {
-	state:               Mesh_Link_State,
-	purpose:             Mesh_Link_Purpose,
-	own_identity:        [machine_mesh.PUBLIC_KEY_SIZE]u8,
+	state:        Mesh_Link_State,
+	purpose:      Mesh_Link_Purpose,
+	own_identity: [machine_mesh.PUBLIC_KEY_SIZE]u8,
 	pinned_identity:     [machine_mesh.PUBLIC_KEY_SIZE]u8,
 	connect_deadline_ms: u64,
 	next_identifier:     u64,
-	pending:             [MESH_REQUESTS_AT_ONCE]Mesh_Pending,
+	pending: [MESH_REQUESTS_AT_ONCE]Mesh_Pending,
 }
 
 // mesh_request_kind_of_message is the border between a request message and
@@ -233,9 +233,9 @@ mesh_link_open :: proc "contextless" (
 		}
 	}
 	link^ = Mesh_Link {
-		state               = .Connecting,
-		purpose             = purpose,
-		own_identity        = peer.identity.public_key,
+		state        = .Connecting,
+		purpose      = purpose,
+		own_identity = peer.identity.public_key,
 		pinned_identity     = pinned_identity,
 		connect_deadline_ms = now_ms + bound_ms,
 		next_identifier     = link.next_identifier,
@@ -268,11 +268,13 @@ mesh_pending_find :: proc "contextless" (link: ^Mesh_Link, identifier: u64) -> ^
 	if identifier == 0 {
 		return nil
 	}
+
 	for &item in link.pending {
 		if item.identifier == identifier {
 			return &item
 		}
 	}
+
 	return nil
 }
 
@@ -319,6 +321,7 @@ mesh_request_begin :: proc "contextless" (link: ^Mesh_Link, request: []u8, now_m
 	case .Idle, .Connecting, .Broken:
 		return 0, .Unreachable
 	}
+
 	for &item in link.pending {
 		if item.identifier != 0 {
 			continue
@@ -327,9 +330,10 @@ mesh_request_begin :: proc "contextless" (link: ^Mesh_Link, request: []u8, now_m
 		if link.next_identifier == 0 {
 			link.next_identifier = 1
 		}
-		item = Mesh_Pending{identifier = link.next_identifier, kind = kind, deadline_ms = now_ms + bound_ms}
+		item = Mesh_Pending {identifier = link.next_identifier, kind = kind, deadline_ms = now_ms + bound_ms}
 		return item.identifier, .Ok
 	}
+
 	return 0, .Refused_Full
 }
 
@@ -350,7 +354,7 @@ mesh_answer_accept :: proc "contextless" (link: ^Mesh_Link, identifier: u64, ans
 		return nil, .Argument_Refused, .None, 0, false
 	}
 	expected := mesh_answer_message_of(pending.kind)
-	pending^ = {}
+	pending^  = {}
 	frame, frame_status := frame_decode(answer)
 	if frame_status != .Ok {
 		return nil, .Answer_Unreadable, .Malformed, u32(frame_status), true
@@ -376,15 +380,17 @@ mesh_link_broken :: proc "contextless" (link: ^Mesh_Link) -> (ended: [MESH_REQUE
 	if link == nil {
 		return
 	}
-	outcome := link.state == .Up ? call_outcome.Call_Outcome.Connection_Ended_During_The_Call : call_outcome.Call_Outcome.Callee_Unavailable
+	outcome := link.state == .Up ?call_outcome.Call_Outcome.Connection_Ended_During_The_Call: call_outcome.Call_Outcome.Callee_Unavailable
+
 	for &item in link.pending {
 		if item.identifier == 0 {
 			continue
 		}
-		ended[count] = Mesh_Request_End{identifier = item.identifier, outcome = outcome}
-		count += 1
-		item = {}
+		ended[count] = Mesh_Request_End {identifier = item.identifier, outcome = outcome}
+		count       += 1
+		item         = {}
 	}
+
 	link.state = .Broken
 	return ended, count
 }
@@ -399,25 +405,29 @@ mesh_link_expire :: proc "contextless" (link: ^Mesh_Link, now_ms: u64) -> (ended
 	if link.state == .Connecting && now_ms >= link.connect_deadline_ms {
 		return mesh_link_broken(link)
 	}
+
 	for &item in link.pending {
 		if item.identifier == 0 || now_ms < item.deadline_ms {
 			continue
 		}
-		ended[count] = Mesh_Request_End{identifier = item.identifier, outcome = .Deadline_Passed_During_The_Call}
-		count += 1
-		item = {}
+		ended[count] = Mesh_Request_End {identifier = item.identifier, outcome = .Deadline_Passed_During_The_Call}
+		count       += 1
+		item         = {}
 	}
+
 	return ended, count
 }
 
 // mesh_link_in_flight counts the requests in flight.
 mesh_link_in_flight :: proc "contextless" (link: ^Mesh_Link) -> int {
 	count := 0
+
 	for item in link.pending {
 		if item.identifier != 0 {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -425,10 +435,10 @@ mesh_link_in_flight :: proc "contextless" (link: ^Mesh_Link) -> int {
 
 // What happened to one request on a transport that answers at once.
 Mesh_Delivery :: enum u8 {
-	None          = 0,
-	Answered      = 1, // The stream carried the answer.
-	Link_Broken   = 2, // The request left, and the connection ended before the answer.
-	Timed_Out     = 3, // The request left, and the bound passed before the answer.
+	None        = 0,
+	Answered    = 1, // The stream carried the answer.
+	Link_Broken = 2, // The request left, and the connection ended before the answer.
+	Timed_Out   = 3, // The request left, and the bound passed before the answer.
 	Not_Connected = 4, // The connection was down: the request never left.
 }
 
@@ -485,7 +495,7 @@ mesh_connect :: proc "contextless" (
 // mesh_exchange_refused gives the end of an exchange that the session
 // refused before the request left.
 mesh_exchange_refused :: proc "contextless" (status: Mesh_Client_Status) -> Mesh_Exchange {
-	return Mesh_Exchange{outcome = mesh_status_outcome(status), status = status}
+	return Mesh_Exchange {outcome = mesh_status_outcome(status), status = status}
 }
 
 // mesh_refused_by_peer says if the other machine refused the request before
@@ -512,14 +522,14 @@ mesh_exchange :: proc "contextless" (link: ^Mesh_Link, transport: ^Mesh_Transpor
 	case .Answered:
 		if count < 0 || count > len(answer_buffer) {
 			mesh_pending_drop(link, identifier)
-			return Mesh_Exchange{outcome = .Answer_Unreadable, status = .Ok, reason = .Malformed}
+			return Mesh_Exchange {outcome = .Answer_Unreadable, status = .Ok, reason = .Malformed}
 		}
 		answer := answer_buffer[:count]
 		body, outcome, reason, detail, _ := mesh_answer_accept(link, identifier, answer)
-		return Mesh_Exchange{outcome = outcome, status = .Ok, reason = reason, detail = detail, body = body, answer = answer}
+		return Mesh_Exchange {outcome = outcome, status = .Ok, reason = reason, detail = detail, body = body, answer = answer}
 	case .Timed_Out:
 		mesh_pending_drop(link, identifier)
-		return Mesh_Exchange{outcome = .Deadline_Passed_During_The_Call, status = .Ok}
+		return Mesh_Exchange {outcome = .Deadline_Passed_During_The_Call, status = .Ok}
 	case .Not_Connected:
 		// Nothing left: this request never left, and the others of the
 		// link, which left while it was up, end as the break says.
@@ -529,7 +539,7 @@ mesh_exchange :: proc "contextless" (link: ^Mesh_Link, transport: ^Mesh_Transpor
 	case .Link_Broken, .None:
 	}
 	mesh_link_broken(link)
-	return Mesh_Exchange{outcome = .Connection_Ended_During_The_Call, status = .Ok}
+	return Mesh_Exchange {outcome = .Connection_Ended_During_The_Call, status = .Ok}
 }
 
 // ---- The requests ----
@@ -557,6 +567,7 @@ mesh_fetch_object :: proc "contextless" (
 	// One request for each piece: an object of any size crosses in pieces
 	// of OBJECT_CHUNK_BYTES, and each answer gives the offset of the next.
 	offset: u64 = 0
+
 	for {
 		request := object_request_write(request_buffer, kind, hash, offset)
 		if request == nil {
@@ -612,7 +623,7 @@ mesh_call_role :: proc "contextless" (
 	if identifier == 0 {
 		identifier = 1
 	}
-	request := role_call_write(request_buffer, Role_Call{identifier = identifier, role = role, export = export, flags = flags, arguments = arguments})
+	request := role_call_write(request_buffer, Role_Call {identifier = identifier, role = role, export = export, flags = flags, arguments = arguments})
 	if request == nil {
 		result.exchange = mesh_exchange_refused(.Refused_Bad_Request)
 		return result
@@ -624,7 +635,7 @@ mesh_call_role :: proc "contextless" (
 	reply, read_ok := role_reply_read(result.exchange.body)
 	if !read_ok || reply.identifier != identifier {
 		result.exchange.outcome = .Answer_Unreadable
-		result.exchange.reason = .Malformed
+		result.exchange.reason  = .Malformed
 		return result
 	}
 	// The outcome of the holder: a refusal before it ran reads as a
@@ -645,7 +656,7 @@ Mesh_Store_Sync :: struct {
 	// When the outcome is Succeeded or a refusal of the peer: Ok when both machines merged
 	// to one common version, else the refusal. With no answer the offer stays
 	// in flight, and the next exchange sends the same snapshot.
-	store:    Store_Status,
+	store: Store_Status,
 }
 
 // mesh_sync_store offers the version of an exchanged store to its partner,
@@ -664,20 +675,21 @@ mesh_sync_store :: proc "contextless" (
 ) -> (result: Mesh_Store_Sync) {
 	store := store_exchange_find(&peer.stores, store_identifier)
 	if store == nil {
-		result.store = .Refused_Unknown_Store
+		result.store    = .Refused_Unknown_Store
 		result.exchange = mesh_exchange_refused(.Refused_Bad_Request)
 		return result
 	}
 	if link == nil || !machine_mesh.keys_equal_constant_time(store.partner_identity, link.pinned_identity) {
-		result.store = .Refused_Not_Partner
+		result.store    = .Refused_Not_Partner
 		result.exchange = mesh_exchange_refused(.Refused_Bad_Request)
 		return result
 	}
-	request := store_offer_begin(store, request_buffer)
+	request     := store_offer_begin(store, request_buffer)
 	pages_taken := 0
+
 	for {
 		if request == nil {
-			result.store = .Refused_Full
+			result.store    = .Refused_Full
 			result.exchange = mesh_exchange_refused(.Refused_Bad_Request)
 			return result
 		}
@@ -688,7 +700,7 @@ mesh_sync_store :: proc "contextless" (
 			result.store, _, _, more = store_offer_reply_accept(store, result.exchange.answer)
 			if result.store == .Ok && more {
 				pages_taken += 1
-				request = store_offer_next(store, request_buffer)
+				request      = store_offer_next(store, request_buffer)
 				if request == nil {
 					result.store = .Stopped_Between_Pages
 					return result
@@ -725,14 +737,14 @@ Mesh_Pairing_Join :: struct {
 mesh_pair_join :: proc "contextless" (peer: ^Peer, link: ^Mesh_Link, transport: ^Mesh_Transport, now_ms: u64, bound_ms: u64, request_buffer: []u8, answer_buffer: []u8) -> (result: Mesh_Pairing_Join) {
 	if peer == nil || link == nil || link.purpose != .Pairing || link.state != .Up {
 		result.exchange = mesh_exchange_refused(.Refused_Bad_Phase)
-		result.pairing = .Refused_Bad_Phase
+		result.pairing  = .Refused_Bad_Phase
 		return result
 	}
 	element, element_status := pairing_element_write(peer, link.pinned_identity, mesh_link_channel_binding(link), now_ms, request_buffer)
 	if element_status != .Ok {
 		// Nothing left: the pairing contract refused the element.
 		result.exchange = mesh_exchange_refused(.Refused_Bad_Request)
-		result.pairing = element_status
+		result.pairing  = element_status
 		return result
 	}
 	result.exchange = mesh_exchange(link, transport, element, now_ms, bound_ms, answer_buffer)
@@ -786,7 +798,7 @@ mesh_relay_deposit :: proc "contextless" (
 ) -> (result: Mesh_Relay_Deposit) {
 	request, write_status := relay_envelope_write(request_buffer, .Relay_Deposit, token, sealed)
 	if write_status != .Ok {
-		result.relay = write_status
+		result.relay    = write_status
 		result.exchange = mesh_exchange_refused(.Refused_Bad_Request)
 		return result
 	}
@@ -795,7 +807,7 @@ mesh_relay_deposit :: proc "contextless" (
 	case result.exchange.outcome == .Succeeded:
 		if len(result.exchange.body) != 0 {
 			result.exchange.outcome = .Answer_Unreadable
-			result.exchange.reason = .Malformed
+			result.exchange.reason  = .Malformed
 			return result
 		}
 		result.relay = .Ok
@@ -826,13 +838,13 @@ mesh_relay_collect :: proc "contextless" (
 	answer_buffer: []u8,
 ) -> (result: Mesh_Relay_Collect) {
 	if token_is_zero(token) {
-		result.relay = .Refused_Zero_Token
+		result.relay    = .Refused_Zero_Token
 		result.exchange = mesh_exchange_refused(.Refused_Bad_Request)
 		return result
 	}
 	request := relay_collect_write(request_buffer, token)
 	if request == nil {
-		result.relay = .Refused_Too_Large
+		result.relay    = .Refused_Too_Large
 		result.exchange = mesh_exchange_refused(.Refused_Bad_Request)
 		return result
 	}
@@ -842,10 +854,10 @@ mesh_relay_collect :: proc "contextless" (
 		envelope, read_status := relay_envelope_read(result.exchange.body)
 		if read_status != .Ok || envelope.token != token {
 			result.exchange.outcome = .Answer_Unreadable
-			result.exchange.reason = .Malformed
+			result.exchange.reason  = .Malformed
 			return result
 		}
-		result.relay = .Ok
+		result.relay    = .Ok
 		result.envelope = envelope
 	case mesh_refused_by_peer(result.exchange) && result.exchange.reason == .Relay_Refused:
 		if status, known := enum_word.member_of_word(Relay_Status, u64(result.exchange.detail)); known {

@@ -11,9 +11,11 @@ _ft :: #import "std:testing"
 @(test)
 a_status_of_all_ones_is_no_controller :: proc(t: ^testing.T) {
 	counts := u64.[0, 1, CONTROLLER_POLLS - 1, CONTROLLER_POLLS, max(u64)]
+
 	for count in counts {
 		testing.expect_value(t, drain_step(STATUS_NO_CONTROLLER, count), Drain_Step.No_Controller)
 	}
+
 	testing.expect(t, STATUS_NO_CONTROLLER & STATUS_OUTPUT_FULL != 0, "the status of no controller has the bit of a waiting byte: the test of all ones must come first")
 }
 
@@ -22,7 +24,8 @@ a_status_of_all_ones_is_no_controller :: proc(t: ^testing.T) {
 @(test)
 the_bound_of_the_bytes_ends_the_drain :: proc(t: ^testing.T) {
 	statuses := u8.[STATUS_OUTPUT_FULL, STATUS_OUTPUT_FULL | STATUS_MOUSE, 0, STATUS_NO_CONTROLLER - 1]
-	counts := u64.[CONTROLLER_POLLS, CONTROLLER_POLLS + 1, max(u64)]
+	counts   := u64.[CONTROLLER_POLLS, CONTROLLER_POLLS + 1, max(u64)]
+
 	for status in statuses {
 		for count in counts {
 			testing.expect_value(t, drain_step(status, count), Drain_Step.No_Controller)

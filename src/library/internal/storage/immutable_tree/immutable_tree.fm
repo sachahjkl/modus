@@ -37,18 +37,18 @@ FREEZE_PART_POOL_CAPACITY :: (format.NESTING_LIMIT + 1) * tree_hash.PART_LEVEL_L
 
 // Closed set of outcomes returned by a Store_Backend callback.
 Backend_Status :: enum u8 {
-	Ok               = 0,
-	Absent           = 1,
+	Ok     = 0,
+	Absent = 1,
 	Buffer_Too_Small = 2,
-	Full             = 3,
-	Device_Error     = 4,
-	Damaged          = 5,
+	Full         = 3,
+	Device_Error = 4,
+	Damaged      = 5,
 }
 
 // Closed set of outcomes returned by immutable tree store operations.
 Tree_Store_Status :: enum u8 {
-	Ok                = 0,
-	Absent            = 1,
+	Ok     = 0,
+	Absent = 1,
 	Corrupt_Tree      = 2,
 	Invalid_Name      = 3,
 	Not_A_Tree        = 4,
@@ -56,9 +56,9 @@ Tree_Store_Status :: enum u8 {
 	Too_Many_Entries  = 6,
 	Capacity_Exceeded = 7,
 	Buffer_Too_Small  = 8,
-	Full              = 9,
-	Damaged           = 10,
-	Device_Error      = 11,
+	Full         = 9,
+	Damaged      = 10,
+	Device_Error = 11,
 }
 
 // A full object has a data block for each range and one node for
@@ -66,21 +66,23 @@ Tree_Store_Status :: enum u8 {
 dense_blocks :: proc "contextless" (size: u64) -> u64 {
 	level := format.object_blocks(size)
 	total := level
+
 	for level > 1 {
-		level = (level + format.OBJECT_FANOUT - 1) / format.OBJECT_FANOUT
+		level  = (level + format.OBJECT_FANOUT - 1) / format.OBJECT_FANOUT
 		total += level
 	}
+
 	return total
 }
 
 // The storage service and the host tests provide the object operations.
 Store_Backend :: struct {
-	read_object:          proc "contextless" (backend: ^Store_Backend, name: [HASH_HEX_LENGTH]u8, buffer: []u8) -> (length: int, status: Backend_Status),
-	has_object:           proc "contextless" (backend: ^Store_Backend, name: [HASH_HEX_LENGTH]u8) -> (exists: bool, status: Backend_Status),
-	write_object:         proc "contextless" (backend: ^Store_Backend, name: [HASH_HEX_LENGTH]u8, data: []u8) -> Backend_Status,
+	read_object:  proc "contextless" (backend: ^Store_Backend, name: [HASH_HEX_LENGTH]u8, buffer: []u8) -> (length: int, status: Backend_Status),
+	has_object:   proc "contextless" (backend: ^Store_Backend, name: [HASH_HEX_LENGTH]u8) -> (exists: bool, status: Backend_Status),
+	write_object: proc "contextless" (backend: ^Store_Backend, name: [HASH_HEX_LENGTH]u8, data: []u8) -> Backend_Status,
 	persist_entry_object: proc "contextless" (backend: ^Store_Backend, entry: format.Entry, name: [HASH_HEX_LENGTH]u8) -> Backend_Status,
-	entry_digest: proc "contextless" (backend: ^Store_Backend, entry: format.Entry) -> (blake3.Hash, Backend_Status),
-	data:                 rawptr,
+	entry_digest:         proc "contextless" (backend: ^Store_Backend, entry: format.Entry) -> (blake3.Hash, Backend_Status),
+	data: rawptr,
 }
 
 // Counters recorded by one freeze_tree run.
@@ -98,7 +100,7 @@ Freeze_Frame :: struct {
 	cursor:       format.Entry_Name,
 	has_cursor:   bool,
 	pending_name: format.Entry_Name,
-	cut:          tree_hash.Cut_Folder, // The nodes of this tree in progress, on the pools of the work.
+	cut: tree_hash.Cut_Folder, // The nodes of this tree in progress, on the pools of the work.
 }
 
 // Caller-owned fixed workspace for freeze_tree (zero dynamic allocation).
@@ -120,10 +122,12 @@ Freeze_Work :: struct {
 // hash_to_hex formats a 32-byte hash as 64 canonical lowercase hex bytes.
 hash_to_hex :: proc "contextless" (hash: blake3.Hash) -> (out: [HASH_HEX_LENGTH]u8) {
 	digits := "0123456789abcdef"
+
 	for value, index in hash {
-		out[2 * index] = digits[value >> 4]
+		out[2 * index]     = digits[value >> 4]
 		out[2 * index + 1] = digits[value & 0x0F]
 	}
+
 	return out
 }
 
@@ -134,23 +138,25 @@ hex_to_hash :: proc "contextless" (text: []u8) -> (hash: blake3.Hash, ok: bool) 
 	if len(text) != HASH_HEX_LENGTH {
 		return {}, false
 	}
-	for index in 0 ..< blake3.HASH_SIZE {
+
+	for index in 0..<blake3.HASH_SIZE {
 		high, high_ok := lowercase_hex_nibble(text[2 * index])
-		low, low_ok := lowercase_hex_nibble(text[2 * index + 1])
+		low, low_ok   := lowercase_hex_nibble(text[2 * index + 1])
 		if !high_ok || !low_ok {
 			return {}, false
 		}
 		hash[index] = high << 4 | low
 	}
+
 	return hash, true
 }
 
 @(private)
 lowercase_hex_nibble :: proc "contextless" (value: u8) -> (nibble: u8, ok: bool) {
 	switch value {
-	case '0' ..= '9':
+	case '0'..='9':
 		return value - '0', true
-	case 'a' ..= 'f':
+	case 'a'..='f':
 		return value - 'a' + 10, true
 	}
 	return 0, false
@@ -197,7 +203,7 @@ tree_failure_to_status :: proc "contextless" (failure: storage_tree.Failure) -> 
 @(private)
 node_write :: proc "contextless" (work: ^Freeze_Work, backend: ^Store_Backend, entries: []tree_hash.Tree_Entry) -> (hash: blake3.Hash, status: Tree_Store_Status) {
 	written := tree_hash.tree_encode(entries, work.encode_buffer[:]) or refusal {
-		return {}, refusal == .Too_Many_Entries ? .Too_Many_Entries : .Invalid_Name
+		return {}, refusal == .Too_Many_Entries ? .Too_Many_Entries: .Invalid_Name
 	}
 	encoded := work.encode_buffer[:written]
 	node_hash := tree_hash.tree_hash(encoded) or {
@@ -253,7 +259,7 @@ cut_status :: proc "contextless" (refusal: tree_hash.Cut_Refusal, writer: ^Freez
 // entry_add adds the next entry of a tree to its cut.
 @(private)
 entry_add :: proc "contextless" (work: ^Freeze_Work, frame: ^Freeze_Frame, backend: ^Store_Backend, entry: tree_hash.Tree_Entry) -> Tree_Store_Status {
-	writer := Freeze_Writer{work = work, backend = backend}
+	writer  := Freeze_Writer {work = work, backend = backend}
 	refusal := tree_hash.cut_entry_add(&work.pools, &frame.cut, work.shape, {data = &writer, write = freeze_node_write}, entry)
 	return cut_status(refusal, &writer)
 }
@@ -262,7 +268,7 @@ entry_add :: proc "contextless" (work: ^Freeze_Work, frame: ^Freeze_Frame, backe
 // and gives its hash.
 @(private)
 frame_finish :: proc "contextless" (work: ^Freeze_Work, frame: ^Freeze_Frame, backend: ^Store_Backend) -> (hash: blake3.Hash, status: Tree_Store_Status) {
-	writer := Freeze_Writer{work = work, backend = backend}
+	writer := Freeze_Writer {work = work, backend = backend}
 	refusal: tree_hash.Cut_Refusal
 	hash, refusal = tree_hash.cut_folder_finish(&work.pools, &frame.cut, work.shape, {data = &writer, write = freeze_node_write})
 	return hash, cut_status(refusal, &writer)
@@ -289,11 +295,11 @@ freeze_tree :: proc "contextless" (
 	if !tree_hash.folder_shape_valid(shape) {
 		return {}, .Damaged
 	}
-	work.shape = shape
-	work.pools = {entries = work.entries[:], parts = work.parts[:]}
-	work.stats = {}
+	work.shape     = shape
+	work.pools     = {entries = work.entries[:], parts = work.parts[:]}
+	work.stats     = {}
 	work.frames[0] = {root = root_pointer, cut = tree_hash.cut_folder_start(&work.pools)}
-	frame_depth := 0
+	frame_depth   := 0
 
 	for frame_depth >= 0 {
 		frame := &work.frames[frame_depth]
@@ -318,12 +324,12 @@ freeze_tree :: proc "contextless" (
 		}
 		if !found {
 			// All entries of this tree have been collected in sorted order.
-			node_hash := frame_finish(work, frame, backend) or_return
+			node_hash   := frame_finish(work, frame, backend) or_return
 			frame_depth -= 1
 			if frame_depth < 0 {
 				return node_hash, .Ok
 			}
-			parent := &work.frames[frame_depth]
+			parent      := &work.frames[frame_depth]
 			parent_name := format.name_of(&parent.pending_name)
 			tree_entry := tree_hash.tree_entry_make(.Tree, parent_name, node_hash) or {
 				return {}, .Invalid_Name
@@ -332,7 +338,7 @@ freeze_tree :: proc "contextless" (
 			continue
 		}
 
-		frame.cursor = key
+		frame.cursor     = key
 		frame.has_cursor = true
 		entry_kind := format.entry_kind_of_word(entry.kind) or {
 			return {}, .Damaged
@@ -354,7 +360,7 @@ freeze_tree :: proc "contextless" (
 				object_hash = blake3.hash(nil)
 			}
 			if backend.persist_entry_object != nil {
-				object_hex := hash_to_hex(object_hash)
+				object_hex         := hash_to_hex(object_hash)
 				exists, has_status := backend.has_object(backend, object_hex)
 				if has_status != .Ok {
 					return {}, backend_status_to_tree_status(has_status)
@@ -378,13 +384,14 @@ freeze_tree :: proc "contextless" (
 				return {}, .Depth_Exceeded
 			}
 			frame.pending_name = key
-			frame_depth += 1
+			frame_depth       += 1
 			work.frames[frame_depth] = {
 				root = entry.pointer,
 				cut  = tree_hash.cut_folder_start(&work.pools),
 			}
 		}
 	}
+
 	return {}, .Damaged
 }
 
@@ -416,7 +423,7 @@ tree_entry :: proc "contextless" (backend: ^Store_Backend, root_hash: blake3.Has
 	if !tree_hash.folder_shape_valid(shape) {
 		return {}, .Damaged
 	}
-	tree_hash.tree_name_validate(transmute([]u8)name) or {
+	tree_hash.tree_name_validate(transmute([]u8) name) or {
 		return {}, .Invalid_Name
 	}
 	canonical, read_status := tree_read(backend, root_hash, scratch)
@@ -428,6 +435,7 @@ tree_entry :: proc "contextless" (backend: ^Store_Backend, root_hash: blake3.Has
 	// starts with the name of its part (tree_hash, "a tree of several
 	// nodes"): a node that breaks it is not the canonical form.
 	is_root := true
+
 	for level := 0; tree_hash.tree_holds_parts(canonical); level += 1 {
 		if level > tree_hash.PART_LEVEL_LIMIT {
 			return {}, .Corrupt_Tree
@@ -448,11 +456,12 @@ tree_entry :: proc "contextless" (backend: ^Store_Backend, root_hash: blake3.Has
 		if !first_ok || first.name_length != part.name_length || first.name != part.name {
 			return {}, .Corrupt_Tree
 		}
-		whole := tree_hash.tree_holds_parts(canonical) ? shape.part_fanout : shape.node_entries
+		whole := tree_hash.tree_holds_parts(canonical) ?shape.part_fanout: shape.node_entries
 		if index < count - 1 && tree_hash.tree_entry_count(canonical) != whole {
 			return {}, .Corrupt_Tree
 		}
 	}
+
 	// A node of entries holds at most the entries of a node of the shape.
 	if tree_hash.tree_entry_count(canonical) > shape.node_entries {
 		return {}, .Corrupt_Tree
@@ -484,6 +493,7 @@ tree_walk_path :: proc "contextless" (
 		return {}, .Depth_Exceeded
 	}
 	current := root_hash
+
 	for component, step in path {
 		found_entry, step_status := tree_entry(backend, current, component, scratch, shape)
 		if step_status != .Ok {
@@ -497,5 +507,6 @@ tree_walk_path :: proc "contextless" (
 		}
 		current = found_entry.hash
 	}
+
 	return {}, .Absent
 }

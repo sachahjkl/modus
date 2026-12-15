@@ -13,22 +13,26 @@ with_name :: proc(packed: [4]u64, next: u64) -> [7]u64 {
 
 @(private = "file")
 debuggable_answer_read_refuses_a_place_that_does_not_move_forward :: proc() -> int {
-	packed := system.name_pack("debug_target")
+	packed        := system.name_pack("debug_target")
 	_, next, read := debuggable_answer_read({4 = 9}, 5)
 	if read != .End do return 1
 	if next != 5 do return 2
-	for answered in ([3]u64{5, 4, 0}) {
+
+	for answered in ([3]u64 { 5, 4, 0 }) {
 		_, _, refused := debuggable_answer_read(with_name(packed, answered), 5)
 		if refused != .Place_Not_Forward do return 3
 	}
+
 	_, _, at_the_largest := debuggable_answer_read(with_name(packed, 0), max(u64))
 	if at_the_largest != .Place_Not_Forward do return 4
-	for answered in ([2]u64{6, max(u64)}) {
+
+	for answered in ([2]u64 { 6, max(u64) }) {
 		name, moved, taken := debuggable_answer_read(with_name(packed, answered), 5)
 		if taken != .Name do return 5
 		if moved != answered do return 6
 		if system.name_of(name[:]) != "debug_target" do return 7
 	}
+
 	return 0
 }
 

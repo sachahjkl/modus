@@ -12,29 +12,29 @@ SCHEDULER_BASE :: 0x80_8000
 @(private)
 doorbell :: proc "contextless" (m: ^Adapter, value: u32) -> bool {
 	if !m.running || m.responding || value != (u32(m.tx_index) + 1) & 255 ||
-	   !m.context_ready || m.scheduler[0x10 / 4] & 0x80 == 0 ||
-	   m.scheduler[0x10c / 4] & 31 != 31 || m.scheduler[0x254 / 4] != 1 do return false
+	!m.context_ready || m.scheduler[0x10 / 4] & 0x80 == 0 ||
+	m.scheduler[0x10c / 4] & 31 != 31 || m.scheduler[0x254 / 4] != 1 do return false
 	base := u64(m.registers[0x19d0 / 4]) << 8
 	// The 256 descriptors precede one command page, five scheduler
 	// pages and the keep-warm page. The last grant page is for FH only.
 	if base != m.dma.phys + iwl7265.RECEIVE_PAGES * 4096 ||
-	   u64(m.scheduler[8 / 4]) << 10 != base + 0x9000 ||
-	   u64(m.registers[0x197c / 4]) << 4 != base + 0xe000 do return false
+	u64(m.scheduler[8 / 4]) << 10 != base + 0x9000 ||
+	u64(m.registers[0x197c / 4]) << 4 != base + 0xe000 do return false
 	location := driver_harness.dma_phys_to_virt(m.dma, base + 128 * u64(m.tx_index), 128) or { return false }
-	tfd := ([^]u8)(location)[:128]
+	tfd      := ([^]u8)(location)[:128]
 	if tfd[3] != 1 do return false
-	length := byte_order.read_u16_little_endian(tfd, 8)
+	length  := byte_order.read_u16_little_endian(tfd, 8)
 	address := u64(byte_order.read_u32_little_endian(tfd, 4)) | u64(length & 15) << 32
-	size := int(length >> 4)
+	size    := int(length >> 4)
 	if size < 4 || address != base + 0x8000 do return false
-	body := driver_harness.dma_phys_to_virt(m.dma, address, u64(size)) or { return false }
+	body  := driver_harness.dma_phys_to_virt(m.dma, address, u64(size)) or { return false }
 	bytes := ([^]u8)(body)[:size]
-	tag := byte_order.read_u16_little_endian(bytes, 2)
+	tag   := byte_order.read_u16_little_endian(bytes, 2)
 	if tag != u16(m.tx_index) do return false
 	switch bytes[0] {
 	case 0:
-		if size != 12 || bytes[1] != 5 || !same(bytes[4:8], []u8{4,0,0,0}) ||
-		   !accept_command(m, .Enable_Queues, bytes[8:]) do return false
+		if size != 12 || bytes[1] != 5 || !same(bytes[4:8], []u8 { 4, 0, 0, 0 }) ||
+		!accept_command(m, .Enable_Queues, bytes[8:]) do return false
 	case 0x08, 0x17, 0x28, 0x2b, 0x18, 0x1d, 0x51, 0x88, 0x98, 0x6a, 0x6c:
 		if bytes[1] != 0 do return false
 		if !accept_command(m, iwl7265.Radio_Command(bytes[0]), bytes[4:]) do return false
@@ -78,21 +78,21 @@ publish_response :: proc "contextless" (m: ^Adapter) -> bool {
 publish_packet :: proc "contextless" (m: ^Adapter, packet: []u8) -> bool {
 	// Leave room for the aligned end marker in one 4 KiB receive page.
 	if m.rx_index == u16(m.registers[0x1bc8 / 4]) || len(packet) < 4 || len(packet) > 4096 - 64 - 4 do return false
-	status := driver_harness.dma_phys_to_virt(m.dma, u64(m.registers[0x1bc0 / 4]) << 4, 16) or { return false }
-	base := u64(m.registers[0x1bc4 / 4]) << 8
-	entry := driver_harness.dma_phys_to_virt(m.dma, base + u64(m.rx_index) * 4, 4) or { return false }
+	status  := driver_harness.dma_phys_to_virt(m.dma, u64(m.registers[0x1bc0 / 4]) << 4, 16) or { return false }
+	base    := u64(m.registers[0x1bc4 / 4]) << 8
+	entry   := driver_harness.dma_phys_to_virt(m.dma, base + u64(m.rx_index) * 4, 4) or { return false }
 	address := u64((^u32)(entry)^) << 8
 	if base != m.dma.phys || u64(m.registers[0x1bc0 / 4]) << 4 != base + 128 ||
-	   address != base + (1 + u64(m.rx_index)) * 4096 do return false
+	address != base + (1 + u64(m.rx_index)) * 4096 do return false
 	location := driver_harness.dma_phys_to_virt(m.dma, address, 4096) or { return false }
-	page := ([^]u8)(location)[:4096]
+	page     := ([^]u8)(location)[:4096]
 	byte_order.write_u32_little_endian(page, 0, 3 if m.fault == .Short_Frame else u32(len(packet)))
 	copy(page[4:], packet)
 	if m.fault == .Replay && m.pending == .Calibration_Data ||
-	   m.fault == .Runtime_Phy && m.report.commands == COMMANDS - 1 do page[5] = 0x40
+	m.fault == .Runtime_Phy && m.report.commands == COMMANDS - 1 do page[5] = 0x40
 	// Intel aligns the next frame after the length word and packet.
 	byte_order.write_u32_little_endian(page, (4 + len(packet) + 63) &~ 63, 0x5555_0000)
-	m.rx_index = (m.rx_index + 1) & 31
+	m.rx_index      = (m.rx_index + 1) & 31
 	(^u16)(status)^ = 32 if m.fault == .Bad_Completion else m.rx_index
 	m.report.responses += 1
 	return true

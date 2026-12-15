@@ -21,17 +21,17 @@ FAKE_BASE :: uintptr(0x4000_0000)
 Fake_Reservation :: struct {
 	// First, so that the page change finds the fake at the address of the
 	// arena that the push passes.
-	using arena:         Arena,
-	budget_pages:        u64, // What the fake budget still pays.
-	pages_of_the_fake:   u64, // The pages that the fake counts as committed.
-	commit_calls:        int,
-	decommit_calls:      int,
-	ranges:              [16]op.Page_Range, // The ranges of the commits that the fake paid, in order.
-	range_count:         int,
+	using arena:       Arena,
+	budget_pages:      u64, // What the fake budget still pays.
+	pages_of_the_fake: u64, // The pages that the fake counts as committed.
+	commit_calls:      int,
+	decommit_calls:    int,
+	ranges:      [16]op.Page_Range, // The ranges of the commits that the fake paid, in order.
+	range_count: int,
 	// The decommits that the fake accepts before it refuses each one, as
 	// the kernel refuses an object that another holder names. -1: all.
-	decommits_accepted:  int,
-	commit_refusal:      call_outcome.Call_Outcome, // Not Succeeded: the fake refuses each commit with it, as a commit with a bad handle.
+	decommits_accepted: int,
+	commit_refusal:     call_outcome.Call_Outcome, // Not Succeeded: the fake refuses each commit with it, as a commit with a bad handle.
 }
 
 @(private = "file")
@@ -45,7 +45,7 @@ fake_page_change :: proc "contextless" (arena: ^Arena, range: op.Page_Range, fla
 			}
 			return .Wrong_State
 		}
-		fake.budget_pages += range.page_count
+		fake.budget_pages      += range.page_count
 		fake.pages_of_the_fake -= range.page_count
 		return .Succeeded
 	}
@@ -62,7 +62,7 @@ fake_page_change :: proc "contextless" (arena: ^Arena, range: op.Page_Range, fla
 		}
 		return .Budget_Or_Capacity_Exhausted
 	}
-	fake.budget_pages -= range.page_count
+	fake.budget_pages      -= range.page_count
 	fake.pages_of_the_fake += range.page_count
 	if fake.range_count < len(fake.ranges) {
 		fake.ranges[fake.range_count] = range
@@ -84,7 +84,7 @@ offset_of_address :: proc(address: rawptr) -> u64 {
 // A size of 0 is refused before any commit, and the arena does not change.
 @(test)
 arena_push_refuses_a_size_of_zero :: proc(t: ^testing.T) {
-	fake := fake_reservation(16, 100)
+	fake   := fake_reservation(16, 100)
 	before := fake.arena
 	record: errors.Error_Record
 	result, status := arena_push(&fake.arena, 0, 1, &record)
@@ -101,8 +101,9 @@ arena_push_refuses_a_size_of_zero :: proc(t: ^testing.T) {
 @(test)
 arena_push_refuses_an_alignment_that_is_not_a_power_of_two :: proc(t: ^testing.T) {
 	refused := u64.[0, 3, 6, ARENA_ALIGNMENT_LIMIT - 1, ARENA_ALIGNMENT_LIMIT + 1, ARENA_ALIGNMENT_LIMIT * 2, max(u64)]
+
 	for alignment in refused {
-		fake := fake_reservation(16, 100)
+		fake   := fake_reservation(16, 100)
 		before := fake.arena
 		record: errors.Error_Record
 		result, status := arena_push(&fake.arena, 1, alignment, &record)
@@ -112,7 +113,7 @@ arena_push_refuses_an_alignment_that_is_not_a_power_of_two :: proc(t: ^testing.T
 		testing.expect_value(t, record.argument, 3)
 		// A record holds signed values: the largest alignment is written as
 		// the largest value of the record, never as a negative one.
-		testing.expect_value(t, record.value, alignment > u64(max(i64)) ? max(i64) : i64(alignment))
+		testing.expect_value(t, record.value, alignment > u64(max(i64)) ?max(i64): i64(alignment))
 		testing.expect(t, record.value >= 0)
 		testing.expect_value(t, record.limit, i64(ARENA_ALIGNMENT_LIMIT))
 		testing.expect_value(t, record.operation, i64(op.Operation.None))
@@ -132,24 +133,26 @@ arena_push_refuses_a_size_past_the_reservation :: proc(t: ^testing.T) {
 	fake := fake_reservation(RESERVED_PAGES, 100)
 	record: errors.Error_Record
 	refused_sizes := u64.[reserved_bytes + 1, max(u64)]
+
 	for size in refused_sizes {
 		result, status := arena_push(&fake.arena, size, 1, &record)
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Argument_Refused)
 		testing.expect_value(t, result, nil)
 		testing.expect_value(t, record.kind, i64(errors.Kind.Too_Long))
-		testing.expect_value(t, record.value, size > u64(max(i64)) ? max(i64) : i64(size))
+		testing.expect_value(t, record.value, size > u64(max(i64)) ?max(i64): i64(size))
 		testing.expect_value(t, record.limit, i64(reserved_bytes))
 	}
+
 	testing.expect_value(t, fake.commit_calls, 0)
 
 	_, first := arena_push(&fake.arena, 1, 1)
 	testing.expect_value(t, first, call_outcome.Call_Outcome.Succeeded)
-	before := fake.arena
-	record = {}
+	before     := fake.arena
+	record      = {}
 	_, wrapped := arena_push(&fake.arena, max(u64) - fake.used_bytes + 1, 1, &record)
 	testing.expect_value(t, wrapped, call_outcome.Call_Outcome.Argument_Refused)
 	testing.expect_value(t, record.kind, i64(errors.Kind.Too_Long))
-	record = {}
+	record        = {}
 	result, full := arena_push(&fake.arena, reserved_bytes, 1, &record)
 	testing.expect_value(t, full, call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
 	testing.expect_value(t, result, nil)
@@ -165,7 +168,7 @@ arena_push_refuses_a_size_past_the_reservation :: proc(t: ^testing.T) {
 	testing.expect_value(t, fake.used_bytes, reserved_bytes)
 	testing.expect_value(t, fake.committed_pages, RESERVED_PAGES)
 	// One byte past the bound.
-	before = fake.arena
+	before   = fake.arena
 	_, past := arena_push(&fake.arena, 1, 1)
 	testing.expect_value(t, past, call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
 	testing.expect_value(t, fake.arena, before)
@@ -181,7 +184,7 @@ arena_push_on_a_zero_arena_is_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Argument_Refused)
 	testing.expect_value(t, result, nil)
 	testing.expect_value(t, record.kind, i64(errors.Kind.Too_Long))
-	testing.expect_value(t, arena, Arena{})
+	testing.expect_value(t, arena, Arena {})
 }
 
 // A budget of 10 pages refuses a push of 16 pages, then one of 11: each
@@ -191,9 +194,10 @@ arena_push_on_a_zero_arena_is_refused :: proc(t: ^testing.T) {
 @(test)
 arena_push_gives_back_a_refused_commit :: proc(t: ^testing.T) {
 	BUDGET_PAGES :: 10
-	fake := fake_reservation(64, BUDGET_PAGES)
+	fake   := fake_reservation(64, BUDGET_PAGES)
 	before := fake.arena
 	refused_pages := u64.[ARENA_GROWTH_STEP_FIRST_PAGES, BUDGET_PAGES + 1]
+
 	for pages in refused_pages {
 		record: errors.Error_Record
 		result, status := arena_push(&fake.arena, pages * PAGE_SIZE, 1, &record)
@@ -205,6 +209,7 @@ arena_push_gives_back_a_refused_commit :: proc(t: ^testing.T) {
 		testing.expect_value(t, fake.budget_pages, BUDGET_PAGES)
 		testing.expect_value(t, fake.pages_of_the_fake, 0)
 	}
+
 	// The step of 16 pages alone, then the step and the 11 pages.
 	testing.expect_value(t, fake.commit_calls, 3)
 
@@ -229,7 +234,7 @@ arena_push_gives_back_a_refused_commit :: proc(t: ^testing.T) {
 @(test)
 arena_push_commits_past_the_pages_of_one_call :: proc(t: ^testing.T) {
 	PUSH_PAGES :: op.RANGE_TABLE_PAGE_LIMIT + 2
-	fake := fake_reservation(2 * op.RANGE_TABLE_PAGE_LIMIT, op.RANGE_TABLE_PAGE_LIMIT + 1)
+	fake   := fake_reservation(2 * op.RANGE_TABLE_PAGE_LIMIT, op.RANGE_TABLE_PAGE_LIMIT + 1)
 	before := fake.arena
 	record: errors.Error_Record
 	result, status := arena_push(&fake.arena, PUSH_PAGES * PAGE_SIZE, 1, &record)
@@ -243,15 +248,15 @@ arena_push_commits_past_the_pages_of_one_call :: proc(t: ^testing.T) {
 	testing.expect_value(t, fake.decommit_calls, 1)
 
 	fake.budget_pages = 2 * op.RANGE_TABLE_PAGE_LIMIT
-	fake.range_count = 0
-	result, status = arena_push(&fake.arena, PUSH_PAGES * PAGE_SIZE, 1)
+	fake.range_count  = 0
+	result, status    = arena_push(&fake.arena, PUSH_PAGES * PAGE_SIZE, 1)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, offset_of_address(result), 0)
 	testing.expect_value(t, fake.committed_pages, PUSH_PAGES)
 	testing.expect_value(t, fake.pages_of_the_fake, PUSH_PAGES)
 	testing.expect_value(t, fake.range_count, 2)
-	testing.expect_value(t, fake.ranges[0], op.Page_Range{first = 0, page_count = op.RANGE_TABLE_PAGE_LIMIT})
-	testing.expect_value(t, fake.ranges[1], op.Page_Range{first = op.RANGE_TABLE_PAGE_LIMIT, page_count = 2})
+	testing.expect_value(t, fake.ranges[0], op.Page_Range {first = 0, page_count = op.RANGE_TABLE_PAGE_LIMIT})
+	testing.expect_value(t, fake.ranges[1], op.Page_Range {first = op.RANGE_TABLE_PAGE_LIMIT, page_count = 2})
 }
 
 // Each power of two up to the page aligns the address of a push, after a
@@ -260,6 +265,7 @@ arena_push_commits_past_the_pages_of_one_call :: proc(t: ^testing.T) {
 @(test)
 arena_push_aligns_at_each_power_up_to_the_page :: proc(t: ^testing.T) {
 	fake := fake_reservation(16, 100)
+
 	for alignment: u64 = 1; alignment <= ARENA_ALIGNMENT_LIMIT; alignment *= 2 {
 		_, one := arena_push(&fake.arena, 1, 1)
 		testing.expect_value(t, one, call_outcome.Call_Outcome.Succeeded)
@@ -279,18 +285,22 @@ arena_push_aligns_at_each_power_up_to_the_page :: proc(t: ^testing.T) {
 arena_growth_steps_double_up_to_their_limit :: proc(t: ^testing.T) {
 	PUSHED_PAGES :: 2000
 	fake := fake_reservation(4096, 4096)
-	for _ in 0 ..< PUSHED_PAGES {
+
+	for _ in 0..<PUSHED_PAGES {
 		_, status := arena_push(&fake.arena, PAGE_SIZE, PAGE_SIZE)
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	}
+
 	steps := u64.[16, 32, 64, 128, 256, 512, 512, 512]
 	testing.expect_value(t, fake.range_count, len(steps))
 	testing.expect_value(t, fake.commit_count, u64(len(steps)))
 	first: u64
+
 	for step, index in steps {
-		testing.expect_value(t, fake.ranges[index], op.Page_Range{first = first, page_count = step})
+		testing.expect_value(t, fake.ranges[index], op.Page_Range {first = first, page_count = step})
 		first += step
 	}
+
 	testing.expect_value(t, fake.committed_pages, first)
 	testing.expect_value(t, fake.used_bytes, PUSHED_PAGES * PAGE_SIZE)
 }
@@ -299,13 +309,13 @@ arena_growth_steps_double_up_to_their_limit :: proc(t: ^testing.T) {
 // pages that are left, not the step.
 @(test)
 arena_growth_step_stops_at_the_reservation :: proc(t: ^testing.T) {
-	fake := fake_reservation(20, 100)
+	fake     := fake_reservation(20, 100)
 	_, first := arena_push(&fake.arena, PAGE_SIZE, 1)
 	testing.expect_value(t, first, call_outcome.Call_Outcome.Succeeded)
 	_, second := arena_push(&fake.arena, ARENA_GROWTH_STEP_FIRST_PAGES * PAGE_SIZE, 1)
 	testing.expect_value(t, second, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, fake.range_count, 2)
-	testing.expect_value(t, fake.ranges[1], op.Page_Range{first = ARENA_GROWTH_STEP_FIRST_PAGES, page_count = 20 - ARENA_GROWTH_STEP_FIRST_PAGES})
+	testing.expect_value(t, fake.ranges[1], op.Page_Range {first = ARENA_GROWTH_STEP_FIRST_PAGES, page_count = 20 - ARENA_GROWTH_STEP_FIRST_PAGES})
 	testing.expect_value(t, fake.committed_pages, 20)
 }
 
@@ -318,7 +328,7 @@ arena_reset_then_reuse_commits_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	second, _ := arena_push(&fake.arena, 100, 8)
 	committed := fake.committed_pages
-	calls := fake.commit_calls
+	calls     := fake.commit_calls
 	arena_reset(&fake.arena)
 	testing.expect_value(t, fake.used_bytes, 0)
 	testing.expect_value(t, fake.committed_pages, committed)
@@ -337,11 +347,11 @@ arena_reset_then_reuse_commits_nothing :: proc(t: ^testing.T) {
 // byte more, change nothing; a pop of 0 is no change.
 @(test)
 arena_pop_takes_back_the_last_push :: proc(t: ^testing.T) {
-	fake := fake_reservation(64, 100)
-	_, _ = arena_push(&fake.arena, 100, 8)
-	last, _ := arena_push(&fake.arena, 64, 8)
+	fake      := fake_reservation(64, 100)
+	_, _       = arena_push(&fake.arena, 100, 8)
+	last, _   := arena_push(&fake.arena, 64, 8)
 	committed := fake.committed_pages
-	used := fake.used_bytes
+	used      := fake.used_bytes
 	testing.expect(t, !arena_pop(&fake.arena, used + 1), "a pop past the arena is taken")
 	testing.expect_value(t, fake.used_bytes, used)
 	testing.expect(t, arena_pop(&fake.arena, 0), "a pop of 0 is refused")
@@ -377,12 +387,14 @@ arena_reservation_pages_rounds_to_a_list_page :: proc(t: ^testing.T) {
 @(test)
 arena_of_reservation_refuses_more_than_the_largest_object :: proc(t: ^testing.T) {
 	refused := u64.[op.MEMORY_PAGE_LIMIT + 1, max(u64) / PAGE_SIZE + 1, max(u64)]
+
 	for pages in refused {
 		arena := arena_of_reservation(([^]u8)(rawptr(FAKE_BASE)), pages, fake_page_change)
-		testing.expect_value(t, arena, Arena{})
+		testing.expect_value(t, arena, Arena {})
 		_, status := arena_push(&arena, 1, 1)
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Argument_Refused)
 	}
+
 	largest := arena_of_reservation(([^]u8)(rawptr(FAKE_BASE)), op.MEMORY_PAGE_LIMIT, fake_page_change)
 	testing.expect_value(t, largest.reserved_pages, op.MEMORY_PAGE_LIMIT)
 }
@@ -426,10 +438,10 @@ arena_push_of_the_whole_reservation_then_a_page_alignment_at_the_end :: proc(t: 
 	testing.expect_value(t, record.kind, i64(errors.Kind.Full))
 	testing.expect_value(t, whole.arena, before)
 
-	one_left := fake_reservation(RESERVED_PAGES, 100)
+	one_left  := fake_reservation(RESERVED_PAGES, 100)
 	_, filled := arena_push(&one_left.arena, reserved_bytes - 1, 1)
 	testing.expect_value(t, filled, call_outcome.Call_Outcome.Succeeded)
-	before = one_left.arena
+	before         = one_left.arena
 	result, status = arena_push(&one_left.arena, 1, PAGE_SIZE)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
 	testing.expect_value(t, result, nil)
@@ -441,7 +453,7 @@ arena_push_of_the_whole_reservation_then_a_page_alignment_at_the_end :: proc(t: 
 // step; it never doubles. An accepted step doubles it again.
 @(test)
 arena_growth_step_halves_after_a_retry :: proc(t: ^testing.T) {
-	fake := fake_reservation(200, ARENA_GROWTH_STEP_FIRST_PAGES + 4)
+	fake      := fake_reservation(200, ARENA_GROWTH_STEP_FIRST_PAGES + 4)
 	_, status := arena_push(&fake.arena, PAGE_SIZE, PAGE_SIZE)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, fake.growth_step_pages, 2 * ARENA_GROWTH_STEP_FIRST_PAGES)
@@ -459,7 +471,7 @@ arena_growth_step_halves_after_a_retry :: proc(t: ^testing.T) {
 
 	// A budget that pays: the step of 16 pages, then 32, each accepted.
 	fake.budget_pages = 1000
-	_, status = arena_push(&fake.arena, PAGE_SIZE, PAGE_SIZE)
+	_, status         = arena_push(&fake.arena, PAGE_SIZE, PAGE_SIZE)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	_, status = arena_push(&fake.arena, ARENA_GROWTH_STEP_FIRST_PAGES * PAGE_SIZE, PAGE_SIZE)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
@@ -467,15 +479,17 @@ arena_growth_step_halves_after_a_retry :: proc(t: ^testing.T) {
 	// A step of 64 pages refused: the missing page alone, and the step
 	// halves to 32.
 	fake.budget_pages = 1
-	_, status = arena_push(&fake.arena, 2 * ARENA_GROWTH_STEP_FIRST_PAGES * PAGE_SIZE, PAGE_SIZE)
+	_, status         = arena_push(&fake.arena, 2 * ARENA_GROWTH_STEP_FIRST_PAGES * PAGE_SIZE, PAGE_SIZE)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, fake.growth_step_pages, 2 * ARENA_GROWTH_STEP_FIRST_PAGES)
 
 	expected := op.Page_Range.[{0, 16}, {16, 1}, {17, 1}, {18, 16}, {34, 32}, {66, 1}]
 	testing.expect_value(t, fake.range_count, len(expected))
+
 	for expected_range, index in expected {
 		testing.expect_value(t, fake.ranges[index], expected_range)
 	}
+
 	testing.expect_value(t, fake.commit_count, u64(len(expected)))
 	testing.expect_value(t, fake.committed_pages, 67)
 	testing.expect_value(t, fake.pages_of_the_fake, 67)
@@ -508,7 +522,7 @@ arena_push_with_a_refused_undo_keeps_the_committed_pages :: proc(t: ^testing.T) 
 	// of the first call is refused.
 	three := fake_reservation(3 * LIMIT, 2 * LIMIT + 1)
 	three.decommits_accepted = 1
-	record = {}
+	record         = {}
 	result, status = arena_push(&three.arena, (2 * LIMIT + 2) * PAGE_SIZE, 1, &record)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Wrong_State)
 	testing.expect_value(t, result, nil)
@@ -519,7 +533,7 @@ arena_push_with_a_refused_undo_keeps_the_committed_pages :: proc(t: ^testing.T) 
 	testing.expect_value(t, three.decommit_calls, 2)
 
 	// A push inside the pages that stay committed needs no commit.
-	calls := three.commit_calls
+	calls         := three.commit_calls
 	result, status = arena_push(&three.arena, PAGE_SIZE, 1)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, offset_of_address(result), 0)
@@ -540,13 +554,13 @@ arena_extend_to_grows_one_buffer_in_place :: proc(t: ^testing.T) {
 	testing.expect_value(t, past.used_bytes, 0)
 	testing.expect_value(t, past.commit_calls, 0)
 
-	poor := fake_reservation(RESERVED_PAGES, 0)
+	poor         := fake_reservation(RESERVED_PAGES, 0)
 	bytes, status = arena_extend_to(&poor.arena, 1)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
 	testing.expect_value(t, poor.used_bytes, 0)
 	testing.expect_value(t, poor.pages_of_the_fake, 0)
 
-	fake := fake_reservation(RESERVED_PAGES, 100)
+	fake         := fake_reservation(RESERVED_PAGES, 100)
 	bytes, status = arena_extend_to(&fake.arena, 100)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, len(bytes), 100)
@@ -557,7 +571,7 @@ arena_extend_to_grows_one_buffer_in_place :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(bytes), 200)
 	testing.expect_value(t, uintptr(raw_data(bytes)), FAKE_BASE)
 	// A size in use commits nothing.
-	calls := fake.commit_calls
+	calls        := fake.commit_calls
 	bytes, status = arena_extend_to(&fake.arena, 10)
 	testing.expect_value(t, len(bytes), 200)
 	testing.expect_value(t, fake.commit_calls, calls)
@@ -568,7 +582,7 @@ arena_extend_to_grows_one_buffer_in_place :: proc(t: ^testing.T) {
 
 	// A budget of 3 pages refuses the doubled step of 4 pages and pays the
 	// minimum of 3.
-	tight := fake_reservation(RESERVED_PAGES, 3)
+	tight    := fake_reservation(RESERVED_PAGES, 3)
 	_, status = arena_extend_to(&tight.arena, 2 * PAGE_SIZE)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	bytes, status = arena_extend_to(&tight.arena, 2 * PAGE_SIZE + 1)
@@ -585,17 +599,17 @@ arena_grow_gives_whole_records_in_place :: proc(t: ^testing.T) {
 	Record :: [3]u32
 	RESERVED_PAGES :: 2
 	none: []Record
-	past := fake_reservation(RESERVED_PAGES, 100)
+	past      := fake_reservation(RESERVED_PAGES, 100)
 	grown, ok := arena_grow(&past.arena, none, RESERVED_PAGES * PAGE_SIZE / size_of(Record) + 1)
 	testing.expect(t, !ok && grown == nil)
 	testing.expect_value(t, past.used_bytes, 0)
 
-	poor := fake_reservation(RESERVED_PAGES, 0)
+	poor     := fake_reservation(RESERVED_PAGES, 0)
 	grown, ok = arena_grow(&poor.arena, none, 1)
 	testing.expect(t, !ok && grown == nil)
 	testing.expect_value(t, poor.used_bytes, 0)
 
-	fake := fake_reservation(RESERVED_PAGES, 100)
+	fake     := fake_reservation(RESERVED_PAGES, 100)
 	grown, ok = arena_grow(&fake.arena, none, -1)
 	testing.expect(t, ok)
 	testing.expect_value(t, len(grown), 0)
@@ -621,7 +635,7 @@ arena_grow_gives_whole_records_in_place :: proc(t: ^testing.T) {
 // refused decommit leaves the pages before it committed.
 @(test)
 arena_trim_gives_back_the_pages_past_what_it_keeps :: proc(t: ^testing.T) {
-	fake := fake_reservation(4096, 4096)
+	fake      := fake_reservation(4096, 4096)
 	_, status := arena_push(&fake.arena, 1000 * PAGE_SIZE, 1)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	committed := fake.committed_pages
@@ -647,7 +661,7 @@ arena_trim_gives_back_the_pages_past_what_it_keeps :: proc(t: ^testing.T) {
 	testing.expect_value(t, fake.used_bytes, 0)
 	// A refused decommit, past the first call of a trim of two calls: the
 	// pages before it stay committed, and the end follows them.
-	large := fake_reservation(3 * op.RANGE_TABLE_PAGE_LIMIT, 3 * op.RANGE_TABLE_PAGE_LIMIT)
+	large    := fake_reservation(3 * op.RANGE_TABLE_PAGE_LIMIT, 3 * op.RANGE_TABLE_PAGE_LIMIT)
 	_, status = arena_push(&large.arena, 2 * op.RANGE_TABLE_PAGE_LIMIT * PAGE_SIZE, 1)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	committed = large.committed_pages
@@ -695,7 +709,7 @@ arena_push_commit_pages_names_each_page_that_the_push_takes :: proc(t: ^testing.
 	_, fits = arena_push_commit_pages(&fake.arena, 1, 3)
 	testing.expect(t, !fits)
 
-	stepped := fake_reservation(1024, 1000)
+	stepped    := fake_reservation(1024, 1000)
 	pages, fits = arena_push_commit_pages(&stepped.arena, 1, 1)
 	testing.expect(t, fits && pages == ARENA_GROWTH_STEP_FIRST_PAGES)
 	_, status = arena_push(&stepped.arena, 1, 1)

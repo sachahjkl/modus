@@ -27,7 +27,7 @@ replay_engine_refuses_bad_words_ordering_and_corrupt_buffers :: proc(t: ^testing
 
 	index, index_ok := memory.arena_allocate(&arena, Replay_History_Index)
 	assert(index_ok)
-	replay_history_init(index, [32]u8{0 = 1, 1 = 2, 2 = 3})
+	replay_history_init(index, [32]u8 {0 = 1, 1 = 2, 2 = 3})
 
 	// Empty history refuses step-back and checkpoint lookups.
 	_, _, cp_ref := replay_find_checkpoint_before(index, 10)
@@ -68,7 +68,7 @@ replay_engine_step_back_watch_back_and_rdrand_divergence :: proc(t: ^testing.T) 
 
 	index, index_ok := memory.arena_allocate(&arena, Replay_History_Index)
 	assert(index_ok)
-	replay_history_init(index, [32]u8{0 = 0xAA, 1 = 0xBB, 2 = 0xCC})
+	replay_history_init(index, [32]u8 {0 = 0xAA, 1 = 0xBB, 2 = 0xCC})
 
 	// Record two checkpoints and five ordered input points including a branch-count
 	// interrupt point, a memory write, and a planted rdrand point.
@@ -120,7 +120,7 @@ replay_engine_step_back_watch_back_and_rdrand_divergence :: proc(t: ^testing.T) 
 	testing.expect(t, !rdrand_cmp.matched && rdrand_cmp.refusal == .Rdrand_Divergence, "planted rdrand triggers Rdrand_Divergence")
 
 	// Binary encode/decode round-trip preserves checkpoints and input points exactly.
-	needed := replay_history_encoded_bytes(index)
+	needed      := replay_history_encoded_bytes(index)
 	buf, buf_ok := memory.arena_allocate_bytes(&arena, needed, 8)
 	assert(buf_ok)
 	_, small_ref := replay_history_encode(index, buf[:needed - 1])
@@ -134,24 +134,28 @@ replay_engine_step_back_watch_back_and_rdrand_divergence :: proc(t: ^testing.T) 
 	assert(dec_ok)
 	damaged, dmg_ok := memory.arena_allocate_bytes(&arena, written, 8)
 	assert(dmg_ok)
+
 	// Each case of the format header: the version 0, one before, one after,
 	// the largest u32, another magic and 11 bytes are refused.
 	for header_case in format_header.Header_Case {
 		changed, ch_ok := memory.arena_allocate_bytes(&arena, len(buf[:written]), 8)
 		assert(ch_ok)
 		copy(changed, buf[:written])
-		changed = format_header.header_case_write(changed, .Replay_History, header_case)
+		changed       = format_header.header_case_write(changed, .Replay_History, header_case)
 		case_refusal := replay_history_decode(changed, decoded)
 		testing.expect(t, case_refusal != .None, "Replay_History header case was taken")
 	}
+
 	copy(damaged, buf[:written])
 	damaged[0] = 'X'
 	testing.expect_value(t, replay_history_decode(damaged, decoded), Replay_Refusal.Bad_Header)
-	for version in ([]u32{0, format_header.identity(.Replay_History).version - 1, format_header.identity(.Replay_History).version + 1, max(u32)}) {
+
+	for version in ([]u32 { 0, format_header.identity(.Replay_History).version - 1, format_header.identity(.Replay_History).version + 1, max(u32) }) {
 		copy(damaged, buf[:written])
 		byte_order.write_u32_little_endian(damaged, format_header.VERSION_OFFSET, version)
 		testing.expect_value(t, replay_history_decode(damaged, decoded), Replay_Refusal.Bad_Header)
 	}
+
 	testing.expect_value(t, replay_history_decode(buf[:format_header.HEADER_SIZE - 1], decoded), Replay_Refusal.Truncated_Record)
 	testing.expect_value(t, replay_history_decode(buf[:written], decoded), Replay_Refusal.None)
 	testing.expect_value(t, decoded.checkpoint_count, 2)

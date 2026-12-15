@@ -41,6 +41,7 @@ status_ints_has :: proc(items: []int, target: int) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -50,9 +51,10 @@ status_ints_has :: proc(items: []int, target: int) -> bool {
 // <pictures> | <what no test shows> |", the pictures as code spans
 // separated by commas; an item "<n>. <text>" at the start of a line.
 site_demonstrations_read :: proc(content: string) -> (rows: []Site_Demonstration, removals: []Site_Demonstration_Removal, problem: string) {
-	list := rt.arr_make(Site_Demonstration)
+	list         := rt.arr_make(Site_Demonstration)
 	removal_list := rt.arr_make(Site_Demonstration_Removal)
-	section := ""
+	section      := ""
+
 	for line, index in foundation.lines_of_text(content) {
 		if rt.str_has_prefix(line, "## ") {
 			section = line[3:]
@@ -60,8 +62,8 @@ site_demonstrations_read :: proc(content: string) -> (rows: []Site_Demonstration
 		}
 		switch {
 		case section == "The table" && rt.str_has_prefix(line, "| "):
-			cells := site_table_cells(line)
-			number := len(cells) > 0 ? foundation.decimal_digits_value(cells[0]) : -1
+			cells  := site_table_cells(line)
+			number := len(cells) > 0 ?foundation.decimal_digits_value(cells[0]): -1
 			if number < 1 {
 				continue // The head of the table and its line of dashes.
 			}
@@ -69,20 +71,23 @@ site_demonstrations_read :: proc(content: string) -> (rows: []Site_Demonstration
 				return nil, nil, rt.fmt2("{}, line {}: a row of the table has 6 cells: number, property, state, what the test shows, pictures, what no test shows", SITE_DEMONSTRATIONS_FILE, index + 1)
 			}
 			pictures := rt.arr_make(string)
+
 			for part in rt.str_split(cells[4], ",") {
 				name := rt.str_trim(rt.str_trim_space(part), "`")
 				if name != "" {
 					rt.arr_push(&pictures, name)
 				}
 			}
-			rt.arr_push(&list, Site_Demonstration{number = number, state = cells[2], shown = cells[3], pictures = rt.arr_slice(&pictures), missing = cells[5], line = index + 1})
+
+			rt.arr_push(&list, Site_Demonstration {number = number, state = cells[2], shown = cells[3], pictures = rt.arr_slice(&pictures), missing = cells[5], line = index + 1})
 		case rt.str_has_prefix(section, "What removes"):
 			dot := rt.str_index(line, ". ")
 			if dot > 0 && foundation.decimal_digits_value(line[:dot]) > 0 {
-				rt.arr_push(&removal_list, Site_Demonstration_Removal{text = rt.str_trim_space(line[dot + 2:]), line = index + 1})
+				rt.arr_push(&removal_list, Site_Demonstration_Removal {text = rt.str_trim_space(line[dot + 2:]), line = index + 1})
 			}
 		}
 	}
+
 	if list.count == 0 {
 		return nil, nil, SITE_DEMONSTRATIONS_FILE + ": the section \"## The table\" has no row \"| <n> | ...\""
 	}
@@ -95,8 +100,9 @@ site_demonstrations_read :: proc(content: string) -> (rows: []Site_Demonstration
 // <m>" names none: the documents write one property at a time.
 site_property_numbers :: proc(text: string, property_count: int) -> []int {
 	numbers := rt.arr_make(int)
-	lower := rt.str_to_lower(text)
-	for index in 0 ..< len(lower) {
+	lower   := rt.str_to_lower(text)
+
+	for index in 0..<len(lower) {
 		if index > 0 && foundation.is_word_byte(lower[index - 1]) {
 			continue
 		}
@@ -110,9 +116,11 @@ site_property_numbers :: proc(text: string, property_count: int) -> []int {
 			continue
 		}
 		end := start
+
 		for end < len(lower) && lower[end] >= '0' && lower[end] <= '9' {
 			end += 1
 		}
+
 		if end == start || (end < len(lower) && foundation.is_word_byte(lower[end])) {
 			continue
 		}
@@ -121,6 +129,7 @@ site_property_numbers :: proc(text: string, property_count: int) -> []int {
 			rt.arr_push(&numbers, number)
 		}
 	}
+
 	return rt.arr_slice(&numbers)
 }
 
@@ -129,7 +138,7 @@ site_property_numbers :: proc(text: string, property_count: int) -> []int {
 // renderer gives the same ids to the same text. What the renderer lists as
 // not rendered is listed once, by the guide.
 site_document_render :: proc(site: ^Site, source: string) -> (renderer: Site_Renderer, ok: bool) {
-	content := foundation.read_text_file(source) or_return
+	content        := foundation.read_text_file(source) or_return
 	page, is_guide := rt.map_str_get(&site.documents, source)
 	if !is_guide {
 		page = SITE_PAGE
@@ -140,12 +149,12 @@ site_document_render :: proc(site: ^Site, source: string) -> (renderer: Site_Ren
 	renderer = site_renderer_make(site, page, source)
 	site_render_markdown(&renderer, content)
 	site.not_rendered.count = listed
-	site.declaration_spans = declaration_spans
+	site.declaration_spans  = declaration_spans
 	return renderer, true
 }
 
 site_status_add :: proc(site: ^Site) -> bool {
-	path := site_section_page(.Status)
+	path       := site_section_page(.Status)
 	properties := site.principles.properties
 	principles := site_document_render(site, checks.PROPERTIES_FILE) or_return
 	properties_page, _ := rt.map_str_get(&site.documents, checks.PROPERTIES_FILE)
@@ -165,18 +174,21 @@ site_status_add :: proc(site: ^Site) -> bool {
 
 	// The properties.
 	rt.sb_write(&b, "<h2 id=\"properties\">Properties</h2>\n")
-	prop_cols := [2]Site_Column{{"Property", .Prose}, {"Status", .Short}}
-	prop_vals := [2]value_kinds.Value_Kind{.None, .Status}
+	prop_cols        := [2]Site_Column {{"Property", .Prose}, {"Status", .Short}}
+	prop_vals        := [2]value_kinds.Value_Kind {.None, .Status}
 	properties_table := site_table_start(&b, "Properties", prop_cols[:], prop_vals[:])
+
 	for property in properties {
 		heading_id := ""
-		prefix := foundation.join(rt.fmt_int(property.number), ". ")
+		prefix     := foundation.join(rt.fmt_int(property.number), ". ")
+
 		for heading in rt.arr_slice(&principles.headings) {
 			if heading.level == 2 && rt.str_has_prefix(heading.text, prefix) {
 				heading_id = heading.id
 				break
 			}
 		}
+
 		rt.sb_write(&b, "<tr id=\"property-")
 		rt.sb_write_int(&b, property.number)
 		rt.sb_write(&b, "\" data-outline=\"")
@@ -201,6 +213,7 @@ site_status_add :: proc(site: ^Site) -> bool {
 		site_cell(&b, property.status)
 		rt.sb_write(&b, "</tr>\n")
 	}
+
 	site_table_end(&b, properties_table)
 	rt.sb_write(&b, "<p class=\"source\">The status is the column \"Status\" of the summary of the properties.</p>\n")
 	site_source_line(site, &b, checks.PROPERTIES_FILE)
@@ -208,6 +221,7 @@ site_status_add :: proc(site: ^Site) -> bool {
 	// Each property in prose: the promise from its first rule, then the
 	// demonstration. The page states what is not done as plainly as what is.
 	rt.sb_write(&b, "<h2 id=\"each-property\">What each property promises, and what runs today</h2>\n")
+
 	for property in properties {
 		rt.sb_write(&b, "<section class=\"symbol\">\n<h3 id=\"state-")
 		rt.sb_write_int(&b, property.number)
@@ -219,6 +233,7 @@ site_status_add :: proc(site: ^Site) -> bool {
 		site_inline(&b, property.sentence)
 		rt.sb_write(&b, "</p>\n")
 		found := false
+
 		for row in demonstrations {
 			if row.number != property.number {
 				continue
@@ -231,6 +246,7 @@ site_status_add :: proc(site: ^Site) -> bool {
 			rt.sb_write(&b, "</p>\n")
 			if len(row.pictures) > 0 {
 				rt.sb_write(&b, "<p><strong>Pictures of the test:</strong> ")
+
 				for picture, index in row.pictures {
 					if index > 0 {
 						rt.sb_write(&b, ", ")
@@ -241,6 +257,7 @@ site_status_add :: proc(site: ^Site) -> bool {
 					foundation.html_escape(&b, picture)
 					rt.sb_write(&b, "</code></a>")
 				}
+
 				rt.sb_write(&b, "</p>\n")
 			}
 			rt.sb_write(&b, "<p><strong>Not done.</strong> ")
@@ -250,6 +267,7 @@ site_status_add :: proc(site: ^Site) -> bool {
 				site_inline(&b, row.missing)
 			}
 			rt.sb_write(&b, "</p>\n")
+
 			for removal in removals {
 				if status_ints_has(site_property_numbers(removal.text, len(properties)), property.number) {
 					rt.sb_write(&b, "<p><strong>What would complete it.</strong> ")
@@ -257,15 +275,18 @@ site_status_add :: proc(site: ^Site) -> bool {
 					rt.sb_write(&b, "</p>\n")
 				}
 			}
+
 			rt.sb_write(&b, "<p class=\"source\"><a href=\"")
 			rt.sb_write(&b, site_line_address(site, SITE_DEMONSTRATIONS_FILE, row.line))
 			rt.sb_write(&b, "\">The row of the property</a> in the table of the demonstrations.</p>\n")
 		}
+
 		if !found {
 			rt.sb_write(&b, "<p class=\"missing\">No demonstration is recorded for this property.</p>\n")
 		}
 		rt.sb_write(&b, "</section>\n")
 	}
+
 	site_source_line(site, &b, checks.PROPERTIES_FILE, SITE_DEMONSTRATIONS_FILE)
 
 	// The planned work is not on this page: it has its own, from its own file.
@@ -273,6 +294,6 @@ site_status_add :: proc(site: ^Site) -> bool {
 	site_roadmap_link_line(site, &b, path)
 
 	description := rt.fmt2("The state of each of the {} properties of {}: what it promises, what the machine test shows of it, and what is not done.", len(properties), SITE_SYSTEM_NAME)
-	site_page_add(site, Site_Page{path = path, title = "Status", description = site_description_cut(description), section = .Status, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = site_sources(checks.PROPERTIES_FILE, SITE_DEMONSTRATIONS_FILE), layout = .Documentation})
+	site_page_add(site, Site_Page {path = path, title = "Status", description = site_description_cut(description), section = .Status, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = site_sources(checks.PROPERTIES_FILE, SITE_DEMONSTRATIONS_FILE), layout = .Documentation})
 	return true
 }

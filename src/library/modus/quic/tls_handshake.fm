@@ -94,17 +94,17 @@ CERTIFICATE_TYPE_RAW_PUBLIC_KEY :: 2
 // ClientHello (missing_extension). A client with a key of its own writes `Client_Certificate_Type`
 // too, after `Server_Certificate_Type`; a server that asks for the key of the client requires it.
 Extension :: enum u16 {
-	Server_Name             = 0, // `server_name` (RFC 6066). A server takes it in a ClientHello and does not read it: a key is pinned, not a name. A client does not send it.
-	Supported_Groups        = 10, // `supported_groups` (RFC 8446, section 4.2.7): the groups of the key exchange. The list of a ClientHello must hold `TLS_GROUP_X25519`. A client takes it in EncryptedExtensions, where a server names the groups that it prefers, and does not read it.
+	Server_Name      = 0, // `server_name` (RFC 6066). A server takes it in a ClientHello and does not read it: a key is pinned, not a name. A client does not send it.
+	Supported_Groups = 10, // `supported_groups` (RFC 8446, section 4.2.7): the groups of the key exchange. The list of a ClientHello must hold `TLS_GROUP_X25519`. A client takes it in EncryptedExtensions, where a server names the groups that it prefers, and does not read it.
 	Signature_Algorithms    = 13, // `signature_algorithms` (RFC 8446, section 4.2.3): the signature schemes that a side verifies: the client in a ClientHello, the server in a CertificateRequest. The list must hold `TLS_SIGNATURE_ED25519`.
 	Application_Protocol    = 16, // `application_layer_protocol_negotiation`, ALPN (RFC 7301): the protocol names of the client in a ClientHello, the one chosen name in EncryptedExtensions. QUIC requires it (RFC 9001, section 8.1).
 	Client_Certificate_Type = 19, // `client_certificate_type` (RFC 7250): the certificate types that the client can send, in a ClientHello; the one chosen type in EncryptedExtensions. Both must be `CERTIFICATE_TYPE_RAW_PUBLIC_KEY`. A server that does not ask for the key of the client does not read it.
 	Server_Certificate_Type = 20, // `server_certificate_type` (RFC 7250): the certificate types that the client takes in a ClientHello, the one chosen type in EncryptedExtensions. Both must be `CERTIFICATE_TYPE_RAW_PUBLIC_KEY`.
-	Pre_Shared_Key          = 41, // `pre_shared_key` (RFC 8446, section 4.2.11). A server takes it in a ClientHello and does not read it: no session is resumed, and the handshake is always a full one.
-	Early_Data              = 42, // `early_data` (RFC 8446, section 4.2.10). A server takes it in a ClientHello and does not read it: no 0-RTT data is accepted.
-	Supported_Versions      = 43, // `supported_versions` (RFC 8446, section 4.2.1): the versions of the client in a ClientHello, the one selected version in a ServerHello. Both must be `TLS_VERSION_1_3`.
-	Psk_Key_Exchange_Modes  = 45, // `psk_key_exchange_modes` (RFC 8446, section 4.2.9). A server takes it in a ClientHello and does not read it.
-	Key_Share               = 51, // `key_share` (RFC 8446, section 4.2.8): the public keys of the exchange. The list of a ClientHello must hold one X25519 key of 32 bytes; a ServerHello holds the X25519 key of the server.
+	Pre_Shared_Key     = 41, // `pre_shared_key` (RFC 8446, section 4.2.11). A server takes it in a ClientHello and does not read it: no session is resumed, and the handshake is always a full one.
+	Early_Data         = 42, // `early_data` (RFC 8446, section 4.2.10). A server takes it in a ClientHello and does not read it: no 0-RTT data is accepted.
+	Supported_Versions = 43, // `supported_versions` (RFC 8446, section 4.2.1): the versions of the client in a ClientHello, the one selected version in a ServerHello. Both must be `TLS_VERSION_1_3`.
+	Psk_Key_Exchange_Modes = 45, // `psk_key_exchange_modes` (RFC 8446, section 4.2.9). A server takes it in a ClientHello and does not read it.
+	Key_Share = 51, // `key_share` (RFC 8446, section 4.2.8): the public keys of the exchange. The list of a ClientHello must hold one X25519 key of 32 bytes; a ServerHello holds the X25519 key of the server.
 	Quic_Transport_Parameters = 57, // `quic_transport_parameters` (RFC 9001, section 8.2): the transport parameters of the side, in a ClientHello and in EncryptedExtensions. The handshake checks their form and keeps the bytes for the transport.
 }
 
@@ -113,12 +113,12 @@ Extension :: enum u16 {
 // 7250 for the certificate types). A known extension outside the set of its message is refused
 // with illegal_parameter. One inside the set that the client did not offer is refused with
 // unsupported_extension.
-EXTENSIONS_OF_A_SERVER_HELLO :: bit_set[Extension]{.Pre_Shared_Key, .Supported_Versions, .Key_Share}
-EXTENSIONS_OF_ENCRYPTED_EXTENSIONS :: bit_set[Extension]{.Server_Name, .Supported_Groups, .Application_Protocol, .Client_Certificate_Type, .Server_Certificate_Type, .Early_Data, .Quic_Transport_Parameters}
+EXTENSIONS_OF_A_SERVER_HELLO :: bit_set[Extension] {.Pre_Shared_Key, .Supported_Versions, .Key_Share}
+EXTENSIONS_OF_ENCRYPTED_EXTENSIONS :: bit_set[Extension] {.Server_Name, .Supported_Groups, .Application_Protocol, .Client_Certificate_Type, .Server_Certificate_Type, .Early_Data, .Quic_Transport_Parameters}
 // The known extensions that the standard specifies for a CertificateRequest: of the members of
 // `Extension`, `signature_algorithms` only. The other ones that the standard specifies there are
 // not members, and a client skips them (RFC 8446, section 4.3.2).
-EXTENSIONS_OF_A_CERTIFICATE_REQUEST :: bit_set[Extension]{.Signature_Algorithms}
+EXTENSIONS_OF_A_CERTIFICATE_REQUEST :: bit_set[Extension] {.Signature_Algorithms}
 
 // The types of the handshake messages of TLS 1.3 that this handshake names (RFC 8446, section 4).
 //
@@ -131,11 +131,11 @@ Handshake_Message :: enum u8 {
 	Server_Hello         = 2, // ServerHello (section 4.1.3): the choice of the server and its key share, at the Initial level. A ServerHello with the Random of a HelloRetryRequest is refused.
 	New_Session_Ticket   = 4, // NewSessionTicket (section 4.6.1). A server of this handshake sends none. A client that is connected takes one at the Application level and drops it: no session is resumed.
 	Encrypted_Extensions = 8, // EncryptedExtensions (section 4.3.1): ALPN, the certificate types and the transport parameters of the server, at the Handshake level.
-	Certificate          = 11, // Certificate (section 4.4.2): one entry, the raw public key of its sender, at the Handshake level: from the server, then from the client when the server asked for it.
-	Certificate_Request  = 13, // CertificateRequest (section 4.3.2): the server asks for the key of the client, after EncryptedExtensions. A client with no key of its own refuses it.
-	Certificate_Verify   = 15, // CertificateVerify (section 4.4.3): the Ed25519 signature of its sender over the transcript, at the Handshake level.
-	Finished             = 20, // Finished (section 4.4.4): the HMAC of the transcript, from the server then from the client, at the Handshake level.
-	Key_Update           = 24, // KeyUpdate (section 4.6.3). QUIC forbids it (RFC 9001, section 6): it always fails with unexpected_message.
+	Certificate         = 11, // Certificate (section 4.4.2): one entry, the raw public key of its sender, at the Handshake level: from the server, then from the client when the server asked for it.
+	Certificate_Request = 13, // CertificateRequest (section 4.3.2): the server asks for the key of the client, after EncryptedExtensions. A client with no key of its own refuses it.
+	Certificate_Verify  = 15, // CertificateVerify (section 4.4.3): the Ed25519 signature of its sender over the transcript, at the Handshake level.
+	Finished   = 20, // Finished (section 4.4.4): the HMAC of the transcript, from the server then from the client, at the Handshake level.
+	Key_Update = 24, // KeyUpdate (section 4.6.3). QUIC forbids it (RFC 9001, section 6): it always fails with unexpected_message.
 }
 
 // The alerts of TLS that this handshake gives: the reason of a failure, as one byte (RFC 8446, section 6).
@@ -147,21 +147,21 @@ Handshake_Message :: enum u8 {
 //
 // A handshake that failed stays failed: each later `tls_receive` gives the same alert.
 Alert :: enum u8 {
-	None                     = 0, // No failure. The value 0 is close_notify in TLS, which QUIC does not use.
-	Unexpected_Message       = 10, // unexpected_message: a message of a type that the state does not wait for, or at the wrong encryption level; bytes at a level that the handshake left; more bytes than a level buffers.
-	Handshake_Failure        = 40, // handshake_failure: the two sides share no parameters. A ClientHello with neither cipher suite, without X25519, without ed25519 or without an X25519 key share; at a client, a HelloRetryRequest.
-	Bad_Certificate          = 42, // bad_certificate: the key of the server is not the pinned key. `Tls_Handshake.refused_server_public_key` holds the key that came.
-	Unsupported_Certificate  = 43, // unsupported_certificate: a side did not offer the raw public key type where it is needed, the other side did not answer with it, or the entry of a Certificate is not an Ed25519 SubjectPublicKeyInfo of 44 bytes.
-	Illegal_Parameter        = 47, // illegal_parameter: a field that is well formed and has a wrong value: an extension that comes two times, a session identifier that is not empty (in a ClientHello the transport closes with PROTOCOL_VIOLATION instead), a compression method, a key share of another size or of small order, a ServerHello that selects what was not offered, transport parameters over `TRANSPORT_PARAMETERS_LIMIT`, a CertificateRequest with a request context.
-	Access_Denied            = 49, // access_denied: the server asked for the key of the client, the client proved it, and the procedure of the caller of the server refused it. `Tls_Handshake.refused_client_public_key` holds that key.
-	Decode_Error             = 50, // decode_error: a message that is malformed: a length that passes its bytes, bytes left after the last field, a list of a wrong size, a message over 4096 bytes, more than `EXTENSION_TYPES_LIMIT` extensions.
-	Decrypt_Error            = 51, // decrypt_error: the signature of CertificateVerify or the verify_data of a Finished does not verify.
-	Protocol_Version         = 70, // protocol_version: a ClientHello whose `legacy_version` is not 0x0303, or whose `supported_versions` does not hold TLS 1.3.
-	Internal_Error           = 80, // internal_error: this side failed by itself: a configuration that `tls_start` refuses, a random seed that is too weak, a refusal of the module, a buffer of the handshake that is full.
-	Missing_Extension        = 109, // missing_extension: a required extension is absent from a ClientHello, a ServerHello, EncryptedExtensions or a CertificateRequest.
-	Unsupported_Extension    = 110, // unsupported_extension: a ServerHello or EncryptedExtensions holds an extension that the client did not offer.
-	Certificate_Required     = 116, // certificate_required: the server asks for the key of the client, and the ClientHello offers no `client_certificate_type`, or the Certificate of the client has no entry.
-	No_Application_Protocol  = 120, // no_application_protocol: the ClientHello does not name the protocol of the server, or EncryptedExtensions names none (RFC 9001, section 8.1).
+	None = 0, // No failure. The value 0 is close_notify in TLS, which QUIC does not use.
+	Unexpected_Message      = 10, // unexpected_message: a message of a type that the state does not wait for, or at the wrong encryption level; bytes at a level that the handshake left; more bytes than a level buffers.
+	Handshake_Failure       = 40, // handshake_failure: the two sides share no parameters. A ClientHello with neither cipher suite, without X25519, without ed25519 or without an X25519 key share; at a client, a HelloRetryRequest.
+	Bad_Certificate         = 42, // bad_certificate: the key of the server is not the pinned key. `Tls_Handshake.refused_server_public_key` holds the key that came.
+	Unsupported_Certificate = 43, // unsupported_certificate: a side did not offer the raw public key type where it is needed, the other side did not answer with it, or the entry of a Certificate is not an Ed25519 SubjectPublicKeyInfo of 44 bytes.
+	Illegal_Parameter       = 47, // illegal_parameter: a field that is well formed and has a wrong value: an extension that comes two times, a session identifier that is not empty (in a ClientHello the transport closes with PROTOCOL_VIOLATION instead), a compression method, a key share of another size or of small order, a ServerHello that selects what was not offered, transport parameters over `TRANSPORT_PARAMETERS_LIMIT`, a CertificateRequest with a request context.
+	Access_Denied     = 49, // access_denied: the server asked for the key of the client, the client proved it, and the procedure of the caller of the server refused it. `Tls_Handshake.refused_client_public_key` holds that key.
+	Decode_Error      = 50, // decode_error: a message that is malformed: a length that passes its bytes, bytes left after the last field, a list of a wrong size, a message over 4096 bytes, more than `EXTENSION_TYPES_LIMIT` extensions.
+	Decrypt_Error     = 51, // decrypt_error: the signature of CertificateVerify or the verify_data of a Finished does not verify.
+	Protocol_Version  = 70, // protocol_version: a ClientHello whose `legacy_version` is not 0x0303, or whose `supported_versions` does not hold TLS 1.3.
+	Internal_Error    = 80, // internal_error: this side failed by itself: a configuration that `tls_start` refuses, a random seed that is too weak, a refusal of the module, a buffer of the handshake that is full.
+	Missing_Extension = 109, // missing_extension: a required extension is absent from a ClientHello, a ServerHello, EncryptedExtensions or a CertificateRequest.
+	Unsupported_Extension   = 110, // unsupported_extension: a ServerHello or EncryptedExtensions holds an extension that the client did not offer.
+	Certificate_Required    = 116, // certificate_required: the server asks for the key of the client, and the ClientHello offers no `client_certificate_type`, or the Certificate of the client has no entry.
+	No_Application_Protocol = 120, // no_application_protocol: the ClientHello does not name the protocol of the server, or EncryptedExtensions names none (RFC 9001, section 8.1).
 }
 
 // An encryption level of QUIC: Initial, Handshake or Application.
@@ -286,7 +286,7 @@ PUBLIC_KEY_INFORMATION_SIZE :: 12 + ED25519_KEY_SIZE
 // entry of another size or with another prefix fails with unsupported_certificate. So a key of
 // another algorithm, or the same key in another valid encoding, is refused.
 @(rodata)
-ED25519_PUBLIC_KEY_INFORMATION_PREFIX := [12]u8{0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00}
+ED25519_PUBLIC_KEY_INFORMATION_PREFIX := [12]u8 {0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00}
 
 // The Random of a HelloRetryRequest: the SHA-256 hash of the text "HelloRetryRequest" (RFC 8446, section 4.1.3).
 //
@@ -295,7 +295,7 @@ ED25519_PUBLIC_KEY_INFORMATION_PREFIX := [12]u8{0x30, 0x2a, 0x30, 0x05, 0x06, 0x
 // to give: it compares the Random of each ServerHello with this constant, and fails with
 // handshake_failure when they are equal. A server of this handshake never sends one.
 @(rodata)
-HELLO_RETRY_REQUEST_RANDOM := [32]u8{0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c}
+HELLO_RETRY_REQUEST_RANDOM := [32]u8 {0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c}
 
 // The context string of the signature of a server in CertificateVerify (RFC 8446, section 4.4.3).
 //
@@ -331,40 +331,40 @@ Client_Key_Check :: #type proc "contextless" (key: ^[ED25519_KEY_SIZE]u8) -> boo
 // and `client_key_check` when it asks for the key of each client.
 Tls_Configuration :: struct {
 	// The side of this handshake.
-	role:                       Tls_Role,
+	role: Tls_Role,
 	// The one protocol name of ALPN, for example "modus-remote-call". A client offers this name alone.
 	// A server accepts a ClientHello only when its list holds this name, and answers with it.
-	application_protocol:       [APPLICATION_PROTOCOL_LIMIT]u8,
+	application_protocol: [APPLICATION_PROTOCOL_LIMIT]u8,
 	// The bytes of the name: 1 to `APPLICATION_PROTOCOL_LIMIT`.
 	application_protocol_length: int,
 	// The transport parameters of this side, encoded by the transport (`transport_parameters_write`;
 	// RFC 9000, section 18). The handshake sends the bytes as they are.
-	transport_parameters:       [TRANSPORT_PARAMETERS_LIMIT]u8,
+	transport_parameters: [TRANSPORT_PARAMETERS_LIMIT]u8,
 	// The bytes of the parameters: 0 to `TRANSPORT_PARAMETERS_LIMIT`.
 	transport_parameters_length: int,
 	// The server: its Ed25519 private key, 32 bytes. Its process holds it; it never leaves the memory
 	// of the process. The handshake erases its copy when it fails and when its secrets are erased
 	// (`tls_handshake_erase_secrets`). A client leaves it at zero.
-	server_private_key:         [ED25519_KEY_SIZE]u8,
+	server_private_key: [ED25519_KEY_SIZE]u8,
 	// The client: the [pinned key](term:pinned-key), the Ed25519 public key of the server that it
 	// accepts, and no other. Its caller gives it. 32 zero bytes mean that no key was pinned:
 	// `tls_start` refuses them. A server leaves it at zero: it computes its public key from its
 	// private key.
-	server_public_key:          [ED25519_KEY_SIZE]u8,
+	server_public_key: [ED25519_KEY_SIZE]u8,
 	// The client: its own Ed25519 private key, 32 bytes, which proves it to a server that asks. 32 zero
 	// bytes mean that the client has no key: it offers no `client_certificate_type`, and it refuses a
 	// CertificateRequest. The handshake erases its copy with the other secrets. A server leaves it at
 	// zero.
-	client_private_key:         [ED25519_KEY_SIZE]u8,
+	client_private_key: [ED25519_KEY_SIZE]u8,
 	// The server: the procedure that allows or refuses the proven key of a client. nil: the server
 	// asks for no key of a client. Not nil: it sends a CertificateRequest, refuses a client that offers
 	// no raw public key (certificate_required), and calls the procedure after the signature of the
 	// client verified. A client leaves it nil.
-	client_key_check:           Client_Key_Check,
+	client_key_check: Client_Key_Check,
 	// The least [seed strength](term:seed-strength) of the random generator that the caller accepts for
 	// the key share and the random values (`random.fill_for_a_key`). QUIC asks for `Processor` at
 	// least: `tls_start` refuses a lower value, the zero value too.
-	least_seed_strength:        random.Seed_Strength,
+	least_seed_strength: random.Seed_Strength,
 }
 
 // The handshake bytes of one encryption level in one direction, with their count.
@@ -432,82 +432,82 @@ Level_Bytes :: struct {
 Tls_Handshake :: struct {
 	// The copy of the configuration that `tls_start` made. It holds the copy of the private key of a
 	// server.
-	configuration:                 Tls_Configuration,
+	configuration: Tls_Configuration,
 	// The procedures of the module `cryptography`. The record that it points to must live as long as
 	// the handshake.
-	cryptography:                  ^Cryptography,
+	cryptography: ^Cryptography,
 	// The random generator of the process: the source of the Random of each Hello and of the X25519
 	// private key.
-	generator:                     ^random.Generator,
+	generator: ^random.Generator,
 	// The state of the handshake. The transport reads it: `Connected` is the end of the handshake of
 	// TLS, `Failed` its failure.
-	state:                         Tls_State,
+	state: Tls_State,
 	// The alert of a failure; `None` while the handshake did not fail. QUIC closes with
 	// `CRYPTO_ERROR_BASE` + alert.
-	alert:                         Alert,
+	alert: Alert,
 	// The cipher suite of the connection: the server chooses it when it reads the ClientHello, the
 	// client learns it from the ServerHello. It has a meaning from `handshake_keys_ready`.
-	suite:                         Cipher_Suite,
+	suite: Cipher_Suite,
 	// The private key of the key share of this side: 32 random bytes. It is erased as soon as the
 	// shared secret is made.
-	x25519_private_key:            [32]u8,
+	x25519_private_key: [32]u8,
 	// The public key of the key share: the product of the private key and the base point. It goes in
 	// the `key_share` of the Hello message of this side.
-	x25519_public_key:             [32]u8,
+	x25519_public_key: [32]u8,
 	// A client: the Random of its ClientHello. A server does not use it: the Random of the client is in
 	// the transcript only.
-	client_random:                 [32]u8,
+	client_random: [32]u8,
 	// The secrets of the key schedule.
-	schedule:                      Key_Schedule,
+	schedule: Key_Schedule,
 	// The handshake messages of both sides, each with its header, in the order of the handshake.
-	transcript:                    [TRANSCRIPT_LIMIT]u8,
+	transcript: [TRANSCRIPT_LIMIT]u8,
 	// The bytes of the transcript: 0 to `TRANSCRIPT_LIMIT`.
-	transcript_length:             int,
+	transcript_length: int,
 	// For each level: the bytes of the peer that do not make a whole message yet. A whole message
 	// leaves the buffer as soon as it is read.
-	received:                      [Encryption_Level]Level_Bytes,
+	received: [Encryption_Level]Level_Bytes,
 	// For each level: the bytes of this side that the transport sends in CRYPTO frames
 	// (`tls_bytes_to_send`, `tls_bytes_sent`).
-	to_send:                       [Encryption_Level]Level_Bytes,
+	to_send: [Encryption_Level]Level_Bytes,
 	// The `quic_transport_parameters` of the peer, as bytes whose form was checked. The transport
 	// decodes them with `transport_parameters_read`. A server has them after the ClientHello, a client
 	// after EncryptedExtensions.
-	peer_transport_parameters:     [TRANSPORT_PARAMETERS_LIMIT]u8,
+	peer_transport_parameters: [TRANSPORT_PARAMETERS_LIMIT]u8,
 	// The bytes of those parameters: 0 to `TRANSPORT_PARAMETERS_LIMIT`.
 	peer_transport_parameters_length: int,
 	// The server: its own Ed25519 public key, which `tls_start` computes from its private key. The
 	// client: the key of the Certificate of the server, once it equals the pinned key.
-	server_public_key:             [ED25519_KEY_SIZE]u8,
+	server_public_key: [ED25519_KEY_SIZE]u8,
 	// The client: the key that a server presented and that is not the pinned key (alert
 	// bad_certificate). It is a public value: the caller says which key came, so that a reader sees a
 	// stale pin at once. All zeros when no key was refused.
-	refused_server_public_key:     [ED25519_KEY_SIZE]u8,
+	refused_server_public_key: [ED25519_KEY_SIZE]u8,
 	// The client: its own Ed25519 public key, which `tls_start` computes from its private key; all
 	// zeros for a client with no key. The server: the key of the Certificate of the client; it is
 	// proven and allowed once the state is `Server_Waits_For_Finished` or later. All zeros when the
 	// server asks for no key.
-	client_public_key:             [ED25519_KEY_SIZE]u8,
+	client_public_key: [ED25519_KEY_SIZE]u8,
 	// The server: the proven key of a client that `client_key_check` refused (alert access_denied).
 	// It is a public value, for the line of the log of the caller. All zeros when no key was refused.
-	refused_client_public_key:     [ED25519_KEY_SIZE]u8,
+	refused_client_public_key: [ED25519_KEY_SIZE]u8,
 	// The client: the server sent a CertificateRequest, so the client sends its Certificate and its
 	// CertificateVerify before its Finished.
-	client_key_requested:          bool,
+	client_key_requested: bool,
 	// The client: EncryptedExtensions answered `client_certificate_type` with the raw public key, so
 	// a CertificateRequest asks for a raw public key and not for an X.509 certificate.
-	client_key_type_agreed:        bool,
+	client_key_type_agreed: bool,
 	// The two handshake traffic secrets exist: `tls_packet_keys` gives the keys of the Handshake level.
 	// It is false again once the secrets are erased.
-	handshake_keys_ready:          bool,
+	handshake_keys_ready: bool,
 	// The two application traffic secrets exist: `tls_packet_keys` gives the 1-RTT keys. A server has
 	// them after it wrote its Finished, a client after it wrote its own. It is false again once the
 	// secrets are erased.
-	application_keys_ready:        bool,
+	application_keys_ready: bool,
 	// The failure is a PROTOCOL_VIOLATION of QUIC, not an alert of TLS: the transport reads this field
 	// after a failure, and closes with that code. Two faults set it: bytes of the peer at a level
 	// after the keys of the next level were in use (RFC 9001, section 4.1.3), and a ClientHello with
 	// a session identifier, which asks for the compatibility mode of TLS (RFC 9001, section 8.4).
-	protocol_violation:            bool,
+	protocol_violation: bool,
 }
 
 // tls_receive_level gives the encryption level at which the peer sends its next message in a state.
@@ -573,7 +573,7 @@ tls_fail :: proc "contextless" (handshake: ^Tls_Handshake, error: ^errors.Error_
 //
 // It is safe to call it two times, and on a handshake that never started.
 tls_handshake_erase_secrets :: proc "contextless" (handshake: ^Tls_Handshake) {
-	handshake.handshake_keys_ready = false
+	handshake.handshake_keys_ready   = false
 	handshake.application_keys_ready = false
 	secret_erase(&handshake.x25519_private_key, size_of(handshake.x25519_private_key))
 	secret_erase(&handshake.schedule, size_of(handshake.schedule))
@@ -604,9 +604,11 @@ read_integer :: proc "contextless" (reader: ^Reader, size: int) -> int {
 		return 0
 	}
 	value := 0
-	for index in 0 ..< size {
+
+	for index in 0..<size {
 		value = value << 8 | int(reader.bytes[reader.position + index])
 	}
+
 	reader.position += size
 	return value
 }
@@ -664,9 +666,11 @@ write_integer :: proc "contextless" (writer: ^Writer, value: int, size: int) {
 		writer.failed = true
 		return
 	}
-	for index in 0 ..< size {
+
+	for index in 0..<size {
 		writer.bytes[writer.position + index] = u8(value >> (8 * uint(size - 1 - index)))
 	}
+
 	writer.position += size
 }
 
@@ -707,7 +711,8 @@ vector_end :: proc "contextless" (writer: ^Writer, place: int, length_size: int)
 		writer.failed = true
 		return
 	}
-	for index in 0 ..< length_size {
+
+	for index in 0..<length_size {
 		writer.bytes[place + index] = u8(length >> (8 * uint(length_size - 1 - index)))
 	}
 }
@@ -752,27 +757,31 @@ Extensions :: struct {
 @(private)
 extensions_read :: proc "contextless" (handshake: ^Tls_Handshake, block: []u8, known: bit_set[Extension], specified: bit_set[Extension], unknown_allowed: bool, extensions: ^Extensions, error: ^errors.Error_Record) -> bool {
 	extensions^ = {}
-	reader := Reader{bytes = block}
+	reader     := Reader {bytes = block}
 	seen: [EXTENSION_TYPES_LIMIT]u16
 	seen_count := 0
+
 	for reader.position < len(block) {
 		start := reader.position
-		type := u16(read_integer(&reader, 2))
-		data := read_vector(&reader, 2)
+		type  := u16(read_integer(&reader, 2))
+		data  := read_vector(&reader, 2)
 		if reader.failed {
 			return tls_fail(handshake, error, .Decode_Error, .Bad_Value, start)
 		}
+
 		for earlier in seen[:seen_count] {
 			if earlier == type {
 				return tls_fail(handshake, error, .Illegal_Parameter, .Bad_Value, start)
 			}
 		}
+
 		if seen_count == EXTENSION_TYPES_LIMIT {
 			return tls_fail(handshake, error, .Decode_Error, .Too_Long, start)
 		}
 		seen[seen_count] = type
-		seen_count += 1
-		known_type := false
+		seen_count      += 1
+		known_type      := false
+
 		for extension in Extension {
 			if u16(extension) == type {
 				known_type = true
@@ -787,13 +796,15 @@ extensions_read :: proc "contextless" (handshake: ^Tls_Handshake, block: []u8, k
 					return tls_fail(handshake, error, .Unsupported_Extension, .Unsupported, start)
 				}
 				extensions.data[extension] = data
-				extensions.present += {extension}
+				extensions.present        += {extension}
 			}
 		}
+
 		if !known_type && !unknown_allowed {
 			return tls_fail(handshake, error, .Unsupported_Extension, .Unsupported, start)
 		}
 	}
+
 	return true
 }
 
@@ -812,17 +823,19 @@ extensions_read :: proc "contextless" (handshake: ^Tls_Handshake, block: []u8, k
 // alert of that extension.
 @(private)
 list_has :: proc "contextless" (data: []u8, length_size: int, value_size: int, value: int) -> (has: bool, ok: bool) {
-	reader := Reader{bytes = data}
-	list := read_vector(&reader, length_size)
+	reader := Reader {bytes = data}
+	list   := read_vector(&reader, length_size)
 	if !read_done(&reader) || len(list) == 0 || len(list) % value_size != 0 {
 		return false, false
 	}
-	items := Reader{bytes = list}
+	items := Reader {bytes = list}
+
 	for items.position < len(list) {
 		if read_integer(&items, value_size) == value {
 			has = true
 		}
 	}
+
 	return has, true
 }
 
@@ -895,9 +908,9 @@ key_share_make :: proc "contextless" (handshake: ^Tls_Handshake, error: ^errors.
 		return false
 	}
 	base_point: [32]u8
-	base_point[0] = 9
+	base_point[0]  = 9
 	scalar, point := string(handshake.x25519_private_key[:]), string(base_point[:])
-	result := handshake.x25519_public_key[:]
+	result        := handshake.x25519_public_key[:]
 	if crypto_outcome, crypto_count := handshake.cryptography.x25519(&scalar, &point, &result, error); crypto_outcome != .Succeeded || crypto_count != 32 {
 		return tls_fail(handshake, error, .Internal_Error, .Refused, argument = 0)
 	}
@@ -927,7 +940,7 @@ shared_secret_and_handshake_keys :: proc "contextless" (handshake: ^Tls_Handshak
 	shared: [32]u8
 	defer secret_erase(&shared, size_of(shared))
 	scalar, point := string(handshake.x25519_private_key[:]), string(peer_key_share)
-	result := shared[:]
+	result        := shared[:]
 	if crypto_outcome, crypto_count := handshake.cryptography.x25519(&scalar, &point, &result, error); crypto_outcome != .Succeeded || crypto_count != 32 {
 		return tls_fail(handshake, error, .Illegal_Parameter, .Bad_Value)
 	}
@@ -991,7 +1004,7 @@ tls_start :: proc "contextless" (handshake: ^Tls_Handshake, configuration: ^Tls_
 	}
 	// A client with no pinned key (32 zeros, a point of small order) could
 	// never verify a server: it is refused here, with its own reason.
-	if configuration.role == .Client && configuration.server_public_key == ([ED25519_KEY_SIZE]u8{}) {
+	if configuration.role == .Client && configuration.server_public_key == ([ED25519_KEY_SIZE]u8 {}) {
 		return tls_fail(handshake, error, .Internal_Error, .Empty, 0, 2)
 	}
 	if configuration.application_protocol_length < 1 || configuration.application_protocol_length > APPLICATION_PROTOCOL_LIMIT {
@@ -1010,7 +1023,7 @@ tls_start :: proc "contextless" (handshake: ^Tls_Handshake, configuration: ^Tls_
 		handshake.state = .Server_Waits_For_Client_Hello
 		return true
 	}
-	client_has_key := configuration.client_private_key != ([ED25519_KEY_SIZE]u8{})
+	client_has_key := configuration.client_private_key != ([ED25519_KEY_SIZE]u8 {})
 	if client_has_key {
 		// The public key that the Certificate of the client carries, when a
 		// server asks for it.
@@ -1029,7 +1042,7 @@ tls_start :: proc "contextless" (handshake: ^Tls_Handshake, configuration: ^Tls_
 		return false
 	}
 	message: [LEVEL_BUFFER_SIZE]u8
-	writer := Writer{bytes = message[:]}
+	writer := Writer {bytes = message[:]}
 	write_integer(&writer, int(Handshake_Message.Client_Hello), 1)
 	body := vector_start(&writer, 3)
 	write_integer(&writer, TLS_LEGACY_VERSION, 2)
@@ -1051,7 +1064,7 @@ tls_start :: proc "contextless" (handshake: ^Tls_Handshake, configuration: ^Tls_
 	write_integer(&writer, 2, 2)
 	write_integer(&writer, TLS_SIGNATURE_ED25519, 2)
 	write_integer(&writer, int(Extension.Key_Share), 2)
-	share := vector_start(&writer, 2)
+	share  := vector_start(&writer, 2)
 	shares := vector_start(&writer, 2)
 	write_integer(&writer, TLS_GROUP_X25519, 2)
 	write_integer(&writer, 32, 2)
@@ -1139,14 +1152,15 @@ write_extension_transport_parameters :: proc "contextless" (writer: ^Writer, con
 //   holds another count than one name when `exactly_one`.
 @(private)
 application_protocol_matches :: proc "contextless" (configuration: ^Tls_Configuration, data: []u8, exactly_one: bool) -> (matches: bool, well_formed: bool) {
-	reader := Reader{bytes = data}
-	list := read_vector(&reader, 2)
+	reader := Reader {bytes = data}
+	list   := read_vector(&reader, 2)
 	if !read_done(&reader) || len(list) == 0 {
 		return false, false
 	}
-	names := Reader{bytes = list}
+	names := Reader {bytes = list}
 	count := 0
-	own := configuration.application_protocol[:configuration.application_protocol_length]
+	own   := configuration.application_protocol[:configuration.application_protocol_length]
+
 	for names.position < len(list) {
 		name := read_vector(&names, 1)
 		if names.failed || len(name) == 0 {
@@ -1157,6 +1171,7 @@ application_protocol_matches :: proc "contextless" (configuration: ^Tls_Configur
 			matches = true
 		}
 	}
+
 	if exactly_one && count != 1 {
 		return false, false
 	}
@@ -1180,6 +1195,7 @@ transport_parameters_take :: proc "contextless" (handshake: ^Tls_Handshake, data
 		return tls_fail(handshake, error, .Illegal_Parameter, .Too_Long, len(data))
 	}
 	position := 0
+
 	for position < len(data) {
 		_, identifier_size, identifier_ok := variable_length_integer_read(data, position)
 		if !identifier_ok {
@@ -1191,6 +1207,7 @@ transport_parameters_take :: proc "contextless" (handshake: ^Tls_Handshake, data
 		}
 		position += identifier_size + length_size + int(length)
 	}
+
 	handshake.peer_transport_parameters_length = copy(handshake.peer_transport_parameters[:], data)
 	return true
 }
@@ -1236,7 +1253,7 @@ transport_parameters_take :: proc "contextless" (handshake: ^Tls_Handshake, data
 // must not treat a peer as known before that state.
 tls_receive :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption_Level, bytes: []u8, error: ^errors.Error_Record) -> bool {
 	if handshake.state == .Failed {
-		return tls_fail(handshake, error, handshake.alert == .None ? Alert.Internal_Error : handshake.alert, .State, 0, 0)
+		return tls_fail(handshake, error, handshake.alert == .None ?Alert.Internal_Error: handshake.alert, .State, 0, 0)
 	}
 	if level > .Application {
 		return tls_fail(handshake, error, .Internal_Error, .Bad_Value, int(level), 2)
@@ -1251,6 +1268,7 @@ tls_receive :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption_
 	}
 	copy(input.bytes[input.length:], bytes)
 	input.length += len(bytes)
+
 	for input.length >= MESSAGE_HEADER_SIZE {
 		length := int(input.bytes[1]) << 16 | int(input.bytes[2]) << 8 | int(input.bytes[3])
 		if length > LEVEL_BUFFER_SIZE - MESSAGE_HEADER_SIZE {
@@ -1273,6 +1291,7 @@ tls_receive :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption_
 			return tls_fail(handshake, error, .Unexpected_Message, .State, rest)
 		}
 	}
+
 	return true
 }
 
@@ -1303,7 +1322,7 @@ message_read :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption
 		level: Encryption_Level,
 		type:  Handshake_Message,
 	}
-	expected := Expected .[
+	expected := Expected.[
 		{.Server_Waits_For_Client_Hello, .Initial, .Client_Hello},
 		{.Client_Waits_For_Server_Hello, .Initial, .Server_Hello},
 		{.Client_Waits_For_Encrypted_Extensions, .Handshake, .Encrypted_Extensions},
@@ -1315,6 +1334,7 @@ message_read :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption
 		{.Server_Waits_For_Client_Certificate_Verify, .Handshake, .Certificate_Verify},
 		{.Server_Waits_For_Finished, .Handshake, .Finished},
 	]
+
 	for item in expected {
 		if item.state == handshake.state && item.level == level && item.type == type {
 			switch handshake.state {
@@ -1343,6 +1363,7 @@ message_read :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption
 			}
 		}
 	}
+
 	// A message of another type, at another level, or after the end: no
 	// session ticket is used, and QUIC forbids KeyUpdate (RFC 9001, section
 	// 6). A ticket of the server after the end is taken and dropped.
@@ -1390,13 +1411,13 @@ message_read :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption
 // the transport erases it when it ends the connection.
 @(private)
 client_hello_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u8, body: []u8, error: ^errors.Error_Record) -> bool {
-	reader := Reader{bytes = body}
+	reader         := Reader {bytes = body}
 	legacy_version := read_integer(&reader, 2)
 	read_bytes(&reader, 32) // The random of the client: in the transcript only.
-	session := read_vector(&reader, 1)
-	suites := read_vector(&reader, 2)
+	session      := read_vector(&reader, 1)
+	suites       := read_vector(&reader, 2)
 	compressions := read_vector(&reader, 1)
-	block := read_vector(&reader, 2)
+	block        := read_vector(&reader, 2)
 	if !read_done(&reader) || len(suites) == 0 || len(suites) % 2 != 0 {
 		return tls_fail(handshake, error, .Decode_Error, .Bad_Value, reader.position)
 	}
@@ -1415,11 +1436,13 @@ client_hello_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u
 	}
 	// The suite: ChaCha20-Poly1305 when the client offers it, else AES.
 	chacha, aes := false, false
+
 	for index := 0; index < len(suites); index += 2 {
-		suite := int(suites[index]) << 8 | int(suites[index + 1])
+		suite   := int(suites[index]) << 8 | int(suites[index + 1])
 		chacha ||= suite == TLS_SUITE_CHACHA20_POLY1305_SHA256
-		aes ||= suite == TLS_SUITE_AES_128_GCM_SHA256
+		aes    ||= suite == TLS_SUITE_AES_128_GCM_SHA256
 	}
+
 	switch {
 	case chacha:
 		handshake.suite = .ChaCha20_Poly1305_Sha256
@@ -1431,24 +1454,24 @@ client_hello_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u
 	extensions: Extensions
 	// Each extension that this side knows may come in a ClientHello; one that
 	// it does not know is skipped.
-	if !extensions_read(handshake, block, ~bit_set[Extension]{}, ~bit_set[Extension]{}, true, &extensions, error) {
+	if !extensions_read(handshake, block, ~bit_set[Extension] {}, ~bit_set[Extension] {}, true, &extensions, error) {
 		return false
 	}
-	required := bit_set[Extension]{.Supported_Versions, .Supported_Groups, .Signature_Algorithms, .Key_Share, .Server_Certificate_Type, .Application_Protocol, .Quic_Transport_Parameters}
+	required := bit_set[Extension] {.Supported_Versions, .Supported_Groups, .Signature_Algorithms, .Key_Share, .Server_Certificate_Type, .Application_Protocol, .Quic_Transport_Parameters}
 	if required - extensions.present != {} {
 		return tls_fail(handshake, error, .Missing_Extension, .Absent, 0)
 	}
 	if has, ok := list_has(extensions.data[.Supported_Versions], 1, 2, TLS_VERSION_1_3); !ok || !has {
-		return tls_fail(handshake, error, ok ? Alert.Protocol_Version : Alert.Decode_Error, ok ? errors.Kind.Unsupported : errors.Kind.Bad_Value)
+		return tls_fail(handshake, error, ok ?Alert.Protocol_Version: Alert.Decode_Error, ok ?errors.Kind.Unsupported: errors.Kind.Bad_Value)
 	}
 	if has, ok := list_has(extensions.data[.Supported_Groups], 2, 2, TLS_GROUP_X25519); !ok || !has {
-		return tls_fail(handshake, error, ok ? Alert.Handshake_Failure : Alert.Decode_Error, ok ? errors.Kind.Unsupported : errors.Kind.Bad_Value)
+		return tls_fail(handshake, error, ok ?Alert.Handshake_Failure: Alert.Decode_Error, ok ?errors.Kind.Unsupported: errors.Kind.Bad_Value)
 	}
 	if has, ok := list_has(extensions.data[.Signature_Algorithms], 2, 2, TLS_SIGNATURE_ED25519); !ok || !has {
-		return tls_fail(handshake, error, ok ? Alert.Handshake_Failure : Alert.Decode_Error, ok ? errors.Kind.Unsupported : errors.Kind.Bad_Value)
+		return tls_fail(handshake, error, ok ?Alert.Handshake_Failure: Alert.Decode_Error, ok ?errors.Kind.Unsupported: errors.Kind.Bad_Value)
 	}
 	if has, ok := list_has(extensions.data[.Server_Certificate_Type], 1, 1, CERTIFICATE_TYPE_RAW_PUBLIC_KEY); !ok || !has {
-		return tls_fail(handshake, error, ok ? Alert.Unsupported_Certificate : Alert.Decode_Error, ok ? errors.Kind.Unsupported : errors.Kind.Bad_Value)
+		return tls_fail(handshake, error, ok ?Alert.Unsupported_Certificate: Alert.Decode_Error, ok ?errors.Kind.Unsupported: errors.Kind.Bad_Value)
 	}
 	if handshake.configuration.client_key_check != nil {
 		// This server asks for the key of each client, as a raw public key:
@@ -1457,23 +1480,24 @@ client_hello_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u
 			return tls_fail(handshake, error, .Certificate_Required, .Absent)
 		}
 		if has, ok := list_has(extensions.data[.Client_Certificate_Type], 1, 1, CERTIFICATE_TYPE_RAW_PUBLIC_KEY); !ok || !has {
-			return tls_fail(handshake, error, ok ? Alert.Unsupported_Certificate : Alert.Decode_Error, ok ? errors.Kind.Unsupported : errors.Kind.Bad_Value)
+			return tls_fail(handshake, error, ok ?Alert.Unsupported_Certificate: Alert.Decode_Error, ok ?errors.Kind.Unsupported: errors.Kind.Bad_Value)
 		}
 	}
 	if matches, ok := application_protocol_matches(&handshake.configuration, extensions.data[.Application_Protocol], false); !ok || !matches {
-		return tls_fail(handshake, error, ok ? Alert.No_Application_Protocol : Alert.Decode_Error, ok ? errors.Kind.Unsupported : errors.Kind.Bad_Value)
+		return tls_fail(handshake, error, ok ?Alert.No_Application_Protocol: Alert.Decode_Error, ok ?errors.Kind.Unsupported: errors.Kind.Bad_Value)
 	}
 	// The key share of X25519 in the list of the client.
 	peer_key_share: []u8
-	shares_reader := Reader{bytes = extensions.data[.Key_Share]}
-	shares := read_vector(&shares_reader, 2)
+	shares_reader := Reader {bytes = extensions.data[.Key_Share]}
+	shares        := read_vector(&shares_reader, 2)
 	if !read_done(&shares_reader) {
 		return tls_fail(handshake, error, .Decode_Error, .Bad_Value)
 	}
-	entries := Reader{bytes = shares}
+	entries := Reader {bytes = shares}
+
 	for entries.position < len(shares) {
 		group := read_integer(&entries, 2)
-		key := read_vector(&entries, 2)
+		key   := read_vector(&entries, 2)
 		if entries.failed {
 			return tls_fail(handshake, error, .Decode_Error, .Bad_Value)
 		}
@@ -1484,6 +1508,7 @@ client_hello_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u
 			peer_key_share = key
 		}
 	}
+
 	if peer_key_share == nil {
 		// A HelloRetryRequest would ask for it: this handshake does not send
 		// one.
@@ -1503,13 +1528,13 @@ client_hello_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u
 	}
 	// ServerHello.
 	hello: [256]u8
-	writer := Writer{bytes = hello[:]}
+	writer := Writer {bytes = hello[:]}
 	write_integer(&writer, int(Handshake_Message.Server_Hello), 1)
 	body_place := vector_start(&writer, 3)
 	write_integer(&writer, TLS_LEGACY_VERSION, 2)
 	write_bytes(&writer, server_random[:])
 	write_integer(&writer, 0, 1) // The empty legacy_session_id of the client, echoed.
-	write_integer(&writer, handshake.suite == .ChaCha20_Poly1305_Sha256 ? TLS_SUITE_CHACHA20_POLY1305_SHA256 : TLS_SUITE_AES_128_GCM_SHA256, 2)
+	write_integer(&writer, handshake.suite == .ChaCha20_Poly1305_Sha256 ?TLS_SUITE_CHACHA20_POLY1305_SHA256: TLS_SUITE_AES_128_GCM_SHA256, 2)
 	write_integer(&writer, 0, 1)
 	server_extensions := vector_start(&writer, 2)
 	write_integer(&writer, int(Extension.Supported_Versions), 2)
@@ -1523,7 +1548,7 @@ client_hello_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u
 	vector_end(&writer, server_extensions, 2)
 	vector_end(&writer, body_place, 3)
 	if writer.failed || !message_send(handshake, .Initial, hello[:writer.position], error) {
-		return writer.failed ? tls_fail(handshake, error, .Internal_Error, .Too_Long, argument = 0) : false
+		return writer.failed ?tls_fail(handshake, error, .Internal_Error, .Too_Long, argument = 0): false
 	}
 	if !shared_secret_and_handshake_keys(handshake, peer_key_share, error) {
 		return false
@@ -1558,9 +1583,9 @@ server_flight_send :: proc "contextless" (handshake: ^Tls_Handshake, error: ^err
 	buffer: [LEVEL_BUFFER_SIZE]u8
 	// EncryptedExtensions: ALPN, the certificate type, the transport
 	// parameters.
-	writer := Writer{bytes = buffer[:]}
+	writer := Writer {bytes = buffer[:]}
 	write_integer(&writer, int(Handshake_Message.Encrypted_Extensions), 1)
-	body := vector_start(&writer, 3)
+	body  := vector_start(&writer, 3)
 	block := vector_start(&writer, 2)
 	write_extension_application_protocol(&writer, &handshake.configuration)
 	write_integer(&writer, int(Extension.Server_Certificate_Type), 2)
@@ -1577,12 +1602,12 @@ server_flight_send :: proc "contextless" (handshake: ^Tls_Handshake, error: ^err
 	vector_end(&writer, block, 2)
 	vector_end(&writer, body, 3)
 	if writer.failed || !message_send(handshake, .Handshake, buffer[:writer.position], error) {
-		return writer.failed ? tls_fail(handshake, error, .Internal_Error, .Too_Long, argument = 0) : false
+		return writer.failed ?tls_fail(handshake, error, .Internal_Error, .Too_Long, argument = 0): false
 	}
 	if asks_for_client_key {
 		// CertificateRequest: an empty request context, and the one signature
 		// scheme that this server verifies (RFC 8446, section 4.3.2).
-		writer = Writer{bytes = buffer[:]}
+		writer = Writer {bytes = buffer[:]}
 		write_integer(&writer, int(Handshake_Message.Certificate_Request), 1)
 		body = vector_start(&writer, 3)
 		write_integer(&writer, 0, 1)
@@ -1594,7 +1619,7 @@ server_flight_send :: proc "contextless" (handshake: ^Tls_Handshake, error: ^err
 		vector_end(&writer, request_block, 2)
 		vector_end(&writer, body, 3)
 		if writer.failed || !message_send(handshake, .Handshake, buffer[:writer.position], error) {
-			return writer.failed ? tls_fail(handshake, error, .Internal_Error, .Too_Long, argument = 0) : false
+			return writer.failed ?tls_fail(handshake, error, .Internal_Error, .Too_Long, argument = 0): false
 		}
 	}
 	// Certificate and CertificateVerify of the server.
@@ -1610,7 +1635,7 @@ server_flight_send :: proc "contextless" (handshake: ^Tls_Handshake, error: ^err
 		return tls_fail(handshake, error, .Internal_Error, .Refused, argument = 0)
 	}
 	handshake.application_keys_ready = true
-	handshake.state = asks_for_client_key ? .Server_Waits_For_Client_Certificate : .Server_Waits_For_Finished
+	handshake.state = asks_for_client_key ? .Server_Waits_For_Client_Certificate: .Server_Waits_For_Finished
 	return true
 }
 
@@ -1631,7 +1656,7 @@ proof_of_key_send :: proc "contextless" (handshake: ^Tls_Handshake, private_key:
 	buffer: [128]u8
 	// Certificate: an empty request context, one entry with the raw public
 	// key and no extension.
-	writer := Writer{bytes = buffer[:]}
+	writer := Writer {bytes = buffer[:]}
 	write_integer(&writer, int(Handshake_Message.Certificate), 1)
 	body := vector_start(&writer, 3)
 	write_integer(&writer, 0, 1)
@@ -1643,7 +1668,7 @@ proof_of_key_send :: proc "contextless" (handshake: ^Tls_Handshake, private_key:
 	vector_end(&writer, list, 3)
 	vector_end(&writer, body, 3)
 	if writer.failed || !message_send(handshake, .Handshake, buffer[:writer.position], error) {
-		return writer.failed ? tls_fail(handshake, error, .Internal_Error, .Too_Long, argument = 0) : false
+		return writer.failed ?tls_fail(handshake, error, .Internal_Error, .Too_Long, argument = 0): false
 	}
 	// CertificateVerify: the signature of the transcript to the Certificate.
 	content: [SIGNATURE_CONTENT_SIZE]u8
@@ -1652,11 +1677,11 @@ proof_of_key_send :: proc "contextless" (handshake: ^Tls_Handshake, private_key:
 	}
 	signature: [ED25519_SIGNATURE_SIZE]u8
 	secret, signed := string(private_key), string(content[:])
-	result := signature[:]
+	result         := signature[:]
 	if crypto_outcome, crypto_count := handshake.cryptography.ed25519_sign(&secret, &signed, &result, error); crypto_outcome != .Succeeded || crypto_count != ED25519_SIGNATURE_SIZE {
 		return tls_fail(handshake, error, .Internal_Error, .Refused, argument = 0)
 	}
-	writer = Writer{bytes = buffer[:]}
+	writer = Writer {bytes = buffer[:]}
 	write_integer(&writer, int(Handshake_Message.Certificate_Verify), 1)
 	body = vector_start(&writer, 3)
 	write_integer(&writer, TLS_SIGNATURE_ED25519, 2)
@@ -1664,7 +1689,7 @@ proof_of_key_send :: proc "contextless" (handshake: ^Tls_Handshake, private_key:
 	write_bytes(&writer, signature[:])
 	vector_end(&writer, body, 3)
 	if writer.failed || !message_send(handshake, .Handshake, buffer[:writer.position], error) {
-		return writer.failed ? tls_fail(handshake, error, .Internal_Error, .Too_Long, argument = 0) : false
+		return writer.failed ?tls_fail(handshake, error, .Internal_Error, .Too_Long, argument = 0): false
 	}
 	return true
 }
@@ -1686,9 +1711,10 @@ SIGNATURE_CONTENT_SIZE :: 64 + len(SERVER_SIGNATURE_CONTEXT) + 1 + HASH_SIZE
 // False, with internal_error, when the hash of the transcript fails.
 @(private)
 signature_content :: proc "contextless" (handshake: ^Tls_Handshake, signature_context: string, content: ^[SIGNATURE_CONTENT_SIZE]u8, error: ^errors.Error_Record) -> bool {
-	for index in 0 ..< 64 {
+	for index in 0..<64 {
 		content[index] = 0x20
 	}
+
 	copy(content[64:], signature_context[:len(SERVER_SIGNATURE_CONTEXT)])
 	content[64 + len(SERVER_SIGNATURE_CONTEXT)] = 0
 	hash: [HASH_SIZE]u8
@@ -1749,9 +1775,11 @@ finished_check :: proc "contextless" (handshake: ^Tls_Handshake, body: []u8, tra
 		return tls_fail(handshake, error, .Internal_Error, .Refused, argument = 0)
 	}
 	difference: u8
-	for index in 0 ..< HASH_SIZE {
+
+	for index in 0..<HASH_SIZE {
 		difference |= expected[index] ~ body[index]
 	}
+
 	if difference != 0 {
 		return tls_fail(handshake, error, .Decrypt_Error, .Not_Authentic)
 	}
@@ -1776,13 +1804,13 @@ finished_check :: proc "contextless" (handshake: ^Tls_Handshake, body: []u8, tra
 // (`shared_secret_and_handshake_keys`), and waits for EncryptedExtensions at the Handshake level.
 @(private)
 server_hello_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u8, body: []u8, error: ^errors.Error_Record) -> bool {
-	reader := Reader{bytes = body}
+	reader         := Reader {bytes = body}
 	legacy_version := read_integer(&reader, 2)
-	server_random := read_bytes(&reader, 32)
-	session := read_vector(&reader, 1)
-	suite := read_integer(&reader, 2)
+	server_random  := read_bytes(&reader, 32)
+	session        := read_vector(&reader, 1)
+	suite       := read_integer(&reader, 2)
 	compression := read_integer(&reader, 1)
-	block := read_vector(&reader, 2)
+	block       := read_vector(&reader, 2)
 	if !read_done(&reader) {
 		return tls_fail(handshake, error, .Decode_Error, .Bad_Value, reader.position)
 	}
@@ -1803,19 +1831,19 @@ server_hello_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u
 		return tls_fail(handshake, error, .Illegal_Parameter, .Bad_Value, suite)
 	}
 	extensions: Extensions
-	if !extensions_read(handshake, block, {.Supported_Versions, .Key_Share}, EXTENSIONS_OF_A_SERVER_HELLO, false, &extensions, error) {
+	if !extensions_read(handshake, block, { .Supported_Versions, .Key_Share }, EXTENSIONS_OF_A_SERVER_HELLO, false, &extensions, error) {
 		return false
 	}
-	if extensions.present != {.Supported_Versions, .Key_Share} {
+	if extensions.present != { .Supported_Versions, .Key_Share } {
 		return tls_fail(handshake, error, .Missing_Extension, .Absent)
 	}
-	versions := Reader{bytes = extensions.data[.Supported_Versions]}
+	versions := Reader {bytes = extensions.data[.Supported_Versions]}
 	if read_integer(&versions, 2) != TLS_VERSION_1_3 || !read_done(&versions) {
 		return tls_fail(handshake, error, .Illegal_Parameter, .Bad_Value)
 	}
-	share := Reader{bytes = extensions.data[.Key_Share]}
+	share := Reader {bytes = extensions.data[.Key_Share]}
 	group := read_integer(&share, 2)
-	key := read_vector(&share, 2)
+	key   := read_vector(&share, 2)
 	if !read_done(&share) || group != TLS_GROUP_X25519 || len(key) != 32 {
 		return tls_fail(handshake, error, .Illegal_Parameter, .Bad_Value)
 	}
@@ -1850,16 +1878,16 @@ server_hello_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u
 // Then it adds the message to the transcript and waits for the Certificate.
 @(private)
 encrypted_extensions_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u8, body: []u8, error: ^errors.Error_Record) -> bool {
-	reader := Reader{bytes = body}
-	block := read_vector(&reader, 2)
+	reader := Reader {bytes = body}
+	block  := read_vector(&reader, 2)
 	if !read_done(&reader) {
 		return tls_fail(handshake, error, .Decode_Error, .Bad_Value)
 	}
 	extensions: Extensions
 	// supported_groups is taken and not read: a server may name there the
 	// groups that it prefers, to a client that offered the extension.
-	offered := bit_set[Extension]{.Application_Protocol, .Server_Certificate_Type, .Quic_Transport_Parameters, .Supported_Groups}
-	if handshake.client_public_key != ([ED25519_KEY_SIZE]u8{}) {
+	offered := bit_set[Extension] {.Application_Protocol, .Server_Certificate_Type, .Quic_Transport_Parameters, .Supported_Groups}
+	if handshake.client_public_key != ([ED25519_KEY_SIZE]u8 {}) {
 		offered += {.Client_Certificate_Type}
 	}
 	if !extensions_read(handshake, block, offered, EXTENSIONS_OF_ENCRYPTED_EXTENSIONS, false, &extensions, error) {
@@ -1878,7 +1906,7 @@ encrypted_extensions_read :: proc "contextless" (handshake: ^Tls_Handshake, mess
 		return tls_fail(handshake, error, .No_Application_Protocol, .Absent)
 	}
 	if matches, ok := application_protocol_matches(&handshake.configuration, extensions.data[.Application_Protocol], true); !ok || !matches {
-		return tls_fail(handshake, error, ok ? Alert.Illegal_Parameter : Alert.Decode_Error, .Bad_Value)
+		return tls_fail(handshake, error, ok ?Alert.Illegal_Parameter: Alert.Decode_Error, .Bad_Value)
 	}
 	if .Server_Certificate_Type not_in extensions.present {
 		// No answer means X.509 (RFC 7250, section 4.2), which this
@@ -1918,13 +1946,13 @@ encrypted_extensions_read :: proc "contextless" (handshake: ^Tls_Handshake, mess
 // server. After the Finished of the server it sends its own Certificate and CertificateVerify.
 @(private)
 certificate_request_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u8, body: []u8, error: ^errors.Error_Record) -> bool {
-	if handshake.client_public_key == ([ED25519_KEY_SIZE]u8{}) || handshake.client_key_requested {
+	if handshake.client_public_key == ([ED25519_KEY_SIZE]u8 {}) || handshake.client_key_requested {
 		return tls_fail(handshake, error, .Unexpected_Message, .State, int(Handshake_Message.Certificate_Request))
 	}
 	if !handshake.client_key_type_agreed {
 		return tls_fail(handshake, error, .Unsupported_Certificate, .Unsupported)
 	}
-	reader := Reader{bytes = body}
+	reader := Reader {bytes = body}
 	request_context := read_vector(&reader, 1)
 	block := read_vector(&reader, 2)
 	if !read_done(&reader) {
@@ -1941,7 +1969,7 @@ certificate_request_read :: proc "contextless" (handshake: ^Tls_Handshake, messa
 		return tls_fail(handshake, error, .Missing_Extension, .Absent)
 	}
 	if has, ok := list_has(extensions.data[.Signature_Algorithms], 2, 2, TLS_SIGNATURE_ED25519); !ok || !has {
-		return tls_fail(handshake, error, ok ? Alert.Handshake_Failure : Alert.Decode_Error, ok ? errors.Kind.Unsupported : errors.Kind.Bad_Value)
+		return tls_fail(handshake, error, ok ?Alert.Handshake_Failure: Alert.Decode_Error, ok ?errors.Kind.Unsupported: errors.Kind.Bad_Value)
 	}
 	if !transcript_add(handshake, message, error) {
 		return false
@@ -1963,7 +1991,7 @@ certificate_request_read :: proc "contextless" (handshake: ^Tls_Handshake, messa
 // the caller refuses with its own alert; `read`, false when the handshake failed here.
 @(private)
 raw_public_key_read :: proc "contextless" (handshake: ^Tls_Handshake, body: []u8, error: ^errors.Error_Record) -> (information: []u8, read: bool) {
-	reader := Reader{bytes = body}
+	reader := Reader {bytes = body}
 	request_context := read_vector(&reader, 1)
 	list := read_vector(&reader, 3)
 	if !read_done(&reader) || len(request_context) != 0 {
@@ -1972,7 +2000,7 @@ raw_public_key_read :: proc "contextless" (handshake: ^Tls_Handshake, body: []u8
 	if len(list) == 0 {
 		return nil, true
 	}
-	entries := Reader{bytes = list}
+	entries    := Reader {bytes = list}
 	information = read_vector(&entries, 3)
 	read_vector(&entries, 2) // The extensions of the entry: none is used.
 	if !read_done(&entries) {
@@ -2077,9 +2105,9 @@ signature_verify :: proc "contextless" (handshake: ^Tls_Handshake, public_key: [
 // signature that does not have 64 bytes.
 @(private)
 signature_scheme_read :: proc "contextless" (handshake: ^Tls_Handshake, body: []u8, error: ^errors.Error_Record) -> (signature: []u8, read: bool) {
-	reader := Reader{bytes = body}
+	reader    := Reader {bytes = body}
 	algorithm := read_integer(&reader, 2)
-	signature = read_vector(&reader, 2)
+	signature  = read_vector(&reader, 2)
 	if !read_done(&reader) {
 		return nil, tls_fail(handshake, error, .Decode_Error, .Bad_Value)
 	}
@@ -2182,7 +2210,7 @@ client_certificate_verify_read :: proc "contextless" (handshake: ^Tls_Handshake,
 	key := handshake.client_public_key
 	if handshake.configuration.client_key_check == nil || !handshake.configuration.client_key_check(&key) {
 		handshake.refused_client_public_key = handshake.client_public_key
-		handshake.client_public_key = {}
+		handshake.client_public_key         = {}
 		return tls_fail(handshake, error, .Access_Denied, .No_Grant)
 	}
 	if !transcript_add(handshake, message, error) {
@@ -2232,7 +2260,7 @@ tls_bytes_to_send :: proc "contextless" (handshake: ^Tls_Handshake, level: Encry
 // A count below 0 is 0, and a count over the bytes that wait takes them all.
 tls_bytes_sent :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption_Level, count: int) {
 	output := &handshake.to_send[level]
-	taken := min(max(count, 0), output.length)
+	taken  := min(max(count, 0), output.length)
 	copy(output.bytes[:], output.bytes[taken:output.length])
 	output.length -= taken
 }
@@ -2267,7 +2295,7 @@ tls_bytes_sent :: proc "contextless" (handshake: ^Tls_Handshake, level: Encrypti
 // failure of the handshake, the secrets are zeros, the flags are false, and the call fails with
 // `State`.
 tls_packet_keys :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption_Level, sending: bool, keys: ^Packet_Keys, error: ^errors.Error_Record) -> bool {
-	keys^ = {}
+	keys^        = {}
 	client_side := (handshake.configuration.role == .Client) == sending
 	secret: []u8
 	switch level {
@@ -2275,12 +2303,12 @@ tls_packet_keys :: proc "contextless" (handshake: ^Tls_Handshake, level: Encrypt
 		if !handshake.handshake_keys_ready {
 			return fail_at(error, .State, 2, int(level))
 		}
-		secret = client_side ? handshake.schedule.client_handshake_traffic[:] : handshake.schedule.server_handshake_traffic[:]
+		secret = client_side ?handshake.schedule.client_handshake_traffic[:]: handshake.schedule.server_handshake_traffic[:]
 	case .Application:
 		if !handshake.application_keys_ready {
 			return fail_at(error, .State, 2, int(level))
 		}
-		secret = client_side ? handshake.schedule.client_application_traffic[:] : handshake.schedule.server_application_traffic[:]
+		secret = client_side ?handshake.schedule.client_application_traffic[:]: handshake.schedule.server_application_traffic[:]
 	case .Initial:
 		return fail_at(error, .Bad_Value, 2, int(level))
 	}

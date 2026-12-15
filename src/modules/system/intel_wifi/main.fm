@@ -11,13 +11,13 @@
 calibration: [iwl7265.CALIBRATION_BYTES]u8
 
 @(log_fact = "intel_wifi: firmware API {api} completed INIT and runtime startup, restored {records} calibration records and stopped")
-Runtime_Alive :: struct {api: u64, records: u64}
+Runtime_Alive :: struct { api: u64, records: u64 }
 
 @(log_fact = "intel_wifi: the adapter could not complete radio startup at stage {stage}")
-Init_Refused :: struct {stage: u64}
+Init_Refused :: struct { stage: u64 }
 
 @(log_fact = "intel_wifi: firmware selection refused at stage {stage}")
-Firmware_Refused :: struct {stage: u64}
+Firmware_Refused :: struct { stage: u64 }
 
 now :: proc "contextless" (user: rawptr) -> u64 {
 	return system.nanoseconds()
@@ -29,7 +29,7 @@ yield_cpu :: proc "contextless" (user: rawptr) {
 
 start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) -> iwl7265.Init_Refusal {
 	frames_memory := ctx.handles[iwl7265.FRAME_RING]
-	configured := frames_memory != 0
+	configured    := frames_memory != 0
 	if configured != (ctx.handles[iwl7265.PROFILE_GRANT] != 0) do return .Configuration
 	frames: ring.Ring
 	if configured {
@@ -39,7 +39,7 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 		frames = opened
 	}
 	defer if configured do system.ring_close(&frames)
-	queues := ctx.handles[pci.GRANT_QUEUES]
+	queues        := ctx.handles[pci.GRANT_QUEUES]
 	pages, status := system.memory_size(queues)
 	if status != .Succeeded || pages != iwl7265.DMA_PAGES do return .Bad_Mapping
 	address, mapped := system.memory_map(queues, {.Write})
@@ -50,12 +50,13 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 	registers, opened := system.memory_map(ctx.handles[pci.GRANT_BAR], {.Write}, page_count = iwl7265.BAR_BYTES / system.PAGE_SIZE)
 	if opened != .Succeeded do return .Bad_Mapping
 	defer system.memory_unmap(registers)
-	dma := driver_harness.Dma_Memory{virt = uintptr(address), phys = physical, size = pages * system.PAGE_SIZE}
+	dma := driver_harness.Dma_Memory {virt = uintptr(address), phys = physical, size = pages * system.PAGE_SIZE}
 	if !iwl7265.dma_valid(dma) do return .Bad_Mapping
 	control, connected := system.ring_open(ctx.handles[iwl7265.SERVICE_RING])
 	if connected != .Succeeded do return .Bad_Mapping
 	defer system.ring_close(&control)
-	if !system.send(&control.commands, ring.Record{kind = u32(iwl7265.Request.Start)}) do return .Bad_Mapping
+	if !system.send(&control.commands, ring.Record { kind = u32(iwl7265.Request.Start) }) do return .Bad_Mapping
+
 	for {
 		wait := system.wait_begin()
 		if answer, received := system.receive(&control.completions); received {
@@ -65,6 +66,7 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 		system.wait_records(&wait, &control.completions)
 		system.wait_end(&wait)
 	}
+
 	session: iwl7265.Radio_Session
 	refusal := iwl7265.start_radio(&session, driver_harness.mmio_register_io(registers), {now = now, yield_cpu = yield_cpu}, dma, &firmware.image, calibration[:])
 	if refusal == .None {
@@ -72,13 +74,14 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 		if stopped := iwl7265.stop_radio(&session); stopped != .None && refusal == .None do refusal = .Stop
 	}
 	if refusal != .None {
-		system.log_fact(.Error, Init_Refused{stage = u64(refusal)})
+		system.log_fact(.Error, Init_Refused {stage = u64(refusal)})
 	} else {
-		system.log_fact(.Info, Runtime_Alive{api = u64(firmware.api), records = u64(session.radio.records)})
+		system.log_fact(.Info, Runtime_Alive {api = u64(firmware.api), records = u64(session.radio.records)})
 	}
 	// Even a stop timeout must keep both DMA views and the domain alive.
 	// Root clears bus master and stops this process in that order.
-	_ = system.send(&control.commands, ring.Record{kind = u32(iwl7265.Request.Stop), values = {0 = u64(refusal), 1 = u64(session.firmware_stage), 3 = u64(session.init_timeout_snapshot)}})
+	_ = system.send(&control.commands, ring.Record {kind = u32(iwl7265.Request.Stop), values = {0 = u64(refusal), 1 = u64(session.firmware_stage), 3 = u64(session.init_timeout_snapshot)}})
+
 	for {
 		wait := system.wait_begin()
 		system.wait_end(&wait)
@@ -86,14 +89,14 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	firmware, problem := iwl7265.open_firmware(ctx)
 	if problem != .None {
-		system.log_fact(.Error, Firmware_Refused{stage = u64(problem)})
+		system.log_fact(.Error, Firmware_Refused {stage = u64(problem)})
 		system.stop(.Failed)
 	}
 	refusal := start(ctx, &firmware)
 	iwl7265.close_firmware(&firmware)
-	system.log_fact(.Error, Init_Refused{stage = u64(refusal)})
+	system.log_fact(.Error, Init_Refused {stage = u64(refusal)})
 	system.stop(.Failed)
 }

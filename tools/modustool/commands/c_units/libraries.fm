@@ -39,7 +39,7 @@ library_files :: proc(arena: ^memory.Arena, library: Library) -> ([]string, bool
 	names := memory.arena_allocate_slice(arena, string, len(runtime) + len(sources) + len(common_headers)) or { return nil, false }
 	copy(names, runtime)
 	copy(names[len(runtime):], sources)
-	copy(names[len(runtime)+len(sources):], common_headers[:])
+	copy(names[len(runtime) + len(sources):], common_headers[:])
 	return names, true
 }
 
@@ -87,13 +87,15 @@ sqlite_files :: string.["sqlite_entry.c", "sqlite_vfs.c", "sqlite_vfs.h"]
 // the package are allowed before the host opens a source file.
 source_paths :: proc(arena: ^memory.Arena, text: string) -> ([]string, bool) {
 	if len(text) == 0 || !strings.has_suffix(text, "\n") do return nil, false
-	paths, issue := strings.split(text[:len(text)-1], "\n", memory.arena_allocator(arena))
+	paths, issue := strings.split(text[:len(text) - 1], "\n", memory.arena_allocator(arena))
 	if issue != .None || len(paths) == 0 do return nil, false
+
 	for path, index in paths {
 		if len(path) == 0 || path[0] == '/' || strings.has_prefix(path, "./") || strings.contains(path, "/./") || strings.contains(path, "..") || strings.contains(path, "//") ||
-		   strings.contains(path, "\x00") || (index > 0 && paths[index-1] >= path) do return nil, false
+		strings.contains(path, "\x00") || (index > 0 && paths[index - 1] >= path) do return nil, false
 		if !strings.has_suffix(path, ".c") && !strings.has_suffix(path, ".h") do return nil, false
 	}
+
 	return paths, true
 }
 
@@ -104,19 +106,22 @@ package_prefix :: proc(arena: ^memory.Arena, recipe: string) -> (string, bool) {
 	// A freestanding unit cannot select Linux headers from chibicc's host defaults.
 	target :: "#undef __linux__\n#undef __linux\n#undef linux\n#undef __unix__\n#undef __unix\n#undef unix\n#define __asm__ asm\n#define __volatile__ volatile\n"
 	if _, err := strings.builder_write_string(&text, target); err != .None do return "", false
+
 	for line in lines {
 		if strings.has_prefix(line, "define: ") {
 			key, value, found := strings.cut(line[len("define: "):], "=")
 			if !found do return "", false
-			for part in ([5]string{"#define ", key, " ", value, "\n"}) {
+
+			for part in ([5]string { "#define ", key, " ", value, "\n" }) {
 				if _, err := strings.builder_write_string(&text, part); err != .None do return "", false
 			}
 		}
 		if strings.has_prefix(line, "force_include: ") {
-			for part in ([3]string{"#include \"", line[len("force_include: "):], "\"\n"}) {
+			for part in ([3]string { "#include \"", line[len("force_include: "):], "\"\n" }) {
 				if _, err := strings.builder_write_string(&text, part); err != .None do return "", false
 			}
 		}
 	}
+
 	return strings.to_string(&text), true
 }

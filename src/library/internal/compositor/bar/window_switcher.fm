@@ -47,10 +47,10 @@ Switcher_Outcome :: struct {
 // of each window from the one in front; the switcher copies it at the open
 // only.
 switcher_key :: proc "contextless" (switcher: ^Window_Switcher, code: u32, pressed: bool, modifiers: u32, front_to_back: []int) -> (outcome: Switcher_Outcome) {
-	alt := modifiers & display.MODIFIER_ALT != 0
-	control := modifiers & display.MODIFIER_CONTROL != 0
+	alt      := modifiers & display.MODIFIER_ALT != 0
+	control  := modifiers & display.MODIFIER_CONTROL != 0
 	backward := modifiers & display.MODIFIER_SHIFT != 0
-	is_tab := code == display.KEY_TAB
+	is_tab   := code == display.KEY_TAB
 	if !switcher.open {
 		if is_tab && !pressed && switcher.tab_held {
 			// The Tab of a switch that Alt ended before it.
@@ -63,8 +63,8 @@ switcher_key :: proc "contextless" (switcher: ^Window_Switcher, code: u32, press
 		}
 		copy(switcher.windows[:], front_to_back[:count])
 		switcher.window_count = count
-		switcher.open = true
-		switcher.tab_held = true
+		switcher.open         = true
+		switcher.tab_held     = true
 		switch {
 		case backward:
 			switcher.chosen = count - 1
@@ -89,7 +89,7 @@ switcher_key :: proc "contextless" (switcher: ^Window_Switcher, code: u32, press
 		return {taken = true, changed = true, finish = true, window = switcher.windows[switcher.chosen]}
 	case is_tab && pressed:
 		switcher.tab_held = true
-		step := backward ? count - 1 : 1
+		step := backward ?count - 1: 1
 		switcher.chosen = (switcher.chosen + step) % count
 		return {taken = true, changed = true, window = -1}
 	case is_tab:
@@ -106,7 +106,7 @@ switcher_key :: proc "contextless" (switcher: ^Window_Switcher, code: u32, press
 // switcher_cancel closes the card with no change: a press of the pointer, a
 // dialog that takes the keys, or a window that opens or closes.
 switcher_cancel :: proc "contextless" (switcher: ^Window_Switcher) -> (changed: bool) {
-	changed = switcher.open
+	changed       = switcher.open
 	switcher.open = false
 	return
 }
@@ -115,7 +115,7 @@ switcher_cancel :: proc "contextless" (switcher: ^Window_Switcher) -> (changed: 
 // middle of a screen.
 switcher_card :: proc "contextless" (count, screen_width, screen_height: int) -> (x, y, width, height: int) {
 	lines := clamp(count, 1, SWITCHER_LINES_SHOWN)
-	width = min(SWITCHER_WIDTH, max(screen_width, 0))
+	width  = min(SWITCHER_WIDTH, max(screen_width, 0))
 	height = min(lines * SWITCHER_LINE_HEIGHT + 2 * SWITCHER_PADDING + 2 * BORDER, max(screen_height, 0))
 	return max((screen_width - width) / 2, 0), max((screen_height - height) / 2, 0), width, height
 }

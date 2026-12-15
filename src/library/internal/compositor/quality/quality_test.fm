@@ -35,10 +35,12 @@ samples_keep_the_newest_times :: proc(t: ^testing.T) {
 	testing.expect_value(t, median, 7)
 
 	samples_clear(&samples)
+
 	// The times 1 to SAMPLE_CAPACITY, in a reversed order.
 	for value := SAMPLE_CAPACITY; value >= 1; value -= 1 {
 		samples_add(&samples, u64(value))
 	}
+
 	least, median, count = samples_least_and_median(&samples)
 	testing.expect_value(t, count, SAMPLE_CAPACITY)
 	testing.expect_value(t, least, 1)
@@ -49,10 +51,12 @@ samples_keep_the_newest_times :: proc(t: ^testing.T) {
 	testing.expect_value(t, count, SAMPLE_CAPACITY)
 	testing.expect_value(t, least, 1)
 	largest_kept := false
+
 	for value in samples.values {
 		testing.expect(t, value != u64(SAMPLE_CAPACITY), "the oldest time stayed")
 		largest_kept ||= value == 1000
 	}
+
 	testing.expect(t, largest_kept)
 }
 
@@ -65,11 +69,11 @@ samples_keep_the_newest_times :: proc(t: ^testing.T) {
 key_shown_ties_only_the_keys_of_its_window :: proc(t: ^testing.T) {
 	table: Key_Table
 	samples: Samples
-	first := key_sent(&table, 1, 100, 200)
-	at_now := key_sent(&table, 1, 200, 200)
-	other := key_sent(&table, 2, 160, 200)
+	first   := key_sent(&table, 1, 100, 200)
+	at_now  := key_sent(&table, 1, 200, 200)
+	other   := key_sent(&table, 2, 160, 200)
 	no_time := key_sent(&table, 1, 0, 200)
-	future := key_sent(&table, 1, 300, 200)
+	future  := key_sent(&table, 1, 300, 200)
 	testing.expect(t, first == 1 && at_now == 2 && other == 3 && no_time == 4 && future == 5, "the serials start at 1 and grow by 1")
 	window_one_sent := future // The newest serial that window 1 got.
 
@@ -108,9 +112,11 @@ a_full_table_loses_the_oldest_key_that_is_not_shown :: proc(t: ^testing.T) {
 	shown := key_sent(&table, 0, 10, 10)
 	testing.expect_value(t, key_shown(&table, 0, shown, shown), 1)
 	oldest_sent := key_sent(&table, 0, 20, 20)
-	for _ in 2 ..< KEY_CAPACITY {
+
+	for _ in 2..<KEY_CAPACITY {
 		key_sent(&table, 0, 20, 20)
 	}
+
 	testing.expect_value(t, table.lost, 0)
 	newest := key_sent(&table, 0, 30, 30) // The table is full: oldest_sent goes.
 	testing.expect_value(t, table.lost, 1)
@@ -124,9 +130,11 @@ a_full_table_loses_the_oldest_key_that_is_not_shown :: proc(t: ^testing.T) {
 	// Each key shown, and one more: the oldest shown key is lost before
 	// its flip.
 	full: Key_Table
-	for _ in 0 ..< KEY_CAPACITY {
+
+	for _ in 0..<KEY_CAPACITY {
 		key_sent(&full, 0, 5, 5)
 	}
+
 	testing.expect_value(t, key_shown(&full, 0, full.serial_last, full.serial_last), KEY_CAPACITY)
 	key_sent(&full, 0, 6, 6)
 	testing.expect_value(t, full.lost, 1)
@@ -198,7 +206,7 @@ window_start_in_either_order :: proc(t: ^testing.T) {
 // that ended (its place is 0 again) name no window.
 @(test)
 window_of_handle_refuses_each_unknown_handle :: proc(t: ^testing.T) {
-	handles := [4]u64{0, 17, 0, 23}
+	handles       := [4]u64 {0, 17, 0, 23}
 	window, found := window_of_handle(handles[:], 0)
 	testing.expect(t, !found && window == -1)
 	_, found = window_of_handle(handles[:], 99)
@@ -206,7 +214,7 @@ window_of_handle_refuses_each_unknown_handle :: proc(t: ^testing.T) {
 	window, found = window_of_handle(handles[:], 23)
 	testing.expect(t, found && window == 3)
 	handles[3] = 0 // The window ended.
-	_, found = window_of_handle(handles[:], 23)
+	_, found   = window_of_handle(handles[:], 23)
 	testing.expect(t, !found)
 }
 

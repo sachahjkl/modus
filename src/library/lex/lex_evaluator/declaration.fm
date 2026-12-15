@@ -19,9 +19,9 @@
 // ---- Plan value constructors shared by both modes.
 
 Plan_Make_Problem :: enum u8 {
-	None             = 0,
-	Not_A_Record     = 1,
-	Pool_Full        = 2,
+	None         = 0,
+	Not_A_Record = 1,
+	Pool_Full    = 2,
 	Rights_Missing   = 3, // store(name) with no rights.
 	Rights_Not_A_Set = 4, // The rights of a store are no member and no flag set, or more arguments follow them.
 }
@@ -36,9 +36,9 @@ plan_value_make :: proc "contextless" (eval: ^Evaluation, record: Host_Value) ->
 		return {}, .Pool_Full
 	}
 	idx := eval.tagged_record_count
-	eval.tagged_records[idx] = vm_rec
+	eval.tagged_records[idx]  = vm_rec
 	eval.tagged_record_count += 1
-	v := Value{kind = .Plan_Value, data = u64(idx)}
+	v := Value {kind = .Plan_Value, data = u64(idx)}
 	return value_to_host(eval, v), .None
 }
 
@@ -65,9 +65,9 @@ store_ref_make :: proc "contextless" (eval: ^Evaluation, arguments: []Host_Value
 		if eval.list_item_count >= len(eval.list_items) {
 			return {}, .Pool_Full
 		}
-		first, right_count = eval.list_item_count, 1
+		first, right_count     = eval.list_item_count, 1
 		eval.list_items[first] = rights
-		eval.list_item_count += 1
+		eval.list_item_count  += 1
 	case .Flag_Set:
 		// The members of a set never change: the store keeps them in place.
 		first, right_count = int(rights.data), len(flag_set_members_of(eval, rights))
@@ -84,7 +84,7 @@ store_ref_make :: proc "contextless" (eval: ^Evaluation, arguments: []Host_Value
 		rights_len = u32(right_count),
 	}
 	eval.store_count += 1
-	v := Value{kind = .Store_Ref, data = u64(sidx), meta = u32(right_count)}
+	v := Value {kind = .Store_Ref, data = u64(sidx), meta = u32(right_count)}
 	return value_to_host(eval, v), .None
 }
 
@@ -137,33 +137,35 @@ Declaration_Binding_Kind :: enum u8 {
 description_skip_argument :: proc "contextless" (data: rawptr, name: string, slot: int, chunk_id: u16, node: lex_parser.Node_Index) -> bool {
 	if name == "recipe" || name == "module_build" do return true
 	if name != "described" || slot != 0 do return false
-	ws := (^Declaration_Workspace)(data)
+	ws   := (^Declaration_Workspace)(data)
 	tree := ws.evaluation.chunks[chunk_id].tree
 	if tree == nil do return false
 	expression := lex_parser.node_at(tree, node)
 	if expression == nil || expression.kind != .Call do return false
 	callee := lex_parser.node_text(tree, node)
-	for i in 0 ..< len(callee) {
+
+	for i in 0..<len(callee) {
 		if callee[i] != '.' do continue
 		declaration := decl_chunk_declaration(ws, chunk_id)
 		if declaration < 0 do return false
 		input, ok := decl_has_input(ws, declaration, callee[:i])
 		return ok && input
 	}
+
 	return false
 }
 
 // Configuration for one declaration evaluation. Zero values pick defaults.
 Declaration_Config :: struct {
 	descriptions_only: bool,
-	loader:          Declaration_Loader,
-	bindings:        []Declaration_Binding,
-	has_here:        bool,
-	here_hash:       blake3.Hash,
-	hash_seed:       u64, // Caller-supplied seed for zero-handle declaration_eval.
-	budget:          u32, // 0 -> EVALUATION_BUDGET_STEPS
-	depth_limit:     int, // 0 -> EVALUATION_DEPTH_LIMIT
-	stack_bytes:     uint, // 0 -> EVALUATION_STACK_BYTES
+	loader:      Declaration_Loader,
+	bindings:    []Declaration_Binding,
+	has_here:    bool,
+	here_hash:   blake3.Hash,
+	hash_seed:   u64, // Caller-supplied seed for zero-handle declaration_eval.
+	budget:      u32, // 0 -> EVALUATION_BUDGET_STEPS
+	depth_limit: int, // 0 -> EVALUATION_DEPTH_LIMIT
+	stack_bytes: uint, // 0 -> EVALUATION_STACK_BYTES
 	text_bytes_most: int, // 0 -> lex_parser.DECLARATION_TEXT_BYTES_MOST
 	node_limit:      int, // 0 -> full carved node pool
 	profile:         ^Evaluation_Profile,
@@ -173,20 +175,20 @@ Declaration_Config :: struct {
 
 // Result of evaluating a .lex declaration (and optionally forcing a field path).
 Declaration_Result :: struct {
-	ok:               bool,
-	value:            Value,
-	failure_kind:     declaration_eval.Failure_Kind,
-	line:             u32,
-	column:           u32,
-	offset:           u32,
-	span_start:       u32,
-	span_end:         u32,
-	detail:           string,
-	steps_taken:      u32,
-	traced:           bool,
-	frames:           [DIAGNOSTIC_FRAME_LIMIT]Diagnostic_Frame,
-	frame_count:      int,
-	suggestions:      [console_language.NEAREST_NAME_CAPACITY]string,
+	ok:    bool,
+	value: Value,
+	failure_kind: declaration_eval.Failure_Kind,
+	line:         u32,
+	column:       u32,
+	offset:       u32,
+	span_start:   u32,
+	span_end:     u32,
+	detail:       string,
+	steps_taken:  u32,
+	traced:       bool,
+	frames:       [DIAGNOSTIC_FRAME_LIMIT]Diagnostic_Frame,
+	frame_count:  int,
+	suggestions:  [console_language.NEAREST_NAME_CAPACITY]string,
 	suggestion_count: int,
 }
 
@@ -220,43 +222,43 @@ Declaration_Pool :: enum u8 {
 // memory via declaration_workspace_carve.
 Declaration_Workspace :: struct {
 	descriptions_only: bool,
-	trees:               []lex_parser.Syntax_Tree,
-	tree_count:          int,
-	nodes:               []lex_parser.Ast_Node,
-	extra_children:      []lex_parser.Node_Index,
-	scratch_children:    []lex_parser.Node_Index,
-	int_consts:          []i64,
-	dup_controls:        []u8,
-	dup_refs:            []u32,
-	dup_keys:            []u64,
-	dup_nodes:           []lex_parser.Node_Index,
-	imports:             []Import_Entry,
-	import_count:        int,
-	declarations:        []Declaration_Entry,
-	declaration_count:   int,
-	chunk_declarations:  []i16,
-	input_values:        []Input_Value_Entry,
-	input_value_count:   int,
-	input_sources:       []Input_Source_Entry, // The records that a source function made.
-	input_source_count:  int,
-	overrides:           []Override_Entry, // The input overrides of the declarations, each list in order.
-	override_count:      int,
-	input_call:          ^Input_Call,
-	tree_absent:         blake3.Hash, // The object that the last walk of a tree did not find in the source.
-	exhausted:           Declaration_Pool,
-	nodes_used:          int,
-	extra_used:          int,
-	int_consts_used:     int,
-	node_limit:          int,
-	vm_pools:            Eval_Pools,
-	bindings:            [DECLARATION_BINDING_CAPACITY]Declaration_Binding,
-	binding_values:      [DECLARATION_BINDING_CAPACITY]Value,
-	binding_evaluated:   [DECLARATION_BINDING_CAPACITY]bool,
-	binding_evaluating:  [DECLARATION_BINDING_CAPACITY]bool,
-	binding_count:       int,
-	loader:              Declaration_Loader,
-	has_here:            bool,
-	here_hash:           blake3.Hash,
+	trees:      []lex_parser.Syntax_Tree,
+	tree_count: int,
+	nodes:      []lex_parser.Ast_Node,
+	extra_children:   []lex_parser.Node_Index,
+	scratch_children: []lex_parser.Node_Index,
+	int_consts:       []i64,
+	dup_controls:     []u8,
+	dup_refs:         []u32,
+	dup_keys:         []u64,
+	dup_nodes:        []lex_parser.Node_Index,
+	imports:      []Import_Entry,
+	import_count: int,
+	declarations: []Declaration_Entry,
+	declaration_count:  int,
+	chunk_declarations: []i16,
+	input_values:       []Input_Value_Entry,
+	input_value_count:  int,
+	input_sources:      []Input_Source_Entry, // The records that a source function made.
+	input_source_count: int,
+	overrides:       []Override_Entry, // The input overrides of the declarations, each list in order.
+	override_count:  int,
+	input_call:      ^Input_Call,
+	tree_absent:     blake3.Hash, // The object that the last walk of a tree did not find in the source.
+	exhausted:       Declaration_Pool,
+	nodes_used:      int,
+	extra_used:      int,
+	int_consts_used: int,
+	node_limit:      int,
+	vm_pools:        Eval_Pools,
+	bindings:        [DECLARATION_BINDING_CAPACITY]Declaration_Binding,
+	binding_values:  [DECLARATION_BINDING_CAPACITY]Value,
+	binding_evaluated:  [DECLARATION_BINDING_CAPACITY]bool,
+	binding_evaluating: [DECLARATION_BINDING_CAPACITY]bool,
+	binding_count:      int,
+	loader:    Declaration_Loader,
+	has_here:  bool,
+	here_hash: blake3.Hash,
 	text_bytes_most:     int,
 	parse_depth_limit:   int,
 	host_failure_kind:   declaration_eval.Failure_Kind,
@@ -266,13 +268,13 @@ Declaration_Workspace :: struct {
 	recipe_spec:         plans_recipes.Recipe_Spec,
 	// The entry names of the recipes of one evaluation; the names past the
 	// inline capacity go to the text arena (decl_entry_names_grow).
-	entry_names:         plans_recipes.Entry_Name_Table,
-	compile_cache:       ^Query_Cache,
-	dep_data:            rawptr,
-	on_shape_dep:        proc "contextless" (data: rawptr, import_owner: int, shape_hash: u64),
-	on_record_field:     proc "contextless" (data: rawptr, import_owner: int, sym: lex_parser.Sym_Id),
-	on_record_whole:     proc "contextless" (data: rawptr, import_owner: int),
-	evaluation:          Evaluation,
+	entry_names:     plans_recipes.Entry_Name_Table,
+	compile_cache:   ^Query_Cache,
+	dep_data:        rawptr,
+	on_shape_dep:    proc "contextless" (data: rawptr, import_owner: int, shape_hash: u64),
+	on_record_field: proc "contextless" (data: rawptr, import_owner: int, sym: lex_parser.Sym_Id),
+	on_record_whole: proc "contextless" (data: rawptr, import_owner: int),
+	evaluation:      Evaluation,
 }
 
 declaration_pools_of_scale :: proc "contextless" (scale: uint) -> Declaration_Pools {
@@ -281,9 +283,11 @@ declaration_pools_of_scale :: proc "contextless" (scale: uint) -> Declaration_Po
 
 declaration_scale_of_text :: proc "contextless" (text_bytes: u64) -> uint {
 	scale: uint = 0
+
 	for scale < DECLARATION_SCALE_MOST && u64(DECLARATION_UNIT_TEXT_BYTES) << scale < text_bytes {
 		scale += 1
 	}
+
 	return scale
 }
 
@@ -306,101 +310,101 @@ align_up :: #force_inline proc "contextless" (offset: int, size: int) -> int {
 
 @(private = "file")
 Decl_Layout :: struct {
-	nodes:            int,
-	int_consts:       int,
-	sym_cap:          int,
-	sym_slots:        int,
-	sym_bytes:        int,
-	max_chunks:       int,
-	max_code:         int,
-	max_protos:       int,
-	max_consts:       int,
-	max_upvals:       int,
-	max_let_descs:    int,
+	nodes:         int,
+	int_consts:    int,
+	sym_cap:       int,
+	sym_slots:     int,
+	sym_bytes:     int,
+	max_chunks:    int,
+	max_code:      int,
+	max_protos:    int,
+	max_consts:    int,
+	max_upvals:    int,
+	max_let_descs: int,
 	max_let_protos:   int,
 	max_rec_descs:    int,
 	max_rec_fields:   int,
 	max_sites:        int,
 	max_site_args:    int,
 	max_field_syms:   int,
-	max_shapes:          int,
-	max_shape_fields:    int,
+	max_shapes:       int,
+	max_shape_fields: int,
 	max_shape_idx_slots: int,
 	max_pat_descs:       int,
 	max_pat_fields:      int,
 	max_comp_descs:      int,
-	max_regs:            int,
-	max_frames:       int,
-	max_thunks:       int,
-	max_env_slots:    int,
-	max_let_slots:    int,
-	max_closures:     int,
-	max_records:      int,
-	max_rec_refs:     int,
-	max_overlays:     int,
-	max_list_items:   int,
-	max_hashes:       int,
-	max_recipes:      int,
-	max_follows:      int,
-	max_stores:       int,
-	max_tagged:       int,
-	max_described:    int,
-	max_host_objs:    int,
-	text_bytes:       int,
+	max_regs:       int,
+	max_frames:     int,
+	max_thunks:     int,
+	max_env_slots:  int,
+	max_let_slots:  int,
+	max_closures:   int,
+	max_records:    int,
+	max_rec_refs:   int,
+	max_overlays:   int,
+	max_list_items: int,
+	max_hashes:     int,
+	max_recipes:    int,
+	max_follows:    int,
+	max_stores:     int,
+	max_tagged:     int,
+	max_described:  int,
+	max_host_objs:  int,
+	text_bytes:     int,
 }
 
 @(private = "file")
 compute_layout :: proc "contextless" (pools: Declaration_Pools) -> Decl_Layout {
-	n := max(pools.nodes, 256)
+	n       := max(pools.nodes, 256)
 	sym_cap := max(256, n / 2)
 	sym_groups := hash_table.slice_index_groups_for_entries(sym_cap)
 	return {
-		nodes            = n,
-		int_consts       = max(64, n / 8),
-		sym_cap          = sym_cap,
-		sym_slots        = sym_groups * hash_table.GROUP_WIDTH,
-		sym_bytes        = max(8192, sym_cap * 16),
-		max_chunks       = max(64, n / 128),
-		max_code         = n * 4,
-		max_protos       = max(512, n),
-		max_consts       = max(512, n / 2),
-		max_upvals       = max(1024, n),
-		max_let_descs    = max(256, n / 16),
+		nodes         = n,
+		int_consts    = max(64, n / 8),
+		sym_cap       = sym_cap,
+		sym_slots     = sym_groups * hash_table.GROUP_WIDTH,
+		sym_bytes     = max(8192, sym_cap * 16),
+		max_chunks    = max(64, n / 128),
+		max_code      = n * 4,
+		max_protos    = max(512, n),
+		max_consts    = max(512, n / 2),
+		max_upvals    = max(1024, n),
+		max_let_descs = max(256, n / 16),
 		max_let_protos   = max(512, n / 4),
 		max_rec_descs    = max(256, n / 4),
 		max_rec_fields   = max(1024, n),
 		max_sites        = max(256, n / 8),
 		max_site_args    = max(1024, n / 2),
 		max_field_syms   = max(512, n / 2),
-		max_shapes          = max(256, n / 4),
-		max_shape_fields    = max(1024, n),
+		max_shapes       = max(256, n / 4),
+		max_shape_fields = max(1024, n),
 		max_shape_idx_slots = hash_table.slice_index_groups_for_entries(max(1024, n)) * hash_table.GROUP_WIDTH,
 		max_pat_descs       = max(128, n / 32),
 		max_pat_fields      = max(512, n / 8),
 		max_comp_descs      = max(64, n / 64),
-		max_regs            = max(4096, EVALUATION_DEPTH_LIMIT * 4),
-		max_frames       = EVALUATION_DEPTH_LIMIT + 16,
-		max_thunks       = n * 2,
-		max_env_slots    = n * 2,
-		max_let_slots    = max(2048, n / 2),
-		max_closures     = max(512, n / 4),
-		max_records      = max(512, n / 4),
-		max_rec_refs     = n * 2,
-		max_overlays     = max(512, n / 8),
-		max_list_items   = max(4096, n),
-		max_hashes       = max(512, n / 16),
-		max_recipes      = max(256, n / 32),
-		max_follows      = max(128, n / 64),
-		max_stores       = max(128, n / 64),
-		max_tagged       = max(128, n / 64),
-		max_described    = max(256, n / 16),
-		max_host_objs    = max(256, n / 32),
-		text_bytes       = max(pools.text_bytes, 4096),
+		max_regs       = max(4096, EVALUATION_DEPTH_LIMIT * 4),
+		max_frames     = EVALUATION_DEPTH_LIMIT + 16,
+		max_thunks     = n * 2,
+		max_env_slots  = n * 2,
+		max_let_slots  = max(2048, n / 2),
+		max_closures   = max(512, n / 4),
+		max_records    = max(512, n / 4),
+		max_rec_refs   = n * 2,
+		max_overlays   = max(512, n / 8),
+		max_list_items = max(4096, n),
+		max_hashes     = max(512, n / 16),
+		max_recipes    = max(256, n / 32),
+		max_follows    = max(128, n / 64),
+		max_stores     = max(128, n / 64),
+		max_tagged     = max(128, n / 64),
+		max_described  = max(256, n / 16),
+		max_host_objs  = max(256, n / 32),
+		text_bytes     = max(pools.text_bytes, 4096),
 	}
 }
 
 declaration_workspace_bytes :: proc "contextless" (pools: Declaration_Pools) -> int {
-	l := compute_layout(pools)
+	l  := compute_layout(pools)
 	at := 0
 	// Parser pools
 	at = align_up(at, l.max_chunks * size_of(lex_parser.Syntax_Tree))
@@ -481,7 +485,7 @@ declaration_workspace_bytes :: proc "contextless" (pools: Declaration_Pools) -> 
 @(private = "file")
 carve_slice :: proc "contextless" ($T: typeid, base: [^]u8, at: ^int, count: int) -> []T {
 	out := ([^]T)(&base[at^])[:count]
-	at^ = align_up(at^, count * size_of(T))
+	at^  = align_up(at^, count * size_of(T))
 	return out
 }
 
@@ -489,86 +493,86 @@ declaration_workspace_carve :: proc "contextless" (ws: ^Declaration_Workspace, m
 	if len(memory) < declaration_workspace_bytes(pools) || uintptr(raw_data(memory)) & (POOLS_ALIGNMENT - 1) != 0 {
 		return false
 	}
-	l := compute_layout(pools)
+	l    := compute_layout(pools)
 	base := raw_data(memory)
-	at := 0
+	at   := 0
 
 	ws.trees = carve_slice(lex_parser.Syntax_Tree, base, &at, l.max_chunks)
 	ws.nodes = carve_slice(lex_parser.Ast_Node, base, &at, l.nodes)
-	ws.extra_children = carve_slice(lex_parser.Node_Index, base, &at, l.nodes)
+	ws.extra_children   = carve_slice(lex_parser.Node_Index, base, &at, l.nodes)
 	ws.scratch_children = carve_slice(lex_parser.Node_Index, base, &at, l.nodes)
-	ws.int_consts = carve_slice(i64, base, &at, l.int_consts)
-	ws.dup_controls = carve_slice(u8, base, &at, l.sym_slots)
-	ws.dup_refs = carve_slice(u32, base, &at, l.sym_slots)
-	ws.dup_keys = carve_slice(u64, base, &at, l.sym_cap)
-	ws.dup_nodes = carve_slice(lex_parser.Node_Index, base, &at, l.sym_cap)
+	ws.int_consts       = carve_slice(i64, base, &at, l.int_consts)
+	ws.dup_controls     = carve_slice(u8, base, &at, l.sym_slots)
+	ws.dup_refs         = carve_slice(u32, base, &at, l.sym_slots)
+	ws.dup_keys         = carve_slice(u64, base, &at, l.sym_cap)
+	ws.dup_nodes        = carve_slice(lex_parser.Node_Index, base, &at, l.sym_cap)
 	ws.imports = carve_slice(Import_Entry, base, &at, l.max_chunks)
 	// Each declaration holds a chunk, so the chunks bound the declarations.
-	ws.declarations = carve_slice(Declaration_Entry, base, &at, l.max_chunks)
+	ws.declarations       = carve_slice(Declaration_Entry, base, &at, l.max_chunks)
 	ws.chunk_declarations = carve_slice(i16, base, &at, l.max_chunks)
-	ws.input_values = carve_slice(Input_Value_Entry, base, &at, l.max_tagged)
-	ws.input_sources = carve_slice(Input_Source_Entry, base, &at, l.max_tagged)
+	ws.input_values       = carve_slice(Input_Value_Entry, base, &at, l.max_tagged)
+	ws.input_sources      = carve_slice(Input_Source_Entry, base, &at, l.max_tagged)
 	ws.overrides = carve_slice(Override_Entry, base, &at, l.max_tagged)
 
-	ictrl := carve_slice(u8, base, &at, l.sym_slots)
-	irefs := carve_slice(u32, base, &at, l.sym_slots)
-	ispans := carve_slice(lex_parser.Sym_Span, base, &at, l.sym_cap + 1)
-	ibytes := carve_slice(u8, base, &at, l.sym_bytes)
+	ictrl       := carve_slice(u8, base, &at, l.sym_slots)
+	irefs       := carve_slice(u32, base, &at, l.sym_slots)
+	ispans      := carve_slice(lex_parser.Sym_Span, base, &at, l.sym_cap + 1)
+	ibytes      := carve_slice(u8, base, &at, l.sym_bytes)
 	interner, _ := lex_parser.interner_init(ictrl, irefs, ispans, ibytes, 0)
 
 	ws.vm_pools = {
-		chunks            = carve_slice(Chunk, base, &at, l.max_chunks),
-		code              = carve_slice(Instruction, base, &at, l.max_code),
-		code_nodes        = carve_slice(lex_parser.Node_Index, base, &at, l.max_code),
-		protos            = carve_slice(Proto, base, &at, l.max_protos),
-		consts            = carve_slice(Const_Entry, base, &at, l.max_consts),
-		upvals            = carve_slice(Upval_Desc, base, &at, l.max_upvals),
-		let_descs         = carve_slice(Let_Desc, base, &at, l.max_let_descs),
-		let_protos        = carve_slice(u32, base, &at, l.max_let_protos),
-		let_syms          = carve_slice(lex_parser.Sym_Id, base, &at, l.max_let_protos),
-		let_nodes         = carve_slice(lex_parser.Node_Index, base, &at, l.max_let_protos),
-		rec_descs         = carve_slice(Record_Desc, base, &at, l.max_rec_descs),
+		chunks     = carve_slice(Chunk, base, &at, l.max_chunks),
+		code       = carve_slice(Instruction, base, &at, l.max_code),
+		code_nodes = carve_slice(lex_parser.Node_Index, base, &at, l.max_code),
+		protos     = carve_slice(Proto, base, &at, l.max_protos),
+		consts     = carve_slice(Const_Entry, base, &at, l.max_consts),
+		upvals     = carve_slice(Upval_Desc, base, &at, l.max_upvals),
+		let_descs  = carve_slice(Let_Desc, base, &at, l.max_let_descs),
+		let_protos = carve_slice(u32, base, &at, l.max_let_protos),
+		let_syms   = carve_slice(lex_parser.Sym_Id, base, &at, l.max_let_protos),
+		let_nodes  = carve_slice(lex_parser.Node_Index, base, &at, l.max_let_protos),
+		rec_descs  = carve_slice(Record_Desc, base, &at, l.max_rec_descs),
 		rec_field_protos  = carve_slice(u32, base, &at, l.max_rec_fields),
 		rec_field_nodes   = carve_slice(lex_parser.Node_Index, base, &at, l.max_rec_fields),
 		rec_source_orders = carve_slice(u32, base, &at, l.max_rec_fields),
 		call_sites        = carve_slice(Call_Site_Desc, base, &at, l.max_sites),
 		site_args         = carve_slice(Call_Site_Arg, base, &at, l.max_site_args),
 		field_syms        = carve_slice(lex_parser.Sym_Id, base, &at, l.max_field_syms),
-		shapes             = carve_slice(Record_Shape, base, &at, l.max_shapes),
-		shape_fields       = carve_slice(lex_parser.Sym_Id, base, &at, l.max_shape_fields),
+		shapes       = carve_slice(Record_Shape, base, &at, l.max_shapes),
+		shape_fields = carve_slice(lex_parser.Sym_Id, base, &at, l.max_shape_fields),
 		shape_idx_controls = carve_slice(u8, base, &at, l.max_shape_idx_slots),
 		shape_idx_refs     = carve_slice(u32, base, &at, l.max_shape_idx_slots),
-		pat_descs          = carve_slice(Pattern_Desc, base, &at, l.max_pat_descs),
-		pat_fields         = carve_slice(Pattern_Field_Desc, base, &at, l.max_pat_fields),
-		comp_descs         = carve_slice(Comp_Desc, base, &at, l.max_comp_descs),
-		interner           = interner,
-		compile_scratch   = {
+		pat_descs  = carve_slice(Pattern_Desc, base, &at, l.max_pat_descs),
+		pat_fields = carve_slice(Pattern_Field_Desc, base, &at, l.max_pat_fields),
+		comp_descs = carve_slice(Comp_Desc, base, &at, l.max_comp_descs),
+		interner   = interner,
+		compile_scratch = {
 			locals     = carve_slice(Compile_Local, base, &at, l.max_let_protos),
 			let_scopes = carve_slice(Compile_Let_Scope, base, &at, l.max_let_descs),
 			pending    = carve_slice(Pending_Proto, base, &at, l.max_protos),
 			upval_work = carve_slice(Upval_Desc, base, &at, l.max_upvals),
 			rec_sort   = carve_slice(Rec_Sort_Entry, base, &at, l.max_rec_fields),
 		},
-		reg_stack         = carve_slice(Value, base, &at, l.max_regs),
-		frames            = carve_slice(VM_Frame, base, &at, l.max_frames),
-		thunks            = carve_slice(Thunk, base, &at, l.max_thunks),
-		env_slots         = carve_slice(Thunk_Ref, base, &at, l.max_env_slots),
-		let_slots         = carve_slice(Thunk_Ref, base, &at, l.max_let_slots),
-		closures          = carve_slice(Closure, base, &at, l.max_closures),
-		records           = carve_slice(Lazy_Record, base, &at, l.max_records),
+		reg_stack = carve_slice(Value, base, &at, l.max_regs),
+		frames    = carve_slice(VM_Frame, base, &at, l.max_frames),
+		thunks    = carve_slice(Thunk, base, &at, l.max_thunks),
+		env_slots = carve_slice(Thunk_Ref, base, &at, l.max_env_slots),
+		let_slots = carve_slice(Thunk_Ref, base, &at, l.max_let_slots),
+		closures  = carve_slice(Closure, base, &at, l.max_closures),
+		records   = carve_slice(Lazy_Record, base, &at, l.max_records),
 		record_thunk_refs = carve_slice(Thunk_Ref, base, &at, l.max_rec_refs),
-		overlays          = carve_slice(Record_Overlay, base, &at, l.max_overlays),
-		list_items        = carve_slice(Value, base, &at, l.max_list_items),
-		list_scratch      = carve_slice(Value, base, &at, l.max_list_items),
-		list_marks        = carve_slice(u32, base, &at, 256),
-		hashes            = carve_slice(blake3.Hash, base, &at, l.max_hashes),
-		recipes           = carve_slice(Recipe_Value, base, &at, l.max_recipes),
-		follows           = carve_slice(Follow_Value, base, &at, l.max_follows),
-		stores            = carve_slice(Store_Value, base, &at, l.max_stores),
-		tagged_records    = carve_slice(Value, base, &at, l.max_tagged),
-		described_values  = carve_slice(Described_Value, base, &at, l.max_described),
-		host_objs         = carve_slice(Host_Obj, base, &at, l.max_host_objs),
-		text_arena        = carve_slice(u8, base, &at, l.text_bytes),
+		overlays       = carve_slice(Record_Overlay, base, &at, l.max_overlays),
+		list_items     = carve_slice(Value, base, &at, l.max_list_items),
+		list_scratch   = carve_slice(Value, base, &at, l.max_list_items),
+		list_marks     = carve_slice(u32, base, &at, 256),
+		hashes         = carve_slice(blake3.Hash, base, &at, l.max_hashes),
+		recipes        = carve_slice(Recipe_Value, base, &at, l.max_recipes),
+		follows        = carve_slice(Follow_Value, base, &at, l.max_follows),
+		stores         = carve_slice(Store_Value, base, &at, l.max_stores),
+		tagged_records = carve_slice(Value, base, &at, l.max_tagged),
+		described_values = carve_slice(Described_Value, base, &at, l.max_described),
+		host_objs        = carve_slice(Host_Obj, base, &at, l.max_host_objs),
+		text_arena       = carve_slice(u8, base, &at, l.text_bytes),
 	}
 	return true
 }
@@ -576,7 +580,7 @@ declaration_workspace_carve :: proc "contextless" (ws: ^Declaration_Workspace, m
 @(private)
 decl_tree_storage :: proc "contextless" (ws: ^Declaration_Workspace) -> lex_parser.Tree_Storage {
 	return {
-		nodes            = ws.nodes[ws.nodes_used:ws.node_limit],
+		nodes = ws.nodes[ws.nodes_used:ws.node_limit],
 		extra_children   = ws.extra_children[ws.extra_used:],
 		scratch_children = ws.scratch_children,
 		int_consts       = ws.int_consts[ws.int_consts_used:],
@@ -613,53 +617,56 @@ bundle_loader :: proc "contextless" (bundle: ^[]u8) -> Declaration_Loader {
 // `.Declaration`. When `field_path` is non-empty, only that dotted path and its
 // transitive dependencies are forced.
 declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: string, field_path: string = "", config: Declaration_Config = {}) -> (result: Declaration_Result) {
-	ws.tree_count = 0
-	ws.nodes_used = 0
-	ws.extra_used = 0
-	ws.int_consts_used = 0
-	ws.node_limit = config.node_limit > 0 ? min(config.node_limit, len(ws.nodes)) : len(ws.nodes)
-	ws.exhausted = .None
-	ws.import_count = 0
+	ws.tree_count        = 0
+	ws.nodes_used        = 0
+	ws.extra_used        = 0
+	ws.int_consts_used   = 0
+	ws.node_limit        = config.node_limit > 0 ?min(config.node_limit, len(ws.nodes)): len(ws.nodes)
+	ws.exhausted         = .None
+	ws.import_count      = 0
 	ws.declaration_count = 0
 	ws.input_value_count = 0
 	ws.input_source_count = 0
-	ws.override_count = 0
-	ws.entry_names = {grow = decl_entry_names_grow, grow_data = ws}
+	ws.override_count     = 0
+	ws.entry_names        = {grow = decl_entry_names_grow, grow_data = ws}
 	ws.recipe_spec.entry_names = &ws.entry_names
+
 	for &item in ws.chunk_declarations {
 		item = NO_DECLARATION
 	}
-	ws.loader = config.loader
-	ws.has_here = config.has_here
+
+	ws.loader    = config.loader
+	ws.has_here  = config.has_here
 	ws.here_hash = config.here_hash
-	ws.text_bytes_most = config.text_bytes_most > 0 ? config.text_bytes_most : lex_parser.DECLARATION_TEXT_BYTES_MOST
-	ws.parse_depth_limit = lex_parser.DECLARATION_PARSE_DEPTH_LIMIT
-	ws.host_failure_kind = .None
+	ws.text_bytes_most     = config.text_bytes_most > 0 ?config.text_bytes_most: lex_parser.DECLARATION_TEXT_BYTES_MOST
+	ws.parse_depth_limit   = lex_parser.DECLARATION_PARSE_DEPTH_LIMIT
+	ws.host_failure_kind   = .None
 	ws.host_failure_detail = ""
-	ws.host_failure_place = {}
-	ws.binding_count = min(len(config.bindings), DECLARATION_BINDING_CAPACITY)
-	for i in 0 ..< ws.binding_count {
-		ws.bindings[i] = config.bindings[i]
+	ws.host_failure_place  = {}
+	ws.binding_count       = min(len(config.bindings), DECLARATION_BINDING_CAPACITY)
+
+	for i in 0..<ws.binding_count {
+		ws.bindings[i]       = config.bindings[i]
 		ws.binding_values[i] = {}
-		ws.binding_evaluated[i] = false
+		ws.binding_evaluated[i]  = false
 		ws.binding_evaluating[i] = false
 	}
 
 	lex_parser.interner_clear(&ws.vm_pools.interner)
 	hash_table.slice_index_seed_set(&ws.vm_pools.interner.index, config.hash_seed)
 
-	budget := config.budget > 0 ? config.budget : EVALUATION_BUDGET_STEPS
-	depth_limit := config.depth_limit > 0 ? config.depth_limit : EVALUATION_DEPTH_LIMIT
-	stack_bytes := config.stack_bytes > 0 ? config.stack_bytes : EVALUATION_STACK_BYTES
+	budget      := config.budget > 0 ?config.budget: EVALUATION_BUDGET_STEPS
+	depth_limit := config.depth_limit > 0 ?config.depth_limit: EVALUATION_DEPTH_LIMIT
+	stack_bytes := config.stack_bytes > 0 ?config.stack_bytes: EVALUATION_STACK_BYTES
 
 	if len(ws.trees) == 0 {
 		return {failure_kind = .Pool_Exhausted, detail = "trees"}
 	}
 
 	host := Evaluation_Host {
-		data            = ws,
-		name_value      = decl_host_name_value,
-		command_find    = decl_host_command_find,
+		data         = ws,
+		name_value   = decl_host_name_value,
+		command_find = decl_host_command_find,
 		record_memory   = decl_host_record_memory,
 		call_run        = decl_host_call_run,
 		condition_value = decl_host_condition_value,
@@ -668,22 +675,22 @@ declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: 
 	}
 	if config.descriptions_only do host.skip_argument = description_skip_argument
 	evaluation_start_with_pools(&ws.evaluation, &ws.trees[0], .Declaration, host, ws.vm_pools, budget, stack_bytes, depth_limit)
-	ws.descriptions_only = config.descriptions_only
-	ws.evaluation.profile = config.profile
+	ws.descriptions_only    = config.descriptions_only
+	ws.evaluation.profile   = config.profile
 	ws.evaluation.trace_log = config.trace_log
-	ws.compile_cache = config.compile_cache
-	ws.evaluation.dep_data = ws.dep_data
-	ws.evaluation.on_shape_dep = ws.on_shape_dep
+	ws.compile_cache        = config.compile_cache
+	ws.evaluation.dep_data  = ws.dep_data
+	ws.evaluation.on_shape_dep    = ws.on_shape_dep
 	ws.evaluation.on_record_field = ws.on_record_field
 	ws.evaluation.on_record_whole = ws.on_record_whole
-	ws.evaluation.missing_field = decl_missing_field
-	ws.evaluation.reference_with = decl_reference_with
+	ws.evaluation.missing_field   = decl_missing_field
+	ws.evaluation.reference_with  = decl_reference_with
 	if len(ws.declarations) == 0 {
 		return {failure_kind = .Pool_Exhausted, detail = "declarations"}
 	}
 	// The root is the declaration of the folder of the loader, and here()
 	// in its text is the tree that the caller gives.
-	ws.declarations[0] = {in_tree = false, has_tree = config.has_here, tree = config.here_hash, loaded = .Running}
+	ws.declarations[0]   = {in_tree = false, has_tree = config.has_here, tree = config.here_hash, loaded = .Running}
 	ws.declaration_count = 1
 
 	// Parse root source into tree 0 (using L1 compile cache if configured).
@@ -694,7 +701,7 @@ declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: 
 			ws.exhausted = .Nodes
 		}
 		return {
-			ok           = false,
+			ok = false,
 			failure_kind = parse_refusal_to_failure_kind(r.refusal),
 			line         = r.place.line,
 			column       = r.place.column,
@@ -702,9 +709,9 @@ declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: 
 			detail       = parse_refusal_detail(source, int(r.place.offset)),
 		}
 	}
-	ws.tree_count = 1
-	ws.nodes_used += ws.trees[0].node_count
-	ws.extra_used += ws.trees[0].extra_count
+	ws.tree_count       = 1
+	ws.nodes_used      += ws.trees[0].node_count
+	ws.extra_used      += ws.trees[0].extra_count
 	ws.int_consts_used += ws.trees[0].int_const_count
 
 	// line_force_value compiles the root into the next chunk.
@@ -714,7 +721,7 @@ declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: 
 		return decl_result_from_refusal(ws)
 	}
 	ws.declarations[0].lexicon = root_val
-	ws.declarations[0].loaded = .Done
+	ws.declarations[0].loaded  = .Done
 
 	if len(field_path) == 0 {
 		return {ok = true, value = root_val, steps_taken = ws.evaluation.steps, traced = ws.evaluation.traced}
@@ -730,10 +737,11 @@ declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: 
 // on an already-evaluated declaration value without touching sibling fields.
 declaration_force_path :: proc "contextless" (ws: ^Declaration_Workspace, root: Value, field_path: string) -> (value: Value, ok: bool) {
 	current := root
-	rest := field_path
+	rest    := field_path
+
 	for len(rest) > 0 {
-		dot := index_byte(rest, '.')
-		segment := dot < 0 ? rest : rest[:dot]
+		dot     := index_byte(rest, '.')
+		segment := dot < 0 ?rest: rest[:dot]
 		if len(segment) == 0 {
 			decl_host_fail(ws, .Field_Unknown, field_path, {})
 			return {}, false
@@ -747,6 +755,7 @@ declaration_force_path :: proc "contextless" (ws: ^Declaration_Workspace, root: 
 		}
 		rest = rest[dot + 1:]
 	}
+
 	return current, true
 }
 
@@ -766,10 +775,10 @@ declaration_evaluate_to_buffer :: proc "contextless" (
 	// Stage payload bytes after the 24-byte header, then patch header with final
 	// steps_taken (including serialization step charges!).
 	writer := declaration_eval.output_writer_start(output, {
-		status       = .Ok,
-		failure_kind = .None,
-		steps_taken  = ws.evaluation.steps,
-	})
+			status       = .Ok,
+			failure_kind = .None,
+			steps_taken  = ws.evaluation.steps,
+		})
 	ser_err := serialize_value_into(ws, &writer, res.value, 0)
 	if ser_err != .None {
 		if ws.host_failure_kind != .None || refused(&ws.evaluation) {
@@ -783,10 +792,10 @@ declaration_evaluate_to_buffer :: proc "contextless" (
 	}
 	// Update header steps_taken to include serialization steps.
 	hdr := declaration_eval.output_writer_start(output[:declaration_eval.OUTPUT_HEADER_BYTES], {
-		status       = .Ok,
-		failure_kind = .None,
-		steps_taken  = ws.evaluation.steps,
-	})
+			status       = .Ok,
+			failure_kind = .None,
+			steps_taken  = ws.evaluation.steps,
+		})
 	_ = hdr
 	return writer.written, true
 }
@@ -794,7 +803,7 @@ declaration_evaluate_to_buffer :: proc "contextless" (
 // declaration_serialize_value writes one canonical value into `output` without
 // the output header.
 declaration_serialize_value :: proc "contextless" (ws: ^Declaration_Workspace, value: Value, output: []u8) -> (written: int, failure: declaration_eval.Failure_Kind) {
-	writer := declaration_eval.Output_Writer{buffer = output}
+	writer := declaration_eval.Output_Writer {buffer = output}
 	failure = serialize_value_into(ws, &writer, value, 0)
 	if failure != .None {
 		return 0, failure
@@ -869,17 +878,19 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		declaration_eval.output_write_follow_ref(writer, h, fname)
 		return .None
 	case .Store_Ref:
-		sname := value_store_name(&ws.evaluation, value)
+		sname  := value_store_name(&ws.evaluation, value)
 		rights := list_items_of(&ws.evaluation, value)
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Store_Ref))
 		declaration_eval.output_write_string(writer, sname)
 		declaration_eval.output_write_u32(writer, u32(len(rights)))
+
 		for right in rights {
 			if !charge_steps(&ws.evaluation, 1, 0, lex_parser.NO_NODE) {
 				return .Step_Bound_Reached
 			}
 			declaration_eval.output_write_string(writer, member_name_of(&ws.evaluation, right))
 		}
+
 		return .None
 	case .Recipe_Ref:
 		idx := int(value.data)
@@ -902,11 +913,13 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		items := list_items_of(&ws.evaluation, value)
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.List))
 		declaration_eval.output_write_u32(writer, u32(len(items)))
+
 		for item in items {
 			serialize_value_into(ws, writer, item, depth + 1, strip_descriptions) or err {
 				return err
 			}
 		}
+
 		return .None
 	case .Record_Literal, .Record_With:
 		// An input value is written as its reference, never as the forced
@@ -925,9 +938,9 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 			return .Unserializable_Value
 		}
 		record_shape_dep(&ws.evaluation, value, shape_id)
-		shape := &ws.evaluation.shapes[shape_id]
-		fcount := int(shape.field_count)
-		fields := ws.evaluation.shape_fields[int(shape.fields_off):int(shape.fields_off) + fcount]
+		shape   := &ws.evaluation.shapes[shape_id]
+		fcount  := int(shape.field_count)
+		fields  := ws.evaluation.shape_fields[int(shape.fields_off):int(shape.fields_off) + fcount]
 		project := position == .Lexicon && ws.descriptions_only
 		overrides: Value
 		if !ws.descriptions_only {
@@ -946,6 +959,7 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		}
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Record))
 		declaration_eval.output_write_u32(writer, u32(fcount))
+
 		for sym in fields {
 			fname := lex_parser.sym_text(&ws.evaluation.interner, sym)
 			if project && !search_field(fname) do continue
@@ -975,6 +989,7 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 				return err
 			}
 		}
+
 		return .None
 	case .Plan_Value:
 		idx := int(value.data)
@@ -1022,12 +1037,14 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		members := flag_set_members_of(&ws.evaluation, value)
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Flag_Set))
 		declaration_eval.output_write_u32(writer, u32(len(members)))
+
 		for member in members {
 			if !charge_steps(&ws.evaluation, 1, 0, lex_parser.NO_NODE) {
 				return .Step_Bound_Reached
 			}
 			declaration_eval.output_write_string(writer, member_name_of(&ws.evaluation, member))
 		}
+
 		return .None
 	}
 	return .Unserializable_Value
@@ -1059,11 +1076,13 @@ parse_refusal_detail :: proc "contextless" (source: string, offset: int) -> stri
 		return ""
 	}
 	end := offset
+
 	for end < len(source) && source[end] >= 0x20 && source[end] != 0x7F {
 		end += 1
 	}
+
 	rest := source[offset:end]
-	if !text_encoding.text_valid(transmute([]u8)rest) {
+	if !text_encoding.text_valid(transmute([]u8) rest) {
 		return ""
 	}
 	return rest
@@ -1072,9 +1091,9 @@ parse_refusal_detail :: proc "contextless" (source: string, offset: int) -> stri
 @(private)
 decl_host_fail :: proc "contextless" (ws: ^Declaration_Workspace, kind: declaration_eval.Failure_Kind, detail: string, place: lex_parser.Place) {
 	if ws.host_failure_kind == .None {
-		ws.host_failure_kind = kind
+		ws.host_failure_kind   = kind
 		ws.host_failure_detail = detail
-		ws.host_failure_place = place
+		ws.host_failure_place  = place
 	}
 }
 
@@ -1082,46 +1101,50 @@ decl_host_fail :: proc "contextless" (ws: ^Declaration_Workspace, kind: declarat
 decl_result_from_refusal :: proc "contextless" (ws: ^Declaration_Workspace) -> Declaration_Result {
 	r := ws.evaluation.refusal
 	if ws.host_failure_kind != .None {
-		place := ws.host_failure_place.line != 0 ? ws.host_failure_place : r.place
+		place := ws.host_failure_place.line != 0 ?ws.host_failure_place: r.place
 		out := Declaration_Result {
-			ok               = false,
-			failure_kind     = ws.host_failure_kind,
-			line             = place.line,
-			column           = place.column,
-			offset           = place.offset,
-			span_start       = r.span_start,
-			span_end         = r.span_end,
-			detail           = ws.host_failure_detail,
-			steps_taken      = ws.evaluation.steps,
-			traced           = ws.evaluation.traced,
-			frames           = r.frames,
-			frame_count      = r.frame_count,
-			suggestions      = r.suggestions,
+			ok = false,
+			failure_kind = ws.host_failure_kind,
+			line         = place.line,
+			column       = place.column,
+			offset       = place.offset,
+			span_start   = r.span_start,
+			span_end     = r.span_end,
+			detail       = ws.host_failure_detail,
+			steps_taken  = ws.evaluation.steps,
+			traced       = ws.evaluation.traced,
+			frames       = r.frames,
+			frame_count  = r.frame_count,
+			suggestions  = r.suggestions,
 			suggestion_count = r.suggestion_count,
 		}
 		if out.suggestion_count == 0 && (ws.host_failure_kind == .Unknown_Name || ws.host_failure_kind == .Unknown_Command) && len(ws.host_failure_detail) > 0 {
 			nearest := console_language.nearest_names_start(ws.host_failure_detail)
-			for i in 0 ..< ws.binding_count {
+
+			for i in 0..<ws.binding_count {
 				console_language.nearest_name_offer(&nearest, ws.bindings[i].name)
 			}
+
 			for std_name in (string.[
-				MAP_NAME, FILTER_NAME, FOLD_NAME, ZIP_NAME, FIELDS_NAME, VALUES_NAME, HAS_NAME, EXTEND_NAME, MERGE_DEEP_NAME, ASSERT_NAME, TRACE_NAME,
-				FROM_ENTRIES_NAME, LEN_NAME, AT_NAME, SLICE_NAME, ANY_NAME, ALL_NAME, FLAT_MAP_NAME, UNIQUE_NAME, SORT_BY_NAME,
-				SPLIT_NAME, JOIN_TEXT_NAME, STARTS_WITH_NAME, ENDS_WITH_NAME, CONTAINS_NAME, REPLACE_TEXT_NAME,
-				"module", "file_tree", "recipe", "plan", "lexicon", "import", "declaration", "here", "store",
-				"github", "git", "archive", "github_release", "inputs",
-				"subtree", "entries", "field", "module_build",
-			]) {
+					MAP_NAME, FILTER_NAME, FOLD_NAME, ZIP_NAME, FIELDS_NAME, VALUES_NAME, HAS_NAME, EXTEND_NAME, MERGE_DEEP_NAME, ASSERT_NAME, TRACE_NAME,
+					FROM_ENTRIES_NAME, LEN_NAME, AT_NAME, SLICE_NAME, ANY_NAME, ALL_NAME, FLAT_MAP_NAME, UNIQUE_NAME, SORT_BY_NAME,
+					SPLIT_NAME, JOIN_TEXT_NAME, STARTS_WITH_NAME, ENDS_WITH_NAME, CONTAINS_NAME, REPLACE_TEXT_NAME,
+					"module", "file_tree", "recipe", "plan", "lexicon", "import", "declaration", "here", "store",
+					"github", "git", "archive", "github_release", "inputs",
+					"subtree", "entries", "field", "module_build",
+				]) {
 				console_language.nearest_name_offer(&nearest, std_name)
 			}
+
 			out.suggestion_count = nearest.count
-			for i in 0 ..< nearest.count {
+
+			for i in 0..<nearest.count {
 				out.suggestions[i] = nearest.names[i]
 			}
 		}
 		return out
 	}
-	kind := declaration_eval.Failure_Kind.Parse_Error
+	kind   := declaration_eval.Failure_Kind.Parse_Error
 	detail := r.command
 	switch r.refusal {
 	case .None:
@@ -1143,7 +1166,7 @@ decl_result_from_refusal :: proc "contextless" (ws: ^Declaration_Workspace) -> D
 	case .Overflow:
 		kind = .Overflow
 	case .Field_Unknown, .Literal_Field_Unknown, .Pattern_Extra_Field:
-		kind = .Field_Unknown
+		kind   = .Field_Unknown
 		detail = r.field
 	case .Operator_Kinds, .Negate_Kind, .With_Kinds, .With_Records_Differ, .Not_A_Function, .Function_Arguments, .Not_A_List, .Condition_Not_Boolean, .Argument_Unknown, .Argument_Twice, .Argument_Missing, .Literal_No_Type, .Literal_Field_Missing, .Literal_Field_Kind, .Literal_Field_Range, .Member_No_Type, .Member_Unknown, .Value_At_Border, .List_Item_Kind, .Interpolation_Kind, .Pattern_Not_A_Record, .Unit_Mismatch, .Duplicate_Field, .Field_Name_Invalid, .Index_Out_Of_Bounds, .Parameter_Kind, .Empty_Separator, .Set_Enums_Differ, .Not_A_Flag_Set, .Set_Operand_Kind, .Set_Member_Twice:
 		kind = .Type_Error
@@ -1165,19 +1188,19 @@ decl_result_from_refusal :: proc "contextless" (ws: ^Declaration_Workspace) -> D
 		kind = .Assertion_Failed
 	}
 	return {
-		ok               = false,
-		failure_kind     = kind,
-		line             = r.place.line,
-		column           = r.place.column,
-		offset           = r.place.offset,
-		span_start       = r.span_start,
-		span_end         = r.span_end,
-		detail           = detail,
-		steps_taken      = ws.evaluation.steps,
-		traced           = ws.evaluation.traced,
-		frames           = r.frames,
-		frame_count      = r.frame_count,
-		suggestions      = r.suggestions,
+		ok = false,
+		failure_kind = kind,
+		line         = r.place.line,
+		column       = r.place.column,
+		offset       = r.place.offset,
+		span_start   = r.span_start,
+		span_end     = r.span_end,
+		detail       = detail,
+		steps_taken  = ws.evaluation.steps,
+		traced       = ws.evaluation.traced,
+		frames       = r.frames,
+		frame_count  = r.frame_count,
+		suggestions  = r.suggestions,
 		suggestion_count = r.suggestion_count,
 	}
 }
@@ -1186,11 +1209,12 @@ decl_result_from_refusal :: proc "contextless" (ws: ^Declaration_Workspace) -> D
 
 @(private)
 index_byte :: proc "contextless" (text: string, target: u8) -> int {
-	for i in 0 ..< len(text) {
+	for i in 0..<len(text) {
 		if text[i] == target {
 			return i
 		}
 	}
+
 	return -1
 }
 
@@ -1256,7 +1280,7 @@ decl_eval_binding :: proc "contextless" (ws: ^Declaration_Workspace, index: int)
 	if !ok {
 		return {}, false
 	}
-	ws.binding_values[index] = val
+	ws.binding_values[index]    = val
 	ws.binding_evaluated[index] = true
 	return val, true
 }
@@ -1281,17 +1305,20 @@ decl_host_name_value :: proc "contextless" (data: rawptr, name: string) -> (valu
 		decl_host_fail(ws, .Unknown_Name, KEYS_REFUSAL_DETAIL, {})
 		return {}, false
 	}
-	for i in 0 ..< ws.binding_count {
+
+	for i in 0..<ws.binding_count {
 		if ws.bindings[i].name == name {
 			v := decl_eval_binding(ws, i) or_return
 			return value_to_host(&ws.evaluation, v), true
 		}
 	}
+
 	if dot := index_byte(name, '.'); dot > 0 {
 		head := name[:dot]
-		for i in 0 ..< ws.binding_count {
+
+		for i in 0..<ws.binding_count {
 			if ws.bindings[i].name == head {
-				base := decl_eval_binding(ws, i) or_return
+				base     := decl_eval_binding(ws, i) or_return
 				selected := declaration_force_path(ws, base, name[dot + 1:]) or_return
 				return value_to_host(&ws.evaluation, selected), true
 			}
@@ -1413,10 +1440,12 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 	}
 	if function, is_source := decl_source_function(name); is_source {
 		signature = {parameter_count = len(function.parameters), untyped = true}
+
 		for parameter, index in function.parameters {
-			signature.names[index] = parameter
+			signature.names[index]    = parameter
 			signature.optional[index] = index >= function.required
 		}
+
 		return signature, true
 	}
 	// Dotted call into a pre-bound top-level binding, or into a name of the
@@ -1432,11 +1461,13 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 			return {}, false
 		}
 		known := false
-		for i in 0 ..< ws.binding_count {
+
+		for i in 0..<ws.binding_count {
 			if ws.bindings[i].name == head {
 				known = true
 			}
 		}
+
 		if !known {
 			_, known = decl_lexicon_name_value(ws, asking_chunk, head) or_return
 		}
@@ -1450,14 +1481,16 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 				decl_host_fail(ws, .Type_Error, name, {})
 				return {}, false
 			}
-			cl := ws.evaluation.closures[int(fn_val.data)]
-			cchunk := &ws.evaluation.chunks[cl.chunk_id]
-			cproto := &ws.evaluation.protos[int(cchunk.proto_start) + int(cl.proto_id)]
+			cl       := ws.evaluation.closures[int(fn_val.data)]
+			cchunk   := &ws.evaluation.chunks[cl.chunk_id]
+			cproto   := &ws.evaluation.protos[int(cchunk.proto_start) + int(cl.proto_id)]
 			signature = {parameter_count = int(cproto.param_count), untyped = true}
-			for p in 0 ..< signature.parameter_count {
-				signature.names[p] = lex_parser.sym_text(&ws.evaluation.interner, cproto.params[p].name_sym)
+
+			for p in 0..<signature.parameter_count {
+				signature.names[p]    = lex_parser.sym_text(&ws.evaluation.interner, cproto.params[p].name_sym)
 				signature.optional[p] = cproto.params[p].has_default
 			}
+
 			return signature, true
 		}
 	}
@@ -1470,7 +1503,7 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 
 @(private)
 decl_host_record_memory :: proc "contextless" (data: rawptr, size: int) -> ([]u8, bool) {
-	ws := (^Declaration_Workspace)(data)
+	ws    := (^Declaration_Workspace)(data)
 	start := (ws.evaluation.text_used + 7) &~ 7
 	if size > len(ws.evaluation.text_arena) - start {
 		ws.exhausted = .Text
@@ -1479,9 +1512,11 @@ decl_host_record_memory :: proc "contextless" (data: rawptr, size: int) -> ([]u8
 	}
 	ws.evaluation.text_used = start + size
 	out := ws.evaluation.text_arena[start:ws.evaluation.text_used]
+
 	for &b in out {
 		b = 0
 	}
+
 	return out, true
 }
 
@@ -1529,7 +1564,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			decl_host_fail(ws, .Type_Error, "module", {})
 			return {}, false
 		}
-		v := Value{kind = .Module_Ref, meta = arguments[0].vm_value.meta}
+		v := Value {kind = .Module_Ref, meta = arguments[0].vm_value.meta}
 		return value_to_host(&ws.evaluation, v), true
 
 	case "file_tree":
@@ -1611,7 +1646,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			return {}, false
 		}
 		idx := ws.evaluation.tagged_record_count
-		ws.evaluation.tagged_records[idx] = rec_vm
+		ws.evaluation.tagged_records[idx]  = rec_vm
 		ws.evaluation.tagged_record_count += 1
 		return value_to_host(&ws.evaluation, {kind = .Lexicon_Value, data = u64(idx)}), true
 
@@ -1632,9 +1667,9 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 		}
 		// Replacing an outer description drops the inner one whole.
 		inner_vm := unwrap_described(&ws.evaluation, arguments[0].vm_value)
-		idx := ws.evaluation.described_count
+		idx      := ws.evaluation.described_count
 		ws.evaluation.described_values[idx] = {inner = inner_vm, description = desc_vm}
-		ws.evaluation.described_count += 1
+		ws.evaluation.described_count      += 1
 		return value_to_host(&ws.evaluation, {kind = .Described, data = u64(idx)}), true
 
 	case "recipe":
@@ -1748,7 +1783,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 		// The file of the folder or of the tree of the declaration whose
 		// text holds the call.
 		declaration := decl_chunk_declaration(ws, ws.evaluation.host_chunk)
-		in_tree := declaration >= 0 && ws.declarations[declaration].in_tree
+		in_tree     := declaration >= 0 && ws.declarations[declaration].in_tree
 		tree: blake3.Hash
 		if in_tree {
 			tree = ws.declarations[declaration].tree
@@ -1801,13 +1836,13 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 
 	// Dotted call into a pre-bound top-level binding (e.g. `catalog.odin.module("src")`).
 	if dot := index_byte(name, '.'); dot > 0 {
-		hv := decl_host_name_value(data, name) or_return
+		hv     := decl_host_name_value(data, name) or_return
 		fn_val := unwrap_described(&ws.evaluation, hv.vm_value)
 		if fn_val.kind != .Function {
 			decl_host_fail(ws, .Type_Error, name, {})
 			return {}, false
 		}
-		cl := ws.evaluation.closures[int(fn_val.data)]
+		cl     := ws.evaluation.closures[int(fn_val.data)]
 		cchunk := &ws.evaluation.chunks[cl.chunk_id]
 		cproto := &ws.evaluation.protos[int(cchunk.proto_start) + int(cl.proto_id)]
 		if !fn_arity_accepts_positional(cproto, len(arguments)) {
@@ -1819,14 +1854,16 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 		// value: it is not given, so its default runs. Lex has no absent
 		// value, so .None at this border always means omitted.
 		given: [lex_parser.ARGUMENT_CAPACITY]bool
-		for i in 0 ..< len(arguments) {
+
+		for i in 0..<len(arguments) {
 			v := host_to_value(&ws.evaluation, arguments[i]) or {
 				decl_host_fail(ws, .Pool_Exhausted, name, {})
 				return {}, false
 			}
 			vm_args[i] = v
-			given[i] = v.kind != .None
+			given[i]   = v.kind != .None
 		}
+
 		prepared: [lex_parser.ARGUMENT_CAPACITY]Value
 		pcount := int(cproto.param_count)
 		if !vm_prepare_fn_args(&ws.evaluation, cl, cproto, vm_args[:pcount], given[:pcount], prepared[:pcount], 0, lex_parser.NO_NODE, name) {
@@ -1864,8 +1901,8 @@ decl_recipe_make :: proc "contextless" (ws: ^Declaration_Workspace, name: string
 		}
 		return {}, false
 	}
-	a_writer := declaration_eval.Output_Writer{buffer = ws.recipe_arguments[:]}
-	ser_err := serialize_value_into(ws, &a_writer, args_vm, 0, true)
+	a_writer := declaration_eval.Output_Writer {buffer = ws.recipe_arguments[:]}
+	ser_err  := serialize_value_into(ws, &a_writer, args_vm, 0, true)
 	if ser_err != .None {
 		if !refused(&ws.evaluation) && ws.host_failure_kind == .None {
 			decl_host_fail(ws, ser_err, name, {})
@@ -1884,14 +1921,16 @@ decl_recipe_make :: proc "contextless" (ws: ^Declaration_Workspace, name: string
 		decl_host_fail(ws, .Recipe_Refused, plans_recipes.recipe_refusal_words[hash_refusal], {})
 		return {}, false
 	}
+
 	// The recipe of a module is forced once by each of its importers: one
 	// value for one hash keeps the pool to the count of the recipes.
-	for index in 0 ..< ws.evaluation.recipe_count {
+	for index in 0..<ws.evaluation.recipe_count {
 		known := &ws.evaluation.recipes[index]
 		if known.recipe_hash == recipe_hash && len(known.entry_name) == 0 {
 			return value_to_host(&ws.evaluation, {kind = .Recipe_Ref, data = u64(index)}), true
 		}
 	}
+
 	// Re-check pool capacity after decl_force_whole, which may have evaluated
 	// nested import recipes and incremented recipe_count.
 	if ws.evaluation.recipe_count >= len(ws.evaluation.recipes) {
@@ -1915,8 +1954,8 @@ decl_recipe_make :: proc "contextless" (ws: ^Declaration_Workspace, name: string
 // evaluation pays for the names that its recipes have.
 @(private)
 decl_entry_names_grow :: proc "contextless" (data: rawptr, current: []plans_recipes.Entry_Name, minimum: int) -> (grown: []plans_recipes.Entry_Name, ok: bool) {
-	ws := (^Declaration_Workspace)(data)
-	eval := &ws.evaluation
+	ws    := (^Declaration_Workspace)(data)
+	eval  := &ws.evaluation
 	start := (eval.text_used + 7) &~ 7
 	bytes := minimum * size_of(plans_recipes.Entry_Name)
 	if minimum <= 0 || bytes > len(eval.text_arena) - start {
@@ -1936,12 +1975,13 @@ decl_force_whole :: proc "contextless" (ws: ^Declaration_Workspace, value_in: Va
 	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT {
 		return false
 	}
-	eval := &ws.evaluation
+	eval  := &ws.evaluation
 	value := unwrap_described(eval, value_in)
 	if value.kind == .List {
 		for item in list_items_of(eval, value) {
 			decl_force_whole(ws, item, depth + 1) or_return
 		}
+
 		return true
 	}
 	if !is_lazy_record(value.kind) || decl_reference_of_value(ws, value) >= 0 {
@@ -1951,7 +1991,8 @@ decl_force_whole :: proc "contextless" (ws: ^Declaration_Workspace, value_in: Va
 		return true
 	}
 	shape := &eval.shapes[shape_id]
-	for index in 0 ..< int(shape.field_count) {
+
+	for index in 0..<int(shape.field_count) {
 		sym := eval.shape_fields[int(shape.fields_off) + index]
 		tref := lazy_record_lookup_thunk(eval, value, sym) or {
 			continue
@@ -1959,6 +2000,7 @@ decl_force_whole :: proc "contextless" (ws: ^Declaration_Workspace, value_in: Va
 		field := vm_force_thunk(eval, tref, 0, lex_parser.NO_NODE) or_return
 		decl_force_whole(ws, field, depth + 1) or_return
 	}
+
 	return true
 }
 
@@ -1966,16 +2008,18 @@ decl_force_whole :: proc "contextless" (ws: ^Declaration_Workspace, value_in: Va
 @(private)
 decl_entry_make :: proc "contextless" (ws: ^Declaration_Workspace, recipe: int, name: string) -> (value: Value, ok: bool) {
 	parent := ws.evaluation.recipes[recipe]
-	if len(parent.entry_name) > 0 || tree_hash.tree_name_validate(transmute([]u8)name) != .None || len(name) > plans_recipes.MAX_ENTRY_NAME_BYTES {
+	if len(parent.entry_name) > 0 || tree_hash.tree_name_validate(transmute([]u8) name) != .None || len(name) > plans_recipes.MAX_ENTRY_NAME_BYTES {
 		decl_host_fail(ws, .Field_Unknown, name, {})
 		return {}, false
 	}
-	for index in 0 ..< ws.evaluation.recipe_count {
+
+	for index in 0..<ws.evaluation.recipe_count {
 		known := &ws.evaluation.recipes[index]
 		if known.recipe_hash == parent.recipe_hash && known.entry_name == name {
 			return {kind = .Recipe_Ref, data = u64(index)}, true
 		}
 	}
+
 	if ws.evaluation.recipe_count >= len(ws.evaluation.recipes) {
 		ws.exhausted = .Nodes
 		decl_host_fail(ws, .Pool_Exhausted, name, {})
@@ -1987,7 +2031,7 @@ decl_entry_make :: proc "contextless" (ws: ^Declaration_Workspace, recipe: int, 
 		return {}, false
 	}
 	idx := ws.evaluation.recipe_count
-	ws.evaluation.recipes[idx] = {recipe_hash = parent.recipe_hash, entry_name = value_text(&ws.evaluation, kept)}
+	ws.evaluation.recipes[idx]  = {recipe_hash = parent.recipe_hash, entry_name = value_text(&ws.evaluation, kept)}
 	ws.evaluation.recipe_count += 1
 	return {kind = .Recipe_Ref, data = u64(idx)}, true
 }
@@ -2002,23 +2046,23 @@ decl_entries_list :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake
 		count: int,
 		full:  bool,
 	}
-	visit := Visit{ws = ws, first = ws.evaluation.list_item_count}
+	visit := Visit {ws = ws, first = ws.evaluation.list_item_count}
 	lookup, absent := tree_names_visit(ws.loader, tree, &visit, proc "contextless" (data: rawptr, name: string) -> bool {
-		visit := (^Visit)(data)
-		eval := &visit.ws.evaluation
-		if eval.list_item_count >= len(eval.list_items) {
-			visit.full = true
-			return false
-		}
-		item := text_arena_alloc(eval, name) or {
-			visit.full = true
-			return false
-		}
-		eval.list_items[eval.list_item_count] = item
-		eval.list_item_count += 1
-		visit.count += 1
-		return true
-	})
+			visit := (^Visit)(data)
+			eval  := &visit.ws.evaluation
+			if eval.list_item_count >= len(eval.list_items) {
+				visit.full = true
+				return false
+			}
+			item := text_arena_alloc(eval, name) or {
+				visit.full = true
+				return false
+			}
+			eval.list_items[eval.list_item_count] = item
+			eval.list_item_count += 1
+			visit.count += 1
+			return true
+		})
 	if visit.full {
 		ws.exhausted = .Nodes
 		decl_host_fail(ws, .Pool_Exhausted, "entries", {})
@@ -2066,7 +2110,7 @@ decl_load_source_into_chunk :: proc "contextless" (ws: ^Declaration_Workspace, s
 		decl_host_fail(ws, .Pool_Exhausted, "trees", {})
 		return {}, false
 	}
-	tree_idx := ws.tree_count
+	tree_idx      := ws.tree_count
 	ws.tree_count += 1
 	tree := &ws.trees[tree_idx]
 	decl_parse_source(ws, source, tree)
@@ -2078,8 +2122,8 @@ decl_load_source_into_chunk :: proc "contextless" (ws: ^Declaration_Workspace, s
 		decl_host_fail(ws, parse_refusal_to_failure_kind(r.refusal), parse_refusal_detail(source, int(r.place.offset)), r.place)
 		return {}, false
 	}
-	ws.nodes_used += tree.node_count
-	ws.extra_used += tree.extra_count
+	ws.nodes_used      += tree.node_count
+	ws.extra_used      += tree.extra_count
 	ws.int_consts_used += tree.int_const_count
 
 	cid := compile_tree(&ws.evaluation, tree) or {

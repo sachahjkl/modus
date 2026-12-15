@@ -27,8 +27,8 @@ hid_output: ring.Ring
 mouse_state: usb_hid.Mouse_State
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = failure_field(text)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = failure_field(text)})
 	system.stop(.Failed)
 }
 
@@ -51,12 +51,13 @@ usb_call :: proc "contextless" (cmd: usb.Ring_Command, values: [7]u64 = {}) -> (
 		usb_tag = 1
 	}
 	tag := usb_tag
-	if !system.send(&usb_ring.commands, ring.Record{kind = u32(cmd), tag = tag, values = values}) {
+	if !system.send(&usb_ring.commands, ring.Record { kind = u32(cmd), tag = tag, values = values }) {
 		return {}, false
 	}
 	deadline := system.answer_deadline(system.time())
+
 	for {
-		wait := system.wait_begin()
+		wait  := system.wait_begin()
 		state := usb_service_state()
 		if record, got := system.receive(&usb_ring.completions); got {
 			if record.tag == tag {
@@ -80,10 +81,10 @@ usb_control :: proc "contextless" (
 	setup: usb.Setup_Packet,
 ) -> (reply: ring.Record, ok: bool) {
 	return usb_call(.Control_Transfer, {
-		0 = token,
-		1 = u64(slot_id),
-		2 = usb.setup_packet_to_u64(setup),
-	})
+			0 = token,
+			1 = u64(slot_id),
+			2 = usb.setup_packet_to_u64(setup),
+		})
 }
 
 @(private = "file")
@@ -103,7 +104,8 @@ deliver_report :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, raw: []u8) 
 		read_at := system.nanoseconds()
 		events: [usb_hid.MAX_KEYBOARD_EVENTS]usb_hid.Keyboard_Event
 		n := usb_hid.keyboard_parse_report(&keyboard_state, raw, events[:]) or { return }
-		for i in 0 ..< n {
+
+		for i in 0..<n {
 			event := events[i]
 			send_input({kind = u32(kind), values = {0 = u64(event.keycode), 1 = read_at, 2 = u64(event.action)}})
 		}
@@ -112,7 +114,7 @@ deliver_report :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, raw: []u8) 
 		n := usb_hid.mouse_parse_report(&mouse_state, raw, events[:]) or { return }
 		if n == 0 do return
 		// Keep the full button mask with the motion that changed it.
-		wheel := len(raw) == usb_hid.BOOT_MOUSE_REPORT_WHEEL_BYTES ? raw[3] : u8(0)
+		wheel := len(raw) == usb_hid.BOOT_MOUSE_REPORT_WHEEL_BYTES ?raw[3]: u8(0)
 		send_input({kind = u32(kind), values = {0 = u64(raw[0]), 1 = u64(raw[1]), 2 = u64(raw[2]), 3 = u64(wheel)}})
 	}
 }
@@ -138,21 +140,21 @@ release_device :: proc "contextless" (bindings: ^Bindings, kind: usb_hid.Hid_Dev
 }
 
 Endpoint :: struct {
-	token: u64,
-	slot: u8,
-	dci: u8,
+	token:  u64,
+	slot:   u8,
+	dci:    u8,
 	halted: bool,
 }
 
 bind_device :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, device: ring.Record) -> (endpoint: Endpoint, bound: bool) {
-	port := u8(device.values[1])
+	port   := u8(device.values[1])
 	number := u8(device.values[4] >> 48)
 	configuration := u8(device.values[4] >> 56)
-	dci := u8(device.values[5] >> 16)
+	dci         := u8(device.values[5] >> 16)
 	packet_size := u16(device.values[5] >> 24)
-	interval := u8(device.values[5] >> 40)
+	interval    := u8(device.values[5] >> 40)
 	if dci < 3 || packet_size == 0 do return {}, false
-	grant := usb_call(.Open_Device_Grant, {0 = u64(port), 1 = device.values[6]}) or { return {}, false }
+	grant := usb_call(.Open_Device_Grant, { 0 = u64(port), 1 = device.values[6] }) or { return {}, false }
 	token := grant.values[0]
 	defer {
 		if !bound {
@@ -160,7 +162,7 @@ bind_device :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, device: ring.R
 		}
 	}
 	slot := u8(grant.values[1])
-	bit := usb.dci_bit(dci) or { return {}, false }
+	bit  := usb.dci_bit(dci) or { return {}, false }
 	if u32(grant.values[3]) & bit == 0 do return {}, false
 
 	if configuration != 0 {
@@ -174,52 +176,53 @@ bind_device :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, device: ring.R
 	// Do not publish a held key or button until its release can arrive.
 	initial, have_initial := usb_control(token, slot, usb_hid.setup_get_report(number, .Input, 0, usb_hid.boot_report_length(kind)))
 	_, configured := usb_call(.Configure_Interrupt_In, {
-		0 = token, 1 = u64(slot), 2 = u64(dci), 3 = u64(packet_size), 4 = u64(interval),
-	})
+			0 = token, 1 = u64(slot), 2 = u64(dci), 3 = u64(packet_size), 4 = u64(interval),
+		})
 	if !configured do return {}, false
-	system.log_fact(.Info, Device_Bound{
-		kind = kind_field(kind), port = u64(port), slot = u64(slot),
-		vendor = u64(u16(device.values[3])), product = u64(u16(device.values[3] >> 16)),
-		dci = u64(dci),
-	})
+	system.log_fact(.Info, Device_Bound {
+			kind = kind_field(kind), port = u64(port), slot = u64(slot),
+			vendor = u64(u16(device.values[3])), product = u64(u16(device.values[3] >> 16)),
+			dci = u64(dci),
+		})
 	if have_initial {
 		buf: [usb.INLINE_TRANSFER_BYTES]u8
 		_, count := usb.payload_unpack(initial.values, &buf)
 		deliver_report(kind, buf[:count])
 	}
 	bound = true
-	system.log_fact(.Info, Binding_Changed{state = kind_field(kind)})
+	system.log_fact(.Info, Binding_Changed {state = kind_field(kind)})
 	return {token, slot, dci, false}, bound
 }
 
 Bindings :: struct {
 	endpoints: [usb_hid.Hid_Device_Kind]Endpoint,
 	scanned_generation: u64,
-	next_check: u64,
+	next_check:         u64,
 }
 
 discovery_due :: proc "contextless" (bindings: ^Bindings, now: u64) -> bool {
 	return now >= bindings.next_check &&
-		(bindings.endpoints[.Boot_Keyboard].dci == 0 || bindings.endpoints[.Boot_Mouse].dci == 0)
+	(bindings.endpoints[.Boot_Keyboard].dci == 0 || bindings.endpoints[.Boot_Mouse].dci == 0)
 }
 
 forget_device :: proc "contextless" (bindings: ^Bindings, kind: usb_hid.Hid_Device_Kind) {
 	release_device(bindings, kind)
-	system.log_fact(.Info, Binding_Changed{state = kind_field(kind, false)})
+	system.log_fact(.Info, Binding_Changed {state = kind_field(kind, false)})
 }
 
 discover :: proc "contextless" (bindings: ^Bindings) {
 	defer bindings.next_check = system.time() + DISCOVERY_INTERVAL_MILLISECONDS
-	info := usb_call(.Controller_Info) or { return }
+	info       := usb_call(.Controller_Info) or { return }
 	generation := info.values[6]
 	if generation == 0 || generation == bindings.scanned_generation do return
 	device_count := info.values[3]
-	complete := true
-	for idx in u64(0) ..< device_count {
-		device := usb_call(.List_Device, {0 = idx}) or { return }
+	complete     := true
+
+	for idx in u64(0)..<device_count {
+		device := usb_call(.List_Device, { 0 = idx }) or { return }
 		if device.values[6] != generation do return
 		codes := device.values[4]
-		kind := usb_hid.classify_interface_codes(u8(codes >> 24), u8(codes >> 32), u8(codes >> 40)) or_continue
+		kind  := usb_hid.classify_interface_codes(u8(codes >> 24), u8(codes >> 32), u8(codes >> 40)) or_continue
 		if bindings.endpoints[kind].dci != 0 do continue
 		endpoint, bound := bind_device(kind, device)
 		if !bound {
@@ -228,16 +231,17 @@ discover :: proc "contextless" (bindings: ^Bindings) {
 		}
 		bindings.endpoints[kind] = endpoint
 	}
+
 	// Retry unfinished scans even if the topology stays the same.
 	if !complete do return
 	bindings.scanned_generation = generation
 	if bindings.endpoints[.Boot_Keyboard].dci == 0 && bindings.endpoints[.Boot_Mouse].dci == 0 {
-		system.log_fact(.Info, No_Hid_Device{devices = device_count})
+		system.log_fact(.Info, No_Hid_Device {devices = device_count})
 	}
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	if ctx == nil {
 		fail("missing context")
 	}
@@ -263,16 +267,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			for kind in usb_hid.Hid_Device_Kind {
 				if bindings.endpoints[kind].dci != 0 do forget_device(&bindings, kind)
 			}
-			system.log_fact(.Info, Service_Stopped_Host{})
+
+			system.log_fact(.Info, Service_Stopped_Host {})
 			system.stop(.Done)
 		}
 		received := false
+
 		for kind in usb_hid.Hid_Device_Kind {
 			endpoint := bindings.endpoints[kind]
 			if endpoint.dci == 0 do continue
 			reply, ok := usb_call(.Interrupt_In_Poll, {
-				0 = endpoint.token, 1 = u64(endpoint.slot), 2 = u64(endpoint.dci),
-			})
+					0 = endpoint.token, 1 = u64(endpoint.slot), 2 = u64(endpoint.dci),
+				})
 			if !ok {
 				// A timeout says nothing about which keys are still down.
 				if reply.kind == u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing) {
@@ -290,6 +296,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			deliver_report(kind, buf[:count])
 			received = true
 		}
+
 		if discovery_due(&bindings, system.time()) do discover(&bindings)
 		if received do continue
 		wait := system.wait_begin()

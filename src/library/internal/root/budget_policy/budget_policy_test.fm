@@ -16,6 +16,7 @@ every_system_module_defaults_elastic_and_strict_is_plan_driven :: proc(t: ^testi
 	if !testing.expect(t, list_err == .None, "src/modules/system is readable") {
 		return
 	}
+
 	for entry in entries {
 		if !entry.is_dir {
 			continue
@@ -24,14 +25,16 @@ every_system_module_defaults_elastic_and_strict_is_plan_driven :: proc(t: ^testi
 		testing.expect_value(t, profile_of(entry.name), Profile.Elastic_System)
 		testing.expect_value(t, profile_of(entry.name, true), Profile.Strict_System)
 	}
+
 	// Applications and demonstrations must classify as App (even if strict=true,
 	// strictness is enforced by process_bounds_of without promoting to root).
-	for folder in ([2]string{"src/modules/applications", "src/modules/demonstrations"}) {
+	for folder in ([2]string { "src/modules/applications", "src/modules/demonstrations" }) {
 		memory.arena_clear(&arena)
 		app_entries, app_err := os.read_directory(folder, memory.arena_allocator(&arena))
 		if !testing.expect(t, app_err == .None, "non-system modules folder is readable") {
 			continue
 		}
+
 		for entry in app_entries {
 			if !entry.is_dir {
 				continue

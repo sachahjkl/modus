@@ -15,10 +15,10 @@ _rt :: #import "base:runtime"
 Test_Text :: struct {
 	enum_index:    u32,
 	member_number: u32,
-	tag:           string,
-	text:          string,
-	text_offset:   u32,
-	tag_offset:    u32,
+	tag:         string,
+	text:        string,
+	text_offset: u32,
+	tag_offset:  u32,
 }
 
 @(private = "file")
@@ -37,7 +37,7 @@ texts_file_of :: proc(arena: ^memory.Arena, rows: []Test_Text) -> []u8 {
 	_ = collections.append(&strings_table, 0)
 	add :: proc(strings_table: ^collections.Array(u8), text: string) -> (offset: u32, count: u32) {
 		offset = u32(strings_table.count)
-		append_bytes(strings_table, transmute([]u8)text)
+		append_bytes(strings_table, transmute([]u8) text)
 		return offset, u32(len(text))
 	}
 	Source :: struct {
@@ -45,27 +45,31 @@ texts_file_of :: proc(arena: ^memory.Arena, rows: []Test_Text) -> []u8 {
 		members: [3]string,
 		count:   int,
 	}
-	sources := [2]Source{{"Font", {"vector", "spleen", ""}, 2}, {"Scale", {"ten_eighths", "eleven_eighths", "twelve_eighths"}, 3}}
-	enum_records := collections.array_make(Enum_Type, 0, memory.arena_allocator(arena))
+	sources        := [2]Source {{"Font", {"vector", "spleen", ""}, 2}, {"Scale", {"ten_eighths", "eleven_eighths", "twelve_eighths"}, 3}}
+	enum_records   := collections.array_make(Enum_Type, 0, memory.arena_allocator(arena))
 	member_records := collections.array_make(Member, 0, memory.arena_allocator(arena))
-	_ = collections.append(&enum_records, Enum_Type{})
-	_ = collections.append(&member_records, Member{})
+	_ = collections.append(&enum_records, Enum_Type {})
+	_ = collections.append(&member_records, Member {})
+
 	for source in sources {
-		described := Enum_Type{first_member = u32(member_records.count), member_count = u32(source.count), size = 4, unsigned = true}
+		described := Enum_Type {first_member = u32(member_records.count), member_count = u32(source.count), size = 4, unsigned = true}
 		described.name_offset, described.name_count = add(&strings_table, source.name)
 		_ = collections.append(&enum_records, described)
-		for value in 0 ..< source.count {
-			item := Member{value = i64(value)}
+
+		for value in 0..<source.count {
+			item := Member {value = i64(value)}
 			item.name_offset, item.name_count = add(&strings_table, source.members[value])
 			_ = collections.append(&member_records, item)
 		}
 	}
+
 	text_records := collections.array_make(Member_Text, 0, memory.arena_allocator(arena))
-	_ = collections.append(&text_records, Member_Text{})
+	_ = collections.append(&text_records, Member_Text {})
+
 	for row in rows {
-		item := Member_Text{enum_index = row.enum_index, member_number = row.member_number}
+		item := Member_Text {enum_index = row.enum_index, member_number = row.member_number}
 		item.text_offset, item.text_count = add(&strings_table, row.text)
-		item.tag_offset, item.tag_count = add(&strings_table, row.tag)
+		item.tag_offset, item.tag_count   = add(&strings_table, row.tag)
 		if row.text_offset != 0 {
 			item.text_offset = row.text_offset
 		}
@@ -74,13 +78,16 @@ texts_file_of :: proc(arena: ^memory.Arena, rows: []Test_Text) -> []u8 {
 		}
 		_ = collections.append(&text_records, item)
 	}
+
 	offset := size_of(Header) + TABLE_COUNT * size_of(Table_Entry)
-	file := collections.array_make(u8, 0, memory.arena_allocator(arena))
-	for _ in 0 ..< offset {
+	file   := collections.array_make(u8, 0, memory.arena_allocator(arena))
+
+	for _ in 0..<offset {
 		_ = collections.append(&file, 0)
 	}
+
 	place :: proc(file: ^collections.Array(u8), kind: Table_Kind, bytes: []u8, count: int, record_size: int) {
-		entry := Table_Entry{offset = u64(file.count), count = u32(count), record_size = u32(record_size)}
+		entry := Table_Entry {offset = u64(file.count), count = u32(count), record_size = u32(record_size)}
 		append_bytes(file, bytes)
 		slice := collections.to_slice(file)
 		(^Table_Entry)(&slice[size_of(Header) + int(kind) * size_of(Table_Entry)])^ = entry
@@ -113,11 +120,11 @@ a_text_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		row:     u32,
 		problem: Member_Text_Problem,
 	}
-	past_b := strings.builder_make(0, memory.arena_allocator(&arena))
-	_, _ = strings.builder_write_repeated(&past_b, 'a', MEMBER_TEXT_CAPACITY + 1)
+	past_b     := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _        = strings.builder_write_repeated(&past_b, 'a', MEMBER_TEXT_CAPACITY + 1)
 	past_bound := strings.to_string(&past_b)
 
-	cases := Case .[
+	cases := Case.[
 		// No enum: 0, one past the table, the largest index.
 		{{{0, 0, "en", "1.25", 0, 0}, {}}, 1, 1, .No_Enum},
 		{{{3, 0, "en", "1.25", 0, 0}, {}}, 1, 1, .No_Enum},
@@ -163,27 +170,31 @@ a_text_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		{{{2, 1, "en", "1.375", 0, 0}, {2, 0, "en", "1.25", 0, 0}}, 2, 2, .Out_Of_Order},
 		{{{2, 0, "en", "1.25", 0, 0}, {1, 1, "en", "spleen", 0, 0}}, 2, 2, .Out_Of_Order},
 	]
+
 	for item in cases {
-		mark := memory.arena_mark(&arena)
-		rows := item.rows
-		file := texts_file_of(&arena, rows[:item.count])
+		mark         := memory.arena_mark(&arena)
+		rows         := item.rows
+		file         := texts_file_of(&arena, rows[:item.count])
 		row, problem := member_texts_check(file)
 		testing.expect(t, row == item.row && problem == item.problem, "unexpected member text check result")
 		memory.arena_reset(&arena, mark)
 	}
+
 	// The reader refuses a broken row too: the member shows its name.
-	broken_rows := [1]Test_Text{{2, 0, "en", "1.25\n", 0, 0}}
-	broken := texts_file_of(&arena, broken_rows[:])
-	scale, _ := enum_type(broken, 2)
+	broken_rows := [1]Test_Text {{2, 0, "en", "1.25\n", 0, 0}}
+	broken      := texts_file_of(&arena, broken_rows[:])
+	scale, _    := enum_type(broken, 2)
 	testing.expect_value(t, member_display_text(broken, 2, scale, 0, nil), "ten_eighths")
 	// The edges that are taken: a text of the largest length, and of one
 	// byte; tags of each form, in their order of bytes; a file with no row.
 	// A letter of another script that looks like a Latin one is taken: a
 	// translation needs each script. A space between words too.
 	longest_b := strings.builder_make(0, memory.arena_allocator(&arena))
-	for _ in 0 ..< MEMBER_TEXT_CAPACITY / 2 {
+
+	for _ in 0..<MEMBER_TEXT_CAPACITY / 2 {
 		_, _ = strings.builder_write_string(&longest_b, "é")
 	}
+
 	longest := strings.to_string(&longest_b)
 	taken_rows := [8]Test_Text {
 		{1, 0, "en", "\xd0\x92ector", 0, 0},
@@ -195,7 +206,7 @@ a_text_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		{2, 0, "zh-Hant-TW", "1.25", 0, 0},
 		{2, 1, "en", "1 3/8", 0, 0},
 	}
-	taken := texts_file_of(&arena, taken_rows[:])
+	taken        := texts_file_of(&arena, taken_rows[:])
 	row, problem := member_texts_check(taken)
 	testing.expect(t, row == 0 && problem == .None)
 	row, problem = member_texts_check(texts_file_of(&arena, nil))
@@ -221,17 +232,17 @@ a_member_shows_its_text_or_its_name :: proc(t: ^testing.T) {
 		{2, 2, "en", "1.5", 0, 0},
 		{2, 2, "fr-CA", "1,5 CA", 0, 0},
 	}
-	file := texts_file_of(&arena, rows[:])
-	font, _ := enum_type(file, 1)
+	file     := texts_file_of(&arena, rows[:])
+	font, _  := enum_type(file, 1)
 	scale, _ := enum_type(file, 2)
 	// No text: the name.
-	t_fr := [1]string{"fr"}
-	t_frca_de := [2]string{"fr-CA", "de"}
-	t_bad := [1]string{"fr--CA"}
-	t_frca := [1]string{"fr-CA"}
-	t_zh := [1]string{"zh-Hant-TW"}
-	t_de_fr := [2]string{"de", "fr"}
-	t_de := [1]string{"de"}
+	t_fr      := [1]string {"fr"}
+	t_frca_de := [2]string {"fr-CA", "de"}
+	t_bad     := [1]string {"fr--CA"}
+	t_frca    := [1]string {"fr-CA"}
+	t_zh      := [1]string {"zh-Hant-TW"}
+	t_de_fr   := [2]string {"de", "fr"}
+	t_de      := [1]string {"de"}
 	testing.expect_value(t, member_display_text(file, 1, font, 0, t_fr[:]), "vector")
 	testing.expect_value(t, member_display_text(file, 2, scale, 1, t_frca_de[:]), "eleven_eighths")
 	// A member past the enum: no text and no name.

@@ -105,9 +105,9 @@ Head :: struct {
 // One queue, as one side sees it. This record is not in the shared memory:
 // the mask comes from the size of the memory.
 Queue :: struct {
-	counters:         ^Counters, // The counters of the queue, in the shared head.
-	records:          [^]Record, // The first record of the queue, in the shared memory.
-	mask:             u32, // The capacity - 1.
+	counters: ^Counters, // The counters of the queue, in the shared head.
+	records:  [^]Record, // The first record of the queue, in the shared memory.
+	mask:     u32, // The capacity - 1.
 	false_count_seen: bool, // A false count was refused on this queue since open.
 }
 
@@ -150,7 +150,7 @@ open :: proc "contextless" (memory: rawptr, page_count: u64) -> (ring: Ring, ok:
 	if capacity > CAPACITY_LIMIT || capacity & (capacity - 1) != 0 {
 		return {}, false
 	}
-	head := (^Head)(memory)
+	head    := (^Head)(memory)
 	records := ([^]Record)(uintptr(memory) + PAGE_SIZE)
 	return {head = head, commands = {counters = &head.commands, records = records, mask = u32(capacity) - 1}, completions = {counters = &head.completions, records = records[capacity:], mask = u32(capacity) - 1}}, true
 }
@@ -189,7 +189,7 @@ push :: proc "contextless" (queue: ^Queue, record: Record) -> bool {
 // holds: no honest writer writes that, and the counters then stay as they
 // are. The side that reads a queue calls it.
 pop :: proc "contextless" (queue: ^Queue) -> (record: Record, ok: bool) {
-	read := intrinsics.atomic_load_explicit(&queue.counters.read, .Relaxed)
+	read  := intrinsics.atomic_load_explicit(&queue.counters.read, .Relaxed)
 	write := intrinsics.atomic_load_explicit(&queue.counters.write, .Acquire)
 	if write == read || write - read > queue.mask + 1 {
 		return {}, false
@@ -203,12 +203,12 @@ pop :: proc "contextless" (queue: ^Queue) -> (record: Record, ok: bool) {
 // zeros over its slot before the writer can use it again: a record that
 // holds a key leaves no copy in the memory that the two sides share.
 pop_erasing :: proc "contextless" (queue: ^Queue) -> (record: Record, ok: bool) {
-	read := intrinsics.atomic_load_explicit(&queue.counters.read, .Relaxed)
+	read  := intrinsics.atomic_load_explicit(&queue.counters.read, .Relaxed)
 	write := intrinsics.atomic_load_explicit(&queue.counters.write, .Acquire)
 	if write == read || write - read > queue.mask + 1 {
 		return {}, false
 	}
-	slot := &queue.records[read & queue.mask]
+	slot  := &queue.records[read & queue.mask]
 	record = slot^
 	intrinsics.mem_zero_volatile(slot, size_of(Record))
 	intrinsics.atomic_store_explicit(&queue.counters.read, read + 1, .Release)
@@ -238,7 +238,7 @@ counters_refused :: proc "contextless" (queue: ^Queue) -> bool {
 // counters hold. first is true on the first refusal since open, so a
 // reader logs once per ring and not once per false count.
 false_count_refuse :: proc "contextless" (queue: ^Queue) -> (refused: bool, first: bool) {
-	read := intrinsics.atomic_load_explicit(&queue.counters.read, .Relaxed)
+	read  := intrinsics.atomic_load_explicit(&queue.counters.read, .Relaxed)
 	write := intrinsics.atomic_load_explicit(&queue.counters.write, .Acquire)
 	if write - read <= queue.mask + 1 {
 		return false, false

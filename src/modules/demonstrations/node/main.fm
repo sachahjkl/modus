@@ -44,9 +44,10 @@
 //
 // A node never stops by itself: `rings` stops it.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	memory: [4]system.Handle
 	address: [4]rawptr
+
 	for &item, role in memory {
 		item = ctx.handles[role]
 		status: call_outcome.Call_Outcome
@@ -54,16 +55,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			system.stop(.Failed)
 		}
 	}
-	before, _ := ring.open(address[relay.GRANT_BEFORE], ring.PAGE_COUNT)
-	after, _ := ring.open(address[relay.GRANT_AFTER], ring.PAGE_COUNT)
+
+	before, _  := ring.open(address[relay.GRANT_BEFORE], ring.PAGE_COUNT)
+	after, _   := ring.open(address[relay.GRANT_AFTER], ring.PAGE_COUNT)
 	control, _ := ring.open(address[relay.GRANT_CONTROL], ring.PAGE_COUNT)
-	state := (^relay.State)(address[relay.GRANT_STATE])
-	work_time := ctx.values[relay.VALUE_WORK_TIME]
+	state      := (^relay.State)(address[relay.GRANT_STATE])
+	work_time  := ctx.values[relay.VALUE_WORK_TIME]
 
 	record: ring.Record
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
 		now := system.time()
 		if state.holding != 0 && now >= state.release {
@@ -84,7 +87,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if ok && taken.kind == relay.RECORD {
 				record = taken
 				record.values[1] += 1
-				state.series = u32(record.values[0])
+				state.series      = u32(record.values[0])
 				state.since, state.release = now, now + work_time
 				state.holding = 1
 			}
@@ -98,6 +101,6 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		} else if state.blocked != 0 {
 			system.wait_room(&wait, &after.commands)
 		}
-		system.wait_end(&wait, state.holding != 0 && state.blocked == 0 ? state.release : system.WAIT_FOREVER)
+		system.wait_end(&wait, state.holding != 0 && state.blocked == 0 ?state.release: system.WAIT_FOREVER)
 	}
 }

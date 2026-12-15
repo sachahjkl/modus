@@ -15,12 +15,12 @@ pr :: #import "modus:contract/plans_recipes"
 
 // Closed set of refusals returned by Lexicon_Enter_Scope validation.
 Enter_Scope_Refusal :: enum u8 {
-	None                  = 0,
-	Bad_Scope             = 1,
-	Zero_Lexicon_Hash     = 2,
-	Empty_Scope           = 3,
-	Too_Many_Modules      = 4,
-	Too_Many_Stores       = 5,
+	None      = 0,
+	Bad_Scope = 1,
+	Zero_Lexicon_Hash = 2,
+	Empty_Scope       = 3,
+	Too_Many_Modules  = 4,
+	Too_Many_Stores   = 5,
 	Ambient_Path_Refused  = 6,
 	Invalid_Module_Name   = 7,
 	Zero_Module_Hash      = 8,
@@ -38,9 +38,9 @@ Lexicon_Enter_Scope :: struct {
 	principal:         u64,
 	parent_console_id: u64,
 	module_count:      u32,
-	modules:           [pr.MAX_DEVELOPMENT_MODULES]pr.Lexicon_Development_Module,
-	store_count:       u32,
-	stores:            [pr.MAX_DEVELOPMENT_STORES]pr.Lexicon_Development_Store,
+	modules:     [pr.MAX_DEVELOPMENT_MODULES]pr.Lexicon_Development_Module,
+	store_count: u32,
+	stores:      [pr.MAX_DEVELOPMENT_STORES]pr.Lexicon_Development_Store,
 }
 
 // enter_scope_refusal_of_word is the single border converting a raw word into
@@ -52,9 +52,11 @@ enter_scope_refusal_of_word :: proc "contextless" (word: u64) -> (refusal: Enter
 @(private = "file")
 hash_is_all_zero :: proc "contextless" (value: blake3.Hash) -> bool {
 	accum: u8 = 0
+
 	for item in value {
 		accum |= item
 	}
+
 	return accum == 0
 }
 
@@ -69,7 +71,8 @@ has_ambient_path_syntax :: proc "contextless" (raw: []u8) -> bool {
 	if raw[0] == '/' || raw[0] == '\\' || raw[0] == '~' || raw[0] == '.' {
 		return true
 	}
-	for index in 0 ..< len(raw) {
+
+	for index in 0..<len(raw) {
 		ch := raw[index]
 		if ch == '/' || ch == '\\' || ch == ':' || ch == 0 {
 			return true
@@ -78,6 +81,7 @@ has_ambient_path_syntax :: proc "contextless" (raw: []u8) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -88,11 +92,13 @@ store_name_is_clean :: proc "contextless" (name_bytes: []u8, length: u8) -> (cle
 	if int(length) == 0 || int(length) > len(name_bytes) || int(length) > pr.MAX_ENTRY_NAME_BYTES {
 		return false, false
 	}
+
 	for pad in name_bytes[length:] {
 		if pad != 0 {
 			return false, false
 		}
 	}
+
 	slice := name_bytes[:length]
 	if has_ambient_path_syntax(slice) {
 		return false, true
@@ -140,16 +146,18 @@ lexicon_enter_scope_validate :: proc "contextless" (
 		return .Empty_Scope, 0
 	}
 
-	for index in u32(0) ..< scope.module_count {
+	for index in u32(0)..<scope.module_count {
 		mod := &scope.modules[index]
 		if int(mod.name_length) == 0 || int(mod.name_length) > pr.MAX_ENTRY_NAME_BYTES {
 			return .Invalid_Module_Name, index
 		}
+
 		for pad in mod.name_bytes[mod.name_length:] {
 			if pad != 0 {
 				return .Invalid_Module_Name, index
 			}
 		}
+
 		mod_name := mod.name_bytes[:mod.name_length]
 		if has_ambient_path_syntax(mod_name) {
 			return .Ambient_Path_Refused, index
@@ -160,7 +168,8 @@ lexicon_enter_scope_validate :: proc "contextless" (
 		if hash_is_all_zero(mod.module_hash) {
 			return .Zero_Module_Hash, index
 		}
-		for earlier in u32(0) ..< index {
+
+		for earlier in u32(0)..<index {
 			prev := &scope.modules[earlier]
 			if bytes_equal(prev.name_bytes[:prev.name_length], mod_name) {
 				return .Duplicate_Module, index
@@ -168,8 +177,8 @@ lexicon_enter_scope_validate :: proc "contextless" (
 		}
 	}
 
-	for index in u32(0) ..< scope.store_count {
-		req_store := &scope.stores[index]
+	for index in u32(0)..<scope.store_count {
+		req_store      := &scope.stores[index]
 		clean, ambient := store_name_is_clean(req_store.name_bytes[:], req_store.name_length)
 		if ambient {
 			return .Ambient_Path_Refused, index
@@ -181,15 +190,17 @@ lexicon_enter_scope_validate :: proc "contextless" (
 			return .Unknown_Store_Rights, index
 		}
 		req_name := req_store.name_bytes[:req_store.name_length]
-		for earlier in u32(0) ..< index {
+
+		for earlier in u32(0)..<index {
 			prev := &scope.stores[earlier]
 			if bytes_equal(prev.name_bytes[:prev.name_length], req_name) {
 				return .Duplicate_Store, index
 			}
 		}
 
-		matched_store := false
+		matched_store  := false
 		rights_covered := false
+
 		for &held in caller_stores {
 			if int(held.name_length) > pr.MAX_ENTRY_NAME_BYTES {
 				continue
@@ -197,13 +208,14 @@ lexicon_enter_scope_validate :: proc "contextless" (
 			if !bytes_equal(held.name_bytes[:held.name_length], req_name) {
 				continue
 			}
-			matched_store = true
+			matched_store         = true
 			held_rights, held_ok := pr.plan_store_rights_of_word(held.rights_word)
 			if held_ok && rights_cover_request(held_rights, req_rights) {
 				rights_covered = true
 			}
 			break
 		}
+
 		if !matched_store {
 			return .Undeclared_Store, index
 		}
@@ -231,9 +243,9 @@ lexicon_enter_scope_to_development_spec :: proc "contextless" (
 		principal         = scope.principal,
 		parent_console_id = scope.parent_console_id,
 		module_count      = scope.module_count,
-		modules           = scope.modules,
-		store_count       = scope.store_count,
-		stores            = scope.stores,
+		modules     = scope.modules,
+		store_count = scope.store_count,
+		stores      = scope.stores,
 	}
 	if border_ref, _ := pr.lexicon_development_spec_validate(&spec, caller_stores); border_ref != .None {
 		return {}, .Bad_Scope

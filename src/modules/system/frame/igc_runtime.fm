@@ -21,7 +21,7 @@ igc_tx_slots: [igc.RING_SIZE]Slot
 igc_rx_slots: [igc.RING_SIZE]Slot
 
 @(private = "file")
-igc_fail :: proc "contextless" (text: string) -> ! {
+igc_fail :: proc "contextless" (text: string) -> !{
 	igc.stop_controller(&igc_ctrl)
 	fail(text)
 }
@@ -69,9 +69,9 @@ igc_submit :: proc "contextless" (command: ring.Record, kind: frame.Command) -> 
 			igc_tx_slots[head_idx] = {tag = command.tag, busy = true}
 		} else {
 			igc_tx_slots[head_idx] = {tag = command.tag, busy = true, reads_region = true, read_region_place = u32(region_place)}
-			read_region.sends += 1
+			read_region.sends     += 1
 		}
-		in_flight += 1
+		in_flight  += 1
 		bytes_sent += count + data_count
 		return .Succeeded, .Sent, {}
 	}
@@ -109,20 +109,21 @@ igc_harvest :: proc "contextless" () -> (count: int) {
 		complete(slot.tag, .Succeeded)
 		frames_sent += 1
 		if slot.reads_region {
-			region := &read_regions[slot.read_region_place]
+			region       := &read_regions[slot.read_region_place]
 			region.sends -= 1
 			if region.removing && region.sends == 0 {
 				tag := region.remove_tag
 				read_region_close(region)
 				complete(tag, .Succeeded)
 				in_flight -= 1
-				count += 1
+				count     += 1
 			}
 		}
-		slot^ = {}
+		slot^      = {}
 		in_flight -= 1
-		count += 1
+		count     += 1
 	}
+
 	for {
 		info, ready, rx_ref := igc.poll_receive_frame(&igc_ctrl)
 		if !ready {
@@ -138,19 +139,20 @@ igc_harvest :: proc "contextless" () -> (count: int) {
 			length := u64(info.length)
 			complete(slot.tag, .Succeeded, {0 = length})
 			frames_received += 1
-			bytes_received += length
+			bytes_received  += length
 		}
-		slot^ = {}
+		slot^      = {}
 		in_flight -= 1
-		count += 1
+		count     += 1
 	}
+
 	return count
 }
 
 // igc_device_entry maps BAR0 and DMA queue memory for a supported Intel
 // Ethernet controller (I225-V, 82576 igb, or 82574L e1000e), initializes TX
 // and RX descriptor rings via driver:igc, and serves the frame class ring.
-igc_device_entry :: proc "contextless" (ctx: ^system.Context, variant: igc.Controller_Variant) -> ! {
+igc_device_entry :: proc "contextless" (ctx: ^system.Context, variant: igc.Controller_Variant) -> !{
 	bar0_handle := ctx.handles[pci.GRANT_BAR]
 	if bar0_handle == 0 {
 		fail("the intel network device has no BAR0 registers")
@@ -169,13 +171,13 @@ igc_device_entry :: proc "contextless" (ctx: ^system.Context, variant: igc.Contr
 	if queue_size_status != .Succeeded || queue_pages < igc.MIN_DMA_PAGES {
 		fail("the memory of the intel network queues is too small")
 	}
-	queue_addr, queue_map_status := system.memory_map(queues, {.Write})
+	queue_addr, queue_map_status  := system.memory_map(queues, {.Write})
 	queue_phys, queue_phys_status := system.memory_physical(machine, queues)
 	if queue_map_status != .Succeeded || queue_phys_status != .Succeeded {
 		fail("no physical address for the intel network queues")
 	}
 
-	dma := driver_harness.Dma_Memory{
+	dma := driver_harness.Dma_Memory {
 		virt = uintptr(queue_addr),
 		phys = queue_phys,
 		size = queue_pages * system.PAGE_SIZE,
@@ -191,14 +193,15 @@ igc_device_entry :: proc "contextless" (ctx: ^system.Context, variant: igc.Contr
 		igc_fail("the intel network controller did not start")
 	}
 
-	hardware_address = igc.mac_to_u64(igc_ctrl.mac)
+	hardware_address   = igc.mac_to_u64(igc_ctrl.mac)
 	receive_slot_count = u32(igc.RING_SIZE - 1)
-	send_slot_count = u32((igc.RING_SIZE - 1) / 2)
+	send_slot_count    = u32((igc.RING_SIZE - 1) / 2)
 
 	// Wait up to 2000 ms for PHY autonegotiation (STATUS.LU) after CTRL.RST
 	// so network receives the negotiated link state before starting DHCP.
 	if !igc_ctrl.link.up {
 		deadline := system.time() + 2000
+
 		for !igc_ctrl.link.up {
 			now := system.time()
 			if now >= deadline {
@@ -224,30 +227,32 @@ igc_device_entry :: proc "contextless" (ctx: ^system.Context, variant: igc.Contr
 	}
 
 	if igc_ctrl.link.up {
-		system.log_fact(.Info, Device_Ready_Link_Up{
-			receive_queue    = u64(igc.RING_SIZE),
-			send_queue       = u64(igc.RING_SIZE),
-			places           = u64(receive_slot_count),
-			hardware_address = hardware_address_field(),
-		})
+		system.log_fact(.Info, Device_Ready_Link_Up {
+				receive_queue = u64(igc.RING_SIZE),
+				send_queue    = u64(igc.RING_SIZE),
+				places        = u64(receive_slot_count),
+				hardware_address = hardware_address_field(),
+			})
 	} else {
-		system.log_fact(.Info, Device_Ready_Link_Down{
-			receive_queue    = u64(igc.RING_SIZE),
-			send_queue       = u64(igc.RING_SIZE),
-			places           = u64(receive_slot_count),
-			hardware_address = hardware_address_field(),
-		})
+		system.log_fact(.Info, Device_Ready_Link_Down {
+				receive_queue = u64(igc.RING_SIZE),
+				send_queue    = u64(igc.RING_SIZE),
+				places        = u64(receive_slot_count),
+				hardware_address = hardware_address_field(),
+			})
 	}
 
 	waiting: ring.Record
 	has_waiting := false
 	system.ready()
+
 	for {
 		wait := system.wait_begin()
 		if _, ack_ref := igc.acknowledge_interrupts(&igc_ctrl); ack_ref != .None {
 			igc_fail("the intel network controller stopped answering")
 		}
 		changed := igc_harvest()
+
 		for room() {
 			command: ring.Record
 			if has_waiting {
@@ -278,7 +283,7 @@ igc_device_entry :: proc "contextless" (ctx: ^system.Context, variant: igc.Contr
 			case .Statistics:
 				results, _ := system.call(.Interrupt_Read, u64(interrupt))
 				interrupts += results[0]
-				values = {0 = frames_sent, 1 = frames_received, 2 = system.kernel_entries(), 3 = interrupts, 4 = bytes_sent, 5 = bytes_received}
+				values      = {0 = frames_sent, 1 = frames_received, 2 = system.kernel_entries(), 3 = interrupts, 4 = bytes_sent, 5 = bytes_received}
 			case .Send, .Receive, .Read_Region_Add, .Read_Region_Remove:
 				progress: Request_Progress
 				switch {
@@ -302,6 +307,7 @@ igc_device_entry :: proc "contextless" (ctx: ^system.Context, variant: igc.Contr
 			complete(command.tag, result, values)
 			changed += 1
 		}
+
 		if changed != 0 {
 			system.wake_reader(&clients.completions)
 		}

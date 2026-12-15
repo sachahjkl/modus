@@ -14,40 +14,40 @@ LANGUAGES_FIELD :: VOLUME_FIELD + 1
 FIELD_COUNT :: LANGUAGES_FIELD + 1
 
 Pending_Fields :: struct {
-	order: [FIELD_COUNT]u64,
-	values: [settings.Setting]u32,
-	zone: i32,
-	volume: settings.Master_Volume,
+	order:     [FIELD_COUNT]u64,
+	values:    [settings.Setting]u32,
+	zone:      i32,
+	volume:    settings.Master_Volume,
 	languages: settings.Language_List,
 }
 
 Owner_Queue :: struct {
-	groups: [2]Pending_Fields, // Before and after a reload.
-	first: int,
+	groups:  [2]Pending_Fields, // Before and after a reload.
+	first:   int,
 	writing: [FIELD_COUNT]bool,
-	reload: bool,
-	serial: u64,
+	reload:  bool,
+	serial:  u64,
 	languages_pending: bool,
-	languages_before: settings.Language_List,
+	languages_before:  settings.Language_List,
 }
 
 Owner_Action :: struct {
 	reload: bool,
 	languages_before: settings.Language_List,
-	given: settings.Given,
-	values: [settings.Setting]u32,
-	zone: i32,
-	volume: settings.Master_Volume,
+	given:     settings.Given,
+	values:    [settings.Setting]u32,
+	zone:      i32,
+	volume:    settings.Master_Volume,
 	languages: settings.Language_List,
 }
 
 Store_View :: struct {
-	choice: settings.Choice,
-	active_layout: settings.Keyboard_Layout,
-	session_only: bool,
+	choice:         settings.Choice,
+	active_layout:  settings.Keyboard_Layout,
+	session_only:   bool,
 	layout_refused: bool,
-	reading: bool,
-	text: string,
+	reading:        bool,
+	text:    string,
 	healthy: bool,
 	languages_pending: bool,
 	note: string,
@@ -63,9 +63,9 @@ owner_put :: proc "contextless" (queue: ^Owner_Queue, choice: settings.Choice, z
 	if given == {} {
 		if queue.languages_pending do return false
 		queue.languages_pending = true
-		queue.languages_before = languages_before
+		queue.languages_before  = languages_before
 	}
-	fields := &queue.groups[1 - queue.first if queue.reload else queue.first]
+	fields       := &queue.groups[1 - queue.first if queue.reload else queue.first]
 	queue.serial += 1
 	if given.time_zone {
 		fields.zone = zone
@@ -78,9 +78,10 @@ owner_put :: proc "contextless" (queue: ^Owner_Queue, choice: settings.Choice, z
 		fields.order[LANGUAGES_FIELD] = queue.serial
 	} else {
 		values := settings.values_of(choice)
+
 		for setting in settings.Setting {
 			if !given.values[setting] do continue
-			fields.values[setting] = values[setting]
+			fields.values[setting]     = values[setting]
 			fields.order[int(setting)] = queue.serial
 		}
 	}
@@ -91,18 +92,20 @@ owner_take :: proc "contextless" (queue: ^Owner_Queue) -> (action: Owner_Action,
 	fields := &queue.groups[queue.first]
 	oldest: u64
 	index := -1
+
 	for serial, i in fields.order {
 		if serial != 0 && (oldest == 0 || serial < oldest) {
 			oldest, index = serial, i
 		}
 	}
+
 	if index < 0 {
 		if !queue.reload do return {}, false
-		queue.first = 1 - queue.first
+		queue.first  = 1 - queue.first
 		queue.reload = false
 		return {reload = true}, true
 	}
-	fields.order[index] = 0
+	fields.order[index]  = 0
 	queue.writing[index] = true
 	if index == ZONE_FIELD {
 		action.given.time_zone = true
@@ -112,12 +115,12 @@ owner_take :: proc "contextless" (queue: ^Owner_Queue) -> (action: Owner_Action,
 		action.volume = fields.volume
 	} else if index == LANGUAGES_FIELD {
 		action.languages_before = queue.languages_before
-		action.languages = fields.languages
+		action.languages        = fields.languages
 	} else {
 		for setting in settings.Setting {
 			if int(setting) != index do continue
 			action.given.values[setting] = true
-			action.values[setting] = fields.values[setting]
+			action.values[setting]       = fields.values[setting]
 		}
 	}
 	return action, true
@@ -136,14 +139,16 @@ owner_merge :: proc "contextless" (current: settings.Choice, action: Owner_Actio
 		choice.languages = action.languages
 	} else {
 		values := settings.values_of(current)
+
 		for setting in settings.Setting {
 			if action.given.values[setting] do values[setting] = action.values[setting]
 		}
+
 		choice, _, ok = settings.choice_of_values(values)
 		if !ok do return current, false
 		choice.zone_offset_minutes = current.zone_offset_minutes
-		choice.master_volume = current.master_volume
-		choice.languages = current.languages
+		choice.master_volume       = current.master_volume
+		choice.languages    = current.languages
 		choice.change_count = current.change_count
 		choice.appearance_in_force = current.appearance_in_force
 	}
@@ -190,14 +195,14 @@ owner_layout_refused :: proc "contextless" (previous: ^Store_View, committed: se
 
 owner_publish :: proc "contextless" (languages_done: bool = false, stale: bool = false, layout_result: Layout_Result = .Unchanged) {
 	text, healthy := persistence_of()
-	choice, _ := page_choice()
-	note := store_write_refused ? STORE_NOTE : ""
+	choice, _     := page_choice()
+	note := store_write_refused ?STORE_NOTE: ""
 	if stale do note = "The language list changed. Check the list and try again."
 	system.lock(&owner_lock)
 	owner_queue.writing = {}
 	if languages_done do owner_queue.languages_pending = false
 	layout_refused := owner_layout_refused(&store_shared, choice.keyboard_layout, layout_result)
-	store_shared = {choice = choice, text = text, healthy = healthy, note = note, session_only = !has_store, layout_refused = layout_refused}
+	store_shared    = {choice = choice, text = text, healthy = healthy, note = note, session_only = !has_store, layout_refused = layout_refused}
 	system.unlock(&owner_lock)
 	intrinsics.atomic_add(&discovered_dirty, 1)
 	system.word_wake(&discovered_dirty)
@@ -222,7 +227,7 @@ store_open :: proc "contextless" (ctx: ^system.Context) -> bool {
 	has_store, valid = private_store_of(ctx.values[settings.VALUE_STORAGE], connected)
 	if !valid do system.stop(.Refused)
 	if !has_store {
-		system.log_fact(.Warning, No_Store{})
+		system.log_fact(.Warning, No_Store {})
 	}
 	return connected
 }
@@ -251,7 +256,7 @@ startup_fonts_check :: proc "contextless" (resources: ^Startup_Resources) {
 startup_publish :: proc "contextless" (resources: Startup_Resources) {
 	system.lock(&owner_lock)
 	startup_resources = resources
-	startup_pending = true
+	startup_pending   = true
 	system.unlock(&owner_lock)
 }
 
@@ -259,22 +264,28 @@ startup_publish :: proc "contextless" (resources: Startup_Resources) {
 // replaces that value even while the owner writes the earlier one.
 window_choices :: proc "contextless" (queue: ^Owner_Queue, committed: settings.Choice) -> settings.Choice {
 	choice := committed
-	for offset in 0 ..< len(queue.groups) {
+
+	for offset in 0..<len(queue.groups) {
 		if offset != 0 && !queue.reload do break
-		fields := &queue.groups[queue.first if offset == 0 else 1 - queue.first]
-		pending := queue.writing if offset == 0 else [FIELD_COUNT]bool{}
+		fields  := &queue.groups[queue.first if offset == 0 else 1 - queue.first]
+		pending := queue.writing if offset == 0 else [FIELD_COUNT]bool {}
+
 		for serial, index in fields.order {
 			if serial != 0 do pending[index] = true
 		}
+
 		if pending[ZONE_FIELD] do choice.zone_offset_minutes = fields.zone
 		if pending[VOLUME_FIELD] do choice.master_volume = fields.volume
 		if pending[LANGUAGES_FIELD] do choice.languages = fields.languages
-		action := Owner_Action{values = fields.values}
+		action := Owner_Action {values = fields.values}
+
 		for setting in settings.Setting {
 			action.given.values[setting] = pending[int(setting)]
 		}
+
 		if action.given != {} do choice, _ = owner_merge(choice, action)
 	}
+
 	return choice
 }
 
@@ -283,16 +294,16 @@ window_store_sync :: proc "contextless" () {
 	store_view = store_shared
 	// The tester receives characters from the committed page, not the queue.
 	store_view.active_layout = store_shared.choice.keyboard_layout
-	store_view.choice = window_choices(&owner_queue, store_shared.choice)
+	store_view.choice        = window_choices(&owner_queue, store_shared.choice)
 	store_view.languages_pending = owner_queue.languages_pending
-	install := startup_pending
+	install        := startup_pending
 	startup_pending = false
 	system.unlock(&owner_lock)
 	// The owner publishes once and never changes the mappings again.
 	if install do startup_install(startup_resources)
 }
 
-owner_entry :: proc "c" (argument: rawptr) -> ! {
+owner_entry :: proc "c" (argument: rawptr) -> !{
 	connected := store_open((^system.Context)(argument))
 	resources: Startup_Resources
 	if connected {
@@ -305,15 +316,16 @@ owner_entry :: proc "c" (argument: rawptr) -> ! {
 	system.word_wake(&discovered_dirty)
 	_ = kept_load()
 	owner_publish()
+
 	for {
-		seen := intrinsics.atomic_load_explicit(&owner_wake, .Acquire)
+		seen   := intrinsics.atomic_load_explicit(&owner_wake, .Acquire)
 		before := intrinsics.atomic_load_explicit(&page.change_count, .Acquire)
-		calls := system.service_run(&service)
+		calls  := system.service_run(&service)
 		system.lock(&owner_lock)
 		action, found := owner_take(&owner_queue)
 		system.unlock(&owner_lock)
 		languages_done := found && !action.reload && action.given == {}
-		stale := false
+		stale         := false
 		layout_result := Layout_Result.Unchanged
 		if found {
 			if action.reload {
@@ -321,17 +333,17 @@ owner_entry :: proc "c" (argument: rawptr) -> ! {
 				layout_result = .Cleared
 			} else {
 				current, _ := page_choice()
-				accepted := false
+				accepted   := false
 				if choice, valid := owner_merge(current, action); valid {
 					accepted = change(choice, choice.zone_offset_minutes, action.given)
 				} else {
 					stale = languages_done
 				}
-				if action.given.values[.Keyboard_Layout] do layout_result = accepted ? .Cleared : .Refused
+				if action.given.values[.Keyboard_Layout] do layout_result = accepted ? .Cleared: .Refused
 			}
 		}
 		if target, requested := settings.pending_layout(page); requested {
-			layout_result = keyboard_layout_apply(target) ? .Cleared : .Refused
+			layout_result = keyboard_layout_apply(target) ? .Cleared: .Refused
 			settings.layout_applied(page, target)
 		}
 		wait := system.wait_begin()

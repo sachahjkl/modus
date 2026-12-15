@@ -45,7 +45,8 @@ blend_premultiplied_alpha :: proc "contextless" (canvas: Canvas, x, y: int, sour
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
-	for line in y0 ..< y1 {
+
+	for line in y0..<y1 {
 		blend_premultiplied_alpha_row(canvas.pixels[line * canvas.stride + x0:], source.pixels[(line - y) * source.stride + (x0 - x):], x1 - x0)
 	}
 }
@@ -64,7 +65,7 @@ blend_premultiplied_alpha_row :: #force_inline proc "contextless" (to: [^]Color,
 // pixels of from over the pixels of to. The two rows must not overlap.
 @(private)
 blend_premultiplied_alpha_row_scalar :: proc "contextless" (to: [^]Color, from: [^]u32, count: int) {
-	for column in 0 ..< count {
+	for column in 0..<count {
 		value := from[column]
 		alpha := value >> 24
 		if alpha == 0 {
@@ -74,16 +75,15 @@ blend_premultiplied_alpha_row_scalar :: proc "contextless" (to: [^]Color, from: 
 			to[column] = value & 0xFFFFFF
 			continue
 		}
-		inverse := 255 - alpha
+		inverse     := 255 - alpha
 		destination := to[column]
-		red_blue := (destination & 0xFF00FF) * inverse + 0x800080
-		red_blue = (red_blue + (red_blue >> 8 & 0xFF00FF)) >> 8 & 0xFF00FF
-		green := (destination & 0x00FF00) * inverse + 0x008000
-		green = (green + (green >> 8 & 0x00FF00)) >> 8 & 0x00FF00
-		to[column] = red_blue + green + (value & 0xFFFFFF)
+		red_blue    := (destination & 0xFF00FF) * inverse + 0x800080
+		red_blue     = (red_blue + (red_blue >> 8 & 0xFF00FF)) >> 8 & 0xFF00FF
+		green       := (destination & 0x00FF00) * inverse + 0x008000
+		green        = (green + (green >> 8 & 0x00FF00)) >> 8 & 0x00FF00
+		to[column]   = red_blue + green + (value & 0xFFFFFF)
 	}
 }
-
 
 // blend_coverage_row blends a color over the pixels of one row of a canvas,
 // with the coverage words of one row of a glyph (text_rendering.Glyph_Entry): a
@@ -155,7 +155,7 @@ blend_coverage_row_in_form_of_target :: #force_inline proc "contextless" (line: 
 // byte 0, as the SSE2 form does.
 @(private)
 blend_coverage_row_in_order :: #force_inline proc "contextless" (line: [^]Color, words: [^]u32, first, last: int, color: Color, $ORDER: Subpixel_Order, square_root: ^[4096]u8, alpha: u32 = OPAQUE) #no_bounds_check {
-	color_red, color_green, color_blue := color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF
+	color_red, color_green, color_blue    := color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF
 	red_square, green_square, blue_square := color_red * color_red, color_green * color_green, color_blue * color_blue
 	// The channels of previous are known only after the first pixel: a
 	// pixel can have any value, so no value of previous can mean "none".
@@ -173,7 +173,8 @@ blend_coverage_row_in_order :: #force_inline proc "contextless" (line: [^]Color,
 		}
 		return u32(square_root[(destination_square * (255 - coverage) + color_square * coverage) >> 12])
 	}
-	for column in first ..< last {
+
+	for column in first..<last {
 		word := words[column]
 		if word == 0 {
 			continue
@@ -184,7 +185,7 @@ blend_coverage_row_in_order :: #force_inline proc "contextless" (line: [^]Color,
 		} else #if ORDER == .Blue_Green_Red {
 			red, green, blue = word & 0xFF, word >> 8 & 0xFF, word >> 16 & 0xFF
 		} else {
-			red = word >> 24
+			red         = word >> 24
 			green, blue = red, red
 		}
 		if alpha != OPAQUE {
@@ -197,7 +198,7 @@ blend_coverage_row_in_order :: #force_inline proc "contextless" (line: [^]Color,
 		destination := line[column]
 		if !previous_known || destination != previous {
 			previous_known = true
-			previous = destination
+			previous       = destination
 			under_red, under_green, under_blue = destination >> 16 & 0xFF, destination >> 8 & 0xFF, destination & 0xFF
 		}
 		line[column] = channel(under_red, under_red * under_red, color_red, red_square, red, square_root) << 16 | channel(under_green, under_green * under_green, color_green, green_square, green, square_root) << 8 | channel(under_blue, under_blue * under_blue, color_blue, blue_square, blue, square_root)
@@ -233,7 +234,8 @@ blend_fill :: proc "contextless" (canvas: Canvas, x, y, width, height: int, colo
 		return
 	}
 	span := x1 - x0
-	for line in y0 ..< y1 {
+
+	for line in y0..<y1 {
 		blend_span(canvas.pixels[line * canvas.stride + x0:], span, color, square_root)
 	}
 }
@@ -251,7 +253,8 @@ blend_copy :: proc "contextless" (canvas: Canvas, x, y: int, source: Canvas, squ
 	if x0 >= x1 {
 		return
 	}
-	for line in y0 ..< y1 {
+
+	for line in y0..<y1 {
 		blend_straight_alpha_row(canvas.pixels[line * canvas.stride + x0:], source.pixels[(line - y) * source.stride + (x0 - x):], x1 - x0, square_root)
 	}
 }
@@ -277,7 +280,8 @@ blend_straight_alpha_row_scalar :: proc "contextless" (to: [^]Color, from: [^]u3
 	channel :: #force_inline proc "contextless" (under, color, alpha: u32, square_root: ^[4096]u8) -> u32 #no_bounds_check {
 		return u32(square_root[(under * under * (255 - alpha) + color * color * alpha) >> 12])
 	}
-	for column in 0 ..< count {
+
+	for column in 0..<count {
 		value := from[column]
 		alpha := value >> 24
 		if alpha == 0 {
@@ -287,10 +291,10 @@ blend_straight_alpha_row_scalar :: proc "contextless" (to: [^]Color, from: [^]u3
 			to[column] = value & 0x00FFFFFF
 			continue
 		}
-		under := to[column]
-		red := channel(under >> 16 & 0xFF, value >> 16 & 0xFF, alpha, square_root)
-		green := channel(under >> 8 & 0xFF, value >> 8 & 0xFF, alpha, square_root)
-		blue := channel(under & 0xFF, value & 0xFF, alpha, square_root)
+		under     := to[column]
+		red       := channel(under >> 16 & 0xFF, value >> 16 & 0xFF, alpha, square_root)
+		green     := channel(under >> 8 & 0xFF, value >> 8 & 0xFF, alpha, square_root)
+		blue      := channel(under & 0xFF, value & 0xFF, alpha, square_root)
 		to[column] = red << 16 | green << 8 | blue
 	}
 }
@@ -341,25 +345,28 @@ blend_table_of :: proc "contextless" (tables: ^Blend_Tables, color, under: Color
 	if last.generation != 0 && last.under == under && last.color == color {
 		return last
 	}
+
 	for &table, index in tables.tables {
 		if table.generation != 0 && table.under == under && table.color == color {
 			tables.last = index
 			return &table
 		}
 	}
-	index := tables.next
+
+	index      := tables.next
 	tables.next = (tables.next + 1) % BLEND_TABLE_COUNT
-	table := &tables.tables[index]
+	table      := &tables.tables[index]
 	table.color, table.under = color, under
-	table.generation += 1
+	table.generation        += 1
 	if table.generation > 255 {
 		// Each value of an old generation can have the number 1: clear.
 		for &channel in table.channels {
 			channel = {}
 		}
+
 		table.generation = 1
 	}
-	tables.last = index
+	tables.last  = index
 	tables.made += 1
 	return table
 }
@@ -387,21 +394,21 @@ blend_glyph_rows :: proc "contextless" (canvas_row: [^]Color, stride: int, words
 // a constant: the compiler makes one loop for each order.
 @(private)
 blend_glyph_rows_in_order :: #force_inline proc "contextless" (canvas_row: [^]Color, stride: int, words: [^]u32, width, first_row, last_row, first, last: int, color: Color, $ORDER: Subpixel_Order, square_root: ^[4096]u8, tables: ^Blend_Tables, alpha: u32) #no_bounds_check {
-	for row in first_row ..< last_row {
-		line := canvas_row[row * stride:]
+	for row in first_row..<last_row {
+		line      := canvas_row[row * stride:]
 		row_words := words[row * width:]
-		under := line[first]
+		under     := line[first]
 		if line[last - 1] != under {
 			// A row over a gradient across or a picture: no table holds it;
 			// the form of the target (SSE2 on amd64), the same bytes.
 			blend_coverage_row_in_form_of_target(line, row_words, first, last, color, ORDER, square_root, alpha)
 			continue
 		}
-		table := blend_table_of(tables, color, under)
+		table      := blend_table_of(tables, color, under)
 		generation := table.generation << 24
 		red_values, green_values, blue_values := &table.channels[0], &table.channels[1], &table.channels[2]
-		under_red, under_green, under_blue := under >> 16 & 0xFF, under >> 8 & 0xFF, under & 0xFF
-		color_red, color_green, color_blue := color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF
+		under_red, under_green, under_blue    := under >> 16 & 0xFF, under >> 8 & 0xFF, under & 0xFF
+		color_red, color_green, color_blue    := color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF
 		// A value of the table, computed on first use with the formula of
 		// the reference blend.
 		value_of :: #force_inline proc "contextless" (values: ^[256]u32, coverage, generation, under, front: u32, $SHIFT: uint, square_root: ^[4096]u8) -> u32 #no_bounds_check {
@@ -420,7 +427,8 @@ blend_glyph_rows_in_order :: #force_inline proc "contextless" (canvas_row: [^]Co
 			}
 			return value
 		}
-		for column in first ..< last {
+
+		for column in first..<last {
 			word := row_words[column]
 			if word == 0 {
 				continue
@@ -437,7 +445,7 @@ blend_glyph_rows_in_order :: #force_inline proc "contextless" (canvas_row: [^]Co
 			} else #if ORDER == .Blue_Green_Red {
 				red, green, blue = word & 0xFF, word >> 8 & 0xFF, word >> 16 & 0xFF
 			} else {
-				red = word >> 24
+				red         = word >> 24
 				green, blue = red, red
 			}
 			if alpha != OPAQUE {

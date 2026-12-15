@@ -38,7 +38,7 @@ LARGEST_HEIGHT :: 1440
 #assert(LARGEST_HEIGHT == core.LARGEST_HEIGHT)
 
 // The tool counts the module, its load, its stacks and 2 threads, its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
 
 // Inline capacity: widest inspector viewport fits < 140 monospace cells;
 // 512 bytes covers 128 four-byte UTF-8 characters per visible line on the stack.
@@ -62,16 +62,16 @@ inspector_first_row: int
 
 // Closed set of actions in the files right-click menu and Ctrl+K palette.
 Files_Menu_Action :: enum u32 {
-	None          = 0,
-	Edit_Object   = 1,
-	Versions      = 2,
-	Toggle_Hex    = 3,
-	Filter        = 4,
-	New_Object    = 5,
-	New_Tree      = 6,
-	Refresh       = 7,
-	Delete_Entry  = 8,
-	Open_Palette  = 9,
+	None         = 0,
+	Edit_Object  = 1,
+	Versions     = 2,
+	Toggle_Hex   = 3,
+	Filter       = 4,
+	New_Object   = 5,
+	New_Tree     = 6,
+	Refresh      = 7,
+	Delete_Entry = 8,
+	Open_Palette = 9,
 }
 
 files_ctx_menu: interface.Context_Menu_State
@@ -80,13 +80,13 @@ files_palette: interface.Command_Palette_State
 files_ctx_menu_open :: proc "contextless" (x, y, w, h: int) {
 	interface.command_palette_close(&files_palette)
 	browsing := session.mode == .Browse && session.prompt == .None
-	snap := &snapshots[active_snapshot]
+	snap     := &snapshots[active_snapshot]
 	entry, has_sel := core.snapshot_filtered_entry(snap, snap.selected_entry)
-	is_obj := browsing && has_sel && entry.kind == .Object
-	items := [9]interface.Context_Menu_Item{
+	is_obj         := browsing && has_sel && entry.kind == .Object
+	items := [9]interface.Context_Menu_Item {
 		{id = u32(Files_Menu_Action.Edit_Object), label = "Open in edit", shortcut = "Ctrl+E", disabled = !is_obj},
 		{id = u32(Files_Menu_Action.Versions), label = "Versions", shortcut = "Ctrl+H", disabled = !is_obj},
-		{id = u32(Files_Menu_Action.Toggle_Hex), label = session.inspector_mode == .Hex ? "View as text" : "View as hex", shortcut = "Ctrl+X", disabled = !browsing},
+		{id = u32(Files_Menu_Action.Toggle_Hex), label = session.inspector_mode == .Hex ?"View as text": "View as hex", shortcut = "Ctrl+X", disabled = !browsing},
 		{id = u32(Files_Menu_Action.Filter), label = "Filter entries", shortcut = "Ctrl+F", disabled = !browsing, separator_before = true},
 		{id = u32(Files_Menu_Action.New_Object), label = "New object", shortcut = "Ctrl+N", disabled = !browsing || session.read_only},
 		{id = u32(Files_Menu_Action.New_Tree), label = "New tree", shortcut = "Ctrl+T", disabled = !browsing || session.read_only},
@@ -100,10 +100,10 @@ files_ctx_menu_open :: proc "contextless" (x, y, w, h: int) {
 files_palette_open :: proc "contextless" (h: int) {
 	interface.context_menu_close(&files_ctx_menu)
 	browsing := session.mode == .Browse && session.prompt == .None
-	snap := &snapshots[active_snapshot]
+	snap     := &snapshots[active_snapshot]
 	entry, has_sel := core.snapshot_filtered_entry(snap, snap.selected_entry)
-	is_obj := browsing && has_sel && entry.kind == .Object
-	items := [8]interface.Command_Palette_Item{
+	is_obj         := browsing && has_sel && entry.kind == .Object
+	items := [8]interface.Command_Palette_Item {
 		{id = u32(Files_Menu_Action.Edit_Object), label = "Open object in edit", category = "File", shortcut = "Ctrl+E", disabled = !is_obj},
 		{id = u32(Files_Menu_Action.Versions), label = "Show object versions", category = "History", shortcut = "Ctrl+H", disabled = !is_obj},
 		{id = u32(Files_Menu_Action.Toggle_Hex), label = "Toggle Hex / Text inspector", category = "Inspect", shortcut = "Ctrl+X", disabled = !browsing},
@@ -172,7 +172,7 @@ action_select_entry :: proc "contextless" (index: int) {
 		return
 	}
 	session.inspector_override = false
-	inspector_first_row = 0
+	inspector_first_row        = 0
 	ui_request = {kind = .Select_Entry, index = index}
 	dispatch_request(&ui_request)
 }
@@ -184,8 +184,8 @@ action_activate_entry :: proc "contextless" (index: int) {
 		return
 	}
 	if entry.kind == .Tree {
-		list_first_row = 0
-		list_last_selected = -1
+		list_first_row      = 0
+		list_last_selected  = -1
 		inspector_first_row = 0
 		ui_request = {kind = .Enter_Tree, index = index}
 		dispatch_request(&ui_request)
@@ -196,7 +196,7 @@ action_activate_entry :: proc "contextless" (index: int) {
 
 @(private = "file")
 action_open_in_editor :: proc "contextless" () {
-	snap := &snapshots[active_snapshot]
+	snap      := &snapshots[active_snapshot]
 	entry, ok := core.snapshot_filtered_entry(snap, snap.selected_entry)
 	if !ok || entry.kind != .Object {
 		return
@@ -207,7 +207,7 @@ action_open_in_editor :: proc "contextless" () {
 
 @(private = "file")
 action_open_versions :: proc "contextless" () {
-	snap := &snapshots[active_snapshot]
+	snap      := &snapshots[active_snapshot]
 	entry, ok := core.snapshot_filtered_entry(snap, snap.selected_entry)
 	if !ok || entry.kind != .Object {
 		return
@@ -223,7 +223,7 @@ action_preview_version :: proc "contextless" (index: int) {
 		return
 	}
 	clamped := clamp(index, 0, snap.version_count - 1)
-	gen := snap.versions[clamped].generation
+	gen     := snap.versions[clamped].generation
 	inspector_first_row = 0
 	ui_request = {kind = .Preview_Version, index = clamped, generation = gen}
 	dispatch_request(&ui_request)
@@ -231,7 +231,7 @@ action_preview_version :: proc "contextless" (index: int) {
 
 @(private = "file")
 action_close_versions :: proc "contextless" () {
-	session.mode = .Browse
+	session.mode        = .Browse
 	inspector_first_row = 0
 	ui_request = {kind = .Preview_Version, generation = 0}
 	dispatch_request(&ui_request)
@@ -243,7 +243,7 @@ action_restore_version :: proc "contextless" () {
 	if !core.session_can_restore(&session, snap) {
 		return
 	}
-	gen := snap.versions[snap.version_chosen].generation
+	gen       := snap.versions[snap.version_chosen].generation
 	ui_request = {kind = .Restore_Version, generation = gen}
 	dispatch_request(&ui_request)
 }
@@ -257,7 +257,7 @@ apply_worker_result :: proc "contextless" (res: ^core.Worker_Result) {
 		return
 	}
 	session.store_connected = res.store_connected
-	session.read_only = res.read_only
+	session.read_only       = res.read_only
 
 	if res.problem == .Store_Revoked {
 		core.session_mark_revoked(&session)
@@ -271,14 +271,14 @@ apply_worker_result :: proc "contextless" (res: ^core.Worker_Result) {
 
 	snap := &snapshots[active_snapshot]
 	if !session.inspector_override && snap.has_object {
-		session.inspector_mode = snap.preview_is_utf8 ? .Text : .Hex
+		session.inspector_mode = snap.preview_is_utf8 ? .Text: .Hex
 	}
 
 	switch res.kind {
 	case .None, .Opened, .Tree_Loaded, .Object_Inspected, .Filtered, .Failed, .Editor_Opened:
 	case .Entry_Changed:
 		if res.problem == .None && res.has_snapshot {
-			system.log_fact(.Info, Folder_Changed{entries = u64(snap.entry_count)})
+			system.log_fact(.Info, Folder_Changed {entries = u64(snap.entry_count)})
 		}
 	case .Versions_Listed:
 		if res.problem == .None && snap.version_count > 0 {
@@ -299,7 +299,7 @@ prompt_submit :: proc "contextless" () {
 	// Copy prompt text before closing/resetting prompt_len.
 	submitted_buf: [core.PROMPT_INPUT_MAX]u8
 	submitted_len := copy(submitted_buf[:], core.session_prompt_text(&session))
-	submitted := string(submitted_buf[:submitted_len])
+	submitted     := string(submitted_buf[:submitted_len])
 	core.session_prompt_close(&session)
 
 	switch mode {
@@ -307,8 +307,8 @@ prompt_submit :: proc "contextless" () {
 	case .Filter:
 		ui_request = {kind = .Apply_Filter}
 		ui_request.text_len = copy(ui_request.text[:], submitted)
-		list_first_row = 0
-		list_last_selected = -1
+		list_first_row      = 0
+		list_last_selected  = -1
 		dispatch_request(&ui_request)
 	case .New_Object:
 		ui_request = {kind = .Create_Object}
@@ -420,9 +420,9 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 		}
 	case display.KEY_BACKSPACE:
 		if snap.path_depth > 0 {
-			list_first_row = 0
+			list_first_row     = 0
 			list_last_selected = -1
-			ui_request = {kind = .Navigate_Up}
+			ui_request         = {kind = .Navigate_Up}
 			dispatch_request(&ui_request)
 		}
 	}
@@ -430,7 +430,7 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 
 @(private = "file")
 pointer_event :: proc "contextless" (event: display.Event) {
-	left := event.buttons & display.BUTTON_LEFT != 0
+	left    := event.buttons & display.BUTTON_LEFT != 0
 	pressed := left && pointer_buttons_before & display.BUTTON_LEFT == 0
 	pointer_buttons_before = event.buttons
 	if !has_last_layout {
@@ -440,14 +440,14 @@ pointer_event :: proc "contextless" (event: display.Event) {
 
 	if !left {
 		dragging_sidebar_divider = false
-		dragging_middle_divider = false
+		dragging_middle_divider  = false
 		return
 	}
 
 	if dragging_sidebar_divider {
-		dx := px - drag_last_x
+		dx         := px - drag_last_x
 		drag_last_x = px
-		room := last_layout.content.width - core.DIVIDER_THICKNESS
+		room       := last_layout.content.width - core.DIVIDER_THICKNESS
 		ratios.sidebar_ratio = core.clamp_split_ratio(
 			last_layout.content.width,
 			core.DIVIDER_THICKNESS,
@@ -458,9 +458,9 @@ pointer_event :: proc "contextless" (event: display.Event) {
 		return
 	}
 	if dragging_middle_divider {
-		dy := py - drag_last_y
+		dy         := py - drag_last_y
 		drag_last_y = py
-		room := last_layout.right_column.height - core.DIVIDER_THICKNESS
+		room       := last_layout.right_column.height - core.DIVIDER_THICKNESS
 		ratios.list_ratio = core.clamp_split_ratio(
 			last_layout.right_column.height,
 			core.DIVIDER_THICKNESS,
@@ -495,17 +495,17 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	}
 
 	if row := core.hit_test_sidebar_row(last_layout.sidebar_stores, sidebar_stores_first, snap.store_count, px, py); row >= 0 {
-		list_first_row = 0
+		list_first_row     = 0
 		list_last_selected = -1
-		ui_request = {kind = .Select_Store, index = row}
+		ui_request         = {kind = .Select_Store, index = row}
 		dispatch_request(&ui_request)
 		return
 	}
 	// Sidebar path rows: row 0 is root, row i is depth i.
 	if row := core.hit_test_sidebar_row(last_layout.sidebar_path, sidebar_path_first, snap.path_depth + 1, px, py); row >= 0 {
-		list_first_row = 0
+		list_first_row     = 0
 		list_last_selected = -1
-		ui_request = {kind = .Navigate_Depth, index = row}
+		ui_request         = {kind = .Navigate_Depth, index = row}
 		dispatch_request(&ui_request)
 		return
 	}
@@ -526,10 +526,10 @@ draw_sidebar :: proc "contextless" (table: ^interface.Draw_Table, lay: ^core.Win
 	room := max(int(sb.width) - 2 * core.PANE_PADDING, 0)
 
 	if session.mode == .Versions {
-		heading := snap.versions_truncated ? "VERSIONS (oldest 128)" : "VERSIONS"
+		heading := snap.versions_truncated ?"VERSIONS (oldest 128)": "VERSIONS"
 		interface.draw_text(table, left, int(sb.y) + (core.PANE_HEADING_HEIGHT - graphics.CELL_HEIGHT) / 2, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, heading, room), tokens.text_dim, interface.FONT_INTERFACE_BOLD)
-		rows_y := int(sb.y) + core.PANE_HEADING_HEIGHT
-		visible := max((int(sb.height) - core.PANE_HEADING_HEIGHT) / core.PANE_ROW_HEIGHT, 1)
+		rows_y     := int(sb.y) + core.PANE_HEADING_HEIGHT
+		visible    := max((int(sb.height) - core.PANE_HEADING_HEIGHT) / core.PANE_ROW_HEIGHT, 1)
 		chosen_vis := snap.version_count - 1 - snap.version_chosen
 		if chosen_vis < sidebar_versions_first {
 			sidebar_versions_first = max(chosen_vis, 0)
@@ -538,8 +538,9 @@ draw_sidebar :: proc "contextless" (table: ^interface.Draw_Table, lay: ^core.Win
 			sidebar_versions_first = chosen_vis - visible + 1
 		}
 		sidebar_versions_first = clamp(sidebar_versions_first, 0, max(snap.version_count - visible, 0))
-		for row in sidebar_versions_first ..< min(snap.version_count, sidebar_versions_first + visible) {
-			y := rows_y + (row - sidebar_versions_first) * core.PANE_ROW_HEIGHT
+
+		for row in sidebar_versions_first..<min(snap.version_count, sidebar_versions_first + visible) {
+			y         := rows_y + (row - sidebar_versions_first) * core.PANE_ROW_HEIGHT
 			is_chosen := row == chosen_vis
 			if is_chosen {
 				interface.draw_rectangle(table, int(sb.x), y, int(sb.width), core.PANE_ROW_HEIGHT, tokens.surface_chosen)
@@ -558,25 +559,27 @@ draw_sidebar :: proc "contextless" (table: ^interface.Draw_Table, lay: ^core.Win
 			if ver.current {
 				core.append_text(label_buf[:], &pos, " (current)")
 			}
-			color := is_chosen ? tokens.text_on_chosen : tokens.text
+			color := is_chosen ?tokens.text_on_chosen: tokens.text
 			interface.draw_text(table, left, y + (core.PANE_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2, interface.text_fit(table, {}, string(label_buf[:pos]), room), color)
 		}
+
 		return
 	}
 
 	// Top section: accessible stores.
 	st_rect := lay.sidebar_stores
 	interface.draw_text(table, left, int(st_rect.y) + (core.PANE_HEADING_HEIGHT - graphics.CELL_HEIGHT) / 2, "STORES", tokens.text_dim, interface.FONT_INTERFACE_BOLD)
-	st_y := int(st_rect.y) + core.PANE_HEADING_HEIGHT
+	st_y   := int(st_rect.y) + core.PANE_HEADING_HEIGHT
 	st_vis := max((int(st_rect.height) - core.PANE_HEADING_HEIGHT) / core.PANE_ROW_HEIGHT, 1)
 	sidebar_stores_first = clamp(sidebar_stores_first, 0, max(snap.store_count - st_vis, 0))
-	for row in sidebar_stores_first ..< min(snap.store_count, sidebar_stores_first + st_vis) {
-		y := st_y + (row - sidebar_stores_first) * core.PANE_ROW_HEIGHT
+
+	for row in sidebar_stores_first..<min(snap.store_count, sidebar_stores_first + st_vis) {
+		y         := st_y + (row - sidebar_stores_first) * core.PANE_ROW_HEIGHT
 		is_chosen := row == snap.active_store
 		if is_chosen {
 			interface.draw_rectangle(table, int(st_rect.x), y, int(st_rect.width), core.PANE_ROW_HEIGHT, tokens.surface_chosen)
 		}
-		color := is_chosen ? tokens.text_on_chosen : tokens.text
+		color := is_chosen ?tokens.text_on_chosen: tokens.text
 		interface.draw_text(table, left, y + (core.PANE_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2, interface.text_fit(table, interface.FONT_INTERFACE, core.snapshot_store_name(snap, row), room), color, interface.FONT_INTERFACE)
 	}
 
@@ -584,17 +587,18 @@ draw_sidebar :: proc "contextless" (table: ^interface.Draw_Table, lay: ^core.Win
 	pt_rect := lay.sidebar_path
 	interface.draw_rectangle(table, int(pt_rect.x), int(pt_rect.y) - 1, int(pt_rect.width), 1, tokens.divider)
 	interface.draw_text(table, left, int(pt_rect.y) + (core.PANE_HEADING_HEIGHT - graphics.CELL_HEIGHT) / 2, "PATH", tokens.text_dim, interface.FONT_INTERFACE_BOLD)
-	pt_y := int(pt_rect.y) + core.PANE_HEADING_HEIGHT
+	pt_y     := int(pt_rect.y) + core.PANE_HEADING_HEIGHT
 	pt_total := snap.path_depth + 1
-	pt_vis := max((int(pt_rect.height) - core.PANE_HEADING_HEIGHT) / core.PANE_ROW_HEIGHT, 1)
+	pt_vis   := max((int(pt_rect.height) - core.PANE_HEADING_HEIGHT) / core.PANE_ROW_HEIGHT, 1)
 	sidebar_path_first = clamp(sidebar_path_first, 0, max(pt_total - pt_vis, 0))
-	for row in sidebar_path_first ..< min(pt_total, sidebar_path_first + pt_vis) {
+
+	for row in sidebar_path_first..<min(pt_total, sidebar_path_first + pt_vis) {
 		y := pt_y + (row - sidebar_path_first) * core.PANE_ROW_HEIGHT
 		is_current := row == snap.path_depth
 		if is_current {
 			interface.draw_rectangle(table, int(pt_rect.x), y, int(pt_rect.width), core.PANE_ROW_HEIGHT, tokens.surface_track)
 		}
-		label := row == 0 ? "/" : string(snap.path[row - 1].name[:snap.path[row - 1].name_len])
+		label := row == 0 ?"/": string(snap.path[row - 1].name[:snap.path[row - 1].name_len])
 		interface.draw_text(table, left + min(row, 4) * 8, y + (core.PANE_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2, interface.text_fit(table, interface.FONT_INTERFACE, label, max(room - min(row, 4) * 8, 0)), tokens.text, interface.FONT_INTERFACE)
 	}
 }
@@ -602,7 +606,7 @@ draw_sidebar :: proc "contextless" (table: ^interface.Draw_Table, lay: ^core.Win
 @(private = "file")
 draw_entries_list :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Window_Layout, snap: ^core.Explorer_Snapshot) {
 	table := frame.table
-	hdr := lay.list_header
+	hdr   := lay.list_header
 	interface.draw_rectangle(table, int(hdr.x), int(hdr.y), int(hdr.width), int(hdr.height), tokens.surface_card)
 	interface.draw_rectangle(table, int(hdr.x), int(hdr.y + hdr.height) - 1, int(hdr.width), 1, tokens.divider)
 
@@ -628,7 +632,7 @@ draw_entries_list :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Win
 		interface.FONT_INTERFACE_BOLD,
 	)
 
-	body := lay.list_body
+	body    := lay.list_body
 	visible := max(int(body.height) / core.PANE_ROW_HEIGHT, 1)
 	if snap.selected_entry != list_last_selected {
 		list_last_selected = snap.selected_entry
@@ -661,17 +665,18 @@ draw_entries_list :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Win
 	defer interface.draw_clip_pop(table)
 
 	if snap.filtered_count == 0 {
-		empty_msg := snap.entry_count == 0 ? "This tree is empty." : "No entry matches the filter."
+		empty_msg := snap.entry_count == 0 ?"This tree is empty.": "No entry matches the filter."
 		interface.draw_text(table, int(body.x) + core.PANE_PADDING, int(body.y) + core.PANE_PADDING, empty_msg, tokens.text_dim, interface.FONT_INTERFACE)
 		return
 	}
 
 	end_row := min(list_first_row + visible + 1, snap.filtered_count)
-	for r in list_first_row ..< end_row {
+
+	for r in list_first_row..<end_row {
 		entry := core.snapshot_filtered_entry(snap, r) or {
 			continue
 		}
-		y := int(body.y) + (r - list_first_row) * core.PANE_ROW_HEIGHT
+		y      := int(body.y) + (r - list_first_row) * core.PANE_ROW_HEIGHT
 		is_sel := r == snap.selected_entry
 		if is_sel {
 			interface.draw_rectangle(table, int(body.x), y, int(body.width), core.PANE_ROW_HEIGHT, tokens.surface_chosen)
@@ -692,11 +697,11 @@ draw_entries_list :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Win
 				core.append_text(meta_buf[:], &m_pos, core.format_i64(entry.generation, num_buf[:]))
 			}
 		}
-		meta_str := string(meta_buf[:m_pos])
-		meta_w := interface.text_measured_width(table, {}, meta_str)
-		name_room := max(int(body.width) - 3 * core.PANE_PADDING - meta_w, 0)
-		name_color := is_sel ? tokens.text_on_chosen : tokens.text
-		meta_color := is_sel ? tokens.text_on_chosen : tokens.text_dim
+		meta_str   := string(meta_buf[:m_pos])
+		meta_w     := interface.text_measured_width(table, {}, meta_str)
+		name_room  := max(int(body.width) - 3 * core.PANE_PADDING - meta_w, 0)
+		name_color := is_sel ?tokens.text_on_chosen: tokens.text
+		meta_color := is_sel ?tokens.text_on_chosen: tokens.text_dim
 		interface.draw_text(table, int(body.x) + core.PANE_PADDING, text_y, interface.text_fit(table, interface.FONT_INTERFACE, string(entry.name[:entry.name_len]), name_room), name_color, interface.FONT_INTERFACE)
 		interface.draw_text_right(table, int(body.x + body.width) - core.PANE_PADDING, text_y, meta_str, meta_color)
 	}
@@ -716,7 +721,7 @@ draw_highlighted_line :: proc "contextless" (
 		interface.draw_text(table, left, y, visible_line, tokens.text)
 		return
 	}
-	raw := transmute([]u8)visible_line
+	raw    := transmute([]u8) visible_line
 	hl_len := len(raw)
 	if hl_len > INSPECTOR_HIGHLIGHT_BYTES {
 		hl_len = text_encoding.complete_characters(raw[:INSPECTOR_HIGHLIGHT_BYTES])
@@ -724,10 +729,11 @@ draw_highlighted_line :: proc "contextless" (
 	classes: [INSPECTOR_HIGHLIGHT_BYTES]graphics.Code_Class
 	_ = text_model.syntax_highlight_row(lang, raw[:hl_len], carry, true, classes[:hl_len])
 
-	cur_x := left
+	cur_x     := left
 	run_start := 0
-	run_class := hl_len > 0 ? classes[0] : graphics.Code_Class.None
-	i := 0
+	run_class := hl_len > 0 ?classes[0]: graphics.Code_Class.None
+	i         := 0
+
 	for i < hl_len {
 		step := 1
 		if raw[i] >= 0x80 {
@@ -738,18 +744,19 @@ draw_highlighted_line :: proc "contextless" (
 		}
 		cls := classes[i]
 		if cls != run_class && i > run_start {
-			run := visible_line[run_start:i]
-			color := run_class == .None ? tokens.text : graphics.code_class_color(run_class, graphics.appearance)
+			run   := visible_line[run_start:i]
+			color := run_class == .None ?tokens.text: graphics.code_class_color(run_class, graphics.appearance)
 			interface.draw_text(table, cur_x, y, run, color)
-			cur_x += interface.text_measured_width(table, {}, run)
+			cur_x    += interface.text_measured_width(table, {}, run)
 			run_start = i
 			run_class = cls
 		}
 		i += step
 	}
+
 	if hl_len > run_start {
-		run := visible_line[run_start:hl_len]
-		color := run_class == .None ? tokens.text : graphics.code_class_color(run_class, graphics.appearance)
+		run   := visible_line[run_start:hl_len]
+		color := run_class == .None ?tokens.text: graphics.code_class_color(run_class, graphics.appearance)
 		interface.draw_text(table, cur_x, y, run, color)
 		cur_x += interface.text_measured_width(table, {}, run)
 	}
@@ -761,8 +768,8 @@ draw_highlighted_line :: proc "contextless" (
 @(private = "file")
 draw_inspector :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Window_Layout, snap: ^core.Explorer_Snapshot) {
 	table := frame.table
-	hdr := lay.inspector_header
-	body := lay.inspector_body
+	hdr   := lay.inspector_header
+	body  := lay.inspector_body
 
 	interface.draw_rectangle(table, int(hdr.x), int(hdr.y), int(hdr.width), int(hdr.height), tokens.surface_card)
 	interface.draw_rectangle(table, int(hdr.x), int(hdr.y + hdr.height) - 1, int(hdr.width), 1, tokens.divider)
@@ -781,7 +788,7 @@ draw_inspector :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Window
 			core.append_text(hdr_buf[:], &pos, " · blake3:")
 			core.append_text(hdr_buf[:], &pos, core.format_blake3_hex(snap.object_hash, hash_buf[:]))
 		}
-		core.append_text(hdr_buf[:], &pos, session.inspector_mode == .Text ? " · Text" : " · Hex")
+		core.append_text(hdr_buf[:], &pos, session.inspector_mode == .Text ?" · Text": " · Hex")
 		if snap.preview_truncated {
 			core.append_text(hdr_buf[:], &pos, " (first 64 KiB)")
 		}
@@ -801,7 +808,7 @@ draw_inspector :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Window
 
 	total_rows := 0
 	if snap.has_object {
-		total_rows = session.inspector_mode == .Text ? snap.preview_line_count : core.hex_row_count(snap.preview_len)
+		total_rows = session.inspector_mode == .Text ?snap.preview_line_count: core.hex_row_count(snap.preview_len)
 	}
 	visible := max((int(body.height) - 2 * core.PANE_PADDING) / graphics.CELL_HEIGHT, 1)
 	inspector_first_row = clamp(inspector_first_row, 0, max(total_rows - visible, 0))
@@ -832,12 +839,13 @@ draw_inspector :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Window
 		return
 	}
 
-	left := int(body.x) + core.PANE_PADDING
-	top := int(body.y) + core.PANE_PADDING
-	room := max(int(body.width) - 2 * core.PANE_PADDING, 0)
+	left    := int(body.x) + core.PANE_PADDING
+	top     := int(body.y) + core.PANE_PADDING
+	room    := max(int(body.width) - 2 * core.PANE_PADDING, 0)
 	end_row := min(inspector_first_row + visible + 1, total_rows)
 	hex_buf: [96]u8
-	for r in inspector_first_row ..< end_row {
+
+	for r in inspector_first_row..<end_row {
 		y := top + (r - inspector_first_row) * graphics.CELL_HEIGHT
 		if session.inspector_mode == .Hex {
 			line := core.format_hex_row(snap.preview_bytes[:snap.preview_len], r, hex_buf[:])
@@ -846,7 +854,7 @@ draw_inspector :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Window
 			span := snap.preview_lines[r]
 			if int(span.start) <= snap.preview_len && int(span.length) <= snap.preview_len - int(span.start) {
 				line := string(snap.preview_bytes[span.start:][:span.length])
-				fit := interface.text_fit(table, {}, line, room)
+				fit  := interface.text_fit(table, {}, line, room)
 				draw_highlighted_line(table, left, y, fit, snap.preview_language, snap.preview_line_carries[r])
 			}
 		}
@@ -855,20 +863,20 @@ draw_inspector :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Window
 
 @(private = "file")
 draw_frame :: proc "contextless" (window: ^display.Window) {
-	frame := interface.window_frame_start(&window_memory, window)
-	table := frame.table
+	frame    := interface.window_frame_start(&window_memory, window)
+	table    := frame.table
 	tokens, _ = box_layout.tokens_for(graphics.appearance, .Standard)
 
 	snap := &snapshots[active_snapshot]
 	right_buf: [128]u8
-	right_text := core.format_usage_summary(snap.usage, session.read_only, right_buf[:])
+	right_text  := core.format_usage_summary(snap.usage, session.read_only, right_buf[:])
 	right_width := i32(interface.text_measured_width(table, {}, right_text))
 	// Reclaim the removed bottom action bar row so content and status fill the window.
 	lay := core.compute_layout(&box_tree, i32(window.width), i32(window.height) + i32(core.ACTION_BAR_HEIGHT), ratios, right_width, tokens.gap) or {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		return
 	}
-	last_layout = lay
+	last_layout     = lay
 	has_last_layout = true
 
 	interface.draw_rectangle(table, 0, 0, window.width, window.height, tokens.surface_background)
@@ -893,7 +901,7 @@ draw_frame :: proc "contextless" (window: ^display.Window) {
 		} else {
 			switch session.problem {
 			case .None:
-				left_color = session.mode == .Versions ? tokens.warning : tokens.text_dim
+				left_color = session.mode == .Versions ?tokens.warning: tokens.text_dim
 			case .No_Store, .Store_Revoked, .Read_Only:
 				left_color = tokens.warning
 			case .Store_Open_Refused, .Tree_Read_Refused, .Object_Damaged, .Object_Unreadable, .Name_Refused, .Entry_Exists, .Write_Refused, .Remove_Refused, .Version_Unreadable, .Restore_Refused, .Path_Too_Deep, .Queue_Full, .Edit_Open_Refused:
@@ -923,17 +931,17 @@ draw_frame :: proc "contextless" (window: ^display.Window) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	window, ok := display.open(ctx, core.DEFAULT_WIDTH, core.DEFAULT_HEIGHT, "files")
 	if !ok {
 		system.stop(.Failed)
 	}
 	_, _ = display.resizable_set(&window, {
-		least_width    = LEAST_WIDTH,
-		least_height   = LEAST_HEIGHT,
-		largest_width  = LARGEST_WIDTH,
-		largest_height = LARGEST_HEIGHT,
-	})
+			least_width    = LEAST_WIDTH,
+			least_height   = LEAST_HEIGHT,
+			largest_width  = LARGEST_WIDTH,
+			largest_height = LARGEST_HEIGHT,
+		})
 
 	core.session_init(&session)
 	if _, st := system.thread_start(worker_thread_entry, ctx, WORKER_THREAD_STACK_PAGES); st != .Succeeded {
@@ -944,8 +952,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	dispatch_request(&ui_request)
 
 	first_picture := true
+
 	for {
 		res_seen := system.event_count(&res_event)
+
 		for worker_pop_result(&ui_result) {
 			apply_worker_result(&ui_result)
 		}
@@ -953,25 +963,25 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		draw_frame(&window)
 		if first_picture {
 			first_picture = false
-			system.log_fact(.Info, First_Picture_Presented{})
+			system.log_fact(.Info, First_Picture_Presented {})
 		}
 
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		system.wait_event(&wait, &res_event, res_seen)
 		repeat_at := window_memory.drawing.state.scroll_bar_repeat_at
-		system.wait_end(&wait, repeat_at != 0 ? repeat_at : system.WAIT_FOREVER)
+		system.wait_end(&wait, repeat_at != 0 ?repeat_at: system.WAIT_FOREVER)
 
 		for event in display.next_event(&window) {
 			switch event.kind {
 			case .Pointer:
 				place, in_layout, _ := interface.window_scroll_event(&window_memory.drawing, &window, event, .Every_Event)
-				left_pressed := (event.buttons & display.BUTTON_LEFT != 0) && (pointer_buttons_before & display.BUTTON_LEFT == 0)
-				right_pressed := (event.buttons & display.BUTTON_RIGHT != 0) && (pointer_buttons_before & display.BUTTON_RIGHT == 0)
+				left_pressed        := (event.buttons & display.BUTTON_LEFT != 0) && (pointer_buttons_before & display.BUTTON_LEFT == 0)
+				right_pressed       := (event.buttons & display.BUTTON_RIGHT != 0) && (pointer_buttons_before & display.BUTTON_RIGHT == 0)
 				if in_layout && right_pressed {
 					files_ctx_menu_open(place.x, place.y, window.width, window.height)
 					window_memory.drawing.input.pressed = false
-					window_memory.drawing.input.wheel -= event.wheel
+					window_memory.drawing.input.wheel  -= event.wheel
 					pointer_buttons_before = event.buttons
 					continue
 				}
@@ -981,7 +991,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						files_menu_action_run(res.triggered_id, window.height)
 					}
 					window_memory.drawing.input.pressed = false
-					window_memory.drawing.input.wheel -= event.wheel
+					window_memory.drawing.input.wheel  -= event.wheel
 					pointer_buttons_before = event.buttons
 					continue
 				}
@@ -991,7 +1001,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						files_menu_action_run(res.triggered_id, window.height)
 					}
 					window_memory.drawing.input.pressed = false
-					window_memory.drawing.input.wheel -= event.wheel
+					window_memory.drawing.input.wheel  -= event.wheel
 					pointer_buttons_before = event.buttons
 					continue
 				}
@@ -1030,7 +1040,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						continue
 					}
 				}
-				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
+				press := interface.Key_Press {code = event.code, character = event.character, modifiers = event.modifiers}
 				key_run(press)
 			case .Resized:
 				if display.surface_resize(&window, event.width, event.height) == .Succeeded {

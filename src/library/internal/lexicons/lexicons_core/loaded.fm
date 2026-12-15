@@ -34,12 +34,12 @@ MAX_LEXICON_OBJECT_BYTES :: format_header.HEADER_SIZE + 12 + pr.MAX_ENTRY_NAME_B
 // update writes again beside the new pins. Keep the slot in place: the
 // pins borrow disjoint records from its own pins output budget.
 Loaded_Lexicon :: struct {
-	active:            bool,
-	principal:         u64,
-	declaration:       pr.Lexicon_Declaration,
-	pin_count:         int,
-	pins:              [lexicon_pins.PINS_MOST]lexicon_pins.Pin,
-	inputs:            [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8,
+	active:      bool,
+	principal:   u64,
+	declaration: pr.Lexicon_Declaration,
+	pin_count:   int,
+	pins:        [lexicon_pins.PINS_MOST]lexicon_pins.Pin,
+	inputs:      [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8,
 	evaluation_length: int,
 	evaluation:        [MAX_LEXICON_EVALUATION_BYTES]u8,
 }
@@ -57,7 +57,7 @@ Loaded_Lexicons :: struct {
 
 // loaded_lexicons_init empties table and binds the private store.
 loaded_lexicons_init :: proc "contextless" (table: ^Loaded_Lexicons, store: pr.Private_Store_Port) {
-	table^ = {}
+	table^      = {}
 	table.store = store
 }
 
@@ -89,7 +89,7 @@ lexicon_of :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_Stat
 	if len(name) == 0 || len(name) > pr.MAX_ENTRY_NAME_BYTES {
 		return nil, .Unknown_Lexicon
 	}
-	object_name := pr.lexicon_object_name(principal, name)
+	object_name   := pr.lexicon_object_name(principal, name)
 	bytes, status := pr.private_store_read(&table.store, pr.private_object_name_text(&object_name), table.object_bytes[:])
 	switch status {
 	case .Ok:
@@ -116,7 +116,7 @@ lexicon_of :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_Stat
 // Only a single changed line has a line number and two text ranges.
 // old_line and new_line are ranges in the two texts that the caller gave.
 Pin_Update_Outcome :: struct {
-	published: pr.Pin_Row,
+	published:     pr.Pin_Row,
 	changed_lines: int,
 	line_number:   int,
 	old_tree_hash: blake3.Hash,
@@ -133,6 +133,7 @@ find_loaded :: proc "contextless" (table: ^Loaded_Lexicons, principal: u64, name
 			return &slot
 		}
 	}
+
 	return nil
 }
 
@@ -223,13 +224,15 @@ lexicon_take :: proc "contextless" (
 	// Each record is part of the checked pins output. Copy the records
 	// before the caller or the next store read reuses that output.
 	offset := 0
+
 	for &pin in slot.pins[:pin_count] {
 		if len(pin.inputs) == 0 do continue
 		end := offset + len(pin.inputs)
 		copy(slot.inputs[offset:end], pin.inputs)
 		pin.inputs = slot.inputs[offset:end]
-		offset = end
+		offset     = end
 	}
+
 	table.loads += 1
 	return pin_count, .None
 }
@@ -237,11 +240,13 @@ lexicon_take :: proc "contextless" (
 @(private = "file")
 pin_index :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) -> (index: int, refusal: pr.Lexicon_Refusal) {
 	if !pr.lex_field_name_valid(input_name) do return 0, .Invalid_Pin_Name
-	for index in 0 ..< lexicon.pin_count {
+
+	for index in 0..<lexicon.pin_count {
 		name := lexicon_pins.pin_name(&lexicon.pins[index])
 		if name == string(input_name) do return index, .None
 		if name > string(input_name) do return index, .Pin_Not_Found
 	}
+
 	return lexicon.pin_count, .Pin_Not_Found
 }
 
@@ -251,7 +256,7 @@ pin_index :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) -> 
 update_paths_match :: proc "contextless" (lexicon: ^Loaded_Lexicon) -> bool {
 	start := lexicon.declaration.inputs_offset
 	if start == 0 do return false
-	reader := declaration_eval.Output_Reader{bytes = lexicon.evaluation[:lexicon.evaluation_length], offset = start}
+	reader := declaration_eval.Output_Reader {bytes = lexicon.evaluation[:lexicon.evaluation_length], offset = start}
 	if declaration_eval.output_skip_value(&reader, 2) != .None do return false
 	issue := lexicon_pins.check_input_paths(reader.bytes[start:reader.offset], lexicon.pins[:lexicon.pin_count])
 	return issue.refusal == .None
@@ -296,7 +301,7 @@ git_target :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) ->
 	if _, archive := pin.bytes.?; archive do return {}, 0, false, .Pins_Refused
 	if _, signed := pin.signature.?; signed do return {}, 0, false, .Pins_Refused
 	if pin.path_length != 0 || pin.version_length != 0 || pin.nix_archive_hash_length != 0 ||
-	   lexicon_pins.pin_address(pin) != pr.git_address(&source) || !lexicon_pins.git_reference_matches(pin, source.reference_kind, pr.git_reference(&source)) {
+	lexicon_pins.pin_address(pin) != pr.git_address(&source) || !lexicon_pins.git_reference_matches(pin, source.reference_kind, pr.git_reference(&source)) {
 		return {}, 0, false, .Pins_Refused
 	}
 	return source, index, false, .None
@@ -429,9 +434,9 @@ apply_pin_update :: proc "contextless" (
 			return {}, .Pins_Refused
 		}
 	} else {
-		pin = lexicon.pins[found]
+		pin       = lexicon.pins[found]
 		pin.bytes = new_bytes_hash
-		pin.tree = new_tree_hash
+		pin.tree  = new_tree_hash
 	}
 	return publish_pin(table, state, lexicon, name, found, insert, pin, old_text, new_text)
 }
@@ -450,7 +455,7 @@ publish_pin :: proc "contextless" (
 	old_length, old_problem := lexicon_pins.pins_write_text(lexicon.pins[:lexicon.pin_count], old_text)
 	if old_problem.refusal != .None {
 		state.counters.total_refusals += 1
-		return {}, old_problem.refusal == .Buffer_Too_Small ? .Buffer_Too_Small : .Pins_Refused
+		return {}, old_problem.refusal == .Buffer_Too_Small ? .Buffer_Too_Small: .Pins_Refused
 	}
 	table.staging_pins = lexicon.pins
 	count := lexicon.pin_count
@@ -461,11 +466,11 @@ publish_pin :: proc "contextless" (
 		outcome.old_tree_hash = table.staging_pins[found].tree
 	}
 	table.staging_pins[found] = pin
-	outcome.new_tree_hash = pin.tree
-	new_length, new_problem := lexicon_pins.pins_write_text(table.staging_pins[:count], new_text)
+	outcome.new_tree_hash     = pin.tree
+	new_length, new_problem  := lexicon_pins.pins_write_text(table.staging_pins[:count], new_text)
 	if new_problem.refusal != .None {
 		state.counters.total_refusals += 1
-		return {}, new_problem.refusal == .Buffer_Too_Small ? .Buffer_Too_Small : .Pins_Refused
+		return {}, new_problem.refusal == .Buffer_Too_Small ? .Buffer_Too_Small: .Pins_Refused
 	}
 	outcome.new_length = new_length
 	outcome.changed_lines, outcome.line_number, outcome.old_line, outcome.new_line = pr.pins_lex_line_difference(old_text[:old_length], new_text[:new_length])
@@ -477,10 +482,10 @@ publish_pin :: proc "contextless" (
 			return {}, refusal
 		}
 	}
-	lexicon.pins = table.staging_pins
+	lexicon.pins      = table.staging_pins
 	lexicon.pin_count = count
 	outcome.published = pr.pin_row_of_pin(&lexicon.pins[found])
-	table.updates += 1
+	table.updates    += 1
 	state.counters.total_updates += 1
 	return outcome, .None
 }
@@ -504,8 +509,9 @@ inputs_recipe :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_S
 		return .Pin_Not_Found
 	}
 	spec.builder_hash = pr.inputs_tree_builder_hash()
-	spec.output_kind = .Tree
-	for index in 0 ..< lexicon.pin_count {
+	spec.output_kind  = .Tree
+
+	for index in 0..<lexicon.pin_count {
 		pin := &lexicon.pins[index]
 		input := pr.recipe_input_make(lexicon_pins.pin_name(pin), .Tree, pin.tree) or {
 			state.counters.total_refusals += 1
@@ -514,6 +520,7 @@ inputs_recipe :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_S
 		}
 		spec.inputs[index] = input
 	}
+
 	spec.input_count = u32(lexicon.pin_count)
 	if recipe_refusal, _ := pr.recipe_validate(spec); recipe_refusal != .None {
 		state.counters.total_refusals += 1

@@ -61,27 +61,27 @@ FACT_KEY :: 7
 // The memory of the parts: a test changes one part, then writes.
 @(private = "file")
 Test_Storage :: struct {
-	code:             [2]u8,
-	constant:         [5]u8,
-	after_load:       [16]u8,
-	segments:         [4]Segment_Part,
-	parameters:       [2]writer.Type,
-	parameter_names:  [2]string,
-	details:          [2]u32,
-	directions:       [2]writer.Direction,
-	exports:          [2]Export_Part,
+	code:       [2]u8,
+	constant:   [5]u8,
+	after_load: [16]u8,
+	segments:   [4]Segment_Part,
+	parameters: [2]writer.Type,
+	parameter_names: [2]string,
+	details:         [2]u32,
+	directions:      [2]writer.Direction,
+	exports:         [2]Export_Part,
 	rectangle_fields: [2]Field_Description,
 	failure_fields:   [1]Field_Description,
-	records:          [2]Record_Description,
-	facts:            [1]Fact_Part,
-	imports:          [1][HASH_SIZE]u8,
-	import_slots:     [1]writer.Import_Slot,
-	rebases:          [1]u64,
+	records:      [2]Record_Description,
+	facts:        [1]Fact_Part,
+	imports:      [1][HASH_SIZE]u8,
+	import_slots: [1]writer.Import_Slot,
+	rebases:      [1]u64,
 }
 
 @(private = "file")
 test_parts :: proc(storage: ^Test_Storage) -> Module_Parts {
-	storage.code = {0x90, 0xC3}
+	storage.code     = {0x90, 0xC3}
 	storage.constant = {1, 2, 3, 0, 0}
 	storage.segments = {
 		{memory_offset = CODE_OFFSET, memory_size = PAGE_SIZE, flags = {.Read, .Execute}, data = storage.code[:]},
@@ -89,48 +89,50 @@ test_parts :: proc(storage: ^Test_Storage) -> Module_Parts {
 		{memory_offset = AFTER_LOAD_OFFSET, memory_size = PAGE_SIZE, flags = {.Read, .Write, .Read_Only_After_Load}, data = storage.after_load[:]},
 		{memory_offset = DATA_OFFSET, memory_size = PAGE_SIZE, flags = {.Read, .Write}},
 	}
-	storage.parameters = {.Record, .Integer}
+	storage.parameters      = {.Record, .Integer}
 	storage.parameter_names = {"rectangle", "scale"}
-	storage.details = {1, 0}
-	storage.directions = {.Read, .Read}
+	storage.details         = {1, 0}
+	storage.directions      = {.Read, .Read}
 	storage.exports = {
 		{name = ENTRY_EXPORT_NAME, code_offset = CODE_OFFSET, about = "Starts the probe."},
 		{
-			name = "area",
+			name        = "area",
 			code_offset = CODE_OFFSET + 1,
-			about = "Gives the area of a rectangle.",
-			text = "Gives the area of a rectangle, times a scale.",
-			parameters = storage.parameters[:],
-			parameter_names = storage.parameter_names[:],
-			parameter_details = storage.details[:],
+			about       = "Gives the area of a rectangle.",
+			text        = "Gives the area of a rectangle, times a scale.",
+			parameters  = storage.parameters[:],
+			parameter_names      = storage.parameter_names[:],
+			parameter_details    = storage.details[:],
 			parameter_directions = storage.directions[:],
-			result = .Integer,
+			result       = .Integer,
 			error_record = 2,
 		},
 	}
 	storage.rectangle_fields = {{name = "width", offset = 0, type = .Integer}, {name = "height", offset = 8, type = .Integer}}
-	storage.failure_fields = {{name = "code", offset = 0, type = .Integer}}
+	storage.failure_fields   = {{name = "code", offset = 0, type = .Integer}}
 	storage.records = {{name = "Rectangle", size = 16, fields = storage.rectangle_fields[:]}, {name = "Failure", size = 8, fields = storage.failure_fields[:]}}
-	storage.facts = {{key = FACT_KEY, record_index = 2, template = "probe: failed with {code}", package_name = "probe"}}
+	storage.facts   = {{key = FACT_KEY, record_index = 2, template = "probe: failed with {code}", package_name = "probe"}}
+
 	for &item in storage.imports[0] {
 		item = 0x5A
 	}
+
 	storage.import_slots = {{memory_offset = AFTER_LOAD_OFFSET, import_index = 1, export_index = 1}}
-	storage.rebases = {AFTER_LOAD_OFFSET + 8}
+	storage.rebases      = {AFTER_LOAD_OFFSET + 8}
 	return {
-		segments = storage.segments[:],
-		exports = storage.exports[:],
-		imports = storage.imports[:],
+		segments     = storage.segments[:],
+		exports      = storage.exports[:],
+		imports      = storage.imports[:],
 		import_slots = storage.import_slots[:],
-		rebases = storage.rebases[:],
-		records = storage.records[:],
-		facts = storage.facts[:],
+		rebases      = storage.rebases[:],
+		records      = storage.records[:],
+		facts        = storage.facts[:],
 		has_own_hash_place = true,
-		own_hash_place = OWN_HASH_PLACE,
-		about = "A probe of the writer.",
-		text = "A probe of the writer, with each table.",
+		own_hash_place     = OWN_HASH_PLACE,
+		about     = "A probe of the writer.",
+		text      = "A probe of the writer, with each table.",
 		has_floor = true,
-		floor = {pages = 100, processes = 1, threads = 2},
+		floor     = {pages = 100, processes = 1, threads = 2},
 	}
 }
 
@@ -149,12 +151,15 @@ expect_refusal :: proc(t: ^testing.T, parts: Module_Parts, refusal: Refusal, tab
 	testing.expect_value(t, needed.table, table, loc)
 	testing.expect_value(t, needed.index, index, loc)
 	output: [2 * MEMORY_SIZE]u8
+
 	for &item in output {
 		item = UNTOUCHED
 	}
+
 	size, written := write_checked(parts, output[:])
 	testing.expect_value(t, written, needed, loc)
 	testing.expect_value(t, size, u64(0), loc)
+
 	for item in output {
 		if item != UNTOUCHED {
 			testing.expect(t, false, "a refused write changed its output", loc = loc)
@@ -178,6 +183,7 @@ expect_last_check_refusal :: proc(t: ^testing.T, parts: Module_Parts, refusal: R
 	testing.expect_value(t, written.table, table, loc)
 	testing.expect_value(t, written.index, index, loc)
 	testing.expect_value(t, written_size, u64(0), loc)
+
 	for item in output {
 		if item != 0 {
 			testing.expect(t, false, "a refused file kept a byte", loc = loc)
@@ -221,7 +227,7 @@ segments_that_a_loader_refuses_are_refused :: proc(t: ^testing.T) {
 	expect_refusal(t, parts, .Segment_Overlap, .Segments, 1)
 
 	// Data of one byte more than the memory, then exactly the memory.
-	parts = test_parts(&storage)
+	parts   = test_parts(&storage)
 	larger := ([^]u8)(_rt.heap_alloc(PAGE_SIZE + 1))[:PAGE_SIZE + 1]
 	defer _rt.heap_free(raw_data(larger))
 	memory.bytes_zero(larger)
@@ -242,16 +248,16 @@ segments_that_a_loader_refuses_are_refused :: proc(t: ^testing.T) {
 @(test)
 the_largest_segment :: proc(t: ^testing.T) {
 	LARGEST :: max(u64) &~ u64(PAGE_SIZE - 1)
-	code := u8.[0xC3]
-	exports := Export_Part.[{name = ENTRY_EXPORT_NAME}]
+	code     := u8.[0xC3]
+	exports  := Export_Part.[{name = ENTRY_EXPORT_NAME}]
 	segments := Segment_Part.[{memory_size = LARGEST, flags = {.Read, .Execute}, data = code[:]}]
-	parts := Module_Parts{segments = segments[:], exports = exports[:]}
+	parts    := Module_Parts {segments = segments[:], exports = exports[:]}
 
 	// One page more than the end of 64 bits, and a size that is not pages.
 	segments[0].memory_offset = PAGE_SIZE
 	expect_refusal(t, parts, .Segment_Past_Address_Range, .Segments, 0)
 	segments[0].memory_offset = 0
-	segments[0].memory_size = max(u64)
+	segments[0].memory_size   = max(u64)
 	expect_refusal(t, parts, .Segment_Not_On_Pages, .Segments, 0)
 
 	// The largest: from 0 to the last page of 64 bits.
@@ -302,7 +308,7 @@ exports_with_no_description_are_refused :: proc(t: ^testing.T) {
 	storage.exports[1].parameter_names = storage.parameter_names[:1]
 	expect_refusal(t, parts, .Parameter_Lists_Disagree, .Exports, 1)
 	parts = test_parts(&storage)
-	storage.exports[1].parameters = storage.parameters[:1]
+	storage.exports[1].parameters      = storage.parameters[:1]
 	storage.exports[1].parameter_names = storage.parameter_names[:1]
 	expect_refusal(t, parts, .Parameter_Lists_Disagree, .Exports, 1)
 
@@ -324,10 +330,10 @@ exports_with_no_description_are_refused :: proc(t: ^testing.T) {
 @(test)
 member_texts_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 	storage: Test_Storage
-	members := [2]Member_Description{{"slow", 0}, {"fast", 1}}
-	enums := [1]Enum_Description{{"Mode", 4, true, members[:]}}
+	members := [2]Member_Description {{"slow", 0}, {"fast", 1}}
+	enums   := [1]Enum_Description {{"Mode", 4, true, members[:]}}
 	expect_text_problem :: proc(t: ^testing.T, storage: ^Test_Storage, enums: []Enum_Description, texts: []Member_Text_Description, index: u64, problem: Member_Text_Problem, loc := #caller_location) {
-		parts := test_parts(storage)
+		parts      := test_parts(storage)
 		parts.enums = enums
 		parts.member_texts = texts
 		expect_refusal(t, parts, .Member_Text_Not_Valid, .Member_Texts, index, loc)
@@ -335,61 +341,69 @@ member_texts_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 		testing.expect_value(t, needed.value, u64(problem), loc)
 	}
 	past_bound_buf: [MEMBER_TEXT_CAPACITY + 1]u8
+
 	for &ch in past_bound_buf {
 		ch = 'a'
 	}
+
 	past_bound := string(past_bound_buf[:])
 
-	t_no_enum_0 := [1]Member_Text_Description{{0, 0, "en", "Slow"}}
+	t_no_enum_0 := [1]Member_Text_Description {{0, 0, "en", "Slow"}}
 	expect_text_problem(t, &storage, enums[:], t_no_enum_0[:], 0, .No_Enum)
-	t_no_enum_2 := [1]Member_Text_Description{{2, 0, "en", "Slow"}}
+	t_no_enum_2 := [1]Member_Text_Description {{2, 0, "en", "Slow"}}
 	expect_text_problem(t, &storage, enums[:], t_no_enum_2[:], 0, .No_Enum)
-	t_no_enum_max := [1]Member_Text_Description{{max(u32), 0, "en", "Slow"}}
+	t_no_enum_max := [1]Member_Text_Description {{max(u32), 0, "en", "Slow"}}
 	expect_text_problem(t, &storage, enums[:], t_no_enum_max[:], 0, .No_Enum)
-	t_no_enum_nil := [1]Member_Text_Description{{1, 0, "en", "Slow"}}
+	t_no_enum_nil := [1]Member_Text_Description {{1, 0, "en", "Slow"}}
 	expect_text_problem(t, &storage, nil, t_no_enum_nil[:], 0, .No_Enum)
-	t_no_mem_2 := [1]Member_Text_Description{{1, 2, "en", "Fast"}}
+	t_no_mem_2 := [1]Member_Text_Description {{1, 2, "en", "Fast"}}
 	expect_text_problem(t, &storage, enums[:], t_no_mem_2[:], 0, .No_Member)
-	t_no_mem_max := [1]Member_Text_Description{{1, max(u32), "en", "Fast"}}
+	t_no_mem_max := [1]Member_Text_Description {{1, max(u32), "en", "Fast"}}
 	expect_text_problem(t, &storage, enums[:], t_no_mem_max[:], 0, .No_Member)
 
 	// A tag: empty, not well-formed, past its bound, and in another case
 	// than its canonical one, which the writer never changes.
 	bad_tags := string.["", "-fr", "fr-", "fr--CA", "x-", "en-abcdefghi", "\xc3\xa9n", "en-aaaaaaaa-bbbbbbbb-cccccccc-dddddd", "EN", "fr-ca", "zh-hant-tw"]
+
 	for tag in bad_tags {
-		rows := [1]Member_Text_Description{{1, 0, tag, "Slow"}}
+		rows := [1]Member_Text_Description {{1, 0, tag, "Slow"}}
 		expect_text_problem(t, &storage, enums[:], rows[:], 0, .Bad_Tag)
 	}
+
 	bad_texts := string.["", past_bound, "Slow\n", "Sl\xffow", "Sl\u200bow", "\u202eSlow", "Slow\ufeff", " ", "\u3000"]
+
 	for text in bad_texts {
-		rows := [1]Member_Text_Description{{1, 0, "en", text}}
+		rows := [1]Member_Text_Description {{1, 0, "en", text}}
 		expect_text_problem(t, &storage, enums[:], rows[:], 0, .Bad_Text)
 	}
-	t_twice := [2]Member_Text_Description{{1, 0, "en", "Slow"}, {1, 0, "en", "Fast"}}
+
+	t_twice := [2]Member_Text_Description {{1, 0, "en", "Slow"}, {1, 0, "en", "Fast"}}
 	expect_text_problem(t, &storage, enums[:], t_twice[:], 1, .Twice)
-	t_ooo_tag := [2]Member_Text_Description{{1, 0, "fr", "Lent"}, {1, 0, "en", "Slow"}}
+	t_ooo_tag := [2]Member_Text_Description {{1, 0, "fr", "Lent"}, {1, 0, "en", "Slow"}}
 	expect_text_problem(t, &storage, enums[:], t_ooo_tag[:], 1, .Out_Of_Order)
-	t_ooo_mem := [2]Member_Text_Description{{1, 1, "en", "Fast"}, {1, 0, "en", "Slow"}}
+	t_ooo_mem := [2]Member_Text_Description {{1, 1, "en", "Fast"}, {1, 0, "en", "Slow"}}
 	expect_text_problem(t, &storage, enums[:], t_ooo_mem[:], 1, .Out_Of_Order)
 
 	// The success comes last: a text of the largest length, two tags of
 	// one member, a tag at its bound, then the file read back. A member
 	// with no text shows its name.
-	parts := test_parts(&storage)
+	parts      := test_parts(&storage)
 	parts.enums = enums[:]
 	longest_buf: [MEMBER_TEXT_CAPACITY]u8
+
 	for &ch in longest_buf {
 		ch = 'b'
 	}
+
 	longest := string(longest_buf[:])
-	texts := [3]Member_Text_Description{{1, 1, "en", longest}, {1, 1, "en-aaaaaaa-bbbbbbbb-cccccccc-dddddd", "Fast"}, {1, 1, "fr-CA", "Vite"}}
+	texts   := [3]Member_Text_Description {{1, 1, "en", longest}, {1, 1, "en-aaaaaaa-bbbbbbbb-cccccccc-dddddd", "Fast"}, {1, 1, "fr-CA", "Vite"}}
 	parts.member_texts = texts[:]
 	file := write_to_memory(t, parts)
 	defer _rt.heap_free(raw_data(file))
 	row, problem := member_texts_check(file)
 	testing.expect(t, row == 0 && problem == .None)
 	described, _ := enum_type(file, 1)
-	fr_ca := [1]string{"fr-CA"}
+	fr_ca        := [1]string {"fr-CA"}
 	testing.expect_value(t, member_display_text(file, 1, described, 1, nil), longest)
 	testing.expect_value(t, member_display_text(file, 1, described, 1, fr_ca[:]), "Vite")
 	testing.expect_value(t, member_display_text(file, 1, described, 0, fr_ca[:]), "slow")
@@ -402,15 +416,16 @@ member_texts_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 @(test)
 enums_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 	storage: Test_Storage
-	members := [2]Member_Description{{"slow", 0}, {"fast", 1}}
-	enums := [1]Enum_Description{{"Mode", 4, true, members[:]}}
+	members := [2]Member_Description {{"slow", 0}, {"fast", 1}}
+	enums   := [1]Enum_Description {{"Mode", 4, true, members[:]}}
 	enum_parts :: proc(storage: ^Test_Storage, enums: []Enum_Description) -> Module_Parts {
-		parts := test_parts(storage)
+		parts      := test_parts(storage)
 		parts.enums = enums
 		storage.parameters[1] = .Enum
 		storage.details[1], _ = enum_detail_make(1, 0)
 		return parts
 	}
+
 	// The value of each refusal is the Enum_Problem, never a number of the
 	// parts.
 	expect_problem :: proc(t: ^testing.T, parts: Module_Parts, problem: Enum_Problem, loc := #caller_location) {
@@ -435,14 +450,16 @@ enums_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 	expect_last_check_refusal(t, parts, .Enum_Not_Valid, .Functions, 1)
 	// An optional Record, Table or Bytes, and more needs than parameters.
 	// An optional Text is taken: its absent address is 0.
-	parts = enum_parts(&storage, enums[:])
-	needs := [3]writer.Parameter_Need{.Optional, .Required, .Required}
+	parts  = enum_parts(&storage, enums[:])
+	needs := [3]writer.Parameter_Need {.Optional, .Required, .Required}
 	non_word_types := writer.Type.[.Record, .Table, .Bytes]
+
 	for type in non_word_types {
 		storage.parameters[0] = type
 		storage.exports[1].parameter_needs = needs[:1]
 		expect_refusal(t, parts, .Need_Not_Valid, .Exports, 1)
 	}
+
 	parts = enum_parts(&storage, enums[:])
 	storage.exports[1].parameter_needs = needs[:]
 	expect_refusal(t, parts, .Parameter_Lists_Disagree, .Exports, 1)
@@ -453,10 +470,12 @@ enums_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 	parts = enum_parts(&storage, enums[:])
 	storage.exports[1].result, storage.exports[1].error_record = .Enum, 0
 	bad_details := u32.[0, 2, max(u32), 1 | 1 << 16]
+
 	for detail in bad_details {
 		storage.exports[1].result_detail = detail
 		expect_problem(t, parts, .No_Enum)
 	}
+
 	storage.exports[1].result_detail = 1
 	enum_result := write_to_memory(t, parts)
 	_rt.heap_free(raw_data(enum_result))
@@ -469,14 +488,14 @@ enums_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 	expect_last_check_refusal(t, parts, .Enum_Not_Valid, .Enums, 0)
 	// The success comes last: an optional Enum parameter, read back.
 	members[1] = {"fast", 1}
-	parts = enum_parts(&storage, enums[:])
-	optional_second := [2]writer.Parameter_Need{.Required, .Optional}
+	parts      = enum_parts(&storage, enums[:])
+	optional_second := [2]writer.Parameter_Need {.Required, .Optional}
 	storage.exports[1].parameter_needs = optional_second[:]
 	file := write_to_memory(t, parts)
 	defer _rt.heap_free(raw_data(file))
-	function, _ := function(file, 2)
+	function, _        := function(file, 2)
 	described, problem := enum_type(file, 1)
-	value, found := enum_value_of_name(file, described, "fast")
+	value, found       := enum_value_of_name(file, described, "fast")
 	testing.expect(t, problem == .None && found && value == 1 && parameter_optional(function, 1) && !parameter_optional(function, 0))
 	storage.exports[1].parameter_needs = nil
 }
@@ -490,29 +509,31 @@ parameter_settings_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 	storage: Test_Storage
 	parts := test_parts(&storage)
 	storage.parameters = {.Integer, .Integer}
-	ranged := writer.Parameter_Setting{export_index = 2, parameter = 0, has_range = 1, least = 1000, most = 60000}
+	ranged := writer.Parameter_Setting {export_index = 2, parameter = 0, has_range = 1, least = 1000, most = 60000}
 	Case :: struct {
 		rows:    []writer.Parameter_Setting,
 		problem: Parameter_Setting_Problem,
 		row:     u64,
 	}
-	c0 := [1]writer.Parameter_Setting{{export_index = 3, parameter = 0, has_range = 1}}
-	c1 := [1]writer.Parameter_Setting{{export_index = 2, parameter = 0, has_range = 1, least = 2, most = 1}}
-	c2 := [2]writer.Parameter_Setting{ranged, ranged}
+	c0 := [1]writer.Parameter_Setting {{export_index = 3, parameter = 0, has_range = 1}}
+	c1 := [1]writer.Parameter_Setting {{export_index = 2, parameter = 0, has_range = 1, least = 2, most = 1}}
+	c2 := [2]writer.Parameter_Setting {ranged, ranged}
 	cases := Case.[
 		{c0[:], .No_Export, 0},
 		{c1[:], .Bad_Range, 0},
 		{c2[:], .Out_Of_Order, 1},
 	]
+
 	for item in cases {
 		parts.parameter_settings = item.rows
 		expect_last_check_refusal(t, parts, .Parameter_Setting_Not_Valid, .Parameter_Settings, item.row)
 		_, needed := writer.file_size_needed(parts)
 		_ = needed
 	}
-	good_settings := [1]writer.Parameter_Setting{ranged}
+
+	good_settings := [1]writer.Parameter_Setting {ranged}
 	parts.parameter_settings = good_settings[:]
-	needs := [2]writer.Parameter_Need{.Optional, .Optional}
+	needs := [2]writer.Parameter_Need {.Optional, .Optional}
 	storage.exports[1].parameter_needs = needs[:]
 	file := write_to_memory(t, parts)
 	defer _rt.heap_free(raw_data(file))
@@ -526,27 +547,31 @@ parameter_settings_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 the_call_form_has_at_most_its_capacity :: proc(t: ^testing.T) {
 	parameters: [PARAMETER_CAPACITY + 1]writer.Type
 	names: [PARAMETER_CAPACITY + 1]string
-	for index in 0 ..< len(parameters) {
+
+	for index in 0..<len(parameters) {
 		parameters[index] = .Integer
-		names[index] = "value"
+		names[index]      = "value"
 	}
-	code := u8.[0xC3]
+
+	code     := u8.[0xC3]
 	segments := Segment_Part.[{memory_size = PAGE_SIZE, flags = {.Read, .Execute}, data = code[:]}]
-	exports := Export_Part.[{name = "sum", result = .Integer}]
-	parts := Module_Parts{segments = segments[:], exports = exports[:]}
+	exports  := Export_Part.[{name = "sum", result = .Integer}]
+	parts    := Module_Parts {segments = segments[:], exports = exports[:]}
 
 	// One parameter past the capacity, then the capacity of parameters with
 	// four optional ones (sixteen words) and the buffer of a Text result:
 	// seventeen words.
-	exports[0].parameters = parameters[:PARAMETER_CAPACITY + 1]
+	exports[0].parameters      = parameters[:PARAMETER_CAPACITY + 1]
 	exports[0].parameter_names = names[:PARAMETER_CAPACITY + 1]
 	expect_refusal(t, parts, .Too_Many_Arguments, .Exports, 0)
-	exports[0].parameters = parameters[:PARAMETER_CAPACITY]
+	exports[0].parameters      = parameters[:PARAMETER_CAPACITY]
 	exports[0].parameter_names = names[:PARAMETER_CAPACITY]
-	needs := [CALL_WORD_CAPACITY - PARAMETER_CAPACITY]writer.Parameter_Need{}
+	needs := [CALL_WORD_CAPACITY - PARAMETER_CAPACITY]writer.Parameter_Need {}
+
 	for &need in needs {
 		need = .Optional
 	}
+
 	exports[0].parameter_needs = needs[:]
 	exports[0].result = .Text
 	expect_refusal(t, parts, .Too_Many_Arguments, .Exports, 0)
@@ -565,16 +590,21 @@ the_call_form_has_at_most_its_capacity :: proc(t: ^testing.T) {
 @(test)
 names_at_their_edges :: proc(t: ^testing.T) {
 	too_long_buf: [NAME_BYTES_MOST + 1]u8
+
 	for &ch in too_long_buf {
 		ch = 'a'
 	}
-	longest := string(too_long_buf[:NAME_BYTES_MOST])
-	too_long := string(too_long_buf[:])
+
+	longest   := string(too_long_buf[:NAME_BYTES_MOST])
+	too_long  := string(too_long_buf[:])
 	bad_names := string.["", "1a", "a-b", "a b", "a.b", "é", "a\x00", too_long]
+
 	for name in bad_names {
 		testing.expect(t, !writer.is_name(name), "invalid name accepted")
 	}
+
 	good_names := string.["a", "_", "Z", "a1", "entry", "Error_Record", longest]
+
 	for name in good_names {
 		testing.expect(t, writer.is_name(name), "valid name refused")
 	}
@@ -636,7 +666,7 @@ relocations_outside_writable_data_are_refused :: proc(t: ^testing.T) {
 	expect_refusal(t, parts, .Rebase_Not_Valid, .Rebases, 0)
 	storage.rebases[0] = max(u64) &~ u64(7)
 	expect_refusal(t, parts, .Rebase_Not_Valid, .Rebases, 0)
-	twice := u64.[AFTER_LOAD_OFFSET + 8, AFTER_LOAD_OFFSET + 8]
+	twice        := u64.[AFTER_LOAD_OFFSET + 8, AFTER_LOAD_OFFSET + 8]
 	parts.rebases = twice[:]
 	expect_refusal(t, parts, .Rebase_Not_Valid, .Rebases, 1)
 	out_of_order := u64.[AFTER_LOAD_OFFSET + 16, AFTER_LOAD_OFFSET + 8]
@@ -678,14 +708,14 @@ facts_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 	expect_refusal(t, parts, .Fact_Not_Valid, .Facts, 0)
 
 	// Two facts with one key, and two out of order.
-	parts = test_parts(&storage)
-	two := Fact_Part.[storage.facts[0], storage.facts[0]]
+	parts       = test_parts(&storage)
+	two        := Fact_Part.[storage.facts[0], storage.facts[0]]
 	parts.facts = two[:]
 	expect_refusal(t, parts, .Fact_Not_Valid, .Facts, 1)
 	two[1].key = FACT_KEY - 1
 	expect_refusal(t, parts, .Fact_Not_Valid, .Facts, 1)
 	two[1].key = FACT_KEY + 1
-	file := write_to_memory(t, parts)
+	file      := write_to_memory(t, parts)
 	defer _rt.heap_free(raw_data(file))
 	testing.expect_value(t, count(file, .Facts), u32(3))
 }
@@ -700,7 +730,7 @@ tables_past_their_bound_are_refused :: proc(t: ^testing.T) {
 
 	// A list of exports one past the bound. The writer reads its count
 	// before any export, so the list needs no memory past its first item.
-	one := Export_Part{name = ENTRY_EXPORT_NAME}
+	one     := Export_Part {name = ENTRY_EXPORT_NAME}
 	exports := ([^]Export_Part)(&one)[:int(TABLE_RECORDS_MOST)]
 	expect_refusal(t, {exports = exports}, .Table_Past_Bound, .Exports, 0)
 	import_slot: writer.Import_Slot
@@ -709,14 +739,14 @@ tables_past_their_bound_are_refused :: proc(t: ^testing.T) {
 	// The string table: its zero byte and a text of the rest of the bound,
 	// then one byte more. The writer reads the length of a text, and no
 	// byte of it, before it has the memory of the file.
-	character := u8('a')
-	at_the_bound := Module_Parts{text = string(([^]u8)(&character)[:int(TABLE_RECORDS_MOST) - 1])}
+	character     := u8('a')
+	at_the_bound  := Module_Parts {text = string(([^]u8)(&character)[:int(TABLE_RECORDS_MOST) - 1])}
 	size, refusal := writer.file_size_needed(at_the_bound)
 	testing.expect_value(t, refusal.refusal, Refusal.None)
 	testing.expect(t, size > TABLE_RECORDS_MOST, "the file holds the whole string table")
-	past_the_bound := Module_Parts{text = string(([^]u8)(&character)[:int(TABLE_RECORDS_MOST)])}
-	_, refusal = writer.file_size_needed(past_the_bound)
-	testing.expect_value(t, refusal, Refusal_Record{refusal = .Table_Past_Bound, table = .Strings, value = TABLE_RECORDS_MOST + 1})
+	past_the_bound := Module_Parts {text = string(([^]u8)(&character)[:int(TABLE_RECORDS_MOST)])}
+	_, refusal      = writer.file_size_needed(past_the_bound)
+	testing.expect_value(t, refusal, Refusal_Record {refusal = .Table_Past_Bound, table = .Strings, value = TABLE_RECORDS_MOST + 1})
 }
 
 @(test)
@@ -730,12 +760,15 @@ a_record_that_a_reader_refuses_leaves_no_file :: proc(t: ^testing.T) {
 	testing.expect_value(t, needed.refusal, Refusal.None)
 	output := ([^]u8)(_rt.heap_alloc(int(size)))[:int(size)]
 	defer _rt.heap_free(raw_data(output))
+
 	for &item in output {
 		item = UNTOUCHED
 	}
+
 	written_size, written := write_checked(parts, output)
-	testing.expect_value(t, written, Refusal_Record{refusal = .Record_Not_Valid, table = .Records, index = 0})
+	testing.expect_value(t, written, Refusal_Record {refusal = .Record_Not_Valid, table = .Records, index = 0})
 	testing.expect_value(t, written_size, u64(0))
+
 	for item in output {
 		if item != 0 {
 			testing.expect(t, false, "a refused file left its bytes")
@@ -747,26 +780,31 @@ a_record_that_a_reader_refuses_leaves_no_file :: proc(t: ^testing.T) {
 @(test)
 an_output_too_small_is_not_changed :: proc(t: ^testing.T) {
 	storage: Test_Storage
-	parts := test_parts(&storage)
+	parts   := test_parts(&storage)
 	size, _ := writer.file_size_needed(parts)
-	output := ([^]u8)(_rt.heap_alloc(int(size)))[:int(size)]
+	output  := ([^]u8)(_rt.heap_alloc(int(size)))[:int(size)]
 	defer _rt.heap_free(raw_data(output))
+
 	for &item in output {
 		item = UNTOUCHED
 	}
+
 	// No memory, then one byte less than the file.
 	small_lengths := u64.[0, size - 1]
+
 	for length in small_lengths {
 		written_size, refusal := write_checked(parts, output[:length])
-		testing.expect_value(t, refusal, Refusal_Record{refusal = .Output_Too_Small, value = size})
+		testing.expect_value(t, refusal, Refusal_Record {refusal = .Output_Too_Small, value = size})
 		testing.expect_value(t, written_size, size)
 	}
+
 	for item in output {
 		if item != UNTOUCHED {
 			testing.expect(t, false, "a refused write changed its output")
 			break
 		}
 	}
+
 	// Memory larger than the file: the bytes after it stay.
 	larger := ([^]u8)(_rt.heap_alloc(int(size) + 1))[:int(size) + 1]
 	defer _rt.heap_free(raw_data(larger))
@@ -799,13 +837,13 @@ zero_exports_and_an_empty_string_table :: proc(t: ^testing.T) {
 
 @(test)
 one_export_is_the_entry :: proc(t: ^testing.T) {
-	code := u8.[0xC3]
+	code     := u8.[0xC3]
 	segments := Segment_Part.[{memory_size = PAGE_SIZE, flags = {.Read, .Execute}, data = code[:]}]
-	exports := Export_Part.[{name = "start"}]
-	parts := Module_Parts{segments = segments[:], exports = exports[:]}
+	exports  := Export_Part.[{name = "start"}]
+	parts    := Module_Parts {segments = segments[:], exports = exports[:]}
 
 	// An export with another name is no entry.
-	file := write_to_memory(t, parts)
+	file    := write_to_memory(t, parts)
 	head, _ := header(file)
 	testing.expect_value(t, head.entry_export, u32(0))
 	_rt.heap_free(raw_data(file))
@@ -826,9 +864,9 @@ one_export_is_the_entry :: proc(t: ^testing.T) {
 @(test)
 rebases_round_trip :: proc(t: ^testing.T) {
 	SIZE :: 3 * PAGE_SIZE
-	offsets := u64.[0, 8, 16, 64, 504, 512, 520, 4096, 4104, 8184]
+	offsets  := u64.[0, 8, 16, 64, 504, 512, 520, 4096, 4104, 8184]
 	segments := Segment_Part.[{memory_size = SIZE, flags = {.Read, .Write}}]
-	file := write_to_memory(t, {segments = segments[:], rebases = offsets[:]})
+	file     := write_to_memory(t, {segments = segments[:], rebases = offsets[:]})
 	defer _rt.heap_free(raw_data(file))
 
 	testing.expect_value(t, validate(file), Error.None)
@@ -837,15 +875,19 @@ rebases_round_trip :: proc(t: ^testing.T) {
 	memory.bytes_zero(([^]u8)(raw_data(mem))[:SIZE])
 	BASE :: 0x1000_0000
 	testing.expect_value(t, rebase(file, ([^]u8)(raw_data(mem))[:SIZE], BASE), Error.None)
+
 	for word, index in mem {
 		expected: u64
+
 		for offset in offsets {
 			if offset == u64(index * 8) {
 				expected = BASE
 			}
 		}
+
 		testing.expect_value(t, word, expected)
 	}
+
 	testing.expect(t, int(count(file, .Rebases)) < len(offsets), "the bitmap form is shorter than one word per location")
 }
 
@@ -856,26 +898,26 @@ rebases_round_trip :: proc(t: ^testing.T) {
 // changes.
 @(test)
 a_segment_that_no_loader_writes_is_only_read :: proc(t: ^testing.T) {
-	after_load := writer.Segment_Flags{.Read, .Write, .Read_Only_After_Load}
-	segment := writer.Segment{memory_offset = 2 * PAGE_SIZE, memory_size = PAGE_SIZE, flags = after_load}
-	outside := u64.[0, 2 * PAGE_SIZE - 8, 3 * PAGE_SIZE]
+	after_load := writer.Segment_Flags {.Read, .Write, .Read_Only_After_Load}
+	segment    := writer.Segment {memory_offset = 2 * PAGE_SIZE, memory_size = PAGE_SIZE, flags = after_load}
+	outside    := u64.[0, 2 * PAGE_SIZE - 8, 3 * PAGE_SIZE]
 	import_slots_outside := writer.Import_Slot.[{memory_offset = 3 * PAGE_SIZE, import_index = 1, export_index = 1}]
 	// No rebase and no import slot at all, then some in the other segments only.
-	testing.expect_value(t, writer.segment_flags_after_the_relocations(segment, nil, nil), writer.Segment_Flags{.Read})
-	testing.expect_value(t, writer.segment_flags_after_the_relocations(segment, outside[:], import_slots_outside[:]), writer.Segment_Flags{.Read})
+	testing.expect_value(t, writer.segment_flags_after_the_relocations(segment, nil, nil), writer.Segment_Flags {.Read})
+	testing.expect_value(t, writer.segment_flags_after_the_relocations(segment, outside[:], import_slots_outside[:]), writer.Segment_Flags {.Read})
 	// A rebase at its first word, and at its last word.
 	first := u64.[2 * PAGE_SIZE]
-	last := u64.[3 * PAGE_SIZE - 8]
+	last  := u64.[3 * PAGE_SIZE - 8]
 	testing.expect_value(t, writer.segment_flags_after_the_relocations(segment, first[:], nil), after_load)
 	testing.expect_value(t, writer.segment_flags_after_the_relocations(segment, last[:], nil), after_load)
 	// An import slot.
 	import_slots_inside := writer.Import_Slot.[{memory_offset = 2 * PAGE_SIZE + 16, import_index = 1, export_index = 1}]
 	testing.expect_value(t, writer.segment_flags_after_the_relocations(segment, outside[:], import_slots_inside[:]), after_load)
 	// The data and the code of a module keep their flags with no rebase.
-	data := writer.Segment{memory_offset = 2 * PAGE_SIZE, memory_size = PAGE_SIZE, flags = {.Read, .Write}}
-	code := writer.Segment{memory_size = PAGE_SIZE, flags = {.Read, .Execute}}
-	testing.expect_value(t, writer.segment_flags_after_the_relocations(data, nil, nil), writer.Segment_Flags{.Read, .Write})
-	testing.expect_value(t, writer.segment_flags_after_the_relocations(code, nil, nil), writer.Segment_Flags{.Read, .Execute})
+	data := writer.Segment {memory_offset = 2 * PAGE_SIZE, memory_size = PAGE_SIZE, flags = {.Read, .Write}}
+	code := writer.Segment {memory_size = PAGE_SIZE, flags = {.Read, .Execute}}
+	testing.expect_value(t, writer.segment_flags_after_the_relocations(data, nil, nil), writer.Segment_Flags {.Read, .Write})
+	testing.expect_value(t, writer.segment_flags_after_the_relocations(code, nil, nil), writer.Segment_Flags {.Read, .Execute})
 }
 
 // The whole module: each table, read back by the readers of the contract.
@@ -883,7 +925,7 @@ a_segment_that_no_loader_writes_is_only_read :: proc(t: ^testing.T) {
 a_written_module_is_valid :: proc(t: ^testing.T) {
 	storage: Test_Storage
 	parts := test_parts(&storage)
-	file := write_to_memory(t, parts)
+	file  := write_to_memory(t, parts)
 	defer _rt.heap_free(raw_data(file))
 
 	testing.expect_value(t, validate(file), Error.None)
@@ -895,12 +937,14 @@ a_written_module_is_valid :: proc(t: ^testing.T) {
 	// the rebase kept it, and the zero bytes at the end are not stored.
 	expected_flags := Segment_Flags.[{.Read, .Execute}, {.Read}, {.Read, .Write, .Read_Only_After_Load}, {.Read, .Write}]
 	expected_sizes := u64.[2, 3, 0, 0]
-	for index in 0 ..< len(expected_flags) {
+
+	for index in 0..<len(expected_flags) {
 		segment, _ := record(file, .Segments, u32(index + 1), Segment)
 		testing.expect_value(t, segment.flags, expected_flags[index])
 		testing.expect_value(t, segment.file_size, expected_sizes[index])
 		testing.expect_value(t, segment.file_offset % PAGE_SIZE, u64(0))
 	}
+
 	code_segment, _ := record(file, .Segments, 1, Segment)
 	testing.expect_value(t, file[code_segment.file_offset + 1], storage.code[1])
 
@@ -974,14 +1018,17 @@ expect_refused_file :: proc(t: ^testing.T, parts: Module_Parts, refusal: Refusal
 	testing.expect_value(t, needed.refusal, Refusal.None, loc)
 	output := ([^]u8)(_rt.heap_alloc(int(size)))[:int(size)]
 	defer _rt.heap_free(raw_data(output))
+
 	for &item in output {
 		item = UNTOUCHED
 	}
+
 	written_size, written := write_checked(parts, output)
 	testing.expect_value(t, written.refusal, refusal, loc)
 	testing.expect_value(t, written.table, table, loc)
 	testing.expect_value(t, written.value, value, loc)
 	testing.expect_value(t, written_size, u64(0), loc)
+
 	for item in output {
 		if item != 0 {
 			testing.expect(t, false, "a refused file kept a byte", loc = loc)
@@ -1013,33 +1060,35 @@ record_streams_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 		past.record_inputs = too_many_inputs
 		expect_refusal(t, past, .Record_Streams_Past_Bound, .Record_Inputs, 0)
 	}
-	outputs := [1]Record_Output_Part{{name = "sizes", record_index = 1, place = OUTPUT_PLACE}}
-	inputs := [1]Record_Input_Part{{name = "orders", record_index = 1, place = INPUT_PLACE}}
+	outputs      := [1]Record_Output_Part {{name = "sizes", record_index = 1, place = OUTPUT_PLACE}}
+	inputs       := [1]Record_Input_Part {{name = "orders", record_index = 1, place = INPUT_PLACE}}
 	with_streams := parts
 	with_streams.record_outputs = outputs[:]
-	with_streams.record_inputs = inputs[:]
+	with_streams.record_inputs  = inputs[:]
 
 	outputs[0].name = "9sizes"
 	expect_refusal(t, with_streams, .Not_A_Name, .Record_Outputs, 0)
 	outputs[0].name = "sizes"
-	inputs[0].name = ""
+	inputs[0].name  = ""
 	expect_refusal(t, with_streams, .Not_A_Name, .Record_Inputs, 0)
 	inputs[0].name = "orders"
 
 	outputs[0].record_index = u32(len(parts.records)) + 1
 	expect_refusal(t, with_streams, .Record_Stream_Without_Description, .Record_Outputs, 0)
 	outputs[0].record_index = 1
-	inputs[0].terms_index = u32(len(parts.records)) + 1
+	inputs[0].terms_index   = u32(len(parts.records)) + 1
 	expect_refusal(t, with_streams, .Record_Stream_Without_Description, .Record_Inputs, 0)
 	inputs[0].terms_index = 0
 
 	bad_places := u64.[OUTPUT_PLACE + 2, CODE_OFFSET + 4, AFTER_LOAD_OFFSET + 16, MEMORY_SIZE, max(u64) - 3]
+
 	for place in bad_places {
 		outputs[0].place = place
 		expect_refusal(t, with_streams, .Record_Stream_Place_Not_Writable, .Record_Outputs, 0)
 	}
+
 	outputs[0].place = OUTPUT_PLACE
-	inputs[0].place = INPUT_PLACE + 1
+	inputs[0].place  = INPUT_PLACE + 1
 	expect_refusal(t, with_streams, .Record_Stream_Place_Not_Writable, .Record_Inputs, 0)
 }
 
@@ -1050,31 +1099,31 @@ record_streams_that_a_reader_refuses_are_refused :: proc(t: ^testing.T) {
 @(test)
 record_streams_that_the_written_file_breaks_are_refused :: proc(t: ^testing.T) {
 	storage: Test_Storage
-	parts := test_parts(&storage)
-	out_of_order := [2]Record_Output_Part{{name = "zeta", record_index = 1}, {name = "alpha", record_index = 1}}
-	unordered := parts
+	parts        := test_parts(&storage)
+	out_of_order := [2]Record_Output_Part {{name = "zeta", record_index = 1}, {name = "alpha", record_index = 1}}
+	unordered    := parts
 	unordered.record_outputs = out_of_order[:]
 	expect_refused_file(t, unordered, .Record_Streams_Not_Valid, .Record_Outputs, u64(Record_Stream_Fault.Outputs_Out_Of_Order))
 
-	same_output := [1]Record_Output_Part{{name = "same", record_index = 1}}
-	same_input := [1]Record_Input_Part{{name = "same", record_index = 1}}
-	both := parts
+	same_output := [1]Record_Output_Part {{name = "same", record_index = 1}}
+	same_input  := [1]Record_Input_Part {{name = "same", record_index = 1}}
+	both        := parts
 	both.record_outputs, both.record_inputs = same_output[:], same_input[:]
 	expect_refused_file(t, both, .Record_Streams_Not_Valid, .Record_Outputs, u64(Record_Stream_Fault.Name_Of_Both))
 
-	generic := [1]Record_Output_Part{{name = "forward", record_index = 0, pairing = .Paired}}
-	alone := parts
+	generic := [1]Record_Output_Part {{name = "forward", record_index = 0, pairing = .Paired}}
+	alone   := parts
 	alone.record_outputs = generic[:]
 	expect_refused_file(t, alone, .Record_Streams_Not_Valid, .Record_Outputs, u64(Record_Stream_Fault.Generic_Output_Alone))
 
-	over_hash := [1]Record_Output_Part{{name = "sizes", record_index = 1, place = OWN_HASH_PLACE}}
-	on_hash := parts
+	over_hash := [1]Record_Output_Part {{name = "sizes", record_index = 1, place = OWN_HASH_PLACE}}
+	on_hash   := parts
 	on_hash.record_outputs = over_hash[:]
 	expect_refused_file(t, on_hash, .Written_File_Not_Valid, .None, u64(Error.Bad_Record_Stream_Place))
 
-	shared_output := [1]Record_Output_Part{{name = "sizes", record_index = 1, place = OUTPUT_PLACE}}
-	shared_input := [1]Record_Input_Part{{name = "orders", record_index = 1, place = OUTPUT_PLACE}}
-	one_place := parts
+	shared_output := [1]Record_Output_Part {{name = "sizes", record_index = 1, place = OUTPUT_PLACE}}
+	shared_input  := [1]Record_Input_Part {{name = "orders", record_index = 1, place = OUTPUT_PLACE}}
+	one_place     := parts
 	one_place.record_outputs, one_place.record_inputs = shared_output[:], shared_input[:]
 	expect_refused_file(t, one_place, .Written_File_Not_Valid, .None, u64(Error.Bad_Record_Stream_Place))
 }
@@ -1086,30 +1135,32 @@ record_streams_that_the_written_file_breaks_are_refused :: proc(t: ^testing.T) {
 @(test)
 record_streams_are_written_and_read_back :: proc(t: ^testing.T) {
 	storage: Test_Storage
-	parts := test_parts(&storage)
+	parts    := test_parts(&storage)
 	at_bound := ([^]Record_Output_Part)(_rt.heap_alloc(size_of(Record_Output_Part) * int(RECORD_STREAM_INDEX_MOST)))[:int(RECORD_STREAM_INDEX_MOST)]
 	defer _rt.heap_free(raw_data(at_bound))
 	memory.bytes_zero(([^]u8)(raw_data(at_bound))[:size_of(Record_Output_Part) * int(RECORD_STREAM_INDEX_MOST)])
 	name_bufs := ([^][9]u8)(_rt.heap_alloc(9 * int(RECORD_STREAM_INDEX_MOST)))[:int(RECORD_STREAM_INDEX_MOST)]
 	defer _rt.heap_free(raw_data(name_bufs))
 	prefix := "stream_"
+
 	for &item, index in at_bound {
-		copy(name_bufs[index][:7], transmute([]u8)prefix)
+		copy(name_bufs[index][:7], transmute([]u8) prefix)
 		name_bufs[index][7] = '0' + u8(index / 10)
 		name_bufs[index][8] = '0' + u8(index % 10)
 		item = {name = string(name_bufs[index][:]), record_index = 1}
 	}
+
 	full := parts
 	full.record_outputs = at_bound
 	full_file := write_to_memory(t, full)
 	defer _rt.heap_free(raw_data(full_file))
 	testing.expect_value(t, count(full_file, .Record_Outputs), u32(RECORD_STREAM_INDEX_MOST + 1))
 
-	outputs := [1]Record_Output_Part{{name = "sizes", about = "The sizes of each rectangle.", text = "Each rectangle that the probe measured.", record_index = 1, place = OUTPUT_PLACE}}
-	inputs := [1]Record_Input_Part{{name = "orders", about = "The rectangles to measure.", record_index = 1, terms_index = 2, wirings = .Many, place = INPUT_PLACE}}
+	outputs      := [1]Record_Output_Part {{name = "sizes", about = "The sizes of each rectangle.", text = "Each rectangle that the probe measured.", record_index = 1, place = OUTPUT_PLACE}}
+	inputs       := [1]Record_Input_Part {{name = "orders", about = "The rectangles to measure.", record_index = 1, terms_index = 2, wirings = .Many, place = INPUT_PLACE}}
 	with_streams := parts
 	with_streams.record_outputs = outputs[:]
-	with_streams.record_inputs = inputs[:]
+	with_streams.record_inputs  = inputs[:]
 	file := write_to_memory(t, with_streams)
 	defer _rt.heap_free(raw_data(file))
 	testing.expect_value(t, validate(file), Error.None)
@@ -1150,14 +1201,17 @@ the_category_and_the_subjects_reach_the_header :: proc(t: ^testing.T) {
 		subjects: Subjects,
 	}
 	every_subject: Subjects
+
 	for tag in Subject {
 		every_subject += {tag}
 	}
-	cases := [3]Case{{.None, {}}, {.Test, every_subject}, {.System_Tool, {.Text}}}
+
+	cases := [3]Case {{.None, {}}, {.Test, every_subject}, {.System_Tool, {.Text}}}
+
 	for item in cases {
 		storage: Test_Storage
 		parts := test_parts(&storage)
-		parts.category, parts.subjects = writer.Module_Category(item.category), transmute(writer.Subjects)item.subjects
+		parts.category, parts.subjects = writer.Module_Category(item.category), transmute(writer.Subjects) item.subjects
 		file := write_to_memory(t, parts)
 		testing.expect_value(t, validate(file), Error.None)
 		category, subjects, ok := module_category_of(file)

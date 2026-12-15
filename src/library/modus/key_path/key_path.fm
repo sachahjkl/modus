@@ -36,9 +36,9 @@ Loss_Period :: struct {
 // loss_count counts lost records. true: the loss begins with them, and the
 // caller writes the first line of the period in the log.
 loss_count :: proc "contextless" (period: ^Loss_Period, count: u64 = 1) -> (began: bool) {
-	period.lost += count
+	period.lost      += count
 	period.in_period += count
-	began = !period.open
+	began       = !period.open
 	period.open = true
 	return began
 }
@@ -52,7 +52,7 @@ loss_end :: proc "contextless" (period: ^Loss_Period) -> (count: u64, ended: boo
 	}
 	count = period.in_period
 	period.in_period = 0
-	period.open = false
+	period.open      = false
 	return count, true
 }
 
@@ -132,9 +132,9 @@ pointer_backlog_add :: proc "contextless" (backlog: ^Pointer_Backlog, packet: Po
 	if backlog.count > 0 {
 		last := &backlog.packets[backlog.count - 1]
 		if last.buttons == packet.buttons {
-			last.motion_x += packet.motion_x
-			last.motion_y += packet.motion_y
-			last.wheel = wheel_notches_add(last.wheel, packet.wheel)
+			last.motion_x  += packet.motion_x
+			last.motion_y  += packet.motion_y
+			last.wheel      = wheel_notches_add(last.wheel, packet.wheel)
 			backlog.merged += 1
 			return true
 		}
@@ -162,9 +162,11 @@ pointer_backlog_remove_first :: proc "contextless" (backlog: ^Pointer_Backlog) {
 	if backlog.count == 0 {
 		return
 	}
-	for index in 1 ..< backlog.count {
+
+	for index in 1..<backlog.count {
 		backlog.packets[index - 1] = backlog.packets[index]
 	}
+
 	backlog.count -= 1
 }
 
@@ -197,21 +199,21 @@ POINTER_RECORD_WHEEL :: 3
 // `move`, holds the newest move, and it goes to the window after the
 // records that have an order.
 Window_Queue :: struct {
-	records:     []ring.Record, // The memory of the records that wait. Its length is the capacity; with no memory, each record that the ring refuses is refused.
-	first:       int, // The place of the oldest record that waits.
-	count:       int, // The records that wait in `records`.
-	move:        ring.Record, // The newest move of the pointer, when move_waits.
-	move_waits:  bool,
-	buttons:     u64, // The buttons of the last pointer record that the compositor gave for this window.
-	delivered:   u64, // The records that the ring of the window took since the window opened.
-	keys_delivered: u64, // The key records among them.
-	waiting_keys: int, // The key records that wait in `records`.
-	moves_merged: u64, // The moves that a newer move replaced before the window read them.
+	records:    []ring.Record, // The memory of the records that wait. Its length is the capacity; with no memory, each record that the ring refuses is refused.
+	first:      int, // The place of the oldest record that waits.
+	count:      int, // The records that wait in `records`.
+	move:       ring.Record, // The newest move of the pointer, when move_waits.
+	move_waits: bool,
+	buttons:    u64, // The buttons of the last pointer record that the compositor gave for this window.
+	delivered:  u64, // The records that the ring of the window took since the window opened.
+	keys_delivered:       u64, // The key records among them.
+	waiting_keys:         int, // The key records that wait in `records`.
+	moves_merged:         u64, // The moves that a newer move replaced before the window read them.
 	wheel_records_merged: u64, // The records with notches that joined the waiting record with notches before them.
-	refused:     [Record_Class]u64, // The records that found the queue full, since the window opened.
+	refused:      [Record_Class]u64, // The records that found the queue full, since the window opened.
 	period_start: [Record_Class]u64, // `refused` when the loss period that is open began.
-	loss:        Loss_Period, // The records of each class together.
-	classes:     [WINDOW_QUEUE_CAPACITY / 8]u8, // One bit for each place of `records`: 1 for a key record.
+	loss:         Loss_Period, // The records of each class together.
+	classes:      [WINDOW_QUEUE_CAPACITY / 8]u8, // One bit for each place of `records`: 1 for a key record.
 }
 
 // What a put did, for the caller that wakes the reader and writes the log.
@@ -228,7 +230,7 @@ place_is_key :: proc "contextless" (queue: ^Window_Queue, place: int) -> bool {
 
 @(private)
 place_set_key :: proc "contextless" (queue: ^Window_Queue, place: int, is_key: bool) {
-	bit := place % WINDOW_QUEUE_CAPACITY
+	bit  := place % WINDOW_QUEUE_CAPACITY
 	mask := u8(1) << uint(bit % 8)
 	if is_key {
 		queue.classes[bit / 8] |= mask
@@ -255,6 +257,7 @@ window_queue_waits :: proc "contextless" (queue: ^Window_Queue) -> bool {
 // its reader.
 window_queue_send_waiting :: proc "contextless" (queue: ^Window_Queue, target: ^ring.Queue) -> (wrote: bool) {
 	capacity := window_queue_capacity(queue)
+
 	for queue.count > 0 {
 		if !ring.push(target, queue.records[queue.first]) {
 			return wrote
@@ -263,11 +266,12 @@ window_queue_send_waiting :: proc "contextless" (queue: ^Window_Queue, target: ^
 		queue.delivered += 1
 		if place_is_key(queue, queue.first) {
 			queue.keys_delivered += 1
-			queue.waiting_keys -= 1
+			queue.waiting_keys   -= 1
 		}
-		queue.first = (queue.first + 1) % capacity
+		queue.first  = (queue.first + 1) % capacity
 		queue.count -= 1
 	}
+
 	if queue.move_waits && ring.push(target, queue.move) {
 		queue.move_waits = false
 		queue.delivered += 1
@@ -294,7 +298,7 @@ window_queue_put :: proc "contextless" (queue: ^Window_Queue, target: ^ring.Queu
 	if queue.count >= capacity {
 		queue.refused[class] += 1
 		if loss_count(&queue.loss) {
-			result.loss_began = true
+			result.loss_began  = true
 			queue.period_start = queue.refused
 			queue.period_start[class] -= 1 // The record of this call is in the period.
 		}
@@ -333,14 +337,14 @@ window_queue_put :: proc "contextless" (queue: ^Window_Queue, target: ^ring.Queu
 window_queue_put_pointer :: proc "contextless" (queue: ^Window_Queue, target: ^ring.Queue, record: ring.Record, buttons: u64, wheel: i64 = 0) -> (result: Put_Result) {
 	if buttons != queue.buttons || wheel != 0 {
 		button_changed := buttons != queue.buttons
-		queue.buttons = buttons
-		result.wrote = window_queue_send_waiting(queue, target)
+		queue.buttons   = buttons
+		result.wrote    = window_queue_send_waiting(queue, target)
 		if queue.move_waits {
-			queue.move_waits = false
+			queue.move_waits    = false
 			queue.moves_merged += 1
 		}
 		if !button_changed && queue.count > 0 {
-			newest := (queue.first + queue.count - 1) % window_queue_capacity(queue)
+			newest  := (queue.first + queue.count - 1) % window_queue_capacity(queue)
 			waiting := &queue.records[newest]
 			if !place_is_key(queue, newest) && waiting.kind == record.kind && waiting.values[POINTER_RECORD_BUTTONS] == buttons && waiting.values[POINTER_RECORD_WHEEL] != 0 {
 				notches := wheel_notches_add(i64(waiting.values[POINTER_RECORD_WHEEL]), wheel)
@@ -350,7 +354,7 @@ window_queue_put_pointer :: proc "contextless" (queue: ^Window_Queue, target: ^r
 				return result
 			}
 		}
-		put := window_queue_put(queue, target, record, .Pointer)
+		put         := window_queue_put(queue, target, record, .Pointer)
 		result.wrote = result.wrote || put.wrote
 		result.loss_began = put.loss_began
 		return result
@@ -358,13 +362,13 @@ window_queue_put_pointer :: proc "contextless" (queue: ^Window_Queue, target: ^r
 	result.wrote = window_queue_send_waiting(queue, target)
 	if !window_queue_waits(queue) && ring.push(target, record) {
 		queue.delivered += 1
-		result.wrote = true
+		result.wrote     = true
 		return result
 	}
 	if queue.move_waits {
 		queue.moves_merged += 1
 	}
-	queue.move = record
+	queue.move       = record
 	queue.move_waits = true
 	return result
 }
@@ -382,8 +386,8 @@ window_queue_put_pointer_delta :: proc "contextless" (queue: ^Window_Queue, targ
 	merged_record.values[POINTER_RECORD_Y] = u64(dy)
 	if buttons != queue.buttons || wheel != 0 {
 		button_changed := buttons != queue.buttons
-		queue.buttons = buttons
-		result.wrote = window_queue_send_waiting(queue, target)
+		queue.buttons   = buttons
+		result.wrote    = window_queue_send_waiting(queue, target)
 		if queue.move_waits {
 			if queue.move.kind == merged_record.kind {
 				dx = pointer_delta_add(i64(queue.move.values[POINTER_RECORD_X]), dx)
@@ -391,25 +395,25 @@ window_queue_put_pointer_delta :: proc "contextless" (queue: ^Window_Queue, targ
 				merged_record.values[POINTER_RECORD_X] = u64(dx)
 				merged_record.values[POINTER_RECORD_Y] = u64(dy)
 			}
-			queue.move_waits = false
+			queue.move_waits    = false
 			queue.moves_merged += 1
 		}
 		if !button_changed && queue.count > 0 {
-			newest := (queue.first + queue.count - 1) % window_queue_capacity(queue)
+			newest  := (queue.first + queue.count - 1) % window_queue_capacity(queue)
 			waiting := &queue.records[newest]
 			if !place_is_key(queue, newest) && waiting.kind == merged_record.kind && waiting.values[POINTER_RECORD_BUTTONS] == buttons && waiting.values[POINTER_RECORD_WHEEL] != 0 {
 				notches := wheel_notches_add(i64(waiting.values[POINTER_RECORD_WHEEL]), wheel)
-				sum_dx := pointer_delta_add(i64(waiting.values[POINTER_RECORD_X]), dx)
-				sum_dy := pointer_delta_add(i64(waiting.values[POINTER_RECORD_Y]), dy)
+				sum_dx  := pointer_delta_add(i64(waiting.values[POINTER_RECORD_X]), dx)
+				sum_dy  := pointer_delta_add(i64(waiting.values[POINTER_RECORD_Y]), dy)
 				waiting^ = merged_record
-				waiting.values[POINTER_RECORD_X] = u64(sum_dx)
-				waiting.values[POINTER_RECORD_Y] = u64(sum_dy)
+				waiting.values[POINTER_RECORD_X]     = u64(sum_dx)
+				waiting.values[POINTER_RECORD_Y]     = u64(sum_dy)
 				waiting.values[POINTER_RECORD_WHEEL] = u64(notches)
 				queue.wheel_records_merged += 1
 				return result
 			}
 		}
-		put := window_queue_put(queue, target, merged_record, .Pointer)
+		put         := window_queue_put(queue, target, merged_record, .Pointer)
 		result.wrote = result.wrote || put.wrote
 		result.loss_began = put.loss_began
 		return result
@@ -417,7 +421,7 @@ window_queue_put_pointer_delta :: proc "contextless" (queue: ^Window_Queue, targ
 	result.wrote = window_queue_send_waiting(queue, target)
 	if !window_queue_waits(queue) && ring.push(target, merged_record) {
 		queue.delivered += 1
-		result.wrote = true
+		result.wrote     = true
 		return result
 	}
 	if queue.move_waits && queue.move.kind == merged_record.kind && queue.move.values[POINTER_RECORD_BUTTONS] == buttons {
@@ -431,7 +435,7 @@ window_queue_put_pointer_delta :: proc "contextless" (queue: ^Window_Queue, targ
 	if queue.move_waits {
 		queue.moves_merged += 1
 	}
-	queue.move = merged_record
+	queue.move       = merged_record
 	queue.move_waits = true
 	return result
 }
@@ -441,7 +445,7 @@ window_queue_put_pointer_delta :: proc "contextless" (queue: ^Window_Queue, targ
 window_queue_drop_pending_move :: proc "contextless" (queue: ^Window_Queue, kind: u32) {
 	if queue.move_waits && queue.move.kind == kind {
 		queue.move_waits = false
-		queue.move = {}
+		queue.move       = {}
 	}
 }
 
@@ -462,6 +466,7 @@ window_queue_loss_close :: proc "contextless" (queue: ^Window_Queue) -> (lost: [
 	for class in Record_Class {
 		lost[class] = queue.refused[class] - queue.period_start[class]
 	}
+
 	loss_end(&queue.loss)
 	queue.period_start = queue.refused
 	return lost
@@ -505,9 +510,10 @@ window_record_wait_prepare :: proc "contextless" (due: ^bool, record: ^ring.Reco
 	if !due^ {
 		return .None, false
 	}
-	for _ in 0 ..< tries {
+
+	for _ in 0..<tries {
 		if ring.push(target, record^) {
-			due^ = false
+			due^    = false
 			record^ = {}
 			return .None, true
 		}
@@ -518,13 +524,14 @@ window_record_wait_prepare :: proc "contextless" (due: ^bool, record: ^ring.Reco
 			return .None, false
 		}
 	}
+
 	if !due^ {
 		return .None, false
 	}
 	if queue_is_exactly_full(target) {
 		return .Wait_Room, false
 	}
-	return queue_has_room(target) ? .Continue_Now : .None, false
+	return queue_has_room(target) ? .Continue_Now: .None, false
 }
 
 // window_queue_wait_finish decides the wait action after drain passes.
@@ -537,7 +544,7 @@ window_queue_wait_finish :: proc "contextless" (queue: ^Window_Queue, target: ^r
 	if queue_is_exactly_full(target) {
 		return .Wait_Room
 	}
-	return wrote ? .Continue_Now : .None
+	return wrote ? .Continue_Now: .None
 }
 
 // window_queue_wait_prepare tries up to tries passes to send waiting records
@@ -550,7 +557,7 @@ window_queue_wait_finish :: proc "contextless" (queue: ^Window_Queue, target: ^r
 // When no pass can push and target is not exactly full, the reader wrote a
 // false read count: returning None refuses to spin on a hostile client.
 window_queue_wait_prepare :: proc "contextless" (queue: ^Window_Queue, target: ^ring.Queue, tries: int) -> (action: Window_Wait_Action, wrote: bool) {
-	for _ in 0 ..< tries {
+	for _ in 0..<tries {
 		if !window_queue_waits(queue) {
 			return .None, wrote
 		}
@@ -563,5 +570,6 @@ window_queue_wait_prepare :: proc "contextless" (queue: ^Window_Queue, target: ^
 			return .None, wrote
 		}
 	}
+
 	return window_queue_wait_finish(queue, target, wrote), wrote
 }

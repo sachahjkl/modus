@@ -103,10 +103,12 @@ grid_emit_as_runs :: proc(table: ^Draw_Table, x, y: int, grid: Text_Grid) {
 	cell_width, cell_height := cell_width_of(font), line_height(font)
 	RUN_CHARACTERS :: 256
 	run: [RUN_CHARACTERS * text_encoding.CHARACTER_BYTES_LIMIT]u8
-	for row in 0 ..< grid.rows {
-		cells := grid.cells[row * grid.stride:][:grid.columns]
-		top := y + row * cell_height
+
+	for row in 0..<grid.rows {
+		cells  := grid.cells[row * grid.stride:][:grid.columns]
+		top    := y + row * cell_height
 		column := 0
+
 		for column < grid.columns {
 			cell := cells[column]
 			left := x + column * cell_width
@@ -119,14 +121,16 @@ grid_emit_as_runs :: proc(table: ^Draw_Table, x, y: int, grid: Text_Grid) {
 			}
 			if cell.filled {
 				count, bytes := 0, 0
+
 				for column + count < grid.columns && count < RUN_CHARACTERS {
 					next := cells[column + count]
 					if next.reverse || !next.filled || next.color != cell.color || next.background != cell.background {
 						break
 					}
-					bytes = cell_character_put(run[:], bytes, max(next.character, ' '))
+					bytes  = cell_character_put(run[:], bytes, max(next.character, ' '))
 					count += 1
 				}
+
 				draw_rectangle(table, left, top, count * cell_width, cell_height, cell.background)
 				draw_text(table, left, top, string(run[:bytes]), cell.color, font)
 				column += count
@@ -137,14 +141,16 @@ grid_emit_as_runs :: proc(table: ^Draw_Table, x, y: int, grid: Text_Grid) {
 				continue
 			}
 			count, bytes := 0, 0
+
 			for column + count < grid.columns && count < RUN_CHARACTERS {
 				next := cells[column + count]
 				if next.reverse || next.filled || next.character < ' ' || next.color != cell.color {
 					break
 				}
-				bytes = cell_character_put(run[:], bytes, next.character)
+				bytes  = cell_character_put(run[:], bytes, next.character)
 				count += 1
 			}
+
 			draw_text(table, left, top, string(run[:bytes]), cell.color, font)
 			column += count
 		}
@@ -154,7 +160,8 @@ grid_emit_as_runs :: proc(table: ^Draw_Table, x, y: int, grid: Text_Grid) {
 @(private = "file")
 row_put_span :: proc(cells: []Text_Grid_Cell, column: int, text: string, color: graphics.Color, filled := false, background: graphics.Color = 0, reverse := false) -> int {
 	col := column
-	for b in transmute([]u8)text {
+
+	for b in transmute([]u8) text {
 		if col >= len(cells) {
 			break
 		}
@@ -167,6 +174,7 @@ row_put_span :: proc(cells: []Text_Grid_Cell, column: int, text: string, color: 
 		}
 		col += 1
 	}
+
 	return col
 }
 
@@ -185,26 +193,28 @@ fill_syntax_row :: proc(cells: []Text_Grid_Cell, row: int, columns: int) {
 	if row == 0 {
 		// Filled header banner across the full row with mixed color runs.
 		col := 0
-		col = row_put_span(cells, col, " modus console ", COLOR_IDENT, filled = true, background = BG_STATUS)
-		col = row_put_span(cells, col, "| ", COLOR_DIM, filled = true, background = BG_STATUS)
-		col = row_put_span(cells, col, "principal:0 ", COLOR_TYPE, filled = true, background = BG_STATUS)
-		col = row_put_span(cells, col, "| ", COLOR_DIM, filled = true, background = BG_STATUS)
-		col = row_put_span(cells, col, "grants:ok ", COLOR_STRING, filled = true, background = BG_STATUS)
+		col  = row_put_span(cells, col, " modus console ", COLOR_IDENT, filled = true, background = BG_STATUS)
+		col  = row_put_span(cells, col, "| ", COLOR_DIM, filled = true, background = BG_STATUS)
+		col  = row_put_span(cells, col, "principal:0 ", COLOR_TYPE, filled = true, background = BG_STATUS)
+		col  = row_put_span(cells, col, "| ", COLOR_DIM, filled = true, background = BG_STATUS)
+		col  = row_put_span(cells, col, "grants:ok ", COLOR_STRING, filled = true, background = BG_STATUS)
+
 		for col < columns {
 			cells[col] = {character = ' ', filled = true, color = COLOR_DIM, background = BG_STATUS}
-			col += 1
+			col       += 1
 		}
+
 		return
 	}
 	if row == 1 {
 		col := 0
-		col = row_put_span(cells, col, "modus> ", COLOR_ACCENT)
-		col = row_put_span(cells, col, "log.follow", COLOR_IDENT)
-		col = row_put_span(cells, col, " |> ", COLOR_KEYWORD)
-		col = row_put_span(cells, col, "where", COLOR_TYPE)
-		col = row_put_span(cells, col, "(level = ", COLOR_IDENT)
-		col = row_put_span(cells, col, "Warning", COLOR_NUMBER)
-		col = row_put_span(cells, col, ") ", COLOR_IDENT)
+		col  = row_put_span(cells, col, "modus> ", COLOR_ACCENT)
+		col  = row_put_span(cells, col, "log.follow", COLOR_IDENT)
+		col  = row_put_span(cells, col, " |> ", COLOR_KEYWORD)
+		col  = row_put_span(cells, col, "where", COLOR_TYPE)
+		col  = row_put_span(cells, col, "(level = ", COLOR_IDENT)
+		col  = row_put_span(cells, col, "Warning", COLOR_NUMBER)
+		col  = row_put_span(cells, col, ") ", COLOR_IDENT)
 		if col < columns {
 			cells[col] = {character = ' ', reverse = true, color = COLOR_IDENT}
 		}
@@ -212,7 +222,8 @@ fill_syntax_row :: proc(cells: []Text_Grid_Cell, row: int, columns: int) {
 	}
 	// Highlighted active selection row every 17th line.
 	selected := row % 17 == 5
-	col := 0
+	col      := 0
+
 	for col + 24 < columns {
 		switch (row + col / 24) % 5 {
 		case 0:
@@ -247,10 +258,11 @@ fill_syntax_row :: proc(cells: []Text_Grid_Cell, row: int, columns: int) {
 			col = row_put_span(cells, col, "frames=4096 ", COLOR_IDENT, filled = selected, background = BG_HIGHLIGHT)
 		}
 	}
+
 	if selected {
 		for col < columns {
 			cells[col] = {character = ' ', filled = true, color = COLOR_DIM, background = BG_HIGHLIGHT}
-			col += 1
+			col       += 1
 		}
 	}
 }
@@ -260,13 +272,15 @@ workload_build_cells :: proc(kind: Grid_Workload, cells: []Text_Grid_Cell, colum
 	for &cell in cells {
 		cell = {}
 	}
-	PALETTE := [6]graphics.Color{0x00E8ECEF, 0x00E07A5F, 0x0066B3FF, 0x0088D498, 0x00F2C14E, 0x00C792EA}
-	BGS := [4]graphics.Color{0x001B2430, 0x00262030, 0x001C2D28, 0x002E241C}
+
+	PALETTE := [6]graphics.Color {0x00E8ECEF, 0x00E07A5F, 0x0066B3FF, 0x0088D498, 0x00F2C14E, 0x00C792EA}
+	BGS     := [4]graphics.Color {0x001B2430, 0x00262030, 0x001C2D28, 0x002E241C}
 	switch kind {
 	case .Plain_104x32:
-		for row in 0 ..< rows {
+		for row in 0..<rows {
 			line := cells[row * columns:][:columns]
-			for col in 0 ..< columns - 8 {
+
+			for col in 0..<columns - 8 {
 				ch := rune('a' + (row + col) % 26)
 				if col % 9 == 8 {
 					ch = ' '
@@ -275,13 +289,14 @@ workload_build_cells :: proc(kind: Grid_Workload, cells: []Text_Grid_Cell, colum
 			}
 		}
 	case .Colored_Code_104x32, .Full_1920x1080_Terminal:
-		for row in 0 ..< rows {
+		for row in 0..<rows {
 			fill_syntax_row(cells[row * columns:][:columns], row, columns)
 		}
 	case .Per_Cell_Color_104x32:
-		for row in 0 ..< rows {
+		for row in 0..<rows {
 			line := cells[row * columns:][:columns]
-			for col in 0 ..< columns {
+
+			for col in 0..<columns {
 				line[col] = {
 					character = rune('!' + (row * 13 + col) % 90),
 					color     = PALETTE[(row + col) % len(PALETTE)],
@@ -289,9 +304,10 @@ workload_build_cells :: proc(kind: Grid_Workload, cells: []Text_Grid_Cell, colum
 			}
 		}
 	case .Per_Cell_Filled_104x32:
-		for row in 0 ..< rows {
+		for row in 0..<rows {
 			line := cells[row * columns:][:columns]
-			for col in 0 ..< columns {
+
+			for col in 0..<columns {
 				line[col] = {
 					character  = rune('!' + (row * 13 + col) % 90),
 					filled     = true,
@@ -308,11 +324,13 @@ canvases_equal :: proc(a, b: []graphics.Color) -> (equal: bool, first_diff: int)
 	if len(a) != len(b) {
 		return false, 0
 	}
-	for idx in 0 ..< len(a) {
+
+	for idx in 0..<len(a) {
 		if a[idx] != b[idx] {
 			return false, idx
 		}
 	}
+
 	return true, -1
 }
 
@@ -347,20 +365,21 @@ text_grid_equals_text_runs_pixel_for_pixel :: proc(t: ^testing.T) {
 	edge_cells[5] = {character = ' ', color = 0x0044AAFF}
 	edge_cells[6] = {character = 'Z', color = 0x0044AAFF}
 
-	edge_grids := [3]Text_Grid{
+	edge_grids := [3]Text_Grid {
 		{cells = nil, columns = 4, rows = 0, stride = 4},
 		{cells = edge_cells[:1], columns = 1, rows = 1, stride = 1},
 		{cells = edge_cells[:], columns = 3, rows = 2, stride = 4},
 	}
+
 	for grid in edge_grids {
-		ta := Draw_Table{records = edge_records_a, text = edge_text_a}
-		tb := Draw_Table{records = edge_records_b, text = edge_text_b}
+		ta := Draw_Table {records = edge_records_a, text = edge_text_a}
+		tb := Draw_Table {records = edge_records_b, text = edge_text_b}
 		draw_text_grid(&ta, 0, 0, grid)
 		grid_emit_as_runs(&tb, 0, 0, grid)
 		testing.expect(t, !ta.refused && !ta.full, "edge grid text_grid written")
 		testing.expect(t, !tb.refused && !tb.full, "edge grid text_runs written")
-		ca := graphics.Canvas{pixels = raw_data(edge_px_a), width = 64, height = 64, stride = 64}
-		cb := graphics.Canvas{pixels = raw_data(edge_px_b), width = 64, height = 64, stride = 64}
+		ca := graphics.Canvas {pixels = raw_data(edge_px_a), width = 64, height = 64, stride = 64}
+		cb := graphics.Canvas {pixels = raw_data(edge_px_b), width = 64, height = 64, stride = 64}
 		graphics.clear(ca, graphics.colors.background)
 		graphics.clear(cb, graphics.colors.background)
 		execute(&ta, ca)
@@ -396,13 +415,13 @@ text_grid_equals_text_runs_pixel_for_pixel :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(pixels_runs))
 
 	for kind in Grid_Workload {
-		spec := workload_spec(kind)
+		spec       := workload_spec(kind)
 		cell_slice := cells[:spec.columns * spec.rows]
 		workload_build_cells(kind, cell_slice, spec.columns, spec.rows)
-		grid := Text_Grid{cells = cell_slice, columns = spec.columns, rows = spec.rows, stride = spec.columns}
+		grid := Text_Grid {cells = cell_slice, columns = spec.columns, rows = spec.rows, stride = spec.columns}
 
-		table_grid := Draw_Table{records = records_grid, text = text_grid_buf}
-		table_runs := Draw_Table{records = records_runs, text = text_runs_buf}
+		table_grid := Draw_Table {records = records_grid, text = text_grid_buf}
+		table_runs := Draw_Table {records = records_runs, text = text_runs_buf}
 		draw_text_grid(&table_grid, 0, 0, grid)
 		grid_emit_as_runs(&table_runs, 0, 0, grid)
 
@@ -420,9 +439,9 @@ text_grid_equals_text_runs_pixel_for_pixel :: proc(t: ^testing.T) {
 			testing.expect(t, table_runs.record_count > 512, "full 1920x1080 colored terminal exceeds a 512-record window table")
 		}
 
-		px_len := spec.width * spec.height
-		canvas_grid := graphics.Canvas{pixels = raw_data(pixels_grid[:px_len]), width = spec.width, height = spec.height, stride = spec.width}
-		canvas_runs := graphics.Canvas{pixels = raw_data(pixels_runs[:px_len]), width = spec.width, height = spec.height, stride = spec.width}
+		px_len      := spec.width * spec.height
+		canvas_grid := graphics.Canvas {pixels = raw_data(pixels_grid[:px_len]), width = spec.width, height = spec.height, stride = spec.width}
+		canvas_runs := graphics.Canvas {pixels = raw_data(pixels_runs[:px_len]), width = spec.width, height = spec.height, stride = spec.width}
 		graphics.clear(canvas_grid, graphics.colors.background)
 		graphics.clear(canvas_runs, graphics.colors.background)
 
@@ -433,7 +452,7 @@ text_grid_equals_text_runs_pixel_for_pixel :: proc(t: ^testing.T) {
 
 		// Four quadrant damage rectangles must also render pixel-for-pixel identically.
 		half_w, half_h := spec.width / 2, spec.height / 2
-		quadrants := [4]Rectangle{
+		quadrants := [4]Rectangle {
 			{0, 0, half_w, half_h},
 			{half_w, 0, spec.width, half_h},
 			{0, half_h, half_w, spec.height},
@@ -447,12 +466,12 @@ text_grid_equals_text_runs_pixel_for_pixel :: proc(t: ^testing.T) {
 		testing.expect(t, eq_quad, spec.name)
 
 		// Incremental update: mutate one cell in the middle row and verify damage redraw matches.
-		mid_index := (spec.rows / 2) * spec.columns + spec.columns / 2
+		mid_index  := (spec.rows / 2) * spec.columns + spec.columns / 2
 		saved_cell := cell_slice[mid_index]
 		cell_slice[mid_index] = {character = '@', color = 0x00FF55AA, reverse = true}
 
-		table_grid_next := Draw_Table{records = records_grid_next, text = text_grid_next}
-		table_runs_next := Draw_Table{records = records_runs_next, text = text_runs_next}
+		table_grid_next := Draw_Table {records = records_grid_next, text = text_grid_next}
+		table_runs_next := Draw_Table {records = records_runs_next, text = text_runs_next}
 		draw_text_grid(&table_grid_next, 0, 0, grid)
 		grid_emit_as_runs(&table_runs_next, 0, 0, grid)
 
@@ -485,11 +504,11 @@ text_grid_measure_print :: proc(
 	quadrants: []Rectangle,
 ) {
 	build_grid_ns, build_runs_ns := max(i64), max(i64)
-	diff_grid_ns, diff_runs_ns := max(i64), max(i64)
+	diff_grid_ns, diff_runs_ns   := max(i64), max(i64)
 	draw_grid_whole_ns, draw_runs_whole_ns := max(i64), max(i64)
 	draw_grid_quads_ns, draw_runs_quads_ns := max(i64), max(i64)
 
-	for _ in 0 ..< spec.rounds {
+	for _ in 0..<spec.rounds {
 		draw_table_clear(table_grid)
 		t0 := os.monotonic_nanoseconds()
 		draw_text_grid(table_grid, 0, 0, grid)
@@ -529,7 +548,7 @@ text_grid_measure_print :: proc(
 
 	line_buf: [512]u8
 	line_arena := memory.arena_make(line_buf[:])
-	b := strings.builder_make(0, memory.arena_allocator(&line_arena))
+	b   := strings.builder_make(0, memory.arena_allocator(&line_arena))
 	_, _ = strings.builder_write_string(&b, "interface: text_grid_measure [")
 	_, _ = strings.builder_write_string(&b, spec.name)
 	_, _ = strings.builder_write_string(&b, "]: grid=")
@@ -537,13 +556,13 @@ text_grid_measure_print :: proc(
 	_, _ = strings.builder_write_string(&b, "us runs=")
 	_, _ = strings.builder_write_i64(&b, draw_runs_whole_ns / 1000)
 	_, _ = strings.builder_write_string(&b, "us\n")
-	_ = os.write_standard_output(strings.to_string(&b))
-	_ = build_grid_ns
-	_ = build_runs_ns
-	_ = diff_grid_ns
-	_ = diff_runs_ns
-	_ = draw_grid_quads_ns
-	_ = draw_runs_quads_ns
+	_    = os.write_standard_output(strings.to_string(&b))
+	_    = build_grid_ns
+	_    = build_runs_ns
+	_    = diff_grid_ns
+	_    = diff_runs_ns
+	_    = draw_grid_quads_ns
+	_    = draw_runs_quads_ns
 }
 
 run_text_grid_measure_test :: proc() -> int {

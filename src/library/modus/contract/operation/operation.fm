@@ -183,8 +183,8 @@ Handle :: distinct u32
 // `Handle_Give` and the rights `{.Read}`: the process maps it with no
 // `Write` and gives no copy of it, because it has no **Give**.
 Right :: enum u32 {
-	Give    = 0, // Each kind: give a copy of the handle to another process.
-	Read    = 1, // Memory: map it; the memory of the log: also copy the own log ring of a process (Log_Read). Process, Thread: read its state. Interrupt: read its count. Budget: read what it holds (Budget_Read).
+	Give = 0, // Each kind: give a copy of the handle to another process.
+	Read = 1, // Memory: map it; the memory of the log: also copy the own log ring of a process (Log_Read). Process, Thread: read its state. Interrupt: read its count. Budget: read what it holds (Budget_Read).
 	// Memory: map it with Write. Log: write text on the log. Thread: write its registers and its extended state
 	// while it is held (Thread_Control): full control of the code that its process runs.
 	Write   = 2,
@@ -194,10 +194,10 @@ Right :: enum u32 {
 	Control = 4,
 	// Machine: read the reports. Thread: hold it and release it, and read its registers, its extended state and its
 	// schedule (Thread_Control): what a sampling profiler needs, and no write.
-	Inspect = 5,
-	Devices = 6, // Machine: create device handles.
-	Stop    = 7, // Machine: stop the machine.
-	Spend   = 8, // Budget: create objects with it, and take a part of it for a new budget.
+	Inspect  = 5,
+	Devices  = 6, // Machine: create device handles.
+	Stop     = 7, // Machine: stop the machine.
+	Spend    = 8, // Budget: create objects with it, and take a part of it for a new budget.
 	Physical = 9, // Machine: read the physical address of a memory object (Memory_Physical).
 	// Machine: change the weight, the request, the two weight limits and the
 	// placement of any thread (Thread_Control).
@@ -218,7 +218,7 @@ Right :: enum u32 {
 // The rights of one handle, as a set: bit n is the `Right` n. It is the
 // form in which an operation takes and gives rights (`Handle_Give`,
 // `Handle_State`).
-Rights :: bit_set[Right;u32]
+Rights :: bit_set[Right; u32]
 
 // The kind of the object that a handle names. `Handle_State` gives it; the
 // kernel checks it at each handle argument.
@@ -261,8 +261,8 @@ Object_Kind :: enum u8 {
 // `src/library/modus/system` calls each operation with a procedure of its own
 // (`system.memory_create`) or with `system.call`.
 Operation :: enum u32 {
-	None           = 0,
-	Log            = 1, // (log, address, length, level: Log_Level, runs, form: Log_Record_Form).
+	None = 0,
+	Log  = 1, // (log, address, length, level: Log_Level, runs, form: Log_Record_Form).
 	// Writes one text or one log fact on the log of the kernel: records of the log, which a reader with the
 	// memory of the log reads, and one line `[name] text` on the serial port. The kernel sets the time, the
 	// process and the thread of each record, so a process cannot write a record of another process. The
@@ -300,7 +300,7 @@ Operation :: enum u32 {
 	// - `Budget_Or_Capacity_Exhausted`: the budget of the process accepted all the records of its amount in this second
 	//   (`Budget_Amounts`, `log_records`). No other budget counts the record, so the refusal says nothing of
 	//   what other processes wrote. A fact counts one record for each of its parts.
-	Memory_Create  = 2, // (budget, pages, flags: Memory_Flags) -> memory handle.
+	Memory_Create = 2, // (budget, pages, flags: Memory_Flags) -> memory handle.
 	// Makes a memory object of `pages` pages of 4096 bytes, and gives a handle to it with each right of
 	// memory: **Give**, **Read**, **Write** and **Execute**. The memory is zero. The budget pays now, so an
 	// access to the memory never fails for lack of memory.
@@ -332,7 +332,7 @@ Operation :: enum u32 {
 	// ```odin
 	// memory, status := system.memory_create(16, flags = {.Frames_Now})
 	// ```
-	Memory_Map     = 3, // (memory, process, address, flags: Map_Flags, first, pages) -> address.
+	Memory_Map = 3, // (memory, process, address, flags: Map_Flags, first, pages) -> address.
 	// Maps pages of a memory object in this process or in another process, and gives the address of the
 	// first page.
 	//
@@ -385,7 +385,7 @@ Operation :: enum u32 {
 	// ```odin
 	// address, status := system.memory_map(memory, flags = {.Write})
 	// ```
-	Memory_Unmap   = 4, // (process, address).
+	Memory_Unmap = 4, // (process, address).
 	// Removes the mapping that starts at an address, in this process or in another process. The memory
 	// object ends when no handle and no mapping names it.
 	//
@@ -404,7 +404,7 @@ Operation :: enum u32 {
 	//   `Starter` (`Module_Writer`). The error kind is `Starter_Module`.
 	// - `Wrong_State`: the process is stopped.
 	// - `Argument_Refused`: no mapping starts at the address, or it is a thread area or the time page.
-	Memory_Size    = 5, // (memory) -> pages, flags: Memory_Flags.
+	Memory_Size = 5, // (memory) -> pages, flags: Memory_Flags.
 	// Gives the count of pages of a memory object, and the flags of its creation that it keeps. A process that
 	// reads an object that another process gives checks them before it maps it: the pages of an Uncommitted
 	// object can have no frame, and an access to such a page is a fault.
@@ -449,7 +449,7 @@ Operation :: enum u32 {
 	// - `Budget_Or_Capacity_Exhausted`: the budget has no process slot or no page left, cannot pay the page
 	//   tables or the own log ring, or the handle table of the process is full.
 	// - `Callee_Busy`: the table of the processes of the kernel is full.
-	Process_Start  = 7, // (process, entry, stack, context).
+	Process_Start = 7, // (process, entry, stack, context).
 	// Starts a process that `Process_Create` made: its first thread runs at `entry`, and the process goes
 	// from `Created` to `Ready`. The budget of the process pays for the thread, as `Thread_Create` does.
 	// The first thread gets the limit of a new thread of the calling thread
@@ -478,7 +478,7 @@ Operation :: enum u32 {
 	//   area or its page tables.
 	// - `Callee_Busy`, `Budget_Or_Capacity_Exhausted`: the thread table of the kernel is full, or the process has `THREAD_CAPACITY` threads.
 	// - `Callee_Busy`: no free run of page frames for the thread area.
-	Process_Stop   = 8, // (process, outcome: Stop_Outcome, error: Error_Record).
+	Process_Stop = 8, // (process, outcome: Stop_Outcome, error: Error_Record).
 	// Stops a process: this one or another one. Each of its threads ends, and the operation returns when no
 	// thread of the process runs an instruction any more. The process is `Stopped` with its stop cause and its
 	// stop outcome, which `Process_State` gives. Its handles, its mappings and its memory end when its last
@@ -508,7 +508,7 @@ Operation :: enum u32 {
 	// - `Argument_Refused`: `error` is non-zero and names bytes that the caller cannot read.
 	// - `Argument_Refused`: `outcome` names no valid outcome for the target, `error` is non-zero when disallowed,
 	//   or the copied error record has an invalid kind or unit. Nothing changes: the target runs on.
-	Process_State  = 9, // (process, report: Stop_Report) -> state: Process_State, cause: Stop_Cause, outcome: Stop_Outcome, entries, slot, serial.
+	Process_State = 9, // (process, report: Stop_Report) -> state: Process_State, cause: Stop_Cause, outcome: Stop_Outcome, entries, slot, serial.
 	// Gives the state of a process, its stop cause and its stop outcome, its count of kernel entries, and its
 	// place in the reports of `Inspect`. With an address, the kernel also writes there where the process
 	// stopped on a fault. A reader takes the first three results through `stop_of_words`.
@@ -540,7 +540,7 @@ Operation :: enum u32 {
 	//
 	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `process` is not a process handle with **Read**.
 	// - `Argument_Refused`: the process cannot write the `Stop_Report` at `report`.
-	Handle_Give    = 10, // (target, handle, rights: Rights) -> the handle in the target.
+	Handle_Give = 10, // (target, handle, rights: Rights) -> the handle in the target.
 	// Copies a handle into a process, with a part of its rights: a grant never adds a right. The kernel
 	// records where the copy came from (its origin): `Handle_Revoke` of the given handle ends the copy, and
 	// when the given handle closes, the copy comes from the origin of the given handle.
@@ -575,7 +575,7 @@ Operation :: enum u32 {
 	// ```odin
 	// copy, status := system.give(process, memory, {.Read})
 	// ```
-	Handle_Close   = 11, // (handle).
+	Handle_Close = 11, // (handle).
 	// Closes a handle of this process. What came from it (its copies and its mappings) comes from its origin
 	// now. The object ends when nothing names it:
 	//
@@ -608,7 +608,7 @@ Operation :: enum u32 {
 	// **Statuses**
 	//
 	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `interrupt` is not an interrupt handle with **Read**.
-	Device_Create  = 13, // (machine, kind: Device_Kind, a, b) -> handle, address, value.
+	Device_Create = 13, // (machine, kind: Device_Kind, a, b) -> handle, address, value.
 	// Makes a handle to a part of the machine, for a device service.
 	//
 	// **Arguments**
@@ -652,7 +652,7 @@ Operation :: enum u32 {
 	//   `Bad_Value` for `a`, with the address of that framebuffer as its limit.
 	// - `Callee_Busy`, `Budget_Or_Capacity_Exhausted`: no free memory object, no free message interrupt (`MESSAGE_CAPACITY`), or the handle
 	//   table of the process is full.
-	Inspect        = 14, // (machine, kind: Inspect_Kind, index, address, size) -> bytes written.
+	Inspect = 14, // (machine, kind: Inspect_Kind, index, address, size) -> bytes written.
 	// Writes a report of the kernel into memory of the process. Each `Inspect_Kind` has its report:
 	//
 	// - `System`: a `System_Report`; `index` is not read;
@@ -685,7 +685,7 @@ Operation :: enum u32 {
 	// - `Argument_Refused`: `size` is below the size of the report, or the process cannot write the memory.
 	// - `Argument_Refused`: `kind` is `None` or a kind that the kernel does not know; for `Pages`, `index` is
 	//   not 0, or the address in the record is not a multiple of 4096, or its 64 pages pass `USER_END`.
-	Machine_Stop   = 15, // (machine, code).
+	Machine_Stop = 15, // (machine, code).
 	// Stops the machine: the kernel writes `kernel: the machine stops with code <code>` on the log, then
 	// stops each processor. The operation does not return.
 	//
@@ -699,7 +699,7 @@ Operation :: enum u32 {
 	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `machine` is not the machine handle with **Stop**.
 	// - `Argument_Refused`: `code` is above `MACHINE_STOP_CODE_MOST`. A code that the host cannot receive
 	//   whole is refused: else a code of 256 would end the machine with 0, the code of a normal end.
-	Thread_Create  = 16, // (budget, entry, stack, parameter, weight, request) -> thread handle.
+	Thread_Create = 16, // (budget, entry, stack, parameter, weight, request) -> thread handle.
 	// Starts a new thread of this process, and gives a handle to it with **Give**, **Read**, **Write**,
 	// **Control** and **Inspect**. The thread is ready at once: it starts at `entry` with `parameter` in its
 	// first register, and its stack pointer at `stack` minus 8.
@@ -743,7 +743,7 @@ Operation :: enum u32 {
 	// ```odin
 	// thread, status := system.thread_start(worker, nil)
 	// ```
-	Thread_Stop    = 17, // (thread).
+	Thread_Stop = 17, // (thread).
 	// Ends a thread: the calling thread, or a thread that a handle names, of this process or of another one.
 	// A thread on another processor leaves it at once, and the operation returns after it left. The other
 	// threads of its process get an event. A process with no thread left stops, with the stop cause
@@ -759,7 +759,7 @@ Operation :: enum u32 {
 	// **Statuses**
 	//
 	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `thread` is not a thread handle with **Control**.
-	Thread_State   = 18, // (thread) -> state: Process_State, stop count, area bytes, components, form.
+	Thread_State = 18, // (thread) -> state: Process_State, stop count, area bytes, components, form.
 	// Gives the state of a thread, and what a holder of the thread needs for `Thread_Control`.
 	//
 	// **Arguments**
@@ -779,7 +779,7 @@ Operation :: enum u32 {
 	// **Statuses**
 	//
 	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `thread` is not a thread handle with **Read**.
-	Word_Wait      = 19, // (words: Word, count).
+	Word_Wait = 19, // (words: Word, count).
 	// Adds words to the wait of this kernel entry: the one way to wait for something else than a time. A
 	// thread that asks for a wait when it enters the kernel waits at the end of the entry while each word
 	// of its list holds its value. The wait ends when `Word_Wake` names one of its words, or at its
@@ -812,7 +812,7 @@ Operation :: enum u32 {
 	// ```odin
 	// system.word_wait(&ready, 0, deadline)
 	// ```
-	Word_Wake      = 20, // (word, count) -> threads woken.
+	Word_Wake = 20, // (word, count) -> threads woken.
 	// Ends the wait of at most `count` threads that wait on a word. A thread that put the word in the wait
 	// of its entry and does not wait yet counts too: it does not wait, and reads its words again. A wake is
 	// a signal to the waiters, so it needs Write on the word: a process that maps the page of the word
@@ -834,7 +834,7 @@ Operation :: enum u32 {
 	// ```odin
 	// system.word_wake(&ready)
 	// ```
-	Budget_Create  = 21, // (budget, pages, processes, threads, processor, log_records, limit_pages) -> budget handle.
+	Budget_Create = 21, // (budget, pages, processes, threads, processor, log_records, limit_pages) -> budget handle.
 	// Makes a child budget from a budget, and gives a handle to it with **Give**, **Read**, **Spend** and
 	// **Commit** (`Budget_Amounts` says what each amount is). `pages` reserves guaranteed pages for the
 	// child; `limit_pages` sets its page ceiling (`0` defaults to `pages`; `0 < limit_pages < pages` is
@@ -861,7 +861,7 @@ Operation :: enum u32 {
 	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `budget` is not a budget handle with **Spend**, or `0 < limit_pages < pages`.
 	// - `Budget_Or_Capacity_Exhausted`: `budget` or an ancestor lacks page capacity, `limit_pages` exceeds parent limit, or a slot/limit exceeds `budget`.
 	// - `Callee_Busy`, `Budget_Or_Capacity_Exhausted`: the table of the budgets of the kernel is full, or the handle table of the process.
-	Budget_Read    = 22, // (budget, kind: Budget_Read_Kind) -> 7 words of budget state.
+	Budget_Read = 22, // (budget, kind: Budget_Read_Kind) -> 7 words of budget state.
 	// Gives a budget's remaining headroom and limits (`Amounts`), or its two-bound page accounting
 	// (`Page_Bounds`).
 	//
@@ -893,7 +893,7 @@ Operation :: enum u32 {
 	// **Statuses**
 	//
 	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `budget` is not a budget handle with **Read**, or `kind` is unknown.
-	Handle_State   = 23, // (handle, memory) -> kind: Object_Kind, rights: Rights, through, holdings.
+	Handle_State = 23, // (handle, memory) -> kind: Object_Kind, rights: Rights, through, holdings.
 	// Gives the kind and the rights of a handle of this process, and proves where it came from. A process
 	// that receives the number of a handle from another process, in a ring, proves with this operation that
 	// the other process gave the handle through that ring (`Handle_Give` with the memory of the ring as its
@@ -914,7 +914,7 @@ Operation :: enum u32 {
 	// **Statuses**
 	//
 	// - `Argument_Refused`: `handle` names nothing, or `memory` is not a memory handle.
-	Handle_Revoke  = 24, // (handle, process) -> holdings ended.
+	Handle_Revoke = 24, // (handle, process) -> holdings ended.
 	// Ends each holding that came from a handle. A holding is a handle or a mapping. The origin of a handle
 	// that `Handle_Give` made is the handle that was given; the origin of a mapping is the memory handle
 	// that was mapped. When a handle closes, what came from it comes from its origin. The operation ends
@@ -1407,12 +1407,12 @@ Thread_Schedule :: struct {
 // against the most of the contract: a weight, a weight limit or a
 // new-thread weight limit above `WEIGHT_FULL` is refused, not cut.
 thread_schedule_after_machine_write :: proc "contextless" (written: Thread_Schedule) -> Thread_Schedule {
-	weight_limit := written.weight_limit == 0 ? u32(WEIGHT_FULL) : written.weight_limit
+	weight_limit := written.weight_limit == 0 ?u32(WEIGHT_FULL): written.weight_limit
 	return {
-		weight = written.weight == 0 ? weight_limit : min(written.weight, weight_limit),
-		request = written.request == 0 ? u32(REQUEST_DEFAULT) : written.request,
+		weight       = written.weight == 0 ?weight_limit: min(written.weight, weight_limit),
+		request      = written.request == 0 ?u32(REQUEST_DEFAULT): written.request,
 		weight_limit = weight_limit,
-		new_thread_weight_limit = written.new_thread_weight_limit == 0 ? weight_limit : min(written.new_thread_weight_limit, weight_limit),
+		new_thread_weight_limit = written.new_thread_weight_limit == 0 ?weight_limit: min(written.new_thread_weight_limit, weight_limit),
 	}
 }
 
@@ -1440,7 +1440,7 @@ process_schedule_after_write :: proc "contextless" (written: Process_Schedule) -
 	if written.new_thread_weight_limit > WEIGHT_FULL {
 		return {}, .New_Thread_Weight_Limit
 	}
-	return {new_thread_weight_limit = written.new_thread_weight_limit == 0 ? WEIGHT_FULL : written.new_thread_weight_limit}, .None
+	return {new_thread_weight_limit = written.new_thread_weight_limit == 0 ?WEIGHT_FULL: written.new_thread_weight_limit}, .None
 }
 
 // new_thread_weight_limit_of_creation gives the limit of a thread that a
@@ -1475,12 +1475,12 @@ thread_schedule_of_new_thread :: proc "contextless" (new_thread_weight_limit: u3
 		return {}, false
 	}
 	return {
-			weight = weight == 0 ? new_thread_weight_limit : u32(weight),
-			request = request == 0 ? u32(REQUEST_DEFAULT) : u32(request),
-			weight_limit = new_thread_weight_limit,
-			new_thread_weight_limit = new_thread_weight_limit,
-		},
-		true
+		weight       = weight == 0 ?new_thread_weight_limit: u32(weight),
+		request      = request == 0 ?u32(REQUEST_DEFAULT): u32(request),
+		weight_limit = new_thread_weight_limit,
+		new_thread_weight_limit = new_thread_weight_limit,
+	},
+	true
 }
 
 // thread_schedule_accepted says if a weight and a request are values that a
@@ -1597,8 +1597,6 @@ thread_placement_after_write :: proc "contextless" (written, held: Thread_Placem
 	return {processors = processors, processors_limit = limit}, .None, 0
 }
 
-
-
 // What ended a run of a guest processor: the first result of `Guest_Run`.
 // The comment of each member says what the results `a`, `b` and `c` hold.
 // The fifth result is the address of the instruction after the one that
@@ -1607,14 +1605,14 @@ thread_placement_after_write :: proc "contextless" (written, held: Thread_Placem
 // Example: `out dx, al` with dx 0x80 and al 42 gives `Port_Write`, a 0x80,
 // b 1, c 42.
 Guest_Exit_Kind :: enum u64 {
-	None          = 0, // Not an exit: a completion with a status that is not Ok.
-	Port_Write    = 1, // `out`: a the port, b the size in bytes (1, 2 or 4), c the value.
-	Port_Read     = 2, // `in`: a the port, b the size in bytes. The process writes the value in `rax` and the next instruction in `rip`.
-	Halt          = 3, // `hlt`: the guest waits for an interrupt.
-	Cpuid         = 4, // `cpuid`: the leaf is in `rax` and `rcx` of the record. The process writes the four answers and the next instruction.
-	Memory        = 5, // An access to a guest physical address that no mapping allows: a the address, b the access (`Fault_Access`).
-	Interrupted   = 6, // An interrupt of the machine ended the run, or its process stopped: nothing to answer. Run again.
-	Shutdown      = 7, // The guest processor shut down: a fault while it delivered a double fault. Its state means nothing now.
+	None        = 0, // Not an exit: a completion with a status that is not Ok.
+	Port_Write  = 1, // `out`: a the port, b the size in bytes (1, 2 or 4), c the value.
+	Port_Read   = 2, // `in`: a the port, b the size in bytes. The process writes the value in `rax` and the next instruction in `rip`.
+	Halt        = 3, // `hlt`: the guest waits for an interrupt.
+	Cpuid       = 4, // `cpuid`: the leaf is in `rax` and `rcx` of the record. The process writes the four answers and the next instruction.
+	Memory      = 5, // An access to a guest physical address that no mapping allows: a the address, b the access (`Fault_Access`).
+	Interrupted = 6, // An interrupt of the machine ended the run, or its process stopped: nothing to answer. Run again.
+	Shutdown    = 7, // The guest processor shut down: a fault while it delivered a double fault. Its state means nothing now.
 	Refused_State = 8, // The processor refused the state of the guest processor: no instruction of the guest ran.
 	Other         = 9, // Another instruction that the guest may not run alone: the exit code of the processor is the sixth result. `rdtsc` (0x6E) and `rdtscp` (0x87) are here: the process answers them from its own clock.
 	// The guest opened its interrupt window: the record asked for an `External_Interrupt` while the guest
@@ -1660,6 +1658,7 @@ module_writer_of_word :: proc "contextless" (word: u64) -> (writer: Module_Write
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -1710,7 +1709,7 @@ Stop_Report :: struct {
 	frames:      [STOP_FRAME_CAPACITY]Stop_Frame,
 	// Inspect_Kind.Stop only: the serial of the process of the slot, and the
 	// values that the kernel took out (see Inspect_Kind.Stop).
-	process_serial: u64,
+	process_serial:     u64,
 	hidden_value_count: u64,
 	// Optional typed error record attached to a Failed or Refused self-stop
 	// through Process_Stop; zero for every other stop.
@@ -1807,9 +1806,9 @@ Memory_Pressure_Level :: enum u32 {
 // Read-only shared page returned by `Budget_Read(.Pressure_Page)`.
 // `level` sits at offset 0 so watchers wait with `Word_Wait(&page.level, seen)`.
 Budget_Pressure_Page :: struct {
-	level:                   u32, // Current Memory_Pressure_Level (atomic, Word_Wake target).
-	transitions:             u32, // Monotonic count of level transitions.
-	limit_pages:             u64, // Current page ceiling of the watched budget.
+	level:       u32, // Current Memory_Pressure_Level (atomic, Word_Wake target).
+	transitions: u32, // Monotonic count of level transitions.
+	limit_pages: u64, // Current page ceiling of the watched budget.
 	non_reclaimable_pages:   u64, // Current non-reclaimable pages in the budget subtree.
 	reclaimable_pages:       u64, // Current reclaimable pages in the budget subtree.
 	reclaim_exhausted_count: u64, // Monotonic count of reclaim-exhausted events on this budget.
@@ -1818,12 +1817,12 @@ Budget_Pressure_Page :: struct {
 // Two-bound page accounting of one budget, returned by `Budget_Read` with
 // `Budget_Read_Kind.Page_Bounds`.
 Budget_Page_Bounds :: struct {
-	reserved:         u64, // Guaranteed pages reserved at creation.
-	limit:            u64, // Page ceiling for this budget and its descendants.
-	own:              u64, // Pages paid directly by this budget.
-	sub_used:         u64, // Pages paid by this budget and its descendants.
-	charge:           u64, // Effective page charge (`max(reserved, own + child_charge)`).
-	peak_used:        u64, // Largest page demand (`own + child_charge`) observed since creation.
+	reserved:  u64, // Guaranteed pages reserved at creation.
+	limit:     u64, // Page ceiling for this budget and its descendants.
+	own:       u64, // Pages paid directly by this budget.
+	sub_used:  u64, // Pages paid by this budget and its descendants.
+	charge:    u64, // Effective page charge (`max(reserved, own + child_charge)`).
+	peak_used: u64, // Largest page demand (`own + child_charge`) observed since creation.
 	elastic_refusals: u64, // Count of elastic spends refused on shared-pool exhaustion or cooldown.
 }
 
@@ -1905,10 +1904,10 @@ wait_room_words :: proc "contextless" (pages: u64) -> u64 {
 // process, and the `events` word is the word that a thread waits on for an
 // interrupt.
 Thread_Record :: struct {
-	self:      u64, // The address of this record. The kernel ring is PAGE_SIZE after it.
-	parameter: u64, // The parameter of the entry of the thread.
-	number:    u64, // The number of the thread in its process. The first thread is 0.
-	events:    u32, // The kernel adds 1 for each event: see Word_Wait.
+	self:       u64, // The address of this record. The kernel ring is PAGE_SIZE after it.
+	parameter:  u64, // The parameter of the entry of the thread.
+	number:     u64, // The number of the thread in its process. The first thread is 0.
+	events:     u32, // The kernel adds 1 for each event: see Word_Wait.
 	processors: u32, // The processors that run threads: a thread that is alone on the machine does not spin. The kernel writes it when the thread starts.
 	// The fault ring of the process, when this thread is its fault handler
 	// (Fault_Handler_Set; docs/ARCHITECTURE.md, "The fault ring"). The kernel
@@ -1927,7 +1926,7 @@ Thread_Record :: struct {
 	// first room, which is WORD_WAIT_INLINE. The library reads it, so the
 	// room is of the thread and not of one list (system.Wait_Set).
 	wait_room_words: u32,
-	fault_records: [FAULT_RECORD_CAPACITY]Fault_Record,
+	fault_records:   [FAULT_RECORD_CAPACITY]Fault_Record,
 }
 #assert(size_of(Thread_Record) <= PAGE_SIZE)
 
@@ -1955,10 +1954,10 @@ FAULT_RECORD_CAPACITY :: 16
 // `kind = .Page_Fault`, `address = 0x1000_0000_2000`, `access = {.Write}`
 // (2), and `error_code = 2`.
 Fault_Record :: struct {
-	thread:      u64, // The number of the thread in its process (Thread_Record.number).
-	serial:      u64, // The serial of the fault: a count of the faults of this process that went to a ring (the first is 1). Fault_Answer names it, so an answer for an earlier fault, or for an ended thread whose number serves again, is refused.
-	address:     u64, // A page fault: the address of the access. 0 for another kind.
-	access:      u64, // A page fault: Fault_Access, what the access was. 0 for another kind.
+	thread:  u64, // The number of the thread in its process (Thread_Record.number).
+	serial:  u64, // The serial of the fault: a count of the faults of this process that went to a ring (the first is 1). Fault_Answer names it, so an answer for an earlier fault, or for an ended thread whose number serves again, is refused.
+	address: u64, // A page fault: the address of the access. 0 for another kind.
+	access:  u64, // A page fault: Fault_Access, what the access was. 0 for another kind.
 	// The address where the thread continues after Resume. A fault: the
 	// instruction that faulted, which runs again. A trap (Debug,
 	// Breakpoint): the instruction after the one that trapped, so its
@@ -1976,8 +1975,8 @@ Fault_Record :: struct {
 	// Debug: the debug status, what made the exception
 	// (`DEBUG_STATUS_STEP`, `DEBUG_STATUS_BREAKPOINTS`); 0 for int1. 0
 	// for a kind with no error code.
-	error_code:  u64,
-	reserved:    u64, // 0.
+	error_code: u64,
+	reserved:   u64, // 0.
 }
 #assert(size_of(Fault_Record) == 64)
 
@@ -1988,16 +1987,16 @@ Fault_Record :: struct {
 //          runs again.
 //   Trap:  the instruction ran; the frame holds the address of the next one.
 Fault_Kind :: enum u64 {
-	Divide_Error        = 0, // Fault. div or idiv by 0, or a quotient too large.
-	Debug               = 1, // Trap: the trap flag after an instruction, int1, or a data breakpoint after the access. Fault: an execute breakpoint, before its instruction. The error code of the record is the debug status.
-	Breakpoint          = 3, // Trap. int3.
+	Divide_Error = 0, // Fault. div or idiv by 0, or a quotient too large.
+	Debug        = 1, // Trap: the trap flag after an instruction, int1, or a data breakpoint after the access. Fault: an execute breakpoint, before its instruction. The error code of the record is the debug status.
+	Breakpoint   = 3, // Trap. int3.
 	Invalid_Opcode      = 6, // Fault. ud2, or an instruction that this processor does not have.
 	Segment_Not_Present = 11, // Fault. A load of a segment register with a selector whose descriptor is not present.
 	Stack_Fault         = 12, // Fault. A stack access at an address that is not canonical.
 	General_Protection  = 13, // Fault. A privileged instruction, an address that is not canonical, a bad selector, `int n` for a vector other than 3; sgdt, sidt, sldt, smsw and str when the processor has UMIP.
-	Page_Fault          = 14, // Fault. An access that the page table refuses.
-	X87_Floating_Point  = 16, // Fault. An unmasked exception of the x87 unit, at the next x87 instruction (the kernel sets CR0.NE on each processor).
-	Alignment_Check     = 17, // Fault. An access that is not aligned, with the flag AC set (the kernel sets CR0.AM on each processor).
+	Page_Fault         = 14, // Fault. An access that the page table refuses.
+	X87_Floating_Point = 16, // Fault. An unmasked exception of the x87 unit, at the next x87 instruction (the kernel sets CR0.NE on each processor).
+	Alignment_Check    = 17, // Fault. An access that is not aligned, with the flag AC set (the kernel sets CR0.AM on each processor).
 	Simd_Floating_Point = 19, // Fault. An unmasked exception of an SSE or AVX instruction.
 }
 
@@ -2011,6 +2010,7 @@ fault_kind_of_word :: proc "contextless" (word: u64) -> (kind: Fault_Kind, ok: b
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 // A set of fault kinds, by their vectors: the form of the argument of
@@ -2056,8 +2056,8 @@ FAULT_KINDS_RESUMABLE :: FAULT_KINDS_TRAPS | u64(1) << 14
 // as above; a vector that is not a Fault_Kind is never delivered.
 Fault_Class :: enum u8 {
 	Never_Delivered = 0, // The kernel never gives this vector to a fault handler: it stops the process, or it is not a fault of a thread.
-	Fault           = 1, // The instruction did not run: after Resume it runs again.
-	Trap            = 2, // The instruction ran: after Resume the thread continues at the next one.
+	Fault = 1, // The instruction did not run: after Resume it runs again.
+	Trap  = 2, // The instruction ran: after Resume the thread continues at the next one.
 }
 
 // fault_kind_class gives the class of a vector of the processor.
@@ -2148,7 +2148,7 @@ Fault_Answer_Kind :: enum u64 {
 // See [thread control](term:thread-control) and
 // (docs/ARCHITECTURE.md, "The control of a thread").
 Thread_Control_Command :: enum u64 {
-	None                 = 0, // Refused.
+	None = 0, // Refused.
 	// Adds 1 to the stop count -> the count. When the operation returns, the
 	// thread runs no instruction until its count is 0 again: a thread on
 	// another processor left it; a thread in a wait stays in it, and does
@@ -2161,26 +2161,26 @@ Thread_Control_Command :: enum u64 {
 	// each other. That thread then leaves its processor at the interrupt
 	// that the stop sent, and a read of its registers gets Wrong_State until
 	// it left.
-	Stop                 = 1,
+	Stop = 1,
 	// Takes 1 from the stop count -> the count. Wrong_State at 0. At 0, a
 	// thread whose wait ended runs again. The debugger of the process
 	// takes back only the stops that it made, and the other callers only
 	// the stops that the debugger did not make: Wrong_State when the caller
 	// has no stop of its own on the thread.
-	Resume               = 2,
+	Resume = 2,
 	// Writes a Thread_Registers at the address (size: at least its size) ->
 	// the bytes written.
-	Read_Registers       = 3,
+	Read_Registers = 3,
 	// Reads a Thread_Registers at the address (size: at least its size): the
 	// thread continues with these registers. Argument_Refused for values that
 	// a thread cannot hold (thread_registers_refusal): nothing changes.
-	Write_Registers      = 4,
+	Write_Registers = 4,
 	// Writes the extended state area of the thread at the address (size: at
 	// least the bytes of the area, Thread_State) -> the bytes written, the
 	// components. The layout is the one of the processor: the standard form
 	// of xsave, with the offset of each component from CPUID leaf 0xD; or
 	// the 512 bytes of fxsave on a processor with no xsave.
-	Read_Extended_State  = 5,
+	Read_Extended_State = 5,
 	// Reads the extended state area at the address: the thread continues
 	// with it. Argument_Refused for an area that the processor would refuse
 	// (extended_state_refusal): nothing changes.
@@ -2190,7 +2190,7 @@ Thread_Control_Command :: enum u64 {
 	// never 0. The thread is not held. A thread handle needs Inspect; the
 	// machine handle with Schedule and Inspect names any thread by its
 	// machine number.
-	Read_Schedule        = 7,
+	Read_Schedule = 7,
 	// Reads a Thread_Schedule at the address: the thread has this weight and
 	// this request from now on, also while it runs. Through 0 or a thread
 	// handle (with Control) the write only lowers: Argument_Refused for a
@@ -2201,10 +2201,10 @@ Thread_Control_Command :: enum u64 {
 	// new-thread weight limit: a weight above the new limit becomes the
 	// limit (thread_schedule_after_machine_write). A raised weight starts the
 	// thread again as a new thread for its strategy.
-	Write_Schedule       = 8,
+	Write_Schedule = 8,
 	// Writes the Thread_Breakpoints of the thread at the address (size: at
 	// least its size) -> the bytes written. The thread is held.
-	Read_Breakpoints     = 9,
+	Read_Breakpoints = 9,
 	// Reads a Thread_Breakpoints at the address: the thread has these
 	// breakpoints from now on, and no other. The thread is held. Only
 	// through the process handle with Debug, from the debugger of the
@@ -2213,7 +2213,7 @@ Thread_Control_Command :: enum u64 {
 	// Argument_Refused for a breakpoint that a thread cannot have
 	// (thread_breakpoints_refusal): nothing changes. A reached breakpoint is
 	// a fault of the kind Debug of the thread.
-	Write_Breakpoints    = 10,
+	Write_Breakpoints = 10,
 	// Copies `size` bytes (at most THREAD_MEMORY_READ_LIMIT) from the
 	// address `source` of the process of the thread to the address -> the
 	// bytes copied. The thread is not held. The copy reads only pages that
@@ -2221,13 +2221,13 @@ Thread_Control_Command :: enum u64 {
 	// gives a frame to a page. It stops before the first page that is not
 	// so, and gives the count before it; Argument_Refused (Bad_Address) when
 	// that page holds the first byte. Device memory is never read.
-	Read_Memory          = 11,
+	Read_Memory = 11,
 	// Writes the Thread_Placement of the thread at the address (size: at
 	// least its size) -> the bytes written. Each set holds only processors
 	// that the machine has, and is never 0. The thread is not held. A
 	// thread handle needs Inspect; the machine handle with Schedule and
 	// Inspect names any thread by its machine number.
-	Read_Placement       = 12,
+	Read_Placement = 12,
 	// Reads a Thread_Placement at the address: only the processors of the
 	// set run the thread from now on, also when it runs now: it then
 	// leaves a processor that is not in the set at the end of its stint at
@@ -2239,7 +2239,7 @@ Thread_Control_Command :: enum u64 {
 	// too. Argument_Refused for a set or a limit with no processor that the
 	// machine has, and for a set with no processor inside the limit
 	// (thread_placement_after_write): nothing changes.
-	Write_Placement      = 13,
+	Write_Placement = 13,
 	// Writes the Process_Schedule of a process at the address (size: at
 	// least its size) -> the bytes written. Only the machine handle with
 	// Schedule and Inspect; `number` names the process by its slot and its
@@ -2256,16 +2256,16 @@ Thread_Control_Command :: enum u64 {
 	// again from 0. Only the machine handle with Counters; `number` is not
 	// read (thread_control_counts_the_caller). Read_Counters takes the same
 	// handle.
-	Start_Counters       = 16,
+	Start_Counters = 16,
 	// Writes the Thread_Counters of the calling thread at the address (size:
 	// at least its size) -> the bytes written. The thread goes on counting.
 	// Wrong_State when the thread does not count.
-	Read_Counters        = 17,
+	Read_Counters = 17,
 	// The calling thread stops counting -> nothing. A thread that does not
 	// count is left as it is. It needs no handle and no right, and gives
 	// Succeeded on each machine: it only takes a capability away, so a thread
 	// whose right was revoked can still stop.
-	Stop_Counters        = 18,
+	Stop_Counters = 18,
 	// Gives the calling thread room for `size` words in each wait from now
 	// on -> the words of the room. `thread` and `number` are 0: a room
 	// serves the thread that waits. The kernel takes the pages of the room
@@ -2276,7 +2276,7 @@ Thread_Control_Command :: enum u64 {
 	// a number that is not 0; Wrong_State when the entry registered words
 	// already; Budget_Or_Capacity_Exhausted when the budget cannot pay the
 	// pages: nothing changes.
-	Wait_Room            = 19,
+	Wait_Room = 19,
 }
 
 // thread_control_sizes_the_wait says if a command of Thread_Control gives
@@ -2299,7 +2299,7 @@ thread_control_counts_the_caller :: proc "contextless" (command: Thread_Control_
 
 // The rights of the machine handle that the commands of the thread counters
 // need.
-THREAD_COUNTERS_RIGHTS :: Rights{.Counters}
+THREAD_COUNTERS_RIGHTS :: Rights {.Counters}
 
 // The counts of the events of the processor for the code of one thread, in
 // user mode only, since its last Start_Counters (Read_Counters). 32 bytes.
@@ -2314,9 +2314,9 @@ THREAD_COUNTERS_RIGHTS :: Rights{.Counters}
 // `instructions_retired` of at least 3 000 000.
 Thread_Counters :: struct {
 	instructions_retired: u64,
-	cycles:               u64, // Cycles of the processor while it runs the thread, not halted.
-	cache_misses:         u64,
-	branch_misses:        u64, // Branches mispredicted, retired.
+	cycles:        u64, // Cycles of the processor while it runs the thread, not halted.
+	cache_misses:  u64,
+	branch_misses: u64, // Branches mispredicted, retired.
 }
 #assert(size_of(Thread_Counters) == 32)
 
@@ -2359,7 +2359,7 @@ thread_control_rights :: proc "contextless" (command: Thread_Control_Command) ->
 	// every right, with the bits of no right, which no handle holds. The
 	// result is a requirement, never a grant: a caller that used it as the
 	// rights of a handle or as a mask would give every right.
-	return transmute(Rights)max(u32)
+	return transmute(Rights) max(u32)
 }
 
 // thread_control_machine_rights says if a command of Thread_Control also
@@ -2426,9 +2426,9 @@ THREAD_BREAKPOINT_CAPACITY :: 4
 
 // What a breakpoint of a thread stops on.
 Thread_Breakpoint_Kind :: enum u32 {
-	None          = 0, // No breakpoint in this place.
-	Execute       = 1, // The thread reaches the instruction at the address: a Debug fault before the instruction runs.
-	Write         = 2, // The thread writes a byte of the range: a Debug trap after the instruction.
+	None    = 0, // No breakpoint in this place.
+	Execute = 1, // The thread reaches the instruction at the address: a Debug fault before the instruction runs.
+	Write   = 2, // The thread writes a byte of the range: a Debug trap after the instruction.
 	Read_Or_Write = 3, // The thread reads or writes a byte of the range: a Debug trap after the instruction.
 }
 
@@ -2492,6 +2492,7 @@ thread_breakpoints_refusal :: proc "contextless" (breakpoints: ^Thread_Breakpoin
 			return .Breakpoint_Kind, u64(breakpoint.kind)
 		}
 	}
+
 	return .None, 0
 }
 
@@ -2509,6 +2510,7 @@ DEBUG_CONTROL_NO_BREAKPOINT :: u64(0x400)
 // breakpoint.
 thread_breakpoints_control :: proc "contextless" (breakpoints: ^Thread_Breakpoints) -> (control: u64) {
 	control = DEBUG_CONTROL_NO_BREAKPOINT
+
 	for breakpoint, place in breakpoints.breakpoints {
 		kind_bits, length_bits: u64
 		switch breakpoint.kind {
@@ -2534,6 +2536,7 @@ thread_breakpoints_control :: proc "contextless" (breakpoints: ^Thread_Breakpoin
 		control |= u64(1) << (2 * u64(place))
 		control |= (kind_bits | length_bits << 2) << (16 + 4 * u64(place))
 	}
+
 	return control
 }
 
@@ -2598,23 +2601,23 @@ THREAD_FLAGS_ALLOWED :: u64(0x0025_0FD7)
 // `Thread_Control` gives `Argument_Refused` for a refused write, and the error
 // record names the refusal and the value. Nothing of the thread changes.
 Thread_Write_Refusal :: enum u64 {
-	None                = 0, // Nothing refused: the write is accepted.
-	Code_Selector       = 1, // `cs` is not `THREAD_CODE_SELECTOR`.
-	Stack_Selector      = 2, // `ss` is not `THREAD_STACK_SELECTOR`.
-	Flags               = 3, // A required flag is clear, or a flag outside THREAD_FLAGS_ALLOWED is set.
+	None = 0, // Nothing refused: the write is accepted.
+	Code_Selector  = 1, // `cs` is not `THREAD_CODE_SELECTOR`.
+	Stack_Selector = 2, // `ss` is not `THREAD_STACK_SELECTOR`.
+	Flags = 3, // A required flag is clear, or a flag outside THREAD_FLAGS_ALLOWED is set.
 	Instruction_Address = 4, // Not below USER_END.
 	Stack_Address       = 5, // Not canonical.
-	Mxcsr               = 6, // A bit that the processor does not take (its MXCSR mask).
-	Header_Components   = 7, // XSTATE_BV names a component that the kernel does not save.
-	Header_Reserved     = 8, // A byte of the header after XSTATE_BV is not 0.
-	Weight              = 9, // The weight of a Thread_Schedule is above WEIGHT_FULL, or, in a write that only lowers, above the weight that the thread has: the error record gives the most that applied.
-	Request             = 10, // The request of a Thread_Schedule is above REQUEST_LIMIT, or, in a write that only lowers, above the request that the thread has: the error record gives the most that applied.
-	Weight_Limit        = 11, // The weight limit of a Thread_Schedule, in a write through the machine handle, is above WEIGHT_FULL.
-	Breakpoint_Kind     = 12, // The kind of a breakpoint of a Thread_Breakpoints is not a Thread_Breakpoint_Kind.
-	Breakpoint_Length   = 13, // The length of a data breakpoint is not 1, 2, 4 or 8; or the length of an execute breakpoint or of an empty place is not 0.
-	Breakpoint_Address  = 14, // The address of a breakpoint is not below USER_END, is not a multiple of the length of a data breakpoint, or is not 0 in an empty place.
-	Processors          = 15, // The set of processors of a Thread_Placement has no processor that the machine has, has none inside the limit, or, in a write that only narrows, has a processor that the set of the thread does not have: the error record gives the set that it had to stay inside.
-	Processors_Limit    = 16, // The limit of a Thread_Placement, in a write through the machine handle, has no processor that the machine has: the error record gives the processors of the machine.
+	Mxcsr = 6, // A bit that the processor does not take (its MXCSR mask).
+	Header_Components = 7, // XSTATE_BV names a component that the kernel does not save.
+	Header_Reserved   = 8, // A byte of the header after XSTATE_BV is not 0.
+	Weight       = 9, // The weight of a Thread_Schedule is above WEIGHT_FULL, or, in a write that only lowers, above the weight that the thread has: the error record gives the most that applied.
+	Request      = 10, // The request of a Thread_Schedule is above REQUEST_LIMIT, or, in a write that only lowers, above the request that the thread has: the error record gives the most that applied.
+	Weight_Limit = 11, // The weight limit of a Thread_Schedule, in a write through the machine handle, is above WEIGHT_FULL.
+	Breakpoint_Kind    = 12, // The kind of a breakpoint of a Thread_Breakpoints is not a Thread_Breakpoint_Kind.
+	Breakpoint_Length  = 13, // The length of a data breakpoint is not 1, 2, 4 or 8; or the length of an execute breakpoint or of an empty place is not 0.
+	Breakpoint_Address = 14, // The address of a breakpoint is not below USER_END, is not a multiple of the length of a data breakpoint, or is not 0 in an empty place.
+	Processors         = 15, // The set of processors of a Thread_Placement has no processor that the machine has, has none inside the limit, or, in a write that only narrows, has a processor that the set of the thread does not have: the error record gives the set that it had to stay inside.
+	Processors_Limit   = 16, // The limit of a Thread_Placement, in a write through the machine handle, has no processor that the machine has: the error record gives the processors of the machine.
 	New_Thread_Weight_Limit = 17, // The new-thread weight limit of a Thread_Schedule or of a Process_Schedule, in a write through the machine handle, is above WEIGHT_FULL.
 }
 
@@ -2672,14 +2675,16 @@ extended_state_refusal :: proc "contextless" (area: []u8, components: u64, mxcsr
 		return .Header_Reserved, u64(len(area))
 	}
 	little_endian_word :: proc "contextless" (bytes: []u8, at: int) -> (result: u64) {
-		for index in 0 ..< 8 {
+		for index in 0..<8 {
 			result |= u64(bytes[at + index]) << u64(8 * index)
 		}
+
 		return
 	}
 	if header := little_endian_word(area, EXTENDED_STATE_LEGACY_BYTES); header & ~components != 0 {
 		return .Header_Components, header
 	}
+
 	// XCOMP_BV 0 is the standard form; the reserved bytes are 0 in each
 	// area that a save of the processor wrote.
 	for at := EXTENDED_STATE_LEGACY_BYTES + 8; at < EXTENDED_STATE_LEGACY_BYTES + EXTENDED_STATE_HEADER_BYTES; at += 8 {
@@ -2687,6 +2692,7 @@ extended_state_refusal :: proc "contextless" (area: []u8, components: u64, mxcsr
 			return .Header_Reserved, reserved
 		}
 	}
+
 	return .None, 0
 }
 
@@ -2767,15 +2773,17 @@ mapping_table_pages_most :: proc "contextless" (page_count: u64) -> u64 {
 	if page_count == 0 {
 		return 0
 	}
-	tables: u64 = 0
+	tables: u64  = 0
 	covered: u64 = 1 // The pages that one table of the level maps.
-	for _ in 0 ..< PAGE_TABLE_LEVELS_UNDER_THE_TOP {
+
+	for _ in 0..<PAGE_TABLE_LEVELS_UNDER_THE_TOP {
 		covered *= PAGE_TABLE_ENTRIES
 		// A range of n pages crosses the tables of the first and of the
 		// last of its pages: (n - 1) / covered rounded up, and one.
 		after_first := page_count - 1
-		tables += after_first / covered + u64(after_first % covered != 0) + 1
+		tables      += after_first / covered + u64(after_first % covered != 0) + 1
 	}
+
 	return tables
 }
 
@@ -2795,7 +2803,7 @@ Memory_Flag :: enum u64 {
 	Uncommitted = 2,
 }
 // The flags of one `Memory_Create`. Example: `{.Frames_Now}`.
-Memory_Flags :: bit_set[Memory_Flag;u64]
+Memory_Flags :: bit_set[Memory_Flag; u64]
 // The flags that `Memory_Create` knows, as the word of its argument: a word
 // with another bit gives `Argument_Refused`, so that a later kernel can give
 // that bit a meaning.
@@ -2836,7 +2844,7 @@ Commit_Flag :: enum u64 {
 	Pin         = 3, // Restore PTEs for intact reclaimable pages and report (intact, discarded) counts in completion words 0 and 1. Discarded pages stay uncommitted.
 }
 // The flags of one `Memory_Commit`: `{}`, `{.Frames_Now}`, `{.Decommit}`, `{.Reclaimable}`, or `{.Pin}`.
-Commit_Flags :: bit_set[Commit_Flag;u64]
+Commit_Flags :: bit_set[Commit_Flag; u64]
 // The flags that `Memory_Commit` knows, as the word of its argument.
 COMMIT_FLAGS_KNOWN :: (u64(1) << u64(Commit_Flag.Decommit)) | (u64(1) << u64(Commit_Flag.Frames_Now)) | (u64(1) << u64(Commit_Flag.Reclaimable)) | (u64(1) << u64(Commit_Flag.Pin))
 
@@ -2850,9 +2858,9 @@ commit_flags_valid :: proc "contextless" (flags: Commit_Flags) -> bool {
 // A flag of `Memory_Map` and of `Memory_Protect`: the access that a mapping
 // gives. No flag is read only. A page is never writable and executable.
 Map_Flag :: enum u64 {
-	Write           = 0, // The pages can be written. Needs **Write** on the memory handle.
-	Execute         = 1, // The pages can be executed. Needs **Execute** on the memory handle. With `Write` in Memory_Map: guest memory, with `No_Access`.
-	No_Access       = 2, // Memory_Map: a mapping whose pages fault until Memory_Protect gives them access. Memory_Protect: no access.
+	Write     = 0, // The pages can be written. Needs **Write** on the memory handle.
+	Execute   = 1, // The pages can be executed. Needs **Execute** on the memory handle. With `Write` in Memory_Map: guest memory, with `No_Access`.
+	No_Access = 2, // Memory_Map: a mapping whose pages fault until Memory_Protect gives them access. Memory_Protect: no access.
 	Receive_Handles = 3, // Memory_Map: this process agrees to receive handles through this memory object (`Handle_Give`). Refused by `Memory_Protect`.
 	At_Address_Zero = 4, // Memory_Map: the mapping starts at the address 0, the guest physical address 0 of a guest. Refused by `Memory_Protect`.
 	// Memory_Map: the pages are write-combining: the processor gathers the writes and sends them to the
@@ -2865,7 +2873,7 @@ Map_Flag :: enum u64 {
 	Write_Combining = 5,
 }
 // The flags of one `Memory_Map` or `Memory_Protect`. Example: `{.Write}`.
-Map_Flags :: bit_set[Map_Flag;u64]
+Map_Flags :: bit_set[Map_Flag; u64]
 // The flags that `Memory_Map` knows, as the word of its argument.
 MAP_FLAGS_KNOWN :: u64(1) << u64(Map_Flag.Write) | u64(1) << u64(Map_Flag.Execute) | u64(1) << u64(Map_Flag.No_Access) | u64(1) << u64(Map_Flag.Receive_Handles) | u64(1) << u64(Map_Flag.At_Address_Zero) | u64(1) << u64(Map_Flag.Write_Combining)
 // The flags that `Memory_Protect` knows, as the word of its argument: protection bits only.
@@ -2897,7 +2905,7 @@ Process_Flag :: enum u64 {
 	// child process (src/md/features/recipes.md).
 	No_Clock = 0,
 }
-Process_Flags :: bit_set[Process_Flag;u64]
+Process_Flags :: bit_set[Process_Flag; u64]
 PROCESS_FLAGS_KNOWN :: u64(1) << u64(Process_Flag.No_Clock)
 
 // The largest code of `Machine_Stop`: the host receives one byte.
@@ -2958,8 +2966,8 @@ MESSAGE_CAPACITY :: 16
 // or a processor with no process, or out of the table, gives a report of
 // zeros.
 Inspect_Kind :: enum u64 {
-	None    = 0, // Refused: `Argument_Refused`.
-	System  = 1, // The `System_Report` of the machine. `index` is not read.
+	None      = 0, // Refused: `Argument_Refused`.
+	System    = 1, // The `System_Report` of the machine. `index` is not read.
 	Process   = 2, // The `Process_Report` of the process slot `index`.
 	Processor = 3, // The `Processor_Report` of the processor `index`, from 0.
 	Boot      = 4, // The `Boot_Report`. `index` is not read.
@@ -2970,7 +2978,7 @@ Inspect_Kind :: enum u64 {
 	// Each one has the serial of the process, so that a reader drops a
 	// sample of two processes in one slot.
 	Process_Mappings = 7, // Process_Mapping_Report of process slot `index`.
-	Threads          = 8, // Thread_Table_Report of process slot `index`.
+	Threads = 8, // Thread_Table_Report of process slot `index`.
 	// Stop_Report of process slot `index`: zero when it did not stop on a
 	// fault, or when the slot has no process. A frame of a stack trace comes
 	// from the stack of the process, and a corrupt chain of frame pointers
@@ -2980,13 +2988,13 @@ Inspect_Kind :: enum u64 {
 	// address of the fault only in the first page or in a module record
 	// (else 0). hidden_value_count counts what it took out. The holder of the
 	// process handle with Read still reads the whole report (Process_State).
-	Stop             = 9,
+	Stop = 9,
 	// Page_Report of the process that asks, for the address that it writes
 	// in the Page_Report: which of the 64 pages from it have a frame. Index
 	// must be 0: a page that gets a frame in another process is a fact that
 	// it can watch page by page (a side channel), so no slot but its own.
-	Pages            = 10,
-	Boot_Log         = 11, // The `Boot_Log_Report` of structured kernel boot entries. `index` is not read.
+	Pages    = 10,
+	Boot_Log = 11, // The `Boot_Log_Report` of structured kernel boot entries. `index` is not read.
 }
 
 // A fact about one mapping of a process, in `Process_Mapping.flags`.
@@ -3018,7 +3026,7 @@ Process_Mapping :: struct {
 	present:       u64, // The pages of this mapping that have a page frame, from the page table.
 	region_pages:  u64, // The pages of the memory object.
 	region_serial: u64, // The memory object: two mappings with one serial map one object.
-	flags:         bit_set[Process_Mapping_Flag;u32], // What the mapping and its memory object are.
+	flags:         bit_set[Process_Mapping_Flag; u32], // What the mapping and its memory object are.
 	references:    u32, // The handles and the mappings that name the memory object, in all processes.
 	committed:     u64, // The committed pages of the memory object: all its pages, unless it was made Uncommitted.
 	entries_4k:    u64, // Present 4 KiB page table entries in this mapping.
@@ -3049,20 +3057,20 @@ Process_Mapping_Report :: struct {
 Thread_Report :: struct {
 	// The machine number of the thread: the name of this thread among all the threads of the machine. A new
 	// thread never has the machine number of a thread that ended. `Thread_Control` takes it with the machine handle.
-	machine_number:   u64,
-	number:           u32, // The thread area of the thread in the process.
-	state:            Process_State, // Ready or Waiting (Stopped: it ended).
-	processor:        u32, // 1 + the processor that runs it now. 0: none.
-	home:             u32, // The processor of its run queue.
-	weight:           u32, // From 1 to `WEIGHT_FULL`.
-	request:          u32, // Microseconds.
-	words:            u32, // The words of the word wait that it is in. 0: no word.
-	queued:           u32, // 1: it is in the run queue of home.
-	virtual:          u64, // Its virtual time, in weighted cycles: the fair strategy and EEVDF.
+	machine_number: u64,
+	number:         u32, // The thread area of the thread in the process.
+	state:     Process_State, // Ready or Waiting (Stopped: it ended).
+	processor: u32, // 1 + the processor that runs it now. 0: none.
+	home:      u32, // The processor of its run queue.
+	weight:    u32, // From 1 to `WEIGHT_FULL`.
+	request:   u32, // Microseconds.
+	words:     u32, // The words of the word wait that it is in. 0: no word.
+	queued:    u32, // 1: it is in the run queue of home.
+	virtual:   u64, // Its virtual time, in weighted cycles: the fair strategy and EEVDF.
 	virtual_deadline: u64, // Its virtual deadline under EEVDF, in weighted cycles.
-	lag:              i64, // Its lag: under EEVDF the time that it is owed; under the fair strategy its distance to the queue clock while it waits.
-	run_time:         u64, // Milliseconds of processor time: the ticks in which it ran.
-	deadline:         u64, // The end of its wait, in milliseconds since the start. WAIT_FOREVER: none.
+	lag:      i64, // Its lag: under EEVDF the time that it is owed; under the fair strategy its distance to the queue clock while it waits.
+	run_time: u64, // Milliseconds of processor time: the ticks in which it ran.
+	deadline: u64, // The end of its wait, in milliseconds since the start. WAIT_FOREVER: none.
 }
 #assert(size_of(Thread_Report) == 80)
 
@@ -3099,9 +3107,9 @@ Page_Report :: struct {
 // The state of the whole machine: the memory, the slots, the counts of the
 // kernel and of its locks. `Inspect` with the kind `System` writes it.
 System_Report :: struct {
-	time:          u64, // Milliseconds since boot.
-	page_count:    u64, // Pages of memory that the kernel manages.
-	free_pages:    u64, // The free frames: in the frame table and in the frame caches of the processors.
+	time:       u64, // Milliseconds since boot.
+	page_count: u64, // Pages of memory that the kernel manages.
+	free_pages: u64, // The free frames: in the frame table and in the frame caches of the processors.
 	process_slots: u64, // The process slots in use.
 	region_count:  u64, // Memory objects in use.
 	entries:       u64, // Kernel entries since boot.
@@ -3109,14 +3117,14 @@ System_Report :: struct {
 	budget_pages:  u64, // The pages of all the budgets. free_pages - reserved_pages is always budget_pages, exactly: each page is free or paid.
 	// free_pages and reserved_pages alone are not values of one instant: the processors take frames from their
 	// caches while the kernel reads them; their difference is exact (docs/ARCHITECTURE.md, "The frame caches").
-	processors:    u64, // The processors that run threads.
+	processors:       u64, // The processors that run threads.
 	reserved_pages:   u64, // Pages that a budget paid for and that have no page frame yet: pages on first use.
 	first_use_faults: u64, // Page faults of processes after which the page was present.
-	locks:            [LOCK_KIND_CAPACITY]Lock_Count, // By Lock_Kind.
-	free_runs_2m:     u64, // Whole aligned free 2 MiB frame runs now (0 on wasm64p32).
-	free_runs_1g:     u64, // Whole aligned free 1 GiB frame runs now (0 on wasm64p32 or without pdpe1gb).
-	fallback_2m:      u64, // 2 MiB prefault commits that fell back to 4 KiB frames since boot.
-	fallback_1g:      u64, // 1 GiB prefault commits that fell back to 2 MiB or 4 KiB frames since boot.
+	locks:        [LOCK_KIND_CAPACITY]Lock_Count, // By Lock_Kind.
+	free_runs_2m: u64, // Whole aligned free 2 MiB frame runs now (0 on wasm64p32).
+	free_runs_1g: u64, // Whole aligned free 1 GiB frame runs now (0 on wasm64p32 or without pdpe1gb).
+	fallback_2m:  u64, // 2 MiB prefault commits that fell back to 4 KiB frames since boot.
+	fallback_1g:  u64, // 1 GiB prefault commits that fell back to 2 MiB or 4 KiB frames since boot.
 }
 
 // The locks of the kernel, by the data that each one protects
@@ -3142,13 +3150,13 @@ LOCK_KIND_CAPACITY :: 12
 LOCK_KIND_NAMES := [Lock_Kind]string {
 	.Control = "control",
 	.Process = "process",
-	.Origin  = "origin",
-	.Region  = "region",
-	.Frame   = "frame",
-	.Cache   = "cache",
-	.Log     = "log",
-	.Wait    = "wait",
-	.Run     = "run",
+	.Origin = "origin",
+	.Region = "region",
+	.Frame = "frame",
+	.Cache = "cache",
+	.Log = "log",
+	.Wait = "wait",
+	.Run = "run",
 }
 
 // What the kernel counts for one kind of lock, on all the processors.
@@ -3173,7 +3181,7 @@ Processor_Report :: struct {
 	moves:       u64, // Threads that the processor took from the queue of another processor.
 	pick_cycles: u64, // Cycles of the cycle counter in all the picks.
 	interrupt_preemptions: u64, // Wake preemptions by an interrupt from another processor.
-	preempt_cycles: u64, // Their cycles in the kernel: from the handler of the interrupt to the next thread.
+	preempt_cycles:        u64, // Their cycles in the kernel: from the handler of the interrupt to the next thread.
 	// The frame cache of the processor: a stack of free page frames.
 	cache_frames:        u64, // The frames on the stack now.
 	cache_batches_taken: u64, // Batches that the stack took from the frame table.
@@ -3294,20 +3302,20 @@ Log_Head :: struct {
 // Example: the line `[console] started` on the serial port is one record
 // with `name = "console"`, `level = .Info`, `text_count = 7`.
 Log_Record :: struct {
-	sequence:       u64, // The number of the record in the whole log, from 0.
-	time:           u64, // Microseconds since the start of the machine.
-	process:        u16, // The process slot. 0: the kernel.
-	thread:         u8, // The number of the thread in its process: its thread area. 0 for a record of the kernel, whose process is 0.
-	level:          Log_Level, // The level that the writer gave.
-	more:           u8, // 1: the text continues in the next record.
-	text_count:     u8, // The bytes of `text` in use, at most `LOG_TEXT_CAPACITY`. 0 for a fact.
-	run_count:      u8, // The value runs of the text: runs[:run_count]. 0 for a fact.
-	form:           u8, // The byte of a `Log_Record_Form` (`log_record_form`): what the bytes after the name hold. 0: a text.
+	sequence:   u64, // The number of the record in the whole log, from 0.
+	time:       u64, // Microseconds since the start of the machine.
+	process:    u16, // The process slot. 0: the kernel.
+	thread:     u8, // The number of the thread in its process: its thread area. 0 for a record of the kernel, whose process is 0.
+	level:      Log_Level, // The level that the writer gave.
+	more:       u8, // 1: the text continues in the next record.
+	text_count: u8, // The bytes of `text` in use, at most `LOG_TEXT_CAPACITY`. 0 for a fact.
+	run_count:  u8, // The value runs of the text: runs[:run_count]. 0 for a fact.
+	form:       u8, // The byte of a `Log_Record_Form` (`log_record_form`): what the bytes after the name hold. 0: a text.
 	process_serial: u32, // The process serial: it changes for each new process in the slot. 0: the kernel.
 	own_number:     u32, // The number of the record among the records of its process, from 0 at its start; it starts again from 0 after 2^32 records. 0 for the kernel.
-	name:           [PROCESS_NAME_BYTES_MOST + 1]u8, // The name of the process, or "kernel".
-	runs:           [LOG_RUN_CAPACITY]value_kinds.Value_Run, // In order, inside text[:text_count]. A fact: the first bytes of its `Log_Fact`.
-	text:           [LOG_TEXT_CAPACITY]u8, // The text, UTF-8, `text_count` bytes. A fact: the rest of its `Log_Fact`.
+	name: [PROCESS_NAME_BYTES_MOST + 1]u8, // The name of the process, or "kernel".
+	runs: [LOG_RUN_CAPACITY]value_kinds.Value_Run, // In order, inside text[:text_count]. A fact: the first bytes of its `Log_Fact`.
+	text: [LOG_TEXT_CAPACITY]u8, // The text, UTF-8, `text_count` bytes. A fact: the rest of its `Log_Fact`.
 }
 
 #assert(size_of(Log_Record) == 256)
@@ -3428,7 +3436,7 @@ Mapping_Flag :: enum u64 {
 Mapping_Run :: struct {
 	start:      u64, // The address of the first page.
 	page_count: u64, // Pages of 4096 bytes.
-	flags:      bit_set[Mapping_Flag;u64], // The protection of the run.
+	flags:      bit_set[Mapping_Flag; u64], // The protection of the run.
 }
 
 // The runs that a `Mapping_Report` holds. A table with more runs gives the
@@ -3443,10 +3451,10 @@ MAPPING_RUN_CAPACITY :: 96
 // has its guard pages: the report comes from the table that the processor
 // uses, not from the records of the kernel.
 Mapping_Report :: struct {
-	run_count:           u64, // The runs of the table. `runs` has the first ones.
-	runs:                [MAPPING_RUN_CAPACITY]Mapping_Run, // By address.
-	pages:               u64, // The pages of all the runs.
-	write_pages:         u64, // The pages that can be written.
+	run_count:   u64, // The runs of the table. `runs` has the first ones.
+	runs:        [MAPPING_RUN_CAPACITY]Mapping_Run, // By address.
+	pages:       u64, // The pages of all the runs.
+	write_pages: u64, // The pages that can be written.
 	execute_pages:       u64, // The pages that can be executed.
 	write_execute_pages: u64, // Always 0: no page is both.
 	guard_pages:         u64, // Kernel half: the pages around the kernel stacks that have no memory.
@@ -3493,7 +3501,7 @@ boot_range_add :: proc "contextless" (report: ^Boot_Report, start, page_count, k
 	if report.range_count != 0 && report.range_count <= BOOT_RANGE_CAPACITY {
 		last := &report.ranges[report.range_count - 1]
 		last_end_fits := last.page_count <= (max(u64) - last.start) / 4096
-		pages_fit := page_count <= (max(u64) - last.start) / 4096 - last.page_count
+		pages_fit     := page_count <= (max(u64) - last.start) / 4096 - last.page_count
 		if last_end_fits && pages_fit && last.kind == kind && last.start + last.page_count * 4096 == start {
 			last.page_count += page_count
 			return
@@ -3511,36 +3519,36 @@ boot_range_add :: proc "contextless" (report: ^Boot_Report, start, page_count, k
 // `Boot` writes it. The kernel keeps it from the boot record; nothing in it
 // changes after the start, but `time`.
 Boot_Report :: struct {
-	time:                   u64, // Now: microseconds since the machine started.
-	stage_count:            u64, // The stages in `stages`.
-	stages:                 [BOOT_STAGE_CAPACITY]Boot_Stage, // In the order of their start; `stage_count` of them are used.
-	range_count:            u64, // The runs in `ranges`.
-	ranges:                 [BOOT_RANGE_CAPACITY]Boot_Range, // By address. Neighbours of one kind are one range.
-	firmware_ranges:        u64, // The ranges that the firmware gave.
-	firmware_vendor:        [32]u8, // The name of the firmware vendor, as ASCII; zero bytes after it.
-	firmware_revision:      u64, // The revision of the firmware, as the firmware gives it.
-	framebuffer_address:    u64, // The physical address of the framebuffer. 0: no framebuffer.
-	framebuffer_width:      u64, // Pixels.
-	framebuffer_height:     u64, // Pixels.
-	framebuffer_line:       u64, // Pixels from one line to the next.
-	framebuffer_format:     u64, // A boot_info.Pixel_Format.
-	kernel_size:            u64, // Bytes of the kernel in memory.
-	kernel_file_size:       u64, // Bytes of the file of the kernel.
-	boot_image_size:        u64, // Bytes of the boot image.
-	direct_map_size:        u64, // Bytes of physical memory that the direct map of the kernel covers.
-	acpi_root:              u64, // The physical address of the root table of ACPI. 0: none.
-	cycle_frequency:        u64, // Cycles of the cycle counter per second.
-	timer_frequency:        u64, // Counts of the timer of a processor per second.
-	trust:                  info.Boot_Trust, // The trust record of the boot program, as it wrote it.
+	time:        u64, // Now: microseconds since the machine started.
+	stage_count: u64, // The stages in `stages`.
+	stages:      [BOOT_STAGE_CAPACITY]Boot_Stage, // In the order of their start; `stage_count` of them are used.
+	range_count: u64, // The runs in `ranges`.
+	ranges:      [BOOT_RANGE_CAPACITY]Boot_Range, // By address. Neighbours of one kind are one range.
+	firmware_ranges:     u64, // The ranges that the firmware gave.
+	firmware_vendor:     [32]u8, // The name of the firmware vendor, as ASCII; zero bytes after it.
+	firmware_revision:   u64, // The revision of the firmware, as the firmware gives it.
+	framebuffer_address: u64, // The physical address of the framebuffer. 0: no framebuffer.
+	framebuffer_width:   u64, // Pixels.
+	framebuffer_height:  u64, // Pixels.
+	framebuffer_line:    u64, // Pixels from one line to the next.
+	framebuffer_format:  u64, // A boot_info.Pixel_Format.
+	kernel_size:         u64, // Bytes of the kernel in memory.
+	kernel_file_size:    u64, // Bytes of the file of the kernel.
+	boot_image_size:     u64, // Bytes of the boot image.
+	direct_map_size:     u64, // Bytes of physical memory that the direct map of the kernel covers.
+	acpi_root:       u64, // The physical address of the root table of ACPI. 0: none.
+	cycle_frequency: u64, // Cycles of the cycle counter per second.
+	timer_frequency: u64, // Counts of the timer of a processor per second.
+	trust: info.Boot_Trust, // The trust record of the boot program, as it wrote it.
 	// The remapping units of the IOMMU that translate the accesses of the devices. 0: no IOMMU in use, and
 	// each device reaches all memory. Whether one device has a domain and device windows is the second
 	// result of `Device_Create` of its registers (`Device_Memory_Facts`).
-	iommu_unit_count:       u64,
+	iommu_unit_count: u64,
 	// The words of the start request of the boot program, as it wrote them: a
 	// boot_info.Start_Request and a boot_info.Start_Request_Source, which the root
 	// service reads through boot_info.start_request_of_words.
-	start_request:          u64,
-	start_request_source:   u64,
+	start_request:        u64,
+	start_request_source: u64,
 }
 
 // The state of one process slot: its state, its name, its counts and what
@@ -3548,21 +3556,21 @@ Boot_Report :: struct {
 // developer tools list the processes with it. A slot with no process gives
 // zeros.
 Process_Report :: struct {
-	state:          Process_State, // `None` for a slot with no process.
+	state: Process_State, // `None` for a slot with no process.
 	// The word of its `Stop_Cause`: 0 while the process runs. A record of the kernel holds the word, which a
 	// reader takes through `stop_cause_of_word`.
-	stop_cause:     u32,
+	stop_cause: u32,
 	// The word of its `Stop_Outcome`: 0 while the process runs, and for each cause but `Itself`. A reader
 	// takes it through `stop_outcome_of_word`.
-	stop_outcome:   u32,
-	name:           [PROCESS_NAME_BYTES_MOST + 1]u8, // The name that `Process_Create` gave; zero bytes after it.
-	mapped_pages:   u64, // The pages of all its mappings.
-	handle_count:   u64, // The handles currently in its handle table.
-	run_time:       u64, // Milliseconds of processor time.
-	entries:        u64, // Its kernel entries since its start.
-	thread_count:   u64, // Its threads that did not end.
-	start_time:     u64, // Microseconds since the machine started.
-	budget:         Budget_Amounts, // What the budget that pays for the process still holds.
+	stop_outcome: u32,
+	name:         [PROCESS_NAME_BYTES_MOST + 1]u8, // The name that `Process_Create` gave; zero bytes after it.
+	mapped_pages: u64, // The pages of all its mappings.
+	handle_count: u64, // The handles currently in its handle table.
+	run_time:     u64, // Milliseconds of processor time.
+	entries:      u64, // Its kernel entries since its start.
+	thread_count: u64, // Its threads that did not end.
+	start_time:   u64, // Microseconds since the machine started.
+	budget:       Budget_Amounts, // What the budget that pays for the process still holds.
 	present_pages:  u64, // The mapped pages that have a page frame.
 	process_serial: u64, // A number that changes for each new process in the slot: two reports with the same serial are of one process.
 	handles_peak:   u64, // Largest count of handles held at once since this process was created.
@@ -3572,8 +3580,8 @@ Process_Report :: struct {
 	// since that budget was created.
 	budget_peak_pages: u64,
 	// Kernel parent lineage recorded at Process_Create (0, 0 for root).
-	parent_slot:       u32,
-	parent_serial:     u64,
+	parent_slot:   u32,
+	parent_serial: u64,
 }
 
 // The context: the one record that a process receives when it starts, in
@@ -3635,7 +3643,7 @@ CONTEXT_VALUES :: 24
 Context :: struct {
 	handles: [CONTEXT_HANDLES]Handle, // The granted handles. The role of each index below 14 is fixed by who starts the process,
 	// from 14 by the system.
-	values:  [CONTEXT_VALUES]u64, // Numbers that the starter gives: sizes, addresses, flags. The role of each index is fixed by who starts the process, from 16 by the system.
+	values: [CONTEXT_VALUES]u64, // Numbers that the starter gives: sizes, addresses, flags. The role of each index is fixed by who starts the process, from 16 by the system.
 }
 
 // The roles of the handles that the system fixes for each process. A
@@ -3682,10 +3690,10 @@ Seed_Strength :: enum u8 {
 // The words of each strength, for a window, the log and a sentence.
 @(rodata)
 seed_strength_names := [Seed_Strength]string {
-	.None      = "none",
-	.Weak      = "weak (the cycle counter only)",
+	.None = "none",
+	.Weak = "weak (the cycle counter only)",
 	.Processor = "processor (rdrand)",
-	.Entropy   = "entropy (rdseed)",
+	.Entropy = "entropy (rdseed)",
 }
 
 // seed_strength_of_word reads the word of a strength. A word that names no
@@ -3697,6 +3705,7 @@ seed_strength_of_word :: proc "contextless" (word: u64) -> (strength: Seed_Stren
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 // The value 17: the pass that the process `settings` runs with no window,

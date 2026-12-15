@@ -35,8 +35,8 @@ Wrong_Read_Record :: struct {
 	wanted_kind_word: u64,
 	wanted_serial:    u64,
 	kind_word:        u64,
-	serial:           u64,
-	stream:           value_kinds.Text_View,
+	serial: u64,
+	stream: value_kinds.Text_View,
 }
 
 // The ring of held was not full with the server waiting on it.
@@ -74,10 +74,10 @@ Phase_Two_Read :: struct {}
 // counts of the test.
 @(log_fact = "requests_reader: WRONG: the counts of the server in the ring of held: written {written}, discarded {discarded}, refused {refused}, held {held}, past their gap {rings_past_gap}; wanted {wanted_written}, 0, 0, {wanted_held} and 0")
 Wrong_Counts :: struct {
-	written:        u64,
-	discarded:      u64,
-	refused:        u64,
-	held:           u64,
+	written:   u64,
+	discarded: u64,
+	refused:   u64,
+	held:      u64,
 	rings_past_gap: u64,
 	wanted_written: u64,
 	wanted_held:    u64,

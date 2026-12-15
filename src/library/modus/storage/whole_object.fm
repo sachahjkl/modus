@@ -43,8 +43,9 @@ read_whole :: proc "contextless" (client: ^Client, place: Place, name: string, r
 	if !room_ok || len(whole) < int(object_size) {
 		return nil, .Too_Long, .Ok
 	}
-	whole = whole[:object_size]
+	whole   = whole[:object_size]
 	offset := 0
+
 	for offset < len(whole) {
 		part, part_status := read_range(client, place, name, u64(offset), whole[offset:][:min(WHOLE_PIECE_BYTES, len(whole) - offset)], error)
 		if part_status != .Ok {
@@ -56,6 +57,7 @@ read_whole :: proc "contextless" (client: ^Client, place: Place, name: string, r
 		}
 		offset += len(part)
 	}
+
 	return whole, .Read, .Ok
 }
 
@@ -70,12 +72,14 @@ write_whole :: proc "contextless" (client: ^Client, place: Place, name: string, 
 	if status = set_size(client, place, name, u64(len(bytes)), error); status != .Ok {
 		return -1, status
 	}
+
 	for offset := 0; offset < len(bytes); offset += WHOLE_PIECE_BYTES {
 		written, range_status := write_range(client, place, name, u64(offset), bytes[offset:min(offset + WHOLE_PIECE_BYTES, len(bytes))], error)
 		if range_status != .Ok || written < 0 {
 			return -1, range_status
 		}
 	}
+
 	measure: Commit_Measure
 	measure, status = commit(client, place, name, error)
 	return measure.generation, status

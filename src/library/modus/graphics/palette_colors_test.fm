@@ -14,7 +14,7 @@ GRAPHIC_CONTRAST_LEAST :: 3.0
 // expect_contrast checks that one pair of colors keeps a contrast, and names
 // the pair in its message.
 expect_contrast :: proc(t: ^testing.T, of: Appearance, what: string, text, surface: Color, least: f64) {
-	_ = of
+	_      = of
 	ratio := value_contrast_ratio(text, surface)
 	testing.expect(t, ratio >= least, what)
 }
@@ -33,18 +33,21 @@ palette_colors_keep_their_contrast :: proc(t: ^testing.T) {
 		// The input band: the typed part is the strong text on the track,
 		// and each class of code keeps its contrast there too.
 		expect_contrast(t, of, "the typed part on the input band", tokens.text_strong, tokens.track, TEXT_CONTRAST_LEAST)
+
 		for class in Code_Class {
 			if class != .None {
 				expect_contrast(t, of, "a class of code on the input band", code_class_color(class, of), tokens.track, TEXT_CONTRAST_LEAST)
 			}
 		}
+
 		// The placeholder of the input band is dim, at twice the size of the
 		// font: a large text.
 		expect_contrast(t, of, "the placeholder on the input band", tokens.dim, tokens.track, LARGE_TEXT_CONTRAST_LEAST)
+
 		// The rows, the headings of the groups, the detail line and the
 		// footer are on the surface of a card: the name in the text color,
 		// the words at the right and the sentences in the dim color.
-		for surface in ([2]Color{tokens.card_top, tokens.card_bottom}) {
+		for surface in ([2]Color { tokens.card_top, tokens.card_bottom }) {
 			expect_contrast(t, of, "a name on the card", tokens.text, surface, TEXT_CONTRAST_LEAST)
 			expect_contrast(t, of, "a dim text on the card", tokens.dim, surface, TEXT_CONTRAST_LEAST)
 		}
@@ -61,7 +64,7 @@ palette_colors_keep_their_contrast :: proc(t: ^testing.T) {
 palette_icon_colors_keep_their_contrast :: proc(t: ^testing.T) {
 	for of in Appearance {
 		tokens := color_tokens_of(of)
-		icon_colors := Color .[
+		icon_colors := Color.[
 			value_kind_color(.Module, of), // A module whose process has a window, an export.
 			value_kind_color(.Command, of), // A command.
 			value_kind_color(.Grant, of), // A grant, as a candidate of a field.
@@ -70,17 +73,20 @@ palette_icon_colors_keep_their_contrast :: proc(t: ^testing.T) {
 			tokens.dim, // The quiet state of each of them.
 			tokens.stop_process_pointer_over, // An entry that destroys.
 		]
-		for surface in ([2]Color{tokens.card_top, tokens.card_bottom}) {
+
+		for surface in ([2]Color { tokens.card_top, tokens.card_bottom }) {
 			for color in icon_colors {
 				expect_contrast(t, of, "an icon on the card", color, surface, GRAPHIC_CONTRAST_LEAST)
 			}
 		}
+
 		expect_contrast(t, of, "a white icon on the chosen row", COLOR_WHITE, tokens.chosen, GRAPHIC_CONTRAST_LEAST)
 		expect_contrast(t, of, "a white icon on the row that asks", COLOR_WHITE, tokens.stop_process, GRAPHIC_CONTRAST_LEAST)
 		// Why each icon of a chosen row is white: the color of a module is
 		// under the bound on the chosen blue.
 		testing.expect(t, value_contrast_ratio(value_kind_color(.Module, of), tokens.chosen) < GRAPHIC_CONTRAST_LEAST)
 	}
+
 	// Why the icon of an entry that destroys is not in the deep red: that
 	// pair is under the bound on a card of the dark appearance.
 	testing.expect(t, value_contrast_ratio(DARK_STOP_PROCESS, DARK_CARD_TOP) < GRAPHIC_CONTRAST_LEAST)

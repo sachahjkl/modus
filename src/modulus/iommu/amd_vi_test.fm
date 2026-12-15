@@ -26,7 +26,7 @@ ivrs_unit_add :: proc(builder: ^Ivrs_Builder, kind: u8, requester: u16, base: u6
 	store_16(builder.bytes[:], start + 4, requester)
 	store_64(builder.bytes[:], start + 8, base)
 	store_16(builder.bytes[:], start + 16, segment)
-	builder.length += kind == AMD_BLOCK_UNIT_FIRST_FORM ? AMD_BLOCK_UNIT_FIRST_FORM_HEADER : AMD_BLOCK_UNIT_HEADER
+	builder.length += kind == AMD_BLOCK_UNIT_FIRST_FORM ?AMD_BLOCK_UNIT_FIRST_FORM_HEADER: AMD_BLOCK_UNIT_HEADER
 	ivrs_block_end(builder, start)
 	return start
 }
@@ -50,7 +50,7 @@ ivrs_entry_add :: proc(builder: ^Ivrs_Builder, block: int, kind: u8, requester: 
 @(private = "file")
 ivrs_reserved_add :: proc(builder: ^Ivrs_Builder, kind: u8, requester: u16, start_address, size: u64, last_requester: u16 = 0, flags: u8 = 0) {
 	start := builder.length
-	builder.bytes[start] = kind
+	builder.bytes[start]     = kind
 	builder.bytes[start + 1] = flags
 	store_16(builder.bytes[:], start + 4, requester)
 	store_16(builder.bytes[:], start + 6, last_requester)
@@ -73,6 +73,7 @@ ivrs_table :: proc(builder: ^Ivrs_Builder) -> []u8 {
 @(private = "file")
 ivrs_entries_of_qemu :: proc(builder: ^Ivrs_Builder, block: int) {
 	functions := u16.[requester(0, 0, 0), requester(0, 1, 0), requester(0, 2, 0), requester(0, 0x10, 0), requester(0, 0x12, 0), requester(0, 0x1C, 0), requester(0, 0x1F, 0), requester(0, 0x1F, 2), requester(0, 0x1F, 3)]
+
 	for function in functions {
 		ivrs_entry_add(builder, block, AMD_ENTRY_SELECT, function)
 		if function == requester(0, 0x1C, 0) {
@@ -80,6 +81,7 @@ ivrs_entries_of_qemu :: proc(builder: ^Ivrs_Builder, block: int) {
 			ivrs_entry_add(builder, block, AMD_ENTRY_RANGE_END, requester(1, 31, 7))
 		}
 	}
+
 	ivrs_entry_add(builder, block, AMD_ENTRY_SPECIAL, 0, requester(0, 0x14, 0), AMD_SPECIAL_VARIETY_INTERRUPT_CONTROLLER)
 }
 
@@ -99,20 +101,24 @@ the_table_of_qemu :: proc(t: ^testing.T) {
 	testing.expect_value(t, ivrs.units[0].requester, requester(0, 2, 0))
 	testing.expect(t, ivrs.names_interrupt_controller)
 	testing.expect_value(t, ivrs.reserved_range_count, u32(0))
-	testing.expect_value(t, ivrs.ranges[0], Requester_Range{first = requester(0, 0, 0), last = requester(0, 0, 0)})
-	testing.expect_value(t, ivrs.ranges[1], Requester_Range{first = requester(0, 1, 0), last = requester(0, 1, 0)})
+	testing.expect_value(t, ivrs.ranges[0], Requester_Range {first = requester(0, 0, 0), last = requester(0, 0, 0)})
+	testing.expect_value(t, ivrs.ranges[1], Requester_Range {first = requester(0, 1, 0), last = requester(0, 1, 0)})
 	covered := u16.[requester(0, 0x10, 0), requester(0, 0x12, 0), requester(1, 0, 0), requester(1, 31, 7), requester(0, 0x1F, 3)]
+
 	for identifier in covered {
 		unit, is_covered, aliased := amd_unit_of(&ivrs, identifier)
 		testing.expect(t, is_covered)
 		testing.expect(t, !aliased)
 		testing.expect_value(t, unit, u32(0))
 	}
+
 	not_covered := u16.[requester(2, 0, 0), requester(0, 0x11, 0)]
+
 	for identifier in not_covered {
 		_, is_covered, _ := amd_unit_of(&ivrs, identifier)
 		testing.expect(t, !is_covered)
 	}
+
 	_, ioapic_covered, _ := amd_unit_of(&ivrs, requester(0, 0x14, 0))
 	testing.expect(t, ioapic_covered)
 	testing.expect_value(t, ivrs.units[0].capability_offset, u16(0))
@@ -123,13 +129,15 @@ adjacent_entries_are_one_range :: proc(t: ^testing.T) {
 	builder: Ivrs_Builder
 	ivrs_builder_start(&builder)
 	block := ivrs_unit_add(&builder, AMD_BLOCK_UNIT_SECOND_FORM, requester(0, 0, 2), 0xFED8_0000)
-	for function in u32(0) ..< 8 {
+
+	for function in u32(0)..<8 {
 		ivrs_entry_add(&builder, block, AMD_ENTRY_SELECT, requester(0, 3, function))
 	}
+
 	ivrs, problem := ivrs_read(ivrs_table(&builder))
 	testing.expect_value(t, problem, Ivrs_Problem.None)
 	testing.expect_value(t, ivrs.range_count, u32(1))
-	testing.expect_value(t, ivrs.ranges[0], Requester_Range{first = requester(0, 3, 0), last = requester(0, 3, 7)})
+	testing.expect_value(t, ivrs.ranges[0], Requester_Range {first = requester(0, 3, 0), last = requester(0, 3, 7)})
 }
 
 @(private = "file")
@@ -159,16 +167,20 @@ two_units_and_an_alias :: proc(t: ^testing.T) {
 	testing.expect(t, covered && aliased)
 	testing.expect_value(t, unit, u32(1))
 	aliased_requesters := u16.[requester(0x40, 8, 0), requester(0x43, 0, 0), requester(0x43, 0, 1)]
+
 	for identifier in aliased_requesters {
 		_, covered, aliased = amd_unit_of(&ivrs, identifier)
 		testing.expect(t, covered && aliased)
 	}
+
 	target_settings: u8
+
 	for item in ivrs.ranges[:ivrs.range_count] {
 		if item.first == requester(0x40, 8, 0) {
 			target_settings = item.settings
 		}
 	}
+
 	testing.expect_value(t, target_settings, u8(0xD7))
 	testing.expect(t, amd_alias_agrees(&ivrs, requester(0x42, 4, 0), requester(0x40, 8, 0)))
 	testing.expect(t, amd_alias_agrees(&ivrs, requester(0x40, 8, 0), requester(0x40, 8, 0)))
@@ -189,14 +201,16 @@ the_alias_of_a_conventional_bridge_of_qemu :: proc(t: ^testing.T) {
 	ivrs_entry_add(&builder, block, AMD_ENTRY_RANGE_END, requester(1, 31, 7))
 	ivrs, problem := ivrs_read(ivrs_table(&builder))
 	testing.expect_value(t, problem, Ivrs_Problem.None)
-	bridge := requester(0, 0x1C, 0)
+	bridge  := requester(0, 0x1C, 0)
 	members := u16.[requester(1, 0, 0), requester(1, 1, 0)]
+
 	for member in members {
 		_, covered, aliased := amd_unit_of(&ivrs, member)
 		testing.expect(t, covered && aliased)
 		testing.expect(t, amd_alias_agrees(&ivrs, member, bridge))
 		testing.expect(t, !amd_alias_agrees(&ivrs, member, requester(1, 0, 0)))
 	}
+
 	_, covered, aliased := amd_unit_of(&ivrs, bridge)
 	testing.expect(t, covered && aliased)
 	testing.expect(t, amd_alias_agrees(&ivrs, bridge, bridge))
@@ -231,11 +245,12 @@ an_alias_from_outside_the_bridge_is_refused :: proc(t: ^testing.T) {
 
 @(private = "file")
 two_units_that_name_one_device :: proc(t: ^testing.T) {
-	orders := [2]bool{true, false}
+	orders := [2]bool {true, false}
+
 	for every_device_first in orders {
 		builder: Ivrs_Builder
 		ivrs_builder_start(&builder)
-		first := ivrs_unit_add(&builder, AMD_BLOCK_UNIT_SECOND_FORM, requester(0, 0, 2), 0xFEB8_0000)
+		first  := ivrs_unit_add(&builder, AMD_BLOCK_UNIT_SECOND_FORM, requester(0, 0, 2), 0xFEB8_0000)
 		second := 0
 		if every_device_first {
 			ivrs_entry_add(&builder, first, AMD_ENTRY_EVERY_DEVICE, 0)
@@ -292,12 +307,12 @@ reserved_memory_ranges :: proc(t: ^testing.T) {
 	ivrs, problem := ivrs_read(ivrs_table(&builder))
 	testing.expect_value(t, problem, Ivrs_Problem.None)
 	testing.expect_value(t, ivrs.reserved_range_count, u32(3))
-	testing.expect_value(t, ivrs.reserved_ranges[0], Reserved_Range{start = 0x7D00_0000, end = 0x7D10_0000})
-	testing.expect_value(t, ivrs.reserved_scopes[0], Amd_Reserved_Scope{kind = .One_Device, requester_first = requester(0, 0x14, 0), requester_last = requester(0, 0x14, 0), flags = 0x06})
-	testing.expect_value(t, ivrs.reserved_ranges[1], Reserved_Range{start = 0x7E00_0000, end = 0x7E02_0000})
-	testing.expect_value(t, ivrs.reserved_scopes[1], Amd_Reserved_Scope{kind = .Every_Device, requester_first = 0, requester_last = max(u16), flags = 0x01})
-	testing.expect_value(t, ivrs.reserved_ranges[2], Reserved_Range{start = 0x7E01_0000, end = 0x7E04_0000})
-	testing.expect_value(t, ivrs.reserved_scopes[2], Amd_Reserved_Scope{kind = .Device_Range, requester_first = requester(1, 0, 0), requester_last = requester(1, 31, 7), flags = 0x06})
+	testing.expect_value(t, ivrs.reserved_ranges[0], Reserved_Range {start = 0x7D00_0000, end = 0x7D10_0000})
+	testing.expect_value(t, ivrs.reserved_scopes[0], Amd_Reserved_Scope {kind = .One_Device, requester_first = requester(0, 0x14, 0), requester_last = requester(0, 0x14, 0), flags = 0x06})
+	testing.expect_value(t, ivrs.reserved_ranges[1], Reserved_Range {start = 0x7E00_0000, end = 0x7E02_0000})
+	testing.expect_value(t, ivrs.reserved_scopes[1], Amd_Reserved_Scope {kind = .Every_Device, requester_first = 0, requester_last = max(u16), flags = 0x01})
+	testing.expect_value(t, ivrs.reserved_ranges[2], Reserved_Range {start = 0x7E01_0000, end = 0x7E04_0000})
+	testing.expect_value(t, ivrs.reserved_scopes[2], Amd_Reserved_Scope {kind = .Device_Range, requester_first = requester(1, 0, 0), requester_last = requester(1, 31, 7), flags = 0x06})
 
 	testing.expect(t, amd_reserved_range_applies(&ivrs, 0, requester(0, 0x14, 0)))
 	testing.expect(t, !amd_reserved_range_applies(&ivrs, 0, requester(0, 0x15, 0)))
@@ -334,6 +349,7 @@ reserved_memory_ranges :: proc(t: ^testing.T) {
 		{AMD_BLOCK_RESERVED_EVERY_DEVICE, 0x7D00_0000, 0x800},
 		{AMD_BLOCK_RESERVED_DEVICE_RANGE, 0x7D00_0000, max(u64) - 0xFFF},
 	]
+
 	for item in broken_cases {
 		broken: Ivrs_Builder
 		ivrs_builder_start(&broken)
@@ -348,9 +364,11 @@ reserved_memory_ranges :: proc(t: ^testing.T) {
 	ivrs_builder_start(&too_many)
 	many_block := ivrs_unit_add(&too_many, AMD_BLOCK_UNIT_SECOND_FORM, requester(0, 0, 2), 0xFED8_0000)
 	ivrs_entry_add(&too_many, many_block, AMD_ENTRY_EVERY_DEVICE, 0)
-	for index in 0 ..= RESERVED_RANGE_CAPACITY {
+
+	for index in 0..=RESERVED_RANGE_CAPACITY {
 		ivrs_reserved_add(&too_many, AMD_BLOCK_RESERVED_EVERY_DEVICE, 0, 0x7000_0000 + u64(index) * 0x1_0000, 0x1000)
 	}
+
 	_, problem = ivrs_read(ivrs_table(&too_many))
 	testing.expect_value(t, problem, Ivrs_Problem.Too_Many_Ranges)
 }
@@ -375,9 +393,11 @@ tables_that_the_kernel_refuses :: proc(t: ^testing.T) {
 
 	many: Ivrs_Builder
 	ivrs_builder_start(&many)
-	for index in 0 ..< UNIT_CAPACITY + 1 {
+
+	for index in 0..<UNIT_CAPACITY + 1 {
 		ivrs_unit_add(&many, AMD_BLOCK_UNIT_SECOND_FORM, u16(index), 0xFED8_0000 + u64(index) * 0x8_0000)
 	}
+
 	_, problem = ivrs_read(ivrs_table(&many))
 	testing.expect_value(t, problem, Ivrs_Problem.Too_Many_Units)
 
@@ -412,9 +432,11 @@ tables_that_the_kernel_refuses :: proc(t: ^testing.T) {
 	full: Ivrs_Builder
 	ivrs_builder_start(&full)
 	full_block := ivrs_unit_add(&full, AMD_BLOCK_UNIT_SECOND_FORM, 0, 0xFED8_0000)
-	for index in 0 ..< AMD_REQUESTER_RANGE_CAPACITY + 1 {
+
+	for index in 0..<AMD_REQUESTER_RANGE_CAPACITY + 1 {
 		ivrs_entry_add(&full, full_block, AMD_ENTRY_SELECT, u16(index * 2))
 	}
+
 	_, problem = ivrs_read(ivrs_table(&full))
 	testing.expect_value(t, problem, Ivrs_Problem.Too_Many_Device_Entries)
 }
@@ -492,7 +514,7 @@ the_commands :: proc(t: ^testing.T) {
 
 	table := amd_command_interrupt_table(requester(0, 0x11, 0))
 	testing.expect_value(t, table[0], (AMD_COMMAND_INVALIDATE_INTERRUPT_TABLE << 60) | 0x88)
-	testing.expect_value(t, amd_command_all(), [2]u64{AMD_COMMAND_INVALIDATE_ALL << 60, 0})
+	testing.expect_value(t, amd_command_all(), [2]u64 {AMD_COMMAND_INVALIDATE_ALL << 60, 0})
 
 	testing.expect_value(t, amd_ring_register(0x0020_0000), u64(0x0020_0000) | (u64(8) << 56))
 	testing.expect_value(t, amd_device_table_register(0x0040_0000, 512), u64(0x0040_0000) | 511)
@@ -502,7 +524,7 @@ the_commands :: proc(t: ^testing.T) {
 
 @(private = "file")
 the_records_of_the_event_log :: proc(t: ^testing.T) {
-	low := (u64(AMD_EVENT_PAGE_FAULT) << 60) | (u64(0x0A) << 48) | u64(requester(0, 0x11, 0))
+	low   := (u64(AMD_EVENT_PAGE_FAULT) << 60) | (u64(0x0A) << 48) | u64(requester(0, 0x11, 0))
 	event := amd_event_read(low, 0x3F2A_5123)
 	testing.expect_value(t, event.kind, u8(AMD_EVENT_PAGE_FAULT))
 	testing.expect_value(t, event.requester, requester(0, 0x11, 0))
@@ -534,16 +556,16 @@ the_interrupt_entry :: proc(t: ^testing.T) {
 @(private = "file")
 the_message_interrupt_of_a_unit :: proc(t: ^testing.T) {
 	configuration: [bridge_requester.CONFIGURATION_WORDS]u32
-	configuration[1] = bridge_requester.STATUS_CAPABILITIES
+	configuration[1]        = bridge_requester.STATUS_CAPABILITIES
 	configuration[0x34 / 4] = 0x40
 	configuration[0x40 / 4] = 0x0F | (0x54 << 8)
 	configuration[0x54 / 4] = CAPABILITY_MESSAGE | (u32(MESSAGE_CONTROL_64_BITS) << 16)
 	testing.expect_value(t, capability_offset(&configuration, CAPABILITY_MESSAGE), u32(0x54))
 	testing.expect_value(t, capability_offset(&configuration, 0x10), u32(0))
 	low, high, value := message_registers(0x54, MESSAGE_CONTROL_64_BITS)
-	testing.expect_value(t, [3]u32{low, high, value}, [3]u32{0x58, 0x5C, 0x60})
+	testing.expect_value(t, [3]u32 {low, high, value}, [3]u32 {0x58, 0x5C, 0x60})
 	low, high, value = message_registers(0x54, 0)
-	testing.expect_value(t, [3]u32{low, high, value}, [3]u32{0x58, 0, 0x5C})
+	testing.expect_value(t, [3]u32 {low, high, value}, [3]u32 {0x58, 0, 0x5C})
 	testing.expect_value(t, message_control_enabled(MESSAGE_CONTROL_64_BITS | (3 << 4)), MESSAGE_CONTROL_64_BITS | MESSAGE_CONTROL_ENABLE)
 	configuration[0x54 / 4] = 0x09 | (0x40 << 8)
 	testing.expect_value(t, capability_offset(&configuration, CAPABILITY_MESSAGE), u32(0))

@@ -9,14 +9,16 @@ eapol_exchange :: proc(t: ^testing.T) {
 	rsn := wpa2_element()
 	advertisement, supported := select_psk(rsn[:])
 	testing.expect(t, supported)
-	station := [6]u8{2, 17, 34, 51, 68, 85}
-	peer := [6]u8{2, 0, 0, 0, 0, 2}
+	station := [6]u8 {2, 17, 34, 51, 68, 85}
+	peer    := [6]u8 {2, 0, 0, 0, 0, 2}
 	pmk, snonce: [32]u8
-	for index in 0 ..< 32 {
-		pmk[index] = u8(index)
+
+	for index in 0..<32 {
+		pmk[index]    = u8(index)
 		snonce[index] = u8(index + 32)
 	}
-	first := [99]u8{
+
+	first := [99]u8 {
 		0x02, 0x03, 0x00, 0x5f, 0x02, 0x00, 0x8a, 0x00, 0x10, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00, 0x01, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46,
 		0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52,
@@ -27,7 +29,7 @@ eapol_exchange :: proc(t: ^testing.T) {
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00,
 	}
-	third := [155]u8{
+	third := [155]u8 {
 		0x02, 0x03, 0x00, 0x97, 0x02, 0x13, 0xca, 0x00, 0x10, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00, 0x02, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46,
 		0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52,
@@ -44,30 +46,39 @@ eapol_exchange :: proc(t: ^testing.T) {
 	}
 	second: [121]u8
 	fourth: [99]u8
+
 	for &value in second do value = 0xff
+
 	for &value in fourth do value = 0xff
+
 	before_second, before_fourth := second, fourth
-	for end in 0 ..< len(first) {
+
+	for end in 0..<len(first) {
 		state, ok := wpa2_second(pmk, snonce, station, peer, first[:end], second[:])
-		testing.expect(t, !ok && state == (Four_Way{}) && second == before_second)
+		testing.expect(t, !ok && state == (Four_Way {}) && second == before_second)
 	}
-	for end in 0 ..< len(second) {
+
+	for end in 0..<len(second) {
 		state, ok := wpa2_second(pmk, snonce, station, peer, first[:], second[:end])
-		testing.expect(t, !ok && state == (Four_Way{}) && second == before_second)
+		testing.expect(t, !ok && state == (Four_Way {}) && second == before_second)
 	}
-	for index in 0 ..< len(first) {
+
+	for index in 0..<len(first) {
 		if index >= 9 && index < 49 do continue
-		bad := first
+		bad        := first
 		bad[index] ~= 1
-		state, ok := wpa2_second(pmk, snonce, station, peer, bad[:], second[:])
-		testing.expect(t, !ok && state == (Four_Way{}) && second == before_second)
+		state, ok  := wpa2_second(pmk, snonce, station, peer, bad[:], second[:])
+		testing.expect(t, !ok && state == (Four_Way {}) && second == before_second)
 	}
+
 	addresses := ([6]u8).[{}, {1, 0, 0, 0, 0, 0}, station]
+
 	for address in addresses {
 		_, accepted := wpa2_second(pmk, snonce, station, address, first[:], second[:])
 		testing.expect(t, !accepted && second == before_second)
 	}
-	for index in 0 ..< 4 {
+
+	for index in 0..<4 {
 		bad := first
 		if index == 0 do bad[16] = 0
 		if index == 1 do for &value in bad[9:17] do value = 0xff
@@ -76,43 +87,50 @@ eapol_exchange :: proc(t: ^testing.T) {
 		_, accepted := wpa2_second(pmk, snonce, station, peer, bad[:], second[:])
 		testing.expect(t, !accepted && second == before_second)
 	}
+
 	_, empty := wpa2_second(pmk, {}, station, peer, first[:], second[:])
 	testing.expect(t, !empty && second == before_second)
 	candidate, started := wpa2_second(pmk, snonce, station, peer, first[:], second[:])
 	testing.expect(t, started)
-	for end in 0 ..< len(third) {
-		state := candidate
+
+	for end in 0..<len(third) {
+		state    := candidate
 		keys, ok := wpa2_fourth(&state, advertisement, third[:end], fourth[:])
-		testing.expect(t, !ok && keys == (Session_Keys{}) && state == (Four_Way{}) && fourth == before_fourth)
+		testing.expect(t, !ok && keys == (Session_Keys {}) && state == (Four_Way {}) && fourth == before_fourth)
 	}
-	for end in 0 ..< len(fourth) {
-		state := candidate
+
+	for end in 0..<len(fourth) {
+		state    := candidate
 		keys, ok := wpa2_fourth(&state, advertisement, third[:], fourth[:end])
-		testing.expect(t, !ok && keys == (Session_Keys{}) && state == (Four_Way{}) && fourth == before_fourth)
+		testing.expect(t, !ok && keys == (Session_Keys {}) && state == (Four_Way {}) && fourth == before_fourth)
 	}
-	for index in 0 ..< len(third) {
-		state := candidate
-		bad := third
+
+	for index in 0..<len(third) {
+		state      := candidate
+		bad        := third
 		bad[index] ~= 1
 		// Authenticate malformed fields to test the parser independently of the MIC.
 		if index == 16 do bad[index] = 1
 		if index < 9 || index >= 16 && index < 81 || index >= 97 do sign_eapol(bad[:], state.confirmation[:])
 		keys, ok := wpa2_fourth(&state, advertisement, bad[:], fourth[:])
-		testing.expect(t, !ok && keys == (Session_Keys{}) && state == (Four_Way{}) && fourth == before_fourth)
+		testing.expect(t, !ok && keys == (Session_Keys {}) && state == (Four_Way {}) && fourth == before_fourth)
 	}
-	plain := [48]u8{
+
+	plain := [48]u8 {
 		0x30, 0x14, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x01, 0x00, 0x00, 0x0f,
 		0xac, 0x04, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x02, 0x00, 0x00, 0xdd, 0x16,
 		0x00, 0x0f, 0xac, 0x01, 0x01, 0x00, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65,
 		0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0xdd, 0x00,
 	}
-	for index in 0 ..< len(plain) {
+
+	for index in 0..<len(plain) {
 		if index >= 30 && index < 46 do continue
-		bad := plain
+		bad        := plain
 		bad[index] ~= 1
 		testing.expect(t, !group_data_valid(bad[:], advertisement))
 	}
-	expected_second := [121]u8{
+
+	expected_second := [121]u8 {
 		0x02, 0x03, 0x00, 0x75, 0x02, 0x01, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00, 0x01, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26,
 		0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32,
@@ -125,7 +143,7 @@ eapol_exchange :: proc(t: ^testing.T) {
 		0x00, 0x00, 0x0f, 0xac, 0x04, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x02, 0x00,
 		0x00,
 	}
-	expected_fourth := [99]u8{
+	expected_fourth := [99]u8 {
 		0x02, 0x03, 0x00, 0x5f, 0x02, 0x03, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -136,81 +154,96 @@ eapol_exchange :: proc(t: ^testing.T) {
 		0xff, 0xf4, 0x50, 0x82, 0xa5, 0xaf, 0xf8, 0x01, 0x18, 0x38, 0xae, 0xbe,
 		0x37, 0x00, 0x00,
 	}
-	expected_pairwise := [16]u8{0x39, 0xb2, 0x02, 0xae, 0x83, 0x97, 0x89, 0x2b, 0x4b, 0xac, 0x0f, 0xa3, 0xde, 0x98, 0x65, 0x7b}
-	expected_group := [16]u8{0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f}
+	expected_pairwise := [16]u8 {0x39, 0xb2, 0x02, 0xae, 0x83, 0x97, 0x89, 0x2b, 0x4b, 0xac, 0x0f, 0xa3, 0xde, 0x98, 0x65, 0x7b}
+	expected_group    := [16]u8 {0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f}
 	keys, ok := wpa2_fourth(&candidate, advertisement, third[:], fourth[:])
-	testing.expect(t, ok && candidate == (Four_Way{}) && second == expected_second && fourth == expected_fourth)
+	testing.expect(t, ok && candidate == (Four_Way {}) && second == expected_second && fourth == expected_fourth)
 	testing.expect(t, keys.pairwise == expected_pairwise && keys.group == expected_group)
 	repeated, reused := wpa2_fourth(&candidate, advertisement, third[:], fourth[:])
-	testing.expect(t, !reused && repeated == (Session_Keys{}) && fourth == expected_fourth)
+	testing.expect(t, !reused && repeated == (Session_Keys {}) && fourth == expected_fourth)
 }
 
 @(test)
 passphrase_key :: proc(t: ^testing.T) {
 	passphrase: [64]u8
+
 	for &value in passphrase do value = 0x7e
+
 	passphrase[0] = 0x20
 	ssid: [33]u8
+
 	for &value, index in ssid do value = u8(index)
+
 	original: [32]u8
+
 	for &value in original do value = 0xa5
+
 	key := original
 	testing.expect(t, !derive_pmk(passphrase[:8], ssid[:1], nil))
-	bad_lengths := [4]int{0, 1, 7, 64}
+	bad_lengths := [4]int {0, 1, 7, 64}
+
 	for size in bad_lengths {
 		testing.expect(t, !derive_pmk(passphrase[:size], ssid[:1], &key) && key == original)
 	}
-	bad_ssid_lengths := [2]int{0, 33}
+
+	bad_ssid_lengths := [2]int {0, 33}
+
 	for size in bad_ssid_lengths {
 		testing.expect(t, !derive_pmk(passphrase[:8], ssid[:size], &key) && key == original)
 	}
-	bad_bytes := [5]u8{0, 0x1f, 0x7f, 0x80, 0xff}
+
+	bad_bytes := [5]u8 {0, 0x1f, 0x7f, 0x80, 0xff}
+
 	for value in bad_bytes {
 		passphrase[7] = value
 		testing.expect(t, !derive_pmk(passphrase[:8], ssid[:1], &key) && key == original)
 	}
+
 	passphrase[7] = 0x7e
 
 	// IEEE WPA vectors, then binary SSID boundaries from hashlib.pbkdf2_hmac.
-	password := [8]u8{'p', 'a', 's', 's', 'w', 'o', 'r', 'd'}
-	network := [4]u8{'I', 'E', 'E', 'E'}
-	testing.expect(t, derive_pmk(password[:], network[:], &key) && key == [32]u8{
-		0xf4, 0x2c, 0x6f, 0xc5, 0x2d, 0xf0, 0xeb, 0xef, 0x9e, 0xbb, 0x4b, 0x90, 0xb3, 0x8a, 0x5f, 0x90,
-		0x2e, 0x83, 0xfe, 0x1b, 0x13, 0x5a, 0x70, 0xe2, 0x3a, 0xed, 0x76, 0x2e, 0x97, 0x10, 0xa1, 0x2e,
-	})
-	second_password := [15]u8{'T', 'h', 'i', 's', 'I', 's', 'A', 'P', 'a', 's', 's', 'w', 'o', 'r', 'd'}
-	second_network := [11]u8{'T', 'h', 'i', 's', 'I', 's', 'A', 'S', 'S', 'I', 'D'}
-	testing.expect(t, derive_pmk(second_password[:], second_network[:], &key) && key == [32]u8{
-		0x0d, 0xc0, 0xd6, 0xeb, 0x90, 0x55, 0x5e, 0xd6, 0x41, 0x97, 0x56, 0xb9, 0xa1, 0x5e, 0xc3, 0xe3,
-		0x20, 0x9b, 0x63, 0xdf, 0x70, 0x7d, 0xd5, 0x08, 0xd1, 0x45, 0x81, 0xf8, 0x98, 0x27, 0x21, 0xaf,
-	})
-	testing.expect(t, derive_pmk(passphrase[:63], ssid[:32], &key) && key == [32]u8{
-		0xe7, 0x91, 0x4b, 0x22, 0x11, 0x56, 0x9b, 0xfd, 0x28, 0x60, 0x21, 0x7f, 0x04, 0x8f, 0x86, 0xf9,
-		0x3a, 0x25, 0x02, 0xc7, 0x8e, 0xc0, 0x37, 0x14, 0xc2, 0x95, 0x4a, 0xaa, 0xdb, 0xbc, 0x3c, 0x5b,
-	})
+	password := [8]u8 {'p', 'a', 's', 's', 'w', 'o', 'r', 'd'}
+	network  := [4]u8 {'I', 'E', 'E', 'E'}
+	testing.expect(t, derive_pmk(password[:], network[:], &key) && key == [32]u8 {
+			0xf4, 0x2c, 0x6f, 0xc5, 0x2d, 0xf0, 0xeb, 0xef, 0x9e, 0xbb, 0x4b, 0x90, 0xb3, 0x8a, 0x5f, 0x90,
+			0x2e, 0x83, 0xfe, 0x1b, 0x13, 0x5a, 0x70, 0xe2, 0x3a, 0xed, 0x76, 0x2e, 0x97, 0x10, 0xa1, 0x2e,
+		})
+	second_password := [15]u8 {'T', 'h', 'i', 's', 'I', 's', 'A', 'P', 'a', 's', 's', 'w', 'o', 'r', 'd'}
+	second_network  := [11]u8 {'T', 'h', 'i', 's', 'I', 's', 'A', 'S', 'S', 'I', 'D'}
+	testing.expect(t, derive_pmk(second_password[:], second_network[:], &key) && key == [32]u8 {
+			0x0d, 0xc0, 0xd6, 0xeb, 0x90, 0x55, 0x5e, 0xd6, 0x41, 0x97, 0x56, 0xb9, 0xa1, 0x5e, 0xc3, 0xe3,
+			0x20, 0x9b, 0x63, 0xdf, 0x70, 0x7d, 0xd5, 0x08, 0xd1, 0x45, 0x81, 0xf8, 0x98, 0x27, 0x21, 0xaf,
+		})
+	testing.expect(t, derive_pmk(passphrase[:63], ssid[:32], &key) && key == [32]u8 {
+			0xe7, 0x91, 0x4b, 0x22, 0x11, 0x56, 0x9b, 0xfd, 0x28, 0x60, 0x21, 0x7f, 0x04, 0x8f, 0x86, 0xf9,
+			0x3a, 0x25, 0x02, 0xc7, 0x8e, 0xc0, 0x37, 0x14, 0xc2, 0x95, 0x4a, 0xaa, 0xdb, 0xbc, 0x3c, 0x5b,
+		})
 	ssid[0] = 0xff
-	testing.expect(t, derive_pmk(password[:], ssid[:1], &key) && key == [32]u8{
-		0x2c, 0x29, 0x21, 0xfe, 0xf6, 0x70, 0x76, 0x99, 0xff, 0xcd, 0x80, 0x53, 0xb2, 0x5b, 0xee, 0x5f,
-		0xe4, 0xe2, 0x3b, 0xa4, 0xd5, 0x15, 0xd9, 0xf6, 0x4f, 0xe2, 0xae, 0x27, 0x10, 0x76, 0xc5, 0x59,
-	})
+	testing.expect(t, derive_pmk(password[:], ssid[:1], &key) && key == [32]u8 {
+			0x2c, 0x29, 0x21, 0xfe, 0xf6, 0x70, 0x76, 0x99, 0xff, 0xcd, 0x80, 0x53, 0xb2, 0x5b, 0xee, 0x5f,
+			0xe4, 0xe2, 0x3b, 0xa4, 0xd5, 0x15, 0xd9, 0xf6, 0x4f, 0xe2, 0xae, 0x27, 0x10, 0x76, 0xc5, 0x59,
+		})
 }
 
 @(test)
 announcement_management_cipher :: proc(t: ^testing.T) {
-	element := u8.[48,30,1,0,0,15,172,4,1,0,0,15,172,4,2,0,0,15,172,2,0,15,172,8,140,0,0,0,0,15,172,6]
-	for index in ([]int{26,27,28,29,30,31}) {
-		bad := element
-		bad[index] ~= 1
+	element := u8.[48, 30, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4, 2, 0, 0, 15, 172, 2, 0, 15, 172, 8, 140, 0, 0, 0, 0, 15, 172, 6]
+
+	for index in ([]int { 26, 27, 28, 29, 30, 31 }) {
+		bad         := element
+		bad[index]  ~= 1
 		_, accepted := select_psk(bad[:])
 		testing.expect(t, !accepted)
 	}
-	for length in 26 ..= len(element) {
+
+	for length in 26..=len(element) {
 		element[1] = u8(length - 2)
 		announcement, accepted := select_psk(element[:length])
 		valid := length == 26 || length == 28 || length == 32
 		testing.expect(t, accepted == valid && third_size(announcement) == (163 if valid else 0))
 	}
-	element[24] = 12
+
+	element[24]  = 12
 	_, accepted := select_psk(element[:])
 	testing.expect(t, !accepted)
 }

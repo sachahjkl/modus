@@ -31,43 +31,43 @@ MACHINE_PRINCIPAL_NAME :: "machine"
 
 // Why a principals_core operation refused its input.
 Principals_Refusal :: enum u8 {
-	None                                   = 0,
-	Uninitialized                          = 1,
-	Unknown_Principal                      = 2,
-	Invalid_Principal_Id                   = 3,
-	Duplicate_Principal                    = 4,
-	Principals_Full                        = 5,
-	Invalid_Principal_Name                 = 6,
-	Duplicate_Principal_Name               = 7,
-	Zero_Public_Key                        = 8,
-	Duplicate_Public_Key                   = 9,
-	Invalid_Session_Action                 = 10,
-	Session_State_Conflict                 = 11,
-	Machine_Principal_Protected            = 12,
-	Border_Validation                      = 13,
-	Stale_Generation                       = 14,
-	Zero_Client_Key                        = 15,
-	Bad_Client_Uses                        = 16,
-	Duplicate_Client_Key                   = 17,
-	Principal_Client_Limit                 = 18,
-	Client_Table_Full                      = 19,
-	Client_Key_Not_Found                   = 20,
-	Wrong_Principal                        = 21,
+	None = 0,
+	Uninitialized        = 1,
+	Unknown_Principal    = 2,
+	Invalid_Principal_Id = 3,
+	Duplicate_Principal  = 4,
+	Principals_Full      = 5,
+	Invalid_Principal_Name   = 6,
+	Duplicate_Principal_Name = 7,
+	Zero_Public_Key        = 8,
+	Duplicate_Public_Key   = 9,
+	Invalid_Session_Action = 10,
+	Session_State_Conflict = 11,
+	Machine_Principal_Protected = 12,
+	Border_Validation      = 13,
+	Stale_Generation       = 14,
+	Zero_Client_Key        = 15,
+	Bad_Client_Uses        = 16,
+	Duplicate_Client_Key   = 17,
+	Principal_Client_Limit = 18,
+	Client_Table_Full      = 19,
+	Client_Key_Not_Found   = 20,
+	Wrong_Principal        = 21,
 	Start_Policy_Requires_Principal_Zero   = 22,
 	Start_Policy_Forbidden_With_Passphrase = 23,
-	Invalid_Nickname                       = 24,
-	Zero_Module_Hash                       = 25,
-	Duplicate_Nickname                     = 26,
-	Store_Row_Limit_Exceeded               = 27,
-	Invalid_Client_Key_Action              = 28,
-	Invalid_Start_Policy_Action            = 29,
-	Trailing_Name_Bytes                    = 30,
+	Invalid_Nickname         = 24,
+	Zero_Module_Hash         = 25,
+	Duplicate_Nickname       = 26,
+	Store_Row_Limit_Exceeded = 27,
+	Invalid_Client_Key_Action   = 28,
+	Invalid_Start_Policy_Action = 29,
+	Trailing_Name_Bytes         = 30,
 }
 
 // One Store disk grant row owned by a principal.
 Store_Grant_Row :: struct {
-	active:          bool,
-	nickname:        [rd.NICKNAME_CAPACITY]u8,
+	active:   bool,
+	nickname: [rd.NICKNAME_CAPACITY]u8,
 	nickname_length: u8,
 	module_hash:     blake3.Hash,
 	store_blocks:    u64,
@@ -75,18 +75,18 @@ Store_Grant_Row :: struct {
 
 // Principal 0's persisted choice of a start policy module from disk.
 Start_Policy_Choice :: struct {
-	active:          bool,
-	nickname:        [rd.NICKNAME_CAPACITY]u8,
+	active:   bool,
+	nickname: [rd.NICKNAME_CAPACITY]u8,
 	nickname_length: u8,
 	module_hash:     blake3.Hash,
 }
 
 // One registered principal record and its disk grant table state.
 Principal_Entry :: struct {
-	active:           bool,
-	id:               u64,
-	state:            principals.Session_State,
-	name:             [rd.PRINCIPAL_NAME_CAPACITY]u8,
+	active: bool,
+	id:     u64,
+	state:  principals.Session_State,
+	name:   [rd.PRINCIPAL_NAME_CAPACITY]u8,
 	name_length:      u8,
 	public_key:       [32]u8,
 	session_serial:   u64,
@@ -107,17 +107,17 @@ Principals_Counters :: struct {
 
 // Fixed-capacity state of the delegated principals service.
 Principals_State :: struct {
-	initialized:                 bool,
-	principals:                  [MAX_PRINCIPALS]Principal_Entry,
+	initialized: bool,
+	principals:  [MAX_PRINCIPALS]Principal_Entry,
 	// What the screen shows, and the session in front: a fact of its own,
 	// changed by principals.seat_next only. remote reads the principal in
 	// front through principals.principal_in_front.
-	seat:                        Seat,
-	start_policy:                Start_Policy_Choice,
+	seat:         Seat,
+	start_policy: Start_Policy_Choice,
 	machine_passphrase_required: bool,
-	client_table:                remote.Client_Table,
-	next_client_serial:          u64,
-	counters:                    Principals_Counters,
+	client_table:       remote.Client_Table,
+	next_client_serial: u64,
+	counters: Principals_Counters,
 }
 
 // state_init resets state and installs principal 0 (the machine), whose
@@ -126,15 +126,15 @@ state_init :: proc "contextless" (state: ^Principals_State) {
 	if state == nil {
 		return
 	}
-	state^ = {}
-	machine := &state.principals[0]
+	state^         = {}
+	machine       := &state.principals[0]
 	machine.active = true
-	machine.id = role_contract.MACHINE_PRINCIPAL
+	machine.id     = role_contract.MACHINE_PRINCIPAL
 	machine.session_serial = 1
 	copy(machine.name[:], MACHINE_PRINCIPAL_NAME)
 	machine.name_length = u8(len(MACHINE_PRINCIPAL_NAME))
-	state.seat, _ = principals.seat_next({}, .Machine_Alone)
-	state.next_client_serial = 1
+	state.seat, _       = principals.seat_next({}, .Machine_Alone)
+	state.next_client_serial       = 1
 	state.counters.principal_count = 1
 	state.counters.active_sessions = 1
 	state.initialized = true
@@ -147,6 +147,7 @@ find_principal_index :: proc "contextless" (state: ^Principals_State, principal_
 			return idx
 		}
 	}
+
 	return -1
 }
 
@@ -155,11 +156,13 @@ validate_principal_name :: proc "contextless" (bytes: ^[rd.PRINCIPAL_NAME_CAPACI
 	if length == 0 || int(length) > rd.PRINCIPAL_NAME_CAPACITY {
 		return .Invalid_Principal_Name
 	}
-	for idx in int(length) ..< rd.PRINCIPAL_NAME_CAPACITY {
+
+	for idx in int(length)..<rd.PRINCIPAL_NAME_CAPACITY {
 		if bytes[idx] != 0 {
 			return .Trailing_Name_Bytes
 		}
 	}
+
 	// The core takes a name of a principal by the rule of the principals
 	// library: a stricter rule here would refuse a principal that the core
 	// holds, and the mirror of the core would lose it.
@@ -177,11 +180,13 @@ validate_nickname_field :: proc "contextless" (bytes: ^[rd.NICKNAME_CAPACITY]u8,
 	if length == 0 || int(length) > rd.NICKNAME_CAPACITY {
 		return "", .Invalid_Nickname
 	}
-	for idx in int(length) ..< rd.NICKNAME_CAPACITY {
+
+	for idx in int(length)..<rd.NICKNAME_CAPACITY {
 		if bytes[idx] != 0 {
 			return "", .Trailing_Name_Bytes
 		}
 	}
+
 	candidate := string(bytes[:length])
 	if rd.validate_nickname(candidate) != .None {
 		return "", .Invalid_Nickname
@@ -202,12 +207,14 @@ next_serial :: proc "contextless" (state: ^Principals_State) -> u64 {
 @(private = "file")
 sync_client_table_front :: proc "contextless" (state: ^Principals_State) {
 	state.client_table.version += 1
+
 	for &row in state.client_table.clients {
 		if row.serial == 0 {
 			continue
 		}
 		row.not_in_front = u64(remote.client_display_paused(row.principal, principals.principal_in_front(state.seat)))
 	}
+
 	state.client_table.version += 1
 }
 
@@ -226,13 +233,14 @@ register_principal :: proc "contextless" (state: ^Principals_State, input: ^rd.R
 		state.counters.total_refusals += 1
 		return name_ref
 	}
-	if input.public_key == ([32]u8{}) {
+	if input.public_key == ([32]u8 {}) {
 		state.counters.total_refusals += 1
 		return .Zero_Public_Key
 	}
 
 	candidate_name := string(input.name[:input.name_length])
-	free_index := -1
+	free_index     := -1
+
 	for &entry, idx in state.principals {
 		if !entry.active {
 			if free_index < 0 {
@@ -253,6 +261,7 @@ register_principal :: proc "contextless" (state: ^Principals_State, input: ^rd.R
 			return .Duplicate_Public_Key
 		}
 	}
+
 	// The number of a principal is its slot in the root service: a slot
 	// past the capacity names no principal. After the checks of the
 	// duplicates, so a duplicate name or key says so first.
@@ -265,14 +274,14 @@ register_principal :: proc "contextless" (state: ^Principals_State, input: ^rd.R
 		return .Principals_Full
 	}
 
-	slot := &state.principals[free_index]
-	slot^ = {}
-	slot.active = true
-	slot.id = input.principal_id
+	slot         := &state.principals[free_index]
+	slot^         = {}
+	slot.active   = true
+	slot.id       = input.principal_id
 	slot.state, _ = principals.session_next(.Absent, .Record_Given)
-	slot.name = input.name
+	slot.name     = input.name
 	slot.name_length = input.name_length
-	slot.public_key = input.public_key
+	slot.public_key  = input.public_key
 	state.counters.principal_count += 1
 	// A named principal takes the seat from principal 0, as in the root
 	// service: a record while a named session holds it changes nothing.
@@ -322,23 +331,25 @@ session_transition :: proc "contextless" (state: ^Principals_State, input: ^rd.S
 		// The seat first, then the session: a refusal of either changes
 		// nothing.
 		next_state, state_ok := principals.session_next(entry.state, .Unlocked)
-		next_seat, seat_ok := principals.seat_next(state.seat, .Session_Unlocked, entry.id)
+		next_seat, seat_ok   := principals.seat_next(state.seat, .Session_Unlocked, entry.id)
 		if !state_ok || !seat_ok {
 			state.counters.total_refusals += 1
 			return .Session_State_Conflict
 		}
 		entry.state = next_state
-		state.seat = next_seat
+		state.seat  = next_seat
 		entry.session_serial += 1
 		state.counters.active_sessions += 1
-		state.client_table.version += 1
+		state.client_table.version     += 1
+
 		for &row in state.client_table.clients {
 			if row.serial != 0 && row.principal == entry.id {
 				row.session_locked = 0
-				row.serial = next_serial(state)
+				row.serial         = next_serial(state)
 			}
 			row.not_in_front = u64(remote.client_display_paused(row.principal, principals.principal_in_front(state.seat)))
 		}
+
 		state.client_table.version += 1
 		return .None
 
@@ -348,25 +359,27 @@ session_transition :: proc "contextless" (state: ^Principals_State, input: ^rd.S
 			return .Machine_Principal_Protected
 		}
 		next_state, state_ok := principals.session_next(entry.state, .Locked)
-		next_seat, seat_ok := principals.seat_next(state.seat, .Session_Locked, entry.id)
+		next_seat, seat_ok   := principals.seat_next(state.seat, .Session_Locked, entry.id)
 		if !state_ok || !seat_ok {
 			state.counters.total_refusals += 1
 			return .Session_State_Conflict
 		}
 		entry.state = next_state
-		state.seat = next_seat
+		state.seat  = next_seat
 		state.counters.active_sessions -= 1
-		state.client_table.version += 1
+		state.client_table.version     += 1
+
 		for &row in state.client_table.clients {
 			if row.serial == 0 {
 				continue
 			}
 			if row.principal == entry.id {
 				row.session_locked = 1
-				row.serial = next_serial(state)
+				row.serial         = next_serial(state)
 			}
 			row.not_in_front = u64(remote.client_display_paused(row.principal, principals.principal_in_front(state.seat)))
 		}
+
 		state.client_table.version += 1
 		return .None
 
@@ -433,18 +446,20 @@ apply_disk_rows_set :: proc "contextless" (
 	// Rows are keyed by (principal, key), so another principal holding the
 	// same public key never conflicts.
 	other_principal_keys := u32(0)
+
 	for &row in state.client_table.clients {
 		if row.serial != 0 && row.principal != request.principal {
 			other_principal_keys += 1
 		}
 	}
+
 	if other_principal_keys + validation.client_key_row_count > remote.CLIENT_CAPACITY {
 		state.counters.total_refusals += 1
 		return .Client_Table_Full, .None
 	}
 
 	// All checks passed: commit store rows, start policy, and client keys.
-	entry.store_rows = {}
+	entry.store_rows      = {}
 	entry.store_row_count = 0
 	if request.principal == role_contract.MACHINE_PRINCIPAL {
 		state.start_policy = {}
@@ -452,32 +467,34 @@ apply_disk_rows_set :: proc "contextless" (
 
 	state.client_table.version += 1
 	removed_keys := u64(0)
+
 	for &existing in state.client_table.clients {
 		if existing.serial != 0 && existing.principal == request.principal {
-			existing = {}
+			existing      = {}
 			removed_keys += 1
 		}
 	}
+
 	state.counters.active_client_keys -= removed_keys
 
-	for row_idx in u32(0) ..< request.row_count {
-		req_row := &request.rows[row_idx]
+	for row_idx in u32(0)..<request.row_count {
+		req_row  := &request.rows[row_idx]
 		class, _ := rd.disk_row_class_from_word(u64(req_row.class_word))
 		switch class {
 		case .None:
 		case .Store:
-			dest := &entry.store_rows[entry.store_row_count]
-			dest.active = true
+			dest         := &entry.store_rows[entry.store_row_count]
+			dest.active   = true
 			dest.nickname = req_row.nickname
-			dest.nickname_length = req_row.nickname_length
-			dest.module_hash = req_row.module_hash
-			dest.store_blocks = req_row.store_blocks
+			dest.nickname_length   = req_row.nickname_length
+			dest.module_hash       = req_row.module_hash
+			dest.store_blocks      = req_row.store_blocks
 			entry.store_row_count += 1
 
 		case .Start_Policy:
 			state.start_policy = {
-				active          = true,
-				nickname        = req_row.nickname,
+				active   = true,
+				nickname = req_row.nickname,
 				nickname_length = req_row.nickname_length,
 				module_hash     = req_row.module_hash,
 			}
@@ -487,12 +504,12 @@ apply_disk_rows_set :: proc "contextless" (
 			for &slot in state.client_table.clients {
 				if slot.serial == 0 {
 					slot = {
-						key            = req_row.client_key,
-						principal      = request.principal,
-						serial         = next_serial(state),
+						key       = req_row.client_key,
+						principal = request.principal,
+						serial    = next_serial(state),
 						session_locked = 0,
-						uses           = req_row.client_uses_word,
-						not_in_front   = u64(remote.client_display_paused(request.principal, principals.principal_in_front(state.seat))),
+						uses         = req_row.client_uses_word,
+						not_in_front = u64(remote.client_display_paused(request.principal, principals.principal_in_front(state.seat))),
 					}
 					state.counters.active_client_keys += 1
 					break
@@ -500,6 +517,7 @@ apply_disk_rows_set :: proc "contextless" (
 			}
 		}
 	}
+
 	state.client_table.version += 1
 
 	entry.table_generation = request.generation
@@ -524,7 +542,7 @@ client_key_command :: proc "contextless" (state: ^Principals_State, input: ^rd.C
 		return 0, .Unknown_Principal
 	}
 	entry := &state.principals[idx]
-	if input.client_key == ([32]u8{}) {
+	if input.client_key == ([32]u8 {}) {
 		state.counters.total_refusals += 1
 		return 0, .Zero_Client_Key
 	}
@@ -544,7 +562,8 @@ client_key_command :: proc "contextless" (state: ^Principals_State, input: ^rd.C
 			return 0, .Bad_Client_Uses
 		}
 		principal_rows := u32(0)
-		free_slot := -1
+		free_slot      := -1
+
 		for &row, slot_idx in state.client_table.clients {
 			if row.serial == 0 {
 				if free_slot < 0 {
@@ -560,6 +579,7 @@ client_key_command :: proc "contextless" (state: ^Principals_State, input: ^rd.C
 				principal_rows += 1
 			}
 		}
+
 		if principal_rows >= remote.CLIENT_ROWS_OF_ONE_PRINCIPAL {
 			state.counters.total_refusals += 1
 			return 0, .Principal_Client_Limit
@@ -572,14 +592,14 @@ client_key_command :: proc "contextless" (state: ^Principals_State, input: ^rd.C
 		assigned := next_serial(state)
 		state.client_table.version += 1
 		state.client_table.clients[free_slot] = {
-			key            = input.client_key,
-			principal      = input.principal_id,
-			serial         = assigned,
+			key       = input.client_key,
+			principal = input.principal_id,
+			serial    = assigned,
 			session_locked = 0,
-			uses           = input.client_uses_word,
-			not_in_front   = u64(remote.client_display_paused(input.principal_id, principals.principal_in_front(state.seat))),
+			uses         = input.client_uses_word,
+			not_in_front = u64(remote.client_display_paused(input.principal_id, principals.principal_in_front(state.seat))),
 		}
-		state.client_table.version += 1
+		state.client_table.version        += 1
 		state.counters.active_client_keys += 1
 		return assigned, .None
 
@@ -588,11 +608,12 @@ client_key_command :: proc "contextless" (state: ^Principals_State, input: ^rd.C
 			if row.serial != 0 && row.principal == input.principal_id && row.key == input.client_key {
 				state.client_table.version += 1
 				row = {}
-				state.client_table.version += 1
+				state.client_table.version        += 1
 				state.counters.active_client_keys -= 1
 				return 0, .None
 			}
 		}
+
 		state.counters.total_refusals += 1
 		return 0, .Client_Key_Not_Found
 	}
@@ -603,14 +624,16 @@ client_key_command :: proc "contextless" (state: ^Principals_State, input: ^rd.C
 
 // client_key_lookup finds an active client key entry in the live client table.
 client_key_lookup :: proc "contextless" (state: ^Principals_State, key: [32]u8) -> (row: remote.Client, found: bool) {
-	if state == nil || !state.initialized || key == ([32]u8{}) {
+	if state == nil || !state.initialized || key == ([32]u8 {}) {
 		return {}, false
 	}
+
 	for &slot in state.client_table.clients {
 		if slot.serial != 0 && slot.key == key {
 			return slot, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -657,24 +680,26 @@ start_policy_command :: proc "contextless" (state: ^Principals_State, input: ^rd
 			state.counters.total_refusals += 1
 			return name_ref
 		}
-		if input.module_hash == (blake3.Hash{}) {
+		if input.module_hash == (blake3.Hash {}) {
 			state.counters.total_refusals += 1
 			return .Zero_Module_Hash
 		}
-		for row_idx in u32(0) ..< machine.store_row_count {
+
+		for row_idx in u32(0)..<machine.store_row_count {
 			existing := &machine.store_rows[row_idx]
 			if existing.active && string(existing.nickname[:existing.nickname_length]) == candidate_name {
 				state.counters.total_refusals += 1
 				return .Duplicate_Nickname
 			}
 		}
+
 		if !state.start_policy.active && machine.store_row_count >= rd.STORE_ROWS_LIMIT {
 			state.counters.total_refusals += 1
 			return .Store_Row_Limit_Exceeded
 		}
 		state.start_policy = {
-			active          = true,
-			nickname        = input.nickname,
+			active   = true,
+			nickname = input.nickname,
 			nickname_length = input.nickname_length,
 			module_hash     = input.module_hash,
 		}
@@ -704,10 +729,10 @@ build_disk_rows_set_request :: proc "contextless" (
 		return {}, .Unknown_Principal
 	}
 	entry := &state.principals[idx]
-	request.principal = principal_id
+	request.principal  = principal_id
 	request.generation = entry.table_generation + 1
 
-	for row_idx in u32(0) ..< entry.store_row_count {
+	for row_idx in u32(0)..<entry.store_row_count {
 		row := &entry.store_rows[row_idx]
 		if !row.active {
 			continue

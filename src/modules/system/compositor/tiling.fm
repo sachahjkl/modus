@@ -67,9 +67,9 @@ Tiling_Node :: struct {
 }
 
 Tiling_Workspace :: struct {
-	mode:              Tiling_Mode,
-	next_split:        Split_Direction,
-	root:              int,
+	mode:       Tiling_Mode,
+	next_split: Split_Direction,
+	root:       int,
 	focused_window:    int,
 	fullscreen_window: int,
 }
@@ -84,8 +84,8 @@ Tiling_Placement :: struct {
 Tiling_Manager :: struct {
 	workspaces:       [TILING_WORKSPACE_COUNT]Tiling_Workspace,
 	active_workspace: int,
-	nodes:            [TILING_MAX_NODES]Tiling_Node,
-	floating:         [TILING_MAX_WINDOWS]bool,
+	nodes:    [TILING_MAX_NODES]Tiling_Node,
+	floating: [TILING_MAX_WINDOWS]bool,
 	window_workspace: [TILING_MAX_WINDOWS]int,
 	window_present:   [TILING_MAX_WINDOWS]bool,
 }
@@ -94,16 +94,18 @@ Tiling_Manager :: struct {
 // mode, workspaces 2..9 in Floating mode, and an empty node pool.
 tiling_init :: proc "contextless" (m: ^Tiling_Manager) {
 	m^ = {}
-	for i in 0 ..< TILING_WORKSPACE_COUNT {
+
+	for i in 0..<TILING_WORKSPACE_COUNT {
 		m.workspaces[i] = {
-			mode              = i == 0 ? .Tiling : .Floating,
-			next_split        = .Horizontal,
-			root              = TILING_NO_NODE,
+			mode       = i == 0 ? .Tiling: .Floating,
+			next_split = .Horizontal,
+			root       = TILING_NO_NODE,
 			focused_window    = TILING_NO_WINDOW,
 			fullscreen_window = TILING_NO_WINDOW,
 		}
 	}
-	for i in 0 ..< TILING_MAX_NODES {
+
+	for i in 0..<TILING_MAX_NODES {
 		m.nodes[i] = {
 			kind   = .Free,
 			parent = TILING_NO_NODE,
@@ -125,7 +127,7 @@ tiling_valid_window :: proc "contextless" (window: int) -> bool {
 
 @(private = "file")
 tiling_node_alloc :: proc "contextless" (m: ^Tiling_Manager) -> int {
-	for i in 0 ..< TILING_MAX_NODES {
+	for i in 0..<TILING_MAX_NODES {
 		if m.nodes[i].kind == .Free {
 			m.nodes[i] = {
 				kind      = .Leaf,
@@ -139,6 +141,7 @@ tiling_node_alloc :: proc "contextless" (m: ^Tiling_Manager) -> int {
 			return i
 		}
 	}
+
 	return TILING_NO_NODE
 }
 
@@ -167,11 +170,12 @@ tiling_find_leaf :: proc "contextless" (m: ^Tiling_Manager, ws: int, window: int
 		return TILING_NO_NODE
 	}
 	stack: [TILING_MAX_NODES]int
-	sp := 0
+	sp       := 0
 	stack[sp] = root
-	sp += 1
+	sp       += 1
+
 	for sp > 0 {
-		sp -= 1
+		sp  -= 1
 		idx := stack[sp]
 		if idx < 0 || idx >= TILING_MAX_NODES {
 			continue
@@ -184,14 +188,15 @@ tiling_find_leaf :: proc "contextless" (m: ^Tiling_Manager, ws: int, window: int
 		} else if node.kind == .Split {
 			if node.right != TILING_NO_NODE && sp < TILING_MAX_NODES {
 				stack[sp] = node.right
-				sp += 1
+				sp       += 1
 			}
 			if node.left != TILING_NO_NODE && sp < TILING_MAX_NODES {
 				stack[sp] = node.left
-				sp += 1
+				sp       += 1
 			}
 		}
 	}
+
 	return TILING_NO_NODE
 }
 
@@ -202,9 +207,11 @@ tiling_first_leaf :: proc "contextless" (m: ^Tiling_Manager, ws: int) -> int {
 		return TILING_NO_NODE
 	}
 	idx := m.workspaces[ws].root
+
 	for idx != TILING_NO_NODE && m.nodes[idx].kind == .Split {
 		idx = m.nodes[idx].left
 	}
+
 	return idx
 }
 
@@ -218,12 +225,13 @@ tiling_collect_leaves :: proc "contextless" (m: ^Tiling_Manager, ws: int, out: [
 		return 0
 	}
 	stack: [TILING_MAX_NODES]int
-	sp := 0
+	sp       := 0
 	stack[sp] = root
-	sp += 1
-	count := 0
+	sp       += 1
+	count    := 0
+
 	for sp > 0 && count < len(out) {
-		sp -= 1
+		sp  -= 1
 		idx := stack[sp]
 		if idx < 0 || idx >= TILING_MAX_NODES {
 			continue
@@ -231,18 +239,19 @@ tiling_collect_leaves :: proc "contextless" (m: ^Tiling_Manager, ws: int, out: [
 		node := &m.nodes[idx]
 		if node.kind == .Leaf {
 			out[count] = node.window
-			count += 1
+			count     += 1
 		} else if node.kind == .Split {
 			if node.right != TILING_NO_NODE && sp < TILING_MAX_NODES {
 				stack[sp] = node.right
-				sp += 1
+				sp       += 1
 			}
 			if node.left != TILING_NO_NODE && sp < TILING_MAX_NODES {
 				stack[sp] = node.left
-				sp += 1
+				sp       += 1
 			}
 		}
 	}
+
 	return count
 }
 
@@ -261,7 +270,7 @@ tiling_tree_insert_leaf :: proc "contextless" (m: ^Tiling_Manager, ws: int, wind
 		if leaf == TILING_NO_NODE {
 			return false
 		}
-		m.nodes[leaf].kind = .Leaf
+		m.nodes[leaf].kind   = .Leaf
 		m.nodes[leaf].window = window
 		m.nodes[leaf].parent = TILING_NO_NODE
 		w.root = leaf
@@ -327,14 +336,14 @@ tiling_tree_remove_leaf :: proc "contextless" (m: ^Tiling_Manager, ws: int, wind
 	if leaf == TILING_NO_NODE {
 		return false
 	}
-	w := &m.workspaces[ws]
+	w      := &m.workspaces[ws]
 	parent := m.nodes[leaf].parent
 	if parent == TILING_NO_NODE {
 		w.root = TILING_NO_NODE
 		tiling_node_free(m, leaf)
 	} else {
-		grand := m.nodes[parent].parent
-		sibling := m.nodes[parent].left == leaf ? m.nodes[parent].right : m.nodes[parent].left
+		grand   := m.nodes[parent].parent
+		sibling := m.nodes[parent].left == leaf ?m.nodes[parent].right: m.nodes[parent].left
 		if sibling != TILING_NO_NODE {
 			m.nodes[sibling].parent = grand
 		}
@@ -350,7 +359,7 @@ tiling_tree_remove_leaf :: proc "contextless" (m: ^Tiling_Manager, ws: int, wind
 	}
 	if w.focused_window == window {
 		first := tiling_first_leaf(m, ws)
-		w.focused_window = first != TILING_NO_NODE ? m.nodes[first].window : TILING_NO_WINDOW
+		w.focused_window = first != TILING_NO_NODE ?m.nodes[first].window: TILING_NO_WINDOW
 	}
 	return true
 }
@@ -370,7 +379,7 @@ tiling_insert :: proc "contextless" (m: ^Tiling_Manager, ws: int, window: int) -
 		}
 		return tiling_move_window_to_workspace(m, window, ws)
 	}
-	m.window_present[window] = true
+	m.window_present[window]   = true
 	m.window_workspace[window] = ws
 	if !m.floating[window] {
 		if !tiling_tree_insert_leaf(m, ws, window) {
@@ -392,8 +401,8 @@ tiling_remove :: proc "contextless" (m: ^Tiling_Manager, window: int) {
 		}
 		_ = tiling_tree_remove_leaf(m, ws, window)
 	}
-	m.window_present[window] = false
-	m.floating[window] = false
+	m.window_present[window]   = false
+	m.floating[window]         = false
 	m.window_workspace[window] = 0
 }
 
@@ -486,13 +495,13 @@ tiling_toggle_split :: proc "contextless" (m: ^Tiling_Manager, ws: int) {
 		return
 	}
 	w := &m.workspaces[ws]
-	w.next_split = w.next_split == .Horizontal ? .Vertical : .Horizontal
+	w.next_split = w.next_split == .Horizontal ? .Vertical: .Horizontal
 	if w.focused_window != TILING_NO_WINDOW {
 		leaf := tiling_find_leaf(m, ws, w.focused_window)
 		if leaf != TILING_NO_NODE {
 			parent := m.nodes[leaf].parent
 			if parent != TILING_NO_NODE && m.nodes[parent].kind == .Split {
-				m.nodes[parent].direction = m.nodes[parent].direction == .Horizontal ? .Vertical : .Horizontal
+				m.nodes[parent].direction = m.nodes[parent].direction == .Horizontal ? .Vertical: .Horizontal
 			}
 		}
 	}
@@ -511,8 +520,8 @@ tiling_toggle_mode :: proc "contextless" (m: ^Tiling_Manager, ws: int) {
 	if !tiling_valid_workspace(ws) {
 		return
 	}
-	w := &m.workspaces[ws]
-	w.mode = w.mode == .Floating ? .Tiling : .Floating
+	w     := &m.workspaces[ws]
+	w.mode = w.mode == .Floating ? .Tiling: .Floating
 }
 
 // tiling_cycle_mode cycles Floating -> Tiling -> Tabbed -> Stacked -> Floating.
@@ -539,7 +548,7 @@ tiling_mode_badge :: proc "contextless" (mode: Tiling_Mode, next_split: Split_Di
 	case .Floating:
 		return "FLT"
 	case .Tiling:
-		return next_split == .Horizontal ? "H" : "V"
+		return next_split == .Horizontal ?"H": "V"
 	case .Tabbed:
 		return "TAB"
 	case .Stacked:
@@ -553,11 +562,13 @@ tiling_workspace_occupied :: proc "contextless" (m: ^Tiling_Manager, ws: int) ->
 	if !tiling_valid_workspace(ws) {
 		return false
 	}
-	for i in 0 ..< TILING_MAX_WINDOWS {
+
+	for i in 0..<TILING_MAX_WINDOWS {
 		if m.window_present[i] && m.window_workspace[i] == ws {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -567,11 +578,13 @@ tiling_workspace_window_count :: proc "contextless" (m: ^Tiling_Manager, ws: int
 		return 0
 	}
 	count := 0
-	for i in 0 ..< TILING_MAX_WINDOWS {
+
+	for i in 0..<TILING_MAX_WINDOWS {
 		if m.window_present[i] && m.window_workspace[i] == ws {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -616,19 +629,19 @@ tiling_compute_bsp_rects :: proc "contextless" (
 	}
 	ratio := clamp(node.ratio, TILING_MIN_RATIO, TILING_MAX_RATIO)
 	if node.direction == .Horizontal {
-		avail := max(2, rect.width - tiling_gap_inner)
-		left_w := clamp(int(f32(avail) * ratio), 1, avail - 1)
-		right_w := max(1, avail - left_w)
-		left_rect := Tiling_Rect{rect.x, rect.y, left_w, rect.height}
-		right_rect := Tiling_Rect{rect.x + left_w + tiling_gap_inner, rect.y, right_w, rect.height}
+		avail      := max(2, rect.width - tiling_gap_inner)
+		left_w     := clamp(int(f32(avail) * ratio), 1, avail - 1)
+		right_w    := max(1, avail - left_w)
+		left_rect  := Tiling_Rect {rect.x, rect.y, left_w, rect.height}
+		right_rect := Tiling_Rect {rect.x + left_w + tiling_gap_inner, rect.y, right_w, rect.height}
 		tiling_compute_bsp_rects(m, node.left, left_rect, focused_window, out, count)
 		tiling_compute_bsp_rects(m, node.right, right_rect, focused_window, out, count)
 	} else {
-		avail := max(2, rect.height - tiling_gap_inner)
-		top_h := clamp(int(f32(avail) * ratio), 1, avail - 1)
-		bot_h := max(1, avail - top_h)
-		top_rect := Tiling_Rect{rect.x, rect.y, rect.width, top_h}
-		bot_rect := Tiling_Rect{rect.x, rect.y + top_h + tiling_gap_inner, rect.width, bot_h}
+		avail    := max(2, rect.height - tiling_gap_inner)
+		top_h    := clamp(int(f32(avail) * ratio), 1, avail - 1)
+		bot_h    := max(1, avail - top_h)
+		top_rect := Tiling_Rect {rect.x, rect.y, rect.width, top_h}
+		bot_rect := Tiling_Rect {rect.x, rect.y + top_h + tiling_gap_inner, rect.width, bot_h}
 		tiling_compute_bsp_rects(m, node.left, top_rect, focused_window, out, count)
 		tiling_compute_bsp_rects(m, node.right, bot_rect, focused_window, out, count)
 	}
@@ -650,13 +663,14 @@ tiling_compute_layout :: proc "contextless" (
 	if w.fullscreen_window != TILING_NO_WINDOW && tiling_valid_window(w.fullscreen_window) && m.window_present[w.fullscreen_window] && m.window_workspace[w.fullscreen_window] == ws {
 		leaves: [TILING_MAX_WINDOWS]int
 		leaf_count := tiling_collect_leaves(m, ws, leaves[:])
-		count := 0
+		count      := 0
 		fs_emitted := false
-		for i in 0 ..< leaf_count {
+
+		for i in 0..<leaf_count {
 			if count >= len(out) {
 				break
 			}
-			win := leaves[i]
+			win   := leaves[i]
 			is_fs := win == w.fullscreen_window
 			if is_fs {
 				fs_emitted = true
@@ -669,6 +683,7 @@ tiling_compute_layout :: proc "contextless" (
 			}
 			count += 1
 		}
+
 		if !fs_emitted && count < len(out) {
 			// Fullscreen window is floating.
 			out[count] = {
@@ -684,7 +699,7 @@ tiling_compute_layout :: proc "contextless" (
 	if w.mode == .Floating || w.root == TILING_NO_NODE {
 		return 0
 	}
-	inner := Tiling_Rect{
+	inner := Tiling_Rect {
 		x      = work_area.x + tiling_gap_outer,
 		y      = work_area.y + tiling_gap_outer,
 		width  = max(1, work_area.width - 2 * tiling_gap_outer),
@@ -704,22 +719,25 @@ tiling_compute_layout :: proc "contextless" (
 			return 0
 		}
 		active := leaves[0]
-		for i in 0 ..< leaf_count {
+
+		for i in 0..<leaf_count {
 			if leaves[i] == w.focused_window {
 				active = w.focused_window
 				break
 			}
 		}
-		header_rows := w.mode == .Stacked ? leaf_count : 1
-		header_h := min(header_rows * TILING_TAB_HEIGHT, max(0, inner.height - 1))
-		content := Tiling_Rect{
+
+		header_rows := w.mode == .Stacked ?leaf_count: 1
+		header_h    := min(header_rows * TILING_TAB_HEIGHT, max(0, inner.height - 1))
+		content := Tiling_Rect {
 			x      = inner.x,
 			y      = inner.y + header_h,
 			width  = inner.width,
 			height = max(1, inner.height - header_h),
 		}
 		count := min(leaf_count, len(out))
-		for i in 0 ..< count {
+
+		for i in 0..<count {
 			win := leaves[i]
 			out[i] = {
 				window  = win,
@@ -728,6 +746,7 @@ tiling_compute_layout :: proc "contextless" (
 				focused = win == active,
 			}
 		}
+
 		return count
 	}
 	return 0
@@ -754,13 +773,15 @@ tiling_find_neighbor :: proc "contextless" (
 			return TILING_NO_WINDOW, false
 		}
 		cur := 0
-		for i in 0 ..< leaf_count {
+
+		for i in 0..<leaf_count {
 			if leaves[i] == w.focused_window {
 				cur = i
 				break
 			}
 		}
-		step := (dir == .Right || dir == .Down) ? 1 : -1
+
+		step := (dir == .Right || dir == .Down) ?1: -1
 		next := cur + step
 		if next < 0 || next >= leaf_count {
 			return TILING_NO_WINDOW, false
@@ -773,66 +794,70 @@ tiling_find_neighbor :: proc "contextless" (
 		return TILING_NO_WINDOW, false
 	}
 	cur_idx := -1
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		if placements[i].window == w.focused_window {
 			cur_idx = i
 			break
 		}
 	}
+
 	if cur_idx < 0 {
 		return placements[0].window, true
 	}
 	cur := placements[cur_idx].rect
-	cx := cur.x + cur.width / 2
-	cy := cur.y + cur.height / 2
+	cx  := cur.x + cur.width / 2
+	cy  := cur.y + cur.height / 2
 	best_window := TILING_NO_WINDOW
-	best_score := max(int)
-	for i in 0 ..< count {
+	best_score  := max(int)
+
+	for i in 0..<count {
 		if i == cur_idx {
 			continue
 		}
-		r := placements[i].rect
-		ox := r.x + r.width / 2
-		oy := r.y + r.height / 2
-		dx := ox - cx
-		dy := oy - cy
-		valid := false
-		primary := 0
+		r         := placements[i].rect
+		ox        := r.x + r.width / 2
+		oy        := r.y + r.height / 2
+		dx        := ox - cx
+		dy        := oy - cy
+		valid     := false
+		primary   := 0
 		secondary := 0
-		overlap := false
+		overlap   := false
 		switch dir {
 		case .Left:
-			valid = dx < 0
-			primary = -dx
+			valid     = dx < 0
+			primary   = -dx
 			secondary = abs(dy)
-			overlap = r.y < cur.y + cur.height && cur.y < r.y + r.height
+			overlap   = r.y < cur.y + cur.height && cur.y < r.y + r.height
 		case .Right:
-			valid = dx > 0
-			primary = dx
+			valid     = dx > 0
+			primary   = dx
 			secondary = abs(dy)
-			overlap = r.y < cur.y + cur.height && cur.y < r.y + r.height
+			overlap   = r.y < cur.y + cur.height && cur.y < r.y + r.height
 		case .Up:
-			valid = dy < 0
-			primary = -dy
+			valid     = dy < 0
+			primary   = -dy
 			secondary = abs(dx)
-			overlap = r.x < cur.x + cur.width && cur.x < r.x + r.width
+			overlap   = r.x < cur.x + cur.width && cur.x < r.x + r.width
 		case .Down:
-			valid = dy > 0
-			primary = dy
+			valid     = dy > 0
+			primary   = dy
 			secondary = abs(dx)
-			overlap = r.x < cur.x + cur.width && cur.x < r.x + r.width
+			overlap   = r.x < cur.x + cur.width && cur.x < r.x + r.width
 		}
 		if !valid {
 			continue
 		}
 		// Prefer neighbors that overlap along the orthogonal axis.
-		penalty := overlap ? 0 : 1_000_000
-		score := penalty + primary + secondary * 2
+		penalty := overlap ?0: 1_000_000
+		score   := penalty + primary + secondary * 2
 		if score < best_score {
-			best_score = score
+			best_score  = score
 			best_window = placements[i].window
 		}
 	}
+
 	if best_window == TILING_NO_WINDOW {
 		return TILING_NO_WINDOW, false
 	}
@@ -901,9 +926,10 @@ tiling_resize_split :: proc "contextless" (
 	if leaf == TILING_NO_NODE {
 		return false
 	}
-	wanted_axis: Split_Direction = (dir == .Left || dir == .Right) ? .Horizontal : .Vertical
-	signed_delta := (dir == .Right || dir == .Down) ? delta : -delta
+	wanted_axis: Split_Direction = (dir == .Left || dir == .Right) ? .Horizontal: .Vertical
+	signed_delta := (dir == .Right || dir == .Down) ?delta: -delta
 	cur := m.nodes[leaf].parent
+
 	for cur != TILING_NO_NODE {
 		if m.nodes[cur].kind == .Split && m.nodes[cur].direction == wanted_axis {
 			next_ratio := clamp(m.nodes[cur].ratio + signed_delta, TILING_MIN_RATIO, TILING_MAX_RATIO)
@@ -915,6 +941,7 @@ tiling_resize_split :: proc "contextless" (
 		}
 		cur = m.nodes[cur].parent
 	}
+
 	return false
 }
 
@@ -963,9 +990,10 @@ tiling_resize_split_for_edge :: proc "contextless" (
 		return false
 	}
 	first_axis_split := TILING_NO_NODE
-	edge_split := TILING_NO_NODE
+	edge_split       := TILING_NO_NODE
 	child := leaf
-	cur := m.nodes[leaf].parent
+	cur   := m.nodes[leaf].parent
+
 	for cur != TILING_NO_NODE {
 		if m.nodes[cur].kind == .Split && m.nodes[cur].direction == axis {
 			if first_axis_split == TILING_NO_NODE {
@@ -978,8 +1006,9 @@ tiling_resize_split_for_edge :: proc "contextless" (
 			}
 		}
 		child = cur
-		cur = m.nodes[cur].parent
+		cur   = m.nodes[cur].parent
 	}
+
 	target := edge_split
 	signed := delta_ratio
 	if target == TILING_NO_NODE {
@@ -1009,17 +1038,17 @@ tiling_mod_right_drag_step :: proc "contextless" (
 	work_area: Tiling_Rect,
 	edges: bar.Resize_Edges = {.Right, .Bottom},
 ) -> bool {
-	active_edges := edges == {} ? bar.Resize_Edges{.Right, .Bottom} : edges
-	changed := false
+	active_edges := edges == {}?bar.Resize_Edges {.Right, .Bottom}: edges
+	changed      := false
 	if dx != 0 && work_area.width > 0 && (.Left in active_edges || .Right in active_edges) {
-		delta_x := f32(dx) / f32(work_area.width)
+		delta_x   := f32(dx) / f32(work_area.width)
 		want_left := .Left in active_edges && .Right not_in active_edges
 		if tiling_resize_split_for_edge(m, ws, .Horizontal, want_left, delta_x) {
 			changed = true
 		}
 	}
 	if dy != 0 && work_area.height > 0 && (.Top in active_edges || .Bottom in active_edges) {
-		delta_y := f32(dy) / f32(work_area.height)
+		delta_y  := f32(dy) / f32(work_area.height)
 		want_top := .Top in active_edges && .Bottom not_in active_edges
 		if tiling_resize_split_for_edge(m, ws, .Vertical, want_top, delta_y) {
 			changed = true
@@ -1052,29 +1081,29 @@ tiling_split_node_at_rec :: proc "contextless" (
 	}
 	ratio := clamp(node.ratio, TILING_MIN_RATIO, TILING_MAX_RATIO)
 	if node.direction == .Horizontal {
-		avail := max(2, rect.width - tiling_gap_inner)
+		avail  := max(2, rect.width - tiling_gap_inner)
 		left_w := clamp(int(f32(avail) * ratio), 1, avail - 1)
 		div_x0 := rect.x + left_w - margin
 		div_x1 := rect.x + left_w + tiling_gap_inner + margin
 		if x >= div_x0 && x < div_x1 && y >= rect.y && y < rect.y + rect.height {
-			return Tiling_Split_Hit{node = node_idx, direction = .Horizontal, rect = rect}, true
+			return Tiling_Split_Hit {node = node_idx, direction = .Horizontal, rect = rect}, true
 		}
-		left_rect := Tiling_Rect{rect.x, rect.y, left_w, rect.height}
-		right_rect := Tiling_Rect{rect.x + left_w + tiling_gap_inner, rect.y, max(1, avail - left_w), rect.height}
+		left_rect  := Tiling_Rect {rect.x, rect.y, left_w, rect.height}
+		right_rect := Tiling_Rect {rect.x + left_w + tiling_gap_inner, rect.y, max(1, avail - left_w), rect.height}
 		if x < rect.x + left_w {
 			return tiling_split_node_at_rec(m, node.left, left_rect, x, y, margin)
 		}
 		return tiling_split_node_at_rec(m, node.right, right_rect, x, y, margin)
 	} else {
-		avail := max(2, rect.height - tiling_gap_inner)
-		top_h := clamp(int(f32(avail) * ratio), 1, avail - 1)
+		avail  := max(2, rect.height - tiling_gap_inner)
+		top_h  := clamp(int(f32(avail) * ratio), 1, avail - 1)
 		div_y0 := rect.y + top_h - margin
 		div_y1 := rect.y + top_h + tiling_gap_inner + margin
 		if y >= div_y0 && y < div_y1 && x >= rect.x && x < rect.x + rect.width {
-			return Tiling_Split_Hit{node = node_idx, direction = .Vertical, rect = rect}, true
+			return Tiling_Split_Hit {node = node_idx, direction = .Vertical, rect = rect}, true
 		}
-		top_rect := Tiling_Rect{rect.x, rect.y, rect.width, top_h}
-		bot_rect := Tiling_Rect{rect.x, rect.y + top_h + tiling_gap_inner, rect.width, max(1, avail - top_h)}
+		top_rect := Tiling_Rect {rect.x, rect.y, rect.width, top_h}
+		bot_rect := Tiling_Rect {rect.x, rect.y + top_h + tiling_gap_inner, rect.width, max(1, avail - top_h)}
 		if y < rect.y + top_h {
 			return tiling_split_node_at_rec(m, node.left, top_rect, x, y, margin)
 		}
@@ -1097,7 +1126,7 @@ tiling_split_node_at :: proc "contextless" (
 	if w.mode != .Tiling || w.fullscreen_window != TILING_NO_WINDOW || w.root == TILING_NO_NODE {
 		return {}, false
 	}
-	inner := Tiling_Rect{
+	inner := Tiling_Rect {
 		x      = work_area.x + tiling_gap_outer,
 		y      = work_area.y + tiling_gap_outer,
 		width  = max(1, work_area.width - 2 * tiling_gap_outer),
@@ -1111,11 +1140,11 @@ tiling_split_node_at :: proc "contextless" (
 tiling_split_ratio_for_pointer :: proc "contextless" (hit: Tiling_Split_Hit, x, y: int) -> f32 {
 	if hit.direction == .Horizontal {
 		avail := max(2, hit.rect.width - tiling_gap_inner)
-		raw := f32(x - hit.rect.x - tiling_gap_inner / 2) / f32(avail)
+		raw   := f32(x - hit.rect.x - tiling_gap_inner / 2) / f32(avail)
 		return clamp(raw, TILING_MIN_RATIO, TILING_MAX_RATIO)
 	}
 	avail := max(2, hit.rect.height - tiling_gap_inner)
-	raw := f32(y - hit.rect.y - tiling_gap_inner / 2) / f32(avail)
+	raw   := f32(y - hit.rect.y - tiling_gap_inner / 2) / f32(avail)
 	return clamp(raw, TILING_MIN_RATIO, TILING_MAX_RATIO)
 }
 

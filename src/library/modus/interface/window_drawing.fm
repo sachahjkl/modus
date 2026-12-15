@@ -34,19 +34,19 @@ Window_Drawing :: struct {
 	// The surface has two pictures: the process draws in one while the
 	// compositor shows the other, so each picture holds an older frame.
 	// What each picture owes against the table before.
-	debts:  Picture_Debts,
-	state:  Interface_State, // The focus and the element under the pointer, from frame to frame.
-	input:  Input, // The input of the next frame.
-	drawn:  bool, // The table before is the last frame that the window presented.
+	debts: Picture_Debts,
+	state: Interface_State, // The focus and the element under the pointer, from frame to frame.
+	input: Input, // The input of the next frame.
+	drawn: bool, // The table before is the last frame that the window presented.
 	// The last frame was left out: the compositor did not take the picture
 	// before it (display.canvas_wait). The next frame draws what it built.
-	late:   bool,
+	late: bool,
 	// The measures of the last frame, in nanoseconds.
 	build_time, difference_time, draw_time: u64,
 	submit_time: u64, // Part of draw_time spent sending the damage to the compositor.
-	submitted: bool,
+	submitted:   bool,
 	build_start: u64, // When the frame that is built now started.
-	damage: Damage, // The damage of the last frame.
+	damage:      Damage, // The damage of the last frame.
 	// A process that draws through the drawing module: the calls of an
 	// export of the module since the start (for a frame with damage, one
 	// for the difference and one for the draw of all its rectangles), and
@@ -67,15 +67,15 @@ Window_Drawing :: struct {
 	// first column and line of the layout in the view; the first record of
 	// the bars in the frame, or -1; the focus before Tab moved it.
 	scroll_x, scroll_y: int,
-	bar_first:          int,
-	focus_before:       Element_Identity,
-	scroll_logged:      bool, // The line that the window scrolls is on the log, since it last fitted.
+	bar_first:     int,
+	focus_before:  Element_Identity,
+	scroll_logged: bool, // The line that the window scrolls is on the log, since it last fitted.
 	// The places of the pointer and of the press in the view, while the
 	// input of a frame holds them in the coordinates of the layout.
-	view_pointer_x, view_pointer_y:         int,
-	view_press_x, view_press_y:             int,
+	view_pointer_x, view_pointer_y: int,
+	view_press_x, view_press_y:     int,
 	view_right_press_x, view_right_press_y: int,
-	input_moved:                            bool,
+	input_moved: bool,
 	// The events that a process reads itself (window_scroll_event): the
 	// buttons of the last pointer event, and that the drag of the buttons
 	// held started in the layout; and that the scroll needs a frame
@@ -90,13 +90,13 @@ Window_Drawing :: struct {
 	// The named elements that the log has from this window: a drawn frame
 	// writes the lines of what differs (element_places_publish), coalescing
 	// rapid scroll frames until release or quiet.
-	element_places_written:        Element_Places,
-	element_places_pending:        Element_Places,
-	element_places_pending_dirty:  bool,
-	element_places_published_once: bool,
-	element_places_settle_wired:   bool,
+	element_places_written:         Element_Places,
+	element_places_pending:         Element_Places,
+	element_places_pending_dirty:   bool,
+	element_places_published_once:  bool,
+	element_places_settle_wired:    bool,
 	element_places_settle_deadline: u64,
-	element_places_dropped_logged: bool, // The line of a frame with element names that it did not keep is on the log: a window writes it one time.
+	element_places_dropped_logged:  bool, // The line of a frame with element names that it did not keep is on the log: a window writes it one time.
 	// The appearance of the last frame that the window presented, so that
 	// the first frame of a new appearance writes one line
 	// (appearance_presented_note).
@@ -130,7 +130,7 @@ text_settings_follow :: proc "contextless" (drawing: ^Window_Drawing) -> (change
 // new appearance. The first frame of a window writes nothing.
 appearance_presented_note :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.Window) {
 	if drawing.appearance_presented_known && drawing.appearance_presented != graphics.appearance {
-		system.log(.Info, "interface: ", string(window.title[:window.title_count]), ": a frame in the ", graphics.appearance == .Light ? "light" : "dark", " appearance")
+		system.log(.Info, "interface: ", string(window.title[:window.title_count]), ": a frame in the ", graphics.appearance == .Light ?"light": "dark", " appearance")
 	}
 	drawing.appearance_presented, drawing.appearance_presented_known = graphics.appearance, true
 }
@@ -147,7 +147,7 @@ element_places_write :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Fr
 	}
 	equal_written := element_places_equal(&drawing.element_places_written, &frame.element_places)
 	equal_pending := drawing.element_places_pending_dirty && element_places_equal(&drawing.element_places_pending, &frame.element_places)
-	dragging_bar := drawing.state.scroll_bar_part != .None
+	dragging_bar  := drawing.state.scroll_bar_part != .None
 	now := system.time()
 	action, due := element_places_step_decide(
 		drawing.element_places_published_once,
@@ -162,20 +162,20 @@ element_places_write :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Fr
 	)
 	switch action {
 	case .None:
-		drawing.element_places_pending_dirty = false
+		drawing.element_places_pending_dirty   = false
 		drawing.element_places_settle_deadline = 0
 	case .Publish_Now:
 		element_places_publish(&drawing.element_places_written, &frame.element_places, title)
-		drawing.element_places_published_once = true
-		drawing.element_places_pending_dirty = false
+		drawing.element_places_published_once  = true
+		drawing.element_places_pending_dirty   = false
 		drawing.element_places_settle_deadline = 0
 	case .Defer_Until_Release:
 		element_places_keep(&drawing.element_places_pending, &frame.element_places)
-		drawing.element_places_pending_dirty = true
+		drawing.element_places_pending_dirty   = true
 		drawing.element_places_settle_deadline = 0
 	case .Defer_Until_Deadline:
 		element_places_keep(&drawing.element_places_pending, &frame.element_places)
-		drawing.element_places_pending_dirty = true
+		drawing.element_places_pending_dirty   = true
 		drawing.element_places_settle_deadline = due
 	}
 }
@@ -201,8 +201,8 @@ window_element_places_flush :: proc "contextless" (drawing: ^Window_Drawing, win
 	}
 	title := string(window.title[:window.title_count])
 	element_places_publish(&drawing.element_places_written, &drawing.element_places_pending, title)
-	drawing.element_places_published_once = true
-	drawing.element_places_pending_dirty = false
+	drawing.element_places_published_once  = true
+	drawing.element_places_pending_dirty   = false
 	drawing.element_places_settle_deadline = 0
 }
 
@@ -213,11 +213,13 @@ act_names_differ :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame)
 	if !drawing.act_names_sent_once || drawing.act_names_sent_count != frame.act_name_count {
 		return true
 	}
+
 	for &name, index in frame.act_names[:frame.act_name_count] {
 		if drawing.act_names_sent[index] != name.hash {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -234,15 +236,17 @@ act_names_offer :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame, 
 		return
 	}
 	hashes: [display.ACT_NAME_SET_CAPACITY]u32
+
 	for &name, index in frame.act_names[:frame.act_name_count] {
 		hashes[index] = name.hash
 	}
+
 	if !display.act_names_send(window, hashes[:frame.act_name_count]) {
 		return
 	}
-	drawing.act_names_sent = hashes
+	drawing.act_names_sent       = hashes
 	drawing.act_names_sent_count = frame.act_name_count
-	drawing.act_names_sent_once = true
+	drawing.act_names_sent_once  = true
 }
 
 // act_go_to takes the event Go_To: the palette raised this window to reach
@@ -272,12 +276,12 @@ Module_Rectangle :: struct {
 // The shape of the canvas and the fill of each rectangle, as the drawing
 // module describes them. The rectangles are a table of Module_Rectangle.
 Module_Canvas_Shape :: struct {
-	width:           i64, // Pixels of a line that belong to the canvas.
-	height:          i64, // Lines.
-	stride:          i64, // Pixels from one line to the next.
+	width:  i64, // Pixels of a line that belong to the canvas.
+	height: i64, // Lines.
+	stride: i64, // Pixels from one line to the next.
 	fill_background: i64, // Not 0: each rectangle is painted with `background` first.
 	background:      i64, // The color of that fill.
-	scale:           i64, // The word of the scale of the records: a count of eighths of scale_factor.Scale, or 0 for records in pixels of the canvas.
+	scale: i64, // The word of the scale of the records: a count of eighths of scale_factor.Scale, or 0 for records in pixels of the canvas.
 }
 
 #if DRAWING_THROUGH_MODULE {
@@ -310,17 +314,17 @@ Module_Canvas_Shape :: struct {
 
 	@(private = "file")
 	sync_drawing_module_fonts :: proc "contextless" () {
-		boot_bytes := display.mapped_font_outlines_bytes()
+		boot_bytes    := display.mapped_font_outlines_bytes()
 		scripts_bytes := display.mapped_script_fonts_bytes()
-		boot_ptr := rawptr(raw_data(boot_bytes))
-		scripts_ptr := rawptr(raw_data(scripts_bytes))
+		boot_ptr      := rawptr(raw_data(boot_bytes))
+		scripts_ptr   := rawptr(raw_data(scripts_bytes))
 		if boot_ptr == module_fonts_boot_ptr && scripts_ptr == module_fonts_scripts_ptr {
 			return
 		}
-		module_fonts_boot_ptr = boot_ptr
+		module_fonts_boot_ptr    = boot_ptr
 		module_fonts_scripts_ptr = scripts_ptr
-		boot_arg := system.Bytes_To_Read{bytes = raw_data(boot_bytes), count = u64(len(boot_bytes)), capacity = u64(len(boot_bytes))}
-		scripts_arg := system.Bytes_To_Read{bytes = raw_data(scripts_bytes), count = u64(len(scripts_bytes)), capacity = u64(len(scripts_bytes))}
+		boot_arg    := system.Bytes_To_Read {bytes = raw_data(boot_bytes), count = u64(len(boot_bytes)), capacity = u64(len(boot_bytes))}
+		scripts_arg := system.Bytes_To_Read {bytes = raw_data(scripts_bytes), count = u64(len(scripts_bytes)), capacity = u64(len(scripts_bytes))}
 		ignored: errors.Error_Record
 		_, _ = module_drawing_fonts_set(&boot_arg, &scripts_arg, &ignored)
 	}
@@ -350,8 +354,8 @@ Module_Canvas_Shape :: struct {
 	// damage is empty.
 	difference_through_module :: proc "contextless" (before, now: ^Draw_Table, damage: ^Damage, error: ^errors.Error_Record) -> bool {
 		before_records, before_text := records_to_read(before, 0, before.record_count), text_to_read(before)
-		now_records, now_text := records_to_read(now, 0, now.record_count), text_to_read(now)
-		result := ([^]Module_Rectangle)(&damage.rectangles[0])[:DAMAGE_CAPACITY]
+		now_records, now_text       := records_to_read(now, 0, now.record_count), text_to_read(now)
+		result         := ([^]Module_Rectangle)(&damage.rectangles[0])[:DAMAGE_CAPACITY]
 		outcome, count := module_damage_of_draw_table(&before_records, &before_text, &now_records, &now_text, &result, error)
 		if outcome != .Succeeded {
 			damage.count = 0
@@ -373,11 +377,11 @@ Module_Canvas_Shape :: struct {
 	draw_part_through_module :: proc "contextless" (table: ^Draw_Table, first, count: int, picture_memory: []graphics.Color, canvas: graphics.Canvas, rectangles: []Rectangle, fill_background: bool, background: graphics.Color, error: ^errors.Error_Record) -> bool {
 		sync_drawing_module_fonts()
 		records, text_bytes := records_to_read(table, first, count), text_to_read(table)
-		memory_size := u64(len(picture_memory)) * size_of(graphics.Color)
-		memory := system.Bytes_To_Read{bytes = ([^]u8)(raw_data(picture_memory)), count = memory_size, capacity = memory_size}
-		size := u64(canvas.stride) * u64(canvas.height) * size_of(graphics.Color)
-		pixels := system.Bytes_To_Change{bytes = ([^]u8)(canvas.pixels), count = size, capacity = size}
-		fill := i64(0)
+		memory_size         := u64(len(picture_memory)) * size_of(graphics.Color)
+		memory := system.Bytes_To_Read {bytes = ([^]u8)(raw_data(picture_memory)), count = memory_size, capacity = memory_size}
+		size   := u64(canvas.stride) * u64(canvas.height) * size_of(graphics.Color)
+		pixels := system.Bytes_To_Change {bytes = ([^]u8)(canvas.pixels), count = size, capacity = size}
+		fill   := i64(0)
 		if fill_background {
 			fill = 1
 		}
@@ -385,10 +389,10 @@ Module_Canvas_Shape :: struct {
 		if scale, scaled := table.scale.?; scaled {
 			scale_word = i64(scale)
 		}
-		shape := Module_Canvas_Shape{width = i64(canvas.width), height = i64(canvas.height), stride = i64(canvas.stride), fill_background = fill, background = i64(background), scale = scale_word}
+		shape := Module_Canvas_Shape {width = i64(canvas.width), height = i64(canvas.height), stride = i64(canvas.stride), fill_background = fill, background = i64(background), scale = scale_word}
 		// A Rectangle and a Module_Rectangle have one layout: the module
 		// reads the rectangles of the caller where they are.
-		places := system.Table_To_Read(Module_Rectangle){records = ([^]Module_Rectangle)(raw_data(rectangles)), count = u64(len(rectangles)), capacity = u64(len(rectangles))}
+		places     := system.Table_To_Read(Module_Rectangle) {records = ([^]Module_Rectangle)(raw_data(rectangles)), count = u64(len(rectangles)), capacity = u64(len(rectangles))}
 		outcome, _ := module_execute_draw_table_in_rectangles(&records, &text_bytes, &memory, &pixels, &shape, &places, error)
 		return outcome == .Succeeded
 	}
@@ -446,8 +450,8 @@ Module_Canvas_Shape :: struct {
 			return
 		}
 		drawing.module_refusal_logged = true
-		record := drawing.module_error
-		cause := "the module gave an error kind that this line has no words for"
+		record        := drawing.module_error
+		cause         := "the module gave an error kind that this line has no words for"
 		kind, kind_ok := errors.kind_of_word(record.kind)
 		if !kind_ok {
 			cause = "the module gave a word that names no error kind"
@@ -505,8 +509,8 @@ window_drawing_of :: proc "contextless" (records_now, records_before: []draw_rec
 // the capacity of each table in records, TEXT in bytes of text. A table
 // with a grid starts at an address that is a multiple of 4, so TEXT is a
 // multiple of 4: the second text table then starts at such an address too.
-Window_Memory :: struct($RECORDS, $TEXT: int) where RECORDS > 0 && TEXT > 0 && TEXT % 4 == 0 {
-	drawing:                     Window_Drawing,
+Window_Memory :: struct ($RECORDS, $TEXT: int) where RECORDS > 0 && TEXT > 0 && TEXT % 4 == 0 {
+	drawing: Window_Drawing,
 	records_now, records_before: [RECORDS]Draw_Record,
 	text_now, text_before:       [TEXT]u8,
 }
@@ -517,10 +521,10 @@ Window_Memory :: struct($RECORDS, $TEXT: int) where RECORDS > 0 && TEXT > 0 && T
 // same slices each time, and the other fields of the drawing (the input,
 // the state, the picture memories) stay as they are.
 window_memory_drawing :: proc "contextless" (memory: ^Window_Memory($RECORDS, $TEXT)) -> ^Window_Drawing {
-	memory.drawing.now.records = memory.records_now[:]
-	memory.drawing.now.text = memory.text_now[:]
+	memory.drawing.now.records    = memory.records_now[:]
+	memory.drawing.now.text       = memory.text_now[:]
 	memory.drawing.before.records = memory.records_before[:]
-	memory.drawing.before.text = memory.text_before[:]
+	memory.drawing.before.text    = memory.text_before[:]
 	return &memory.drawing
 }
 
@@ -543,6 +547,7 @@ window_frame_start :: proc "contextless" (memory: ^Window_Memory($RECORDS, $TEXT
 // then draws that frame.
 window_events :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.Window) -> bool {
 	came := drawing.late && display.canvas_free(window)
+
 	// A full input stops the reading: the other events wait in the ring.
 	for input_has_room(&drawing.input) {
 		event := display.next_event(window) or_break
@@ -571,7 +576,7 @@ window_events :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.
 		// The keys of the clipboard wait for the next frame, whose element
 		// with the focus takes them (clipboard_answer).
 		if event.kind == .Copy_Asked {
-			drawing.input.copy_asked = true
+			drawing.input.copy_asked  = true
 			drawing.input.copy_action = event.copy_action
 		}
 		if event.kind == .Pasted {
@@ -583,6 +588,7 @@ window_events :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.
 			drawing.input.paste, drawing.input.paste_window = event, window
 		}
 	}
+
 	return came
 }
 
@@ -667,7 +673,7 @@ window_frame_begin_at :: proc "contextless" (drawing: ^Window_Drawing, window: ^
 		draw_whole_window_next(drawing)
 	}
 	focus_before := drawing.state.focus
-	frame := frame_begin(&drawing.now, &drawing.state, &drawing.input, time)
+	frame        := frame_begin(&drawing.now, &drawing.state, &drawing.input, time)
 	// A layout larger than the view: the input goes into the coordinates
 	// of the layout (window_scroll.odin).
 	window_scroll_begin(drawing, window, focus_before)
@@ -718,12 +724,12 @@ window_frame_end :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame,
 	act_names_offer(drawing, frame, window)
 	drawing.build_time = system.nanoseconds() - drawing.build_start
 	drawing.difference_time, drawing.draw_time = 0, 0
-	drawing.submit_time, drawing.submitted = 0, false
+	drawing.submit_time, drawing.submitted     = 0, false
 	if !window_frame_gate(drawing, window) {
 		return 0
 	}
-	start := system.nanoseconds()
-	changes := window_frame_changes(drawing, window)
+	start    := system.nanoseconds()
+	changes  := window_frame_changes(drawing, window)
 	measured := system.nanoseconds()
 	drawing.difference_time = measured - start
 	count := window_frame_show(drawing, window, &changes)
@@ -737,7 +743,7 @@ window_frame_end :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame,
 // frame is left out, and no state of the pictures changes.
 window_frame_gate :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.Window) -> bool {
 	drawing.damage = {}
-	drawing.late = !display.canvas_wait(window)
+	drawing.late   = !display.canvas_wait(window)
 	return !drawing.late
 }
 
@@ -757,7 +763,7 @@ window_frame_changes :: proc "contextless" (drawing: ^Window_Drawing, window: ^d
 	// the records; they go to the screen once, where the frame is drawn.
 	// The surface is the view of the window.
 	view_width, view_height := display.view_size(window)
-	surface := Rectangle{0, 0, view_width, view_height}
+	surface        := Rectangle {0, 0, view_width, view_height}
 	changes.picture = window.picture
 	// The difference from the last table to this frame. With no last
 	// table, with a table that was full, or with a difference that the
@@ -769,7 +775,7 @@ window_frame_changes :: proc "contextless" (drawing: ^Window_Drawing, window: ^d
 	}
 	if !changed_known {
 		changes.changed = {}
-		drawing.debts = {}
+		drawing.debts   = {}
 	}
 	// The screen shows the other picture; its difference with the frame
 	// must reach the screen.
@@ -783,7 +789,7 @@ window_frame_changes :: proc "contextless" (drawing: ^Window_Drawing, window: ^d
 // rectangles that it drew.
 window_frame_show :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.Window, changes: ^Frame_Changes) -> int {
 	view_width, view_height := display.view_size(window)
-	surface := Rectangle{0, 0, view_width, view_height}
+	surface := Rectangle {0, 0, view_width, view_height}
 	// sent: the compositor has the present. When the command ring is full,
 	// the present is lost, and the picture that was drawn is not the last
 	// table: its next frame is whole. A draw that the drawing module
@@ -795,12 +801,12 @@ window_frame_show :: proc "contextless" (drawing: ^Window_Drawing, window: ^disp
 		damage_at_scale(&screen_damage, window.rescale.scale)
 		sent = screen_damage.count == 0 || frame_draw(drawing, &drawing.now, window.canvas, screen_damage.rectangles[:screen_damage.count])
 		if sent {
-			bounds := intersection(damage_bounds(&changes.present), surface)
-			screen := scale_factor.screen_rectangle_of_logical_rectangle(i32(bounds.left), i32(bounds.top), i32(max(bounds.right, bounds.left)), i32(max(bounds.bottom, bounds.top)), window.rescale.scale)
+			bounds       := intersection(damage_bounds(&changes.present), surface)
+			screen       := scale_factor.screen_rectangle_of_logical_rectangle(i32(bounds.left), i32(bounds.top), i32(max(bounds.right, bounds.left)), i32(max(bounds.bottom, bounds.top)), window.rescale.scale)
 			submit_start := system.nanoseconds()
 			sent = display.present_rectangle(window, int(screen.left), int(screen.top), int(screen.right - screen.left), int(screen.bottom - screen.top))
 			drawing.submit_time = system.nanoseconds() - submit_start
-			drawing.submitted = sent
+			drawing.submitted   = sent
 		} else {
 			display.picture_end(window)
 			display.picture_due_set(window, false)
@@ -845,22 +851,22 @@ window_frame_end_into_picture :: proc "contextless" (drawing: ^Window_Drawing, f
 	input_clear(&drawing.input)
 	act_names_offer(drawing, frame, window)
 	drawing.build_time = system.nanoseconds() - drawing.build_start
-	drawing.damage = {}
-	drawing.debts = {}
-	drawing.drawn = false
-	drawing.late = !display.canvas_wait(window)
+	drawing.damage     = {}
+	drawing.debts      = {}
+	drawing.drawn      = false
+	drawing.late       = !display.canvas_wait(window)
 	if drawing.late {
 		return false
 	}
 	// The picture is in logical pixels: the records draw at no scale into
 	// it, and the drawing of the picture scales it once.
-	whole := [1]Rectangle{{0, 0, picture.canvas.width, picture.canvas.height}}
+	whole := [1]Rectangle {{0, 0, picture.canvas.width, picture.canvas.height}}
 	scale := drawing.now.scale
 	drawing.now.scale = nil
 	draw_damage_on_surface(&drawing.now, picture.canvas, whole[:])
 	drawing.now.scale = scale
 	drawing.damage.rectangles[0] = whole[0]
-	drawing.damage.count = 1
+	drawing.damage.count         = 1
 	element_places_write(drawing, frame, window)
 	return true
 }
@@ -880,8 +886,8 @@ show_picture :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.W
 // picture memories stay memory of the caller: the slice must live as
 // long as the window.
 window_drawing_of_picture :: proc "contextless" (records_now, records_before: []Draw_Record, picture_memories: [][]graphics.Color) -> Window_Drawing {
-	drawing := Window_Drawing{now = {records = records_now}, before = {records = records_before}}
-	drawing.now.picture_memories = picture_memories
+	drawing := Window_Drawing {now = {records = records_now}, before = {records = records_before}}
+	drawing.now.picture_memories    = picture_memories
 	drawing.before.picture_memories = picture_memories
 	return drawing
 }

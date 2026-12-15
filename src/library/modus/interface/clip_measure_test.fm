@@ -42,12 +42,13 @@ Clip_Measure_Tables :: struct {
 // in four parts of equal size.
 @(private = "file")
 clip_measure_draw :: proc(table: ^Draw_Table, pixels: []graphics.Color) -> (whole_nanoseconds, parts_nanoseconds: i64) {
-	canvas := graphics.Canvas{pixels = raw_data(pixels), width = CLIP_MEASURE_WIDTH, height = CLIP_MEASURE_HEIGHT, stride = CLIP_MEASURE_WIDTH}
+	canvas := graphics.Canvas {pixels = raw_data(pixels), width = CLIP_MEASURE_WIDTH, height = CLIP_MEASURE_HEIGHT, stride = CLIP_MEASURE_WIDTH}
 	HALF_WIDTH :: CLIP_MEASURE_WIDTH / 2
 	HALF_HEIGHT :: CLIP_MEASURE_HEIGHT / 2
-	parts := [4]Rectangle{{0, 0, HALF_WIDTH, HALF_HEIGHT}, {HALF_WIDTH, 0, CLIP_MEASURE_WIDTH, HALF_HEIGHT}, {0, HALF_HEIGHT, HALF_WIDTH, CLIP_MEASURE_HEIGHT}, {HALF_WIDTH, HALF_HEIGHT, CLIP_MEASURE_WIDTH, CLIP_MEASURE_HEIGHT}}
+	parts := [4]Rectangle {{0, 0, HALF_WIDTH, HALF_HEIGHT}, {HALF_WIDTH, 0, CLIP_MEASURE_WIDTH, HALF_HEIGHT}, {0, HALF_HEIGHT, HALF_WIDTH, CLIP_MEASURE_HEIGHT}, {HALF_WIDTH, HALF_HEIGHT, CLIP_MEASURE_WIDTH, CLIP_MEASURE_HEIGHT}}
 	whole_nanoseconds, parts_nanoseconds = max(i64), max(i64)
-	for _ in 0 ..< CLIP_MEASURE_ROUNDS {
+
+	for _ in 0..<CLIP_MEASURE_ROUNDS {
 		start := os.monotonic_nanoseconds()
 		execute(table, canvas)
 		whole_nanoseconds = min(whole_nanoseconds, os.monotonic_nanoseconds() - start)
@@ -55,6 +56,7 @@ clip_measure_draw :: proc(table: ^Draw_Table, pixels: []graphics.Color) -> (whol
 		execute_in_rectangles(table, canvas, parts[:])
 		parts_nanoseconds = min(parts_nanoseconds, os.monotonic_nanoseconds() - start)
 	}
+
 	return
 }
 
@@ -64,13 +66,16 @@ clip_measure_draw :: proc(table: ^Draw_Table, pixels: []graphics.Color) -> (whol
 @(private = "file")
 clip_measure_build :: proc(table: ^Draw_Table, depth: int) {
 	draw_table_clear(table)
-	for level in 0 ..< depth {
+
+	for level in 0..<depth {
 		draw_clip_push(table, level, level, CLIP_MEASURE_WIDTH - 2 * level, CLIP_MEASURE_HEIGHT - 2 * level)
 	}
-	for index in 0 ..< CLIP_MEASURE_RECTANGLES {
+
+	for index in 0..<CLIP_MEASURE_RECTANGLES {
 		draw_rectangle(table, (index % 16) * 32 + 4, (index / 16) * 32 + 4, 24, 24, graphics.Color(0x00102030 + u32(index)))
 	}
-	for _ in 0 ..< depth {
+
+	for _ in 0..<depth {
 		draw_clip_pop(table)
 	}
 }
@@ -78,7 +83,7 @@ clip_measure_build :: proc(table: ^Draw_Table, depth: int) {
 @(test)
 clip_measure :: proc(t: ^testing.T) {
 	env_buf: [8192]u8
-	env_arena := memory.arena_make(env_buf[:])
+	env_arena       := memory.arena_make(env_buf[:])
 	env_val, env_ok := os.lookup_env("MODUS_MEASURE_CLIPS", memory.arena_allocator(&env_arena))
 	if !env_ok || len(env_val) == 0 {
 		return
@@ -86,14 +91,15 @@ clip_measure :: proc(t: ^testing.T) {
 	_ = blend_table()
 	memory_tables := (^Clip_Measure_Tables)(_rt.heap_alloc(size_of(Clip_Measure_Tables)))
 	defer _rt.heap_free(memory_tables)
-	table := Draw_Table{records = memory_tables.records[:]}
-	depths := [2]int{0, draw_record.CLIP_DEPTH_LIMIT}
+	table  := Draw_Table {records = memory_tables.records[:]}
+	depths := [2]int {0, draw_record.CLIP_DEPTH_LIMIT}
 	line_buf: [512]u8
+
 	for depth in depths {
 		clip_measure_build(&table, depth)
 		whole, parts := clip_measure_draw(&table, memory_tables.pixels[:])
-		line_arena := memory.arena_make(line_buf[:])
-		b := strings.builder_make(0, memory.arena_allocator(&line_arena))
+		line_arena   := memory.arena_make(line_buf[:])
+		b   := strings.builder_make(0, memory.arena_allocator(&line_arena))
 		_, _ = strings.builder_write_string(&b, "interface: clip stack, depth ")
 		_, _ = strings.builder_write_i64(&b, i64(depth))
 		_, _ = strings.builder_write_string(&b, ": ")
@@ -101,35 +107,39 @@ clip_measure :: proc(t: ^testing.T) {
 		_, _ = strings.builder_write_string(&b, " us whole, ")
 		_, _ = strings.builder_write_i64(&b, parts / 1000)
 		_, _ = strings.builder_write_string(&b, " us in 4 damage rectangles\n")
-		_ = os.write_standard_output(strings.to_string(&b))
+		_    = os.write_standard_output(strings.to_string(&b))
 	}
+
 	// The border of the order: a rectangle, then a push and its pop, over
 	// 4 096 records; the last record is a rectangle, so the order is whole.
 	for &record, index in memory_tables.order {
 		switch index % 3 {
 		case 1:
-			record = draw_record.record_of(draw_record.Draw_Clip_Push{}, 0, 0, 0, draw_record.units_of_pixels(8), draw_record.units_of_pixels(8))
+			record = draw_record.record_of(draw_record.Draw_Clip_Push {}, 0, 0, 0, draw_record.units_of_pixels(8), draw_record.units_of_pixels(8))
 		case 2:
-			record = draw_record.record_of(draw_record.Draw_Clip_Pop{}, 0, 0, 0, 0, 0)
+			record = draw_record.record_of(draw_record.Draw_Clip_Pop {}, 0, 0, 0, 0, 0)
 		case:
-			record = draw_record.record_of(draw_record.Draw_Rectangle{color = draw_record.opaque(0x00102030)}, 0, 0, 0, draw_record.units_of_pixels(8), draw_record.units_of_pixels(8))
+			record = draw_record.record_of(draw_record.Draw_Rectangle {color = draw_record.opaque(0x00102030)}, 0, 0, 0, draw_record.units_of_pixels(8), draw_record.units_of_pixels(8))
 		}
 	}
+
 	#assert(CLIP_MEASURE_ORDER_RECORDS % 3 == 1)
 	least := max(i64)
 	problem: draw_record.Clip_Order_Problem
-	for _ in 0 ..< CLIP_MEASURE_ROUNDS {
-		start := os.monotonic_nanoseconds()
+
+	for _ in 0..<CLIP_MEASURE_ROUNDS {
+		start     := os.monotonic_nanoseconds()
 		problem, _ = draw_record.clip_order_check(memory_tables.order[:])
-		least = min(least, os.monotonic_nanoseconds() - start)
+		least      = min(least, os.monotonic_nanoseconds() - start)
 	}
+
 	line_arena := memory.arena_make(line_buf[:])
-	b := strings.builder_make(0, memory.arena_allocator(&line_arena))
+	b   := strings.builder_make(0, memory.arena_allocator(&line_arena))
 	_, _ = strings.builder_write_string(&b, "interface: clip stack, order border: ")
 	_, _ = strings.builder_write_i64(&b, least / 1000)
 	_, _ = strings.builder_write_string(&b, " us\n")
-	_ = os.write_standard_output(strings.to_string(&b))
-	_ = problem
+	_    = os.write_standard_output(strings.to_string(&b))
+	_    = problem
 	testing.expect(t, !table.refused && !table.full, "a table of the measure is not written")
 }
 

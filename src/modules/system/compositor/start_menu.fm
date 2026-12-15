@@ -36,7 +36,7 @@ start_button_look :: proc "contextless" () -> Start_Button_Look {
 // its top edge, and a pressed plate with an accent at its foot while the
 // start menu is open.
 start_button_records :: proc "contextless" (table: ^interface.Draw_Table, x, y: int, look: Start_Button_Look) {
-	width, height := bar.START_BUTTON_WIDTH, bar.PLATE_HEIGHT
+	width, height    := bar.START_BUTTON_WIDTH, bar.PLATE_HEIGHT
 	title, title_end := graphics.colors.title, graphics.colors.title_end
 	interface.draw_rectangle(table, x, y, width, height, graphics.shade(title_end, 55))
 	switch look {
@@ -58,7 +58,7 @@ start_button_records :: proc "contextless" (table: ^interface.Draw_Table, x, y: 
 // chosen blue while its menu is open.
 windows_button_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	x, y, width, height := bar.windows_button(bar_layout)
-	color, accent := graphics.colors.text, graphics.colors.title
+	color, accent       := graphics.colors.text, graphics.colors.title
 	if menu_open == .Windows {
 		interface.draw_vertical_gradient(table, x, y, width, height, graphics.shade(graphics.colors.chosen, 112), graphics.shade(graphics.colors.chosen, 88))
 		interface.draw_rectangle(table, x, y, width, 1, graphics.shade(graphics.colors.chosen, 140))
@@ -113,8 +113,8 @@ menu_line_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, wid
 	}
 	bar.icon_records(table, x + bar.PADDING, y + (height - bar.ICON_SIZE) / 2, icon, color, accent)
 	text_x := x + bar.PADDING + bar.ICON_SIZE + bar.ICON_GAP
-	shown := interface.text_fit(table, interface.FONT_INTERFACE, name, x + width - bar.PADDING - text_x)
-	interface.draw_text(table, text_x, y + (height - graphics.CELL_HEIGHT) / 2, shown, chosen ? graphics.COLOR_WHITE : color, interface.FONT_INTERFACE)
+	shown  := interface.text_fit(table, interface.FONT_INTERFACE, name, x + width - bar.PADDING - text_x)
+	interface.draw_text(table, text_x, y + (height - graphics.CELL_HEIGHT) / 2, shown, chosen ?graphics.COLOR_WHITE: color, interface.FONT_INTERFACE)
 }
 
 // The labels of the quick actions of the start menu.
@@ -122,10 +122,10 @@ START_ACTION_DEMONSTRATIONS :: "Demonstrations"
 // The quick action of the bar names the next edge (bar_edge_next).
 @(rodata)
 start_action_bar_labels := [bar.Edge]string {
-	.Top    = "Bar to bottom",
+	.Top = "Bar to bottom",
 	.Bottom = "Bar to left",
-	.Left   = "Bar to right",
-	.Right  = "Bar to top",
+	.Left = "Bar to right",
+	.Right = "Bar to top",
 }
 START_ACTION_MAGNIFIER :: "Magnifier"
 
@@ -143,6 +143,7 @@ start_menu_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		interface.draw_rectangle(table, pane_x - 1, pane_y, 1, pane_height, graphics.colors.track)
 		interface.draw_vertical_gradient(table, pane_x, pane_y, pane_width, pane_height, graphics.mix(graphics.colors.card_bottom, graphics.colors.background, 128), graphics.colors.background)
 	}
+
 	for section in bar.Menu_Section {
 		heading_x, heading_y, heading_width, has_heading := bar.heading_place(bar_layout, section)
 		if !has_heading {
@@ -151,14 +152,17 @@ start_menu_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		interface.draw_text(table, heading_x + bar.PADDING, heading_y + 4, bar.section_headings[section], graphics.colors.dim, interface.FONT_CAPTION)
 		interface.draw_rectangle(table, heading_x, heading_y + bar.HEADING_HEIGHT - 4, heading_width, 1, graphics.colors.track)
 	}
-	for index in 0 ..< bar.shown_count(bar_layout) {
+
+	for index in 0..<bar.shown_count(bar_layout) {
 		line_x, line_y, line_width, line_height := bar.line(bar_layout, index)
 		label: [bar.LABEL_BYTES]u8
 		menu_line_records(table, line_x, line_y, line_width, line_height, bar.name_icons[index], bar.label_of(bar.names[index], &label), index == menu_line)
 	}
+
 	// The quick actions, under a hairline at the foot of the left pane.
 	first_x, first_y, first_width, _ := bar.action_line(bar_layout, .Demonstrations)
 	interface.draw_rectangle(table, first_x, first_y - bar.ACTIONS_GAP / 2, first_width, 1, graphics.colors.track)
+
 	for action in bar.Start_Action {
 		label: string
 		icon: bar.Icon
@@ -189,7 +193,7 @@ menu_show :: proc "contextless" (menu: Menu) {
 		// The demonstrations are closed at each open: the menu shows what
 		// a principal uses.
 		bar_layout = bar.with_demonstrations(bar_layout, false)
-		system.log_fact(.Info, Start_Menu_Open{})
+		system.log_fact(.Info, Start_Menu_Open {})
 	case .Windows:
 		windows_log()
 	}
@@ -220,13 +224,15 @@ menu_on_revoke: bool
 windows_menu_rows_build :: proc "contextless" () {
 	names: [CLIENT_CAPACITY]string
 	count := 0
+
 	for &client in clients {
 		if window_listed(&client) {
 			names[count] = system.name_of(client.title[:])
-			count += 1
+			count       += 1
 		}
 	}
-	windows_menu_listed = count
+
+	windows_menu_listed    = count
 	windows_menu_row_count = bar.windows_menu_rows(&window_grants, names[:count], windows_menu_rows[:])
 	if menu_open == .Windows {
 		menu_line = bar.windows_menu_row_after_change(menu_line, windows_menu_row_count)
@@ -265,8 +271,8 @@ menu_choice_do :: proc "contextless" (from_keys: bool) -> bool {
 		if bar.names[menu_line] == "console" && tiling_user_requested_console() {
 		} else {
 			packed := system.name_pack(bar.names[menu_line])
-			_ = tiling_user_requested_console()
-			system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+			_       = tiling_user_requested_console()
+			system.send(&control.completions, ring.Record {kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
 		}
 	}
 	if menu_open == .Windows && menu_line >= 0 && menu_line < windows_menu_row_count {
@@ -275,18 +281,19 @@ menu_choice_do :: proc "contextless" (from_keys: bool) -> bool {
 			menu_close()
 			return false
 		}
-		for position in 0 ..< order_count {
+
+		for position in 0..<order_count {
 			if order[position] == index && raise(position) {
 				if clients[index].minimized {
 					clients[index].minimized = false
 					damage_whole_screen()
 				}
-				system.log_fact(.Info, Window_In_Front{window = window_field(clients[index].title[:])})
+				system.log_fact(.Info, Window_In_Front {window = window_field(clients[index].title[:])})
 				break
 			}
 		}
 	}
-	chosen_action := menu_open == .Start ? menu_action : bar.Start_Action.None
+	chosen_action := menu_open == .Start ?menu_action: bar.Start_Action.None
 	menu_close()
 	start_action_do(chosen_action)
 	return false
@@ -296,16 +303,16 @@ menu_choice_do :: proc "contextless" (from_keys: bool) -> bool {
 // start menu, and says which on the log. The chosen line stays only when
 // the menu still shows it.
 start_demonstrations_toggle :: proc "contextless" () {
-	open := !bar_layout.demonstrations_open
+	open      := !bar_layout.demonstrations_open
 	bar_layout = bar.with_demonstrations(bar_layout, open)
 	if menu_line >= bar.shown_count(bar_layout) {
 		menu_line = -1
 	}
 	damage_menu()
 	if open {
-		system.log_fact(.Info, Start_Menu_Demonstrations_Shown{})
+		system.log_fact(.Info, Start_Menu_Demonstrations_Shown {})
 	} else {
-		system.log_fact(.Info, Start_Menu_Demonstrations_Hidden{})
+		system.log_fact(.Info, Start_Menu_Demonstrations_Hidden {})
 	}
 }
 
@@ -348,13 +355,14 @@ windows_menu_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	menu_card_records(table, x, y, width, height)
 	heading_y := y + bar.BORDER + (bar.TITLE - graphics.CELL_HEIGHT) / 2
 	// The heading names the shown workspace: the menu lists its windows only.
-	ws_heading := tiling_valid_workspace(desktop_workspace_index) ? workspace_headings[desktop_workspace_index] : workspace_headings[0]
+	ws_heading := tiling_valid_workspace(desktop_workspace_index) ?workspace_headings[desktop_workspace_index]: workspace_headings[0]
 	interface.draw_text(table, x + bar.BORDER + bar.WINDOWS_ICON_X, heading_y, ws_heading, graphics.colors.dim, interface.FONT_CAPTION)
 	count: interface.Text_Builder
 	interface.draw_text_right(table, x + width - bar.BORDER - bar.PADDING, heading_y, interface.number_text(&count, u64(windows_menu_listed)), graphics.colors.text)
 	interface.draw_rectangle(table, x + bar.BORDER + bar.PADDING, y + bar.BORDER + bar.TITLE - 4, width - 2 * bar.BORDER - 2 * bar.PADDING, 1, graphics.colors.track)
-	for line in 0 ..< windows_menu_row_count {
-		row := windows_menu_rows[line]
+
+	for line in 0..<windows_menu_row_count {
+		row   := windows_menu_rows[line]
 		index := window_of_line(row.window)
 		if index < 0 {
 			continue
@@ -367,14 +375,14 @@ windows_menu_records :: proc "contextless" (table: ^interface.Draw_Table) {
 			windows_grant_row_records(table, line, &window_grants.grants[row.grant], chosen)
 			continue
 		}
-		focus := index == order[order_count - 1]
+		focus         := index == order[order_count - 1]
 		color, accent := graphics.colors.text, graphics.colors.title
 		if chosen {
 			interface.draw_rectangle(table, line_x, line_y, line_width, line_height, graphics.colors.chosen)
 			color, accent = graphics.COLOR_WHITE, graphics.shade(graphics.colors.chosen, 175)
 		}
 		if focus {
-			interface.draw_rectangle(table, line_x + 2, line_y + 4, 2, line_height - 8, chosen ? graphics.COLOR_WHITE : graphics.colors.title)
+			interface.draw_rectangle(table, line_x + 2, line_y + 4, 2, line_height - 8, chosen ?graphics.COLOR_WHITE: graphics.colors.title)
 		}
 		bar.icon_records(table, line_x + bar.WINDOWS_ICON_X, line_y + (line_height - bar.ICON_SIZE) / 2, clients[index].icon, color, accent)
 		// A disk process keeps the room of its hash prefix at the end of
@@ -384,7 +392,7 @@ windows_menu_records :: proc "contextless" (table: ^interface.Draw_Table) {
 			room -= bar.WINDOWS_HASH_GAP + interface.text_measured_width(table, interface.FONT_CAPTION_CELLS, string(clients[index].hash_prefix[:]))
 		}
 		text_y := line_y + (line_height - graphics.CELL_HEIGHT) / 2
-		title := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(clients[index].title[:]), room)
+		title  := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(clients[index].title[:]), room)
 		// The window in front has more weight than the others: the strong
 		// text on the card, white only on the chosen blue.
 		title_color := color
@@ -402,7 +410,7 @@ windows_menu_records :: proc "contextless" (table: ^interface.Draw_Table) {
 			// chosen row it is white, as each text of that row: the dim
 			// color has no contrast on the chosen blue.
 			prefix_top := interface.text_top_on_baseline(table, interface.FONT_INTERFACE, text_y, interface.FONT_CAPTION_CELLS)
-			interface.draw_text(table, title_end + bar.WINDOWS_HASH_GAP, prefix_top, string(clients[index].hash_prefix[:]), chosen ? graphics.COLOR_WHITE : graphics.colors.dim, interface.FONT_CAPTION_CELLS)
+			interface.draw_text(table, title_end + bar.WINDOWS_HASH_GAP, prefix_top, string(clients[index].hash_prefix[:]), chosen ?graphics.COLOR_WHITE: graphics.colors.dim, interface.FONT_CAPTION_CELLS)
 		}
 	}
 }
@@ -422,7 +430,7 @@ windows_grant_row_records :: proc "contextless" (table: ^interface.Draw_Table, l
 	bar.icon_records(table, line_x + bar.WINDOWS_GRANT_ICON_X, line_y + (line_height - bar.ICON_SIZE) / 2, .Grant, color, accent)
 	button_x, button_y, button_width, button_height := bar.windows_revoke_button(bar_layout, line)
 	text_x := line_x + bar.WINDOWS_GRANT_TEXT_X
-	shown := interface.text_fit(table, interface.FONT_INTERFACE, bar.window_grant_resource(grant), button_x - bar.PADDING - text_x)
+	shown  := interface.text_fit(table, interface.FONT_INTERFACE, bar.window_grant_resource(grant), button_x - bar.PADDING - text_x)
 	interface.draw_text(table, text_x, line_y + (line_height - graphics.CELL_HEIGHT) / 2, shown, color, interface.FONT_INTERFACE)
 	// The button: a plate of the track with a hairline border, as the
 	// refusal of a dialog; lighter under the pointer. On the chosen blue
@@ -436,7 +444,7 @@ windows_grant_row_records :: proc "contextless" (table: ^interface.Draw_Table, l
 		track = graphics.shade(track, 130)
 	}
 	interface.draw_vertical_gradient(table, button_x, button_y, button_width, button_height, track, graphics.shade(track, 88))
-	interface.draw_outline(table, button_x, button_y, button_width, button_height, 1, chosen ? graphics.COLOR_WHITE : graphics.shade(graphics.colors.track, 150))
+	interface.draw_outline(table, button_x, button_y, button_width, button_height, 1, chosen ?graphics.COLOR_WHITE: graphics.shade(graphics.colors.track, 150))
 	label_width := interface.text_measured_width(table, interface.FONT_INTERFACE, "Revoke")
 	interface.draw_text(table, button_x + (button_width - label_width) / 2, button_y + (button_height - graphics.CELL_HEIGHT) / 2, "Revoke", graphics.colors.text_strong, interface.FONT_INTERFACE)
 }

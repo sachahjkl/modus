@@ -37,17 +37,17 @@ Same_Site_Policy :: enum u8 {
 
 // Refusal codes for cookie jar and response cache operations.
 Store_Refusal :: enum u8 {
-	None                     = 0,
-	Invalid_Scheme           = 1,
-	Invalid_Host             = 2,
-	Invalid_Path             = 3,
-	Invalid_Cookie           = 4,
-	Domain_Mismatch          = 5,
-	Secure_Required          = 6,
+	None = 0,
+	Invalid_Scheme  = 1,
+	Invalid_Host    = 2,
+	Invalid_Path    = 3,
+	Invalid_Cookie  = 4,
+	Domain_Mismatch = 5,
+	Secure_Required = 6,
 	Principal_Quota_Exceeded = 7,
 	Buffer_Too_Small         = 8,
-	Not_Cacheable            = 9,
-	Body_Too_Large           = 10,
+	Not_Cacheable  = 9,
+	Body_Too_Large = 10,
 }
 
 // Strict border for Origin_Scheme.
@@ -69,7 +69,7 @@ origin_key_make :: proc "contextless" (principal_id: u64, scheme: Origin_Scheme,
 	s := origin_scheme_of_word(u8(scheme)) or {
 		return {}, .Invalid_Scheme
 	}
-	hbytes := transmute([]u8)host
+	hbytes := transmute([]u8) host
 	if len(hbytes) == 0 || len(hbytes) > MAX_ORIGIN_HOST_LEN {
 		return {}, .Invalid_Host
 	}
@@ -78,34 +78,36 @@ origin_key_make :: proc "contextless" (principal_id: u64, scheme: Origin_Scheme,
 		return {}, .Invalid_Host
 	}
 	key.principal_id = principal_id
-	key.scheme = s
-	key.port = port
-	key.host_len = u16(len(hbytes))
+	key.scheme       = s
+	key.port         = port
+	key.host_len     = u16(len(hbytes))
+
 	for i := 0; i < len(hbytes); i += 1 {
 		key.host[i] = ascii_lower(hbytes[i])
 	}
+
 	return key, .None
 }
 
 // Single cookie record belonging to one principal.
 Cookie_Entry :: struct {
-	used:            bool,
-	principal_id:    u64,
-	scheme:          Origin_Scheme,
-	port:            u16,
-	host_only:       bool,
-	domain:          [MAX_COOKIE_DOMAIN_LEN]u8,
-	domain_len:      u16,
-	path:            [MAX_COOKIE_PATH_LEN]u8,
-	path_len:        u16,
-	name:            [MAX_COOKIE_NAME_LEN]u8,
-	name_len:        u16,
-	value:           [MAX_COOKIE_VALUE_LEN]u8,
-	value_len:       u16,
-	secure:          bool,
-	http_only:       bool,
-	same_site:       Same_Site_Policy,
-	has_expiry:      bool,
+	used:         bool,
+	principal_id: u64,
+	scheme:       Origin_Scheme,
+	port:         u16,
+	host_only:    bool,
+	domain:       [MAX_COOKIE_DOMAIN_LEN]u8,
+	domain_len:   u16,
+	path:         [MAX_COOKIE_PATH_LEN]u8,
+	path_len:     u16,
+	name:         [MAX_COOKIE_NAME_LEN]u8,
+	name_len:     u16,
+	value:        [MAX_COOKIE_VALUE_LEN]u8,
+	value_len:    u16,
+	secure:       bool,
+	http_only:    bool,
+	same_site:    Same_Site_Policy,
+	has_expiry:   bool,
 	expires_at_unix: i64,
 	last_used_seq:   u64,
 }
@@ -128,6 +130,7 @@ part_find :: proc "contextless" (parts: []Principal_Part, principal: u64) -> int
 			return index
 		}
 	}
+
 	return -1
 }
 
@@ -142,13 +145,13 @@ Cookie_Jar_Grow :: #type proc "contextless" (jar: ^Cookie_Jar, wanted: int) -> b
 // takes the place of its own cookie used least. A principal past the
 // principals that the jar serves gets no part, and is refused.
 Cookie_Jar :: struct {
-	entries:                []Cookie_Entry,
-	parts:                  []Principal_Part, // One for each principal served: its length is their count.
-	part_count:             int, // The parts given.
+	entries:    []Cookie_Entry,
+	parts:      []Principal_Part, // One for each principal served: its length is their count.
+	part_count: int, // The parts given.
 	cookies_of_a_principal: int, // The share: the entries of each part (cookie_jar_init).
-	access_seq:             u64,
-	grow:                   Cookie_Jar_Grow,
-	grow_data:              rawptr,
+	access_seq: u64,
+	grow:       Cookie_Jar_Grow,
+	grow_data:  rawptr,
 }
 
 // cookie_jar_init gives a jar the parts of the principals that it serves
@@ -156,21 +159,21 @@ Cookie_Jar :: struct {
 // the principals when share is 0. The share is fixed: it does not follow
 // who holds cookies now.
 cookie_jar_init :: proc "contextless" (jar: ^Cookie_Jar, parts: []Principal_Part, room: int, share := 0) {
-	jar.parts, jar.part_count = parts, 0
-	jar.cookies_of_a_principal = share > 0 ? share : room / max(len(parts), 1)
+	jar.parts, jar.part_count  = parts, 0
+	jar.cookies_of_a_principal = share > 0 ?share: room / max(len(parts), 1)
 }
 
 // Single cached HTTP response belonging to one principal.
 Cache_Entry :: struct {
-	used:            bool,
-	principal_id:    u64,
-	scheme:          Origin_Scheme,
-	host:            [MAX_ORIGIN_HOST_LEN]u8,
-	host_len:        u16,
-	port:            u16,
-	target:          [MAX_CACHE_TARGET_LEN]u8,
-	target_len:      u16,
-	status_code:     u16,
+	used:         bool,
+	principal_id: u64,
+	scheme:       Origin_Scheme,
+	host:         [MAX_ORIGIN_HOST_LEN]u8,
+	host_len:     u16,
+	port:         u16,
+	target:       [MAX_CACHE_TARGET_LEN]u8,
+	target_len:   u16,
+	status_code:  u16,
 	stored_at_unix:  i64,
 	max_age_seconds: i64,
 	must_revalidate: bool,
@@ -196,15 +199,15 @@ Response_Cache_Grow :: #type proc "contextless" (cache: ^Response_Cache, part: C
 // (cache_bodies_compact). A principal evicts only in its regions; a body
 // past the region of bodies is refused before any eviction.
 Response_Cache :: struct {
-	entries:                   []Cache_Entry,
-	bodies:                    []u8,
-	parts:                     []Principal_Part,
-	part_count:                int,
+	entries:    []Cache_Entry,
+	bodies:     []u8,
+	parts:      []Principal_Part,
+	part_count: int,
 	entries_of_a_principal:    int,
 	body_bytes_of_a_principal: int,
-	access_seq:                u64,
-	grow:                      Response_Cache_Grow,
-	grow_data:                 rawptr,
+	access_seq: u64,
+	grow:       Response_Cache_Grow,
+	grow_data:  rawptr,
 }
 
 // response_cache_init gives a cache the parts of the principals that it
@@ -213,8 +216,8 @@ Response_Cache :: struct {
 response_cache_init :: proc "contextless" (cache: ^Response_Cache, parts: []Principal_Part, entry_room, body_room: int, entry_share := 0, body_share := 0) {
 	cache.parts, cache.part_count = parts, 0
 	principals := max(len(parts), 1)
-	cache.entries_of_a_principal = entry_share > 0 ? entry_share : entry_room / principals
-	cache.body_bytes_of_a_principal = body_share > 0 ? body_share : body_room / principals
+	cache.entries_of_a_principal    = entry_share > 0 ?entry_share: entry_room / principals
+	cache.body_bytes_of_a_principal = body_share > 0 ?body_share: body_room / principals
 }
 
 @(private = "file")
@@ -222,11 +225,13 @@ slice_equal :: proc "contextless" (a, b: []u8) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
+
 	for i := 0; i < len(a); i += 1 {
 		if a[i] != b[i] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -235,15 +240,18 @@ host_is_ip_literal :: proc "contextless" (host: []u8) -> bool {
 	if len(host) == 0 {
 		return true
 	}
+
 	// IPv6 literal contains ':' or brackets.
 	for b in host {
 		if b == ':' || b == '[' || b == ']' {
 			return true
 		}
 	}
+
 	// IPv4 dotted-decimal literal: only digits and dots with 4 non-empty octets.
 	dots := 0
 	digits_in_label := 0
+
 	for b in host {
 		if b == '.' {
 			if digits_in_label == 0 {
@@ -257,6 +265,7 @@ host_is_ip_literal :: proc "contextless" (host: []u8) -> bool {
 			return false
 		}
 	}
+
 	return dots == 3 && digits_in_label > 0
 }
 
@@ -308,11 +317,13 @@ default_cookie_path :: proc "contextless" (request_path: []u8, out: []u8) -> int
 		return 1
 	}
 	last_slash := 0
+
 	for i := 1; i < len(request_path); i += 1 {
 		if request_path[i] == '/' {
 			last_slash = i
 		}
 	}
+
 	if last_slash == 0 {
 		out[0] = '/'
 		return 1
@@ -351,15 +362,15 @@ parse_http_date_imf :: proc "contextless" (text: []u8) -> (unix_sec: i64, ok: bo
 		return 0, false
 	}
 	if text[3] != ',' || text[4] != ' ' || text[7] != ' ' || text[11] != ' ' ||
-	   text[16] != ' ' || text[19] != ':' || text[22] != ':' || text[25] != ' ' ||
-	   text[26] != 'G' || text[27] != 'M' || text[28] != 'T' {
+	text[16] != ' ' || text[19] != ':' || text[22] != ':' || text[25] != ' ' ||
+	text[26] != 'G' || text[27] != 'M' || text[28] != 'T' {
 		return 0, false
 	}
-	day_u, dok := parse_decimal_u64(text[5:7])
+	day_u, dok  := parse_decimal_u64(text[5:7])
 	year_u, yok := parse_decimal_u64(text[12:16])
 	hour_u, hok := parse_decimal_u64(text[17:19])
-	min_u, mok := parse_decimal_u64(text[20:22])
-	sec_u, sok := parse_decimal_u64(text[23:25])
+	min_u, mok  := parse_decimal_u64(text[20:22])
+	sec_u, sok  := parse_decimal_u64(text[23:25])
 	if !dok || !yok || !hok || !mok || !sok {
 		return 0, false
 	}
@@ -367,7 +378,7 @@ parse_http_date_imf :: proc "contextless" (text: []u8) -> (unix_sec: i64, ok: bo
 		return 0, false
 	}
 	month: i64 = 0
-	mon := text[8:11]
+	mon       := text[8:11]
 	switch {
 	case ascii_equal_ci(mon, "jan"): month = 1
 	case ascii_equal_ci(mon, "feb"): month = 2
@@ -388,10 +399,10 @@ parse_http_date_imf :: proc "contextless" (text: []u8) -> (unix_sec: i64, ok: bo
 	if month <= 2 {
 		y -= 1
 	}
-	era := y / 400
-	yoe := y - era * 400
-	doy := (153 * (month + (9 if month <= 2 else -3)) + 2) / 5 + i64(day_u) - 1
-	doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+	era  := y / 400
+	yoe  := y - era * 400
+	doy  := (153 * (month + (9 if month <= 2 else -3)) + 2) / 5 + i64(day_u) - 1
+	doe  := yoe * 365 + yoe / 4 - yoe / 100 + doy
 	days := era * 146097 + doe - 719468
 	return days * 86400 + i64(hour_u) * 3600 + i64(min_u) * 60 + i64(sec_u), true
 }
@@ -405,34 +416,39 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 	if origin.host_len == 0 || origin.host_len > MAX_ORIGIN_HOST_LEN {
 		return .Invalid_Host
 	}
-	raw := transmute([]u8)set_cookie
+	raw := transmute([]u8) set_cookie
 	if len(raw) == 0 || has_crlf_or_nul(raw) {
 		return .Invalid_Cookie
 	}
 
 	semi := -1
+
 	for i := 0; i < len(raw); i += 1 {
 		if raw[i] == ';' {
 			semi = i
 			break
 		}
 	}
+
 	nv := raw if semi < 0 else raw[:semi]
 	eq := -1
+
 	for i := 0; i < len(nv); i += 1 {
 		if nv[i] == '=' {
 			eq = i
 			break
 		}
 	}
+
 	if eq <= 0 {
 		return .Invalid_Cookie
 	}
 	cname := trim_ows(nv[:eq])
-	cval := trim_ows(nv[eq + 1:])
+	cval  := trim_ows(nv[eq + 1:])
 	if len(cname) == 0 || len(cname) > MAX_COOKIE_NAME_LEN || len(cval) > MAX_COOKIE_VALUE_LEN {
 		return .Invalid_Cookie
 	}
+
 	for b in cname {
 		if !is_tchar(b) {
 			return .Invalid_Cookie
@@ -440,14 +456,14 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 	}
 
 	entry: Cookie_Entry
-	entry.used = true
+	entry.used         = true
 	entry.principal_id = origin.principal_id
-	entry.scheme = origin.scheme
-	entry.port = origin.port
-	entry.host_only = true
+	entry.scheme       = origin.scheme
+	entry.port         = origin.port
+	entry.host_only    = true
 	copy(entry.domain[:origin.host_len], origin.host[:origin.host_len])
 	entry.domain_len = origin.host_len
-	entry.path_len = u16(default_cookie_path(transmute([]u8)request_path, entry.path[:]))
+	entry.path_len   = u16(default_cookie_path(transmute([]u8) request_path, entry.path[:]))
 	copy(entry.name[:len(cname)], cname)
 	entry.name_len = u16(len(cname))
 	copy(entry.value[:len(cval)], cval)
@@ -455,33 +471,38 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 	entry.same_site = .Lax
 
 	has_max_age := false
-	delete_now := false
+	delete_now  := false
 
 	if semi >= 0 {
 		rest := raw[semi + 1:]
+
 		for len(rest) > 0 {
 			next_semi := -1
+
 			for i := 0; i < len(rest); i += 1 {
 				if rest[i] == ';' {
 					next_semi = i
 					break
 				}
 			}
+
 			attr := trim_ows(rest if next_semi < 0 else rest[:next_semi])
-			rest = nil if next_semi < 0 else rest[next_semi + 1:]
+			rest  = nil if next_semi < 0 else rest[next_semi + 1:]
 			if len(attr) == 0 {
 				continue
 			}
 
 			aeq := -1
+
 			for i := 0; i < len(attr); i += 1 {
 				if attr[i] == '=' {
 					aeq = i
 					break
 				}
 			}
+
 			aname := trim_ows(attr if aeq < 0 else attr[:aeq])
-			aval := trim_ows(nil if aeq < 0 else attr[aeq + 1:])
+			aval  := trim_ows(nil if aeq < 0 else attr[aeq + 1:])
 
 			if ascii_equal_ci(aname, "secure") {
 				entry.secure = true
@@ -500,6 +521,7 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 				}
 				has_dot := false
 				norm_dom: [MAX_COOKIE_DOMAIN_LEN]u8
+
 				for i := 0; i < len(dom); i += 1 {
 					if dom[i] == '.' {
 						if i > 0 && dom[i - 1] == '.' {
@@ -509,6 +531,7 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 					}
 					norm_dom[i] = ascii_lower(dom[i])
 				}
+
 				if !has_dot || host_is_ip_literal(norm_dom[:len(dom)]) {
 					return .Domain_Mismatch
 				}
@@ -517,7 +540,7 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 				}
 				copy(entry.domain[:len(dom)], norm_dom[:len(dom)])
 				entry.domain_len = u16(len(dom))
-				entry.host_only = false
+				entry.host_only  = false
 			} else if ascii_equal_ci(aname, "path") {
 				if len(aval) == 0 || aval[0] != '/' || len(aval) > MAX_COOKIE_PATH_LEN {
 					return .Invalid_Path
@@ -538,7 +561,7 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 				ma := parse_signed_i64(aval) or {
 					return .Invalid_Cookie
 				}
-				has_max_age = true
+				has_max_age      = true
 				entry.has_expiry = true
 				if ma <= 0 {
 					delete_now = true
@@ -587,7 +610,7 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 		part = jar.part_count
 	}
 	share := jar.cookies_of_a_principal
-	end := (part + 1) * share
+	end   := (part + 1) * share
 	if share <= 0 || (len(jar.entries) < end && (jar.grow == nil || !jar.grow(jar, end) || len(jar.entries) < end)) {
 		return .Principal_Quota_Exceeded
 	}
@@ -597,10 +620,11 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 	}
 	first := part * share
 
-	match_idx := -1
-	free_idx := -1
+	match_idx  := -1
+	free_idx   := -1
 	oldest_idx := -1
 	oldest_seq := max(u64)
+
 	for i := first; i < end; i += 1 {
 		cur := &jar.entries[i]
 		if cur.used && cur.has_expiry && now_unix >= cur.expires_at_unix {
@@ -613,9 +637,9 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 			continue
 		}
 		if cur.port == entry.port &&
-		   slice_equal(cur.name[:cur.name_len], entry.name[:entry.name_len]) &&
-		   slice_equal(cur.domain[:cur.domain_len], entry.domain[:entry.domain_len]) &&
-		   slice_equal(cur.path[:cur.path_len], entry.path[:entry.path_len]) {
+		slice_equal(cur.name[:cur.name_len], entry.name[:entry.name_len]) &&
+		slice_equal(cur.domain[:cur.domain_len], entry.domain[:entry.domain_len]) &&
+		slice_equal(cur.path[:cur.path_len], entry.path[:entry.path_len]) {
 			match_idx = i
 			break
 		}
@@ -638,10 +662,10 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 	// cookie of the principal used least.
 	target_idx := match_idx
 	if target_idx < 0 {
-		target_idx = free_idx >= 0 ? free_idx : oldest_idx
+		target_idx = free_idx >= 0 ?free_idx: oldest_idx
 	}
-	jar.access_seq += 1
-	entry.last_used_seq = jar.access_seq
+	jar.access_seq         += 1
+	entry.last_used_seq     = jar.access_seq
 	jar.entries[target_idx] = entry
 	return .None
 }
@@ -649,7 +673,7 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 // jar_region gives the region of the part of a principal, or nothing.
 @(private = "file")
 jar_region :: proc "contextless" (jar: ^Cookie_Jar, principal: u64) -> []Cookie_Entry {
-	part := part_find(jar.parts[:jar.part_count], principal)
+	part  := part_find(jar.parts[:jar.part_count], principal)
 	share := jar.cookies_of_a_principal
 	if part < 0 || share <= 0 || (part + 1) * share > len(jar.entries) {
 		return nil
@@ -665,9 +689,9 @@ cookie_jar_format_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Origi
 	}
 
 	req_host := origin.host[:origin.host_len]
-	req_path := transmute([]u8)request_path
-	pos := 0
-	count := 0
+	req_path := transmute([]u8) request_path
+	pos      := 0
+	count    := 0
 
 	for &cookie in jar_region(jar, origin.principal_id) {
 		c := &cookie
@@ -716,20 +740,21 @@ cookie_jar_format_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Origi
 			return 0, .Buffer_Too_Small
 		}
 		if count > 0 {
-			out[pos] = ';'
+			out[pos]     = ';'
 			out[pos + 1] = ' '
-			pos += 2
+			pos         += 2
 		}
 		copy(out[pos:], c.name[:c.name_len])
-		pos += int(c.name_len)
+		pos     += int(c.name_len)
 		out[pos] = '='
-		pos += 1
+		pos     += 1
 		copy(out[pos:], c.value[:c.value_len])
-		pos += int(c.value_len)
+		pos   += int(c.value_len)
 		count += 1
 		jar.access_seq += 1
 		c.last_used_seq = jar.access_seq
 	}
+
 	return pos, .None
 }
 
@@ -753,40 +778,46 @@ Cache_Directives :: struct {
 // parse_cache_control parses Cache-Control directives (no-store, no-cache, max-age).
 parse_cache_control :: proc "contextless" (header_value: string) -> Cache_Directives {
 	res: Cache_Directives
-	rest := transmute([]u8)header_value
+	rest := transmute([]u8) header_value
+
 	for len(rest) > 0 {
 		comma := -1
+
 		for i := 0; i < len(rest); i += 1 {
 			if rest[i] == ',' {
 				comma = i
 				break
 			}
 		}
+
 		part := trim_ows(rest if comma < 0 else rest[:comma])
-		rest = nil if comma < 0 else rest[comma + 1:]
+		rest  = nil if comma < 0 else rest[comma + 1:]
 		if len(part) == 0 {
 			continue
 		}
 		eq := -1
+
 		for i := 0; i < len(part); i += 1 {
 			if part[i] == '=' {
 				eq = i
 				break
 			}
 		}
+
 		dname := trim_ows(part if eq < 0 else part[:eq])
-		dval := trim_ows(nil if eq < 0 else part[eq + 1:])
+		dval  := trim_ows(nil if eq < 0 else part[eq + 1:])
 		if ascii_equal_ci(dname, "no-store") {
 			res.no_store = true
 		} else if ascii_equal_ci(dname, "no-cache") {
 			res.no_cache = true
 		} else if ascii_equal_ci(dname, "max-age") {
 			if ma, ok := parse_decimal_u64(dval); ok && ma <= u64(max(i64)) {
-				res.has_max_age = true
+				res.has_max_age     = true
 				res.max_age_seconds = i64(ma)
 			}
 		}
 	}
+
 	return res
 }
 
@@ -795,15 +826,15 @@ parse_cache_control :: proc "contextless" (header_value: string) -> Cache_Direct
 @(private = "file")
 cache_entry_names :: proc "contextless" (e: ^Cache_Entry, origin: ^Origin_Key, target: []u8) -> bool {
 	return e.used && e.principal_id == origin.principal_id && e.scheme == origin.scheme && e.port == origin.port &&
-	       slice_equal(e.host[:e.host_len], origin.host[:origin.host_len]) &&
-	       slice_equal(e.target[:e.target_len], target)
+	slice_equal(e.host[:e.host_len], origin.host[:origin.host_len]) &&
+	slice_equal(e.target[:e.target_len], target)
 }
 
 // cache_region gives the part of a principal and its region of entries,
 // or -1 and nothing.
 @(private = "file")
 cache_region :: proc "contextless" (cache: ^Response_Cache, principal: u64) -> (part: int, region: []Cache_Entry) {
-	part = part_find(cache.parts[:cache.part_count], principal)
+	part   = part_find(cache.parts[:cache.part_count], principal)
 	share := cache.entries_of_a_principal
 	if part < 0 || share <= 0 || (part + 1) * share > len(cache.entries) {
 		return -1, nil
@@ -818,15 +849,18 @@ cache_region :: proc "contextless" (cache: ^Response_Cache, principal: u64) -> (
 // past the last one moved. Only the region of the part moves.
 @(private = "file")
 cache_bodies_compact :: proc "contextless" (cache: ^Response_Cache, part: int, region: []Cache_Entry) {
-	start := part * cache.body_bytes_of_a_principal
+	start  := part * cache.body_bytes_of_a_principal
 	cursor := start
+
 	for {
 		next := -1
+
 		for &e, index in region {
 			if e.used && e.body_len > 0 && e.body_offset >= cursor && (next < 0 || e.body_offset < region[next].body_offset) {
 				next = index
 			}
 		}
+
 		if next < 0 {
 			break
 		}
@@ -837,6 +871,7 @@ cache_bodies_compact :: proc "contextless" (cache: ^Response_Cache, part: int, r
 		}
 		cursor += e.body_len
 	}
+
 	cache.parts[part].bodies_used = cursor - start
 }
 
@@ -865,7 +900,7 @@ response_cache_store :: proc "contextless" (cache: ^Response_Cache, origin: ^Ori
 	if !origin_valid(origin) {
 		return .Invalid_Scheme
 	}
-	tbytes := transmute([]u8)target
+	tbytes := transmute([]u8) target
 	if len(tbytes) == 0 || len(tbytes) > MAX_CACHE_TARGET_LEN || tbytes[0] != '/' {
 		return .Invalid_Path
 	}
@@ -873,11 +908,13 @@ response_cache_store :: proc "contextless" (cache: ^Response_Cache, origin: ^Ori
 	cc := parse_cache_control(cache_control)
 	if cc.no_store {
 		_, region := cache_region(cache, origin.principal_id)
+
 		for &e in region {
 			if cache_entry_names(&e, origin, tbytes) {
 				e = {}
 			}
 		}
+
 		return .Not_Cacheable
 	}
 	if !is_cacheable_status(status_code) {
@@ -899,9 +936,9 @@ response_cache_store :: proc "contextless" (cache: ^Response_Cache, origin: ^Ori
 		if cache.part_count >= len(cache.parts) || cache.entries_of_a_principal <= 0 {
 			return .Principal_Quota_Exceeded
 		}
-		part = cache.part_count
+		part         = cache.part_count
 		entries_end := (part + 1) * cache.entries_of_a_principal
-		bodies_end := (part + 1) * cache.body_bytes_of_a_principal
+		bodies_end  := (part + 1) * cache.body_bytes_of_a_principal
 		if len(cache.entries) < entries_end && (cache.grow == nil || !cache.grow(cache, .Entries, entries_end) || len(cache.entries) < entries_end) {
 			return .Principal_Quota_Exceeded
 		}
@@ -910,13 +947,14 @@ response_cache_store :: proc "contextless" (cache: ^Response_Cache, origin: ^Ori
 		}
 		cache.parts[part] = {principal_id = origin.principal_id}
 		cache.part_count += 1
-		part, region = cache_region(cache, origin.principal_id)
+		part, region      = cache_region(cache, origin.principal_id)
 	}
 
-	match_idx := -1
-	free_idx := -1
+	match_idx  := -1
+	free_idx   := -1
 	oldest_idx := -1
 	oldest_seq := max(u64)
+
 	for i := 0; i < len(region); i += 1 {
 		e := &region[i]
 		if !e.used || e.principal_id != origin.principal_id {
@@ -934,50 +972,55 @@ response_cache_store :: proc "contextless" (cache: ^Response_Cache, origin: ^Ori
 			oldest_idx = i
 		}
 	}
+
 	// The match, else a free entry of the region, else, at the share, the
 	// entry of the principal used least. The entry of the slot ends first:
 	// the room of its body comes back at the next compaction.
 	slot_idx := match_idx
 	if slot_idx < 0 {
-		slot_idx = free_idx >= 0 ? free_idx : oldest_idx
+		slot_idx = free_idx >= 0 ?free_idx: oldest_idx
 	}
 	region[slot_idx] = {}
 	// The bytes: the own bodies used least go until the body fits the region.
 	place := 0
+
 	for {
 		placed: bool
 		if place, placed = cache_body_place(cache, part, region, size); placed {
 			break
 		}
 		least, least_seq := -1, max(u64)
+
 		for &e, index in region {
 			if e.used && e.body_len > 0 && e.last_used_seq < least_seq {
 				least, least_seq = index, e.last_used_seq
 			}
 		}
+
 		if least < 0 {
 			return .Body_Too_Large
 		}
 		region[least] = {}
 	}
+
 	copy(cache.bodies[place:][:size], body)
 	cache.access_seq += 1
-	e := &region[slot_idx]
+	e     := &region[slot_idx]
 	e.used = true
 	e.principal_id = origin.principal_id
-	e.scheme = origin.scheme
+	e.scheme       = origin.scheme
 	copy(e.host[:origin.host_len], origin.host[:origin.host_len])
 	e.host_len = origin.host_len
-	e.port = origin.port
+	e.port     = origin.port
 	copy(e.target[:len(tbytes)], tbytes)
-	e.target_len = u16(len(tbytes))
-	e.status_code = status_code
-	e.stored_at_unix = now_unix
+	e.target_len      = u16(len(tbytes))
+	e.status_code     = status_code
+	e.stored_at_unix  = now_unix
 	e.max_age_seconds = cc.max_age_seconds
 	e.must_revalidate = cc.no_cache
-	e.body_offset = place
-	e.body_len = size
-	e.last_used_seq = cache.access_seq
+	e.body_offset     = place
+	e.body_len        = size
+	e.last_used_seq   = cache.access_seq
 	return .None
 }
 
@@ -986,8 +1029,9 @@ response_cache_lookup :: proc "contextless" (cache: ^Response_Cache, origin: ^Or
 	if !origin_valid(origin) {
 		return 0, 0, false
 	}
-	tbytes := transmute([]u8)target
+	tbytes    := transmute([]u8) target
 	_, region := cache_region(cache, origin.principal_id)
+
 	for &e in region {
 		if !cache_entry_names(&e, origin, tbytes) {
 			continue
@@ -1000,8 +1044,9 @@ response_cache_lookup :: proc "contextless" (cache: ^Response_Cache, origin: ^Or
 		}
 		copy(body_out[:e.body_len], cache.bodies[e.body_offset:][:e.body_len])
 		cache.access_seq += 1
-		e.last_used_seq = cache.access_seq
+		e.last_used_seq   = cache.access_seq
 		return e.status_code, e.body_len, true
 	}
+
 	return 0, 0, false
 }

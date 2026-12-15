@@ -24,7 +24,6 @@ op :: #import "modus:contract/operation"
 // process cannot change the size of its window when the principal did not ask
 // for it.
 
-
 // client_hides_stale_tiled_surface reports whether a newly opened tiled
 // resizable window (surface_serial <= 1) in i3 mode is still waiting for its
 // first tiled resize. Once the window has presented a resized surface
@@ -59,16 +58,16 @@ resizable_take :: proc "contextless" (client: ^Client, record: ring.Record) {
 		return
 	}
 	// The limits are logical pixels, as the wanted size of the window.
-	limits := display.size_limits_of_words({record.values[0], record.values[1], record.values[2], record.values[3]}, client.wanted_width, client.wanted_height) or problem {
+	limits := display.size_limits_of_words({ record.values[0], record.values[1], record.values[2], record.values[3] }, client.wanted_width, client.wanted_height) or problem {
 		if !client.resizable_refusal_logged {
 			client.resizable_refusal_logged = true
-			system.log_fact(.Warning, Resizable_Refused{limits_problem = value_kinds.text_field(display.SIZE_LIMITS_PROBLEM_SENTENCES[problem], LIMITS_PROBLEM_FIELD_BYTES), window = window_field(client.title[:])})
+			system.log_fact(.Warning, Resizable_Refused {limits_problem = value_kinds.text_field(display.SIZE_LIMITS_PROBLEM_SENTENCES[problem], LIMITS_PROBLEM_FIELD_BYTES), window = window_field(client.title[:])})
 		}
 		return
 	}
 	client.resizable, client.size_limits = true, limits
 	palette_entries_refresh() // The palette offers the resize of the window in front by keys.
-	system.log_fact(.Info, Window_Resizable{least_width = u64(limits.least_width), least_height = u64(limits.least_height), largest_width = u64(limits.largest_width), largest_height = u64(limits.largest_height), window = window_field(client.title[:])})
+	system.log_fact(.Info, Window_Resizable {least_width = u64(limits.least_width), least_height = u64(limits.least_height), largest_width = u64(limits.largest_width), largest_height = u64(limits.largest_height), window = window_field(client.title[:])})
 	if tiling_window_is_tiled_client(client) {
 		tiling_refit_client(client)
 	}
@@ -149,14 +148,14 @@ surface_resize_take :: proc "contextless" (client: ^Client, record: ring.Record)
 	}
 	pictures, memory, given, made := surface_make(client, budget, facts.width, facts.height)
 	if !made {
-		system.log_fact(.Warning, Surface_Not_Mapped{width = facts.width, height = facts.height, window = window_field(client.title[:])})
+		system.log_fact(.Warning, Surface_Not_Mapped {width = facts.width, height = facts.height, window = window_field(client.title[:])})
 		refused(client, serial)
 		return
 	}
 	// The answer ends the request. No surface is pending: the check above
 	// refused the record then.
 	client.resize_pictures, client.resize_memory = pictures, memory
-	client.resize_width, client.resize_height = int(facts.width), int(facts.height)
+	client.resize_width, client.resize_height    = int(facts.width), int(facts.height)
 	client.resize_logical_width, client.resize_logical_height = client.resize_asked_width, client.resize_asked_height
 	client.resize_scale, client.resize_serial = surface_scale, serial
 	client.resize_pending_edges = client.resize_edges
@@ -231,8 +230,6 @@ surface_memory_end :: proc "contextless" (pictures: ^[^]graphics.Color, memory: 
 	pictures^, memory^ = nil, 0
 }
 
-
-
 // resize_declined_take takes the record Resize_Declined: the process keeps
 // its size, after a refused budget or because it does not take Resized. The
 // request ends, and the edges of the window take a drag again. With no
@@ -252,7 +249,7 @@ resize_declined_take :: proc "contextless" (client: ^Client) {
 	}
 	damage_window(client)
 	bar.live_resize_declined(&client.live_resize, declined_w, declined_h)
-	system.log_fact(.Info, Window_Keeps_Size{width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})
+	system.log_fact(.Info, Window_Keeps_Size {width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})
 	desktop_restore_size_after_answer(client) // desktop_features.odin
 	_ = window_scale_step(client) // scale.odin: the end of a fit request
 	clamp_ask_again(client, was_clamp)
@@ -274,7 +271,7 @@ clamp_ask_again :: proc "contextless" (client: ^Client, was_clamp: bool) {
 	if !was_clamp || client.clamp_asks >= CLAMP_ASKS_MOST {
 		return
 	}
-	client.clamp_asks += 1
+	client.clamp_asks     += 1
 	client.fit_after_scale = true
 	window_fit_after_scale(client) // scale.odin
 }
@@ -299,7 +296,7 @@ resize_surface_take :: proc "contextless" (client: ^Client) {
 	surface_screen_damage(client)
 	old_width, old_height := client.width, client.height
 	surface_memory_end(&client.pictures, &client.pictures_memory)
-	client.pictures, client.pictures_memory = client.resize_pictures, client.resize_memory
+	client.pictures, client.pictures_memory      = client.resize_pictures, client.resize_memory
 	client.resize_pictures, client.resize_memory = nil, 0
 	// The logical size and the scale that the compositor checked when it
 	// took the surface: nothing is computed again from its pixels.
@@ -328,12 +325,14 @@ resize_surface_take :: proc "contextless" (client: ^Client) {
 	}
 	client.resize_pending_edges = {}
 	client.surface = {pixels = client.pictures, width = client.resize_width, height = client.resize_height, stride = client.resize_width}
-	for ci in 0 ..< CLIENT_CAPACITY {
+
+	for ci in 0..<CLIENT_CAPACITY {
 		if &clients[ci] == client {
 			window_zoom_hold_clear(ci)
 			break
 		}
 	}
+
 	client.width, client.height = width, height
 	if is_unlock_client(client) {
 		client.x, client.y = unlock_card_origin(client)
@@ -345,13 +344,13 @@ resize_surface_take :: proc "contextless" (client: ^Client) {
 	// The line of a new surface, as surface_create writes it: a reader of
 	// the log finds the size and the place of the window in the last one.
 	// A surface at a new scale keeps the size of the window: no resize.
-	system.log_fact(.Info, Surface_Made{window = window_field(client.title[:]), width = u64(client.width), height = u64(client.height), x = u64(max(client.x, 0)), y = u64(max(client.y, 0))})
+	system.log_fact(.Info, Surface_Made {window = window_field(client.title[:]), width = u64(client.width), height = u64(client.height), x = u64(max(client.x, 0)), y = u64(max(client.y, 0))})
 	// The line that a reader waits for: the window draws again, in the
 	// surface that it gave. A window that froze between two surfaces never
 	// writes it.
-	system.log_fact(.Info, Surface_Shown{serial = client.surface_serial, width = u64(client.surface.width), height = u64(client.surface.height), scale = u64(client.surface_scale), window = window_field(client.title[:])})
+	system.log_fact(.Info, Surface_Shown {serial = client.surface_serial, width = u64(client.surface.width), height = u64(client.surface.height), scale = u64(client.surface_scale), window = window_field(client.title[:])})
 	if width != old_width || height != old_height {
-		system.log_fact(.Info, Window_Resized{old_width = u64(old_width), old_height = u64(old_height), width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})
+		system.log_fact(.Info, Window_Resized {old_width = u64(old_width), old_height = u64(old_height), width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})
 	}
 	desktop_restore_size_after_answer(client) // desktop_features.odin
 	// A fit that grows the window waits for this surface at the new scale.
@@ -416,7 +415,7 @@ surface_release_take :: proc "contextless" (index: int, record: ring.Record) {
 		// The offer after the release must have the clamped size
 		// (bar.surface_rescale_refusal reads the logical size); the frame
 		// of that size shows the background until it comes.
-		old_width, old_height := client.width, client.height
+		old_width, old_height      := client.width, client.height
 		client.width, client.height = client.resize_asked_width, client.resize_asked_height
 		client.wanted_width, client.wanted_height = client.resize_asked_wanted_width, client.resize_asked_wanted_height
 		client.clamp_asks = 0
@@ -427,7 +426,7 @@ surface_release_take :: proc "contextless" (index: int, record: ring.Record) {
 		}
 		damage_window(client)
 		if client.width != old_width || client.height != old_height {
-			system.log_fact(.Info, Window_Resized{old_width = u64(old_width), old_height = u64(old_height), width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})
+			system.log_fact(.Info, Window_Resized {old_width = u64(old_width), old_height = u64(old_height), width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})
 		}
 	}
 	if client.resize_pictures != nil {
@@ -439,7 +438,7 @@ surface_release_take :: proc "contextless" (index: int, record: ring.Record) {
 	client.surface = {}
 	client.resize_pending_edges = {}
 	client.resize_asked, client.resize_edges = false, {}
-	client.released, client.surface_serial = true, serial
+	client.released, client.surface_serial   = true, serial
 	// The release ended a request of the size: a scale that waited for it
 	// goes now, before the answer, so the window reads the scale while it
 	// releases and offers its next surface at it. Named after the answer,
@@ -469,19 +468,19 @@ surface_rescale_take :: proc "contextless" (client: ^Client, record: ring.Record
 	kind, rights, through := system.handle_state(budget, client.ring_memory)
 	target_scale := window_effective_scale(client)
 	facts := bar.Surface_Rescale_Facts {
-		gift            = through,
-		width           = record.values[1],
-		height          = record.values[2],
-		scale_word      = record.values[3],
-		serial          = serial,
-		created         = client.created,
-		released        = client.released,
-		pending         = client.resize_pictures != nil,
-		asked           = client.resize_asked,
+		gift       = through,
+		width      = record.values[1],
+		height     = record.values[2],
+		scale_word = record.values[3],
+		serial     = serial,
+		created    = client.created,
+		released   = client.released,
+		pending    = client.resize_pictures != nil,
+		asked      = client.resize_asked,
 		released_serial = client.surface_serial,
-		scale           = target_scale,
-		window_width    = client.width,
-		window_height   = client.height,
+		scale         = target_scale,
+		window_width  = client.width,
+		window_height = client.height,
 		screen_side_limit = bar.surface_screen_side_limit(screen.width, screen.height),
 	}
 	if !through {
@@ -497,12 +496,12 @@ surface_rescale_take :: proc "contextless" (client: ^Client, record: ring.Record
 	}
 	pictures, memory, given, made := surface_make(client, budget, facts.width, facts.height)
 	if !made {
-		system.log_fact(.Warning, Surface_Not_Mapped{width = facts.width, height = facts.height, window = window_field(client.title[:])})
+		system.log_fact(.Warning, Surface_Not_Mapped {width = facts.width, height = facts.height, window = window_field(client.title[:])})
 		refused(client, serial)
 		return
 	}
 	client.resize_pictures, client.resize_memory = pictures, memory
-	client.resize_width, client.resize_height = int(facts.width), int(facts.height)
+	client.resize_width, client.resize_height    = int(facts.width), int(facts.height)
 	client.resize_logical_width, client.resize_logical_height = client.width, client.height
 	client.resize_scale, client.resize_serial = target_scale, serial
 	client.resize_pending_edges = {}
@@ -523,16 +522,16 @@ surface_rescale_take :: proc "contextless" (client: ^Client, record: ring.Record
 // news (bar.surface_decline_is_news): no fact, no count. A refused record changes nothing, and is
 // counted with the refused resizes.
 surface_declined_take :: proc "contextless" (client: ^Client, record: ring.Record) {
-	serial := record.values[0]
+	serial       := record.values[0]
 	target_scale := window_effective_scale(client)
 	facts := bar.Surface_Declined_Facts {
-		scale_word      = record.values[1],
-		serial          = serial,
-		created         = client.created,
-		released        = client.released,
-		pending         = client.resize_pictures != nil,
+		scale_word = record.values[1],
+		serial     = serial,
+		created    = client.created,
+		released   = client.released,
+		pending    = client.resize_pictures != nil,
 		released_serial = client.surface_serial,
-		scale           = target_scale,
+		scale = target_scale,
 	}
 	if bar.surface_declined_refusal(facts) != .None {
 		client.resizes_refused += 1
@@ -543,7 +542,7 @@ surface_declined_take :: proc "contextless" (client: ^Client, record: ring.Recor
 		return
 	}
 	client.declined, client.declined_scale = true, target_scale
-	system.log_fact(.Warning, Window_Declined_Scale{scale = u64(target_scale), window = window_field(client.title[:])})
+	system.log_fact(.Warning, Window_Declined_Scale {scale = u64(target_scale), window = window_field(client.title[:])})
 	windows_declined_tell() // scale.odin
 }
 
@@ -576,9 +575,10 @@ resize_edges_at :: proc "contextless" (x, y: int) -> (index: int, edges: bar.Res
 	hits: [CLIENT_CAPACITY]bar.Window_Hit
 	clients_of_rows: [CLIENT_CAPACITY]int
 	count := 0
+
 	for position := order_count - 1; position >= 0; position -= 1 {
 		client_index := order[position]
-		client := &clients[client_index]
+		client       := &clients[client_index]
 		if !window_shown(client) {
 			continue
 		}
@@ -586,6 +586,7 @@ resize_edges_at :: proc "contextless" (x, y: int) -> (index: int, edges: bar.Res
 		clients_of_rows[count] = client_index
 		count += 1
 	}
+
 	row, found := bar.resize_target(hits[:count], BORDER, x, y)
 	if row < 0 {
 		return -1, {}
@@ -620,16 +621,17 @@ live_resize_follow_up :: proc "contextless" (client: ^Client) {
 // resize_begin starts a live drag of the edges of a window: it comes to the
 // front and begins tracking coalesced live resize targets.
 resize_begin :: proc "contextless" (index: int, edges: bar.Resize_Edges) {
-	for position in 0 ..< order_count {
+	for position in 0..<order_count {
 		if order[position] == index {
 			raise(position)
 			break
 		}
 	}
-	client := &clients[index]
-	resizing = index
-	resize_start = {edges = edges, pointer_x = pointer_x, pointer_y = pointer_y, x = client.x, y = client.y, width = client.width, height = client.height}
-	outer := outer_rectangle_of(client)
+
+	client        := &clients[index]
+	resizing       = index
+	resize_start   = {edges = edges, pointer_x = pointer_x, pointer_y = pointer_y, x = client.x, y = client.y, width = client.width, height = client.height}
+	outer         := outer_rectangle_of(client)
 	resize_outline = {outer.x, outer.y, outer.x + outer.width, outer.y + outer.height}
 	bar.live_resize_begin(&client.live_resize, edges, client.x, client.y, client.width, client.height)
 }
@@ -638,13 +640,13 @@ resize_begin :: proc "contextless" (index: int, edges: bar.Resize_Edges) {
 // keyboard resize actually asks for a new size, keeping saved restore geometry
 // intact when a border click or canceled drag asks for no resize.
 window_unmaximize_on_resize :: proc "contextless" (client: ^Client) {
-	client.snap_zone = .Floating
+	client.snap_zone     = .Floating
 	client.bar_refit_due = false
 	if !client.maximized {
 		return
 	}
 	client.maximized = false
-	system.log_fact(.Info, Window_Restored{window = window_field(client.title[:])})
+	system.log_fact(.Info, Window_Restored {window = window_field(client.title[:])})
 	palette_entries_refresh()
 	damage_window(client)
 }
@@ -657,9 +659,9 @@ window_unmaximize_on_resize :: proc "contextless" (client: ^Client) {
 resize_pointer_moved :: proc "contextless" (held: bool) {
 	client := &clients[resizing]
 	chrome_width, chrome_height := window_chrome_of(client)
-	x, y, width, height := bar.resize_drag(resize_start, pointer_x, pointer_y, size_range_of(client), chrome_width, chrome_height, desktop_width, desktop_height)
+	x, y, width, height         := bar.resize_drag(resize_start, pointer_x, pointer_y, size_range_of(client), chrome_width, chrome_height, desktop_width, desktop_height)
 	if held {
-		outline := Rectangle{x, y, x + width + chrome_width, y + height + chrome_height}
+		outline := Rectangle {x, y, x + width + chrome_width, y + height + chrome_height}
 		if outline != resize_outline {
 			resize_outline_damage()
 			resize_outline = outline
@@ -673,7 +675,7 @@ resize_pointer_moved :: proc "contextless" (held: bool) {
 	}
 	resize_outline_damage()
 	resizing = -1
-	ask := bar.live_resize_release(&client.live_resize, width, height, client.width, client.height, client_resize_busy(client))
+	ask     := bar.live_resize_release(&client.live_resize, width, height, client.width, client.height, client_resize_busy(client))
 	if ask.ask && window_size_ask(client, ask.width, ask.height, ask.edges) {
 		window_unmaximize_on_resize(client)
 	}
@@ -691,20 +693,20 @@ resize_pointer_moved :: proc "contextless" (held: bool) {
 // sent the request.
 window_size_ask :: proc "contextless" (client: ^Client, width, height: int, edges: bar.Resize_Edges) -> (asked: bool) {
 	chrome_width, chrome_height := window_chrome_of(client)
-	top := desktop_work_top()
+	top     := desktop_work_top()
 	request := bar.size_request_of(width, height, chrome_width, chrome_height, {left = 0, top = top, width = desktop_width, height = desktop_work_bottom() - top})
 	asked_width, asked_height := request.asked_width, request.asked_height
 	limits := size_range_of(client)
-	clamp := !client.resizable || request.cut || asked_width < limits.least_width || asked_height < limits.least_height
+	clamp  := !client.resizable || request.cut || asked_width < limits.least_width || asked_height < limits.least_height
 	if client.resize_asked || !bar.drag_asks_size(client.released, client.resize_pictures != nil, asked_width == client.width && asked_height == client.height) {
 		return false
 	}
-	client.resize_asked, client.resize_asked_clamp = true, clamp
+	client.resize_asked, client.resize_asked_clamp        = true, clamp
 	client.resize_asked_width, client.resize_asked_height = asked_width, asked_height
 	client.resize_asked_wanted_width, client.resize_asked_wanted_height = request.wanted_width, request.wanted_height
 	client.resize_edges = edges
 	send(client, .Resized, {0 = u64(asked_width), 1 = u64(asked_height)})
-	system.log_fact(.Info, Draw_Size_Asked{width = u64(asked_width), height = u64(asked_height), window = window_field(client.title[:])})
+	system.log_fact(.Info, Draw_Size_Asked {width = u64(asked_width), height = u64(asked_height), window = window_field(client.title[:])})
 	return true
 }
 
@@ -722,11 +724,11 @@ window_chrome_of :: proc "contextless" (client: ^Client) -> (chrome_width, chrom
 // and the size of its surface that fills the outer size of the frame.
 window_frame_take :: proc "contextless" (client: ^Client, x, y, outer_width, outer_height: int) {
 	chrome_width, chrome_height := window_chrome_of(client)
-	width := max(1, outer_width - chrome_width)
+	width  := max(1, outer_width - chrome_width)
 	height := max(1, outer_height - chrome_height)
-	eff := window_effective_scale(client)
+	eff    := window_effective_scale(client)
 	if eff != 0 && eff != scale && scale != 0 {
-		width = max(1, int(scale_factor.logical_pixel_of_screen_pixel(i32(scale_factor.screen_pixel_of_logical_pixel(i32(width), scale)), eff)))
+		width  = max(1, int(scale_factor.logical_pixel_of_screen_pixel(i32(scale_factor.screen_pixel_of_logical_pixel(i32(width), scale)), eff)))
 		height = max(1, int(scale_factor.logical_pixel_of_screen_pixel(i32(scale_factor.screen_pixel_of_logical_pixel(i32(height), scale)), eff)))
 	}
 	window_place_and_size_take(client, x, y, width, height)
@@ -745,16 +747,16 @@ window_place_and_size_take :: proc "contextless" (client: ^Client, x, y, width, 
 	if client.resizable {
 		limits := size_range_of(client)
 		// In a tile the client needs the actual view to scroll a larger layout.
-		tiled := tiling_window_is_tiled_client(client)
-		asked_width = clamp(width, 1 if tiled else limits.least_width, limits.largest_width)
+		tiled       := tiling_window_is_tiled_client(client)
+		asked_width  = clamp(width, 1 if tiled else limits.least_width, limits.largest_width)
 		asked_height = clamp(height, 1 if tiled else limits.least_height, limits.largest_height)
 	}
 	if asked_width != client.width || asked_height != client.height {
 		// Defer (x, y) until the resized surface arrives so position and size
 		// commit atomically on the same frame with zero gap/overlap flicker.
 		client.resize_pending_place = true
-		client.resize_pending_x = x
-		client.resize_pending_y = y
+		client.resize_pending_x     = x
+		client.resize_pending_y     = y
 		_ = window_size_ask(client, asked_width, asked_height, {.Right, .Bottom})
 		return
 	}

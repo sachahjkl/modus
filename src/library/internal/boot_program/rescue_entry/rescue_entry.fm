@@ -39,12 +39,15 @@ DESCRIPTION_OFFSET :: 6
 option_name :: proc "contextless" (number: u16) -> (name: [9]u16) {
 	digits := "0123456789ABCDEF"
 	prefix := "Boot"
-	for index in 0 ..< len(prefix) {
+
+	for index in 0..<len(prefix) {
 		name[index] = u16(prefix[index])
 	}
-	for index in 0 ..< 4 {
+
+	for index in 0..<4 {
 		name[4 + index] = u16(digits[number >> (uint(3 - index) * 4) & 15])
 	}
+
 	return name
 }
 
@@ -58,11 +61,12 @@ device_path_copy :: proc "contextless" (path: [^]u8, output: []u8, keep_end: boo
 		return 0, false
 	}
 	place := 0
+
 	for {
 		if written + NODE_HEADER_SIZE > len(output) {
 			return 0, false
 		}
-		node := path[place:]
+		node   := path[place:]
 		length := int(node[2]) | int(node[3]) << 8
 		if length < NODE_HEADER_SIZE {
 			return 0, false
@@ -76,7 +80,7 @@ device_path_copy :: proc "contextless" (path: [^]u8, output: []u8, keep_end: boo
 		}
 		intrinsics.mem_copy_non_overlapping(&output[written], node, length)
 		written += length
-		place += length
+		place   += length
 		if end {
 			return written, true
 		}
@@ -97,13 +101,15 @@ option_write :: proc "contextless" (path: []u8, record: []u8, output: []u8) -> (
 	attributes := u32(OPTION_ACTIVE)
 	intrinsics.mem_copy_non_overlapping(&output[0], &attributes, 4)
 	output[4], output[5] = u8(len(path)), u8(len(path) >> 8)
-	place := DESCRIPTION_OFFSET
+	place       := DESCRIPTION_OFFSET
 	description := DESCRIPTION
-	for index in 0 ..= len(description) {
-		unit := index < len(description) ? description[index] : 0
+
+	for index in 0..=len(description) {
+		unit := index < len(description) ?description[index]: 0
 		output[place], output[place + 1] = unit, 0
 		place += 2
 	}
+
 	if len(path) > 0 {
 		intrinsics.mem_copy_non_overlapping(&output[place], raw_data(path), len(path))
 	}
@@ -125,13 +131,15 @@ option_is_the_rescue_entry :: proc "contextless" (option: []u8, path: []u8) -> b
 	if len(option) < path_offset {
 		return false
 	}
-	for index in 0 ..= len(description) {
-		unit := u16(option[DESCRIPTION_OFFSET + 2 * index]) | u16(option[DESCRIPTION_OFFSET + 1 + 2 * index]) << 8
-		expected := index < len(description) ? u16(description[index]) : 0
+
+	for index in 0..=len(description) {
+		unit     := u16(option[DESCRIPTION_OFFSET + 2 * index]) | u16(option[DESCRIPTION_OFFSET + 1 + 2 * index]) << 8
+		expected := index < len(description) ?u16(description[index]): 0
 		if unit != expected {
 			return false
 		}
 	}
+
 	path_length := int(option[4]) | int(option[5]) << 8
 	if path_length != len(path) || len(option) < path_offset + path_length {
 		return false

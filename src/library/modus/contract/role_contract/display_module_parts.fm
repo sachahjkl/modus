@@ -11,12 +11,12 @@ writer :: #import "std:binary/modus"
 // The caller keeps the record while it writes the file: its slices point
 // into it.
 Display_Module_Parts :: struct {
-	exports:        [DISPLAY_MODULE_EXPORT_COUNT]writer.Export_Part,
-	records:        [5]writer.Record_Description,
-	enums:          [3]writer.Enum_Description,
-	set_details:    [5]u32,
-	set_ranges:     [3]writer.Parameter_Setting,
-	reset_details:  [1]u32,
+	exports:       [DISPLAY_MODULE_EXPORT_COUNT]writer.Export_Part,
+	records:       [5]writer.Record_Description,
+	enums:         [3]writer.Enum_Description,
+	set_details:   [5]u32,
+	set_ranges:    [3]writer.Parameter_Setting,
+	reset_details: [1]u32,
 }
 
 // The exports of a module that fills the contract: pointer, windows and
@@ -25,23 +25,23 @@ Display_Module_Parts :: struct {
 DISPLAY_MODULE_EXPORT_COUNT :: 11
 
 @(private = "file", rodata)
-display_value_field := [1]writer.Field_Description{{name = "value", offset = 0, type = .Integer, detail = 8}}
+display_value_field := [1]writer.Field_Description {{name = "value", offset = 0, type = .Integer, detail = 8}}
 @(private = "file", rodata)
-display_edge_members := [4]writer.Member_Description{{name = "top", value = 1}, {name = "bottom", value = 2}, {name = "left", value = 3}, {name = "right", value = 4}}
+display_edge_members := [4]writer.Member_Description {{name = "top", value = 1}, {name = "bottom", value = 2}, {name = "left", value = 3}, {name = "right", value = 4}}
 @(private = "file", rodata)
-display_quiet_members := [2]writer.Member_Description{{name = "off", value = 0}, {name = "on", value = 1}}
+display_quiet_members := [2]writer.Member_Description {{name = "off", value = 0}, {name = "on", value = 1}}
 @(private = "file", rodata)
-display_setting_members := [2]writer.Member_Description{{name = "bar_edge", value = 0}, {name = "do_not_disturb", value = 1}}
+display_setting_members := [2]writer.Member_Description {{name = "bar_edge", value = 0}, {name = "do_not_disturb", value = 1}}
 @(private = "file", rodata)
-display_set_types := [5]writer.Type{.Enum, .Enum, .Integer, .Integer, .Integer}
+display_set_types := [5]writer.Type {.Enum, .Enum, .Integer, .Integer, .Integer}
 @(private = "file", rodata)
-display_set_names := [5]string{"bar_edge", "do_not_disturb", "notification_show_milliseconds", "magnifier_eighths", "consent_arm_milliseconds"}
+display_set_names := [5]string {"bar_edge", "do_not_disturb", "notification_show_milliseconds", "magnifier_eighths", "consent_arm_milliseconds"}
 @(private = "file", rodata)
-display_set_needs := [5]writer.Parameter_Need{.Optional, .Optional, .Optional, .Optional, .Optional}
+display_set_needs := [5]writer.Parameter_Need {.Optional, .Optional, .Optional, .Optional, .Optional}
 @(private = "file", rodata)
-display_one_enum := [1]writer.Type{.Enum}
+display_one_enum := [1]writer.Type {.Enum}
 @(private = "file", rodata)
-display_one_setting := [1]string{"setting"}
+display_one_setting := [1]string {"setting"}
 
 // display_module_parts_write writes the parts into a record of the caller.
 // The records are 1 Pointer, 2 Window, 3 Screen, 4 Error_Record and
@@ -61,8 +61,8 @@ display_module_parts_write :: proc "contextless" (parts: ^Display_Module_Parts) 
 		{name = "Setting", size = 4, unsigned = true, members = display_setting_members[:]},
 	}
 	// The getters of the parameters of set are the exports 5 and 6, from 1.
-	parts.set_details[0], _ = module.enum_detail_make(1, 5)
-	parts.set_details[1], _ = module.enum_detail_make(2, 6)
+	parts.set_details[0], _   = module.enum_detail_make(1, 5)
+	parts.set_details[1], _   = module.enum_detail_make(2, 6)
 	parts.reset_details[0], _ = module.enum_detail_make(3, 0)
 	// The ranges of the three numbers of set, the export 4, from the
 	// constants of the contract.

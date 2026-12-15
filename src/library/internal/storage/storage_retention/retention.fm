@@ -25,11 +25,11 @@ DAY_MILLISECONDS :: 24 * HOUR_MILLISECONDS // The bucket of the zone of the days
 // The rule: the age under which each version is kept, and the age at which
 // the zone of the hours ends and the zone of the days starts.
 Rule :: struct {
-	keep_all_milliseconds: u64,
+	keep_all_milliseconds:  u64,
 	hours_end_milliseconds: u64,
 }
 
-DEFAULT_RULE :: Rule{keep_all_milliseconds = KEEP_ALL_MILLISECONDS, hours_end_milliseconds = DAY_MILLISECONDS}
+DEFAULT_RULE :: Rule {keep_all_milliseconds = KEEP_ALL_MILLISECONDS, hours_end_milliseconds = DAY_MILLISECONDS}
 
 // The fields of the plan values of the owner `storage`, in minutes and in
 // hours, and their borders: each version kept 1 minute to one day; the
@@ -48,8 +48,9 @@ HOURS_END_HOURS_MOST :: u64(30 * 24)
 rule_of :: proc "contextless" (plan: plan_values.Owner_Values) -> (rule: Rule, order_refused: bool) {
 	rule = DEFAULT_RULE
 	empty: chosen_values.Record
-	minutes_border :: proc "contextless" (word: u64) -> bool {return word >= KEEP_ALL_MINUTES_LEAST && word <= KEEP_ALL_MINUTES_MOST}
-	hours_border :: proc "contextless" (word: u64) -> bool {return word >= HOURS_END_HOURS_LEAST && word <= HOURS_END_HOURS_MOST}
+	minutes_border :: proc "contextless" (word: u64) -> bool { return word >= KEEP_ALL_MINUTES_LEAST && word <= KEEP_ALL_MINUTES_MOST }
+
+	hours_border :: proc "contextless" (word: u64) -> bool { return word >= HOURS_END_HOURS_LEAST && word <= HOURS_END_HOURS_MOST }
 	if minutes, _, found := plan_values.value_in_force(KEEP_ALL_FIELD, empty, plan, minutes_border); found {
 		rule.keep_all_milliseconds = minutes * 60 * 1000
 	}
@@ -72,25 +73,27 @@ rule_of :: proc "contextless" (plan: plan_values.Owner_Values) -> (rule: Rule, o
 // kept; `thinned` is 1.
 keeps :: proc "contextless" (times: []u64, now: u64, keep: []bool, rule: Rule = DEFAULT_RULE) -> (thinned: int) {
 	last_hour, last_day := max(u64), max(u64) // The bucket of the last version kept in each zone.
+
 	for index := len(times) - 1; index >= 0; index -= 1 {
 		time := times[index]
-		age := now > time ? now - time : 0
+		age  := now > time ?now - time: 0
 		switch {
 		case age < rule.keep_all_milliseconds:
 			keep[index] = true
 		case age < rule.hours_end_milliseconds:
-			bucket := time / HOUR_MILLISECONDS
+			bucket     := time / HOUR_MILLISECONDS
 			keep[index] = bucket != last_hour
-			last_hour = bucket
+			last_hour   = bucket
 		case:
-			bucket := time / DAY_MILLISECONDS
+			bucket     := time / DAY_MILLISECONDS
 			keep[index] = bucket != last_day
-			last_day = bucket
+			last_day    = bucket
 		}
 		if !keep[index] {
 			thinned += 1
 		}
 	}
+
 	return thinned
 }
 
@@ -109,11 +112,11 @@ DATE_SECONDS_LIMIT :: u64(253402300800)
 //   now_time, version_time: milliseconds since the format.
 //   now_date, version_date: seconds since 1970 (UTC).
 age :: proc "contextless" (now_time, version_time: u64, now_date, version_date: u64) -> u64 {
-	by_time := now_time > version_time ? now_time - version_time : 0
+	by_time := now_time > version_time ?now_time - version_time: 0
 	if now_date == 0 || version_date == 0 || now_date >= DATE_SECONDS_LIMIT || version_date >= DATE_SECONDS_LIMIT {
 		return by_time
 	}
-	by_date := now_date > version_date ? (now_date - version_date) * 1000 : 0
+	by_date := now_date > version_date ? (now_date - version_date) * 1000: 0
 	return min(by_time, by_date)
 }
 
@@ -121,5 +124,5 @@ age :: proc "contextless" (now_time, version_time: u64, now_date, version_date: 
 // milliseconds when it is known, else the time since the format. The time
 // of a version for keeps is rule_now minus its age.
 rule_now :: proc "contextless" (now_time: u64, now_date: u64) -> u64 {
-	return now_date != 0 && now_date < DATE_SECONDS_LIMIT ? now_date * 1000 : now_time
+	return now_date != 0 && now_date < DATE_SECONDS_LIMIT ?now_date * 1000: now_time
 }

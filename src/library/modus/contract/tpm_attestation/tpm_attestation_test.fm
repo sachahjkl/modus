@@ -10,17 +10,19 @@
 
 @(private = "file")
 make_filled_nonce :: proc(seed: u8) -> (out: [NONCE_SIZE]u8) {
-	for i in 0 ..< NONCE_SIZE {
+	for i in 0..<NONCE_SIZE {
 		out[i] = seed ~ u8(i * 13 + 7)
 	}
+
 	return out
 }
 
 @(private = "file")
 make_digest :: proc(seed: u8) -> (out: Digest) {
-	for i in 0 ..< SHA256_SIZE {
+	for i in 0..<SHA256_SIZE {
 		out[i] = seed + u8(i * 5 + 1)
 	}
+
 	return out
 }
 
@@ -41,11 +43,14 @@ sha256_and_hmac_match_standard_vectors :: proc(t: ^testing.T) {
 
 	// Exact block boundary (64 bytes), 55 bytes, 56 bytes, 128 bytes, and streaming chunks.
 	lengths := int.[1, 3, 55, 56, 63, 64, 65, 119, 120, 128, 257]
+
 	for n in lengths {
 		buf: [300]u8
-		for i in 0 ..< n {
+
+		for i in 0..<n {
 			buf[i] = u8((i * 37 + 11) & 0xFF)
 		}
+
 		got := sha256_sum(buf[:n])
 		ref := sha256.hash_bytes(buf[:n])
 		testing.expect_value(t, got, Digest(ref))
@@ -53,26 +58,30 @@ sha256_and_hmac_match_standard_vectors :: proc(t: ^testing.T) {
 		// Streaming 7-byte chunks must match single-shot.
 		ctx: Sha256_State
 		sha256_init(&ctx)
+
 		for pos := 0; pos < n; pos += 7 {
 			end := min(pos + 7, n)
 			sha256_update(&ctx, buf[pos:end])
 		}
+
 		streamed := sha256_final(&ctx)
 		testing.expect_value(t, streamed, got)
 	}
 
 	// RFC 4231 HMAC-SHA-256 test case 2 (key = "Jefe", data = "what do ya want for nothing?")
 	// plus long key (> 64 bytes) cross-checked against formula:crypto.
-	key_short := transmute([]u8)string("Jefe")
-	msg_short := transmute([]u8)string("what do ya want for nothing?")
-	mac_got := hmac_sha256(key_short, msg_short)
-	mac_ref := hmac.mac(key_short, msg_short)
+	key_short := transmute([]u8) string("Jefe")
+	msg_short := transmute([]u8) string("what do ya want for nothing?")
+	mac_got   := hmac_sha256(key_short, msg_short)
+	mac_ref   := hmac.mac(key_short, msg_short)
 	testing.expect_value(t, mac_got, Digest(mac_ref))
 
 	key_long: [131]u8
-	for i in 0 ..< len(key_long) {
+
+	for i in 0..<len(key_long) {
 		key_long[i] = 0xAA
 	}
+
 	mac_long_got := hmac_sha256(key_long[:], msg_short)
 	mac_long_ref := hmac.mac(key_long[:], msg_short)
 	testing.expect_value(t, mac_long_got, Digest(mac_long_ref))
@@ -98,7 +107,7 @@ aes128_and_cfb_match_fips197_and_sp800_38a :: proc(t: ^testing.T) {
 	testing.expect_value(t, got, expected)
 
 	// Cross-check against formula:crypto AES-128 block encryption.
-	sched := aes.expand_key_128(aes.Key_128(key))
+	sched   := aes.expand_key_128(aes.Key_128(key))
 	ref_out := aes.encrypt_block_128(&sched, plain)
 	testing.expect_value(t, got, ref_out)
 
@@ -195,7 +204,8 @@ salted_session_refusals_and_roundtrip :: proc(t: ^testing.T) {
 	testing.expect(t, !s.initialized, "refused init must leave session uninitialized")
 
 	// Valid init for both ciphers: AES-128-CFB and XOR-SHA256.
-	auth := [16]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	auth := [16]u8 {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+
 	for cipher in Session_Cipher {
 		sess: Salted_Session
 		testing.expect_value(t, salted_session_init(&sess, cipher, salt[:], auth[:], nc, nt), Session_Refusal.None)
@@ -203,7 +213,7 @@ salted_session_refusals_and_roundtrip :: proc(t: ^testing.T) {
 
 		secret: [37]u8
 		fill_bytes(secret[:], 0xAB)
-		secret[0] = 0xDE
+		secret[0]  = 0xDE
 		secret[36] = 0xEF
 		encrypted: [37]u8
 		decrypted: [37]u8
@@ -229,23 +239,23 @@ salted_session_refusals_and_roundtrip :: proc(t: ^testing.T) {
 		handle_name[0] = 0x00
 		handle_name[1] = 0x0B
 		fill_bytes(handle_name[2:], 0x42)
-		handles := [1][]u8{handle_name[:]}
-		cp := compute_cp_hash(0x0000_015E, handles[:], encrypted[:])
-		attrs := Session_Attributes{.Continue_Session, .Decrypt, .Encrypt}
+		handles   := [1][]u8 {handle_name[:]}
+		cp        := compute_cp_hash(0x0000_015E, handles[:], encrypted[:])
+		attrs     := Session_Attributes {.Continue_Session, .Decrypt, .Encrypt}
 		cmac, r_c := salted_session_command_hmac(&sess, cp, attrs)
 		testing.expect_value(t, r_c, Session_Refusal.None)
 		testing.expect_value(t, salted_session_verify_command_hmac(&sess, cp, attrs, cmac), Session_Refusal.None)
 
-		tampered_cmac := cmac
+		tampered_cmac     := cmac
 		tampered_cmac[31] ~= 0x01
 		testing.expect_value(t, salted_session_verify_command_hmac(&sess, cp, attrs, tampered_cmac), Session_Refusal.Hmac_Mismatch)
 		testing.expect_value(t, salted_session_verify_command_hmac(&sess, cp, {.Continue_Session}, cmac), Session_Refusal.Hmac_Mismatch)
 
-		rp := compute_rp_hash(0, 0x0000_015E, encrypted[:])
+		rp        := compute_rp_hash(0, 0x0000_015E, encrypted[:])
 		rmac, r_r := salted_session_response_hmac(&sess, rp, attrs)
 		testing.expect_value(t, r_r, Session_Refusal.None)
 		testing.expect_value(t, salted_session_verify_response_hmac(&sess, rp, attrs, rmac), Session_Refusal.None)
-		tampered_rmac := rmac
+		tampered_rmac    := rmac
 		tampered_rmac[0] ~= 0x80
 		testing.expect_value(t, salted_session_verify_response_hmac(&sess, rp, attrs, tampered_rmac), Session_Refusal.Hmac_Mismatch)
 
@@ -288,7 +298,7 @@ test_quote_sig_verify :: proc "contextless" (attest_bytes: []u8, attest_digest: 
 	secret_key := (^[32]u8)(user_data)
 	// Verify that attest_digest matches SHA-256(attest_bytes) and signature == HMAC(secret_key, attest_digest).
 	computed := sha256_sum(attest_bytes)
-	ad := attest_digest
+	ad       := attest_digest
 	if !constant_time_equal(computed[:], ad[:]) {
 		return false
 	}
@@ -311,8 +321,8 @@ quote_verify_refuses_every_malformed_input_and_accepts_valid_quote :: proc(t: ^t
 		pcr12_start_policy   = make_digest(0x12),
 	}
 	pcr_digest := compute_expected_pcr_digest(expected_pcrs)
-	clock := Clock_Info{clock = 987654321, reset_count = 4, restart_count = 2, safe = true}
-	fw_ver := u64(0x2026_0001_0002_0003)
+	clock      := Clock_Info {clock = 987654321, reset_count = 4, restart_count = 2, safe = true}
+	fw_ver     := u64(0x2026_0001_0002_0003)
 
 	quote_buf: [256]u8
 	quote_len, build_refusal := build_tpms_attest_quote(
@@ -324,7 +334,7 @@ quote_verify_refuses_every_malformed_input_and_accepts_valid_quote :: proc(t: ^t
 	ak_key: [32]u8
 	fill_bytes(ak_key[:], 0x99)
 	attest_digest := sha256_sum(valid_quote)
-	valid_sig := hmac_sha256(ak_key[:], attest_digest[:])
+	valid_sig     := hmac_sha256(ak_key[:], attest_digest[:])
 
 	// 1. Missing verifier or empty signature.
 	_, r := verify_attestation_quote(valid_quote, valid_sig[:], nonce, expected_pcrs, nil, &ak_key)
@@ -337,7 +347,7 @@ quote_verify_refuses_every_malformed_input_and_accepts_valid_quote :: proc(t: ^t
 	testing.expect_value(t, r, Quote_Refusal.Zero_Expected_Nonce)
 
 	// 3. Truncation at EVERY byte offset from 0 to quote_len - 1.
-	for cut in 0 ..< quote_len {
+	for cut in 0..<quote_len {
 		_, tr := parse_tpms_attest_quote(valid_quote[:cut], nonce)
 		testing.expect(t, tr != .None, "truncated TPMS_ATTEST must be refused")
 	}
@@ -350,7 +360,7 @@ quote_verify_refuses_every_malformed_input_and_accepts_valid_quote :: proc(t: ^t
 	testing.expect_value(t, r, Quote_Refusal.Trailing_Bytes)
 
 	// 5. Wrong magic.
-	bad_magic := quote_buf
+	bad_magic    := quote_buf
 	bad_magic[0] ~= 0x01
 	_, r = parse_tpms_attest_quote(bad_magic[:quote_len], nonce)
 	testing.expect_value(t, r, Quote_Refusal.Bad_Magic)
@@ -362,7 +372,7 @@ quote_verify_refuses_every_malformed_input_and_accepts_valid_quote :: proc(t: ^t
 	testing.expect_value(t, r, Quote_Refusal.Bad_Attest_Type)
 
 	// 7. Mismatched nonce.
-	wrong_nonce := nonce
+	wrong_nonce     := nonce
 	wrong_nonce[15] ~= 0x01
 	_, r = verify_attestation_quote(valid_quote, valid_sig[:], wrong_nonce, expected_pcrs, test_quote_sig_verify, &ak_key)
 	testing.expect_value(t, r, Quote_Refusal.Nonce_Mismatch)
@@ -373,6 +383,7 @@ quote_verify_refuses_every_malformed_input_and_accepts_valid_quote :: proc(t: ^t
 		(1 << 7) | (1 << 12),
 		(1 << 7) | (1 << 11),
 	}
+
 	for mask in missing_masks {
 		bad_pcr_buf: [256]u8
 		n, br := build_tpms_attest_quote(signer[:], nonce, clock, fw_ver, mask, 3, pcr_digest, bad_pcr_buf[:])
@@ -389,14 +400,14 @@ quote_verify_refuses_every_malformed_input_and_accepts_valid_quote :: proc(t: ^t
 	testing.expect_value(t, epr, Quote_Refusal.Unexpected_Pcr_Selected)
 
 	// 10. Invalid clockInfo.safe byte (2 instead of 0/1).
-	bad_safe := quote_buf
+	bad_safe    := quote_buf
 	safe_offset := 4 + 2 + 2 + len(signer) + 2 + QUOTE_NONCE_SIZE + 8 + 4 + 4
 	bad_safe[safe_offset] = 2
 	_, r = parse_tpms_attest_quote(bad_safe[:quote_len], nonce)
 	testing.expect_value(t, r, Quote_Refusal.Bad_Clock_Safe_Flag)
 
 	// 11. Wrong PCR bank algorithm (SHA-1 = 0x0004 instead of SHA-256 = 0x000B).
-	bad_alg := quote_buf
+	bad_alg    := quote_buf
 	alg_offset := safe_offset + 1 + 8 + 4
 	byte_order.write_u16_big_endian(bad_alg[:], alg_offset, 0x0004)
 	_, r = parse_tpms_attest_quote(bad_alg[:quote_len], nonce)
@@ -409,9 +420,9 @@ quote_verify_refuses_every_malformed_input_and_accepts_valid_quote :: proc(t: ^t
 	testing.expect_value(t, r, Quote_Refusal.Pcr_Digest_Mismatch)
 
 	// 13. Signature callback failure (1-bit signature tamper).
-	bad_sig := valid_sig
+	bad_sig    := valid_sig
 	bad_sig[0] ~= 0x01
-	_, r = verify_attestation_quote(valid_quote, bad_sig[:], nonce, expected_pcrs, test_quote_sig_verify, &ak_key)
+	_, r        = verify_attestation_quote(valid_quote, bad_sig[:], nonce, expected_pcrs, test_quote_sig_verify, &ak_key)
 	testing.expect_value(t, r, Quote_Refusal.Signature_Invalid)
 
 	// 14. Valid quote passes and preserves exact parsed fields.
@@ -431,8 +442,8 @@ test_policy_sig_verify :: proc "contextless" (publisher_key_digest: Digest, appr
 		return false
 	}
 	pub_secret := (^[32]u8)(user_data)
-	ah := approval_digest
-	expected := hmac_sha256(pub_secret[:], ah[:])
+	ah         := approval_digest
+	expected   := hmac_sha256(pub_secret[:], ah[:])
 	// Also confirm the publisher key digest matches the key under test.
 	expected_key_digest := sha256_sum(pub_secret[:])
 	pk := publisher_key_digest
@@ -487,7 +498,7 @@ rollback_floor_counter_and_policy_authorize :: proc(t: ^testing.T) {
 		approved_policy = make_digest(0x55),
 		policy_ref      = ref_digest,
 	}
-	h_v5 := compute_policy_approval_hash(stmt_v5)
+	h_v5   := compute_policy_approval_hash(stmt_v5)
 	sig_v5 := hmac_sha256(pub_secret[:], h_v5[:])
 
 	// Missing verifier, empty sig, tampered sig, zero approved policy, out-of-range key/version.
@@ -496,9 +507,9 @@ rollback_floor_counter_and_policy_authorize :: proc(t: ^testing.T) {
 	_, r = rollback_floor_verify_policy_authorize(&state, stmt_v5, nil, test_policy_sig_verify, &pub_secret)
 	testing.expect_value(t, r, Rollback_Refusal.Signature_Invalid)
 
-	bad_sig := sig_v5
+	bad_sig    := sig_v5
 	bad_sig[0] ~= 0x01
-	_, r = rollback_floor_verify_policy_authorize(&state, stmt_v5, bad_sig[:], test_policy_sig_verify, &pub_secret)
+	_, r        = rollback_floor_verify_policy_authorize(&state, stmt_v5, bad_sig[:], test_policy_sig_verify, &pub_secret)
 	testing.expect_value(t, r, Rollback_Refusal.Signature_Invalid)
 
 	stmt_zero_pol := stmt_v5
@@ -517,15 +528,15 @@ rollback_floor_counter_and_policy_authorize :: proc(t: ^testing.T) {
 	testing.expect_value(t, r, Rollback_Refusal.Policy_Version_Out_Of_Range)
 
 	// Refusal of policy version below floor (version 4 < 5) and revoked key (key 1 < 2).
-	stmt_old_ver := Approved_Policy_Statement{key_number = 2, policy_version = 4, approved_policy = make_digest(0x44), policy_ref = ref_digest}
-	h_old_ver := compute_policy_approval_hash(stmt_old_ver)
-	sig_old_ver := hmac_sha256(pub_secret[:], h_old_ver[:])
+	stmt_old_ver := Approved_Policy_Statement {key_number = 2, policy_version = 4, approved_policy = make_digest(0x44), policy_ref = ref_digest}
+	h_old_ver    := compute_policy_approval_hash(stmt_old_ver)
+	sig_old_ver  := hmac_sha256(pub_secret[:], h_old_ver[:])
 	_, r = rollback_floor_verify_policy_authorize(&state, stmt_old_ver, sig_old_ver[:], test_policy_sig_verify, &pub_secret)
 	testing.expect_value(t, r, Rollback_Refusal.Policy_Version_Below_Floor)
 
-	stmt_revoked_key := Approved_Policy_Statement{key_number = 1, policy_version = 64, approved_policy = make_digest(0x64), policy_ref = ref_digest}
-	h_revoked := compute_policy_approval_hash(stmt_revoked_key)
-	sig_revoked := hmac_sha256(pub_secret[:], h_revoked[:])
+	stmt_revoked_key := Approved_Policy_Statement {key_number = 1, policy_version = 64, approved_policy = make_digest(0x64), policy_ref = ref_digest}
+	h_revoked        := compute_policy_approval_hash(stmt_revoked_key)
+	sig_revoked      := hmac_sha256(pub_secret[:], h_revoked[:])
 	_, r = rollback_floor_verify_policy_authorize(&state, stmt_revoked_key, sig_revoked[:], test_policy_sig_verify, &pub_secret)
 	testing.expect_value(t, r, Rollback_Refusal.Key_Number_Below_Floor)
 	testing.expect_value(t, state.key_floor, u32(2))
@@ -538,9 +549,9 @@ rollback_floor_counter_and_policy_authorize :: proc(t: ^testing.T) {
 
 	// Valid newer statement (v6) with different approved_policy (e.g. new PCR 11 / PCR 7 change)
 	// yields the SAME PolicyAuthorize root digest (so sealed objects stay open!) and raises floor to 6.
-	stmt_v6 := Approved_Policy_Statement{key_number = 2, policy_version = 6, approved_policy = make_digest(0x66), policy_ref = ref_digest}
-	h_v6 := compute_policy_approval_hash(stmt_v6)
-	sig_v6 := hmac_sha256(pub_secret[:], h_v6[:])
+	stmt_v6 := Approved_Policy_Statement {key_number = 2, policy_version = 6, approved_policy = make_digest(0x66), policy_ref = ref_digest}
+	h_v6    := compute_policy_approval_hash(stmt_v6)
+	sig_v6  := hmac_sha256(pub_secret[:], h_v6[:])
 	auth_digest_v6, ok_r6 := rollback_floor_verify_policy_authorize(&state, stmt_v6, sig_v6[:], test_policy_sig_verify, &pub_secret)
 	testing.expect_value(t, ok_r6, Rollback_Refusal.None)
 	testing.expect_value(t, auth_digest_v6, auth_digest_v5)
@@ -551,9 +562,9 @@ rollback_floor_counter_and_policy_authorize :: proc(t: ^testing.T) {
 	testing.expect_value(t, r, Rollback_Refusal.Policy_Version_Below_Floor)
 
 	// New key number (key 3, version 1) raises key_floor to 3 and starts its own version floor at 1.
-	stmt_k3 := Approved_Policy_Statement{key_number = 3, policy_version = 1, approved_policy = make_digest(0x31), policy_ref = ref_digest}
-	h_k3 := compute_policy_approval_hash(stmt_k3)
-	sig_k3 := hmac_sha256(pub_secret[:], h_k3[:])
+	stmt_k3  := Approved_Policy_Statement {key_number = 3, policy_version = 1, approved_policy = make_digest(0x31), policy_ref = ref_digest}
+	h_k3     := compute_policy_approval_hash(stmt_k3)
+	sig_k3   := hmac_sha256(pub_secret[:], h_k3[:])
 	_, ok_k3 := rollback_floor_verify_policy_authorize(&state, stmt_k3, sig_k3[:], test_policy_sig_verify, &pub_secret)
 	testing.expect_value(t, ok_k3, Rollback_Refusal.None)
 	testing.expect_value(t, state.key_floor, u32(3))
@@ -571,6 +582,7 @@ all_bytes_are :: proc(bytes: []u8, value: u8) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -581,6 +593,7 @@ machine_key_form_border_refuses_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, !ok, "unknown machine key form word must be refused")
 		testing.expect_value(t, form, Machine_Key_Form.None)
 	}
+
 	form, ok := machine_key_form_of_word(1)
 	testing.expect(t, ok && form == .MachineT)
 	form, ok = machine_key_form_of_word(2)
@@ -588,22 +601,22 @@ machine_key_form_border_refuses_unknown_words :: proc(t: ^testing.T) {
 	form, ok = machine_key_form_of_word(3)
 	testing.expect(t, ok && form == .MachineK)
 
-	short := transmute([]u8)string("MACHINE")
-	_, ok = machine_key_form_of_record_magic(short)
+	short := transmute([]u8) string("MACHINE")
+	_, ok  = machine_key_form_of_record_magic(short)
 	testing.expect(t, !ok)
-	unknown := transmute([]u8)string("MACHINEX and more")
-	_, ok = machine_key_form_of_record_magic(unknown)
+	unknown := transmute([]u8) string("MACHINEX and more")
+	_, ok    = machine_key_form_of_record_magic(unknown)
 	testing.expect(t, !ok)
-	lower := transmute([]u8)string("machinet")
-	_, ok = machine_key_form_of_record_magic(lower)
+	lower := transmute([]u8) string("machinet")
+	_, ok  = machine_key_form_of_record_magic(lower)
 	testing.expect(t, !ok)
-	sealed := transmute([]u8)string("MACHINET followed by the record")
+	sealed  := transmute([]u8) string("MACHINET followed by the record")
 	form, ok = machine_key_form_of_record_magic(sealed)
 	testing.expect(t, ok && form == .MachineT)
-	with_passphrase := transmute([]u8)string("MACHINEP")
-	form, ok = machine_key_form_of_record_magic(with_passphrase)
+	with_passphrase := transmute([]u8) string("MACHINEP")
+	form, ok         = machine_key_form_of_record_magic(with_passphrase)
 	testing.expect(t, ok && form == .MachineP)
-	passphrase_alone := transmute([]u8)string("MACHINEK")
+	passphrase_alone := transmute([]u8) string("MACHINEK")
 	form, ok = machine_key_form_of_record_magic(passphrase_alone)
 	testing.expect(t, ok && form == .MachineK)
 }
@@ -633,21 +646,21 @@ make_key_name :: proc(seed: u8) -> (name: [KEY_NAME_SIZE]u8) {
 
 @(test)
 policy_authorize_command_layout_and_refusals :: proc(t: ^testing.T) {
-	approved := make_digest(0x10)
-	reference := [4]u8{0xA1, 0xA2, 0xA3, 0xA4}
-	name := make_key_name(0x20)
-	ticket_sha256 := make_digest(0x30)
+	approved  := make_digest(0x10)
+	reference := [4]u8 {0xA1, 0xA2, 0xA3, 0xA4}
+	name      := make_key_name(0x20)
+	ticket_sha256     := make_digest(0x30)
 	ticket, ticket_ok := verified_ticket_make(.Owner, ticket_sha256[:])
 	testing.expect(t, ticket_ok)
 	session := u32(0x0300_0001)
 
 	expected: Expected_Writer
-	p1 := [10]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x82, 0x00, 0x00, 0x01, 0x6A}
-	p2 := [4]u8{0x03, 0x00, 0x00, 0x01}
-	p3 := [2]u8{0x00, 0x20}
-	p4 := [6]u8{0x00, 0x04, 0xA1, 0xA2, 0xA3, 0xA4}
-	p5 := [2]u8{0x00, 0x22}
-	p6 := [8]u8{0x80, 0x22, 0x40, 0x00, 0x00, 0x01, 0x00, 0x20}
+	p1 := [10]u8 {0x80, 0x01, 0x00, 0x00, 0x00, 0x82, 0x00, 0x00, 0x01, 0x6A}
+	p2 := [4]u8 {0x03, 0x00, 0x00, 0x01}
+	p3 := [2]u8 {0x00, 0x20}
+	p4 := [6]u8 {0x00, 0x04, 0xA1, 0xA2, 0xA3, 0xA4}
+	p5 := [2]u8 {0x00, 0x22}
+	p6 := [8]u8 {0x80, 0x22, 0x40, 0x00, 0x00, 0x01, 0x00, 0x20}
 	expected_put_slice(&expected, p1[:])
 	expected_put_slice(&expected, p2[:])
 	expected_put_slice(&expected, p3[:])
@@ -660,18 +673,22 @@ policy_authorize_command_layout_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, expected.place, 130)
 
 	untouched: [256]u8
+
 	for &item in untouched {
 		item = 0xEE
 	}
+
 	count, refusal := encode_policy_authorize(session, approved, reference[:], name[:], ticket, untouched[:129])
 	testing.expect_value(t, refusal, Wire_Refusal.Buffer_Too_Small)
 	testing.expect_value(t, count, 0)
 	_, refusal = encode_policy_authorize(session, approved, reference[:], name[:], ticket, nil)
 	testing.expect_value(t, refusal, Wire_Refusal.Buffer_Too_Small)
+
 	for handle in (u32.[0, 0x0200_0000, 0x02FF_FFFF, 0x0400_0000, 0x4000_0001, 0x8000_0000, max(u32)]) {
 		_, refusal = encode_policy_authorize(handle, approved, reference[:], name[:], ticket, untouched[:])
 		testing.expect_value(t, refusal, Wire_Refusal.Handle_Not_Policy_Session)
 	}
+
 	_, refusal = encode_policy_authorize(session, {}, reference[:], name[:], ticket, untouched[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Zero_Approved_Policy)
 	too_long_reference: [POLICY_REFERENCE_LIMIT + 1]u8
@@ -681,13 +698,13 @@ policy_authorize_command_layout_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal, Wire_Refusal.Key_Name_Malformed)
 	_, refusal = encode_policy_authorize(session, approved, reference[:], nil, ticket, untouched[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Key_Name_Malformed)
-	wrong_algorithm := name
+	wrong_algorithm   := name
 	wrong_algorithm[1] = 0x04
-	_, refusal = encode_policy_authorize(session, approved, reference[:], wrong_algorithm[:], ticket, untouched[:])
+	_, refusal         = encode_policy_authorize(session, approved, reference[:], wrong_algorithm[:], ticket, untouched[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Key_Name_Malformed)
 	zero_name: [KEY_NAME_SIZE]u8
 	zero_name[1] = 0x0B
-	_, refusal = encode_policy_authorize(session, approved, reference[:], zero_name[:], ticket, untouched[:])
+	_, refusal   = encode_policy_authorize(session, approved, reference[:], zero_name[:], ticket, untouched[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Key_Name_Malformed)
 	_, refusal = encode_policy_authorize(session, approved, reference[:], name[:], {hierarchy = .Owner}, untouched[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Zero_Ticket_Digest)
@@ -723,14 +740,14 @@ policy_authorize_command_layout_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, byte_order.read_u16_big_endian(out[:], 48), u16(0))
 	largest_reference: [POLICY_REFERENCE_LIMIT]u8
 	largest_reference[0] = 1
-	count, refusal = encode_policy_authorize(session, approved, largest_reference[:], name[:], ticket, out[:])
+	count, refusal       = encode_policy_authorize(session, approved, largest_reference[:], name[:], ticket, out[:])
 	testing.expect_value(t, refusal, Wire_Refusal.None)
 	testing.expect_value(t, count, 158)
 
 	// 64-byte SHA-512 verified ticket (swtpm format) encodes cleanly.
 	sha512_digest: [TICKET_DIGEST_LIMIT]u8
-	sha512_digest[0] = 0x51
-	sha512_digest[63] = 0x20
+	sha512_digest[0]    = 0x51
+	sha512_digest[63]   = 0x20
 	ticket_512, ok_512 := verified_ticket_make(.Owner, sha512_digest[:])
 	testing.expect(t, ok_512)
 	count, refusal = encode_policy_authorize(session, approved, reference[:], name[:], ticket_512, out[:])
@@ -742,13 +759,15 @@ policy_authorize_command_layout_and_refusals :: proc(t: ^testing.T) {
 
 @(test)
 hierarchy_change_auth_command_layout_and_refusals :: proc(t: ^testing.T) {
-	new_value := [3]u8{0x01, 0x02, 0x03}
-	current_value := [2]u8{0xC1, 0xC2}
+	new_value     := [3]u8 {0x01, 0x02, 0x03}
+	current_value := [2]u8 {0xC1, 0xC2}
 
 	untouched: [128]u8
+
 	for &item in untouched {
 		item = 0xEE
 	}
+
 	count, refusal := encode_hierarchy_change_auth(.Lockout, nil, new_value[:], untouched[:31])
 	testing.expect_value(t, refusal, Wire_Refusal.Buffer_Too_Small)
 	testing.expect_value(t, count, 0)
@@ -759,7 +778,7 @@ hierarchy_change_auth_command_layout_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal, Wire_Refusal.Zero_Authorization)
 	too_long: [AUTHORIZATION_LIMIT + 1]u8
 	too_long[0] = 1
-	_, refusal = encode_hierarchy_change_auth(.Owner, nil, too_long[:], untouched[:])
+	_, refusal  = encode_hierarchy_change_auth(.Owner, nil, too_long[:], untouched[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Authorization_Too_Large)
 	_, refusal = encode_hierarchy_change_auth(.Owner, too_long[:], new_value[:], untouched[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Authorization_Too_Large)
@@ -797,7 +816,7 @@ hierarchy_change_auth_command_layout_and_refusals :: proc(t: ^testing.T) {
 	count, refusal = encode_hierarchy_change_auth(.Endorsement, largest[:], largest[:], out[:])
 	testing.expect_value(t, refusal, Wire_Refusal.None)
 	testing.expect_value(t, count, 29 + 2 * AUTHORIZATION_LIMIT)
-	one := [1]u8{0x7F}
+	one := [1]u8 {0x7F}
 	count, refusal = encode_hierarchy_change_auth(.Platform, nil, one[:], out[:])
 	testing.expect_value(t, refusal, Wire_Refusal.None)
 	testing.expect_value(t, count, 30)
@@ -807,7 +826,7 @@ hierarchy_change_auth_command_layout_and_refusals :: proc(t: ^testing.T) {
 tpm_response_decoding_refuses_truncated_and_error_answers :: proc(t: ^testing.T) {
 	_, refusal := decode_tpm_response_header(nil)
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Truncated)
-	success := [10]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00}
+	success   := [10]u8 {0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00}
 	_, refusal = decode_tpm_response_header(success[:9])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Truncated)
 
@@ -825,13 +844,14 @@ tpm_response_decoding_refuses_truncated_and_error_answers :: proc(t: ^testing.T)
 		_, refusal = decode_tpm_response_header(answer[:])
 		testing.expect_value(t, refusal, Wire_Refusal.Response_Size_Mismatch)
 	}
+
 	longer: [11]u8
 	copy(longer[:], success[:])
 	_, refusal = decode_tpm_response_header(longer[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Size_Mismatch)
 
 	// A failure gives its code, and only in the form of a failure.
-	failure := [10]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x8E}
+	failure := [10]u8 {0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x8E}
 	header: Response_Header
 	header, refusal = decode_tpm_response_header(failure[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Error)
@@ -843,47 +863,47 @@ tpm_response_decoding_refuses_truncated_and_error_answers :: proc(t: ^testing.T)
 	code, refusal = decode_hierarchy_change_auth_response(failure[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Error)
 	testing.expect_value(t, code, u32(0x098E))
-	failure_with_sessions := failure
+	failure_with_sessions   := failure
 	failure_with_sessions[1] = 0x02
 	_, refusal = decode_tpm_response_header(failure_with_sessions[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Malformed)
-	failure_with_body := [14]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x09, 0x8E, 0, 0, 0, 0}
-	_, refusal = decode_tpm_response_header(failure_with_body[:])
+	failure_with_body := [14]u8 {0x80, 0x01, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x09, 0x8E, 0, 0, 0, 0}
+	_, refusal         = decode_tpm_response_header(failure_with_body[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Malformed)
 
 	// The answer of TPM2_PolicyAuthorize is the header alone.
-	success_with_sessions := success
+	success_with_sessions   := success
 	success_with_sessions[1] = 0x02
 	_, refusal = decode_policy_authorize_response(success_with_sessions[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Malformed)
-	success_with_body := [12]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
-	_, refusal = decode_policy_authorize_response(success_with_body[:])
+	success_with_body := [12]u8 {0x80, 0x01, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
+	_, refusal         = decode_policy_authorize_response(success_with_body[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Malformed)
 
 	// The answer of TPM2_HierarchyChangeAuth: no parameter, an empty nonce
 	// and an empty HMAC.
-	change_success := [19]u8{0x80, 0x02, 0x00, 0x00, 0x00, 0x13, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00}
-	_, refusal = decode_hierarchy_change_auth_response(change_success[:15])
+	change_success := [19]u8 {0x80, 0x02, 0x00, 0x00, 0x00, 0x13, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00}
+	_, refusal      = decode_hierarchy_change_auth_response(change_success[:15])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Size_Mismatch)
 	_, refusal = decode_hierarchy_change_auth_response(success[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Malformed)
-	with_parameters := change_success
+	with_parameters    := change_success
 	with_parameters[13] = 0x04
 	_, refusal = decode_hierarchy_change_auth_response(with_parameters[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Malformed)
-	with_nonce := change_success
+	with_nonce    := change_success
 	with_nonce[15] = 0x01
-	_, refusal = decode_hierarchy_change_auth_response(with_nonce[:])
+	_, refusal     = decode_hierarchy_change_auth_response(with_nonce[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Malformed)
-	with_hmac := change_success
+	with_hmac    := change_success
 	with_hmac[18] = 0x01
-	_, refusal = decode_hierarchy_change_auth_response(with_hmac[:])
+	_, refusal    = decode_hierarchy_change_auth_response(with_hmac[:])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Malformed)
 
 	// The accepted cases come last.
 	header, refusal = decode_tpm_response_header(success[:])
 	testing.expect_value(t, refusal, Wire_Refusal.None)
-	testing.expect_value(t, header, Response_Header{tag = .No_Sessions, size = 10, code = 0})
+	testing.expect_value(t, header, Response_Header {tag = .No_Sessions, size = 10, code = 0})
 	code, refusal = decode_policy_authorize_response(success[:])
 	testing.expect_value(t, refusal, Wire_Refusal.None)
 	code, refusal = decode_hierarchy_change_auth_response(change_success[:])

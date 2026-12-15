@@ -33,13 +33,13 @@ Window_Frame :: struct {
 // On a work area too small for two bounds, the bound of the left or of the
 // top wins: the start of the title stays in it.
 window_place_kept :: proc "contextless" (x, y: int, frame: Window_Frame, work: Box) -> (kept_x, kept_y: int) {
-	title_width := max(frame.outer_width - frame.border - frame.close_size, 0)
-	left_bound := work.x + TITLE_KEPT - title_width
-	right_bound := work.x + work.width - TITLE_KEPT
-	top_bound := work.y
+	title_width  := max(frame.outer_width - frame.border - frame.close_size, 0)
+	left_bound   := work.x + TITLE_KEPT - title_width
+	right_bound  := work.x + work.width - TITLE_KEPT
+	top_bound    := work.y
 	bottom_bound := work.y + work.height - TITLE_KEPT
-	kept_x = max(min(x, right_bound), left_bound)
-	kept_y = max(min(y, bottom_bound), top_bound)
+	kept_x        = max(min(x, right_bound), left_bound)
+	kept_y        = max(min(y, bottom_bound), top_bound)
 	return
 }
 
@@ -70,11 +70,11 @@ window_place_after_bar_move :: proc "contextless" (x, y: int, frame: Window_Fram
 // its top.
 new_window_place :: proc "contextless" (x, y: int, frame: Window_Frame, surface_height: int, work: Box) -> (placed_x, placed_y: int) {
 	work_right := work.x + work.width
-	placed_x = max(min(x, work_right - frame.outer_width), work.x)
+	placed_x    = max(min(x, work_right - frame.outer_width), work.x)
 	if frame.outer_width > work.width {
 		placed_x = work_right - frame.outer_width
 	}
 	outer_height := surface_height + frame.title_height + frame.border
-	placed_y = max(min(y, work.y + work.height - outer_height), work.y)
+	placed_y      = max(min(y, work.y + work.height - outer_height), work.y)
 	return window_place_kept(placed_x, placed_y, frame, work)
 }

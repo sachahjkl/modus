@@ -27,7 +27,7 @@ Console_Parts :: struct {
 	serial_terminal: bool, // The image holds serial_terminal.
 	grid_terminal:   bool, // The image holds grid_terminal.
 	dom_terminal:    bool, // The image holds dom_terminal.
-	screen:          bool, // The machine has a framebuffer at the start.
+	screen: bool, // The machine has a framebuffer at the start.
 }
 
 // console_renderer_choose gives the renderer of a boot image on a machine.
@@ -55,10 +55,10 @@ console_renderer_choose :: proc "contextless" (parts: Console_Parts) -> Console_
 
 // Why the root service refuses the start of a renderer of the terminal.
 Console_Renderer_Refusal :: enum u8 {
-	None                       = 0, // The renderer starts.
-	Desktop_Terminal           = 1, // The image runs the desktop: a terminal is a window, never a renderer with a device.
+	None = 0, // The renderer starts.
+	Desktop_Terminal = 1, // The image runs the desktop: a terminal is a window, never a renderer with a device.
 	Holder_Is_Not_The_Renderer = 2, // The holder of Terminal is not the module of the renderer: a plan cannot give COM2 or the framebuffer to another module.
-	Renderer_Running           = 3, // A renderer runs: one process at a time holds COM2, or the framebuffer and the input ring.
+	Renderer_Running = 3, // A renderer runs: one process at a time holds COM2, or the framebuffer and the input ring.
 }
 
 // console_renderer_module gives the module of a renderer that draws no
@@ -122,13 +122,13 @@ console_renderer_holders_set :: proc "contextless" (names: ^Holder_Names, render
 	switch renderer {
 	case .Desktop_Terminal:
 	case .Serial_Terminal:
-		names.defaults[.Display] = ""
+		names.defaults[.Display]  = ""
 		names.defaults[.Terminal] = SERIAL_TERMINAL_MODULE
 	case .Dom_Terminal:
-		names.defaults[.Display] = ""
+		names.defaults[.Display]  = ""
 		names.defaults[.Terminal] = DOM_TERMINAL_MODULE
 	case .Grid_Terminal:
-		names.defaults[.Display] = ""
+		names.defaults[.Display]  = ""
 		names.defaults[.Terminal] = GRID_TERMINAL_MODULE
 	}
 }

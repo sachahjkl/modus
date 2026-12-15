@@ -55,13 +55,13 @@ Scan_Wanted :: struct {
 
 // The account of one scan. The zero value is a scan with nothing wanted.
 Import_Scan :: struct {
-	entries:          [SCAN_ENTRY_CAPACITY]Scan_Entry,
-	entry_count:      int,
+	entries:     [SCAN_ENTRY_CAPACITY]Scan_Entry,
+	entry_count: int,
 	entries_left_out: bool, // The list gave more objects than SCAN_ENTRY_CAPACITY.
-	wanted:           [SCAN_WANTED_CAPACITY]Scan_Wanted,
-	wanted_count:     int,
-	bound_passed:     bool, // A hash was not noted: more than SCAN_WANTED_CAPACITY hashes, or a level past SCAN_DEPTH_LIMIT.
-	reads:            int, // The reads that ended: whole, or skipped.
+	wanted:       [SCAN_WANTED_CAPACITY]Scan_Wanted,
+	wanted_count: int,
+	bound_passed: bool, // A hash was not noted: more than SCAN_WANTED_CAPACITY hashes, or a level past SCAN_DEPTH_LIMIT.
+	reads:        int, // The reads that ended: whole, or skipped.
 }
 
 // What scan_want did with a hash.
@@ -80,11 +80,13 @@ scan_want :: proc "contextless" (scan: ^Import_Scan, hash: [HASH_SIZE]u8, import
 	if hash == {} {
 		return .Zero
 	}
+
 	for &item in scan.wanted[:scan.wanted_count] {
 		if item.hash == hash {
 			return .Present
 		}
 	}
+
 	if level > SCAN_DEPTH_LIMIT {
 		scan.bound_passed = true
 		return .Too_Deep
@@ -131,6 +133,7 @@ scan_missing :: proc "contextless" (scan: ^Import_Scan) -> int {
 			return index
 		}
 	}
+
 	return -1
 }
 
@@ -142,21 +145,25 @@ scan_next :: proc "contextless" (scan: ^Import_Scan) -> int {
 	if scan_missing(scan) < 0 || scan.reads >= SCAN_READ_LIMIT {
 		return -1
 	}
+
 	for &entry, index in scan.entries[:scan.entry_count] {
 		if !entry.read {
 			return index
 		}
 	}
+
 	for &entry, index in scan.entries[:scan.entry_count] {
 		if entry.kept || entry.skipped {
 			continue
 		}
+
 		for &item in scan.wanted[:scan.wanted_count] {
 			if !item.found && item.hash == entry.hash {
 				return index
 			}
 		}
 	}
+
 	return -1
 }
 
@@ -165,9 +172,10 @@ scan_next :: proc "contextless" (scan: ^Import_Scan) -> int {
 // the bytes for the first, and frees them for the second.
 scan_read_done :: proc "contextless" (scan: ^Import_Scan, index: int, hash: [HASH_SIZE]u8) -> int {
 	scan.reads += 1
-	entry := &scan.entries[index]
-	entry.read = true
-	entry.hash = hash
+	entry      := &scan.entries[index]
+	entry.read  = true
+	entry.hash  = hash
+
 	for &item, wanted_index in scan.wanted[:scan.wanted_count] {
 		if !item.found && item.hash == hash {
 			item.found = true
@@ -176,6 +184,7 @@ scan_read_done :: proc "contextless" (scan: ^Import_Scan, index: int, hash: [HAS
 			return wanted_index
 		}
 	}
+
 	return -1
 }
 
@@ -183,9 +192,9 @@ scan_read_done :: proc "contextless" (scan: ^Import_Scan, index: int, hash: [HAS
 // there any more, it has no byte, or it passes FILE_BYTES_LIMIT. It is not
 // read again.
 scan_skip :: proc "contextless" (scan: ^Import_Scan, index: int) {
-	scan.reads += 1
-	entry := &scan.entries[index]
-	entry.read = true
+	scan.reads   += 1
+	entry        := &scan.entries[index]
+	entry.read    = true
 	entry.skipped = true
-	entry.hash = {}
+	entry.hash    = {}
 }

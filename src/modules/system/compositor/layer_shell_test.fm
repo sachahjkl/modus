@@ -17,14 +17,14 @@ wmp :: #import "modus:contract/wm_protocol"
 
 @(private = "file")
 test_reset_compositor_layer_env :: proc() {
-	clients = {}
-	order = {}
-	order_count = 0
-	opened = {}
-	opened_count = 0
+	clients       = {}
+	order         = {}
+	order_count   = 0
+	opened        = {}
+	opened_count  = 0
 	desktop_width = 1280
-	desktop_height = 720
-	bar_layout = tiling_i3_tray_layout(bar_layout, desktop_width, desktop_height)
+	desktop_height    = 720
+	bar_layout        = tiling_i3_tray_layout(bar_layout, desktop_width, desktop_height)
 	tiling_session_i3 = true
 	tiling_shell_reset()
 	tiling_shell_init()
@@ -36,8 +36,8 @@ test_reset_compositor_layer_env :: proc() {
 @(private = "file")
 test_set_client_name :: proc(client: ^Client, name: string, from_disk := false, layer_allowed := false) {
 	client.given_name_length = copy(client.given_name[:], name)
-	client.from_disk = from_disk
-	client.layer_allowed = layer_allowed
+	client.from_disk         = from_disk
+	client.layer_allowed     = layer_allowed
 }
 
 @(test)
@@ -56,14 +56,14 @@ layer_unprivileged_app_refused :: proc(t: ^testing.T) {
 	test_set_client_name(&clients[5], "custom_bar", layer_allowed = true)
 
 	cfg := wmp.Layer_Config {
-		anchor         = {.Top, .Left, .Right},
-		level          = .Top,
+		anchor = {.Top, .Left, .Right},
+		level  = .Top,
 		exclusive_zone = 32,
 		height         = 32,
 	}
 	values, enc_ok := display.layer_config_to_values(cfg)
 	testing.expect(t, enc_ok, "Layer_Config must encode cleanly")
-	rec := ring.Record{kind = u32(display.Command.Layer_Configure), values = values}
+	rec := ring.Record {kind = u32(display.Command.Layer_Configure), values = values}
 
 	testing.expect(t, !layer_command(0, .Layer_Configure, rec), "ordinary app must be refused")
 	testing.expect_value(t, clients[0].commands_refused, u64(1))
@@ -86,13 +86,13 @@ layer_input_region_click_through_and_hit :: proc(t: ^testing.T) {
 
 	test_set_client_name(&clients[0], "notifications")
 	cfg := wmp.Layer_Config {
-		anchor           = {.Top, .Right},
-		level            = .Overlay,
+		anchor = {.Top, .Right},
+		level  = .Overlay,
 		kb_interactivity = .None,
-		width            = 300,
-		height           = 400,
-		margin_top       = 10,
-		margin_right     = 10,
+		width        = 300,
+		height       = 400,
+		margin_top   = 10,
+		margin_right = 10,
 	}
 	cfg_vals, cfg_ok := display.layer_config_to_values(cfg)
 	testing.expect(t, cfg_ok)
@@ -112,15 +112,17 @@ layer_input_region_click_through_and_hit :: proc(t: ^testing.T) {
 	part_count, parts_ok := display.layer_input_region_parts(region, &parts)
 	testing.expect(t, parts_ok)
 	testing.expect_value(t, part_count, 2)
-	for i in 0 ..< part_count {
+
+	for i in 0..<part_count {
 		testing.expect(t, layer_command(0, .Layer_Set_Input_Region, parts[i]))
 	}
+
 	testing.expect(t, layer_command(0, .Layer_Set_Mapped, {kind = u32(display.Command.Layer_Set_Mapped), values = {0 = 1}}))
 
 	// Solved rect: x = 1280 - 10 - 300 = 970, y = 10, w = 300, h = 400.
 	slot := layer_find_by_client(0)
 	testing.expect(t, slot >= 0)
-	testing.expect_value(t, layer_surfaces[slot].rect, wmp.Layer_Rect{x = 970, y = 10, width = 300, height = 400})
+	testing.expect_value(t, layer_surfaces[slot].rect, wmp.Layer_Rect {x = 970, y = 10, width = 300, height = 400})
 
 	// Hit inside toast 0 (local 20, 20 -> screen 990, 30) and toast 3 (local 20, 230 -> screen 990, 240).
 	hit_slot, hit := layer_hit_test_screen(990, 30)
@@ -150,13 +152,13 @@ layer_exclusive_zone_work_area_and_crash_reclamation :: proc(t: ^testing.T) {
 
 	// Baseline i3 work area: 1280 x (720 - 24) = 1280 x 696.
 	base_work := tiling_work_rect()
-	testing.expect_value(t, base_work, Tiling_Rect{0, 0, 1280, 696})
+	testing.expect_value(t, base_work, Tiling_Rect {0, 0, 1280, 696})
 
 	// Shell registers a 36 px top bar with exclusive_zone = 36.
 	test_set_client_name(&clients[0], "shell")
 	bar_cfg := wmp.Layer_Config {
-		anchor         = {.Top, .Left, .Right},
-		level          = .Top,
+		anchor = {.Top, .Left, .Right},
+		level  = .Top,
 		exclusive_zone = 36,
 		height         = 36,
 	}
@@ -166,12 +168,12 @@ layer_exclusive_zone_work_area_and_crash_reclamation :: proc(t: ^testing.T) {
 	testing.expect(t, layer_command(0, .Layer_Set_Mapped, {kind = u32(display.Command.Layer_Set_Mapped), values = {0 = 1}}))
 
 	shrunk_work := tiling_work_rect()
-	testing.expect_value(t, shrunk_work, Tiling_Rect{0, 36, 1280, 660})
+	testing.expect_value(t, shrunk_work, Tiling_Rect {0, 36, 1280, 660})
 
 	// Simulate shell crash/disconnect: work_area must immediately reclaim the 36 px!
 	layer_client_remove(0)
 	reclaimed_work := tiling_work_rect()
-	testing.expect_value(t, reclaimed_work, Tiling_Rect{0, 0, 1280, 696})
+	testing.expect_value(t, reclaimed_work, Tiling_Rect {0, 0, 1280, 696})
 }
 
 @(test)
@@ -184,11 +186,11 @@ layer_exclusive_keyboard_grab_and_crash_restoration :: proc(t: ^testing.T) {
 	// Powerbox opens an .Overlay surface with .Exclusive keyboard interactivity.
 	test_set_client_name(&clients[2], "powerbox")
 	cfg := wmp.Layer_Config {
-		anchor           = {},
-		level            = .Overlay,
+		anchor = {},
+		level  = .Overlay,
 		kb_interactivity = .Exclusive,
-		width            = 480,
-		height           = 320,
+		width  = 480,
+		height = 320,
 	}
 	vals, ok := display.layer_config_to_values(cfg)
 	testing.expect(t, ok)
@@ -219,7 +221,7 @@ layer_capture_overlay_exclusion_and_sharing_indicator :: proc(t: ^testing.T) {
 	testing.expect(t, !capture_session.capture_indicator_required(&capture_sessions))
 	records: [256]interface.Draw_Record
 	text_buf: [2048]u8
-	tbl := interface.Draw_Table{records = records[:], text = text_buf[:]}
+	tbl := interface.Draw_Table {records = records[:], text = text_buf[:]}
 	tiling_i3bar_draw(&tbl, 65_000)
 	testing.expect_value(t, tiling_bar_hits.sharing.width, 0)
 
@@ -230,7 +232,7 @@ layer_capture_overlay_exclusion_and_sharing_indicator :: proc(t: ^testing.T) {
 	testing.expect(t, capture_session.capture_approve(&capture_sessions, sid))
 	testing.expect(t, capture_session.capture_indicator_required(&capture_sessions), "Active session requires SHARING indicator")
 
-	tbl = interface.Draw_Table{records = records[:], text = text_buf[:]}
+	tbl = interface.Draw_Table {records = records[:], text = text_buf[:]}
 	tiling_i3bar_draw(&tbl, 65_000)
 	pill := tiling_bar_hits.sharing
 	testing.expect(t, pill.width > 0 && pill.height > 0 && pill.y >= 696, "SHARING · Stop pill must be drawn in bottom i3bar")
@@ -244,15 +246,15 @@ layer_capture_overlay_exclusion_and_sharing_indicator :: proc(t: ^testing.T) {
 
 @(test)
 layer_alpha_blit_preserves_transparent_pixels :: proc(t: ^testing.T) {
-	dst_pixels := [4]graphics.Color{0x00102030, 0x00102030, 0x00000000, 0x00FFFFFF}
-	src_pixels := [4]graphics.Color{
+	dst_pixels := [4]graphics.Color {0x00102030, 0x00102030, 0x00000000, 0x00FFFFFF}
+	src_pixels := [4]graphics.Color {
 		0x00FF0000, // alpha == 0: fully transparent -> keep dst (0x00102030)
 		0xFF112233, // alpha == 255: opaque -> overwrite with 0x00112233
 		0x80FFFFFF, // alpha == 128 over black -> ~0x00808080
 		0x80000000, // alpha == 128 over white -> ~0x007F7F7F
 	}
-	dst := graphics.Canvas{pixels = raw_data(dst_pixels[:]), width = 4, height = 1, stride = 4}
-	src := graphics.Canvas{pixels = raw_data(src_pixels[:]), width = 4, height = 1, stride = 4}
+	dst := graphics.Canvas {pixels = raw_data(dst_pixels[:]), width = 4, height = 1, stride = 4}
+	src := graphics.Canvas {pixels = raw_data(src_pixels[:]), width = 4, height = 1, stride = 4}
 	layer_blit_alpha(dst, src)
 
 	testing.expect_value(t, dst_pixels[0], graphics.Color(0x00102030))
@@ -264,9 +266,9 @@ layer_alpha_blit_preserves_transparent_pixels :: proc(t: ^testing.T) {
 @(test)
 screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
 	test_reset_compositor_layer_env()
-	powerbox_prompt = {}
-	plan_difference_dialog = {}
-	wide_grant_display = {}
+	powerbox_prompt         = {}
+	plan_difference_dialog  = {}
+	wide_grant_display      = {}
 	wide_grant_screen_waits = false
 
 	// Place pointer at (10, 10) to verify cursor compositing in full-desktop capture.
@@ -279,16 +281,18 @@ screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
 
 	// Backing desktop framebuffer filled with RGB(0x11, 0x22, 0x33), with a distinct last pixel.
 	fb_pixels: [64 * 36]graphics.Color
+
 	for &p in fb_pixels {
 		p = graphics.rgb(0x11, 0x22, 0x33)
 	}
+
 	fb_pixels[64 * 36 - 1] = graphics.rgb(0xAA, 0xBB, 0xCC)
 	old_frame := frame
 	defer frame = old_frame
-	frame = graphics.Canvas{pixels = raw_data(fb_pixels[:]), width = 64, height = 36, stride = 64}
+	frame = graphics.Canvas {pixels = raw_data(fb_pixels[:]), width = 64, height = 36, stride = 64}
 
 	// Request full-desktop screen capture via exported procedure.
-	proc_name := "linux"
+	proc_name    := "linux"
 	empty_target := ""
 	err: errors.Error_Record
 	outcome, sid := capture_request_export(&proc_name, &empty_target, &err)
@@ -305,7 +309,7 @@ screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
 
 	// Reading a frame while Pending_Consent must be refused.
 	chunk_buf: [49152]u8
-	out := system.Bytes_To_Append{bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
+	out := system.Bytes_To_Append {bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
 	read_outcome, _ := capture_read_frame_export(sid, 0, &out, &err)
 	testing.expect_value(t, read_outcome, call_outcome.Call_Outcome.Wrong_State)
 
@@ -324,10 +328,11 @@ screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
 	EXPECTED_HEADER :: "P6\n64 36\n255\n"
 	EXPECTED_BYTES :: len(EXPECTED_HEADER) + 64 * 36 * 3
 	full_ppm: [EXPECTED_BYTES]u8
-	total := 0
+	total  := 0
 	chunks := 0
+
 	for {
-		out = system.Bytes_To_Append{bytes = raw_data(chunk_buf[:1000]), capacity = 1000}
+		out    = system.Bytes_To_Append {bytes = raw_data(chunk_buf[:1000]), capacity = 1000}
 		ro, n := capture_read_frame_export(sid, i64(total), &out, &err)
 		testing.expect_value(t, ro, call_outcome.Call_Outcome.Succeeded)
 		if ro != .Succeeded || n <= 0 {
@@ -335,10 +340,11 @@ screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, int(out.count) == int(n))
 		testing.expect(t, total + int(n) <= EXPECTED_BYTES)
-		copy(full_ppm[total : total + int(n)], chunk_buf[:int(n)])
-		total += int(n)
+		copy(full_ppm[total:total + int(n)], chunk_buf[:int(n)])
+		total  += int(n)
 		chunks += 1
 	}
+
 	testing.expect(t, chunks > 1, "frame must stream across multiple chunks")
 	testing.expect_value(t, total, EXPECTED_BYTES)
 	testing.expect_value(t, string(full_ppm[:len(EXPECTED_HEADER)]), EXPECTED_HEADER)
@@ -349,7 +355,7 @@ screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
 	testing.expect_value(t, full_ppm[px0 + 2], u8(0x33))
 	// Cursor outline ('X' -> black) at (ptr_sx, ptr_sy) and interior ('.' -> white) at (ptr_sx + 2, ptr_sy + 4).
 	ptr_sx, ptr_sy := pointer_screen_place()
-	cur_outline := px0 + (ptr_sy * 64 + ptr_sx) * 3
+	cur_outline    := px0 + (ptr_sy * 64 + ptr_sx) * 3
 	testing.expect_value(t, full_ppm[cur_outline + 0], u8(0x00))
 	testing.expect_value(t, full_ppm[cur_outline + 1], u8(0x00))
 	testing.expect_value(t, full_ppm[cur_outline + 2], u8(0x00))
@@ -361,7 +367,7 @@ screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
 	testing.expect_value(t, full_ppm[EXPECTED_BYTES - 2], u8(0xBB))
 	testing.expect_value(t, full_ppm[EXPECTED_BYTES - 1], u8(0xCC))
 	// Reading at EOF returns 0 bytes.
-	out = system.Bytes_To_Append{bytes = raw_data(chunk_buf[:1000]), capacity = 1000}
+	out = system.Bytes_To_Append {bytes = raw_data(chunk_buf[:1000]), capacity = 1000}
 	eof_out, eof_n := capture_read_frame_export(sid, i64(EXPECTED_BYTES), &out, &err)
 	testing.expect_value(t, eof_out, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, eof_n, i64(0))
@@ -375,7 +381,7 @@ screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
 	testing.expect(t, !capture_session.capture_indicator_required(&capture_sessions))
 
 	// Subsequent frame reads must be refused.
-	out = system.Bytes_To_Append{bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
+	out = system.Bytes_To_Append {bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
 	read_outcome, _ = capture_read_frame_export(sid, 0, &out, &err)
 	testing.expect_value(t, read_outcome, call_outcome.Call_Outcome.Wrong_State)
 }
@@ -383,9 +389,9 @@ screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
 @(test)
 screen_capture_specific_window_unoccluded_private_canvas :: proc(t: ^testing.T) {
 	test_reset_compositor_layer_env()
-	powerbox_prompt = {}
-	plan_difference_dialog = {}
-	wide_grant_display = {}
+	powerbox_prompt         = {}
+	plan_difference_dialog  = {}
+	wide_grant_display      = {}
 	wide_grant_screen_waits = false
 
 	// Keep pointer outside the target window first to verify pure green unoccluded pixels.
@@ -398,30 +404,34 @@ screen_capture_specific_window_unoccluded_private_canvas :: proc(t: ^testing.T) 
 
 	// Composited desktop framebuffer is solid red (simulating an overlapping window).
 	fb_pixels: [64 * 36]graphics.Color
+
 	for &p in fb_pixels {
 		p = graphics.rgb(0xFF, 0x00, 0x00)
 	}
+
 	old_frame := frame
 	defer frame = old_frame
-	frame = graphics.Canvas{pixels = raw_data(fb_pixels[:]), width = 64, height = 36, stride = 64}
+	frame = graphics.Canvas {pixels = raw_data(fb_pixels[:]), width = 64, height = 36, stride = 64}
 
 	// Target window "console" has its own private backing canvas filled with solid green.
 	win_pixels: [32 * 18]graphics.Color
+
 	for &p in win_pixels {
 		p = graphics.rgb(0x00, 0xFF, 0x00)
 	}
+
 	test_set_client_name(&clients[0], "console")
-	clients[0].created = true
+	clients[0].created       = true
 	clients[0].window_serial = 101
-	clients[0].surface = graphics.Canvas{pixels = raw_data(win_pixels[:]), width = 32, height = 18, stride = 32}
+	clients[0].surface       = graphics.Canvas {pixels = raw_data(win_pixels[:]), width = 32, height = 18, stride = 32}
 
 	// Overlapping window "settings" on top.
 	test_set_client_name(&clients[1], "settings")
-	clients[1].created = true
+	clients[1].created       = true
 	clients[1].window_serial = 102
 
 	proc_name := "linux"
-	target := "console"
+	target    := "console"
 	err: errors.Error_Record
 	outcome, sid := capture_request_export(&proc_name, &target, &err)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
@@ -436,19 +446,22 @@ screen_capture_specific_window_unoccluded_private_canvas :: proc(t: ^testing.T) 
 	win_ppm: [WIN_BYTES]u8
 	chunk_buf: [500]u8
 	total := 0
+
 	for {
-		out := system.Bytes_To_Append{bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
+		out   := system.Bytes_To_Append {bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
 		ro, n := capture_read_frame_export(sid, i64(total), &out, &err)
 		testing.expect_value(t, ro, call_outcome.Call_Outcome.Succeeded)
 		if ro != .Succeeded || n <= 0 {
 			break
 		}
 		testing.expect(t, total + int(n) <= WIN_BYTES)
-		copy(win_ppm[total : total + int(n)], chunk_buf[:int(n)])
+		copy(win_ppm[total:total + int(n)], chunk_buf[:int(n)])
 		total += int(n)
 	}
+
 	testing.expect_value(t, total, WIN_BYTES)
 	testing.expect_value(t, string(win_ppm[:len(WIN_HEADER)]), WIN_HEADER)
+
 	for px := len(WIN_HEADER); px + 2 < WIN_BYTES; px += 3 {
 		testing.expect_value(t, win_ppm[px + 0], u8(0x00))
 		testing.expect_value(t, win_ppm[px + 1], u8(0xFF))
@@ -457,11 +470,11 @@ screen_capture_specific_window_unoccluded_private_canvas :: proc(t: ^testing.T) 
 
 	// Move pointer inside the window content area and verify cursor is composited at window-local physical coords.
 	_, _, cx, cy, _, _, _, _ := window_content_box(&clients[0])
-	pointer_x, pointer_y = cx + 4, cy + 4
-	win_ptr_x, win_ptr_y := pointer_screen_place()
-	rel_x := win_ptr_x - screen_pixel_of(cx)
-	rel_y := win_ptr_y - screen_pixel_of(cy)
-	out_cur := system.Bytes_To_Append{bytes = raw_data(win_ppm[:]), capacity = u64(len(win_ppm))}
+	pointer_x, pointer_y      = cx + 4, cy + 4
+	win_ptr_x, win_ptr_y     := pointer_screen_place()
+	rel_x         := win_ptr_x - screen_pixel_of(cx)
+	rel_y         := win_ptr_y - screen_pixel_of(cy)
+	out_cur       := system.Bytes_To_Append {bytes = raw_data(win_ppm[:]), capacity = u64(len(win_ppm))}
 	ro_cur, n_cur := capture_read_frame_export(sid, 0, &out_cur, &err)
 	testing.expect_value(t, ro_cur, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, int(n_cur), WIN_BYTES)

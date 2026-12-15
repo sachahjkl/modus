@@ -7,34 +7,36 @@ run_kino_test :: proc() -> int {
 	defer { archive, directory = nil, nil }
 	// A refused directory must never replace a previously accepted view.
 	file: [28]u8
-	copy(file[:4],"IWAD")
-	file[4],file[8] = 1,12
-	for size in 0 ..< len(file) {
-		testing.expect(&t,!open_archive(file[:size]))
+	copy(file[:4], "IWAD")
+	file[4], file[8] = 1, 12
+
+	for size in 0..<len(file) {
+		testing.expect(&t, !open_archive(file[:size]))
 	}
-	file[12],file[16] = 28,1
-	testing.expect(&t,!open_archive(file[:]))
-	file[12],file[16] = 0,0
-	copy(file[20:],"E1M1")
-	testing.expect(&t,open_archive(file[:]))
-	testing.expect(&t,!load_level(0))
-	testing.expect(&t,!open_archive(nil) && name_of(directory[8:]) == "E1M1")
+
+	file[12], file[16] = 28, 1
+	testing.expect(&t, !open_archive(file[:]))
+	file[12], file[16] = 0, 0
+	copy(file[20:], "E1M1")
+	testing.expect(&t, open_archive(file[:]))
+	testing.expect(&t, !load_level(0))
+	testing.expect(&t, !open_archive(nil) && name_of(directory[8:]) == "E1M1")
 
 	// At a quarter turn up, a point overhead is in the centre of the
 	// view. Moving the old horizon would leave it at zero depth.
-	eye = {pitch_turns = 0.25}
-	overhead := view_vertex({z = 64},basis())
-	testing.expect(&t,abs(overhead.z-64) < 0.001 && abs(overhead.y) < 0.001)
+	eye       = {pitch_turns = 0.25}
+	overhead := view_vertex({z = 64}, basis())
+	testing.expect(&t, abs(overhead.z - 64) < 0.001 && abs(overhead.y) < 0.001)
 	held = {.Forward}
 	move(32)
-	testing.expect(&t,abs(eye.z-32) < 0.001 && abs(eye.x) < 0.001)
+	testing.expect(&t, abs(eye.z - 32) < 0.001 && abs(eye.x) < 0.001)
 	eye = {yaw_turns = 0.25}
 	move(16)
-	testing.expect(&t,abs(eye.y-16) < 0.001 && abs(eye.x) < 0.001)
-	held = {.Right,.Rise}
+	testing.expect(&t, abs(eye.y - 16) < 0.001 && abs(eye.x) < 0.001)
+	held = {.Right, .Rise}
 	move(8)
-	testing.expect(&t,abs(eye.x-8) < 0.001 && abs(eye.z-8) < 0.001)
+	testing.expect(&t, abs(eye.x - 8) < 0.001 && abs(eye.z - 8) < 0.001)
 	held = {}
-	eye = {}
+	eye  = {}
 	return t.failed
 }

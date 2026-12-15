@@ -52,19 +52,24 @@ Flood_Fact :: struct {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	for line in u64(0) ..< FLOOD_LINES {
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	for line in u64(0)..<FLOOD_LINES {
 		system.log(.Info, "log_flood: line ", line)
 	}
+
 	long: [LONG_LINE_BYTES]u8
+
 	for &letter, index in long {
 		letter = 'a' + u8(index % 26)
 	}
+
 	system.log(.Info, string(long[:]))
-	system.log_fact(.Warning, Flood_Fact{number = FLOOD_LINES, mark = FLOOD_MARK})
+	system.log_fact(.Warning, Flood_Fact {number = FLOOD_LINES, mark = FLOOD_MARK})
 	system.log(.Info, "log_flood: the kernel refused ", intrinsics.atomic_load(&system.log_lines_refused), " lines")
-	for line in u64(0) ..< HELD_LINES {
+
+	for line in u64(0)..<HELD_LINES {
 		system.log(.Info, "log_flood: a held line ", line)
 	}
+
 	system.stop(.Done)
 }

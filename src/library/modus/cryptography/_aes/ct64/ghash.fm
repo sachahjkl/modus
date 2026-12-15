@@ -50,11 +50,11 @@ bmul64 :: proc "contextless" (x, y: u64) -> u64 {
 @(private = "file")
 rev64 :: proc "contextless" (x: u64) -> u64 {
 	x := x
-	x = ((x & 0x5555555555555555) << 1) | ((x >> 1) & 0x5555555555555555)
-	x = ((x & 0x3333333333333333) << 2) | ((x >> 2) & 0x3333333333333333)
-	x = ((x & 0x0F0F0F0F0F0F0F0F) << 4) | ((x >> 4) & 0x0F0F0F0F0F0F0F0F)
-	x = ((x & 0x00FF00FF00FF00FF) << 8) | ((x >> 8) & 0x00FF00FF00FF00FF)
-	x = ((x & 0x0000FFFF0000FFFF) << 16) | ((x >> 16) & 0x0000FFFF0000FFFF)
+	x  = ((x & 0x5555555555555555) << 1) | ((x >> 1) & 0x5555555555555555)
+	x  = ((x & 0x3333333333333333) << 2) | ((x >> 2) & 0x3333333333333333)
+	x  = ((x & 0x0F0F0F0F0F0F0F0F) << 4) | ((x >> 4) & 0x0F0F0F0F0F0F0F0F)
+	x  = ((x & 0x00FF00FF00FF00FF) << 8) | ((x >> 8) & 0x00FF00FF00FF00FF)
+	x  = ((x & 0x0000FFFF0000FFFF) << 16) | ((x >> 16) & 0x0000FFFF0000FFFF)
 	return (x << 32) | (x >> 32)
 }
 
@@ -68,15 +68,15 @@ ghash :: proc "contextless" (dst, key, data: []byte) {
 	ensure_contextless(len(key) == _aes.GHASH_BLOCK_SIZE)
 
 	buf := data
-	l := len(buf)
+	l   := len(buf)
 
-	y1 := endian.unchecked_get_u64be(dst[0:])
-	y0 := endian.unchecked_get_u64be(dst[8:])
-	h1 := endian.unchecked_get_u64be(key[0:])
-	h0 := endian.unchecked_get_u64be(key[8:])
+	y1  := endian.unchecked_get_u64be(dst[0:])
+	y0  := endian.unchecked_get_u64be(dst[8:])
+	h1  := endian.unchecked_get_u64be(key[0:])
+	h0  := endian.unchecked_get_u64be(key[8:])
 	h0r := rev64(h0)
 	h1r := rev64(h1)
-	h2 := h0 ~ h1
+	h2  := h0 ~ h1
 	h2r := h0r ~ h1r
 
 	for l > 0 {
@@ -84,32 +84,32 @@ ghash :: proc "contextless" (dst, key, data: []byte) {
 		if l >= _aes.GHASH_BLOCK_SIZE {
 			src = buf
 			buf = buf[_aes.GHASH_BLOCK_SIZE:]
-			l -= _aes.GHASH_BLOCK_SIZE
+			l  -= _aes.GHASH_BLOCK_SIZE
 		} else {
 			tmp: [_aes.GHASH_BLOCK_SIZE]byte
 			copy(tmp[:], buf)
 			src = tmp[:]
-			l = 0
+			l   = 0
 		}
 		y1 ~= endian.unchecked_get_u64be(src)
 		y0 ~= endian.unchecked_get_u64be(src[8:])
 
 		y0r := rev64(y0)
 		y1r := rev64(y1)
-		y2 := y0 ~ y1
+		y2  := y0 ~ y1
 		y2r := y0r ~ y1r
 
-		z0 := bmul64(y0, h0)
-		z1 := bmul64(y1, h1)
-		z2 := bmul64(y2, h2)
+		z0  := bmul64(y0, h0)
+		z1  := bmul64(y1, h1)
+		z2  := bmul64(y2, h2)
 		z0h := bmul64(y0r, h0r)
 		z1h := bmul64(y1r, h1r)
 		z2h := bmul64(y2r, h2r)
-		z2 ~= z0 ~ z1
+		z2  ~= z0 ~ z1
 		z2h ~= z0h ~ z1h
-		z0h = rev64(z0h) >> 1
-		z1h = rev64(z1h) >> 1
-		z2h = rev64(z2h) >> 1
+		z0h  = rev64(z0h) >> 1
+		z1h  = rev64(z1h) >> 1
+		z2h  = rev64(z2h) >> 1
 
 		v0 := z0
 		v1 := z0h ~ z2

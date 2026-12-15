@@ -50,17 +50,17 @@ Object_Kind :: enum u8 {
 
 // Why a modus_source resource or encode request is refused at the border.
 Refusal :: enum u8 {
-	None                  = 0,
-	Too_Small             = 1,
-	Bad_Header            = 2,
-	Bad_Reserved          = 3,
-	Zero_Hash             = 4,
-	Entry_Out_Of_Bounds   = 5,
-	Unknown_Object_Kind   = 6,
-	Unsorted_Entries      = 7,
-	Duplicate_Entry       = 8,
-	Bad_Object_Hash       = 9,
-	Buffer_Too_Small      = 10,
+	None         = 0,
+	Too_Small    = 1,
+	Bad_Header   = 2,
+	Bad_Reserved = 3,
+	Zero_Hash    = 4,
+	Entry_Out_Of_Bounds = 5,
+	Unknown_Object_Kind = 6,
+	Unsorted_Entries    = 7,
+	Duplicate_Entry     = 8,
+	Bad_Object_Hash     = 9,
+	Buffer_Too_Small    = 10,
 }
 
 // Decoded header of a modus_source resource.
@@ -87,15 +87,17 @@ Object_Entry :: struct {
 @(private)
 hash_is_zero :: proc "contextless" (h: blake3.Hash) -> bool {
 	acc := u8(0)
+
 	for b in h {
 		acc |= b
 	}
+
 	return acc == 0
 }
 
 @(private)
 hash_compare :: proc "contextless" (a, b: blake3.Hash) -> int {
-	for i in 0 ..< blake3.HASH_SIZE {
+	for i in 0..<blake3.HASH_SIZE {
 		if a[i] < b[i] {
 			return -1
 		}
@@ -103,13 +105,14 @@ hash_compare :: proc "contextless" (a, b: blake3.Hash) -> int {
 			return 1
 		}
 	}
+
 	return 0
 }
 
 @(private)
 object_key_compare :: proc "contextless" (a_kind: Object_Kind, a_hash: blake3.Hash, b_kind: Object_Kind, b_hash: blake3.Hash) -> int {
 	if a_kind != b_kind {
-		return a_kind < b_kind ? -1 : 1
+		return a_kind < b_kind ? - 1: 1
 	}
 	return hash_compare(a_hash, b_hash)
 }
@@ -137,19 +140,21 @@ range_fits :: proc "contextless" (offset, length: u32, min_offset, total: int) -
 // encoded_size computes the exact byte size required to encode realisations
 // and objects into a modus_source resource.
 encoded_size :: proc "contextless" (realisations: []Realisation_Entry, objects: []Object_Entry) -> (size: int, ok: bool) {
-	total := u64(HEADER_BYTES)
+	total   := u64(HEADER_BYTES)
 	r_bytes := u64(len(realisations)) * u64(REALISATION_ENTRY_BYTES)
 	o_bytes := u64(len(objects)) * u64(OBJECT_ENTRY_BYTES)
 	if len(realisations) > int(max(u32)) || len(objects) > int(max(u32)) {
 		return 0, false
 	}
 	total += r_bytes + o_bytes
+
 	for obj in objects {
 		if u64(len(obj.bytes)) > u64(max(u32)) - total {
 			return 0, false
 		}
 		total += u64(len(obj.bytes))
 	}
+
 	if total > u64(max(u32)) {
 		return 0, false
 	}
@@ -173,6 +178,7 @@ encode :: proc "contextless" (
 	if !size_ok || needed > len(destination) {
 		return 0, .Buffer_Too_Small
 	}
+
 	for r, idx in realisations {
 		if hash_is_zero(r.recipe_hash) || hash_is_zero(r.module_hash) {
 			return 0, .Zero_Hash
@@ -187,6 +193,7 @@ encode :: proc "contextless" (
 			}
 		}
 	}
+
 	for obj, idx in objects {
 		if _, kind_ok := enum_word.member_of_word(Object_Kind, u64(obj.kind)); !kind_ok {
 			return 0, .Unknown_Object_Kind
@@ -199,7 +206,7 @@ encode :: proc "contextless" (
 		}
 		if idx > 0 {
 			prev := objects[idx - 1]
-			cmp := object_key_compare(prev.kind, prev.hash, obj.kind, obj.hash)
+			cmp  := object_key_compare(prev.kind, prev.hash, obj.kind, obj.hash)
 			if cmp > 0 {
 				return 0, .Unsorted_Entries
 			}
@@ -209,13 +216,14 @@ encode :: proc "contextless" (
 		}
 	}
 
-	table1_off := HEADER_BYTES
-	table2_off := table1_off + len(realisations) * REALISATION_ENTRY_BYTES
+	table1_off  := HEADER_BYTES
+	table2_off  := table1_off + len(realisations) * REALISATION_ENTRY_BYTES
 	payload_off := table2_off + len(objects) * OBJECT_ENTRY_BYTES
 
 	for &b in destination[:payload_off] {
 		b = 0
 	}
+
 	if !format_header.header_write(destination, .Modus_Source) {
 		return 0, .Buffer_Too_Small
 	}
@@ -227,13 +235,14 @@ encode :: proc "contextless" (
 
 	for r, idx in realisations {
 		off := table1_off + idx * REALISATION_ENTRY_BYTES
-		rh := r.recipe_hash
-		mh := r.module_hash
+		rh  := r.recipe_hash
+		mh  := r.module_hash
 		copy(destination[off:off + 32], rh[:])
 		copy(destination[off + 32:off + 64], mh[:])
 	}
 
 	cursor := payload_off
+
 	for obj, idx in objects {
 		off := table2_off + idx * OBJECT_ENTRY_BYTES
 		destination[off] = u8(obj.kind)
@@ -245,6 +254,7 @@ encode :: proc "contextless" (
 		copy(destination[cursor:cursor + len(obj.bytes)], obj.bytes)
 		cursor += len(obj.bytes)
 	}
+
 	return cursor, .None
 }
 
@@ -265,7 +275,7 @@ validate :: proc "contextless" (bytes: []u8) -> (header: Header, refusal: Refusa
 		return {}, .Zero_Hash
 	}
 	header.realisation_count = byte_order.read_u32_little_endian(bytes, 48)
-	header.object_count = byte_order.read_u32_little_endian(bytes, 52)
+	header.object_count      = byte_order.read_u32_little_endian(bytes, 52)
 
 	r_bytes := u64(header.realisation_count) * u64(REALISATION_ENTRY_BYTES)
 	o_bytes := u64(header.object_count) * u64(OBJECT_ENTRY_BYTES)
@@ -279,7 +289,8 @@ validate :: proc "contextless" (bytes: []u8) -> (header: Header, refusal: Refusa
 	payload_off := int(table2_off + o_bytes)
 
 	prev_recipe: blake3.Hash
-	for idx in 0 ..< int(header.realisation_count) {
+
+	for idx in 0..<int(header.realisation_count) {
 		off := HEADER_BYTES + idx * REALISATION_ENTRY_BYTES
 		rh, mh: blake3.Hash
 		copy(rh[:], bytes[off:off + 32])
@@ -301,7 +312,8 @@ validate :: proc "contextless" (bytes: []u8) -> (header: Header, refusal: Refusa
 
 	prev_kind: Object_Kind
 	prev_hash: blake3.Hash
-	for idx in 0 ..< int(header.object_count) {
+
+	for idx in 0..<int(header.object_count) {
 		off := int(table2_off) + idx * OBJECT_ENTRY_BYTES
 		kind := enum_word.member_of_word(Object_Kind, u64(bytes[off])) or {
 			return {}, .Unknown_Object_Kind
@@ -335,6 +347,7 @@ validate :: proc "contextless" (bytes: []u8) -> (header: Header, refusal: Refusa
 		prev_kind = kind
 		prev_hash = h
 	}
+
 	return header, .None
 }
 
@@ -345,7 +358,7 @@ header_read :: proc "contextless" (bytes: []u8) -> (header: Header, ok: bool) {
 	}
 	copy(header.source_tree_root[:], bytes[16:48])
 	header.realisation_count = byte_order.read_u32_little_endian(bytes, 48)
-	header.object_count = byte_order.read_u32_little_endian(bytes, 52)
+	header.object_count      = byte_order.read_u32_little_endian(bytes, 52)
 	return header, true
 }
 
@@ -374,6 +387,7 @@ find_realisation :: proc "contextless" (bytes: []u8, recipe_hash: blake3.Hash) -
 	}
 	lo := 0
 	hi := int(hdr.realisation_count) - 1
+
 	for lo <= hi {
 		mid := lo + (hi - lo) / 2
 		entry := realisation_at(bytes, mid) or {
@@ -389,6 +403,7 @@ find_realisation :: proc "contextless" (bytes: []u8, recipe_hash: blake3.Hash) -
 			hi = mid - 1
 		}
 	}
+
 	return {}, false
 }
 
@@ -400,7 +415,7 @@ object_at :: proc "contextless" (bytes: []u8, index: int) -> (entry: Object_Entr
 		return {}, false
 	}
 	table2_off := HEADER_BYTES + int(hdr.realisation_count) * REALISATION_ENTRY_BYTES
-	off := table2_off + index * OBJECT_ENTRY_BYTES
+	off        := table2_off + index * OBJECT_ENTRY_BYTES
 	if off + OBJECT_ENTRY_BYTES > len(bytes) {
 		return {}, false
 	}
@@ -427,6 +442,7 @@ find_object :: proc "contextless" (bytes: []u8, kind: Object_Kind, hash: blake3.
 	}
 	lo := 0
 	hi := int(hdr.object_count) - 1
+
 	for lo <= hi {
 		mid := lo + (hi - lo) / 2
 		entry := object_at(bytes, mid) or {
@@ -442,6 +458,7 @@ find_object :: proc "contextless" (bytes: []u8, kind: Object_Kind, hash: blake3.
 			hi = mid - 1
 		}
 	}
+
 	return nil, false
 }
 

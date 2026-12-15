@@ -56,7 +56,7 @@ Shape :: struct {
 	branch_capacity: int, // The records of a branch.
 }
 
-TREE_SHAPE :: Shape{size_of(format.Entry_Name), size_of(format.Entry), format.LEAF_CAPACITY, format.BRANCH_CAPACITY} // The shape of the trees of the disk.
+TREE_SHAPE :: Shape {size_of(format.Entry_Name), size_of(format.Entry), format.LEAF_CAPACITY, format.BRANCH_CAPACITY} // The shape of the trees of the disk.
 KEY_SIZE_LIMIT :: size_of(format.Entry_Name) // The largest key of a shape: the walk keeps the last key in this many bytes.
 
 // What a read of a block gave.
@@ -113,8 +113,8 @@ POOL_CAPACITY :: 512
 // The nodes of one commit, for all the trees that it changes: about 2 MiB,
 // which the caller keeps.
 Pool :: struct {
-	slots:          [POOL_CAPACITY]Slot, // The nodes read or changed by the commit.
-	released:       [POOL_CAPACITY]Pointer, // Nodes of the disk that the trees stop naming.
+	slots:    [POOL_CAPACITY]Slot, // The nodes read or changed by the commit.
+	released: [POOL_CAPACITY]Pointer, // Nodes of the disk that the trees stop naming.
 	released_count: int, // The entries of `released` in use.
 	written:        int, // The nodes that finish wrote.
 	failure:        Failure, // The first failure of the commit.
@@ -130,10 +130,10 @@ Pool :: struct {
 // reference. So the form of the root does not say what it names: only
 // root_is_reference does, and this package alone sets it.
 Work :: struct {
-	pool:              ^Pool, // The slots of the commit.
-	source:            ^Source, // Where the nodes of the disk come from.
-	shape:             Shape, // The sizes of the records: TREE_SHAPE for the disk.
-	root:              Pointer, // The root of the tree: of the disk, or a reference to a dirty slot.
+	pool:   ^Pool, // The slots of the commit.
+	source: ^Source, // Where the nodes of the disk come from.
+	shape:  Shape, // The sizes of the records: TREE_SHAPE for the disk.
+	root:   Pointer, // The root of the tree: of the disk, or a reference to a dirty slot.
 	root_is_reference: bool, // The root is a reference that this package made. False: the root is a Pointer of the disk.
 }
 
@@ -144,10 +144,11 @@ pool_reset :: proc "contextless" (pool: ^Pool) {
 	for &slot in pool.slots {
 		slot.state = .Free
 	}
+
 	pool.released_count = 0
-	pool.written = 0
-	pool.failure = .None
-	pool.failed_block = 0
+	pool.written        = 0
+	pool.failure        = .None
+	pool.failed_block   = 0
 }
 
 // pool_trim frees the clean slots: no parent names one by its slot, so
@@ -170,7 +171,7 @@ failed :: proc "contextless" (work: ^Work) -> bool {
 // A later failure does not replace it.
 fail :: proc "contextless" (work: ^Work, failure: Failure, block: u64 = 0) {
 	if work.pool.failure == .None {
-		work.pool.failure = failure
+		work.pool.failure      = failure
 		work.pool.failed_block = block
 	}
 }
@@ -186,12 +187,12 @@ header :: #force_inline proc "contextless" (bytes: ^Block) -> ^format.Tree_Heade
 // record_size gives the bytes of a record of a node: the key and the value
 // for a leaf (level 0), the key and a Pointer for a branch.
 record_size :: #force_inline proc "contextless" (shape: Shape, level: u32) -> int {
-	return shape.key_size + (level == 0 ? shape.value_size : size_of(Pointer))
+	return shape.key_size + (level == 0 ?shape.value_size: size_of(Pointer))
 }
 
 // capacity_of gives the records that a node of a level holds.
 capacity_of :: #force_inline proc "contextless" (shape: Shape, level: u32) -> int {
-	return level == 0 ? shape.leaf_capacity : shape.branch_capacity
+	return level == 0 ?shape.leaf_capacity: shape.branch_capacity
 }
 
 // record_at gives the bytes of the record n of a node.
@@ -219,12 +220,13 @@ child_at :: #force_inline proc "contextless" (bytes: ^Block, shape: Shape, index
 
 // compare orders two keys byte by byte: -1, 0 or 1.
 compare :: proc "contextless" (a, b: []u8) -> int {
-	for index in 0 ..< min(len(a), len(b)) {
+	for index in 0..<min(len(a), len(b)) {
 		if a[index] != b[index] {
-			return a[index] < b[index] ? -1 : 1
+			return a[index] < b[index] ? - 1: 1
 		}
 	}
-	return len(a) < len(b) ? -1 : len(a) > len(b) ? 1 : 0
+
+	return len(a) < len(b) ? - 1: len(a) > len(b) ?1: 0
 }
 
 // copy_bytes copies bytes, the shorter of the two lengths.
@@ -246,7 +248,7 @@ node_valid :: proc "contextless" (bytes: ^Block, shape: Shape, encrypted := fals
 	// commit would take its check for the number of a slot, and read or
 	// write a node that this tree does not own.
 	if head.level > 0 {
-		for index in 0 ..< int(head.count) {
+		for index in 0..<int(head.count) {
 			if child_at(bytes, shape, index).block == 0 {
 				return false
 			}
@@ -260,12 +262,14 @@ node_valid :: proc "contextless" (bytes: ^Block, shape: Shape, encrypted := fals
 	// splits it, and the new separator at the record 1 is then smaller than
 	// the key of the record 0. So the order of a branch starts at the
 	// record 1; the order of a leaf at the record 0.
-	first := head.level == 0 ? 1 : 2
-	for index in first ..< int(head.count) {
+	first := head.level == 0 ?1: 2
+
+	for index in first..<int(head.count) {
 		if compare(key_at(bytes, shape, index - 1), key_at(bytes, shape, index)) >= 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -315,6 +319,7 @@ slot_take :: proc "contextless" (work: ^Work) -> int {
 			return index
 		}
 	}
+
 	fail(work, .Full)
 	return -1
 }
@@ -348,7 +353,7 @@ load :: proc "contextless" (work: ^Work, pointer: Pointer, level: int) -> int {
 		return -1
 	}
 	slot.original = pointer
-	slot.state = .Clean
+	slot.state    = .Clean
 	return index
 }
 
@@ -370,7 +375,7 @@ dirty :: proc "contextless" (work: ^Work, index: int) {
 		work.pool.released_count += 1
 	}
 	slot.original = {}
-	slot.state = .Dirty
+	slot.state    = .Dirty
 }
 
 // slot_new gives a new dirty node of a level, with no record.
@@ -379,13 +384,13 @@ slot_new :: proc "contextless" (work: ^Work, level: u32) -> int {
 	if index < 0 {
 		return -1
 	}
-	slot := &work.pool.slots[index]
-	slot.bytes = {}
+	slot         := &work.pool.slots[index]
+	slot.bytes    = {}
 	slot.original = {}
-	slot.state = .Dirty
-	head := header(&slot.bytes)
-	head.level = level
-	head.kind = u32(format.Block_Kind.Tree_Node)
+	slot.state    = .Dirty
+	head         := header(&slot.bytes)
+	head.level    = level
+	head.kind     = u32(format.Block_Kind.Tree_Node)
 	return index
 }
 
@@ -414,6 +419,7 @@ Path :: struct {
 // record whose key is at most the key, and the record 0 when none is.
 branch_position :: proc "contextless" (bytes: ^Block, shape: Shape, key: []u8) -> int {
 	low, high := 1, int(header(bytes).count) // The answer is in [low - 1, high - 1].
+
 	for low < high {
 		middle := (low + high) / 2
 		if compare(key_at(bytes, shape, middle), key) <= 0 {
@@ -422,6 +428,7 @@ branch_position :: proc "contextless" (bytes: ^Block, shape: Shape, key: []u8) -
 			high = middle
 		}
 	}
+
 	return low - 1
 }
 
@@ -429,6 +436,7 @@ branch_position :: proc "contextless" (bytes: ^Block, shape: Shape, key: []u8) -
 // the key, and if that key is the key.
 leaf_position :: proc "contextless" (bytes: ^Block, shape: Shape, key: []u8) -> (position: int, found: bool) {
 	low, high := 0, int(header(bytes).count)
+
 	for low < high {
 		middle := (low + high) / 2
 		if compare(key_at(bytes, shape, middle), key) < 0 {
@@ -437,6 +445,7 @@ leaf_position :: proc "contextless" (bytes: ^Block, shape: Shape, key: []u8) -> 
 			high = middle
 		}
 	}
+
 	return low, low < int(header(bytes).count) && compare(key_at(bytes, shape, low), key) == 0
 }
 
@@ -461,6 +470,7 @@ descend :: proc "contextless" (work: ^Work, key: []u8) -> (path: Path, ok: bool)
 		return path, false
 	}
 	index := load(work, work.root, -1)
+
 	for index >= 0 {
 		if path.depth >= DEPTH_LIMIT {
 			fail(work, .Damaged)
@@ -477,15 +487,16 @@ descend :: proc "contextless" (work: ^Work, key: []u8) -> (path: Path, ok: bool)
 		position := branch_position(bytes, work.shape, key)
 		path.positions[path.depth] = position
 		path.depth += 1
-		index = load(work, child_at(bytes, work.shape, position)^, int(level) - 1)
+		index       = load(work, child_at(bytes, work.shape, position)^, int(level) - 1)
 	}
+
 	return path, false
 }
 
 // path_dirty makes each node of a path dirty, the root first, and makes
 // each parent name its child by its slot.
 path_dirty :: proc "contextless" (work: ^Work, path: ^Path) {
-	for depth in 0 ..< path.depth {
+	for depth in 0..<path.depth {
 		dirty(work, path.slots[depth])
 		// A reference names a dirty slot only: after a failed dirty, the
 		// slot stays clean and no parent may name it.
@@ -526,7 +537,7 @@ first_from :: proc "contextless" (work: ^Work, key: []u8, after: bool, key_out: 
 	path := descend(work, key) or {
 		return false
 	}
-	leaf := bytes_of(work, path.slots[path.depth - 1])
+	leaf     := bytes_of(work, path.slots[path.depth - 1])
 	position := path.positions[path.depth - 1]
 	if after && path.found {
 		position += 1
@@ -536,20 +547,23 @@ first_from :: proc "contextless" (work: ^Work, key: []u8, after: bool, key_out: 
 		copy_bytes(value_out, value_at(leaf, work.shape, position))
 		return true
 	}
+
 	// The next leaf: up to the first branch with a child after the one
 	// taken, then down its leftmost children.
 	for depth := path.depth - 2; depth >= 0; depth -= 1 {
 		branch := bytes_of(work, path.slots[depth])
-		next := path.positions[depth] + 1
+		next   := path.positions[depth] + 1
 		if next >= int(header(branch).count) {
 			continue
 		}
 		level := int(header(branch).level)
 		index := load(work, child_at(branch, work.shape, next)^, level - 1)
+
 		for index >= 0 && header(bytes_of(work, index)).level != 0 {
 			node := bytes_of(work, index)
 			index = load(work, child_at(node, work.shape, 0)^, int(header(node).level) - 1)
 		}
+
 		if index < 0 {
 			return false
 		}
@@ -558,6 +572,7 @@ first_from :: proc "contextless" (work: ^Work, key: []u8, after: bool, key_out: 
 		copy_bytes(value_out, value_at(node, work.shape, 0))
 		return true
 	}
+
 	return false
 }
 
@@ -566,8 +581,8 @@ first_from :: proc "contextless" (work: ^Work, key: []u8, after: bool, key_out: 
 
 // record_insert puts a record at a place of a node that has room.
 record_insert :: proc "contextless" (bytes: ^Block, shape: Shape, position: int, key: []u8, payload: []u8) {
-	head := header(bytes)
-	size := record_size(shape, head.level)
+	head  := header(bytes)
+	size  := record_size(shape, head.level)
 	count := int(head.count)
 	start := HEADER_SIZE + position * size
 	copy(bytes[start + size:HEADER_SIZE + (count + 1) * size], bytes[start:HEADER_SIZE + count * size])
@@ -578,14 +593,16 @@ record_insert :: proc "contextless" (bytes: ^Block, shape: Shape, position: int,
 
 // record_remove removes the record at a place, and clears the last place.
 record_remove :: proc "contextless" (bytes: ^Block, shape: Shape, position: int) {
-	head := header(bytes)
-	size := record_size(shape, head.level)
+	head  := header(bytes)
+	size  := record_size(shape, head.level)
 	count := int(head.count)
 	start := HEADER_SIZE + position * size
 	copy(bytes[start:HEADER_SIZE + (count - 1) * size], bytes[start + size:HEADER_SIZE + count * size])
+
 	for &byte in bytes[HEADER_SIZE + (count - 1) * size:][:size] {
 		byte = 0
 	}
+
 	head.count -= 1
 }
 
@@ -596,16 +613,18 @@ records_move :: proc "contextless" (to: ^Block, at: int, from: ^Block, first: in
 	if count == 0 {
 		return
 	}
-	size := record_size(shape, header(to).level)
-	to_count := int(header(to).count)
+	size       := record_size(shape, header(to).level)
+	to_count   := int(header(to).count)
 	from_count := int(header(from).count)
 	copy(to[HEADER_SIZE + (at + count) * size:HEADER_SIZE + (to_count + count) * size], to[HEADER_SIZE + at * size:HEADER_SIZE + to_count * size])
 	copy(to[HEADER_SIZE + at * size:][:count * size], from[HEADER_SIZE + first * size:][:count * size])
 	header(to).count += u32(count)
 	copy(from[HEADER_SIZE + first * size:HEADER_SIZE + (from_count - count) * size], from[HEADER_SIZE + (first + count) * size:HEADER_SIZE + from_count * size])
+
 	for &byte in from[HEADER_SIZE + (from_count - count) * size:][:count * size] {
 		byte = 0
 	}
+
 	header(from).count -= u32(count)
 }
 
@@ -629,8 +648,8 @@ node_insert :: proc "contextless" (work: ^Work, path: ^Path, depth: int, positio
 		return
 	}
 	right_bytes := bytes_of(work, right)
-	count := int(header(bytes).count)
-	half := count / 2
+	count       := int(header(bytes).count)
+	half        := count / 2
 	records_move(right_bytes, 0, bytes, half, count - half, shape)
 	if position <= half {
 		record_insert(bytes, shape, position, key, payload)
@@ -639,7 +658,7 @@ node_insert :: proc "contextless" (work: ^Work, path: ^Path, depth: int, positio
 	}
 	separator: [KEY_SIZE_LIMIT]u8
 	copy(separator[:], key_at(right_bytes, shape, 0))
-	pointer := reference(right)
+	pointer       := reference(right)
 	pointer_bytes := ([^]u8)(&pointer)[:size_of(Pointer)]
 	if depth == 0 {
 		// A new root above the two halves.
@@ -648,7 +667,7 @@ node_insert :: proc "contextless" (work: ^Work, path: ^Path, depth: int, positio
 			return
 		}
 		root_bytes := bytes_of(work, root)
-		left := reference(index)
+		left       := reference(index)
 		record_insert(root_bytes, shape, 0, key_at(bytes, shape, 0), ([^]u8)(&left)[:size_of(Pointer)])
 		record_insert(root_bytes, shape, 1, separator[:shape.key_size], pointer_bytes)
 		work.root = reference(root)
@@ -686,7 +705,7 @@ put :: proc "contextless" (work: ^Work, key: []u8, value: []u8, replace: bool) -
 	if failed(work) {
 		return false
 	}
-	leaf := bytes_of(work, path.slots[path.depth - 1])
+	leaf     := bytes_of(work, path.slots[path.depth - 1])
 	position := path.positions[path.depth - 1]
 	if path.found {
 		copy_bytes(value_at(leaf, work.shape, position), value)
@@ -751,8 +770,8 @@ rebalance :: proc "contextless" (work: ^Work, path: ^Path, depth: int) {
 		return
 	}
 	parent_index := path.slots[depth - 1]
-	parent := bytes_of(work, parent_index)
-	position := path.positions[depth - 1]
+	parent       := bytes_of(work, parent_index)
+	position     := path.positions[depth - 1]
 	// The pair: the node and its right sibling, or its left sibling and the
 	// node when it is the last child.
 	left_position := position
@@ -768,23 +787,23 @@ rebalance :: proc "contextless" (work: ^Work, path: ^Path, depth: int) {
 		}
 		return
 	}
-	left := load(work, child_at(parent, shape, left_position)^, int(level))
+	left  := load(work, child_at(parent, shape, left_position)^, int(level))
 	right := load(work, child_at(parent, shape, left_position + 1)^, int(level))
 	if left < 0 || right < 0 {
 		return
 	}
 	dirty(work, left)
 	dirty(work, right)
-	child_at(parent, shape, left_position)^ = reference(left)
+	child_at(parent, shape, left_position)^     = reference(left)
 	child_at(parent, shape, left_position + 1)^ = reference(right)
-	left_bytes := bytes_of(work, left)
+	left_bytes  := bytes_of(work, left)
 	right_bytes := bytes_of(work, right)
 	// In a branch, the key of the record 0 of the right node becomes the
 	// key of the parent for it: the exact bound, before records move past it.
 	if level > 0 {
 		copy(key_at(right_bytes, shape, 0), key_at(parent, shape, left_position + 1))
 	}
-	left_count := int(header(left_bytes).count)
+	left_count  := int(header(left_bytes).count)
 	right_count := int(header(right_bytes).count)
 	if left_count + right_count <= capacity_of(shape, level) {
 		records_move(left_bytes, left_count, right_bytes, 0, right_count, shape)
@@ -829,7 +848,7 @@ finish :: proc "contextless" (work: ^Work, writer: ^Writer) -> Pointer {
 		}
 		bytes := bytes_of(work, index)
 		if header(bytes).level > 0 {
-			for child in 0 ..< int(header(bytes).count) {
+			for child in 0..<int(header(bytes).count) {
 				pointer := child_at(bytes, work.shape, child)
 				if is_reference(pointer^) {
 					child_index := slot_of_reference(work, pointer^)
@@ -882,15 +901,15 @@ Walk :: struct {
 	records:      u64, // The records of the leaves that it saw.
 	// The last key that the walk saw: the keys of the whole tree are in
 	// order, each one once, else the tree is damaged.
-	last_key:     [KEY_SIZE_LIMIT]u8,
-	has_last:     bool,
-	encrypted:    bool, // True for keyless walk of an encrypted store: keys are ciphertext.
+	last_key:  [KEY_SIZE_LIMIT]u8,
+	has_last:  bool,
+	encrypted: bool, // True for keyless walk of an encrypted store: keys are ciphertext.
 }
 
 // walk_tree walks the tree of a root: each node once, in the order of the
 // keys, with the two visits of the walk. An empty tree is no failure.
 walk_tree :: proc "contextless" (walk: ^Walk, root: Pointer) -> Failure {
-	walk.failure = .None
+	walk.failure  = .None
 	walk.has_last = false
 	if is_reference(root) {
 		// A root with no block and a check names no node: the commits refuse
@@ -932,8 +951,9 @@ walk_node :: proc "contextless" (walk: ^Walk, pointer: Pointer, depth: int, leve
 		return
 	}
 	walk.nodes += 1
-	head := header(bytes)
-	for index in 0 ..< int(head.count) {
+	head       := header(bytes)
+
+	for index in 0..<int(head.count) {
 		if head.level == 0 {
 			key := key_at(bytes, walk.shape, index)
 			if !walk.encrypted {

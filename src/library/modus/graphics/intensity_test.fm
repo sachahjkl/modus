@@ -13,7 +13,7 @@ intensity_steps_at_their_edges :: proc(t: ^testing.T) {
 		percent:  u64,
 		expected: Intensity,
 	}
-	cases := Case .[
+	cases := Case.[
 		{0, .Normal},
 		{1, .Normal},
 		{INTENSITY_HIGH_PERCENT - 1, .Normal},
@@ -26,6 +26,7 @@ intensity_steps_at_their_edges :: proc(t: ^testing.T) {
 		{101, .Very_High},
 		{max(u64), .Very_High},
 	]
+
 	for test_case in cases {
 		testing.expect(t, intensity_of(test_case.percent) == test_case.expected, "intensity step mismatch")
 	}
@@ -37,15 +38,17 @@ intensity_steps_at_their_edges :: proc(t: ^testing.T) {
 intensity_colors_are_their_tokens :: proc(t: ^testing.T) {
 	for of in Appearance {
 		tokens := color_tokens_of(of)
-		for concept in ([2]Color{tokens.process, tokens.memory}) {
-			normal := intensity_color(.Normal, concept, tokens)
-			high := intensity_color(.High, concept, tokens)
+
+		for concept in ([2]Color { tokens.process, tokens.memory }) {
+			normal    := intensity_color(.Normal, concept, tokens)
+			high      := intensity_color(.High, concept, tokens)
 			very_high := intensity_color(.Very_High, concept, tokens)
 			testing.expect_value(t, normal, concept)
 			testing.expect_value(t, high, tokens.warning)
 			testing.expect_value(t, very_high, tokens.near_limit)
 			testing.expect(t, normal != high && high != very_high && normal != very_high, "two intensity steps have one color")
 		}
+
 		// A measure near its limit is not a failure: two colors.
 		testing.expect(t, tokens.near_limit != tokens.failed)
 	}
@@ -57,7 +60,8 @@ intensity_colors_are_their_tokens :: proc(t: ^testing.T) {
 intensity_colors_keep_their_contrast :: proc(t: ^testing.T) {
 	for of in Appearance {
 		tokens := color_tokens_of(of)
-		for concept in ([2]Color{tokens.process, tokens.memory}) {
+
+		for concept in ([2]Color { tokens.process, tokens.memory }) {
 			for intensity in Intensity {
 				color := intensity_color(intensity, concept, tokens)
 				expect_contrast(t, of, "a gauge on the track", color, tokens.track, GRAPHIC_CONTRAST_LEAST)

@@ -24,11 +24,11 @@ configuration_check :: proc "contextless" (config: []u8) -> Probe_Refusal {
 	}
 	// Only a type 0 PCI header has the subsystem identity at 0x2c.
 	if byte_order.read_u16_little_endian(config, 0) != pci.VENDOR_INTEL ||
-	   byte_order.read_u16_little_endian(config, 2) != 0x095a ||
-	   config[9] != 0 || config[10] != 0x80 || config[11] != 2 ||
-	   config[14] & 0x7f != 0 ||
-	   byte_order.read_u16_little_endian(config, 0x2c) != pci.VENDOR_INTEL ||
-	   byte_order.read_u16_little_endian(config, 0x2e) != 0x5010 {
+	byte_order.read_u16_little_endian(config, 2) != 0x095a ||
+	config[9] != 0 || config[10] != 0x80 || config[11] != 2 ||
+	config[14] & 0x7f != 0 ||
+	byte_order.read_u16_little_endian(config, 0x2c) != pci.VENDOR_INTEL ||
+	byte_order.read_u16_little_endian(config, 0x2e) != 0x5010 {
 		return .Wrong_Device
 	}
 	return .None

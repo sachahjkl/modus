@@ -89,30 +89,30 @@ Context_Slot :: enum u8 {
 // The index of each part in the handles of the context.
 @(rodata)
 CONTEXT_SLOT_INDEX := [Context_Slot]int {
-	.Call_Ring       = GRANT_CALL_RING,
-	.Call_Region     = GRANT_CALL_REGION,
-	.Input_Ring      = GRANT_INPUT_RING,
-	.Input_Region    = GRANT_INPUT_REGION,
-	.Output_Ring     = GRANT_OUTPUT_RING,
-	.Output_Region   = GRANT_OUTPUT_REGION,
+	.Call_Ring = GRANT_CALL_RING,
+	.Call_Region = GRANT_CALL_REGION,
+	.Input_Ring = GRANT_INPUT_RING,
+	.Input_Region = GRANT_INPUT_REGION,
+	.Output_Ring = GRANT_OUTPUT_RING,
+	.Output_Region = GRANT_OUTPUT_REGION,
 	.Storage_Service = GRANT_STORAGE_SERVICE,
-	.Log             = GRANT_LOG,
+	.Log = GRANT_LOG,
 }
 
 // Why a context is no context of a builder.
 Context_Refusal :: enum u8 {
-	None          = 0,
-	Missing_Slot  = 1, // A part of the context holds no handle.
-	Extra_Slot    = 2, // A slot that is no part of the context holds a handle: a network, a root ring, a store of another kind.
-	Wrong_Seed    = 3, // The seed is not the recipe hash.
+	None         = 0,
+	Missing_Slot = 1, // A part of the context holds no handle.
+	Extra_Slot   = 2, // A slot that is no part of the context holds a handle: a network, a root ring, a store of another kind.
+	Wrong_Seed   = 3, // The seed is not the recipe hash.
 	Wrong_Strength = 4, // The strength of the seed is not None: the seed is public.
-	Extra_Value   = 5, // A value that the context of a builder does not hold is not 0.
+	Extra_Value    = 5, // A value that the context of a builder does not hold is not 0.
 }
 
 // seed_values gives the four values of the seed of a builder: the recipe
 // hash, in the order of its bytes.
 seed_values :: proc "contextless" (recipe_hash: blake3.Hash) -> (values: [op.CONTEXT_VALUE_SEED_COUNT]u64) {
-	return transmute([op.CONTEXT_VALUE_SEED_COUNT]u64)recipe_hash
+	return transmute([op.CONTEXT_VALUE_SEED_COUNT]u64) recipe_hash
 }
 
 // context_check checks the context that a starter gives a builder, before
@@ -122,10 +122,12 @@ seed_values :: proc "contextless" (recipe_hash: blake3.Hash) -> (values: [op.CON
 // nothing else. slot is the index of the slot or the value that is refused.
 context_check :: proc "contextless" (holds: [op.CONTEXT_HANDLES]bool, values: [op.CONTEXT_VALUES]u64, recipe_hash: blake3.Hash) -> (refusal: Context_Refusal, slot: int) {
 	expected: [op.CONTEXT_HANDLES]bool
+
 	for index in CONTEXT_SLOT_INDEX {
 		expected[index] = true
 	}
-	for index in 0 ..< op.CONTEXT_HANDLES {
+
+	for index in 0..<op.CONTEXT_HANDLES {
 		if expected[index] && !holds[index] {
 			return .Missing_Slot, index
 		}
@@ -133,16 +135,20 @@ context_check :: proc "contextless" (holds: [op.CONTEXT_HANDLES]bool, values: [o
 			return .Extra_Slot, index
 		}
 	}
+
 	seed := seed_values(recipe_hash)
-	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
+
+	for index in 0..<op.CONTEXT_VALUE_SEED_COUNT {
 		if values[op.CONTEXT_VALUE_SEED + index] != seed[index] {
 			return .Wrong_Seed, op.CONTEXT_VALUE_SEED + index
 		}
 	}
+
 	if values[op.CONTEXT_VALUE_SEED_STRENGTH] != u64(op.Seed_Strength.None) {
 		return .Wrong_Strength, op.CONTEXT_VALUE_SEED_STRENGTH
 	}
-	for index in 0 ..< op.CONTEXT_VALUES {
+
+	for index in 0..<op.CONTEXT_VALUES {
 		is_seed := index >= op.CONTEXT_VALUE_SEED && index < op.CONTEXT_VALUE_SEED + op.CONTEXT_VALUE_SEED_COUNT
 		if is_seed || index == op.CONTEXT_VALUE_SEED_STRENGTH || index == VALUE_STORAGE_FILE_SIZE || index == VALUE_SOURCE_SIZE {
 			continue
@@ -151,5 +157,6 @@ context_check :: proc "contextless" (holds: [op.CONTEXT_HANDLES]bool, values: [o
 			return .Extra_Value, index
 		}
 	}
+
 	return .None, 0
 }

@@ -29,31 +29,31 @@ Http_Version :: enum u8 {
 
 // Refusal codes for HTTP encoding, parsing, and framing.
 Http_Parse_Refusal :: enum u8 {
-	None                          = 0,
-	Incomplete                    = 1,
-	Invalid_Method                = 2,
-	Invalid_Target                = 3,
-	Invalid_Host                  = 4,
-	Header_Injection              = 5,
-	Invalid_Status_Line           = 6,
-	Unsupported_Version           = 7,
-	Invalid_Status_Code           = 8,
-	Malformed_Header              = 9,
-	Header_Too_Large              = 10,
-	Too_Many_Headers              = 11,
-	Smuggling_Cl_And_Te           = 12,
+	None       = 0,
+	Incomplete = 1,
+	Invalid_Method      = 2,
+	Invalid_Target      = 3,
+	Invalid_Host        = 4,
+	Header_Injection    = 5,
+	Invalid_Status_Line = 6,
+	Unsupported_Version = 7,
+	Invalid_Status_Code = 8,
+	Malformed_Header    = 9,
+	Header_Too_Large    = 10,
+	Too_Many_Headers    = 11,
+	Smuggling_Cl_And_Te = 12,
 	Conflicting_Content_Length    = 13,
 	Invalid_Content_Length        = 14,
 	Unsupported_Transfer_Encoding = 15,
-	Invalid_Chunk_Size            = 16,
-	Chunk_Incomplete              = 17,
-	Chunk_Missing_Crlf            = 18,
-	Body_Too_Large                = 19,
-	Buffer_Too_Small              = 20,
-	Forbidden_H2_Frame            = 21,
-	Malformed_Frame               = 22,
-	Invalid_Scheme                = 23,
-	Content_Length_Mismatch       = 24,
+	Invalid_Chunk_Size = 16,
+	Chunk_Incomplete   = 17,
+	Chunk_Missing_Crlf = 18,
+	Body_Too_Large     = 19,
+	Buffer_Too_Small   = 20,
+	Forbidden_H2_Frame = 21,
+	Malformed_Frame    = 22,
+	Invalid_Scheme     = 23,
+	Content_Length_Mismatch = 24,
 }
 
 // A borrowed header name/value pair for request encoding.
@@ -72,15 +72,15 @@ Http_Parsed_Header :: struct {
 
 // Parsed HTTP response head with smuggling-checked body framing metadata.
 Http_Response_Head :: struct {
-	version:            Http_Version,
-	status_code:        u16,
-	head_size:          int,
+	version:     Http_Version,
+	status_code: u16,
+	head_size:   int,
 	has_content_length: bool,
 	content_length:     u64,
 	is_chunked:         bool,
 	connection_close:   bool,
 	header_count:       int,
-	headers:            [MAX_HEADERS]Http_Parsed_Header,
+	headers: [MAX_HEADERS]Http_Parsed_Header,
 }
 
 // Strict wire-to-enum borders.
@@ -126,11 +126,13 @@ is_valid_header_name :: proc "contextless" (name: []u8) -> bool {
 	if len(name) == 0 || len(name) > MAX_HEADER_NAME_LEN {
 		return false
 	}
+
 	for b in name {
 		if !is_tchar(b) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -140,6 +142,7 @@ has_crlf_or_nul :: proc "contextless" (bytes: []u8) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -147,6 +150,7 @@ is_valid_header_value :: proc "contextless" (value: []u8) -> bool {
 	if len(value) > MAX_HEADER_VALUE_LEN {
 		return false
 	}
+
 	for b in value {
 		if b == '\r' || b == '\n' || b == 0 {
 			return false
@@ -156,6 +160,7 @@ is_valid_header_value :: proc "contextless" (value: []u8) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -163,6 +168,7 @@ is_valid_target :: proc "contextless" (target: []u8) -> (ok: bool, injection: bo
 	if len(target) == 0 {
 		return false, false
 	}
+
 	for b in target {
 		if b == '\r' || b == '\n' || b == 0 {
 			return false, true
@@ -171,6 +177,7 @@ is_valid_target :: proc "contextless" (target: []u8) -> (ok: bool, injection: bo
 			return false, false
 		}
 	}
+
 	if target[0] != '/' {
 		return false, false
 	}
@@ -181,6 +188,7 @@ is_valid_host :: proc "contextless" (host: []u8) -> (ok: bool, injection: bool) 
 	if len(host) == 0 || len(host) > 255 {
 		return false, false
 	}
+
 	for b in host {
 		if b == '\r' || b == '\n' || b == 0 {
 			return false, true
@@ -189,6 +197,7 @@ is_valid_host :: proc "contextless" (host: []u8) -> (ok: bool, injection: bool) 
 			return false, false
 		}
 	}
+
 	return true, false
 }
 
@@ -203,23 +212,29 @@ ascii_equal_ci :: proc "contextless" (a: []u8, b: string) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
+
 	for i := 0; i < len(a); i += 1 {
 		if ascii_lower(a[i]) != ascii_lower(b[i]) {
 			return false
 		}
 	}
+
 	return true
 }
 
 trim_ows :: proc "contextless" (s: []u8) -> []u8 {
 	start := 0
+
 	for start < len(s) && (s[start] == ' ' || s[start] == '\t') {
 		start += 1
 	}
+
 	end := len(s)
+
 	for end > start && (s[end - 1] == ' ' || s[end - 1] == '\t') {
 		end -= 1
 	}
+
 	return s[start:end]
 }
 
@@ -236,25 +251,26 @@ append_bytes :: proc "contextless" (out: []u8, pos: ^int, src: []u8) -> bool {
 
 @(private = "file")
 append_str :: proc "contextless" (out: []u8, pos: ^int, s: string) -> bool {
-	return append_bytes(out, pos, transmute([]u8)s)
+	return append_bytes(out, pos, transmute([]u8) s)
 }
 
 @(private = "file")
 append_u64_decimal :: proc "contextless" (out: []u8, pos: ^int, val: u64) -> bool {
 	digits: [20]u8
-	v := val
+	v     := val
 	count := 0
 	if v == 0 {
 		digits[0] = '0'
-		count = 1
+		count     = 1
 	} else {
 		for v > 0 {
 			digits[count] = u8('0' + (v % 10))
-			v /= 10
+			v     /= 10
 			count += 1
 		}
+
 		for i := 0; i < count / 2; i += 1 {
-			tmp := digits[i]
+			tmp      := digits[i]
 			digits[i] = digits[count - 1 - i]
 			digits[count - 1 - i] = tmp
 		}
@@ -267,7 +283,7 @@ encode_request :: proc "contextless" (method: Http_Method, host: string, target:
 	m := http_method_of_word(u8(method)) or {
 		return 0, .Invalid_Method
 	}
-	host_bytes := transmute([]u8)host
+	host_bytes        := transmute([]u8) host
 	host_ok, host_inj := is_valid_host(host_bytes)
 	if host_inj {
 		return 0, .Header_Injection
@@ -275,7 +291,7 @@ encode_request :: proc "contextless" (method: Http_Method, host: string, target:
 	if !host_ok {
 		return 0, .Invalid_Host
 	}
-	target_bytes := transmute([]u8)target
+	target_bytes := transmute([]u8) target
 	target_ok, target_inj := is_valid_target(target_bytes)
 	if target_inj {
 		return 0, .Header_Injection
@@ -294,9 +310,10 @@ encode_request :: proc "contextless" (method: Http_Method, host: string, target:
 	// Framing headers (Host, Content-Length, Transfer-Encoding) are owned solely by the encoder.
 	extra_has_cl := false
 	extra_has_te := false
+
 	for hdr in extra_headers {
-		nbytes := transmute([]u8)hdr.name
-		vbytes := transmute([]u8)hdr.value
+		nbytes := transmute([]u8) hdr.name
+		vbytes := transmute([]u8) hdr.value
 		if has_crlf_or_nul(nbytes) || has_crlf_or_nul(vbytes) {
 			return 0, .Header_Injection
 		}
@@ -313,6 +330,7 @@ encode_request :: proc "contextless" (method: Http_Method, host: string, target:
 			extra_has_te = true
 		}
 	}
+
 	if (extra_has_cl || len(body) > 0) && extra_has_te {
 		return 0, .Smuggling_Cl_And_Te
 	}
@@ -325,27 +343,27 @@ encode_request :: proc "contextless" (method: Http_Method, host: string, target:
 
 	pos := 0
 	if !append_str(out, &pos, http_method_name(m)) ||
-	   !append_str(out, &pos, " ") ||
-	   !append_bytes(out, &pos, target_bytes) ||
-	   !append_str(out, &pos, " HTTP/1.1\r\nHost: ") ||
-	   !append_bytes(out, &pos, host_bytes) ||
-	   !append_str(out, &pos, "\r\n") {
+	!append_str(out, &pos, " ") ||
+	!append_bytes(out, &pos, target_bytes) ||
+	!append_str(out, &pos, " HTTP/1.1\r\nHost: ") ||
+	!append_bytes(out, &pos, host_bytes) ||
+	!append_str(out, &pos, "\r\n") {
 		return 0, .Buffer_Too_Small
 	}
 
 	if len(body) > 0 {
 		if !append_str(out, &pos, "Content-Length: ") ||
-		   !append_u64_decimal(out, &pos, u64(len(body))) ||
-		   !append_str(out, &pos, "\r\n") {
+		!append_u64_decimal(out, &pos, u64(len(body))) ||
+		!append_str(out, &pos, "\r\n") {
 			return 0, .Buffer_Too_Small
 		}
 	}
 
 	for hdr in extra_headers {
 		if !append_str(out, &pos, hdr.name) ||
-		   !append_str(out, &pos, ": ") ||
-		   !append_str(out, &pos, hdr.value) ||
-		   !append_str(out, &pos, "\r\n") {
+		!append_str(out, &pos, ": ") ||
+		!append_str(out, &pos, hdr.value) ||
+		!append_str(out, &pos, "\r\n") {
 			return 0, .Buffer_Too_Small
 		}
 	}
@@ -362,6 +380,7 @@ parse_decimal_u64 :: proc "contextless" (bytes: []u8) -> (val: u64, ok: bool) {
 		return 0, false
 	}
 	acc: u64 = 0
+
 	for b in bytes {
 		if b < '0' || b > '9' {
 			return 0, false
@@ -372,6 +391,7 @@ parse_decimal_u64 :: proc "contextless" (bytes: []u8) -> (val: u64, ok: bool) {
 		}
 		acc = acc * 10 + d
 	}
+
 	return acc, true
 }
 
@@ -396,6 +416,7 @@ find_crlf :: proc "contextless" (data: []u8, start: int) -> (line_end: int, refu
 			return 0, .Header_Injection
 		}
 	}
+
 	return 0, .Incomplete
 }
 
@@ -450,7 +471,7 @@ parse_response_head :: proc "contextless" (raw: []u8, head_out: ^Http_Response_H
 	}
 	head_out.status_code = code
 
-	pos := line_end + 2
+	pos    := line_end + 2
 	has_te := false
 
 	for {
@@ -479,12 +500,14 @@ parse_response_head :: proc "contextless" (raw: []u8, head_out: ^Http_Response_H
 			return .Malformed_Header
 		}
 		colon := -1
+
 		for i := 0; i < len(line); i += 1 {
 			if line[i] == ':' {
 				colon = i
 				break
 			}
 		}
+
 		if colon <= 0 {
 			return .Malformed_Header
 		}
@@ -501,7 +524,7 @@ parse_response_head :: proc "contextless" (raw: []u8, head_out: ^Http_Response_H
 		copy(slot.name[:len(name)], name)
 		slot.name_len = u16(len(name))
 		copy(slot.value[:len(val)], val)
-		slot.value_len = u16(len(val))
+		slot.value_len         = u16(len(val))
 		head_out.header_count += 1
 
 		if ascii_equal_ci(name, "content-length") {
@@ -512,16 +535,19 @@ parse_response_head :: proc "contextless" (raw: []u8, head_out: ^Http_Response_H
 			if len(cl_scan) == 0 {
 				return .Invalid_Content_Length
 			}
+
 			for len(cl_scan) > 0 {
 				comma := -1
+
 				for j := 0; j < len(cl_scan); j += 1 {
 					if cl_scan[j] == ',' {
 						comma = j
 						break
 					}
 				}
+
 				part := cl_scan if comma < 0 else cl_scan[:comma]
-				part = trim_ows(part)
+				part  = trim_ows(part)
 				parsed_cl, cl_ok := parse_decimal_u64(part)
 				if !cl_ok || parsed_cl > MAX_BODY_SIZE {
 					return .Invalid_Content_Length
@@ -532,7 +558,7 @@ parse_response_head :: proc "contextless" (raw: []u8, head_out: ^Http_Response_H
 					}
 				} else {
 					head_out.has_content_length = true
-					head_out.content_length = parsed_cl
+					head_out.content_length     = parsed_cl
 				}
 				if comma < 0 {
 					break
@@ -584,12 +610,13 @@ response_header_get :: proc "contextless" (head: ^Http_Response_Head, name: stri
 			return h.value[:h.value_len], true
 		}
 	}
+
 	return nil, false
 }
 
 // decode_chunked_body decodes an HTTP/1.1 Transfer-Encoding: chunked body with strict hex and overflow guards.
 decode_chunked_body :: proc "contextless" (raw: []u8, out: []u8) -> (decoded_len: int, consumed_len: int, refusal: Http_Parse_Refusal) {
-	pos := 0
+	pos     := 0
 	out_pos := 0
 
 	for {
@@ -603,19 +630,22 @@ decode_chunked_body :: proc "contextless" (raw: []u8, out: []u8) -> (decoded_len
 			return 0, 0, line_ref
 		}
 		size_line := raw[pos:line_end]
-		semi := -1
+		semi      := -1
+
 		for i := 0; i < len(size_line); i += 1 {
 			if size_line[i] == ';' {
 				semi = i
 				break
 			}
 		}
+
 		hex_part := size_line if semi < 0 else size_line[:semi]
 		if len(hex_part) == 0 || len(hex_part) > 16 {
 			return 0, 0, .Invalid_Chunk_Size
 		}
 
 		chunk_size: u64 = 0
+
 		for b in hex_part {
 			digit: u64 = switch {
 			case b >= '0' && b <= '9':
@@ -632,6 +662,7 @@ decode_chunked_body :: proc "contextless" (raw: []u8, out: []u8) -> (decoded_len
 			}
 			chunk_size = (chunk_size << 4) | digit
 		}
+
 		if chunk_size > MAX_CHUNK_SIZE {
 			return 0, 0, .Invalid_Chunk_Size
 		}
@@ -667,7 +698,7 @@ decode_chunked_body :: proc "contextless" (raw: []u8, out: []u8) -> (decoded_len
 		}
 		copy(out[out_pos:out_pos + csize], raw[pos:pos + csize])
 		out_pos += csize
-		pos += csize
+		pos     += csize
 
 		if pos + 2 > len(raw) {
 			return 0, 0, .Chunk_Incomplete

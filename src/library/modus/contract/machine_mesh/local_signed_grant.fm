@@ -14,7 +14,7 @@
 
 // Local directory record of one named principal on this machine.
 Local_Principal_Entry :: struct {
-	slot:               u64,
+	slot: u64,
 	root_public_key:    Principal_Root_Public_Key,
 	signing_public_key: [PUBLIC_KEY_SIZE]u8,
 }
@@ -22,7 +22,7 @@ Local_Principal_Entry :: struct {
 // Closed refusal reasons specific to local cross-principal grant binding
 // before delegating to signed_grant_check.
 Local_Grant_Refusal :: enum u8 {
-	None               = 0,
+	None = 0,
 	Bad_Principal_Slot = 1, // Nil entry, principal 0, or zero public key.
 	Self_Grant_Refused = 2, // Grantor and grantee name the same principal.
 	Zero_Machine_Id    = 3, // Local machine identifier is all zero.
@@ -66,11 +66,11 @@ local_signed_grant_check :: proc "contextless" (
 	local_list: Signed_Machine_List
 	local_list.principal_root_public_key = grantor.root_public_key
 	local_list.sequence_number = 1
-	local_list.entry_count = 1
+	local_list.entry_count     = 1
 	local_list.entries[0] = {
 		machine_id         = local_machine_id,
 		signing_public_key = grantor.signing_public_key,
-		state              = .Active,
+		state = .Active,
 	}
 
 	check_status = signed_grant_check(

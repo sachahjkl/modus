@@ -35,7 +35,7 @@ the_time_of_a_line_of_each_script :: proc(t: ^testing.T) {
 	Line :: struct {
 		name, text: string,
 	}
-	lines := Line .[
+	lines := Line.[
 		{"arabic", "مرحبا بالعالم هذا نص عربي قصير للقياس"},
 		{"devanagari", "नमस्ते दुनिया यह हिन्दी का एक छोटा वाक्य है"},
 		{"bengali", "নমস্কার পৃথিবী এটি বাংলা ভাষার একটি ছোট বাক্য"},
@@ -47,13 +47,16 @@ the_time_of_a_line_of_each_script :: proc(t: ^testing.T) {
 		len(names), state.layout_entries_used, LAYOUT_CACHE_ENTRY_LIMIT, state.layout_indices_used, LAYOUT_CACHE_INDEX_LIMIT,
 	)
 	ROUNDS :: 200
+
 	for line in lines {
 		least := max(i64)
-		for _ in 0 ..< ROUNDS {
-			start := os.monotonic_nanoseconds()
-			_, _, _ = shape(&spacing, transmute([]u8)line.text, placed[:])
-			least = min(least, os.monotonic_nanoseconds() - start)
+
+		for _ in 0..<ROUNDS {
+			start  := os.monotonic_nanoseconds()
+			_, _, _ = shape(&spacing, transmute([]u8) line.text, placed[:])
+			least   = min(least, os.monotonic_nanoseconds() - start)
 		}
+
 		print_measure(
 			"text_rendering: the shaping of a line of {} ({} bytes), the least of {}: {} ns",
 			line.name, len(line.text), ROUNDS, least,

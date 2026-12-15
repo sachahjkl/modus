@@ -31,8 +31,8 @@ nfc_check_refuses_nfd_and_normalizes_latin :: proc(t: ^testing.T) {
 	testing.expect(t, !small_ok)
 
 	// Invalid UTF-8 refused.
-	bad_bytes := [2]u8{0xFF, 0xFE}
-	bad := string(bad_bytes[:])
+	bad_bytes := [2]u8 {0xFF, 0xFE}
+	bad       := string(bad_bytes[:])
 	testing.expect(t, !is_nfc_latin(bad))
 	_, bad_ok := normalize_nfc_latin(bad, buf[:])
 	testing.expect(t, !bad_ok)
@@ -41,7 +41,7 @@ nfc_check_refuses_nfd_and_normalizes_latin :: proc(t: ^testing.T) {
 @(test)
 grapheme_stepper_keeps_combining_marks_and_crlf_together :: proc(t: ^testing.T) {
 	// "e" + combining acute is 3 bytes (1 + 2), stepped as one grapheme cluster.
-	s := "e\u0301a\r\nb"
+	s  := "e\u0301a\r\nb"
 	p1 := grapheme_next(s, 0)
 	testing.expect_value(t, p1, 3)
 	p2 := grapheme_next(s, p1)
@@ -61,7 +61,7 @@ grapheme_stepper_keeps_combining_marks_and_crlf_together :: proc(t: ^testing.T) 
 
 @(test)
 line_break_wraps_on_spaces_hyphens_and_newlines :: proc(t: ^testing.T) {
-	s := "hello world\nnext-line here"
+	s      := "hello world\nnext-line here"
 	e1, k1 := line_break_next(s, 0, 8)
 	testing.expect_value(t, k1, Line_Break_Kind.Soft)
 	testing.expect_value(t, s[:e1], "hello ")
@@ -75,7 +75,7 @@ line_break_wraps_on_spaces_hyphens_and_newlines :: proc(t: ^testing.T) {
 	testing.expect_value(t, s[e2:e3], "next-")
 
 	// Forced break on long unbroken word.
-	word := "supercalifragilistic"
+	word   := "supercalifragilistic"
 	ef, kf := line_break_next(word, 0, 5)
 	testing.expect_value(t, kf, Line_Break_Kind.Forced)
 	testing.expect_value(t, word[:ef], "super")

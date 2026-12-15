@@ -32,7 +32,7 @@ Entry_Harness :: struct {
 entry_harness_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, out: []u8, user_data: rawptr) -> ([]u8, bool) {
 	harness := (^Entry_Harness)(user_data)
 	harness.builder_calls += 1
-	harness.saw_builder = sandbox.builder_hash
+	harness.saw_builder    = sandbox.builder_hash
 	if sandbox.input_count > 0 {
 		harness.saw_input = sandbox.inputs[0].hash
 	}
@@ -50,31 +50,31 @@ entry_harness_fetch :: proc "contextless" (
 	out_length: ^u64,
 	user_data: rawptr,
 ) -> (bool, pr.Recipe_Refusal) {
-	_ = state
-	_ = expected_kind
-	_ = policy
+	_        = state
+	_        = expected_kind
+	_        = policy
 	harness := (^Entry_Harness)(user_data)
 	harness.fetches += 1
 	if recipe_hash != harness.fetchable {
 		return false, .None
 	}
 	harness.fetch_hits += 1
-	out_realisation^ = {recipe_hash = recipe_hash, output_hash = harness.fetched_output, output_kind = .Tree}
-	out_length^ = harness.fetched_length
+	out_realisation^    = {recipe_hash = recipe_hash, output_hash = harness.fetched_output, output_kind = .Tree}
+	out_length^         = harness.fetched_length
 	return true, .None
 }
 
 @(private = "file")
 entry_test_hash :: proc(word: string) -> blake3.Hash {
-	return blake3.hash(transmute([]u8)word)
+	return blake3.hash(transmute([]u8) word)
 }
 
 // entry_module_tree gives the output of a module recipe: the tree of one
 // file named name.
 @(private = "file")
 entry_module_tree :: proc(harness: ^Entry_Harness, name: string, kind: tree_hash.Tree_Entry_Kind, file: blake3.Hash) -> blake3.Hash {
-	entry, _ := tree_hash.tree_entry_make(kind, name, file)
-	written, _ := tree_hash.tree_encode([]tree_hash.Tree_Entry{entry}, harness.payload[:])
+	entry, _   := tree_hash.tree_entry_make(kind, name, file)
+	written, _ := tree_hash.tree_encode([]tree_hash.Tree_Entry {entry}, harness.payload[:])
 	harness.payload_length = written
 	hash, _ := tree_hash.tree_hash(harness.payload[:written])
 	return hash
@@ -83,12 +83,12 @@ entry_module_tree :: proc(harness: ^Entry_Harness, name: string, kind: tree_hash
 @(private = "file")
 entry_spec :: proc(spec: ^pr.Recipe_Spec, builder: blake3.Hash, builder_entry: string, input_recipe: blake3.Hash, input_entry: string) {
 	names := spec.entry_names
-	spec^ = {}
+	spec^  = {}
 	spec.entry_names = names
 	_ = pr.recipe_builder_set(spec, builder, builder_entry)
-	spec.output_kind = .Tree
+	spec.output_kind  = .Tree
 	spec.inputs[0], _ = pr.recipe_entry_input_make(names, "compiler", input_recipe, input_entry)
-	spec.input_count = 1
+	spec.input_count  = 1
 }
 
 @(test)
@@ -107,7 +107,7 @@ an_output_entry_is_realised_before_the_builder_runs :: proc(t: ^testing.T) {
 	defer _rt.heap_free(module_spec)
 	module_spec^ = {builder_hash = pr.module_builder_hash(), output_kind = .Tree}
 	module_spec.inputs[0], _ = pr.recipe_input_make("module", .Tree, entry_test_hash("the folder of c_builder"))
-	module_spec.input_count = 1
+	module_spec.input_count  = 1
 	entry_module_tree(harness, "module", .Object, module_file)
 	module_built := build_recipe(state, module_spec, .Build_Only, {}, nil, entry_harness_invoke, nil, nil, harness)
 	testing.expect_value(t, module_built.refusal, pr.Recipe_Refusal.None)
@@ -118,7 +118,7 @@ an_output_entry_is_realised_before_the_builder_runs :: proc(t: ^testing.T) {
 	spec_names := (^pr.Entry_Name_Table)(_rt.heap_alloc(size_of(pr.Entry_Name_Table)))
 	defer _rt.heap_free(spec_names)
 	spec.entry_names = spec_names
-	calls_before := harness.builder_calls
+	calls_before    := harness.builder_calls
 	// An entry of a recipe that no store and no cache realises.
 	entry_spec(spec, module_recipe, "module", entry_test_hash("a recipe with no realisation"), "module")
 	result := build_recipe(state, spec, .Build_Only, {}, nil, entry_harness_invoke, nil, nil, harness)
@@ -134,7 +134,7 @@ an_output_entry_is_realised_before_the_builder_runs :: proc(t: ^testing.T) {
 	defer _rt.heap_free(folder_spec)
 	folder_spec^ = {builder_hash = pr.module_builder_hash(), output_kind = .Tree, source_date_unix = 1}
 	folder_spec.inputs[0], _ = pr.recipe_input_make("module", .Tree, entry_test_hash("another folder"))
-	folder_spec.input_count = 1
+	folder_spec.input_count  = 1
 	entry_module_tree(harness, "module", .Tree, entry_test_hash("a folder"))
 	folder_built := build_recipe(state, folder_spec, .Build_Only, {}, nil, entry_harness_invoke, nil, nil, harness)
 	testing.expect_value(t, folder_built.refusal, pr.Recipe_Refusal.None)
@@ -142,22 +142,22 @@ an_output_entry_is_realised_before_the_builder_runs :: proc(t: ^testing.T) {
 	testing.expect(t, folder == {} && folder_refusal == .Entry_Absent)
 	entry_spec(spec, folder_built.recipe_hash, "module", module_recipe, "module")
 	calls_before = harness.builder_calls
-	result = build_recipe(state, spec, .Build_Only, {}, nil, entry_harness_invoke, nil, nil, harness)
+	result       = build_recipe(state, spec, .Build_Only, {}, nil, entry_harness_invoke, nil, nil, harness)
 	testing.expect_value(t, result.refusal, pr.Recipe_Refusal.Entry_Absent)
 	testing.expect_value(t, harness.builder_calls, calls_before)
 
 	// The success, last: the builder runs with the object of each entry, and
 	// a realisation of a cache is fetched once, then held by the store.
-	cached_file := entry_test_hash("the module file of c_compiler")
-	cached_recipe := entry_test_hash("the recipe of c_compiler")
+	cached_file      := entry_test_hash("the module file of c_compiler")
+	cached_recipe    := entry_test_hash("the recipe of c_compiler")
 	harness.fetchable = cached_recipe
 	harness.fetched_output = entry_module_tree(harness, "module", .Object, cached_file)
 	harness.fetched_length = u64(harness.payload_length)
 	store_local_object(state, harness.fetched_output, .Tree, u64(harness.payload_length))
 	name := pr.blob_object_name(harness.fetched_output)
-	_ = pr.private_store_write(&state.store, pr.private_object_name_text(&name), harness.payload[:harness.payload_length])
-	state.remote_cache_fetch = entry_harness_fetch
-	state.remote_cache_user = harness
+	_     = pr.private_store_write(&state.store, pr.private_object_name_text(&name), harness.payload[:harness.payload_length])
+	state.remote_cache_fetch  = entry_harness_fetch
+	state.remote_cache_user   = harness
 	missing, missing_refusal := development_blob(state, cached_recipe, "module")
 	testing.expect(t, missing == {} && missing_refusal == .Input_Absent && harness.fetches == 0)
 	absent, absent_refusal := development_blob(state, module_recipe, "debug")
@@ -233,26 +233,26 @@ boot_image_realisations_skip_top_level_build_only_and_serve_output_entries :: pr
 	defer _rt.heap_free(cb_spec)
 	cb_spec^ = {builder_hash = pr.module_builder_hash(), output_kind = .Tree}
 	cb_spec.inputs[0], _ = pr.recipe_input_make("module", .Tree, entry_test_hash("boot c_builder folder"))
-	cb_spec.input_count = 1
-	cb_recipe, _ := pr.recipe_hash(cb_spec)
+	cb_spec.input_count  = 1
+	cb_recipe, _        := pr.recipe_hash(cb_spec)
 
 	cc_spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(cc_spec)
 	cc_spec^ = {builder_hash = pr.module_builder_hash(), output_kind = .Tree}
 	cc_spec.inputs[0], _ = pr.recipe_input_make("module", .Tree, entry_test_hash("boot c_compiler folder"))
-	cc_spec.input_count = 1
-	cc_recipe, _ := pr.recipe_hash(cc_spec)
+	cc_spec.input_count  = 1
+	cc_recipe, _        := pr.recipe_hash(cc_spec)
 
-	table := Boot_Image_Table{
+	table := Boot_Image_Table {
 		c_builder_recipe  = cb_recipe,
 		c_builder_module  = entry_test_hash("boot c_builder bytes"),
 		c_compiler_recipe = cc_recipe,
 		c_compiler_module = entry_test_hash("boot c_compiler bytes"),
 	}
 	state.boot_image_realise = boot_lookup
-	state.boot_image_user = &table
+	state.boot_image_user    = &table
 	state.remote_cache_fetch = entry_harness_fetch
-	state.remote_cache_user = harness
+	state.remote_cache_user  = harness
 
 	// 1. Top-level Build_Only on a module recipe must NOT use its Boot_Image realisation.
 	top_build_only := build_recipe(state, cb_spec, .Build_Only, {}, nil, nil, nil, nil, harness)
@@ -263,16 +263,17 @@ boot_image_realisations_skip_top_level_build_only_and_serve_output_entries :: pr
 	top_cache := build_recipe(state, cb_spec, .Cache_Only, {}, nil, nil, nil, nil, harness)
 	testing.expect_value(t, top_cache.outcome, pr.Recipe_Build_Outcome.From_Cache)
 	testing.expect_value(t, top_cache.refusal, pr.Recipe_Refusal.None)
-	testing.expect_value(t, top_cache.signer_public_key, [32]u8{})
+	testing.expect_value(t, top_cache.signer_public_key, [32]u8 {})
 	prov, has_prov := query_provenance(state, cb_recipe)
 	testing.expect(t, has_prov && prov.origin == .Boot_Image)
 
 	// Source imports can evict the output before its realisation.
-	for i in 0 ..< len(state.objects) {
+	for i in 0..<len(state.objects) {
 		hash := table.c_builder_module
 		hash[0], hash[1] = u8(i & 255), u8(i >> 8)
 		store_local_object(state, hash, .Blob, 1)
 	}
+
 	restored, refusal := development_blob(state, cb_recipe, "module")
 	testing.expect_value(t, refusal, pr.Recipe_Refusal.None)
 	testing.expect_value(t, restored, table.c_builder_module)
@@ -298,8 +299,8 @@ boot_image_realisations_skip_top_level_build_only_and_serve_output_entries :: pr
 @(test)
 installed_tree_requires_a_signed_record_and_recovers_offline :: proc(t: ^testing.T) {
 	Provider :: struct {
-		record: object_cache.Realisation_Record,
-		tree: []u8,
+		record:  object_cache.Realisation_Record,
+		tree:    []u8,
 		refusal: pr.Recipe_Refusal,
 		unsigned_calls: int,
 	}
@@ -307,6 +308,7 @@ installed_tree_requires_a_signed_record_and_recovers_offline :: proc(t: ^testing
 		provider := (^Provider)(user)
 		return provider.record, provider.tree, provider.refusal
 	}
+
 	unsigned :: proc "contextless" (recipe: blake3.Hash, user: rawptr) -> (blake3.Hash, bool) {
 		provider := (^Provider)(user)
 		provider.unsigned_calls += 1
@@ -320,21 +322,21 @@ installed_tree_requires_a_signed_record_and_recovers_offline :: proc(t: ^testing
 	state_init(state, pr.memory_private_store_port(store))
 	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(spec)
-	spec^ = {builder_hash = pr.module_builder_hash(), output_kind = .Tree}
+	spec^      = {builder_hash = pr.module_builder_hash(), output_kind = .Tree}
 	recipe, _ := pr.recipe_hash(spec)
 	harness: Entry_Harness
-	file := entry_test_hash("installed file")
+	file   := entry_test_hash("installed file")
 	output := entry_module_tree(&harness, "tool", .Object, file)
-	tree := harness.payload[:harness.payload_length]
-	record := object_cache.Realisation_Record{recipe_hash = recipe, output_kind = .Tree, output_hash = output}
+	tree   := harness.payload[:harness.payload_length]
+	record := object_cache.Realisation_Record {recipe_hash = recipe, output_kind = .Tree, output_hash = output}
 	record.signer_public_key[0] = 1
-	record.signature[0] = 2
+	record.signature[0]         = 2
 	provider: Provider
-	state.installed_realise = installed
+	state.installed_realise  = installed
 	state.boot_image_realise = unsigned
-	state.boot_image_user = &provider
+	state.boot_image_user    = &provider
 	state.remote_cache_fetch = entry_harness_fetch
-	state.remote_cache_user = &harness
+	state.remote_cache_user  = &harness
 
 	refused :: proc(t: ^testing.T, state: ^Recipes_State, spec: ^pr.Recipe_Spec, harness: ^Entry_Harness, expected: pr.Recipe_Refusal) {
 		result := build_recipe(state, spec, .Prefer_Cache, {}, nil, entry_harness_invoke, nil, nil, harness)
@@ -348,8 +350,8 @@ installed_tree_requires_a_signed_record_and_recovers_offline :: proc(t: ^testing
 	testing.expect_value(t, denied, pr.Recipe_Refusal.Bad_Signature)
 	testing.expect_value(t, provider.unsigned_calls, 0)
 	provider.refusal = .None
-	provider.record = record
-	provider.tree = tree
+	provider.record  = record
+	provider.tree    = tree
 	provider.record.recipe_hash = file
 	refused(t, state, spec, &harness, .Hash_Mismatch)
 	provider.record = record
@@ -365,14 +367,15 @@ installed_tree_requires_a_signed_record_and_recovers_offline :: proc(t: ^testing
 	provider.record.signature = {}
 	refused(t, state, spec, &harness, .Bad_Signature)
 	provider.record = record
-	provider.tree = tree[:1]
+	provider.tree   = tree[:1]
 	refused(t, state, spec, &harness, .Malformed_Output)
 	testing.expect(t, find_local_object(state, output) == nil)
 
 	provider.tree = tree
-	name := pr.blob_object_name(output)
-	path := pr.private_object_name_text(&name)
-	for pass in 0 ..< 4 {
+	name         := pr.blob_object_name(output)
+	path         := pr.private_object_name_text(&name)
+
+	for pass in 0..<4 {
 		hit := build_recipe(state, spec, .Cache_Only, {}, nil, entry_harness_invoke, nil, nil, &harness)
 		testing.expect_value(t, hit.outcome, pr.Recipe_Build_Outcome.From_Cache)
 		testing.expect_value(t, hit.output_hash, output)
@@ -389,14 +392,15 @@ installed_tree_requires_a_signed_record_and_recovers_offline :: proc(t: ^testing
 			obj.active = false
 		}
 	}
+
 	object, entry_refusal := development_blob(state, recipe, "tool")
 	testing.expect_value(t, entry_refusal, pr.Recipe_Refusal.None)
 	testing.expect_value(t, object, file)
 	testing.expect_value(t, provider.unsigned_calls, 0)
 	state_init(state, pr.memory_private_store_port(store))
-	state.installed_realise = installed
+	state.installed_realise  = installed
 	state.boot_image_realise = unsigned
-	state.boot_image_user = &provider
+	state.boot_image_user    = &provider
 	provider.tree = nil
 	fallback, fallback_refusal := development_blob(state, recipe, "module")
 	testing.expect_value(t, fallback_refusal, pr.Recipe_Refusal.None)

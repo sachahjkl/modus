@@ -28,17 +28,19 @@ ergonomics_failure_text :: proc() -> string {
 @(private = "file")
 ergonomics_reset_state :: proc() {
 	command_count = 0
-	names_count = 0
-	loaded_count = 0
+	names_count   = 0
+	loaded_count  = 0
 	next_module_handle_id = 1
-	line_binding_target = ""
-	line_loaded_handle = 0
+	line_binding_target   = ""
+	line_loaded_handle    = 0
+
 	for &variable in variables {
 		variable = {}
 	}
+
 	scratch_count = 0
-	table_used = 0
-	failed = false
+	table_used    = 0
+	failed        = false
 	failure_reset()
 	// Register the commands tested without requiring live kernel handles.
 	command("help", {.None}, .Table, "the commands, the help on one name, or the commands of a module handle", help, optional_last = true)
@@ -66,8 +68,8 @@ ergonomics_reset_state :: proc() {
 @(private = "file")
 ergonomics_clear_line :: proc() {
 	scratch_count = 0
-	table_used = 0
-	failed = false
+	table_used    = 0
+	failed        = false
 	failure_reset()
 }
 
@@ -86,8 +88,8 @@ help_accepts_zero_or_one_text_argument_and_refuses_bad_calls :: proc(t: ^testing
 
 	// 1 Text argument: delegates to describe for Lex words and commands.
 	ergonomics_clear_line()
-	let_args := [1]Value{{kind = .Text, text = "let"}}
-	let_val := call_run("help", let_args[:])
+	let_args := [1]Value {{kind = .Text, text = "let"}}
+	let_val  := call_run("help", let_args[:])
 	testing.expect(t, !failed, "help(\"let\") must succeed")
 	testing.expect_value(t, let_val.kind, Kind.Text)
 	testing.expect(t, strings.contains(let_val.text, "let binds names for one expression"))
@@ -98,31 +100,32 @@ help_accepts_zero_or_one_text_argument_and_refuses_bad_calls :: proc(t: ^testing
 		"lexicons.install", "allow", "revoke",
 		"plans.difference", "plans.apply", "plans.rollback",
 	]
+
 	for topic in topics {
 		ergonomics_clear_line()
-		args := [1]Value{{kind = .Text, text = topic}}
-		val := call_run("help", args[:])
+		args := [1]Value {{kind = .Text, text = topic}}
+		val  := call_run("help", args[:])
 		testing.expect(t, !failed && val.kind == .Text && len(val.text) > 0, "help(topic) must return help text")
 		testing.expect(t, !strings.contains(val.text, ", result)"), "help(topic) must not list output buffer result as a console argument")
 	}
 
 	// Unknown topic fails with nearest-name suggestion.
 	ergonomics_clear_line()
-	typo_args := [1]Value{{kind = .Text, text = "lte"}}
+	typo_args := [1]Value {{kind = .Text, text = "lte"}}
 	_ = call_run("help", typo_args[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "did you mean let"))
 
 	// Non-Text argument is refused.
 	ergonomics_clear_line()
-	int_args := [1]Value{{kind = .Integer, integer = 7}}
-	_ = call_run("help", int_args[:])
+	int_args := [1]Value {{kind = .Integer, integer = 7}}
+	_         = call_run("help", int_args[:])
 	testing.expect(t, failed)
 
 	// More than 1 argument is refused cleanly.
 	ergonomics_clear_line()
-	two_args := [2]Value{{kind = .Text, text = "let"}, {kind = .Text, text = "start"}}
-	_ = call_run("help", two_args[:])
+	two_args := [2]Value {{kind = .Text, text = "let"}, {kind = .Text, text = "start"}}
+	_         = call_run("help", two_args[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "0 or 1 arguments, not 2"))
 }
@@ -134,28 +137,28 @@ unified_start_refuses_bad_second_argument_and_bad_disk_inputs :: proc(t: ^testin
 	ergonomics_reset_state()
 
 	// Wrong 2nd argument kind (neither Table nor Text) is refused cleanly.
-	bad_kind := [2]Value{{kind = .Text, text = "notes"}, {kind = .Integer, integer = 42}}
-	_ = call_run("start", bad_kind[:])
+	bad_kind := [2]Value {{kind = .Text, text = "notes"}, {kind = .Integer, integer = 42}}
+	_         = call_run("start", bad_kind[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "wiring Table or a hash Text"))
 
 	// 2nd argument Text with non-64-hex hash is refused before sending to root.
 	ergonomics_clear_line()
-	bad_hash := [2]Value{{kind = .Text, text = "db_browser"}, {kind = .Text, text = "not-a-hash"}}
-	_ = call_run("start", bad_hash[:])
+	bad_hash := [2]Value {{kind = .Text, text = "db_browser"}, {kind = .Text, text = "not-a-hash"}}
+	_         = call_run("start", bad_hash[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "64 hexadecimal digits"))
 
 	// 2nd argument Text with reserved disk store name is refused.
 	ergonomics_clear_line()
-	bad_name := [2]Value{{kind = .Text, text = "module_files"}, {kind = .Text, text = ""}}
-	_ = call_run("start", bad_name[:])
+	bad_name := [2]Value {{kind = .Text, text = "module_files"}, {kind = .Text, text = ""}}
+	_         = call_run("start", bad_name[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "module_files"))
 
 	// 3 arguments are refused cleanly.
 	ergonomics_clear_line()
-	three_args := [3]Value{{kind = .Text, text = "notes"}, {kind = .Text, text = ""}, {kind = .Text, text = ""}}
+	three_args := [3]Value {{kind = .Text, text = "notes"}, {kind = .Text, text = ""}, {kind = .Text, text = ""}}
 	_ = call_run("start", three_args[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "1 or 2 arguments, not 3"))
@@ -182,21 +185,21 @@ lexicons_install_validates_nickname_and_build_mode :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 
 	// Empty lexicon name is refused before touching any service.
-	empty_args := [1]Value{{kind = .Text, text = ""}}
+	empty_args := [1]Value {{kind = .Text, text = ""}}
 	_ = call_run("lexicons.install", empty_args[:])
 	testing.expect(t, failed)
 
 	// Unknown build mode is refused cleanly.
 	ergonomics_clear_line()
-	bad_mode := [2]Value{{kind = .Text, text = "db_browser"}, {kind = .Text, text = "fast_magic"}}
-	_ = call_run("lexicons.install", bad_mode[:])
+	bad_mode := [2]Value {{kind = .Text, text = "db_browser"}, {kind = .Text, text = "fast_magic"}}
+	_         = call_run("lexicons.install", bad_mode[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "unknown build mode"))
 
 	// Non-Text mode argument is refused by type check.
 	ergonomics_clear_line()
-	bad_type := [2]Value{{kind = .Text, text = "db_browser"}, {kind = .Integer, integer = 1}}
-	_ = call_run("lexicons.install", bad_type[:])
+	bad_type := [2]Value {{kind = .Text, text = "db_browser"}, {kind = .Integer, integer = 1}}
+	_         = call_run("lexicons.install", bad_type[:])
 	testing.expect(t, failed)
 
 	// 0 arguments and 3 arguments are refused cleanly.
@@ -204,8 +207,8 @@ lexicons_install_validates_nickname_and_build_mode :: proc(t: ^testing.T) {
 	_ = call_run("lexicons.install", nil)
 	testing.expect(t, failed)
 	ergonomics_clear_line()
-	three := [3]Value{{kind = .Text, text = "a"}, {kind = .Text, text = "verify"}, {kind = .Text, text = "extra"}}
-	_ = call_run("lexicons.install", three[:])
+	three := [3]Value {{kind = .Text, text = "a"}, {kind = .Text, text = "verify"}, {kind = .Text, text = "extra"}}
+	_      = call_run("lexicons.install", three[:])
 	testing.expect(t, failed)
 }
 
@@ -216,7 +219,7 @@ start_from_disk_refusal_formats_unified_and_explicit_errors :: proc(t: ^testing.
 	ergonomics_reset_state()
 
 	make_completion :: proc(outcome: call_outcome.Call_Outcome, err: errors.Error_Record) -> ring.Record {
-		return ring.Record{
+		return ring.Record {
 			kind   = u32(outcome),
 			values = errors.completion_values(err),
 		}
@@ -224,10 +227,10 @@ start_from_disk_refusal_formats_unified_and_explicit_errors :: proc(t: ^testing.
 
 	// Unified 1-arg start("nothing"): absent grant row gives actionable hash hint.
 	ergonomics_clear_line()
-	absent_grant := make_completion(.Argument_Refused, errors.Error_Record{
-		kind = i64(errors.Kind.Absent),
-		unit = i64(errors.Unit.Grants),
-	})
+	absent_grant := make_completion(.Argument_Refused, errors.Error_Record {
+			kind = i64(errors.Kind.Absent),
+			unit = i64(errors.Unit.Grants),
+		})
 	_ = start_from_disk_refusal_for("start", "nothing", absent_grant, unified_no_hash = true)
 	testing.expect(t, failed)
 	testing.expect_value(
@@ -239,10 +242,10 @@ start_from_disk_refusal_formats_unified_and_explicit_errors :: proc(t: ^testing.
 
 	// Unified 1-arg start("nothing"): absent store object names both boot image and module_files.
 	ergonomics_clear_line()
-	absent_obj := make_completion(.Argument_Refused, errors.Error_Record{
-		kind = i64(errors.Kind.Absent),
-		unit = i64(errors.Unit.Objects),
-	})
+	absent_obj := make_completion(.Argument_Refused, errors.Error_Record {
+			kind = i64(errors.Kind.Absent),
+			unit = i64(errors.Unit.Objects),
+		})
 	_ = start_from_disk_refusal_for("start", "nothing", absent_obj, unified_no_hash = true)
 	testing.expect(t, failed)
 	testing.expect_value(
@@ -263,10 +266,10 @@ start_from_disk_refusal_formats_unified_and_explicit_errors :: proc(t: ^testing.
 
 	// Hash mismatch reports Not_Authentic and states nothing started.
 	ergonomics_clear_line()
-	bad_hash := make_completion(.Argument_Refused, errors.Error_Record{
-		kind  = i64(errors.Kind.Not_Authentic),
-		value = 0x0123456789abcdef,
-	})
+	bad_hash := make_completion(.Argument_Refused, errors.Error_Record {
+			kind  = i64(errors.Kind.Not_Authentic),
+			value = 0x0123456789abcdef,
+		})
 	_ = start_from_disk_refusal_for("start", "visitor", bad_hash, unified_no_hash = false)
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), `the bytes of "visitor" in the store module_files do not have the hash asked`))
@@ -279,17 +282,19 @@ help_and_describe_completion_has_no_duplicate_candidates :: proc(t: ^testing.T) 
 	defer sync.spin_lock_release(&ergonomics_test_lock)
 	ergonomics_reset_state()
 
-	owners := [2]string{"help", "describe"}
+	owners := [2]string {"help", "describe"}
+
 	for owner in owners {
 		table: Candidate_Table
-		names_collect(&table, line_editor.Completion_Context{place = .Quoted, owner = owner})
+		names_collect(&table, line_editor.Completion_Context {place = .Quoted, owner = owner})
 		testing.expect(t, table.count > 0, "completion must collect candidates")
 
 		seen_start := false
 		seen_lexicons_install := false
-		seen_let := false
+		seen_let         := false
 		seen_plans_apply := false
-		for i in 0 ..< table.count {
+
+		for i in 0..<table.count {
 			name := table.items[i].name
 			if name == "start" {
 				seen_start = true
@@ -303,10 +308,12 @@ help_and_describe_completion_has_no_duplicate_candidates :: proc(t: ^testing.T) 
 			if name == "plans.apply" {
 				seen_plans_apply = true
 			}
-			for j in i + 1 ..< table.count {
+
+			for j in i + 1..<table.count {
 				testing.expect(t, name != table.items[j].name, "completion must not duplicate candidate")
 			}
 		}
+
 		testing.expect(t, seen_start && seen_lexicons_install && seen_let && seen_plans_apply, "completion must include both commands and Lex/service topics")
 	}
 }
@@ -318,42 +325,42 @@ plans_apply_and_rollback_validate_arguments_and_help_text :: proc(t: ^testing.T)
 	ergonomics_reset_state()
 
 	// Help guides document the 1-step forms without apply_poll / rollback_poll.
-	apply_help_args := [1]Value{{kind = .Text, text = "plans.apply"}}
-	apply_help := call_run("help", apply_help_args[:])
+	apply_help_args := [1]Value {{kind = .Text, text = "plans.apply"}}
+	apply_help      := call_run("help", apply_help_args[:])
 	testing.expect(t, !failed && apply_help.kind == .Text)
 	testing.expect(t, !strings.contains(apply_help.text, "apply_poll"))
 
 	ergonomics_clear_line()
-	rb_help_args := [1]Value{{kind = .Text, text = "plans.rollback"}}
-	rb_help := call_run("help", rb_help_args[:])
+	rb_help_args := [1]Value {{kind = .Text, text = "plans.rollback"}}
+	rb_help      := call_run("help", rb_help_args[:])
 	testing.expect(t, !failed && rb_help.kind == .Text)
 	testing.expect(t, !strings.contains(rb_help.text, "rollback_poll"))
 
 	// plans.apply: 0, 1, or 4 arguments are refused cleanly (2 or 3 allowed).
 	ergonomics_clear_line()
-	one_arg := [1]Value{{kind = .Text, text = "evening"}}
-	_ = call_run("plans.apply", one_arg[:])
+	one_arg := [1]Value {{kind = .Text, text = "evening"}}
+	_        = call_run("plans.apply", one_arg[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "2 or 3 arguments, not 1"))
 
 	// plans.apply: empty name refused before connecting plans.
 	ergonomics_clear_line()
-	empty_name_args := [2]Value{{kind = .Text, text = ""}, {kind = .Integer, integer = 1}}
+	empty_name_args := [2]Value {{kind = .Text, text = ""}, {kind = .Integer, integer = 1}}
 	_ = call_run("plans.apply", empty_name_args[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "plan name is empty"))
 
 	// plans.apply: overlong name (> PLAN_DISPLAY_NAME_BYTES) refused before connecting plans.
 	ergonomics_clear_line()
-	long_name := "a_plan_name_that_is_longer_than_forty_eight_bytes_limit"
-	long_name_args := [2]Value{{kind = .Text, text = long_name}, {kind = .Integer, integer = 1}}
+	long_name      := "a_plan_name_that_is_longer_than_forty_eight_bytes_limit"
+	long_name_args := [2]Value {{kind = .Text, text = long_name}, {kind = .Integer, integer = 1}}
 	_ = call_run("plans.apply", long_name_args[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "at most 48 bytes"))
 
 	// plans.apply: non-plan / non-table 2nd argument refused before connecting plans.
 	ergonomics_clear_line()
-	bad_second_args := [2]Value{{kind = .Text, text = "evening"}, {kind = .Integer, integer = 7}}
+	bad_second_args := [2]Value {{kind = .Text, text = "evening"}, {kind = .Integer, integer = 7}}
 	_ = call_run("plans.apply", bad_second_args[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "must be a plan or a Table of Plan_Entry_Row"))
@@ -361,22 +368,22 @@ plans_apply_and_rollback_validate_arguments_and_help_text :: proc(t: ^testing.T)
 	// plans.rollback: generation < 1 refused before connecting plans.
 	for bad_gen in (i64.[0, -1, min(i64)]) {
 		ergonomics_clear_line()
-		gen_args := [1]Value{{kind = .Integer, integer = bad_gen}}
-		_ = call_run("plans.rollback", gen_args[:])
+		gen_args := [1]Value {{kind = .Integer, integer = bad_gen}}
+		_         = call_run("plans.rollback", gen_args[:])
 		testing.expect(t, failed)
 		testing.expect(t, strings.contains(ergonomics_failure_text(), "must be at least 1"))
 	}
 
 	// plans.rollback: 2 arguments refused cleanly (0 or 1 allowed).
 	ergonomics_clear_line()
-	two_rb_args := [2]Value{{kind = .Integer, integer = 1}, {kind = .Integer, integer = 2}}
+	two_rb_args := [2]Value {{kind = .Integer, integer = 1}, {kind = .Integer, integer = 2}}
 	_ = call_run("plans.rollback", two_rb_args[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "0 or 1 arguments, not 2"))
 
 	// Built-in frontends own plans.apply and plans.rollback with run != nil.
 	apply_cmd := command_find("plans.apply")
-	rb_cmd := command_find("plans.rollback")
+	rb_cmd    := command_find("plans.rollback")
 	testing.expect(t, apply_cmd != nil && apply_cmd.run != nil && apply_cmd.optional_last)
 	testing.expect(t, rb_cmd != nil && rb_cmd.run != nil && rb_cmd.optional_last)
 }
@@ -403,16 +410,16 @@ register_synthetic_handle :: proc(slot_idx: int, binding: string, mod_name: stri
 		handle_id = handle_id,
 	}
 	entry.binding_count = copy(entry.binding[:], binding)
-	loaded_count += 1
+	loaded_count       += 1
 
 	for exp in export_names {
-		cname := copy(names[names_count:], binding)
+		cname       := copy(names[names_count:], binding)
 		names_count += cname
 		names[names_count] = '.'
-		names_count += 1
-		ename := copy(names[names_count:], exp)
+		names_count       += 1
+		ename       := copy(names[names_count:], exp)
 		names_count += ename
-		full := string(names[names_count - cname - 1 - ename : names_count])
+		full        := string(names[names_count - cname - 1 - ename:names_count])
 		commands[command_count] = {
 			name      = full,
 			about     = "synthetic export",
@@ -422,14 +429,15 @@ register_synthetic_handle :: proc(slot_idx: int, binding: string, mod_name: stri
 		}
 		command_count += 1
 	}
+
 	if len(record_name_str) > 0 {
-		cname := copy(names[names_count:], binding)
+		cname       := copy(names[names_count:], binding)
 		names_count += cname
 		names[names_count] = '.'
-		names_count += 1
-		rname := copy(names[names_count:], record_name_str)
+		names_count       += 1
+		rname       := copy(names[names_count:], record_name_str)
 		names_count += rname
-		full := string(names[names_count - cname - 1 - rname : names_count])
+		full        := string(names[names_count - cname - 1 - rname:names_count])
 		commands[command_count] = {
 			name      = full,
 			about     = "make a record from its fields",
@@ -445,11 +453,11 @@ register_synthetic_handle :: proc(slot_idx: int, binding: string, mod_name: stri
 	raw_rec := loaded_record(binding, mod_name, len(export_names), "isolated", hash)
 	// Persist record bytes and schema outside transient table_memory, just as
 	// assign() copies them into a Variable's own memory object.
-	rec_len := copy(synth_record_storage[slot_idx][:], raw_rec.record)
-	file_len := copy(synth_file_storage[slot_idx][:], raw_rec.file)
-	rec = raw_rec
+	rec_len   := copy(synth_record_storage[slot_idx][:], raw_rec.record)
+	file_len  := copy(synth_file_storage[slot_idx][:], raw_rec.file)
+	rec        = raw_rec
 	rec.record = synth_record_storage[slot_idx][:rec_len]
-	rec.file = synth_file_storage[slot_idx][:file_len]
+	rec.file   = synth_file_storage[slot_idx][:file_len]
 	variables[slot_idx] = {
 		value         = rec,
 		module_handle = handle_id,
@@ -465,9 +473,9 @@ module_handle_precheck_refuses_bare_and_nested_calls :: proc(t: ^testing.T) {
 	ergonomics_reset_state()
 
 	refused_cases := (struct {
-		line:     string,
-		contains: string,
-	}).[
+			line:     string,
+			contains: string,
+		}).[
 		{`isolate("sample")`, `sample = isolate("sample")`},
 		{`load("math")`, `math = load("math")`},
 		{`isolate_memory("adder", h, 1)`, `adder = isolate_memory("adder", memory, size)`},
@@ -482,11 +490,12 @@ module_handle_precheck_refuses_bare_and_nested_calls :: proc(t: ^testing.T) {
 		{`a.b = load("math")`, `not a plain variable name`},
 		{`a.b = compile_c("adder", "int f() { return 1; }")`, `not a plain variable name`},
 	]
+
 	for tc in refused_cases {
 		ergonomics_clear_line()
 		lex_parser.parse_console(tc.line, {form_of = parameter_form_of}, &line_tree_buffers, &line_tree)
 		assigned := len(line_tree.assigned_name) > 0
-		ok := handle_call_precheck(&line_tree, assigned)
+		ok       := handle_call_precheck(&line_tree, assigned)
 		testing.expect(t, !ok && failed, "precheck must refuse line before evaluation")
 		testing.expect(t, strings.contains(ergonomics_failure_text(), tc.contains), "refusal text mismatch")
 	}
@@ -500,20 +509,21 @@ module_handle_precheck_refuses_bare_and_nested_calls :: proc(t: ^testing.T) {
 		`connect("monitor")`,
 		`mon = connect("monitor")`,
 	]
+
 	for line in accepted_cases {
 		ergonomics_clear_line()
 		lex_parser.parse_console(line, {form_of = parameter_form_of}, &line_tree_buffers, &line_tree)
 		assigned := len(line_tree.assigned_name) > 0
-		ok := handle_call_precheck(&line_tree, assigned)
+		ok       := handle_call_precheck(&line_tree, assigned)
 		testing.expect(t, ok && !failed, "precheck must accept valid handle line")
 	}
 
 	// Command Palette prepends a valid, non-colliding binding for handle-returning commands.
 	palette_cases := (struct {
-		cmd:      string,
-		arg0:     string,
-		expected: string,
-	}).[
+			cmd:      string,
+			arg0:     string,
+			expected: string,
+		}).[
 		{"isolate", "sample", "sample = "},
 		{"load", "math", "math = "},
 		{"isolate", "help", "m = "},
@@ -522,9 +532,10 @@ module_handle_precheck_refuses_bare_and_nested_calls :: proc(t: ^testing.T) {
 		{"isolate", "", "m = "},
 		{"start", "notes", ""},
 	]
+
 	for pc in palette_cases {
 		buf: [64]u8
-		w := system.Writer{buffer = buf[:]}
+		w := system.Writer {buffer = buf[:]}
 		palette_handle_prefix_write(&w, pc.cmd, pc.arg0)
 		testing.expect_value(t, string(buf[:w.count]), pc.expected)
 	}
@@ -555,22 +566,23 @@ module_handle_binding_checks_refuse_builtin_and_full_variables :: proc(t: ^testi
 	}
 
 	// Refuses binding when all VARIABLE_CAPACITY slots are occupied by other names.
-	for i in 0 ..< VARIABLE_CAPACITY {
+	for i in 0..<VARIABLE_CAPACITY {
 		variables[i].name_count = 3
-		variables[i].name[0] = 'v'
-		variables[i].name[1] = u8('0' + (i / 10))
-		variables[i].name[2] = u8('0' + (i % 10))
+		variables[i].name[0]    = 'v'
+		variables[i].name[1]    = u8('0' + (i / 10))
+		variables[i].name[2]    = u8('0' + (i % 10))
 	}
+
 	ergonomics_clear_line()
 	line_binding_target = "fresh_name"
-	_, ok_full := handle_binding_check("isolate", "sample")
+	_, ok_full         := handle_binding_check("isolate", "sample")
 	testing.expect(t, !ok_full && failed, "full variable table must refuse a new binding before spawning")
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "variables"))
 
 	// Reassigning an already-existing variable slot is allowed even when full.
 	ergonomics_clear_line()
 	line_binding_target = "v00"
-	binding, ok_reuse := handle_binding_check("isolate", "sample")
+	binding, ok_reuse  := handle_binding_check("isolate", "sample")
 	testing.expect(t, ok_reuse && !failed && binding == "v00")
 }
 
@@ -581,9 +593,9 @@ module_handle_isolation_compaction_help_unload_and_reassignment :: proc(t: ^test
 	ergonomics_reset_state()
 	defer ergonomics_reset_state()
 
-	tally_exports := [2]string{"add", "count"}
-	h1, rec_a := register_synthetic_handle(0, "a", "tally", tally_exports[:], "State", synth_shared_file[:])
-	h2, _ := register_synthetic_handle(1, "b", "tally", tally_exports[:], "State", synth_shared_file[:])
+	tally_exports := [2]string {"add", "count"}
+	h1, rec_a     := register_synthetic_handle(0, "a", "tally", tally_exports[:], "State", synth_shared_file[:])
+	h2, _         := register_synthetic_handle(1, "b", "tally", tally_exports[:], "State", synth_shared_file[:])
 	testing.expect(t, h1 != 0 && h2 != 0 && h1 != h2)
 	testing.expect(t, command_find("a.add") != nil && command_find("a.count") != nil && command_find("a.State") != nil)
 	testing.expect(t, command_find("b.add") != nil && command_find("b.count") != nil && command_find("b.State") != nil)
@@ -591,25 +603,25 @@ module_handle_isolation_compaction_help_unload_and_reassignment :: proc(t: ^test
 
 	// help(a) returns only a's commands (3 rows: a.add, a.count, a.State).
 	ergonomics_clear_line()
-	rec_a_args := [1]Value{rec_a}
-	help_a := call_run("help", rec_a_args[:])
+	rec_a_args := [1]Value {rec_a}
+	help_a     := call_run("help", rec_a_args[:])
 	testing.expect(t, !failed && help_a.kind == .Table)
 	tbl_a, ok_a := table_of(help_a)
 	testing.expect(t, ok_a && tbl_a.rows == 3)
 
 	// help("a.add") describes a.add cleanly.
 	ergonomics_clear_line()
-	help_a_add_args := [1]Value{{kind = .Text, text = "a.add"}}
-	help_a_add := call_run("help", help_a_add_args[:])
+	help_a_add_args := [1]Value {{kind = .Text, text = "a.add"}}
+	help_a_add      := call_run("help", help_a_add_args[:])
 	testing.expect(t, !failed && help_a_add.kind == .Text && strings.contains(help_a_add.text, "a.add"))
 
 	// Non-handle Record is refused by both help and unload.
 	ergonomics_clear_line()
-	bad_cols := [1]Column{integer_column("value")}
+	bad_cols   := [1]Column {integer_column("value")}
 	bad_tbl, _ := made_table("Other_Rec", bad_cols[:])
-	_ = made_row(&bad_tbl)
+	_        = made_row(&bad_tbl)
 	bad_rec := made_record(&bad_tbl, "test")
-	bad_rec_args := [1]Value{bad_rec}
+	bad_rec_args := [1]Value {bad_rec}
 	_ = call_run("help", bad_rec_args[:])
 	testing.expect(t, failed && strings.contains(ergonomics_failure_text(), "not a module handle"))
 	ergonomics_clear_line()
@@ -617,13 +629,13 @@ module_handle_isolation_compaction_help_unload_and_reassignment :: proc(t: ^test
 	testing.expect(t, failed && strings.contains(ergonomics_failure_text(), "not a module handle"))
 
 	// A non-owning copy variable (module_handle == 0) is refused by unload and help.
-	copy_len := copy(synth_copied_buf[:], rec_a.record)
-	copied_rec := rec_a
+	copy_len         := copy(synth_copied_buf[:], rec_a.record)
+	copied_rec       := rec_a
 	copied_rec.record = synth_copied_buf[:copy_len]
-	variables[2] = {value = copied_rec, module_handle = 0}
+	variables[2]      = {value = copied_rec, module_handle = 0}
 	variables[2].name_count = copy(variables[2].name[:], "old_a")
 	ergonomics_clear_line()
-	old_a_args := [1]Value{variables[2].value}
+	old_a_args := [1]Value {variables[2].value}
 	_ = call_run("unload", old_a_args[:])
 	testing.expect(t, failed && strings.contains(ergonomics_failure_text(), "already unloaded"))
 	ergonomics_clear_line()
@@ -634,7 +646,7 @@ module_handle_isolation_compaction_help_unload_and_reassignment :: proc(t: ^test
 	// A detached/mutated copy (as `old with {commands = 12}` creates in scratch)
 	// matches no owning Variable slot and must never unload the live handle `a`.
 	ergonomics_clear_line()
-	copied_args := [1]Value{copied_rec}
+	copied_args := [1]Value {copied_rec}
 	_ = call_run("unload", copied_args[:])
 	testing.expect(t, failed && strings.contains(ergonomics_failure_text(), "already unloaded"))
 	testing.expect(t, command_find("a.add") != nil, "detached copy must never unload live handle a")
@@ -660,20 +672,21 @@ module_handle_isolation_compaction_help_unload_and_reassignment :: proc(t: ^test
 
 	// Failed assignment to b preserves b's handle and commands.
 	ergonomics_clear_line()
-	assign("b", Value{kind = .None})
+	assign("b", Value {kind = .None})
 	testing.expect(t, failed)
 	testing.expect(t, variables[1].module_handle == h2 && command_find("b.add") != nil)
 
 	// Reassigning b = 42 atomically unloads h2 and clears b's commands.
 	ergonomics_clear_line()
-	assign("b", Value{kind = .Integer, integer = 42})
+	assign("b", Value {kind = .Integer, integer = 42})
 	testing.expect(t, !failed)
 	testing.expect(t, variables[1].module_handle == 0 && variables[1].value.kind == .Integer && variables[1].value.integer == 42)
 	testing.expect(t, command_find("b.add") == nil && loaded_count == 0 && names_count == 0)
 
 	// Repeated add + unload cycles compact names[] with zero leak.
-	sample_exports := [3]string{"alpha_export", "beta_export", "gamma_export"}
-	for cycle in 0 ..< 40 {
+	sample_exports := [3]string {"alpha_export", "beta_export", "gamma_export"}
+
+	for cycle in 0..<40 {
 		_ = cycle
 		ergonomics_clear_line()
 		hid, _ := register_synthetic_handle(3, "long_handle_name", "sample", sample_exports[:], "Sample_Rec", synth_shared_file[:])
@@ -682,6 +695,7 @@ module_handle_isolation_compaction_help_unload_and_reassignment :: proc(t: ^test
 		testing.expect_value(t, names_count, 0)
 		testing.expect_value(t, loaded_count, 0)
 	}
+
 	// Built-in commands stored in .rodata survive every compaction untouched.
 	testing.expect(t, command_find("help") != nil && command_find("unload") != nil)
 }
@@ -704,21 +718,22 @@ recipes_publish_console_commands_validate_inputs_and_help_topics :: proc(t: ^tes
 	// Help topics exist and return descriptive Text for each command.
 	for name in (string.["recipes.publisher_key", "recipes.configure_publisher", "recipes.publish"]) {
 		ergonomics_clear_line()
-		name_args := [1]Value{{kind = .Text, text = name}}
-		h := call_run("help", name_args[:])
+		name_args := [1]Value {{kind = .Text, text = name}}
+		h         := call_run("help", name_args[:])
 		testing.expect(t, !failed && h.kind == .Text && strings.contains(h.text, name), "help(name) must succeed")
 	}
 
 	// Argument validation refuses empty, short, uppercase, non-hex, and all-zero 64-hex values
 	// upfront before attempting any service connection.
-	zero_hex := "0000000000000000000000000000000000000000000000000000000000000000"
+	zero_hex  := "0000000000000000000000000000000000000000000000000000000000000000"
 	upper_hex := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	non_hex := "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+	non_hex   := "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
 	short_hex := "deadbeef"
+
 	for bad in (string.["", short_hex, upper_hex, non_hex, zero_hex]) {
 		ergonomics_clear_line()
-		bad_args := [1]Value{{kind = .Text, text = bad}}
-		_ = call_run("recipes.configure_publisher", bad_args[:])
+		bad_args := [1]Value {{kind = .Text, text = bad}}
+		_         = call_run("recipes.configure_publisher", bad_args[:])
 		testing.expect(t, failed, "recipes.configure_publisher must refuse bad hex")
 		testing.expect(t, strings.contains(ergonomics_failure_text(), "64 non-zero lowercase hexadecimal digits"))
 
@@ -730,7 +745,7 @@ recipes_publish_console_commands_validate_inputs_and_help_topics :: proc(t: ^tes
 
 	// Wrong argument counts are refused cleanly.
 	ergonomics_clear_line()
-	extra_args := [1]Value{{kind = .Text, text = "extra"}}
+	extra_args := [1]Value {{kind = .Text, text = "extra"}}
 	_ = call_run("recipes.publisher_key", extra_args[:])
 	testing.expect(t, failed)
 	ergonomics_clear_line()
@@ -747,7 +762,7 @@ lexicon_install_record_fits_record_size_limit :: proc(t: ^testing.T) {
 	defer sync.spin_lock_release(&ergonomics_test_lock)
 	ergonomics_reset_state()
 
-	columns := [6]Column{
+	columns := [6]Column {
 		text_column("outcome", 16),
 		text_column("origin", 16),
 		{name = "signer", type = .Bytes, detail = 32, kind = .Hash},
@@ -776,11 +791,14 @@ recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
 	defer ergonomics_reset_state()
 
 	request := "recipes.fetch(\"https://source.test/source\")"
-	testing.expect(t, agent_bridge.lex_line_classify(transmute([]u8)request) == .Requires_Principal_Approval)
+	testing.expect(t, agent_bridge.lex_line_classify(transmute([]u8) request) == .Requires_Principal_Approval)
+
 	for line in (string.["recipes.fetch_file(\"https://source.test/source\", \"abc\")", "recipes.forget_file(\"abc\")", `recipes.fetch_git("https://source.test/new", "abc", "def")`, `recipes.forget_git("abc", "def")`]) {
-		testing.expect(t, agent_bridge.lex_line_classify(transmute([]u8)line) == .Requires_Principal_Approval)
+		testing.expect(t, agent_bridge.lex_line_classify(transmute([]u8) line) == .Requires_Principal_Approval)
 	}
-	file_args := [3]Value{{kind = .Text}, {kind = .Integer}, {kind = .Text}}
+
+	file_args := [3]Value {{kind = .Text}, {kind = .Integer}, {kind = .Text}}
+
 	for name in (string.["recipes.fetch_file", "recipes.forget_file", "recipes.fetch_git", "recipes.forget_git"]) {
 		for bad in (([]Value).[nil, file_args[:], file_args[:2], file_args[1:], file_args[1:2]]) {
 			ergonomics_clear_line()
@@ -789,7 +807,9 @@ recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
 			testing.expect(t, !service_connected("recipes"))
 		}
 	}
-	args := [2]Value{{kind = .Text}, {kind = .Integer}}
+
+	args := [2]Value {{kind = .Text}, {kind = .Integer}}
+
 	for bad in (([]Value).[nil, args[:], args[1:], args[:1]]) {
 		ergonomics_clear_line()
 		result := call_run("recipes.fetch", bad)
@@ -798,30 +818,34 @@ recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
 	}
 
 	ergonomics_clear_line()
-	columns := [2]Column{
+	columns := [2]Column {
 		{name = "archive_hash", type = .Bytes, detail = 32, kind = .Hash},
 		{name = "tree_hash", type = .Bytes, detail = 32, kind = .Hash},
 	}
 	table, made := made_table("Archive_Reference", columns[:])
 	testing.expect(t, made && table.size == size_of(pr.Archive_Reference))
 	row := made_row(&table)
+
 	for &byte, index in row {
-		byte = index < 32 ? 0xab : 0xcd
+		byte = index < 32 ?0xab: 0xcd
 	}
-	reply := made_value(&table, "recipes.fetch")
+
+	reply   := made_value(&table, "recipes.fetch")
 	damaged := reply
 	two_rows: [2 * size_of(pr.Archive_Reference)]u8
+
 	for length in (int.[0, len(row) - 1, len(row) + 1, len(two_rows)]) {
 		failed = false
 		failure_reset()
 		damaged.record = two_rows[:length]
-		result := recipes_fetch_record(damaged)
+		result        := recipes_fetch_record(damaged)
 		testing.expect(t, failed && result.kind == .None && strings.contains(ergonomics_failure_text(), "one archive reference"))
 	}
+
 	failed = false
 	failure_reset()
 	columns[1].kind = .Hash_Head
-	shortened, _ := made_table("Archive_Reference", columns[:])
+	shortened, _   := made_table("Archive_Reference", columns[:])
 	_ = made_row(&shortened)
 	_ = recipes_fetch_record(made_value(&shortened, "recipes.fetch"))
 	testing.expect(t, failed && strings.contains(ergonomics_failure_text(), "tree_hash"))
@@ -831,7 +855,7 @@ recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
 	reference := recipes_fetch_record(reply)
 	testing.expect(t, !failed && reference.kind == .Record)
 	buffer: [len("archive_hash = , tree_hash = ") + 2 * size_of(pr.Archive_Reference)]u8
-	writer := system.Writer{buffer = buffer[:]}
+	writer := system.Writer {buffer = buffer[:]}
 	record_fields_text(&writer, reference)
 	testing.expect_value(t, string(buffer[:writer.count]), "archive_hash = abababababababababababababababababababababababababababababababab, tree_hash = cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd")
 }
@@ -839,19 +863,20 @@ recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
 @(private = "file")
 recipes_archive_selects_only_the_named_pin :: proc(t: ^testing.T) {
 	address :: "https://source.test/source.tar"
-	bytes := blake3.hash(transmute([]u8)"archive")
-	tree := blake3.hash(transmute([]u8)"tree")
+	bytes := blake3.hash(transmute([]u8) "archive")
+	tree  := blake3.hash(transmute([]u8) "tree")
 	buffer: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+
 	for fault in (string.["address", "bytes", "tree", "unrelated", ""]) {
 		writer := declaration_eval.output_writer_start(buffer[:], {status = .Ok})
 		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 		declaration_eval.output_write_u32(&writer, 3)
 		declaration_eval.output_write_string(&writer, "address")
-		declaration_eval.output_write_text(&writer, fault == "address" ? "http://source.test/source.tar" : address)
-		declaration_eval.output_write_string(&writer, fault == "unrelated" ? "other" : "bytes")
-		declaration_eval.output_write_hash(&writer, fault == "bytes" ? blake3.Hash{} : bytes)
+		declaration_eval.output_write_text(&writer, fault == "address" ?"http://source.test/source.tar": address)
+		declaration_eval.output_write_string(&writer, fault == "unrelated" ?"other": "bytes")
+		declaration_eval.output_write_hash(&writer, fault == "bytes" ?blake3.Hash {}: bytes)
 		declaration_eval.output_write_string(&writer, "tree")
-		declaration_eval.output_write_hash(&writer, fault == "tree" ? blake3.Hash{} : tree)
+		declaration_eval.output_write_hash(&writer, fault == "tree" ?blake3.Hash {}: tree)
 		pin, accepted := recipes_archive_pin(buffer[:writer.written], "source")
 		testing.expect(t, !writer.overflow && accepted == (fault == ""))
 		if accepted {
@@ -865,9 +890,10 @@ recipes_archive_selects_only_the_named_pin :: proc(t: ^testing.T) {
 recipes_git_checks_the_pin_and_the_reference :: proc(t: ^testing.T) {
 	address :: "https://github.com/a/b"
 	commit :: "6e8a012f30289ebcf888dd6f41e99ace06f3b84e"
-	tree := blake3.hash(transmute([]u8)"tree")
+	tree := blake3.hash(transmute([]u8) "tree")
 	buffer: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
 	pin: lexicon_pins.Pin
+
 	for fault in (string.["address", "branch", "commit", "path", "tree", ""]) {
 		writer := declaration_eval.output_writer_start(buffer[:], {status = .Ok})
 		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
@@ -883,14 +909,15 @@ recipes_git_checks_the_pin_and_the_reference :: proc(t: ^testing.T) {
 			declaration_eval.output_write_text(&writer, "sub")
 		}
 		declaration_eval.output_write_string(&writer, "tree")
-		declaration_eval.output_write_hash(&writer, blake3.Hash{} if fault == "tree" else tree)
+		declaration_eval.output_write_hash(&writer, blake3.Hash {} if fault == "tree" else tree)
 		accepted: bool
 		pin, accepted = recipes_git_pin(buffer[:writer.written], "source")
 		testing.expect(t, !writer.overflow && accepted == (fault == ""))
 	}
+
 	for fault in (string.["name", "type", "kind", "commit", "tree", ""]) {
 		ergonomics_clear_line()
-		columns := [2]Column{
+		columns := [2]Column {
 			{name = "commit", type = .Text, detail = lexicon_pins.COMMIT_LENGTH},
 			{name = "tree_hash", type = .Bytes, detail = 32, kind = .Hash},
 		}
@@ -903,13 +930,13 @@ recipes_git_checks_the_pin_and_the_reference :: proc(t: ^testing.T) {
 		copy(row[:lexicon_pins.COMMIT_LENGTH], commit)
 		copy(row[lexicon_pins.COMMIT_LENGTH:], tree[:])
 		if fault == "commit" do row[0] = 'a'
-		if fault == "tree" do row[len(row)-1] = ~row[len(row)-1]
+		if fault == "tree" do row[len(row) - 1] = ~row[len(row) - 1]
 		reply := made_value(&table, "recipes.fetch_git")
 		testing.expect(t, recipes_git_matches(reply, &pin) == (fault == ""))
 		if fault == "" {
 			_ = made_row(&table)
 			testing.expect(t, !recipes_git_matches(made_value(&table, "recipes.fetch_git"), &pin))
-			reply.record = row[:len(row)-1]
+			reply.record = row[:len(row) - 1]
 			testing.expect(t, !recipes_git_matches(reply, &pin))
 		}
 	}
@@ -919,35 +946,39 @@ recipes_git_checks_the_pin_and_the_reference :: proc(t: ^testing.T) {
 download_origin_checks :: proc(t: ^testing.T) {
 	sync.spin_lock_acquire(&ergonomics_test_lock)
 	defer sync.spin_lock_release(&ergonomics_test_lock)
+
 	for line in (string.[
-		`recipes.fetch(url)`,
-		`recipes.fetch("https://" + host)`,
-		`recipes.fetch(make_url())`,
-		`recipes.fetch_file("https://source.test/", hash)`,
-		`recipes.fetch_file("https://source.test/", compute())`,
-		`other(recipes.fetch("https://source.test/"))`,
-		`"https://source.test/" |> recipes.fetch()`,
-		`recipes.fetch_pinned("https://source.test/", "a", "b")`,
-		`recipes.fetch("https://source.test/") +`,
-	]) {
+			`recipes.fetch(url)`,
+			`recipes.fetch("https://" + host)`,
+			`recipes.fetch(make_url())`,
+			`recipes.fetch_file("https://source.test/", hash)`,
+			`recipes.fetch_file("https://source.test/", compute())`,
+			`other(recipes.fetch("https://source.test/"))`,
+			`"https://source.test/" |> recipes.fetch()`,
+			`recipes.fetch_pinned("https://source.test/", "a", "b")`,
+			`recipes.fetch("https://source.test/") +`,
+		]) {
 		lex_parser.parse_console(line, {form_of = parameter_form_of}, &line_tree_buffers, &line_tree)
 		testing.expect(t, !literal_download(&line_tree))
 	}
+
 	for url in (string.["http://source.test", "https://127.0.0.1", "https://user@source.test", "https://source.test:80", "https://source.test/%xx", "https://source.test:443/path", "https://source.test/path#fragment", "HTTPS://source.test/path"]) {
 		testing.expect(t, download_host_of(url) == "")
 	}
+
 	for line in (string.[`recipes.fetch("https://source.test/")`, `file = recipes.fetch_file("https://source.test/", "abc")`]) {
 		lex_parser.parse_console(line, {form_of = parameter_form_of}, &line_tree_buffers, &line_tree)
 		testing.expect(t, literal_download(&line_tree))
 	}
+
 	host := download_host_of("https://abcdefghijklmnopqrst.test/path?query")
 	testing.expect(t, host == "abcdefghijklmnopqrst.test")
 	if len(host) != 25 do return
-	first := download_origin_values(7, 9, host, 0)
-	payload := transmute([24]u8)[3]u64{first[4], first[5], first[6]}
+	first   := download_origin_values(7, 9, host, 0)
+	payload := transmute([24]u8)[3]u64 {first[4], first[5], first[6]}
 	testing.expect(t, string(payload[:]) == host[:24])
-	testing.expect(t, download_origin_values(7, 9, host, 24) == [7]u64{7, 9, 24, 25, 't', 0, 0})
-	testing.expect(t, download_origin_values(7, 9, "", 0) == [7]u64{7, 9, 0, 0, 0, 0, 0})
+	testing.expect(t, download_origin_values(7, 9, host, 24) == [7]u64 {7, 9, 24, 25, 't', 0, 0})
+	testing.expect(t, download_origin_values(7, 9, "", 0) == [7]u64 {7, 9, 0, 0, 0, 0, 0})
 }
 
 run_ergonomics_tests :: proc() -> int {

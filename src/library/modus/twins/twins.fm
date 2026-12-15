@@ -23,6 +23,7 @@ twin_mode_of_word :: proc "contextless" (word: u64) -> (mode: Twin_Mode, ok: boo
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 

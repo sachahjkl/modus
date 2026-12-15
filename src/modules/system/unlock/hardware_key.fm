@@ -26,9 +26,9 @@ unlock_ed25519_verify :: proc "contextless" (
 	signature: [hardware_keys.HARDWARE_KEY_SIGNATURE_SIZE]u8,
 	user: rawptr,
 ) -> bool {
-	_ = user
-	pub := public_key
-	sig := signature
+	_        = user
+	pub     := public_key
+	sig     := signature
 	pub_str := string(pub[:])
 	msg_str := string(message)
 	sig_str := string(sig[:])

@@ -62,20 +62,20 @@ hash_bytes :: proc "contextless" (bytes: []u8, seed: u64) -> u64 {
 // memory starts at zero hashes with the prepared seed 0.
 hash_bytes_with_prepared_seed :: #force_inline proc "contextless" (bytes: []u8, prepared_seed: u64) -> u64 #no_bounds_check {
 	secret := SECRET
-	data := raw_data(bytes)
+	data   := raw_data(bytes)
 	length := len(bytes)
-	seed := prepared_seed
+	seed   := prepared_seed
 	a, b: u64
 	remaining := length
 	if length <= 16 {
 		if length >= 8 {
 			seed ~= u64(length)
-			a = read_u64(data, 0)
-			b = read_u64(data, length - 8)
+			a     = read_u64(data, 0)
+			b     = read_u64(data, length - 8)
 		} else if length >= 4 {
 			seed ~= u64(length)
-			a = read_u32(data, 0)
-			b = read_u32(data, length - 4)
+			a     = read_u32(data, 0)
+			b     = read_u32(data, length - 4)
 		} else if length > 0 {
 			a = u64(data[0]) << 45 | u64(data[length - 1])
 			b = u64(data[length >> 1])
@@ -84,20 +84,22 @@ hash_bytes_with_prepared_seed :: #force_inline proc "contextless" (bytes: []u8, 
 		place := 0
 		if length > 112 {
 			see1, see2, see3, see4, see5, see6 := seed, seed, seed, seed, seed, seed
+
 			for {
-				seed = multiply_and_fold(read_u64(data, place) ~ secret[0], read_u64(data, place + 8) ~ seed)
-				see1 = multiply_and_fold(read_u64(data, place + 16) ~ secret[1], read_u64(data, place + 24) ~ see1)
-				see2 = multiply_and_fold(read_u64(data, place + 32) ~ secret[2], read_u64(data, place + 40) ~ see2)
-				see3 = multiply_and_fold(read_u64(data, place + 48) ~ secret[3], read_u64(data, place + 56) ~ see3)
-				see4 = multiply_and_fold(read_u64(data, place + 64) ~ secret[4], read_u64(data, place + 72) ~ see4)
-				see5 = multiply_and_fold(read_u64(data, place + 80) ~ secret[5], read_u64(data, place + 88) ~ see5)
-				see6 = multiply_and_fold(read_u64(data, place + 96) ~ secret[6], read_u64(data, place + 104) ~ see6)
-				place += 112
+				seed       = multiply_and_fold(read_u64(data, place) ~ secret[0], read_u64(data, place + 8) ~ seed)
+				see1       = multiply_and_fold(read_u64(data, place + 16) ~ secret[1], read_u64(data, place + 24) ~ see1)
+				see2       = multiply_and_fold(read_u64(data, place + 32) ~ secret[2], read_u64(data, place + 40) ~ see2)
+				see3       = multiply_and_fold(read_u64(data, place + 48) ~ secret[3], read_u64(data, place + 56) ~ see3)
+				see4       = multiply_and_fold(read_u64(data, place + 64) ~ secret[4], read_u64(data, place + 72) ~ see4)
+				see5       = multiply_and_fold(read_u64(data, place + 80) ~ secret[5], read_u64(data, place + 88) ~ see5)
+				see6       = multiply_and_fold(read_u64(data, place + 96) ~ secret[6], read_u64(data, place + 104) ~ see6)
+				place     += 112
 				remaining -= 112
 				if remaining <= 112 {
 					break
 				}
 			}
+
 			seed ~= see1
 			see2 ~= see3
 			see4 ~= see5
@@ -128,8 +130,8 @@ hash_bytes_with_prepared_seed :: #force_inline proc "contextless" (bytes: []u8, 
 		a = read_u64(data, place + remaining - 16) ~ u64(remaining)
 		b = read_u64(data, place + remaining - 8)
 	}
-	a ~= secret[1]
-	b ~= seed
+	a   ~= secret[1]
+	b   ~= seed
 	a, b = multiply_wide(a, b)
 	return multiply_and_fold(a ~ secret[7], b ~ secret[1] ~ u64(remaining))
 }
@@ -150,8 +152,8 @@ mix_word_with_prepared_seed :: #force_inline proc "contextless" (word: u64, prep
 // no read from memory.
 hash_word_with_prepared_seed :: #force_inline proc "contextless" (word: u64, prepared_seed: u64) -> u64 {
 	secret := SECRET
-	a := word ~ secret[1]
-	b := word ~ prepared_seed ~ 8
-	a, b = multiply_wide(a, b)
+	a      := word ~ secret[1]
+	b      := word ~ prepared_seed ~ 8
+	a, b    = multiply_wide(a, b)
 	return multiply_and_fold(a ~ secret[7], b ~ secret[1] ~ 8)
 }

@@ -6,10 +6,11 @@
 
 @(test)
 spdx_tables_are_strictly_sorted :: proc(t: ^testing.T) {
-	for index in 1 ..< len(SPDX_LICENSES) {
+	for index in 1..<len(SPDX_LICENSES) {
 		testing.expect(t, SPDX_LICENSES[index - 1] < SPDX_LICENSES[index], "SPDX_LICENSES out of order")
 	}
-	for index in 1 ..< len(SPDX_EXCEPTIONS) {
+
+	for index in 1..<len(SPDX_EXCEPTIONS) {
 		testing.expect(t, SPDX_EXCEPTIONS[index - 1] < SPDX_EXCEPTIONS[index], "SPDX_EXCEPTIONS out of order")
 	}
 }
@@ -24,18 +25,22 @@ about_validation_rules :: proc(t: ^testing.T) {
 
 	// 160 bytes accepted; 161 bytes refused.
 	exact_buf: [ABOUT_BYTES_MOST]u8
-	for i in 0 ..< ABOUT_BYTES_MOST - 1 {
+
+	for i in 0..<ABOUT_BYTES_MOST - 1 {
 		exact_buf[i] = 'a'
 	}
+
 	exact_buf[ABOUT_BYTES_MOST - 1] = '.'
 	exact := string(exact_buf[:])
 	testing.expect_value(t, len(exact), ABOUT_BYTES_MOST)
 	testing.expect_value(t, about_validate(exact), Metadata_Refusal.None)
 
 	too_long_buf: [ABOUT_BYTES_MOST + 1]u8
-	for i in 0 ..< ABOUT_BYTES_MOST {
+
+	for i in 0..<ABOUT_BYTES_MOST {
 		too_long_buf[i] = 'a'
 	}
+
 	too_long_buf[ABOUT_BYTES_MOST] = '.'
 	too_long := string(too_long_buf[:])
 	testing.expect_value(t, len(too_long), ABOUT_BYTES_MOST + 1)
@@ -55,7 +60,7 @@ capture_license_ref :: proc "contextless" (data: rawptr, ref_name: string) -> bo
 	c := (^License_Ref_Capture)(data)
 	if c.count^ < len(c.seen) {
 		c.seen[c.count^] = ref_name
-		c.count^ += 1
+		c.count^        += 1
 	}
 	return true
 }
@@ -86,8 +91,8 @@ spdx_expression_rules :: proc(t: ^testing.T) {
 
 	// LicenseRef extraction callback.
 	seen: [4]string
-	count := 0
-	cap := License_Ref_Capture{seen = &seen, count = &count}
+	count   := 0
+	cap     := License_Ref_Capture {seen = &seen, count = &count}
 	refusal := spdx_validate_with_refs("MIT OR LicenseRef-custom-1 AND LicenseRef-two", &cap, capture_license_ref)
 	testing.expect_value(t, refusal, Metadata_Refusal.None)
 	testing.expect_value(t, count, 2)

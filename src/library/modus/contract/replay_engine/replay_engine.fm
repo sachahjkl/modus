@@ -22,10 +22,10 @@ REPLAY_INPUT_POINTS_MAX :: 1024
 
 // Closed border refusal set for replay history construction, step-back, and comparison.
 Replay_Refusal :: enum u8 {
-	None                   = 0,
-	Empty_History          = 1,
-	Unknown_Input_Kind     = 2,
-	Non_Monotonic_Point    = 3,
+	None = 0,
+	Empty_History       = 1,
+	Unknown_Input_Kind  = 2,
+	Non_Monotonic_Point = 3,
 	Non_Monotonic_Branches = 4,
 	Capacity_Exceeded      = 5,
 	Checkpoint_Not_Found   = 6,
@@ -35,17 +35,17 @@ Replay_Refusal :: enum u8 {
 	Rdrand_Divergence      = 10,
 	Bad_Watch_Range        = 11,
 	Truncated_Record       = 12,
-	Bad_Header             = 13,
-	Buffer_Too_Small       = 14,
+	Bad_Header       = 13,
+	Buffer_Too_Small = 14,
 }
 
 // Closed input point kind set. Zero names no valid input point.
 Replay_Input_Kind :: enum u8 {
-	None                      = 0,
-	Syscall_Return            = 1,
+	None = 0,
+	Syscall_Return = 1,
 	Interrupt_At_Branch_Count = 2,
 	Planted_Rdrand_Divergence = 3,
-	Memory_Write              = 4,
+	Memory_Write = 4,
 }
 
 // Closed debugger step-back query modes.
@@ -72,7 +72,7 @@ replay_step_back_kind_of_word :: proc "contextless" (word: u64) -> (kind: Replay
 
 // Fixed-layout binary header for serialized replay history indexes (56 bytes, zero padding).
 Replay_History_Header :: struct {
-	format:           format_header.Header,
+	format: format_header.Header,
 	checkpoint_count: u32,
 	point_count:      u32,
 	reserved:         u32,
@@ -82,28 +82,28 @@ Replay_History_Header :: struct {
 
 // Fixed-layout checkpoint record captured at a deterministic replay boundary (72 bytes).
 Replay_Checkpoint :: struct {
-	point_number:                 u64,
+	point_number: u64,
 	retired_conditional_branches: u64,
-	rip:                          u64,
-	rsp:                          u64,
-	source_line:                  u32,
-	reserved:                     u32,
-	memory_digest:                [32]u8,
+	rip:         u64,
+	rsp:         u64,
+	source_line: u32,
+	reserved:    u32,
+	memory_digest: [32]u8,
 }
 #assert(size_of(Replay_Checkpoint) == 72)
 
 // Fixed-layout input point record including branch count for interrupt placement (64 bytes).
 // `kind` is a transport word decoded only through replay_input_kind_of_word.
 Replay_Input_Point :: struct {
-	point_number:                 u64,
-	kind:                         u32,
-	source_line:                  u32,
+	point_number: u64,
+	kind:         u32,
+	source_line:  u32,
 	retired_conditional_branches: u64,
-	rip:                          u64,
-	rsp:                          u64,
-	rax:                          u64,
-	write_address:                u64,
-	write_size:                   u64,
+	rip: u64,
+	rsp: u64,
+	rax: u64,
+	write_address: u64,
+	write_size:    u64,
 }
 #assert(size_of(Replay_Input_Point) == 64)
 
@@ -113,7 +113,7 @@ Replay_History_Index :: struct {
 	checkpoint_count: int,
 	point_count:      int,
 	checkpoints:      [REPLAY_CHECKPOINTS_MAX]Replay_Checkpoint,
-	points:           [REPLAY_INPUT_POINTS_MAX]Replay_Input_Point,
+	points: [REPLAY_INPUT_POINTS_MAX]Replay_Input_Point,
 }
 
 // Step-back plan telling the debugger which checkpoint to restore and how many
@@ -130,25 +130,25 @@ Replay_Step_Back_Plan :: struct {
 
 // Live state observed during replay at one input point for comparison.
 Replay_Observed_Step :: struct {
-	point_number:                 u64,
-	kind:                         Replay_Input_Kind,
+	point_number: u64,
+	kind:         Replay_Input_Kind,
 	retired_conditional_branches: u64,
-	rip:                          u64,
-	rsp:                          u64,
-	rax:                          u64,
+	rip: u64,
+	rsp: u64,
+	rax: u64,
 }
 
 // Result of comparing one recorded Replay_Input_Point against observed state.
 Replay_Compare_Result :: struct {
-	matched:           bool,
-	refusal:           Replay_Refusal,
-	point_number:      u64,
-	expected_rip:      u64,
-	actual_rip:        u64,
-	expected_rsp:      u64,
-	actual_rsp:        u64,
-	expected_rax:      u64,
-	actual_rax:        u64,
+	matched:      bool,
+	refusal:      Replay_Refusal,
+	point_number: u64,
+	expected_rip: u64,
+	actual_rip:   u64,
+	expected_rsp: u64,
+	actual_rsp:   u64,
+	expected_rax: u64,
+	actual_rax:   u64,
 	expected_branches: u64,
 	actual_branches:   u64,
 }
@@ -224,13 +224,15 @@ replay_find_checkpoint_before :: proc "contextless" (index: ^Replay_History_Inde
 		return -1, {}, .Checkpoint_Not_Found
 	}
 	best := -1
-	for i in 0 ..< index.checkpoint_count {
+
+	for i in 0..<index.checkpoint_count {
 		if index.checkpoints[i].point_number <= target_point {
 			best = i
 		} else {
 			break
 		}
 	}
+
 	if best < 0 {
 		return -1, {}, .Checkpoint_Not_Found
 	}
@@ -269,12 +271,14 @@ replay_step_back_target :: proc "contextless" (
 		return {}, .Empty_History
 	}
 	current_idx := -1
-	for i in 0 ..< index.point_count {
+
+	for i in 0..<index.point_count {
 		if index.points[i].point_number == current_point {
 			current_idx = i
 			break
 		}
 	}
+
 	if current_idx <= 0 {
 		return {}, .Target_Out_Of_Range
 	}
@@ -285,6 +289,7 @@ replay_step_back_target :: proc "contextless" (
 		target_idx = current_idx - 1
 	case .Source_Line:
 		current_line := index.points[current_idx].source_line
+
 		for i := current_idx - 1; i >= 0; i -= 1 {
 			line := index.points[i].source_line
 			if line != 0 && line != current_line {
@@ -292,6 +297,7 @@ replay_step_back_target :: proc "contextless" (
 				break
 			}
 		}
+
 		if target_idx < 0 {
 			return {}, .Target_Out_Of_Range
 		}
@@ -299,6 +305,7 @@ replay_step_back_target :: proc "contextless" (
 		if watch_size == 0 || watch_address > max(u64) - watch_size {
 			return {}, .Bad_Watch_Range
 		}
+
 		for i := current_idx - 1; i >= 0; i -= 1 {
 			pt := index.points[i]
 			pt_kind := replay_input_kind_of_word(u64(pt.kind)) or {
@@ -309,6 +316,7 @@ replay_step_back_target :: proc "contextless" (
 				break
 			}
 		}
+
 		if target_idx < 0 {
 			return {}, .Write_Not_Found
 		}
@@ -355,11 +363,11 @@ replay_compare_step :: proc "contextless" (expected: Replay_Input_Point, actual:
 		return res
 	}
 	if actual.point_number != expected.point_number ||
-	   actual.kind != expected_kind ||
-	   actual.retired_conditional_branches != expected.retired_conditional_branches ||
-	   actual.rip != expected.rip ||
-	   actual.rsp != expected.rsp ||
-	   actual.rax != expected.rax {
+	actual.kind != expected_kind ||
+	actual.retired_conditional_branches != expected.retired_conditional_branches ||
+	actual.rip != expected.rip ||
+	actual.rsp != expected.rsp ||
+	actual.rax != expected.rax {
 		res.refusal = .Divergence_Detected
 		return res
 	}
@@ -387,7 +395,7 @@ replay_history_encode :: proc "contextless" (index: ^Replay_History_Index, dst: 
 		return 0, .Buffer_Too_Small
 	}
 	header := Replay_History_Header {
-		format           = format_header.header_of(.Replay_History),
+		format = format_header.header_of(.Replay_History),
 		checkpoint_count = u32(index.checkpoint_count),
 		point_count      = u32(index.point_count),
 		reserved         = 0,
@@ -396,16 +404,19 @@ replay_history_encode :: proc "contextless" (index: ^Replay_History_Index, dst: 
 	at := 0
 	intrinsics.mem_copy_non_overlapping(&dst[at], &header, size_of(Replay_History_Header))
 	at += size_of(Replay_History_Header)
-	for i in 0 ..< index.checkpoint_count {
+
+	for i in 0..<index.checkpoint_count {
 		cp := index.checkpoints[i]
 		intrinsics.mem_copy_non_overlapping(&dst[at], &cp, size_of(Replay_Checkpoint))
 		at += size_of(Replay_Checkpoint)
 	}
-	for i in 0 ..< index.point_count {
+
+	for i in 0..<index.point_count {
 		pt := index.points[i]
 		intrinsics.mem_copy_non_overlapping(&dst[at], &pt, size_of(Replay_Input_Point))
 		at += size_of(Replay_Input_Point)
 	}
+
 	return at, .None
 }
 
@@ -437,7 +448,8 @@ replay_history_decode :: proc "contextless" (src: []u8, index: ^Replay_History_I
 
 	replay_history_init(index, header.module_hash)
 	at := size_of(Replay_History_Header)
-	for _ in 0 ..< header.checkpoint_count {
+
+	for _ in 0..<header.checkpoint_count {
 		cp: Replay_Checkpoint
 		intrinsics.mem_copy_non_overlapping(&cp, &src[at], size_of(Replay_Checkpoint))
 		at += size_of(Replay_Checkpoint)
@@ -446,7 +458,8 @@ replay_history_decode :: proc "contextless" (src: []u8, index: ^Replay_History_I
 			return ref
 		}
 	}
-	for _ in 0 ..< header.point_count {
+
+	for _ in 0..<header.point_count {
 		pt: Replay_Input_Point
 		intrinsics.mem_copy_non_overlapping(&pt, &src[at], size_of(Replay_Input_Point))
 		at += size_of(Replay_Input_Point)
@@ -455,5 +468,6 @@ replay_history_decode :: proc "contextless" (src: []u8, index: ^Replay_History_I
 			return ref
 		}
 	}
+
 	return .None
 }

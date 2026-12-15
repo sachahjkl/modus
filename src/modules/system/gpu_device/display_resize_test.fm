@@ -68,31 +68,33 @@ display_resize_state_emits_coalesces_and_validates :: proc() -> int {
 
 @(private = "file")
 scanout_resize_reallocation_sizes_and_present_list :: proc() -> int {
-	modes := [4][2]u32{
+	modes := [4][2]u32 {
 		{1280, 800},
 		{2560, 1440},
 		{3840, 2160},
 		{1024, 768},
 	}
 	list_page: [virtio_gpu.PRESENT_LIST_PAGE_BYTES]u8
+
 	for mode in modes {
 		w, h := mode[0], mode[1]
-		bytes, bytes_ok := virtio_gpu.framebuffer_bytes_with_list(w, h)
+		bytes, bytes_ok   := virtio_gpu.framebuffer_bytes_with_list(w, h)
 		offset, offset_ok := virtio_gpu.present_list_offset(w, h)
 		if !bytes_ok || !offset_ok do return 30
 		if offset < u64(w) * u64(h) * 4 do return 31
 		if bytes != offset + virtio_gpu.PRESENT_LIST_PAGE_BYTES do return 32
 
 		// Full-screen damage rectangle fits the reallocated scanout dimensions.
-		rects := [1]virtio_gpu.Rect{{x = 0, y = 0, width = w, height = h}}
+		rects := [1]virtio_gpu.Rect {{x = 0, y = 0, width = w, height = h}}
 		if virtio_gpu.present_list_encode(list_page[:], rects[:], w, h) != .None do return 33
 		decoded, dec_prob := virtio_gpu.present_list_decode(list_page[:], 1, w, h)
 		if dec_prob != .None || decoded[0].width != w || decoded[0].height != h do return 34
 
 		// Rectangle exceeding the resized scanout bounds is refused.
-		oob := [1]virtio_gpu.Rect{{x = 0, y = 0, width = w + 1, height = h}}
+		oob := [1]virtio_gpu.Rect {{x = 0, y = 0, width = w + 1, height = h}}
 		if virtio_gpu.present_list_encode(list_page[:], oob[:], w, h) == .None do return 35
 	}
+
 	return 0
 }
 

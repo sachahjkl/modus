@@ -36,8 +36,8 @@ Call_Connection :: struct {
 	files_memory:  Handle, // A call host: the page of the list of its files.
 	calls:         ring.Ring, // The call ring, mapped in this process.
 	region:        []u8, // The call region, mapped in this process.
-	tag:           u32, // The tag of the last call: each call takes the next one, and its completion must have it.
-	module_hash:   [32]u8, // A service: the hash of the module file of its process, which describes its exports (Root_Command.Connect).
+	tag:         u32, // The tag of the last call: each call takes the next one, and its completion must have it.
+	module_hash: [32]u8, // A service: the hash of the module file of its process, which describes its exports (Root_Command.Connect).
 }
 
 // call_direct calls an export of a module that is in this process, with
@@ -73,6 +73,7 @@ call_direct :: proc "contextless" (file: []u8, address: uintptr, function: modul
 	integers: [CALL_INTEGERS]u64
 	places: [module.PARAMETER_CAPACITY]module.Table_Place
 	slices: [module.PARAMETER_CAPACITY]isolated.Slice
+
 	for word, index in function.parameters[:min(int(function.parameter_count), len(arguments))] {
 		argument := &arguments[index]
 		// record_size refused each byte that names no type, and the type
@@ -93,7 +94,7 @@ call_direct :: proc "contextless" (file: []u8, address: uintptr, function: modul
 		case .None, .Integer, .Handle, .Enum, .Enum_Set:
 			integers[word_index] = argument.integer
 		case .Text:
-			slices[index] = {u64(uintptr(raw_data(argument.text))), u64(len(argument.text))}
+			slices[index]        = {u64(uintptr(raw_data(argument.text))), u64(len(argument.text))}
 			integers[word_index] = u64(uintptr(&slices[index]))
 		case .Record:
 			integers[word_index] = u64(uintptr(raw_data(argument.record)))
@@ -108,23 +109,26 @@ call_direct :: proc "contextless" (file: []u8, address: uintptr, function: modul
 			if function.parameter_directions[index] != u8(module.Direction.Append) && argument.table.count > capacity {
 				return not_done(error, index + 1, argument.table.count)
 			}
-			places[index] = {address = u64(uintptr(raw_data(argument.table.records))), count = argument.table.count, capacity = capacity}
+			places[index]        = {address = u64(uintptr(raw_data(argument.table.records))), count = argument.table.count, capacity = capacity}
 			integers[word_index] = u64(uintptr(&places[index]))
 		}
 	}
+
 	// record_size checked that an argument of the call form is free for it.
 	local_error: errors.Error_Record
 	if function.error_record != 0 {
-		integers[module.parameter_word_count(function)] = u64(uintptr(error != nil ? error : &local_error))
+		integers[module.parameter_word_count(function)] = u64(uintptr(error != nil ?error: &local_error))
 	}
 	floats: [CALL_FLOATS]u64
 	out: [CALL_RESULTS]u64
 	export_call(address, &integers, &floats, &out)
+
 	for word, index in function.parameters[:min(int(function.parameter_count), len(arguments))] {
 		if isolated.is_table_or_bytes(word) && function.parameter_directions[index] == u8(module.Direction.Append) {
 			arguments[index].table.count = places[index].count
 		}
 	}
+
 	value, outcome_word := isolated.export_answer(function, {out[0], out[1]})
 	// The module of the export is not a module that this process was built
 	// with: its word goes through the border.
@@ -168,7 +172,7 @@ call_direct :: proc "contextless" (file: []u8, address: uintptr, function: modul
 // else a source that makes it loop holds the caller for ever. The caller then
 // ends the call host. WAIT_FOREVER (or 0): only the stop of the process ends it.
 call_isolated :: proc "contextless" (connection: ^Call_Connection, file: []u8, export: u32, arguments: []isolated.Argument, error: ^errors.Error_Record = nil, keep_memory_objects := false, rows: []u8 = nil, deadline: u64 = WAIT_FOREVER) -> (result: i64, outcome: call_outcome.Call_Outcome) {
-	bound := deadline == 0 ? WAIT_FOREVER : deadline
+	bound := deadline == 0 ?WAIT_FOREVER: deadline
 	// A deadline that passed before the call sends nothing: no work starts.
 	// WAIT_FOREVER skips reading the time page so a Process_Flag.No_Clock
 	// caller never faults on the unmapped time page.
@@ -185,9 +189,11 @@ call_isolated :: proc "contextless" (connection: ^Call_Connection, file: []u8, e
 	// written in the bytes of the record: give a copy of the record.)
 	kept_integers: [module.PARAMETER_CAPACITY]u64
 	kept_memories: [module.PARAMETER_CAPACITY]u64
+
 	for argument, index in arguments[:min(len(arguments), module.PARAMETER_CAPACITY)] {
 		kept_integers[index], kept_memories[index] = argument.integer, argument.table.memory_handle
 	}
+
 	defer for &argument, index in arguments[:min(len(arguments), module.PARAMETER_CAPACITY)] {
 		argument.integer, argument.table.memory_handle = kept_integers[index], kept_memories[index]
 	}
@@ -195,8 +201,9 @@ call_isolated :: proc "contextless" (connection: ^Call_Connection, file: []u8, e
 		for &argument in arguments[:min(len(arguments), module.PARAMETER_CAPACITY)] {
 			argument.table.memory_handle = 0
 		}
+
 		// Each table that does not fit takes its memory object back.
-		for _ in 0 ..< module.PARAMETER_CAPACITY {
+		for _ in 0..<module.PARAMETER_CAPACITY {
 			missing := isolated.room_missing(file, function, arguments, u64(len(connection.region)))
 			if missing.parameter == 0 || kept_memories[missing.parameter - 1] == 0 {
 				break
@@ -215,15 +222,16 @@ call_isolated :: proc "contextless" (connection: ^Call_Connection, file: []u8, e
 		return path_failure(error, .Argument_Refused, errors.error_make(.Too_Long, .Bytes, i64(missing.parameter), i64(min(missing.needed, 1 << 62)), i64(len(connection.region))))
 	}
 	connection.tag += 1
-	if !send(&connection.calls.commands, ring.Record{kind = export, tag = connection.tag, values = {0 = offset, 1 = size}}) {
+	if !send(&connection.calls.commands, ring.Record { kind = export, tag = connection.tag, values = { 0 = offset, 1 = size } }) {
 		return path_failure(error, .Callee_Busy, errors.error_make(.Full, .Requests, 0, ring.CAPACITY, ring.CAPACITY))
 	}
+
 	for {
 		wait := wait_begin()
 		// The state before the ring: a process that answered and stopped is
 		// read with its answer.
 		state, stop_cause, stop_outcome := process_state(connection.process)
-		now := bound == WAIT_FOREVER ? u64(0) : time()
+		now := bound == WAIT_FOREVER ?u64(0): time()
 		completion, waited := call_answer_step(&connection.calls, connection.tag, now, bound, state)
 		switch waited {
 		case .Waits:
@@ -270,7 +278,7 @@ call_isolated :: proc "contextless" (connection: ^Call_Connection, file: []u8, e
 				return path_failure(error, .Answer_Unreadable, errors.error_make(.Bad_Value, .Records, 0, i64(function.result_detail)))
 			}
 			table, _ := isolated.result_table(connection.region, result_place, u64(value), u64(described.size))
-			copied := copy(rows, table) / int(described.size)
+			copied   := copy(rows, table) / int(described.size)
 			return i64(copied), .Succeeded
 		}
 		return value, .Succeeded
@@ -297,7 +305,7 @@ Call_Wait :: enum u8 {
 // caller gave up, and is skipped. With no answer, answer_wait_of decides.
 // It is pure, so a host test gives it a process that never answers.
 call_answer_step :: proc "contextless" (calls: ^ring.Ring, tag: u32, now, deadline: u64, state: op.Process_State) -> (completion: ring.Record, waited: Call_Wait) {
-	for _ in 0 ..< ring.CAPACITY {
+	for _ in 0..<ring.CAPACITY {
 		record := receive(&calls.completions) or {
 			break
 		}
@@ -305,6 +313,7 @@ call_answer_step :: proc "contextless" (calls: ^ring.Ring, tag: u32, now, deadli
 			return record, .Answered
 		}
 	}
+
 	switch answer_wait_of(now, deadline, state) {
 	case .Waits:
 		return {}, .Waits
@@ -371,12 +380,12 @@ CALL_HOST_ADDED_MAPPING_CAPACITY :: 4
 // slot of the call ring or of the call region, and more mappings than
 // CALL_HOST_ADDED_MAPPING_CAPACITY.
 Call_Host_Context :: struct {
-	grants:    [op.CONTEXT_HANDLES]Grant,
-	mappings:  []Mapping,
-	pages:     u64, // The pages of the budget of the call host. 0: CALL_HOST_PAGES.
+	grants:      [op.CONTEXT_HANDLES]Grant,
+	mappings:    []Mapping,
+	pages:       u64, // The pages of the budget of the call host. 0: CALL_HOST_PAGES.
 	limit_pages: u64, // Elastic ceiling. Zero keeps the reservation as the ceiling.
-	processes: u64, // The processes of the budget of the call host. 0: 1.
-	no_clock:  bool, // Create the call host with Process_Flag.No_Clock (no time page, rdtsc/rdtscp trap).
+	processes:   u64, // The processes of the budget of the call host. 0: 1.
+	no_clock:    bool, // Create the call host with Process_Flag.No_Clock (no time page, rdtsc/rdtscp trap).
 }
 
 // call_host_start starts a call host (the module "host" of the boot
@@ -401,7 +410,7 @@ call_host_start :: proc "contextless" (image: []u8, image_memory: Handle, file: 
 	source := Load_Source {
 		image = image,
 	}
-	count := source_closure(source, file, &files)
+	count     := source_closure(source, file, &files)
 	list_size := size_of(info.Image_Header) + count * size_of(info.Image_Entry)
 	if count == 0 || list_size > PAGE_SIZE {
 		return {}, .Argument_Refused
@@ -411,38 +420,42 @@ call_host_start :: proc "contextless" (image: []u8, image_memory: Handle, file: 
 	}
 	connection.files_memory = memory_create(1) or_return
 	page_address := memory_map(connection.files_memory) or_return
-	page := ([^]u8)(page_address)[:PAGE_SIZE]
+	page         := ([^]u8)(page_address)[:PAGE_SIZE]
 	(^info.Image_Header)(page_address)^ = info.image_header_of(u32(count), 0)
 	entries := ([^]info.Image_Entry)(raw_data(page[size_of(info.Image_Header):]))[:count]
 	mappings: [MODULE_SPACE_CAPACITY + IMPORT_CAPACITY + 1 + CALL_HOST_ADDED_MAPPING_CAPACITY]Mapping
 	mappings[0] = {memory = connection.files_memory, address = isolated.FILE_ADDRESS}
-	offset := u64(PAGE_SIZE)
+	offset     := u64(PAGE_SIZE)
+
 	for item, index in files[:count] {
 		if item.offset % PAGE_SIZE != 0 {
 			memory_unmap(page_address)
 			return connection, .Argument_Refused
 		}
-		entries[index] = item^
+		entries[index]        = item^
 		entries[index].offset = offset
 		pages := (item.size + PAGE_SIZE - 1) / PAGE_SIZE
 		mappings[index + 1] = {memory = image_memory, address = isolated.FILE_ADDRESS + offset, first = item.offset / PAGE_SIZE, page_count = pages}
 		offset += pages * PAGE_SIZE
 	}
+
 	memory_unmap(page_address)
 	connection.ring_memory, connection.calls = ring_create() or_return
 	connection.region_memory = memory_create(isolated.REGION_PAGES) or_return
-	region_address := memory_map(connection.region_memory) or_return
+	region_address   := memory_map(connection.region_memory) or_return
 	connection.region = ([^]u8)(region_address)[:isolated.REGION_PAGES * PAGE_SIZE]
 	grants: [op.CONTEXT_HANDLES]Grant
 	mapping_count := count + 1
-	pages := u64(CALL_HOST_PAGES)
-	processes := u64(1)
+	pages         := u64(CALL_HOST_PAGES)
+	processes     := u64(1)
 	if added != nil {
 		grants = added.grants
+
 		for item in added.mappings {
 			mappings[mapping_count] = item
 			mapping_count += 1
 		}
+
 		if added.pages != 0 {
 			pages = added.pages
 		}
@@ -451,17 +464,17 @@ call_host_start :: proc "contextless" (image: []u8, image_memory: Handle, file: 
 		}
 	}
 	values := values_with_seed
-	grants[isolated.GRANT_RING] = {connection.ring_memory, {.Read, .Write}}
-	grants[isolated.GRANT_REGION] = {connection.region_memory, {.Read, .Write}}
+	grants[isolated.GRANT_RING]         = {connection.ring_memory, {.Read, .Write}}
+	grants[isolated.GRANT_REGION]       = {connection.region_memory, {.Read, .Write}}
 	values[isolated.VALUE_FILE_ADDRESS] = isolated.FILE_ADDRESS
-	values[isolated.VALUE_FILE_SIZE] = offset
+	values[isolated.VALUE_FILE_SIZE]    = offset
 	process_flags: op.Process_Flags
 	if added != nil && added.no_clock {
 		process_flags += {.No_Clock}
 	}
 	// Each process slot of the call host needs at least one thread so a
 	// builder with processes > 1 can start its child call hosts.
-	limit_pages := added.limit_pages if added != nil else u64(0)
+	limit_pages       := added.limit_pages if added != nil else u64(0)
 	connection.process = process_start(image_find(image, "host"), name, grants, values, {pages = pages, limit_pages = limit_pages, processes = processes, threads = processes, processor = 500_000, log_records = log_records}, mappings[:mapping_count], process_flags = process_flags) or_return
 	// The first completion says if the call host loaded the module.
 	switch connection_ready_wait(&connection.calls, connection.process) {
@@ -473,7 +486,7 @@ call_host_start :: proc "contextless" (image: []u8, image_memory: Handle, file: 
 		if load_error != nil {
 			load_error^ = loaded
 		}
-		return connection, loaded.stage == u32(module.Load_Stage.Find) ? .Nothing_Has_That_Name : .Argument_Refused
+		return connection, loaded.stage == u32(module.Load_Stage.Find) ? .Nothing_Has_That_Name: .Argument_Refused
 	case .Refused:
 		return connection, .Callee_Unavailable
 	}
@@ -502,7 +515,7 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 	}
 	connection.files_memory = memory_create(1) or_return
 	page_address := memory_map(connection.files_memory) or_return
-	page := ([^]u8)(page_address)[:PAGE_SIZE]
+	page         := ([^]u8)(page_address)[:PAGE_SIZE]
 	(^info.Image_Header)(page_address)^ = info.image_header_of(1, 0)
 	entry := (^info.Image_Entry)(raw_data(page[size_of(info.Image_Header):]))
 	entry^ = {
@@ -514,25 +527,27 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 	memory_unmap(page_address)
 
 	module_pages := (u64(len(module_file)) + PAGE_SIZE - 1) / PAGE_SIZE
-	offset := u64(PAGE_SIZE) + module_pages * PAGE_SIZE
+	offset       := u64(PAGE_SIZE) + module_pages * PAGE_SIZE
 	mappings: [2 + CALL_HOST_ADDED_MAPPING_CAPACITY]Mapping
-	mappings[0] = {memory = connection.files_memory, address = isolated.FILE_ADDRESS}
-	mappings[1] = {memory = module_memory, address = isolated.FILE_ADDRESS + PAGE_SIZE, first = 0, page_count = module_pages}
+	mappings[0]    = {memory = connection.files_memory, address = isolated.FILE_ADDRESS}
+	mappings[1]    = {memory = module_memory, address = isolated.FILE_ADDRESS + PAGE_SIZE, first = 0, page_count = module_pages}
 	mapping_count := 2
 
 	connection.ring_memory, connection.calls = ring_create() or_return
 	connection.region_memory = memory_create(isolated.REGION_PAGES) or_return
-	region_address := memory_map(connection.region_memory) or_return
+	region_address   := memory_map(connection.region_memory) or_return
 	connection.region = ([^]u8)(region_address)[:isolated.REGION_PAGES * PAGE_SIZE]
 	grants: [op.CONTEXT_HANDLES]Grant
-	pages := u64(CALL_HOST_PAGES)
+	pages     := u64(CALL_HOST_PAGES)
 	processes := u64(1)
 	if added != nil {
 		grants = added.grants
+
 		for item in added.mappings {
 			mappings[mapping_count] = item
 			mapping_count += 1
 		}
+
 		if added.pages != 0 {
 			pages = added.pages
 		}
@@ -541,10 +556,10 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 		}
 	}
 	values := values_with_seed
-	grants[isolated.GRANT_RING] = {connection.ring_memory, {.Read, .Write}}
-	grants[isolated.GRANT_REGION] = {connection.region_memory, {.Read, .Write}}
+	grants[isolated.GRANT_RING]         = {connection.ring_memory, {.Read, .Write}}
+	grants[isolated.GRANT_REGION]       = {connection.region_memory, {.Read, .Write}}
 	values[isolated.VALUE_FILE_ADDRESS] = isolated.FILE_ADDRESS
-	values[isolated.VALUE_FILE_SIZE] = offset
+	values[isolated.VALUE_FILE_SIZE]    = offset
 	child_no_clock := added != nil && added.no_clock
 	process_flags: op.Process_Flags
 	if child_no_clock {
@@ -552,7 +567,7 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 	}
 	// Keep at least half of the parent's processor and log budgets so a
 	// nested call host cannot starve its parent builder while running.
-	child_processor := u64(500_000)
+	child_processor   := u64(500_000)
 	child_log_records := log_records
 	if own, read_status := budget_read(); read_status == .Succeeded {
 		if own.processor > 0 {
@@ -560,7 +575,7 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 		}
 		child_log_records = min(child_log_records, own.log_records / 2)
 	}
-	limit_pages := added.limit_pages if added != nil else u64(0)
+	limit_pages       := added.limit_pages if added != nil else u64(0)
 	connection.process = process_start(host_file, name, grants, values, {pages = pages, limit_pages = limit_pages, processes = processes, threads = processes, processor = child_processor, log_records = child_log_records}, mappings[:mapping_count], process_flags = process_flags) or_return
 	switch connection_ready_wait(&connection.calls, connection.process, no_clock = child_no_clock) {
 	case .Ready:
@@ -571,13 +586,12 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 		if load_error != nil {
 			load_error^ = loaded
 		}
-		return connection, loaded.stage == u32(module.Load_Stage.Find) ? .Nothing_Has_That_Name : .Argument_Refused
+		return connection, loaded.stage == u32(module.Load_Stage.Find) ? .Nothing_Has_That_Name: .Argument_Refused
 	case .Refused:
 		return connection, .Callee_Unavailable
 	}
 	return connection, .Callee_Unavailable
 }
-
 
 // service_connection asks the root service for a connection to the
 // service with a name, through a ring to the root service (GRANT_ROOT): a
@@ -589,8 +603,8 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 // of the kernel refusal of a step that maps the connection.
 // A service can name the incoming call for which root must check a grant.
 service_connection :: proc "contextless" (requests: ^ring.Ring, tag: u32, name: string, refused: ^ring.Record = nil, caller: ^Connection = nil) -> (connection: Call_Connection, outcome: call_outcome.Call_Outcome) {
-	packed := name_pack(name)
-	command := ring.Record{kind = u32(root_ring.Root_Command.Connect), tag = tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}}
+	packed  := name_pack(name)
+	command := ring.Record {kind = u32(root_ring.Root_Command.Connect), tag = tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}}
 	if caller != nil {
 		command.values[5] = u64(caller.serial)
 		command.values[6] = u64(caller.call_tag)
@@ -611,7 +625,7 @@ service_connection :: proc "contextless" (requests: ^ring.Ring, tag: u32, name: 
 		return {}, answer
 	}
 	connection = {process = Handle(record.values[0]), ring_memory = Handle(record.values[1]), region_memory = Handle(record.values[2])}
-	connection.module_hash = transmute([32]u8)[4]u64{record.values[3], record.values[4], record.values[5], record.values[6]}
+	connection.module_hash = transmute([32]u8)[4]u64 {record.values[3], record.values[4], record.values[5], record.values[6]}
 	status: call_outcome.Call_Outcome
 	region_pages: u64
 	address: rawptr
@@ -644,7 +658,7 @@ service_connection :: proc "contextless" (requests: ^ring.Ring, tag: u32, name: 
 // the answer, so that no answer with the tag stays in the ring for a later
 // request that uses the same tag.
 service_disconnection :: proc "contextless" (requests: ^ring.Ring, tag: u32, process: Handle) {
-	if process == 0 || !send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Disconnect), tag = tag, values = {6 = u64(process)}}) {
+	if process == 0 || !send(&requests.commands, ring.Record { kind = u32(root_ring.Root_Command.Disconnect), tag = tag, values = { 6 = u64(process) } }) {
 		return
 	}
 	root_answer_wait(requests, tag)
@@ -659,10 +673,12 @@ call_connection_end :: proc "contextless" (connection: ^Call_Connection) {
 	if connection.region != nil {
 		memory_unmap(raw_data(connection.region))
 	}
-	for handle in ([4]Handle{connection.process, connection.ring_memory, connection.region_memory, connection.files_memory}) {
+
+	for handle in ([4]Handle { connection.process, connection.ring_memory, connection.region_memory, connection.files_memory }) {
 		if handle != 0 {
 			close(handle)
 		}
 	}
+
 	connection^ = {}
 }

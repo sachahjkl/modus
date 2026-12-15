@@ -29,7 +29,7 @@
 WIDTH :: 1000
 HEIGHT :: 696
 // The tool counts the module, its load, its stacks and its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = WIDTH, window_height = HEIGHT}
 MARGIN :: 8 // Around the header, the cards and the scroll bar.
 COLUMNS :: 3
 CARD_WIDTH :: 312
@@ -68,15 +68,15 @@ PORTRAIT_PIXELS :: PORTRAIT_WIDTH * PORTRAIT_HEIGHT
 // of the picture, as resources/hall_of_fame/CREDITS.md writes it: a host
 // test of the modus tool checks that both texts are here.
 Person :: struct {
-	name:           string,
-	work:           string, // One line on what the person made.
-	portrait:       Portrait,
+	name:     string,
+	work:     string, // One line on what the person made.
+	portrait: Portrait,
 	credit_author:  string, // Who made the picture.
 	credit_license: string, // The license of the picture.
 }
 
 @(rodata)
-people := Person .[
+people := Person.[
 	{name = "Casey Muratori", work = "Handmade Hero, Molly Rocket, and the spread of the immediate-mode interface."},
 	{name = "Jonathan Blow", work = "Braid, The Witness, Order of the Sinking Star, and the language Jai.", portrait = .Jonathan_Blow, credit_author = "The producers of the video", credit_license = "All rights reserved by its producers; used as a credited frame"},
 	{name = "United States Graphics Company", work = "Engineering graphics, and the typeface Berkeley Mono."},
@@ -148,23 +148,25 @@ hall_window_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height:
 	if tree == nil || width <= 0 || height <= 0 || width > layout.LENGTH_LIMIT || height > layout.LENGTH_LIMIT {
 		return {}, false
 	}
-	if layout.tree_begin(tree, i32(width), i32(height), {child_axis = .Y, padding = {.X = MARGIN, .Y = MARGIN}}) != .Done {
+	if layout.tree_begin(tree, i32(width), i32(height), { child_axis = .Y, padding = { .X = MARGIN, .Y = MARGIN } }) != .Done {
 		return {}, false
 	}
-	hdr_box, s0 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(GRID_TOP - MARGIN)}})
-	_, s1 := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.fill()}, child_axis = .X, gap = tokens.gap})
+	hdr_box, s0  := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(GRID_TOP - MARGIN)}})
+	_, s1        := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.fill()}, child_axis = .X, gap = tokens.gap})
 	view_box, s2 := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.fill()}, child_axis = .Y, gap = tokens.gap, overflow = {.X = .Clip, .Y = .Clip}})
 	if s0 != .Done || s1 != .Done || s2 != .Done {
 		return {}, false
 	}
 	card_boxes: [PERSON_COUNT]layout.Box_Index
 	end_row := min(first + visible, len(heights))
+
 	for row := max(first, 0); row < end_row; row += 1 {
 		row_h := i32(max(heights[row], 1))
-		if _, st := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.px(row_h)}, child_axis = .X, gap = tokens.gap}); st != .Done {
+		if _, st := layout.box_open(tree, { size = { .X = layout.fill(), .Y = layout.px(row_h) }, child_axis = .X, gap = tokens.gap }); st != .Done {
 			return {}, false
 		}
-		for col in 0 ..< COLUMNS {
+
+		for col in 0..<COLUMNS {
 			index := row * COLUMNS + col
 			if index >= PERSON_COUNT {
 				break
@@ -176,24 +178,28 @@ hall_window_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height:
 			}
 			places.card_shown[index] = true
 		}
+
 		if layout.box_close(tree) != .Done {
 			return {}, false
 		}
 	}
-	sc_view := layout.box_close(tree)
+
+	sc_view      := layout.box_close(tree)
 	sb_box, s_sb := layout.box_add(tree, {size = {.X = layout.px(interface.SCROLL_BAR_THICKNESS), .Y = layout.fill()}})
-	sc_body := layout.box_close(tree)
+	sc_body      := layout.box_close(tree)
 	if sc_view != .Done || s_sb != .Done || sc_body != .Done || layout.solve(tree) != .Done {
 		return {}, false
 	}
-	places.header = area_of(tree, hdr_box)
+	places.header     = area_of(tree, hdr_box)
 	places.cards_view = area_of(tree, view_box)
 	places.scroll_bar = area_of(tree, sb_box)
-	for index in 0 ..< PERSON_COUNT {
+
+	for index in 0..<PERSON_COUNT {
 		if places.card_shown[index] {
 			places.cards[index] = area_of(tree, card_boxes[index])
 		}
 	}
+
 	return places, true
 }
 
@@ -204,25 +210,27 @@ first_row: int // The first row of the view.
 // memory. A file with another size is a fault of the build: its person
 // gets a card with no picture, and the log says so.
 portraits_prepare :: proc "contextless" () {
-	sources := #partial [Portrait][]u32 {
-		.Jonathan_Blow  = #load("portraits/jonathan_blow.pixels", []u32),
-		.Theprimeagen   = #load("portraits/theprimeagen.pixels", []u32),
-		.Andreas_Kling  = #load("portraits/andreas_kling.pixels", []u32),
+	sources := #partial[Portrait][]u32 {
+		.Jonathan_Blow = #load("portraits/jonathan_blow.pixels", []u32),
+		.Theprimeagen = #load("portraits/theprimeagen.pixels", []u32),
+		.Andreas_Kling = #load("portraits/andreas_kling.pixels", []u32),
 		.Linus_Torvalds = #load("portraits/linus_torvalds.pixels", []u32),
-		.John_Carmack   = #load("portraits/john_carmack.pixels", []u32),
+		.John_Carmack = #load("portraits/john_carmack.pixels", []u32),
 	}
+
 	for source, portrait in sources {
 		if portrait == .None {
 			continue
 		}
 		if len(source) != PORTRAIT_PIXELS {
-			system.log_fact(.Info, Portrait_Refused{portrait = u64(portrait), pixels = u64(len(source)), portrait_pixels = u64(PORTRAIT_PIXELS)})
+			system.log_fact(.Info, Portrait_Refused {portrait = u64(portrait), pixels = u64(len(source)), portrait_pixels = u64(PORTRAIT_PIXELS)})
 			continue
 		}
 		first := (int(portrait) - 1) * PORTRAIT_PIXELS
 		copy(portrait_pixels[first:][:PORTRAIT_PIXELS], source)
 		portrait_ready[portrait] = true
 	}
+
 	for person, index in people {
 		interface.text_put(&credit_authors[index], "Picture: ")
 		interface.text_put(&credit_authors[index], person.credit_author)
@@ -241,22 +249,23 @@ portrait_canvas :: proc "contextless" (portrait: Portrait) -> graphics.Canvas {
 // are few.
 shapes_measure :: proc "contextless" (table: ^interface.Draw_Table) {
 	row_heights = {}
+
 	for person, index in people {
 		shape := &shapes[index]
 		shape^ = {portrait = person.portrait != .None && portrait_ready[person.portrait], text_x = PADDING}
 		if shape.portrait {
 			shape.text_x = PADDING + PORTRAIT_WIDTH + PADDING
 		}
-		shape.text_room = CARD_WIDTH - shape.text_x - PADDING
+		shape.text_room  = CARD_WIDTH - shape.text_x - PADDING
 		shape.name_lines = interface.text_wrapped_line_count(table, interface.FONT_INTERFACE_BOLD, person.name, shape.text_room)
 		shape.work_lines = interface.text_wrapped_line_count(table, interface.FONT_INTERFACE, person.work, shape.text_room)
 		shape.top_height = (shape.name_lines + shape.work_lines) * LINE + TEXT_GAP
-		shape.height = PADDING + shape.top_height + PADDING
+		shape.height     = PADDING + shape.top_height + PADDING
 		if shape.portrait {
-			shape.top_height = max(shape.top_height, PORTRAIT_HEIGHT)
-			shape.author_lines = interface.text_wrapped_line_count(table, interface.FONT_INTERFACE, interface.text_of(&credit_authors[index]), CREDIT_ROOM)
+			shape.top_height    = max(shape.top_height, PORTRAIT_HEIGHT)
+			shape.author_lines  = interface.text_wrapped_line_count(table, interface.FONT_INTERFACE, interface.text_of(&credit_authors[index]), CREDIT_ROOM)
 			shape.license_lines = interface.text_wrapped_line_count(table, interface.FONT_INTERFACE, person.credit_license, CREDIT_ROOM)
-			shape.height = PADDING + shape.top_height + TEXT_GAP + (shape.author_lines + shape.license_lines) * LINE + PADDING
+			shape.height        = PADDING + shape.top_height + TEXT_GAP + (shape.author_lines + shape.license_lines) * LINE + PADDING
 		}
 		row := index / COLUMNS
 		row_heights[row] = max(row_heights[row], shape.height)
@@ -267,7 +276,8 @@ shapes_measure :: proc "contextless" (table: ^interface.Draw_Table) {
 // from a first row. A row taller than the view is shown alone.
 visible_rows_from :: proc "contextless" (first: int) -> (count: int) {
 	used := 0
-	for row in first ..< ROW_COUNT {
+
+	for row in first..<ROW_COUNT {
 		needed := row_heights[row]
 		if count > 0 {
 			needed += GAP
@@ -275,20 +285,22 @@ visible_rows_from :: proc "contextless" (first: int) -> (count: int) {
 				break
 			}
 		}
-		used += needed
+		used  += needed
 		count += 1
 	}
+
 	return
 }
 
 // last_first_row gives the first row of the view that shows the last row:
 // the view goes no further down.
 last_first_row :: proc "contextless" () -> int {
-	for first in 0 ..< ROW_COUNT {
+	for first in 0..<ROW_COUNT {
 		if first + visible_rows_from(first) == ROW_COUNT {
 			return first
 		}
 	}
+
 	return ROW_COUNT - 1
 }
 
@@ -306,12 +318,13 @@ card_place :: proc "contextless" (index: int) -> (area: interface.Area, shown: b
 choose_by_input :: proc "contextless" (frame: ^interface.Frame) {
 	input := frame.input
 	if input.pressed && input.pointer_known {
-		for index in 0 ..< PERSON_COUNT {
+		for index in 0..<PERSON_COUNT {
 			if area, shown := card_place(index); shown && interface.area_contains(area, input.press_x, input.press_y) {
 				chosen = index
 			}
 		}
 	}
+
 	for &key in input.keys[:input.key_count] {
 		if key.taken {
 			continue
@@ -347,6 +360,7 @@ view_show_chosen :: proc "contextless" () {
 	if row < first_row {
 		first_row = row
 	}
+
 	for row >= first_row + visible_rows_from(first_row) {
 		first_row += 1
 	}
@@ -355,10 +369,10 @@ view_show_chosen :: proc "contextless" () {
 // header_draw draws the title, then the caption and the keys when each
 // one has its whole width: a text is whole or absent.
 header_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area) {
-	after := interface.draw_text(table, area.x, area.y, TITLE, hall_tokens.text, interface.FONT_INTERFACE_BOLD)
-	caption_x := after + 16
+	after       := interface.draw_text(table, area.x, area.y, TITLE, hall_tokens.text, interface.FONT_INTERFACE_BOLD)
+	caption_x   := after + 16
 	caption_end := caption_x + interface.text_measured_width(table, interface.FONT_INTERFACE, CAPTION)
-	hint_x := area.x + area.width - interface.text_measured_width(table, interface.FONT_INTERFACE, HINT)
+	hint_x      := area.x + area.width - interface.text_measured_width(table, interface.FONT_INTERFACE, HINT)
 	if caption_end <= area.x + area.width {
 		interface.draw_text(table, caption_x, area.y, CAPTION, hall_tokens.text_dim, interface.FONT_INTERFACE)
 	}
@@ -371,9 +385,9 @@ header_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface
 // pixel, or of 2 pixels in the chosen blue for the chosen card; the
 // portrait with its credit under it; the name and the line.
 card_draw :: proc "contextless" (frame: ^interface.Frame, index: int, area: interface.Area) {
-	table := frame.table
+	table  := frame.table
 	person := people[index]
-	shape := &shapes[index]
+	shape  := &shapes[index]
 	border := 1
 	if index == chosen {
 		border = 2
@@ -402,15 +416,15 @@ card_draw :: proc "contextless" (frame: ^interface.Frame, index: int, area: inte
 // build describes the whole window for one frame, and gives the count of
 // the cards that it drew.
 build :: proc "contextless" (frame: ^interface.Frame) -> (drawn: int) {
-	table := frame.table
+	table         := frame.table
 	hall_tokens, _ = layout.tokens_for(graphics.appearance, .Standard)
 	shapes_measure(table)
 	first_row = min(first_row, last_first_row())
-	before := chosen
+	before   := chosen
 	choose_by_input(frame)
 	if chosen != before {
 		view_show_chosen()
-		system.log_fact(.Info, Card_Chosen{chosen_name = value_kinds.text_field(people[chosen].name, 40)})
+		system.log_fact(.Info, Card_Chosen {chosen_name = value_kinds.text_field(people[chosen].name, 40)})
 	}
 
 	interface.background(frame, {0, 0, WIDTH, HEIGHT})
@@ -424,23 +438,25 @@ build :: proc "contextless" (frame: ^interface.Frame) -> (drawn: int) {
 	// the first to the last first row.
 	last := last_first_row()
 	if last > 0 {
-		rows := interface.Scroll_Range{total = ROW_COUNT, visible = ROW_COUNT - last, first = first_row}
+		rows := interface.Scroll_Range {total = ROW_COUNT, visible = ROW_COUNT - last, first = first_row}
 		// The wheel over the cards moves the rows too.
 		moved := interface.scroll_bar(frame, places.scroll_bar, interface.identity("people"), .Vertical, rows, {}, "people", places.cards_view)
 		if moved.changed {
 			first_row = moved.first
-			visible = visible_rows_from(first_row)
+			visible   = visible_rows_from(first_row)
 			if updated, ok := hall_window_layout(&hall_layout_tree, WIDTH, HEIGHT, row_heights[:], first_row, visible, hall_tokens); ok {
 				hall_places = updated
 			}
 		}
 	}
-	for index in 0 ..< PERSON_COUNT {
+
+	for index in 0..<PERSON_COUNT {
 		if area, shown := card_place(index); shown {
 			card_draw(frame, index, area)
 			drawn += 1
 		}
 	}
+
 	return
 }
 
@@ -448,16 +464,17 @@ build :: proc "contextless" (frame: ^interface.Frame) -> (drawn: int) {
 // each event of the window until the process is stopped. With no window,
 // it stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "hall_of_fame")
 	if !ok {
 		system.stop(.Failed)
 	}
 	portraits_prepare()
 	picture_memories[0] = portrait_pixels[:]
-	window_memory.drawing.now.picture_memories = picture_memories[:]
+	window_memory.drawing.now.picture_memories    = picture_memories[:]
 	window_memory.drawing.before.picture_memories = picture_memories[:]
 	logged := false
+
 	for {
 		frame := interface.window_frame_start(&window_memory, &window)
 		drawn := build(&frame)
@@ -466,7 +483,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// wake: the line says what the screen has.
 		if !logged && !window_memory.drawing.late {
 			logged = true
-			system.log_fact(.Info, First_Frame_Drawn{drawn = u64(drawn), cards = u64(PERSON_COUNT), draw_time = window_memory.drawing.draw_time / 1000})
+			system.log_fact(.Info, First_Frame_Drawn {drawn = u64(drawn), cards = u64(PERSON_COUNT), draw_time = window_memory.drawing.draw_time / 1000})
 		}
 		deadline: u64 = system.WAIT_FOREVER
 		if time, due := interface.window_scroll_bar_wake(&window_memory.drawing); due {

@@ -63,9 +63,11 @@ fill :: proc "contextless" (canvas: Canvas, x, y, width, height: int, color: Col
 	if x0 >= x1 {
 		return
 	}
-	for line in y0 ..< y1 {
+
+	for line in y0..<y1 {
 		row := canvas.pixels[line * canvas.stride:]
-		for column in x0 ..< x1 {
+
+		for column in x0..<x1 {
 			row[column] = color
 		}
 	}
@@ -98,12 +100,13 @@ pixel :: #force_inline proc "contextless" (canvas: Canvas, x, y: int, color: Col
 // grows with the length: a caller bounds the points, as `paint` does. A line
 // of a draw table is the stroke of a path (`interface.draw_line`).
 line :: proc "contextless" (canvas: Canvas, from_x, from_y, to_x, to_y: int, thickness: int, color: Color) {
-	x, y := from_x, from_y
+	x, y       := from_x, from_y
 	distance_x := abs(to_x - from_x)
 	distance_y := -abs(to_y - from_y)
-	step_x := from_x < to_x ? 1 : -1
-	step_y := from_y < to_y ? 1 : -1
-	error := distance_x + distance_y
+	step_x     := from_x < to_x ?1: -1
+	step_y     := from_y < to_y ?1: -1
+	error      := distance_x + distance_y
+
 	for {
 		fill(canvas, x - thickness / 2, y - thickness / 2, thickness, thickness, color)
 		if x == to_x && y == to_y {
@@ -112,11 +115,11 @@ line :: proc "contextless" (canvas: Canvas, from_x, from_y, to_x, to_y: int, thi
 		twice := 2 * error
 		if twice >= distance_y {
 			error += distance_y
-			x += step_x
+			x     += step_x
 		}
 		if twice <= distance_x {
 			error += distance_x
-			y += step_y
+			y     += step_y
 		}
 	}
 }
@@ -131,7 +134,8 @@ copy :: proc "contextless" (canvas: Canvas, x, y: int, source: Canvas) {
 	if x0 >= x1 {
 		return
 	}
-	for line in y0 ..< y1 {
+
+	for line in y0..<y1 {
 		intrinsics.mem_copy_non_overlapping(
 			&canvas.pixels[line * canvas.stride + x0],
 			&source.pixels[(line - y) * source.stride + (x0 - x)],
@@ -144,11 +148,13 @@ copy :: proc "contextless" (canvas: Canvas, x, y: int, source: Canvas) {
 unsigned :: proc "contextless" (canvas: Canvas, x, y: int, value: u64, color: Color, minimum_digits := 1) -> int {
 	digits: [20]u8
 	count := 0
-	rest := value
+	rest  := value
+
 	for rest != 0 || count < minimum_digits {
 		digits[len(digits) - 1 - count] = u8('0' + rest % 10)
 		count += 1
-		rest /= 10
+		rest  /= 10
 	}
+
 	return text(canvas, x, y, string(digits[len(digits) - count:]), color)
 }

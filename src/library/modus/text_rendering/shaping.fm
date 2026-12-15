@@ -48,7 +48,7 @@ INVISIBLE_GLYPH :: REPLACEMENT_GLYPH - 1
 // line holds, DerivedCoreProperties.txt).
 is_invisible_format :: proc "contextless" (character: rune) -> bool {
 	switch character {
-	case 0x00AD, 0x061C, 0x180E, 0x200B ..= 0x200F, 0x202A ..= 0x202E, 0x2060 ..= 0x2064, 0x2066 ..= 0x2069, 0xFEFF:
+	case 0x00AD, 0x061C, 0x180E, 0x200B..=0x200F, 0x202A..=0x202E, 0x2060..=0x2064, 0x2066..=0x2069, 0xFEFF:
 		return true
 	}
 	return false
@@ -77,7 +77,7 @@ direct_glyph_parts :: proc "contextless" (glyph: u32) -> (font: Outline_Font, in
 	if glyph < DIRECT_GLYPH_FIRST || glyph >= DIRECT_GLYPH_FIRST + DIRECT_GLYPH_SPAN {
 		return .None, 0, false
 	}
-	number := (glyph >> 16) & (1 << FONT_FIELD_BITS - 1)
+	number  := (glyph >> 16) & (1 << FONT_FIELD_BITS - 1)
 	font, ok = outline_font_of_word(u64(number))
 	if !ok {
 		return .None, 0, false
@@ -138,10 +138,10 @@ Text_Range :: struct {
 // over a set of fonts; or one advance for every character: a grid of cells.
 Spacing :: struct {
 	// The fonts: nil is the set that this copy of the package opened (open).
-	fonts:         ^Font_Set,
-	face:          Face,
-	size:          int, // The text size, in 1/64 of a pixel.
-	cell_advance:  i32, // Above 0: each character, the replacement glyph too, has this advance and no pair: the cells of a grid.
+	fonts:        ^Font_Set,
+	face:         Face,
+	size:         int, // The text size, in 1/64 of a pixel.
+	cell_advance: i32, // Above 0: each character, the replacement glyph too, has this advance and no pair: the cells of a grid.
 	without_pairs: bool, // No pair adjustment: the text as its advances alone place it.
 }
 
@@ -182,11 +182,11 @@ glyph_of :: #force_inline proc "contextless" (character: rune) -> u32 {
 // with no pair, and the first byte of its character.
 @(private)
 Resolved :: struct {
-	glyph:     u32, // As Placed_Glyph.glyph.
-	font:      Outline_Font, // None: a cell, or the replacement glyph; neither has a pair.
-	index:     i32, // The glyph index in that font: 16 bits.
-	advance:   i32, // From 0 to its bound.
-	cluster:   u32, // The first byte of its character in the text.
+	glyph:   u32, // As Placed_Glyph.glyph.
+	font:    Outline_Font, // None: a cell, or the replacement glyph; neither has a pair.
+	index:   i32, // The glyph index in that font: 16 bits.
+	advance: i32, // From 0 to its bound.
+	cluster: u32, // The first byte of its character in the text.
 	// A mark: its place from the origin of its base, in 1/64 of a pixel,
 	// and how the reader places it.
 	offset_x:  i32,
@@ -198,7 +198,7 @@ Resolved :: struct {
 // character two, each other one.
 @(private)
 cell_advance_of :: proc "contextless" (spacing: ^Spacing, character: rune) -> i32 {
-	cells: i32 = cell_width_of(character) == .Two ? 2 : 1
+	cells: i32 = cell_width_of(character) == .Two ?2: 1
 	return clamp(spacing.cell_advance * cells, 0, CELL_ADVANCE_LIMIT)
 }
 
@@ -218,11 +218,11 @@ resolve :: proc "contextless" (spacing: ^Spacing, character: rune, valid: bool) 
 @(private)
 resolve_in_chain :: proc "contextless" (spacing: ^Spacing, character: rune, valid: bool, rule: Script_Font_Rule) -> (resolved: Resolved, reached: bool) {
 	if spacing.cell_advance > 0 {
-		resolved.glyph = valid ? glyph_of(character) : REPLACEMENT_GLYPH
-		resolved.advance = valid ? cell_advance_of(spacing, character) : clamp(spacing.cell_advance, 0, CELL_ADVANCE_LIMIT)
+		resolved.glyph   = valid ?glyph_of(character): REPLACEMENT_GLYPH
+		resolved.advance = valid ?cell_advance_of(spacing, character): clamp(spacing.cell_advance, 0, CELL_ADVANCE_LIMIT)
 		return resolved, false
 	}
-	set := spacing.fonts != nil ? spacing.fonts : &state.font_set
+	set := spacing.fonts != nil ?spacing.fonts: &state.font_set
 	if valid && is_invisible_format(character) {
 		resolved.glyph = INVISIBLE_GLYPH
 		return resolved, false
@@ -240,7 +240,7 @@ resolve_in_chain :: proc "contextless" (spacing: ^Spacing, character: rune, vali
 		// The digit zero is in the first font of each face: no font of the
 		// set is asked.
 		zero_font, zero_index, _ := chain_glyph(set, spacing.face, REPLACEMENT_ADVANCE_CHARACTER, .Skip)
-		resolved.advance, _ = glyph_advance_in(set, spacing.face, zero_font, zero_index, spacing.size)
+		resolved.advance, _       = glyph_advance_in(set, spacing.face, zero_font, zero_index, spacing.size)
 		return resolved, false
 	}
 	if character_index, in_cache := font_characters.character_index(character); in_cache {
@@ -257,7 +257,7 @@ resolve_in_chain :: proc "contextless" (spacing: ^Spacing, character: rune, vali
 // ligature that a substitution gave.
 @(private)
 resolve_index :: proc "contextless" (spacing: ^Spacing, font: Outline_Font, index: int) -> (resolved: Resolved) {
-	set := spacing.fonts != nil ? spacing.fonts : &state.font_set
+	set     := spacing.fonts != nil ?spacing.fonts: &state.font_set
 	resolved = {glyph = direct_glyph(font, index), font = font, index = i32(index & 0xFFFF)}
 	resolved.advance, _ = glyph_advance_in(set, spacing.face, font, index, spacing.size)
 	return resolved
@@ -270,7 +270,7 @@ pair_of :: proc "contextless" (spacing: ^Spacing, left, right: Resolved) -> i32 
 	if spacing.cell_advance > 0 || spacing.without_pairs || left.font == .None || left.font != right.font {
 		return 0
 	}
-	set := spacing.fonts != nil ? spacing.fonts : &state.font_set
+	set := spacing.fonts != nil ?spacing.fonts: &state.font_set
 	return glyph_pair_in(set, spacing.face, left.font, int(left.index), int(right.index), spacing.size)
 }
 
@@ -280,13 +280,13 @@ pair_of :: proc "contextless" (spacing: ^Spacing, left, right: Resolved) -> i32 
 // composition of UAX #15 done: base is the composed character when a font
 // has it, and marks are those that stayed apart.
 Cluster :: struct {
-	base:         rune,
-	base_valid:   bool, // false: an invalid sequence, the replacement glyph.
-	dotted:       bool, // The marks had no base: base is the dotted circle.
-	marks:         [CLUSTER_MARK_LIMIT]rune,
-	mark_places:   [CLUSTER_MARK_LIMIT]u32, // The first byte of each mark.
-	mark_count:    int,
-	start, end:    int, // Its bytes.
+	base:        rune,
+	base_valid:  bool, // false: an invalid sequence, the replacement glyph.
+	dotted:      bool, // The marks had no base: base is the dotted circle.
+	marks:       [CLUSTER_MARK_LIMIT]rune,
+	mark_places: [CLUSTER_MARK_LIMIT]u32, // The first byte of each mark.
+	mark_count:  int,
+	start, end:  int, // Its bytes.
 	sara_am_taken: int, // The byte of the SARA AM after it whose NIKHAHIT it took; -1: none.
 }
 
@@ -298,7 +298,7 @@ Cluster :: struct {
 @(private)
 is_cluster_break :: proc "contextless" (character: rune) -> bool {
 	switch character {
-	case 0x0009 ..= 0x000D, 0x001C ..= 0x0020, 0x0085, 0x1680, 0x2000 ..= 0x200A, 0x2028, 0x2029, 0x205F, 0x3000:
+	case 0x0009..=0x000D, 0x001C..=0x0020, 0x0085, 0x1680, 0x2000..=0x200A, 0x2028, 0x2029, 0x205F, 0x3000:
 		return true
 	}
 	return false
@@ -319,7 +319,7 @@ SARA_AM_LAO :: rune(0x0EB3)
 @(private)
 is_thai_above_mark :: proc "contextless" (character: rune) -> bool {
 	switch character & ~rune(0x0080) {
-	case 0x0E31, 0x0E34 ..= 0x0E37, 0x0E3B, 0x0E47 ..= 0x0E4E:
+	case 0x0E31, 0x0E34..=0x0E37, 0x0E3B, 0x0E47..=0x0E4E:
 		return true
 	}
 	return false
@@ -368,7 +368,7 @@ cluster_read_written :: proc "contextless" (set: ^Font_Set, face: Face, text: []
 	if length == 0 {
 		return {}, false
 	}
-	cluster.start = place
+	cluster.start         = place
 	cluster.sara_am_taken = -1
 	at := place
 	if valid && is_mark(character) {
@@ -385,16 +385,18 @@ cluster_read_written :: proc "contextless" (set: ^Font_Set, face: Face, text: []
 			return cluster, true
 		}
 	}
+
 	for cluster.mark_count < CLUSTER_MARK_LIMIT {
 		mark, mark_length, mark_valid := text_encoding.character_decode(text, at)
 		if mark_length == 0 || !mark_valid || !is_mark(mark) {
 			break
 		}
-		cluster.marks[cluster.mark_count] = mark
+		cluster.marks[cluster.mark_count]       = mark
 		cluster.mark_places[cluster.mark_count] = u32(at)
 		cluster.mark_count += 1
 		at += mark_length
 	}
+
 	cluster.end = at
 	// The NIKHAHIT of a SARA AM after the cluster, before its tone marks
 	// and its vowels above: when the fonts draw both of its parts and the
@@ -404,37 +406,43 @@ cluster_read_written :: proc "contextless" (set: ^Font_Set, face: Face, text: []
 	if !cluster.dotted && sara_am_length > 0 && sara_am_valid && is_sara_am(sara_am) && cluster.mark_count < CLUSTER_MARK_LIMIT && character_drawn(set, face, sara_am + 0x1A) && character_drawn(set, face, sara_am - 1) {
 		cluster.sara_am_taken = at
 		position := cluster.mark_count
+
 		for position > 0 && is_thai_above_mark(cluster.marks[position - 1]) {
 			position -= 1
 		}
+
 		for index := cluster.mark_count; index > position; index -= 1 {
-			cluster.marks[index] = cluster.marks[index - 1]
+			cluster.marks[index]       = cluster.marks[index - 1]
 			cluster.mark_places[index] = cluster.mark_places[index - 1]
 		}
-		cluster.marks[position] = sara_am + 0x1A
+
+		cluster.marks[position]       = sara_am + 0x1A
 		cluster.mark_places[position] = u32(at)
 		cluster.mark_count += 1
 	}
 	if cluster.dotted || cluster.mark_count == 0 {
 		return cluster, true
 	}
+
 	// The canonical order: a stable sort of the marks by their class.
-	for index in 1 ..< cluster.mark_count {
+	for index in 1..<cluster.mark_count {
 		for back := index; back > 0 && combining_class_of(cluster.marks[back]) < combining_class_of(cluster.marks[back - 1]) && combining_class_of(cluster.marks[back]) != 0; back -= 1 {
 			cluster.marks[back], cluster.marks[back - 1] = cluster.marks[back - 1], cluster.marks[back]
 			cluster.mark_places[back], cluster.mark_places[back - 1] = cluster.mark_places[back - 1], cluster.mark_places[back]
 		}
 	}
+
 	// The composition: each mark composes with the base unless a mark that
 	// stayed apart before it blocks it (UAX #15, D115): a kept mark of the
 	// class 0, anywhere before it, is a starter that blocks each mark
 	// after it; else the last kept mark, the highest class in canonical
 	// order, blocks a mark of its class or lower.
-	kept := 0
+	kept         := 0
 	kept_starter := false
-	for index in 0 ..< cluster.mark_count {
-		mark := cluster.marks[index]
-		class := combining_class_of(mark)
+
+	for index in 0..<cluster.mark_count {
+		mark    := cluster.marks[index]
+		class   := combining_class_of(mark)
 		blocked := kept_starter || (kept > 0 && combining_class_of(cluster.marks[kept - 1]) >= class)
 		if !blocked {
 			if composed, found := compose(cluster.base, mark); found && character_drawn(set, face, composed) {
@@ -442,11 +450,12 @@ cluster_read_written :: proc "contextless" (set: ^Font_Set, face: Face, text: []
 				continue
 			}
 		}
-		cluster.marks[kept] = mark
+		cluster.marks[kept]       = mark
 		cluster.mark_places[kept] = cluster.mark_places[index]
 		kept += 1
 		kept_starter ||= class == 0
 	}
+
 	cluster.mark_count = kept
 	return cluster, true
 }
@@ -474,7 +483,7 @@ Shaped :: struct {
 	// A syllable that the engine of the lookups shaped (indic.odin): its
 	// glyphs hold their pairs already, so no pair of the table kern joins
 	// it to the cluster beside it.
-	syllable:   bool,
+	syllable: bool,
 }
 
 // Shaper: the walk over the clusters of a text, with the joining type of
@@ -491,16 +500,16 @@ Shaper :: struct {
 	sara_am_taken: int,
 	// The cluster before ended with a letter or a mark: the next syllable
 	// of a script of India does not start a word (the feature init).
-	after_letter:  bool,
+	after_letter: bool,
 	// The work of the engine of the lookups for the whole call, in
 	// proportion to the bytes of the text (vector_font.layout_budget_of_text):
 	// each syllable, each test of the font and each pair take from it.
-	budget:        vector_font.Layout_Budget,
+	budget: vector_font.Layout_Budget,
 }
 
 @(private)
 shaper_of :: proc "contextless" (spacing: ^Spacing, text: []u8) -> Shaper {
-	return {spacing = spacing, set = spacing.fonts != nil ? spacing.fonts : &state.font_set, text = text, sara_am_taken = -1, budget = vector_font.layout_budget_of_text(len(text))}
+	return {spacing = spacing, set = spacing.fonts != nil ?spacing.fonts: &state.font_set, text = text, sara_am_taken = -1, budget = vector_font.layout_budget_of_text(len(text))}
 }
 
 // The Arabic letters that make a ligature with a lam before them: the
@@ -516,13 +525,14 @@ LAM :: rune(0x0644)
 joins_after :: #force_inline proc "contextless" (type: Joining_Type) -> bool {
 	return type == .Dual || type == .Left || type == .Join_Causing
 }
+
 @(private)
 joins_before :: #force_inline proc "contextless" (type: Joining_Type) -> bool {
 	return type == .Dual || type == .Right || type == .Join_Causing
 }
 
 @(private)
-ARAB :: vector_font.Feature_Tag{'a', 'r', 'a', 'b'}
+ARAB :: vector_font.Feature_Tag {'a', 'r', 'a', 'b'}
 
 // form_feature gives the feature of the form of a letter that joins the
 // letter before it, the letter after it, both, or neither.
@@ -564,18 +574,21 @@ font_forms :: proc "contextless" (set: ^Font_Set, font: Outline_Font, index: int
 		formed[0], formed_count = parts[0], 1
 	}
 	body = formed[0]
+
 	for glyph in formed[1:formed_count] {
 		if mark_count < FONT_MARK_LIMIT {
 			marks[mark_count] = glyph
-			mark_count += 1
+			mark_count       += 1
 		}
 	}
+
 	for glyph in parts[1:part_count] {
 		if mark_count < FONT_MARK_LIMIT {
 			marks[mark_count] = glyph
-			mark_count += 1
+			mark_count       += 1
 		}
 	}
+
 	return body, mark_count, body != index || mark_count > 0
 }
 
@@ -584,17 +597,17 @@ font_forms :: proc "contextless" (set: ^Font_Set, font: Outline_Font, index: int
 @(private)
 opentype_script_of :: proc "contextless" (character: rune) -> vector_font.Feature_Tag {
 	switch character {
-	case 0x0590 ..= 0x05FF, 0xFB1D ..= 0xFB4F:
+	case 0x0590..=0x05FF, 0xFB1D..=0xFB4F:
 		return {'h', 'e', 'b', 'r'}
-	case 0x0600 ..= 0x08FF, 0xFB50 ..= 0xFDFF, 0xFE70 ..= 0xFEFF:
+	case 0x0600..=0x08FF, 0xFB50..=0xFDFF, 0xFE70..=0xFEFF:
 		return ARAB
-	case 0x0370 ..= 0x03FF, 0x1F00 ..= 0x1FFF:
+	case 0x0370..=0x03FF, 0x1F00..=0x1FFF:
 		return {'g', 'r', 'e', 'k'}
-	case 0x0400 ..= 0x052F:
+	case 0x0400..=0x052F:
 		return {'c', 'y', 'r', 'l'}
-	case 0x0E00 ..= 0x0E7F:
+	case 0x0E00..=0x0E7F:
 		return {'t', 'h', 'a', 'i'}
-	case 0x0900 ..= 0x097F:
+	case 0x0900..=0x097F:
 		return {'d', 'e', 'v', '2'}
 	}
 	return {'l', 'a', 't', 'n'}
@@ -620,16 +633,16 @@ mark_place :: proc "contextless" (spacing: ^Spacing, set: ^Font_Set, shaped: ^Sh
 		before := &shaped.marks[shaped.mark_count - 1]
 		if before.font == font && before.placement == .Anchored {
 			if dx, dy, found, problem := vector_font.mark_anchor_offset(file, shaped.script, .Mark, int(before.index), int(mark.index), budget); problem == .None && found {
-				mark.offset_x = i32(clamp(i64(before.offset_x) + units_at_size(dx, spacing.size, scale), -limit, limit))
-				mark.offset_y = i32(clamp(i64(before.offset_y) + units_at_size(dy, spacing.size, scale), -limit, limit))
+				mark.offset_x  = i32(clamp(i64(before.offset_x) + units_at_size(dx, spacing.size, scale), -limit, limit))
+				mark.offset_y  = i32(clamp(i64(before.offset_y) + units_at_size(dy, spacing.size, scale), -limit, limit))
 				mark.placement = .Anchored
 				return
 			}
 		}
 	}
 	if dx, dy, found, problem := vector_font.mark_anchor_offset(file, shaped.script, .Base, int(shaped.base.index), int(mark.index), budget); problem == .None && found {
-		mark.offset_x = i32(clamp(units_at_size(dx, spacing.size, scale), -limit, limit))
-		mark.offset_y = i32(clamp(units_at_size(dy, spacing.size, scale), -limit, limit))
+		mark.offset_x  = i32(clamp(units_at_size(dx, spacing.size, scale), -limit, limit))
+		mark.offset_y  = i32(clamp(units_at_size(dy, spacing.size, scale), -limit, limit))
 		mark.placement = .Anchored
 	}
 }
@@ -642,12 +655,12 @@ shaper_next :: proc "contextless" (shaper: ^Shaper, shaped: ^Shaped) -> bool {
 	}
 	cluster := cluster_read_written(shaper.set, shaper.spacing.face, shaper.text, shaper.place, shaper.sara_am_taken) or_return
 	shaper.sara_am_taken = cluster.sara_am_taken
-	shaped^ = {start = cluster.start, end = cluster.end}
-	spacing := shaper.spacing
+	shaped^     = {start = cluster.start, end = cluster.end}
+	spacing    := shaper.spacing
 	shaped.base = resolve(spacing, cluster.base, cluster.base_valid)
 	shaped.base.cluster = u32(cluster.start)
-	shaped.script = opentype_script_of(cluster.base)
-	type := cluster.base_valid && !cluster.dotted ? joining_type_of(cluster.base) : .None
+	shaped.script       = opentype_script_of(cluster.base)
+	type := cluster.base_valid && !cluster.dotted ?joining_type_of(cluster.base): .None
 	ligature_cluster: Cluster
 	ligature_made := false
 	if type != .None && type != .Transparent && spacing.cell_advance == 0 && shaped.base.font != .None {
@@ -655,21 +668,23 @@ shaper_next :: proc "contextless" (shaper: ^Shaper, shaped: ^Shaped) -> bool {
 		// The letter after it, through the format characters of no width
 		// (Transparent): an LRM between two letters keeps their join. At
 		// most CLUSTER_MARK_LIMIT of them are looked through.
-		next_type := next_length > 0 && next_valid ? joining_type_of(next) : .None
-		ahead := cluster.end + next_length
-		for _ in 0 ..< CLUSTER_MARK_LIMIT {
+		next_type := next_length > 0 && next_valid ?joining_type_of(next): .None
+		ahead     := cluster.end + next_length
+
+		for _ in 0..<CLUSTER_MARK_LIMIT {
 			if next_type != .Transparent {
 				break
 			}
 			after_next, after_length, after_valid := text_encoding.character_decode(shaper.text, ahead)
-			next_type = after_length > 0 && after_valid ? joining_type_of(after_next) : .None
-			ahead += after_length
+			next_type = after_length > 0 && after_valid ?joining_type_of(after_next): .None
+			ahead    += after_length
 		}
+
 		if next_type == .Transparent {
 			next_type = .None
 		}
-		before := joins_after(shaper.previous) && joins_before(type)
-		after := joins_after(type) && joins_before(next_type)
+		before       := joins_after(shaper.previous) && joins_before(type)
+		after        := joins_after(type) && joins_before(next_type)
 		base_cluster := shaped.base.cluster
 		// Lam and an alef after it: one glyph, the ligature of the
 		// presentation forms, final when the lam joins the letter before.
@@ -677,9 +692,9 @@ shaper_next :: proc "contextless" (shaper: ^Shaper, shaped: ^Shaped) -> bool {
 			ligature := lam_alef_of(next, before)
 			if ligature != 0 && character_drawn(shaper.set, spacing.face, ligature) {
 				if after_cluster, read := cluster_read_written(shaper.set, spacing.face, shaper.text, cluster.end, cluster.sara_am_taken); read {
-					ligature_cluster = after_cluster
-					ligature_made = true
-					shaped.base = resolve(spacing, ligature, true)
+					ligature_cluster    = after_cluster
+					ligature_made       = true
+					shaped.base         = resolve(spacing, ligature, true)
 					shaped.base.cluster = base_cluster
 					type = .Right // The ligature ends with the alef, which joins nothing after it.
 				}
@@ -696,10 +711,11 @@ shaper_next :: proc "contextless" (shaper: ^Shaper, shaped: ^Shaped) -> bool {
 				font_marks: [FONT_MARK_LIMIT]int
 				body, font_mark_count, changed := font_forms(shaper.set, font, int(shaped.base.index), before, after, &font_marks, &shaper.budget)
 				if changed {
-					shaped.base = resolve_index(spacing, font, body)
+					shaped.base         = resolve_index(spacing, font, body)
 					shaped.base.cluster = base_cluster
+
 					for glyph in font_marks[:min(font_mark_count, CLUSTER_MARK_LIMIT)] {
-						mark := resolve_index(spacing, font, glyph)
+						mark        := resolve_index(spacing, font, glyph)
 						mark.advance = 0
 						mark.cluster = base_cluster
 						mark.placement = .Centred
@@ -707,6 +723,7 @@ shaper_next :: proc "contextless" (shaper: ^Shaper, shaped: ^Shaped) -> bool {
 						shaped.marks[shaped.mark_count] = mark
 						shaped.mark_count += 1
 					}
+
 					made = true
 				}
 			}
@@ -732,7 +749,7 @@ shaper_next :: proc "contextless" (shaper: ^Shaper, shaped: ^Shaped) -> bool {
 	shaper.place = cluster.end
 	marks_add(spacing, shaper.set, shaped, &cluster, &shaper.budget)
 	if ligature_made {
-		shaped.end = ligature_cluster.end
+		shaped.end   = ligature_cluster.end
 		shaper.place = ligature_cluster.end
 		// The cluster after the ligature learns from the alef, the last
 		// cluster read, whether its SARA AM lost its NIKHAHIT.
@@ -747,13 +764,13 @@ shaper_next :: proc "contextless" (shaper: ^Shaper, shaped: ^Shaped) -> bool {
 // it, so that a reader sees it.
 @(private)
 marks_add :: proc "contextless" (spacing: ^Spacing, set: ^Font_Set, shaped: ^Shaped, cluster: ^Cluster, budget: ^vector_font.Layout_Budget) {
-	for index in 0 ..< cluster.mark_count {
+	for index in 0..<cluster.mark_count {
 		if shaped.mark_count >= CLUSTER_MARK_LIMIT {
 			return
 		}
 		mark := resolve(spacing, cluster.marks[index], true)
 		if mark.glyph != REPLACEMENT_GLYPH || spacing.cell_advance > 0 {
-			mark.advance = 0
+			mark.advance   = 0
 			mark.placement = .Centred
 			mark_place(spacing, set, shaped, &mark, budget)
 		}
@@ -842,8 +859,9 @@ shape_written :: proc "contextless" (spacing: ^Spacing, text: []u8, placed: []Pl
 	current, next: Shaped
 	has_current := shaper_next(&shaper, &current)
 	x: i64
+
 	for has_current {
-		has_next := shaper_next(&shaper, &next)
+		has_next      := shaper_next(&shaper, &next)
 		glyph_advance := current.base.advance
 		if has_next && !current.syllable && !next.syllable {
 			glyph_advance += pair_of(spacing, current.base, next.base)
@@ -862,9 +880,10 @@ shape_written :: proc "contextless" (spacing: ^Spacing, text: []u8, placed: []Pl
 		if count < len(placed) {
 			placed[count] = {glyph = current.base.glyph, x = i32(x), advance = glyph_advance, cluster = current.base.cluster}
 		}
-		count += 1
+		count  += 1
 		base_x := x
-		x += i64(glyph_advance)
+		x      += i64(glyph_advance)
+
 		for &mark in current.marks[:current.mark_count] {
 			// An anchored mark from the origin of its base; a centred mark
 			// at its base, which the reader centres on; the replacement
@@ -881,11 +900,13 @@ shape_written :: proc "contextless" (spacing: ^Spacing, text: []u8, placed: []Pl
 				placed[count] = {glyph = mark.glyph, x = i32(mark_x), y = mark.offset_y, advance = mark.advance, cluster = mark.cluster, placement = mark.placement}
 			}
 			count += 1
-			x += i64(mark.advance)
+			x     += i64(mark.advance)
 		}
-		current = next
+
+		current     = next
 		has_current = has_next
 	}
+
 	if count <= len(placed) && spacing.cell_advance == 0 {
 		bidi_line_reorder(spacing, text, placed[:count])
 	}
@@ -914,16 +935,17 @@ Range_Problem :: enum u8 {
 measure_ranges :: proc "contextless" (spacing: ^Spacing, text: []u8, ranges: []Text_Range) -> (problem: Range_Problem, index: int, end: u64) {
 	for &range, number in ranges {
 		copied := intrinsics.volatile_load(&range)
-		end = u64(copied.start) + u64(copied.count)
+		end     = u64(copied.start) + u64(copied.count)
 		if end > u64(len(text)) {
 			return .Past_The_Text, number, end
 		}
 		if copied.count > TEXT_LIMIT {
 			return .Too_Long, number, u64(copied.count)
 		}
-		width, _ := text_width(spacing, text[copied.start:end])
+		width, _   := text_width(spacing, text[copied.start:end])
 		range.width = width
 	}
+
 	return .None, len(ranges), 0
 }
 
@@ -961,12 +983,15 @@ text_fit_written :: proc "contextless" (spacing: ^Spacing, text: []u8, room: i64
 	current, next: Shaped
 	has_current := shaper_next(&shaper, &current)
 	x: i64
+
 	for has_current {
-		has_next := shaper_next(&shaper, &next)
+		has_next      := shaper_next(&shaper, &next)
 		cluster_width := i64(current.base.advance)
+
 		for mark in current.marks[:current.mark_count] {
 			cluster_width += i64(mark.advance)
 		}
+
 		// The pair with the next cluster moves the next glyph, not the end
 		// of this one: a start that ends here has no pair after it.
 		if x + cluster_width > room {
@@ -979,9 +1004,10 @@ text_fit_written :: proc "contextless" (spacing: ^Spacing, text: []u8, room: i64
 		if has_next {
 			x += i64(syllable_pair_of(spacing, shaper.set, &current, &next, &shaper.budget))
 		}
-		current = next
+		current     = next
 		has_current = has_next
 	}
+
 	return len(text)
 }
 // ---- The fast part (src/md/features/text_rendering.md, "Where the written
@@ -1009,7 +1035,7 @@ simple_read :: proc "contextless" (spacing: ^Spacing, text: []u8, place: int, ev
 		return {}, place, false, false
 	}
 	reached: bool
-	resolved, reached = resolve_in_chain(spacing, character, valid, every_character ? .Skip : .Stop)
+	resolved, reached = resolve_in_chain(spacing, character, valid, every_character ? .Skip: .Stop)
 	if reached {
 		return {}, place, false, false
 	}
@@ -1029,6 +1055,7 @@ shape_simple :: proc "contextless" (spacing: ^Spacing, text: []u8, placed: []Pla
 		return 0, 0, false
 	}
 	x: i64
+
 	for has_current {
 		next, next_place, has_next, next_simple := simple_read(spacing, text, place, every_character)
 		if !next_simple {
@@ -1042,9 +1069,10 @@ shape_simple :: proc "contextless" (spacing: ^Spacing, text: []u8, placed: []Pla
 			placed[count] = {glyph = current.glyph, x = i32(x), advance = glyph_advance, cluster = current.cluster}
 		}
 		count += 1
-		x += i64(glyph_advance)
+		x     += i64(glyph_advance)
 		current, place, has_current = next, next_place, has_next
 	}
+
 	return count, x, true
 }
 
@@ -1057,6 +1085,7 @@ text_fit_simple :: proc "contextless" (spacing: ^Spacing, text: []u8, room: i64,
 	}
 	x: i64
 	fit := -1
+
 	for has_current {
 		next, next_place, has_next, next_simple := simple_read(spacing, text, place, every_character)
 		if !next_simple {
@@ -1076,6 +1105,7 @@ text_fit_simple :: proc "contextless" (spacing: ^Spacing, text: []u8, room: i64,
 		}
 		current, place, has_current = next, next_place, has_next
 	}
+
 	if fit >= 0 {
 		return fit, true
 	}
@@ -1090,6 +1120,7 @@ chain_glyph :: proc "contextless" (set: ^Font_Set, face: Face, character: rune, 
 	if face == .None || !set.opened || !character_valid(character) || !font_at(set, face_forms[face].primary).opened {
 		return .None, 0, false
 	}
+
 	for each in chain_of(face, character) {
 		if each == .None {
 			break
@@ -1122,5 +1153,6 @@ chain_glyph :: proc "contextless" (set: ^Font_Set, face: Face, character: rune, 
 			return each, index, false
 		}
 	}
+
 	return .None, 0, false
 }

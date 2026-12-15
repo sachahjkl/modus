@@ -39,15 +39,16 @@ op :: #import "modus:contract/operation"
 
 // entry runs the test, writes its result on the log, and stops.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	// Signal the first state of work before reading the starting budget and
 	// spending the whole budget on purpose, and wait until the starter closes
 	// its side of the ready ring so those pages do not return during the test.
-	had_ready := ctx.handles[op.CONTEXT_READY_RING] != 0
+	had_ready       := ctx.handles[op.CONTEXT_READY_RING] != 0
 	before_ready, _ := system.budget_read()
 	system.ready_at_end()
 	if had_ready {
 		deadline := system.time() + system.ANSWER_BOUND_MILLISECONDS
+
 		for system.time() < deadline {
 			now_budget, _ := system.budget_read()
 			if now_budget.pages > before_ready.pages {
@@ -63,7 +64,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	record: errors.Error_Record
 	arena, created := system.arena_create(reservation, error = &record)
 	if created != .Succeeded {
-		system.log_fact(.Info, Wrong_Reservation{reservation_pages = reservation, status = call_outcome.Call_Outcome_Word(created)})
+		system.log_fact(.Info, Wrong_Reservation {reservation_pages = reservation, status = call_outcome.Call_Outcome_Word(created)})
 		system.stop(.Failed)
 	}
 
@@ -71,6 +72,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	pushes: u64
 	nonzero: u64
 	refused: call_outcome.Call_Outcome
+
 	for {
 		page, status := system.arena_push(&arena, system.PAGE_SIZE, system.PAGE_SIZE, &record)
 		if status != .Succeeded {
@@ -88,29 +90,32 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		intrinsics.volatile_store(first_byte, 1)
 		pushes += 1
 	}
-	kept := arena
+
+	kept    := arena
 	held, _ := system.budget_read()
 	refusal_is_of_the_budget := refused == .Budget_Or_Capacity_Exhausted && (record.kind == i64(errors.Kind.Budget) || record.kind == i64(errors.Kind.Budget_Hidden))
-	system.log_fact(.Info, Arena_Grew{committed_pages = arena.committed_pages, commits = arena.commit_count, reservation_pages = reservation, pushes = pushes, budget_pages_before = before.pages, budget_pages_after = held.pages})
+	system.log_fact(.Info, Arena_Grew {committed_pages = arena.committed_pages, commits = arena.commit_count, reservation_pages = reservation, pushes = pushes, budget_pages_before = before.pages, budget_pages_after = held.pages})
 
 	// A second refused push: the process still runs, and nothing changed.
-	_, again := system.arena_push(&arena, system.PAGE_SIZE, system.PAGE_SIZE)
+	_, again  := system.arena_push(&arena, system.PAGE_SIZE, system.PAGE_SIZE)
 	unchanged := again == .Budget_Or_Capacity_Exhausted && arena == kept
 
 	// The same pushes after a reset: each address the one of its page
 	// before the reset, and no commit.
 	system.arena_reset(&arena)
 	reused := true
-	for index in 0 ..< pushes {
+
+	for index in 0..<pushes {
 		page, status := system.arena_push(&arena, system.PAGE_SIZE, system.PAGE_SIZE)
 		if status != .Succeeded || uintptr(page) != uintptr(first) + uintptr(index * system.PAGE_SIZE) {
 			reused = false
 			break
 		}
 	}
+
 	reused = reused && arena.commit_count == kept.commit_count && arena.committed_pages == kept.committed_pages
 
-	ended := system.arena_end(&arena)
+	ended    := system.arena_end(&arena)
 	after, _ := system.budget_read()
 
 	// Each WRONG case stops with Failed: a test that says Done after a
@@ -118,17 +123,17 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	right := false
 	switch {
 	case !refusal_is_of_the_budget:
-		system.log_fact(.Info, Wrong_Growth_Stop{status = call_outcome.Call_Outcome_Word(refused), error_kind = errors.Kind_Word(record.kind)})
+		system.log_fact(.Info, Wrong_Growth_Stop {status = call_outcome.Call_Outcome_Word(refused), error_kind = errors.Kind_Word(record.kind)})
 	case pushes == 0 || nonzero != 0:
-		system.log_fact(.Info, Wrong_Pushes{pushes = pushes, nonzero_pages = nonzero})
+		system.log_fact(.Info, Wrong_Pushes {pushes = pushes, nonzero_pages = nonzero})
 	case held.pages != 0 || !unchanged:
-		system.log_fact(.Info, Wrong_After_Refusal{budget_pages = held.pages, status = call_outcome.Call_Outcome_Word(again)})
+		system.log_fact(.Info, Wrong_After_Refusal {budget_pages = held.pages, status = call_outcome.Call_Outcome_Word(again)})
 	case !reused:
-		system.log_fact(.Info, Wrong_Reset{})
+		system.log_fact(.Info, Wrong_Reset {})
 	case ended != .Succeeded || after.pages != before.pages:
-		system.log_fact(.Info, Wrong_End{status = call_outcome.Call_Outcome_Word(ended), budget_pages_after = after.pages, budget_pages_before = before.pages})
+		system.log_fact(.Info, Wrong_End {status = call_outcome.Call_Outcome_Word(ended), budget_pages_after = after.pages, budget_pages_before = before.pages})
 	case:
-		system.log_fact(.Info, Arena_Checked{})
+		system.log_fact(.Info, Arena_Checked {})
 		right = true
 	}
 	if !right {

@@ -24,12 +24,12 @@ gateway_protocol_of_word :: proc "contextless" (word: u64) -> (p: Gateway_Protoc
 }
 
 Rfb_Client_Msg :: enum u8 {
-	Set_Pixel_Format           = 0,
-	Set_Encodings              = 2,
+	Set_Pixel_Format = 0,
+	Set_Encodings    = 2,
 	Framebuffer_Update_Request = 3,
-	Key_Event                  = 4,
-	Pointer_Event              = 5,
-	Client_Cut_Text            = 6,
+	Key_Event       = 4,
+	Pointer_Event   = 5,
+	Client_Cut_Text = 6,
 }
 
 rfb_client_msg_of_word :: proc "contextless" (word: u64) -> (m: Rfb_Client_Msg, ok: bool) {
@@ -37,10 +37,10 @@ rfb_client_msg_of_word :: proc "contextless" (word: u64) -> (m: Rfb_Client_Msg, 
 }
 
 Gateway_Refusal :: enum u8 {
-	None               = 0,
-	Truncated          = 1,
-	Bad_Banner         = 2,
-	Bad_Header         = 3,
+	None       = 0,
+	Truncated  = 1,
+	Bad_Banner = 2,
+	Bad_Header = 3,
 	Unknown_Message    = 4,
 	Dimensions_Invalid = 5,
 	Buffer_Too_Small   = 6,
@@ -69,12 +69,14 @@ rfb_parse_banner :: proc "contextless" (wire: []u8) -> Gateway_Refusal {
 	if len(wire) < RFB_BANNER_BYTES {
 		return .Truncated
 	}
-	expected := transmute([]u8)string(RFB_VERSION_BANNER)
-	for i in 0 ..< RFB_BANNER_BYTES {
+	expected := transmute([]u8) string(RFB_VERSION_BANNER)
+
+	for i in 0..<RFB_BANNER_BYTES {
 		if wire[i] != expected[i] {
 			return .Bad_Banner
 		}
 	}
+
 	return .None
 }
 
@@ -87,7 +89,7 @@ rfb_decode_key_event :: proc "contextless" (wire: []u8) -> (ev: Rfb_Key_Event, r
 	if !ok || msg != .Key_Event {
 		return {}, .Unknown_Message
 	}
-	return Rfb_Key_Event{
+	return Rfb_Key_Event {
 		down   = wire[1] != 0,
 		keysym = byte_order.read_u32_big_endian(wire, 4),
 	}, .None
@@ -110,7 +112,7 @@ rfb_decode_pointer_event :: proc "contextless" (wire: []u8, screen_w, screen_h: 
 	if x >= screen_w || y >= screen_h {
 		return {}, .Dimensions_Invalid
 	}
-	return Rfb_Pointer_Event{buttons = wire[1], x = x, y = y}, .None
+	return Rfb_Pointer_Event {buttons = wire[1], x = x, y = y}, .None
 }
 
 // rfb_encode_raw_update encodes a single-rectangle RFB FramebufferUpdate (Raw encoding = 0)
@@ -171,7 +173,7 @@ rdp_decode_x224_cr :: proc "contextless" (wire: []u8) -> (req: Rdp_Negotiation_R
 	}
 	// Optional 8-byte RDP Negotiation Request (type 0x01, len 8) at end of CR.
 	if tpkt_len >= 19 && wire[tpkt_len - 8] == 0x01 && byte_order.read_u16_little_endian(wire, tpkt_len - 6) == 8 {
-		req.has_neg_req = true
+		req.has_neg_req         = true
 		req.requested_protocols = byte_order.read_u32_little_endian(wire, tpkt_len - 4)
 	}
 	return req, .None

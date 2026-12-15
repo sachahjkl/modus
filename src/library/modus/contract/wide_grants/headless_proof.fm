@@ -58,33 +58,33 @@ ACTIVE_WIDE_GRANT_TABLE_CAPACITY :: 16
 // Closed set of refusal reasons returned by headless proof encoding, decoding,
 // verification, and session-lock termination. Zero means accepted.
 Headless_Proof_Refusal :: enum u8 {
-	None                   = 0,
-	Nil_Input              = 1,
-	Bad_Version            = 2,
-	Zero_Machine_Id        = 3,
-	Machine_Id_Mismatch    = 4,
-	Principal_Mismatch     = 5,
-	Zero_Client_Key        = 6,
-	Bad_Authorities        = 7,
-	Zero_Nonce             = 8,
-	Replayed_Nonce         = 9,
-	Duration_Zero          = 10,
-	Duration_Past_Bound    = 11,
-	Zero_Host_Key          = 12,
-	Host_Key_Mismatch      = 13,
-	Zero_Signature         = 14,
-	Missing_Verifier       = 15,
-	Signature_Refused      = 16,
-	Buffer_Too_Small       = 17,
-	Bad_Wire_Length        = 18,
-	Grant_Table_Full       = 19,
+	None        = 0,
+	Nil_Input   = 1,
+	Bad_Version = 2,
+	Zero_Machine_Id     = 3,
+	Machine_Id_Mismatch = 4,
+	Principal_Mismatch  = 5,
+	Zero_Client_Key     = 6,
+	Bad_Authorities     = 7,
+	Zero_Nonce     = 8,
+	Replayed_Nonce = 9,
+	Duration_Zero  = 10,
+	Duration_Past_Bound = 11,
+	Zero_Host_Key       = 12,
+	Host_Key_Mismatch   = 13,
+	Zero_Signature      = 14,
+	Missing_Verifier    = 15,
+	Signature_Refused   = 16,
+	Buffer_Too_Small    = 17,
+	Bad_Wire_Length     = 18,
+	Grant_Table_Full    = 19,
 	Duplicate_Grant_Serial = 20,
 	Zero_Grant_Serial      = 21,
 	Clock_Went_Back        = 22,
 	Zero_Issued_At         = 23,
-	Proof_Expired          = 24,
-	Proof_From_Future      = 25,
-	Timestamp_Overflow     = 26,
+	Proof_Expired      = 24,
+	Proof_From_Future  = 25,
+	Timestamp_Overflow = 26,
 }
 
 // Ed25519 signature verifier callback supplied by the caller at the border.
@@ -97,29 +97,29 @@ Headless_Signature_Verify :: #type proc "contextless" (
 // Host-key-signed proof authorizing a wide grant on a headless machine where
 // no person sits at the local keyboard.
 Headless_Wide_Grant_Proof :: struct {
-	version:          u32,
-	machine_id:       [32]u8,
-	principal_id:     u64,
-	client_key:       [HEADLESS_PROOF_KEY_BYTES]u8,
+	version:      u32,
+	machine_id:   [32]u8,
+	principal_id: u64,
+	client_key:   [HEADLESS_PROOF_KEY_BYTES]u8,
 	authorities_word: u64,
-	nonce:            [HEADLESS_PROOF_NONCE_BYTES]u8,
-	duration_ms:      u64,
-	issued_at_ms:     u64,
-	host_public_key:  [HEADLESS_PROOF_KEY_BYTES]u8,
-	signature:        [HEADLESS_PROOF_SIGNATURE_BYTES]u8,
+	nonce:        [HEADLESS_PROOF_NONCE_BYTES]u8,
+	duration_ms:  u64,
+	issued_at_ms: u64,
+	host_public_key: [HEADLESS_PROOF_KEY_BYTES]u8,
+	signature:       [HEADLESS_PROOF_SIGNATURE_BYTES]u8,
 }
 
 // Validated headless wide-grant outcome carrying Proof_Origin.Local_Host_Key
 // and Proof_Kind.Host_Key_Signed.
 Headless_Verified_Grant :: struct {
-	machine_id:    [32]u8,
-	principal_id:  u64,
-	client_key:    [HEADLESS_PROOF_KEY_BYTES]u8,
-	authorities:   Wide_Authorities,
-	duration_ms:   u64,
-	issued_at_ms:  u64,
-	origin:        Proof_Origin,
-	kind:          Proof_Kind,
+	machine_id:   [32]u8,
+	principal_id: u64,
+	client_key:   [HEADLESS_PROOF_KEY_BYTES]u8,
+	authorities:  Wide_Authorities,
+	duration_ms:  u64,
+	issued_at_ms: u64,
+	origin:       Proof_Origin,
+	kind:         Proof_Kind,
 	host_key_hash: blake3.Hash,
 }
 
@@ -128,21 +128,21 @@ Headless_Verified_Grant :: struct {
 // advances to the highest evicted issued_at_ms so evicted nonces cannot replay
 // even within the freshness window.
 Headless_Nonce_Cache :: struct {
-	count:            u32,
-	next_slot:        u32,
+	count:     u32,
+	next_slot: u32,
 	evicted_floor_ms: u64,
-	nonces:           [HEADLESS_NONCE_CACHE_CAPACITY][HEADLESS_PROOF_NONCE_BYTES]u8,
-	issued_at_ms:     [HEADLESS_NONCE_CACHE_CAPACITY]u64,
+	nonces:       [HEADLESS_NONCE_CACHE_CAPACITY][HEADLESS_PROOF_NONCE_BYTES]u8,
+	issued_at_ms: [HEADLESS_NONCE_CACHE_CAPACITY]u64,
 }
 
 // One tracked wide grant slot used by session-lock termination.
 Active_Wide_Grant_Slot :: struct {
-	grant_serial:      u64,
-	principal_id:      u64,
-	state:             Wide_Grant_State,
-	authorities:       Wide_Authorities,
-	started_at_ms:     u64,
-	ends_at_ms:        u64,
+	grant_serial:  u64,
+	principal_id:  u64,
+	state:         Wide_Grant_State,
+	authorities:   Wide_Authorities,
+	started_at_ms: u64,
+	ends_at_ms:    u64,
 	revocation_reason: Revocation_Reason,
 	ended_at_ms:       u64,
 }
@@ -163,9 +163,11 @@ headless_proof_refusal_from_word :: proc "contextless" (word: u64) -> (refusal: 
 @(private = "file")
 headless_is_zero_bytes :: proc "contextless" (bytes: []u8) -> bool {
 	acc: u8 = 0
+
 	for value in bytes {
 		acc |= value
 	}
+
 	return acc == 0
 }
 
@@ -177,9 +179,11 @@ headless_constant_time_equal :: proc "contextless" (left, right: []u8) -> bool {
 		return false
 	}
 	diff: u8 = 0
-	for index in 0 ..< len(left) {
+
+	for index in 0..<len(left) {
 		diff |= left[index] ~ right[index]
 	}
+
 	return diff == 0
 }
 
@@ -189,13 +193,15 @@ nonce_cache_contains :: proc "contextless" (cache: ^Headless_Nonce_Cache, nonce:
 		return false
 	}
 	local_nonce := nonce
-	limit := min(int(cache.count), HEADLESS_NONCE_CACHE_CAPACITY)
-	matched := false
-	for index in 0 ..< limit {
+	limit       := min(int(cache.count), HEADLESS_NONCE_CACHE_CAPACITY)
+	matched     := false
+
+	for index in 0..<limit {
 		if headless_constant_time_equal(cache.nonces[index][:], local_nonce[:]) {
 			matched = true
 		}
 	}
+
 	return matched
 }
 
@@ -210,7 +216,7 @@ nonce_cache_record :: proc "contextless" (cache: ^Headless_Nonce_Cache, nonce: [
 			cache.evicted_floor_ms = cache.issued_at_ms[slot]
 		}
 	}
-	cache.nonces[slot] = nonce
+	cache.nonces[slot]       = nonce
 	cache.issued_at_ms[slot] = issued_at_ms
 	cache.next_slot = (cache.next_slot + 1) % HEADLESS_NONCE_CACHE_CAPACITY
 	if cache.count < HEADLESS_NONCE_CACHE_CAPACITY {
@@ -302,7 +308,7 @@ headless_proof_decode :: proc "contextless" (bytes: []u8) -> (proof: Headless_Wi
 		return {}, .Bad_Version
 	}
 	proof.version = reading.found_version
-	offset := format_header.HEADER_SIZE
+	offset       := format_header.HEADER_SIZE
 	copy(proof.machine_id[:], bytes[offset:][:32])
 	offset += 32
 	proof.principal_id = byte_order.read_u64_little_endian(bytes, offset)
@@ -422,14 +428,14 @@ headless_wide_grant_proof_verify :: proc "contextless" (
 
 	nonce_cache_record(nonce_cache, proof.nonce, proof.issued_at_ms)
 	verified = Headless_Verified_Grant {
-		machine_id    = proof.machine_id,
-		principal_id  = proof.principal_id,
-		client_key    = proof.client_key,
-		authorities   = authorities,
-		duration_ms   = proof.duration_ms,
-		issued_at_ms  = proof.issued_at_ms,
-		origin        = .Local_Host_Key,
-		kind          = .Host_Key_Signed,
+		machine_id   = proof.machine_id,
+		principal_id = proof.principal_id,
+		client_key   = proof.client_key,
+		authorities  = authorities,
+		duration_ms  = proof.duration_ms,
+		issued_at_ms = proof.issued_at_ms,
+		origin       = .Local_Host_Key,
+		kind         = .Host_Key_Signed,
 		host_key_hash = blake3.hash(exp_host[:]),
 	}
 	return verified, .None
@@ -468,6 +474,7 @@ wide_grant_session_register :: proc "contextless" (
 	}
 
 	free_slot := -1
+
 	for &slot, index in table.grants {
 		if slot.grant_serial == 0 || slot.state != .Active {
 			if free_slot < 0 {
@@ -479,6 +486,7 @@ wide_grant_session_register :: proc "contextless" (
 			return .Duplicate_Grant_Serial
 		}
 	}
+
 	if free_slot < 0 {
 		return .Grant_Table_Full
 	}
@@ -498,11 +506,13 @@ wide_grant_session_register :: proc "contextless" (
 @(private = "file")
 wide_grant_session_total_active :: proc "contextless" (table: ^Wide_Grant_Session_Table) -> int {
 	active := 0
+
 	for slot in table.grants {
 		if slot.grant_serial != 0 && slot.state == .Active {
 			active += 1
 		}
 	}
+
 	return active
 }
 
@@ -523,6 +533,7 @@ wide_grant_session_lock_end :: proc "contextless" (
 	}
 
 	matching := 0
+
 	for slot in table.grants {
 		if slot.grant_serial == 0 || slot.state != .Active || slot.principal_id != principal_id {
 			continue
@@ -532,11 +543,13 @@ wide_grant_session_lock_end :: proc "contextless" (
 		}
 		matching += 1
 	}
+
 	if matching > len(out_end_records) {
 		return 0, .Buffer_Too_Small
 	}
 
 	written := 0
+
 	for &slot in table.grants {
 		if slot.grant_serial == 0 || slot.state != .Active || slot.principal_id != principal_id {
 			continue
@@ -551,9 +564,10 @@ wide_grant_session_lock_end :: proc "contextless" (
 			detail_word_0    = u64(Revocation_Reason.Session_Locked),
 			detail_word_1    = 0,
 		}
-		slot = {}
+		slot     = {}
 		written += 1
 	}
+
 	table.count = u32(wide_grant_session_total_active(table))
 
 	return written, .None
@@ -566,10 +580,12 @@ wide_grant_session_active_count :: proc "contextless" (table: ^Wide_Grant_Sessio
 		return 0
 	}
 	active := 0
+
 	for slot in table.grants {
 		if slot.grant_serial != 0 && slot.state == .Active && slot.principal_id == principal_id {
 			active += 1
 		}
 	}
+
 	return active
 }

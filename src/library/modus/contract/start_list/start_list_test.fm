@@ -50,12 +50,12 @@ temp_wiring_rows :: proc(n: int) -> []Wiring_Row {
 // cases that change one field.
 @(private = "file")
 three_rows :: proc() -> (rows: [3]Start_Row, bytes: []u8) {
-	first, first_made := row_make("input", {.Screen}, .Not_Started, .Not_Needed)
+	first, first_made   := row_make("input", {.Screen}, .Not_Started, .Not_Needed)
 	second, second_made := row_make("console", {.Screen}, .Not_Started, .Needed, 2, 60)
-	third, third_made := row_make("date", {}, .Started_Anyway, .Not_Needed, RESTART_LIMIT, max(u32))
+	third, third_made   := row_make("date", {}, .Started_Anyway, .Not_Needed, RESTART_LIMIT, max(u32))
 	assert(first_made && second_made && third_made)
-	rows = {first, second, third}
-	bytes = temp_bytes(list_size(3))
+	rows        = {first, second, third}
+	bytes       = temp_bytes(list_size(3))
 	_, written := list_write(rows[:], nil, bytes)
 	assert(written)
 	return
@@ -79,14 +79,16 @@ log_row :: proc(writer: u32, reader: u32, reader_index: u32) -> Wiring_Row_Recor
 // wiring rows go to them, the log among them, then a writer with none.
 @(private = "file")
 wired_rows :: proc() -> (rows: [4]Start_Row, wirings: [3]Wiring_Row_Record, bytes: []u8) {
-	names := [4]string{"reader_one", "reader_two", "writer", "lone"}
+	names := [4]string {"reader_one", "reader_two", "writer", "lone"}
+
 	for name, index in names {
 		made: bool
 		rows[index], made = row_make(name, {}, .Not_Started, .Not_Needed)
 		assert(made)
 	}
-	wirings = {wiring_row(3, 1, 1, 1), wiring_row(3, 2, 2, 1), log_row(3, 1, 2)}
-	bytes = temp_bytes(list_size(4, 3))
+
+	wirings     = {wiring_row(3, 1, 1, 1), wiring_row(3, 2, 2, 1), log_row(3, 1, 2)}
+	bytes       = temp_bytes(list_size(4, 3))
 	_, written := list_write(rows[:], wirings[:], bytes, 1)
 	assert(written)
 	return
@@ -144,7 +146,7 @@ rows_place :: proc(bytes: []u8) -> []Wiring_Row {
 expect_refused :: proc(t: ^testing.T, bytes: []u8, problem: List_Problem, place: int, refusal: errors.Error_Record = {}, loc := #caller_location) {
 	list: List
 	_, _, before := wired_rows()
-	_, _, _ = list_read(before, &list, rows_place(before))
+	_, _, _       = list_read(before, &list, rows_place(before))
 	assert(list.row_count == 4)
 	read_problem, read_place, read_refusal := list_read(bytes, &list, rows_place(bytes))
 	testing.expect_value(t, read_problem, problem, loc = loc)
@@ -167,28 +169,30 @@ a_list_with_a_wrong_header_is_refused :: proc(t: ^testing.T) {
 	_, bytes := three_rows()
 	expect_refused(t, nil, .Too_Short, 0)
 	expect_refused(t, bytes[:size_of(List_Header) - 1], .Too_Short, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.magic[0] += 1}), .Wrong_Magic, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.magic[7] += 1}), .Wrong_Magic, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.version = 0}), .Wrong_Version, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.version -= 1}), .Wrong_Version, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.version += 1}), .Wrong_Version, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.version = max(u32)}), .Wrong_Version, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) { header.format.magic[0] += 1 }), .Wrong_Magic, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) { header.format.magic[7] += 1 }), .Wrong_Magic, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) { header.format.version = 0 }), .Wrong_Version, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) { header.format.version -= 1 }), .Wrong_Version, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) { header.format.version += 1 }), .Wrong_Version, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) { header.format.version = max(u32) }), .Wrong_Version, 0)
 	// Pages of wirings with no wiring row.
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.wiring_pages = 1}), .Bad_Wiring_Pages, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.row_count = 0})[:size_of(List_Header)], .No_Row, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.row_count = ROW_CAPACITY + 1}), .Too_Many_Rows, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.row_count = max(u32)}), .Too_Many_Rows, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) { header.wiring_pages = 1 }), .Bad_Wiring_Pages, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) { header.row_count = 0 })[:size_of(List_Header)], .No_Row, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) { header.row_count = ROW_CAPACITY + 1 }), .Too_Many_Rows, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) { header.row_count = max(u32) }), .Too_Many_Rows, 0)
+
 	// Wiring rows that the header counts and the bytes do not hold: one,
 	// nine, the largest count; the reader pays a place for none of them.
 	for count in (u32.[1, 9, max(u32)]) {
-		counted := header_change(bytes, proc(header: ^List_Header) {header.wiring_pages = 1})
+		counted := header_change(bytes, proc(header: ^List_Header) { header.wiring_pages = 1 })
 		(^List_Header)(raw_data(counted)).wiring_count = count
 		testing.expect_value(t, list_wiring_count(counted), 0)
 		expect_refused(t, counted, .Too_Short, 0)
 	}
+
 	// Rows with no page.
 	_, _, wired := wired_rows()
-	expect_refused(t, header_change(wired, proc(header: ^List_Header) {header.wiring_pages = 0}), .Bad_Wiring_Pages, 0)
+	expect_refused(t, header_change(wired, proc(header: ^List_Header) { header.wiring_pages = 0 }), .Bad_Wiring_Pages, 0)
 	// What the starter reads: the pages of the header, the audits, and no
 	// fact of a list that is not whole.
 	audits, wiring_pages, facts_ok := list_starter_facts(wired)
@@ -226,30 +230,32 @@ a_row_with_a_wrong_word_is_refused :: proc(t: ^testing.T) {
 		change:  proc(record: ^Row_Record),
 		problem: List_Problem,
 	}
-	cases := Row_Case .[
-		{proc(record: ^Row_Record) {record.module_name = {}}, .Bad_Name},
-		{proc(record: ^Row_Record) {record.module_name[0] = 'C'}, .Bad_Name},
-		{proc(record: ^Row_Record) {record.module_name[1] = ' '}, .Bad_Name},
-		{proc(record: ^Row_Record) {record.module_name[1] = 0xC3}, .Bad_Name},
-		{proc(record: ^Row_Record) {for &character in record.module_name {character = 'a'}}, .Bad_Name},
-		{proc(record: ^Row_Record) {record.module_name[MODULE_NAME_SIZE - 1] = 'a'}, .Bad_Name},
-		{proc(record: ^Row_Record) {record.needs = u64(1) << (u64(max(Machine_Part)) + 1)}, .Unknown_Part},
-		{proc(record: ^Row_Record) {record.needs = u64(1) << 63}, .Unknown_Part},
-		{proc(record: ^Row_Record) {record.absent_rule = u32(max(Absent_Part_Rule)) + 1}, .Unknown_Rule},
-		{proc(record: ^Row_Record) {record.absent_rule = max(u32)}, .Unknown_Rule},
-		{proc(record: ^Row_Record) {record.usable_mark = u32(max(Usable_Mark)) + 1}, .Unknown_Mark},
-		{proc(record: ^Row_Record) {record.usable_mark = max(u32)}, .Unknown_Mark},
-		{proc(record: ^Row_Record) {record.restart_count = RESTART_LIMIT + 1}, .Restarts_Past_Limit},
-		{proc(record: ^Row_Record) {record.restart_count = max(u32)}, .Restarts_Past_Limit},
+	cases := Row_Case.[
+		{ proc(record: ^Row_Record) { record.module_name = {} }, .Bad_Name },
+		{ proc(record: ^Row_Record) { record.module_name[0] = 'C' }, .Bad_Name },
+		{ proc(record: ^Row_Record) { record.module_name[1] = ' ' }, .Bad_Name },
+		{ proc(record: ^Row_Record) { record.module_name[1] = 0xC3 }, .Bad_Name },
+		{ proc(record: ^Row_Record) { for &character in record.module_name { character = 'a' } }, .Bad_Name },
+		{ proc(record: ^Row_Record) { record.module_name[MODULE_NAME_SIZE - 1] = 'a' }, .Bad_Name },
+		{ proc(record: ^Row_Record) { record.needs = u64(1) << (u64(max(Machine_Part)) + 1) }, .Unknown_Part },
+		{ proc(record: ^Row_Record) { record.needs = u64(1) << 63 }, .Unknown_Part },
+		{ proc(record: ^Row_Record) { record.absent_rule = u32(max(Absent_Part_Rule)) + 1 }, .Unknown_Rule },
+		{ proc(record: ^Row_Record) { record.absent_rule = max(u32) }, .Unknown_Rule },
+		{ proc(record: ^Row_Record) { record.usable_mark = u32(max(Usable_Mark)) + 1 }, .Unknown_Mark },
+		{ proc(record: ^Row_Record) { record.usable_mark = max(u32) }, .Unknown_Mark },
+		{ proc(record: ^Row_Record) { record.restart_count = RESTART_LIMIT + 1 }, .Restarts_Past_Limit },
+		{ proc(record: ^Row_Record) { record.restart_count = max(u32) }, .Restarts_Past_Limit },
 	]
+
 	for case_of in cases {
 		expect_refused(t, record_change(bytes, 1, case_of.change), case_of.problem, 1)
 	}
-	expect_refused(t, record_change(bytes, 0, proc(record: ^Row_Record) {record.restart_window_seconds = 1}), .Window_Without_Restarts, 0)
-	expect_refused(t, record_change(bytes, 0, proc(record: ^Row_Record) {record.restart_window_seconds = max(u32)}), .Window_Without_Restarts, 0)
+
+	expect_refused(t, record_change(bytes, 0, proc(record: ^Row_Record) { record.restart_window_seconds = 1 }), .Window_Without_Restarts, 0)
+	expect_refused(t, record_change(bytes, 0, proc(record: ^Row_Record) { record.restart_window_seconds = max(u32) }), .Window_Without_Restarts, 0)
 	// The row with a window of 60 seconds, its restarts set to 0.
-	expect_refused(t, record_change(bytes, 1, proc(record: ^Row_Record) {record.restart_count = 0}), .Window_Without_Restarts, 1)
-	twice := record_change(bytes, 2, proc(record: ^Row_Record) {record.module_name = {}; copy(record.module_name[:], "input")})
+	expect_refused(t, record_change(bytes, 1, proc(record: ^Row_Record) { record.restart_count = 0 }), .Window_Without_Restarts, 1)
+	twice := record_change(bytes, 2, proc(record: ^Row_Record) { record.module_name = {}; copy(record.module_name[:], "input") })
 	expect_refused(t, twice, .Name_Twice, 2)
 }
 
@@ -285,51 +291,53 @@ a_wiring_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		problem: List_Problem,
 		refusal: errors.Error_Record,
 	}
-	cases := Wiring_Case .[
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.reserved = 1}), .Reserved_Not_Zero, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.writer_row = 0}), .Wiring_Row_Unknown, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.writer_row = 5}), .Wiring_Row_Unknown, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.writer_row = max(u32)}), .Wiring_Row_Unknown, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.writer_end = 9}), .Wiring_Refused, wiring_refused_error(.Writer_End, 9, u64(output.Wiring_End.Connected))},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.reader_handle = 0}), .Wiring_Refused, wiring_refused_error(.Reader_Handle, 0, 4)},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.reader_handle = 5}), .Wiring_Refused, wiring_refused_error(.Reader_Handle, 5, 4)},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.writer_index = 0}), .Wiring_Refused, wiring_refused_error(.Writer_Index, 0, module.RECORD_STREAM_INDEX_MOST)},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.capacity = 33}), .Wiring_Refused, wiring_refused_error(.Capacity, 33, output.WIRING_CAPACITY_MOST)},
+	cases := Wiring_Case.[
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.reserved = 1 }), .Reserved_Not_Zero, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.writer_row = 0 }), .Wiring_Row_Unknown, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.writer_row = 5 }), .Wiring_Row_Unknown, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.writer_row = max(u32) }), .Wiring_Row_Unknown, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.writer_end = 9 }), .Wiring_Refused, wiring_refused_error(.Writer_End, 9, u64(output.Wiring_End.Connected)) },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.reader_handle = 0 }), .Wiring_Refused, wiring_refused_error(.Reader_Handle, 0, 4) },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.reader_handle = 5 }), .Wiring_Refused, wiring_refused_error(.Reader_Handle, 5, 4) },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.writer_index = 0 }), .Wiring_Refused, wiring_refused_error(.Writer_Index, 0, module.RECORD_STREAM_INDEX_MOST) },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.capacity = 33 }), .Wiring_Refused, wiring_refused_error(.Capacity, 33, output.WIRING_CAPACITY_MOST) },
 		// The terms: an offset, a count that is not the size of the terms, and
 		// bytes of terms in a row with none.
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.terms_offset, record.wiring.terms_count = 64, 8}), .Bad_Terms, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.terms_offset, record.wiring.terms_count = 1, START_LIST_TERMS_BYTES}), .Bad_Terms, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.terms_count = START_LIST_TERMS_BYTES - 1}), .Bad_Terms, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.terms_count = START_LIST_TERMS_BYTES + 1}), .Bad_Terms, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.terms_count = max(u32)}), .Bad_Terms, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.terms[START_LIST_TERMS_BYTES - 1] = 1}), .Bad_Terms, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.condition_offset, record.wiring.condition_count = 64, size_of(output.Condition_Terms)}), .Wiring_Refused, wiring_refused_error(.Condition_Offset, 64, 0)},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.reserved[1] = 1}), .Wiring_Refused, wiring_refused_error(.Reserved, 1, 0)},
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.terms_offset, record.wiring.terms_count = 64, 8 }), .Bad_Terms, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.terms_offset, record.wiring.terms_count = 1, START_LIST_TERMS_BYTES }), .Bad_Terms, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.terms_count = START_LIST_TERMS_BYTES - 1 }), .Bad_Terms, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.terms_count = START_LIST_TERMS_BYTES + 1 }), .Bad_Terms, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.terms_count = max(u32) }), .Bad_Terms, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.terms[START_LIST_TERMS_BYTES - 1] = 1 }), .Bad_Terms, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.condition_offset, record.wiring.condition_count = 64, size_of(output.Condition_Terms) }), .Wiring_Refused, wiring_refused_error(.Condition_Offset, 64, 0) },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.reserved[1] = 1 }), .Wiring_Refused, wiring_refused_error(.Reserved, 1, 0) },
 		// A pair names an earlier row that the output border takes, and the
 		// start list refuses it whole.
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.paired_row = 1}), .Wiring_Refused, wiring_refused_error(.Paired_Row, 1, 0)},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.writer_end, record.wiring.writer_handle = u32(output.Wiring_End.Connected), 7}), .End_Not_Held, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.writer_end, record.wiring.writer_handle, record.wiring.reader_end, record.wiring.reader_handle = u32(output.Wiring_End.Started), 2, u32(output.Wiring_End.Child), 0}), .End_Not_Held, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.reader_end, record.wiring.reader_handle, record.wiring.reader_index = u32(output.Wiring_End.Asker), 0, 0}), .End_Not_Held, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.reader_end, record.wiring.reader_handle = u32(output.Wiring_End.Connected), 7}), .End_Not_Held, {}},
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.paired_row = 1 }), .Wiring_Refused, wiring_refused_error(.Paired_Row, 1, 0) },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.writer_end, record.wiring.writer_handle = u32(output.Wiring_End.Connected), 7 }), .End_Not_Held, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.writer_end, record.wiring.writer_handle, record.wiring.reader_end, record.wiring.reader_handle = u32(output.Wiring_End.Started), 2, u32(output.Wiring_End.Child), 0 }), .End_Not_Held, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.reader_end, record.wiring.reader_handle, record.wiring.reader_index = u32(output.Wiring_End.Asker), 0, 0 }), .End_Not_Held, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.reader_end, record.wiring.reader_handle = u32(output.Wiring_End.Connected), 7 }), .End_Not_Held, {} },
 		// A row that loops: the writer row is its own reader.
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.reader_handle = 3}), .Wiring_Loops, {}},
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.reader_handle = 3 }), .Wiring_Loops, {} },
 		// A pair in the wrong order: the reader row comes after its writer.
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.wiring.reader_handle = 4}), .Writer_Before_Reader, {}},
-		{edit_wiring_record(good, proc(record: ^Wiring_Row_Record) {record.writer_row, record.wiring.reader_handle = 1, 2}), .Writer_Before_Reader, {}},
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.wiring.reader_handle = 4 }), .Writer_Before_Reader, {} },
+		{ edit_wiring_record(good, proc(record: ^Wiring_Row_Record) { record.writer_row, record.wiring.reader_handle = 1, 2 }), .Writer_Before_Reader, {} },
 	]
+
 	for case_of in cases {
 		expect_refused(t, wiring_change(bytes, 4, 1, case_of.record), case_of.problem, 1, case_of.refusal)
 	}
+
 	// The log of one writer twice: the third row joins the log of the first.
 	expect_refused(t, wiring_change(bytes, 4, 0, log_row(3, 2, 1)), .Log_Wired_Twice, 2)
 	// A writer row with one restart, then the most restarts: its first
 	// wiring row is refused. A reader row with restarts is taken.
-	expect_refused(t, record_change(bytes, 2, proc(record: ^Row_Record) {record.restart_count = 1}), .Writer_Restarts, 0)
-	expect_refused(t, record_change(bytes, 2, proc(record: ^Row_Record) {record.restart_count = RESTART_LIMIT}), .Writer_Restarts, 0)
+	expect_refused(t, record_change(bytes, 2, proc(record: ^Row_Record) { record.restart_count = 1 }), .Writer_Restarts, 0)
+	expect_refused(t, record_change(bytes, 2, proc(record: ^Row_Record) { record.restart_count = RESTART_LIMIT }), .Writer_Restarts, 0)
 	list: List
-	reader_restarts := record_change(bytes, 0, proc(record: ^Row_Record) {record.restart_count = RESTART_LIMIT})
-	problem, _, _ := list_read(reader_restarts, &list, rows_place(reader_restarts))
+	reader_restarts := record_change(bytes, 0, proc(record: ^Row_Record) { record.restart_count = RESTART_LIMIT })
+	problem, _, _   := list_read(reader_restarts, &list, rows_place(reader_restarts))
 	testing.expect_value(t, problem, List_Problem.None)
 	// A list with no terms declares no audit.
 	plain_list: List
@@ -338,8 +346,8 @@ a_wiring_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, list_audit_count(&plain_list), 0)
 	// Terms that name no audit that keeps what leaves a server: each field
 	// at its edges, and bytes that are no terms.
-	audit := wide_grants.Space_Terms{kind_word = i64(wide_grants.Collector_Space_Kind.Audit), bound_records = 1, forwarding_word = i64(wide_grants.Space_Forwarding.Keeps), record_size = 1}
-	bad_terms := wide_grants.Space_Terms .[
+	audit := wide_grants.Space_Terms {kind_word = i64(wide_grants.Collector_Space_Kind.Audit), bound_records = 1, forwarding_word = i64(wide_grants.Space_Forwarding.Keeps), record_size = 1}
+	bad_terms := wide_grants.Space_Terms.[
 		{},
 		{kind_word = i64(wide_grants.Collector_Space_Kind.Keep), bound_records = 1, forwarding_word = audit.forwarding_word, record_size = 1},
 		{kind_word = 3, bound_records = 1, forwarding_word = audit.forwarding_word, record_size = 1},
@@ -353,24 +361,27 @@ a_wiring_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		{kind_word = audit.kind_word, bound_records = 1, forwarding_word = audit.forwarding_word, record_size = 0},
 		{kind_word = audit.kind_word, bound_records = 1, forwarding_word = audit.forwarding_word, record_size = wide_grants.SPACE_RECORD_BYTES_MOST + 1},
 	]
+
 	for terms in bad_terms {
 		row := good
 		row.wiring.terms_count = START_LIST_TERMS_BYTES
-		row.terms = transmute([START_LIST_TERMS_BYTES]u8)terms
+		row.terms = transmute([START_LIST_TERMS_BYTES]u8) terms
 		expect_refused(t, wiring_change(bytes, 4, 1, row), .Bad_Terms, 1)
 	}
+
 	// A row with terms at each edge of their range: the list keeps them,
 	// with their count.
-	good_terms := wide_grants.Space_Terms .[
+	good_terms := wide_grants.Space_Terms.[
 		audit,
 		{kind_word = audit.kind_word, bound_records = wide_grants.SPACE_AUDIT_BOUND_MOST, forwarding_word = audit.forwarding_word, record_size = wide_grants.SPACE_RECORD_BYTES_MOST},
 	]
+
 	for terms in good_terms {
 		with_terms := good
 		with_terms.wiring.terms_count = START_LIST_TERMS_BYTES
-		with_terms.terms = transmute([START_LIST_TERMS_BYTES]u8)terms
-		changed := wiring_change(bytes, 4, 1, with_terms)
-		problem, _, _ = list_read(changed, &list, rows_place(changed))
+		with_terms.terms = transmute([START_LIST_TERMS_BYTES]u8) terms
+		changed         := wiring_change(bytes, 4, 1, with_terms)
+		problem, _, _    = list_read(changed, &list, rows_place(changed))
 		testing.expect_value(t, problem, List_Problem.None)
 		testing.expect_value(t, list_audit_count(&list), 1)
 		testing.expect_value(t, list.wirings[1].wiring.terms_count, u32(START_LIST_TERMS_BYTES))
@@ -384,17 +395,19 @@ a_wiring_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 a_list_past_its_room_is_not_written :: proc(t: ^testing.T) {
 	reset_test_arena()
 	names := string.["", "abcdefghijklmnopqrstuvwxyz012345", "Console", "start-policy"]
+
 	for name in names {
 		_, made := row_make(name, {}, .Not_Started, .Not_Needed)
 		testing.expect(t, !made, "invalid row name was made")
 	}
+
 	rows: [ROW_CAPACITY + 1]Start_Row
-	bytes := temp_bytes(list_size(ROW_CAPACITY + 1, 2))
+	bytes      := temp_bytes(list_size(ROW_CAPACITY + 1, 2))
 	_, written := list_write(rows[:], nil, bytes)
 	testing.expect(t, !written, "a list past the capacity is written")
 	wirings: [2]Wiring_Row_Record
 	first, _ := row_make("input", {}, .Not_Started, .Not_Needed)
-	one := [1]Start_Row{first}
+	one      := [1]Start_Row {first}
 	_, short_written := list_write(one[:], nil, bytes[:list_size(1) - 1])
 	testing.expect(t, !short_written, "a list is written into a room one byte short")
 	_, short_wiring := list_write(one[:], wirings[:1], bytes[:list_size(1, 1) - 1])
@@ -411,17 +424,17 @@ the_pages_of_the_wirings_of_a_list_are_counted :: proc(t: ^testing.T) {
 	reset_test_arena()
 	_, _, bytes := wired_rows()
 	list: List
-	_, _, _ = list_read(bytes, &list, rows_place(bytes))
-	sizes := [3]u32{56, 56, size_of(output.Log_Output_Record)}
+	_, _, _      = list_read(bytes, &list, rows_place(bytes))
+	sizes       := [3]u32 {56, 56, size_of(output.Log_Output_Record)}
 	_, short_ok := wiring_pages_of_list(&list, sizes[:2])
 	testing.expect(t, !short_ok, "the pages are counted with a size missing")
-	too_large := [3]u32{56, module.RECORD_SIZE_LIMIT + 1, 56}
+	too_large   := [3]u32 {56, module.RECORD_SIZE_LIMIT + 1, 56}
 	_, large_ok := wiring_pages_of_list(&list, too_large[:])
 	testing.expect(t, !large_ok, "the pages are counted for a record past the largest size")
 	testing.expect_value(t, wiring_pages_of_row(0, module.RECORD_SIZE_LIMIT + 1), u64(0))
 	_, plain := three_rows()
 	plain_list: List
-	_, _, _ = list_read(plain, &plain_list, rows_place(plain))
+	_, _, _    = list_read(plain, &plain_list, rows_place(plain))
 	pages, ok := wiring_pages_of_list(&plain_list, nil)
 	testing.expect(t, ok)
 	testing.expect_value(t, pages, u64(0))
@@ -442,7 +455,7 @@ the_pages_of_the_wirings_of_a_list_are_counted :: proc(t: ^testing.T) {
 	// sizes, none.
 	_, wired_records, _ := wired_rows()
 	wired_records[1].wiring.capacity = 32
-	record_pages, records_ok := wiring_pages_of_records(wired_records[:], sizes[:])
+	record_pages, records_ok        := wiring_pages_of_records(wired_records[:], sizes[:])
 	testing.expect(t, records_ok && record_pages == expected, "the pages of the records differ from the pages of the list")
 	_, short_ok = wiring_pages_of_records(wired_records[:], sizes[:2])
 	testing.expect(t, !short_ok, "records with fewer sizes are counted")
@@ -459,12 +472,14 @@ a_part_of_the_system_is_started_by_the_root_service :: proc(t: ^testing.T) {
 	for name in (string.["", "console", "wired_writer", "inputs", "input_", "Input", "compositor", "Display"]) {
 		testing.expect(t, root_procedure_of(name) == .None, "unexpected root procedure for name")
 	}
+
 	for procedure in Root_Procedure {
 		if procedure == .None {
 			continue
 		}
 		testing.expect_value(t, root_procedure_of(ROOT_PROCEDURE_NAMES[procedure]), procedure)
 	}
+
 	testing.expect_value(t, ROOT_PROCEDURE_NAMES[.Operation_Fuzzing], OPERATION_FUZZING_NAME)
 }
 
@@ -475,44 +490,47 @@ a_part_of_the_system_is_started_by_the_root_service :: proc(t: ^testing.T) {
 @(test)
 a_machine_parts_page_that_disagrees_is_refused :: proc(t: ^testing.T) {
 	page: Machine_Parts_Page
-	refused := Machine_Parts_Page .[
+	refused := Machine_Parts_Page.[
 		{},
 		{state = u32(Parts_Page_State.Written) + 1},
 		{state = max(u32)},
 		{state = u32(Parts_Page_State.Written), reserved = 1},
 		{state = u32(Parts_Page_State.Written), present = u64(1) << (u64(max(Machine_Part)) + 1)},
-		{state = u32(Parts_Page_State.Written), present = transmute(u64)Machine_Parts{.Screen}},
+		{state = u32(Parts_Page_State.Written), present = transmute(u64) Machine_Parts {.Screen}},
 		{state = u32(Parts_Page_State.Written), screen_width = 1920, screen_height = 1080},
-		{state = u32(Parts_Page_State.Written), present = transmute(u64)Machine_Parts{.Screen}, screen_width = 1920},
+		{state = u32(Parts_Page_State.Written), present = transmute(u64) Machine_Parts {.Screen}, screen_width = 1920},
 	]
+
 	for candidate in refused {
 		page = candidate
 		parts, width, height, ok := parts_page_read(&page)
 		testing.expect(t, !ok, "invalid machine parts page was taken")
-		testing.expect_value(t, parts, Machine_Parts{})
+		testing.expect_value(t, parts, Machine_Parts {})
 		testing.expect_value(t, width, u32(0))
 		testing.expect_value(t, height, u32(0))
 	}
+
 	parts_page_write(&page, {.Screen, .Tpm}, 1920, 1080)
 	parts, width, height, ok := parts_page_read(&page)
 	testing.expect(t, ok)
-	testing.expect_value(t, parts, Machine_Parts{.Screen, .Tpm})
+	testing.expect_value(t, parts, Machine_Parts {.Screen, .Tpm})
 	testing.expect_value(t, width, u32(1920))
 	testing.expect_value(t, height, u32(1080))
 	parts_page_write(&page, {}, 0, 0)
 	parts, _, _, ok = parts_page_read(&page)
 	testing.expect(t, ok)
-	testing.expect_value(t, parts, Machine_Parts{})
+	testing.expect_value(t, parts, Machine_Parts {})
 }
 
 // The border of a word of parts: each bit past the last part is refused;
 // each part alone and all of them read back.
 @(test)
 a_word_of_parts_past_the_last_part_is_refused :: proc(t: ^testing.T) {
-	for bit in u64(max(Machine_Part)) + 1 ..< 64 {
+	for bit in u64(max(Machine_Part)) + 1..<64 {
 		_, ok := parts_of_word(u64(1) << bit)
 		testing.expect(t, !ok, "out of range part bit was taken")
 	}
+
 	_, all_ok := parts_of_word(max(u64))
 	testing.expect(t, !all_ok)
 	// The first part of a set: the empty set gives Screen, then the lowest
@@ -520,10 +538,11 @@ a_word_of_parts_past_the_last_part_is_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, first_part({}), Machine_Part.Screen)
 	testing.expect_value(t, first_part({.Tpm}), Machine_Part.Tpm)
 	testing.expect_value(t, first_part({.Tpm, .Data_Disk, .Sound_Device}), Machine_Part.Data_Disk)
+
 	for part in Machine_Part {
 		parts, ok := parts_of_word(u64(1) << u64(part))
 		testing.expect(t, ok)
-		testing.expect_value(t, parts, Machine_Parts{part})
+		testing.expect_value(t, parts, Machine_Parts {part})
 	}
 }
 
@@ -540,27 +559,33 @@ a_written_list_reads_back :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, List_Problem.None)
 	testing.expect_value(t, list.row_count, 3)
 	testing.expect_value(t, list.wiring_count, 0)
-	for index in 0 ..< 3 {
+
+	for index in 0..<3 {
 		testing.expect_value(t, list.rows[index], written[index])
 	}
+
 	testing.expect_value(t, row_name(&list.rows[1]), "console")
 	testing.expect(t, list_has_usable_row(list.rows[:list.row_count]))
 	testing.expect(t, !list_has_usable_row(list.rows[:1]))
 
 	full: [ROW_CAPACITY]Start_Row
 	names: [ROW_CAPACITY][2]u8
+
 	for &row, index in full {
 		names[index] = {'a' + u8(index / 26), 'a' + u8(index % 26)}
-		row, _ = row_make(string(names[index][:]), {}, .Not_Started, .Not_Needed)
+		row, _       = row_make(string(names[index][:]), {}, .Not_Started, .Not_Needed)
 	}
+
 	// The last row writes 20 wiring rows, each to an earlier row: a list
 	// has no count of its wiring rows.
 	WIRINGS :: 20
 	wirings: [WIRINGS]Wiring_Row_Record
+
 	for &record, index in wirings {
 		record = wiring_row(ROW_CAPACITY, u32(index + 1), u32(index + 1), u32(index + 1))
 	}
-	full_bytes := temp_bytes(list_size(ROW_CAPACITY, WIRINGS))
+
+	full_bytes      := temp_bytes(list_size(ROW_CAPACITY, WIRINGS))
 	_, full_written := list_write(full[:], wirings[:], full_bytes, 7)
 	testing.expect(t, full_written)
 	full_problem, _, _ := list_read(full_bytes, &list, rows_place(full_bytes))
@@ -570,14 +595,16 @@ a_written_list_reads_back :: proc(t: ^testing.T) {
 	testing.expect_value(t, list.wiring_pages, u64(7))
 
 	_, wired, wired_bytes := wired_rows()
-	wired_problem, _, _ := list_read(wired_bytes, &list, rows_place(wired_bytes))
+	wired_problem, _, _   := list_read(wired_bytes, &list, rows_place(wired_bytes))
 	testing.expect_value(t, wired_problem, List_Problem.None)
 	testing.expect_value(t, list.row_count, 4)
 	testing.expect_value(t, list.wiring_count, 3)
-	for index in 0 ..< 3 {
+
+	for index in 0..<3 {
 		testing.expect_value(t, list.wirings[index].writer_row, 2)
 		testing.expect_value(t, list.wirings[index].wiring, wired[index].wiring)
 	}
+
 	testing.expect_value(t, list.wirings[0].reader_row, 0)
 	testing.expect_value(t, list.wirings[1].reader_row, 1)
 	testing.expect_value(t, list.wirings[2].reader_row, 0)
@@ -610,6 +637,7 @@ expect_take :: proc(t: ^testing.T, window: ^Restart_Window, restart_count, windo
 @(test)
 a_restart_past_its_count_is_refused :: proc(t: ^testing.T) {
 	window: Restart_Window
+
 	for seconds in (u32.[0, 1, 60, max(u32)]) {
 		for now in (u64.[0, 1, max(u64)]) {
 			expect_take(t, &window, 0, seconds, now, false, 0)
@@ -617,7 +645,8 @@ a_restart_past_its_count_is_refused :: proc(t: ^testing.T) {
 			expect_take(t, &window, max(u32), seconds, now, false, 0)
 		}
 	}
-	testing.expect(t, window == Restart_Window{}, "a refused restart changed the window")
+
+	testing.expect(t, window == Restart_Window {}, "a refused restart changed the window")
 }
 
 // With no window the count holds for the whole run, and the time is not
@@ -630,12 +659,14 @@ a_row_with_no_window_counts_the_whole_run :: proc(t: ^testing.T) {
 	expect_take(t, &one, 1, 0, max(u64), false, 0)
 	expect_take(t, &one, 1, 0, 0, false, 0)
 	most: Restart_Window
-	for index in u32(0) ..< RESTART_LIMIT {
+
+	for index in u32(0)..<RESTART_LIMIT {
 		// A time that goes back and forth: the rule must not read it.
-		expect_take(t, &most, RESTART_LIMIT, 0, index % 2 == 0 ? max(u64) : 0, true, RESTART_LIMIT - 1 - index)
+		expect_take(t, &most, RESTART_LIMIT, 0, index % 2 == 0 ?max(u64): 0, true, RESTART_LIMIT - 1 - index)
 	}
+
 	expect_take(t, &most, RESTART_LIMIT, 0, max(u64), false, 0)
-	testing.expect(t, most.times_milliseconds == [RESTART_LIMIT]u64{}, "a row with no window kept a time")
+	testing.expect(t, most.times_milliseconds == [RESTART_LIMIT]u64 {}, "a row with no window kept a time")
 	testing.expect_value(t, most.taken, u32(RESTART_LIMIT))
 }
 
@@ -688,16 +719,20 @@ a_clock_that_goes_back_frees_no_restart :: proc(t: ^testing.T) {
 @(test)
 a_loop_ends_and_a_rare_fault_does_not :: proc(t: ^testing.T) {
 	loop: Restart_Window
-	for index in u32(0) ..< 5 {
+
+	for index in u32(0)..<5 {
 		expect_take(t, &loop, 5, 60, 10_000 + u64(index), true, 4 - index)
 	}
-	for now in u64(10_005) ..< 11_005 {
+
+	for now in u64(10_005)..<11_005 {
 		taken, _ := restart_window_take(&loop, 5, 60, now)
 		testing.expect(t, !taken, "a restart in a loop was taken")
 	}
+
 	WEEK :: u64(7 * 24 * 3600 * 1000)
 	rare, whole: Restart_Window
-	for week in u64(1) ..= 52 {
+
+	for week in u64(1)..=52 {
 		expect_take(t, &rare, 1, 60, week * WEEK, true, 0)
 		taken, _ := restart_window_take(&whole, 1, 0, 0)
 		testing.expect_value(t, taken, week == 1)
@@ -712,10 +747,12 @@ a_loop_ends_and_a_rare_fault_does_not :: proc(t: ^testing.T) {
 @(test)
 the_times_of_a_window_turn_around_their_table :: proc(t: ^testing.T) {
 	window: Restart_Window
-	for period in u64(0) ..< 100 {
-		for index in u32(0) ..< RESTART_LIMIT {
+
+	for period in u64(0)..<100 {
+		for index in u32(0)..<RESTART_LIMIT {
 			expect_take(t, &window, RESTART_LIMIT, 1, period * 2000 + u64(index), true, RESTART_LIMIT - 1 - index)
 		}
+
 		expect_take(t, &window, RESTART_LIMIT, 1, period * 2000 + 999, false, 0)
 		// At 1000 ms the first restart of the period leaves, and only it.
 		expect_take(t, &window, RESTART_LIMIT, 1, period * 2000 + 1000, true, 0)
@@ -746,44 +783,50 @@ clock_of_test :: proc "contextless" () -> u64 {
 @(test)
 a_stop_takes_its_step :: proc(t: ^testing.T) {
 	clock_reads, clock_now = 0, 0
-	plain, _ := row_make("date", {}, .Not_Started, .Not_Needed)
-	needed, _ := row_make("console", {}, .Not_Started, .Needed)
-	counted, _ := row_make("console", {}, .Not_Started, .Needed, 2)
+	plain, _    := row_make("date", {}, .Not_Started, .Not_Needed)
+	needed, _   := row_make("console", {}, .Not_Started, .Needed)
+	counted, _  := row_make("console", {}, .Not_Started, .Needed, 2)
 	windowed, _ := row_make("storage", {}, .Not_Started, .Not_Needed, 1, 60)
 	window: Restart_Window
+
 	for outcome in (op.Stop_Outcome.[.Done, .Refused]) {
 		step, _ := row_stop_step(&plain, &window, .Not_A_Principal, .Itself, outcome, clock_of_test)
 		testing.expect_value(t, step, Row_Stop_Step.Silent)
 		step, _ = row_stop_step(&windowed, &window, .Not_A_Principal, .Itself, outcome, clock_of_test)
 		testing.expect_value(t, step, Row_Stop_Step.Not_Restarted)
 	}
+
 	testing.expect_value(t, clock_reads, 0)
-	testing.expect(t, window == Restart_Window{}, "a stop with no restart counted one")
+	testing.expect(t, window == Restart_Window {}, "a stop with no restart counted one")
+
 	for outcome in (op.Stop_Outcome.[.None, .Failed, .Stopped_On_Request]) {
-		cause: op.Stop_Cause = outcome == .None ? .Fault : .Itself
+		cause: op.Stop_Cause = outcome == .None ? .Fault: .Itself
 		step, _ := row_stop_step(&plain, &window, .Not_A_Principal, cause, outcome, clock_of_test)
 		testing.expect_value(t, step, Row_Stop_Step.Silent)
 		step, _ = row_stop_step(&needed, &window, .Not_A_Principal, cause, outcome, clock_of_test)
 		testing.expect_value(t, step, Row_Stop_Step.Escalate)
 	}
+
 	counted_window: Restart_Window
 	expected := Row_Stop_Step.[.Restarted, .Restarted, .Escalate, .Escalate]
-	lefts := u32.[1, 0, 0, 0]
+	lefts    := u32.[1, 0, 0, 0]
+
 	for step_of, index in expected {
 		step, left := row_stop_step(&counted, &counted_window, .Not_A_Principal, .Itself, .Failed, clock_of_test)
 		testing.expect_value(t, step, step_of)
 		testing.expect_value(t, left, lefts[index])
 	}
+
 	testing.expect_value(t, clock_reads, 0)
 	timed: Restart_Window
 	clock_now = 5000
-	step, _ := row_stop_step(&windowed, &timed, .Not_A_Principal, .Itself, .Failed, clock_of_test)
+	step, _  := row_stop_step(&windowed, &timed, .Not_A_Principal, .Itself, .Failed, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Restarted)
 	clock_now = 5000 + 59_999
-	step, _ = row_stop_step(&windowed, &timed, .Not_A_Principal, .Fault, .None, clock_of_test)
+	step, _   = row_stop_step(&windowed, &timed, .Not_A_Principal, .Fault, .None, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Past_Bound)
 	clock_now = 5000 + 60_000
-	step, _ = row_stop_step(&windowed, &timed, .Not_A_Principal, .Fault, .None, clock_of_test)
+	step, _   = row_stop_step(&windowed, &timed, .Not_A_Principal, .Fault, .None, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Restarted)
 	testing.expect_value(t, clock_reads, 3)
 }
@@ -802,16 +845,18 @@ a_close_by_the_principal_never_escalates :: proc(t: ^testing.T) {
 	step, left := row_stop_step(&needed, &window, .Principal, .Holder, .None, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Closed_By_Principal)
 	testing.expect_value(t, left, u32(0))
+
 	// Every stop cause crossed with asker: only Principal + (Holder, Itself, Last_Thread_Ended)
 	// gives Closed_By_Principal; any fault cause escalates even with Principal.
 	for asker in Stop_Asker {
 		for cause in op.Stop_Cause {
-			outcome: op.Stop_Outcome = cause == .Itself ? .Stopped_On_Request : .None
+			outcome: op.Stop_Outcome = cause == .Itself ? .Stopped_On_Request: .None
 			step, _ = row_stop_step(&needed, &window, asker, cause, outcome, clock_of_test)
 			closed := asker == .Principal && (cause == .Holder || cause == .Itself || cause == .Last_Thread_Ended)
-			testing.expect(t, step == (closed ? Row_Stop_Step.Closed_By_Principal : Row_Stop_Step.Escalate), "unexpected close step")
+			testing.expect(t, step == (closed ?Row_Stop_Step.Closed_By_Principal: Row_Stop_Step.Escalate), "unexpected close step")
 		}
 	}
+
 	// Principal + Itself with Failed still counts as closed after principal close.
 	step, _ = row_stop_step(&needed, &window, .Principal, .Itself, .Failed, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Closed_By_Principal)
@@ -819,10 +864,12 @@ a_close_by_the_principal_never_escalates :: proc(t: ^testing.T) {
 	counted, _ := row_make("console", {}, .Not_Started, .Needed, 2)
 	counted_window: Restart_Window
 	expected := Row_Stop_Step.[.Restarted, .Restarted, .Closed_By_Principal, .Closed_By_Principal]
+
 	for step_of in expected {
 		step, _ = row_stop_step(&counted, &counted_window, .Principal, .Holder, .None, clock_of_test)
 		testing.expect_value(t, step, step_of)
 	}
+
 	// A fault after the closes spent the bound escalates, even with Principal.
 	step, _ = row_stop_step(&counted, &counted_window, .Principal, .Fault, .None, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Escalate)
@@ -834,15 +881,15 @@ a_close_by_the_principal_never_escalates :: proc(t: ^testing.T) {
 	windowed, _ := row_make("console", {}, .Not_Started, .Needed, 1, 60)
 	timed: Restart_Window
 	clock_now = 1000
-	step, _ = row_stop_step(&windowed, &timed, .Principal, .Holder, .None, clock_of_test)
+	step, _   = row_stop_step(&windowed, &timed, .Principal, .Holder, .None, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Restarted)
 	clock_now = 1000 + 59_999
-	step, _ = row_stop_step(&windowed, &timed, .Principal, .Holder, .None, clock_of_test)
+	step, _   = row_stop_step(&windowed, &timed, .Principal, .Holder, .None, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Closed_By_Principal)
 	step, _ = row_stop_step(&windowed, &timed, .Not_A_Principal, .Holder, .None, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Escalate)
 	clock_now = 1000 + 60_000
-	step, _ = row_stop_step(&windowed, &timed, .Principal, .Holder, .None, clock_of_test)
+	step, _   = row_stop_step(&windowed, &timed, .Principal, .Holder, .None, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Restarted)
 	testing.expect_value(t, clock_reads, 4)
 	// A clean stop never restarts, whoever asked it.
@@ -850,10 +897,12 @@ a_close_by_the_principal_never_escalates :: proc(t: ^testing.T) {
 	testing.expect_value(t, step, Row_Stop_Step.Silent)
 	// A row that is not needed: Silent with no restart, Past_Bound with some.
 	plain, _ := row_make("date", {}, .Not_Started, .Not_Needed)
+
 	for asker in Stop_Asker {
 		step, _ = row_stop_step(&plain, &window, asker, .Holder, .None, clock_of_test)
 		testing.expect_value(t, step, Row_Stop_Step.Silent)
 	}
+
 	once, _ := row_make("storage", {}, .Not_Started, .Not_Needed, 1)
 	once_window: Restart_Window
 	step, _ = row_stop_step(&once, &once_window, .Principal, .Holder, .None, clock_of_test)
@@ -894,7 +943,7 @@ busy_wait_schedules_and_logs_once_per_episode :: proc(t: ^testing.T) {
 	testing.expect(t, busy_wait_record(&wait, true, max(u64) - 10))
 	testing.expect_value(t, wait.next_retry_at, max(u64))
 	busy_wait_clear(&wait)
-	testing.expect(t, wait == Busy_Wait{})
+	testing.expect(t, wait == Busy_Wait {})
 }
 
 // The word of the asker of a stop crosses the root ring: the border takes
@@ -905,12 +954,14 @@ the_word_of_the_asker_of_a_stop_is_read_at_its_border :: proc(t: ^testing.T) {
 	testing.expect(t, ok && asker == .Not_A_Principal)
 	asker, ok = stop_asker_of_word(1)
 	testing.expect(t, ok && asker == .Principal)
+
 	for word in (u64.[2, 3, 1 << 32, max(u64)]) {
 		_, ok = stop_asker_of_word(word)
 		testing.expect(t, !ok, "invalid stop asker word accepted")
 		// A word that names no asker, from a completion that succeeded, is no close.
 		testing.expect_value(t, stop_asker_of_answer(true, word), Stop_Asker.Not_A_Principal)
 	}
+
 	// A refused command is no close, whatever its word.
 	testing.expect_value(t, stop_asker_of_answer(false, 1), Stop_Asker.Not_A_Principal)
 	testing.expect_value(t, stop_asker_of_answer(true, 1), Stop_Asker.Principal)
@@ -924,8 +975,8 @@ display_rows :: proc(width, height: u32) -> (rows: [2]Start_Row, bytes: []u8) {
 	display, display_made := row_make("display", {.Screen}, .Not_Started, .Not_Needed, 0, 0, width, height)
 	console, console_made := row_make("console", {.Screen}, .Not_Started, .Needed)
 	assert(display_made && console_made)
-	rows = {display, console}
-	bytes = temp_bytes(list_size(2))
+	rows        = {display, console}
+	bytes       = temp_bytes(list_size(2))
 	_, written := list_write(rows[:], nil, bytes)
 	assert(written)
 	return
@@ -938,21 +989,24 @@ display_rows :: proc(width, height: u32) -> (rows: [2]Start_Row, bytes: []u8) {
 a_screen_of_memory_past_its_bounds_is_refused :: proc(t: ^testing.T) {
 	reset_test_arena()
 	_, bytes := display_rows(1920, 1080)
-	refused_sizes := (proc(record: ^Row_Record) ).[
-		proc(record: ^Row_Record) {record.screen_of_memory_width = 0},
-		proc(record: ^Row_Record) {record.screen_of_memory_height = 0},
-		proc(record: ^Row_Record) {record.screen_of_memory_width = memory_screen.MIN_WIDTH - 1},
-		proc(record: ^Row_Record) {record.screen_of_memory_height = memory_screen.MIN_HEIGHT - 1},
-		proc(record: ^Row_Record) {record.screen_of_memory_width = memory_screen.MAX_WIDTH + 1},
-		proc(record: ^Row_Record) {record.screen_of_memory_height = memory_screen.MAX_HEIGHT + 1},
-		proc(record: ^Row_Record) {record.screen_of_memory_width = max(u32)},
+	refused_sizes := (proc(record: ^Row_Record)).[
+		proc(record: ^Row_Record) { record.screen_of_memory_width = 0 },
+		proc(record: ^Row_Record) { record.screen_of_memory_height = 0 },
+		proc(record: ^Row_Record) { record.screen_of_memory_width = memory_screen.MIN_WIDTH - 1 },
+		proc(record: ^Row_Record) { record.screen_of_memory_height = memory_screen.MIN_HEIGHT - 1 },
+		proc(record: ^Row_Record) { record.screen_of_memory_width = memory_screen.MAX_WIDTH + 1 },
+		proc(record: ^Row_Record) { record.screen_of_memory_height = memory_screen.MAX_HEIGHT + 1 },
+		proc(record: ^Row_Record) { record.screen_of_memory_width = max(u32) },
 	]
+
 	for change in refused_sizes {
 		expect_refused(t, record_change(bytes, 0, change), .Screen_Size_Refused, 0)
 	}
-	expect_refused(t, record_change(bytes, 1, proc(record: ^Row_Record) {record.screen_of_memory_width, record.screen_of_memory_height = 1920, 1080}), .Screen_Size_Not_Display, 1)
-	expect_refused(t, record_change(bytes, 1, proc(record: ^Row_Record) {record.screen_of_memory_height = 1}), .Screen_Size_Not_Display, 1)
-	for size in (([2]u32).[{0, 0}, {memory_screen.MIN_WIDTH, memory_screen.MIN_HEIGHT}, {memory_screen.MAX_WIDTH, memory_screen.MAX_HEIGHT}]) {
+
+	expect_refused(t, record_change(bytes, 1, proc(record: ^Row_Record) { record.screen_of_memory_width, record.screen_of_memory_height = 1920, 1080 }), .Screen_Size_Not_Display, 1)
+	expect_refused(t, record_change(bytes, 1, proc(record: ^Row_Record) { record.screen_of_memory_height = 1 }), .Screen_Size_Not_Display, 1)
+
+	for size in (([2]u32).[{ 0, 0 }, { memory_screen.MIN_WIDTH, memory_screen.MIN_HEIGHT }, { memory_screen.MAX_WIDTH, memory_screen.MAX_HEIGHT }]) {
 		_, sized := display_rows(size[0], size[1])
 		list: List
 		problem, _, _ := list_read(sized, &list, nil)
@@ -973,18 +1027,18 @@ a_screen_of_memory_gives_the_rows_a_screen :: proc(t: ^testing.T) {
 	list: List
 	problem, _, _ := list_read(sized, &list, nil)
 	testing.expect(t, problem == .None)
-	testing.expect_value(t, parts_for_rows(&list, {.Screen}), Machine_Parts{.Screen})
+	testing.expect_value(t, parts_for_rows(&list, {.Screen}), Machine_Parts {.Screen})
 	width, height := row_screen_of_memory(&list, &list.rows[0])
 	testing.expect(t, width == 0 && height == 0, "a machine with a screen got a screen of memory")
-	testing.expect_value(t, parts_for_rows(&list, {.Network_Device}), Machine_Parts{.Network_Device, .Screen})
+	testing.expect_value(t, parts_for_rows(&list, {.Network_Device}), Machine_Parts {.Network_Device, .Screen})
 	width, height = row_screen_of_memory(&list, &list.rows[0])
 	testing.expect(t, width == 1920 && height == 1080)
 	width, height = row_screen_of_memory(&list, &list.rows[1])
 	testing.expect(t, width == 0 && height == 0, "the row console carries a size")
-	_, unsized := display_rows(0, 0)
+	_, unsized   := display_rows(0, 0)
 	problem, _, _ = list_read(unsized, &list, nil)
 	testing.expect(t, problem == .None)
-	testing.expect_value(t, parts_for_rows(&list, {}), Machine_Parts{})
+	testing.expect_value(t, parts_for_rows(&list, {}), Machine_Parts {})
 }
 
 // The read of the rows alone, which the root service makes to reserve the
@@ -1004,7 +1058,7 @@ the_rows_of_a_list_are_read_without_its_wirings :: proc(t: ^testing.T) {
 	testing.expect_value(t, row_name(&list.rows[2]), "writer")
 	testing.expect_value(t, list.wiring_count, 0)
 	rows, bytes := three_rows()
-	problem, _ = list_rows_read(bytes, &list)
+	problem, _   = list_rows_read(bytes, &list)
 	testing.expect(t, problem == .None && list.row_count == 3 && row_name(&list.rows[0]) == row_name(&rows[0]))
 	problem, _ = list_rows_read(bytes[:len(bytes) - 1], &list)
 	testing.expect_value(t, problem, List_Problem.Too_Short)
@@ -1016,9 +1070,9 @@ the_rows_of_a_list_are_read_without_its_wirings :: proc(t: ^testing.T) {
 	problem, _ = list_rows_read(nil, &list)
 	testing.expect_value(t, problem, List_Problem.Too_Short)
 	twice := record_change(bytes, 2, proc(record: ^Row_Record) {
-		record.module_name = {}
-		copy(record.module_name[:], "input")
-	})
+			record.module_name = {}
+			copy(record.module_name[:], "input")
+		})
 	problem, place = list_rows_read(twice, &list)
 	testing.expect_value(t, problem, List_Problem.Name_Twice)
 	testing.expect_value(t, place, 2)
@@ -1038,6 +1092,7 @@ a_row_whose_module_stops_is_asked_again :: proc(t: ^testing.T) {
 	testing.expect(t, !row_start_waits(.Callee_Busy, errors.ring_fail(start, .Busy, .Modules, 1, module.PROCESSES_STOPS_RECORD_VALUE)))
 	testing.expect(t, !row_start_waits(.Name_Already_Taken, errors.ring_fail(start, .Exists, .Processes, 1, module.PROCESSES_RUNS_RECORD_VALUE)))
 	testing.expect(t, !row_start_waits(.Callee_Busy, {}))
+
 	for outcome in call_outcome.Call_Outcome {
 		testing.expect(t, row_start_waits(outcome, stops) == (outcome == .Callee_Busy), "unexpected row_start_waits result")
 	}
@@ -1050,15 +1105,17 @@ a_row_whose_module_stops_is_asked_again :: proc(t: ^testing.T) {
 the_start_list_refuses_each_header_case :: proc(t: ^testing.T) {
 	reset_test_arena()
 	_, good := three_rows()
+
 	for header_case in format_header.Header_Case {
 		changed := temp_bytes(len(good))
 		copy(changed, good)
 		changed = format_header.header_case_write(changed, .Start_List, header_case)
 		list: List
 		problem, _ := list_rows_read(changed, &list)
-		refused := problem != .None && list.row_count == 0
+		refused    := problem != .None && list.row_count == 0
 		testing.expect(t, refused, "start list header case was taken")
 	}
+
 	good_list: List
 	good_problem, _ := list_rows_read(good, &good_list)
 	testing.expect_value(t, good_problem, List_Problem.None)

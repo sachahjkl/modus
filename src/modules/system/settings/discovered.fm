@@ -58,44 +58,44 @@ Discovered_Parameter_Kind :: enum u8 {
 
 // One setting parameter discovered from a module's `set` export.
 Discovered_Parameter :: struct {
-	kind:                Discovered_Parameter_Kind,
-	parameter_index:     int, // Index in the `set` export's parameters (0 ..< parameter_count).
-	optional:            bool,
-	name:                [DISCOVERED_NAME_BYTES]u8,
-	name_length:         int,
-	title:               [DISCOVERED_TITLE_BYTES]u8,
-	title_length:        int,
-	caption:             [DISCOVERED_CAPTION_BYTES]u8,
-	caption_length:      int,
-	range_least:         i64,
-	range_most:          i64,
-	choices_export:      u32,
-	instances_export:    u32,
-	value_count:         int,
-	values:              [DISCOVERED_VALUE_CAPACITY]i64,
-	value_labels:        [DISCOVERED_VALUE_CAPACITY][DISCOVERED_LABEL_BYTES]u8,
+	kind: Discovered_Parameter_Kind,
+	parameter_index: int, // Index in the `set` export's parameters (0 ..< parameter_count).
+	optional:        bool,
+	name:         [DISCOVERED_NAME_BYTES]u8,
+	name_length:  int,
+	title:        [DISCOVERED_TITLE_BYTES]u8,
+	title_length: int,
+	caption:      [DISCOVERED_CAPTION_BYTES]u8,
+	caption_length:   int,
+	range_least:      i64,
+	range_most:       i64,
+	choices_export:   u32,
+	instances_export: u32,
+	value_count:      int,
+	values:       [DISCOVERED_VALUE_CAPACITY]i64,
+	value_labels: [DISCOVERED_VALUE_CAPACITY][DISCOVERED_LABEL_BYTES]u8,
 	value_label_lengths: [DISCOVERED_VALUE_CAPACITY]u8,
 	current_value:       i64,
 	current_known:       bool,
-	layer:               chosen_values.Layer,
+	layer: chosen_values.Layer,
 }
 
 // One module discovered from the boot image that declares a `set` export with
 // optional settings parameters.
 Discovered_Module :: struct {
-	name:                     [DISCOVERED_NAME_BYTES]u8,
-	name_length:              int,
-	title:                    [DISCOVERED_NAME_BYTES]u8, // Uppercase card heading.
-	title_length:             int,
-	file:                     []u8, // Read-only validated module bytes in the boot image.
-	set_export:               u32,
-	settings_state_export:    u32,
-	parameter_count:          int,
-	parameters:               [DISCOVERED_PARAMETER_CAPACITY]Discovered_Parameter,
-	has_instances:            bool,
+	name:         [DISCOVERED_NAME_BYTES]u8,
+	name_length:  int,
+	title:        [DISCOVERED_NAME_BYTES]u8, // Uppercase card heading.
+	title_length: int,
+	file:         []u8, // Read-only validated module bytes in the boot image.
+	set_export:   u32,
+	settings_state_export: u32,
+	parameter_count:       int,
+	parameters:    [DISCOVERED_PARAMETER_CAPACITY]Discovered_Parameter,
+	has_instances: bool,
 	instance_parameter_index: int, // Index in `parameters` of the .Instances entry.
 	selected_instance_index:  int, // Chosen index in parameters[instance_parameter_index].values.
-	state_loaded:             bool,
+	state_loaded: bool,
 }
 
 // Collection of all discovered modules rendered alongside the core cards.
@@ -197,18 +197,22 @@ discovered_title_format :: proc "contextless" (destination: []u8, source: string
 		return 0
 	}
 	written := 0
-	index := 0
+	index   := 0
+
 	for index < len(source) && written < len(destination) {
 		for index < len(source) && source[index] == '_' {
 			index += 1
 		}
+
 		if index >= len(source) {
 			break
 		}
 		start := index
+
 		for index < len(source) && source[index] != '_' {
 			index += 1
 		}
+
 		word := discovered_expanded_word(source[start:index])
 		if written > 0 {
 			if written >= len(destination) {
@@ -218,11 +222,12 @@ discovered_title_format :: proc "contextless" (destination: []u8, source: string
 			written += 1
 		}
 		word_start := written
-		written += copy(destination[written:], word)
+		written    += copy(destination[written:], word)
 		if word_start == 0 && written > 0 && destination[0] >= 'a' && destination[0] <= 'z' {
 			destination[0] -= 'a' - 'A'
 		}
 	}
+
 	return written
 }
 
@@ -233,16 +238,18 @@ write_signed_i64 :: proc "contextless" (buffer: []u8, value: i64) -> int {
 		return 0
 	}
 	digits: [24]u8
-	place := len(digits)
-	negative := value < 0
-	magnitude := negative ? u64(-value) : u64(value)
+	place     := len(digits)
+	negative  := value < 0
+	magnitude := negative ?u64(-value): u64(value)
+
 	for magnitude > 0 || place == len(digits) {
-		place -= 1
+		place        -= 1
 		digits[place] = u8('0' + magnitude % 10)
-		magnitude /= 10
+		magnitude    /= 10
 	}
+
 	if negative {
-		place -= 1
+		place        -= 1
 		digits[place] = '-'
 	}
 	return copy(buffer, digits[place:])
@@ -280,7 +287,7 @@ format_parameter_caption :: proc "contextless" (parameter: ^Discovered_Parameter
 }
 
 @(rodata)
-discovered_language_english := [1]string{"en"}
+discovered_language_english := [1]string {"en"}
 
 // module_settings_discover_file inspects one validated module binary and
 // populates out if it declares a `set` export with optional parameters
@@ -295,41 +302,46 @@ module_settings_discover_file :: proc "contextless" (name: string, file: []u8, o
 	if module.validate(file) != .None {
 		return false
 	}
-	export_count := module.count(file, .Exports)
+	export_count   := module.count(file, .Exports)
 	set_export: u32 = 0
 	set_function: module.Function
 	state_export: u32 = 0
-	for export_index in u32(1) ..< export_count {
+
+	for export_index in u32(1)..<export_count {
 		function := module.function(file, export_index) or {
 			continue
 		}
 		function_name := module.string_at(file, function.name_offset, function.name_count)
 		if function_name == "set" && function.parameter_count > 0 {
-			set_export = export_index
+			set_export   = export_index
 			set_function = function
 		} else if function_name == "settings_state" && function.parameter_count == 0 && function.result == u8(module.Type.Table) {
 			state_export = export_index
 		}
 	}
+
 	if set_export == 0 {
 		return false
 	}
 	// Require at least one optional parameter so non-settings `set` exports
 	// (such as set(index, value)) are not mistaken for module settings.
-	has_optional := false
+	has_optional    := false
 	parameter_limit := min(int(set_function.parameter_count), DISCOVERED_PARAMETER_CAPACITY)
-	for parameter_position in 0 ..< parameter_limit {
+
+	for parameter_position in 0..<parameter_limit {
 		if module.parameter_optional(set_function, parameter_position) {
 			has_optional = true
 			break
 		}
 	}
+
 	if !has_optional {
 		return false
 	}
 
 	out.name_length = copy(out.name[:], name)
-	for character_index in 0 ..< out.name_length {
+
+	for character_index in 0..<out.name_length {
 		character := out.name[character_index]
 		if character >= 'a' && character <= 'z' {
 			character -= 'a' - 'A'
@@ -338,12 +350,13 @@ module_settings_discover_file :: proc "contextless" (name: string, file: []u8, o
 		}
 		out.title[character_index] = character
 	}
+
 	out.title_length = out.name_length
-	out.file = file
-	out.set_export = set_export
+	out.file         = file
+	out.set_export   = set_export
 	out.settings_state_export = state_export
 
-	for parameter_position in 0 ..< parameter_limit {
+	for parameter_position in 0..<parameter_limit {
 		parameter_type := module.function_parameter_type(set_function, parameter_position) or {
 			continue
 		}
@@ -355,23 +368,24 @@ module_settings_discover_file :: proc "contextless" (name: string, file: []u8, o
 		parameter := &out.parameters[out.parameter_count]
 		parameter^ = {}
 		parameter.parameter_index = parameter_position
-		parameter.optional = module.parameter_optional(set_function, parameter_position)
-		parameter.name_length = copy(parameter.name[:], parameter_name)
-		parameter.title_length = discovered_title_format(parameter.title[:], parameter_name)
+		parameter.optional        = module.parameter_optional(set_function, parameter_position)
+		parameter.name_length     = copy(parameter.name[:], parameter_name)
+		parameter.title_length    = discovered_title_format(parameter.title[:], parameter_name)
 		recognized := false
 
 		switch parameter_type {
 		case .Enum:
-			enum_index, _ := module.enum_detail_of(set_function.parameter_details[parameter_position])
+			enum_index, _      := module.enum_detail_of(set_function.parameter_details[parameter_position])
 			described, problem := module.enum_type(file, enum_index)
 			if problem == .None && described.member_count > 0 {
 				parameter.kind = .Enum
-				limit := min(int(described.member_count), DISCOVERED_VALUE_CAPACITY)
-				for member_index in 0 ..< limit {
+				limit         := min(int(described.member_count), DISCOVERED_VALUE_CAPACITY)
+
+				for member_index in 0..<limit {
 					member := module.enum_member(file, described, u32(member_index)) or {
 						continue
 					}
-					member_name := module.string_at(file, member.name_offset, member.name_count)
+					member_name  := module.string_at(file, member.name_offset, member.name_count)
 					display_text := module.member_display_text(file, enum_index, described, u32(member_index), discovered_language_english[:])
 					if len(display_text) == 0 || len(display_text) > DISCOVERED_LABEL_BYTES {
 						continue
@@ -385,6 +399,7 @@ module_settings_discover_file :: proc "contextless" (name: string, file: []u8, o
 					}
 					parameter.value_count += 1
 				}
+
 				recognized = parameter.value_count > 0
 			}
 		case .Integer:
@@ -400,24 +415,26 @@ module_settings_discover_file :: proc "contextless" (name: string, file: []u8, o
 					parameter.choices_export = setting.choices_export
 					recognized = true
 				} else if module.parameter_setting_ranged(setting) {
-					parameter.kind = .Range
+					parameter.kind        = .Range
 					parameter.range_least = setting.least
-					parameter.range_most = setting.most
+					parameter.range_most  = setting.most
 					stops: [module.RANGE_STOP_CAPACITY]i64
 					stop_count := module.range_stops(setting.least, setting.most, stops[:])
-					for stop_index in 0 ..< min(stop_count, DISCOVERED_VALUE_CAPACITY) {
+
+					for stop_index in 0..<min(stop_count, DISCOVERED_VALUE_CAPACITY) {
 						parameter.values[stop_index] = stops[stop_index]
 						parameter.value_label_lengths[stop_index] = u8(write_signed_i64(parameter.value_labels[stop_index][:], stops[stop_index]))
 						parameter.value_count += 1
 					}
+
 					recognized = parameter.value_count > 0
 				}
 			}
 		case .Text:
 			if has_setting && module.parameter_setting_ranged(setting) {
-				parameter.kind = .Text
+				parameter.kind        = .Text
 				parameter.range_least = setting.least
-				parameter.range_most = setting.most
+				parameter.range_most  = setting.most
 				recognized = true
 			}
 		case .None, .Record, .Handle, .Table, .Bytes, .Enum_Set:
@@ -429,6 +446,7 @@ module_settings_discover_file :: proc "contextless" (name: string, file: []u8, o
 			out.parameter_count += 1
 		}
 	}
+
 	if out.parameter_count == 0 {
 		out^ = {}
 		return false
@@ -456,32 +474,35 @@ discovered_table_choices_decode :: proc "contextless" (file: []u8, table_export:
 	has_identity := false
 	label_field: module.Field
 	has_label := false
-	for field_index in 0 ..< record.field_count {
+
+	for field_index in 0..<record.field_count {
 		field := module.field(file, record, field_index) or {
 			continue
 		}
 		if !has_identity && field.type == u8(module.Type.Integer) {
 			identity_field = field
-			has_identity = true
+			has_identity   = true
 		} else if !has_label && field.type == u8(module.Type.Text) {
 			label_field = field
-			has_label = true
+			has_label   = true
 		}
 	}
+
 	if !has_identity {
 		return 0
 	}
-	row_size := int(record.size)
-	maximum_rows := min(row_count, len(row_bytes) / row_size)
-	capacity_limit := parameter.kind == .Instances ? DISCOVERED_INSTANCE_CAPACITY : DISCOVERED_VALUE_CAPACITY
+	row_size       := int(record.size)
+	maximum_rows   := min(row_count, len(row_bytes) / row_size)
+	capacity_limit := parameter.kind == .Instances ?DISCOVERED_INSTANCE_CAPACITY: DISCOVERED_VALUE_CAPACITY
 	count := 0
-	for row_index in 0 ..< min(maximum_rows, capacity_limit) {
-		row := row_bytes[row_index * row_size:][:row_size]
+
+	for row_index in 0..<min(maximum_rows, capacity_limit) {
+		row      := row_bytes[row_index * row_size:][:row_size]
 		identity := module.field_integer(row, identity_field)
 		parameter.values[count] = identity
 		if has_label {
 			text := module.field_text(row, label_field)
-			if len(text) > 0 && len(text) <= DISCOVERED_LABEL_BYTES && text_encoding.display_text_valid(transmute([]u8)text) {
+			if len(text) > 0 && len(text) <= DISCOVERED_LABEL_BYTES && text_encoding.display_text_valid(transmute([]u8) text) {
 				parameter.value_label_lengths[count] = u8(copy(parameter.value_labels[count][:], text))
 				count += 1
 				continue
@@ -490,6 +511,7 @@ discovered_table_choices_decode :: proc "contextless" (file: []u8, table_export:
 		parameter.value_label_lengths[count] = u8(write_signed_i64(parameter.value_labels[count][:], identity))
 		count += 1
 	}
+
 	parameter.value_count = count
 	return count
 }
@@ -512,7 +534,8 @@ discovered_state_apply :: proc "contextless" (discovered_module: ^Discovered_Mod
 	}
 	layer_field, value_field: module.Field
 	has_layer, has_value := false, false
-	for field_index in 0 ..< record.field_count {
+
+	for field_index in 0..<record.field_count {
 		field, field_ok := module.field(discovered_module.file, record, field_index)
 		if !field_ok || field.type != u8(module.Type.Integer) {
 			continue
@@ -520,28 +543,30 @@ discovered_state_apply :: proc "contextless" (discovered_module: ^Discovered_Mod
 		field_name := module.string_at(discovered_module.file, field.name_offset, field.name_count)
 		if field_name == "layer" {
 			layer_field = field
-			has_layer = true
+			has_layer   = true
 		} else if field_name == "value" {
 			value_field = field
-			has_value = true
+			has_value   = true
 		}
 	}
+
 	if !has_layer || !has_value {
 		return false
 	}
-	row_size := int(record.size)
+	row_size     := int(record.size)
 	maximum_rows := min(row_count, len(row_bytes) / row_size)
 	// Map each row in order to non-instance parameters of discovered_module.
 	row_index := 0
-	applied := false
-	for parameter_position in 0 ..< discovered_module.parameter_count {
+	applied   := false
+
+	for parameter_position in 0..<discovered_module.parameter_count {
 		if discovered_module.parameters[parameter_position].kind == .Instances {
 			continue
 		}
 		if row_index >= maximum_rows {
 			break
 		}
-		row := row_bytes[row_index * row_size:][:row_size]
+		row       := row_bytes[row_index * row_size:][:row_size]
 		layer_raw := module.field_integer(row, layer_field)
 		if layer_raw < 0 {
 			return false
@@ -550,12 +575,13 @@ discovered_state_apply :: proc "contextless" (discovered_module: ^Discovered_Mod
 			return false
 		}
 		value := module.field_integer(row, value_field)
-		discovered_module.parameters[parameter_position].layer = layer
+		discovered_module.parameters[parameter_position].layer         = layer
 		discovered_module.parameters[parameter_position].current_value = value
 		discovered_module.parameters[parameter_position].current_known = true
-		applied = true
+		applied    = true
 		row_index += 1
 	}
+
 	if applied {
 		discovered_module.state_loaded = true
 	}
@@ -574,7 +600,8 @@ discovered_set_arguments_build :: proc "contextless" (discovered_module: ^Discov
 	if target_parameter_index < 0 || target_parameter_index >= parameter_count || parameter_count > len(out) {
 		return 0, false
 	}
-	for parameter_position in 0 ..< parameter_count {
+
+	for parameter_position in 0..<parameter_count {
 		if parameter_position == target_parameter_index {
 			out[parameter_position] = {presence = .Given, integer = u64(value)}
 		} else if discovered_module.has_instances && parameter_position == 0 {
@@ -587,6 +614,7 @@ discovered_set_arguments_build :: proc "contextless" (discovered_module: ^Discov
 			out[parameter_position] = {presence = .Absent, integer = 0}
 		}
 	}
+
 	return parameter_count, true
 }
 
@@ -597,6 +625,7 @@ discovered_modules_scan :: proc "contextless" (image: []u8, set: ^Discovered_Set
 	if len(image) == 0 {
 		return
 	}
+
 	for &entry in system.image_entries(image) {
 		if set.module_count >= DISCOVERED_MODULE_CAPACITY {
 			break
@@ -625,7 +654,7 @@ DISCOVERED_REQUEST_QUEUE_CAPACITY :: 16
 Discovered_Request :: struct {
 	module_index:    int,
 	parameter_index: int, // Index in discovered_module.parameters (not set_export).
-	value:           i64,
+	value: i64,
 }
 
 discovered_set: Discovered_Set
@@ -699,7 +728,7 @@ discovered_dequeue :: proc "contextless" () -> (request: Discovered_Request, ok:
 	system.lock(&discovered_lock)
 	if discovered_request_count > 0 {
 		request = discovered_requests[discovered_request_head]
-		discovered_request_head = (discovered_request_head + 1) % DISCOVERED_REQUEST_QUEUE_CAPACITY
+		discovered_request_head   = (discovered_request_head + 1) % DISCOVERED_REQUEST_QUEUE_CAPACITY
 		discovered_request_count -= 1
 		ok = true
 	}
@@ -731,12 +760,12 @@ discovered_connect :: proc "contextless" (index: int, name: string) -> bool {
 		return true
 	}
 	discovered_connect_tags += 1
-	connection, outcome := system.service_connection(&discovered_root_ring, discovered_connect_tags, name)
+	connection, outcome     := system.service_connection(&discovered_root_ring, discovered_connect_tags, name)
 	if outcome != .Succeeded {
 		return false
 	}
 	discovered_connections[index] = connection
-	discovered_connected[index] = true
+	discovered_connected[index]   = true
 	return true
 }
 
@@ -751,8 +780,8 @@ discovered_refresh_module :: proc "contextless" (index: int) {
 	discovered_module := &discovered_worker_module
 
 	// Fetch choices/instances tables first if declared.
-	for parameter_position in 0 ..< discovered_module.parameter_count {
-		table_export := discovered_module.parameters[parameter_position].kind == .Instances ? discovered_module.parameters[parameter_position].instances_export : discovered_module.parameters[parameter_position].choices_export
+	for parameter_position in 0..<discovered_module.parameter_count {
+		table_export := discovered_module.parameters[parameter_position].kind == .Instances ?discovered_module.parameters[parameter_position].instances_export: discovered_module.parameters[parameter_position].choices_export
 		if table_export == 0 {
 			continue
 		}
@@ -767,6 +796,7 @@ discovered_refresh_module :: proc "contextless" (index: int) {
 			system.unlock(&discovered_lock)
 		}
 	}
+
 	if discovered_module.settings_state_export != 0 {
 		error_record: errors.Error_Record
 		row_count, outcome := system.call_isolated(&discovered_connections[index], discovered_module.file, discovered_module.settings_state_export, nil, &error_record, rows = discovered_worker_table_buffer[:], deadline = system.time() + system.ANSWER_BOUND_MILLISECONDS)
@@ -781,24 +811,27 @@ discovered_refresh_module :: proc "contextless" (index: int) {
 }
 
 @(private = "file")
-discovered_worker_entry :: proc "c" (argument: rawptr) -> ! {
+discovered_worker_entry :: proc "c" (argument: rawptr) -> !{
 	discovered_prepare((^system.Context)(argument))
 	system.lock(&discovered_lock)
 	discovered_ready = true
 	system.unlock(&discovered_lock)
 	intrinsics.atomic_add(&discovered_dirty, 1)
 	system.word_wake(&discovered_dirty)
+
 	// Connect on startup only to the compositor (already running whenever the
 	// settings window is open), never starting on-demand services like monitor
 	// until the principal clicks a setting on their card.
-	for index in 0 ..< discovered_set.module_count {
+	for index in 0..<discovered_set.module_count {
 		if discovered_module_name(&discovered_set.modules[index]) == "compositor" {
 			if discovered_connect(index, "compositor") {
 				discovered_refresh_module(index)
 			}
 		}
 	}
+
 	seen := intrinsics.atomic_load_explicit(&discovered_worker_wake, .Acquire)
+
 	for {
 		live_worker_step()
 		if request, has_request := discovered_dequeue(); has_request {
@@ -848,7 +881,7 @@ discovered_worker_entry :: proc "c" (argument: rawptr) -> ! {
 discovered_prepare :: proc "contextless" (ctx: ^system.Context) {
 	if ctx.handles[system.GRANT_IMAGE] != 0 && ctx.values[system.GRANT_VALUE_IMAGE_SIZE] > 0 {
 		if address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); status == .Succeeded {
-			image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+			image     := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 			live_image = image
 			discovered_modules_scan(image, &discovered_set)
 		}
@@ -856,14 +889,14 @@ discovered_prepare :: proc "contextless" (ctx: ^system.Context) {
 	if ctx.handles[system.GRANT_ROOT] != 0 {
 		if opened, status := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true); status == .Succeeded {
 			discovered_root_ring = opened
-			discovered_has_root = true
+			discovered_has_root  = true
 		}
 	}
 }
 
 discovered_start :: proc "contextless" (ctx: ^system.Context) {
 	if _, status := system.thread_start(discovered_worker_entry, ctx, stack_pages = SETTINGS_WORKER_STACK_PAGES); status != .Succeeded {
-		system.log_fact(.Error, Discovery_Start_Refused{status = call_outcome.Call_Outcome_Word(status)})
+		system.log_fact(.Error, Discovery_Start_Refused {status = call_outcome.Call_Outcome_Word(status)})
 		system.stop(.Failed)
 	}
 }
@@ -877,35 +910,41 @@ discovered_module_matches_query :: proc "contextless" (discovered_module: ^Disco
 	if interface.find_without_case(discovered_module_title(discovered_module), query) >= 0 {
 		return true
 	}
-	for parameter_position in 0 ..< discovered_module.parameter_count {
+
+	for parameter_position in 0..<discovered_module.parameter_count {
 		parameter := &discovered_module.parameters[parameter_position]
 		if interface.find_without_case(discovered_parameter_title(parameter), query) >= 0 || interface.find_without_case(discovered_parameter_name(parameter), query) >= 0 {
 			return true
 		}
 	}
+
 	return false
 }
 
 // discovered_section_add adds one discovered module card to the layout tree.
 discovered_section_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Discovered_Card_Boxes, table: ^interface.Draw_Table, discovered_module: ^Discovered_Module, room: int, tokens: layout.Element_Tokens) {
-	gap := int(tokens.gap)
+	gap       := int(tokens.gap)
 	boxes.card = builder_open(builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .Y, padding = {.X = tokens.margin, .Y = 0}, gap = SETTING_GAP})
 	builder_add(builder, line_box(int(tokens.title) - SETTING_GAP))
-	for parameter_position in 0 ..< discovered_module.parameter_count {
-		parameter := &discovered_module.parameters[parameter_position]
+
+	for parameter_position in 0..<discovered_module.parameter_count {
+		parameter       := &discovered_module.parameters[parameter_position]
 		parameter_boxes := &boxes.parameters[parameter_position]
 		builder_open(builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .Y, gap = SETTING_PART_GAP})
 		parameter_boxes.title, parameter_boxes.explanation = setting_header_add(builder, table, discovered_parameter_caption(parameter), room)
 		if parameter.value_count > 0 {
 			flow := flow_begin(builder, room, gap)
-			for value_index in 0 ..< parameter.value_count {
+
+			for value_index in 0..<parameter.value_count {
 				label := discovered_value_label(parameter, value_index)
 				parameter_boxes.values[value_index] = flow_add(&flow, button_width(table, label))
 			}
+
 			flow_end(&flow)
 		}
 		builder_close(builder)
 	}
+
 	builder_add(builder, line_box(0))
 	builder_close(builder)
 }
@@ -915,16 +954,18 @@ discovered_section_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^
 discovered_card_draw :: proc "contextless" (frame: ^interface.Frame, module_index: int, discovered_module: ^Discovered_Module, boxes: ^Discovered_Card_Boxes, tokens: layout.Element_Tokens, focus_area: ^interface.Area) {
 	tree := &layout_tree
 	interface.card(frame, area_of(tree, boxes.card), discovered_module_title(discovered_module), "", graphics.colors.kernel)
-	for parameter_position in 0 ..< discovered_module.parameter_count {
-		parameter := &discovered_module.parameters[parameter_position]
+
+	for parameter_position in 0..<discovered_module.parameter_count {
+		parameter       := &discovered_module.parameters[parameter_position]
 		parameter_boxes := &boxes.parameters[parameter_position]
 		setting_header_draw(frame, area_of(tree, parameter_boxes.title), area_of(tree, parameter_boxes.explanation), discovered_parameter_title(parameter), discovered_parameter_caption(parameter), tokens, parameter.layer == .Locked)
-		for value_index in 0 ..< parameter.value_count {
+
+		for value_index in 0..<parameter.value_count {
 			if parameter_boxes.values[value_index] == layout.NO_BOX {
 				continue
 			}
-			area := area_of(tree, parameter_boxes.values[value_index])
-			label := discovered_value_label(parameter, value_index)
+			area   := area_of(tree, parameter_boxes.values[value_index])
+			label  := discovered_value_label(parameter, value_index)
 			in_use := false
 			if parameter.kind == .Instances {
 				in_use = value_index == discovered_module.selected_instance_index
@@ -938,7 +979,7 @@ discovered_card_draw :: proc "contextless" (frame: ^interface.Frame, module_inde
 			interface.text_put(&identity_builder, ":")
 			interface.text_put(&identity_builder, label)
 			element := interface.identity(interface.text_of(&identity_builder))
-			result := interface.button(frame, area, element, label, in_use)
+			result  := interface.button(frame, area, element, label, in_use)
 			if result.focused {
 				focus_area^ = area
 			}

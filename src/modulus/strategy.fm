@@ -53,7 +53,7 @@ pick_allowed :: #force_inline proc "contextless" (thread: ^Thread, home: u32, ta
 strategy_clear :: proc "contextless" (thread: ^Thread) {
 	thread.virtual = 0
 	thread.virtual_deadline = 0
-	thread.lag = 0
+	thread.lag    = 0
 	thread.placed = false
 }
 
@@ -77,9 +77,9 @@ strategy_leaves_list :: proc "contextless" (queue: ^Run_Queue, home: u32, thread
 	lag: i64
 	if average, others := eevdf_average(queue, home, thread); others != 0 {
 		distance := clamp(i64(average - thread.virtual), -KEY_LIMIT, KEY_LIMIT)
-		lag = distance - distance * i64(thread.weight) / (others + i64(thread.weight))
+		lag       = distance - distance * i64(thread.weight) / (others + i64(thread.weight))
 	}
-	bound := i64(eevdf_bound(thread))
+	bound     := i64(eevdf_bound(thread))
 	thread.lag = clamp(lag, -bound, bound)
 }
 
@@ -155,11 +155,13 @@ eevdf_average :: proc "contextless" (queue: ^Run_Queue, home: u32, without: ^Thr
 			weighted_average.add(sum, thread.weight, i64(thread.virtual - clock))
 		}
 	}
+
 	for index := queue.head; index != 0; index = threads[index].queue_next {
 		if &threads[index] != without && !budget_spent(threads[index].budget) {
 			add(&threads[index], clock, &sum)
 		}
 	}
+
 	if cpu := processors[home]; cpu != nil {
 		if running := cpu.current; running != 0 && &threads[running] != without {
 			add(&threads[running], clock, &sum)
@@ -173,7 +175,7 @@ eevdf_average :: proc "contextless" (queue: ^Run_Queue, home: u32, without: ^Thr
 
 eevdf_place :: proc "contextless" (queue: ^Run_Queue, home: u32, thread: ^Thread, lag: i64) {
 	average, total := eevdf_average(queue, home)
-	scaled := lag
+	scaled         := lag
 	if total != 0 {
 		scaled = lag + lag * i64(thread.weight) / total
 	}
@@ -200,12 +202,15 @@ queue_strategy_pick :: proc "contextless" (queue: ^Run_Queue, home: u32, taker: 
 	if queue.head == 0 {
 		return nil
 	}
+
 	for index := queue.head; index != 0; index = threads[index].queue_next {
 		thread := &threads[index]
 		floor_to(thread, queue.virtual - eevdf_bound(thread))
 	}
+
 	average, _ := eevdf_average(queue, home)
 	best, least: ^Thread
+
 	for index := queue.head; index != 0; index = threads[index].queue_next {
 		thread := &threads[index]
 		if !pick_allowed(thread, home, taker) || budget_spent(thread.budget) {
@@ -218,10 +223,11 @@ queue_strategy_pick :: proc "contextless" (queue: ^Run_Queue, home: u32, taker: 
 			best = thread
 		}
 	}
+
 	if least != nil {
 		clock_advance(queue, least.virtual)
 	}
-	return best != nil ? best : least
+	return best != nil ?best: least
 }
 
 eevdf_tick :: proc "contextless" (queue: ^Run_Queue, cpu: ^Processor, thread: ^Thread, cycles: u64) -> bool {
@@ -240,7 +246,7 @@ queue_strategy_stopping :: proc "contextless" (queue: ^Run_Queue, cpu: ^Processo
 	charge(thread, cycles)
 	if waits {
 		average, _ := eevdf_average(queue, cpu.index)
-		thread.lag = eevdf_lag(thread, average)
+		thread.lag  = eevdf_lag(thread, average)
 	}
 }
 

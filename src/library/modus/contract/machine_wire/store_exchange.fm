@@ -63,8 +63,8 @@ STORE_VERSIONS_OF_A_STORE :: 9
 
 // What a page of a store exchange carries.
 Store_Page_Phase :: enum u32 {
-	None               = 0, // Not a phase: refused.
-	Offer_Page         = 1, // A page of the offer of the sender.
+	None       = 0, // Not a phase: refused.
+	Offer_Page = 1, // A page of the offer of the sender.
 	Reply_Page_Request = 2, // The sender asks for the page of the reply at the cursor.
 	Page_Taken         = 3, // The receiver took a page of the offer: the cursor names the next one.
 	Reply_Page         = 4, // A page of the reply of the receiver: its version before its merge.
@@ -102,13 +102,13 @@ Store_Version_Trim :: #type proc "contextless" (user: rawptr, version: ^Store_Ve
 // a page needs room, so a version has the size that the budget of its
 // owner pays, and no count of the contract.
 Store_Version :: struct {
-	entries:        []Store_Entry,
-	count:          int,
-	conflicts:      []Store_Conflict, // Sorted by identifier, then by the hash of the conflict value.
+	entries:   []Store_Entry,
+	count:     int,
+	conflicts: []Store_Conflict, // Sorted by identifier, then by the hash of the conflict value.
 	conflict_count: int,
-	grow:           Store_Version_Grow,
-	grow_user:      rawptr,
-	trim:           Store_Version_Trim,
+	grow:      Store_Version_Grow,
+	grow_user: rawptr,
+	trim:      Store_Version_Trim,
 }
 
 // version_trim empties a version and gives its memory back.
@@ -165,72 +165,73 @@ Store_Assembly :: struct {
 }
 
 Exchanged_Store :: struct {
-	in_use:            bool,
-	store_identifier:  blake3.Hash,
-	partner_identity:  [machine_mesh.PUBLIC_KEY_SIZE]u8, // The one paired machine that the plan names for this store.
-	current:           Store_Version,
-	common:            Store_Version, // The newest version that both machines hold: the base of the next merge.
+	in_use: bool,
+	store_identifier: blake3.Hash,
+	partner_identity: [machine_mesh.PUBLIC_KEY_SIZE]u8, // The one paired machine that the plan names for this store.
+	current: Store_Version,
+	common:  Store_Version, // The newest version that both machines hold: the base of the next merge.
 	// The sender side: the snapshot of the offer in flight. It goes again
 	// until a reply comes; writes after it go to current.
-	offered:           Store_Version,
-	has_offer:         bool,
-	offer_cursor:      Store_Cursor, // The next page of the offer to send.
-	reply:             Store_Version, // The reply of the partner, page by page.
-	reply_assembly:    Store_Assembly,
+	offered:      Store_Version,
+	has_offer:    bool,
+	offer_cursor: Store_Cursor, // The next page of the offer to send.
+	reply:        Store_Version, // The reply of the partner, page by page.
+	reply_assembly: Store_Assembly,
 	// The receiver side: the offer of the partner, page by page, and the
 	// last exchange that this machine answered, so that the repeat of an
 	// offer whose reply was lost gets the same reply.
-	incoming:          Store_Version,
+	incoming: Store_Version,
 	incoming_assembly: Store_Assembly,
 	previous_common:   Store_Version,
 	last_offer_hash:   blake3.Hash,
 	last_reply:        Store_Version,
 	has_last_exchange: bool,
 	// Two versions for the merges of an exchange, before it applies them.
-	merged:            Store_Version,
-	merged_later:      Store_Version,
+	merged:       Store_Version,
+	merged_later: Store_Version,
 	// The pages that the owner of the memory counts for the versions of this
 	// store: its share of the memory of the mesh (memory_shares.odin). Only
 	// the owner adds to it; a reset row starts at 0, as its versions gave
 	// their memory back.
-	memory_pages:      u64,
+	memory_pages: u64,
 }
 
 Store_Status :: enum u8 {
-	Ok                           = 1,
-	Refused_Nil_Input            = 2,
-	Refused_Zero_Identifier      = 3, // A store identifier, an object identifier or a partner key is zero.
-	Refused_Unknown_Store        = 4, // No exchanged store has this identifier.
-	Refused_Not_Partner          = 5, // The plan exchanges this store with another machine.
-	Refused_Full                 = 6, // The table of stores, the entries or the conflicts of a version have no room.
-	Refused_Holds_Conflict       = 7, // A write of an object whose entry is a conflict value: resolve it first.
-	Refused_No_Conflict          = 8, // A resolution of an object that holds no conflict.
-	Refused_Bad_Resolution       = 9, // A resolution that keeps the conflict value itself.
-	Refused_Not_Sorted           = 10, // The entries or the conflicts of an offer are not in the order of the identifiers.
-	Refused_Bad_Count            = 11, // A count of a page differs from its bytes or passes the counts of its version.
-	Refused_Zero_Hash            = 12, // An offer holds an entry with a zero hash.
+	Ok = 1,
+	Refused_Nil_Input       = 2,
+	Refused_Zero_Identifier = 3, // A store identifier, an object identifier or a partner key is zero.
+	Refused_Unknown_Store   = 4, // No exchanged store has this identifier.
+	Refused_Not_Partner     = 5, // The plan exchanges this store with another machine.
+	Refused_Full = 6, // The table of stores, the entries or the conflicts of a version have no room.
+	Refused_Holds_Conflict = 7, // A write of an object whose entry is a conflict value: resolve it first.
+	Refused_No_Conflict    = 8, // A resolution of an object that holds no conflict.
+	Refused_Bad_Resolution = 9, // A resolution that keeps the conflict value itself.
+	Refused_Not_Sorted     = 10, // The entries or the conflicts of an offer are not in the order of the identifiers.
+	Refused_Bad_Count      = 11, // A count of a page differs from its bytes or passes the counts of its version.
+	Refused_Zero_Hash      = 12, // An offer holds an entry with a zero hash.
 	Refused_Duplicate_Identifier = 13, // An offer names one identifier twice.
-	Refused_Exists               = 14, // The store is exchanged already.
-	Refused_Other_Store          = 15, // The answer names another store than the offer.
-	Refused_Base_Differs         = 16, // The common version of the other machine is not the common version of this one.
-	Refused_Bad_Conflict         = 17, // A conflict record whose hash or whose entry does not match.
-	Refused_No_Offer             = 18, // A reply, and this machine has no offer in flight.
-	Refused_Out_Of_Order         = 19, // A page that does not start where the pages before ended, or of another version.
-	Refused_Version_Hash         = 20, // The pages of a version, whole, do not have the hash that its first page named.
-	Refused_Bad_Phase            = 21, // A phase that names no member, or that this side does not take.
+	Refused_Exists       = 14, // The store is exchanged already.
+	Refused_Other_Store  = 15, // The answer names another store than the offer.
+	Refused_Base_Differs = 16, // The common version of the other machine is not the common version of this one.
+	Refused_Bad_Conflict = 17, // A conflict record whose hash or whose entry does not match.
+	Refused_No_Offer     = 18, // A reply, and this machine has no offer in flight.
+	Refused_Out_Of_Order = 19, // A page that does not start where the pages before ended, or of another version.
+	Refused_Version_Hash = 20, // The pages of a version, whole, do not have the hash that its first page named.
+	Refused_Bad_Phase    = 21, // A phase that names no member, or that this side does not take.
 	// The exchange stopped between two pages: the next page did not leave,
 	// or its answer did not come. The store of this side kept what it held;
 	// the next sync starts the version again at its first page.
-	Stopped_Between_Pages        = 22,
+	Stopped_Between_Pages = 22,
 }
 
 @(private)
 identifier_compare :: proc "contextless" (left, right: blake3.Hash) -> int {
-	for index in 0 ..< blake3.HASH_SIZE {
+	for index in 0..<blake3.HASH_SIZE {
 		if left[index] != right[index] {
-			return left[index] < right[index] ? -1 : 1
+			return left[index] < right[index] ? - 1: 1
 		}
 	}
+
 	return 0
 }
 
@@ -244,9 +245,10 @@ hash_is_zero :: proc "contextless" (value: blake3.Hash) -> bool {
 // versions, so each version holds len(entries) / STORE_VERSIONS_OF_A_STORE
 // entries.
 store_exchange_memory_bind :: proc "contextless" (store: ^Exchanged_Store, entries: []Store_Entry, conflicts: []Store_Conflict) {
-	entry_share := len(entries) / STORE_VERSIONS_OF_A_STORE
+	entry_share    := len(entries) / STORE_VERSIONS_OF_A_STORE
 	conflict_share := len(conflicts) / STORE_VERSIONS_OF_A_STORE
-	versions := [STORE_VERSIONS_OF_A_STORE]^Store_Version{&store.current, &store.common, &store.offered, &store.reply, &store.incoming, &store.previous_common, &store.last_reply, &store.merged, &store.merged_later}
+	versions       := [STORE_VERSIONS_OF_A_STORE]^Store_Version {&store.current, &store.common, &store.offered, &store.reply, &store.incoming, &store.previous_common, &store.last_reply, &store.merged, &store.merged_later}
+
 	for version, index in versions {
 		version^ = Store_Version {
 			entries   = entries[index * entry_share:][:entry_share],
@@ -258,15 +260,18 @@ store_exchange_memory_bind :: proc "contextless" (store: ^Exchanged_Store, entri
 // store_exchange_reset empties a store and keeps its memory.
 @(private)
 store_exchange_reset :: proc "contextless" (store: ^Exchanged_Store) {
-	versions := [STORE_VERSIONS_OF_A_STORE]^Store_Version{&store.current, &store.common, &store.offered, &store.reply, &store.incoming, &store.previous_common, &store.last_reply, &store.merged, &store.merged_later}
+	versions := [STORE_VERSIONS_OF_A_STORE]^Store_Version {&store.current, &store.common, &store.offered, &store.reply, &store.incoming, &store.previous_common, &store.last_reply, &store.merged, &store.merged_later}
 	kept: [STORE_VERSIONS_OF_A_STORE]Store_Version
+
 	for version, index in versions {
 		kept[index] = {entries = version.entries, conflicts = version.conflicts, grow = version.grow, grow_user = version.grow_user, trim = version.trim}
 	}
+
 	// A row is reset when a store takes it and when its store is removed,
 	// which gives the memory of its versions back first: it holds no page
 	// that its owner counts, and a later store starts at 0.
 	store^ = {}
+
 	for version, index in versions {
 		version^ = kept[index]
 	}
@@ -298,9 +303,10 @@ version_copy :: proc "contextless" (destination, source: ^Store_Version) -> Stor
 // store_version_lookup gives the hash of identifier in a version, or zero.
 store_version_lookup :: proc "contextless" (version: ^Store_Version, identifier: blake3.Hash) -> blake3.Hash {
 	low, high := 0, version.count
+
 	for low < high {
 		middle := (low + high) / 2
-		order := identifier_compare(version.entries[middle].identifier, identifier)
+		order  := identifier_compare(version.entries[middle].identifier, identifier)
 		if order == 0 {
 			return version.entries[middle].hash
 		}
@@ -310,6 +316,7 @@ store_version_lookup :: proc "contextless" (version: ^Store_Version, identifier:
 			high = middle
 		}
 	}
+
 	return {}
 }
 
@@ -328,21 +335,24 @@ store_version_hash :: proc "contextless" (version: ^Store_Version) -> blake3.Has
 // identifier holds, or nil. Older records of the object are its sides.
 store_conflict_find :: proc "contextless" (version: ^Store_Version, identifier: blake3.Hash) -> ^Store_Conflict {
 	entry := store_version_lookup(version, identifier)
-	for index in 0 ..< version.conflict_count {
+
+	for index in 0..<version.conflict_count {
 		if version.conflicts[index].identifier == identifier && version.conflicts[index].value.conflict_value_hash == entry {
 			return &version.conflicts[index]
 		}
 	}
+
 	return nil
 }
 
 @(private)
 version_holds_conflict :: proc "contextless" (version: ^Store_Version, identifier: blake3.Hash) -> bool {
-	for index in 0 ..< version.conflict_count {
+	for index in 0..<version.conflict_count {
 		if version.conflicts[index].identifier == identifier {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -373,6 +383,7 @@ store_exchange_add :: proc "contextless" (stores: ^Store_Table, store_identifier
 		return nil, .Refused_Zero_Identifier
 	}
 	free: ^Exchanged_Store
+
 	for &item in stores.rows {
 		if item.in_use && item.store_identifier == store_identifier {
 			return nil, .Refused_Exists
@@ -381,6 +392,7 @@ store_exchange_add :: proc "contextless" (stores: ^Store_Table, store_identifier
 			free = &item
 		}
 	}
+
 	if free == nil {
 		// Each row is taken: the table grows by one row in place, when its
 		// owner pays it.
@@ -388,16 +400,17 @@ store_exchange_add :: proc "contextless" (stores: ^Store_Table, store_identifier
 		if stores.grow == nil || !stores.grow(stores.grow_user, stores, rows + 1) || len(stores.rows) <= rows {
 			return nil, .Refused_Full
 		}
-		free = &stores.rows[rows]
+		free  = &stores.rows[rows]
 		free^ = {}
 	}
 	store_exchange_reset(free)
 	if stores.version_grow != nil {
-		versions := [STORE_VERSIONS_OF_A_STORE]^Store_Version{&free.current, &free.common, &free.offered, &free.reply, &free.incoming, &free.previous_common, &free.last_reply, &free.merged, &free.merged_later}
+		versions := [STORE_VERSIONS_OF_A_STORE]^Store_Version {&free.current, &free.common, &free.offered, &free.reply, &free.incoming, &free.previous_common, &free.last_reply, &free.merged, &free.merged_later}
+
 		for version in versions {
-			version.grow = stores.version_grow
+			version.grow      = stores.version_grow
 			version.grow_user = stores.version_grow_user
-			version.trim = stores.version_trim
+			version.trim      = stores.version_trim
 		}
 	}
 	free.in_use = true
@@ -415,10 +428,12 @@ store_exchange_remove :: proc "contextless" (stores: ^Store_Table, store_identif
 	if store == nil {
 		return .Refused_Unknown_Store
 	}
-	versions := [STORE_VERSIONS_OF_A_STORE]^Store_Version{&store.current, &store.common, &store.offered, &store.reply, &store.incoming, &store.previous_common, &store.last_reply, &store.merged, &store.merged_later}
+	versions := [STORE_VERSIONS_OF_A_STORE]^Store_Version {&store.current, &store.common, &store.offered, &store.reply, &store.incoming, &store.previous_common, &store.last_reply, &store.merged, &store.merged_later}
+
 	for version in versions {
 		version_trim(version)
 	}
+
 	store_exchange_reset(store)
 	return .Ok
 }
@@ -431,6 +446,7 @@ store_exchange_partner_end :: proc "contextless" (stores: ^Store_Table, partner_
 	if stores == nil {
 		return 0
 	}
+
 	for &store in stores.rows {
 		if store.in_use && store.incoming_assembly.active && store.partner_identity == partner_identity {
 			store.incoming_assembly = {}
@@ -438,6 +454,7 @@ store_exchange_partner_end :: proc "contextless" (stores: ^Store_Table, partner_
 			ended += 1
 		}
 	}
+
 	return
 }
 
@@ -445,18 +462,21 @@ store_exchange_find :: proc "contextless" (stores: ^Store_Table, store_identifie
 	if stores == nil || hash_is_zero(store_identifier) {
 		return nil
 	}
+
 	for &item in stores.rows {
 		if item.in_use && item.store_identifier == store_identifier {
 			return &item
 		}
 	}
+
 	return nil
 }
 
 @(private)
 version_set :: proc "contextless" (version: ^Store_Version, identifier: blake3.Hash, hash: blake3.Hash) -> Store_Status {
-	place := 0
+	place     := 0
 	low, high := 0, version.count
+
 	for low < high {
 		middle := (low + high) / 2
 		if identifier_compare(version.entries[middle].identifier, identifier) < 0 {
@@ -465,6 +485,7 @@ version_set :: proc "contextless" (version: ^Store_Version, identifier: blake3.H
 			high = middle
 		}
 	}
+
 	place = low
 	if place < version.count && version.entries[place].identifier == identifier {
 		if hash_is_zero(hash) {
@@ -483,8 +504,8 @@ version_set :: proc "contextless" (version: ^Store_Version, identifier: blake3.H
 		return .Refused_Full
 	}
 	copy(version.entries[place + 1:version.count + 1], version.entries[place:version.count])
-	version.entries[place] = Store_Entry{identifier = identifier, hash = hash}
-	version.count += 1
+	version.entries[place] = Store_Entry {identifier = identifier, hash = hash}
+	version.count         += 1
 	return .Ok
 }
 
@@ -525,16 +546,19 @@ store_conflict_resolve :: proc "contextless" (store: ^Exchanged_Store, identifie
 	}
 	// The resolution ends the conflict and each older conflict that it holds.
 	version := &store.current
-	kept := 0
-	for index in 0 ..< version.conflict_count {
+	kept    := 0
+
+	for index in 0..<version.conflict_count {
 		if version.conflicts[index].identifier != identifier {
 			version.conflicts[kept] = version.conflicts[index]
 			kept += 1
 		}
 	}
-	for index in kept ..< version.conflict_count {
+
+	for index in kept..<version.conflict_count {
 		version.conflicts[index] = {}
 	}
+
 	version.conflict_count = kept
 	return .Ok
 }
@@ -569,17 +593,20 @@ merge_conflict_records :: proc "contextless" (merged: ^Store_Version, identifier
 		merged.conflict_count += 1
 	}
 	changed := true
+
 	for changed {
 		changed = false
-		for source in ([2]^Store_Version{ours, theirs}) {
-			for index in 0 ..< source.conflict_count {
+
+		for source in ([2]^Store_Version { ours, theirs }) {
+			for index in 0..<source.conflict_count {
 				record := &source.conflicts[index]
 				if record.identifier != identifier {
 					continue
 				}
-				known := false
+				known   := false
 				reached := record.value.conflict_value_hash == chosen
-				for kept in start ..< merged.conflict_count {
+
+				for kept in start..<merged.conflict_count {
 					if merged.conflicts[kept].value.conflict_value_hash == record.value.conflict_value_hash {
 						known = true
 					}
@@ -587,6 +614,7 @@ merge_conflict_records :: proc "contextless" (merged: ^Store_Version, identifier
 						reached = true
 					}
 				}
+
 				if known || !reached {
 					continue
 				}
@@ -599,14 +627,17 @@ merge_conflict_records :: proc "contextless" (merged: ^Store_Version, identifier
 			}
 		}
 	}
+
 	// The order of the value hashes within the object.
-	for index in start + 1 ..< merged.conflict_count {
+	for index in start + 1..<merged.conflict_count {
 		place := index
+
 		for place > start && conflict_compare(&merged.conflicts[place - 1], &merged.conflicts[place]) > 0 {
 			merged.conflicts[place - 1], merged.conflicts[place] = merged.conflicts[place], merged.conflicts[place - 1]
 			place -= 1
 		}
 	}
+
 	return .Ok
 }
 
@@ -619,12 +650,14 @@ merge_conflict_records :: proc "contextless" (merged: ^Store_Version, identifier
 store_merge :: proc "contextless" (base, ours, theirs: ^Store_Version, merged: ^Store_Version) -> Store_Status {
 	version_clear(merged)
 	base_index, our_index, their_index := 0, 0, 0
+
 	for base_index < base.count || our_index < ours.count || their_index < theirs.count {
 		// The smallest identifier of the three cursors.
 		smallest: blake3.Hash
 		has_smallest := false
-		versions := [3]^Store_Version{base, ours, theirs}
-		indexes := [3]int{base_index, our_index, their_index}
+		versions     := [3]^Store_Version {base, ours, theirs}
+		indexes      := [3]int {base_index, our_index, their_index}
+
 		for version, which in versions {
 			if indexes[which] < version.count {
 				candidate := version.entries[indexes[which]].identifier
@@ -633,8 +666,9 @@ store_merge :: proc "contextless" (base, ours, theirs: ^Store_Version, merged: ^
 				}
 			}
 		}
-		base_hash := version_take(base, &base_index, smallest)
-		our_hash := version_take(ours, &our_index, smallest)
+
+		base_hash  := version_take(base, &base_index, smallest)
+		our_hash   := version_take(ours, &our_index, smallest)
 		their_hash := version_take(theirs, &their_index, smallest)
 		decision, chosen, conflict := machine_mesh.reconcile_object(base_hash, our_hash, their_hash)
 		new_record: Store_Conflict
@@ -642,9 +676,9 @@ store_merge :: proc "contextless" (base, ours, theirs: ^Store_Version, merged: ^
 		switch decision {
 		case .Unchanged, .Take_Local, .Take_Remote, .Both_Same:
 		case .Conflict_Keep_Both:
-			new_record, has_new_record = Store_Conflict{identifier = smallest, value = conflict}, true
+			new_record, has_new_record = Store_Conflict {identifier = smallest, value = conflict}, true
 		}
-		if records_status := merge_conflict_records(merged, smallest, chosen, ours, theirs, has_new_record ? &new_record : nil); records_status != .Ok {
+		if records_status := merge_conflict_records(merged, smallest, chosen, ours, theirs, has_new_record ? & new_record: nil); records_status != .Ok {
 			return records_status
 		}
 		if hash_is_zero(chosen) {
@@ -653,9 +687,10 @@ store_merge :: proc "contextless" (base, ours, theirs: ^Store_Version, merged: ^
 		if !version_room(merged, merged.count + 1, merged.conflict_count) {
 			return .Refused_Full
 		}
-		merged.entries[merged.count] = Store_Entry{identifier = smallest, hash = chosen}
+		merged.entries[merged.count] = Store_Entry {identifier = smallest, hash = chosen}
 		merged.count += 1
 	}
+
 	return .Ok
 }
 
@@ -665,13 +700,13 @@ Store_Page :: struct {
 	store_identifier: blake3.Hash,
 	common_hash:      blake3.Hash,
 	version_hash:     blake3.Hash,
-	phase:            Store_Page_Phase,
-	entry_total:      int,
-	conflict_total:   int,
-	first:            Store_Cursor,
-	entry_count:      int,
-	conflict_count:   int,
-	items:            []u8, // The entries, then the conflicts, as on the wire.
+	phase:       Store_Page_Phase,
+	entry_total: int,
+	conflict_total: int,
+	first:       Store_Cursor,
+	entry_count: int,
+	conflict_count: int,
+	items: []u8, // The entries, then the conflicts, as on the wire.
 }
 
 // store_page_write writes one page of a Store_Offer or of a
@@ -692,9 +727,9 @@ store_page_write :: proc "contextless" (output: []u8, message: Message, phase: S
 		return nil, first
 	case .Reply_Page_Request, .Page_Taken:
 	case .Offer_Page, .Reply_Page:
-		room := STORE_PAGE_ITEM_BYTES
+		room   := STORE_PAGE_ITEM_BYTES
 		entries = min(version.count - first.entry, room / STORE_ENTRY_WIRE_SIZE)
-		room -= entries * STORE_ENTRY_WIRE_SIZE
+		room   -= entries * STORE_ENTRY_WIRE_SIZE
 		if first.entry + entries == version.count {
 			conflicts = min(version.conflict_count - first.conflict, room / STORE_CONFLICT_WIRE_SIZE)
 		}
@@ -707,7 +742,7 @@ store_page_write :: proc "contextless" (output: []u8, message: Message, phase: S
 	copy(body[32:64], common[:])
 	copy(body[64:96], whole[:])
 	byte_order.write_u32_little_endian(body, 96, u32(phase))
-	whole_counts := totals.? or_else Store_Cursor{version.count, version.conflict_count}
+	whole_counts := totals.? or_else Store_Cursor {version.count, version.conflict_count}
 	byte_order.write_u32_little_endian(body, 100, u32(whole_counts.entry))
 	byte_order.write_u32_little_endian(body, 104, u32(whole_counts.conflict))
 	byte_order.write_u32_little_endian(body, 108, u32(first.entry))
@@ -716,13 +751,15 @@ store_page_write :: proc "contextless" (output: []u8, message: Message, phase: S
 	byte_order.write_u32_little_endian(body, 120, u32(conflicts))
 	byte_order.write_u32_little_endian(body, 124, 0)
 	place := STORE_PAGE_HEADER_SIZE
-	for index in first.entry ..< first.entry + entries {
+
+	for index in first.entry..<first.entry + entries {
 		entry := version.entries[index]
 		copy(body[place:][:32], entry.identifier[:])
 		copy(body[place + 32:][:32], entry.hash[:])
 		place += STORE_ENTRY_WIRE_SIZE
 	}
-	for index in first.conflict ..< first.conflict + conflicts {
+
+	for index in first.conflict..<first.conflict + conflicts {
 		conflict := version.conflicts[index]
 		copy(body[place:][:32], conflict.identifier[:])
 		copy(body[place + 32:][:32], conflict.value.base_hash[:])
@@ -730,7 +767,8 @@ store_page_write :: proc "contextless" (output: []u8, message: Message, phase: S
 		copy(body[place + 96:][:32], conflict.value.remote_hash[:])
 		place += STORE_CONFLICT_WIRE_SIZE
 	}
-	return frame_bytes(output, body), Store_Cursor{first.entry + entries, first.conflict + conflicts}
+
+	return frame_bytes(output, body), Store_Cursor {first.entry + entries, first.conflict + conflicts}
 }
 
 // store_page_read reads the head of a page and checks its counts against
@@ -751,13 +789,13 @@ store_page_read :: proc "contextless" (body: []u8) -> (page: Store_Page, status:
 	if !phase_ok || phase == .None {
 		return {}, .Refused_Bad_Phase
 	}
-	page.phase = phase
-	entry_total := u64(byte_order.read_u32_little_endian(body, 100))
+	page.phase      = phase
+	entry_total    := u64(byte_order.read_u32_little_endian(body, 100))
 	conflict_total := u64(byte_order.read_u32_little_endian(body, 104))
-	first_entry := u64(byte_order.read_u32_little_endian(body, 108))
+	first_entry    := u64(byte_order.read_u32_little_endian(body, 108))
 	first_conflict := u64(byte_order.read_u32_little_endian(body, 112))
-	entries := u64(byte_order.read_u32_little_endian(body, 116))
-	conflicts := u64(byte_order.read_u32_little_endian(body, 120))
+	entries        := u64(byte_order.read_u32_little_endian(body, 116))
+	conflicts      := u64(byte_order.read_u32_little_endian(body, 120))
 	if byte_order.read_u32_little_endian(body, 124) != 0 {
 		return {}, .Refused_Bad_Count
 	}
@@ -777,9 +815,9 @@ store_page_read :: proc "contextless" (body: []u8) -> (page: Store_Page, status:
 		}
 	case .Offer_Page, .Reply_Page:
 	}
-	page.entry_total = int(entry_total)
+	page.entry_total    = int(entry_total)
 	page.conflict_total = int(conflict_total)
-	page.first = {int(first_entry), int(first_conflict)}
+	page.first       = {int(first_entry), int(first_conflict)}
 	page.entry_count = int(entries)
 	page.conflict_count = int(conflicts)
 	page.items = body[STORE_PAGE_HEADER_SIZE:]
@@ -806,7 +844,7 @@ assembly_take_page :: proc "contextless" (assembly: ^Store_Assembly, version: ^S
 			version_clear(version)
 		}
 		assembly^ = {active = true, version_hash = page.version_hash, common_hash = page.common_hash, entry_total = page.entry_total, conflict_total = page.conflict_total}
-	} else if !assembly.active || assembly.version_hash != page.version_hash || assembly.common_hash != page.common_hash || assembly.entry_total != page.entry_total || assembly.conflict_total != page.conflict_total || page.first != {version.count, version.conflict_count} {
+	} else if !assembly.active || assembly.version_hash != page.version_hash || assembly.common_hash != page.common_hash || assembly.entry_total != page.entry_total || assembly.conflict_total != page.conflict_total || page.first != { version.count, version.conflict_count } {
 		return false, .Refused_Out_Of_Order
 	}
 	// The room of the records that this page carries, not of the totals
@@ -817,7 +855,8 @@ assembly_take_page :: proc "contextless" (assembly: ^Store_Assembly, version: ^S
 		return false, .Refused_Full
 	}
 	place := 0
-	for _ in 0 ..< page.entry_count {
+
+	for _ in 0..<page.entry_count {
 		entry: Store_Entry
 		copy(entry.identifier[:], page.items[place:][:32])
 		copy(entry.hash[:], page.items[place + 32:][:32])
@@ -834,13 +873,14 @@ assembly_take_page :: proc "contextless" (assembly: ^Store_Assembly, version: ^S
 			order := identifier_compare(version.entries[version.count - 1].identifier, entry.identifier)
 			if order >= 0 {
 				assembly.active = false
-				return false, order == 0 ? .Refused_Duplicate_Identifier : .Refused_Not_Sorted
+				return false, order == 0 ? .Refused_Duplicate_Identifier: .Refused_Not_Sorted
 			}
 		}
 		version.entries[version.count] = entry
 		version.count += 1
 	}
-	for _ in 0 ..< page.conflict_count {
+
+	for _ in 0..<page.conflict_count {
 		conflict: Store_Conflict
 		copy(conflict.identifier[:], page.items[place:][:32])
 		copy(conflict.value.base_hash[:], page.items[place + 32:][:32])
@@ -858,12 +898,13 @@ assembly_take_page :: proc "contextless" (assembly: ^Store_Assembly, version: ^S
 			order := conflict_compare(&version.conflicts[version.conflict_count - 1], &conflict)
 			if order >= 0 {
 				assembly.active = false
-				return false, order == 0 ? .Refused_Duplicate_Identifier : .Refused_Not_Sorted
+				return false, order == 0 ? .Refused_Duplicate_Identifier: .Refused_Not_Sorted
 			}
 		}
 		version.conflicts[version.conflict_count] = conflict
 		version.conflict_count += 1
 	}
+
 	if version.count < assembly.entry_total || version.conflict_count < assembly.conflict_total {
 		return false, .Ok
 	}
@@ -871,20 +912,24 @@ assembly_take_page :: proc "contextless" (assembly: ^Store_Assembly, version: ^S
 	if store_version_hash(version) != assembly.version_hash {
 		return false, .Refused_Version_Hash
 	}
+
 	// Each record is the conflict that its entry holds, or an older conflict
 	// that another record of the same object names: no record stands alone.
-	for index in 0 ..< version.conflict_count {
-		record := &version.conflicts[index]
+	for index in 0..<version.conflict_count {
+		record  := &version.conflicts[index]
 		reached := store_version_lookup(version, record.identifier) == record.value.conflict_value_hash
-		for other in 0 ..< version.conflict_count {
+
+		for other in 0..<version.conflict_count {
 			if other != index && version.conflicts[other].identifier == record.identifier && conflict_names(&version.conflicts[other], record.value.conflict_value_hash) {
 				reached = true
 			}
 		}
+
 		if !reached {
 			return false, .Refused_Bad_Conflict
 		}
 	}
+
 	return true, .Ok
 }
 
@@ -902,7 +947,7 @@ store_offer_begin :: proc "contextless" (store: ^Exchanged_Store, output: []u8) 
 		}
 		store.has_offer = true
 	}
-	store.offer_cursor = {}
+	store.offer_cursor   = {}
 	store.reply_assembly = {}
 	version_clear(&store.reply)
 	return store_offer_next(store, output)
@@ -952,13 +997,13 @@ store_offer_answer :: proc "contextless" (store: ^Exchanged_Store, body: []u8, o
 			return nil, .Refused_Bad_Count
 		}
 		frame, _ = store_page_write(output, .Store_Offer_Reply, .Reply_Page, store.store_identifier, page.common_hash, store_version_hash(&store.last_reply), &store.last_reply, page.first)
-		return frame, frame == nil ? .Refused_Full : .Ok
+		return frame, frame == nil ? .Refused_Full: .Ok
 	case .Offer_Page:
 	}
 	if page.common_hash != common_hash {
 		if repeat && page.first == {} {
 			frame, _ = store_page_write(output, .Store_Offer_Reply, .Reply_Page, store.store_identifier, page.common_hash, store_version_hash(&store.last_reply), &store.last_reply, {})
-			return frame, frame == nil ? .Refused_Full : .Ok
+			return frame, frame == nil ? .Refused_Full: .Ok
 		}
 		// The next offer page of any kind ends an offer that stalled: its
 		// pages go back.
@@ -977,13 +1022,13 @@ store_offer_answer :: proc "contextless" (store: ^Exchanged_Store, body: []u8, o
 		return nil, take_status
 	}
 	if !whole {
-		frame, _ = store_page_write(output, .Store_Offer_Reply, .Page_Taken, store.store_identifier, page.common_hash, page.version_hash, &store.incoming, {store.incoming.count, store.incoming.conflict_count}, Store_Cursor{store.incoming_assembly.entry_total, store.incoming_assembly.conflict_total})
-		return frame, frame == nil ? .Refused_Full : .Ok
+		frame, _ = store_page_write(output, .Store_Offer_Reply, .Page_Taken, store.store_identifier, page.common_hash, page.version_hash, &store.incoming, {store.incoming.count, store.incoming.conflict_count}, Store_Cursor {store.incoming_assembly.entry_total, store.incoming_assembly.conflict_total})
+		return frame, frame == nil ? .Refused_Full: .Ok
 	}
 	// When this machine has its own offer in flight, merge and reply from its
 	// snapshot so crossing offers compute the same common version on both
 	// sides, then carry any local writes made since the snapshot onto current.
-	reply_version := store.has_offer ? &store.offered : &store.current
+	reply_version := store.has_offer ? & store.offered: &store.current
 	if merge_status := store_merge(&store.common, reply_version, &store.incoming, &store.merged); merge_status != .Ok {
 		return nil, merge_status
 	}
@@ -1001,14 +1046,14 @@ store_offer_answer :: proc "contextless" (store: ^Exchanged_Store, body: []u8, o
 	}
 	version_copy(&store.last_reply, reply_version)
 	version_copy(&store.previous_common, &store.common)
-	store.last_offer_hash = page.version_hash
+	store.last_offer_hash   = page.version_hash
 	store.has_last_exchange = true
 	version_copy(&store.current, next_current)
 	version_copy(&store.common, &store.merged)
 	store.has_offer = false
 	version_clear(&store.offered)
 	frame, _ = store_page_write(output, .Store_Offer_Reply, .Reply_Page, store.store_identifier, page.common_hash, store_version_hash(&store.last_reply), &store.last_reply, {})
-	return frame, frame == nil ? .Refused_Full : .Ok
+	return frame, frame == nil ? .Refused_Full: .Ok
 }
 
 // store_offer_reply_accept takes the answer of the partner to a page of the

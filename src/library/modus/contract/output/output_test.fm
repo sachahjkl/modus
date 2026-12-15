@@ -54,7 +54,7 @@ out_temp_bytes :: proc(n: int) -> []u8 {
 @(private = "file")
 out_name_add :: proc(table: ^strings.Builder, text: string) -> (offset, count: u32) {
 	offset = u32(table.length)
-	{ _, _werr := strings.builder_write_string(table, text); assert(_werr == .None) }
+	{_, _werr := strings.builder_write_string(table, text); assert(_werr == .None)}
 	return offset, u32(len(text))
 }
 
@@ -63,8 +63,9 @@ out_table_add :: proc(file: ^strings.Builder, directory: ^[module.TABLE_COUNT]mo
 	for file.length % 8 != 0 {
 		assert(strings.builder_write_byte(file, 0) == .None)
 	}
+
 	directory[kind] = {offset = u64(file.length), count = count, record_size = record_size}
-	{ _, _werr := strings.builder_write_bytes(file, data); assert(_werr == .None) }
+	{_, _werr := strings.builder_write_bytes(file, data); assert(_werr == .None)}
 }
 
 // test_file gives a module file with the record of these tests at the
@@ -85,14 +86,14 @@ test_file :: proc() -> (file: []u8, description: module.Record) {
 	fields[3] = {offset = NAME_OFFSET, type = u8(module.Type.Text), detail = NAME_SIZE}
 	fields[3].name_offset, fields[3].name_count = out_name_add(&strings_bytes, "name")
 
-	bytes := strings.builder_make(0, memory.arena_allocator(&out_arena))
+	bytes     := strings.builder_make(0, memory.arena_allocator(&out_arena))
 	head_size := size_of(module.Header) + module.TABLE_COUNT * size_of(module.Table_Entry)
-	{ _, _werr := strings.builder_write_repeated(&bytes, 0, head_size); assert(_werr == .None) }
+	{_, _werr := strings.builder_write_repeated(&bytes, 0, head_size); assert(_werr == .None)}
 	directory: [module.TABLE_COUNT]module.Table_Entry
 	out_table_add(&bytes, &directory, .Records, ([^]u8)(&records)[:size_of(records)], len(records), size_of(module.Record))
 	out_table_add(&bytes, &directory, .Fields, ([^]u8)(&fields)[:size_of(fields)], len(fields), size_of(module.Field))
-	out_table_add(&bytes, &directory, .Strings, transmute([]u8)strings.to_string(&strings_bytes), u32(strings_bytes.length), 1)
-	raw := transmute([]u8)strings.to_string(&bytes)
+	out_table_add(&bytes, &directory, .Strings, transmute([]u8) strings.to_string(&strings_bytes), u32(strings_bytes.length), 1)
+	raw := transmute([]u8) strings.to_string(&bytes)
 	(^module.Header)(&raw[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^[module.TABLE_COUNT]module.Table_Entry)(&raw[size_of(module.Header)])^ = directory
 	ok: bool
@@ -157,10 +158,12 @@ the_size_of_a_compartment_is_the_word_and_the_record_rounded_up :: proc(t: ^test
 the_first_compartment_must_be_a_joined_record :: proc(t: ^testing.T) {
 	file, description := test_file()
 	state: Read_State
+
 	for size in (int.[0, 1, TEST_COMPARTMENT_SIZE - 1, TEST_COMPARTMENT_SIZE + 1]) {
 		expect_refused(t, &state, out_temp_bytes(size), file, description, .Wrong_Size, i64(size), 0)
 	}
-	unknown := joined_at(0)
+
+	unknown   := joined_at(0)
 	unknown[0] = u8(max(Compartment_Kind)) + 1
 	expect_refused(t, &state, unknown, file, description, .Unknown_Kind, i64(max(Compartment_Kind)) + 1, 0)
 	largest := joined_at(0)
@@ -169,17 +172,19 @@ the_first_compartment_must_be_a_joined_record :: proc(t: ^testing.T) {
 	// A record, a gap and an end first. The zero compartment is a record of serial 0.
 	expect_refused(t, &state, new_compartment(), file, description, .Not_Joined_First, i64(Compartment_Kind.Record), 0)
 	gap := new_compartment()
-	_ = gap_compartment(gap, 0, 1)
+	_    = gap_compartment(gap, 0, 1)
 	expect_refused(t, &state, gap, file, description, .Not_Joined_First, i64(Compartment_Kind.Gap), 0)
 	end := new_compartment()
-	_ = end_compartment(end, 0, {})
+	_    = end_compartment(end, 0, {})
 	expect_refused(t, &state, end, file, description, .Not_Joined_First, i64(Compartment_Kind.End), 0)
+
 	// A joined record with a byte past its word: the first, and the last.
 	for at in (int.[COMPARTMENT_WORD_SIZE, TEST_COMPARTMENT_SIZE - 1]) {
-		dirty := joined_at(0)
+		dirty    := joined_at(0)
 		dirty[at] = 1
 		expect_refused(t, &state, dirty, file, description, .Unnamed_Byte, i64(at), 0)
 	}
+
 	// The joined record of 0, then of N past any capacity of a ring.
 	taken, fault, _ := record_of_compartment(&state, joined_at(0), file, description)
 	testing.expect(t, fault == .None && taken.kind == .Joined && taken.serial == 0 && state.joined && state.next_serial == 0)
@@ -201,9 +206,11 @@ a_damaged_compartment_is_refused_and_changes_nothing :: proc(t: ^testing.T) {
 	_, joined_fault, _ := record_of_compartment(&state, joined_at(5), file, description)
 	testing.expect_value(t, joined_fault, Compartment_Fault.None)
 	expect_refused(t, &state, joined_at(5), file, description, .Joined_Again, i64(Compartment_Kind.Joined), 0)
+
 	for serial in (u32.[0, 4, 6, max(u32)]) {
 		expect_refused(t, &state, probe_compartment(serial), file, description, .Wrong_Serial, i64(serial), 0)
 	}
+
 	empty_gap := new_compartment()
 	testing.expect(t, !gap_compartment(empty_gap, 5, 0))
 	empty_gap[0] = u8(Compartment_Kind.Gap)
@@ -217,12 +224,14 @@ a_damaged_compartment_is_refused_and_changes_nothing :: proc(t: ^testing.T) {
 	_ = end_compartment(dirty_end, 5, {})
 	dirty_end[TEST_COMPARTMENT_SIZE - 1] = 1
 	expect_refused(t, &state, dirty_end, file, description, .Unnamed_Byte, TEST_COMPARTMENT_SIZE - 1, 0)
+
 	// A record with a byte past the record, in its compartment.
 	for at in (int.[COMPARTMENT_WORD_SIZE + RECORD_SIZE, TEST_COMPARTMENT_SIZE - 1]) {
-		dirty := probe_compartment(5)
+		dirty    := probe_compartment(5)
 		dirty[at] = 1
 		expect_refused(t, &state, dirty, file, description, .Unnamed_Byte, i64(at), FIELD_COUNT + 1)
 	}
+
 	// The Text field: a control character, a byte that starts no
 	// character, a cut character at its end, and a byte after its first
 	// zero byte, at the start and at the end of the field.
@@ -236,15 +245,17 @@ a_damaged_compartment_is_refused_and_changes_nothing :: proc(t: ^testing.T) {
 	last_byte := probe_compartment(5, "")
 	last_byte[COMPARTMENT_WORD_SIZE + RECORD_SIZE - 1] = 'z'
 	expect_refused(t, &state, last_byte, file, description, .Bad_Text, NAME_SIZE - 1, name_part)
+
 	// The Status field: one past the last level, and the largest byte.
 	for word in (u8.[u8(max(op.Log_Level)) + 1, max(u8)]) {
 		bad_level := probe_compartment(5)
 		bad_level[COMPARTMENT_WORD_SIZE + LEVEL_OFFSET] = word
 		expect_refused(t, &state, bad_level, file, description, .Bad_Status, i64(word), 2)
 	}
+
 	// The end, then a compartment after it.
 	end := new_compartment()
-	_ = end_compartment(end, 5, errors.error_make(.Refused))
+	_    = end_compartment(end, 5, errors.error_make(.Refused))
 	taken, end_fault, _ := record_of_compartment(&state, end, file, description)
 	testing.expect(t, end_fault == .None && taken.kind == .End && taken.error.kind == i64(errors.Kind.Refused) && state.ended)
 	expect_refused(t, &state, probe_compartment(5), file, description, .After_End, i64(Compartment_Kind.Record), 0)
@@ -259,9 +270,11 @@ a_stream_is_taken_in_order :: proc(t: ^testing.T) {
 	file, description := test_file()
 	state: Read_State
 	full_name: [NAME_SIZE]u8
+
 	for &value in full_name {
 		value = 'n'
 	}
+
 	error_level := probe_compartment(6, "error")
 	error_level[COMPARTMENT_WORD_SIZE + LEVEL_OFFSET] = u8(op.Log_Level.Error)
 	gap := new_compartment()
@@ -269,8 +282,9 @@ a_stream_is_taken_in_order :: proc(t: ^testing.T) {
 	end := new_compartment()
 	testing.expect(t, end_compartment(end, 8, {}))
 	compartments := ([]u8).[joined_at(0), probe_compartment(0), probe_compartment(1), gap, probe_compartment(5), error_level, probe_compartment(7, string(full_name[:])), end]
-	kinds := Compartment_Kind.[.Joined, .Record, .Record, .Gap, .Record, .Record, .Record, .End]
-	serials := u32.[0, 0, 1, 2, 5, 6, 7, 8]
+	kinds        := Compartment_Kind.[.Joined, .Record, .Record, .Gap, .Record, .Record, .Record, .End]
+	serials      := u32.[0, 0, 1, 2, 5, 6, 7, 8]
+
 	for compartment, index in compartments {
 		taken, fault, _ := record_of_compartment(&state, compartment, file, description)
 		testing.expect(t, fault == .None && taken.kind == kinds[index] && taken.serial == serials[index], "compartment order/kind/serial mismatch")
@@ -281,14 +295,15 @@ a_stream_is_taken_in_order :: proc(t: ^testing.T) {
 			testing.expect_value(t, taken.gap_count, u32(3))
 		}
 	}
+
 	testing.expect(t, state.ended && state.next_serial == 8)
 	// The serial after max(u32) is 0, and a gap across the top too.
 	top: Read_State
 	_, top_joined, _ := record_of_compartment(&top, joined_at(max(u32)), file, description)
 	_, top_record, _ := record_of_compartment(&top, probe_compartment(max(u32)), file, description)
-	wrap_gap := new_compartment()
+	wrap_gap         := new_compartment()
 	_ = gap_compartment(wrap_gap, 0, 2)
-	_, top_gap, _ := record_of_compartment(&top, wrap_gap, file, description)
+	_, top_gap, _  := record_of_compartment(&top, wrap_gap, file, description)
 	_, top_next, _ := record_of_compartment(&top, probe_compartment(2), file, description)
 	testing.expect(t, top_joined == .None && top_record == .None && top_gap == .None && top_next == .None && top.next_serial == 3)
 }
@@ -309,16 +324,19 @@ a_gap_moves_the_serial_by_its_exact_count :: proc(t: ^testing.T) {
 		count: u32,
 	}
 	cases := Case.[{first = 7, count = 1}, {first = 7, count = CAPACITY}, {first = 7, count = max(u32)}, {first = max(u32), count = 1}]
+
 	for item in cases {
 		state: Read_State
 		_, joined_fault, _ := record_of_compartment(&state, joined_at(item.first), file, description)
 		testing.expect_value(t, joined_fault, Compartment_Fault.None)
+
 		// A gap that starts one past the next serial, or one before it.
 		for wrong_first in (u32.[item.first + 1, item.first - 1]) {
 			early := new_compartment()
 			testing.expect(t, gap_compartment(early, wrong_first, item.count))
 			expect_refused(t, &state, early, file, description, .Wrong_Serial, i64(wrong_first), 0)
 		}
+
 		gap := new_compartment()
 		testing.expect(t, gap_compartment(gap, item.first, item.count))
 		taken, fault, _ := record_of_compartment(&state, gap, file, description)
@@ -339,8 +357,9 @@ a_gap_moves_the_serial_by_its_exact_count :: proc(t: ^testing.T) {
 @(test)
 a_filtered_ring_refuses_a_gap_past_its_window :: proc(t: ^testing.T) {
 	file, description := test_file()
+
 	for count in (u32.[SERIAL_FORWARD_MOST, SERIAL_FORWARD_MOST + 1, max(u32)]) {
-		filtered := Read_State{filtered = true}
+		filtered := Read_State {filtered = true}
 		_, joined_fault, _ := record_of_compartment(&filtered, joined_at(10), file, description)
 		testing.expect_value(t, joined_fault, Compartment_Fault.None)
 		gap := new_compartment()
@@ -351,9 +370,10 @@ a_filtered_ring_refuses_a_gap_past_its_window :: proc(t: ^testing.T) {
 		_, plain_fault, _ := record_of_compartment(&plain, gap, file, description)
 		testing.expect(t, plain_fault == .None && plain.next_serial == 10 + count, "unfiltered ring refused gap")
 	}
-	filtered := Read_State{filtered = true}
-	_, _, _ = record_of_compartment(&filtered, joined_at(10), file, description)
-	largest := new_compartment()
+
+	filtered := Read_State {filtered = true}
+	_, _, _   = record_of_compartment(&filtered, joined_at(10), file, description)
+	largest  := new_compartment()
 	testing.expect(t, gap_compartment(largest, 10, SERIAL_FORWARD_MOST - 1))
 	taken, fault, _ := record_of_compartment(&filtered, largest, file, description)
 	testing.expect(t, fault == .None && taken.gap_count == SERIAL_FORWARD_MOST - 1 && filtered.next_serial == 10 + SERIAL_FORWARD_MOST - 1)
@@ -375,16 +395,20 @@ a_reader_that_joins_in_the_middle_of_a_burst_takes_the_rest_in_order :: proc(t: 
 	state: Read_State
 	taken, fault, _ := record_of_compartment(&state, joined_at(JOINED_AT), file, description)
 	testing.expect(t, fault == .None && taken.kind == .Joined && taken.serial == JOINED_AT && state.next_serial == JOINED_AT)
+
 	for before in (u32.[BURST_START, JOINED_AT - 1]) {
 		expect_refused(t, &state, probe_compartment(before), file, description, .Wrong_Serial, i64(before), 0)
 	}
+
 	expect_refused(t, &state, probe_compartment(JOINED_AT + 1), file, description, .Wrong_Serial, JOINED_AT + 1, 0)
-	for serial in u32(JOINED_AT) ..< BURST_END {
+
+	for serial in u32(JOINED_AT)..<BURST_END {
 		record, record_fault, _ := record_of_compartment(&state, probe_compartment(serial), file, description)
 		if !testing.expect(t, record_fault == .None && record.serial == serial, "burst record failed") {
 			return
 		}
 	}
+
 	gap := new_compartment()
 	testing.expect(t, gap_compartment(gap, BURST_END, 3))
 	_, gap_fault, _ := record_of_compartment(&state, gap, file, description)
@@ -401,7 +425,7 @@ a_reader_that_joins_in_the_middle_of_a_burst_takes_the_rest_in_order :: proc(t: 
 @(test)
 a_filtered_ring_takes_a_record_that_jumps_and_refuses_one_behind :: proc(t: ^testing.T) {
 	file, description := test_file()
-	filtered := Read_State{filtered = true}
+	filtered := Read_State {filtered = true}
 	_, joined_fault, _ := record_of_compartment(&filtered, joined_at(10), file, description)
 	testing.expect(t, joined_fault == .None && filtered.next_serial == 10)
 	taken, fault, _ := record_of_compartment(&filtered, probe_compartment(13), file, description)
@@ -437,11 +461,14 @@ the_writer_of_a_compartment_refuses_what_does_not_fit :: proc(t: ^testing.T) {
 	record: [RECORD_SIZE + 1]u8
 	compartment: [COMPARTMENT_WORD_SIZE + RECORD_SIZE]u8
 	testing.expect(t, !record_compartment(compartment[:], 0, record[:]))
+
 	// A compartment written over a dirty one is zero past its word.
 	for &value in compartment {
 		value = 0xA5
 	}
+
 	testing.expect(t, joined_compartment(compartment[:], 9))
+
 	for value in compartment[COMPARTMENT_WORD_SIZE:] {
 		testing.expect_value(t, value, u8(0))
 	}
@@ -459,7 +486,7 @@ the_end_words_are_read_through_their_border :: proc(t: ^testing.T) {
 	DONE :: u32(op.Stop_Outcome.Done)
 	reserved_dirty: [13]u32
 	reserved_dirty[12] = 1
-	refused := End_Words .[
+	refused := End_Words.[
 		{end = u32(max(End_Word)) + 1},
 		{end = max(u32)},
 		{end = u32(End_Word.Reader_Stopped), stop_cause = 1},
@@ -482,22 +509,26 @@ the_end_words_are_read_through_their_border :: proc(t: ^testing.T) {
 		{end = WRITER_STOPPED, stop_cause = ITSELF},
 		{end = WRITER_STOPPED, stop_cause = u32(op.Stop_Cause.Holder), stop_outcome = DONE},
 	]
+
 	for words in refused {
 		_, _, _, ok := end_of_words(words)
 		testing.expect(t, !ok, "invalid end words were taken")
 	}
+
 	// The write changes the three words only, and the reserved words stay 0.
 	page, alloc_ok := os.memory_allocate(END_WORDS_PAGES * ring.PAGE_SIZE)
 	testing.expect(t, alloc_ok)
 	defer _ = os.memory_free(page)
 	words := (^End_Words)(raw_data(page))
 	end_words_write(words, .Writer_Stopped, .Itself, .Failed)
+
 	for value, index in page {
 		if index < 3 * size_of(u32) {
 			continue
 		}
 		testing.expect(t, value == 0, "unexpected non-zero byte in end page")
 	}
+
 	end, cause, outcome, ok := end_of_words(end_words_read(words))
 	testing.expect(t, ok && end == .Writer_Stopped && cause == .Itself && outcome == .Failed)
 	zero_words: End_Words
@@ -513,10 +544,12 @@ the_end_words_are_read_through_their_border :: proc(t: ^testing.T) {
 a_completion_is_read_through_its_border :: proc(t: ^testing.T) {
 	dirty_values: [7]u64
 	dirty_values[6] = 1
-	for record in (ring.Record.[{kind = u32(max(Completion_Kind)) + 1}, {kind = max(u32)}, {kind = u32(Completion_Kind.End_Taken), values = dirty_values}]) {
+
+	for record in (ring.Record.[{ kind = u32(max(Completion_Kind)) + 1 }, { kind = max(u32) }, { kind = u32(Completion_Kind.End_Taken), values = dirty_values }]) {
 		_, _, _, ok := completion_of_record(record)
 		testing.expect(t, !ok, "invalid completion record was taken")
 	}
+
 	refusal := errors.error_make(.Bad_Value, .None, 0, 4, 3, 2)
 	kind, serial, err, ok := completion_of_record(refusal_completion(17, refusal))
 	testing.expect(t, ok && kind == .Bad_Record && serial == 17 && err == refusal)
@@ -529,7 +562,7 @@ a_completion_is_read_through_its_border :: proc(t: ^testing.T) {
 @(test)
 compartments_go_through_a_ring_of_compartments :: proc(t: ^testing.T) {
 	file, description := test_file()
-	size := compartment_size(description.size)
+	size       := compartment_size(description.size)
 	page_count := ring.compartment_pages(ring.CAPACITY, size)
 	ring_mem, alloc_ok := os.memory_allocate(int(page_count) * ring.PAGE_SIZE)
 	testing.expect(t, alloc_ok)
@@ -544,12 +577,13 @@ compartments_go_through_a_ring_of_compartments :: proc(t: ^testing.T) {
 	state: Read_State
 	copy_buf: [TEST_COMPARTMENT_SIZE]u8
 	copy_of_compartment := copy_buf[:size]
+
 	for kind in (Compartment_Kind.[.Joined, .Record]) {
 		testing.expect(t, ring.compartment_pop(&stream.commands, copy_of_compartment))
 		taken, fault, _ := record_of_compartment(&state, copy_of_compartment, file, description)
 		testing.expect(t, fault == .None && taken.kind == kind)
 		if kind == .Record {
-			testing.expect_value(t, module.field_text(taken.record, module.Field{offset = NAME_OFFSET, type = u8(module.Type.Text), detail = NAME_SIZE}), "through the ring")
+			testing.expect_value(t, module.field_text(taken.record, module.Field {offset = NAME_OFFSET, type = u8(module.Type.Text), detail = NAME_SIZE}), "through the ring")
 		}
 	}
 }

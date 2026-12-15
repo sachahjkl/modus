@@ -28,9 +28,11 @@ interface_outlines_words: []u64
 @(private = "file")
 font_colors_equal :: proc(a, b: []graphics.Color) -> bool {
 	if len(a) != len(b) do return false
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		if a[i] != b[i] do return false
 	}
+
 	return true
 }
 
@@ -41,17 +43,17 @@ interface_outlines_open :: proc(t: ^testing.T) {
 	if len(interface_outlines_words) != 0 {
 		return
 	}
-	fonts := [5]font_outlines.Font_Input{
+	fonts := [5]font_outlines.Font_Input {
 		{"b612", #load("../../../../resources/fonts/b612.ttf")},
 		{"b612_bold", #load("../../../../resources/fonts/b612_bold.ttf")},
 		{"paper_mono", #load("../../../../resources/fonts/paper_mono.ttf")},
 		{"paper_mono_semibold", #load("../../../../resources/fonts/paper_mono_semibold.ttf")},
 		{"noto_sans", #load("../../../../resources/fonts/noto_sans.ttf")},
 	}
-	size := font_outlines.resource_size(fonts[:])
+	size       := font_outlines.resource_size(fonts[:])
 	word_count := (size + 7) / 8
 	interface_outlines_words = ([^]u64)(_rt.heap_alloc(size_of(u64) * word_count))[:word_count]
-	bytes := ([^]u8)(raw_data(interface_outlines_words))[:size]
+	bytes      := ([^]u8)(raw_data(interface_outlines_words))[:size]
 	_, written := font_outlines.resource_write(fonts[:], bytes)
 	testing.expect(t, written)
 	room := (^font_outlines.Record_Room)(_rt.heap_alloc(size_of(font_outlines.Record_Room)))
@@ -60,7 +62,7 @@ interface_outlines_open :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem.kind, font_outlines.Problem_Kind.None)
 	text_rendering.memory_give((^text_rendering.Glyph_Memory)(_rt.heap_alloc(size_of(text_rendering.Glyph_Memory))))
 	missing := text_rendering.open(&outlines)
-	testing.expect_value(t, missing, text_rendering.Outline_Fonts{})
+	testing.expect_value(t, missing, text_rendering.Outline_Fonts {})
 }
 
 @(private = "file")
@@ -117,34 +119,37 @@ pick :: proc(state: ^u32, part: ^int, changed: int) -> int {
 build_labels :: proc(table: ^Draw_Table, seed: u32, changed: int) {
 	words := WORDS
 	state := seed
-	part := 0
+	part  := 0
 	draw_table_clear(table)
 	draw_rectangle(table, 0, 0, 320, 200, graphics.colors.background)
-	card_state := Interface_State{}
-	card_input := Input{}
-	frame := Frame{table = table, state = &card_state, input = &card_input}
-	title := words[pick(&state, &part, changed) % len(words)]
-	caption := words[pick(&state, &part, changed) % len(words)]
+	card_state := Interface_State {}
+	card_input := Input {}
+	frame      := Frame {table = table, state = &card_state, input = &card_input}
+	title      := words[pick(&state, &part, changed) % len(words)]
+	caption    := words[pick(&state, &part, changed) % len(words)]
 	card(&frame, {4, 4, 312, 72}, title, caption, graphics.colors.kernel, "12")
 	x := 8
-	for _ in 0 ..< 6 {
+
+	for _ in 0..<6 {
 		chosen := pick(&state, &part, changed)
-		word := words[chosen % len(words)]
-		font := (chosen / 16) % 4 == 0 ? FONT_INTERFACE_BOLD : FONT_INTERFACE
-		color := (chosen / 64) % 3 == 0 ? graphics.colors.dim : graphics.colors.text
-		after := draw_text(table, x, 40, word, u32(color), font)
+		word   := words[chosen % len(words)]
+		font   := (chosen / 16) % 4 == 0 ?FONT_INTERFACE_BOLD: FONT_INTERFACE
+		color  := (chosen / 64) % 3 == 0 ?graphics.colors.dim: graphics.colors.text
+		after  := draw_text(table, x, 40, word, u32(color), font)
 		// The next label starts at the end of this one, or 1 or 2 pixels
 		// before it: their ink margins overlap.
 		x = after - (chosen / 256) % 3
 	}
+
 	// Texts that end at a place: their origins are at a third of a pixel.
-	for row in 0 ..< 3 {
+	for row in 0..<3 {
 		chosen := pick(&state, &part, changed)
-		right := 200 + chosen % 7
+		right  := 200 + chosen % 7
 		draw_text_right(table, right, 80 + row * 18, words[(chosen / 8) % len(words)], graphics.colors.text, FONT_INTERFACE)
 		next := pick(&state, &part, changed)
 		draw_text(table, right + 4 - next % 3, 80 + row * 18, words[(next / 4) % len(words)], graphics.colors.process, FONT_INTERFACE)
 	}
+
 	label := words[pick(&state, &part, changed) % len(words)]
 	value := words[pick(&state, &part, changed) % len(words)]
 	label_value_line(&frame, {8, 140, 300, 16}, label, value)
@@ -161,32 +166,35 @@ build_labels :: proc(table: ^Draw_Table, seed: u32, changed: int) {
 damage_of_interface_text_equals_the_whole_frame :: proc(t: ^testing.T) {
 	process_drawing_begin()
 	defer process_drawing_end()
-	font := test_interface_font(t)
-	first := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
+	font   := test_interface_font(t)
+	first  := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
 	second := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
 	defer _rt.heap_free(first)
 	defer _rt.heap_free(second)
 	before, now := font_table_of(first, &font.font), font_table_of(second, &font.font)
-	partial := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (320 * 200)))[:320 * 200]
+	partial     := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (320 * 200)))[:320 * 200]
 	defer _rt.heap_free(raw_data(partial))
 	whole := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (320 * 200)))[:320 * 200]
 	defer _rt.heap_free(raw_data(whole))
-	partial_canvas := graphics.Canvas{pixels = raw_data(partial), width = 320, height = 200, stride = 320}
-	whole_canvas := graphics.Canvas{pixels = raw_data(whole), width = 320, height = 200, stride = 320}
-	differing_frames := 0
+	partial_canvas    := graphics.Canvas {pixels = raw_data(partial), width = 320, height = 200, stride = 320}
+	whole_canvas      := graphics.Canvas {pixels = raw_data(whole), width = 320, height = 200, stride = 320}
+	differing_frames  := 0
 	interface_records := 0
-	damaged_frames := 0
-	for pair in 0 ..< 200 {
+	damaged_frames    := 0
+
+	for pair in 0..<200 {
 		// The two frames from one seed; in the second, one part changed
 		// (the part LABEL_PARTS changes nothing: the same frame).
 		seed := u32(pair * 7919 + 1)
 		build_labels(&before, seed, LABEL_PARTS)
 		build_labels(&now, seed, pair % (LABEL_PARTS + 1))
+
 		for record in now.records[:now.record_count] {
 			if is_interface_text(record) {
 				interface_records += 1
 			}
 		}
+
 		graphics.clear(partial_canvas, graphics.colors.background)
 		execute(&before, partial_canvas)
 		damage: Damage
@@ -201,6 +209,7 @@ damage_of_interface_text_equals_the_whole_frame :: proc(t: ^testing.T) {
 			differing_frames += 1
 		}
 	}
+
 	testing.expect(t, interface_records > 0, "the frames hold texts in the interface font")
 	testing.expect(t, damaged_frames > 100, "most pairs of frames differ")
 	testing.expect(t, differing_frames == 0, "frames drawn in their damage differ from the whole frame")
@@ -212,8 +221,8 @@ damage_of_interface_text_equals_the_whole_frame :: proc(t: ^testing.T) {
 measured_box :: proc(record: Draw_Record) -> Rectangle {
 	box := record_rectangle(record)
 	if view := record_view(record); view.kind == .Text && view.font == .Interface {
-		margin := ink_margin_of_view(view)
-		box.left += margin
+		margin    := ink_margin_of_view(view)
+		box.left  += margin
 		box.right -= margin
 	}
 	return box
@@ -230,10 +239,10 @@ ink_margin_of_view :: proc(view: Record_View) -> int {
 // can write it by hand: the border has no say in its bytes.
 @(private = "file")
 interface_text_record_of :: proc(fields: draw_record.Text_Fields, left, top, right, bottom: i32) -> Draw_Record {
-	in_font := fields
-	in_font.font = u8(Font_Kind.Interface)
+	in_font      := fields
+	in_font.font  = u8(Font_Kind.Interface)
 	in_font.color = u32(draw_record.opaque(fields.color))
-	return {kind = u8(Draw_Kind.Text), left = left, top = top, right = right, bottom = bottom, fields = transmute([draw_record.FIELDS_SIZE]u8)in_font}
+	return {kind = u8(Draw_Kind.Text), left = left, top = top, right = right, bottom = bottom, fields = transmute([draw_record.FIELDS_SIZE]u8) in_font}
 }
 
 // No element lets a text pass its box, in the font of the cells and in
@@ -253,30 +262,30 @@ no_element_passes_its_box_in_either_font :: proc(t: ^testing.T) {
 		draw: proc(frame: ^Frame, area: Area),
 	}
 	cases := Element_Case.[
-		{"card", {8, 8, 200, 80}, proc(frame: ^Frame, area: Area) {card(frame, area, LONG, LONG, graphics.colors.kernel, "12 345")}},
-		{"label and value at the right", {8, 8, 200, 16}, proc(frame: ^Frame, area: Area) {label_value_line(frame, area, LONG, "1 234 567")}},
-		{"label and value at a column", {8, 8, 200, 16}, proc(frame: ^Frame, area: Area) {label_value_line(frame, area, LONG, LONG, graphics.colors.text, 96)}},
-		{"button", {8, 8, 120, 24}, proc(frame: ^Frame, area: Area) {button(frame, area, identity("button"), LONG)}},
-		{"list", {8, 8, 160, 72}, proc(frame: ^Frame, area: Area) {
-				names := string.[LONG, "WWWWWWWWWWWWWWWWWWWWWW", "short"]
+		{ "card", { 8, 8, 200, 80 }, proc(frame: ^Frame, area: Area) { card(frame, area, LONG, LONG, graphics.colors.kernel, "12 345") } },
+		{ "label and value at the right", { 8, 8, 200, 16 }, proc(frame: ^Frame, area: Area) { label_value_line(frame, area, LONG, "1 234 567") } },
+		{ "label and value at a column", { 8, 8, 200, 16 }, proc(frame: ^Frame, area: Area) { label_value_line(frame, area, LONG, LONG, graphics.colors.text, 96) } },
+		{ "button", { 8, 8, 120, 24 }, proc(frame: ^Frame, area: Area) { button(frame, area, identity("button"), LONG) } },
+		{ "list", { 8, 8, 160, 72 }, proc(frame: ^Frame, area: Area) {
+				names  := string.[LONG, "WWWWWWWWWWWWWWWWWWWWWW", "short"]
 				choice := 0
 				list_with_choice(frame, area, identity("list"), names[:], &choice, {marked = "far", chosen_hint = "enter: start"})
 			}},
-		{"empty list", {8, 8, 120, 72}, proc(frame: ^Frame, area: Area) {
+		{ "empty list", { 8, 8, 120, 72 }, proc(frame: ^Frame, area: Area) {
 				choice := 0
 				list_with_choice(frame, area, identity("empty"), nil, &choice, {empty_text = LONG})
 			}},
-		{"table header", {8, 8, 240, 24}, proc(frame: ^Frame, area: Area) {
+		{ "table header", { 8, 8, 240, 24 }, proc(frame: ^Frame, area: Area) {
 				cells: [3]Area
-				sizes := [3]Size{share(), characters(6), characters(6)}
+				sizes := [3]Size {share(), characters(6), characters(6)}
 				row_split(area, sizes[:], cells[:], 8)
-				titles := [3]string{LONG, LONG, "bytes"}
-				aligns := [3]Alignment{.Left, .Right, .Right}
+				titles := [3]string {LONG, LONG, "bytes"}
+				aligns := [3]Alignment {.Left, .Right, .Right}
 				table_header(frame, cells[:], titles[:], aligns[:])
 			}},
-		{"cell text in the interface font", {8, 8, 100, 24}, proc(frame: ^Frame, area: Area) {cell_text(frame, area, LONG, graphics.colors.text, .Right, FONT_INTERFACE)}},
-		{"cell text in the font of the cells", {8, 8, 100, 24}, proc(frame: ^Frame, area: Area) {cell_text(frame, area, LONG, graphics.colors.text)}},
-		{"text input", {8, 8, 120, 24}, proc(frame: ^Frame, area: Area) {
+		{ "cell text in the interface font", { 8, 8, 100, 24 }, proc(frame: ^Frame, area: Area) { cell_text(frame, area, LONG, graphics.colors.text, .Right, FONT_INTERFACE) } },
+		{ "cell text in the font of the cells", { 8, 8, 100, 24 }, proc(frame: ^Frame, area: Area) { cell_text(frame, area, LONG, graphics.colors.text) } },
+		{ "text input", { 8, 8, 120, 24 }, proc(frame: ^Frame, area: Area) {
 				typed: [64]u8
 				count := copy(typed[:], LONG)
 				text_input(frame, area, identity("input"), typed[:], &count)
@@ -284,7 +293,8 @@ no_element_passes_its_box_in_either_font :: proc(t: ^testing.T) {
 				text_input(frame, area, identity("placeholder"), typed[:], &empty, LONG)
 			}},
 	]
-	fonts := [2]^display.Interface_Font{nil, &font.font}
+	fonts := [2]^display.Interface_Font {nil, &font.font}
+
 	for interface_font in fonts {
 		for item in cases {
 			memory := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
@@ -295,11 +305,12 @@ no_element_passes_its_box_in_either_font :: proc(t: ^testing.T) {
 			frame := frame_begin(&table, &state, &input)
 			item.draw(&frame, item.area)
 			frame_end(&frame)
+
 			for record in table.records[:table.record_count] {
 				if !is_text_record(record) {
 					continue
 				}
-				box := measured_box(record)
+				box    := measured_box(record)
 				inside := box.left >= item.area.x && box.right <= item.area.x + item.area.width && box.top >= item.area.y && box.bottom <= item.area.y + item.area.height
 				testing.expect(t, inside, item.name)
 				testing.expect(t, !is_interface_text(record) || interface_font != nil, item.name)
@@ -315,8 +326,8 @@ no_element_passes_its_box_in_either_font :: proc(t: ^testing.T) {
 the_font_of_a_text_is_the_font_of_its_measure :: proc(t: ^testing.T) {
 	process_drawing_begin()
 	defer process_drawing_end()
-	font := test_interface_font(t)
-	with_font := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
+	font         := test_interface_font(t)
+	with_font    := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
 	without_font := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
 	defer _rt.heap_free(with_font)
 	defer _rt.heap_free(without_font)
@@ -334,27 +345,31 @@ the_font_of_a_text_is_the_font_of_its_measure :: proc(t: ^testing.T) {
 	testing.expect(t, is_cells_text(plain.records[0]), "with no interface font, a text in the font of the cells")
 	testing.expect_value(t, plain_after, 10 + 5 * graphics.CELL_WIDTH)
 	long: [INTERFACE_TEXT_LIMIT + 1]u8
+
 	for &b in long {
 		b = 'a'
 	}
+
 	draw_text(&table, 0, 20, string(long[:]), graphics.colors.text, FONT_INTERFACE)
 	testing.expect(t, is_cells_text(table.records[1]), "a text past the limit in the font of the cells")
 	// A text that ends at a place: its origin is at a third of a pixel, and
 	// its measured box ends at the place, rounded up.
 	draw_text_right(&table, 100, 40, "Ty", graphics.colors.text, FONT_INTERFACE)
 	record := table.records[2]
-	view := record_view(record)
+	view   := record_view(record)
 	testing.expect(t, view.read && draw_record.origin_valid(view.origin_x, record.left, u16(view.size)))
 	testing.expect(t, view.x + view.width - ink_margin_of_view(view) <= 101)
 	// The measure of many texts in one call gives the measures one by one.
 	texts := string.["To", "LT", "palette", "", "W"]
 	widths: [len(texts)]int
 	texts_measure(&table, FONT_INTERFACE, texts[:], widths[:])
+
 	for text, index in texts {
 		testing.expect_value(t, widths[index], text_measured_width(&table, FONT_INTERFACE, text))
 		// A column is as wide as its text, with no round up.
 		testing.expect_value(t, measured_size(&table, FONT_INTERFACE, text), pixels(widths[index]))
 	}
+
 	fitted := text_fit(&table, FONT_INTERFACE, "settings and more", 40)
 	testing.expect(t, text_measured_width(&table, FONT_INTERFACE, fitted) <= 40 && len(fitted) < len("settings and more"))
 }
@@ -369,7 +384,7 @@ the_font_of_a_text_is_the_font_of_its_measure :: proc(t: ^testing.T) {
 hostile_interface_text_records_draw_nothing :: proc(t: ^testing.T) {
 	process_drawing_begin()
 	defer process_drawing_end()
-	font := test_interface_font(t)
+	font   := test_interface_font(t)
 	memory := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
 	defer _rt.heap_free(memory)
 	table := font_table_of(memory, &font.font)
@@ -379,32 +394,34 @@ hostile_interface_text_records_draw_nothing :: proc(t: ^testing.T) {
 	// The box of 60 by 16 pixels at the corner, and the origin 2 pixels
 	// inside it: the ink margin of the font.
 	right, bottom := draw_record.units_of_pixels(60), draw_record.units_of_pixels(16)
-	origin := draw_record.units_of_pixels(2)
-	good := interface_text_record_of(Fields{count = 5, color = graphics.colors.text, origin_x = origin, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom)
+	origin        := draw_record.units_of_pixels(2)
+	good := interface_text_record_of(Fields {count = 5, color = graphics.colors.text, origin_x = origin, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom)
 	hostile := Draw_Record.[
-		interface_text_record_of(Fields{first = 3, count = 5, color = graphics.colors.text, origin_x = origin, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom),
-		interface_text_record_of(Fields{first = max(u32), count = max(u32), color = graphics.colors.text, origin_x = origin, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom),
-		interface_text_record_of(Fields{count = 5, color = graphics.colors.text, origin_x = origin + 1, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom),
-		interface_text_record_of(Fields{count = 5, color = graphics.colors.text, origin_x = max(i32), size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom),
-		interface_text_record_of(Fields{count = 5, color = graphics.colors.text, origin_x = draw_record.units_of_pixels(INK_MARGIN_LIMIT + 1), size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom),
-		interface_text_record_of(Fields{count = 5, color = graphics.colors.text, origin_x = origin, size = 0}, 0, 0, right, bottom),
-		interface_text_record_of(Fields{count = 5, color = graphics.colors.text, origin_x = origin, size = draw_record.TEXT_SIZE_LIMIT + 1}, 0, 0, right, bottom),
-		interface_text_record_of(Fields{count = 5, color = graphics.colors.text, origin_x = origin, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS, weight = u8(max(Font_Weight)) + 1}, 0, 0, right, bottom),
-		interface_text_record_of(Fields{count = 5, color = graphics.colors.text, origin_x = origin, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, max(i32) - 63, max(i32) - 63, max(i32) - 63, max(i32) - 63),
+		interface_text_record_of(Fields {first = 3, count = 5, color = graphics.colors.text, origin_x = origin, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom),
+		interface_text_record_of(Fields {first = max(u32), count = max(u32), color = graphics.colors.text, origin_x = origin, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom),
+		interface_text_record_of(Fields {count = 5, color = graphics.colors.text, origin_x = origin + 1, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom),
+		interface_text_record_of(Fields {count = 5, color = graphics.colors.text, origin_x = max(i32), size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom),
+		interface_text_record_of(Fields {count = 5, color = graphics.colors.text, origin_x = draw_record.units_of_pixels(INK_MARGIN_LIMIT + 1), size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, 0, 0, right, bottom),
+		interface_text_record_of(Fields {count = 5, color = graphics.colors.text, origin_x = origin, size = 0}, 0, 0, right, bottom),
+		interface_text_record_of(Fields {count = 5, color = graphics.colors.text, origin_x = origin, size = draw_record.TEXT_SIZE_LIMIT + 1}, 0, 0, right, bottom),
+		interface_text_record_of(Fields {count = 5, color = graphics.colors.text, origin_x = origin, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS, weight = u8(max(Font_Weight)) + 1}, 0, 0, right, bottom),
+		interface_text_record_of(Fields {count = 5, color = graphics.colors.text, origin_x = origin, size = graphics.TEXT_BODY * TEXT_SIZE_UNITS}, max(i32) - 63, max(i32) - 63, max(i32) - 63, max(i32) - 63),
 	]
 	pixels: [64 * 16]graphics.Color
-	canvas := graphics.Canvas{pixels = raw_data(pixels[:]), width = 64, height = 16, stride = 64}
+	canvas := graphics.Canvas {pixels = raw_data(pixels[:]), width = 64, height = 16, stride = 64}
+
 	for record in hostile {
-		table.records[0] = record
+		table.records[0]   = record
 		table.record_count = 1
 		pixels = {}
 		execute(&table, canvas)
-		testing.expect(t, pixels == [64 * 16]graphics.Color{}, "hostile interface text record drew pixels")
+		testing.expect(t, pixels == [64 * 16]graphics.Color {}, "hostile interface text record drew pixels")
 	}
+
 	// The good record draws.
 	table.records[0] = good
 	execute(&table, canvas)
-	testing.expect(t, pixels != [64 * 16]graphics.Color{}, "the good record draws")
+	testing.expect(t, pixels != [64 * 16]graphics.Color {}, "the good record draws")
 	// A range outside the table is equal to no record, so it is damaged.
 	testing.expect(t, !records_equal(&table, hostile[0], &table, hostile[0]))
 	testing.expect(t, records_equal(&table, good, &table, good))
@@ -413,7 +430,7 @@ hostile_interface_text_records_draw_nothing :: proc(t: ^testing.T) {
 // The rectangles of a damage that cut a canvas of 400 by 64 pixels into
 // four parts, across the texts of the test below.
 @(private = "file")
-TEXT_PARTS :: [4]Rectangle{{0, 0, 37, 64}, {37, 0, 151, 30}, {37, 30, 151, 64}, {151, 0, 400, 64}}
+TEXT_PARTS :: [4]Rectangle {{0, 0, 37, 64}, {37, 0, 151, 30}, {37, 30, 151, 64}, {151, 0, 400, 64}}
 
 // The old path of a text in the interface font: the shaping and the glyphs
 // of the face of the interface font from the origin of the text, cut to
@@ -425,7 +442,7 @@ interface_text_reference :: proc(canvas: graphics.Canvas, box: Rectangle, origin
 		return
 	}
 	placed: [INTERFACE_TEXT_LIMIT]text_rendering.Placed_Glyph
-	count, _, _ := text_rendering.shape(&spacing, transmute([]u8)text, placed[:])
+	count, _, _ := text_rendering.shape(&spacing, transmute([]u8) text, placed[:])
 	graphics.text_proportional(view, origin - i64(box.left) * 64, 0, placed[:min(count, len(placed))], interface_face_of(font), font_text_size(font), color)
 }
 
@@ -450,10 +467,10 @@ each_text_draws_the_pixels_of_its_old_kind :: proc(t: ^testing.T) {
 	font := test_interface_font(t)
 	WIDTH :: 400
 	HEIGHT :: 64
-	texts := string.["To LT", "settings and more", "W", "palette 42", "Ty"]
-	weights := [2]Font_Weight{.Regular, .Bold}
-	drawn := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (WIDTH * HEIGHT)))[:WIDTH * HEIGHT]
-	parts := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (WIDTH * HEIGHT)))[:WIDTH * HEIGHT]
+	texts    := string.["To LT", "settings and more", "W", "palette 42", "Ty"]
+	weights  := [2]Font_Weight {.Regular, .Bold}
+	drawn    := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (WIDTH * HEIGHT)))[:WIDTH * HEIGHT]
+	parts    := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (WIDTH * HEIGHT)))[:WIDTH * HEIGHT]
 	expected := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (WIDTH * HEIGHT)))[:WIDTH * HEIGHT]
 	defer _rt.heap_free(raw_data(drawn))
 	defer _rt.heap_free(raw_data(parts))
@@ -461,24 +478,29 @@ each_text_draws_the_pixels_of_its_old_kind :: proc(t: ^testing.T) {
 	canvas_of :: proc(pixels: []graphics.Color) -> graphics.Canvas {
 		return {pixels = raw_data(pixels), width = WIDTH, height = HEIGHT, stride = WIDTH}
 	}
+
 	clear_all :: proc(a, b, c: []graphics.Color) {
 		for &pixel in a { pixel = 0 }
+
 		for &pixel in b { pixel = 0 }
+
 		for &pixel in c { pixel = 0 }
 	}
-	color := graphics.colors.text
+	color   := graphics.colors.text
 	checked := 0
-	tokens := int.[graphics.TEXT_CAPTION, graphics.TEXT_BODY, graphics.TEXT_HEADING, graphics.TEXT_LARGE, graphics.TEXT_LARGEST]
+	tokens  := int.[graphics.TEXT_CAPTION, graphics.TEXT_BODY, graphics.TEXT_HEADING, graphics.TEXT_LARGE, graphics.TEXT_LARGEST]
+
 	for text in texts {
 		for token in tokens {
 			size := u16(token * TEXT_SIZE_UNITS)
+
 			for weight in weights {
-				for third in 0 ..< 3 {
+				for third in 0..<3 {
 					// The interface font, its origin at 20 pixels and a third.
-					used := Font{kind = .Interface, size = size, weight = weight}
+					used   := Font {kind = .Interface, size = size, weight = weight}
 					memory := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
-					table := font_table_of(memory, &font.font)
-					place := i64(20) * 64 + i64(third) * 64 / 3
+					table  := font_table_of(memory, &font.font)
+					place  := i64(20) * 64 + i64(third) * 64 / 3
 					interface_text_append(&table, place, 8, text, color, used, 0)
 					if !testing.expect(t, table.record_count == 1 && is_interface_text(table.records[0]), text) {
 						_rt.heap_free(memory)
@@ -495,9 +517,9 @@ each_text_draws_the_pixels_of_its_old_kind :: proc(t: ^testing.T) {
 					testing.expect(t, font_colors_equal(parts, expected), "interface font in parts draws other pixels")
 					_rt.heap_free(memory)
 					// The font of the cells, at a whole pixel of each third.
-					cells := Font{kind = .Cells_8x16, size = size, weight = weight}
+					cells        := Font {kind = .Cells_8x16, size = size, weight = weight}
 					cells_memory := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
-					cells_table := font_table_of(cells_memory, nil)
+					cells_table  := font_table_of(cells_memory, nil)
 					x := 13 + third
 					draw_text(&cells_table, x, 8, text, color, cells)
 					if !testing.expect(t, cells_table.record_count == 1 && is_cells_text(cells_table.records[0]), text) {
@@ -517,6 +539,7 @@ each_text_draws_the_pixels_of_its_old_kind :: proc(t: ^testing.T) {
 			}
 		}
 	}
+
 	testing.expect_value(t, checked, len(texts) * len(tokens) * len(weights) * 3)
 	// A text with no interface font in the table is drawn in the font of
 	// the cells at the pixel of its origin, as the old kind drew it.
@@ -527,7 +550,7 @@ each_text_draws_the_pixels_of_its_old_kind :: proc(t: ^testing.T) {
 	table.interface_font = nil
 	clear_all(drawn, parts, expected)
 	execute(&table, canvas_of(drawn))
-	box := record_rectangle(table.records[0])
+	box  := record_rectangle(table.records[0])
 	view := graphics.view(canvas_of(expected), box.left, box.top, box.right - box.left, box.bottom - box.top)
 	text_draw(view, 20 - box.left, 0, "To LT", color, font_text_size({}), .Regular)
 	testing.expect(t, font_colors_equal(drawn, expected), "a text in the interface font with no font draws other pixels than the font of the cells")
@@ -540,19 +563,21 @@ each_text_draws_the_pixels_of_its_old_kind :: proc(t: ^testing.T) {
 @(test)
 the_caption_of_a_card_is_on_the_baseline_of_its_title :: proc(t: ^testing.T) {
 	font := test_interface_font(t)
-	CARD :: Area{8, 8, 400, 80}
-	fonts := [2]^display.Interface_Font{nil, &font.font}
+	CARD :: Area {8, 8, 400, 80}
+	fonts := [2]^display.Interface_Font {nil, &font.font}
+
 	for interface_font in fonts {
 		memory := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
 		defer _rt.heap_free(memory)
 		table := font_table_of(memory, interface_font)
 		state: Interface_State
 		input: Input
-		frame := frame_begin(&table, &state, &input)
+		frame   := frame_begin(&table, &state, &input)
 		content := card(&frame, CARD, "TITLE", "a caption", graphics.colors.kernel, "12")
 		frame_end(&frame)
 		title, caption: Draw_Record
 		title_found, caption_found := false, false
+
 		for record in table.records[:table.record_count] {
 			text, _, is_text := text_of_record(&table, record)
 			switch {
@@ -563,6 +588,7 @@ the_caption_of_a_card_is_on_the_baseline_of_its_title :: proc(t: ^testing.T) {
 				caption, caption_found = record, true
 			}
 		}
+
 		testing.expect(t, title_found && caption_found, "the card writes its title and its caption")
 		title_view, caption_view := record_view(title), record_view(caption)
 		testing.expect_value(t, title_view.size, BODY_TEXT_SIZE)
@@ -589,21 +615,23 @@ a_heading_and_a_caption_wrap_in_their_box :: proc(t: ^testing.T) {
 		draw:    proc "contextless" (frame: ^Frame, x, y, room: int, text: string) -> int,
 		measure: proc "contextless" (table: ^Draw_Table, text: string, room: int) -> int,
 	}
-	cases := [2]Wrapped{
-		{"heading", FONT_HEADING, proc "contextless" (frame: ^Frame, x, y, room: int, text: string) -> int {return draw_heading(frame, x, y, room, text, graphics.colors.text)}, heading_height},
+	cases := [2]Wrapped {
+		{ "heading", FONT_HEADING, proc "contextless" (frame: ^Frame, x, y, room: int, text: string) -> int { return draw_heading(frame, x, y, room, text, graphics.colors.text) }, heading_height },
 		{"caption", FONT_CAPTION, draw_caption, caption_height},
 	}
 	non_space_bytes :: proc(text: string) -> (count: int) {
-		for character in transmute([]u8)text {
+		for character in transmute([]u8) text {
 			count += int(character != ' ')
 		}
+
 		return count
 	}
 	X :: 8
 	Y :: 8
-	fonts := [2]^display.Interface_Font{nil, &font.font}
-	rooms := int.[0, 1, 120, 240]
+	fonts        := [2]^display.Interface_Font {nil, &font.font}
+	rooms        := int.[0, 1, 120, 240]
 	sample_texts := string.["", LONG]
+
 	for interface_font in fonts {
 		for item in cases {
 			for room in rooms {
@@ -613,13 +641,14 @@ a_heading_and_a_caption_wrap_in_their_box :: proc(t: ^testing.T) {
 					table := font_table_of(memory, interface_font)
 					state: Interface_State
 					input: Input
-					frame := frame_begin(&table, &state, &input)
+					frame  := frame_begin(&table, &state, &input)
 					height := item.draw(&frame, X, Y, room, text)
 					frame_end(&frame)
 					testing.expect(t, height == item.measure(&table, text, room), item.name)
 					line := line_height(item.font)
 					testing.expect_value(t, line, font_text_size(item.font) / TEXT_SIZE_UNITS)
 					lines, bytes := 0, 0
+
 					for record in table.records[:table.record_count] {
 						shown, size, is_text := text_of_record(&table, record)
 						if !is_text {
@@ -637,6 +666,7 @@ a_heading_and_a_caption_wrap_in_their_box :: proc(t: ^testing.T) {
 						lines += 1
 						bytes += non_space_bytes(shown)
 					}
+
 					testing.expect_value(t, height, lines * line)
 					testing.expect(t, bytes == non_space_bytes(text), item.name)
 					if text == LONG && room == 120 {
@@ -654,24 +684,26 @@ a_heading_and_a_caption_wrap_in_their_box :: proc(t: ^testing.T) {
 // a higher baseline, so a caption on the line of a title starts lower.
 @(test)
 the_baseline_of_a_font_follows_its_face :: proc(t: ^testing.T) {
-	font := test_interface_font(t)
+	font   := test_interface_font(t)
 	memory := (^Font_Tables)(_rt.heap_alloc(size_of(Font_Tables)))
 	defer _rt.heap_free(memory)
-	table := font_table_of(memory, &font.font)
-	plain := font_table_of(memory, nil)
-	tokens := int.[graphics.TEXT_CAPTION, graphics.TEXT_BODY, graphics.TEXT_HEADING, graphics.TEXT_LARGE, graphics.TEXT_LARGEST]
+	table    := font_table_of(memory, &font.font)
+	plain    := font_table_of(memory, nil)
+	tokens   := int.[graphics.TEXT_CAPTION, graphics.TEXT_BODY, graphics.TEXT_HEADING, graphics.TEXT_LARGE, graphics.TEXT_LARGEST]
 	previous := 0
+
 	for token in tokens {
-		interface_font := Font{kind = .Interface, size = u16(token * TEXT_SIZE_UNITS)}
-		row, found := text_rendering.baseline_row(.Interface, token * TEXT_SIZE_UNITS)
+		interface_font := Font {kind = .Interface, size = u16(token * TEXT_SIZE_UNITS)}
+		row, found     := text_rendering.baseline_row(.Interface, token * TEXT_SIZE_UNITS)
 		testing.expect(t, found, "B612 has a baseline")
 		testing.expect_value(t, baseline_of_font(&table, interface_font), row)
 		testing.expect(t, row >= previous, "baseline should be monotonic with size")
 		previous = row
 		// With no interface font in the table, the text is in the font of
 		// the cells: its baseline.
-		testing.expect_value(t, baseline_of_font(&plain, interface_font), baseline_of_font(&plain, Font{size = interface_font.size}))
+		testing.expect_value(t, baseline_of_font(&plain, interface_font), baseline_of_font(&plain, Font {size = interface_font.size}))
 	}
+
 	testing.expect_value(t, text_top_on_baseline(&table, FONT_INTERFACE, 100, FONT_INTERFACE), 100)
 	testing.expect(t, text_top_on_baseline(&table, FONT_INTERFACE_BOLD, 100, FONT_CAPTION) >= 100, "a caption on the line of a title starts at its top or lower")
 }
@@ -689,11 +721,11 @@ the_baseline_of_a_font_follows_its_face :: proc(t: ^testing.T) {
 the_interface_text_follows_the_setting_of_the_font :: proc(t: ^testing.T) {
 	process_drawing_begin()
 	defer process_drawing_end()
-	font := test_interface_font(t)
+	font       := test_interface_font(t)
 	saved_page := display.settings_page
 	saved_font, saved_order := graphics.text_state.font, graphics.text_state.order
 	saved_cells, saved_bold := graphics.text_state.cell_face, graphics.text_state.bold_face
-	saved_appearance := graphics.appearance
+	saved_appearance        := graphics.appearance
 	defer {
 		display.settings_page = saved_page
 		graphics.text_choice_set(saved_font, saved_order)
@@ -713,8 +745,9 @@ the_interface_text_follows_the_setting_of_the_font :: proc(t: ^testing.T) {
 		font: settings.Font,
 		kind: Font_Kind,
 	}
-	cases := Case.[{.Spleen, .Cells_8x16}, {.Vector, .Interface}, {.Spleen, .Cells_8x16}]
+	cases  := Case.[{.Spleen, .Cells_8x16}, {.Vector, .Interface}, {.Spleen, .Cells_8x16}]
 	choice := settings.choice_default()
+
 	for each in cases {
 		choice.font = each.font
 		settings.write(page, choice, 0, .Dark)
@@ -723,20 +756,22 @@ the_interface_text_follows_the_setting_of_the_font :: proc(t: ^testing.T) {
 		testing.expect_value(t, font_in_use(&table, FONT_INTERFACE, 5).kind, each.kind)
 		testing.expect_value(t, graphics.text_state.cell_face, text_rendering.Face.Cells)
 	}
+
 	// A page left in a change: the defaults, the vector font.
 	page.change_count += 1
 	testing.expect(t, display.text_settings_apply(), "a page left in a change: the defaults are a change from spleen")
 	testing.expect_value(t, graphics.text_state.font, graphics.Text_Font.Vector)
 	testing.expect_value(t, font_in_use(&table, FONT_INTERFACE, 5).kind, Font_Kind.Interface)
+
 	// The record of a text: in the font of the cells with spleen, in the
 	// interface font with vector.
 	for each in cases[:2] {
 		page.change_count = 0
-		choice.font = each.font
+		choice.font       = each.font
 		settings.write(page, choice, 0, .Dark)
-		_ = display.text_settings_apply()
+		_       = display.text_settings_apply()
 		memory^ = {}
-		table = font_table_of(memory, &font.font)
+		table   = font_table_of(memory, &font.font)
 		draw_text(&table, 8, 8, "To LT", graphics.colors.text, FONT_INTERFACE)
 		testing.expect(t, table.record_count == 1 && is_interface_text(table.records[0]) == (each.kind == .Interface), "the record of the text is not in the font in use")
 	}
@@ -762,30 +797,32 @@ spleen_at_a_scale_draws_each_character_in_its_measured_cell :: proc(t: ^testing.
 	LEFT :: 3
 	TOP :: 1
 	// The font of the cells at the body: the zero Font.
-	body := Font{}
+	body    := Font {}
 	advance := text_width(body, "H")
 	testing.expect_value(t, advance, graphics.CELL_WIDTH)
-	texts := [2]string{" H", "H "}
+	texts := [2]string {" H", "H "}
+
 	for scale in scale_factor.Scale {
 		for text, inked in texts {
 			records: [4]Draw_Record
 			characters: [8]u8
 			copy(characters[:], text)
-			table := Draw_Table{records = records[:], text = characters[:], text_count = len(text), scale = scale}
-			width := text_width(body, text)
-			fields := draw_record.Draw_Text{first = 0, count = u32(len(text)), color = 0xFFFFFFFF, origin_x = LEFT * UNITS, font = .Cells_8x16, weight = .Regular, size = u16(font_text_size(body))}
-			table.records[0] = draw_record.record_of(fields, 0, LEFT * UNITS, TOP * UNITS, i32((LEFT + width) * UNITS), (TOP + 2 * graphics.CELL_WIDTH) * UNITS)
+			table  := Draw_Table {records = records[:], text = characters[:], text_count = len(text), scale = scale}
+			width  := text_width(body, text)
+			fields := draw_record.Draw_Text {first = 0, count = u32(len(text)), color = 0xFFFFFFFF, origin_x = LEFT * UNITS, font = .Cells_8x16, weight = .Regular, size = u16(font_text_size(body))}
+			table.records[0]   = draw_record.record_of(fields, 0, LEFT * UNITS, TOP * UNITS, i32((LEFT + width) * UNITS), (TOP + 2 * graphics.CELL_WIDTH) * UNITS)
 			table.record_count = 1
 			pixels: [WIDTH * HEIGHT]graphics.Color
 			execute(&table, {pixels = raw_data(pixels[:]), width = WIDTH, height = HEIGHT, stride = WIDTH})
 			// The cell of the character with ink: the second one of " H",
 			// the first one of "H ".
-			cell := 1 - inked
-			cell_left := scale_factor.screen_pixel_of_logical_pixel(i32(LEFT + cell * advance), scale)
-			cell_right := scale_factor.screen_pixel_of_logical_pixel(i32(LEFT + (cell + 1) * advance), scale)
+			cell         := 1 - inked
+			cell_left    := scale_factor.screen_pixel_of_logical_pixel(i32(LEFT + cell * advance), scale)
+			cell_right   := scale_factor.screen_pixel_of_logical_pixel(i32(LEFT + (cell + 1) * advance), scale)
 			ink, outside := 0, 0
-			for y in 0 ..< HEIGHT {
-				for x in 0 ..< WIDTH {
+
+			for y in 0..<HEIGHT {
+				for x in 0..<WIDTH {
 					if pixels[y * WIDTH + x] == 0 {
 						continue
 					}
@@ -795,6 +832,7 @@ spleen_at_a_scale_draws_each_character_in_its_measured_cell :: proc(t: ^testing.
 					}
 				}
 			}
+
 			testing.expect(t, ink > 0, "spleen drew no ink at scale")
 			testing.expect(t, outside == 0, "spleen drew ink outside the cell of its character")
 		}

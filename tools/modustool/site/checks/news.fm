@@ -22,8 +22,8 @@ NEWS_NONE :: "none"
 // "yyyy-mm-dd-": the date at the start of an entry name.
 NEWS_DATE_LENGTH :: 11
 // The folders that the picture of an entry can be in.
-NEWS_PICTURE_FOLDERS :: [2]string{"docs/screenshots/", "resources/logo/"}
-NEWS_KEYS :: [6]string{"title", "date", "release", "picture", "kind", "guide"}
+NEWS_PICTURE_FOLDERS :: [2]string {"docs/screenshots/", "resources/logo/"}
+NEWS_KEYS :: [6]string {"title", "date", "release", "picture", "kind", "guide"}
 // The one key that an entry can leave out.
 NEWS_FILM_KEY :: "film"
 
@@ -36,10 +36,10 @@ News_Kind :: enum {
 }
 
 news_kind_names := [News_Kind]string {
-	.Shown    = "Shown",
+	.Shown = "Shown",
 	.Measured = "Measured",
-	.Decided  = "Decided",
-	.Fixed    = "Fixed",
+	.Decided = "Decided",
+	.Fixed = "Fixed",
 }
 
 News_Entry :: struct {
@@ -59,7 +59,7 @@ News_Entry :: struct {
 // The documents of docs/ that are working records of the project, not
 // guides: the site leaves them out. A link of a page to one of them names
 // the file in the repository.
-SITE_WORKING_RECORDS :: [1]string{"SITE.md"}
+SITE_WORKING_RECORDS :: [1]string {"SITE.md"}
 
 // An entry of the news with each field in its form, and the name of its file.
 NEWS_EXAMPLE_NAME :: "2026-11-11-a-thing.md"
@@ -71,6 +71,7 @@ news_kind_parse :: proc(name: string) -> (kind: News_Kind, ok: bool) {
 			return candidate, true
 		}
 	}
+
 	return .Shown, false
 }
 
@@ -99,12 +100,14 @@ news_picture_problem :: proc(picture: string) -> string {
 		return ""
 	}
 	folders := NEWS_PICTURE_FOLDERS
-	inside := false
+	inside  := false
+
 	for folder in folders {
 		if rt.str_has_prefix(picture, folder) {
 			inside = true
 		}
 	}
+
 	if !inside || !rt.str_has_suffix(picture, ".png") || rt.str_contains(picture, "..") || rt.str_contains_any(picture, " \\") {
 		return foundation.join("the picture ", quote_text(picture), " is not a PNG file of docs/screenshots/ or resources/logo/, or \"none\"")
 	}
@@ -124,11 +127,13 @@ news_guide_problem :: proc(guide: string) -> string {
 		return foundation.join("the guide ", quote_text(guide), " is not a document of docs/ (docs/<NAME>.md, docs/glossary/<group>.md), or \"none\"")
 	}
 	records := SITE_WORKING_RECORDS
+
 	for record in records {
 		if guide[len("docs/"):] == record {
 			return foundation.join("the guide ", quote_text(guide), " is a working record of the project, not a page of the site")
 		}
 	}
+
 	return ""
 }
 
@@ -162,16 +167,17 @@ news_parse :: proc(file_name: string, content: string) -> (entry: News_Entry, pr
 		rt.arr_push(&found, foundation.join(place, ": ", name_problem))
 	}
 	entry.subject = subject
-	entry.film = NEWS_NONE
-	lines := rt.str_split(content, "\n")
+	entry.film    = NEWS_NONE
+	lines        := rt.str_split(content, "\n")
 
-	keys := NEWS_KEYS
-	seen := rt.map_str_make(int)
+	keys  := NEWS_KEYS
+	seen  := rt.map_str_make(int)
 	index := 0
+
 	for index < len(lines) && lines[index] != "" {
-		line := lines[index]
+		line   := lines[index]
 		number := index + 1
-		index += 1
+		index  += 1
 		if rt.str_contains_any(line, "\t\r") {
 			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the line has a tab or a carriage return"))
 			continue
@@ -181,14 +187,16 @@ news_parse :: proc(file_name: string, content: string) -> (entry: News_Entry, pr
 			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": a line \"<key>: <value>\" of the head is expected, or an empty line before the text"))
 			continue
 		}
-		key := line[:colon]
+		key   := line[:colon]
 		value := rt.str_trim_prefix(line[colon + 1:], " ")
 		known := key == NEWS_FILM_KEY
+
 		for name in keys {
 			if name == key {
 				known = true
 			}
 		}
+
 		if !known {
 			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the key ", quote_text(key), " is not known; the keys are title, date, release, picture, kind, guide, and film, which an entry can leave out"))
 			continue
@@ -230,7 +238,7 @@ news_parse :: proc(file_name: string, content: string) -> (entry: News_Entry, pr
 			}
 		case "kind":
 			kind, kind_ok := news_kind_parse(value)
-			entry.kind = kind
+			entry.kind     = kind
 			if !kind_ok {
 				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the kind ", quote_text(value), " is not known; the kinds are Shown, Measured, Decided, Fixed"))
 			}
@@ -246,11 +254,13 @@ news_parse :: proc(file_name: string, content: string) -> (entry: News_Entry, pr
 			}
 		}
 	}
+
 	for key in keys {
 		if !rt.map_str_has(&seen, key) {
 			rt.arr_push(&found, foundation.join(place, ": the head has no line \"", key, ": <value>\""))
 		}
 	}
+
 	if film_line, has_film_line := rt.map_str_get(&seen, NEWS_FILM_KEY); has_film_line && news_entry_has_film(entry) && entry.picture == NEWS_NONE {
 		rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(film_line), ": an entry with a film has a picture: the page shows it before the film plays, and the feed and a browser that cannot play the film show only it"))
 	}
@@ -267,6 +277,7 @@ news_parse :: proc(file_name: string, content: string) -> (entry: News_Entry, pr
 	if len(entry.text) > NEWS_TEXT_LIMIT {
 		rt.arr_push(&found, foundation.join(place, ": the text has ", rt.fmt_int(len(entry.text)), " bytes; it can have at most ", rt.fmt_int(NEWS_TEXT_LIMIT), ": a longer report belongs in the guide that the entry names"))
 	}
+
 	for line, offset in text_lines {
 		number := index + 2 + offset
 		switch {
@@ -278,6 +289,7 @@ news_parse :: proc(file_name: string, content: string) -> (entry: News_Entry, pr
 			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": a line of HTML; the site renders the Markdown of docs/SITE.md only"))
 		}
 	}
+
 	return entry, rt.arr_slice(&found)
 }
 
@@ -301,6 +313,7 @@ news_read :: proc(folder: string, problems: ^collections.Array(string)) -> []New
 		rt.arr_push(problems, foundation.join(folder, ": cannot list the folder"))
 		return nil
 	}
+
 	for file in files {
 		if file.name == NEWS_FOLDER_GUIDE {
 			continue
@@ -317,6 +330,7 @@ news_read :: proc(folder: string, problems: ^collections.Array(string)) -> []New
 		rt.arr_push_slice(problems, entry_problems)
 		rt.arr_push(&entries, entry)
 	}
+
 	result := rt.arr_slice(&entries)
 	if len(result) > 1 {
 		sort.in_place_merge_sort(result, news_entry_newer)
@@ -327,10 +341,13 @@ news_read :: proc(folder: string, problems: ^collections.Array(string)) -> []New
 // news_files_problems checks what an entry names outside itself.
 news_files_problems :: proc(entries: []News_Entry, changelog: Changelog, problems: ^collections.Array(string)) {
 	releases := rt.map_str_make(bool)
+
 	for changelog_release in changelog.releases {
 		rt.map_str_set(&releases, release_number_text(changelog_release.number), true)
 	}
+
 	titles := rt.map_str_make(string)
+
 	for entry in entries {
 		place := foundation.join(NEWS_FOLDER, "/", entry.file_name)
 		if entry.release != "" && entry.release != NEWS_NEXT_RELEASE && !rt.map_str_has(&releases, entry.release) {
@@ -338,7 +355,7 @@ news_files_problems :: proc(entries: []News_Entry, changelog: Changelog, problem
 		}
 		if entry.picture != "" && entry.picture != NEWS_NONE && news_picture_problem(entry.picture) == "" {
 			data, read_ok := rt.read_file(entry.picture)
-			_, _, is_png := foundation.png_size(data)
+			_, _, is_png  := foundation.png_size(data)
 			if !read_ok || !is_png {
 				rt.arr_push(problems, foundation.join(place, ": the picture ", entry.picture, " is not a PNG file of the repository"))
 			}

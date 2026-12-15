@@ -80,11 +80,13 @@ site_project_menu_rules :: proc() -> string {
 // site_section_is_bar_button tells whether a section is a button of the bar.
 site_section_is_bar_button :: proc(section: Site_Section) -> bool {
 	buttons := site_bar_buttons
+
 	for button in buttons {
 		if button == section {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -92,18 +94,20 @@ site_section_is_bar_button :: proc(section: Site_Section) -> bool {
 // of the bar.
 site_section_in_project_menu :: proc(section: Site_Section) -> bool {
 	grouped := site_project_menu_sections
+
 	for member in grouped {
 		if member == section {
 			return true
 		}
 	}
+
 	return false
 }
 
 // site_bar_link writes the link of one section of the bar; the section
 // that holds the page is marked.
 site_bar_link :: proc(site: ^Site, b: ^strings.Builder, from_page: string, section, current_section: Site_Section) {
-	current: string = section == current_section ? " aria-current=\"page\"" : ""
+	current: string = section == current_section ?" aria-current=\"page\"": ""
 	rt.sb_write(b, "<a href=\"")
 	rt.sb_write(b, site_page_link(site, from_page, site_section_page(section)))
 	rt.sb_write(b, "\"")
@@ -126,7 +130,8 @@ site_bar_sections_html :: proc(site: ^Site, page: Site_Page) -> string {
 	b := rt.sb_make()
 	rt.sb_write(&b, "<nav class=\"bar-sections\" aria-label=\"Sections\">\n<ul>\n")
 	current_section := site_bar_section(page.section)
-	buttons := site_bar_buttons
+	buttons         := site_bar_buttons
+
 	for section in buttons {
 		if !site_page_exists(site, site_section_page(section)) {
 			continue
@@ -135,15 +140,19 @@ site_bar_sections_html :: proc(site: ^Site, page: Site_Page) -> string {
 		site_bar_link(site, &b, page.path, section, current_section)
 		rt.sb_write(&b, "</li>\n")
 	}
-	grouped := site_project_menu_sections
+
+	grouped     := site_project_menu_sections
 	group_count := 0
+
 	for section in grouped {
-		group_count += site_page_exists(site, site_section_page(section)) ? 1 : 0
+		group_count += site_page_exists(site, site_section_page(section)) ?1: 0
 	}
+
 	if group_count > 0 {
 		rt.sb_write(&b, "<li>")
-		rt.sb_write(&b, site_section_in_project_menu(current_section) ? SITE_PROJECT_MENU_OPEN_CURRENT : SITE_PROJECT_MENU_OPEN)
+		rt.sb_write(&b, site_section_in_project_menu(current_section) ?SITE_PROJECT_MENU_OPEN_CURRENT: SITE_PROJECT_MENU_OPEN)
 		rt.sb_write(&b, "\n<summary class=\"project-menu-button\">" + SITE_PROJECT_MENU_NAME + "</summary>\n<div class=\"project-menu-panel\">\n")
+
 		for section in grouped {
 			if !site_page_exists(site, site_section_page(section)) {
 				continue
@@ -151,6 +160,7 @@ site_bar_sections_html :: proc(site: ^Site, page: Site_Page) -> string {
 			site_bar_link(site, &b, page.path, section, current_section)
 			rt.sb_write(&b, "\n")
 		}
+
 		rt.sb_write(&b, "</div>\n</details></li>\n")
 	}
 	rt.sb_write(&b, "</ul>\n</nav>\n")

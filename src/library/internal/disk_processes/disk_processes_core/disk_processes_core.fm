@@ -136,12 +136,12 @@ Action_Kind :: enum u8 {
 }
 
 Action :: struct {
-	kind:         Action_Kind,
-	name:         string,
-	offset:       u64,
-	size:         u64,
-	data:         []u8,
-	event:        rd.Disk_Load_Event,
+	kind:   Action_Kind,
+	name:   string,
+	offset: u64,
+	size:   u64,
+	data:   []u8,
+	event:  rd.Disk_Load_Event,
 	// The shell gives back the lent memory before it sends the event: the
 	// core revokes the loan when it takes the event.
 	release_lent: bool,
@@ -151,7 +151,7 @@ Action :: struct {
 Environment :: struct {
 	// The boot image holds a module with this hash: a module of the boot
 	// image wins over a file of the store.
-	image_holds:  proc "contextless" (hash: blake3.Hash) -> bool,
+	image_holds: proc "contextless" (hash: blake3.Hash) -> bool,
 	// Calls want_import for each import of a module file. A file that is
 	// not a valid module notes nothing: the loader of the core refuses it
 	// with its own load error.
@@ -160,48 +160,48 @@ Environment :: struct {
 
 // The counts of the loads, for the export status.
 Counters :: struct {
-	loads:             u64,
-	starts_requested:  u64,
-	refusals:          u64,
-	commands_refused:  u64,
+	loads: u64,
+	starts_requested: u64,
+	refusals:         u64,
+	commands_refused: u64,
 }
 
 Machine :: struct {
-	stage:             Stage,
-	kind:              rd.Load_Kind, // What the load reads, from its request.
-	environment:       Environment,
-	request:           rd.Load_Request,
+	stage:       Stage,
+	kind:        rd.Load_Kind, // What the load reads, from its request.
+	environment: Environment,
+	request:     rd.Load_Request,
 	module_byte_count: u64,
-	read:              disk_process.Read, // The file that is read: the module, or the entry of the scan.
-	lent:              []u8, // The lent memory of that file, mapped by the shell.
-	scan:              disk_process.Import_Scan,
-	reading:           int, // The entry that the scan reads; -1: none.
-	after:             [LIST_NAME_SIZE]u8, // The name of the last entry that the list gave: the next page starts after it.
-	after_length:      int,
-	pages:             int,
-	kept_count:            int,
-	kept_hashes:           [rd.LOAD_IMPORT_CAPACITY]blake3.Hash,
-	walk_importer:         int, // The importer and the level of the imports that imports_walk notes now.
-	walk_level:            int,
-	import_graph:          rich_toolkit.Import_Graph,
-	walk_deps:             [rich_toolkit.MAX_IMPORTS_PER_MODULE][32]u8,
-	walk_dep_count:        int,
+	read:         disk_process.Read, // The file that is read: the module, or the entry of the scan.
+	lent:         []u8, // The lent memory of that file, mapped by the shell.
+	scan:         disk_process.Import_Scan,
+	reading:      int, // The entry that the scan reads; -1: none.
+	after:        [LIST_NAME_SIZE]u8, // The name of the last entry that the list gave: the next page starts after it.
+	after_length: int,
+	pages:        int,
+	kept_count:   int,
+	kept_hashes:  [rd.LOAD_IMPORT_CAPACITY]blake3.Hash,
+	walk_importer:  int, // The importer and the level of the imports that imports_walk notes now.
+	walk_level:     int,
+	import_graph:   rich_toolkit.Import_Graph,
+	walk_deps:      [rich_toolkit.MAX_IMPORTS_PER_MODULE][32]u8,
+	walk_dep_count: int,
 	import_graph_overflow: bool,
 	resolved_order:        [rich_toolkit.MAX_OUTSIDE_MODULES]int,
 	resolved_count:        int,
 	cache_frame_count:     u64,
-	cache_next_frame:  u64,
-	cache_frame0_len:  u64,
-	store_offset:      u64,
-	report:            rd.Event_Report,
-	counters:          Counters,
+	cache_next_frame:      u64,
+	cache_frame0_len:      u64,
+	store_offset: u64,
+	report:       rd.Event_Report,
+	counters:     Counters,
 }
 
 // machine_init makes an idle machine with its environment.
 machine_init :: proc "contextless" (machine: ^Machine, environment: Environment) {
 	machine^ = {}
 	machine.environment = environment
-	machine.reading = -1
+	machine.reading     = -1
 }
 
 // nickname gives the nickname of the load.
@@ -215,12 +215,14 @@ nickname :: proc "contextless" (machine: ^Machine) -> string {
 want_import :: proc "contextless" (machine: ^Machine, hash: blake3.Hash) {
 	want_hash(machine, hash)
 	effective := hash
+
 	for item in machine.request.replacements[:machine.request.replacement_count] {
 		if item.from == hash {
 			want_hash(machine, item.to)
 			effective = item.to
 		}
 	}
+
 	if !machine.environment.image_holds(effective) {
 		walk_dep_record(machine, effective)
 	}
@@ -228,11 +230,12 @@ want_import :: proc "contextless" (machine: ^Machine, hash: blake3.Hash) {
 
 @(private = "file")
 walk_dep_record :: proc "contextless" (machine: ^Machine, hash: blake3.Hash) {
-	for idx in 0 ..< machine.walk_dep_count {
+	for idx in 0..<machine.walk_dep_count {
 		if machine.walk_deps[idx] == hash {
 			return
 		}
 	}
+
 	if machine.walk_dep_count >= rich_toolkit.MAX_IMPORTS_PER_MODULE {
 		machine.import_graph_overflow = true
 		return
@@ -259,13 +262,14 @@ replaced :: proc "contextless" (machine: ^Machine, hash: blake3.Hash) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
 @(private = "file")
 walk :: proc "contextless" (machine: ^Machine, file: []u8, importer: int, level: int, node_hash: blake3.Hash) {
-	machine.walk_importer = importer
-	machine.walk_level = level
+	machine.walk_importer  = importer
+	machine.walk_level     = level
 	machine.walk_dep_count = 0
 	machine.environment.imports_walk(file, machine)
 	if !machine.import_graph_overflow {
@@ -285,7 +289,7 @@ send :: proc "contextless" (machine: ^Machine, event: rd.Disk_Load_Event, releas
 
 @(private = "file")
 name_put :: proc "contextless" (field: ^[rd.LOAD_FILE_NAME_CAPACITY]u8, length: ^u32, name: string) {
-	field^ = {}
+	field^  = {}
 	length^ = u32(copy(field[:], name))
 }
 
@@ -303,7 +307,7 @@ refuse :: proc "contextless" (machine: ^Machine, refusal: rd.Disk_Load_Refusal) 
 // order, or with a handle that does not hold.
 command_refused :: proc "contextless" (machine: ^Machine) -> Action {
 	machine.report = {}
-	machine.stage = .Ended
+	machine.stage  = .Ended
 	machine.counters.commands_refused += 1
 	return send(machine, .Command_Refused, true)
 }
@@ -323,13 +327,13 @@ load_begin :: proc "contextless" (machine: ^Machine, request: ^rd.Load_Request) 
 		return command_refused(machine)
 	}
 	environment := machine.environment
-	counters := machine.counters
-	machine^ = {}
+	counters    := machine.counters
+	machine^     = {}
 	machine.environment = environment
-	machine.counters = counters
-	machine.reading = -1
-	machine.request = request^
-	kind, _, _, ok := rd.load_request_check(&machine.request)
+	machine.counters    = counters
+	machine.reading     = -1
+	machine.request     = request^
+	kind, _, _, ok     := rd.load_request_check(&machine.request)
 	if !ok {
 		return command_refused(machine)
 	}
@@ -359,7 +363,7 @@ store_memory_given :: proc "contextless" (machine: ^Machine, bytes: []u8) -> Act
 	}
 	machine.lent = bytes[:machine.request.store_byte_count]
 	machine.module_byte_count = machine.request.store_byte_count
-	machine.store_offset = 0
+	machine.store_offset      = 0
 	machine.stage = .Store_Set_Size
 	return {kind = .Ask_Store_Set_Size, name = nickname(machine), size = machine.request.store_byte_count}
 }
@@ -435,9 +439,9 @@ cache_frame_answered :: proc "contextless" (machine: ^Machine, answer: ^Cache_Fr
 		}
 		machine.module_byte_count = answer.object_size
 		machine.cache_frame_count = frame_count
-		machine.cache_frame0_len = u64(len(answer.payload))
-		machine.cache_next_frame = 0
-		machine.report.place = u32(rd.File_Place.Module)
+		machine.cache_frame0_len  = u64(len(answer.payload))
+		machine.cache_next_frame  = 0
+		machine.report.place      = u32(rd.File_Place.Module)
 		machine.report.byte_count = answer.object_size
 		machine.stage = .Cache_Memory
 		return send(machine, .Memory_Wanted)
@@ -466,7 +470,7 @@ cache_frame_answered :: proc "contextless" (machine: ^Machine, answer: ^Cache_Fr
 // cancel takes the command Cancel: the load ends with no event.
 cancel :: proc "contextless" (machine: ^Machine) {
 	machine.stage = .Idle
-	machine.lent = nil
+	machine.lent  = nil
 }
 
 // memory_lent takes the command Memory_Lent with the lent memory, mapped:
@@ -561,8 +565,8 @@ storage_answered :: proc "contextless" (machine: ^Machine, answer: ^Storage_Answ
 		}
 		return refuse(machine, .No_Object)
 	case .Failed:
-		machine.report.read_error = answer.error
-		machine.report.damaged = answer.damaged ? 1 : 0
+		machine.report.read_error   = answer.error
+		machine.report.damaged      = answer.damaged ?1: 0
 		machine.report.failed_value = answer.value
 		return refuse(machine, .Read_Refused)
 	}
@@ -585,7 +589,7 @@ storage_answered :: proc "contextless" (machine: ^Machine, answer: ^Storage_Answ
 @(private = "file")
 store_write_next :: proc "contextless" (machine: ^Machine) -> Action {
 	remaining := machine.module_byte_count - machine.store_offset
-	chunk := min(u64(STORE_WRITE_CHUNK_BYTES), remaining)
+	chunk     := min(u64(STORE_WRITE_CHUNK_BYTES), remaining)
 	return {
 		kind   = .Ask_Store_Write_Range,
 		name   = nickname(machine),
@@ -607,7 +611,7 @@ module_size_answer :: proc "contextless" (machine: ^Machine, size: u64) -> Actio
 	}
 	machine.read = read
 	machine.module_byte_count = size
-	machine.report.place = u32(rd.File_Place.Module)
+	machine.report.place      = u32(rd.File_Place.Module)
 	machine.report.byte_count = size
 	machine.stage = .Module_Memory
 	return send(machine, .Memory_Wanted)
@@ -620,7 +624,7 @@ candidate_size_answer :: proc "contextless" (machine: ^Machine, size: u64) -> Ac
 		disk_process.scan_skip(&machine.scan, machine.reading)
 		return read_next(machine)
 	}
-	machine.read = read
+	machine.read         = read
 	machine.report.place = u32(rd.File_Place.Candidate)
 	machine.report.byte_count = size
 	name_put(&machine.report.file_name, &machine.report.file_name_length, disk_process.scan_entry_name(&machine.scan, machine.reading))
@@ -633,14 +637,14 @@ candidate_size_answer :: proc "contextless" (machine: ^Machine, size: u64) -> Ac
 @(private = "file")
 bytes_answer :: proc "contextless" (machine: ^Machine, text: []u8) -> Action {
 	candidate := machine.stage == .Candidate_Bytes
-	count := u64(len(text))
-	step := disk_process.read_step(&machine.read, count)
+	count     := u64(len(text))
+	step      := disk_process.read_step(&machine.read, count)
 	switch step {
 	case .More, .Complete:
 		copy(machine.lent[machine.read.received - count:][:count], text)
 	case .No_Progress:
 		machine.report.received_bytes = machine.read.received
-		machine.report.byte_count = machine.read.size
+		machine.report.byte_count     = machine.read.size
 		if candidate {
 			name_put(&machine.report.file_name, &machine.report.file_name_length, disk_process.scan_entry_name(&machine.scan, machine.reading))
 			return refuse(machine, .Import_No_Byte_At)
@@ -648,7 +652,7 @@ bytes_answer :: proc "contextless" (machine: ^Machine, text: []u8) -> Action {
 		return refuse(machine, .No_Byte_At)
 	case .Too_Many:
 		machine.report.received_bytes = count
-		machine.report.left_bytes = machine.read.size - machine.read.received
+		machine.report.left_bytes     = machine.read.size - machine.read.received
 		if candidate {
 			name_put(&machine.report.file_name, &machine.report.file_name_length, disk_process.scan_entry_name(&machine.scan, machine.reading))
 			return refuse(machine, .Import_Too_Many_Bytes)
@@ -656,7 +660,7 @@ bytes_answer :: proc "contextless" (machine: ^Machine, text: []u8) -> Action {
 		return refuse(machine, .Too_Many_Bytes)
 	}
 	if step == .More {
-		name := candidate ? disk_process.scan_entry_name(&machine.scan, machine.reading) : nickname(machine)
+		name := candidate ?disk_process.scan_entry_name(&machine.scan, machine.reading): nickname(machine)
 		return {kind = .Ask_Read, name = name, offset = machine.read.received}
 	}
 	if !candidate {
@@ -674,9 +678,9 @@ bytes_answer :: proc "contextless" (machine: ^Machine, text: []u8) -> Action {
 
 @(private = "file")
 candidate_complete :: proc "contextless" (machine: ^Machine) -> Action {
-	hash := blake3.hash(machine.lent)
-	entry_name := disk_process.scan_entry_name(&machine.scan, machine.reading)
-	wanted := disk_process.scan_read_done(&machine.scan, machine.reading, hash)
+	hash         := blake3.hash(machine.lent)
+	entry_name   := disk_process.scan_entry_name(&machine.scan, machine.reading)
+	wanted       := disk_process.scan_read_done(&machine.scan, machine.reading, hash)
 	machine.stage = .Candidate_Reported
 	if wanted < 0 || machine.kept_count >= rd.LOAD_IMPORT_CAPACITY {
 		return send(machine, .Candidate_Dropped, true)
@@ -719,6 +723,7 @@ list_answer :: proc "contextless" (machine: ^Machine, answer: ^Storage_Answer) -
 		return read_next(machine)
 	}
 	names_length := i64(min(len(answer.names), LIST_NAME_BYTES))
+
 	for item in answer.rows[:count] {
 		if item.name_offset < 0 || item.name_count <= 0 || item.name_count > LIST_NAME_SIZE || item.name_offset > names_length - item.name_count {
 			return refuse(machine, .Import_Entry_Name_Outside)
@@ -735,6 +740,7 @@ list_answer :: proc "contextless" (machine: ^Machine, answer: ^Storage_Answer) -
 			disk_process.scan_entry_add(&machine.scan, entry_name, item.size)
 		}
 	}
+
 	machine.pages += 1
 	if machine.scan.entries_left_out || machine.pages >= LIST_PAGE_LIMIT {
 		machine.scan.entries_left_out = true
@@ -747,15 +753,15 @@ list_answer :: proc "contextless" (machine: ^Machine, answer: ^Storage_Answer) -
 @(private = "file")
 read_next :: proc "contextless" (machine: ^Machine) -> Action {
 	machine.report = {}
-	index := disk_process.scan_next(&machine.scan)
+	index         := disk_process.scan_next(&machine.scan)
 	if index < 0 {
 		machine.reading = -1
-		missing := disk_process.scan_missing(&machine.scan)
+		missing        := disk_process.scan_missing(&machine.scan)
 		if missing >= 0 {
 			item := &machine.scan.wanted[missing]
-			machine.report.hash = item.hash
+			machine.report.hash       = item.hash
 			machine.report.scan_reads = u64(machine.scan.reads)
-			machine.report.entries_left_out = machine.scan.entries_left_out ? 1 : 0
+			machine.report.entries_left_out = machine.scan.entries_left_out ?1: 0
 			if item.importer >= 0 {
 				name_put(&machine.report.importer_name, &machine.report.importer_name_length, disk_process.scan_entry_name(&machine.scan, item.importer))
 			}
@@ -764,7 +770,7 @@ read_next :: proc "contextless" (machine: ^Machine) -> Action {
 		return ready(machine)
 	}
 	machine.reading = index
-	machine.stage = .Candidate_Size
+	machine.stage   = .Candidate_Size
 	return {kind = .Ask_Size, name = disk_process.scan_entry_name(&machine.scan, index)}
 }
 
@@ -790,15 +796,15 @@ ready :: proc "contextless" (machine: ^Machine) -> Action {
 		}
 	}
 	machine.report = {}
-	start := &machine.report.start
-	start.principal = machine.request.principal
-	start.module_hash = machine.request.module_hash
+	start         := &machine.report.start
+	start.principal         = machine.request.principal
+	start.module_hash       = machine.request.module_hash
 	start.module_byte_count = machine.module_byte_count
-	start.nickname = machine.request.nickname
+	start.nickname        = machine.request.nickname
 	start.nickname_length = machine.request.nickname_length
-	start.import_count = u32(machine.kept_count)
-	start.import_hashes = machine.kept_hashes
-	machine.stage = .Ended
+	start.import_count    = u32(machine.kept_count)
+	start.import_hashes   = machine.kept_hashes
+	machine.stage         = .Ended
 	machine.counters.starts_requested += 1
 	return send(machine, .Ready, true)
 }

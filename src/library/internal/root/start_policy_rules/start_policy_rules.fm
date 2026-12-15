@@ -11,18 +11,18 @@
 
 // What the root service waits for of the start policy.
 Stage :: enum u8 {
-	None,      // No start policy started yet.
-	Running,   // A start policy runs, and the machine is not usable yet: its stop or the hang bound starts the rescue.
-	Stopping,  // The processes of a failed start policy stop: the rescue starts when each one is gone, or at the hang bound.
-	Usable,    // The start policy that runs sent Machine_Usable.
+	None, // No start policy started yet.
+	Running, // A start policy runs, and the machine is not usable yet: its stop or the hang bound starts the rescue.
+	Stopping, // The processes of a failed start policy stop: the rescue starts when each one is gone, or at the hang bound.
+	Usable, // The start policy that runs sent Machine_Usable.
 	No_Policy, // The rescue start policy failed too: no start policy runs, and the root service starts nothing more by itself.
 }
 
 // Who asked for the process of a name that runs, as the root service reads
 // it for a Start of a start policy.
 Name_Runs :: enum u8 {
-	Not_Running,         // No process of the name runs.
-	Asked_By_Another,    // A process of the name runs, and another asker asked for it: a console of the menu, or a start policy that stopped.
+	Not_Running, // No process of the name runs.
+	Asked_By_Another, // A process of the name runs, and another asker asked for it: a console of the menu, or a start policy that stopped.
 	Asked_By_The_Sender, // The start policy that sends the Start asked for a process of the name, and it runs.
 }
 
@@ -41,22 +41,22 @@ name_runs_take :: proc "contextless" (runs: Name_Runs, entry: Name_Entry) -> Nam
 	if !entry.same_name || !entry.running {
 		return runs
 	}
-	taken: Name_Runs = entry.asked_by_sender ? .Asked_By_The_Sender : .Asked_By_Another
+	taken: Name_Runs = entry.asked_by_sender ? .Asked_By_The_Sender: .Asked_By_Another
 	return max(runs, taken)
 }
 
 // The facts of a Start from a holder of the grant Start_Policy, as the
 // root service reads them before it starts anything.
 Start_Facts :: struct {
-	sender_runs:               bool, // The sender is the start policy that the root service waits for.
-	name_runs:                 Name_Runs,
-	name_is_a_part:            bool, // The root service starts the name by a procedure of its own, which keeps one process of it.
+	sender_runs:    bool, // The sender is the start policy that the root service waits for.
+	name_runs:      Name_Runs,
+	name_is_a_part: bool, // The root service starts the name by a procedure of its own, which keeps one process of it.
 	name_is_a_start_policy:    bool, // The start grant set of the name holds Start_Policy: only the root service starts it.
 	name_is_of_a_test_machine: bool, // shortage or operation_fuzzing, which take the machine.
-	name_in_image:             bool, // The boot image holds a module of the name.
-	processes_read:            bool, // The header of the module of the name passed its border.
-	processes:                 module.Module_Processes, // The processes byte of that header.
-	once:                      Once_State, // The processes of the file of that module (once_state_take).
+	name_in_image:  bool, // The boot image holds a module of the name.
+	processes_read: bool, // The header of the module of the name passed its border.
+	processes:      module.Module_Processes, // The processes byte of that header.
+	once: Once_State, // The processes of the file of that module (once_state_take).
 }
 
 // start_refusal decides a Start of a start policy by its facts, in the
@@ -97,17 +97,17 @@ start_refusal :: proc "contextless" (facts: Start_Facts) -> (outcome: call_outco
 // One process of the table of the root service, as the rule of a module
 // that runs once on the machine reads it.
 Once_Entry :: struct {
-	same_file:                  bool, // The hash of its file is the hash of the file of the start.
-	running:                    bool, // It has a place and its state is not Stopped: held by the debugger at its first instruction too.
-	held_for_replay:            bool, // A replay: it holds no grant and no resource, and sends nothing.
+	same_file:       bool, // The hash of its file is the hash of the file of the start.
+	running:         bool, // It has a place and its state is not Stopped: held by the debugger at its first instruction too.
+	held_for_replay: bool, // A replay: it holds no grant and no resource, and sends nothing.
 	stop_asked_by_root_service: bool, // The root service asked its stop: it ends soon.
 }
 
 // The processes of one file of a module that runs once, as a start reads them.
 Once_State :: enum u8 {
 	None_Runs, // No process of the file runs, or only replays.
-	Stops,     // A process of the file runs and the root service asked its stop: a start can come after it.
-	Runs,      // A process of the file runs: it holds the resource of the module.
+	Stops, // A process of the file runs and the root service asked its stop: a start can come after it.
+	Runs, // A process of the file runs: it holds the resource of the module.
 }
 
 // once_state_take adds one entry of the table of the processes to the
@@ -118,7 +118,7 @@ once_state_take :: proc "contextless" (state: Once_State, entry: Once_Entry) -> 
 	if !entry.same_file || !entry.running || entry.held_for_replay {
 		return state
 	}
-	taken: Once_State = entry.stop_asked_by_root_service ? .Stops : .Runs
+	taken: Once_State = entry.stop_asked_by_root_service ? .Stops: .Runs
 	return max(state, taken)
 }
 
@@ -126,9 +126,11 @@ once_state_take :: proc "contextless" (state: Once_State, entry: Once_Entry) -> 
 // folds it over its table.
 once_state_of :: proc "contextless" (entries: []Once_Entry) -> Once_State {
 	state := Once_State.None_Runs
+
 	for entry in entries {
 		state = once_state_take(state, entry)
 	}
+
 	return state
 }
 
@@ -238,12 +240,14 @@ restart_check :: proc "contextless" (counts: ^Name_Counts, from_disk: bool, name
 	if !from_disk {
 		return .Succeeded, {}, nil
 	}
+
 	for &item in counts {
 		if item.starts > 0 && string(item.name[:item.name_length]) == name {
 			place = &item
 			break
 		}
 	}
+
 	if place == nil {
 		for &item in counts {
 			if item.starts == 0 {
@@ -252,8 +256,8 @@ restart_check :: proc "contextless" (counts: ^Name_Counts, from_disk: bool, name
 			}
 		}
 	}
-	earlier: u64 = place != nil ? place.starts : 0
-	outcome = restart_refusal(true, earlier, place == nil)
+	earlier: u64 = place != nil ?place.starts: 0
+	outcome      = restart_refusal(true, earlier, place == nil)
 	if outcome != .Succeeded {
 		return outcome, restart_record(earlier, place == nil), nil
 	}
@@ -320,8 +324,8 @@ Choice_Refusal :: enum u8 {
 
 // The facts of a choice, as the root service reads them.
 Choice_Facts :: struct {
-	caller_is_principal_0:          bool,
-	machine_key_record:             bool, // The table of principal 0 has a key, or waits for one.
+	caller_is_principal_0: bool,
+	machine_key_record:    bool, // The table of principal 0 has a key, or waits for one.
 	machine_key_without_passphrase: bool, // That record opens with no passphrase: sealed by the TPM alone.
 }
 
@@ -386,8 +390,8 @@ usable_decision :: proc "contextless" (sender_runs: bool, stage: Stage) -> (outc
 // What the root service does at the stop of the start policy that it
 // waits for.
 Stop_Action :: enum u8 {
-	Nothing,   // The root service asked for the stop, or no policy is waited for.
-	Rescue,    // Stop each process that the policy asked for, then start the rescue start policy.
+	Nothing, // The root service asked for the stop, or no policy is waited for.
+	Rescue, // Stop each process that the policy asked for, then start the rescue start policy.
 	No_Policy, // The rescue itself stopped: the machine runs with no start policy.
 }
 
@@ -401,7 +405,7 @@ stop_action :: proc "contextless" (stage: Stage, rescue_runs: bool) -> Stop_Acti
 	case .None, .Stopping, .No_Policy:
 		return .Nothing
 	case .Running, .Usable:
-		return rescue_runs ? .No_Policy : .Rescue
+		return rescue_runs ? .No_Policy: .Rescue
 	}
 	return .Nothing
 }
@@ -444,14 +448,16 @@ kept_pages_of_start_list :: proc "contextless" (
 	largest_pages: u64,
 ) -> u64 {
 	add :: proc "contextless" (kept: ^u64, pages: u64) {
-		kept^ = kept^ > max(u64) - pages ? max(u64) : kept^ + pages
+		kept^ = kept^ > max(u64) - pages ?max(u64): kept^ + pages
 	}
+
 	in_names :: proc "contextless" (target: string, names: []string) -> bool {
 		for item in names {
 			if item == target {
 				return true
 			}
 		}
+
 		return false
 	}
 	kept: u64 = 0
@@ -459,6 +465,7 @@ kept_pages_of_start_list :: proc "contextless" (
 		add(&kept, policy_pages)
 	}
 	renderer: u64 = 0
+
 	for part in system_parts {
 		if part.name == "root" || part.name == policy_name || in_names(part.name, rows) {
 			continue
@@ -469,6 +476,7 @@ kept_pages_of_start_list :: proc "contextless" (
 		}
 		add(&kept, part.pages)
 	}
+
 	add(&kept, renderer)
 	add(&kept, disk_budget_pages)
 	return max(kept, largest_pages)

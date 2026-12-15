@@ -40,17 +40,17 @@ MERGE_SOURCE_MOST :: output.WIRING_LIST_ROW_LIMIT - 1
 
 // Closed set of short-form operations.
 Short_Form_Kind :: enum u8 {
-	None             = 0,
-	Audit            = 1,
-	Audited          = 2,
-	Keep             = 3,
-	Merge            = 4,
+	None    = 0,
+	Audit   = 1,
+	Audited = 2,
+	Keep    = 3,
+	Merge   = 4,
 	Collector_Verify = 5,
 }
 
 // Closed set of refusals returned by short-form expansion and validation.
 Short_Form_Refusal :: enum u8 {
-	None                   = 0,
+	None = 0,
 	Invalid_Target         = 1,
 	Damaged_Module         = 2,
 	Generic_Output_Refused = 3,
@@ -61,9 +61,9 @@ Short_Form_Refusal :: enum u8 {
 	Limit_Out_Of_Bounds    = 8,
 	Log_Not_Allowed        = 9,
 	Too_Few_Sources        = 10,
-	Too_Many_Rows          = 11,
-	Not_Audit_Space        = 12,
-	Space_Not_Found        = 13,
+	Too_Many_Rows   = 11,
+	Not_Audit_Space = 12,
+	Space_Not_Found = 13,
 }
 
 // One typed stream source passed to keep or merge.
@@ -72,7 +72,7 @@ Stream_Source_Ref :: struct {
 	stream:        string,
 	writer_stream: output.Writer_Stream,
 	writer_index:  u32,
-	file:          []u8, // Optional module file of owner for metadata and type checks.
+	file: []u8, // Optional module file of owner for metadata and type checks.
 	record_detail: u32, // Optional record description index in file.
 	has_condition: bool,
 	condition:     output.Condition_Terms,
@@ -80,20 +80,20 @@ Stream_Source_Ref :: struct {
 
 // One validated wiring row produced by a short-form expansion.
 Short_Form_Wiring_Row :: struct {
-	source_owner:      string,
-	source_stream:     string,
-	writer_stream:     output.Writer_Stream,
-	writer_index:      u32,
-	target_owner:      string,
-	target_input:      string,
-	reader_is_asker:   bool,
-	pace:              output.Wiring_Pace,
-	space_kind:        wide_grants.Collector_Space_Kind,
+	source_owner:    string,
+	source_stream:   string,
+	writer_stream:   output.Writer_Stream,
+	writer_index:    u32,
+	target_owner:    string,
+	target_input:    string,
+	reader_is_asker: bool,
+	pace:       output.Wiring_Pace,
+	space_kind: wide_grants.Collector_Space_Kind,
 	space_block_limit: u64,
-	forward:           bool,
-	paired_row:        u32, // A row of collector.forward: the row of its source, from 1 (output.Wiring.paired_row).
-	has_condition:     bool,
-	condition:         output.Condition_Terms,
+	forward:       bool,
+	paired_row:    u32, // A row of collector.forward: the row of its source, from 1 (output.Wiring.paired_row).
+	has_condition: bool,
+	condition:     output.Condition_Terms,
 }
 
 // Fixed-capacity wiring list produced by a short-form expansion.
@@ -126,10 +126,11 @@ short_form_name_valid :: proc "contextless" (name: string) -> bool {
 	if len(name) == 0 || len(name) > SHORT_FORM_NAME_LIMIT {
 		return false
 	}
-	for idx in 0 ..< len(name) {
-		ch := name[idx]
+
+	for idx in 0..<len(name) {
+		ch     := name[idx]
 		letter := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
-		digit := ch >= '0' && ch <= '9'
+		digit  := ch >= '0' && ch <= '9'
 		if idx == 0 {
 			if !letter {
 				return false
@@ -138,6 +139,7 @@ short_form_name_valid :: proc "contextless" (name: string) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -238,7 +240,7 @@ short_form_audit :: proc "contextless" (
 	}
 	// Check raw table count before capping so an oversized table is refused.
 	raw_rows := module.count(target_file, .Record_Outputs)
-	declared_count: u32 = raw_rows > 1 ? raw_rows - 1 : 0
+	declared_count: u32 = raw_rows > 1 ?raw_rows - 1: 0
 	if declared_count > module.RECORD_STREAM_INDEX_MOST {
 		return {}, .Damaged_Module
 	}
@@ -248,7 +250,8 @@ short_form_audit :: proc "contextless" (
 
 	built: Short_Form_Wiring_List
 	built.form = .Audit
-	for row_index in u32(1) ..= declared_count {
+
+	for row_index in u32(1)..=declared_count {
 		out_rec, pairing, _, ok := module.record_output(target_file, row_index)
 		if !ok {
 			return {}, .Damaged_Module
@@ -261,14 +264,14 @@ short_form_audit :: proc "contextless" (
 			return {}, .Damaged_Module
 		}
 		built.rows[built.row_count] = {
-			source_owner      = target_name,
-			source_stream     = out_name,
-			writer_stream     = .Record_Output,
-			writer_index      = row_index,
-			target_owner      = COLLECTOR_MODULE_NAME,
-			target_input      = COLLECTOR_SOURCES_INPUT,
-			pace              = .Always_Holds_Writer,
-			space_kind        = .Audit,
+			source_owner  = target_name,
+			source_stream = out_name,
+			writer_stream = .Record_Output,
+			writer_index  = row_index,
+			target_owner  = COLLECTOR_MODULE_NAME,
+			target_input  = COLLECTOR_SOURCES_INPUT,
+			pace       = .Always_Holds_Writer,
+			space_kind = .Audit,
 			space_block_limit = u64(block_limit),
 		}
 		built.row_count += 1
@@ -276,14 +279,14 @@ short_form_audit :: proc "contextless" (
 
 	// Always include the process record output `log`.
 	built.rows[built.row_count] = {
-		source_owner      = target_name,
-		source_stream     = LOG_STREAM_NAME,
-		writer_stream     = .Log,
-		writer_index      = 0,
-		target_owner      = COLLECTOR_MODULE_NAME,
-		target_input      = COLLECTOR_SOURCES_INPUT,
-		pace              = .Always_Holds_Writer,
-		space_kind        = .Audit,
+		source_owner  = target_name,
+		source_stream = LOG_STREAM_NAME,
+		writer_stream = .Log,
+		writer_index  = 0,
+		target_owner  = COLLECTOR_MODULE_NAME,
+		target_input  = COLLECTOR_SOURCES_INPUT,
+		pace       = .Always_Holds_Writer,
+		space_kind = .Audit,
 		space_block_limit = u64(block_limit),
 	}
 	built.row_count += 1
@@ -301,12 +304,12 @@ short_form_audited :: proc "contextless" (
 		return {}, .Invalid_Target
 	}
 	if !short_form_name_valid(row.source_owner) || !short_form_name_valid(row.source_stream) ||
-	   !short_form_name_valid(row.target_owner) || !short_form_name_valid(row.target_input) {
+	!short_form_name_valid(row.target_owner) || !short_form_name_valid(row.target_input) {
 		return {}, .Invalid_Target
 	}
 	if row.source_owner == row.target_owner ||
-	   row.source_owner == COLLECTOR_MODULE_NAME ||
-	   row.target_owner == COLLECTOR_MODULE_NAME {
+	row.source_owner == COLLECTOR_MODULE_NAME ||
+	row.target_owner == COLLECTOR_MODULE_NAME {
 		return {}, .Cyclic_Self_Wiring
 	}
 	if row.writer_stream == .Log || row.source_stream == LOG_STREAM_NAME {
@@ -320,21 +323,21 @@ short_form_audited :: proc "contextless" (
 	}
 
 	built: Short_Form_Wiring_List
-	built.form = .Audited
+	built.form      = .Audited
 	built.row_count = 2
 	built.rows[0] = {
-		source_owner      = row.source_owner,
-		source_stream     = row.source_stream,
-		writer_stream     = .Record_Output,
-		writer_index      = row.writer_index,
-		target_owner      = COLLECTOR_MODULE_NAME,
-		target_input      = COLLECTOR_SOURCES_INPUT,
-		pace              = .Always_Holds_Writer,
-		space_kind        = .Audit,
+		source_owner  = row.source_owner,
+		source_stream = row.source_stream,
+		writer_stream = .Record_Output,
+		writer_index  = row.writer_index,
+		target_owner  = COLLECTOR_MODULE_NAME,
+		target_input  = COLLECTOR_SOURCES_INPUT,
+		pace       = .Always_Holds_Writer,
+		space_kind = .Audit,
 		space_block_limit = u64(block_limit),
-		forward           = true,
-		has_condition     = row.has_condition,
-		condition         = row.condition,
+		forward       = true,
+		has_condition = row.has_condition,
+		condition     = row.condition,
 	}
 	built.rows[1] = {
 		source_owner  = COLLECTOR_MODULE_NAME,
@@ -343,10 +346,10 @@ short_form_audited :: proc "contextless" (
 		writer_index  = 1,
 		target_owner  = row.target_owner,
 		target_input  = row.target_input,
-		pace          = .Always_Holds_Writer,
-		space_kind    = .None,
-		forward       = false,
-		paired_row    = 1,
+		pace       = .Always_Holds_Writer,
+		space_kind = .None,
+		forward    = false,
+		paired_row = 1,
 	}
 	return built, .None
 }
@@ -377,17 +380,17 @@ short_form_keep :: proc "contextless" (
 	}
 
 	built: Short_Form_Wiring_List
-	built.form = .Keep
+	built.form      = .Keep
 	built.row_count = 1
 	built.rows[0] = {
-		source_owner      = source.owner,
-		source_stream     = source.stream,
-		writer_stream     = .Record_Output,
-		writer_index      = source.writer_index,
-		target_owner      = COLLECTOR_MODULE_NAME,
-		target_input      = COLLECTOR_SOURCES_INPUT,
-		pace              = .Never_Holds_Writer,
-		space_kind        = .Keep,
+		source_owner  = source.owner,
+		source_stream = source.stream,
+		writer_stream = .Record_Output,
+		writer_index  = source.writer_index,
+		target_owner  = COLLECTOR_MODULE_NAME,
+		target_input  = COLLECTOR_SOURCES_INPUT,
+		pace       = .Never_Holds_Writer,
+		space_kind = .Keep,
 		space_block_limit = u64(block_limit),
 		has_condition     = source.has_condition,
 		condition         = source.condition,
@@ -401,7 +404,7 @@ short_form_merge :: proc "contextless" (
 	a, b: Stream_Source_Ref,
 	wire_to_asker: bool = true,
 ) -> (list: Short_Form_Wiring_List, refusal: Short_Form_Refusal) {
-	pair := [2]Stream_Source_Ref{a, b}
+	pair := [2]Stream_Source_Ref {a, b}
 	return short_form_merge_many(pair[:], wire_to_asker)
 }
 
@@ -441,15 +444,17 @@ short_form_merge_many :: proc "contextless" (
 		rec_detail := validate_source_against_file(source) or file_refusal {
 			return {}, file_refusal
 		}
-		for earlier_idx in 0 ..< idx {
+
+		for earlier_idx in 0..<idx {
 			earlier := sources[earlier_idx]
 			if earlier.owner == source.owner && (earlier.stream == source.stream || earlier.writer_index == source.writer_index) {
 				return {}, .Duplicate_Source
 			}
 		}
+
 		if len(source.file) > 0 && rec_detail != 0 {
 			if len(first_file) == 0 {
-				first_file = source.file
+				first_file   = source.file
 				first_record = rec_detail
 			} else {
 				diff, _ := output.record_descriptions_compare(first_file, first_record, source.file, rec_detail)
@@ -466,7 +471,7 @@ short_form_merge_many :: proc "contextless" (
 			writer_index  = source.writer_index,
 			target_owner  = MERGE_MODULE_NAME,
 			target_input  = MERGE_SOURCES_INPUT,
-			pace          = .Writer_Chooses,
+			pace = .Writer_Chooses,
 			has_condition = source.has_condition,
 			condition     = source.condition,
 		}
@@ -480,7 +485,7 @@ short_form_merge_many :: proc "contextless" (
 			writer_stream   = .Record_Output,
 			writer_index    = 1,
 			reader_is_asker = true,
-			pace            = .Writer_Chooses,
+			pace = .Writer_Chooses,
 		}
 		built.row_count += 1
 	}
@@ -517,27 +522,33 @@ short_form_list_sum :: proc "contextless" (left, right: ^Short_Form_Wiring_List)
 		return {}, .Too_Many_Rows
 	}
 	built: Short_Form_Wiring_List
-	for i in 0 ..< left.row_count {
+
+	for i in 0..<left.row_count {
 		short_form_row_validate(left.rows[i]) or r {
 			return {}, r
 		}
-		for j in 0 ..< built.row_count {
+
+		for j in 0..<built.row_count {
 			if short_form_rows_same_edge(built.rows[j], left.rows[i]) {
 				return {}, .Duplicate_Source
 			}
 		}
+
 		built.rows[built.row_count] = left.rows[i]
 		built.row_count += 1
 	}
-	for i in 0 ..< right.row_count {
+
+	for i in 0..<right.row_count {
 		short_form_row_validate(right.rows[i]) or r {
 			return {}, r
 		}
-		for j in 0 ..< built.row_count {
+
+		for j in 0..<built.row_count {
 			if short_form_rows_same_edge(built.rows[j], right.rows[i]) {
 				return {}, .Duplicate_Source
 			}
 		}
+
 		built.rows[built.row_count] = right.rows[i]
 		// The pair of a row of the right list names a row of that list: it
 		// moves with the rows before it.
@@ -546,6 +557,7 @@ short_form_list_sum :: proc "contextless" (left, right: ^Short_Form_Wiring_List)
 		}
 		built.row_count += 1
 	}
+
 	return built, .None
 }
 
@@ -584,13 +596,15 @@ short_form_collector_verify :: proc "contextless" (
 	if len(known_spaces) > 0 {
 		found := false
 		matched: Collector_Space_Info
+
 		for space in known_spaces {
 			if space.source_owner == owner && space.stream_name == stream {
-				found = true
+				found   = true
 				matched = space
 				break
 			}
 		}
+
 		if !found {
 			return {}, .Space_Not_Found
 		}

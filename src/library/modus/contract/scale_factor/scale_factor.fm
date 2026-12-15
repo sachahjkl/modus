@@ -67,8 +67,8 @@ LARGEST_LOGICAL_WIDTH :: i64(reference_screen.WIDTH * EIGHTHS_OF_ONE) / i64(LARG
 // these constants, as a constant cannot call a procedure. A negative size
 // gives 0.
 window_surface_largest :: proc "contextless" (logical_width, logical_height, least_width, least_height: i32) -> (width, height: i64) {
-	width = max(screen_pixel_of_logical_pixel(logical_width, LARGEST), 0)
-	height = max(screen_pixel_of_logical_pixel(logical_height, LARGEST), 0)
+	width   = max(screen_pixel_of_logical_pixel(logical_width, LARGEST), 0)
+	height  = max(screen_pixel_of_logical_pixel(logical_height, LARGEST), 0)
 	fitted := least_width > 0 && least_height > 0 && i64(least_width) <= LARGEST_LOGICAL_WIDTH && i64(least_height) <= LARGEST_LOGICAL_HEIGHT
 	if fitted {
 		width, height = min(width, i64(reference_screen.WIDTH)), min(height, i64(reference_screen.HEIGHT))

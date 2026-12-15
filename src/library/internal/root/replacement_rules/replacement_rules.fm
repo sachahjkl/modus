@@ -13,8 +13,8 @@
 // The facts of a Replace, as the root service reads them before it changes
 // the replacement table.
 Replace_Facts :: struct {
-	granted:         bool, // The sender holds the start grant Replace.
-	by:              u64, // The entry of the boot image that replaces, from 1; 0 removes the record.
+	granted: bool, // The sender holds the start grant Replace.
+	by:      u64, // The entry of the boot image that replaces, from 1; 0 removes the record.
 	entry_count:     u64, // The entries of the boot image.
 	name_in_image:   bool, // A module of the boot image has the name.
 	replaces_itself: bool, // The entry by is the module of the name.
@@ -43,7 +43,7 @@ replace_refusal :: proc "contextless" (facts: Replace_Facts) -> (outcome: call_o
 		return .Succeeded, {}, false
 	}
 	outcome, refusal = root_ring.replace_refusal_record(reason, facts.by, facts.entry_count, facts.problem, 0)
-	by_signature = reason == .No_Signed_Row || reason == .Row_Not_Authentic || reason == .List_Not_Valid
+	by_signature     = reason == .No_Signed_Row || reason == .Row_Not_Authentic || reason == .List_Not_Valid
 	return outcome, refusal, by_signature
 }
 

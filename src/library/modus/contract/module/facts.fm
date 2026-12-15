@@ -22,8 +22,8 @@ op :: #import "modus:contract/operation"
 // the record "Bad_Block", the template "storage: the block {block} has a
 // wrong check {check}, expected {expected}" and the package name "storage".
 Fact :: struct {
-	key:             u64, // The fact key: the typeid of the record type, SipHash-2-4 of "<package>::<type>". Never 0.
-	record:          u32, // The index of the description of the record type in the table Records, from 1.
+	key:    u64, // The fact key: the typeid of the record type, SipHash-2-4 of "<package>::<type>". Never 0.
+	record: u32, // The index of the description of the record type in the table Records, from 1.
 	template_offset: u32, // The fact template, in the string table.
 	template_count:  u32, // Its bytes: 1 to FACT_TEMPLATE_BYTES_MOST.
 	package_offset:  u32, // The name of the package that declares the record type, in the string table.
@@ -126,6 +126,7 @@ fact_find :: proc "contextless" (file: []u8, key: u64) -> (index: u32, value: Fa
 		return 0, {}, {}, false
 	}
 	low, high := u32(1), count(file, .Facts)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		row := record(file, .Facts, middle, Fact) or {
@@ -141,6 +142,7 @@ fact_find :: proc "contextless" (file: []u8, key: u64) -> (index: u32, value: Fa
 			return middle, value, description, true
 		}
 	}
+
 	return 0, {}, {}, false
 }
 
@@ -155,21 +157,23 @@ record_is_fact :: proc "contextless" (file: []u8, record_index: u32) -> bool {
 	if record_index == 0 || record_index >= count(file, .Records) {
 		return false
 	}
-	for index in 1 ..< count(file, .Facts) {
+
+	for index in 1..<count(file, .Facts) {
 		row, row_read := record(file, .Facts, index, Fact)
 		if row_read && row.record == record_index {
 			return true
 		}
 	}
+
 	return false
 }
 
 // Why a fact template breaks the rules of its language
 // (src/md/features/log_facts.md, "The fact template").
 Fact_Template_Fault :: enum u8 {
-	None               = 0, // The template keeps each rule.
-	Too_Long           = 1, // It has more than FACT_TEMPLATE_BYTES_MOST bytes.
-	Not_Text           = 2, // It is not UTF-8 with no control character.
+	None     = 0, // The template keeps each rule.
+	Too_Long = 1, // It has more than FACT_TEMPLATE_BYTES_MOST bytes.
+	Not_Text = 2, // It is not UTF-8 with no control character.
 	Unclosed_Brace     = 3, // A "{" has no "}" after it.
 	Lone_Closing_Brace = 4, // A "}" is not "}}" and closes no "{".
 	Not_A_Field_Name   = 5, // The text in braces is not a name of a field: a letter or "_", then letters, digits and "_". A format, a width or an expression is not one.
@@ -192,7 +196,7 @@ fact_template_check :: proc "contextless" (template: string, names: []string) ->
 	if len(template) > FACT_TEMPLATE_BYTES_MOST {
 		return .Too_Long, FACT_TEMPLATE_BYTES_MOST
 	}
-	if at, found := text_encoding.invalid_sequence_find(transmute([]u8)template); found {
+	if at, found := text_encoding.invalid_sequence_find(transmute([]u8) template); found {
 		return .Not_Text, at
 	}
 	if len(names) > FACT_FIELD_CAPACITY {
@@ -200,6 +204,7 @@ fact_template_check :: proc "contextless" (template: string, names: []string) ->
 	}
 	named: [FACT_FIELD_CAPACITY]bool
 	at := 0
+
 	for at < len(template) {
 		switch template[at] {
 		case '}':
@@ -213,11 +218,13 @@ fact_template_check :: proc "contextless" (template: string, names: []string) ->
 				at += 2
 				continue
 			}
-			start := at + 1
+			start   := at + 1
 			closing := start
+
 			for closing < len(template) && template[closing] != '}' {
 				closing += 1
 			}
+
 			if closing == len(template) {
 				return .Unclosed_Brace, at
 			}
@@ -226,12 +233,14 @@ fact_template_check :: proc "contextless" (template: string, names: []string) ->
 				return .Not_A_Field_Name, start
 			}
 			found := -1
+
 			for candidate, index in names {
 				if candidate == name {
 					found = index
 					break
 				}
 			}
+
 			if found < 0 {
 				return .Unknown_Field, start
 			}
@@ -244,11 +253,13 @@ fact_template_check :: proc "contextless" (template: string, names: []string) ->
 			at += 1
 		}
 	}
-	for index in 0 ..< len(names) {
+
+	for index in 0..<len(names) {
 		if !named[index] {
 			return .Field_Not_Named, index
 		}
 	}
+
 	return .None, 0
 }
 
@@ -260,14 +271,16 @@ source_name_valid :: proc "contextless" (name: string) -> bool {
 	if len(name) == 0 {
 		return false
 	}
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		character := name[index]
-		letter := character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || character == '_'
-		digit := character >= '0' && character <= '9'
+		letter    := character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || character == '_'
+		digit     := character >= '0' && character <= '9'
 		if !letter && !(digit && index > 0) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -280,12 +293,14 @@ fact_template_valid :: proc "contextless" (file: []u8, value: Fact, description:
 		return .Too_Many_Fields
 	}
 	names: [FACT_FIELD_CAPACITY]string
-	for number in 0 ..< description.field_count {
+
+	for number in 0..<description.field_count {
 		item := field(file, description, number) or {
 			return .Unknown_Field
 		}
 		names[number] = string_at(file, item.name_offset, item.name_count)
 	}
+
 	fault, _ := fact_template_check(string_at(file, value.template_offset, value.template_count), names[:description.field_count])
 	return fault
 }
@@ -330,7 +345,7 @@ sentence_byte :: proc "contextless" (sentence: []u8, written: ^int, character: u
 
 @(private = "file")
 sentence_text :: proc "contextless" (sentence: []u8, written: ^int, text: string) {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		sentence_byte(sentence, written, text[index])
 	}
 }
@@ -339,15 +354,17 @@ sentence_text :: proc "contextless" (sentence: []u8, written: ^int, text: string
 sentence_unsigned :: proc "contextless" (sentence: []u8, written: ^int, value: u64) {
 	digits: [20]u8
 	count := 0
-	rest := value
+	rest  := value
+
 	for {
 		digits[count] = '0' + u8(rest % 10)
-		count += 1
-		rest /= 10
+		count        += 1
+		rest         /= 10
 		if rest == 0 {
 			break
 		}
 	}
+
 	for count > 0 {
 		count -= 1
 		sentence_byte(sentence, written, digits[count])
@@ -368,7 +385,7 @@ sentence_signed :: proc "contextless" (sentence: []u8, written: ^int, value: i64
 @(private = "file")
 sentence_hexadecimal_byte :: proc "contextless" (sentence: []u8, written: ^int, value: u8) {
 	digit :: proc "contextless" (nibble: u8) -> u8 {
-		return nibble < 10 ? '0' + nibble : 'a' + nibble - 10
+		return nibble < 10 ?'0' + nibble: 'a' + nibble - 10
 	}
 	sentence_byte(sentence, written, digit(value >> 4))
 	sentence_byte(sentence, written, digit(value & 0xF))
@@ -387,7 +404,7 @@ field_kind_value_write :: proc "contextless" (sentence: []u8, written: ^int, rec
 	kind := field_kind(item) or_return
 	switch kind {
 	case .Tenths:
-		value := field_integer(record, item)
+		value     := field_integer(record, item)
 		magnitude := u64(value)
 		if !(item.unsigned && field_size(item) == 8) && value < 0 {
 			sentence_byte(sentence, written, '-')
@@ -400,16 +417,20 @@ field_kind_value_write :: proc "contextless" (sentence: []u8, written: ^int, rec
 	case .Hexadecimal_No_Leading_Zero:
 		// As write_number of the support package sentence writes an
 		// address: "0x", then no zero before the first digit; 0 is "0x0".
-		value := u64(field_integer(record, item))
+		value  := u64(field_integer(record, item))
 		digits := 1
+
 		for digits < 16 && value >> uint(4 * digits) != 0 {
 			digits += 1
 		}
+
 		sentence_text(sentence, written, "0x")
+
 		for index := digits - 1; index >= 0; index -= 1 {
 			nibble := u8(value >> uint(4 * index)) & 0xF
-			sentence_byte(sentence, written, nibble < 10 ? '0' + nibble : 'a' + nibble - 10)
+			sentence_byte(sentence, written, nibble < 10 ?'0' + nibble: 'a' + nibble - 10)
 		}
+
 		return .Number, true
 	case .Time_Of_Day:
 		value := u64(field_integer(record, item))
@@ -436,22 +457,26 @@ field_kind_value_write :: proc "contextless" (sentence: []u8, written: ^int, rec
 	case .Hexadecimal_Sixteen_Digits:
 		// As system.Hex writes it: each digit of 8 bytes, no "0x".
 		value := u64(field_integer(record, item))
+
 		for index := 7; index >= 0; index -= 1 {
 			sentence_hexadecimal_byte(sentence, written, u8(value >> (8 * u64(index))))
 		}
+
 		return .Number, true
 	case .Hash_Head:
 		bytes := field_bytes(record, item)
 		if len(bytes) < value_kinds.HASH_HEAD_BYTES {
 			return .None, false
 		}
+
 		for value in bytes[:value_kinds.HASH_HEAD_BYTES] {
 			sentence_hexadecimal_byte(sentence, written, value)
 		}
+
 		sentence_text(sentence, written, value_kinds.HASH_HEAD_MARK)
 		return .Version, true
 	case .Hundredths:
-		value := field_integer(record, item)
+		value     := field_integer(record, item)
 		magnitude := u64(value)
 		if !(item.unsigned && field_size(item) == 8) && value < 0 {
 			sentence_byte(sentence, written, '-')
@@ -485,12 +510,13 @@ field_kind_value_write :: proc "contextless" (sentence: []u8, written: ^int, rec
 // sentence is written from whole texts, or not at all.
 @(private = "file")
 fact_text_views_valid :: proc "contextless" (file: []u8, description: Record, record: []u8, area: []u8) -> bool {
-	for number in 0 ..< description.field_count {
+	for number in 0..<description.field_count {
 		item := field(file, description, number) or_return
 		if item.kind == u8(value_kinds.Field_Kind.Text_View) {
 			_ = value_kinds.text_view_read(field_bytes(record, item), area) or_return
 		}
 	}
+
 	return true
 }
 
@@ -506,7 +532,7 @@ fact_text_views_valid :: proc "contextless" (file: []u8, description: Record, re
 //
 // Example: a field Hundredths of the value -50 gives "-0.50".
 field_kind_text :: proc "contextless" (buffer: []u8, record: []u8, item: Field, area: []u8 = nil) -> (text: string, value_kind: value_kinds.Value_Kind, ok: bool) {
-	written := 0
+	written   := 0
 	value_kind = field_kind_value_write(buffer, &written, record, item, area) or_return
 	if written > len(buffer) {
 		return "", .None, false
@@ -537,9 +563,11 @@ fact_value_write :: proc "contextless" (sentence: []u8, written: ^int, values: [
 		switch kind {
 		case .Hexadecimal:
 			sentence_text(sentence, written, "0x")
+
 			for index := int(field_size(item)) - 1; index >= 0; index -= 1 {
 				sentence_hexadecimal_byte(sentence, written, u8(u64(value) >> (8 * u64(index))))
 			}
+
 			return .Number
 		case .Status:
 			// The words of the member in a sentence: the name, or the
@@ -585,16 +613,18 @@ fact_value_write :: proc "contextless" (sentence: []u8, written: ^int, values: [
 			return .None
 		}
 		bytes := values[item.offset:][:item.detail]
-		end := 0
+		end   := 0
+
 		for end < len(bytes) && bytes[end] != 0 {
 			end += 1
 		}
+
 		text_encoding.invalid_sequences_replace(bytes[:end])
 		sentence_text(sentence, written, string(bytes[:end]))
-		return kind == .Module_Name ? .Module : .None
+		return kind == .Module_Name ? .Module: .None
 	case .Bytes:
 		bytes := field_bytes(values, item)
-		last := len(bytes)
+		last  := len(bytes)
 		if kind == .Fact_Values || kind == .Log_Body {
 			// As the raw form: the zeros after the last byte that is not
 			// zero say nothing.
@@ -602,10 +632,12 @@ fact_value_write :: proc "contextless" (sentence: []u8, written: ^int, values: [
 				last -= 1
 			}
 		}
+
 		for value in bytes[:last] {
 			sentence_hexadecimal_byte(sentence, written, value)
 		}
-		return kind == .Hash ? .Version : .Number
+
+		return kind == .Hash ? .Version: .Number
 	case .Handle:
 		// The tool refuses a Handle field in a fact type; a description of
 		// another party can still hold one, which means nothing here.
@@ -646,10 +678,11 @@ fact_sentence_write :: proc "contextless" (file: []u8, key: u64, values: []u8, s
 	local_sentence: [FACT_SENTENCE_BYTES_MOST]u8
 	local_runs: [FACT_SENTENCE_RUNS_MOST]value_kinds.Value_Run_In_Call
 	kept_sentence := local_sentence[:min(len(sentence), FACT_SENTENCE_BYTES_MOST)]
-	kept_runs := local_runs[:min(len(runs), FACT_SENTENCE_RUNS_MOST)]
-	written := 0
-	runs_written := 0
-	template := string_at(file, row.template_offset, row.template_count)
+	kept_runs     := local_runs[:min(len(runs), FACT_SENTENCE_RUNS_MOST)]
+	written       := 0
+	runs_written  := 0
+	template      := string_at(file, row.template_offset, row.template_count)
+
 	// fact_template_valid took the template: each brace is "{{", "}}" or
 	// a name of a field between two braces.
 	for at := 0; at < len(template); {
@@ -661,20 +694,24 @@ fact_sentence_write :: proc "contextless" (file: []u8, key: u64, values: []u8, s
 				continue
 			}
 			closing := at + 1
+
 			for template[closing] != '}' {
 				closing += 1
 			}
+
 			name := template[at + 1:closing]
-			for number in 0 ..< description.field_count {
+
+			for number in 0..<description.field_count {
 				item, _ := field(file, description, number)
 				if string_at(file, item.name_offset, item.name_count) != name {
 					continue
 				}
 				start := written
-				kind := fact_value_write(kept_sentence, &written, own, item, area)
+				kind  := fact_value_write(kept_sentence, &written, own, item, area)
 				value_kinds.value_run_add(kept_runs, &runs_written, start, written, kind)
 				break
 			}
+
 			at = closing + 1
 		case '}':
 			sentence_byte(kept_sentence, &written, '}')
@@ -684,6 +721,7 @@ fact_sentence_write :: proc "contextless" (file: []u8, key: u64, values: []u8, s
 			at += 1
 		}
 	}
+
 	if written > len(kept_sentence) {
 		return 0, 0, .Too_Long
 	}
@@ -750,15 +788,17 @@ fact_fields_write :: proc "contextless" (file: []u8, key: u64, values: []u8, buf
 	if int(description.field_count) > len(fields) {
 		return "", 0, .Too_Long
 	}
-	area := own[description.size:]
+	area    := own[description.size:]
 	written := 0
-	for number in 0 ..< description.field_count {
+
+	for number in 0..<description.field_count {
 		// fact_template_valid read each field of the description.
 		item, _ := field(file, description, number)
-		start := written
-		kind := fact_value_write(buffer, &written, own, item, area)
+		start   := written
+		kind    := fact_value_write(buffer, &written, own, item, area)
 		fields[number] = {name = string_at(file, item.name_offset, item.name_count), start = start, end = written, kind = kind}
 	}
+
 	if written > len(buffer) {
 		return "", 0, .Too_Long
 	}

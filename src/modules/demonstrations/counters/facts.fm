@@ -32,12 +32,12 @@ Step_Not_Refused :: struct {
 // The loop of known length retired fewer instructions than its stores.
 @(log_fact = "counters: failed: a loop of {turns} turns retired {instructions} instructions, fewer than {least_instructions}; {cycles} cycles, {cache_misses} cache misses, {branch_misses} branch misses")
 Loop_Too_Short :: struct {
-	turns:              u64,
-	instructions:       u64,
+	turns:        u64,
+	instructions: u64,
 	least_instructions: u64,
-	cycles:             u64,
-	cache_misses:       u64,
-	branch_misses:      u64,
+	cycles:        u64,
+	cache_misses:  u64,
+	branch_misses: u64,
 }
 
 // The two orders of the reads read other words.
@@ -50,7 +50,7 @@ Orders_Read_Other_Words :: struct {
 // The loop of known length retired at least its stores.
 @(log_fact = "counters: a loop of {turns} turns retired at least {least_instructions} instructions: as it must")
 Loop_Retired :: struct {
-	turns:              u64,
+	turns: u64,
 	least_instructions: u64,
 }
 

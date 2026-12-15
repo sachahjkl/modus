@@ -49,15 +49,19 @@ the_elapsed_time_is_the_sum_of_the_runs :: proc(t: ^testing.T) {
 the_laps_stop_at_their_capacity :: proc(t: ^testing.T) {
 	watch: Stopwatch
 	stopwatch_start(&watch, 0)
-	for index in 0 ..< LAP_CAPACITY {
+
+	for index in 0..<LAP_CAPACITY {
 		testing.expect_value(t, stopwatch_lap(&watch, u64(index + 1) * 10), Lap_Refusal.None)
 	}
+
 	testing.expect_value(t, stopwatch_lap(&watch, 5000), Lap_Refusal.Full)
 	testing.expect_value(t, watch.lap_count, LAP_CAPACITY)
-	for index in ([]int{-1, LAP_CAPACITY, max(int)}) {
+
+	for index in ([]int { -1, LAP_CAPACITY, max(int) }) {
 		_, _, ok := stopwatch_lap_times(&watch, index)
 		testing.expect(t, !ok, "the lap %d is refused")
 	}
+
 	own, total, ok := stopwatch_lap_times(&watch, 0)
 	testing.expect(t, ok && own == 10 && total == 10)
 	own, total, ok = stopwatch_lap_times(&watch, LAP_CAPACITY - 1)
@@ -73,10 +77,12 @@ the_laps_stop_at_their_capacity :: proc(t: ^testing.T) {
 @(test)
 a_timer_refuses_a_duration_out_of_its_range :: proc(t: ^testing.T) {
 	timer := timer_make()
-	for duration in ([]u64{0, 1, TIMER_DURATION_LEAST - 1, TIMER_DURATION_LIMIT + 1, max(u64)}) {
+
+	for duration in ([]u64 { 0, 1, TIMER_DURATION_LEAST - 1, TIMER_DURATION_LIMIT + 1, max(u64) }) {
 		testing.expect(t, !timer_duration_set(&timer, duration), "the duration %d is refused")
 		testing.expect_value(t, timer.duration, TIMER_DURATION_FIRST)
 	}
+
 	testing.expect(t, timer_duration_set(&timer, TIMER_DURATION_LEAST))
 	testing.expect(t, !timer_duration_change(&timer, -1), "at the least bound, a step down changes nothing")
 	testing.expect(t, !timer_duration_change(&timer, min(i64)))
@@ -193,16 +199,18 @@ the_local_time_crosses_midnight :: proc(t: ^testing.T) {
 // step past the range is refused and gives back the month given.
 @(test)
 the_calendar_refuses_a_month_out_of_its_range :: proc(t: ^testing.T) {
-	for month in ([]int{0, 13, -1, max(int), min(int)}) {
+	for month in ([]int { 0, 13, -1, max(int), min(int) }) {
 		_, ok := month_grid(2026, month)
 		testing.expect(t, !ok, "the month %d is refused")
 		_, _, stepped := month_step(2026, month, 1)
 		testing.expect(t, !stepped)
 	}
-	for year in ([]i64{CALENDAR_YEAR_FIRST - 1, CALENDAR_YEAR_LAST + 1, min(i64), max(i64)}) {
+
+	for year in ([]i64 { CALENDAR_YEAR_FIRST - 1, CALENDAR_YEAR_LAST + 1, min(i64), max(i64) }) {
 		_, ok := month_grid(year, 1)
 		testing.expect(t, !ok, "the year %d is refused")
 	}
+
 	year, month, ok := month_step(CALENDAR_YEAR_FIRST, 1, -1)
 	testing.expect(t, !ok && year == CALENDAR_YEAR_FIRST && month == 1)
 	year, month, ok = month_step(CALENDAR_YEAR_LAST, 12, 1)
@@ -233,10 +241,12 @@ the_grid_of_a_month :: proc(t: ^testing.T) {
 	testing.expect(t, found && day == 30)
 	_, found = month_grid_day(november, 5, 1)
 	testing.expect(t, !found, "the cell after the last day has no day")
-	for cell in ([][2]int{{-1, 0}, {0, -1}, {MONTH_ROWS_LIMIT, 0}, {0, WEEK_DAYS}}) {
+
+	for cell in ([][2]int { { -1, 0 }, { 0, -1 }, { MONTH_ROWS_LIMIT, 0 }, { 0, WEEK_DAYS } }) {
 		_, found = month_grid_day(november, cell[0], cell[1])
 		testing.expect(t, !found)
 	}
+
 	february_2000, _ := month_grid(2000, 2)
 	testing.expect_value(t, february_2000.day_count, 29)
 	february_2100, _ := month_grid(2100, 2)

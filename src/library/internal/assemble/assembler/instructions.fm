@@ -7,60 +7,60 @@
 
 // What an instruction does.
 Operation :: enum u8 {
-	Move                         = 0, // mov
-	Add                          = 1, // add
-	Subtract                     = 2, // sub
-	Compare                      = 3, // cmp
-	Load_Address                 = 4, // lea
-	Push                         = 5, // push
-	Pop                          = 6, // pop
-	Jump                         = 7, // jmp
-	Jump_If                      = 8, // the 16 conditional jumps
-	Call                         = 9, // call
-	Return                       = 10, // ret
-	Move_Sign_Extended           = 11, // movsxd, movslq, movsbw, movsbl, movsbq, movswl, movswq, movsb, movsw, movsx
-	Move_Zero_Extended           = 12, // movzbw, movzbl, movzbq, movzwl, movzwq, movzb, movzw, movzx
-	Bitwise_And                  = 13, // and
-	Bitwise_Or                   = 14, // or
-	Bitwise_Xor                  = 15, // xor
-	Test                         = 16, // test
-	Multiply_Signed              = 17, // imul
-	Divide_Signed                = 18, // idiv
-	Divide_Unsigned              = 19, // div
-	Negate                       = 20, // neg
-	Bitwise_Not                  = 21, // not
-	Increment                    = 22, // inc
-	Decrement                    = 23, // dec
-	Shift_Left                   = 24, // shl, sal
-	Shift_Right_Logical          = 25, // shr
-	Shift_Right_Arithmetic       = 26, // sar
-	Set_If                       = 27, // the 16 conditional byte sets
+	Move     = 0, // mov
+	Add      = 1, // add
+	Subtract = 2, // sub
+	Compare  = 3, // cmp
+	Load_Address = 4, // lea
+	Push         = 5, // push
+	Pop     = 6, // pop
+	Jump    = 7, // jmp
+	Jump_If = 8, // the 16 conditional jumps
+	Call    = 9, // call
+	Return  = 10, // ret
+	Move_Sign_Extended = 11, // movsxd, movslq, movsbw, movsbl, movsbq, movswl, movswq, movsb, movsw, movsx
+	Move_Zero_Extended = 12, // movzbw, movzbl, movzbq, movzwl, movzwq, movzb, movzw, movzx
+	Bitwise_And        = 13, // and
+	Bitwise_Or         = 14, // or
+	Bitwise_Xor        = 15, // xor
+	Test = 16, // test
+	Multiply_Signed = 17, // imul
+	Divide_Signed   = 18, // idiv
+	Divide_Unsigned = 19, // div
+	Negate      = 20, // neg
+	Bitwise_Not = 21, // not
+	Increment   = 22, // inc
+	Decrement   = 23, // dec
+	Shift_Left  = 24, // shl, sal
+	Shift_Right_Logical    = 25, // shr
+	Shift_Right_Arithmetic = 26, // sar
+	Set_If = 27, // the 16 conditional byte sets
 	Sign_Extend_Byte_To_Word     = 28, // cbw
 	Sign_Extend_Word_To_Long     = 29, // cwtl, cwde
 	Sign_Extend_Long_To_Quad     = 30, // cltq, cdqe
 	Sign_Extend_Word_To_Double   = 31, // cwd
 	Sign_Extend_Long_To_Double   = 32, // cdq, cltd
 	Sign_Extend_Quad_To_Octaword = 33, // cqo, cqto
-	Store_Byte                   = 34, // stosb
-	Repeat_Store_Byte            = 35, // rep stosb
-	Exchange                     = 36, // xchg
-	Compare_Exchange             = 37, // cmpxchg, lock cmpxchg
-	Vector_Move                  = 38, // movss, movsd, movaps, movapd: a load form and a store form
-	Vector_Arithmetic            = 39, // addss … divsd, sqrtss, sqrtsd, the bitwise forms, the comparisons, cvtss2sd, cvtsd2ss
-	Vector_From_Integer          = 40, // cvtsi2ss, cvtsi2sd and their suffixes
-	Integer_From_Vector          = 41, // cvttss2si, cvttsd2si and their suffixes
-	Undefined_Instruction        = 42, // ud2: the trap of a C program that must not go on
-	Memory_Fence                 = 43, // mfence
-	Pause                        = 44, // pause
+	Store_Byte        = 34, // stosb
+	Repeat_Store_Byte = 35, // rep stosb
+	Exchange         = 36, // xchg
+	Compare_Exchange = 37, // cmpxchg, lock cmpxchg
+	Vector_Move      = 38, // movss, movsd, movaps, movapd: a load form and a store form
+	Vector_Arithmetic     = 39, // addss … divsd, sqrtss, sqrtsd, the bitwise forms, the comparisons, cvtss2sd, cvtsd2ss
+	Vector_From_Integer   = 40, // cvtsi2ss, cvtsi2sd and their suffixes
+	Integer_From_Vector   = 41, // cvttss2si, cvttsd2si and their suffixes
+	Undefined_Instruction = 42, // ud2: the trap of a C program that must not go on
+	Memory_Fence = 43, // mfence
+	Pause        = 44, // pause
 }
 
 // The prefix of an SSE instruction that selects its form, before any
 // prefix REX. Its value is the byte of the Intel manual.
 Vector_Prefix :: enum u8 {
-	None             = 0x00, // The packed single forms: movaps, xorps, ucomiss.
-	Operand_Size     = 0x66, // The packed double forms: movapd, xorpd, ucomisd, pxor.
+	None         = 0x00, // The packed single forms: movaps, xorps, ucomiss.
+	Operand_Size = 0x66, // The packed double forms: movapd, xorpd, ucomisd, pxor.
 	Repeat_Not_Equal = 0xF2, // The scalar double forms: movsd, addsd, cvtsi2sd.
-	Repeat           = 0xF3, // The scalar single forms: movss, addss, cvtsi2ss.
+	Repeat = 0xF3, // The scalar single forms: movss, addss, cvtsi2ss.
 }
 
 // The kind of a register: a general register of the integer unit, or a
@@ -73,22 +73,22 @@ Register_Class :: enum u8 {
 // The condition of a conditional jump or conditional set: its value is the
 // low 4 bits of the opcodes 0F 80+cc and 0F 90+cc of the Intel manual.
 Condition :: enum u8 {
-	Overflow         = 0x0, // jo, seto
-	Not_Overflow     = 0x1, // jno, setno
-	Below            = 0x2, // jb, setb
-	Above_Or_Equal   = 0x3, // jae, setae
-	Equal            = 0x4, // je, sete
-	Not_Equal        = 0x5, // jne, setne
-	Below_Or_Equal   = 0x6, // jbe, setbe
-	Above            = 0x7, // ja, seta
-	Sign             = 0x8, // js, sets
-	Not_Sign         = 0x9, // jns, setns
-	Parity           = 0xA, // jp, setp
-	Not_Parity       = 0xB, // jnp, setnp
-	Less             = 0xC, // jl, setl
+	Overflow     = 0x0, // jo, seto
+	Not_Overflow = 0x1, // jno, setno
+	Below        = 0x2, // jb, setb
+	Above_Or_Equal = 0x3, // jae, setae
+	Equal     = 0x4, // je, sete
+	Not_Equal = 0x5, // jne, setne
+	Below_Or_Equal = 0x6, // jbe, setbe
+	Above      = 0x7, // ja, seta
+	Sign       = 0x8, // js, sets
+	Not_Sign   = 0x9, // jns, setns
+	Parity     = 0xA, // jp, setp
+	Not_Parity = 0xB, // jnp, setnp
+	Less       = 0xC, // jl, setl
 	Greater_Or_Equal = 0xD, // jge, setge
 	Less_Or_Equal    = 0xE, // jle, setle
-	Greater          = 0xF, // jg, setg
+	Greater = 0xF, // jg, setg
 }
 
 // The size of an operation.
@@ -131,7 +131,7 @@ Register_Name :: struct {
 // The registers of x86-64. The number is the one of the Intel manual: its
 // low 3 bits go in the ModRM or SIB byte, its bit 3 in the prefix REX.
 @(private, rodata)
-REGISTER_NAMES := Register_Name .[
+REGISTER_NAMES := Register_Name.[
 	{"rax", {0, .Bits_64, .Standard, .General}}, {"rcx", {1, .Bits_64, .Standard, .General}}, {"rdx", {2, .Bits_64, .Standard, .General}}, {"rbx", {3, .Bits_64, .Standard, .General}},
 	{"rsp", {4, .Bits_64, .Standard, .General}}, {"rbp", {5, .Bits_64, .Standard, .General}}, {"rsi", {6, .Bits_64, .Standard, .General}}, {"rdi", {7, .Bits_64, .Standard, .General}},
 	{"r8", {8, .Bits_64, .Standard, .General}}, {"r9", {9, .Bits_64, .Standard, .General}}, {"r10", {10, .Bits_64, .Standard, .General}}, {"r11", {11, .Bits_64, .Standard, .General}},
@@ -157,20 +157,20 @@ REGISTER_NAMES := Register_Name .[
 
 @(private)
 Mnemonic :: struct {
-	name:             string,
-	operation:        Operation,
-	condition:        Condition,
-	source_size:      Operand_Size, // For extending moves: fixed source size, or Unknown.
+	name:        string,
+	operation:   Operation,
+	condition:   Condition,
+	source_size: Operand_Size, // For extending moves: fixed source size, or Unknown.
 	destination_size: Operand_Size, // For extending moves: fixed destination size, or Unknown.
 	suffixable:       bool, // The name takes the suffix `b`, `w`, `l` or `q`.
-	locked:           bool, // `lock` comes before the name: the prefix F0.
-	vector_prefix:    Vector_Prefix, // For SSE forms: the prefix that selects the form.
-	vector_opcode:    u8, // For SSE forms: the byte after 0F; for a move, the load form.
-	vector_store:     u8, // For SSE moves: the byte after 0F of the store form.
+	locked:        bool, // `lock` comes before the name: the prefix F0.
+	vector_prefix: Vector_Prefix, // For SSE forms: the prefix that selects the form.
+	vector_opcode: u8, // For SSE forms: the byte after 0F; for a move, the load form.
+	vector_store:  u8, // For SSE moves: the byte after 0F of the store form.
 }
 
 @(private, rodata)
-MNEMONICS := Mnemonic .[
+MNEMONICS := Mnemonic.[
 	{name = "mov", operation = .Move, suffixable = true},
 	{name = "add", operation = .Add, suffixable = true},
 	{name = "sub", operation = .Subtract, suffixable = true},
@@ -352,6 +352,7 @@ mnemonic_of_word :: proc "contextless" (word: string) -> (mnemonic: Mnemonic, si
 			return item, .Unknown, true
 		}
 	}
+
 	if len(word) < 2 {
 		return {}, .Unknown, false
 	}
@@ -368,11 +369,13 @@ mnemonic_of_word :: proc "contextless" (word: string) -> (mnemonic: Mnemonic, si
 	case:
 		return {}, .Unknown, false
 	}
+
 	for item in MNEMONICS {
 		if item.suffixable && item.name == stem {
 			return item, size, true
 		}
 	}
+
 	return {}, .Unknown, false
 }
 
@@ -395,17 +398,17 @@ Index_Scale :: enum u8 {
 
 @(private)
 Operand :: struct {
-	kind:                        Operand_Kind,
-	indirect:                    bool, // `*` before a register or memory operand, for `call` and `jmp`.
-	register:                    Register, // A Register; the base of a Memory when has_base is true.
-	has_base:                    bool, // A Memory: a 64-bit base register is present.
+	kind:     Operand_Kind,
+	indirect: bool, // `*` before a register or memory operand, for `call` and `jmp`.
+	register: Register, // A Register; the base of a Memory when has_base is true.
+	has_base: bool, // A Memory: a 64-bit base register is present.
 	base_is_instruction_pointer: bool, // A Memory: the base is %rip.
-	has_index:                   bool, // A Memory: an index register is present.
-	index_register:              Register, // The index register of a Memory.
-	scale:                       Index_Scale, // The scale of the index register.
-	value:                       i128, // An Immediate: its value. A Memory: its displacement.
-	label:                       int, // A Label, or a Memory whose displacement is a label: the index of the label. -1: none.
-	place:                       Place,
+	has_index:      bool, // A Memory: an index register is present.
+	index_register: Register, // The index register of a Memory.
+	scale: Index_Scale, // The scale of the index register.
+	value: i128, // An Immediate: its value. A Memory: its displacement.
+	label: int, // A Label, or a Memory whose displacement is a label: the index of the label. -1: none.
+	place: Place,
 }
 
 // operand_read reads one operand: `%register`, `$number`,
@@ -432,7 +435,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 	}
 	switch cursor.text[cursor.position] {
 	case '%':
-		register_place := place_here(cursor)
+		register_place  := place_here(cursor)
 		cursor.position += 1
 		name := word_read(cursor)
 		if name == "rip" {
@@ -441,7 +444,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 		register := register_of_name(name) or {
 			return operand, refuse(.Register_Unknown, register_place)
 		}
-		operand.kind = .Register
+		operand.kind     = .Register
 		operand.register = register
 		return operand, {}
 	case '$':
@@ -449,7 +452,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 		value := signed_number_read(cursor) or {
 			return operand, refuse(.Number_Not_Valid, operand.place)
 		}
-		operand.kind = .Immediate
+		operand.kind  = .Immediate
 		operand.value = value
 		return operand, {}
 	}
@@ -473,7 +476,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 			return operand, refuse(.Operand_Not_Valid, place_here(cursor))
 		}
 		if cursor.text[cursor.position] == '%' {
-			base_place := place_here(cursor)
+			base_place      := place_here(cursor)
 			cursor.position += 1
 			name := word_read(cursor)
 			if name == "rip" {
@@ -502,7 +505,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 				return operand, refuse(.Operand_Not_Valid, index_place)
 			}
 			cursor.position += 1
-			index_name := word_read(cursor)
+			index_name      := word_read(cursor)
 			if index_name == "rip" {
 				return operand, refuse(.Operand_Not_Valid, index_place)
 			}
@@ -517,7 +520,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 			if index_register.number == 4 {
 				return operand, refuse(.Operand_Not_Valid, index_place)
 			}
-			operand.has_index = true
+			operand.has_index      = true
 			operand.index_register = index_register
 			operand.scale = .Scale_1
 			if next_is(cursor, ',') {
@@ -565,14 +568,15 @@ register_of_name :: proc "contextless" (name: string) -> (register: Register, ok
 			return item.register, true
 		}
 	}
+
 	return {}, false
 }
 
 // The bytes of one instruction, before they go into the code.
 @(private)
 Encoding :: struct {
-	bytes:           [16]u8,
-	count:           int,
+	bytes: [16]u8,
+	count: int,
 	reference_field: int, // The offset of the 4 bytes of a reference in the instruction; -1: none.
 	reference_label: int,
 	reference_kind:  Reference_Kind,
@@ -618,10 +622,11 @@ rex_flags_of :: proc "contextless" (operands: ..Operand) -> (force_rex: bool, fo
 		case .Low_Rex:
 			force_rex = true
 		case .High_Byte:
-			forbid_rex = true
+			forbid_rex     = true
 			conflict_place = operand.place
 		}
 	}
+
 	return force_rex, forbid_rex, conflict_place
 }
 
@@ -644,9 +649,9 @@ put_rex :: proc "contextless" (
 	if wide {
 		prefix |= 0x08
 	}
-	prefix |= (reg_number >> 3 & 1) << 2
-	prefix |= (index_num >> 3 & 1) << 1
-	prefix |= rm_number >> 3 & 1
+	prefix   |= (reg_number >> 3 & 1) << 2
+	prefix   |= (index_num >> 3 & 1) << 1
+	prefix   |= rm_number >> 3 & 1
 	need_rex := force_rex || prefix != 0x40
 	if need_rex && forbid_rex {
 		return refuse(.Operand_Form_Not_Valid, conflict_place)
@@ -700,24 +705,24 @@ fits_signed_32 :: proc "contextless" (value: i128) -> bool {
 // omitted base set no bit.
 @(private)
 base_number :: proc "contextless" (operand: Operand) -> u8 {
-	return operand.has_base ? operand.register.number : 0
+	return operand.has_base ?operand.register.number: 0
 }
 
 // The number of the index of a memory operand for REX.X: no index sets no
 // bit.
 @(private)
 index_number :: proc "contextless" (operand: Operand) -> u8 {
-	return operand.has_index ? operand.index_register.number : 0
+	return operand.has_index ?operand.index_register.number: 0
 }
 
 @(private)
 rm_number_of :: proc "contextless" (operand: Operand) -> u8 {
-	return operand.kind == .Register ? operand.register.number : base_number(operand)
+	return operand.kind == .Register ?operand.register.number: base_number(operand)
 }
 
 @(private)
 rm_index_of :: proc "contextless" (operand: Operand) -> u8 {
-	return operand.kind == .Memory ? index_number(operand) : 0
+	return operand.kind == .Memory ?index_number(operand): 0
 }
 
 // put_rm_body writes ModRM (and SIB/displacement for memory) for an r/m
@@ -747,7 +752,7 @@ put_memory :: proc "contextless" (encoding: ^Encoding, reg_field: u8, operand: O
 		if operand.label >= 0 {
 			encoding.reference_field = encoding.count
 			encoding.reference_label = operand.label
-			encoding.reference_kind = .Address
+			encoding.reference_kind  = .Address
 			encoding.reference_place = operand.place
 			put_u32(encoding, 0)
 			return {}
@@ -825,15 +830,15 @@ two_operand_opcodes :: proc "contextless" (operation: Operation) -> (opcodes: Tw
 	case .Compare:
 		return {store = 0x39, load = 0x3B, extension = 7}, true
 	case .Load_Address, .Push, .Pop, .Jump, .Jump_If, .Call, .Return,
-	     .Move_Sign_Extended, .Move_Zero_Extended, .Test, .Multiply_Signed,
-	     .Divide_Signed, .Divide_Unsigned, .Negate, .Bitwise_Not,
-	     .Increment, .Decrement, .Shift_Left, .Shift_Right_Logical,
-	     .Shift_Right_Arithmetic, .Set_If, .Sign_Extend_Byte_To_Word,
-	     .Sign_Extend_Word_To_Long, .Sign_Extend_Long_To_Quad,
-	     .Sign_Extend_Word_To_Double, .Sign_Extend_Long_To_Double,
-	     .Sign_Extend_Quad_To_Octaword, .Store_Byte, .Repeat_Store_Byte,
-	     .Exchange, .Compare_Exchange, .Vector_Move, .Vector_Arithmetic,
-	     .Vector_From_Integer, .Integer_From_Vector, .Undefined_Instruction, .Memory_Fence, .Pause:
+		.Move_Sign_Extended, .Move_Zero_Extended, .Test, .Multiply_Signed,
+		.Divide_Signed, .Divide_Unsigned, .Negate, .Bitwise_Not,
+		.Increment, .Decrement, .Shift_Left, .Shift_Right_Logical,
+		.Shift_Right_Arithmetic, .Set_If, .Sign_Extend_Byte_To_Word,
+		.Sign_Extend_Word_To_Long, .Sign_Extend_Long_To_Quad,
+		.Sign_Extend_Word_To_Double, .Sign_Extend_Long_To_Double,
+		.Sign_Extend_Quad_To_Octaword, .Store_Byte, .Repeat_Store_Byte,
+		.Exchange, .Compare_Exchange, .Vector_Move, .Vector_Arithmetic,
+		.Vector_From_Integer, .Integer_From_Vector, .Undefined_Instruction, .Memory_Fence, .Pause:
 	}
 	return {}, false
 }
@@ -854,12 +859,12 @@ instruction_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace, 
 	if word == "rep" {
 		blanks_skip(cursor)
 		next_place := place_here(cursor)
-		next_word := word_read(cursor)
+		next_word  := word_read(cursor)
 		if next_word == "stosb" {
 			mnemonic = {name = "rep stosb", operation = .Repeat_Store_Byte}
-			known = true
+			known    = true
 		} else {
-			return refuse(.Mnemonic_Unknown, next_word == "" ? word_place : next_place)
+			return refuse(.Mnemonic_Unknown, next_word == "" ?word_place: next_place)
 		}
 	} else if word == "lock" {
 		// The subset takes `lock` before `cmpxchg` only: the one atomic
@@ -867,10 +872,10 @@ instruction_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace, 
 		// is atomic with no prefix.
 		blanks_skip(cursor)
 		next_place := place_here(cursor)
-		next_word := word_read(cursor)
+		next_word  := word_read(cursor)
 		mnemonic, suffix_size, known = mnemonic_of_word(next_word)
 		if !known || mnemonic.operation != .Compare_Exchange {
-			return refuse(.Mnemonic_Unknown, next_word == "" ? word_place : next_place)
+			return refuse(.Mnemonic_Unknown, next_word == "" ?word_place: next_place)
 		}
 		mnemonic.locked = true
 	} else {
@@ -883,8 +888,8 @@ instruction_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace, 
 		return refuse(.Instruction_In_Data, word_place)
 	}
 	operands: [3]Operand
-	max_operands := mnemonic.operation == .Multiply_Signed ? 3 : 2
-	count := 0
+	max_operands := mnemonic.operation == .Multiply_Signed ?3: 2
+	count        := 0
 	if !at_end(cursor) {
 		for {
 			if count == max_operands {
@@ -920,11 +925,11 @@ instruction_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace, 
 			return refuse(.References_Full, encoding.reference_place, u64(len(workspace.references)))
 		}
 		workspace.references[workspace.reference_count] = {
-			label           = encoding.reference_label,
-			kind            = encoding.reference_kind,
-			field_offset    = start + u64(encoding.reference_field),
+			label        = encoding.reference_label,
+			kind         = encoding.reference_kind,
+			field_offset = start + u64(encoding.reference_field),
 			instruction_end = start + u64(encoding.count),
-			place           = encoding.reference_place,
+			place = encoding.reference_place,
 		}
 		workspace.reference_count += 1
 	}
@@ -936,6 +941,7 @@ instruction_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace, 
 @(private)
 operation_size :: proc "contextless" (suffix_size: Operand_Size, operands: []Operand) -> (size: Operand_Size, refusal: Refusal_Record) {
 	size = suffix_size
+
 	for operand in operands {
 		if operand.kind != .Register {
 			continue
@@ -946,6 +952,7 @@ operation_size :: proc "contextless" (suffix_size: Operand_Size, operands: []Ope
 			return size, refuse(.Operand_Size_Wrong, operand.place)
 		}
 	}
+
 	return size, {}
 }
 
@@ -965,12 +972,14 @@ instruction_encode :: proc "contextless" (encoding: ^Encoding, mnemonic: Mnemoni
 	// integer encoder reads the size of a register, which a vector register
 	// does not have.
 	vector_operand := -1
+
 	for operand, index in operands {
 		if operand.kind == .Register && operand.register.class == .Vector {
 			vector_operand = index
 			break
 		}
 	}
+
 	switch mnemonic.operation {
 	case .Vector_Move, .Vector_Arithmetic, .Vector_From_Integer, .Integer_From_Vector:
 		if len(operands) != 2 {
@@ -995,15 +1004,15 @@ instruction_encode :: proc "contextless" (encoding: ^Encoding, mnemonic: Mnemoni
 			return move_quad_encode(encoding, suffix_size, operands[0], operands[1], word_place)
 		}
 	case .Add, .Subtract, .Compare, .Load_Address, .Push, .Pop, .Jump,
-	     .Jump_If, .Call, .Return, .Move_Sign_Extended, .Move_Zero_Extended,
-	     .Bitwise_And, .Bitwise_Or, .Bitwise_Xor, .Test, .Multiply_Signed,
-	     .Divide_Signed, .Divide_Unsigned, .Negate, .Bitwise_Not, .Increment,
-	     .Decrement, .Shift_Left, .Shift_Right_Logical,
-	     .Shift_Right_Arithmetic, .Set_If, .Sign_Extend_Byte_To_Word,
-	     .Sign_Extend_Word_To_Long, .Sign_Extend_Long_To_Quad,
-	     .Sign_Extend_Word_To_Double, .Sign_Extend_Long_To_Double,
-	     .Sign_Extend_Quad_To_Octaword, .Store_Byte, .Repeat_Store_Byte,
-	     .Exchange, .Compare_Exchange, .Undefined_Instruction, .Memory_Fence, .Pause:
+		.Jump_If, .Call, .Return, .Move_Sign_Extended, .Move_Zero_Extended,
+		.Bitwise_And, .Bitwise_Or, .Bitwise_Xor, .Test, .Multiply_Signed,
+		.Divide_Signed, .Divide_Unsigned, .Negate, .Bitwise_Not, .Increment,
+		.Decrement, .Shift_Left, .Shift_Right_Logical,
+		.Shift_Right_Arithmetic, .Set_If, .Sign_Extend_Byte_To_Word,
+		.Sign_Extend_Word_To_Long, .Sign_Extend_Long_To_Quad,
+		.Sign_Extend_Word_To_Double, .Sign_Extend_Long_To_Double,
+		.Sign_Extend_Quad_To_Octaword, .Store_Byte, .Repeat_Store_Byte,
+		.Exchange, .Compare_Exchange, .Undefined_Instruction, .Memory_Fence, .Pause:
 		if vector_operand >= 0 {
 			return refuse(.Operand_Form_Not_Valid, operands[vector_operand].place)
 		}
@@ -1016,33 +1025,33 @@ instruction_encode :: proc "contextless" (encoding: ^Encoding, mnemonic: Mnemoni
 	case .Shift_Left, .Shift_Right_Logical, .Shift_Right_Arithmetic:
 		return shift_encode(encoding, mnemonic.operation, suffix_size, operands, word_place)
 	case .Move, .Add, .Subtract, .Compare, .Load_Address, .Push, .Pop,
-	     .Jump, .Jump_If, .Call, .Return, .Move_Sign_Extended,
-	     .Move_Zero_Extended, .Bitwise_And, .Bitwise_Or, .Bitwise_Xor,
-	     .Test, .Divide_Signed, .Divide_Unsigned, .Negate, .Bitwise_Not,
-	     .Increment, .Decrement, .Set_If, .Sign_Extend_Byte_To_Word,
-	     .Sign_Extend_Word_To_Long, .Sign_Extend_Long_To_Quad,
-	     .Sign_Extend_Word_To_Double, .Sign_Extend_Long_To_Double,
-	     .Sign_Extend_Quad_To_Octaword, .Store_Byte, .Repeat_Store_Byte,
-	     .Exchange, .Compare_Exchange, .Vector_Move, .Vector_Arithmetic,
-	     .Vector_From_Integer, .Integer_From_Vector, .Undefined_Instruction, .Memory_Fence, .Pause:
+		.Jump, .Jump_If, .Call, .Return, .Move_Sign_Extended,
+		.Move_Zero_Extended, .Bitwise_And, .Bitwise_Or, .Bitwise_Xor,
+		.Test, .Divide_Signed, .Divide_Unsigned, .Negate, .Bitwise_Not,
+		.Increment, .Decrement, .Set_If, .Sign_Extend_Byte_To_Word,
+		.Sign_Extend_Word_To_Long, .Sign_Extend_Long_To_Quad,
+		.Sign_Extend_Word_To_Double, .Sign_Extend_Long_To_Double,
+		.Sign_Extend_Quad_To_Octaword, .Store_Byte, .Repeat_Store_Byte,
+		.Exchange, .Compare_Exchange, .Vector_Move, .Vector_Arithmetic,
+		.Vector_From_Integer, .Integer_From_Vector, .Undefined_Instruction, .Memory_Fence, .Pause:
 	}
 
 	wanted := 2
 	switch mnemonic.operation {
 	case .Return, .Sign_Extend_Byte_To_Word, .Sign_Extend_Word_To_Long,
-	     .Sign_Extend_Long_To_Quad, .Sign_Extend_Word_To_Double,
-	     .Sign_Extend_Long_To_Double, .Sign_Extend_Quad_To_Octaword,
-	     .Store_Byte, .Repeat_Store_Byte, .Undefined_Instruction, .Memory_Fence, .Pause:
+		.Sign_Extend_Long_To_Quad, .Sign_Extend_Word_To_Double,
+		.Sign_Extend_Long_To_Double, .Sign_Extend_Quad_To_Octaword,
+		.Store_Byte, .Repeat_Store_Byte, .Undefined_Instruction, .Memory_Fence, .Pause:
 		wanted = 0
 	case .Jump, .Call, .Jump_If, .Push, .Pop, .Divide_Signed, .Divide_Unsigned,
-	     .Negate, .Bitwise_Not, .Increment, .Decrement, .Set_If:
+		.Negate, .Bitwise_Not, .Increment, .Decrement, .Set_If:
 		wanted = 1
 	case .Move, .Add, .Subtract, .Compare, .Bitwise_And, .Bitwise_Or,
-	     .Bitwise_Xor, .Test, .Load_Address, .Move_Sign_Extended,
-	     .Move_Zero_Extended, .Multiply_Signed, .Shift_Left,
-	     .Shift_Right_Logical, .Shift_Right_Arithmetic, .Exchange,
-	     .Compare_Exchange, .Vector_Move, .Vector_Arithmetic,
-	     .Vector_From_Integer, .Integer_From_Vector:
+		.Bitwise_Xor, .Test, .Load_Address, .Move_Sign_Extended,
+		.Move_Zero_Extended, .Multiply_Signed, .Shift_Left,
+		.Shift_Right_Logical, .Shift_Right_Arithmetic, .Exchange,
+		.Compare_Exchange, .Vector_Move, .Vector_Arithmetic,
+		.Vector_From_Integer, .Integer_From_Vector:
 	}
 	if len(operands) != wanted {
 		return refuse(.Operand_Count_Wrong, word_place, u64(len(operands)))
@@ -1103,7 +1112,7 @@ instruction_encode :: proc "contextless" (encoding: ^Encoding, mnemonic: Mnemoni
 			if target.kind != .Register && target.kind != .Memory {
 				return refuse(.Operand_Form_Not_Valid, target.place)
 			}
-			extension := mnemonic.operation == .Call ? u8(2) : u8(4)
+			extension := mnemonic.operation == .Call ?u8(2): u8(4)
 			if refusal := put_rex(encoding, false, 0, rm_index_of(target), rm_number_of(target), false, false, target.place); failed(refusal) {
 				return refusal
 			}
@@ -1124,7 +1133,7 @@ instruction_encode :: proc "contextless" (encoding: ^Encoding, mnemonic: Mnemoni
 		}
 		encoding.reference_field = encoding.count
 		encoding.reference_label = target.label
-		encoding.reference_kind = .Jump_Target
+		encoding.reference_kind  = .Jump_Target
 		encoding.reference_place = target.place
 		put_u32(encoding, 0)
 	case .Set_If:
@@ -1159,7 +1168,7 @@ instruction_encode :: proc "contextless" (encoding: ^Encoding, mnemonic: Mnemoni
 			if refusal := put_rex(encoding, false, 0, 0, operand.register.number, false, false, operand.place); failed(refusal) {
 				return refusal
 			}
-			opcode := mnemonic.operation == .Push ? u8(0x50) : u8(0x58)
+			opcode := mnemonic.operation == .Push ?u8(0x50): u8(0x58)
 			put_byte(encoding, opcode + operand.register.number & 7)
 		case .Immediate:
 			// PUSH imm8: 6A ib. PUSH imm32: 68 id, extended to 64 bits.
@@ -1215,7 +1224,7 @@ instruction_encode :: proc "contextless" (encoding: ^Encoding, mnemonic: Mnemoni
 	case .Compare_Exchange:
 		return compare_exchange_encode(encoding, mnemonic.locked, suffix_size, operands[0], operands[1], word_place)
 	case .Multiply_Signed, .Shift_Left, .Shift_Right_Logical, .Shift_Right_Arithmetic,
-	     .Vector_Move, .Vector_Arithmetic, .Vector_From_Integer, .Integer_From_Vector:
+		.Vector_Move, .Vector_Arithmetic, .Vector_From_Integer, .Integer_From_Vector:
 	}
 	return {}
 }
@@ -1227,7 +1236,7 @@ instruction_encode :: proc "contextless" (encoding: ^Encoding, mnemonic: Mnemoni
 // operation; the choice is the one of llvm-mc, so a test compares bytes.
 @(private)
 exchange_encode :: proc "contextless" (encoding: ^Encoding, suffix_size: Operand_Size, source: Operand, destination: Operand, word_place: Place) -> Refusal_Record {
-	operands := [2]Operand{source, destination}
+	operands      := [2]Operand {source, destination}
 	size, refusal := operation_size(suffix_size, operands[:])
 	if failed(refusal) {
 		return refusal
@@ -1255,7 +1264,7 @@ exchange_encode :: proc "contextless" (encoding: ^Encoding, suffix_size: Operand
 			return {}
 		}
 		if (source.register.number == 0 || destination.register.number == 0) && !(both_accumulator && size == .Bits_32) {
-			other := source.register.number == 0 ? destination.register : source.register
+			other := source.register.number == 0 ?destination.register: source.register
 			if refusal = put_operand_prefixes(encoding, size, 0, 0, other.number, false, false, word_place); failed(refusal) {
 				return refusal
 			}
@@ -1270,7 +1279,7 @@ exchange_encode :: proc "contextless" (encoding: ^Encoding, suffix_size: Operand
 	if refusal = put_operand_prefixes(encoding, size, register.register.number, rm_index_of(other), rm_number_of(other), force_rex, forbid_rex, conflict_place); failed(refusal) {
 		return refusal
 	}
-	put_byte(encoding, size == .Bits_8 ? u8(0x86) : u8(0x87))
+	put_byte(encoding, size == .Bits_8 ?u8(0x86): u8(0x87))
 	return put_rm_body(encoding, register.register.number, other)
 }
 
@@ -1279,7 +1288,7 @@ exchange_encode :: proc "contextless" (encoding: ^Encoding, suffix_size: Operand
 // the processor faults on `lock` with a register destination.
 @(private)
 compare_exchange_encode :: proc "contextless" (encoding: ^Encoding, locked: bool, suffix_size: Operand_Size, source: Operand, destination: Operand, word_place: Place) -> Refusal_Record {
-	operands := [2]Operand{source, destination}
+	operands      := [2]Operand {source, destination}
 	size, refusal := operation_size(suffix_size, operands[:])
 	if failed(refusal) {
 		return refusal
@@ -1303,7 +1312,7 @@ compare_exchange_encode :: proc "contextless" (encoding: ^Encoding, locked: bool
 		return refusal
 	}
 	put_byte(encoding, 0x0F)
-	put_byte(encoding, size == .Bits_8 ? u8(0xB0) : u8(0xB1))
+	put_byte(encoding, size == .Bits_8 ?u8(0xB0): u8(0xB1))
 	return put_rm_body(encoding, source.register.number, destination)
 }
 
@@ -1482,7 +1491,7 @@ extending_move_encode :: proc "contextless" (encoding: ^Encoding, mnemonic: Mnem
 	case .Bits_64, .Unknown:
 	}
 	if !valid_pair {
-		return refuse(.Operand_Size_Wrong, src_size == .Bits_64 || (src_size == .Bits_32 && mnemonic.operation == .Move_Zero_Extended) ? source.place : destination.place)
+		return refuse(.Operand_Size_Wrong, src_size == .Bits_64 || (src_size == .Bits_32 && mnemonic.operation == .Move_Zero_Extended) ?source.place: destination.place)
 	}
 	force_rex, forbid_rex, conflict_place := rex_flags_of(source, destination)
 	if dest_size == .Bits_16 {
@@ -1497,11 +1506,11 @@ extending_move_encode :: proc "contextless" (encoding: ^Encoding, mnemonic: Mnem
 	} else if mnemonic.operation == .Move_Sign_Extended {
 		// MOVSX r, r/m8: 0F BE /r. MOVSX r, r/m16: 0F BF /r.
 		put_byte(encoding, 0x0F)
-		put_byte(encoding, src_size == .Bits_8 ? u8(0xBE) : u8(0xBF))
+		put_byte(encoding, src_size == .Bits_8 ?u8(0xBE): u8(0xBF))
 	} else {
 		// MOVZX r, r/m8: 0F B6 /r. MOVZX r, r/m16: 0F B7 /r.
 		put_byte(encoding, 0x0F)
-		put_byte(encoding, src_size == .Bits_8 ? u8(0xB6) : u8(0xB7))
+		put_byte(encoding, src_size == .Bits_8 ?u8(0xB6): u8(0xB7))
 	}
 	return put_rm_body(encoding, destination.register.number, source)
 }
@@ -1510,7 +1519,7 @@ extending_move_encode :: proc "contextless" (encoding: ^Encoding, mnemonic: Mnem
 // source first, as the syntax of AT&T writes it.
 @(private)
 two_operand_encode :: proc "contextless" (encoding: ^Encoding, operation: Operation, suffix_size: Operand_Size, source: Operand, destination: Operand, word_place: Place) -> Refusal_Record {
-	operands := [2]Operand{source, destination}
+	operands      := [2]Operand {source, destination}
 	size, refusal := operation_size(suffix_size, operands[:])
 	if refusal.refusal != .None {
 		return refusal
@@ -1519,7 +1528,7 @@ two_operand_encode :: proc "contextless" (encoding: ^Encoding, operation: Operat
 		return refuse(.Mnemonic_Unknown, word_place)
 	}
 	destination_ok := destination.kind == .Register || destination.kind == .Memory
-	source_ok := source.kind == .Register || source.kind == .Immediate || source.kind == .Memory && destination.kind == .Register
+	source_ok      := source.kind == .Register || source.kind == .Immediate || source.kind == .Memory && destination.kind == .Register
 	if source.kind == .Label || !source_ok {
 		return refuse(.Operand_Form_Not_Valid, source.place)
 	}
@@ -1533,7 +1542,7 @@ two_operand_encode :: proc "contextless" (encoding: ^Encoding, operation: Operat
 	switch source.kind {
 	case .Register:
 		// r/m <- r: 8-bit is store-1, 16/32/64-bit is store.
-		opcode := size == .Bits_8 ? opcodes.store - 1 : opcodes.store
+		opcode := size == .Bits_8 ?opcodes.store - 1: opcodes.store
 		if refusal = put_operand_prefixes(encoding, size, source.register.number, rm_index_of(destination), rm_number_of(destination), force_rex, forbid_rex, conflict_place); failed(refusal) {
 			return refusal
 		}
@@ -1541,7 +1550,7 @@ two_operand_encode :: proc "contextless" (encoding: ^Encoding, operation: Operat
 		return put_rm_body(encoding, source.register.number, destination)
 	case .Memory:
 		// r <- r/m: 8-bit is load-1, 16/32/64-bit is load.
-		opcode := size == .Bits_8 ? opcodes.load - 1 : opcodes.load
+		opcode := size == .Bits_8 ?opcodes.load - 1: opcodes.load
 		if refusal = put_operand_prefixes(encoding, size, destination.register.number, index_number(source), base_number(source), force_rex, forbid_rex, conflict_place); failed(refusal) {
 			return refusal
 		}
@@ -1620,7 +1629,7 @@ immediate_encode :: proc "contextless" (encoding: ^Encoding, operation: Operatio
 			if refusal = put_operand_prefixes(encoding, size, 0, 0, destination.register.number, force_rex, forbid_rex, conflict_place); failed(refusal) {
 				return refusal
 			}
-			base_opcode := size == .Bits_8 ? u8(0xB0) : u8(0xB8)
+			base_opcode := size == .Bits_8 ?u8(0xB0): u8(0xB8)
 			put_byte(encoding, base_opcode + destination.register.number & 7)
 			switch size {
 			case .Bits_8:
@@ -1637,7 +1646,7 @@ immediate_encode :: proc "contextless" (encoding: ^Encoding, operation: Operatio
 		if refusal = put_operand_prefixes(encoding, size, 0, rm_index_of(destination), rm_number_of(destination), force_rex, forbid_rex, conflict_place); failed(refusal) {
 			return refusal
 		}
-		put_byte(encoding, size == .Bits_8 ? u8(0xC6) : u8(0xC7))
+		put_byte(encoding, size == .Bits_8 ?u8(0xC6): u8(0xC7))
 		if refusal = put_rm_body(encoding, 0, destination); failed(refusal) {
 			return refusal
 		}
@@ -1669,7 +1678,7 @@ immediate_encode :: proc "contextless" (encoding: ^Encoding, operation: Operatio
 	if refusal = put_operand_prefixes(encoding, size, 0, rm_index_of(destination), rm_number_of(destination), force_rex, forbid_rex, conflict_place); failed(refusal) {
 		return refusal
 	}
-	put_byte(encoding, short ? u8(0x83) : u8(0x81))
+	put_byte(encoding, short ?u8(0x83): u8(0x81))
 	if refusal = put_rm_body(encoding, opcodes.extension, destination); failed(refusal) {
 		return refusal
 	}
@@ -1687,13 +1696,13 @@ immediate_encode :: proc "contextless" (encoding: ^Encoding, operation: Operatio
 // (F6 /0 ib, F7 /0 iw/id).
 @(private)
 test_encode :: proc "contextless" (encoding: ^Encoding, suffix_size: Operand_Size, source: Operand, destination: Operand, word_place: Place) -> Refusal_Record {
-	operands := [2]Operand{source, destination}
+	operands      := [2]Operand {source, destination}
 	size, refusal := operation_size(suffix_size, operands[:])
 	if failed(refusal) {
 		return refusal
 	}
 	destination_ok := destination.kind == .Register || destination.kind == .Memory
-	source_ok := source.kind == .Register || source.kind == .Immediate || source.kind == .Memory && destination.kind == .Register
+	source_ok      := source.kind == .Register || source.kind == .Immediate || source.kind == .Memory && destination.kind == .Register
 	if source.kind == .Label || !source_ok {
 		return refuse(.Operand_Form_Not_Valid, source.place)
 	}
@@ -1710,7 +1719,7 @@ test_encode :: proc "contextless" (encoding: ^Encoding, suffix_size: Operand_Siz
 		if refusal = put_operand_prefixes(encoding, size, source.register.number, rm_index_of(destination), rm_number_of(destination), force_rex, forbid_rex, conflict_place); failed(refusal) {
 			return refusal
 		}
-		put_byte(encoding, size == .Bits_8 ? u8(0x84) : u8(0x85))
+		put_byte(encoding, size == .Bits_8 ?u8(0x84): u8(0x85))
 		return put_rm_body(encoding, source.register.number, destination)
 	case .Memory:
 		// TEST is commutative: `test mem, reg` encodes as TEST r/m, r with
@@ -1718,7 +1727,7 @@ test_encode :: proc "contextless" (encoding: ^Encoding, suffix_size: Operand_Siz
 		if refusal = put_operand_prefixes(encoding, size, destination.register.number, index_number(source), base_number(source), force_rex, forbid_rex, conflict_place); failed(refusal) {
 			return refusal
 		}
-		put_byte(encoding, size == .Bits_8 ? u8(0x84) : u8(0x85))
+		put_byte(encoding, size == .Bits_8 ?u8(0x84): u8(0x85))
 		return put_memory(encoding, destination.register.number, source)
 	case .Immediate:
 		// TEST r/m, imm: F6 /0 ib (8-bit), F7 /0 iw/id (16/32/64-bit).
@@ -1730,7 +1739,7 @@ test_encode :: proc "contextless" (encoding: ^Encoding, suffix_size: Operand_Siz
 		if refusal = put_operand_prefixes(encoding, size, 0, rm_index_of(destination), rm_number_of(destination), force_rex, forbid_rex, conflict_place); failed(refusal) {
 			return refusal
 		}
-		put_byte(encoding, size == .Bits_8 ? u8(0xF6) : u8(0xF7))
+		put_byte(encoding, size == .Bits_8 ?u8(0xF6): u8(0xF7))
 		if refusal = put_rm_body(encoding, 0, destination); failed(refusal) {
 			return refusal
 		}
@@ -1757,7 +1766,7 @@ unary_encode :: proc "contextless" (encoding: ^Encoding, operation: Operation, s
 	if operand.kind != .Register && operand.kind != .Memory {
 		return refuse(.Operand_Form_Not_Valid, operand.place)
 	}
-	operands := [1]Operand{operand}
+	operands      := [1]Operand {operand}
 	size, refusal := operation_size(suffix_size, operands[:])
 	if failed(refusal) {
 		return refusal
@@ -1782,22 +1791,22 @@ unary_encode :: proc "contextless" (encoding: ^Encoding, operation: Operation, s
 	case .Decrement:
 		opcode_8, opcode_wide, extension = 0xFE, 0xFF, 1
 	case .Move, .Add, .Subtract, .Compare, .Load_Address, .Push, .Pop,
-	     .Jump, .Jump_If, .Call, .Return, .Move_Sign_Extended,
-	     .Move_Zero_Extended, .Bitwise_And, .Bitwise_Or, .Bitwise_Xor,
-	     .Test, .Multiply_Signed, .Shift_Left, .Shift_Right_Logical,
-	     .Shift_Right_Arithmetic, .Set_If, .Sign_Extend_Byte_To_Word,
-	     .Sign_Extend_Word_To_Long, .Sign_Extend_Long_To_Quad,
-	     .Sign_Extend_Word_To_Double, .Sign_Extend_Long_To_Double,
-	     .Sign_Extend_Quad_To_Octaword, .Store_Byte, .Repeat_Store_Byte,
-	     .Exchange, .Compare_Exchange, .Vector_Move, .Vector_Arithmetic,
-	     .Vector_From_Integer, .Integer_From_Vector, .Undefined_Instruction, .Memory_Fence, .Pause:
+		.Jump, .Jump_If, .Call, .Return, .Move_Sign_Extended,
+		.Move_Zero_Extended, .Bitwise_And, .Bitwise_Or, .Bitwise_Xor,
+		.Test, .Multiply_Signed, .Shift_Left, .Shift_Right_Logical,
+		.Shift_Right_Arithmetic, .Set_If, .Sign_Extend_Byte_To_Word,
+		.Sign_Extend_Word_To_Long, .Sign_Extend_Long_To_Quad,
+		.Sign_Extend_Word_To_Double, .Sign_Extend_Long_To_Double,
+		.Sign_Extend_Quad_To_Octaword, .Store_Byte, .Repeat_Store_Byte,
+		.Exchange, .Compare_Exchange, .Vector_Move, .Vector_Arithmetic,
+		.Vector_From_Integer, .Integer_From_Vector, .Undefined_Instruction, .Memory_Fence, .Pause:
 		return refuse(.Mnemonic_Unknown, word_place)
 	}
 	force_rex, forbid_rex, conflict_place := rex_flags_of(operand)
 	if refusal = put_operand_prefixes(encoding, size, 0, rm_index_of(operand), rm_number_of(operand), force_rex, forbid_rex, conflict_place); failed(refusal) {
 		return refusal
 	}
-	put_byte(encoding, size == .Bits_8 ? opcode_8 : opcode_wide)
+	put_byte(encoding, size == .Bits_8 ?opcode_8: opcode_wide)
 	return put_rm_body(encoding, extension, operand)
 }
 
@@ -1824,7 +1833,7 @@ multiply_signed_encode :: proc "contextless" (encoding: ^Encoding, suffix_size: 
 		if refusal = put_operand_prefixes(encoding, size, 0, rm_index_of(operand), rm_number_of(operand), force_rex, forbid_rex, conflict_place); failed(refusal) {
 			return refusal
 		}
-		put_byte(encoding, size == .Bits_8 ? u8(0xF6) : u8(0xF7))
+		put_byte(encoding, size == .Bits_8 ?u8(0xF6): u8(0xF7))
 		return put_rm_body(encoding, 5, operand)
 	case 2:
 		source, destination := operands[0], operands[1]
@@ -1868,7 +1877,7 @@ multiply_signed_encode :: proc "contextless" (encoding: ^Encoding, suffix_size: 
 
 @(private)
 multiply_signed_immediate_encode :: proc "contextless" (encoding: ^Encoding, suffix_size: Operand_Size, immediate: Operand, source: Operand, destination: Operand, word_place: Place) -> Refusal_Record {
-	sized := [2]Operand{source, destination}
+	sized         := [2]Operand {source, destination}
 	size, refusal := operation_size(suffix_size, sized[:])
 	if failed(refusal) {
 		return refusal
@@ -1888,7 +1897,7 @@ multiply_signed_immediate_encode :: proc "contextless" (encoding: ^Encoding, suf
 	if refusal = put_operand_prefixes(encoding, size, destination.register.number, rm_index_of(source), rm_number_of(source), false, false, destination.place); failed(refusal) {
 		return refusal
 	}
-	put_byte(encoding, short ? u8(0x6B) : u8(0x69))
+	put_byte(encoding, short ?u8(0x6B): u8(0x69))
 	if refusal = put_rm_body(encoding, destination.register.number, source); failed(refusal) {
 		return refusal
 	}
@@ -1920,23 +1929,23 @@ shift_encode :: proc "contextless" (encoding: ^Encoding, operation: Operation, s
 	case .Shift_Right_Arithmetic:
 		extension = 7
 	case .Move, .Add, .Subtract, .Compare, .Load_Address, .Push, .Pop,
-	     .Jump, .Jump_If, .Call, .Return, .Move_Sign_Extended,
-	     .Move_Zero_Extended, .Bitwise_And, .Bitwise_Or, .Bitwise_Xor,
-	     .Test, .Multiply_Signed, .Divide_Signed, .Divide_Unsigned, .Negate,
-	     .Bitwise_Not, .Increment, .Decrement, .Set_If,
-	     .Sign_Extend_Byte_To_Word, .Sign_Extend_Word_To_Long,
-	     .Sign_Extend_Long_To_Quad, .Sign_Extend_Word_To_Double,
-	     .Sign_Extend_Long_To_Double, .Sign_Extend_Quad_To_Octaword,
-	     .Store_Byte, .Repeat_Store_Byte, .Exchange, .Compare_Exchange,
-	     .Vector_Move, .Vector_Arithmetic, .Vector_From_Integer,
-	     .Integer_From_Vector, .Undefined_Instruction, .Memory_Fence, .Pause:
+		.Jump, .Jump_If, .Call, .Return, .Move_Sign_Extended,
+		.Move_Zero_Extended, .Bitwise_And, .Bitwise_Or, .Bitwise_Xor,
+		.Test, .Multiply_Signed, .Divide_Signed, .Divide_Unsigned, .Negate,
+		.Bitwise_Not, .Increment, .Decrement, .Set_If,
+		.Sign_Extend_Byte_To_Word, .Sign_Extend_Word_To_Long,
+		.Sign_Extend_Long_To_Quad, .Sign_Extend_Word_To_Double,
+		.Sign_Extend_Long_To_Double, .Sign_Extend_Quad_To_Octaword,
+		.Store_Byte, .Repeat_Store_Byte, .Exchange, .Compare_Exchange,
+		.Vector_Move, .Vector_Arithmetic, .Vector_From_Integer,
+		.Integer_From_Vector, .Undefined_Instruction, .Memory_Fence, .Pause:
 		return refuse(.Mnemonic_Unknown, word_place)
 	}
 	target := operands[len(operands) - 1]
 	if target.kind != .Register && target.kind != .Memory {
 		return refuse(.Operand_Form_Not_Valid, target.place)
 	}
-	sized := [1]Operand{target}
+	sized         := [1]Operand {target}
 	size, refusal := operation_size(suffix_size, sized[:])
 	if failed(refusal) {
 		return refusal
@@ -1949,7 +1958,7 @@ shift_encode :: proc "contextless" (encoding: ^Encoding, operation: Operation, s
 		if refusal = put_operand_prefixes(encoding, size, 0, rm_index_of(target), rm_number_of(target), force_rex, forbid_rex, conflict_place); failed(refusal) {
 			return refusal
 		}
-		put_byte(encoding, size == .Bits_8 ? u8(0xD0) : u8(0xD1))
+		put_byte(encoding, size == .Bits_8 ?u8(0xD0): u8(0xD1))
 		return put_rm_body(encoding, extension, target)
 	}
 	count := operands[0]
@@ -1962,7 +1971,7 @@ shift_encode :: proc "contextless" (encoding: ^Encoding, operation: Operation, s
 		if refusal = put_operand_prefixes(encoding, size, 0, rm_index_of(target), rm_number_of(target), force_rex, forbid_rex, conflict_place); failed(refusal) {
 			return refusal
 		}
-		put_byte(encoding, size == .Bits_8 ? u8(0xD2) : u8(0xD3))
+		put_byte(encoding, size == .Bits_8 ?u8(0xD2): u8(0xD3))
 		return put_rm_body(encoding, extension, target)
 	case .Immediate:
 		if count.value < 0 || count.value > 255 {
@@ -1972,10 +1981,10 @@ shift_encode :: proc "contextless" (encoding: ^Encoding, operation: Operation, s
 			return refusal
 		}
 		if count.value == 1 {
-			put_byte(encoding, size == .Bits_8 ? u8(0xD0) : u8(0xD1))
+			put_byte(encoding, size == .Bits_8 ?u8(0xD0): u8(0xD1))
 			return put_rm_body(encoding, extension, target)
 		}
-		put_byte(encoding, size == .Bits_8 ? u8(0xC0) : u8(0xC1))
+		put_byte(encoding, size == .Bits_8 ?u8(0xC0): u8(0xC1))
 		if refusal = put_rm_body(encoding, extension, target); failed(refusal) {
 			return refusal
 		}

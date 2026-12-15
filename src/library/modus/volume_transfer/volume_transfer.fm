@@ -9,11 +9,13 @@
 // One outstanding command lets the next transfer reuse the same device region.
 disk_call :: proc "contextless" (link: ^ring.Ring, command: block.Command, values: [7]u64 = {}) -> (ring.Record, bool) {
 	deadline := system.answer_deadline(system.time())
-	for !system.send(&link.commands, ring.Record{kind = u32(command), values = values}) {
+
+	for !system.send(&link.commands, ring.Record { kind = u32(command), values = values }) {
 		wait: system.Wait
 		system.wait_room(&wait, &link.commands)
 		if system.wait_end(&wait, deadline) >= deadline do return {}, false
 	}
+
 	for {
 		if reply, ok := system.receive(&link.completions); ok do return reply, reply.kind == u32(call_outcome.Call_Outcome.Succeeded)
 		wait: system.Wait
@@ -23,7 +25,7 @@ disk_call :: proc "contextless" (link: ^ring.Ring, command: block.Command, value
 }
 
 Transfer :: struct {
-	link: ^ring.Ring,
+	link:   ^ring.Ring,
 	blocks: u64,
 	buffer: []u8,
 }
@@ -41,15 +43,16 @@ extent :: proc "contextless" (transfer: ^Transfer, phase: Phase, offset: u64, da
 	buffer := transfer.buffer
 	if len(buffer) < block.BLOCK_SIZE || len(buffer) % block.BLOCK_SIZE != 0 do return false
 	done := 0
+
 	for done < len(data) {
 		position := offset + u64(done)
-		first := position / block.BLOCK_SIZE
-		start := int(position % block.BLOCK_SIZE)
-		length := min(len(buffer) - start, len(data) - done)
-		count := (start + length + block.BLOCK_SIZE - 1) / block.BLOCK_SIZE
-		words := [7]u64{0 = first, 1 = u64(count)}
-		part := buffer[start:][:length]
-		source := data[done:][:length]
+		first    := position / block.BLOCK_SIZE
+		start    := int(position % block.BLOCK_SIZE)
+		length   := min(len(buffer) - start, len(data) - done)
+		count    := (start + length + block.BLOCK_SIZE - 1) / block.BLOCK_SIZE
+		words    := [7]u64 {0 = first, 1 = u64(count)}
+		part     := buffer[start:][:length]
+		source   := data[done:][:length]
 		switch phase {
 		case .Write:
 			if start != 0 || length % block.BLOCK_SIZE != 0 {
@@ -60,11 +63,13 @@ extent :: proc "contextless" (transfer: ^Transfer, phase: Phase, offset: u64, da
 		case .Verify:
 			// A completion without a DMA transfer must not verify stale data.
 			for byte, index in source do part[index] = ~byte
+
 			if _, ok := disk_call(transfer.link, .Read, words); !ok do return false
 			if string(part) != string(source) do return false
 		}
 		done += length
 	}
+
 	return true
 }
 
@@ -78,9 +83,10 @@ verify_extent :: proc "contextless" (state: rawptr, offset: u64, data: []u8) -> 
 
 attach :: proc "contextless" (link: ^ring.Ring, handle: system.Handle, info: [7]u64) -> (Transfer, bool) {
 	blocks := info[0]
-	pages := min(min(blocks, info[1]), u64(operation.MEMORY_PAGE_LIMIT))
+	pages  := min(min(blocks, info[1]), u64(operation.MEMORY_PAGE_LIMIT))
+
 	// Contiguous memory can be fragmented. A smaller request still works.
-	for ; pages > 0; pages /= 2 {
+	for; pages > 0; pages /= 2 {
 		region, created := system.memory_create(pages, 0, {.Contiguous})
 		if created != .Succeeded do continue
 		defer system.close(region)
@@ -88,20 +94,21 @@ attach :: proc "contextless" (link: ^ring.Ring, handle: system.Handle, info: [7]
 		if mapped != .Succeeded do continue
 		given, offered := system.give(handle, region, {.Read, .Write})
 		if offered == .Succeeded {
-			if _, ok := disk_call(link, .Attach, {0 = u64(given)}); ok {
+			if _, ok := disk_call(link, .Attach, { 0 = u64(given) }); ok {
 				return {link = link, blocks = blocks, buffer = ([^]u8)(address)[:pages * block.BLOCK_SIZE]}, true
 			}
 		}
 		system.memory_unmap(address)
 		return {}, false
 	}
+
 	return {}, false
 }
 
 detach :: proc "contextless" (transfer: ^Transfer) -> bool {
 	_, released := disk_call(transfer.link, .Detach)
-	unmapped := system.memory_unmap(raw_data(transfer.buffer))
-	transfer^ = {}
+	unmapped    := system.memory_unmap(raw_data(transfer.buffer))
+	transfer^    = {}
 	return released && unmapped == .Succeeded
 }
 
@@ -111,7 +118,7 @@ write :: proc "contextless" (handle: system.Handle, volume: []u8) -> string {
 	link, opened := system.ring_open(handle)
 	if opened != .Succeeded do return "cannot open the scratch disk ring"
 	defer system.ring_close(&link)
-	info := disk_call(&link, .Info) or { return "cannot read the scratch disk size" }
+	info   := disk_call(&link, .Info) or { return "cannot read the scratch disk size" }
 	blocks := u64(len(volume) / block.BLOCK_SIZE)
 	if len(volume) % block.BLOCK_SIZE != 0 || blocks == 0 || info.values[0] != blocks || info.values[1] == 0 do return "scratch disk size differs from the volume"
 	transfer := attach(&link, handle, info.values) or { return "cannot attach the disk transfer region" }

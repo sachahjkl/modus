@@ -56,10 +56,10 @@ owned_key_cache_misses: u64
 // a scope across nested operations (e.g. freeze_tree reading a source store
 // while committing objects to a target store).
 Store_Crypto_Scope :: struct {
-	keys:          store_encryption.Store_Keys,
-	has_keys:      bool,
-	store_index:   int,
-	owner_slot:    u8,
+	keys:        store_encryption.Store_Keys,
+	has_keys:    bool,
+	store_index: int,
+	owner_slot:  u8,
 	was_encrypted: bool,
 }
 
@@ -103,6 +103,7 @@ owned_tag :: proc "contextless" (keys: ^Principal_Storage, name: string) -> (fie
 owned_store_keys_put :: proc "contextless" (store_index: int, slot: u64, keys: ^store_encryption.Store_Keys) {
 	target := -1
 	oldest := 0
+
 	for &entry, idx in owned_key_cache {
 		if entry.occupied && int(entry.store_index) == store_index {
 			target = idx
@@ -116,6 +117,7 @@ owned_store_keys_put :: proc "contextless" (store_index: int, slot: u64, keys: ^
 			oldest = idx
 		}
 	}
+
 	if target < 0 {
 		target = oldest
 		intrinsics.mem_zero_volatile(&owned_key_cache[target].keys, size_of(store_encryption.Store_Keys))
@@ -142,11 +144,12 @@ owned_store_keys_get :: proc "contextless" (store_index: int) -> (keys: store_en
 	if checked == 0 {
 		return {}, .Wrong
 	}
-	slot := u64(checked - 1)
+	slot  := u64(checked - 1)
 	pkeys := principal_keys_held(slot)
 	if pkeys == nil {
 		return {}, .Wrong
 	}
+
 	for &entry in owned_key_cache {
 		if entry.occupied && int(entry.store_index) == store_index && entry.slot == u8(slot) {
 			owned_key_cache_tick += 1
@@ -154,11 +157,12 @@ owned_store_keys_get :: proc "contextless" (store_index: int) -> (keys: store_en
 			return entry.keys, .Good
 		}
 	}
+
 	// Cache miss: re-derive from principal_storage and verify Store_Block.
 	owned_key_cache_misses += 1
 	sb: format.Store_Block
 	defer intrinsics.mem_zero_volatile(&sb, size_of(sb))
-	sb_ptr := store_cell(store_index).store
+	sb_ptr       := store_cell(store_index).store
 	read_outcome := read_single_tagged(sb_ptr, (^Block)(&sb), store_index, checked)
 	if read_outcome != .Good {
 		return {}, read_outcome
@@ -184,11 +188,11 @@ owned_store_keys_get :: proc "contextless" (store_index: int) -> (keys: store_en
 // store_crypto_save captures the current active encryption scope by value.
 @(private = "file")
 store_crypto_save :: proc "contextless" () -> (prev: Store_Crypto_Scope) {
-	prev.store_index = active_store_index
-	prev.owner_slot = active_store_owner_slot
+	prev.store_index   = active_store_index
+	prev.owner_slot    = active_store_owner_slot
 	prev.was_encrypted = object_source.encrypted
 	if active_store_keys != nil {
-		prev.keys = active_store_keys_value
+		prev.keys     = active_store_keys_value
 		prev.has_keys = true
 	}
 	return prev
@@ -199,14 +203,14 @@ store_crypto_save :: proc "contextless" () -> (prev: Store_Crypto_Scope) {
 store_crypto_set_active :: proc "contextless" (store_index: int, owner_slot: u8, keys: ^store_encryption.Store_Keys) {
 	if keys != nil {
 		active_store_keys_value = keys^
-		active_store_keys = &active_store_keys_value
+		active_store_keys       = &active_store_keys_value
 		object_source.encrypted = true
 	} else {
 		intrinsics.mem_zero_volatile(&active_store_keys_value, size_of(active_store_keys_value))
-		active_store_keys = nil
+		active_store_keys       = nil
 		object_source.encrypted = false
 	}
-	active_store_index = store_index
+	active_store_index      = store_index
 	active_store_owner_slot = owner_slot
 }
 
@@ -264,7 +268,8 @@ owned_find :: proc "contextless" (slot: u64, name: string) -> int {
 	field := owned_tag(keys, name) or {
 		return -1
 	}
-	for index in 0 ..< store_numbers() {
+
+	for index in 0..<store_numbers() {
 		if !store_listed(index) || store_cell(index).name != field {
 			continue
 		}
@@ -272,9 +277,10 @@ owned_find :: proc "contextless" (slot: u64, name: string) -> int {
 			owned_checked[index] = u8(slot + 1)
 			return index
 		}
-		system.log_fact(.Warning, Owned_Store_Refused{store = u64(index), slot = slot})
+		system.log_fact(.Warning, Owned_Store_Refused {store = u64(index), slot = slot})
 		return -1
 	}
+
 	return -1
 }
 
@@ -352,7 +358,7 @@ owned_make :: proc "contextless" (slot: u64, name: string, error: ^errors.Error_
 	if !random.fill_for_a_key(&salt_generator, salt[:], .Processor, error) {
 		return {}, {}, {}, false
 	}
-	owner = principal_keys.owner_seal(keys, name, salt) or_return
+	owner      = principal_keys.owner_seal(keys, name, salt) or_return
 	store_keys = store_encryption.store_keys_of(keys.storage_key, keys.identifier, salt) or_return
 	return owner, field, store_keys, true
 }
@@ -362,7 +368,7 @@ owned_make :: proc "contextless" (slot: u64, name: string, error: ^errors.Error_
 // another one.
 owned_name_into :: proc "contextless" (index: int, slot: u64, buffer: ^[format.OWNER_FIELD_SIZE]u8) -> string {
 	buffer^ = {}
-	keys := principal_keys_held(slot)
+	keys   := principal_keys_held(slot)
 	if keys == nil {
 		return ""
 	}
@@ -430,6 +436,7 @@ erase_transient_buffers :: proc "contextless" () {
 // drops their pending pools, and erases transient plaintext buffers.
 owned_checks_clear :: proc "contextless" (slot: u64) {
 	mark := u8(slot + 1)
+
 	// Evict only block_cache entries tagged to this slot or its verified stores.
 	for &entry in block_cache {
 		if entry.number == 0 {
@@ -439,17 +446,20 @@ owned_checks_clear :: proc "contextless" (slot: u64) {
 			intrinsics.mem_zero_volatile(&entry, size_of(Cached_Block))
 		}
 	}
+
 	for &checked, index in owned_checked {
 		if checked == mark {
 			storage_mount.hash_index_clear_store(&opened, index)
 			checked = 0
 		}
 	}
+
 	for &entry in owned_key_cache {
 		if entry.occupied && entry.slot == u8(slot) {
 			intrinsics.mem_zero_volatile(&entry, size_of(Owned_Key_Cache_Entry))
 		}
 	}
+
 	pending_drop_slot(slot)
 	erase_transient_buffers()
 }

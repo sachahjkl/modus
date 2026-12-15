@@ -12,36 +12,39 @@ stream :: #import "std:hash/blake3"
 
 Library_Batch :: struct {
 	builder, seed: []u8,
-	resources: []Boot_Image_File,
+	resources:     []Boot_Image_File,
 }
 
 library_batch :: proc(arena: ^memory.Arena, tc: Toolchain, folder, work_dir: string, names: []string) -> (Library_Batch, bool) {
 	catalog := os.lookup_env("LEXPKGS_SOURCE", memory.arena_allocator(arena)) or { return {}, false }
-	extra := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
+	extra   := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	batch: Library_Batch
 	decoder, writer := false, false
+
 	for name in names {
 		if name == "modus_sdk" {
 			data := library_bytes(arena, folder, name) or { return {}, false }
-			if collections.append(&extra, Boot_Image_File{name = name, data = data}) != .None do return {}, false
+			if collections.append(&extra, Boot_Image_File { name = name, data = data }) != .None do return {}, false
 			continue
 		}
 		if batch.seed == nil {
-			batch.seed = c_compiler_module(arena, tc) or { return {}, false }
+			batch.seed    = c_compiler_module(arena, tc) or { return {}, false }
 			batch.builder = build_source_builder(arena, tc, work_dir, batch.seed) or { return {}, false }
-			if collections.append(&extra, Boot_Image_File{name = "compiler_seed", data = batch.seed}) != .None do return {}, false
-			for item in ([2]Boot_Image_File{{name = "compiler", data = batch.seed}, {name = "source_builder", data = batch.builder}}) {
+			if collections.append(&extra, Boot_Image_File { name = "compiler_seed", data = batch.seed }) != .None do return {}, false
+
+			for item in ([2]Boot_Image_File { { name = "compiler", data = batch.seed }, { name = "source_builder", data = batch.builder } }) {
 				hash := blake3_hex(arena, blake3.hash(item.data)) or { return {}, false }
 				out_fmt(arena, "modustool: pin {} {}\n", item.name, hash)
 			}
 		}
 		if !append_library_sources(arena, folder, catalog, name, &extra) do return {}, false
 		files := collections.to_slice(&extra)
-		hash := blake3_hex(arena, blake3.hash(files[len(files)-1].data)) or { return {}, false }
+		hash  := blake3_hex(arena, blake3.hash(files[len(files) - 1].data)) or { return {}, false }
 		out_fmt(arena, "modustool: pin {} {}\n", name, hash)
 		if name == "stb_image" do decoder = true
 		if name == "stb_image_write" do writer = true
 	}
+
 	// The decoder test needs a writer, but its recipe does not.
 	if decoder && !writer && !append_library_sources(arena, folder, catalog, "stb_image_write", &extra) do return {}, false
 	batch.resources = collections.to_slice(&extra)
@@ -50,14 +53,16 @@ library_batch :: proc(arena: ^memory.Arena, tc: Toolchain, folder, work_dir: str
 
 build_source_builder :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, seed: []u8) -> ([]u8, bool) {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&b, "#module source_builder\ncompiler_seed_hash := [32]u8{")
+	_  = sb_append_str(&b, "#module source_builder\ncompiler_seed_hash := [32]u8{")
+
 	for byte in blake3.hash(seed) {
-		_ = sb_append_str(&b, "0x")
+		_    = sb_append_str(&b, "0x")
 		_, _ = strings.builder_write_hex(&b, u64(byte), 2, false)
-		_ = sb_append_str(&b, ",")
+		_    = sb_append_str(&b, ",")
 	}
-	_ = sb_append_str(&b, "}\n")
-	files := Boot_Image_File.[{name = "pins.fm", data = transmute([]u8)strings.to_string(&b)}]
+
+	_      = sb_append_str(&b, "}\n")
+	files := Boot_Image_File.[{name = "pins.fm", data = transmute([]u8) strings.to_string(&b)}]
 	built := build_outside_module(arena, tc, "tools/modustool/machine/source_builder", work_dir, ".", true, "vendor/formula_compiler", files[:])
 	if !built.ok {
 		err_str(built.error_text)
@@ -68,27 +73,28 @@ build_source_builder :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: stri
 
 native_library_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, folder, package_name: string, extra: ^collections.Array(Boot_Image_File)) -> bool {
 	catalog := os.lookup_env("LEXPKGS_SOURCE", memory.arena_allocator(arena)) or { return false }
-	seed := c_compiler_module(arena, tc) or { return false }
-	if collections.append(extra, Boot_Image_File{name = "compiler_seed", data = seed}) != .None do return false
+	seed    := c_compiler_module(arena, tc) or { return false }
+	if collections.append(extra, Boot_Image_File { name = "compiler_seed", data = seed }) != .None do return false
 	if !append_library_sources(arena, folder, catalog, package_name, extra) do return false
 	if package_name == "stb_image" do return append_library_sources(arena, folder, catalog, "stb_image_write", extra)
 	return true
 }
 
 append_package_files :: proc(arena: ^memory.Arena, folder, catalog, name, pin: string, payload: ^strings.Builder) -> bool {
-	path := fmt_arena(arena, "{}/{}.files", folder, name) or { return false }
-	list := read_file_bytes(arena, path) or { return false }
-	paths := c_units.source_paths(arena, transmute(string)list) or { err_fmt(arena, "modustool: check the paths and order in {}\n", path); return false }
+	path  := fmt_arena(arena, "{}/{}.files", folder, name) or { return false }
+	list  := read_file_bytes(arena, path) or { return false }
+	paths := c_units.source_paths(arena, transmute(string) list) or { err_fmt(arena, "modustool: check the paths and order in {}\n", path); return false }
 	state := stream.init()
 	stream.update(&state, list)
 
 	for relative in paths {
 		source := fmt_arena(arena, "{}/{}/{}", folder, name, relative) or { return false }
-		data := read_file_bytes(arena, source) or { err_fmt(arena, "modustool: cannot read {}\n", source); return false }
+		data   := read_file_bytes(arena, source) or { err_fmt(arena, "modustool: cannot read {}\n", source); return false }
 		digest := blake3.hash(data)
 		stream.update(&state, digest[:])
-		if !source_field(payload, relative) || !source_field(payload, transmute(string)data) do return false
+		if !source_field(payload, relative) || !source_field(payload, transmute(string) data) do return false
 	}
+
 	actual := blake3_hex(arena, stream.final(&state)) or { return false }
 	if actual != pin {
 		err_fmt(arena, "modustool: {} sources differ from the native library pin: {}\n", name, actual)
@@ -115,22 +121,23 @@ append_library_sources :: proc(arena: ^memory.Arena, folder, catalog, package_na
 	}
 
 	if library == .Stb_Truetype || library == .Stb_Vorbis {
-		key := "LEXPKGS_TEST_FONT" if library == .Stb_Truetype else "LEXPKGS_TEST_SOUND"
-		path := os.lookup_env(key, memory.arena_allocator(arena)) or { return false }
+		key     := "LEXPKGS_TEST_FONT" if library == .Stb_Truetype else "LEXPKGS_TEST_SOUND"
+		path    := os.lookup_env(key, memory.arena_allocator(arena)) or { return false }
 		fixture := read_file_bytes(arena, path) or { return false }
-		if collections.append(extra, Boot_Image_File{name = key, data = fixture}) != .None do return false
+		if collections.append(extra, Boot_Image_File { name = key, data = fixture }) != .None do return false
 	}
-	manifest := fmt_arena(arena, "{}/pkgs/{}/{}.manifest", catalog, package_name, package_name) or { return false }
+	manifest    := fmt_arena(arena, "{}/pkgs/{}/{}.manifest", catalog, package_name, package_name) or { return false }
 	description := read_file_bytes(arena, manifest) or { return false }
-	payload := strings.builder_make(0, memory.arena_allocator(arena))
-	if !source_field(&payload, package_name) || !source_field(&payload, transmute(string)description) do return false
+	payload     := strings.builder_make(0, memory.arena_allocator(arena))
+	if !source_field(&payload, package_name) || !source_field(&payload, transmute(string) description) do return false
 	recipe: []u8
 	if pin_set != "" {
-		path := fmt_arena(arena, "{}/pkgs/{}/{}.recipe", catalog, package_name, package_name) or { return false }
+		path  := fmt_arena(arena, "{}/pkgs/{}/{}.recipe", catalog, package_name, package_name) or { return false }
 		recipe = read_file_bytes(arena, path) or { return false }
 	}
-	if !source_field(&payload, transmute(string)recipe) do return false
+	if !source_field(&payload, transmute(string) recipe) do return false
 	files := c_units.library_files(arena, library) or { return false }
+
 	for name in files {
 
 		root, relative := folder, name
@@ -144,12 +151,12 @@ append_library_sources :: proc(arena: ^memory.Arena, folder, catalog, package_na
 		case "modus_errors.h": pin = "fc1b45301b1445c7aafcf03bc2d6123a663a4dbe03dc9c9dd24880d81d7a0ce6"
 		case "modus_call_outcome.h": pin = "502cc3833e50d4654b96eaabc039d69854417690670653f4aab7424f2adea311"
 		case "stb_dxt_entry.c", "stb_image_entry.c", "stb_image_conf.h", "stb_image_write_entry.c", "stb_image_write_conf.h",
-		     "stb_truetype_conf.h", "stb_truetype_entry.c",
-		     "stb_vorbis_conf.h", "stb_vorbis_entry.c",
-		     "miniaudio_conf.h", "miniaudio_entry.c",
-		     "zstd_conf.h", "zstd_entry.c",
-		     "lua_conf.h", "lua_entry.c", "lua_output.c", "lua_output.h",
-		     "sqlite_entry.c", "sqlite_vfs.c", "sqlite_vfs.h":
+			"stb_truetype_conf.h", "stb_truetype_entry.c",
+			"stb_vorbis_conf.h", "stb_vorbis_entry.c",
+			"miniaudio_conf.h", "miniaudio_entry.c",
+			"zstd_conf.h", "zstd_entry.c",
+			"lua_conf.h", "lua_entry.c", "lua_output.c", "lua_output.h",
+			"sqlite_entry.c", "sqlite_vfs.c", "sqlite_vfs.h":
 			root = fmt_arena(arena, "{}/pkgs/{}", catalog, package_name) or { return false }
 		case "lexpkgs_glue.h": root, relative = catalog, "glue/lexpkgs_glue.h"
 		case "modus_thin_libc.h", "modus_thin_libc_memory.c", "modus_thin_libc.c", "modus_thin_libc_chibicc.s", "modus_thin_libc_math.c": root = "src/outside/c_programs/thin_libc"
@@ -167,10 +174,11 @@ append_library_sources :: proc(arena: ^memory.Arena, folder, catalog, package_na
 				return false
 			}
 		}
-		if !source_field(&payload, name) || !source_field(&payload, transmute(string)data) do return false
+		if !source_field(&payload, name) || !source_field(&payload, transmute(string) data) do return false
 	}
+
 	if pin_set != "" && !append_package_files(arena, folder, catalog, package_name, pin_set, &payload) do return false
-	return collections.append(extra, Boot_Image_File{name = package_name, data = transmute([]u8)strings.to_string(&payload)}) == .None
+	return collections.append(extra, Boot_Image_File {name = package_name, data = transmute([]u8) strings.to_string(&payload)}) == .None
 }
 
 native_library_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
@@ -182,12 +190,13 @@ native_library_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 	tc := discover_toolchain(arena)
 	first: []u8
-	for pass in 0 ..< 2 {
+
+	for pass in 0..<2 {
 		folder := fmt_arena(arena, WORK_MACHINE_DIR + "/native_library_{}", pass) or { return EXIT_FAILURE }
 		volume, count, ok := build_console_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, scenario = .Recipes, libraries = opts.positional[1:], native_library = true)
 		if !ok || !boot_console_volume(arena, tc, opts, folder, volume, "10240", count, 0, scenario = .Recipes) do return EXIT_FAILURE
 		receipt := join_path(arena, folder, "scratch_disk.img") or { return EXIT_FAILURE }
-		bytes := read_file_bytes(arena, receipt) or { return EXIT_FAILURE }
+		bytes   := read_file_bytes(arena, receipt) or { return EXIT_FAILURE }
 		if len(bytes) != library_receipt_size(1) do return EXIT_FAILURE
 		hash: blake3.Hash
 		copy(hash[:], bytes[:len(hash)])
@@ -203,8 +212,9 @@ native_library_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			err_fmt(arena, "modustool: the native {} builds differ\n", package_name)
 			return EXIT_FAILURE
 		}
-		out_fmt(arena, "modustool: native {} build {}: {} bytes, BLAKE3 {}\n", package_name, pass+1, len(file), name)
+		out_fmt(arena, "modustool: native {} build {}: {} bytes, BLAKE3 {}\n", package_name, pass + 1, len(file), name)
 	}
+
 	out_fmt(arena, "modustool: [PASS] two fresh machines produced identical {} modules\n", package_name)
 	return EXIT_OK
 }

@@ -152,7 +152,7 @@ rescale_step :: proc "contextless" (machine: ^Rescale_Machine, input: Rescale_In
 		}
 	case .Resize_Offered:
 		if machine.phase == .Steady {
-			machine.phase = .Resizing
+			machine.phase   = .Resizing
 			machine.serial += 1
 		}
 	case .Resize_Taken, .Resize_Refused:
@@ -160,7 +160,7 @@ rescale_step :: proc "contextless" (machine: ^Rescale_Machine, input: Rescale_In
 			return .None, false
 		}
 		machine.phase = .Steady
-		refused = input.kind == .Resize_Refused
+		refused       = input.kind == .Resize_Refused
 		if refused {
 			// The compositor shows the surface before the resize.
 			machine.serial -= 1
@@ -198,9 +198,9 @@ rescale_step :: proc "contextless" (machine: ^Rescale_Machine, input: Rescale_In
 // wanted, of the next serial.
 @(private)
 rescale_offer :: proc "contextless" (machine: ^Rescale_Machine) -> Rescale_Action {
-	machine.phase = .Offered
-	machine.scale = machine.wanted
-	machine.serial += 1
+	machine.phase    = .Offered
+	machine.scale    = machine.wanted
+	machine.serial  += 1
 	machine.declined = false
 	return .Offer
 }
@@ -369,20 +369,21 @@ surface_size_of :: proc "contextless" (width, height: int, scale: scale_factor.S
 // in early_records or the completions ring without consuming it.
 @(private)
 pending_resized_queued :: proc "contextless" (window: ^Window) -> bool {
-	for i in 0 ..< window.early_count {
+	for i in 0..<window.early_count {
 		rec := window.early_records[(window.early_first + i) % EARLY_RECORD_CAPACITY]
 		if rec.kind == u32(Event_Kind.Resized) {
 			return true
 		}
 	}
+
 	q := &window.ring.completions
 	if q.counters != nil && q.records != nil {
-		read := intrinsics.atomic_load_explicit(&q.counters.read, .Acquire)
+		read  := intrinsics.atomic_load_explicit(&q.counters.read, .Acquire)
 		write := intrinsics.atomic_load_explicit(&q.counters.write, .Acquire)
-		cap := q.mask + 1
+		cap   := q.mask + 1
 		count := write - read
 		if count <= cap {
-			for i in u32(0) ..< count {
+			for i in u32(0)..<count {
 				if q.records[(read + i) & q.mask].kind == u32(Event_Kind.Resized) {
 					return true
 				}
@@ -420,11 +421,11 @@ rescale_take :: proc "contextless" (window: ^Window, input: Rescale_Input) {
 		window.rescale.wanted = input.scale
 		return
 	}
-	offered := window.rescale
-	resize_end := resize_end_of(offered, input)
+	offered         := window.rescale
+	resize_end      := resize_end_of(offered, input)
 	action, refused := rescale_step(&window.rescale, input)
 	if refused && input.kind == .Refused {
-		system.log_fact(.Warning, Surface_Refused{serial = input.serial, scale = u64(offered.scale), window = window_fact_title(window)})
+		system.log_fact(.Warning, Surface_Refused {serial = input.serial, scale = u64(offered.scale), window = window_fact_title(window)})
 	}
 	asked := window.asked_surface
 	// A Taken of another serial, or in another phase, answers an older
@@ -441,14 +442,14 @@ rescale_take :: proc "contextless" (window: ^Window, input: Rescale_Input) {
 		if surface_answer_map(window, input.memory, asked.screen_width, asked.screen_height) {
 			window.view_width, window.view_height = asked.view_width, asked.view_height
 			window.width, window.height = asked.layout_width, asked.layout_height
-			window.resized_picture_due = true
+			window.resized_picture_due  = true
 		} else {
 			action = surface_not_mapped(window, input.serial)
 		}
 	case .Back_To_Shown:
 		// The compositor shows the surface before the resize, which the
 		// window still holds and draws.
-		system.log_fact(.Warning, Resize_Refused{width = u64(asked.view_width), height = u64(asked.view_height), kept_width = u64(window.view_width), kept_height = u64(window.view_height), window = window_fact_title(window)})
+		system.log_fact(.Warning, Resize_Refused {width = u64(asked.view_width), height = u64(asked.view_height), kept_width = u64(window.view_width), kept_height = u64(window.view_height), window = window_fact_title(window)})
 	}
 	// The compositor made the offered surface: the window maps it and
 	// presents it. The line that a reader of the log waits for after a
@@ -456,7 +457,7 @@ rescale_take :: proc "contextless" (window: ^Window, input: Rescale_Input) {
 	if input.kind == .Taken && offered.phase == .Offered && input.serial == offered.serial {
 		if surface_answer_map(window, input.memory, asked.screen_width, asked.screen_height) {
 			rescale_first_picture(window)
-			system.log_fact(.Info, Surface_Rescaled{width = u64(window.canvas.width), height = u64(window.canvas.height), scale = u64(offered.scale), window = window_fact_title(window)})
+			system.log_fact(.Info, Surface_Rescaled {width = u64(window.canvas.width), height = u64(window.canvas.height), scale = u64(offered.scale), window = window_fact_title(window)})
 		} else {
 			action = surface_not_mapped(window, input.serial)
 		}
@@ -486,7 +487,7 @@ rescale_due_run :: proc "contextless" (window: ^Window) {
 		if ring.count(&window.ring.commands) == ring.capacity(&window.ring.commands) {
 			return
 		}
-		if !system.send(&window.ring.commands, ring.Record{kind = u32(Command.Surface_Declined), values = {0 = window.decline_serial, 1 = u64(window.decline_scale)}}) {
+		if !system.send(&window.ring.commands, ring.Record { kind = u32(Command.Surface_Declined), values = { 0 = window.decline_serial, 1 = u64(window.decline_scale) } }) {
 			return
 		}
 		window.decline_due = false
@@ -505,7 +506,7 @@ rescale_due_run :: proc "contextless" (window: ^Window) {
 		// The view names the surface that the window offers next: the
 		// compositor takes a clamp only when it is the asked size
 		// (window_resize.md, "The clamp of a fixed window").
-		if !system.send(&window.ring.commands, ring.Record{kind = u32(Command.Surface_Release), values = {0 = window.rescale.serial, 1 = u64(max(window.view_width, 0)), 2 = u64(max(window.view_height, 0))}}) {
+		if !system.send(&window.ring.commands, ring.Record { kind = u32(Command.Surface_Release), values = { 0 = window.rescale.serial, 1 = u64(max(window.view_width, 0)), 2 = u64(max(window.view_height, 0)) } }) {
 			return
 		}
 	case .Offer:
@@ -538,12 +539,12 @@ rescale_offer_send :: proc "contextless" (window: ^Window) -> (sent: bool) {
 	screen_width, screen_height := surface_size_of(window.view_width, window.view_height, scale)
 	granted, status := surface_budget_give(window, screen_width, screen_height)
 	if status != .Succeeded {
-		system.log_fact(.Warning, Surface_Not_Made{width = u64(screen_width), height = u64(screen_height), scale = u64(scale), status = call_outcome.Call_Outcome_Word(status), window = window_fact_title(window)})
+		system.log_fact(.Warning, Surface_Not_Made {width = u64(screen_width), height = u64(screen_height), scale = u64(scale), status = call_outcome.Call_Outcome_Word(status), window = window_fact_title(window)})
 		rescale_decline(window)
 		return false
 	}
 	window.asked_surface = {screen_width = screen_width, screen_height = screen_height}
-	system.send(&window.ring.commands, ring.Record{kind = u32(Command.Surface_Rescale), values = {0 = u64(granted), 1 = u64(screen_width), 2 = u64(screen_height), 3 = u64(scale), 4 = window.rescale.serial}})
+	system.send(&window.ring.commands, ring.Record {kind = u32(Command.Surface_Rescale), values = {0 = u64(granted), 1 = u64(screen_width), 2 = u64(screen_height), 3 = u64(scale), 4 = window.rescale.serial}})
 	return true
 }
 
@@ -559,7 +560,7 @@ rescale_decline :: proc "contextless" (window: ^Window) {
 	rescale_declined_step(&window.rescale)
 	window.decline_due, window.decline_serial, window.decline_scale = true, window.rescale.serial, window.rescale.scale
 	window.pictures = {}
-	window.canvas = {}
+	window.canvas   = {}
 }
 
 // rescale_declined_step moves a machine in Offered to Released, declined:
@@ -568,7 +569,7 @@ rescale_decline :: proc "contextless" (window: ^Window) {
 // it with rescale_step.
 rescale_declined_step :: proc "contextless" (machine: ^Rescale_Machine) {
 	if machine.phase == .Offered {
-		machine.phase = .Released
+		machine.phase    = .Released
 		machine.declined = true
 	}
 }
@@ -644,7 +645,7 @@ surface_answer_map :: proc "contextless" (window: ^Window, memory: system.Handle
 		system.close(memory)
 	}
 	needed := (u64(max(screen_width, 0) * max(screen_height, 0) * size_of(graphics.Color) * PICTURE_COUNT) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
-	if kind != .Memory || rights & {.Read, .Write} != {.Read, .Write} || needed == 0 {
+	if kind != .Memory || rights & { .Read, .Write } != { .Read, .Write } || needed == 0 {
 		return false
 	}
 	if pages, size_status := system.memory_size(memory); size_status != .Succeeded || pages < needed {
@@ -663,7 +664,7 @@ surface_answer_map :: proc "contextless" (window: ^Window, memory: system.Handle
 // surface go and the window offers a surface again at Released.
 @(private)
 surface_not_mapped :: proc "contextless" (window: ^Window, serial: u64) -> Rescale_Action {
-	system.log_fact(.Warning, Surface_Not_Mapped{serial = serial, window = window_fact_title(window)})
+	system.log_fact(.Warning, Surface_Not_Mapped {serial = serial, window = window_fact_title(window)})
 	window.pictures, window.canvas = {}, {}
 	window.rescale.phase = .Releasing
 	return .Release
@@ -680,9 +681,11 @@ surface_take :: proc "contextless" (window: ^Window, memory: system.Handle, addr
 		system.close(window.surface)
 	}
 	window.surface = memory
+
 	for &picture, index in window.pictures {
 		picture = {pixels = ([^]graphics.Color)(address)[index * screen_width * screen_height:], width = screen_width, height = screen_height, stride = screen_width}
 	}
+
 	window.picture = 0
-	window.canvas = window.pictures[0]
+	window.canvas  = window.pictures[0]
 }

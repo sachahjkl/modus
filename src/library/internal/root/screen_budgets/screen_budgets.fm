@@ -40,9 +40,10 @@ held :: proc "contextless" (table: ^Table, side: Side) -> (count: int, pages: u6
 	for extra in table.extras[side] {
 		if extra.handle != 0 {
 			count += 1
-			pages = pages > max(u64) - extra.pages ? max(u64) : pages + extra.pages
+			pages  = pages > max(u64) - extra.pages ?max(u64): pages + extra.pages
 		}
 	}
+
 	return
 }
 
@@ -55,6 +56,7 @@ draining :: proc "contextless" (table: ^Table) -> bool {
 			}
 		}
 	}
+
 	return false
 }
 
@@ -67,10 +69,11 @@ grow_take :: proc "contextless" (table: ^Table, compositor_handle, compositor_pa
 		return 0
 	}
 	compositor_place, compositor_free := free_place(table, .Compositor)
-	service_place, service_free := free_place(table, .Service)
+	service_place, service_free       := free_place(table, .Service)
 	if !compositor_free || !service_free {
 		return 0
 	}
+
 	for side in Side {
 		for extra in table.extras[side] {
 			if extra.handle != 0 && (extra.handle == compositor_handle || extra.handle == service_handle) {
@@ -78,11 +81,12 @@ grow_take :: proc "contextless" (table: ^Table, compositor_handle, compositor_pa
 			}
 		}
 	}
-	table.last_growth += 1
+
+	table.last_growth   += 1
 	table.last_growth_at = now
 	growth = table.last_growth
 	table.extras[.Compositor][compositor_place] = {compositor_handle, compositor_pages, growth, false}
-	table.extras[.Service][service_place] = {service_handle, service_pages, growth, false}
+	table.extras[.Service][service_place]       = {service_handle, service_pages, growth, false}
 	return growth
 }
 
@@ -93,6 +97,7 @@ free_place :: proc "contextless" (table: ^Table, side: Side) -> (place: int, ok:
 			return index, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -101,6 +106,7 @@ free_place :: proc "contextless" (table: ^Table, side: Side) -> (place: int, ok:
 // budget of that growth.
 grow_undo :: proc "contextless" (table: ^Table, growth: u64) -> bool {
 	found := false
+
 	for side in Side {
 		for &extra in table.extras[side] {
 			if growth != 0 && extra.handle != 0 && extra.growth == growth && !extra.draining {
@@ -109,6 +115,7 @@ grow_undo :: proc "contextless" (table: ^Table, growth: u64) -> bool {
 			}
 		}
 	}
+
 	return found
 }
 
@@ -120,12 +127,14 @@ release :: proc "contextless" (table: ^Table, side: Side, growth: u64) -> (handl
 	if growth == 0 {
 		return 0, false
 	}
+
 	for &extra in table.extras[side] {
 		if extra.handle != 0 && extra.growth == growth && !extra.draining {
 			extra.draining = true
 			return extra.handle, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -145,6 +154,7 @@ drained :: proc "contextless" (table: ^Table, handle, pages_left: u64) -> bool {
 			}
 		}
 	}
+
 	return false
 }
 
@@ -157,13 +167,14 @@ stop :: proc "contextless" (table: ^Table, side: Side) -> (handles: [memory_scre
 		handles[place] = extra.handle
 		extra = {}
 	}
+
 	return
 }
 
 // The two processes in the order of the gives of a growth: the sender
 // first, so a refused give leaves no handle in a process that would not
 // learn of it, and a refused second give takes back the first.
-GIVE_ORDER :: [2]Side{.Service, .Compositor}
+GIVE_ORDER :: [2]Side {.Service, .Compositor}
 
 // The give of the handle of a side to its process, and the take-back of a
 // handle that it gave.
@@ -174,14 +185,17 @@ Take_Back_Procedure :: #type proc "contextless" (side: Side)
 // neither, as each give that passed is taken back when a later one fails.
 give_both :: proc "contextless" (give: Give_Procedure, take_back: Take_Back_Procedure) -> bool {
 	order := GIVE_ORDER
+
 	for side, place in order {
 		if !give(side) {
 			for given in order[:place] {
 				take_back(given)
 			}
+
 			return false
 		}
 	}
+
 	return true
 }
 

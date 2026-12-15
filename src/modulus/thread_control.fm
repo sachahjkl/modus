@@ -96,9 +96,9 @@ thread_control_state_refuse :: #force_inline proc "contextless" (
 	operation := &processor_self().operation
 	operation.thread_state_refusal = refusal
 	operation.thread_state_refused_argument = argument
-	operation.thread_state_refused_value = value
-	operation.thread_state_refused_limit = limit
-	operation.thread_state_refused_found = found
+	operation.thread_state_refused_value    = value
+	operation.thread_state_refused_limit    = limit
+	operation.thread_state_refused_found    = found
 	switch refusal {
 	case .Thread_Absent, .Process_Absent:
 		return .Nothing_Has_That_Name
@@ -117,7 +117,7 @@ thread_control_ended_refuse :: #force_inline proc "contextless" (by_machine: boo
 	if by_machine {
 		return thread_control_state_refuse(.Thread_Absent, 2, target_value)
 	}
-	return thread_control_state_refuse(.Thread_Ended, target_argument, target_value, 0, can_read_state ? u64(op.Process_State.Stopped) : 0)
+	return thread_control_state_refuse(.Thread_Ended, target_argument, target_value, 0, can_read_state ?u64(op.Process_State.Stopped): 0)
 }
 
 // thread_control runs the operation Thread_Control. The caller holds the
@@ -125,9 +125,9 @@ thread_control_ended_refuse :: #force_inline proc "contextless" (by_machine: boo
 // when the operation asked for it.
 thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7]u64) -> Operation_Outcome {
 	caller_process_index := threads[caller_index].process
-	caller_process := &processes[caller_process_index]
+	caller_process       := &processes[caller_process_index]
 	// The record of the operation starts with no refusal (command_run).
-	cpu := processor_self()
+	cpu       := processor_self()
 	operation := &cpu.operation
 	command, command_known := enum_word.member_of_word(op.Thread_Control_Command, v[2])
 	if !command_known || command == .None {
@@ -145,16 +145,16 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 			return .Argument_Refused
 		}
 		capacity, status := wait_room_set(&threads[caller_index], caller_process, v[4])
-		results[0] = capacity
+		results[0]        = capacity
 		return status
 	}
 	target_index: u32
-	owner := caller_process_index
-	by_machine := false // The machine handle names the thread: a write sets its weight limit, or the limit of its placement.
+	owner       := caller_process_index
+	by_machine  := false // The machine handle names the thread: a write sets its weight limit, or the limit of its placement.
 	by_debugger := false // The process handle with Debug names the thread: the caller is the debugger of its process.
 	target_argument: i64 = 2
-	target_value: u64 = v[1]
-	can_read_state := true
+	target_value: u64    = v[1]
+	can_read_state      := true
 	if v[0] == 0 {
 		// A breakpoint is written only by the debugger of the process of
 		// the thread, through its process handle.
@@ -180,7 +180,7 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 			if !(machine_rights <= named.rights) {
 				return .Grant_Or_Right_Missing
 			}
-			by_machine = true
+			by_machine     = true
 			place, serial := v[1] & 0xFFFF_FFFF, u32(v[1] >> 32)
 			if place == 0 || place >= u64(thread_table_capacity) {
 				return thread_control_state_refuse(.Thread_Absent, 2, v[1])
@@ -189,7 +189,7 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 			// new thread only under the control lock (thread_create), so
 			// with it the serial names one thread until the operation ends.
 			require_control() or_return
-			target_index = u32(place)
+			target_index  = u32(place)
 			target_state := intrinsics.atomic_load(&threads[target_index].state)
 			target_owner := intrinsics.atomic_load(&threads[target_index].process)
 			if threads[target_index].serial != serial || target_state == .None || target_state == .Stopped || target_owner == 0 {
@@ -203,7 +203,7 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 				return .Grant_Or_Right_Missing
 			}
 			require_control() or_return
-			by_debugger = true
+			by_debugger    = true
 			can_read_state = .Read in named.rights
 			owner = named.object
 		} else {
@@ -216,11 +216,11 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 			// The right of the command: a handle that a process gave so
 			// that another one can end a thread (Control) does not let it
 			// hold the thread or write its registers.
-			slot := handle_find(caller_process, v[0], .Thread, op.thread_control_rights(command)) or_return
+			slot        := handle_find(caller_process, v[0], .Thread, op.thread_control_rights(command)) or_return
 			target_index = slot.object
 			target_argument = 1
-			target_value = v[0]
-			can_read_state = .Read in slot.rights
+			target_value    = v[0]
+			can_read_state  = .Read in slot.rights
 			// A thread of another process: its process lock, which the
 			// lock order allows only with the control lock. The process of
 			// a thread changes only under the control lock (thread_finish).
@@ -231,7 +231,7 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 		}
 	}
 	if owner == 0 {
-		return thread_control_state_refuse(.Thread_Ended, target_argument, target_value, 0, can_read_state ? u64(op.Process_State.Stopped) : 0) // The thread ended.
+		return thread_control_state_refuse(.Thread_Ended, target_argument, target_value, 0, can_read_state ?u64(op.Process_State.Stopped): 0) // The thread ended.
 	}
 	// The lock of the process of the caller is held already: then this
 	// takes nothing (process_lock).
@@ -242,12 +242,12 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 		// holding a Debug-only handle without Read cannot tell stopped from
 		// live targets via Error_Record.unit.
 		if !debugger_is(owner, caller_process_index) {
-			return thread_control_state_refuse(.Not_Debugger, 1, v[0], 0, can_read_state ? u64(processes[owner].state) : 0)
+			return thread_control_state_refuse(.Not_Debugger, 1, v[0], 0, can_read_state ?u64(processes[owner].state): 0)
 		}
 	}
 	if processes[owner].state == .Stopped || processes[owner].state == .None {
 		if by_debugger {
-			return thread_control_state_refuse(.Process_Stopped, 1, v[0], 0, can_read_state ? u64(processes[owner].state) : 0)
+			return thread_control_state_refuse(.Process_Stopped, 1, v[0], 0, can_read_state ?u64(processes[owner].state): 0)
 		}
 		return thread_control_ended_refuse(by_machine, target_argument, target_value, can_read_state)
 	}
@@ -279,10 +279,10 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 		// the debugger is never above the stop count, and the end of the
 		// debugging takes back the stops of the debugger and no others.
 		if by_debugger && thread.debug_stops == 0 {
-			return thread_control_state_refuse(.Not_Stopped, target_argument, target_value, 1, can_read_state ? u64(intrinsics.atomic_load(&thread.state)) : 0)
+			return thread_control_state_refuse(.Not_Stopped, target_argument, target_value, 1, can_read_state ?u64(intrinsics.atomic_load(&thread.state)): 0)
 		}
 		if !by_debugger && intrinsics.atomic_load(&thread.control_stops) <= thread.debug_stops {
-			return thread_control_state_refuse(.Not_Stopped, target_argument, target_value, 1, can_read_state ? u64(intrinsics.atomic_load(&thread.state)) : 0)
+			return thread_control_state_refuse(.Not_Stopped, target_argument, target_value, 1, can_read_state ?u64(intrinsics.atomic_load(&thread.state)): 0)
 		}
 		status := thread_control_resume(thread, results, target_argument, target_value, can_read_state)
 		if status == .Succeeded && by_debugger {
@@ -290,7 +290,7 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 		}
 		return status
 	case .Read_Registers, .Write_Registers, .Read_Extended_State, .Write_Extended_State:
-		size := command == .Read_Registers || command == .Write_Registers ? u64(size_of(op.Thread_Registers)) : extended_state_size
+		size := command == .Read_Registers || command == .Write_Registers ?u64(size_of(op.Thread_Registers)): extended_state_size
 		writes_to_the_caller := command == .Read_Registers || command == .Read_Extended_State
 		if v[4] < size || !user_range(caller_process, v[3], size, writes_to_the_caller) {
 			return .Argument_Refused
@@ -298,9 +298,9 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 		if target_index == caller_index || !thread_held_off_processor(thread) {
 			thread_state := intrinsics.atomic_load(&thread.state)
 			if target_index != caller_index && (thread_state == .None || thread_state == .Stopped || intrinsics.atomic_load(&thread.stop_requested)) {
-				return thread_control_state_refuse(.Thread_Ended, target_argument, target_value, 0, can_read_state ? u64(op.Process_State.Stopped) : 0)
+				return thread_control_state_refuse(.Thread_Ended, target_argument, target_value, 0, can_read_state ?u64(op.Process_State.Stopped): 0)
 			}
-			return thread_control_state_refuse(.Not_Held, target_argument, target_value, 1, can_read_state ? u64(thread_state) : 0)
+			return thread_control_state_refuse(.Not_Held, target_argument, target_value, 1, can_read_state ?u64(thread_state): 0)
 		}
 		// The case above holds the four members of a copy of the state.
 		switch {
@@ -323,7 +323,7 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 			thread.debugger_step = by_debugger && registers.rflags & FLAG_TRAP != 0
 		case command == .Read_Extended_State:
 			user_copy_to_process(v[3], &thread.extended_state, size)
-			results[1] = transmute(u64)extended_state_components
+			results[1] = transmute(u64) extended_state_components
 		case command == .Write_Extended_State:
 			written := &cpu.extended_state_written
 			// The bytes past the size of a save keep the values of the thread:
@@ -351,9 +351,9 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 		if target_index == caller_index || !thread_held_off_processor(thread) {
 			thread_state := intrinsics.atomic_load(&thread.state)
 			if target_index != caller_index && (thread_state == .None || thread_state == .Stopped || intrinsics.atomic_load(&thread.stop_requested)) {
-				return thread_control_state_refuse(.Thread_Ended, target_argument, target_value, 0, can_read_state ? u64(op.Process_State.Stopped) : 0)
+				return thread_control_state_refuse(.Thread_Ended, target_argument, target_value, 0, can_read_state ?u64(op.Process_State.Stopped): 0)
 			}
-			return thread_control_state_refuse(.Not_Held, target_argument, target_value, 1, can_read_state ? u64(thread_state) : 0)
+			return thread_control_state_refuse(.Not_Held, target_argument, target_value, 1, can_read_state ?u64(thread_state): 0)
 		}
 		// One copy in the memory of the kernel: the values that the check
 		// accepts are the values that the thread gets.
@@ -439,7 +439,7 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 					return write_status
 				}
 				// A weight or a request above the one that the thread has.
-				refusal, refused, most = write_refusal, u64(write_refusal == .Request ? schedule.request : schedule.weight), u64(write_most)
+				refusal, refused, most = write_refusal, u64(write_refusal == .Request ?schedule.request: schedule.weight), u64(write_most)
 			}
 			if refusal != .None {
 				operation.thread_write_refusal, operation.thread_write_refused_value, operation.thread_write_refused_limit = refusal, refused, most
@@ -468,7 +468,7 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 			write_status, refusal, most := thread_placement_write(thread, placement, by_machine, target_index == caller_index, target_argument, target_value, can_read_state)
 			if write_status == .Argument_Refused {
 				// The refused set, and the set that it had to stay inside.
-				refused := refusal == .Processors_Limit ? placement.processors_limit : placement.processors
+				refused := refusal == .Processors_Limit ?placement.processors_limit: placement.processors
 				operation.thread_write_refusal, operation.thread_write_refused_value, operation.thread_write_refused_limit = refusal, refused, most
 			}
 			if write_status != .Succeeded {
@@ -566,7 +566,7 @@ thread_schedule_read :: proc "contextless" (thread: ^Thread, by_machine: bool, t
 	if thread_schedule_ends(thread) {
 		return {}, thread_control_ended_refuse(by_machine, target_argument, target_value, can_read_state)
 	}
-	return op.Thread_Schedule{weight = thread.weight, request = thread.request, weight_limit = thread.weight_limit, new_thread_weight_limit = thread.new_thread_weight_limit}, .Succeeded
+	return op.Thread_Schedule {weight = thread.weight, request = thread.request, weight_limit = thread.weight_limit, new_thread_weight_limit = thread.new_thread_weight_limit}, .Succeeded
 }
 
 // thread_schedule_write gives a thread a weight and a request, in any state
@@ -608,7 +608,7 @@ thread_schedule_write :: proc "contextless" (thread: ^Thread, schedule: op.Threa
 	if thread_schedule_ends(thread) {
 		return thread_control_ended_refuse(by_machine, target_argument, target_value, can_read_state), .None, 0
 	}
-	old_weight := thread.weight
+	old_weight   := thread.weight
 	weight_limit := thread.weight_limit
 	new_thread_weight_limit := thread.new_thread_weight_limit
 	weight, request: u32
@@ -616,8 +616,8 @@ thread_schedule_write :: proc "contextless" (thread: ^Thread, schedule: op.Threa
 		after := op.thread_schedule_after_machine_write(schedule)
 		weight, request, weight_limit, new_thread_weight_limit = after.weight, after.request, after.weight_limit, after.new_thread_weight_limit
 	} else {
-		weight = schedule.weight == 0 ? old_weight : schedule.weight
-		request = schedule.request == 0 ? thread.request : schedule.request
+		weight  = schedule.weight == 0 ?old_weight: schedule.weight
+		request = schedule.request == 0 ?thread.request: schedule.request
 		if weight > old_weight {
 			return .Argument_Refused, .Weight, old_weight
 		}
@@ -650,7 +650,7 @@ thread_placement_read :: proc "contextless" (thread: ^Thread, by_machine: bool, 
 	if thread_schedule_ends(thread) {
 		return {}, thread_control_ended_refuse(by_machine, target_argument, target_value, can_read_state)
 	}
-	return op.Thread_Placement{processors = thread.processors, processors_limit = thread.processors_limit}, .Succeeded
+	return op.Thread_Placement {processors = thread.processors, processors_limit = thread.processors_limit}, .Succeeded
 }
 
 // thread_placement_write gives a thread a set of processors, in any state
@@ -713,19 +713,20 @@ thread_placement_write :: proc "contextless" (thread: ^Thread, written: op.Threa
 		processors_limit = intrinsics.atomic_load(&thread.processors_limit),
 	}
 	after: op.Thread_Placement
-	after, refusal, most = op.thread_placement_after_write(written, held, every_processor, by_machine)
+	after, refusal, most      = op.thread_placement_after_write(written, held, every_processor, by_machine)
 	entered, widened_in_list := false, false
 	target: u32
+
 	for {
 		entered, widened_in_list = false, false
-		home := intrinsics.atomic_load(&thread.home)
-		target = refusal == .None ? placement_home(after.processors, home) : home
+		home  := intrinsics.atomic_load(&thread.home)
+		target = refusal == .None ?placement_home(after.processors, home): home
 		first, second := min(home, target), max(home, target)
 		lock_take(&run_queues[first].lock, .Run)
 		if second != first {
 			lock_take(&run_queues[second].lock, .Run)
 		}
-		status = .Succeeded
+		status        = .Succeeded
 		home_changed := false
 		switch {
 		case intrinsics.atomic_load(&thread.home) != home:
@@ -761,6 +762,7 @@ thread_placement_write :: proc "contextless" (thread: ^Thread, written: op.Threa
 			break
 		}
 	}
+
 	if status != .Succeeded {
 		return status, refusal, most
 	}
@@ -783,11 +785,13 @@ thread_of_number :: proc "contextless" (process_index: u32, number: u64) -> u32 
 	if number >= op.THREAD_CAPACITY {
 		return 0
 	}
+
 	for &thread, slot in threads[1:] {
 		if thread.process == process_index && u64(thread.number) == number && thread.state != .None && thread.state != .Stopped && !thread.finished {
 			return u32(slot + 1)
 		}
 	}
+
 	return 0
 }
 
@@ -798,10 +802,10 @@ thread_of_number :: proc "contextless" (process_index: u32, number: u64) -> u32 
 // them. The calling thread stops at the end of its kernel entry.
 thread_control_stop :: proc "contextless" (index: u32, results: ^[7]u64, target_argument: i64, target_value: u64, can_read_state: bool) -> Operation_Outcome {
 	thread := &threads[index]
-	home := run_lock(thread)
+	home   := run_lock(thread)
 	if thread.state == .None || thread.state == .Stopped || intrinsics.atomic_load(&thread.stop_requested) {
 		run_unlock(home)
-		return thread_control_state_refuse(.Thread_Ended, target_argument, target_value, 0, can_read_state ? u64(op.Process_State.Stopped) : 0)
+		return thread_control_state_refuse(.Thread_Ended, target_argument, target_value, 0, can_read_state ?u64(op.Process_State.Stopped): 0)
 	}
 	if thread.control_stops >= op.THREAD_STOP_COUNT_LIMIT {
 		stops := u64(thread.control_stops)
@@ -820,7 +824,7 @@ thread_control_stop :: proc "contextless" (index: u32, results: ^[7]u64, target_
 		queue_remove(thread)
 	}
 	running := thread.processor
-	serial := thread.serial
+	serial  := thread.serial
 	run_unlock(home)
 	self := processor_self()
 	if running != 0 && processors[running - 1] != self {
@@ -841,10 +845,10 @@ thread_control_resume :: proc "contextless" (thread: ^Thread, results: ^[7]u64, 
 	if thread.control_stops == 0 {
 		thread_state := thread.state
 		run_unlock(home)
-		return thread_control_state_refuse(.Not_Stopped, target_argument, target_value, 1, can_read_state ? u64(thread_state) : 0)
+		return thread_control_state_refuse(.Not_Stopped, target_argument, target_value, 1, can_read_state ?u64(thread_state): 0)
 	}
 	intrinsics.atomic_store(&thread.control_stops, thread.control_stops - 1)
-	count := thread.control_stops
+	count  := thread.control_stops
 	queued := false
 	if count == 0 && thread.state == .Ready && thread.processor == 0 && !thread.queued && !intrinsics.atomic_load(&thread.stop_requested) {
 		queue_ready(thread, .Woken)
@@ -877,8 +881,9 @@ thread_held_off_processor :: proc "contextless" (thread: ^Thread) -> bool {
 		return false
 	}
 	if thread.fault_waits {
-		cpu := processor_self()
+		cpu  := processor_self()
 		self := &threads[cpu.current]
+
 		for intrinsics.atomic_load(&thread.processor) != 0 {
 			if intrinsics.atomic_load(&self.stop_requested) {
 				return false
@@ -886,6 +891,7 @@ thread_held_off_processor :: proc "contextless" (thread: ^Thread) -> bool {
 			sync_acknowledge(cpu)
 			intrinsics.cpu_relax()
 		}
+
 		return true
 	}
 	return intrinsics.atomic_load(&thread.control_stops) != 0 && intrinsics.atomic_load(&thread.processor) == 0
@@ -901,7 +907,7 @@ thread_registers_of_frame :: proc "contextless" (thread: ^Thread) -> op.Thread_R
 		r8 = frame.r8, r9 = frame.r9, r10 = frame.r10, r11 = frame.r11,
 		r12 = frame.r12, r13 = frame.r13, r14 = frame.r14, r15 = frame.r15,
 		rip = frame.rip, rflags = frame.rflags, cs = frame.cs, ss = frame.ss,
-		in_kernel_entry = thread.in_enter ? 1 : 0,
+		in_kernel_entry = thread.in_enter ?1: 0,
 	}
 }
 
@@ -910,10 +916,10 @@ thread_registers_of_frame :: proc "contextless" (thread: ^Thread) -> op.Thread_R
 // entry, and no return reads them.
 thread_frame_write :: proc "contextless" (thread: ^Thread, registers: ^op.Thread_Registers) {
 	frame := &thread.frame
-	frame.rax, frame.rbx, frame.rcx, frame.rdx = registers.rax, registers.rbx, registers.rcx, registers.rdx
-	frame.rsi, frame.rdi, frame.rbp, frame.rsp = registers.rsi, registers.rdi, registers.rbp, registers.rsp
-	frame.r8, frame.r9, frame.r10, frame.r11 = registers.r8, registers.r9, registers.r10, registers.r11
-	frame.r12, frame.r13, frame.r14, frame.r15 = registers.r12, registers.r13, registers.r14, registers.r15
+	frame.rax, frame.rbx, frame.rcx, frame.rdx  = registers.rax, registers.rbx, registers.rcx, registers.rdx
+	frame.rsi, frame.rdi, frame.rbp, frame.rsp  = registers.rsi, registers.rdi, registers.rbp, registers.rsp
+	frame.r8, frame.r9, frame.r10, frame.r11    = registers.r8, registers.r9, registers.r10, registers.r11
+	frame.r12, frame.r13, frame.r14, frame.r15  = registers.r12, registers.r13, registers.r14, registers.r15
 	frame.rip, frame.rflags, frame.cs, frame.ss = registers.rip, registers.rflags, registers.cs, registers.ss
 }
 

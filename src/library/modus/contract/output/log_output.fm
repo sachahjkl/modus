@@ -72,11 +72,13 @@ log_output_text :: proc "contextless" (record: ^Log_Output_Record) -> (text: str
 		return "", false
 	}
 	bytes := record.body[LOG_OUTPUT_TEXT_OFFSET:]
+
 	for value in bytes[record.text_count:] {
 		if value != 0 {
 			return "", false
 		}
 	}
+
 	return string(bytes[:record.text_count]), true
 }
 
@@ -122,7 +124,7 @@ log_output_text_part :: proc "contextless" (text: []u8, runs: []value_kinds.Valu
 	}
 	copy(record.text[:], part)
 	record.run_count = u8(value_kinds.value_runs_of_record(runs, start, len(part), record.runs[:]))
-	written, _ = log_output_record_of(&record)
+	written, _       = log_output_record_of(&record)
 	return written, start + len(part)
 }
 
@@ -136,7 +138,7 @@ log_output_fact_part :: proc "contextless" (body: []u8, part: int, level: op.Log
 	if len(body) < op.LOG_FACT_HEAD_BYTES || len(body) > op.LOG_FACT_CALL_BYTES_MOST {
 		return {}, false
 	}
-	values := body[op.LOG_FACT_HEAD_BYTES:]
+	values     := body[op.LOG_FACT_HEAD_BYTES:]
 	part_count := op.log_fact_part_count(len(values))
 	if part < 0 || part >= part_count {
 		return {}, false
@@ -147,9 +149,9 @@ log_output_fact_part :: proc "contextless" (body: []u8, part: int, level: op.Log
 		more  = u8(part + 1 < part_count),
 		form  = u8(op.Log_Record_Form.Fact),
 	}
-	fact := op.log_record_fact(&record)
+	fact  := op.log_record_fact(&record)
 	start := min(part * op.LOG_FACT_VALUE_CAPACITY, len(values))
-	end := min(start + op.LOG_FACT_VALUE_CAPACITY, len(values))
+	end   := min(start + op.LOG_FACT_VALUE_CAPACITY, len(values))
 	copy(([^]u8)(fact)[:op.LOG_FACT_HEAD_BYTES], body[:op.LOG_FACT_HEAD_BYTES])
 	fact.values = {}
 	copy(fact.values[:], values[start:end])
@@ -162,19 +164,19 @@ log_output_fact_part :: proc "contextless" (body: []u8, part: int, level: op.Log
 // One field of the description of Log_Output_Record.
 @(private = "file")
 Log_Output_Field :: struct {
-	name:          string,
-	offset:        u32,
-	type:          module.Type,
-	detail:        u32,
-	unsigned:      bool,
-	kind:          value_kinds.Field_Kind,
+	name:     string,
+	offset:   u32,
+	type:     module.Type,
+	detail:   u32,
+	unsigned: bool,
+	kind:     value_kinds.Field_Kind,
 	contract_enum: value_kinds.Contract_Enum,
 }
 
 // The fields of Log_Output_Record, as the tool describes them from the
 // type: the tool test of the description compares the two field by field.
 @(private = "file", rodata)
-log_output_fields := Log_Output_Field .[
+log_output_fields := Log_Output_Field.[
 	{"time", u32(offset_of(Log_Output_Record, time)), .Integer, 0, true, .Plain, .None},
 	{"text_count", u32(offset_of(Log_Output_Record, text_count)), .Integer, 4, true, .Plain, .None},
 	{"level", u32(offset_of(Log_Output_Record, level)), .Integer, u32(size_of(op.Log_Level)), true, .Status, .Log_Level},
@@ -195,13 +197,15 @@ LOG_OUTPUT_RECORD_NAME :: "Log_Output_Record"
 // It gives its size; false when it does not fit into.
 log_output_file_write :: proc "contextless" (into: []u8) -> (size: int, ok: bool) {
 	directory_end := size_of(module.Header) + module.TABLE_COUNT * size_of(module.Table_Entry)
-	records_at := directory_end
-	fields_at := records_at + 2 * size_of(module.Record)
-	strings_at := fields_at + (len(log_output_fields) + 1) * size_of(module.Field)
+	records_at    := directory_end
+	fields_at     := records_at + 2 * size_of(module.Record)
+	strings_at    := fields_at + (len(log_output_fields) + 1) * size_of(module.Field)
 	strings_count := 1 + len(LOG_OUTPUT_RECORD_NAME)
+
 	for item in log_output_fields {
 		strings_count += len(item.name)
 	}
+
 	size = strings_at + strings_count
 	if size > len(into) {
 		return 0, false
@@ -209,29 +213,31 @@ log_output_file_write :: proc "contextless" (into: []u8) -> (size: int, ok: bool
 	intrinsics.mem_zero(raw_data(into), size)
 	cursor := u32(1)
 	copy(into[strings_at + int(cursor):], LOG_OUTPUT_RECORD_NAME)
-	record := module.Record{name_offset = cursor, name_count = u32(len(LOG_OUTPUT_RECORD_NAME)), size = size_of(Log_Output_Record), first_field = 1, field_count = u32(len(log_output_fields))}
+	record := module.Record {name_offset = cursor, name_count = u32(len(LOG_OUTPUT_RECORD_NAME)), size = size_of(Log_Output_Record), first_field = 1, field_count = u32(len(log_output_fields))}
 	cursor += u32(len(LOG_OUTPUT_RECORD_NAME))
 	intrinsics.mem_copy_non_overlapping(&into[records_at + size_of(module.Record)], &record, size_of(record))
+
 	for item, number in log_output_fields {
 		copy(into[strings_at + int(cursor):], item.name)
 		field := module.Field {
-			name_offset   = cursor,
-			name_count    = u32(len(item.name)),
-			offset        = item.offset,
-			type          = u8(item.type),
-			unsigned      = item.unsigned,
-			detail        = item.detail,
-			kind          = u8(item.kind),
+			name_offset = cursor,
+			name_count  = u32(len(item.name)),
+			offset      = item.offset,
+			type        = u8(item.type),
+			unsigned    = item.unsigned,
+			detail      = item.detail,
+			kind        = u8(item.kind),
 			contract_enum = u8(item.contract_enum),
 		}
 		cursor += u32(len(item.name))
 		intrinsics.mem_copy_non_overlapping(&into[fields_at + (number + 1) * size_of(module.Field)], &field, size_of(field))
 	}
+
 	directory: [module.TABLE_COUNT]module.Table_Entry
 	directory[module.Table_Kind.Records] = {offset = u64(records_at), count = 2, record_size = size_of(module.Record)}
-	directory[module.Table_Kind.Fields] = {offset = u64(fields_at), count = u32(len(log_output_fields)) + 1, record_size = size_of(module.Field)}
+	directory[module.Table_Kind.Fields]  = {offset = u64(fields_at), count = u32(len(log_output_fields)) + 1, record_size = size_of(module.Field)}
 	directory[module.Table_Kind.Strings] = {offset = u64(strings_at), count = u32(strings_count), record_size = 1}
-	header := module.Header{format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	header := module.Header {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	intrinsics.mem_copy_non_overlapping(raw_data(into), &header, size_of(header))
 	intrinsics.mem_copy_non_overlapping(&into[size_of(module.Header)], &directory, size_of(directory))
 	return size, true

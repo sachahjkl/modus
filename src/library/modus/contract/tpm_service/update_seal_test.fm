@@ -14,6 +14,7 @@ update_policy_bundle_and_ring_border_refusals :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 	_, ok = seal_policy_of_word(max(u64))
 	testing.expect(t, !ok)
+
 	for m in Seal_Policy {
 		got, m_ok := seal_policy_of_word(u64(m))
 		testing.expect(t, m_ok && got == m)
@@ -21,17 +22,19 @@ update_policy_bundle_and_ring_border_refusals :: proc(t: ^testing.T) {
 
 	// Ring source separation: Measure_Ring cannot call Seal_Authorized,
 	// Unseal_Authorized, or Owner_Protect.
-	for cmd in ([3]Command{.Seal_Authorized, .Unseal_Authorized, .Owner_Protect}) {
+	for cmd in ([3]Command { .Seal_Authorized, .Unseal_Authorized, .Owner_Protect }) {
 		_, outcome, _ := request_of_record(u32(cmd), {}, .Measure_Ring)
 		testing.expect_value(t, outcome, call_outcome.Call_Outcome.Grant_Or_Right_Missing)
 	}
+
 	// Owner_Protect refuses any non-zero value word.
-	for place in 0 ..< 7 {
+	for place in 0..<7 {
 		vals: [7]u64
-		vals[place] = 1
+		vals[place]    = 1
 		_, outcome, _ := request_of_record(u32(Command.Owner_Protect), vals, .Client_Ring)
 		testing.expect_value(t, outcome, call_outcome.Call_Outcome.Argument_Refused)
 	}
+
 	req, out, _ := request_of_record(u32(Command.Owner_Protect), {}, .Client_Ring)
 	testing.expect_value(t, out, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, req.command, Command.Owner_Protect)
@@ -44,16 +47,16 @@ update_policy_bundle_and_ring_border_refusals :: proc(t: ^testing.T) {
 
 	// Update_Policy_Bundle adversarial refusal checks.
 	good := Update_Policy_Bundle {
-		publisher_x         = {0 = 1},
-		publisher_y         = {0 = 2},
-		policy_ref          = {0 = 3},
-		approved_policy     = {0 = 4},
-		signature_r         = {0 = 5},
-		signature_s         = {0 = 6},
-		version_floor_bits  = 1,
+		publisher_x        = {0 = 1},
+		publisher_y        = {0 = 2},
+		policy_ref         = {0 = 3},
+		approved_policy    = {0 = 4},
+		signature_r        = {0 = 5},
+		signature_s        = {0 = 6},
+		version_floor_bits = 1,
 		version_floor_index = FLOOR_NV_INDEX_MIN,
-		key_number          = 1,
-		version_floor       = 1,
+		key_number    = 1,
+		version_floor = 1,
 	}
 	testing.expect_value(t, update_policy_bundle_check(nil, false), Update_Policy_Refusal.Zero_Publisher_Key)
 

@@ -47,8 +47,8 @@ FRAME_LIMIT :: FRAME_HEADER_SIZE + FRAME_BODY_LIMIT
 // What a mesh frame carries. Each request has one answer message; Refusal
 // answers any request.
 Message :: enum u32 {
-	None                  = 0, // Not a message: refused.
-	Refusal               = 1, // The answer to a request that was refused: a reason and a detail.
+	None    = 0, // Not a message: refused.
+	Refusal = 1, // The answer to a request that was refused: a reason and a detail.
 	Pairing_Element       = 2, // The joiner sends its CPace element and its identity key.
 	Pairing_Element_Reply = 3, // The offerer sends its element, its identity key and its confirmation tag.
 	Pairing_Confirm       = 4, // The joiner sends its confirmation tag.
@@ -57,14 +57,14 @@ Message :: enum u32 {
 	Object_Response       = 7, // The kind, the hash and the bytes of the object.
 	Grant_Present         = 8, // The wire bytes of a signed grant.
 	Grant_Accepted        = 9, // The serial and the end time of the grant that holds.
-	Store_Offer           = 10, // The version of an exchanged store on the sender.
-	Store_Offer_Reply     = 11, // The version of the same store on the receiver, before its merge.
-	Role_Call             = 12, // One call of a role contract held on the receiver.
-	Role_Reply            = 13, // Its outcome, its integer result and its result bytes.
-	Relay_Deposit         = 14, // A relay envelope for a routing token.
-	Relay_Deposited       = 15, // The relay holds the envelope.
-	Relay_Collect         = 16, // A routing token whose oldest envelope the sender takes.
-	Relay_Delivery        = 17, // That envelope, as it was deposited.
+	Store_Offer       = 10, // The version of an exchanged store on the sender.
+	Store_Offer_Reply = 11, // The version of the same store on the receiver, before its merge.
+	Role_Call         = 12, // One call of a role contract held on the receiver.
+	Role_Reply        = 13, // Its outcome, its integer result and its result bytes.
+	Relay_Deposit     = 14, // A relay envelope for a routing token.
+	Relay_Deposited   = 15, // The relay holds the envelope.
+	Relay_Collect     = 16, // A routing token whose oldest envelope the sender takes.
+	Relay_Delivery    = 17, // That envelope, as it was deposited.
 }
 
 // message_of_word is the border of the message word of a frame header.
@@ -75,8 +75,8 @@ message_of_word :: proc "contextless" (word: u32) -> (message: Message, ok: bool
 // Why a request was refused. The detail of a Refusal is the word of the
 // status of the contract that refused, when one did.
 Refusal_Reason :: enum u32 {
-	None               = 0, // Not a reason: a Refusal with it is malformed.
-	Malformed          = 1, // The frame or its body broke the format: detail is a Frame_Status or 0.
+	None      = 0, // Not a reason: a Refusal with it is malformed.
+	Malformed = 1, // The frame or its body broke the format: detail is a Frame_Status or 0.
 	Unexpected_Message = 2, // A message that is not a request, or that comes in the wrong phase.
 	Not_Paired         = 3, // The identity key of the handshake has no row of a paired machine.
 	Pairing_Refused    = 4, // The pairing contract refused: detail is a machine_mesh.Pairing_Status.
@@ -90,7 +90,7 @@ Refusal_Reason :: enum u32 {
 	No_Principal       = 12, // A grant, and the transport proved no principal root key for the sender.
 	// The holder ran the call and gave an answer that breaks the contract:
 	// the call can have changed the state of the holder.
-	Role_Holder_Fault  = 13,
+	Role_Holder_Fault = 13,
 }
 
 refusal_reason_of_word :: proc "contextless" (word: u32) -> (reason: Refusal_Reason, ok: bool) {
@@ -105,18 +105,18 @@ Frame :: struct {
 
 // The refusals of frame_decode.
 Frame_Status :: enum u8 {
-	Ok             = 1,
-	Too_Short      = 2, // Fewer bytes than a header.
-	Not_Mesh       = 3, // The kind word is not the word of Request_Kind.Mesh.
+	Ok        = 1,
+	Too_Short = 2, // Fewer bytes than a header.
+	Not_Mesh  = 3, // The kind word is not the word of Request_Kind.Mesh.
 	Bad_Message    = 4, // The message word names no Message, or names None.
 	Length_Differs = 6, // body_bytes is not the count of the bytes after the header.
 	Too_Large      = 7, // The body is over FRAME_BODY_LIMIT.
 	// The stream header has the magic of another format:
 	// remote.stream_header_read gives the magic for a text.
-	Other_Magic    = 8,
+	Other_Magic = 8,
 	// The stream header has another version: a machine of another build.
 	// remote.stream_header_read gives both versions for a text.
-	Other_Version  = 9,
+	Other_Version = 9,
 }
 
 // stream_is_mesh says whether the bytes of a stream start with a stream
@@ -157,7 +157,7 @@ frame_decode :: proc "contextless" (bytes: []u8) -> (frame: Frame, status: Frame
 	if body_bytes != u64(len(bytes) - FRAME_HEADER_SIZE) {
 		return {}, .Length_Differs
 	}
-	return Frame{message = message, body = bytes[FRAME_HEADER_SIZE:]}, .Ok
+	return Frame {message = message, body = bytes[FRAME_HEADER_SIZE:]}, .Ok
 }
 
 // frame_begin writes the header of a frame whose body has body_bytes, and

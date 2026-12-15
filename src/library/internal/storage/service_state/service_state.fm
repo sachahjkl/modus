@@ -164,7 +164,7 @@ Public_Object_Publish_Action :: enum u8 {
 Public_Object_Publish_Decision :: struct {
 	action:         Public_Object_Publish_Action,
 	close_existing: bool,
-	kind:           isolated.Public_Object_Kind,
+	kind: isolated.Public_Object_Kind,
 }
 
 // public_object_publish_decide validates an incoming Publish_Public_Object
@@ -176,7 +176,7 @@ public_object_publish_decide :: proc "contextless" (memory, existing_handle: u64
 		return {action = .Ignore}
 	}
 	kind, kind_ok := isolated.public_object_kind_of_word(kind_word)
-	fits := pages_ok && page_size > 0 && pages <= max(u64) / page_size && size <= pages * page_size
+	fits      := pages_ok && page_size > 0 && pages <= max(u64) / page_size && size <= pages * page_size
 	rights_ok := handle_kind == .Memory && .Read in rights && .Give in rights && .Write not_in rights && .Execute not_in rights
 	if !kind_ok || kind == .None || size == 0 || !rights_ok || !fits {
 		if memory == existing_handle {
@@ -187,6 +187,6 @@ public_object_publish_decide :: proc "contextless" (memory, existing_handle: u64
 	return {
 		action         = .Install,
 		close_existing = existing_handle != 0 && existing_handle != memory,
-		kind           = kind,
+		kind = kind,
 	}
 }

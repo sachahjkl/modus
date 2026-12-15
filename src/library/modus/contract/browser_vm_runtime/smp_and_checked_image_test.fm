@@ -44,7 +44,7 @@ browser_smp_transitions_ipis_and_tlb_shootdown :: proc(t: ^testing.T) {
 	testing.expect(t, tbl.slots[1].state == .Offline)
 
 	// One-time shared data-segment initialization claim.
-	first, claim_ref1 := browser_smp_claim_data_segment_init(&tbl)
+	first, claim_ref1  := browser_smp_claim_data_segment_init(&tbl)
 	second, claim_ref2 := browser_smp_claim_data_segment_init(&tbl)
 	testing.expect(t, claim_ref1 == .None && first)
 	testing.expect(t, claim_ref2 == .None && !second)
@@ -75,7 +75,7 @@ browser_smp_transitions_ipis_and_tlb_shootdown :: proc(t: ^testing.T) {
 
 	// IPI refusals: empty mask, unknown bit, halted target, idle sender, out-of-range.
 	testing.expect(t, browser_smp_send_ipi(&tbl, 0, 1, {}) == .Empty_Ipi_Mask)
-	bad_mask := transmute(Browser_Ipi_Mask)u32(0x80)
+	bad_mask := transmute(Browser_Ipi_Mask) u32(0x80)
 	testing.expect(t, browser_smp_send_ipi(&tbl, 0, 1, bad_mask) == .Unknown_Ipi_Bit)
 	testing.expect(t, browser_smp_send_ipi(&tbl, 0, 3, {.Reschedule}) == .Cpu_Not_Ready)
 	testing.expect(t, browser_smp_send_ipi(&tbl, 2, 1, {.Reschedule}) == .Cpu_Not_Ready)
@@ -146,15 +146,15 @@ checked_image_gate_init_and_wait_flow_verify_and_fail_closed :: proc(t: ^testing
 	_, ok_ref := image_gate_refusal_of_word(42)
 	testing.expect(t, !ok_ref)
 
-	console_bytes := transmute([]u8)string("console-table-v1")
-	log_bytes := transmute([]u8)string("log-schema-table-v1")
-	manual_bytes := transmute([]u8)string("manual-index-v1")
-	hashes := [3]blake3.Hash{
+	console_bytes := transmute([]u8) string("console-table-v1")
+	log_bytes     := transmute([]u8) string("log-schema-table-v1")
+	manual_bytes  := transmute([]u8) string("manual-index-v1")
+	hashes := [3]blake3.Hash {
 		blake3.hash(console_bytes),
 		blake3.hash(log_bytes),
 		blake3.hash(manual_bytes),
 	}
-	sizes := [3]u64{
+	sizes := [3]u64 {
 		u64(len(console_bytes)),
 		u64(len(log_bytes)),
 		u64(len(manual_bytes)),
@@ -165,10 +165,10 @@ checked_image_gate_init_and_wait_flow_verify_and_fail_closed :: proc(t: ^testing
 	gate: Checked_Image_File_Gate
 	testing.expect(t, checked_image_gate_init(&gate, nil, nil) == .File_Count_Out_Of_Range)
 	testing.expect(t, checked_image_gate_init(&gate, hashes[:], sizes[:2]) == .File_Count_Out_Of_Range)
-	bad_hashes := hashes
+	bad_hashes   := hashes
 	bad_hashes[1] = {}
 	testing.expect(t, checked_image_gate_init(&gate, bad_hashes[:], sizes[:]) == .Zero_Expected_Hash)
-	bad_sizes := sizes
+	bad_sizes   := sizes
 	bad_sizes[2] = 0
 	testing.expect(t, checked_image_gate_init(&gate, hashes[:], bad_sizes[:]) == .Invalid_Expected_Size)
 	testing.expect(t, gate.file_count == 0)
@@ -205,7 +205,7 @@ checked_image_gate_init_and_wait_flow_verify_and_fail_closed :: proc(t: ^testing
 	// duplicate request from console does not occupy a second waiter slot.
 	dec1, need_start1, req_ref1 := checked_image_gate_request_read(&gate, 0, LOG_HOLDER)
 	dec2, need_start2, req_ref2 := checked_image_gate_request_read(&gate, 0, MANUAL_HOLDER)
-	dec_dup, need_dup, req_dup := checked_image_gate_request_read(&gate, 0, CONSOLE_HOLDER)
+	dec_dup, need_dup, req_dup  := checked_image_gate_request_read(&gate, 0, CONSOLE_HOLDER)
 	testing.expect(t, req_ref1 == .None && dec1 == .Wait && !need_start1)
 	testing.expect(t, req_ref2 == .None && dec2 == .Wait && !need_start2)
 	testing.expect(t, req_dup == .None && dec_dup == .Wait && !need_dup)
@@ -242,10 +242,11 @@ checked_image_gate_init_and_wait_flow_verify_and_fail_closed :: proc(t: ^testing
 	testing.expect(t, checked_image_gate_begin_hashing(&gate, 1) == .Invalid_State_Transition)
 
 	// File 2 (manual): waiter queue capacity bound (8) refuses 9th distinct holder.
-	for h in u64(100) ..< u64(100 + CHECKED_IMAGE_MAX_WAITERS_PER_FILE) {
+	for h in u64(100)..<u64(100 + CHECKED_IMAGE_MAX_WAITERS_PER_FILE) {
 		d, _, r := checked_image_gate_request_read(&gate, 2, h)
 		testing.expect(t, r == .None && d == .Wait)
 	}
+
 	_, _, full_ref := checked_image_gate_request_read(&gate, 2, 999)
 	testing.expect(t, full_ref == .Waiter_Queue_Full)
 

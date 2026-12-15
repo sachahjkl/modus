@@ -33,21 +33,21 @@ DISPLAY_MODE_TABLE_CAPACITY :: 32
 
 // Closed refusal set returned by every display class contract procedure.
 Display_Class_Refusal :: enum u8 {
-	None                    = 0,
-	Zero_Dimension          = 1,
-	Dimension_Too_Large     = 2,
-	Unknown_Pixel_Format    = 3,
-	Stride_Too_Small        = 4,
-	Stride_Unaligned        = 5,
-	Invalid_Refresh_Rate    = 6,
-	Scale_Out_Of_Range      = 7,
-	Scale_Invalid_Step      = 8,
-	Empty_Mode_Table        = 9,
-	Mode_Table_Full         = 10,
+	None = 0,
+	Zero_Dimension       = 1,
+	Dimension_Too_Large  = 2,
+	Unknown_Pixel_Format = 3,
+	Stride_Too_Small     = 4,
+	Stride_Unaligned     = 5,
+	Invalid_Refresh_Rate = 6,
+	Scale_Out_Of_Range   = 7,
+	Scale_Invalid_Step   = 8,
+	Empty_Mode_Table     = 9,
+	Mode_Table_Full      = 10,
 	Mode_Index_Out_Of_Range = 11,
-	Duplicate_Mode          = 12,
-	Logical_Too_Small       = 13,
-	Arithmetic_Overflow     = 14,
+	Duplicate_Mode      = 12,
+	Logical_Too_Small   = 13,
+	Arithmetic_Overflow = 14,
 }
 
 // Closed scanout pixel formats crossing the display class border.
@@ -164,10 +164,10 @@ display_mode_validate :: proc "contextless" (mode: Display_Mode) -> Display_Clas
 // geometry, refresh rate, stride, and pixel format.
 display_mode_equal :: proc "contextless" (a, b: Display_Mode) -> bool {
 	return a.width == b.width &&
-		a.height == b.height &&
-		a.refresh_mhz == b.refresh_mhz &&
-		a.stride_bytes == b.stride_bytes &&
-		a.format == b.format
+	a.height == b.height &&
+	a.refresh_mhz == b.refresh_mhz &&
+	a.stride_bytes == b.stride_bytes &&
+	a.format == b.format
 }
 
 // display_mode_table_add appends a validated unique mode to table. A refusal
@@ -179,11 +179,13 @@ display_mode_table_add :: proc "contextless" (table: ^Display_Mode_Table, mode: 
 	display_mode_validate(mode) or refusal {
 		return refusal
 	}
-	for index in 0 ..< table.count {
+
+	for index in 0..<table.count {
 		if display_mode_equal(table.modes[index], mode) {
 			return .Duplicate_Mode
 		}
 	}
+
 	if table.count >= DISPLAY_MODE_TABLE_CAPACITY {
 		return .Mode_Table_Full
 	}
@@ -202,8 +204,8 @@ display_logical_size_of_mode :: proc "contextless" (mode: Display_Mode, scale: D
 	display_scale_validate(scale) or scale_refusal {
 		return {}, scale_refusal
 	}
-	percent := u64(scale.percent)
-	half := percent / 2
+	percent   := u64(scale.percent)
+	half      := percent / 2
 	logical_w := (u64(mode.width) * 100 + half) / percent
 	logical_h := (u64(mode.height) * 100 + half) / percent
 	if logical_w > u64(max(u32)) || logical_h > u64(max(u32)) {
@@ -212,7 +214,7 @@ display_logical_size_of_mode :: proc "contextless" (mode: Display_Mode, scale: D
 	if u32(logical_w) < DISPLAY_MIN_LOGICAL_WIDTH || u32(logical_h) < DISPLAY_MIN_LOGICAL_HEIGHT {
 		return {}, .Logical_Too_Small
 	}
-	return Display_Logical_Size{width = u32(logical_w), height = u32(logical_h)}, .None
+	return Display_Logical_Size {width = u32(logical_w), height = u32(logical_h)}, .None
 }
 
 // display_select_mode_and_scale validates table[mode_index] and scale and
@@ -260,8 +262,8 @@ display_resize_apply :: proc "contextless" (
 	if state.serial == max(u64) {
 		return .Arithmetic_Overflow
 	}
-	state.active = selection
-	state.serial += 1
+	state.active      = selection
+	state.serial     += 1
 	state.initialized = true
 	return .None
 }

@@ -31,13 +31,13 @@ Image_Format :: enum u8 {
 
 // Closed set of refusals returned by image probing and decoding.
 Image_Decode_Refusal :: enum u8 {
-	None                    = 0,
-	Bad_Magic               = 1,
-	Truncated               = 2,
-	Corrupt_Stream          = 3,
-	Unsupported_Variant     = 4,
-	Dimensions_Invalid      = 5,
-	Decompression_Bomb      = 6,
+	None      = 0,
+	Bad_Magic = 1,
+	Truncated = 2,
+	Corrupt_Stream      = 3,
+	Unsupported_Variant = 4,
+	Dimensions_Invalid  = 5,
+	Decompression_Bomb  = 6,
 	Output_Buffer_Too_Small = 7,
 	Scratch_Too_Small       = 8,
 	Checksum_Mismatch       = 9,
@@ -57,10 +57,10 @@ image_decode_refusal_of_word :: proc "contextless" (word: u8) -> (refusal: Image
 
 // Decoded metadata returned by probe and decode procedures.
 Image_Header :: struct {
-	format:                Image_Format,
-	width:                 u32,
-	height:                u32,
-	output_bytes:          u64,
+	format:       Image_Format,
+	width:        u32,
+	height:       u32,
+	output_bytes: u64,
 	minimum_scratch_bytes: u64,
 }
 
@@ -85,13 +85,15 @@ image_detect_format :: proc "contextless" (bytes: []u8) -> (format: Image_Format
 		return {}, .Truncated
 	}
 	if bytes[0] == 0x89 {
-		sig := PNG_SIGNATURE
+		sig       := PNG_SIGNATURE
 		check_len := min(len(bytes), len(sig))
-		for i in 0 ..< check_len {
+
+		for i in 0..<check_len {
 			if bytes[i] != sig[i] {
 				return {}, .Bad_Magic
 			}
 		}
+
 		if len(bytes) < len(sig) {
 			return {}, .Truncated
 		}

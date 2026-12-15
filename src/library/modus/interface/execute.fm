@@ -61,16 +61,17 @@ execute_in_rectangle :: proc "contextless" (table: ^Draw_Table, canvas: graphics
 	// box goes to the screen, and each draw below works in pixels of the
 	// screen (execute_scale.odin).
 	scale, scaled := table.scale.?
-	for index in 0 ..< table.record_count {
+
+	for index in 0..<table.record_count {
 		// One copy of each record, read through the border: a table can be
 		// in memory that another process writes during the call, and each
 		// check and each draw reads this copy.
 		record := draw_record.copy_once(&table.records[index])
 		primitive, problem := draw_record.read(record)
 		if kind, known := draw_record.draw_kind_of_word(record.kind); known && (kind == .Clip_Push || kind == .Clip_Pop) {
-			box := Rectangle{}
+			box := Rectangle {}
 			if problem == .None {
-				box = scaled ? rectangle_at_scale(record, scale) : record_rectangle(record)
+				box = scaled ?rectangle_at_scale(record, scale): record_rectangle(record)
 			}
 			clip_step(&cuts, &order, kind == .Clip_Push, box)
 			continue
@@ -83,7 +84,7 @@ execute_in_rectangle :: proc "contextless" (table: ^Draw_Table, canvas: graphics
 			continue
 		}
 		place := record_rectangle(record)
-		area := intersection(cuts[order.depth], place)
+		area  := intersection(cuts[order.depth], place)
 		if empty(area) {
 			continue
 		}
@@ -96,7 +97,7 @@ execute_in_rectangle :: proc "contextless" (table: ^Draw_Table, canvas: graphics
 		case draw_record.Draw_Nothing, draw_record.Draw_Clip_Push, draw_record.Draw_Clip_Pop, draw_record.Draw_Element_Push, draw_record.Draw_Element_Pop:
 		case draw_record.Draw_Rectangle:
 			switch {
-			case fields.repetition != (draw_record.Repetition{}):
+			case fields.repetition != (draw_record.Repetition {}):
 				pattern_draw(view, area, fields.repetition, fields.color)
 			case record_on_whole_pixels(record):
 				graphics.blend_fill(view, x, y, width, height, u32(fields.color), &graphics.text_state.square_root)
@@ -185,7 +186,7 @@ edge_spans :: proc "contextless" (start, end: i32) -> (spans: [3]Edge_Span, coun
 		return
 	}
 	first := draw_record.pixels_floor(start)
-	last := draw_record.pixels_ceiling(end) // One past the last pixel.
+	last  := draw_record.pixels_ceiling(end) // One past the last pixel.
 	if last - first == 1 {
 		spans[0] = {first = first, count = 1, covered = int(end) - int(start)}
 		return spans, 1
@@ -197,18 +198,18 @@ edge_spans :: proc "contextless" (start, end: i32) -> (spans: [3]Edge_Span, coun
 		whole_first = first
 	} else {
 		spans[count] = {first = first, count = 1, covered = head}
-		count += 1
+		count       += 1
 	}
 	if tail == UNITS {
 		whole_last = last
 	}
 	if whole_last > whole_first {
 		spans[count] = {first = whole_first, count = whole_last - whole_first, covered = UNITS}
-		count += 1
+		count       += 1
 	}
 	if tail != UNITS {
 		spans[count] = {first = last - 1, count = 1, covered = tail}
-		count += 1
+		count       += 1
 	}
 	return spans, count
 }
@@ -233,8 +234,9 @@ covered_alpha :: proc "contextless" (alpha: u32, covered_x, covered_y: int) -> u
 @(private)
 rectangle_inside_pixels_draw :: proc "contextless" (view: graphics.Canvas, area: Rectangle, record: Draw_Record, color: draw_record.Draw_Color) {
 	columns, column_count := edge_spans(record.left, record.right)
-	rows, row_count := edge_spans(record.top, record.bottom)
-	alpha, channels := u32(draw_record.alpha_of(color)), draw_record.channels_of(color)
+	rows, row_count       := edge_spans(record.top, record.bottom)
+	alpha, channels       := u32(draw_record.alpha_of(color)), draw_record.channels_of(color)
+
 	for row in rows[:row_count] {
 		for column in columns[:column_count] {
 			part_alpha := covered_alpha(alpha, column.covered, row.covered)
@@ -264,18 +266,19 @@ gradient_draw :: proc "contextless" (view: graphics.Canvas, area: Rectangle, rec
 	UNITS :: draw_record.UNITS_PER_PIXEL
 	HALF :: UNITS / 2
 	columns, column_count := edge_spans(record.left, record.right)
-	rows, row_count := edge_spans(record.top, record.bottom)
+	rows, row_count       := edge_spans(record.top, record.bottom)
 	// A box of no width or no height covers no pixel, also when its edges
 	// lie inside one.
 	if column_count == 0 || row_count == 0 {
 		return
 	}
-	start, end := u32(gradient.start_color), u32(gradient.end_color)
+	start, end  := u32(gradient.start_color), u32(gradient.end_color)
 	square_root := &graphics.text_state.square_root
 	if gradient.start_x == gradient.end_x {
 		for span in rows[:row_count] {
-			for y in max(span.first, area.top) ..< min(span.first + span.count, area.bottom) {
+			for y in max(span.first, area.top)..<min(span.first + span.count, area.bottom) {
 				color := graphics.mix_with_alpha(start, end, draw_record.gradient_level(gradient, i64(gradient.start_x), i64(y) * UNITS + HALF))
+
 				for column in columns[:column_count] {
 					part_alpha := covered_alpha(color >> 24, column.covered, span.covered)
 					if part_alpha != 0 {
@@ -284,6 +287,7 @@ gradient_draw :: proc "contextless" (view: graphics.Canvas, area: Rectangle, rec
 				}
 			}
 		}
+
 		return
 	}
 	// The colors of the pixels of one row, a part of the view at a time.
@@ -294,31 +298,35 @@ gradient_draw :: proc "contextless" (view: graphics.Canvas, area: Rectangle, rec
 	// whole too, a row covered whole needs no blend: it is copied into
 	// each line, with the high byte 0, as the horizontal gradient of
 	// before was (the title bars, the scroll bar).
-	opaque_ends := draw_record.alpha_of(gradient.start_color) == draw_record.OPAQUE_ALPHA && draw_record.alpha_of(gradient.end_color) == draw_record.OPAQUE_ALPHA
+	opaque_ends   := draw_record.alpha_of(gradient.start_color) == draw_record.OPAQUE_ALPHA && draw_record.alpha_of(gradient.end_color) == draw_record.OPAQUE_ALPHA
 	columns_whole := column_count == 1 && columns[0].covered == UNITS
+
 	for span in rows[:row_count] {
 		first_y, last_y := max(span.first, area.top), min(span.first + span.count, area.bottom)
 		if first_y >= last_y {
 			continue
 		}
+
 		for part := first_x; part < last_x; part += len(row) {
 			count := min(len(row), last_x - part)
 			if across {
 				// One row of colors for each span of rows: the level does
 				// not change down the box.
 				gradient_row(row[:count], gradient, part, i64(gradient.start_y), columns[:column_count], span.covered)
-				source := graphics.Canvas{pixels = raw_data(row[:]), width = count, height = last_y - first_y}
+				source := graphics.Canvas {pixels = raw_data(row[:]), width = count, height = last_y - first_y}
 				if opaque_ends && columns_whole && span.covered == UNITS {
 					for &color in row[:count] {
 						color &= 0x00FFFFFF
 					}
+
 					graphics.copy(view, part - area.left, first_y - area.top, source)
 				} else {
 					graphics.blend_copy(view, part - area.left, first_y - area.top, source, square_root)
 				}
 				continue
 			}
-			for y in first_y ..< last_y {
+
+			for y in first_y..<last_y {
 				gradient_row(row[:count], gradient, part, i64(y) * UNITS + HALF, columns[:column_count], span.covered)
 				graphics.blend_copy(view, part - area.left, y - area.top, {pixels = raw_data(row[:]), width = count, height = 1}, square_root)
 			}
@@ -334,21 +342,26 @@ gradient_draw :: proc "contextless" (view: graphics.Canvas, area: Rectangle, rec
 gradient_row :: proc "contextless" (row: []u32, gradient: draw_record.Draw_Gradient, first: int, y: i64, columns: []Edge_Span, covered_y: int) {
 	UNITS :: draw_record.UNITS_PER_PIXEL
 	HALF :: UNITS / 2
-	start, end := u32(gradient.start_color), u32(gradient.end_color)
+	start, end     := u32(gradient.start_color), u32(gradient.end_color)
 	levels: [512]u8 = ---
-	for index in 0 ..< len(row) {
+
+	for index in 0..<len(row) {
 		levels[index] = u8(draw_record.gradient_level(gradient, i64(first + index) * UNITS + HALF, y))
 	}
+
 	graphics.mix_with_alpha_span(row, start, end, levels[:len(row)])
 	if len(columns) == 1 && columns[0].covered == UNITS && covered_y == UNITS {
 		return
 	}
 	span := 0
+
 	for &color, index in row {
 		x := first + index
+
 		for span < len(columns) - 1 && x >= columns[span].first + columns[span].count {
 			span += 1
 		}
+
 		color = covered_alpha(color >> 24, columns[span].covered, covered_y) << 24 | color & 0x00FFFFFF
 	}
 }
@@ -377,9 +390,9 @@ pattern_draw :: proc "contextless" (view: graphics.Canvas, area: Rectangle, patt
 	cell_x, cell_y := draw_record.pixels_floor(pattern.cell_x), draw_record.pixels_floor(pattern.cell_y)
 	cell_width, cell_height := int(pattern.cell_width) >> draw_record.UNIT_SHIFT, int(pattern.cell_height) >> draw_record.UNIT_SHIFT
 	step_x, step_y := int(pattern.step_x) >> draw_record.UNIT_SHIFT, int(pattern.step_y) >> draw_record.UNIT_SHIFT
-	width, height := area.right - area.left, area.bottom - area.top
-	rows_touch := cell_width == step_x
-	columns_touch := cell_height == step_y
+	width, height  := area.right - area.left, area.bottom - area.top
+	rows_touch     := cell_width == step_x
+	columns_touch  := cell_height == step_y
 	if rows_touch && columns_touch {
 		graphics.blend_fill(view, 0, 0, width, height, color, &graphics.text_state.square_root)
 		return
@@ -391,6 +404,7 @@ pattern_draw :: proc "contextless" (view: graphics.Canvas, area: Rectangle, patt
 		for top := first_y; top < area.bottom; top += step_y {
 			graphics.blend_fill(view, 0, top - area.top, width, cell_height, color, &graphics.text_state.square_root)
 		}
+
 		return
 	}
 	if columns_touch {
@@ -398,8 +412,10 @@ pattern_draw :: proc "contextless" (view: graphics.Canvas, area: Rectangle, patt
 		for left := first_x; left < area.right; left += step_x {
 			graphics.blend_fill(view, left - area.left, 0, cell_width, height, color, &graphics.text_state.square_root)
 		}
+
 		return
 	}
+
 	for top := first_y; top < area.bottom; top += step_y {
 		for left := first_x; left < area.right; left += step_x {
 			graphics.blend_fill(view, left - area.left, top - area.top, cell_width, cell_height, color, &graphics.text_state.square_root)
@@ -433,18 +449,20 @@ text_grid_draw :: proc "contextless" (canvas: graphics.Canvas, x, y: int, grid: 
 	}
 	size := font_text_size(font)
 	cell_width, cell_height := cell_width_of(font), line_height(font)
-	first_row := max(0, -y / cell_height)
-	last_row := min(grid.rows, (canvas.height - y + cell_height - 1) / cell_height)
+	first_row    := max(0, -y / cell_height)
+	last_row     := min(grid.rows, (canvas.height - y + cell_height - 1) / cell_height)
 	first_column := max(0, -x / cell_width)
-	last_column := min(grid.columns, (canvas.width - x + cell_width - 1) / cell_width)
+	last_column  := min(grid.columns, (canvas.width - x + cell_width - 1) / cell_width)
 	// The text of a run of cells, as UTF-8: the font draws one cell for
 	// each character.
 	RUN_CHARACTERS :: 256
 	run: [RUN_CHARACTERS * text_encoding.CHARACTER_BYTES_LIMIT]u8
-	for row in first_row ..< last_row {
-		cells := grid.cells[row * grid.stride:][:grid.columns]
-		top := y + row * cell_height
+
+	for row in first_row..<last_row {
+		cells  := grid.cells[row * grid.stride:][:grid.columns]
+		top    := y + row * cell_height
 		column := first_column
+
 		for column < last_column {
 			cell := cells[column]
 			left := x + column * cell_width
@@ -459,14 +477,16 @@ text_grid_draw :: proc "contextless" (canvas: graphics.Canvas, x, y: int, grid: 
 				// A run of filled cells of one color and one background:
 				// one fill, then one text. An empty cell is a space.
 				count, bytes := 0, 0
+
 				for column + count < last_column && count < RUN_CHARACTERS {
 					next := cells[column + count]
 					if next.reverse || !next.filled || next.color != cell.color || next.background != cell.background {
 						break
 					}
-					bytes = cell_character_put(run[:], bytes, max(next.character, ' '))
+					bytes  = cell_character_put(run[:], bytes, max(next.character, ' '))
 					count += 1
 				}
+
 				graphics.fill(canvas, left, top, count * cell_width, cell_height, cell.background)
 				text_draw(canvas, left, top, string(run[:bytes]), cell.color, size)
 				column += count
@@ -479,14 +499,16 @@ text_grid_draw :: proc "contextless" (canvas: graphics.Canvas, x, y: int, grid: 
 			// A run: the cells of this color, spaces too, up to a reverse
 			// cell, a filled cell, an empty cell or the end of the room.
 			count, bytes := 0, 0
+
 			for column + count < last_column && count < RUN_CHARACTERS {
 				next := cells[column + count]
 				if next.reverse || next.filled || next.character < ' ' || next.color != cell.color {
 					break
 				}
-				bytes = cell_character_put(run[:], bytes, next.character)
+				bytes  = cell_character_put(run[:], bytes, next.character)
 				count += 1
 			}
+
 			text_draw(canvas, left, top, string(run[:bytes]), cell.color, size)
 			column += count
 		}
@@ -517,15 +539,15 @@ cell_character_put :: proc "contextless" (run: []u8, place: int, character: rune
 interface_text_draw :: proc "contextless" (table: ^Draw_Table, fields: draw_record.Draw_Text, view: graphics.Canvas, view_left, y: int) {
 	start := u64(fields.first)
 	count := u64(fields.count)
-	size := int(fields.size)
+	size  := int(fields.size)
 	if start + count > u64(table.text_count) {
 		return
 	}
 	text := table.text[start:][:count]
-	font := Font{kind = .Interface, size = fields.size, weight = fields.weight}
+	font := Font {kind = .Interface, size = fields.size, weight = fields.weight}
 	// The origin in 1/64 pixel from the left of the view; the border keeps
 	// it on a third of a pixel and inside the box.
-	origin := i64(fields.origin_x) - i64(view_left) * draw_record.UNITS_PER_PIXEL
+	origin       := i64(fields.origin_x) - i64(view_left) * draw_record.UNITS_PER_PIXEL
 	color, alpha := draw_record.channels_of(fields.color), u32(draw_record.alpha_of(fields.color))
 	if table.interface_font == nil {
 		text_draw(view, int(origin >> draw_record.UNIT_SHIFT), y, string(text), color, size, font.weight, alpha)

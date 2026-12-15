@@ -12,9 +12,9 @@ rd :: #import "modus:contract/root_delegation"
 // The image of these tests: one other holder of Plans, and one other
 // holder of Display.
 @(private = "file")
-other_plans_hash :: blake3.Hash{0 = 7, 31 = 7}
+other_plans_hash :: blake3.Hash {0 = 7, 31 = 7}
 @(private = "file")
-other_display_hash :: blake3.Hash{0 = 9, 31 = 9}
+other_display_hash :: blake3.Hash {0 = 9, 31 = 9}
 
 @(private = "file")
 name_of_hash :: proc "contextless" (user: rawptr, hash: blake3.Hash) -> (name: string, found: bool) {
@@ -35,19 +35,19 @@ fills :: proc "contextless" (user: rawptr, role: role_contract.Role, module_name
 @(private = "file")
 names_of_the_image :: proc() -> Holder_Names {
 	names: Holder_Names
-	names.defaults[.Display] = "compositor"
-	names.defaults[.Plans] = "plans"
+	names.defaults[.Display]  = "compositor"
+	names.defaults[.Plans]    = "plans"
 	names.defaults[.Lexicons] = "lexicons"
-	names.defaults[.Console] = "console"
+	names.defaults[.Console]  = "console"
 	return names
 }
 
 @(private = "file")
 roles_move :: proc(t: ^testing.T, names: ^Holder_Names, kept: ^Override_Names, overrides: ..rd.Plan_Role_Override) {
 	set: rd.Plan_Roles_Set
-	set.generation = kept.generation + 1
+	set.generation      = kept.generation + 1
 	set.expected_serial = kept.serial
-	set.override_count = u64(len(overrides))
+	set.override_count  = u64(len(overrides))
 	copy(set.overrides[:], overrides)
 	refusal, _ := holder_overrides_replace(names, kept, &set, .Apply, {name_of_hash = name_of_hash, fills = fills})
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.None)

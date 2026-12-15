@@ -29,15 +29,15 @@ alloc_bytes :: proc(n: int) -> []u8 {
 @(private = "file")
 fmt_indexed_name :: proc(buf: []u8, index: int) -> string {
 	arena := memory.arena_make(buf)
-	b := strings.builder_make(0, memory.arena_allocator(&arena))
-	{ _, _werr := strings.builder_write_string(&b, "name"); assert(_werr == .None) }
-	{ _, _werr := strings.builder_write_i64(&b, i64(index)); assert(_werr == .None) }
+	b     := strings.builder_make(0, memory.arena_allocator(&arena))
+	{_, _werr := strings.builder_write_string(&b, "name"); assert(_werr == .None)}
+	{_, _werr := strings.builder_write_i64(&b, i64(index)); assert(_werr == .None)}
 	return strings.to_string(&b)
 }
 
 @(private = "file")
 conversion_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [3]u8{'c', 'v', tag}
+	data := [3]u8 {'c', 'v', tag}
 	return blake3.hash(data[:])
 }
 
@@ -45,7 +45,7 @@ conversion_hash :: proc(tag: u8) -> blake3.Hash {
 // order of their names, path then source.
 @(private = "file")
 collatz_arguments :: proc(buffer: []u8, source: blake3.Hash) -> int {
-	writer := declaration_eval.Output_Writer{buffer = buffer}
+	writer := declaration_eval.Output_Writer {buffer = buffer}
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 	declaration_eval.output_write_u32(&writer, 2)
 	declaration_eval.output_write_string(&writer, "path")
@@ -68,9 +68,9 @@ refused :: proc(t: ^testing.T, bytes: []u8, expected: Recipe_Refusal, builder: b
 	spec := alloc_zeroed(Recipe_Spec)
 	defer _rt.heap_free(spec)
 	// A record full of bytes before the call: the refusal must clear it.
-	spec.input_count = 3
+	spec.input_count  = 3
 	spec.arguments[0] = 9
-	used_builder := builder == {} ? conversion_hash(1) : builder
+	used_builder     := builder == {}?conversion_hash(1): builder
 	if builder == {} && expected == .Zero_Builder_Hash {
 		used_builder = {}
 	}
@@ -89,7 +89,7 @@ refused :: proc(t: ^testing.T, bytes: []u8, expected: Recipe_Refusal, builder: b
 the_conversion_of_a_recipe_refuses_a_value_that_names_no_kind :: proc(t: ^testing.T) {
 	buffer: [8192]u8
 
-	writer := declaration_eval.Output_Writer{buffer = buffer[:]}
+	writer := declaration_eval.Output_Writer {buffer = buffer[:]}
 	record_start(&writer, 1)
 	declaration_eval.output_write_string(&writer, "source")
 	declaration_eval.output_write_hash(&writer, conversion_hash(2))
@@ -111,9 +111,9 @@ the_conversion_of_a_recipe_refuses_a_value_that_names_no_kind :: proc(t: ^testin
 	declaration_eval.output_write_tree(&writer, conversion_hash(2))
 	refused(t, buffer[:writer.written], .Nested_Input)
 
-	length := collatz_arguments(buffer[:], conversion_hash(2))
+	length  := collatz_arguments(buffer[:], conversion_hash(2))
 	unknown := buffer
-	place := length - blake3.HASH_SIZE - 1
+	place   := length - blake3.HASH_SIZE - 1
 	testing.expect_value(t, unknown[place], u8(declaration_eval.Value_Tag.Tree_Ref))
 	unknown[place] = 200
 	refused(t, unknown[:length], .Damaged_Recipe)
@@ -147,7 +147,7 @@ the_conversion_of_a_recipe_refuses_a_value_that_names_no_kind :: proc(t: ^testin
 @(test)
 the_source_date_of_a_recipe_is_an_integer :: proc(t: ^testing.T) {
 	buffer: [256]u8
-	writer := declaration_eval.Output_Writer{buffer = buffer[:]}
+	writer := declaration_eval.Output_Writer {buffer = buffer[:]}
 	record_start(&writer, 1)
 	declaration_eval.output_write_string(&writer, SOURCE_DATE_FIELD)
 	declaration_eval.output_write_integer(&writer, -1)
@@ -176,7 +176,7 @@ the_source_date_of_a_recipe_is_an_integer :: proc(t: ^testing.T) {
 the_conversion_takes_only_the_canonical_form :: proc(t: ^testing.T) {
 	buffer: [256]u8
 	write_pair :: proc(buffer: []u8, first, second: string) -> int {
-		writer := declaration_eval.Output_Writer{buffer = buffer}
+		writer := declaration_eval.Output_Writer {buffer = buffer}
 		record_start(&writer, 2)
 		declaration_eval.output_write_string(&writer, first)
 		declaration_eval.output_write_integer(&writer, 1)
@@ -187,7 +187,7 @@ the_conversion_takes_only_the_canonical_form :: proc(t: ^testing.T) {
 	refused(t, buffer[:write_pair(buffer[:], "b", "a")], .Damaged_Recipe)
 	refused(t, buffer[:write_pair(buffer[:], "a", "a")], .Damaged_Recipe)
 
-	writer := declaration_eval.Output_Writer{buffer = buffer[:]}
+	writer := declaration_eval.Output_Writer {buffer = buffer[:]}
 	record_start(&writer, 1)
 	declaration_eval.output_write_string(&writer, "nested")
 	record_start(&writer, 2)
@@ -216,13 +216,15 @@ the_conversion_holds_its_bounds :: proc(t: ^testing.T) {
 	defer _rt.heap_free(spec)
 
 	inputs :: proc(buffer: []u8, count: int) -> int {
-		writer := declaration_eval.Output_Writer{buffer = buffer}
+		writer := declaration_eval.Output_Writer {buffer = buffer}
 		record_start(&writer, u32(count))
-		for index in 0 ..< count {
-			name := [3]u8{'i', 'a' + u8(index / 26), 'a' + u8(index % 26)}
+
+		for index in 0..<count {
+			name := [3]u8 {'i', 'a' + u8(index / 26), 'a' + u8(index % 26)}
 			declaration_eval.output_write_string(&writer, string(name[:]))
 			declaration_eval.output_write_tree(&writer, conversion_hash(u8(10 + index)))
 		}
+
 		return writer.written
 	}
 	testing.expect_value(t, recipe_spec_of_arguments(conversion_hash(1), "", buffer[:inputs(buffer, MAX_RECIPE_INPUTS)], spec), Recipe_Refusal.None)
@@ -234,10 +236,12 @@ the_conversion_holds_its_bounds :: proc(t: ^testing.T) {
 	text_of :: proc(buffer: []u8, argument_bytes: int) -> int {
 		text := alloc_bytes(argument_bytes - 15)
 		defer _rt.heap_free(raw_data(text))
+
 		for &item in text {
 			item = 'x'
 		}
-		writer := declaration_eval.Output_Writer{buffer = buffer}
+
+		writer := declaration_eval.Output_Writer {buffer = buffer}
 		record_start(&writer, 1)
 		declaration_eval.output_write_string(&writer, "t")
 		declaration_eval.output_write_text(&writer, string(text))
@@ -250,13 +254,15 @@ the_conversion_holds_its_bounds :: proc(t: ^testing.T) {
 	// Lists inside lists under one field: the reader of the output refuses a
 	// value at OUTPUT_DEPTH_LIMIT, and the record and its field take two levels.
 	nested :: proc(buffer: []u8, lists: int) -> int {
-		writer := declaration_eval.Output_Writer{buffer = buffer}
+		writer := declaration_eval.Output_Writer {buffer = buffer}
 		record_start(&writer, 1)
 		declaration_eval.output_write_string(&writer, "deep")
-		for _ in 0 ..< lists {
+
+		for _ in 0..<lists {
 			declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.List))
 			declaration_eval.output_write_u32(&writer, 1)
 		}
+
 		declaration_eval.output_write_integer(&writer, 7)
 		return writer.written
 	}
@@ -264,7 +270,7 @@ the_conversion_holds_its_bounds :: proc(t: ^testing.T) {
 	testing.expect_value(t, recipe_spec_of_arguments(conversion_hash(1), "", buffer[:nested(buffer, deepest)], spec), Recipe_Refusal.None)
 	refused(t, buffer[:nested(buffer, deepest + 1)], .Damaged_Recipe)
 
-	writer := declaration_eval.Output_Writer{buffer = buffer}
+	writer := declaration_eval.Output_Writer {buffer = buffer}
 	record_start(&writer, 0xFFFFFFFF)
 	declaration_eval.output_write_string(&writer, "a")
 	refused(t, buffer[:writer.written], .Damaged_Recipe)
@@ -281,7 +287,7 @@ the_conversion_holds_its_bounds :: proc(t: ^testing.T) {
 @(test)
 the_recipe_of_an_output_must_carry_its_own_hash :: proc(t: ^testing.T) {
 	builder := conversion_hash(1)
-	spec := alloc_zeroed(Recipe_Spec)
+	spec    := alloc_zeroed(Recipe_Spec)
 	defer _rt.heap_free(spec)
 	arguments: [512]u8
 	length := collatz_arguments(arguments[:], conversion_hash(2))
@@ -300,11 +306,12 @@ the_recipe_of_an_output_must_carry_its_own_hash :: proc(t: ^testing.T) {
 		declaration_eval.output_write_bytes(&writer, arguments)
 		return writer.written
 	}
+
 	expect_output_refused :: proc(t: ^testing.T, output: []u8, expected: Recipe_Refusal, location := #caller_location) {
 		spec := alloc_zeroed(Recipe_Spec)
 		defer _rt.heap_free(spec)
 		spec.input_count = 1
-		_, refusal := recipe_spec_of_output(output, spec)
+		_, refusal      := recipe_spec_of_output(output, spec)
 		testing.expect_value(t, refusal, expected, loc = location)
 		empty_spec := alloc_zeroed(Recipe_Spec)
 		defer _rt.heap_free(empty_spec)
@@ -339,10 +346,10 @@ the_recipe_of_an_output_must_carry_its_own_hash :: proc(t: ^testing.T) {
 @(test)
 the_conversion_gives_the_record_that_the_service_builds :: proc(t: ^testing.T) {
 	builder := conversion_hash(1)
-	spec := alloc_zeroed(Recipe_Spec)
+	spec    := alloc_zeroed(Recipe_Spec)
 	defer _rt.heap_free(spec)
 	buffer: [512]u8
-	writer := declaration_eval.Output_Writer{buffer = buffer[:]}
+	writer := declaration_eval.Output_Writer {buffer = buffer[:]}
 	record_start(&writer, 4)
 	declaration_eval.output_write_string(&writer, "compiler")
 	declaration_eval.output_write_module_ref(&writer, conversion_hash(5))
@@ -362,14 +369,14 @@ the_conversion_gives_the_record_that_the_service_builds :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(spec.inputs[1].name_bytes[:spec.inputs[1].name_length]), "source")
 	testing.expect_value(t, spec.inputs[1].kind, object_cache.Cache_Object_Kind.Tree)
 
-	reader := declaration_eval.Output_Reader{bytes = spec.arguments[:spec.arguments_length]}
-	tag, _ := declaration_eval.output_read_tag(&reader)
+	reader   := declaration_eval.Output_Reader {bytes = spec.arguments[:spec.arguments_length]}
+	tag, _   := declaration_eval.output_read_tag(&reader)
 	count, _ := declaration_eval.output_read_u32(&reader)
 	first, _ := declaration_eval.output_read_string(&reader)
 	testing.expect(t, tag == .Record && count == 2 && first == "path", "the arguments are the fields that are no input")
 
 	first_hash, _ := recipe_hash(spec)
-	again := alloc_zeroed(Recipe_Spec)
+	again         := alloc_zeroed(Recipe_Spec)
 	defer _rt.heap_free(again)
 	testing.expect_value(t, recipe_spec_of_arguments(builder, "", buffer[:writer.written], again), Recipe_Refusal.None)
 	again_hash, _ := recipe_hash(again)
@@ -389,7 +396,7 @@ the_conversion_gives_the_record_that_the_service_builds :: proc(t: ^testing.T) {
 an_output_entry_is_an_input_named_by_its_recipe :: proc(t: ^testing.T) {
 	buffer: [1024]u8
 	entry_arguments :: proc(buffer: []u8, recipe: blake3.Hash, entry: string) -> int {
-		writer := declaration_eval.Output_Writer{buffer = buffer}
+		writer := declaration_eval.Output_Writer {buffer = buffer}
 		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 		declaration_eval.output_write_u32(&writer, 2)
 		declaration_eval.output_write_string(&writer, "compiler")
@@ -402,7 +409,7 @@ an_output_entry_is_an_input_named_by_its_recipe :: proc(t: ^testing.T) {
 	refused(t, buffer[:entry_arguments(buffer[:], conversion_hash(5), "a/b")], .Invalid_Input_Name)
 	refused(t, buffer[:entry_arguments(buffer[:], conversion_hash(5), "")], .Invalid_Input_Name)
 	// An entry below the first level has no name of an input.
-	writer := declaration_eval.Output_Writer{buffer = buffer[:]}
+	writer := declaration_eval.Output_Writer {buffer = buffer[:]}
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 	declaration_eval.output_write_u32(&writer, 1)
 	declaration_eval.output_write_string(&writer, "deep")
@@ -428,7 +435,7 @@ an_output_entry_is_an_input_named_by_its_recipe :: proc(t: ^testing.T) {
 	testing.expect_value(t, recipe_input_entry_name(names, &spec.inputs[0]), "module")
 	testing.expect(t, spec.inputs[0].hash == conversion_hash(5))
 	by_entry, _ := recipe_hash(spec)
-	length = entry_arguments(buffer[:], conversion_hash(5), "debug")
+	length       = entry_arguments(buffer[:], conversion_hash(5), "debug")
 	testing.expect_value(t, recipe_spec_of_arguments(conversion_hash(1), "", buffer[:length], spec), Recipe_Refusal.None)
 	other_entry, _ := recipe_hash(spec)
 	testing.expect(t, other_entry != by_entry, "another entry name gives another recipe")
@@ -437,7 +444,7 @@ an_output_entry_is_an_input_named_by_its_recipe :: proc(t: ^testing.T) {
 	defer _rt.heap_free(as_object)
 	as_object^ = spec^
 	as_object.inputs[0].source = .Object
-	as_object.inputs[0].entry = 0
+	as_object.inputs[0].entry  = 0
 	object_hash, _ := recipe_hash(as_object)
 	testing.expect(t, object_hash != other_entry, "an object of the hash of a recipe is no entry of it")
 	// A builder that is an entry: the source and the name are in the hash,
@@ -483,7 +490,7 @@ entry_names_cross_the_inline_capacity_into_the_arena :: proc(t: ^testing.T) {
 		}
 		grown := arena.memory[arena.used:arena.used + minimum]
 		copy(grown, current)
-		arena.used += minimum
+		arena.used    += minimum
 		arena.growths += 1
 		return grown, true
 	}
@@ -496,10 +503,12 @@ entry_names_cross_the_inline_capacity_into_the_arena :: proc(t: ^testing.T) {
 	testing.expect_value(t, refused_table.count, u32(0))
 	// A holder with no arena: the inline capacity holds, one past it does not.
 	tmp: [64]u8
-	for index in 0 ..< ENTRY_NAMES_INLINE {
+
+	for index in 0..<ENTRY_NAMES_INLINE {
 		_, refusal = entry_name_number(refused_table, fmt_indexed_name(tmp[:], index))
 		testing.expect_value(t, refusal, Recipe_Refusal.None)
 	}
+
 	_, refusal = entry_name_number(refused_table, "one_past")
 	testing.expect_value(t, refusal, Recipe_Refusal.Buffer_Too_Small)
 	testing.expect_value(t, refused_table.count, u32(ENTRY_NAMES_INLINE))
@@ -517,19 +526,23 @@ entry_names_cross_the_inline_capacity_into_the_arena :: proc(t: ^testing.T) {
 	defer _rt.heap_free(table)
 	table.grow, table.grow_data = grow, arena
 	numbers: [ENTRY_NAMES_INLINE + 4]u32
-	for index in 0 ..< len(numbers) {
+
+	for index in 0..<len(numbers) {
 		numbers[index], refusal = entry_name_number(table, fmt_indexed_name(tmp[:], index))
 		testing.expect_value(t, refusal, Recipe_Refusal.None)
 		if index < ENTRY_NAMES_INLINE {
 			testing.expect_value(t, table.names_in_arena, u64(0))
 		}
 	}
+
 	testing.expect_value(t, table.names_in_arena, u64(4))
 	testing.expect(t, arena.growths >= 2, "the arena grew past its first size")
+
 	for number, index in numbers {
 		name, named := entry_name_text(table, number)
 		testing.expect(t, named && name == fmt_indexed_name(tmp[:], index), "each name keeps its number across the growths")
 	}
+
 	again, _ := entry_name_number(table, "name1")
 	testing.expect_value(t, again, numbers[1])
 	_, named := entry_name_text(table, u32(len(numbers) + 1))
@@ -552,7 +565,7 @@ a_recipe_on_the_ring_carries_its_entry_names :: proc(t: ^testing.T) {
 	// are not the numbers of the section.
 	_, _ = entry_name_number(sender_names, "unused")
 	buffer: [1024]u8
-	writer := declaration_eval.Output_Writer{buffer = buffer[:]}
+	writer := declaration_eval.Output_Writer {buffer = buffer[:]}
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 	declaration_eval.output_write_u32(&writer, 2)
 	declaration_eval.output_write_string(&writer, "compiler")
@@ -564,12 +577,14 @@ a_recipe_on_the_ring_carries_its_entry_names :: proc(t: ^testing.T) {
 
 	// Dirty unused input slot and padding in spec must not leak into ring_recipe_write output.
 	spec.inputs[spec.input_count].name_bytes[0] = 0xDE
-	spec.inputs[spec.input_count].name_length = 7
+	spec.inputs[spec.input_count].name_length   = 7
 	record := alloc_bytes(RING_RECIPE_BYTES_MOST)
 	defer _rt.heap_free(raw_data(record))
+
 	for &b in record {
 		b = 0xAA
 	}
+
 	written, write_refusal := ring_recipe_write(spec, record)
 	testing.expect_value(t, write_refusal, Recipe_Refusal.None)
 	testing.expect_value(t, written, ring_recipe_bytes(1))
@@ -580,6 +595,7 @@ a_recipe_on_the_ring_carries_its_entry_names :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(short))
 	_, small := ring_recipe_write(spec, short[:written - 1])
 	testing.expect_value(t, small, Recipe_Refusal.Buffer_Too_Small)
+
 	for value in short {
 		testing.expect_value(t, value, u8(0))
 	}
@@ -635,14 +651,14 @@ a_recipe_on_the_ring_carries_its_entry_names :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(extra))
 	copy(extra, record[:written])
 	byte_order.write_u32_little_endian(extra, size_of(Recipe_Spec), 2)
-	extra_at := size_of(Recipe_Spec) + 4 + RING_ENTRY_NAME_BYTES
+	extra_at       := size_of(Recipe_Spec) + 4 + RING_ENTRY_NAME_BYTES
 	extra[extra_at] = 3
 	copy(extra[extra_at + 1:], "ext")
 	expect_read(t, extra, read, reader_names, scratch, .Damaged_Recipe)
 	// recipe_spec_of_arguments with a valid builder entry and an invalid argument
 	// must refuse without leaving any name in reader_names.
 	bad_args: [64]u8
-	bad_writer := declaration_eval.Output_Writer{buffer = bad_args[:]}
+	bad_writer := declaration_eval.Output_Writer {buffer = bad_args[:]}
 	declaration_eval.output_write_u8(&bad_writer, u8(declaration_eval.Value_Tag.Record))
 	declaration_eval.output_write_u32(&bad_writer, 1)
 	declaration_eval.output_write_string(&bad_writer, "raw")

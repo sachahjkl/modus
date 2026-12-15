@@ -29,7 +29,6 @@ assistant_contract :: #import "modus:contract/assistant"
 #import "modus:contract/format_header"
 #import "modus:contract/errors"
 
-
 // Format property: BLAKE3 derive_key domain separation context.
 PERSIST_HASH_DOMAIN :: "modus assistant conversation v1"
 
@@ -55,19 +54,19 @@ PERSIST_MAX_BYTES :: PERSIST_HEADER_BYTES + assistant_contract.CONVERSATION_ENTR
 
 // Closed set of refusals returned by persist_encode and persist_decode.
 Persist_Refusal :: enum u8 {
-	None                = 0,
-	Buffer_Too_Small    = 1,
-	Truncated           = 2,
-	Bad_Magic           = 3,
+	None = 0,
+	Buffer_Too_Small = 1,
+	Truncated        = 2,
+	Bad_Magic        = 3,
 	Unsupported_Version = 4,
-	Bad_Length          = 5,
-	Hash_Mismatch       = 6,
-	Trailing_Bytes      = 7,
-	Bad_Count           = 8,
-	Bad_Enum            = 9,
-	Bad_Flags           = 10,
-	Bad_Text            = 11,
-	Bad_Counters        = 12,
+	Bad_Length     = 5,
+	Hash_Mismatch  = 6,
+	Trailing_Bytes = 7,
+	Bad_Count      = 8,
+	Bad_Enum       = 9,
+	Bad_Flags      = 10,
+	Bad_Text       = 11,
+	Bad_Counters   = 12,
 }
 
 // persist_encoded_size gives the exact byte count needed to encode conversation.
@@ -77,14 +76,16 @@ persist_encoded_size :: proc "contextless" (conversation: ^Conversation) -> int 
 	}
 	count := clamp(conversation.entry_count, 0, len(conversation.entries))
 	total := PERSIST_HEADER_BYTES
-	for index in 0 ..< count {
-		entry := entry_at(conversation, index)
-		text_len := clamp(entry.text_count, 0, len(entry.text))
-		line_len := clamp(entry.line_count, 0, len(entry.line))
+
+	for index in 0..<count {
+		entry       := entry_at(conversation, index)
+		text_len    := clamp(entry.text_count, 0, len(entry.text))
+		line_len    := clamp(entry.line_count, 0, len(entry.line))
 		service_len := clamp(entry.service_count, 0, len(entry.service))
-		export_len := clamp(entry.export_count, 0, len(entry.export))
-		total += PERSIST_ENTRY_HEADER_BYTES + text_len + line_len + service_len + export_len
+		export_len  := clamp(entry.export_count, 0, len(entry.export))
+		total       += PERSIST_ENTRY_HEADER_BYTES + text_len + line_len + service_len + export_len
 	}
+
 	return total
 }
 
@@ -111,18 +112,19 @@ persist_encode :: proc "contextless" (conversation: ^Conversation, destination: 
 	byte_order.write_u32_little_endian(destination, 76, 0)
 
 	cursor := PERSIST_HEADER_BYTES
-	for index in 0 ..< conversation.entry_count {
-		entry := entry_at(conversation, index)
-		hdr := destination[cursor:cursor + PERSIST_ENTRY_HEADER_BYTES]
-		hdr[0] = u8(entry.kind)
-		hdr[1] = u8(entry.act_kind)
-		hdr[2] = u8(entry.state)
-		hdr[3] = u8(entry.turn)
-		hdr[4] = entry.step
-		hdr[5] = entry.step_count
-		hdr[6] = entry.last_act_step
-		hdr[7] = entry.step_acts
-		hdr[8] = u8(entry.end_cause)
+
+	for index in 0..<conversation.entry_count {
+		entry    := entry_at(conversation, index)
+		hdr      := destination[cursor:cursor + PERSIST_ENTRY_HEADER_BYTES]
+		hdr[0]    = u8(entry.kind)
+		hdr[1]    = u8(entry.act_kind)
+		hdr[2]    = u8(entry.state)
+		hdr[3]    = u8(entry.turn)
+		hdr[4]    = entry.step
+		hdr[5]    = entry.step_count
+		hdr[6]    = entry.last_act_step
+		hdr[7]    = entry.step_acts
+		hdr[8]    = u8(entry.end_cause)
 		flags: u8 = 0
 		if entry.taken {
 			flags |= PERSIST_FLAG_TAKEN
@@ -143,10 +145,10 @@ persist_encode :: proc "contextless" (conversation: ^Conversation, destination: 
 		byte_order.write_u64_little_endian(hdr, 16, entry.number)
 		byte_order.write_u64_little_endian(hdr, 24, entry.serial)
 		byte_order.write_u64_little_endian(hdr, 32, entry.act)
-		text_len := clamp(entry.text_count, 0, len(entry.text))
-		line_len := clamp(entry.line_count, 0, len(entry.line))
+		text_len    := clamp(entry.text_count, 0, len(entry.text))
+		line_len    := clamp(entry.line_count, 0, len(entry.line))
 		service_len := clamp(entry.service_count, 0, len(entry.service))
-		export_len := clamp(entry.export_count, 0, len(entry.export))
+		export_len  := clamp(entry.export_count, 0, len(entry.export))
 		byte_order.write_u16_little_endian(hdr, 40, u16(text_len))
 		byte_order.write_u16_little_endian(hdr, 42, u16(line_len))
 		hdr[44] = u8(service_len)
@@ -202,11 +204,11 @@ persist_decode :: proc "contextless" (destination: ^Conversation, data: []u8) ->
 	if entry_count < 0 || entry_count > assistant_contract.CONVERSATION_ENTRY_CAPACITY {
 		return .Bad_Count
 	}
-	last_serial := byte_order.read_u64_little_endian(data, 48)
-	last_act := byte_order.read_u64_little_endian(data, 56)
-	last_entry := byte_order.read_u64_little_endian(data, 64)
+	last_serial   := byte_order.read_u64_little_endian(data, 48)
+	last_act      := byte_order.read_u64_little_endian(data, 56)
+	last_entry    := byte_order.read_u64_little_endian(data, 64)
 	payload_bytes := int(byte_order.read_u32_little_endian(data, 72))
-	reserved := byte_order.read_u32_little_endian(data, 76)
+	reserved      := byte_order.read_u32_little_endian(data, 76)
 	if reserved != 0 {
 		return .Bad_Flags
 	}
@@ -223,10 +225,12 @@ persist_decode :: proc "contextless" (destination: ^Conversation, data: []u8) ->
 
 	// Verify BLAKE3 integrity digest over metadata + payload (constant-time compare).
 	expected_digest := blake3.derive_key(PERSIST_HASH_DOMAIN, data[PERSIST_SIGNED_OFFSET:expected_total])
-	diff: u8 = 0
-	for i in 0 ..< blake3.HASH_SIZE {
+	diff: u8         = 0
+
+	for i in 0..<blake3.HASH_SIZE {
 		diff |= data[PERSIST_HASH_OFFSET + i] ~ expected_digest[i]
 	}
+
 	if diff != 0 {
 		return .Hash_Mismatch
 	}
@@ -234,12 +238,14 @@ persist_decode :: proc "contextless" (destination: ^Conversation, data: []u8) ->
 	// Pass 1: validate every entry strictly without mutating destination.
 	cursor := PERSIST_HEADER_BYTES
 	prev_number: u64 = 0
-	for _ in 0 ..< entry_count {
+
+	for _ in 0..<entry_count {
 		next_cursor := persist_validate_entry(data, cursor, last_serial, last_act, last_entry, &prev_number) or refusal {
 			return refusal
 		}
 		cursor = next_cursor
 	}
+
 	if cursor != expected_total {
 		return .Trailing_Bytes
 	}
@@ -247,20 +253,22 @@ persist_decode :: proc "contextless" (destination: ^Conversation, data: []u8) ->
 	// Pass 2: all bytes are verified; rebuild destination cleanly in place.
 	intrinsics.mem_zero(destination, size_of(Conversation))
 	destination.last_serial = last_serial
-	destination.last_act = last_act
-	destination.last_entry = last_entry
+	destination.last_act    = last_act
+	destination.last_entry  = last_entry
 	destination.entry_first = 0
 	destination.entry_count = entry_count
 
 	cursor = PERSIST_HEADER_BYTES
-	for index in 0 ..< entry_count {
+
+	for index in 0..<entry_count {
 		entry := &destination.entries[index]
 		cursor = persist_read_entry(data, cursor, entry)
 		if entry.kind == .Request && entry.serial == last_serial {
 			destination.newest_last_act_step = entry.last_act_step
 		}
 	}
-	destination.changed = true
+
+	destination.changed       = true
 	destination.layout_serial = 1
 	return .None
 }
@@ -275,27 +283,27 @@ persist_validate_entry :: proc "contextless" (data: []u8, cursor: int, last_seri
 		return cursor, .Bad_Enum
 	}
 	act_kind_word := hdr[1]
-	state_word := hdr[2]
+	state_word    := hdr[2]
 	turn := enum_word.member_of_word(Turn_State, u64(hdr[3])) or {
 		return cursor, .Bad_Enum
 	}
-	step := hdr[4]
+	step       := hdr[4]
 	step_count := hdr[5]
-	last_act_step := hdr[6]
-	step_acts := hdr[7]
+	last_act_step  := hdr[6]
+	step_acts      := hdr[7]
 	end_cause_word := hdr[8]
-	flags := hdr[9]
-	reserved_1 := byte_order.read_u16_little_endian(hdr, 10)
+	flags        := hdr[9]
+	reserved_1   := byte_order.read_u16_little_endian(hdr, 10)
 	acts_counted := int(byte_order.read_u16_little_endian(hdr, 12))
-	acts_given := int(byte_order.read_u16_little_endian(hdr, 14))
-	number := byte_order.read_u64_little_endian(hdr, 16)
-	serial := byte_order.read_u64_little_endian(hdr, 24)
-	act := byte_order.read_u64_little_endian(hdr, 32)
-	text_len := int(byte_order.read_u16_little_endian(hdr, 40))
-	line_len := int(byte_order.read_u16_little_endian(hdr, 42))
+	acts_given   := int(byte_order.read_u16_little_endian(hdr, 14))
+	number       := byte_order.read_u64_little_endian(hdr, 16)
+	serial       := byte_order.read_u64_little_endian(hdr, 24)
+	act         := byte_order.read_u64_little_endian(hdr, 32)
+	text_len    := int(byte_order.read_u16_little_endian(hdr, 40))
+	line_len    := int(byte_order.read_u16_little_endian(hdr, 42))
 	service_len := int(hdr[44])
-	export_len := int(hdr[45])
-	reserved_2 := byte_order.read_u16_little_endian(hdr, 46)
+	export_len  := int(hdr[45])
+	reserved_2  := byte_order.read_u16_little_endian(hdr, 46)
 	err_kind_word := i64(byte_order.read_u64_little_endian(hdr, 48))
 	err_unit_word := i64(byte_order.read_u64_little_endian(hdr, 56))
 
@@ -318,17 +326,17 @@ persist_validate_entry :: proc "contextless" (data: []u8, cursor: int, last_seri
 		return cursor, .Bad_Length
 	}
 	body_start := cursor + PERSIST_ENTRY_HEADER_BYTES
-	body_end := body_start + text_len + line_len + service_len + export_len
+	body_end   := body_start + text_len + line_len + service_len + export_len
 	if body_end > len(data) {
 		return cursor, .Truncated
 	}
-	text := string(data[body_start:body_start + text_len])
+	text       := string(data[body_start:body_start + text_len])
 	line_start := body_start + text_len
-	line := string(data[line_start:line_start + line_len])
+	line       := string(data[line_start:line_start + line_len])
 	service_start := line_start + line_len
-	service := string(data[service_start:service_start + service_len])
-	export_start := service_start + service_len
-	export := string(data[export_start:export_start + export_len])
+	service       := string(data[service_start:service_start + service_len])
+	export_start  := service_start + service_len
+	export        := string(data[export_start:export_start + export_len])
 
 	switch kind {
 	case .Request:
@@ -405,33 +413,33 @@ persist_read_entry :: proc "contextless" (data: []u8, cursor: int, entry: ^Entry
 	entry.kind, _ = enum_word.member_of_word(Entry_Kind, u64(hdr[0]))
 	if entry.kind == .Act {
 		entry.act_kind, _ = assistant_contract.act_kind_of_word(i64(hdr[1]))
-		entry.state, _ = assistant_contract.act_state_of_word(i64(hdr[2]))
+		entry.state, _    = assistant_contract.act_state_of_word(i64(hdr[2]))
 	}
-	entry.turn, _ = enum_word.member_of_word(Turn_State, u64(hdr[3]))
-	entry.step = hdr[4]
+	entry.turn, _    = enum_word.member_of_word(Turn_State, u64(hdr[3]))
+	entry.step       = hdr[4]
 	entry.step_count = hdr[5]
 	entry.last_act_step = hdr[6]
-	entry.step_acts = hdr[7]
+	entry.step_acts     = hdr[7]
 	if hdr[8] != 0 {
 		entry.end_cause, _ = assistant_contract.agent_loop_end_of_word(i64(hdr[8]))
 	}
-	flags := hdr[9]
+	flags      := hdr[9]
 	entry.taken = (flags & PERSIST_FLAG_TAKEN) != 0
 	entry.stop_requested = (flags & PERSIST_FLAG_STOP_REQUESTED) != 0
-	entry.expanded = (flags & PERSIST_FLAG_EXPANDED) != 0
-	entry.fold_toggled = (flags & PERSIST_FLAG_FOLD_TOGGLED) != 0
-	entry.acts_counted = int(byte_order.read_u16_little_endian(hdr, 12))
-	entry.acts_given = int(byte_order.read_u16_little_endian(hdr, 14))
-	entry.number = byte_order.read_u64_little_endian(hdr, 16)
-	entry.serial = byte_order.read_u64_little_endian(hdr, 24)
+	entry.expanded       = (flags & PERSIST_FLAG_EXPANDED) != 0
+	entry.fold_toggled   = (flags & PERSIST_FLAG_FOLD_TOGGLED) != 0
+	entry.acts_counted   = int(byte_order.read_u16_little_endian(hdr, 12))
+	entry.acts_given     = int(byte_order.read_u16_little_endian(hdr, 14))
+	entry.number         = byte_order.read_u64_little_endian(hdr, 16)
+	entry.serial         = byte_order.read_u64_little_endian(hdr, 24)
 	entry.act = byte_order.read_u64_little_endian(hdr, 32)
 	// Stale trusted-display dialog serials never survive a restart.
-	entry.dialog = 0
+	entry.dialog   = 0
 	entry.revision = 1
-	text_len := int(byte_order.read_u16_little_endian(hdr, 40))
-	line_len := int(byte_order.read_u16_little_endian(hdr, 42))
-	service_len := int(hdr[44])
-	export_len := int(hdr[45])
+	text_len      := int(byte_order.read_u16_little_endian(hdr, 40))
+	line_len      := int(byte_order.read_u16_little_endian(hdr, 42))
+	service_len   := int(hdr[44])
+	export_len    := int(hdr[45])
 	if entry.kind == .Reply_Refused {
 		err_kind, _ := errors.kind_of_word(i64(byte_order.read_u64_little_endian(hdr, 48)))
 		err_unit, _ := errors.unit_of_word(i64(byte_order.read_u64_little_endian(hdr, 56)))

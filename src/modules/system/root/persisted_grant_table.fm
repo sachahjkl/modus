@@ -83,30 +83,30 @@ Persisted_Table_Call :: enum u8 {
 }
 
 Persisted_Table :: struct {
-	state:           Persisted_Table_State,
+	state: Persisted_Table_State,
 	// The BLAKE3 hash of the key of the tag: a later unlock gives the same
 	// key. Zero bytes until the key comes. This service keeps no key.
-	key_hash:        blake3.Hash,
+	key_hash: blake3.Hash,
 	// The principals service that runs holds the key: a service that
 	// started again since does not.
-	key_held:        bool,
-	key_new:         bool, // The key is the key of a new record: no record signed the table on the disk.
-	call:            Persisted_Table_Call,
-	write_again:     bool, // A change came while a write ran: one more write after it.
-	write_failures:  int, // The failed tries of the write that runs.
+	key_held:    bool,
+	key_new:     bool, // The key is the key of a new record: no record signed the table on the disk.
+	call:        Persisted_Table_Call,
+	write_again: bool, // A change came while a write ran: one more write after it.
+	write_failures: int, // The failed tries of the write that runs.
 	// The caller record of the connection of the principals service for the
 	// table: its name is the name of the store `module_files`, and its
 	// principal the principal of the table, so the table is an object of
 	// the store of the module files of that principal. grant_for gives it
 	// the limit of that store and no grant to act for a principal.
-	keeper:          Started,
-	connection:      ^Connection, // The connection for the call. nil: none, or it ended.
+	keeper:     Started,
+	connection: ^Connection, // The connection for the call. nil: none, or it ended.
 	// The handles of the connection that the principals service holds
 	// copies of: this service revokes the copies at the end of the call.
 	storage_handles: [3]system.Handle,
-	tag:             u32, // The tag of the command of the call that runs.
-	bytes:           [disk_process.TABLE_SIZE]u8, // The table that a write sends, with no tag.
-	deadline:        u64, // The time at which the call ends with no answer.
+	tag:      u32, // The tag of the command of the call that runs.
+	bytes:    [disk_process.TABLE_SIZE]u8, // The table that a write sends, with no tag.
+	deadline: u64, // The time at which the call ends with no answer.
 	// Why the table on the disk was refused, in the state Refused: the
 	// sentence of a refused change depends on it.
 	refused_problem: disk_process.Table_File_Problem,
@@ -151,13 +151,13 @@ persisted_table_read_rows: rd.Disk_Rows_Set_Request
 // The cause of each failure that the principals service names.
 @(rodata)
 table_call_failure_causes := [rd.Table_Call_Failure]string {
-	.None            = TABLE_CAUSE_BAD_ANSWER,
-	.Not_Mapped      = "the call ring and the call region of the storage service do not map",
-	.Call_Not_Taken  = "the storage service took no call",
+	.None = TABLE_CAUSE_BAD_ANSWER,
+	.Not_Mapped = "the call ring and the call region of the storage service do not map",
+	.Call_Not_Taken = "the storage service took no call",
 	.Storage_Stopped = "the storage service stopped",
-	.No_Answer       = "the storage service gave no answer in time",
-	.No_Key          = "the principals service holds no key of the table",
-	.Bad_Input       = "the principals service refused the call",
+	.No_Answer = "the storage service gave no answer in time",
+	.No_Key = "the principals service holds no key of the table",
+	.Bad_Input = "the principals service refused the call",
 }
 
 // persisted_tables_start gives each named principal the state Awaited: its
@@ -180,6 +180,7 @@ persisted_table_keeper_is :: proc "contextless" (caller: ^Started) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -194,7 +195,7 @@ persisted_table_connection_ended :: proc "contextless" (connection: ^Connection)
 
 // The words that name the key of a principal in the log.
 key_words :: proc "contextless" (principal: u64) -> string {
-	return principal == principals.MACHINE ? "the machine key" : "the key of the principal"
+	return principal == principals.MACHINE ?"the machine key": "the key of the principal"
 }
 
 // machine_key_held says if the principals service holds the key of the tag
@@ -216,21 +217,21 @@ machine_key_held :: proc "contextless" () -> bool {
 // refuses a second one: a change is not built. A record that cannot be
 // read refuses one too: it can hold a good key.
 machine_passphrase_ask :: proc "contextless" (values: ^[7]u64) -> call_outcome.Call_Outcome {
-	kind := u32(root_ring.Root_Command.Machine_Passphrase)
+	kind  := u32(root_ring.Root_Command.Machine_Passphrase)
 	state := persisted_tables[principals.MACHINE].state
 	if state == .Record_Unreadable {
-		system.log_fact(.Warning, Machine_Passphrase_Refused_Unreadable{})
+		system.log_fact(.Warning, Machine_Passphrase_Refused_Unreadable {})
 		return root_ring.refuse(values, .Name_Already_Taken, kind, .Exists, .Principals)
 	}
 	if state != .No_Passphrase {
-		system.log_fact(.Warning, Machine_Passphrase_Refused_Exists{})
+		system.log_fact(.Warning, Machine_Passphrase_Refused_Exists {})
 		return root_ring.refuse(values, .Name_Already_Taken, kind, .Exists, .Principals)
 	}
 	if find("unlock") != nil {
-		system.log_fact(.Warning, Machine_Passphrase_Refused_Unlock_Runs{})
+		system.log_fact(.Warning, Machine_Passphrase_Refused_Unlock_Runs {})
 		return root_ring.refuse(values, .Callee_Busy, kind, .Busy, .Requests, 0, 1, 1)
 	}
-	system.log_fact(.Info, Machine_Passphrase_Setting_Started{})
+	system.log_fact(.Info, Machine_Passphrase_Setting_Started {})
 	return unlock_start(.Set_Machine_Passphrase, "", refusal = values)
 }
 
@@ -244,25 +245,25 @@ machine_seal_ask :: proc "contextless" (values: ^[7]u64) -> call_outcome.Call_Ou
 	kind := u32(root_ring.Root_Command.Machine_Seal)
 	// No TPM service: the system is not measured into a TPM.
 	if tpm_ring == 0 {
-		system.log_fact(.Warning, Machine_Key_Seal_Refused_No_Tpm{})
+		system.log_fact(.Warning, Machine_Key_Seal_Refused_No_Tpm {})
 		return root_ring.refuse(values, .Operation_Unsupported, kind, .Unsupported, .Principals)
 	}
 	// Secure Boot is off: no seal trusts a boot program that nothing
 	// verified.
 	if !tpm_seal_allowed() {
-		system.log_fact(.Warning, Machine_Key_Seal_Refused_Not_Verified{})
+		system.log_fact(.Warning, Machine_Key_Seal_Refused_Not_Verified {})
 		return root_ring.refuse(values, .Wrong_State, kind, .Refused, .Principals)
 	}
 	state := persisted_tables[principals.MACHINE].state
 	if state != .No_Passphrase {
-		system.log_fact(.Warning, Machine_Key_Seal_Refused_Exists{})
+		system.log_fact(.Warning, Machine_Key_Seal_Refused_Exists {})
 		return root_ring.refuse(values, .Name_Already_Taken, kind, .Exists, .Principals)
 	}
 	if find("unlock") != nil {
-		system.log_fact(.Warning, Machine_Key_Seal_Refused_Unlock_Runs{})
+		system.log_fact(.Warning, Machine_Key_Seal_Refused_Unlock_Runs {})
 		return root_ring.refuse(values, .Callee_Busy, kind, .Busy, .Requests, 0, 1, 1)
 	}
-	system.log_fact(.Info, Machine_Key_Seal_Started{})
+	system.log_fact(.Info, Machine_Key_Seal_Started {})
 	return unlock_start(.Seal_Machine_Key, "", refusal = values)
 }
 
@@ -273,9 +274,9 @@ machine_seal_ask :: proc "contextless" (values: ^[7]u64) -> call_outcome.Call_Ou
 // is erased here, and the main loop erases the slot of the ring
 // (key_ring_erase).
 machine_key_take :: proc "contextless" (values: ^[7]u64, completion: ^[7]u64) -> call_outcome.Call_Outcome {
-	kind := u32(root_ring.Root_Command.Machine_Key)
-	table := &persisted_tables[principals.MACHINE]
-	state := table.state
+	kind    := u32(root_ring.Root_Command.Machine_Key)
+	table   := &persisted_tables[principals.MACHINE]
+	state   := table.state
 	waiting := state == .No_Passphrase || state == .Awaited || state == .Record_Unreadable
 	// A word that names no state or no form is refused, and changes nothing.
 	// The report reads values[4] and values[5]: the key does not go with them.
@@ -293,10 +294,10 @@ machine_key_take :: proc "contextless" (values: ^[7]u64, completion: ^[7]u64) ->
 		switch report.form {
 		case .Sealed_By_The_Tpm:
 			machine_key_without_passphrase = true
-			system.log_fact(.Info, Machine_Key_Sealed_Grants_Wait{})
+			system.log_fact(.Info, Machine_Key_Sealed_Grants_Wait {})
 		case .Passphrase:
 			machine_key_without_passphrase = false
-			system.log_fact(.Info, Machine_Passphrase_Grants_Wait{})
+			system.log_fact(.Info, Machine_Passphrase_Grants_Wait {})
 		}
 		return .Succeeded
 	case .Unreadable:
@@ -304,11 +305,11 @@ machine_key_take :: proc "contextless" (values: ^[7]u64, completion: ^[7]u64) ->
 			return root_ring.refuse(completion, .Wrong_State, kind, .State, .Principals)
 		}
 		table.state = .Record_Unreadable
-		system.log_fact(.Warning, Machine_Passphrase_Record_Unreadable{})
+		system.log_fact(.Warning, Machine_Passphrase_Record_Unreadable {})
 		return .Succeeded
 	case .Opened, .New:
 		key_new := reported == .New
-		key := transmute([disk_process.KEY_SIZE]u8)[4]u64{values[0], values[1], values[2], values[3]}
+		key     := transmute([disk_process.KEY_SIZE]u8)[4]u64 {values[0], values[1], values[2], values[3]}
 		defer key_erase(key[:])
 		if key == {} {
 			return root_ring.refuse(completion, .Argument_Refused, kind, .Empty, .Bytes)
@@ -325,7 +326,7 @@ machine_key_take :: proc "contextless" (values: ^[7]u64, completion: ^[7]u64) ->
 			return root_ring.refuse(completion, .Wrong_State, kind, .State, .Principals)
 		}
 		table.key_hash = blake3.hash(key[:])
-		table.key_new = key_new
+		table.key_new  = key_new
 		// A new record comes from the one run of unlock that this service
 		// started for it: a seal by the TPM has no passphrase.
 		if key_new {
@@ -359,7 +360,7 @@ principal_key_take :: proc "contextless" (number: u64, values: ^[7]u64, completi
 		return root_ring.refuse(completion, .Nothing_Has_That_Name, kind, .Absent, .Principals, 2, i64(min(number, 1 << 62)))
 	}
 	table := &persisted_tables[number]
-	key := transmute([disk_process.KEY_SIZE]u8)[4]u64{values[0], values[1], values[2], values[3]}
+	key   := transmute([disk_process.KEY_SIZE]u8)[4]u64 {values[0], values[1], values[2], values[3]}
 	defer key_erase(key[:])
 	if key == {} {
 		return root_ring.refuse(completion, .Argument_Refused, kind, .Empty, .Bytes)
@@ -372,13 +373,13 @@ principal_key_take :: proc "contextless" (number: u64, values: ^[7]u64, completi
 	// The origin New is taken only for a principal that this service saw
 	// created in this run.
 	if origin == .New && !principal_created_in_this_run[number] {
-		system.log_fact(.Warning, Unlock_Refused_New_Key{principal = number})
+		system.log_fact(.Warning, Unlock_Refused_New_Key {principal = number})
 		return root_ring.refuse(completion, .Argument_Refused, kind, .Bad_Value, .None, 0, i64(origin))
 	}
 	if table.state != .Awaited {
 		// Each table has one key.
 		if !hashes_equal(table.key_hash, blake3.hash(key[:])) {
-			system.log_fact(.Warning, Unlock_Refused_Other_Key{principal = number})
+			system.log_fact(.Warning, Unlock_Refused_Other_Key {principal = number})
 			return root_ring.refuse(completion, .Argument_Refused, kind, .Not_Authentic, .Bytes)
 		}
 		if !table.key_held {
@@ -393,9 +394,9 @@ principal_key_take :: proc "contextless" (number: u64, values: ^[7]u64, completi
 		return .Succeeded
 	}
 	table.key_hash = blake3.hash(key[:])
-	table.key_new = origin == .New
+	table.key_new  = origin == .New
 	table.key_held = principals_table_key_send(number, &key)
-	table.state = .Reading
+	table.state    = .Reading
 	persisted_table_read_begin(number)
 	return .Succeeded
 }
@@ -409,7 +410,7 @@ persisted_table_key_again :: proc "contextless" (principal: u64, key: ^[disk_pro
 	table := &persisted_tables[principal]
 	// Each table has one key.
 	if !hashes_equal(table.key_hash, blake3.hash(key[:])) {
-		system.log_fact(.Warning, Unlock_Refused_Other_Key{principal = principal})
+		system.log_fact(.Warning, Unlock_Refused_Other_Key {principal = principal})
 		return root_ring.refuse(completion, .Argument_Refused, kind, .Not_Authentic, .Bytes)
 	}
 	table.key_held = principals_table_key_send(principal, key)
@@ -424,7 +425,7 @@ persisted_table_key_again :: proc "contextless" (principal: u64, key: ^[disk_pro
 	case .Unwritten:
 		table.state = .Kept
 		table.write_failures = 0
-		table.write_again = false
+		table.write_again    = false
 		persisted_table_write_begin(principal)
 	case .No_Passphrase, .Awaited, .Record_Unreadable, .Reading, .Kept, .Refused:
 		// A read that runs, a kept table and a refused table go on with the
@@ -437,9 +438,11 @@ persisted_table_key_again :: proc "contextless" (principal: u64, key: ^[disk_pro
 // first byte that differs.
 hashes_equal :: proc "contextless" (first, second: blake3.Hash) -> bool {
 	difference: u8
-	for index in 0 ..< len(first) {
+
+	for index in 0..<len(first) {
 		difference |= first[index] ~ second[index]
 	}
+
 	return difference == 0
 }
 
@@ -461,6 +464,7 @@ key_erase :: proc "contextless" (bytes: []u8) {
 key_ring_erase :: proc "contextless" (queue: ^ring.Queue) {
 	read := intrinsics.atomic_load_explicit(&queue.counters.read, .Relaxed)
 	slot := &queue.records[(read - 1) & queue.mask]
+
 	for &value in slot.values {
 		intrinsics.volatile_store(&value, 0)
 	}
@@ -475,7 +479,7 @@ persisted_table_refusal :: proc "contextless" (principal: u64) -> bool {
 	// A record of a process of a session that the lock stopped can still be
 	// in its ring: no change comes from a session that is not unlocked.
 	if principal != principals.MACHINE && principal_records[principal].state != .In_Front {
-		system.log_fact(.Warning, Table_Change_Refused_Session_Locked{principal = principal})
+		system.log_fact(.Warning, Table_Change_Refused_Session_Locked {principal = principal})
 		return true
 	}
 	switch persisted_tables[principal].state {
@@ -483,24 +487,24 @@ persisted_table_refusal :: proc "contextless" (principal: u64) -> bool {
 		return false
 	case .Awaited:
 		if principal == principals.MACHINE {
-			system.log_fact(.Warning, Machine_Table_Change_Refused_Not_Typed{})
+			system.log_fact(.Warning, Machine_Table_Change_Refused_Not_Typed {})
 		} else {
-			system.log_fact(.Warning, Table_Change_Refused_No_Key{principal = principal})
+			system.log_fact(.Warning, Table_Change_Refused_No_Key {principal = principal})
 		}
 	case .Record_Unreadable:
-		system.log_fact(.Warning, Machine_Table_Change_Refused_Record_Unreadable{})
+		system.log_fact(.Warning, Machine_Table_Change_Refused_Record_Unreadable {})
 	case .Reading:
-		system.log_fact(.Warning, Table_Change_Refused_Reading{principal = principal})
+		system.log_fact(.Warning, Table_Change_Refused_Reading {principal = principal})
 	case .Unread:
-		system.log_fact(.Warning, Table_Change_Refused_Unread{principal = principal})
+		system.log_fact(.Warning, Table_Change_Refused_Unread {principal = principal})
 	case .Refused:
 		if disk_process.table_problem_is_format(persisted_tables[principal].refused_problem) {
-			system.log_fact(.Warning, Table_Change_Refused_Format{principal = principal})
+			system.log_fact(.Warning, Table_Change_Refused_Format {principal = principal})
 		} else {
-			system.log_fact(.Warning, Table_Change_Refused_Not_Verified{principal = principal, table_key = text_field(key_words(principal), 32)})
+			system.log_fact(.Warning, Table_Change_Refused_Not_Verified {principal = principal, table_key = text_field(key_words(principal), 32)})
 		}
 	case .Unwritten:
-		system.log_fact(.Warning, Table_Change_Refused_Unwritten{principal = principal})
+		system.log_fact(.Warning, Table_Change_Refused_Unwritten {principal = principal})
 	}
 	return true
 }
@@ -547,17 +551,19 @@ persisted_table_revocation :: proc "contextless" (principal: u64, key: [disk_pro
 	case .Unwritten:
 		table.state = .Kept
 		table.write_failures = 0
-		table.write_again = false
-		system.log_fact(.Warning, Table_Writes_Restarted_By_Revocation{principal = principal})
+		table.write_again    = false
+		system.log_fact(.Warning, Table_Writes_Restarted_By_Revocation {principal = principal})
 		persisted_table_write_begin(principal)
 		return false
 	case .Reading, .Awaited, .Unread:
 		already := false
-		for place in 0 ..< table.revoked_key_count {
+
+		for place in 0..<table.revoked_key_count {
 			if table.revoked_keys[place] == key {
 				already = true
 			}
 		}
+
 		if !already && table.revoked_key_count < disk_process.CLIENT_KEY_CAPACITY {
 			table.revoked_keys[table.revoked_key_count] = key
 			table.revoked_key_count += 1
@@ -568,7 +574,7 @@ persisted_table_revocation :: proc "contextless" (principal: u64, key: [disk_pro
 	}
 	if can_come_back {
 		head: [16]u8
-		system.log_fact(.Warning, Client_Key_Revocation_Not_Written{principal = principal, client_key = text_field(key_head_text(&head, key), 24)})
+		system.log_fact(.Warning, Client_Key_Revocation_Not_Written {principal = principal, client_key = text_field(key_head_text(&head, key), 24)})
 	}
 	return can_come_back
 }
@@ -576,12 +582,13 @@ persisted_table_revocation :: proc "contextless" (principal: u64, key: [disk_pro
 // persisted_table_revoked_keys_take takes the keys revoked before the read
 // out of the table that the read gives, and gives their count.
 persisted_table_revoked_keys_take :: proc "contextless" (table: ^Persisted_Table, from_disk: ^disk_process.Grant_Table) -> (count: int) {
-	for place in 0 ..< clamp(table.revoked_key_count, 0, disk_process.CLIENT_KEY_CAPACITY) {
+	for place in 0..<clamp(table.revoked_key_count, 0, disk_process.CLIENT_KEY_CAPACITY) {
 		if disk_process.table_client_key_remove(from_disk, table.revoked_keys[place]) == .None {
 			count += 1
 		}
 	}
-	table.revoked_keys = {}
+
+	table.revoked_keys      = {}
 	table.revoked_key_count = 0
 	return count
 }
@@ -610,9 +617,10 @@ persisted_table_open :: proc "contextless" (principal: u64) -> (cause: string, g
 	// it with Read only.
 	storage_copy: system.Handle
 	storage_copy, status = system.give(0, service.process, {.Read, .Give})
-	sources := [3]system.Handle{storage_copy, ring_memory, region_memory}
-	rights := [3]system.Rights{{.Read}, {.Read, .Write}, {.Read, .Write}}
+	sources     := [3]system.Handle {storage_copy, ring_memory, region_memory}
+	rights      := [3]system.Rights {{.Read}, {.Read, .Write}, {.Read, .Write}}
 	given_count := 0
+
 	for source, index in sources {
 		if status != .Succeeded {
 			break
@@ -622,7 +630,8 @@ persisted_table_open :: proc "contextless" (principal: u64) -> (cause: string, g
 			given_count += 1
 		}
 	}
-	table.connection = connection
+
+	table.connection      = connection
 	table.storage_handles = sources
 	if status != .Succeeded {
 		persisted_table_end(principal)
@@ -642,20 +651,20 @@ persisted_table_send :: proc "contextless" (principal: u64, call: Persisted_Tabl
 		return cause, false
 	}
 	persisted_table_input = {principal = principal}
-	storage_name := role_holder_name(.Storage)
+	storage_name         := role_holder_name(.Storage)
 	persisted_table_input.storage_module_length = u64(copy(persisted_table_input.storage_module[:], storage_name))
 	command := rd.Principals_Ring_Command.Table_Read
 	if call == .Write {
 		persisted_table_input.table = table.bytes
 		command = .Table_Write
 	}
-	values := [7]u64{0 = u64(given[0]), 1 = u64(given[1]), 2 = u64(given[2])}
+	values := [7]u64 {0 = u64(given[0]), 1 = u64(given[1]), 2 = u64(given[2])}
 	tag := principals_place_send(command, &persisted_table_input, size_of(persisted_table_input), &values, 3) or {
 		persisted_table_end(principal)
 		return TABLE_CAUSE_NO_SERVICE, false
 	}
-	table.tag = tag
-	table.call = call
+	table.tag      = tag
+	table.call     = call
 	table.deadline = system.time() + TABLE_CALL_DEADLINE_MILLISECONDS
 	return "", true
 }
@@ -695,6 +704,7 @@ persisted_table_write_begin :: proc "contextless" (principal: u64) {
 // the connection.
 persisted_table_end :: proc "contextless" (principal: u64) {
 	table := &persisted_tables[principal]
+
 	for &handle in table.storage_handles {
 		if handle == 0 {
 			continue
@@ -705,19 +715,20 @@ persisted_table_end :: proc "contextless" (principal: u64) {
 		system.close(handle)
 		handle = 0
 	}
+
 	if table.connection != nil {
 		disconnect(table.connection)
 	}
 	table.connection = nil
-	table.tag = 0
-	table.call = .None
+	table.tag        = 0
+	table.call       = .None
 }
 
 // persisted_table_read_failed ends a read that got no answer that this
 // service can use: the table stays unread.
 persisted_table_read_failed :: proc "contextless" (principal: u64, cause: string) {
 	persisted_tables[principal].state = .Unread
-	system.log_fact(.Warning, Table_Not_Read{principal = principal, absent_grants_principal = principal, call_failure = text_field(cause, 72)})
+	system.log_fact(.Warning, Table_Not_Read {principal = principal, absent_grants_principal = principal, call_failure = text_field(cause, 72)})
 }
 
 // persisted_table_write_failed counts a failed try of a write, and tries
@@ -728,13 +739,13 @@ persisted_table_write_failed :: proc "contextless" (principal: u64, cause: strin
 	table := &persisted_tables[principal]
 	table.write_failures += 1
 	if table.write_failures < WRITE_TRY_LIMIT {
-		system.log_fact(.Warning, Table_Write_Tried_Again{principal = principal, try_number = u64(table.write_failures + 1), try_limit = u64(WRITE_TRY_LIMIT), call_failure = text_field(cause, 72)})
+		system.log_fact(.Warning, Table_Write_Tried_Again {principal = principal, try_number = u64(table.write_failures + 1), try_limit = u64(WRITE_TRY_LIMIT), call_failure = text_field(cause, 72)})
 		persisted_table_write_begin(principal)
 		return
 	}
-	table.state = .Unwritten
+	table.state       = .Unwritten
 	table.write_again = false
-	system.log_fact(.Warning, Table_Write_Given_Up{principal = principal, try_limit = u64(WRITE_TRY_LIMIT), call_failure = text_field(cause, 72)})
+	system.log_fact(.Warning, Table_Write_Given_Up {principal = principal, try_limit = u64(WRITE_TRY_LIMIT), call_failure = text_field(cause, 72)})
 }
 
 // persisted_table_failed ends a call that got no answer that this service
@@ -754,7 +765,8 @@ persisted_table_failed :: proc "contextless" (principal: u64, cause: string) {
 // would stay taken for ever. The answers come in principals_answers.
 persisted_tables_step :: proc "contextless" () {
 	now := system.time()
-	for number in 0 ..< u64(principals.PRINCIPAL_CAPACITY) {
+
+	for number in 0..<u64(principals.PRINCIPAL_CAPACITY) {
 		table := &persisted_tables[number]
 		if table.call != .None && now >= table.deadline {
 			// The stop comes first: the tries of a write that the failure
@@ -770,8 +782,9 @@ persisted_tables_step :: proc "contextless" () {
 // held when it stopped. The new service holds no key.
 persisted_tables_service_ended :: proc "contextless" () {
 	wifi_profile_forget()
-	for number in 0 ..< u64(principals.PRINCIPAL_CAPACITY) {
-		table := &persisted_tables[number]
+
+	for number in 0..<u64(principals.PRINCIPAL_CAPACITY) {
+		table         := &persisted_tables[number]
 		table.key_held = false
 		if table.call != .None {
 			persisted_table_failed(number, TABLE_CAUSE_SERVICE_STOPPED)
@@ -784,11 +797,13 @@ persisted_tables_service_ended :: proc "contextless" () {
 // runs.
 persisted_tables_deadline :: proc "contextless" () -> u64 {
 	deadline: u64 = system.WAIT_FOREVER
+
 	for &table in persisted_tables {
 		if table.call != .None {
 			deadline = min(deadline, table.deadline)
 		}
 	}
+
 	return deadline
 }
 
@@ -798,13 +813,15 @@ persisted_tables_deadline :: proc "contextless" () -> u64 {
 // call ended at its deadline.
 persisted_table_answer :: proc "contextless" (record: ring.Record, status: rd.Principals_Ring_Status, place_offset: u64) {
 	principal := u64(principals.PRINCIPAL_CAPACITY)
+
 	for &table, number in persisted_tables {
 		if table.call != .None && table.tag == record.tag {
 			principal = u64(number)
 		}
 	}
+
 	if principal >= principals.PRINCIPAL_CAPACITY {
-		system.log_fact(.Warning, Principals_Answer_Refused{status_word = u64(record.kind), tag = u64(record.tag)})
+		system.log_fact(.Warning, Principals_Answer_Refused {status_word = u64(record.kind), tag = u64(record.tag)})
 		return
 	}
 	table := &persisted_tables[principal]
@@ -823,7 +840,7 @@ persisted_table_answer :: proc "contextless" (record: ring.Record, status: rd.Pr
 		return
 	case .Refused, .Bad_Command:
 		failure, known := rd.table_call_failure_of_word(record.values[0])
-		persisted_table_failed(principal, known ? table_call_failure_causes[failure] : TABLE_CAUSE_BAD_ANSWER)
+		persisted_table_failed(principal, known ?table_call_failure_causes[failure]: TABLE_CAUSE_BAD_ANSWER)
 		return
 	case .Ok:
 	}
@@ -835,7 +852,7 @@ persisted_table_answer :: proc "contextless" (record: ring.Record, status: rd.Pr
 		table.write_failures = 0
 		// The rows of the bytes that went to the disk: a row that lasts
 		// until the machine stops is not among them.
-		system.log_fact(.Info, Table_Written{principal = principal, rows = u64(table.bytes[disk_process.TABLE_OFFSET_COUNT]), client_keys = u64(table.bytes[disk_process.TABLE_OFFSET_CLIENT_KEY_COUNT]), table_key = text_field(key_words(principal), 32)})
+		system.log_fact(.Info, Table_Written {principal = principal, rows = u64(table.bytes[disk_process.TABLE_OFFSET_COUNT]), client_keys = u64(table.bytes[disk_process.TABLE_OFFSET_CLIENT_KEY_COUNT]), table_key = text_field(key_words(principal), 32)})
 		if table.write_again {
 			table.write_again = false
 			persisted_table_write_begin(principal)
@@ -883,16 +900,16 @@ persisted_table_read_take :: proc "contextless" (principal: u64, values: [7]u64)
 	if decision != .Take {
 		// The table in memory is written, or nothing is: a key revoked
 		// before is in neither.
-		table.revoked_keys = {}
+		table.revoked_keys      = {}
 		table.revoked_key_count = 0
 	}
 	switch decision {
 	case .Write_Over:
 		table.state = .Kept
 		if absent {
-			system.log_fact(.Info, Table_Absent_Written{principal = principal})
+			system.log_fact(.Info, Table_Absent_Written {principal = principal})
 		} else {
-			new_record := principal == principals.MACHINE ? "the new machine passphrase" : "the new principal"
+			new_record := principal == principals.MACHINE ?"the new machine passphrase": "the new principal"
 			table_refused_written_over_log(principal, problem, new_record)
 		}
 		table.write_failures = 0
@@ -906,11 +923,11 @@ persisted_table_read_take :: proc "contextless" (principal: u64, values: [7]u64)
 	case .Take:
 	}
 	table.state = .Kept
-	replaced := disk_grant_tables[principal].count
+	replaced   := disk_grant_tables[principal].count
 	if replaced > 0 {
-		system.log_fact(.Info, Table_Read_Replacing{principal = principal, rows = u64(from_disk.count), client_keys = u64(from_disk.client_key_count), replaced_rows = u64(replaced), table_key = text_field(key_words(principal), 32)})
+		system.log_fact(.Info, Table_Read_Replacing {principal = principal, rows = u64(from_disk.count), client_keys = u64(from_disk.client_key_count), replaced_rows = u64(replaced), table_key = text_field(key_words(principal), 32)})
 	} else {
-		system.log_fact(.Info, Table_Read{principal = principal, rows = u64(from_disk.count), client_keys = u64(from_disk.client_key_count), table_key = text_field(key_words(principal), 32)})
+		system.log_fact(.Info, Table_Read {principal = principal, rows = u64(from_disk.count), client_keys = u64(from_disk.client_key_count), table_key = text_field(key_words(principal), 32)})
 	}
 	// A key revoked before the read stays revoked: the disk still held it,
 	// and it is written there no more.
@@ -918,7 +935,7 @@ persisted_table_read_take :: proc "contextless" (principal: u64, values: [7]u64)
 	disk_grant_tables[principal] = from_disk
 	principals_rows_changed(principal)
 	if revoked > 0 {
-		system.log_fact(.Info, Table_Revoked_Keys_Kept{principal = principal, revoked_keys = u64(revoked)})
+		system.log_fact(.Info, Table_Revoked_Keys_Kept {principal = principal, revoked_keys = u64(revoked)})
 		table.write_failures = 0
 		persisted_table_write_begin(principal)
 	}
@@ -938,13 +955,13 @@ TABLE_CALL_REFUSED :: "the storage service refused the call"
 table_refused_written_over_log :: proc "contextless" (principal: u64, problem: disk_process.Table_File_Problem, new_record: string) {
 	switch problem {
 	case .Older_Format:
-		system.log_fact(.Warning, Table_Refused_Older_Format_Written_Over{principal = principal, new_record = text_field(new_record, 32)})
+		system.log_fact(.Warning, Table_Refused_Older_Format_Written_Over {principal = principal, new_record = text_field(new_record, 32)})
 	case .Bad_Row:
-		system.log_fact(.Warning, Table_Refused_Bad_Row_Written_Over{principal = principal, new_record = text_field(new_record, 32)})
+		system.log_fact(.Warning, Table_Refused_Bad_Row_Written_Over {principal = principal, new_record = text_field(new_record, 32)})
 	case .Bad_Client_Keys:
-		system.log_fact(.Warning, Table_Refused_Bad_Client_Keys_Written_Over{principal = principal, new_record = text_field(new_record, 32)})
+		system.log_fact(.Warning, Table_Refused_Bad_Client_Keys_Written_Over {principal = principal, new_record = text_field(new_record, 32)})
 	case .None, .Wrong_Size, .Not_Authentic, .Wrong_Magic, .Wrong_Format, .Too_Many_Rows, .Bad_Setting, .Two_Rows, .Two_Start_Policies, .Start_Policy_Of_A_Named_Principal, .Bytes_After_Rows, .Bad_Machine_Grants, .Machine_Grant_Of_A_Named_Principal, .Bad_Device_Grants:
-		system.log_fact(.Warning, Table_Refused_Written_Over{principal = principal, new_record = text_field(new_record, 32), table_problem = text_field(disk_process.table_problem_sentences[problem], 104)})
+		system.log_fact(.Warning, Table_Refused_Written_Over {principal = principal, new_record = text_field(new_record, 32), table_problem = text_field(disk_process.table_problem_sentences[problem], 104)})
 	}
 }
 
@@ -953,12 +970,12 @@ table_refused_written_over_log :: proc "contextless" (principal: u64, problem: d
 table_refused_kept_log :: proc "contextless" (principal: u64, problem: disk_process.Table_File_Problem) {
 	switch problem {
 	case .Older_Format:
-		system.log_fact(.Warning, Table_Refused_Older_Format_Kept{principal = principal})
+		system.log_fact(.Warning, Table_Refused_Older_Format_Kept {principal = principal})
 	case .Bad_Row:
-		system.log_fact(.Warning, Table_Refused_Bad_Row_Kept{principal = principal})
+		system.log_fact(.Warning, Table_Refused_Bad_Row_Kept {principal = principal})
 	case .Bad_Client_Keys:
-		system.log_fact(.Warning, Table_Refused_Bad_Client_Keys_Kept{principal = principal})
+		system.log_fact(.Warning, Table_Refused_Bad_Client_Keys_Kept {principal = principal})
 	case .None, .Wrong_Size, .Not_Authentic, .Wrong_Magic, .Wrong_Format, .Too_Many_Rows, .Bad_Setting, .Two_Rows, .Two_Start_Policies, .Start_Policy_Of_A_Named_Principal, .Bytes_After_Rows, .Bad_Machine_Grants, .Machine_Grant_Of_A_Named_Principal, .Bad_Device_Grants:
-		system.log_fact(.Warning, Table_Refused_Kept{principal = principal, table_problem = text_field(disk_process.table_problem_sentences[problem], 104)})
+		system.log_fact(.Warning, Table_Refused_Kept {principal = principal, table_problem = text_field(disk_process.table_problem_sentences[problem], 104)})
 	}
 }

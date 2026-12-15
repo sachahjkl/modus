@@ -69,29 +69,29 @@ Run_Done :: struct {
 // The add of the top trees failed.
 @(log_fact = "hierarchy: the top trees: status {status}: {verdict}")
 Top_Trees_Refused :: struct {
-	status: storage_status.Status_Word,
-	verdict:        [16]u8,
+	status:  storage_status.Status_Word,
+	verdict: [16]u8,
 }
 
 // The open of a top tree failed.
 @(log_fact = "hierarchy: open a top tree: status {status}: {verdict}")
 Top_Tree_Open_Refused :: struct {
-	status: storage_status.Status_Word,
-	verdict:        [16]u8,
+	status:  storage_status.Status_Word,
+	verdict: [16]u8,
 }
 
 // The open of a part failed.
 @(log_fact = "hierarchy: open a part: status {status}: {verdict}")
 Part_Open_Refused :: struct {
-	status: storage_status.Status_Word,
-	verdict:        [16]u8,
+	status:  storage_status.Status_Word,
+	verdict: [16]u8,
 }
 
 // The add of the objects of a part failed.
 @(log_fact = "hierarchy: add the objects of a part: status {status}: {verdict}")
 Part_Objects_Refused :: struct {
-	status: storage_status.Status_Word,
-	verdict:        [16]u8,
+	status:  storage_status.Status_Word,
+	verdict: [16]u8,
 }
 
 // The trees and objects of the first run, made.
@@ -178,14 +178,14 @@ First_Run_Left :: struct {
 Scrambled_Tree_Refused :: struct {
 	status:      storage_status.Status_Word,
 	open_status: storage_status.Status_Word,
-	verdict:             [16]u8,
+	verdict:     [16]u8,
 }
 
 // An add of the scrambled names failed.
 @(log_fact = "hierarchy: the scrambled adds: status {status}: {verdict}")
 Scrambled_Adds_Refused :: struct {
-	status: storage_status.Status_Word,
-	verdict:        [16]u8,
+	status:  storage_status.Status_Word,
+	verdict: [16]u8,
 }
 
 // The scrambled names: added, listed in order, read back, half removed.

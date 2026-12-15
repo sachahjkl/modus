@@ -13,7 +13,7 @@ _rt :: #import "base:runtime"
 the_line_history_refuses_each_header_case :: proc(t: ^testing.T) {
 	history := (^History)(_rt.heap_alloc(size_of(History)))
 	defer _rt.heap_free(history)
-	history^ = {}
+	history^   = {}
 	read_back := (^History)(_rt.heap_alloc(size_of(History)))
 	defer _rt.heap_free(read_back)
 	read_back^ = {}
@@ -21,6 +21,7 @@ the_line_history_refuses_each_header_case :: proc(t: ^testing.T) {
 	buffer: [HISTORY_FILE_SIZE_LIMIT]u8
 	good := history_file_write(history, buffer[:])
 	changed_buffer: [HISTORY_FILE_SIZE_LIMIT]u8
+
 	for header_case in format_header.Header_Case {
 		changed := changed_buffer[:len(good)]
 		copy(changed, good)
@@ -29,6 +30,7 @@ the_line_history_refuses_each_header_case :: proc(t: ^testing.T) {
 		refused := history_file_read(changed, read_back) != .None && history_count(read_back) == 0
 		testing.expect(t, refused, "Line_History header case was taken")
 	}
+
 	testing.expect_value(t, history_file_read(good, read_back), History_File_Problem.None)
 }
 

@@ -327,13 +327,13 @@ Wrong_Facts_Changed_Budget :: struct {}
 // record.
 @(log_fact = "log_reader: WRONG: the fact {index} has the form {form}, more {continues}, the part {part} of {part_count}, the key {key}, {value_count} value bytes, the first {first_values} and the last {last_value}")
 Wrong_Fact_Row :: struct {
-	index:        u64,
-	form:         op.Log_Record_Form_Word,
-	continues:    i64,
-	part:         u64,
-	part_count:   u64,
-	key:          value_kinds.Hexadecimal_Sixteen_Digits,
-	value_count:  i64,
+	index:       u64,
+	form:        op.Log_Record_Form_Word,
+	continues:   i64,
+	part:        u64,
+	part_count:  u64,
+	key:         value_kinds.Hexadecimal_Sixteen_Digits,
+	value_count: i64,
 	first_values: value_kinds.Hexadecimal_Sixteen_Digits,
 	last_value:   u64,
 }
@@ -348,7 +348,7 @@ Refused_Calls_Checked :: struct {
 // The call with the process handle of the log service was not refused.
 @(log_fact = "log_reader: WRONG: the call of log.process_records with the process handle of the log service gave the outcome {outcome}")
 Wrong_Service_Handle_Call :: struct {
-	outcome:     call_outcome.Call_Outcome_Word,
+	outcome: call_outcome.Call_Outcome_Word,
 }
 
 // The process handle of the log service, which has no Give, is not lent.
@@ -358,25 +358,25 @@ Service_Handle_Not_Lent :: struct {}
 // The call of log.process_records for a child did not come back.
 @(log_fact = "log_reader: WRONG: the call of log.process_records for {child} gave the outcome {outcome}")
 Wrong_Child_Records_Call :: struct {
-	outcome:     call_outcome.Call_Outcome_Word,
-	child:       value_kinds.Module_Name_Field,
+	outcome: call_outcome.Call_Outcome_Word,
+	child:   value_kinds.Module_Name_Field,
 }
 
 // The call of log.process_value_runs for a child did not come back.
 @(log_fact = "log_reader: WRONG: the call of log.process_value_runs for {child} gave the outcome {outcome}")
 Wrong_Child_Runs_Call :: struct {
-	outcome:     call_outcome.Call_Outcome_Word,
-	child:       value_kinds.Module_Name_Field,
+	outcome: call_outcome.Call_Outcome_Word,
+	child:   value_kinds.Module_Name_Field,
 }
 
 // The log service did not refuse a memory object in place of a process
 // handle with the kind Handle_Kind.
 @(log_fact = "log_reader: WRONG: a memory object in place of a process handle gave the outcome {outcome}, the kind {kind}, the argument {argument} and the found kind {found_kind}")
 Wrong_Memory_Lent :: struct {
-	outcome:     call_outcome.Call_Outcome_Word,
-	kind:        errors.Kind_Word,
-	argument:    i64,
-	found_kind:  op.Object_Kind_Word,
+	outcome:    call_outcome.Call_Outcome_Word,
+	kind:       errors.Kind_Word,
+	argument:   i64,
+	found_kind: op.Object_Kind_Word,
 }
 
 // The log service refused a memory object in place of a process handle.
@@ -402,8 +402,8 @@ Long_Facts_Read_Back :: struct {
 // left, whole.
 @(log_fact = "log_reader: a child whose log limit holds {log_limit} records: a fact of {most_records} records and one of {past_limit_records} were refused whole, each record counted as refused; a fact of as many records as its limit was taken, and one of 3 records after one of 2 in the same budget was refused; its records hold whole facts only: as it must")
 Fact_Budget_Checked :: struct {
-	log_limit:          u64,
-	most_records:       u64,
+	log_limit:    u64,
+	most_records: u64,
 	past_limit_records: u64,
 }
 

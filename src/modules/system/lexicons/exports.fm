@@ -158,7 +158,7 @@ load :: proc "c" (tree_name: ^string, lexicon_evaluation: ^system.Bytes_To_Read,
 		return pins_failure, 0
 	}
 	pin_count := lexicons_core.load_lexicon(&loaded_lexicons, &service_state, principal, name, evaluation, pins_output) or refusal {
-		system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Lexicon_Command_Refused {refusal_code = u64(refusal)})
 		argument := i64(2)
 		if refusal == .Pins_Refused {
 			argument = 3
@@ -198,17 +198,17 @@ new_lexicon :: proc "c" (lexicon_name: ^string, error: ^errors.Error_Record) -> 
 	}
 	if refusal := disk_process.nickname_refusal(string(name), len(name), 1, .Make); refusal.kind != 0 {
 		error^ = refusal
-		return refusal.kind == i64(errors.Kind.Exists) ? .Name_Already_Taken : .Argument_Refused, 0
+		return refusal.kind == i64(errors.Kind.Exists) ? .Name_Already_Taken: .Argument_Refused, 0
 	}
 	evaluation: [pr.LEXICON_NEW_EVALUATION_BYTES]u8
 	written := pr.lexicon_new_evaluation(string(name), evaluation[:]) or {
 		return lexicon_refusal_fail(error, .Bad_Evaluation, 1)
 	}
 	if _, refusal := lexicons_core.load_lexicon(&loaded_lexicons, &service_state, principal, name, evaluation[:written], nil); refusal != .None {
-		system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Lexicon_Command_Refused {refusal_code = u64(refusal)})
 		return lexicon_refusal_fail(error, refusal, 1)
 	}
-	system.log_fact(.Info, Lexicon_Made{lexicon = value_kinds.module_name_field(string(name)), principal = principal})
+	system.log_fact(.Info, Lexicon_Made {lexicon = value_kinds.module_name_field(string(name)), principal = principal})
 	return .Succeeded, 0
 }
 
@@ -247,7 +247,7 @@ update :: proc "c" (
 		updated, refusal = lexicons_core.update_git_pin(&loaded_lexicons, &service_state, principal, name, input, url, source.reference_kind, reference,
 			string(rows[0].commit[:]), blake3.Hash(rows[0].tree_hash), old_pins_text[:], new_pins_text[:])
 	}
-	if refusal != .None do return lexicon_refusal_fail(error, refusal, refusal == .Unknown_Lexicon ? 1 : 2)
+	if refusal != .None do return lexicon_refusal_fail(error, refusal, refusal == .Unknown_Lexicon ?1: 2)
 	pin := updated.published
 	result[0] = {
 		source_kind = pin.source_kind, tree_hash = pin.tree_hash, archive_hash = pin.archive_hash,
@@ -258,7 +258,7 @@ update :: proc "c" (
 
 @(private = "file")
 resolve_source :: proc "contextless" (address: string, source: ^pr.Git_Source, rows: []u8, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
-	git := source != nil
+	git       := source != nil
 	operation := "resolve_archive"
 	reference: string
 	if git {
@@ -268,12 +268,12 @@ resolve_source :: proc "contextless" (address: string, source: ^pr.Git_Source, r
 		case .Tag: operation = "resolve_git_tag"
 		}
 	}
-	arguments := isolated.Argument.[{text = transmute([]u8)address}, {text = transmute([]u8)reference}]
+	arguments := isolated.Argument.[{text = transmute([]u8) address}, {text = transmute([]u8) reference}]
 	return resolve_call(operation, arguments[:2 if git else 1], rows, error)
 }
 
 Development_Resolution :: struct {
-	error: ^errors.Error_Record,
+	error:   ^errors.Error_Record,
 	outcome: call_outcome.Call_Outcome,
 }
 
@@ -282,7 +282,7 @@ resolve_development_entry :: proc "contextless" (state: rawptr, recipe: blake3.H
 	hex: [64]u8
 	disk_process.hash_write(&hex, recipe)
 	rows: [2]pr.Development_Module_Row
-	arguments := isolated.Argument.[{text = hex[:]}, {text = transmute([]u8)entry}]
+	arguments      := isolated.Argument.[{text = hex[:]}, {text = transmute([]u8) entry}]
 	request.outcome = resolve_call("resolve_development_module", arguments[:], ([^]u8)(&rows)[:size_of(rows)], request.error)
 	if request.outcome != .Succeeded do return {}, .Path_Absent
 	return blake3.Hash(rows[0].module_hash), .None
@@ -309,7 +309,7 @@ resolve_call :: proc "contextless" (operation: string, arguments: []isolated.Arg
 		failure, _ := call_outcome.fail(error, .Data_Damaged, .Damaged, .Modules)
 		return failure
 	}
-	file := resolver_image[entry.offset:][:entry.size]
+	file   := resolver_image[entry.offset:][:entry.size]
 	export := module.export_find(file, operation)
 	if export == 0 || !source_result_matches(file, export, operation) {
 		failure, _ := call_outcome.fail(error, .Operation_Unsupported, .Unsupported, .Modules)
@@ -334,29 +334,31 @@ source_result_matches :: proc "contextless" (file: []u8, export: u32, operation:
 	if operation == "resolve_development_module" {
 		if record.size != size_of(pr.Development_Module_Row) || record.field_count != 1 do return false
 		field := module.field(file, record, 0) or { return false }
-		kind := module.field_kind(field) or { return false }
+		kind  := module.field_kind(field) or { return false }
 		return field.offset == 0 && kind == .Hash && field.detail == size_of(blake3.Hash) &&
-		       module.string_at(file, field.name_offset, field.name_count) == "module_hash"
+		module.string_at(file, field.name_offset, field.name_count) == "module_hash"
 	}
 	git := operation == "resolve_git" || operation == "resolve_git_tag"
 	if !git && operation != "resolve_archive" do return false
-	size := size_of(pr.Git_Resolution) if git else size_of(pr.Archive_Reference)
-	names := string.["commit" if git else "archive_hash", "tree_hash", "submodules", "lfs_pointers"]
+	size   := size_of(pr.Git_Resolution) if git else size_of(pr.Archive_Reference)
+	names  := string.["commit" if git else "archive_hash", "tree_hash", "submodules", "lfs_pointers"]
 	fields := len(names) if git else 2
 	if record.size != u32(size) || int(record.field_count) != fields do return false
 	offset: u32
+
 	for name, index in names[:fields] {
 		field := module.field(file, record, u32(index)) or { return false }
-		kind := module.field_kind(field) or { return false }
+		kind  := module.field_kind(field) or { return false }
 		if field.offset != offset || module.string_at(file, field.name_offset, field.name_count) != name do return false
 		if git && index == 0 {
 			if kind != .Plain || field.type != u8(module.Type.Text) || field.detail != lexicon_pins.COMMIT_LENGTH do return false
 		} else if index >= 2 {
 			if kind != .Plain || field.type != u8(module.Type.Integer) || field.unsigned ||
-			   module.field_size(field) != size_of(i64) || field.integer_unit != {} do return false
+			module.field_size(field) != size_of(i64) || field.integer_unit != {} do return false
 		} else if kind != .Hash || field.detail != size_of(blake3.Hash) do return false
 		offset += module.field_size(field)
 	}
+
 	return true
 }
 
@@ -404,7 +406,7 @@ set_tree :: proc "c" (
 	}
 	copied_target = intrinsics.volatile_load(target)
 	update := lexicons_core.update_pin(&loaded_lexicons, &service_state, principal, name, input, blake3.Hash(copied_target.tree_hash), old_pins_text[:], new_pins_text[:]) or refusal {
-		system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Lexicon_Command_Refused {refusal_code = u64(refusal)})
 		argument := i64(1)
 		if refusal == .Pin_Not_Found || refusal == .Invalid_Pin_Name || refusal == .Pins_Refused {
 			argument = 2
@@ -414,12 +416,12 @@ set_tree :: proc "c" (
 		return lexicon_refusal_fail(error, refusal, argument)
 	}
 	if summary != nil {
-		system.table_append(summary, pr.Pin_Update_Row{
-			changed_lines = i64(update.changed_lines),
-			line_number   = i64(update.line_number),
-			old_tree_hash = value_kinds.Hash_Field(update.old_tree_hash),
-			new_tree_hash = value_kinds.Hash_Field(update.new_tree_hash),
-		})
+		system.table_append(summary, pr.Pin_Update_Row {
+				changed_lines = i64(update.changed_lines),
+				line_number   = i64(update.line_number),
+				old_tree_hash = value_kinds.Hash_Field(update.old_tree_hash),
+				new_tree_hash = value_kinds.Hash_Field(update.new_tree_hash),
+			})
 	}
 	if pins_lex != nil {
 		system.bytes_append(pins_lex, new_pins_text[:update.new_length])
@@ -439,11 +441,12 @@ set_tree :: proc "c" (
 // gives the count that the whole text needs.
 @(private = "file")
 text_put :: proc "contextless" (buffer: []u8, offset: int, text: string) -> int {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		if offset + index < len(buffer) {
 			buffer[offset + index] = text[index]
 		}
 	}
+
 	return offset + len(text)
 }
 
@@ -466,11 +469,13 @@ pins :: proc "c" (lexicon_name: ^string, result: ^[]pr.Pin_Row, error: ^errors.E
 	lexicon := lexicons_core.lexicon_of(&loaded_lexicons, &service_state, principal, name) or refusal {
 		return lexicon_refusal_fail(error, refusal, 1)
 	}
-	for index in 0 ..< lexicon.pin_count {
+
+	for index in 0..<lexicon.pin_count {
 		if index < len(result^) {
 			result[index] = pr.pin_row_of_pin(&lexicon.pins[index])
 		}
 	}
+
 	return .Succeeded, i64(lexicon.pin_count)
 }
 
@@ -509,7 +514,7 @@ inputs :: proc "c" (
 	lexicon := lexicons_core.lexicon_of(&loaded_lexicons, &service_state, principal, name) or refusal {
 		return lexicon_refusal_fail(error, refusal, 1)
 	}
-	lex_about := lexicon_metadata.metadata_about(&lexicon.declaration.metadata)
+	lex_about   := lexicon_metadata.metadata_about(&lexicon.declaration.metadata)
 	lex_license := lexicon_metadata.metadata_license(&lexicon.declaration.metadata)
 	if about != nil {
 		row: pr.Lexicon_About_Row
@@ -521,7 +526,7 @@ inputs :: proc "c" (
 	if outputs != nil {
 		out_count, out_refusal := pr.lexicon_outputs_metadata_read(eval_bytes, export_output_summaries[:])
 		if out_refusal == .None {
-			for index in 0 ..< min(out_count, len(export_output_summaries)) {
+			for index in 0..<min(out_count, len(export_output_summaries)) {
 				item := &export_output_summaries[index]
 				row: pr.Lexicon_Output_Row
 				copy(row.name[:], lexicon_metadata.output_summary_name(item))
@@ -539,21 +544,25 @@ inputs :: proc "c" (
 	if src_refusal != .None {
 		src_count = 0
 	}
-	for index in 0 ..< lexicon.pin_count {
+
+	for index in 0..<lexicon.pin_count {
 		if index < len(result^) {
-			pin := &lexicon.pins[index]
+			pin      := &lexicon.pins[index]
 			pin_name := lexicon_pins.pin_name(pin)
-			prov := lexicon_metadata.Source_Provenance.Source
-			for sindex in 0 ..< min(src_count, len(export_input_sources)) {
+			prov     := lexicon_metadata.Source_Provenance.Source
+
+			for sindex in 0..<min(src_count, len(export_input_sources)) {
 				src := &export_input_sources[sindex]
 				if string(src.name_bytes[:src.name_length]) == pin_name {
 					prov = src.provenance
 					break
 				}
 			}
+
 			result[index] = pr.lexicon_input_row_of_pin(pin, lexicon_metadata.source_provenance_name(prov), lex_license)
 		}
 	}
+
 	return .Succeeded, i64(lexicon.pin_count)
 }
 
@@ -584,22 +593,24 @@ build_recipe :: proc "c" (lexicon_name: ^string, head: ^system.Table_To_Append(p
 	if !name_ok {
 		return name_failure, 0
 	}
-	spec := &export_inputs_spec
+	spec    := &export_inputs_spec
 	refusal := lexicons_core.inputs_recipe(&loaded_lexicons, &service_state, principal, name, spec)
 	if refusal != .None {
-		system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Lexicon_Command_Refused {refusal_code = u64(refusal)})
 		return lexicon_refusal_fail(error, refusal, 1)
 	}
 	if head != nil {
-		system.table_append(head, pr.Recipe_Head{output_kind = pr.Recipe_Object_Kind_Word(spec.output_kind), builder_hash = value_kinds.Hash_Field(spec.builder_hash)})
+		system.table_append(head, pr.Recipe_Head {output_kind = pr.Recipe_Object_Kind_Word(spec.output_kind), builder_hash = value_kinds.Hash_Field(spec.builder_hash)})
 	}
-	for index in 0 ..< int(spec.input_count) {
+
+	for index in 0..<int(spec.input_count) {
 		if index < len(result^) {
 			input := &spec.inputs[index]
-			row := pr.Recipe_Input_Row{kind = pr.Recipe_Object_Kind_Word(input.kind), hash = value_kinds.Hash_Field(input.hash)}
+			row   := pr.Recipe_Input_Row {kind = pr.Recipe_Object_Kind_Word(input.kind), hash = value_kinds.Hash_Field(input.hash)}
 			copy(row.name[:], input.name_bytes[:input.name_length])
 			result[index] = row
 		}
 	}
+
 	return .Succeeded, i64(spec.input_count)
 }

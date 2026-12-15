@@ -7,36 +7,42 @@ _rt :: #import "base:runtime"
 
 @(test)
 dhcp_peer_exchange :: proc(t: ^testing.T) {
-	station := [6]u8{2,17,34,51,68,85}
+	station := [6]u8 {2, 17, 34, 51, 68, 85}
 	// The simulated client pads its BOOTP message to 304 bytes.
 	offset :: network.IPV4_DATA + network.UDP_HEADER
 	request: [offset + 304]u8
 	response: [offset + 300]u8
 	network.ipv4_frame(request[:], network.BROADCAST, station, 0, max(u32), network.PROTOCOL_UDP, network.UDP_HEADER + 304, 1)
 	message := request[offset:]
-	copy(message, []u8{1,1,6,0, 9,8,7,6, 0,0,128,0})
+	copy(message, []u8 {1, 1, 6, 0, 9, 8, 7, 6, 0, 0, 128, 0})
 	copy(message[28:], station[:])
-	copy(message[236:], []u8{99,130,83,99})
+	copy(message[236:], []u8 {99, 130, 83, 99})
 	phases := bool.[false, true]
+
 	for acknowledge in phases {
-		options := []u8{53,1,1, 55,7,1,3,6,51,54,58,59,255}
+		options := []u8 {53, 1, 1, 55, 7, 1, 3, 6, 51, 54, 58, 59, 255}
 		if acknowledge {
-			options = []u8{53,1,3, 50,4,192,0,2,42, 54,4,192,0,2,1, 55,7,1,3,6,51,54,58,59,255}
+			options = []u8 {53, 1, 3, 50, 4, 192, 0, 2, 42, 54, 4, 192, 0, 2, 1, 55, 7, 1, 3, 6, 51, 54, 58, 59, 255}
 		}
 		copy(message[240:], options)
 		datagram := request[network.IPV4_DATA:]
 		network.udp_header_write(datagram, 0, max(u32), 68, 67, len(message))
+
 		for &value in response do value = 0xaa
+
 		for i in 0..<len(request) {
 			testing.expect(t, dhcp_reply(request[:i], response[:], station, acknowledge) == 0)
 		}
-		testing.expect(t, dhcp_reply(request[:], response[:len(response)-1], station, acknowledge) == 0)
+
+		testing.expect(t, dhcp_reply(request[:], response[:len(response) - 1], station, acknowledge) == 0)
 		testing.expect(t, dhcp_reply(request[:], response[:], station, !acknowledge) == 0)
+
 		for i in 0..<offset {
 			request[i] ~= 1
 			testing.expect(t, dhcp_reply(request[:], response[:], station, acknowledge) == 0)
 			request[i] ~= 1
 		}
+
 		// Repair the checksum so each refusal tests the BOOTP or option field.
 		for i in 0..<len(message) {
 			if i >= 4 && i < 10 do continue
@@ -45,27 +51,30 @@ dhcp_peer_exchange :: proc(t: ^testing.T) {
 			testing.expect(t, dhcp_reply(request[:], response[:], station, acknowledge) == 0)
 			message[i] ~= 1
 		}
+
 		for value in response do testing.expect(t, value == 0xaa)
+
 		network.udp_header_write(datagram, 0, max(u32), 68, 67, len(message))
 		size := dhcp_reply(request[:], response[:], station, acknowledge)
 		testing.expect(t, size == len(response))
 		packet, problem := network.parse(response[:size])
 		testing.expect(t, problem.kind == .None && packet.kind == .Udp)
-		testing.expect(t, packet.source == network.Hardware{2,0,0,0,0,3} && packet.destination == network.BROADCAST)
+		testing.expect(t, packet.source == network.Hardware {2, 0, 0, 0, 0, 3} && packet.destination == network.BROADCAST)
 		testing.expect(t, packet.source_address == 0xc0000201 && packet.destination_address == max(u32))
 		testing.expect(t, packet.source_port == 67 && packet.destination_port == 68)
 		reply, ok := network.udp_data_read(packet.data, packet.source_address, packet.destination_address, .Verify)
 		testing.expect(t, ok && len(reply) == 300)
 		if !ok || len(reply) != 300 do return
 		expected: [300]u8
-		copy(expected[:], []u8{2,1,6,0, 9,8,7,6, 0,0,128,0})
-		copy(expected[16:], []u8{192,0,2,42})
+		copy(expected[:], []u8 {2, 1, 6, 0, 9, 8, 7, 6, 0, 0, 128, 0})
+		copy(expected[16:], []u8 {192, 0, 2, 42})
 		copy(expected[28:], station[:])
-		copy(expected[236:], []u8{
-			99,130,83,99, 53,1,2, 54,4,192,0,2,1, 51,4,0,0,14,16,
-			1,4,255,255,255,0, 3,4,192,0,2,1, 6,4,192,0,2,53, 255,
-		})
+		copy(expected[236:], []u8 {
+				99, 130, 83, 99, 53, 1, 2, 54, 4, 192, 0, 2, 1, 51, 4, 0, 0, 14, 16,
+				1, 4, 255, 255, 255, 0, 3, 4, 192, 0, 2, 1, 6, 4, 192, 0, 2, 53, 255,
+			})
 		if acknowledge do expected[242] = 5
+
 		for value, i in expected do testing.expect(t, reply[i] == value)
 	}
 }

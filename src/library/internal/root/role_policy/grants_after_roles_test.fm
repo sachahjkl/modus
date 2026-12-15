@@ -15,7 +15,7 @@ grants_room_short_refuses_a_ring_with_less_room_than_its_grants :: proc(t: ^test
 		room:    []u32,
 		ring:    int,
 	}
-	cases := Case .[
+	cases := Case.[
 		// A full ring.
 		{{1}, {0}, 0},
 		// Room for one less than the grants of the ring.
@@ -25,11 +25,13 @@ grants_room_short_refuses_a_ring_with_less_room_than_its_grants :: proc(t: ^test
 		// A ring with grants and no room given.
 		{{0, 1}, {5}, 1},
 	]
+
 	for item in cases {
 		short, ring := grants_room_short(item.changed, item.room)
 		testing.expect(t, short, "the grants %v with the room %v are short")
 		testing.expect_value(t, ring, item.ring)
 	}
+
 	// The exact room, and no grant, last.
 	short, _ := grants_room_short({3, 0}, {3, 0})
 	testing.expect(t, !short, "the exact room is room")
@@ -53,9 +55,9 @@ holder_overrides_restore_gives_back_the_names_and_the_serial :: proc(t: ^testing
 	names.defaults[.Plans] = "plans"
 	kept: Override_Names
 	saved := kept
-	set := rd.Plan_Roles_Set{generation = 1, expected_serial = 0, override_count = 1}
+	set   := rd.Plan_Roles_Set {generation = 1, expected_serial = 0, override_count = 1}
 	set.overrides[0] = {role_word = u64(role_contract.Role.Plans), module_hash = {0 = 7}}
-	refusal, _ := holder_overrides_replace(&names, &kept, &set, .Apply, {name_of_hash = name_of_other_plans, fills = fills_each})
+	refusal, _      := holder_overrides_replace(&names, &kept, &set, .Apply, {name_of_hash = name_of_other_plans, fills = fills_each})
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.None)
 	testing.expect_value(t, holder_name(&names, .Plans), "other_plans")
 	testing.expect_value(t, kept.serial, u64(1))

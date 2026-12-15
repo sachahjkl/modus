@@ -83,7 +83,8 @@ window_zoom_effective_scale_and_percent :: proc(t: ^testing.T) {
 window_zoom_capacity_and_eviction :: proc(t: ^testing.T) {
 	tbl: Window_Zoom_Table
 	name_buf: [8]u8
-	for i in 0 ..< MAX_ZOOM_APPS {
+
+	for i in 0..<MAX_ZOOM_APPS {
 		name_buf[0] = 'a'
 		name_buf[1] = 'p'
 		name_buf[2] = 'p'
@@ -92,6 +93,7 @@ window_zoom_capacity_and_eviction :: proc(t: ^testing.T) {
 		_, changed := window_zoom_table_set(&tbl, string(name_buf[:5]), 1)
 		testing.expect(t, changed)
 	}
+
 	testing.expect_value(t, tbl.count, MAX_ZOOM_APPS)
 	testing.expect_value(t, window_zoom_table_delta(&tbl, "app00"), i8(1))
 
@@ -117,7 +119,7 @@ window_zoom_persistence_round_trip :: proc(t: ^testing.T) {
 
 	// Round-trip through chosen_values.write_record + read_record + window_zoom_load_from_record.
 	record_bytes: [2048]u8
-	changes := [1]chosen_values.Change{{name = WINDOW_ZOOM_STORE_KEY, kind = .Choose_Text, text = encoded}}
+	changes := [1]chosen_values.Change {{name = WINDOW_ZOOM_STORE_KEY, kind = .Choose_Text, text = encoded}}
 	written, write_problem := chosen_values.write_record({}, changes[:], record_bytes[:])
 	testing.expect_value(t, write_problem, chosen_values.Record_Problem.None)
 	testing.expect(t, written > 0)
@@ -145,10 +147,10 @@ window_zoom_persistence_round_trip :: proc(t: ^testing.T) {
 @(test)
 window_zoom_ctrl_tracking_and_blink_free_hold :: proc(t: ^testing.T) {
 	window_zoom_ctrl_held = false
-	window_zoom_hold = {}
+	window_zoom_hold      = {}
 	defer {
 		window_zoom_ctrl_held = false
-		window_zoom_hold = {}
+		window_zoom_hold      = {}
 	}
 
 	window_zoom_track_key(WINDOW_ZOOM_KEY_LEFT_CTRL, true, display.MODIFIER_CONTROL)
@@ -163,10 +165,10 @@ window_zoom_ctrl_tracking_and_blink_free_hold :: proc(t: ^testing.T) {
 	// Blink-free hold buffer captures committed front buffer and clears on new frame.
 	_, has_before := window_zoom_hold_canvas(0)
 	testing.expect(t, !has_before)
-	sample_pixels := [4]u32{0x112233, 0x445566, 0x778899, 0xAABBCC}
+	sample_pixels := [4]u32 {0x112233, 0x445566, 0x778899, 0xAABBCC}
 	dummy: Client
 	dummy.presents = 1
-	dummy.surface = {pixels = raw_data(sample_pixels[:]), width = 2, height = 2, stride = 2}
+	dummy.surface  = {pixels = raw_data(sample_pixels[:]), width = 2, height = 2, stride = 2}
 	window_zoom_hold_capture(0, &dummy)
 	held, has_after := window_zoom_hold_canvas(0)
 	testing.expect(t, has_after)

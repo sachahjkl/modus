@@ -37,7 +37,7 @@ available_blocks :: proc "contextless" (held: ^Principal_Storage, disk_blocks: u
 	if held == nil || !held.key_set {
 		return 0
 	}
-	used := i64(held.used_blocks) + staged
+	used  := i64(held.used_blocks) + staged
 	limit := block_limit(disk_blocks)
 	if used < 0 || u64(used) >= limit {
 		return 0
@@ -68,10 +68,10 @@ take :: proc "contextless" (table: ^Table, command: isolated.Service_Command, va
 	if slot == principals.MACHINE || slot >= principals.PRINCIPAL_CAPACITY || values[5] != 0 || values[6] != 0 {
 		return .Refused, false
 	}
-	held := &table[slot]
-	words := [4]u64{values[0], values[1], values[2], values[3]}
+	held  := &table[slot]
+	words := [4]u64 {values[0], values[1], values[2], values[3]}
 	defer intrinsics.mem_zero_volatile(&words, size_of(words))
-	bytes := transmute([32]u8)words
+	bytes := transmute([32]u8) words
 	defer intrinsics.mem_zero_volatile(&bytes, size_of(bytes))
 	switch command {
 	case .Principal_Identity:
@@ -83,7 +83,7 @@ take :: proc "contextless" (table: ^Table, command: isolated.Service_Command, va
 			other_identity = true
 		}
 		held.identity_set = true
-		held.identifier = principals.Principal_Identifier(bytes)
+		held.identifier   = principals.Principal_Identifier(bytes)
 		return .Identity_Taken, other_identity
 	case .Principal_Storage_Key:
 		name_key, ok := store_encryption.name_key_of(store_encryption.Key(bytes))
@@ -95,8 +95,8 @@ take :: proc "contextless" (table: ^Table, command: isolated.Service_Command, va
 			return .Refused, false
 		}
 		held.storage_key = store_encryption.Key(bytes)
-		held.name_key = name_key
-		held.key_set = true
+		held.name_key    = name_key
+		held.key_set     = true
 		return .Key_Taken, false
 	case .Principal_Locked:
 		erase(table, int(slot))
@@ -115,17 +115,19 @@ reclaim_identifier_check :: proc "contextless" (table: ^Table, values: [7]u64) -
 	if slot == principals.MACHINE || slot >= principals.PRINCIPAL_CAPACITY || values[5] != 0 || values[6] != 0 {
 		return {}, false
 	}
-	words := [4]u64{values[0], values[1], values[2], values[3]}
-	bytes := transmute([32]u8)words
+	words := [4]u64 {values[0], values[1], values[2], values[3]}
+	bytes := transmute([32]u8) words
 	if principals.identifier_is_zero(bytes[:]) {
 		return {}, false
 	}
 	id := principals.Principal_Identifier(bytes)
+
 	for entry in table^ {
 		if entry.key_set && entry.identifier == id {
 			return {}, false
 		}
 	}
+
 	return id, true
 }
 
@@ -141,7 +143,7 @@ held :: proc "contextless" (table: ^Table, slot: u64) -> ^Principal_Storage {
 // mark, then the first 31 bytes of the name tag. ok is false for a name
 // that no tag takes.
 cell_field :: proc "contextless" (keys: ^Principal_Storage, name: string) -> (field: [format.NAME_CAPACITY]u8, ok: bool) {
-	tag := store_encryption.name_tag(keys.name_key, name) or_return
+	tag     := store_encryption.name_tag(keys.name_key, name) or_return
 	field[0] = format.OWNED_CELL_MARK
 	copy(field[1:], tag[:format.NAME_CAPACITY - 1])
 	return field, true
@@ -157,8 +159,8 @@ owner_seal :: proc "contextless" (keys: ^Principal_Storage, name: string, salt: 
 	}
 	store_keys := store_encryption.store_keys_of(keys.storage_key, keys.identifier, salt) or_return
 	defer intrinsics.mem_zero_volatile(&store_keys, size_of(store_keys))
-	owner.owner = keys.identifier
-	owner.salt = salt
+	owner.owner     = keys.identifier
+	owner.salt      = salt
 	owner.key_check = store_keys.check
 	copy(owner.name_sealed[:], name)
 	// The nonce of the block 0 and the check 0 is used by this one write
@@ -186,12 +188,14 @@ owner_open :: proc "contextless" (keys: ^Principal_Storage, owner: ^format.Store
 		return "", false
 	}
 	buffer^ = owner.name_sealed
-	nonce := store_encryption.block_nonce(&store_keys, 0, 0)
+	nonce  := store_encryption.block_nonce(&store_keys, 0, 0)
 	store_encryption.xchacha20(&store_keys.cipher, &nonce, buffer[:])
 	length := 0
+
 	for length < len(buffer) && buffer[length] != 0 {
 		length += 1
 	}
+
 	// The bytes after the name are zeros, as owner_seal wrote them.
 	for rest in buffer[length:] {
 		if rest != 0 {
@@ -199,6 +203,7 @@ owner_open :: proc "contextless" (keys: ^Principal_Storage, owner: ^format.Store
 			return "", false
 		}
 	}
+
 	name = string(buffer[:length])
 	field, tag_ok := cell_field(keys, name)
 	if length == 0 || !tag_ok || field != cell {

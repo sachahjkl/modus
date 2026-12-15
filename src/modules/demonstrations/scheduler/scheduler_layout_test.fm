@@ -22,17 +22,19 @@ areas_apart :: proc(first, second: interface.Area) -> bool {
 @(private = "file")
 scheduler_layout_refuses_bad_sizes :: proc() -> int {
 	tokens, _ := layout.tokens_for(.Dark, .Standard)
-	bad_sizes := [5][2]int{
+	bad_sizes := [5][2]int {
 		{0, HEIGHT},
 		{WIDTH, 0},
 		{-1, HEIGHT},
 		{WIDTH, -1},
 		{layout.LENGTH_LIMIT + 1, HEIGHT},
 	}
+
 	for size in bad_sizes {
 		places, ok := scheduler_window_layout(&scheduler_test_tree, size[0], size[1], .Strategies, true, 4, tokens)
 		if ok || places != {} do return 1
 	}
+
 	return 0
 }
 
@@ -40,36 +42,48 @@ scheduler_layout_refuses_bad_sizes :: proc() -> int {
 scheduler_layout_non_overlap :: proc() -> int {
 	for appearance in graphics.Appearance {
 		tokens := layout.tokens_for(appearance, .Standard) or { return 10 }
-		for size in ([2][2]int{{WIDTH, HEIGHT}, {1280, 864}}) {
-			window := interface.Area{0, 0, size[0], size[1]}
-			for measured in ([2]bool{false, true}) {
+
+		for size in ([2][2]int { { WIDTH, HEIGHT }, { 1280, 864 } }) {
+			window := interface.Area {0, 0, size[0], size[1]}
+
+			for measured in ([2]bool { false, true }) {
 				places := scheduler_window_layout(&scheduler_test_tree, size[0], size[1], .Strategies, measured, 4, tokens) or { return 11 }
-				cards := [4]interface.Area{places.head_card, places.measures_card, places.processors_card, places.stress_card}
+				cards  := [4]interface.Area {places.head_card, places.measures_card, places.processors_card, places.stress_card}
+
 				for a, i in cards {
 					if !area_inside(a, window) do return 12
+
 					for b in cards[i + 1:] {
 						if !areas_apart(a, b) do return 13
 					}
 				}
+
 				head_items: [2 + STRATEGY_COUNT]interface.Area
 				head_items[0] = places.head_hint
-				for s in 0 ..< STRATEGY_COUNT {
+
+				for s in 0..<STRATEGY_COUNT {
 					head_items[1 + s] = places.strategy_tiles[s]
 				}
+
 				head_items[1 + STRATEGY_COUNT] = places.view_button
+
 				for a, i in head_items {
 					if !area_inside(a, places.head_card) do return 14
+
 					for b in head_items[i + 1:] {
 						if !areas_apart(a, b) do return 15
 					}
 				}
-				for i in 0 ..< len(places.measures_cols) - 1 {
+
+				for i in 0..<len(places.measures_cols) - 1 {
 					if places.measures_cols[i].x + places.measures_cols[i].width > places.measures_cols[i + 1].x do return 16
 				}
-				for i in 0 ..< len(places.processors_cols) - 1 {
+
+				for i in 0..<len(places.processors_cols) - 1 {
 					if places.processors_cols[i].x + places.processors_cols[i].width > places.processors_cols[i + 1].x do return 17
 				}
 			}
+
 			sp := scheduler_window_layout(&scheduler_test_tree, size[0], size[1], .Shares, false, 4, tokens) or { return 18 }
 			if !area_inside(sp.head_card, window) do return 19
 			if !area_inside(sp.shares_card, window) do return 20
@@ -82,6 +96,7 @@ scheduler_layout_non_overlap :: proc() -> int {
 			}
 		}
 	}
+
 	return 0
 }
 

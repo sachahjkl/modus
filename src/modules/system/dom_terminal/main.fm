@@ -29,7 +29,7 @@ serial_write_bytes :: proc "contextless" (bytes: []u8) {
 }
 
 @(export)
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	ring_handle := ctx.handles[terminal_records.GRANT_RING]
 	text_handle := ctx.handles[terminal_records.GRANT_TEXT]
 	if ring_handle == 0 || text_handle == 0 {
@@ -37,7 +37,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.stop(.Failed)
 	}
 	terminal_ring, ring_status := system.ring_open(ring_handle)
-	text_address, map_status := system.memory_map(text_handle, {})
+	text_address, map_status   := system.memory_map(text_handle, {})
 	if ring_status != .Succeeded || map_status != .Succeeded {
 		system.log(.Error, "dom_terminal: cannot map terminal ring or text region")
 		system.stop(.Failed)
@@ -60,11 +60,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
 		poll := terminal_records.serial_port_poll(&serial_port, &terminal_ring)
+
 		for record in system.receive(&terminal_ring.commands) {
-			event := terminal_records.renderer_intake_take(&intake, record)
-			line = dom_protocol.line_make(line_buffer[:])
+			event   := terminal_records.renderer_intake_take(&intake, record)
+			line     = dom_protocol.line_make(line_buffer[:])
 			written := dom_protocol.write_step(&line, event.step, &intake, event.style)
 			if line.overflow {
 				// LINE_LIMIT holds the largest step: a line that does not
@@ -79,6 +81,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				serial_write_bytes(written)
 			}
 		}
+
 		wait := system.wait_begin()
 		system.wait_records(&wait, &terminal_ring.commands)
 		if poll.ring_full {

@@ -45,7 +45,7 @@ plan_at_start_begin :: proc "contextless" (chosen: ^disk_process.Grant_Row) {
 	if chosen != nil {
 		plan_at_start_chosen_row = chosen^
 	}
-	plans_name := role_holder_name(.Plans)
+	plans_name   := role_holder_name(.Plans)
 	storage_name := role_holder_name(.Storage)
 	facts := role_policy.Plan_At_Start_Facts {
 		rescue         = start_policy_request != .Chosen,
@@ -59,13 +59,13 @@ plan_at_start_begin :: proc "contextless" (chosen: ^disk_process.Grant_Row) {
 	switch skip {
 	case .None:
 	case .Rescue:
-		system.log_fact(.Info, Plan_At_Start_Unread_Rescue{})
+		system.log_fact(.Info, Plan_At_Start_Unread_Rescue {})
 	case .No_Data_Disk:
-		system.log_fact(.Info, Plan_At_Start_Unread_No_Disk{})
+		system.log_fact(.Info, Plan_At_Start_Unread_No_Disk {})
 	case .No_Plans_Module:
-		system.log_fact(.Info, Plan_At_Start_Unread_No_Plans_Module{})
+		system.log_fact(.Info, Plan_At_Start_Unread_No_Plans_Module {})
 	case .No_Storage_Module:
-		system.log_fact(.Info, Plan_At_Start_Unread_No_Storage_Module{})
+		system.log_fact(.Info, Plan_At_Start_Unread_No_Storage_Module {})
 	}
 	if skip != .None {
 		plan_at_start_end()
@@ -75,13 +75,13 @@ plan_at_start_begin :: proc "contextless" (chosen: ^disk_process.Grant_Row) {
 	show("the root service reads the plan of principal 0", .Running, .Root)
 	if find(plans_name) == nil {
 		if outcome := start(plans_name); outcome != .Succeeded {
-			system.log_fact(.Warning, Plan_At_Start_Start_Failed{outcome = outcome})
+			system.log_fact(.Warning, Plan_At_Start_Start_Failed {outcome = outcome})
 			role_policy.plan_at_start_abandon(&plan_at_start)
 			plan_at_start_end()
 			return
 		}
 	}
-	system.log_fact(.Info, Plan_At_Start_Waiting{bound = START_POLICY_HANG_BOUND_MILLISECONDS})
+	system.log_fact(.Info, Plan_At_Start_Waiting {bound = START_POLICY_HANG_BOUND_MILLISECONDS})
 }
 
 // plan_at_start_without_window says if the wait for the plan of principal
@@ -104,10 +104,10 @@ plan_at_start_step :: proc "contextless" () {
 	switch role_policy.plan_at_start_check(&plan_at_start, system.time(), find(holder_name) != nil) {
 	case .None:
 	case .Holder_Stopped:
-		system.log_fact(.Warning, Plan_At_Start_Holder_Stopped{})
+		system.log_fact(.Warning, Plan_At_Start_Holder_Stopped {})
 		plan_at_start_end()
 	case .Late:
-		system.log_fact(.Warning, Plan_At_Start_Late{bound = START_POLICY_HANG_BOUND_MILLISECONDS})
+		system.log_fact(.Warning, Plan_At_Start_Late {bound = START_POLICY_HANG_BOUND_MILLISECONDS})
 		plan_at_start_end()
 	}
 }
@@ -132,18 +132,20 @@ plan_at_start_loaded :: proc "contextless" (outcome: rd.Plan_Roles_Load_Outcome)
 	case .None:
 	case .Applied:
 		overrides: u64
+
 		for length in role_override_names.lengths {
-			overrides += length != 0 ? 1 : 0
+			overrides += length != 0 ?1: 0
 		}
-		system.log_fact(.Info, Plan_At_Start_Applied{generation = role_override_names.generation, serial = role_override_names.serial, overrides = overrides})
+
+		system.log_fact(.Info, Plan_At_Start_Applied {generation = role_override_names.generation, serial = role_override_names.serial, overrides = overrides})
 	case .No_Plan:
-		system.log_fact(.Info, Plan_At_Start_No_Plan{})
+		system.log_fact(.Info, Plan_At_Start_No_Plan {})
 	case .Plan_Refused:
-		system.log_fact(.Warning, Plan_At_Start_Plan_Refused{})
+		system.log_fact(.Warning, Plan_At_Start_Plan_Refused {})
 	case .Store_Unread:
-		system.log_fact(.Warning, Plan_At_Start_Store_Unread{})
+		system.log_fact(.Warning, Plan_At_Start_Store_Unread {})
 	case .Core_Unread:
-		system.log_fact(.Warning, Plan_At_Start_Core_Unread{})
+		system.log_fact(.Warning, Plan_At_Start_Core_Unread {})
 	}
 	plan_at_start_policy_due = true
 }

@@ -82,7 +82,8 @@ reclaim_queue_randomized_stress :: proc(t: ^testing.T) {
 	links: [64]Link
 	q: Queue
 	seed := u64(0x5eed_cafe_beef_1234)
-	for _ in 0 ..< 2000 {
+
+	for _ in 0..<2000 {
 		idx := u32(1 + next_rand(&seed) % 63)
 		if next_rand(&seed) % 3 == 0 {
 			remove(&q, links[:], idx)
@@ -94,10 +95,12 @@ reclaim_queue_randomized_stress :: proc(t: ^testing.T) {
 			return
 		}
 	}
+
 	for q.head != 0 {
 		remove(&q, links[:], q.head)
 		testing.expect(t, check_invariants(&q, links[:]))
 	}
+
 	testing.expect_value(t, q.count, u32(0))
 }
 

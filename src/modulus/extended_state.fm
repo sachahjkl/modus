@@ -23,24 +23,24 @@ op :: #import "modus:contract/operation"
 // for the last one). xsave and xrstor need an address on 64 bytes.
 EXTENDED_STATE_CAPACITY :: 2688
 
-Extended_State_Area :: struct #align (64) {
+Extended_State_Area :: struct #align(64) {
 	bytes: [EXTENDED_STATE_CAPACITY]u8,
 }
 #assert(size_of(Extended_State_Area) == EXTENDED_STATE_CAPACITY)
 
 // One bit of XCR0 for each component (Intel SDM, volume 1, section 13.1).
 Extended_State_Component :: enum u64 {
-	X87                = 0,
-	Sse                = 1,
-	Avx                = 2, // The high halves of ymm0 to ymm15.
-	Opmask             = 5, // k0 to k7.
+	X87    = 0,
+	Sse    = 1,
+	Avx    = 2, // The high halves of ymm0 to ymm15.
+	Opmask = 5, // k0 to k7.
 	Zmm_High_Halves    = 6, // The high halves of zmm0 to zmm15.
 	Zmm_High_Registers = 7, // zmm16 to zmm31.
 }
 Extended_State_Components :: bit_set[Extended_State_Component; u64]
 
-AVX_512_COMPONENTS :: Extended_State_Components{.Opmask, .Zmm_High_Halves, .Zmm_High_Registers}
-LEGACY_COMPONENTS :: Extended_State_Components{.X87, .Sse}
+AVX_512_COMPONENTS :: Extended_State_Components {.Opmask, .Zmm_High_Halves, .Zmm_High_Registers}
+LEGACY_COMPONENTS :: Extended_State_Components {.X87, .Sse}
 LEGACY_AREA_SIZE :: op.EXTENDED_STATE_LEGACY_BYTES // What fxsave writes.
 
 CR4_OSFXSR :: 1 << 9 // The processor saves the SSE registers with fxsave, and processes can use them.
@@ -63,7 +63,7 @@ Extended_State_Form :: enum u8 {
 	// xsave64 and xrstor64: the save of the state of a guest only. A guest can
 	// run xrstor at any address, and xsaveopt trusts the address of the last
 	// xrstor to skip a component (src/modulus/guest.odin).
-	Xsave    = 2,
+	Xsave = 2,
 }
 
 // The layout of the area that each form writes, as Thread_State gives it.
@@ -71,9 +71,9 @@ Extended_State_Form :: enum u8 {
 // layout.
 @(rodata)
 EXTENDED_STATE_LAYOUTS := [Extended_State_Form]op.Extended_State_Layout {
-	.Fxsave   = .Legacy,
+	.Fxsave = .Legacy,
 	.Xsaveopt = .With_Header,
-	.Xsave    = .With_Header,
+	.Xsave = .With_Header,
 }
 
 // What the first processor chose. Read-only after its setup.
@@ -90,8 +90,8 @@ extended_state_layout: [8][2]u32
 
 // What the processor that runs it can save.
 extended_state_supported :: proc "contextless" () -> (with_xsave: bool, components: Extended_State_Components) {
-	components = LEGACY_COMPONENTS
-	highest, _, _, _ := processor_identification_read(0, 0)
+	components         = LEGACY_COMPONENTS
+	highest, _, _, _  := processor_identification_read(0, 0)
 	_, _, features, _ := processor_identification_read(1, 0)
 	XSAVE :: 1 << 26
 	AVX :: 1 << 28
@@ -102,7 +102,7 @@ extended_state_supported :: proc "contextless" () -> (with_xsave: bool, componen
 	if optimized & 1 == 0 {
 		return false, components // No xsaveopt.
 	}
-	low, _, _, high := processor_identification_read(0xD, 0)
+	low, _, _, high      := processor_identification_read(0xD, 0)
 	processor_components := transmute(Extended_State_Components)(u64(low) | u64(high) << 32)
 	if features & AVX != 0 && .Avx in processor_components {
 		components += {.Avx}
@@ -121,9 +121,10 @@ extended_state_supported :: proc "contextless" () -> (with_xsave: bool, componen
 // component above SSE that the processor that runs it reports.
 extended_state_layout_read :: proc "contextless" (components: Extended_State_Components) -> (layout: [8][2]u32) {
 	for component in components - LEGACY_COMPONENTS {
-		size, offset, _, _ := processor_identification_read(0xD, u32(component))
+		size, offset, _, _    := processor_identification_read(0xD, u32(component))
 		layout[int(component)] = {offset, size}
 	}
+
 	return
 }
 
@@ -134,26 +135,28 @@ extended_state_first_setup :: proc "contextless" () {
 	with_xsave, supported := extended_state_supported()
 	cr4 := control_register_4_read() | CR4_OSFXSR | CR4_OSXMMEXCPT
 	extended_state_components = LEGACY_COMPONENTS
-	extended_state_size = LEGACY_AREA_SIZE
+	extended_state_size       = LEGACY_AREA_SIZE
 	if !with_xsave {
 		control_register_4_write(cr4 &~ CR4_OSXSAVE)
 		extended_state_form = .Fxsave
 		return
 	}
 	control_register_4_write(cr4 | CR4_OSXSAVE)
-	candidates := [3]Extended_State_Components{supported, supported - AVX_512_COMPONENTS, LEGACY_COMPONENTS}
+	candidates := [3]Extended_State_Components {supported, supported - AVX_512_COMPONENTS, LEGACY_COMPONENTS}
+
 	for candidate in candidates {
-		extended_control_register_write(0, transmute(u64)candidate)
+		extended_control_register_write(0, transmute(u64) candidate)
 		// EBX: the size that the components enabled in XCR0 now need.
 		_, size, _, _ := processor_identification_read(0xD, 0)
 		if size <= EXTENDED_STATE_CAPACITY {
 			extended_state_components = candidate
-			extended_state_size = u64(size)
+			extended_state_size       = u64(size)
 			break
 		}
 	}
+
 	extended_state_layout = extended_state_layout_read(extended_state_components)
-	extended_state_form = .Xsaveopt
+	extended_state_form   = .Xsaveopt
 }
 
 // extended_state_other_setup sets on another processor the control
@@ -178,7 +181,7 @@ extended_state_other_setup :: proc "contextless" (cpu: ^Processor) -> bool {
 		return false
 	}
 	control_register_4_write(cr4 | CR4_OSXSAVE)
-	extended_control_register_write(0, transmute(u64)extended_state_components)
+	extended_control_register_write(0, transmute(u64) extended_state_components)
 	_, size, _, _ := processor_identification_read(0xD, 0)
 	return u64(size) == extended_state_size && extended_state_mxcsr_mask_measure(&cpu.extended_state_written) == extended_state_mxcsr_mask
 }
@@ -194,10 +197,10 @@ extended_state_invalidate_cpu :: #force_inline proc "contextless" (cpu: ^Process
 extended_state_start :: proc "contextless" (area: ^Extended_State_Area) {
 	area^ = {}
 	(^u16)(&area.bytes[X87_CONTROL_OFFSET])^ = X87_CONTROL_START
-	(^u32)(&area.bytes[MXCSR_OFFSET])^ = MXCSR_START
+	(^u32)(&area.bytes[MXCSR_OFFSET])^       = MXCSR_START
 	// XSTATE_BV: x87 and SSE come from the area, every other component
 	// starts in its init state (zero). fxrstor does not read the header.
-	(^u64)(&area.bytes[HEADER_OFFSET])^ = transmute(u64)LEGACY_COMPONENTS
+	(^u64)(&area.bytes[HEADER_OFFSET])^ = transmute(u64) LEGACY_COMPONENTS
 }
 
 // The areas of the proofs at boot. Only the first processor uses them,
@@ -242,12 +245,12 @@ extended_state_prove :: proc "contextless" () {
 // Each other processor then takes fxsave too (extended_state_other_setup).
 @(private = "file")
 extended_state_fxsave_take :: proc "contextless" () {
-	extended_control_register_write(0, transmute(u64)LEGACY_COMPONENTS)
+	extended_control_register_write(0, transmute(u64) LEGACY_COMPONENTS)
 	control_register_4_write(control_register_4_read() &~ CR4_OSXSAVE)
 	extended_state_components = LEGACY_COMPONENTS
-	extended_state_size = LEGACY_AREA_SIZE
-	extended_state_layout = {}
-	extended_state_form = .Fxsave
+	extended_state_size       = LEGACY_AREA_SIZE
+	extended_state_layout     = {}
+	extended_state_form       = .Fxsave
 	extended_state_xsaveopt_proof_failed = true
 }
 
@@ -267,18 +270,18 @@ extended_state_fxsave_take :: proc "contextless" () {
 // state, so the bytes that it does not write are the right ones.
 @(private = "file")
 extended_state_proof :: proc "contextless" () -> (proved: bool) {
-	first := &start_state_proof[0]
+	first  := &start_state_proof[0]
 	second := &start_state_proof[1]
 
 	with_avx := .Avx in extended_state_components
 	extended_state_start(first)
 	(^u16)(&first.bytes[X87_CONTROL_OFFSET])^ = PROOF_X87_CONTROL
-	(^u32)(&first.bytes[MXCSR_OFFSET])^ = PROOF_MXCSR
-	(^u64)(&first.bytes[XMM0_OFFSET])^ = PROOF_XMM0
+	(^u32)(&first.bytes[MXCSR_OFFSET])^       = PROOF_MXCSR
+	(^u64)(&first.bytes[XMM0_OFFSET])^        = PROOF_XMM0
 	if with_avx {
 		// The high half of ymm0 is at the start of the AVX component.
 		avx_offset := extended_state_layout[int(Extended_State_Component.Avx)][0]
-		(^u64)(&first.bytes[avx_offset])^ = PROOF_YMM0_HIGH
+		(^u64)(&first.bytes[avx_offset])^    = PROOF_YMM0_HIGH
 		(^u64)(&first.bytes[HEADER_OFFSET])^ = transmute(u64)(LEGACY_COMPONENTS + {.Avx})
 	}
 	read: [4]u64
@@ -295,9 +298,9 @@ extended_state_proof :: proc "contextless" () -> (proved: bool) {
 	extended_state_restore(first, extended_state_form)
 	extended_state_save(second, extended_state_form)
 	control := (^u16)(&second.bytes[X87_CONTROL_OFFSET])^
-	mxcsr := (^u32)(&second.bytes[MXCSR_OFFSET])^
-	header := (^u64)(&second.bytes[HEADER_OFFSET])^
-	if control != X87_CONTROL_START || mxcsr != MXCSR_START || (extended_state_form != .Fxsave && header &~ transmute(u64)extended_state_components != 0) {
+	mxcsr   := (^u32)(&second.bytes[MXCSR_OFFSET])^
+	header  := (^u64)(&second.bytes[HEADER_OFFSET])^
+	if control != X87_CONTROL_START || mxcsr != MXCSR_START || (extended_state_form != .Fxsave && header &~ transmute(u64) extended_state_components != 0) {
 		log("kernel: extended state: the processor does not give back the start state of a thread: x87 control ", Hex(u64(control)), ", MXCSR ", Hex(u64(mxcsr)), ", XSTATE_BV ", Hex(header))
 		return false
 	}
@@ -311,29 +314,29 @@ extended_state_proof :: proc "contextless" () -> (proved: bool) {
 extended_state_mxcsr_mask_measure :: proc "contextless" (area: ^Extended_State_Area) -> u32 {
 	extended_state_save(area, .Fxsave)
 	mask := (^u32)(&area.bytes[MXCSR_MASK_OFFSET])^
-	return mask == 0 ? MXCSR_MASK_DEFAULT : mask
+	return mask == 0 ?MXCSR_MASK_DEFAULT: mask
 }
 
 // extended_state_write_refusal says what a write of Thread_Control refuses
 // in an area of a thread: what would make xrstor or fxrstor fault in the
 // kernel, at the next restore of the thread.
 extended_state_write_refusal :: proc "contextless" (area: ^Extended_State_Area) -> (refusal: op.Thread_Write_Refusal, value: u64) {
-	return op.extended_state_refusal(area.bytes[:extended_state_size], transmute(u64)extended_state_components, extended_state_mxcsr_mask, extended_state_form != .Fxsave)
+	return op.extended_state_refusal(area.bytes[:extended_state_size], transmute(u64) extended_state_components, extended_state_mxcsr_mask, extended_state_form != .Fxsave)
 }
 
 // extended_state_log writes what the first processor chose: the
 // components, what one save writes at most, and the fixed area of each
 // thread entry.
 extended_state_log :: proc "contextless" () {
-	avx := .Avx in extended_state_components ? ", AVX" : ""
-	avx_512 := AVX_512_COMPONENTS <= extended_state_components ? ", AVX-512" : ""
-	how := "xsaveopt"
-	status := Boot_Log_Status.Ok
+	avx     := .Avx in extended_state_components ?", AVX": ""
+	avx_512 := AVX_512_COMPONENTS <= extended_state_components ?", AVX-512": ""
+	how     := "xsaveopt"
+	status  := Boot_Log_Status.Ok
 	if extended_state_xsaveopt_proof_failed {
-		how = "fxsave: a proof of xsaveopt failed"
+		how    = "fxsave: a proof of xsaveopt failed"
 		status = .Warn
 	} else if extended_state_form == .Fxsave {
 		how = "fxsave: the processor has no xsave or no xsaveopt"
 	}
-	boot_log_row(.Hardware, status, "fpu", "x87, SSE", avx, avx_512, " (", how, ", ", Size{extended_state_size, .Bytes}, "/", Size{EXTENDED_STATE_CAPACITY, .Bytes}, ")")
+	boot_log_row(.Hardware, status, "fpu", "x87, SSE", avx, avx_512, " (", how, ", ", Size {extended_state_size, .Bytes}, "/", Size {EXTENDED_STATE_CAPACITY, .Bytes}, ")")
 }

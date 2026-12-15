@@ -37,27 +37,27 @@ START_MAPPING_LIMIT :: 9 + 2 + 2
 
 // How a start lets the process run (debug_start.odin).
 Start_Hold :: enum u8 {
-	None                 = 0, // The process runs at once.
+	None = 0, // The process runs at once.
 	At_First_Instruction = 1, // The process is held before its first instruction, with its start grants.
-	For_Replay           = 2, // The process is held, with no start grant and no window: a replay sends nothing to any process.
+	For_Replay = 2, // The process is held, with no start grant and no window: a replay sends nothing to any process.
 }
 
 // The work of one start: what the steps of start() build, and the handles
 // of this service that the start closes at its end, whatever its result.
 // The process and the services hold their own copies of those handles.
 Start_Work :: struct {
-	name:           string,
-	principal:      u64,
-	asker:          ^Started,
-	start_grant_set:           Start_Grant_Set,
-	file:           []u8,
-	entry:          ^info.Image_Entry,
-	runs_once:      bool, // The module states One_On_The_Machine: the place keeps it for the rescue.
-	slot:           ^Started, // The place of the process in the table. nil until start_place_take.
-	driver:         ^Started, // The device service that this start started for the process. nil: none.
+	name:      string,
+	principal: u64,
+	asker:     ^Started,
+	start_grant_set: Start_Grant_Set,
+	file:      []u8,
+	entry:     ^info.Image_Entry,
+	runs_once: bool, // The module states One_On_The_Machine: the place keeps it for the rescue.
+	slot:      ^Started, // The place of the process in the table. nil until start_place_take.
+	driver:    ^Started, // The device service that this start started for the process. nil: none.
 	borrowed_sound_driver: bool, // True when driver/device_ring are borrowed from the persistent boot sound service.
-	net_driver:     ^Started, // The network frame device service started for guest_net. nil: none.
-	view:           ^Started, // The place of the terminal of a process with the grant Terminal. nil: none.
+	net_driver: ^Started, // The network frame device service started for guest_net. nil: none.
+	view:       ^Started, // The place of the terminal of a process with the grant Terminal. nil: none.
 	// The handles and the values of the context. A write that one of them
 	// refused stops the start before the process runs (start_process_load).
 	grants:         system.Context_Grants,
@@ -68,18 +68,18 @@ Start_Work :: struct {
 	machine_rights: system.Rights,
 	device_ring:    system.Handle,
 	net_device_ring: system.Handle, // Frame ring handle for guest_net.
-	store_ring:     system.Handle,
-	store_region:   system.Handle,
-	endpoint_ring:  system.Handle,
+	store_ring:      system.Handle,
+	store_region:    system.Handle,
+	endpoint_ring:   system.Handle,
 	endpoint_region: system.Handle,
-	source_origin: system.Handle,
+	source_origin:   system.Handle,
 	download_origin: ^datagram.Name_Grant,
-	clock_ports:    system.Handle,
-	display_ring:   system.Handle, // Extra compositor ring when display_window is set alongside Terminal.
-	shared:         [2]system.Handle, // The ring to the compositor; or the terminal ring and the text region.
+	clock_ports:     system.Handle,
+	display_ring:    system.Handle, // Extra compositor ring when display_window is set alongside Terminal.
+	shared: [2]system.Handle, // The ring to the compositor; or the terminal ring and the text region.
 	// The wiring of the child before its first instruction, and what the
 	// start gives back: its wiring ring and a handle of its budget.
-	wiring:         system.Start_Wiring,
+	wiring: system.Start_Wiring,
 	// Pre-allocated child ends from the delegated wiring service, or nil.
 	premade_wiring: ^Premade_Start_Wiring,
 	// Optional override for edit(store, name): connects `edit` to the
@@ -89,12 +89,12 @@ Start_Work :: struct {
 	edit_target_page:     system.Handle,
 	development_console:  system.Handle,
 	development_start:    system.Handle,
-	development:          Development_Request,
+	development: Development_Request,
 	// Where a refusal writes its error record: the completion of the
 	// command that asked for the start, or a record of the start alone. A
 	// start that this one starts first writes there too.
-	refusal:          ^[7]u64,
-	hold:             Start_Hold,
+	refusal: ^[7]u64,
+	hold:    Start_Hold,
 }
 
 // start starts a process of the boot image that shows a surface or has a
@@ -108,19 +108,19 @@ Start_Work :: struct {
 start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, asker: ^Started = nil, premade_wiring: ^Premade_Start_Wiring = nil, place: ^^Started = nil, refusal: ^[7]u64 = nil, store_override: string = "", store_limit_override: u64 = 0, edit_target_page: system.Handle = 0, hold: Start_Hold = .None, development_console, development_start: system.Handle = 0, development: Development_Request = {}, download_origin: ^datagram.Name_Grant = nil) -> call_outcome.Call_Outcome {
 	own_refusal: [7]u64
 	work := Start_Work {
-		name                 = name,
-		principal            = principal,
-		asker                = asker,
+		name      = name,
+		principal = principal,
+		asker     = asker,
 		premade_wiring       = premade_wiring,
 		store_override       = store_override,
 		store_limit_override = store_limit_override,
 		edit_target_page     = edit_target_page,
 		development_console  = development_console,
 		development_start    = development_start,
-		development          = development,
-		download_origin      = download_origin,
-		refusal              = refusal != nil ? refusal : &own_refusal,
-		hold                 = hold,
+		development     = development,
+		download_origin = download_origin,
+		refusal         = refusal != nil ?refusal: &own_refusal,
+		hold = hold,
 	}
 	defer start_handles_close(&work)
 	// The storage service always starts through storage_start (no Display ring,
@@ -160,11 +160,11 @@ start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, 
 		start_abandon(&work)
 		return outcome
 	}
-	work.slot.asker = asker
+	work.slot.asker     = asker
 	work.slot.runs_once = work.runs_once
 	outcome := start_context_build(&work)
 	if outcome == .Succeeded && premade_wiring != nil {
-		work.wiring.ends = premade_wiring.ends
+		work.wiring.ends     = premade_wiring.ends
 		work.wiring.log_ring = premade_wiring.log_ring
 		work.wiring.log_end_words = premade_wiring.log_end_words
 	}
@@ -195,11 +195,11 @@ start_wiring_keep :: proc "contextless" (work: ^Start_Work) {
 	slot.process_slot, slot.process_serial, _ = system.process_place(slot.process)
 	session_table_record(slot.process_slot, slot.process_serial, work.principal)
 	slot.module_offset = work.entry.offset
-	slot.module_size = work.entry.size
+	slot.module_size   = work.entry.size
 	if work.hold == .For_Replay || work.development_console != 0 {
 		return
 	}
-	slot.budget = work.wiring.budget
+	slot.budget        = work.wiring.budget
 	slot.wiring_memory = work.wiring.wiring_memory
 	if wiring_process != nil {
 		wiring_register_process(slot)
@@ -209,16 +209,18 @@ start_wiring_keep :: proc "contextless" (work: ^Start_Work) {
 install_target_of :: proc "contextless" () -> (identifier: block.Device_Identifier, ok: bool) {
 	entry := system.image_resource_find(image, "install_target")
 	if entry == nil || entry.size != size_of(identifier) || !image_entry_give(entry) ||
-	   system.image_resource_find(image, "no_block_devices") != nil ||
-	   system.image_resource_find(image, "install_efi") == nil || system.image_resource_find(image, "install_image") == nil do return {}, false
-	place := pci.Place{device = pci.SCRATCH_DISK_DEVICE}
+	system.image_resource_find(image, "no_block_devices") != nil ||
+	system.image_resource_find(image, "install_efi") == nil || system.image_resource_find(image, "install_image") == nil do return {}, false
+	place := pci.Place {device = pci.SCRATCH_DISK_DEVICE}
 	if place != scratch_disk_place() || place == data_disk_place() do return {}, false
 	identity := classified_identity_at(place, .Block_Device) or { return {}, false }
 	if identity != (u32(pci.VENDOR_VIRTIO) | (u32(pci.DEVICE_VIRTIO_BLOCK) << 16)) do return {}, false
 	copy(identifier[:], image[entry.offset:][:entry.size])
+
 	for byte in identifier {
 		if byte < 0x21 || byte > 0x7E do return {}, false
 	}
+
 	return identifier, true
 }
 
@@ -228,6 +230,7 @@ install_target_of :: proc "contextless" () -> (identifier: block.Device_Identifi
 // service of a client of a disk or of the network device.
 start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Outcome {
 	name := work.name
+
 	for &item in system.image_entries(image) {
 		if system.name_of(item.name[:]) == name && item.offset <= u64(len(image)) && item.size <= u64(len(image)) - item.offset {
 			// The bytes have the hash of their entry before any read of
@@ -235,11 +238,12 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 			if !image_entry_give(&item) {
 				return start_refuse(work, .Data_Damaged, .Damaged, .Modules, 1)
 			}
-			work.file = image[item.offset:][:item.size]
+			work.file  = image[item.offset:][:item.size]
 			work.entry = &item
 			break
 		}
 	}
+
 	if len(work.file) == 0 {
 		return start_refuse(work, .Nothing_Has_That_Name, .Absent, .Modules, 1)
 	}
@@ -274,11 +278,11 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	work.start_grant_set = start_grant_set_of(role_policy.grant_row_name_of_module(&role_holder_names, name))
 	// The status key alone must not put a machine handle in the listener.
 	if name == "ssh_server" && work.principal == principals.MACHINE && work.hold == .None {
-		status := system.image_resource_find(image, "ssh_authorized")
+		status   := system.image_resource_find(image, "ssh_authorized")
 		shutdown := system.image_resource_find(image, "ssh_shutdown")
 		if status != nil && shutdown != nil && status.size == 32 && shutdown.size == 32 &&
-		   image_entry_give(status) && image_entry_give(shutdown) &&
-		   string(image[status.offset:][:status.size]) != string(image[shutdown.offset:][:shutdown.size]) {
+		image_entry_give(status) && image_entry_give(shutdown) &&
+		string(image[status.offset:][:status.size]) != string(image[shutdown.offset:][:shutdown.size]) {
 			work.start_grant_set.grants += {.Stop}
 		}
 	}
@@ -353,19 +357,19 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	// A client of a block service: the service of its disk starts first.
 	status: call_outcome.Call_Outcome
 	if .Data_Disk in grants || .Scratch_Disk in grants {
-		place := .Data_Disk in grants ? data_disk_place() : scratch_disk_place()
+		place := .Data_Disk in grants ?data_disk_place(): scratch_disk_place()
 		if install_target != {} {
 			driver := DRIVER_BLOCK
 			driver.fixed_module = true
 			work.driver, work.device_ring, status = driver_start(place, driver, install_target = install_target)
 		} else {
-			work.driver, work.device_ring, status = driver_start(place, name == "iommu" ? DRIVER_IOMMU_DEVICE : DRIVER_BLOCK)
+			work.driver, work.device_ring, status = driver_start(place, name == "iommu" ?DRIVER_IOMMU_DEVICE: DRIVER_BLOCK)
 		}
 	} else if work.start_grant_set.guest_disk && .Scratch_Disk in machine_parts {
 		work.driver, work.device_ring, status = driver_start(scratch_disk_place(), DRIVER_BLOCK)
 		if status == .Nothing_Has_That_Name {
 			// Optional workstation guest disk absent on this machine: run from Store only.
-			work.driver = nil
+			work.driver      = nil
 			work.device_ring = 0
 			status = .Succeeded
 		}
@@ -386,25 +390,27 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 		}
 		if sound_device_started != nil && sound_device_started.process != 0 && sound_client_ring_memory != 0 {
 			if sound_stream_client != nil {
-				system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
+				system.log_fact(.Info, Start_Without_Sound_Device {started_process = module_name_field(name)})
 				status = .Succeeded
 			} else {
-				work.driver = sound_device_started
+				work.driver      = sound_device_started
 				work.device_ring = sound_client_ring_memory
 				work.borrowed_sound_driver = true
 				status = .Succeeded
 			}
 		} else {
-			place := pci.Place{device = pci.SOUND_DEVICE}
+			place      := pci.Place {device = pci.SOUND_DEVICE}
 			sound_busy := false
+
 			for &item in started {
 				if item.process != 0 && item.is_driver && item.device == place {
 					sound_busy = true
 					break
 				}
 			}
+
 			if sound_busy {
-				system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
+				system.log_fact(.Info, Start_Without_Sound_Device {started_process = module_name_field(name)})
 				status = .Succeeded
 			} else {
 				switch device_stop.sound_device_start_decide(false, .Sound_Device in machine_parts) {
@@ -412,12 +418,12 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 					// The decision never refuses a start that is not busy.
 					return start_refuse(work, .Callee_Busy, .Busy, .Processes, 1, 1, 1)
 				case .Start_Without_Sound:
-					system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
+					system.log_fact(.Info, Start_Without_Sound_Device {started_process = module_name_field(name)})
 					status = .Succeeded
 				case .Start_Driver:
 					work.driver, work.device_ring, status = driver_start(place, DRIVER_SOUND)
 					if device_stop.sound_device_driver_status_allows_silent(status) {
-						system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
+						system.log_fact(.Info, Start_Without_Sound_Device {started_process = module_name_field(name)})
 						status = .Succeeded
 					}
 				}
@@ -429,7 +435,7 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 		work.net_driver, work.net_device_ring, net_status = driver_start(network_device_place(), DRIVER_FRAME)
 		if net_status != .Succeeded {
 			// Optional workstation guest networking unavailable on this machine: run without guest_net.
-			work.net_driver = nil
+			work.net_driver      = nil
 			work.net_device_ring = 0
 		}
 	}
@@ -481,6 +487,7 @@ start_place_take :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 			break
 		}
 	}
+
 	if work.slot == nil {
 		// The table of the processes frees a place when a process stops.
 		return start_refuse(work, .Callee_Busy, .Full, .Processes, 0, 0, i64(len(started)))
@@ -492,7 +499,7 @@ start_place_take :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 	// place.
 	slot.reserved = true
 	copy(slot.name[:len(slot.name) - 1], work.name)
-	slot.principal = work.principal
+	slot.principal       = work.principal
 	slot.start_grant_set = work.start_grant_set
 	slot.development_console = work.development_console != 0
 	return .Succeeded
@@ -523,8 +530,9 @@ start_abandon :: proc "contextless" (work: ^Start_Work) {
 // start_handles_close closes the handles of this service that the start
 // made for the process and does not keep.
 start_handles_close :: proc "contextless" (work: ^Start_Work) {
-	device_ring := work.borrowed_sound_driver ? system.Handle(0) : work.device_ring
-	handles := system.Handle.[device_ring, work.net_device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.source_origin, work.clock_ports, work.display_ring, work.shared[0], work.shared[1]]
+	device_ring := work.borrowed_sound_driver ?system.Handle(0): work.device_ring
+	handles     := system.Handle.[device_ring, work.net_device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.source_origin, work.clock_ports, work.display_ring, work.shared[0], work.shared[1]]
+
 	for handle in handles {
 		if handle != 0 {
 			system.close(handle)
@@ -658,6 +666,7 @@ image_has_module :: proc "contextless" (name: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -712,7 +721,7 @@ start_store_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 	wants_trees := .Read_Only_Trees in grants
 	wants_store := .Store in grants && (.Data_Disk in machine_parts || work.store_override != "")
 	if .Settings in grants {
-		mode := wants_store ? settings.Storage_Mode.Private_Store : settings.Storage_Mode.Session
+		mode := wants_store ?settings.Storage_Mode.Private_Store: settings.Storage_Mode.Session
 		system.value_put(&work.values, settings.VALUE_STORAGE, u64(mode))
 	}
 	fonts_only := !wants_trees && !wants_store && start_wants_fonts_storage(work)
@@ -722,7 +731,7 @@ start_store_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 	storage_service: ^Started
 	outcome: call_outcome.Call_Outcome
 	open_refusal: [7]u64
-	_, storage_service, work.store_ring, work.store_region, outcome = connection_open(work.slot, role_holder_name(.Storage), fonts_only ? &open_refusal : work.refusal, u32(root_ring.Root_Command.Start), fonts_only = fonts_only, store_start = work)
+	_, storage_service, work.store_ring, work.store_region, outcome = connection_open(work.slot, role_holder_name(.Storage), fonts_only ? & open_refusal: work.refusal, u32(root_ring.Root_Command.Start), fonts_only = fonts_only, store_start = work)
 	if outcome != .Succeeded {
 		if fonts_only {
 			return .Succeeded
@@ -731,7 +740,7 @@ start_store_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 	}
 	start_grant_put(work, .Storage_Ring, {work.store_ring, {.Read, .Write}})
 	start_grant_put(work, .Storage_Region, {work.store_region, {.Read, .Write}})
-	service_rights := system.Rights{.Read}
+	service_rights := system.Rights {.Read}
 	if work.start_grant_set.store_gives {
 		service_rights += {.Give}
 	}
@@ -739,6 +748,7 @@ start_store_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 	if fonts_only {
 		system.value_put(&work.values, system.GRANT_VALUE_STORAGE_FONTS_ONLY, 1)
 	}
+
 	for &item in system.image_entries(image) {
 		if is_role_holder(system.name_of(item.name[:]), .Storage) && item.offset % system.PAGE_SIZE == 0 && item.offset <= u64(len(image)) && item.size <= u64(len(image)) - item.offset {
 			mapping := image_entry_mapping(&item, storage.FILE_ADDRESS) or {
@@ -748,6 +758,7 @@ start_store_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 			start_mapping_add(work, "the file of the storage service", mapping)
 		}
 	}
+
 	return .Succeeded
 }
 
@@ -782,6 +793,7 @@ start_view_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_O
 				break
 			}
 		}
+
 		if work.view == nil {
 			return start_refuse(work, .Callee_Busy, .Full, .Processes, 0, 0, i64(len(started)))
 		}
@@ -817,20 +829,20 @@ start_view_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_O
 	} else {
 		work.shared[0] = display_mem
 	}
-	if work.slot.client, status = system.give(display_holder, display_mem, {.Read, .Write}); status != .Succeeded {
+	if work.slot.client, status = system.give(display_holder, display_mem, { .Read, .Write }); status != .Succeeded {
 		return start_kernel_refused(work, status)
 	}
 	// The capture face and the input face ride this ring: the compositor
 	// takes them only from the client whose record says so.
-	capture: u64 = .Screen_Capture in work.start_grant_set.grants ? display.CLIENT_CAPTURE : 0
+	capture: u64 = .Screen_Capture in work.start_grant_set.grants ?display.CLIENT_CAPTURE: 0
 	// Every process holding the Principals grant (`unlock`, in every mode)
 	// accepts local input only and is excluded from every screen capture.
-	client_flags: u64 = .Principals in work.start_grant_set.grants ? (display.CLIENT_LOCAL_INPUT_ONLY | display.CLIENT_EXCLUDE_FROM_CAPTURE) : 0
+	client_flags: u64 = .Principals in work.start_grant_set.grants ? (display.CLIENT_LOCAL_INPUT_ONLY | display.CLIENT_EXCLUDE_FROM_CAPTURE): 0
 	// Values 1 to 3: the name of the module, the one name of the window
 	// that the process does not choose; value 4 is 0 for a process of the
 	// boot image.
 	name := disk_process.name_pack(work.name)
-	system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Add), tag = client_generation_next(work.slot), values = {0 = u64(work.slot.client), 1 = name[0], 2 = name[1], 3 = name[2], display.CLIENT_ADD_CAPTURE = capture, display.CLIENT_ADD_LOCAL_INPUT_ONLY = client_flags}})
+	system.send(&control.commands, ring.Record {kind = u32(display.Control.Client_Add), tag = client_generation_next(work.slot), values = {0 = u64(work.slot.client), 1 = name[0], 2 = name[1], 3 = name[2], display.CLIENT_ADD_CAPTURE = capture, display.CLIENT_ADD_LOCAL_INPUT_ONLY = client_flags}})
 	if terminal_wanted {
 		system.grant_put(&work.grants, system.GRANT_DISPLAY, {display_mem, {.Read, .Write}})
 	} else {
@@ -843,12 +855,12 @@ start_view_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_O
 // of root commands, the control ring of the network service, and the
 // endpoint of a process with the grant Network.
 start_rings_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Outcome {
-	slot := work.slot
+	slot   := work.slot
 	grants := work.start_grant_set.grants
 	status: call_outcome.Call_Outcome
 	if root_ring.root_ring_given(grants) {
 		accepts_handles := root_ring.sender_allowed(.Wire, grants) || root_ring.sender_allowed(.Start_Edit, grants) ||
-		                   (is_role_holder(work.name, .Lexicons) && .Serve in grants && .Connect in grants)
+		(is_role_holder(work.name, .Lexicons) && .Serve in grants && .Connect in grants)
 		if slot.requests_memory, slot.requests, status = system.ring_create(receive_handles = accepts_handles); status != .Succeeded {
 			return start_kernel_refused(work, status)
 		}
@@ -999,11 +1011,11 @@ start_pages_give :: proc "contextless" (work: ^Start_Work) {
 		// The writer of the settings and the date service read the settings
 		// of the machine; each other process draws with its presentation
 		// record (src/md/features/module_settings.md).
-		page := .Settings in grants || .Clock in grants ? Text_Settings_Page.Machine : Text_Settings_Page.Presentation
+		page := .Settings in grants || .Clock in grants ?Text_Settings_Page.Machine: Text_Settings_Page.Presentation
 		// A replay process holds no writable mapping shared with another
 		// process: Replay_Start maps a private stand-in page at
 		// PRESENTATION_PAGE_ADDRESS from the recorded history head.
-		presentation_slot := work.hold == .For_Replay ? nil : work.slot
+		presentation_slot := work.hold == .For_Replay ? nil: work.slot
 		text_settings_give(work.mappings[:], &work.mapping_count, &work.values, page, presentation_slot)
 	}
 	// The plan values of the owner of the module: its defaults and its
@@ -1090,19 +1102,19 @@ start_process_load :: proc "contextless" (work: ^Start_Work) -> call_outcome.Cal
 	}
 	// A replay holds no ring shared with the root or wiring services; its
 	// recorded ready and wiring ring handles are answered from the history.
-	isolated := work.hold == .For_Replay || work.development_console != 0
-	wiring_arg := isolated ? nil : &work.wiring
-	ready_ring := isolated ? nil : &work.slot.ready
+	isolated   := work.hold == .For_Replay || work.development_console != 0
+	wiring_arg := isolated ? nil: &work.wiring
+	ready_ring := isolated ? nil: &work.slot.ready
 	work.slot.process, status = system.process_start(work.file, name, work.grants.grants, seeded_values, process_budget, work.mappings[:work.mapping_count], &prepared, load_source(), &load_error, from_budget = start_budget.from_budget, wiring = wiring_arg, held_entry = held_entry, ready = ready_ring, start_modules = start_modules)
 	if status == .Succeeded {
 		start_budget_note(work.slot, start_budget)
 		// A process with a window of its own: the compositor ties the time
 		// to the ring of the window that Client_Add gave.
 		if .Terminal not_in work.start_grant_set.grants && work.slot.client != 0 {
-			if !system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Started), values = {0 = u64(work.slot.client), 1 = started_at}}) {
+			if !system.send(&control.commands, ring.Record { kind = u32(display.Control.Client_Started), values = { 0 = u64(work.slot.client), 1 = started_at } }) {
 				// A measure, not a part of the start: the window runs, and
 				// has no line of its start.
-				system.log_fact(.Warning, Window_Start_Not_Measured{window_process = module_name_field(name)})
+				system.log_fact(.Warning, Window_Start_Not_Measured {window_process = module_name_field(name)})
 			}
 		}
 		return .Succeeded
@@ -1110,13 +1122,13 @@ start_process_load :: proc "contextless" (work: ^Start_Work) -> call_outcome.Cal
 	// A budget of no page: the start failed before process_start.
 	if status == .Budget_Or_Capacity_Exhausted && process_budget.pages != 0 {
 		paying := start_budget.from_budget
-		holder := paying == 0 ? "this service" : (paying == apps_budget ? "apps" : "the session")
+		holder := paying == 0 ?"this service": (paying == apps_budget ?"apps": "the session")
 		budget_refusal_log(name, process_budget, paying, holder)
 	} else if load_error.stage != u32(module.Load_Stage.None) {
-		system.log_fact(.Warning, Start_Refused_By_Loader{refused_process = module_name_field(name)})
+		system.log_fact(.Warning, Start_Refused_By_Loader {refused_process = module_name_field(name)})
 		load_error_log(.Warning, &load_error)
 	} else {
-		system.log_fact(.Warning, Start_Failed{status = status, refused_process = module_name_field(name)})
+		system.log_fact(.Warning, Start_Failed {status = status, refused_process = module_name_field(name)})
 	}
 	// Capacity exhaustion or busy tables: of the child or of this service,
 	// which prepares the module; the line of the tables of this service tells
@@ -1129,7 +1141,7 @@ start_process_load :: proc "contextless" (work: ^Start_Work) -> call_outcome.Cal
 
 // start_finish records what the process received, and starts its terminal.
 start_finish :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Outcome {
-	slot := work.slot
+	slot   := work.slot
 	grants := work.start_grant_set.grants
 	if work.borrowed_sound_driver {
 		sound_stream_client = slot
@@ -1139,7 +1151,7 @@ start_finish :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Outc
 	if slot.driver == nil && work.net_driver != nil {
 		slot.driver = work.net_driver
 	}
-	slot.hash = work.entry.hash
+	slot.hash     = work.entry.hash
 	slot.granted += {.Log}
 	if work.machine_rights != {} {
 		slot.granted += {.Machine}
@@ -1175,30 +1187,34 @@ start_finish :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Outc
 // the machine (src/md/features/objects_by_hash.md).
 storage_start :: proc "contextless" (refusal: ^[7]u64 = nil) -> call_outcome.Call_Outcome {
 	name := role_holder_name(.Storage)
+
 	for &item in started {
 		if item.process != 0 && item.service.head != nil && is_role_holder(system.name_of(item.name[:]), .Storage) {
 			script_fonts_publish_to_storage()
 			return .Succeeded
 		}
 	}
+
 	own_refusal: [7]u64
 	work := Start_Work {
 		name      = name,
 		principal = principals.MACHINE,
-		refusal   = refusal != nil ? refusal : &own_refusal,
+		refusal   = refusal != nil ?refusal: &own_refusal,
 	}
 	defer start_handles_close(&work)
 	handles_room_make(start_handles_needed())
+
 	for &item in system.image_entries(image) {
 		if system.name_of(item.name[:]) == name && item.offset <= u64(len(image)) && item.size <= u64(len(image)) - item.offset {
 			if !image_entry_give(&item) {
 				return start_refuse(&work, .Data_Damaged, .Damaged, .Modules, 1)
 			}
-			work.file = image[item.offset:][:item.size]
+			work.file  = image[item.offset:][:item.size]
 			work.entry = &item
 			break
 		}
 	}
+
 	if len(work.file) == 0 {
 		return start_refuse(&work, .Nothing_Has_That_Name, .Absent, .Modules, 1)
 	}

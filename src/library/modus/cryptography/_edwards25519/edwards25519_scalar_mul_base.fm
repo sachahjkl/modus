@@ -17,9 +17,10 @@ ge_scalarmult_basepoint :: proc "contextless" (ge: ^Group_Element, sc: ^Scalar) 
 		tmp_addend: Basepoint_Addend_Group_Element = ---
 
 		ge_identity(ge)
+
 		for i in 0..<32 {
-			limb := i / 8
-			shift := uint(i & 7) * 8
+			limb      := i / 8
+			shift     := uint(i & 7) * 8
 			limb_byte := tmp_sc[limb] >> shift
 
 			hi, lo := (limb_byte >> 4) & 0x0f, limb_byte & 0x0f
@@ -34,14 +35,14 @@ ge_scalarmult_basepoint :: proc "contextless" (ge: ^Group_Element, sc: ^Scalar) 
 }
 
 #if crypto.COMPACT_IMPLS == false {
-	@(private="file",rodata)
-	TWO_TIMES_Z2 := field.Loose_Field_Element{2, 0, 0, 0, 0}
+	@(private = "file", rodata)
+	TWO_TIMES_Z2 := field.Loose_Field_Element {2, 0, 0, 0, 0}
 
 	@(private)
 	Basepoint_Addend_Group_Element :: struct {
-		y2_minus_x2:  field.Loose_Field_Element, // t1
-		y2_plus_x2:   field.Loose_Field_Element, // t3
-		k_times_t2:   field.Tight_Field_Element, // t4
+		y2_minus_x2: field.Loose_Field_Element, // t1
+		y2_plus_x2:  field.Loose_Field_Element, // t3
+		k_times_t2:  field.Tight_Field_Element, // t4
 	}
 
 	@(private)
@@ -91,7 +92,7 @@ ge_scalarmult_basepoint :: proc "contextless" (ge: ^Group_Element, sc: ^Scalar) 
 
 		A, B, C, D := &scratch.A, &scratch.B, &scratch.C, &scratch.D
 		E, F, G, H := &scratch.E, &scratch.F, &scratch.G, &scratch.H
-		t0, t2 := &scratch.t0, &scratch.t2
+		t0, t2     := &scratch.t0, &scratch.t2
 
 		field.fe_sub(t0, &a.y, &a.x)
 		t1 := &b.y2_minus_x2
@@ -125,7 +126,7 @@ ge_scalarmult_basepoint :: proc "contextless" (ge: ^Group_Element, sc: ^Scalar) 
 		if unsafe_is_vartime {
 			// Skip adding the point at infinity.
 			if idx != 0 {
-				ge_add_bp_addend(ge, ge, &tbl[idx-1], tmp_add)
+				ge_add_bp_addend(ge, ge, &tbl[idx - 1], tmp_add)
 			}
 			return
 		}
@@ -138,10 +139,12 @@ ge_scalarmult_basepoint :: proc "contextless" (ge: ^Group_Element, sc: ^Scalar) 
 			{1, 0, 0, 0, 0}, // y + x
 			{0, 0, 0, 0, 0}, // t * 2d
 		}
+
 		for i := u64(1); i < 16; i = i + 1 {
 			ctrl := subtle.eq(i, idx)
 			ge_bp_addend_conditional_assign(tmp_addend, &tbl[i - 1], int(ctrl))
 		}
+
 		ge_add_bp_addend(ge, ge, tmp_addend, tmp_add)
 	}
 }

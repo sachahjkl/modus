@@ -61,6 +61,7 @@ settings_layout_refuses_each_size_out_of_range :: proc(t: ^testing.T) {
 		{min(int), min(int)},
 		{max(int), max(int)},
 	]
+
 	for size in bad_sizes {
 		boxes, ok := settings_layout(&table, &texts, size[0], size[1], 0, tokens)
 		testing.expect(t, !ok, "out-of-range size was taken")
@@ -80,22 +81,27 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 	table: interface.Draw_Table
 	testing.expect_value(t, int(tokens.margin), MARGIN)
 	full := settings.choice_default()
+
 	for language in common_languages[:settings.LANGUAGE_LIST_CAPACITY - 1] {
 		texts: Frame_Texts
 		frame_texts_of(&texts, full)
+
 		for added, index in texts.added {
 			if common_languages[index].tag == language.tag && texts.can_add[index] {
 				full.languages = added
 			}
 		}
 	}
+
 	testing.expect_value(t, int(full.languages.count), len(common_languages))
 	choices := settings.Choice.[settings.choice_default(), full]
 	heights := int.[LEAST_HEIGHT, HEIGHT, LARGEST_HEIGHT]
+
 	for category in Navigation_Category {
 		for choice in choices {
 			texts: Frame_Texts
 			frame_texts_of(&texts, choice)
+
 			for width := LEAST_WIDTH; width <= LARGEST_WIDTH; width += 64 {
 				for height in heights {
 					boxes := settings_layout(&table, &texts, width, height, 0, tokens, nil, category) or {
@@ -105,10 +111,10 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 					tree := &layout_tree
 					testing.expect(t, boxes.has_sidebar == (width >= SIDEBAR_MIN_WIDTH))
 					testing.expect(t, boxes.store_note == layout.NO_BOX, "store note shown without refusal")
-					view := area_of(tree, boxes.view)
-					sidebar := area_of(tree, boxes.sidebar)
-					expected_sw := boxes.has_sidebar ? SIDEBAR_WIDTH : SIDEBAR_COMPACT_WIDTH
-					testing.expect(t, sidebar == interface.Area{0, 0, expected_sw, height}, "sidebar area mismatch")
+					view        := area_of(tree, boxes.view)
+					sidebar     := area_of(tree, boxes.sidebar)
+					expected_sw := boxes.has_sidebar ?SIDEBAR_WIDTH: SIDEBAR_COMPACT_WIDTH
+					testing.expect(t, sidebar == interface.Area {0, 0, expected_sw, height}, "sidebar area mismatch")
 					testing.expect(t, view.y == 0 && view.height == height, "view does not fill window height")
 					if boxes.content_height > view.height {
 						testing.expect(t, boxes.scroll_bar != layout.NO_BOX, "overflowing content has no scroll bar")
@@ -118,8 +124,9 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 					content := card_content(card)
 					controls: [64]interface.Area
 					control_count := 0
+
 					for setting in settings_of_category(category) {
-						sb := (category == .Accessibility && setting == .Pointer_Size) ? boxes.a11y_pointer_size : boxes.setting_boxes[setting]
+						sb := (category == .Accessibility && setting == .Pointer_Size) ?boxes.a11y_pointer_size: boxes.setting_boxes[setting]
 						if setting == .Scale {
 							testing.expect(t, sb.control == layout.NO_BOX)
 							continue
@@ -129,6 +136,7 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 						controls[control_count] = area
 						control_count += 1
 					}
+
 					if category == .Display {
 						track := area_of(tree, boxes.scale_track)
 						testing.expect(t, scale_stop_width(track.width) >= 8, "scale stops are thinner than 8 pixels")
@@ -159,7 +167,8 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 					if category == .Region_And_Language {
 						lang_card := area_of(tree, boxes.languages_card)
 						testing.expect(t, areas_apart(card, lang_card), "region cards overlap")
-						for index in 0 ..< len(common_languages) {
+
+						for index in 0..<len(common_languages) {
 							if texts.can_add[index] {
 								area := area_of(tree, boxes.add_buttons[index])
 								testing.expect(t, area_inside(area, card_content(lang_card)), "language button is out of its card")
@@ -168,11 +177,13 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 							}
 						}
 					}
-					for first in 0 ..< control_count {
-						for second in first + 1 ..< control_count {
+
+					for first in 0..<control_count {
+						for second in first + 1..<control_count {
 							testing.expect(t, areas_apart(controls[first], controls[second]), "two controls overlap")
 						}
 					}
+
 					if t.failed > 0 {
 						return
 					}
@@ -196,6 +207,7 @@ settings_layout_scrolls_inside_the_content :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	view := area_of(&layout_tree, boxes.view)
 	testing.expect(t, boxes.scroll_bar != layout.NO_BOX && boxes.content_height > view.height)
+
 	for scroll in (int.[-1, min(int), boxes.content_height, boxes.content_height + 1, layout.LENGTH_LIMIT + 1, max(int)]) {
 		scrolled, scrolled_ok := settings_layout(&table, &texts, LEAST_WIDTH, LEAST_HEIGHT, scroll, tokens)
 		testing.expect(t, scrolled_ok)
@@ -209,26 +221,32 @@ settings_layout_scrolls_inside_the_content :: proc(t: ^testing.T) {
 settings_labels_are_whole_and_distinct :: proc(t: ^testing.T) {
 	labels: [128]string
 	count := 0
+
 	for setting in settings.Setting {
-		for place in 0 ..< int(settings.descriptions[setting].value_count) {
+		for place in 0..<int(settings.descriptions[setting].value_count) {
 			label := setting_texts[setting].value_labels[place]
 			testing.expect(t, label != "", "setting value has no label")
 			labels[count] = label
-			count += 1
+			count        += 1
 		}
+
 		testing.expect(t, setting_texts[setting].title != "" && setting_texts[setting].explanation != "", "setting has no title or explanation")
 	}
+
 	testing.expect_value(t, int(settings.descriptions[.Scale].value_count), len(scale_factor.Scale))
+
 	for language in common_languages {
 		labels[count] = language.name
-		count += 1
+		count        += 1
 	}
+
 	for label in (string.[LANGUAGE_UP, LANGUAGE_REMOVE]) {
 		labels[count] = label
-		count += 1
+		count        += 1
 	}
-	for first in 0 ..< count {
-		for second in first + 1 ..< count {
+
+	for first in 0..<count {
+		for second in first + 1..<count {
 			testing.expect(t, labels[first] != labels[second], "two elements share a label")
 		}
 	}
@@ -243,9 +261,11 @@ settings_zone_list :: proc(t: ^testing.T) {
 		testing.expect(t, settings.zone_offset_minutes_valid(place.minutes) == place.minutes, "invalid zone offset")
 		testing.expect(t, index == 0 || zone_places[index - 1].minutes < place.minutes, "zone out of order")
 	}
+
 	testing.expect_value(t, zone_places[0].minutes, settings.ZONE_OFFSET_MINUTES_LEAST)
 	testing.expect_value(t, zone_places[len(zone_places) - 1].minutes, settings.ZONE_OFFSET_MINUTES_MOST)
 	choice := settings.choice_default()
+
 	for zone in (i32.[settings.ZONE_OFFSET_MINUTES_LEAST, 0, 330, settings.ZONE_OFFSET_MINUTES_MOST]) {
 		choice.zone_offset_minutes = zone
 		texts: Frame_Texts
@@ -254,6 +274,7 @@ settings_zone_list :: proc(t: ^testing.T) {
 		testing.expect_value(t, texts.zone_line_count, len(zone_places))
 		testing.expect_value(t, zone_places[texts.zone_chosen].minutes, zone)
 	}
+
 	// +08:15 is a zone that the contract takes and the earth does not use.
 	choice.zone_offset_minutes = 495
 	texts: Frame_Texts
@@ -271,9 +292,10 @@ settings_zone_list :: proc(t: ^testing.T) {
 settings_stop_labels_are_the_percents :: proc(t: ^testing.T) {
 	for member, place in scale_factor.Scale {
 		// Tenths of a percent: 8 eighths are 1000.
-		percent := (int(member) * 1000 / scale_factor.EIGHTHS_OF_ONE + 5) / 10
+		percent      := (int(member) * 1000 / scale_factor.EIGHTHS_OF_ONE + 5) / 10
 		digits: [3]u8 = {u8('0' + percent / 100), u8('0' + percent / 10 % 10), u8('0' + percent % 10)}
 		testing.expect(t, SCALE_STOP_LABELS[place] == string(digits[:]), "scale stop label mismatch")
+
 		for other in SCALE_STOP_LABELS[place + 1:] {
 			testing.expect(t, other != SCALE_STOP_LABELS[place])
 		}
@@ -282,29 +304,29 @@ settings_stop_labels_are_the_percents :: proc(t: ^testing.T) {
 
 @(private = "file")
 settings_change_goes_to_the_page_only_when_kept :: proc(t: ^testing.T) {
-	testing.expect_value(t, change_decision(false, .Refused), Change_Decision{write_page = false, kept = false})
-	testing.expect_value(t, change_decision(false, .Kept_In_Store), Change_Decision{write_page = true, kept = true})
-	testing.expect_value(t, change_decision(false, .Kept_In_Session), Change_Decision{write_page = true, kept = true})
-	testing.expect_value(t, change_decision(true, .Refused), Change_Decision{write_page = false, kept = true})
-	testing.expect_value(t, change_decision(true, .Kept_In_Store), Change_Decision{write_page = false, kept = true})
-	testing.expect_value(t, change_decision(true, .Kept_In_Session), Change_Decision{write_page = false, kept = true})
+	testing.expect_value(t, change_decision(false, .Refused), Change_Decision {write_page = false, kept = false})
+	testing.expect_value(t, change_decision(false, .Kept_In_Store), Change_Decision {write_page = true, kept = true})
+	testing.expect_value(t, change_decision(false, .Kept_In_Session), Change_Decision {write_page = true, kept = true})
+	testing.expect_value(t, change_decision(true, .Refused), Change_Decision {write_page = false, kept = true})
+	testing.expect_value(t, change_decision(true, .Kept_In_Store), Change_Decision {write_page = false, kept = true})
+	testing.expect_value(t, change_decision(true, .Kept_In_Session), Change_Decision {write_page = false, kept = true})
 }
 
 @(private = "file")
 settings_keep_without_store_updates_session_state :: proc(t: ^testing.T) {
 	has_store = false
-	page = nil
+	page      = nil
 	kept_plan = {}
-	kept_record_length = 0
+	kept_record_length   = 0
 	kept_record_readable = false
 	kept_languages_found = false
 	testing.expect_value(t, kept_load(), Kept_Load.No_Store)
 	next := kept_choice
 	next.appearance = .Light
-	next.scale = .Twelve_Eighths
+	next.scale      = .Twelve_Eighths
 	given: settings.Given
 	given.values[.Appearance] = true
-	given.values[.Scale] = true
+	given.values[.Scale]      = true
 	testing.expect_value(t, keep(next, 60, given), Keep_Result.Kept_In_Session)
 	testing.expect_value(t, kept_choice.appearance, settings.Appearance.Light)
 	testing.expect_value(t, kept_choice.scale, scale_factor.Scale.Twelve_Eighths)
@@ -322,12 +344,15 @@ settings_declined_notice :: proc(t: ^testing.T) {
 	one := declined_notice_write(buffer[:], 1)
 	testing.expect(t, len(one) > 2 && one[:2] == "1 " && one[len(one) - 9:] == "it again.", "notice of one window mismatch")
 	ENDING :: "shows it again."
+
 	for count in (int.[2, 64, max(int)]) {
 		notice := declined_notice_write(buffer[:], count)
 		testing.expect(t, len(notice) >= len(ENDING) && notice[len(notice) - len(ENDING):] == ENDING, "notice of multiple windows is cut")
 	}
+
 	tokens, _ := layout.tokens_for(.Dark, .Standard)
 	table: interface.Draw_Table
+
 	for width in (int.[LEAST_WIDTH, LARGEST_WIDTH]) {
 		texts: Frame_Texts
 		frame_texts_of(&texts, settings.choice_default(), 3)
@@ -335,8 +360,8 @@ settings_declined_notice :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect(t, boxes.scale_declined != layout.NO_BOX)
 		notice := area_of(&layout_tree, boxes.scale_declined)
-		card := area_of(&layout_tree, boxes.cards[.Display])
-		track := area_of(&layout_tree, boxes.scale_track)
+		card   := area_of(&layout_tree, boxes.cards[.Display])
+		track  := area_of(&layout_tree, boxes.scale_track)
 		testing.expect(t, notice.y >= track.y + track.height && notice.x >= card.x && notice.x + notice.width <= card.x + card.width && notice.y + notice.height <= card.y + card.height, "declined notice not under track in card")
 		testing.expect(t, notice.height > 0)
 		quiet: Frame_Texts
@@ -352,57 +377,57 @@ settings_declined_notice :: proc(t: ^testing.T) {
 // (`choices_export`), a bounded Text parameter, plus `settings_state`.
 @(private = "file")
 synthetic_settings_module :: proc(t: ^testing.T) -> []u8 {
-	code := [1]u8{0xC3}
-	segments := [1]module_file_writer.Segment_Part{{memory_offset = 0, memory_size = module.PAGE_SIZE, flags = {.Read, .Execute}, data = code[:]}}
-	choice_fields := [2]module_file_writer.Field_Description{
+	code     := [1]u8 {0xC3}
+	segments := [1]module_file_writer.Segment_Part {{memory_offset = 0, memory_size = module.PAGE_SIZE, flags = {.Read, .Execute}, data = code[:]}}
+	choice_fields := [2]module_file_writer.Field_Description {
 		{name = "id", offset = 0, type = .Integer, detail = 8},
 		{name = "name", offset = 8, type = .Text, detail = 16},
 	}
-	state_fields := [2]module_file_writer.Field_Description{
+	state_fields := [2]module_file_writer.Field_Description {
 		{name = "layer", offset = 0, type = .Integer, detail = 8},
 		{name = "value", offset = 8, type = .Integer, detail = 8},
 	}
-	records := [2]module_file_writer.Record_Description{
+	records := [2]module_file_writer.Record_Description {
 		{name = "Choice", size = 24, fields = choice_fields[:]},
 		{name = "Setting_State", size = 16, fields = state_fields[:]},
 	}
-	enum_members := [2]module_file_writer.Member_Description{
+	enum_members := [2]module_file_writer.Member_Description {
 		{name = "off", value = 0},
 		{name = "on", value = 1},
 	}
-	enums := [1]module_file_writer.Enum_Description{
+	enums := [1]module_file_writer.Enum_Description {
 		{name = "Toggle", size = 8, members = enum_members[:]},
 	}
-	set_types := [5]module_file_writer.Type{.Integer, .Enum, .Integer, .Integer, .Text}
-	set_names := [5]string{"screen", "mode", "delay_ms", "profile", "home"}
+	set_types := [5]module_file_writer.Type {.Integer, .Enum, .Integer, .Integer, .Text}
+	set_names := [5]string {"screen", "mode", "delay_ms", "profile", "home"}
 	enum_detail, enum_ok := module.enum_detail_make(1, 0)
 	testing.expect(t, enum_ok)
-	set_details := [5]u32{0, enum_detail, 0, 0, 0}
-	set_needs := [5]module_file_writer.Parameter_Need{.Required, .Optional, .Optional, .Optional, .Optional}
-	exports := [4]module_file_writer.Export_Part{
+	set_details := [5]u32 {0, enum_detail, 0, 0, 0}
+	set_needs   := [5]module_file_writer.Parameter_Need {.Required, .Optional, .Optional, .Optional, .Optional}
+	exports := [4]module_file_writer.Export_Part {
 		{
-			name              = "set",
-			parameters        = set_types[:],
+			name       = "set",
+			parameters = set_types[:],
 			parameter_names   = set_names[:],
 			parameter_details = set_details[:],
 			parameter_needs   = set_needs[:],
-			result            = .Integer,
+			result = .Integer,
 		},
 		{name = "screens", result = .Table, result_detail = 1},
 		{name = "profiles", result = .Table, result_detail = 1},
 		{name = "settings_state", result = .Table, result_detail = 2},
 	}
-	param_settings := [4]module_file_writer.Parameter_Setting{
+	param_settings := [4]module_file_writer.Parameter_Setting {
 		{export_index = 1, parameter = 0, instances_export = 2},
 		{export_index = 1, parameter = 2, has_range = module.PARAMETER_RANGE_GIVEN, least = 250, most = 5000},
 		{export_index = 1, parameter = 3, choices_export = 3},
 		{export_index = 1, parameter = 4, has_range = module.PARAMETER_RANGE_GIVEN, least = 1, most = 1024},
 	}
-	parts := module_file_writer.Module_Parts{
-		segments           = segments[:],
-		exports            = exports[:],
-		records            = records[:],
-		enums              = enums[:],
+	parts := module_file_writer.Module_Parts {
+		segments = segments[:],
+		exports  = exports[:],
+		records  = records[:],
+		enums    = enums[:],
 		parameter_settings = param_settings[:],
 	}
 	needed, size_refusal := module_file_writer.file_size_needed(parts)
@@ -426,7 +451,7 @@ discovered_module_settings_and_layout :: proc(t: ^testing.T) {
 	discovered_module: Discovered_Module
 	// Refusal cases: empty, invalid binary, non-optional set export.
 	testing.expect(t, !module_settings_discover_file("", nil, &discovered_module))
-	bad := [16]u8{0 = 1, 1 = 2, 2 = 3, 3 = 4}
+	bad := [16]u8 {0 = 1, 1 = 2, 2 = 3, 3 = 4}
 	testing.expect(t, !module_settings_discover_file("broken", bad[:], &discovered_module))
 	testing.expect_value(t, discovered_module.parameter_count, 0)
 
@@ -456,14 +481,14 @@ discovered_module_settings_and_layout :: proc(t: ^testing.T) {
 		id:   i64,
 		name: [16]u8,
 	}
-	instance_rows := [2]Choice_Row{{id = 10}, {id = 20}}
+	instance_rows := [2]Choice_Row {{id = 10}, {id = 20}}
 	copy(instance_rows[0].name[:], "Screen A")
 	copy(instance_rows[1].name[:], "Screen B")
 	instance_count := discovered_table_choices_decode(file, discovered_module.parameters[0].instances_export, ([^]u8)(&instance_rows[0])[:size_of(instance_rows)], 2, &discovered_module.parameters[0])
 	testing.expect_value(t, instance_count, 2)
 	testing.expect_value(t, discovered_value_label(&discovered_module.parameters[0], 1), "Screen B")
 
-	choice_rows := [2]Choice_Row{{id = 101}, {id = 202}}
+	choice_rows := [2]Choice_Row {{id = 101}, {id = 202}}
 	copy(choice_rows[0].name[:], "Warm")
 	copy(choice_rows[1].name[:], "Cool")
 	choice_count := discovered_table_choices_decode(file, discovered_module.parameters[3].choices_export, ([^]u8)(&choice_rows[0])[:size_of(choice_rows)], 2, &discovered_module.parameters[3])
@@ -475,9 +500,9 @@ discovered_module_settings_and_layout :: proc(t: ^testing.T) {
 		layer: i64,
 		value: i64,
 	}
-	bad_state := [1]State_Row{{layer = 99, value = 1}}
+	bad_state := [1]State_Row {{layer = 99, value = 1}}
 	testing.expect(t, !discovered_state_apply(&discovered_module, ([^]u8)(&bad_state[0])[:size_of(bad_state)], 1))
-	good_state := [3]State_Row{
+	good_state := [3]State_Row {
 		{layer = i64(chosen_values.Layer.Chosen), value = 1},
 		{layer = i64(chosen_values.Layer.Locked), value = 5000},
 		{layer = i64(chosen_values.Layer.Plan_Default), value = 202},
@@ -501,22 +526,25 @@ discovered_module_settings_and_layout :: proc(t: ^testing.T) {
 
 	// Layout with discovered cards has zero overlap and every button inside its card.
 	set: Discovered_Set
-	set.modules[0] = discovered_module
+	set.modules[0]   = discovered_module
 	set.module_count = 1
 	table: interface.Draw_Table
 	texts: Frame_Texts
 	frame_texts_of(&texts, settings.choice_default())
+
 	for appearance in (graphics.Appearance.[.Dark, .Light]) {
 		tokens, _ := layout.tokens_for(appearance, .Standard)
+
 		for width in (int.[LEAST_WIDTH, WIDTH, TWO_COLUMNS_WIDTH, LARGEST_WIDTH]) {
 			boxes, ok := settings_layout(&table, &texts, width, HEIGHT, 0, tokens, &set, .System)
 			testing.expect(t, ok, "settings_layout failed with discovered module")
-			tree := &layout_tree
-			card := area_of(tree, boxes.discovered_cards[0].card)
+			tree    := &layout_tree
+			card    := area_of(tree, boxes.discovered_cards[0].card)
 			content := card_content(card)
 			testing.expect(t, areas_apart(card, area_of(tree, boxes.cards[.System])), "discovered card overlaps system card")
-			for parameter_index in 0 ..< discovered_module.parameter_count {
-				for value_index in 0 ..< discovered_module.parameters[parameter_index].value_count {
+
+			for parameter_index in 0..<discovered_module.parameter_count {
+				for value_index in 0..<discovered_module.parameters[parameter_index].value_count {
 					button := area_of(tree, boxes.discovered_cards[0].parameters[parameter_index].values[value_index])
 					testing.expect(t, area_inside(button, content), "discovered button outside card")
 				}
@@ -528,8 +556,8 @@ discovered_module_settings_and_layout :: proc(t: ^testing.T) {
 @(private = "file")
 discovered_queue_sync_and_instance_clamp :: proc(t: ^testing.T) {
 	// Reset queue state cleanly.
-	discovered_request_head = 0
-	discovered_request_count = 0
+	discovered_request_head    = 0
+	discovered_request_count   = 0
 	discovered_request_dropped = 0
 	discovered_set = {}
 	discovered_interface_snapshot = {}
@@ -538,17 +566,20 @@ discovered_queue_sync_and_instance_clamp :: proc(t: ^testing.T) {
 
 	// Bounded FIFO queue preserves all DISCOVERED_REQUEST_QUEUE_CAPACITY rapid clicks
 	// in order and counts overflow without overwriting queued items.
-	for index in 0 ..< DISCOVERED_REQUEST_QUEUE_CAPACITY {
+	for index in 0..<DISCOVERED_REQUEST_QUEUE_CAPACITY {
 		testing.expect(t, discovered_queue_push(0, index, i64(index * 100)))
 	}
+
 	testing.expect(t, !discovered_queue_push(0, 99, 999))
 	testing.expect_value(t, discovered_request_dropped, u64(1))
-	for index in 0 ..< DISCOVERED_REQUEST_QUEUE_CAPACITY {
+
+	for index in 0..<DISCOVERED_REQUEST_QUEUE_CAPACITY {
 		request, ok := discovered_dequeue()
 		testing.expect(t, ok)
 		testing.expect_value(t, request.parameter_index, index)
 		testing.expect_value(t, request.value, i64(index * 100))
 	}
+
 	_, empty_ok := discovered_dequeue()
 	testing.expect(t, !empty_ok)
 
@@ -556,26 +587,26 @@ discovered_queue_sync_and_instance_clamp :: proc(t: ^testing.T) {
 	discovered_ready = false
 	discovered_set.module_count = 1
 	testing.expect_value(t, discovered_interface_sync().module_count, 0)
-	discovered_ready = true
+	discovered_ready  = true
 	discovered_dirty += 1
-	snapshot_1 := discovered_interface_sync()
+	snapshot_1       := discovered_interface_sync()
 	testing.expect_value(t, snapshot_1.module_count, 1)
 	discovered_set.module_count = 2
 	// Dirty unchanged -> interface snapshot stays at 1 without recopying.
 	snapshot_2 := discovered_interface_sync()
 	testing.expect_value(t, snapshot_2.module_count, 1)
 	discovered_dirty += 1
-	snapshot_3 := discovered_interface_sync()
+	snapshot_3       := discovered_interface_sync()
 	testing.expect_value(t, snapshot_3.module_count, 2)
 
 	// Instance index clamping when instances shrink or empty.
 	discovered_module: Discovered_Module
 	discovered_module.has_instances = true
 	discovered_module.instance_parameter_index = 0
-	discovered_module.parameter_count = 1
+	discovered_module.parameter_count    = 1
 	discovered_module.parameters[0].kind = .Instances
 	discovered_module.parameters[0].value_count = 2
-	discovered_module.selected_instance_index = 5
+	discovered_module.selected_instance_index   = 5
 	discovered_instance_index_clamp(&discovered_module)
 	testing.expect_value(t, discovered_module.selected_instance_index, 1)
 	discovered_module.parameters[0].value_count = 0
@@ -597,6 +628,7 @@ settings_names_are_complete_words_and_menu_has_title :: proc(t: ^testing.T) {
 		{"delay_ms", "Delay milliseconds"},
 		{"__extra__sep__", "Extra sep"},
 	]
+
 	for entry in cases {
 		length := discovered_title_format(buffer[:], entry[0])
 		testing.expect_value(t, string(buffer[:length]), entry[1])
@@ -642,9 +674,11 @@ settings_resize_coalescing_and_width_cache :: proc(t: ^testing.T) {
 	testing.expect(t, first.language_up_width > 0, "cached Up button width is positive")
 	testing.expect(t, first.language_remove_width > 0, "cached Remove button width is positive")
 	testing.expect(t, first.scale_stop_sample_width > 0, "cached scale sample width is positive")
-	for index in 0 ..< len(common_languages) {
+
+	for index in 0..<len(common_languages) {
 		testing.expect(t, first.common_language_widths[index] > 0, "cached language width is positive")
 	}
+
 	second := text_width_cache_get(&table)
 	testing.expect(t, second == first, "subsequent call reuses the cached width table")
 }
@@ -653,6 +687,7 @@ settings_resize_coalescing_and_width_cache :: proc(t: ^testing.T) {
 settings_nine_categories_keyboard_and_volume :: proc(t: ^testing.T) {
 	// All 9 categories have Lucide icons, labels, and subtitles.
 	testing.expect_value(t, len(Navigation_Category), 9)
+
 	for category in Navigation_Category {
 		testing.expect(t, navigation_category_icons[category] != 0, "category missing Lucide icon")
 		testing.expect(t, navigation_sidebar_labels[category] != "", "category missing sidebar label")
@@ -660,7 +695,7 @@ settings_nine_categories_keyboard_and_volume :: proc(t: ^testing.T) {
 	}
 
 	// Alt+1..9 resolves to category indices 0..8 and ignores non-Alt presses.
-	for idx in 0 ..< 9 {
+	for idx in 0..<9 {
 		testing.expect_value(t, alt_category_index(u32(0x02 + idx), 0, 4), idx)
 		testing.expect_value(t, alt_category_index(0, rune('1' + idx), 4), idx)
 		testing.expect_value(t, alt_category_index(u32(0x02 + idx), rune('1' + idx), 0), -1)
@@ -677,11 +712,13 @@ settings_nine_categories_keyboard_and_volume :: proc(t: ^testing.T) {
 	rows.count = keyboard_layouts_matching("", rows.matched[:])
 	testing.expect_value(t, rows.count, len(settings.Keyboard_Layout))
 	rows.active = .French
-	for index in 0 ..< rows.count {
+
+	for index in 0..<rows.count {
 		row := keyboard_row_at(&rows, index)
 		testing.expect(t, row.label != "" && row.subtitle != "" && row.badge != "", "keyboard row has an empty text")
 		testing.expect_value(t, row.active, rows.matched[index] == .French)
 	}
+
 	testing.expect_value(t, keyboard_row_at(&rows, 1).label, "French (AZERTY)")
 	testing.expect_value(t, keyboard_row_at(&rows, 1).subtitle, "ISO-105 · Dead keys")
 	testing.expect_value(t, keyboard_row_at(&rows, 1).badge, "FR")
@@ -706,7 +743,7 @@ settings_nine_categories_keyboard_and_volume :: proc(t: ^testing.T) {
 	// with_value preserves master_volume when changing an enum setting.
 	base := settings.choice_default()
 	base.master_volume = 42
-	changed, ok, _ := with_value(base, .Appearance, 2)
+	changed, ok, _    := with_value(base, .Appearance, 2)
 	testing.expect(t, ok)
 	testing.expect_value(t, changed.master_volume, settings.Master_Volume(42))
 
@@ -715,10 +752,10 @@ settings_nine_categories_keyboard_and_volume :: proc(t: ^testing.T) {
 		if !setting_is_toggle(setting) {
 			continue
 		}
-		on_place := setting_toggle_place(setting, true)
+		on_place  := setting_toggle_place(setting, true)
 		off_place := setting_toggle_place(setting, false)
 		testing.expect(t, on_place != off_place, "toggle on/off places collide")
-		c_on, ok_on, _ := with_value(base, setting, on_place)
+		c_on, ok_on, _   := with_value(base, setting, on_place)
 		c_off, ok_off, _ := with_value(base, setting, off_place)
 		testing.expect(t, ok_on && ok_off)
 		testing.expect(t, setting_toggle_is_on(c_on, setting), "toggle on state mismatch")
@@ -770,7 +807,7 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 
 	// 3. Network IPv4 and prefix parsers.
 	ip, ip_ok := net_parse_ipv4("192.168.1.42")
-	testing.expect(t, ip_ok && ip == [4]u8{192, 168, 1, 42})
+	testing.expect(t, ip_ok && ip == [4]u8 {192, 168, 1, 42})
 	_, ip_bad1 := net_parse_ipv4("256.0.0.1")
 	testing.expect(t, !ip_bad1)
 	_, ip_bad2 := net_parse_ipv4("10.0.1")
@@ -790,11 +827,12 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 	texts: Frame_Texts
 	frame_texts_of(&texts, settings.choice_default())
 	resolutions := ([2]int).[{640, 480}, {900, 640}, {1280, 800}]
+
 	for res in resolutions {
 		// Display: Font Picker fits inside Display card.
 		d_boxes, d_ok := settings_layout(&table, &texts, res[0], res[1], 0, tokens, nil, .Display)
 		testing.expect(t, d_ok)
-		d_card := card_content(area_of(&layout_tree, d_boxes.cards[.Display]))
+		d_card  := card_content(area_of(&layout_tree, d_boxes.cards[.Display]))
 		fp_area := area_of(&layout_tree, d_boxes.setting_boxes[.Font].control)
 		testing.expect(t, area_inside(fp_area, d_card), "font picker overflows Display card")
 
@@ -802,26 +840,27 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 		wm_boxes, wm_ok := settings_layout(&table, &texts, res[0], res[1], 0, tokens, nil, .Window_Manager)
 		testing.expect(t, wm_ok)
 		wm_card := card_content(area_of(&layout_tree, wm_boxes.cards[.Window_Manager]))
-		s_area := area_of(&layout_tree, wm_boxes.window_gap_slider)
-		i_area := area_of(&layout_tree, wm_boxes.window_gap_input)
-		u_area := area_of(&layout_tree, wm_boxes.window_gap_unit)
+		s_area  := area_of(&layout_tree, wm_boxes.window_gap_slider)
+		i_area  := area_of(&layout_tree, wm_boxes.window_gap_input)
+		u_area  := area_of(&layout_tree, wm_boxes.window_gap_unit)
 		testing.expect(t, area_inside(s_area, wm_card) && area_inside(i_area, wm_card) && area_inside(u_area, wm_card), "window gap controls overflow card")
 		testing.expect(t, areas_apart(s_area, i_area) && areas_apart(i_area, u_area), "window gap controls overlap")
 
-		for connected in ([2]bool{false, true}) {
+		for connected in ([2]bool { false, true }) {
 			live_net_view = {connected = connected}
-			empty, ok := settings_layout(&table, &texts, res[0], res[1], 0, tokens, nil, .Network)
+			empty, ok    := settings_layout(&table, &texts, res[0], res[1], 0, tokens, nil, .Network)
 			testing.expect(t, ok && empty.net_offline_note != layout.NO_BOX && empty.net_adapter_list == layout.NO_BOX)
 			testing.expect(t, empty.net_config_card == layout.NO_BOX && empty.net_traffic_card == layout.NO_BOX)
 		}
+
 		live_net_view = {connected = true, adapter_count = 2}
 		// Network: all 3 cards (Adapters, Traffic, IPv4 Config) are disjoint and fit inside view.
 		n_boxes, n_ok := settings_layout(&table, &texts, res[0], res[1], 0, tokens, nil, .Network)
 		testing.expect(t, n_ok)
 		n_view := area_of(&layout_tree, n_boxes.view)
-		c1 := area_of(&layout_tree, n_boxes.cards[.Network])
-		c2 := area_of(&layout_tree, n_boxes.net_traffic_card)
-		c3 := area_of(&layout_tree, n_boxes.net_config_card)
+		c1     := area_of(&layout_tree, n_boxes.cards[.Network])
+		c2     := area_of(&layout_tree, n_boxes.net_traffic_card)
+		c3     := area_of(&layout_tree, n_boxes.net_config_card)
 		testing.expect(t, areas_apart(c1, c2) && areas_apart(c2, c3) && areas_apart(c1, c3), "network cards overlap")
 		testing.expect(t, c1.x >= n_view.x && c1.x + c1.width <= n_view.x + n_view.width, "network adapter card overflows view")
 		testing.expect(t, c2.x >= n_view.x && c2.x + c2.width <= n_view.x + n_view.width, "network traffic card overflows view")
@@ -831,15 +870,15 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 	}
 
 	// 5. Deep-link category launch mapping and atomic consumption.
-	saved_page := page
-	saved_cat := navigation_category
+	saved_page   := page
+	saved_cat    := navigation_category
 	saved_search := search_length
 	saved_scroll := view_scroll
 	defer {
 		page = saved_page
 		navigation_category = saved_cat
-		search_length = saved_search
-		view_scroll = saved_scroll
+		search_length       = saved_search
+		view_scroll         = saved_scroll
 	}
 	test_page: settings.Page
 	settings.page_defaults_write(&test_page)
@@ -850,9 +889,9 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 	testing.expect(t, !apply_requested_category(), "default category must not trigger switch")
 
 	deep_cases := (struct {
-		req: settings.Open_Category,
-		nav: Navigation_Category,
-	}).[
+			req: settings.Open_Category,
+			nav: Navigation_Category,
+		}).[
 		{.Display, .Display},
 		{.Keyboard, .Keyboard},
 		{.Pointer, .Pointer_And_Input},
@@ -863,9 +902,10 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 		{.Region, .Region_And_Language},
 		{.System, .System},
 	]
+
 	for tc in deep_cases {
 		search_length = 4
-		view_scroll = 120
+		view_scroll   = 120
 		settings.request_category(&test_page, tc.req)
 		testing.expect(t, apply_requested_category(), "deep-link category request was not applied")
 		testing.expect_value(t, navigation_category, tc.nav)
@@ -879,18 +919,19 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 settings_picker_focus :: proc(t: ^testing.T) {
 	sync.spin_lock_acquire(&layout_tree_lock)
 	defer sync.spin_lock_release(&layout_tree_lock)
-	cursor_list_state = {}
+	cursor_list_state    = {}
 	cursor_filter_length = 0
 	records: [2048]interface.Draw_Record
 	text: [16384]u8
-	table := interface.Draw_Table{records = records[:], text = text[:]}
+	table := interface.Draw_Table {records = records[:], text = text[:]}
 	state: interface.Interface_State
 	input: interface.Input
 	fonts: interface.Font_Picker_State
 	choice := settings.choice_default()
 	choice.pointer_theme = .Of_The_System
 	focus: interface.Area
-	for step in 0 ..< 5 {
+
+	for step in 0..<5 {
 		interface.input_clear(&input)
 		switch step {
 		case 1:
@@ -907,7 +948,7 @@ settings_picker_focus :: proc(t: ^testing.T) {
 		}
 		frame := interface.frame_begin(&table, &state, &input)
 		_, font_changed := interface.font_picker_draw(&frame, {0, 0, 640, 220}, &fonts, system_font_entries[:], FONT_ENTRY_PAPER_MONO_ID)
-		picked, chosen := cursor_picker_draw({.Of_The_Owner, .Of_The_System}, &frame, {0, 250, 640, 180}, choice, &focus)
+		picked, chosen  := cursor_picker_draw({.Of_The_Owner, .Of_The_System}, &frame, {0, 250, 640, 180}, choice, &focus)
 		interface.frame_end(&frame)
 		testing.expect(t, !font_changed && fonts.list.focused_index == 1 && !table.refused)
 		testing.expect(t, chosen == (step == 2 || step == 4))
@@ -922,7 +963,7 @@ settings_reload_checks_both_objects :: proc(t: ^testing.T) {
 	has_store = true
 	defer has_store = false
 	kept_plan = {}
-	bad := [1]u8{255}
+	bad      := [1]u8 {255}
 	kept_record_length = 1
 	testing.expect_value(t, kept_decode(nil, false, nil, false, false), Kept_Load.Read_Refused)
 	text, healthy := persistence_of()
@@ -969,7 +1010,7 @@ settings_owner_order :: proc(t: ^testing.T) {
 	owner_put(&queue, frame, 60, {time_zone = true})
 	frame.master_volume = 42
 	owner_put(&queue, frame, 0, {master_volume = true})
-	queue.reload = true
+	queue.reload        = true
 	frame.master_volume = 17
 	owner_put(&queue, frame, 0, {master_volume = true})
 	given: settings.Given
@@ -988,9 +1029,9 @@ settings_owner_order :: proc(t: ^testing.T) {
 
 	// A refused volume and an earlier time zone must not return with the keyboard change.
 	current := settings.choice_default()
-	current.master_volume = 80
+	current.master_volume       = 80
 	current.zone_offset_minutes = -120
-	keyboard, keyboard_ok := owner_take(&queue)
+	keyboard, keyboard_ok      := owner_take(&queue)
 	merged, accepted := owner_merge(current, keyboard)
 	testing.expect(t, keyboard_ok && accepted && merged.keyboard_layout == .French)
 	testing.expect(t, merged.master_volume == 80 && merged.zone_offset_minutes == -120)
@@ -998,14 +1039,14 @@ settings_owner_order :: proc(t: ^testing.T) {
 	unchanged, bad := owner_merge(current, keyboard)
 	testing.expect(t, !bad && unchanged == current)
 
-	locale, _, _ := language_tag.tag_read("fr")
+	locale, _, _      := language_tag.tag_read("fr")
 	frame.languages, _ = settings.language_list_add({}, locale)
-	accepted_list := owner_put(&queue, frame, 0, {}, {})
-	language, found := owner_take(&queue)
-	duplicate := owner_put(&queue, current, 0, {}, {})
+	accepted_list     := owner_put(&queue, frame, 0, {}, {})
+	language, found   := owner_take(&queue)
+	duplicate         := owner_put(&queue, current, 0, {}, {})
 	other := current
-	other.languages = frame.languages
-	refused, valid := owner_merge(other, language)
+	other.languages   = frame.languages
+	refused, valid   := owner_merge(other, language)
 	updated, applied := owner_merge(current, language)
 	testing.expect(t, accepted_list && found && !duplicate)
 	testing.expect(t, !valid && refused == other)
@@ -1021,23 +1062,24 @@ settings_pending_volume :: proc(t: ^testing.T) {
 	store_shared.choice.master_volume = 50
 	records: [256]interface.Draw_Record
 	text: [1024]u8
-	table := interface.Draw_Table{records = records[:], text = text[:]}
+	table := interface.Draw_Table {records = records[:], text = text[:]}
 	state: interface.Interface_State
 	state.focus = interface.identity("master volume slider")
 	focus: interface.Area
 	volumes := settings.Master_Volume.[55, 60, 50]
+
 	for expected, step in volumes {
 		window_store_sync()
 		input: interface.Input
 		if step < 2 {
 			_ = interface.input_add(&input, {kind = .Key, code = display.KEY_RIGHT, pressed = true})
 		} else {
-			state.pressed = state.focus
-			input.button_held = true
+			state.pressed       = state.focus
+			input.button_held   = true
 			input.pointer_known = true
-			input.pointer_x = 100
+			input.pointer_x     = 100
 		}
-		frame := interface.frame_begin(&table, &state, &input)
+		frame  := interface.frame_begin(&table, &state, &input)
 		choice := store_view.choice
 		volume, edited := volume_slider_draw(&frame, {0, 0, 200, 30}, {210, 0, 60, 30}, choice, false, &focus)
 		interface.frame_end(&frame)
@@ -1049,6 +1091,7 @@ settings_pending_volume :: proc(t: ^testing.T) {
 			testing.expect(t, found && write.volume == 60)
 		}
 	}
+
 	store_shared.choice.master_volume = 60
 	owner_queue.writing = {}
 	window_store_sync()
@@ -1079,12 +1122,12 @@ settings_startup_handoff :: proc(t: ^testing.T) {
 	startup_fonts_check(&resources)
 	testing.expect(t, resources.outline_problem.kind == .Too_Short && len(resources.fonts.outlines.bytes) == 0)
 	buffer: [128]u64
-	bytes := ([^]u8)(&buffer[0])[:size_of(buffer)]
-	fonts := font_outlines.Font_Input.[{name = "test", bytes = picture[:]}]
+	bytes    := ([^]u8)(&buffer[0])[:size_of(buffer)]
+	fonts    := font_outlines.Font_Input.[{name = "test", bytes = picture[:]}]
 	size, ok := font_outlines.resource_write(fonts[:], bytes)
 	testing.expect(t, ok)
 	resources.fonts.outlines.bytes = bytes[:size]
-	resources.fonts.scripts.bytes = picture[:]
+	resources.fonts.scripts.bytes  = picture[:]
 	startup_fonts_check(&resources)
 	testing.expect(t, resources.outline_problem.kind == .None && len(resources.fonts.outlines.bytes) == size)
 	testing.expect(t, len(resources.fonts.scripts.bytes) == 0)
@@ -1099,7 +1142,7 @@ settings_startup_handoff :: proc(t: ^testing.T) {
 	testing.expect(t, len(preview_files[.Of_The_System]) == 1)
 	action, found := owner_take(&owner_queue)
 	testing.expect(t, found && action.given.master_volume && action.volume == 42)
-	preview_files = {}
+	preview_files     = {}
 	startup_resources = {}
 }
 
@@ -1107,10 +1150,12 @@ settings_startup_handoff :: proc(t: ^testing.T) {
 settings_keyboard_click :: proc(t: ^testing.T) {
 	sync.spin_lock_acquire(&layout_tree_lock)
 	defer sync.spin_lock_release(&layout_tree_lock)
+
 	for word in (u64.[2, max(u64)]) {
 		private_store, valid := private_store_of(word, true)
 		testing.expect(t, !valid && !private_store)
 	}
+
 	private_store, usable := private_store_of(u64(settings.Storage_Mode.Private_Store), false)
 	testing.expect(t, !usable && !private_store)
 	private_store, usable = private_store_of(u64(settings.Storage_Mode.Private_Store), true)
@@ -1118,20 +1163,20 @@ settings_keyboard_click :: proc(t: ^testing.T) {
 	// A diskless window still has a connection for fonts and pointer themes.
 	has_store, usable = private_store_of(u64(settings.Storage_Mode.Session), true)
 	testing.expect(t, usable && !has_store)
-	page = nil
+	page      = nil
 	kept_plan = {}
-	kept_record_length = 0
+	kept_record_length   = 0
 	kept_languages_found = false
 	testing.expect_value(t, kept_load(), Kept_Load.No_Store)
-	choice := kept_choice
-	owner_queue = {}
+	choice      := kept_choice
+	owner_queue  = {}
 	store_shared = {choice = choice, session_only = true, layout_refused = true}
 	window_store_sync()
 	testing.expect_value(t, keyboard_subtitle(&store_view, true), "The plan locks the keyboard layout.")
 	testing.expect_value(t, keyboard_subtitle(&store_view, false), "The keyboard layout did not change.")
 	records: [2048]interface.Draw_Record
 	text: [16384]u8
-	table := interface.Draw_Table{records = records[:], text = text[:]}
+	table := interface.Draw_Table {records = records[:], text = text[:]}
 	state: interface.Interface_State
 	drawing: interface.Window_Drawing
 	tokens, _ := layout.tokens_for(.Dark, .Standard)
@@ -1155,13 +1200,13 @@ settings_keyboard_click :: proc(t: ^testing.T) {
 	window.early_records[3] = {kind = pointer, values = {u64(x), u64(y)}}
 	testing.expect(t, settings_window_events(&drawing, &window))
 	frame := interface.frame_begin(&table, &state, &drawing.input)
-	_ = sidebar_draw(&frame, area_of(&layout_tree, boxes.sidebar), !boxes.has_sidebar)
+	_      = sidebar_draw(&frame, area_of(&layout_tree, boxes.sidebar), !boxes.has_sidebar)
 	interface.frame_end(&frame)
 	testing.expect_value(t, navigation_category, Navigation_Category.Keyboard)
 	interface.input_clear(&drawing.input)
 	testing.expect(t, settings_window_events(&drawing, &window))
 	frame = interface.frame_begin(&table, &state, &drawing.input)
-	_ = sidebar_draw(&frame, area_of(&layout_tree, boxes.sidebar), !boxes.has_sidebar)
+	_     = sidebar_draw(&frame, area_of(&layout_tree, boxes.sidebar), !boxes.has_sidebar)
 	focus: interface.Area
 	target, redraw := keyboard_picker_draw(&frame, &boxes, choice, &focus)
 	interface.frame_end(&frame)
@@ -1188,13 +1233,13 @@ settings_keyboard_click :: proc(t: ^testing.T) {
 	page = &live_page
 	defer page = nil
 	kept_record_length = 0
-	kept_choice = {}
+	kept_choice        = {}
 	testing.expect_value(t, kept_load(), Kept_Load.No_Store)
 	testing.expect_value(t, kept_choice.keyboard_layout, settings.Keyboard_Layout.French)
 	// An unreadable page must not replace the other choices with defaults.
 	live_page.values[int(settings.Setting.Keyboard_Layout)] = max(u32)
 	unchanged := live_page
-	previous := kept_choice
+	previous  := kept_choice
 	testing.expect(t, !keyboard_layout_apply(.Dvorak))
 	testing.expect(t, live_page == unchanged && kept_choice == previous)
 	live_page.values[int(settings.Setting.Keyboard_Layout)] = u32(committed.keyboard_layout)
@@ -1209,7 +1254,7 @@ settings_keyboard_click :: proc(t: ^testing.T) {
 	testing.expect(t, owner_layout_refused(&store_shared, committed.keyboard_layout, .Refused))
 	refused := owner_layout_refused(&store_shared, committed.keyboard_layout, .Unchanged)
 	testing.expect(t, !refused)
-	owner_queue = {}
+	owner_queue  = {}
 	store_shared = {choice = committed, session_only = true, layout_refused = refused}
 	window_store_sync()
 	testing.expect_value(t, store_view.active_layout, settings.Keyboard_Layout.French)
@@ -1221,22 +1266,25 @@ settings_repeat_controls :: proc(t: ^testing.T) {
 		_, ok := repeat_number(.Repeat_Rate, bad)
 		testing.expect(t, !ok)
 	}
+
 	for bad in (string.["0", "4294967296", "42949672960"]) {
 		_, ok := repeat_number(.Repeat_Delay, bad)
 		testing.expect(t, !ok)
 	}
+
 	delay, parsed := repeat_number(.Repeat_Delay, "4294967295")
 	testing.expect(t, parsed && delay == max(u32))
 
 	records: [256]interface.Draw_Record
 	text: [1024]u8
-	table := interface.Draw_Table{records = records[:], text = text[:]}
+	table := interface.Draw_Table {records = records[:], text = text[:]}
 	state: interface.Interface_State
 	focus: interface.Area
-	slider := interface.identity_with(interface.identity("repeat slider"), int(settings.Setting.Repeat_Rate))
-	field := interface.identity_with(interface.identity("repeat number"), int(settings.Setting.Repeat_Rate))
+	slider   := interface.identity_with(interface.identity("repeat slider"), int(settings.Setting.Repeat_Rate))
+	field    := interface.identity_with(interface.identity("repeat number"), int(settings.Setting.Repeat_Rate))
 	rate_edit = {}
 	defer rate_edit = {}
+
 	for expected, step in (u32.[50, 51, 0, 50, 37, 50]) {
 		input: interface.Input
 		state.focus = slider
@@ -1244,10 +1292,10 @@ settings_repeat_controls :: proc(t: ^testing.T) {
 		case 0, 1:
 			_ = interface.input_add(&input, {kind = .Key, code = display.KEY_RIGHT, pressed = true})
 		case 2:
-			state.pressed = slider
-			input.button_held = true
+			state.pressed       = slider
+			input.button_held   = true
 			input.pointer_known = true
-			input.pointer_x = 0
+			input.pointer_x     = 0
 		case 3, 4, 5:
 			state.focus = field
 			if step != 4 {
@@ -1255,14 +1303,15 @@ settings_repeat_controls :: proc(t: ^testing.T) {
 				_ = interface.input_add(&input, {kind = .Key, character = '3', pressed = true})
 				_ = interface.input_add(&input, {kind = .Key, character = '7', pressed = true})
 			}
-			if step == 4 do _ = interface.input_add(&input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
-			if step == 5 do _ = interface.input_add(&input, {kind = .Key, code = display.KEY_ESCAPE, pressed = true})
+			if step == 4 do _ = interface.input_add(&input, { kind = .Key, code = display.KEY_ENTER, pressed = true })
+			if step == 5 do _ = interface.input_add(&input, { kind = .Key, code = display.KEY_ESCAPE, pressed = true })
 		}
-		frame := interface.frame_begin(&table, &state, &input)
+		frame    := interface.frame_begin(&table, &state, &input)
 		value, _ := repeat_control(&frame, {0, 0, 300, 30}, .Repeat_Rate, 50, step == 0, &focus)
 		interface.frame_end(&frame)
 		testing.expect_value(t, value, expected)
 	}
+
 	testing.expect(t, !rate_edit.editing)
 }
 

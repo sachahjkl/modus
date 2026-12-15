@@ -24,26 +24,31 @@ console_name_role :: proc "contextless" (data: rawptr, name: string) -> console_
 	if name == lex_evaluator.MAP_NAME || name == lex_evaluator.FILTER_NAME {
 		return .Function
 	}
+
 	for &item in commands[:command_count] {
 		if item.name == name {
-			return item.record != 0 ? console_language.Name_Role.Record : console_language.Name_Role.Function
+			return item.record != 0 ?console_language.Name_Role.Record: console_language.Name_Role.Function
 		}
 	}
+
 	for &variable in variables {
 		if variable.name_count > 0 && string(variable.name[:clamp(variable.name_count, 0, VARIABLE_NAME_SIZE)]) == name {
 			return .Variable
 		}
 	}
+
 	for &sandbox in sandboxes {
 		if sandbox.service && !sandbox.quiet && sandbox.name == name {
 			return .Module
 		}
 	}
+
 	for &module_loaded in loaded[:loaded_count] {
 		if binding_name(&module_loaded) == name || module_loaded.name == name {
 			return .Module
 		}
 	}
+
 	// A fact name is the name of a record type: storage.Bad_Block.
 	if fact_name_known(name) {
 		return .Record
@@ -66,16 +71,18 @@ console_field_names_from :: proc "contextless" (data: rawptr, name: string) -> i
 	if found == nil {
 		return -1
 	}
-	for index in 0 ..< found.parameter_count {
+
+	for index in 0..<found.parameter_count {
 		if found.parameter_forms[index] == .Field_Names {
 			return index
 		}
 	}
+
 	return -1
 }
 
 console_names := console_language.Name_Lookup {
-	role_of          = console_name_role,
+	role_of = console_name_role,
 	field_names_from = console_field_names_from,
 }
 
@@ -93,24 +100,26 @@ echo_write :: proc "contextless" (text: string) {
 	runs: [code_runs.CODE_RUN_LIMIT]code_runs.Code_Run
 	count := console_language.line_runs(text, 0, console_language.NO_CARET, console_names, runs[:])
 	parts: [2 * code_runs.CODE_RUN_LIMIT + 2]terminal.Run
-	part_count := 0
+	part_count       := 0
 	parts[part_count] = {PROMPT, {tone = u8(terminal.Tone.Accent)}}
-	part_count += 1
+	part_count       += 1
 	written := 0 // The bytes of the line in the parts so far.
+
 	for run in runs[:count] {
 		start := int(run.start)
-		end := start + int(run.length)
+		end   := start + int(run.length)
 		if start > written {
 			parts[part_count] = {text[written:start], {tone = u8(terminal.Tone.Strong)}}
-			part_count += 1
+			part_count       += 1
 		}
 		parts[part_count] = {text[start:end], {tone = u8(terminal.Tone.Strong), code = run.kind}}
-		part_count += 1
+		part_count       += 1
 		written = end
 	}
+
 	// The rest of the line: past the runs, or the whole line with none.
 	parts[part_count] = {text[written:], {tone = u8(terminal.Tone.Strong)}}
-	part_count += 1
+	part_count       += 1
 	terminal.line(&output, ..parts[:part_count])
 }
 
@@ -119,7 +128,7 @@ echo_write :: proc "contextless" (text: string) {
 // first (terminal.list_row). The runs are made on these bytes, so each
 // run is inside the row that the terminal checks.
 row_text_make :: proc "contextless" (buffer: ^[terminal.RUN_LIMIT]u8, name, about: string) -> (row: string, name_length: int) {
-	name_length = copy(buffer[:], name)
+	name_length   = copy(buffer[:], name)
 	about_length := copy(buffer[name_length:], about)
 	return string(buffer[:name_length + about_length]), name_length
 }
@@ -129,7 +138,7 @@ row_text_make :: proc "contextless" (buffer: ^[terminal.RUN_LIMIT]u8, name, abou
 // is a module, the dot and its export. A line of the history is a line of
 // code; the name of a module or of a process in quotes is a text.
 row_runs :: proc "contextless" (row: string, name_length: int, kind: line_editor.Candidate_Kind, runs: []code_runs.Code_Run) -> int {
-	count := 0
+	count     := 0
 	name_kind := code_runs.Code_Kind.None
 	switch kind {
 	case .Command, .Export:
@@ -155,7 +164,7 @@ row_runs :: proc "contextless" (row: string, name_length: int, kind: line_editor
 	if name_kind != .None {
 		last_dot := -1
 		if name_kind == .Function || name_kind == .Type {
-			for index in 0 ..< name_length {
+			for index in 0..<name_length {
 				if row[index] == '.' {
 					last_dot = index
 				}

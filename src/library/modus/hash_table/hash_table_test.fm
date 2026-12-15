@@ -19,16 +19,16 @@ Test_Random :: struct {
 next_random :: proc(random: ^Test_Random) -> u64 {
 	random.state += 0x9E37_79B9_7F4A_7C15
 	z := random.state
-	z = (z ~ (z >> 30)) * 0xBF58_476D_1CE4_E5B9
-	z = (z ~ (z >> 27)) * 0x94D0_49BB_1331_11EB
+	z  = (z ~ (z >> 30)) * 0xBF58_476D_1CE4_E5B9
+	z  = (z ~ (z >> 27)) * 0x94D0_49BB_1331_11EB
 	return z ~ (z >> 31)
 }
 
 @(private = "file")
 snapshot_bytes :: proc(value: ^$T) -> []u8 {
 	size := size_of(T)
-	buf := ([^]u8)(_rt.heap_alloc(size))[:size]
-	_ = memory.bytes_copy(buf, ([^]u8)(value)[:size])
+	buf  := ([^]u8)(_rt.heap_alloc(size))[:size]
+	_     = memory.bytes_copy(buf, ([^]u8)(value)[:size])
 	return buf
 }
 
@@ -42,29 +42,36 @@ matches_snapshot :: proc(value: ^$T, snap: []u8) -> bool {
 @(test)
 group_forms_give_the_mask_of_the_scalar_form :: proc(t: ^testing.T) {
 	#if build_target.ARCH == .amd64 {
-		random := Test_Random{state = 1}
+		random := Test_Random {state = 1}
 		controls: [GROUP_WIDTH]u8
+
 		// Each byte value in each lane, the other lanes random.
-		for lane in 0 ..< GROUP_WIDTH {
-			for value in 0 ..= 255 {
+		for lane in 0..<GROUP_WIDTH {
+			for value in 0..=255 {
 				for &control in controls {
 					control = u8(next_random(&random))
 				}
+
 				controls[lane] = u8(value)
 				tags := u8.[0x80, 0x81, 0xFF, u8(value) | FULL_BIT, u8(value)]
+
 				for tag in tags {
 					testing.expect(t, group_match_tag_sse2(&controls, tag) == group_match_tag_scalar(&controls, tag), "SSE2 tag match differs from scalar")
 				}
+
 				testing.expect(t, group_match_empty_sse2(&controls) == group_match_empty_scalar(&controls), "SSE2 empty match differs from scalar")
 				testing.expect(t, group_match_free_sse2(&controls) == group_match_free_scalar(&controls), "SSE2 free match differs from scalar")
 			}
 		}
+
 		// The edge groups: all empty, all deleted, all full with one tag.
 		edges := u8.[0x00, 0x01, 0x80, 0xFF, 0x7F]
+
 		for value in edges {
 			for &control in controls {
 				control = value
 			}
+
 			testing.expect(t, group_match_tag_sse2(&controls, value) == group_match_tag_scalar(&controls, value))
 			testing.expect(t, group_match_empty_sse2(&controls) == group_match_empty_scalar(&controls))
 			testing.expect(t, group_match_free_sse2(&controls) == group_match_free_scalar(&controls))
@@ -75,13 +82,15 @@ group_forms_give_the_mask_of_the_scalar_form :: proc(t: ^testing.T) {
 @(test)
 group_scalar_form_reads_each_mark :: proc(t: ^testing.T) {
 	controls: [GROUP_WIDTH]u8
-	controls[0] = u8(Control_Mark.Empty)
-	controls[1] = u8(Control_Mark.Deleted)
-	controls[2] = 0x80 // A full slot with the tag 0.
+	controls[0]  = u8(Control_Mark.Empty)
+	controls[1]  = u8(Control_Mark.Deleted)
+	controls[2]  = 0x80 // A full slot with the tag 0.
 	controls[15] = 0xFF // A full slot with the tag 0x7F.
-	for lane in 3 ..< 15 {
+
+	for lane in 3..<15 {
 		controls[lane] = 0x85
 	}
+
 	testing.expect_value(t, group_match_empty_scalar(&controls), u16(0b1))
 	testing.expect_value(t, group_match_free_scalar(&controls), u16(0b11))
 	testing.expect_value(t, group_match_tag_scalar(&controls, 0x80), u16(0b100))
@@ -105,12 +114,14 @@ empty_table_finds_nothing :: proc(t: ^testing.T) {
 	before := snapshot_bytes(&table)
 	defer _rt.heap_free(raw_data(before))
 	keys := u64.[0, 1, 0x80, max(u64)]
+
 	for key in keys {
 		_, found := find(&table, key)
 		testing.expect(t, !found, "key found in empty table")
 		testing.expect(t, !remove(&table, key), "key removed from empty table")
 	}
-	place := 0
+
+	place    := 0
 	_, _, ok := iterate(&table, &place)
 	testing.expect(t, !ok)
 	testing.expect(t, matches_snapshot(&table, before), "a search or a refused remove changed an empty table")
@@ -145,13 +156,16 @@ one_entry :: proc(t: ^testing.T) {
 keys_equal_to_the_marks :: proc(t: ^testing.T) {
 	table: Wide_Table
 	keys := u64.[0, 1, 0x80, 0x81, 0xFF, max(u64), max(u64) - 1, 0x0101_0101_0101_0101]
+
 	for key, place in keys {
 		testing.expect_value(t, insert(&table, key, u64(place)), Insert_Outcome.Added)
 	}
+
 	for key, place in keys {
 		value, found := find(&table, key)
 		testing.expect(t, found && value^ == u64(place), "mark-like key lookup mismatch")
 	}
+
 	for control in table.controls {
 		testing.expect(t, control & FULL_BIT != 0 || control == u8(Control_Mark.Empty), "a control byte that is neither full nor empty")
 	}
@@ -163,9 +177,11 @@ keys_equal_to_the_marks :: proc(t: ^testing.T) {
 @(test)
 capacity_bound_and_one_past :: proc(t: ^testing.T) {
 	table: Small_Table
-	for key in 0 ..< u64(14) {
+
+	for key in 0..<u64(14) {
 		testing.expect(t, insert(&table, key, key) == .Added, "expected Added up to capacity")
 	}
+
 	testing.expect_value(t, table.count, 14)
 	before := snapshot_bytes(&table)
 	defer _rt.heap_free(raw_data(before))
@@ -180,7 +196,8 @@ capacity_bound_and_one_past :: proc(t: ^testing.T) {
 	// A remove makes room again.
 	testing.expect(t, remove(&table, 0))
 	testing.expect_value(t, insert(&table, 14, 14), Insert_Outcome.Added)
-	for key in 1 ..= u64(14) {
+
+	for key in 1..=u64(14) {
 		_, found = find(&table, key)
 		testing.expect(t, found, "expected key after remove and insert")
 	}
@@ -189,16 +206,18 @@ capacity_bound_and_one_past :: proc(t: ^testing.T) {
 // keys_with gives count keys whose hash in the table satisfies a test,
 // found by a search over the integers.
 @(private = "file")
-keys_with :: proc(table: ^$T/Hash_Table(u64, $V, $N), count: int, wanted: proc(hash: u64) -> bool) -> []u64 {
-	keys := ([^]u64)(_rt.heap_alloc(size_of(u64) * count))[:count]
+keys_with :: proc(table: ^$T / Hash_Table(u64, $V, $N), count: int, wanted: proc(hash: u64) -> bool) -> []u64 {
+	keys  := ([^]u64)(_rt.heap_alloc(size_of(u64) * count))[:count]
 	found := 0
+
 	for key := u64(0); found < count; key += 1 {
 		k := key
 		if wanted(hash_of_key(&k, table.prepared_seed)) {
 			keys[found] = k
-			found += 1
+			found      += 1
 		}
 	}
+
 	return keys
 }
 
@@ -214,16 +233,20 @@ all_keys_with_one_tag :: proc(t: ^testing.T) {
 	table: Wide_Table
 	keys := keys_with(&table, entry_capacity(&table), has_tag_2a)
 	defer _rt.heap_free(raw_data(keys))
+
 	for key, place in keys {
 		testing.expect_value(t, insert(&table, key, u64(place)), Insert_Outcome.Added)
 	}
+
 	for key, place in keys {
 		value, found := find(&table, key)
 		testing.expect(t, found && value^ == u64(place), "same-tag key lookup mismatch")
 	}
+
 	for key in keys[:100] {
 		testing.expect(t, remove(&table, key))
 	}
+
 	for key, place in keys[100:] {
 		value, found := find(&table, key)
 		testing.expect(t, found && value^ == u64(place + 100), "same-tag key lookup mismatch after removes")
@@ -243,17 +266,21 @@ all_keys_in_one_first_group :: proc(t: ^testing.T) {
 	table: Wide_Table
 	keys := keys_with(&table, 200, in_group_5_of_64)
 	defer _rt.heap_free(raw_data(keys))
+
 	for key in keys {
 		testing.expect_value(t, insert(&table, key, key), Insert_Outcome.Added)
 	}
+
 	testing.expect_value(t, group_match_free_scalar((^[GROUP_WIDTH]u8)(&table.controls[5 * GROUP_WIDTH])), u16(0))
 	// The first key is in group 5, which is full: its slot becomes a tombstone.
 	testing.expect(t, remove(&table, keys[0]))
 	testing.expect_value(t, table.deleted_count, 1)
+
 	for key in keys[1:] {
 		value, found := find(&table, key)
 		testing.expect(t, found && value^ == key, "key past a tombstone not found")
 	}
+
 	// The last key is in a group with empty slots: its slot becomes empty.
 	testing.expect(t, remove(&table, keys[len(keys) - 1]))
 	testing.expect_value(t, table.deleted_count, 1)
@@ -265,30 +292,36 @@ all_keys_in_one_first_group :: proc(t: ^testing.T) {
 
 @(private = "file")
 find_slot_in_group :: proc(table: ^Wide_Table, key: u64, group: int) -> bool {
-	for lane in 0 ..< GROUP_WIDTH {
+	for lane in 0..<GROUP_WIDTH {
 		if table.controls[group * GROUP_WIDTH + lane] & FULL_BIT != 0 && table.keys[group * GROUP_WIDTH + lane] == key {
 			return true
 		}
 	}
+
 	return false
 }
 
 @(test)
 remove_then_insert_again :: proc(t: ^testing.T) {
 	table: Wide_Table
-	for round in 0 ..< u64(50) {
-		for key in 0 ..< u64(500) {
+
+	for round in 0..<u64(50) {
+		for key in 0..<u64(500) {
 			insert(&table, key, key + round)
 		}
-		for key in 0 ..< u64(500) {
+
+		for key in 0..<u64(500) {
 			testing.expect(t, remove(&table, key))
 		}
+
 		testing.expect_value(t, table.count, 0)
 	}
-	for key in 0 ..< u64(500) {
+
+	for key in 0..<u64(500) {
 		_, found := find(&table, key)
 		testing.expect(t, !found)
 	}
+
 	testing.expect(t, table.count + table.deleted_count <= entry_capacity(&table))
 }
 
@@ -300,34 +333,41 @@ remove_then_insert_again :: proc(t: ^testing.T) {
 @(test)
 many_removes_then_a_rebuild :: proc(t: ^testing.T) {
 	table: Wide_Table
-	capacity := entry_capacity(&table)
-	random := Test_Random{state = 0x70AB_570E}
+	capacity  := entry_capacity(&table)
+	random    := Test_Random {state = 0x70AB_570E}
 	key_count := capacity + capacity / 2
-	keys := ([^]u64)(_rt.heap_alloc(size_of(u64) * key_count))[:key_count]
+	keys      := ([^]u64)(_rt.heap_alloc(size_of(u64) * key_count))[:key_count]
 	defer _rt.heap_free(raw_data(keys))
+
 	for &key in keys {
 		key = next_random(&random)
 	}
-	for index in 0 ..< capacity {
+
+	for index in 0..<capacity {
 		testing.expect_value(t, insert(&table, keys[index], keys[index] * 3), Insert_Outcome.Added)
 	}
+
 	for index := 0; index < capacity; index += 2 {
 		testing.expect(t, remove(&table, keys[index]))
 	}
+
 	tombstones := table.deleted_count
 	testing.expect(t, tombstones > 0, "a full table left no tombstone")
 	rebuilt := false
-	for index in capacity ..< len(keys) {
+
+	for index in capacity..<len(keys) {
 		before := table.deleted_count
 		testing.expect_value(t, insert(&table, keys[index], keys[index] * 3), Insert_Outcome.Added)
 		if before > 1 && table.deleted_count == 0 {
 			rebuilt = true
 		}
 	}
+
 	testing.expect(t, rebuilt, "inserting past the load bound of keys and tombstones did not rebuild")
 	testing.expect_value(t, table.count, capacity)
 	testing.expect(t, table.count + table.deleted_count <= capacity)
-	for index in 0 ..< len(keys) {
+
+	for index in 0..<len(keys) {
 		value, found := find(&table, keys[index])
 		if index < capacity && index % 2 == 0 {
 			testing.expect(t, !found, "removed key was found after rebuild")
@@ -335,6 +375,7 @@ many_removes_then_a_rebuild :: proc(t: ^testing.T) {
 			testing.expect(t, found && value^ == keys[index] * 3, "key missing or wrong value after rebuild")
 		}
 	}
+
 	testing.expect_value(t, insert(&table, max(u64), 0), Insert_Outcome.Full)
 }
 
@@ -348,14 +389,18 @@ seed_set_only_on_an_empty_table :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(before))
 	testing.expect(t, !seed_set(&table, 1), "a table with a key took a new seed")
 	testing.expect(t, matches_snapshot(&table, before))
+
 	// A tombstone also depends on the seed.
-	for key in 0 ..< u64(entry_capacity(&table)) {
+	for key in 0..<u64(entry_capacity(&table)) {
 		insert(&table, key, key)
 	}
+
 	remove(&table, 5)
-	for key in 0 ..< u64(entry_capacity(&table)) {
+
+	for key in 0..<u64(entry_capacity(&table)) {
 		remove(&table, key)
 	}
+
 	testing.expect_value(t, table.count, 0)
 	if table.deleted_count > 0 {
 		testing.expect(t, !seed_set(&table, 1), "a table with tombstones took a new seed")
@@ -376,18 +421,21 @@ Byte_Key :: struct {
 keys_of_bytes :: proc(t: ^testing.T) {
 	table: Hash_Table(Byte_Key, int, 8)
 	keys: [100]Byte_Key
+
 	for &key, place in keys {
 		key.bytes[place % 12] = u8(place)
 		key.kind = u32(place / 12)
 		testing.expect_value(t, insert(&table, key, place), Insert_Outcome.Added)
 	}
+
 	for key, place in keys {
 		value, found := find(&table, key)
 		testing.expect(t, found && value^ == place, "byte-key lookup mismatch")
 	}
-	other := keys[3]
+
+	other     := keys[3]
 	other.kind = 99
-	_, found := find(&table, other)
+	_, found  := find(&table, other)
 	testing.expect(t, !found)
 }
 
@@ -413,22 +461,24 @@ reference_find :: proc(reference: []Reference_Entry, key: u64) -> int {
 			return place
 		}
 	}
+
 	return -1
 }
 
 // fuzz_table runs operations on a table and on a list, and compares them
 // after each one. It gives the operations run; the seed is in each fault.
 @(private = "file")
-fuzz_table :: proc(t: ^testing.T, table: ^$T/Hash_Table(u64, u64, $N), seed: u64, operations: int, key_space: u64, counts: ^Fuzz_Counts) -> int {
-	random := Test_Random{state = seed}
-	capacity := entry_capacity(table)
+fuzz_table :: proc(t: ^testing.T, table: ^$T / Hash_Table(u64, u64, $N), seed: u64, operations: int, key_space: u64, counts: ^Fuzz_Counts) -> int {
+	random    := Test_Random {state = seed}
+	capacity  := entry_capacity(table)
 	reference := ([^]Reference_Entry)(_rt.heap_alloc(size_of(Reference_Entry) * capacity))[:capacity]
 	defer _rt.heap_free(raw_data(reference))
 	ref_len := 0
-	for operation in 0 ..< operations {
+
+	for operation in 0..<operations {
 		counts.operations += 1
 		draw := next_random(&random)
-		key := next_random(&random) % key_space
+		key  := next_random(&random) % key_space
 		// Edge keys sometimes.
 		switch draw % 64 {
 		case 0:
@@ -437,13 +487,13 @@ fuzz_table :: proc(t: ^testing.T, table: ^$T/Hash_Table(u64, u64, $N), seed: u64
 			key = max(u64)
 		}
 		value := next_random(&random)
-		at := reference_find(reference[:ref_len], key)
+		at    := reference_find(reference[:ref_len], key)
 		switch draw % 100 {
-		case 0 ..< 45:
+		case 0..<45:
 			tombstones_before := table.deleted_count
 			at_the_load_bound := table.count + table.deleted_count == capacity
 			outcome := insert(table, key, value)
-			wanted: Insert_Outcome = at >= 0 ? .Replaced : (ref_len >= capacity ? .Full : .Added)
+			wanted: Insert_Outcome = at >= 0 ? .Replaced: (ref_len >= capacity ? .Full: .Added)
 			if outcome == .Full {
 				counts.refused_as_full += 1
 			}
@@ -458,21 +508,21 @@ fuzz_table :: proc(t: ^testing.T, table: ^$T/Hash_Table(u64, u64, $N), seed: u64
 			case .Replaced:
 				reference[at].value = value
 			case .Added:
-				reference[ref_len] = Reference_Entry{key, value}
+				reference[ref_len] = Reference_Entry {key, value}
 				ref_len += 1
 			case .Full:
 			}
-		case 45 ..< 80:
+		case 45..<80:
 			removed := remove(table, key)
 			if removed != (at >= 0) {
 				testing.expect(t, false, "fuzz_table: remove outcome mismatch")
 				return operation
 			}
 			if at >= 0 {
-				ref_len -= 1
+				ref_len      -= 1
 				reference[at] = reference[ref_len]
 			}
-		case 80 ..< 99:
+		case 80..<99:
 			found_value, found := find(table, key)
 			if found != (at >= 0) || (found && found_value^ != reference[at].value) {
 				testing.expect(t, false, "fuzz_table: find mismatch")
@@ -491,7 +541,7 @@ fuzz_table :: proc(t: ^testing.T, table: ^$T/Hash_Table(u64, u64, $N), seed: u64
 		}
 		// The whole content, from time to time and at the end.
 		if operation % 97 == 0 || operation == operations - 1 {
-			for place in 0 ..< ref_len {
+			for place in 0..<ref_len {
 				entry := reference[place]
 				found_value, found := find(table, entry.key)
 				if !found || found_value^ != entry.value {
@@ -499,7 +549,9 @@ fuzz_table :: proc(t: ^testing.T, table: ^$T/Hash_Table(u64, u64, $N), seed: u64
 					return operation
 				}
 			}
+
 			place, iterated := 0, 0
+
 			for iterated_key, iterated_value in iterate(table, &place) {
 				at_key := reference_find(reference[:ref_len], iterated_key)
 				if at_key < 0 || reference[at_key].value != iterated_value^ {
@@ -508,12 +560,14 @@ fuzz_table :: proc(t: ^testing.T, table: ^$T/Hash_Table(u64, u64, $N), seed: u64
 				}
 				iterated += 1
 			}
+
 			if iterated != ref_len {
 				testing.expect(t, false, "fuzz_table: iterate count mismatch")
 				return operation
 			}
 		}
 	}
+
 	return operations
 }
 
@@ -569,9 +623,11 @@ keys_with_one_tag_and_one_group :: proc(t: ^testing.T) {
 	table: Hash_Table(u64, u64, 8)
 	keys := keys_with(&table, entry_capacity(&table), has_tag_1_and_group_3_of_8)
 	defer _rt.heap_free(raw_data(keys))
+
 	for key in keys {
 		testing.expect_value(t, insert(&table, key, key), Insert_Outcome.Added)
 	}
+
 	for key in keys {
 		value, found := find(&table, key)
 		testing.expect(t, found && value^ == key)

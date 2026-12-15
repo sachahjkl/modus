@@ -11,11 +11,11 @@
 // A ring of a measure run: its rate in one second.
 @(log_fact = "flow: capacity {capacity}, {waiting}: {records_in_one_second} records in one second, {kernel_entries} kernel entries for one million records, {lost_records} lost")
 Ring_Measured :: struct {
-	capacity:              u64,
+	capacity: u64,
 	records_in_one_second: u64,
 	kernel_entries:        u64,
-	lost_records:          u64,
-	waiting:               [32]u8,
+	lost_records: u64,
+	waiting:      [32]u8,
 }
 
 // A ring of a check, outside a measure run.

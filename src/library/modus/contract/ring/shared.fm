@@ -87,12 +87,14 @@ shared_open :: proc "contextless" (memory: rawptr, page_count: u64) -> (queue: S
 	if memory == nil {
 		return {}, false
 	}
+
 	for capacity := u32(SHARED_CAPACITY); capacity <= SHARED_CAPACITY_LIMIT; capacity *= 2 {
 		if shared_pages(capacity) == page_count {
 			turn_pages := (uintptr(capacity) + TURNS_IN_PAGE - 1) / TURNS_IN_PAGE
 			return {head = (^Shared_Head)(memory), turns = ([^]u32)(uintptr(memory) + PAGE_SIZE), records = ([^]Record)(uintptr(memory) + PAGE_SIZE * (1 + turn_pages)), mask = capacity - 1}, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -106,16 +108,17 @@ shared_capacity :: proc "contextless" (queue: ^Shared) -> u32 {
 // threads change it at the same time: it is right only for a moment.
 shared_count :: proc "contextless" (queue: ^Shared) -> u32 {
 	count := intrinsics.atomic_load_explicit(&queue.head.write, .Relaxed) - intrinsics.atomic_load_explicit(&queue.head.read, .Relaxed)
-	return i32(count) < 0 ? 0 : min(count, queue.mask + 1)
+	return i32(count) < 0 ?0: min(count, queue.mask + 1)
 }
 
 // shared_push writes a record. false: the queue is full. It does not wake
 // a reader: see system.shared_send.
 shared_push :: proc "contextless" (queue: ^Shared, record: Record) -> bool {
 	count := intrinsics.atomic_load(&queue.head.write)
-	for _ in 0 ..< SHARED_TRIES {
+
+	for _ in 0..<SHARED_TRIES {
 		place := count & queue.mask
-		turn := intrinsics.atomic_load_explicit(&queue.turns[place], .Acquire) + place
+		turn  := intrinsics.atomic_load_explicit(&queue.turns[place], .Acquire) + place
 		if turn == count {
 			// The record is free for this count. Take the count.
 			old, ok := intrinsics.atomic_compare_exchange_weak(&queue.head.write, count, count + 1)
@@ -131,6 +134,7 @@ shared_push :: proc "contextless" (queue: ^Shared, record: Record) -> bool {
 			count = intrinsics.atomic_load(&queue.head.write) // Another writer took the count.
 		}
 	}
+
 	return false
 }
 
@@ -139,9 +143,10 @@ shared_push :: proc "contextless" (queue: ^Shared, record: Record) -> bool {
 // system.shared_receive.
 shared_pop :: proc "contextless" (queue: ^Shared) -> (record: Record, ok: bool) {
 	count := intrinsics.atomic_load(&queue.head.read)
-	for _ in 0 ..< SHARED_TRIES {
+
+	for _ in 0..<SHARED_TRIES {
 		place := count & queue.mask
-		turn := intrinsics.atomic_load_explicit(&queue.turns[place], .Acquire) + place
+		turn  := intrinsics.atomic_load_explicit(&queue.turns[place], .Acquire) + place
 		if turn == count + 1 {
 			old, taken := intrinsics.atomic_compare_exchange_weak(&queue.head.read, count, count + 1)
 			if taken {
@@ -157,6 +162,7 @@ shared_pop :: proc "contextless" (queue: ^Shared) -> (record: Record, ok: bool) 
 			count = intrinsics.atomic_load(&queue.head.read)
 		}
 	}
+
 	return {}, false
 }
 

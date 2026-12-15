@@ -30,7 +30,7 @@ fake_buf_free :: proc "contextless" (buf: ^Fake_Buffer) {
 fake_buf_resize :: proc "contextless" (buf: ^Fake_Buffer, new_len: int) {
 	if new_len <= buf.cap {
 		if new_len > buf.len {
-			for i in buf.len ..< new_len {
+			for i in buf.len..<new_len {
 				buf.data[i] = 0
 			}
 		}
@@ -41,13 +41,17 @@ fake_buf_resize :: proc "contextless" (buf: ^Fake_Buffer, new_len: int) {
 	if new_cap < 64 {
 		new_cap = 64
 	}
+
 	for new_cap < new_len {
 		new_cap *= 2
 	}
+
 	fresh := ([^]u8)(_rt.heap_alloc(new_cap))
-	for i in 0 ..< new_len {
+
+	for i in 0..<new_len {
 		fresh[i] = 0
 	}
+
 	if buf.data != nil {
 		if buf.len > 0 {
 			copy(fresh[:buf.len], buf.data[:buf.len])
@@ -55,8 +59,8 @@ fake_buf_resize :: proc "contextless" (buf: ^Fake_Buffer, new_len: int) {
 		_rt.heap_free(buf.data)
 	}
 	buf.data = fresh
-	buf.cap = new_cap
-	buf.len = new_len
+	buf.cap  = new_cap
+	buf.len  = new_len
 }
 
 @(private = "file")
@@ -102,7 +106,7 @@ Fake_Store :: struct {
 
 @(private = "file")
 fake_store_destroy :: proc(store: ^Fake_Store) {
-	for i in 0 ..< FAKE_SLOTS {
+	for i in 0..<FAKE_SLOTS {
 		if store.committed[i].used {
 			fake_buf_free(&store.committed[i].buf)
 		}
@@ -114,11 +118,12 @@ fake_store_destroy :: proc(store: ^Fake_Store) {
 
 @(private = "file")
 fake_entry_find :: proc "contextless" (entries: ^[FAKE_SLOTS]Fake_Entry, name: string) -> ^Fake_Entry {
-	for i in 0 ..< FAKE_SLOTS {
+	for i in 0..<FAKE_SLOTS {
 		if entries[i].used && string(entries[i].name[:entries[i].name_len]) == name {
 			return &entries[i]
 		}
 	}
+
 	return nil
 }
 
@@ -127,13 +132,15 @@ fake_entry_get_or_add :: proc "contextless" (entries: ^[FAKE_SLOTS]Fake_Entry, n
 	if existing := fake_entry_find(entries, name); existing != nil {
 		return existing
 	}
-	for i in 0 ..< FAKE_SLOTS {
+
+	for i in 0..<FAKE_SLOTS {
 		if !entries[i].used {
 			entries[i] = {used = true}
 			entries[i].name_len = copy(entries[i].name[:], name)
 			return &entries[i]
 		}
 	}
+
 	return nil
 }
 
@@ -148,33 +155,37 @@ fake_entry_delete :: proc "contextless" (entries: ^[FAKE_SLOTS]Fake_Entry, name:
 @(private = "file")
 fake_pending_count :: proc "contextless" (store: ^Fake_Store) -> int {
 	n := 0
-	for i in 0 ..< FAKE_SLOTS {
+
+	for i in 0..<FAKE_SLOTS {
 		if store.pending[i].used {
 			n += 1
 		}
 	}
+
 	return n
 }
 
 @(private = "file")
 fake_version_count :: proc "contextless" (store: ^Fake_Store, name: string) -> int {
-	for i in 0 ..< FAKE_SLOTS {
+	for i in 0..<FAKE_SLOTS {
 		if store.versions[i].used && string(store.versions[i].name[:store.versions[i].name_len]) == name {
 			return store.versions[i].count
 		}
 	}
+
 	return 0
 }
 
 @(private = "file")
 fake_version_inc :: proc "contextless" (store: ^Fake_Store, name: string) {
-	for i in 0 ..< FAKE_SLOTS {
+	for i in 0..<FAKE_SLOTS {
 		if store.versions[i].used && string(store.versions[i].name[:store.versions[i].name_len]) == name {
 			store.versions[i].count += 1
 			return
 		}
 	}
-	for i in 0 ..< FAKE_SLOTS {
+
+	for i in 0..<FAKE_SLOTS {
 		if !store.versions[i].used {
 			store.versions[i] = {used = true, count = 1}
 			store.versions[i].name_len = copy(store.versions[i].name[:], name)
@@ -205,14 +216,14 @@ fake_pending :: proc "contextless" (store: ^Fake_Store, name: string) -> ^Fake_B
 
 @(private = "file")
 fake_write_range :: proc "contextless" (user: rawptr, name: string, offset: u64, bytes: []u8, error: ^errors.Error_Record) -> storage_status.Status {
-	store := fake_of(user)
+	store        := fake_of(user)
 	store.writes += 1
 	if store.writes == store.write_failing {
 		error^ = errors.error_make(.Full, .Blocks)
 		return .Failed
 	}
 	pending := fake_pending(store, name)
-	end := int(offset) + len(bytes)
+	end     := int(offset) + len(bytes)
 	if pending.len < end {
 		fake_buf_resize(pending, end)
 	}
@@ -224,8 +235,8 @@ fake_write_range :: proc "contextless" (user: rawptr, name: string, offset: u64,
 
 @(private = "file")
 fake_set_size :: proc "contextless" (user: rawptr, name: string, size: u64, error: ^errors.Error_Record) -> storage_status.Status {
-	_ = error
-	store := fake_of(user)
+	_        = error
+	store   := fake_of(user)
 	pending := fake_pending(store, name)
 	fake_buf_resize(pending, int(size))
 	return .Ok
@@ -233,25 +244,25 @@ fake_set_size :: proc "contextless" (user: rawptr, name: string, size: u64, erro
 
 @(private = "file")
 fake_commit :: proc "contextless" (user: rawptr, name: string, error: ^errors.Error_Record) -> storage_status.Status {
-	_ = error
-	store := fake_of(user)
+	_        = error
+	store   := fake_of(user)
 	pending := fake_entry_find(&store.pending, name)
 	if pending == nil {
 		return .Failed
 	}
 	committed := fake_entry_get_or_add(&store.committed, name)
 	fake_buf_free(&committed.buf)
-	committed.buf = pending.buf
-	pending.buf = {}
-	pending^ = {}
+	committed.buf  = pending.buf
+	pending.buf    = {}
+	pending^       = {}
 	store.commits += 1
 	return .Ok
 }
 
 @(private = "file")
 fake_clone :: proc "contextless" (user: rawptr, name: string, new_name: string, error: ^errors.Error_Record) -> storage_status.Status {
-	_ = error
-	store := fake_of(user)
+	_       = error
+	store  := fake_of(user)
 	source := fake_entry_find(&store.committed, name)
 	if source == nil {
 		return .Failed
@@ -267,7 +278,7 @@ fake_clone :: proc "contextless" (user: rawptr, name: string, new_name: string, 
 
 @(private = "file")
 fake_remove :: proc "contextless" (user: rawptr, name: string, error: ^errors.Error_Record) -> storage_status.Status {
-	_ = error
+	_      = error
 	store := fake_of(user)
 	fake_entry_delete(&store.committed, name)
 	return .Ok
@@ -300,11 +311,13 @@ fake_file_store :: proc(store: ^Fake_Store) -> File_Store {
 
 @(private = "file")
 bytes_of :: proc(count: int, seed: u8) -> []u8 {
-	raw := ([^]u8)(_rt.heap_alloc(count))
+	raw   := ([^]u8)(_rt.heap_alloc(count))
 	bytes := raw[:count]
+
 	for &byte, index in bytes {
 		byte = u8(index * 7) + seed
 	}
+
 	return bytes
 }
 
@@ -326,11 +339,13 @@ stream_whole :: proc(store: ^File_Store, nickname: string, bytes: []u8, head: in
 	if status = file_stream_piece(&stream, bytes[:head]); status != .Ok {
 		return
 	}
+
 	for at := head; at < len(bytes); at += WRITE_PIECE {
 		if status = file_stream_piece(&stream, bytes[at:min(at + WRITE_PIECE, len(bytes))]); status != .Ok {
 			return
 		}
 	}
+
 	return file_stream_end(&stream)
 }
 
@@ -346,6 +361,7 @@ staging_of :: proc(buf: ^[disk_process.STAGING_NAME_LIMIT]u8, nickname: string) 
 a_file_at_each_edge_reaches_its_nickname_whole :: proc(t: ^testing.T) {
 	sizes := int.[1, WRITE_PIECE - 1, WRITE_PIECE, WRITE_PIECE + 1, COMMIT_STEP_BYTES - 1, COMMIT_STEP_BYTES, COMMIT_STEP_BYTES + 1]
 	staging_buf: [disk_process.STAGING_NAME_LIMIT]u8
+
 	for size in sizes {
 		for head in (int.[0, 1, 100]) {
 			if head > size {
@@ -387,10 +403,12 @@ the_head_of_the_answer_shifts_the_steps :: proc(t: ^testing.T) {
 	defer free_bytes(bytes)
 	testing.expect_value(t, file_stream_piece(&stream, bytes[:100]), storage_status.Status.Ok)
 	at := 100
+
 	for at + WRITE_PIECE <= COMMIT_STEP_BYTES {
 		testing.expect_value(t, file_stream_piece(&stream, bytes[at:at + WRITE_PIECE]), storage_status.Status.Ok)
 		at += WRITE_PIECE
 	}
+
 	// 100 bytes and 31 pieces: 100 bytes short of 1 MiB, no commit yet.
 	testing.expect_value(t, stream.written, COMMIT_STEP_BYTES - WRITE_PIECE + 100)
 	testing.expect_value(t, fake.commits, 0)
@@ -412,7 +430,7 @@ a_write_that_stops_keeps_the_file_before :: proc(t: ^testing.T) {
 	fake: Fake_Store
 	defer fake_store_destroy(&fake)
 	store := fake_file_store(&fake)
-	old := bytes_of(3 * WRITE_PIECE, 9)
+	old   := bytes_of(3 * WRITE_PIECE, 9)
 	defer free_bytes(old)
 	_, status := stream_whole(&store, "hello", old, 0)
 	testing.expect_value(t, status, storage_status.Status.Ok)
@@ -422,9 +440,11 @@ a_write_that_stops_keeps_the_file_before :: proc(t: ^testing.T) {
 	testing.expect_value(t, file_stream_begin(&stream, &store, "hello"), storage_status.Status.Ok)
 	new_bytes := bytes_of(COMMIT_STEP_BYTES + WRITE_PIECE, 1)
 	defer free_bytes(new_bytes)
+
 	for at := 0; at < len(new_bytes); at += WRITE_PIECE {
 		testing.expect_value(t, file_stream_piece(&stream, new_bytes[at:at + WRITE_PIECE]), storage_status.Status.Ok)
 	}
+
 	file_stream_abandon(&stream)
 	held := fake_buf_slice(&fake_entry_find(&fake.committed, "hello").buf)
 	testing.expect(t, string(held) == string(old))
@@ -440,9 +460,9 @@ a_write_that_stops_keeps_the_file_before :: proc(t: ^testing.T) {
 
 	// The third write_range is refused: its status and the error record of
 	// the store come back, and nothing changed under the nickname.
-	fake.writes = 0
+	fake.writes        = 0
 	fake.write_failing = 3
-	fail_bytes := bytes_of(5 * WRITE_PIECE, 2)
+	fail_bytes        := bytes_of(5 * WRITE_PIECE, 2)
 	defer free_bytes(fail_bytes)
 	_, status = stream_whole(&store, "hello", fail_bytes, 0)
 	testing.expect_value(t, status, storage_status.Status.Failed)
@@ -457,7 +477,7 @@ a_write_that_stops_keeps_the_file_before :: proc(t: ^testing.T) {
 a_shorter_file_replaces_a_longer_one_whole :: proc(t: ^testing.T) {
 	fake: Fake_Store
 	defer fake_store_destroy(&fake)
-	store := fake_file_store(&fake)
+	store      := fake_file_store(&fake)
 	long_bytes := bytes_of(COMMIT_STEP_BYTES + 5, 4)
 	defer free_bytes(long_bytes)
 	_, status := stream_whole(&store, "hello", long_bytes, 0)
@@ -488,9 +508,11 @@ a_staging_name_is_no_nickname :: proc(t: ^testing.T) {
 	testing.expect(t, !disk_process.staging_name_is(disk_process.STAGING_PREFIX))
 	testing.expect(t, !disk_process.staging_name_is("hello"))
 	longest: [disk_process.NAME_LIMIT]u8
+
 	for &byte in longest {
 		byte = 'z'
 	}
+
 	longest_staging_buf: [disk_process.STAGING_NAME_LIMIT]u8
 	testing.expect_value(t, len(staging_of(&longest_staging_buf, string(longest[:]))), disk_process.STAGING_NAME_LIMIT)
 }
@@ -514,7 +536,7 @@ a_refused_drop_is_reported_then_dropped_by_the_next_write :: proc(t: ^testing.T)
 	fake: Fake_Store
 	defer fake_store_destroy(&fake)
 	store := fake_file_store(&fake)
-	old := bytes_of(WRITE_PIECE, 3)
+	old   := bytes_of(WRITE_PIECE, 3)
 	defer free_bytes(old)
 	_, status := stream_whole(&store, "hello", old, 0)
 	testing.expect_value(t, status, storage_status.Status.Ok)
@@ -541,7 +563,7 @@ a_refused_drop_is_reported_then_dropped_by_the_next_write :: proc(t: ^testing.T)
 	// The store drops again: the next write drops the held changes first,
 	// and writes the new file whole.
 	fake.drop_refused = false
-	new_bytes := bytes_of(WRITE_PIECE + 7, 5)
+	new_bytes        := bytes_of(WRITE_PIECE + 7, 5)
 	defer free_bytes(new_bytes)
 	_, status = stream_whole(&store, "hello", new_bytes, 0)
 	testing.expect_value(t, status, storage_status.Status.Ok)

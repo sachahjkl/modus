@@ -23,9 +23,9 @@ Retention_Test :: struct {
 
 @(private = "file")
 retention_test_make :: proc() -> ^Retention_Test {
-	test := (^Retention_Test)(_rt.heap_alloc(size_of(Retention_Test)))
-	test.state = (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
-	test.store = recipes_test_state_init(test.state)
+	test         := (^Retention_Test)(_rt.heap_alloc(size_of(Retention_Test)))
+	test.state    = (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
+	test.store    = recipes_test_state_init(test.state)
 	test.registry = test_registry_make()
 	test.workspace = (^Retention_Workspace)(_rt.heap_alloc(size_of(Retention_Workspace)))
 	return test
@@ -43,16 +43,16 @@ retention_test_end :: proc(test: ^Retention_Test) {
 @(private = "file")
 ret_put_object :: proc(test: ^Retention_Test, bytes: []u8) {
 	hash, _ := pr.recipe_hash_output(.Blob, bytes)
-	name := pr.blob_object_name(hash)
+	name    := pr.blob_object_name(hash)
 	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&name), bytes) == .Ok)
 }
 
 @(private = "file")
 ret_put_tree :: proc(test: ^Retention_Test, slot: int, entries: []tree_hash.Tree_Entry) -> (hash: blake3.Hash, bytes: []u8) {
 	written, _ := tree_hash.tree_encode(entries, test.trees[slot][:])
-	bytes = test.trees[slot][:written]
-	hash, _ = tree_hash.tree_hash(bytes)
-	name := pr.blob_object_name(hash)
+	bytes       = test.trees[slot][:written]
+	hash, _     = tree_hash.tree_hash(bytes)
+	name       := pr.blob_object_name(hash)
 	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&name), bytes) == .Ok)
 	return hash, bytes
 }
@@ -72,59 +72,63 @@ retention_keeps_what_is_named_and_removes_the_rest :: proc(t: ^testing.T) {
 	test := retention_test_make()
 	defer retention_test_end(test)
 
-	a, b, c, k, p, z := []u8{'a'}, []u8{'b'}, []u8{'c'}, []u8{'k'}, []u8{'p'}, []u8{'z'}
+	a, b, c, k, p, z := []u8 {'a'}, []u8 {'b'}, []u8 {'c'}, []u8 {'k'}, []u8 {'p'}, []u8 {'z'}
 	hash_of :: proc(bytes: []u8) -> blake3.Hash {
 		return blake3.hash(bytes)
 	}
+
 	for bytes in (([]u8).[a, b, c, k, p, z]) {
 		ret_put_object(test, bytes)
 	}
+
 	// The output tree of a realisation: a, and the tree sub that names b.
-	b_entry, _ := tree_hash.tree_entry_make(.Object, "b", hash_of(b))
-	sub_entries := [1]tree_hash.Tree_Entry{b_entry}
-	sub_hash, _ := ret_put_tree(test, 0, sub_entries[:])
-	a_entry, _ := tree_hash.tree_entry_make(.Object, "a", hash_of(a))
+	b_entry, _   := tree_hash.tree_entry_make(.Object, "b", hash_of(b))
+	sub_entries  := [1]tree_hash.Tree_Entry {b_entry}
+	sub_hash, _  := ret_put_tree(test, 0, sub_entries[:])
+	a_entry, _   := tree_hash.tree_entry_make(.Object, "a", hash_of(a))
 	sub_entry, _ := tree_hash.tree_entry_make(.Tree, "sub", sub_hash)
-	root_entries := [2]tree_hash.Tree_Entry{a_entry, sub_entry}
+	root_entries := [2]tree_hash.Tree_Entry {a_entry, sub_entry}
 	root_hash, root_bytes := ret_put_tree(test, 1, root_entries[:])
-	record := object_cache.Realisation_Record{recipe_hash = blake3.hash([]u8{'r'}), output_hash = root_hash, output_kind = .Tree}
+	record := object_cache.Realisation_Record {recipe_hash = blake3.hash([]u8 {'r'}), output_hash = root_hash, output_kind = .Tree}
 	object: [pr.REALISATION_OBJECT_HEAD_SIZE + 512]u8
-	written, _ := pr.encode_realisation_object(&record, 1, u64(len(root_bytes)), object[:])
+	written, _       := pr.encode_realisation_object(&record, 1, u64(len(root_bytes)), object[:])
 	realisation_name := pr.realisation_object_name(record.recipe_hash)
 	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&realisation_name), object[:written]) == .Ok)
 
 	// A recipe of the store that names c and the kernel k.
 	guest: gb.Guest_Build_Spec
-	guest.kernel_hash = hash_of(k)
-	guest.root_image_hash = blake3.hash([]u8{2})
-	guest.memory_pages = 16_384
+	guest.kernel_hash       = hash_of(k)
+	guest.root_image_hash   = blake3.hash([]u8 {2})
+	guest.memory_pages      = 16_384
 	guest.output_size_bound = 8192
 	gb.build_spec_set_command(&guest, "true")
 	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(spec)
-	spec.builder_hash = pr.guest_builder_hash()
-	spec.output_kind = .Tree
-	spec.input_count = 1
-	spec.inputs[0], _ = pr.recipe_input_make("c", .Blob, hash_of(c))
+	spec.builder_hash     = pr.guest_builder_hash()
+	spec.output_kind      = .Tree
+	spec.input_count      = 1
+	spec.inputs[0], _     = pr.recipe_input_make("c", .Blob, hash_of(c))
 	arguments_written, _ := gb.encode_build_spec(&guest, spec.arguments[:])
 	spec.arguments_length = u32(arguments_written)
-	recipe_hash, _ := pr.recipe_hash(spec)
-	recipe_bytes := ([^]u8)(_rt.heap_alloc(pr.MAX_RECIPE_OBJECT_BYTES))[:pr.MAX_RECIPE_OBJECT_BYTES]
+	recipe_hash, _       := pr.recipe_hash(spec)
+	recipe_bytes         := ([^]u8)(_rt.heap_alloc(pr.MAX_RECIPE_OBJECT_BYTES))[:pr.MAX_RECIPE_OBJECT_BYTES]
 	defer _rt.heap_free(raw_data(recipe_bytes))
 	recipe_written, _ := pr.recipe_object_encode(spec, recipe_bytes)
-	recipe_name := pr.recipe_object_name(recipe_hash)
+	recipe_name       := pr.recipe_object_name(recipe_hash)
 	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&recipe_name), recipe_bytes[:recipe_written]) == .Ok)
 	// An orphan tree that names a, which a realisation names too.
-	orphan_entries := [1]tree_hash.Tree_Entry{a_entry}
+	orphan_entries := [1]tree_hash.Tree_Entry {a_entry}
 	orphan_hash, _ := ret_put_tree(test, 2, orphan_entries[:])
 
-	extra := [1]blake3.Hash{hash_of(p)}
+	extra  := [1]blake3.Hash {hash_of(p)}
 	result := retention_collect(test.state, test.registry, extra[:], test.workspace)
 	testing.expect_value(t, result.refusal, Retention_Refusal.None)
 	testing.expect_value(t, result.removed, 2)
+
 	for kept in (blake3.Hash.[hash_of(a), hash_of(b), hash_of(c), hash_of(k), hash_of(p), sub_hash, root_hash]) {
 		testing.expect(t, ret_has_blob(test, kept), "a named object stays")
 	}
+
 	testing.expect(t, !ret_has_blob(test, hash_of(z)), "an orphan blob goes")
 	testing.expect(t, !ret_has_blob(test, orphan_hash), "an orphan tree goes")
 	testing.expect(t, pr.memory_private_store_find(test.store, pr.private_object_name_text(&realisation_name)) != nil)
@@ -150,16 +154,17 @@ retention_reads_a_realisation_only_through_its_header :: proc(t: ^testing.T) {
 		Cut,
 		None,
 	}
+
 	for change in Change {
 		test := retention_test_make()
 		defer retention_test_end(test)
-		output := []u8{'x'}
+		output := []u8 {'x'}
 		ret_put_object(test, output)
 		output_hash, _ := pr.recipe_hash_output(.Blob, output)
-		record := object_cache.Realisation_Record{recipe_hash = blake3.hash([]u8{'r'}), output_hash = output_hash, output_kind = .Blob}
+		record         := object_cache.Realisation_Record {recipe_hash = blake3.hash([]u8 {'r'}), output_hash = output_hash, output_kind = .Blob}
 		object: [pr.REALISATION_OBJECT_HEAD_SIZE]u8
-		written, _ := pr.encode_realisation_object(&record, 1, u64(len(output)), object[:])
-		bytes := object[:written]
+		written, _   := pr.encode_realisation_object(&record, 1, u64(len(output)), object[:])
+		bytes        := object[:written]
 		this_version := format_header.identity(.Realisation_Object).version
 		switch change {
 		case .Magic:
@@ -187,28 +192,30 @@ retention_reads_a_realisation_only_through_its_header :: proc(t: ^testing.T) {
 retention_removes_nothing_when_it_cannot_see_all :: proc(t: ^testing.T) {
 	test := retention_test_make()
 	defer retention_test_end(test)
-	orphan := []u8{'o'}
+	orphan := []u8 {'o'}
 	ret_put_object(test, orphan)
 	// Include the root above every directory allowed by the store.
-	leaf := []u8{'l'}
+	leaf := []u8 {'l'}
 	ret_put_object(test, leaf)
 	entry, _ := tree_hash.tree_entry_make(.Object, "l", blake3.hash(leaf))
 	hash: blake3.Hash
-	for _ in 0 ..= store.NESTING_LIMIT {
-		entries := [1]tree_hash.Tree_Entry{entry}
+
+	for _ in 0..=store.NESTING_LIMIT {
+		entries    := [1]tree_hash.Tree_Entry {entry}
 		written, _ := tree_hash.tree_encode(entries[:], test.trees[3][:])
-		hash, _ = tree_hash.tree_hash(test.trees[3][:written])
-		name := pr.blob_object_name(hash)
+		hash, _     = tree_hash.tree_hash(test.trees[3][:written])
+		name       := pr.blob_object_name(hash)
 		assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&name), test.trees[3][:written]) == .Ok)
 		entry, _ = tree_hash.tree_entry_make(.Tree, "d", hash)
 	}
+
 	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(spec)
 	spec.builder_hash = pr.inputs_tree_builder_hash()
-	spec.output_kind = .Tree
-	spec.input_count = 1
+	spec.output_kind  = .Tree
+	spec.input_count  = 1
 	spec.inputs[0], _ = pr.recipe_input_make("deep", .Tree, hash)
-	_, refusal := register_recipe(test.registry, spec)
+	_, refusal       := register_recipe(test.registry, spec)
 	assert(refusal == .None)
 	result := retention_collect(test.state, test.registry, nil, test.workspace)
 	testing.expect_value(t, result.refusal, Retention_Refusal.None)
@@ -216,7 +223,7 @@ retention_removes_nothing_when_it_cannot_see_all :: proc(t: ^testing.T) {
 	testing.expect(t, ret_has_blob(test, blake3.hash(leaf)))
 	ret_put_object(test, orphan)
 
-	test.registry^ = {}
+	test.registry^        = {}
 	test.state.store.list = nil
 	failed := retention_collect(test.state, test.registry, nil, test.workspace)
 	testing.expect_value(t, failed.refusal, Retention_Refusal.Store_Failed)
@@ -233,22 +240,22 @@ retention_walks_a_put_tree_that_a_recipe_names :: proc(t: ^testing.T) {
 	for named in (bool.[true, false]) {
 		test := retention_test_make()
 		defer retention_test_end(test)
-		child := []u8{'c', 'h', 'i', 'l', 'd'}
+		child := []u8 {'c', 'h', 'i', 'l', 'd'}
 		ret_put_object(test, child)
 		entry, _ := tree_hash.tree_entry_make(.Object, "child", blake3.hash(child))
-		entries := [1]tree_hash.Tree_Entry{entry}
-		tree, _ := ret_put_tree(test, 0, entries[:])
+		entries  := [1]tree_hash.Tree_Entry {entry}
+		tree, _  := ret_put_tree(test, 0, entries[:])
 		if named {
 			spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 			defer _rt.heap_free(spec)
 			spec.builder_hash = pr.inputs_tree_builder_hash()
-			spec.output_kind = .Tree
-			spec.input_count = 1
+			spec.output_kind  = .Tree
+			spec.input_count  = 1
 			spec.inputs[0], _ = pr.recipe_input_make("put", .Tree, tree)
-			_, refusal := register_recipe(test.registry, spec)
+			_, refusal       := register_recipe(test.registry, spec)
 			assert(refusal == .None)
 		}
-		extra := [1]blake3.Hash{tree}
+		extra  := [1]blake3.Hash {tree}
 		result := retention_collect(test.state, test.registry, extra[:], test.workspace)
 		testing.expect_value(t, result.refusal, Retention_Refusal.None)
 		testing.expect_value(t, result.removed, 0)
@@ -266,13 +273,13 @@ retention_keeps_what_the_queue_will_read :: proc(t: ^testing.T) {
 	for with_queue in (bool.[true, false]) {
 		test := retention_test_make()
 		defer retention_test_end(test)
-		input, kernel := []u8{'i', 'n'}, []u8{'k', 'e'}
+		input, kernel := []u8 {'i', 'n'}, []u8 {'k', 'e'}
 		ret_put_object(test, input)
 		ret_put_object(test, kernel)
 		guest: gb.Guest_Build_Spec
-		guest.kernel_hash = blake3.hash(kernel)
-		guest.root_image_hash = blake3.hash([]u8{2})
-		guest.memory_pages = 16_384
+		guest.kernel_hash       = blake3.hash(kernel)
+		guest.root_image_hash   = blake3.hash([]u8 {2})
+		guest.memory_pages      = 16_384
 		guest.output_size_bound = 8192
 		gb.build_spec_set_command(&guest, "true")
 		queue := (^Guest_Queue)(_rt.heap_alloc(size_of(Guest_Queue)))
@@ -281,16 +288,16 @@ retention_keeps_what_the_queue_will_read :: proc(t: ^testing.T) {
 		defer _rt.heap_free(job)
 		job.principal = GUEST_QUEUE_RING_PRINCIPAL
 		job.from_ring = true
-		job.mode = .Build_Only
+		job.mode      = .Build_Only
 		job.spec.builder_hash = pr.guest_builder_hash()
-		job.spec.output_kind = .Tree
-		job.spec.input_count = 1
+		job.spec.output_kind  = .Tree
+		job.spec.input_count  = 1
 		job.spec.inputs[0], _ = pr.recipe_input_make("in", .Blob, blake3.hash(input))
 		written, _ := gb.encode_build_spec(&guest, job.spec.arguments[:])
 		job.spec.arguments_length = u32(written)
-		job.recipe_hash, _ = pr.recipe_hash(&job.spec)
+		job.recipe_hash, _        = pr.recipe_hash(&job.spec)
 		assert(guest_queue_push(queue, job^) == .None)
-		result := retention_collect(test.state, test.registry, nil, test.workspace, with_queue ? queue : nil)
+		result := retention_collect(test.state, test.registry, nil, test.workspace, with_queue ?queue: nil)
 		testing.expect_value(t, result.refusal, Retention_Refusal.None)
 		testing.expect(t, ret_has_blob(test, blake3.hash(input)) == with_queue, "the input of a queued build stays only when queue is given")
 		testing.expect(t, ret_has_blob(test, blake3.hash(kernel)) == with_queue, "the kernel of a queued build stays only when queue is given")
@@ -304,27 +311,27 @@ retention_keeps_active_build_and_pinned_trees :: proc(t: ^testing.T) {
 	test := retention_test_make()
 	defer retention_test_end(test)
 
-	active_in := []u8{'a', 'c', 't'}
-	pin_leaf := []u8{'p', 'i', 'n'}
-	orphan := []u8{'o', 'r', 'p'}
+	active_in := []u8 {'a', 'c', 't'}
+	pin_leaf  := []u8 {'p', 'i', 'n'}
+	orphan    := []u8 {'o', 'r', 'p'}
 	ret_put_object(test, active_in)
 	ret_put_object(test, pin_leaf)
 	ret_put_object(test, orphan)
 
 	pin_entry, _ := tree_hash.tree_entry_make(.Object, "pinned", blake3.hash(pin_leaf))
-	pin_entries := [1]tree_hash.Tree_Entry{pin_entry}
-	pin_tree, _ := ret_put_tree(test, 0, pin_entries[:])
+	pin_entries  := [1]tree_hash.Tree_Entry {pin_entry}
+	pin_tree, _  := ret_put_tree(test, 0, pin_entries[:])
 
 	active_spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(active_spec)
 	active_spec.builder_hash = pr.inputs_tree_builder_hash()
-	active_spec.output_kind = .Tree
-	active_spec.input_count = 1
+	active_spec.output_kind  = .Tree
+	active_spec.input_count  = 1
 	active_spec.inputs[0], _ = pr.recipe_input_make("in", .Blob, blake3.hash(active_in))
-	test.state.building = active_spec
+	test.state.building      = active_spec
 	defer { test.state.building = nil }
 
-	pins := [1]blake3.Hash{pin_tree}
+	pins   := [1]blake3.Hash {pin_tree}
 	result := retention_collect(test.state, test.registry, nil, test.workspace, nil, pins[:])
 	testing.expect_value(t, result.refusal, Retention_Refusal.None)
 	testing.expect_value(t, result.removed, 1)
@@ -350,9 +357,9 @@ Test_Collector :: struct {
 @(private)
 test_collector_install :: proc(collector: ^Test_Collector) {
 	collector.state.collect_before_evict = proc "contextless" (user_data: rawptr) -> bool {
-		context_data := (^Test_Collector)(user_data)
+		context_data       := (^Test_Collector)(user_data)
 		context_data.calls += 1
-		state := context_data.state
+		state  := context_data.state
 		result := retention_collect(state, state.registry, nil, context_data.workspace)
 		return result.refusal == .None
 	}
@@ -364,13 +371,15 @@ retention_test_limit :: proc(test: ^Retention_Test) {
 	// Give the memory store a usage callback with a tight 20-block limit
 	// (75% retention guard = 15 blocks).
 	test.state.store.usage = proc "contextless" (user: rawptr) -> (blocks: i64, limit: i64, status: pr.Private_Store_Status) {
-		ms := (^pr.Memory_Private_Store)(user)
+		ms        := (^pr.Memory_Private_Store)(user)
 		total: i64 = 0
-		for index in 0 ..< len(ms.objects) {
+
+		for index in 0..<len(ms.objects) {
 			if ms.objects[index].used {
 				total += i64((u64(ms.objects[index].length) + STORE_BLOCK_BYTES - 1) / STORE_BLOCK_BYTES) + 1
 			}
 		}
+
 		return total, 20, .Ok
 	}
 }
@@ -382,22 +391,22 @@ retention_evicts_only_the_head_of_a_shared_leaf :: proc(t: ^testing.T) {
 	test := retention_test_make()
 	defer retention_test_end(test)
 	retention_test_limit(test)
-	collector := Test_Collector{state = test.state, workspace = test.workspace}
+	collector := Test_Collector {state = test.state, workspace = test.workspace}
 	test_collector_install(&collector)
 
-	leaf := []u8{'a'}
+	leaf := []u8 {'a'}
 	hash := blake3.hash(leaf)
 	ret_put_object(test, leaf)
 	store_local_object(test.state, hash, .Blob, u64(len(leaf)))
-	entry, _ := tree_hash.tree_entry_make(.Object, "leaf", hash)
-	entries := [1]tree_hash.Tree_Entry{entry}
+	entry, _    := tree_hash.tree_entry_make(.Object, "leaf", hash)
+	entries     := [1]tree_hash.Tree_Entry {entry}
 	tree, bytes := ret_put_tree(test, 0, entries[:])
-	first := object_cache.Realisation_Record{recipe_hash = blake3.hash([]u8{'1'}), output_hash = hash, output_kind = .Blob}
-	second := object_cache.Realisation_Record{recipe_hash = blake3.hash([]u8{'2'}), output_hash = tree, output_kind = .Tree}
+	first       := object_cache.Realisation_Record {recipe_hash = blake3.hash([]u8 {'1'}), output_hash = hash, output_kind = .Blob}
+	second      := object_cache.Realisation_Record {recipe_hash = blake3.hash([]u8 {'2'}), output_hash = tree, output_kind = .Tree}
 	head: [pr.REALISATION_OBJECT_HEAD_SIZE]u8
-	first_name := pr.realisation_object_name(first.recipe_hash)
+	first_name  := pr.realisation_object_name(first.recipe_hash)
 	second_name := pr.realisation_object_name(second.recipe_hash)
-	written, _ := pr.encode_realisation_object(&first, 1, u64(len(leaf)), head[:])
+	written, _  := pr.encode_realisation_object(&first, 1, u64(len(leaf)), head[:])
 	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&first_name), head[:written]) == .Ok)
 	written, _ = pr.encode_realisation_object(&second, 1, u64(len(bytes)), head[:])
 	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&second_name), head[:written]) == .Ok)
@@ -431,31 +440,36 @@ retention_make_room_collects_orphans_before_evicting_realisations :: proc(t: ^te
 
 	// Write one live realisation referencing a 4 KiB output (3 blocks + head).
 	live_payload: [4096]u8
-	for i in 0 ..< len(live_payload) {
+
+	for i in 0..<len(live_payload) {
 		live_payload[i] = u8((i * 7 + 3) & 0xFF)
 	}
+
 	live_hash := blake3.hash(live_payload[:])
 	live_name := pr.blob_object_name(live_hash)
 	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&live_name), live_payload[:]) == .Ok)
-	record := object_cache.Realisation_Record{recipe_hash = blake3.hash([]u8{'l', 'i', 'v', 'e'}), output_hash = live_hash, output_kind = .Blob}
+	record := object_cache.Realisation_Record {recipe_hash = blake3.hash([]u8 {'l', 'i', 'v', 'e'}), output_hash = live_hash, output_kind = .Blob}
 	head: [pr.REALISATION_OBJECT_HEAD_SIZE]u8
 	written, _ := pr.encode_realisation_object(&record, 1, u64(len(live_payload)), head[:])
-	real_name := pr.realisation_object_name(record.recipe_hash)
+	real_name  := pr.realisation_object_name(record.recipe_hash)
 	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&real_name), head[:written]) == .Ok)
 
 	// Write several unreferenced orphan blobs so the store exceeds 75% guard.
 	orphan_hashes: [4]blake3.Hash
-	for k in 0 ..< 4 {
+
+	for k in 0..<4 {
 		buf: [8192]u8
-		for i in 0 ..< len(buf) {
+
+		for i in 0..<len(buf) {
 			buf[i] = u8((i + k * 53) & 0xFF)
 		}
+
 		orphan_hashes[k] = blake3.hash(buf[:])
 		oname := pr.blob_object_name(orphan_hashes[k])
 		assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&oname), buf[:]) == .Ok)
 	}
 
-	ctx := Test_Collector{state = test.state, workspace = test.workspace}
+	ctx := Test_Collector {state = test.state, workspace = test.workspace}
 	test.state.registry = test.registry
 	test_collector_install(&ctx)
 
@@ -466,6 +480,7 @@ retention_make_room_collects_orphans_before_evicting_realisations :: proc(t: ^te
 	testing.expect_value(t, test.state.counters.retention_removals, u64(0))
 	testing.expect(t, ret_has_blob(test, live_hash), "live realisation output stayed untouched")
 	testing.expect(t, pr.memory_private_store_find(test.store, pr.private_object_name_text(&real_name)) != nil, "live realisation head stayed untouched")
+
 	for h in orphan_hashes {
 		testing.expect(t, !ret_has_blob(test, h), "unreferenced orphan was reclaimed")
 	}
@@ -505,12 +520,12 @@ retention_keeps_inputs_of_stored_output_entry_recipe :: proc(t: ^testing.T) {
 	test := retention_test_make()
 	defer retention_test_end(test)
 
-	live_src := transmute([]u8)string("live source payload kept by output-entry recipe")
+	live_src  := transmute([]u8) string("live source payload kept by output-entry recipe")
 	live_hash := blake3.hash(live_src)
 	live_name := pr.blob_object_name(live_hash)
 	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&live_name), live_src) == .Ok)
 
-	orphan_src := transmute([]u8)string("unreferenced orphan payload")
+	orphan_src  := transmute([]u8) string("unreferenced orphan payload")
 	orphan_hash := blake3.hash(orphan_src)
 	orphan_name := pr.blob_object_name(orphan_hash)
 	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&orphan_name), orphan_src) == .Ok)
@@ -518,25 +533,27 @@ retention_keeps_inputs_of_stored_output_entry_recipe :: proc(t: ^testing.T) {
 	enc_names := (^pr.Entry_Name_Table)(_rt.heap_alloc(size_of(pr.Entry_Name_Table)))
 	defer _rt.heap_free(enc_names)
 	arena_cap := pr.RING_ENTRY_NAMES_MOST - pr.ENTRY_NAMES_INLINE
-	arena := ([^]pr.Entry_Name)(_rt.heap_alloc(size_of(pr.Entry_Name) * arena_cap))[:arena_cap]
+	arena     := ([^]pr.Entry_Name)(_rt.heap_alloc(size_of(pr.Entry_Name) * arena_cap))[:arena_cap]
 	defer _rt.heap_free(raw_data(arena))
 	enc_names.arena = arena
 	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(spec)
 	spec.entry_names = enc_names
-	testing.expect_value(t, pr.recipe_builder_set(spec, blake3.hash([]u8{'b'}), "builder_entry"), pr.Recipe_Refusal.None)
-	spec.output_kind = .Tree
+	testing.expect_value(t, pr.recipe_builder_set(spec, blake3.hash([]u8 {'b'}), "builder_entry"), pr.Recipe_Refusal.None)
+	spec.output_kind  = .Tree
 	spec.inputs[0], _ = pr.recipe_input_make("src", .Blob, live_hash)
 	// Add 5 distinct output-entry inputs so decoding crosses ENTRY_NAMES_INLINE (4).
-	entry_names := [5]string{"e0", "e1", "e2", "e3", "e4"}
-	in_names := [5]string{"dep0", "dep1", "dep2", "dep3", "dep4"}
+	entry_names := [5]string {"e0", "e1", "e2", "e3", "e4"}
+	in_names    := [5]string {"dep0", "dep1", "dep2", "dep3", "dep4"}
+
 	for ename, idx in entry_names {
-		in_rec, r := pr.recipe_entry_input_make(enc_names, in_names[idx], blake3.hash([]u8{u8('d' + idx)}), ename)
+		in_rec, r := pr.recipe_entry_input_make(enc_names, in_names[idx], blake3.hash([]u8 {u8('d' + idx)}), ename)
 		testing.expect_value(t, r, pr.Recipe_Refusal.None)
 		spec.inputs[1 + idx] = in_rec
 	}
+
 	spec.input_count = 6
-	rhash, hr := pr.recipe_hash(spec)
+	rhash, hr       := pr.recipe_hash(spec)
 	testing.expect_value(t, hr, pr.Recipe_Refusal.None)
 
 	encoded := ([^]u8)(_rt.heap_alloc(pr.MAX_RECIPE_OBJECT_BYTES))[:pr.MAX_RECIPE_OBJECT_BYTES]

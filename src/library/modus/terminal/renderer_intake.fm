@@ -17,13 +17,13 @@
 
 // What a renderer draws after one record.
 Renderer_Step :: enum u8 {
-	None  = 0, // Nothing that the renderer shows changed.
-	Text  = 1, // A run of text: Renderer_Intake.text, with Renderer_Event.style.
-	Clear = 2, // Forget all the lines.
-	Edit  = 3, // The edit line changed: Renderer_Intake.edit.
-	List  = 4, // The completion list changed: Renderer_Intake.list.shown.
+	None   = 0, // Nothing that the renderer shows changed.
+	Text   = 1, // A run of text: Renderer_Intake.text, with Renderer_Event.style.
+	Clear  = 2, // Forget all the lines.
+	Edit   = 3, // The edit line changed: Renderer_Intake.edit.
+	List   = 4, // The completion list changed: Renderer_Intake.list.shown.
 	Status = 5, // The status line changed: Renderer_Intake.status.
-	Hint  = 6, // The hint line changed: Renderer_Intake.hint.
+	Hint   = 6, // The hint line changed: Renderer_Intake.hint.
 }
 
 // What one record gives a renderer.
@@ -55,31 +55,31 @@ Renderer_Status :: struct {
 // renderer never reads a byte past the form that it shows. No text: no
 // hint line.
 Renderer_Hint :: struct {
-	text:              [RUN_LIMIT]u8,
-	length:            int,
-	long_bytes:        int, // The bytes of the long form, at the start of text; the short form follows.
-	mark_start:        int, // The first marked byte of the long form.
-	mark_length:       int,
+	text:        [RUN_LIMIT]u8,
+	length:      int,
+	long_bytes:  int, // The bytes of the long form, at the start of text; the short form follows.
+	mark_start:  int, // The first marked byte of the long form.
+	mark_length: int,
 	short_mark_start:  int, // The first marked byte of the short form, from its own start.
 	short_mark_length: int,
-	style:             Style,
+	style: Style,
 }
 
 // The state of the intake. Zero is an intake with no text region: each
 // text reads as empty.
 Renderer_Intake :: struct {
-	text_region:       []u8, // The text region of the terminal ring.
-	read:              u64, // The bytes of the text region read so far.
-	text:              [RUN_LIMIT]u8, // The text of the last Text record.
-	text_length:       int,
-	edit:              Renderer_Edit,
-	edit_staging:      Edit_Staging, // The parts of the next edit line.
-	status:            Renderer_Status,
-	hint:              Renderer_Hint,
+	text_region:  []u8, // The text region of the terminal ring.
+	read:         u64, // The bytes of the text region read so far.
+	text:         [RUN_LIMIT]u8, // The text of the last Text record.
+	text_length:  int,
+	edit:         Renderer_Edit,
+	edit_staging: Edit_Staging, // The parts of the next edit line.
+	status:       Renderer_Status,
+	hint:         Renderer_Hint,
 	edit_runs_pending: code_runs.Edit_Code_Runs, // The runs that the next Edit record takes.
-	list:              List_Keeping,
-	records_refused:   u64, // Records whose word names no record.
-	runs_refused:      u64, // Runs for the edit line that did not fit it, or that named no target that takes runs.
+	list: List_Keeping,
+	records_refused: u64, // Records whose word names no record.
+	runs_refused:    u64, // Runs for the edit line that did not fit it, or that named no target that takes runs.
 }
 
 // renderer_intake_make gives an intake that reads the text region.
@@ -95,14 +95,14 @@ renderer_intake_make :: proc "contextless" (text_region: []u8) -> Renderer_Intak
 // parts: the region starts again at its first byte after its last. A count
 // past RUN_LIMIT is cut to it, as the terminal of the desktop cuts it.
 renderer_take :: proc "contextless" (intake: ^Renderer_Intake, count: u32) -> (first, second: []u8) {
-	count := int(min(count, RUN_LIMIT))
+	count       := int(min(count, RUN_LIMIT))
 	region_size := len(intake.text_region)
-	start := intake.read
+	start       := intake.read
 	intake.read += u64(count)
 	if region_size == 0 {
 		return nil, nil
 	}
-	place := int(start % u64(region_size))
+	place      := int(start % u64(region_size))
 	first_size := min(count, region_size - place)
 	// The second part ends before the first part starts: a region smaller
 	// than a record never gives a byte twice.
@@ -117,7 +117,7 @@ renderer_mark_inside :: proc "contextless" (start, length: u64, size: int) -> (i
 	if start >= u64(size) {
 		return 0, 0
 	}
-	inside_start = int(start)
+	inside_start  = int(start)
 	inside_length = int(min(length, u64(size - inside_start)))
 	return
 }
@@ -134,22 +134,22 @@ renderer_intake_take :: proc "contextless" (intake: ^Renderer_Intake, record: ri
 		// kind_of_ring_word refuses it.
 		return {}
 	case .Text:
-		first, second := renderer_take(intake, record.tag)
-		intake.text_length = copy(intake.text[:], first)
+		first, second      := renderer_take(intake, record.tag)
+		intake.text_length  = copy(intake.text[:], first)
 		intake.text_length += copy(intake.text[intake.text_length:], second)
-		return {step = .Text, style = transmute(Style)record.values[0]}
+		return {step = .Text, style = transmute(Style) record.values[0]}
 	case .Status:
 		first, second := renderer_take(intake, record.tag)
-		status := &intake.status
-		status^ = {value = record.values[1], total = record.values[2], style = transmute(Style)record.values[0]}
-		status.length = copy(status.text[:], first)
+		status        := &intake.status
+		status^        = {value = record.values[1], total = record.values[2], style = transmute(Style) record.values[0]}
+		status.length  = copy(status.text[:], first)
 		status.length += copy(status.text[status.length:], second)
 		return {step = .Status, style = status.style}
 	case .Hint:
 		first, second := renderer_take(intake, record.tag)
-		hint := &intake.hint
-		hint^ = {style = transmute(Style)record.values[0]}
-		hint.length = copy(hint.text[:], first)
+		hint        := &intake.hint
+		hint^        = {style = transmute(Style) record.values[0]}
+		hint.length  = copy(hint.text[:], first)
 		hint.length += copy(hint.text[hint.length:], second)
 		hint.long_bytes = int(min(record.values[3], u64(hint.length)))
 		hint.mark_start, hint.mark_length = renderer_mark_inside(record.values[1], record.values[2], hint.long_bytes)
@@ -159,19 +159,19 @@ renderer_intake_take :: proc "contextless" (intake: ^Renderer_Intake, record: ri
 		return {step = .Clear}
 	case .Edit:
 		first, second := renderer_take(intake, record.tag)
-		edit := &intake.edit
-		edit^ = {}
+		edit       := &intake.edit
+		edit^       = {}
 		edit.length = edit_staging_end(&intake.edit_staging, first, second, &edit.text)
 		if record.values[1] != NO_CURSOR {
 			edit.has_cursor = true
-			edit.cursor = int(min(record.values[1], u64(edit.length)))
+			edit.cursor     = int(min(record.values[1], u64(edit.length)))
 		}
 		edit.code = intake.edit_runs_pending
 		intake.edit_runs_pending = {}
 		if edit.code.count != 0 && !code_runs.code_runs_check(&edit.code, edit.length) {
 			intake.runs_refused += 1
 		}
-		return {step = .Edit, style = transmute(Style)record.values[0]}
+		return {step = .Edit, style = transmute(Style) record.values[0]}
 	case .List_Row:
 		first, second := renderer_take(intake, record.tag)
 		list_keep_row(&intake.list, record.values, first, second)

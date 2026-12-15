@@ -48,9 +48,9 @@ kind_field :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, bound: bool = t
 	case .None:
 		return value_kinds.text_field("unknown", KIND_FIELD_BYTES)
 	case .Boot_Keyboard:
-		return value_kinds.text_field(bound ? "keyboard" : "keyboard_off", KIND_FIELD_BYTES)
+		return value_kinds.text_field(bound ?"keyboard": "keyboard_off", KIND_FIELD_BYTES)
 	case .Boot_Mouse:
-		return value_kinds.text_field(bound ? "mouse" : "mouse_off", KIND_FIELD_BYTES)
+		return value_kinds.text_field(bound ?"mouse": "mouse_off", KIND_FIELD_BYTES)
 	}
 	return value_kinds.text_field("unknown", KIND_FIELD_BYTES)
 }

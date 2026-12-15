@@ -57,12 +57,12 @@ Register_Row :: struct {
 
 // One frame of the stack of a held thread: stack().
 Frame_Row :: struct {
-	frame:          i64, // 0: the instruction of the thread. Each next one: a caller.
-	module:         [32]u8,
-	procedure:      [80]u8,
-	offset:         i64, // The offset in the procedure of the instruction (frame 0) or of the return address.
-	file:           [80]u8,
-	line:           i64, // The line of the instruction, or of the call.
+	frame:     i64, // 0: the instruction of the thread. Each next one: a caller.
+	module:    [32]u8,
+	procedure: [80]u8,
+	offset:    i64, // The offset in the procedure of the instruction (frame 0) or of the return address.
+	file:      [80]u8,
+	line:      i64, // The line of the instruction, or of the call.
 	frame_pointer:  [20]u8,
 	return_address: [20]u8,
 }
@@ -123,15 +123,15 @@ Event_Row :: struct {
 
 @(rodata)
 thread_states := [op.Process_State]string {
-	.None    = "",
+	.None = "",
 	.Created = "created",
-	.Ready   = "ready",
+	.Ready = "ready",
 	.Waiting = "waiting",
 	.Stopped = "ended",
 }
 
 @(rodata)
-register_names := [18]string{"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rip", "rflags"}
+register_names := [18]string {"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rip", "rflags"}
 
 // The flags of rflags that a row names, by their bit.
 Flag_Name :: struct {
@@ -140,7 +140,7 @@ Flag_Name :: struct {
 }
 
 @(rodata)
-flag_names := [9]Flag_Name{{0, "carry"}, {2, "parity"}, {4, "adjust"}, {6, "zero"}, {7, "sign"}, {8, "trap"}, {9, "interrupt"}, {10, "direction"}, {11, "overflow"}}
+flag_names := [9]Flag_Name {{0, "carry"}, {2, "parity"}, {4, "adjust"}, {6, "zero"}, {7, "sign"}, {8, "trap"}, {9, "interrupt"}, {10, "direction"}, {11, "overflow"}}
 
 PROCESS_NAME_LIMIT :: 31 // The bytes of the name of a process in a command of the root ring.
 
@@ -150,9 +150,9 @@ memory_bytes: [MEMORY_COUNT_LIMIT]u8
 // thread_row_fill writes the row of one thread: its state, and its
 // instruction with its place when its registers can be read.
 thread_row_fill :: proc "contextless" (row: ^Thread_Row, item: ^op.Thread_Report) {
-	row^ = {thread = i64(item.number)}
+	row^    = {thread = i64(item.number)}
 	number := u64(item.number)
-	state := item.state <= max(op.Process_State) ? thread_states[item.state] : ""
+	state  := item.state <= max(op.Process_State) ?thread_states[item.state]: ""
 	if number < THREAD_CAPACITY {
 		if session.threads[number].waits {
 			state = "stopped"
@@ -176,6 +176,7 @@ thread_row_fill :: proc "contextless" (row: ^Thread_Row, item: ^op.Thread_Report
 // the one with the number `only`. It gives the count of rows.
 thread_rows :: proc "contextless" (result: ^[]Thread_Row, only: i64 = -1, pending: i64 = 0) -> i64 {
 	total := 0
+
 	for &item in report_threads.threads[:min(report_threads.count, op.THREAD_REPORT_CAPACITY)] {
 		if only >= 0 && i64(item.number) != only {
 			continue
@@ -186,6 +187,7 @@ thread_rows :: proc "contextless" (result: ^[]Thread_Row, only: i64 = -1, pendin
 		}
 		total += 1
 	}
+
 	return i64(total)
 }
 
@@ -262,7 +264,7 @@ attach :: proc "c" (process: ^string, result: ^[]Attached, error: ^errors.Error_
 		root_debug_end(name, caller.ring_memory)
 		return party_answer_refused(error), 0
 	}
-	hash := transmute([32]u8)[4]u64{completion.values[1], completion.values[2], completion.values[3], completion.values[4]}
+	hash := transmute([32]u8)[4]u64 {completion.values[1], completion.values[2], completion.values[3], completion.values[4]}
 	slot, process_serial, matches := slot_find(name, hash)
 	if matches != 1 {
 		system.close(handle)
@@ -270,26 +272,28 @@ attach :: proc "c" (process: ^string, result: ^[]Attached, error: ^errors.Error_
 		if matches == 0 {
 			return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Processes, 1)
 		}
-		system.log_fact(.Info, Attach_Ambiguous{matches = u64(matches), debugged_process = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Attach_Ambiguous {matches = u64(matches), debugged_process = value_kinds.module_name_field(name)})
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Processes, 1, i64(matches), 1)
 	}
+
 	// The records of an earlier debugging are of no thread of this process.
 	for {
 		if _, more := record_next_ready(); !more {
 			break
 		}
 	}
+
 	if status := system.debug_attach(handle); status != .Succeeded {
 		system.close(handle)
 		root_debug_end(name, caller.ring_memory)
 		return session_refused(error, status), 0
 	}
 	session = {
-		attached       = true,
-		process        = handle,
-		caller_ring    = caller.ring_memory,
-		hash           = hash,
-		slot           = slot,
+		attached    = true,
+		process     = handle,
+		caller_ring = caller.ring_memory,
+		hash        = hash,
+		slot        = slot,
 		process_serial = process_serial,
 	}
 	session.name_count = copy(session.name[:], name)
@@ -299,15 +303,17 @@ attach :: proc "c" (process: ^string, result: ^[]Attached, error: ^errors.Error_
 	if disk_hash, from_disk := disk_module_of(); from_disk {
 		disk_debug_object_read(name, caller.ring_memory, disk_hash, completion.values[5])
 	}
-	described := 0
+	described    := 0
 	module_count := int(min(report_modules.count, op.PROCESS_MODULE_CAPACITY))
+
 	for &record in report_modules.modules[:module_count] {
 		if debug_object_for(record.hash) != nil {
 			described += 1
 		}
 	}
+
 	thread_count := min(report_threads.count, op.THREAD_REPORT_CAPACITY)
-	system.log_fact(.Info, Attach_Done{threads = thread_count, modules = u64(module_count), described = u64(described), debugged_process = value_kinds.module_name_field(name), caller = value_kinds.module_name_field(system.name_of(caller.caller[:]))})
+	system.log_fact(.Info, Attach_Done {threads = thread_count, modules = u64(module_count), described = u64(described), debugged_process = value_kinds.module_name_field(name), caller = value_kinds.module_name_field(system.name_of(caller.caller[:]))})
 	if len(result^) > 0 {
 		row := &result[0]
 		row^ = {slot = i64(slot), threads = i64(thread_count), modules = i64(module_count), described = i64(described)}
@@ -351,6 +357,7 @@ processes :: proc "c" (result: ^[]Process_Row, error: ^errors.Error_Record) -> (
 	limit := system.time() + PROCESSES_LIST_MILLISECONDS
 	total: i64
 	place: u64
+
 	for {
 		completion := root_debuggable(caller.ring_memory, place, limit) or {
 			return call_outcome.fail(error, .Callee_Unavailable, .No_Answer, .Milliseconds, 0, 0, PROCESSES_LIST_MILLISECONDS)
@@ -410,6 +417,7 @@ process_row_holds :: proc "contextless" (rows: []Process_Row, name: string) -> b
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -433,16 +441,19 @@ detach :: proc "c" (result: ^[]Detached, error: ^errors.Error_Record) -> (outcom
 		return failure, 0
 	}
 	breakpoints, held := 0, 0
+
 	for item in session.breaks {
 		if item.kind != .None {
 			breakpoints += 1
 		}
 	}
+
 	for hold in session.threads {
 		if hold.held || hold.waits {
 			held += 1
 		}
 	}
+
 	status := system.debug_detach(session.process)
 	if len(result^) > 0 {
 		row := &result[0]
@@ -558,7 +569,8 @@ continue_all :: proc "c" (result: ^[]Thread_Row, error: ^errors.Error_Record) ->
 	}
 	breaks_apply()
 	first_failure := call_outcome.Call_Outcome.Succeeded
-	for number in 0 ..< u64(THREAD_CAPACITY) {
+
+	for number in 0..<u64(THREAD_CAPACITY) {
 		if !thread_stopped(number) {
 			continue
 		}
@@ -566,6 +578,7 @@ continue_all :: proc "c" (result: ^[]Thread_Row, error: ^errors.Error_Record) ->
 			first_failure = status
 		}
 	}
+
 	if first_failure != .Succeeded {
 		// The threads before the first refusal run again, and the others
 		// stay held: the rows say which.
@@ -599,6 +612,7 @@ registers :: proc "c" (thread: i64, result: ^[]Register_Row, error: ^errors.Erro
 		return session_refused(error, status), 0
 	}
 	words := (^[18]u64)(&image_of_thread)^
+
 	for name, index in register_names {
 		if index >= len(result^) {
 			break
@@ -607,7 +621,7 @@ registers :: proc "c" (thread: i64, result: ^[]Register_Row, error: ^errors.Erro
 		row^ = {}
 		system.format(row.name[:], name)
 		hex_column(row.value[:], words[index])
-		writer := system.Writer{buffer = row.about[:]}
+		writer := system.Writer {buffer = row.about[:]}
 		switch name {
 		case "rip":
 			found := place_of_address(words[index])
@@ -629,6 +643,7 @@ registers :: proc "c" (thread: i64, result: ^[]Register_Row, error: ^errors.Erro
 		}
 		system.written(&writer)
 	}
+
 	return .Succeeded, i64(len(register_names))
 }
 
@@ -665,13 +680,14 @@ stack :: proc "c" (thread: i64, result: ^[]Frame_Row, error: ^errors.Error_Recor
 	if status != .Succeeded {
 		return session_refused(error, status), 0
 	}
-	for index in 0 ..< walked.count {
+
+	for index in 0..<walked.count {
 		if index >= len(result^) {
 			break
 		}
 		frame := walked.frames[index]
-		row := &result[index]
-		row^ = {frame = i64(index)}
+		row   := &result[index]
+		row^   = {frame = i64(index)}
 		place_columns(place_of_address(debugging.frame_lookup_address(frame, index)), row.module[:], row.procedure[:], &row.offset, row.file[:], &row.line)
 		if index > 0 {
 			row.offset += 1 // The offset of the return address, not of the byte before it.
@@ -679,6 +695,7 @@ stack :: proc "c" (thread: i64, result: ^[]Frame_Row, error: ^errors.Error_Recor
 		hex_column(row.frame_pointer[:], frame.frame_pointer)
 		hex_column(row.return_address[:], frame.return_address)
 	}
+
 	return .Succeeded, i64(walked.count)
 }
 
@@ -705,7 +722,7 @@ frame_of_arguments :: proc "contextless" (thread: i64, frame: i64, needs_object:
 	if frame < 0 || frame >= i64(walked.count) {
 		return {}, refuse(error, .Nothing_Has_That_Name, .Absent, .Stack_Frames, 2)
 	}
-	place = {walked = walked, frame = int(frame)}
+	place       = {walked = walked, frame = int(frame)}
 	place.found = place_of_address(debugging.frame_lookup_address(walked.frames[frame], int(frame)))
 	if needs_object && place.found.object == nil {
 		return {}, refuse(error, .Nothing_Has_That_Name, .Absent, .Debug_Objects, 2)
@@ -714,12 +731,12 @@ frame_of_arguments :: proc "contextless" (thread: i64, frame: i64, needs_object:
 }
 
 @(rodata)
-location_register_names := [debug_object.REGISTER_COUNT]string{"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rip"}
+location_register_names := [debug_object.REGISTER_COUNT]string {"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rip"}
 
 // location_write writes a variable location: "rbp - 16", "rsp + 8",
 // "register rdi", "not readable".
 location_write :: proc "contextless" (writer: ^system.Writer, variable: debug_object.Variable_Description) {
-	register: string = variable.register < debug_object.REGISTER_COUNT ? location_register_names[variable.register] : "?"
+	register: string = variable.register < debug_object.REGISTER_COUNT ?location_register_names[variable.register]: "?"
 	switch variable.location {
 	case .Not_Readable:
 		system.write_part(writer, "not readable")
@@ -789,11 +806,12 @@ locals :: proc "c" (thread: i64, frame: i64, result: ^[]Variable_Row, error: ^er
 	if failure != .Succeeded {
 		return failure, 0
 	}
-	object := place.found.object
-	values := value_context(object)
+	object       := place.found.object
+	values       := value_context(object)
 	first, count := debug_object.variable_range_of_offset(object, place.found.offset)
-	total := 0
-	for index in first ..< first + count {
+	total        := 0
+
+	for index in first..<first + count {
 		variable, valid, visible := debug_object.variable_at(object, index, place.found.offset)
 		if !valid || !visible {
 			continue
@@ -802,15 +820,15 @@ locals :: proc "c" (thread: i64, frame: i64, result: ^[]Variable_Row, error: ^er
 			row := &result[total]
 			row^ = {}
 			system.format(row.name[:], variable.name)
-			role: string = variable.role == .Parameter ? "parameter" : "local"
+			role: string = variable.role == .Parameter ?"parameter": "local"
 			system.format(row.role[:], role)
-			type_writer := system.Writer{buffer = row.type[:]}
+			type_writer := system.Writer {buffer = row.type[:]}
 			debugging.type_name_write(&type_writer, object, variable.type)
 			system.written(&type_writer)
-			location_writer := system.Writer{buffer = row.location[:]}
+			location_writer := system.Writer {buffer = row.location[:]}
 			location_write(&location_writer, variable)
 			system.written(&location_writer)
-			value_writer := system.Writer{buffer = row.value[:]}
+			value_writer := system.Writer {buffer = row.value[:]}
 			if located, why := variable_locate_in_frame(place, variable); why != "" {
 				system.write_part(&value_writer, why)
 			} else {
@@ -820,17 +838,19 @@ locals :: proc "c" (thread: i64, frame: i64, result: ^[]Variable_Row, error: ^er
 		}
 		total += 1
 	}
+
 	return .Succeeded, i64(total)
 }
 
 // name_has_package says if a name has "::": the name of a global with its
 // package.
 name_has_package :: proc "contextless" (name: string) -> bool {
-	for index in 0 ..< len(name) - 1 {
+	for index in 0..<len(name) - 1 {
 		if name[index] == ':' && name[index + 1] == ':' {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -852,6 +872,7 @@ global_find :: proc "contextless" (name: string) -> (value: Named_Value, found: 
 			return {located = {type = global.type, in_memory = true, address = record.base + global.address}, object = object}, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -862,7 +883,7 @@ global_find :: proc "contextless" (name: string) -> (value: Named_Value, found: 
 path_value :: proc "contextless" (thread: i64, frame: i64, text: string, argument: i64, error: ^errors.Error_Record) -> (value: Named_Value, failure: call_outcome.Call_Outcome) {
 	path, problem, at := debugging.path_parse(text)
 	if problem != .None {
-		return {}, refuse(error, .Argument_Refused, .Bad_Byte, .None, argument, i64(at), 0, at < len(text) ? i64(text[at]) : 0)
+		return {}, refuse(error, .Argument_Refused, .Bad_Byte, .None, argument, i64(at), 0, at < len(text) ?i64(text[at]): 0)
 	}
 	start: Named_Value
 	found := false
@@ -878,7 +899,7 @@ path_value :: proc "contextless" (thread: i64, frame: i64, text: string, argumen
 				if why != "" {
 					return {}, refuse(error, .Nothing_Has_That_Name, .Absent, .Readable_Variables, argument)
 				}
-				start = Named_Value{located = located, object = place.found.object}
+				start = Named_Value {located = located, object = place.found.object}
 				found = true
 			}
 		}
@@ -946,8 +967,9 @@ value :: proc "c" (thread: i64, frame: i64, path: ^string, result: ^[]Value_Row,
 		return failure, 0
 	}
 	values := value_context(named.object)
-	total := 0
-	for number in 0 ..< u32(debugging.VALUE_PART_LIMIT) {
+	total  := 0
+
+	for number in 0..<u32(debugging.VALUE_PART_LIMIT) {
 		name_buffer: [16]u8
 		part, name, has := debugging.value_part(&values, named.located, number, name_buffer[:])
 		if !has {
@@ -956,11 +978,11 @@ value :: proc "c" (thread: i64, frame: i64, path: ^string, result: ^[]Value_Row,
 		if total < len(result^) {
 			row := &result[total]
 			row^ = {}
-			system.format(row.name[:], name == "" ? text : name)
-			type_writer := system.Writer{buffer = row.type[:]}
+			system.format(row.name[:], name == "" ?text: name)
+			type_writer := system.Writer {buffer = row.type[:]}
 			debugging.type_name_write(&type_writer, named.object, part.type)
 			system.written(&type_writer)
-			value_writer := system.Writer{buffer = row.value[:]}
+			value_writer := system.Writer {buffer = row.value[:]}
 			debugging.value_write(&value_writer, &values, part)
 			system.written(&value_writer)
 			if part.in_memory {
@@ -969,6 +991,7 @@ value :: proc "c" (thread: i64, frame: i64, path: ^string, result: ^[]Value_Row,
 		}
 		total += 1
 	}
+
 	return .Succeeded, i64(total)
 }
 
@@ -1010,7 +1033,7 @@ source :: proc "c" (thread: i64, frame: i64, result: ^[]Source_Row, error: ^erro
 		system.format(row.path[:], line.path)
 		if line.content_hash_known {
 			content_hash := line.content_hash
-			system.format(row.hash[:], system.Hash{content_hash[:]})
+			system.format(row.hash[:], system.Hash {content_hash[:]})
 		}
 	}
 	return .Succeeded, 1
@@ -1019,20 +1042,22 @@ source :: proc "c" (thread: i64, frame: i64, result: ^[]Source_Row, error: ^erro
 // break_rows writes one row for each breakpoint of the debugger.
 break_rows :: proc "contextless" (result: ^[]Break_Row) -> i64 {
 	total := 0
+
 	for &item, number in session.breaks {
 		if item.kind == .None {
 			continue
 		}
 		if total < len(result^) {
-			row := &result[total]
-			row^ = {number = i64(number), length = i64(item.length)}
-			kind: string = item.kind == .Execute ? "execute" : "write"
+			row         := &result[total]
+			row^         = {number = i64(number), length = i64(item.length)}
+			kind: string = item.kind == .Execute ?"execute": "write"
 			system.format(row.kind[:], kind)
 			hex_column(row.address[:], item.address)
 			system.format(row.place[:], string(item.place[:item.place_count]))
 		}
 		total += 1
 	}
+
 	return i64(total)
 }
 
@@ -1041,12 +1066,14 @@ break_rows :: proc "contextless" (result: ^[]Break_Row) -> i64 {
 // export.
 break_set :: proc "contextless" (kind: op.Thread_Breakpoint_Kind, address: u64, length: u32, place: string, result: ^[]Break_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	free := -1
+
 	for item, number in session.breaks {
 		if item.kind == .None {
 			free = number
 			break
 		}
 	}
+
 	if free < 0 {
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .Breakpoints, 0, 0, BREAK_CAPACITY)
 	}
@@ -1101,6 +1128,7 @@ break_at :: proc "c" (place: ^string, result: ^[]Break_Row, error: ^errors.Error
 		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Source_Places, 1)
 	}
 	described := 0
+
 	for &record in report_modules.modules[:min(report_modules.count, op.PROCESS_MODULE_CAPACITY)] {
 		object := debug_object_for(record.hash)
 		if object == nil {
@@ -1118,6 +1146,7 @@ break_at :: proc "c" (place: ^string, result: ^[]Break_Row, error: ^errors.Error
 			return break_set(.Execute, record.base + offset, 0, text, result, error)
 		}
 	}
+
 	if described == 0 {
 		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Debug_Objects, 1)
 	}
@@ -1256,6 +1285,7 @@ step_one :: proc "contextless" (number: u64, deadline: u64) -> (stepped: bool, a
 	if status != .Succeeded {
 		return false, false, status
 	}
+
 	for {
 		record := system.fault_record_next(deadline) or {
 			return false, false, .Succeeded
@@ -1298,7 +1328,7 @@ step :: proc "c" (thread: i64, result: ^[]Thread_Row, error: ^errors.Error_Recor
 	if status != .Succeeded {
 		return session_refused(error, status), 0
 	}
-	return .Succeeded, thread_rows(result, thread, i64(stepped ? 0 : 1))
+	return .Succeeded, thread_rows(result, thread, i64(stepped ?0: 1))
 }
 
 // step_line runs a thread that is held or stopped until the source line of its instruction changes, and gives its row there.
@@ -1336,11 +1366,12 @@ step_line :: proc "c" (thread: i64, result: ^[]Thread_Row, error: ^errors.Error_
 	if status != .Succeeded {
 		return session_refused(error, status), 0
 	}
-	start := place_of_address(image_of_thread.rip).place
-	deadline := system.time() + STEP_LINE_WAIT_MILLISECONDS
-	pending: i64 = 1
+	start        := place_of_address(image_of_thread.rip).place
+	deadline     := system.time() + STEP_LINE_WAIT_MILLISECONDS
+	pending: i64  = 1
 	stepped_once := false
-	for _ in 0 ..< STEP_LINE_INSTRUCTION_LIMIT {
+
+	for _ in 0..<STEP_LINE_INSTRUCTION_LIMIT {
 		if system.time() >= deadline {
 			break
 		}
@@ -1369,6 +1400,7 @@ step_line :: proc "c" (thread: i64, result: ^[]Thread_Row, error: ^errors.Error_
 			break
 		}
 	}
+
 	return .Succeeded, thread_rows(result, thread, pending)
 }
 
@@ -1397,7 +1429,7 @@ call_return_of :: proc "contextless" (before, after: op.Thread_Registers) -> (re
 	if !process_memory_read(nil, after.rsp, bytes[:]) {
 		return 0, false
 	}
-	return_address = transmute(u64)bytes
+	return_address = transmute(u64) bytes
 	return return_address, return_address > before.rip && return_address <= before.rip + CALL_INSTRUCTION_SIZE_LIMIT
 }
 
@@ -1425,12 +1457,14 @@ step_over_end :: proc "contextless" () -> (status: call_outcome.Call_Outcome) {
 call_run_to_return :: proc "contextless" (number: u64, return_address: u64, stack_after_return: u64, deadline: u64) -> (returned: bool, stopped_inside: bool, status: call_outcome.Call_Outcome) {
 	if !session.step_over.active {
 		place := -1
+
 		for item, index in session.breaks {
 			if item.kind == .None {
 				place = index
 				break
 			}
 		}
+
 		if place < 0 {
 			return false, false, .Succeeded
 		}
@@ -1443,19 +1477,22 @@ call_run_to_return :: proc "contextless" (number: u64, return_address: u64, stac
 			return false, false, status
 		}
 	}
+
 	for {
 		if status = thread_release(number); status != .Succeeded {
 			return false, false, status
 		}
+
 		for {
 			record := system.fault_record_next(deadline) or {
 				return false, false, .Succeeded
 			}
-			record_keep(record, false, record.thread == number ? session.step_over.place : -1)
+			record_keep(record, false, record.thread == number ?session.step_over.place: -1)
 			if record.thread == number {
 				break
 			}
 		}
+
 		registers, read := system.thread_registers_read(session.process, number)
 		if read != .Succeeded {
 			return false, false, read
@@ -1468,7 +1505,7 @@ call_run_to_return :: proc "contextless" (number: u64, return_address: u64, stac
 		if registers.rsp == session.step_over.stack {
 			// One line of the log: a reader sees that the thread ran through
 			// the call, and did not stop in it.
-			system.log_fact(.Info, Step_Over_Ran_To_End{thread = number, debugged_process = value_kinds.module_name_field(session_name())})
+			system.log_fact(.Info, Step_Over_Ran_To_End {thread = number, debugged_process = value_kinds.module_name_field(session_name())})
 			status = step_over_end()
 			return true, false, status
 		}
@@ -1534,11 +1571,12 @@ step_over :: proc "c" (thread: i64, result: ^[]Thread_Row, error: ^errors.Error_
 	if status != .Succeeded {
 		return session_refused(error, status), 0
 	}
-	start := place_of_address(registers.rip).place
-	deadline := system.time() + STEP_LINE_WAIT_MILLISECONDS
-	pending: i64 = 1
+	start        := place_of_address(registers.rip).place
+	deadline     := system.time() + STEP_LINE_WAIT_MILLISECONDS
+	pending: i64  = 1
 	stepped_once := false
-	for _ in 0 ..< STEP_LINE_INSTRUCTION_LIMIT {
+
+	for _ in 0..<STEP_LINE_INSTRUCTION_LIMIT {
 		if system.time() >= deadline {
 			break
 		}
@@ -1585,6 +1623,7 @@ step_over :: proc "c" (thread: i64, result: ^[]Thread_Row, error: ^errors.Error_
 			break
 		}
 	}
+
 	return .Succeeded, thread_rows(result, thread, pending)
 }
 
@@ -1633,24 +1672,27 @@ memory :: proc "c" (place: ^string, count: value_kinds.Size_In_Bytes, result: ^[
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 1, i64(address), i64(count))
 	}
 	digits := system.HEX_DIGITS
-	total := 0
+	total  := 0
+
 	for start := 0; start < int(copied); start += 16 {
 		if total < len(result^) {
 			row := &result[total]
 			row^ = {}
 			hex_column(row.address[:], address + u64(start))
-			for index in 0 ..< min(16, int(copied) - start) {
+
+			for index in 0..<min(16, int(copied) - start) {
 				b := memory_bytes[start + index]
-				row.bytes[index * 3] = digits[b >> 4]
+				row.bytes[index * 3]     = digits[b >> 4]
 				row.bytes[index * 3 + 1] = digits[b & 15]
 				if index < 15 && start + index + 1 < int(copied) {
 					row.bytes[index * 3 + 2] = ' '
 				}
-				row.text[index] = b >= 0x20 && b <= 0x7E ? b : '.'
+				row.text[index] = b >= 0x20 && b <= 0x7E ?b: '.'
 			}
 		}
 		total += 1
 	}
+
 	return .Succeeded, i64(total)
 }
 
@@ -1658,22 +1700,26 @@ memory :: proc "c" (place: ^string, count: value_kinds.Size_In_Bytes, result: ^[
 // forgets the stops that it gave.
 event_rows :: proc "contextless" (result: ^[]Event_Row) -> i64 {
 	given := min(session.event_count, len(result^))
-	for index in 0 ..< given {
+
+	for index in 0..<given {
 		event := &session.events[index]
-		row := &result[index]
-		row^ = {thread = i64(event.thread)}
+		row   := &result[index]
+		row^   = {thread = i64(event.thread)}
 		system.format(row.kind[:], string(event.kind[:event.kind_count]))
 		hex_column(row.instruction[:], event.instruction)
 		place_columns(place_of_address(event.instruction), row.module[:], row.procedure[:], &row.offset, row.file[:], &row.line)
 	}
+
 	total := session.event_count
+
 	// The stops that the table had no room for stay for the next call.
-	for index in given ..< session.event_count {
+	for index in given..<session.event_count {
 		session.events[index - given] = session.events[index]
 	}
+
 	session.event_count -= given
 	if session.events_lost != 0 {
-		system.log_fact(.Info, Events_Lost{stops = session.events_lost, debugged_process = value_kinds.module_name_field(session_name())})
+		system.log_fact(.Info, Events_Lost {stops = session.events_lost, debugged_process = value_kinds.module_name_field(session_name())})
 		session.events_lost = 0
 	}
 	return i64(total)
@@ -1740,6 +1786,6 @@ wait_stop :: proc "c" (milliseconds: value_kinds.Time_In_Milliseconds, result: ^
 // The step that describes the records reads a size as a number, not as a
 // name. These lines keep each number equal to the size that the process
 // uses when it fills the field.
-#assert(size_of(Thread_Row{}.procedure) == PROCEDURE_NAME_SIZE)
-#assert(size_of(Thread_Row{}.file) == SOURCE_PATH_SIZE)
-#assert(size_of(Break_Row{}.place) == PLACE_TEXT_SIZE)
+#assert(size_of(Thread_Row {} .procedure) == PROCEDURE_NAME_SIZE)
+#assert(size_of(Thread_Row {} .file) == SOURCE_PATH_SIZE)
+#assert(size_of(Break_Row {} .place) == PLACE_TEXT_SIZE)

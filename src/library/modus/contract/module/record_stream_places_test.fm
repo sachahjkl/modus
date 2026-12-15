@@ -23,14 +23,14 @@ INPUT_PLACE :: u64(PAGE_SIZE + 128)
 // data segment.
 @(private = "file")
 Loader_Writes :: struct {
-	rebases:            [4]u64,
-	rebase_count:       int,
-	import_slots:       [2]Import_Slot, // From index 1: the entry 0 is added.
-	import_slot_count:  int,
-	hash_place:         u64, // 0: no table Own_Hash.
-	data_flags:         Segment_Flags, // {}: Read and Write.
-	extra_rows:         [2]int, // Rows added after the record outputs and after the record input, each with extra_place.
-	extra_place:        u64,
+	rebases:      [4]u64,
+	rebase_count: int,
+	import_slots: [2]Import_Slot, // From index 1: the entry 0 is added.
+	import_slot_count: int,
+	hash_place:        u64, // 0: no table Own_Hash.
+	data_flags:        Segment_Flags, // {}: Read and Write.
+	extra_rows:        [2]int, // Rows added after the record outputs and after the record input, each with extra_place.
+	extra_place:       u64,
 	// The added rows take distinct places in place of extra_place: from
 	// EXTRA_PLACES_FIRST, one place after the other, the outputs first.
 	extra_places_apart: bool,
@@ -50,47 +50,54 @@ append_bytes :: proc(buf: ^collections.Array(u8), bytes: []u8) {
 
 @(private = "file")
 places_file :: proc(arena: ^memory.Arena, output_places: [2]u64, input_place: u64, writes: Loader_Writes = {}) -> []u8 {
-	bytes_of :: proc(items: []$T) -> []u8 {
+	bytes_of :: proc(items: [] $T) -> []u8 {
 		return ([^]u8)(raw_data(items))[:len(items) * size_of(T)]
 	}
 	file := collections.array_make(u8, 0, memory.arena_allocator(arena))
-	for _ in 0 ..< size_of(Header) + TABLE_COUNT * size_of(Table_Entry) {
+
+	for _ in 0..<size_of(Header) + TABLE_COUNT * size_of(Table_Entry) {
 		_ = collections.append(&file, 0)
 	}
+
 	directory: [TABLE_COUNT]Table_Entry
 	add :: proc(file: ^collections.Array(u8), directory: ^[TABLE_COUNT]Table_Entry, kind: Table_Kind, bytes: []u8, count, record_size: u32) {
 		for file.count % 8 != 0 {
 			_ = collections.append(file, 0)
 		}
+
 		directory[kind] = {offset = u64(file.count), count = count, record_size = record_size}
 		append_bytes(file, bytes)
 	}
-	data_flags := writes.data_flags == {} ? Segment_Flags{.Read, .Write} : writes.data_flags
-	segments := [3]Segment{{}, {memory_offset = 0, memory_size = PAGE_SIZE, flags = {.Read, .Execute}}, {memory_offset = PAGE_SIZE, memory_size = PAGE_SIZE, flags = data_flags}}
-	outputs := collections.array_make(Record_Output, 0, memory.arena_allocator(arena))
-	_ = collections.append(&outputs, Record_Output{})
-	_ = collections.append(&outputs, Record_Output{place = output_places[0]})
-	_ = collections.append(&outputs, Record_Output{place = output_places[1]})
+	data_flags := writes.data_flags == {}?Segment_Flags {.Read, .Write}: writes.data_flags
+	segments   := [3]Segment {{}, {memory_offset = 0, memory_size = PAGE_SIZE, flags = {.Read, .Execute}}, {memory_offset = PAGE_SIZE, memory_size = PAGE_SIZE, flags = data_flags}}
+	outputs    := collections.array_make(Record_Output, 0, memory.arena_allocator(arena))
+	_ = collections.append(&outputs, Record_Output {})
+	_ = collections.append(&outputs, Record_Output {place = output_places[0]})
+	_ = collections.append(&outputs, Record_Output {place = output_places[1]})
 	next_place := EXTRA_PLACES_FIRST
 	extra_place_of :: proc(writes: Loader_Writes, next_place: ^u64) -> u64 {
 		if !writes.extra_places_apart {
 			return writes.extra_place
 		}
-		place := next_place^
+		place       := next_place^
 		next_place^ += RECORD_STREAM_PLACE_SIZE
 		return place
 	}
-	for _ in 0 ..< writes.extra_rows[0] {
-		_ = collections.append(&outputs, Record_Output{place = extra_place_of(writes, &next_place)})
+
+	for _ in 0..<writes.extra_rows[0] {
+		_ = collections.append(&outputs, Record_Output {place = extra_place_of(writes, &next_place)})
 	}
+
 	inputs := collections.array_make(Record_Input, 0, memory.arena_allocator(arena))
-	_ = collections.append(&inputs, Record_Input{})
-	_ = collections.append(&inputs, Record_Input{place = input_place})
-	for _ in 0 ..< writes.extra_rows[1] {
-		_ = collections.append(&inputs, Record_Input{place = extra_place_of(writes, &next_place)})
+	_       = collections.append(&inputs, Record_Input {})
+	_       = collections.append(&inputs, Record_Input {place = input_place})
+
+	for _ in 0..<writes.extra_rows[1] {
+		_ = collections.append(&inputs, Record_Input {place = extra_place_of(writes, &next_place)})
 	}
+
 	out_slice := collections.to_slice(&outputs)
-	in_slice := collections.to_slice(&inputs)
+	in_slice  := collections.to_slice(&inputs)
 	add(&file, &directory, .Segments, bytes_of(segments[:]), len(segments), size_of(Segment))
 	add(&file, &directory, .Record_Outputs, bytes_of(out_slice), u32(len(out_slice)), size_of(Record_Output))
 	add(&file, &directory, .Record_Inputs, bytes_of(in_slice), u32(len(in_slice)), size_of(Record_Input))
@@ -100,15 +107,17 @@ places_file :: proc(arena: ^memory.Arena, output_places: [2]u64, input_place: u6
 	}
 	if writes.import_slot_count != 0 {
 		import_slots := collections.array_make(Import_Slot, 0, memory.arena_allocator(arena))
-		_ = collections.append(&import_slots, Import_Slot{})
-		for idx in 0 ..< writes.import_slot_count {
+		_ = collections.append(&import_slots, Import_Slot {})
+
+		for idx in 0..<writes.import_slot_count {
 			_ = collections.append(&import_slots, writes.import_slots[idx])
 		}
+
 		imp_slice := collections.to_slice(&import_slots)
 		add(&file, &directory, .Import_Slots, bytes_of(imp_slice), u32(len(imp_slice)), size_of(Import_Slot))
 	}
 	if writes.hash_place != 0 {
-		hash_places := [2]Own_Hash_Place{{}, {memory_offset = writes.hash_place}}
+		hash_places := [2]Own_Hash_Place {{}, {memory_offset = writes.hash_place}}
 		add(&file, &directory, .Own_Hash, bytes_of(hash_places[:]), len(hash_places), size_of(Own_Hash_Place))
 	}
 	out := collections.to_slice(&file)
@@ -124,6 +133,7 @@ memory_is_zero :: proc(mem: []u8) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -139,8 +149,9 @@ a_record_stream_place_outside_writable_data_is_refused :: proc(t: ^testing.T) {
 	arena := memory.arena_make(backing)
 
 	refused := u64.[4, 64, PAGE_SIZE - RECORD_STREAM_PLACE_SIZE, PAGE_SIZE + 1, PAGE_SIZE + 2, 2 * PAGE_SIZE - 2, 2 * PAGE_SIZE, max(u64) - RECORD_STREAM_PLACE_SIZE + 1, max(u64)]
+
 	for place in refused {
-		mark := memory.arena_mark(&arena)
+		mark      := memory.arena_mark(&arena)
 		as_output := places_file(&arena, {FIRST_OUTPUT_PLACE, place}, INPUT_PLACE)
 		testing.expect(t, validate(as_output) == .Bad_Record_Stream_Place, "invalid output place accepted")
 		as_input := places_file(&arena, {FIRST_OUTPUT_PLACE, SECOND_OUTPUT_PLACE}, place)
@@ -166,8 +177,8 @@ a_record_stream_place_that_another_write_meets_is_refused :: proc(t: ^testing.T)
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	places := [2]u64{FIRST_OUTPUT_PLACE, SECOND_OUTPUT_PLACE}
-	refused := Loader_Writes .[
+	places := [2]u64 {FIRST_OUTPUT_PLACE, SECOND_OUTPUT_PLACE}
+	refused := Loader_Writes.[
 		{hash_place = SECOND_OUTPUT_PLACE + RECORD_STREAM_PLACE_SIZE - 1},
 		{hash_place = SECOND_OUTPUT_PLACE - HASH_SIZE + 1},
 		// A rebase word with its low bit set is a bitmap, so a location is
@@ -187,13 +198,15 @@ a_record_stream_place_that_another_write_meets_is_refused :: proc(t: ^testing.T)
 		{import_slots = {{memory_offset = FIRST_OUTPUT_PLACE - REBASE_WORD_SIZE + 1, import_index = 1, export_index = 1}, {}}, import_slot_count = 1},
 		{data_flags = {.Read, .Write, .Read_Only_After_Load}},
 	]
+
 	for writes in refused {
 		mark := memory.arena_mark(&arena)
 		file := places_file(&arena, places, INPUT_PLACE, writes)
 		testing.expect(t, validate(file) == .Bad_Record_Stream_Place, "overlapping loader write accepted")
 		memory.arena_reset(&arena, mark)
 	}
-	taken := Loader_Writes .[
+
+	taken := Loader_Writes.[
 		{hash_place = SECOND_OUTPUT_PLACE + RECORD_STREAM_PLACE_SIZE},
 		{hash_place = SECOND_OUTPUT_PLACE - HASH_SIZE},
 		{rebases = {SECOND_OUTPUT_PLACE - REBASE_WORD_SIZE, 0, 0, 0}, rebase_count = 1},
@@ -204,6 +217,7 @@ a_record_stream_place_that_another_write_meets_is_refused :: proc(t: ^testing.T)
 		{rebases = {SECOND_OUTPUT_PLACE - REBASE_WORD_SIZE - REBASE_WORD_SIZE * (REBASE_BITMAP_LOCATIONS - 1), 1 << 62 | 1, 0, 0}, rebase_count = 2},
 		{import_slots = {{memory_offset = FIRST_OUTPUT_PLACE + RECORD_STREAM_PLACE_SIZE, import_index = 1, export_index = 1}, {}}, import_slot_count = 1},
 	]
+
 	for writes in taken {
 		mark := memory.arena_mark(&arena)
 		file := places_file(&arena, places, INPUT_PLACE, writes)
@@ -222,24 +236,27 @@ the_rows_of_a_record_stream_table_are_bounded_before_they_are_read :: proc(t: ^t
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	places := [2]u64{FIRST_OUTPUT_PLACE, SECOND_OUTPUT_PLACE}
+	places := [2]u64 {FIRST_OUTPUT_PLACE, SECOND_OUTPUT_PLACE}
 	// The file has two record outputs and one record input of its own.
-	past := [2][2]int{{RECORD_STREAM_INDEX_MOST - 1, 0}, {0, RECORD_STREAM_INDEX_MOST}}
+	past := [2][2]int {{RECORD_STREAM_INDEX_MOST - 1, 0}, {0, RECORD_STREAM_INDEX_MOST}}
+
 	for extra in past {
 		mark := memory.arena_mark(&arena)
 		file := places_file(&arena, places, INPUT_PLACE, {extra_rows = extra, extra_place = 4})
 		testing.expect(t, validate(file) == .Too_Many_Record_Streams, "over-bound record stream table accepted")
 		memory.arena_reset(&arena, mark)
 	}
+
 	// A count that the directory states and the file does not hold is a
 	// table outside the file: refused before the bound.
-	largest := places_file(&arena, places, INPUT_PLACE)
+	largest   := places_file(&arena, places, INPUT_PLACE)
 	directory := (^[TABLE_COUNT]Table_Entry)(&largest[size_of(Header)])
 	directory[Table_Kind.Record_Outputs].count = max(u32)
 	testing.expect_value(t, validate(largest), Error.Bad_Table)
 	testing.expect(t, !record_stream_counts_valid(largest))
 
-	at_bound := [2][2]int{{RECORD_STREAM_INDEX_MOST - 2, 0}, {0, RECORD_STREAM_INDEX_MOST - 1}}
+	at_bound := [2][2]int {{RECORD_STREAM_INDEX_MOST - 2, 0}, {0, RECORD_STREAM_INDEX_MOST - 1}}
+
 	for extra in at_bound {
 		mark := memory.arena_mark(&arena)
 		file := places_file(&arena, places, INPUT_PLACE, {extra_rows = extra})
@@ -257,16 +274,18 @@ the_places_of_full_tables_are_each_checked :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	places := [2]u64{FIRST_OUTPUT_PLACE, SECOND_OUTPUT_PLACE}
+	places := [2]u64 {FIRST_OUTPUT_PLACE, SECOND_OUTPUT_PLACE}
 	// Two outputs and one input of the file, then their rows to the bound.
-	extra := [2]int{RECORD_STREAM_INDEX_MOST - 2, RECORD_STREAM_INDEX_MOST - 1}
-	last := EXTRA_PLACES_FIRST + RECORD_STREAM_PLACE_SIZE * u64(extra[0] + extra[1] - 1)
+	extra := [2]int {RECORD_STREAM_INDEX_MOST - 2, RECORD_STREAM_INDEX_MOST - 1}
+	last  := EXTRA_PLACES_FIRST + RECORD_STREAM_PLACE_SIZE * u64(extra[0] + extra[1] - 1)
+
 	for rebase in (u64.[last, FIRST_OUTPUT_PLACE]) {
 		mark := memory.arena_mark(&arena)
 		file := places_file(&arena, places, INPUT_PLACE, {extra_rows = extra, extra_places_apart = true, rebases = {rebase, 0, 0, 0}, rebase_count = 1})
 		testing.expect(t, validate(file) == .Bad_Record_Stream_Place, "rebase on full table place accepted")
 		memory.arena_reset(&arena, mark)
 	}
+
 	file := places_file(&arena, places, INPUT_PLACE, {extra_rows = extra, extra_places_apart = true})
 	testing.expect_value(t, validate(file), Error.None)
 }
@@ -296,7 +315,7 @@ the_loader_writes_the_index_of_each_row_at_its_place :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	last := u64(2 * PAGE_SIZE - RECORD_STREAM_PLACE_SIZE)
+	last  := u64(2 * PAGE_SIZE - RECORD_STREAM_PLACE_SIZE)
 	edges := places_file(&arena, {0, PAGE_SIZE}, last)
 	testing.expect_value(t, validate(edges), Error.None)
 	mem := ([^]u8)(_rt.heap_alloc(2 * PAGE_SIZE))[:2 * PAGE_SIZE]

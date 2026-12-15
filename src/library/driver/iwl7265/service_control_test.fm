@@ -11,29 +11,35 @@ service_lifetime :: proc(t: ^testing.T) {
 		testing.expect(t, service_request(&state, word, 1) == .Revoke)
 		testing.expect(t, service_request(&state, u32(Request.Start), 2) == .Revoke)
 	}
-	for configured in (bool.[false,true]) {
+
+	for configured in (bool.[false, true]) {
 		state := service_begin(configured, 100)
-		late := state
+		late  := state
 		testing.expect(t, service_request(&late, u32(Request.Start), late.deadline) == .Revoke)
 		testing.expect(t, service_request(&state, u32(Request.Start), 101) == .Enable)
+
 		for word in (u32.[0, u32(Request.Start), u32(Request.Stop), u32(Request.Heartbeat), max(u32)]) {
 			copy_state := state
 			testing.expect(t, service_request(&copy_state, word, 102) == .Revoke)
 		}
+
 		if !configured {
 			testing.expect(t, service_request(&state, u32(Request.Serving), 102) == .Revoke)
 			continue
 		}
 		testing.expect(t, service_request(&state, u32(Request.Serving), 103) == .Keep)
-		for index in 1 ..= 120 {
+
+		for index in 1..=120 {
 			now := 103 + u64(index) * HEARTBEAT_INTERVAL
 			testing.expect(t, service_request(&state, u32(Request.Heartbeat), now) == .Keep)
 			testing.expect(t, state.deadline == now + SERVICE_TIMEOUT && state.phase == .Serving)
 		}
+
 		for word in (u32.[0, u32(Request.Start), u32(Request.Stop), u32(Request.Serving), max(u32)]) {
 			copy_state := state
 			testing.expect(t, service_request(&copy_state, word, state.deadline - 1) == .Revoke)
 		}
+
 		testing.expect(t, service_request(&state, u32(Request.Heartbeat), state.deadline) == .Revoke)
 		testing.expect(t, state.phase == .Stopped)
 	}

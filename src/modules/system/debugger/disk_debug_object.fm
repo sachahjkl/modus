@@ -43,9 +43,9 @@ Disk_Debug_Object :: struct {
 	// the object proves its hash only: the names and the paths are those
 	// that this store holds, so the object serves a caller of this
 	// principal only.
-	principal:   u64,
-	memory:      system.Handle, // The memory of the object. 0: none.
-	object:      []u8, // The object, mapped, after its whole check. nil: none.
+	principal: u64,
+	memory:    system.Handle, // The memory of the object. 0: none.
+	object:    []u8, // The object, mapped, after its whole check. nil: none.
 }
 
 // The object of the disk process that the service debugs.
@@ -91,6 +91,7 @@ disk_module_of :: proc "contextless" () -> (module_hash: [32]u8, found: bool) {
 		}
 		return record.hash, true
 	}
+
 	return {}, false
 }
 
@@ -102,7 +103,7 @@ disk_module_of :: proc "contextless" () -> (module_hash: [32]u8, found: bool) {
 disk_debug_object_read :: proc "contextless" (name: string, connection_ring: system.Handle, module_hash: [32]u8, principal: u64) {
 	disk_debug_object_forget()
 	disk_debug_object.module_hash = module_hash
-	disk_debug_object.principal = principal
+	disk_debug_object.principal   = principal
 	store_debug_object_read(name, connection_ring, &disk_debug_object, principal, nil)
 }
 
@@ -118,20 +119,20 @@ disk_debug_object_read :: proc "contextless" (name: string, connection_ring: sys
 // completion and answered: the answer of the root service, for an export
 // that gives its refusal. report_received: `kept` holds the report.
 store_debug_object_read :: proc "contextless" (name: string, connection_ring: system.Handle, into: ^Disk_Debug_Object, principal: u64, kept: ^disk_process.Kept_Stop_Report) -> (completion: ring.Record, answered: bool, report_received: bool) {
-	limit := system.time() + DISK_DEBUG_OBJECT_MILLISECONDS
+	limit      := system.time() + DISK_DEBUG_OBJECT_MILLISECONDS
 	for_report := kept != nil
-	tag := root_request_send(name, connection_ring, false, store = true, kept = for_report)
+	tag        := root_request_send(name, connection_ring, false, store = true, kept = for_report)
 	if tag == 0 {
-		system.log_fact(.Info, Debug_Object_Command_Not_Sent{debugged_process = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Debug_Object_Command_Not_Sent {debugged_process = value_kinds.module_name_field(name)})
 		return
 	}
 	completion, answered = root_answer_wait(tag, limit)
 	if !answered {
-		system.log_fact(.Info, Debug_Object_Connection_Silent{bound = value_kinds.Time_In_Milliseconds(DISK_DEBUG_OBJECT_MILLISECONDS), debugged_process = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Debug_Object_Connection_Silent {bound = value_kinds.Time_In_Milliseconds(DISK_DEBUG_OBJECT_MILLISECONDS), debugged_process = value_kinds.module_name_field(name)})
 		return
 	}
 	if completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
-		system.log_fact(.Info, Debug_Object_Connection_Refused{status_word = u64(completion.kind), debugged_process = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Debug_Object_Connection_Refused {status_word = u64(completion.kind), debugged_process = value_kinds.module_name_field(name)})
 		return
 	}
 	// The connection lives for the read only: after it, on each path, the
@@ -142,13 +143,13 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 	// The handles are numbers from another process: each must be of its
 	// kind, and must have come through the ring to the root service.
 	service_handle := system.Handle(completion.values[0])
-	ring_handle := system.Handle(completion.values[1])
-	region_handle := system.Handle(completion.values[2])
+	ring_handle    := system.Handle(completion.values[1])
+	region_handle  := system.Handle(completion.values[2])
 	service_kind, _, service_through := system.handle_state(service_handle, requests_memory)
-	ring_kind, _, ring_through := system.handle_state(ring_handle, requests_memory)
-	region_kind, _, region_through := system.handle_state(region_handle, requests_memory)
+	ring_kind, _, ring_through       := system.handle_state(ring_handle, requests_memory)
+	region_kind, _, region_through   := system.handle_state(region_handle, requests_memory)
 	valid := service_kind == .Process && service_through && ring_kind == .Memory && ring_through && region_kind == .Memory && region_through
-	store_principal := principal
+	store_principal     := principal
 	held_by_the_session := false
 	if for_report {
 		// The page of the report: one page that the root service made,
@@ -162,9 +163,9 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 			}
 			system.close(page)
 		}
-		store_principal = completion.values[4]
+		store_principal  = completion.values[4]
 		into.module_hash = kept.module_hash
-		into.principal = store_principal
+		into.principal   = store_principal
 		// The object of the session serves only when the store of the same
 		// principal gave it: another store can hold other names under the
 		// same hash.
@@ -177,19 +178,21 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 		client, opened = storage.open_handles(ring_handle, region_handle, service_handle, storage_file)
 	}
 	if !opened {
-		throughs := [3]bool{service_through, ring_through, region_through}
-		for handle, index in ([3]system.Handle{service_handle, ring_handle, region_handle}) {
+		throughs := [3]bool {service_through, ring_through, region_through}
+
+		for handle, index in ([3]system.Handle { service_handle, ring_handle, region_handle }) {
 			if throughs[index] {
 				system.close(handle)
 			}
 		}
+
 		switch {
 		case for_report && !report_received:
-			system.log_fact(.Info, Stop_Report_Not_Mapped{debugged_process = value_kinds.module_name_field(name)})
+			system.log_fact(.Info, Stop_Report_Not_Mapped {debugged_process = value_kinds.module_name_field(name)})
 		case held_by_the_session:
 			// The object of the session describes the module: no read.
 		case:
-			system.log_fact(.Info, Debug_Object_Connection_Not_Opened{debugged_process = value_kinds.module_name_field(name)})
+			system.log_fact(.Info, Debug_Object_Connection_Not_Opened {debugged_process = value_kinds.module_name_field(name)})
 		}
 		return
 	}
@@ -207,30 +210,30 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 	}
 	arguments: [3]isolated.Argument
 	arguments[0].integer = u64(storage.ROOT)
-	arguments[1].text = digits[:]
+	arguments[1].text    = digits[:]
 	answer_value, text, status, outcome, done := store_call(&client, "size", arguments[:2], limit)
 	if !done {
-		system.log_fact(.Info, Debug_Object_Size_Silent{bound = value_kinds.Time_In_Milliseconds(DISK_DEBUG_OBJECT_MILLISECONDS), debugged_process = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Debug_Object_Size_Silent {bound = value_kinds.Time_In_Milliseconds(DISK_DEBUG_OBJECT_MILLISECONDS), debugged_process = value_kinds.module_name_field(name)})
 		return
 	}
 	if status == .Failed && outcome == .Nothing_Has_That_Name {
-		system.log_fact(.Info, Debug_Object_Absent{principal = store_principal, module_hash = value_kinds.Hash_Field(module_hash), debugged_process = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Debug_Object_Absent {principal = store_principal, module_hash = value_kinds.Hash_Field(module_hash), debugged_process = value_kinds.module_name_field(name)})
 		return
 	}
 	if status != .Ok || answer_value < 0 {
-		system.log_fact(.Info, Debug_Object_Size_Status_Refused{status = status, module_hash = value_kinds.Hash_Field(module_hash), debugged_process = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Debug_Object_Size_Status_Refused {status = status, module_hash = value_kinds.Hash_Field(module_hash), debugged_process = value_kinds.module_name_field(name)})
 		return
 	}
 	// The size is copied here and checked one time: no later answer
 	// changes it.
 	object_read, size_answer := disk_process.read_begin(u64(answer_value), disk_process.DEBUG_OBJECT_BYTES_LIMIT)
 	if size_answer != .Good {
-		system.log_fact(.Info, Debug_Object_Size_Refused{size = value_kinds.Size_In_Bytes(answer_value), size_limit = u64(disk_process.DEBUG_OBJECT_BYTES_LIMIT), module_hash = value_kinds.Hash_Field(module_hash), debugged_process = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Debug_Object_Size_Refused {size = value_kinds.Size_In_Bytes(answer_value), size_limit = u64(disk_process.DEBUG_OBJECT_BYTES_LIMIT), module_hash = value_kinds.Hash_Field(module_hash), debugged_process = value_kinds.module_name_field(name)})
 		return
 	}
 	object_memory, create_status := system.memory_create((object_read.size + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
 	if create_status != .Succeeded {
-		system.log_fact(.Info, Debug_Object_Memory_Refused{size = value_kinds.Size_In_Bytes(object_read.size), status = call_outcome.Call_Outcome_Word(create_status), debugged_process = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Debug_Object_Memory_Refused {size = value_kinds.Size_In_Bytes(object_read.size), status = call_outcome.Call_Outcome_Word(create_status), debugged_process = value_kinds.module_name_field(name)})
 		return
 	}
 	into.memory = object_memory
@@ -238,10 +241,11 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 	if map_status != .Succeeded {
 		held_object_forget(into)
 		into.module_hash = module_hash
-		system.log_fact(.Info, Debug_Object_Map_Refused{status = call_outcome.Call_Outcome_Word(map_status), debugged_process = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Debug_Object_Map_Refused {status = call_outcome.Call_Outcome_Word(map_status), debugged_process = value_kinds.module_name_field(name)})
 		return
 	}
 	bytes := ([^]u8)(address)[:object_read.size]
+
 	for {
 		arguments[2].integer = object_read.received
 		answer_value, text, status, _, done = store_call(&client, "read_range", arguments[:3], limit)
@@ -257,7 +261,7 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 			// The count is the count of the bytes that are in the call
 			// region, as the client bounded it: it is compared with what
 			// the object has left before the copy.
-			count := u64(len(text))
+			count      := u64(len(text))
 			read_answer = disk_process.read_step(&object_read, count)
 			switch read_answer {
 			case .More, .Complete:
@@ -272,13 +276,14 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 			system.memory_unmap(address)
 			held_object_forget(into)
 			into.module_hash = module_hash
-			system.log_fact(.Info, Debug_Object_Read_Stopped{debugged_process = value_kinds.module_name_field(name), problem = value_kinds.text_field(problem, READ_PROBLEM_FIELD_BYTES)})
+			system.log_fact(.Info, Debug_Object_Read_Stopped {debugged_process = value_kinds.module_name_field(name), problem = value_kinds.text_field(problem, READ_PROBLEM_FIELD_BYTES)})
 			return
 		}
 		if read_answer == .Complete {
 			break
 		}
 	}
+
 	// The storage service chose the bytes: the object must be whole, and
 	// must describe this module.
 	named, described := debug_object.module_hash_of(bytes)
@@ -291,7 +296,7 @@ store_debug_object_read :: proc "contextless" (name: string, connection_ring: sy
 		return
 	}
 	into.object = bytes
-	system.log_fact(.Info, Debug_Object_Read{principal = store_principal, size = value_kinds.Size_In_Bytes(object_read.size), module_hash = value_kinds.Hash_Field(module_hash), debugged_process = value_kinds.module_name_field(name)})
+	system.log_fact(.Info, Debug_Object_Read {principal = store_principal, size = value_kinds.Size_In_Bytes(object_read.size), module_hash = value_kinds.Hash_Field(module_hash), debugged_process = value_kinds.module_name_field(name)})
 	return
 }
 
@@ -303,6 +308,7 @@ store_call :: proc "contextless" (client: ^storage.Client, export: string, argum
 	if sent, status = storage.call_send(client, export, arguments); status != .Ok {
 		return 0, nil, status, .Succeeded, true
 	}
+
 	for {
 		answered: bool
 		if result_value, text, status, outcome, answered = storage.call_answer(client, &sent, arguments); answered {

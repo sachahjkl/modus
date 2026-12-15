@@ -11,11 +11,11 @@ CTR_IV_SIZE :: 16
 
 // Context_CTR is a keyed AES-CTR instance.
 Context_CTR :: struct {
-	_impl:           Context_Impl,
-	_buffer:         [BLOCK_SIZE]byte,
-	_off:            int,
-	_ctr_hi:         u64,
-	_ctr_lo:         u64,
+	_impl:   Context_Impl,
+	_buffer: [BLOCK_SIZE]byte,
+	_off:    int,
+	_ctr_hi: u64,
+	_ctr_lo: u64,
 	_is_initialized: bool,
 }
 
@@ -24,7 +24,7 @@ init_ctr :: proc(ctx: ^Context_CTR, key, iv: []byte, impl := DEFAULT_IMPLEMENTAT
 	ensure(len(iv) == CTR_IV_SIZE, "crypto/aes: invalid CTR IV size")
 
 	init_impl(&ctx._impl, key, impl)
-	ctx._off = BLOCK_SIZE
+	ctx._off    = BLOCK_SIZE
 	ctx._ctr_hi = endian.unchecked_get_u64be(iv[0:])
 	ctx._ctr_lo = endian.unchecked_get_u64be(iv[8:])
 	ctx._is_initialized = true
@@ -66,12 +66,14 @@ xor_bytes_ctr :: proc(ctx: ^Context_CTR, dst, src: []byte) {
 		// Process partial blocks from the buffered keystream.
 		to_xor := min(BLOCK_SIZE - ctx._off, remaining)
 		buffered_keystream := ctx._buffer[ctx._off:]
+
 		for i := 0; i < to_xor; i = i + 1 {
 			dst[i] = buffered_keystream[i] ~ src[i]
 		}
-		ctx._off += to_xor
-		dst = dst[to_xor:]
-		src = src[to_xor:]
+
+		ctx._off  += to_xor
+		dst        = dst[to_xor:]
+		src        = src[to_xor:]
 		remaining -= to_xor
 	}
 }
@@ -81,6 +83,7 @@ keystream_bytes_ctr :: proc(ctx: ^Context_CTR, dst: []byte) {
 	ensure(ctx._is_initialized)
 
 	dst := dst
+
 	#no_bounds_check for remaining := len(dst); remaining > 0; {
 		// Process multiple blocks at once
 		if ctx._off == BLOCK_SIZE {
@@ -104,8 +107,8 @@ keystream_bytes_ctr :: proc(ctx: ^Context_CTR, dst: []byte) {
 		to_copy := min(BLOCK_SIZE - ctx._off, remaining)
 		buffered_keystream := ctx._buffer[ctx._off:]
 		copy(dst[:to_copy], buffered_keystream[:to_copy])
-		ctx._off += to_copy
-		dst = dst[to_copy:]
+		ctx._off  += to_copy
+		dst        = dst[to_copy:]
 		remaining -= to_copy
 	}
 }
@@ -114,7 +117,7 @@ keystream_bytes_ctr :: proc(ctx: ^Context_CTR, dst: []byte) {
 // re-initialized to be used again.
 reset_ctr :: proc "contextless" (ctx: ^Context_CTR) {
 	reset_impl(&ctx._impl)
-	ctx._off = 0
+	ctx._off    = 0
 	ctx._ctr_hi = 0
 	ctx._ctr_lo = 0
 	zero_explicit(&ctx._buffer, size_of(ctx._buffer))
@@ -137,27 +140,30 @@ ctr_blocks :: proc(ctx: ^Context_CTR, dst, src: []byte, nr_blocks: int) #no_boun
 		hi, lo := hi, lo
 		carry: u64
 		lo, carry = bits.add_u64(lo, 1, 0)
-		hi, _ = bits.add_u64(hi, 0, carry)
+		hi, _     = bits.add_u64(hi, 0, carry)
 		return hi, lo
 	}
 
-	impl := &ctx._impl.(ct64.Context)
-	src, dst := src, dst
+	impl      := &ctx._impl.(ct64.Context)
+	src, dst  := src, dst
 	nr_blocks := nr_blocks
 	ctr_hi, ctr_lo := ctx._ctr_hi, ctx._ctr_lo
 
 	tmp: [ct64.STRIDE][BLOCK_SIZE]byte = ---
 	ctrs: [ct64.STRIDE][]byte = ---
-	for i in 0 ..< ct64.STRIDE {
+
+	for i in 0..<ct64.STRIDE {
 		ctrs[i] = tmp[i][:]
 	}
+
 	for nr_blocks > 0 {
-		n := min(ct64.STRIDE, nr_blocks)
+		n      := min(ct64.STRIDE, nr_blocks)
 		blocks := ctrs[:n]
 
-		for i in 0 ..< n {
+		for i in 0..<n {
 			ctr_hi, ctr_lo = ct64_inc_ctr(blocks[i], ctr_hi, ctr_lo)
 		}
+
 		ct64.encrypt_blocks(impl, blocks, blocks)
 
 		xor_blocks(dst, src, blocks)
@@ -165,7 +171,7 @@ ctr_blocks :: proc(ctx: ^Context_CTR, dst, src: []byte, nr_blocks: int) #no_boun
 		if src != nil {
 			src = src[n * BLOCK_SIZE:]
 		}
-		dst = dst[n * BLOCK_SIZE:]
+		dst        = dst[n * BLOCK_SIZE:]
 		nr_blocks -= n
 	}
 
@@ -183,14 +189,16 @@ xor_blocks :: #force_inline proc "contextless" (dst, src: []byte, blocks: [][]by
 	// CPU that isn't e-waste.
 	#no_bounds_check {
 		if src != nil {
-				for i in 0 ..< len(blocks) {
-					off := i * BLOCK_SIZE
-					for j in 0 ..< BLOCK_SIZE {
-						blocks[i][j] ~= src[off + j]
-					}
+			for i in 0..<len(blocks) {
+				off := i * BLOCK_SIZE
+
+				for j in 0..<BLOCK_SIZE {
+					blocks[i][j] ~= src[off + j]
 				}
+			}
 		}
-		for i in 0 ..< len(blocks) {
+
+		for i in 0..<len(blocks) {
 			copy(dst[i * BLOCK_SIZE:], blocks[i])
 		}
 	}

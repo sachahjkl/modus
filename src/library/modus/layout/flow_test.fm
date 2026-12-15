@@ -7,8 +7,8 @@ _ft :: #import "std:testing"
 
 @(test)
 flow_wrap_refuses_invalid_inputs_without_mutation :: proc(t: ^testing.T) {
-	items := Flow_Item.[{width = 40, height = 20}, {width = 50, height = 20}]
-	places := [2]Flow_Place{{x = 99, y = 99}, {x = 88, y = 88}}
+	items  := Flow_Item.[{width = 40, height = 20}, {width = 50, height = 20}]
+	places := [2]Flow_Place {{x = 99, y = 99}, {x = 88, y = 88}}
 
 	// Unknown Align enum member refused.
 	_, _, st := flow_wrap(items[:], places[:], {0, 0, 200, 100}, 4, 4, Align(99))
@@ -24,11 +24,11 @@ flow_wrap_refuses_invalid_inputs_without_mutation :: proc(t: ^testing.T) {
 	testing.expect_value(t, st, Box_Status.Length_Refused)
 
 	bad_items := Flow_Item.[{width = -5, height = 20}]
-	_, _, st = flow_wrap(bad_items[:], places[:], {0, 0, 200, 100}, 4, 4)
+	_, _, st   = flow_wrap(bad_items[:], places[:], {0, 0, 200, 100}, 4, 4)
 	testing.expect_value(t, st, Box_Status.Length_Refused)
 
 	huge_items := Flow_Item.[{width = LENGTH_LIMIT + 1, height = 20}]
-	_, _, st = flow_wrap(huge_items[:], places[:], {0, 0, 200, 100}, 4, 4)
+	_, _, st    = flow_wrap(huge_items[:], places[:], {0, 0, 200, 100}, 4, 4)
 	testing.expect_value(t, st, Box_Status.Length_Refused)
 }
 

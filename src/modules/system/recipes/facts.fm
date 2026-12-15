@@ -129,9 +129,9 @@ Builder_Not_Started :: struct {
 // kind of the error record.
 @(log_fact = "recipes: the call of build gave the call outcome {outcome}, the result {result}, the error kind {kind}")
 Builder_Call_Ended :: struct {
-	outcome:     call_outcome.Call_Outcome_Word,
-	result:      i64,
-	kind:        i64,
+	outcome: call_outcome.Call_Outcome_Word,
+	result:  i64,
+	kind:    i64,
 }
 
 // After a build, an open of the place of the build gave this kind of error

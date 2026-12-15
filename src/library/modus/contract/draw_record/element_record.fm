@@ -24,87 +24,87 @@ ELEMENT_DETAIL_RECORD_SIZE :: 16
 // The concrete element roles of WAI-ARIA 1.2, section 5.4, in the order of
 // the standard, with no abstract role. Value 0 is None (presentation).
 Element_Role :: enum u8 {
-	None               = 0,  // presentation / none
-	Alert              = 1,  // alert
-	Alert_Dialog       = 2,  // alertdialog
-	Application        = 3,  // application
-	Article            = 4,  // article
-	Banner             = 5,  // banner
-	Blockquote         = 6,  // blockquote
-	Button             = 7,  // button
-	Caption            = 8,  // caption
-	Cell               = 9,  // cell
-	Checkbox           = 10, // checkbox
-	Code               = 11, // code
-	Column_Header      = 12, // columnheader
-	Combobox           = 13, // combobox
-	Complementary      = 14, // complementary
-	Content_Info       = 15, // contentinfo
-	Definition         = 16, // definition
-	Deletion           = 17, // deletion
-	Dialog             = 18, // dialog
-	Directory          = 19, // directory
-	Document           = 20, // document
-	Emphasis           = 21, // emphasis
-	Feed               = 22, // feed
-	Figure             = 23, // figure
-	Form               = 24, // form
-	Generic            = 25, // generic
-	Grid               = 26, // grid
-	Grid_Cell          = 27, // gridcell
-	Group              = 28, // group
-	Heading            = 29, // heading
-	Image              = 30, // img
-	Insertion          = 31, // insertion
-	Link               = 32, // link
-	List               = 33, // list
-	List_Box           = 34, // listbox
-	List_Item          = 35, // listitem
-	Log                = 36, // log
-	Main               = 37, // main
-	Marquee            = 38, // marquee
-	Math               = 39, // math
-	Menu               = 40, // menu
-	Menu_Bar           = 41, // menubar
-	Menu_Item          = 42, // menuitem
+	None         = 0, // presentation / none
+	Alert        = 1, // alert
+	Alert_Dialog = 2, // alertdialog
+	Application  = 3, // application
+	Article      = 4, // article
+	Banner       = 5, // banner
+	Blockquote   = 6, // blockquote
+	Button       = 7, // button
+	Caption      = 8, // caption
+	Cell         = 9, // cell
+	Checkbox     = 10, // checkbox
+	Code         = 11, // code
+	Column_Header = 12, // columnheader
+	Combobox      = 13, // combobox
+	Complementary = 14, // complementary
+	Content_Info  = 15, // contentinfo
+	Definition    = 16, // definition
+	Deletion      = 17, // deletion
+	Dialog        = 18, // dialog
+	Directory     = 19, // directory
+	Document      = 20, // document
+	Emphasis      = 21, // emphasis
+	Feed      = 22, // feed
+	Figure    = 23, // figure
+	Form      = 24, // form
+	Generic   = 25, // generic
+	Grid      = 26, // grid
+	Grid_Cell = 27, // gridcell
+	Group     = 28, // group
+	Heading   = 29, // heading
+	Image     = 30, // img
+	Insertion = 31, // insertion
+	Link      = 32, // link
+	List      = 33, // list
+	List_Box  = 34, // listbox
+	List_Item = 35, // listitem
+	Log       = 36, // log
+	Main      = 37, // main
+	Marquee   = 38, // marquee
+	Math      = 39, // math
+	Menu      = 40, // menu
+	Menu_Bar  = 41, // menubar
+	Menu_Item = 42, // menuitem
 	Menu_Item_Checkbox = 43, // menuitemcheckbox
 	Menu_Item_Radio    = 44, // menuitemradio
-	Meter              = 45, // meter
-	Navigation         = 46, // navigation
-	Note               = 47, // note
-	Option             = 48, // option
-	Paragraph          = 49, // paragraph
-	Progress_Bar       = 50, // progressbar
-	Radio              = 51, // radio
-	Radio_Group        = 52, // radiogroup
-	Region             = 53, // region
-	Row                = 54, // row
-	Row_Group          = 55, // rowgroup
-	Row_Header         = 56, // rowheader
-	Scroll_Bar         = 57, // scrollbar
-	Search             = 58, // search
-	Search_Box         = 59, // searchbox
-	Separator          = 60, // separator
-	Slider             = 61, // slider
-	Spin_Button        = 62, // spinbutton
-	Status             = 63, // status
-	Strong             = 64, // strong
-	Subscript          = 65, // subscript
-	Superscript        = 66, // superscript
-	Switch             = 67, // switch
-	Tab                = 68, // tab
-	Tab_List           = 69, // tablist
-	Tab_Panel          = 70, // tabpanel
-	Table              = 71, // table
-	Term               = 72, // term
-	Text_Box           = 73, // textbox
-	Time               = 74, // time
-	Timer              = 75, // timer
-	Toolbar            = 76, // toolbar
-	Tooltip            = 77, // tooltip
-	Tree               = 78, // tree
-	Tree_Grid          = 79, // treegrid
-	Tree_Item          = 80, // treeitem
+	Meter        = 45, // meter
+	Navigation   = 46, // navigation
+	Note         = 47, // note
+	Option       = 48, // option
+	Paragraph    = 49, // paragraph
+	Progress_Bar = 50, // progressbar
+	Radio        = 51, // radio
+	Radio_Group  = 52, // radiogroup
+	Region       = 53, // region
+	Row         = 54, // row
+	Row_Group   = 55, // rowgroup
+	Row_Header  = 56, // rowheader
+	Scroll_Bar  = 57, // scrollbar
+	Search      = 58, // search
+	Search_Box  = 59, // searchbox
+	Separator   = 60, // separator
+	Slider      = 61, // slider
+	Spin_Button = 62, // spinbutton
+	Status      = 63, // status
+	Strong      = 64, // strong
+	Subscript   = 65, // subscript
+	Superscript = 66, // superscript
+	Switch      = 67, // switch
+	Tab         = 68, // tab
+	Tab_List    = 69, // tablist
+	Tab_Panel   = 70, // tabpanel
+	Table       = 71, // table
+	Term        = 72, // term
+	Text_Box    = 73, // textbox
+	Time        = 74, // time
+	Timer       = 75, // timer
+	Toolbar     = 76, // toolbar
+	Tooltip     = 77, // tooltip
+	Tree        = 78, // tree
+	Tree_Grid   = 79, // treegrid
+	Tree_Item   = 80, // treeitem
 }
 
 // The politeness of a live region (aria-live).
@@ -132,20 +132,20 @@ Expanded_State :: enum u8 {
 // The boolean states and properties of WAI-ARIA 1.2 plus the three platform
 // states of Core Accessibility API Mappings (Focusable, Focused, Protected).
 Element_State :: enum u8 {
-	Busy            = 0,  // aria-busy
-	Disabled        = 1,  // aria-disabled
-	Hidden          = 2,  // aria-hidden
-	Invalid         = 3,  // aria-invalid
-	Modal           = 4,  // aria-modal
-	Multiline       = 5,  // aria-multiline
-	Multiselectable = 6,  // aria-multiselectable
-	Read_Only       = 7,  // aria-readonly
-	Required        = 8,  // aria-required
-	Selected        = 9,  // aria-selected
-	Atomic          = 10, // aria-atomic
-	Focusable       = 11, // Element can take keyboard focus.
-	Focused         = 12, // Element currently holds keyboard focus.
-	Protected       = 13, // Passphrase or secret field: value, caret and length are absent.
+	Busy      = 0, // aria-busy
+	Disabled  = 1, // aria-disabled
+	Hidden    = 2, // aria-hidden
+	Invalid   = 3, // aria-invalid
+	Modal     = 4, // aria-modal
+	Multiline = 5, // aria-multiline
+	Multiselectable = 6, // aria-multiselectable
+	Read_Only       = 7, // aria-readonly
+	Required        = 8, // aria-required
+	Selected        = 9, // aria-selected
+	Atomic    = 10, // aria-atomic
+	Focusable = 11, // Element can take keyboard focus.
+	Focused   = 12, // Element currently holds keyboard focus.
+	Protected = 13, // Passphrase or secret field: value, caret and length are absent.
 }
 
 // A packed set of element states, carried in a 32-bit word.
@@ -156,13 +156,13 @@ ELEMENT_STATES_VALID_MASK :: u32((u64(1) << (u64(max(Element_State)) + 1)) - 1)
 
 // The fields of an Element_Push record, 24 bytes at offset 24 of Draw_Record.
 Element_Push_Fields :: struct {
-	role:            u8,  // The word of an Element_Role.
-	live:            u8,  // The word of a Live_Mode.
-	toggle:          u8,  // The word of a Toggle_State.
-	expanded:        u8,  // The word of an Expanded_State.
-	states:          u32, // The packed bits of Element_States; unknown bits are refused.
-	name_first:      u32, // First byte of explicit UTF-8 accessible name in byte table; 0 when name_count is 0.
-	name_count:      u16, // Byte count of accessible name, at most ELEMENT_NAME_LIMIT; 0 takes name from content.
+	role:       u8, // The word of an Element_Role.
+	live:       u8, // The word of a Live_Mode.
+	toggle:     u8, // The word of a Toggle_State.
+	expanded:   u8, // The word of an Expanded_State.
+	states:     u32, // The packed bits of Element_States; unknown bits are refused.
+	name_first: u32, // First byte of explicit UTF-8 accessible name in byte table; 0 when name_count is 0.
+	name_count: u16, // Byte count of accessible name, at most ELEMENT_NAME_LIMIT; 0 takes name from content.
 	name_reserved:   u16, // 0.
 	detail_first:    u32, // First byte of Element_Detail_Record entries in byte table, multiple of 4; 0 when detail_count is 0.
 	detail_count:    u16, // Count of 16-byte detail entries, at most ELEMENT_DETAIL_LIMIT.
@@ -235,14 +235,14 @@ element_states_of_word :: proc "contextless" (word: u32) -> (states: Element_Sta
 	if word & ~ELEMENT_STATES_VALID_MASK != 0 {
 		return {}, false
 	}
-	return transmute(Element_States)word, true
+	return transmute(Element_States) word, true
 }
 
 // Why the unified border of the order of clips and elements refuses a table.
 // Values 0 to 3 match Clip_Order_Problem so existing error reporting keeps
 // one numbering for clip and element nesting faults.
 Table_Order_Problem :: enum u8 {
-	None                  = 0, // Each clip and element push is balanced, within depth limits, and records match their innermost element.
+	None = 0, // Each clip and element push is balanced, within depth limits, and records match their innermost element.
 	Pop_Without_Push      = 1, // A Clip_Pop or Element_Pop with no push open.
 	Push_Past_Depth_Limit = 2, // A Clip_Push past CLIP_DEPTH_LIMIT or an Element_Push past ELEMENT_DEPTH_LIMIT.
 	Push_Without_Pop      = 3, // The table ends with a Clip_Push or Element_Push open.
@@ -273,16 +273,16 @@ Order_Entry :: struct {
 // - no push remains open at the end of the table (reporting the outermost open push index).
 table_order_check :: proc "contextless" (records: []Draw_Record) -> (problem: Table_Order_Problem, index: int) {
 	stack: [CLIP_DEPTH_LIMIT + ELEMENT_DEPTH_LIMIT]Order_Entry
-	stack_depth := 0
-	clip_depth := 0
+	stack_depth   := 0
+	clip_depth    := 0
 	element_depth := 0
 	current_element: u32 = 0
 	outermost := 0
 
-	for place in 0 ..< len(records) {
+	for place in 0..<len(records) {
 		// One 64-bit volatile load captures kind (byte 0) and element (bytes 4..7) together.
-		header := intrinsics.volatile_load((^u64)(&records[place]))
-		kind_word := u8(header & 0xFF)
+		header       := intrinsics.volatile_load((^u64)(&records[place]))
+		kind_word    := u8(header & 0xFF)
 		element_word := u32(header >> 32)
 		kind := draw_kind_of_word(kind_word) or {
 			if element_depth > 0 && element_word != 0 && element_word != current_element {
@@ -302,8 +302,8 @@ table_order_check :: proc "contextless" (records: []Draw_Record) -> (problem: Ta
 				outermost = place
 			}
 			stack[stack_depth] = {kind = .Clip}
-			stack_depth += 1
-			clip_depth += 1
+			stack_depth       += 1
+			clip_depth        += 1
 		case .Clip_Pop:
 			if stack_depth == 0 {
 				return .Pop_Without_Push, place
@@ -315,7 +315,7 @@ table_order_check :: proc "contextless" (records: []Draw_Record) -> (problem: Ta
 				return .Element_Word_Mismatch, place
 			}
 			stack_depth -= 1
-			clip_depth -= 1
+			clip_depth  -= 1
 		case .Element_Push:
 			if element_word == 0 {
 				return .Element_Word_Zero, place
@@ -327,9 +327,9 @@ table_order_check :: proc "contextless" (records: []Draw_Record) -> (problem: Ta
 				outermost = place
 			}
 			stack[stack_depth] = {kind = .Element, element = element_word}
-			stack_depth += 1
-			element_depth += 1
-			current_element = element_word
+			stack_depth       += 1
+			element_depth     += 1
+			current_element    = element_word
 		case .Element_Pop:
 			if stack_depth == 0 {
 				return .Pop_Without_Push, place
@@ -340,9 +340,10 @@ table_order_check :: proc "contextless" (records: []Draw_Record) -> (problem: Ta
 			if element_word != 0 && element_word != current_element {
 				return .Element_Word_Mismatch, place
 			}
-			stack_depth -= 1
-			element_depth -= 1
+			stack_depth    -= 1
+			element_depth  -= 1
 			current_element = 0
+
 			for i := stack_depth - 1; i >= 0; i -= 1 {
 				if stack[i].kind == .Element {
 					current_element = stack[i].element
@@ -355,6 +356,7 @@ table_order_check :: proc "contextless" (records: []Draw_Record) -> (problem: Ta
 			}
 		}
 	}
+
 	if stack_depth != 0 {
 		return .Push_Without_Pop, outermost
 	}

@@ -63,10 +63,10 @@ Jpeg_Huffman :: struct {
 // Per-component frame and scan descriptors.
 @(private)
 Jpeg_Component :: struct {
-	id:          u8,
-	h_samp:      u8,
-	v_samp:      u8,
-	qt_id:       u8,
+	id:     u8,
+	h_samp: u8,
+	v_samp: u8,
+	qt_id:  u8,
 	dc_table_id: u8,
 	ac_table_id: u8,
 }
@@ -74,28 +74,28 @@ Jpeg_Component :: struct {
 // Working memory placed inside caller-provided scratch (~9 KiB).
 @(private)
 Jpeg_Workspace :: struct {
-	qt:               [4][64]u8,
-	qt_present:       [4]bool,
-	dc_huff:          [4]Jpeg_Huffman,
-	dc_present:       [4]bool,
-	ac_huff:          [4]Jpeg_Huffman,
-	ac_present:       [4]bool,
-	components:       [3]Jpeg_Component,
-	component_count:  int,
-	subsampling:      Jpeg_Chroma_Subsampling,
-	h_max:            int,
-	v_max:            int,
-	width:            u32,
-	height:           u32,
-	output_bytes:     u64,
+	qt:         [4][64]u8,
+	qt_present: [4]bool,
+	dc_huff:    [4]Jpeg_Huffman,
+	dc_present: [4]bool,
+	ac_huff:    [4]Jpeg_Huffman,
+	ac_present: [4]bool,
+	components: [3]Jpeg_Component,
+	component_count: int,
+	subsampling:     Jpeg_Chroma_Subsampling,
+	h_max:        int,
+	v_max:        int,
+	width:        u32,
+	height:       u32,
+	output_bytes: u64,
 	restart_interval: u16,
 	scan_data_offset: int,
 	y_blocks:         [4][64]u8,
 	cb_block:         [64]u8,
 	cr_block:         [64]u8,
-	cb_row:           [16]u8,
-	cr_row:           [16]u8,
-	rgba_row:         [16 * RGBA_BYTES_PER_PIXEL]u8,
+	cb_row:   [16]u8,
+	cr_row:   [16]u8,
+	rgba_row: [16 * RGBA_BYTES_PER_PIXEL]u8,
 }
 
 // Minimum caller-provided scratch size for baseline JPEG decoding.
@@ -103,11 +103,11 @@ JPEG_MINIMUM_SCRATCH_BYTES :: size_of(Jpeg_Workspace) + 16
 
 // Standard zigzag to natural 8x8 block index mapping.
 @(rodata, private)
-JPEG_ZIGZAG := [64]u8{
-	0,  1,  8, 16,  9,  2,  3, 10,
-	17, 24, 32, 25, 18, 11,  4,  5,
+JPEG_ZIGZAG := [64]u8 {
+	0, 1, 8, 16, 9, 2, 3, 10,
+	17, 24, 32, 25, 18, 11, 4, 5,
 	12, 19, 26, 33, 40, 48, 41, 34,
-	27, 20, 13,  6,  7, 14, 21, 28,
+	27, 20, 13, 6, 7, 14, 21, 28,
 	35, 42, 49, 56, 57, 50, 43, 36,
 	29, 22, 15, 23, 30, 37, 44, 51,
 	58, 59, 52, 45, 38, 31, 39, 46,
@@ -173,17 +173,18 @@ jpeg_idct_8x8 :: #force_inline proc "contextless" (coeffs: ^[64]i32, out_pixels:
 // jpeg_idct_8x8_scalar is the scalar reference form of jpeg_idct_8x8.
 jpeg_idct_8x8_scalar :: proc "contextless" (coeffs: ^[64]i32, out_pixels: ^[64]u8) #no_bounds_check {
 	temp: [64]i32
+
 	// Row pass
-	for row in 0 ..< 8 {
+	for row in 0..<8 {
 		base := row * 8
-		s0 := clamp(coeffs[base + 0], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
-		s1 := clamp(coeffs[base + 1], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
-		s2 := clamp(coeffs[base + 2], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
-		s3 := clamp(coeffs[base + 3], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
-		s4 := clamp(coeffs[base + 4], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
-		s5 := clamp(coeffs[base + 5], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
-		s6 := clamp(coeffs[base + 6], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
-		s7 := clamp(coeffs[base + 7], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
+		s0   := clamp(coeffs[base + 0], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
+		s1   := clamp(coeffs[base + 1], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
+		s2   := clamp(coeffs[base + 2], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
+		s3   := clamp(coeffs[base + 3], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
+		s4   := clamp(coeffs[base + 4], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
+		s5   := clamp(coeffs[base + 5], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
+		s6   := clamp(coeffs[base + 6], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
+		s7   := clamp(coeffs[base + 7], -IDCT_INPUT_LIMIT, IDCT_INPUT_LIMIT - 1)
 
 		p1 := (s2 + s6) * IDCT_F_0_541196100
 		t2 := p1 + s6 * IDCT_F_M1_847759065
@@ -204,14 +205,14 @@ jpeg_idct_8x8_scalar :: proc "contextless" (coeffs: ^[64]i32, out_pixels: ^[64]u
 		q1 := o0 + o3
 		q2 := o1 + o2
 		p5 := (p3 + p4) * IDCT_F_1_175875602
-		o0 = o0 * IDCT_F_0_298631336
-		o1 = o1 * IDCT_F_2_053119869
-		o2 = o2 * IDCT_F_3_072711026
-		o3 = o3 * IDCT_F_1_501321110
-		q1 = p5 + q1 * IDCT_F_M0_899976223
-		q2 = p5 + q2 * IDCT_F_M2_562915447
-		p3 = p3 * IDCT_F_M1_961570560
-		p4 = p4 * IDCT_F_M0_390180644
+		o0  = o0 * IDCT_F_0_298631336
+		o1  = o1 * IDCT_F_2_053119869
+		o2  = o2 * IDCT_F_3_072711026
+		o3  = o3 * IDCT_F_1_501321110
+		q1  = p5 + q1 * IDCT_F_M0_899976223
+		q2  = p5 + q2 * IDCT_F_M2_562915447
+		p3  = p3 * IDCT_F_M1_961570560
+		p4  = p4 * IDCT_F_M0_390180644
 		o3 += q1 + p4
 		o2 += q2 + p3
 		o1 += q2 + p4
@@ -229,7 +230,8 @@ jpeg_idct_8x8_scalar :: proc "contextless" (coeffs: ^[64]i32, out_pixels: ^[64]u
 
 	// Column pass
 	BIAS :: i32(65536 + (128 << 17))
-	for col in 0 ..< 8 {
+
+	for col in 0..<8 {
 		s0 := temp[col + 0]
 		s1 := temp[col + 8]
 		s2 := temp[col + 16]
@@ -258,14 +260,14 @@ jpeg_idct_8x8_scalar :: proc "contextless" (coeffs: ^[64]i32, out_pixels: ^[64]u
 		q1 := o0 + o3
 		q2 := o1 + o2
 		p5 := (p3 + p4) * IDCT_F_1_175875602
-		o0 = o0 * IDCT_F_0_298631336
-		o1 = o1 * IDCT_F_2_053119869
-		o2 = o2 * IDCT_F_3_072711026
-		o3 = o3 * IDCT_F_1_501321110
-		q1 = p5 + q1 * IDCT_F_M0_899976223
-		q2 = p5 + q2 * IDCT_F_M2_562915447
-		p3 = p3 * IDCT_F_M1_961570560
-		p4 = p4 * IDCT_F_M0_390180644
+		o0  = o0 * IDCT_F_0_298631336
+		o1  = o1 * IDCT_F_2_053119869
+		o2  = o2 * IDCT_F_3_072711026
+		o3  = o3 * IDCT_F_1_501321110
+		q1  = p5 + q1 * IDCT_F_M0_899976223
+		q2  = p5 + q2 * IDCT_F_M2_562915447
+		p3  = p3 * IDCT_F_M1_961570560
+		p4  = p4 * IDCT_F_M0_390180644
 		o3 += q1 + p4
 		o2 += q2 + p3
 		o1 += q2 + p4
@@ -302,15 +304,16 @@ jpeg_ycbcr_to_rgba_row_scalar :: proc "contextless" (y, cb, cr: [^]u8, out_rgba:
 	if count <= 0 {
 		return
 	}
-	for i in 0 ..< count {
-		yv := i32(y[i]) << 12
+
+	for i in 0..<count {
+		yv  := i32(y[i]) << 12
 		cbv := i32(cb[i]) - 128
 		crv := i32(cr[i]) - 128
-		r := clamp((yv + crv * YCBCR_CR_TO_R + 2048) >> 12, 0, 255)
-		g := clamp((yv + cbv * YCBCR_CB_TO_G + crv * YCBCR_CR_TO_G + 2048) >> 12, 0, 255)
-		b := clamp((yv + cbv * YCBCR_CB_TO_B + 2048) >> 12, 0, 255)
+		r   := clamp((yv + crv * YCBCR_CR_TO_R + 2048) >> 12, 0, 255)
+		g   := clamp((yv + cbv * YCBCR_CB_TO_G + crv * YCBCR_CR_TO_G + 2048) >> 12, 0, 255)
+		b   := clamp((yv + cbv * YCBCR_CB_TO_B + 2048) >> 12, 0, 255)
 		out := i * 4
-		out_rgba[out] = u8(r)
+		out_rgba[out]     = u8(r)
 		out_rgba[out + 1] = u8(g)
 		out_rgba[out + 2] = u8(b)
 		out_rgba[out + 3] = 255
@@ -323,14 +326,15 @@ jpeg_ycbcr_to_rgba_row_scalar :: proc "contextless" (y, cb, cr: [^]u8, out_rgba:
 
 @(private)
 jpeg_huffman_build :: proc "contextless" (table: ^Jpeg_Huffman, counts: [16]u8, symbols: []u8) -> bool #no_bounds_check {
-	table.fast = {}
-	table.bl_count = {}
+	table.fast       = {}
+	table.bl_count   = {}
 	table.first_code = {}
-	table.offset = {}
-	table.max_bits = 0
+	table.offset     = {}
+	table.max_bits   = 0
 
 	total := 0
-	for i in 0 ..< 16 {
+
+	for i in 0..<16 {
 		c := int(counts[i])
 		table.bl_count[i + 1] = u32(c)
 		total += c
@@ -338,6 +342,7 @@ jpeg_huffman_build :: proc "contextless" (table: ^Jpeg_Huffman, counts: [16]u8, 
 			table.max_bits = u32(i + 1)
 		}
 	}
+
 	if total != len(symbols) || total > 256 {
 		return false
 	}
@@ -347,42 +352,47 @@ jpeg_huffman_build :: proc "contextless" (table: ^Jpeg_Huffman, counts: [16]u8, 
 
 	// Verify Kraft inequality so oversubscribed DHT tables are refused.
 	left := i32(1)
-	for bits in u32(1) ..= table.max_bits {
+
+	for bits in u32(1)..=table.max_bits {
 		left <<= 1
-		left -= i32(table.bl_count[bits])
+		left  -= i32(table.bl_count[bits])
 		if left < 0 {
 			return false
 		}
 	}
 
-	code := u32(0)
+	code    := u32(0)
 	running := u32(0)
-	for bits in u32(1) ..= JPEG_HUFF_MAX_BITS {
+
+	for bits in u32(1)..=JPEG_HUFF_MAX_BITS {
 		code = (code + table.bl_count[bits - 1]) << 1
 		table.first_code[bits] = code
-		table.offset[bits] = running
+		table.offset[bits]     = running
 		running += table.bl_count[bits]
 	}
 
-	for i in 0 ..< total {
+	for i in 0..<total {
 		table.symbols[i] = symbols[i]
 	}
 
-	for bits in u32(1) ..= JPEG_HUFF_FAST_BITS {
-		count := table.bl_count[bits]
-		base_code := table.first_code[bits]
+	for bits in u32(1)..=JPEG_HUFF_FAST_BITS {
+		count       := table.bl_count[bits]
+		base_code   := table.first_code[bits]
 		base_offset := table.offset[bits]
-		shift := JPEG_HUFF_FAST_BITS - bits
-		fill := u32(1) << shift
-		for k in u32(0) ..< count {
-			sym := table.symbols[base_offset + k]
-			entry := u16((bits << 8) | u32(sym))
+		shift       := JPEG_HUFF_FAST_BITS - bits
+		fill        := u32(1) << shift
+
+		for k in u32(0)..<count {
+			sym    := table.symbols[base_offset + k]
+			entry  := u16((bits << 8) | u32(sym))
 			prefix := (base_code + k) << shift
-			for f in u32(0) ..< fill {
+
+			for f in u32(0)..<fill {
 				table.fast[prefix + f] = entry
 			}
 		}
 	}
+
 	return true
 }
 
@@ -415,9 +425,9 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 		ws^ = {}
 	}
 
-	offset := 2
+	offset    := 2
 	seen_sof0 := false
-	seen_sos := false
+	seen_sos  := false
 	local_width: u32
 	local_height: u32
 	local_output_bytes: u64
@@ -431,14 +441,16 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 		if bytes[offset] != 0xFF {
 			return {}, .Corrupt_Stream
 		}
+
 		// Skip fill 0xFF bytes per ITU-T T.81 B.1.1.2.
 		for offset < len(bytes) && bytes[offset] == 0xFF {
 			offset += 1
 		}
+
 		if offset >= len(bytes) {
 			return {}, .Truncated
 		}
-		code := bytes[offset]
+		code   := bytes[offset]
 		offset += 1
 
 		if code == 0x00 {
@@ -509,11 +521,12 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 			if pos == end {
 				return {}, .Corrupt_Stream
 			}
+
 			for pos < end {
-				pq_tq := bytes[pos]
-				pos += 1
+				pq_tq     := bytes[pos]
+				pos       += 1
 				precision := pq_tq >> 4
-				table_id := pq_tq & 0x0F
+				table_id  := pq_tq & 0x0F
 				if precision == 1 {
 					return {}, .Unsupported_Variant
 				}
@@ -526,12 +539,14 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 				local_qt_present[table_id] = true
 				if ws != nil {
 					ws.qt_present[table_id] = true
-					for k in 0 ..< 64 {
+
+					for k in 0..<64 {
 						ws.qt[table_id][k] = bytes[pos + k]
 					}
 				}
 				pos += 64
 			}
+
 			offset = end
 
 		case .Dht:
@@ -547,11 +562,12 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 			if pos == end {
 				return {}, .Corrupt_Stream
 			}
+
 			for pos < end {
-				tc_th := bytes[pos]
-				pos += 1
+				tc_th       := bytes[pos]
+				pos         += 1
 				table_class := tc_th >> 4
-				table_id := tc_th & 0x0F
+				table_id    := tc_th & 0x0F
 				if table_class > 1 || table_id >= 4 {
 					return {}, .Corrupt_Stream
 				}
@@ -560,10 +576,12 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 				}
 				counts: [16]u8
 				sym_total := 0
-				for i in 0 ..< 16 {
-					counts[i] = bytes[pos + i]
+
+				for i in 0..<16 {
+					counts[i]  = bytes[pos + i]
 					sym_total += int(counts[i])
 				}
+
 				pos += 16
 				if sym_total > 256 || pos + sym_total > end {
 					return {}, .Corrupt_Stream
@@ -587,6 +605,7 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 				}
 				pos += sym_total
 			}
+
 			offset = end
 
 		case .Sof0:
@@ -600,13 +619,13 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 			if seg_len < 8 || offset + seg_len > len(bytes) {
 				return {}, .Truncated
 			}
-			pos := offset + 2
+			pos       := offset + 2
 			precision := bytes[pos]
 			if precision != 8 {
 				return {}, .Unsupported_Variant
 			}
 			height := u32(byte_order.read_u16_big_endian(bytes, pos + 1))
-			width := u32(byte_order.read_u16_big_endian(bytes, pos + 3))
+			width  := u32(byte_order.read_u16_big_endian(bytes, pos + 3))
 			out_bytes := validate_dimensions(width, height) or dim_refusal {
 				return {}, dim_refusal
 			}
@@ -618,22 +637,25 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 				return {}, .Unsupported_Variant
 			}
 			pos += 6
-			for c in 0 ..< nf {
-				cid := bytes[pos]
-				hv := bytes[pos + 1]
+
+			for c in 0..<nf {
+				cid   := bytes[pos]
+				hv    := bytes[pos + 1]
 				qt_id := bytes[pos + 2]
-				pos += 3
-				h_s := hv >> 4
-				v_s := hv & 0x0F
+				pos   += 3
+				h_s   := hv >> 4
+				v_s   := hv & 0x0F
 				if h_s == 0 || v_s == 0 || h_s > 4 || v_s > 4 || qt_id >= 4 {
 					return {}, .Corrupt_Stream
 				}
-				for prev in 0 ..< c {
+
+				for prev in 0..<c {
 					if local_comps[prev].id == cid {
 						return {}, .Corrupt_Stream
 					}
 				}
-				local_comps[c] = Jpeg_Component{id = cid, h_samp = h_s, v_samp = v_s, qt_id = qt_id}
+
+				local_comps[c] = Jpeg_Component {id = cid, h_samp = h_s, v_samp = v_s, qt_id = qt_id}
 			}
 
 			subsampling: Jpeg_Chroma_Subsampling
@@ -643,39 +665,39 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 				local_comps[0].h_samp = 1
 				local_comps[0].v_samp = 1
 			} else {
-				y := local_comps[0]
+				y  := local_comps[0]
 				cb := local_comps[1]
 				cr := local_comps[2]
 				if cb.h_samp != 1 || cb.v_samp != 1 || cr.h_samp != 1 || cr.v_samp != 1 {
 					return {}, .Unsupported_Variant
 				}
 				if y.h_samp == 1 && y.v_samp == 1 {
-					subsampling = .Subsampling_444
+					subsampling  = .Subsampling_444
 					h_max, v_max = 1, 1
 				} else if y.h_samp == 2 && y.v_samp == 1 {
-					subsampling = .Subsampling_422
+					subsampling  = .Subsampling_422
 					h_max, v_max = 2, 1
 				} else if y.h_samp == 2 && y.v_samp == 2 {
-					subsampling = .Subsampling_420
+					subsampling  = .Subsampling_420
 					h_max, v_max = 2, 2
 				} else {
 					return {}, .Unsupported_Variant
 				}
 			}
 
-			local_width = width
-			local_height = height
+			local_width        = width
+			local_height       = height
 			local_output_bytes = out_bytes
-			local_comp_count = nf
+			local_comp_count   = nf
 			seen_sof0 = true
 			if ws != nil {
-				ws.width = width
-				ws.height = height
+				ws.width        = width
+				ws.height       = height
 				ws.output_bytes = out_bytes
 				ws.component_count = nf
-				ws.subsampling = subsampling
-				ws.h_max = h_max
-				ws.v_max = v_max
+				ws.subsampling     = subsampling
+				ws.h_max      = h_max
+				ws.v_max      = v_max
 				ws.components = local_comps
 			}
 			offset += seg_len
@@ -692,16 +714,17 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 				return {}, .Truncated
 			}
 			pos := offset + 2
-			ns := int(bytes[pos])
+			ns  := int(bytes[pos])
 			pos += 1
 			if ns != local_comp_count || seg_len != 6 + 2 * ns {
 				return {}, .Unsupported_Variant
 			}
 			matched: [3]bool
-			for _ in 0 ..< ns {
-				cs := bytes[pos]
+
+			for _ in 0..<ns {
+				cs    := bytes[pos]
 				td_ta := bytes[pos + 1]
-				pos += 2
+				pos   += 2
 				dc_id := td_ta >> 4
 				ac_id := td_ta & 0x0F
 				if dc_id >= 4 || ac_id >= 4 {
@@ -711,12 +734,14 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 					return {}, .Corrupt_Stream
 				}
 				found := -1
-				for c in 0 ..< local_comp_count {
+
+				for c in 0..<local_comp_count {
 					if local_comps[c].id == cs {
 						found = c
 						break
 					}
 				}
+
 				if found < 0 || matched[found] {
 					return {}, .Corrupt_Stream
 				}
@@ -729,8 +754,9 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 					ws.components[found].ac_table_id = ac_id
 				}
 			}
-			ss := bytes[pos]
-			se := bytes[pos + 1]
+
+			ss    := bytes[pos]
+			se    := bytes[pos + 1]
 			ah_al := bytes[pos + 2]
 			if ss != 0 || se != 63 || ah_al != 0 {
 				return {}, .Unsupported_Variant
@@ -750,11 +776,11 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 	if !seen_sof0 || !seen_sos {
 		return {}, .Truncated
 	}
-	return Image_Header{
-		format                = .Jpeg,
-		width                 = local_width,
-		height                = local_height,
-		output_bytes          = local_output_bytes,
+	return Image_Header {
+		format       = .Jpeg,
+		width        = local_width,
+		height       = local_height,
+		output_bytes = local_output_bytes,
 		minimum_scratch_bytes = JPEG_MINIMUM_SCRATCH_BYTES,
 	}, .None
 }
@@ -790,7 +816,7 @@ jpeg_refill_bits :: #force_inline proc "contextless" (br: ^Jpeg_Bit_Reader, need
 			}
 			next := br.bytes[br.pos + 1]
 			if next == 0x00 {
-				br.pos += 2
+				br.pos       += 2
 				br.bit_buffer = (br.bit_buffer << 8) | 0xFF
 				br.bit_count += 8
 			} else {
@@ -798,7 +824,7 @@ jpeg_refill_bits :: #force_inline proc "contextless" (br: ^Jpeg_Bit_Reader, need
 				return
 			}
 		} else {
-			br.pos += 1
+			br.pos       += 1
 			br.bit_buffer = (br.bit_buffer << 8) | u64(b)
 			br.bit_count += 8
 		}
@@ -812,10 +838,10 @@ jpeg_read_bits :: #force_inline proc "contextless" (br: ^Jpeg_Bit_Reader, count:
 	}
 	jpeg_refill_bits(br, count)
 	if br.bit_count < count {
-		return 0, br.truncated ? .Truncated : .Corrupt_Stream
+		return 0, br.truncated ? .Truncated: .Corrupt_Stream
 	}
-	mask := (u64(1) << count) - 1
-	value = u32((br.bit_buffer >> (br.bit_count - count)) & mask)
+	mask         := (u64(1) << count) - 1
+	value         = u32((br.bit_buffer >> (br.bit_count - count)) & mask)
 	br.bit_count -= count
 	return value, .None
 }
@@ -836,24 +862,25 @@ jpeg_extend :: #force_inline proc "contextless" (bits: u32, count: u32) -> i32 {
 jpeg_decode_huffman :: #force_inline proc "contextless" (br: ^Jpeg_Bit_Reader, table: ^Jpeg_Huffman) -> (symbol: u8, refusal: Image_Decode_Refusal) #no_bounds_check {
 	jpeg_refill_bits(br, JPEG_HUFF_MAX_BITS)
 	if br.bit_count == 0 {
-		return 0, br.truncated ? .Truncated : .Corrupt_Stream
+		return 0, br.truncated ? .Truncated: .Corrupt_Stream
 	}
 	if br.bit_count >= JPEG_HUFF_FAST_BITS {
-		top8 := (br.bit_buffer >> (br.bit_count - JPEG_HUFF_FAST_BITS)) & 0xFF
+		top8  := (br.bit_buffer >> (br.bit_count - JPEG_HUFF_FAST_BITS)) & 0xFF
 		entry := table.fast[top8]
 		if entry != 0 {
-			bits := u32(entry >> 8)
+			bits         := u32(entry >> 8)
 			br.bit_count -= bits
 			return u8(entry & 0xFF), .None
 		}
 	}
 	code := u32(0)
-	for bits in u32(1) ..= table.max_bits {
+
+	for bits in u32(1)..=table.max_bits {
 		if br.bit_count < bits {
-			return 0, br.truncated ? .Truncated : .Corrupt_Stream
+			return 0, br.truncated ? .Truncated: .Corrupt_Stream
 		}
-		bit := u32((br.bit_buffer >> (br.bit_count - bits)) & 1)
-		code = (code << 1) | bit
+		bit   := u32((br.bit_buffer >> (br.bit_count - bits)) & 1)
+		code   = (code << 1) | bit
 		count := table.bl_count[bits]
 		first := table.first_code[bits]
 		if count > 0 && code >= first && code - first < count {
@@ -861,6 +888,7 @@ jpeg_decode_huffman :: #force_inline proc "contextless" (br: ^Jpeg_Bit_Reader, t
 			return table.symbols[table.offset[bits] + (code - first)], .None
 		}
 	}
+
 	return 0, .Corrupt_Stream
 }
 
@@ -892,7 +920,8 @@ jpeg_decode_block :: proc "contextless" (
 	}
 
 	zigzag := JPEG_ZIGZAG
-	k := 1
+	k      := 1
+
 	for k < 64 {
 		rs := jpeg_decode_huffman(br, ac_table) or ac_refusal {
 			return ac_refusal
@@ -909,7 +938,7 @@ jpeg_decode_block :: proc "contextless" (
 			}
 			continue
 		}
-		run := int(rs >> 4)
+		run  := int(rs >> 4)
 		size := u32(rs & 0x0F)
 		if size == 0 || size > 10 {
 			return .Corrupt_Stream
@@ -926,6 +955,7 @@ jpeg_decode_block :: proc "contextless" (
 		}
 		k += 1
 	}
+
 	return .None
 }
 
@@ -944,13 +974,15 @@ jpeg_expect_marker :: proc "contextless" (br: ^Jpeg_Bit_Reader, expected_code: u
 	if br.bytes[br.pos] != 0xFF {
 		return .Corrupt_Stream
 	}
+
 	for br.pos < len(br.bytes) && br.bytes[br.pos] == 0xFF {
 		br.pos += 1
 	}
+
 	if br.pos >= len(br.bytes) {
 		return .Truncated
 	}
-	code := br.bytes[br.pos]
+	code   := br.bytes[br.pos]
 	br.pos += 1
 	if code != expected_code {
 		return .Corrupt_Stream
@@ -962,10 +994,10 @@ jpeg_expect_marker :: proc "contextless" (br: ^Jpeg_Bit_Reader, expected_code: u
 // image width/height into output_rgba.
 @(private)
 jpeg_write_mcu :: proc "contextless" (ws: ^Jpeg_Workspace, mcu_x, mcu_y: int, output_rgba: []u8) #no_bounds_check {
-	img_w := int(ws.width)
-	img_h := int(ws.height)
-	mcu_w := ws.h_max * 8
-	mcu_h := ws.v_max * 8
+	img_w  := int(ws.width)
+	img_h  := int(ws.height)
+	mcu_w  := ws.h_max * 8
+	mcu_h  := ws.v_max * 8
 	base_x := mcu_x * mcu_w
 	base_y := mcu_y * mcu_h
 	copy_w := min(mcu_w, img_w - base_x)
@@ -976,13 +1008,14 @@ jpeg_write_mcu :: proc "contextless" (ws: ^Jpeg_Workspace, mcu_x, mcu_y: int, ou
 
 	switch ws.subsampling {
 	case .Grayscale:
-		for py in 0 ..< copy_h {
+		for py in 0..<copy_h {
 			dst_offset := ((base_y + py) * img_w + base_x) * RGBA_BYTES_PER_PIXEL
-			src_row := py * 8
-			for px in 0 ..< copy_w {
-				g := ws.y_blocks[0][src_row + px]
+			src_row    := py * 8
+
+			for px in 0..<copy_w {
+				g   := ws.y_blocks[0][src_row + px]
 				out := dst_offset + px * 4
-				output_rgba[out] = g
+				output_rgba[out]     = g
 				output_rgba[out + 1] = g
 				output_rgba[out + 2] = g
 				output_rgba[out + 3] = 255
@@ -990,7 +1023,7 @@ jpeg_write_mcu :: proc "contextless" (ws: ^Jpeg_Workspace, mcu_x, mcu_y: int, ou
 		}
 
 	case .Subsampling_444:
-		for py in 0 ..< copy_h {
+		for py in 0..<copy_h {
 			src_row := py * 8
 			jpeg_ycbcr_to_rgba_row(&ws.y_blocks[0][src_row], &ws.cb_block[src_row], &ws.cr_block[src_row], raw_data(ws.rgba_row[:]), copy_w)
 			dst_offset := ((base_y + py) * img_w + base_x) * RGBA_BYTES_PER_PIXEL
@@ -999,20 +1032,24 @@ jpeg_write_mcu :: proc "contextless" (ws: ^Jpeg_Workspace, mcu_x, mcu_y: int, ou
 
 	case .Subsampling_422:
 		y_line: [16]u8 = ---
-		for py in 0 ..< copy_h {
+
+		for py in 0..<copy_h {
 			c_row := py * 8
-			for cx in 0 ..< 8 {
+
+			for cx in 0..<8 {
 				cb_v := ws.cb_block[c_row + cx]
 				cr_v := ws.cr_block[c_row + cx]
-				ws.cb_row[cx * 2] = cb_v
+				ws.cb_row[cx * 2]     = cb_v
 				ws.cb_row[cx * 2 + 1] = cb_v
-				ws.cr_row[cx * 2] = cr_v
+				ws.cr_row[cx * 2]     = cr_v
 				ws.cr_row[cx * 2 + 1] = cr_v
 			}
-			for px in 0 ..< 8 {
-				y_line[px] = ws.y_blocks[0][py * 8 + px]
+
+			for px in 0..<8 {
+				y_line[px]     = ws.y_blocks[0][py * 8 + px]
 				y_line[px + 8] = ws.y_blocks[1][py * 8 + px]
 			}
+
 			jpeg_ycbcr_to_rgba_row(raw_data(y_line[:]), raw_data(ws.cb_row[:]), raw_data(ws.cr_row[:]), raw_data(ws.rgba_row[:]), copy_w)
 			dst_offset := ((base_y + py) * img_w + base_x) * RGBA_BYTES_PER_PIXEL
 			intrinsics.mem_copy_non_overlapping(&output_rgba[dst_offset], raw_data(ws.rgba_row[:]), copy_w * RGBA_BYTES_PER_PIXEL)
@@ -1020,22 +1057,27 @@ jpeg_write_mcu :: proc "contextless" (ws: ^Jpeg_Workspace, mcu_x, mcu_y: int, ou
 
 	case .Subsampling_420:
 		y_line: [16]u8 = ---
-		for py in 0 ..< copy_h {
+
+		for py in 0..<copy_h {
 			c_row := (py >> 1) * 8
-			for cx in 0 ..< 8 {
+
+			for cx in 0..<8 {
 				cb_v := ws.cb_block[c_row + cx]
 				cr_v := ws.cr_block[c_row + cx]
-				ws.cb_row[cx * 2] = cb_v
+				ws.cb_row[cx * 2]     = cb_v
 				ws.cb_row[cx * 2 + 1] = cb_v
-				ws.cr_row[cx * 2] = cr_v
+				ws.cr_row[cx * 2]     = cr_v
 				ws.cr_row[cx * 2 + 1] = cr_v
 			}
+
 			y_block_row := (py >> 3) * 2
-			local_y := (py & 7) * 8
-			for px in 0 ..< 8 {
-				y_line[px] = ws.y_blocks[y_block_row][local_y + px]
+			local_y     := (py & 7) * 8
+
+			for px in 0..<8 {
+				y_line[px]     = ws.y_blocks[y_block_row][local_y + px]
 				y_line[px + 8] = ws.y_blocks[y_block_row + 1][local_y + px]
 			}
+
 			jpeg_ycbcr_to_rgba_row(raw_data(y_line[:]), raw_data(ws.cb_row[:]), raw_data(ws.cr_row[:]), raw_data(ws.rgba_row[:]), copy_w)
 			dst_offset := ((base_y + py) * img_w + base_x) * RGBA_BYTES_PER_PIXEL
 			intrinsics.mem_copy_non_overlapping(&output_rgba[dst_offset], raw_data(ws.rgba_row[:]), copy_w * RGBA_BYTES_PER_PIXEL)
@@ -1048,34 +1090,35 @@ jpeg_write_mcu :: proc "contextless" (ws: ^Jpeg_Workspace, mcu_x, mcu_y: int, ou
 // restart marker, and EOI without running IDCT or writing output_rgba.
 @(private)
 jpeg_run_scan :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace, output_rgba: []u8, emit_pixels: bool) -> Image_Decode_Refusal #no_bounds_check {
-	br := Jpeg_Bit_Reader{bytes = bytes, pos = ws.scan_data_offset}
-	mcu_w := ws.h_max * 8
-	mcu_h := ws.v_max * 8
+	br     := Jpeg_Bit_Reader {bytes = bytes, pos = ws.scan_data_offset}
+	mcu_w  := ws.h_max * 8
+	mcu_h  := ws.v_max * 8
 	mcus_x := (int(ws.width) + mcu_w - 1) / mcu_w
 	mcus_y := (int(ws.height) + mcu_h - 1) / mcu_h
 
 	dc_pred: [3]i32
 	coeffs: [64]i32
-	mcu_index := 0
+	mcu_index    := 0
 	expected_rst := u8(0)
-	restart := int(ws.restart_interval)
+	restart      := int(ws.restart_interval)
 
-	for mcu_y in 0 ..< mcus_y {
-		for mcu_x in 0 ..< mcus_x {
+	for mcu_y in 0..<mcus_y {
+		for mcu_x in 0..<mcus_x {
 			if restart > 0 && mcu_index > 0 && mcu_index % restart == 0 {
 				rst_refusal := jpeg_expect_marker(&br, 0xD0 + expected_rst)
 				if rst_refusal != .None {
 					return rst_refusal
 				}
-				dc_pred = {}
+				dc_pred      = {}
 				expected_rst = (expected_rst + 1) & 7
 			}
 
 			// Component 0 (Y / grayscale): h_samp * v_samp blocks.
 			c0 := ws.components[0]
 			y_block_idx := 0
-			for _ in 0 ..< int(c0.v_samp) {
-				for _ in 0 ..< int(c0.h_samp) {
+
+			for _ in 0..<int(c0.v_samp) {
+				for _ in 0..<int(c0.h_samp) {
 					refusal := jpeg_decode_block(&br, &ws.dc_huff[c0.dc_table_id], &ws.ac_huff[c0.ac_table_id], &ws.qt[c0.qt_id], &dc_pred[0], &coeffs, emit_pixels)
 					if refusal != .None {
 						return refusal

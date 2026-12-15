@@ -41,6 +41,7 @@ encrypt_blocks :: proc(ctx: ^Context, dst, src: [][]byte) {
 	src, dst := src, dst
 
 	n := len(src)
+
 	for n > 4 {
 		load_blocks(&q, src[0:4])
 		_encrypt(&q, ctx._sk_exp[:], ctx._num_rounds)
@@ -48,8 +49,9 @@ encrypt_blocks :: proc(ctx: ^Context, dst, src: [][]byte) {
 
 		src = src[4:]
 		dst = dst[4:]
-		n -= 4
+		n  -= 4
 	}
+
 	if n > 0 {
 		load_blocks(&q, src)
 		_encrypt(&q, ctx._sk_exp[:], ctx._num_rounds)
@@ -63,6 +65,7 @@ decrypt_blocks :: proc(ctx: ^Context, dst, src: [][]byte) {
 	src, dst := src, dst
 
 	n := len(src)
+
 	for n > 4 {
 		load_blocks(&q, src[0:4])
 		_decrypt(&q, ctx._sk_exp[:], ctx._num_rounds)
@@ -70,8 +73,9 @@ decrypt_blocks :: proc(ctx: ^Context, dst, src: [][]byte) {
 
 		src = src[4:]
 		dst = dst[4:]
-		n -= 4
+		n  -= 4
 	}
+
 	if n > 0 {
 		load_blocks(&q, src)
 		_decrypt(&q, ctx._sk_exp[:], ctx._num_rounds)

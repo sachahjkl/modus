@@ -11,7 +11,7 @@
 @(export, link_name = "client_banner")
 client_banner :: proc "c" (result: ^[]u8) -> i64 {
 	needed := len(ssh_client.CLIENT_BANNER) + 2
-	buf := result^
+	buf    := result^
 	if len(buf) < needed {
 		return i64(needed)
 	}

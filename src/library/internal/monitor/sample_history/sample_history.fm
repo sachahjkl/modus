@@ -40,13 +40,13 @@ Path_Point :: draw_record.Path_Point
 
 // The values of one measure in the last samples, and the curve of them.
 Sample_History :: struct {
-	values:       [SAMPLE_HISTORY_LENGTH]u64,
-	oldest:       int, // The place in values of the oldest value.
-	count:        int, // The values in use: SAMPLE_HISTORY_LENGTH when the history is full.
-	scale:        Scale,
-	top:          u64, // The value at the top edge of the graph: at least 1.
-	box:          Graph_Box,
-	started:      bool, // sample_history_start set the box.
+	values:  [SAMPLE_HISTORY_LENGTH]u64,
+	oldest:  int, // The place in values of the oldest value.
+	count:   int, // The values in use: SAMPLE_HISTORY_LENGTH when the history is full.
+	scale:   Scale,
+	top:     u64, // The value at the top edge of the graph: at least 1.
+	box:     Graph_Box,
+	started: bool, // sample_history_start set the box.
 	// The curve of the values, oldest first: a Move and a Line for each
 	// newer value. No point with fewer than two values: a path needs a
 	// segment.
@@ -54,8 +54,8 @@ Sample_History :: struct {
 	stroke_count: int,
 	// The area under the curve: a Move on the base under the oldest value,
 	// the curve, a Line to the base under the newest value, and a Close.
-	area:         [AREA_POINT_CAPACITY]Path_Point,
-	area_count:   int,
+	area:       [AREA_POINT_CAPACITY]Path_Point,
+	area_count: int,
 }
 
 // box_valid says if a box can hold a graph: no negative edge, each side at
@@ -74,10 +74,10 @@ sample_history_start :: proc "contextless" (history: ^Sample_History, scale: Sca
 	if !box_valid(box) {
 		return false
 	}
-	history^ = {}
-	history.scale = scale
-	history.box = box
-	history.top = 1
+	history^        = {}
+	history.scale   = scale
+	history.box     = box
+	history.top     = 1
 	history.started = true
 	return true
 }
@@ -126,9 +126,11 @@ sample_history_push :: proc "contextless" (history: ^Sample_History, value: u64,
 		history.top = fixed_top
 	case .Rounded_Up:
 		largest: u64
-		for index in 0 ..< history.count {
+
+		for index in 0..<history.count {
 			largest = max(largest, value_at(history, index))
 		}
+
 		history.top = rounded_top(largest)
 	}
 	curve_place(history)
@@ -143,8 +145,9 @@ value_at :: proc "contextless" (history: ^Sample_History, index: int) -> u64 {
 // rounded_top gives the smallest of 1, 2 and 5 times a power of ten that is
 // at least value: 1 for 0, ROUNDED_TOP_LARGEST for each value past 5 * 10^18.
 rounded_top :: proc "contextless" (value: u64) -> u64 {
-	factors := [3]u64{1, 2, 5}
+	factors   := [3]u64 {1, 2, 5}
 	power: u64 = 1
+
 	// 5 * 10^18 is the largest product that the loop makes: under 2^64.
 	for power < ROUNDED_TOP_LARGEST {
 		for factor in factors {
@@ -152,8 +155,10 @@ rounded_top :: proc "contextless" (value: u64) -> u64 {
 				return factor * power
 			}
 		}
+
 		power *= 10
 	}
+
 	return ROUNDED_TOP_LARGEST
 }
 
@@ -168,35 +173,37 @@ UNITS :: draw_record.UNITS_PER_PIXEL
 @(private)
 curve_place :: proc "contextless" (history: ^Sample_History) {
 	history.stroke_count = 0
-	history.area_count = 0
+	history.area_count   = 0
 	if history.count < 2 {
 		return
 	}
-	box := history.box
-	left := i64(box.left + 1) * UNITS
-	right := i64(box.left + box.width - 1) * UNITS
-	top := i64(box.top + 1) * UNITS
-	base := i64(box.top + box.height - 1) * UNITS
-	span := right - left
+	box    := history.box
+	left   := i64(box.left + 1) * UNITS
+	right  := i64(box.left + box.width - 1) * UNITS
+	top    := i64(box.top + 1) * UNITS
+	base   := i64(box.top + box.height - 1) * UNITS
+	span   := right - left
 	height := u64(base - top)
-	for index in 0 ..< history.count {
-		age := i64(history.count - 1 - index)
-		x := right - age * span / (SAMPLE_HISTORY_LENGTH - 1)
-		y := base - i64(height_of(value_at(history, index), history.top, height))
+
+	for index in 0..<history.count {
+		age     := i64(history.count - 1 - index)
+		x       := right - age * span / (SAMPLE_HISTORY_LENGTH - 1)
+		y       := base - i64(height_of(value_at(history, index), history.top, height))
 		command := draw_record.Path_Command.Line
 		if index == 0 {
 			command = .Move
 		}
-		history.stroke[index] = {command = command, x = i32(x), y = i32(y)}
+		history.stroke[index]   = {command = command, x = i32(x), y = i32(y)}
 		history.area[index + 1] = {command = .Line, x = i32(x), y = i32(y)}
 	}
-	first_x := history.stroke[0].x
-	last_x := history.stroke[history.count - 1].x
+
+	first_x        := history.stroke[0].x
+	last_x         := history.stroke[history.count - 1].x
 	history.area[0] = {command = .Move, x = first_x, y = i32(base)}
 	history.area[history.count + 1] = {command = .Line, x = last_x, y = i32(base)}
 	history.area[history.count + 2] = {command = .Close}
 	history.stroke_count = history.count
-	history.area_count = history.count + 3
+	history.area_count   = history.count + 3
 }
 
 // height_of gives the height of a value over the base, in units: value
@@ -239,7 +246,7 @@ processor_time_percent :: proc "contextless" (run_time, milliseconds, processors
 	if milliseconds == 0 || processors == 0 {
 		return 0, false
 	}
-	whole := milliseconds > max(u64) / processors ? max(u64) : milliseconds * processors
+	whole := milliseconds > max(u64) / processors ?max(u64): milliseconds * processors
 	if run_time >= whole {
 		return 100, true
 	}
@@ -264,32 +271,38 @@ COMPACT_TEXT_SIZE :: 5
 // suffix of each division (20 000 is "20k"). The division cuts: the tops of
 // a rounded scale are exact.
 compact_number_text :: proc "contextless" (buffer: ^[COMPACT_TEXT_SIZE]u8, value: u64) -> string {
-	shown := value
+	shown     := value
 	divisions := 0
+
 	for shown >= 10_000 && divisions < len(COMPACT_SUFFIXES) {
-		shown /= 1000
+		shown     /= 1000
 		divisions += 1
 	}
+
 	// A number under 10 000 has at most four digits.
 	digits: [4]u8
 	count := 0
+
 	for {
 		digits[count] = u8('0' + shown % 10)
-		count += 1
-		shown /= 10
+		count        += 1
+		shown        /= 10
 		if shown == 0 || count == len(digits) {
 			break
 		}
 	}
+
 	length := 0
+
 	for index := count - 1; index >= 0; index -= 1 {
 		buffer[length] = digits[index]
-		length += 1
+		length        += 1
 	}
+
 	if divisions > 0 {
-		suffixes := COMPACT_SUFFIXES
+		suffixes      := COMPACT_SUFFIXES
 		buffer[length] = suffixes[divisions - 1]
-		length += 1
+		length        += 1
 	}
 	return string(buffer[:length])
 }

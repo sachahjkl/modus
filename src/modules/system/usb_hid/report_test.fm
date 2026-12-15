@@ -14,7 +14,7 @@ mouse_reports :: proc(t: ^testing.T) {
 	defer hid_output = {}
 	defer mouse_state = {}
 
-	report := [5]u8{3, 255, 128, 1, 0}
+	report := [5]u8 {3, 255, 128, 1, 0}
 	deliver_report(.Boot_Mouse, report[:2])
 	deliver_report(.Boot_Mouse, report[:])
 	testing.expect(t, ring.empty(&hid_output.commands))
@@ -27,10 +27,10 @@ mouse_reports :: proc(t: ^testing.T) {
 	testing.expect_value(t, ring.count(&hid_output.commands), u32(2))
 	press, got := ring.pop(&hid_output.commands)
 	testing.expect(t, got && press.kind == u32(usb_hid.Hid_Device_Kind.Boot_Mouse))
-	testing.expect_value(t, press.values, [7]u64{3, 255, 128, 1, 0, 0, 0})
+	testing.expect_value(t, press.values, [7]u64 {3, 255, 128, 1, 0, 0, 0})
 	release, released := ring.pop(&hid_output.commands)
 	testing.expect(t, released && release.kind == press.kind)
-	testing.expect_value(t, release.values, [7]u64{})
+	testing.expect_value(t, release.values, [7]u64 {})
 }
 
 @(test)
@@ -42,30 +42,32 @@ mouse_replacement :: proc(t: ^testing.T) {
 	defer hid_output = {}
 	defer mouse_state = {}
 
-	bindings := Bindings{next_check = DISCOVERY_INTERVAL_MILLISECONDS}
+	bindings := Bindings {next_check = DISCOVERY_INTERVAL_MILLISECONDS}
 	testing.expect(t, !discovery_due(&bindings, bindings.next_check - 1))
 	testing.expect(t, discovery_due(&bindings, bindings.next_check))
-	keyboard := Endpoint{1, 1, 3}
+	keyboard := Endpoint {1, 1, 3}
 	bindings.endpoints[.Boot_Keyboard] = keyboard
-	bindings.endpoints[.Boot_Mouse] = {2, 2, 3}
-	bindings.scanned_generation = 7
+	bindings.endpoints[.Boot_Mouse]    = {2, 2, 3}
+	bindings.scanned_generation        = 7
 	testing.expect(t, !discovery_due(&bindings, bindings.next_check))
 
-	report := [3]u8{1, 0, 0}
+	report := [3]u8 {1, 0, 0}
 	deliver_report(.Boot_Mouse, report[:])
 	release_device(&bindings, .Boot_Mouse)
 	testing.expect(t, bindings.endpoints[.Boot_Keyboard] == keyboard)
-	testing.expect(t, bindings.endpoints[.Boot_Mouse] == Endpoint{})
+	testing.expect(t, bindings.endpoints[.Boot_Mouse] == Endpoint {})
 	testing.expect(t, bindings.scanned_generation == 0)
 	testing.expect(t, discovery_due(&bindings, bindings.next_check))
 	// A replacement with the same held button starts a new press.
 	deliver_report(.Boot_Mouse, report[:])
-	expected := [3]u64{1, 0, 1}
+	expected := [3]u64 {1, 0, 1}
+
 	for buttons in expected {
 		event, got := ring.pop(&hid_output.commands)
 		testing.expect(t, got && event.kind == u32(usb_hid.Hid_Device_Kind.Boot_Mouse))
-		testing.expect_value(t, event.values, [7]u64{0 = buttons})
+		testing.expect_value(t, event.values, [7]u64 {0 = buttons})
 	}
+
 	testing.expect(t, ring.empty(&hid_output.commands))
 }
 

@@ -34,9 +34,9 @@ PRINCIPALS_REGION_PAGES :: PRINCIPALS_TRANSFER_PLACE_COUNT * PRINCIPALS_TRANSFER
 // Closed set of session lifecycle transitions.
 // Zero means unset and is refused at the border.
 Session_Action :: enum u32 {
-	None           = 0,
-	Unlock         = 1,
-	Lock           = 2,
+	None   = 0,
+	Unlock = 1,
+	Lock   = 2,
 	Bring_To_Front = 3,
 	Stop_Session   = 4,
 }
@@ -50,9 +50,9 @@ Client_Key_Action :: enum u32 {
 
 // Closed set of start policy choice operations for principal 0.
 Start_Policy_Action :: enum u32 {
-	None                    = 0,
-	Set_Choice              = 1,
-	Clear_Choice            = 2,
+	None         = 0,
+	Set_Choice   = 1,
+	Clear_Choice = 2,
 	Set_Passphrase_Required = 3,
 }
 
@@ -80,11 +80,11 @@ Client_Key_Input :: struct {
 
 // Input record for managing principal 0's start policy choice.
 Start_Policy_Input :: struct {
-	principal_id:        u64,
-	action_word:         u32,
-	nickname:            [NICKNAME_CAPACITY]u8,
-	nickname_length:     u8,
-	module_hash:         blake3.Hash,
+	principal_id:    u64,
+	action_word:     u32,
+	nickname:        [NICKNAME_CAPACITY]u8,
+	nickname_length: u8,
+	module_hash:     blake3.Hash,
 	passphrase_required: bool,
 }
 

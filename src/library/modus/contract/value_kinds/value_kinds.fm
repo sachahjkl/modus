@@ -45,27 +45,27 @@ Value_Kind :: enum u8 {
 // of a value run in a table of the log.
 @(rodata)
 VALUE_KIND_NAMES := [Value_Kind]string {
-	.None      = "",
-	.Number    = "number",
-	.Size      = "size",
-	.Time      = "time",
-	.Handle    = "handle",
-	.Value     = "value",
-	.Grant     = "grant",
-	.Status    = "status",
-	.Type      = "type",
+	.None = "",
+	.Number = "number",
+	.Size = "size",
+	.Time = "time",
+	.Handle = "handle",
+	.Value = "value",
+	.Grant = "grant",
+	.Status = "status",
+	.Type = "type",
 	.Operation = "operation",
-	.Command   = "command",
-	.Module    = "module",
-	.File      = "file",
-	.Guide     = "guide",
-	.Term      = "term",
-	.Version   = "version",
-	.Yes       = "yes",
-	.No        = "no",
+	.Command = "command",
+	.Module = "module",
+	.File = "file",
+	.Guide = "guide",
+	.Term = "term",
+	.Version = "version",
+	.Yes = "yes",
+	.No = "no",
 	.Procedure = "procedure",
-	.Constant  = "constant",
-	.Variable  = "variable",
+	.Constant = "constant",
+	.Variable = "variable",
 }
 
 // value_kind_of is the border of the kind of a byte that another party
@@ -76,6 +76,7 @@ value_kind_of :: proc "contextless" (value: u8) -> (kind: Value_Kind, ok: bool) 
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -120,11 +121,11 @@ Size_Unit :: enum u8 {
 // The text of each unit of a size, with the space before it.
 @(rodata)
 SIZE_UNIT_TEXTS := [Size_Unit]string {
-	.Bytes     = " bytes",
+	.Bytes = " bytes",
 	.Kibibytes = " KiB",
 	.Mebibytes = " MiB",
-	.Pages     = " pages",
-	.Blocks    = " blocks",
+	.Pages = " pages",
+	.Blocks = " blocks",
 }
 
 // A size: the value in its unit. "Size{64, .Mebibytes}" writes "64 MiB".
@@ -144,10 +145,10 @@ Duration_Unit :: enum u8 {
 // The text of each unit of a duration, with the space before it.
 @(rodata)
 DURATION_UNIT_TEXTS := [Duration_Unit]string {
-	.Nanoseconds  = " ns",
+	.Nanoseconds = " ns",
 	.Microseconds = " us",
 	.Milliseconds = " ms",
-	.Seconds      = " s",
+	.Seconds = " s",
 }
 
 // A duration: the value in its unit. "Duration{820, .Microseconds}" writes
@@ -209,10 +210,10 @@ integer_unit_text :: proc "contextless" (integer_unit: Integer_Unit) -> string {
 	switch integer_unit.kind {
 	case .Size:
 		size_unit, known := enum_word.member_of_word(Size_Unit, u64(integer_unit.unit))
-		return known ? SIZE_UNIT_TEXTS[size_unit] : ""
+		return known ?SIZE_UNIT_TEXTS[size_unit]: ""
 	case .Time:
 		duration_unit, known := enum_word.member_of_word(Duration_Unit, u64(integer_unit.unit))
-		return known ? DURATION_UNIT_TEXTS[duration_unit] : ""
+		return known ?DURATION_UNIT_TEXTS[duration_unit]: ""
 	case .None, .Number, .Handle, .Value, .Grant, .Status, .Type, .Operation, .Command, .Module, .File, .Guide, .Term, .Version, .Yes, .No, .Procedure, .Constant, .Variable:
 	}
 	return ""
@@ -239,7 +240,7 @@ integer_unit_of_detail :: proc "contextless" (detail: u32) -> (integer_unit: Int
 	if detail & 0xFF00_00FF != 0 {
 		return {}, false
 	}
-	kind := value_kind_of(u8(detail >> 8)) or_return
+	kind        := value_kind_of(u8(detail >> 8)) or_return
 	integer_unit = {kind = kind, unit = u8(detail >> 16)}
 	if !integer_unit_valid(integer_unit) {
 		return {}, false
@@ -285,7 +286,7 @@ Integer_Unit_Type :: struct {
 // Each type of an Integer parameter with a unit: the one table that names
 // them for the tool. A test checks that it has one row for each unit.
 @(rodata)
-INTEGER_UNIT_TYPES := Integer_Unit_Type .[
+INTEGER_UNIT_TYPES := Integer_Unit_Type.[
 	{"Size_In_Bytes", {kind = .Size, unit = u8(Size_Unit.Bytes)}},
 	{"Size_In_Kibibytes", {kind = .Size, unit = u8(Size_Unit.Kibibytes)}},
 	{"Size_In_Mebibytes", {kind = .Size, unit = u8(Size_Unit.Mebibytes)}},
@@ -305,6 +306,7 @@ integer_unit_of_type_name :: proc "contextless" (name: string) -> (integer_unit:
 			return item.integer_unit, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -322,15 +324,15 @@ Field_Kind :: enum u8 {
 	Module_Name = 3, // A Text: the name of a module or of a process. The value kind is Module.
 	Hash        = 4, // A field of the type Bytes: a hash, or its head, written as two hexadecimal digits for each byte. The value kind is Version.
 	Fact_Values = 5, // A field of the type Bytes of FACT_VALUES_FIELD_BYTES: the values of a log fact, whose description the module hash and the fact key of the same record name. A reader with no description writes two hexadecimal digits for each byte up to the last byte that is not zero. The value kind is Number.
-	Hexadecimal_Sixteen_Digits  = 6, // An unsigned Integer of 8 bytes with no unit, written as 16 hexadecimal digits with no "0x", as a line wrote an address or a code before the facts. The value kind is Number.
-	Hash_Head                   = 7, // A field of the type Bytes of HASH_FIELD_BYTES: a whole hash, written as its head, the hexadecimal digits of its first HASH_HEAD_BYTES bytes and HASH_HEAD_MARK. The value kind is Version.
-	Hundredths                  = 8, // An Integer with no unit that counts hundredths: n is written as n / 100 with two decimals, "1.05", "-0.50". The value kind is Number.
+	Hexadecimal_Sixteen_Digits = 6, // An unsigned Integer of 8 bytes with no unit, written as 16 hexadecimal digits with no "0x", as a line wrote an address or a code before the facts. The value kind is Number.
+	Hash_Head  = 7, // A field of the type Bytes of HASH_FIELD_BYTES: a whole hash, written as its head, the hexadecimal digits of its first HASH_HEAD_BYTES bytes and HASH_HEAD_MARK. The value kind is Version.
+	Hundredths = 8, // An Integer with no unit that counts hundredths: n is written as n / 100 with two decimals, "1.05", "-0.50". The value kind is Number.
 	Nanoseconds_As_Microseconds = 9, // An unsigned Integer with no unit that counts nanoseconds, written as microseconds with one decimal cut, not rounded, then " us": 812_499 is "812.4 us". The value kind is Time.
-	Tenths                      = 10, // An Integer with no unit that counts tenths: n is written as n / 10 with one decimal, "12.3", "-0.5", "0.0". The value kind is Number.
+	Tenths = 10, // An Integer with no unit that counts tenths: n is written as n / 10 with one decimal, "12.3", "-0.5", "0.0". The value kind is Number.
 	Hexadecimal_No_Leading_Zero = 11, // An unsigned Integer of 8 bytes with no unit, written as "0x" and its hexadecimal digits with no zero before the first, as an address: "0x1a2b", "0x0". The value kind is Number.
-	Time_Of_Day                 = 12, // An unsigned Integer with no unit that counts the seconds of a day, written as its hours and its minutes, each of two digits at least: 25_440 is "07:04". The value kind is Time.
-	Text_View                   = 13, // A field of the type Bytes of TEXT_VIEW_BYTES: a text of any length up to the out-of-line area of its fact, as a German string: its length, its first bytes, and the rest of the text or its offset in the out-of-line area (Text_View). The value kind is None: a text.
-	Log_Body                    = 14, // A field of the type Bytes of LOG_BODY_FIELD_BYTES: the bytes of a log record after its head, the value runs and the text of a text record or one part of a log fact, as the form field of the same record says. A reader takes it through the border of the form; a reader with no border writes two hexadecimal digits for each byte up to the last byte that is not zero. The value kind is Number.
+	Time_Of_Day = 12, // An unsigned Integer with no unit that counts the seconds of a day, written as its hours and its minutes, each of two digits at least: 25_440 is "07:04". The value kind is Time.
+	Text_View   = 13, // A field of the type Bytes of TEXT_VIEW_BYTES: a text of any length up to the out-of-line area of its fact, as a German string: its length, its first bytes, and the rest of the text or its offset in the out-of-line area (Text_View). The value kind is None: a text.
+	Log_Body    = 14, // A field of the type Bytes of LOG_BODY_FIELD_BYTES: the bytes of a log record after its head, the value runs and the text of a text record or one part of a log fact, as the form field of the same record says. A reader takes it through the border of the form; a reader with no border writes two hexadecimal digits for each byte up to the last byte that is not zero. The value kind is Number.
 }
 
 // The bytes of a text view: a length of 4 bytes, a prefix of 4 bytes, and
@@ -378,21 +380,26 @@ text_view_read :: proc "contextless" (view: []u8, area: []u8) -> (text: []u8, ok
 				return nil, false
 			}
 		}
+
 		return view[4:][:length], true
 	}
 	offset: u64
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		offset |= u64(view[8 + index]) << (8 * u64(index))
 	}
+
 	if offset > u64(len(area)) || length > u64(len(area)) - offset {
 		return nil, false
 	}
 	text = area[offset:][:length]
-	for index in 0 ..< TEXT_VIEW_PREFIX_BYTES {
+
+	for index in 0..<TEXT_VIEW_PREFIX_BYTES {
 		if view[4 + index] != text[index] {
 			return nil, false
 		}
 	}
+
 	return text, true
 }
 
@@ -423,7 +430,7 @@ text_view_compare_head :: proc "contextless" (view: []u8, text: string) -> Text_
 	if length > TEXT_VIEW_INLINE_BYTES_MOST {
 		return .Read_Area
 	}
-	return string(view[4:][:length]) == text ? .Equal : .Different
+	return string(view[4:][:length]) == text ? .Equal: .Different
 }
 
 // The bytes of a hash that a field of the kind Hash_Head writes: the head
@@ -482,8 +489,8 @@ field_kind_value_kind :: proc "contextless" (kind: Field_Kind) -> Value_Kind {
 // it through contract_enum_of_word. A new enum that a field needs is a new
 // member, with its names in the contract.
 Contract_Enum :: enum u8 {
-	None            = 0, // No enum: a field that is not a Status.
-	Log_Level       = 1, // operation.Log_Level: the level of a log record.
+	None      = 0, // No enum: a field that is not a Status.
+	Log_Level = 1, // operation.Log_Level: the level of a log record.
 	Log_Record_Form = 2, // operation.Log_Record_Form: what a log record holds, a text or a fact.
 	Stop_Cause      = 3, // operation.Stop_Cause: why a process stopped, as the kernel recorded it.
 	Stop_Outcome    = 4, // operation.Stop_Outcome: what a process said of its work when it stopped itself.
@@ -495,16 +502,16 @@ Contract_Enum :: enum u8 {
 	Load_Difference = 10, // module.Difference: what differs between an export and its replacement.
 	Storage_Status  = 11, // storage_status.Status: the result of a call of a client of the storage service.
 	Call_Outcome    = 12, // call_outcome.Call_Outcome: how a call ended (src/md/api/call_outcome.md).
-	Pointer_Part         = 13, // pointer_pictures.Part: the part of a pointer theme file where a check found a problem.
-	Pointer_Field        = 14, // pointer_pictures.Field: the field of a pointer theme file that holds the bad value.
-	Pointer_Problem      = 15, // pointer_pictures.Problem_Kind: the rule that a pointer theme file breaks.
+	Pointer_Part    = 13, // pointer_pictures.Part: the part of a pointer theme file where a check found a problem.
+	Pointer_Field   = 14, // pointer_pictures.Field: the field of a pointer theme file that holds the bad value.
+	Pointer_Problem = 15, // pointer_pictures.Problem_Kind: the rule that a pointer theme file breaks.
 	Generation_Standing  = 16, // plans_recipes_status.Generation_Standing: where a plan generation stands against the current one.
 	Plan_Consent         = 17, // plans_recipes_status.Plan_Consent: whether a plan difference needs consent on the trusted display.
 	Recipe_Object_Kind   = 18, // plans_recipes_status.Recipe_Object_Kind: whether a recipe input or output is a Blob or a Tree.
 	Recipe_Build_Outcome = 19, // plans_recipes_status.Recipe_Build_Outcome: how a recipe build ended.
-	Build_Mode           = 20, // plans_recipes_status.Build_Mode: substitution policy mode of a recipe build.
-	Provenance_Origin    = 21, // plans_recipes_status.Provenance_Origin: whether a realisation came from a local build or remote cache.
-	Recipe_Refusal       = 22, // plans_recipes_status.Recipe_Refusal: why a recipe or build was refused.
+	Build_Mode        = 20, // plans_recipes_status.Build_Mode: substitution policy mode of a recipe build.
+	Provenance_Origin = 21, // plans_recipes_status.Provenance_Origin: whether a realisation came from a local build or remote cache.
+	Recipe_Refusal    = 22, // plans_recipes_status.Recipe_Refusal: why a recipe or build was refused.
 }
 
 // contract_enum_of_word is the border of the byte of a contract enum in a
@@ -532,29 +539,29 @@ Contract_Enum_Type :: struct {
 // them for the tool and for a reader that writes the type of a field.
 @(rodata)
 CONTRACT_ENUM_TYPES := [Contract_Enum]Contract_Enum_Type {
-	.None            = {},
-	.Log_Level       = {package_name = "operation", name = "Log_Level"},
+	.None = {},
+	.Log_Level = {package_name = "operation", name = "Log_Level"},
 	.Log_Record_Form = {package_name = "operation", name = "Log_Record_Form", word_name = "Log_Record_Form_Word"},
-	.Stop_Cause      = {package_name = "operation", name = "Stop_Cause", word_name = "Stop_Cause_Word"},
-	.Stop_Outcome    = {package_name = "operation", name = "Stop_Outcome", word_name = "Stop_Outcome_Word"},
-	.Error_Kind      = {package_name = "errors", name = "Kind", word_name = "Kind_Word"},
-	.Error_Unit      = {package_name = "errors", name = "Unit", word_name = "Unit_Word"},
-	.Object_Kind     = {package_name = "operation", name = "Object_Kind", word_name = "Object_Kind_Word"},
-	.Load_Stage      = {package_name = "module", name = "Load_Stage", word_name = "Load_Stage_Word"},
-	.Module_Error    = {package_name = "module", name = "Error", word_name = "Error_Word"},
+	.Stop_Cause = {package_name = "operation", name = "Stop_Cause", word_name = "Stop_Cause_Word"},
+	.Stop_Outcome = {package_name = "operation", name = "Stop_Outcome", word_name = "Stop_Outcome_Word"},
+	.Error_Kind = {package_name = "errors", name = "Kind", word_name = "Kind_Word"},
+	.Error_Unit = {package_name = "errors", name = "Unit", word_name = "Unit_Word"},
+	.Object_Kind = {package_name = "operation", name = "Object_Kind", word_name = "Object_Kind_Word"},
+	.Load_Stage = {package_name = "module", name = "Load_Stage", word_name = "Load_Stage_Word"},
+	.Module_Error = {package_name = "module", name = "Error", word_name = "Error_Word"},
 	.Load_Difference = {package_name = "module", name = "Difference", word_name = "Difference_Word"},
-	.Storage_Status  = {package_name = "storage_status", name = "Status", word_name = "Status_Word"},
-	.Call_Outcome    = {package_name = "call_outcome", name = "Call_Outcome", word_name = "Call_Outcome_Word"},
-	.Pointer_Part         = {package_name = "pointer_pictures", name = "Part", word_name = "Part_Word"},
-	.Pointer_Field        = {package_name = "pointer_pictures", name = "Field", word_name = "Field_Word"},
-	.Pointer_Problem      = {package_name = "pointer_pictures", name = "Problem_Kind", word_name = "Problem_Kind_Word"},
-	.Generation_Standing  = {package_name = "plans_recipes_status", name = "Generation_Standing", word_name = "Generation_Standing_Word"},
-	.Plan_Consent         = {package_name = "plans_recipes_status", name = "Plan_Consent", word_name = "Plan_Consent_Word"},
-	.Recipe_Object_Kind   = {package_name = "plans_recipes_status", name = "Recipe_Object_Kind", word_name = "Recipe_Object_Kind_Word"},
+	.Storage_Status = {package_name = "storage_status", name = "Status", word_name = "Status_Word"},
+	.Call_Outcome = {package_name = "call_outcome", name = "Call_Outcome", word_name = "Call_Outcome_Word"},
+	.Pointer_Part = {package_name = "pointer_pictures", name = "Part", word_name = "Part_Word"},
+	.Pointer_Field = {package_name = "pointer_pictures", name = "Field", word_name = "Field_Word"},
+	.Pointer_Problem = {package_name = "pointer_pictures", name = "Problem_Kind", word_name = "Problem_Kind_Word"},
+	.Generation_Standing = {package_name = "plans_recipes_status", name = "Generation_Standing", word_name = "Generation_Standing_Word"},
+	.Plan_Consent = {package_name = "plans_recipes_status", name = "Plan_Consent", word_name = "Plan_Consent_Word"},
+	.Recipe_Object_Kind = {package_name = "plans_recipes_status", name = "Recipe_Object_Kind", word_name = "Recipe_Object_Kind_Word"},
 	.Recipe_Build_Outcome = {package_name = "plans_recipes_status", name = "Recipe_Build_Outcome", word_name = "Recipe_Build_Outcome_Word"},
-	.Build_Mode           = {package_name = "plans_recipes_status", name = "Build_Mode", word_name = "Build_Mode_Word"},
-	.Provenance_Origin    = {package_name = "plans_recipes_status", name = "Provenance_Origin", word_name = "Provenance_Origin_Word"},
-	.Recipe_Refusal       = {package_name = "plans_recipes_status", name = "Recipe_Refusal", word_name = "Recipe_Refusal_Word"},
+	.Build_Mode = {package_name = "plans_recipes_status", name = "Build_Mode", word_name = "Build_Mode_Word"},
+	.Provenance_Origin = {package_name = "plans_recipes_status", name = "Provenance_Origin", word_name = "Provenance_Origin_Word"},
+	.Recipe_Refusal = {package_name = "plans_recipes_status", name = "Recipe_Refusal", word_name = "Recipe_Refusal_Word"},
 }
 
 // The types that a field of a record takes to state its field kind, in
@@ -673,7 +680,7 @@ Field_Kind_Type :: struct {
 // Each type of a field with a field kind: the one table that names them
 // for the tool. A test checks each size and each sign against the type.
 @(rodata)
-FIELD_KIND_TYPES := Field_Kind_Type .[
+FIELD_KIND_TYPES := Field_Kind_Type.[
 	{"Hexadecimal_8", .Hexadecimal, 1, true},
 	{"Hexadecimal_16", .Hexadecimal, 2, true},
 	{"Hexadecimal_32", .Hexadecimal, 4, true},
@@ -701,6 +708,7 @@ field_kind_of_type_name :: proc "contextless" (name: string) -> (row: Field_Kind
 			return item, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -718,13 +726,13 @@ Module_Name :: struct {
 // size_unit_text gives the text of a unit of a size, or an empty text for a
 // unit out of the enumeration.
 size_unit_text :: proc "contextless" (unit: Size_Unit) -> string {
-	return unit <= max(Size_Unit) ? SIZE_UNIT_TEXTS[unit] : ""
+	return unit <= max(Size_Unit) ?SIZE_UNIT_TEXTS[unit]: ""
 }
 
 // duration_unit_text gives the text of a unit of a duration, or an empty
 // text for a unit out of the enumeration.
 duration_unit_text :: proc "contextless" (unit: Duration_Unit) -> string {
-	return unit <= max(Duration_Unit) ? DURATION_UNIT_TEXTS[unit] : ""
+	return unit <= max(Duration_Unit) ?DURATION_UNIT_TEXTS[unit]: ""
 }
 
 // value_run_add adds the run of a part that a writer put at the bytes
@@ -736,7 +744,7 @@ value_run_add :: proc "contextless" (runs: []Value_Run_In_Call, count: ^int, sta
 		return
 	}
 	runs[count^] = {start = u16(start), length = u16(end - start), kind = u8(kind)}
-	count^ += 1
+	count^      += 1
 }
 
 // value_runs_cut keeps the runs inside the first `length` bytes of a text:
@@ -745,15 +753,17 @@ value_run_add :: proc "contextless" (runs: []Value_Run_In_Call, count: ^int, sta
 // with the cut mark, so that no run colors the mark.
 value_runs_cut :: proc "contextless" (runs: []Value_Run_In_Call, count: int, length: int) -> int {
 	kept := 0
-	for index in 0 ..< min(count, len(runs)) {
+
+	for index in 0..<min(count, len(runs)) {
 		run := runs[index]
 		if int(run.start) >= length {
 			break
 		}
 		run.length = u16(min(int(run.length), length - int(run.start)))
 		runs[kept] = run
-		kept += 1
+		kept      += 1
 	}
+
 	return kept
 }
 
@@ -763,17 +773,19 @@ value_runs_cut :: proc "contextless" (runs: []Value_Run_In_Call, count: int, len
 // count.
 value_runs_after :: proc "contextless" (runs: []Value_Run_In_Call, count: int, from: int) -> int {
 	kept := 0
-	for index in 0 ..< min(count, len(runs)) {
-		run := runs[index]
+
+	for index in 0..<min(count, len(runs)) {
+		run   := runs[index]
 		start := int(run.start)
-		end := start + int(run.length)
+		end   := start + int(run.length)
 		if end <= from {
 			continue
 		}
-		start = max(start, from)
+		start      = max(start, from)
 		runs[kept] = {start = u16(start - from), length = u16(end - start), kind = run.kind}
-		kept += 1
+		kept      += 1
 	}
+
 	return kept
 }
 
@@ -783,6 +795,7 @@ value_runs_after :: proc "contextless" (runs: []Value_Run_In_Call, count: int, f
 // kernel checks them once, in its own copy, before it uses them.
 value_runs_check :: proc "contextless" (runs: []Value_Run_In_Call, length: int) -> bool {
 	end := 0
+
 	for run in runs {
 		if run.length == 0 || int(run.start) < end || int(run.start) + int(run.length) > length {
 			return false
@@ -796,6 +809,7 @@ value_runs_check :: proc "contextless" (runs: []Value_Run_In_Call, length: int) 
 		}
 		end = int(run.start) + int(run.length)
 	}
+
 	return true
 }
 
@@ -807,11 +821,12 @@ value_runs_check :: proc "contextless" (runs: []Value_Run_In_Call, length: int) 
 // runs must be in order (value_runs_check). The work is one pass over the
 // runs: at most len(runs) steps.
 value_runs_of_record :: proc "contextless" (runs: []Value_Run_In_Call, record_start, record_length: int, into: []Value_Run) -> int {
-	count := 0
+	count      := 0
 	record_end := record_start + record_length
+
 	for run in runs {
 		run_start := int(run.start)
-		run_end := run_start + int(run.length)
+		run_end   := run_start + int(run.length)
 		if run_end <= record_start {
 			continue
 		}
@@ -819,13 +834,14 @@ value_runs_of_record :: proc "contextless" (runs: []Value_Run_In_Call, record_st
 			break
 		}
 		start := max(run_start, record_start) - record_start
-		end := min(run_end, record_end) - record_start
+		end   := min(run_end, record_end) - record_start
 		if start > 0xFF || end - start > 0xFF {
 			break
 		}
 		into[count] = {start = u8(start), length = u8(end - start), kind = run.kind}
-		count += 1
+		count      += 1
 	}
+
 	return count
 }
 
@@ -835,7 +851,7 @@ value_runs_of_record :: proc "contextless" (runs: []Value_Run_In_Call, record_st
 // calls it before it indexes the text: it is the border of the kind.
 value_run_in_text :: proc "contextless" (run: Value_Run, text_count: int) -> (start, end: int, kind: Value_Kind, ok: bool) {
 	start = int(run.start)
-	end = start + int(run.length)
+	end   = start + int(run.length)
 	read, read_ok := value_kind_of(run.kind)
 	if run.length == 0 || end > text_count || !read_ok || read == .None {
 		return 0, 0, .None, false

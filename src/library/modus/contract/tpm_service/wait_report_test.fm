@@ -17,11 +17,13 @@ LARGEST_COUNT :: max(u64) / INTERVAL
 a_wait_reports_nothing_before_its_first_interval :: proc(t: ^testing.T) {
 	START :: 1_000
 	reports := wait_reports_start(START)
+
 	for now in (u64.[0, START - 1, START, START + INTERVAL - 1]) {
 		due, passed := wait_report_due(&reports, now)
 		testing.expect(t, !due && passed == 0, "unexpected report before first interval")
 		testing.expect_value(t, reports.written, u64(0))
 	}
+
 	testing.expect_value(t, wait_report_next(reports), u64(START + INTERVAL))
 }
 
@@ -34,11 +36,13 @@ a_late_check_writes_the_reports_one_after_another :: proc(t: ^testing.T) {
 	reports := wait_reports_start(0)
 	late :: 5 * INTERVAL + 7
 	expected := u64.[30, 60, 90, 120, 150]
+
 	for seconds in expected {
 		due, passed := wait_report_due(&reports, late)
 		testing.expect(t, due)
 		testing.expect_value(t, passed, seconds)
 	}
+
 	due, passed := wait_report_due(&reports, late)
 	testing.expect(t, !due && passed == 0)
 	testing.expect_value(t, reports.written, u64(5))
@@ -50,11 +54,12 @@ a_late_check_writes_the_reports_one_after_another :: proc(t: ^testing.T) {
 // clock, "never", whatever the start.
 @(test)
 the_count_of_reports_at_its_edges :: proc(t: ^testing.T) {
-	below := Wait_Reports{started = 0, written = LARGEST_COUNT - 1}
+	below := Wait_Reports {started = 0, written = LARGEST_COUNT - 1}
 	testing.expect_value(t, wait_report_next(below), LARGEST_COUNT * INTERVAL)
 	testing.expect(t, LARGEST_COUNT * INTERVAL < max(u64))
+
 	for written in (u64.[LARGEST_COUNT, LARGEST_COUNT + 1, max(u64)]) {
-		testing.expect_value(t, wait_report_next(Wait_Reports{started = 0, written = written}), max(u64))
+		testing.expect_value(t, wait_report_next(Wait_Reports {started = 0, written = written}), max(u64))
 	}
 }
 
@@ -62,7 +67,8 @@ the_count_of_reports_at_its_edges :: proc(t: ^testing.T) {
 // report, and the count does not move: the next report would wrap.
 @(test)
 no_report_at_the_largest_count :: proc(t: ^testing.T) {
-	reports := Wait_Reports{started = 0, written = LARGEST_COUNT}
+	reports := Wait_Reports {started = 0, written = LARGEST_COUNT}
+
 	for now in (u64.[0, LARGEST_COUNT * INTERVAL, max(u64)]) {
 		due, passed := wait_report_due(&reports, now)
 		testing.expect(t, !due && passed == 0, "unexpected report at largest count")
@@ -111,15 +117,17 @@ a_wait_checked_often_reports_at_each_interval :: proc(t: ^testing.T) {
 	passed_list: [16]u64
 	times: [16]u64
 	count := 0
+
 	for now := u64(START); now <= START + 2 * INTERVAL; now += 1 {
 		if due, passed := wait_report_due(&reports, now); due {
 			if count < len(passed_list) {
 				passed_list[count] = passed
-				times[count] = now
+				times[count]       = now
 			}
 			count += 1
 		}
 	}
+
 	testing.expect_value(t, count, 2)
 	if count == 2 {
 		testing.expect_value(t, passed_list[0], u64(30))
@@ -137,10 +145,10 @@ a_wait_checked_often_reports_at_each_interval :: proc(t: ^testing.T) {
 the_bound_that_ended_a_wait :: proc(t: ^testing.T) {
 	Case :: struct {
 		now, step_limit, work_deadline: u64,
-		reached:                        bool,
-		bound:                          Wait_Bound,
+		reached: bool,
+		bound:   Wait_Bound,
 	}
-	cases := Case .[
+	cases := Case.[
 		{now = 0, step_limit = 100, work_deadline = 200, reached = false, bound = .Step},
 		{now = 99, step_limit = 100, work_deadline = 200, reached = false, bound = .Step},
 		{now = 100, step_limit = 100, work_deadline = 200, reached = true, bound = .Step},
@@ -157,6 +165,7 @@ the_bound_that_ended_a_wait :: proc(t: ^testing.T) {
 		{now = max(u64) - 1, step_limit = max(u64), work_deadline = max(u64), reached = false, bound = .Step},
 		{now = max(u64), step_limit = max(u64), work_deadline = max(u64) - 1, reached = true, bound = .Deadline_Of_Work},
 	]
+
 	for item in cases {
 		reached, bound := wait_bound_reached(item.now, item.step_limit, item.work_deadline)
 		testing.expect(t, reached == item.reached && (!reached || bound == item.bound), "wait_bound_reached mismatch")
@@ -170,6 +179,7 @@ each_request_and_each_bound_has_its_words :: proc(t: ^testing.T) {
 	for command in Command {
 		testing.expect(t, command_words[command] != "", "command has no words")
 	}
+
 	for bound in Wait_Bound {
 		testing.expect(t, wait_bound_words[bound] != "", "wait bound has no words")
 	}

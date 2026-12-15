@@ -26,11 +26,11 @@ Decision :: enum u8 {
 // of A by B: ".
 @(rodata)
 decision_sentences := [Decision]string {
-	.Accepted       = "its row verifies under the signing key of the system",
-	.No_List        = "the boot image has no replacement list, so no replacement is signed",
+	.Accepted = "its row verifies under the signing key of the system",
+	.No_List = "the boot image has no replacement list, so no replacement is signed",
 	.List_Not_Valid = "the replacement list of the boot image breaks its format",
-	.No_Row         = "no signed row of the replacement list names it",
-	.Not_Authentic  = "the signature of its row does not verify under the signing key of the system",
+	.No_Row = "no signed row of the replacement list names it",
+	.Not_Authentic = "the signature of its row does not verify under the signing key of the system",
 }
 
 // row_verifies says if the signature of a row verifies under a public key,
@@ -39,13 +39,13 @@ decision_sentences := [Decision]string {
 row_verifies :: #force_no_inline proc "contextless" (row: ^replacement_list.Row, public_key: [replacement_list.PUBLIC_KEY_SIZE]u8) -> bool {
 	// The code of the origin needs a context; a zero one, as in the boot
 	// program: it allocates nothing here.
-	context = Context{}
+	context = Context {}
 	key: ed25519.Public_Key
 	key_bytes := public_key
 	if !ed25519.public_key_set_bytes(&key, key_bytes[:]) {
 		return false
 	}
-	message := replacement_list.signed_message(row.from, row.to, row.scope, row.principal)
+	message   := replacement_list.signed_message(row.from, row.to, row.scope, row.principal)
 	signature := row.signature
 	return ed25519.verify(&key, message[:], signature[:])
 }

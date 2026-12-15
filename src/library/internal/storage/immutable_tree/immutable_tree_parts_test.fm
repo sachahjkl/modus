@@ -37,19 +37,21 @@ Large_Env :: struct {
 @(private = "file")
 large_block_push :: proc "contextless" (env: ^Large_Env, blk: storage_tree.Block) -> u64 {
 	if env.block_count >= env.block_cap {
-		new_cap := env.block_cap == 0 ? 64 : env.block_cap * 2
+		new_cap := env.block_cap == 0 ?64: env.block_cap * 2
 		new_buf := ([^]storage_tree.Block)(_rt.heap_alloc(size_of(storage_tree.Block) * new_cap))
-		for i in 0 ..< env.block_count {
+
+		for i in 0..<env.block_count {
 			new_buf[i] = env.blocks[i]
 		}
+
 		if env.blocks != nil {
 			_rt.heap_free(env.blocks)
 		}
-		env.blocks = new_buf
+		env.blocks    = new_buf
 		env.block_cap = new_cap
 	}
 	idx := env.block_count
-	env.blocks[idx] = blk
+	env.blocks[idx]  = blk
 	env.block_count += 1
 	return u64(idx)
 }
@@ -57,33 +59,39 @@ large_block_push :: proc "contextless" (env: ^Large_Env, blk: storage_tree.Block
 @(private = "file")
 large_name_hash :: proc "contextless" (name: [HASH_HEX_LENGTH]u8) -> u64 {
 	h: u64 = 14695981039346656037
+
 	for b in name {
 		h ~= u64(b)
 		h *= 1099511628211
 	}
+
 	return h
 }
 
 @(private = "file")
 large_objects_grow :: proc "contextless" (env: ^Large_Env, new_cap: int) {
-	old := env.objects
+	old     := env.objects
 	old_cap := env.object_cap
 	new_buf := ([^]Large_Object_Slot)(_rt.heap_alloc(size_of(Large_Object_Slot) * new_cap))
-	mask := new_cap - 1
-	for i in 0 ..< old_cap {
+	mask    := new_cap - 1
+
+	for i in 0..<old_cap {
 		if !old[i].used {
 			continue
 		}
 		slot := int(large_name_hash(old[i].name)) & mask
+
 		for new_buf[slot].used {
 			slot = (slot + 1) & mask
 		}
+
 		new_buf[slot] = old[i]
 	}
+
 	if old != nil {
 		_rt.heap_free(old)
 	}
-	env.objects = new_buf
+	env.objects    = new_buf
 	env.object_cap = new_cap
 }
 
@@ -94,7 +102,8 @@ large_object_find :: proc "contextless" (env: ^Large_Env, name: [HASH_HEX_LENGTH
 	}
 	mask := env.object_cap - 1
 	slot := int(large_name_hash(name)) & mask
-	for _ in 0 ..< env.object_cap {
+
+	for _ in 0..<env.object_cap {
 		if !env.objects[slot].used {
 			return -1
 		}
@@ -103,23 +112,25 @@ large_object_find :: proc "contextless" (env: ^Large_Env, name: [HASH_HEX_LENGTH
 		}
 		slot = (slot + 1) & mask
 	}
+
 	return -1
 }
 
 @(private = "file")
 large_object_put :: proc "contextless" (env: ^Large_Env, name: [HASH_HEX_LENGTH]u8, data: []u8) {
 	if env.object_cap == 0 || (env.object_used + 1) * 2 >= env.object_cap {
-		new_cap := env.object_cap == 0 ? 128 : env.object_cap * 2
+		new_cap := env.object_cap == 0 ?128: env.object_cap * 2
 		large_objects_grow(env, new_cap)
 	}
 	copied: []u8
 	if len(data) > 0 {
-		raw := ([^]u8)(_rt.heap_alloc(len(data)))
+		raw   := ([^]u8)(_rt.heap_alloc(len(data)))
 		copied = raw[:len(data)]
 		copy(copied, data)
 	}
 	mask := env.object_cap - 1
 	slot := int(large_name_hash(name)) & mask
+
 	for env.objects[slot].used {
 		if env.objects[slot].name == name {
 			if len(env.objects[slot].data) > 0 {
@@ -130,15 +141,16 @@ large_object_put :: proc "contextless" (env: ^Large_Env, name: [HASH_HEX_LENGTH]
 		}
 		slot = (slot + 1) & mask
 	}
+
 	env.objects[slot] = {used = true, name = name, data = copied}
-	env.object_used += 1
+	env.object_used  += 1
 }
 
 @(private = "file")
 large_env_make :: proc() -> ^Large_Env {
 	env := (^Large_Env)(_rt.heap_alloc(size_of(Large_Env)))
-	_ = large_block_push(env, storage_tree.Block{})
-	_ = large_block_push(env, storage_tree.Block{})
+	_    = large_block_push(env, storage_tree.Block {})
+	_    = large_block_push(env, storage_tree.Block {})
 	env.source = {
 		read = proc "contextless" (source: ^storage_tree.Source, pointer: format.Pointer, into: ^storage_tree.Block) -> storage_tree.Read {
 			e := (^Large_Env)(source.data)
@@ -152,7 +164,7 @@ large_env_make :: proc() -> ^Large_Env {
 	}
 	env.writer = {
 		write = proc "contextless" (writer: ^storage_tree.Writer, bytes: ^storage_tree.Block) -> format.Pointer {
-			e := (^Large_Env)(writer.data)
+			e   := (^Large_Env)(writer.data)
 			num := large_block_push(e, bytes^)
 			return {block = num, check = format.check(bytes[:])}
 		},
@@ -160,7 +172,7 @@ large_env_make :: proc() -> ^Large_Env {
 	}
 	env.backend = {
 		read_object = proc "contextless" (backend: ^Store_Backend, name: [HASH_HEX_LENGTH]u8, buffer: []u8) -> (int, Backend_Status) {
-			e := (^Large_Env)(backend.data)
+			e    := (^Large_Env)(backend.data)
 			slot := large_object_find(e, name)
 			if slot < 0 {
 				return 0, .Absent
@@ -187,11 +199,12 @@ large_env_make :: proc() -> ^Large_Env {
 
 @(private = "file")
 large_env_free :: proc(env: ^Large_Env) {
-	for i in 0 ..< env.object_cap {
+	for i in 0..<env.object_cap {
 		if env.objects[i].used && len(env.objects[i].data) > 0 {
 			_rt.heap_free(raw_data(env.objects[i].data))
 		}
 	}
+
 	if env.objects != nil {
 		_rt.heap_free(env.objects)
 	}
@@ -210,11 +223,13 @@ large_name_into :: proc(buf: ^[13]u8, number: int) -> string {
 	buf[3] = 'r'
 	buf[4] = 'y'
 	buf[5] = '-'
-	v := number
+	v     := number
+
 	for i := 12; i >= 6; i -= 1 {
 		buf[i] = u8('0' + (v % 10))
-		v /= 10
+		v     /= 10
 	}
+
 	return string(buf[:])
 }
 
@@ -222,12 +237,14 @@ large_name_into :: proc(buf: ^[13]u8, number: int) -> string {
 // commits of 200 names.
 @(private = "file")
 large_grow :: proc(env: ^Large_Env, count: int) {
-	empty := format.Entry{kind = u64(format.Entry_Kind.Object), hash = blake3.hash(nil)}
+	empty := format.Entry {kind = u64(format.Entry_Kind.Object), hash = blake3.hash(nil)}
 	name_buf: [13]u8
+
 	for env.count < count {
 		storage_tree.pool_reset(&env.pool)
-		work := storage_tree.Work{pool = &env.pool, source = &env.source, shape = storage_tree.TREE_SHAPE, root = env.root}
-		for _ in 0 ..< 200 {
+		work := storage_tree.Work {pool = &env.pool, source = &env.source, shape = storage_tree.TREE_SHAPE, root = env.root}
+
+		for _ in 0..<200 {
 			if env.count == count {
 				break
 			}
@@ -235,6 +252,7 @@ large_grow :: proc(env: ^Large_Env, count: int) {
 			storage_tree.put(&work, key[:], ([^]u8)(&empty)[:size_of(format.Entry)], true)
 			env.count += 1
 		}
+
 		env.root = storage_tree.finish(&work, &env.writer)
 	}
 }
@@ -257,6 +275,7 @@ expect_parts :: proc(t: ^testing.T, env: ^Large_Env, root: blake3.Hash, children
 	testing.expect(t, tree_hash.tree_holds_parts(bytes), label)
 	testing.expect(t, tree_hash.tree_entry_count(bytes) == len(children), label)
 	offset := tree_hash.HEADER_SIZE
+
 	for expected, _ in children {
 		part, next, ok := tree_hash.tree_entry_next(bytes, offset)
 		offset = next
@@ -279,6 +298,7 @@ large_freeze :: proc(t: ^testing.T, env: ^Large_Env, shape: tree_hash.Folder_Sha
 @(private = "file")
 large_lookups :: proc(t: ^testing.T, env: ^Large_Env, root: blake3.Hash, scratch: []u8, shape: tree_hash.Folder_Shape, label: string) {
 	name_buf: [13]u8
+
 	for number in (int.[0, 1, shape.node_entries - 1, shape.node_entries, env.count / 2, env.count - 1]) {
 		if number >= env.count {
 			continue
@@ -287,6 +307,7 @@ large_lookups :: proc(t: ^testing.T, env: ^Large_Env, root: blake3.Hash, scratch
 		entry, status := tree_entry(&env.backend, root, name, scratch, shape)
 		testing.expect(t, status == .Ok && entry.kind == .Object && tree_hash.tree_entry_name(&entry) == name, label)
 	}
+
 	for absent in (string.["a", "entry-0000000x", "entry-9999999", "z"]) {
 		_, status := tree_entry(&env.backend, root, absent, scratch, shape)
 		testing.expect(t, status == .Absent, label)
@@ -306,13 +327,13 @@ folder_edges :: proc(t: ^testing.T, shape: tree_hash.Folder_Shape, label: string
 
 	large_grow(env, whole)
 	one_node := large_freeze(t, env, shape)
-	bytes := large_node(env, one_node)
+	bytes    := large_node(env, one_node)
 	testing.expect(t, !tree_hash.tree_holds_parts(bytes) && tree_hash.tree_entry_count(bytes) == whole, label)
 	large_lookups(t, env, one_node, scratch, shape, label)
 
 	large_grow(env, whole + 1)
-	two_nodes := large_freeze(t, env, shape)
-	two_children := [2]int{whole, 1}
+	two_nodes    := large_freeze(t, env, shape)
+	two_children := [2]int {whole, 1}
 	expect_parts(t, env, two_nodes, two_children[:], false, label)
 	large_lookups(t, env, two_nodes, scratch, shape, label)
 	// The same folder has the same form: no other hash.
@@ -323,15 +344,17 @@ folder_edges :: proc(t: ^testing.T, shape: tree_hash.Folder_Shape, label: string
 	level_one := large_freeze(t, env, shape)
 	children_buf: [tree_hash.PART_FANOUT]int
 	children := children_buf[:shape.part_fanout]
+
 	for &count in children {
 		count = whole
 	}
+
 	expect_parts(t, env, level_one, children, false, label)
 	large_lookups(t, env, level_one, scratch, shape, label)
 
 	large_grow(env, full + 1)
 	level_two := large_freeze(t, env, shape)
-	two_level_children := [2]int{shape.part_fanout, 1}
+	two_level_children := [2]int {shape.part_fanout, 1}
 	expect_parts(t, env, level_two, two_level_children[:], true, label)
 	large_lookups(t, env, level_two, scratch, shape, label)
 	testing.expect_value(t, env.work.pools.part_top, 0)
@@ -356,11 +379,13 @@ a_folder_of_more_than_one_node_freezes_in_parts :: proc(t: ^testing.T) {
 // 8 * 2^PART_LEVEL_LIMIT entries freeze, and one more is refused.
 @(test)
 the_levels_of_parts_have_a_bound :: proc(t: ^testing.T) {
-	shape := tree_hash.Folder_Shape{node_entries = 8, part_fanout = 2}
-	most := 8
-	for _ in 0 ..< tree_hash.PART_LEVEL_LIMIT {
+	shape := tree_hash.Folder_Shape {node_entries = 8, part_fanout = 2}
+	most  := 8
+
+	for _ in 0..<tree_hash.PART_LEVEL_LIMIT {
 		most *= 2
 	}
+
 	env := large_env_make()
 	defer large_env_free(env)
 	large_grow(env, most)
@@ -378,6 +403,7 @@ a_shape_out_of_the_format_is_refused :: proc(t: ^testing.T) {
 	defer large_env_free(env)
 	scratch: [1024]u8
 	refused := tree_hash.Folder_Shape.[{0, 8}, {1, 8}, {8, 1}, {8, 0}, {tree_hash.MAX_TREE_ENTRIES + 1, 8}, {8, tree_hash.PART_FANOUT + 1}, {-1, -1}]
+
 	for shape in refused {
 		_, status := freeze_tree(&env.work, &env.source, &env.pool, env.root, &env.backend, shape = shape)
 		testing.expect(t, status == .Damaged, "an invalid shape must be refused at freeze")
@@ -413,42 +439,44 @@ a_node_of_parts_out_of_form_is_refused :: proc(t: ^testing.T) {
 
 	node_put :: proc(env: ^Large_Env, buf: []u8, entries: []tree_hash.Tree_Entry) -> blake3.Hash {
 		written, _ := tree_hash.tree_encode(entries, buf)
-		hash, _ := tree_hash.tree_hash(buf[:written])
+		hash, _    := tree_hash.tree_hash(buf[:written])
 		env.backend.write_object(&env.backend, hash_to_hex(hash), buf[:written])
 		return hash
 	}
+
 	object :: proc(name: string) -> tree_hash.Tree_Entry {
 		entry, _ := tree_hash.tree_entry_make(.Object, name, blake3.hash(nil))
 		return entry
 	}
+
 	part :: proc(name: string, hash: blake3.Hash) -> tree_hash.Tree_Entry {
 		entry, _ := tree_hash.tree_entry_make(.Part, name, hash)
 		return entry
 	}
-	short_entries := [2]tree_hash.Tree_Entry{object("a"), object("b")}
-	short := node_put(env, encode_buf, short_entries[:])
-	last_entries := [1]tree_hash.Tree_Entry{object("m")}
+	short_entries := [2]tree_hash.Tree_Entry {object("a"), object("b")}
+	short         := node_put(env, encode_buf, short_entries[:])
+	last_entries  := [1]tree_hash.Tree_Entry {object("m")}
 	last := node_put(env, encode_buf, last_entries[:])
 	// A root of one part.
-	lonely_entries := [1]tree_hash.Tree_Entry{part("a", short)}
-	lonely := node_put(env, encode_buf, lonely_entries[:])
+	lonely_entries := [1]tree_hash.Tree_Entry {part("a", short)}
+	lonely         := node_put(env, encode_buf, lonely_entries[:])
 	_, lonely_status := tree_entry(&env.backend, lonely, "a", scratch)
 	testing.expect_value(t, lonely_status, Tree_Store_Status.Corrupt_Tree)
 	// A first node of two entries: not whole.
-	not_whole_entries := [2]tree_hash.Tree_Entry{part("a", short), part("m", last)}
-	not_whole := node_put(env, encode_buf, not_whole_entries[:])
+	not_whole_entries := [2]tree_hash.Tree_Entry {part("a", short), part("m", last)}
+	not_whole         := node_put(env, encode_buf, not_whole_entries[:])
 	_, not_whole_status := tree_entry(&env.backend, not_whole, "a", scratch)
 	testing.expect_value(t, not_whole_status, Tree_Store_Status.Corrupt_Tree)
 	// The last node may hold one entry: its lookup goes on.
 	_, last_status := tree_entry(&env.backend, not_whole, "m", scratch)
 	testing.expect_value(t, last_status, Tree_Store_Status.Ok)
 	// A part named "c" over a node that starts with "m".
-	renamed_entries := [2]tree_hash.Tree_Entry{part("a", short), part("c", last)}
-	renamed := node_put(env, encode_buf, renamed_entries[:])
+	renamed_entries := [2]tree_hash.Tree_Entry {part("a", short), part("c", last)}
+	renamed         := node_put(env, encode_buf, renamed_entries[:])
 	_, renamed_status := tree_entry(&env.backend, renamed, "m", scratch)
 	testing.expect_value(t, renamed_status, Tree_Store_Status.Corrupt_Tree)
 	// A node that mixes parts and entries has no hash.
-	mixed := [2]tree_hash.Tree_Entry{part("a", short), object("b")}
+	mixed := [2]tree_hash.Tree_Entry {part("a", short), object("b")}
 	bytes: [1024]u8
 	_, mixed_refusal := tree_hash.tree_encode(mixed[:], bytes[:])
 	testing.expect_value(t, mixed_refusal, tree_hash.Tree_Refusal.Mixed_Parts)

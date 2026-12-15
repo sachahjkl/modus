@@ -55,22 +55,22 @@ CLOSURE_STREAM_MAX_DEPTH :: 32
 
 // Closed set of validation, decoding, and verification refusals for closure stream.
 Closure_Stream_Refusal :: enum u8 {
-	None                = 0,
-	Buffer_Too_Small    = 1,
-	Truncated           = 2,
-	Bad_Magic           = 3,
+	None = 0,
+	Buffer_Too_Small = 1,
+	Truncated        = 2,
+	Bad_Magic        = 3,
 	Unsupported_Version = 4,
 	Reserved_Nonzero    = 5,
 	Bad_Object_Kind     = 6,
-	Zero_Hash           = 7,
-	Bad_Count           = 8,
-	Too_Large           = 9,
-	Hash_Mismatch       = 10,
-	Malformed_Tree      = 11,
-	Bad_Realisation     = 12,
-	Untrusted_Signer    = 13,
-	Bad_Signature       = 14,
-	Trailing_Bytes      = 15,
+	Zero_Hash        = 7,
+	Bad_Count        = 8,
+	Too_Large        = 9,
+	Hash_Mismatch    = 10,
+	Malformed_Tree   = 11,
+	Bad_Realisation  = 12,
+	Untrusted_Signer = 13,
+	Bad_Signature    = 14,
+	Trailing_Bytes   = 15,
 }
 
 // Decoded stream header of a closure stream offline closure file.
@@ -114,14 +114,16 @@ closure_header_write :: proc "contextless" (header: ^Closure_Stream_Header, out:
 	}
 
 	format_header.header_write(out, .Closure_Stream)
-	flags: u32 = header.has_realisation ? CLOSURE_STREAM_FLAG_HAS_REALISATION : 0
+	flags: u32 = header.has_realisation ?CLOSURE_STREAM_FLAG_HAS_REALISATION: 0
 	byte_order.write_u32_little_endian(out, 12, flags)
 	copy(out[16:48], header.root_hash[:])
 	byte_order.write_u64_little_endian(out, 48, header.object_count)
 	out[56] = u8(checked_kind)
-	for index in 57 ..< CLOSURE_STREAM_HEADER_SIZE {
+
+	for index in 57..<CLOSURE_STREAM_HEADER_SIZE {
 		out[index] = 0
 	}
+
 	return CLOSURE_STREAM_HEADER_SIZE, .None
 }
 
@@ -141,11 +143,13 @@ closure_header_read :: proc "contextless" (input: []u8) -> (header: Closure_Stre
 	if flags & ~CLOSURE_STREAM_FLAG_HAS_REALISATION != 0 {
 		return {}, .Reserved_Nonzero
 	}
-	for index in 57 ..< CLOSURE_STREAM_HEADER_SIZE {
+
+	for index in 57..<CLOSURE_STREAM_HEADER_SIZE {
 		if input[index] != 0 {
 			return {}, .Reserved_Nonzero
 		}
 	}
+
 	root_kind := cache_object_kind_of_word(u64(input[56])) or {
 		return {}, .Bad_Object_Kind
 	}
@@ -249,7 +253,7 @@ closure_record_verify :: proc "contextless" (record: ^Closure_Record_Header, pay
 	case .Refuse_Hash_Mismatch:
 		return .Hash_Mismatch
 	case .Refuse_Malformed:
-		return checked_kind == .Tree ? .Malformed_Tree : .Too_Large
+		return checked_kind == .Tree ? .Malformed_Tree: .Too_Large
 	case .Trust_By_Signer, .Refuse_Untrusted_Signer, .Refuse_Bad_Signature:
 		return .Hash_Mismatch
 	}
@@ -286,14 +290,14 @@ closure_realisation_verify :: proc "contextless" (
 	}
 	if len(trusted_signers) > 0 {
 		policy := Substitution_Policy {
-			mode            = .Cache_Only,
+			mode = .Cache_Only,
 			trusted_signers = trusted_signers,
 		}
 		decision := substitution_check(
 			policy,
-			Substitution_Realisation_Subject{
+			Substitution_Realisation_Subject {
 				expected_recipe_hash = decoded.recipe_hash,
-				realisation          = decoded,
+				realisation = decoded,
 			},
 			verify_signature,
 			user_data,
@@ -343,14 +347,15 @@ closure_stream_verify_buffer :: proc "contextless" (
 	cursor := CLOSURE_STREAM_HEADER_SIZE
 	last_hash: blake3.Hash
 	last_kind: Cache_Object_Kind
-	for _ in u64(0) ..< hdr.object_count {
+
+	for _ in u64(0)..<hdr.object_count {
 		if cursor + CLOSURE_RECORD_HEADER_SIZE > len(data) {
 			return {}, {}, .Truncated
 		}
 		rec := closure_record_header_read(data[cursor:cursor + CLOSURE_RECORD_HEADER_SIZE]) or rec_ref {
 			return {}, {}, rec_ref
 		}
-		cursor += CLOSURE_RECORD_HEADER_SIZE
+		cursor    += CLOSURE_RECORD_HEADER_SIZE
 		remaining := u64(len(data) - cursor)
 		if rec.size > remaining {
 			return {}, {}, .Truncated
@@ -359,10 +364,11 @@ closure_stream_verify_buffer :: proc "contextless" (
 		closure_record_verify(&rec, payload) or ver_ref {
 			return {}, {}, ver_ref
 		}
-		cursor += int(rec.size)
+		cursor   += int(rec.size)
 		last_hash = rec.hash
 		last_kind = rec.kind
 	}
+
 	// Bottom-up discipline: the final object record must be the closure root.
 	if !hashes_equal_constant_time(last_hash, hdr.root_hash) || last_kind != hdr.root_kind {
 		return {}, {}, .Hash_Mismatch
@@ -381,7 +387,7 @@ closure_stream_verify_buffer :: proc "contextless" (
 			return {}, {}, real_ref
 		}
 		realisation = real
-		cursor += REALISATION_WIRE_SIZE
+		cursor     += REALISATION_WIRE_SIZE
 	}
 	if cursor != len(data) {
 		return {}, {}, .Trailing_Bytes

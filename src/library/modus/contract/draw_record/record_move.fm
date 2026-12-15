@@ -18,9 +18,9 @@ record_moved :: proc "contextless" (record: Draw_Record, step_x, step_y: i32) ->
 	primitive := read(record) or {
 		return record, false
 	}
-	left, left_ok := place_moved(record.left, step_x)
-	top, top_ok := place_moved(record.top, step_y)
-	right, right_ok := place_moved(record.right, step_x)
+	left, left_ok     := place_moved(record.left, step_x)
+	top, top_ok       := place_moved(record.top, step_y)
+	right, right_ok   := place_moved(record.right, step_x)
 	bottom, bottom_ok := place_moved(record.bottom, step_y)
 	if !left_ok || !top_ok || !right_ok || !bottom_ok {
 		return record, false
@@ -41,8 +41,8 @@ record_moved :: proc "contextless" (record: Draw_Record, step_x, step_y: i32) ->
 	case Draw_Gradient:
 		start_x, start_x_ok := place_moved(value.start_x, step_x)
 		start_y, start_y_ok := place_moved(value.start_y, step_y)
-		end_x, end_x_ok := place_moved(value.end_x, step_x)
-		end_y, end_y_ok := place_moved(value.end_y, step_y)
+		end_x, end_x_ok     := place_moved(value.end_x, step_x)
+		end_y, end_y_ok     := place_moved(value.end_y, step_y)
 		if !start_x_ok || !start_y_ok || !end_x_ok || !end_y_ok {
 			return record, false
 		}
@@ -72,7 +72,7 @@ record_hidden :: proc "contextless" (record: Draw_Record) -> Draw_Record {
 		return record_of(primitive, record.element, 0, 0, 0, 0)
 	case Draw_Nothing, Draw_Rectangle, Draw_Gradient, Draw_Text, Draw_Picture, Draw_Text_Grid, Draw_Path:
 	}
-	return record_of(Draw_Nothing{}, 0, 0, 0, 0, 0)
+	return record_of(Draw_Nothing {}, 0, 0, 0, 0, 0)
 }
 
 // path_points_move moves each point of a path by (step_x, step_y), in
@@ -87,10 +87,12 @@ path_points_move :: proc "contextless" (points: []Path_Point_Record, step_x, ste
 			return false
 		}
 	}
+
 	for &point in points {
 		point.x += step_x
 		point.y += step_y
 	}
+
 	return true
 }
 

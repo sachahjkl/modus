@@ -12,7 +12,7 @@ installed_key: blake3.Hash
 
 installed_resource :: proc "contextless" (name: string) -> []u8 {
 	entry := system.image_resource_find(builder_image, name)
-	if entry == nil || entry.offset > u64(len(builder_image)) || entry.size > u64(len(builder_image))-entry.offset do return nil
+	if entry == nil || entry.offset > u64(len(builder_image)) || entry.size > u64(len(builder_image)) - entry.offset do return nil
 	bytes := builder_image[entry.offset:][:entry.size]
 	if blake3.hash(bytes) != entry.hash do return nil
 	return bytes
@@ -22,7 +22,7 @@ installed_mount :: proc "contextless" () {
 	if system.image_resource_find(builder_image, "installed_modules") == nil && system.image_resource_find(builder_image, "installed_signer") == nil do return
 	// A damaged release must not fall through to an unsigned mapping.
 	service_state.installed_realise = installed_realise
-	key := installed_resource("installed_signer")
+	key  := installed_resource("installed_signer")
 	pack := installed_resource("installed_modules")
 	if len(key) != len(installed_key) do return
 	_ = modus_source.validate(pack) or { return }

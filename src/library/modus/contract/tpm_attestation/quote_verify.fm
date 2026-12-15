@@ -36,16 +36,16 @@ REQUIRED_PCR_MASK :: u32((1 << 7) | (1 << 11) | (1 << 12))
 
 // Closed set of refusals for TPMS_ATTEST quote parsing and verification.
 Quote_Refusal :: enum u8 {
-	None                       = 0,
-	Truncated                  = 1,
-	Trailing_Bytes             = 2,
-	Bad_Magic                  = 3,
-	Bad_Attest_Type            = 4,
-	Bad_Qualified_Signer       = 5,
-	Zero_Expected_Nonce        = 6,
-	Nonce_Length_Mismatch      = 7,
-	Nonce_Mismatch             = 8,
-	Bad_Clock_Safe_Flag        = 9,
+	None      = 0,
+	Truncated = 1,
+	Trailing_Bytes  = 2,
+	Bad_Magic       = 3,
+	Bad_Attest_Type = 4,
+	Bad_Qualified_Signer  = 5,
+	Zero_Expected_Nonce   = 6,
+	Nonce_Length_Mismatch = 7,
+	Nonce_Mismatch        = 8,
+	Bad_Clock_Safe_Flag   = 9,
 	Bad_Pcr_Selection_Count    = 10,
 	Unsupported_Hash_Algorithm = 11,
 	Bad_Pcr_Select_Size        = 12,
@@ -53,9 +53,9 @@ Quote_Refusal :: enum u8 {
 	Unexpected_Pcr_Selected    = 14,
 	Bad_Pcr_Digest_Length      = 15,
 	Pcr_Digest_Mismatch        = 16,
-	Missing_Verifier           = 17,
-	Signature_Invalid          = 18,
-	Buffer_Too_Small           = 19,
+	Missing_Verifier  = 17,
+	Signature_Invalid = 18,
+	Buffer_Too_Small  = 19,
 }
 
 // Parsed TPMS_CLOCK_INFO record from TPMS_ATTEST.
@@ -63,18 +63,18 @@ Clock_Info :: struct {
 	clock:         u64,
 	reset_count:   u32,
 	restart_count: u32,
-	safe:          bool,
+	safe: bool,
 }
 
 // Parsed and validated TPMS_ATTEST quote structure.
 Parsed_Quote :: struct {
 	qualified_signer:        [MAX_QUALIFIED_SIGNER_SIZE]u8,
 	qualified_signer_length: u16,
-	extra_data:              [QUOTE_NONCE_SIZE]u8,
-	clock_info:              Clock_Info,
-	firmware_version:        u64,
-	pcr_mask:                u32,
-	pcr_digest:              Digest,
+	extra_data:       [QUOTE_NONCE_SIZE]u8,
+	clock_info:       Clock_Info,
+	firmware_version: u64,
+	pcr_mask:         u32,
+	pcr_digest:       Digest,
 }
 
 // Expected SHA-256 values of the three measured PCRs for a signed system.
@@ -96,7 +96,7 @@ Quote_Signature_Verify_Proc :: #type proc "contextless" (
 // compute_expected_pcr_digest computes SHA-256(PCR7 || PCR11 || PCR12),
 // matching the ascending PCR index order specified by TPM 2.0 TPM2_Quote.
 compute_expected_pcr_digest :: proc "contextless" (expected: Expected_Pcr_Values) -> Digest {
-	p7 := expected.pcr7_secure_boot
+	p7  := expected.pcr7_secure_boot
 	p11 := expected.pcr11_system_measure
 	p12 := expected.pcr12_start_policy
 	ctx: Sha256_State
@@ -156,7 +156,7 @@ build_tpms_attest_quote :: proc "contextless" (
 	pos += 4
 	byte_order.write_u32_big_endian(destination, pos, clock_info.restart_count)
 	pos += 4
-	destination[pos] = clock_info.safe ? 1 : 0
+	destination[pos] = clock_info.safe ?1: 0
 	pos += 1
 
 	byte_order.write_u64_big_endian(destination, pos, firmware_version)
@@ -169,9 +169,11 @@ build_tpms_attest_quote :: proc "contextless" (
 	pos += 2
 	destination[pos] = u8(pcr_select_size)
 	pos += 1
-	for b in 0 ..< pcr_select_size {
+
+	for b in 0..<pcr_select_size {
 		destination[pos + b] = u8((pcr_mask >> uint(b * 8)) & 0xFF)
 	}
+
 	pos += pcr_select_size
 
 	dig := pcr_digest
@@ -201,12 +203,12 @@ parse_tpms_attest_quote :: proc "contextless" (
 		return {}, .Truncated
 	}
 	magic := byte_order.read_u32_big_endian(attest_bytes, pos)
-	pos += 4
+	pos   += 4
 	if magic != TPM_GENERATED_VALUE {
 		return {}, .Bad_Magic
 	}
 	attest_type := byte_order.read_u16_big_endian(attest_bytes, pos)
-	pos += 2
+	pos         += 2
 	if attest_type != TPM_ST_ATTEST_QUOTE {
 		return {}, .Bad_Attest_Type
 	}
@@ -216,7 +218,7 @@ parse_tpms_attest_quote :: proc "contextless" (
 		return {}, .Truncated
 	}
 	qs_len := int(byte_order.read_u16_big_endian(attest_bytes, pos))
-	pos += 2
+	pos    += 2
 	if qs_len < MIN_QUALIFIED_SIGNER_SIZE || qs_len > MAX_QUALIFIED_SIGNER_SIZE {
 		return {}, .Bad_Qualified_Signer
 	}
@@ -233,7 +235,7 @@ parse_tpms_attest_quote :: proc "contextless" (
 		return {}, .Truncated
 	}
 	ed_len := int(byte_order.read_u16_big_endian(attest_bytes, pos))
-	pos += 2
+	pos    += 2
 	if pos + ed_len > len(attest_bytes) {
 		return {}, .Truncated
 	}
@@ -255,9 +257,9 @@ parse_tpms_attest_quote :: proc "contextless" (
 	parsed.clock_info.reset_count = byte_order.read_u32_big_endian(attest_bytes, pos)
 	pos += 4
 	parsed.clock_info.restart_count = byte_order.read_u32_big_endian(attest_bytes, pos)
-	pos += 4
+	pos       += 4
 	safe_byte := attest_bytes[pos]
-	pos += 1
+	pos       += 1
 	if safe_byte != 0 && safe_byte != 1 {
 		return {}, .Bad_Clock_Safe_Flag
 	}
@@ -283,12 +285,12 @@ parse_tpms_attest_quote :: proc "contextless" (
 		return {}, .Truncated
 	}
 	hash_alg := byte_order.read_u16_big_endian(attest_bytes, pos)
-	pos += 2
+	pos      += 2
 	if hash_alg != TPM_ALG_SHA256 {
 		return {}, .Unsupported_Hash_Algorithm
 	}
 	select_size := int(attest_bytes[pos])
-	pos += 1
+	pos         += 1
 	if select_size < MIN_PCR_SELECT_BYTES || select_size > MAX_PCR_SELECT_BYTES {
 		return {}, .Bad_Pcr_Select_Size
 	}
@@ -296,9 +298,11 @@ parse_tpms_attest_quote :: proc "contextless" (
 		return {}, .Truncated
 	}
 	pcr_mask: u32 = 0
-	for b in 0 ..< select_size {
+
+	for b in 0..<select_size {
 		pcr_mask |= u32(attest_bytes[pos + b]) << uint(b * 8)
 	}
+
 	pos += select_size
 	if (pcr_mask & REQUIRED_PCR_MASK) != REQUIRED_PCR_MASK {
 		return {}, .Missing_Required_Pcrs
@@ -313,7 +317,7 @@ parse_tpms_attest_quote :: proc "contextless" (
 		return {}, .Truncated
 	}
 	digest_len := int(byte_order.read_u16_big_endian(attest_bytes, pos))
-	pos += 2
+	pos        += 2
 	if pos + digest_len > len(attest_bytes) {
 		return {}, .Truncated
 	}

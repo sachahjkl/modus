@@ -49,10 +49,10 @@ HASH_PREFIX_DIGITS :: 16 // The hexadecimal digits of the hash prefix: the first
 // One disk process that runs. Each field is whole words, so that a reader
 // loads each word once.
 Row :: struct {
-	slot:           u64, // The process slot, as Inspect numbers it. 0: the row is free.
+	slot: u64, // The process slot, as Inspect numbers it. 0: the row is free.
 	process_serial: u64, // The process serial of the process in that slot (op.Process_Report).
 	nickname:       [3]u64, // The bytes of the nickname, then zero bytes: NICKNAME_LIMIT at most.
-	hash:           [4]u64, // The BLAKE3 hash of the module file, as the root service checked it.
+	hash: [4]u64, // The BLAKE3 hash of the module file, as the root service checked it.
 }
 #assert(size_of(Row) == 72)
 
@@ -85,7 +85,7 @@ rows_of :: proc "contextless" (page: ^Page) -> int {
 
 // page_of gives the disk process page of a process, or nil.
 page_of :: proc "contextless" (ctx: ^op.Context) -> ^Page {
-	return .Disk_Process_Page in fixed_addresses.ranges_mapped(&ctx.values) ? (^Page)(uintptr(PAGE_ADDRESS)) : nil
+	return .Disk_Process_Page in fixed_addresses.ranges_mapped(&ctx.values) ? (^Page)(uintptr(PAGE_ADDRESS)): nil
 }
 
 // READ_TRIES is the most reads of a page that changes, or that the root
@@ -101,7 +101,8 @@ row_find :: proc "contextless" (page: ^Page, slot: u64, process_serial: u64) -> 
 	if page == nil || slot == 0 {
 		return {}, false
 	}
-	for _ in 0 ..< READ_TRIES {
+
+	for _ in 0..<READ_TRIES {
 		before := intrinsics.atomic_load_explicit(&page.change_count, .Acquire)
 		if before & 1 != 0 {
 			intrinsics.cpu_relax()
@@ -109,25 +110,31 @@ row_find :: proc "contextless" (page: ^Page, slot: u64, process_serial: u64) -> 
 		}
 		copied: Row
 		matched := false
+
 		for &place in page.rows[:rows_of(page)] {
 			if intrinsics.atomic_load_explicit(&place.slot, .Acquire) != slot || intrinsics.atomic_load_explicit(&place.process_serial, .Acquire) != process_serial {
 				continue
 			}
 			copied.slot, copied.process_serial = slot, process_serial
+
 			for &word, index in copied.nickname {
 				word = intrinsics.atomic_load_explicit(&place.nickname[index], .Acquire)
 			}
+
 			for &word, index in copied.hash {
 				word = intrinsics.atomic_load_explicit(&place.hash[index], .Acquire)
 			}
+
 			matched = true
 			break
 		}
+
 		if intrinsics.atomic_load_explicit(&page.change_count, .Acquire) != before {
 			continue
 		}
 		return copied, matched
 	}
+
 	return {}, false
 }
 
@@ -140,12 +147,15 @@ row_write :: proc "contextless" (page: ^Page, index: int, row: Row) {
 	intrinsics.atomic_store_explicit(&page.change_count, page.change_count + 1, .Release)
 	intrinsics.atomic_store_explicit(&place.slot, row.slot, .Release)
 	intrinsics.atomic_store_explicit(&place.process_serial, row.process_serial, .Release)
+
 	for word, number in row.nickname {
 		intrinsics.atomic_store_explicit(&place.nickname[number], word, .Release)
 	}
+
 	for word, number in row.hash {
 		intrinsics.atomic_store_explicit(&place.hash[number], word, .Release)
 	}
+
 	intrinsics.atomic_store_explicit(&page.change_count, page.change_count + 1, .Release)
 }
 
@@ -156,8 +166,8 @@ row_of :: proc "contextless" (slot: u64, process_serial: u64, nickname: string, 
 	row.slot, row.process_serial = slot, process_serial
 	bytes: [NICKNAME_LIMIT + 1]u8
 	copy(bytes[:NICKNAME_LIMIT], nickname)
-	row.nickname = transmute([3]u64)bytes
-	row.hash = transmute([4]u64)hash
+	row.nickname = transmute([3]u64) bytes
+	row.hash     = transmute([4]u64) hash
 	return row
 }
 
@@ -171,11 +181,13 @@ Nickname :: struct {
 // first zero byte, NICKNAME_LIMIT at most. A word with no zero byte in its
 // last place still ends the nickname at NICKNAME_LIMIT.
 nickname_of :: proc "contextless" (words: [3]u64) -> (nickname: Nickname) {
-	bytes := transmute([NICKNAME_LIMIT + 1]u8)words
+	bytes := transmute([NICKNAME_LIMIT + 1]u8) words
+
 	for nickname.length < NICKNAME_LIMIT && bytes[nickname.length] != 0 {
 		nickname.bytes[nickname.length] = bytes[nickname.length]
 		nickname.length += 1
 	}
+
 	return nickname
 }
 
@@ -187,7 +199,7 @@ nickname_text :: proc "contextless" (nickname: ^Nickname) -> string {
 // hash_head gives the first 8 bytes of a hash as one word: what the record
 // Client_Add carries to the compositor, and what the hash prefix shows.
 hash_head :: proc "contextless" (hash: [HASH_SIZE]u8) -> u64 {
-	words := transmute([4]u64)hash
+	words := transmute([4]u64) hash
 	return words[0]
 }
 
@@ -196,9 +208,10 @@ hash_head :: proc "contextless" (hash: [HASH_SIZE]u8) -> u64 {
 // first, as the 64 digits of the whole hash start.
 hash_prefix_write :: proc "contextless" (out: ^[HASH_PREFIX_DIGITS]u8, head: u64) {
 	digits := "0123456789abcdef"
-	for index in 0 ..< HASH_PREFIX_DIGITS / 2 {
+
+	for index in 0..<HASH_PREFIX_DIGITS / 2 {
 		byte := u8(head >> uint(8 * index))
-		out[2 * index] = digits[byte >> 4]
+		out[2 * index]     = digits[byte >> 4]
 		out[2 * index + 1] = digits[byte & 15]
 	}
 }

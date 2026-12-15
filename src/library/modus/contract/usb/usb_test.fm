@@ -13,6 +13,7 @@ usb_descriptors_and_endpoint_grant_isolation :: proc(t: ^testing.T) {
 		_, ok := ring_command_from_word(bad_cmd)
 		testing.expect(t, !ok)
 	}
+
 	for bad_speed in (u8.[0, u8(max(Speed)) + 1, 255]) {
 		_, ok := speed_from_psiv(bad_speed)
 		testing.expect(t, !ok)
@@ -38,9 +39,9 @@ usb_descriptors_and_endpoint_grant_isolation :: proc(t: ^testing.T) {
 	// Truncated, wrong type, and invalid bMaxPacketSize0 refused.
 	_, ref = parse_device_descriptor(raw_dev[:DEVICE_DESCRIPTOR_BYTES - 1])
 	testing.expect_value(t, ref, Usb_Refusal.Bad_Descriptor)
-	bad_dev := raw_dev
+	bad_dev   := raw_dev
 	bad_dev[7] = 7 // Invalid max packet size.
-	_, ref = parse_device_descriptor(bad_dev[:])
+	_, ref     = parse_device_descriptor(bad_dev[:])
 	testing.expect_value(t, ref, Usb_Refusal.Bad_Descriptor)
 
 	// Endpoint descriptor (EP1 IN Interrupt, 8 bytes -> DCI 3).
@@ -116,18 +117,19 @@ usb_descriptors_and_endpoint_grant_isolation :: proc(t: ^testing.T) {
 	// Truncated/corrupt configuration descriptor refused.
 	_, _, _, _, bad_cfg_ref := parse_configuration_tree(raw_cfg[:8], &endpoints)
 	testing.expect_value(t, bad_cfg_ref, Usb_Refusal.Bad_Descriptor)
-	bad_len_cfg := raw_cfg
+	bad_len_cfg   := raw_cfg
 	bad_len_cfg[9] = 0 // Zero bLength on interface descriptor must refuse without looping.
 	_, _, _, _, zero_len_ref := parse_configuration_tree(bad_len_cfg[:], &endpoints)
 	testing.expect_value(t, zero_len_ref, Usb_Refusal.Bad_Descriptor)
 
 	// Inline payload pack/unpack round-trip and clamping.
-	src := u8.[0x01, 0xFE, 0x03, 0xFF, 0x11, 0x22, 0x33, 0x44, 0x55]
+	src    := u8.[0x01, 0xFE, 0x03, 0xFF, 0x11, 0x22, 0x33, 0x44, 0x55]
 	packed := payload_pack(src[:], u32(len(src)))
 	out: [INLINE_TRANSFER_BYTES]u8
 	got_total, got_inline := payload_unpack(packed, &out)
 	testing.expect_value(t, got_total, u32(len(src)))
 	testing.expect_value(t, got_inline, len(src))
+
 	for b, i in src {
 		testing.expect_value(t, out[i], b)
 	}

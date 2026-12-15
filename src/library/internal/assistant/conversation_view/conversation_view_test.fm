@@ -14,14 +14,16 @@ places_pool_index: int
 places_of :: proc(heights: []int, first_number: u64 = 1) -> ^Places {
 	places := &places_pool[places_pool_index % len(places_pool)]
 	places_pool_index += 1
-	places^ = {}
+	places^      = {}
 	places.count = len(heights)
 	y := 0
+
 	for height, index in heights {
-		places.tops[index] = y
+		places.tops[index]    = y
 		places.numbers[index] = first_number + u64(index)
 		y += height
 	}
+
 	places.tops[len(heights)] = y
 	return places
 }
@@ -39,7 +41,7 @@ an_empty_or_odd_view_reads_no_place_past_the_entries :: proc(t: ^testing.T) {
 	testing.expect(t, scroll.first == 0 && scroll.following)
 	scroll_set(&scroll, empty, 100, max(int))
 	testing.expect(t, scroll.first == 0 && scroll.following)
-	places := places_of([]int{10, 20, 30})
+	places := places_of([]int {10, 20, 30})
 	testing.expect_value(t, entry_at(places, -5), 0)
 	testing.expect_value(t, entry_at(places, 1000), 2)
 	start, end = visible(places, 0, 0)
@@ -58,19 +60,22 @@ an_empty_or_odd_view_reads_no_place_past_the_entries :: proc(t: ^testing.T) {
 // view never scrolls; the end of the content follows again.
 @(test)
 a_move_is_cut_to_the_content :: proc(t: ^testing.T) {
-	places := places_of([]int{100, 100, 100})
+	places := places_of([]int {100, 100, 100})
 	scroll := scroll_start()
-	for first in ([]int{min(int), -1, 0}) {
+
+	for first in ([]int { min(int), -1, 0 }) {
 		scroll_set(&scroll, places, 120, first)
 		testing.expect_value(t, scroll.first, 0)
 		testing.expect(t, !scroll.following)
 	}
-	for first in ([]int{180, 181, max(int)}) {
+
+	for first in ([]int { 180, 181, max(int) }) {
 		scroll_set(&scroll, places, 120, first)
 		testing.expect_value(t, scroll.first, 180)
 		testing.expect(t, scroll.following)
 	}
-	short := places_of([]int{10, 10})
+
+	short := places_of([]int {10, 10})
 	scroll_set(&scroll, short, 120, 5)
 	testing.expect(t, scroll.first == 0 && scroll.following)
 }
@@ -80,9 +85,9 @@ a_move_is_cut_to_the_content :: proc(t: ^testing.T) {
 @(test)
 a_following_view_shows_the_newest_entry :: proc(t: ^testing.T) {
 	scroll := scroll_start()
-	settle(&scroll, places_of([]int{100, 100}), 150)
+	settle(&scroll, places_of([]int {100, 100}), 150)
 	testing.expect_value(t, scroll.first, 50)
-	settle(&scroll, places_of([]int{100, 100, 300}), 150)
+	settle(&scroll, places_of([]int {100, 100, 300}), 150)
 	testing.expect(t, scroll.first == 350 && scroll.following)
 }
 
@@ -91,27 +96,27 @@ a_following_view_shows_the_newest_entry :: proc(t: ^testing.T) {
 // it, and when an entry above it changes its height; the end follows again.
 @(test)
 a_view_moved_up_keeps_its_place :: proc(t: ^testing.T) {
-	places := places_of([]int{100, 100, 100, 100})
+	places := places_of([]int {100, 100, 100, 100})
 	scroll := scroll_start()
 	scroll_set(&scroll, places, 100, 130)
 	testing.expect(t, !scroll.following && scroll.anchor_number == 2 && scroll.anchor_offset == 30)
 	// An entry under it.
-	settle(&scroll, places_of([]int{100, 100, 100, 100, 400}), 100)
+	settle(&scroll, places_of([]int {100, 100, 100, 100, 400}), 100)
 	testing.expect(t, scroll.first == 130 && !scroll.following)
 	// The oldest entry leaves the ring: the same pixel of entry 2.
-	settle(&scroll, places_of([]int{100, 100, 100, 400}, 2), 100)
+	settle(&scroll, places_of([]int {100, 100, 100, 400}, 2), 100)
 	testing.expect_value(t, scroll.first, 30)
 	// Entry 2 grows: the view keeps its pixel of entry 2.
-	settle(&scroll, places_of([]int{300, 100, 400}, 2), 100)
+	settle(&scroll, places_of([]int {300, 100, 400}, 2), 100)
 	testing.expect_value(t, scroll.first, 30)
 	// Entry 2 shrinks under the offset: the view keeps its last pixel.
-	settle(&scroll, places_of([]int{10, 100, 400}, 2), 100)
+	settle(&scroll, places_of([]int {10, 100, 400}, 2), 100)
 	testing.expect_value(t, scroll.first, 9)
 	// Entry 2 leaves: the view shows the oldest entry.
-	settle(&scroll, places_of([]int{100, 400}, 3), 100)
+	settle(&scroll, places_of([]int {100, 400}, 3), 100)
 	testing.expect(t, scroll.first == 0 && !scroll.following && scroll.anchor_number == 3)
 	// The content shrinks under the view: it follows again.
-	settle(&scroll, places_of([]int{50}, 9), 100)
+	settle(&scroll, places_of([]int {50}, 9), 100)
 	testing.expect(t, scroll.first == 0 && scroll.following)
 }
 
@@ -119,7 +124,7 @@ a_view_moved_up_keeps_its_place :: proc(t: ^testing.T) {
 // part, and no other.
 @(test)
 the_visible_entries_are_those_that_the_view_meets :: proc(t: ^testing.T) {
-	places := places_of([]int{100, 100, 100, 100})
+	places     := places_of([]int {100, 100, 100, 100})
 	start, end := visible(places, 150, 100)
 	testing.expect(t, start == 1 && end == 3)
 	start, end = visible(places, 100, 100)

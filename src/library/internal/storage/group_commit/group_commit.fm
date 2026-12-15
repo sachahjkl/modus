@@ -42,8 +42,8 @@ Stage_Decision :: enum {
 
 // Write_Input describes one block produced by a store's plan before staging.
 Write_Input :: struct {
-	number:         u64,
-	bytes:          ^Block,
+	number: u64,
+	bytes:  ^Block,
 	encrypted_data: bool,
 	data_check:     u64,
 }
@@ -85,10 +85,10 @@ Staged_Hash_Entry :: struct {
 // Store_Input carries one store's validated plan metadata into batch_stage_store.
 // Passed by pointer so no large struct is copied by value.
 Store_Input :: struct {
-	used_change:      i64,
-	store_index:      int,
-	cell:             format.Store_Entry,
-	store_block:      format.Store_Block,
+	used_change: i64,
+	store_index: int,
+	cell:        format.Store_Entry,
+	store_block: format.Store_Block,
 	versions_change:  i64,
 	shared_change:    i64,
 	dropped_versions: u64,
@@ -105,11 +105,11 @@ Store_Input :: struct {
 
 // Staged_Store holds one store's post-flush state inside a Batch.
 Staged_Store :: struct {
-	store_index:      int,
-	page_index:       int,
-	cell_index:       int,
-	cell:             format.Store_Entry,
-	store_block:      format.Store_Block,
+	store_index: int,
+	page_index:  int,
+	cell_index:  int,
+	cell:        format.Store_Entry,
+	store_block: format.Store_Block,
 	versions_change:  i64,
 	shared_change:    i64,
 	dropped_versions: u64,
@@ -174,11 +174,13 @@ batch_has_store :: proc "contextless" (b: ^Batch, store_index: int) -> bool {
 	if store_index < 0 {
 		return false
 	}
-	for i in 0 ..< b.store_count {
+
+	for i in 0..<b.store_count {
 		if b.stores[i].store_index == store_index {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -188,8 +190,9 @@ owner_slot_find :: proc "contextless" (b: ^Batch, number: u64) -> (slot: int, fo
 		return -1, false
 	}
 	mask := u64(OWNER_SLOTS - 1)
-	at := (number * 0x9E37_79B9_7F4A_7C15 >> 20) & mask
-	for _ in 0 ..< OWNER_SLOTS {
+	at   := (number * 0x9E37_79B9_7F4A_7C15 >> 20) & mask
+
+	for _ in 0..<OWNER_SLOTS {
 		existing := b.owner_blocks[at]
 		if existing == number {
 			return int(at), true
@@ -199,6 +202,7 @@ owner_slot_find :: proc "contextless" (b: ^Batch, number: u64) -> (slot: int, fo
 		}
 		at = (at + 1) & mask
 	}
+
 	return -1, false
 }
 
@@ -214,7 +218,7 @@ owner_index_put :: proc "contextless" (b: ^Batch, number: u64, owner: u16, taken
 		}
 		b.owner_blocks[slot] = number
 		b.owner_values[slot] = owner
-		b.owner_taken[slot] = taken
+		b.owner_taken[slot]  = taken
 		b.owner_places[b.owner_count] = u16(slot)
 		b.owner_count += 1
 		return true
@@ -314,6 +318,7 @@ batch_stage_store :: proc "contextless" (
 	}
 
 	write_base := b.write_count
+
 	for w, i in writes {
 		slot := write_base + i
 		intrinsics.mem_copy_non_overlapping(&b.blocks[slot], w.bytes, format.BLOCK_SIZE)
@@ -322,29 +327,35 @@ batch_stage_store :: proc "contextless" (
 		}
 		b.writes[slot] = {number = w.number, block_index = slot}
 	}
+
 	b.write_count = write_base + len(writes)
 
-	owner := u16(input.store_index + 1)
+	owner      := u16(input.store_index + 1)
 	taken_base := b.taken_count
+
 	for number, i in taken {
 		b.taken[taken_base + i] = number
 		_ = owner_index_put(b, number, owner, true)
 	}
+
 	b.taken_count = taken_base + len(taken)
 
 	delta_base := b.delta_count
+
 	for d, i in deltas {
-		entry := d
+		entry      := d
 		entry.owner = owner
 		b.deltas[delta_base + i] = entry
 		_ = owner_index_put(b, entry.number, owner, false)
 	}
+
 	b.delta_count = delta_base + len(deltas)
 
-	owner_slot_mark: u8 = input.encrypted ? u8(input.owner_slot + 1) : 0
+	owner_slot_mark: u8 = input.encrypted ?u8(input.owner_slot + 1): 0
+
 	for item in later_inputs {
 		// Match against the blocks just copied for this store.
-		for slot in write_base ..< b.write_count {
+		for slot in write_base..<b.write_count {
 			if b.writes[slot].number == item.pointer.block {
 				b.later[b.later_count] = {
 					pointer     = item.pointer,
@@ -358,7 +369,7 @@ batch_stage_store :: proc "contextless" (
 		}
 	}
 
-	for i in 0 ..< len(hash_before) {
+	for i in 0..<len(hash_before) {
 		b.hash_entries[b.hash_entry_count] = {
 			before = hash_before[i],
 			entry  = hash_entry[i],
@@ -368,19 +379,19 @@ batch_stage_store :: proc "contextless" (
 		b.hash_entry_count += 1
 	}
 
-	b.release_damaged += input.release_damaged
-	b.dead_blocks += input.dead_blocks
+	b.release_damaged  += input.release_damaged
+	b.dead_blocks      += input.dead_blocks
 	b.dropped_versions += input.dropped_versions
 
 	page_index, cell_index := format.store_place(input.store_index)
 	store_slot = b.store_count
-	s := &b.stores[store_slot]
+	s         := &b.stores[store_slot]
 	s^ = {
-		store_index      = input.store_index,
-		page_index       = page_index,
-		cell_index       = cell_index,
-		cell             = input.cell,
-		store_block      = input.store_block,
+		store_index = input.store_index,
+		page_index  = page_index,
+		cell_index  = cell_index,
+		cell        = input.cell,
+		store_block = input.store_block,
 		versions_change  = input.versions_change,
 		shared_change    = input.shared_change,
 		dropped_versions = input.dropped_versions,
@@ -396,7 +407,7 @@ batch_stage_store :: proc "contextless" (
 	name_len := min(len(input.store_name), format.NAME_CAPACITY)
 	copy(s.store_name[:name_len], input.store_name[:name_len])
 	s.store_name_len = u8(name_len)
-	b.store_count += 1
+	b.store_count   += 1
 	if input.encrypted {
 		b.principal_changes[input.owner_slot] += input.used_change
 	}
@@ -409,22 +420,25 @@ batch_stage_store :: proc "contextless" (
 // applying every staged store's final Store_Entry cell.
 batch_merge_store_pages :: proc "contextless" (b: ^Batch, existing_page_count: u64, existing_pages: []format.Store_Table_Page) {
 	b.page_count = 0
-	for i in 0 ..< b.store_count {
-		s := &b.stores[i]
+
+	for i in 0..<b.store_count {
+		s    := &b.stores[i]
 		slot := -1
-		for p in 0 ..< b.page_count {
+
+		for p in 0..<b.page_count {
 			if b.page_indices[p] == s.page_index {
 				slot = p
 				break
 			}
 		}
+
 		if slot < 0 {
 			slot = b.page_count
 			b.page_indices[slot] = s.page_index
 			if u64(s.page_index) < existing_page_count && s.page_index < len(existing_pages) {
 				b.pages[slot] = existing_pages[s.page_index]
 			} else {
-				b.pages[slot] = format.Store_Table_Page{kind = u32(format.Block_Kind.Store_Table_Page)}
+				b.pages[slot] = format.Store_Table_Page {kind = u32(format.Block_Kind.Store_Table_Page)}
 			}
 			b.page_count += 1
 		}
@@ -435,31 +449,34 @@ batch_merge_store_pages :: proc "contextless" (b: ^Batch, existing_page_count: u
 // batch_reset clears all staged state and volatile-zeroes every staged block
 // buffer and Store_Keys copy.
 batch_reset :: proc "contextless" (b: ^Batch) {
-	for i in 0 ..< b.owner_count {
+	for i in 0..<b.owner_count {
 		slot := b.owner_places[i]
 		b.owner_blocks[slot] = 0
 		b.owner_values[slot] = 0
-		b.owner_taken[slot] = false
+		b.owner_taken[slot]  = false
 	}
+
 	b.owner_count = 0
 	if b.write_count > 0 {
 		intrinsics.mem_zero_volatile(&b.blocks[0], b.write_count * size_of(Block))
 	}
-	for i in 0 ..< b.store_count {
+
+	for i in 0..<b.store_count {
 		intrinsics.mem_zero_volatile(&b.stores[i].store_keys, size_of(store_encryption.Store_Keys))
 		intrinsics.mem_zero_volatile(&b.stores[i].store_block, size_of(format.Store_Block))
 	}
-	b.store_count = 0
+
+	b.store_count       = 0
 	b.principal_changes = {}
-	b.write_count = 0
-	b.taken_count = 0
-	b.delta_count = 0
-	b.later_count = 0
-	b.hash_entry_count = 0
-	b.release_damaged = 0
-	b.dead_blocks = 0
-	b.dropped_versions = 0
-	b.page_count = 0
+	b.write_count       = 0
+	b.taken_count       = 0
+	b.delta_count       = 0
+	b.later_count       = 0
+	b.hash_entry_count  = 0
+	b.release_damaged   = 0
+	b.dead_blocks       = 0
+	b.dropped_versions  = 0
+	b.page_count        = 0
 }
 
 // batch_abort rolls back a multi-store batch on flush failure (dropped write

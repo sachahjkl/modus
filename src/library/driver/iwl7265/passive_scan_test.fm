@@ -9,26 +9,33 @@ _rt :: #import "base:runtime"
 @(test)
 passive_request_refuses_before_writing :: proc(t: ^testing.T) {
 	buffer: [PASSIVE_REQUEST_BYTES]u8
+
 	for &value in buffer do value = 0xa5
+
 	before := buffer
 	too_many: [41]u16
 	bad := ([]u16).[
 		nil, {0}, {15}, {35}, {37}, {68}, {96}, {101}, {145}, {148}, {150}, {166},
 		{max(u16)}, {1, 36, 1}, too_many[:40], too_many[:],
 	]
+
 	for channels in bad {
 		payload, ok := passive_request(buffer[:], channels, 3, 0x330018)
 		testing.expect(t, !ok && len(payload) == 0 && buffer == before)
 	}
+
 	both := u16.[1, 36]
-	for sku in ([4]u16{0, 1, 2, 0xffff}) {
+
+	for sku in ([4]u16 { 0, 1, 2, 0xffff }) {
 		payload, ok := passive_request(buffer[:], both[:], sku, 0x330018)
 		testing.expect(t, !ok && len(payload) == 0 && buffer == before)
 	}
-	for phy in ([3]u32{0, 0x030018, 0x830018}) {
+
+	for phy in ([3]u32 { 0, 0x030018, 0x830018 }) {
 		payload, ok := passive_request(buffer[:], both[:], 3, phy)
 		testing.expect(t, !ok && len(payload) == 0 && buffer == before)
 	}
+
 	payload, ok := passive_request(buffer[:PASSIVE_REQUEST_BYTES - 1], both[:], 3, 0x330018)
 	testing.expect(t, !ok && len(payload) == 0 && buffer == before)
 }
@@ -40,21 +47,29 @@ passive_request_listens_once_without_probes :: proc(t: ^testing.T) {
 		132, 136, 140, 144, 149, 153, 157, 161, 165, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
 	]
 	buffer: [1773]u8
+
 	for &value in buffer do value = 0xa5
+
 	payload, ok := passive_request(buffer[:], channels[:], 3, 0x330018)
 	testing.expect(t, ok && len(payload) == 1772 && buffer[1772] == 0xa5)
 	if !ok do return
 	testing.expect(t, payload[4] == 39 && payload[6] == 110 && payload[24] == 0)
 	testing.expect(t, payload[10] == 0xb7 && payload[11] == 1 && payload[12] == 3)
 	testing.expect(t, payload[28] == 0x44)
+
 	for value in payload[13:28] do testing.expect(t, value == 0)
+
 	for value in payload[29:736] do testing.expect(t, value == 0)
+
 	testing.expect(t, payload[740] == 1 && payload[750] == 1 && payload[751] == 1)
+
 	for channel, index in channels {
 		offset := 764 + index * 12
 		record := u8.[0, 0, 0, 0x10, u8(channel), 0, 1, 0, 0, 0, 0, 0]
+
 		for value, field in record do testing.expect(t, payload[offset + field] == value)
 	}
+
 	for value in payload[1232:] do testing.expect(t, value == 0)
 
 	// A shorter request must erase every unused record from the previous scan.

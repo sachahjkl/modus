@@ -9,43 +9,44 @@ op :: #import "modus:contract/operation"
 
 // The name of each right, as `op.Right` names it.
 @(rodata)
-right_names := #sparse [op.Right]string {
-	.Give    = "Give",
-	.Read    = "Read",
-	.Write   = "Write",
+right_names := #sparse[op.Right]string {
+	.Give = "Give",
+	.Read = "Read",
+	.Write = "Write",
 	.Execute = "Execute",
 	.Control = "Control",
 	.Inspect = "Inspect",
 	.Devices = "Devices",
-	.Stop    = "Stop",
-	.Spend   = "Spend",
+	.Stop = "Stop",
+	.Spend = "Spend",
 	.Physical = "Physical",
 	.Schedule = "Schedule",
-	.Commit   = "Commit",
-	.Debug    = "Debug",
+	.Commit = "Commit",
+	.Debug = "Debug",
 	.Counters = "Counters",
 }
 
 // The name of each object kind in a description.
 @(rodata)
 object_names := [op.Object_Kind]string {
-	.None      = "no object",
-	.Memory    = "Memory",
-	.Process   = "Process",
+	.None = "no object",
+	.Memory = "Memory",
+	.Process = "Process",
 	.Interrupt = "Interrupt",
-	.Ports     = "Ports",
-	.Machine   = "Machine",
-	.Thread    = "Thread",
-	.Budget    = "Budget",
-	.Log       = "Log",
+	.Ports = "Ports",
+	.Machine = "Machine",
+	.Thread = "Thread",
+	.Budget = "Budget",
+	.Log = "Log",
 }
 
 // write_rights writes the names of rights, with a text between two names.
 write_rights :: proc "contextless" (writer: ^Writer, rights: op.Rights, between: string) {
 	first := true
+
 	for right in op.Right {
 		if right in rights {
-			write_part(writer, first ? "" : between)
+			write_part(writer, first ?"": between)
 			write_part(writer, right_names[right])
 			first = false
 		}
@@ -83,7 +84,7 @@ write_type :: proc "contextless" (writer: ^Writer, file: []u8, type: module.Type
 		}
 	case .Handle:
 		write_part(writer, "Handle")
-		if rights := transmute(op.Rights)detail; rights != {} {
+		if rights := transmute(op.Rights) detail; rights != {} {
 			write_part(writer, "(")
 			write_rights(writer, rights, ", ")
 			write_part(writer, ")")
@@ -123,7 +124,7 @@ write_type_word :: proc "contextless" (writer: ^Writer, file: []u8, word: u8, de
 // The name of each direction of a table parameter.
 @(rodata)
 direction_names := [module.Direction]string {
-	.Read   = "Read",
+	.Read = "Read",
 	.Change = "Change",
 	.Append = "Append",
 }
@@ -132,7 +133,7 @@ direction_names := [module.Direction]string {
 // byte that names no direction (a description is input that nobody checked).
 direction_name :: proc "contextless" (word: u8) -> string {
 	direction, ok := module.direction_of_word(word)
-	return ok ? direction_names[direction] : "?"
+	return ok ?direction_names[direction]: "?"
 }
 
 // write_parameter_type writes the type of a parameter: as write_type, and
@@ -187,7 +188,7 @@ write_field_type :: proc "contextless" (writer: ^Writer, file: []u8, item: modul
 	case .Status:
 		which, which_ok := module.field_contract_enum(item)
 		write_part(writer, "Status(")
-		write_part(writer, which_ok ? value_kinds.CONTRACT_ENUM_TYPES[which].name : "?")
+		write_part(writer, which_ok ?value_kinds.CONTRACT_ENUM_TYPES[which].name: "?")
 		write_part(writer, ")")
 		return
 	case .Module_Name:
@@ -245,7 +246,7 @@ write_field_type :: proc "contextless" (writer: ^Writer, file: []u8, item: modul
 		write_type_word(writer, file, item.type, item.detail)
 		return
 	}
-	write_part(writer, item.unsigned ? "Unsigned" : "Integer")
+	write_part(writer, item.unsigned ?"Unsigned": "Integer")
 	write_field_size(writer, item.detail)
 }
 

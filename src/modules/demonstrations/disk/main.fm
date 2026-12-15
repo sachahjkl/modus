@@ -91,21 +91,21 @@ HEIGHT :: 312
 MODULE_START_OBJECTS :: system.Start_Object.[REGION_PAGES]
 // The tool counts the module, its stack, its window at the largest scale and
 // the data region in MODULE_START_OBJECTS.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = WIDTH, window_height = HEIGHT}
 
 Measure :: struct {
-	write:   bool,
-	depth:   u32, // Requests in flight.
-	blocks:  u64, // Blocks in each request.
-	done:    bool,
+	write:    bool,
+	depth:    u32, // Requests in flight.
+	blocks:   u64, // Blocks in each request.
+	done:     bool,
 	requests: u64, // The requests that the run sent and that were answered.
-	rate:    u64, // Blocks in one second: a measure run only.
-	client:  u64, // Kernel entries of this process for 100 requests.
-	service: u64, // Kernel entries of the block service for 100 requests.
-	errors:  u64,
+	rate:     u64, // Blocks in one second: a measure run only.
+	client:   u64, // Kernel entries of this process for 100 requests.
+	service:  u64, // Kernel entries of the block service for 100 requests.
+	errors:   u64,
 }
 
-measures := Measure .[
+measures := Measure.[
 	{write = false, depth = 1, blocks = 1},
 	{write = false, depth = 32, blocks = 1},
 	{write = true, depth = 1, blocks = 1},
@@ -127,7 +127,8 @@ request :: proc "contextless" (command: block.Command, tag: u32, values: [7]u64 
 // request_word sends one record with the word of its kind as it is: the
 // cases of the words that name no command send it.
 request_word :: proc "contextless" (word: u32, tag: u32, values: [7]u64 = {}) {
-	record := ring.Record{kind = word, tag = tag, values = values}
+	record := ring.Record {kind = word, tag = tag, values = values}
+
 	for !system.send(&blocks.commands, record) {
 		wait: system.Wait
 		system.wait_room(&wait, &blocks.commands)
@@ -159,6 +160,7 @@ call :: proc "contextless" (command: block.Command, values: [7]u64 = {}) -> ring
 call_word :: proc "contextless" (word: u32, values: [7]u64 = {}) -> ring.Record {
 	statistics_tag += 1
 	request_word(word, statistics_tag, values)
+
 	for {
 		record := answer()
 		if record.tag == statistics_tag {
@@ -181,7 +183,7 @@ service_entries :: proc "contextless" () -> u64 {
 // one line on the log.
 run :: proc "contextless" (measure: ^Measure) {
 	measured := system.measure_run()
-	command := measure.write ? block.Command.Write : block.Command.Read
+	command  := measure.write ?block.Command.Write: block.Command.Read
 	next: u64 // The number of the next request.
 	issue :: proc "contextless" (command: block.Command, measure: ^Measure, next: ^u64) {
 		place := next^ % u64(measure.depth)
@@ -190,44 +192,49 @@ run :: proc "contextless" (measure: ^Measure) {
 		next^ += 1
 	}
 	service_before := service_entries()
-	client_before := system.kernel_entries()
+	client_before  := system.kernel_entries()
 	start := system.time()
-	for _ in 0 ..< measure.depth {
+
+	for _ in 0..<measure.depth {
 		issue(command, measure, &next)
 	}
+
 	done: u64
+
 	for {
 		record := answer()
 		if record.kind != u32(call_outcome.Call_Outcome.Succeeded) {
 			measure.errors += 1
 		}
 		done += 1
-		if (measured ? system.time() - start >= DURATION : done >= REQUESTS_CHECKED) {
+		if (measured ?system.time() - start >= DURATION: done >= REQUESTS_CHECKED) {
 			break
 		}
 		issue(command, measure, &next)
 	}
+
 	for done < next {
 		if answer().kind != u32(call_outcome.Call_Outcome.Succeeded) {
 			measure.errors += 1
 		}
 		done += 1
 	}
+
 	elapsed := max(system.time() - start, 1)
-	client := system.kernel_entries() - client_before
+	client  := system.kernel_entries() - client_before
 	service := service_entries() - service_before
 	measure.requests = done
-	measure.client = client * 100 / max(done, 1)
-	measure.service = service * 100 / max(done, 1)
-	measure.done = true
-	direction := value_kinds.text_field(measure.write ? "write" : "read", 8)
-	block_word := value_kinds.text_field(measure.blocks == 1 ? "block" : "blocks", 8)
+	measure.client   = client * 100 / max(done, 1)
+	measure.service  = service * 100 / max(done, 1)
+	measure.done     = true
+	direction       := value_kinds.text_field(measure.write ?"write": "read", 8)
+	block_word      := value_kinds.text_field(measure.blocks == 1 ?"block": "blocks", 8)
 	if !measured {
-		system.log_fact(.Info, Run_Checked{request_blocks = measure.blocks, depth = u64(measure.depth), requests = done, own_entries = measure.client, service_entries = measure.service, request_errors = measure.errors, direction = direction, block_word = block_word})
+		system.log_fact(.Info, Run_Checked {request_blocks = measure.blocks, depth = u64(measure.depth), requests = done, own_entries = measure.client, service_entries = measure.service, request_errors = measure.errors, direction = direction, block_word = block_word})
 		return
 	}
 	measure.rate = done * measure.blocks * 1000 / elapsed
-	system.log_fact(.Info, Run_Measured{request_blocks = measure.blocks, depth = u64(measure.depth), blocks_in_second = measure.rate, own_entries = measure.client, service_entries = measure.service, request_errors = measure.errors, direction = direction, block_word = block_word})
+	system.log_fact(.Info, Run_Measured {request_blocks = measure.blocks, depth = u64(measure.depth), blocks_in_second = measure.rate, own_entries = measure.client, service_entries = measure.service, request_errors = measure.errors, direction = direction, block_word = block_word})
 }
 
 // check writes a pattern in 128 blocks after the blocks of the measures,
@@ -236,30 +243,37 @@ run :: proc "contextless" (measure: ^Measure) {
 // `wrong`.
 check :: proc "contextless" () {
 	COUNT :: 128
-	for index in 0 ..< COUNT * block.BLOCK_SIZE {
+
+	for index in 0..<COUNT * block.BLOCK_SIZE {
 		region[index] = u8(index / block.BLOCK_SIZE * 7 + index % 251)
 	}
-	for request_index in u64(0) ..< COUNT / 16 {
+
+	for request_index in u64(0)..<COUNT / 16 {
 		request(.Write, u32(request_index), {0 = MEASURE_BLOCKS + request_index * 16, 1 = 16, 2 = request_index * 16 * block.BLOCK_SIZE})
 	}
-	for _ in 0 ..< COUNT / 16 {
+
+	for _ in 0..<COUNT / 16 {
 		if answer().kind != u32(call_outcome.Call_Outcome.Succeeded) {
 			wrong += 1
 		}
 	}
+
 	if call(.Flush).kind != u32(call_outcome.Call_Outcome.Succeeded) {
 		wrong += 1
 	}
 	base := u64(COUNT * block.BLOCK_SIZE)
-	for request_index in u64(0) ..< COUNT / 16 {
+
+	for request_index in u64(0)..<COUNT / 16 {
 		request(.Read, u32(request_index), {0 = MEASURE_BLOCKS + request_index * 16, 1 = 16, 2 = base + request_index * 16 * block.BLOCK_SIZE})
 	}
-	for _ in 0 ..< COUNT / 16 {
+
+	for _ in 0..<COUNT / 16 {
 		if answer().kind != u32(call_outcome.Call_Outcome.Succeeded) {
 			wrong += 1
 		}
 	}
-	for index in 0 ..< COUNT * block.BLOCK_SIZE {
+
+	for index in 0..<COUNT * block.BLOCK_SIZE {
 		if region[base + u64(index)] != region[index] {
 			wrong += 1
 		}
@@ -272,12 +286,12 @@ check :: proc "contextless" () {
 // gives the same words (block.command_of_ring_word); this case shows that
 // the service answers what its border decided.
 @(rodata)
-refused_block_words := [3]u32{u32(block.Command.None), u32(max(block.Command)) + 1, max(u32)}
+refused_block_words := [3]u32 {u32(block.Command.None), u32(max(block.Command)) + 1, max(u32)}
 
 // The same three words for the kind of a record of the ring of a window
 // (display.command_of_ring_word).
 @(rodata)
-refused_window_words := [3]u32{u32(display.Command.None), u32(max(display.Command)) + 1, max(u32)}
+refused_window_words := [3]u32 {u32(display.Command.None), u32(max(display.Command)) + 1, max(u32)}
 
 // block_words_check sends each refused word to the block service, checks
 // that the completion is Bad_Command with the record Unsupported of the
@@ -286,13 +300,13 @@ refused_window_words := [3]u32{u32(display.Command.None), u32(max(display.Comman
 block_words_check :: proc "contextless" () {
 	for word in refused_block_words {
 		refused := call_word(word)
-		error := errors.completion_record(refused.values)
-		after := call(.Info)
-		right := refused.kind == u32(call_outcome.Call_Outcome.Operation_Unsupported) && error.kind == i64(errors.Kind.Unsupported) && error.unit == i64(errors.Unit.None) && error.operation == i64(word) && error.argument == 0 && error.value == i64(word) && after.kind == u32(call_outcome.Call_Outcome.Succeeded) && after.values[0] == disk_blocks
+		error   := errors.completion_record(refused.values)
+		after   := call(.Info)
+		right   := refused.kind == u32(call_outcome.Call_Outcome.Operation_Unsupported) && error.kind == i64(errors.Kind.Unsupported) && error.unit == i64(errors.Unit.None) && error.operation == i64(word) && error.argument == 0 && error.value == i64(word) && after.kind == u32(call_outcome.Call_Outcome.Succeeded) && after.values[0] == disk_blocks
 		if right {
-			system.log_fact(.Info, Command_Word_Refused{command_word = u64(word)})
+			system.log_fact(.Info, Command_Word_Refused {command_word = u64(word)})
 		} else {
-			system.log_fact(.Info, Command_Word_Not_Refused{command_word = u64(word), status_word = u64(refused.kind), error_kind = errors.Kind_Word(max(error.kind, 0)), operation_word = u64(max(error.operation, 0)), next_status_word = u64(after.kind)})
+			system.log_fact(.Info, Command_Word_Not_Refused {command_word = u64(word), status_word = u64(refused.kind), error_kind = errors.Kind_Word(max(error.kind, 0)), operation_word = u64(max(error.operation, 0)), next_status_word = u64(after.kind)})
 		}
 	}
 }
@@ -305,23 +319,25 @@ block_words_check :: proc "contextless" () {
 // compositor that took a record of this window; the bound only ends a hang.
 window_words_check :: proc "contextless" (window: ^display.Window) {
 	for word in refused_window_words {
-		for !system.send(&window.ring.commands, ring.Record{kind = word}) {
+		for !system.send(&window.ring.commands, ring.Record { kind = word }) {
 			list: system.Wait
 			system.wait_room(&list, &window.ring.commands)
 			system.wait_end(&list)
 		}
 	}
+
 	counters := window.ring.commands.counters
-	written := intrinsics.atomic_load_explicit(&counters.write, .Relaxed)
+	written  := intrinsics.atomic_load_explicit(&counters.write, .Relaxed)
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for {
 		read := intrinsics.atomic_load_explicit(&counters.read, .Relaxed)
 		if i32(read - written) >= 0 {
-			system.log_fact(.Info, Window_Words_Read{first_word = u64(refused_window_words[0]), second_word = u64(refused_window_words[1]), third_word = u64(refused_window_words[2])})
+			system.log_fact(.Info, Window_Words_Read {first_word = u64(refused_window_words[0]), second_word = u64(refused_window_words[1]), third_word = u64(refused_window_words[2])})
 			return
 		}
 		if system.time() >= deadline {
-			system.log_fact(.Info, Window_Words_Not_Read{first_word = u64(refused_window_words[0]), second_word = u64(refused_window_words[1]), third_word = u64(refused_window_words[2]), bound = u64(system.TEST_HANG_BOUND_MILLISECONDS)})
+			system.log_fact(.Info, Window_Words_Not_Read {first_word = u64(refused_window_words[0]), second_word = u64(refused_window_words[1]), third_word = u64(refused_window_words[2]), bound = u64(system.TEST_HANG_BOUND_MILLISECONDS)})
 			return
 		}
 		list: system.Wait
@@ -335,18 +351,20 @@ checked: bool
 // The columns of a row of the table, from the left margin: the kind of the
 // request, its blocks and their word, the requests in flight, the rate and
 // the kernel entries.
-ROW_SIZES :: [6]interface.Size{{.Pixels, 52}, {.Pixels, 28}, {.Pixels, 64}, {.Pixels, RATE_X - 156}, {.Pixels, ENTRIES_X - RATE_X}, {.Share, 1}}
+ROW_SIZES :: [6]interface.Size {{.Pixels, 52}, {.Pixels, 28}, {.Pixels, 64}, {.Pixels, RATE_X - 156}, {.Pixels, ENTRIES_X - RATE_X}, {.Share, 1}}
 // The columns of the head of the table: the request, the requests in
 // flight, the rate and the kernel entries.
-HEAD_SIZES :: [4]interface.Size{{.Pixels, 128}, {.Pixels, RATE_X - 140}, {.Pixels, ENTRIES_X - RATE_X}, {.Share, 1}}
+HEAD_SIZES :: [4]interface.Size {{.Pixels, 128}, {.Pixels, RATE_X - 140}, {.Pixels, ENTRIES_X - RATE_X}, {.Share, 1}}
 
 draw :: proc "contextless" (window: ^display.Window) {
-	frame := interface.window_frame_start(&window_memory, window)
+	frame    := interface.window_frame_start(&window_memory, window)
 	measured := system.measure_run()
 	most_rate, most_entries: u64
+
 	for measure in measures {
-		most_rate, most_entries = max(most_rate, measured ? measure.rate : measure.requests), max(most_entries, measure.client + measure.service)
+		most_rate, most_entries = max(most_rate, measured ?measure.rate: measure.requests), max(most_entries, measure.client + measure.service)
 	}
+
 	// Each line is a line of a table: its text 4 pixels under its top.
 	column := interface.column_of({12, 8, WIDTH - 24, HEIGHT - 8})
 	interface.cell_text(&frame, interface.column_take(&column, LINE), "the block service: a virtio disk, a ring, the data in shared memory.", graphics.colors.dim)
@@ -354,7 +372,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 	// The size of the disk: a label, its number, and the unit after it.
 	number: interface.Text_Builder
 	disk_line := interface.column_take(&column, LINE)
-	text_y := disk_line.y + (disk_line.height - interface.line_height({})) / 2
+	text_y    := disk_line.y + (disk_line.height - interface.line_height({})) / 2
 	interface.draw_text(frame.table, disk_line.x, text_y, "disk:", graphics.colors.dim)
 	after := interface.draw_text(frame.table, disk_line.x + 48, text_y, interface.number_text(&number, disk_blocks), graphics.colors.text)
 	interface.cell_text(&frame, {after + 8, disk_line.y, disk_line.x + disk_line.width - (after + 8), disk_line.height}, "blocks of 4096 bytes", graphics.colors.dim)
@@ -362,31 +380,35 @@ draw :: proc "contextless" (window: ^display.Window) {
 	head_sizes := HEAD_SIZES
 	head: [len(HEAD_SIZES)]interface.Area
 	interface.row_split(interface.column_take(&column, LINE), head_sizes[:], head[:])
-	titles := [len(HEAD_SIZES)]string{"request", "in flight", measured ? "blocks in one second" : "requests answered", "kernel entries, 100 requests"}
+	titles := [len(HEAD_SIZES)]string {"request", "in flight", measured ?"blocks in one second": "requests answered", "kernel entries, 100 requests"}
+
 	for title, index in titles {
 		interface.cell_text(&frame, head[index], title, graphics.colors.dim)
 	}
+
 	row_sizes := ROW_SIZES
 	cells: [len(ROW_SIZES)]interface.Area
+
 	for measure, index in measures {
 		row := interface.column_take(&column, LINE)
 		interface.table_band(&frame, {row.x - 6, row.y, row.width + 12, row.height}, index)
 		interface.row_split(row, row_sizes[:], cells[:])
-		interface.cell_text(&frame, cells[0], measure.write ? "write" : "read", graphics.colors.text)
+		interface.cell_text(&frame, cells[0], measure.write ?"write": "read", graphics.colors.text)
 		interface.cell_text(&frame, cells[1], interface.number_text(&number, measure.blocks), graphics.colors.text)
-		interface.cell_text(&frame, cells[2], measure.blocks == 1 ? "block" : "blocks", graphics.colors.dim)
+		interface.cell_text(&frame, cells[2], measure.blocks == 1 ?"block": "blocks", graphics.colors.dim)
 		interface.cell_text(&frame, cells[3], interface.number_text(&number, u64(measure.depth)), graphics.colors.text)
 		if measure.done {
-			interface.bar_with_value(&frame, cells[4], BAR_WIDTH, measured ? measure.rate : measure.requests - measure.errors, most_rate, measure.errors == 0 ? graphics.colors.process : graphics.colors.failed)
+			interface.bar_with_value(&frame, cells[4], BAR_WIDTH, measured ?measure.rate: measure.requests - measure.errors, most_rate, measure.errors == 0 ?graphics.colors.process: graphics.colors.failed)
 			interface.bar_with_value(&frame, cells[5], BAR_WIDTH, measure.client + measure.service, most_entries, graphics.colors.kernel)
 		} else {
 			interface.cell_text(&frame, cells[4], "...", graphics.colors.dim)
 		}
 	}
+
 	interface.column_take(&column, LINE / 2)
 	checked_line := interface.column_take(&column, LINE)
 	if checked {
-		interface.cell_text(&frame, checked_line, wrong == 0 ? "write, flush, read back: 128 blocks, 0 wrong" : "write, flush, read back: WRONG", wrong == 0 ? graphics.colors.process : graphics.colors.failed)
+		interface.cell_text(&frame, checked_line, wrong == 0 ?"write, flush, read back: 128 blocks, 0 wrong": "write, flush, read back: WRONG", wrong == 0 ?graphics.colors.process: graphics.colors.failed)
 	}
 	measure_line := interface.column_take(&column, LINE)
 	if !measured {
@@ -422,7 +444,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // service, or a refused `Attach`, it writes the reason on the log and stops
 // with `Failed`. Else it never returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "disk")
 	if !ok {
 		system.stop(.Failed)
@@ -430,13 +452,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	ring_memory := ctx.handles[block.GRANT_RING]
 	status: call_outcome.Call_Outcome
 	if blocks, status = system.ring_open(ring_memory); status != .Succeeded {
-		system.log_fact(.Info, No_Block_Ring{})
+		system.log_fact(.Info, No_Block_Ring {})
 		system.stop(.Failed)
 	}
 	memory, memory_status := system.memory_create(REGION_PAGES, 0, {.Contiguous}) // The device reads and writes it.
-	address, map_status := system.memory_map(memory, {.Write})
+	address, map_status   := system.memory_map(memory, {.Write})
 	if memory_status != .Succeeded || map_status != .Succeeded {
-		system.log_fact(.Info, No_Data_Region{})
+		system.log_fact(.Info, No_Data_Region {})
 		system.stop(.Failed)
 	}
 	region = ([^]u8)(address)
@@ -446,34 +468,38 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// host can start the block service late.
 	given: system.Handle
 	give_status := call_outcome.Call_Outcome.Argument_Refused
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; give_status != .Succeeded && system.time() < deadline; {
-		if given, give_status = system.give(ring_memory, memory, {.Read, .Write}); give_status != .Succeeded {
+		if given, give_status = system.give(ring_memory, memory, { .Read, .Write }); give_status != .Succeeded {
 			system.sleep(system.time() + 1)
 		}
 	}
+
 	if give_status != .Succeeded {
-		system.log_fact(.Info, Block_Ring_Not_Mapped{})
+		system.log_fact(.Info, Block_Ring_Not_Mapped {})
 		system.stop(.Failed)
 	}
-	if attached := call(.Attach, {0 = u64(given)}); attached.kind != u32(call_outcome.Call_Outcome.Succeeded) {
+	if attached := call(.Attach, { 0 = u64(given) }); attached.kind != u32(call_outcome.Call_Outcome.Succeeded) {
 		system.log_fact(.Warning, Data_Region_Refused(errors.error_record_fact_fields(errors.completion_record(attached.values))))
 		system.stop(.Failed)
 	}
-	info := call(.Info)
+	info       := call(.Info)
 	disk_blocks = info.values[0]
-	system.log_fact(.Info, Disk_Ready{disk_blocks = disk_blocks, request_blocks_most = info.values[1]})
+	system.log_fact(.Info, Disk_Ready {disk_blocks = disk_blocks, request_blocks_most = info.values[1]})
 	draw(&window)
 	error_count: u64
+
 	for &measure in measures {
 		run(&measure)
 		error_count += measure.errors
 		draw(&window)
 	}
+
 	check()
 	checked = true
 	// A request past the end of the disk: the completion holds its error
 	// record.
-	past := call(.Read, {0 = disk_blocks - 1, 1 = 2, 2 = 0})
+	past       := call(.Read, {0 = disk_blocks - 1, 1 = 2, 2 = 0})
 	past_error := errors.completion_record(past.values)
 	past_right := past.kind == u32(call_outcome.Call_Outcome.Argument_Refused) && errors.Kind(past_error.kind) == .Out_Of_Range && past_error.argument == 1 && u64(past_error.value) == disk_blocks + 1 && u64(past_error.limit) == disk_blocks
 	if past_right {
@@ -486,13 +512,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	block_words_check()
 	window_words_check(&window)
 	if error_count == 0 && wrong == 0 {
-		system.log_fact(.Info, Disk_Held{runs = u64(len(measures))})
+		system.log_fact(.Info, Disk_Held {runs = u64(len(measures))})
 	} else {
-		system.log_fact(.Info, Disk_Wrong{request_errors = error_count, wrong_bytes = wrong})
+		system.log_fact(.Info, Disk_Wrong {request_errors = error_count, wrong_bytes = wrong})
 	}
+
 	for {
 		draw(&window)
 		display.wait(&window)
+
 		for _ in interface.window_next_event(&window_memory.drawing, &window) {
 		}
 	}

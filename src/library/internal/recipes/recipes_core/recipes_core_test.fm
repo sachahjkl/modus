@@ -10,29 +10,33 @@ pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 make_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [4]u8{'r', 'c', 'p', tag}
+	data := [4]u8 {'r', 'c', 'p', tag}
 	return blake3.hash(data[:])
 }
 
 @(private = "file")
 make_key :: proc(tag: u8) -> [object_cache.PUBLIC_KEY_SIZE]u8 {
 	key: [object_cache.PUBLIC_KEY_SIZE]u8
-	for index in 0 ..< len(key) {
+
+	for index in 0..<len(key) {
 		key[index] = tag ~ u8(index + 3)
 	}
+
 	return key
 }
 
 @(private = "file")
 mock_sign_bytes :: proc "contextless" (public_key: [object_cache.PUBLIC_KEY_SIZE]u8, message: []u8) -> [object_cache.SIGNATURE_SIZE]u8 {
 	sig: [object_cache.SIGNATURE_SIZE]u8
-	first := blake3.derive_key("rcp-sig-1", message)
+	first    := blake3.derive_key("rcp-sig-1", message)
 	key_copy := public_key
-	second := blake3.derive_key("rcp-sig-2", key_copy[:])
-	for index in 0 ..< 32 {
-		sig[index] = first[index] ~ second[index]
+	second   := blake3.derive_key("rcp-sig-2", key_copy[:])
+
+	for index in 0..<32 {
+		sig[index]      = first[index] ~ second[index]
 		sig[32 + index] = first[31 - index] ~ second[index]
 	}
+
 	return sig
 }
 
@@ -43,34 +47,34 @@ mock_verify :: proc "contextless" (
 	signature: [object_cache.SIGNATURE_SIZE]u8,
 	user_data: rawptr,
 ) -> bool {
-	_ = user_data
+	_         = user_data
 	expected := mock_sign_bytes(public_key, message)
 	return signature == expected
 }
 
 @(private = "file")
 make_canonical_tree :: proc(name: string, obj_hash: blake3.Hash, out: []u8) -> (written: int, digest: blake3.Hash) {
-	entry, _ := tree_hash.tree_entry_make(.Object, name, obj_hash)
-	entries := [1]tree_hash.Tree_Entry{entry}
+	entry, _  := tree_hash.tree_entry_make(.Object, name, obj_hash)
+	entries   := [1]tree_hash.Tree_Entry {entry}
 	written, _ = tree_hash.tree_encode(entries[:], out)
-	digest, _ = tree_hash.tree_hash(out[:written])
+	digest, _  = tree_hash.tree_hash(out[:written])
 	return written, digest
 }
 
 @(private = "file")
 Test_Harness :: struct {
-	has_cache:           bool,
-	cache_realisation:   object_cache.Realisation_Record,
-	cache_payload_len:   int,
-	cache_payload:       [512]u8,
-	builder_calls:       int,
+	has_cache:         bool,
+	cache_realisation: object_cache.Realisation_Record,
+	cache_payload_len: int,
+	cache_payload:     [512]u8,
+	builder_calls:     int,
 	builder_saw_network: bool,
 	builder_saw_date:    u64,
 	builder_saw_seed:    blake3.Hash,
 	builder_payload_len: int,
 	builder_payload:     [512]u8,
-	builder_ok:          bool,
-	local_signer_key:    [object_cache.PUBLIC_KEY_SIZE]u8,
+	builder_ok:       bool,
+	local_signer_key: [object_cache.PUBLIC_KEY_SIZE]u8,
 }
 
 @(private = "file")
@@ -96,10 +100,10 @@ harness_builder_invoke :: proc "contextless" (
 	user_data: rawptr,
 ) -> ([]u8, bool) {
 	h := (^Test_Harness)(user_data)
-	h.builder_calls += 1
+	h.builder_calls      += 1
 	h.builder_saw_network = sandbox.allow_network
-	h.builder_saw_date = sandbox.frozen_date_unix
-	h.builder_saw_seed = sandbox.random_seed
+	h.builder_saw_date    = sandbox.frozen_date_unix
+	h.builder_saw_seed    = sandbox.random_seed
 	if !h.builder_ok {
 		return nil, false
 	}
@@ -116,7 +120,7 @@ harness_sign_local :: proc "contextless" (
 ) -> bool {
 	h := (^Test_Harness)(user_data)
 	out_public_key^ = h.local_signer_key
-	out_signature^ = mock_sign_bytes(h.local_signer_key, signing_bytes)
+	out_signature^  = mock_sign_bytes(h.local_signer_key, signing_bytes)
 	return true
 }
 
@@ -129,20 +133,20 @@ test_recipes_build_cache_sandbox_verify_and_refusals :: proc(t: ^testing.T) {
 
 	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(spec)
-	spec.builder_hash = make_hash(1)
-	spec.output_kind = .Tree
-	spec.source_date_unix = 1700001234
+	spec.builder_hash       = make_hash(1)
+	spec.output_kind        = .Tree
+	spec.source_date_unix   = 1700001234
 	spec.output_block_limit = 256
-	spec.input_count = 1
-	spec.inputs[0], _ = pr.recipe_input_make("src", .Tree, make_hash(2))
+	spec.input_count        = 1
+	spec.inputs[0], _       = pr.recipe_input_make("src", .Tree, make_hash(2))
 	rhash, _ := pr.recipe_hash(spec)
 
 	trusted_key := make_key(10)
-	local_key := make_key(20)
-	signers := [1][object_cache.PUBLIC_KEY_SIZE]u8{trusted_key}
-	policy := object_cache.Substitution_Policy{mode = .Prefer_Cache, trusted_signers = signers[:]}
+	local_key   := make_key(20)
+	signers     := [1][object_cache.PUBLIC_KEY_SIZE]u8 {trusted_key}
+	policy      := object_cache.Substitution_Policy {mode = .Prefer_Cache, trusted_signers = signers[:]}
 
-	harness := Test_Harness{builder_ok = true, local_signer_key = local_key}
+	harness := Test_Harness {builder_ok = true, local_signer_key = local_key}
 	n_built, h_built := make_canonical_tree("out.module", make_hash(50), harness.builder_payload[:])
 	harness.builder_payload_len = n_built
 
@@ -176,8 +180,8 @@ test_recipes_build_cache_sandbox_verify_and_refusals :: proc(t: ^testing.T) {
 	// Verify with no realisation in the cache refuses before the builder
 	// runs: a local build alone compares nothing.
 	refusals_before := state.counters.total_refusals
-	builds_before := state.counters.local_builds
-	res_nothing := build_recipe(state, spec, .Verify, policy, harness_cache_lookup, harness_builder_invoke, mock_verify, harness_sign_local, &harness)
+	builds_before   := state.counters.local_builds
+	res_nothing     := build_recipe(state, spec, .Verify, policy, harness_cache_lookup, harness_builder_invoke, mock_verify, harness_sign_local, &harness)
 	testing.expect_value(t, res_nothing.outcome, pr.Recipe_Build_Outcome.Refused)
 	testing.expect_value(t, res_nothing.refusal, pr.Recipe_Refusal.Nothing_To_Compare)
 	testing.expect_value(t, res_nothing.verified_reproducible, false)
@@ -230,7 +234,7 @@ test_recipes_build_cache_sandbox_verify_and_refusals :: proc(t: ^testing.T) {
 
 	// Build_Only ignores remote cache entirely and runs sandboxed builder.
 	calls_before := harness.builder_calls
-	res_bo := build_recipe(state, spec, .Build_Only, policy, harness_cache_lookup, harness_builder_invoke, mock_verify, harness_sign_local, &harness)
+	res_bo       := build_recipe(state, spec, .Build_Only, policy, harness_cache_lookup, harness_builder_invoke, mock_verify, harness_sign_local, &harness)
 	testing.expect_value(t, res_bo.outcome, pr.Recipe_Build_Outcome.Built_Locally)
 	testing.expect_value(t, res_bo.output_hash, h_diff)
 	testing.expect_value(t, harness.builder_calls, calls_before + 1)

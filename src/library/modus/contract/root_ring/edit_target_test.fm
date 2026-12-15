@@ -14,14 +14,17 @@ edit_store_validate_refuses_invalid_names_and_accepts_bounds :: proc(t: ^testing
 
 	// One past EDIT_TARGET_STORE_LIMIT.
 	too_long: [EDIT_TARGET_STORE_LIMIT + 1]u8
+
 	for &value in too_long {
 		value = 'a'
 	}
+
 	refusal, _ = edit_store_validate(string(too_long[:]))
 	testing.expect_value(t, refusal, Edit_Store_Refusal.Too_Long)
 
 	// Bad bytes: NUL, '/', control, invalid UTF-8.
 	bad := string.["a/b", "a\x00b", "a\nb", "\x1b", "\xff"]
+
 	for name in bad {
 		refusal, _ = edit_store_validate(name)
 		testing.expect(t, refusal == .Bad_Byte, "store %q gave %v")
@@ -43,18 +46,22 @@ edit_path_validate_refuses_bad_paths_and_splits_valid_ones :: proc(t: ^testing.T
 
 	// One past EDIT_TARGET_PATH_LIMIT.
 	long_path: [EDIT_TARGET_PATH_LIMIT + 1]u8
+
 	for &value, idx in long_path {
-		value = (idx % 10 == 9) ? '/' : 'a'
+		value = (idx % 10 == 9) ?'/': 'a'
 	}
+
 	long_path[EDIT_TARGET_PATH_LIMIT] = 'z'
 	refusal, _ = edit_path_validate(string(long_path[:]))
 	testing.expect_value(t, refusal, Edit_Path_Refusal.Too_Long)
 
 	// Too deep: store.NESTING_LIMIT + 2 segments ("a/a/.../a").
 	deep: [(store.NESTING_LIMIT + 2) * 2 - 1]u8
-	for i in 0 ..< len(deep) {
-		deep[i] = i % 2 == 0 ? 'a' : '/'
+
+	for i in 0..<len(deep) {
+		deep[i] = i % 2 == 0 ?'a': '/'
 	}
+
 	refusal, _ = edit_path_validate(string(deep[:]))
 	testing.expect_value(t, refusal, Edit_Path_Refusal.Too_Deep)
 
@@ -62,9 +69,11 @@ edit_path_validate_refuses_bad_paths_and_splits_valid_ones :: proc(t: ^testing.T
 	// holds it, the name limit refuses it.
 	#assert(store.ENTRY_NAME_CAPACITY + 1 <= EDIT_TARGET_PATH_LIMIT)
 	long_seg: [store.ENTRY_NAME_CAPACITY + 1]u8
+
 	for &value in long_seg {
 		value = 'x'
 	}
+
 	refusal, _ = edit_path_validate(string(long_seg[:]))
 	testing.expect_value(t, refusal, Edit_Path_Refusal.Bad_Segment)
 
@@ -82,6 +91,7 @@ edit_path_validate_refuses_bad_paths_and_splits_valid_ones :: proc(t: ^testing.T
 		"a/b\nc",
 		"a/\xff",
 	]
+
 	for path in bad_paths {
 		refusal, _ = edit_path_validate(path)
 		testing.expect(t, refusal == .Bad_Segment, "path %q gave %v")
@@ -119,6 +129,7 @@ edit_target_read_refuses_corrupt_pages_and_accepts_valid_one :: proc(t: ^testing
 		{store_length = 1, path_length = 2, store = {0 = 'a'}, path = {0 = '.', 1 = '.'}},
 		{store_length = 3, path_length = 1, store = {0 = 'a', 1 = '/', 2 = 'b'}, path = {0 = 'x'}},
 	]
+
 	for &item, idx in bad_cases {
 		_, _, valid := edit_target_read(&item)
 		testing.expect(t, !valid, "bad target %d was accepted")
@@ -129,7 +140,7 @@ edit_target_read_refuses_corrupt_pages_and_accepts_valid_one :: proc(t: ^testing
 	good.store_length = 5
 	copy(good.path[:], "src/main.odin")
 	good.path_length = 13
-	s, p, valid := edit_target_read(&good)
+	s, p, valid     := edit_target_read(&good)
 	testing.expect(t, valid)
 	testing.expect_value(t, s, "notes")
 	testing.expect_value(t, p, "src/main.odin")

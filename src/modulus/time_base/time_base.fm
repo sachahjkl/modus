@@ -66,12 +66,12 @@ Absence :: enum u8 {
 // The words of each absence in the line of the kernel.
 @(rodata)
 ABSENCE_TEXTS := [Absence]string {
-	.None          = "",
-	.Not_Intel     = "the processor is not of Intel, the one vendor that defines CPUID leaves 0x15 and 0x16",
+	.None = "",
+	.Not_Intel = "the processor is not of Intel, the one vendor that defines CPUID leaves 0x15 and 0x16",
 	.No_Ratio_Leaf = "CPUID has no leaf 0x15",
-	.No_Ratio      = "CPUID leaf 0x15 gives no ratio of the cycle counter to the crystal",
-	.No_Crystal    = "CPUID gives no frequency of the crystal and no base frequency",
-	.Out_Of_Range  = "CPUID states a frequency below 1 MHz or above 10 GHz",
+	.No_Ratio = "CPUID leaf 0x15 gives no ratio of the cycle counter to the crystal",
+	.No_Crystal = "CPUID gives no frequency of the crystal and no base frequency",
+	.Out_Of_Range = "CPUID states a frequency below 1 MHz or above 10 GHz",
 }
 
 // stated_frequency gives the frequency of the cycle counter in hertz that
@@ -109,9 +109,9 @@ stated_frequency :: proc "contextless" (identification: Identification) -> (hert
 // gives the largest value. Seconds and the rest are converted apart, so a
 // long wait does not overflow before the division.
 bound_cycles :: proc "contextless" (microseconds: u64, cycle_frequency: u64) -> u64 {
-	frequency := cycle_frequency == 0 ? FREQUENCY_MOST : cycle_frequency
-	seconds := microseconds / MICROSECONDS_IN_A_SECOND
-	rest := microseconds % MICROSECONDS_IN_A_SECOND
+	frequency := cycle_frequency == 0 ?FREQUENCY_MOST: cycle_frequency
+	seconds   := microseconds / MICROSECONDS_IN_A_SECOND
+	rest      := microseconds % MICROSECONDS_IN_A_SECOND
 	if seconds > max(u64) / frequency {
 		return max(u64)
 	}

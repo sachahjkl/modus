@@ -226,12 +226,12 @@ Families_Measured :: struct {
 // The measure of refused calls: their time and the locks that they took.
 @(log_fact = "errors: {log_refusals} refused Log: {log_time} ns each, the control lock taken {log_control_locks} times and the frame lock {log_frame_locks} times; {create_refusals} refused Memory_Create: {create_time} ns each, the control lock taken {create_control_locks} times and the frame lock {create_frame_locks} times")
 Refusals_Measured :: struct {
-	log_refusals:         u64,
-	log_time:             u64,
-	log_control_locks:    u64,
-	log_frame_locks:      u64,
-	create_refusals:      u64,
-	create_time:          u64,
+	log_refusals: u64,
+	log_time:     u64,
+	log_control_locks: u64,
+	log_frame_locks:   u64,
+	create_refusals:   u64,
+	create_time:       u64,
 	create_control_locks: u64,
 	create_frame_locks:   u64,
 }

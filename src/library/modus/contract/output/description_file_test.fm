@@ -21,15 +21,17 @@ described_fields :: proc() -> [3]Test_Field {
 @(test)
 a_description_file_of_no_record_or_too_large_is_refused :: proc(t: ^testing.T) {
 	fields := described_fields()
-	file := typed_file("Probe", fields[:])
+	file   := typed_file("Probe", fields[:])
 	into: [DESCRIPTION_FILE_BYTES_MOST]u8
+
 	for index in (u32.[0, 2, max(u32)]) {
 		_, ok := description_file_write(into[:], file, index)
 		testing.expect(t, !ok, "invalid record index gave a description file")
 	}
+
 	handle_fields := Test_Field.[{name = "handle", type = .Handle}, {name = "rest", type = .Integer, detail = 4}]
-	with_handle := typed_file("Probe", handle_fields[:])
-	_, handle_ok := description_file_write(into[:], with_handle, 1)
+	with_handle   := typed_file("Probe", handle_fields[:])
+	_, handle_ok  := description_file_write(into[:], with_handle, 1)
 	testing.expect(t, !handle_ok)
 	size, ok := description_file_write(into[:], file, 1)
 	testing.expect(t, ok)
@@ -45,11 +47,11 @@ a_description_file_of_no_record_or_too_large_is_refused :: proc(t: ^testing.T) {
 @(test)
 a_description_file_holds_the_record_of_the_writer :: proc(t: ^testing.T) {
 	fields := described_fields()
-	file := typed_file("Probe", fields[:])
+	file   := typed_file("Probe", fields[:])
 	into: [DESCRIPTION_FILE_BYTES_MOST]u8
 	size, ok := description_file_write(into[:], file, 1)
 	testing.expect(t, ok && size <= DESCRIPTION_FILE_BYTES_MOST)
-	described := into[:size]
+	described     := into[:size]
 	difference, _ := record_descriptions_compare(described, DESCRIPTION_RECORD_INDEX, file, 1)
 	testing.expect(t, difference == .Equal, "the description file differs")
 	description, taken := module.record_stream_type(described, DESCRIPTION_RECORD_INDEX)

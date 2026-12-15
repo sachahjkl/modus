@@ -78,7 +78,7 @@ VALUE_PASS :: op.CONTEXT_VALUE_SETTINGS_PASS // The process `settings`: the word
 VALUE_STORAGE :: op.CONTEXT_VALUE_SETTINGS_STORAGE
 
 Storage_Mode :: enum u64 {
-	Session = 0,
+	Session       = 0,
 	Private_Store = 1,
 }
 
@@ -90,10 +90,10 @@ storage_mode_of_word :: proc "contextless" (word: u64) -> (mode: Storage_Mode, o
 // the context value VALUE_PASS. The values cross the context, so they are
 // stated; pass_of_word is their one border.
 Pass :: enum u64 {
-	Window                 = 0, // No pass: the window and the service.
-	Boot                   = 1, // At boot: read the kept record, write the page, stop.
-	Appearance_Next        = 2, // The tile of the Control Center: the next appearance (appearance_next), kept and written, then stop.
-	Keyboard_Layout_Set    = 3, // Apply the layout requested on the settings page and stop.
+	Window = 0, // No pass: the window and the service.
+	Boot   = 1, // At boot: read the kept record, write the page, stop.
+	Appearance_Next     = 2, // The tile of the Control Center: the next appearance (appearance_next), kept and written, then stop.
+	Keyboard_Layout_Set = 3, // Apply the layout requested on the settings page and stop.
 }
 
 // pass_of_word is the border of the context value VALUE_PASS: a word that
@@ -111,10 +111,10 @@ Open_Category :: enum u8 {
 	Pointer        = 3,
 	Window_Manager = 4,
 	Accessibility  = 5,
-	Sound          = 6,
-	Network        = 7,
-	Region         = 8,
-	System         = 9,
+	Sound   = 6,
+	Network = 7,
+	Region  = 8,
+	System  = 9,
 }
 
 // open_category_of_word is the border of a deep-link category word: a word
@@ -127,11 +127,11 @@ open_category_of_word :: proc "contextless" (word: u64) -> (category: Open_Categ
 // process `settings` is the one writer of the page, so two never run: an
 // ask while one runs raises its window, waits for its pass, or is refused.
 Start_Answer :: enum u8 {
-	Start                      = 0, // No process `settings` runs: start.
-	Raise_Window               = 1, // A window runs and the ask is a window: the compositor raises it, the focus where it was.
+	Start        = 0, // No process `settings` runs: start.
+	Raise_Window = 1, // A window runs and the ask is a window: the compositor raises it, the focus where it was.
 	Raise_Window_At_Appearance = 2, // A window runs and the ask is the next appearance: the compositor raises it at the appearance.
-	Wait_For_Pass              = 3, // A pass runs and the ask is a window: the start waits until the pass stops.
-	Refuse                     = 4, // Another process `settings` runs and the ask is a pass: refused; the one that runs writes the page.
+	Wait_For_Pass = 3, // A pass runs and the ask is a window: the start waits until the pass stops.
+	Refuse        = 4, // Another process `settings` runs and the ask is a pass: refused; the one that runs writes the page.
 }
 
 // start_answer decides an ask of the pass `asked` for `settings`, with
@@ -178,16 +178,16 @@ KEPT_OBJECT_NAME :: "settings" // The object of the private store of `settings` 
 
 // The settings, in the order of the page and of the window.
 Setting :: enum u32 {
-	Font             = 0,  // Which font draws the text of the system: `Font`.
-	Subpixel_Order   = 1,  // The order of the color stripes of the screen: `Subpixel_Order`.
-	Pointer_Theme    = 2,  // Which pointer theme the compositor draws: `Pointer_Theme`.
-	Grid_Fit         = 3,  // Whether the glyphs sit on whole pixels: `Grid_Fit`.
-	Keyboard_Layout  = 4,  // Which character each key of the keyboard gives: `Keyboard_Layout`.
-	Appearance       = 5,  // Which appearance the desktop has, or the rule of the day: `Appearance`.
-	Scale            = 6,  // The scale factor of the desktop, in eighths: `scale_factor.Scale`.
-	Tiling_Modifier  = 7,  // Which modifier key drives tiling shortcuts and window drag: `Tiling_Modifier`.
-	Contrast_Mode    = 8,  // Whether the desktop draws with high contrast: `Contrast_Mode`.
-	Motion_Mode      = 9,  // Whether the desktop reduces motion and transitions: `Motion_Mode`.
+	Font = 0, // Which font draws the text of the system: `Font`.
+	Subpixel_Order  = 1, // The order of the color stripes of the screen: `Subpixel_Order`.
+	Pointer_Theme   = 2, // Which pointer theme the compositor draws: `Pointer_Theme`.
+	Grid_Fit        = 3, // Whether the glyphs sit on whole pixels: `Grid_Fit`.
+	Keyboard_Layout = 4, // Which character each key of the keyboard gives: `Keyboard_Layout`.
+	Appearance      = 5, // Which appearance the desktop has, or the rule of the day: `Appearance`.
+	Scale = 6, // The scale factor of the desktop, in eighths: `scale_factor.Scale`.
+	Tiling_Modifier  = 7, // Which modifier key drives tiling shortcuts and window drag: `Tiling_Modifier`.
+	Contrast_Mode    = 8, // Whether the desktop draws with high contrast: `Contrast_Mode`.
+	Motion_Mode      = 9, // Whether the desktop reduces motion and transitions: `Motion_Mode`.
 	Pointer_Size     = 10, // Size of the pointer cursor: `Pointer_Size`.
 	Scroll_Direction = 11, // Direction of wheel and trackpad scrolling: `Scroll_Direction`.
 	Primary_Button   = 12, // Which mouse button is primary: `Primary_Button`.
@@ -212,7 +212,7 @@ Font :: enum u32 {
 Subpixel_Order :: enum u32 {
 	Red_Green_Blue = 0, // Red at the left: most screens.
 	Blue_Green_Red = 1, // Blue at the left.
-	None           = 2, // Grayscale: a screen with no stripes in rows, or a screenshot to read.
+	None = 2, // Grayscale: a screen with no stripes in rows, or a screenshot to read.
 }
 
 // The pointer theme that the compositor draws (docs/POINTERS.md).
@@ -230,22 +230,22 @@ Grid_Fit :: enum u32 {
 // The layout of the keyboard: the character that the input service gives
 // for each key, as a code point (src/library/driver/keyboard_layout).
 Keyboard_Layout :: enum u32 {
-	United_States    = 0,  // United States: QWERTY.
-	French           = 1,  // France: AZERTY.
-	US_International = 2,  // United States International: QWERTY with dead keys and AltGr.
-	United_Kingdom   = 3,  // United Kingdom: QWERTY (ISO).
-	Belgian          = 4,  // Belgium: AZERTY.
-	French_Bepo      = 5,  // France: BÉPO ergonomic layout.
-	Canadian_French  = 6,  // Canada: French (QWERTY).
-	German           = 7,  // Germany: QWERTZ.
-	Swiss_French     = 8,  // Switzerland: French (QWERTZ).
-	Swiss_German     = 9,  // Switzerland: German (QWERTZ).
-	Spanish          = 10, // Spain: QWERTY.
-	Italian          = 11, // Italy: QWERTY.
-	Portuguese       = 12, // Portugal: QWERTY.
-	Swedish          = 13, // Sweden: QWERTY.
-	Colemak          = 14, // Colemak ergonomic layout.
-	Dvorak           = 15, // Dvorak ergonomic layout.
+	United_States = 0, // United States: QWERTY.
+	French        = 1, // France: AZERTY.
+	US_International = 2, // United States International: QWERTY with dead keys and AltGr.
+	United_Kingdom   = 3, // United Kingdom: QWERTY (ISO).
+	Belgian         = 4, // Belgium: AZERTY.
+	French_Bepo     = 5, // France: BÉPO ergonomic layout.
+	Canadian_French = 6, // Canada: French (QWERTY).
+	German       = 7, // Germany: QWERTZ.
+	Swiss_French = 8, // Switzerland: French (QWERTZ).
+	Swiss_German = 9, // Switzerland: German (QWERTZ).
+	Spanish      = 10, // Spain: QWERTY.
+	Italian      = 11, // Italy: QWERTY.
+	Portuguese   = 12, // Portugal: QWERTY.
+	Swedish      = 13, // Sweden: QWERTY.
+	Colemak      = 14, // Colemak ergonomic layout.
+	Dvorak       = 15, // Dvorak ergonomic layout.
 }
 
 Keyboard_Layout_Source :: enum u64 {
@@ -259,9 +259,10 @@ Keyboard_Layout_Request :: struct {
 }
 
 keyboard_layout_request :: proc "contextless" (values: [7]u64) -> (request: Keyboard_Layout_Request, ok: bool) {
-	for index in 2 ..< len(values) {
+	for index in 2..<len(values) {
 		if values[index] != 0 do return {}, false
 	}
+
 	layout := enum_word.member_of_word(Keyboard_Layout, values[0]) or { return {}, false }
 	source := enum_word.member_of_word(Keyboard_Layout_Source, values[1]) or { return {}, false }
 	if source == .Browser && layout != .United_States && layout != .French do return {}, false
@@ -346,7 +347,7 @@ Primary_Button :: enum u32 {
 
 // Window keyboard focus policy.
 Focus_Policy :: enum u32 {
-	Click          = 0,
+	Click = 0,
 	Follow_Pointer = 1,
 }
 
@@ -445,13 +446,13 @@ master_volume_valid :: proc "contextless" (volume: u32) -> Master_Volume {
 tiling_modifier_resolve :: proc "contextless" (mod: Tiling_Modifier, in_vm: bool) -> Tiling_Modifier {
 	switch mod {
 	case .Auto:
-		return in_vm ? .Alt : .Super
+		return in_vm ? .Alt: .Super
 	case .Super:
 		return .Super
 	case .Alt:
 		return .Alt
 	}
-	return in_vm ? .Alt : .Super
+	return in_vm ? .Alt: .Super
 }
 
 SETTING_CAPACITY :: len(Setting) // The page and the kept record hold every Setting.
@@ -473,27 +474,27 @@ Description :: struct {
 // of its range, from 1 to 2; the border takes each of them
 // (scale_factor.scale_of_word).
 descriptions := [Setting]Description {
-	.Font             = {"font", "font", {0 = "vector", 1 = "spleen", 2 = "paper_mono"}, len(Font), 0},
-	.Subpixel_Order   = {"subpixel_order", "subpixel order", {0 = "rgb", 1 = "bgr", 2 = "none"}, len(Subpixel_Order), 0},
-	.Pointer_Theme    = {"pointer_theme", "pointer theme", {0 = "owner", 1 = "system"}, len(Pointer_Theme), 0},
-	.Grid_Fit         = {"grid_fit", "grid fit", {0 = "on", 1 = "off"}, len(Grid_Fit), 0},
-	.Keyboard_Layout  = {"keyboard_layout", "keyboard layout", {"us", "french", "us_intl", "uk", "belgian", "bepo", "ca_french", "german", "ch_french", "ch_german", "spanish", "italian", "portuguese", "swedish", "colemak", "dvorak"}, len(Keyboard_Layout), 0},
-	.Appearance       = {"appearance", "appearance", {0 = "auto", 1 = "dark", 2 = "light"}, len(Appearance), 0},
-	.Scale            = {"scale", "scale", {0 = "1", 1 = "1.125", 2 = "1.25", 3 = "1.375", 4 = "1.5", 5 = "1.625", 6 = "1.75", 7 = "1.875", 8 = "2"}, len(scale_factor.Scale), u32(min(scale_factor.Scale))},
-	.Tiling_Modifier  = {"tiling_modifier", "tiling modifier", {0 = "auto", 1 = "super", 2 = "alt"}, len(Tiling_Modifier), 0},
-	.Contrast_Mode    = {"contrast_mode", "contrast mode", {0 = "standard", 1 = "high"}, len(Contrast_Mode), 0},
-	.Motion_Mode      = {"motion_mode", "motion mode", {0 = "standard", 1 = "reduced"}, len(Motion_Mode), 0},
-	.Pointer_Size     = {"pointer_size", "pointer size", {0 = "standard", 1 = "large", 2 = "extra_large"}, len(Pointer_Size), 0},
+	.Font = {"font", "font", {0 = "vector", 1 = "spleen", 2 = "paper_mono"}, len(Font), 0},
+	.Subpixel_Order = {"subpixel_order", "subpixel order", {0 = "rgb", 1 = "bgr", 2 = "none"}, len(Subpixel_Order), 0},
+	.Pointer_Theme = {"pointer_theme", "pointer theme", {0 = "owner", 1 = "system"}, len(Pointer_Theme), 0},
+	.Grid_Fit = {"grid_fit", "grid fit", {0 = "on", 1 = "off"}, len(Grid_Fit), 0},
+	.Keyboard_Layout = {"keyboard_layout", "keyboard layout", {"us", "french", "us_intl", "uk", "belgian", "bepo", "ca_french", "german", "ch_french", "ch_german", "spanish", "italian", "portuguese", "swedish", "colemak", "dvorak"}, len(Keyboard_Layout), 0},
+	.Appearance = {"appearance", "appearance", {0 = "auto", 1 = "dark", 2 = "light"}, len(Appearance), 0},
+	.Scale = {"scale", "scale", {0 = "1", 1 = "1.125", 2 = "1.25", 3 = "1.375", 4 = "1.5", 5 = "1.625", 6 = "1.75", 7 = "1.875", 8 = "2"}, len(scale_factor.Scale), u32(min(scale_factor.Scale))},
+	.Tiling_Modifier = {"tiling_modifier", "tiling modifier", {0 = "auto", 1 = "super", 2 = "alt"}, len(Tiling_Modifier), 0},
+	.Contrast_Mode = {"contrast_mode", "contrast mode", {0 = "standard", 1 = "high"}, len(Contrast_Mode), 0},
+	.Motion_Mode = {"motion_mode", "motion mode", {0 = "standard", 1 = "reduced"}, len(Motion_Mode), 0},
+	.Pointer_Size = {"pointer_size", "pointer size", {0 = "standard", 1 = "large", 2 = "extra_large"}, len(Pointer_Size), 0},
 	.Scroll_Direction = {"scroll_direction", "scroll direction", {0 = "classic", 1 = "natural"}, len(Scroll_Direction), 0},
-	.Primary_Button   = {"primary_button", "primary button", {0 = "left", 1 = "right"}, len(Primary_Button), 0},
-	.Focus_Policy     = {"focus_policy", "focus policy", {0 = "click", 1 = "follow_pointer"}, len(Focus_Policy), 0},
-	.Window_Gap       = {WINDOW_GAP_NAME, WINDOW_GAP_TITLE, {0 = "0", 1 = "4", 2 = "8", 3 = "12"}, 4, 0},
-	.Pointer_Speed    = {"pointer_speed", "pointer speed", {0 = "slow", 1 = "medium_slow", 2 = "standard", 3 = "fast", 4 = "very_fast"}, len(Pointer_Speed), 0},
-	.Sticky_Keys      = {"sticky_keys", "sticky keys", {0 = "off", 1 = "on"}, len(Sticky_Keys), 0},
-	.Slow_Keys_Ms     = {"slow_keys_ms", "slow keys", {0 = "off", 1 = "short", 2 = "medium", 3 = "long"}, len(Slow_Keys_Ms), 0},
-	.Audio_Muted      = {"audio_muted", "audio muted", {0 = "off", 1 = "on"}, len(Audio_Muted), 0},
-	.Repeat_Delay     = {"repeat_delay_ms", "repeat delay", {}, 0, REPEAT_DELAY_MIN_MS},
-	.Repeat_Rate      = {"repeats_per_second", "repeat rate", {}, 0, 0},
+	.Primary_Button = {"primary_button", "primary button", {0 = "left", 1 = "right"}, len(Primary_Button), 0},
+	.Focus_Policy = {"focus_policy", "focus policy", {0 = "click", 1 = "follow_pointer"}, len(Focus_Policy), 0},
+	.Window_Gap = {WINDOW_GAP_NAME, WINDOW_GAP_TITLE, {0 = "0", 1 = "4", 2 = "8", 3 = "12"}, 4, 0},
+	.Pointer_Speed = {"pointer_speed", "pointer speed", {0 = "slow", 1 = "medium_slow", 2 = "standard", 3 = "fast", 4 = "very_fast"}, len(Pointer_Speed), 0},
+	.Sticky_Keys = {"sticky_keys", "sticky keys", {0 = "off", 1 = "on"}, len(Sticky_Keys), 0},
+	.Slow_Keys_Ms = {"slow_keys_ms", "slow keys", {0 = "off", 1 = "short", 2 = "medium", 3 = "long"}, len(Slow_Keys_Ms), 0},
+	.Audio_Muted = {"audio_muted", "audio muted", {0 = "off", 1 = "on"}, len(Audio_Muted), 0},
+	.Repeat_Delay = {"repeat_delay_ms", "repeat delay", {}, 0, REPEAT_DELAY_MIN_MS},
+	.Repeat_Rate = {"repeats_per_second", "repeat rate", {}, 0, 0},
 }
 #assert(len(scale_factor.Scale) <= VALUE_NAME_CAPACITY)
 #assert(len(Keyboard_Layout) <= VALUE_NAME_CAPACITY)
@@ -532,8 +533,8 @@ value_name_of :: proc "contextless" (setting: Setting, word: u32) -> string {
 first_word_of :: proc "contextless" (setting: Setting) -> u32 {
 	switch setting {
 	case .Font, .Subpixel_Order, .Pointer_Theme, .Grid_Fit, .Keyboard_Layout, .Appearance, .Tiling_Modifier,
-	     .Contrast_Mode, .Motion_Mode, .Pointer_Size, .Scroll_Direction, .Primary_Button, .Focus_Policy,
-	     .Window_Gap, .Pointer_Speed, .Sticky_Keys, .Slow_Keys_Ms, .Audio_Muted, .Repeat_Rate:
+		.Contrast_Mode, .Motion_Mode, .Pointer_Size, .Scroll_Direction, .Primary_Button, .Focus_Policy,
+		.Window_Gap, .Pointer_Speed, .Sticky_Keys, .Slow_Keys_Ms, .Audio_Muted, .Repeat_Rate:
 		return 0
 	case .Repeat_Delay:
 		return REPEAT_DELAY_MIN_MS
@@ -618,28 +619,28 @@ zone_text :: proc "contextless" (buffer: []u8, minutes: i32) -> string {
 	if len(buffer) < ZONE_TEXT_SIZE {
 		return ""
 	}
-	value := zone_offset_minutes_valid(minutes)
-	buffer[0] = value < 0 ? '-' : '+'
-	size := value < 0 ? -value : value
+	value       := zone_offset_minutes_valid(minutes)
+	buffer[0]    = value < 0 ?'-': '+'
+	size        := value < 0 ? - value: value
 	hours, rest := size / 60, size % 60
-	buffer[1] = u8('0' + hours / 10)
-	buffer[2] = u8('0' + hours % 10)
-	buffer[3] = ':'
-	buffer[4] = u8('0' + rest / 10)
-	buffer[5] = u8('0' + rest % 10)
+	buffer[1]    = u8('0' + hours / 10)
+	buffer[2]    = u8('0' + hours % 10)
+	buffer[3]    = ':'
+	buffer[4]    = u8('0' + rest / 10)
+	buffer[5]    = u8('0' + rest % 10)
 	return string(buffer[:ZONE_TEXT_SIZE])
 }
 
 // Why zone_parse_checked refused a text.
 Zone_Problem :: enum u8 {
-	None,         // The text is a zone.
-	Empty,        // No bytes.
-	Too_Short,    // Fewer than ZONE_TEXT_SIZE bytes.
-	Too_Long,     // More than ZONE_TEXT_SIZE bytes.
-	Bad_Byte,     // Byte at detail_value is not '+', '-', ':', or a digit; detail_found is the byte.
+	None, // The text is a zone.
+	Empty, // No bytes.
+	Too_Short, // Fewer than ZONE_TEXT_SIZE bytes.
+	Too_Long, // More than ZONE_TEXT_SIZE bytes.
+	Bad_Byte, // Byte at detail_value is not '+', '-', ':', or a digit; detail_found is the byte.
 	Minutes_Over, // The minutes part (detail_value) is 60 or more; detail_found is 2.
 	Out_Of_Range, // The offset in minutes (detail_value) is outside [-720, +840].
-	Not_Quarter,  // The offset in minutes (detail_value) is not a multiple of 15; detail_found is the remainder.
+	Not_Quarter, // The offset in minutes (detail_value) is not a multiple of 15; detail_found is the remainder.
 }
 
 // zone_parse_checked reads the text of a zone and reports the exact cause
@@ -660,14 +661,16 @@ zone_parse_checked :: proc "contextless" (text: string) -> (minutes: i32, proble
 	if text[3] != ':' {
 		return 0, .Bad_Byte, 3, i64(text[3])
 	}
-	digit_places := [4]int{1, 2, 4, 5}
+	digit_places := [4]int {1, 2, 4, 5}
+
 	for place in digit_places {
 		if text[place] < '0' || text[place] > '9' {
 			return 0, .Bad_Byte, i64(place), i64(text[place])
 		}
 	}
+
 	hours := i32(text[1] - '0') * 10 + i32(text[2] - '0')
-	rest := i32(text[4] - '0') * 10 + i32(text[5] - '0')
+	rest  := i32(text[4] - '0') * 10 + i32(text[5] - '0')
 	if rest >= 60 {
 		return 0, .Minutes_Over, i64(rest), 2
 	}
@@ -695,7 +698,7 @@ zone_parse :: proc "contextless" (text: string) -> (minutes: i32, ok: bool) {
 
 // The names of the appearance in force, by its number, for the log.
 appearance_in_force_names := [Appearance_In_Force]string {
-	.Dark  = "dark",
+	.Dark = "dark",
 	.Light = "light",
 }
 
@@ -710,11 +713,11 @@ Language_List :: struct {
 
 // Why a language list is refused.
 Language_List_Problem :: enum u8 {
-	None              = 0, // The list holds count distinct languages.
-	Too_Many          = 1, // More than LANGUAGE_LIST_CAPACITY languages.
-	Bad_Locale        = 2, // A record that language_tag.locale_valid refuses: the locale problem says why.
-	No_Language       = 3, // A record of the root locale, `und`: it names no language to read.
-	Duplicate         = 4, // A language that the list holds before.
+	None        = 0, // The list holds count distinct languages.
+	Too_Many    = 1, // More than LANGUAGE_LIST_CAPACITY languages.
+	Bad_Locale  = 2, // A record that language_tag.locale_valid refuses: the locale problem says why.
+	No_Language = 3, // A record of the root locale, `und`: it names no language to read.
+	Duplicate   = 4, // A language that the list holds before.
 	Record_Past_Count = 5, // A record past the count that is not zero.
 }
 
@@ -725,7 +728,8 @@ language_list_valid :: proc "contextless" (list: Language_List) -> (problem: Lan
 	if list.count > LANGUAGE_LIST_CAPACITY {
 		return .Too_Many, LANGUAGE_LIST_CAPACITY, .None
 	}
-	for index in 0 ..< int(list.count) {
+
+	for index in 0..<int(list.count) {
 		locale := list.locales[index]
 		language_tag.locale_valid(locale) or found {
 			return .Bad_Locale, index, found
@@ -733,17 +737,20 @@ language_list_valid :: proc "contextless" (list: Language_List) -> (problem: Lan
 		if locale.language == {} {
 			return .No_Language, index, .None
 		}
-		for earlier in 0 ..< index {
+
+		for earlier in 0..<index {
 			if list.locales[earlier] == locale {
 				return .Duplicate, index, .None
 			}
 		}
 	}
-	for index in int(list.count) ..< LANGUAGE_LIST_CAPACITY {
+
+	for index in int(list.count)..<LANGUAGE_LIST_CAPACITY {
 		if list.locales[index] != {} {
 			return .Record_Past_Count, index, .None
 		}
 	}
+
 	return .None, 0, .None
 }
 
@@ -754,9 +761,11 @@ language_list_of_locales :: proc "contextless" (locales: []language_tag.Locale) 
 	if len(locales) > LANGUAGE_LIST_CAPACITY {
 		return {}, .Too_Many, LANGUAGE_LIST_CAPACITY, .None
 	}
+
 	for locale, index in locales {
 		list.locales[index] = locale
 	}
+
 	list.count = u32(len(locales))
 	problem, place, locale_problem = language_list_valid(list)
 	if problem != .None {
@@ -800,9 +809,11 @@ language_list_remove :: proc "contextless" (list: Language_List, place: int) -> 
 		return list
 	}
 	changed := list
-	for index in place ..< count - 1 {
+
+	for index in place..<count - 1 {
 		changed.locales[index] = list.locales[index + 1]
 	}
+
 	changed.locales[count - 1] = {}
 	changed.count = u32(count - 1)
 	return changed
@@ -814,14 +825,14 @@ language_list_remove :: proc "contextless" (list: Language_List, place: int) -> 
 Page :: struct {
 	change_count:        u32, // Even when the page is stable. Each change adds 2.
 	appearance_in_force: u32, // The word of an Appearance_In_Force. Written only by `settings`.
-	values:              [SETTING_CAPACITY]u32, // By Setting. A reader takes them through choice_of_values, which refuses a word that names no value.
+	values: [SETTING_CAPACITY]u32, // By Setting. A reader takes them through choice_of_values, which refuses a word that names no value.
 	zone_offset_minutes: i32, // The time zone. A reader keeps it through zone_offset_minutes_valid.
 	master_volume:       u32, // Master audio output volume (0..100).
 	requested_category:  u32, // Optional Open_Category deep-link request (0 = Default).
 	requested_layout:    u32, // Zero means no request. The US layout itself has value zero.
 	seat_generation:     u32, // Root changes this when a different principal takes the seat.
 	language_count:      u32, // The languages of the list. A reader takes the list through language_list_valid.
-	languages:           [LANGUAGE_LIST_CAPACITY]language_tag.Locale, // The language list, then zeros.
+	languages: [LANGUAGE_LIST_CAPACITY]language_tag.Locale, // The language list, then zeros.
 }
 #assert(size_of(Page) <= 4096)
 
@@ -829,32 +840,32 @@ Page :: struct {
 // its setting: the border of the page (choice_of_values) refused each word
 // that names no value, so no reader casts a word.
 Choice :: struct {
-	font:                Font,
-	subpixel_order:      Subpixel_Order,
-	pointer_theme:       Pointer_Theme,
-	grid_fit:            Grid_Fit,
-	keyboard_layout:     Keyboard_Layout,
-	appearance:          Appearance, // The setting of the appearance: Auto, Dark or Light.
-	scale:               scale_factor.Scale, // The scale factor of the desktop, from 1 to 2.
-	tiling_modifier:     Tiling_Modifier, // The modifier key for tiling shortcuts: Auto, Super, or Alt.
-	contrast_mode:       Contrast_Mode,
-	motion_mode:         Motion_Mode,
-	pointer_size:        Pointer_Size,
-	scroll_direction:    Scroll_Direction,
-	primary_button:      Primary_Button,
-	focus_policy:        Focus_Policy,
-	window_gap:          Window_Gap,
-	pointer_speed:       Pointer_Speed,
-	sticky_keys:         Sticky_Keys,
-	slow_keys_ms:        Slow_Keys_Ms,
-	audio_muted:         Audio_Muted,
-	repeat_delay:        u32, // Milliseconds.
-	repeat_rate:         u32, // Repeats per second, or zero to disable.
-	master_volume:       Master_Volume,
+	font: Font,
+	subpixel_order:  Subpixel_Order,
+	pointer_theme:   Pointer_Theme,
+	grid_fit:        Grid_Fit,
+	keyboard_layout: Keyboard_Layout,
+	appearance:      Appearance, // The setting of the appearance: Auto, Dark or Light.
+	scale: scale_factor.Scale, // The scale factor of the desktop, from 1 to 2.
+	tiling_modifier:  Tiling_Modifier, // The modifier key for tiling shortcuts: Auto, Super, or Alt.
+	contrast_mode:    Contrast_Mode,
+	motion_mode:      Motion_Mode,
+	pointer_size:     Pointer_Size,
+	scroll_direction: Scroll_Direction,
+	primary_button:   Primary_Button,
+	focus_policy:     Focus_Policy,
+	window_gap:       Window_Gap,
+	pointer_speed:    Pointer_Speed,
+	sticky_keys:      Sticky_Keys,
+	slow_keys_ms:     Slow_Keys_Ms,
+	audio_muted:      Audio_Muted,
+	repeat_delay:     u32, // Milliseconds.
+	repeat_rate:      u32, // Repeats per second, or zero to disable.
+	master_volume:    Master_Volume,
 	appearance_in_force: Appearance_In_Force, // The appearance that each process draws now.
 	zone_offset_minutes: i32, // The time zone that the principal chose, kept valid.
 	change_count:        u32, // The change count of the page at the copy.
-	languages:           Language_List, // The languages that the principal reads, which language_list_valid took.
+	languages: Language_List, // The languages that the principal reads, which language_list_valid took.
 }
 
 // choice_default gives the choice of a principal who set nothing: the dark
@@ -961,7 +972,7 @@ choice_of_values :: proc "contextless" (values: [Setting]u32) -> (choice: Choice
 	member_ok: [Setting]bool
 	choice.font, member_ok[.Font] = enum_word.member_of_word(Font, u64(values[.Font]))
 	choice.subpixel_order, member_ok[.Subpixel_Order] = enum_word.member_of_word(Subpixel_Order, u64(values[.Subpixel_Order]))
-	choice.pointer_theme, member_ok[.Pointer_Theme] = enum_word.member_of_word(Pointer_Theme, u64(values[.Pointer_Theme]))
+	choice.pointer_theme, member_ok[.Pointer_Theme]   = enum_word.member_of_word(Pointer_Theme, u64(values[.Pointer_Theme]))
 	choice.grid_fit, member_ok[.Grid_Fit] = enum_word.member_of_word(Grid_Fit, u64(values[.Grid_Fit]))
 	choice.keyboard_layout, member_ok[.Keyboard_Layout] = enum_word.member_of_word(Keyboard_Layout, u64(values[.Keyboard_Layout]))
 	choice.appearance, member_ok[.Appearance] = enum_word.member_of_word(Appearance, u64(values[.Appearance]))
@@ -969,28 +980,30 @@ choice_of_values :: proc "contextless" (values: [Setting]u32) -> (choice: Choice
 	choice.scale, scale_problem = scale_factor.scale_of_word(u64(values[.Scale]))
 	member_ok[.Scale] = scale_problem == .None
 	choice.tiling_modifier, member_ok[.Tiling_Modifier] = enum_word.member_of_word(Tiling_Modifier, u64(values[.Tiling_Modifier]))
-	choice.contrast_mode, member_ok[.Contrast_Mode] = enum_word.member_of_word(Contrast_Mode, u64(values[.Contrast_Mode]))
-	choice.motion_mode, member_ok[.Motion_Mode] = enum_word.member_of_word(Motion_Mode, u64(values[.Motion_Mode]))
-	choice.pointer_size, member_ok[.Pointer_Size] = enum_word.member_of_word(Pointer_Size, u64(values[.Pointer_Size]))
+	choice.contrast_mode, member_ok[.Contrast_Mode]     = enum_word.member_of_word(Contrast_Mode, u64(values[.Contrast_Mode]))
+	choice.motion_mode, member_ok[.Motion_Mode]         = enum_word.member_of_word(Motion_Mode, u64(values[.Motion_Mode]))
+	choice.pointer_size, member_ok[.Pointer_Size]       = enum_word.member_of_word(Pointer_Size, u64(values[.Pointer_Size]))
 	choice.scroll_direction, member_ok[.Scroll_Direction] = enum_word.member_of_word(Scroll_Direction, u64(values[.Scroll_Direction]))
-	choice.primary_button, member_ok[.Primary_Button] = enum_word.member_of_word(Primary_Button, u64(values[.Primary_Button]))
-	choice.focus_policy, member_ok[.Focus_Policy] = enum_word.member_of_word(Focus_Policy, u64(values[.Focus_Policy]))
-	choice.window_gap = Window_Gap(values[.Window_Gap])
+	choice.primary_button, member_ok[.Primary_Button]     = enum_word.member_of_word(Primary_Button, u64(values[.Primary_Button]))
+	choice.focus_policy, member_ok[.Focus_Policy]         = enum_word.member_of_word(Focus_Policy, u64(values[.Focus_Policy]))
+	choice.window_gap      = Window_Gap(values[.Window_Gap])
 	member_ok[.Window_Gap] = window_gap_allowed(u64(values[.Window_Gap]))
 	choice.pointer_speed, member_ok[.Pointer_Speed] = enum_word.member_of_word(Pointer_Speed, u64(values[.Pointer_Speed]))
-	choice.sticky_keys, member_ok[.Sticky_Keys] = enum_word.member_of_word(Sticky_Keys, u64(values[.Sticky_Keys]))
-	choice.slow_keys_ms, member_ok[.Slow_Keys_Ms] = enum_word.member_of_word(Slow_Keys_Ms, u64(values[.Slow_Keys_Ms]))
-	choice.audio_muted, member_ok[.Audio_Muted] = enum_word.member_of_word(Audio_Muted, u64(values[.Audio_Muted]))
-	choice.repeat_delay = values[.Repeat_Delay]
+	choice.sticky_keys, member_ok[.Sticky_Keys]     = enum_word.member_of_word(Sticky_Keys, u64(values[.Sticky_Keys]))
+	choice.slow_keys_ms, member_ok[.Slow_Keys_Ms]   = enum_word.member_of_word(Slow_Keys_Ms, u64(values[.Slow_Keys_Ms]))
+	choice.audio_muted, member_ok[.Audio_Muted]     = enum_word.member_of_word(Audio_Muted, u64(values[.Audio_Muted]))
+	choice.repeat_delay      = values[.Repeat_Delay]
 	member_ok[.Repeat_Delay] = value_valid(.Repeat_Delay, choice.repeat_delay)
-	choice.repeat_rate = values[.Repeat_Rate]
-	member_ok[.Repeat_Rate] = value_valid(.Repeat_Rate, choice.repeat_rate)
-	choice.master_volume = MASTER_VOLUME_DEFAULT
+	choice.repeat_rate       = values[.Repeat_Rate]
+	member_ok[.Repeat_Rate]  = value_valid(.Repeat_Rate, choice.repeat_rate)
+	choice.master_volume     = MASTER_VOLUME_DEFAULT
+
 	for setting in Setting {
 		if !member_ok[setting] {
 			return choice_default(), setting, false
 		}
 	}
+
 	return choice, {}, true
 }
 
@@ -1000,27 +1013,27 @@ choice_of_values :: proc "contextless" (values: [Setting]u32) -> (choice: Choice
 // "The description of a parameter"). A caller that passes zeros passes
 // absence.
 Set_Arguments :: struct {
-	font_presence:            module.Presence,
-	font:                     Font,
-	subpixel_order_presence:  module.Presence,
-	subpixel_order:           Subpixel_Order,
-	pointer_theme_presence:   module.Presence,
-	pointer_theme:            Pointer_Theme,
-	grid_fit_presence:        module.Presence,
-	grid_fit:                 Grid_Fit,
+	font_presence: module.Presence,
+	font: Font,
+	subpixel_order_presence: module.Presence,
+	subpixel_order:         Subpixel_Order,
+	pointer_theme_presence: module.Presence,
+	pointer_theme:     Pointer_Theme,
+	grid_fit_presence: module.Presence,
+	grid_fit: Grid_Fit,
 	keyboard_layout_presence: module.Presence,
-	keyboard_layout:          Keyboard_Layout,
-	appearance_presence:      module.Presence,
-	appearance:               Appearance,
-	scale_presence:           module.Presence,
-	scale:                    scale_factor.Scale,
+	keyboard_layout:     Keyboard_Layout,
+	appearance_presence: module.Presence,
+	appearance:     Appearance,
+	scale_presence: module.Presence,
+	scale: scale_factor.Scale,
 }
 
 // Why choice_of_arguments refuses the arguments of a call.
 Set_Problem :: enum u8 {
-	None              = 0, // The choice holds each given value.
-	Nothing_Given     = 1, // The call gives no setting.
-	Bad_Value         = 2, // A value that names no member of its enum: `refused` says which setting.
+	None = 0, // The choice holds each given value.
+	Nothing_Given = 1, // The call gives no setting.
+	Bad_Value     = 2, // A value that names no member of its enum: `refused` says which setting.
 }
 
 // choice_of_arguments is the border of the export `set`: the choice of now
@@ -1030,7 +1043,7 @@ Set_Problem :: enum u8 {
 // each word that crosses a border. A setting left out keeps its value. The appearance in force, the
 // time zone and the count are those of current.
 choice_of_arguments :: proc "contextless" (current: Choice, arguments: Set_Arguments) -> (changed: Choice, refused: Setting, problem: Set_Problem) {
-	changed = current
+	changed      = current
 	given_count := 0
 	given_ok: bool
 	take :: proc "contextless" (presence: module.Presence, argument: $Enum, member: ^Enum, given_count: ^int) -> (ok: bool) {
@@ -1039,7 +1052,7 @@ choice_of_arguments :: proc "contextless" (current: Choice, arguments: Set_Argum
 			return false
 		}
 		if given {
-			member^ = value
+			member^       = value
 			given_count^ += 1
 		}
 		return true
@@ -1076,26 +1089,26 @@ choice_of_arguments :: proc "contextless" (current: Choice, arguments: Set_Argum
 // setting as a row of buttons.
 values_of :: proc "contextless" (choice: Choice) -> (values: [Setting]u32) {
 	values[.Font] = u32(choice.font)
-	values[.Subpixel_Order] = u32(choice.subpixel_order)
-	values[.Pointer_Theme] = u32(choice.pointer_theme)
-	values[.Grid_Fit] = u32(choice.grid_fit)
+	values[.Subpixel_Order]  = u32(choice.subpixel_order)
+	values[.Pointer_Theme]   = u32(choice.pointer_theme)
+	values[.Grid_Fit]        = u32(choice.grid_fit)
 	values[.Keyboard_Layout] = u32(choice.keyboard_layout)
-	values[.Appearance] = u32(choice.appearance)
+	values[.Appearance]      = u32(choice.appearance)
 	values[.Scale] = u32(choice.scale)
-	values[.Tiling_Modifier] = u32(choice.tiling_modifier)
-	values[.Contrast_Mode] = u32(choice.contrast_mode)
-	values[.Motion_Mode] = u32(choice.motion_mode)
-	values[.Pointer_Size] = u32(choice.pointer_size)
+	values[.Tiling_Modifier]  = u32(choice.tiling_modifier)
+	values[.Contrast_Mode]    = u32(choice.contrast_mode)
+	values[.Motion_Mode]      = u32(choice.motion_mode)
+	values[.Pointer_Size]     = u32(choice.pointer_size)
 	values[.Scroll_Direction] = u32(choice.scroll_direction)
-	values[.Primary_Button] = u32(choice.primary_button)
-	values[.Focus_Policy] = u32(choice.focus_policy)
-	values[.Window_Gap] = u32(choice.window_gap)
-	values[.Pointer_Speed] = u32(choice.pointer_speed)
-	values[.Sticky_Keys] = u32(choice.sticky_keys)
-	values[.Slow_Keys_Ms] = u32(choice.slow_keys_ms)
-	values[.Audio_Muted] = u32(choice.audio_muted)
-	values[.Repeat_Delay] = choice.repeat_delay
-	values[.Repeat_Rate] = choice.repeat_rate
+	values[.Primary_Button]   = u32(choice.primary_button)
+	values[.Focus_Policy]     = u32(choice.focus_policy)
+	values[.Window_Gap]       = u32(choice.window_gap)
+	values[.Pointer_Speed]    = u32(choice.pointer_speed)
+	values[.Sticky_Keys]      = u32(choice.sticky_keys)
+	values[.Slow_Keys_Ms]     = u32(choice.slow_keys_ms)
+	values[.Audio_Muted]      = u32(choice.audio_muted)
+	values[.Repeat_Delay]     = choice.repeat_delay
+	values[.Repeat_Rate]      = choice.repeat_rate
 	return values
 }
 
@@ -1124,16 +1137,19 @@ READ_TRIES :: 64
 // root service, the process `date`) acts on nothing.
 read :: proc "contextless" (page: ^Page) -> (choice: Choice, ok: bool) {
 	before: u32
-	for _ in 0 ..< READ_TRIES {
+
+	for _ in 0..<READ_TRIES {
 		before = intrinsics.atomic_load_explicit(&page.change_count, .Acquire)
 		if before & 1 != 0 {
 			continue
 		}
 		values: [Setting]u32
+
 		for setting in Setting {
 			values[setting] = intrinsics.atomic_load_explicit(&page.values[setting], .Relaxed)
 		}
-		zone_word := intrinsics.atomic_load_explicit(&page.zone_offset_minutes, .Relaxed)
+
+		zone_word   := intrinsics.atomic_load_explicit(&page.zone_offset_minutes, .Relaxed)
 		volume_word := intrinsics.atomic_load_explicit(&page.master_volume, .Relaxed)
 		// One word, which the root service also stores alone: the copy is
 		// the old or the new appearance, never a mix.
@@ -1155,11 +1171,12 @@ read :: proc "contextless" (page: ^Page) -> (choice: Choice, ok: bool) {
 			return refused_read(before), false
 		}
 		choice.zone_offset_minutes = zone_offset_minutes_valid(zone_word)
-		choice.master_volume = Master_Volume(volume_word)
-		choice.change_count = before
+		choice.master_volume       = Master_Volume(volume_word)
+		choice.change_count        = before
 		choice.languages = languages
 		return choice, true
 	}
+
 	return refused_read(before), false
 }
 
@@ -1188,9 +1205,11 @@ write :: proc "contextless" (page: ^Page, choice: Choice, zone_offset_minutes: i
 	}
 	intrinsics.atomic_store_explicit(&page.change_count, page.change_count + 1, .Release)
 	intrinsics.atomic_thread_fence(.Release)
+
 	for setting in Setting {
 		intrinsics.atomic_store_explicit(&page.values[setting], values[setting], .Relaxed)
 	}
+
 	intrinsics.atomic_store_explicit(&page.zone_offset_minutes, zone_offset_minutes_valid(zone_offset_minutes), .Relaxed)
 	intrinsics.atomic_store_explicit(&page.master_volume, u32(master_volume_valid(choice.master_volume)), .Relaxed)
 	intrinsics.atomic_store_explicit(&page.appearance_in_force, u32(appearance_in_force), .Relaxed)
@@ -1271,7 +1290,7 @@ Kept_Layers :: struct {
 // zone_offset_minutes_allowed says if a word is a zone of the contract: a
 // signed count of minutes from -12:00 to +14:00, by quarters of an hour.
 zone_offset_minutes_allowed :: proc "contextless" (word: u64) -> bool {
-	minutes := cast(i64)word
+	minutes := cast(i64) word
 	return minutes >= i64(ZONE_OFFSET_MINUTES_LEAST) && minutes <= i64(ZONE_OFFSET_MINUTES_MOST) && minutes % i64(ZONE_OFFSET_MINUTES_STEP) == 0
 }
 
@@ -1282,8 +1301,9 @@ zone_offset_minutes_allowed :: proc "contextless" (word: u64) -> bool {
 // it was: a later release may know it. The choice holds no appearance in
 // force and no count.
 choice_of_kept :: proc "contextless" (record: chosen_values.Record, languages_bytes: []u8, languages_found: bool, plan: plan_values.Owner_Values = {}) -> (choice: Choice, zone_offset_minutes: i32, layers: Kept_Layers) {
-	choice = choice_default()
+	choice  = choice_default()
 	values := values_of(choice)
+
 	for setting in Setting {
 		// The precedence: a lock of the plan, a choice of the principal, a
 		// default of the plan, the default of the contract.
@@ -1291,13 +1311,14 @@ choice_of_kept :: proc "contextless" (record: chosen_values.Record, languages_by
 		if !found {
 			continue
 		}
-		values[setting] = u32(word)
+		values[setting]        = u32(word)
 		layers.values[setting] = layer
 	}
+
 	choice, _, _ = choice_of_values(values)
 	if word, layer, found := plan_values.value_in_force(TIME_ZONE_NAME, record, plan, zone_offset_minutes_allowed); found {
-		zone_offset_minutes = i32(cast(i64)word)
-		layers.time_zone = layer
+		zone_offset_minutes = i32(cast(i64) word)
+		layers.time_zone    = layer
 	}
 	if word, layer, found := plan_values.value_in_force(MASTER_VOLUME_NAME, record, plan, master_volume_allowed); found {
 		choice.master_volume = Master_Volume(word)
@@ -1337,16 +1358,16 @@ PRESENTATION_WORDS :: 4
 // the layout of the keyboard and the rest of the language list stay with
 // the holders that use them.
 presentation_words_of :: proc "contextless" (choice: Choice) -> (words: [PRESENTATION_WORDS]u64) {
-	values := values_of(choice)
+	values  := values_of(choice)
 	words[0] = u64(values[.Font]) | u64(values[.Subpixel_Order]) << 8 | u64(values[.Grid_Fit]) << 16 | u64(choice.appearance_in_force) << 24
-	words[1] = cast(u64)i64(choice.zone_offset_minutes)
+	words[1] = cast(u64) i64(choice.zone_offset_minutes)
 	if choice.languages.count > 0 {
-		locale := choice.languages.locales[0]
-		words[2] = transmute(u64)locale.language
-		script_and_region := [8]u8{}
+		locale  := choice.languages.locales[0]
+		words[2] = transmute(u64) locale.language
+		script_and_region := [8]u8 {}
 		copy(script_and_region[:4], locale.script[:])
 		copy(script_and_region[4:], locale.region[:])
-		words[3] = transmute(u64)script_and_region
+		words[3] = transmute(u64) script_and_region
 	}
 	return words
 }
@@ -1362,18 +1383,18 @@ presentation_of_words :: proc "contextless" (words: [PRESENTATION_WORDS]u64, sca
 	if words[0] >> 32 != 0 {
 		return choice_default(), false
 	}
-	values := values_of(choice_default())
+	values       := values_of(choice_default())
 	values[.Font] = u32(words[0] & 0xFF)
 	values[.Subpixel_Order] = u32(words[0] >> 8 & 0xFF)
-	values[.Grid_Fit] = u32(words[0] >> 16 & 0xFF)
-	values[.Scale] = u32(scale)
+	values[.Grid_Fit]       = u32(words[0] >> 16 & 0xFF)
+	values[.Scale]         = u32(scale)
 	in_force, in_force_ok := enum_word.member_of_word(Appearance_In_Force, words[0] >> 24 & 0xFF)
 	choice, _, ok = choice_of_values(values)
 	if !ok || !in_force_ok || !zone_offset_minutes_allowed(words[1]) {
 		return choice_default(), false
 	}
 	choice.appearance_in_force = in_force
-	choice.zone_offset_minutes = i32(cast(i64)words[1])
+	choice.zone_offset_minutes = i32(cast(i64) words[1])
 	if words[2] == 0 {
 		if words[3] != 0 {
 			return choice_default(), false
@@ -1381,11 +1402,11 @@ presentation_of_words :: proc "contextless" (words: [PRESENTATION_WORDS]u64, sca
 		return choice, true
 	}
 	locale: language_tag.Locale
-	locale.language = transmute([8]u8)words[2]
-	script_and_region := transmute([8]u8)words[3]
+	locale.language    = transmute([8]u8) words[2]
+	script_and_region := transmute([8]u8) words[3]
 	copy(locale.script[:], script_and_region[:4])
 	copy(locale.region[:], script_and_region[4:])
-	list := Language_List{count = 1}
+	list := Language_List {count = 1}
 	list.locales[0] = locale
 	if problem, _, _ := language_list_valid(list); problem != .None {
 		return choice_default(), false
@@ -1398,27 +1419,27 @@ presentation_of_words :: proc "contextless" (words: [PRESENTATION_WORDS]u64, sca
 // names a value of its setting.
 @(rodata)
 setting_borders := [Setting]proc "contextless" (word: u64) -> bool {
-	.Font             = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Font, word)},
-	.Subpixel_Order   = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Subpixel_Order, word)},
-	.Pointer_Theme    = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Pointer_Theme, word)},
-	.Grid_Fit         = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Grid_Fit, word)},
-	.Keyboard_Layout  = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Keyboard_Layout, word)},
-	.Appearance       = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Appearance, word)},
-	.Scale            = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Scale, word)},
-	.Tiling_Modifier  = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Tiling_Modifier, word)},
-	.Contrast_Mode    = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Contrast_Mode, word)},
-	.Motion_Mode      = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Motion_Mode, word)},
-	.Pointer_Size     = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Pointer_Size, word)},
-	.Scroll_Direction = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Scroll_Direction, word)},
-	.Primary_Button   = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Primary_Button, word)},
-	.Focus_Policy     = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Focus_Policy, word)},
-	.Window_Gap       = window_gap_allowed,
-	.Pointer_Speed    = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Pointer_Speed, word)},
-	.Sticky_Keys      = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Sticky_Keys, word)},
-	.Slow_Keys_Ms     = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Slow_Keys_Ms, word)},
-	.Audio_Muted      = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Audio_Muted, word)},
-	.Repeat_Delay     = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Repeat_Delay, word)},
-	.Repeat_Rate      = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Repeat_Rate, word)},
+	.Font = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Font, word) },
+	.Subpixel_Order = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Subpixel_Order, word) },
+	.Pointer_Theme = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Pointer_Theme, word) },
+	.Grid_Fit = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Grid_Fit, word) },
+	.Keyboard_Layout = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Keyboard_Layout, word) },
+	.Appearance = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Appearance, word) },
+	.Scale = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Scale, word) },
+	.Tiling_Modifier = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Tiling_Modifier, word) },
+	.Contrast_Mode = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Contrast_Mode, word) },
+	.Motion_Mode = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Motion_Mode, word) },
+	.Pointer_Size = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Pointer_Size, word) },
+	.Scroll_Direction = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Scroll_Direction, word) },
+	.Primary_Button = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Primary_Button, word) },
+	.Focus_Policy = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Focus_Policy, word) },
+	.Window_Gap = window_gap_allowed,
+	.Pointer_Speed = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Pointer_Speed, word) },
+	.Sticky_Keys = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Sticky_Keys, word) },
+	.Slow_Keys_Ms = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Slow_Keys_Ms, word) },
+	.Audio_Muted = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Audio_Muted, word) },
+	.Repeat_Delay = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Repeat_Delay, word) },
+	.Repeat_Rate = proc "contextless" (word: u64) -> bool { return word_of_setting_valid(.Repeat_Rate, word) },
 }
 
 @(private = "file")
@@ -1456,11 +1477,13 @@ master_volume_locked :: proc "contextless" (plan: plan_values.Owner_Values) -> b
 // "The lock").
 change_locked :: proc "contextless" (plan: plan_values.Owner_Values, before: Choice, before_zone: i32, after: Choice, after_zone: i32, given: Given) -> (setting: Setting, zone: bool, locked: bool) {
 	before_values, after_values := values_of(before), values_of(after)
+
 	for member in Setting {
 		if (before_values[member] != after_values[member] || given.values[member]) && setting_locked(plan, member) {
 			return member, false, true
 		}
 	}
+
 	if (before_zone != after_zone || given.time_zone) && time_zone_locked(plan) {
 		return {}, true, true
 	}
@@ -1480,6 +1503,7 @@ first_locked :: proc "contextless" (plan: plan_values.Owner_Values, presences: [
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -1487,8 +1511,8 @@ first_locked :: proc "contextless" (plan: plan_values.Owner_Values, presences: [
 // settings makes: a word for each setting whose value changed, the zone, and
 // the master volume when they changed.
 Kept_Changes :: struct {
-	changes:           [len(Setting) + 2]chosen_values.Change,
-	count:             int,
+	changes: [len(Setting) + 2]chosen_values.Change,
+	count:   int,
 	languages_changed: bool,
 }
 
@@ -1510,6 +1534,7 @@ given_not_chosen :: proc "contextless" (given: Given, layers: Kept_Layers) -> bo
 			return true
 		}
 	}
+
 	return (given.time_zone && layers.time_zone != .Chosen) || (given.master_volume && layers.master_volume != .Chosen)
 }
 
@@ -1521,14 +1546,16 @@ given_not_chosen :: proc "contextless" (given: Given, layers: Kept_Layers) -> bo
 // stays a default.
 kept_changes_of :: proc "contextless" (before: Choice, before_zone: i32, after: Choice, after_zone: i32, given: Given = {}) -> (kept: Kept_Changes) {
 	before_values, after_values := values_of(before), values_of(after)
+
 	for setting in Setting {
 		if before_values[setting] != after_values[setting] || given.values[setting] {
 			kept.changes[kept.count] = {name = descriptions[setting].name, kind = .Choose, value = u64(after_values[setting])}
 			kept.count += 1
 		}
 	}
+
 	if before_zone != after_zone || given.time_zone {
-		kept.changes[kept.count] = {name = TIME_ZONE_NAME, kind = .Choose, value = cast(u64)i64(after_zone)}
+		kept.changes[kept.count] = {name = TIME_ZONE_NAME, kind = .Choose, value = cast(u64) i64(after_zone)}
 		kept.count += 1
 	}
 	if before.master_volume != after.master_volume || given.master_volume {

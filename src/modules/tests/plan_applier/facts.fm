@@ -25,24 +25,24 @@ Wrong_Call :: struct {
 	error_argument: i64,
 	error_value:    i64,
 	error_found:    i64,
-	what:           value_kinds.Text_View,
+	what: value_kinds.Text_View,
 }
 
 // A refusal came with another result or error record than the case waits
 // for.
 @(log_fact = "plan_applier: WRONG: {what}: the result {result}, the call outcome {outcome}, the kind {error_kind}, the unit {error_unit}, the argument {error_argument}, the found {error_found}; wanted the kind {wanted_kind}, the unit {wanted_unit}, the argument {wanted_argument}, the found {wanted_found}")
 Wrong_Refusal :: struct {
-	result:          i64,
-	outcome:         call_outcome.Call_Outcome_Word,
-	error_kind:      i64,
-	error_unit:      i64,
-	error_argument:  i64,
-	error_found:     i64,
-	wanted_kind:     i64,
-	wanted_unit:     i64,
+	result:         i64,
+	outcome:        call_outcome.Call_Outcome_Word,
+	error_kind:     i64,
+	error_unit:     i64,
+	error_argument: i64,
+	error_found:    i64,
+	wanted_kind:    i64,
+	wanted_unit:    i64,
 	wanted_argument: i64,
 	wanted_found:    i64,
-	what:            value_kinds.Text_View,
+	what: value_kinds.Text_View,
 }
 
 // After a refusal, a generation is current, or current_generation failed.

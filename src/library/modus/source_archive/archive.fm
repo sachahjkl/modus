@@ -8,30 +8,31 @@
 #import "std:sort"
 #import "std:strings"
 
-Problem :: enum {None, Bytes, Gzip, Tar, Kind, Path, Duplicate, Parent_File, Space, Tree, Write}
+Problem :: enum { None, Bytes, Gzip, Tar, Kind, Path, Duplicate, Parent_File, Space, Tree, Write }
 
 Member :: struct {
-	path: string,
-	directory: bool,
-	data: []u8,
+	path:         string,
+	directory:    bool,
+	data:         []u8,
 	object_index: int,
 }
 
 Archive :: struct {
 	bytes, tree: blake3.Hash,
-	members: []Member,
+	members:     []Member,
 }
 
 @(private)
 member_before :: proc(left, right: Member) -> bool {
 	// Compare each component before its children, including a prefix
 	// next to punctuation that sorts before a slash.
-	for index in 0 ..< min(len(left.path), len(right.path)) {
+	for index in 0..<min(len(left.path), len(right.path)) {
 		a, b := left.path[index], right.path[index]
 		if a == b do continue
 		if a == '/' || b == '/' do return a == '/'
 		return a < b
 	}
+
 	return len(left.path) < len(right.path)
 }
 
@@ -42,12 +43,15 @@ member_of :: proc "contextless" (entry: tar.Tar_Entry) -> (Member, Problem) {
 	if directory && entry.size != 0 do return {}, .Kind
 	path := entry.name
 	if len(path) == 0 || path[0] == '/' do return {}, .Path
+
 	for strings.has_prefix(path, "./") do path = path[2:]
+
 	if directory && (path == "." || len(path) == 0) do return {}, .None
 	if directory && strings.has_suffix(path, "/") do path = path[:len(path) - 1]
 	folders := 0
-	start := 0
-	for index in 0 ..= len(path) {
+	start   := 0
+
+	for index in 0..=len(path) {
 		if index < len(path) && path[index] != '/' do continue
 		if refusal, _, _ := store.name_refusal(path[start:index]); refusal != .None do return {}, .Path
 		if index < len(path) || directory {
@@ -56,6 +60,7 @@ member_of :: proc "contextless" (entry: tar.Tar_Entry) -> (Member, Problem) {
 		}
 		start = index + 1
 	}
+
 	return {path = path, directory = directory, data = entry.data}, .None
 }
 
@@ -63,6 +68,7 @@ member_of :: proc "contextless" (entry: tar.Tar_Entry) -> (Member, Problem) {
 scan :: proc(data: []u8, allocator: Allocator, output: []Member) -> (count: int, problem: Problem) {
 	if len(data) % tar.TAR_BLOCK_SIZE != 0 do return 0, .Tar
 	reader := tar.tar_reader_init(data)
+
 	for {
 		entry, found, result := tar.tar_reader_next(&reader, allocator)
 		if result == .Out_Of_Memory do return 0, .Space
@@ -70,9 +76,11 @@ scan :: proc(data: []u8, allocator: Allocator, output: []Member) -> (count: int,
 		if !found {
 			// The general reader also accepts EOF. Pins require a complete end marker.
 			if reader.end_blocks != 2 do return 0, .Tar
+
 			for value in data[reader.cursor:] {
 				if value != 0 do return 0, .Tar
 			}
+
 			return count, .None
 		}
 		member, refusal := member_of(entry)
@@ -96,7 +104,7 @@ unpack :: proc "contextless" (input: []u8, arena: ^memory.Arena, expected: ^Iden
 	start := memory.arena_mark(arena)
 	defer if problem != .None do memory.arena_reset(arena, start)
 	allocator := memory.arena_allocator(arena)
-	data := input
+	data      := input
 	if len(input) >= 2 && input[0] == gzip.MAGIC_0 && input[1] == gzip.MAGIC_1 {
 		decoded, _, status := gzip.decompress(input, memory.arena_remaining(arena), allocator)
 		if status == .Out_Of_Memory || status == .Output_Too_Small do return {}, .Space
@@ -120,12 +128,14 @@ unpack :: proc "contextless" (input: []u8, arena: ^memory.Arena, expected: ^Iden
 // The caller has validated each member path and charged it to the arena.
 checked_members_hash :: proc(arena: ^memory.Arena, members: []Member, object_count: int = 0) -> (blake3.Hash, Problem) {
 	sort.sort_slice(members, member_before)
+
 	for index := 1; index < len(members); index += 1 {
 		previous := members[index - 1]
-		path := members[index].path
+		path     := members[index].path
 		if path == previous.path do return {}, .Duplicate
 		if !previous.directory && strings.has_prefix(path, previous.path) && path[len(previous.path)] == '/' do return {}, .Parent_File
 	}
+
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 	walk: Walk

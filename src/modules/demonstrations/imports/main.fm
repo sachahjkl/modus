@@ -65,7 +65,7 @@ CHILD_BUDGET_PAGES :: 256
 MODULE_START_BUDGETS :: system.Start_Budget.[CHILD_BUDGET_PAGES, CHILD_BUDGET_PAGES]
 // Itself and two child processes that import calendar; the tool counts the
 // module, its threads, its window at the largest scale and the child budgets.
-MODULE_BUDGET :: system.Stated_Budget{processes = 3, threads = 3, window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {processes = 3, threads = 3, window_width = WIDTH, window_height = HEIGHT}
 
 // The window is built with the interface package (docs/INTERFACE.md).
 window_memory: interface.Window_Memory(512, 8192)
@@ -94,7 +94,6 @@ HEIGHT :: 582
 // A line of a measure is a text of at most 112 bytes in the font of the cells.
 #assert(112 * graphics.CELL_WIDTH <= WIDTH - 2 * LEFT)
 
-
 // One case: what the process asked the loader, and the answer.
 Case :: struct {
 	text:   string,
@@ -108,10 +107,10 @@ texts: [2048]u8
 text_count: int
 
 note :: proc "contextless" (text: string, right: bool, answer: ..system.Part) {
-	written := system.format(texts[text_count:], ..answer)
+	written    := system.format(texts[text_count:], ..answer)
 	text_count += len(written)
 	cases[case_count] = {text, written, right}
-	case_count += 1
+	case_count       += 1
 }
 
 image: []u8
@@ -124,6 +123,7 @@ hash_of :: proc "contextless" (name: string) -> [32]u8 {
 			return entry.hash
 		}
 	}
+
 	return {}
 }
 
@@ -136,19 +136,20 @@ space_of :: proc "contextless" (number: u64, replacements: []module.Replacement)
 
 used :: proc "contextless" (space: ^system.Module_Space) -> (count: int) {
 	for &item in space.modules {
-		count += item.users != 0 ? 1 : 0
+		count += item.users != 0 ?1: 0
 	}
+
 	return count
 }
 
 export :: proc "contextless" (space: ^system.Module_Space, place: int, name: string) -> uintptr {
-	item := &space.modules[place]
+	item       := &space.modules[place]
 	address, _ := module.export_address(item.file, uintptr(item.base), module.export_find(item.file, name))
 	return address
 }
 
 year_days :: proc "contextless" (space: ^system.Module_Space, place: int, year: i64) -> i64 {
-	call := cast(proc "c" (year: i64) -> i64)rawptr(export(space, place, "year_days"))
+	call := cast(proc "c" (year: i64) -> i64) rawptr(export(space, place, "year_days"))
 	return call(year)
 }
 
@@ -179,14 +180,14 @@ hundredths_of_nanoseconds :: proc "contextless" (cycles: u64, count: u64) -> val
 // field of the log writes it, so the window and the log agree.
 hundredths_text :: proc "contextless" (buffer: []u8, value: value_kinds.Hundredths) -> string {
 	whole := u64(value)
-	return system.format(buffer, whole / 100, ".", whole % 100 < 10 ? "0" : "", whole % 100)
+	return system.format(buffer, whole / 100, ".", whole % 100 < 10 ?"0": "", whole % 100)
 }
 
 measure_calls :: proc "contextless" (space: ^system.Module_Space, place: int) -> u64 {
-	call := cast(proc "c" (count: i64) -> i64)rawptr(export(space, place, "calls"))
+	call := cast(proc "c" (count: i64) -> i64) rawptr(export(space, place, "calls"))
 	call(1000) // The code and the data in the cache.
-	start := system.cycles()
-	total := call(CALLS)
+	start  := system.cycles()
+	total  := call(CALLS)
 	cycles := system.cycles() - start
 	intrinsics.volatile_store(&sink, total)
 	return cycles
@@ -199,17 +200,18 @@ shared_pages, shared_mappings: u64
 // code_segments gives the count of segments of a module that the loader
 // never writes: the part Code of the table of prepared modules.
 code_segments :: proc "contextless" (file: []u8) -> (count: u64) {
-	for index in 1 ..< module.count(file, .Segments) {
+	for index in 1..<module.count(file, .Segments) {
 		segment, _ := module.record(file, .Segments, index, module.Segment)
-		count += .Write not_in segment.flags ? 1 : 0
+		count      += .Write not_in segment.flags ?1: 0
 	}
+
 	return count
 }
 
 // measure_binds binds agenda again, in memory of this process, BINDS times:
 // the cost of the bind with the import that the space gave.
 measure_binds :: proc "contextless" (space: ^system.Module_Space, place: int) -> u64 {
-	item := &space.modules[place]
+	item    := &space.modules[place]
 	head, _ := module.header(item.file)
 	memory_object, status := system.memory_create(head.memory_size / system.PAGE_SIZE)
 	if status != .Succeeded {
@@ -221,19 +223,23 @@ measure_binds :: proc "contextless" (space: ^system.Module_Space, place: int) ->
 	memory := ([^]u8)(address)[:head.memory_size]
 	module.copy_segments(item.file, memory)
 	imports: [system.IMPORT_CAPACITY]module.Bound_Import
-	for number in 0 ..< int(item.import_count) {
+
+	for number in 0..<int(item.import_count) {
 		record, _ := module.record(item.file, .Imports, u32(number + 1), module.Import)
-		bound := &space.modules[item.import_places[number]]
+		bound     := &space.modules[item.import_places[number]]
 		imports[number] = {file = bound.file, base = uintptr(bound.base)}
 		if bound.hash != record.hash {
 			imports[number].named = bound.original
 		}
 	}
+
 	error: module.Load_Error
 	start := system.cycles()
-	for _ in 0 ..< BINDS {
+
+	for _ in 0..<BINDS {
 		module.bind(item.file, memory, imports[:item.import_count], &error)
 	}
+
 	return system.cycles() - start
 }
 
@@ -245,11 +251,11 @@ process_generator: random.Generator
 // and the bind, writes the lines on the log, then keeps the window open
 // until the process is stopped. With no window, it stops with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	// The random generator of this process, from the seed that its starter
 	// gave: it gives the seed of each process that this one starts.
 	if !random.generator_from_context(&process_generator, ctx) {
-		system.log_fact(.Info, No_Random_Seed{})
+		system.log_fact(.Info, No_Random_Seed {})
 		system.stop(.Refused)
 	}
 	// A process that this process started to share calendar: it waits.
@@ -267,26 +273,26 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	}
 	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Boot), 0, u64(uintptr(&boot)), size_of(boot))
-	agenda := system.image_find(image, "agenda")
-	fixed := []module.Replacement{{from = hash_of("calendar"), to = hash_of("calendar_fixed")}}
-	changed := []module.Replacement{{from = hash_of("calendar"), to = hash_of("calendar_changed")}}
-	cycle := []module.Replacement{{from = hash_of("calendar"), to = hash_of("agenda")}}
+	agenda  := system.image_find(image, "agenda")
+	fixed   := []module.Replacement {{from = hash_of("calendar"), to = hash_of("calendar_fixed")}}
+	changed := []module.Replacement {{from = hash_of("calendar"), to = hash_of("calendar_changed")}}
+	cycle   := []module.Replacement {{from = hash_of("calendar"), to = hash_of("agenda")}}
 
 	// 1. No replacement: the fault of calendar is visible.
 	error: module.Load_Error
-	direct := space_of(1, nil)
-	start := system.cycles()
+	direct        := space_of(1, nil)
+	start         := system.cycles()
 	place, loaded := system.module_space_load(&direct, agenda, &error)
-	load_direct = system.cycles() - start
-	days := loaded ? year_days(&direct, place, 2000) : 0
+	load_direct    = system.cycles() - start
+	days := loaded ?year_days(&direct, place, 2000): 0
 	note("agenda, with calendar: year_days(2000)", loaded && error.stage == u32(module.Load_Stage.None) && days == 365, days, ": the fault of calendar")
 
 	// 2. calendar_fixed in place of calendar: the same file of agenda.
 	replaced := space_of(2, fixed)
-	start = system.cycles()
+	start     = system.cycles()
 	fixed_place, fixed_ok := system.module_space_load(&replaced, agenda, &error)
 	load_replaced = system.cycles() - start
-	days = fixed_ok ? year_days(&replaced, fixed_place, 2000) : 0
+	days  = fixed_ok ?year_days(&replaced, fixed_place, 2000): 0
 	same := fixed_ok && loaded && replaced.modules[fixed_place].hash == direct.modules[place].hash
 	note("calendar_fixed in place of calendar: year_days(2000)", fixed_ok && days == 366 && same, days, ", the same hash of agenda")
 	note("the module record of the replacement", fixed_ok && replaced.modules[replaced.modules[fixed_place].import_places[0]].replaces == hash_of("calendar"), "calendar_fixed in place of calendar")
@@ -294,12 +300,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if loaded && fixed_ok {
 		// The two paths in turn, five times: the least time of each one.
 		call_direct, call_replaced, bind_direct, bind_replaced = max(u64), max(u64), max(u64), max(u64)
-		for _ in 0 ..< MEASURE_RUNS {
-			call_direct = min(call_direct, measure_calls(&direct, place))
+
+		for _ in 0..<MEASURE_RUNS {
+			call_direct   = min(call_direct, measure_calls(&direct, place))
 			call_replaced = min(call_replaced, measure_calls(&replaced, fixed_place))
-			bind_direct = min(bind_direct, measure_binds(&direct, place))
+			bind_direct   = min(bind_direct, measure_binds(&direct, place))
 			bind_replaced = min(bind_replaced, measure_binds(&replaced, fixed_place))
 		}
+
 		system.module_space_release(&direct, place, &error)
 		system.module_space_release(&replaced, fixed_place, &error)
 	}
@@ -324,9 +332,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// missing, and the record of the load is the first of them.
 	lonely := space_of(4, nil)
 	lonely_detail_records: [4]module.Load_Error
-	lonely_details := system.Table_To_Append(module.Load_Error){records = &lonely_detail_records[0], count = 0, capacity = 4}
+	lonely_details := system.Table_To_Append(module.Load_Error) {records = &lonely_detail_records[0], count = 0, capacity = 4}
 	system.module_space_load(&lonely, system.image_find(image, "lonely"), &error, &lonely_details)
-	first_detail := &lonely_detail_records[0]
+	first_detail  := &lonely_detail_records[0]
 	details_agree := lonely_details.count >= 1 && first_detail.stage == error.stage && first_detail.module.hash == error.module.hash && first_detail.imported.hash == error.imported.hash
 	note("lonely: its import is not in the boot image", error.stage == u32(module.Load_Stage.Find) && error.module.hash == hash_of("lonely") && error.imported.hash != {} && system.image_entry_of(image, error.imported.hash) == nil && used(&lonely) == 0 && details_agree, "refused: missing import; error details: ", lonely_details.count)
 
@@ -337,7 +345,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	// 6. Each module one time: agenda, then calendar, share one calendar.
 	shared := space_of(6, nil)
-	first, first_ok := system.module_space_load(&shared, agenda, &error)
+	first, first_ok   := system.module_space_load(&shared, agenda, &error)
 	second, second_ok := system.module_space_load(&shared, system.image_find(image, "calendar"), &error)
 	note("load agenda, then load calendar", first_ok && second_ok && used(&shared) == 2 && shared.modules[second].users == 2, "2 modules, not 3")
 	if first_ok && second_ok {
@@ -354,26 +362,29 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		table: system.Prepared_Modules
 		values: [op.CONTEXT_VALUES]u64
 		values[VALUE_CHILD] = 1
-		amounts := system.Budget_Amounts{pages = 256, processes = 1, threads = 1, processor = 10_000, log_records = 10}
-		own := system.image_find(image, "imports")
-		first_process, first_status := system.process_start(own, "imports child", {}, random.values_with_seed(&process_generator, values), amounts, nil, &table, {image = image}, &error)
+		amounts := system.Budget_Amounts {pages = 256, processes = 1, threads = 1, processor = 10_000, log_records = 10}
+		own     := system.image_find(image, "imports")
+		first_process, first_status   := system.process_start(own, "imports child", {}, random.values_with_seed(&process_generator, values), amounts, nil, &table, {image = image}, &error)
 		second_process, second_status := system.process_start(agenda, "agenda", {}, random.values_with_seed(&process_generator, {}), amounts, nil, &table, {image = image}, &error)
 		copies, mappings, pages: u64
+
 		for &item in table.modules {
 			if item.memory != 0 && item.hash == hash_of("calendar") && item.part == .Code {
-				copies += 1
+				copies  += 1
 				mappings = system.handle_holdings(item.memory)
-				pages = item.pages
+				pages    = item.pages
 			}
 		}
+
 		// The place of calendar: after the module of the process.
-		own_head, _ := module.header(own)
+		own_head, _    := module.header(own)
 		agenda_head, _ := module.header(agenda)
-		segments := code_segments(system.image_find(image, "calendar"))
+		segments       := code_segments(system.image_find(image, "calendar"))
 		note("two processes import calendar at two places", first_status == .Succeeded && second_status == .Succeeded && copies == 1 && mappings == 2 * segments && own_head.memory_size != agenda_head.memory_size, copies, " copy of its code, ", pages, " pages, ", mappings, " mappings")
 		shared_pages, shared_mappings = pages, mappings
 		system.close(first_process)
 		system.close(second_process)
+
 		for item in table.modules {
 			if item.memory != 0 {
 				system.close(item.memory)
@@ -384,33 +395,35 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// 8. This process: the root service loaded calendar for its import, or
 	// the module of the replacement of the machine.
 	own_days := days_in_month(2, 2000)
-	note("this process: days_in_month(2, 2000)", own_days == 28 || own_days == 29, own_days, own_days == 29 ? ": the root service gave calendar_fixed" : ": calendar, no replacement")
+	note("this process: days_in_month(2, 2000)", own_days == 28 || own_days == 29, own_days, own_days == 29 ?": the root service gave calendar_fixed": ": calendar, no replacement")
 
 	wrong: u64
+
 	for item in cases[:case_count] {
 		if !item.right {
 			wrong += 1
-			system.log_fact(.Info, Answer_Wrong{case_text = value_kinds.text_field(item.text, CASE_FIELD_BYTES), answer = value_kinds.text_field(item.answer, ANSWER_FIELD_BYTES)})
+			system.log_fact(.Info, Answer_Wrong {case_text = value_kinds.text_field(item.text, CASE_FIELD_BYTES), answer = value_kinds.text_field(item.answer, ANSWER_FIELD_BYTES)})
 		}
 	}
+
 	if wrong == 0 {
-		system.log_fact(.Info, Cases_Passed{cases = u64(case_count)})
+		system.log_fact(.Info, Cases_Passed {cases = u64(case_count)})
 	}
 	// The window writes the same measures as the log, with two decimals.
 	call := hundredths_of_nanoseconds(call_direct, CALLS)
 	replaced_call := hundredths_of_nanoseconds(call_replaced, CALLS)
-	bind := hundredths_of_nanoseconds(bind_direct, BINDS)
+	bind         := hundredths_of_nanoseconds(bind_direct, BINDS)
 	checked_bind := hundredths_of_nanoseconds(bind_replaced, BINDS)
-	load := microseconds_of_cycles(load_direct)
+	load         := microseconds_of_cycles(load_direct)
 	replaced_load := microseconds_of_cycles(load_replaced)
-	system.log_fact(.Info, Import_Call_Measured{call = call, replaced_call = replaced_call, runs = u64(MEASURE_RUNS), calls = u64(CALLS)})
-	system.log_fact(.Info, Import_Bind_Measured{bind = bind, checked_bind = checked_bind, load = load, replaced_load = replaced_load})
-	system.log_fact(.Info, Calendar_Code_Shared{pages = value_kinds.Size_In_Pages(shared_pages), mappings = shared_mappings})
+	system.log_fact(.Info, Import_Call_Measured {call = call, replaced_call = replaced_call, runs = u64(MEASURE_RUNS), calls = u64(CALLS)})
+	system.log_fact(.Info, Import_Bind_Measured {bind = bind, checked_bind = checked_bind, load = load, replaced_load = replaced_load})
+	system.log_fact(.Info, Calendar_Code_Shared {pages = value_kinds.Size_In_Pages(shared_pages), mappings = shared_mappings})
 
 	for {
 		frame := interface.window_frame_start(&window_memory, &window)
 		table := frame.table
-		y := 12
+		y     := 12
 		interface.draw_text(table, 12, y, "agenda imports calendar. calendar has a fault; calendar_fixed corrects it.", graphics.colors.dim)
 		y += LINE
 		interface.draw_text(table, 12, y, "the loader gives a replacement only if each export that agenda uses is the same.", graphics.colors.dim)
@@ -419,13 +432,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		interface.draw_text(table, LEFT + ANSWER_X, y, "the answer", graphics.colors.dim)
 		// The cases: each answer whole, on the lines that it needs. Then
 		// one line for the count of the cases with no room.
-		column := interface.column_of({LEFT, CASES_Y - 3, WIDTH - 2 * LEFT, CASES_HEIGHT})
+		column    := interface.column_of({LEFT, CASES_Y - 3, WIDTH - 2 * LEFT, CASES_HEIGHT})
 		not_shown := 0
+
 		for item, index in cases[:case_count] {
-			if _, drawn := interface.case_lines(&frame, &column, index, item.text, item.answer, ANSWER_X, graphics.colors.text, item.right ? graphics.colors.process : graphics.colors.failed, LINE); !drawn {
+			if _, drawn := interface.case_lines(&frame, &column, index, item.text, item.answer, ANSWER_X, graphics.colors.text, item.right ?graphics.colors.process: graphics.colors.failed, LINE); !drawn {
 				not_shown += 1
 			}
 		}
+
 		interface.cases_rest_line(&frame, {LEFT, CASES_Y - 3 + CASES_HEIGHT, WIDTH - 2 * LEFT, LINE}, not_shown, "the log has a line \"imports: \" for each")
 		y = MEASURES_Y
 		line: [112]u8
@@ -438,6 +453,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		interface.draw_text(table, 12, y, system.format(line[:], "the load of agenda and calendar: ", u64(load), " us; with the replacement: ", u64(replaced_load), " us"), graphics.colors.dim)
 		interface.window_frame_end(&window_memory.drawing, &frame, &window)
 		display.wait(&window)
+
 		for _ in interface.window_next_event(&window_memory.drawing, &window) {
 		}
 	}

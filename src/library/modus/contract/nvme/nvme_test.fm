@@ -26,7 +26,8 @@ enum_borders_and_doorbell_offsets :: proc(t: ^testing.T) {
 
 	sct, sct_ok := status_code_type_of_word(0x07)
 	testing.expect(t, sct_ok && sct == .Vendor_Specific, "0x07 must decode as Vendor_Specific")
-	for bad in ([]u64{4, 5, 6, 8, 255}) {
+
+	for bad in ([]u64 { 4, 5, 6, 8, 255 }) {
 		_, b_ok := status_code_type_of_word(bad)
 		testing.expect(t, !b_ok, "reserved Status Code Type must be refused")
 	}
@@ -80,10 +81,11 @@ queue_pair_state_edges_phase_flip_and_cid_tracking :: proc(t: ^testing.T) {
 	testing.expect_value(t, r, Nvme_Refusal.Not_Initialized)
 
 	// Bad queue sizes: 0, 1, 3, 6, 4097, 8192.
-	for bad_size in ([]u16{0, 1, 3, 6, 4097, 8192, max(u16)}) {
+	for bad_size in ([]u16 { 0, 1, 3, 6, 4097, 8192, max(u16) }) {
 		testing.expect_value(t, queue_pair_init(qp, 1, bad_size, 4), Nvme_Refusal.Bad_Queue_Size)
 		testing.expect_value(t, queue_pair_init(qp, 1, 4, bad_size), Nvme_Refusal.Bad_Queue_Size)
 	}
+
 	testing.expect(t, !qp.initialized, "refused init must leave qp uninitialized")
 
 	// Valid edge sizes: 2 and 4096.
@@ -124,34 +126,34 @@ queue_pair_state_edges_phase_flip_and_cid_tracking :: proc(t: ^testing.T) {
 	testing.expect_value(t, r3, Nvme_Refusal.Queue_Full)
 
 	// Wrong phase (phase = false when expected = true) -> No_Completion_Ready, zero mutation.
-	bad_phase := Completion_Entry{sq_head = 1, sq_id = 3, command_id = 0x0000, status_and_phase = encode_status_and_phase(false, 0, .Generic)}
+	bad_phase   := Completion_Entry {sq_head = 1, sq_id = 3, command_id = 0x0000, status_and_phase = encode_status_and_phase(false, 0, .Generic)}
 	_, _, _, cr := queue_pair_complete(qp, bad_phase)
 	testing.expect_value(t, cr, Nvme_Refusal.No_Completion_Ready)
 
 	// Wrong sq_id -> Bad_Sq_Id.
-	bad_sqid := Completion_Entry{sq_head = 1, sq_id = 2, command_id = 0x0000, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
+	bad_sqid   := Completion_Entry {sq_head = 1, sq_id = 2, command_id = 0x0000, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
 	_, _, _, cr = queue_pair_complete(qp, bad_sqid)
 	testing.expect_value(t, cr, Nvme_Refusal.Bad_Sq_Id)
 
 	// Out-of-bounds sq_head (>= 4) -> Bad_Sq_Head.
-	bad_head := Completion_Entry{sq_head = 4, sq_id = 3, command_id = 0x0000, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
+	bad_head   := Completion_Entry {sq_head = 4, sq_id = 3, command_id = 0x0000, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
 	_, _, _, cr = queue_pair_complete(qp, bad_head)
 	testing.expect_value(t, cr, Nvme_Refusal.Bad_Sq_Head)
 
 	// Unknown CID -> Unknown_Command_Id.
-	bad_cid := Completion_Entry{sq_head = 1, sq_id = 3, command_id = 0x9999, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
+	bad_cid    := Completion_Entry {sq_head = 1, sq_id = 3, command_id = 0x9999, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
 	_, _, _, cr = queue_pair_complete(qp, bad_cid)
 	testing.expect_value(t, cr, Nvme_Refusal.Unknown_Command_Id)
 
 	// Reserved SCT (4) -> Bad_Status_Code_Type.
-	bad_sct := Completion_Entry{sq_head = 1, sq_id = 3, command_id = 0x0000, status_and_phase = u16(1) | (u16(4) << 9)}
+	bad_sct    := Completion_Entry {sq_head = 1, sq_id = 3, command_id = 0x0000, status_and_phase = u16(1) | (u16(4) << 9)}
 	_, _, _, cr = queue_pair_complete(qp, bad_sct)
 	testing.expect_value(t, cr, Nvme_Refusal.Bad_Status_Code_Type)
 	testing.expect_value(t, qp.in_flight_count, u16(3))
 	testing.expect_value(t, qp.cq_head, u16(0))
 
 	// Complete 4 entries across a full CQ wraparound and confirm phase flips from true -> false!
-	c0 := Completion_Entry{sq_head = 1, sq_id = 3, command_id = 0x0000, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
+	c0 := Completion_Entry {sq_head = 1, sq_id = 3, command_id = 0x0000, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
 	sct, sc, head, cr0 := queue_pair_complete(qp, c0)
 	testing.expect_value(t, cr0, Nvme_Refusal.None)
 	testing.expect_value(t, sct, Nvme_Status_Code_Type.Generic)
@@ -170,21 +172,21 @@ queue_pair_state_edges_phase_flip_and_cid_tracking :: proc(t: ^testing.T) {
 	testing.expect_value(t, t3, u16(0))
 
 	// Hardware error completion retires CID and returns Command_Failed with parsed SCT/SC.
-	c1 := Completion_Entry{sq_head = 2, sq_id = 3, command_id = 0xFFFF, status_and_phase = encode_status_and_phase(true, 0x81, .Media_And_Data_Integrity)}
+	c1 := Completion_Entry {sq_head = 2, sq_id = 3, command_id = 0xFFFF, status_and_phase = encode_status_and_phase(true, 0x81, .Media_And_Data_Integrity)}
 	sct1, sc1, head1, cr1 := queue_pair_complete(qp, c1)
 	testing.expect_value(t, cr1, Nvme_Refusal.Command_Failed)
 	testing.expect_value(t, sct1, Nvme_Status_Code_Type.Media_And_Data_Integrity)
 	testing.expect_value(t, sc1, u8(0x81))
 	testing.expect_value(t, head1, u16(2))
 
-	c2 := Completion_Entry{sq_head = 3, sq_id = 3, command_id = 0x1234, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
+	c2 := Completion_Entry {sq_head = 3, sq_id = 3, command_id = 0x1234, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
 	_, _, head2, cr2 := queue_pair_complete(qp, c2)
 	testing.expect_value(t, cr2, Nvme_Refusal.None)
 	testing.expect_value(t, head2, u16(3))
 	testing.expect_value(t, qp.cq_phase, true)
 
 	// 4th completion wraps cq_head from 3 -> 0 and flips cq_phase from true -> false.
-	c3 := Completion_Entry{sq_head = 0, sq_id = 3, command_id = 0xBEEF, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
+	c3 := Completion_Entry {sq_head = 0, sq_id = 3, command_id = 0xBEEF, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
 	_, _, head3, cr3 := queue_pair_complete(qp, c3)
 	testing.expect_value(t, cr3, Nvme_Refusal.None)
 	testing.expect_value(t, head3, u16(0))
@@ -192,12 +194,12 @@ queue_pair_state_edges_phase_flip_and_cid_tracking :: proc(t: ^testing.T) {
 	testing.expect_value(t, qp.in_flight_count, u16(0))
 
 	// Next generation completion must carry phase = false.
-	_, _, _ = queue_pair_submit(qp, 0x0007)
-	stale_phase := Completion_Entry{sq_head = 1, sq_id = 3, command_id = 0x0007, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
+	_, _, _      = queue_pair_submit(qp, 0x0007)
+	stale_phase := Completion_Entry {sq_head = 1, sq_id = 3, command_id = 0x0007, status_and_phase = encode_status_and_phase(true, 0, .Generic)}
 	_, _, _, cr_stale := queue_pair_complete(qp, stale_phase)
 	testing.expect_value(t, cr_stale, Nvme_Refusal.No_Completion_Ready)
 
-	gen2 := Completion_Entry{sq_head = 1, sq_id = 3, command_id = 0x0007, status_and_phase = encode_status_and_phase(false, 0, .Generic)}
+	gen2 := Completion_Entry {sq_head = 1, sq_id = 3, command_id = 0x0007, status_and_phase = encode_status_and_phase(false, 0, .Generic)}
 	_, _, head4, cr4 := queue_pair_complete(qp, gen2)
 	testing.expect_value(t, cr4, Nvme_Refusal.None)
 	testing.expect_value(t, head4, u16(1))
@@ -251,15 +253,15 @@ command_builders_validate_alignment_lba_overflow_and_limits :: proc(t: ^testing.
 
 	// I/O Read / Write / Flush edge refusals.
 	base := Io_Transfer_Params {
-		command_id         = 10,
-		nsid               = 1,
-		lba                = 0,
+		command_id = 10,
+		nsid       = 1,
+		lba        = 0,
 		sector_count       = 8, // 8 * 512 = 4096 bytes (1 page)
 		sector_size        = 512,
 		namespace_blocks   = 1024,
 		max_transfer_bytes = 65536,
-		prp1               = 0x4000_0000,
-		prp2               = 0,
+		prp1 = 0x4000_0000,
+		prp2 = 0,
 	}
 
 	// Zero sectors refused.
@@ -276,7 +278,7 @@ command_builders_validate_alignment_lba_overflow_and_limits :: proc(t: ^testing.
 	testing.expect_value(t, r, Nvme_Refusal.Transfer_Too_Large)
 
 	// Bad sector sizes (0, 256, 1000, 8192).
-	for bad_ss in ([]u32{0, 256, 1000, 8192}) {
+	for bad_ss in ([]u32 { 0, 256, 1000, 8192 }) {
 		p = base; p.sector_size = bad_ss
 		_, r = build_io_read(p)
 		testing.expect_value(t, r, Nvme_Refusal.Bad_Sector_Size)

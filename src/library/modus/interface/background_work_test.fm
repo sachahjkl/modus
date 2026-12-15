@@ -14,8 +14,8 @@ Job_Result :: struct {
 
 @(private = "file")
 job_add :: proc "contextless" (parameter: rawptr) {
-	result := (^Job_Result)(parameter)
-	result.runs += 1
+	result       := (^Job_Result)(parameter)
+	result.runs  += 1
 	result.value += 7
 }
 

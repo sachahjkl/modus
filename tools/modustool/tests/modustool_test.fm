@@ -6,9 +6,9 @@
 // `formula:threads` parallel worker scheduling, and hex0/Lex-cache bootstrap helpers.
 #module modustool_test
 
-#collection modus  "../../../src/library/modus"
+#collection modus "../../../src/library/modus"
 #collection driver "../../../src/library/driver"
-#collection lex    "../../../src/library/lex"
+#collection lex "../../../src/library/lex"
 #collection internal "../../../src/library/internal"
 #collection sysmod "../../../src/modules/system"
 
@@ -32,7 +32,7 @@ run_modustool_suite :: proc(t: ^testing.T) {
 
 test_release_signature :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// Use a published signature so the test cannot repeat a signing bug.
-	list := transmute([]u8)string("48d88ba0be7391af6830fdc50e3ac7785b4ecc4ae1d651d2f5f245b79e25a1e7  modus-0.117.0-x86_64.img.zst\n")
+	list := transmute([]u8) string("48d88ba0be7391af6830fdc50e3ac7785b4ecc4ae1d651d2f5f245b79e25a1e7  modus-0.117.0-x86_64.img.zst\n")
 	signature :: "gmmqhUePg8a5J5q4cDTCYbcEtPpMkXdzia7jJOXY1WI_TybQHcCWHINXyZGwascpjYt8KQtQUz3B857g2ga6Bg"
 	testing.expect(t, !commands.release_signature_valid(arena, list, ""))
 	testing.expect(t, !commands.release_signature_valid(arena, list, signature[:len(signature) - 1]))
@@ -47,7 +47,7 @@ test_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, o0.error_message, "")
 
 	// Build with flags
-	a1 := [5]string{"build", "--release", "--formula-all", "--jobs=8", "--modules=math,calendar"}
+	a1 := [5]string {"build", "--release", "--formula-all", "--jobs=8", "--modules=math,calendar"}
 	o1 := commands.parse_cli_args(arena, a1[:])
 	testing.expect_value(t, o1.command, .Build)
 	testing.expect(t, o1.release)
@@ -57,52 +57,53 @@ test_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, o1.error_message, "")
 
 	// Check subcommand
-	a2 := [2]string{"check", "changelog"}
+	a2 := [2]string {"check", "changelog"}
 	o2 := commands.parse_cli_args(arena, a2[:])
 	testing.expect_value(t, o2.command, .Check)
 	testing.expect_value(t, o2.subcommand, "changelog")
 	testing.expect_value(t, o2.error_message, "")
 
 	// Debug mode override
-	a3 := [2]string{"kernel", "--debug"}
+	a3 := [2]string {"kernel", "--debug"}
 	o3 := commands.parse_cli_args(arena, a3[:])
 	testing.expect_value(t, o3.command, .Kernel)
 	testing.expect(t, !o3.release)
 
 	// Invalid --jobs
-	a4 := [3]string{"modules", "--jobs", "0"}
+	a4 := [3]string {"modules", "--jobs", "0"}
 	o4 := commands.parse_cli_args(arena, a4[:])
 	testing.expect(t, len(o4.error_message) > 0)
 
 	// Unknown command
-	a5 := [1]string{"nonexistent"}
+	a5 := [1]string {"nonexistent"}
 	o5 := commands.parse_cli_args(arena, a5[:])
 	testing.expect(t, len(o5.error_message) > 0)
 
 	// Wave 2 boot-run / qemu-boot + --timeout
-	a6 := [3]string{"boot-run", "--debug", "--timeout=15"}
+	a6 := [3]string {"boot-run", "--debug", "--timeout=15"}
 	o6 := commands.parse_cli_args(arena, a6[:])
 	testing.expect_value(t, o6.command, .Boot_Run)
 	testing.expect(t, !o6.release)
 	testing.expect_value(t, o6.timeout_seconds, 15)
 	testing.expect_value(t, o6.error_message, "")
 
-	a7 := [1]string{"qemu-boot"}
+	a7 := [1]string {"qemu-boot"}
 	o7 := commands.parse_cli_args(arena, a7[:])
 	testing.expect_value(t, o7.command, .Boot_Run)
 	testing.expect_value(t, o7.error_message, "")
 
-	a8 := [2]string{"boot-run", "--timeout=0"}
+	a8 := [2]string {"boot-run", "--timeout=0"}
 	o8 := commands.parse_cli_args(arena, a8[:])
 	testing.expect(t, len(o8.error_message) > 0)
 }
 
 test_procedure_table :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	for damaged in (string.[
-		"", "1\n", "2\n0 4 start\n", "1\n0 4 start", "1\n0 4 start\n4 1 extra\n",
-		"1\n-1 4 start\n", "1\n0 0 start\n", "1\n0 4 \n",
-		"1\n4294967296 1 start\n", "1\n0 4294967296 start\n",
-	]) do testing.expect_value(t, len(commands.parse_procs_txt(arena, damaged)), 0)
+			"", "1\n", "2\n0 4 start\n", "1\n0 4 start", "1\n0 4 start\n4 1 extra\n",
+			"1\n-1 4 start\n", "1\n0 0 start\n", "1\n0 4 \n",
+			"1\n4294967296 1 start\n", "1\n0 4294967296 start\n",
+		]) do testing.expect_value(t, len(commands.parse_procs_txt(arena, damaged)), 0)
+
 	rows := commands.parse_procs_txt(arena, "2\n0 4 start\n4 1 (literal)\n")
 	testing.expect_value(t, len(rows), 2)
 	if len(rows) == 2 do testing.expect_value(t, rows[1].name, "(literal)")
@@ -149,9 +150,9 @@ test_module_lex_and_levels :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, len(d2[1].defines), 1)
 
 	// Topological dependency levels: c -> b -> a
-	imp_b := [1]string{"a"}
-	imp_c := [1]string{"b"}
-	mods := [3]commands.Module_Desc{
+	imp_b := [1]string {"a"}
+	imp_c := [1]string {"b"}
+	mods := [3]commands.Module_Desc {
 		{name = "c", imports = imp_c[:]},
 		{name = "a"},
 		{name = "b", imports = imp_b[:]},
@@ -164,9 +165,9 @@ test_module_lex_and_levels :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, lvls[2], 1) // b
 
 	// Cycle detection: x <-> y
-	imp_x := [1]string{"y"}
-	imp_y := [1]string{"x"}
-	cyc := [2]commands.Module_Desc{
+	imp_x := [1]string {"y"}
+	imp_y := [1]string {"x"}
+	cyc := [2]commands.Module_Desc {
 		{name = "x", imports = imp_x[:]},
 		{name = "y", imports = imp_y[:]},
 	}
@@ -176,12 +177,12 @@ test_module_lex_and_levels :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 test_changelog_validation :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	valid_cl := "# Changelog\n\nAll changes.\n\n## [0.2.0] - 2026-11-30 12:00\n\n### Added\n\n- **New tool.** Added pure-Formula modustool.\n\n## [0.1.0] - 2026-11-29 10:00\n\n### Fixed\n\n- **First fix.** Fixed boot path.\n\n[0.2.0]: https://github.com/sachahjkl/modus/releases/tag/v0.2.0\n[0.1.0]: https://github.com/sachahjkl/modus/releases/tag/v0.1.0\n"
-	res := commands.parse_changelog(arena, valid_cl)
+	res      := commands.parse_changelog(arena, valid_cl)
 	testing.expect_value(t, len(res.problems), 0)
 	testing.expect_value(t, len(res.releases), 2)
 
 	// Invalid: ascending versions + missing link
-	bad_cl := "# Changelog\n\n## [0.1.0] - 2026-11-30 12:00\n\n### Added\n\n- **One.** First.\n\n## [0.2.0] - 2026-11-29 10:00\n\n### Added\n\n- **Two.** Second.\n"
+	bad_cl  := "# Changelog\n\n## [0.1.0] - 2026-11-30 12:00\n\n### Added\n\n- **One.** First.\n\n## [0.2.0] - 2026-11-29 10:00\n\n### Added\n\n- **Two.** Second.\n"
 	bad_res := commands.parse_changelog(arena, bad_cl)
 	testing.expect(t, len(bad_res.problems) >= 2)
 
@@ -197,7 +198,7 @@ test_changelog_validation :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 test_roadmap_validation :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	valid_rm := "# Roadmap\n\nPlanned work.\n\n## Now\n\n- **Pure-Formula build tool.** Replaces Odin host automation with a static Formula binary. [Design](src/md/infrastructure/fast_build.md)\n\n## Next\n\n- **Parallel builds.** Compiles all modules concurrently across host cores.\n\n## Later\n\n- **Native seed.** Bootstraps without host LLVM.\n"
-	rm := commands.parse_roadmap(arena, valid_rm, false)
+	rm       := commands.parse_roadmap(arena, valid_rm, false)
 	testing.expect_value(t, len(rm.problems), 0)
 	testing.expect_value(t, len(rm.entries), 3)
 	testing.expect_value(t, rm.entries[0].summary, "Pure-Formula build tool")
@@ -205,7 +206,7 @@ test_roadmap_validation :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 	// Reject dates, HTML, owner, front matter, and duplicate summaries
 	bad_rm := "# Roadmap\n\n---\n\n## Now\n\n- **Ship in November 2026.** The owner will ship <div>html</div> on 2026-11-30.\n- **Ship in November 2026.** Duplicate summary entry.\n\n## Next\n"
-	brm := commands.parse_roadmap(arena, bad_rm, false)
+	brm    := commands.parse_roadmap(arena, bad_rm, false)
 	testing.expect(t, len(brm.problems) >= 4)
 
 	// Backticked angle brackets must not trigger HTML detection
@@ -240,20 +241,20 @@ test_source_paths_checker :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 test_v9_module_validation :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// Build a valid minimal v9 `.module` buffer in memory (header + 20 table entries + 2 segment records + 2 export records + 1 page payload).
-	total := 4096 + 4096
+	total   := 4096 + 4096
 	buf, ok := memory.arena_allocate_bytes(arena, total, 8)
 	testing.expect(t, ok)
 
 	// Header
-	magic := transmute([]u8)string(commands.MODULE_MAGIC)
-	_ = memory.bytes_copy(buf[:8], magic)
+	magic := transmute([]u8) string(commands.MODULE_MAGIC)
+	_      = memory.bytes_copy(buf[:8], magic)
 	commands.write_u32_le(buf, 8, commands.MODULE_VERSION)
 	commands.write_u32_le(buf, 12, commands.MODULE_HEADER_SIZE)
 	commands.write_u64_le(buf, 16, 0)
 	commands.write_u32_le(buf, 24, commands.MODULE_MACHINE_X86_64)
 	commands.write_u32_le(buf, 28, commands.MODULE_TABLE_COUNT)
 	commands.write_u64_le(buf, 32, 4096) // memory_size = 1 page
-	commands.write_u32_le(buf, 40, 1)    // entry_export = 1
+	commands.write_u32_le(buf, 40, 1) // entry_export = 1
 
 	// Table directory: Segments at 512 (2 records * 40B), Exports at 640 (2 records * 16B)
 	seg_dir := int(commands.MODULE_HEADER_SIZE) + int(commands.TABLE_SEGMENTS) * int(commands.MODULE_TABLE_ENTRY_SZ)
@@ -291,7 +292,7 @@ test_v9_module_validation :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	commands.write_u32_le(buf, 8, commands.MODULE_VERSION)
 
 	// Mutate magic -> Bad_Magic
-	buf[0] = 'X'
+	buf[0]      = 'X'
 	_, mag_err := commands.validate_v9_module(buf)
 	testing.expect_value(t, mag_err, .Bad_Magic)
 }
@@ -384,11 +385,13 @@ Parallel_Test_Ctx :: struct {
 parallel_hash_task :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ctx: rawptr) {
 	ctx := (^Parallel_Test_Ctx)(raw_ctx)
 	buf := memory.arena_allocate_bytes(worker_arena, 64, 8) or { return }
-	for i in 0 ..< 64 {
+
+	for i in 0..<64 {
 		buf[i] = u8((task_index * 31 + i) & 0xFF)
 	}
+
 	ctx.digests[task_index] = blake3.hash(buf)
-	ctx.hits[task_index] += 1
+	ctx.hits[task_index]   += 1
 }
 
 test_parallel_worker_pool :: proc(t: ^testing.T, arena: ^memory.Arena) {
@@ -398,12 +401,14 @@ test_parallel_worker_pool :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, completed, 64)
 
 	// Verify every slot executed exactly once and matches single-threaded BLAKE3.
-	for i in 0 ..< 64 {
+	for i in 0..<64 {
 		testing.expect_value(t, ctx.hits[i], 1)
 		expected_buf: [64]u8
-		for j in 0 ..< 64 {
+
+		for j in 0..<64 {
 			expected_buf[j] = u8((i * 31 + j) & 0xFF)
 		}
+
 		expected := blake3.hash(expected_buf[:])
 		testing.expect(t, crypto.constant_time_equal(ctx.digests[i][:], expected[:]))
 	}
@@ -419,8 +424,8 @@ test_formula_stamp_roundtrip_and_refusals :: proc(t: ^testing.T, arena: ^memory.
 	testing.expect(t, !ok2)
 
 	// Valid round-trip.
-	k_hex, kh_ok := commands.blake3_hex(arena, blake3.hash(transmute([]u8)string("inputs-v1")))
-	o_hex, oh_ok := commands.blake3_hex(arena, blake3.hash(transmute([]u8)string("module-bytes-v1")))
+	k_hex, kh_ok := commands.blake3_hex(arena, blake3.hash(transmute([]u8) string("inputs-v1")))
+	o_hex, oh_ok := commands.blake3_hex(arena, blake3.hash(transmute([]u8) string("module-bytes-v1")))
 	testing.expect(t, kh_ok && oh_ok)
 	txt := commands.format_formula_stamp(arena, k_hex, o_hex, "build/tool_fm/work/modules/math/math.module")
 	pk, po, pp, parsed := commands.parse_formula_stamp(arena, txt)
@@ -443,10 +448,10 @@ test_native_os_032857b_apis :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, commands.write_text_file(nested + "/note.txt", "wave2"))
 
 	// Verify `os.process_run` with working_dir override.
-	env_args := [1]string{"MODUS_FM_WAVE2=ok"}
-	ls_cmd := [2]string{"ls", "note.txt"}
+	env_args := [1]string {"MODUS_FM_WAVE2=ok"}
+	ls_cmd   := [2]string {"ls", "note.txt"}
 	proc_out, run_err := os.process_run(
-		os.Process_Desc{working_dir = nested, command = ls_cmd[:], env = env_args[:]},
+		os.Process_Desc {working_dir = nested, command = ls_cmd[:], env = env_args[:]},
 		memory.arena_allocator(arena),
 	)
 	testing.expect(t, run_err == .None && proc_out.exit_code == 0)
@@ -473,18 +478,19 @@ test_fat32_volume_encode_and_refusals :: proc(t: ^testing.T, arena: ^memory.Aren
 	s_dir, ok_dir := commands.volume_name("EFI")
 	testing.expect(t, ok_dir && string(s_dir[:]) == "EFI        ")
 
-	payload := transmute([]u8)string("MZ_PURE_FORMULA_BOOTX64_TEST_PAYLOAD")
-	files := [1]commands.Volume_File{{path = commands.BOOT_PROGRAM_VOLUME_PATH, data = payload}}
-	layout := commands.volume_layout_of(files[:])
+	payload := transmute([]u8) string("MZ_PURE_FORMULA_BOOTX64_TEST_PAYLOAD")
+	files   := [1]commands.Volume_File {{path = commands.BOOT_PROGRAM_VOLUME_PATH, data = payload}}
+	layout  := commands.volume_layout_of(files[:])
 	testing.expect_value(t, layout.sectors, commands.VOLUME_SECTORS_LEAST)
 	testing.expect_value(t, layout.table_sectors, commands.VOLUME_TABLE_SECTORS_LEAST)
 
 	// Cross a FAT sector boundary while the last disk block is partial.
 	large := os.memory_allocate(65 << 20) or { testing.expect(t, false); return }
 	defer os.memory_free(large)
-	for tail in 0 ..< 16 {
-		extended := [1]commands.Volume_File{{path = commands.BOOT_PROGRAM_VOLUME_PATH, data = large[:len(large)-tail*commands.VOLUME_SECTOR]}}
-		grown := commands.volume_layout_of(extended[:])
+
+	for tail in 0..<16 {
+		extended := [1]commands.Volume_File {{path = commands.BOOT_PROGRAM_VOLUME_PATH, data = large[:len(large) - tail * commands.VOLUME_SECTOR]}}
+		grown    := commands.volume_layout_of(extended[:])
 		clusters := commands.volume_clusters_of(grown)
 		testing.expect(t, grown.sectors * commands.VOLUME_SECTOR % block.BLOCK_SIZE == 0)
 		testing.expect(t, clusters >= len(extended[0].data) / commands.VOLUME_SECTOR + 3)
@@ -508,15 +514,16 @@ test_fat32_volume_encode_and_refusals :: proc(t: ^testing.T, arena: ^memory.Aren
 	testing.expect(t, string(img[82:90]) == "FAT32   ")
 	// Payload lives in cluster 5 (cluster 2=root, 3=EFI, 4=BOOT, 5=BOOTX64.EFI).
 	p_off := commands.volume_cluster_offset(layout, 5)
-	testing.expect(t, memory.bytes_equal(img[p_off : p_off + len(payload)], payload))
+	testing.expect(t, memory.bytes_equal(img[p_off:p_off + len(payload)], payload))
 }
 
 test_c_package_files :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	for bad in (string.["", "\n", "unit.c", "/unit.h\n", "../unit.h\n", "a/../unit.h\n", "a/./unit.h\n",
-	                      "a//unit.h\n", "a\x00.c\n", "unit.o\n", "a.c\na.c\n", "b.c\na.c\n"]) {
+			"a//unit.h\n", "a\x00.c\n", "unit.o\n", "a.c\na.c\n", "b.c\na.c\n"]) {
 		_, accepted := c_units.source_paths(arena, bad)
 		testing.expect(t, !accepted)
 	}
+
 	names, ok := c_units.source_paths(arena, "common/debug.c\nzstd.h\n")
 	testing.expect(t, ok && len(names) == 2 && names[0] == "common/debug.c" && names[1] == "zstd.h")
 	_, accepted := c_units.package_prefix(arena, "define: OPTION\n")
@@ -529,27 +536,30 @@ test_c_manifests :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	header :: "module: sample\nabout: Test.\nlibrary: no\n"
 	entry :: "export encode\n  about: Encode.\n"
 	result :: "  result: integer\n"
+
 	for body in (string.[
-		"record Row size=7\n  field value offset=0 type=i64\n" + entry + result,
-		"record Row size=8\n  field value offset=0 type=i64\n  field tail offset=7 type=u8\n" + entry + result,
-		"enum Format u8\n  member png = 256\n" + entry + result,
-		"enum Format u8\n  member png = 1\n  member bmp = 1\n" + entry + result,
-		entry + "  param format: enum(Missing)\n" + result,
-		entry + "  param output: bytes(write)\n" + result,
-		entry + result + "  error_record: Missing\n",
-		entry + result + entry + result,
-	]) {
-		text := commands.fmt_arena(arena, "{}{}", header, body) or { testing.expect(t, false); return }
+			"record Row size=7\n  field value offset=0 type=i64\n" + entry + result,
+			"record Row size=8\n  field value offset=0 type=i64\n  field tail offset=7 type=u8\n" + entry + result,
+			"enum Format u8\n  member png = 256\n" + entry + result,
+			"enum Format u8\n  member png = 1\n  member bmp = 1\n" + entry + result,
+			entry + "  param format: enum(Missing)\n" + result,
+			entry + "  param output: bytes(write)\n" + result,
+			entry + result + "  error_record: Missing\n",
+			entry + result + entry + result,
+		]) {
+		text        := commands.fmt_arena(arena, "{}{}", header, body) or { testing.expect(t, false); return }
 		_, accepted := c_units.manifest_parts(arena, "sample", text)
 		testing.expect(t, !accepted)
 	}
+
 	catalog, found := os.lookup_env("LEXPKGS_SOURCE", memory.arena_allocator(arena))
 	testing.expect(t, found)
 	if !found do return
+
 	for name in (string.["lua", "miniaudio", "sqlite", "stb_dxt", "stb_image", "stb_image_write", "stb_truetype", "stb_vorbis", "zstd"]) {
 		path := commands.fmt_arena(arena, "{}/pkgs/{}/{}.manifest", catalog, name, name) or { testing.expect(t, false); return }
 		file := commands.read_file_bytes(arena, path) or { testing.expect(t, false); return }
-		text := transmute(string)file
+		text := transmute(string) file
 		_, wrong_name := c_units.manifest_parts(arena, "another_package", text)
 		testing.expect(t, !wrong_name)
 		parts, ok := c_units.manifest_parts(arena, name, text)
@@ -562,13 +572,13 @@ test_c_manifests :: proc(t: ^testing.T, arena: ^memory.Arena) {
 		item := parts.exports[0]
 		testing.expect(t, item.name == "stb_image_write_encode" && item.error_record == 1)
 		testing.expect(t, len(item.parameters) == 6 && item.parameters[3] == .Enum && item.parameter_details[3] == 1 &&
-		               item.parameter_directions[4] == .Append && item.parameter_directions[5] == .Change)
+			item.parameter_directions[4] == .Append && item.parameter_directions[5] == .Change)
 	}
 }
 
 test_signed_boot_image_encode_and_ed25519_verify :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// RFC 8032 test vector 1 seed (same seed as resources/keys/test_signing_key).
-	seed := ed25519.Seed{
+	seed := ed25519.Seed {
 		0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60,
 		0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec, 0x2c, 0xc4,
 		0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19,
@@ -581,9 +591,9 @@ test_signed_boot_image_encode_and_ed25519_verify :: proc(t: ^testing.T, arena: ^
 	testing.expect_value(t, pub[2], u8(0x98))
 	testing.expect_value(t, pub[3], u8(0x01))
 
-	kernel_bytes := transmute([]u8)string("FAKE_KERNEL_V9")
-	root_bytes := transmute([]u8)string("FAKE_ROOT_V9")
-	mods := [1]commands.Boot_Image_File{{name = "root", data = root_bytes}}
+	kernel_bytes := transmute([]u8) string("FAKE_KERNEL_V9")
+	root_bytes   := transmute([]u8) string("FAKE_ROOT_V9")
+	mods         := [1]commands.Boot_Image_File {{name = "root", data = root_bytes}}
 
 	img, ok := commands.signed_boot_image_encode(arena, kernel_bytes, mods[:], nil, seed)
 	testing.expect(t, ok)
@@ -597,54 +607,60 @@ test_signed_boot_image_encode_and_ed25519_verify :: proc(t: ^testing.T, arena: ^
 
 	// Extract system_description (entry 1) and signature (entry 2) and verify Ed25519 signature.
 	desc_entry := boot_image.BOOT_IMAGE_HEADER_SIZE + 1 * boot_image.BOOT_IMAGE_ENTRY_SIZE
-	sig_entry := boot_image.BOOT_IMAGE_HEADER_SIZE + 2 * boot_image.BOOT_IMAGE_ENTRY_SIZE
-	desc_off := int(commands.read_u64_le(img, desc_entry + 64))
-	desc_sz := int(commands.read_u64_le(img, desc_entry + 72))
-	sig_off := int(commands.read_u64_le(img, sig_entry + 64))
-	sig_sz := int(commands.read_u64_le(img, sig_entry + 72))
+	sig_entry  := boot_image.BOOT_IMAGE_HEADER_SIZE + 2 * boot_image.BOOT_IMAGE_ENTRY_SIZE
+	desc_off   := int(commands.read_u64_le(img, desc_entry + 64))
+	desc_sz    := int(commands.read_u64_le(img, desc_entry + 72))
+	sig_off    := int(commands.read_u64_le(img, sig_entry + 64))
+	sig_sz     := int(commands.read_u64_le(img, sig_entry + 72))
 	testing.expect_value(t, sig_sz, 64)
 
-	desc := img[desc_off : desc_off + desc_sz]
+	desc := img[desc_off:desc_off + desc_sz]
 	testing.expect(t, string(desc[0:8]) == "SYSDESCR")
 	testing.expect_value(t, commands.read_u32_le(desc, 8), u32(2))
 	testing.expect_value(t, commands.read_u32_le(desc, 12), u32(2)) // kernel + root
 
 	msg: [64]u8
-	label := transmute([]u8)string(boot_image.SYS_DESC_SIGNATURE_LABEL)
-	for i in 0 ..< len(label) do msg[i] = label[i]
+	label := transmute([]u8) string(boot_image.SYS_DESC_SIGNATURE_LABEL)
+
+	for i in 0..<len(label) do msg[i] = label[i]
+
 	dh := blake3.hash(desc)
-	for i in 0 ..< 32 do msg[32 + i] = dh[i]
+
+	for i in 0..<32 do msg[32 + i] = dh[i]
+
 	sig: ed25519.Signature
-	for i in 0 ..< 64 do sig[i] = img[sig_off + i]
+
+	for i in 0..<64 do sig[i] = img[sig_off + i]
+
 	testing.expect(t, ed25519.verify(pub, msg[:], sig))
 }
 
 test_test_cli_and_discovery :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// Refusals first: missing --filter value and non-positive --jobs.
-	bad_f := [2]string{"test", "--filter"}
+	bad_f  := [2]string {"test", "--filter"}
 	of_bad := commands.parse_cli_args(arena, bad_f[:])
 	testing.expect(t, len(of_bad.error_message) > 0)
 
-	bad_j := [2]string{"test", "--jobs=0"}
+	bad_j  := [2]string {"test", "--jobs=0"}
 	oj_bad := commands.parse_cli_args(arena, bad_j[:])
 	testing.expect(t, len(oj_bad.error_message) > 0)
 
 	// Valid `test` command forms.
-	a0 := [1]string{"test"}
+	a0 := [1]string {"test"}
 	o0 := commands.parse_cli_args(arena, a0[:])
 	testing.expect_value(t, o0.command, .Test)
 	testing.expect_value(t, o0.test_filter, "")
 	testing.expect_value(t, o0.jobs, 0)
 	testing.expect_value(t, o0.error_message, "")
 
-	a1 := [3]string{"test", "--filter=iommu", "--jobs=6"}
+	a1 := [3]string {"test", "--filter=iommu", "--jobs=6"}
 	o1 := commands.parse_cli_args(arena, a1[:])
 	testing.expect_value(t, o1.command, .Test)
 	testing.expect_value(t, o1.test_filter, "iommu")
 	testing.expect_value(t, o1.jobs, 6)
 	testing.expect_value(t, o1.error_message, "")
 
-	a2 := [5]string{"test", "--filter", "terminal_wrap", "-j", "2"}
+	a2 := [5]string {"test", "--filter", "terminal_wrap", "-j", "2"}
 	o2 := commands.parse_cli_args(arena, a2[:])
 	testing.expect_value(t, o2.command, .Test)
 	testing.expect_value(t, o2.test_filter, "terminal_wrap")
@@ -671,7 +687,7 @@ test_test_cli_and_discovery :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, commands.last_non_empty_line("   \n\t\r\n"), "")
 
 	// Substring filter matching.
-	sample := commands.Test_Case{
+	sample := commands.Test_Case {
 		file_path  = "src/modulus/iommu/amd_vi_test.fm",
 		dir_path   = "src/modulus/iommu",
 		entry_proc = "run_amd_vi_tests",
@@ -693,12 +709,13 @@ test_test_cli_and_discovery :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	}
 	all_cases := commands.discover_all_tests(arena, "")
 	testing.expect(t, len(all_cases) >= 350)
+
 	for tc in all_cases {
 		testing.expect(t, tc.mode != .Invalid)
 	}
 
 	// Wave 4 bootstrap-verify CLI parsing, hex0 decoding, and Lex cache key determinism.
-	ab := [2]string{"bootstrap-verify", "--timeout=30"}
+	ab := [2]string {"bootstrap-verify", "--timeout=30"}
 	ob := commands.parse_cli_args(arena, ab[:])
 	testing.expect_value(t, ob.command, .Bootstrap_Verify)
 	testing.expect_value(t, ob.timeout_seconds, 30)
@@ -724,7 +741,7 @@ test_test_cli_and_discovery :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 test_browser_machine :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// CLI parsing for `browser-machine` subcommands.
-	a0 := [1]string{"browser-machine"}
+	a0 := [1]string {"browser-machine"}
 	o0 := commands.parse_cli_args(arena, a0[:])
 	testing.expect_value(t, o0.command, .Browser_Machine)
 	testing.expect_value(t, o0.error_message, "")
@@ -733,97 +750,107 @@ test_browser_machine :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, c0, .Build)
 	testing.expect_value(t, i0, "")
 
-	a1 := [2]string{"browser-machine", "build"}
+	a1 := [2]string {"browser-machine", "build"}
 	o1 := commands.parse_cli_args(arena, a1[:])
 	c1, i1, ok1 := commands.browser_machine_command_parse(o1.positional)
 	testing.expect(t, ok1)
 	testing.expect_value(t, c1, .Build)
 	testing.expect_value(t, i1, "")
 
-	a2 := [2]string{"browser-machine", "console"}
-	o2 := commands.parse_cli_args(arena, a2[:])
+	a2         := [2]string {"browser-machine", "console"}
+	o2         := commands.parse_cli_args(arena, a2[:])
 	c2, _, ok2 := commands.browser_machine_command_parse(o2.positional)
 	testing.expect(t, ok2)
 	testing.expect_value(t, c2, .Console)
 
-	a3 := [3]string{"browser-machine", "boot", "build/boot.image"}
+	a3 := [3]string {"browser-machine", "boot", "build/boot.image"}
 	o3 := commands.parse_cli_args(arena, a3[:])
 	c3, i3, ok3 := commands.browser_machine_command_parse(o3.positional)
 	testing.expect(t, ok3)
 	testing.expect_value(t, c3, .Boot)
 	testing.expect_value(t, i3, "build/boot.image")
 
-	a4 := [3]string{"browser-machine", "console-boot", "build/browser_machine/console.image"}
+	a4 := [3]string {"browser-machine", "console-boot", "build/browser_machine/console.image"}
 	o4 := commands.parse_cli_args(arena, a4[:])
 	c4, i4, ok4 := commands.browser_machine_command_parse(o4.positional)
 	testing.expect(t, ok4)
 	testing.expect_value(t, c4, .Console_Boot)
 	testing.expect_value(t, i4, "build/browser_machine/console.image")
 
-	bad := [2]string{"console", "extra"}
+	bad := [2]string {"console", "extra"}
 	_, _, bad_ok := commands.browser_machine_command_parse(bad[:])
 	testing.expect(t, !bad_ok)
 
 	// WebAssembly binary border reader: invalid magic refused.
-	bad_wasm := [4]u8{'E', 'L', 'F', 0}
+	bad_wasm        := [4]u8 {'E', 'L', 'F', 0}
 	_, _, bad_fault := commands.webassembly_border_read(arena, bad_wasm[:])
 	testing.expect_value(t, bad_fault, .Not_Webassembly)
 
 	// Build a minimal valid WebAssembly binary with the exact 7 imports and 4 exports.
-	wasm_buf := [512]u8{}
-	wlen := 0
+	wasm_buf := [512]u8 {}
+	wlen     := 0
 	wasm_push :: proc(buf: []u8, at: ^int, b: u8) {
 		buf[at^] = b
-		at^ += 1
+		at^     += 1
 	}
+
 	wasm_push_str :: proc(buf: []u8, at: ^int, s: string) {
 		wasm_push(buf, at, u8(len(s)))
-		for ch in transmute([]u8)s {
+
+		for ch in transmute([]u8) s {
 			wasm_push(buf, at, ch)
 		}
 	}
 	// Header: \0asm + version 1
-	hdr := [8]u8{0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00}
+	hdr := [8]u8 {0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00}
+
 	for b in hdr do wasm_push(wasm_buf[:], &wlen, b)
 
 	// Import section (id=2): 7 function imports of `modus_page`.
-	imp_sec := [384]u8{}
-	ilen := 0
+	imp_sec   := [384]u8 {}
+	ilen      := 0
 	imp_names := commands.BROWSER_MACHINE_IMPORT_NAMES
 	wasm_push(imp_sec[:], &ilen, u8(len(imp_names)))
+
 	for name in imp_names {
 		wasm_push_str(imp_sec[:], &ilen, commands.BROWSER_MACHINE_IMPORT_MODULE)
 		wasm_push_str(imp_sec[:], &ilen, name)
 		wasm_push(imp_sec[:], &ilen, 0x00) // Function kind
 		wasm_push(imp_sec[:], &ilen, 0x00) // Type index 0
 	}
+
 	wasm_push(wasm_buf[:], &wlen, 0x02) // Section Import
 	// LEB128 section length (ilen can be > 127)
 	{
 		v := ilen
+
 		for {
-			b := u8(v & 0x7F)
+			b  := u8(v & 0x7F)
 			v >>= 7
 			if v != 0 do b |= 0x80
 			wasm_push(wasm_buf[:], &wlen, b)
 			if v == 0 do break
 		}
 	}
-	for i in 0 ..< ilen do wasm_push(wasm_buf[:], &wlen, imp_sec[i])
+
+	for i in 0..<ilen do wasm_push(wasm_buf[:], &wlen, imp_sec[i])
 
 	// Export section (id=7): exact 4 exports.
-	exp_sec := [128]u8{}
-	elen := 0
+	exp_sec  := [128]u8 {}
+	elen     := 0
 	exp_list := commands.BROWSER_MACHINE_EXPORTS
 	wasm_push(exp_sec[:], &elen, u8(len(exp_list)))
+
 	for exp in exp_list {
 		wasm_push_str(exp_sec[:], &elen, exp.name)
 		wasm_push(exp_sec[:], &elen, u8(exp.kind))
 		wasm_push(exp_sec[:], &elen, 0x00)
 	}
+
 	wasm_push(wasm_buf[:], &wlen, 0x07) // Section Export
 	wasm_push(wasm_buf[:], &wlen, u8(elen))
-	for i in 0 ..< elen do wasm_push(wasm_buf[:], &wlen, exp_sec[i])
+
+	for i in 0..<elen do wasm_push(wasm_buf[:], &wlen, exp_sec[i])
 
 	imports, exports, fault := commands.webassembly_border_read(arena, wasm_buf[:wlen])
 	testing.expect_value(t, fault, .None)
@@ -851,10 +878,10 @@ test_browser_machine :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, len(commands.browser_machine_console_boot_output_check(arena, trap_out, "1 MiB + 512 KiB", "1536 KiB")) > 0)
 
 	// Trust hash extraction from signed vs unsigned boot image.
-	seed := ed25519.Seed{1, 2, 3, 4}
-	kdata := [16]u8{1, 2, 3, 4}
-	mdata := [16]u8{5, 6, 7, 8}
-	mods := [1]commands.Boot_Image_File{{name = "root", data = mdata[:]}}
+	seed        := ed25519.Seed {1, 2, 3, 4}
+	kdata       := [16]u8 {1, 2, 3, 4}
+	mdata       := [16]u8 {5, 6, 7, 8}
+	mods        := [1]commands.Boot_Image_File {{name = "root", data = mdata[:]}}
 	signed, sok := commands.signed_boot_image_encode(arena, kdata[:], mods[:], nil, seed)
 	testing.expect(t, sok)
 	trust_hex, tfound := commands.browser_machine_trust_hash_hex(arena, signed)
@@ -874,7 +901,7 @@ test_browser_machine :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// 1. CLI parsing for `install` including `--yes-wipe-device`.
-	a1 := [7]string{
+	a1 := [7]string {
 		"install",
 		"--out=/tmp/test.img",
 		"--size-mib=384",
@@ -893,12 +920,12 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 	testing.expect_value(t, o1.yes_wipe_device, true)
 	testing.expect_value(t, o1.error_message, "")
 
-	a_default := [2]string{"install", "--out=/dev/sdb"}
+	a_default := [2]string {"install", "--out=/dev/sdb"}
 	o_default := commands.parse_cli_args(arena, a_default[:])
 	testing.expect_value(t, o_default.yes_wipe_device, false)
 	testing.expect_value(t, o_default.error_message, "")
 
-	a_bad := [2]string{"install", "--size-mib=0"}
+	a_bad := [2]string {"install", "--size-mib=0"}
 	o_bad := commands.parse_cli_args(arena, a_bad[:])
 	testing.expect(t, len(o_bad.error_message) > 0)
 
@@ -917,8 +944,8 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 	testing.expect(t, !commands.is_same_device_or_partition("/dev/loop01", "/dev/loop0"))
 
 	// 2. Write synthetic EFI, boot.image, and linux rootfs inputs.
-	tmp_efi := "/tmp/modustool_install_test_efi.bin"
-	tmp_boot := "/tmp/modustool_install_test_boot.img"
+	tmp_efi   := "/tmp/modustool_install_test_efi.bin"
+	tmp_boot  := "/tmp/modustool_install_test_boot.img"
 	tmp_linux := "/tmp/modustool_install_test_linux.ext4"
 	tmp_disk2 := "/tmp/modustool_install_test_disk2.img"
 	tmp_disk3 := "/tmp/modustool_install_test_disk3.img"
@@ -931,29 +958,31 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 	efi_payload := "MZ-MODUS-TEST-EFI-PAYLOAD"
 	// Cross the comparison buffer boundary and end in a partial sector.
 	boot_data: [65537]u8
-	for i in 0 ..< len(boot_data) do boot_data[i] = u8(i)
-	boot_payload := string(boot_data[:])
+
+	for i in 0..<len(boot_data) do boot_data[i] = u8(i)
+
+	boot_payload  := string(boot_data[:])
 	linux_payload := "EXT4-MODUS-LINUX-ROOTFS-MARKER"
 	testing.expect(t, commands.write_text_file(tmp_efi, efi_payload))
 	testing.expect(t, commands.write_text_file(tmp_boot, boot_payload))
 	testing.expect(t, commands.write_text_file(tmp_linux, linux_payload))
 
 	// Undersized disk (< 80 MiB) refused.
-	_, small_ok := commands.install_disk_image(arena, commands.Install_Config{
-		out_path        = tmp_disk2,
-		size_mib        = 32,
-		efi_path        = tmp_efi,
-		boot_image_path = tmp_boot,
-	})
+	_, small_ok := commands.install_disk_image(arena, commands.Install_Config {
+			out_path        = tmp_disk2,
+			size_mib        = 32,
+			efi_path        = tmp_efi,
+			boot_image_path = tmp_boot,
+		})
 	testing.expect(t, !small_ok)
 
 	// 3. Install 2-partition disk (96 MiB -> 64 MiB ESP + Modus Store).
-	res2, ok2 := commands.install_disk_image(arena, commands.Install_Config{
-		out_path        = tmp_disk2,
-		size_mib        = 96,
-		efi_path        = tmp_efi,
-		boot_image_path = tmp_boot,
-	})
+	res2, ok2 := commands.install_disk_image(arena, commands.Install_Config {
+			out_path        = tmp_disk2,
+			size_mib        = 96,
+			efi_path        = tmp_efi,
+			boot_image_path = tmp_boot,
+		})
 	testing.expect(t, ok2)
 	testing.expect_value(t, res2.layout.partition_count, 2)
 	testing.expect(t, gpt_disk.gpt_guid_equal(res2.layout.partitions[0].type_guid, gpt_disk.GUID_EFI_SYSTEM))
@@ -962,13 +991,13 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 	testing.expect_value(t, res2.layout.partitions[1].first_lba % gpt_disk.GPT_ALIGN_SECTORS, u64(0))
 
 	// 4. Install 3-partition disk (96 MiB -> ESP + Modus Store + streamed Linux rootfs).
-	res3, ok3 := commands.install_disk_image(arena, commands.Install_Config{
-		out_path          = tmp_disk3,
-		size_mib          = 96,
-		efi_path          = tmp_efi,
-		boot_image_path   = tmp_boot,
-		linux_rootfs_path = tmp_linux,
-	})
+	res3, ok3 := commands.install_disk_image(arena, commands.Install_Config {
+			out_path        = tmp_disk3,
+			size_mib        = 96,
+			efi_path        = tmp_efi,
+			boot_image_path = tmp_boot,
+			linux_rootfs_path = tmp_linux,
+		})
 	testing.expect(t, ok3)
 	testing.expect_value(t, res3.layout.partition_count, 3)
 	testing.expect(t, gpt_disk.gpt_guid_equal(res3.layout.partitions[2].type_guid, gpt_disk.GUID_LINUX_FILESYSTEM))
@@ -976,19 +1005,20 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 	testing.expect_value(t, res3.linux_bytes, len(linux_payload))
 
 	disk_bytes :: 96 * 1024 * 1024
-	efi_data := transmute([]u8)efi_payload
+	efi_data := transmute([]u8) efi_payload
 	testing.expect(t, !commands.installed_disk_check(arena, tmp_disk3, disk_bytes, efi_data, boot_data[:]))
 	testing.expect(t, !commands.installed_disk_check(arena, tmp_disk2, disk_bytes - 512, efi_data, boot_data[:]))
 	// The 64 MiB fixture has two 1,025-sector FATs and one sector per cluster.
-	base := i64(res2.layout.partitions[0].first_lba) * 512
-	fat := base + 32 * 512
-	root := fat + 2 * 1025 * 512
+	base   := i64(res2.layout.partitions[0].first_lba) * 512
+	fat    := base + 32 * 512
+	root   := fat + 2 * 1025 * 512
 	slot_b := root + (3 + 1 + 2 * 129) * 512
-	places := [10]i64{
+	places := [10]i64 {
 		512, disk_bytes - 512, base + 13, fat + 6 * 4, fat + 1025 * 512 + 6 * 4,
 		root + 32 + 13, root + 5 * 32 + 1, root + 6 * 32 + 26,
 		slot_b + 65536, slot_b + 129 * 512,
 	}
+
 	for place in places {
 		value: [1]u8
 		testing.expect(t, commands.disk_read_at(tmp_disk2, place, value[:]))
@@ -998,33 +1028,37 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 		value[0] ~= 1
 		testing.expect(t, commands.disk_write_at(tmp_disk2, place, value[:]))
 	}
+
 	testing.expect(t, commands.installed_disk_check(arena, tmp_disk2, disk_bytes, efi_data, boot_data[:]))
 
 	// 5. `--update-esp` rewrites Partition 1 and keeps Partition 2 byte for byte.
-	update_args := [3]string{"install", "--out=/tmp/x.img", "--update-esp"}
+	update_args := [3]string {"install", "--out=/tmp/x.img", "--update-esp"}
 	update_opts := commands.parse_cli_args(arena, update_args[:])
 	testing.expect_value(t, update_opts.update_esp, true)
 	testing.expect_value(t, update_opts.error_message, "")
 
-	store := res2.layout.partitions[1]
+	store       := res2.layout.partitions[1]
 	store_first := i64(store.first_lba) * gpt_disk.GPT_SECTOR_SIZE
 	store_last_sector := i64(store.last_lba) * gpt_disk.GPT_SECTOR_SIZE
-	sentinel_places := [3]i64{store_first + 100, store_first + (store_last_sector - store_first) / 2, store_last_sector + 500}
-	sentinel := [8]u8{0xDE, 0xAD, 0xBE, 0xEF, 0x53, 0x45, 0x54, 0x31}
+	sentinel_places   := [3]i64 {store_first + 100, store_first + (store_last_sector - store_first) / 2, store_last_sector + 500}
+	sentinel := [8]u8 {0xDE, 0xAD, 0xBE, 0xEF, 0x53, 0x45, 0x54, 0x31}
+
 	for place in sentinel_places {
 		testing.expect(t, commands.disk_write_at(tmp_disk2, place, sentinel[:]))
 	}
+
 	new_boot := "BOTIMAGE-REPLACED-BY-UPDATE-ESP-PAYLOAD-LONGER"
 	testing.expect(t, commands.write_text_file(tmp_boot, new_boot))
-	updated, updated_ok := commands.install_disk_image(arena, commands.Install_Config{
-		out_path        = tmp_disk2,
-		efi_path        = tmp_efi,
-		boot_image_path = tmp_boot,
-		update_esp      = true,
-	})
+	updated, updated_ok := commands.install_disk_image(arena, commands.Install_Config {
+			out_path        = tmp_disk2,
+			efi_path        = tmp_efi,
+			boot_image_path = tmp_boot,
+			update_esp      = true,
+		})
 	testing.expect(t, updated_ok)
 	testing.expect_value(t, updated.boot_image_size, len(new_boot))
 	testing.expect_value(t, updated.layout.partitions[1].first_lba, store.first_lba)
+
 	for place in sentinel_places {
 		back: [8]u8
 		testing.expect(t, commands.disk_read_at(tmp_disk2, place, back[:]))
@@ -1032,12 +1066,12 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 	}
 
 	// A missing disk is refused, and not created.
-	_, missing_ok := commands.install_disk_image(arena, commands.Install_Config{
-		out_path        = "/tmp/modustool_install_test_missing.img",
-		efi_path        = tmp_efi,
-		boot_image_path = tmp_boot,
-		update_esp      = true,
-	})
+	_, missing_ok := commands.install_disk_image(arena, commands.Install_Config {
+			out_path        = "/tmp/modustool_install_test_missing.img",
+			efi_path        = tmp_efi,
+			boot_image_path = tmp_boot,
+			update_esp      = true,
+		})
 	testing.expect(t, !missing_ok)
 	testing.expect(t, !os.exists("/tmp/modustool_install_test_missing.img"))
 }

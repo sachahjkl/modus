@@ -36,7 +36,7 @@ MONITOR_GRAPH_COLUMN_WIDTH :: i32(4)
 
 // Closed refusal set returned by resizable monitor layout procedures.
 Monitor_Resize_Refusal :: enum u8 {
-	None                = 0,
+	None = 0,
 	Dimension_Too_Small = 1,
 	Dimension_Too_Large = 2,
 	Scale_Out_Of_Range  = 3,
@@ -52,14 +52,14 @@ Monitor_Surface_Budget :: struct {
 
 // Computed non-overlapping layout and resource metrics for one monitor size.
 Monitor_Layout :: struct {
-	window_width:         i32,
-	window_height:        i32,
-	scaled_width:         u32,
-	scaled_height:        u32,
-	surface_pages:        u64,
-	header:               Rect,
-	graph:                Rect,
-	process_table:        Rect,
+	window_width:  i32,
+	window_height: i32,
+	scaled_width:  u32,
+	scaled_height: u32,
+	surface_pages: u64,
+	header:        Rect,
+	graph:         Rect,
+	process_table: Rect,
 	visible_process_rows: int,
 	graph_columns:        int,
 }
@@ -114,23 +114,23 @@ monitor_compute_layout :: proc "contextless" (
 		return {}, .Budget_Exceeded
 	}
 
-	inner_w := width - 2 * MONITOR_PADDING
+	inner_w  := width - 2 * MONITOR_PADDING
 	header_y := MONITOR_PADDING
-	header := Rect{x = MONITOR_PADDING, y = header_y, width = inner_w, height = MONITOR_HEADER_HEIGHT}
+	header   := Rect {x = MONITOR_PADDING, y = header_y, width = inner_w, height = MONITOR_HEADER_HEIGHT}
 
 	remaining_h := height - 2 * MONITOR_PADDING - MONITOR_HEADER_HEIGHT - 2 * MONITOR_SECTION_GAP
-	graph_h := remaining_h / 3
+	graph_h     := remaining_h / 3
 	if graph_h < MONITOR_GRAPH_MIN_HEIGHT {
 		graph_h = MONITOR_GRAPH_MIN_HEIGHT
 	} else if graph_h > MONITOR_GRAPH_MAX_HEIGHT {
 		graph_h = MONITOR_GRAPH_MAX_HEIGHT
 	}
 	graph_y := header.y + header.height + MONITOR_SECTION_GAP
-	graph := Rect{x = MONITOR_PADDING, y = graph_y, width = inner_w, height = graph_h}
+	graph   := Rect {x = MONITOR_PADDING, y = graph_y, width = inner_w, height = graph_h}
 
 	table_y := graph.y + graph.height + MONITOR_SECTION_GAP
 	table_h := height - MONITOR_PADDING - table_y
-	table := Rect{x = MONITOR_PADDING, y = table_y, width = inner_w, height = table_h}
+	table   := Rect {x = MONITOR_PADDING, y = table_y, width = inner_w, height = table_h}
 
 	rows := 0
 	if table.height > MONITOR_TABLE_HEADER_HEIGHT {
@@ -139,14 +139,14 @@ monitor_compute_layout :: proc "contextless" (
 	cols := int(graph.width / MONITOR_GRAPH_COLUMN_WIDTH)
 
 	return Monitor_Layout {
-		window_width         = width,
-		window_height        = height,
-		scaled_width         = scaled_w,
-		scaled_height        = scaled_h,
-		surface_pages        = pages,
-		header               = header,
-		graph                = graph,
-		process_table        = table,
+		window_width  = width,
+		window_height = height,
+		scaled_width  = scaled_w,
+		scaled_height = scaled_h,
+		surface_pages = pages,
+		header        = header,
+		graph         = graph,
+		process_table = table,
 		visible_process_rows = rows,
 		graph_columns        = cols,
 	}, .None

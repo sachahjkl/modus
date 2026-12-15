@@ -19,9 +19,10 @@ op :: #import "modus:contract/operation"
 the_largest_grid_covers_the_logical_screen_from_the_default_scale :: proc(t: ^testing.T) {
 	for scale in scale_factor.Scale {
 		width, height := scale_factor.logical_screen(scale)
-		covered := int(width) / GRID_CELL_WIDTH <= COLUMNS_LIMIT && int(height) / GRID_CELL_HEIGHT <= ROWS_LIMIT
+		covered       := int(width) / GRID_CELL_WIDTH <= COLUMNS_LIMIT && int(height) / GRID_CELL_HEIGHT <= ROWS_LIMIT
 		testing.expect(t, covered, "the logical screen %dx%d at %v must fit inside COLUMNS_LIMIT x ROWS_LIMIT")
 	}
+
 	testing.expect(t, COLUMNS_LIMIT >= 240 && ROWS_LIMIT >= 67)
 	width, height := scale_factor.logical_screen(min(scale_factor.Scale))
 	testing.expect_value(t, int(width) / GRID_CELL_WIDTH, 240)
@@ -35,31 +36,33 @@ the_largest_grid_covers_the_logical_screen_from_the_default_scale :: proc(t: ^te
 // the size of the window, and no refusal.
 @(test)
 the_context_of_a_terminal_takes_each_place_once :: proc(t: ^testing.T) {
-	handles := Terminal_Handles{display = 11, ring = 12, text = 13, writer = 14, log = {handle = 15, rights = {.Write}}}
-	name := system.name_pack("flood")
+	handles := Terminal_Handles {display = 11, ring = 12, text = 13, writer = 14, log = {handle = 15, rights = {.Write}}}
+	name    := system.name_pack("flood")
 	taken_grants: system.Context_Grants
 	taken_values: system.Context_Values
 	system.grant_put(&taken_grants, GRANT_TEXT, {handle = 99, rights = {.Read, .Write}})
 	system.value_put(&taken_values, VALUE_ROWS, 7)
 	context_of(&taken_grants, &taken_values, handles, name, COLUMNS_LIMIT, ROWS_LIMIT, true)
-	testing.expect_value(t, taken_grants.refusal, system.Context_Refusal{refused = true, place = GRANT_TEXT})
+	testing.expect_value(t, taken_grants.refusal, system.Context_Refusal {refused = true, place = GRANT_TEXT})
 	testing.expect_value(t, taken_grants.grants[GRANT_TEXT].handle, system.Handle(99))
-	testing.expect_value(t, taken_values.refusal, system.Context_Refusal{refused = true, place = VALUE_ROWS})
+	testing.expect_value(t, taken_values.refusal, system.Context_Refusal {refused = true, place = VALUE_ROWS})
 	testing.expect_value(t, taken_values.values[VALUE_ROWS], u64(7))
 	grants: system.Context_Grants
 	values: system.Context_Values
 	context_of(&grants, &values, handles, name, COLUMNS_LIMIT, ROWS_LIMIT, true)
 	_, _, refused := system.context_refusal_of(&grants, &values)
 	testing.expect(t, !refused)
-	testing.expect_value(t, grants.grants[system.GRANT_DISPLAY], system.Grant{handle = 11, rights = {.Read, .Write}})
-	testing.expect_value(t, grants.grants[GRANT_RING], system.Grant{handle = 12, rights = {.Read, .Write}})
-	testing.expect_value(t, grants.grants[GRANT_TEXT], system.Grant{handle = 13, rights = {.Read}})
-	testing.expect_value(t, grants.grants[GRANT_PROCESS], system.Grant{handle = 14, rights = {.Read}})
+	testing.expect_value(t, grants.grants[system.GRANT_DISPLAY], system.Grant {handle = 11, rights = {.Read, .Write}})
+	testing.expect_value(t, grants.grants[GRANT_RING], system.Grant {handle = 12, rights = {.Read, .Write}})
+	testing.expect_value(t, grants.grants[GRANT_TEXT], system.Grant {handle = 13, rights = {.Read}})
+	testing.expect_value(t, grants.grants[GRANT_PROCESS], system.Grant {handle = 14, rights = {.Read}})
 	testing.expect_value(t, grants.grants[op.CONTEXT_LOG], handles.log)
-	testing.expect_value(t, grants.taken, bit_set[0 ..< op.CONTEXT_HANDLES; u32]{system.GRANT_DISPLAY, GRANT_RING, GRANT_TEXT, GRANT_PROCESS, op.CONTEXT_LOG})
+	testing.expect_value(t, grants.taken, bit_set[0..<op.CONTEXT_HANDLES; u32] {system.GRANT_DISPLAY, GRANT_RING, GRANT_TEXT, GRANT_PROCESS, op.CONTEXT_LOG})
+
 	for word, index in name {
 		testing.expect_value(t, values.values[VALUE_NAME + index], word)
 	}
+
 	testing.expect_value(t, values.values[VALUE_COLUMNS], u64(COLUMNS_LIMIT))
 	testing.expect_value(t, values.values[VALUE_ROWS], u64(ROWS_LIMIT))
 	testing.expect_value(t, values.values[VALUE_MEASURE], u64(1))
@@ -71,11 +74,13 @@ the_context_of_a_terminal_takes_each_place_once :: proc(t: ^testing.T) {
 @(test)
 kind_of_ring_word_refuses_a_word_that_names_no_record :: proc(t: ^testing.T) {
 	refused := u32.[u32(Kind.None), u32(max(Kind)) + 1, max(u32)]
+
 	for word in refused {
 		read, ok := kind_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no record, and it is taken")
 		testing.expect_value(t, read, Kind.None)
 	}
+
 	for member in Kind {
 		if member != .None {
 			read, ok := kind_of_ring_word(u32(member))
@@ -92,35 +97,39 @@ kind_of_ring_word_refuses_a_word_that_names_no_record :: proc(t: ^testing.T) {
 @(test)
 input_of_record_refuses_a_kind_that_names_no_input :: proc(t: ^testing.T) {
 	refused_kinds := u32.[u32(Input.None), u32(max(Input)) + 1, 1 << 31, max(u32)]
+
 	for kind in refused_kinds {
-		record := ring.Record{kind = kind, tag = max(u32)}
+		record := ring.Record {kind = kind, tag = max(u32)}
+
 		for &value in record.values {
 			value = max(u64)
 		}
+
 		given, ok := input_of_record(record)
 		testing.expect(t, !ok, "the kind %d names no input, and it is taken")
-		testing.expect_value(t, given, Input_Record{})
+		testing.expect_value(t, given, Input_Record {})
 	}
-	key_record := ring.Record{kind = u32(Input.Key), tag = 0x1C}
+
+	key_record := ring.Record {kind = u32(Input.Key), tag = 0x1C}
 	key_record.values[0] = 0x11_0000 // Past the last code point: no character.
 	key_record.values[1] = 2
 	given, ok := input_of_record(key_record)
 	testing.expect(t, ok)
-	testing.expect_value(t, given, Input_Record{kind = .Key, key = {code = 0x1C, character = 0, modifiers = 2}})
+	testing.expect_value(t, given, Input_Record {kind = .Key, key = {code = 0x1C, character = 0, modifiers = 2}})
 	// The serial of the compositor comes back as it is, the largest too.
 	key_record.values[2] = max(u64)
 	given, ok = input_of_record(key_record)
 	testing.expect(t, ok)
 	testing.expect_value(t, given.key.serial, max(u64))
-	list_record := ring.Record{kind = u32(Input.List_First)}
+	list_record := ring.Record {kind = u32(Input.List_First)}
 	list_record.values[0] = max(u64)
 	given, ok = input_of_record(list_record)
 	testing.expect(t, ok)
-	testing.expect_value(t, given, Input_Record{kind = .List_First, list_first = int(max(i32))})
+	testing.expect_value(t, given, Input_Record {kind = .List_First, list_first = int(max(i32))})
 	list_record.values[0] = 3
 	given, ok = input_of_record(list_record)
 	testing.expect(t, ok)
-	testing.expect_value(t, given, Input_Record{kind = .List_First, list_first = 3})
+	testing.expect_value(t, given, Input_Record {kind = .List_First, list_first = 3})
 
 	// Resized border: refuses 0, past COLUMNS_LIMIT, past ROWS_LIMIT, and max(u64).
 	bad_resizes := ([2]u64).[
@@ -131,19 +140,21 @@ input_of_record_refuses_a_kind_that_names_no_input :: proc(t: ^testing.T) {
 		{10, ROWS_LIMIT + 1},
 		{max(u64), max(u64)},
 	]
+
 	for pair in bad_resizes {
-		resized_record := ring.Record{kind = u32(Input.Resized), values = {0 = pair[0], 1 = pair[1]}}
-		given, ok = input_of_record(resized_record)
-		testing.expect(t, !ok && given == Input_Record{}, "Resized %dx%d must be refused")
+		resized_record := ring.Record {kind = u32(Input.Resized), values = {0 = pair[0], 1 = pair[1]}}
+		given, ok       = input_of_record(resized_record)
+		testing.expect(t, !ok && given == Input_Record {}, "Resized %dx%d must be refused")
 	}
-	resized_ok := ring.Record{kind = u32(Input.Resized), values = {0 = 1, 1 = 1}}
-	given, ok = input_of_record(resized_ok)
+
+	resized_ok := ring.Record {kind = u32(Input.Resized), values = {0 = 1, 1 = 1}}
+	given, ok   = input_of_record(resized_ok)
 	testing.expect(t, ok)
-	testing.expect_value(t, given, Input_Record{kind = .Resized, columns = 1, rows = 1})
-	resized_max := ring.Record{kind = u32(Input.Resized), values = {0 = COLUMNS_LIMIT, 1 = ROWS_LIMIT}}
-	given, ok = input_of_record(resized_max)
+	testing.expect_value(t, given, Input_Record {kind = .Resized, columns = 1, rows = 1})
+	resized_max := ring.Record {kind = u32(Input.Resized), values = {0 = COLUMNS_LIMIT, 1 = ROWS_LIMIT}}
+	given, ok    = input_of_record(resized_max)
 	testing.expect(t, ok)
-	testing.expect_value(t, given, Input_Record{kind = .Resized, columns = COLUMNS_LIMIT, rows = ROWS_LIMIT})
+	testing.expect_value(t, given, Input_Record {kind = .Resized, columns = COLUMNS_LIMIT, rows = ROWS_LIMIT})
 }
 
 // The key serial of an Edit record is kept only up to the newest serial
@@ -172,10 +183,10 @@ edit_key_serial_take_refuses_a_serial_that_was_not_forwarded :: proc(t: ^testing
 hint_form_for_each_width :: proc(t: ^testing.T) {
 	Case :: struct {
 		long_count, short_count, columns: int,
-		form:                             Hint_Form,
-		shown:                            int,
+		form:  Hint_Form,
+		shown: int,
 	}
-	cases := Case .[
+	cases := Case.[
 		{60, 30, 104, .Long, 60}, // The long form fits.
 		{104, 30, 104, .Long, 104}, // It fits exactly.
 		{105, 30, 104, .Short, 30}, // One cell too long: the short form.
@@ -184,6 +195,7 @@ hint_form_for_each_width :: proc(t: ^testing.T) {
 		{0, 0, 40, .Long, 0}, // No hint.
 		{50, 20, -3, .Short, 0}, // A width under zero shows nothing.
 	]
+
 	for item, index in cases {
 		form, shown := hint_form_choose(item.long_count, item.short_count, item.columns)
 		testing.expect(t, form == item.form && shown == item.shown, "case %d: %v %d cells, not %v %d cells")
@@ -204,9 +216,11 @@ a_record_cuts_after_a_whole_character :: proc(t: ^testing.T) {
 	// the last "é".
 	long: [RUN_LIMIT + 1]u8
 	long[0] = 'a'
+
 	for index := 1; index + 1 < len(long); index += 2 {
 		long[index], long[index + 1] = 0xC3, 0xA9
 	}
+
 	testing.expect_value(t, record_part(string(long[:]), RUN_LIMIT), RUN_LIMIT - 1)
 }
 
@@ -217,7 +231,7 @@ a_record_cuts_after_a_whole_character :: proc(t: ^testing.T) {
 list_rows_go_to_one_list :: proc(t: ^testing.T) {
 	keeping: List_Keeping
 	name := "monitor.count"
-	list_keep_row(&keeping, {0 = 0, 1 = 7, 2 = 1}, transmute([]u8)name, nil)
+	list_keep_row(&keeping, {0 = 0, 1 = 7, 2 = 1}, transmute([]u8) name, nil)
 	list_keep_show(&keeping, {0 = 1, 1 = 0, 3 = 1})
 	testing.expect_value(t, keeping.shown.row_count, 1)
 	testing.expect_value(t, string(keeping.shown.rows[0].text[:keeping.shown.rows[0].length]), "monitor.count")
@@ -227,9 +241,11 @@ list_rows_go_to_one_list :: proc(t: ^testing.T) {
 	// A List of 8 rows with no List_Row before it.
 	list_keep_show(&keeping, {0 = 8, 1 = NO_CHOICE})
 	testing.expect_value(t, keeping.shown.row_count, LIST_ROWS)
+
 	for row, index in keeping.shown.rows {
 		testing.expect(t, row.length == 0, "row %d of the second list is empty, not a row of the list before")
 	}
+
 	testing.expect_value(t, keeping.shown.chosen, -1)
 }
 
@@ -240,20 +256,22 @@ list_rows_go_to_one_list :: proc(t: ^testing.T) {
 list_row_keeps_the_icon_of_its_kind :: proc(t: ^testing.T) {
 	keeping: List_Keeping
 	name := "monitor"
-	list_keep_row(&keeping, {0 = 1, 1 = 7, 4 = u64(max(List_Icon)) + 1}, transmute([]u8)name, nil)
-	list_keep_row(&keeping, {0 = 2, 1 = 7, 4 = 1 << 32}, transmute([]u8)name, nil)
-	list_keep_row(&keeping, {0 = 3, 1 = 7, 4 = max(u64)}, transmute([]u8)name, nil)
+	list_keep_row(&keeping, {0 = 1, 1 = 7, 4 = u64(max(List_Icon)) + 1}, transmute([]u8) name, nil)
+	list_keep_row(&keeping, {0 = 2, 1 = 7, 4 = 1 << 32}, transmute([]u8) name, nil)
+	list_keep_row(&keeping, {0 = 3, 1 = 7, 4 = max(u64)}, transmute([]u8) name, nil)
 	testing.expect_value(t, keeping.rows_refused, 3)
+
 	for row in keeping.next {
 		testing.expect_value(t, row.length, 0)
 	}
-	list_keep_row(&keeping, {0 = 0, 1 = 7, 4 = u64(List_Icon.Module)}, transmute([]u8)name, nil)
-	list_keep_row(&keeping, {0 = 1, 1 = 7, 4 = u64(max(List_Icon))}, transmute([]u8)name, nil)
+
+	list_keep_row(&keeping, {0 = 0, 1 = 7, 4 = u64(List_Icon.Module)}, transmute([]u8) name, nil)
+	list_keep_row(&keeping, {0 = 1, 1 = 7, 4 = u64(max(List_Icon))}, transmute([]u8) name, nil)
 	list_keep_show(&keeping, {0 = 2, 1 = NO_CHOICE})
 	testing.expect_value(t, keeping.rows_refused, 3)
 	testing.expect_value(t, keeping.shown.rows[0].icon, List_Icon.Module)
 	testing.expect_value(t, keeping.shown.rows[1].icon, max(List_Icon))
-	list_keep_row(&keeping, {0 = 0, 1 = 7}, transmute([]u8)name, nil)
+	list_keep_row(&keeping, {0 = 0, 1 = 7}, transmute([]u8) name, nil)
 	list_keep_show(&keeping, {0 = 1, 1 = NO_CHOICE})
 	testing.expect_value(t, keeping.shown.rows[0].icon, List_Icon.None)
 }
@@ -284,9 +302,11 @@ record_text_of_a_long_line :: proc(t: ^testing.T) {
 	buffer: [RUN_LIMIT]u8
 	testing.expect_value(t, record_text("a short line", &buffer), "a short line")
 	long: [RUN_LIMIT + 44]u8
+
 	for &b in long {
 		b = 'x'
 	}
+
 	text := record_text(string(long[:]), &buffer)
 	testing.expect_value(t, len(text), RUN_LIMIT)
 	// 44 dropped, 21 bytes of mark: 235 bytes stay, 65 are missing.

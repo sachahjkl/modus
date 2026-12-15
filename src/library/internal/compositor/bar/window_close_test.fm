@@ -17,12 +17,14 @@ a_close_ready_with_no_press_or_a_value_stops_nothing :: proc(t: ^testing.T) {
 	testing.expect(t, refused && cause == .None)
 	testing.expect(t, !close_stop_waits(&close))
 	testing.expect(t, close_press(&close, 1000))
-	for place in 0 ..< 7 {
+
+	for place in 0..<7 {
 		values: [7]u64
-		values[place] = 1
+		values[place]  = 1
 		cause, refused = close_answer(&close, close.tag, values, true)
 		testing.expect(t, refused && cause == .None, "a value at %v was taken")
 	}
+
 	testing.expect_value(t, close.answers_refused, 8)
 	testing.expect(t, !close_stop_waits(&close))
 	cause, refused = close_answer(&close, close.tag, {}, true)
@@ -71,7 +73,7 @@ the_bound_makes_the_stop_due_once :: proc(t: ^testing.T) {
 @(test)
 an_answer_and_the_bound_in_one_turn_send_one_stop :: proc(t: ^testing.T) {
 	close: Window_Close
-	_ = close_press(&close, 1000)
+	_         = close_press(&close, 1000)
 	cause, _ := close_answer(&close, close.tag, {}, true)
 	testing.expect_value(t, cause, Close_Stop_Cause.Answered)
 	testing.expect_value(t, close_turn(&close, 1000 + BOUND), Close_Stop_Cause.None)
@@ -90,11 +92,13 @@ a_full_control_ring_keeps_the_stop_waiting :: proc(t: ^testing.T) {
 	close: Window_Close
 	_ = close_press(&close, 1000)
 	_ = close_turn(&close, 1000 + BOUND)
-	for _ in 0 ..< 3 {
+
+	for _ in 0..<3 {
 		testing.expect(t, close_stop_waits(&close), "the ring refused: the stop still waits")
 		_, due := close_wake(&close)
 		testing.expect(t, !due)
 	}
+
 	close_stop_taken(&close)
 	testing.expect(t, !close_stop_waits(&close))
 }
@@ -104,7 +108,7 @@ a_full_control_ring_keeps_the_stop_waiting :: proc(t: ^testing.T) {
 @(test)
 a_slot_after_client_remove_starts_with_no_close :: proc(t: ^testing.T) {
 	close: Window_Close
-	_ = close_press(&close, 1000)
+	_    = close_press(&close, 1000)
 	_, _ = close_answer(&close, close.tag, {}, true)
 	close_stop_taken(&close)
 	close = {}
@@ -121,23 +125,29 @@ only_the_principal_ends_a_refused_close :: proc(t: ^testing.T) {
 	first, second: Window_Close
 	_, refused := close_answer(&first, 0, {}, false)
 	testing.expect(t, refused && !close_choose(&first, .Discard))
-	for close in ([]^Window_Close{&first, &second}) {
+
+	for close in ([]^Window_Close { &first, &second }) {
 		testing.expect(t, close_press(close, 1))
-		for place in 0 ..< 7 {
+
+		for place in 0..<7 {
 			values: [7]u64
 			values[place] = max(u64)
-			_, refused = close_answer(close, close.tag, values, false)
+			_, refused    = close_answer(close, close.tag, values, false)
 			testing.expect(t, refused && !close.choosing)
 		}
+
 		_, refused = close_answer(close, close.tag, {}, false)
 		testing.expect(t, !refused && close.choosing)
-		for kept in ([]bool{false, true}) {
+
+		for kept in ([]bool { false, true }) {
 			_, refused = close_answer(close, close.tag, {}, kept)
 			testing.expect(t, refused && !close.stop_due)
 		}
+
 		_, due := close_wake(close)
 		testing.expect(t, !due && close_turn(close, BOUND + 1) == .None)
 	}
+
 	old := first.tag
 	testing.expect(t, close_choose(&first, .Retry) && close_press(&first, BOUND + 2))
 	_, refused = close_answer(&first, old, {}, false)

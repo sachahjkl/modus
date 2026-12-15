@@ -34,33 +34,40 @@ spleen_ink_stays_inside_its_measured_box :: proc(t: ^testing.T) {
 	pixels, pixels_ok := memory.arena_allocate_slice(&arena, Color, WIDTH * HEIGHT)
 	testing.expect(t, pixels_ok, "slice spleen box pixels")
 	if !pixels_ok do return
-	canvas := Canvas{pixels = raw_data(pixels), width = WIDTH, height = HEIGHT, stride = WIDTH}
-	sizes := int.[8, TEXT_CAPTION, 15, 16, 17, 20, 28, 30, 31, 32, 33]
+	canvas := Canvas {pixels = raw_data(pixels), width = WIDTH, height = HEIGHT, stride = WIDTH}
+	sizes  := int.[8, TEXT_CAPTION, 15, 16, 17, 20, 28, 30, 31, 32, 33]
+
 	for size_pixels in sizes {
 		size := size_pixels * text_rendering.SUBPIXEL
 		if text_rendering.size_check(size) != .None {
 			continue
 		}
-		for character in 33 ..= 126 {
-			one := [2]u8{u8(character), u8(character)}
-			text := transmute(string)one[:]
+
+		for character in 33..=126 {
+			one  := [2]u8 {u8(character), u8(character)}
+			text := transmute(string) one[:]
+
 			for &pixel in pixels {
 				pixel = 0
 			}
+
 			width := len(text) * cell_advance(size)
-			end := text_sized(canvas, LEFT, 8, text, 0xFFFFFF, size)
+			end   := text_sized(canvas, LEFT, 8, text, 0xFFFFFF, size)
 			testing.expect(t, end == LEFT + width, "spleen draw end differs from measured width")
 			outside := 0
-			for row in 0 ..< HEIGHT {
-				for column in 0 ..< WIDTH {
+
+			for row in 0..<HEIGHT {
+				for column in 0..<WIDTH {
 					if (column < LEFT || column >= LEFT + width) && pixels[row * WIDTH + column] != 0 {
 						outside += 1
 					}
 				}
 			}
+
 			testing.expect(t, outside == 0, "spleen ink outside measured box")
 		}
 	}
+
 	// The advance of Spleen is its glyph at its scale: under the body, at
 	// the body, between the body and twice the body (a heading, whose
 	// letters stood apart in a wider cell), and at twice the body.
@@ -72,34 +79,40 @@ spleen_ink_stays_inside_its_measured_box :: proc(t: ^testing.T) {
 	// its scale 2.
 	testing.expect_value(t, cell_advance(31 * text_rendering.SUBPIXEL), 2 * CELL_WIDTH)
 	testing.expect_value(t, cell_advance(32 * text_rendering.SUBPIXEL), 2 * CELL_WIDTH)
+
 	// Between two glyphs of a word at the size of a heading, the empty
 	// columns are those that the glyphs of Spleen leave themselves, at
 	// most two: "mm" read as "m m" with the cell of the size.
 	for &pixel in pixels {
 		pixel = 0
 	}
-	size := 28 * text_rendering.SUBPIXEL
-	_ = text_sized(canvas, LEFT, 8, "mm", 0xFFFFFF, size)
+
+	size    := 28 * text_rendering.SUBPIXEL
+	_        = text_sized(canvas, LEFT, 8, "mm", 0xFFFFFF, size)
 	advance := cell_advance(size)
 	column_has_ink :: proc(buf: []Color, column: int) -> bool {
-		for row in 0 ..< HEIGHT {
+		for row in 0..<HEIGHT {
 			if buf[row * WIDTH + column] != 0 {
 				return true
 			}
 		}
+
 		return false
 	}
 	first_right, second_left := -1, -1
-	for column in LEFT ..< LEFT + advance {
+
+	for column in LEFT..<LEFT + advance {
 		if column_has_ink(pixels, column) {
 			first_right = column
 		}
 	}
+
 	for column := LEFT + 2 * advance - 1; column >= LEFT + advance; column -= 1 {
 		if column_has_ink(pixels, column) {
 			second_left = column
 		}
 	}
+
 	testing.expect(t, first_right >= 0 && second_left >= 0 && second_left - first_right - 1 <= 2, "the two letters of mm stand too far apart")
 }
 
@@ -125,13 +138,14 @@ spleen_advance_of_a_scaled_draw :: proc(t: ^testing.T) {
 	pixels, pixels_ok := memory.arena_allocate_slice(&arena, Color, WIDTH * HEIGHT)
 	testing.expect(t, pixels_ok, "slice spleen advance pixels")
 	if !pixels_ok do return
-	canvas := Canvas{pixels = raw_data(pixels), width = WIDTH, height = HEIGHT, stride = WIDTH}
+	canvas         := Canvas {pixels = raw_data(pixels), width = WIDTH, height = HEIGHT, stride = WIDTH}
 	body_on_screen := 20 * text_rendering.SUBPIXEL // The body at 1.25.
 	// The columns with ink of "HH", from LEFT.
 	ink_columns :: proc(buf: []Color) -> (first, last: int) {
 		first, last = -1, -1
-		for column in 0 ..< WIDTH {
-			for row in 0 ..< HEIGHT {
+
+		for column in 0..<WIDTH {
+			for row in 0..<HEIGHT {
 				if buf[row * WIDTH + column] != 0 {
 					if first < 0 {
 						first = column
@@ -141,6 +155,7 @@ spleen_advance_of_a_scaled_draw :: proc(t: ^testing.T) {
 				}
 			}
 		}
+
 		return first, last
 	}
 	Case :: struct {
@@ -149,7 +164,7 @@ spleen_advance_of_a_scaled_draw :: proc(t: ^testing.T) {
 		taken:   int, // The advance that the draw takes.
 		glyph:   int, // The width of a glyph: 8 times its scale.
 	}
-	cases := Case .[
+	cases := Case.[
 		{body_on_screen, 0, CELL_WIDTH, CELL_WIDTH},
 		{body_on_screen, -10, CELL_WIDTH, CELL_WIDTH},
 		{body_on_screen, 10, 10, CELL_WIDTH},
@@ -163,10 +178,12 @@ spleen_advance_of_a_scaled_draw :: proc(t: ^testing.T) {
 		// pass into the next character, so it takes scale 1.
 		{32 * text_rendering.SUBPIXEL, 12, 12, CELL_WIDTH},
 	]
+
 	for each in cases {
 		for &pixel in pixels {
 			pixel = 0
 		}
+
 		end := text_sized(canvas, LEFT, 4, "HH", 0xFFFFFF, each.size, false, OPAQUE, each.advance)
 		testing.expect(t, end == LEFT + 2 * each.taken, "spleen scaled draw end mismatch")
 		first, last := ink_columns(pixels)

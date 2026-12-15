@@ -58,9 +58,9 @@ screen_rectangle_of :: proc "contextless" (x, y, width, height: int) -> Rectangl
 // compositor named last. It gives true when the scale changed: the whole
 // screen is damage.
 desktop_scale_take :: proc "contextless" (choice: settings.Choice, read_ok: bool) -> (changed: bool) {
-	taken := bar.scale_after_read(scale, choice.scale, read_ok)
+	taken  := bar.scale_after_read(scale, choice.scale, read_ok)
 	changed = taken != scale || desktop_width == 0
-	scale = taken
+	scale   = taken
 	desktop_size_follow_screen(changed)
 	return changed
 }
@@ -75,6 +75,7 @@ desktop_size_follow_screen :: proc "contextless" (zones: bool) {
 	desktop_width, desktop_height = logical_pixel_of(screen.width), logical_pixel_of(screen.height)
 	if zones {
 		desktop_features_resize() // desktop_features.odin
+
 		for &client in clients {
 			if client.created && is_unlock_client(&client) {
 				client.x, client.y = unlock_card_origin(&client)
@@ -95,21 +96,21 @@ desktop_size_follow_screen :: proc "contextless" (zones: bool) {
 // the surface at 1:1 scale from its corner and crops it strictly to this box.
 interior_screen_box :: proc "contextless" (client: ^Client) -> bar.Screen_Box {
 	_, _, content_x, content_y, content_w, content_h, _, _ := window_content_box(client)
-	box := bar.screen_box_of({content_x, content_y, content_x + content_w, content_y + content_h}, scale)
-	clip_left := 0
-	clip_top := 0
-	clip_right := screen.width
+	box         := bar.screen_box_of({content_x, content_y, content_x + content_w, content_y + content_h}, scale)
+	clip_left   := 0
+	clip_top    := 0
+	clip_right  := screen.width
 	clip_bottom := screen.height
 	if tiling_session_is_i3() && !is_unlock_client(client) {
-		work := tiling_i3_work_rect(desktop_width, desktop_height)
-		clip_left = max(0, screen_pixel_of(work.x))
-		clip_top = max(0, screen_pixel_of(work.y))
-		clip_right = min(screen.width, screen_pixel_of(work.x + work.width))
+		work       := tiling_i3_work_rect(desktop_width, desktop_height)
+		clip_left   = max(0, screen_pixel_of(work.x))
+		clip_top    = max(0, screen_pixel_of(work.y))
+		clip_right  = min(screen.width, screen_pixel_of(work.x + work.width))
 		clip_bottom = min(screen.height, screen_pixel_of(work.y + work.height))
 	}
-	left := max(box.left, clip_left)
-	top := max(box.top, clip_top)
-	right := min(box.right, clip_right)
+	left   := max(box.left, clip_left)
+	top    := max(box.top, clip_top)
+	right  := min(box.right, clip_right)
 	bottom := min(box.bottom, clip_bottom)
 	if right <= left || bottom <= top {
 		return {left, top, left, top}
@@ -143,11 +144,13 @@ window_declined_scale_in_force :: proc "contextless" (client: ^Client) -> bool {
 // force.
 windows_declined_count :: proc "contextless" () -> int {
 	count := 0
+
 	for &client in clients {
 		if window_declined_scale_in_force(&client) {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -156,7 +159,7 @@ windows_declined_count :: proc "contextless" () -> int {
 // window whose fit waits (scale_due) is named the scale that it was told
 // before, so its fit request is not declined by a release.
 settings_changed_send :: proc "contextless" (client: ^Client) {
-	told := client.scale_due ? client.scale_told : window_effective_scale(client)
+	told := client.scale_due ?client.scale_told: window_effective_scale(client)
 	client.scale_told = told
 	send(client, .Presentation, {0 = settings_count_told, 1 = u64(told), 2 = u64(windows_declined_told), 3 = presentation_told[0], 4 = presentation_told[1], 5 = presentation_told[2], 6 = presentation_told[3]})
 }
@@ -174,7 +177,7 @@ window_scale_step :: proc "contextless" (client: ^Client) -> (sent: bool) {
 		return false
 	}
 	if client.fit_due {
-		client.fit_due = false
+		client.fit_due         = false
 		client.fit_after_scale = false
 		x, y, width, height, wanted_width, wanted_height := window_fit_target(client)
 		switch bar.fit_order(client.width, client.height, width, height) {
@@ -234,22 +237,22 @@ window_fit_target :: proc "contextless" (client: ^Client) -> (x, y, width, heigh
 		x, y = zone_x, zone_y
 		if client.resizable {
 			limits := size_range_of(client)
-			width = clamp(outer_width - chrome_width, limits.least_width, limits.largest_width)
-			height = clamp(outer_height - chrome_height, limits.least_height, limits.largest_height)
+			width   = clamp(outer_width - chrome_width, limits.least_width, limits.largest_width)
+			height  = clamp(outer_height - chrome_height, limits.least_height, limits.largest_height)
 		}
 	}
 	wanted_width, wanted_height = width, height
-	work_box := desktop_work_box()
+	work_box  := desktop_work_box()
 	eff_scale := window_effective_scale(client)
-	work_w := work_box.width
-	work_h := work_box.height
+	work_w    := work_box.width
+	work_h    := work_box.height
 	if eff_scale != scale && eff_scale != 0 {
 		phys_w := scale_factor.screen_pixel_of_logical_pixel(i32(work_box.width), scale)
 		phys_h := scale_factor.screen_pixel_of_logical_pixel(i32(work_box.height), scale)
-		work_w = int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_w), eff_scale))
-		work_h = int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_h), eff_scale))
+		work_w  = int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_w), eff_scale))
+		work_h  = int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_h), eff_scale))
 	}
-	work := bar.Work_Box{left = work_box.x, top = work_box.y, width = work_w, height = work_h}
+	work := bar.Work_Box {left = work_box.x, top = work_box.y, width = work_w, height = work_h}
 	fitted_x, fitted_y: int
 	fitted_x, fitted_y, width, height = bar.window_fit({x = x, y = y, width = width, height = height, chrome_width = chrome_width, chrome_height = chrome_height}, work)
 	if !maximized {
@@ -276,6 +279,7 @@ windows_declined_tell :: proc "contextless" () {
 		return
 	}
 	windows_declined_told = count
+
 	for &client in clients {
 		if client.ring.head != nil {
 			settings_changed_send(&client)
@@ -296,6 +300,7 @@ windows_at_scale_check :: proc "contextless" () {
 		return
 	}
 	windows: u64
+
 	for &client in clients {
 		if !client.created {
 			continue
@@ -310,8 +315,9 @@ windows_at_scale_check :: proc "contextless" () {
 		}
 		windows += 1
 	}
+
 	windows_at_scale_due = false
-	system.log_fact(.Info, Windows_At_Scale{windows = windows, scale = u64(scale)})
+	system.log_fact(.Info, Windows_At_Scale {windows = windows, scale = u64(scale)})
 }
 
 // window_frame_inner gives the part of the screen of the interior of a
@@ -319,9 +325,11 @@ windows_at_scale_check :: proc "contextless" () {
 window_frame_inner :: proc "contextless" (client: ^Client) -> bar.Screen_Box {
 	parts := bar.frame_parts(client.x, client.y, client.width, client.height, BORDER, TITLE_HEIGHT)
 	on_screen: [4]bar.Screen_Box
+
 	for part, index in parts {
 		on_screen[index] = bar.screen_box_of(part, scale)
 	}
+
 	return bar.frame_inner(on_screen)
 }
 
@@ -333,10 +341,10 @@ surface_screen_box :: proc "contextless" (client: ^Client) -> bar.Screen_Box {
 	origin_x := screen_pixel_of(content_x)
 	origin_y := screen_pixel_of(content_y)
 	interior := interior_screen_box(client)
-	left := max(origin_x, interior.left)
-	top := max(origin_y, interior.top)
-	right := min(origin_x + client.surface.width, interior.right)
-	bottom := min(origin_y + client.surface.height, interior.bottom)
+	left     := max(origin_x, interior.left)
+	top      := max(origin_y, interior.top)
+	right    := min(origin_x + client.surface.width, interior.right)
+	bottom   := min(origin_y + client.surface.height, interior.bottom)
 	if right <= left || bottom <= top {
 		return {left, top, left, top}
 	}

@@ -60,18 +60,21 @@ HEX_DIGITS :: "0123456789abcdef"
 @(private = "file")
 hash_hex :: proc "contextless" (hash: blake3.Hash) -> (text: [64]u8) {
 	digits := HEX_DIGITS
+
 	for byte_value, index in hash {
-		text[2 * index] = digits[byte_value >> 4]
+		text[2 * index]     = digits[byte_value >> 4]
 		text[2 * index + 1] = digits[byte_value & 0x0f]
 	}
+
 	return text
 }
 
 @(private = "file")
 child_seed_values :: proc "contextless" (ctx: ^system.Context) -> (values: [op.CONTEXT_VALUES]u64) {
-	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
+	for index in 0..<op.CONTEXT_VALUE_SEED_COUNT {
 		values[op.CONTEXT_VALUE_SEED + index] = ctx.values[op.CONTEXT_VALUE_SEED + index]
 	}
+
 	// Preserve Seed_Strength.None: the recipe hash seed is public and deterministic.
 	values[op.CONTEXT_VALUE_SEED_STRENGTH] = u64(op.Seed_Strength.None)
 	return values
@@ -79,9 +82,9 @@ child_seed_values :: proc "contextless" (ctx: ^system.Context) -> (values: [op.C
 
 @(private = "file")
 log_builder_failure :: proc "contextless" (step: u64, error: ^errors.Error_Record) {
-	kind := error != nil ? error.kind : 0
-	value := error != nil ? error.value : 0
-	system.log_fact(.Warning, C_Builder_Failed{step = step, error_kind = kind, error_value = value})
+	kind  := error != nil ?error.kind: 0
+	value := error != nil ?error.value: 0
+	system.log_fact(.Warning, C_Builder_Failed {step = step, error_kind = kind, error_value = value})
 }
 
 @(private = "file")
@@ -118,14 +121,15 @@ resolve_source_in_tree :: proc "contextless" (
 	error: ^errors.Error_Record,
 ) -> (file_hash: blake3.Hash, outcome: call_outcome.Call_Outcome) {
 	current_tree := root_tree_hash
-	rest := path
+	rest         := path
+
 	for {
 		segment, next, seg_ok := path_segment_next(rest)
 		if !seg_ok {
 			return {}, fail_outcome(error, .Argument_Refused, .Bad_Value, .None, 2)
 		}
 		name := hash_hex(current_tree)
-		args := [2]isolated.Argument{{integer = u64(storage.ROOT)}, {text = name[:]}}
+		args := [2]isolated.Argument {{integer = u64(storage.ROOT)}, {text = name[:]}}
 		tree_size, text, status, _ := storage.call(input_store, "tree_read", args[:], error)
 		if status != .Ok || tree_size < 0 || len(text) > len(tree_buffer) {
 			if error == nil || error.kind == 0 {
@@ -153,7 +157,7 @@ resolve_source_in_tree :: proc "contextless" (
 			return {}, fail_outcome(error, .Nothing_Has_That_Name, .Absent, .Objects, 2)
 		}
 		current_tree = entry.hash
-		rest = next
+		rest         = next
 	}
 }
 
@@ -168,7 +172,7 @@ read_blob_to_memory :: proc "contextless" (
 	error: ^errors.Error_Record,
 ) -> (handle: system.Handle, addr: rawptr, bytes: []u8, outcome: call_outcome.Call_Outcome) {
 	hex_name := hash_hex(expected_hash)
-	name := string(hex_name[:])
+	name     := string(hex_name[:])
 	size, size_status := storage.size(input_store, storage.ROOT, name, error)
 	if size_status == .Absent {
 		return 0, nil, nil, fail_outcome(error, .Nothing_Has_That_Name, .Absent, .Objects, 1)
@@ -186,8 +190,9 @@ read_blob_to_memory :: proc "contextless" (
 		system.close(mem_handle)
 		return 0, nil, nil, fail_outcome(error, system.own_operation_outcome(map_status), .Refused, .Kernel_Status, 1, 0, 0, i64(map_status))
 	}
-	dst := ([^]u8)(mapped)[:size]
+	dst        := ([^]u8)(mapped)[:size]
 	read_total := u64(0)
+
 	for read_total < u64(size) {
 		end := min(read_total + STORE_PIECE_BYTES, u64(size))
 		chunk, read_status := storage.read_range(input_store, storage.ROOT, name, read_total, dst[read_total:end], error)
@@ -201,6 +206,7 @@ read_blob_to_memory :: proc "contextless" (
 		}
 		read_total += u64(len(chunk))
 	}
+
 	if blake3.hash(dst) != expected_hash {
 		system.memory_unmap(mapped)
 		system.close(mem_handle)
@@ -223,6 +229,7 @@ write_output_blob :: proc "contextless" (
 		return status == .Ok && gen >= 0
 	}
 	committed := 0
+
 	for written := 0; written < len(data); {
 		part := data[written:min(written + STORE_PIECE_BYTES, len(data))]
 		if _, status := storage.write_range(output_store, storage.ROOT, name, u64(written), part, error); status != .Ok {
@@ -238,6 +245,7 @@ write_output_blob :: proc "contextless" (
 			committed = written
 		}
 	}
+
 	if storage.set_size(output_store, storage.ROOT, name, u64(len(data)), error) != .Ok {
 		_ = storage.drop_pending(output_store, storage.ROOT, name, error)
 		return false
@@ -272,14 +280,15 @@ call_child_sized :: proc "contextless" (
 		return 0, 0, fail_outcome(error, .Operation_Unsupported, .Unsupported, .Modules)
 	}
 	bytes := min(first_bytes, most_bytes)
-	for attempt in 0 ..< 2 {
+
+	for attempt in 0..<2 {
 		pages := max((bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE, 1)
 		mem_handle, create_status := system.memory_create(pages)
 		if create_status != .Succeeded {
 			return 0, 0, fail_outcome(error, system.own_operation_outcome(create_status), .Refused, .Kernel_Status, 0, 0, 0, i64(create_status))
 		}
 		arguments[output_index].integer = u64(mem_handle)
-		added := system.Call_Host_Context{pages = child_host_pages(), processes = 1, no_clock = true}
+		added := system.Call_Host_Context {pages = child_host_pages(), processes = 1, no_clock = true}
 		conn, start_status := system.call_host_start_from_memory(host_file, module_memory, module_file, name, seed_values, &child_load_error, added = &added)
 		if start_status != .Succeeded {
 			system.close(mem_handle)
@@ -304,6 +313,7 @@ call_child_sized :: proc "contextless" (
 		}
 		return 0, 0, call_out
 	}
+
 	return 0, 0, fail_outcome(error, .Callee_Unavailable, .Refused, .Modules)
 }
 
@@ -328,7 +338,8 @@ growable_memory_append :: proc "contextless" (
 	}
 	needed := used^ + add
 	if needed > capacity^ {
-		new_cap := capacity^ == 0 ? system.PAGE_SIZE : capacity^
+		new_cap := capacity^ == 0 ?system.PAGE_SIZE: capacity^
+
 		for new_cap < needed {
 			if new_cap >= limit / 2 {
 				new_cap = limit
@@ -336,6 +347,7 @@ growable_memory_append :: proc "contextless" (
 			}
 			new_cap *= 2
 		}
+
 		pages := (new_cap + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 		new_handle, create_status := system.memory_create(pages)
 		if create_status != .Succeeded {
@@ -356,8 +368,8 @@ growable_memory_append :: proc "contextless" (
 			system.close(mem_handle^)
 		}
 		mem_handle^ = new_handle
-		mapped^ = new_mapped
-		capacity^ = pages * system.PAGE_SIZE
+		mapped^     = new_mapped
+		capacity^   = pages * system.PAGE_SIZE
 	}
 	dst := ([^]u8)(mapped^)
 	intrinsics.mem_copy_non_overlapping(&dst[used^], raw_data(chunk), len(chunk))
@@ -390,13 +402,13 @@ pack_headers_to_memory :: proc "contextless" (
 		return h, m, 0, .Succeeded
 	}
 	init_pages := (MULTI_UNIT_HEADERS_INITIAL_BYTES + system.PAGE_SIZE - 1) / system.PAGE_SIZE
-	h, st := system.memory_create(init_pages)
+	h, st      := system.memory_create(init_pages)
 	if st == .Succeeded {
 		m, mst := system.memory_map(h, {.Write})
 		if mst == .Succeeded {
 			mem_handle = h
-			mapped = m
-			cap_bytes = init_pages * system.PAGE_SIZE
+			mapped     = m
+			cap_bytes  = init_pages * system.PAGE_SIZE
 		} else {
 			system.close(h)
 		}
@@ -405,31 +417,31 @@ pack_headers_to_memory :: proc "contextless" (
 	for path in header_paths {
 		file_hash, res_out := resolve_source_in_tree(input_store, source_tree_hash, path, error)
 		if res_out != .Succeeded {
-			if mapped != nil {system.memory_unmap(mapped)}
-			if mem_handle != 0 {system.close(mem_handle)}
+			if mapped != nil { system.memory_unmap(mapped) }
+			if mem_handle != 0 { system.close(mem_handle) }
 			return 0, nil, 0, res_out
 		}
 		blob_mem, blob_addr, blob_bytes, blob_out := read_blob_to_memory(input_store, file_hash, pr.C_SOURCE_BYTES_LIMIT, error)
 		if blob_out != .Succeeded {
-			if mapped != nil {system.memory_unmap(mapped)}
-			if mem_handle != 0 {system.close(mem_handle)}
+			if mapped != nil { system.memory_unmap(mapped) }
+			if mem_handle != 0 { system.close(mem_handle) }
 			return 0, nil, 0, blob_out
 		}
 		head: [PROGRAM_FILE_RECORD_HEAD_BYTES]u8
-		name_len := u32(len(path))
+		name_len    := u32(len(path))
 		content_len := u32(len(blob_bytes))
-		head[0] = u8(name_len)
-		head[1] = u8(name_len >> 8)
-		head[2] = u8(name_len >> 16)
-		head[3] = u8(name_len >> 24)
-		head[4] = u8(content_len)
-		head[5] = u8(content_len >> 8)
-		head[6] = u8(content_len >> 16)
-		head[7] = u8(content_len >> 24)
+		head[0]      = u8(name_len)
+		head[1]      = u8(name_len >> 8)
+		head[2]      = u8(name_len >> 16)
+		head[3]      = u8(name_len >> 24)
+		head[4]      = u8(content_len)
+		head[5]      = u8(content_len >> 8)
+		head[6]      = u8(content_len >> 16)
+		head[7]      = u8(content_len >> 24)
 
 		app_out := growable_memory_append(&mem_handle, &mapped, &cap_bytes, &used, head[:], pr.C_TEXT_BYTES_LIMIT, error)
 		if app_out == .Succeeded {
-			app_out = growable_memory_append(&mem_handle, &mapped, &cap_bytes, &used, transmute([]u8)path, pr.C_TEXT_BYTES_LIMIT, error)
+			app_out = growable_memory_append(&mem_handle, &mapped, &cap_bytes, &used, transmute([]u8) path, pr.C_TEXT_BYTES_LIMIT, error)
 		}
 		if app_out == .Succeeded {
 			app_out = growable_memory_append(&mem_handle, &mapped, &cap_bytes, &used, blob_bytes, pr.C_TEXT_BYTES_LIMIT, error)
@@ -437,11 +449,12 @@ pack_headers_to_memory :: proc "contextless" (
 		system.memory_unmap(blob_addr)
 		system.close(blob_mem)
 		if app_out != .Succeeded {
-			if mapped != nil {system.memory_unmap(mapped)}
-			if mem_handle != 0 {system.close(mem_handle)}
+			if mapped != nil { system.memory_unmap(mapped) }
+			if mem_handle != 0 { system.close(mem_handle) }
 			return 0, nil, 0, app_out
 		}
 	}
+
 	return mem_handle, mapped, used, .Succeeded
 }
 
@@ -469,8 +482,8 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 	}
 
 	rows := system.table_records(inputs)
-	source_tree_hash, has_source := input_row_find(rows, "source", .Tree)
-	compiler_hash, has_compiler := input_row_find(rows, "compiler", .Blob)
+	source_tree_hash, has_source  := input_row_find(rows, "source", .Tree)
+	compiler_hash, has_compiler   := input_row_find(rows, "compiler", .Blob)
 	assembler_hash, has_assembler := input_row_find(rows, "assembler", .Blob)
 	host_hash, has_host := input_row_find(rows, "host", .Blob)
 	if !has_source || !has_compiler || !has_assembler || !has_host {
@@ -538,8 +551,8 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 			system.close(source_mem)
 		}
 
-		compile_args := [2]isolated.Argument{{table = {records = source_bytes, count = u64(len(source_bytes)), memory_handle = u64(source_mem)}}, {}}
-		text_first := max(u64(len(source_bytes)) * C_TEXT_BYTES_FOR_EACH_SOURCE_BYTE, C_TEXT_FIRST_BYTES_LEAST)
+		compile_args := [2]isolated.Argument {{table = {records = source_bytes, count = u64(len(source_bytes)), memory_handle = u64(source_mem)}}, {}}
+		text_first   := max(u64(len(source_bytes)) * C_TEXT_BYTES_FOR_EACH_SOURCE_BYTE, C_TEXT_FIRST_BYTES_LEAST)
 		text_size, out_mem, compile_out := call_child_sized(
 			host_bytes,
 			compiler_mem,
@@ -557,7 +570,7 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 			log_builder_failure(2, error)
 			return compile_out, 0
 		}
-		text_mem = out_mem
+		text_mem       = out_mem
 		text_pages, _ := system.memory_size(text_mem)
 		if refusal := pr.c_build_written_refusal(text_size, i64(min(text_pages * system.PAGE_SIZE, pr.C_TEXT_BYTES_LIMIT))); refusal.kind != 0 {
 			system.close(text_mem)
@@ -571,7 +584,7 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 			system.close(text_mem)
 			return call_outcome.fail(error, system.own_operation_outcome(map_status), .Refused, .Kernel_Status, 0, 0, 0, i64(map_status))
 		}
-		text_addr = mapped
+		text_addr  = mapped
 		text_bytes = ([^]u8)(text_addr)[:text_size]
 
 	case .Multi_Unit:
@@ -592,13 +605,13 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 		}
 		headers_slice := ([^]u8)(headers_addr)[:headers_used]
 
-		joined_cap := u64(0)
-		joined_used := u64(0)
+		joined_cap     := u64(0)
+		joined_used    := u64(0)
 		init_asm_pages := (MULTI_UNIT_JOINED_ASM_INITIAL_BYTES + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 		if h, st := system.memory_create(init_asm_pages); st == .Succeeded {
-			if m, mst := system.memory_map(h, {.Write}); mst == .Succeeded {
-				text_mem = h
-				text_addr = m
+			if m, mst := system.memory_map(h, { .Write }); mst == .Succeeded {
+				text_mem   = h
+				text_addr  = m
 				joined_cap = init_asm_pages * system.PAGE_SIZE
 			} else {
 				system.close(h)
@@ -608,23 +621,23 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 		for unit_path in parsed_arguments.units[:parsed_arguments.unit_count] {
 			unit_hash, res_out := resolve_source_in_tree(&input_store, source_tree_hash, unit_path, error)
 			if res_out != .Succeeded {
-				if text_addr != nil {system.memory_unmap(text_addr)}
-				if text_mem != 0 {system.close(text_mem)}
+				if text_addr != nil { system.memory_unmap(text_addr) }
+				if text_mem != 0 { system.close(text_mem) }
 				log_builder_failure(1, error)
 				return res_out, 0
 			}
 			unit_mem, unit_addr, unit_bytes, blob_out := read_blob_to_memory(&input_store, unit_hash, pr.C_SOURCE_BYTES_LIMIT, error)
 			if blob_out != .Succeeded {
-				if text_addr != nil {system.memory_unmap(text_addr)}
-				if text_mem != 0 {system.close(text_mem)}
+				if text_addr != nil { system.memory_unmap(text_addr) }
+				if text_mem != 0 { system.close(text_mem) }
 				log_builder_failure(1, error)
 				return blob_out, 0
 			}
 			unit_args := [5]isolated.Argument {
-				{text = transmute([]u8)unit_path},
+				{text = transmute([]u8) unit_path},
 				{table = {records = unit_bytes, count = u64(len(unit_bytes)), memory_handle = u64(unit_mem)}},
 				{table = {records = headers_slice, count = u64(len(headers_slice)), memory_handle = u64(headers_mem)}},
-				{text = transmute([]u8)parsed_arguments.exports},
+				{text = transmute([]u8) parsed_arguments.exports},
 				{},
 			}
 			unit_first := max(u64(len(unit_bytes)) * C_TEXT_BYTES_FOR_EACH_SOURCE_BYTE, C_TEXT_FIRST_BYTES_LEAST)
@@ -644,32 +657,32 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 			system.memory_unmap(unit_addr)
 			system.close(unit_mem)
 			if comp_out != .Succeeded {
-				if text_addr != nil {system.memory_unmap(text_addr)}
-				if text_mem != 0 {system.close(text_mem)}
+				if text_addr != nil { system.memory_unmap(text_addr) }
+				if text_mem != 0 { system.close(text_mem) }
 				log_builder_failure(2, error)
 				return comp_out, 0
 			}
 			unit_asm_pages, _ := system.memory_size(unit_asm_mem)
 			if refusal := pr.c_build_written_refusal(unit_asm_size, i64(min(unit_asm_pages * system.PAGE_SIZE, pr.C_TEXT_BYTES_LIMIT))); refusal.kind != 0 {
 				system.close(unit_asm_mem)
-				if text_addr != nil {system.memory_unmap(text_addr)}
-				if text_mem != 0 {system.close(text_mem)}
-				if error != nil {error^ = refusal}
+				if text_addr != nil { system.memory_unmap(text_addr) }
+				if text_mem != 0 { system.close(text_mem) }
+				if error != nil { error^ = refusal }
 				return .Callee_Unavailable, 0
 			}
 			unit_asm_addr, unit_map_st := system.memory_map(unit_asm_mem, {})
 			if unit_map_st != .Succeeded {
 				system.close(unit_asm_mem)
-				if text_addr != nil {system.memory_unmap(text_addr)}
-				if text_mem != 0 {system.close(text_mem)}
+				if text_addr != nil { system.memory_unmap(text_addr) }
+				if text_mem != 0 { system.close(text_mem) }
 				return call_outcome.fail(error, system.own_operation_outcome(unit_map_st), .Refused, .Kernel_Status, 0, 0, 0, i64(unit_map_st))
 			}
 			app_out := growable_memory_append(&text_mem, &text_addr, &joined_cap, &joined_used, ([^]u8)(unit_asm_addr)[:unit_asm_size], pr.C_TEXT_BYTES_LIMIT, error)
 			system.memory_unmap(unit_asm_addr)
 			system.close(unit_asm_mem)
 			if app_out != .Succeeded {
-				if text_addr != nil {system.memory_unmap(text_addr)}
-				if text_mem != 0 {system.close(text_mem)}
+				if text_addr != nil { system.memory_unmap(text_addr) }
+				if text_mem != 0 { system.close(text_mem) }
 				log_builder_failure(2, error)
 				return app_out, 0
 			}
@@ -678,15 +691,15 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 		for asm_path in parsed_arguments.assembly[:parsed_arguments.assembly_count] {
 			asm_hash, res_out := resolve_source_in_tree(&input_store, source_tree_hash, asm_path, error)
 			if res_out != .Succeeded {
-				if text_addr != nil {system.memory_unmap(text_addr)}
-				if text_mem != 0 {system.close(text_mem)}
+				if text_addr != nil { system.memory_unmap(text_addr) }
+				if text_mem != 0 { system.close(text_mem) }
 				log_builder_failure(1, error)
 				return res_out, 0
 			}
 			asm_mem, asm_addr, asm_bytes, blob_out := read_blob_to_memory(&input_store, asm_hash, pr.C_SOURCE_BYTES_LIMIT, error)
 			if blob_out != .Succeeded {
-				if text_addr != nil {system.memory_unmap(text_addr)}
-				if text_mem != 0 {system.close(text_mem)}
+				if text_addr != nil { system.memory_unmap(text_addr) }
+				if text_mem != 0 { system.close(text_mem) }
 				log_builder_failure(1, error)
 				return blob_out, 0
 			}
@@ -694,23 +707,24 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 			system.memory_unmap(asm_addr)
 			system.close(asm_mem)
 			if app_out != .Succeeded {
-				if text_addr != nil {system.memory_unmap(text_addr)}
-				if text_mem != 0 {system.close(text_mem)}
+				if text_addr != nil { system.memory_unmap(text_addr) }
+				if text_mem != 0 { system.close(text_mem) }
 				log_builder_failure(2, error)
 				return app_out, 0
 			}
 		}
+
 		text_bytes = ([^]u8)(text_addr)[:joined_used]
 	}
 
 	defer {
-		if text_addr != nil {system.memory_unmap(text_addr)}
-		if text_mem != 0 {system.close(text_mem)}
+		if text_addr != nil { system.memory_unmap(text_addr) }
+		if text_mem != 0 { system.close(text_mem) }
 	}
 
 	// Assemble assembly text -> modus module in a zero-grant child call host.
-	assemble_args := [2]isolated.Argument{{table = {records = text_bytes, count = u64(len(text_bytes)), memory_handle = u64(text_mem)}}, {}}
-	module_first := u64(len(text_bytes)) / 4 + C_MODULE_FIRST_BYTES_MORE
+	assemble_args := [2]isolated.Argument {{table = {records = text_bytes, count = u64(len(text_bytes)), memory_handle = u64(text_mem)}}, {}}
+	module_first  := u64(len(text_bytes)) / 4 + C_MODULE_FIRST_BYTES_MORE
 	module_size, module_mem, assemble_out := call_child_sized(
 		host_bytes,
 		assembler_mem,
@@ -760,6 +774,6 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 		return .Callee_Unavailable, 0
 	}
 
-	system.log_fact(.Info, C_Module_Built{size = value_kinds.Size_In_Bytes(len(module_bytes))}, label_path)
+	system.log_fact(.Info, C_Module_Built {size = value_kinds.Size_In_Bytes(len(module_bytes))}, label_path)
 	return .Succeeded, 1
 }

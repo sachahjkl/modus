@@ -21,17 +21,21 @@ start_modules_publish :: proc "contextless" (table: ^Start_Modules, slot, serial
 	row := &table[slot]
 	intrinsics.atomic_store(&row.process_serial, u64(0))
 	count := u64(0)
+
 	for &item in space.modules {
 		if item.users == 0 do continue
 		head, _ := module.header(item.file)
-		record := op.Module_Record{base = item.base, size = head.memory_size, hash = item.hash, replaces = item.replaces, writer = u64(op.Module_Writer.Starter)}
-		source := ([^]u64)(&record)
-		target := ([^]u64)(&row.modules[count])
-		for word in 0 ..< size_of(op.Module_Record) / size_of(u64) {
+		record  := op.Module_Record {base = item.base, size = head.memory_size, hash = item.hash, replaces = item.replaces, writer = u64(op.Module_Writer.Starter)}
+		source  := ([^]u64)(&record)
+		target  := ([^]u64)(&row.modules[count])
+
+		for word in 0..<size_of(op.Module_Record) / size_of(u64) {
 			intrinsics.atomic_store(&target[word], source[word])
 		}
+
 		count += 1
 	}
+
 	intrinsics.atomic_store(&row.count, count)
 	intrinsics.atomic_store(&row.process_serial, serial)
 }
@@ -43,13 +47,16 @@ start_modules_read :: proc "contextless" (table: ^Start_Modules, slot, serial: u
 	if intrinsics.atomic_load(&row.process_serial) != serial do return
 	count := intrinsics.atomic_load(&row.count)
 	if count > len(report.modules) do return
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		source := ([^]u64)(&row.modules[index])
 		target := ([^]u64)(&report.modules[index])
-		for word in 0 ..< size_of(op.Module_Record) / size_of(u64) {
+
+		for word in 0..<size_of(op.Module_Record) / size_of(u64) {
 			target[word] = intrinsics.atomic_load(&source[word])
 		}
 	}
+
 	if intrinsics.atomic_load(&row.process_serial) != serial {
 		report^ = {}
 		return

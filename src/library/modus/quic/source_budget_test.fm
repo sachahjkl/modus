@@ -9,7 +9,7 @@ _rt :: #import "base:runtime"
 // timestamps: every refusal must leave table state completely unchanged.
 @(test)
 source_budget_refuses_invalid_limits_and_backwards_time_without_mutation :: proc(t: ^testing.T) {
-	valid_limits := Source_Budget_Limits{attempts_per_second = 10, burst = 4, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH}
+	valid_limits := Source_Budget_Limits {attempts_per_second = 10, burst = 4, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH}
 	testing.expect_value(t, source_budget_take(nil, 0x0A00_0101, valid_limits, 1_000_000), Source_Budget_Result.Invalid_Limits)
 	testing.expect(t, !source_budget_handshake_end(nil, 0x0A00_0101))
 	testing.expect_value(t, source_budget_active_handshakes(nil, 0x0A00_0101), 0)
@@ -19,7 +19,7 @@ source_budget_refuses_invalid_limits_and_backwards_time_without_mutation :: proc
 	before := (^Source_Budget_Table)(_rt.heap_alloc(size_of(Source_Budget_Table)))
 	defer _rt.heap_free(before)
 	source_budget_table_init(table)
-	invalid_cases := Source_Budget_Limits .[
+	invalid_cases := Source_Budget_Limits.[
 		{attempts_per_second = 10, burst = 0, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH},
 		{attempts_per_second = 10, burst = -1, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH},
 		{attempts_per_second = -1, burst = 4, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH},
@@ -29,6 +29,7 @@ source_budget_refuses_invalid_limits_and_backwards_time_without_mutation :: proc
 		{attempts_per_second = 10, burst = 4, active_handshakes_limit = 2, prefix_length = 33},
 		{attempts_per_second = 10, burst = 4, active_handshakes_limit = 2, prefix_length = 255},
 	]
+
 	for bad in invalid_cases {
 		before^ = table^
 		testing.expect_value(t, source_budget_take(table, 0x0A00_0101, bad, 1_000_000), Source_Budget_Result.Invalid_Limits)
@@ -40,6 +41,7 @@ source_budget_refuses_invalid_limits_and_backwards_time_without_mutation :: proc
 	testing.expect_value(t, source_budget_take(table, 0x0A00_0101, valid_limits, 1_000_000), Source_Budget_Result.Admitted)
 	before^ = table^
 	backwards_times := u64.[0, 1, 999_999]
+
 	for past in backwards_times {
 		testing.expect_value(t, source_budget_take(table, 0x0A00_0101, valid_limits, past), Source_Budget_Result.Backwards_Time)
 		testing.expect(t, table^ == before^)
@@ -56,7 +58,7 @@ source_budget_isolates_flooding_range_and_refills_monotonically :: proc(t: ^test
 	table := (^Source_Budget_Table)(_rt.heap_alloc(size_of(Source_Budget_Table)))
 	defer _rt.heap_free(table)
 	source_budget_table_init(table)
-	limits := Source_Budget_Limits{attempts_per_second = 2, burst = 5, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH}
+	limits  := Source_Budget_Limits {attempts_per_second = 2, burst = 5, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH}
 	now: u64 = 10_000_000
 
 	// Prefix masking checks: edges 0, 1, 255, and max u32.
@@ -66,11 +68,12 @@ source_budget_isolates_flooding_range_and_refills_monotonically :: proc(t: ^test
 	testing.expect_value(t, source_range_prefix(max(u32), SOURCE_RANGE_PREFIX_LENGTH), u32(0xFFFF_FF00))
 
 	// Five attempts from distinct hosts in 10.0.1.0/24 spend the burst.
-	for host in 1 ..= 5 {
+	for host in 1..=5 {
 		testing.expect_value(t, source_budget_take(table, u32(0x0A00_0100 + host), limits, now), Source_Budget_Result.Admitted)
 	}
+
 	// The 6th through 120th attempts from 10.0.1.0/24 are all dropped.
-	for host in 6 ..= 120 {
+	for host in 6..=120 {
 		testing.expect_value(t, source_budget_take(table, u32(0x0A00_0100 + host), limits, now), Source_Budget_Result.Over_Rate_Budget)
 	}
 
@@ -108,7 +111,7 @@ source_budget_full_table_evicts_oldest_cleanly :: proc(t: ^testing.T) {
 	table := (^Source_Budget_Table)(_rt.heap_alloc(size_of(Source_Budget_Table)))
 	defer _rt.heap_free(table)
 	source_budget_table_init(table)
-	limits := Source_Budget_Limits{attempts_per_second = 1, burst = 2, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH}
+	limits  := Source_Budget_Limits {attempts_per_second = 1, burst = 2, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH}
 	now: u64 = 1_000_000
 
 	// Exhaust 10.0.1.0/24 so it is actively throttled.
@@ -118,11 +121,12 @@ source_budget_full_table_evicts_oldest_cleanly :: proc(t: ^testing.T) {
 
 	// Fill the other SOURCE_BUDGET_CAPACITY - 1 slots with distinct /24 ranges at increasing times,
 	// while keeping 10.0.1.0/24 hot.
-	for range_index in 1 ..< SOURCE_BUDGET_CAPACITY {
-		now += 100
+	for range_index in 1..<SOURCE_BUDGET_CAPACITY {
+		now     += 100
 		address := u32(0x0B00_0001) + (u32(range_index) << 8)
 		testing.expect_value(t, source_budget_take(table, address, limits, now), Source_Budget_Result.Admitted)
 	}
+
 	testing.expect_value(t, table.evictions, u64(0))
 
 	// Touch 10.0.1.0/24 so it is the most recently seen entry.
@@ -144,18 +148,20 @@ source_budget_full_table_evicts_oldest_cleanly :: proc(t: ^testing.T) {
 
 	// Now insert 32 more distinct /24 ranges: each evicts a full idle slot
 	// cleanly while keeping 10.0.1.0/24 throttled.
-	for extra in 0 ..< 32 {
-		now += 100
+	for extra in 0..<32 {
+		now     += 100
 		address := u32(0x0C00_0001) + (u32(extra) << 8)
 		testing.expect_value(t, source_budget_take(table, address, limits, now), Source_Budget_Result.Admitted)
 		testing.expect_value(t, source_budget_take(table, 0x0A00_0105, limits, now), Source_Budget_Result.Over_Rate_Budget)
 	}
+
 	testing.expect_value(t, table.evictions, u64(32))
 
 	// No duplicate /24 prefixes exist in the table after evictions.
-	for first in 0 ..< SOURCE_BUDGET_CAPACITY {
+	for first in 0..<SOURCE_BUDGET_CAPACITY {
 		testing.expect(t, table.entries[first].used)
-		for second in first + 1 ..< SOURCE_BUDGET_CAPACITY {
+
+		for second in first + 1..<SOURCE_BUDGET_CAPACITY {
 			testing.expect(t, table.entries[first].prefix != table.entries[second].prefix)
 		}
 	}
@@ -177,9 +183,10 @@ server_source_range_flood_drops_flooder_while_other_ranges_connect :: proc(t: ^t
 
 	// Flood 150 Initial packets from 150 distinct hosts in 10.0.1.0/24 at one instant.
 	state: u64 = 0x5155_4943_464C_4F44
-	for host in 1 ..= 150 {
-		forged := forged_initial(&state)
-		remote := Remote{u32(0x0A00_0100 + host), u16(40_000 + host)}
+
+	for host in 1..=150 {
+		forged  := forged_initial(&state)
+		remote  := Remote {u32(0x0A00_0100 + host), u16(40_000 + host)}
 		outcome := harness_server_receive(harness, remote, forged[:])
 		testing.expect(t, outcome.record < 0 && outcome.release_remote)
 	}
@@ -211,9 +218,10 @@ server_source_range_handshake_cap_blocks_same_range_and_admits_other_range :: pr
 	harness.client_remotes[0] = {0x0A00_0205, 52_000} // 10.0.2.5
 
 	limit := SERVER_LIMITS_DEFAULT.handshakes_per_source_range
-	for index in 0 ..< limit {
-		remote := Remote{u32(0x0A00_0101 + index), u16(41_000 + index)}
-		identifier := [CONNECTION_ID_SIZE]u8{0xA1, u8(index), 0x10, 0x20, 0x30, 0x40, 0x50, 0x60}
+
+	for index in 0..<limit {
+		remote     := Remote {u32(0x0A00_0101 + index), u16(41_000 + index)}
+		identifier := [CONNECTION_ID_SIZE]u8 {0xA1, u8(index), 0x10, 0x20, 0x30, 0x40, 0x50, 0x60}
 		token, retry_source, has_retry := retry_of(harness, remote, identifier)
 		if !testing.expect(t, has_retry, "no retry for handshake") {
 			return
@@ -225,7 +233,7 @@ server_source_range_handshake_cap_blocks_same_range_and_admits_other_range :: pr
 	}
 
 	// A 5th distinct host in 10.0.1.0/24 is refused by the per-range handshake cap.
-	fifth := Remote{u32(0x0A00_0101 + limit), 41_100}
+	fifth         := Remote {u32(0x0A00_0101 + limit), 41_100}
 	fifth_initial := authentic_initial(&harness.cryptography, {0xA2, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07})
 	answer: [MAX_DATAGRAM_SIZE]u8
 	refused := server_datagram_receive(&harness.server, fifth_initial[:], fifth, answer[:], harness.now)
@@ -250,18 +258,19 @@ source_ranges_follow_their_prefix_length :: proc(t: ^testing.T) {
 	table := (^Source_Budget_Table)(_rt.heap_alloc(size_of(Source_Budget_Table)))
 	defer _rt.heap_free(table)
 	source_budget_table_init(table)
-	wide := Source_Budget_Limits{attempts_per_second = 1, burst = 2, active_handshakes_limit = 4, prefix_length = 16}
-	now := u64(1_000_000)
+	wide := Source_Budget_Limits {attempts_per_second = 1, burst = 2, active_handshakes_limit = 4, prefix_length = 16}
+	now  := u64(1_000_000)
 	testing.expect_value(t, source_budget_take(table, 0x0A01_0101, wide, now), Source_Budget_Result.Admitted)
 	testing.expect_value(t, source_budget_take(table, 0x0A01_0201, wide, now), Source_Budget_Result.Admitted)
 	testing.expect_value(t, source_budget_take(table, 0x0A01_0301, wide, now), Source_Budget_Result.Over_Rate_Budget)
 	testing.expect_value(t, source_budget_take(table, 0x0A02_0101, wide, now), Source_Budget_Result.Admitted)
 	narrow := wide
 	narrow.prefix_length = 32
-	narrow_table := (^Source_Budget_Table)(_rt.heap_alloc(size_of(Source_Budget_Table)))
+	narrow_table        := (^Source_Budget_Table)(_rt.heap_alloc(size_of(Source_Budget_Table)))
 	defer _rt.heap_free(narrow_table)
 	source_budget_table_init(narrow_table)
-	for host in u32(0) ..< 3 {
+
+	for host in u32(0)..<3 {
 		testing.expect_value(t, source_budget_take(narrow_table, 0x0A01_0100 + host, narrow, now), Source_Budget_Result.Admitted)
 		testing.expect_value(t, source_budget_take(narrow_table, 0x0A01_0100 + host, narrow, now), Source_Budget_Result.Admitted)
 		testing.expect_value(t, source_budget_take(narrow_table, 0x0A01_0100 + host, narrow, now), Source_Budget_Result.Over_Rate_Budget)
@@ -279,12 +288,14 @@ a_new_source_connects_when_the_table_of_ranges_is_full :: proc(t: ^testing.T) {
 	testing.expect(t, harness.clients_not_started == 0, "clients failed to start")
 	harness.client_remotes[0] = {0xC0A8_070A, 53_000} // 192.168.7.10, a range that the table does not hold.
 	table := &harness.server.source_budgets
+
 	for &entry, index in table.entries {
 		// An empty bucket at the time of the harness: throttled, not evictable.
-		entry = {used = true, prefix = 0x0B00_0000 + u32(index) << 8, last_seen = harness.now}
+		entry        = {used = true, prefix = 0x0B00_0000 + u32(index) << 8, last_seen = harness.now}
 		entry.bucket = {level = 0, updated_at = harness.now, filled = true}
 	}
-	table.has_time = true
+
+	table.has_time  = true
 	table.last_time = harness.now
 	ended := harness_run(t, harness, 4096, 10_000_000)
 	testing.expect(t, ended == 1, "new source client did not end echo")

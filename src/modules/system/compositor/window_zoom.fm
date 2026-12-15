@@ -17,10 +17,10 @@
 
 MAX_ZOOM_APPS :: 32
 WINDOW_ZOOM_NAME_BYTES :: 32
-WINDOW_ZOOM_MIN_EIGHTHS :: u32(4)  // 50%
+WINDOW_ZOOM_MIN_EIGHTHS :: u32(4) // 50%
 WINDOW_ZOOM_MAX_EIGHTHS :: u32(32) // 400%
-WINDOW_ZOOM_MIN_DELTA :: i8(-12)   // 16/8 -> 4/8 (50%)
-WINDOW_ZOOM_MAX_DELTA :: i8(24)    // 8/8 -> 32/8 (400%)
+WINDOW_ZOOM_MIN_DELTA :: i8(-12) // 16/8 -> 4/8 (50%)
+WINDOW_ZOOM_MAX_DELTA :: i8(24) // 8/8 -> 32/8 (400%)
 WINDOW_ZOOM_STORE_KEY :: "window_zoom"
 
 // Compact blink-free front-buffer snapshot held while a client releases its
@@ -39,8 +39,8 @@ WINDOW_ZOOM_KEY_KP_PLUS :: u32(0x4E)
 WINDOW_ZOOM_KEY_KP_0 :: u32(0x52)
 
 Window_Zoom_Entry :: struct {
-	name:          [WINDOW_ZOOM_NAME_BYTES]u8,
-	name_len:      u8,
+	name:     [WINDOW_ZOOM_NAME_BYTES]u8,
+	name_len: u8,
 	delta_eighths: i8,
 }
 
@@ -66,17 +66,22 @@ window_zoom_hold: Window_Zoom_Hold
 // WINDOW_ZOOM_NAME_BYTES, stripping line delimiters used by the text format.
 @(private = "file")
 window_zoom_normalize_title :: proc "contextless" (title: string, out: ^[WINDOW_ZOOM_NAME_BYTES]u8) -> int {
-	bytes := transmute([]u8)title
+	bytes := transmute([]u8) title
 	start := 0
+
 	for start < len(bytes) && (bytes[start] == ' ' || bytes[start] == '\t' || bytes[start] == '\r' || bytes[start] == '\n') {
 		start += 1
 	}
+
 	end := len(bytes)
+
 	for end > start && (bytes[end - 1] == ' ' || bytes[end - 1] == '\t' || bytes[end - 1] == '\r' || bytes[end - 1] == '\n') {
 		end -= 1
 	}
+
 	n := 0
-	for i in start ..< end {
+
+	for i in start..<end {
 		b := bytes[i]
 		if b < 0x20 || b == 0x7F || b == ';' {
 			continue
@@ -85,8 +90,9 @@ window_zoom_normalize_title :: proc "contextless" (title: string, out: ^[WINDOW_
 			break
 		}
 		out[n] = b
-		n += 1
+		n     += 1
 	}
+
 	return n
 }
 
@@ -101,12 +107,14 @@ window_zoom_table_find :: proc "contextless" (table: ^Window_Zoom_Table, title: 
 		return -1, false
 	}
 	key := string(key_buf[:key_len])
-	for i in 0 ..< table.count {
+
+	for i in 0..<table.count {
 		entry := &table.entries[i]
 		if string(entry.name[:entry.name_len]) == key {
 			return i, true
 		}
 	}
+
 	return -1, false
 }
 
@@ -133,9 +141,10 @@ window_zoom_table_set :: proc "contextless" (table: ^Window_Zoom_Table, title: s
 	if idx, found := window_zoom_table_find(table, string(key_buf[:key_len])); found {
 		old := table.entries[idx].delta_eighths
 		if clamped == 0 {
-			for j in idx + 1 ..< table.count {
+			for j in idx + 1..<table.count {
 				table.entries[j - 1] = table.entries[j]
 			}
+
 			table.count -= 1
 			table.entries[table.count] = {}
 			return 0, true
@@ -148,17 +157,18 @@ window_zoom_table_set :: proc "contextless" (table: ^Window_Zoom_Table, title: s
 	}
 	if table.count >= MAX_ZOOM_APPS {
 		// Evict the oldest entry so zooming a new app always succeeds.
-		for j in 1 ..< MAX_ZOOM_APPS {
+		for j in 1..<MAX_ZOOM_APPS {
 			table.entries[j - 1] = table.entries[j]
 		}
+
 		table.count = MAX_ZOOM_APPS - 1
 	}
 	slot := &table.entries[table.count]
 	slot^ = {}
 	copy(slot.name[:key_len], key_buf[:key_len])
-	slot.name_len = u8(key_len)
+	slot.name_len      = u8(key_len)
 	slot.delta_eighths = clamped
-	table.count += 1
+	table.count       += 1
 	return clamped, true
 }
 
@@ -166,7 +176,7 @@ window_zoom_table_set :: proc "contextless" (table: ^Window_Zoom_Table, title: s
 // to [WINDOW_ZOOM_MIN_DELTA, WINDOW_ZOOM_MAX_DELTA].
 window_zoom_table_step :: proc "contextless" (table: ^Window_Zoom_Table, title: string, delta_steps: int) -> (new_delta: i8, changed: bool) {
 	current := int(window_zoom_table_delta(table, title))
-	target := clamp(current + delta_steps, int(WINDOW_ZOOM_MIN_DELTA), int(WINDOW_ZOOM_MAX_DELTA))
+	target  := clamp(current + delta_steps, int(WINDOW_ZOOM_MIN_DELTA), int(WINDOW_ZOOM_MAX_DELTA))
 	return window_zoom_table_set(table, title, i8(target))
 }
 
@@ -236,42 +246,44 @@ window_zoom_encode :: proc "contextless" (table: ^Window_Zoom_Table, out: []u8) 
 		return "", false
 	}
 	pos := 0
-	for i in 0 ..< table.count {
+
+	for i in 0..<table.count {
 		entry := &table.entries[i]
 		if entry.name_len == 0 || entry.delta_eighths == 0 {
 			continue
 		}
 		num_buf: [4]u8
 		num_len := 0
-		d := int(entry.delta_eighths)
+		d       := int(entry.delta_eighths)
 		if d < 0 {
 			num_buf[num_len] = '-'
-			num_len += 1
+			num_len         += 1
 			d = -d
 		}
 		if d >= 10 {
 			num_buf[num_len] = u8('0' + d / 10)
-			num_len += 1
+			num_len         += 1
 		}
 		num_buf[num_len] = u8('0' + d % 10)
-		num_len += 1
+		num_len         += 1
 
-		sep := pos > 0 ? 1 : 0
+		sep  := pos > 0 ?1: 0
 		need := sep + int(entry.name_len) + 1 + num_len
 		if pos + need > len(out) {
 			break
 		}
 		if sep > 0 {
 			out[pos] = ';'
-			pos += 1
+			pos     += 1
 		}
 		copy(out[pos:][:entry.name_len], entry.name[:entry.name_len])
-		pos += int(entry.name_len)
+		pos     += int(entry.name_len)
 		out[pos] = '='
-		pos += 1
+		pos     += 1
 		copy(out[pos:][:num_len], num_buf[:num_len])
 		pos += num_len
 	}
+
 	return string(out[:pos]), true
 }
 
@@ -282,38 +294,45 @@ window_zoom_decode :: proc "contextless" (table: ^Window_Zoom_Table, text: strin
 		return
 	}
 	table^ = {}
-	bytes := transmute([]u8)text
-	pos := 0
+	bytes := transmute([]u8) text
+	pos   := 0
+
 	for pos < len(bytes) {
 		line_start := pos
+
 		for pos < len(bytes) && bytes[pos] != '\n' && bytes[pos] != ';' {
 			pos += 1
 		}
+
 		line_end := pos
 		if pos < len(bytes) {
 			pos += 1
 		}
+
 		for line_end > line_start && bytes[line_end - 1] == '\r' {
 			line_end -= 1
 		}
+
 		if line_end <= line_start {
 			continue
 		}
 		// Split on the last '=' so a title containing '=' still parses.
 		eq := -1
+
 		for i := line_end - 1; i >= line_start; i -= 1 {
 			if bytes[i] == '=' {
 				eq = i
 				break
 			}
 		}
+
 		if eq <= line_start || eq + 1 >= line_end {
 			continue
 		}
-		name := string(bytes[line_start:eq])
+		name      := string(bytes[line_start:eq])
 		val_bytes := bytes[eq + 1:line_end]
-		neg := false
-		vi := 0
+		neg       := false
+		vi        := 0
 		if val_bytes[vi] == '-' {
 			neg = true
 			vi += 1
@@ -324,7 +343,8 @@ window_zoom_decode :: proc "contextless" (table: ^Window_Zoom_Table, text: strin
 			continue
 		}
 		valid := true
-		mag := 0
+		mag   := 0
+
 		for vi < len(val_bytes) {
 			c := val_bytes[vi]
 			if c < '0' || c > '9' {
@@ -338,10 +358,11 @@ window_zoom_decode :: proc "contextless" (table: ^Window_Zoom_Table, text: strin
 			}
 			vi += 1
 		}
+
 		if !valid {
 			continue
 		}
-		signed := neg ? -mag : mag
+		signed := neg ? - mag: mag
 		if signed < int(WINDOW_ZOOM_MIN_DELTA) || signed > int(WINDOW_ZOOM_MAX_DELTA) || signed == 0 {
 			continue
 		}
@@ -402,6 +423,7 @@ window_zoom_rescale_app :: proc "contextless" (title: string) {
 	if len(title) == 0 {
 		return
 	}
+
 	for &client in clients {
 		if !client.created || client.ring.head == nil {
 			continue
@@ -435,7 +457,7 @@ window_zoom_apply_step :: proc "contextless" (client_index: int, delta_steps: in
 		return false
 	}
 	old_eighths := window_zoom_effective_eighths(scale, title)
-	can_step := (delta_steps > 0 && old_eighths < WINDOW_ZOOM_MAX_EIGHTHS) || (delta_steps < 0 && old_eighths > WINDOW_ZOOM_MIN_EIGHTHS)
+	can_step    := (delta_steps > 0 && old_eighths < WINDOW_ZOOM_MAX_EIGHTHS) || (delta_steps < 0 && old_eighths > WINDOW_ZOOM_MIN_EIGHTHS)
 	if can_step {
 		_ = window_zoom_step(title, delta_steps)
 	}
@@ -443,6 +465,7 @@ window_zoom_apply_step :: proc "contextless" (client_index: int, delta_steps: in
 	if new_eighths != old_eighths {
 		window_zoom_persist()
 		window_zoom_rescale_app(title)
+
 		// Damage every matching window so compositor scaling updates immediately
 		// even when the native client scale is clamped at 100% or 200%.
 		for &c in clients {
@@ -470,6 +493,7 @@ window_zoom_apply_reset :: proc "contextless" (client_index: int) -> bool {
 	if window_zoom_reset(title) {
 		window_zoom_persist()
 		window_zoom_rescale_app(title)
+
 		for &c in clients {
 			if c.created && system.name_of(c.title[:]) == title {
 				damage_window(&c)
@@ -536,7 +560,7 @@ window_zoom_wheel :: proc "contextless" (client_index: int, wheel: int) -> bool 
 	if wheel == 0 || !window_zoom_ctrl_held {
 		return false
 	}
-	delta := wheel < 0 ? 1 : -1
+	delta := wheel < 0 ?1: -1
 	return window_zoom_apply_step(client_index, delta)
 }
 
@@ -547,25 +571,28 @@ window_zoom_hold_capture :: proc "contextless" (client_index: int, client: ^Clie
 	if client == nil || client.presents == 0 || client.surface.pixels == nil || client.surface.width <= 0 || client.surface.height <= 0 {
 		return
 	}
-	src := client.surface
+	src   := client.surface
 	dst_w := min(src.width, ZOOM_HOLD_MAX_W)
 	dst_h := min(src.height, ZOOM_HOLD_MAX_H)
 	if dst_w <= 0 || dst_h <= 0 {
 		return
 	}
-	for dy in 0 ..< dst_h {
-		sy := (dy * src.height) / dst_h
+
+	for dy in 0..<dst_h {
+		sy      := (dy * src.height) / dst_h
 		src_row := sy * src.stride
 		dst_row := dy * dst_w
-		for dx in 0 ..< dst_w {
+
+		for dx in 0..<dst_w {
 			sx := (dx * src.width) / dst_w
 			window_zoom_hold.pixels[dst_row + dx] = src.pixels[src_row + sx]
 		}
 	}
-	window_zoom_hold.active = true
+
+	window_zoom_hold.active       = true
 	window_zoom_hold.client_index = client_index
-	window_zoom_hold.width = dst_w
-	window_zoom_hold.height = dst_h
+	window_zoom_hold.width        = dst_w
+	window_zoom_hold.height       = dst_h
 }
 
 // window_zoom_hold_clear releases the held snapshot once client commits its
@@ -573,7 +600,7 @@ window_zoom_hold_capture :: proc "contextless" (client_index: int, client: ^Clie
 window_zoom_hold_clear :: proc "contextless" (client_index: int) {
 	if window_zoom_hold.active && window_zoom_hold.client_index == client_index {
 		window_zoom_hold.active = false
-		window_zoom_hold.width = 0
+		window_zoom_hold.width  = 0
 		window_zoom_hold.height = 0
 	}
 }
@@ -583,7 +610,7 @@ window_zoom_hold_canvas :: proc "contextless" (client_index: int) -> (canvas: gr
 	if !window_zoom_hold.active || window_zoom_hold.client_index != client_index || window_zoom_hold.width <= 0 || window_zoom_hold.height <= 0 {
 		return {}, false
 	}
-	return graphics.Canvas{
+	return graphics.Canvas {
 		pixels = raw_data(window_zoom_hold.pixels[:]),
 		width  = window_zoom_hold.width,
 		height = window_zoom_hold.height,
@@ -614,10 +641,12 @@ window_zoom_blit_scaled :: proc "contextless" (dst: graphics.Canvas, dst_box: Re
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
+
 	for y := y0; y < y1; y += 1 {
-		sy := min(((y - dst_box.top) * src.height) / dst_h, src.height - 1)
+		sy      := min(((y - dst_box.top) * src.height) / dst_h, src.height - 1)
 		src_row := sy * src.stride
 		dst_row := y * dst.stride
+
 		for x := x0; x < x1; x += 1 {
 			sx := min(((x - dst_box.left) * src.width) / dst_w, src.width - 1)
 			dst.pixels[dst_row + x] = src.pixels[src_row + sx]

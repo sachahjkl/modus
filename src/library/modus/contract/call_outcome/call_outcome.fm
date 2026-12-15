@@ -33,23 +33,23 @@
 // A new member joins the effect group Nothing_Changed only, and names its
 // parent in PARENT_OF (the rule of growth).
 Call_Outcome :: enum u64 {
-	Succeeded                        = 0, // The call did all its work: use the value and the results.
-	Argument_Refused                 = 1, // An argument breaks a rule that the call states for it: fix the argument.
-	Nothing_Has_That_Name            = 2, // A name or a number of the call names nothing that exists: create the thing, or name another one.
-	Name_Already_Taken               = 3, // The call makes a thing, and its name names a thing that exists: use the thing, or another name.
-	Grant_Or_Right_Missing           = 4, // The grant of the caller, or a right of its handle, does not allow the call: get a grant or a handle with the right.
-	Callee_Busy                      = 5, // A capacity that the callee shares with other callers is full now, and frees with no act of this caller: call again later.
-	Budget_Or_Capacity_Exhausted     = 6, // A budget, a limit or a capacity cannot pay for the call, and frees only when something ends: free something, or ask for more.
-	Wrong_State                      = 7, // The object that the call names is in a state where the call does not apply: change the state first.
-	Another_Change_Came_First        = 8, // Another change of the object came after the state that the caller read: read again, and do the sequence again.
-	Operation_Unsupported            = 9, // The receiver does not have this export, command or operation: use another receiver.
-	Data_Damaged                     = 10, // Data that the callee holds failed its check: take an earlier version.
-	Callee_Unavailable               = 11, // The call did not run, because a party that it needs failed or did not answer: call again later.
+	Succeeded        = 0, // The call did all its work: use the value and the results.
+	Argument_Refused = 1, // An argument breaks a rule that the call states for it: fix the argument.
+	Nothing_Has_That_Name  = 2, // A name or a number of the call names nothing that exists: create the thing, or name another one.
+	Name_Already_Taken     = 3, // The call makes a thing, and its name names a thing that exists: use the thing, or another name.
+	Grant_Or_Right_Missing = 4, // The grant of the caller, or a right of its handle, does not allow the call: get a grant or a handle with the right.
+	Callee_Busy = 5, // A capacity that the callee shares with other callers is full now, and frees with no act of this caller: call again later.
+	Budget_Or_Capacity_Exhausted = 6, // A budget, a limit or a capacity cannot pay for the call, and frees only when something ends: free something, or ask for more.
+	Wrong_State = 7, // The object that the call names is in a state where the call does not apply: change the state first.
+	Another_Change_Came_First = 8, // Another change of the object came after the state that the caller read: read again, and do the sequence again.
+	Operation_Unsupported     = 9, // The receiver does not have this export, command or operation: use another receiver.
+	Data_Damaged       = 10, // Data that the callee holds failed its check: take an earlier version.
+	Callee_Unavailable = 11, // The call did not run, because a party that it needs failed or did not answer: call again later.
 	Stopped_After_A_Partial_Change   = 12, // The callee changed state that the caller can see, then stopped: the documentation of the export states what holds.
 	Callee_Stopped_During_The_Call   = 13, // The process that ran the call stopped after it read the command and before it answered.
 	Connection_Ended_During_The_Call = 14, // The connection or the link ended after the command left and before the answer came.
 	Deadline_Passed_During_The_Call  = 15, // The deadline passed after the command left and before the answer came; the callee can still run the call.
-	Answer_Unreadable                = 16, // An answer came, and the reader cannot read it by the contract that it knows: trust nothing of it.
+	Answer_Unreadable = 16, // An answer came, and the reader cannot read it by the contract that it knows: trust nothing of it.
 }
 
 // The word of a call outcome as another party wrote it: a writer of a log
@@ -72,23 +72,23 @@ Effect_Group :: enum u8 {
 // whole.
 @(rodata)
 EFFECT_GROUP_OF := [Call_Outcome]Effect_Group {
-	.Succeeded                        = .Whole_Work_Done,
-	.Argument_Refused                 = .Nothing_Changed,
-	.Nothing_Has_That_Name            = .Nothing_Changed,
-	.Name_Already_Taken               = .Nothing_Changed,
-	.Grant_Or_Right_Missing           = .Nothing_Changed,
-	.Callee_Busy                      = .Nothing_Changed,
-	.Budget_Or_Capacity_Exhausted     = .Nothing_Changed,
-	.Wrong_State                      = .Nothing_Changed,
-	.Another_Change_Came_First        = .Nothing_Changed,
-	.Operation_Unsupported            = .Nothing_Changed,
-	.Data_Damaged                     = .Nothing_Changed,
-	.Callee_Unavailable               = .Nothing_Changed,
-	.Stopped_After_A_Partial_Change   = .Partial_Change_Stated,
-	.Callee_Stopped_During_The_Call   = .Change_In_Doubt,
+	.Succeeded = .Whole_Work_Done,
+	.Argument_Refused = .Nothing_Changed,
+	.Nothing_Has_That_Name = .Nothing_Changed,
+	.Name_Already_Taken = .Nothing_Changed,
+	.Grant_Or_Right_Missing = .Nothing_Changed,
+	.Callee_Busy = .Nothing_Changed,
+	.Budget_Or_Capacity_Exhausted = .Nothing_Changed,
+	.Wrong_State = .Nothing_Changed,
+	.Another_Change_Came_First = .Nothing_Changed,
+	.Operation_Unsupported = .Nothing_Changed,
+	.Data_Damaged = .Nothing_Changed,
+	.Callee_Unavailable = .Nothing_Changed,
+	.Stopped_After_A_Partial_Change = .Partial_Change_Stated,
+	.Callee_Stopped_During_The_Call = .Change_In_Doubt,
 	.Connection_Ended_During_The_Call = .Change_In_Doubt,
-	.Deadline_Passed_During_The_Call  = .Change_In_Doubt,
-	.Answer_Unreadable                = .Change_In_Doubt,
+	.Deadline_Passed_During_The_Call = .Change_In_Doubt,
+	.Answer_Unreadable = .Change_In_Doubt,
 }
 
 // The member that each member refines (the rule of growth). A border that
@@ -96,28 +96,28 @@ EFFECT_GROUP_OF := [Call_Outcome]Effect_Group {
 // version of the contract is its own parent.
 @(rodata)
 PARENT_OF := [Call_Outcome]Call_Outcome {
-	.Succeeded                        = .Succeeded,
-	.Argument_Refused                 = .Argument_Refused,
-	.Nothing_Has_That_Name            = .Nothing_Has_That_Name,
-	.Name_Already_Taken               = .Name_Already_Taken,
-	.Grant_Or_Right_Missing           = .Grant_Or_Right_Missing,
-	.Callee_Busy                      = .Callee_Busy,
-	.Budget_Or_Capacity_Exhausted     = .Budget_Or_Capacity_Exhausted,
-	.Wrong_State                      = .Wrong_State,
-	.Another_Change_Came_First        = .Another_Change_Came_First,
-	.Operation_Unsupported            = .Operation_Unsupported,
-	.Data_Damaged                     = .Data_Damaged,
-	.Callee_Unavailable               = .Callee_Unavailable,
-	.Stopped_After_A_Partial_Change   = .Stopped_After_A_Partial_Change,
-	.Callee_Stopped_During_The_Call   = .Callee_Stopped_During_The_Call,
+	.Succeeded = .Succeeded,
+	.Argument_Refused = .Argument_Refused,
+	.Nothing_Has_That_Name = .Nothing_Has_That_Name,
+	.Name_Already_Taken = .Name_Already_Taken,
+	.Grant_Or_Right_Missing = .Grant_Or_Right_Missing,
+	.Callee_Busy = .Callee_Busy,
+	.Budget_Or_Capacity_Exhausted = .Budget_Or_Capacity_Exhausted,
+	.Wrong_State = .Wrong_State,
+	.Another_Change_Came_First = .Another_Change_Came_First,
+	.Operation_Unsupported = .Operation_Unsupported,
+	.Data_Damaged = .Data_Damaged,
+	.Callee_Unavailable = .Callee_Unavailable,
+	.Stopped_After_A_Partial_Change = .Stopped_After_A_Partial_Change,
+	.Callee_Stopped_During_The_Call = .Callee_Stopped_During_The_Call,
 	.Connection_Ended_During_The_Call = .Connection_Ended_During_The_Call,
-	.Deadline_Passed_During_The_Call  = .Deadline_Passed_During_The_Call,
-	.Answer_Unreadable                = .Answer_Unreadable,
+	.Deadline_Passed_During_The_Call = .Deadline_Passed_During_The_Call,
+	.Answer_Unreadable = .Answer_Unreadable,
 }
 
 // The members of the first version of the contract. A member that a later
 // version adds is not in this set, and its parent is.
-FIRST_VERSION_MEMBERS :: bit_set[Call_Outcome; u64]{
+FIRST_VERSION_MEMBERS :: bit_set[Call_Outcome; u64] {
 	.Succeeded,
 	.Argument_Refused,
 	.Nothing_Has_That_Name,
@@ -143,23 +143,23 @@ FIRST_VERSION_MEMBERS :: bit_set[Call_Outcome; u64]{
 // reads the outcome.
 @(rodata)
 KINDS_OF := [Call_Outcome]bit_set[errors.Kind; u64] {
-	.Succeeded                        = {.None},
-	.Argument_Refused                 = {.Empty, .Too_Long, .Too_Small, .Bad_Value, .Bad_Flags, .Bad_Byte, .Bad_Address, .Handle_Absent, .Handle_Ended, .Handle_Kind, .Malformed, .Overlap, .Out_Of_Range, .Not_Payer, .Whole_Only, .Not_Multiple, .Not_Authentic, .Absent, .Refused},
-	.Nothing_Has_That_Name            = {.Absent, .Refused},
-	.Name_Already_Taken               = {.Exists, .Refused},
-	.Grant_Or_Right_Missing           = {.No_Grant, .Handle_Rights, .Reserved, .Starter_Module, .Refused},
-	.Callee_Busy                      = {.Busy, .Full, .Refused},
-	.Budget_Or_Capacity_Exhausted     = {.Budget, .Budget_Hidden, .Over_Limit, .Full, .Refused},
-	.Wrong_State                      = {.State, .Object_Shared, .Object_Marked, .No_Target, .Seed_Too_Weak, .Refused},
-	.Another_Change_Came_First        = {.Absent, .State, .Refused},
-	.Operation_Unsupported            = {.Unsupported, .Unknown_Operation, .Refused},
-	.Data_Damaged                     = {.Damaged, .Refused},
-	.Callee_Unavailable               = {.Device, .Link_Down, .No_Answer, .Callee_Stopped, .Connection_Ended, .Refused},
-	.Stopped_After_A_Partial_Change   = {.Empty, .Too_Long, .Too_Small, .Bad_Value, .Bad_Byte, .Absent, .Exists, .Full, .Budget, .Over_Limit, .Damaged, .Device, .No_Answer, .State, .Busy, .Refused},
-	.Callee_Stopped_During_The_Call   = {.Callee_Stopped, .Refused},
+	.Succeeded = {.None},
+	.Argument_Refused = {.Empty, .Too_Long, .Too_Small, .Bad_Value, .Bad_Flags, .Bad_Byte, .Bad_Address, .Handle_Absent, .Handle_Ended, .Handle_Kind, .Malformed, .Overlap, .Out_Of_Range, .Not_Payer, .Whole_Only, .Not_Multiple, .Not_Authentic, .Absent, .Refused},
+	.Nothing_Has_That_Name = {.Absent, .Refused},
+	.Name_Already_Taken = {.Exists, .Refused},
+	.Grant_Or_Right_Missing = {.No_Grant, .Handle_Rights, .Reserved, .Starter_Module, .Refused},
+	.Callee_Busy = {.Busy, .Full, .Refused},
+	.Budget_Or_Capacity_Exhausted = {.Budget, .Budget_Hidden, .Over_Limit, .Full, .Refused},
+	.Wrong_State = {.State, .Object_Shared, .Object_Marked, .No_Target, .Seed_Too_Weak, .Refused},
+	.Another_Change_Came_First = {.Absent, .State, .Refused},
+	.Operation_Unsupported = {.Unsupported, .Unknown_Operation, .Refused},
+	.Data_Damaged = {.Damaged, .Refused},
+	.Callee_Unavailable = {.Device, .Link_Down, .No_Answer, .Callee_Stopped, .Connection_Ended, .Refused},
+	.Stopped_After_A_Partial_Change = {.Empty, .Too_Long, .Too_Small, .Bad_Value, .Bad_Byte, .Absent, .Exists, .Full, .Budget, .Over_Limit, .Damaged, .Device, .No_Answer, .State, .Busy, .Refused},
+	.Callee_Stopped_During_The_Call = {.Callee_Stopped, .Refused},
 	.Connection_Ended_During_The_Call = {.Connection_Ended, .Refused},
-	.Deadline_Passed_During_The_Call  = {.No_Answer, .Refused},
-	.Answer_Unreadable                = {.Bad_Value, .Too_Small, .Out_Of_Range, .Malformed, .Refused},
+	.Deadline_Passed_During_The_Call = {.No_Answer, .Refused},
+	.Answer_Unreadable = {.Bad_Value, .Too_Small, .Out_Of_Range, .Malformed, .Refused},
 }
 
 // The tests of a callee, in their order (src/md/api/call_outcome.md, "The
@@ -167,34 +167,34 @@ KINDS_OF := [Call_Outcome]bit_set[errors.Kind; u64] {
 // first_outcome.
 Callee_Test :: enum u8 {
 	Changed_State_Then_Stopped = 0, // The callee changed state that the caller can see, then stopped its work. First: a change is never hidden behind a refusal.
-	Operation_Absent           = 1, // The receiver does not have this export, command or operation.
-	Argument_Breaks_A_Rule     = 2, // An argument breaks a rule that the call states for it.
-	Grant_Or_Right_Absent      = 3, // The grant or a right of a handle does not allow the call. Before the names: a caller with no grant learns nothing of a name.
-	Name_Names_Nothing         = 4, // A name or a number names nothing that exists.
-	Name_Taken                 = 5, // The call makes a thing whose name names a thing that exists.
-	Change_Came_First          = 6, // Another change came after the state that the caller read.
-	State_Does_Not_Apply       = 7, // The object is in a state where the call does not apply.
-	Shared_Capacity_Full       = 8, // A capacity shared with other callers is full now, and frees by itself.
-	Own_Capacity_Exhausted     = 9, // A budget, a limit or a capacity of the caller cannot pay for the call.
-	Held_Data_Damaged          = 10, // Data that the callee holds failed its check.
-	Needed_Party_Failed        = 11, // A party that the call needs failed or did not answer, and the call did not run.
+	Operation_Absent       = 1, // The receiver does not have this export, command or operation.
+	Argument_Breaks_A_Rule = 2, // An argument breaks a rule that the call states for it.
+	Grant_Or_Right_Absent  = 3, // The grant or a right of a handle does not allow the call. Before the names: a caller with no grant learns nothing of a name.
+	Name_Names_Nothing     = 4, // A name or a number names nothing that exists.
+	Name_Taken        = 5, // The call makes a thing whose name names a thing that exists.
+	Change_Came_First = 6, // Another change came after the state that the caller read.
+	State_Does_Not_Apply   = 7, // The object is in a state where the call does not apply.
+	Shared_Capacity_Full   = 8, // A capacity shared with other callers is full now, and frees by itself.
+	Own_Capacity_Exhausted = 9, // A budget, a limit or a capacity of the caller cannot pay for the call.
+	Held_Data_Damaged      = 10, // Data that the callee holds failed its check.
+	Needed_Party_Failed    = 11, // A party that the call needs failed or did not answer, and the call did not run.
 }
 
 // The outcome of each test of a callee.
 @(rodata)
 OUTCOME_OF_CALLEE_TEST := [Callee_Test]Call_Outcome {
 	.Changed_State_Then_Stopped = .Stopped_After_A_Partial_Change,
-	.Operation_Absent           = .Operation_Unsupported,
-	.Argument_Breaks_A_Rule     = .Argument_Refused,
-	.Grant_Or_Right_Absent      = .Grant_Or_Right_Missing,
-	.Name_Names_Nothing         = .Nothing_Has_That_Name,
-	.Name_Taken                 = .Name_Already_Taken,
-	.Change_Came_First          = .Another_Change_Came_First,
-	.State_Does_Not_Apply       = .Wrong_State,
-	.Shared_Capacity_Full       = .Callee_Busy,
-	.Own_Capacity_Exhausted     = .Budget_Or_Capacity_Exhausted,
-	.Held_Data_Damaged          = .Data_Damaged,
-	.Needed_Party_Failed        = .Callee_Unavailable,
+	.Operation_Absent = .Operation_Unsupported,
+	.Argument_Breaks_A_Rule = .Argument_Refused,
+	.Grant_Or_Right_Absent = .Grant_Or_Right_Missing,
+	.Name_Names_Nothing = .Nothing_Has_That_Name,
+	.Name_Taken = .Name_Already_Taken,
+	.Change_Came_First = .Another_Change_Came_First,
+	.State_Does_Not_Apply = .Wrong_State,
+	.Shared_Capacity_Full = .Callee_Busy,
+	.Own_Capacity_Exhausted = .Budget_Or_Capacity_Exhausted,
+	.Held_Data_Damaged = .Data_Damaged,
+	.Needed_Party_Failed = .Callee_Unavailable,
 }
 
 // The tests of a border on the path of a call, in their order
@@ -205,18 +205,18 @@ Path_Test :: enum u8 {
 	Connection_Ended_After_It_Left  = 2, // The connection ended after the command left.
 	Connection_Ended_Before_It_Left = 3, // The connection ended before the command left.
 	Deadline_Passed_After_It_Left   = 4, // The deadline passed after the command left.
-	Answer_Not_Readable             = 5, // An answer came that the reader cannot read.
+	Answer_Not_Readable = 5, // An answer came that the reader cannot read.
 }
 
 // The outcome of each test of a border.
 @(rodata)
 OUTCOME_OF_PATH_TEST := [Path_Test]Call_Outcome {
-	.Callee_Stopped_After_It_Read    = .Callee_Stopped_During_The_Call,
-	.Callee_Stopped_Before_It_Read   = .Callee_Unavailable,
-	.Connection_Ended_After_It_Left  = .Connection_Ended_During_The_Call,
+	.Callee_Stopped_After_It_Read = .Callee_Stopped_During_The_Call,
+	.Callee_Stopped_Before_It_Read = .Callee_Unavailable,
+	.Connection_Ended_After_It_Left = .Connection_Ended_During_The_Call,
 	.Connection_Ended_Before_It_Left = .Callee_Unavailable,
-	.Deadline_Passed_After_It_Left   = .Deadline_Passed_During_The_Call,
-	.Answer_Not_Readable             = .Answer_Unreadable,
+	.Deadline_Passed_After_It_Left = .Deadline_Passed_During_The_Call,
+	.Answer_Not_Readable = .Answer_Unreadable,
 }
 
 // effect_group_of gives what a call of this outcome did to the state.
@@ -236,6 +236,7 @@ first_outcome :: proc "contextless" (holding: bit_set[Callee_Test; u16]) -> Call
 			return OUTCOME_OF_CALLEE_TEST[test]
 		}
 	}
+
 	return .Succeeded
 }
 
@@ -247,6 +248,7 @@ first_path_outcome :: proc "contextless" (holding: bit_set[Path_Test; u8]) -> (o
 			return OUTCOME_OF_PATH_TEST[test], true
 		}
 	}
+
 	return .Succeeded, false
 }
 
@@ -266,7 +268,7 @@ outcome_passed_on :: proc "contextless" (received: Call_Outcome, changed_before:
 	case .Whole_Work_Done, .Partial_Change_Stated, .Change_In_Doubt:
 		return received
 	case .Nothing_Changed:
-		return changed_before ? .Stopped_After_A_Partial_Change : received
+		return changed_before ? .Stopped_After_A_Partial_Change: received
 	}
 	return received
 }
@@ -289,7 +291,8 @@ outcome_of_word :: proc "contextless" (word: u64) -> (outcome: Call_Outcome, rec
 			return member, {}
 		}
 	}
-	return .Answer_Unreadable, errors.error_make(.Bad_Value, .None, 0, cast(i64)word, i64(max(Call_Outcome)))
+
+	return .Answer_Unreadable, errors.error_make(.Bad_Value, .None, 0, cast(i64) word, i64(max(Call_Outcome)))
 }
 
 // record_explained gives a record that the outcome explains: the record
@@ -302,7 +305,7 @@ record_explained :: proc "contextless" (outcome: Call_Outcome, record: errors.Er
 	if known && kind in KINDS_OF[outcome] {
 		return record
 	}
-	explained := record
+	explained     := record
 	explained.kind = i64(errors.Kind.Refused)
 	return explained
 }
@@ -367,30 +370,30 @@ fail_with_value_first :: proc "contextless" (error: ^errors.Error_Record, outcom
 // it.
 @(rodata)
 CALL_OUTCOME_NAMES := [Call_Outcome]string {
-	.Succeeded                        = "Succeeded",
-	.Argument_Refused                 = "Argument_Refused",
-	.Nothing_Has_That_Name            = "Nothing_Has_That_Name",
-	.Name_Already_Taken               = "Name_Already_Taken",
-	.Grant_Or_Right_Missing           = "Grant_Or_Right_Missing",
-	.Callee_Busy                      = "Callee_Busy",
-	.Budget_Or_Capacity_Exhausted     = "Budget_Or_Capacity_Exhausted",
-	.Wrong_State                      = "Wrong_State",
-	.Another_Change_Came_First        = "Another_Change_Came_First",
-	.Operation_Unsupported            = "Operation_Unsupported",
-	.Data_Damaged                     = "Data_Damaged",
-	.Callee_Unavailable               = "Callee_Unavailable",
-	.Stopped_After_A_Partial_Change   = "Stopped_After_A_Partial_Change",
-	.Callee_Stopped_During_The_Call   = "Callee_Stopped_During_The_Call",
+	.Succeeded = "Succeeded",
+	.Argument_Refused = "Argument_Refused",
+	.Nothing_Has_That_Name = "Nothing_Has_That_Name",
+	.Name_Already_Taken = "Name_Already_Taken",
+	.Grant_Or_Right_Missing = "Grant_Or_Right_Missing",
+	.Callee_Busy = "Callee_Busy",
+	.Budget_Or_Capacity_Exhausted = "Budget_Or_Capacity_Exhausted",
+	.Wrong_State = "Wrong_State",
+	.Another_Change_Came_First = "Another_Change_Came_First",
+	.Operation_Unsupported = "Operation_Unsupported",
+	.Data_Damaged = "Data_Damaged",
+	.Callee_Unavailable = "Callee_Unavailable",
+	.Stopped_After_A_Partial_Change = "Stopped_After_A_Partial_Change",
+	.Callee_Stopped_During_The_Call = "Callee_Stopped_During_The_Call",
 	.Connection_Ended_During_The_Call = "Connection_Ended_During_The_Call",
-	.Deadline_Passed_During_The_Call  = "Deadline_Passed_During_The_Call",
-	.Answer_Unreadable                = "Answer_Unreadable",
+	.Deadline_Passed_During_The_Call = "Deadline_Passed_During_The_Call",
+	.Answer_Unreadable = "Answer_Unreadable",
 }
 
 // The name of each effect group.
 @(rodata)
 EFFECT_GROUP_NAMES := [Effect_Group]string {
-	.Whole_Work_Done       = "Whole_Work_Done",
-	.Nothing_Changed       = "Nothing_Changed",
+	.Whole_Work_Done = "Whole_Work_Done",
+	.Nothing_Changed = "Nothing_Changed",
 	.Partial_Change_Stated = "Partial_Change_Stated",
-	.Change_In_Doubt       = "Change_In_Doubt",
+	.Change_In_Doubt = "Change_In_Doubt",
 }

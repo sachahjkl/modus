@@ -13,23 +13,26 @@ build_test_outboard_with :: proc(
 	data: []u8,
 	frame_bytes: u64,
 ) -> (root: blake3.Hash, outboard: [][OUTBOARD_ENTRY_SIZE]u8) {
-	builder := frame_tree_builder_start_with(u64(len(data)), frame_bytes)
-	parent_total := builder.frame_count > 1 ? int(builder.frame_count - 1) : 0
+	builder      := frame_tree_builder_start_with(u64(len(data)), frame_bytes)
+	parent_total := builder.frame_count > 1 ?int(builder.frame_count - 1): 0
 	if parent_total > 0 {
 		outboard = ([^][OUTBOARD_ENTRY_SIZE]u8)(_rt.heap_alloc(parent_total * OUTBOARD_ENTRY_SIZE))[:parent_total]
 		memory.bytes_zero(([^]u8)(raw_data(outboard))[:parent_total * OUTBOARD_ENTRY_SIZE])
 	}
-	for idx in u64(0) ..< builder.frame_count {
+
+	for idx in u64(0)..<builder.frame_count {
 		flen, ok := frame_length_with(u64(len(data)), idx, frame_bytes)
 		testing.expect(t, ok)
 		start := int(idx * frame_bytes)
 		parents: [MAX_PROOF_DEPTH]Frame_Parent
 		pcount, add_ok := frame_tree_builder_add(&builder, data[start:start + int(flen)], &parents)
 		testing.expect(t, add_ok)
+
 		for p in parents[:pcount] {
 			outboard[int(p.index)] = frame_parent_entry(p)
 		}
 	}
+
 	testing.expect(t, builder.finished)
 	testing.expect_value(t, builder.root, blake3.hash(data))
 	return builder.root, outboard
@@ -45,10 +48,12 @@ proof_for_frame :: proc(
 ) -> []u8 {
 	path, ok := object_frame_path(frame_count, frame_index)
 	testing.expect(t, ok)
-	for level in 0 ..< path.depth {
+
+	for level in 0..<path.depth {
 		sibling := frame_proof_entry(outboard[int(path.parent_index[level])], path.in_left[level])
 		copy(dst[level * PROOF_ENTRY_SIZE:(level + 1) * PROOF_ENTRY_SIZE], sibling[:])
 	}
+
 	return dst[:path.depth * PROOF_ENTRY_SIZE]
 }
 
@@ -59,7 +64,9 @@ resumable_put_refusal_border_refuses_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, got, member)
 	}
+
 	bad_words := u64.[12, 255, max(u64)]
+
 	for bad in bad_words {
 		_, ok := resumable_put_refusal_of_word(bad)
 		testing.expect(t, !ok, "word must not map to Resumable_Put_Refusal")
@@ -69,7 +76,7 @@ resumable_put_refusal_border_refuses_unknown_words :: proc(t: ^testing.T) {
 @(test)
 resumable_put_init_and_frame_edges_refuse_without_mutation :: proc(t: ^testing.T) {
 	session: Resumable_Put_Session
-	valid_hash := blake3.hash(transmute([]u8)string("seed"))
+	valid_hash := blake3.hash(transmute([]u8) string("seed"))
 
 	testing.expect_value(t, resumable_put_init(nil, .Blob, valid_hash, 10), Resumable_Put_Refusal.Bad_Session)
 	testing.expect_value(t, resumable_put_init(&session, Cache_Object_Kind(99), valid_hash, 10), Resumable_Put_Refusal.Bad_Object_Kind)
@@ -98,11 +105,13 @@ resumable_put_multiframe_out_of_order_resume_and_refusals :: proc(t: ^testing.T)
 	FRAME_BYTES :: u64(blake3.CHUNK_SIZE)
 	// 5 frames: 4 full 1 KiB frames + 321-byte tail.
 	total_size := int(4 * FRAME_BYTES + 321)
-	blob := ([^]u8)(_rt.heap_alloc(total_size))[:total_size]
+	blob       := ([^]u8)(_rt.heap_alloc(total_size))[:total_size]
 	defer _rt.heap_free(raw_data(blob))
-	for i in 0 ..< total_size {
+
+	for i in 0..<total_size {
 		blob[i] = u8((i * 97 + 13) & 0xFF)
 	}
+
 	root, outboard := build_test_outboard_with(t, blob, FRAME_BYTES)
 	defer if len(outboard) > 0 {
 		_rt.heap_free(raw_data(outboard))

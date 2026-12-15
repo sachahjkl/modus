@@ -14,19 +14,19 @@ DISPLAY_DIMENSION_LIMIT :: 1 << 20
 
 // Closed set of actions for one polled display resize request.
 Display_Resize_Action :: enum u8 {
-	None                       = 0, // Sequence unchanged; nothing to do.
-	Defer                      = 1, // Compositor startup is not complete; keep sequence unconsumed.
-	Acknowledge_Unchanged      = 2, // Requested size matches active screen size.
-	Apply                      = 3, // Allocate both new canvases before freeing the active pair.
+	None  = 0, // Sequence unchanged; nothing to do.
+	Defer = 1, // Compositor startup is not complete; keep sequence unconsumed.
+	Acknowledge_Unchanged = 2, // Requested size matches active screen size.
+	Apply = 3, // Allocate both new canvases before freeing the active pair.
 	Apply_Free_Background_First = 4, // Free background first to bound peak pages, keeping frame safe.
-	Refuse_Invalid             = 5, // Dimensions fall outside the contract bounds; keep active screen.
-	Refuse_Budget              = 6, // Budget cannot pay two canvases at the requested size; keep active screen.
+	Refuse_Invalid = 5, // Dimensions fall outside the contract bounds; keep active screen.
+	Refuse_Budget  = 6, // Budget cannot pay two canvases at the requested size; keep active screen.
 }
 
 Display_Resize_Plan :: struct {
-	action:          Display_Resize_Action,
-	width:           int,
-	height:          int,
+	action: Display_Resize_Action,
+	width:  int,
+	height: int,
 	new_canvas_pages: u64,
 }
 
@@ -90,7 +90,7 @@ display_resize_plan :: proc "contextless" (
 		return {action = .Refuse_Invalid}
 	}
 	// Steady-state check: total pages after swap must fit in free_pages + 2 * old_pages.
-	steady_needed := 2 * new_pages
+	steady_needed    := 2 * new_pages
 	steady_available := free_pages + 2 * old_pages
 	if steady_available < free_pages {
 		steady_available = max(u64)

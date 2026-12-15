@@ -108,8 +108,8 @@ Picker_Ring_Command :: enum u32 {
 }
 
 Picker_Ring_Status :: enum u32 {
-	Ok          = 0,
-	Refused     = 1, // values[0]: the Powerbox_Refusal.
+	Ok      = 0,
+	Refused = 1, // values[0]: the Powerbox_Refusal.
 	Bad_Command = 2,
 	Busy        = 3, // An Open waits for its list already.
 	No_List     = 4, // The root service gave no list, or the list did not come within its bound.
@@ -124,7 +124,7 @@ Picker_Ring_Status :: enum u32 {
 // store that the table does not take (Table_Full) makes the list not
 // whole, as the principal would not see a store that it holds.
 Picker_Store_Refusal :: enum u64 {
-	None             = 0,
+	None = 0,
 	Not_Display_Text = 1, // The name is empty, past MAX_NAME_BYTES, or no display text: no row can show it. Or the store id is 0.
 	Repeated         = 2, // The principal holds a store of that name or of that id already.
 	Table_Full       = 3, // The budget of the powerbox pays no more rows of stores.
@@ -133,17 +133,17 @@ Picker_Store_Refusal :: enum u64 {
 // The cause of each refusal of a store, as a log writes it.
 @(rodata)
 picker_store_refusal_texts := [Picker_Store_Refusal]string {
-	.None             = "no cause",
+	.None = "no cause",
 	.Not_Display_Text = "its name is no display text of 1 to 64 bytes, or it has no number",
-	.Repeated         = "the principal holds a store of that name or that number already",
-	.Table_Full       = "the budget of the powerbox pays no more rows of stores",
+	.Repeated = "the principal holds a store of that name or that number already",
+	.Table_Full = "the budget of the powerbox pays no more rows of stores",
 }
 
 // Why a list of stores is not whole.
 Picker_List_Cause :: enum u64 {
-	None              = 0,
-	Text_Past_Region  = 1, // The text of `stores` passed the call region of the connection.
-	Table_Full        = 2, // The budget of the powerbox pays no more rows of stores.
+	None = 0,
+	Text_Past_Region = 1, // The text of `stores` passed the call region of the connection.
+	Table_Full       = 2, // The budget of the powerbox pays no more rows of stores.
 }
 
 #assert(size_of(Picker_Page_Request) <= PICKER_REGION_PAGE_OFFSET)
@@ -166,17 +166,21 @@ stores_text_next_name :: proc "contextless" (text: []u8, place: ^int) -> (name: 
 	}
 	// place is at a line end: the line starts after it.
 	start := place^ + 1
-	end := start
+	end   := start
+
 	for end < len(text) && text[end] != '\n' {
 		end += 1
 	}
+
 	place^ = end
-	line := text[start:end]
-	for index in 0 ..< len(line) {
+	line  := text[start:end]
+
+	for index in 0..<len(line) {
 		if line[index] == ':' && index + 1 < len(line) && line[index + 1] == ' ' {
 			return line[:index], true
 		}
 	}
+
 	return nil, true
 }
 
@@ -197,7 +201,7 @@ DIALOG_HASH_BUFFER_CAPACITY :: 16384
 // Closed set of grant item kinds that a process can ask the powerbox for.
 // Zero means unset and is refused at the border.
 Request_Item_Kind :: enum u64 {
-	None               = 0,
+	None = 0,
 	Network_Endpoint   = 1,
 	Store_Share        = 2,
 	Service_Connection = 3,
@@ -235,7 +239,7 @@ Store_Access_Mode :: enum u64 {
 
 // Closed set of actions sent from the powerbox to the trusted Display holder.
 Dialog_Action :: enum u64 {
-	None                 = 0,
+	None = 0,
 	Show_Grant_Dialog    = 1,
 	Show_Plan_Difference = 2,
 	Dismiss_Dialog       = 3,
@@ -244,19 +248,19 @@ Dialog_Action :: enum u64 {
 // Closed set of refusal reasons returned by border validators and the powerbox
 // policy state machine.
 Powerbox_Refusal :: enum u64 {
-	None                             = 0,
-	No_Window                        = 1,
-	Empty_Batch                      = 2,
-	Too_Many_Items                   = 3,
-	Duplicate_Item                   = 4,
-	Invalid_Kind                     = 5,
-	Invalid_Duration                 = 6,
-	Invalid_Host                     = 7,
+	None        = 0,
+	No_Window   = 1,
+	Empty_Batch = 2,
+	Too_Many_Items   = 3,
+	Duplicate_Item   = 4,
+	Invalid_Kind     = 5,
+	Invalid_Duration = 6,
+	Invalid_Host     = 7,
 	Always_Forbidden_For_Boot_Module = 8,
-	Dialog_Queue_Full                = 9,
-	Rate_Limited                     = 10,
-	Untrusted_Answer                 = 11,
-	Picker_Selection_Invalid         = 12,
+	Dialog_Queue_Full = 9,
+	Rate_Limited      = 10,
+	Untrusted_Answer  = 11,
+	Picker_Selection_Invalid = 12,
 }
 
 // Closed set of network transports for Network_Endpoint items.
@@ -272,7 +276,7 @@ Network_Endpoint_Right :: enum u64 {
 	Listen  = 1,
 }
 
-Network_Endpoint_Rights :: bit_set[Network_Endpoint_Right;u64]
+Network_Endpoint_Rights :: bit_set[Network_Endpoint_Right; u64]
 
 NETWORK_RIGHTS_KNOWN_MASK :: (u64(1) << u64(Network_Endpoint_Right.Connect)) | (u64(1) << u64(Network_Endpoint_Right.Listen))
 
@@ -291,7 +295,7 @@ Grant_Reason :: enum u64 {
 // Where the deliberate input that produced a Display answer originated. Only
 // Local_Machine input can answer a trusted dialog.
 Input_Origin :: enum u64 {
-	None           = 0,
+	None = 0,
 	Local_Machine  = 1,
 	Remote_Display = 2,
 }
@@ -306,8 +310,8 @@ Module_Origin :: enum u64 {
 
 // Commands carried on the powerbox service ring.
 Service_Ring_Command :: enum u32 {
-	None            = 0,
-	Submit_Batch    = 1,
+	None         = 0,
+	Submit_Batch = 1,
 	Display_Shown   = 2,
 	Display_Answer  = 3,
 	Withdraw_Dialog = 4,
@@ -329,8 +333,8 @@ Service_Ring_Command :: enum u32 {
 
 // Completion statuses returned on the powerbox service ring.
 Service_Ring_Status :: enum u32 {
-	Ok          = 0,
-	Refused     = 1,
+	Ok      = 0,
+	Refused = 1,
 	Bad_Command = 2,
 	Busy        = 3,
 	// A record that answers no command (tag 0): the powerbox asks the root
@@ -341,7 +345,7 @@ Service_Ring_Status :: enum u32 {
 // Closed allowlist of services that a running process can request a caller-only
 // connection to through the powerbox. Privileged machine services are excluded.
 @(rodata)
-REQUESTABLE_SERVICES := string .[
+REQUESTABLE_SERVICES := string.[
 	"settings",
 	"date",
 	"manual",
@@ -351,7 +355,7 @@ REQUESTABLE_SERVICES := string .[
 
 // Reserved system service ports that no powerbox Network_Endpoint item may name.
 @(rodata)
-RESERVED_SYSTEM_PORTS := u16 .[
+RESERVED_SYSTEM_PORTS := u16.[
 	remote.LISTEN_PORT,
 	remote_display.LISTEN_PORT,
 ]
@@ -359,23 +363,23 @@ RESERVED_SYSTEM_PORTS := u16 .[
 // One requested capability item in a grouped consent batch. There is no
 // free-text reason field; reasons use Grant_Reason only.
 Request_Item :: struct {
-	kind_word:           u64,
-	duration_word:       u64,
-	reason_word:         u64,
+	kind_word:     u64,
+	duration_word: u64,
+	reason_word:   u64,
 	// Network_Endpoint fields:
-	ipv4_address:        u32,
-	port:                u16,
+	ipv4_address: u32,
+	port:         u16,
 	transport_word:      u64,
 	network_rights_word: u64,
-	host_bytes:          [MAX_HOST_BYTES]u8,
-	host_length:         u16,
+	host_bytes:  [MAX_HOST_BYTES]u8,
+	host_length: u16,
 	// Store_Share fields (the asking process never names a store or sees candidates):
-	store_access_word:   u64,
+	store_access_word: u64,
 	// Service_Connection fields:
 	service_name_bytes:  [MAX_NAME_BYTES]u8,
 	service_name_length: u8,
 	// Plan_Difference fields:
-	plan_hash:           blake3.Hash,
+	plan_hash: blake3.Hash,
 	// Optional serial of an already-held grant when requesting wider rights:
 	former_grant_serial: u64,
 }
@@ -391,8 +395,8 @@ Request_Batch :: struct {
 	asker_module_hash:   blake3.Hash,
 	asker_label_bytes:   [MAX_NAME_BYTES]u8,
 	asker_label_length:  u8,
-	item_count:          u32,
-	items:               [MAX_REQUEST_ITEMS]Request_Item,
+	item_count: u32,
+	items:      [MAX_REQUEST_ITEMS]Request_Item,
 }
 
 // One store candidate shown by the trusted Display picker. Never returned to
@@ -404,7 +408,7 @@ Picker_Candidate :: struct {
 	store_id:    u64,
 	// The place of the candidate in the whole list of the principal, from
 	// 0. A pick names this place, whatever page showed it.
-	list_index:  u32,
+	list_index: u32,
 }
 
 // A request of the trusted display for one page of the candidates of a
@@ -422,37 +426,37 @@ Picker_Page_Request :: struct {
 // whole list where the next page starts; more is false when no candidate
 // that matches follows.
 Picker_Page :: struct {
-	dialog_serial:   u64,
-	change_count:    u64,
-	first:           u32,
-	next:            u32,
-	total:           u32,
-	more:            bool,
+	dialog_serial: u64,
+	change_count:  u64,
+	first:         u32,
+	next:  u32,
+	total: u32,
+	more:  bool,
 	candidate_count: u32,
 	candidates:      [PICKER_PAGE_CANDIDATES]Picker_Candidate,
 }
 
 // Dialog payload sent from the powerbox to the trusted Display role holder.
 Dialog_Record :: struct {
-	action_word:            u64,
-	dialog_serial:          u64,
-	request_serial:         u64,
-	session_principal:      u64,
-	asker_process_slot:     u32,
-	asker_module_origin:    u64,
-	asker_module_hash:      blake3.Hash,
-	asker_label_bytes:      [MAX_NAME_BYTES]u8,
-	asker_label_length:     u8,
-	allow_per_item_ticks:   bool,
-	allow_duration_choice:  bool,
-	allow_always_duration:  bool,
-	item_count:             u32,
-	items:                  [MAX_REQUEST_ITEMS]Request_Item,
+	action_word:         u64,
+	dialog_serial:       u64,
+	request_serial:      u64,
+	session_principal:   u64,
+	asker_process_slot:  u32,
+	asker_module_origin: u64,
+	asker_module_hash:   blake3.Hash,
+	asker_label_bytes:   [MAX_NAME_BYTES]u8,
+	asker_label_length:  u8,
+	allow_per_item_ticks:  bool,
+	allow_duration_choice: bool,
+	allow_always_duration: bool,
+	item_count: u32,
+	items:      [MAX_REQUEST_ITEMS]Request_Item,
 	picker_change_count:    u64,
 	picker_candidate_total: u32, // The candidates of the whole list.
 	picker_candidate_count: u32, // The candidates of the first page, below.
 	picker_candidates:      [PICKER_PAGE_CANDIDATES]Picker_Candidate,
-	record_hash:            blake3.Hash,
+	record_hash: blake3.Hash,
 }
 
 // Per-item decision carried inside a trusted Grant_Answer from the Display holder.
@@ -467,19 +471,19 @@ Item_Answer :: struct {
 
 // Trusted answer returned by the Display role holder after the principal acts.
 Grant_Answer :: struct {
-	dialog_serial:            u64,
-	request_serial:           u64,
-	dialog_record_hash:       blake3.Hash,
-	display_holder_slot:      u32,
-	input_origin_word:        u64,
-	shown_timestamp_ms:       u64,
+	dialog_serial:       u64,
+	request_serial:      u64,
+	dialog_record_hash:  blake3.Hash,
+	display_holder_slot: u32,
+	input_origin_word:   u64,
+	shown_timestamp_ms:  u64,
 	input_press_timestamp_ms: u64,
 	answer_timestamp_ms:      u64,
 	arm_milliseconds:         u64, // The arm time that the display applied: the one of the principal. The core checks the times against consent_arm_milliseconds of it.
-	never_ask_again:          bool,
-	whole_plan_accepted:      bool,
-	item_count:               u32,
-	items:                    [MAX_REQUEST_ITEMS]Item_Answer,
+	never_ask_again:     bool,
+	whole_plan_accepted: bool,
+	item_count: u32,
+	items:      [MAX_REQUEST_ITEMS]Item_Answer,
 }
 
 // grant_answer_make gives the answer of a display to a dialog: its
@@ -490,16 +494,16 @@ Grant_Answer :: struct {
 // decisions are the caller's.
 grant_answer_make :: proc "contextless" (dialog: ^Dialog_Record, display_slot: u32, origin: Input_Origin, shown_ms, press_ms, answer_ms, arm_of_the_principal: u64) -> Grant_Answer {
 	return {
-		dialog_serial            = dialog.dialog_serial,
-		request_serial           = dialog.request_serial,
-		dialog_record_hash       = dialog.record_hash,
-		display_holder_slot      = display_slot,
-		input_origin_word        = u64(origin),
-		shown_timestamp_ms       = shown_ms,
+		dialog_serial       = dialog.dialog_serial,
+		request_serial      = dialog.request_serial,
+		dialog_record_hash  = dialog.record_hash,
+		display_holder_slot = display_slot,
+		input_origin_word   = u64(origin),
+		shown_timestamp_ms  = shown_ms,
 		input_press_timestamp_ms = press_ms,
 		answer_timestamp_ms      = answer_ms,
 		arm_milliseconds         = consent_arm_milliseconds(arm_of_the_principal),
-		item_count               = dialog.item_count,
+		item_count = dialog.item_count,
 	}
 }
 
@@ -648,11 +652,13 @@ network_port_valid :: proc "contextless" (port: u16) -> bool {
 	if port == 0 {
 		return false
 	}
+
 	for reserved in RESERVED_SYSTEM_PORTS {
 		if port == reserved {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -688,17 +694,18 @@ host_name_valid :: proc "contextless" (bytes: []u8) -> bool {
 	}
 	label_length := 0
 	last_byte: u8 = 0
+
 	for value in bytes {
 		if value == '.' {
 			if label_length == 0 || last_byte == '-' {
 				return false
 			}
 			label_length = 0
-			last_byte = value
+			last_byte    = value
 			continue
 		}
 		is_letter := (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z')
-		is_digit := value >= '0' && value <= '9'
+		is_digit  := value >= '0' && value <= '9'
 		is_hyphen := value == '-'
 		if !is_letter && !is_digit && !is_hyphen {
 			return false
@@ -712,6 +719,7 @@ host_name_valid :: proc "contextless" (bytes: []u8) -> bool {
 		}
 		last_byte = value
 	}
+
 	if label_length == 0 || last_byte == '-' {
 		return false
 	}
@@ -728,18 +736,20 @@ service_name_is_requestable :: proc "contextless" (bytes: []u8) -> bool {
 		return false
 	}
 	candidate := string(bytes)
+
 	for allowed in REQUESTABLE_SERVICES {
 		if candidate == allowed {
 			return true
 		}
 	}
+
 	return false
 }
 
 // picker_candidate_make builds a validated Picker_Candidate with its BLAKE3
 // name hash for trusted pick verification.
 picker_candidate_make :: proc "contextless" (name: string, store_id: u64) -> (candidate: Picker_Candidate, ok: bool) {
-	raw := transmute([]u8)name
+	raw := transmute([]u8) name
 	if store_id == 0 || len(raw) == 0 || len(raw) > MAX_NAME_BYTES {
 		return {}, false
 	}
@@ -748,8 +758,8 @@ picker_candidate_make :: proc "contextless" (name: string, store_id: u64) -> (ca
 	}
 	copy(candidate.name_bytes[:len(raw)], raw)
 	candidate.name_length = u8(len(raw))
-	candidate.name_hash = blake3.hash(candidate.name_bytes[:len(raw)])
-	candidate.store_id = store_id
+	candidate.name_hash   = blake3.hash(candidate.name_bytes[:len(raw)])
+	candidate.store_id    = store_id
 	return candidate, true
 }
 
@@ -766,11 +776,13 @@ ascii_bytes_equal_case_insensitive :: proc "contextless" (first, second: []u8) -
 	if len(first) != len(second) {
 		return false
 	}
-	for index in 0 ..< len(first) {
+
+	for index in 0..<len(first) {
 		if ascii_lower(first[index]) != ascii_lower(second[index]) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -779,11 +791,13 @@ bytes_equal :: proc "contextless" (first, second: []u8) -> bool {
 	if len(first) != len(second) {
 		return false
 	}
-	for index in 0 ..< len(first) {
+
+	for index in 0..<len(first) {
 		if first[index] != second[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -791,7 +805,7 @@ bytes_equal :: proc "contextless" (first, second: []u8) -> bool {
 // refer to the same target object, used for duplicate detection within a batch
 // and for already-held grant matching.
 request_item_same_target :: proc "contextless" (first, second: ^Request_Item) -> bool {
-	first_kind, first_ok := request_item_kind_from_word(first.kind_word)
+	first_kind, first_ok   := request_item_kind_from_word(first.kind_word)
 	second_kind, second_ok := request_item_kind_from_word(second.kind_word)
 	if !first_ok || !second_ok || first_kind != second_kind {
 		return false
@@ -815,8 +829,8 @@ request_item_same_target :: proc "contextless" (first, second: ^Request_Item) ->
 		return first.ipv4_address == second.ipv4_address
 	case .Store_Share:
 		return first.store_access_word == second.store_access_word &&
-			first.reason_word == second.reason_word &&
-			first.former_grant_serial == second.former_grant_serial
+		first.reason_word == second.reason_word &&
+		first.former_grant_serial == second.former_grant_serial
 	case .Service_Connection:
 		if first.service_name_length != second.service_name_length || int(first.service_name_length) > MAX_NAME_BYTES {
 			return false
@@ -901,7 +915,7 @@ validate_single_request_item :: proc "contextless" (item: ^Request_Item, module_
 		if item.duration_word != u64(Grant_Duration.None) {
 			return .Invalid_Duration
 		}
-		if item.plan_hash == (blake3.Hash{}) {
+		if item.plan_hash == (blake3.Hash {}) {
 			return .Invalid_Host
 		}
 		return .None
@@ -931,7 +945,7 @@ request_batch_validate :: proc "contextless" (batch: ^Request_Batch) -> (refusal
 	origin := module_origin_from_word(batch.asker_module_origin) or {
 		return .Invalid_Kind, 0
 	}
-	if batch.asker_module_hash == (blake3.Hash{}) {
+	if batch.asker_module_hash == (blake3.Hash {}) {
 		return .Invalid_Kind, 0
 	}
 	if int(batch.asker_label_length) == 0 || int(batch.asker_label_length) > MAX_NAME_BYTES {
@@ -948,9 +962,10 @@ request_batch_validate :: proc "contextless" (batch: ^Request_Batch) -> (refusal
 	}
 
 	has_plan_difference := false
-	has_ordinary_item := false
-	for index in u32(0) ..< batch.item_count {
-		item := &batch.items[index]
+	has_ordinary_item   := false
+
+	for index in u32(0)..<batch.item_count {
+		item         := &batch.items[index]
 		item_refusal := validate_single_request_item(item, origin)
 		if item_refusal != .None {
 			return item_refusal, index
@@ -964,12 +979,14 @@ request_batch_validate :: proc "contextless" (batch: ^Request_Batch) -> (refusal
 		if has_plan_difference && has_ordinary_item {
 			return .Invalid_Kind, index
 		}
-		for earlier in u32(0) ..< index {
+
+		for earlier in u32(0)..<index {
 			if request_item_same_target(&batch.items[earlier], item) {
 				return .Duplicate_Item, index
 			}
 		}
 	}
+
 	return .None, 0
 }
 
@@ -1027,9 +1044,11 @@ hash_write_slice :: proc "contextless" (hash_writer: ^Hash_Writer, data: []u8) {
 		hash_writer.overflow = true
 		return
 	}
-	for index in 0 ..< len(data) {
+
+	for index in 0..<len(data) {
 		hash_writer.buffer[hash_writer.position + index] = data[index]
 	}
+
 	hash_writer.position += len(data)
 }
 
@@ -1047,9 +1066,9 @@ dialog_record_hash :: proc "contextless" (dialog: ^Dialog_Record) -> (digest: bl
 	}
 
 	buffer: [DIALOG_HASH_BUFFER_CAPACITY]u8
-	writer := Hash_Writer{buffer = buffer[:]}
-	tag := DIALOG_HASH_DOMAIN_TAG
-	hash_write_slice(&writer, transmute([]u8)tag)
+	writer := Hash_Writer {buffer = buffer[:]}
+	tag    := DIALOG_HASH_DOMAIN_TAG
+	hash_write_slice(&writer, transmute([]u8) tag)
 	hash_write_u64(&writer, dialog.action_word)
 	hash_write_u64(&writer, dialog.dialog_serial)
 	hash_write_u64(&writer, dialog.request_serial)
@@ -1058,12 +1077,12 @@ dialog_record_hash :: proc "contextless" (dialog: ^Dialog_Record) -> (digest: bl
 	hash_write_u64(&writer, dialog.asker_module_origin)
 	hash_write_slice(&writer, dialog.asker_module_hash[:])
 	hash_write_slice(&writer, dialog.asker_label_bytes[:dialog.asker_label_length])
-	hash_write_byte(&writer, dialog.allow_per_item_ticks ? 1 : 0)
-	hash_write_byte(&writer, dialog.allow_duration_choice ? 1 : 0)
-	hash_write_byte(&writer, dialog.allow_always_duration ? 1 : 0)
+	hash_write_byte(&writer, dialog.allow_per_item_ticks ?1: 0)
+	hash_write_byte(&writer, dialog.allow_duration_choice ?1: 0)
+	hash_write_byte(&writer, dialog.allow_always_duration ?1: 0)
 	hash_write_u32(&writer, dialog.item_count)
 
-	for index in u32(0) ..< dialog.item_count {
+	for index in u32(0)..<dialog.item_count {
 		item := &dialog.items[index]
 		if int(item.host_length) > MAX_HOST_BYTES || int(item.service_name_length) > MAX_NAME_BYTES {
 			return {}, .Invalid_Host
@@ -1085,7 +1104,8 @@ dialog_record_hash :: proc "contextless" (dialog: ^Dialog_Record) -> (digest: bl
 	hash_write_u64(&writer, dialog.picker_change_count)
 	hash_write_u32(&writer, dialog.picker_candidate_total)
 	hash_write_u32(&writer, dialog.picker_candidate_count)
-	for index in u32(0) ..< dialog.picker_candidate_count {
+
+	for index in u32(0)..<dialog.picker_candidate_count {
 		candidate := &dialog.picker_candidates[index]
 		if int(candidate.name_length) > MAX_NAME_BYTES {
 			return {}, .Picker_Selection_Invalid
@@ -1109,7 +1129,7 @@ dialog_record_seal :: proc "contextless" (dialog: ^Dialog_Record) -> Powerbox_Re
 		return hash_refusal
 	}
 	dialog.record_hash = digest
-	refusal, _ := dialog_record_validate(dialog)
+	refusal, _        := dialog_record_validate(dialog)
 	return refusal
 }
 
@@ -1143,7 +1163,7 @@ dialog_record_validate :: proc "contextless" (dialog: ^Dialog_Record) -> (refusa
 		origin := module_origin_from_word(dialog.asker_module_origin) or {
 			return .Invalid_Kind, 0
 		}
-		if dialog.asker_module_hash == (blake3.Hash{}) {
+		if dialog.asker_module_hash == (blake3.Hash {}) {
 			return .Invalid_Kind, 0
 		}
 		if int(dialog.asker_label_length) == 0 || int(dialog.asker_label_length) > MAX_NAME_BYTES {
@@ -1176,8 +1196,8 @@ dialog_record_validate :: proc "contextless" (dialog: ^Dialog_Record) -> (refusa
 			}
 		}
 
-		for index in u32(0) ..< dialog.item_count {
-			item := &dialog.items[index]
+		for index in u32(0)..<dialog.item_count {
+			item         := &dialog.items[index]
 			item_refusal := validate_single_request_item(item, origin)
 			if item_refusal != .None {
 				return item_refusal, index
@@ -1189,7 +1209,8 @@ dialog_record_validate :: proc "contextless" (dialog: ^Dialog_Record) -> (refusa
 			if action == .Show_Grant_Dialog && kind == .Plan_Difference {
 				return .Invalid_Kind, index
 			}
-			for earlier in u32(0) ..< index {
+
+			for earlier in u32(0)..<index {
 				if request_item_same_target(&dialog.items[earlier], item) {
 					return .Duplicate_Item, index
 				}
@@ -1237,7 +1258,7 @@ answer_record_validate :: proc "contextless" (dialog: ^Dialog_Record, answer: ^G
 	if answer.dialog_serial != dialog.dialog_serial || answer.request_serial != dialog.request_serial {
 		return .Untrusted_Answer, 0
 	}
-	if answer.dialog_record_hash == (blake3.Hash{}) || answer.dialog_record_hash != dialog.record_hash {
+	if answer.dialog_record_hash == (blake3.Hash {}) || answer.dialog_record_hash != dialog.record_hash {
 		return .Untrusted_Answer, 0
 	}
 	if answer.item_count != dialog.item_count {
@@ -1248,7 +1269,7 @@ answer_record_validate :: proc "contextless" (dialog: ^Dialog_Record, answer: ^G
 	case .None, .Dismiss_Dialog:
 		return .Untrusted_Answer, 0
 	case .Show_Plan_Difference:
-		for index in u32(0) ..< answer.item_count {
+		for index in u32(0)..<answer.item_count {
 			item_ans := &answer.items[index]
 			decision := item_decision_from_word(item_ans.decision_word) or {
 				return .Untrusted_Answer, index
@@ -1269,11 +1290,12 @@ answer_record_validate :: proc "contextless" (dialog: ^Dialog_Record, answer: ^G
 				}
 			}
 		}
+
 		return .None, 0
 	case .Show_Grant_Dialog:
-		for index in u32(0) ..< answer.item_count {
-			req_item := &dialog.items[index]
-			item_ans := &answer.items[index]
+		for index in u32(0)..<answer.item_count {
+			req_item    := &dialog.items[index]
+			item_ans    := &answer.items[index]
 			req_kind, _ := request_item_kind_from_word(req_item.kind_word)
 			decision := item_decision_from_word(item_ans.decision_word) or {
 				return .Untrusted_Answer, index
@@ -1311,6 +1333,7 @@ answer_record_validate :: proc "contextless" (dialog: ^Dialog_Record, answer: ^G
 					if item_ans.picker_change_count != dialog.picker_change_count {
 						return .Picker_Selection_Invalid, index
 					}
+
 					// A pick on the first page is checked here; a pick on a later
 					// page is checked by the holder of the whole list against its
 					// copy, with the same index, change count and name hash.
@@ -1326,6 +1349,7 @@ answer_record_validate :: proc "contextless" (dialog: ^Dialog_Record, answer: ^G
 				}
 			}
 		}
+
 		return .None, 0
 	}
 	return .Untrusted_Answer, 0
@@ -1336,6 +1360,7 @@ answer_record_validate :: proc "contextless" (dialog: ^Dialog_Record, answer: ^G
 // grow, from first on, under total.
 picker_candidates_validate :: proc "contextless" (candidates: []Picker_Candidate, first: u32, total: u32) -> (refusal: Powerbox_Refusal, index: u32) {
 	previous: u32 = 0
+
 	for &cand, position in candidates {
 		cand_index := u32(position)
 		if cand.store_id == 0 || int(cand.name_length) == 0 || int(cand.name_length) > MAX_NAME_BYTES {
@@ -1352,6 +1377,7 @@ picker_candidates_validate :: proc "contextless" (candidates: []Picker_Candidate
 		}
 		previous = cand.list_index
 	}
+
 	return .None, 0
 }
 
@@ -1385,10 +1411,12 @@ picker_name_matches :: proc "contextless" (name: []u8, query: []u8) -> bool {
 	if len(query) > len(name) {
 		return false
 	}
-	for start in 0 ..= len(name) - len(query) {
+
+	for start in 0..=len(name) - len(query) {
 		if ascii_bytes_equal_case_insensitive(name[start:][:len(query)], query) {
 			return true
 		}
 	}
+
 	return false
 }

@@ -18,10 +18,10 @@ Service_Failed :: struct {
 
 @(log_fact = "devices: bound role {role} at bus {bus} device {device} function {function} to service {service_slot}")
 Device_Bound :: struct {
-	role:         u64,
-	bus:          u64,
-	device:       u64,
-	function:     u64,
+	role:     u64,
+	bus:      u64,
+	device:   u64,
+	function: u64,
 	service_slot: u64,
 }
 

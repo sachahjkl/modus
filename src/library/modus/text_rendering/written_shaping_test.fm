@@ -59,20 +59,23 @@ script_fonts_read :: proc(t: ^testing.T, names: []string) -> (fonts: []font_outl
 		return nil, slab
 	}
 	list := collections.array_make(font_outlines.Font_Input, 0, memory.arena_allocator(&arena))
+
 	for name in names {
 		rest := sources
+
 		for len(rest) > 0 {
 			item, after, has_more := strings.cut_byte(rest, ';')
-			rest = has_more ? after : ""
+			rest = has_more ?after: ""
 			if len(item) > len(name) && strings.has_prefix(item, name) && item[len(name)] == '=' {
 				path := item[len(name) + 1:]
 				bytes, read_err := os.read_entire_file(path, memory.arena_allocator(&arena))
 				if testing.expect(t, read_err == .None, "script font file can be read") {
-					_ = collections.append(&list, font_outlines.Font_Input{name, bytes})
+					_ = collections.append(&list, font_outlines.Font_Input {name, bytes})
 				}
 			}
 		}
 	}
+
 	return collections.to_slice(&list), slab
 }
 
@@ -81,7 +84,7 @@ script_fonts_read :: proc(t: ^testing.T, names: []string) -> (fonts: []font_outl
 // with test_slab_free.
 @(private)
 script_set_open :: proc(t: ^testing.T, names: []string) -> (words, script_words: []u8, missing: Outline_Fonts) {
-	fonts := repository_fonts()
+	fonts   := repository_fonts()
 	_, words = outlines_open(t, fonts[:])
 	scripts, scripts_slab := script_fonts_read(t, names)
 	defer test_slab_free(scripts_slab)
@@ -96,7 +99,7 @@ shape_text :: proc(t: ^testing.T, face: Face, text: string, placed: []Placed_Gly
 	spacing, ok := spacing_of(face, TEXT_SIZE_OF_SCALE_ONE)
 	testing.expect(t, ok)
 	shaped: bool
-	count, width, shaped = shape(&spacing, transmute([]u8)text, placed)
+	count, width, shaped = shape(&spacing, transmute([]u8) text, placed)
 	testing.expect(t, shaped)
 	return count, width
 }
@@ -111,7 +114,7 @@ fallback_glyph :: proc(character: rune) -> u32 {
 
 @(private = "file")
 append_repeat_str :: proc(b: ^strings.Builder, s: string, count: int) {
-	for _ in 0 ..< count {
+	for _ in 0..<count {
 		_, _ = strings.builder_write_string(b, s)
 	}
 }
@@ -128,19 +131,22 @@ append_repeat_str :: proc(b: ^strings.Builder, s: string, count: int) {
 a_mark_composes_with_its_letter :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	fonts := repository_fonts()
+	fonts    := repository_fonts()
 	_, words := outlines_open(t, fonts[:])
 	defer test_slab_free(words)
 	placed: [64]Placed_Glyph
 	buf: [256]u8
+
 	for face in (Face.[.Interface, .Cells]) {
 		count, width := shape_text(t, face, "e\u0301", placed[:])
 		composed, composed_width := shape_text(t, face, "é", placed[32:])
 		testing.expect(t, count == 1 && composed == 1 && placed[0] == placed[32] && width == composed_width, "e and U+0301 must compose to é")
+
 		for text in (string.["e\u0302\u0323", "e\u0323\u0302", "ệ"]) {
 			count, _ = shape_text(t, face, text, placed[:])
 			testing.expect(t, count == 1 && placed[0].glyph == fallback_glyph(0x1EC7), "e with 0302 and 0323 must compose to ệ")
 		}
+
 		// A mark of class 0 that stays apart blocks the composition of a
 		// mark after it (UAX #15, D115): e, U+034F (a mark of class 0
 		// that composes with nothing), U+0323 and U+0301 is e with
@@ -151,20 +157,22 @@ a_mark_composes_with_its_letter :: proc(t: ^testing.T) {
 		testing.expect(t, count == 1 && placed[0].glyph == fallback_glyph(0x1EB9), "e and U+0323 must compose to ẹ")
 		count, width = shape_text(t, face, "q\u0301", placed[:])
 		testing.expect(t, count == 2 && placed[1].glyph == fallback_glyph(0x0301) && placed[1].advance == 0 && placed[1].cluster == 1, "q and U+0301 must remain separate")
-		q_spacing := Spacing{face = face, size = TEXT_SIZE_OF_SCALE_ONE}
-		q_width, _ := text_width(&q_spacing, transmute([]u8)string("q"))
+		q_spacing  := Spacing {face = face, size = TEXT_SIZE_OF_SCALE_ONE}
+		q_width, _ := text_width(&q_spacing, transmute([]u8) string("q"))
 		testing.expect_value(t, width, q_width)
+
 		for text in (string.["\u0301", " \u0301"]) {
 			count, _ = shape_text(t, face, text, placed[:])
-			last := count - 1
+			last    := count - 1
 			testing.expect(t, count >= 2 && placed[last - 1].glyph == fallback_glyph(DOTTED_CIRCLE) && placed[last - 1].advance > 0 && placed[last].glyph == fallback_glyph(0x0301), "mark with no base must stand on dotted circle")
 		}
+
 		arena := memory.arena_make(buf[:])
-		b := strings.builder_make(0, memory.arena_allocator(&arena))
-		_ = strings.reserve(&b, 64)
-		_, _ = strings.builder_write_string(&b, "e")
+		b     := strings.builder_make(0, memory.arena_allocator(&arena))
+		_      = strings.reserve(&b, 64)
+		_, _   = strings.builder_write_string(&b, "e")
 		append_repeat_str(&b, "\u0301", 20)
-		many := strings.to_string(&b)
+		many    := strings.to_string(&b)
 		count, _ = shape_text(t, face, many, placed[:])
 		testing.expect_value(t, count, 1 + 15 + 1 + 4)
 		testing.expect_value(t, placed[0].glyph, fallback_glyph('é'))
@@ -172,16 +180,17 @@ a_mark_composes_with_its_letter :: proc(t: ^testing.T) {
 		count, _ = shape_text(t, face, "e\xff\u0301", placed[:])
 		testing.expect(t, count == 4 && placed[1].glyph == REPLACEMENT_GLYPH && placed[2].glyph == fallback_glyph(DOTTED_CIRCLE), "invalid sequence before mark must leave mark with no base")
 		spacing, _ := spacing_of(face, TEXT_SIZE_OF_SCALE_ONE)
-		q_room, _ := text_width(&spacing, transmute([]u8)string("q\u0301"))
-		testing.expect_value(t, text_fit(&spacing, transmute([]u8)string("q\u0301x"), q_room), 3)
-		testing.expect_value(t, text_fit(&spacing, transmute([]u8)string("q\u0301x"), q_room - 1), 0)
+		q_room, _  := text_width(&spacing, transmute([]u8) string("q\u0301"))
+		testing.expect_value(t, text_fit(&spacing, transmute([]u8) string("q\u0301x"), q_room), 3)
+		testing.expect_value(t, text_fit(&spacing, transmute([]u8) string("q\u0301x"), q_room - 1), 0)
 	}
+
 	// A grid of cells: a mark takes no cell, a mark with no base one.
-	cells := cell_spacing(8)
-	width, _ := text_width(&cells, transmute([]u8)string("e\u0301e\u0323\u0302"))
+	cells    := cell_spacing(8)
+	width, _ := text_width(&cells, transmute([]u8) string("e\u0301e\u0323\u0302"))
 	testing.expect_value(t, width, i64(2 * 8 * SUBPIXEL))
-	testing.expect_value(t, cell_count(transmute([]u8)string("e\u0301e\u0323\u0302")), 2)
-	testing.expect_value(t, cell_count(transmute([]u8)string("\u0301a")), 2)
+	testing.expect_value(t, cell_count(transmute([]u8) string("e\u0301e\u0323\u0302")), 2)
+	testing.expect_value(t, cell_count(transmute([]u8) string("\u0301a")), 2)
 }
 
 // The letters of Arabic join with the forms of their font
@@ -198,18 +207,18 @@ a_mark_composes_with_its_letter :: proc(t: ^testing.T) {
 // With no script font, each letter is the replacement glyph, first.
 @(test)
 arabic_letters_join :: proc(t: ^testing.T) {
-	test_budget := vector_font.Layout_Budget{limit = vector_font.LAYOUT_WORK_CAP}
+	test_budget := vector_font.Layout_Budget {limit = vector_font.LAYOUT_WORK_CAP}
 	test_state_take()
 	defer test_state_give()
 	placed: [16]Placed_Glyph
 	{
-		fonts := repository_fonts()
+		fonts    := repository_fonts()
 		_, words := outlines_open(t, fonts[:])
 		defer test_slab_free(words)
 		count, _ := shape_text(t, .Interface, "بيت", placed[:])
 		testing.expect(t, count == 3 && placed[0].glyph == REPLACEMENT_GLYPH && placed[2].glyph == REPLACEMENT_GLYPH)
 	}
-	names := [1]string{"noto_sans_arabic"}
+	names := [1]string {"noto_sans_arabic"}
 	words, script_words, missing := script_set_open(t, names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
@@ -223,6 +232,7 @@ arabic_letters_join :: proc(t: ^testing.T) {
 	word_of :: proc(t: ^testing.T, placed: []Placed_Glyph) -> (word: Word) {
 		sum: i64
 		last_base_x := i32(max(i32))
+
 		for item in placed {
 			sum += i64(item.advance)
 			switch item.placement {
@@ -246,15 +256,18 @@ arabic_letters_join :: proc(t: ^testing.T) {
 				testing.expect(t, false, "font-placed mark must not be Centred")
 			}
 		}
+
 		return word
 	}
 	count, width := shape_text(t, .Interface, "بيت", placed[:])
-	word := word_of(t, placed[:count])
+	word         := word_of(t, placed[:count])
 	testing.expect(t, word.bases == 3 && word.anchored == 3, "بيت must have 3 bases and 3 anchored dots")
 	sum: i64
+
 	for glyph_placed in placed[:count] {
 		sum += i64(glyph_placed.advance)
 	}
+
 	testing.expect_value(t, width, sum)
 	// Each base is the form of its font, not its isolated body; each dot
 	// has the byte of its letter.
@@ -262,21 +275,25 @@ arabic_letters_join :: proc(t: ^testing.T) {
 		character: rune,
 		cluster:   u32,
 	}
-	letters := [3]Letter{{0x0628, 0}, {0x064A, 2}, {0x062A, 4}}
-	place := 0
+	letters := [3]Letter {{0x0628, 0}, {0x064A, 2}, {0x062A, 4}}
+	place   := 0
+
 	for letter in letters {
 		plain, _ := vector_font.glyph_of(file, letter.character)
 		parts: [vector_font.SEQUENCE_LIMIT]int
 		part_count, _ := vector_font.script_substitution(file, ARAB, {'c', 'c', 'm', 'p'}, plain, parts[:], &test_budget)
 		testing.expect(t, part_count == 2, "Arabic letter must decompose into body and dots")
+
 		for place < count && placed[place].placement != .Base {
 			place += 1
 		}
+
 		font, index, direct := direct_glyph_parts(placed[place].glyph)
 		testing.expect(t, direct && font == .Noto_Sans_Arabic && index != parts[0] && placed[place].cluster == letter.cluster, "base must be joined form of its body")
 		testing.expect(t, place + 1 < count && placed[place + 1].placement == .Anchored && placed[place + 1].cluster == letter.cluster, "dots must follow base")
 		place += 1
 	}
+
 	// A format character of no width is Transparent for the joining: an
 	// LRM, a zero width space or a word joiner between beh and yeh keeps
 	// the forms of the word; a space breaks them.
@@ -284,24 +301,27 @@ arabic_letters_join :: proc(t: ^testing.T) {
 		for glyph_placed in placed {
 			if glyph_placed.placement == .Base && glyph_placed.glyph != INVISIBLE_GLYPH && count < len(bases) {
 				bases[count] = glyph_placed.glyph
-				count += 1
+				count       += 1
 			}
 		}
+
 		return
 	}
 	joined, joined_count := bases_of(placed[:count])
 	buf: [64]u8
+
 	for fmt_str in (string.["\u200E", "\u200B", "\u2060", "\u200E\u200E"]) {
 		arena := memory.arena_make(buf[:])
-		b := strings.builder_make(0, memory.arena_allocator(&arena))
-		_, _ = strings.builder_write_string(&b, "ب")
-		_, _ = strings.builder_write_string(&b, fmt_str)
-		_, _ = strings.builder_write_string(&b, "يت")
-		text := strings.to_string(&b)
-		through, _ := shape_text(t, .Interface, text, placed[:])
+		b     := strings.builder_make(0, memory.arena_allocator(&arena))
+		_, _   = strings.builder_write_string(&b, "ب")
+		_, _   = strings.builder_write_string(&b, fmt_str)
+		_, _   = strings.builder_write_string(&b, "يت")
+		text  := strings.to_string(&b)
+		through, _         := shape_text(t, .Interface, text, placed[:])
 		bases, bases_count := bases_of(placed[:through])
 		testing.expect(t, bases_count == joined_count && bases == joined, "format character must be transparent to Arabic joining")
 	}
+
 	apart, _ := shape_text(t, .Interface, "ب يت", placed[:])
 	bases, _ := bases_of(placed[:apart])
 	testing.expect(t, bases[0] != joined[0], "a space breaks the join")
@@ -310,16 +330,18 @@ arabic_letters_join :: proc(t: ^testing.T) {
 	testing.expect_value(t, joining_type_of(0x200C), Joining_Type.None)
 	// A fatha on beh: anchored, at its own byte.
 	count, _ = shape_text(t, .Interface, "بَيت", placed[:])
-	word = word_of(t, placed[:count])
+	word     = word_of(t, placed[:count])
 	testing.expect(t, word.bases == 3 && word.anchored == 4, "بَيت must have 3 bases and 4 anchored marks")
 	fatha_found := false
+
 	for glyph_placed in placed[:count] {
 		fatha_found = fatha_found || (glyph_placed.glyph == fallback_glyph(0x064E) && glyph_placed.cluster == 2 && glyph_placed.placement == .Anchored)
 	}
+
 	testing.expect(t, fatha_found, "the fatha is anchored at its byte")
 	// Lam and alef: one glyph; the meem: its presentation form.
 	count, _ = shape_text(t, .Interface, "سلام", placed[:])
-	word = word_of(t, placed[:count])
+	word     = word_of(t, placed[:count])
 	testing.expect(t, word.bases == 3 && placed[count - 2].glyph == fallback_glyph(0xFEFC) && placed[count - 1].glyph == fallback_glyph(0xFEE1), "سلام must form lam-alef ligature and isolated meem")
 	_, seen_index, seen_direct := direct_glyph_parts(placed[0].glyph)
 	seen, _ := vector_font.glyph_of(file, 0x0633)
@@ -341,7 +363,7 @@ arabic_letters_join :: proc(t: ^testing.T) {
 a_line_of_mixed_direction :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	names := [1]string{"noto_sans_hebrew"}
+	names := [1]string {"noto_sans_hebrew"}
 	words, script_words, _ := script_set_open(t, names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
@@ -349,15 +371,19 @@ a_line_of_mixed_direction :: proc(t: ^testing.T) {
 	count, width := shape_text(t, .Interface, "abc אבג 123", placed[:])
 	testing.expect_value(t, count, 11)
 	// The order on the screen, by the index of each glyph in the text.
-	screen := [11]int{0, 1, 2, 3, 8, 9, 10, 7, 6, 5, 4}
-	for index in 1 ..< len(screen) {
+	screen := [11]int {0, 1, 2, 3, 8, 9, 10, 7, 6, 5, 4}
+
+	for index in 1..<len(screen) {
 		left, right := placed[screen[index - 1]], placed[screen[index]]
 		testing.expect(t, left.x + left.advance == right.x, "screen glyphs must be contiguous")
 	}
+
 	sum: i64
+
 	for glyph_placed in placed[:count] {
 		sum += i64(glyph_placed.advance)
 	}
+
 	testing.expect_value(t, width, sum)
 	count, _ = shape_text(t, .Interface, "שלום (abc)", placed[:])
 	testing.expect_value(t, count, 10)
@@ -368,7 +394,7 @@ a_line_of_mixed_direction :: proc(t: ^testing.T) {
 	// Past the bound: the order of the text.
 	long_buf: [8 * (BIDI_GLYPH_LIMIT + 2)]u8
 	long_arena := memory.arena_make(long_buf[:])
-	long_b := strings.builder_make(0, memory.arena_allocator(&long_arena))
+	long_b     := strings.builder_make(0, memory.arena_allocator(&long_arena))
 	_ = strings.reserve(&long_b, 4 * (BIDI_GLYPH_LIMIT + 2))
 	append_repeat_str(&long_b, "א", BIDI_GLYPH_LIMIT + 1)
 	long := strings.to_string(&long_b)
@@ -378,14 +404,17 @@ a_line_of_mixed_direction :: proc(t: ^testing.T) {
 		return
 	}
 	defer test_slab_free(many_slab)
-	many := ([^]Placed_Glyph)(raw_data(many_slab))[:BIDI_GLYPH_LIMIT + 1]
+	many    := ([^]Placed_Glyph)(raw_data(many_slab))[:BIDI_GLYPH_LIMIT + 1]
 	count, _ = shape_text(t, .Interface, long, many)
 	testing.expect_value(t, count, BIDI_GLYPH_LIMIT + 1)
-	for index in 1 ..< count {
+
+	for index in 1..<count {
 		testing.expect(t, many[index].x > many[index - 1].x)
 	}
+
 	count, _ = shape_text(t, .Interface, "abc def", placed[:])
-	for index in 1 ..< count {
+
+	for index in 1..<count {
 		testing.expect_value(t, placed[index].x, placed[index - 1].x + placed[index - 1].advance)
 	}
 }
@@ -416,32 +445,35 @@ the_scripts_of_the_script_fonts :: proc(t: ^testing.T) {
 		{0x0915, .Noto_Sans_Devanagari},
 	]
 	{
-		fonts := repository_fonts()
+		fonts    := repository_fonts()
 		_, words := outlines_open(t, fonts[:])
 		defer test_slab_free(words)
 		frame_begin()
+
 		for each in cases {
 			for face in (Face.[.Interface, .Cells]) {
 				_, _, source := glyph(face, each.character, TEXT_SIZE_OF_SCALE_ONE, 0)
 				testing.expect(t, font_of(face, each.character) == .None && source == .Missing, "without script set, character must be missing")
 			}
 		}
+
 		// A set that lacks the CJK font.
-		names := [2]string{"noto_sans_hebrew", "noto_emoji"}
+		names := [2]string {"noto_sans_hebrew", "noto_emoji"}
 		scripts, scripts_slab := script_fonts_read(t, names[:])
 		defer test_slab_free(scripts_slab)
 		set, set_words := resource_of(t, scripts)
 		defer test_slab_free(set_words)
 		missing := script_fonts_open(&set)
-		testing.expect_value(t, missing, Outline_Fonts{.Noto_Sans_Arabic, .Noto_Sans_Symbols_2, .Noto_Sans_CJK, .Noto_Sans_Thai, .Noto_Sans_Devanagari, .Noto_Sans_Bengali, .Noto_Sans_Gurmukhi, .Noto_Sans_Gujarati, .Noto_Sans_Oriya, .Noto_Sans_Tamil, .Noto_Sans_Telugu, .Noto_Sans_Kannada, .Noto_Sans_Malayalam, .Noto_Sans_Khmer, .Noto_Sans_Myanmar, .Noto_Serif_Tibetan, .Noto_Sans_Balinese, .Noto_Sans_Javanese, .Noto_Sans_Sundanese})
+		testing.expect_value(t, missing, Outline_Fonts {.Noto_Sans_Arabic, .Noto_Sans_Symbols_2, .Noto_Sans_CJK, .Noto_Sans_Thai, .Noto_Sans_Devanagari, .Noto_Sans_Bengali, .Noto_Sans_Gurmukhi, .Noto_Sans_Gujarati, .Noto_Sans_Oriya, .Noto_Sans_Tamil, .Noto_Sans_Telugu, .Noto_Sans_Kannada, .Noto_Sans_Malayalam, .Noto_Sans_Khmer, .Noto_Sans_Myanmar, .Noto_Serif_Tibetan, .Noto_Sans_Balinese, .Noto_Sans_Javanese, .Noto_Sans_Sundanese})
 		testing.expect_value(t, font_of(.Interface, 0x05D0), Outline_Font.Noto_Sans_Hebrew)
 		testing.expect_value(t, font_of(.Interface, 0x4E00), Outline_Font.None)
 	}
 	words, script_words, missing := script_set_open(t, script_font_names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
-	testing.expect_value(t, missing, Outline_Fonts{})
+	testing.expect_value(t, missing, Outline_Fonts {})
 	frame_begin()
+
 	for each in cases {
 		for face in (Face.[.Interface, .Interface_Bold, .Cells, .Cells_Bold]) {
 			testing.expect(t, font_of(face, each.character) == each.font, "script character font mismatch")
@@ -451,17 +483,20 @@ the_scripts_of_the_script_fonts :: proc(t: ^testing.T) {
 			testing.expect(t, found && value > 0, "script character must have positive advance")
 		}
 	}
+
 	wide, _, _ := glyph(.Cells, 0x4E00, TEXT_SIZE_OF_SCALE_ONE, 0)
 	testing.expect_value(t, int(wide.width), 2 * cell_columns(TEXT_SIZE_OF_SCALE_ONE))
 	narrow, _, _ := glyph(.Cells, 'A', TEXT_SIZE_OF_SCALE_ONE, 0)
 	testing.expect_value(t, int(narrow.width), cell_columns(TEXT_SIZE_OF_SCALE_ONE))
+
 	for script in (Script.[.Hebrew, .Arabic]) {
 		drawn, total := coverage(.Interface, script)
 		testing.expect(t, drawn > total / 2, "Hebrew/Arabic coverage must exceed half")
 	}
+
 	// The cells of a line of ideographs: two for each.
-	cells := cell_spacing(8)
-	width, _ := text_width(&cells, transmute([]u8)string("一二a"))
+	cells    := cell_spacing(8)
+	width, _ := text_width(&cells, transmute([]u8) string("一二a"))
 	testing.expect_value(t, width, i64(5 * 8 * SUBPIXEL))
 }
 
@@ -471,7 +506,7 @@ the_scripts_of_the_script_fonts :: proc(t: ^testing.T) {
 // font are each refused whole, with Hash_Mismatch.
 @(test)
 a_script_font_set_that_does_not_verify :: proc(t: ^testing.T) {
-	names := [1]string{"noto_sans_hebrew"}
+	names := [1]string {"noto_sans_hebrew"}
 	scripts, scripts_slab := script_fonts_read(t, names[:])
 	defer test_slab_free(scripts_slab)
 	size := font_outlines.resource_size(scripts)
@@ -481,22 +516,22 @@ a_script_font_set_that_does_not_verify :: proc(t: ^testing.T) {
 		return
 	}
 	defer test_slab_free(slab)
-	bytes := slab[:size]
+	bytes      := slab[:size]
 	_, written := font_outlines.resource_write(scripts, bytes)
 	testing.expect(t, written)
 	named := blake3.hash(bytes)
 	room: font_outlines.Record_Room
 	_, problem := font_outlines.script_fonts_check(bytes, named, room[:])
 	testing.expect_value(t, problem.kind, font_outlines.Problem_Kind.None)
-	other := named
-	other[0] ~= 1
+	other     := named
+	other[0]  ~= 1
 	_, problem = font_outlines.script_fonts_check(bytes, other, room[:])
 	testing.expect_value(t, problem.kind, font_outlines.Problem_Kind.Hash_Mismatch)
 	bytes[size - 1] ~= 1
-	_, problem = font_outlines.script_fonts_check(bytes, named, room[:])
+	_, problem       = font_outlines.script_fonts_check(bytes, named, room[:])
 	testing.expect_value(t, problem.kind, font_outlines.Problem_Kind.Hash_Mismatch)
 	// The object as named, and a font that is not the font of its record.
-	renamed := blake3.hash(bytes)
+	renamed   := blake3.hash(bytes)
 	_, problem = font_outlines.script_fonts_check(bytes, renamed, room[:])
 	testing.expect_value(t, problem.kind, font_outlines.Problem_Kind.Hash_Mismatch)
 	testing.expect_value(t, problem.index, u32(0))
@@ -507,7 +542,7 @@ a_script_font_set_that_does_not_verify :: proc(t: ^testing.T) {
 // and all zero. The same file opens as a script font.
 @(test)
 a_cff_font_in_the_place_of_a_boot_font_is_refused :: proc(t: ^testing.T) {
-	names := [1]string{"noto_sans_symbols_2"}
+	names := [1]string {"noto_sans_symbols_2"}
 	scripts, scripts_slab := script_fonts_read(t, names[:])
 	defer test_slab_free(scripts_slab)
 	if len(scripts) != 1 {
@@ -519,16 +554,18 @@ a_cff_font_in_the_place_of_a_boot_font_is_refused :: proc(t: ^testing.T) {
 		return
 	}
 	defer test_slab_free(work_slab)
-	arena := memory.arena_make(work_slab)
-	set, _ := memory.arena_allocate(&arena, Font_Set)
-	room, _ := memory.arena_allocate(&arena, Font_Room)
+	arena      := memory.arena_make(work_slab)
+	set, _     := memory.arena_allocate(&arena, Font_Set)
+	room, _    := memory.arena_allocate(&arena, Font_Room)
 	mem_box, _ := memory.arena_allocate(&arena, Measure_Memory)
-	set.room = room[:]
-	outline := measure_outline_of(mem_box)
+	set.room    = room[:]
+	outline    := measure_outline_of(mem_box)
+
 	for font in BOOT_FONTS {
 		testing.expect_value(t, font_file_open(set, font, scripts[0].bytes, &outline), vector_font.Font_Problem.Unknown_Format)
 		testing.expect(t, !font_at(set, font).opened && font_at(set, font).file.bytes == nil && font_at(set, font).own == {}, "boot font slot must stay closed on CFF input")
 	}
+
 	testing.expect_value(t, font_file_open(set, .Noto_Sans_Symbols_2, scripts[0].bytes, &outline), vector_font.Font_Problem.None)
 	testing.expect(t, font_at(set, .Noto_Sans_Symbols_2).opened)
 }
@@ -538,17 +575,20 @@ a_cff_font_in_the_place_of_a_boot_font_is_refused :: proc(t: ^testing.T) {
 @(private = "file")
 screen_order :: proc(placed: []Placed_Glyph, out: []int) -> []int {
 	count := 0
+
 	for glyph_placed, index in placed {
 		if glyph_placed.advance > 0 && count < len(out) {
 			out[count] = index
-			count += 1
+			count     += 1
 		}
 	}
-	for low in 1 ..< count {
+
+	for low in 1..<count {
 		for back := low; back > 0 && placed[out[back]].x < placed[out[back - 1]].x; back -= 1 {
 			out[back], out[back - 1] = out[back - 1], out[back]
 		}
 	}
+
 	return out[:count]
 }
 
@@ -565,7 +605,7 @@ screen_order :: proc(placed: []Placed_Glyph, out: []int) -> []int {
 the_isolates_of_a_line :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	names := [1]string{"noto_sans_hebrew"}
+	names := [1]string {"noto_sans_hebrew"}
 	words, script_words, _ := script_set_open(t, names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
@@ -574,36 +614,38 @@ the_isolates_of_a_line :: proc(t: ^testing.T) {
 	// a b RLI א ב PDI c: a, b, then ב, א, then c.
 	count, _ := shape_text(t, .Interface, "ab\u2067אב\u2069c", placed[:])
 	testing.expect_value(t, count, 7)
+
 	for index in (int.[2, 5]) {
 		testing.expect(t, placed[index].glyph == INVISIBLE_GLYPH && placed[index].advance == 0, "isolate character must draw nothing")
 	}
+
 	order := screen_order(placed[:count], order_buf[:])
-	testing.expect(t, slice_equal(order, []int{0, 1, 4, 3, 6}), "RLI in Latin screen order mismatch")
+	testing.expect(t, slice_equal(order, []int {0, 1, 4, 3, 6}), "RLI in Latin screen order mismatch")
 	// LRI a b PDI א: the paragraph is right to left; the isolate keeps a b
 	// in order, at the left: the isolate is the first unit of a line of right to left.
 	count, _ = shape_text(t, .Interface, "\u2066ab\u2069 א", placed[:])
-	order = screen_order(placed[:count], order_buf[:])
-	testing.expect(t, slice_equal(order, []int{5, 4, 1, 2}), "LRI first then Hebrew screen order mismatch")
+	order    = screen_order(placed[:count], order_buf[:])
+	testing.expect(t, slice_equal(order, []int {5, 4, 1, 2}), "LRI first then Hebrew screen order mismatch")
 	// FSI with Hebrew inside: right to left inside.
 	count, _ = shape_text(t, .Interface, "x\u2068אב\u2069y", placed[:])
-	order = screen_order(placed[:count], order_buf[:])
-	testing.expect(t, slice_equal(order, []int{0, 3, 2, 5}), "FSI of Hebrew screen order mismatch")
+	order    = screen_order(placed[:count], order_buf[:])
+	testing.expect(t, slice_equal(order, []int {0, 3, 2, 5}), "FSI of Hebrew screen order mismatch")
 	// FSI with Latin inside, in a line of right to left: left to right inside.
 	count, _ = shape_text(t, .Interface, "א\u2068xy\u2069ב", placed[:])
-	order = screen_order(placed[:count], order_buf[:])
-	testing.expect(t, slice_equal(order, []int{5, 2, 3, 0}), "FSI of Latin in Hebrew screen order mismatch")
+	order    = screen_order(placed[:count], order_buf[:])
+	testing.expect(t, slice_equal(order, []int {5, 2, 3, 0}), "FSI of Latin in Hebrew screen order mismatch")
 	// A PDI that closes nothing, and an RLI that no PDI closes.
 	count, _ = shape_text(t, .Interface, "ab\u2069c", placed[:])
-	order = screen_order(placed[:count], order_buf[:])
-	testing.expect(t, slice_equal(order, []int{0, 1, 3}), "PDI alone screen order mismatch")
+	order    = screen_order(placed[:count], order_buf[:])
+	testing.expect(t, slice_equal(order, []int {0, 1, 3}), "PDI alone screen order mismatch")
 	count, _ = shape_text(t, .Interface, "ab\u2067אב", placed[:])
-	order = screen_order(placed[:count], order_buf[:])
-	testing.expect(t, slice_equal(order, []int{0, 1, 4, 3}), "RLI without PDI screen order mismatch")
+	order    = screen_order(placed[:count], order_buf[:])
+	testing.expect(t, slice_equal(order, []int {0, 1, 4, 3}), "RLI without PDI screen order mismatch")
 	// Past the depth: each glyph keeps a place, and the width is the sum of
 	// the advances.
 	str_buf: [4096]u8
 	str_arena := memory.arena_make(str_buf[:])
-	deep_b := strings.builder_make(0, memory.arena_allocator(&str_arena))
+	deep_b    := strings.builder_make(0, memory.arena_allocator(&str_arena))
 	_ = strings.reserve(&deep_b, 1024)
 	append_repeat_str(&deep_b, "\u2067", 130)
 	_, _ = strings.builder_write_string(&deep_b, "אab")
@@ -614,32 +656,37 @@ the_isolates_of_a_line :: proc(t: ^testing.T) {
 	count, width = shape_text(t, .Interface, deep, deep_placed[:])
 	testing.expect_value(t, count, 263)
 	sum: i64
+
 	for glyph_placed in deep_placed[:count] {
 		sum += i64(glyph_placed.advance)
 	}
+
 	testing.expect_value(t, width, sum)
 	// Inside the deepest isolate, of right to left: a b, then א at their
 	// right.
 	order = screen_order(deep_placed[:count], order_buf[:])
-	testing.expect(t, slice_equal(order, []int{131, 132, 130}), "past depth screen order mismatch")
+	testing.expect(t, slice_equal(order, []int {131, 132, 130}), "past depth screen order mismatch")
+
 	// The depth at its edge: RLI and LRI in turn each open one level, so
 	// the isolates 1 to 125 reach the levels 1 to 125 (BIDI_DEPTH_LIMIT);
 	// a 126th overflows. The Hebrew letter inside stays at the odd level
 	// 125 in both: at a level of 126 it would take 127 (I1).
-	for isolates in ([2]int{BIDI_DEPTH_LIMIT, BIDI_DEPTH_LIMIT + 1}) {
+	for isolates in ([2]int { BIDI_DEPTH_LIMIT, BIDI_DEPTH_LIMIT + 1 }) {
 		memory.arena_clear(&str_arena)
 		edge_b := strings.builder_make(0, memory.arena_allocator(&str_arena))
-		_ = strings.reserve(&edge_b, 1024)
-		for index in 0 ..< isolates {
-			_, _ = strings.builder_write_string(&edge_b, index % 2 == 0 ? "\u2067" : "\u2066")
+		_       = strings.reserve(&edge_b, 1024)
+
+		for index in 0..<isolates {
+			_, _ = strings.builder_write_string(&edge_b, index % 2 == 0 ?"\u2067": "\u2066")
 		}
+
 		_, _ = strings.builder_write_string(&edge_b, "א")
 		append_repeat_str(&edge_b, "\u2069", isolates)
 		text := strings.to_string(&edge_b)
 		edge_count, _ := shape_text(t, .Interface, text, deep_placed[:])
 		levels: [BIDI_GLYPH_LIMIT]u8
 		scratch: [BIDI_GLYPH_LIMIT]u16
-		_, _ = bidi_levels(transmute([]u8)text, deep_placed[:edge_count], levels[:edge_count], scratch[:edge_count])
+		_, _ = bidi_levels(transmute([]u8) text, deep_placed[:edge_count], levels[:edge_count], scratch[:edge_count])
 		testing.expect(t, edge_count == 2 * isolates + 1 && levels[isolates] == BIDI_DEPTH_LIMIT, "depth edge isolate level mismatch")
 	}
 }
@@ -649,11 +696,13 @@ slice_equal :: proc(a: []int, b: []int) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
+
 	for value, index in a {
 		if b[index] != value {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -669,13 +718,13 @@ thai_marks_and_sara_am :: proc(t: ^testing.T) {
 	defer test_state_give()
 	placed: [16]Placed_Glyph
 	{
-		fonts := repository_fonts()
+		fonts    := repository_fonts()
 		_, words := outlines_open(t, fonts[:])
 		defer test_slab_free(words)
 		count, _ := shape_text(t, .Interface, "ก", placed[:])
 		testing.expect(t, count == 1 && placed[0].glyph == REPLACEMENT_GLYPH)
 	}
-	names := [1]string{"noto_sans_thai"}
+	names := [1]string {"noto_sans_thai"}
 	words, script_words, missing := script_set_open(t, names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
@@ -700,41 +749,45 @@ thai_marks_and_sara_am :: proc(t: ^testing.T) {
 		testing.expect(t, placed[1].glyph == fallback_glyph(0x0E4D) && placed[2].glyph == fallback_glyph(0x0E48) && placed[3].glyph == fallback_glyph(0x0E32))
 		testing.expect(t, placed[2].placement == .Anchored && placed[2].y > placed[1].y, "mai ek must stack on NIKHAHIT")
 	}
+
 	// SARA AM with nothing to take its NIKHAHIT: one glyph.
 	for text in (string.["ำ", " ำ"]) {
 		count, _ = shape_text(t, .Interface, text, placed[:])
-		last := placed[count - 1]
+		last    := placed[count - 1]
 		testing.expect(t, last.glyph == fallback_glyph(0x0E33) && last.placement == .Base, "standalone SARA AM must stay whole")
 	}
+
 	// A fit never splits ko from its NIKHAHIT, nor SARA AA from its byte.
-	spacing, _ := spacing_of(.Interface, TEXT_SIZE_OF_SCALE_ONE)
-	ko_width, _ := text_width(&spacing, transmute([]u8)string("ก"))
-	testing.expect_value(t, text_fit(&spacing, transmute([]u8)string("กำ"), ko_width), 3)
+	spacing, _  := spacing_of(.Interface, TEXT_SIZE_OF_SCALE_ONE)
+	ko_width, _ := text_width(&spacing, transmute([]u8) string("ก"))
+	testing.expect_value(t, text_fit(&spacing, transmute([]u8) string("กำ"), ko_width), 3)
 	// The cells of a line of Thai: a mark none, SARA AM one.
-	testing.expect_value(t, cell_count(transmute([]u8)string("ก่ำ")), 2)
+	testing.expect_value(t, cell_count(transmute([]u8) string("ก่ำ")), 2)
 	// A consonant with its marks at the limit of a cluster: SARA AM after
 	// it stays whole, and nothing is written past the marks; one mark
 	// fewer, and it splits. Each cluster decodes the text once: a cluster
 	// read again alone at the byte of SARA AM keeps it whole.
 	many: [64]Placed_Glyph
 	buf: [256]u8
-	for marks in ([2]int{CLUSTER_MARK_LIMIT, CLUSTER_MARK_LIMIT - 1}) {
+
+	for marks in ([2]int { CLUSTER_MARK_LIMIT, CLUSTER_MARK_LIMIT - 1 }) {
 		arena := memory.arena_make(buf[:])
-		b := strings.builder_make(0, memory.arena_allocator(&arena))
-		_ = strings.reserve(&b, 128)
-		_, _ = strings.builder_write_string(&b, "ก")
+		b     := strings.builder_make(0, memory.arena_allocator(&arena))
+		_      = strings.reserve(&b, 128)
+		_, _   = strings.builder_write_string(&b, "ก")
 		append_repeat_str(&b, "\u0E48", marks)
-		_, _ = strings.builder_write_string(&b, "ำ")
-		text := strings.to_string(&b)
+		_, _     = strings.builder_write_string(&b, "ำ")
+		text    := strings.to_string(&b)
 		count, _ = shape_text(t, .Interface, text, many[:])
-		last := many[count - 1]
+		last    := many[count - 1]
 		if marks == CLUSTER_MARK_LIMIT {
 			testing.expect(t, count == 1 + marks + 1 && last.glyph == fallback_glyph(0x0E33), "at CLUSTER_MARK_LIMIT, SARA AM must stay whole")
 		} else {
 			testing.expect(t, count == 1 + marks + 2 && last.glyph == fallback_glyph(0x0E32) && many[1].glyph == fallback_glyph(0x0E4D), "below CLUSTER_MARK_LIMIT, SARA AM must split")
 		}
 	}
-	alone, _ := cluster_read(&state.font_set, .Interface, transmute([]u8)string("กำ"), 3)
+
+	alone, _ := cluster_read(&state.font_set, .Interface, transmute([]u8) string("กำ"), 3)
 	testing.expect_value(t, alone.base, rune(0x0E33))
 }
 
@@ -745,17 +798,19 @@ thai_marks_and_sara_am :: proc(t: ^testing.T) {
 lam_alef_keeps_the_sara_am_that_it_took :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	names := [2]string{"noto_sans_arabic", "noto_sans_thai"}
+	names := [2]string {"noto_sans_arabic", "noto_sans_thai"}
 	words, script_words, _ := script_set_open(t, names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
 	placed: [16]Placed_Glyph
-	text := "لاำ"
+	text     := "لاำ"
 	count, _ := shape_text(t, .Interface, text, placed[:])
 	nikhahit := 0
+
 	for glyph_placed in placed[:count] {
 		nikhahit += int(glyph_placed.glyph == fallback_glyph(0x0E4D))
 	}
+
 	last := placed[count - 1]
 	testing.expect(t, nikhahit == 1 && last.glyph == fallback_glyph(0x0E32) && last.cluster == 4, "lam-alef and SARA AM mismatch")
 }

@@ -8,27 +8,31 @@
 
 @(test)
 test_refusals :: proc(t: ^testing.T) {
-	files := [2]File{{name = "root"}, {name = "extra"}}
+	files := [2]File {{name = "root"}, {name = "extra"}}
 	image: [4096]u8
 	description_bytes: [264]u8
 	memory.bytes_fill(image[:], 0xa5)
 	memory.bytes_fill(description_bytes[:], 0xa5)
-	before_image := image
+	before_image       := image
 	before_description := description_bytes
+
 	for count in (int.[-1, 3, max(int)]) {
-		_, image_ok := image_size(files[:], count)
+		_, image_ok       := image_size(files[:], count)
 		_, description_ok := description_size(files[:], count)
 		testing.expect(t, !image_ok && !description_ok, "refuse a module count outside the table")
 	}
+
 	for name in (string.["", "a\x00b", "root", "kernel", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]) {
 		files[1].name = name
 		testing.expect(t, !encode_image(image[:], files[:], 1), "refuse a noncanonical image name")
 		testing.expect(t, !encode_description(description_bytes[:], nil, files[:], 1), "refuse a noncanonical description name")
 	}
+
 	for name in (string.["system_description", "system_description_signature"]) {
 		files[1].name = name
 		testing.expect(t, !encode_description(description_bytes[:], nil, files[:], 1), "exclude the proof resources")
 	}
+
 	files[1].name = "extra"
 	testing.expect(t, !encode_image(image[:4095], files[:], 1), "refuse a short image")
 	testing.expect(t, !encode_description(description_bytes[:263], nil, files[:], 1), "refuse a short description")
@@ -37,8 +41,8 @@ test_refusals :: proc(t: ^testing.T) {
 
 @(test)
 test_canonical_bytes :: proc(t: ^testing.T) {
-	data := transmute([]u8)string("abc")
-	files := [2]File{{name = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", data = data}, {name = "empty"}}
+	data  := transmute([]u8) string("abc")
+	files := [2]File {{name = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", data = data}, {name = "empty"}}
 	image: [8192]u8
 	description_bytes: [264]u8
 	memory.bytes_fill(image[:], 0xa5)
@@ -46,8 +50,8 @@ test_canonical_bytes :: proc(t: ^testing.T) {
 	testing.expect(t, encode_image(image[:], files[:], 1), "align the empty resource after a partial page")
 	testing.expect(t, encode_description(description_bytes[:], data, files[:], 1), "encode the kernel, module and resource")
 	// Independent v2 fixtures include every unused byte in the tables and page gaps.
-	expected_image := [32]u8{0x68, 0x7f, 0x42, 0x6c, 0x05, 0x0a, 0x4a, 0xb3, 0x93, 0x7c, 0x7a, 0x27, 0xb8, 0x87, 0xce, 0x28, 0x26, 0xc0, 0x7e, 0x64, 0xa7, 0x2d, 0x67, 0xee, 0x15, 0xf2, 0xce, 0xd1, 0xf3, 0xe8, 0xba, 0x3b}
-	expected_description := [32]u8{0x36, 0xd0, 0x0c, 0x95, 0x99, 0x72, 0x77, 0xec, 0x3e, 0x0d, 0xf1, 0xd8, 0xa5, 0x1b, 0xb4, 0x48, 0x67, 0xde, 0x6f, 0xb8, 0xa5, 0x13, 0x48, 0xb4, 0x27, 0xd7, 0x7f, 0x09, 0x50, 0x99, 0x0d, 0x39}
+	expected_image       := [32]u8 {0x68, 0x7f, 0x42, 0x6c, 0x05, 0x0a, 0x4a, 0xb3, 0x93, 0x7c, 0x7a, 0x27, 0xb8, 0x87, 0xce, 0x28, 0x26, 0xc0, 0x7e, 0x64, 0xa7, 0x2d, 0x67, 0xee, 0x15, 0xf2, 0xce, 0xd1, 0xf3, 0xe8, 0xba, 0x3b}
+	expected_description := [32]u8 {0x36, 0xd0, 0x0c, 0x95, 0x99, 0x72, 0x77, 0xec, 0x3e, 0x0d, 0xf1, 0xd8, 0xa5, 0x1b, 0xb4, 0x48, 0x67, 0xde, 0x6f, 0xb8, 0xa5, 0x13, 0x48, 0xb4, 0x27, 0xd7, 0x7f, 0x09, 0x50, 0x99, 0x0d, 0x39}
 	testing.expect(t, sha256.hash(image[:]) == expected_image, "preserve all BOTIMAGE bytes")
 	testing.expect(t, sha256.hash(description_bytes[:]) == expected_description, "preserve all SYSDESCR bytes")
 	testing.expect(t, encode_image(image[:24], nil, 0), "allow an empty image table")

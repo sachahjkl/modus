@@ -26,9 +26,9 @@ Syntax_Language :: enum u8 {
 Syntax_Carry :: u8
 
 SYNTAX_CARRY_DEPTH_MASK :: Syntax_Carry(0x3F)
-SYNTAX_CARRY_DEPTH_MAX  :: Syntax_Carry(0x3F)
-SYNTAX_CARRY_BACKTICK   :: Syntax_Carry(0x40)
-SYNTAX_CARRY_STRING     :: Syntax_Carry(0x80)
+SYNTAX_CARRY_DEPTH_MAX :: Syntax_Carry(0x3F)
+SYNTAX_CARRY_BACKTICK :: Syntax_Carry(0x40)
+SYNTAX_CARRY_STRING :: Syntax_Carry(0x80)
 
 // Caller-supplied growth callback for the per-row carry array, matching Row_Grow.
 Syntax_Grow :: #type proc "contextless" (user_data: rawptr, current: []Syntax_Carry, minimum_rows: int) -> (grown: []Syntax_Carry, ok: bool)
@@ -37,22 +37,22 @@ Syntax_Grow :: #type proc "contextless" (user_data: rawptr, current: []Syntax_Ca
 // Inline capacity matches ROW_CAPACITY (32 KiB inline tier) and grows onto
 // external_carries via the caller's arena callback past that threshold.
 Syntax_States :: struct {
-	carries:          []Syntax_Carry,
-	inline_carries:   [ROW_CAPACITY]Syntax_Carry,
+	carries:        []Syntax_Carry,
+	inline_carries: [ROW_CAPACITY]Syntax_Carry,
 	external_carries: []Syntax_Carry,
-	grow:             Syntax_Grow,
-	grow_data:        rawptr,
-	row_count:        int,
-	tier_moves:       u64,
+	grow:       Syntax_Grow,
+	grow_data:  rawptr,
+	row_count:  int,
+	tier_moves: u64,
 }
 
 // syntax_init_buffer attaches a caller-supplied carry buffer and growth callback.
 syntax_init_buffer :: proc "contextless" (states: ^Syntax_States, buffer: []Syntax_Carry, grow: Syntax_Grow = nil, grow_data: rawptr = nil) {
 	states.external_carries = buffer
-	states.carries = len(buffer) > 0 ? buffer : states.inline_carries[:]
-	states.grow = grow
-	states.grow_data = grow_data
-	states.row_count = 0
+	states.carries    = len(buffer) > 0 ?buffer: states.inline_carries[:]
+	states.grow       = grow
+	states.grow_data  = grow_data
+	states.row_count  = 0
 	states.tier_moves = 0
 }
 
@@ -86,7 +86,7 @@ syntax_ensure_capacity :: proc "contextless" (states: ^Syntax_States, needed: in
 		copy(grown[:used], storage[:used])
 	}
 	states.external_carries = grown
-	states.carries = grown
+	states.carries     = grown
 	states.tier_moves += 1
 	return true
 }
@@ -97,11 +97,13 @@ has_suffix_bytes :: proc "contextless" (s, suffix: string) -> bool {
 		return false
 	}
 	base := len(s) - len(suffix)
-	for i in 0 ..< len(suffix) {
+
+	for i in 0..<len(suffix) {
 		if s[base + i] != suffix[i] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -152,11 +154,13 @@ bytes_equal_word :: proc "contextless" (slice: []u8, word: string) -> bool {
 	if len(slice) != len(word) {
 		return false
 	}
-	for i in 0 ..< len(word) {
+
+	for i in 0..<len(word) {
 		if slice[i] != word[i] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -167,11 +171,12 @@ word_in_list :: proc "contextless" (slice: []u8, words: []string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
 @(private = "file")
-c_keywords := string .[
+c_keywords := string.[
 	"auto", "break", "case", "const", "continue", "default", "do", "else",
 	"enum", "extern", "for", "goto", "if", "inline", "register", "restrict",
 	"return", "sizeof", "static", "struct", "switch", "typedef", "union",
@@ -179,7 +184,7 @@ c_keywords := string .[
 ]
 
 @(private = "file")
-c_types := string .[
+c_types := string.[
 	"void", "char", "short", "int", "long", "float", "double", "signed",
 	"unsigned", "bool", "_Bool", "size_t", "ssize_t", "ptrdiff_t",
 	"intptr_t", "uintptr_t", "int8_t", "int16_t", "int32_t", "int64_t",
@@ -190,7 +195,7 @@ c_types := string .[
 c_literals := string.["NULL", "true", "false"]
 
 @(private = "file")
-lex_keywords := string .[
+lex_keywords := string.[
 	"let", "in", "with", "if", "then", "else", "and", "or", "not",
 	"lexicon", "plan", "recipe", "module", "store", "here", "catalog",
 	"where", "columns", "sort", "filter", "map", "first", "count",
@@ -200,7 +205,7 @@ lex_keywords := string .[
 lex_literals := string.["true", "false", "B", "KiB", "MiB", "GiB", "ns", "us", "ms", "s"]
 
 @(private = "file")
-odin_keywords := string .[
+odin_keywords := string.[
 	"package", "import", "proc", "struct", "enum", "union", "bit_set",
 	"map", "distinct", "if", "else", "when", "for", "in", "not_in",
 	"switch", "case", "return", "defer", "break", "continue", "fallthrough",
@@ -210,7 +215,7 @@ odin_keywords := string .[
 ]
 
 @(private = "file")
-odin_types := string .[
+odin_types := string.[
 	"bool", "b8", "b16", "b32", "b64",
 	"i8", "i16", "i32", "i64", "i128", "int",
 	"u8", "u16", "u32", "u64", "u128", "uint", "uintptr",
@@ -275,6 +280,7 @@ fill_classes :: proc "contextless" (out: []graphics.Code_Class, from, to: int, c
 		return
 	}
 	hi := min(to, len(out))
+
 	for i := from; i < hi; i += 1 {
 		out[i] = class
 	}
@@ -287,6 +293,7 @@ peek_next_non_space :: proc "contextless" (bytes: []u8, from: int) -> u8 {
 			return bytes[i]
 		}
 	}
+
 	return 0
 }
 
@@ -309,26 +316,30 @@ syntax_scan_segment :: proc "contextless" (
 		return 0
 	}
 
-	depth := start_carry & SYNTAX_CARRY_DEPTH_MASK
+	depth       := start_carry & SYNTAX_CARRY_DEPTH_MASK
 	in_backtick := (start_carry & SYNTAX_CARRY_BACKTICK) != 0
-	in_string := (start_carry & SYNTAX_CARRY_STRING) != 0
+	in_string   := (start_carry & SYNTAX_CARRY_STRING) != 0
 	i := 0
 
 	// C preprocessor directive on a fresh logical line outside block comments.
 	if lang == .C && is_line_start && depth == 0 && !in_string {
 		p := 0
+
 		for p < n && (bytes[p] == ' ' || bytes[p] == '\t') {
 			p += 1
 		}
+
 		if p < n && bytes[p] == '#' {
 			// Highlight `#directive` up to any inline comment.
 			j := p + 1
+
 			for j < n {
 				if j + 1 < n && bytes[j] == '/' && (bytes[j + 1] == '/' || bytes[j + 1] == '*') {
 					break
 				}
 				j += 1
 			}
+
 			fill_classes(out, p, j, .Directive)
 			i = j
 		}
@@ -338,6 +349,7 @@ syntax_scan_segment :: proc "contextless" (
 		// 1. Inside an Odin multi-line raw backtick string.
 		if in_backtick {
 			start := i
+
 			for i < n {
 				b := bytes[i]
 				i += 1
@@ -346,6 +358,7 @@ syntax_scan_segment :: proc "contextless" (
 					break
 				}
 			}
+
 			fill_classes(out, start, i, .Literal)
 			continue
 		}
@@ -353,6 +366,7 @@ syntax_scan_segment :: proc "contextless" (
 		// 2. Inside a wrapped double-quoted string continuation on the same line.
 		if in_string {
 			start := i
+
 			for i < n {
 				b := bytes[i]
 				if b == '\\' && i + 1 < n {
@@ -365,6 +379,7 @@ syntax_scan_segment :: proc "contextless" (
 					break
 				}
 			}
+
 			fill_classes(out, start, i, .Literal)
 			continue
 		}
@@ -372,6 +387,7 @@ syntax_scan_segment :: proc "contextless" (
 		// 3. Inside a block comment (`/* ... */`, nested in Odin).
 		if depth > 0 {
 			start := i
+
 			for i < n && depth > 0 {
 				if i + 1 < n && bytes[i] == '/' && bytes[i + 1] == '*' && lang == .Odin {
 					if depth < SYNTAX_CARRY_DEPTH_MAX {
@@ -382,11 +398,12 @@ syntax_scan_segment :: proc "contextless" (
 				}
 				if i + 1 < n && bytes[i] == '*' && bytes[i + 1] == '/' {
 					depth -= 1
-					i += 2
+					i     += 2
 					continue
 				}
 				i += 1
 			}
+
 			fill_classes(out, start, i, .Comment)
 			continue
 		}
@@ -407,8 +424,9 @@ syntax_scan_segment :: proc "contextless" (
 		// 5. Block comment start `/*`.
 		if b == '/' && i + 1 < n && bytes[i + 1] == '*' {
 			start := i
-			depth = 1
-			i += 2
+			depth  = 1
+			i     += 2
+
 			for i < n && depth > 0 {
 				if i + 1 < n && bytes[i] == '/' && bytes[i + 1] == '*' && lang == .Odin {
 					if depth < SYNTAX_CARRY_DEPTH_MAX {
@@ -419,11 +437,12 @@ syntax_scan_segment :: proc "contextless" (
 				}
 				if i + 1 < n && bytes[i] == '*' && bytes[i + 1] == '/' {
 					depth -= 1
-					i += 2
+					i     += 2
 					continue
 				}
 				i += 1
 			}
+
 			fill_classes(out, start, i, .Comment)
 			continue
 		}
@@ -431,25 +450,28 @@ syntax_scan_segment :: proc "contextless" (
 		// 6. Odin raw backtick string.
 		if lang == .Odin && b == '`' {
 			start := i
-			i += 1
+			i     += 1
 			in_backtick = true
+
 			for i < n {
 				ch := bytes[i]
-				i += 1
+				i  += 1
 				if ch == '`' {
 					in_backtick = false
 					break
 				}
 			}
+
 			fill_classes(out, start, i, .Literal)
 			continue
 		}
 
 		// 7. Double-quoted string literal `"..."`.
 		if b == '"' {
-			start := i
-			i += 1
+			start    := i
+			i        += 1
 			in_string = true
+
 			for i < n {
 				ch := bytes[i]
 				if ch == '\\' && i + 1 < n {
@@ -462,6 +484,7 @@ syntax_scan_segment :: proc "contextless" (
 					break
 				}
 			}
+
 			fill_classes(out, start, i, .Literal)
 			continue
 		}
@@ -469,7 +492,8 @@ syntax_scan_segment :: proc "contextless" (
 		// 8. Single-quoted character literal (C and Odin).
 		if (lang == .C || lang == .Odin) && b == '\'' {
 			start := i
-			i += 1
+			i     += 1
+
 			for i < n {
 				ch := bytes[i]
 				if ch == '\\' && i + 1 < n {
@@ -481,6 +505,7 @@ syntax_scan_segment :: proc "contextless" (
 					break
 				}
 			}
+
 			fill_classes(out, start, i, .Literal)
 			continue
 		}
@@ -488,12 +513,14 @@ syntax_scan_segment :: proc "contextless" (
 		// 9. Odin directives `#...` and attributes `@(...)` / `@name`.
 		if lang == .Odin && (b == '#' || b == '@') {
 			start := i
-			i += 1
+			i     += 1
 			if b == '@' && i < n && bytes[i] == '(' {
 				i += 1
+
 				for i < n && bytes[i] != ')' {
 					i += 1
 				}
+
 				if i < n && bytes[i] == ')' {
 					i += 1
 				}
@@ -509,13 +536,15 @@ syntax_scan_segment :: proc "contextless" (
 		// 10. Dotted enum choices (`.dark`, `.vector`, `.read`) in Lex and Odin
 		//     when not preceded by an identifier or closing delimiter.
 		if (lang == .Lex || lang == .Odin) && b == '.' && i + 1 < n && is_ascii_alpha(bytes[i + 1]) {
-			prev := i > 0 ? bytes[i - 1] : 0
+			prev := i > 0 ?bytes[i - 1]: 0
 			if !is_ident_continue(prev) && prev != ')' && prev != ']' && prev != '}' {
 				start := i
-				i += 1
+				i     += 1
+
 				for i < n && is_ident_continue(bytes[i]) {
 					i += 1
 				}
+
 				fill_classes(out, start, i, .Literal)
 				continue
 			}
@@ -524,9 +553,10 @@ syntax_scan_segment :: proc "contextless" (
 		// 11. Numeric literals (`0x...`, `0b...`, decimals, underscores, floats).
 		if is_ascii_digit(b) {
 			start := i
-			i += 1
+			i     += 1
 			if b == '0' && i < n && (bytes[i] == 'x' || bytes[i] == 'X' || bytes[i] == 'b' || bytes[i] == 'B' || bytes[i] == 'o' || bytes[i] == 'O') {
 				i += 1
+
 				for i < n && (is_hex_digit(bytes[i]) || bytes[i] == '_') {
 					i += 1
 				}
@@ -534,6 +564,7 @@ syntax_scan_segment :: proc "contextless" (
 				for i < n && (is_ascii_digit(bytes[i]) || bytes[i] == '_' || (bytes[i] == '.' && i + 1 < n && is_ascii_digit(bytes[i + 1]))) {
 					i += 1
 				}
+
 				if lang == .C {
 					for i < n && (bytes[i] == 'u' || bytes[i] == 'U' || bytes[i] == 'l' || bytes[i] == 'L' || bytes[i] == 'f' || bytes[i] == 'F') {
 						i += 1
@@ -547,21 +578,25 @@ syntax_scan_segment :: proc "contextless" (
 		// 12. Identifiers, keywords, types, function names, and Lex `blake3:` / `sha256:` hashes.
 		if is_ascii_alpha(b) {
 			start := i
-			i += 1
+			i     += 1
+
 			for i < n && is_ident_continue(bytes[i]) {
 				i += 1
 			}
+
 			word := bytes[start:i]
 			if lang == .Lex && i < n && bytes[i] == ':' && (bytes_equal_word(word, "blake3") || bytes_equal_word(word, "sha256")) {
 				i += 1
+
 				for i < n && is_hex_digit(bytes[i]) {
 					i += 1
 				}
+
 				fill_classes(out, start, i, .Literal)
 				continue
 			}
 			next_ns := peek_next_non_space(bytes, i)
-			cls := classify_identifier(lang, word, next_ns)
+			cls     := classify_identifier(lang, word, next_ns)
 			fill_classes(out, start, i, cls)
 			continue
 		}
@@ -625,35 +660,43 @@ syntax_highlight_layout_row :: proc "contextless" (
 		return
 	}
 	row_start := int(layout.rows[row].start)
-	row_end := row_bytes_end(layout, text, row)
-	row_len := min(row_end - row_start, len(out_classes))
+	row_end   := row_bytes_end(layout, text, row)
+	row_len   := min(row_end - row_start, len(out_classes))
 	if row_len <= 0 {
 		return
 	}
 
 	first_row := row
+
 	for first_row > 0 && !row_first_of_line(layout, first_row) && (row - first_row) < SYNTAX_WRAP_LOOKBACK_ROWS {
 		first_row -= 1
 	}
-	line_start := int(layout.rows[first_row].start)
-	total_len := text_length(text)
-	scan_end := row_end
+
+	line_start      := int(layout.rows[first_row].start)
+	total_len       := text_length(text)
+	scan_end        := row_end
 	lookahead_limit := min(total_len, row_end + SYNTAX_WRAP_LOOKAHEAD_BYTES)
+
 	for scan_end < lookahead_limit && byte_at(text, scan_end) != LINE_END {
 		scan_end += 1
 	}
+
 	span_len := scan_end - line_start
 	if span_len > 0 && span_len <= SYNTAX_LOGICAL_LINE_LIMIT {
 		line_buf: [SYNTAX_LOGICAL_LINE_LIMIT]u8
 		line_classes: [SYNTAX_LOGICAL_LINE_LIMIT]graphics.Code_Class
-		for i in 0 ..< span_len {
+
+		for i in 0..<span_len {
 			line_buf[i] = byte_at(text, line_start + i)
 		}
-		_ = syntax_scan_segment(lang, line_buf[:span_len], syntax_row_carry(states, first_row), row_first_of_line(layout, first_row), line_classes[:span_len])
+
+		_    = syntax_scan_segment(lang, line_buf[:span_len], syntax_row_carry(states, first_row), row_first_of_line(layout, first_row), line_classes[:span_len])
 		rel := row_start - line_start
-		for i in 0 ..< row_len {
+
+		for i in 0..<row_len {
 			out_classes[i] = line_classes[rel + i]
 		}
+
 		return
 	}
 
@@ -661,9 +704,11 @@ syntax_highlight_layout_row :: proc "contextless" (
 	// highlight just the visible display row using its precomputed row carry.
 	row_buf: [SYNTAX_LOGICAL_LINE_LIMIT]u8
 	take := min(row_len, SYNTAX_LOGICAL_LINE_LIMIT)
-	for i in 0 ..< take {
+
+	for i in 0..<take {
 		row_buf[i] = byte_at(text, row_start + i)
 	}
+
 	_ = syntax_scan_segment(lang, row_buf[:take], syntax_row_carry(states, row), row_first_of_line(layout, row), out_classes[:take])
 }
 
@@ -691,7 +736,8 @@ syntax_compute :: proc "contextless" (states: ^Syntax_States, layout: ^Layout, t
 	// Row scan buffer: at most 4 * COLUMNS_LIMIT bytes for the widest allowed row,
 	// scanned in bounded slices so stack usage stays tiny (512 bytes).
 	chunk: [512]u8
-	for row in 0 ..< count {
+
+	for row in 0..<count {
 		first_of_line := row_first_of_line(layout, row)
 		if first_of_line {
 			// Single-line double-quoted strings do not cross a newline boundary.
@@ -699,18 +745,22 @@ syntax_compute :: proc "contextless" (states: ^Syntax_States, layout: ^Layout, t
 		}
 		states.carries[row] = carry
 		start := int(layout.rows[row].start)
-		end := row_bytes_end(layout, text, row)
-		pos := start
+		end   := row_bytes_end(layout, text, row)
+		pos   := start
 		seg_line_start := first_of_line
+
 		for pos < end {
 			take := min(end - pos, len(chunk))
-			for k in 0 ..< take {
+
+			for k in 0..<take {
 				chunk[k] = byte_at(text, pos + k)
 			}
+
 			carry = syntax_scan_segment(lang, chunk[:take], carry, seg_line_start, nil)
-			pos += take
+			pos  += take
 			seg_line_start = false
 		}
 	}
+
 	return true
 }

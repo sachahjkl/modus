@@ -22,7 +22,7 @@ FONT_SOURCE_VARIABLE :: "FONT_SOURCE"
 FONT_WIDTH :: 8
 FONT_HEIGHT :: 16
 // The sizes of the boot display, past 8x16.
-BOOT_DISPLAY_FONT_SIZES :: [3][2]int{{12, 24}, {16, 32}, {32, 64}}
+BOOT_DISPLAY_FONT_SIZES :: [3][2]int {{12, 24}, {16, 32}, {32, 64}}
 // The widest row of a size that a table keeps: 32 bits.
 FONT_ROW_BITS_MOST :: 32
 
@@ -37,14 +37,15 @@ bdf_glyphs_read :: proc(p: string, width, height: int, rows: []u32) -> bool {
 		rt.err_str(foundation.join("modustool: cannot read ", p, "\n"))
 		return false
 	}
-	found := 0
-	index := -1 // The character index of the glyph that is read; -1 for a character that the font of the system does not hold.
-	row := -1 // The next line of the bitmap; -1 outside a bitmap.
+	found     := 0
+	index     := -1 // The character index of the glyph that is read; -1 for a character that the font of the system does not hold.
+	row       := -1 // The next line of the bitmap; -1 outside a bitmap.
 	first_box := ""
+
 	for line in foundation.lines_of_text(source) {
 		if rt.str_has_prefix(line, "ENCODING ") {
 			encoding, _ := rt.parse_int(line[len("ENCODING "):])
-			index = -1
+			index        = -1
 			if encoding >= 0 {
 				if character_index, in_font := font_characters.character_index(rune(encoding)); in_font {
 					index = character_index
@@ -54,7 +55,7 @@ bdf_glyphs_read :: proc(p: string, width, height: int, rows: []u32) -> bool {
 			fields := rt.str_fields(line)
 			box_width, box_height := -1, -1
 			if len(fields) == 5 {
-				box_width, _ = rt.parse_int(fields[1])
+				box_width, _  = rt.parse_int(fields[1])
 				box_height, _ = rt.parse_int(fields[2])
 			}
 			if first_box == "" {
@@ -79,6 +80,7 @@ bdf_glyphs_read :: proc(p: string, width, height: int, rows: []u32) -> bool {
 			row += 1
 		}
 	}
+
 	if found != font_characters.CHARACTER_COUNT {
 		rt.err_str(rt.fmt3("modustool: {} has {} of the {} characters\n", p, found, font_characters.CHARACTER_COUNT))
 		return false
@@ -141,11 +143,12 @@ run_font :: proc(args: []string) -> int {
 	rt.sb_write(&sizes, "// pixel in bit 31. The glyphs are in the order of\n")
 	rt.sb_write(&sizes, "// font_characters.character_index: the comment of each glyph is its code point.\n")
 	boot_display_sizes := BOOT_DISPLAY_FONT_SIZES
+
 	for size in boot_display_sizes {
 		width, height := size[0], size[1]
 		// A row of the BDF file has the bytes of its width: 2 bytes for 9 to
 		// 16 pixels, 4 bytes for 25 to 32, so its left pixel is the high bit.
-		row_bits := width <= 16 ? 16 : 32
+		row_bits := width <= 16 ?16: 32
 		if width <= row_bits / 2 || width > FONT_ROW_BITS_MOST || (row_bits == 32 && width <= 24) {
 			rt.err_str(rt.fmt2("modustool: a size of {}x{} does not take rows of 16 or 32 bits\n", width, height))
 			return foundation.EXIT_FAILURE
@@ -172,6 +175,7 @@ run_font :: proc(args: []string) -> int {
 		glyph_rows_write(&sizes, rows, height, row_bits / 4)
 		rt.sb_write(&sizes, "}\n")
 	}
+
 	if !rt.write_text(foundation.BOOT_DISPLAY_FONT_OUTPUT, rt.sb_str(&sizes)) {
 		rt.err_str(foundation.join("modustool: cannot write ", foundation.BOOT_DISPLAY_FONT_OUTPUT, "\n"))
 		return foundation.EXIT_FAILURE
@@ -183,9 +187,10 @@ run_font :: proc(args: []string) -> int {
 // glyph_rows_write writes one line for each glyph: its rows in hexadecimal
 // with two, four or eight digits, then its code point as a comment.
 glyph_rows_write :: proc(out: ^strings.Builder, rows: []u32, height, digits: int) {
-	for glyph_index in 0 ..< font_characters.CHARACTER_COUNT {
+	for glyph_index in 0..<font_characters.CHARACTER_COUNT {
 		rt.sb_write(out, "\t{")
-		for line in 0 ..< height {
+
+		for line in 0..<height {
 			bits := rows[glyph_index * height + line]
 			if line > 0 {
 				rt.sb_write(out, ", ")
@@ -199,6 +204,7 @@ glyph_rows_write :: proc(out: ^strings.Builder, rows: []u32, height, digits: int
 				rt.sb_write_hex(out, u64(bits), true, 8)
 			}
 		}
+
 		character, _ := font_characters.character_of_index(glyph_index)
 		rt.sb_write(out, "}, // ")
 		rt.sb_write_int(out, int(character))

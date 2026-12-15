@@ -40,9 +40,9 @@ records_inside :: proc(t: ^testing.T, table: ^Draw_Table, area: Area, name: stri
 @(test)
 bar_with_value_stays_inside_its_area_at_each_edge :: proc(t: ^testing.T) {
 	Case :: struct {
-		name:           string,
-		area:           Area,
-		bar_width:      int,
+		name:      string,
+		area:      Area,
+		bar_width: int,
 		value, maximum: u64,
 		full_width:     int, // The width of the full part; -1: no full part.
 		value_drawn:    bool,
@@ -59,13 +59,15 @@ bar_with_value_stays_inside_its_area_at_each_edge :: proc(t: ^testing.T) {
 		{"the least value against the largest maximum", {10, 10, 120, 24}, 40, 1, max(u64), 2, true},
 		{"a bar of 1 pixel and a value", {10, 10, 120, 24}, 1, 1, 10, 1, true},
 	]
+
 	for test_case in cases {
 		memory: Bar_Frame
 		frame := bar_frame_begin(&memory)
 		bar_with_value(&frame, test_case.area, test_case.bar_width, test_case.value, test_case.maximum, graphics.colors.process)
 		records_inside(t, &memory.table, test_case.area, test_case.name)
-		full := -1
+		full  := -1
 		texts := 0
+
 		for record in memory.table.records[:memory.table.record_count] {
 			view := record_view(record)
 			if view.kind == .Gradient && view.axis == .Down {
@@ -74,6 +76,7 @@ bar_with_value_stays_inside_its_area_at_each_edge :: proc(t: ^testing.T) {
 				texts += 1
 			}
 		}
+
 		testing.expect(t, full == test_case.full_width, test_case.name)
 		testing.expect(t, (texts == 1) == test_case.value_drawn, test_case.name)
 	}
@@ -85,7 +88,7 @@ bar_with_value_stays_inside_its_area_at_each_edge :: proc(t: ^testing.T) {
 bar_with_value_places_the_bar_and_the_value :: proc(t: ^testing.T) {
 	memory: Bar_Frame
 	frame := bar_frame_begin(&memory)
-	area := Area{284, 40, 300, TABLE_LINE}
+	area  := Area {284, 40, 300, TABLE_LINE}
 	bar_with_value(&frame, area, 200, 50, 100, graphics.colors.process)
 	testing.expect_value(t, memory.table.record_count, 5)
 	testing.expect_value(t, record_view(memory.table.records[0]).kind, Draw_Kind.Element_Push)

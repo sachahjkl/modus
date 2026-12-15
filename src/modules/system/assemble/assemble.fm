@@ -62,7 +62,7 @@ file_map :: proc "contextless" (memory: system.Handle, error: ^errors.Error_Reco
 			// own arguments.
 			error^ = refusal
 			error.operation = 0
-			error.argument = refusal.argument == MEMORY_MAP_ARGUMENT_MEMORY ? i64(ARGUMENT_FILE) : 0
+			error.argument  = refusal.argument == MEMORY_MAP_ARGUMENT_MEMORY ?i64(ARGUMENT_FILE): 0
 			if refusal.kind == i64(errors.Kind.None) {
 				error^ = errors.error_make(.Refused, argument = ARGUMENT_FILE, found = i64(status))
 			}
@@ -81,7 +81,7 @@ refusal_give :: proc "contextless" (error: ^errors.Error_Record, refusal: errors
 	if error != nil {
 		error^ = refusal
 		error.operation = 0
-		error.argument = 0
+		error.argument  = 0
 	}
 	return system.own_operation_outcome(status), 0
 }
@@ -96,7 +96,7 @@ text_and_workspace_push :: proc "contextless" (arena: ^system.Arena, source: ^sy
 		return
 	}
 	intrinsics.mem_copy_non_overlapping(copy_address, source.bytes, int(count))
-	bounds := assembler.workspace_bounds_of_scale(scale)
+	bounds         := assembler.workspace_bounds_of_scale(scale)
 	workspace_size := assembler.workspace_bytes(bounds)
 	workspace_address: rawptr
 	workspace_address, status = system.arena_push(arena, workspace_size, assembler.WORKSPACE_ALIGNMENT, refusal)
@@ -123,10 +123,10 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 	}
 	hash_count, hash_capacity: u64
 	if hash != nil {
-		hash_count = intrinsics.volatile_load(&hash.count)
+		hash_count    = intrinsics.volatile_load(&hash.count)
 		hash_capacity = intrinsics.volatile_load(&hash.capacity)
 		if hash_count > hash_capacity || hash_capacity - hash_count < blake3.HASH_SIZE {
-			room := hash_count > hash_capacity ? 0 : hash_capacity - hash_count
+			room := hash_count > hash_capacity ?0: hash_capacity - hash_count
 			return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, ARGUMENT_HASH, i64(room), blake3.HASH_SIZE)
 		}
 	}
@@ -152,6 +152,7 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 	workspace: assembler.Workspace
 	parts: writer.Module_Parts
 	refusal: assembler.Refusal_Record
+
 	for {
 		push_status: call_outcome.Call_Outcome
 		text, workspace, push_status = text_and_workspace_push(&arena, source, count, scale, &arena_refusal)
@@ -159,7 +160,7 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 			return refusal_give(error, arena_refusal, push_status)
 		}
 		parts, refusal = assembler.assemble(text, &workspace)
-		next, larger := assembler.workspace_scale_after(refusal, scale)
+		next, larger  := assembler.workspace_scale_after(refusal, scale)
 		if larger {
 			system.arena_reset(&arena)
 			scale = next
@@ -167,8 +168,9 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 		}
 		break
 	}
+
 	if refusal.refusal != .None {
-		system.log_fact(.Info, Source_Refused{line = refusal.place.line, column = refusal.place.column, value = refusal.value, refusal = u32(refusal.refusal), refusal_sentence = value_kinds.text_field(assembler.refusal_sentence(refusal.refusal), REFUSAL_SENTENCE_FIELD_BYTES)})
+		system.log_fact(.Info, Source_Refused {line = refusal.place.line, column = refusal.place.column, value = refusal.value, refusal = u32(refusal.refusal), refusal_sentence = value_kinds.text_field(assembler.refusal_sentence(refusal.refusal), REFUSAL_SENTENCE_FIELD_BYTES)})
 		found := i64(0)
 		if int(refusal.place.offset) < len(text) {
 			found = i64(text[refusal.place.offset])
@@ -179,7 +181,7 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 	if needed.refusal != .None {
 		// The assembler gives parts that the writer takes: a refusal here is
 		// a fault of the assembler.
-		system.log_fact(.Error, Parts_Refused{index = needed.index, writer_refusal = writer_refusal_field(needed.refusal)})
+		system.log_fact(.Error, Parts_Refused {index = needed.index, writer_refusal = writer_refusal_field(needed.refusal)})
 		return call_outcome.fail(error, .Argument_Refused, .Refused, .None, 0, 0, 0, i64(needed.refusal))
 	}
 
@@ -194,7 +196,7 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 	written, written_refusal := module.write_checked(parts, memory)
 	if written_refusal.refusal != .None {
 		system.memory_unmap(raw_data(memory))
-		system.log_fact(.Error, File_Refused{index = written_refusal.index, writer_refusal = writer_refusal_field(written_refusal.refusal)})
+		system.log_fact(.Error, File_Refused {index = written_refusal.index, writer_refusal = writer_refusal_field(written_refusal.refusal)})
 		// The writer wrote a part of the file into the memory of the caller.
 		return call_outcome.fail(error, .Stopped_After_A_Partial_Change, .Refused, .None, 0, 0, 0, i64(written_refusal.refusal))
 	}
@@ -204,7 +206,7 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 		intrinsics.volatile_store(&hash.count, hash_count + blake3.HASH_SIZE)
 	}
 	system.memory_unmap(raw_data(memory))
-	system.log_fact(.Info, Module_File_Written{size = value_kinds.Size_In_Bytes(written), exports = u64(len(parts.exports))})
+	system.log_fact(.Info, Module_File_Written {size = value_kinds.Size_In_Bytes(written), exports = u64(len(parts.exports))})
 	return .Succeeded, i64(written)
 }
 
@@ -224,7 +226,7 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 // is the bytes of the file. A write of the file that stops after its first bytes gives
 // `Stopped_After_A_Partial_Change`: the memory object then holds bytes that are no module file.
 @(export, link_name = "assemble")
-assemble :: proc "c" (source: ^system.Bytes_To_Read, file: system.Lent({.Read, .Write}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+assemble :: proc "c" (source: ^system.Bytes_To_Read, file: system.Lent({ .Read, .Write }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	return assemble_to_file(source, file.handle, nil, error)
 }
 
@@ -235,6 +237,6 @@ assemble :: proc "c" (source: ^system.Bytes_To_Read, file: system.Lent({.Read, .
 // of the files. A `hash` with less than 32 bytes of room fails with `Too_Small` before the text is read, and the
 // limit is 32.
 @(export, link_name = "assemble_program")
-assemble_program :: proc "c" (source: ^system.Bytes_To_Read, file: system.Lent({.Read, .Write}), hash: ^system.Bytes_To_Append, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+assemble_program :: proc "c" (source: ^system.Bytes_To_Read, file: system.Lent({ .Read, .Write }), hash: ^system.Bytes_To_Append, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	return assemble_to_file(source, file.handle, hash, error)
 }

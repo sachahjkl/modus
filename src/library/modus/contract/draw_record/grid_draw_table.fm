@@ -23,14 +23,14 @@ GRID_CELL_HEIGHT_MAX :: i32(TEXT_SIZE_LIMIT / UNITS_PER_PIXEL)
 
 // Closed refusal set returned by grid_rows_emit_draw_table.
 Grid_Emit_Refusal :: enum u8 {
-	None                    = 0,
-	Invalid_Grid_Size       = 1,
-	Invalid_Cell_Size       = 2,
-	Origin_Out_Of_Bounds    = 3,
-	Cells_Length_Mismatch   = 4,
-	Invalid_Color           = 5,
-	Invalid_Weight          = 6,
-	Invalid_Codepoint       = 7,
+	None = 0,
+	Invalid_Grid_Size     = 1,
+	Invalid_Cell_Size     = 2,
+	Origin_Out_Of_Bounds  = 3,
+	Cells_Length_Mismatch = 4,
+	Invalid_Color         = 5,
+	Invalid_Weight        = 6,
+	Invalid_Codepoint     = 7,
 	Record_Buffer_Too_Small = 8,
 	Text_Buffer_Too_Small   = 9,
 }
@@ -59,7 +59,7 @@ Grid_Emit_Result :: struct {
 	records_written:    int,
 	text_bytes_written: int,
 	background_runs:    int,
-	text_runs:          int,
+	text_runs: int,
 }
 
 @(private = "file")
@@ -137,16 +137,17 @@ validate_and_measure_grid :: proc "contextless" (
 	if config.cell_width <= 0 || config.cell_width > GRID_CELL_HEIGHT_MAX || config.cell_height < GRID_CELL_HEIGHT_MIN || config.cell_height > GRID_CELL_HEIGHT_MAX {
 		return 0, 0, .Invalid_Cell_Size
 	}
-	right_px := i64(config.origin_x) + i64(config.columns) * i64(config.cell_width)
+	right_px  := i64(config.origin_x) + i64(config.columns) * i64(config.cell_width)
 	bottom_px := i64(config.origin_y) + i64(config.rows) * i64(config.cell_height)
 	if i64(config.origin_x) < -i64(COORDINATE_LIMIT) || i64(config.origin_y) < -i64(COORDINATE_LIMIT) ||
-		right_px > i64(COORDINATE_LIMIT) || bottom_px > i64(COORDINATE_LIMIT) {
+	right_px > i64(COORDINATE_LIMIT) || bottom_px > i64(COORDINATE_LIMIT) {
 		return 0, 0, .Origin_Out_Of_Bounds
 	}
 	expected_cells := config.columns * config.rows
 	if len(cells) != expected_cells {
 		return 0, 0, .Cells_Length_Mismatch
 	}
+
 	for cell in cells {
 		if !color_canonical(cell.foreground) || !color_canonical(cell.background) {
 			return 0, 0, .Invalid_Color
@@ -158,23 +159,29 @@ validate_and_measure_grid :: proc "contextless" (
 			return 0, 0, .Invalid_Codepoint
 		}
 	}
-	for row in 0 ..< config.rows {
+
+	for row in 0..<config.rows {
 		row_base := row * config.columns
 		// Measure coalesced background runs.
 		col := 0
+
 		for col < config.columns {
 			bg := cells[row_base + col].background
 			if bg == 0 {
 				col += 1
 				continue
 			}
+
 			for col < config.columns && cells[row_base + col].background == bg {
 				col += 1
 			}
+
 			needed_records += 1
 		}
+
 		// Measure coalesced visible glyph runs sharing (foreground, weight).
 		col = 0
+
 		for col < config.columns {
 			c := cells[row_base + col]
 			if !grid_cell_has_glyph(c) {
@@ -183,17 +190,20 @@ validate_and_measure_grid :: proc "contextless" (
 			}
 			fg := c.foreground
 			wt := c.weight
+
 			for col < config.columns {
 				next := cells[row_base + col]
 				if !grid_cell_has_glyph(next) || next.foreground != fg || next.weight != wt {
 					break
 				}
 				needed_text += grid_utf8_len(next.codepoint)
-				col += 1
+				col         += 1
 			}
+
 			needed_records += 1
 		}
 	}
+
 	return needed_records, needed_text, .None
 }
 
@@ -222,18 +232,19 @@ grid_rows_emit_draw_table :: proc "contextless" (
 	}
 
 	text_size := u16(config.cell_height * UNITS_PER_PIXEL)
-	rec_idx := 0
-	text_idx := 0
+	rec_idx   := 0
+	text_idx  := 0
 
-	for row in 0 ..< config.rows {
-		row_base := row * config.columns
-		top_px := int(config.origin_y) + row * int(config.cell_height)
+	for row in 0..<config.rows {
+		row_base  := row * config.columns
+		top_px    := int(config.origin_y) + row * int(config.cell_height)
 		bottom_px := top_px + int(config.cell_height)
-		top_u := units_of_pixels(top_px)
-		bottom_u := units_of_pixels(bottom_px)
+		top_u     := units_of_pixels(top_px)
+		bottom_u  := units_of_pixels(bottom_px)
 
 		// Pass 1: coalesced non-transparent background rectangles.
 		col := 0
+
 		for col < config.columns {
 			bg := cells[row_base + col].background
 			if bg == 0 {
@@ -241,37 +252,42 @@ grid_rows_emit_draw_table :: proc "contextless" (
 				continue
 			}
 			start_col := col
+
 			for col < config.columns && cells[row_base + col].background == bg {
 				col += 1
 			}
-			left_u := units_of_pixels(int(config.origin_x) + start_col * int(config.cell_width))
+
+			left_u  := units_of_pixels(int(config.origin_x) + start_col * int(config.cell_width))
 			right_u := units_of_pixels(int(config.origin_x) + col * int(config.cell_width))
-			records_out[rec_idx] = record_of(Draw_Rectangle{color = bg}, config.element, left_u, top_u, right_u, bottom_u)
+			records_out[rec_idx] = record_of(Draw_Rectangle {color = bg}, config.element, left_u, top_u, right_u, bottom_u)
 			rec_idx += 1
 			result.background_runs += 1
 		}
 
 		// Pass 2: coalesced visible glyph runs sharing (foreground, weight).
 		col = 0
+
 		for col < config.columns {
 			first_cell := cells[row_base + col]
 			if !grid_cell_has_glyph(first_cell) {
 				col += 1
 				continue
 			}
-			start_col := col
-			fg := first_cell.foreground
-			wt := first_cell.weight
+			start_col  := col
+			fg         := first_cell.foreground
+			wt         := first_cell.weight
 			text_start := text_idx
+
 			for col < config.columns {
 				c := cells[row_base + col]
 				if !grid_cell_has_glyph(c) || c.foreground != fg || c.weight != wt {
 					break
 				}
 				text_idx += grid_utf8_write(text_out, text_idx, c.codepoint)
-				col += 1
+				col      += 1
 			}
-			left_u := units_of_pixels(int(config.origin_x) + start_col * int(config.cell_width))
+
+			left_u  := units_of_pixels(int(config.origin_x) + start_col * int(config.cell_width))
 			right_u := units_of_pixels(int(config.origin_x) + col * int(config.cell_width))
 			prim := Draw_Text {
 				first    = u32(text_start),
@@ -288,7 +304,7 @@ grid_rows_emit_draw_table :: proc "contextless" (
 		}
 	}
 
-	result.records_written = rec_idx
+	result.records_written    = rec_idx
 	result.text_bytes_written = text_idx
 	return result, .None
 }

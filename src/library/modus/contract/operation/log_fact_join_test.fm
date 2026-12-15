@@ -19,9 +19,11 @@ JOIN_KEY :: u64(0xfa0a_df38_a559_f4d1)
 @(private = "file")
 join_values :: proc(count: int) -> [LOG_FACT_VALUES_MOST]u8 {
 	values: [LOG_FACT_VALUES_MOST]u8
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		values[index] = u8(index + 1)
 	}
+
 	return values
 }
 
@@ -30,7 +32,7 @@ join_values :: proc(count: int) -> [LOG_FACT_VALUES_MOST]u8 {
 @(private = "file")
 join_part :: proc(values: ^[LOG_FACT_VALUES_MOST]u8, count, part: int, number: u64, writer := JOIN_WRITER, key := JOIN_KEY) -> Log_Fact_Part {
 	start := part * LOG_FACT_VALUE_CAPACITY
-	end := min(count, start + LOG_FACT_VALUE_CAPACITY)
+	end   := min(count, start + LOG_FACT_VALUE_CAPACITY)
 	hash: [32]u8
 	hash[0] = 0x1a
 	return {number = number, writer = writer, module_hash = hash, key = key, part = part, part_count = log_fact_part_count(count), values = values[start:max(start, end)]}
@@ -69,8 +71,8 @@ a_fact_that_cannot_be_joined_is_refused :: proc(t: ^testing.T) {
 		testing.expect(t, !whole && fault == .None && join.open)
 		whole, fault = log_fact_join_take(&join, join_part(&values, COUNT, 2, 11))
 		testing.expect(t, !whole && fault == .Missing_Part && !join.open)
-		join = {}
-		_, _ = log_fact_join_take(&join, join_part(&values, COUNT, 0, 10))
+		join         = {}
+		_, _         = log_fact_join_take(&join, join_part(&values, COUNT, 0, 10))
 		whole, fault = log_fact_join_take(&join, join_part(&values, COUNT, 1, 12))
 		testing.expect(t, !whole && fault == .Missing_Part && !join.open)
 	}
@@ -110,17 +112,19 @@ a_fact_that_cannot_be_joined_is_refused :: proc(t: ^testing.T) {
 	{
 		join: Log_Fact_Join
 		bad_counts := int.[0, LOG_FACT_RECORDS_MOST + 1, max(int)]
+
 		for part_count in bad_counts {
 			record := join_part(&values, COUNT, 0, 10)
 			record.part_count = part_count
-			whole, fault := log_fact_join_take(&join, record)
+			whole, fault     := log_fact_join_take(&join, record)
 			testing.expect(t, !whole && fault == .Part_Count && !join.open, "the count of records %d is taken")
 		}
-		record := join_part(&values, COUNT, 0, 10)
-		record.part = record.part_count
+
+		record       := join_part(&values, COUNT, 0, 10)
+		record.part   = record.part_count
 		whole, fault := log_fact_join_take(&join, record)
 		testing.expect(t, !whole && fault == .Part_Count)
-		record.part = -1
+		record.part  = -1
 		whole, fault = log_fact_join_take(&join, record)
 		testing.expect(t, !whole && fault == .Part_Count)
 	}
@@ -128,19 +132,19 @@ a_fact_that_cannot_be_joined_is_refused :: proc(t: ^testing.T) {
 	// and a last record of more bytes than a record holds.
 	{
 		join: Log_Fact_Join
-		short_first := join_part(&values, COUNT, 0, 10)
+		short_first       := join_part(&values, COUNT, 0, 10)
 		short_first.values = short_first.values[:LOG_FACT_VALUE_CAPACITY - 1]
-		whole, fault := log_fact_join_take(&join, short_first)
+		whole, fault      := log_fact_join_take(&join, short_first)
 		testing.expect(t, !whole && fault == .Value_Count && !join.open)
 		_, _ = log_fact_join_take(&join, join_part(&values, COUNT, 0, 10))
-		short_middle := join_part(&values, COUNT, 1, 11)
+		short_middle       := join_part(&values, COUNT, 1, 11)
 		short_middle.values = short_middle.values[:1]
-		whole, fault = log_fact_join_take(&join, short_middle)
+		whole, fault        = log_fact_join_take(&join, short_middle)
 		testing.expect(t, !whole && fault == .Value_Count && !join.open)
 		large: [LOG_FACT_VALUE_CAPACITY + 1]u8
-		single := join_part(&values, 1, 0, 20)
+		single       := join_part(&values, 1, 0, 20)
 		single.values = large[:]
-		whole, fault = log_fact_join_take(&join, single)
+		whole, fault  = log_fact_join_take(&join, single)
 		testing.expect(t, !whole && fault == .Value_Count)
 	}
 }
@@ -155,9 +159,11 @@ a_fact_that_cannot_be_joined_is_refused :: proc(t: ^testing.T) {
 @(test)
 the_bounds_of_a_join_hold :: proc(t: ^testing.T) {
 	full: [LOG_FACT_VALUE_CAPACITY]u8
+
 	for &value in full {
 		value = 0xff
 	}
+
 	hash: [32]u8
 	part_of :: proc(full: []u8, hash: [32]u8, number: u64, part, count: int, last_bytes: int) -> Log_Fact_Part {
 		values := full
@@ -171,12 +177,15 @@ the_bounds_of_a_join_hold :: proc(t: ^testing.T) {
 		last_bytes: int,
 		whole:      bool,
 	}
-	for item in ([3]Case{{LOG_FACT_VALUE_CAPACITY, false}, {rest + 1, false}, {rest, true}}) {
+
+	for item in ([3]Case { { LOG_FACT_VALUE_CAPACITY, false }, { rest + 1, false }, { rest, true } }) {
 		join: Log_Fact_Join
-		for part in 0 ..< LOG_FACT_RECORDS_MOST - 1 {
+
+		for part in 0..<LOG_FACT_RECORDS_MOST - 1 {
 			whole, fault := log_fact_join_take(&join, part_of(full[:], hash, u64(10 + part), part, LOG_FACT_RECORDS_MOST, item.last_bytes))
 			testing.expect(t, !whole && fault == .None)
 		}
+
 		whole, fault := log_fact_join_take(&join, part_of(full[:], hash, u64(10 + LOG_FACT_RECORDS_MOST - 1), LOG_FACT_RECORDS_MOST - 1, LOG_FACT_RECORDS_MOST, item.last_bytes))
 		testing.expect(t, whole == item.whole && (fault == .None) == item.whole && join.value_count <= LOG_FACT_VALUES_MOST, "a last record of %d bytes gave %v, whole %v")
 		if item.whole {
@@ -185,6 +194,7 @@ the_bounds_of_a_join_hold :: proc(t: ^testing.T) {
 			testing.expect(t, !join.open)
 		}
 	}
+
 	// The largest number, then a record at 0.
 	{
 		join: Log_Fact_Join
@@ -212,11 +222,11 @@ a_fact_after_a_broken_fact_is_joined :: proc(t: ^testing.T) {
 	COUNT :: 2 * LOG_FACT_VALUE_CAPACITY
 	values := join_values(COUNT)
 	join: Log_Fact_Join
-	_, _ = log_fact_join_take(&join, join_part(&values, COUNT, 0, 10))
+	_, _   = log_fact_join_take(&join, join_part(&values, COUNT, 0, 10))
 	small := join_values(5)
 	whole, fault := log_fact_join_take(&join, join_part(&small, 5, 0, 11))
 	testing.expect(t, whole && fault == .Missing_Part && join.value_count == 5 && join.values[4] == 5)
-	_, _ = log_fact_join_take(&join, join_part(&values, COUNT, 0, 20))
+	_, _         = log_fact_join_take(&join, join_part(&values, COUNT, 0, 20))
 	whole, fault = log_fact_join_take(&join, join_part(&values, COUNT, 0, 21))
 	testing.expect(t, !whole && fault == .Missing_Part && join.open)
 	whole, fault = log_fact_join_take(&join, join_part(&values, COUNT, 1, 22))
@@ -229,14 +239,17 @@ a_fact_after_a_broken_fact_is_joined :: proc(t: ^testing.T) {
 @(test)
 the_records_of_a_fact_are_joined_in_order :: proc(t: ^testing.T) {
 	counts := int.[0, 1, LOG_FACT_VALUE_CAPACITY, LOG_FACT_VALUE_CAPACITY + 1, LOG_FACT_VALUES_MOST - 1, LOG_FACT_VALUES_MOST]
+
 	for count in counts {
 		values := join_values(count)
 		join: Log_Fact_Join
 		parts := log_fact_part_count(count)
-		for part in 0 ..< parts {
+
+		for part in 0..<parts {
 			whole, fault := log_fact_join_take(&join, join_part(&values, count, part, u64(100 + part)))
 			testing.expect(t, fault == .None && whole == (part == parts - 1), "the part %d of a fact of %d bytes gave %v, whole %v")
 		}
+
 		testing.expect(t, !join.open && join.value_count == count, "the fact of %d bytes joined %d bytes")
 		testing.expect(t, join.values == values)
 	}
@@ -249,16 +262,16 @@ the_records_of_a_fact_are_joined_in_order :: proc(t: ^testing.T) {
 the_line_of_a_fact_of_several_records :: proc(t: ^testing.T) {
 	fact: Log_Fact
 	fact.module_hash[0], fact.module_hash[1], fact.module_hash[2], fact.module_hash[3] = 0x1a, 0x2b, 0x3c, 0x4d
-	fact.key = JOIN_KEY
+	fact.key         = JOIN_KEY
 	fact.value_count = LOG_FACT_VALUE_CAPACITY
-	fact.values[0] = 0x0c
+	fact.values[0]   = 0x0c
 	fact.part, fact.part_count = 0, 2
 	line: [LOG_FACT_LINE_BYTES_MOST]u8
 	count := log_fact_line(&fact, &line)
 	testing.expect_value(t, string(line[:count]), "#1a2b3c4d:fa0adf*2 0c")
 	second := fact
 	second.part, second.value_count = 1, 1
-	second.values = {}
+	second.values    = {}
 	second.values[0] = 0x0d
 	count = log_fact_line(&second, &line, continuation = true)
 	testing.expect_value(t, string(line[:count]), "/0d")
@@ -266,14 +279,14 @@ the_line_of_a_fact_of_several_records :: proc(t: ^testing.T) {
 	count = log_fact_line(&second, &line)
 	testing.expect_value(t, string(line[:count]), "#1a2b3c4d:fa0adf/0d")
 	// A part of zeros: the mark alone.
-	empty := second
+	empty       := second
 	empty.values = {}
-	count = log_fact_line(&empty, &line, continuation = true)
+	count        = log_fact_line(&empty, &line, continuation = true)
 	testing.expect_value(t, string(line[:count]), "/")
 	// A first record of zeros: the count, and no space.
-	zeros := fact
+	zeros       := fact
 	zeros.values = {}
-	count = log_fact_line(&zeros, &line)
+	count        = log_fact_line(&zeros, &line)
 	testing.expect_value(t, string(line[:count]), "#1a2b3c4d:fa0adf*2")
 	// One record: no count, as before.
 	single := fact
@@ -283,9 +296,11 @@ the_line_of_a_fact_of_several_records :: proc(t: ^testing.T) {
 	// The largest line of one record fits its bound.
 	full := fact
 	full.part_count = LOG_FACT_RECORDS_MOST
+
 	for &value in full.values {
 		value = 0xff
 	}
+
 	count = log_fact_line(&full, &line)
 	testing.expect(t, count <= LOG_FACT_LINE_BYTES_MOST && count == 1 + 8 + 1 + 6 + 2 + 1 + 2 * LOG_FACT_VALUE_CAPACITY)
 }

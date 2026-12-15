@@ -47,35 +47,37 @@ a_set_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		change:  proc(bytes: []u8, written: int),
 		problem: Set_Problem,
 	}
-	cases := Case .[
-		{proc(bytes: []u8, written: int) {bytes[0] ~= 1}, .Bad_Magic},
-		{proc(bytes: []u8, written: int) {bytes[7] ~= 1}, .Bad_Magic},
-		{proc(bytes: []u8, written: int) {bytes[8] = 0; bytes[9] = 0; bytes[10] = 0; bytes[11] = 0}, .Bad_Version},
-		{proc(bytes: []u8, written: int) {bytes[8] += 1}, .Bad_Version},
-		{proc(bytes: []u8, written: int) {bytes[8] = 0xFF; bytes[9] = 0xFF; bytes[10] = 0xFF; bytes[11] = 0xFF}, .Bad_Version},
-		{proc(bytes: []u8, written: int) {bytes[12] = 1}, .Reserved_Not_Zero},
-		{proc(bytes: []u8, written: int) {word_put(bytes, SET_PRINCIPAL_OFFSET, 1)}, .Not_Machine},
-		{proc(bytes: []u8, written: int) {word_put(bytes, SET_PRINCIPAL_OFFSET, max(u64))}, .Not_Machine},
-		{proc(bytes: []u8, written: int) {word_put(bytes, SET_GENERATION_OFFSET, 0)}, .Zero_Generation},
-		{proc(bytes: []u8, written: int) {word_put(bytes, SET_COUNT_OFFSET, OWNER_CAPACITY + 1)}, .Too_Many_Owners},
-		{proc(bytes: []u8, written: int) {word_put(bytes, SET_COUNT_OFFSET, 2 | 1 << 32)}, .Reserved_Not_Zero},
-		{proc(bytes: []u8, written: int) {bytes[SET_HEADER_SIZE] = 'S'}, .Bad_Owner},
-		{proc(bytes: []u8, written: int) {bytes[SET_HEADER_SIZE] = 0}, .Bad_Owner},
-		{proc(bytes: []u8, written: int) {bytes[SET_HEADER_SIZE + chosen_values.NAME_SIZE - 1] = 'x'}, .Bad_Owner},
-		{proc(bytes: []u8, written: int) {word_put(bytes, SET_HEADER_SIZE + chosen_values.NAME_SIZE, max(u64))}, .Too_Short},
-		{proc(bytes: []u8, written: int) {bytes[SET_HEADER_SIZE + OWNER_HEAD_SIZE] ~= 0xFF}, .Bad_Record},
-		{proc(bytes: []u8, written: int) {bytes[written] = 1}, .Reserved_Not_Zero},
-		{proc(bytes: []u8, written: int) {bytes[len(bytes) - 1] = 1}, .Reserved_Not_Zero},
+	cases := Case.[
+		{ proc(bytes: []u8, written: int) { bytes[0] ~= 1 }, .Bad_Magic },
+		{ proc(bytes: []u8, written: int) { bytes[7] ~= 1 }, .Bad_Magic },
+		{ proc(bytes: []u8, written: int) { bytes[8] = 0; bytes[9] = 0; bytes[10] = 0; bytes[11] = 0 }, .Bad_Version },
+		{ proc(bytes: []u8, written: int) { bytes[8] += 1 }, .Bad_Version },
+		{ proc(bytes: []u8, written: int) { bytes[8] = 0xFF; bytes[9] = 0xFF; bytes[10] = 0xFF; bytes[11] = 0xFF }, .Bad_Version },
+		{ proc(bytes: []u8, written: int) { bytes[12] = 1 }, .Reserved_Not_Zero },
+		{ proc(bytes: []u8, written: int) { word_put(bytes, SET_PRINCIPAL_OFFSET, 1) }, .Not_Machine },
+		{ proc(bytes: []u8, written: int) { word_put(bytes, SET_PRINCIPAL_OFFSET, max(u64)) }, .Not_Machine },
+		{ proc(bytes: []u8, written: int) { word_put(bytes, SET_GENERATION_OFFSET, 0) }, .Zero_Generation },
+		{ proc(bytes: []u8, written: int) { word_put(bytes, SET_COUNT_OFFSET, OWNER_CAPACITY + 1) }, .Too_Many_Owners },
+		{ proc(bytes: []u8, written: int) { word_put(bytes, SET_COUNT_OFFSET, 2 | 1 << 32) }, .Reserved_Not_Zero },
+		{ proc(bytes: []u8, written: int) { bytes[SET_HEADER_SIZE] = 'S' }, .Bad_Owner },
+		{ proc(bytes: []u8, written: int) { bytes[SET_HEADER_SIZE] = 0 }, .Bad_Owner },
+		{ proc(bytes: []u8, written: int) { bytes[SET_HEADER_SIZE + chosen_values.NAME_SIZE - 1] = 'x' }, .Bad_Owner },
+		{ proc(bytes: []u8, written: int) { word_put(bytes, SET_HEADER_SIZE + chosen_values.NAME_SIZE, max(u64)) }, .Too_Short },
+		{ proc(bytes: []u8, written: int) { bytes[SET_HEADER_SIZE + OWNER_HEAD_SIZE] ~= 0xFF }, .Bad_Record },
+		{ proc(bytes: []u8, written: int) { bytes[written] = 1 }, .Reserved_Not_Zero },
+		{ proc(bytes: []u8, written: int) { bytes[len(bytes) - 1] = 1 }, .Reserved_Not_Zero },
 	]
+
 	for item, index in cases {
 		changed := buffer
 		item.change(changed[:], written)
 		_, refused := set_check(changed[:])
 		testing.expect(t, refused == item.problem, "case %d gives %v, not %v")
 	}
+
 	// Each case of the format header, with its problem.
 	for header_case in format_header.Header_Case {
-		changed := buffer
+		changed    := buffer
 		_, refused := set_check(format_header.header_case_write(changed[:], .Plan_Value_Set, header_case))
 		wanted: Set_Problem
 		switch header_case {
@@ -88,6 +90,7 @@ a_set_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, refused == wanted, "%v gives %v, not %v")
 	}
+
 	_, short := set_check(buffer[:SET_HEADER_SIZE - 1])
 	testing.expect_value(t, short, Set_Problem.Too_Short)
 	_, cut := set_check(buffer[:SET_HEADER_SIZE + 4])
@@ -158,22 +161,24 @@ the_page_of_an_owner_reads_back :: proc(t: ^testing.T) {
 // word that the border refuses holds as no value of its layer.
 @(test)
 a_lock_hides_a_choice_and_a_choice_hides_a_default :: proc(t: ^testing.T) {
-	border :: proc "contextless" (word: u64) -> bool {return word >= 10 && word <= 20}
+	border :: proc "contextless" (word: u64) -> bool { return word >= 10 && word <= 20 }
 	defaults_bytes, locks_bytes, chosen_bytes: [256]u8
-	plan := Owner_Values{}
+	plan := Owner_Values {}
 	plan.defaults, _ = chosen_values.read_record(record_of(defaults_bytes[:], {{name = "a", kind = .Choose, value = 11}, {name = "b", kind = .Choose, value = 12}, {name = "c", kind = .Choose, value = 99}}))
-	plan.locks, _ = chosen_values.read_record(record_of(locks_bytes[:], {{name = "d", kind = .Choose, value = 15}, {name = "e", kind = .Choose, value = 5}}))
-	chosen, _ := chosen_values.read_record(record_of(chosen_bytes[:], {{name = "b", kind = .Choose, value = 13}, {name = "d", kind = .Choose, value = 16}, {name = "e", kind = .Choose, value = 17}}))
+	plan.locks, _    = chosen_values.read_record(record_of(locks_bytes[:], {{name = "d", kind = .Choose, value = 15}, {name = "e", kind = .Choose, value = 5}}))
+	chosen, _       := chosen_values.read_record(record_of(chosen_bytes[:], {{name = "b", kind = .Choose, value = 13}, {name = "d", kind = .Choose, value = 16}, {name = "e", kind = .Choose, value = 17}}))
 	Case :: struct {
 		name:  string,
 		word:  u64,
 		layer: chosen_values.Layer,
 		found: bool,
 	}
-	for item in (Case.[{"a", 11, .Plan_Default, true}, {"b", 13, .Chosen, true}, {"c", 0, .Contract_Default, false}, {"d", 15, .Locked, true}, {"e", 17, .Chosen, true}, {"f", 0, .Contract_Default, false}]) {
+
+	for item in (Case.[{ "a", 11, .Plan_Default, true }, { "b", 13, .Chosen, true }, { "c", 0, .Contract_Default, false }, { "d", 15, .Locked, true }, { "e", 17, .Chosen, true }, { "f", 0, .Contract_Default, false }]) {
 		word, layer, found := value_in_force(item.name, chosen, plan, border)
 		testing.expect(t, word == item.word && layer == item.layer && found == item.found, "%s gives %d %v %v")
 	}
+
 	// The lock agrees with the value in force: a lock whose word the border
 	// refuses locks nothing, and a field with no lock is not locked.
 	testing.expect(t, locked(plan, "d", border))
@@ -183,15 +188,15 @@ a_lock_hides_a_choice_and_a_choice_hides_a_default :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-any_word :: proc "contextless" (word: u64) -> bool {return true}
+any_word :: proc "contextless" (word: u64) -> bool { return true }
 
 // A text lock agrees with text_in_force: a text that the border refuses
 // locks nothing.
 @(test)
 a_text_lock_that_its_border_refuses_locks_nothing :: proc(t: ^testing.T) {
-	short :: proc "contextless" (text: string) -> bool {return len(text) <= 4}
+	short :: proc "contextless" (text: string) -> bool { return len(text) <= 4 }
 	locks_bytes: [256]u8
-	plan := Owner_Values{}
+	plan         := Owner_Values {}
 	plan.locks, _ = chosen_values.read_record(record_of(locks_bytes[:], {{name = "a", kind = .Choose_Text, text = "abcd"}, {name = "b", kind = .Choose_Text, text = "abcde"}}))
 	testing.expect(t, text_locked(plan, "a", short))
 	testing.expect(t, !text_locked(plan, "b", short))
@@ -219,16 +224,16 @@ a_page_written_again_is_copied_whole_or_not_at_all :: proc(t: ^testing.T) {
 	testing.expect(t, owner_page_publish(page[:], {}))
 	testing.expect_value(t, owner_page_sequence_load(page[:]), 4)
 	sequence, copied, _ = owner_page_copy(page[:], out[:])
-	empty, empty_ok := owner_page_read(out[:])
+	empty, empty_ok    := owner_page_read(out[:])
 	testing.expect(t, copied && sequence == 4 && empty_ok && empty.locks.count == 0)
 	// A write in progress: the copy gives nothing.
 	owner_page_sequence(page[:])^ = 5
-	_, odd_copied, odd_met := owner_page_copy(page[:], out[:])
+	_, odd_copied, odd_met       := owner_page_copy(page[:], out[:])
 	testing.expect(t, !odd_copied && odd_met == 5)
 	owner_page_sequence(page[:])^ = 4
 	// A page or a copy one byte short.
 	_, short_page, _ := owner_page_copy(page[:OWNER_PAGE_SIZE - 1], out[:])
-	_, short_out, _ := owner_page_copy(page[:], out[:OWNER_PAGE_SIZE - 1])
+	_, short_out, _  := owner_page_copy(page[:], out[:OWNER_PAGE_SIZE - 1])
 	testing.expect(t, !short_page && !short_out)
 	testing.expect(t, !owner_page_sizes_valid(page[:OWNER_PAGE_SIZE - 1], out[:]) && owner_page_sizes_valid(page[:], out[:]))
 	// The largest sequence wraps to an even word.
@@ -243,7 +248,7 @@ a_page_written_again_is_copied_whole_or_not_at_all :: proc(t: ^testing.T) {
 	testing.expect(t, !owner_page_publish(page[:], wide))
 	testing.expect_value(t, owner_page_sequence_load(page[:]) & 1, 0)
 	sequence, copied, _ = owner_page_copy(page[:], out[:])
-	none, none_ok := owner_page_read(out[:])
+	none, none_ok      := owner_page_read(out[:])
 	testing.expect(t, copied && none_ok && none.defaults.count == 0 && none.locks.count == 0)
 }
 

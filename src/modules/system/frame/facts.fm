@@ -17,18 +17,18 @@ HARDWARE_ADDRESS_FIELD_BYTES :: 24
 // The device is ready, and its link is up.
 @(log_fact = "frame: ok, the hardware address {hardware_address}, the link is up, queues of {receive_queue} and {send_queue}, {places} places for frames that arrive")
 Device_Ready_Link_Up :: struct {
-	receive_queue:    u64,
-	send_queue:       u64,
-	places:           u64,
+	receive_queue: u64,
+	send_queue:    u64,
+	places:        u64,
 	hardware_address: [24]u8,
 }
 
 // The device is ready, and its link is down.
 @(log_fact = "frame: ok, the hardware address {hardware_address}, the link is down, queues of {receive_queue} and {send_queue}, {places} places for frames that arrive")
 Device_Ready_Link_Down :: struct {
-	receive_queue:    u64,
-	send_queue:       u64,
-	places:           u64,
+	receive_queue: u64,
+	send_queue:    u64,
+	places:        u64,
 	hardware_address: [24]u8,
 }
 

@@ -75,7 +75,7 @@ KERNEL_ENTRY_NAME :: "kernel"
 // The public key of the test signing key: RFC 8032, section 7.1, TEST 1.
 // Its private key is in that document and in this repository: a system
 // that it signs is not trusted, and the boot display says so.
-TEST_PUBLIC_KEY :: [PUBLIC_KEY_SIZE]u8{0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a, 0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a}
+TEST_PUBLIC_KEY :: [PUBLIC_KEY_SIZE]u8 {0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a, 0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a}
 
 // What one entry of the description names.
 Entry_Kind :: enum u32 {
@@ -87,8 +87,8 @@ Entry_Kind :: enum u32 {
 
 // The first 24 bytes of the description.
 Header :: struct {
-	format:           format_header.Header, // The row System_Description of format_header.
-	entry_count:      u32, // The entries after the header: at least 1, at most `ENTRY_CAPACITY`.
+	format:      format_header.Header, // The row System_Description of format_header.
+	entry_count: u32, // The entries after the header: at least 1, at most `ENTRY_CAPACITY`.
 	security_version: u32, // 1 to `SECURITY_VERSION_LIMIT`: the number that the version floor of the TPM compares.
 	reserved:         u32, // Zero.
 }
@@ -111,8 +111,8 @@ Entry :: struct {
 // Why a check failed. Each fault names one entry of the description,
 // except Not_Valid, Image_Not_Valid and Count_Differs.
 Check_Fault :: enum u32 {
-	None                = 0, // Each entry agrees.
-	Not_Valid           = 1, // The description does not follow its format.
+	None      = 0, // Each entry agrees.
+	Not_Valid = 1, // The description does not follow its format.
 	Image_Not_Valid     = 2, // The tables of the boot image do not fit in it, or its two last resources are not the description and its signature.
 	Count_Differs       = 3, // The boot image has more or fewer entries than the description lists.
 	Name_Differs        = 4, // The entry of the boot image at this place has another name.
@@ -133,9 +133,9 @@ Check_Fault :: enum u32 {
 // writes the name of the entry, its sentence and the two hashes on the log,
 // and fails its start.
 Check :: struct {
-	fault:         Check_Fault, // Why the check failed. None: it passed.
-	index:         u32, // The entry of the description, from 0 (the kernel).
-	name:          [NAME_SIZE]u8, // The name in the description.
+	fault: Check_Fault, // Why the check failed. None: it passed.
+	index: u32, // The entry of the description, from 0 (the kernel).
+	name:  [NAME_SIZE]u8, // The name in the description.
 	expected_size: u64, // From the description; for Count_Differs, the count of the description.
 	found_size:    u64, // From the boot image or the kernel file; for Count_Differs, the count of the image.
 	expected_hash: blake3.Hash, // The hash in the description.
@@ -146,25 +146,27 @@ Check :: struct {
 // sentences that start with a verb follow the name of the entry.
 @(rodata)
 fault_sentences := [Check_Fault]string {
-	.None                = "each entry agrees with the system description",
-	.Not_Valid           = "the system description does not follow its format",
-	.Image_Not_Valid     = "the boot image has no whole tables, or its two last resources are not the system description and its signature",
-	.Count_Differs       = "the boot image has another count of entries than the system description",
-	.Name_Differs        = "the entry of the boot image at this place has another name",
-	.Kind_Differs        = "the entry of the boot image at this place is of another kind",
-	.Size_Differs        = "does not have the size of the system description",
-	.Hash_Differs        = "does not have the hash of the system description",
+	.None = "each entry agrees with the system description",
+	.Not_Valid = "the system description does not follow its format",
+	.Image_Not_Valid = "the boot image has no whole tables, or its two last resources are not the system description and its signature",
+	.Count_Differs = "the boot image has another count of entries than the system description",
+	.Name_Differs = "the entry of the boot image at this place has another name",
+	.Kind_Differs = "the entry of the boot image at this place is of another kind",
+	.Size_Differs = "does not have the size of the system description",
+	.Hash_Differs = "does not have the hash of the system description",
 	.Stated_Hash_Differs = "states in the boot image another hash than the system description",
-	.Outside_Image       = "points outside the boot image",
+	.Outside_Image = "points outside the boot image",
 	.Format_Version_Differs = "the system description has another version of its format",
 }
 
 // name_of gives the bytes of a name before its first zero byte.
 name_of :: proc "contextless" (name: ^[NAME_SIZE]u8) -> string {
 	count := 0
+
 	for count < NAME_SIZE && name[count] != 0 {
 		count += 1
 	}
+
 	return string(name^[:count])
 }
 
@@ -173,6 +175,7 @@ name_of :: proc "contextless" (name: ^[NAME_SIZE]u8) -> string {
 @(private)
 name_valid :: proc "contextless" (name: ^[NAME_SIZE]u8) -> bool {
 	ended := false
+
 	for character in name^ {
 		if character == 0 {
 			ended = true
@@ -180,6 +183,7 @@ name_valid :: proc "contextless" (name: ^[NAME_SIZE]u8) -> bool {
 			return false
 		}
 	}
+
 	return name[0] != 0 && ended
 }
 
@@ -203,10 +207,12 @@ entries :: proc "contextless" (description: []u8) -> (list: []Entry, valid: bool
 	}
 	list = ([^]Entry)(raw_data(description[size_of(Header):]))[:header.entry_count]
 	resources_started := false
+
 	for &entry, index in list {
 		if entry.reserved != 0 || !name_valid(&entry.name) {
 			return nil, false
 		}
+
 		// One name names one file: the loader finds a module by its name,
 		// so a second entry with the name of an earlier one is refused.
 		for &earlier in list[:index] {
@@ -214,6 +220,7 @@ entries :: proc "contextless" (description: []u8) -> (list: []Entry, valid: bool
 				return nil, false
 			}
 		}
+
 		if index == 0 {
 			if entry.kind != .Kernel || name_of(&entry.name) != KERNEL_ENTRY_NAME {
 				return nil, false
@@ -226,6 +233,7 @@ entries :: proc "contextless" (description: []u8) -> (list: []Entry, valid: bool
 			return nil, false
 		}
 	}
+
 	return list, true
 }
 
@@ -242,13 +250,17 @@ security_version_of :: proc "contextless" (description: []u8) -> (security_versi
 // description: the label, then the BLAKE3 hash of the description.
 signed_message :: proc "contextless" (description: []u8) -> (message: [SIGNED_MESSAGE_SIZE]u8) {
 	label := SIGNATURE_LABEL
-	for index in 0 ..< len(label) {
+
+	for index in 0..<len(label) {
 		message[index] = label[index]
 	}
+
 	hash := blake3.hash(description)
-	for index in 0 ..< blake3.HASH_SIZE {
+
+	for index in 0..<blake3.HASH_SIZE {
 		message[32 + index] = hash[index]
 	}
+
 	return
 }
 
@@ -260,13 +272,13 @@ trust_resources :: proc "contextless" (image: []u8) -> (description, signature: 
 		return
 	}
 	description_entry := &resources[len(resources) - 2]
-	signature_entry := &resources[len(resources) - 1]
+	signature_entry   := &resources[len(resources) - 1]
 	if name_of(&description_entry.name) != RESOURCE_DESCRIPTION || name_of(&signature_entry.name) != RESOURCE_SIGNATURE {
 		return
 	}
 	description_found, signature_found: bool
 	description, description_found = info.image_entry_bytes(image, description_entry)
-	signature, signature_found = info.image_entry_bytes(image, signature_entry)
+	signature, signature_found     = info.image_entry_bytes(image, signature_entry)
 	found = description_found && signature_found && len(signature) == SIGNATURE_SIZE
 	return
 }
@@ -341,20 +353,21 @@ image_check_in_form :: proc "contextless" (description: []u8, image: []u8, hash_
 	}
 	listed_resources := resources[:len(resources) - 2]
 	if len(list) - 1 != len(modules) + len(listed_resources) {
-		result.fault = .Count_Differs
+		result.fault         = .Count_Differs
 		result.expected_size = u64(len(list) - 1)
-		result.found_size = u64(len(modules) + len(listed_resources))
+		result.found_size    = u64(len(modules) + len(listed_resources))
 		return
 	}
+
 	for &entry, position in list[1:] {
 		image_entry: ^info.Image_Entry
 		kind: Entry_Kind
 		if position < len(modules) {
 			image_entry = &modules[position]
-			kind = .Module
+			kind        = .Module
 		} else {
 			image_entry = &listed_resources[position - len(modules)]
-			kind = .Resource
+			kind        = .Resource
 		}
 		result = {index = u32(position + 1), name = entry.name, expected_size = entry.size, expected_hash = entry.hash, found_size = image_entry.size}
 		switch {
@@ -385,20 +398,23 @@ image_check_in_form :: proc "contextless" (description: []u8, image: []u8, hash_
 			return
 		}
 		if image_entry.hash != entry.hash {
-			result.fault = .Stated_Hash_Differs
+			result.fault      = .Stated_Hash_Differs
 			result.found_hash = image_entry.hash
 			return
 		}
 	}
+
 	return {}
 }
 
 // hexadecimal writes the 64 lowercase hexadecimal digits of a hash.
 hexadecimal :: proc "contextless" (hash: blake3.Hash) -> (digits: [2 * blake3.HASH_SIZE]u8) {
 	characters := "0123456789abcdef"
+
 	for value, index in hash {
-		digits[2 * index] = characters[value >> 4]
+		digits[2 * index]     = characters[value >> 4]
 		digits[2 * index + 1] = characters[value & 15]
 	}
+
 	return
 }

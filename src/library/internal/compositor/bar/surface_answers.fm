@@ -54,7 +54,7 @@ answer_slot_send :: proc "contextless" (slot: ^Answer_Slot, ring_has_room: bool)
 		return {}, false
 	}
 	record = slot.record
-	slot^ = {}
+	slot^  = {}
 	return record, true
 }
 
@@ -65,14 +65,16 @@ answer_slot_send :: proc "contextless" (slot: ^Answer_Slot, ring_has_room: bool)
 // pixel is written twice; a surface of the scale in force leaves at most
 // one pixel, which the frame covers, and the strips are empty.
 background_strips :: proc "contextless" (surface, inner: Screen_Box) -> [2]Screen_Box {
-	right := Screen_Box{max(surface.right, inner.left), inner.top, inner.right, inner.bottom}
-	bottom := Screen_Box{inner.left, max(surface.bottom, inner.top), min(surface.right, inner.right), inner.bottom}
-	strips := [2]Screen_Box{right, bottom}
+	right  := Screen_Box {max(surface.right, inner.left), inner.top, inner.right, inner.bottom}
+	bottom := Screen_Box {inner.left, max(surface.bottom, inner.top), min(surface.right, inner.right), inner.bottom}
+	strips := [2]Screen_Box {right, bottom}
+
 	for &strip in strips {
 		if strip.right <= strip.left || strip.bottom <= strip.top {
 			strip = {}
 		}
 	}
+
 	return strips
 }
 

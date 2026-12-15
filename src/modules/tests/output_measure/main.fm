@@ -27,7 +27,7 @@
 #import "modus:system"
 
 // The counts of readers of the measure of the fan-out.
-READER_COUNTS :: [4]int{1, 2, 4, 8}
+READER_COUNTS :: [4]int {1, 2, 4, 8}
 READERS_MOST :: 8
 
 // The record output samples of the writer, and the record input samples
@@ -46,14 +46,14 @@ hang_deadline :: proc "contextless" () -> u64 {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 @(private = "file")
-wrong_refused :: proc "contextless" (text: string, status: call_outcome.Call_Outcome, answer: [7]u64) -> ! {
-	system.log_fact(.Error, Wrong_Refused{status = u64(status), error_kind = answer[0], error_unit = answer[1], error_operation = answer[2], error_argument = answer[3], error_value = answer[4], error_limit = answer[5], error_found = answer[6]}, text)
+wrong_refused :: proc "contextless" (text: string, status: call_outcome.Call_Outcome, answer: [7]u64) -> !{
+	system.log_fact(.Error, Wrong_Refused {status = u64(status), error_kind = answer[0], error_unit = answer[1], error_operation = answer[2], error_argument = answer[3], error_value = answer[4], error_limit = answer[5], error_found = answer[6]}, text)
 	system.stop(.Failed)
 }
 
@@ -61,12 +61,13 @@ wrong_refused :: proc "contextless" (text: string, status: call_outcome.Call_Out
 // completion, within the hang bound.
 @(private = "file")
 root_call :: proc "contextless" (command: root_ring.Root_Command, values: [7]u64) -> (outcome: call_outcome.Call_Outcome, answer: [7]u64) {
-	tag := next_tag
+	tag      := next_tag
 	next_tag += 1
-	if !system.send(&requests.commands, ring.Record{kind = u32(command), tag = tag, values = values}) {
+	if !system.send(&requests.commands, ring.Record { kind = u32(command), tag = tag, values = values }) {
 		wrong("the root ring is full", 0)
 	}
 	deadline := hang_deadline()
+
 	for {
 		wait := system.wait_begin()
 		if record, received := system.receive(&requests.completions); received {
@@ -90,7 +91,7 @@ root_call :: proc "contextless" (command: root_ring.Root_Command, values: [7]u64
 @(private = "file")
 start_listed :: proc "contextless" (name: string, listed: bool) -> (call_outcome.Call_Outcome, [7]u64) {
 	packed := system.name_pack(name)
-	list := listed ? root_ring.Start_Wiring_List.In_The_List_Page : root_ring.Start_Wiring_List.None
+	list   := listed ?root_ring.Start_Wiring_List.In_The_List_Page: root_ring.Start_Wiring_List.None
 	return root_call(.Start, {packed[0], packed[1], packed[2], packed[3], u64(list), u64(root_ring.Start_Answer.Process_Handle), 0})
 }
 
@@ -119,9 +120,11 @@ list_page_take :: proc "contextless" () {
 @(private = "file")
 done_wait :: proc "contextless" (processes: []system.Handle) {
 	deadline := hang_deadline()
+
 	for {
 		wait := system.wait_begin()
-		all := true
+		all  := true
+
 		for process in processes {
 			state, cause, outcome := system.process_state(process)
 			if state != .Stopped {
@@ -132,6 +135,7 @@ done_wait :: proc "contextless" (processes: []system.Handle) {
 				wrong("a writer or a reader of the measures did not stop itself with Done; its stop cause word", u64(cause))
 			}
 		}
+
 		if all {
 			return
 		}
@@ -148,22 +152,25 @@ measure_run :: proc "contextless" (count: int) {
 	processes: [READERS_MOST + 1]system.Handle
 	rows: [READERS_MOST]output.Wiring
 	handles: [READERS_MOST]u32
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		status, answer := start_listed("output_measure_reader", false)
 		if status != .Succeeded || answer[0] == 0 {
 			wrong_refused("the start of a reader gave the status", status, answer)
 		}
-		processes[index] = system.Handle(answer[0])
+		processes[index]   = system.Handle(answer[0])
 		lent, lend_status := system.give(requests_memory, processes[index], {.Read})
 		if lend_status != .Succeeded {
 			wrong("the gift of the handle of a reader to the root service gave the status", u64(lend_status))
 		}
 		handles[index] = u32(lent)
-		rows[index] = {writer_end = u32(output.Wiring_End.Child), writer_stream = u32(output.Writer_Stream.Record_Output), writer_index = WRITER_SAMPLES, reader_end = u32(output.Wiring_End.Started), reader_handle = u32(index + 1), reader_index = READER_SAMPLES}
+		rows[index]    = {writer_end = u32(output.Wiring_End.Child), writer_stream = u32(output.Writer_Stream.Record_Output), writer_index = WRITER_SAMPLES, reader_end = u32(output.Wiring_End.Started), reader_handle = u32(index + 1), reader_index = READER_SAMPLES}
 	}
+
 	for &value in list_page {
 		value = 0
 	}
+
 	if !output.wiring_list_write(list_page, rows[:count], handles[:count]) {
 		wrong("the list does not fit the list page; rows:", u64(count))
 	}
@@ -173,9 +180,11 @@ measure_run :: proc "contextless" (count: int) {
 	}
 	processes[count] = system.Handle(answer[0])
 	done_wait(processes[:count + 1])
+
 	for process in processes[:count + 1] {
 		system.close(process)
 	}
+
 	wirings_ended_wait()
 }
 
@@ -197,7 +206,7 @@ measure_log_run :: proc "contextless" () {
 		wrong_refused("the start of a reader gave the status", status, answer)
 	}
 	processes: [2]system.Handle
-	processes[0] = system.Handle(answer[0])
+	processes[0]       = system.Handle(answer[0])
 	lent, lend_status := system.give(requests_memory, processes[0], {.Read})
 	if lend_status != .Succeeded {
 		wrong("the gift of the handle of a reader to the root service gave the status", u64(lend_status))
@@ -206,10 +215,12 @@ measure_log_run :: proc "contextless" () {
 		{writer_end = u32(output.Wiring_End.Child), writer_stream = u32(output.Writer_Stream.Record_Output), writer_index = WRITER_SAMPLES, reader_end = u32(output.Wiring_End.Started), reader_handle = 1, reader_index = READER_SAMPLES},
 		{writer_end = u32(output.Wiring_End.Child), writer_stream = u32(output.Writer_Stream.Log), reader_end = u32(output.Wiring_End.Asker), pace = u32(output.Wiring_Pace.Always_Holds_Writer), capacity = LOG_RING_CAPACITY},
 	}
-	handles := [1]u32{u32(lent)}
+	handles := [1]u32 {u32(lent)}
+
 	for &value in list_page {
 		value = 0
 	}
+
 	if !output.wiring_list_write(list_page, rows[:], handles[:]) {
 		wrong("the list does not fit the list page; rows:", u64(len(rows)))
 	}
@@ -218,33 +229,37 @@ measure_log_run :: proc "contextless" () {
 		wrong_refused("the start of the writer with its log wired gave the status", status, answer)
 	}
 	processes[1] = system.Handle(answer[0])
-	number := u32(answer[1])
+	number      := u32(answer[1])
 	record: output.Log_Output_Record
 	item, read_status := system.asker_read(number, &record, hang_deadline())
 	if read_status != .Ok || item.kind != .Joined || item.serial != 0 {
 		wrong("the first compartment of the log of the writer is not the joined record of 0; the status word", u64(read_status))
 	}
 	records := u32(0)
+
 	for {
 		item, read_status = system.asker_read(number, &record, hang_deadline())
 		if read_status == .Ended {
 			break
 		}
 		if read_status != .Ok || item.kind != .Record || item.serial != records {
-			system.log_fact(.Error, Wrong_Log_Record{record_serial = u64(records), status_word = u64(read_status), kind_word = u64(item.kind), serial = u64(item.serial)})
+			system.log_fact(.Error, Wrong_Log_Record {record_serial = u64(records), status_word = u64(read_status), kind_word = u64(item.kind), serial = u64(item.serial)})
 			system.stop(.Failed)
 		}
 		records += 1
 	}
+
 	if item.end_word != .Writer_Stopped || item.stop_outcome != .Done {
-		system.log_fact(.Error, Wrong_Log_End{end_word = u64(item.end_word), stop_outcome = u64(item.stop_outcome), records = u64(records)})
+		system.log_fact(.Error, Wrong_Log_End {end_word = u64(item.end_word), stop_outcome = u64(item.stop_outcome), records = u64(records)})
 		system.stop(.Failed)
 	}
-	system.log_fact(.Info, Log_Read{records = u64(records)})
+	system.log_fact(.Info, Log_Read {records = u64(records)})
 	done_wait(processes[:])
+
 	for process in processes {
 		system.close(process)
 	}
+
 	wirings_ended_wait()
 }
 
@@ -254,14 +269,15 @@ measure_log_run :: proc "contextless" () {
 // asker. The grant wirings of this process ends with its last wiring.
 @(private = "file")
 wirings_ended_wait :: proc "contextless" () {
-	packed := system.name_pack("output_measure")
+	packed   := system.name_pack("output_measure")
 	deadline := hang_deadline()
+
 	for {
 		status, answer := root_call(.Grants, {packed[0], packed[1], packed[2], packed[3], 0, 0, 0})
 		if status != .Succeeded {
 			wrong_refused("the Grants of this process gave the status", status, answer)
 		}
-		if .Wirings not_in transmute(system.Root_Grants)answer[0] {
+		if .Wirings not_in transmute(system.Root_Grants) answer[0] {
 			return
 		}
 		if system.time() >= deadline {
@@ -271,8 +287,8 @@ wirings_ended_wait :: proc "contextless" () {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	requests_memory = ctx.handles[system.GRANT_ROOT]
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	requests_memory      = ctx.handles[system.GRANT_ROOT]
 	opened, ring_status := system.ring_open(requests_memory, receive_handles = true)
 	if ring_status != .Succeeded {
 		wrong("no root ring; the status", u64(ring_status))
@@ -280,14 +296,16 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	requests = opened
 	list_page_take()
 	counts := READER_COUNTS
+
 	for count in counts {
 		measure_run(count)
 	}
+
 	measure_log_run()
-	system.log_fact(.Info, Measured{})
+	system.log_fact(.Info, Measured {})
 	system.stop(.Done)
 }
 
 // Wiring budget for the fan-out and log measure rings; the tool counts the
 // module, its load and its thread.
-MODULE_BUDGET :: system.Stated_Budget{wiring_pages = 512}
+MODULE_BUDGET :: system.Stated_Budget {wiring_pages = 512}

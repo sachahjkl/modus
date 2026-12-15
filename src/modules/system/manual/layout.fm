@@ -47,99 +47,99 @@ manual_layout :: proc "contextless" (
 	if tree == nil || width < MINIMUM_WIDTH || height < MINIMUM_HEIGHT || heading_rows_count < 0 || width > int(box_layout.LENGTH_LIMIT) || height > int(box_layout.LENGTH_LIMIT) {
 		return {}, false
 	}
-	margin := i32(MARGIN)
-	list_gap := max(tokens.gap / 2, i32(4))
+	margin         := i32(MARGIN)
+	list_gap       := max(tokens.gap / 2, i32(4))
 	heading_pixels := i32(heading_rows_count * CELL_HEIGHT)
-	max_heading := i32(height - interface.ACTION_BAR_ROW_HEIGHT - MARGIN - CELL_HEIGHT)
+	max_heading    := i32(height - interface.ACTION_BAR_ROW_HEIGHT - MARGIN - CELL_HEIGHT)
 	if heading_pixels > max_heading {
 		heading_pixels = max(max_heading, 0)
 	}
 
 	if box_layout.tree_begin(tree, i32(width), i32(height), {
-		child_axis = .X,
-	}) != .Done {
+			child_axis = .X,
+		}) != .Done {
 		return {}, false
 	}
 
 	// Left pane: module filter, exports column heading, and module list rows.
 	list_pane, list_status := box_layout.box_open(tree, {
-		label      = "list_pane",
-		size       = {.X = box_layout.px(LIST_WIDTH), .Y = box_layout.fill()},
-		child_axis = .Y,
-		padding    = {.X = 6, .Y = list_gap},
-		gap        = list_gap,
-	})
+			label      = "list_pane",
+			size       = {.X = box_layout.px(LIST_WIDTH), .Y = box_layout.fill()},
+			child_axis = .Y,
+			padding    = {.X = 6, .Y = list_gap},
+			gap        = list_gap,
+		})
 	if list_status != .Done {
 		return {}, false
 	}
 	filter_field, filter_status := box_layout.box_add(tree, {
-		label = "filter_field",
-		size  = {.X = box_layout.fill(), .Y = box_layout.px(CELL_HEIGHT + 6)},
-	})
+			label = "filter_field",
+			size  = {.X = box_layout.fill(), .Y = box_layout.px(CELL_HEIGHT + 6)},
+		})
 	list_header, header_status := box_layout.box_add(tree, {
-		label = "list_header",
-		size  = {.X = box_layout.fill(), .Y = box_layout.px(CELL_HEIGHT)},
-	})
+			label = "list_header",
+			size  = {.X = box_layout.fill(), .Y = box_layout.px(CELL_HEIGHT)},
+		})
 	list_rows, rows_status := box_layout.box_add(tree, {
-		label = "list_rows",
-		size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
-	})
+			label = "list_rows",
+			size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
+		})
 	if filter_status != .Done || header_status != .Done || rows_status != .Done || box_layout.box_close(tree) != .Done {
 		return {}, false
 	}
 
 	// Right pane: page text + scroll bar above the action bar + row status footer.
 	right_pane, right_status := box_layout.box_open(tree, {
-		label      = "right_pane",
-		size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
-		child_axis = .Y,
-	})
+			label      = "right_pane",
+			size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
+			child_axis = .Y,
+		})
 	if right_status != .Done {
 		return {}, false
 	}
 
 	page_row, page_status := box_layout.box_open(tree, {
-		label      = "page_row",
-		size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
-		child_axis = .X,
-	})
+			label      = "page_row",
+			size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
+			child_axis = .X,
+		})
 	if page_status != .Done {
 		return {}, false
 	}
 
 	text_view, tv_status := box_layout.box_open(tree, {
-		label      = "text_view",
-		size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
-		child_axis = .X,
-	})
+			label      = "text_view",
+			size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
+			child_axis = .X,
+		})
 	if tv_status != .Done {
 		return {}, false
 	}
-	if _, s := box_layout.box_add(tree, {size = {.X = box_layout.px(margin), .Y = box_layout.fill()}}); s != .Done {
+	if _, s := box_layout.box_add(tree, { size = { .X = box_layout.px(margin), .Y = box_layout.fill() } }); s != .Done {
 		return {}, false
 	}
 	if _, s := box_layout.box_open(tree, {
-		label      = "page_content",
-		size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
-		child_axis = .Y,
-	}); s != .Done {
+			label      = "page_content",
+			size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
+			child_axis = .Y,
+		}); s != .Done {
 		return {}, false
 	}
-	if _, s := box_layout.box_add(tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(margin)}}); s != .Done {
+	if _, s := box_layout.box_add(tree, { size = { .X = box_layout.fill(), .Y = box_layout.px(margin) } }); s != .Done {
 		return {}, false
 	}
 	heading_box, h_status := box_layout.box_add(tree, {
-		label = "page_heading",
-		size  = {.X = box_layout.fill(), .Y = box_layout.px(heading_pixels)},
-	})
+			label = "page_heading",
+			size  = {.X = box_layout.fill(), .Y = box_layout.px(heading_pixels)},
+		})
 	text_column, tc_status := box_layout.box_add(tree, {
-		label = "text_column",
-		size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
-	})
+			label = "text_column",
+			size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
+		})
 	if h_status != .Done || tc_status != .Done || box_layout.box_close(tree) != .Done {
 		return {}, false
 	}
-	if _, s := box_layout.box_add(tree, {size = {.X = box_layout.px(SCROLL_GAP), .Y = box_layout.fill()}}); s != .Done {
+	if _, s := box_layout.box_add(tree, { size = { .X = box_layout.px(SCROLL_GAP), .Y = box_layout.fill() } }); s != .Done {
 		return {}, false
 	}
 	if box_layout.box_close(tree) != .Done {
@@ -147,25 +147,25 @@ manual_layout :: proc "contextless" (
 	}
 
 	scroll_bar, sb_status := box_layout.box_add(tree, {
-		label = "scroll_bar",
-		size  = {.X = box_layout.px(SCROLL_WIDTH), .Y = box_layout.fill()},
-	})
+			label = "scroll_bar",
+			size  = {.X = box_layout.px(SCROLL_WIDTH), .Y = box_layout.fill()},
+		})
 	if sb_status != .Done || box_layout.box_close(tree) != .Done {
 		return {}, false
 	}
 
 	footer_row, foot_status := box_layout.box_open(tree, {
-		label      = "footer_row",
-		size       = {.X = box_layout.fill(), .Y = box_layout.px(interface.ACTION_BAR_ROW_HEIGHT)},
-		child_axis = .X,
-	})
+			label      = "footer_row",
+			size       = {.X = box_layout.fill(), .Y = box_layout.px(interface.ACTION_BAR_ROW_HEIGHT)},
+			child_axis = .X,
+		})
 	if foot_status != .Done {
 		return {}, false
 	}
 	row_status, rs_status := box_layout.box_add(tree, {
-		label = "row_status",
-		size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
-	})
+			label = "row_status",
+			size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
+		})
 	if rs_status != .Done || box_layout.box_close(tree) != .Done || box_layout.box_close(tree) != .Done {
 		return {}, false
 	}

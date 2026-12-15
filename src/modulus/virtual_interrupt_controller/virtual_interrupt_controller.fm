@@ -40,6 +40,7 @@ highest_pending :: proc "contextless" (pending: Pending_Words) -> (vector: u8, f
 			return u8(index * 64 + 63 - int(count_leading_zeros(word))), true
 		}
 	}
+
 	return 0, false
 }
 
@@ -48,8 +49,8 @@ highest_pending :: proc "contextless" (pending: Pending_Words) -> (vector: u8, f
 Timer :: struct {
 	deadline_nanoseconds: u64,
 	period_nanoseconds:   u64,
-	vector:               u8,
-	paused:               bool,
+	vector: u8,
+	paused: bool,
 }
 
 // timer_arm starts a periodic timer that gives vector every period
@@ -62,7 +63,7 @@ timer_arm :: proc "contextless" (timer: ^Timer, now_nanoseconds: u64, period_nan
 	timer^ = {
 		deadline_nanoseconds = add_saturating(now_nanoseconds, period_nanoseconds),
 		period_nanoseconds   = period_nanoseconds,
-		vector               = vector,
+		vector = vector,
 	}
 	return true
 }
@@ -107,14 +108,16 @@ wait_bound :: proc "contextless" (timer: Timer, now_nanoseconds: u64, longest_na
 
 @(private = "file")
 add_saturating :: #force_inline proc "contextless" (a: u64, b: u64) -> u64 {
-	return a > max(u64) - b ? max(u64) : a + b
+	return a > max(u64) - b ?max(u64): a + b
 }
 
 @(private = "file")
 count_leading_zeros :: #force_inline proc "contextless" (word: u64) -> u64 {
 	count := u64(0)
+
 	for bit := u64(63); word & (u64(1) << bit) == 0; bit -= 1 {
 		count += 1
 	}
+
 	return count
 }

@@ -29,27 +29,30 @@ committed_pages :: proc(arenas: ^Document_Arenas) -> (pages: u64) {
 	for &arena in arenas {
 		pages += arena.committed_pages
 	}
+
 	return
 }
 
 @(private = "file")
 page_of :: proc(arena: ^memory.Arena, paragraphs: int) -> string {
 	builder := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = strings.reserve(&builder, 64 + paragraphs * 64)
-	_, _ = strings.builder_write_string(&builder, "<style>p { margin: 2px } .x { color: red }</style>")
-	for index in 0 ..< paragraphs {
+	_        = strings.reserve(&builder, 64 + paragraphs * 64)
+	_, _     = strings.builder_write_string(&builder, "<style>p { margin: 2px } .x { color: red }</style>")
+
+	for index in 0..<paragraphs {
 		_, _ = strings.builder_write_string(&builder, "<p class=x id=p")
 		_, _ = strings.builder_write_i64(&builder, i64(index))
 		_, _ = strings.builder_write_string(&builder, ">a paragraph of text ")
 		_, _ = strings.builder_write_i64(&builder, i64(index))
 		_, _ = strings.builder_write_string(&builder, "</p>")
 	}
+
 	return strings.to_string(&builder)
 }
 
 @(private = "file")
 lay_out :: proc(tree: ^html_css.Dom_Tree, sheet: ^html_css.Css_Stylesheet, layout: ^html_css.Layout_Tree, page: string) {
-	html_css.parse_html(tree, {principal_id = 1, scheme = .Https, port = 443}, transmute([]u8)page)
+	html_css.parse_html(tree, {principal_id = 1, scheme = .Https, port = 443}, transmute([]u8) page)
 	html_css.stylesheet_clear(sheet)
 	html_css.parse_document_styles(tree, sheet)
 	html_css.compute_layout(tree, sheet, 800, 600, layout)
@@ -63,17 +66,19 @@ a_trim_gives_back_the_pages_of_a_large_page :: proc(t: ^testing.T) {
 	arenas := (^Document_Arenas)(_rt.heap_alloc(size_of(Document_Arenas)))
 	defer _rt.heap_free(arenas)
 	raw_blocks: [Document_Arena]rawptr
+
 	for &arena, part in arenas {
 		raw := _rt.heap_alloc(TEST_RESERVE_PAGES * system.PAGE_SIZE + system.PAGE_SIZE)
 		raw_blocks[part] = raw
-		aligned := (uintptr(raw) + uintptr(system.PAGE_SIZE) - 1) & ~uintptr(system.PAGE_SIZE - 1)
+		aligned         := (uintptr(raw) + uintptr(system.PAGE_SIZE) - 1) & ~uintptr(system.PAGE_SIZE - 1)
 		arena = system.arena_of_reservation(([^]u8)(rawptr(aligned)), TEST_RESERVE_PAGES, test_page_change)
 	}
+
 	defer for part in Document_Arena {
 		_rt.heap_free(raw_blocks[part])
 	}
-	tree := (^html_css.Dom_Tree)(_rt.heap_alloc(size_of(html_css.Dom_Tree)))
-	sheet := (^html_css.Css_Stylesheet)(_rt.heap_alloc(size_of(html_css.Css_Stylesheet)))
+	tree   := (^html_css.Dom_Tree)(_rt.heap_alloc(size_of(html_css.Dom_Tree)))
+	sheet  := (^html_css.Css_Stylesheet)(_rt.heap_alloc(size_of(html_css.Css_Stylesheet)))
 	layout := (^html_css.Layout_Tree)(_rt.heap_alloc(size_of(html_css.Layout_Tree)))
 	defer _rt.heap_free(tree)
 	defer _rt.heap_free(sheet)
@@ -97,9 +102,11 @@ a_trim_gives_back_the_pages_of_a_large_page :: proc(t: ^testing.T) {
 	document_memory_trim(arenas, tree, sheet, layout)
 	after_small := committed_pages(arenas)
 	testing.expect(t, after_small * 8 < after_large, "the pages of the large page went back")
+
 	for &arena in arenas {
 		testing.expect(t, arena.committed_pages <= 16, "each part keeps at most 16 pages for a small page")
 	}
+
 	// The slices hold what the arenas hold, and the small page reads whole.
 	testing.expect(t, len(tree.nodes) >= int(tree.node_count) && len(layout.boxes) >= int(layout.box_count))
 	box, found := html_css.layout_find_box_by_id(tree, layout, "p2")

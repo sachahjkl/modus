@@ -47,6 +47,7 @@ Hall_Of_Fame_Credit :: struct {
 // problem.
 hall_of_fame_credits_parse :: proc(content: string) -> (credits: []Hall_Of_Fame_Credit, problem: string) {
 	rows := rt.arr_make(Hall_Of_Fame_Credit)
+
 	for line, index in foundation.lines_of_text(content) {
 		if !rt.str_has_prefix(line, "| `") {
 			continue
@@ -56,12 +57,14 @@ hall_of_fame_credits_parse :: proc(content: string) -> (credits: []Hall_Of_Fame_
 		if len(cells) != 5 {
 			return nil, rt.fmt3("{}: line {}: a row has {} cells, not 5", HALL_OF_FAME_CREDITS_FILE, index + 1, len(cells))
 		}
-		for i in 0 ..< len(cells) {
+
+		for i in 0..<len(cells) {
 			cells[i] = rt.str_trim_space(cells[i])
 			if cells[i] == "" {
 				return nil, rt.fmt2("{}: line {}: a cell is empty", HALL_OF_FAME_CREDITS_FILE, index + 1)
 			}
 		}
+
 		credit := Hall_Of_Fame_Credit {
 			file    = rt.str_trim_suffix(rt.str_trim_prefix(cells[0], "`"), "`"),
 			person  = cells[1],
@@ -85,6 +88,7 @@ hall_of_fame_credits_parse :: proc(content: string) -> (credits: []Hall_Of_Fame_
 		}
 		rt.arr_push(&rows, credit)
 	}
+
 	if rows.count == 0 {
 		return nil, rt.fmt1("{}: the table has no row", HALL_OF_FAME_CREDITS_FILE)
 	}
@@ -94,11 +98,12 @@ hall_of_fame_credits_parse :: proc(content: string) -> (credits: []Hall_Of_Fame_
 // hall_of_fame_name_valid says if a name has only lower case letters,
 // digits and "_": the name of a file of the module folder.
 hall_of_fame_name_valid :: proc(name: string) -> bool {
-	for character in transmute([]u8)name {
+	for character in transmute([]u8) name {
 		if !((character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') || character == '_') {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -130,6 +135,7 @@ run_portraits :: proc(args: []string) -> int {
 	if !foundation.make_folder(HALL_OF_FAME_PORTRAIT_FOLDER) {
 		return foundation.EXIT_FAILURE
 	}
+
 	for credit in credits {
 		source_path := foundation.join(HALL_OF_FAME_RESOURCE_FOLDER, "/", credit.file)
 		source := foundation.read_file(source_path) or {
@@ -147,31 +153,35 @@ run_portraits :: proc(args: []string) -> int {
 			rt.err_str(rt.fmt4("modustool: {} has {}x{} pixels of {} channels: it must have 480x640 pixels of 3 or 4 channels of 8 bits\n", source_path, picture.width, picture.height, int(header.channels)))
 			return foundation.EXIT_FAILURE
 		}
-		bytes := picture.pixels
+		bytes     := picture.pixels
 		out_bytes := rt.alloc_bytes(HALL_OF_FAME_PORTRAIT_WIDTH * HALL_OF_FAME_PORTRAIT_HEIGHT * 4, 4)
-		for y in 0 ..< HALL_OF_FAME_PORTRAIT_HEIGHT {
-			for x in 0 ..< HALL_OF_FAME_PORTRAIT_WIDTH {
+
+		for y in 0..<HALL_OF_FAME_PORTRAIT_HEIGHT {
+			for x in 0..<HALL_OF_FAME_PORTRAIT_WIDTH {
 				sums: [3]int
-				for row in 0 ..< HALL_OF_FAME_REDUCTION {
-					for column in 0 ..< HALL_OF_FAME_REDUCTION {
+
+				for row in 0..<HALL_OF_FAME_REDUCTION {
+					for column in 0..<HALL_OF_FAME_REDUCTION {
 						source_x := x * HALL_OF_FAME_REDUCTION + column
 						source_y := y * HALL_OF_FAME_REDUCTION + row
 						// formula:image.png_decode produces RGBA8 (4 bytes per pixel).
-						texel := bytes[(source_y * picture.width + source_x) * 4:]
+						texel   := bytes[(source_y * picture.width + source_x) * 4:]
 						sums[0] += int(texel[0])
 						sums[1] += int(texel[1])
 						sums[2] += int(texel[2])
 					}
 				}
+
 				count :: HALL_OF_FAME_REDUCTION * HALL_OF_FAME_REDUCTION
 				color := u32((sums[0] + count / 2) / count) << 16 | u32((sums[1] + count / 2) / count) << 8 | u32((sums[2] + count / 2) / count)
-				off := (y * HALL_OF_FAME_PORTRAIT_WIDTH + x) * 4
+				off   := (y * HALL_OF_FAME_PORTRAIT_WIDTH + x) * 4
 				out_bytes[off + 0] = u8(color)
 				out_bytes[off + 1] = u8(color >> 8)
 				out_bytes[off + 2] = u8(color >> 16)
 				out_bytes[off + 3] = u8(color >> 24)
 			}
 		}
+
 		output := hall_of_fame_pixels_path(credit.file)
 		if !rt.write_file(output, out_bytes) {
 			rt.err_str(foundation.join("modustool: cannot write ", output, "\n"))
@@ -179,5 +189,6 @@ run_portraits :: proc(args: []string) -> int {
 		}
 		rt.out_str(rt.fmt4("modustool: wrote {}: {}x{} pixels from {}\n", output, HALL_OF_FAME_PORTRAIT_WIDTH, HALL_OF_FAME_PORTRAIT_HEIGHT, source_path))
 	}
+
 	return 0
 }

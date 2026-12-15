@@ -60,8 +60,8 @@ capset_and_context_resource_commands :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec_gc_bad, Validation_Problem.Unknown_Capset_Id)
 
 	// Response_Ok_Capset: data slice, error response, wrong type, oversized data.
-	capset_bytes := [8]u8{1, 0, 0, 0, 2, 0, 0, 0}
-	w_cr, cr_ok := capset_response_encode(Ctrl_Header{}, capset_bytes[:], wire[:])
+	capset_bytes := [8]u8 {1, 0, 0, 0, 2, 0, 0, 0}
+	w_cr, cr_ok  := capset_response_encode(Ctrl_Header {}, capset_bytes[:], wire[:])
 	testing.expect_value(t, cr_ok, Validation_Problem.None)
 	testing.expect_value(t, w_cr, CTRL_HEADER_SIZE + 8)
 	dec_cr, dec_cr_prob := capset_response_decode(wire[:w_cr])
@@ -70,15 +70,15 @@ capset_and_context_resource_commands :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec_cr.data[4], u8(2))
 	too_large: [MAX_CAPSET_DATA_BYTES + 1]u8
 	big_wire: [CTRL_HEADER_SIZE + MAX_CAPSET_DATA_BYTES + 1]u8
-	_, cr_large := capset_response_encode(Ctrl_Header{}, too_large[:], big_wire[:])
+	_, cr_large := capset_response_encode(Ctrl_Header {}, too_large[:], big_wire[:])
 	testing.expect_value(t, cr_large, Validation_Problem.Capset_Data_Too_Large)
-	_, _ = ctrl_header_encode(Ctrl_Header{command_type = .Response_Ok_Capset}, big_wire[:])
+	_, _ = ctrl_header_encode(Ctrl_Header {command_type = .Response_Ok_Capset}, big_wire[:])
 	_, dec_large := capset_response_decode(big_wire[:])
 	testing.expect_value(t, dec_large, Validation_Problem.Capset_Data_Too_Large)
-	_, _ = ctrl_header_encode(Ctrl_Header{command_type = .Response_Err_Invalid_Parameter}, wire[:])
+	_, _ = ctrl_header_encode(Ctrl_Header {command_type = .Response_Err_Invalid_Parameter}, wire[:])
 	_, dec_cr_err := capset_response_decode(wire[:CTRL_HEADER_SIZE])
 	testing.expect_value(t, dec_cr_err, Validation_Problem.Device_Error_Response)
-	_, _ = ctrl_header_encode(Ctrl_Header{command_type = .Response_Ok_Nodata}, wire[:])
+	_, _ = ctrl_header_encode(Ctrl_Header {command_type = .Response_Ok_Nodata}, wire[:])
 	_, dec_cr_type := capset_response_decode(wire[:CTRL_HEADER_SIZE])
 	testing.expect_value(t, dec_cr_type, Validation_Problem.Unexpected_Response_Type)
 
@@ -99,7 +99,7 @@ capset_and_context_resource_commands :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec_ca_prob, Validation_Problem.None)
 	testing.expect_value(t, dec_ca.header.command_type, Command_Type.Ctx_Attach_Resource)
 	testing.expect_value(t, dec_ca.resource_id, u32(5))
-	wire[28] = 1
+	wire[28]       = 1
 	_, dec_ca_pad := ctx_resource_decode(wire[:w_ca])
 	testing.expect_value(t, dec_ca_pad, Validation_Problem.Non_Zero_Padding)
 	w_cd, cd_ok := ctx_detach_resource_encode(3, 5, wire[:])
@@ -132,7 +132,7 @@ blob_creation_mapping_and_submit_header :: proc(t: ^testing.T) {
 	testing.expect_value(t, rule2, Validation_Problem.Blob_Entries_Invalid)
 	_, rule3 := resource_create_blob_encode(3, 5, .Host3D_Guest, {}, 0, 0, 4096, wire[:])
 	testing.expect_value(t, rule3, Validation_Problem.Blob_Entries_Invalid)
-	_, rule4 := resource_create_blob_encode(3, 5, .Host3D, transmute(Blob_Flags)u32(0x8), 0, 0, 4096, wire[:])
+	_, rule4 := resource_create_blob_encode(3, 5, .Host3D, transmute(Blob_Flags) u32(0x8), 0, 0, 4096, wire[:])
 	testing.expect_value(t, rule4, Validation_Problem.Unknown_Blob_Flags)
 	w_blob, blob_ok := resource_create_blob_encode(3, 5, .Host3D, {.Use_Mappable}, 0, 0, 65536, wire[:])
 	testing.expect_value(t, blob_ok, Validation_Problem.None)
@@ -162,7 +162,7 @@ blob_creation_mapping_and_submit_header :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec_mb_prob, Validation_Problem.None)
 	testing.expect_value(t, dec_mb.resource_id, u32(5))
 	testing.expect_value(t, dec_mb.offset, u64(2 * MAP_BLOB_OFFSET_ALIGNMENT))
-	wire[30] = 1
+	wire[30]       = 1
 	_, dec_mb_pad := resource_map_blob_decode(wire[:w_mb])
 	testing.expect_value(t, dec_mb_pad, Validation_Problem.Non_Zero_Padding)
 	wire[30] = 0
@@ -172,29 +172,31 @@ blob_creation_mapping_and_submit_header :: proc(t: ^testing.T) {
 
 	// Response_Ok_Map_Info: every cache type, unknown cache words and reserved bits.
 	for cache in Map_Cache {
-		w_mi, mi_ok := map_info_response_encode(Map_Info_Response{cache = cache}, wire[:])
+		w_mi, mi_ok := map_info_response_encode(Map_Info_Response {cache = cache}, wire[:])
 		testing.expect_value(t, mi_ok, Validation_Problem.None)
 		testing.expect_value(t, w_mi, RESP_MAP_INFO_SIZE)
 		dec_mi, dec_mi_prob := map_info_response_decode(wire[:w_mi])
 		testing.expect_value(t, dec_mi_prob, Validation_Problem.None)
 		testing.expect_value(t, dec_mi.cache, cache)
 	}
-	for word in ([]u32{4, 0x0F, 0x10, 0x13, max(u32)}) {
+
+	for word in ([]u32 { 4, 0x0F, 0x10, 0x13, max(u32) }) {
 		_, ok := map_cache_of_word(word)
 		testing.expect(t, !ok, "map_info word 0x%x must be refused")
 		byte_order.write_u32_little_endian(wire[:], 24, word)
 		_, dec_word := map_info_response_decode(wire[:RESP_MAP_INFO_SIZE])
 		testing.expect_value(t, dec_word, Validation_Problem.Unknown_Map_Cache)
 	}
+
 	byte_order.write_u32_little_endian(wire[:], 24, 1)
 	_, dec_mi_short := map_info_response_decode(wire[:RESP_MAP_INFO_SIZE - 1])
 	testing.expect_value(t, dec_mi_short, Validation_Problem.Buffer_Too_Short)
 	byte_order.write_u32_little_endian(wire[:], 28, 1)
 	_, dec_mi_pad := map_info_response_decode(wire[:RESP_MAP_INFO_SIZE])
 	testing.expect_value(t, dec_mi_pad, Validation_Problem.Non_Zero_Padding)
-	_, mi_bad := map_info_response_encode(Map_Info_Response{cache = Map_Cache(9)}, wire[:])
+	_, mi_bad := map_info_response_encode(Map_Info_Response {cache = Map_Cache(9)}, wire[:])
 	testing.expect_value(t, mi_bad, Validation_Problem.Unknown_Map_Cache)
-	_, _ = ctrl_header_encode(Ctrl_Header{command_type = .Response_Err_Out_Of_Memory}, wire[:])
+	_, _ = ctrl_header_encode(Ctrl_Header {command_type = .Response_Err_Out_Of_Memory}, wire[:])
 	_, dec_mi_err := map_info_response_decode(wire[:CTRL_HEADER_SIZE])
 	testing.expect_value(t, dec_mi_err, Validation_Problem.Device_Error_Response)
 
@@ -235,8 +237,8 @@ blob_creation_mapping_and_submit_header :: proc(t: ^testing.T) {
 
 @(test)
 venus_support_falls_back_to_two_d_scanout :: proc(t: ^testing.T) {
-	virgl := u32(1 << FEATURE_VIRGL)
-	blob := u32(1 << FEATURE_RESOURCE_BLOB)
+	virgl        := u32(1 << FEATURE_VIRGL)
+	blob         := u32(1 << FEATURE_RESOURCE_BLOB)
 	context_init := u32(1 << FEATURE_CONTEXT_INIT)
 	// A 2D-only device offers no 3D feature: the service keeps the scanout only.
 	testing.expect_value(t, venus_support_check(0, false), Venus_Support.No_Virgl_Feature)

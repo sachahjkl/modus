@@ -65,20 +65,20 @@ site_diagram_ceiling_divide :: proc(value, divisor: int) -> int {
 // which the font keeps.
 site_diagram_font_open :: proc(bytes: []u8) -> (font: Site_Diagram_Font, problem: string) {
 	file := vector_font.font_open(bytes) or file_problem {
-		return Site_Diagram_Font{}, rt.fmt2("the font of the diagrams {}: {}", SITE_DIAGRAM_FONT_SOURCE, vector_font.font_problem_names[file_problem])
+		return Site_Diagram_Font {}, rt.fmt2("the font of the diagrams {}: {}", SITE_DIAGRAM_FONT_SOURCE, vector_font.font_problem_names[file_problem])
 	}
 	if file.units_per_em <= 0 {
-		return Site_Diagram_Font{}, rt.fmt1("the font of the diagrams {} has no units in its em", SITE_DIAGRAM_FONT_SOURCE)
+		return Site_Diagram_Font {}, rt.fmt1("the font of the diagrams {} has no units in its em", SITE_DIAGRAM_FONT_SOURCE)
 	}
 	pairs := vector_font.pair_table_open(&file) or pairs_problem {
-		return Site_Diagram_Font{}, rt.fmt2("the pairs of the font of the diagrams {}: {}", SITE_DIAGRAM_FONT_SOURCE, vector_font.font_problem_names[pairs_problem])
+		return Site_Diagram_Font {}, rt.fmt2("the pairs of the font of the diagrams {}: {}", SITE_DIAGRAM_FONT_SOURCE, vector_font.font_problem_names[pairs_problem])
 	}
-	font.file = file
+	font.file  = file
 	font.pairs = pairs
-	ascent := site_diagram_ceiling_divide(max(file.ascender, 0) * SITE_DIAGRAM_FONT_SIZE, file.units_per_em)
-	descent := site_diagram_ceiling_divide(abs(file.descender) * SITE_DIAGRAM_FONT_SIZE, file.units_per_em)
+	ascent    := site_diagram_ceiling_divide(max(file.ascender, 0) * SITE_DIAGRAM_FONT_SIZE, file.units_per_em)
+	descent   := site_diagram_ceiling_divide(abs(file.descender) * SITE_DIAGRAM_FONT_SIZE, file.units_per_em)
 	font.line_height = max(SITE_DIAGRAM_LINE_HEIGHT, ascent + descent)
-	font.baseline = (font.line_height - ascent - descent) / 2 + ascent
+	font.baseline    = (font.line_height - ascent - descent) / 2 + ascent
 	return font, ""
 }
 
@@ -86,21 +86,23 @@ site_diagram_font_open :: proc(bytes: []u8) -> (font: Site_Diagram_Font, problem
 // rounded up: the advances and the pair adjustments of the font, as a
 // browser sets the line with its kerning.
 site_diagram_text_width :: proc(font: ^Site_Diagram_Font, text: string) -> int {
-	units := 0
+	units         := 0
 	previous: rune = -1
 	it := utf8.iterator_make_string(text)
+
 	for {
 		cp, _, ok := utf8.iterator_next(&it)
 		if !ok {
 			break
 		}
 		character := rune(cp)
-		units += vector_font.character_advance(&font.file, character)
+		units     += vector_font.character_advance(&font.file, character)
 		if previous >= 0 {
 			units += vector_font.character_pair_adjustment(&font.file, &font.pairs, previous, character)
 		}
 		previous = character
 	}
+
 	return site_diagram_ceiling_divide(max(units, 0) * SITE_DIAGRAM_FONT_SIZE, font.file.units_per_em)
 }
 
@@ -108,6 +110,7 @@ site_diagram_text_width :: proc(font: ^Site_Diagram_Font, text: string) -> int {
 // lacks: a browser would draw it in another font, with another advance.
 site_diagram_font_problem :: proc(font: ^Site_Diagram_Font, text: string, line: int) -> Site_Diagram_Problem {
 	it := utf8.iterator_make_string(text)
+
 	for {
 		cp, _, ok := utf8.iterator_next(&it)
 		if !ok {
@@ -115,13 +118,14 @@ site_diagram_font_problem :: proc(font: ^Site_Diagram_Font, text: string, line: 
 		}
 		character := rune(cp)
 		if _, problem := vector_font.glyph_of(&font.file, character); problem != .None {
-			return Site_Diagram_Problem{
+			return Site_Diagram_Problem {
 				line = line,
 				text = rt.fmt2("the character U+{:04X} of {} is not in the font of the diagrams", int(character), site_diagram_quote(text)),
 			}
 		}
 	}
-	return Site_Diagram_Problem{}
+
+	return Site_Diagram_Problem {}
 }
 
 // A text cut into lines, each with its width.
@@ -138,16 +142,17 @@ Site_Diagram_Text :: struct {
 // that is wider than limit by itself. That word is a line of its own, the
 // box of the text grows to hold it, and the word is never cut.
 site_diagram_wrap :: proc(font: ^Site_Diagram_Font, text: string, limit: int) -> Site_Diagram_Text {
-	words := rt.str_fields(text)
-	lines := rt.arr_make(string)
-	widths := rt.arr_make(int)
+	words   := rt.str_fields(text)
+	lines   := rt.arr_make(string)
+	widths  := rt.arr_make(int)
 	current := ""
+
 	for word in words {
 		if current == "" {
 			current = word
 			continue
 		}
-		parts := [3]string{current, " ", word}
+		parts     := [3]string {current, " ", word}
 		candidate := rt.str_concat(parts[:])
 		if site_diagram_text_width(font, candidate) <= limit {
 			current = candidate
@@ -157,16 +162,19 @@ site_diagram_wrap :: proc(font: ^Site_Diagram_Font, text: string, limit: int) ->
 		rt.arr_push(&widths, site_diagram_text_width(font, current))
 		current = word
 	}
+
 	if current != "" {
 		rt.arr_push(&lines, current)
 		rt.arr_push(&widths, site_diagram_text_width(font, current))
 	}
-	line_slice := rt.arr_slice(&lines)
+	line_slice  := rt.arr_slice(&lines)
 	width_slice := rt.arr_slice(&widths)
-	result := Site_Diagram_Text{lines = line_slice, widths = width_slice, height = len(line_slice) * font.line_height, limit = limit}
+	result      := Site_Diagram_Text {lines = line_slice, widths = width_slice, height = len(line_slice) * font.line_height, limit = limit}
+
 	for width in width_slice {
 		result.width = max(result.width, width)
 	}
+
 	return result
 }
 
@@ -185,7 +193,7 @@ site_diagram_rectangle_inside :: proc(inner, outer: Site_Diagram_Rectangle) -> b
 // site_diagram_text_centered gives the place of a text in the middle of a
 // rectangle.
 site_diagram_text_centered :: proc(rectangle: Site_Diagram_Rectangle, text: Site_Diagram_Text) -> Site_Diagram_Rectangle {
-	return Site_Diagram_Rectangle{rectangle.x + (rectangle.width - text.width) / 2, rectangle.y + (rectangle.height - text.height) / 2, text.width, text.height}
+	return Site_Diagram_Rectangle {rectangle.x + (rectangle.width - text.width) / 2, rectangle.y + (rectangle.height - text.height) / 2, text.width, text.height}
 }
 
 Site_Diagram_Box_Kind :: enum {
@@ -210,16 +218,16 @@ Site_Diagram_Line_Kind :: enum {
 }
 
 Site_Diagram_Line :: struct {
-	kind:             Site_Diagram_Line_Kind,
-	style:            Site_Diagram_Edge_Style,
-	points:           [][2]int,
-	arrow:            bool, // An arrow head at the last point.
+	kind:   Site_Diagram_Line_Kind,
+	style:  Site_Diagram_Edge_Style,
+	points: [][2]int,
+	arrow:  bool, // An arrow head at the last point.
 	from_box, to_box: int, // The boxes at its two ends; for a message, the participants whose lifelines it joins.
 	label_box:        int, // The box of its text, or -1.
 }
 
 Site_Diagram_Picture :: struct {
-	kind:          Site_Diagram_Kind,
+	kind: Site_Diagram_Kind,
 	width, height: int,
 	boxes:         collections.Array(Site_Diagram_Box),
 	lines:         collections.Array(Site_Diagram_Line),
@@ -304,16 +312,16 @@ Site_Diagram_Span :: struct {
 
 site_diagram_rectangle_of :: proc(left_to_right: bool, flow, across, flow_size, across_size: int) -> Site_Diagram_Rectangle {
 	if left_to_right {
-		return Site_Diagram_Rectangle{flow, across, flow_size, across_size}
+		return Site_Diagram_Rectangle {flow, across, flow_size, across_size}
 	}
-	return Site_Diagram_Rectangle{across, flow, across_size, flow_size}
+	return Site_Diagram_Rectangle {across, flow, across_size, flow_size}
 }
 
 site_diagram_point_of :: proc(left_to_right: bool, flow, across: int) -> [2]int {
 	if left_to_right {
-		return [2]int{flow, across}
+		return [2]int {flow, across}
 	}
-	return [2]int{across, flow}
+	return [2]int {across, flow}
 }
 
 // The start and the size of a rectangle on the axis across the flow, and
@@ -351,84 +359,99 @@ site_diagram_flow_of :: proc(left_to_right: bool, rectangle: Site_Diagram_Rectan
 //     ranks, and the points of the edges that share a side of a box are
 //     spread along that side.
 site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_Diagram_Font) -> (picture: Site_Diagram_Picture, problem: Site_Diagram_Problem) {
-	chart_nodes := rt.arr_slice(&chart.nodes)
+	chart_nodes  := rt.arr_slice(&chart.nodes)
 	chart_groups := rt.arr_slice(&chart.groups)
-	chart_edges := rt.arr_slice(&chart.edges)
+	chart_edges  := rt.arr_slice(&chart.edges)
 
 	for node in chart_nodes {
 		if problem = site_diagram_font_problem(font, node.label, node.line); problem.text != "" {
 			return
 		}
 	}
+
 	for group in chart_groups {
 		if problem = site_diagram_font_problem(font, group.label, group.line); problem.text != "" {
 			return
 		}
 	}
+
 	for edge in chart_edges {
 		if problem = site_diagram_font_problem(font, edge.label, edge.line); problem.text != "" {
 			return
 		}
 	}
+
 	left_to_right := chart.direction == .Left_To_Right
 
 	node_texts := rt.alloc_slice(Site_Diagram_Text, len(chart_nodes))
 	node_sizes := rt.alloc_slice([2]int, len(chart_nodes))
+
 	for node, node_index in chart_nodes {
 		node_texts[node_index] = site_diagram_wrap(font, node.label, SITE_DIAGRAM_NODE_LABEL_LIMIT)
-		node_sizes[node_index] = [2]int{node_texts[node_index].width + 2 * SITE_DIAGRAM_NODE_PADDING_X, node_texts[node_index].height + 2 * SITE_DIAGRAM_NODE_PADDING_Y}
+		node_sizes[node_index] = [2]int {node_texts[node_index].width + 2 * SITE_DIAGRAM_NODE_PADDING_X, node_texts[node_index].height + 2 * SITE_DIAGRAM_NODE_PADDING_Y}
 	}
+
 	insides := rt.alloc_slice(Site_Diagram_Group_Inside, len(chart_groups))
-	for group_index in 0 ..< len(chart_groups) {
-		group := &chart_groups[group_index]
-		group_nodes := rt.arr_slice(&group.nodes)
-		inside := &insides[group_index]
+
+	for group_index in 0..<len(chart_groups) {
+		group        := &chart_groups[group_index]
+		group_nodes  := rt.arr_slice(&group.nodes)
+		inside       := &insides[group_index]
 		inside.places = rt.alloc_slice(Site_Diagram_Rectangle, len(group_nodes))
 		padding :: SITE_DIAGRAM_GROUP_PADDING
 		if left_to_right {
 			column := 0
+
 			for node in group_nodes {
 				column = max(column, node_sizes[node][0])
 			}
+
 			// One bound for each kind of text: a node with a long word
 			// makes its column wide, and the label does not follow it.
-			inside.label = site_diagram_wrap(font, group.label, SITE_DIAGRAM_GROUP_LABEL_LIMIT)
-			inner_width := max(column, inside.label.width)
-			inside.label_place = Site_Diagram_Rectangle{padding + (inner_width - inside.label.width) / 2, padding, inside.label.width, inside.label.height}
+			inside.label       = site_diagram_wrap(font, group.label, SITE_DIAGRAM_GROUP_LABEL_LIMIT)
+			inner_width       := max(column, inside.label.width)
+			inside.label_place = Site_Diagram_Rectangle {padding + (inner_width - inside.label.width) / 2, padding, inside.label.width, inside.label.height}
 			y := padding + inside.label.height + padding
+
 			for node, place in group_nodes {
-				inside.places[place] = Site_Diagram_Rectangle{padding + (inner_width - column) / 2, y, column, node_sizes[node][1]}
+				inside.places[place] = Site_Diagram_Rectangle {padding + (inner_width - column) / 2, y, column, node_sizes[node][1]}
 				y += node_sizes[node][1] + SITE_DIAGRAM_GROUP_NODE_GAP
 			}
-			inside.width = inner_width + 2 * padding
+
+			inside.width  = inner_width + 2 * padding
 			inside.height = y - SITE_DIAGRAM_GROUP_NODE_GAP + padding
 		} else {
 			row := 0
+
 			for node in group_nodes {
 				row = max(row, node_sizes[node][1])
 			}
-			inside.label = site_diagram_wrap(font, group.label, SITE_DIAGRAM_GROUP_LABEL_LIMIT)
-			inner_height := max(row, inside.label.height)
-			inside.label_place = Site_Diagram_Rectangle{padding, padding + (inner_height - inside.label.height) / 2, inside.label.width, inside.label.height}
+
+			inside.label       = site_diagram_wrap(font, group.label, SITE_DIAGRAM_GROUP_LABEL_LIMIT)
+			inner_height      := max(row, inside.label.height)
+			inside.label_place = Site_Diagram_Rectangle {padding, padding + (inner_height - inside.label.height) / 2, inside.label.width, inside.label.height}
 			x := padding + inside.label.width + padding
+
 			for node, place in group_nodes {
-				inside.places[place] = Site_Diagram_Rectangle{x, padding + (inner_height - row) / 2, node_sizes[node][0], row}
+				inside.places[place] = Site_Diagram_Rectangle {x, padding + (inner_height - row) / 2, node_sizes[node][0], row}
 				x += node_sizes[node][0] + SITE_DIAGRAM_GROUP_NODE_GAP
 			}
-			inside.width = x - SITE_DIAGRAM_GROUP_NODE_GAP + padding
+
+			inside.width  = x - SITE_DIAGRAM_GROUP_NODE_GAP + padding
 			inside.height = inner_height + 2 * padding
 		}
 	}
 
 	// The units of the top, in the order of the text.
-	units := rt.arr_make(Site_Diagram_Unit)
-	node_units := rt.alloc_slice(int, len(chart_nodes))
+	units       := rt.arr_make(Site_Diagram_Unit)
+	node_units  := rt.alloc_slice(int, len(chart_nodes))
 	group_units := rt.alloc_slice(int, len(chart_groups))
 	add_unit :: proc(units: ^collections.Array(Site_Diagram_Unit), left_to_right: bool, kind: Site_Diagram_Unit_Kind, index, width, height: int) -> int {
-		rt.arr_push(units, Site_Diagram_Unit{kind = kind, index = index, flow_size = left_to_right ? width : height, across_size = left_to_right ? height : width})
+		rt.arr_push(units, Site_Diagram_Unit {kind = kind, index = index, flow_size = left_to_right ?width: height, across_size = left_to_right ?height: width})
 		return len(rt.arr_slice(units)) - 1
 	}
 	node_cursor, group_cursor := 0, 0
+
 	for node_cursor < len(chart_nodes) || group_cursor < len(chart_groups) {
 		if node_cursor < len(chart_nodes) && chart_nodes[node_cursor].group >= 0 {
 			node_units[node_cursor] = -1
@@ -444,71 +467,83 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 			node_cursor += 1
 		}
 	}
+
 	top_count := len(rt.arr_slice(&units))
 	unit_of_end :: proc(chart: ^Site_Diagram_Flowchart, node_units, group_units: []int, end: Site_Diagram_End) -> int {
 		outer := site_diagram_outer_of(chart, end)
-		return outer.group ? group_units[outer.index] : node_units[outer.index]
+		return outer.group ?group_units[outer.index]: node_units[outer.index]
 	}
 	edge_count := len(chart_edges)
-	edge_from := rt.alloc_slice(int, edge_count)
-	edge_to := rt.alloc_slice(int, edge_count)
+	edge_from  := rt.alloc_slice(int, edge_count)
+	edge_to    := rt.alloc_slice(int, edge_count)
+
 	for edge, edge_index in chart_edges {
 		edge_from[edge_index] = unit_of_end(chart, node_units, group_units, edge.from)
-		edge_to[edge_index] = unit_of_end(chart, node_units, group_units, edge.to)
+		edge_to[edge_index]   = unit_of_end(chart, node_units, group_units, edge.to)
 	}
 
 	// The ranks, by the longest path, in the order of a topological sort.
 	waiting := rt.alloc_slice(int, top_count) // The edges that enter a unit and whose source has no rank yet.
-	for edge_index in 0 ..< edge_count {
+
+	for edge_index in 0..<edge_count {
 		waiting[edge_to[edge_index]] += 1
 	}
+
 	ranked := rt.arr_make(int)
-	for unit_index in 0 ..< top_count {
+
+	for unit_index in 0..<top_count {
 		if waiting[unit_index] == 0 {
 			rt.arr_push(&ranked, unit_index)
 		}
 	}
+
 	top_units := rt.arr_slice(&units)
+
 	for head := 0; head < len(rt.arr_slice(&ranked)); head += 1 {
 		source := rt.arr_slice(&ranked)[head]
-		for edge_index in 0 ..< edge_count {
+
+		for edge_index in 0..<edge_count {
 			if edge_from[edge_index] != source {
 				continue
 			}
 			target := edge_to[edge_index]
 			top_units[target].rank = max(top_units[target].rank, top_units[source].rank + 2)
-			waiting[target] -= 1
+			waiting[target]       -= 1
 			if waiting[target] == 0 {
 				rt.arr_push(&ranked, target)
 			}
 		}
 	}
+
 	if len(rt.arr_slice(&ranked)) < top_count {
-		return Site_Diagram_Picture{}, site_diagram_cycle_problem(chart, top_units[:top_count], edge_from, edge_to, waiting)
+		return Site_Diagram_Picture {}, site_diagram_cycle_problem(chart, top_units[:top_count], edge_from, edge_to, waiting)
 	}
 
 	// The units of the edges in the ranks between their ends, and the chain
 	// of units of each edge from its source to its target.
 	chains := rt.alloc_slice([]int, edge_count)
+
 	for edge, edge_index in chart_edges {
 		chain := rt.arr_make(int)
 		source, target := edge_from[edge_index], edge_to[edge_index]
 		rt.arr_push(&chain, source)
 		source_rank := rt.arr_slice(&units)[source].rank
 		target_rank := rt.arr_slice(&units)[target].rank
-		for rank in source_rank + 1 ..< target_rank {
-			unit := Site_Diagram_Unit{kind = .Lane, index = edge_index, rank = rank}
+
+		for rank in source_rank + 1..<target_rank {
+			unit := Site_Diagram_Unit {kind = .Lane, index = edge_index, rank = rank}
 			if rank == source_rank + 1 && edge.label != "" {
-				unit.kind = .Label
-				unit.text = site_diagram_wrap(font, edge.label, SITE_DIAGRAM_EDGE_LABEL_LIMIT)
-				width := unit.text.width + 2 * SITE_DIAGRAM_LABEL_PADDING_X
-				height := unit.text.height + 2 * SITE_DIAGRAM_LABEL_PADDING_Y
-				unit.flow_size = left_to_right ? width : height
-				unit.across_size = left_to_right ? height : width
+				unit.kind      = .Label
+				unit.text      = site_diagram_wrap(font, edge.label, SITE_DIAGRAM_EDGE_LABEL_LIMIT)
+				width         := unit.text.width + 2 * SITE_DIAGRAM_LABEL_PADDING_X
+				height        := unit.text.height + 2 * SITE_DIAGRAM_LABEL_PADDING_Y
+				unit.flow_size = left_to_right ?width: height
+				unit.across_size = left_to_right ?height: width
 			}
 			rt.arr_push(&units, unit)
 			rt.arr_push(&chain, len(rt.arr_slice(&units)) - 1)
 		}
+
 		rt.arr_push(&chain, target)
 		chains[edge_index] = rt.arr_slice(&chain)
 	}
@@ -523,6 +558,7 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 			nodes := rt.arr_slice(&chart.nodes)
 			if group := nodes[end.index].group; group >= 0 {
 				groups := rt.arr_slice(&chart.groups)
+
 				for node, place in rt.arr_slice(&groups[group].nodes) {
 					if node == end.index {
 						start, size := site_diagram_across_of(left_to_right, insides[group].places[place])
@@ -533,14 +569,16 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 		}
 		return units[unit].across_size / 2
 	}
-	ups := rt.alloc_slice(collections.Array(Site_Diagram_Link), len(all_units))
+	ups   := rt.alloc_slice(collections.Array(Site_Diagram_Link), len(all_units))
 	downs := rt.alloc_slice(collections.Array(Site_Diagram_Link), len(all_units))
-	for unit_index in 0 ..< len(all_units) {
-		ups[unit_index] = rt.arr_make(Site_Diagram_Link)
+
+	for unit_index in 0..<len(all_units) {
+		ups[unit_index]   = rt.arr_make(Site_Diagram_Link)
 		downs[unit_index] = rt.arr_make(Site_Diagram_Link)
 	}
+
 	for chain, edge_index in chains {
-		for step in 0 ..< len(chain) - 1 {
+		for step in 0..<len(chain) - 1 {
 			upper, lower := chain[step], chain[step + 1]
 			upper_offset := all_units[upper].across_size / 2
 			lower_offset := all_units[lower].across_size / 2
@@ -550,30 +588,36 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 			if step == len(chain) - 2 {
 				lower_offset = end_offset(chart, insides, all_units, lower, chart_edges[edge_index].to, left_to_right)
 			}
-			rt.arr_push(&downs[upper], Site_Diagram_Link{other = lower, own_offset = upper_offset, other_offset = lower_offset})
-			rt.arr_push(&ups[lower], Site_Diagram_Link{other = upper, own_offset = lower_offset, other_offset = upper_offset})
+			rt.arr_push(&downs[upper], Site_Diagram_Link {other = lower, own_offset = upper_offset, other_offset = lower_offset})
+			rt.arr_push(&ups[lower], Site_Diagram_Link {other = upper, own_offset = lower_offset, other_offset = upper_offset})
 		}
 	}
 
 	// The ranks, each a list of units in its order.
 	rank_count := 0
+
 	for unit in all_units {
 		rank_count = max(rank_count, unit.rank + 1)
 	}
+
 	ranks := rt.alloc_slice(collections.Array(int), rank_count)
-	for rank in 0 ..< rank_count {
+
+	for rank in 0..<rank_count {
 		ranks[rank] = rt.arr_make(int)
 	}
+
 	for unit, unit_index in all_units {
 		rt.arr_push(&ranks[unit.rank], unit_index)
 	}
+
 	positions := rt.alloc_slice(int, len(all_units))
 	site_diagram_positions_set(ranks, positions)
 	best := site_diagram_orders_copy(ranks)
 	best_crossings := site_diagram_crossings(ranks, downs, positions)
-	for sweep in 0 ..< SITE_DIAGRAM_ORDER_SWEEPS {
+
+	for sweep in 0..<SITE_DIAGRAM_ORDER_SWEEPS {
 		if sweep % 2 == 0 {
-			for rank in 1 ..< rank_count {
+			for rank in 1..<rank_count {
 				site_diagram_rank_order(rt.arr_slice(&ranks[rank]), ups, positions)
 			}
 		} else {
@@ -586,62 +630,79 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 			best = site_diagram_orders_copy(ranks)
 		}
 	}
-	for rank in 0 ..< rank_count {
+
+	for rank in 0..<rank_count {
 		copy(rt.arr_slice(&ranks[rank]), best[rank])
 	}
+
 	site_diagram_positions_set(ranks, positions)
 
 	// The places across the flow: each rank packed with the gap and centred
 	// on the widest one, then moved toward the neighbours.
 	widest := 0
-	for rank in 0 ..< rank_count {
+
+	for rank in 0..<rank_count {
 		widest = max(widest, site_diagram_rank_width(all_units, rt.arr_slice(&ranks[rank])))
 	}
-	for rank in 0 ..< rank_count {
+
+	for rank in 0..<rank_count {
 		rank_slice := rt.arr_slice(&ranks[rank])
-		cursor := (widest - site_diagram_rank_width(all_units, rank_slice)) / 2
+		cursor     := (widest - site_diagram_rank_width(all_units, rank_slice)) / 2
+
 		for unit in rank_slice {
 			all_units[unit].across = cursor
 			cursor += all_units[unit].across_size + SITE_DIAGRAM_UNIT_GAP
 		}
 	}
-	for _ in 0 ..< SITE_DIAGRAM_PLACEMENT_ROUNDS {
-		for rank in 1 ..< rank_count {
+
+	for _ in 0..<SITE_DIAGRAM_PLACEMENT_ROUNDS {
+		for rank in 1..<rank_count {
 			site_diagram_rank_place(all_units, rt.arr_slice(&ranks[rank]), ups)
 		}
+
 		for rank := rank_count - 2; rank >= 0; rank -= 1 {
 			site_diagram_rank_place(all_units, rt.arr_slice(&ranks[rank]), downs)
 		}
 	}
+
 	least := all_units[0].across
+
 	for unit in all_units {
 		least = min(least, unit.across)
 	}
+
 	across_extent := 0
+
 	for &unit in all_units {
-		unit.across += SITE_DIAGRAM_MARGIN - least
+		unit.across  += SITE_DIAGRAM_MARGIN - least
 		across_extent = max(across_extent, unit.across + unit.across_size)
 	}
+
 	across_extent += SITE_DIAGRAM_MARGIN
 
 	// The places along the flow: each rank as thick as its thickest unit,
 	// each unit in the middle of its rank.
-	rank_starts := rt.alloc_slice(int, rank_count)
+	rank_starts    := rt.alloc_slice(int, rank_count)
 	rank_thickness := rt.alloc_slice(int, rank_count)
+
 	for unit in all_units {
 		rank_thickness[unit.rank] = max(rank_thickness[unit.rank], unit.flow_size)
 	}
+
 	rank_starts[0] = SITE_DIAGRAM_MARGIN
-	for rank in 1 ..< rank_count {
+
+	for rank in 1..<rank_count {
 		rank_starts[rank] = rank_starts[rank - 1] + rank_thickness[rank - 1] + SITE_DIAGRAM_RANK_GAP
 	}
+
 	for &unit in all_units {
 		unit.flow = rank_starts[unit.rank] + (rank_thickness[unit.rank] - unit.flow_size) / 2
 	}
+
 	flow_extent := rank_starts[rank_count - 1] + rank_thickness[rank_count - 1] + SITE_DIAGRAM_MARGIN
 
 	// The boxes: the subgraphs, the nodes, the labels.
-	picture.kind = .Flowchart
+	picture.kind  = .Flowchart
 	picture.boxes = rt.arr_make(Site_Diagram_Box)
 	picture.lines = rt.arr_make(Site_Diagram_Line)
 	if left_to_right {
@@ -653,32 +714,37 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 		return site_diagram_rectangle_of(left_to_right, unit.flow, unit.across, unit.flow_size, unit.across_size)
 	}
 	group_boxes := rt.alloc_slice(int, len(chart_groups))
-	node_boxes := rt.alloc_slice(int, len(chart_nodes))
+	node_boxes  := rt.alloc_slice(int, len(chart_nodes))
 	label_boxes := rt.alloc_slice(int, edge_count)
-	for i in 0 ..< edge_count {
+
+	for i in 0..<edge_count {
 		label_boxes[i] = -1
 	}
-	for group_index in 0 ..< len(chart_groups) {
+
+	for group_index in 0..<len(chart_groups) {
 		rectangle := unit_rectangle(left_to_right, all_units[group_units[group_index]])
-		inside := insides[group_index]
-		place := inside.label_place
-		place.x += rectangle.x
-		place.y += rectangle.y
-		rt.arr_push(&picture.boxes, Site_Diagram_Box{kind = .Group, rectangle = rectangle, text = inside.label, text_place = place, parent = -1})
+		inside    := insides[group_index]
+		place     := inside.label_place
+		place.x   += rectangle.x
+		place.y   += rectangle.y
+		rt.arr_push(&picture.boxes, Site_Diagram_Box {kind = .Group, rectangle = rectangle, text = inside.label, text_place = place, parent = -1})
 		group_boxes[group_index] = len(rt.arr_slice(&picture.boxes)) - 1
 	}
+
 	for node, node_index in chart_nodes {
-		box := Site_Diagram_Box{kind = .Node, text = node_texts[node_index], parent = -1}
+		box := Site_Diagram_Box {kind = .Node, text = node_texts[node_index], parent = -1}
 		if node.group >= 0 {
 			group_rectangle := rt.arr_slice(&picture.boxes)[group_boxes[node.group]].rectangle
+
 			for member, place in rt.arr_slice(&chart_groups[node.group].nodes) {
 				if member == node_index {
 					box.rectangle = insides[node.group].places[place]
 				}
 			}
+
 			box.rectangle.x += group_rectangle.x
 			box.rectangle.y += group_rectangle.y
-			box.parent = group_boxes[node.group]
+			box.parent       = group_boxes[node.group]
 		} else {
 			box.rectangle = unit_rectangle(left_to_right, all_units[node_units[node_index]])
 		}
@@ -686,31 +752,34 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 		rt.arr_push(&picture.boxes, box)
 		node_boxes[node_index] = len(rt.arr_slice(&picture.boxes)) - 1
 	}
+
 	for unit in all_units {
 		if unit.kind != .Label {
 			continue
 		}
 		rectangle := unit_rectangle(left_to_right, unit)
-		rt.arr_push(&picture.boxes, Site_Diagram_Box{kind = .Edge_Label, rectangle = rectangle, text = unit.text, text_place = site_diagram_text_centered(rectangle, unit.text), parent = -1})
+		rt.arr_push(&picture.boxes, Site_Diagram_Box {kind = .Edge_Label, rectangle = rectangle, text = unit.text, text_place = site_diagram_text_centered(rectangle, unit.text), parent = -1})
 		label_boxes[unit.index] = len(rt.arr_slice(&picture.boxes)) - 1
 	}
 
 	// The ends of the edges, spread along each side of a box.
 	box_of_end :: proc(group_boxes, node_boxes: []int, end: Site_Diagram_End) -> int {
-		return end.group ? group_boxes[end.index] : node_boxes[end.index]
+		return end.group ?group_boxes[end.index]: node_boxes[end.index]
 	}
 	from_boxes := rt.alloc_slice(int, edge_count)
-	to_boxes := rt.alloc_slice(int, edge_count)
+	to_boxes   := rt.alloc_slice(int, edge_count)
+
 	for edge, edge_index in chart_edges {
 		from_boxes[edge_index] = box_of_end(group_boxes, node_boxes, edge.from)
-		to_boxes[edge_index] = box_of_end(group_boxes, node_boxes, edge.to)
+		to_boxes[edge_index]   = box_of_end(group_boxes, node_boxes, edge.to)
 	}
+
 	unit_middle :: proc(unit: Site_Diagram_Unit) -> int {
 		return unit.across + unit.across_size / 2
 	}
 	picture_boxes := rt.arr_slice(&picture.boxes)
-	from_across := site_diagram_spread(picture_boxes, from_boxes, chains, all_units, left_to_right, true)
-	to_across := site_diagram_spread(picture_boxes, to_boxes, chains, all_units, left_to_right, false)
+	from_across   := site_diagram_spread(picture_boxes, from_boxes, chains, all_units, left_to_right, true)
+	to_across     := site_diagram_spread(picture_boxes, to_boxes, chains, all_units, left_to_right, false)
 	// A point that is the point before it adds nothing: a box can end at
 	// the end of its rank, and a lane has no thickness.
 	add :: proc(points: ^collections.Array([2]int), point: [2]int) {
@@ -719,26 +788,30 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 			rt.arr_push(points, point)
 		}
 	}
+
 	for edge, edge_index in chart_edges {
-		chain := chains[edge_index]
-		points := rt.arr_make([2]int)
+		chain         := chains[edge_index]
+		points        := rt.arr_make([2]int)
 		_, source_end := site_diagram_flow_of(left_to_right, picture_boxes[from_boxes[edge_index]].rectangle)
 		target_start, _ := site_diagram_flow_of(left_to_right, picture_boxes[to_boxes[edge_index]].rectangle)
-		source_rank := all_units[chain[0]].rank
-		target_rank := all_units[chain[len(chain) - 1]].rank
+		source_rank     := all_units[chain[0]].rank
+		target_rank     := all_units[chain[len(chain) - 1]].rank
 		add(&points, site_diagram_point_of(left_to_right, source_end, from_across[edge_index]))
 		add(&points, site_diagram_point_of(left_to_right, rank_starts[source_rank] + rank_thickness[source_rank], from_across[edge_index]))
-		for step in 1 ..< len(chain) - 1 {
+
+		for step in 1..<len(chain) - 1 {
 			unit := all_units[chain[step]]
 			add(&points, site_diagram_point_of(left_to_right, rank_starts[unit.rank], unit_middle(unit)))
 			add(&points, site_diagram_point_of(left_to_right, rank_starts[unit.rank] + rank_thickness[unit.rank], unit_middle(unit)))
 		}
+
 		add(&points, site_diagram_point_of(left_to_right, rank_starts[target_rank] - SITE_DIAGRAM_ARROW_STUB, to_across[edge_index]))
 		add(&points, site_diagram_point_of(left_to_right, rank_starts[target_rank], to_across[edge_index]))
 		add(&points, site_diagram_point_of(left_to_right, target_start, to_across[edge_index]))
-		rt.arr_push(&picture.lines, Site_Diagram_Line{kind = .Edge, style = edge.style, points = rt.arr_slice(&points), arrow = true, from_box = from_boxes[edge_index], to_box = to_boxes[edge_index], label_box = label_boxes[edge_index]})
+		rt.arr_push(&picture.lines, Site_Diagram_Line {kind = .Edge, style = edge.style, points = rt.arr_slice(&points), arrow = true, from_box = from_boxes[edge_index], to_box = to_boxes[edge_index], label_box = label_boxes[edge_index]})
 	}
-	return picture, Site_Diagram_Problem{}
+
+	return picture, Site_Diagram_Problem {}
 }
 
 // site_diagram_cycle_problem finds a cycle among the units that the sort
@@ -753,19 +826,24 @@ site_diagram_cycle_problem :: proc(chart: ^Site_Diagram_Flowchart, units: []Site
 		return rt.arr_slice(&chart.nodes)[unit.index].id
 	}
 	walk_place := rt.alloc_slice(int, len(units))
-	for i in 0 ..< len(walk_place) {
+
+	for i in 0..<len(walk_place) {
 		walk_place[i] = -1
 	}
+
 	walk_units := rt.arr_make(int)
 	walk_edges := rt.arr_make(int)
-	current := 0
+	current    := 0
+
 	for waiting[current] == 0 {
 		current += 1
 	}
+
 	for walk_place[current] < 0 {
 		walk_place[current] = len(rt.arr_slice(&walk_units))
 		rt.arr_push(&walk_units, current)
-		for edge_index in 0 ..< len(edge_from) {
+
+		for edge_index in 0..<len(edge_from) {
 			if edge_to[edge_index] == current && waiting[edge_from[edge_index]] > 0 {
 				rt.arr_push(&walk_edges, edge_index)
 				current = edge_from[edge_index]
@@ -773,29 +851,34 @@ site_diagram_cycle_problem :: proc(chart: ^Site_Diagram_Flowchart, units: []Site
 			}
 		}
 	}
+
 	cycle_units := rt.arr_slice(&walk_units)[walk_place[current]:]
 	cycle_edges := rt.arr_slice(&walk_edges)[walk_place[current]:]
 	chart_edges := rt.arr_slice(&chart.edges)
-	line := chart_edges[cycle_edges[0]].line
+	line        := chart_edges[cycle_edges[0]].line
+
 	for edge_index in cycle_edges {
 		line = min(line, chart_edges[edge_index].line)
 	}
+
 	// The walk went back along the edges: its units from the end are the
 	// cycle in the direction of its edges.
 	names := rt.arr_make(string)
 	rt.arr_push(&names, unit_name(chart, units[current]))
+
 	for place := len(cycle_units) - 1; place >= 1; place -= 1 {
 		rt.arr_push(&names, unit_name(chart, units[cycle_units[place]]))
 	}
+
 	rt.arr_push(&names, unit_name(chart, units[current]))
-	return Site_Diagram_Problem{
+	return Site_Diagram_Problem {
 		line = line,
 		text = rt.fmt1("the edges make a cycle, {}: a flowchart is drawn in ranks, each target after its sources, and a cycle has no such order", rt.str_join(rt.arr_slice(&names), " --> ")),
 	}
 }
 
 site_diagram_positions_set :: proc(ranks: []collections.Array(int), positions: []int) {
-	for rank_index in 0 ..< len(ranks) {
+	for rank_index in 0..<len(ranks) {
 		for unit, place in rt.arr_slice(&ranks[rank_index]) {
 			positions[unit] = place
 		}
@@ -804,9 +887,11 @@ site_diagram_positions_set :: proc(ranks: []collections.Array(int), positions: [
 
 site_diagram_orders_copy :: proc(ranks: []collections.Array(int)) -> [][]int {
 	orders := rt.alloc_slice([]int, len(ranks))
-	for rank_index in 0 ..< len(ranks) {
+
+	for rank_index in 0..<len(ranks) {
 		orders[rank_index] = rt.clone_slice(rt.arr_slice(&ranks[rank_index]))
 	}
+
 	return orders
 }
 
@@ -814,17 +899,21 @@ site_diagram_orders_copy :: proc(ranks: []collections.Array(int)) -> [][]int {
 // next ranks that cross.
 site_diagram_crossings :: proc(ranks: []collections.Array(int), downs: []collections.Array(Site_Diagram_Link), positions: []int) -> int {
 	crossings := 0
-	steps := rt.arr_make([2]int)
-	for rank_index in 0 ..< len(ranks) {
+	steps     := rt.arr_make([2]int)
+
+	for rank_index in 0..<len(ranks) {
 		rt.arr_clear(&steps)
+
 		for unit in rt.arr_slice(&ranks[rank_index]) {
 			for link in rt.arr_slice(&downs[unit]) {
-				rt.arr_push(&steps, [2]int{positions[unit], positions[link.other]})
+				rt.arr_push(&steps, [2]int {positions[unit], positions[link.other]})
 			}
 		}
+
 		step_slice := rt.arr_slice(&steps)
-		for first in 0 ..< len(step_slice) {
-			for second in first + 1 ..< len(step_slice) {
+
+		for first in 0..<len(step_slice) {
+			for second in first + 1..<len(step_slice) {
 				a, b := step_slice[first], step_slice[second]
 				if (a[0] < b[0] && a[1] > b[1]) || (a[0] > b[0] && a[1] < b[1]) {
 					crossings += 1
@@ -832,6 +921,7 @@ site_diagram_crossings :: proc(ranks: []collections.Array(int), downs: []collect
 			}
 		}
 	}
+
 	return crossings
 }
 
@@ -840,21 +930,26 @@ site_diagram_crossings :: proc(ranks: []collections.Array(int), downs: []collect
 // with no neighbour there keeps its place; a tie keeps the order before.
 site_diagram_rank_order :: proc(rank: []int, links: []collections.Array(Site_Diagram_Link), positions: []int) {
 	keyed := rt.alloc_slice(Site_Diagram_Keyed, len(rank))
+
 	for unit, place in rank {
-		key := f64(place)
+		key        := f64(place)
 		unit_links := rt.arr_slice(&links[unit])
 		if len(unit_links) > 0 {
 			sum := 0
+
 			for link in unit_links {
 				sum += positions[link.other]
 			}
+
 			key = f64(sum) / f64(len(unit_links))
 		}
-		keyed[place] = Site_Diagram_Keyed{key, place, unit}
+		keyed[place] = Site_Diagram_Keyed {key, place, unit}
 	}
+
 	if len(keyed) > 1 {
 		sort.in_place_merge_sort(keyed, site_diagram_keyed_less)
 	}
+
 	for item, place in keyed {
 		rank[place] = item.unit
 		positions[item.unit] = place
@@ -863,12 +958,14 @@ site_diagram_rank_order :: proc(rank: []int, links: []collections.Array(Site_Dia
 
 site_diagram_rank_width :: proc(units: []Site_Diagram_Unit, rank: []int) -> int {
 	width := 0
+
 	for unit, place in rank {
 		width += units[unit].across_size
 		if place > 0 {
 			width += SITE_DIAGRAM_UNIT_GAP
 		}
 	}
+
 	return width
 }
 
@@ -881,29 +978,36 @@ site_diagram_rank_place :: proc(units: []Site_Diagram_Unit, rank: []int, links: 
 		return
 	}
 	wanted := rt.alloc_slice(int, len(rank))
+
 	for unit, place in rank {
 		wanted[place] = units[unit].across
-		unit_links := rt.arr_slice(&links[unit])
+		unit_links   := rt.arr_slice(&links[unit])
 		if len(unit_links) > 0 {
 			sum := 0
+
 			for link in unit_links {
 				sum += units[link.other].across + link.other_offset - link.own_offset
 			}
+
 			wanted[place] = sum / len(unit_links)
 		}
 	}
+
 	wanted_sum, placed_sum := 0, 0
+
 	for unit, place in rank {
 		start := wanted[place]
 		if place > 0 {
 			before := units[rank[place - 1]]
-			start = max(start, before.across + before.across_size + SITE_DIAGRAM_UNIT_GAP)
+			start   = max(start, before.across + before.across_size + SITE_DIAGRAM_UNIT_GAP)
 		}
 		units[unit].across = start
-		wanted_sum += wanted[place]
-		placed_sum += start
+		wanted_sum        += wanted[place]
+		placed_sum        += start
 	}
+
 	shift := (wanted_sum - placed_sum) / len(rank)
+
 	for unit in rank {
 		units[unit].across += shift
 	}
@@ -915,16 +1019,19 @@ site_diagram_rank_place :: proc(units: []Site_Diagram_Unit, rank: []int, links: 
 // share a point.
 site_diagram_spread :: proc(boxes: []Site_Diagram_Box, end_boxes: []int, chains: [][]int, units: []Site_Diagram_Unit, left_to_right: bool, sources: bool) -> []int {
 	across := rt.alloc_slice(int, len(end_boxes))
-	for box_index in 0 ..< len(boxes) {
+
+	for box_index in 0..<len(boxes) {
 		ends := rt.arr_make(Site_Diagram_Ordered)
+
 		for end_box, edge_index in end_boxes {
 			if end_box != box_index {
 				continue
 			}
 			chain := chains[edge_index]
-			next := units[chain[sources ? 1 : len(chain) - 2]]
-			rt.arr_push(&ends, Site_Diagram_Ordered{next.across + next.across_size / 2, edge_index})
+			next  := units[chain[sources ?1:len(chain) - 2]]
+			rt.arr_push(&ends, Site_Diagram_Ordered {next.across + next.across_size / 2, edge_index})
 		}
+
 		end_slice := rt.arr_slice(&ends)
 		if len(end_slice) == 0 {
 			continue
@@ -933,10 +1040,12 @@ site_diagram_spread :: proc(boxes: []Site_Diagram_Box, end_boxes: []int, chains:
 			sort.in_place_merge_sort(end_slice, site_diagram_ordered_less)
 		}
 		start, size := site_diagram_across_of(left_to_right, boxes[box_index].rectangle)
+
 		for end, place in end_slice {
 			across[end.edge] = start + size * (place + 1) / (len(end_slice) + 1)
 		}
 	}
+
 	return across
 }
 
@@ -955,107 +1064,125 @@ site_diagram_spread :: proc(boxes: []Site_Diagram_Box, end_boxes: []int, chains:
 //     lifeline.
 site_diagram_sequence_draw :: proc(sequence: ^Site_Diagram_Sequence, font: ^Site_Diagram_Font) -> (picture: Site_Diagram_Picture, problem: Site_Diagram_Problem) {
 	participants := rt.arr_slice(&sequence.participants)
-	messages := rt.arr_slice(&sequence.messages)
+	messages     := rt.arr_slice(&sequence.messages)
+
 	for participant in participants {
 		if problem = site_diagram_font_problem(font, participant.name, participant.line); problem.text != "" {
 			return
 		}
 	}
+
 	for message in messages {
 		if problem = site_diagram_font_problem(font, message.text, message.line); problem.text != "" {
 			return
 		}
 	}
-	count := len(participants)
-	names := rt.alloc_slice(Site_Diagram_Text, count)
-	widths := rt.alloc_slice(int, count)
+
+	count      := len(participants)
+	names      := rt.alloc_slice(Site_Diagram_Text, count)
+	widths     := rt.alloc_slice(int, count)
 	box_height := 0
+
 	for participant, index in participants {
-		names[index] = site_diagram_wrap(font, participant.name, SITE_DIAGRAM_PARTICIPANT_LABEL_LIMIT)
+		names[index]  = site_diagram_wrap(font, participant.name, SITE_DIAGRAM_PARTICIPANT_LABEL_LIMIT)
 		widths[index] = names[index].width + 2 * SITE_DIAGRAM_NODE_PADDING_X
-		box_height = max(box_height, names[index].height + 2 * SITE_DIAGRAM_NODE_PADDING_Y)
+		box_height    = max(box_height, names[index].height + 2 * SITE_DIAGRAM_NODE_PADDING_Y)
 	}
+
 	// The least distance between the middles of two columns: from the
 	// boxes, then from the messages.
 	needs := rt.alloc_slice(int, count)
-	for index in 1 ..< count {
+
+	for index in 1..<count {
 		needs[index] = (widths[index - 1] - widths[index - 1] / 2) + widths[index] / 2 + SITE_DIAGRAM_PARTICIPANT_GAP
 	}
-	spans := rt.arr_make(Site_Diagram_Span)
+
+	spans      := rt.arr_make(Site_Diagram_Span)
 	right_room := 0 // The room at the right of the last lifeline, for the loops of its messages.
+
 	for message in messages {
 		if message.from == message.to {
 			loop_text := site_diagram_wrap(font, message.text, SITE_DIAGRAM_SELF_LABEL_LIMIT)
 			loop_room := SITE_DIAGRAM_SELF_LOOP_WIDTH + 2 * SITE_DIAGRAM_MESSAGE_LABEL_PADDING + loop_text.width
 			if message.from + 1 < count {
-				rt.arr_push(&spans, Site_Diagram_Span{message.from, message.from + 1, loop_room})
+				rt.arr_push(&spans, Site_Diagram_Span {message.from, message.from + 1, loop_room})
 			} else {
 				right_room = max(right_room, loop_room)
 			}
 			continue
 		}
 		span_text := site_diagram_wrap(font, message.text, SITE_DIAGRAM_MESSAGE_LABEL_LIMIT)
-		rt.arr_push(&spans, Site_Diagram_Span{min(message.from, message.to), max(message.from, message.to), span_text.width + 2 * SITE_DIAGRAM_MESSAGE_LABEL_PADDING})
+		rt.arr_push(&spans, Site_Diagram_Span {min(message.from, message.to), max(message.from, message.to), span_text.width + 2 * SITE_DIAGRAM_MESSAGE_LABEL_PADDING})
 	}
-	middles := rt.alloc_slice(int, count)
-	middles[0] = SITE_DIAGRAM_MARGIN + widths[0] / 2
+
+	middles    := rt.alloc_slice(int, count)
+	middles[0]  = SITE_DIAGRAM_MARGIN + widths[0] / 2
 	span_slice := rt.arr_slice(&spans)
-	for index in 1 ..< count {
+
+	for index in 1..<count {
 		middles[index] = middles[index - 1] + needs[index]
+
 		for span in span_slice {
 			if span.right == index {
 				middles[index] = max(middles[index], middles[span.left] + span.distance)
 			}
 		}
 	}
-	last := count - 1
-	picture.kind = .Sequence
+
+	last         := count - 1
+	picture.kind  = .Sequence
 	picture.width = max(middles[last] + (widths[last] - widths[last] / 2), middles[last] + right_room) + SITE_DIAGRAM_MARGIN
 	picture.boxes = rt.arr_make(Site_Diagram_Box)
 	picture.lines = rt.arr_make(Site_Diagram_Line)
-	for index in 0 ..< count {
-		rectangle := Site_Diagram_Rectangle{middles[index] - widths[index] / 2, SITE_DIAGRAM_MARGIN, widths[index], box_height}
-		rt.arr_push(&picture.boxes, Site_Diagram_Box{kind = .Participant, rectangle = rectangle, text = names[index], text_place = site_diagram_text_centered(rectangle, names[index]), parent = -1})
+
+	for index in 0..<count {
+		rectangle := Site_Diagram_Rectangle {middles[index] - widths[index] / 2, SITE_DIAGRAM_MARGIN, widths[index], box_height}
+		rt.arr_push(&picture.boxes, Site_Diagram_Box {kind = .Participant, rectangle = rectangle, text = names[index], text_place = site_diagram_text_centered(rectangle, names[index]), parent = -1})
 	}
+
 	label_rectangle :: proc(place: Site_Diagram_Rectangle) -> Site_Diagram_Rectangle {
-		return Site_Diagram_Rectangle{place.x - SITE_DIAGRAM_LABEL_PADDING_X, place.y - SITE_DIAGRAM_LABEL_PADDING_Y, place.width + 2 * SITE_DIAGRAM_LABEL_PADDING_X, place.height + 2 * SITE_DIAGRAM_LABEL_PADDING_Y}
+		return Site_Diagram_Rectangle {place.x - SITE_DIAGRAM_LABEL_PADDING_X, place.y - SITE_DIAGRAM_LABEL_PADDING_Y, place.width + 2 * SITE_DIAGRAM_LABEL_PADDING_X, place.height + 2 * SITE_DIAGRAM_LABEL_PADDING_Y}
 	}
 	y := SITE_DIAGRAM_MARGIN + box_height + SITE_DIAGRAM_MESSAGE_GAP + SITE_DIAGRAM_LABEL_PADDING_Y
+
 	for message in messages {
 		points := rt.arr_make([2]int)
 		text: Site_Diagram_Text
 		place: Site_Diagram_Rectangle
 		if message.from == message.to {
 			middle := middles[message.from]
-			text = site_diagram_wrap(font, message.text, SITE_DIAGRAM_SELF_LABEL_LIMIT)
-			place = Site_Diagram_Rectangle{middle + SITE_DIAGRAM_SELF_LOOP_WIDTH + SITE_DIAGRAM_MESSAGE_LABEL_PADDING, y, text.width, text.height}
-			top := y + font.line_height / 2
+			text    = site_diagram_wrap(font, message.text, SITE_DIAGRAM_SELF_LABEL_LIMIT)
+			place   = Site_Diagram_Rectangle {middle + SITE_DIAGRAM_SELF_LOOP_WIDTH + SITE_DIAGRAM_MESSAGE_LABEL_PADDING, y, text.width, text.height}
+			top    := y + font.line_height / 2
 			bottom := max(top + SITE_DIAGRAM_SELF_LOOP_LEAST_HEIGHT, y + text.height + SITE_DIAGRAM_LABEL_PADDING_Y + SITE_DIAGRAM_ARROW_GAP)
-			rt.arr_push(&points, [2]int{middle, top})
-			rt.arr_push(&points, [2]int{middle + SITE_DIAGRAM_SELF_LOOP_WIDTH, top})
-			rt.arr_push(&points, [2]int{middle + SITE_DIAGRAM_SELF_LOOP_WIDTH, bottom})
-			rt.arr_push(&points, [2]int{middle, bottom})
+			rt.arr_push(&points, [2]int {middle, top})
+			rt.arr_push(&points, [2]int {middle + SITE_DIAGRAM_SELF_LOOP_WIDTH, top})
+			rt.arr_push(&points, [2]int {middle + SITE_DIAGRAM_SELF_LOOP_WIDTH, bottom})
+			rt.arr_push(&points, [2]int {middle, bottom})
 			y = bottom + SITE_DIAGRAM_MESSAGE_GAP + SITE_DIAGRAM_LABEL_PADDING_Y
 		} else {
 			left, right := min(message.from, message.to), max(message.from, message.to)
-			room := middles[right] - middles[left] - 2 * SITE_DIAGRAM_MESSAGE_LABEL_PADDING
-			text = site_diagram_wrap(font, message.text, min(room, SITE_DIAGRAM_MESSAGE_LABEL_LIMIT))
-			place = Site_Diagram_Rectangle{(middles[left] + middles[right]) / 2 - text.width / 2, y, text.width, text.height}
-			arrow := y + text.height + SITE_DIAGRAM_LABEL_PADDING_Y + SITE_DIAGRAM_ARROW_GAP
-			rt.arr_push(&points, [2]int{middles[message.from], arrow})
-			rt.arr_push(&points, [2]int{middles[message.to], arrow})
+			room        := middles[right] - middles[left] - 2 * SITE_DIAGRAM_MESSAGE_LABEL_PADDING
+			text         = site_diagram_wrap(font, message.text, min(room, SITE_DIAGRAM_MESSAGE_LABEL_LIMIT))
+			place        = Site_Diagram_Rectangle {(middles[left] + middles[right]) / 2 - text.width / 2, y, text.width, text.height}
+			arrow       := y + text.height + SITE_DIAGRAM_LABEL_PADDING_Y + SITE_DIAGRAM_ARROW_GAP
+			rt.arr_push(&points, [2]int {middles[message.from], arrow})
+			rt.arr_push(&points, [2]int {middles[message.to], arrow})
 			y = arrow + SITE_DIAGRAM_MESSAGE_GAP + SITE_DIAGRAM_LABEL_PADDING_Y
 		}
-		rt.arr_push(&picture.boxes, Site_Diagram_Box{kind = .Edge_Label, rectangle = label_rectangle(place), text = text, text_place = place, parent = -1})
-		rt.arr_push(&picture.lines, Site_Diagram_Line{kind = .Message, style = .Solid, points = rt.arr_slice(&points), arrow = true, from_box = message.from, to_box = message.to, label_box = len(rt.arr_slice(&picture.boxes)) - 1})
+		rt.arr_push(&picture.boxes, Site_Diagram_Box {kind = .Edge_Label, rectangle = label_rectangle(place), text = text, text_place = place, parent = -1})
+		rt.arr_push(&picture.lines, Site_Diagram_Line {kind = .Message, style = .Solid, points = rt.arr_slice(&points), arrow = true, from_box = message.from, to_box = message.to, label_box = len(rt.arr_slice(&picture.boxes)) - 1})
 	}
+
 	end := y - SITE_DIAGRAM_LABEL_PADDING_Y
-	for index in 0 ..< count {
-		points := rt.alloc_slice([2]int, 2)
-		points[0] = [2]int{middles[index], SITE_DIAGRAM_MARGIN + box_height}
-		points[1] = [2]int{middles[index], end}
-		rt.arr_push(&picture.lines, Site_Diagram_Line{kind = .Lifeline, style = .Solid, points = points, from_box = index, to_box = index, label_box = -1})
+
+	for index in 0..<count {
+		points   := rt.alloc_slice([2]int, 2)
+		points[0] = [2]int {middles[index], SITE_DIAGRAM_MARGIN + box_height}
+		points[1] = [2]int {middles[index], end}
+		rt.arr_push(&picture.lines, Site_Diagram_Line {kind = .Lifeline, style = .Solid, points = points, from_box = index, to_box = index, label_box = -1})
 	}
+
 	picture.height = end + SITE_DIAGRAM_MARGIN
-	return picture, Site_Diagram_Problem{}
+	return picture, Site_Diagram_Problem {}
 }

@@ -30,7 +30,7 @@ root_tables_start :: proc "contextless" () {
 		fail("cannot read the process slots of the machine", .Wrong_State)
 	}
 	places := int(machine_process_slots) - 1
-	words := root_ring.root_wait_words(places)
+	words  := root_ring.root_wait_words(places)
 	sizes := u64.[
 		u64(places) * size_of(Started),
 		u64(places) * size_of(bool),

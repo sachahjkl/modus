@@ -13,8 +13,8 @@ TEST_PLAN_CAPACITY :: 64
 
 test_plan :: proc(principal: u64, count: u32, capacity := TEST_PLAN_CAPACITY) -> Plan_Spec {
 	bytes, _ := plan_bytes_for(max(int(count), capacity))
-	raw := _rt.heap_alloc(bytes)
-	buf := ([^]u8)(raw)[:bytes]
+	raw      := _rt.heap_alloc(bytes)
+	buf      := ([^]u8)(raw)[:bytes]
 	memory.bytes_zero(buf)
 	plan := plan_of_memory(principal, buf)
 	plan.entry_count = count
@@ -31,7 +31,7 @@ test_plan_copy :: proc(plan: ^Plan_Spec) -> Plan_Spec {
 
 test_difference :: proc(capacity := 2 * TEST_PLAN_CAPACITY) -> Plan_Difference {
 	byte_len := size_of(Plan_Diff_Item) * capacity
-	raw := _rt.heap_alloc(byte_len)
+	raw      := _rt.heap_alloc(byte_len)
 	memory.bytes_zero(([^]u8)(raw)[:byte_len])
 	return {changes = ([^]Plan_Diff_Item)(raw)[:capacity]}
 }

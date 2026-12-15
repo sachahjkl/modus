@@ -16,22 +16,22 @@ Element_Tokens :: struct {
 	surface_pointer_over: graphics.Color, // A button under the pointer or with the focus.
 	surface_chosen:       graphics.Color, // A chosen row; a button with the focus under the pointer.
 	// The lines.
-	divider:              graphics.Color, // A line between two parts that the reader tells apart with no line too: no contrast asked.
-	border:               graphics.Color, // A line that a reader needs to see an element: 3 to 1 on each surface.
-	focus_outline:        graphics.Color, // The outline of the element with the focus.
+	divider:       graphics.Color, // A line between two parts that the reader tells apart with no line too: no contrast asked.
+	border:        graphics.Color, // A line that a reader needs to see an element: 3 to 1 on each surface.
+	focus_outline: graphics.Color, // The outline of the element with the focus.
 	// The texts.
-	text:                 graphics.Color,
-	text_dim:             graphics.Color, // A text of less weight: a unit, a caption.
-	text_strong:          graphics.Color, // The text that an input types.
-	text_on_chosen:       graphics.Color, // A text on surface_chosen.
+	text:        graphics.Color,
+	text_dim:    graphics.Color, // A text of less weight: a unit, a caption.
+	text_strong: graphics.Color, // The text that an input types.
+	text_on_chosen: graphics.Color, // A text on surface_chosen.
 	// The states, each drawn as a text.
-	expected:             graphics.Color, // An expected answer; a process that runs.
-	warning:              graphics.Color, // A state that asks for attention and is not a failure.
-	failed:               graphics.Color, // A failure.
+	expected: graphics.Color, // An expected answer; a process that runs.
+	warning:  graphics.Color, // A state that asks for attention and is not a failure.
+	failed:   graphics.Color, // A failure.
 	// The spacing tokens, in logical pixels.
-	gap:                  i32,
-	margin:               i32,
-	title:                i32,
+	gap:    i32,
+	margin: i32,
+	title:  i32,
 }
 
 // tokens_for gives the element tokens of an appearance and a contrast mode.
@@ -43,28 +43,28 @@ tokens_for :: proc "contextless" (appearance: graphics.Appearance, contrast_mode
 	}
 	colors := graphics.colors_for_contrast_mode(contrast_mode, appearance == .Dark)
 	return {
-		surface_background   = colors.background,
-		surface_card         = colors.card_top,
-		surface_recess       = colors.recess,
-		surface_track        = colors.track,
+		surface_background = colors.background,
+		surface_card       = colors.card_top,
+		surface_recess     = colors.recess,
+		surface_track      = colors.track,
 		// The button of the interface package under the pointer.
 		surface_pointer_over = graphics.shade(colors.title, 60),
 		surface_chosen       = colors.chosen,
-		divider              = colors.point,
-		border               = colors.dim,
-		focus_outline        = colors.text_strong,
-		text                 = colors.text,
-		text_dim             = colors.dim,
-		text_strong          = colors.text_strong,
+		divider       = colors.point,
+		border        = colors.dim,
+		focus_outline = colors.text_strong,
+		text        = colors.text,
+		text_dim    = colors.dim,
+		text_strong = colors.text_strong,
 		// White on the chosen blue in each appearance; the forced high
 		// contrast modes keep a dark blue, so white stays on it too.
-		text_on_chosen       = graphics.COLOR_WHITE,
-		expected             = colors.process,
-		warning              = colors.warning,
-		failed               = colors.failed,
-		gap                  = graphics.GAP,
-		margin               = graphics.MARGIN,
-		title                = graphics.TITLE,
+		text_on_chosen = graphics.COLOR_WHITE,
+		expected       = colors.process,
+		warning        = colors.warning,
+		failed         = colors.failed,
+		gap    = graphics.GAP,
+		margin = graphics.MARGIN,
+		title  = graphics.TITLE,
 	}, true
 }
 

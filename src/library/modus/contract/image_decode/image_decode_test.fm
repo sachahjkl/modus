@@ -40,9 +40,9 @@ Byte_Buf :: struct {
 
 @(private = "file")
 buf_make :: proc(initial_cap: int) -> Byte_Buf {
-	c := initial_cap < 64 ? 64 : initial_cap
+	c   := initial_cap < 64 ?64: initial_cap
 	ptr := ([^]u8)(_rt.heap_alloc(c))
-	return Byte_Buf{data = ptr, len = 0, cap = c}
+	return Byte_Buf {data = ptr, len = 0, cap = c}
 }
 
 @(private = "file")
@@ -50,8 +50,8 @@ buf_destroy :: proc(b: ^Byte_Buf) {
 	if b != nil && b.data != nil {
 		_rt.heap_free(b.data)
 		b.data = nil
-		b.len = 0
-		b.cap = 0
+		b.len  = 0
+		b.cap  = 0
 	}
 }
 
@@ -59,10 +59,12 @@ buf_destroy :: proc(b: ^Byte_Buf) {
 buf_reserve :: proc(b: ^Byte_Buf, extra: int) {
 	need := b.len + extra
 	if need <= b.cap do return
-	new_cap := b.cap < 64 ? 64 : b.cap
+	new_cap := b.cap < 64 ?64: b.cap
+
 	for new_cap < need {
 		new_cap *= 2
 	}
+
 	new_ptr := ([^]u8)(_rt.heap_alloc(new_cap))
 	if b.len > 0 {
 		copy(new_ptr[:b.len], b.data[:b.len])
@@ -71,14 +73,14 @@ buf_reserve :: proc(b: ^Byte_Buf, extra: int) {
 		_rt.heap_free(b.data)
 	}
 	b.data = new_ptr
-	b.cap = new_cap
+	b.cap  = new_cap
 }
 
 @(private = "file")
 buf_push :: proc(b: ^Byte_Buf, v: u8) {
 	buf_reserve(b, 1)
 	b.data[b.len] = v
-	b.len += 1
+	b.len        += 1
 }
 
 @(private = "file")
@@ -123,6 +125,7 @@ all_bytes_equal :: proc(buf: []u8, expected: u8) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -131,11 +134,13 @@ slices_equal :: proc(a, b: []u8) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		if a[i] != b[i] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -162,7 +167,7 @@ append_u32_be :: proc(dst: ^Byte_Buf, v: u32) {
 append_png_chunk :: proc(dst: ^Byte_Buf, chunk_type: [4]u8, payload: []u8) {
 	append_u32_be(dst, u32(len(payload)))
 	type_start := dst.len
-	ct := chunk_type
+	ct         := chunk_type
 	buf_push_slice(dst, ct[:])
 	buf_push_slice(dst, payload)
 	crc := png_crc32(dst.data[type_start:dst.len])
@@ -174,27 +179,27 @@ encode_png_filter_row :: proc(filter: Png_Filter, raw_out: []u8, curr: []u8, pre
 	n := len(curr)
 	switch filter {
 	case .None:
-		for i in 0 ..< n {
+		for i in 0..<n {
 			raw_out[i] = curr[i]
 		}
 	case .Sub:
-		for i in 0 ..< n {
-			left := i >= bpp ? curr[i - bpp] : 0
+		for i in 0..<n {
+			left      := i >= bpp ?curr[i - bpp]: 0
 			raw_out[i] = curr[i] - left
 		}
 	case .Up:
-		for i in 0 ..< n {
+		for i in 0..<n {
 			raw_out[i] = curr[i] - prev[i]
 		}
 	case .Average:
-		for i in 0 ..< n {
-			left := i >= bpp ? curr[i - bpp] : 0
+		for i in 0..<n {
+			left      := i >= bpp ?curr[i - bpp]: 0
 			raw_out[i] = curr[i] - u8((u16(left) + u16(prev[i])) >> 1)
 		}
 	case .Paeth:
-		for i in 0 ..< n {
-			left := i >= bpp ? curr[i - bpp] : 0
-			up_left := i >= bpp ? prev[i - bpp] : 0
+		for i in 0..<n {
+			left      := i >= bpp ?curr[i - bpp]: 0
+			up_left   := i >= bpp ?prev[i - bpp]: 0
 			raw_out[i] = curr[i] - paeth_predictor(left, prev[i], up_left)
 		}
 	}
@@ -211,10 +216,11 @@ Bit_Emitter_Lsb :: struct {
 lsb_emit :: proc(e: ^Bit_Emitter_Lsb, bits: u32, count: u32) {
 	e.buf |= u64(bits) << e.cnt
 	e.cnt += count
+
 	for e.cnt >= 8 {
 		buf_push(e.out, u8(e.buf & 0xFF))
 		e.buf >>= 8
-		e.cnt -= 8
+		e.cnt  -= 8
 	}
 }
 
@@ -249,12 +255,13 @@ zlib_compress_test :: proc(raw: []u8, mode: Deflate_Test_Mode) -> Byte_Buf {
 	switch mode {
 	case .Stored:
 		offset := 0
+
 		for {
 			remaining := len(raw) - offset
-			chunk := min(remaining, 65535)
-			is_final := offset + chunk == len(raw)
-			buf_push(&out, is_final ? u8(0x01) : u8(0x00))
-			l := u16(chunk)
+			chunk     := min(remaining, 65535)
+			is_final  := offset + chunk == len(raw)
+			buf_push(&out, is_final ?u8(0x01): u8(0x00))
+			l  := u16(chunk)
 			nl := ~l
 			buf_push(&out, u8(l))
 			buf_push(&out, u8(l >> 8))
@@ -268,10 +275,11 @@ zlib_compress_test :: proc(raw: []u8, mode: Deflate_Test_Mode) -> Byte_Buf {
 		}
 
 	case .Fixed_Huffman:
-		e := Bit_Emitter_Lsb{out = &out}
+		e := Bit_Emitter_Lsb {out = &out}
 		lsb_emit(&e, 1, 1) // BFINAL = 1
 		lsb_emit(&e, 1, 2) // BTYPE = 01 (fixed Huffman)
 		i := 0
+
 		for i < len(raw) {
 			// Emit an LZ77 RLE back-reference (distance=1) whenever 4+ identical bytes appear.
 			run := 1
@@ -297,6 +305,7 @@ zlib_compress_test :: proc(raw: []u8, mode: Deflate_Test_Mode) -> Byte_Buf {
 			}
 			i += 1
 		}
+
 		// EOB (256): 7-bit code 0.
 		lsb_emit_huff(&e, 0, 7)
 		lsb_flush(&e)
@@ -305,40 +314,44 @@ zlib_compress_test :: proc(raw: []u8, mode: Deflate_Test_Mode) -> Byte_Buf {
 		// Build a valid dynamic Huffman block with uniform 9-bit codes for all 257
 		// symbols (0..255 + EOB=256) plus length sym 257 (length 3) and 1-bit dist sym 0,
 		// encoded using dynamic code-length symbols including repeat code 16!
-		e := Bit_Emitter_Lsb{out = &out}
+		e := Bit_Emitter_Lsb {out = &out}
 		lsb_emit(&e, 1, 1) // BFINAL = 1
 		lsb_emit(&e, 2, 2) // BTYPE = 10 (dynamic Huffman)
 		// HLIT = 258 (257 + 1): symbols 0..257 (0..255 literals, 256 EOB, 257 len=3).
 		// HDIST = 1 (1 + 0): distance symbol 0 (distance = 1).
 		// HCLEN = 19 (4 + 15): emit all 19 code-length lengths.
-		lsb_emit(&e, 1, 5)  // HLIT - 257 = 1 -> 258
-		lsb_emit(&e, 0, 5)  // HDIST - 1 = 0 -> 1
+		lsb_emit(&e, 1, 5) // HLIT - 257 = 1 -> 258
+		lsb_emit(&e, 0, 5) // HDIST - 1 = 0 -> 1
 		lsb_emit(&e, 15, 4) // HCLEN - 4 = 15 -> 19
 		// Code-length alphabet: we only use symbols 1 (len=2), 8 (len=2), 9 (len=2), 16 (len=2).
 		// Canonical codes: sym 1 -> 00, sym 8 -> 01, sym 9 -> 10, sym 16 -> 11.
 		cl_lens: [19]u8
-		cl_lens[1] = 2
-		cl_lens[8] = 2
-		cl_lens[9] = 2
+		cl_lens[1]  = 2
+		cl_lens[8]  = 2
+		cl_lens[9]  = 2
 		cl_lens[16] = 2
-		order := DEFLATE_CODELEN_ORDER
-		for k in 0 ..< 19 {
+		order      := DEFLATE_CODELEN_ORDER
+
+		for k in 0..<19 {
 			lsb_emit(&e, u32(cl_lens[order[k]]), 3)
 		}
+
 		// Lit/len lengths (258 symbols):
 		//   0..253 -> 8 bits (254 symbols)
 		//   254..257 -> 9 bits (4 symbols)
 		// Kraft sum: 254 / 256 + 4 / 512 = 512/512 = 1.0.
 		lsb_emit_huff(&e, 0b01, 2) // literal 8 (count = 1)
-		for _ in 0 ..< 42 {
+
+		for _ in 0..<42 {
 			lsb_emit_huff(&e, 0b11, 2) // sym 16 (repeat previous)
-			lsb_emit(&e, 3, 2)         // repeat 3 + 3 = 6 times
+			lsb_emit(&e, 3, 2) // repeat 3 + 3 = 6 times
 		}
+
 		lsb_emit_huff(&e, 0b01, 2) // literal 8 (count = 254)
 		// Emit 4 copies of length 9: literal '9' (code 10), then sym 16 repeat 3 times.
 		lsb_emit_huff(&e, 0b10, 2) // literal 9 (count = 1)
 		lsb_emit_huff(&e, 0b11, 2) // sym 16
-		lsb_emit(&e, 0, 2)         // repeat 3 + 0 = 3 times (total = 4)
+		lsb_emit(&e, 0, 2) // repeat 3 + 0 = 3 times (total = 4)
 		// Distance lengths (1 symbol): sym 0 has length 1 -> code 00.
 		lsb_emit_huff(&e, 0b00, 2) // literal 1
 
@@ -347,10 +360,11 @@ zlib_compress_test :: proc(raw: []u8, mode: Deflate_Test_Mode) -> Byte_Buf {
 		//   length 9: syms 254..257 -> codes 508, 509, 510, 511 (9 bits)
 		// Distance tree: sym 0 -> code 0 (1 bit).
 		i := 0
+
 		for i < len(raw) {
 			if i > 0 && i + 3 <= len(raw) && raw[i] == raw[i - 1] && raw[i + 1] == raw[i - 1] && raw[i + 2] == raw[i - 1] {
 				lsb_emit_huff(&e, 511, 9) // sym 257 (length 3)
-				lsb_emit_huff(&e, 0, 1)   // dist sym 0 (distance 1)
+				lsb_emit_huff(&e, 0, 1) // dist sym 0 (distance 1)
 				i += 3
 				continue
 			}
@@ -362,6 +376,7 @@ zlib_compress_test :: proc(raw: []u8, mode: Deflate_Test_Mode) -> Byte_Buf {
 			}
 			i += 1
 		}
+
 		// EOB = sym 256 -> code 510 (9 bits).
 		lsb_emit_huff(&e, 510, 9)
 		lsb_flush(&e)
@@ -383,23 +398,23 @@ build_test_png :: proc(
 	trns: []u8 = nil,
 	split_idat_size := 0,
 ) -> Byte_Buf {
-	bpp := png_bytes_per_pixel(color_type)
-	row_bytes := int(width) * bpp
+	bpp        := png_bytes_per_pixel(color_type)
+	row_bytes  := int(width) * bpp
 	raw_stream := alloc_zero_bytes(int(height) * (1 + row_bytes))
 	defer free_bytes(raw_stream)
 	zero_row := alloc_zero_bytes(row_bytes)
 	defer free_bytes(zero_row)
 
-	for y in 0 ..< int(height) {
-		f := row_filters[y % len(row_filters)]
+	for y in 0..<int(height) {
+		f         := row_filters[y % len(row_filters)]
 		dst_start := y * (1 + row_bytes)
 		raw_stream[dst_start] = u8(f)
 		curr := pixel_data[y * row_bytes:(y + 1) * row_bytes]
-		prev := y == 0 ? zero_row : pixel_data[(y - 1) * row_bytes:y * row_bytes]
+		prev := y == 0 ?zero_row: pixel_data[(y - 1) * row_bytes:y * row_bytes]
 		encode_png_filter_row(f, raw_stream[dst_start + 1:dst_start + 1 + row_bytes], curr, prev, bpp)
 	}
 
-	zdata := zlib_compress_test(raw_stream, deflate_mode)
+	zdata  := zlib_compress_test(raw_stream, deflate_mode)
 	zslice := buf_slice(&zdata)
 
 	png := buf_make(len(zslice) + 128)
@@ -409,8 +424,8 @@ build_test_png :: proc(
 	ihdr: [13]u8
 	byte_order.write_u32_big_endian(ihdr[:], 0, width)
 	byte_order.write_u32_big_endian(ihdr[:], 4, height)
-	ihdr[8] = 8
-	ihdr[9] = u8(color_type)
+	ihdr[8]  = 8
+	ihdr[9]  = u8(color_type)
 	ihdr[10] = 0
 	ihdr[11] = 0
 	ihdr[12] = 0
@@ -418,11 +433,13 @@ build_test_png :: proc(
 
 	if len(palette) > 0 {
 		plte := alloc_zero_bytes(len(palette) * 3)
+
 		for entry, idx in palette {
-			plte[idx * 3] = entry[0]
+			plte[idx * 3]     = entry[0]
 			plte[idx * 3 + 1] = entry[1]
 			plte[idx * 3 + 2] = entry[2]
 		}
+
 		append_png_chunk(&png, {'P', 'L', 'T', 'E'}, plte)
 		free_bytes(plte)
 	}
@@ -432,6 +449,7 @@ build_test_png :: proc(
 
 	if split_idat_size > 0 {
 		off := 0
+
 		for off < len(zslice) {
 			end := min(off + split_idat_size, len(zslice))
 			append_png_chunk(&png, {'I', 'D', 'A', 'T'}, zslice[off:end])
@@ -463,10 +481,11 @@ msb_emit :: proc(e: ^Bit_Emitter_Msb, bits: u32, count: u32) {
 	if count == 0 {
 		return
 	}
-	e.buf = (e.buf << count) | u64(bits & ((u32(1) << count) - 1))
+	e.buf  = (e.buf << count) | u64(bits & ((u32(1) << count) - 1))
 	e.cnt += count
+
 	for e.cnt >= 8 {
-		b := u8((e.buf >> (e.cnt - 8)) & 0xFF)
+		b     := u8((e.buf >> (e.cnt - 8)) & 0xFF)
 		e.cnt -= 8
 		buf_push(e.out, b)
 		if b == 0xFF {
@@ -485,14 +504,14 @@ msb_flush_ones :: proc(e: ^Bit_Emitter_Msb) {
 
 // Standard ITU-T T.81 Annex K luminance DC and AC Huffman specs.
 @(private = "file")
-STD_DC_COUNTS :: [16]u8{0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0}
+STD_DC_COUNTS :: [16]u8 {0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0}
 @(private = "file")
-STD_DC_SYMS :: [12]u8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+STD_DC_SYMS :: [12]u8 {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
 
 @(private = "file")
-STD_AC_COUNTS :: [16]u8{0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7D}
+STD_AC_COUNTS :: [16]u8 {0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7D}
 @(private = "file")
-STD_AC_SYMS :: [162]u8{
+STD_AC_SYMS :: [162]u8 {
 	0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12,
 	0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07,
 	0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xA1, 0x08,
@@ -526,17 +545,20 @@ Huff_Encode_Table :: struct {
 build_huff_encode_table :: proc(counts: [16]u8, syms: []u8) -> Huff_Encode_Table {
 	t: Huff_Encode_Table
 	code := u32(0)
-	idx := 0
-	for length in u32(1) ..= 16 {
-		for _ in 0 ..< int(counts[length - 1]) {
-			s := syms[idx]
+	idx  := 0
+
+	for length in u32(1)..=16 {
+		for _ in 0..<int(counts[length - 1]) {
+			s        := syms[idx]
 			t.code[s] = code
 			t.bits[s] = length
-			code += 1
-			idx += 1
+			code     += 1
+			idx      += 1
 		}
+
 		code <<= 1
 	}
+
 	return t
 }
 
@@ -545,11 +567,13 @@ jpeg_category_and_bits :: proc(val: i32) -> (cat: u32, bits: u32) {
 	if val == 0 {
 		return 0, 0
 	}
-	abs_v := val < 0 ? u32(-val) : u32(val)
-	c := u32(0)
+	abs_v := val < 0 ?u32(-val): u32(val)
+	c     := u32(0)
+
 	for (u32(1) << c) <= abs_v {
 		c += 1
 	}
+
 	if val < 0 {
 		return c, u32(val + i32((u32(1) << c) - 1))
 	}
@@ -561,52 +585,62 @@ jpeg_category_and_bits :: proc(val: i32) -> (cat: u32, bits: u32) {
 forward_dct_8x8 :: proc(pixels: [64]u8, qt: [64]u8) -> [64]i32 {
 	out: [64]i32
 	inv_sqrt2 := 1.0 / intrinsics.sqrt(2.0)
-	for v in 0 ..< 8 {
-		cv := v == 0 ? inv_sqrt2 : 1.0
-		for u in 0 ..< 8 {
-			cu := u == 0 ? inv_sqrt2 : 1.0
+
+	for v in 0..<8 {
+		cv := v == 0 ?inv_sqrt2: 1.0
+
+		for u in 0..<8 {
+			cu  := u == 0 ?inv_sqrt2: 1.0
 			sum := 0.0
-			for y in 0 ..< 8 {
+
+			for y in 0..<8 {
 				// Angle in turns is (2*y + 1) * v / 32.
 				cy := math.cosine(math.Turns(f64(2 * y + 1) * f64(v) / 32.0))
-				for x in 0 ..< 8 {
-					cx := math.cosine(math.Turns(f64(2 * x + 1) * f64(u) / 32.0))
+
+				for x in 0..<8 {
+					cx  := math.cosine(math.Turns(f64(2 * x + 1) * f64(u) / 32.0))
 					sum += (f64(pixels[y * 8 + x]) - 128.0) * cx * cy
 				}
 			}
-			coeff := 0.25 * cu * cv * sum
+
+			coeff         := 0.25 * cu * cv * sum
 			out[v * 8 + u] = i32(round_f64(coeff / f64(qt[v * 8 + u])))
 		}
 	}
+
 	return out
 }
 
 @(private = "file")
 encode_jpeg_block :: proc(e: ^Bit_Emitter_Msb, qcoeffs: [64]i32, dc_pred: ^i32, dc_enc, ac_enc: ^Huff_Encode_Table) {
-	diff := qcoeffs[0] - dc_pred^
-	dc_pred^ = qcoeffs[0]
+	diff      := qcoeffs[0] - dc_pred^
+	dc_pred^   = qcoeffs[0]
 	cat, bits := jpeg_category_and_bits(diff)
 	msb_emit(e, dc_enc.code[cat], dc_enc.bits[cat])
 	msb_emit(e, bits, cat)
 
-	zigzag := JPEG_ZIGZAG
+	zigzag   := JPEG_ZIGZAG
 	zero_run := 0
-	for k in 1 ..< 64 {
+
+	for k in 1..<64 {
 		val := qcoeffs[zigzag[k]]
 		if val == 0 {
 			zero_run += 1
 			continue
 		}
+
 		for zero_run >= 16 {
 			msb_emit(e, ac_enc.code[0xF0], ac_enc.bits[0xF0])
 			zero_run -= 16
 		}
+
 		ac_cat, ac_bits := jpeg_category_and_bits(val)
 		rs := u8((zero_run << 4) | int(ac_cat))
 		msb_emit(e, ac_enc.code[rs], ac_enc.bits[rs])
 		msb_emit(e, ac_bits, ac_cat)
 		zero_run = 0
 	}
+
 	if zero_run > 0 {
 		msb_emit(e, ac_enc.code[0x00], ac_enc.bits[0x00])
 	}
@@ -628,19 +662,21 @@ build_test_jpeg :: proc(
 	buf_push(&out, 0xFF)
 	buf_push(&out, 0xE0)
 	append_u16_be(&out, 16)
-	jfif := [14]u8{'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0}
+	jfif := [14]u8 {'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0}
 	buf_push_slice(&out, jfif[:])
 	buf_push(&out, 0xFF)
 	buf_push(&out, 0xFE)
 	append_u16_be(&out, 6)
-	com := [4]u8{'t', 'e', 's', 't'}
+	com := [4]u8 {'t', 'e', 's', 't'}
 	buf_push_slice(&out, com[:])
 
 	// DQT (table 0, 8-bit)
 	qt: [64]u8
+
 	for &q in qt {
 		q = qt_val
 	}
+
 	buf_push(&out, 0xFF)
 	buf_push(&out, 0xDB)
 	append_u16_be(&out, 67)
@@ -649,9 +685,9 @@ build_test_jpeg :: proc(
 
 	// DHT (DC 0 and AC 0)
 	dc_counts := STD_DC_COUNTS
-	dc_syms := STD_DC_SYMS
+	dc_syms   := STD_DC_SYMS
 	ac_counts := STD_AC_COUNTS
-	ac_syms := STD_AC_SYMS
+	ac_syms   := STD_AC_SYMS
 	buf_push(&out, 0xFF)
 	buf_push(&out, 0xC4)
 	append_u16_be(&out, u16(2 + 1 + 16 + len(dc_syms) + 1 + 16 + len(ac_syms)))
@@ -669,7 +705,7 @@ build_test_jpeg :: proc(
 		append_u16_be(&out, restart_interval)
 	}
 
-	nf := subsampling == .Grayscale ? 1 : 3
+	nf := subsampling == .Grayscale ?1: 3
 	h_max, v_max := 1, 1
 	switch subsampling {
 	case .Grayscale, .Subsampling_444:
@@ -689,12 +725,12 @@ build_test_jpeg :: proc(
 	append_u16_be(&out, u16(width))
 	buf_push(&out, u8(nf))
 	if nf == 1 {
-		c1 := [3]u8{1, 0x11, 0}
+		c1 := [3]u8 {1, 0x11, 0}
 		buf_push_slice(&out, c1[:])
 	} else {
-		c1 := [3]u8{1, u8((h_max << 4) | v_max), 0}
-		c2 := [3]u8{2, 0x11, 0}
-		c3 := [3]u8{3, 0x11, 0}
+		c1 := [3]u8 {1, u8((h_max << 4) | v_max), 0}
+		c2 := [3]u8 {2, 0x11, 0}
+		c3 := [3]u8 {3, 0x11, 0}
 		buf_push_slice(&out, c1[:])
 		buf_push_slice(&out, c2[:])
 		buf_push_slice(&out, c3[:])
@@ -705,19 +741,21 @@ build_test_jpeg :: proc(
 	buf_push(&out, 0xDA)
 	append_u16_be(&out, u16(6 + 2 * nf))
 	buf_push(&out, u8(nf))
-	for c in 1 ..= nf {
+
+	for c in 1..=nf {
 		buf_push(&out, u8(c))
 		buf_push(&out, 0x00) // DC table 0, AC table 0
 	}
-	sos_tail := [3]u8{0, 63, 0} // Ss=0, Se=63, Ah/Al=0
+
+	sos_tail := [3]u8 {0, 63, 0} // Ss=0, Se=63, Ah/Al=0
 	buf_push_slice(&out, sos_tail[:])
 
 	dc_enc := build_huff_encode_table(dc_counts, dc_syms[:])
 	ac_enc := build_huff_encode_table(ac_counts, ac_syms[:])
-	e := Bit_Emitter_Msb{out = &out}
+	e      := Bit_Emitter_Msb {out = &out}
 
-	mcu_w := h_max * 8
-	mcu_h := v_max * 8
+	mcu_w  := h_max * 8
+	mcu_h  := v_max * 8
 	mcus_x := (width + mcu_w - 1) / mcu_w
 	mcus_y := (height + mcu_h - 1) / mcu_h
 	dc_pred: [3]i32
@@ -730,8 +768,8 @@ build_test_jpeg :: proc(
 		return plane[cy * w + cx]
 	}
 
-	for my in 0 ..< mcus_y {
-		for mx in 0 ..< mcus_x {
+	for my in 0..<mcus_y {
+		for mx in 0..<mcus_x {
 			if restart_interval > 0 && mcu_idx > 0 && mcu_idx % int(restart_interval) == 0 {
 				msb_flush_ones(&e)
 				buf_push(&out, 0xFF)
@@ -739,33 +777,40 @@ build_test_jpeg :: proc(
 				rst_num = (rst_num + 1) & 7
 				dc_pred = {}
 			}
-			for by in 0 ..< v_max {
-				for bx in 0 ..< h_max {
+
+			for by in 0..<v_max {
+				for bx in 0..<h_max {
 					block: [64]u8
-					for py in 0 ..< 8 {
-						for px in 0 ..< 8 {
+
+					for py in 0..<8 {
+						for px in 0..<8 {
 							block[py * 8 + px] = sample_clamped(y_plane, width, height, mx * mcu_w + bx * 8 + px, my * mcu_h + by * 8 + py)
 						}
 					}
+
 					encode_jpeg_block(&e, forward_dct_8x8(block, qt), &dc_pred[0], &dc_enc, &ac_enc)
 				}
 			}
+
 			if nf == 3 {
 				cb_blk, cr_blk: [64]u8
-				for py in 0 ..< 8 {
-					for px in 0 ..< 8 {
+
+				for py in 0..<8 {
+					for px in 0..<8 {
 						sx := mx * mcu_w + px * h_max
 						sy := my * mcu_h + py * v_max
 						cb_blk[py * 8 + px] = sample_clamped(cb_plane, width, height, sx, sy)
 						cr_blk[py * 8 + px] = sample_clamped(cr_plane, width, height, sx, sy)
 					}
 				}
+
 				encode_jpeg_block(&e, forward_dct_8x8(cb_blk, qt), &dc_pred[1], &dc_enc, &ac_enc)
 				encode_jpeg_block(&e, forward_dct_8x8(cr_blk, qt), &dc_pred[2], &dc_enc, &ac_enc)
 			}
 			mcu_idx += 1
 		}
 	}
+
 	msb_flush_ones(&e)
 	buf_push(&out, 0xFF)
 	buf_push(&out, 0xD9) // EOI
@@ -787,10 +832,11 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 	_, ok_f3 := image_format_of_word(3)
 	testing.expect(t, !ok_f3, "format 3 must be refused")
 
-	for w in u8(0) ..= 9 {
+	for w in u8(0)..=9 {
 		_, ok := image_decode_refusal_of_word(w)
 		testing.expect(t, ok, "refusal word must be valid")
 	}
+
 	_, ok_r10 := image_decode_refusal_of_word(10)
 	testing.expect(t, !ok_r10, "refusal 10 must be refused")
 
@@ -802,7 +848,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 	_, ok_flt5 := png_filter_of_word(5)
 	testing.expect(t, !ok_flt5, "PNG filter 5 must be refused")
 
-	_, ok_m0 := jpeg_marker_of_word(0x00)
+	_, ok_m0  := jpeg_marker_of_word(0x00)
 	_, ok_mc1 := jpeg_marker_of_word(0xC1)
 	testing.expect(t, !ok_m0 && !ok_mc1, "unknown JPEG markers must be refused")
 }
@@ -819,27 +865,28 @@ png_decodes_all_color_types_filters_and_deflate_modes :: proc(t: ^testing.T) {
 	defer free_bytes(scratch_big)
 	defer free_bytes(scratch_min)
 
-	all_filters := [5]Png_Filter{.None, .Sub, .Up, .Average, .Paeth}
-	deflate_modes := [3]Deflate_Test_Mode{.Stored, .Fixed_Huffman, .Dynamic_Huffman}
+	all_filters   := [5]Png_Filter {.None, .Sub, .Up, .Average, .Paeth}
+	deflate_modes := [3]Deflate_Test_Mode {.Stored, .Fixed_Huffman, .Dynamic_Huffman}
 
 	// Test 1: RGBA (color type 6), 37x19, exercising all 5 filters + all 3 DEFLATE modes + split IDAT!
 	W :: 37
 	H :: 19
 	rgba_src := alloc_zero_bytes(W * H * 4)
 	defer free_bytes(rgba_src)
-	rng := Test_Rng{state = 0x1122334455667788}
-	for y in 0 ..< H {
-		for x in 0 ..< W {
+	rng := Test_Rng {state = 0x1122334455667788}
+
+	for y in 0..<H {
+		for x in 0..<W {
 			idx := (y * W + x) * 4
 			if y == 3 {
 				// Repeated bytes trigger LZ77 back-references in Fixed and Dynamic Huffman.
-				rgba_src[idx] = 0xAA
+				rgba_src[idx]     = 0xAA
 				rgba_src[idx + 1] = 0xAA
 				rgba_src[idx + 2] = 0xAA
 				rgba_src[idx + 3] = 0xAA
 			} else {
 				v := rng_next(&rng)
-				rgba_src[idx] = u8(v)
+				rgba_src[idx]     = u8(v)
 				rgba_src[idx + 1] = u8(v >> 8)
 				rgba_src[idx + 2] = u8(v >> 16)
 				rgba_src[idx + 3] = u8(v >> 24)
@@ -849,6 +896,7 @@ png_decodes_all_color_types_filters_and_deflate_modes :: proc(t: ^testing.T) {
 
 	out := alloc_zero_bytes(W * H * 4)
 	defer free_bytes(out)
+
 	for mode in deflate_modes {
 		png := build_test_png(W, H, .Truecolor_Alpha, rgba_src, all_filters[:], mode, split_idat_size = 29)
 		defer buf_destroy(&png)
@@ -864,23 +912,25 @@ png_decodes_all_color_types_filters_and_deflate_modes :: proc(t: ^testing.T) {
 		for &b in out {
 			b = 0x00
 		}
+
 		_, refusal2 := image_decode_rgba(buf_slice(&png), out, scratch_min)
 		testing.expect_value(t, refusal2, Image_Decode_Refusal.None)
 		testing.expect(t, slices_equal(out, rgba_src), "PNG RGBA mismatch (min scratch)")
 	}
 
 	// Test 2: Grayscale (0) with tRNS
-	gray_src := [12]u8{0, 42, 128, 255, 42, 1, 254, 42, 10, 20, 30, 40}
-	trns_gray := [2]u8{0x00, 42}
-	png_gray := build_test_png(4, 3, .Grayscale, gray_src[:], all_filters[:], .Fixed_Huffman, trns = trns_gray[:])
+	gray_src  := [12]u8 {0, 42, 128, 255, 42, 1, 254, 42, 10, 20, 30, 40}
+	trns_gray := [2]u8 {0x00, 42}
+	png_gray  := build_test_png(4, 3, .Grayscale, gray_src[:], all_filters[:], .Fixed_Huffman, trns = trns_gray[:])
 	defer buf_destroy(&png_gray)
 	out_small := alloc_zero_bytes(12 * 4)
 	defer free_bytes(out_small)
 	_, r_gray := png_decode_rgba(buf_slice(&png_gray), out_small, scratch_big)
 	testing.expect_value(t, r_gray, Image_Decode_Refusal.None)
-	for i in 0 ..< 12 {
-		g := gray_src[i]
-		exp_a := u8(g == 42 ? 0 : 255)
+
+	for i in 0..<12 {
+		g     := gray_src[i]
+		exp_a := u8(g == 42 ?0: 255)
 		testing.expect_value(t, out_small[i * 4 + 0], g)
 		testing.expect_value(t, out_small[i * 4 + 1], g)
 		testing.expect_value(t, out_small[i * 4 + 2], g)
@@ -888,7 +938,7 @@ png_decodes_all_color_types_filters_and_deflate_modes :: proc(t: ^testing.T) {
 	}
 
 	// Test 3: Truecolor RGB (2) with tRNS
-	rgb_src := [6 * 3]u8{
+	rgb_src := [6 * 3]u8 {
 		255, 0, 128,
 		10, 20, 30,
 		0, 255, 0,
@@ -896,16 +946,17 @@ png_decodes_all_color_types_filters_and_deflate_modes :: proc(t: ^testing.T) {
 		1, 2, 3,
 		254, 253, 252,
 	}
-	trns_rgb := [6]u8{0, 10, 0, 20, 0, 30}
-	png_rgb := build_test_png(3, 2, .Truecolor, rgb_src[:], all_filters[:], .Dynamic_Huffman, trns = trns_rgb[:])
+	trns_rgb := [6]u8 {0, 10, 0, 20, 0, 30}
+	png_rgb  := build_test_png(3, 2, .Truecolor, rgb_src[:], all_filters[:], .Dynamic_Huffman, trns = trns_rgb[:])
 	defer buf_destroy(&png_rgb)
 	out_rgb := alloc_zero_bytes(6 * 4)
 	defer free_bytes(out_rgb)
 	_, r_rgb := png_decode_rgba(buf_slice(&png_rgb), out_rgb, scratch_big)
 	testing.expect_value(t, r_rgb, Image_Decode_Refusal.None)
-	for i in 0 ..< 6 {
+
+	for i in 0..<6 {
 		r, g, b := rgb_src[i * 3], rgb_src[i * 3 + 1], rgb_src[i * 3 + 2]
-		exp_a := u8(r == 10 && g == 20 && b == 30 ? 0 : 255)
+		exp_a   := u8(r == 10 && g == 20 && b == 30 ?0: 255)
 		testing.expect_value(t, out_rgb[i * 4 + 0], r)
 		testing.expect_value(t, out_rgb[i * 4 + 1], g)
 		testing.expect_value(t, out_rgb[i * 4 + 2], b)
@@ -913,18 +964,19 @@ png_decodes_all_color_types_filters_and_deflate_modes :: proc(t: ^testing.T) {
 	}
 
 	// Test 4: Indexed PLTE (3) with partial tRNS
-	pal := [4][3]u8{{10, 20, 30}, {40, 50, 60}, {70, 80, 90}, {200, 210, 220}}
-	trns_idx := [2]u8{0, 128}
-	idx_src := [8]u8{0, 1, 2, 3, 3, 2, 1, 0}
-	png_idx := build_test_png(4, 2, .Indexed, idx_src[:], all_filters[:], .Stored, palette = pal[:], trns = trns_idx[:])
+	pal      := [4][3]u8 {{10, 20, 30}, {40, 50, 60}, {70, 80, 90}, {200, 210, 220}}
+	trns_idx := [2]u8 {0, 128}
+	idx_src  := [8]u8 {0, 1, 2, 3, 3, 2, 1, 0}
+	png_idx  := build_test_png(4, 2, .Indexed, idx_src[:], all_filters[:], .Stored, palette = pal[:], trns = trns_idx[:])
 	defer buf_destroy(&png_idx)
 	out_idx := alloc_zero_bytes(8 * 4)
 	defer free_bytes(out_idx)
 	_, r_idx := png_decode_rgba(buf_slice(&png_idx), out_idx, scratch_big)
 	testing.expect_value(t, r_idx, Image_Decode_Refusal.None)
-	for i in 0 ..< 8 {
-		p := int(idx_src[i])
-		exp_a := u8(p == 0 ? 0 : (p == 1 ? 128 : 255))
+
+	for i in 0..<8 {
+		p     := int(idx_src[i])
+		exp_a := u8(p == 0 ?0: (p == 1 ?128: 255))
 		testing.expect_value(t, out_idx[i * 4 + 0], pal[p][0])
 		testing.expect_value(t, out_idx[i * 4 + 1], pal[p][1])
 		testing.expect_value(t, out_idx[i * 4 + 2], pal[p][2])
@@ -932,14 +984,15 @@ png_decodes_all_color_types_filters_and_deflate_modes :: proc(t: ^testing.T) {
 	}
 
 	// Test 5: Grayscale + Alpha (4)
-	ga_src := [6 * 2]u8{0, 0, 128, 127, 255, 255, 64, 1, 192, 254, 17, 200}
+	ga_src := [6 * 2]u8 {0, 0, 128, 127, 255, 255, 64, 1, 192, 254, 17, 200}
 	png_ga := build_test_png(3, 2, .Grayscale_Alpha, ga_src[:], all_filters[:], .Fixed_Huffman)
 	defer buf_destroy(&png_ga)
 	out_ga := alloc_zero_bytes(6 * 4)
 	defer free_bytes(out_ga)
 	_, r_ga := png_decode_rgba(buf_slice(&png_ga), out_ga, scratch_min)
 	testing.expect_value(t, r_ga, Image_Decode_Refusal.None)
-	for i in 0 ..< 6 {
+
+	for i in 0..<6 {
 		g, a := ga_src[i * 2], ga_src[i * 2 + 1]
 		testing.expect_value(t, out_ga[i * 4 + 0], g)
 		testing.expect_value(t, out_ga[i * 4 + 1], g)
@@ -959,25 +1012,29 @@ png_unfilter_simd_matches_scalar_all_edges :: proc(t: ^testing.T) {
 		widths := int.[0, 1, 2, 3, 4, 5, 7, 8, 11, 12, 15, 16, 17, 31, 32, 33, 63, 64, 65, 257]
 		MAX_BYTES :: GUARD + 15 + 257 * 4 + GUARD
 		raw_buf, prev_buf, dst_scalar, dst_simd: [MAX_BYTES]u8
-		rng := Test_Rng{state = 0xA0761D6478BD642F}
+		rng   := Test_Rng {state = 0xA0761D6478BD642F}
 		wrong := 0
 
 		for filter in Png_Filter {
-			for bpp in 1 ..= 4 {
+			for bpp in 1..=4 {
 				for w in widths {
 					n := w * bpp
-					for align in 0 ..< 4 {
+
+					for align in 0..<4 {
 						total := GUARD + align + n + GUARD
 						start := GUARD + align
-						for i in 0 ..< total {
-							raw_buf[i] = u8(rng_next(&rng))
-							prev_buf[i] = u8(rng_next(&rng))
+
+						for i in 0..<total {
+							raw_buf[i]    = u8(rng_next(&rng))
+							prev_buf[i]   = u8(rng_next(&rng))
 							dst_scalar[i] = 0xCC
-							dst_simd[i] = 0xCC
+							dst_simd[i]   = 0xCC
 						}
+
 						png_unfilter_row_scalar(filter, dst_scalar[start:start + n], raw_buf[start:start + n], prev_buf[start:start + n], bpp)
 						png_unfilter_row_simd(filter, dst_simd[start:start + n], raw_buf[start:start + n], prev_buf[start:start + n], bpp)
-						for i in 0 ..< total {
+
+						for i in 0..<total {
 							if dst_scalar[i] != dst_simd[i] {
 								wrong += 1
 								if wrong <= 5 {
@@ -989,6 +1046,7 @@ png_unfilter_simd_matches_scalar_all_edges :: proc(t: ^testing.T) {
 				}
 			}
 		}
+
 		testing.expect_value(t, wrong, 0)
 	}
 }
@@ -1006,7 +1064,7 @@ the_pixel_bound_replaces_the_bound_of_each_side :: proc(t: ^testing.T) {
 		width, height: u32,
 		refusal:       Image_Decode_Refusal,
 	}
-	cases := Case .[
+	cases := Case.[
 		{0, 4000, .Dimensions_Invalid},
 		{6000, 0, .Dimensions_Invalid},
 		{max(u32), max(u32), .Decompression_Bomb},
@@ -1015,15 +1073,19 @@ the_pixel_bound_replaces_the_bound_of_each_side :: proc(t: ^testing.T) {
 		{1, IMAGE_PIXELS_LIMIT + 1, .Decompression_Bomb},
 		{32768, 32769, .Decompression_Bomb},
 	]
+
 	for each in cases {
 		bytes, refusal := validate_dimensions(each.width, each.height)
 		testing.expect(t, refusal == each.refusal && bytes == 0, "invalid dimensions refusal mismatch")
 	}
+
 	taken := ([2]u32).[{32768, 32768}, {16384, 16384}, {IMAGE_PIXELS_LIMIT, 1}, {6000, 4000}, {30000, 2000}, {4097, 1}, {1, 1}]
+
 	for size in taken {
 		bytes, refusal := validate_dimensions(size[0], size[1])
 		testing.expect(t, refusal == .None && bytes == u64(size[0]) * u64(size[1]) * RGBA_BYTES_PER_PIXEL, "valid dimensions refused")
 	}
+
 	testing.expect_value(t, u64(IMAGE_PIXELS_LIMIT) * RGBA_BYTES_PER_PIXEL, u64(1) << 32)
 }
 
@@ -1040,11 +1102,13 @@ images_wider_than_4096_decode_within_the_memory_of_the_caller :: proc(t: ^testin
 		H :: 2
 		pixels := alloc_zero_bytes(W * H * 4)
 		defer free_bytes(pixels)
-		for i in 0 ..< len(pixels) {
+
+		for i in 0..<len(pixels) {
 			pixels[i] = u8(i * 13 + i / 4096)
 		}
-		filters := [2]Png_Filter{.Sub, .Paeth}
-		png := build_test_png(W, H, .Truecolor_Alpha, pixels, filters[:], .Fixed_Huffman)
+
+		filters := [2]Png_Filter {.Sub, .Paeth}
+		png     := build_test_png(W, H, .Truecolor_Alpha, pixels, filters[:], .Fixed_Huffman)
 		defer buf_destroy(&png)
 		header, probe_refusal := image_probe(buf_slice(&png))
 		testing.expect_value(t, probe_refusal, Image_Decode_Refusal.None)
@@ -1055,9 +1119,11 @@ images_wider_than_4096_decode_within_the_memory_of_the_caller :: proc(t: ^testin
 		defer free_bytes(out)
 		scratch := alloc_zero_bytes(int(least) + int(H * (1 + W * 4)))
 		defer free_bytes(scratch)
+
 		for &b in out {
 			b = 0xA5
 		}
+
 		// The scratch of heap_alloc is aligned: the workspace starts at its first
 		// byte, and the 16 bytes of the least scratch for an alignment stay
 		// free. One byte short of the rows past the workspace is refused.
@@ -1068,9 +1134,11 @@ images_wider_than_4096_decode_within_the_memory_of_the_caller :: proc(t: ^testin
 		_, streamed := image_decode_rgba(buf_slice(&png), out, scratch[:least])
 		testing.expect_value(t, streamed, Image_Decode_Refusal.None)
 		testing.expect(t, slices_equal(out, pixels))
+
 		for &b in out {
 			b = 0
 		}
+
 		_, whole := image_decode_rgba(buf_slice(&png), out, scratch)
 		testing.expect_value(t, whole, Image_Decode_Refusal.None)
 		testing.expect(t, slices_equal(out, pixels))
@@ -1079,34 +1147,40 @@ images_wider_than_4096_decode_within_the_memory_of_the_caller :: proc(t: ^testin
 		H :: 16
 		gray := alloc_zero_bytes(W * H)
 		defer free_bytes(gray)
-		for i in 0 ..< len(gray) {
+
+		for i in 0..<len(gray) {
 			gray[i] = u8(40 + (i % W) / 32)
 		}
+
 		jpg := build_test_jpeg(W, H, .Grayscale, gray, nil, nil)
 		defer buf_destroy(&jpg)
 		jpg_bytes := buf_slice(&jpg)
-		scratch := alloc_zero_bytes(JPEG_MINIMUM_SCRATCH_BYTES)
+		scratch   := alloc_zero_bytes(JPEG_MINIMUM_SCRATCH_BYTES)
 		defer free_bytes(scratch)
 		out := alloc_zero_bytes(W * H * 4)
 		defer free_bytes(out)
 		header, refusal := image_decode_rgba(jpg_bytes, out, scratch)
 		testing.expect_value(t, refusal, Image_Decode_Refusal.None)
 		testing.expect(t, header.width == W && header.height == H)
-		for i in 0 ..< W * H {
+
+		for i in 0..<W * H {
 			if math.absolute(i32(out[i * 4]) - i32(gray[i])) > 2 {
 				testing.expect(t, false, "wide JPEG pixel mismatch")
 				break
 			}
 		}
+
 		// The height of SOF0 is 5 bytes past its marker: the length, then the
 		// precision.
 		sof := -1
-		for i in 0 ..< len(jpg_bytes) - 1 {
+
+		for i in 0..<len(jpg_bytes) - 1 {
 			if jpg_bytes[i] == 0xFF && jpg_bytes[i + 1] == 0xC0 {
 				sof = i
 				break
 			}
 		}
+
 		testing.expect(t, sof > 0)
 		photo := alloc_zero_bytes(len(jpg_bytes))
 		defer free_bytes(photo)
@@ -1115,9 +1189,11 @@ images_wider_than_4096_decode_within_the_memory_of_the_caller :: proc(t: ^testin
 		probed, probe_refusal := image_probe(photo)
 		testing.expect_value(t, probe_refusal, Image_Decode_Refusal.None)
 		testing.expect(t, probed.width == 6000 && probed.height == 4000 && probed.output_bytes == 96_000_000)
+
 		for &b in out {
 			b = 0xA5
 		}
+
 		_, too_small := image_decode_rgba(photo, out, scratch)
 		testing.expect_value(t, too_small, Image_Decode_Refusal.Output_Buffer_Too_Small)
 		testing.expect(t, all_bytes_equal(out, 0xA5))
@@ -1135,11 +1211,13 @@ jpeg_decodes_grayscale_444_422_and_420_with_restarts :: proc(t: ^testing.T) {
 		H :: 11
 		y := alloc_zero_bytes(W * H)
 		defer free_bytes(y)
-		for py in 0 ..< H {
-			for px in 0 ..< W {
+
+		for py in 0..<H {
+			for px in 0..<W {
 				y[py * W + px] = u8(20 + px * 14 + py * 5)
 			}
 		}
+
 		jpg := build_test_jpeg(W, H, .Grayscale, y, nil, nil, restart_interval = 1, qt_val = 1)
 		defer buf_destroy(&jpg)
 		out := alloc_zero_bytes(W * H * 4)
@@ -1149,7 +1227,8 @@ jpeg_decodes_grayscale_444_422_and_420_with_restarts :: proc(t: ^testing.T) {
 		testing.expect_value(t, hdr.format, Image_Format.Jpeg)
 		testing.expect_value(t, hdr.width, u32(W))
 		testing.expect_value(t, hdr.height, u32(H))
-		for i in 0 ..< W * H {
+
+		for i in 0..<W * H {
 			diff := math.absolute(i32(out[i * 4]) - i32(y[i]))
 			testing.expect(t, diff <= 2, "gray pixel diff exceeded tolerance")
 			testing.expect_value(t, out[i * 4 + 1], out[i * 4])
@@ -1162,49 +1241,57 @@ jpeg_decodes_grayscale_444_422_and_420_with_restarts :: proc(t: ^testing.T) {
 	{
 		W :: 19
 		H :: 13
-		y := alloc_zero_bytes(W * H)
+		y  := alloc_zero_bytes(W * H)
 		cb := alloc_zero_bytes(W * H)
 		cr := alloc_zero_bytes(W * H)
 		defer free_bytes(y)
 		defer free_bytes(cb)
 		defer free_bytes(cr)
-		for py in 0 ..< H {
-			for px in 0 ..< W {
+
+		for py in 0..<H {
+			for px in 0..<W {
 				i := py * W + px
 				// Distinct smooth color quadrants (also exercises high-amplitude blocks / byte stuffing).
-				y[i] = u8(40 + (px * 9) % 180)
-				cb[i] = u8(px < 10 ? 90 : 170)
-				cr[i] = u8(py < 7 ? 180 : 85)
+				y[i]  = u8(40 + (px * 9) % 180)
+				cb[i] = u8(px < 10 ?90: 170)
+				cr[i] = u8(py < 7 ?180: 85)
 			}
 		}
+
 		jpg := build_test_jpeg(W, H, .Subsampling_444, y, cb, cr, restart_interval = 2, qt_val = 1)
 		defer buf_destroy(&jpg)
 		// Verify 0xFF 0x00 byte-stuffing is exercised on high-contrast data too.
 		y_hi := alloc_zero_bytes(16 * 16)
 		defer free_bytes(y_hi)
-		for py in 0 ..< 16 {
-			for px in 0 ..< 16 {
-				y_hi[py * 16 + px] = u8(((px + py) & 1) == 0 ? 255 : 0)
+
+		for py in 0..<16 {
+			for px in 0..<16 {
+				y_hi[py * 16 + px] = u8(((px + py) & 1) == 0 ?255: 0)
 			}
 		}
+
 		jpg_stuff := build_test_jpeg(16, 16, .Grayscale, y_hi, nil, nil, qt_val = 1)
 		defer buf_destroy(&jpg_stuff)
 		stuff_bytes := buf_slice(&jpg_stuff)
 		found_stuff := false
-		for i in 0 ..< len(stuff_bytes) - 1 {
+
+		for i in 0..<len(stuff_bytes) - 1 {
 			if stuff_bytes[i] == 0xFF && stuff_bytes[i + 1] == 0x00 {
 				found_stuff = true
 				break
 			}
 		}
+
 		testing.expect(t, found_stuff, "checkerboard JPEG must exercise 0xFF 0x00 byte stuffing")
 		out_stuff := alloc_zero_bytes(16 * 16 * 4)
 		defer free_bytes(out_stuff)
 		_, r_stuff := image_decode_rgba(stuff_bytes, out_stuff, scratch)
 		testing.expect_value(t, r_stuff, Image_Decode_Refusal.None)
-		for i in 0 ..< 16 * 16 {
+
+		for i in 0..<16 * 16 {
 			testing.expect(t, math.absolute(i32(out_stuff[i * 4]) - i32(y_hi[i])) <= 2, "stuffed JPEG pixel diff exceeded tolerance")
 		}
+
 		out := alloc_zero_bytes(W * H * 4)
 		defer free_bytes(out)
 		hdr, refusal := image_decode_rgba(buf_slice(&jpg), out, scratch)
@@ -1216,12 +1303,14 @@ jpeg_decodes_grayscale_444_422_and_420_with_restarts :: proc(t: ^testing.T) {
 		defer free_bytes(expected)
 		jpeg_ycbcr_to_rgba_row_scalar(raw_data(y), raw_data(cb), raw_data(cr), raw_data(expected), W * H)
 		max_err := i32(0)
-		for i in 0 ..< W * H * 4 {
+
+		for i in 0..<W * H * 4 {
 			err := math.absolute(i32(out[i]) - i32(expected[i]))
 			if err > max_err {
 				max_err = err
 			}
 		}
+
 		testing.expect(t, max_err <= 4, "4:4:4 max channel error exceeds tolerance")
 	}
 
@@ -1229,21 +1318,23 @@ jpeg_decodes_grayscale_444_422_and_420_with_restarts :: proc(t: ^testing.T) {
 	{
 		W :: 21
 		H :: 19
-		y := alloc_zero_bytes(W * H)
+		y  := alloc_zero_bytes(W * H)
 		cb := alloc_zero_bytes(W * H)
 		cr := alloc_zero_bytes(W * H)
 		defer free_bytes(y)
 		defer free_bytes(cb)
 		defer free_bytes(cr)
-		for py in 0 ..< H {
-			for px in 0 ..< W {
-				i := py * W + px
+
+		for py in 0..<H {
+			for px in 0..<W {
+				i   := py * W + px
 				y[i] = u8(50 + px * 6 + py * 3)
 				// Constant chroma per 2x2 block so 4:2:0 subsampling is exact.
-				cb[i] = u8((px / 8) == 0 ? 100 : 165)
-				cr[i] = u8((py / 8) == 0 ? 160 : 95)
+				cb[i] = u8((px / 8) == 0 ?100: 165)
+				cr[i] = u8((py / 8) == 0 ?160: 95)
 			}
 		}
+
 		jpg := build_test_jpeg(W, H, .Subsampling_420, y, cb, cr, restart_interval = 2, qt_val = 1)
 		defer buf_destroy(&jpg)
 		out := alloc_zero_bytes(W * H * 4)
@@ -1257,12 +1348,14 @@ jpeg_decodes_grayscale_444_422_and_420_with_restarts :: proc(t: ^testing.T) {
 		defer free_bytes(expected)
 		jpeg_ycbcr_to_rgba_row_scalar(raw_data(y), raw_data(cb), raw_data(cr), raw_data(expected), W * H)
 		max_err := i32(0)
-		for i in 0 ..< W * H * 4 {
+
+		for i in 0..<W * H * 4 {
 			err := math.absolute(i32(out[i]) - i32(expected[i]))
 			if err > max_err {
 				max_err = err
 			}
 		}
+
 		testing.expect(t, max_err <= 4, "4:2:0 max channel error exceeds tolerance")
 	}
 
@@ -1270,20 +1363,22 @@ jpeg_decodes_grayscale_444_422_and_420_with_restarts :: proc(t: ^testing.T) {
 	{
 		W :: 17
 		H :: 9
-		y := alloc_zero_bytes(W * H)
+		y  := alloc_zero_bytes(W * H)
 		cb := alloc_zero_bytes(W * H)
 		cr := alloc_zero_bytes(W * H)
 		defer free_bytes(y)
 		defer free_bytes(cb)
 		defer free_bytes(cr)
-		for py in 0 ..< H {
-			for px in 0 ..< W {
-				i := py * W + px
-				y[i] = u8(60 + px * 8)
+
+		for py in 0..<H {
+			for px in 0..<W {
+				i    := py * W + px
+				y[i]  = u8(60 + px * 8)
 				cb[i] = 110
 				cr[i] = 155
 			}
 		}
+
 		jpg := build_test_jpeg(W, H, .Subsampling_422, y, cb, cr, qt_val = 1)
 		defer buf_destroy(&jpg)
 		out := alloc_zero_bytes(W * H * 4)
@@ -1294,12 +1389,14 @@ jpeg_decodes_grayscale_444_422_and_420_with_restarts :: proc(t: ^testing.T) {
 		defer free_bytes(expected)
 		jpeg_ycbcr_to_rgba_row_scalar(raw_data(y), raw_data(cb), raw_data(cr), raw_data(expected), W * H)
 		max_err := i32(0)
-		for i in 0 ..< W * H * 4 {
+
+		for i in 0..<W * H * 4 {
 			err := math.absolute(i32(out[i]) - i32(expected[i]))
 			if err > max_err {
 				max_err = err
 			}
 		}
+
 		testing.expect(t, max_err <= 4, "4:2:2 max channel error exceeds tolerance")
 	}
 }
@@ -1311,7 +1408,7 @@ jpeg_decodes_grayscale_444_422_and_420_with_restarts :: proc(t: ^testing.T) {
 @(test)
 jpeg_idct_and_ycbcr_simd_match_scalar_bit_for_bit :: proc(t: ^testing.T) {
 	#if build_target.ARCH == .amd64 {
-		rng := Test_Rng{state = 0xD1B54A32D192ED03}
+		rng := Test_Rng {state = 0xD1B54A32D192ED03}
 		coeffs: [64]i32
 		out_scalar, out_simd: [64]u8
 
@@ -1319,14 +1416,15 @@ jpeg_idct_and_ycbcr_simd_match_scalar_bit_for_bit :: proc(t: ^testing.T) {
 		jpeg_idct_8x8_scalar(&coeffs, &out_scalar)
 		jpeg_idct_8x8_simd(&coeffs, &out_simd)
 		testing.expect(t, out_scalar == out_simd, "zero IDCT block mismatch")
+
 		for b in out_simd {
 			testing.expect_value(t, b, u8(128))
 		}
 
 		// 2. Single-coefficient impulses across all 64 positions
-		for pos in 0 ..< 64 {
+		for pos in 0..<64 {
 			for val in (i32.[-2048, -1024, -1, 1, 512, 1024, 2047, min(i32), max(i32)]) {
-				coeffs = {}
+				coeffs      = {}
 				coeffs[pos] = val
 				jpeg_idct_8x8_scalar(&coeffs, &out_scalar)
 				jpeg_idct_8x8_simd(&coeffs, &out_simd)
@@ -1335,17 +1433,18 @@ jpeg_idct_and_ycbcr_simd_match_scalar_bit_for_bit :: proc(t: ^testing.T) {
 		}
 
 		// 3. 500 random & adversarial extreme blocks
-		for round in 0 ..< 500 {
-			for k in 0 ..< 64 {
+		for round in 0..<500 {
+			for k in 0..<64 {
 				switch round % 3 {
 				case 0:
 					coeffs[k] = i32(rng_next(&rng) % 4096) - 2048
 				case 1:
-					coeffs[k] = (rng_next(&rng) & 1) == 0 ? 2047 : -2048
+					coeffs[k] = (rng_next(&rng) & 1) == 0 ?2047: -2048
 				case 2:
 					coeffs[k] = i32(rng_next(&rng))
 				}
 			}
+
 			jpeg_idct_8x8_scalar(&coeffs, &out_scalar)
 			jpeg_idct_8x8_simd(&coeffs, &out_simd)
 			testing.expect(t, out_scalar == out_simd, "IDCT random round mismatch")
@@ -1361,33 +1460,38 @@ jpeg_idct_and_ycbcr_simd_match_scalar_bit_for_bit :: proc(t: ^testing.T) {
 		wrong := 0
 
 		for w in widths {
-			for align in 0 ..< 4 {
+			for align in 0..<4 {
 				total := GUARD + align + w + GUARD
 				start := GUARD + align
-				for i in 0 ..< total {
+
+				for i in 0..<total {
 					if i % 5 == 0 {
-						y_buf[i] = edges[rng_next(&rng) % len(edges)]
+						y_buf[i]  = edges[rng_next(&rng) % len(edges)]
 						cb_buf[i] = edges[rng_next(&rng) % len(edges)]
 						cr_buf[i] = edges[rng_next(&rng) % len(edges)]
 					} else {
-						y_buf[i] = u8(rng_next(&rng))
+						y_buf[i]  = u8(rng_next(&rng))
 						cb_buf[i] = u8(rng_next(&rng))
 						cr_buf[i] = u8(rng_next(&rng))
 					}
 				}
-				for i in 0 ..< total * 4 {
+
+				for i in 0..<total * 4 {
 					rgba_scalar[i] = 0x5A
-					rgba_simd[i] = 0x5A
+					rgba_simd[i]   = 0x5A
 				}
+
 				jpeg_ycbcr_to_rgba_row_scalar(&y_buf[start], &cb_buf[start], &cr_buf[start], &rgba_scalar[start * 4], w)
 				jpeg_ycbcr_to_rgba_row_simd(&y_buf[start], &cb_buf[start], &cr_buf[start], &rgba_simd[start * 4], w)
-				for i in 0 ..< total * 4 {
+
+				for i in 0..<total * 4 {
 					if rgba_scalar[i] != rgba_simd[i] {
 						wrong += 1
 					}
 				}
 			}
 		}
+
 		testing.expect_value(t, wrong, 0)
 	}
 }
@@ -1408,6 +1512,7 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 		for &b in out {
 			b = CANARY
 		}
+
 		_, got := image_decode_rgba(input, out, scratch)
 		testing.expect(t, got == expected, label)
 		testing.expect(t, all_bytes_equal(out, CANARY), label)
@@ -1415,28 +1520,31 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 
 	// Empty, truncated magic, bad magic
 	expect_refusal(t, "empty", nil, out, scratch, .Truncated)
-	expect_refusal(t, "1 byte PNG prefix", []u8{0x89}, out, scratch, .Truncated)
-	expect_refusal(t, "7 byte PNG prefix", []u8{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A}, out, scratch, .Truncated)
-	expect_refusal(t, "1 byte JPEG prefix", []u8{0xFF}, out, scratch, .Truncated)
-	expect_refusal(t, "GIF magic", transmute([]u8)string("GIF89a123456"), out, scratch, .Bad_Magic)
-	expect_refusal(t, "corrupt JPEG SOI", []u8{0xFF, 0x00, 0x00, 0x00}, out, scratch, .Bad_Magic)
+	expect_refusal(t, "1 byte PNG prefix", []u8 {0x89}, out, scratch, .Truncated)
+	expect_refusal(t, "7 byte PNG prefix", []u8 {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A}, out, scratch, .Truncated)
+	expect_refusal(t, "1 byte JPEG prefix", []u8 {0xFF}, out, scratch, .Truncated)
+	expect_refusal(t, "GIF magic", transmute([]u8) string("GIF89a123456"), out, scratch, .Bad_Magic)
+	expect_refusal(t, "corrupt JPEG SOI", []u8 {0xFF, 0x00, 0x00, 0x00}, out, scratch, .Bad_Magic)
 
 	// Build a valid 4x4 RGBA PNG to mutate adversarially
 	valid_pixels := alloc_zero_bytes(4 * 4 * 4)
 	defer free_bytes(valid_pixels)
-	for i in 0 ..< len(valid_pixels) {
+
+	for i in 0..<len(valid_pixels) {
 		valid_pixels[i] = u8(i * 7)
 	}
-	f_none := [1]Png_Filter{.None}
+
+	f_none    := [1]Png_Filter {.None}
 	valid_png := build_test_png(4, 4, .Truecolor_Alpha, valid_pixels, f_none[:], .Fixed_Huffman)
 	defer buf_destroy(&valid_png)
 	valid_png_bytes := buf_slice(&valid_png)
 
 	// Truncated PNG at every prefix length
-	for cut in 1 ..< len(valid_png_bytes) {
+	for cut in 1..<len(valid_png_bytes) {
 		for &b in out {
 			b = CANARY
 		}
+
 		_, r := image_decode_rgba(valid_png_bytes[:cut], out, scratch)
 		testing.expect(t, r != .None, "truncated PNG must be refused")
 		testing.expect(t, all_bytes_equal(out, CANARY), "truncated PNG wrote output")
@@ -1473,8 +1581,8 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 		ihdr: [13]u8
 		byte_order.write_u32_big_endian(ihdr[:], 0, w)
 		byte_order.write_u32_big_endian(ihdr[:], 4, h)
-		ihdr[8] = bit_depth
-		ihdr[9] = color_type
+		ihdr[8]  = bit_depth
+		ihdr[9]  = color_type
 		ihdr[12] = interlace
 		append_png_chunk(&buf, {'I', 'H', 'D', 'R'}, ihdr[:])
 		append_png_chunk(&buf, {'I', 'E', 'N', 'D'}, nil)
@@ -1525,8 +1633,8 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 
 	// PNG malformed DEFLATE BTYPE = 3
 	{
-		bad_z := [8]u8{0x78, 0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0x01} // BFINAL=1, BTYPE=11 (invalid)
-		p := buf_make(64)
+		bad_z := [8]u8 {0x78, 0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0x01} // BFINAL=1, BTYPE=11 (invalid)
+		p     := buf_make(64)
 		defer buf_destroy(&p)
 		sig := PNG_SIGNATURE
 		buf_push_slice(&p, sig[:])
@@ -1548,18 +1656,21 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 	// Valid JPEG to mutate adversarially
 	y_small := alloc_zero_bytes(8 * 8)
 	defer free_bytes(y_small)
+
 	for &v, i in y_small {
 		v = u8(40 + i * 2)
 	}
+
 	valid_jpg := build_test_jpeg(8, 8, .Grayscale, y_small, nil, nil, restart_interval = 1)
 	defer buf_destroy(&valid_jpg)
 	valid_jpg_bytes := buf_slice(&valid_jpg)
 
 	// Truncated JPEG at every prefix (including truncated SOS scan!)
-	for cut in 1 ..< len(valid_jpg_bytes) {
+	for cut in 1..<len(valid_jpg_bytes) {
 		for &b in out {
 			b = CANARY
 		}
+
 		_, r := image_decode_rgba(valid_jpg_bytes[:cut], out, scratch)
 		testing.expect(t, r != .None, "truncated JPEG must be refused")
 		testing.expect(t, all_bytes_equal(out, CANARY), "truncated JPEG wrote output")
@@ -1580,7 +1691,7 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 		buf_push(&buf, 8)
 		append_u16_be(&buf, h)
 		append_u16_be(&buf, w)
-		tail := [6]u8{1, 1, 0x11, 0, 0xFF, 0xD9}
+		tail := [6]u8 {1, 1, 0x11, 0, 0xFF, 0xD9}
 		buf_push_slice(&buf, tail[:])
 		return buf
 	}
@@ -1604,7 +1715,7 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 
 	// PNG invalid filter byte (5) inside valid DEFLATE + CRC + Adler-32
 	{
-		raw_bad_filter := [5]u8{5, 10, 20, 30, 40}
+		raw_bad_filter := [5]u8 {5, 10, 20, 30, 40}
 		zdata := zlib_compress_test(raw_bad_filter[:], .Stored)
 		defer buf_destroy(&zdata)
 		p := buf_make(64)
@@ -1625,9 +1736,9 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 
 	// PNG indexed pixel referencing out-of-range palette index
 	{
-		pal := [2][3]u8{{1, 2, 3}, {4, 5, 6}}
-		idx_bad := [2]u8{0, 2} // index 2 out of bounds for 2-entry palette
-		p := build_test_png(2, 1, .Indexed, idx_bad[:], f_none[:], .Stored, palette = pal[:])
+		pal     := [2][3]u8 {{1, 2, 3}, {4, 5, 6}}
+		idx_bad := [2]u8 {0, 2} // index 2 out of bounds for 2-entry palette
+		p       := build_test_png(2, 1, .Indexed, idx_bad[:], f_none[:], .Stored, palette = pal[:])
 		defer buf_destroy(&p)
 		expect_refusal(t, "PNG out-of-range palette index (big scratch)", buf_slice(&p), out, scratch, .Corrupt_Stream)
 		expect_refusal(t, "PNG out-of-range palette index (min scratch)", buf_slice(&p), out, scratch[:PNG_MINIMUM_SCRATCH_BYTES], .Corrupt_Stream)
@@ -1639,7 +1750,7 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 		defer buf_destroy(&z)
 		buf_push(&z, 0x78)
 		buf_push(&z, 0x01)
-		e := Bit_Emitter_Lsb{out = &z}
+		e := Bit_Emitter_Lsb {out = &z}
 		lsb_emit(&e, 1, 1) // BFINAL=1
 		lsb_emit(&e, 1, 2) // Fixed Huffman
 		// Emit length 3 (sym 257, 7-bit code 1) with distance 1 (dist sym 0) at byte 0!
@@ -1680,13 +1791,15 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 	{
 		dqt16 := buf_make(160)
 		defer buf_destroy(&dqt16)
-		hdr := [4]u8{0xFF, 0xD8, 0xFF, 0xDB}
+		hdr := [4]u8 {0xFF, 0xD8, 0xFF, 0xDB}
 		buf_push_slice(&dqt16, hdr[:])
 		append_u16_be(&dqt16, 131)
 		buf_push(&dqt16, 0x10) // Pq=1 (16-bit), Tq=0
-		for _ in 0 ..< 128 {
+
+		for _ in 0..<128 {
 			buf_push(&dqt16, 0x01)
 		}
+
 		buf_push(&dqt16, 0xFF)
 		buf_push(&dqt16, 0xD9)
 		expect_refusal(t, "JPEG 16-bit DQT unsupported", buf_slice(&dqt16), out, scratch, .Unsupported_Variant)
@@ -1703,25 +1816,27 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 		buf_push(&bad_huff_scan, 0xDB)
 		append_u16_be(&bad_huff_scan, 67)
 		buf_push(&bad_huff_scan, 0x00)
-		for _ in 0 ..< 64 {
+
+		for _ in 0..<64 {
 			buf_push(&bad_huff_scan, 1)
 		}
+
 		// DHT: DC 0 has only 1 symbol (cat 0, code '0'); AC 0 has only EOB (0x00, code '0')
 		buf_push(&bad_huff_scan, 0xFF)
 		buf_push(&bad_huff_scan, 0xC4)
 		append_u16_be(&bad_huff_scan, 2 + 18 + 18)
-		dc_tbl := [18]u8{0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00}
-		ac_tbl := [18]u8{0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00}
+		dc_tbl := [18]u8 {0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00}
+		ac_tbl := [18]u8 {0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00}
 		buf_push_slice(&bad_huff_scan, dc_tbl[:])
 		buf_push_slice(&bad_huff_scan, ac_tbl[:])
 		// SOF0 8x8 grayscale
-		sof0 := [13]u8{0xFF, 0xC0, 0x00, 11, 8, 0, 8, 0, 8, 1, 1, 0x11, 0}
+		sof0 := [13]u8 {0xFF, 0xC0, 0x00, 11, 8, 0, 8, 0, 8, 1, 1, 0x11, 0}
 		buf_push_slice(&bad_huff_scan, sof0[:])
 		// SOS
-		sos := [10]u8{0xFF, 0xDA, 0x00, 8, 1, 1, 0x00, 0, 63, 0}
+		sos := [10]u8 {0xFF, 0xDA, 0x00, 8, 1, 1, 0x00, 0, 63, 0}
 		buf_push_slice(&bad_huff_scan, sos[:])
 		// Stuffed 0xFF byte: bit '1' matches no code in DC table!
-		scan_end := [4]u8{0xFF, 0x00, 0xFF, 0xD9}
+		scan_end := [4]u8 {0xFF, 0x00, 0xFF, 0xD9}
 		buf_push_slice(&bad_huff_scan, scan_end[:])
 		expect_refusal(t, "JPEG malformed Huffman code in scan", buf_slice(&bad_huff_scan), out, scratch, .Corrupt_Stream)
 	}
@@ -1735,13 +1850,15 @@ adversarial_refusals_never_write_output_buffer :: proc(t: ^testing.T) {
 		rst_bytes := buf_slice(&jpg_rst)
 		// Find 0xFF 0xD0 (RST0) and flip it to 0xD1 (RST1)
 		found_rst := false
-		for i in 0 ..< len(rst_bytes) - 1 {
+
+		for i in 0..<len(rst_bytes) - 1 {
 			if rst_bytes[i] == 0xFF && rst_bytes[i + 1] == 0xD0 {
 				rst_bytes[i + 1] = 0xD1
-				found_rst = true
+				found_rst        = true
 				break
 			}
 		}
+
 		testing.expect(t, found_rst, "test fixture must contain RST0")
 		expect_refusal(t, "JPEG wrong restart marker", rst_bytes, out, scratch, .Corrupt_Stream)
 	}
@@ -1758,73 +1875,80 @@ image_decode_simd_throughput_measure :: proc(t: ^testing.T) {
 	}
 	#if build_target.ARCH == .amd64 {
 		RUNS :: 5
-		rng := Test_Rng{state = 99}
+		rng := Test_Rng {state = 99}
 
 		// 1. PNG scanline unfilters (1024 RGBA pixels = 4096 bytes)
 		ROW_BYTES :: 4096
 		PNG_ITERS :: 8000
-		raw := alloc_zero_bytes(ROW_BYTES)
-		prev := alloc_zero_bytes(ROW_BYTES)
+		raw   := alloc_zero_bytes(ROW_BYTES)
+		prev  := alloc_zero_bytes(ROW_BYTES)
 		dst_s := alloc_zero_bytes(ROW_BYTES)
 		dst_v := alloc_zero_bytes(ROW_BYTES)
 		defer free_bytes(raw)
 		defer free_bytes(prev)
 		defer free_bytes(dst_s)
 		defer free_bytes(dst_v)
-		for i in 0 ..< ROW_BYTES {
-			raw[i] = u8(rng_next(&rng))
+
+		for i in 0..<ROW_BYTES {
+			raw[i]  = u8(rng_next(&rng))
 			prev[i] = u8(rng_next(&rng))
 		}
 
-		for filter in ([4]Png_Filter{.Up, .Sub, .Average, .Paeth}) {
-			for _ in 0 ..< RUNS {
-				for _ in 0 ..< PNG_ITERS {
+		for filter in ([4]Png_Filter { .Up, .Sub, .Average, .Paeth }) {
+			for _ in 0..<RUNS {
+				for _ in 0..<PNG_ITERS {
 					png_unfilter_row_scalar(filter, dst_s, raw, prev, 4)
 				}
-				for _ in 0 ..< PNG_ITERS {
+
+				for _ in 0..<PNG_ITERS {
 					png_unfilter_row_simd(filter, dst_v, raw, prev, 4)
 				}
 			}
+
 			testing.expect(t, slices_equal(dst_s, dst_v), "benchmark PNG filter mismatch")
 		}
 
 		// 2. JPEG 8x8 2D IDCT (4096 blocks)
 		BLOCKS :: 4096
 		IDCT_ITERS :: 40
-		blocks_raw := alloc_zero_bytes(BLOCKS * size_of([64]i32))
+		blocks_raw     := alloc_zero_bytes(BLOCKS * size_of([64]i32))
 		out_idct_s_raw := alloc_zero_bytes(BLOCKS * size_of([64]u8))
 		out_idct_v_raw := alloc_zero_bytes(BLOCKS * size_of([64]u8))
 		defer free_bytes(blocks_raw)
 		defer free_bytes(out_idct_s_raw)
 		defer free_bytes(out_idct_v_raw)
-		blocks := ([^][64]i32)(raw_data(blocks_raw))[:BLOCKS]
+		blocks     := ([^][64]i32)(raw_data(blocks_raw))[:BLOCKS]
 		out_idct_s := ([^][64]u8)(raw_data(out_idct_s_raw))[:BLOCKS]
 		out_idct_v := ([^][64]u8)(raw_data(out_idct_v_raw))[:BLOCKS]
-		for b in 0 ..< BLOCKS {
-			for k in 0 ..< 64 {
+
+		for b in 0..<BLOCKS {
+			for k in 0..<64 {
 				blocks[b][k] = i32(rng_next(&rng) % 512) - 256
 			}
 		}
-		for _ in 0 ..< RUNS {
-			for _ in 0 ..< IDCT_ITERS {
-				for b in 0 ..< BLOCKS {
+
+		for _ in 0..<RUNS {
+			for _ in 0..<IDCT_ITERS {
+				for b in 0..<BLOCKS {
 					jpeg_idct_8x8_scalar(&blocks[b], &out_idct_s[b])
 				}
 			}
-			for _ in 0 ..< IDCT_ITERS {
-				for b in 0 ..< BLOCKS {
+
+			for _ in 0..<IDCT_ITERS {
+				for b in 0..<BLOCKS {
 					jpeg_idct_8x8_simd(&blocks[b], &out_idct_v[b])
 				}
 			}
 		}
-		for b in 0 ..< BLOCKS {
+
+		for b in 0..<BLOCKS {
 			testing.expect(t, out_idct_s[b] == out_idct_v[b], "benchmark IDCT mismatch")
 		}
 
 		// 3. JPEG YCbCr -> RGBA (1920 pixels)
 		PIXELS :: 1920
 		YCC_ITERS :: 10000
-		y_row := alloc_zero_bytes(PIXELS)
+		y_row  := alloc_zero_bytes(PIXELS)
 		cb_row := alloc_zero_bytes(PIXELS)
 		cr_row := alloc_zero_bytes(PIXELS)
 		rgba_s := alloc_zero_bytes(PIXELS * 4)
@@ -1834,19 +1958,23 @@ image_decode_simd_throughput_measure :: proc(t: ^testing.T) {
 		defer free_bytes(cr_row)
 		defer free_bytes(rgba_s)
 		defer free_bytes(rgba_v)
-		for i in 0 ..< PIXELS {
-			y_row[i] = u8(rng_next(&rng))
+
+		for i in 0..<PIXELS {
+			y_row[i]  = u8(rng_next(&rng))
 			cb_row[i] = u8(rng_next(&rng))
 			cr_row[i] = u8(rng_next(&rng))
 		}
-		for _ in 0 ..< RUNS {
-			for _ in 0 ..< YCC_ITERS {
+
+		for _ in 0..<RUNS {
+			for _ in 0..<YCC_ITERS {
 				jpeg_ycbcr_to_rgba_row_scalar(raw_data(y_row), raw_data(cb_row), raw_data(cr_row), raw_data(rgba_s), PIXELS)
 			}
-			for _ in 0 ..< YCC_ITERS {
+
+			for _ in 0..<YCC_ITERS {
 				jpeg_ycbcr_to_rgba_row_simd(raw_data(y_row), raw_data(cb_row), raw_data(cr_row), raw_data(rgba_v), PIXELS)
 			}
 		}
+
 		testing.expect(t, slices_equal(rgba_s, rgba_v), "benchmark YCbCr mismatch")
 	}
 }

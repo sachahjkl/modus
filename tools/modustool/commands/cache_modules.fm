@@ -12,50 +12,59 @@ pr :: #import "modus:contract/plans_recipes"
 // Each stream carries the recipe, module, debug object and output tree.
 // The scratch disk ends with zero padding.
 cache_module_outputs :: proc(arena: ^memory.Arena, address: net.Socket_Address, public: [32]u8, key: ^ed25519.Seed) -> string {
-	disk := read_file_bytes(arena, WORK_MACHINE_DIR + "/recipes/scratch_disk.img") or { return "run machine recipes first" }
+	disk      := read_file_bytes(arena, WORK_MACHINE_DIR + "/recipes/scratch_disk.img") or { return "run machine recipes first" }
 	remaining := disk
 	// Validate the full machine selection before the first upload.
 	outputs: [len(RECIPE_MODULES)][4]Cache_File
 	digests: [len(RECIPE_MODULES)][32]u8
+
 	for &files, position in outputs {
 		header := cache.closure_header_read(remaining) or { return "cannot read the module closure" }
 		if header.root_kind != .Tree || header.object_count != len(files) || header.has_realisation do return "unexpected module closure"
 		offset := cache.CLOSURE_STREAM_HEADER_SIZE
+
 		for &file, index in files {
 			record := cache.closure_record_header_read(remaining[offset:]) or { return "cannot read the object header" }
 			offset += cache.CLOSURE_RECORD_HEADER_SIZE
 			if record.size > u64(len(remaining) - offset) do return "truncated module closure"
-			file = {record.kind, record.hash, remaining[offset:][:record.size]}
+			file    = {record.kind, record.hash, remaining[offset:][:record.size]}
 			offset += int(record.size)
 			if index < 3 && file.kind != .Blob do return "expected a recipe, module and debug object"
 		}
+
 		if _, _, issue := cache.closure_stream_verify_buffer(remaining[:offset]); issue != .None do return "damaged module closure"
 		names: pr.Entry_Name_Table
-		spec := pr.Recipe_Spec{entry_names = &names}
+		spec   := pr.Recipe_Spec {entry_names = &names}
 		digest := pr.recipe_object_decode(files[0].bytes, &spec) or { return "cannot decode the module recipe" }
 		if spec.builder_hash != pr.module_builder_hash() || spec.output_kind != .Tree do return "unexpected module builder"
 		if module.validate(files[1].bytes) != .None do return "damaged module"
 		if debug_object.check(files[2].bytes) != .None || !debug_object.describes_module(files[2].bytes, files[1].hash) do return "debug object does not describe the module"
 		tree := files[3].bytes
 		if tree_hash.tree_entry_count(tree) != 2 do return "unexpected output tree"
+
 		for name, index in (string.["module", "debug"]) {
 			entry, found, refusal := tree_hash.tree_lookup(tree, name)
-			if refusal != .None || !found || entry.kind != .Object || entry.hash != files[index+1].hash do return "output tree does not match the files"
+			if refusal != .None || !found || entry.kind != .Object || entry.hash != files[index + 1].hash do return "output tree does not match the files"
 		}
+
 		for previous in digests[:position] {
 			if previous == digest do return "duplicate module recipe"
 		}
+
 		digests[position] = digest
-		remaining = remaining[offset:]
+		remaining         = remaining[offset:]
 	}
+
 	for byte in remaining {
 		if byte != 0 do return "unexpected data after the module closures"
 	}
+
 	for &files, position in outputs {
 		mark := memory.arena_mark(arena)
 		out_fmt(arena, "modustool: {}\n", RECIPE_MODULES[position])
 		if reason := cache_exchange_output(arena, address, public, key, digests[position], files[:]); len(reason) > 0 do return reason
 		memory.arena_reset(arena, mark)
 	}
+
 	return ""
 }

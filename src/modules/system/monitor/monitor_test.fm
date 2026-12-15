@@ -33,6 +33,7 @@ monitor_layout_refuses_each_size_out_of_bounds :: proc(t: ^testing.T) {
 		{min(int), min(int)},
 		{max(int), max(int)},
 	]
+
 	for size in bad_sizes {
 		result, ok := monitor_layout(size[0], size[1], tokens)
 		testing.expect(t, !ok, "out-of-bounds size was taken")
@@ -46,50 +47,60 @@ monitor_layout_refuses_each_size_out_of_bounds :: proc(t: ^testing.T) {
 // and the table holds ten rows and its last line.
 @(private = "file")
 monitor_layout_at_the_start_size :: proc(t: ^testing.T) {
-	tokens, _ := layout.tokens_for(.Light, .Standard)
+	tokens, _  := layout.tokens_for(.Light, .Standard)
 	result, ok := monitor_layout(WIDTH, HEIGHT, tokens)
 	testing.expect(t, ok)
-	window := interface.Area{0, 0, WIDTH, HEIGHT}
+	window := interface.Area {0, 0, WIDTH, HEIGHT}
 	cards: [len(Metric) + len(Graph) + 1]interface.Area
 	card_count := 0
+
 	for metric in Metric {
 		card := result.metric_cards[metric]
 		cards[card_count] = card
-		card_count += 1
+		card_count       += 1
+
 		for line in Metric_Line {
 			area := result.metric_lines[metric][line]
 			testing.expect(t, area_inside(area, card), "metric line leaves its card")
 			testing.expect_value(t, i32(area.height), metric_line_height(line))
 		}
+
 		// The longest detail of the cells: all the memory of a machine of
 		// 16 GiB, in the caption size.
 		testing.expect(t, interface.text_measured_width(nil, interface.FONT_CAPTION, "16384 / 16384 MiB") <= result.metric_lines[metric][.Detail].width)
 		testing.expect(t, interface.text_measured_width(nil, FONT_METRIC, "100%") <= result.metric_lines[metric][.Value].width)
 		testing.expect(t, interface.text_measured_width(nil, FONT_METRIC, "9999E") <= result.metric_lines[metric][.Value].width)
 	}
+
 	for graph in Graph {
 		card := result.graph_cards[graph]
 		cards[card_count] = card
-		card_count += 1
+		card_count       += 1
 		box := result.graph_boxes[graph]
 		testing.expect(t, sample_history.box_valid(box))
 		testing.expect_value(t, box.height, GRAPH_HEIGHT)
 		testing.expect(t, area_inside({box.left, box.top, box.width, box.height}, card))
 		testing.expect(t, area_inside(result.graph_headers[graph], card))
 	}
+
 	cards[card_count] = result.table_card
-	card_count += 1
-	for index in 0 ..< card_count {
+	card_count       += 1
+
+	for index in 0..<card_count {
 		card := cards[index]
 		testing.expect(t, area_inside(card, window), "card leaves the window")
-		for other_index in index + 1 ..< card_count {
+
+		for other_index in index + 1..<card_count {
 			testing.expect(t, areas_apart(card, cards[other_index]), "two cards overlap")
 		}
 	}
-	table_areas := [3]interface.Area{result.table_title, result.table_header, result.table_rows}
+
+	table_areas := [3]interface.Area {result.table_title, result.table_header, result.table_rows}
+
 	for area in table_areas {
 		testing.expect(t, area_inside(area, result.table_card))
 	}
+
 	testing.expect(t, int(result.columns[.Processor_Bar].width) >= BAR_LEAST + int(tokens.gap))
 	share := result.columns[.Share]
 	testing.expect_value(t, int(share.x + share.width), result.table_rows.x + result.table_rows.width)
@@ -112,15 +123,16 @@ live_ring_stores_60_samples_wraps_and_tracks_peaks :: proc(t: ^testing.T) {
 	testing.expect_value(t, ring.ipc_peak, u64(5000))
 	testing.expect_value(t, ring.gpu_peak, u64(120))
 
-	for i in 1 ..< LIVE_HISTORY_CAPACITY + 5 {
+	for i in 1..<LIVE_HISTORY_CAPACITY + 5 {
 		live_ring_push(&ring, {
-			cpu_percent    = u64(i % 40),
-			memory_percent = 30 + u64(i % 20),
-			ipc_rate       = 100 + u64(i),
-			gpu_presents   = u64(i),
-			timestamp_ms   = u64(i + 1) * 500,
-		})
+				cpu_percent    = u64(i % 40),
+				memory_percent = 30 + u64(i % 20),
+				ipc_rate       = 100 + u64(i),
+				gpu_presents   = u64(i),
+				timestamp_ms   = u64(i + 1) * 500,
+			})
 	}
+
 	testing.expect_value(t, ring.count, LIVE_HISTORY_CAPACITY)
 	testing.expect_value(t, ring.total_pushed, u64(LIVE_HISTORY_CAPACITY + 5))
 	// Early spike of 95% CPU and 5000 IPC aged out after 60 newer samples.
@@ -142,7 +154,7 @@ live_ring_sparkline_points_projects_area_and_stroke :: proc(t: ^testing.T) {
 	ring: Live_Ring
 	stroke: [LIVE_STROKE_CAPACITY]draw_record.Path_Point
 	area: [LIVE_AREA_CAPACITY]draw_record.Path_Point
-	box := sample_history.Graph_Box{left = 10, top = 20, width = 200, height = 40}
+	box := sample_history.Graph_Box {left = 10, top = 20, width = 200, height = 40}
 
 	// Fewer than 2 samples produces no path.
 	live_ring_push(&ring, {cpu_percent = 25, memory_percent = 50, ipc_rate = 300, gpu_presents = 10})
@@ -210,7 +222,7 @@ live_sample_from_kernel_computes_live_metrics :: proc(t: ^testing.T) {
 @(private = "file")
 process_table_sorts_by_cpu_memory_and_name :: proc(t: ^testing.T) {
 	make_row :: proc(slot: u64, name: string, pages: u64, cpu: u64) -> Process_Row {
-		row := Process_Row{slot = slot, resident_pages = pages, cpu_share = cpu}
+		row         := Process_Row {slot = slot, resident_pages = pages, cpu_share = cpu}
 		row.name_len = copy(row.name[:], name)
 		return row
 	}
@@ -265,7 +277,7 @@ process_table_sorts_by_cpu_memory_and_name :: proc(t: ^testing.T) {
 @(private = "file")
 process_header_column_at_hit_tests_each_column :: proc(t: ^testing.T) {
 	tokens, _ := layout.tokens_for(.Dark, .Standard)
-	p, ok := monitor_layout(WIDTH, HEIGHT, tokens)
+	p, ok     := monitor_layout(WIDTH, HEIGHT, tokens)
 	testing.expect(t, ok)
 	mid_y := p.table_header.y + p.table_header.height / 2
 
@@ -294,35 +306,42 @@ process_header_column_at_hit_tests_each_column :: proc(t: ^testing.T) {
 @(private = "file")
 monitor_layout_clean_at_784x624_and_1920x1050 :: proc(t: ^testing.T) {
 	tokens, _ := layout.tokens_for(.Dark, .Standard)
-	sizes := ([2]int).[{784, 624}, {1920, 1050}]
+	sizes     := ([2]int).[{784, 624}, {1920, 1050}]
+
 	for sz in sizes {
 		result, ok := monitor_layout(sz[0], sz[1], tokens)
 		testing.expect(t, ok, "layout must succeed at target desktop sizes")
-		window := interface.Area{0, 0, sz[0], sz[1]}
+		window := interface.Area {0, 0, sz[0], sz[1]}
 		cards: [len(Metric) + len(Graph) + 1]interface.Area
 		card_count := 0
+
 		for metric in Metric {
 			cards[card_count] = result.metric_cards[metric]
-			card_count += 1
+			card_count       += 1
 		}
+
 		for graph in Graph {
 			card := result.graph_cards[graph]
 			cards[card_count] = card
-			card_count += 1
+			card_count       += 1
 			box := result.graph_boxes[graph]
 			testing.expect(t, sample_history.box_valid(box))
 			testing.expect(t, area_inside({box.left, box.top, box.width, box.height}, card))
 			testing.expect(t, area_inside(result.graph_headers[graph], card))
 			testing.expect(t, area_inside(result.graph_subbars[graph], card))
 		}
+
 		cards[card_count] = result.table_card
-		card_count += 1
-		for i in 0 ..< card_count {
+		card_count       += 1
+
+		for i in 0..<card_count {
 			testing.expect(t, area_inside(cards[i], window), "card leaves window")
-			for j in i + 1 ..< card_count {
+
+			for j in i + 1..<card_count {
 				testing.expect(t, areas_apart(cards[i], cards[j]), "cards overlap")
 			}
 		}
+
 		testing.expect(t, area_inside(result.table_search, result.table_title))
 		testing.expect(t, int(result.columns[.Processor_Bar].width) >= BAR_LEAST + int(tokens.gap))
 	}
@@ -332,7 +351,7 @@ monitor_layout_clean_at_784x624_and_1920x1050 :: proc(t: ^testing.T) {
 @(private = "file")
 process_table_search_and_pid_sort :: proc(t: ^testing.T) {
 	make_row :: proc(slot: u64, name: string) -> Process_Row {
-		row := Process_Row{slot = slot}
+		row         := Process_Row {slot = slot}
 		row.name_len = copy(row.name[:], name)
 		return row
 	}
@@ -374,13 +393,13 @@ process_table_search_and_pid_sort :: proc(t: ^testing.T) {
 @(private = "file")
 process_tree_collapse_subtree_and_guards :: proc(t: ^testing.T) {
 	tbl: Process_Table
-	r1 := Process_Row{slot = 1, process_serial = 1, parent_slot = 0, parent_serial = 0, cpu_share = 5}
+	r1         := Process_Row {slot = 1, process_serial = 1, parent_slot = 0, parent_serial = 0, cpu_share = 5}
 	r1.name_len = copy(r1.name[:], "root")
-	r2 := Process_Row{slot = 9, process_serial = 1, parent_slot = 1, parent_serial = 1, cpu_share = 20}
+	r2         := Process_Row {slot = 9, process_serial = 1, parent_slot = 1, parent_serial = 1, cpu_share = 20}
 	r2.name_len = copy(r2.name[:], "compositor")
-	r3 := Process_Row{slot = 15, process_serial = 1, parent_slot = 1, parent_serial = 1, cpu_share = 2}
+	r3         := Process_Row {slot = 15, process_serial = 1, parent_slot = 1, parent_serial = 1, cpu_share = 2}
 	r3.name_len = copy(r3.name[:], "console")
-	r4 := Process_Row{slot = 22, process_serial = 1, parent_slot = 15, parent_serial = 1, cpu_share = 10}
+	r4         := Process_Row {slot = 22, process_serial = 1, parent_slot = 15, parent_serial = 1, cpu_share = 10}
 	r4.name_len = copy(r4.name[:], "clock")
 	process_table_add(&tbl, r1)
 	process_table_add(&tbl, r2)
@@ -440,9 +459,9 @@ process_tree_collapse_subtree_and_guards :: proc(t: ^testing.T) {
 
 @(test)
 processor_samples_use_one_interval :: proc(t: ^testing.T) {
-	before := [2]u64{100, 200}
-	current := [2]u64{124, 199}
-	changes := [2]u64{7, 8}
+	before     := [2]u64 {100, 200}
+	current    := [2]u64 {124, 199}
+	changes    := [2]u64 {7, 8}
 	_, partial := processor_deltas(before[:], current[:1], changes[:])
 	testing.expect(t, !partial && changes[0] == 7 && changes[1] == 8)
 	_, reset := processor_deltas(before[:], current[:], changes[:])
@@ -460,7 +479,7 @@ grant_replies_belong_to_one_process :: proc(t: ^testing.T) {
 	defer monitor_root_ring_open = false
 	process_table_reset(&process_table)
 	defer process_table_reset(&process_table)
-	query := Pending_Grant_Query{slot = 5, serial = 7}
+	query := Pending_Grant_Query {slot = 5, serial = 7}
 	defer grant_cache[5] = {}
 	process_table_add(&process_table, {slot = 5, process_serial = 8})
 	row := &process_table.rows[0]

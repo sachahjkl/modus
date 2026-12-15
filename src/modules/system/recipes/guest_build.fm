@@ -28,10 +28,10 @@ pr :: #import "modus:contract/plans_recipes"
 // The buffers of one guest build, made at its start from its plan and given
 // back at its end.
 Guest_Buffer :: enum u8 {
-	Input_Disk      = 0, // The read-only guest builder disk disk of the inputs.
-	Input_Staging   = 1, // The inputs read from the store before they are packed.
-	Output_Disk     = 2, // The blank writable disk of the output.
-	Kernel          = 3, // The kernel that the spec names, read from the store.
+	Input_Disk    = 0, // The read-only guest builder disk disk of the inputs.
+	Input_Staging = 1, // The inputs read from the store before they are packed.
+	Output_Disk   = 2, // The blank writable disk of the output.
+	Kernel        = 3, // The kernel that the spec names, read from the store.
 	Initial_Archive = 4, // The initial archive that the spec names, read from the store.
 }
 
@@ -71,10 +71,11 @@ guest_buffers_end :: proc "contextless" () {
 		guest_regions.owned_memory_end(&made)
 		made = {}
 	}
-	guest_workspace.input_disk = nil
+
+	guest_workspace.input_disk    = nil
 	guest_workspace.input_staging = nil
-	guest_workspace.output_disk = nil
-	guest_kernel = nil
+	guest_workspace.output_disk   = nil
+	guest_kernel  = nil
 	guest_archive = nil
 }
 
@@ -83,7 +84,7 @@ guest_resolve :: proc "contextless" (input: ^pr.Recipe_Input, out_bytes: []u8, u
 	name := pr.blob_object_name(input.hash)
 	bytes, status := pr.private_store_read(&service_state.store, pr.private_object_name_text(&name), out_bytes)
 	if status != .Ok {
-		system.log_fact(.Info, Guest_Object_Missing{hash = value_kinds.Hash_Field(input.hash), status = u64(status)})
+		system.log_fact(.Info, Guest_Object_Missing {hash = value_kinds.Hash_Field(input.hash), status = u64(status)})
 		return 0, false
 	}
 	return len(bytes), true
@@ -93,13 +94,13 @@ guest_resolve :: proc "contextless" (input: ^pr.Recipe_Input, out_bytes: []u8, u
 // a miss when the store lacks it.
 @(private = "file")
 guest_object_size :: proc "contextless" (hash: blake3.Hash) -> (bytes: u64, refusal: pr.Recipe_Refusal) {
-	name := pr.blob_object_name(hash)
+	name         := pr.blob_object_name(hash)
 	size, status := pr.private_store_size(&service_state.store, pr.private_object_name_text(&name))
 	switch status {
 	case .Ok:
 		return size, .None
 	case .Absent, .Too_Large:
-		system.log_fact(.Info, Guest_Object_Missing{hash = value_kinds.Hash_Field(hash), status = u64(status)})
+		system.log_fact(.Info, Guest_Object_Missing {hash = value_kinds.Hash_Field(hash), status = u64(status)})
 		return 0, .Cache_Miss
 	case .Failed:
 		return 0, .Store_Failed
@@ -127,16 +128,17 @@ guest_prepare :: proc "contextless" (spec: ^gb.Guest_Build_Spec, user_data: rawp
 	}
 	own, _ := system.budget_read()
 	plan := recipes_core.guest_build_plan(own.pages, SERVICE_RESERVE_PAGES, spec, kernel_bytes, archive_bytes) or plan_refusal {
-		system.log_fact(.Info, Guest_Memory_Past_Bound{pages = spec.memory_pages, left = own.pages})
+		system.log_fact(.Info, Guest_Memory_Past_Bound {pages = spec.memory_pages, left = own.pages})
 		return plan_refusal
 	}
 	sizes := [Guest_Buffer]u64 {
-		.Input_Disk      = plan.input_disk_bytes,
-		.Input_Staging   = plan.input_staging_bytes,
-		.Output_Disk     = plan.output_bytes,
-		.Kernel          = plan.kernel_bytes,
+		.Input_Disk = plan.input_disk_bytes,
+		.Input_Staging = plan.input_staging_bytes,
+		.Output_Disk = plan.output_bytes,
+		.Kernel = plan.kernel_bytes,
 		.Initial_Archive = plan.archive_bytes,
 	}
+
 	for buffer in Guest_Buffer {
 		if sizes[buffer] == 0 {
 			continue
@@ -144,14 +146,15 @@ guest_prepare :: proc "contextless" (spec: ^gb.Guest_Build_Spec, user_data: rawp
 		memory, status := guest_regions.owned_memory_make(sizes[buffer])
 		if status != .Succeeded {
 			guest_buffers_end()
-			system.log_fact(.Warning, Guest_Buffers_Refused{status_word = call_outcome.Call_Outcome_Word(status), pages = sizes[buffer] / system.PAGE_SIZE})
+			system.log_fact(.Warning, Guest_Buffers_Refused {status_word = call_outcome.Call_Outcome_Word(status), pages = sizes[buffer] / system.PAGE_SIZE})
 			return .Memory_Past_Bound
 		}
 		guest_buffers[buffer] = memory
 	}
-	guest_workspace.input_disk = guest_buffers[.Input_Disk].bytes
+
+	guest_workspace.input_disk    = guest_buffers[.Input_Disk].bytes
 	guest_workspace.input_staging = guest_buffers[.Input_Staging].bytes
-	guest_workspace.output_disk = guest_buffers[.Output_Disk].bytes
+	guest_workspace.output_disk   = guest_buffers[.Output_Disk].bytes
 	read :: proc "contextless" (hash: blake3.Hash, into: []u8) -> (bytes: []u8, refusal: pr.Recipe_Refusal) {
 		name := pr.blob_object_name(hash)
 		found, status := pr.private_store_read(&service_state.store, pr.private_object_name_text(&name), into)
@@ -195,7 +198,7 @@ guest_keep :: proc "contextless" (kind: object_cache.Cache_Object_Kind, hash: bl
 @(private = "file")
 guest_drop :: proc "contextless" (hash: blake3.Hash, user_data: rawptr) {
 	name := pr.blob_object_name(hash)
-	_ = pr.private_store_remove(&service_state.store, pr.private_object_name_text(&name))
+	_     = pr.private_store_remove(&service_state.store, pr.private_object_name_text(&name))
 }
 
 // guest_execute runs the guest with the kernel and the archive that
@@ -214,13 +217,13 @@ guest_execute :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, spec: ^gb
 	system.lock(&service_lock)
 	switch outcome.end {
 	case .Ran:
-		system.log_fact(.Info, Guest_Build_Ended{exits = runner.guest_exits_handled, runs = runner.guest_runs, exit_code = u64(runner.guest_exit_code), state = u64(runner.state)})
+		system.log_fact(.Info, Guest_Build_Ended {exits = runner.guest_exits_handled, runs = runner.guest_runs, exit_code = u64(runner.guest_exit_code), state = u64(runner.state)})
 	case .Refused:
-		system.log_fact(.Info, Guest_Build_Refused_Before_Run{refusal = u64(runner.refusal), boot_refusal = u64(outcome.boot_refusal)})
+		system.log_fact(.Info, Guest_Build_Refused_Before_Run {refusal = u64(runner.refusal), boot_refusal = u64(outcome.boot_refusal)})
 	case .Unsupported:
-		system.log_fact(.Info, Guests_Unsupported{})
+		system.log_fact(.Info, Guests_Unsupported {})
 	case .Kernel_Failed:
-		system.log_fact(.Error, Guest_Step_Failed{status_word = call_outcome.Call_Outcome_Word(outcome.status), step = value_kinds.text_field(outcome.step, 40)})
+		system.log_fact(.Error, Guest_Step_Failed {status_word = call_outcome.Call_Outcome_Word(outcome.status), step = value_kinds.text_field(outcome.step, 40)})
 		return false
 	}
 	return true
@@ -237,14 +240,14 @@ guest_build_queue :: proc "contextless" (principal: u64, recipe_hash: blake3.Has
 		return refusal
 	}
 	job.recipe_hash = recipe_hash
-	job.mode = mode
+	job.mode        = mode
 	if ring_spec != nil {
-		job.from_ring = true
-		job.ring_tag = ring_tag
+		job.from_ring     = true
+		job.ring_tag      = ring_tag
 		job.result_offset = result_offset
 		intrinsics.mem_copy_non_overlapping(&job.spec, ring_spec, size_of(pr.Recipe_Spec))
 	}
-	system.log_fact(.Info, Guest_Build_Queued{recipe = value_kinds.Hash_Field(recipe_hash)})
+	system.log_fact(.Info, Guest_Build_Queued {recipe = value_kinds.Hash_Field(recipe_hash)})
 	guest_build_next()
 	return .None
 }
@@ -261,14 +264,14 @@ guest_build_next :: proc "contextless" () {
 		guest_job = next^
 		guest_workspace.resolve_input = guest_resolve
 		guest_workspace.execute_guest = guest_execute
-		guest_workspace.keep_object = guest_keep
-		guest_workspace.drop_object = guest_drop
+		guest_workspace.keep_object   = guest_keep
+		guest_workspace.drop_object   = guest_drop
 		guest_workspace.prepare_guest = guest_prepare
 		intrinsics.atomic_store(&guest_finished, 0)
 		thread, status := system.thread_start(guest_build_thread, nil, GUEST_THREAD_STACK_PAGES)
 		if status != .Succeeded {
 			// The build ends refused: the next one may find the room.
-			system.log_fact(.Warning, Guest_Thread_Refused{status_word = call_outcome.Call_Outcome_Word(status)})
+			system.log_fact(.Warning, Guest_Thread_Refused {status_word = call_outcome.Call_Outcome_Word(status)})
 			guest_job_result = {outcome = .Refused, refusal = .Builder_Failed, recipe_hash = guest_job.recipe_hash}
 			service_state.counters.total_refusals += 1
 			if guest_job.from_ring {
@@ -280,9 +283,9 @@ guest_build_next :: proc "contextless" () {
 			recipes_core.guest_queue_end(&guest_queue)
 			continue
 		}
-		guest_thread = thread
+		guest_thread      = thread
 		guest_thread_live = true
-		system.log_fact(.Info, Guest_Build_Started{recipe = value_kinds.Hash_Field(guest_job.recipe_hash)})
+		system.log_fact(.Info, Guest_Build_Started {recipe = value_kinds.Hash_Field(guest_job.recipe_hash)})
 	}
 }
 
@@ -294,7 +297,7 @@ guest_build_end :: proc "contextless" () {
 		return
 	}
 	system.thread_wait(guest_thread)
-	guest_thread = {}
+	guest_thread      = {}
 	guest_thread_live = false
 	recipes_core.guest_queue_end(&guest_queue)
 	guest_build_next()
@@ -317,7 +320,7 @@ guest_build_cancel :: proc "contextless" (principal: u64, recipe_hash: blake3.Ha
 // ended before it leaves the lock: a call that the lock waited for then
 // never takes the ended build for a running one.
 @(private = "file")
-guest_build_thread :: proc "c" (parameter: rawptr) -> ! {
+guest_build_thread :: proc "c" (parameter: rawptr) -> !{
 	system.lock(&service_lock)
 	if guest_job.from_ring {
 		guest_job_result = recipes_core.build_with_builders(&service_state, &guest_job.spec, guest_job.mode, &guest_workspace)
@@ -325,9 +328,9 @@ guest_build_thread :: proc "c" (parameter: rawptr) -> ! {
 		guest_job_result = recipes_core.build_registered_with_guest(&service_state, &service_registry, guest_job.recipe_hash, guest_job.mode, &guest_workspace)
 	}
 	guest_buffers_end()
-	system.log_fact(.Info, Recipe_Build_Completed{outcome = u64(guest_job_result.outcome), refusal_code = u64(guest_job_result.refusal)})
+	system.log_fact(.Info, Recipe_Build_Completed {outcome = u64(guest_job_result.outcome), refusal_code = u64(guest_job_result.refusal)})
 	if guest_job_result.outcome != .Refused {
-		system.log_fact(.Info, Guest_Recipe_Realised{recipe = value_kinds.Hash_Field(guest_job_result.recipe_hash), output = value_kinds.Hash_Field(guest_job_result.output_hash)})
+		system.log_fact(.Info, Guest_Recipe_Realised {recipe = value_kinds.Hash_Field(guest_job_result.recipe_hash), output = value_kinds.Hash_Field(guest_job_result.output_hash)})
 	}
 	if guest_job.from_ring {
 		ring_build_answer(guest_job.ring_tag, guest_job.result_offset, &guest_job_result)
@@ -344,7 +347,7 @@ guest_build_thread :: proc "c" (parameter: rawptr) -> ! {
 retention_pass :: proc "contextless" () -> recipes_core.Retention_Result {
 	recipes_core.put_ledger_age(&put_ledger, system.time() / 1000)
 	result := recipes_core.retention_collect(&service_state, &service_registry, recipes_core.put_hashes(&put_ledger, &put_hashes_now), &retention_workspace, &guest_queue)
-	system.log_fact(.Info, Retention_Passed{marked = u64(result.marked), kept = u64(result.kept), removed = u64(result.removed), refusal = u64(result.refusal)})
+	system.log_fact(.Info, Retention_Passed {marked = u64(result.marked), kept = u64(result.kept), removed = u64(result.removed), refusal = u64(result.refusal)})
 	return result
 }
 
@@ -370,12 +373,12 @@ stored_recipe_register :: proc "contextless" (recipe_hash: blake3.Hash) -> bool 
 		return false
 	}
 	if digest, decode_refusal := pr.recipe_object_decode(bytes, export_spec_ready()); decode_refusal != .None || digest != recipe_hash {
-		system.log_fact(.Warning, Stored_Recipe_Damaged{recipe = value_kinds.Hash_Field(recipe_hash)})
+		system.log_fact(.Warning, Stored_Recipe_Damaged {recipe = value_kinds.Hash_Field(recipe_hash)})
 		return false
 	}
 	registered, refusal := recipes_core.register_recipe(&service_registry, &export_spec)
 	if refusal != .None || registered != recipe_hash {
-		system.log_fact(.Warning, Stored_Recipe_Damaged{recipe = value_kinds.Hash_Field(recipe_hash)})
+		system.log_fact(.Warning, Stored_Recipe_Damaged {recipe = value_kinds.Hash_Field(recipe_hash)})
 		return false
 	}
 	return true
@@ -387,10 +390,10 @@ stored_recipe_bytes: [pr.MAX_RECIPE_OBJECT_BYTES]u8
 // its place and completes its command.
 ring_build_answer :: proc "contextless" (tag: u32, result_offset: u64, result: ^pr.Recipe_Build_Result) {
 	intrinsics.mem_copy_non_overlapping(rawptr(&service_region_base[result_offset]), result, size_of(pr.Recipe_Build_Result))
-	status_word := result.refusal == .None ? u32(pr.Service_Ring_Status.Ok) : u32(pr.Service_Ring_Status.Refused)
+	status_word := result.refusal == .None ?u32(pr.Service_Ring_Status.Ok): u32(pr.Service_Ring_Status.Refused)
 	ring.push(
 		&service_ring.completions,
-		ring.Record{kind = status_word, tag = tag, values = {u64(result.outcome), u64(result.refusal), result.verified_reproducible ? 1 : 0, 0, 0, 0, 0}},
+		ring.Record {kind = status_word, tag = tag, values = {u64(result.outcome), u64(result.refusal), result.verified_reproducible ?1: 0, 0, 0, 0, 0}},
 	)
 	system.wake_reader(&service_ring.completions)
 }

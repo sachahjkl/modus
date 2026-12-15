@@ -30,7 +30,7 @@
 
 // Computed: page-table headroom for 27+ concurrently mapped large wiring rings
 // during revoked_case before the process exits.
-MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = 8}
+MODULE_BUDGET :: system.Stated_Budget {working_memory_pages = 8}
 
 // One probe: its serial in the record output, and a mark of it.
 Probe :: struct {
@@ -87,14 +87,14 @@ probe_of :: proc "contextless" (serial: u64) -> Probe {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 // entry chooses its case by the record output that its start wired.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	switch {
 	case system.output_read_by(&probes):
 		probes_case()
@@ -103,7 +103,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if status := system.output_write(&unended, probe_of(0)); status != .Ok {
 			wrong("the probe of unended gave the status", u64(status))
 		}
-		system.log_fact(.Info, Unended_Written{})
+		system.log_fact(.Info, Unended_Written {})
 	case system.output_read_by(&watched):
 		ended_case(&watched, .Reader_Stopped, "watched")
 	case system.output_read_by(&asked):
@@ -117,30 +117,34 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 // probes_case writes the probes before and after the second reader.
 @(private = "file")
 probes_case :: proc "contextless" () {
-	for serial in 0 ..< u64(PROBES_BEFORE_THE_SECOND_READER) {
+	for serial in 0..<u64(PROBES_BEFORE_THE_SECOND_READER) {
 		if status := system.output_write(&probes, probe_of(serial)); status != .Ok {
 			wrong("a probe before the second reader gave the status", u64(status))
 		}
 	}
+
 	deadline := hang_deadline()
+
 	for system.output_reader_count(&probes) < 2 {
 		if system.time() >= deadline {
 			wrong("no second reader came within the hang bound; readers:", u64(system.output_reader_count(&probes)))
 		}
 		system.wiring_wait(deadline)
 	}
-	for serial in u64(PROBES_BEFORE_THE_SECOND_READER) ..< PROBES_OF_THE_STREAM {
+
+	for serial in u64(PROBES_BEFORE_THE_SECOND_READER)..<PROBES_OF_THE_STREAM {
 		if status := system.output_write(&probes, probe_of(serial), deadline = hang_deadline()); status != .Ok {
 			wrong("a probe after the second reader gave the status", u64(status))
 		}
 	}
+
 	if status := system.output_end(&probes, deadline = hang_deadline()); status != .Ok {
 		wrong("the end of probes gave the status", u64(status))
 	}
 	if status := system.output_write(&probes, probe_of(PROBES_OF_THE_STREAM)); status != .Ended {
 		wrong("a write after the end gave the status", u64(status))
 	}
-	system.log_fact(.Info, Probes_Written{probes = PROBES_OF_THE_STREAM, probes_before_second = PROBES_BEFORE_THE_SECOND_READER})
+	system.log_fact(.Info, Probes_Written {probes = PROBES_OF_THE_STREAM, probes_before_second = PROBES_BEFORE_THE_SECOND_READER})
 }
 
 // ended_case writes one probe, then waits until the ring ends with the end
@@ -151,16 +155,18 @@ ended_case :: proc "contextless" (stream: ^system.Record_Output(Probe), wanted: 
 		wrong("the probe gave the status", u64(status))
 	}
 	deadline := hang_deadline()
+
 	for system.output_reader_count(stream) > 0 {
 		if system.time() >= deadline {
 			wrong("the ring did not end within the hang bound; the end word:", u64(stream.last_end))
 		}
 		system.wiring_wait(deadline, stream.index)
 	}
+
 	if stream.last_end != wanted {
 		wrong("the ring ended with the end word", u64(stream.last_end))
 	}
-	system.log_fact(.Info, Ring_Ended{case_name = value_kinds.text_field(name, CASE_FIELD_BYTES), end_word = value_kinds.text_field(output.end_word_names[wanted], END_WORD_FIELD_BYTES)})
+	system.log_fact(.Info, Ring_Ended {case_name = value_kinds.text_field(name, CASE_FIELD_BYTES), end_word = value_kinds.text_field(output.end_word_names[wanted], END_WORD_FIELD_BYTES)})
 }
 
 // The least wirings of `large` that the asker makes before its budget pays
@@ -173,6 +179,7 @@ LARGE_WIRINGS_AT_LEAST :: 20
 @(private = "file")
 revoked_case :: proc "contextless" () {
 	deadline := hang_deadline()
+
 	for {
 		count := system.output_reader_count(&large)
 		if large.rings_ended >= LARGE_WIRINGS_AT_LEAST && count == 0 {
@@ -183,8 +190,9 @@ revoked_case :: proc "contextless" () {
 		}
 		system.wiring_wait(deadline, large.index)
 	}
+
 	if large.rings_ended < LARGE_WIRINGS_AT_LEAST || large.last_end != .Revoked {
 		wrong("the rings of large ended with the end word", u64(large.last_end))
 	}
-	system.log_fact(.Info, Large_Rings_Revoked{rings = large.rings_ended})
+	system.log_fact(.Info, Large_Rings_Revoked {rings = large.rings_ended})
 }

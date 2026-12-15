@@ -22,7 +22,7 @@ rotate_left64 :: #force_inline proc "contextless" (x: u64, k: int) -> u64 {
 
 // add_u64 gives x + y + carry and the carry out (0 or 1).
 add_u64 :: #force_inline proc "contextless" (x, y, carry: u64) -> (sum, carry_out: u64) {
-	sum = x + y + carry
+	sum       = x + y + carry
 	carry_out = ((x & y) | ((x | y) &~ sum)) >> 63
 	return
 }
@@ -43,11 +43,18 @@ mul_u64 :: #force_inline proc "contextless" (x, y: u64) -> (high, low: u64) {
 // The conversions between the order of the machine (little endian) and an
 // order of bytes: a little-endian value is unchanged, a big-endian one has
 // its bytes swapped.
-from_le_u32 :: #force_inline proc "contextless" (value: u32) -> u32 {return value}
-from_le_u64 :: #force_inline proc "contextless" (value: u64) -> u64 {return value}
-to_le_u32 :: #force_inline proc "contextless" (value: u32) -> u32 {return value}
-to_le_u64 :: #force_inline proc "contextless" (value: u64) -> u64 {return value}
-from_be_u32 :: #force_inline proc "contextless" (value: u32) -> u32 {return intrinsics.byte_swap(value)}
-from_be_u64 :: #force_inline proc "contextless" (value: u64) -> u64 {return intrinsics.byte_swap(value)}
-to_be_u32 :: #force_inline proc "contextless" (value: u32) -> u32 {return intrinsics.byte_swap(value)}
-to_be_u64 :: #force_inline proc "contextless" (value: u64) -> u64 {return intrinsics.byte_swap(value)}
+from_le_u32 :: #force_inline proc "contextless" (value: u32) -> u32 { return value }
+
+from_le_u64 :: #force_inline proc "contextless" (value: u64) -> u64 { return value }
+
+to_le_u32 :: #force_inline proc "contextless" (value: u32) -> u32 { return value }
+
+to_le_u64 :: #force_inline proc "contextless" (value: u64) -> u64 { return value }
+
+from_be_u32 :: #force_inline proc "contextless" (value: u32) -> u32 { return intrinsics.byte_swap(value) }
+
+from_be_u64 :: #force_inline proc "contextless" (value: u64) -> u64 { return intrinsics.byte_swap(value) }
+
+to_be_u32 :: #force_inline proc "contextless" (value: u32) -> u32 { return intrinsics.byte_swap(value) }
+
+to_be_u64 :: #force_inline proc "contextless" (value: u64) -> u64 { return intrinsics.byte_swap(value) }

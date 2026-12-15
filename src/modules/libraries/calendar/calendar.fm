@@ -8,7 +8,7 @@
 #module calendar
 
 @(rodata)
-month_lengths := [12]i64{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+month_lengths := [12]i64 {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
 
 // days_in_month gives the count of days of a month, from 1 to 12, of a year. A month out of this range stops the process on a bounds check.
 //

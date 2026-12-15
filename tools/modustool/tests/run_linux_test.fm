@@ -5,9 +5,9 @@
 //   - Refusal of missing / invalid ELF files and invalid `--root` directories
 #module modustool_run_linux_test
 
-#collection modus  "../../../src/library/modus"
+#collection modus "../../../src/library/modus"
 #collection driver "../../../src/library/driver"
-#collection lex    "../../../src/library/lex"
+#collection lex "../../../src/library/lex"
 #collection internal "../../../src/library/internal"
 #collection sysmod "../../../src/modules/system"
 
@@ -29,7 +29,7 @@ test_run_linux_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, len(o0.error_message) > 0)
 
 	// Basic ELF path with defaults.
-	a1 := [1]string{"/tmp/prog.elf"}
+	a1 := [1]string {"/tmp/prog.elf"}
 	o1 := commands.parse_run_linux_args(arena, a1[:])
 	testing.expect_value(t, o1.error_message, "")
 	testing.expect_value(t, o1.elf_path, "/tmp/prog.elf")
@@ -39,7 +39,7 @@ test_run_linux_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, len(o1.guest_args), 0)
 
 	// Full option set + `--` forwarding guest flags untouched.
-	a2 := [9]string{
+	a2 := [9]string {
 		"/tmp/prog.elf",
 		"--root=/tmp/rootfs",
 		"--bench",
@@ -65,19 +65,19 @@ test_run_linux_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	}
 
 	// Space-separated `--root DIR`.
-	a3 := [3]string{"--root", "/tmp/ws", "/tmp/a.elf"}
+	a3 := [3]string {"--root", "/tmp/ws", "/tmp/a.elf"}
 	o3 := commands.parse_run_linux_args(arena, a3[:])
 	testing.expect_value(t, o3.error_message, "")
 	testing.expect_value(t, o3.elf_path, "/tmp/a.elf")
 	testing.expect_value(t, o3.root_dir, "/tmp/ws")
 
 	// Unknown flag before `--` is rejected.
-	a4 := [2]string{"/tmp/a.elf", "--bogus"}
+	a4 := [2]string {"/tmp/a.elf", "--bogus"}
 	o4 := commands.parse_run_linux_args(arena, a4[:])
 	testing.expect(t, len(o4.error_message) > 0)
 
 	// Invalid `--ram-mib=0` is rejected.
-	a5 := [2]string{"/tmp/a.elf", "--ram-mib=0"}
+	a5 := [2]string {"/tmp/a.elf", "--ram-mib=0"}
 	o5 := commands.parse_run_linux_args(arena, a5[:])
 	testing.expect(t, len(o5.error_message) > 0)
 }
@@ -95,43 +95,45 @@ test_run_linux_command_registered :: proc(t: ^testing.T, arena: ^memory.Arena) {
 // at 0x400000 containing `code`.
 build_minimal_elf64 :: proc(arena: ^memory.Arena, code: []u8) -> []u8 {
 	elf_size := 0x1000 + len(code)
-	buf := memory.arena_allocate_bytes(arena, elf_size, 8) or { return nil }
-	for i in 0 ..< len(buf) do buf[i] = 0
+	buf      := memory.arena_allocate_bytes(arena, elf_size, 8) or { return nil }
+
+	for i in 0..<len(buf) do buf[i] = 0
 
 	// ELF64 header (64 bytes).
 	buf[0] = 0x7F; buf[1] = 'E'; buf[2] = 'L'; buf[3] = 'F'
 	buf[4] = 2 // ELFCLASS64
 	buf[5] = 1 // ELFDATA2LSB
 	buf[6] = 1 // EV_CURRENT
-	byte_order.write_u16_little_endian(buf, 16, 2)        // ET_EXEC
-	byte_order.write_u16_little_endian(buf, 18, 62)       // EM_X86_64
-	byte_order.write_u32_little_endian(buf, 20, 1)        // EV_CURRENT
+	byte_order.write_u16_little_endian(buf, 16, 2) // ET_EXEC
+	byte_order.write_u16_little_endian(buf, 18, 62) // EM_X86_64
+	byte_order.write_u32_little_endian(buf, 20, 1) // EV_CURRENT
 	byte_order.write_u64_little_endian(buf, 24, 0x401000) // e_entry
-	byte_order.write_u64_little_endian(buf, 32, 64)       // e_phoff
-	byte_order.write_u16_little_endian(buf, 52, 64)       // e_ehsize
-	byte_order.write_u16_little_endian(buf, 54, 56)       // e_phentsize
-	byte_order.write_u16_little_endian(buf, 56, 1)        // e_phnum
+	byte_order.write_u64_little_endian(buf, 32, 64) // e_phoff
+	byte_order.write_u16_little_endian(buf, 52, 64) // e_ehsize
+	byte_order.write_u16_little_endian(buf, 54, 56) // e_phentsize
+	byte_order.write_u16_little_endian(buf, 56, 1) // e_phnum
 
 	// Single PT_LOAD program header at offset 64 (56 bytes).
 	ph := 64
-	byte_order.write_u32_little_endian(buf, ph + 0, 1)             // PT_LOAD
-	byte_order.write_u32_little_endian(buf, ph + 4, 5)             // PF_R | PF_X
-	byte_order.write_u64_little_endian(buf, ph + 8, 0)             // p_offset
-	byte_order.write_u64_little_endian(buf, ph + 16, 0x400000)     // p_vaddr
-	byte_order.write_u64_little_endian(buf, ph + 24, 0x400000)     // p_paddr
+	byte_order.write_u32_little_endian(buf, ph + 0, 1) // PT_LOAD
+	byte_order.write_u32_little_endian(buf, ph + 4, 5) // PF_R | PF_X
+	byte_order.write_u64_little_endian(buf, ph + 8, 0) // p_offset
+	byte_order.write_u64_little_endian(buf, ph + 16, 0x400000) // p_vaddr
+	byte_order.write_u64_little_endian(buf, ph + 24, 0x400000) // p_paddr
 	byte_order.write_u64_little_endian(buf, ph + 32, u64(elf_size)) // p_filesz
 	byte_order.write_u64_little_endian(buf, ph + 40, u64(elf_size)) // p_memsz
-	byte_order.write_u64_little_endian(buf, ph + 48, 0x1000)       // p_align
+	byte_order.write_u64_little_endian(buf, ph + 48, 0x1000) // p_align
 
-	for i in 0 ..< len(code) {
+	for i in 0..<len(code) {
 		buf[0x1000 + i] = code[i]
 	}
+
 	return buf
 }
 
 test_run_linux_execute_exit42 :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// mov edi, 42; mov eax, 231 (SYS_exit_group); syscall
-	code := [12]u8{
+	code := [12]u8 {
 		0xBF, 0x2A, 0x00, 0x00, 0x00,
 		0xB8, 0xE7, 0x00, 0x00, 0x00,
 		0x0F, 0x05,
@@ -144,7 +146,7 @@ test_run_linux_execute_exit42 :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, os.write_entire_file(elf_path, elf_bytes) == .None)
 	defer _ = os.remove(elf_path)
 
-	opts := commands.Run_Linux_Options{
+	opts := commands.Run_Linux_Options {
 		elf_path  = elf_path,
 		bench     = true,
 		max_steps = 100_000,
@@ -161,7 +163,7 @@ test_run_linux_execute_exit42 :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, s.exec_time_ns > 0)
 
 	// Missing file is cleanly refused.
-	bad_opts := commands.Run_Linux_Options{
+	bad_opts := commands.Run_Linux_Options {
 		elf_path  = "/tmp/modustool_nonexistent_elf_999999.elf",
 		max_steps = 1000,
 		ram_mib   = 4,
@@ -171,7 +173,7 @@ test_run_linux_execute_exit42 :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, len(bad.error_message) > 0)
 
 	// Invalid `--root` directory is cleanly refused.
-	bad_root := commands.Run_Linux_Options{
+	bad_root := commands.Run_Linux_Options {
 		elf_path  = elf_path,
 		root_dir  = "/tmp/modustool_nonexistent_root_dir_999999",
 		max_steps = 1000,

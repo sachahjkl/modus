@@ -6,16 +6,16 @@
 protocol :: #import "modus:contract/remote_display"
 
 Peer :: struct {
-	session: protocol.Viewer_Session,
-	wire: [protocol.RECORD_HEADER_SIZE + protocol.SERVICE_BODY_LIMIT]u8,
-	pixels: [protocol.SCREEN_PIECE_PIXEL_LIMIT]u32,
-	coverage: [(memory_screen.MIN_WIDTH * memory_screen.MIN_HEIGHT + 7) / 8]u8,
+	session:   protocol.Viewer_Session,
+	wire:      [protocol.RECORD_HEADER_SIZE + protocol.SERVICE_BODY_LIMIT]u8,
+	pixels:    [protocol.SCREEN_PIECE_PIXEL_LIMIT]u32,
+	coverage:  [(memory_screen.MIN_WIDTH * memory_screen.MIN_HEIGHT + 7) / 8]u8,
 	in_flight: u64,
-	sent: u64,
+	sent:      u64,
 }
 
 receive :: proc(t: ^testing.T, peer: ^Peer, wire: []u8, expected: protocol.Record_Problem = .None) {
-	before := peer.session
+	before     := peer.session
 	_, problem := protocol.viewer_receive(&peer.session, wire, peer.sent, peer.pixels[:], peer.coverage[:])
 	testing.expect_value(t, problem, expected)
 	if expected != .None do testing.expect(t, peer.session == before, "refused record changed the viewer")
@@ -29,12 +29,12 @@ service :: proc(t: ^testing.T, peer: ^Peer, kind: protocol.Record_Kind, body: $T
 
 producer_end :: proc(t: ^testing.T, peer: ^Peer, serial: u64) {
 	testing.expect(t, peer.in_flight == 0, "producer still awaits a frame")
-	service(t, peer, .Viewer_Frame_End, protocol.Viewer_Frame_End_Body{serial})
+	service(t, peer, .Viewer_Frame_End, protocol.Viewer_Frame_End_Body {serial})
 	peer.in_flight = serial
 }
 
 viewer :: proc(t: ^testing.T, peer: ^Peer, kind: protocol.Record_Kind, body: $T) -> protocol.Viewer_Record {
-	wire, ok := protocol.record_write(peer.wire[:], kind, body)
+	wire, ok     := protocol.record_write(peer.wire[:], kind, body)
 	header, read := protocol.header_read(wire)
 	testing.expect(t, ok && read, "cannot encode viewer record")
 	record, problem := protocol.viewer_record_check(header, wire[protocol.RECORD_HEADER_SIZE:], peer.session.screen)
@@ -53,10 +53,10 @@ producer_take :: proc(peer: ^Peer, wire: []u8) -> bool {
 }
 
 acknowledge :: proc(t: ^testing.T, peer: ^Peer) {
-	serial := peer.in_flight
-	wrong, wrote := protocol.record_write(peer.wire[:], .Viewer_Frame_Taken, protocol.Viewer_Frame_Taken_Body{serial + 1})
+	serial       := peer.in_flight
+	wrong, wrote := protocol.record_write(peer.wire[:], .Viewer_Frame_Taken, protocol.Viewer_Frame_Taken_Body {serial + 1})
 	testing.expect(t, wrote && !producer_take(peer, wrong) && peer.in_flight == serial, "producer accepted another serial")
-	_, short := protocol.viewer_frame_take(&peer.session, peer.wire[:len(wrong)-1])
+	_, short := protocol.viewer_frame_take(&peer.session, peer.wire[:len(wrong) - 1])
 	testing.expect(t, !short && peer.session.phase == .Awaiting_Take, "short output lost the acknowledgement")
 	wire, ok := protocol.viewer_frame_take(&peer.session, peer.wire[:])
 	testing.expect(t, ok && producer_take(peer, wire), "producer refused the acknowledgement")
@@ -68,11 +68,11 @@ acknowledge :: proc(t: ^testing.T, peer: ^Peer) {
 partial_frame :: proc(t: ^testing.T, peer: ^Peer, frame: protocol.Viewer_Frame_Start_Body) {
 	before := peer.session
 	service(t, peer, .Viewer_Frame_Start, frame)
-	source := u32.[0x123456]
+	source   := u32.[0x123456]
 	wire, ok := protocol.screen_piece_record_write(peer.wire[:], source[:], 1, 0, 0, 1, 1)
 	testing.expect(t, ok, "cannot encode partial frame")
 	receive(t, peer, wire)
-	service(t, peer, .Viewer_Frame_End, protocol.Viewer_Frame_End_Body{frame.serial}, .Bad_Field)
+	service(t, peer, .Viewer_Frame_End, protocol.Viewer_Frame_End_Body {frame.serial}, .Bad_Field)
 	_, taken := protocol.viewer_frame_take(&peer.session, peer.wire[:])
 	testing.expect(t, !taken, "viewer acknowledged missing pixels")
 	peer.session = before
@@ -80,16 +80,16 @@ partial_frame :: proc(t: ^testing.T, peer: ^Peer, frame: protocol.Viewer_Frame_S
 
 exchange :: proc(t: ^testing.T, peer: ^Peer) {
 	start := protocol.session_start_body()
-	size := protocol.Screen_Size_Body{2, 1}
-	_ = viewer(t, peer, .Session_Start, start)
+	size  := protocol.Screen_Size_Body {2, 1}
+	_      = viewer(t, peer, .Session_Start, start)
 	service(t, peer, .Screen_Size, size, .Bad_Field)
 	service(t, peer, .Service_Start, start)
 	service(t, peer, .Service_Start, start, .Bad_Field)
 	service(t, peer, .Screen_Size, size)
 
 	source := u32.[0x123456, 0xabcdef]
-	end := protocol.Viewer_Frame_End_Body{1}
-	frame := protocol.Viewer_Frame_Start_Body{
+	end    := protocol.Viewer_Frame_End_Body {1}
+	frame := protocol.Viewer_Frame_Start_Body {
 		serial = 1, screen_piece_count = 1,
 		bytes = protocol.RECORD_HEADER_SIZE + size_of(protocol.Screen_Piece_Header) + 2 * protocol.CODED_PIXEL_LIMIT,
 	}
@@ -109,32 +109,33 @@ exchange :: proc(t: ^testing.T, peer: ^Peer) {
 	service(t, peer, .Viewer_Frame_End, end, .Bad_Field)
 	wire, ok := protocol.screen_piece_record_write(peer.wire[:], source[:], 2, 0, 0, 2, 1)
 	testing.expect(t, ok, "cannot encode screen piece")
-	receive(t, peer, wire[:protocol.RECORD_HEADER_SIZE-1], .Wrong_Length)
-	first := protocol.RECORD_HEADER_SIZE + size_of(protocol.Screen_Piece_Header)
-	saved := wire[first]
+	receive(t, peer, wire[:protocol.RECORD_HEADER_SIZE - 1], .Wrong_Length)
+	first      := protocol.RECORD_HEADER_SIZE + size_of(protocol.Screen_Piece_Header)
+	saved      := wire[first]
 	wire[first] = 0xff // The piece format reserves this tag.
 	receive(t, peer, wire, .Bad_Field)
 	wire[first] = saved
-	short := peer.session
-	short.bytes_left = u64(len(wire)-1)
-	_, problem := protocol.viewer_receive(&short, wire, peer.sent, peer.pixels[:], peer.coverage[:])
+	short      := peer.session
+	short.bytes_left = u64(len(wire) - 1)
+	_, problem      := protocol.viewer_receive(&short, wire, peer.sent, peer.pixels[:], peer.coverage[:])
 	testing.expect(t, problem == .Past_Bound && short.pieces_left == 1, "piece exceeded the frame budget")
 	receive(t, peer, wire)
 	receive(t, peer, wire, .Bad_Field)
 	testing.expect(t, peer.pixels[0] == source[0] && peer.pixels[1] == source[1], "pixels changed")
-	service(t, peer, .Viewer_Frame_End, protocol.Viewer_Frame_End_Body{2}, .Bad_Field)
+	service(t, peer, .Viewer_Frame_End, protocol.Viewer_Frame_End_Body {2}, .Bad_Field)
 	producer_end(t, peer, end.serial)
-	next := frame
+	next       := frame
 	next.serial = 2
 	service(t, peer, .Viewer_Frame_Start, next, .Bad_Field)
 	acknowledge(t, peer)
 
 	for buttons in (u32.[1, 0]) {
-		input := viewer(t, peer, .Pointer, protocol.Pointer_Body{x = 1, buttons = buttons})
+		input := viewer(t, peer, .Pointer, protocol.Pointer_Body {x = 1, buttons = buttons})
 		testing.expect(t, input.pointer.buttons == buttons, "pointer button state changed")
 		peer.sent += 1
 	}
-	ask := viewer(t, peer, .Screen_Size_Ask, protocol.Screen_Size_Body{memory_screen.MIN_WIDTH, memory_screen.MIN_HEIGHT})
+
+	ask := viewer(t, peer, .Screen_Size_Ask, protocol.Screen_Size_Body {memory_screen.MIN_WIDTH, memory_screen.MIN_HEIGHT})
 	service(t, peer, .Screen_Size, ask.screen_size_ask)
 	service(t, peer, .Viewer_Frame_Start, frame, .Bad_Field)
 	frame.serial, frame.input_echo_count = 2, peer.sent
@@ -144,19 +145,21 @@ exchange :: proc(t: ^testing.T, peer: ^Peer) {
 	frame.bytes = u64(frame.screen_piece_count) * (protocol.RECORD_HEADER_SIZE + size_of(protocol.Screen_Piece_Header)) + u64(width) * u64(height) * protocol.CODED_PIXEL_LIMIT
 	service(t, peer, .Viewer_Frame_Start, frame)
 	resized: [memory_screen.MIN_WIDTH * memory_screen.MIN_HEIGHT]u32
-	resized[len(resized)-1] = 0xabcdef
-	for index in 0 ..< frame.screen_piece_count {
+	resized[len(resized) - 1] = 0xabcdef
+
+	for index in 0..<frame.screen_piece_count {
 		x, y, w, h := protocol.screen_piece_at(0, 0, width, height, index)
-		wire, ok = protocol.screen_piece_record_write(peer.wire[:], resized[:], int(width), x, y, w, h)
+		wire, ok    = protocol.screen_piece_record_write(peer.wire[:], resized[:], int(width), x, y, w, h)
 		testing.expect(t, ok, "cannot encode resized screen")
 		receive(t, peer, wire)
 		if index == 0 do receive(t, peer, wire, .Bad_Field)
-		testing.expect(t, peer.pixels[w*h-1] == resized[(y+h-1)*width+x+w-1], "resized piece changed")
+		testing.expect(t, peer.pixels[w * h - 1] == resized[(y + h - 1) * width + x + w - 1], "resized piece changed")
 	}
+
 	producer_end(t, peer, 2)
 	acknowledge(t, peer)
 	testing.expect(t, peer.session.echo.last_echo_count == 2, "missing input echo")
-	service(t, peer, .Pointer_Warp, protocol.Pointer_Warp_Body{input_echo_count = 1}, .Bad_Field)
+	service(t, peer, .Pointer_Warp, protocol.Pointer_Warp_Body {input_echo_count = 1}, .Bad_Field)
 	next.serial, next.input_echo_count = 3, peer.sent
 	service(t, peer, .Viewer_Frame_Start, next)
 	wire, ok = protocol.screen_piece_record_write(peer.wire[:], source[:], 2, 0, 0, 2, 1)
@@ -172,7 +175,7 @@ report_failure :: proc(t: ^testing.T) {
 }
 
 run_remote_session :: proc() -> int {
-	t := testing.T{report_failure = report_failure}
+	t := testing.T {report_failure = report_failure}
 	peer: Peer
 	exchange(&t, &peer)
 	peer = {}

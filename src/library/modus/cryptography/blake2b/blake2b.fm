@@ -43,7 +43,7 @@ init_mac :: proc(ctx: ^Context, key: []byte, digest_size := DIGEST_SIZE) {
 
 	cfg: _blake2.Blake2_Config
 	cfg.size = u8(digest_size)
-	cfg.key = key
+	cfg.key  = key
 	_blake2.init(ctx, &cfg)
 }
 

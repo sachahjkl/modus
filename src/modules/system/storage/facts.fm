@@ -65,8 +65,8 @@ Commit_Block_Dropped :: struct {
 // disk did not keep.
 @(log_fact = "storage: the read back of the commit of generation {generation} found {blocks} blocks with other bytes: the disk did not keep them; the commit is refused before its root, and the service goes on from generation {generation_before}")
 Commit_Blocks_Dropped :: struct {
-	generation:        u64,
-	blocks:            u64,
+	generation: u64,
+	blocks:     u64,
 	generation_before: u64,
 }
 
@@ -284,9 +284,9 @@ Ranges_Committed :: struct {
 	hashed_blocks: u64,
 	hashed_nodes:  u64,
 	written:       u64,
-	held:          value_kinds.Size_In_Blocks,
-	elapsed:       value_kinds.Time_In_Milliseconds,
-	object:        value_kinds.Text_View,
+	held:    value_kinds.Size_In_Blocks,
+	elapsed: value_kinds.Time_In_Milliseconds,
+	object:  value_kinds.Text_View,
 }
 
 // The block service refused a request: the values of its error record,
@@ -450,7 +450,6 @@ store_field :: proc "contextless" (name: string) -> [STORE_FIELD_BYTES]u8 {
 cause_field :: proc "contextless" (words: string) -> [DISK_SILENT_CAUSE_BYTES]u8 {
 	return value_kinds.text_field(words, DISK_SILENT_CAUSE_BYTES)
 }
-
 
 // blocks_field gives a count of blocks as a field with its unit. A count of
 // the service is far below the largest i64.

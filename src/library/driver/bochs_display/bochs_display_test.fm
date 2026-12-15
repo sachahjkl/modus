@@ -18,11 +18,11 @@ TEST_VIDEO_MEMORY_BYTES :: 16 << 20
 // that the video memory holds, which QEMU computes.
 registers_of_the_firmware :: proc(width: u16 = TEST_WIDTH, height: u16 = TEST_HEIGHT) -> (registers: [Register]u16) {
 	registers[.Identity] = IDENTITY_LAST
-	registers[.Width] = width
-	registers[.Height] = height
+	registers[.Width]    = width
+	registers[.Height]   = height
 	registers[.Bits_Per_Pixel] = BITS_PER_PIXEL
-	registers[.Enable] = ENABLED | LINEAR_FRAMEBUFFER
-	registers[.Virtual_Width] = width
+	registers[.Enable]         = ENABLED | LINEAR_FRAMEBUFFER
+	registers[.Virtual_Width]  = width
 	registers[.Virtual_Height] = u16(TEST_VIDEO_MEMORY_BYTES / (int(width) * BITS_PER_PIXEL / 8))
 	registers[.Video_Memory_Blocks] = TEST_VIDEO_MEMORY_BYTES / VIDEO_MEMORY_BLOCK
 	return
@@ -43,7 +43,7 @@ a_mode_that_differs_from_the_framebuffer_gives_one_page :: proc(t: ^testing.T) {
 		register: Register,
 		value:    u16,
 	}
-	changes := Change .[
+	changes := Change.[
 		{.Identity, IDENTITY_FIRST - 1},
 		{.Identity, IDENTITY_LAST + 1},
 		{.Enable, ENABLED},
@@ -58,17 +58,19 @@ a_mode_that_differs_from_the_framebuffer_gives_one_page :: proc(t: ^testing.T) {
 		{.Video_Memory_Blocks, 0},
 		{.Video_Memory_Blocks, TWO_SCREEN_BLOCKS - 1},
 	]
+
 	for change in changes {
 		registers := registers_of_the_firmware()
 		registers[change.register] = change.value
 		testing.expect(t, screen_pages(&registers[.Identity], TEST_WIDTH, TEST_HEIGHT, TEST_WIDTH) == 1, "the register %v with %d gives two pages")
 	}
+
 	// A framebuffer of the firmware whose line is longer than the line of
 	// the video memory.
 	registers := registers_of_the_firmware()
 	testing.expect_value(t, screen_pages(&registers[.Identity], TEST_WIDTH, TEST_HEIGHT, TEST_WIDTH + 8), 1)
 	// Exactly two screens of lines and of blocks is enough.
-	registers[.Virtual_Height] = PAGE_COUNT * TEST_HEIGHT
+	registers[.Virtual_Height]      = PAGE_COUNT * TEST_HEIGHT
 	registers[.Video_Memory_Blocks] = TWO_SCREEN_BLOCKS
 	testing.expect_value(t, screen_pages(&registers[.Identity], TEST_WIDTH, TEST_HEIGHT, TEST_WIDTH), PAGE_COUNT)
 }
@@ -94,7 +96,7 @@ the_reference_screen_fits_two_pages_in_the_video_memory :: proc(t: ^testing.T) {
 	#assert(TWO_SCREEN_BLOCKS == 254)
 	exact := registers_of_the_firmware()
 	exact[.Video_Memory_Blocks] = TWO_SCREEN_BLOCKS
-	exact[.Virtual_Height] = PAGE_COUNT * TEST_HEIGHT
+	exact[.Virtual_Height]      = PAGE_COUNT * TEST_HEIGHT
 	testing.expect_value(t, screen_pages(&exact[.Identity], TEST_WIDTH, TEST_HEIGHT, TEST_WIDTH), PAGE_COUNT)
 
 	tall := registers_of_the_firmware(TEST_WIDTH, 2 * TEST_HEIGHT)

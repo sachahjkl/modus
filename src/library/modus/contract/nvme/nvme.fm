@@ -59,39 +59,39 @@ Identify_Cns :: enum u8 {
 
 // Closed set of NVMe 1.4+ Completion Queue Status Code Types (bits 11:9).
 Nvme_Status_Code_Type :: enum u8 {
-	Generic                  = 0x00,
+	Generic = 0x00,
 	Command_Specific         = 0x01,
 	Media_And_Data_Integrity = 0x02,
-	Path_Related             = 0x03,
-	Vendor_Specific          = 0x07,
+	Path_Related    = 0x03,
+	Vendor_Specific = 0x07,
 }
 
 // Closed set of validation and state-machine refusals for NVMe queues and commands.
 Nvme_Refusal :: enum u8 {
-	None                     = 0,
-	Bad_Opcode               = 1,
-	Bad_Status_Code_Type     = 2,
-	Bad_Queue_Size           = 3,
-	Not_Initialized          = 4,
-	Queue_Full               = 5,
-	No_Completion_Ready      = 6,
-	Duplicate_Command_Id     = 7,
-	Unknown_Command_Id       = 8,
-	Bad_Sq_Head              = 9,
-	Bad_Sq_Id                = 10,
+	None       = 0,
+	Bad_Opcode = 1,
+	Bad_Status_Code_Type = 2,
+	Bad_Queue_Size       = 3,
+	Not_Initialized      = 4,
+	Queue_Full = 5,
+	No_Completion_Ready  = 6,
+	Duplicate_Command_Id = 7,
+	Unknown_Command_Id   = 8,
+	Bad_Sq_Head = 9,
+	Bad_Sq_Id   = 10,
 	Bad_Doorbell_Stride      = 11,
 	Doorbell_Offset_Overflow = 12,
-	Zero_Address             = 13,
-	Unaligned_Address        = 14,
-	Zero_Sector_Count        = 15,
-	Bad_Sector_Size          = 16,
-	Transfer_Too_Large       = 17,
-	Lba_Out_Of_Range         = 18,
-	Bad_Namespace_Id         = 19,
-	Bad_Queue_Id             = 20,
-	Missing_Prp2             = 21,
-	Unexpected_Prp2          = 22,
-	Command_Failed           = 23,
+	Zero_Address       = 13,
+	Unaligned_Address  = 14,
+	Zero_Sector_Count  = 15,
+	Bad_Sector_Size    = 16,
+	Transfer_Too_Large = 17,
+	Lba_Out_Of_Range   = 18,
+	Bad_Namespace_Id   = 19,
+	Bad_Queue_Id       = 20,
+	Missing_Prp2       = 21,
+	Unexpected_Prp2    = 22,
+	Command_Failed     = 23,
 }
 
 // NVMe 1.4+ 64-byte Submission Queue Entry (SQE), little-endian hardware layout.
@@ -123,11 +123,11 @@ Submission_Entry :: struct {
 
 // NVMe 1.4+ 16-byte Completion Queue Entry (CQE), little-endian hardware layout.
 Completion_Entry :: struct {
-	result:           u32,
-	reserved:         u32,
-	sq_head:          u16,
-	sq_id:            u16,
-	command_id:       u16,
+	result:     u32,
+	reserved:   u32,
+	sq_head:    u16,
+	sq_id:      u16,
+	command_id: u16,
 	status_and_phase: u16,
 }
 
@@ -139,15 +139,15 @@ Completion_Entry :: struct {
 
 // Parameters for building validated NVMe Read and Write I/O commands.
 Io_Transfer_Params :: struct {
-	command_id:         u16,
-	nsid:               u32,
-	lba:                u64,
+	command_id: u16,
+	nsid:       u32,
+	lba:        u64,
 	sector_count:       u32,
 	sector_size:        u32,
 	namespace_blocks:   u64,
 	max_transfer_bytes: u64,
-	prp1:               u64,
-	prp2:               u64,
+	prp1: u64,
+	prp2: u64,
 }
 
 // Pure protocol state machine for one NVMe Submission/Completion queue pair.
@@ -155,15 +155,15 @@ Io_Transfer_Params :: struct {
 // in-flight 16-bit command ID to refuse duplicate submissions and unknown
 // completions.
 Queue_Pair_State :: struct {
-	initialized:      bool,
-	queue_id:         u16,
-	sq_size:          u16,
-	cq_size:          u16,
-	sq_head:          u16,
-	sq_tail:          u16,
-	cq_head:          u16,
-	cq_phase:         bool,
-	in_flight_count:  u16,
+	initialized:     bool,
+	queue_id:        u16,
+	sq_size:         u16,
+	cq_size:         u16,
+	sq_head:         u16,
+	sq_tail:         u16,
+	cq_head:         u16,
+	cq_phase:        bool,
+	in_flight_count: u16,
 	in_flight_bitmap: [CID_BITMAP_WORDS]u64,
 }
 
@@ -220,7 +220,7 @@ doorbell_offset :: proc "contextless" (queue_id: u16, is_cq: bool, dstrd: u8) ->
 		return 0, .Bad_Doorbell_Stride
 	}
 	stride := u64(4) << uint(dstrd)
-	index := u64(queue_id) * 2 + (is_cq ? u64(1) : u64(0))
+	index  := u64(queue_id) * 2 + (is_cq ?u64(1): u64(0))
 	if index > (max(u64) - DOORBELL_BASE_OFFSET) / stride {
 		return 0, .Doorbell_Offset_Overflow
 	}
@@ -273,21 +273,21 @@ queue_pair_init :: proc "contextless" (
 @(private)
 cid_is_in_flight :: proc "contextless" (qp: ^Queue_Pair_State, command_id: u16) -> bool {
 	word := int(command_id >> 6)
-	bit := uint(command_id & 63)
+	bit  := uint(command_id & 63)
 	return ((qp.in_flight_bitmap[word] >> bit) & 1) != 0
 }
 
 @(private)
 cid_set_in_flight :: proc "contextless" (qp: ^Queue_Pair_State, command_id: u16) {
 	word := int(command_id >> 6)
-	bit := uint(command_id & 63)
+	bit  := uint(command_id & 63)
 	qp.in_flight_bitmap[word] |= u64(1) << bit
 }
 
 @(private)
 cid_clear_in_flight :: proc "contextless" (qp: ^Queue_Pair_State, command_id: u16) {
 	word := int(command_id >> 6)
-	bit := uint(command_id & 63)
+	bit  := uint(command_id & 63)
 	qp.in_flight_bitmap[word] &= ~(u64(1) << bit)
 }
 
@@ -316,7 +316,7 @@ queue_pair_submit :: proc "contextless" (
 	if cid_is_in_flight(qp, command_id) {
 		return 0, 0, .Duplicate_Command_Id
 	}
-	slot = qp.sq_tail
+	slot       = qp.sq_tail
 	qp.sq_tail = next_tail
 	cid_set_in_flight(qp, command_id)
 	qp.in_flight_count += 1
@@ -342,7 +342,7 @@ completion_status_code_type :: proc "contextless" (entry: Completion_Entry) -> (
 // encode_status_and_phase packs phase, status_code, and status_code_type into
 // the 16-bit status_and_phase field of a Completion_Entry.
 encode_status_and_phase :: proc "contextless" (phase: bool, status_code: u8, sct: Nvme_Status_Code_Type) -> u16 {
-	return (phase ? u16(1) : u16(0)) | (u16(status_code) << 1) | (u16(sct) << 9)
+	return (phase ?u16(1): u16(0)) | (u16(status_code) << 1) | (u16(sct) << 9)
 }
 
 // queue_pair_complete validates and consumes a Completion_Entry at cq_head.
@@ -381,7 +381,7 @@ queue_pair_complete :: proc "contextless" (
 
 	next_head := qp.cq_head + 1
 	if next_head == qp.cq_size {
-		qp.cq_head = 0
+		qp.cq_head  = 0
 		qp.cq_phase = !qp.cq_phase
 	} else {
 		qp.cq_head = next_head
@@ -444,7 +444,7 @@ build_create_io_cq :: proc "contextless" (
 		return {}, addr_refusal
 	}
 	cdw10 := u32(queue_id) | (u32(queue_size - 1) << 16)
-	cdw11 := u32(1) | (interrupts_enabled ? u32(1 << 1) : u32(0)) | (u32(interrupt_vector) << 16)
+	cdw11 := u32(1) | (interrupts_enabled ?u32(1 << 1): u32(0)) | (u32(interrupt_vector) << 16)
 	return Submission_Entry {
 		opcode     = u8(Admin_Opcode.Create_IO_CQ),
 		command_id = command_id,

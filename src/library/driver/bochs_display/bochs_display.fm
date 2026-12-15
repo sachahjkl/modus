@@ -34,12 +34,12 @@ DISPLAY_REGISTERS_OFFSET :: 0x500 // The display registers of Bochs in the memor
 // A display register: its number. Register n is the 16-bit word at the
 // byte 2 n.
 Register :: enum u32 {
-	Identity       = 0, // IDENTITY_FIRST to IDENTITY_LAST: the version of the interface.
-	Width          = 1, // The screen, in pixels.
-	Height         = 2, // The screen, in lines.
+	Identity = 0, // IDENTITY_FIRST to IDENTITY_LAST: the version of the interface.
+	Width    = 1, // The screen, in pixels.
+	Height   = 2, // The screen, in lines.
 	Bits_Per_Pixel = 3,
 	Enable         = 4, // ENABLED and LINEAR_FRAMEBUFFER while the mode of the firmware holds.
-	Bank           = 5,
+	Bank = 5,
 	Virtual_Width  = 6, // The pixels of a line of the video memory.
 	Virtual_Height = 7, // The lines that the video memory holds: QEMU computes it from its size.
 	Offset_X       = 8, // The first pixel of a line that the display shows.
@@ -79,7 +79,7 @@ write :: proc "contextless" (registers: rawptr, register: Register, value: u16) 
 // Virtual_Height must each hold the pages.
 screen_pages :: proc "contextless" (registers: rawptr, width, height, pixels_per_line: u64) -> int {
 	identity := read(registers, .Identity)
-	enable := read(registers, .Enable)
+	enable   := read(registers, .Enable)
 	switch {
 	case identity < IDENTITY_FIRST || identity > IDENTITY_LAST:
 		return 1

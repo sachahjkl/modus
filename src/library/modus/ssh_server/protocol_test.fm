@@ -17,16 +17,16 @@ run_protocol_test :: proc() -> int {
 }
 
 Protocol_Test :: struct {
-	protocol: Protocol,
+	protocol:   Protocol,
 	session_id: [32]u8,
-	keys: Permissions,
-	last: ssh.Message_Type,
-	output: [512]u8,
-	length: int,
+	keys:       Permissions,
+	last:       ssh.Message_Type,
+	output:     [512]u8,
+	length:     int,
 }
 
 record_reply :: proc "contextless" (user: rawptr, payload: []u8) -> bool {
-	state := cast(^Protocol_Test)user
+	state := cast(^Protocol_Test) user
 	if len(payload) == 0 || len(payload) > len(state.output) - state.length {
 		return false
 	}
@@ -42,7 +42,7 @@ record_reply :: proc "contextless" (user: rawptr, payload: []u8) -> bool {
 
 try_request :: proc(state: ^Protocol_Test, payload: string) -> bool {
 	state.length = 0
-	return dispatch(&state.protocol, &state.session_id, &state.keys, transmute([]u8)payload, record_reply, state)
+	return dispatch(&state.protocol, &state.session_id, &state.keys, transmute([]u8) payload, record_reply, state)
 }
 
 @(test)
@@ -50,7 +50,7 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 	state: Protocol_Test
 	seed: [32]u8
 	secret := string(seed[:])
-	key := state.keys.status[:]
+	key    := state.keys.status[:]
 	err: errors.Error_Record
 	_, size := cryptography_primitives.ed25519_public_key(&secret, &key, &err)
 	testing.expect_value(t, size, i64(32))
@@ -69,9 +69,9 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 	testing.expect_value(t, sign_status, ssh.Status.Ok)
 	request := buffer[36:length]
 	// The method flag precedes the algorithm and public key strings.
-	flag := len(request) - 1 - 4 - len(ssh.ALG_HOST_KEY) - 4 - n
+	flag         := len(request) - 1 - 4 - len(ssh.ALG_HOST_KEY) - 4 - n
 	request[flag] = 0
-	request[5] = 'M'
+	request[5]    = 'M'
 	testing.expect(t, try_request(&state, string(request)))
 	testing.expect_value(t, state.last, ssh.Message_Type.Userauth_Failure)
 	request[5] = 'm'
@@ -84,9 +84,9 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 	testing.expect(t, !try_request(&state, open))
 	testing.expect(t, !try_request(&state, exec))
 	request[flag] = 1
-	message := string(buffer[:length])
+	message      := string(buffer[:length])
 	signature: [64]u8
-	proof := signature[:]
+	proof  := signature[:]
 	_, size = cryptography_primitives.ed25519_sign(&secret, &message, &proof, &err)
 	testing.expect_value(t, size, i64(64))
 	signature_blob: [83]u8
@@ -96,16 +96,16 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 	testing.expect(t, ssh.encode_ssh_bytes(&out, signature_blob[:written]))
 	full := buffer[36:length + out.offset]
 	shutdown :: "\x62\x00\x00\x00\x00\x00\x00\x00\x04exec\x01\x00\x00\x00\x08shutdown"
-	other := Protocol_Test{protocol = {phase = .Authentication}}
+	other := Protocol_Test {protocol = {phase = .Authentication}}
 	other.keys.shutdown = state.keys.status
 	testing.expect(t, try_request(&other, string(full)))
 	testing.expect_value(t, other.last, ssh.Message_Type.Userauth_Failure)
 	other.keys.allow_shutdown = true
-	other.keys.status = other.keys.shutdown
+	other.keys.status         = other.keys.shutdown
 	testing.expect(t, try_request(&other, string(full)))
 	testing.expect_value(t, other.last, ssh.Message_Type.Userauth_Failure)
 	other.keys.status[0] ~= 1
-	other.session_id[0] = 1
+	other.session_id[0]   = 1
 	testing.expect(t, try_request(&other, string(full)))
 	testing.expect_value(t, other.protocol.permission, Permission.None)
 	testing.expect(t, !try_request(&other, shutdown))
@@ -121,14 +121,14 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 	testing.expect(t, try_request(&state, string(full)))
 	testing.expect_value(t, state.last, ssh.Message_Type.Userauth_Failure)
 	state.session_id[0] = 0
-	request[flag] = 2
+	request[flag]       = 2
 	testing.expect(t, try_request(&state, string(full)))
 	testing.expect_value(t, state.last, ssh.Message_Type.Userauth_Failure)
-	request[flag] = 1
-	full[len(full)-1] ~= 1
+	request[flag]        = 1
+	full[len(full) - 1] ~= 1
 	testing.expect(t, try_request(&state, string(full)))
 	testing.expect_value(t, state.last, ssh.Message_Type.Userauth_Failure)
-	full[len(full)-1] ~= 1
+	full[len(full) - 1] ~= 1
 	testing.expect(t, !try_request(&state, open))
 	testing.expect(t, try_request(&state, string(full)))
 	testing.expect_value(t, state.last, ssh.Message_Type.Userauth_Success)
@@ -159,7 +159,7 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 @(test)
 protocol_waits_for_peer_window :: proc(t: ^testing.T) {
 	state: Protocol_Test
-	state.protocol.phase = .Authenticated
+	state.protocol.phase      = .Authenticated
 	state.protocol.permission = .Status
 	testing.expect(t, try_request(&state, "\x5a\x00\x00\x00\x07session\x00\x00\x00\x09\x00\x00\x00\x01\x00\x00\x40\x00"))
 	testing.expect(t, !try_request(&state, "\x5d\x00\x00\x00\x00\xff\xff\xff\xff"))

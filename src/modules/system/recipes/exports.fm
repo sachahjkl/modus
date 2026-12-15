@@ -55,12 +55,12 @@ service_entry_names_grow :: proc "contextless" (data: rawptr, current: []pr.Entr
 		if status != .Succeeded {
 			return nil, false
 		}
-		service_entry_name_arena = made
+		service_entry_name_arena      = made
 		service_entry_name_arena_made = true
 	}
 	grown, ok = system.arena_grow(&service_entry_name_arena, current, minimum)
 	if ok {
-		system.log_fact(.Info, Entry_Names_Arena_Grew{capacity = u64(len(grown)), names_in_arena = service_entry_names.names_in_arena + 1})
+		system.log_fact(.Info, Entry_Names_Arena_Grew {capacity = u64(len(grown)), names_in_arena = service_entry_names.names_in_arena + 1})
 	}
 	return grown, ok
 }
@@ -128,7 +128,7 @@ register :: proc "c" (head: ^pr.Recipe_Head, inputs: ^system.Table_To_Read(pr.Re
 	if head == nil {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 1)
 	}
-	copied_head = intrinsics.volatile_load(head)
+	copied_head      = intrinsics.volatile_load(head)
 	input_count: u64 = 0
 	if inputs != nil {
 		input_count = intrinsics.volatile_load(&inputs.count)
@@ -136,9 +136,11 @@ register :: proc "c" (head: ^pr.Recipe_Head, inputs: ^system.Table_To_Read(pr.Re
 	if input_count > pr.MAX_RECIPE_INPUTS {
 		return recipe_refusal_fail(error, .Too_Many_Inputs, 2)
 	}
-	for index in 0 ..< input_count {
+
+	for index in 0..<input_count {
 		copied_inputs[index] = intrinsics.volatile_load(&inputs.records[index])
 	}
+
 	argument_count: u64 = 0
 	if arguments != nil {
 		argument_count = intrinsics.volatile_load(&arguments.count)
@@ -360,7 +362,7 @@ build_of_hash :: proc "contextless" (recipe_hash: blake3.Hash, checked_mode: pr.
 	if export_result.outcome == .Built_Locally || export_result.refusal == .Verify_Disagreement || export_result.refusal == .Builder_Failed || export_result.refusal == .Store_Failed {
 		_ = retention_pass()
 	}
-	system.log_fact(.Info, Recipe_Build_Completed{outcome = u64(export_result.outcome), refusal_code = u64(export_result.refusal)})
+	system.log_fact(.Info, Recipe_Build_Completed {outcome = u64(export_result.outcome), refusal_code = u64(export_result.refusal)})
 	if export_result.refusal != .None {
 		return recipe_refusal_fail(error, export_result.refusal, 1)
 	}
@@ -410,7 +412,7 @@ put :: proc "c" (kind: i64, bytes: ^system.Bytes_To_Read, result: ^[]Object_Refe
 		intrinsics.mem_copy_non_overlapping(&copied_object[0], bytes.bytes, int(count))
 	}
 	hash := recipes_core.put_object(&service_state, &put_ledger, caller_principal(), system.time() / 1000, kind, copied_object[:count]) or refusal {
-		return recipe_refusal_fail(error, refusal, refusal == .Bad_Input_Kind ? 1 : 2)
+		return recipe_refusal_fail(error, refusal, refusal == .Bad_Input_Kind ?1: 2)
 	}
 	if len(result^) > 0 {
 		result[0] = {hash = value_kinds.Hash_Field(hash)}
@@ -423,7 +425,7 @@ put :: proc "c" (kind: i64, bytes: ^system.Bytes_To_Read, result: ^[]Object_Refe
 // Enforces PUT_OBJECTS_PER_PRINCIPAL_MOST, PUT_BYTES_PER_PRINCIPAL_MOST, and
 // the 75% RETENTION_PERCENT guard before writing.
 @(export, link_name = "put_memory")
-put_memory :: proc "c" (kind: i64, memory: system.Lent({.Read}), size: i64, result: ^[]Object_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+put_memory :: proc "c" (kind: i64, memory: system.Lent({ .Read }), size: i64, result: ^[]Object_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if failure, ok := caller_check(true, error); !ok {
 		return failure, 0
 	}
@@ -434,10 +436,10 @@ put_memory :: proc "c" (kind: i64, memory: system.Lent({.Read}), size: i64, resu
 	if size_status != .Succeeded || u64(size) > pages * system.PAGE_SIZE {
 		return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, 3, size, i64(pages * system.PAGE_SIZE))
 	}
-	principal := caller_principal()
+	principal   := caller_principal()
 	now_seconds := system.time() / 1000
 	checked_kind := recipes_core.put_memory_preflight(&service_state, &put_ledger, principal, now_seconds, kind, u64(size)) or preflight_refusal {
-		return recipe_refusal_fail(error, preflight_refusal, preflight_refusal == .Bad_Input_Kind ? 1 : 3)
+		return recipe_refusal_fail(error, preflight_refusal, preflight_refusal == .Bad_Input_Kind ?1: 3)
 	}
 	mapped, map_status := system.memory_map(memory.handle, {})
 	if map_status != .Succeeded {
@@ -470,7 +472,7 @@ put_memory :: proc "c" (kind: i64, memory: system.Lent({.Read}), size: i64, resu
 		tree_digest := pr.recipe_hash_output(.Tree, priv_bytes) or hash_refusal {
 			return recipe_refusal_fail(error, hash_refusal, 2)
 		}
-		digest = tree_digest
+		digest      = tree_digest
 		final_name := pr.blob_object_name(digest)
 		if pr.private_store_write(&service_state.store, pr.private_object_name_text(&final_name), priv_bytes) != .Ok {
 			return recipe_refusal_fail(error, .Store_Failed, 2)
@@ -478,10 +480,11 @@ put_memory :: proc "c" (kind: i64, memory: system.Lent({.Read}), size: i64, resu
 
 	case .Blob:
 		STAGING_NAME :: "put_staging"
-		_ = pr.private_store_remove(&service_state.store, STAGING_NAME)
+		_       = pr.private_store_remove(&service_state.store, STAGING_NAME)
 		hasher := blake3.hasher_make()
 		offset := u64(0)
-		total := u64(size)
+		total  := u64(size)
+
 		for offset < total {
 			chunk_len := int(min(u64(recipes_core.STORE_PIECE_BYTES), total - offset))
 			// Private copy per chunk closes TOCTOU between hashing and store write.
@@ -495,7 +498,8 @@ put_memory :: proc "c" (kind: i64, memory: system.Lent({.Read}), size: i64, resu
 			}
 			offset += u64(chunk_len)
 		}
-		digest = blake3.hasher_finish(&hasher)
+
+		digest      = blake3.hasher_finish(&hasher)
 		final_name := pr.blob_object_name(digest)
 		final_text := pr.private_object_name_text(&final_name)
 		existing_valid := false
@@ -531,7 +535,7 @@ put_memory :: proc "c" (kind: i64, memory: system.Lent({.Read}), size: i64, resu
 // BLAKE3 hash before returning its byte length. Returns Too_Small with the
 // exact byte count in error.limit when out_memory is undersized.
 @(export, link_name = "read_output")
-read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^string, out_memory: system.Lent({.Read, .Write}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^string, out_memory: system.Lent({ .Read, .Write }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if failure, ok := caller_check(false, error); !ok {
 		return failure, 0
 	}
@@ -647,8 +651,9 @@ read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^st
 	}
 	defer system.memory_unmap(out_addr)
 
-	hasher := blake3.hasher_make()
+	hasher      := blake3.hasher_make()
 	read_offset := u64(0)
+
 	for read_offset < target_size {
 		want := int(min(u64(recipes_core.STORE_PIECE_BYTES), target_size - read_offset))
 		chunk, chunk_status := pr.private_store_read_range(&service_state.store, target_text, read_offset, copied_object[:want])
@@ -659,6 +664,7 @@ read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^st
 		intrinsics.mem_copy_non_overlapping(rawptr(uintptr(out_addr) + uintptr(read_offset)), raw_data(chunk), len(chunk))
 		read_offset += u64(len(chunk))
 	}
+
 	if blake3.hasher_finish(&hasher) != target_hash {
 		return call_outcome.fail(error, .Data_Damaged, .Damaged, .Objects, 1)
 	}
@@ -672,7 +678,7 @@ read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^st
 // verifying hashes and Bao proofs before storing). Returns Too_Small with the
 // exact byte count in error.limit when out_memory is undersized.
 @(export, link_name = "fetch_object")
-fetch_object :: proc "c" (hash_hex: ^system.Bytes_To_Read, allow_remote: i64, out_memory: system.Lent({.Read, .Write}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+fetch_object :: proc "c" (hash_hex: ^system.Bytes_To_Read, allow_remote: i64, out_memory: system.Lent({ .Read, .Write }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if failure, ok := caller_check(allow_remote != 0, error); !ok {
 		return failure, 0
 	}
@@ -734,8 +740,9 @@ fetch_object :: proc "c" (hash_hex: ^system.Bytes_To_Read, allow_remote: i64, ou
 	}
 	defer system.memory_unmap(out_addr)
 
-	hasher := blake3.hasher_make()
+	hasher      := blake3.hasher_make()
 	read_offset := u64(0)
+
 	for read_offset < target_size {
 		want := int(min(u64(recipes_core.STORE_PIECE_BYTES), target_size - read_offset))
 		chunk, chunk_status := pr.private_store_read_range(&service_state.store, target_text, read_offset, copied_object[:want])
@@ -746,6 +753,7 @@ fetch_object :: proc "c" (hash_hex: ^system.Bytes_To_Read, allow_remote: i64, ou
 		intrinsics.mem_copy_non_overlapping(rawptr(uintptr(out_addr) + uintptr(read_offset)), raw_data(chunk), len(chunk))
 		read_offset += u64(len(chunk))
 	}
+
 	if blake3.hasher_finish(&hasher) != target_hash {
 		// Not a raw Blob; re-read into private memory and verify as a canonical
 		// content Tree node so a concurrent caller cannot race the hash check.
@@ -904,7 +912,7 @@ copied_source_name: [pr.MAX_ENTRY_NAME_BYTES]u8
 //
 // Example: `recipes.build_c("hello.c", source, 120, module)`.
 @(export, link_name = "build_c")
-build_c :: proc "c" (source_name: ^string, source: system.Lent({.Read}), source_size: i64, module: system.Lent({.Read, .Write}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+build_c :: proc "c" (source_name: ^string, source: system.Lent({ .Read }), source_size: i64, module: system.Lent({ .Read, .Write }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if failure, ok := caller_check(true, error); !ok {
 		return failure, 0
 	}
@@ -933,7 +941,7 @@ build_c :: proc "c" (source_name: ^string, source: system.Lent({.Read}), source_
 	// change its memory object during the call, the recipe names the bytes
 	// that the compiler reads, and the call host maps no memory of the
 	// caller.
-	work := C_Build_Work{}
+	work := C_Build_Work {}
 	source_memory, source_status := system.memory_create((u64(source_size) + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
 	if source_status != .Succeeded {
 		return call_outcome.fail(error, system.own_operation_outcome(source_status), .Refused, .Kernel_Status, pr.C_BUILD_ARGUMENT_SOURCE, 0, 0, i64(source_status))
@@ -951,7 +959,7 @@ build_c :: proc "c" (source_name: ^string, source: system.Lent({.Read}), source_
 	intrinsics.mem_copy_non_overlapping(copy_address, caller_address, int(source_size))
 	system.memory_unmap(caller_address)
 	work.source_memory = source_memory
-	work.source = ([^]u8)(copy_address)[:source_size]
+	work.source        = ([^]u8)(copy_address)[:source_size]
 	pr.c_build_recipe(c_builder.compiler_hash, c_builder.assembler_hash, name, blake3.hash(work.source), &export_spec) or refusal {
 		return recipe_refusal_fail(error, refusal, 1)
 	}
@@ -970,7 +978,7 @@ build_c :: proc "c" (source_name: ^string, source: system.Lent({.Read}), source_
 			// and the module are no argument of this export.
 			switch work.step {
 			case .Compile:
-				error.argument = work.error.argument == 1 ? pr.C_BUILD_ARGUMENT_SOURCE : 0
+				error.argument = work.error.argument == 1 ?pr.C_BUILD_ARGUMENT_SOURCE: 0
 			case .None, .Compiler_Start, .Assembler_Start, .Assemble, .Module_Refused:
 				error.argument = 0
 			}
@@ -979,7 +987,7 @@ build_c :: proc "c" (source_name: ^string, source: system.Lent({.Read}), source_
 			if kind, known := errors.kind_of_word(work.error.kind); !known || kind not_in call_outcome.KINDS_OF[work.outcome] {
 				error.kind = i64(errors.Kind.Refused)
 			}
-			system.log_fact(.Warning, C_Build_Failed{step_code = u64(work.step), error_kind = u64(work.error.kind), error_value = work.error.value})
+			system.log_fact(.Warning, C_Build_Failed {step_code = u64(work.step), error_kind = u64(work.error.kind), error_value = work.error.value})
 			return work.outcome, 0
 		}
 		return recipe_refusal_fail(error, export_result.refusal, 1)
@@ -1014,10 +1022,10 @@ build_c :: proc "c" (source_name: ^string, source: system.Lent({.Read}), source_
 	}
 	switch export_result.outcome {
 	case .From_Cache:
-		system.log_fact(.Info, C_Substituted{size = value_kinds.Size_In_Bytes(len(bytes)), recipe_hash = value_kinds.Hash_Field(export_result.recipe_hash), output_hash = value_kinds.Hash_Field(export_result.output_hash)}, name)
+		system.log_fact(.Info, C_Substituted {size = value_kinds.Size_In_Bytes(len(bytes)), recipe_hash = value_kinds.Hash_Field(export_result.recipe_hash), output_hash = value_kinds.Hash_Field(export_result.output_hash)}, name)
 	case .Built_Locally, .None, .Refused, .Building:
 		// A C build answers in its call: it is never Building.
-		system.log_fact(.Info, C_Built{size = value_kinds.Size_In_Bytes(len(bytes)), recipe_hash = value_kinds.Hash_Field(export_result.recipe_hash), output_hash = value_kinds.Hash_Field(export_result.output_hash)}, name)
+		system.log_fact(.Info, C_Built {size = value_kinds.Size_In_Bytes(len(bytes)), recipe_hash = value_kinds.Hash_Field(export_result.recipe_hash), output_hash = value_kinds.Hash_Field(export_result.output_hash)}, name)
 	}
 	return .Succeeded, i64(len(bytes))
 }

@@ -35,20 +35,20 @@ Values_Port :: struct {
 // Why the core holds other values than the store: the cause of the last
 // send of values that it did not take.
 Values_Cause :: enum u8 {
-	None           = 0,
-	Set_Too_Large  = 1, // The set of the plan does not fit the pages: a fault of this code, which the border of the plan checks.
-	No_Answer      = 2, // The core gave no answer, or refused with no cause of content.
-	Refused        = 3, // The core refused the content of the set: values_problem names it.
-	Not_Committed  = 4, // The core did not put the set of a committed generation in force.
+	None = 0,
+	Set_Too_Large = 1, // The set of the plan does not fit the pages: a fault of this code, which the border of the plan checks.
+	No_Answer     = 2, // The core gave no answer, or refused with no cause of content.
+	Refused       = 3, // The core refused the content of the set: values_problem names it.
+	Not_Committed = 4, // The core did not put the set of a committed generation in force.
 }
 
 // The names of the causes, for the line of the log.
 @(rodata)
 VALUES_CAUSE_NAMES := [Values_Cause]string {
-	.None          = "none",
+	.None = "none",
 	.Set_Too_Large = "set too large",
-	.No_Answer     = "no answer",
-	.Refused       = "set refused",
+	.No_Answer = "no answer",
+	.Refused = "set refused",
 	.Not_Committed = "commit not taken",
 }
 
@@ -76,11 +76,12 @@ plan_values_set_of :: proc "contextless" (plan: ^pr.Plan_Spec, generation: u64, 
 	@(static) bytes: [plan_values.SET_SIZE]u8
 	blocks: [plan_values.OWNER_CAPACITY]plan_values.Owner_Block
 	owner_count := 0
-	at := 0
-	count := plan == nil ? 0 : int(plan.entry_count)
+	at    := 0
+	count := plan == nil ?0: int(plan.entry_count)
+
 	// Each owner in the order of its first entry: one pass over the plan
 	// for each owner, and the owners are at most OWNER_CAPACITY.
-	for first in 0 ..< count {
+	for first in 0..<count {
 		first_entry := &plan.entries[first]
 		if first_entry.kind_word != u64(pr.Plan_Entry_Kind.Value) {
 			continue
@@ -90,11 +91,13 @@ plan_values_set_of :: proc "contextless" (plan: ^pr.Plan_Spec, generation: u64, 
 			return 0, false
 		}
 		seen := false
-		for index in 0 ..< owner_count {
+
+		for index in 0..<owner_count {
 			if blocks[index].owner == owner {
 				seen = true
 			}
 		}
+
 		if seen {
 			continue
 		}
@@ -102,7 +105,8 @@ plan_values_set_of :: proc "contextless" (plan: ^pr.Plan_Spec, generation: u64, 
 			return 0, false
 		}
 		defaults_count, locks_count := 0, 0
-		for index in first ..< count {
+
+		for index in first..<count {
 			entry := &plan.entries[index]
 			if entry.kind_word != u64(pr.Plan_Entry_Kind.Value) {
 				continue
@@ -115,7 +119,7 @@ plan_values_set_of :: proc "contextless" (plan: ^pr.Plan_Spec, generation: u64, 
 			if entry_owner != owner {
 				continue
 			}
-			change := chosen_values.Change{name = field, kind = .Choose, value = entry.value_word}
+			change := chosen_values.Change {name = field, kind = .Choose, value = entry.value_word}
 			if entry.value_kind_word == u64(chosen_values.Entry_Kind.Text) {
 				change = {name = field, kind = .Choose_Text, text = pr.plan_value_text(entry)}
 			}
@@ -124,7 +128,7 @@ plan_values_set_of :: proc "contextless" (plan: ^pr.Plan_Spec, generation: u64, 
 					return 0, false
 				}
 				locks[locks_count] = change
-				locks_count += 1
+				locks_count       += 1
 			} else {
 				if defaults_count == len(defaults) {
 					return 0, false
@@ -133,6 +137,7 @@ plan_values_set_of :: proc "contextless" (plan: ^pr.Plan_Spec, generation: u64, 
 				defaults_count += 1
 			}
 		}
+
 		defaults_written := chosen_values.write_record({}, defaults[:defaults_count], bytes[at:]) or {
 			return 0, false
 		}
@@ -145,6 +150,7 @@ plan_values_set_of :: proc "contextless" (plan: ^pr.Plan_Spec, generation: u64, 
 		at += locks_written
 		owner_count += 1
 	}
+
 	written = plan_values.set_write(out, MACHINE_PRINCIPAL, max(generation, 1), blocks[:owner_count])
 	if written == 0 {
 		return 0, false
@@ -159,11 +165,13 @@ plan_has_values :: proc "contextless" (plan: ^pr.Plan_Spec) -> bool {
 	if plan == nil {
 		return false
 	}
+
 	for entry in plan.entries[:plan.entry_count] {
 		if entry.kind_word == u64(pr.Plan_Entry_Kind.Value) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -175,13 +183,13 @@ values_give :: proc "contextless" (state: ^Plans_State, principal: u64, plan: ^p
 		return .None
 	}
 	if state.values.replace == nil {
-		return plan_has_values(plan) ? .Values_Refused : .None
+		return plan_has_values(plan) ? .Values_Refused: .None
 	}
 	written := plan_values_set_of(plan, generation, state.values_set[:]) or {
 		state.values_cause, state.values_problem = .Set_Too_Large, .None
 		return .Values_Refused
 	}
-	problem, answered := state.values.replace(state.values.user, state.values_set[:written], step)
+	problem, answered   := state.values.replace(state.values.user, state.values_set[:written], step)
 	state.values_problem = problem
 	switch {
 	case !answered:
@@ -203,7 +211,8 @@ values_commit :: proc "contextless" (state: ^Plans_State, principal: u64, genera
 	if principal != MACHINE_PRINCIPAL || state.values.commit == nil {
 		return
 	}
-	for try in 0 ..< VALUES_SEND_TRIES {
+
+	for try in 0..<VALUES_SEND_TRIES {
 		if try > 0 && state.roles.pause != nil {
 			state.roles.pause(state.roles.user)
 		}
@@ -211,7 +220,8 @@ values_commit :: proc "contextless" (state: ^Plans_State, principal: u64, genera
 			return
 		}
 	}
-	state.values_cause = .Not_Committed
+
+	state.values_cause        = .Not_Committed
 	state.values_unreconciled = true
 	state.values_unreconciled_generation = generation
 }
@@ -225,7 +235,7 @@ values_commit :: proc "contextless" (state: ^Plans_State, principal: u64, genera
 // records it, and the service logs it once (values_unreconciled). taken is
 // true when the core took the set.
 values_resend :: proc "contextless" (state: ^Plans_State, principal: u64, plan: ^pr.Plan_Spec, generation: u64) -> (taken: bool) {
-	for try in 0 ..< VALUES_SEND_TRIES {
+	for try in 0..<VALUES_SEND_TRIES {
 		if try > 0 && state.roles.pause != nil {
 			state.roles.pause(state.roles.user)
 		}
@@ -236,6 +246,7 @@ values_resend :: proc "contextless" (state: ^Plans_State, principal: u64, plan: 
 			break
 		}
 	}
+
 	state.values_unreconciled = true
 	state.values_unreconciled_generation = generation
 	return false

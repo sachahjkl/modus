@@ -37,12 +37,15 @@ browser_test_memory_make :: proc() {
 	if document_tree.grow != nil {
 		return
 	}
+
 	for &arena in document_arenas {
 		arena = test_arena()
 	}
+
 	for &arena in table_arenas {
 		arena = test_arena()
 	}
+
 	web.document_memory_bind(&document_arenas, &document_tree, &sheet, &document_layout)
 }
 
@@ -52,14 +55,17 @@ browser_test_memory_allocator_binds_arenas :: proc(t: ^testing.T) {
 	testing.expect(t, document_tree.grow != nil, "document_tree.grow bound")
 	testing.expect(t, sheet.grow != nil, "sheet.grow bound")
 	testing.expect(t, document_layout.grow != nil, "document_layout.grow bound")
+
 	for arena in document_arenas {
 		testing.expect(t, arena.base != nil, "document arena allocated")
 		testing.expect_value(t, arena.reserved_pages, u64(TEST_RESERVE_PAGES))
 	}
+
 	for arena in table_arenas {
 		testing.expect(t, arena.base != nil, "table arena allocated")
 		testing.expect_value(t, arena.reserved_pages, u64(TEST_RESERVE_PAGES))
 	}
+
 	first_base := document_arenas[.Nodes].base
 	browser_test_memory_make()
 	testing.expect(t, document_arenas[.Nodes].base == first_base, "browser_test_memory_make is idempotent")
@@ -68,7 +74,7 @@ browser_test_memory_allocator_binds_arenas :: proc(t: ^testing.T) {
 	testing.expect(t, ok, "probe allocation succeeded")
 	if ok {
 		defer _ = os.memory_free(probe_bytes)
-		probe := system.arena_of_reservation(raw_data(probe_bytes), 2, test_page_change)
+		probe       := system.arena_of_reservation(raw_data(probe_bytes), 2, test_page_change)
 		ptr, status := system.arena_push(&probe, 64, 8)
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 		testing.expect(t, ptr != nil, "arena_push returned storage")

@@ -31,13 +31,13 @@ read_u64_big_endian :: #force_inline proc "contextless" (bytes: []u8, offset: in
 
 // write_u16_big_endian writes a number of 16 bits in network order.
 write_u16_big_endian :: #force_inline proc "contextless" (bytes: []u8, offset: int, value: u16) {
-	bytes[offset] = u8(value >> 8)
+	bytes[offset]     = u8(value >> 8)
 	bytes[offset + 1] = u8(value)
 }
 
 // write_u32_big_endian writes a number of 32 bits in network order.
 write_u32_big_endian :: #force_inline proc "contextless" (bytes: []u8, offset: int, value: u32) {
-	bytes[offset] = u8(value >> 24)
+	bytes[offset]     = u8(value >> 24)
 	bytes[offset + 1] = u8(value >> 16)
 	bytes[offset + 2] = u8(value >> 8)
 	bytes[offset + 3] = u8(value)
@@ -70,14 +70,14 @@ read_u64_little_endian :: #force_inline proc "contextless" (bytes: []u8, offset:
 // write_u16_little_endian writes a number of 16 bits, the least significant
 // byte first.
 write_u16_little_endian :: #force_inline proc "contextless" (bytes: []u8, offset: int, value: u16) {
-	bytes[offset] = u8(value)
+	bytes[offset]     = u8(value)
 	bytes[offset + 1] = u8(value >> 8)
 }
 
 // write_u32_little_endian writes a number of 32 bits, the least significant
 // byte first.
 write_u32_little_endian :: #force_inline proc "contextless" (bytes: []u8, offset: int, value: u32) {
-	bytes[offset] = u8(value)
+	bytes[offset]     = u8(value)
 	bytes[offset + 1] = u8(value >> 8)
 	bytes[offset + 2] = u8(value >> 16)
 	bytes[offset + 3] = u8(value >> 24)
@@ -100,9 +100,11 @@ internet_checksum_add :: proc "contextless" (total: u64, bytes: []u8) -> u64 {
 	total := total
 	count := len(bytes)
 	index := 0
-	for ; index + 1 < count; index += 2 {
+
+	for; index + 1 < count; index += 2 {
 		total += u64(bytes[index]) << 8 | u64(bytes[index + 1])
 	}
+
 	if index < count {
 		total += u64(bytes[index]) << 8
 	}
@@ -114,9 +116,11 @@ internet_checksum_add :: proc "contextless" (total: u64, bytes: []u8) -> u64 {
 // their own checksum, it gives 0.
 internet_checksum_end :: proc "contextless" (total: u64) -> u16 {
 	total := total
+
 	for total > 0xFFFF {
 		total = (total & 0xFFFF) + (total >> 16)
 	}
+
 	return ~u16(total)
 }
 

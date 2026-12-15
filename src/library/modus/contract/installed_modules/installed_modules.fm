@@ -46,17 +46,17 @@ lookup :: proc "contextless" (
 	if tree_refusal != .None || output_hash != record.output_hash {
 		return {}, nil, {}, .Store_Damaged
 	}
-	debug, debug_found := tree_hash.tree_entry_at(tree, 0)
+	debug, debug_found   := tree_hash.tree_entry_at(tree, 0)
 	module, module_found := tree_hash.tree_entry_at(tree, 1)
 	if !debug_found || debug.kind != .Object || tree_hash.tree_entry_name(&debug) != "debug" ||
-	   !module_found || module.kind != .Object || module.hash == zero || tree_hash.tree_entry_name(&module) != "module" {
+	!module_found || module.kind != .Object || module.hash == zero || tree_hash.tree_entry_name(&module) != "module" {
 		return {}, nil, {}, .Store_Damaged
 	}
 	object := modus_source.find_object(pack, .Blob, debug.hash) or {
 		return {}, nil, {}, .Store_Damaged
 	}
 	if blake3.hash(object) != debug.hash || debug_object.check(object) != .None ||
-	   !debug_object.describes_module(object, module.hash) {
+	!debug_object.describes_module(object, module.hash) {
 		return {}, nil, {}, .Store_Damaged
 	}
 	return record, tree, module.hash, .None

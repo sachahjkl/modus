@@ -25,7 +25,7 @@ op :: #import "modus:contract/operation"
 // runner, its areas, its results and what its steps create.
 SEQUENCE_AMOUNTS :: system.Budget_Amounts {
 	pages       = 2048,
-	processes    = 8,
+	processes   = 8,
 	threads     = 16,
 	log_records = 100,
 }
@@ -34,7 +34,7 @@ SEQUENCE_AMOUNTS :: system.Budget_Amounts {
 // sequence beside it.
 RUNNER_AMOUNTS :: system.Budget_Amounts {
 	pages       = 1024,
-	processes    = 4,
+	processes   = 4,
 	threads     = 8,
 	log_records = 50,
 }
@@ -51,13 +51,13 @@ mailbox: []u8
 sequence_copy: [operation_sequence.SEQUENCE_BYTES_MOST]u8
 sequence: operation_sequence.Sequence
 
-failed :: proc "contextless" (text: string, status: call_outcome.Call_Outcome) -> ! {
-	system.log_fact(.Info, Failed{status = status, cause = cause_field(text)})
+failed :: proc "contextless" (text: string, status: call_outcome.Call_Outcome) -> !{
+	system.log_fact(.Info, Failed {status = status, cause = cause_field(text)})
 	system.stop(.Failed)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	machine = ctx.handles[system.GRANT_MACHINE]
 	if !random.generator_from_context(&generator, ctx) {
 		failed("no random seed in the context", .Argument_Refused)
@@ -66,7 +66,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if status != .Succeeded {
 		failed("no boot image", status)
 	}
-	image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	image       = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	runner_file = system.image_find(image, operation_sequence.RUNNER_NAME)
 	if len(runner_file) == 0 {
 		failed("the boot image has no runner", .Argument_Refused)
@@ -82,14 +82,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		failed("the mailbox does not map", status)
 	}
 	mailbox = ([^]u8)(mapped)[:operation_sequence.MAILBOX_PAGES * system.PAGE_SIZE]
-	header = (^operation_sequence.Mailbox_Header)(mapped)
+	header  = (^operation_sequence.Mailbox_Header)(mapped)
 	results: [7]u64
 	results, status = system.call(.Memory_Physical, u64(machine), u64(memory))
 	if status != .Succeeded {
 		failed("Memory_Physical refused the mailbox", status)
 	}
 	intrinsics.atomic_store(&header.state, u64(operation_sequence.Mailbox_State.Ready))
-	system.log_fact(.Info, Mailbox_Ready{mailbox_address = results[0], mailbox_pages = u64(operation_sequence.MAILBOX_PAGES)})
+	system.log_fact(.Info, Mailbox_Ready {mailbox_address = results[0], mailbox_pages = u64(operation_sequence.MAILBOX_PAGES)})
+
 	for {
 		executions := intrinsics.atomic_load(&header.executions)
 		if intrinsics.atomic_load(&header.sequences_written) == executions {
@@ -102,7 +103,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// Before the count: the tool reads the results at the count, then
 		// waits for this line, which comes after each line of the kernel
 		// that the sequence caused.
-		system.log_fact(.Info, Sequence_Ended{sequence = executions + 1})
+		system.log_fact(.Info, Sequence_Ended {sequence = executions + 1})
 		intrinsics.atomic_store(&header.executions, executions + 1)
 	}
 }
@@ -112,11 +113,11 @@ execute :: proc "contextless" () {
 	header.outcome = u64(operation_sequence.Execution_Outcome.None)
 	header.stop_cause, header.stop_outcome, header.start_status = 0, 0, 0
 	header.budget_before, header.budget_after = {}, {}
-	results := (^operation_sequence.Runner_Results)(&mailbox[operation_sequence.MAILBOX_RESULTS_OFFSET])
-	results^ = {}
+	results    := (^operation_sequence.Runner_Results)(&mailbox[operation_sequence.MAILBOX_RESULTS_OFFSET])
+	results^    = {}
 	byte_count := intrinsics.volatile_load(&header.sequence_bytes)
 	if byte_count > operation_sequence.SEQUENCE_BYTES_MOST {
-		header.outcome = u64(operation_sequence.Execution_Outcome.Refused)
+		header.outcome         = u64(operation_sequence.Execution_Outcome.Refused)
 		header.refusal_problem = u64(operation_sequence.Problem.Size)
 		header.refusal_index, header.refusal_argument = -1, -1
 		return
@@ -125,7 +126,7 @@ execute :: proc "contextless" () {
 	copy(sequence_copy[:count], mailbox[operation_sequence.MAILBOX_SEQUENCE_OFFSET:][:count])
 	bytes := sequence_copy[:count]
 	if refusal := operation_sequence.check(bytes, &sequence); refusal.problem != .None {
-		header.outcome = u64(operation_sequence.Execution_Outcome.Refused)
+		header.outcome         = u64(operation_sequence.Execution_Outcome.Refused)
 		header.refusal_problem = u64(refusal.problem)
 		header.refusal_index, header.refusal_argument = i64(refusal.index), i64(refusal.argument)
 		return
@@ -137,8 +138,8 @@ execute :: proc "contextless" () {
 	defer system.close(budget)
 	header.budget_before = amounts_of(budget)
 	outcome, stop_cause, stop_outcome, start_status := runner_run(budget, bytes, results)
-	header.outcome = u64(outcome)
-	header.stop_cause = u64(stop_cause)
+	header.outcome      = u64(outcome)
+	header.stop_cause   = u64(stop_cause)
 	header.stop_outcome = u64(stop_outcome)
 	header.start_status = u64(start_status)
 	header.budget_after = amounts_of(budget)
@@ -167,23 +168,25 @@ runner_run :: proc "contextless" (budget: system.Handle, bytes: []u8, results: ^
 	if made != .Succeeded {
 		return .Not_Started, .None, .None, made
 	}
-	held[0] = sequence_memory
+	held[0]     = sequence_memory
 	mappings[0] = {memory = sequence_memory, address = operation_sequence.RUNNER_SEQUENCE_ADDRESS, flags = {}}
 	results_memory, created := system.memory_create(operation_sequence.RESULTS_OBJECT_PAGES, budget)
 	if created != .Succeeded {
 		return .Not_Started, .None, .None, created
 	}
-	held[1] = results_memory
+	held[1]     = results_memory
 	mappings[1] = {memory = results_memory, address = operation_sequence.RUNNER_RESULTS_ADDRESS, flags = {.Write}}
-	for area in 0 ..< sequence.area_count {
+
+	for area in 0..<sequence.area_count {
 		memory, area_made := object_with(budget, u64(sequence.areas[area].pages), operation_sequence.area_content(&sequence, area))
 		if area_made != .Succeeded {
 			return .Not_Started, .None, .None, area_made
 		}
-		held[2 + area] = memory
+		held[2 + area]     = memory
 		mappings[2 + area] = {memory = memory, address = operation_sequence.area_address(area), flags = {.Write}}
 		grants[operation_sequence.RUNNER_CONTEXT_AREA_FIRST + area] = {memory, {.Give, .Read, .Write, .Execute}}
 	}
+
 	grants[op.CONTEXT_LOG] = {system.context_record().handles[op.CONTEXT_LOG], {.Write}}
 	values: [op.CONTEXT_VALUES]u64
 	values[operation_sequence.RUNNER_VALUE_SEQUENCE_BYTES] = u64(len(bytes))
@@ -199,6 +202,7 @@ runner_run :: proc "contextless" (budget: system.Handle, bytes: []u8, results: ^
 	if started != .Succeeded {
 		return .Not_Started, .None, .None, started
 	}
+
 	// The runner holds its objects now: these handles end with it.
 	for &handle in held {
 		if handle != 0 {
@@ -206,8 +210,10 @@ runner_run :: proc "contextless" (budget: system.Handle, bytes: []u8, results: ^
 			handle = 0
 		}
 	}
-	outcome = .Hung
+
+	outcome   = .Hung
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for system.time() < deadline {
 		// The stop of a process that this process holds adds one to its
 		// event word: the wait ends then.
@@ -218,6 +224,7 @@ runner_run :: proc "contextless" (budget: system.Handle, bytes: []u8, results: ^
 		}
 		system.wait_end(&wait, deadline)
 	}
+
 	if outcome == .Hung {
 		system.process_stop(runner)
 	}
@@ -252,7 +259,7 @@ object_with :: proc "contextless" (budget: system.Handle, pages: u64, bytes: []u
 // its runner.
 amounts_with_processor :: proc "contextless" (amounts: system.Budget_Amounts) -> system.Budget_Amounts {
 	own, _ := system.budget_read()
-	with := amounts
+	with   := amounts
 	with.processor = own.processor
 	return with
 }

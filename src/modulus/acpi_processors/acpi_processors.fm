@@ -45,8 +45,9 @@ FLAG_ENABLED :: u32(1)
 // gives 0 and writes nothing.
 processors_read :: proc "contextless" (table: []u8, extended_identifiers: bool, identifiers: []u32) -> (count: int) {
 	offset := ENTRIES_START
+
 	for offset + ENTRY_HEADER_SIZE <= len(table) {
-		kind := table[offset]
+		kind   := table[offset]
 		length := int(table[offset + 1])
 		if length < ENTRY_HEADER_SIZE || length > len(table) - offset {
 			break
@@ -55,10 +56,10 @@ processors_read :: proc "contextless" (table: []u8, extended_identifiers: bool, 
 		switch {
 		case kind == ENTRY_LOCAL_CONTROLLER && length >= LOCAL_CONTROLLER_SIZE:
 			identifier = u32(table[offset + LOCAL_CONTROLLER_IDENTIFIER])
-			flags = byte_order.read_u32_little_endian(table, offset + LOCAL_CONTROLLER_FLAGS)
+			flags      = byte_order.read_u32_little_endian(table, offset + LOCAL_CONTROLLER_FLAGS)
 		case kind == ENTRY_LOCAL_CONTROLLER_EXTENDED && length >= LOCAL_CONTROLLER_EXTENDED_SIZE && extended_identifiers:
 			identifier = byte_order.read_u32_little_endian(table, offset + LOCAL_CONTROLLER_EXTENDED_IDENTIFIER)
-			flags = byte_order.read_u32_little_endian(table, offset + LOCAL_CONTROLLER_EXTENDED_FLAGS)
+			flags      = byte_order.read_u32_little_endian(table, offset + LOCAL_CONTROLLER_EXTENDED_FLAGS)
 		}
 		if flags & FLAG_ENABLED != 0 && count < len(identifiers) {
 			identifiers[count] = identifier
@@ -66,6 +67,7 @@ processors_read :: proc "contextless" (table: []u8, extended_identifiers: bool, 
 		}
 		offset += length
 	}
+
 	return count
 }
 
@@ -83,9 +85,9 @@ Table_Absence :: enum u8 {
 // ": one processor".
 @(rodata)
 TABLE_ABSENCE_TEXTS := [Table_Absence]string {
-	.None                = "",
-	.Absent              = "the firmware lists no APIC table",
-	.Too_Short           = "the APIC table of the firmware ends before its first entry",
+	.None = "",
+	.Absent = "the firmware lists no APIC table",
+	.Too_Short = "the APIC table of the firmware ends before its first entry",
 	.No_Usable_Processor = "the APIC table of the firmware lists no usable processor",
 }
 

@@ -14,13 +14,13 @@ store :: #import "modus:contract/store"
 
 @(private = "file")
 Fake_Store :: struct {
-	name:                string,
-	committed:           []u8,
-	committed_len:       int,
-	pending:             []u8,
-	pending_len:         int,
-	has_pending:         bool,
-	absent:              bool,
+	name:      string,
+	committed: []u8,
+	committed_len: int,
+	pending:       []u8,
+	pending_len:   int,
+	has_pending:   bool,
+	absent:        bool,
 	read_chunk_limit:    int,
 	size_status:         storage_status.Status,
 	size_override:       i64,
@@ -34,17 +34,17 @@ Fake_Store :: struct {
 	commit_fail_at:      int,
 	set_size_status:     storage_status.Status,
 	drop_status:         storage_status.Status,
-	drop_error:          errors.Error_Record,
-	drop_fail_once:      bool,
+	drop_error:     errors.Error_Record,
+	drop_fail_once: bool,
 	// Call counts and last arguments.
-	write_calls:         int,
-	write_range_calls:   int,
-	commit_calls:        int,
-	set_size_calls:      int,
-	drop_calls:          int,
-	read_range_calls:    int,
-	last_drop_name_buf:  [store.ENTRY_NAME_CAPACITY]u8,
-	last_drop_name_len:  int,
+	write_calls:        int,
+	write_range_calls:  int,
+	commit_calls:       int,
+	set_size_calls:     int,
+	drop_calls:         int,
+	read_range_calls:   int,
+	last_drop_name_buf: [store.ENTRY_NAME_CAPACITY]u8,
+	last_drop_name_len: int,
 }
 
 @(private = "file")
@@ -80,7 +80,7 @@ fake_read_range :: proc "contextless" (user: rawptr, name: string, offset: u64, 
 		return nil, .Absent
 	}
 	avail := s.committed_len - int(offset)
-	take := min(avail, len(into))
+	take  := min(avail, len(into))
 	if s.read_chunk_limit > 0 {
 		take = min(take, s.read_chunk_limit)
 	}
@@ -98,7 +98,7 @@ fake_write :: proc "contextless" (user: rawptr, name: string, data: []u8, _: ^er
 	if s.write_generation < 0 {
 		return s.write_generation, .Ok
 	}
-	s.name = name
+	s.name   = name
 	s.absent = false
 	copy(s.committed[:len(data)], data)
 	s.committed_len = len(data)
@@ -112,7 +112,7 @@ fake_write_range :: proc "contextless" (user: rawptr, name: string, offset: u64,
 	if s.write_range_fail_at > 0 && s.write_range_calls == s.write_range_fail_at {
 		return -1, .Failed
 	}
-	s.name = name
+	s.name        = name
 	s.has_pending = true
 	end := int(offset) + len(data)
 	copy(s.pending[int(offset):end], data)
@@ -144,14 +144,14 @@ fake_commit :: proc "contextless" (user: rawptr, _: string, _: ^errors.Error_Rec
 	s.absent = false
 	copy(s.committed[:s.pending_len], s.pending[:s.pending_len])
 	s.committed_len = s.pending_len
-	s.has_pending = false
+	s.has_pending   = false
 	return .Ok
 }
 
 @(private = "file")
 fake_drop_pending :: proc "contextless" (user: rawptr, name: string, error: ^errors.Error_Record) -> storage_status.Status {
 	s := (^Fake_Store)(user)
-	s.drop_calls += 1
+	s.drop_calls        += 1
 	s.last_drop_name_len = copy(s.last_drop_name_buf[:], name)
 	if s.drop_fail_once {
 		s.drop_fail_once = false
@@ -192,7 +192,7 @@ read_large_refuses_edges_and_reads_chunks :: proc(t: ^testing.T) {
 	// Nil port and nil user.
 	count, status := read_large(nil, "a", buf[:])
 	testing.expect(t, count == 0 && status == .Failed)
-	empty_port := pr.Private_Store_Port{}
+	empty_port   := pr.Private_Store_Port {}
 	count, status = read_large(&empty_port, "a", buf[:])
 	testing.expect(t, count == 0 && status == .Failed)
 	count, status = read_large_with(nil, FAKE_OPS, "a", buf[:])
@@ -202,16 +202,18 @@ read_large_refuses_edges_and_reads_chunks :: proc(t: ^testing.T) {
 	data_ptr := ([^]u8)(_rt.heap_alloc(data_len))
 	defer _rt.heap_free(data_ptr)
 	data := data_ptr[:data_len]
-	for i in 0 ..< len(data) {
+
+	for i in 0..<len(data) {
 		data[i] = u8((i * 31 + 7) & 0xFF)
 	}
+
 	backing_ptr := ([^]u8)(_rt.heap_alloc(len(data)))
 	defer _rt.heap_free(backing_ptr)
 	backing := backing_ptr[:len(data)]
 	copy(backing, data)
 
 	// Absent object.
-	st := Fake_Store{name = "blob", committed = backing, committed_len = len(backing), absent = true, size_status = .Ok}
+	st      := Fake_Store {name = "blob", committed = backing, committed_len = len(backing), absent = true, size_status = .Ok}
 	out_ptr := ([^]u8)(_rt.heap_alloc(len(data)))
 	defer _rt.heap_free(out_ptr)
 	out := out_ptr[:len(data)]
@@ -220,14 +222,14 @@ read_large_refuses_edges_and_reads_chunks :: proc(t: ^testing.T) {
 	testing.expect(t, count == 0 && status == .Absent)
 
 	// Size error and negative size.
-	st.absent = false
+	st.absent      = false
 	st.size_status = .Failed
-	count, status = read_large_with(&st, FAKE_OPS, "blob", out)
+	count, status  = read_large_with(&st, FAKE_OPS, "blob", out)
 	testing.expect(t, count == 0 && status == .Failed)
-	st.size_status = .Ok
+	st.size_status       = .Ok
 	st.use_size_override = true
-	st.size_override = -1
-	count, status = read_large_with(&st, FAKE_OPS, "blob", out)
+	st.size_override     = -1
+	count, status        = read_large_with(&st, FAKE_OPS, "blob", out)
 	testing.expect(t, count == 0 && status == .Failed)
 	st.use_size_override = false
 
@@ -236,40 +238,41 @@ read_large_refuses_edges_and_reads_chunks :: proc(t: ^testing.T) {
 	testing.expect(t, count == 0 && status == .Too_Large)
 
 	// Read error on second chunk.
-	st.read_chunk_limit = 8192
+	st.read_chunk_limit  = 8192
 	st.read_fail_at_call = 2
-	count, status = read_large_with(&st, FAKE_OPS, "blob", out)
+	count, status        = read_large_with(&st, FAKE_OPS, "blob", out)
 	testing.expect(t, count == 0 && status == .Failed)
 	st.read_fail_at_call = 0
 
 	// Zero-length chunk refuses instead of looping forever.
-	st.read_range_calls = 0
+	st.read_range_calls  = 0
 	st.read_zero_at_call = 2
-	count, status = read_large_with(&st, FAKE_OPS, "blob", out)
+	count, status        = read_large_with(&st, FAKE_OPS, "blob", out)
 	testing.expect(t, count == 0 && status == .Failed)
 	st.read_zero_at_call = 0
 
 	// Chunk larger than remaining bytes is refused.
-	st.read_range_calls = 0
+	st.read_range_calls    = 0
 	st.read_overshoot_call = 2
 	count, status = read_large_with(&st, FAKE_OPS, "blob", out)
 	testing.expect(t, count == 0 && status == .Failed)
 	st.read_overshoot_call = 0
 
 	// Zero-byte object succeeds with zero read_range calls.
-	st.committed_len = 0
+	st.committed_len    = 0
 	st.read_range_calls = 0
-	count, status = read_large_with(&st, FAKE_OPS, "blob", out[:0])
+	count, status       = read_large_with(&st, FAKE_OPS, "blob", out[:0])
 	testing.expect(t, count == 0 && status == .Ok && st.read_range_calls == 0)
 
 	// Multi-chunk exact-fit read succeeds and preserves every byte.
-	st.committed_len = len(data)
+	st.committed_len    = len(data)
 	st.read_range_calls = 0
-	count, status = read_large_with(&st, FAKE_OPS, "blob", out)
+	count, status       = read_large_with(&st, FAKE_OPS, "blob", out)
 	testing.expect_value(t, status, pr.Private_Store_Status.Ok)
 	testing.expect_value(t, count, len(data))
 	testing.expect(t, st.read_range_calls == 5)
-	for i in 0 ..< len(data) {
+
+	for i in 0..<len(data) {
 		if out[i] != data[i] {
 			testing.expect(t, false, "read_large byte differed")
 			return
@@ -285,17 +288,19 @@ read_large_refuses_edges_and_reads_chunks :: proc(t: ^testing.T) {
 write_large_bounds_steps_and_abandon :: proc(t: ^testing.T) {
 	// Nil port/user/pending.
 	testing.expect_value(t, write_large(nil, "a", nil), pr.Private_Store_Status.Failed)
-	empty_port := pr.Private_Store_Port{}
+	empty_port := pr.Private_Store_Port {}
 	testing.expect_value(t, write_large(&empty_port, "a", nil), pr.Private_Store_Status.Failed)
 	testing.expect_value(t, write_large_with(nil, FAKE_OPS, nil, "a", nil), pr.Private_Store_Status.Failed)
 
-	total_size := COMMIT_STEP_BYTES + WRITE_PIECE_BYTES + 13
+	total_size  := COMMIT_STEP_BYTES + WRITE_PIECE_BYTES + 13
 	payload_ptr := ([^]u8)(_rt.heap_alloc(total_size))
 	defer _rt.heap_free(payload_ptr)
 	payload := payload_ptr[:total_size]
-	for i in 0 ..< len(payload) {
+
+	for i in 0..<len(payload) {
 		payload[i] = u8((i * 17 + 3) & 0xFF)
 	}
+
 	committed_ptr := ([^]u8)(_rt.heap_alloc(total_size))
 	defer _rt.heap_free(committed_ptr)
 	committed := committed_ptr[:total_size]
@@ -305,13 +310,13 @@ write_large_bounds_steps_and_abandon :: proc(t: ^testing.T) {
 	pending_buf := pending_ptr[:total_size]
 	memory.bytes_zero(pending_buf)
 
-	st := Fake_Store{committed = committed, pending = pending_buf}
+	st := Fake_Store {committed = committed, pending = pending_buf}
 	pending: Pending_State
 
 	// Single-write failure: negative generation or non-Ok status.
 	st.write_status = .Failed
 	testing.expect_value(t, write_large_with(&st, FAKE_OPS, &pending, "small", payload[:0]), pr.Private_Store_Status.Failed)
-	st.write_status = .Ok
+	st.write_status     = .Ok
 	st.write_generation = -1
 	testing.expect_value(t, write_large_with(&st, FAKE_OPS, &pending, "small", payload[:1]), pr.Private_Store_Status.Failed)
 	st.write_generation = 1
@@ -335,7 +340,8 @@ write_large_bounds_steps_and_abandon :: proc(t: ^testing.T) {
 	testing.expect_value(t, st.set_size_calls, 1)
 	testing.expect_value(t, st.commit_calls, 2)
 	testing.expect_value(t, st.committed_len, len(payload))
-	for i in 0 ..< len(payload) {
+
+	for i in 0..<len(payload) {
 		if st.committed[i] != payload[i] {
 			testing.expect(t, false, "large byte differed")
 			return
@@ -345,12 +351,12 @@ write_large_bounds_steps_and_abandon :: proc(t: ^testing.T) {
 	// Failure in write_range drops pending; Absent/Pending error still clears pending.
 	st.write_range_calls, st.drop_calls = 0, 0
 	st.write_range_fail_at = 2
-	st.drop_status = .Failed
+	st.drop_status         = .Failed
 	st.drop_error = errors.error_make(.Absent, .Pending)
 	testing.expect_value(t, write_large_with(&st, FAKE_OPS, &pending, "fail_range", payload[:WRITE_PIECE_BYTES + 1]), pr.Private_Store_Status.Failed)
 	testing.expect(t, st.drop_calls == 1 && !pending.kept)
 	st.write_range_fail_at = 0
-	st.drop_status = .Ok
+	st.drop_status         = .Ok
 
 	// Failure in intermediate commit drops pending.
 	st.write_range_calls, st.commit_calls, st.drop_calls = 0, 0, 0
@@ -359,9 +365,9 @@ write_large_bounds_steps_and_abandon :: proc(t: ^testing.T) {
 	testing.expect(t, st.drop_calls == 1 && !st.has_pending && !pending.kept)
 
 	// Failure in set_size drops pending.
-	st.commit_fail_at = 0
+	st.commit_fail_at  = 0
 	st.set_size_status = .Failed
-	st.drop_calls = 0
+	st.drop_calls      = 0
 	testing.expect_value(t, write_large_with(&st, FAKE_OPS, &pending, "fail_size", payload[:WRITE_PIECE_BYTES + 1]), pr.Private_Store_Status.Failed)
 	testing.expect(t, st.drop_calls == 1 && !st.has_pending && !pending.kept)
 	st.set_size_status = .Ok
@@ -370,9 +376,11 @@ write_large_bounds_steps_and_abandon :: proc(t: ^testing.T) {
 	// the full 255-byte name, blocks the next write while drop fails, then
 	// drops the full name before the next write runs.
 	long_name_buf: [store.ENTRY_NAME_CAPACITY]u8
-	for i in 0 ..< len(long_name_buf) {
+
+	for i in 0..<len(long_name_buf) {
 		long_name_buf[i] = u8('a' + (i % 26))
 	}
+
 	long_name := string(long_name_buf[:])
 	st.commit_calls, st.drop_calls = 0, 0
 	st.commit_fail_at = 1
@@ -383,7 +391,7 @@ write_large_bounds_steps_and_abandon :: proc(t: ^testing.T) {
 
 	// Next write fails immediately without calling write if drop fails again.
 	st.commit_fail_at = 0
-	st.write_calls = 0
+	st.write_calls    = 0
 	st.drop_fail_once = true
 	testing.expect_value(t, write_large_with(&st, FAKE_OPS, &pending, "next", payload[:16]), pr.Private_Store_Status.Failed)
 	testing.expect(t, pending.kept && st.write_calls == 0)

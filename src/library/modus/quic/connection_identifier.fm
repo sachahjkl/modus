@@ -32,9 +32,11 @@ connection_identifier_make :: proc "contextless" (bytes: []u8) -> (identifier: C
 // side chose. It cannot fail: `CONNECTION_ID_SIZE` is under the limit.
 connection_identifier_of_chosen :: proc "contextless" (chosen: [CONNECTION_ID_SIZE]u8) -> (identifier: Connection_Identifier) {
 	#assert(CONNECTION_ID_SIZE <= CONNECTION_ID_LIMIT)
+
 	for value, index in chosen {
 		identifier.bytes[index] = value
 	}
+
 	identifier.length = CONNECTION_ID_SIZE
 	return
 }

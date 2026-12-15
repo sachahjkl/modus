@@ -45,49 +45,51 @@ NOTIFICATION_CARD_GAP :: i32(8)
 NOTIFICATION_CARD_MARGIN :: i32(12)
 
 Notification_Refusal :: enum u8 {
-	None                 = 0,
-	Nil_State            = 1,
-	Invalid_Sender       = 2,
-	Empty_Title          = 3,
-	Title_Too_Long       = 4,
-	Body_Too_Long        = 5,
+	None      = 0,
+	Nil_State = 1,
+	Invalid_Sender = 2,
+	Empty_Title    = 3,
+	Title_Too_Long = 4,
+	Body_Too_Long  = 5,
 	Control_Byte_In_Text = 6,
-	Invalid_Ttl          = 7,
-	Backwards_Time       = 8,
-	Sender_Quota_Full    = 9,
-	Queue_Full           = 10,
-	Not_Found            = 11,
+	Invalid_Ttl       = 7,
+	Backwards_Time    = 8,
+	Sender_Quota_Full = 9,
+	Queue_Full        = 10,
+	Not_Found         = 11,
 }
 
 Notification_Entry :: struct {
-	active:        bool,
-	id:            u64,
-	sender_id:     u64,
+	active:    bool,
+	id:        u64,
+	sender_id: u64,
 	created_at_ms: u64,
 	expires_at_ms: u64,
 	title:         [MAX_NOTIFICATION_TITLE_BYTES]u8,
 	title_len:     u16,
-	body:          [MAX_NOTIFICATION_BODY_BYTES]u8,
-	body_len:      u16,
+	body:     [MAX_NOTIFICATION_BODY_BYTES]u8,
+	body_len: u16,
 }
 
 Notification_Queue :: struct {
-	entries:           [MAX_NOTIFICATIONS]Notification_Entry,
-	active_count:      int,
-	next_id:           u64,
-	has_time:          bool,
-	last_time_ms:      u64,
+	entries:      [MAX_NOTIFICATIONS]Notification_Entry,
+	active_count: int,
+	next_id:      u64,
+	has_time:     bool,
+	last_time_ms: u64,
 	focused_window_id: u64, // Preserved verbatim across every notification operation.
 }
 
 @(private = "file")
 text_has_control_byte :: proc "contextless" (text: string) -> bool {
-	bytes := transmute([]u8)text
+	bytes := transmute([]u8) text
+
 	for b in bytes {
 		if b < 0x20 || b == 0x7F {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -96,7 +98,7 @@ notification_queue_init :: proc "contextless" (q: ^Notification_Queue, focused_w
 		return
 	}
 	q^ = {
-		next_id           = 1,
+		next_id = 1,
 		focused_window_id = focused_window_id,
 	}
 }
@@ -110,15 +112,17 @@ notification_expire :: proc "contextless" (q: ^Notification_Queue, now_ms: u64) 
 	if q.has_time && now_ms < q.last_time_ms {
 		return 0, .Backwards_Time
 	}
-	q.has_time = true
+	q.has_time     = true
 	q.last_time_ms = now_ms
+
 	for &e in q.entries {
 		if e.active && now_ms >= e.expires_at_ms {
 			e = {}
 			q.active_count -= 1
-			expired += 1
+			expired        += 1
 		}
 	}
+
 	return expired, .None
 }
 
@@ -163,7 +167,8 @@ notification_post :: proc "contextless" (
 	_, _ = notification_expire(q, now_ms)
 
 	sender_count := 0
-	free_idx := -1
+	free_idx     := -1
+
 	for &e, i in q.entries {
 		if !e.active {
 			if free_idx < 0 {
@@ -175,6 +180,7 @@ notification_post :: proc "contextless" (
 			sender_count += 1
 		}
 	}
+
 	if sender_count >= MAX_NOTIFICATIONS_PER_SENDER {
 		return 0, .Sender_Quota_Full
 	}
@@ -186,20 +192,20 @@ notification_post :: proc "contextless" (
 	if assigned == 0 {
 		assigned = 1
 	}
-	q.next_id = assigned == max(u64) ? 1 : assigned + 1
+	q.next_id = assigned == max(u64) ?1: assigned + 1
 
 	entry := &q.entries[free_idx]
 	entry^ = {
-		active        = true,
-		id            = assigned,
-		sender_id     = sender_id,
+		active    = true,
+		id        = assigned,
+		sender_id = sender_id,
 		created_at_ms = now_ms,
 		expires_at_ms = now_ms + ttl_ms,
 		title_len     = u16(len(title)),
 		body_len      = u16(len(body)),
 	}
-	copy(entry.title[:], transmute([]u8)title)
-	copy(entry.body[:], transmute([]u8)body)
+	copy(entry.title[:], transmute([]u8) title)
+	copy(entry.body[:], transmute([]u8) body)
 	q.active_count += 1
 	return assigned, .None
 }
@@ -212,6 +218,7 @@ notification_dismiss :: proc "contextless" (q: ^Notification_Queue, id: u64) -> 
 	if id == 0 {
 		return .Not_Found
 	}
+
 	for &e in q.entries {
 		if e.active && e.id == id {
 			e = {}
@@ -219,6 +226,7 @@ notification_dismiss :: proc "contextless" (q: ^Notification_Queue, id: u64) -> 
 			return .None
 		}
 	}
+
 	return .Not_Found
 }
 
@@ -238,7 +246,7 @@ notification_corner_rect :: proc "contextless" (area: Work_Area, slot_rank: int)
 	if y + NOTIFICATION_CARD_HEIGHT > area.y + area.height {
 		return {}, false
 	}
-	return Rect{x = x, y = y, width = w, height = NOTIFICATION_CARD_HEIGHT}, true
+	return Rect {x = x, y = y, width = w, height = NOTIFICATION_CARD_HEIGHT}, true
 }
 
 // ============================================================================
@@ -272,8 +280,8 @@ snap_zone_is_half :: proc "contextless" (zone: Snap_Zone) -> bool {
 }
 
 Window_Snap_State :: struct {
-	zone:          Snap_Zone,
-	current_rect:  Rect,
+	zone:         Snap_Zone,
+	current_rect: Rect,
 	floating_rect: Rect, // Preserved across snap/maximize/minimize transitions.
 	has_floating:  bool,
 }
@@ -303,15 +311,15 @@ snap_zone_rect :: proc "contextless" (area: Work_Area, zone: Snap_Zone) -> (rect
 	case .Floating, .Minimized:
 		return {}, false
 	case .Left_Half:
-		return Rect{x = area.x, y = area.y, width = half_w, height = area.height}, true
+		return Rect {x = area.x, y = area.y, width = half_w, height = area.height}, true
 	case .Right_Half:
-		return Rect{x = area.x + half_w, y = area.y, width = area.width - half_w, height = area.height}, true
+		return Rect {x = area.x + half_w, y = area.y, width = area.width - half_w, height = area.height}, true
 	case .Top_Half:
-		return Rect{x = area.x, y = area.y, width = area.width, height = half_h}, true
+		return Rect {x = area.x, y = area.y, width = area.width, height = half_h}, true
 	case .Bottom_Half:
-		return Rect{x = area.x, y = area.y + half_h, width = area.width, height = area.height - half_h}, true
+		return Rect {x = area.x, y = area.y + half_h, width = area.width, height = area.height - half_h}, true
 	case .Maximized:
-		return Rect{x = area.x, y = area.y, width = area.width, height = area.height}, true
+		return Rect {x = area.x, y = area.y, width = area.width, height = area.height}, true
 	}
 	return {}, false
 }
@@ -321,11 +329,12 @@ snap_zone_rect :: proc "contextless" (area: Work_Area, zone: Snap_Zone) -> (rect
 // snapped there. ok is false for each other rectangle, and for a work area
 // that work_area_valid refuses.
 snap_zone_of_rect :: proc "contextless" (area: Work_Area, rect: Rect) -> (zone: Snap_Zone, ok: bool) {
-	for candidate in ([5]Snap_Zone{.Left_Half, .Right_Half, .Top_Half, .Bottom_Half, .Maximized}) {
+	for candidate in ([5]Snap_Zone { .Left_Half, .Right_Half, .Top_Half, .Bottom_Half, .Maximized }) {
 		if zone_rect, zone_ok := snap_zone_rect(area, candidate); zone_ok && zone_rect == rect {
 			return candidate, true
 		}
 	}
+
 	return .Floating, false
 }
 
@@ -335,8 +344,8 @@ window_snap_init :: proc "contextless" (state: ^Window_Snap_State, initial: Rect
 		return false
 	}
 	state^ = {
-		zone          = .Floating,
-		current_rect  = initial,
+		zone         = .Floating,
+		current_rect = initial,
 		floating_rect = initial,
 		has_floating  = true,
 	}
@@ -352,7 +361,7 @@ window_snap_apply :: proc "contextless" (state: ^Window_Snap_State, area: Work_A
 	}
 	switch target_zone {
 	case .Floating:
-		state.zone = .Floating
+		state.zone         = .Floating
 		state.current_rect = state.floating_rect
 		return true
 	case .Minimized:
@@ -368,7 +377,7 @@ window_snap_apply :: proc "contextless" (state: ^Window_Snap_State, area: Work_A
 		if state.zone == .Floating {
 			state.floating_rect = state.current_rect
 		}
-		state.zone = target_zone
+		state.zone         = target_zone
 		state.current_rect = target_rect
 		return true
 	}

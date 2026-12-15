@@ -43,7 +43,7 @@ TERMINAL_WINDOW_BOUNDS :: Grid_Bounds {
 
 // Reason a grid initialization or resize request was refused.
 Resize_Error :: enum u8 {
-	None              = 0,
+	None = 0,
 	Invalid_Cell_Size = 1,
 	Invalid_Bounds    = 2,
 	Invalid_Pixels    = 3,
@@ -114,7 +114,7 @@ grid_dimensions_from_pixels :: proc "contextless" (
 		return 0, 0, .Invalid_Pixels
 	}
 	cols := pixel_width / cell_width
-	r := pixel_height / cell_height
+	r    := pixel_height / cell_height
 	if cols < bounds.min_columns || r < bounds.min_rows {
 		return 0, 0, .Below_Minimum
 	}
@@ -177,14 +177,14 @@ window_size_limits :: proc "contextless" (
 	if chrome_width > max(int) - max_text_w || chrome_height > max(int) - max_text_h {
 		return {}, false
 	}
-	least_w := max(display.RESIZABLE_LEAST_WIDTH, chrome_width + min_text_w)
-	least_h := max(display.RESIZABLE_LEAST_HEIGHT, chrome_height + min_text_h)
+	least_w   := max(display.RESIZABLE_LEAST_WIDTH, chrome_width + min_text_w)
+	least_h   := max(display.RESIZABLE_LEAST_HEIGHT, chrome_height + min_text_h)
 	largest_w := min(display.SURFACE_LIMIT, chrome_width + max_text_w)
 	largest_h := min(display.SURFACE_LIMIT, chrome_height + max_text_h)
 	if least_w > largest_w || least_h > largest_h {
 		return {}, false
 	}
-	return display.Size_Limits{
+	return display.Size_Limits {
 		least_width    = least_w,
 		least_height   = least_h,
 		largest_width  = largest_w,
@@ -285,9 +285,9 @@ grid_damage_add :: proc "contextless" (grid: ^Resizable_Grid, left, top, right, 
 	if !grid.damage.dirty {
 		grid.damage = {dirty = true, full_redraw = false, left = l, top = t, right = r, bottom = b}
 	} else {
-		grid.damage.left = min(grid.damage.left, l)
-		grid.damage.top = min(grid.damage.top, t)
-		grid.damage.right = max(grid.damage.right, r)
+		grid.damage.left   = min(grid.damage.left, l)
+		grid.damage.top    = min(grid.damage.top, t)
+		grid.damage.right  = max(grid.damage.right, r)
 		grid.damage.bottom = max(grid.damage.bottom, b)
 	}
 	if grid.damage.left == 0 && grid.damage.top == 0 && grid.damage.right == grid.columns && grid.damage.bottom == grid.rows {
@@ -325,45 +325,49 @@ grid_resize_cells :: proc "contextless" (grid: ^Resizable_Grid, new_columns, new
 		return .Above_Maximum
 	}
 	old_columns := grid.columns
-	old_rows := grid.rows
+	old_rows    := grid.rows
 	if new_columns == old_columns && new_rows == old_rows {
 		// Keep existing cells and damage intact; ensure cursor stays clamped.
 		grid.cursor.column = clamp(grid.cursor.column, 0, new_columns - 1)
-		grid.cursor.row = clamp(grid.cursor.row, 0, new_rows - 1)
+		grid.cursor.row    = clamp(grid.cursor.row, 0, new_rows - 1)
 		return .None
 	}
 	keep_rows := min(old_rows, new_rows)
-	for r in 0 ..< keep_rows {
+
+	for r in 0..<keep_rows {
 		row_base := r * grid.stride
 		if new_columns > old_columns {
-			for c in old_columns ..< new_columns {
+			for c in old_columns..<new_columns {
 				grid.cells[row_base + c] = {}
 			}
 		} else if new_columns < old_columns {
-			for c in new_columns ..< old_columns {
+			for c in new_columns..<old_columns {
 				grid.cells[row_base + c] = {}
 			}
 		}
 	}
+
 	if new_rows > old_rows {
-		for r in old_rows ..< new_rows {
+		for r in old_rows..<new_rows {
 			row_base := r * grid.stride
-			for c in 0 ..< new_columns {
+
+			for c in 0..<new_columns {
 				grid.cells[row_base + c] = {}
 			}
 		}
 	} else if new_rows < old_rows {
-		for r in new_rows ..< old_rows {
+		for r in new_rows..<old_rows {
 			row_base := r * grid.stride
-			for c in 0 ..< old_columns {
+
+			for c in 0..<old_columns {
 				grid.cells[row_base + c] = {}
 			}
 		}
 	}
 	grid.columns = new_columns
-	grid.rows = new_rows
+	grid.rows    = new_rows
 	grid.cursor.column = clamp(grid.cursor.column, 0, new_columns - 1)
-	grid.cursor.row = clamp(grid.cursor.row, 0, new_rows - 1)
+	grid.cursor.row    = clamp(grid.cursor.row, 0, new_rows - 1)
 	grid.damage = {
 		dirty       = true,
 		full_redraw = true,
@@ -398,7 +402,7 @@ grid_text_grid :: proc "contextless" (grid: ^Resizable_Grid) -> interface.Text_G
 	if grid == nil {
 		return {}
 	}
-	return interface.Text_Grid{
+	return interface.Text_Grid {
 		cells   = grid.cells,
 		columns = grid.columns,
 		rows    = grid.rows,

@@ -33,24 +33,26 @@ connection_identity :: proc(t: ^testing.T) {
 	outcome, size := download(&url, &error)
 	testing.expect(t, outcome == .Grant_Or_Right_Missing && size == 0 && error.kind == i64(errors.Kind.Refused))
 	error = {}
-	tag := "v1"
+	tag  := "v1"
 	outcome, size = download_git_tag(&url, &tag, &error)
 	testing.expect(t, outcome == .Grant_Or_Right_Missing && size == 0 && error.kind == i64(errors.Kind.Refused))
 	testing.expect(t, session.serial == 0 && len(session.body) == 0)
-	caller := system.Connection{serial = 4}
+	caller := system.Connection {serial = 4}
 	copy(caller.caller[:], "recipes")
 	role := isolated.caller_grant_make(u64(source_trust.Archive_Caller.Recipes), 7, false)
-	wrong_grants := [8]u64{
+	wrong_grants := [8]u64 {
 		0, isolated.caller_grant_make(0, 7, true), isolated.caller_grant_make(2, 7, false),
 		isolated.CALLER_AMOUNT_MASK, role | isolated.CALLER_READS_ONLY,
 		role | isolated.CALLER_ERASES_VERSIONS, role | isolated.CALLER_UNVERSIONED,
 		role | isolated.CALLER_ACTS_FOR_PRINCIPAL,
 	}
+
 	for grant in wrong_grants {
 		caller.grant = grant
 		testing.expect(t, !recipes_caller(&caller) && !owns_archive(&caller, 4))
 	}
-	caller = system.Connection{grant = role}
+
+	caller = system.Connection {grant = role}
 	copy(caller.caller[:], "other_holder")
 	testing.expect(t, !recipes_caller(&caller) && !owns_archive(&caller, 0))
 	caller.serial = 4
@@ -71,7 +73,7 @@ connection_end :: proc(t: ^testing.T) {
 	caller.serial = 4
 	disconnected(nil, &caller)
 	testing.expect(t, session.disconnected)
-	session = Session{serial = 3}
+	session = Session {serial = 3}
 	disconnected(nil, &caller)
 	testing.expect(t, !session.disconnected && session.serial == 3)
 	caller.serial = 3

@@ -35,11 +35,11 @@ commit_begin :: proc "contextless" (commit: ^Commit, counts: ^Counts, staging: [
 	if len(staged_slots) < 2 * len(staging) || len(staged_slots) & (len(staged_slots) - 1) != 0 {
 		return false
 	}
-	commit.counts = counts
-	commit.staging = staging
+	commit.counts       = counts
+	commit.staging      = staging
 	commit.staged_slots = staged_slots
-	commit.staged = 0
-	commit.failure = .None
+	commit.staged       = 0
+	commit.failure      = .None
 	intrinsics.mem_zero(raw_data(staged_slots), len(staged_slots) * size_of(i32))
 	return true
 }
@@ -86,10 +86,10 @@ stage :: proc "contextless" (commit: ^Commit, level: int, first: u64) {
 			}
 			if parent != nil {
 				directory := (^format.Count_Directory)(&parent.bytes)
-				old_block = directory.children[(page - directory.first) / format.count_span(at)].block
+				old_block  = directory.children[(page - directory.first) / format.count_span(at)].block
 			}
 		}
-		index := commit.staged
+		index         := commit.staged
 		commit.staged += 1
 		commit.staging[index] = {first = page, level = at, old_block = old_block, state = .Staged}
 		slot_insert(commit.staging, commit.staged_slots, index)
@@ -115,9 +115,10 @@ commit_finish :: proc "contextless" (commit: ^Commit) -> (root: Pointer, ok: boo
 	if commit.staged == 0 {
 		return commit.counts.root, commit.failure == .None
 	}
+
 	// The new blocks: a pass can stage more pages, which the next pass sees.
 	for taken := 0; taken < commit.staged && commit.failure == .None; taken += 1 {
-		frame := &commit.staging[taken]
+		frame      := &commit.staging[taken]
 		frame.block = commit.take(commit)
 		if frame.block == 0 {
 			commit_fail(commit, .No_Block)
@@ -127,10 +128,12 @@ commit_finish :: proc "contextless" (commit: ^Commit) -> (root: Pointer, ok: boo
 			commit.release(commit, frame.old_block)
 		}
 	}
+
 	if commit.failure != .None {
 		return {}, false
 	}
-	for level in 0 ..= commit.counts.levels {
+
+	for level in 0..=commit.counts.levels {
 		for &frame in commit.staging[:commit.staged] {
 			if frame.level != level {
 				continue
@@ -142,6 +145,7 @@ commit_finish :: proc "contextless" (commit: ^Commit) -> (root: Pointer, ok: boo
 			}
 		}
 	}
+
 	// The counts after the commit come through the cache of the tree: a leaf
 	// that left the cache and could not be read again gave no count, so the
 	// pages hold no count of it. The commit is refused with that read.
@@ -163,11 +167,12 @@ commit_finish :: proc "contextless" (commit: ^Commit) -> (root: Pointer, ok: boo
 @(private)
 leaf_fill :: proc "contextless" (commit: ^Commit, frame: ^Frame) {
 	intrinsics.mem_zero(&frame.bytes, size_of(Block))
-	page := (^format.Count_Page)(&frame.bytes)
-	page.kind = u32(format.Block_Kind.Count_Page)
+	page      := (^format.Count_Page)(&frame.bytes)
+	page.kind  = u32(format.Block_Kind.Count_Page)
 	page.first = frame.first
 	frame.free = 0
-	for place in 0 ..< format.COUNTS_OF_A_PAGE {
+
+	for place in 0..<format.COUNTS_OF_A_PAGE {
 		number := frame.first + u64(place)
 		if number >= commit.counts.disk_blocks {
 			break
@@ -184,13 +189,13 @@ leaf_fill :: proc "contextless" (commit: ^Commit, frame: ^Frame) {
 @(private)
 directory_fill :: proc "contextless" (commit: ^Commit, frame: ^Frame) -> bool {
 	counts := commit.counts
-	span := format.count_span(frame.level - 1)
+	span   := format.count_span(frame.level - 1)
 	before: ^Frame
 	if counts.root.block != 0 {
 		outcome: Read
 		before, outcome = page_get(counts, frame.level, frame.first)
 		if outcome != .Good {
-			commit_fail(commit, outcome == .Device ? .Device : .Wrong)
+			commit_fail(commit, outcome == .Device ? .Device: .Wrong)
 			return false
 		}
 	}
@@ -199,11 +204,12 @@ directory_fill :: proc "contextless" (commit: ^Commit, frame: ^Frame) -> bool {
 	} else {
 		intrinsics.mem_zero(&frame.bytes, size_of(Block))
 	}
-	directory := (^format.Count_Directory)(&frame.bytes)
-	directory.kind = u32(format.Block_Kind.Count_Directory)
+	directory      := (^format.Count_Directory)(&frame.bytes)
+	directory.kind  = u32(format.Block_Kind.Count_Directory)
 	directory.level = u32(frame.level)
 	directory.first = frame.first
-	frame.free = 0
+	frame.free      = 0
+
 	for &child, place in directory.children {
 		child_first := frame.first + u64(place) * span
 		if staged := commit_staged(commit, frame.level - 1, child_first); staged != nil {
@@ -213,6 +219,7 @@ directory_fill :: proc "contextless" (commit: ^Commit, frame: ^Frame) -> bool {
 		}
 		frame.free += child.free
 	}
+
 	return true
 }
 
@@ -221,12 +228,14 @@ directory_fill :: proc "contextless" (commit: ^Commit, frame: ^Frame) -> bool {
 // the commit replaced.
 commit_install :: proc "contextless" (commit: ^Commit, root: Pointer) {
 	counts := commit.counts
+
 	for &staged in commit.staging[:commit.staged] {
 		if cached, slot := frame_find(counts.frames, counts.slots, staged.level, staged.first); cached != nil {
 			slot_remove(counts.frames, counts.slots, slot)
 			cached.state = .Free
 		}
 	}
+
 	// The new pages stay in the cache: the next commit reads the same
 	// directories, and the leaves of its blocks.
 	for &staged in commit.staging[:commit.staged] {
@@ -234,20 +243,21 @@ commit_install :: proc "contextless" (commit: ^Commit, root: Pointer) {
 		if index < 0 {
 			break
 		}
-		frame := &counts.frames[index]
+		frame      := &counts.frames[index]
 		frame.bytes = staged.bytes
 		frame.level, frame.first, frame.block = staged.level, staged.first, staged.block
-		frame.state = .Clean
+		frame.state      = .Clean
 		frame.referenced = false
 		slot_insert(counts.frames, counts.slots, index)
 	}
-	counts.root = root
+
+	counts.root   = root
 	commit.staged = 0
 }
 
 // commit_drop forgets the staged pages: the counts are those of the tree
 // before.
 commit_drop :: proc "contextless" (commit: ^Commit) {
-	commit.staged = 0
+	commit.staged  = 0
 	commit.failure = .None
 }

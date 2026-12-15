@@ -28,28 +28,28 @@ MAX_PROCESS_RING_DEPS :: 128
 // Closed set of refusal reasons returned by start-rank table validation and
 // restart-group collection. Zero means accepted.
 Restart_Rank_Refusal :: enum u8 {
-	None                      = 0,
-	Empty_Table               = 1,
-	Too_Many_Entries          = 2,
-	Unknown_Role              = 3,
-	Duplicate_Role            = 4,
-	Zero_Rank                 = 5,
-	Rank_Past_Bound           = 6,
-	Unknown_Dependency_Bit    = 7,
-	Self_Dependency           = 8,
-	Missing_Dependency_Role   = 9,
-	Cycle_Detected            = 10,
+	None        = 0,
+	Empty_Table = 1,
+	Too_Many_Entries = 2,
+	Unknown_Role     = 3,
+	Duplicate_Role   = 4,
+	Zero_Rank        = 5,
+	Rank_Past_Bound  = 6,
+	Unknown_Dependency_Bit  = 7,
+	Self_Dependency         = 8,
+	Missing_Dependency_Role = 9,
+	Cycle_Detected = 10,
 	Dependency_Rank_Not_Lower = 11,
-	Bad_Process_Slot          = 12,
-	Duplicate_Process_Slot    = 13,
-	Output_Too_Small          = 14,
+	Bad_Process_Slot       = 12,
+	Duplicate_Process_Slot = 13,
+	Output_Too_Small       = 14,
 }
 
 // One role entry in a start-rank table. Bit u64(r) set in dependency_mask means
 // this role depends on role_contract.Role(r).
 Role_Rank_Entry :: struct {
-	role_word:       u64,
-	rank:            u32,
+	role_word: u64,
+	rank:      u32,
 	dependency_mask: u64,
 }
 
@@ -58,9 +58,9 @@ Role_Rank_Entry :: struct {
 // holder. Bit u64(r) set in context_ring_roles means this process holds a
 // context ring connected to the holder of role_contract.Role(r).
 Process_Ring_Dependency :: struct {
-	process_slot:       u32,
-	role_word:          u64,
-	rank:               u32,
+	process_slot: u32,
+	role_word:    u64,
+	rank:         u32,
 	context_ring_roles: u64,
 }
 
@@ -91,11 +91,13 @@ role_rank_bit :: proc "contextless" (role: role_contract.Role) -> u64 {
 @(private = "file")
 known_role_bits :: proc "contextless" () -> u64 {
 	mask: u64 = 0
+
 	for member in role_contract.Role {
 		if member != .None {
 			mask |= u64(1) << u64(member)
 		}
 	}
+
 	return mask
 }
 
@@ -108,6 +110,7 @@ role_rank_entry_index :: proc "contextless" (roles: []role_contract.Role, target
 			return index
 		}
 	}
+
 	return -1
 }
 
@@ -125,20 +128,20 @@ role_rank_has_cycle :: proc "contextless" (
 	stack_node: [MAX_ROLE_RANK_ENTRIES]int
 	stack_next_role: [MAX_ROLE_RANK_ENTRIES]u64
 
-	for start in 0 ..< count {
+	for start in 0..<count {
 		if color[start] != 0 {
 			continue
 		}
-		depth := 0
+		depth        := 0
 		stack_node[0] = start
 		stack_next_role[0] = 1
-		color[start] = 1
+		color[start]       = 1
 		depth = 1
 
 		for depth > 0 {
-			top := depth - 1
-			node := stack_node[top]
-			mask := masks[node]
+			top      := depth - 1
+			node     := stack_node[top]
+			mask     := masks[node]
 			advanced := false
 
 			for bit := stack_next_role[top]; bit < 64; bit += 1 {
@@ -157,10 +160,10 @@ role_rank_has_cycle :: proc "contextless" (
 					return true
 				}
 				if color[dep_index] == 0 {
-					color[dep_index] = 1
-					stack_node[depth] = dep_index
+					color[dep_index]       = 1
+					stack_node[depth]      = dep_index
 					stack_next_role[depth] = 1
-					depth += 1
+					depth   += 1
 					advanced = true
 					break
 				}
@@ -168,10 +171,11 @@ role_rank_has_cycle :: proc "contextless" (
 
 			if !advanced {
 				color[node] = 2
-				depth -= 1
+				depth      -= 1
 			}
 		}
 	}
+
 	return false
 }
 
@@ -213,7 +217,7 @@ role_rank_table_validate :: proc "contextless" (entries: []Role_Rank_Entry) -> (
 		if (entry.dependency_mask & bit) != 0 {
 			return .Self_Dependency, u32(index)
 		}
-		present_mask |= bit
+		present_mask       |= bit
 		parsed_roles[index] = role
 		parsed_masks[index] = entry.dependency_mask
 	}
@@ -230,7 +234,8 @@ role_rank_table_validate :: proc "contextless" (entries: []Role_Rank_Entry) -> (
 
 	for entry, index in entries {
 		mask := entry.dependency_mask
-		for dep_index in 0 ..< len(entries) {
+
+		for dep_index in 0..<len(entries) {
 			dep_bit := role_rank_bit(parsed_roles[dep_index])
 			if (mask & dep_bit) == 0 {
 				continue
@@ -280,11 +285,13 @@ restart_group_collect :: proc "contextless" (
 		if dep.process_slot == 0 {
 			return 0, .Bad_Process_Slot
 		}
-		for earlier in 0 ..< index {
+
+		for earlier in 0..<index {
 			if process_ring_deps[earlier].process_slot == dep.process_slot {
 				return 0, .Duplicate_Process_Slot
 			}
 		}
+
 		if dep.rank == 0 {
 			return 0, .Zero_Rank
 		}
@@ -311,8 +318,9 @@ restart_group_collect :: proc "contextless" (
 	included: [MAX_PROCESS_RING_DEPS]bool
 	total := 0
 
-	for _ in 0 ..= len(process_ring_deps) {
+	for _ in 0..=len(process_ring_deps) {
 		changed := false
+
 		for dep, index in process_ring_deps {
 			if included[index] {
 				continue
@@ -328,6 +336,7 @@ restart_group_collect :: proc "contextless" (
 				changed = true
 			}
 		}
+
 		if !changed {
 			break
 		}
@@ -338,6 +347,7 @@ restart_group_collect :: proc "contextless" (
 	}
 
 	written := 0
+
 	for dep, index in process_ring_deps {
 		if !included[index] {
 			continue
@@ -350,13 +360,15 @@ restart_group_collect :: proc "contextless" (
 		written += 1
 	}
 
-	for index in 1 ..< written {
-		current := out_group[index]
+	for index in 1..<written {
+		current  := out_group[index]
 		position := index
+
 		for position > 0 && member_comes_before(current, out_group[position - 1]) {
 			out_group[position] = out_group[position - 1]
 			position -= 1
 		}
+
 		out_group[position] = current
 	}
 

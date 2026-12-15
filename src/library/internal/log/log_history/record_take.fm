@@ -37,9 +37,9 @@ Fact_Records :: struct {
 // row changes, the joins in progress, and the search of the module of a
 // fact.
 Take_State :: struct {
-	history:       ^History,
-	filter:        ^Filter,
-	view:          ^View,
+	history: ^History,
+	filter:  ^Filter,
+	view:    ^View,
 	// The module file of the boot image with a hash, checked, or nil. nil:
 	// each fact shows its raw form.
 	fact_module:   proc "contextless" (hash: [32]u8) -> []u8,
@@ -50,7 +50,7 @@ Take_State :: struct {
 	// The rows that history_add refused. The take never gives a row past
 	// the bounds of a row, so a count that is not 0 is a fault of the
 	// window, which it shows as records that it did not read.
-	rows_refused:  u64,
+	rows_refused: u64,
 }
 
 // The sentence of a fact and the raw lines of a fact are written here, not
@@ -85,17 +85,19 @@ text_join_close :: proc "contextless" (take: ^Take_State) {
 @(private = "file")
 text_join_add :: proc "contextless" (join: ^Text_Join, record: ^op.Log_Record) {
 	text_count := min(int(record.text_count), len(record.text))
-	base := join.count
-	for index in 0 ..< min(int(record.run_count), len(record.runs)) {
+	base       := join.count
+
+	for index in 0..<min(int(record.run_count), len(record.runs)) {
 		start, end, kind, ok := value_kinds.value_run_in_text(record.runs[index], text_count)
 		if ok && join.run_count < len(join.runs) {
 			join.runs[join.run_count] = {u16(base + start), u16(base + end), kind}
 			join.run_count += 1
 		}
 	}
-	join.count += copy(join.bytes[join.count:], record.text[:text_count])
+
+	join.count   += copy(join.bytes[join.count:], record.text[:text_count])
 	join.records += 1
-	join.next = record.sequence + 1
+	join.next     = record.sequence + 1
 }
 
 // fact_raw_row makes the row of one record of a fact that the window cannot
@@ -113,9 +115,11 @@ fact_raw_row :: proc "contextless" (take: ^Take_State, record: ^op.Log_Record, l
 @(private = "file")
 fact_records_broken :: proc "contextless" (take: ^Take_State) {
 	held := &take.fact_records
-	for index in 0 ..< held.count {
+
+	for index in 0..<held.count {
 		fact_raw_row(take, &held.records[index], held.levels[index])
 	}
+
 	held.count = 0
 }
 
@@ -129,8 +133,8 @@ fact_whole_row :: proc "contextless" (take: ^Take_State) {
 	if held.count == 0 {
 		return
 	}
-	head := &held.records[0]
-	fact := op.log_record_fact(head)
+	head   := &held.records[0]
+	fact   := op.log_record_fact(head)
 	values := take.fact_join.values[:take.fact_join.value_count]
 	file: []u8
 	if take.fact_module != nil {
@@ -141,6 +145,7 @@ fact_whole_row :: proc "contextless" (take: ^Take_State) {
 		written, run_count, refusal := module.fact_sentence_write(file, fact.key, values, entry_text_scratch[:module.FACT_SENTENCE_BYTES_MOST], sentence_runs[:])
 		if refusal == .None {
 			kept := 0
+
 			for run in sentence_runs[:run_count] {
 				kind, kind_ok := value_kinds.value_kind_of(run.kind)
 				if kind_ok && kind != .None {
@@ -148,16 +153,19 @@ fact_whole_row :: proc "contextless" (take: ^Take_State) {
 					kept += 1
 				}
 			}
+
 			row_add(take, {head = head, level = held.levels[0], form = .Fact, record_count = held.count, text = entry_text_scratch[:written], values = values, runs = entry_runs_scratch[:kept], key = fact.key, module_hash = fact.module_hash})
 			held.count = 0
 			return
 		}
 	}
 	count := 0
-	for index in 0 ..< held.count {
+
+	for index in 0..<held.count {
 		raw: [op.LOG_FACT_LINE_BYTES_MOST]u8
 		count += copy(entry_text_scratch[count:], raw[:op.log_fact_line(op.log_record_fact(&held.records[index]), &raw, index > 0)])
 	}
+
 	row_add(take, {head = head, level = held.levels[0], form = .Fact_Raw, record_count = held.count, text = entry_text_scratch[:count]})
 	held.count = 0
 }
@@ -168,11 +176,11 @@ fact_whole_row :: proc "contextless" (take: ^Take_State) {
 // false, and the caller counts the record as one that the window did not
 // read.
 take_record :: proc "contextless" (take: ^Take_State, record: ^op.Log_Record) -> bool {
-	level := enum_word.member_of_word(op.Log_Level, u64(transmute(u8)record.level)) or {
+	level := enum_word.member_of_word(op.Log_Level, u64(transmute(u8) record.level)) or {
 		return false
 	}
 	take.records_taken += 1
-	form, form_known := op.log_record_form(record)
+	form, form_known   := op.log_record_form(record)
 	writer := op.log_fact_writer(record)
 	// A record that does not continue the open text closes it: the text of
 	// one writer is in records that follow each other.
@@ -184,7 +192,7 @@ take_record :: proc "contextless" (take: ^Take_State, record: ^op.Log_Record) ->
 		if take.fact_join.open && op.log_fact_join_other_record(&take.fact_join, record.sequence, writer) != .None {
 			fact_records_broken(take)
 		}
-		row_add(take, {head = record, level = level, form = .Unknown_Form, record_count = 1, text = transmute([]u8)string(UNKNOWN_FORM_TEXT)})
+		row_add(take, {head = record, level = level, form = .Unknown_Form, record_count = 1, text = transmute([]u8) string(UNKNOWN_FORM_TEXT)})
 		return true
 	}
 	switch form {
@@ -200,7 +208,7 @@ take_record :: proc "contextless" (take: ^Take_State, record: ^op.Log_Record) ->
 			text_join_close(take)
 		}
 	case .Fact:
-		was_open := take.fact_join.open
+		was_open     := take.fact_join.open
 		whole, fault := op.log_fact_join_take(&take.fact_join, op.log_fact_part_of_record(record, record.sequence))
 		if fault != .None && was_open {
 			fact_records_broken(take)

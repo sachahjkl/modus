@@ -73,9 +73,9 @@ op :: #import "modus:contract/operation"
 
 // What fault_deliver did with a fault.
 Fault_Delivery :: enum u8 {
-	Stops_The_Process,   // No ring takes the fault: the process stops, as with no handler.
+	Stops_The_Process, // No ring takes the fault: the process stops, as with no handler.
 	Waits_For_An_Answer, // The record is written, and the thread waits.
-	Continues,           // A debug exception that no debugger waits for any more: the thread goes on.
+	Continues, // A debug exception that no debugger waits for any more: the thread goes on.
 }
 
 // fault_deliver gives a fault of the current thread of this processor to
@@ -84,10 +84,10 @@ Fault_Delivery :: enum u8 {
 // the address of a page fault, and 0 for another kind. The caller holds no
 // lock.
 fault_deliver :: proc "contextless" (thread_index: u32, address: u64) -> Fault_Delivery {
-	thread := &threads[thread_index]
-	vector := thread.frame.vector
+	thread        := &threads[thread_index]
+	vector        := thread.frame.vector
 	process_index := thread.process
-	process := &processes[process_index]
+	process       := &processes[process_index]
 	// A vector that names no kind of fault has no record: no handler and no
 	// debugger can ask for it, and the record holds a kind, never a vector.
 	fault_kind := enum_word.member_of_word(op.Fault_Kind, vector) or {
@@ -134,7 +134,7 @@ fault_deliver :: proc "contextless" (thread_index: u32, address: u64) -> Fault_D
 			// the next line.
 			if !process.debug_full_logged {
 				process.debug_full_logged = true
-				log_with_level(.Warning, "kernel: process ", Module_Name{process_name(process)}, ": the ring of its debugger is full (", u64(process.debug_full), " times): the debugger does not see the fault")
+				log_with_level(.Warning, "kernel: process ", Module_Name {process_name(process)}, ": the ring of its debugger is full (", u64(process.debug_full), " times): the debugger does not see the fault")
 			}
 			// A breakpoint, or a single step that the debugger asked for,
 			// that finds no place is lost for the debugger, and is no
@@ -146,7 +146,7 @@ fault_deliver :: proc "contextless" (thread_index: u32, address: u64) -> Fault_D
 			debugger_stepped := status & op.DEBUG_STATUS_STEP != 0 && thread.debugger_step
 			if vector == VECTOR_DEBUG && (status & op.DEBUG_STATUS_BREAKPOINTS != 0 || debugger_stepped) {
 				if debugger_stepped {
-					thread.debugger_step = false
+					thread.debugger_step  = false
 					thread.frame.rflags &~= FLAG_TRAP
 				}
 				breakpoint_resume_flag_set(thread)
@@ -183,7 +183,7 @@ fault_deliver :: proc "contextless" (thread_index: u32, address: u64) -> Fault_D
 		if process.fault_written - read >= op.FAULT_RECORD_CAPACITY {
 			process.fault_full += 1
 			intrinsics.volatile_store(&record.fault_full, process.fault_full)
-			log_with_level(.Warning, "kernel: process ", Module_Name{process_name(process)}, ": the fault ring is full (", u64(process.fault_full), " times): the fault stops the process")
+			log_with_level(.Warning, "kernel: process ", Module_Name {process_name(process)}, ": the fault ring is full (", u64(process.fault_full), " times): the fault stops the process")
 			return .Stops_The_Process
 		}
 	}
@@ -198,14 +198,14 @@ fault_deliver :: proc "contextless" (thread_index: u32, address: u64) -> Fault_D
 	process.fault_serial += 1
 	// The thread waits before its record is published: an answer reads the
 	// record first, so it finds the thread waiting.
-	home := run_lock(thread)
+	home        := run_lock(thread)
 	thread.state = .Waiting
 	intrinsics.atomic_store(&thread.deadline, op.WAIT_FOREVER)
-	thread.fault_waits = true
-	thread.fault_to_debugger = to_debugger
-	thread.fault_serial = process.fault_serial
-	thread.fault_address = address
-	thread.fault_instruction = thread.frame.rip
+	thread.fault_waits         = true
+	thread.fault_to_debugger   = to_debugger
+	thread.fault_serial        = process.fault_serial
+	thread.fault_address       = address
+	thread.fault_instruction   = thread.frame.rip
 	thread.fault_frame_pointer = thread.frame.rbp
 	// A write of Thread_Control before this fault does not make Resume
 	// valid for it: the handler writes after it reads this record.
@@ -219,7 +219,7 @@ fault_deliver :: proc "contextless" (thread_index: u32, address: u64) -> Fault_D
 	if vector == VECTOR_PAGE_FAULT {
 		access = thread.frame.error & 0b10011 // Present, Write, Execute: the bits of Fault_Access.
 	}
-	written := to_debugger ? &process.debug_written : &process.fault_written
+	written := to_debugger ? & process.debug_written: &process.fault_written
 	record.fault_records[written^ % op.FAULT_RECORD_CAPACITY] = {
 		thread      = u64(thread.number),
 		serial      = process.fault_serial,
@@ -267,7 +267,7 @@ fault_handler_set :: proc "contextless" (process_index: u32, handler_index: u32,
 		return .Succeeded
 	}
 	process.fault_handler_serial = handler.serial
-	process.fault_written = 0
+	process.fault_written        = 0
 	intrinsics.atomic_store(&handler.record_in_kernel.fault_written, 0)
 	intrinsics.atomic_store(&handler.record_in_kernel.fault_read, 0)
 	intrinsics.atomic_store(&process.fault_kinds, kinds)
@@ -283,6 +283,7 @@ fault_waiter_find :: proc "contextless" (process_index: u32, number: u64, serial
 			return u32(slot + 1)
 		}
 	}
+
 	return 0
 }
 
@@ -297,6 +298,7 @@ fault_waiter_exists :: proc "contextless" (process_index: u32) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -343,10 +345,10 @@ debug_handler_set :: proc "contextless" (caller_index: u32, handler_index: u32, 
 	}
 	record := handler.record_in_kernel
 	process.debug_handler = handler_index
-	process.debug_record = record
+	process.debug_record  = record
 	process.debug_written = 0
 	// The counts of a full ring are those of this debugger.
-	process.debug_full = 0
+	process.debug_full        = 0
 	process.debug_full_logged = false
 	intrinsics.volatile_store(&record.fault_full, 0)
 	intrinsics.atomic_store(&record.fault_written, 0)
@@ -394,19 +396,20 @@ debugger_is :: proc "contextless" (debugged_index: u32, debugger_index: u32) -> 
 // (debug_exception_is_dropped).
 debug_handler_end :: proc "contextless" (debugged_index: u32) {
 	process := &processes[debugged_index]
-	taken := process_lock(debugged_index)
+	taken   := process_lock(debugged_index)
 	defer process_unlock(debugged_index, taken)
 	handler_index := process.debug_handler
 	if handler_index == 0 {
 		return
 	}
 	process.debug_handler = 0
-	process.debug_record = nil
+	process.debug_record  = nil
 	intrinsics.atomic_store(&process.debug_kinds, 0)
 	intrinsics.atomic_store(&threads[handler_index].debugs_process, 0)
 	if process.state != .Created && process.state != .Ready {
 		return // The process stops: each of its threads ends.
 	}
+
 	for &thread in threads[1:] {
 		if thread.process != debugged_index {
 			continue
@@ -427,7 +430,7 @@ debug_handler_end :: proc "contextless" (debugged_index: u32) {
 		// keeps the thread held.
 		if intrinsics.atomic_load(&thread.processor) == 0 && thread.debugger_step {
 			thread.frame.rflags &~= FLAG_TRAP
-			thread.debugger_step = false
+			thread.debugger_step  = false
 		}
 		// Only the stops of the debugger: a stop of the process itself, or
 		// of a holder of a thread handle, stays (thread_control.odin keeps
@@ -437,7 +440,7 @@ debug_handler_end :: proc "contextless" (debugged_index: u32) {
 			thread_stops_release(&thread, stops)
 		}
 		if waits {
-			thread.fault_waits = false
+			thread.fault_waits       = false
 			thread.fault_to_debugger = false
 			thread_wake(&thread)
 		}
@@ -453,11 +456,13 @@ debug_handler_end :: proc "contextless" (debugged_index: u32) {
 // it; a revocation and the cleanup of a process hold it).
 debug_right_closed :: proc "contextless" (holder: ^Process, closed: ^Handle_Slot) {
 	debugged_index := closed.object
+
 	for &slot in holder.handles {
 		if &slot != closed && slot.kind == .Process && slot.object == debugged_index && .Debug in slot.rights {
 			return
 		}
 	}
+
 	taken := process_lock(debugged_index)
 	defer process_unlock(debugged_index, taken)
 	if debugger_is(debugged_index, index_of_process(holder)) {
@@ -484,7 +489,7 @@ debug_fault_answer :: proc "contextless" (caller_index: u32, debugged_index: u32
 		return .Wrong_State
 	}
 	breakpoint_resume_flag_set(waiter)
-	waiter.fault_waits = false
+	waiter.fault_waits       = false
 	waiter.fault_to_debugger = false
 	thread_wake(waiter)
 	return .Succeeded

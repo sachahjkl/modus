@@ -12,22 +12,24 @@
 download_connection :: proc "contextless" (link: ^Connection) -> bool {
 	caller := link.caller
 	return caller != nil && link.service != nil && link.serial != 0 &&
-	       !caller.from_disk && !caller.development_console && !link.history && link.client.place == 0 &&
-	       caller.principal == link.service.principal && .Acts_For_Principal in grants_held(caller) &&
-	       is_role_holder(system.name_of(caller.name[:]), .Console) &&
-	       archive_caller(link.service) == .Recipes
+	!caller.from_disk && !caller.development_console && !link.history && link.client.place == 0 &&
+	caller.principal == link.service.principal && .Acts_For_Principal in grants_held(caller) &&
+	is_role_holder(system.name_of(caller.name[:]), .Console) &&
+	archive_caller(link.service) == .Recipes
 }
 
 download_authorize :: proc "contextless" (caller: ^Started, request: ring.Record, values: ^[7]u64) -> call_outcome.Call_Outcome {
 	kind := u32(root_ring.Root_Command.Download_Origin)
+
 	for &link in connections {
 		if link.caller != caller || link.caller_service_handle == 0 ||
-		   u64(link.caller_service_handle) != request.values[0] || !download_connection(&link) do continue
+		u64(link.caller_service_handle) != request.values[0] || !download_connection(&link) do continue
 		if !source_trust.download_update(&link.download, request.values) {
 			return root_ring.refuse(values, .Argument_Refused, kind, .Bad_Value, .Connection, 2)
 		}
 		return .Succeeded
 	}
+
 	return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Connection, 1)
 }
 
@@ -35,9 +37,11 @@ download_authorize :: proc "contextless" (caller: ^Started, request: ring.Record
 // request ring. Consume before allocation so no failed start leaves a retry.
 download_claim :: proc "contextless" (recipes: ^Started, serial, tag: u64) -> (datagram.Name_Grant, bool) {
 	if serial == 0 || serial > u64(max(u32)) || tag == 0 || tag > u64(max(u32)) do return {}, false
+
 	for &link in connections {
 		if link.service != recipes || u64(link.serial) != serial || !download_connection(&link) do continue
 		return source_trust.download_take(&link.download, u32(tag))
 	}
+
 	return {}, false
 }

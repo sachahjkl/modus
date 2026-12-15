@@ -92,7 +92,6 @@ op :: #import "modus:contract/operation"
 #import "internal:network/dhcp_client"
 #import "modus:system"
 
-
 PLACE_COUNT :: 256 // The places of the frame region, frame.PLACE_SIZE bytes each.
 RECEIVE_PLACES :: 128 // Places 0 to 127: frames that arrive. 128 to 255: frames to send.
 REGION_PAGES :: 128
@@ -158,9 +157,9 @@ Pending :: struct {
 // bytes of those passes that are after the least header of UDP or TCP:
 // bytes of the data.
 Data_Count :: struct {
-	units:           u64, // The datagrams or the segments.
-	payload_bytes:   u64, // Their bytes: the header of UDP or TCP, and the data.
-	bytes_passed:    u64, // The bytes that this service read, one count for each pass.
+	units:         u64, // The datagrams or the segments.
+	payload_bytes: u64, // Their bytes: the header of UDP or TCP, and the data.
+	bytes_passed:  u64, // The bytes that this service read, one count for each pass.
 	data_bytes_read: u64, // The bytes of the data among them.
 }
 
@@ -180,34 +179,34 @@ Posted :: struct {
 }
 
 Endpoint :: struct {
-	ring_memory:     system.Handle, // 0: the place is free.
-	datagram_ring:   ring.Ring,
-	region_memory:   system.Handle,
-	region:          []u8,
-	grant:           datagram.Grant, // All zero: no grant (a revocation).
-	named: Name_Endpoint,
-	by_name: bool, // The header check stays fixed after revocation.
-	tcp:             bool, // A segment endpoint. It stays after a revocation.
-	listen:          bool, // Its local port is a listen port that its creation named. It stays after a revocation, as its port does.
-	local_port:      u16, // The first local port.
-	port_count:      u16, // 1, or datagram.PORT_BLOCK for a client grant of TCP.
-	admitted:        network.Admitted, // A listen grant: the remotes that sent a segment to its port.
-	name:            system.Name,
-	posted:          [RECEIVE_CAPACITY]Posted,
-	posted_first:    int,
-	posted_count:    int,
-	in_flight:       u32, // Commands taken that have no completion yet.
-	held:            ring.Record, // A Send that waits for a free send place.
-	has_held:        bool,
-	changed:         bool, // A completion was written: wake the process.
-	sent:            u64,
-	received:        u64,
-	dropped:         u64,
-	arrived_data:    Data_Count, // What this service did to the bytes that it gave to the process.
-	left_data:       Data_Count, // What it did to the bytes that it took from the process.
+	ring_memory:   system.Handle, // 0: the place is free.
+	datagram_ring: ring.Ring,
+	region_memory: system.Handle,
+	region:        []u8,
+	grant:         datagram.Grant, // All zero: no grant (a revocation).
+	named:         Name_Endpoint,
+	by_name:       bool, // The header check stays fixed after revocation.
+	tcp:        bool, // A segment endpoint. It stays after a revocation.
+	listen:     bool, // Its local port is a listen port that its creation named. It stays after a revocation, as its port does.
+	local_port: u16, // The first local port.
+	port_count: u16, // 1, or datagram.PORT_BLOCK for a client grant of TCP.
+	admitted:   network.Admitted, // A listen grant: the remotes that sent a segment to its port.
+	name:       system.Name,
+	posted:     [RECEIVE_CAPACITY]Posted,
+	posted_first: int,
+	posted_count: int,
+	in_flight:    u32, // Commands taken that have no completion yet.
+	held:         ring.Record, // A Send that waits for a free send place.
+	has_held:     bool,
+	changed:      bool, // A completion was written: wake the process.
+	sent:         u64,
+	received:     u64,
+	dropped:      u64,
+	arrived_data: Data_Count, // What this service did to the bytes that it gave to the process.
+	left_data:    Data_Count, // What it did to the bytes that it took from the process.
 	// The datagrams that reached the local port of this endpoint from a
 	// remote that its grant does not name: facts of this endpoint only.
-	problems:        network.Problem_Table,
+	problems: network.Problem_Table,
 }
 
 frames: ring.Ring
@@ -229,9 +228,9 @@ link_sample_pending: bool
 
 link_sample_request :: proc "contextless" () {
 	if link_sample_pending do return
-	if ring.push(&frames.commands, ring.Record{kind = u32(frame.Command.Info), tag = TAG_INFO}) {
+	if ring.push(&frames.commands, ring.Record { kind = u32(frame.Command.Info), tag = TAG_INFO }) {
 		link_sample_pending = true
-		frames_changed = true
+		frames_changed      = true
 	}
 }
 
@@ -260,8 +259,8 @@ identification: u16
 answered: u64 // Echo requests from the wire that this service answered.
 machine_problems: network.Problem_Table // The frames that no endpoint owns.
 
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -270,9 +269,9 @@ place_bytes :: proc "contextless" (place: int) -> []u8 {
 }
 
 frame_command :: proc "contextless" (command: frame.Command, tag: u32, values: [7]u64 = {}) {
-	if !ring.push(&frames.commands, ring.Record{kind = u32(command), tag = tag, values = values}) {
+	if !ring.push(&frames.commands, ring.Record { kind = u32(command), tag = tag, values = values }) {
 		// The accounting of the places keeps room: this does not happen.
-		system.log_fact(.Error, Frame_Ring_Full{})
+		system.log_fact(.Error, Frame_Ring_Full {})
 	}
 	frames_changed = true
 }
@@ -307,7 +306,7 @@ next_identification :: proc "contextless" () -> u16 {
 
 // next_hop gives the address whose hardware address a frame to address needs.
 next_hop :: proc "contextless" (address: u32) -> u32 {
-	return address & network_mask == local_address & network_mask ? address : gateway_address
+	return address & network_mask == local_address & network_mask ?address: gateway_address
 }
 
 neighbor_of :: proc "contextless" (address: u32) -> (hardware: network.Hardware, ok: bool) {
@@ -323,6 +322,7 @@ neighbor_answer :: proc "contextless" (address: u32, found: network.Hardware, no
 	#assert(PENDING_CAPACITY + ENDPOINT_CAPACITY < network.ARP_CAPACITY)
 	busy: [PENDING_CAPACITY + ENDPOINT_CAPACITY]u32
 	busy_count := 0
+
 	for &request in dns_requests {
 		if request.phase == .Neighbor && request.hop == address && now < request.deadline {
 			asked = true
@@ -330,19 +330,21 @@ neighbor_answer :: proc "contextless" (address: u32, found: network.Hardware, no
 		}
 		if request.phase == .Send {
 			busy[busy_count] = request.hop
-			busy_count += 1
+			busy_count      += 1
 		}
 	}
+
 	for item in pending {
 		if item.kind == .None {
 			continue
 		}
 		busy[busy_count] = item.address
-		busy_count += 1
+		busy_count      += 1
 		if item.address == address && (item.kind == .Send || item.kind == .Resolve || item.kind == .Echo) {
 			asked = true
 		}
 	}
+
 	network.neighbor_learn(&neighbors, address, found, now, asked, busy[:busy_count])
 	return asked
 }
@@ -357,7 +359,7 @@ arp_request :: proc "contextless" (address: u32) {
 }
 
 complete :: proc "contextless" (endpoint: ^Endpoint, tag: u32, outcome: call_outcome.Call_Outcome, values: [7]u64 = {}) {
-	ring.push(&endpoint.datagram_ring.completions, ring.Record{kind = u32(outcome), tag = tag, values = values})
+	ring.push(&endpoint.datagram_ring.completions, ring.Record {kind = u32(outcome), tag = tag, values = values})
 	endpoint.changed = true
 }
 
@@ -374,6 +376,7 @@ pending_add :: proc "contextless" (item: Pending) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -391,7 +394,7 @@ problem :: proc "contextless" (found: datagram.Problem) {
 // reads no byte of the data. The Send of the process completes with the
 // frame (Send_Owner).
 payload_send :: proc "contextless" (endpoint: ^Endpoint, index: int, tag: u32, place: int, destination: network.Hardware, address: u32, length: int, data_place: u64) {
-	protocol := u8(endpoint.tcp ? network.PROTOCOL_TCP : network.PROTOCOL_UDP)
+	protocol := u8(endpoint.tcp ?network.PROTOCOL_TCP: network.PROTOCOL_UDP)
 	// The length that ipv4_frame gives counts zero bytes after a short
 	// frame; the device adds those itself after the second part, so the
 	// first part ends after the copy of the header.
@@ -408,32 +411,34 @@ payload_send :: proc "contextless" (endpoint: ^Endpoint, index: int, tag: u32, p
 // the count says how many times the service is on the path of the data.
 // data_bytes: the bytes of that pass after the least header of UDP or TCP.
 data_pass :: proc "contextless" (count: ^Data_Count, bytes: int, data_bytes: int) {
-	count.bytes_passed += u64(bytes)
+	count.bytes_passed    += u64(bytes)
 	count.data_bytes_read += u64(data_bytes)
 }
 
 send_header_bytes :: proc "contextless" (endpoint: ^Endpoint) -> int {
-	return endpoint.by_name ? NAME_HEADER_BYTES : SEND_HEADER_COPIED
+	return endpoint.by_name ?NAME_HEADER_BYTES: SEND_HEADER_COPIED
 }
 
 // header_least gives the bytes of the least header of the transport of an
 // endpoint: the bytes of a pass after it are bytes of the data.
 header_least :: proc "contextless" (endpoint: ^Endpoint) -> int {
-	return endpoint.tcp ? datagram.SEGMENT_LEAST : datagram.UDP_HEADER
+	return endpoint.tcp ?datagram.SEGMENT_LEAST: datagram.UDP_HEADER
 }
 
 // data_counted counts one datagram or one segment that this service handled.
 data_counted :: proc "contextless" (count: ^Data_Count, bytes: int) {
-	count.units += 1
+	count.units         += 1
 	count.payload_bytes += u64(bytes)
 }
 
 echo_send :: proc "contextless" (endpoint_index: int, destination: network.Hardware, address: u32, sequence: u16, bytes: int) -> bool {
-	place := send_place_take() or_return
+	place       := send_place_take() or_return
 	frame_bytes := place_bytes(place)
-	for index in 0 ..< bytes {
+
+	for index in 0..<bytes {
 		frame_bytes[network.ICMP_DATA + index] = u8(index)
 	}
+
 	length := network.echo_frame(frame_bytes, destination, hardware, local_address, address, network.ICMP_ECHO_REQUEST, u16(ECHO_IDENTIFIER + endpoint_index), sequence, bytes, next_identification())
 	frame_send(place, length)
 	return true
@@ -460,7 +465,7 @@ granted :: proc "contextless" (endpoint: ^Endpoint, tag: u32, address: u64, port
 // grant_remote gives the remote of a grant (errors.Unit.Endpoint): 0 when
 // it names none.
 grant_remote :: proc "contextless" (grant: datagram.Grant) -> i64 {
-	return grant.listen || grant.address == 0 ? 0 : errors.endpoint_pack(grant.address, grant.port)
+	return grant.listen || grant.address == 0 ?0: errors.endpoint_pack(grant.address, grant.port)
 }
 
 // not_granted gives the values of the error record of a remote that the
@@ -489,9 +494,9 @@ not_granted :: proc "contextless" (command: u32, argument: i64, address: u32, po
 // process that wrote it.
 header_granted :: proc "contextless" (endpoint: ^Endpoint, tag: u32, address: u32, header: []u8, count: int, now: u64) -> bool {
 	SEND :: u32(datagram.Command.Send)
-	local := byte_order.read_u16_big_endian(header, 0)
-	port := byte_order.read_u16_big_endian(header, 2)
-	grant := endpoint.grant
+	local    := byte_order.read_u16_big_endian(header, 0)
+	port     := byte_order.read_u16_big_endian(header, 2)
+	grant    := endpoint.grant
 	in_block := local >= endpoint.local_port && local - endpoint.local_port < endpoint.port_count
 	if !in_block {
 		complete(endpoint, tag, .Grant_Or_Right_Missing, not_granted(SEND, 3, address, port, grant_remote(grant), local))
@@ -537,8 +542,8 @@ header_granted :: proc "contextless" (endpoint: ^Endpoint, tag: u32, address: u3
 // send place (it is held).
 command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Record, now: u64) -> bool {
 	values := record.values
-	tag := record.tag
-	kind := record.kind
+	tag    := record.tag
+	kind   := record.kind
 	// The process of the endpoint writes the word: a word that names no
 	// command, and None, are refused with their record.
 	command_kind := datagram.command_of_ring_word(record.kind) or {
@@ -552,9 +557,11 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 		name_command(endpoint, index, record, command_kind == .Open_Name, now)
 	case .Info:
 		hardware_value: u64
+
 		for byte, place in hardware {
 			hardware_value |= u64(byte) << (8 * uint(place))
 		}
+
 		complete(endpoint, tag, .Succeeded, {u64(local_address), u64(endpoint.local_port), u64(gateway_address), u64(address_prefix), hardware_value, u64(link_up), datagram.grant_pack(endpoint.grant)})
 	case .Send:
 		place, count := values[0], values[1]
@@ -566,12 +573,12 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 			complete(endpoint, tag, .Argument_Refused, region_refusal(endpoint, kind, place, count))
 			return true
 		}
-		limit := u64(endpoint.tcp ? datagram.SEGMENT_LIMIT : datagram.DATAGRAM_LIMIT)
+		limit := u64(endpoint.tcp ?datagram.SEGMENT_LIMIT: datagram.DATAGRAM_LIMIT)
 		if count > limit {
 			complete(endpoint, tag, .Argument_Refused, errors.ring_fail(kind, .Too_Long, .Bytes, 2, i64(count), i64(limit)))
 			return true
 		}
-		least := u64(endpoint.tcp ? datagram.SEGMENT_LEAST : datagram.DATAGRAM_LEAST)
+		least := u64(endpoint.tcp ?datagram.SEGMENT_LEAST: datagram.DATAGRAM_LEAST)
 		if count < least {
 			complete(endpoint, tag, .Argument_Refused, errors.ring_fail(kind, .Too_Small, .Bytes, 2, i64(count), i64(least)))
 			return true
@@ -589,7 +596,7 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 		// process cannot change; the region is not read again. The device
 		// reads the data from the region (payload_send).
 		header_size := send_header_bytes(endpoint)
-		copied := place_bytes(send_place)[network.IPV4_DATA:][:header_size]
+		copied      := place_bytes(send_place)[network.IPV4_DATA:][:header_size]
 		copy(copied, endpoint.region[place:][:header_size])
 		data_counted(&endpoint.left_data, int(count))
 		data_pass(&endpoint.left_data, header_size, max(header_size - header_least(endpoint), 0))
@@ -605,7 +612,7 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 			endpoint.in_flight += 1
 			return true
 		}
-		if !pending_add({kind = .Send, endpoint = index, tag = tag, address = hop, target = remote_address, deadline = now + ANSWER_TIME, start = now, place = send_place, length = int(count), data_place = place}) {
+		if !pending_add({ kind = .Send, endpoint = index, tag = tag, address = hop, target = remote_address, deadline = now + ANSWER_TIME, start = now, place = send_place, length = int(count), data_place = place }) {
 			send_place_free(send_place)
 			complete(endpoint, tag, .Callee_Busy, busy(kind, PENDING_CAPACITY))
 			return true
@@ -628,7 +635,7 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 		}
 		endpoint.posted[(endpoint.posted_first + endpoint.posted_count) % RECEIVE_CAPACITY] = {tag = tag, place = values[0], room = values[1]}
 		endpoint.posted_count += 1
-		endpoint.in_flight += 1
+		endpoint.in_flight    += 1
 	case .Resolve, .Echo:
 		if !granted(endpoint, tag, values[0], 0, false, kind, 1) {
 			return true
@@ -642,11 +649,11 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 			return true
 		}
 		address := u32(values[0])
-		hop := next_hop(address)
-		item := Pending{kind = .Resolve, endpoint = index, tag = tag, address = hop, target = address, deadline = now + ANSWER_TIME, start = now, bytes = int(values[2]), sequence = u16(values[1])}
+		hop     := next_hop(address)
+		item    := Pending {kind = .Resolve, endpoint = index, tag = tag, address = hop, target = address, deadline = now + ANSWER_TIME, start = now, bytes = int(values[2]), sequence = u16(values[1])}
 		destination, known := neighbor_of(hop)
 		if command_kind == .Echo {
-			item.kind = known ? .Echo_Sent : .Echo
+			item.kind = known ? .Echo_Sent: .Echo
 		}
 		if !pending_add(item) {
 			complete(endpoint, tag, .Callee_Busy, busy(kind, PENDING_CAPACITY))
@@ -659,7 +666,7 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 			arp_request(hop) // Resolve asks again, also when the address is known.
 		}
 	case .Statistics:
-		if !pending_add({kind = .Statistics, endpoint = index, tag = tag, deadline = now + ANSWER_TIME}) {
+		if !pending_add({ kind = .Statistics, endpoint = index, tag = tag, deadline = now + ANSWER_TIME }) {
 			complete(endpoint, tag, .Callee_Busy, busy(kind, PENDING_CAPACITY))
 			return true
 		}
@@ -671,7 +678,7 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 			complete(endpoint, tag, .Argument_Refused, region_refusal(endpoint, kind, values[0], min(room, 1 << 40) * size_of(datagram.Problem_Row)))
 			return true
 		}
-		rows := ([^]datagram.Problem_Row)(raw_data(endpoint.region[values[0]:]))[:room]
+		rows  := ([^]datagram.Problem_Row)(raw_data(endpoint.region[values[0]:]))[:room]
 		count := network.problem_rows(&endpoint.problems, &machine_problems, endpoint.grant.inspect, rows)
 		complete(endpoint, tag, .Succeeded, {0 = u64(count)})
 	case .Release:
@@ -708,7 +715,7 @@ busy :: proc "contextless" (command: u32, capacity: int) -> [7]u64 {
 
 // arrived reads one frame that the frame service received, in a receive place.
 arrived :: proc "contextless" (place: int, length: int, now: u64) {
-	bytes := place_bytes(place)[:min(length, frame.PLACE_SIZE)]
+	bytes         := place_bytes(place)[:min(length, frame.PLACE_SIZE)]
 	packet, found := network.parse(bytes)
 	if found.kind != .None {
 		problem(found)
@@ -751,6 +758,7 @@ arrived :: proc "contextless" (place: int, length: int, now: u64) {
 			answered += 1
 			return
 		}
+
 		for &item in pending {
 			if item.kind == .Echo_Sent && item.target == packet.source_address && u16(ECHO_IDENTIFIER + item.endpoint) == packet.identifier && item.sequence == packet.sequence {
 				complete_taken(&endpoints[item.endpoint], item.tag, .Succeeded, {0 = u64(packet.sequence), 1 = u64(len(packet.data)), 2 = u64(packet.ttl)})
@@ -792,6 +800,7 @@ arrived :: proc "contextless" (place: int, length: int, now: u64) {
 		// The endpoint of the local TCP port: a listen port, or a port of
 		// the block of a client grant.
 		endpoint: ^Endpoint
+
 		for &item in endpoints {
 			if item.ring_memory == 0 || !item.tcp {
 				continue
@@ -801,11 +810,12 @@ arrived :: proc "contextless" (place: int, length: int, now: u64) {
 				break
 			}
 		}
+
 		if endpoint == nil {
 			problem({kind = .No_Endpoint, layer = .Tcp, offset = network.ETHERNET_HEADER + network.IPV4_HEADER + 2, value = u32(packet.destination_port)})
 			return
 		}
-		grant := endpoint.grant
+		grant  := endpoint.grant
 		offset := u16(network.ETHERNET_HEADER + network.IPV4_HEADER)
 		switch {
 		case grant.listen:
@@ -853,6 +863,7 @@ udp_endpoint_of :: proc "contextless" (port: u16) -> ^Endpoint {
 			return item
 		}
 	}
+
 	// By the port that the creation of the endpoint named, not by its
 	// grant: an endpoint whose grant was revoked still owns its listen
 	// port, and the check of its grant then refuses the datagram.
@@ -861,6 +872,7 @@ udp_endpoint_of :: proc "contextless" (port: u16) -> ^Endpoint {
 			return &item
 		}
 	}
+
 	return nil
 }
 
@@ -911,7 +923,7 @@ deliver :: proc "contextless" (endpoint: ^Endpoint, packet: network.Packet) {
 		return
 	}
 	posted := endpoint.posted[endpoint.posted_first]
-	endpoint.posted_first = (endpoint.posted_first + 1) % RECEIVE_CAPACITY
+	endpoint.posted_first  = (endpoint.posted_first + 1) % RECEIVE_CAPACITY
 	endpoint.posted_count -= 1
 	// The one copy, and the one pass of this service over the bytes: from
 	// the frame to the region of the process. No checksum of the datagram
@@ -945,14 +957,16 @@ resolved :: proc "contextless" (address: u32, found: network.Hardware, now: u64)
 			item = {}
 		case .Resolve:
 			value: u64
+
 			for byte, place in found {
 				value |= u64(byte) << (8 * uint(place))
 			}
+
 			complete_taken(endpoint, item.tag, .Succeeded, {0 = value, 1 = u64(address)})
 			item = {}
 		case .Echo:
 			if echo_send(item.endpoint, found, item.target, item.sequence, item.bytes) {
-				item.kind = .Echo_Sent
+				item.kind     = .Echo_Sent
 				item.deadline = now + ANSWER_TIME
 			}
 		}
@@ -962,6 +976,7 @@ resolved :: proc "contextless" (address: u32, found: network.Hardware, now: u64)
 // expire ends each request whose answer did not come in time.
 expire :: proc "contextless" (now: u64) -> (deadline: u64) {
 	deadline = system.WAIT_FOREVER
+
 	for &item in pending {
 		if item.kind == .None {
 			continue
@@ -977,7 +992,7 @@ expire :: proc "contextless" (now: u64) -> (deadline: u64) {
 			send_place_free(item.place)
 			complete_taken(endpoint, item.tag, .Callee_Unavailable, errors.ring_fail(u32(datagram.Command.Send), .No_Answer, .Milliseconds, 0, i64(item.address), i64(now - item.start), i64(errors.Unanswered.Hardware_Address)))
 		case .Resolve, .Echo:
-			command := item.kind == .Resolve ? datagram.Command.Resolve : datagram.Command.Echo
+			command := item.kind == .Resolve ?datagram.Command.Resolve: datagram.Command.Echo
 			complete_taken(endpoint, item.tag, .Callee_Unavailable, errors.ring_fail(u32(command), .No_Answer, .Milliseconds, 0, i64(item.address), i64(now - item.start), i64(errors.Unanswered.Hardware_Address)))
 		case .Echo_Sent:
 			complete_taken(endpoint, item.tag, .Callee_Unavailable, errors.ring_fail(u32(datagram.Command.Echo), .No_Answer, .Milliseconds, 0, i64(item.target), i64(now - item.start), i64(errors.Unanswered.Echo)))
@@ -986,6 +1001,7 @@ expire :: proc "contextless" (now: u64) -> (deadline: u64) {
 		}
 		item = {}
 	}
+
 	return deadline
 }
 
@@ -1016,7 +1032,7 @@ controlled :: proc "contextless" (record: ring.Record) {
 	// The root service writes the word: a word that names no control, and
 	// None, are refused with their record.
 	control_kind := datagram.control_of_ring_word(record.kind) or {
-		system.send(&control.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Operation_Unsupported), tag = record.tag, values = errors.ring_fail(record.kind, .Unsupported, .None, 0, i64(record.kind))})
+		system.send(&control.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Operation_Unsupported), tag = record.tag, values = errors.ring_fail(record.kind, .Unsupported, .None, 0, i64(record.kind))})
 		return
 	}
 	switch control_kind {
@@ -1025,16 +1041,18 @@ controlled :: proc "contextless" (record: ring.Record) {
 	case .Address_Ready:
 		if link_up && local_address != 0 do values[0] = 1
 	case .Endpoint_Add, .Endpoint_Add_Name:
-		region_handle := system.Handle(record.values[1])
+		region_handle    := system.Handle(record.values[1])
 		kind, _, through := system.handle_state(handle, control_memory)
 		region_kind, region_rights, region_through := system.handle_state(region_handle, control_memory)
 		free := -1
+
 		for &item, index in endpoints {
 			if item.ring_memory == 0 {
 				free = index
 				break
 			}
 		}
+
 		// A listen port is one port of one endpoint: a port that no other
 		// endpoint of the same protocol has, and not in the range of the
 		// ports of client grants. The ports of an endpoint are the ones of
@@ -1054,11 +1072,13 @@ controlled :: proc "contextless" (record: ring.Record) {
 		taken := false
 		if asked_known && asked.listen {
 			held: [ENDPOINT_CAPACITY]network.Local_Ports
+
 			for &item, index in endpoints {
 				if item.ring_memory != 0 {
 					held[index] = {tcp = item.tcp, first = item.local_port, count = item.port_count}
 				}
 			}
+
 			if asked.tcp {
 				taken = network.listen_port_taken(true, asked.port, TCP_PORT_FIRST, ENDPOINT_CAPACITY * datagram.PORT_BLOCK, held[:])
 			} else {
@@ -1074,7 +1094,7 @@ controlled :: proc "contextless" (record: ring.Record) {
 		region_status := call_outcome.Call_Outcome.Argument_Refused
 		// Give: this service gives the region to the frame service, with
 		// Read only, so that the device reads the data of each send there.
-		needed := system.Rights{.Read, .Write, .Give}
+		needed := system.Rights {.Read, .Write, .Give}
 		if free >= 0 && region_kind == .Memory && region_through && needed <= region_rights {
 			if region_pages, size_status := system.memory_size(region_handle); size_status == .Succeeded && region_pages == datagram.REGION_PAGES {
 				region_address, region_status = system.memory_map(region_handle, {.Write})
@@ -1101,7 +1121,7 @@ controlled :: proc "contextless" (record: ring.Record) {
 			refused: bool
 			region_outcome: call_outcome.Call_Outcome
 			if values, region_outcome, refused = system.region_refusal(region_handle, control_memory, record.kind); refused {
-				result = region_outcome
+				result    = region_outcome
 				values[3] = 2 // The argument: the region.
 			} else if size, size_status := system.memory_size(region_handle); size_status != .Succeeded {
 				values = errors.ring_fail(record.kind, .Refused, .None, 2, i64(region_handle), 0, i64(size_status))
@@ -1110,13 +1130,13 @@ controlled :: proc "contextless" (record: ring.Record) {
 			} else if values, region_outcome, refused = system.region_refusal(handle, control_memory, record.kind); refused {
 				result = region_outcome
 			} else {
-				values = errors.ring_fail(record.kind, .Refused, .None, 0, 0, 0, i64(region_status != .Succeeded ? region_status : ring_status))
+				values = errors.ring_fail(record.kind, .Refused, .None, 0, 0, 0, i64(region_status != .Succeeded ?region_status: ring_status))
 			}
 		}
 		read_region: system.Handle
 		if result == .Succeeded {
 			give_status: call_outcome.Call_Outcome
-			if read_region, give_status = system.give(frames_memory, region_handle, {.Read}); give_status != .Succeeded {
+			if read_region, give_status = system.give(frames_memory, region_handle, { .Read }); give_status != .Succeeded {
 				result = .Argument_Refused
 				values = errors.ring_fail(record.kind, .Refused, .None, 2, i64(region_handle), 0, i64(give_status))
 			}
@@ -1136,34 +1156,35 @@ controlled :: proc "contextless" (record: ring.Record) {
 			// endpoint come after this one in the frame ring.
 			frame_command(.Read_Region_Add, TAG_READ_REGION_ADD + u32(free), {0 = u64(read_region), 1 = u64(free)})
 			endpoint := &endpoints[free]
-			name := system.name_unpack({record.values[3], record.values[4], record.values[5], record.values[6]})
-			grant := asked
+			name     := system.name_unpack({record.values[3], record.values[4], record.values[5], record.values[6]})
+			grant    := asked
 			endpoint^ = {ring_memory = handle, datagram_ring = opened, region_memory = region_handle, region = ([^]u8)(region_address)[:datagram.REGION_PAGES * system.PAGE_SIZE], grant = grant, tcp = grant.tcp, listen = grant.listen, local_port = u16(PORT_FIRST + free), port_count = 1, name = name}
-			endpoint.by_name = control_kind == .Endpoint_Add_Name
+			endpoint.by_name     = control_kind == .Endpoint_Add_Name
 			endpoint.named.grant = host
 			owner := owner_field(name)
 			switch {
 			case grant.tcp && grant.listen:
 				endpoint.local_port = grant.port
-				system.log_fact(.Info, Endpoint_Listens_Tcp{listen_port = u64(grant.port), owner = owner})
+				system.log_fact(.Info, Endpoint_Listens_Tcp {listen_port = u64(grant.port), owner = owner})
 			case grant.listen && grant.address != 0:
 				endpoint.local_port = grant.port
-				system.log_fact(.Info, Endpoint_Listens_Udp_From_Address{listen_port = u64(grant.port), owner = owner, remote_address = address_field(grant.address)})
+				system.log_fact(.Info, Endpoint_Listens_Udp_From_Address {listen_port = u64(grant.port), owner = owner, remote_address = address_field(grant.address)})
 			case grant.listen:
 				endpoint.local_port = grant.port
-				system.log_fact(.Info, Endpoint_Listens_Udp{listen_port = u64(grant.port), owner = owner})
+				system.log_fact(.Info, Endpoint_Listens_Udp {listen_port = u64(grant.port), owner = owner})
 			case grant.tcp:
 				endpoint.local_port = u16(TCP_PORT_FIRST + free * datagram.PORT_BLOCK)
 				endpoint.port_count = datagram.PORT_BLOCK
-				if !endpoint.by_name do system.log_fact(.Info, Endpoint_Connects_Tcp{first_local_port = u64(endpoint.local_port), last_local_port = u64(endpoint.local_port) + datagram.PORT_BLOCK - 1, remote_port = u64(grant.port), owner = owner, remote_address = address_field(grant.address)})
+				if !endpoint.by_name do system.log_fact(.Info, Endpoint_Connects_Tcp { first_local_port = u64(endpoint.local_port), last_local_port = u64(endpoint.local_port) + datagram.PORT_BLOCK - 1, remote_port = u64(grant.port), owner = owner, remote_address = address_field(grant.address) })
 			case:
-				system.log_fact(.Info, Endpoint_Connects_Udp{local_port = u64(endpoint.local_port), remote_port = u64(grant.port), owner = owner, remote_address = address_field(grant.address)})
+				system.log_fact(.Info, Endpoint_Connects_Udp {local_port = u64(endpoint.local_port), remote_port = u64(grant.port), owner = owner, remote_address = address_field(grant.address)})
 			}
 			values[0] = u64(endpoint.local_port)
 		}
 	case .Endpoint_Grant:
 		result = .Nothing_Has_That_Name
 		values = errors.ring_fail(record.kind, .Absent, .None, 1, i64(handle))
+
 		for &item, index in endpoints {
 			if item.ring_memory != 0 && item.ring_memory == handle {
 				// The local ports and their check of overlap come from
@@ -1173,7 +1194,7 @@ controlled :: proc "contextless" (record: ring.Record) {
 					values = errors.ring_fail(record.kind, .Bad_Value, .None, 2, i64(record.values[1]))
 					break
 				}
-				form := network.Endpoint_Form{tcp = item.tcp, listen = item.listen, local_port = item.local_port}
+				form := network.Endpoint_Form {tcp = item.tcp, listen = item.listen, local_port = item.local_port}
 				refusal, changed := network.endpoint_grant_change(form, &item.grant, record.values[1])
 				if !changed {
 					result, values = .Argument_Refused, refusal
@@ -1183,13 +1204,13 @@ controlled :: proc "contextless" (record: ring.Record) {
 					complete_taken(&item, dns_requests[index].tag, .Grant_Or_Right_Missing, not_granted(u32(datagram.Command.Open_Name), 1, 0, 0, 0))
 				}
 				dns_cancel(index)
-				item.named = {}
+				item.named    = {}
 				item.admitted = {}
 				sends_waiting_refuse(&item, index)
 				if datagram.granted(item.grant) {
-					system.log_fact(.Info, Endpoint_Grant_Changed_To_Remote{owner = owner_field(item.name)})
+					system.log_fact(.Info, Endpoint_Grant_Changed_To_Remote {owner = owner_field(item.name)})
 				} else {
-					system.log_fact(.Info, Endpoint_Grant_Changed_To_None{owner = owner_field(item.name)})
+					system.log_fact(.Info, Endpoint_Grant_Changed_To_None {owner = owner_field(item.name)})
 				}
 				result = .Succeeded
 				values = {}
@@ -1198,11 +1219,13 @@ controlled :: proc "contextless" (record: ring.Record) {
 	case .Endpoint_Remove:
 		result = .Nothing_Has_That_Name
 		values = errors.ring_fail(record.kind, .Absent, .None, 1, i64(handle))
+
 		for &item, index in endpoints {
 			if item.ring_memory == 0 || item.ring_memory != handle {
 				continue
 			}
 			dns_cancel(index)
+
 			for &waiting in pending {
 				if waiting.kind != .None && waiting.endpoint == index {
 					if waiting.kind == .Send {
@@ -1211,6 +1234,7 @@ controlled :: proc "contextless" (record: ring.Record) {
 					waiting = {}
 				}
 			}
+
 			// A frame of this endpoint in flight completes after its end, and
 			// a new endpoint can take the same place: its completion only
 			// frees the send place.
@@ -1219,6 +1243,7 @@ controlled :: proc "contextless" (record: ring.Record) {
 					owner = {}
 				}
 			}
+
 			// The frame service closes its handle of the region after the
 			// last frame that reads it; the frames of the region stay until
 			// then, whatever this service and the process close.
@@ -1229,9 +1254,9 @@ controlled :: proc "contextless" (record: ring.Record) {
 				system.memory_unmap(raw_data(item.region))
 				system.close(item.region_memory)
 			}
-			system.log_fact(.Info, Endpoint_Ended{datagrams_sent = item.sent, datagrams_received = item.received, owner = owner_field(item.name)})
+			system.log_fact(.Info, Endpoint_Ended {datagrams_sent = item.sent, datagrams_received = item.received, owner = owner_field(item.name)})
 			data_passes_log(&item)
-			item = {}
+			item   = {}
 			result = .Succeeded
 			values = {}
 		}
@@ -1241,7 +1266,7 @@ controlled :: proc "contextless" (record: ring.Record) {
 		// kind: the record is explained under this outcome.
 		values = errors.completion_values(call_outcome.record_explained(result, errors.completion_record(values)))
 	}
-	system.send(&control.completions, ring.Record{kind = u32(result), tag = record.tag, values = values})
+	system.send(&control.completions, ring.Record {kind = u32(result), tag = record.tag, values = values})
 }
 
 // data_passes_log writes what this service did to the bytes of the
@@ -1254,29 +1279,29 @@ data_passes_log :: proc "contextless" (endpoint: ^Endpoint) {
 	hundredths :: proc "contextless" (count: Data_Count) -> value_kinds.Hundredths {
 		return value_kinds.Hundredths(count.bytes_passed * 100 / max(count.payload_bytes, 1))
 	}
-	name := system.name_of(endpoint.name[:])
-	protocol := endpoint.tcp ? "TCP" : "UDP"
+	name     := system.name_of(endpoint.name[:])
+	protocol := endpoint.tcp ?"TCP": "UDP"
 	arrived, left := endpoint.arrived_data, endpoint.left_data
 	// The unit of the payload, a segment or a datagram, is a case of the
 	// sentence: each protocol is a fact type.
 	if endpoint.tcp {
-		system.log_fact(.Info, Tcp_Passes_Measured{receive_passes = hundredths(arrived), received_bytes = u64(arrived.payload_bytes), received_units = u64(arrived.units), send_passes = hundredths(left), sent_bytes = u64(left.payload_bytes), sent_units = u64(left.units), data_bytes_read = u64(left.data_bytes_read), owner = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Tcp_Passes_Measured {receive_passes = hundredths(arrived), received_bytes = u64(arrived.payload_bytes), received_units = u64(arrived.units), send_passes = hundredths(left), sent_bytes = u64(left.payload_bytes), sent_units = u64(left.units), data_bytes_read = u64(left.data_bytes_read), owner = value_kinds.module_name_field(name)})
 	} else {
-		system.log_fact(.Info, Udp_Passes_Measured{receive_passes = hundredths(arrived), received_bytes = u64(arrived.payload_bytes), received_units = u64(arrived.units), send_passes = hundredths(left), sent_bytes = u64(left.payload_bytes), sent_units = u64(left.units), data_bytes_read = u64(left.data_bytes_read), owner = value_kinds.module_name_field(name)})
+		system.log_fact(.Info, Udp_Passes_Measured {receive_passes = hundredths(arrived), received_bytes = u64(arrived.payload_bytes), received_units = u64(arrived.units), send_passes = hundredths(left), sent_bytes = u64(left.payload_bytes), sent_units = u64(left.units), data_bytes_read = u64(left.data_bytes_read), owner = value_kinds.module_name_field(name)})
 	}
 	right := arrived.bytes_passed == arrived.payload_bytes && left.bytes_passed == left.units * u64(send_header_bytes(endpoint)) && left.data_bytes_read == 0
 	// The verdict is a case of the sentence: each one is a fact type.
 	if right {
-		system.log_fact(.Info, Payload_Passes_Checked{header_bytes = value_kinds.Size_In_Bytes(send_header_bytes(endpoint)), data_bytes_read = value_kinds.Size_In_Bytes(left.data_bytes_read), owner = value_kinds.module_name_field(name), protocol = value_kinds.text_field(protocol, PROTOCOL_FIELD_BYTES)})
+		system.log_fact(.Info, Payload_Passes_Checked {header_bytes = value_kinds.Size_In_Bytes(send_header_bytes(endpoint)), data_bytes_read = value_kinds.Size_In_Bytes(left.data_bytes_read), owner = value_kinds.module_name_field(name), protocol = value_kinds.text_field(protocol, PROTOCOL_FIELD_BYTES)})
 	} else {
-		system.log_fact(.Info, Payload_Passes_Wrong{header_bytes = value_kinds.Size_In_Bytes(send_header_bytes(endpoint)), data_bytes_read = value_kinds.Size_In_Bytes(left.data_bytes_read), owner = value_kinds.module_name_field(name), protocol = value_kinds.text_field(protocol, PROTOCOL_FIELD_BYTES)})
+		system.log_fact(.Info, Payload_Passes_Wrong {header_bytes = value_kinds.Size_In_Bytes(send_header_bytes(endpoint)), data_bytes_read = value_kinds.Size_In_Bytes(left.data_bytes_read), owner = value_kinds.module_name_field(name), protocol = value_kinds.text_field(protocol, PROTOCOL_FIELD_BYTES)})
 	}
 }
 
 // frame_service_stopped_fail writes the line of a frame service that
 // stopped, and stops this service: no frame moves, and the root service
 // then refuses each process that needs an endpoint.
-frame_service_stopped_fail :: proc "contextless" () -> ! {
+frame_service_stopped_fail :: proc "contextless" () -> !{
 	fail("the frame service stopped: the network device moves no frame, and this service stops")
 }
 
@@ -1288,6 +1313,7 @@ call :: proc "contextless" (command: frame.Command, tag: u32, values: [7]u64 = {
 	frame_command(command, tag, values)
 	system.wake_reader(&frames.commands)
 	deadline := system.answer_deadline(system.time())
+
 	for {
 		wait := system.wait_begin() // The stop of the frame service is an event.
 		if record, ok := system.receive(&frames.completions); ok && record.tag == tag {
@@ -1299,7 +1325,7 @@ call :: proc "contextless" (command: frame.Command, tag: u32, values: [7]u64 = {
 		case .Stopped:
 			frame_service_stopped_fail()
 		case .Silent:
-			system.log_fact(.Error, Frame_Service_Silent{bound = answer_bound_field(), command = command_field(frame.command_name(i64(command)))})
+			system.log_fact(.Error, Frame_Service_Silent {bound = answer_bound_field(), command = command_field(frame.command_name(i64(command)))})
 			system.stop(.Failed)
 		}
 		system.wait_records(&wait, &frames.completions)
@@ -1319,7 +1345,7 @@ frame_service_check :: proc "contextless" () {
 	if frame_service_state_read && events == frame_service_events {
 		return
 	}
-	frame_service_events = events
+	frame_service_events     = events
 	frame_service_state_read = true
 	if state, _, _ := system.process_state(frame_service); system.answer_wait_of(system.time(), system.WAIT_FOREVER, state) == .Stopped {
 		frame_service_stopped_fail()
@@ -1357,8 +1383,8 @@ frame_service_check :: proc "contextless" () {
 // answer) and stops with `Failed`. The root service then refuses each
 // process that needs an endpoint (src/md/features/missing_hardware.md).
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	frames_memory = ctx.handles[frame.GRANT_RING]
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	frames_memory  = ctx.handles[frame.GRANT_RING]
 	control_memory = ctx.handles[datagram.SERVICE_CONTROL]
 	status: call_outcome.Call_Outcome
 	if frames, status = system.ring_open(frames_memory); status != .Succeeded {
@@ -1373,7 +1399,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	// The frame region: the device reads and writes it, so it is contiguous.
 	memory, memory_status := system.memory_create(REGION_PAGES, 0, {.Contiguous})
-	address, map_status := system.memory_map(memory, {.Write})
+	address, map_status   := system.memory_map(memory, {.Write})
 	if memory_status != .Succeeded || map_status != .Succeeded {
 		fail("no frame region")
 	}
@@ -1382,44 +1408,49 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// kernel does not know the other side.
 	given: system.Handle
 	give_status := call_outcome.Call_Outcome.Argument_Refused
+
 	for attempt := 0; attempt < 2000 && give_status != .Succeeded; attempt += 1 {
-		if given, give_status = system.give(frames_memory, memory, {.Read, .Write}); give_status != .Succeeded {
+		if given, give_status = system.give(frames_memory, memory, { .Read, .Write }); give_status != .Succeeded {
 			if state, _, _ := system.process_state(frame_service); system.answer_wait_of(system.time(), system.WAIT_FOREVER, state) == .Stopped {
 				frame_service_stopped_fail()
 			}
 			system.sleep(system.time() + 1)
 		}
 	}
+
 	if give_status != .Succeeded {
 		fail("the frame service does not map the frame ring")
 	}
-	if attached := call(.Attach, TAG_ATTACH, {0 = u64(given)}); attached.kind != u32(call_outcome.Call_Outcome.Succeeded) {
+	if attached := call(.Attach, TAG_ATTACH, { 0 = u64(given) }); attached.kind != u32(call_outcome.Call_Outcome.Succeeded) {
 		fail("the frame service refused the frame region")
 	}
-	info := call(.Info, TAG_INFO)
+	info    := call(.Info, TAG_INFO)
 	hardware = frame.hardware(info.values[0])
-	link_up = info.values[1] != 0
+	link_up  = info.values[1] != 0
 	// The address: the static address of the plan, or DHCP (dhcp.odin).
 	address_start(ctx, system.time())
 	adapters_init(system.time())
 	if ctx.values[system.GRANT_VALUE_FILE_SIZE] != 0 {
 		service, _ = system.service_open(ctx)
 	}
-	for place in RECEIVE_PLACES ..< PLACE_COUNT {
+
+	for place in RECEIVE_PLACES..<PLACE_COUNT {
 		send_place_free(place)
 	}
-	for place in 0 ..< min(RECEIVE_PLACES, int(info.values[3])) {
+
+	for place in 0..<min(RECEIVE_PLACES, int(info.values[3])) {
 		frame_receive(place)
 	}
+
 	text: [HARDWARE_ADDRESS_FIELD_BYTES]u8
-	writer := system.Writer{buffer = text[:]}
+	writer := system.Writer {buffer = text[:]}
 	network.hardware_write(&writer, hardware)
 	// The state of the link is a case of the sentence: each one is a fact
 	// type.
 	if link_up {
-		system.log_fact(.Info, Ready_Link_Up{receive_places = u64(min(RECEIVE_PLACES, int(info.values[3]))), hardware_address = value_kinds.text_field(system.written(&writer), HARDWARE_ADDRESS_FIELD_BYTES)})
+		system.log_fact(.Info, Ready_Link_Up {receive_places = u64(min(RECEIVE_PLACES, int(info.values[3]))), hardware_address = value_kinds.text_field(system.written(&writer), HARDWARE_ADDRESS_FIELD_BYTES)})
 	} else {
-		system.log_fact(.Info, Ready_Link_Down{receive_places = u64(min(RECEIVE_PLACES, int(info.values[3]))), hardware_address = value_kinds.text_field(system.written(&writer), HARDWARE_ADDRESS_FIELD_BYTES)})
+		system.log_fact(.Info, Ready_Link_Down {receive_places = u64(min(RECEIVE_PLACES, int(info.values[3]))), hardware_address = value_kinds.text_field(system.written(&writer), HARDWARE_ADDRESS_FIELD_BYTES)})
 	}
 	// The cost of what this process writes for each datagram or segment that leaves:
 	// the headers of IPv4 and Ethernet, with the checksum of the IPv4
@@ -1429,24 +1460,28 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		ROUNDS :: 20_000
 		PAYLOAD :: network.MTU - network.IPV4_HEADER
 		place, _ := send_place_take()
-		start := system.time()
-		for round in 0 ..< ROUNDS {
+		start    := system.time()
+
+		for round in 0..<ROUNDS {
 			network.ipv4_frame(place_bytes(place), hardware, hardware, local_address, gateway_address, network.PROTOCOL_UDP, PAYLOAD, u16(round))
 		}
+
 		took := system.time() - start
 		send_place_free(place)
-		system.log_fact(.Info, Headers_Measured{payload_size = value_kinds.Size_In_Bytes(PAYLOAD), header_time = value_kinds.Time_In_Nanoseconds(took * 1_000_000 / ROUNDS)})
+		system.log_fact(.Info, Headers_Measured {payload_size = value_kinds.Size_In_Bytes(PAYLOAD), header_time = value_kinds.Time_In_Nanoseconds(took * 1_000_000 / ROUNDS)})
 	}
 
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
 		wait := system.wait_begin()
 		// After wait_begin: a stop after this check ends the wait of this
 		// pass, and the next pass finds it.
 		frame_service_check()
 		now := system.time()
+
 		// The frame service: frames that arrived, frames sent, statistics.
 		for record in system.receive(&frames.completions) {
 			tag := int(record.tag)
@@ -1485,22 +1520,22 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// No_Region.
 				if record.kind != u32(call_outcome.Call_Outcome.Succeeded) {
 					endpoint := &endpoints[tag - TAG_READ_REGION_ADD]
-					system.log_fact(.Error, Read_Region_Refused{outcome = call_outcome.Call_Outcome_Word(record.kind), owner = owner_field(endpoint.name)})
+					system.log_fact(.Error, Read_Region_Refused {outcome = call_outcome.Call_Outcome_Word(record.kind), owner = owner_field(endpoint.name)})
 				}
 			case tag >= TAG_READ_REGION_REMOVE && tag < TAG_READ_REGION_REMOVE + ENDPOINT_CAPACITY:
 			case tag == TAG_INFO:
 				if link_sample_apply(record) {
 					if link_up {
-						system.log_fact(.Info, Carrier_Restored{})
+						system.log_fact(.Info, Carrier_Restored {})
 					} else {
-						system.log_fact(.Info, Carrier_Lost{})
+						system.log_fact(.Info, Carrier_Lost {})
 					}
 				}
 			case tag == TAG_STATISTICS:
 				for &item in pending {
 					if item.kind == .Statistics {
 						endpoint := &endpoints[item.endpoint]
-						values := [7]u64{0 = endpoint.sent, 1 = endpoint.received, 4 = endpoint.problems.count, 6 = endpoint.dropped}
+						values   := [7]u64 {0 = endpoint.sent, 1 = endpoint.received, 4 = endpoint.problems.count, 6 = endpoint.dropped}
 						if endpoint.grant.inspect {
 							values[2], values[3], values[5] = system.kernel_entries(), record.values[2], answered
 							values[4] += machine_problems.count
@@ -1511,15 +1546,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 			}
 		}
+
 		for record in system.receive(&control.commands) {
 			controlled(record)
 		}
+
 		// While no address holds, a request of an endpoint waits in its ring:
 		// no frame of a process leaves from 0.0.0.0 (src/md/features/dhcp_client.md).
 		for &endpoint, index in endpoints {
 			if endpoint.ring_memory == 0 || local_address == 0 {
 				continue
 			}
+
 			for ring.count(&endpoint.datagram_ring.completions) + endpoint.in_flight + 1 < ring.capacity(&endpoint.datagram_ring.completions) {
 				record: ring.Record
 				if endpoint.has_held {
@@ -1536,13 +1574,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 			}
 		}
+
 		if next_traffic_sample_ms != 0 && now >= next_traffic_sample_ms do link_sample_request()
 		deadline := min(expire(now), min(dhcp_step(now), adapters_sample_step(now)))
-		deadline = min(deadline, dns_step(now, &wait))
+		deadline  = min(deadline, dns_step(now, &wait))
 		if frames_changed {
 			frames_changed = false
 			system.wake_reader(&frames.commands)
 		}
+
 		for &endpoint, index in endpoints {
 			if endpoint.named.resolving_port != 0 do name_finish(&endpoint, index, now)
 			if endpoint.changed {
@@ -1550,16 +1590,19 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				system.wake_reader(&endpoint.datagram_ring.completions)
 			}
 		}
+
 		if !ring.empty(&frames.completions) {
 			continue
 		}
 		system.wait_records(&wait, &frames.completions)
 		system.wait_records(&wait, &control.commands)
+
 		for &endpoint in endpoints {
 			if endpoint.ring_memory != 0 && local_address != 0 && !endpoint.has_held && ring.count(&endpoint.datagram_ring.completions) + endpoint.in_flight + 1 < ring.capacity(&endpoint.datagram_ring.completions) {
 				system.wait_records(&wait, &endpoint.datagram_ring.commands)
 			}
 		}
+
 		system.service_wait(&wait, &service)
 		system.wait_end(&wait, deadline)
 		system.service_run(&service)

@@ -23,10 +23,12 @@ problem_rows_of_one_endpoint :: proc(t: ^testing.T) {
 	// B with the right Inspect: the two rows of the machine, never the row of A.
 	count := problem_rows(&b, &machine, true, rows[:])
 	testing.expect_value(t, count, 2)
+
 	for row in rows[:count] {
 		testing.expect_value(t, row.scope, datagram.Problem_Scope.Machine)
 		testing.expect(t, row.last.kind != .Not_Granted && row.last.limit != 7)
 	}
+
 	// A with no right: its own row only, with the port of its own grant.
 	count = problem_rows(&a, &machine, false, rows[:])
 	testing.expect_value(t, count, 1)
@@ -41,9 +43,9 @@ problem_rows_of_one_endpoint :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-GATEWAY_HARDWARE :: Hardware{0x52, 0x55, 0x0A, 0x00, 0x02, 0x02}
+GATEWAY_HARDWARE :: Hardware {0x52, 0x55, 0x0A, 0x00, 0x02, 0x02}
 @(private = "file")
-OTHER_HARDWARE :: Hardware{0x02, 0, 0, 0, 0, 0x66}
+OTHER_HARDWARE :: Hardware {0x02, 0, 0, 0, 0, 0x66}
 
 @(test)
 neighbors_learn_what_was_asked :: proc(t: ^testing.T) {
@@ -64,45 +66,53 @@ neighbors_learn_what_was_asked :: proc(t: ^testing.T) {
 @(test)
 neighbors_full_table :: proc(t: ^testing.T) {
 	table: Neighbors
-	for index in 0 ..< ARP_CAPACITY {
+
+	for index in 0..<ARP_CAPACITY {
 		testing.expect_value(t, neighbor_learn(&table, u32(0x0A000100 + index), GATEWAY_HARDWARE, u64(10 + index), true, nil), Learned.Added)
 	}
+
 	// Full: the oldest entry that no request uses goes. Entry 0 (time 10) is
 	// in use by a request that waits, so entry 1 (time 11) goes.
-	busy := []u32{0x0A000100}
+	busy := []u32 {0x0A000100}
 	testing.expect_value(t, neighbor_learn(&table, 0x0A000200, OTHER_HARDWARE, 100, true, busy), Learned.Replaced)
-	_, kept := neighbor_find(&table, 0x0A000100)
-	_, gone := neighbor_find(&table, 0x0A000101)
+	_, kept  := neighbor_find(&table, 0x0A000100)
+	_, gone  := neighbor_find(&table, 0x0A000101)
 	_, added := neighbor_find(&table, 0x0A000200)
 	testing.expect(t, kept && !gone && added)
 	// Each entry in use: the answer is not taken, and no entry changes.
 	all: [ARP_CAPACITY]u32
+
 	for item, index in table {
 		all[index] = item.address
 	}
+
 	before := table
 	testing.expect_value(t, neighbor_learn(&table, 0x0A000300, OTHER_HARDWARE, 200, true, all[:]), Learned.Full)
 	testing.expect(t, before == table)
 	// Each entry in use but the newest: the scan reads the requests only
 	// for an entry older than the oldest found, and still finds that one.
 	newest := 0
+
 	for item, index in table {
 		if item.time > table[newest].time {
 			newest = index
 		}
 	}
+
 	newest_address := table[newest].address
 	all_but_newest: [ARP_CAPACITY - 1]u32
 	place := 0
+
 	for item, index in table {
 		if index != newest {
 			all_but_newest[place] = item.address
 			place += 1
 		}
 	}
+
 	testing.expect_value(t, neighbor_learn(&table, 0x0A000301, OTHER_HARDWARE, 300, true, all_but_newest[:]), Learned.Replaced)
 	_, newest_kept := neighbor_find(&table, newest_address)
-	_, taken := neighbor_find(&table, 0x0A000301)
+	_, taken       := neighbor_find(&table, 0x0A000301)
 	testing.expect(t, !newest_kept && taken)
 }
 
@@ -113,9 +123,11 @@ neighbors_full_table :: proc(t: ^testing.T) {
 @(test)
 admitted_remotes :: proc(t: ^testing.T) {
 	table: Admitted
-	for index in 0 ..< datagram.ADMITTED_CAPACITY {
+
+	for index in 0..<datagram.ADMITTED_CAPACITY {
 		testing.expect(t, admitted_add(&table, 0x0A000202, u16(40000 + index), u64(1000 + index)))
 	}
+
 	testing.expect(t, admitted_add(&table, 0x0A000202, 40000, 2000)) // Already admitted.
 	testing.expect(t, !admitted_add(&table, 0x0A000203, 40000, 3000))
 	testing.expect(t, admitted_find(&table, 0x0A000202, 40001, 3000))
@@ -153,9 +165,11 @@ sources_that_are_refused :: proc(t: ^testing.T) {
 @(test)
 admitted_remote_at_the_longest_gap_of_tcp :: proc(t: ^testing.T) {
 	table: Admitted
-	for index in 0 ..< datagram.ADMITTED_CAPACITY {
+
+	for index in 0..<datagram.ADMITTED_CAPACITY {
 		testing.expect(t, admitted_add(&table, 0x0A000202, u16(40000 + index), 1000))
 	}
+
 	testing.expect(t, !admitted_add(&table, 0x0A000203, 40000, 1000 + 60_000))
 	testing.expect(t, !admitted_add(&table, 0x0A000203, 40000, 1000 + 2 * 60_000))
 	testing.expect(t, admitted_add(&table, 0x0A000203, 40000, 1000 + 2 * 60_000 + 1))
@@ -191,12 +205,14 @@ admitted_remote_amplification_limit :: proc(t: ^testing.T) {
 	testing.expect(t, !admitted_validate(&table, 0x0A000203, 40000))
 	_, admitted, _, _ = admitted_send_allowed(&table, 0x0A000203, 40000, 1)
 	testing.expect(t, !admitted)
+
 	// Sends do not keep a place: with the table full, the place of this
 	// remote, whose last datagram came at 1000, serves again after
 	// ADMITTED_IDLE, though the process sent to it later.
-	for index in 1 ..< datagram.ADMITTED_CAPACITY {
+	for index in 1..<datagram.ADMITTED_CAPACITY {
 		testing.expect(t, admitted_add(&table, 0x0A000204, u16(index), 1000 + ADMITTED_IDLE))
 	}
+
 	admitted_send_allowed(&table, 0x0A000202, 40000, 1)
 	testing.expect(t, admitted_add(&table, 0x0A000205, 1, 1000 + ADMITTED_IDLE + 1))
 	testing.expect(t, !admitted_received(&table, 0x0A000202, 40000, 1, 1000 + ADMITTED_IDLE + 1))
@@ -255,9 +271,10 @@ admitted_outbound_initiation_validates_and_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, allowed && admitted, "validated outbound target sends immediately without prior inbound bytes")
 
 	// Fill remaining slots with active remotes; one more is refused.
-	for index in 1 ..< datagram.ADMITTED_CAPACITY {
+	for index in 1..<datagram.ADMITTED_CAPACITY {
 		testing.expect(t, admitted_add_validated(&table, 0x0A000202, u16(42100 + index), 1000))
 	}
+
 	testing.expect(t, !admitted_add_validated(&table, 0x0A000202, 49000, 1000 + ADMITTED_IDLE))
 	// Past ADMITTED_IDLE, the oldest idle slot is reclaimed cleanly.
 	testing.expect(t, admitted_add_validated(&table, 0x0A000202, 49000, 1000 + ADMITTED_IDLE + 1))

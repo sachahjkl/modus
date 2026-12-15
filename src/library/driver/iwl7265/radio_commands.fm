@@ -9,43 +9,43 @@
 
 // Legacy 7000 command IDs (fw/api/commands.h).
 Radio_Command :: enum u8 {
-	Init_Complete = 0x04,
-	Enable_Queues = 0x00, // DATA_PATH_GROUP, wide header.
-	Add_Channel = 0x08,
-	Add_Station = 0x18,
-	Add_Mac = 0x28,
-	Bind_Mac = 0x2b,
-	Passive_Scan = 0x51,
+	Init_Complete   = 0x04,
+	Enable_Queues   = 0x00, // DATA_PATH_GROUP, wide header.
+	Add_Channel     = 0x08,
+	Add_Station     = 0x18,
+	Add_Mac         = 0x28,
+	Bind_Mac        = 0x2b,
+	Passive_Scan    = 0x51,
 	Configure_Queue = 0x1d,
-	Install_Key = 0x17,
+	Install_Key     = 0x17,
 	Phy = 0x6a,
 	Calibration_Result = 0x6b,
-	Calibration_Data = 0x6c,
-	Nvm = 0x88,
+	Calibration_Data   = 0x6c,
+	Nvm      = 0x88,
 	Antennas = 0x98,
 }
 
 Radio_State :: enum { Idle, Starting, Ready, Scanning, Authenticating, Associating, Keying, Associated, Transmitting, Receiving, Blocked }
 
 Radio_Session :: struct {
-	firmware_stage: Firmware_Stage,
+	firmware_stage:        Firmware_Stage,
 	init_timeout_snapshot: wifi_startup.Init_Timeout_Snapshot,
-	state: Radio_State,
+	state:    Radio_State,
 	selected: Network,
 	association_id: u16,
-	provider: ^Frame_Provider,
-	keys: wpa2.Session_Keys,
+	provider:       ^Frame_Provider,
+	keys:        wpa2.Session_Keys,
 	next_packet: u64,
 	received_packets: Receive_Counters,
-	receive_channel: u16,
-	io: driver_harness.Register_IO,
-	clock: Power_Clock,
-	tx: Command_Queue,
+	receive_channel:  u16,
+	io:         driver_harness.Register_IO,
+	clock:      Power_Clock,
+	tx:         Command_Queue,
 	management: Management_Queue,
-	rx: Receive_Queue,
-	config: iwl_firmware.Radio_Config,
-	store: Calibration_Store,
-	radio: Radio_Info,
+	rx:         Receive_Queue,
+	config:     iwl_firmware.Radio_Config,
+	store:      Calibration_Store,
+	radio:      Radio_Info,
 }
 
 @(private)
@@ -67,6 +67,7 @@ exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data:
 	complete := !calibrate && scan == nil
 	// Linux MVM allows 30 seconds for a full scan, two for calibration.
 	timeout := u64(30_000_000_000 if scan != nil else 2_000_000_000)
+
 	for {
 		if s.clock.now(s.clock.user) - start >= timeout {
 			if s.firmware_stage == .Init do s.init_timeout_snapshot = command_timeout_snapshot(&s.tx)
@@ -84,7 +85,7 @@ exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data:
 			continue
 		}
 		if len(packet) < 4 do return nil, .Command
-		tag := byte_order.read_u16_little_endian(packet, 2)
+		tag   := byte_order.read_u16_little_endian(packet, 2)
 		group := u8(0)
 		if command == .Enable_Queues && tag & 0x8000 == 0 do group = 5
 		if packet[1] != group do return nil, .Command

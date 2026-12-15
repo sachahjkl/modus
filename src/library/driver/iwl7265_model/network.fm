@@ -9,8 +9,8 @@
 // client state or supply the station with an address out of band.
 Network_Client :: struct {
 	profile: ^wifi_profile.Profile,
-	user: rawptr,
-	step: proc "contextless" (user: rawptr, station: [6]u8, input, output: []u8, now: u64) -> int,
+	user:    rawptr,
+	step:    proc "contextless" (user: rawptr, station: [6]u8, input, output: []u8, now: u64) -> int,
 }
 
 @(private)
@@ -21,16 +21,16 @@ network_uplink :: proc "contextless" (m: ^Adapter, plain: []u8) -> bool {
 	if len(plain) <= 32 || len(plain) > len(decoded) do return false
 	size := len(plain) + 8
 	if !wpa2.ccmp_seal(m.key_slots.pairwise, plain, wire[:size]) ||
-	   !wpa2.ccmp_open(m.key_slots.pairwise, wire[:size], decoded[:len(plain)], &m.last_packet) do return false
-	station := [6]u8{2,17,34,51,68,85}
-	if !same(decoded[4:10], []u8{2,0,0,0,0,2}) || !same(decoded[10:16], station[:]) do return false
+	!wpa2.ccmp_open(m.key_slots.pairwise, wire[:size], decoded[:len(plain)], &m.last_packet) do return false
+	station := [6]u8 {2, 17, 34, 51, 68, 85}
+	if !same(decoded[4:10], []u8 { 2, 0, 0, 0, 0, 2 }) || !same(decoded[10:16], station[:]) do return false
 	destination: [6]u8
 	copy(destination[:], decoded[16:22])
 	request, response: [frame.FRAME_LIMIT]u8
 	n := iwl7265.snap_to_ethernet(decoded[32:len(plain)], request[:], destination, station)
 	if n == 0 do return false
-	source := [6]u8{2,0,0,0,0,3}
-	group := m.report.dhcp_replies < 2
+	source := [6]u8 {2, 0, 0, 0, 0, 3}
+	group  := m.report.dhcp_replies < 2
 	reply: int
 	switch {
 	case group:
@@ -40,7 +40,7 @@ network_uplink :: proc "contextless" (m: ^Adapter, plain: []u8) -> bool {
 		// A valid CCMP tag cannot make an ARP reply for another IP relevant.
 		if reply != 0 && m.fault == .Wrong_Arp do response[41] ~= 1
 	case:
-		reply = echo_reply(request[:n], response[:], station, u16(m.report.echo_replies+1))
+		reply = echo_reply(request[:n], response[:], station, u16(m.report.echo_replies + 1))
 	}
 	if reply == 0 do return false
 	down: [len(decoded)]u8
@@ -58,24 +58,24 @@ network_uplink :: proc "contextless" (m: ^Adapter, plain: []u8) -> bool {
 	payload := iwl7265.ethernet_to_snap(response[:reply], down[32:], source)
 	if payload == 0 do return false
 	size = 32 + payload + 8
-	if !wpa2.ccmp_seal_downlink(key, down[:size-8], wire[:size]) do return false
-	phy := [72]u8{0xc0,0,0,0x80}
+	if !wpa2.ccmp_seal_downlink(key, down[:size - 8], wire[:size]) do return false
+	phy    := [72]u8 {0xc0, 0, 0, 0x80}
 	phy[26] = m.channel
 	packet: [len(wire) + 12]u8
-	if !group && m.report.arp_replies != 0 && m.fault == .Damaged_Echo do wire[size-1] ~= 1
+	if !group && m.report.arp_replies != 0 && m.fault == .Damaged_Echo do wire[size - 1] ~= 1
 	// Deliver a damaged ACK before the intact copy with the same PN.
 	if m.report.dhcp_replies == 1 {
 		// OFFER precedes TX completion. ACK follows it on the same RX ring.
 		deliver(m)
 		if m.responding || m.completions_pending != 0 do return false
-		wire[size-1] ~= 1
-		decrypt_mpdu(m, wire[:size], packet[:size+12])
-		if !publish_packet(m, phy[:]) || !publish_packet(m, packet[:size+12]) do return false
+		wire[size - 1] ~= 1
+		decrypt_mpdu(m, wire[:size], packet[:size + 12])
+		if !publish_packet(m, phy[:]) || !publish_packet(m, packet[:size + 12]) do return false
 		if m.fault == .Damaged_Ack do return true
-		wire[size-1] ~= 1
+		wire[size - 1] ~= 1
 	}
-	decrypt_mpdu(m, wire[:size], packet[:size+12])
-	if !publish_packet(m, phy[:]) || !publish_packet(m, packet[:size+12]) do return false
+	decrypt_mpdu(m, wire[:size], packet[:size + 12])
+	if !publish_packet(m, phy[:]) || !publish_packet(m, packet[:size + 12]) do return false
 	switch {
 	case group: m.report.dhcp_replies += 1
 	case m.report.arp_replies == 0: m.report.arp_replies += 1

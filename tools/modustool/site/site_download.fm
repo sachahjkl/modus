@@ -36,17 +36,17 @@ site_publisher_key_files_write :: proc(site: ^Site) -> bool {
 	site.release_public_key = ""
 	site.firmware_certificate_present = false
 	if data, read_ok := rt.read_file(build.RELEASE_PUBLIC_KEY_FILE); read_ok {
-		public_key := build.release_key_decode(transmute(string)data) or {
+		public_key := build.release_key_decode(transmute(string) data) or {
 			rt.err_str(foundation.join("modustool: site: ", build.RELEASE_PUBLIC_KEY_FILE, " must hold the 32 bytes of a public key in base64url with no padding\n"))
 			return false
 		}
 		site.release_public_key = rt.base64url_encode(public_key[:])
 		key_line := foundation.join(site.release_public_key, "\n")
-		site_write_file(site, SITE_RELEASE_KEY_FILE, transmute([]u8)key_line) or_return
-		site_write_file(site, SITE_RELEASE_KEY_PEM_FILE, transmute([]u8)build.release_public_key_pem(public_key)) or_return
+		site_write_file(site, SITE_RELEASE_KEY_FILE, transmute([]u8) key_line) or_return
+		site_write_file(site, SITE_RELEASE_KEY_PEM_FILE, transmute([]u8) build.release_public_key_pem(public_key)) or_return
 	}
 	if certificate, read_ok := rt.read_file(build.RELEASE_FIRMWARE_CERTIFICATE_FILE); read_ok {
-		certificate_bytes := build.pem_body_bytes(transmute(string)certificate) or {
+		certificate_bytes := build.pem_body_bytes(transmute(string) certificate) or {
 			rt.err_str(foundation.join("modustool: site: ", build.RELEASE_FIRMWARE_CERTIFICATE_FILE, " must be a certificate in PEM\n"))
 			return false
 		}
@@ -71,8 +71,8 @@ site_download_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string)
 	// The band above the card, or the heading of the release below it,
 	// gives the release number, and each link holds the tag: the list
 	// alone says what each file is.
-	tag := foundation.join("v", site.release)
-	address := foundation.join(checks.REPOSITORY_ADDRESS, "/releases/download/", tag, "/")
+	tag        := foundation.join("v", site.release)
+	address    := foundation.join(checks.REPOSITORY_ADDRESS, "/releases/download/", tag, "/")
 	image_name := build.release_image_file_name(site.release)
 	rt.sb_write(b, "<ul class=\"download-files\">\n")
 	download_files := [3]Site_Download_File {
@@ -80,6 +80,7 @@ site_download_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string)
 		{build.RELEASE_CHECKSUM_FILE_NAME, "the SHA-256 of the image, in the form of sha256sum"},
 		{build.RELEASE_CHECKSUM_FILE_NAME + build.RELEASE_SIGNATURE_SUFFIX, "the release signature of the checksum list"},
 	}
+
 	for file in download_files {
 		rt.sb_write(b, "<li><a href=\"")
 		foundation.html_escape(b, address)
@@ -90,6 +91,7 @@ site_download_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string)
 		foundation.html_escape(b, file.what)
 		rt.sb_write(b, "</li>\n")
 	}
+
 	rt.sb_write(b, "</ul>\n<p>The release signing key: <code class=\"download-key\">")
 	foundation.html_escape(b, site.release_public_key)
 	rt.sb_write(b, "</code> (<a href=\"")

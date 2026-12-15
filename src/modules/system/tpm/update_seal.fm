@@ -97,7 +97,7 @@ seal_authorized :: proc "contextless" (authorization_kind: tpm_service.Authoriza
 	copy(region[tpm_service.REGION_PRIVATE_AREA:][:len(created.private_area)], created.private_area)
 	copy(region[tpm_service.REGION_CREATION_DATA:][:len(created.creation_data)], created.creation_data)
 	copy(region[tpm_service.REGION_CREATION_TICKET:][:len(created.creation_ticket)], created.creation_ticket)
-	system.log_fact(.Info, Sealed_Authorized{public_area = bytes_field(len(created.public_area)), private_area = bytes_field(len(created.private_area))})
+	system.log_fact(.Info, Sealed_Authorized {public_area = bytes_field(len(created.public_area)), private_area = bytes_field(len(created.private_area))})
 	return {outcome = .Succeeded, values = {0 = u64(len(created.public_area)), 1 = u64(len(created.private_area)), 2 = u64(tpm2.PCR_SET), 3 = u64(len(created.creation_data)), 4 = u64(len(created.creation_ticket))}}
 }
 
@@ -143,7 +143,7 @@ unseal_authorized :: proc "contextless" (
 		return request_failed(.Argument_Refused, .Malformed)
 	}
 	if !tpm2.update_seal_public_check(public_area[:public_bytes], key_name[:], bundle.policy_ref[:], authorized) {
-		system.log_fact(.Info, Unseal_Policy_Refused{})
+		system.log_fact(.Info, Unseal_Policy_Refused {})
 		return object_not_authentic(tpm_service.UNSEAL_PUBLIC_AREA_ARGUMENT, 0)
 	}
 
@@ -154,7 +154,7 @@ unseal_authorized :: proc "contextless" (
 	defer if must_flush {
 		flush(parent)
 	}
-	count := tpm2.load_command(command_bytes[:], parent, public_area[:public_bytes], private_area[:private_bytes])
+	count        := tpm2.load_command(command_bytes[:], parent, public_area[:public_bytes], private_area[:private_bytes])
 	answer, step := transact(count)
 	if step != .None {
 		return request_failed(.Callee_Unavailable, .Device, 0, i64(step))
@@ -167,18 +167,18 @@ unseal_authorized :: proc "contextless" (
 
 	// Confirm the TPM created this sealed object before authorizing unseal.
 	if _, creation_ok := tpm2.creation_data_pcr_digest(creation_data[:creation_bytes]); !creation_ok {
-		system.log_fact(.Info, Unseal_Creation_Data_Refused{})
+		system.log_fact(.Info, Unseal_Creation_Data_Refused {})
 		return object_not_authentic(tpm_service.UNSEAL_CREATION_DATA_ARGUMENT, 0)
 	}
 	creation_digest := tpm2.creation_hash(creation_data[:creation_bytes])
-	count = tpm2.certify_creation_command(command_bytes[:], item, &creation_digest, creation_ticket[:ticket_bytes])
+	count        = tpm2.certify_creation_command(command_bytes[:], item, &creation_digest, creation_ticket[:ticket_bytes])
 	answer, step = transact(count)
 	if step != .None {
 		return request_failed(.Callee_Unavailable, .Device, 0, i64(step))
 	}
 	code, problem = tpm2.status_answer(answer)
 	if problem == .Refused && tpm2.ticket_fails(code) {
-		system.log_fact(.Info, Unseal_Ticket_Refused{response_code = value_kinds.Hexadecimal_Sixteen_Digits(code)})
+		system.log_fact(.Info, Unseal_Ticket_Refused {response_code = value_kinds.Hexadecimal_Sixteen_Digits(code)})
 		return object_not_authentic(tpm_service.UNSEAL_CREATION_TICKET_ARGUMENT, code)
 	}
 	if problem != .None {
@@ -187,7 +187,7 @@ unseal_authorized :: proc "contextless" (
 
 	// Load the publisher ECDSA P-256 verification key and obtain a TPM-verified
 	// ticket over SHA-256(approved_policy || policy_ref).
-	count = tpm2.load_external_ecdsa_p256_command(command_bytes[:], &bundle.publisher_x, &bundle.publisher_y)
+	count        = tpm2.load_external_ecdsa_p256_command(command_bytes[:], &bundle.publisher_x, &bundle.publisher_y)
 	answer, step = transact(count)
 	if step != .None {
 		return request_failed(.Callee_Unavailable, .Device, 0, i64(step))
@@ -200,7 +200,7 @@ unseal_authorized :: proc "contextless" (
 	defer flush(pub_handle)
 
 	approval_digest := tpm2.policy_authorize_approval_digest(&bundle.approved_policy, bundle.policy_ref[:])
-	count = tpm2.verify_signature_command(command_bytes[:], pub_handle, &approval_digest, &bundle.signature_r, &bundle.signature_s)
+	count        = tpm2.verify_signature_command(command_bytes[:], pub_handle, &approval_digest, &bundle.signature_r, &bundle.signature_s)
 	answer, step = transact(count)
 	if step != .None {
 		return request_failed(.Callee_Unavailable, .Device, 0, i64(step))
@@ -215,7 +215,7 @@ unseal_authorized :: proc "contextless" (
 	// PolicyPCR(7, 11) -> PolicyNV(version_floor_index, BITSET) ->
 	// PolicyAuthorize(approved_policy, policy_ref, key_name, ticket) ->
 	// optional PolicyPassword.
-	count = tpm2.start_session_command(command_bytes[:], .Policy)
+	count        = tpm2.start_session_command(command_bytes[:], .Policy)
 	answer, step = transact(count)
 	if step != .None {
 		return request_failed(.Callee_Unavailable, .Device, 0, i64(step))
@@ -227,7 +227,7 @@ unseal_authorized :: proc "contextless" (
 	}
 	defer flush(session)
 
-	count = tpm2.policy_pcr_command(command_bytes[:], session)
+	count        = tpm2.policy_pcr_command(command_bytes[:], session)
 	answer, step = transact(count)
 	if step != .None {
 		return request_failed(.Callee_Unavailable, .Device, 0, i64(step))
@@ -237,7 +237,7 @@ unseal_authorized :: proc "contextless" (
 		return outcome_of_problem(problem, code, tpm2.COMMAND_POLICY_PCR)
 	}
 
-	count = tpm2.policy_nv_floor_command(command_bytes[:], session, bundle.version_floor_index, bundle.version_floor_bits)
+	count        = tpm2.policy_nv_floor_command(command_bytes[:], session, bundle.version_floor_index, bundle.version_floor_bits)
 	answer, step = transact(count)
 	if step != .None {
 		return request_failed(.Callee_Unavailable, .Device, 0, i64(step))
@@ -247,7 +247,7 @@ unseal_authorized :: proc "contextless" (
 		return outcome_of_problem(problem, code, tpm2.COMMAND_POLICY_NV)
 	}
 
-	count = tpm2.policy_authorize_command(command_bytes[:], session, bundle.approved_policy, bundle.policy_ref[:], key_name[:], verified_ticket)
+	count        = tpm2.policy_authorize_command(command_bytes[:], session, bundle.approved_policy, bundle.policy_ref[:], key_name[:], verified_ticket)
 	answer, step = transact(count)
 	if step != .None {
 		return request_failed(.Callee_Unavailable, .Device, 0, i64(step))
@@ -258,7 +258,7 @@ unseal_authorized :: proc "contextless" (
 	}
 
 	if authorized {
-		count = tpm2.policy_password_command(command_bytes[:], session)
+		count        = tpm2.policy_password_command(command_bytes[:], session)
 		answer, step = transact(count)
 		if step != .None {
 			return request_failed(.Callee_Unavailable, .Device, 0, i64(step))
@@ -270,10 +270,11 @@ unseal_authorized :: proc "contextless" (
 	}
 
 	secret: []u8
-	for attempt in 1 ..= UNSEAL_TRIES {
+
+	for attempt in 1..=UNSEAL_TRIES {
 		count = tpm2.unseal_command(command_bytes[:], item, session, authorization_bytes)
 		authorization_used = authorization_used || authorized
-		answer, step = transact(count)
+		answer, step       = transact(count)
 		if step != .None {
 			return request_failed(.Callee_Unavailable, .Device, 0, i64(step))
 		}
@@ -282,19 +283,20 @@ unseal_authorized :: proc "contextless" (
 			break
 		}
 	}
+
 	if problem != .None {
 		if problem == .Refused && tpm2.authorization_fails(code) {
 			authorization_used = false
-			system.log_fact(.Info, Unseal_Authorization_Wrong{response_code = value_kinds.Hexadecimal_Sixteen_Digits(code)})
+			system.log_fact(.Info, Unseal_Authorization_Wrong {response_code = value_kinds.Hexadecimal_Sixteen_Digits(code)})
 			return {outcome = .Argument_Refused, values = errors.completion_values(errors.error_make(.Not_Authentic, .None, tpm_service.UNSEAL_AUTHORIZATION_ARGUMENT, i64(tpm2.COMMAND_UNSEAL), 0, i64(code)))}
 		}
 		if problem == .Refused && tpm2.locked_out(code) {
-			system.log_fact(.Info, Unseal_Locked_Out{response_code = value_kinds.Hexadecimal_Sixteen_Digits(code)})
+			system.log_fact(.Info, Unseal_Locked_Out {response_code = value_kinds.Hexadecimal_Sixteen_Digits(code)})
 		}
 		return outcome_of_problem(problem, code, tpm2.COMMAND_UNSEAL)
 	}
 	copy(region[tpm_service.REGION_SECRET:][:tpm2.SECRET_SIZE], secret)
-	system.log_fact(.Info, Unsealed_Authorized{})
+	system.log_fact(.Info, Unsealed_Authorized {})
 	return {outcome = .Succeeded, values = {0 = tpm2.SECRET_SIZE}}
 }
 
@@ -340,7 +342,7 @@ owner_protect :: proc "contextless" (seeded: bool) -> Outcome {
 	// before setting owner auth so later boots can load sealed objects without
 	// knowing owner auth.
 	changed_before := false
-	count := tpm2.read_public_command(command_bytes[:], tpm2.PERSISTENT_STORAGE_KEY_HANDLE)
+	count        := tpm2.read_public_command(command_bytes[:], tpm2.PERSISTENT_STORAGE_KEY_HANDLE)
 	answer, step := transact(count)
 	if step != .None {
 		return changing_interface_failed(step, changed_before = false)
@@ -353,7 +355,7 @@ owner_protect :: proc "contextless" (seeded: bool) -> Outcome {
 		}
 		defer flush(primary)
 
-		count = tpm2.evict_control_command(command_bytes[:], nil, primary, tpm2.PERSISTENT_STORAGE_KEY_HANDLE)
+		count        = tpm2.evict_control_command(command_bytes[:], nil, primary, tpm2.PERSISTENT_STORAGE_KEY_HANDLE)
 		answer, step = transact(count)
 		if step != .None {
 			return changing_interface_failed(step, changed_before = false)
@@ -369,7 +371,7 @@ owner_protect :: proc "contextless" (seeded: bool) -> Outcome {
 
 	// Seal the new owner authorization value under the persistent storage key
 	// BEFORE changing the hierarchy auth so a failed seal leaves owner auth empty.
-	count = tpm2.create_sealed_command(command_bytes[:], tpm2.PERSISTENT_STORAGE_KEY_HANDLE, &owner_auth, &policy, nil)
+	count        = tpm2.create_sealed_command(command_bytes[:], tpm2.PERSISTENT_STORAGE_KEY_HANDLE, &owner_auth, &policy, nil)
 	answer, step = transact(count)
 	if step != .None {
 		return changing_interface_failed(step, changed_before = changed_before)
@@ -390,12 +392,12 @@ owner_protect :: proc "contextless" (seeded: bool) -> Outcome {
 	creation_copy: [tpm2.CREATION_DATA_LIMIT]u8
 	ticket_copy: [tpm2.CREATION_TICKET_LIMIT]u8
 	defer erase(private_copy[:])
-	public_len := copy(public_copy[:], created.public_area)
-	private_len := copy(private_copy[:], created.private_area)
+	public_len   := copy(public_copy[:], created.public_area)
+	private_len  := copy(private_copy[:], created.private_area)
 	creation_len := copy(creation_copy[:], created.creation_data)
-	ticket_len := copy(ticket_copy[:], created.creation_ticket)
+	ticket_len   := copy(ticket_copy[:], created.creation_ticket)
 
-	count = tpm2.owner_authorization_change_command(command_bytes[:], nil, owner_auth[:])
+	count        = tpm2.owner_authorization_change_command(command_bytes[:], nil, owner_auth[:])
 	answer, step = transact(count)
 	if step != .None {
 		return changing_interface_failed(step, changed_before = true)
@@ -409,6 +411,6 @@ owner_protect :: proc "contextless" (seeded: bool) -> Outcome {
 	copy(region[tpm_service.REGION_PRIVATE_AREA:][:private_len], private_copy[:private_len])
 	copy(region[tpm_service.REGION_CREATION_DATA:][:creation_len], creation_copy[:creation_len])
 	copy(region[tpm_service.REGION_CREATION_TICKET:][:ticket_len], ticket_copy[:ticket_len])
-	system.log_fact(.Info, Owner_Hierarchy_Protected{persistent_handle = value_kinds.Hexadecimal_Sixteen_Digits(tpm2.PERSISTENT_STORAGE_KEY_HANDLE)})
+	system.log_fact(.Info, Owner_Hierarchy_Protected {persistent_handle = value_kinds.Hexadecimal_Sixteen_Digits(tpm2.PERSISTENT_STORAGE_KEY_HANDLE)})
 	return {outcome = .Succeeded, values = {0 = u64(public_len), 1 = u64(private_len), 2 = u64(tpm2.PERSISTENT_STORAGE_KEY_HANDLE), 3 = u64(creation_len), 4 = u64(ticket_len)}}
 }

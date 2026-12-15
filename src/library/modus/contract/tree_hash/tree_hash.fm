@@ -100,8 +100,8 @@ Tree_Entry_Kind :: enum u8 {
 
 // Closed set of validation and encoding refusals for immutable tree nodes.
 Tree_Refusal :: enum u8 {
-	None             = 0,
-	Bad_Header       = 1,
+	None       = 0,
+	Bad_Header = 1,
 	Bad_Entry_Kind   = 2,
 	Empty_Name       = 3,
 	Name_Too_Long    = 4,
@@ -147,11 +147,13 @@ tree_name_validate :: proc "contextless" (name: []u8) -> Tree_Refusal {
 	if (len(name) == 1 && name[0] == '.') || (len(name) == 2 && name[0] == '.' && name[1] == '.') {
 		return .Invalid_Name
 	}
+
 	for value in name {
 		if value == 0 || value == '/' {
 			return .Invalid_Name
 		}
 	}
+
 	if !text_encoding.text_valid(name) {
 		return .Invalid_Name
 	}
@@ -163,11 +165,11 @@ tree_entry_make :: proc "contextless" (kind: Tree_Entry_Kind, name: string, hash
 	checked_kind := tree_entry_kind_of_word(u64(kind)) or {
 		return {}, .Bad_Entry_Kind
 	}
-	name_bytes := transmute([]u8)name
+	name_bytes := transmute([]u8) name
 	tree_name_validate(name_bytes) or name_refusal {
 		return {}, name_refusal
 	}
-	entry.kind = checked_kind
+	entry.kind        = checked_kind
 	entry.name_length = u8(len(name_bytes))
 	copy(entry.name[:], name_bytes)
 	entry.hash = hash
@@ -181,9 +183,11 @@ tree_encoded_size :: proc "contextless" (entries: []Tree_Entry) -> int {
 		return 0
 	}
 	size := HEADER_SIZE
+
 	for &entry in entries {
 		size += ENTRY_FIXED_SIZE + min(int(entry.name_length), ENTRY_NAME_CAPACITY)
 	}
+
 	return size
 }
 
@@ -191,11 +195,13 @@ tree_encoded_size :: proc "contextless" (entries: []Tree_Entry) -> int {
 // -1 if left < right, 0 if equal, 1 if left > right.
 compare_name_bytes :: proc "contextless" (left, right: []u8) -> int {
 	limit := min(len(left), len(right))
-	for index in 0 ..< limit {
+
+	for index in 0..<limit {
 		if left[index] != right[index] {
-			return left[index] < right[index] ? -1 : 1
+			return left[index] < right[index] ? - 1: 1
 		}
 	}
+
 	if len(left) < len(right) {
 		return -1
 	}
@@ -215,11 +221,12 @@ tree_encode :: proc "contextless" (entries: []Tree_Entry, output: []u8) -> (writ
 	// Pass 1: validate every entry and strict UTF-8 byte ordering before writing.
 	previous_name: []u8
 	parts := 0
+
 	for &entry, index in entries {
 		if _, kind_ok := tree_entry_kind_of_word(u64(entry.kind)); !kind_ok {
 			return 0, .Bad_Entry_Kind
 		}
-		parts += int(entry.kind == .Part)
+		parts       += int(entry.kind == .Part)
 		name_length := int(entry.name_length)
 		if name_length == 0 {
 			return 0, .Empty_Name
@@ -228,11 +235,13 @@ tree_encode :: proc "contextless" (entries: []Tree_Entry, output: []u8) -> (writ
 		tree_name_validate(name_slice) or name_refusal {
 			return 0, name_refusal
 		}
+
 		for pad in entry.name[name_length:] {
 			if pad != 0 {
 				return 0, .Invalid_Name
 			}
 		}
+
 		if index > 0 {
 			order := compare_name_bytes(previous_name, name_slice)
 			if order == 0 {
@@ -244,6 +253,7 @@ tree_encode :: proc "contextless" (entries: []Tree_Entry, output: []u8) -> (writ
 		}
 		previous_name = name_slice
 	}
+
 	if parts != 0 && (parts != len(entries) || parts > PART_FANOUT) {
 		return 0, .Mixed_Parts
 	}
@@ -255,14 +265,16 @@ tree_encode :: proc "contextless" (entries: []Tree_Entry, output: []u8) -> (writ
 	format_header.header_write(output, .Content_Tree)
 	byte_order.write_u32_little_endian(output, ENTRY_COUNT_OFFSET, u32(len(entries)))
 	offset := HEADER_SIZE
+
 	for &entry in entries {
-		name_length := int(entry.name_length)
-		output[offset] = u8(entry.kind)
+		name_length       := int(entry.name_length)
+		output[offset]     = u8(entry.kind)
 		output[offset + 1] = entry.name_length
 		copy(output[offset + 2:][:name_length], entry.name[:name_length])
 		copy(output[offset + 2 + name_length:][:blake3.HASH_SIZE], entry.hash[:])
 		offset += ENTRY_FIXED_SIZE + name_length
 	}
+
 	return required, .None
 }
 
@@ -289,7 +301,7 @@ tree_entry_read :: proc "contextless" (canonical_bytes: []u8, offset: int) -> (e
 	tree_name_validate(name_slice) or name_refusal {
 		return {}, offset, name_refusal
 	}
-	entry.kind = kind
+	entry.kind        = kind
 	entry.name_length = u8(name_length)
 	copy(entry.name[:], name_slice)
 	copy(entry.hash[:], canonical_bytes[offset + 2 + name_length:][:blake3.HASH_SIZE])
@@ -312,11 +324,12 @@ tree_validate :: proc "contextless" (canonical_bytes: []u8) -> (entry_count: int
 	if raw_count > MAX_TREE_ENTRIES {
 		return 0, .Too_Many_Entries
 	}
-	count := int(raw_count)
+	count  := int(raw_count)
 	offset := HEADER_SIZE
 	previous_offset, previous_length := 0, 0
 	parts := 0
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		entry_refusal: Tree_Refusal
 		next: int
 		read: Tree_Entry
@@ -324,7 +337,7 @@ tree_validate :: proc "contextless" (canonical_bytes: []u8) -> (entry_count: int
 		if entry_refusal != .None {
 			return 0, entry_refusal
 		}
-		parts += int(read.kind == .Part)
+		parts       += int(read.kind == .Part)
 		name_length := int(canonical_bytes[offset + 1])
 		if index > 0 {
 			order := compare_name_bytes(canonical_bytes[previous_offset + 2:][:previous_length], canonical_bytes[offset + 2:][:name_length])
@@ -338,6 +351,7 @@ tree_validate :: proc "contextless" (canonical_bytes: []u8) -> (entry_count: int
 		previous_offset, previous_length = offset, name_length
 		offset = next
 	}
+
 	if len(canonical_bytes) > offset {
 		return 0, .Trailing_Bytes
 	}
@@ -366,10 +380,11 @@ tree_entry_count :: proc "contextless" (canonical_bytes: []u8) -> int {
 // the last part whose name is at most name, its place and the count of the
 // parts. found is false when name comes before the first part.
 tree_part_find :: proc "contextless" (canonical_bytes: []u8, name: string) -> (part: Tree_Entry, index: int, count: int, found: bool) {
-	count = tree_entry_count(canonical_bytes)
-	target := transmute([]u8)name
+	count   = tree_entry_count(canonical_bytes)
+	target := transmute([]u8) name
 	offset := HEADER_SIZE
-	for place in 0 ..< count {
+
+	for place in 0..<count {
 		entry, next, ok := tree_entry_next(canonical_bytes, offset)
 		if !ok {
 			return {}, 0, count, false
@@ -380,6 +395,7 @@ tree_part_find :: proc "contextless" (canonical_bytes: []u8, name: string) -> (p
 		part, index, found = entry, place, true
 		offset = next
 	}
+
 	return part, index, count, found
 }
 
@@ -389,11 +405,11 @@ FILE_NAME :: "source"
 file_tree :: proc "contextless" (hash: blake3.Hash) -> (blake3.Hash, bool) {
 	zero: blake3.Hash
 	if hash == zero do return {}, false
-	entry := tree_entry_make(.Object, FILE_NAME, hash) or { return {}, false }
+	entry   := tree_entry_make(.Object, FILE_NAME, hash) or { return {}, false }
 	entries := Tree_Entry.[entry]
 	buffer: [HEADER_SIZE + ENTRY_SIZE_MOST]u8
 	count := tree_encode(entries[:], buffer[:]) or { return {}, false }
-	tree := tree_hash(buffer[:count]) or { return {}, false }
+	tree  := tree_hash(buffer[:count]) or { return {}, false }
 	return tree, true
 }
 
@@ -427,12 +443,14 @@ tree_entry_at :: proc "contextless" (canonical_bytes: []u8, index: int) -> (entr
 		return {}, false
 	}
 	offset := HEADER_SIZE
-	for _ in 0 ..= index {
+
+	for _ in 0..=index {
 		entry, offset, ok = tree_entry_next(canonical_bytes, offset)
 		if !ok {
 			return {}, false
 		}
 	}
+
 	return entry, true
 }
 
@@ -450,7 +468,8 @@ tree_iterate :: proc "contextless" (
 		return .None
 	}
 	offset := HEADER_SIZE
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		entry, next, ok := tree_entry_next(canonical_bytes, offset)
 		if !ok {
 			return .Bad_Entry_Kind
@@ -460,6 +479,7 @@ tree_iterate :: proc "contextless" (
 		}
 		offset = next
 	}
+
 	return .None
 }
 
@@ -470,14 +490,15 @@ tree_lookup :: proc "contextless" (canonical_bytes: []u8, name: string) -> (entr
 	count := tree_validate(canonical_bytes) or validation_refusal {
 		return {}, false, validation_refusal
 	}
-	target := transmute([]u8)name
+	target := transmute([]u8) name
 	tree_name_validate(target) or name_refusal {
 		return {}, false, name_refusal
 	}
 	offset := HEADER_SIZE
-	for _ in 0 ..< count {
+
+	for _ in 0..<count {
 		name_length := int(canonical_bytes[offset + 1])
-		order := compare_name_bytes(canonical_bytes[offset + 2:][:name_length], target)
+		order       := compare_name_bytes(canonical_bytes[offset + 2:][:name_length], target)
 		if order == 0 {
 			decoded, _, ok := tree_entry_next(canonical_bytes, offset)
 			if !ok {
@@ -490,5 +511,6 @@ tree_lookup :: proc "contextless" (canonical_bytes: []u8, name: string) -> (entr
 		}
 		offset += ENTRY_FIXED_SIZE + name_length
 	}
+
 	return {}, false, .None
 }

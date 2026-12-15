@@ -34,13 +34,13 @@ ANSWER_BOUND_MILLISECONDS :: 2 * block.NO_ANSWER_BOUND_MILLISECONDS
 // The name of each member, as Status names it.
 @(rodata)
 STATUS_NAMES := [Status]string {
-	.Ok        = "Ok",
-	.Gone      = "Gone",
-	.Refused   = "Refused",
-	.Damaged   = "Damaged",
-	.Failed    = "Failed",
+	.Ok = "Ok",
+	.Gone = "Gone",
+	.Refused = "Refused",
+	.Damaged = "Damaged",
+	.Failed = "Failed",
 	.Too_Small = "Too_Small",
-	.Absent    = "Absent",
+	.Absent = "Absent",
 	.No_Answer = "No_Answer",
 }
 

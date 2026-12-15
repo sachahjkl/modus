@@ -37,8 +37,8 @@ Renderer_Handles :: struct {
 
 // The framebuffer of grid_terminal. Zero: serial_terminal, which has none.
 Renderer_Screen :: struct {
-	width:           u64,
-	height:          u64,
+	width:  u64,
+	height: u64,
 	pixels_per_line: u64,
 }
 

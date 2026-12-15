@@ -24,8 +24,8 @@ DEBUG_IMAGE_PATH :: "\\DEBUG\\OBJECTS.IMG"
 // stops the machine itself: a start never fails for the debug image. A failed
 // read gives its pages back.
 debug_image_read :: proc "contextless" (limit: u64) -> (address: u64, size: u64) {
-	services := system.boot_services
-	loaded_guid := EFI_LOADED_IMAGE_GUID
+	services         := system.boot_services
+	loaded_guid      := EFI_LOADED_IMAGE_GUID
 	file_system_guid := EFI_SIMPLE_FILE_SYSTEM_GUID
 	loaded: rawptr
 	if services.handle_protocol(image_handle, &loaded_guid, &loaded) != 0 || loaded == nil {
@@ -44,9 +44,11 @@ debug_image_read :: proc "contextless" (limit: u64) -> (address: u64, size: u64)
 	// a variable: the loop reads a string value.
 	path_text := DEBUG_IMAGE_PATH
 	path: [len(DEBUG_IMAGE_PATH) + 1]u16
-	for index in 0 ..< len(path_text) {
+
+	for index in 0..<len(path_text) {
 		path[index] = u16(path_text[index])
 	}
+
 	file: ^Efi_File
 	if volume.open(volume, &file, raw_data(path[:]), EFI_FILE_MODE_READ, 0) != 0 || file == nil {
 		print("boot program: the volume has no debug image\r\n")
@@ -74,6 +76,7 @@ debug_image_read :: proc "contextless" (limit: u64) -> (address: u64, size: u64)
 	}
 	intrinsics.mem_zero(rawptr(uintptr(address)), int(page_count * PAGE_SIZE))
 	done := u64(0)
+
 	for done < size {
 		count := uint(size - done)
 		if file.read(file, &count, rawptr(uintptr(address + done))) != 0 || count == 0 || u64(count) > size - done {
@@ -85,6 +88,7 @@ debug_image_read :: proc "contextless" (limit: u64) -> (address: u64, size: u64)
 		}
 		done += u64(count)
 	}
+
 	print("boot program: the debug image is in memory\r\n")
 	return address, size
 }

@@ -46,7 +46,7 @@ debug_names_of :: proc "contextless" (ctx: ^Context) -> (names: Debug_Names) {
 	if size == 0 || size > fixed_addresses.RANGE_SPAN {
 		return
 	}
-	bytes := ([^]u8)(uintptr(fixed_addresses.DEBUG_IMAGE_ADDRESS))
+	bytes      := ([^]u8)(uintptr(fixed_addresses.DEBUG_IMAGE_ADDRESS))
 	names.image = bytes[:size]
 	return
 }
@@ -59,11 +59,13 @@ debug_object_of :: proc "contextless" (names: ^Debug_Names, module_hash: [32]u8)
 	if names == nil || names.image == nil {
 		return nil
 	}
+
 	for &verdict in names.verdicts[:names.verdict_count] {
 		if verdict.module_hash == module_hash {
 			return verdict.object
 		}
 	}
+
 	found := debug_object_search(names.image, module_hash)
 	place := names.verdict_count
 	if place < DEBUG_OBJECT_VERDICT_CAPACITY {
@@ -86,6 +88,7 @@ debug_object_search :: proc "contextless" (debug_image: []u8, module_hash: [32]u
 	if !valid {
 		return nil
 	}
+
 	for &entry in entries[:min(len(entries), DEBUG_IMAGE_ENTRY_LIMIT)] {
 		if entry.offset % info.PAGE_SIZE != 0 {
 			continue
@@ -100,6 +103,7 @@ debug_object_search :: proc "contextless" (debug_image: []u8, module_hash: [32]u
 			return object
 		}
 	}
+
 	return nil
 }
 
@@ -113,8 +117,8 @@ place_write :: proc "contextless" (writer: ^Writer, object: []u8, offset: u64, m
 	if object == nil {
 		return false
 	}
-	looked := return_address && offset > 0 ? offset - 1 : offset
-	place := debug_object.place_of(object, looked)
+	looked := return_address && offset > 0 ?offset - 1: offset
+	place  := debug_object.place_of(object, looked)
 	if place.procedure == "" {
 		return false
 	}

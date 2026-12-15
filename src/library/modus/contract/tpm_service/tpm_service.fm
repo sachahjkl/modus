@@ -91,7 +91,7 @@ PIN_LIMIT :: 160
 Authorization :: enum u64 {
 	// The object opens to the policy of PCR 7 and PCR 11 alone: the machine
 	// key with no machine passphrase.
-	None  = 0,
+	None = 0,
 	// The object also needs the authorization value at
 	// REGION_AUTHORIZATION: the keys of a named principal, whose value comes
 	// from its passphrase, and the machine key under a machine passphrase,
@@ -102,7 +102,7 @@ Authorization :: enum u64 {
 
 // A command of the client, as the kind of a command record of the ring.
 Command :: enum u32 {
-	None   = 0, // Not a command: Operation_Unsupported.
+	None = 0, // Not a command: Operation_Unsupported.
 	// The region holds the secret at REGION_SECRET; values[0] is the
 	// word of an Authorization (with Authorization.Value, the value is at
 	// REGION_AUTHORIZATION); another word is refused with Argument_Refused. The
@@ -113,7 +113,7 @@ Command :: enum u32 {
 	// of the creation data at REGION_CREATION_DATA, values[4] the bytes of
 	// the creation ticket at REGION_CREATION_TICKET. The secret is erased
 	// from the region before the parts are written there.
-	Seal   = 1,
+	Seal = 1,
 	// values[0] to values[3]: the bytes of the public area, of the private
 	// area, of the creation data and of the creation ticket, at their
 	// places; values[4] the authorization, as for Seal. The service checks
@@ -235,11 +235,11 @@ Device_Step :: enum u64 {
 // The words of each step, for the log of a client.
 @(rodata)
 device_step_words := [Device_Step]string {
-	.None     = "no step",
+	.None = "no step",
 	.Locality = "the request of locality 0",
-	.Ready    = "the wait until the TPM is ready",
-	.Start    = "the end of the command",
-	.Answer   = "the read of the answer",
+	.Ready = "the wait until the TPM is ready",
+	.Start = "the end of the command",
+	.Answer = "the read of the answer",
 }
 
 // The border of the ring: a word becomes its member here only, and a word
@@ -253,6 +253,7 @@ command_of_word :: proc "contextless" (word: u32) -> (command: Command, ok: bool
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -262,6 +263,7 @@ authorization_of_word :: proc "contextless" (word: u64) -> (authorization: Autho
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -303,16 +305,18 @@ request_of_record :: proc "contextless" (kind: u32, values: [7]u64, source: Requ
 		if source != .Client_Ring {
 			return other_ring(command)
 		}
-		authorization_word = (command == .Seal || command == .Seal_Authorized) ? values[0] : values[4]
+		authorization_word = (command == .Seal || command == .Seal_Authorized) ?values[0]: values[4]
 	case .Owner_Protect:
 		if source != .Client_Ring {
 			return other_ring(command)
 		}
+
 		for value, place in values {
 			if value != 0 {
 				return {}, .Argument_Refused, errors.error_make(.Bad_Value, .None, i64(place + 1), i64(min(value, 1 << 62)))
 			}
 		}
+
 		return {command = .Owner_Protect, authorization = .None}, .Succeeded, {}
 	case .Measure_Start_Policy:
 		// A client of the TPM ring never extends a PCR: only the root
@@ -323,7 +327,7 @@ request_of_record :: proc "contextless" (kind: u32, values: [7]u64, source: Requ
 		return {command = .Measure_Start_Policy, authorization = .None}, .Succeeded, {}
 	}
 	authorization := authorization_of_word(authorization_word) or {
-		return {}, .Argument_Refused, errors.error_make(.Bad_Value, .None, (command == .Seal || command == .Seal_Authorized) ? 1 : UNSEAL_AUTHORIZATION_ARGUMENT, cast(i64)authorization_word, i64(max(Authorization)))
+		return {}, .Argument_Refused, errors.error_make(.Bad_Value, .None, (command == .Seal || command == .Seal_Authorized) ?1: UNSEAL_AUTHORIZATION_ARGUMENT, cast(i64) authorization_word, i64(max(Authorization)))
 	}
 	return {command = command, authorization = authorization}, .Succeeded, {}
 }
@@ -363,5 +367,6 @@ device_step_of_word :: proc "contextless" (word: u64) -> (step: Device_Step, ok:
 			return member, true
 		}
 	}
+
 	return {}, false
 }

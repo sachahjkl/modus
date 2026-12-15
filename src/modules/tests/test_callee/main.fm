@@ -13,10 +13,11 @@
 // load that fails for a missing import.
 #module test_callee
 
-double :: proc "c" (x: i64) -> i64 {return x * 2}
-triple :: proc "c" (x: i64) -> i64 {return x * 3}
+double :: proc "c" (x: i64) -> i64 { return x * 2 }
 
-operations := [2]proc "c" (x: i64) -> i64{double, triple}
+triple :: proc "c" (x: i64) -> i64 { return x * 3 }
+
+operations := [2]proc "c" (x: i64) -> i64 { double, triple }
 calls: i64
 
 // apply gives `operations[operation](x)`, plus the number of calls so far.

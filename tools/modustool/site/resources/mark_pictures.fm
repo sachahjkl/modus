@@ -71,11 +71,11 @@ mark_picture_refusal :: proc(picture: Mark_Picture) -> string {
 // mark_picture_drawing_size gives the size of the mark and the name under
 // it.
 mark_picture_drawing_size :: proc(picture: Mark_Picture) -> (width, height: int) {
-	heron := mark.mark_size(picture.mark_cell)
+	heron        := mark.mark_size(picture.mark_cell)
 	width, height = heron, heron
 	if picture.name_cell > 0 {
 		name_width, name_height := mark.name_size(picture.drawn_mark, picture.name_cell)
-		width = max(width, name_width)
+		width  = max(width, name_width)
 		height = heron + picture.gap + name_height
 	}
 	return
@@ -92,7 +92,7 @@ mark_picture_size :: proc(picture: Mark_Picture) -> (width, height: int) {
 // mark_picture_channels gives the bytes of a pixel of a picture: red,
 // green and blue, and alpha when it is transparent.
 mark_picture_channels :: proc(picture: Mark_Picture) -> int {
-	return picture.opaque ? 3 : 4
+	return picture.opaque ?3: 4
 }
 
 // mark_picture_pixels draws one picture with the cells of one frame of the
@@ -102,20 +102,21 @@ mark_picture_channels :: proc(picture: Mark_Picture) -> int {
 mark_picture_pixels :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells) -> []u8 {
 	width, height := mark_picture_size(picture)
 	drawing_width, drawing_height := mark_picture_drawing_size(picture)
-	left := (width - drawing_width) / 2
-	top := (height - drawing_height) / 2
-	heron := mark.mark_size(picture.mark_cell)
+	left       := (width - drawing_width) / 2
+	top        := (height - drawing_height) / 2
+	heron      := mark.mark_size(picture.mark_cell)
 	heron_left := left + (drawing_width - heron) / 2
 	name_width := 0
 	if picture.name_cell > 0 {
 		name_width, _ = mark.name_size(picture.drawn_mark, picture.name_cell)
 	}
 	name_left := left + (drawing_width - name_width) / 2
-	name_top := top + heron + picture.gap
-	channels := mark_picture_channels(picture)
-	pixels := rt.alloc_bytes(width * height * channels, 1)
-	for y in 0 ..< height {
-		for x in 0 ..< width {
+	name_top  := top + heron + picture.gap
+	channels  := mark_picture_channels(picture)
+	pixels    := rt.alloc_bytes(width * height * channels, 1)
+
+	for y in 0..<height {
+		for x in 0..<width {
 			c, covered := mark.cells_pixel(picture.drawn_mark, cells, picture.mark_cell, x - heron_left, y - top, picture.variant, picture.on_light)
 			if !covered && picture.name_cell > 0 {
 				c, covered = mark.name_pixel(picture.drawn_mark, picture.name_cell, x - name_left, y - name_top, picture.on_light)
@@ -135,6 +136,7 @@ mark_picture_pixels :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells) -> [
 			}
 		}
 	}
+
 	return pixels
 }
 
@@ -153,6 +155,7 @@ mark_pixels_png :: proc(name: string, width, height, channels: int, pixels: []u8
 			file = output
 		}
 	}
+
 	return file, true
 }
 
@@ -242,7 +245,7 @@ SITE_ICON_MASKABLE :: "icon_512_maskable.png"
 
 // The table of the uses: each file of the mark, with the variant that its
 // place wants (docs/DESIGN.md, "The variants of the mark", quotes it).
-mark_uses := Mark_Use .[
+mark_uses := Mark_Use.[
 	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 24, name_cell = 20, gap = 44, opaque = true, width = 1024, height = 1024}},
 	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus_light.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 24, name_cell = 20, gap = 44, on_light = true, opaque = true, width = 1024, height = 1024}},
 	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus_transparent.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 24, name_cell = 20, gap = 44, width = 1024, height = 1024}},
@@ -296,11 +299,13 @@ mark_uses := Mark_Use .[
 // kind, in the order of the table.
 mark_uses_pictures :: proc(place: Mark_Use_Place, kind: Mark_Use_Kind) -> []Mark_Picture {
 	pictures := rt.arr_make(Mark_Picture)
+
 	for use in mark_uses {
 		if use.place == place && use.kind == kind {
 			rt.arr_push(&pictures, use.picture)
 		}
 	}
+
 	return rt.arr_slice(&pictures)
 }
 
@@ -311,6 +316,7 @@ mark_use_picture :: proc(file_name: string) -> (picture: Mark_Picture, found: bo
 			return use.picture, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -319,6 +325,7 @@ mark_use_picture :: proc(file_name: string) -> (picture: Mark_Picture, found: bo
 // icon file, which has one row for each entry.
 mark_use_entries :: proc(file_name: string) -> (entries: []Mark_Picture, kind: Mark_Use_Kind) {
 	list := rt.arr_make(Mark_Picture)
+
 	for use in mark_uses {
 		if use.picture.file_name != file_name {
 			continue
@@ -328,6 +335,7 @@ mark_use_entries :: proc(file_name: string) -> (entries: []Mark_Picture, kind: M
 		}
 		rt.arr_push(&list, use.picture)
 	}
+
 	return rt.arr_slice(&list), kind
 }
 
@@ -341,7 +349,7 @@ mark_use_file :: proc(file_name: string) -> (file: []u8, ok: bool) {
 		rt.err_str(rt.fmt1("modustool: {} is not a file of the table of the uses of the mark\n", file_name))
 		return nil, false
 	}
-	still := mark.still_cells(entries[0].drawn_mark)
+	still   := mark.still_cells(entries[0].drawn_mark)
 	refusal := ""
 	switch kind {
 	case .Picture:
@@ -357,7 +365,7 @@ mark_use_file :: proc(file_name: string) -> (file: []u8, ok: bool) {
 	case .Vector_Of_Both_Schemes:
 		refusal = mark_vector_refusal(entries[0], true)
 		if refusal == "" {
-			return transmute([]u8)mark_picture_svg(entries[0], &still, true), true
+			return transmute([]u8) mark_picture_svg(entries[0], &still, true), true
 		}
 	}
 	rt.err_str(rt.fmt2("modustool: the file {} of the mark is refused: {}\n", file_name, refusal))
@@ -379,6 +387,7 @@ mark_use_site_path :: proc(use: Mark_Use) -> string {
 // them (site_mark_animation), which asks for them.
 mark_site_files :: proc() -> (files: collections.Map(string, []u8), ok: bool) {
 	files = rt.map_str_make([]u8)
+
 	for use in mark_uses {
 		if use.place == .Repository || use.place == .Build_Folder || use.kind == .Tile_Map || use.kind == .Tile_Map_Of_Frames {
 			continue
@@ -390,6 +399,7 @@ mark_site_files :: proc() -> (files: collections.Map(string, []u8), ok: bool) {
 		data := mark_use_file(use.picture.file_name) or_return
 		rt.map_str_set(&files, p, data)
 	}
+
 	return files, true
 }
 
@@ -404,17 +414,17 @@ Mark_What :: enum {
 
 // The name of each kind of request, as the command reads it.
 mark_what_names := [Mark_What]string {
-	.Still     = "still",
-	.Frame     = "frame",
+	.Still = "still",
+	.Frame = "frame",
 	.Animation = "animation",
-	.Tile_Map  = "tile_map",
-	.Table     = "table",
+	.Tile_Map = "tile_map",
+	.Table = "table",
 }
 
 // A request: what to draw, and how.
 Mark_Request :: struct {
-	what:          Mark_What,
-	picture:       Mark_Picture,
+	what:    Mark_What,
+	picture: Mark_Picture,
 	has_animation: bool, // The animation is named: a frame and an animation need it; a tile map is then of that animation only.
 	animation:     mark.Animation,
 	frame:         int, // The frame of the animation, from 1; 0 with a frame: the still heron.
@@ -457,7 +467,7 @@ mark_request_refusal :: proc(request: Mark_Request) -> string {
 	if refusal := mark_picture_refusal(request.picture); refusal != "" {
 		return refusal
 	}
-	req_format := mark_request_format(request)
+	req_format  := mark_request_format(request)
 	format_fits := false
 	switch request.what {
 	case .Still, .Frame:
@@ -537,7 +547,7 @@ mark_cells_file :: proc(request: Mark_Request, cells: ^mark.Mark_Cells) -> (file
 	case .ICO:
 		return mark_icon_file(mark_request_entries(request), cells)
 	case .SVG:
-		return transmute([]u8)mark_picture_svg(request.picture, cells, request.dark_rule), true
+		return transmute([]u8) mark_picture_svg(request.picture, cells, request.dark_rule), true
 	case .Usual, .PNG, .APNG, .JSON:
 	}
 	return mark_frame_png(request.picture, cells)
@@ -554,7 +564,7 @@ mark_generate :: proc(request: Mark_Request) -> (file: []u8, refusal: string) {
 	ok := false
 	switch request.what {
 	case .Still:
-		still := mark.still_cells(request.picture.drawn_mark)
+		still   := mark.still_cells(request.picture.drawn_mark)
 		file, ok = mark_cells_file(request, &still)
 	case .Frame:
 		cells := mark.animation_frame_cells(request.animation, request.frame) or {
@@ -576,7 +586,7 @@ mark_generate :: proc(request: Mark_Request) -> (file: []u8, refusal: string) {
 		rt.sb_write_byte(&b, '{')
 		mark_tile_map_table_fields_write(&b, &tile_map)
 		rt.sb_write(&b, "}\n")
-		file, ok = transmute([]u8)rt.sb_str(&b), true
+		file, ok = transmute([]u8) rt.sb_str(&b), true
 	}
 	if !ok {
 		return nil, "the encoder of the picture failed"

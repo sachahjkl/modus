@@ -995,16 +995,18 @@ chibicc_suite_assembles_validates_and_runs :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(parts.exports), 6)
 	testing.expect_value(t, module.count(file, .Exports), u32(7))
 
-	last := parts.segments[len(parts.segments) - 1]
+	last        := parts.segments[len(parts.segments) - 1]
 	memory_size := last.memory_offset + last.memory_size
 	mem, mem_ok := linux.memory_allocate(int(memory_size))
 	if !testing.expect(t, mem_ok, "the host gave no memory for the code") {
 		return
 	}
 	defer linux.memory_free(mem)
+
 	for segment in parts.segments {
 		copy(mem[segment.memory_offset:], segment.data)
 	}
+
 	testing.expect(t, linux.memory_protect(mem[:parts.segments[0].memory_size], linux.PROT_READ | linux.PROT_EXEC))
 
 	One_Arg :: proc "c" (a: i64) -> i64
@@ -1014,12 +1016,12 @@ chibicc_suite_assembles_validates_and_runs :: proc(t: ^testing.T) {
 	}
 
 	// Exports appear in emission order: small, bits, div64, sdiv, fib, fact.
-	small_fn := cast(One_Arg)export_at(mem, workspace, 0)
-	bits_fn := cast(Two_Args)export_at(mem, workspace, 1)
-	div64_fn := cast(Two_Args)export_at(mem, workspace, 2)
-	sdiv_fn := cast(Two_Args)export_at(mem, workspace, 3)
-	fib_fn := cast(One_Arg)export_at(mem, workspace, 4)
-	fact_fn := cast(One_Arg)export_at(mem, workspace, 5)
+	small_fn := cast(One_Arg) export_at(mem, workspace, 0)
+	bits_fn  := cast(Two_Args) export_at(mem, workspace, 1)
+	div64_fn := cast(Two_Args) export_at(mem, workspace, 2)
+	sdiv_fn  := cast(Two_Args) export_at(mem, workspace, 3)
+	fib_fn   := cast(One_Arg) export_at(mem, workspace, 4)
+	fact_fn  := cast(One_Arg) export_at(mem, workspace, 5)
 
 	// Factorial loop.
 	testing.expect_value(t, fact_fn(0), i64(1))
@@ -1112,20 +1114,22 @@ indexed_and_indirect_program_validates_and_runs :: proc(t: ^testing.T) {
 	testing.expect_value(t, written, size)
 	testing.expect_value(t, module.validate(file), module.Error.None)
 
-	last := parts.segments[len(parts.segments) - 1]
+	last        := parts.segments[len(parts.segments) - 1]
 	memory_size := last.memory_offset + last.memory_size
 	mem, mem_ok := linux.memory_allocate(int(memory_size))
 	if !testing.expect(t, mem_ok, "the host gave no memory for the code") {
 		return
 	}
 	defer linux.memory_free(mem)
+
 	for segment in parts.segments {
 		copy(mem[segment.memory_offset:], segment.data)
 	}
+
 	testing.expect(t, linux.memory_protect(mem[:parts.segments[0].memory_size], linux.PROT_READ | linux.PROT_EXEC))
 
 	One_Arg :: proc "c" (n: i64) -> i64
-	sum_table_fn := cast(One_Arg)rawptr(&mem[workspace.export_parts[0].code_offset])
+	sum_table_fn := cast(One_Arg) rawptr(&mem[workspace.export_parts[0].code_offset])
 	// count == 0 -> sum == 0 -> test sets ZF -> returns 1.
 	testing.expect_value(t, sum_table_fn(0), i64(1))
 	// i=0: -5*3 + 1000 = 985
@@ -1133,7 +1137,6 @@ indexed_and_indirect_program_validates_and_runs :: proc(t: ^testing.T) {
 	// i=0..3: (-5+10-2+4)*3 + (1000 + 10000 + 65535 + 1) = 21 + 76536 = 76557
 	testing.expect_value(t, sum_table_fn(4), i64(76557))
 }
-
 
 // Verbatim assembly emitted by the patched chibicc of modus for a program
 // with tables of addresses in its data (`quad` lines that the module
@@ -2076,16 +2079,18 @@ rebased_floating_and_atomic_program_validates_and_runs :: proc(t: ^testing.T) {
 	testing.expect_value(t, module.validate(file), module.Error.None)
 	testing.expect(t, module.count(file, .Rebases) > 0, "the file has a rebase table")
 
-	last := parts.segments[len(parts.segments) - 1]
+	last        := parts.segments[len(parts.segments) - 1]
 	memory_size := last.memory_offset + last.memory_size
 	mem, mem_ok := linux.memory_allocate(int(memory_size))
 	if !testing.expect(t, mem_ok, "the host gave no memory for the module") {
 		return
 	}
 	defer linux.memory_free(mem)
+
 	for segment in parts.segments {
 		copy(mem[segment.memory_offset:], segment.data)
 	}
+
 	// The load: the loader of modus adds the base to each rebase.
 	testing.expect_value(t, module.rebase(file, mem, uintptr(raw_data(mem))), module.Error.None)
 	testing.expect(t, linux.memory_protect(mem[:parts.segments[0].memory_size], linux.PROT_READ | linux.PROT_EXEC))
@@ -2099,54 +2104,55 @@ rebased_floating_and_atomic_program_validates_and_runs :: proc(t: ^testing.T) {
 				return &mem[export.code_offset]
 			}
 		}
+
 		return nil
 	}
 
 	// A table of function pointers, rebased.
-	apply := cast(Three_Args)export_named(mem, parts, "apply")
+	apply := cast(Three_Args) export_named(mem, parts, "apply")
 	testing.expect_value(t, apply(0, 7, 5), i64(12))
 	testing.expect_value(t, apply(1, 7, 5), i64(2))
 	testing.expect_value(t, apply(2, 7, 5), i64(35))
 	// A table of pointers to string literals, rebased.
-	name_byte := cast(Two_Args)export_named(mem, parts, "name_byte")
+	name_byte := cast(Two_Args) export_named(mem, parts, "name_byte")
 	testing.expect_value(t, name_byte(0, 0), i64('a'))
 	testing.expect_value(t, name_byte(1, 0), i64('s'))
 	testing.expect_value(t, name_byte(2, 2), i64('l'))
 	testing.expect_value(t, name_byte(2, 3), i64(0))
 	// A pointer into an array, with an offset: `quad numbers+8`.
-	middle_value := cast(One_Arg)export_named(mem, parts, "middle_value")
+	middle_value := cast(One_Arg) export_named(mem, parts, "middle_value")
 	testing.expect_value(t, middle_value(0), i64(20))
 	testing.expect_value(t, middle_value(1), i64(30))
 	testing.expect_value(t, middle_value(2), i64(40))
 	// Double arithmetic and the conversions of int and double.
-	average := cast(Two_Args)export_named(mem, parts, "average")
+	average := cast(Two_Args) export_named(mem, parts, "average")
 	testing.expect_value(t, average(3, 4), i64(35))
 	testing.expect_value(t, average(-3, -4), i64(-35))
 	testing.expect_value(t, average(0, 0), i64(0))
 	// Float arithmetic: 4 * 4 - 4 / 4, and 10 * 10 - 10 / 4 truncated.
-	scale := cast(One_Arg)export_named(mem, parts, "scale")
+	scale := cast(One_Arg) export_named(mem, parts, "scale")
 	testing.expect_value(t, scale(4), i64(15))
 	testing.expect_value(t, scale(10), i64(97))
 	testing.expect_value(t, scale(-2), i64(4))
 	// ucomisd and the flags of an unordered compare.
-	compare := cast(Two_Args)export_named(mem, parts, "compare")
+	compare := cast(Two_Args) export_named(mem, parts, "compare")
 	testing.expect_value(t, compare(1, 2), i64(1))
 	testing.expect_value(t, compare(2, 2), i64(2))
 	testing.expect_value(t, compare(3, 2), i64(4))
 	// long to float, float to double, unsigned long to double (`js 1f`):
 	// -1 is 2^64 - 1 unsigned, and the sum past 2^63 truncates to the
 	// integer indefinite value of cvttsd2si.
-	widen := cast(One_Arg)export_named(mem, parts, "widen")
+	widen := cast(One_Arg) export_named(mem, parts, "widen")
 	testing.expect_value(t, widen(3), i64(6))
 	testing.expect_value(t, widen(1 << 40), i64(1 << 41))
 	testing.expect_value(t, widen(-1), min(i64))
 	// xchg with memory.
-	exchange := cast(One_Arg)export_named(mem, parts, "exchange")
+	exchange := cast(One_Arg) export_named(mem, parts, "exchange")
 	testing.expect_value(t, exchange(9), i64(509))
 	testing.expect_value(t, exchange(-1), i64(499))
 	// lock cmpxchg: a swap that succeeds, and one that fails and writes
 	// the value that it found into `expected`.
-	swap_if := cast(Two_Args)export_named(mem, parts, "swap_if")
+	swap_if := cast(Two_Args) export_named(mem, parts, "swap_if")
 	testing.expect_value(t, swap_if(7, 3), i64(1037))
 	testing.expect_value(t, swap_if(6, 3), i64(77))
 }
@@ -2822,16 +2828,18 @@ floating_constant_program_validates_and_runs :: proc(t: ^testing.T) {
 	testing.expect_value(t, written, size)
 	testing.expect_value(t, module.validate(file), module.Error.None)
 
-	last := parts.segments[len(parts.segments) - 1]
+	last        := parts.segments[len(parts.segments) - 1]
 	memory_size := last.memory_offset + last.memory_size
 	mem, mem_ok := linux.memory_allocate(int(memory_size))
 	if !testing.expect(t, mem_ok, "the host gave no memory for the module") {
 		return
 	}
 	defer linux.memory_free(mem)
+
 	for segment in parts.segments {
 		copy(mem[segment.memory_offset:], segment.data)
 	}
+
 	testing.expect_value(t, module.rebase(file, mem, uintptr(raw_data(mem))), module.Error.None)
 	testing.expect(t, linux.memory_protect(mem[:parts.segments[0].memory_size], linux.PROT_READ | linux.PROT_EXEC))
 
@@ -2842,6 +2850,7 @@ floating_constant_program_validates_and_runs :: proc(t: ^testing.T) {
 				return &mem[export.code_offset]
 			}
 		}
+
 		return nil
 	}
 
@@ -2861,24 +2870,28 @@ floating_constant_program_validates_and_runs :: proc(t: ^testing.T) {
 		0x3FB999999999999A, // 0.1
 		0x8000000000000000, // -0.0
 	}
-	double_constant := cast(One_Arg)export_named(mem, parts, "double_constant")
+	double_constant := cast(One_Arg) export_named(mem, parts, "double_constant")
+
 	for bits, which in double_bits {
 		found := u64(double_constant(i64(which)))
 		testing.expect_value(t, found, bits)
 	}
+
 	float_bits := [4]u64 {
 		0x3FC00000, // 1.5f
 		0x3DCCCCCD, // 0.1f
 		0x7F7FFFFF, // 3.4028235e38f
 		0x40400000, // 0x1.8p+1f
 	}
-	float_constant := cast(One_Arg)export_named(mem, parts, "float_constant")
+	float_constant := cast(One_Arg) export_named(mem, parts, "float_constant")
+
 	for bits, which in float_bits {
 		found := u64(float_constant(i64(which)))
 		testing.expect_value(t, found, bits)
 	}
+
 	// value * pi * 0.5 * 1000 + 0.25 * 4, truncated toward zero.
-	scaled := cast(One_Arg)export_named(mem, parts, "scaled")
+	scaled := cast(One_Arg) export_named(mem, parts, "scaled")
 	testing.expect_value(t, scaled(0), i64(1))
 	testing.expect_value(t, scaled(1), i64(1571))
 	testing.expect_value(t, scaled(7), i64(10996))

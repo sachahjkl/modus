@@ -82,9 +82,9 @@ Disk_File_Input :: struct {
 
 // Decoded guest builder disk header returned by validate_disk_image.
 Disk_Header :: struct {
-	role:                 Guest_Disk_Role,
-	read_only:            bool,
-	entry_count:          u32,
+	role:        Guest_Disk_Role,
+	read_only:   bool,
+	entry_count: u32,
 	frozen_epoch_seconds: u64,
 	total_image_bytes:    u64,
 }
@@ -111,6 +111,7 @@ disk_image_required_size :: proc "contextless" (files: []Disk_File_Input) -> (si
 		return 0, false
 	}
 	total := u64(DISK_HEADER_SIZE) + u64(len(files)) * u64(DISK_ENTRY_SIZE)
+
 	for file in files {
 		payload_size := u64(len(file.content))
 		if payload_size > max(u64) - total {
@@ -118,6 +119,7 @@ disk_image_required_size :: proc "contextless" (files: []Disk_File_Input) -> (si
 		}
 		total += payload_size
 	}
+
 	return total, true
 }
 
@@ -144,13 +146,13 @@ pack_disk_image :: proc "contextless" (
 	// Pass 1: validate every path, strict UTF-8 sort order, uniqueness, and
 	// absence of file/directory prefix conflicts before writing any byte.
 	for file, index in files {
-		path_bytes := transmute([]u8)file.path
+		path_bytes := transmute([]u8) file.path
 		if !validate_relative_path(path_bytes, MAX_DISK_PATH_BYTES) {
 			return 0, .Invalid_Mount_Path
 		}
 		if index > 0 {
-			previous_path := transmute([]u8)files[index - 1].path
-			order := compare_path_bytes(previous_path, path_bytes)
+			previous_path := transmute([]u8) files[index - 1].path
+			order         := compare_path_bytes(previous_path, path_bytes)
 			if order == 0 {
 				return 0, .Duplicate_Input_Mount
 			}
@@ -158,6 +160,7 @@ pack_disk_image :: proc "contextless" (
 				return 0, .Malformed_Disk_Image
 			}
 		}
+
 		// Binary search earlier sorted entries for every strict directory
 		// prefix of path_bytes: characters below '/' (such as '-' and '.')
 		// can sort between "a" and "a/file", so prefix lookup runs in
@@ -166,12 +169,13 @@ pack_disk_image :: proc "contextless" (
 			if path_bytes[slash] != '/' {
 				continue
 			}
-			prefix := path_bytes[:slash]
+			prefix    := path_bytes[:slash]
 			low, high := 0, index
+
 			for low < high {
-				mid := low + (high - low) / 2
-				mid_path := transmute([]u8)files[mid].path
-				cmp := compare_path_bytes(mid_path, prefix)
+				mid      := low + (high - low) / 2
+				mid_path := transmute([]u8) files[mid].path
+				cmp      := compare_path_bytes(mid_path, prefix)
 				if cmp == 0 {
 					return 0, .Duplicate_Input_Mount
 				}
@@ -188,6 +192,7 @@ pack_disk_image :: proc "contextless" (
 	for &value in disk_buffer[:required] {
 		value = 0
 	}
+
 	format_header.header_write(disk_buffer, .Guest_Builder_Disk)
 	byte_order.write_u32_little_endian(disk_buffer, 12, u32(checked_role))
 	flags := u32(0)
@@ -203,9 +208,10 @@ pack_disk_image :: proc "contextless" (
 	byte_order.write_u64_little_endian(disk_buffer, 32, required)
 
 	data_cursor := u64(DISK_HEADER_SIZE) + u64(len(files)) * u64(DISK_ENTRY_SIZE)
+
 	for file, index in files {
 		entry_offset := DISK_HEADER_SIZE + index * DISK_ENTRY_SIZE
-		path_bytes := transmute([]u8)file.path
+		path_bytes   := transmute([]u8) file.path
 		byte_order.write_u16_little_endian(disk_buffer, entry_offset, u16(len(path_bytes)))
 		byte_order.write_u16_little_endian(disk_buffer, entry_offset + 2, 0)
 		copy(disk_buffer[entry_offset + 4:][:len(path_bytes)], path_bytes)
@@ -219,6 +225,7 @@ pack_disk_image :: proc "contextless" (
 			data_cursor += payload_size
 		}
 	}
+
 	return int(required), .None
 }
 
@@ -250,7 +257,7 @@ validate_disk_image :: proc "contextless" (
 	if !format_header.accepted(format_header.header_read(image, .Guest_Builder_Disk)) {
 		return {}, .Malformed_Disk_Image
 	}
-	role_word := byte_order.read_u32_little_endian(image, 12)
+	role_word     := byte_order.read_u32_little_endian(image, 12)
 	role, role_ok := guest_disk_role_of_word(u64(role_word))
 	if !role_ok || role != checked_expected {
 		return {}, .Malformed_Disk_Image
@@ -275,12 +282,14 @@ validate_disk_image :: proc "contextless" (
 		return {}, .Malformed_Disk_Image
 	}
 	frozen_epoch_seconds := byte_order.read_u64_little_endian(image, 24)
-	total_image_bytes := byte_order.read_u64_little_endian(image, 32)
+	total_image_bytes    := byte_order.read_u64_little_endian(image, 32)
+
 	for pad in image[40:DISK_HEADER_SIZE] {
 		if pad != 0 {
 			return {}, .Malformed_Disk_Image
 		}
 	}
+
 	if size_bound > 0 && total_image_bytes > size_bound {
 		return {}, .Output_Too_Large
 	}
@@ -288,6 +297,7 @@ validate_disk_image :: proc "contextless" (
 	if total_image_bytes < directory_end || total_image_bytes > u64(len(image)) {
 		return {}, .Malformed_Disk_Image
 	}
+
 	// Trailing bytes past total_image_bytes in a fixed-size block device must
 	// remain zero so no unverified side-channel data survives in the image.
 	for trailing in image[total_image_bytes:] {
@@ -298,9 +308,10 @@ validate_disk_image :: proc "contextless" (
 
 	previous_path: []u8
 	extent_floor := directory_end
-	for index in 0 ..< int(entry_count) {
+
+	for index in 0..<int(entry_count) {
 		entry_offset := DISK_HEADER_SIZE + index * DISK_ENTRY_SIZE
-		path_length := int(byte_order.read_u16_little_endian(image, entry_offset))
+		path_length  := int(byte_order.read_u16_little_endian(image, entry_offset))
 		if path_length == 0 || path_length > MAX_DISK_PATH_BYTES {
 			return {}, .Malformed_Disk_Image
 		}
@@ -311,31 +322,35 @@ validate_disk_image :: proc "contextless" (
 		if !validate_relative_path(path_slice, MAX_DISK_PATH_BYTES) {
 			return {}, .Malformed_Disk_Image
 		}
+
 		for pad in image[entry_offset + 4 + path_length:entry_offset + DISK_ENTRY_DATA_OFFSET_AT] {
 			if pad != 0 {
 				return {}, .Malformed_Disk_Image
 			}
 		}
+
 		if index > 0 {
 			order := compare_path_bytes(previous_path, path_slice)
 			if order >= 0 {
 				return {}, .Malformed_Disk_Image
 			}
 		}
+
 		// Binary search earlier sorted entries for every strict directory
 		// prefix of path_slice in O(depth * log N).
 		for slash := 0; slash < len(path_slice); slash += 1 {
 			if path_slice[slash] != '/' {
 				continue
 			}
-			prefix := path_slice[:slash]
+			prefix    := path_slice[:slash]
 			low, high := 0, index
+
 			for low < high {
-				mid := low + (high - low) / 2
+				mid        := low + (high - low) / 2
 				mid_offset := DISK_HEADER_SIZE + mid * DISK_ENTRY_SIZE
 				mid_length := int(byte_order.read_u16_little_endian(image, mid_offset))
-				mid_path := image[mid_offset + 4:][:mid_length]
-				cmp := compare_path_bytes(mid_path, prefix)
+				mid_path   := image[mid_offset + 4:][:mid_length]
+				cmp        := compare_path_bytes(mid_path, prefix)
 				if cmp == 0 {
 					return {}, .Malformed_Disk_Image
 				}
@@ -346,8 +361,9 @@ validate_disk_image :: proc "contextless" (
 				}
 			}
 		}
+
 		data_offset := byte_order.read_u64_little_endian(image, entry_offset + DISK_ENTRY_DATA_OFFSET_AT)
-		data_size := byte_order.read_u64_little_endian(image, entry_offset + DISK_ENTRY_DATA_SIZE_AT)
+		data_size   := byte_order.read_u64_little_endian(image, entry_offset + DISK_ENTRY_DATA_SIZE_AT)
 		if data_offset < extent_floor || data_offset > total_image_bytes {
 			return {}, .Malformed_Disk_Image
 		}
@@ -363,14 +379,15 @@ validate_disk_image :: proc "contextless" (
 		}
 		previous_path = path_slice
 	}
+
 	if extent_floor != total_image_bytes {
 		return {}, .Malformed_Disk_Image
 	}
 
 	return Disk_Header {
-		role                 = role,
-		read_only            = read_only,
-		entry_count          = entry_count,
+		role        = role,
+		read_only   = read_only,
+		entry_count = entry_count,
 		frozen_epoch_seconds = frozen_epoch_seconds,
 		total_image_bytes    = total_image_bytes,
 	}, .None
@@ -394,9 +411,9 @@ disk_image_entry_at :: proc "contextless" (image: []u8, index: int) -> (entry: D
 	if path_length == 0 || path_length > MAX_DISK_PATH_BYTES {
 		return {}, false
 	}
-	entry.path = string(image[entry_offset + 4:][:path_length])
+	entry.path        = string(image[entry_offset + 4:][:path_length])
 	entry.data_offset = byte_order.read_u64_little_endian(image, entry_offset + DISK_ENTRY_DATA_OFFSET_AT)
-	entry.data_size = byte_order.read_u64_little_endian(image, entry_offset + DISK_ENTRY_DATA_SIZE_AT)
+	entry.data_size   = byte_order.read_u64_little_endian(image, entry_offset + DISK_ENTRY_DATA_SIZE_AT)
 	copy(entry.content_hash[:], image[entry_offset + DISK_ENTRY_HASH_AT:][:blake3.HASH_SIZE])
 	return entry, true
 }
@@ -405,11 +422,12 @@ disk_image_entry_at :: proc "contextless" (image: []u8, index: int) -> (entry: D
 // the suffix after '/', or returns has_slash = false when remainder is a leaf.
 @(private = "file")
 path_first_segment :: proc "contextless" (remainder: []u8) -> (segment: []u8, has_slash: bool) {
-	for index in 0 ..< len(remainder) {
+	for index in 0..<len(remainder) {
 		if remainder[index] == '/' {
 			return remainder[:index], true
 		}
 	}
+
 	return remainder, false
 }
 
@@ -419,11 +437,13 @@ bytes_equal :: proc "contextless" (left, right: []u8) -> bool {
 	if len(left) != len(right) {
 		return false
 	}
-	for index in 0 ..< len(left) {
+
+	for index in 0..<len(left) {
 		if left[index] != right[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -458,15 +478,16 @@ build_tree_level :: proc "contextless" (
 		return 0, {}, .Output_Extraction_Failed
 	}
 	level_entries := &workspace.level_entries[depth]
-	node_count := 0
-	cursor := start
+	node_count    := 0
+	cursor        := start
+
 	for cursor < end {
 		entry_view, entry_ok := disk_image_entry_at(image, cursor)
 		if !entry_ok || prefix_length >= len(entry_view.path) {
 			return 0, {}, .Output_Extraction_Failed
 		}
-		path_bytes := transmute([]u8)entry_view.path
-		remainder := path_bytes[prefix_length:]
+		path_bytes := transmute([]u8) entry_view.path
+		remainder  := path_bytes[prefix_length:]
 		segment, has_slash := path_first_segment(remainder)
 		if node_count >= MAX_NODE_ENTRIES {
 			return 0, {}, .Output_Extraction_Failed
@@ -477,25 +498,27 @@ build_tree_level :: proc "contextless" (
 			}
 			level_entries[node_count] = made
 			node_count += 1
-			cursor += 1
+			cursor     += 1
 			if visitor.visit != nil && !visitor.visit(.Object, entry_view.content_hash, image[entry_view.data_offset:][:entry_view.data_size], visitor.user_data) {
 				return 0, {}, .Output_Extraction_Failed
 			}
 		} else {
 			// Gather the contiguous range of entries sharing this subdirectory segment.
 			group_end := cursor + 1
+
 			for group_end < end {
 				next_view, next_ok := disk_image_entry_at(image, group_end)
 				if !next_ok || prefix_length >= len(next_view.path) {
 					return 0, {}, .Output_Extraction_Failed
 				}
-				next_bytes := transmute([]u8)next_view.path
+				next_bytes := transmute([]u8) next_view.path
 				next_segment, next_has_slash := path_first_segment(next_bytes[prefix_length:])
 				if !next_has_slash || !bytes_equal(segment, next_segment) {
 					break
 				}
 				group_end += 1
 			}
+
 			_, child_hash, child_refusal := build_tree_level(
 				image,
 				cursor,
@@ -514,16 +537,17 @@ build_tree_level :: proc "contextless" (
 			}
 			level_entries[node_count] = made
 			node_count += 1
-			cursor = group_end
+			cursor      = group_end
 		}
 	}
 
 	// Sort node entries by canonical UTF-8 name order: directory "a" sorts
 	// after "a-b" in full-path order ('/' > '-') but before "a-b" as a tree name.
 	for i := 1; i < node_count; i += 1 {
-		current := level_entries[i]
+		current      := level_entries[i]
 		current_name := current.name[:current.name_length]
 		j := i - 1
+
 		for j >= 0 {
 			other_name := level_entries[j].name[:level_entries[j].name_length]
 			if tree_hash.compare_name_bytes(other_name, current_name) <= 0 {
@@ -532,6 +556,7 @@ build_tree_level :: proc "contextless" (
 			level_entries[j + 1] = level_entries[j]
 			j -= 1
 		}
+
 		level_entries[j + 1] = current
 	}
 
@@ -603,13 +628,13 @@ unpack_output_disk_visit :: proc "contextless" (
 // sorted entries one at a time directly into a backing slice (or memory-mapped
 // storage buffer) without keeping every input slice live simultaneously.
 Disk_Stream_Writer :: struct {
-	disk:                 []u8,
-	role:                 Guest_Disk_Role,
+	disk: []u8,
+	role: Guest_Disk_Role,
 	frozen_epoch_seconds: u64,
 	expected_entries:     u32,
 	written_entries:      u32,
-	data_cursor:          u64,
-	active:               bool,
+	data_cursor: u64,
+	active:      bool,
 }
 
 // disk_stream_begin prepares writer to stream expected_entries sorted files
@@ -635,16 +660,18 @@ disk_stream_begin :: proc "contextless" (
 	if directory_end > u64(len(disk_buffer)) {
 		return .Output_Too_Large
 	}
+
 	for &value in disk_buffer[:directory_end] {
 		value = 0
 	}
+
 	writer^ = {
-		disk                 = disk_buffer,
-		role                 = checked_role,
+		disk = disk_buffer,
+		role = checked_role,
 		frozen_epoch_seconds = frozen_epoch_seconds,
 		expected_entries     = expected_entries,
-		data_cursor          = directory_end,
-		active               = true,
+		data_cursor = directory_end,
+		active      = true,
 	}
 	return .None
 }
@@ -662,7 +689,7 @@ disk_stream_write_entry :: proc "contextless" (
 	if writer.written_entries >= writer.expected_entries {
 		return .Too_Many_Inputs
 	}
-	path_bytes := transmute([]u8)path
+	path_bytes := transmute([]u8) path
 	if !validate_relative_path(path_bytes, MAX_DISK_PATH_BYTES) {
 		return .Invalid_Mount_Path
 	}
@@ -670,8 +697,8 @@ disk_stream_write_entry :: proc "contextless" (
 	if index > 0 {
 		prev_offset := DISK_HEADER_SIZE + (index - 1) * DISK_ENTRY_SIZE
 		prev_length := int(byte_order.read_u16_little_endian(writer.disk, prev_offset))
-		prev_path := writer.disk[prev_offset + 4:][:prev_length]
-		order := compare_path_bytes(prev_path, path_bytes)
+		prev_path   := writer.disk[prev_offset + 4:][:prev_length]
+		order       := compare_path_bytes(prev_path, path_bytes)
 		if order == 0 {
 			return .Duplicate_Input_Mount
 		}
@@ -679,18 +706,20 @@ disk_stream_write_entry :: proc "contextless" (
 			return .Malformed_Disk_Image
 		}
 	}
+
 	for slash := 0; slash < len(path_bytes); slash += 1 {
 		if path_bytes[slash] != '/' {
 			continue
 		}
-		prefix := path_bytes[:slash]
+		prefix    := path_bytes[:slash]
 		low, high := 0, index
+
 		for low < high {
-			mid := low + (high - low) / 2
+			mid        := low + (high - low) / 2
 			mid_offset := DISK_HEADER_SIZE + mid * DISK_ENTRY_SIZE
 			mid_length := int(byte_order.read_u16_little_endian(writer.disk, mid_offset))
-			mid_path := writer.disk[mid_offset + 4:][:mid_length]
-			cmp := compare_path_bytes(mid_path, prefix)
+			mid_path   := writer.disk[mid_offset + 4:][:mid_length]
+			cmp        := compare_path_bytes(mid_path, prefix)
 			if cmp == 0 {
 				return .Duplicate_Input_Mount
 			}
@@ -701,6 +730,7 @@ disk_stream_write_entry :: proc "contextless" (
 			}
 		}
 	}
+
 	payload_size := u64(len(content))
 	if payload_size > u64(len(writer.disk)) - writer.data_cursor {
 		return .Output_Too_Large
@@ -740,10 +770,12 @@ disk_stream_finish :: proc "contextless" (writer: ^Disk_Stream_Writer) -> (total
 	byte_order.write_u32_little_endian(writer.disk, 20, writer.expected_entries)
 	byte_order.write_u64_little_endian(writer.disk, 24, writer.frozen_epoch_seconds)
 	byte_order.write_u64_little_endian(writer.disk, 32, writer.data_cursor)
+
 	for &value in writer.disk[writer.data_cursor:] {
 		value = 0
 	}
-	total := writer.data_cursor
+
+	total        := writer.data_cursor
 	writer.active = false
 	return total, .None
 }

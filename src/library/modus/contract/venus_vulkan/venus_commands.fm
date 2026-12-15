@@ -24,13 +24,13 @@ Rect_2D :: struct {
 Buffer_Copy :: struct {
 	source_offset:      u64,
 	destination_offset: u64,
-	size:               u64,
+	size: u64,
 }
 
 Image_Subresource_Range :: struct {
-	aspects:          Image_Aspects,
-	base_mip_level:   u32,
-	level_count:      u32,
+	aspects:        Image_Aspects,
+	base_mip_level: u32,
+	level_count:    u32,
 	base_array_layer: u32,
 	layer_count:      u32,
 }
@@ -39,16 +39,16 @@ Buffer_Image_Copy :: struct {
 	buffer_offset:       u64,
 	buffer_row_length:   u32,
 	buffer_image_height: u32,
-	aspects:             Image_Aspects,
-	mip_level:           u32,
-	base_array_layer:    u32,
-	layer_count:         u32,
-	image_x:             i32,
-	image_y:             i32,
-	image_z:             i32,
-	width:               u32,
-	height:              u32,
-	depth:               u32,
+	aspects:   Image_Aspects,
+	mip_level: u32,
+	base_array_layer: u32,
+	layer_count:      u32,
+	image_x: i32,
+	image_y: i32,
+	image_z: i32,
+	width:   u32,
+	height:  u32,
+	depth:   u32,
 }
 
 // One clear value of a render pass: a color as four 32-bit words (the bits of
@@ -65,12 +65,12 @@ Clear_Depth_Stencil :: struct {
 
 // VkRingCreateInfoMESA: where the ring lives in a blob resource.
 Ring_Create_Info :: struct {
-	resource_id:   u32,
-	offset:        u64,
-	size:          u64,
-	idle_timeout:  u64,
-	head_offset:   u64,
-	tail_offset:   u64,
+	resource_id:  u32,
+	offset:       u64,
+	size:         u64,
+	idle_timeout: u64,
+	head_offset:  u64,
+	tail_offset:  u64,
 	status_offset: u64,
 	buffer_offset: u64,
 	buffer_size:   u64,
@@ -79,18 +79,20 @@ Ring_Create_Info :: struct {
 }
 
 @(private)
-REPLY :: Command_Flags{.Generate_Reply}
+REPLY :: Command_Flags {.Generate_Reply}
 
 @(private)
 string_check :: proc "contextless" (text: string) -> Venus_Problem {
 	if len(text) + 1 > MAX_STRING_BYTES {
 		return .String_Too_Long
 	}
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		if text[index] == 0 {
 			return .String_Unterminated
 		}
 	}
+
 	return .None
 }
 
@@ -99,11 +101,13 @@ objects_check :: proc "contextless" (ids: []Object_Id) -> Venus_Problem {
 	if len(ids) == 0 || len(ids) > MAX_ARRAY_ELEMENTS {
 		return .Count_Out_Of_Range
 	}
+
 	for id in ids {
 		if id == 0 {
 			return .Zero_Object_Id
 		}
 	}
+
 	return .None
 }
 
@@ -156,9 +160,11 @@ encode_enumerate_physical_devices :: proc "contextless" (encoder: ^Encoder, inst
 	put_pointer(encoder, true)
 	put_u32(encoder, u32(len(physical_devices)))
 	put_array_size(encoder, u64(len(physical_devices)))
+
 	for id in physical_devices {
 		put_object(encoder, id)
 	}
+
 	return command_end(encoder, mark)
 }
 
@@ -173,11 +179,13 @@ encode_get_physical_device_properties :: proc "contextless" (encoder: ^Encoder, 
 	put_pointer(encoder, true)
 	put_array_size(encoder, PHYSICAL_DEVICE_NAME_BYTES)
 	put_array_size(encoder, UUID_BYTES)
+
 	for field in LIMIT_FIELDS {
 		if field.count > 1 {
 			put_array_size(encoder, u64(field.count))
 		}
 	}
+
 	return command_end(encoder, mark)
 }
 
@@ -215,7 +223,7 @@ encode_create_device :: proc "contextless" (encoder: ^Encoder, physical_device, 
 
 // encode_get_device_queue_2 writes vkGetDeviceQueue2 and binds the id of the
 // queue. The renderer refuses vkGetDeviceQueue and a second call for a queue.
-encode_get_device_queue_2 :: proc "contextless" (encoder: ^Encoder, device: Object_Id, queue_family_index, queue_index: u32, queue: Object_Id, flags := Command_Flags{}) -> Venus_Problem {
+encode_get_device_queue_2 :: proc "contextless" (encoder: ^Encoder, device: Object_Id, queue_family_index, queue_index: u32, queue: Object_Id, flags := Command_Flags {}) -> Venus_Problem {
 	if device == 0 || queue == 0 {
 		return .Zero_Object_Id
 	}
@@ -239,7 +247,7 @@ encode_create_buffer :: proc "contextless" (encoder: ^Encoder, device, buffer: O
 	if size == 0 {
 		return .Zero_Extent
 	}
-	usage_word := transmute(u32)usage
+	usage_word := transmute(u32) usage
 	if usage_word == 0 || usage_word & ~BUFFER_USAGE_KNOWN_BITS != 0 {
 		return .Unknown_Flag_Bits
 	}
@@ -297,14 +305,14 @@ encode_create_command_pool :: proc "contextless" (encoder: ^Encoder, device, com
 	if device == 0 || command_pool == 0 {
 		return .Zero_Object_Id
 	}
-	if transmute(u32)pool_flags & ~COMMAND_POOL_KNOWN_BITS != 0 {
+	if transmute(u32) pool_flags & ~COMMAND_POOL_KNOWN_BITS != 0 {
 		return .Unknown_Flag_Bits
 	}
 	mark := command_begin(encoder, .Create_Command_Pool, flags) or_return
 	put_object(encoder, device)
 	put_pointer(encoder, true)
 	put_structure(encoder, .Command_Pool_Create_Info)
-	put_u32(encoder, transmute(u32)pool_flags)
+	put_u32(encoder, transmute(u32) pool_flags)
 	put_u32(encoder, queue_family_index)
 	put_pointer(encoder, false) // pAllocator
 	put_pointer(encoder, true)
@@ -332,32 +340,34 @@ encode_allocate_command_buffers :: proc "contextless" (encoder: ^Encoder, device
 	put_i32(encoder, i32(level))
 	put_u32(encoder, u32(len(command_buffers)))
 	put_array_size(encoder, u64(len(command_buffers)))
+
 	for id in command_buffers {
 		put_object(encoder, id)
 	}
+
 	return command_end(encoder, mark)
 }
 
 // encode_begin_command_buffer writes vkBeginCommandBuffer for a primary
 // command buffer: no inheritance info.
-encode_begin_command_buffer :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, usage: Command_Buffer_Usage, flags := Command_Flags{}) -> Venus_Problem {
+encode_begin_command_buffer :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, usage: Command_Buffer_Usage, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 {
 		return .Zero_Object_Id
 	}
-	if transmute(u32)usage & ~COMMAND_BUFFER_USAGE_KNOWN_BITS != 0 {
+	if transmute(u32) usage & ~COMMAND_BUFFER_USAGE_KNOWN_BITS != 0 {
 		return .Unknown_Flag_Bits
 	}
 	mark := command_begin(encoder, .Begin_Command_Buffer, flags) or_return
 	put_object(encoder, command_buffer)
 	put_pointer(encoder, true)
 	put_structure(encoder, .Command_Buffer_Begin_Info)
-	put_u32(encoder, transmute(u32)usage)
+	put_u32(encoder, transmute(u32) usage)
 	put_pointer(encoder, false) // pInheritanceInfo
 	return command_end(encoder, mark)
 }
 
 // encode_end_command_buffer writes vkEndCommandBuffer.
-encode_end_command_buffer :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, flags := Command_Flags{}) -> Venus_Problem {
+encode_end_command_buffer :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 {
 		return .Zero_Object_Id
 	}
@@ -367,35 +377,39 @@ encode_end_command_buffer :: proc "contextless" (encoder: ^Encoder, command_buff
 }
 
 // encode_cmd_copy_buffer writes vkCmdCopyBuffer.
-encode_cmd_copy_buffer :: proc "contextless" (encoder: ^Encoder, command_buffer, source, destination: Object_Id, regions: []Buffer_Copy, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_copy_buffer :: proc "contextless" (encoder: ^Encoder, command_buffer, source, destination: Object_Id, regions: []Buffer_Copy, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 || source == 0 || destination == 0 {
 		return .Zero_Object_Id
 	}
 	if len(regions) == 0 || len(regions) > MAX_ARRAY_ELEMENTS {
 		return .Count_Out_Of_Range
 	}
+
 	for region in regions {
 		if region.size == 0 {
 			return .Zero_Extent
 		}
 	}
+
 	mark := command_begin(encoder, .Cmd_Copy_Buffer, flags) or_return
 	put_object(encoder, command_buffer)
 	put_object(encoder, source)
 	put_object(encoder, destination)
 	put_u32(encoder, u32(len(regions)))
 	put_array_size(encoder, u64(len(regions)))
+
 	for region in regions {
 		put_u64(encoder, region.source_offset)
 		put_u64(encoder, region.destination_offset)
 		put_u64(encoder, region.size)
 	}
+
 	return command_end(encoder, mark)
 }
 
 @(private)
 range_check :: proc "contextless" (range: Image_Subresource_Range) -> Venus_Problem {
-	aspect_word := transmute(u32)range.aspects
+	aspect_word := transmute(u32) range.aspects
 	if aspect_word == 0 || aspect_word & ~IMAGE_ASPECT_KNOWN_BITS != 0 {
 		return .Unknown_Flag_Bits
 	}
@@ -408,7 +422,7 @@ range_check :: proc "contextless" (range: Image_Subresource_Range) -> Venus_Prob
 // encode_cmd_clear_color_image writes vkCmdClearColorImage. The color travels
 // as the uint32 member of VkClearColorValue, its default union tag, so the
 // bits of each float arrive unchanged.
-encode_cmd_clear_color_image :: proc "contextless" (encoder: ^Encoder, command_buffer, image: Object_Id, layout: Image_Layout, color: [4]u32, range: Image_Subresource_Range, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_clear_color_image :: proc "contextless" (encoder: ^Encoder, command_buffer, image: Object_Id, layout: Image_Layout, color: [4]u32, range: Image_Subresource_Range, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 || image == 0 {
 		return .Zero_Object_Id
 	}
@@ -426,7 +440,7 @@ encode_cmd_clear_color_image :: proc "contextless" (encoder: ^Encoder, command_b
 	put_clear_color(encoder, color)
 	put_u32(encoder, 1) // rangeCount
 	put_array_size(encoder, 1)
-	put_u32(encoder, transmute(u32)range.aspects)
+	put_u32(encoder, transmute(u32) range.aspects)
 	put_u32(encoder, range.base_mip_level)
 	put_u32(encoder, range.level_count)
 	put_u32(encoder, range.base_array_layer)
@@ -438,6 +452,7 @@ encode_cmd_clear_color_image :: proc "contextless" (encoder: ^Encoder, command_b
 put_clear_color :: proc "contextless" (encoder: ^Encoder, color: [4]u32) {
 	put_u32(encoder, u32(Clear_Color_Tag.Unsigned_32))
 	put_array_size(encoder, 4)
+
 	for word in color {
 		put_u32(encoder, word)
 	}
@@ -445,7 +460,7 @@ put_clear_color :: proc "contextless" (encoder: ^Encoder, color: [4]u32) {
 
 // encode_cmd_begin_render_pass writes vkCmdBeginRenderPass with inline
 // subpass contents.
-encode_cmd_begin_render_pass :: proc "contextless" (encoder: ^Encoder, command_buffer, render_pass, framebuffer: Object_Id, render_area: Rect_2D, clear_values: []Clear_Value, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_begin_render_pass :: proc "contextless" (encoder: ^Encoder, command_buffer, render_pass, framebuffer: Object_Id, render_area: Rect_2D, clear_values: []Clear_Value, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 || render_pass == 0 || framebuffer == 0 {
 		return .Zero_Object_Id
 	}
@@ -455,11 +470,13 @@ encode_cmd_begin_render_pass :: proc "contextless" (encoder: ^Encoder, command_b
 	if len(clear_values) > MAX_ARRAY_ELEMENTS {
 		return .Count_Out_Of_Range
 	}
+
 	for value in clear_values {
 		if value == nil {
 			return .Unknown_Union_Tag
 		}
 	}
+
 	mark := command_begin(encoder, .Cmd_Begin_Render_Pass, flags) or_return
 	put_object(encoder, command_buffer)
 	put_pointer(encoder, true)
@@ -472,6 +489,7 @@ encode_cmd_begin_render_pass :: proc "contextless" (encoder: ^Encoder, command_b
 	put_u32(encoder, render_area.height)
 	put_u32(encoder, u32(len(clear_values)))
 	put_array_size(encoder, u64(len(clear_values)))
+
 	for value in clear_values {
 		switch clear in value {
 		case [4]u32:
@@ -483,11 +501,12 @@ encode_cmd_begin_render_pass :: proc "contextless" (encoder: ^Encoder, command_b
 			put_u32(encoder, clear.stencil)
 		}
 	}
+
 	put_i32(encoder, i32(Subpass_Contents.Inline))
 	return command_end(encoder, mark)
 }
 
-encode_cmd_end_render_pass :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_end_render_pass :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 {
 		return .Zero_Object_Id
 	}
@@ -496,7 +515,7 @@ encode_cmd_end_render_pass :: proc "contextless" (encoder: ^Encoder, command_buf
 	return command_end(encoder, mark)
 }
 
-encode_cmd_bind_pipeline :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, bind_point: Pipeline_Bind_Point, pipeline: Object_Id, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_bind_pipeline :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, bind_point: Pipeline_Bind_Point, pipeline: Object_Id, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 || pipeline == 0 {
 		return .Zero_Object_Id
 	}
@@ -510,7 +529,7 @@ encode_cmd_bind_pipeline :: proc "contextless" (encoder: ^Encoder, command_buffe
 	return command_end(encoder, mark)
 }
 
-encode_cmd_set_scissor :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, scissor: Rect_2D, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_set_scissor :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, scissor: Rect_2D, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 {
 		return .Zero_Object_Id
 	}
@@ -532,7 +551,7 @@ encode_cmd_set_scissor :: proc "contextless" (encoder: ^Encoder, command_buffer:
 	return command_end(encoder, mark)
 }
 
-encode_cmd_bind_vertex_buffers :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, first_binding: u32, buffer: Object_Id, offset: u64, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_bind_vertex_buffers :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, first_binding: u32, buffer: Object_Id, offset: u64, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 || buffer == 0 {
 		return .Zero_Object_Id
 	}
@@ -547,14 +566,14 @@ encode_cmd_bind_vertex_buffers :: proc "contextless" (encoder: ^Encoder, command
 	return command_end(encoder, mark)
 }
 
-encode_cmd_bind_index_buffer :: proc "contextless" (encoder: ^Encoder, command_buffer, buffer: Object_Id, offset: u64, index_type: Index_Type, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_bind_index_buffer :: proc "contextless" (encoder: ^Encoder, command_buffer, buffer: Object_Id, offset: u64, index_type: Index_Type, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 || buffer == 0 {
 		return .Zero_Object_Id
 	}
 	if _, type_ok := index_type_of_word(i32(index_type)); !type_ok {
 		return .Unknown_Enum_Word
 	}
-	stride := u64(index_type == .Uint16 ? 2 : 4)
+	stride := u64(index_type == .Uint16 ?2: 4)
 	if offset % stride != 0 {
 		return .Misaligned_Length
 	}
@@ -566,7 +585,7 @@ encode_cmd_bind_index_buffer :: proc "contextless" (encoder: ^Encoder, command_b
 	return command_end(encoder, mark)
 }
 
-encode_cmd_bind_descriptor_sets :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, bind_point: Pipeline_Bind_Point, layout: Object_Id, first_set: u32, descriptor_set: Object_Id, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_bind_descriptor_sets :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, bind_point: Pipeline_Bind_Point, layout: Object_Id, first_set: u32, descriptor_set: Object_Id, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 || layout == 0 || descriptor_set == 0 {
 		return .Zero_Object_Id
 	}
@@ -586,7 +605,7 @@ encode_cmd_bind_descriptor_sets :: proc "contextless" (encoder: ^Encoder, comman
 	return command_end(encoder, mark)
 }
 
-encode_cmd_draw :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, vertex_count, instance_count, first_vertex, first_instance: u32, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_draw :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, vertex_count, instance_count, first_vertex, first_instance: u32, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 {
 		return .Zero_Object_Id
 	}
@@ -602,7 +621,7 @@ encode_cmd_draw :: proc "contextless" (encoder: ^Encoder, command_buffer: Object
 	return command_end(encoder, mark)
 }
 
-encode_cmd_draw_indexed :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, index_count, instance_count, first_index: u32, vertex_offset: i32, first_instance: u32, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_draw_indexed :: proc "contextless" (encoder: ^Encoder, command_buffer: Object_Id, index_count, instance_count, first_index: u32, vertex_offset: i32, first_instance: u32, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 {
 		return .Zero_Object_Id
 	}
@@ -619,14 +638,14 @@ encode_cmd_draw_indexed :: proc "contextless" (encoder: ^Encoder, command_buffer
 	return command_end(encoder, mark)
 }
 
-encode_cmd_copy_buffer_to_image :: proc "contextless" (encoder: ^Encoder, command_buffer, source: Object_Id, destination: Object_Id, layout: Image_Layout, region: Buffer_Image_Copy, flags := Command_Flags{}) -> Venus_Problem {
+encode_cmd_copy_buffer_to_image :: proc "contextless" (encoder: ^Encoder, command_buffer, source: Object_Id, destination: Object_Id, layout: Image_Layout, region: Buffer_Image_Copy, flags := Command_Flags {}) -> Venus_Problem {
 	if command_buffer == 0 || source == 0 || destination == 0 {
 		return .Zero_Object_Id
 	}
 	if _, layout_ok := image_layout_of_word(i32(layout)); !layout_ok {
 		return .Unknown_Enum_Word
 	}
-	aspect_word := transmute(u32)region.aspects
+	aspect_word := transmute(u32) region.aspects
 	if aspect_word == 0 || aspect_word & ~IMAGE_ASPECT_KNOWN_BITS != 0 {
 		return .Unknown_Flag_Bits
 	}
@@ -658,7 +677,7 @@ encode_cmd_copy_buffer_to_image :: proc "contextless" (encoder: ^Encoder, comman
 
 // encode_queue_submit writes vkQueueSubmit with one VkSubmitInfo and no
 // semaphore. The fence can be 0.
-encode_queue_submit :: proc "contextless" (encoder: ^Encoder, queue: Object_Id, command_buffers: []Object_Id, fence: Object_Id, flags := Command_Flags{}) -> Venus_Problem {
+encode_queue_submit :: proc "contextless" (encoder: ^Encoder, queue: Object_Id, command_buffers: []Object_Id, fence: Object_Id, flags := Command_Flags {}) -> Venus_Problem {
 	if queue == 0 {
 		return .Zero_Object_Id
 	}
@@ -675,9 +694,11 @@ encode_queue_submit :: proc "contextless" (encoder: ^Encoder, queue: Object_Id, 
 	put_array_size(encoder, 0) // pWaitDstStageMask
 	put_u32(encoder, u32(len(command_buffers)))
 	put_array_size(encoder, u64(len(command_buffers)))
+
 	for id in command_buffers {
 		put_object(encoder, id)
 	}
+
 	put_u32(encoder, 0) // signalSemaphoreCount
 	put_array_size(encoder, 0)
 	put_object(encoder, fence)
@@ -695,7 +716,7 @@ encode_queue_wait_idle :: proc "contextless" (encoder: ^Encoder, queue: Object_I
 
 // encode_set_reply_command_stream writes vkSetReplyCommandStreamMESA: the
 // renderer writes the next replies into this range of a blob resource.
-encode_set_reply_command_stream :: proc "contextless" (encoder: ^Encoder, resource_id: u32, offset, size: u64, flags := Command_Flags{}) -> Venus_Problem {
+encode_set_reply_command_stream :: proc "contextless" (encoder: ^Encoder, resource_id: u32, offset, size: u64, flags := Command_Flags {}) -> Venus_Problem {
 	if resource_id == 0 {
 		return .Zero_Object_Id
 	}
@@ -714,7 +735,7 @@ encode_set_reply_command_stream :: proc "contextless" (encoder: ^Encoder, resour
 }
 
 // encode_seek_reply_command_stream writes vkSeekReplyCommandStreamMESA.
-encode_seek_reply_command_stream :: proc "contextless" (encoder: ^Encoder, position: u64, flags := Command_Flags{}) -> Venus_Problem {
+encode_seek_reply_command_stream :: proc "contextless" (encoder: ^Encoder, position: u64, flags := Command_Flags {}) -> Venus_Problem {
 	if position % 4 != 0 {
 		return .Misaligned_Length
 	}
@@ -724,7 +745,7 @@ encode_seek_reply_command_stream :: proc "contextless" (encoder: ^Encoder, posit
 }
 
 // encode_create_ring writes vkCreateRingMESA.
-encode_create_ring :: proc "contextless" (encoder: ^Encoder, ring: u64, info: Ring_Create_Info, flags := Command_Flags{}) -> Venus_Problem {
+encode_create_ring :: proc "contextless" (encoder: ^Encoder, ring: u64, info: Ring_Create_Info, flags := Command_Flags {}) -> Venus_Problem {
 	if ring == 0 || info.resource_id == 0 {
 		return .Zero_Object_Id
 	}
@@ -750,7 +771,7 @@ encode_create_ring :: proc "contextless" (encoder: ^Encoder, ring: u64, info: Ri
 	return command_end(encoder, mark)
 }
 
-encode_destroy_ring :: proc "contextless" (encoder: ^Encoder, ring: u64, flags := Command_Flags{}) -> Venus_Problem {
+encode_destroy_ring :: proc "contextless" (encoder: ^Encoder, ring: u64, flags := Command_Flags {}) -> Venus_Problem {
 	if ring == 0 {
 		return .Zero_Object_Id
 	}
@@ -761,7 +782,7 @@ encode_destroy_ring :: proc "contextless" (encoder: ^Encoder, ring: u64, flags :
 
 // encode_notify_ring writes vkNotifyRingMESA: it wakes a renderer that set
 // the idle bit of the ring status.
-encode_notify_ring :: proc "contextless" (encoder: ^Encoder, ring: u64, seqno: u32, flags := Command_Flags{}) -> Venus_Problem {
+encode_notify_ring :: proc "contextless" (encoder: ^Encoder, ring: u64, seqno: u32, flags := Command_Flags {}) -> Venus_Problem {
 	if ring == 0 {
 		return .Zero_Object_Id
 	}

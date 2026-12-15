@@ -27,13 +27,14 @@ MODULE_START_OBJECTS :: system.Start_Object.[OBJECT_PAGES, LARGE_PAGES, LARGE_PA
 buffer: [op.MEMORY_READ_LIMIT]u8
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	object := object_make(OBJECT_PAGES)
 	address, map_status := system.memory_map(object, {.Write})
 	if map_status != .Succeeded {
 		wrong("the object of the cases does not map; the status word", u64(map_status))
 	}
 	bytes := ([^]u8)(address)[:OBJECT_BYTES]
+
 	for &byte, index in bytes {
 		byte = u8(index % 251)
 	}
@@ -77,17 +78,19 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if _, status := raw_read(object, 0, rawptr(uintptr(address) + system.PAGE_SIZE), 16); status != .Argument_Refused {
 		wrong("a destination in a mapping of the same object was not refused with Argument_Refused; the status word", u64(status))
 	}
-	for index in 0 ..< OBJECT_BYTES {
+
+	for index in 0..<OBJECT_BYTES {
 		if bytes[index] != u8(index % 251) {
 			wrong("a refused read changed the object at the byte", u64(index))
 		}
 	}
+
 	// A range whose second page is not committed: nothing is written.
 	uncommitted, uncommitted_status := system.memory_create(2, 0, {.Uncommitted})
 	if uncommitted_status != .Succeeded {
 		wrong("the Uncommitted object was not made; the status word", u64(uncommitted_status))
 	}
-	first_page := [1]op.Page_Range{{first = 0, page_count = 1}}
+	first_page := [1]op.Page_Range {{first = 0, page_count = 1}}
 	if _, commit_status := system.memory_commit(uncommitted, first_page[:]); commit_status != .Succeeded {
 		wrong("the first page was not committed; the status word", u64(commit_status))
 	}
@@ -96,15 +99,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		wrong("the committed page alone was not read; the status word", u64(status))
 	}
 	// A page marked No_Access, as a mapping refuses it: nothing is written.
-	marked := [1]op.Address_Range{{address = u64(uintptr(address)) + system.PAGE_SIZE, page_count = 1}}
-	if _, protect_status := system.memory_protect(marked[:], {.No_Access}); protect_status != .Succeeded {
+	marked := [1]op.Address_Range {{address = u64(uintptr(address)) + system.PAGE_SIZE, page_count = 1}}
+	if _, protect_status := system.memory_protect(marked[:], { .No_Access }); protect_status != .Succeeded {
 		wrong("the second page was not marked No_Access; the status word", u64(protect_status))
 	}
 	expect_untouched_refusal("a page marked No_Access", object, 0, OBJECT_BYTES)
 	if _, status := raw_read(object, 2 * system.PAGE_SIZE, raw_data(buffer[:]), 2 * system.PAGE_SIZE); status != .Succeeded {
 		wrong("the pages after the marked one were not read; the status word", u64(status))
 	}
-	system.log_fact(.Info, Refusals_Hold{})
+	system.log_fact(.Info, Refusals_Hold {})
 
 	// The last case: one whole read of 1 MiB, and its time.
 	large := object_make(LARGE_PAGES)
@@ -113,21 +116,25 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		wrong("the object of 1 MiB does not map; the status word", u64(large_status))
 	}
 	large_bytes := ([^]u8)(large_address)[:op.MEMORY_READ_LIMIT]
+
 	for &byte, index in large_bytes {
 		byte = u8(index % 253)
 	}
+
 	start := system.nanoseconds()
 	copied, status := raw_read(large, 0, raw_data(buffer[:]), op.MEMORY_READ_LIMIT)
 	spent := system.nanoseconds() - start
 	if status != .Succeeded || copied != op.MEMORY_READ_LIMIT {
 		wrong("the read of 1 MiB did not copy it whole; the status word", u64(status))
 	}
-	for index in 0 ..< op.MEMORY_READ_LIMIT {
+
+	for index in 0..<op.MEMORY_READ_LIMIT {
 		if buffer[index] != u8(index % 253) {
 			wrong("the read of 1 MiB gave another byte at", u64(index))
 		}
 	}
-	system.log_fact(.Info, Large_Read_Measured{nanoseconds = spent})
+
+	system.log_fact(.Info, Large_Read_Measured {nanoseconds = spent})
 	system.stop(.Done)
 }
 
@@ -151,7 +158,7 @@ raw_read :: proc "contextless" (memory: system.Handle, offset: u64, address: raw
 @(private = "file")
 expect_refusal :: proc "contextless" (what: string, memory: system.Handle, offset, length: u64, expected: call_outcome.Call_Outcome) {
 	if _, status := raw_read(memory, offset, raw_data(buffer[:]), min(length, op.MEMORY_READ_LIMIT + 1)); status != expected {
-		system.log_fact(.Error, Wrong_Status{status = u64(status), expected = u64(expected)}, what)
+		system.log_fact(.Error, Wrong_Status {status = u64(status), expected = u64(expected)}, what)
 		system.stop(.Failed)
 	}
 }
@@ -160,20 +167,22 @@ expect_refusal :: proc "contextless" (what: string, memory: system.Handle, offse
 // Bad_State wrote no byte of the buffer.
 @(private = "file")
 expect_untouched_refusal :: proc "contextless" (what: string, memory: system.Handle, offset, length: u64) {
-	for index in 0 ..< length {
+	for index in 0..<length {
 		buffer[index] = UNTOUCHED
 	}
+
 	expect_refusal(what, memory, offset, length, .Wrong_State)
-	for index in 0 ..< length {
+
+	for index in 0..<length {
 		if buffer[index] != UNTOUCHED {
-			system.log_fact(.Error, Wrong{value = index}, what)
+			system.log_fact(.Error, Wrong {value = index}, what)
 			system.stop(.Failed)
 		}
 	}
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }

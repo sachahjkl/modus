@@ -8,11 +8,11 @@
 MAX_LAYER_SURFACES :: 32
 
 Layer_Entry :: struct {
-	active:       bool,
-	mapped:       bool,
-	id:           u64,
-	map_serial:   u64,
-	config:       wm_protocol.Layer_Config,
+	active:     bool,
+	mapped:     bool,
+	id:         u64,
+	map_serial: u64,
+	config:     wm_protocol.Layer_Config,
 	input_region: wm_protocol.Layer_Input_Region,
 }
 
@@ -23,29 +23,30 @@ layer_solve :: proc "contextless" (
 	entries: []Layer_Entry,
 	out_rects: []wm_protocol.Layer_Rect,
 ) -> (work_area: wm_protocol.Layer_Rect) {
-	for i in 0 ..< len(out_rects) {
+	for i in 0..<len(out_rects) {
 		out_rects[i] = {}
 	}
+
 	if output_w <= 0 || output_h <= 0 {
 		return {}
 	}
 
-	work_left := i32(0)
-	work_top := i32(0)
-	work_right := output_w
+	work_left   := i32(0)
+	work_top    := i32(0)
+	work_right  := output_w
 	work_bottom := output_h
 
-	for i in 0 ..< len(entries) {
+	for i in 0..<len(entries) {
 		e := &entries[i]
 		if !e.active || !e.mapped {
 			continue
 		}
-		cfg := e.config
-		anchor := cfg.anchor
-		has_top := .Top in anchor
+		cfg        := e.config
+		anchor     := cfg.anchor
+		has_top    := .Top in anchor
 		has_bottom := .Bottom in anchor
-		has_left := .Left in anchor
-		has_right := .Right in anchor
+		has_left   := .Left in anchor
+		has_right  := .Right in anchor
 
 		// Negative exclusive_zone opts out of other surfaces' exclusive zones.
 		bx, by, bw, bh: i32
@@ -149,14 +150,15 @@ layer_hit_test :: proc "contextless" (
 	x, y: i32,
 ) -> (index: int, hit: bool) {
 	count := min(len(entries), len(rects))
-	bands := [4]wm_protocol.Layer_Level{.Overlay, .Top, .Bottom, .Background}
-	px := i64(x)
-	py := i64(y)
+	bands := [4]wm_protocol.Layer_Level {.Overlay, .Top, .Bottom, .Background}
+	px    := i64(x)
+	py    := i64(y)
 
 	for band in bands {
-		best_idx := -1
+		best_idx    := -1
 		best_serial := u64(0)
-		for i in 0 ..< count {
+
+		for i in 0..<count {
 			e := &entries[i]
 			if !e.active || !e.mapped || e.config.level != band {
 				continue
@@ -174,14 +176,16 @@ layer_hit_test :: proc "contextless" (
 				continue
 			}
 			if best_idx < 0 || e.map_serial >= best_serial {
-				best_idx = i
+				best_idx    = i
 				best_serial = e.map_serial
 			}
 		}
+
 		if best_idx >= 0 {
 			return best_idx, true
 		}
 	}
+
 	return -1, false
 }
 
@@ -193,23 +197,24 @@ layer_keyboard_target :: proc "contextless" (
 	entries: []Layer_Entry,
 	on_demand_index: int,
 ) -> (index: int, grabs: bool) {
-	best_idx := -1
-	best_level := wm_protocol.Layer_Level.Background
+	best_idx    := -1
+	best_level  := wm_protocol.Layer_Level.Background
 	best_serial := u64(0)
 
-	for i in 0 ..< len(entries) {
+	for i in 0..<len(entries) {
 		e := &entries[i]
 		if !e.active || !e.mapped || e.config.kb_interactivity != .Exclusive {
 			continue
 		}
 		if best_idx < 0 ||
-			u8(e.config.level) > u8(best_level) ||
-			(e.config.level == best_level && e.map_serial >= best_serial) {
-			best_idx = i
-			best_level = e.config.level
+		u8(e.config.level) > u8(best_level) ||
+		(e.config.level == best_level && e.map_serial >= best_serial) {
+			best_idx    = i
+			best_level  = e.config.level
 			best_serial = e.map_serial
 		}
 	}
+
 	if best_idx >= 0 {
 		return best_idx, true
 	}

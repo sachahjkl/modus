@@ -27,9 +27,9 @@ LINE_CAPACITY :: 4096
 
 // One line that the input edits, in the memory of the caller.
 Line :: struct {
-	bytes:            [LINE_CAPACITY]u8, // The bytes of the line: UTF-8.
-	count:            int, // The bytes of the line.
-	caret:            int, // The place of the caret in bytes: 0 is before the first character, count after the last.
+	bytes: [LINE_CAPACITY]u8, // The bytes of the line: UTF-8.
+	count: int, // The bytes of the line.
+	caret: int, // The place of the caret in bytes: 0 is before the first character, count after the last.
 	selection_anchor: int, // Byte offset of the selection anchor (start of a character) while has_selection is true.
 	has_selection:    bool, // True when bytes between selection_anchor and caret are selected.
 }
@@ -37,15 +37,15 @@ Line :: struct {
 // The keys that edit a line. The caller translates the codes of its keys:
 // the package does not depend on a keyboard.
 Edit_Key :: enum u8 {
-	None         = 0, // No key: nothing changes.
-	Left         = 1, // The caret goes one character to the left, or collapses selection to its start.
-	Right        = 2, // The caret goes one character to the right, or collapses selection to its end.
-	Home         = 3, // The caret goes before the first character and clears selection.
-	End          = 4, // The caret goes after the last character and clears selection.
-	Backspace    = 5, // Deletes the selection, or the character before the caret.
-	Delete       = 6, // Deletes the selection, or the character after the caret.
-	Character    = 7, // A printable character goes in at the caret, replacing any selection.
-	Select_Left  = 8, // Extends or shrinks selection one character to the left.
+	None        = 0, // No key: nothing changes.
+	Left        = 1, // The caret goes one character to the left, or collapses selection to its start.
+	Right       = 2, // The caret goes one character to the right, or collapses selection to its end.
+	Home        = 3, // The caret goes before the first character and clears selection.
+	End         = 4, // The caret goes after the last character and clears selection.
+	Backspace   = 5, // Deletes the selection, or the character before the caret.
+	Delete      = 6, // Deletes the selection, or the character after the caret.
+	Character   = 7, // A printable character goes in at the caret, replacing any selection.
+	Select_Left = 8, // Extends or shrinks selection one character to the left.
 	Select_Right = 9, // Extends or shrinks selection one character to the right.
 	Select_Home  = 10, // Extends selection to the start of the line.
 	Select_End   = 11, // Extends selection to the end of the line.
@@ -95,7 +95,7 @@ line_selected_text :: proc "contextless" (line: ^Line) -> (text: string, active:
 line_selection_clear :: proc "contextless" (line: ^Line) -> bool {
 	line_repair(line)
 	was := line.has_selection
-	line.has_selection = false
+	line.has_selection    = false
 	line.selection_anchor = line.caret
 	return was
 }
@@ -106,13 +106,13 @@ line_selection_clear :: proc "contextless" (line: ^Line) -> bool {
 line_select_all :: proc "contextless" (line: ^Line) -> bool {
 	line_repair(line)
 	if line.count == 0 {
-		line.has_selection = false
+		line.has_selection    = false
 		line.selection_anchor = 0
 		return false
 	}
 	changed := !line.has_selection || line.selection_anchor != 0 || line.caret != line.count
 	line.selection_anchor = 0
-	line.caret = line.count
+	line.caret         = line.count
 	line.has_selection = true
 	return changed
 }
@@ -155,6 +155,7 @@ character_length :: proc "contextless" (character: rune) -> int {
 @(private)
 character_start_before :: proc "contextless" (bytes: []u8, place: int) -> int {
 	start := 0
+
 	for start < place {
 		_, length, _ := text_encoding.character_decode(bytes, start)
 		if length == 0 || start + length > place {
@@ -162,6 +163,7 @@ character_start_before :: proc "contextless" (bytes: []u8, place: int) -> int {
 		}
 		start += length
 	}
+
 	return start
 }
 
@@ -178,12 +180,12 @@ delete_selection :: proc "contextless" (line: ^Line) -> bool {
 		return false
 	}
 	start := min(line.selection_anchor, line.caret)
-	end := max(line.selection_anchor, line.caret)
+	end   := max(line.selection_anchor, line.caret)
 	copy(line.bytes[start:line.count], line.bytes[end:line.count])
 	line.count -= end - start
-	line.caret = start
+	line.caret  = start
 	line.selection_anchor = start
-	line.has_selection = false
+	line.has_selection    = false
 	return true
 }
 
@@ -200,7 +202,7 @@ line_key :: proc "contextless" (line: ^Line, key: Edit_Key, character: rune = 0)
 		if line.has_selection {
 			line.caret = min(line.selection_anchor, line.caret)
 			line.selection_anchor = line.caret
-			line.has_selection = false
+			line.has_selection    = false
 			return true
 		}
 		if line.caret == 0 {
@@ -212,7 +214,7 @@ line_key :: proc "contextless" (line: ^Line, key: Edit_Key, character: rune = 0)
 		if line.has_selection {
 			line.caret = max(line.selection_anchor, line.caret)
 			line.selection_anchor = line.caret
-			line.has_selection = false
+			line.has_selection    = false
 			return true
 		}
 		if line.caret == line.count {
@@ -226,14 +228,14 @@ line_key :: proc "contextless" (line: ^Line, key: Edit_Key, character: rune = 0)
 		}
 		line.caret = 0
 		line.selection_anchor = 0
-		line.has_selection = false
+		line.has_selection    = false
 	case .End:
 		if line.caret == line.count && !line.has_selection {
 			return false
 		}
 		line.caret = line.count
 		line.selection_anchor = line.count
-		line.has_selection = false
+		line.has_selection    = false
 	case .Backspace:
 		if delete_selection(line) {
 			return true
@@ -244,7 +246,7 @@ line_key :: proc "contextless" (line: ^Line, key: Edit_Key, character: rune = 0)
 		start := character_start_before(text, line.caret - 1)
 		copy(line.bytes[start:line.count], line.bytes[line.caret:line.count])
 		line.count -= line.caret - start
-		line.caret = start
+		line.caret  = start
 		line.selection_anchor = start
 	case .Delete:
 		if delete_selection(line) {
@@ -259,19 +261,19 @@ line_key :: proc "contextless" (line: ^Line, key: Edit_Key, character: rune = 0)
 		line.selection_anchor = line.caret
 	case .Character:
 		encoded: [text_encoding.CHARACTER_BYTES_LIMIT]u8
-		length := printable(character) ? text_encoding.character_encode(character, encoded[:]) : 0
+		length := printable(character) ?text_encoding.character_encode(character, encoded[:]): 0
 		if length == 0 {
 			return false
 		}
 		start, end := line.caret, line.caret
 		if line.has_selection {
 			start = min(line.selection_anchor, line.caret)
-			end = max(line.selection_anchor, line.caret)
+			end   = max(line.selection_anchor, line.caret)
 		}
 		if line.count - (end - start) + length > LINE_CAPACITY {
 			return false
 		}
-		rest := line.count - end
+		rest    := line.count - end
 		new_end := start + length
 		// The bytes after the selection move to their new place; copy moves
 		// overlapping slices safely.
@@ -280,7 +282,7 @@ line_key :: proc "contextless" (line: ^Line, key: Edit_Key, character: rune = 0)
 		line.caret = new_end
 		line.count = new_end + rest
 		line.selection_anchor = new_end
-		line.has_selection = false
+		line.has_selection    = false
 	case .Select_Left:
 		if line.caret == 0 {
 			return false
@@ -288,7 +290,7 @@ line_key :: proc "contextless" (line: ^Line, key: Edit_Key, character: rune = 0)
 		if !line.has_selection {
 			line.selection_anchor = line.caret
 		}
-		line.caret = character_start_before(text, line.caret - 1)
+		line.caret         = character_start_before(text, line.caret - 1)
 		line.has_selection = line.caret != line.selection_anchor
 	case .Select_Right:
 		if line.caret == line.count {
@@ -297,7 +299,7 @@ line_key :: proc "contextless" (line: ^Line, key: Edit_Key, character: rune = 0)
 		if !line.has_selection {
 			line.selection_anchor = line.caret
 		}
-		line.caret = min(character_end_after(text, line.caret), line.count)
+		line.caret         = min(character_end_after(text, line.caret), line.count)
 		line.has_selection = line.caret != line.selection_anchor
 	case .Select_Home:
 		if line.caret == 0 {
@@ -306,7 +308,7 @@ line_key :: proc "contextless" (line: ^Line, key: Edit_Key, character: rune = 0)
 		if !line.has_selection {
 			line.selection_anchor = line.caret
 		}
-		line.caret = 0
+		line.caret         = 0
 		line.has_selection = line.caret != line.selection_anchor
 	case .Select_End:
 		if line.caret == line.count {
@@ -315,7 +317,7 @@ line_key :: proc "contextless" (line: ^Line, key: Edit_Key, character: rune = 0)
 		if !line.has_selection {
 			line.selection_anchor = line.caret
 		}
-		line.caret = line.count
+		line.caret         = line.count
 		line.has_selection = line.caret != line.selection_anchor
 	case .Select_All:
 		return line_select_all(line)
@@ -345,9 +347,9 @@ line_cut :: proc "contextless" (line: ^Line, out: []u8) -> (copied: int, ok: boo
 	copied = copy(out, line.bytes[start:end])
 	copy(line.bytes[start:line.count], line.bytes[end:line.count])
 	line.count -= end - start
-	line.caret = start
+	line.caret  = start
 	line.selection_anchor = start
-	line.has_selection = false
+	line.has_selection    = false
 	return copied, true
 }
 
@@ -358,25 +360,25 @@ line_cut :: proc "contextless" (line: ^Line, out: []u8) -> (copied: int, ok: boo
 line_paste :: proc "contextless" (line: ^Line, text: string, capacity_limit: int = LINE_CAPACITY) -> (ok: bool) {
 	line_repair(line)
 	limit := clamp(capacity_limit, 0, LINE_CAPACITY)
-	if len(text) == 0 || !text_encoding.text_valid(transmute([]u8)text) {
+	if len(text) == 0 || !text_encoding.text_valid(transmute([]u8) text) {
 		return false
 	}
 	start, end := line.caret, line.caret
 	if line.has_selection {
 		start = min(line.selection_anchor, line.caret)
-		end = max(line.selection_anchor, line.caret)
+		end   = max(line.selection_anchor, line.caret)
 	}
 	if line.count - (end - start) + len(text) > limit {
 		return false
 	}
-	rest := line.count - end
+	rest    := line.count - end
 	new_end := start + len(text)
 	copy(line.bytes[new_end:new_end + rest], line.bytes[end:line.count])
 	copy(line.bytes[start:new_end], text)
 	line.count = new_end + rest
 	line.caret = new_end
 	line.selection_anchor = new_end
-	line.has_selection = false
+	line.has_selection    = false
 	return true
 }
 
@@ -390,7 +392,7 @@ line_set :: proc "contextless" (line: ^Line, text: string) {
 	text_encoding.invalid_sequences_replace(line.bytes[:line.count])
 	line.caret = line.count
 	line.selection_anchor = line.caret
-	line.has_selection = false
+	line.has_selection    = false
 }
 
 // line_clear empties the line.
@@ -398,7 +400,7 @@ line_clear :: proc "contextless" (line: ^Line) {
 	line.count = 0
 	line.caret = 0
 	line.selection_anchor = 0
-	line.has_selection = false
+	line.has_selection    = false
 }
 
 // line_replace puts text in the place of the bytes from start to end, and
@@ -409,20 +411,20 @@ line_clear :: proc "contextless" (line: ^Line) {
 line_replace :: proc "contextless" (line: ^Line, start, end: int, text: string) -> (ok: bool) {
 	line_repair(line)
 	first := clamp(start, 0, line.count)
-	last := clamp(end, first, line.count)
+	last  := clamp(end, first, line.count)
 	if line.count - (last - first) + len(text) > LINE_CAPACITY {
 		return false
 	}
-	if !text_encoding.text_valid(transmute([]u8)text) {
+	if !text_encoding.text_valid(transmute([]u8) text) {
 		return false
 	}
-	rest := line.count - last
+	rest    := line.count - last
 	new_end := first + len(text)
 	copy(line.bytes[new_end:new_end + rest], line.bytes[last:line.count])
 	copy(line.bytes[first:new_end], text)
 	line.count = new_end + rest
 	line.caret = new_end
 	line.selection_anchor = new_end
-	line.has_selection = false
+	line.has_selection    = false
 	return true
 }

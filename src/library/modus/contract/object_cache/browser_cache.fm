@@ -36,8 +36,8 @@ Browser_Cache_Object_Kind :: enum u8 {
 // The answer of one request. The host names the same values
 // (browser_machine_host.js, BrowserCacheStatus).
 Browser_Cache_Status :: enum u8 {
-	Ok               = 0,
-	Absent           = 1, // The cache has no object with this hash.
+	Ok     = 0,
+	Absent = 1, // The cache has no object with this hash.
 	Hash_Mismatch    = 2, // The bytes are not the object of the hash, or the record names another recipe.
 	Too_Large        = 3, // The body passes the bound of its kind.
 	Not_Configured   = 4, // The page names no object cache.
@@ -92,10 +92,12 @@ browser_cache_url_path :: proc "contextless" (kind: Browser_Cache_Object_Kind, h
 	}
 	digits := "0123456789abcdef"
 	copy(output, prefix)
+
 	for value, index in hash {
-		output[len(prefix) + 2 * index] = digits[value >> 4]
+		output[len(prefix) + 2 * index]     = digits[value >> 4]
 		output[len(prefix) + 2 * index + 1] = digits[value & 0x0F]
 	}
+
 	return size, .Ok
 }
 
@@ -146,14 +148,14 @@ browser_cache_verify_realisation :: proc "contextless" (
 	if !hashes_equal_constant_time(decoded.recipe_hash, expected_recipe_hash) {
 		return {}, .Hash_Mismatch
 	}
-	trusted := [1][PUBLIC_KEY_SIZE]u8{signer}
+	trusted := [1][PUBLIC_KEY_SIZE]u8 {signer}
 	policy := Substitution_Policy {
-		mode            = .Verify,
+		mode = .Verify,
 		trusted_signers = trusted[:],
 	}
 	subject := Substitution_Realisation_Subject {
 		expected_recipe_hash = expected_recipe_hash,
-		realisation          = decoded,
+		realisation = decoded,
 	}
 	switch substitution_check(policy, subject, verify_signature, user_data) {
 	case .Trust_By_Signer:

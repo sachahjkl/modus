@@ -58,24 +58,24 @@ Pairing_Phase :: enum u8 {
 }
 
 Pairing_Status :: enum u8 {
-	Ok                          = 1,
-	Refused_Nil_Input           = 2,
-	Refused_Bad_Side            = 3,
-	Refused_Bad_Phase           = 4,
-	Refused_Zero_Key            = 5,
-	Refused_Same_Machine        = 6,
-	Refused_Zero_Code           = 7,
-	Refused_Bad_Code_Text       = 8,
-	Refused_Code_Expired        = 9,
-	Refused_Code_Spent          = 10,
+	Ok = 1,
+	Refused_Nil_Input     = 2,
+	Refused_Bad_Side      = 3,
+	Refused_Bad_Phase     = 4,
+	Refused_Zero_Key      = 5,
+	Refused_Same_Machine  = 6,
+	Refused_Zero_Code     = 7,
+	Refused_Bad_Code_Text = 8,
+	Refused_Code_Expired  = 9,
+	Refused_Code_Spent    = 10,
 	Refused_Spent_Ledger_Full   = 11,
 	Refused_Bad_Channel_Binding = 12,
 	Refused_Peer_Key_Mismatch   = 13,
-	Refused_Exchange            = 14,
+	Refused_Exchange = 14,
 	Refused_Confirmation_Failed = 15,
-	Refused_Bad_Uses            = 16,
-	Refused_Already_Paired      = 17,
-	Refused_Table_Full          = 18,
+	Refused_Bad_Uses       = 16,
+	Refused_Already_Paired = 17,
+	Refused_Table_Full     = 18,
 }
 
 // Where the row of a paired machine comes from: a pairing of principal 0,
@@ -86,16 +86,16 @@ Paired_Machine_Source :: enum u8 {
 }
 
 Paired_Machine :: struct {
-	identity_key:           [PUBLIC_KEY_SIZE]u8,
-	uses:                   remote.Client_Uses,
-	source:                 Paired_Machine_Source,
-	paired_at_ms:           u64,
+	identity_key: [PUBLIC_KEY_SIZE]u8,
+	uses:         remote.Client_Uses,
+	source:       Paired_Machine_Source,
+	paired_at_ms: u64,
 	// A hash of the CPace session key: both machines hold the same value, and
 	// no one can derive the key from it.
 	transcript_fingerprint: blake3.Hash,
 	// Symmetric AEAD key derived from the CPace session key under a separate
 	// domain for end-to-end sealed relay envelopes between this pair.
-	relay_key:              [CPACE_SESSION_KEY_SIZE]u8,
+	relay_key: [CPACE_SESSION_KEY_SIZE]u8,
 }
 
 Paired_Machine_Table :: struct {
@@ -116,21 +116,21 @@ Pairing_Code_Ledger :: struct {
 }
 
 Pairing_Session :: struct {
-	side:              Pairing_Side,
-	phase:             Pairing_Phase,
-	own_identity:      [PUBLIC_KEY_SIZE]u8,
-	peer_identity:     [PUBLIC_KEY_SIZE]u8,
-	code_secret:       [PAIRING_CODE_SECRET_SIZE]u8,
+	side:         Pairing_Side,
+	phase:        Pairing_Phase,
+	own_identity: [PUBLIC_KEY_SIZE]u8,
+	peer_identity:      [PUBLIC_KEY_SIZE]u8,
+	code_secret:        [PAIRING_CODE_SECRET_SIZE]u8,
 	code_started_at_ms: u64,
-	cpace:             Cpace_Session,
-	cpace_status:      Cpace_Status, // The refusal of CPace, when the phase is Failed after Refused_Exchange.
+	cpace:        Cpace_Session,
+	cpace_status: Cpace_Status, // The refusal of CPace, when the phase is Failed after Refused_Exchange.
 }
 
 // The holder of the newest machine list of one principal on this machine.
 Machine_List_Holder :: struct {
 	principal_root_public_key: Principal_Root_Public_Key,
-	list:                      Signed_Machine_List,
-	has_list:                  bool,
+	list:     Signed_Machine_List,
+	has_list: bool,
 }
 
 pairing_side_of_word :: proc "contextless" (word: u64) -> (side: Pairing_Side, ok: bool) {
@@ -148,7 +148,7 @@ machine_identity_from_public_key :: proc "contextless" (public_key: [PUBLIC_KEY_
 		return {}, false
 	}
 	key := public_key
-	identity.public_key = public_key
+	identity.public_key  = public_key
 	identity.fingerprint = blake3.derive_key(MACHINE_IDENTITY_FINGERPRINT_DOMAIN, key[:])
 	return identity, true
 }
@@ -156,17 +156,20 @@ machine_identity_from_public_key :: proc "contextless" (public_key: [PUBLIC_KEY_
 @(private = "file")
 pairing_code_value :: proc "contextless" (secret: [PAIRING_CODE_SECRET_SIZE]u8) -> u64 {
 	value: u64
-	for index in 0 ..< PAIRING_CODE_SECRET_SIZE {
+
+	for index in 0..<PAIRING_CODE_SECRET_SIZE {
 		value |= u64(secret[index]) << u64(8 * index)
 	}
+
 	return value
 }
 
 @(private = "file")
 pairing_code_secret_of_value :: proc "contextless" (value: u64) -> (secret: [PAIRING_CODE_SECRET_SIZE]u8) {
-	for index in 0 ..< PAIRING_CODE_SECRET_SIZE {
+	for index in 0..<PAIRING_CODE_SECRET_SIZE {
 		secret[index] = u8(value >> u64(8 * index))
 	}
+
 	return secret
 }
 
@@ -185,12 +188,14 @@ pairing_code_secret_of_random :: proc "contextless" (random_bytes: [8]u8) -> (se
 // pairing_code_text writes the code as ten characters of the base32 alphabet
 // of RFC 4648, the first character for the highest bits.
 pairing_code_text :: proc "contextless" (secret: [PAIRING_CODE_SECRET_SIZE]u8) -> (text: [PAIRING_CODE_TEXT_SIZE]u8) {
-	value := pairing_code_value(secret)
+	value    := pairing_code_value(secret)
 	alphabet := PAIRING_CODE_ALPHABET
-	for index in 0 ..< PAIRING_CODE_TEXT_SIZE {
-		shift := u64(PAIRING_CODE_BITS - 5 * (index + 1))
+
+	for index in 0..<PAIRING_CODE_TEXT_SIZE {
+		shift      := u64(PAIRING_CODE_BITS - 5 * (index + 1))
 		text[index] = alphabet[(value >> shift) & 31]
 	}
+
 	return text
 }
 
@@ -202,19 +207,21 @@ pairing_code_of_text :: proc "contextless" (text: []u8) -> (secret: [PAIRING_COD
 		return {}, .Refused_Bad_Code_Text
 	}
 	value: u64
+
 	for character in text {
 		digit: u64 = switch character {
-		case 'A' ..= 'Z':
+		case 'A'..='Z':
 			u64(character - 'A')
-		case 'a' ..= 'z':
+		case 'a'..='z':
 			u64(character - 'a')
-		case '2' ..= '7':
+		case '2'..='7':
 			u64(character - '2') + 26
 		case:
 			return {}, .Refused_Bad_Code_Text
 		}
 		value = (value << 5) | digit
 	}
+
 	if value == 0 {
 		return {}, .Refused_Zero_Code
 	}
@@ -234,11 +241,11 @@ pairing_session_clear :: proc "contextless" (session: ^Pairing_Session) {
 // fails before the contract sees it (no random bytes, a malformed answer).
 pairing_fail :: proc "contextless" (session: ^Pairing_Session, status: Pairing_Status) -> Pairing_Status {
 	cpace_status := session.cpace_status
-	side := session.side
+	side         := session.side
 	pairing_session_clear(session)
-	session.side = side
+	session.side         = side
 	session.cpace_status = cpace_status
-	session.phase = .Failed
+	session.phase        = .Failed
 	return status
 }
 
@@ -262,10 +269,10 @@ pairing_begin :: proc "contextless" (
 		return .Refused_Bad_Phase
 	}
 	pairing_session_clear(session)
-	session.side = checked_side
-	session.phase = .Code_Ready
+	session.side         = checked_side
+	session.phase        = .Code_Ready
 	session.own_identity = own_identity
-	session.code_secret = secret
+	session.code_secret  = secret
 	session.code_started_at_ms = now_ms
 	return .Ok
 }
@@ -332,9 +339,10 @@ pairing_ledger_spend :: proc "contextless" (
 	secret_copy := secret
 	fingerprint := blake3.derive_key(PAIRING_CODE_SPENT_DOMAIN, secret_copy[:])
 	clear_bytes_explicitly(secret_copy[:])
-	kept := 0
+	kept  := 0
 	spent := false
-	for index in 0 ..< ledger.count {
+
+	for index in 0..<ledger.count {
 		entry := ledger.entries[index]
 		if keys_equal_constant_time(entry.fingerprint, fingerprint) {
 			spent = true
@@ -344,9 +352,11 @@ pairing_ledger_spend :: proc "contextless" (
 			kept += 1
 		}
 	}
-	for index in kept ..< ledger.count {
+
+	for index in kept..<ledger.count {
 		ledger.entries[index] = {}
 	}
+
 	ledger.count = kept
 	// A spent code stays refused while it lives; after its life the
 	// session refuses it as expired anyway.
@@ -356,7 +366,7 @@ pairing_ledger_spend :: proc "contextless" (
 	if ledger.count >= MAX_SPENT_PAIRING_CODES {
 		return .Refused_Spent_Ledger_Full
 	}
-	ledger.entries[ledger.count] = Spent_Pairing_Code{fingerprint = fingerprint, spent_at_ms = now_ms}
+	ledger.entries[ledger.count] = Spent_Pairing_Code {fingerprint = fingerprint, spent_at_ms = now_ms}
 	ledger.count += 1
 	return .Ok
 }
@@ -406,7 +416,7 @@ pairing_exchange_start :: proc "contextless" (
 		role,
 		session.code_secret[:],
 		channel_binding,
-		transmute([]u8)string(PAIRING_SESSION_IDENTIFIER),
+		transmute([]u8) string(PAIRING_SESSION_IDENTIFIER),
 		session.own_identity[:],
 		ephemeral_scalar,
 	)
@@ -417,7 +427,7 @@ pairing_exchange_start :: proc "contextless" (
 		return {}, pairing_fail(session, .Refused_Exchange)
 	}
 	session.peer_identity = peer_identity
-	session.phase = .Exchanging
+	session.phase         = .Exchanging
 	return element, .Ok
 }
 
@@ -474,12 +484,12 @@ pairing_confirm :: proc "contextless" (
 		return {}, pairing_fail(session, .Refused_Confirmation_Failed)
 	}
 	paired = Paired_Machine {
-		identity_key           = session.peer_identity,
-		uses                   = uses,
-		source                 = .Pairing,
-		paired_at_ms           = now_ms,
+		identity_key = session.peer_identity,
+		uses         = uses,
+		source       = .Pairing,
+		paired_at_ms = now_ms,
 		transcript_fingerprint = blake3.derive_key(PAIRING_TRANSCRIPT_DOMAIN, session_key[:]),
-		relay_key              = blake3.derive_key(PAIRING_RELAY_KEY_DOMAIN, session_key[:]),
+		relay_key = blake3.derive_key(PAIRING_RELAY_KEY_DOMAIN, session_key[:]),
 	}
 	add_status := paired_machine_add(table, paired)
 	// Never leave a copy of relay_key on the caller's stack after storing it in
@@ -491,7 +501,7 @@ pairing_confirm :: proc "contextless" (
 	}
 	side := session.side
 	pairing_session_clear(session)
-	session.side = side
+	session.side  = side
 	session.phase = .Paired
 	return paired, .Ok
 }
@@ -530,13 +540,15 @@ paired_machine_find :: proc "contextless" (table: ^Paired_Machine_Table, identit
 	if table == nil || key_is_zero(identity_key) || table.count < 0 || table.count > MAX_PAIRED_MACHINES {
 		return {}, false
 	}
-	for index in 0 ..< table.count {
+
+	for index in 0..<table.count {
 		if keys_equal_constant_time(table.machines[index].identity_key, identity_key) {
 			machine = table.machines[index]
 			clear_bytes_explicitly(machine.relay_key[:])
 			return machine, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -547,11 +559,13 @@ paired_machine_relay_key :: proc "contextless" (table: ^Paired_Machine_Table, id
 	if table == nil || key_is_zero(identity_key) || table.count < 0 || table.count > MAX_PAIRED_MACHINES {
 		return {}, false
 	}
-	for index in 0 ..< table.count {
+
+	for index in 0..<table.count {
 		if keys_equal_constant_time(table.machines[index].identity_key, identity_key) {
 			return table.machines[index].relay_key, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -560,7 +574,8 @@ paired_machine_remove :: proc "contextless" (table: ^Paired_Machine_Table, ident
 	if table == nil || key_is_zero(identity_key) || table.count <= 0 || table.count > MAX_PAIRED_MACHINES {
 		return false
 	}
-	for index in 0 ..< table.count {
+
+	for index in 0..<table.count {
 		if keys_equal_constant_time(table.machines[index].identity_key, identity_key) {
 			clear_bytes_explicitly(table.machines[index].relay_key[:])
 			last := table.count - 1
@@ -571,6 +586,7 @@ paired_machine_remove :: proc "contextless" (table: ^Paired_Machine_Table, ident
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -614,6 +630,7 @@ machine_list_holder_update :: proc "contextless" (
 	}
 	holder.has_list = true
 	index := table.count - 1
+
 	for index >= 0 {
 		machine := table.machines[index]
 		if machine.source == .Machine_List {
@@ -624,13 +641,15 @@ machine_list_holder_update :: proc "contextless" (
 		}
 		index -= 1
 	}
-	for entry_index in 0 ..< int(holder.list.entry_count) {
+
+	for entry_index in 0..<int(holder.list.entry_count) {
 		entry := holder.list.entries[entry_index]
 		if entry.state != .Active || keys_equal_constant_time(entry.machine_id, own_identity) {
 			continue
 		}
 		found := false
-		for row_index in 0 ..< table.count {
+
+		for row_index in 0..<table.count {
 			row := &table.machines[row_index]
 			if keys_equal_constant_time(row.identity_key, entry.machine_id) {
 				found = true
@@ -642,6 +661,7 @@ machine_list_holder_update :: proc "contextless" (
 				break
 			}
 		}
+
 		if found {
 			continue
 		}
@@ -657,5 +677,6 @@ machine_list_holder_update :: proc "contextless" (
 			not_added += 1
 		}
 	}
+
 	return status, revoked, added, not_added
 }

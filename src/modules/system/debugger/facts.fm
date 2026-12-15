@@ -45,7 +45,7 @@ Debug_Object_Command_Not_Sent :: struct {
 // The root service gave no connection to the store in its bound.
 @(log_fact = "debugger: no debug object for {debugged_process}: the root service gave no connection to the store in {bound}")
 Debug_Object_Connection_Silent :: struct {
-	bound:            value_kinds.Time_In_Milliseconds,
+	bound: value_kinds.Time_In_Milliseconds,
 	debugged_process: value_kinds.Module_Name_Field,
 }
 
@@ -72,7 +72,7 @@ Debug_Object_Connection_Not_Opened :: struct {
 // The storage service gave no size of the debug object in its bound.
 @(log_fact = "debugger: no debug object for {debugged_process}: the storage service gave no size in {bound}")
 Debug_Object_Size_Silent :: struct {
-	bound:            value_kinds.Time_In_Milliseconds,
+	bound: value_kinds.Time_In_Milliseconds,
 	debugged_process: value_kinds.Module_Name_Field,
 }
 
@@ -88,9 +88,9 @@ Debug_Object_Absent :: struct {
 // have.
 @(log_fact = "debugger: no debug object for {debugged_process}: the object {module_hash} has {size}, and a debug object has 1 to {size_limit}")
 Debug_Object_Size_Refused :: struct {
-	size:             value_kinds.Size_In_Bytes,
-	size_limit:       u64,
-	module_hash:      value_kinds.Hash_Field,
+	size:        value_kinds.Size_In_Bytes,
+	size_limit:  u64,
+	module_hash: value_kinds.Hash_Field,
 	debugged_process: value_kinds.Module_Name_Field,
 }
 
@@ -98,7 +98,7 @@ Debug_Object_Size_Refused :: struct {
 @(log_fact = "debugger: no debug object for {debugged_process}: {problem}")
 Debug_Object_Read_Stopped :: struct {
 	debugged_process: value_kinds.Module_Name_Field,
-	problem:          [64]u8,
+	problem: [64]u8,
 }
 
 // The debug object of the store names another module.
@@ -112,40 +112,40 @@ Debug_Object_Of_Another_Module :: struct {
 // A debug object read whole from the store, and checked.
 @(log_fact = "debugger: read the debug object {module_hash} of {debugged_process} from the store module_files of principal {principal}: {size}, checked whole")
 Debug_Object_Read :: struct {
-	principal:        u64,
-	size:             value_kinds.Size_In_Bytes,
-	module_hash:      value_kinds.Hash_Field,
+	principal:   u64,
+	size:        value_kinds.Size_In_Bytes,
+	module_hash: value_kinds.Hash_Field,
 	debugged_process: value_kinds.Module_Name_Field,
 }
 
 // Several processes have the name and the module of the attach.
 @(log_fact = "debugger: {matches} processes have the name {debugged_process} and the same module: the service cannot tell which one its handle names")
 Attach_Ambiguous :: struct {
-	matches:          u64,
+	matches: u64,
 	debugged_process: value_kinds.Module_Name_Field,
 }
 
 // An attach done, for a caller.
 @(log_fact = "debugger: attached to {debugged_process} for {caller}: {threads} threads, {modules} modules, {described} with a debug object")
 Attach_Done :: struct {
-	threads:          u64,
-	modules:          u64,
-	described:        u64,
+	threads:   u64,
+	modules:   u64,
+	described: u64,
 	debugged_process: value_kinds.Module_Name_Field,
-	caller:           value_kinds.Module_Name_Field,
+	caller: value_kinds.Module_Name_Field,
 }
 
 // A thread ran through the call of a step_over, and did not stop in it.
 @(log_fact = "debugger: the thread {thread} of {debugged_process} ran a call to its end, for step_over")
 Step_Over_Ran_To_End :: struct {
-	thread:           u64,
+	thread: u64,
 	debugged_process: value_kinds.Module_Name_Field,
 }
 
 // Stops that found the table of the events full.
 @(log_fact = "debugger: {stops} stops of {debugged_process} found the table of the events full, and have no row")
 Events_Lost :: struct {
-	stops:            u64,
+	stops: u64,
 	debugged_process: value_kinds.Module_Name_Field,
 }
 
@@ -172,13 +172,13 @@ Late_Attach_Answer :: struct {
 @(log_fact = "debugger: the debugging of {debugged_process} ended: {why}")
 Debugging_Ended :: struct {
 	debugged_process: value_kinds.Module_Name_Field,
-	why:              [32]u8,
+	why: [32]u8,
 }
 
 // A thread of the debugged process stopped: an event.
 @(log_fact = "debugger: the thread {thread} of {debugged_process} stopped: {stop_kind}")
 Thread_Stopped :: struct {
-	thread:           u64,
+	thread: u64,
 	debugged_process: value_kinds.Module_Name_Field,
 	stop_kind:        [32]u8,
 }
@@ -187,8 +187,8 @@ Thread_Stopped :: struct {
 // name.
 @(log_fact = "debugger: the stop report of {debugged_process}: {frames} frames, {named} named by the debug objects of their modules")
 Stop_Report_Read :: struct {
-	frames:           u64,
-	named:            u64,
+	frames: u64,
+	named:  u64,
 	debugged_process: value_kinds.Module_Name_Field,
 }
 
@@ -197,23 +197,23 @@ Stop_Report_Read :: struct {
 // member.
 @(log_fact = "debugger: no debug object for {debugged_process}: the storage service refused the size of {module_hash}, status {status}")
 Debug_Object_Size_Status_Refused :: struct {
-	status:           storage_status.Status,
-	module_hash:      value_kinds.Hash_Field,
+	status:      storage_status.Status,
+	module_hash: value_kinds.Hash_Field,
 	debugged_process: value_kinds.Module_Name_Field,
 }
 
 // The kernel gave no memory for the bytes of the debug object.
 @(log_fact = "debugger: no debug object for {debugged_process}: no memory for its {size}: status {status}")
 Debug_Object_Memory_Refused :: struct {
-	size:             value_kinds.Size_In_Bytes,
-	status:           call_outcome.Call_Outcome_Word,
+	size:   value_kinds.Size_In_Bytes,
+	status: call_outcome.Call_Outcome_Word,
 	debugged_process: value_kinds.Module_Name_Field,
 }
 
 // The memory of the debug object does not map.
 @(log_fact = "debugger: no debug object for {debugged_process}: its memory does not map: status {status}")
 Debug_Object_Map_Refused :: struct {
-	status:           call_outcome.Call_Outcome_Word,
+	status: call_outcome.Call_Outcome_Word,
 	debugged_process: value_kinds.Module_Name_Field,
 }
 
@@ -229,57 +229,57 @@ Serving :: struct {}
 // store gave and that does not describe this module: a fault of its
 // check, or no fault and another module that it names.
 debug_object_refused_log :: proc "contextless" (fault: debug_object.Fault, named, module_hash: [32]u8, name: string) {
-	hash := value_kinds.Hash_Field(module_hash)
+	hash    := value_kinds.Hash_Field(module_hash)
 	process := value_kinds.module_name_field(name)
 	switch fault {
 	case .None:
-		system.log_fact(.Info, Debug_Object_Of_Another_Module{module_hash = hash, named_module = value_kinds.Hash_Field(named), debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Of_Another_Module {module_hash = hash, named_module = value_kinds.Hash_Field(named), debugged_process = process})
 	case .Too_Small:
-		system.log_fact(.Info, Debug_Object_Refused_Too_Small{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Too_Small {module_hash = hash, debugged_process = process})
 	case .Not_A_Debug_Object:
-		system.log_fact(.Info, Debug_Object_Refused_Not_A_Debug_Object{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Not_A_Debug_Object {module_hash = hash, debugged_process = process})
 	case .Version:
-		system.log_fact(.Info, Debug_Object_Refused_Version{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Version {module_hash = hash, debugged_process = process})
 	case .Too_Many:
-		system.log_fact(.Info, Debug_Object_Refused_Too_Many{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Too_Many {module_hash = hash, debugged_process = process})
 	case .Size_Differs:
-		system.log_fact(.Info, Debug_Object_Refused_Size_Differs{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Size_Differs {module_hash = hash, debugged_process = process})
 	case .Procedure_Order:
-		system.log_fact(.Info, Debug_Object_Refused_Procedure_Order{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Procedure_Order {module_hash = hash, debugged_process = process})
 	case .Procedure_Name:
-		system.log_fact(.Info, Debug_Object_Refused_Procedure_Name{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Procedure_Name {module_hash = hash, debugged_process = process})
 	case .Procedure_Package:
-		system.log_fact(.Info, Debug_Object_Refused_Procedure_Package{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Procedure_Package {module_hash = hash, debugged_process = process})
 	case .File_Zero:
-		system.log_fact(.Info, Debug_Object_Refused_File_Zero{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_File_Zero {module_hash = hash, debugged_process = process})
 	case .File_Path:
-		system.log_fact(.Info, Debug_Object_Refused_File_Path{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_File_Path {module_hash = hash, debugged_process = process})
 	case .Line_Order:
-		system.log_fact(.Info, Debug_Object_Refused_Line_Order{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Line_Order {module_hash = hash, debugged_process = process})
 	case .Line_File:
-		system.log_fact(.Info, Debug_Object_Refused_Line_File{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Line_File {module_hash = hash, debugged_process = process})
 	case .Line_End:
-		system.log_fact(.Info, Debug_Object_Refused_Line_End{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Line_End {module_hash = hash, debugged_process = process})
 	case .Type_Zero:
-		system.log_fact(.Info, Debug_Object_Refused_Type_Zero{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Type_Zero {module_hash = hash, debugged_process = process})
 	case .Type_Form:
-		system.log_fact(.Info, Debug_Object_Refused_Type_Form{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Type_Form {module_hash = hash, debugged_process = process})
 	case .Field_Form:
-		system.log_fact(.Info, Debug_Object_Refused_Field_Form{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Field_Form {module_hash = hash, debugged_process = process})
 	case .Value_Name:
-		system.log_fact(.Info, Debug_Object_Refused_Value_Name{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Value_Name {module_hash = hash, debugged_process = process})
 	case .Global_Order:
-		system.log_fact(.Info, Debug_Object_Refused_Global_Order{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Global_Order {module_hash = hash, debugged_process = process})
 	case .Global_Form:
-		system.log_fact(.Info, Debug_Object_Refused_Global_Form{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Global_Form {module_hash = hash, debugged_process = process})
 	case .Variable_Order:
-		system.log_fact(.Info, Debug_Object_Refused_Variable_Order{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Variable_Order {module_hash = hash, debugged_process = process})
 	case .Reserved:
-		system.log_fact(.Info, Debug_Object_Refused_Reserved{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Reserved {module_hash = hash, debugged_process = process})
 	case .Variable_Range:
-		system.log_fact(.Info, Debug_Object_Refused_Variable_Range{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Variable_Range {module_hash = hash, debugged_process = process})
 	case .Variable_Form:
-		system.log_fact(.Info, Debug_Object_Refused_Variable_Form{module_hash = hash, debugged_process = process})
+		system.log_fact(.Info, Debug_Object_Refused_Variable_Form {module_hash = hash, debugged_process = process})
 	}
 }
 
@@ -455,4 +455,3 @@ Debug_Object_Refused_Variable_Form :: struct {
 	module_hash:      value_kinds.Hash_Field,
 	debugged_process: value_kinds.Module_Name_Field,
 }
-

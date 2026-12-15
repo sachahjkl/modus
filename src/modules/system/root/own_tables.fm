@@ -46,7 +46,8 @@ own_slot_find :: proc "contextless" () -> bool {
 		return true
 	}
 	report: op.Process_Report
-	for index in u64(1) ..< machine_process_slots {
+
+	for index in u64(1)..<machine_process_slots {
 		if _, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), index, u64(uintptr(&report)), size_of(report)); status != .Succeeded {
 			continue
 		}
@@ -55,6 +56,7 @@ own_slot_find :: proc "contextless" () -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -113,7 +115,7 @@ own_tables_measure :: proc "contextless" (name: string) {
 	if !ok {
 		return
 	}
-	system.log_fact(.Info, Own_Tables_Measured{handles = handles, prepared_parts = u64(system.prepared_held(&prepared)), mappings = mappings, capacity = u64(op.MAPPING_REPORT_CAPACITY), stopped_process = module_name_field(name)})
+	system.log_fact(.Info, Own_Tables_Measured {handles = handles, prepared_parts = u64(system.prepared_held(&prepared)), mappings = mappings, capacity = u64(op.MAPPING_REPORT_CAPACITY), stopped_process = module_name_field(name)})
 }
 
 // own_tables_log writes the line of the tables of this service after a
@@ -121,8 +123,8 @@ own_tables_measure :: proc "contextless" (name: string) {
 own_tables_log :: proc "contextless" (name: string) {
 	mappings, handles, ok := own_tables()
 	if !ok {
-		system.log_fact(.Warning, Own_Tables_Full_Unreported{started_process = module_name_field(name)})
+		system.log_fact(.Warning, Own_Tables_Full_Unreported {started_process = module_name_field(name)})
 		return
 	}
-	system.log_fact(.Warning, Own_Tables_Full{mappings = mappings, handles = handles, prepared_parts = u64(system.prepared_held(&prepared)), capacity = u64(op.MAPPING_REPORT_CAPACITY), started_process = module_name_field(name)})
+	system.log_fact(.Warning, Own_Tables_Full {mappings = mappings, handles = handles, prepared_parts = u64(system.prepared_held(&prepared)), capacity = u64(op.MAPPING_REPORT_CAPACITY), started_process = module_name_field(name)})
 }

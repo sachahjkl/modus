@@ -20,6 +20,7 @@ blur_filter_preserves_constant_color_and_smooths_impulse :: proc(t: ^testing.T) 
 		pix[i + 2] = 240
 		pix[i + 3] = 255
 	}
+
 	testing.expect_value(t, blur_rgba_separable(pix[:], scratch[:], W, H, 2, 3), Blur_Refusal.None)
 	testing.expect_value(t, pix[(8 * W + 8) * 4 + 1], u8(160))
 
@@ -27,7 +28,7 @@ blur_filter_preserves_constant_color_and_smooths_impulse :: proc(t: ^testing.T) 
 	pix = {}
 	pix[(8 * W + 8) * 4 + 0] = 255
 	testing.expect_value(t, blur_rgba_separable(pix[:], scratch[:], W, H, 1, 1), Blur_Refusal.None)
-	center := pix[(8 * W + 8) * 4 + 0]
+	center   := pix[(8 * W + 8) * 4 + 0]
 	neighbor := pix[(8 * W + 7) * 4 + 0]
 	testing.expect(t, center > 0 && center < 255)
 	testing.expect_value(t, neighbor, center)

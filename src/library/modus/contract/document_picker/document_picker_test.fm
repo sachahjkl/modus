@@ -24,7 +24,7 @@ document_picker_grants_and_drop_only_drag_and_drop :: proc(t: ^testing.T) {
 
 	tables := (^Test_Tables)(_rt.heap_alloc(size_of(Test_Tables)))
 	defer _rt.heap_free(tables)
-	svc := service_make(tables)
+	svc       := service_make(tables)
 	doc_id, r := document_register(&svc, 1, "notes.txt")
 	testing.expect_value(t, r, Picker_Refusal.None)
 	_, r_dup := document_register(&svc, 1, "notes.txt")
@@ -109,7 +109,8 @@ document_pages_reach_each_document :: proc(t: ^testing.T) {
 	COUNT :: 300
 	ids: [COUNT]u64
 	name_buf: [8]u8 = {'n', 'o', 't', 'e', ' ', '0', '0', '0'}
-	for index in 0 ..< COUNT {
+
+	for index in 0..<COUNT {
 		name_buf[5] = '0' + u8(index / 100)
 		name_buf[6] = '0' + u8((index / 10) % 10)
 		name_buf[7] = '0' + u8(index % 10)
@@ -125,23 +126,27 @@ document_pages_reach_each_document :: proc(t: ^testing.T) {
 	testing.expect_value(t, page_rows[0].doc_id, ids[0])
 
 	// Pages of 32 rows, from the first to the last: 10 pages, the last of 12.
-	seen := 0
+	seen       := 0
 	cursor: u64 = 0
-	pages := 0
+	pages      := 0
+
 	for {
 		page, page_refusal = document_page(&svc, 1, cursor, "", page_rows[:])
 		testing.expect_value(t, page_refusal, Picker_Refusal.None)
+
 		for row in page_rows[:page.count] {
 			testing.expect_value(t, row.doc_id, ids[seen])
 			testing.expect_value(t, row.principal_id, u64(1))
 			seen += 1
 		}
+
 		pages += 1
 		cursor = page.next_cursor
 		if !page.more {
 			break
 		}
 	}
+
 	testing.expect_value(t, seen, COUNT)
 	testing.expect_value(t, pages, 10)
 
@@ -183,31 +188,37 @@ document_names_support_full_255_byte_storage_limit :: proc(t: ^testing.T) {
 	svc := service_make(tables)
 
 	name_65: [65]u8
+
 	for &b in name_65 {
 		b = 'a'
 	}
+
 	id_65, ref_65 := document_register(&svc, 1, string(name_65[:]))
 	testing.expect_value(t, ref_65, Picker_Refusal.None)
 	testing.expect(t, id_65 != 0)
 
 	name_255: [MAX_DOC_NAME_BYTES]u8
+
 	for &b in name_255 {
 		b = 'z'
 	}
-	name_255[254] = 'Q'
+
+	name_255[254]    = 'Q'
 	id_255, ref_255 := document_register(&svc, 1, string(name_255[:]))
 	testing.expect_value(t, ref_255, Picker_Refusal.None)
 	testing.expect(t, id_255 != 0)
 
 	name_256: [MAX_DOC_NAME_BYTES + 1]u8
+
 	for &b in name_256 {
 		b = 'x'
 	}
+
 	_, ref_256 := document_register(&svc, 1, string(name_256[:]))
 	testing.expect_value(t, ref_256, Picker_Refusal.Invalid_Name)
 
 	// Query up to 255 bytes finds the 255-byte name case-insensitively; 256 is refused.
-	query_255 := name_255
+	query_255     := name_255
 	query_255[254] = 'q'
 	rows: [4]Document_Record
 	page, p_ref := document_page(&svc, 1, 0, string(query_255[:]), rows[:])

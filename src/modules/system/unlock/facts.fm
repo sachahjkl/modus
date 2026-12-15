@@ -492,7 +492,7 @@ Changed_File_Does_Not_Open :: struct {
 Passphrase_Changed :: struct {
 	principal:      u64,
 	principal_name: [24]u8,
-	how:            [72]u8,
+	how: [72]u8,
 }
 
 // The store did not keep the file under the new passphrase.
@@ -1190,16 +1190,16 @@ change_refusal_log :: proc "contextless" (problem: principals.Change_Problem) {
 	case .None:
 		// No problem: the change is made, and nothing is refused.
 	case .No_Recovery_Copy:
-		system.log_fact(.Info, Change_Refused_No_Recovery_Copy{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Change_Refused_No_Recovery_Copy {principal = number, principal_name = principal_name_field()})
 	case .No_Tpm_Service:
-		system.log_fact(.Info, Change_Refused_No_Tpm_Service{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Change_Refused_No_Tpm_Service {principal = number, principal_name = principal_name_field()})
 	case .Seal_Not_Allowed:
-		system.log_fact(.Info, Change_Refused_Seal_Not_Allowed{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Change_Refused_Seal_Not_Allowed {principal = number, principal_name = principal_name_field()})
 	case .Unknown_Form:
-		system.log_fact(.Info, Change_Refused_Unknown_Form{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Change_Refused_Unknown_Form {principal = number, principal_name = principal_name_field()})
 	case .Unknown_Change:
-		system.log_fact(.Info, Change_Refused_Unknown_Change{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Change_Refused_Unknown_Change {principal = number, principal_name = principal_name_field()})
 	case .Wrong_Principal:
-		system.log_fact(.Info, Change_Refused_Wrong_Principal{principal = number, principal_name = principal_name_field()})
+		system.log_fact(.Info, Change_Refused_Wrong_Principal {principal = number, principal_name = principal_name_field()})
 	}
 }

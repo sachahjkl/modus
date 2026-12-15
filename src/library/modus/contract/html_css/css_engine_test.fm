@@ -35,8 +35,8 @@ fixture_make :: proc() -> ^Css_Fixture {
 	raw, ok := os.memory_allocate(size_of(Css_Fixture))
 	assert(ok)
 	fixture := (^Css_Fixture)(raw_data(raw))
-	fixture.tree.grow = test_dom_grow
-	fixture.sheet.grow = test_css_grow
+	fixture.tree.grow   = test_dom_grow
+	fixture.sheet.grow  = test_css_grow
 	fixture.layout.grow = test_layout_grow
 	return fixture
 }
@@ -64,9 +64,9 @@ fixture_lay_out :: proc(fixture: ^Css_Fixture, html, css: string, width: i32 = 8
 		port         = 443,
 	}
 	origin.host_len = u16(copy(origin.host[:], "css.example"))
-	parse_html(&fixture.tree, origin, transmute([]u8)html)
+	parse_html(&fixture.tree, origin, transmute([]u8) html)
 	stylesheet_clear(&fixture.sheet)
-	parse_stylesheet(&fixture.sheet, transmute([]u8)css)
+	parse_stylesheet(&fixture.sheet, transmute([]u8) css)
 	parse_document_styles(&fixture.tree, &fixture.sheet)
 	compute_layout(&fixture.tree, &fixture.sheet, width, 600, &fixture.layout)
 }
@@ -91,9 +91,11 @@ join :: proc(parts: ..string) -> string {
 		css_join_reset()
 	}
 	builder := strings.builder_make(0, memory.arena_allocator(&css_join_arena))
+
 	for part in parts {
-		{ _, _werr := strings.builder_write_string(&builder, part); assert(_werr == .None) }
+		{_, _werr := strings.builder_write_string(&builder, part); assert(_werr == .None)}
 	}
+
 	return strings.to_string(&builder)
 }
 
@@ -116,7 +118,7 @@ selector_specificity_is_ids_classes_tags :: proc(t: ^testing.T) {
 		specificity: u32,
 		compounds:   u8,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"*", 0, 1},
 		{"p", SPECIFICITY_TAG, 1},
 		{".a", SPECIFICITY_CLASS, 1},
@@ -130,9 +132,10 @@ selector_specificity_is_ids_classes_tags :: proc(t: ^testing.T) {
 		{".a.b.c.d", 4 * SPECIFICITY_CLASS, 1},
 		{"a b i u", 4 * SPECIFICITY_TAG, 4},
 	]
+
 	for item in cases {
 		stylesheet_clear(sheet)
-		parse_stylesheet(sheet, transmute([]u8)join(item.selector, " { color: red }"))
+		parse_stylesheet(sheet, transmute([]u8) join(item.selector, " { color: red }"))
 		testing.expect(t, sheet.rule_count == 1, "expected 1 rule")
 		if sheet.rule_count == 1 {
 			selector := sheet.rules[0].selectors[0]
@@ -149,7 +152,7 @@ invalid_selectors_drop_their_rule :: proc(t: ^testing.T) {
 	css_join_reset()
 	sheet := test_sheet_make()
 	defer test_sheet_free(sheet)
-	refused := string .[
+	refused := string.[
 		"p, a:hover",
 		"div + p",
 		"div ~ p",
@@ -169,15 +172,17 @@ invalid_selectors_drop_their_rule :: proc(t: ^testing.T) {
 		"p,p,p,p,p,p,p,p,p",
 		"@media screen",
 	]
+
 	for selector in refused {
 		stylesheet_clear(sheet)
-		parse_stylesheet(sheet, transmute([]u8)join(selector, " { color: red }"))
+		parse_stylesheet(sheet, transmute([]u8) join(selector, " { color: red }"))
 		testing.expect(t, sheet.rule_count == 0, "invalid selector was kept")
 		testing.expect(t, sheet.name_count == 0, "invalid selector left bytes of names")
 	}
+
 	// Eight selectors is the bound: kept.
 	stylesheet_clear(sheet)
-	parse_stylesheet(sheet, transmute([]u8)string("p,p,p,p,p,p,p,p { color: red } div { color: blue }"))
+	parse_stylesheet(sheet, transmute([]u8) string("p,p,p,p,p,p,p,p { color: red } div { color: blue }"))
 	testing.expect_value(t, sheet.rule_count, u32(2))
 	testing.expect_value(t, sheet.rules[0].selector_count, u8(MAX_SELECTORS_PER_RULE))
 	testing.expect_value(t, sheet.rules[1].order, u32(1))
@@ -228,7 +233,7 @@ combinators_match_parents_and_ancestors :: proc(t: ^testing.T) {
 		deep:     bool,
 		near:     bool,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"section p", true, true},
 		{"section > p", false, true},
 		{"div p", true, false},
@@ -242,6 +247,7 @@ combinators_match_parents_and_ancestors :: proc(t: ^testing.T) {
 		{"p p", false, false},
 		{"* > p", true, true},
 	]
+
 	for item in cases {
 		css := join(item.selector, " { color: #FF0000 }")
 		fixture_lay_out(fixture, html, css)
@@ -280,7 +286,7 @@ borders_take_room_and_paint :: proc(t: ^testing.T) {
 	testing.expect_value(t, b.height, i32(16 + 10))
 	n := box_of(t, fixture, "n")
 	testing.expect_value(t, n.content_x, i32(0))
-	testing.expect_value(t, n.style.border_width, [Box_Side]i32{})
+	testing.expect_value(t, n.style.border_width, [Box_Side]i32 {})
 	s := box_of(t, fixture, "s")
 	testing.expect_value(t, s.content_x, i32(4))
 	testing.expect_value(t, s.content_width, i32(100 - 6))
@@ -289,9 +295,10 @@ borders_take_room_and_paint :: proc(t: ^testing.T) {
 	testing.expect_value(t, o.style.border_width[.Left], i32(5))
 	records: [256]draw_record.Draw_Record
 	text: [256]u8
-	count, _ := emit_draw_records(&fixture.tree, &fixture.layout, records[:], text[:])
+	count, _       := emit_draw_records(&fixture.tree, &fixture.layout, records[:], text[:])
 	border_records := 0
-	ink_records := 0
+	ink_records    := 0
+
 	for record in records[:count] {
 		primitive, problem := draw_record.read(record)
 		testing.expect_value(t, problem, draw_record.Problem.None)
@@ -306,12 +313,13 @@ borders_take_room_and_paint :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, record.element != u32(n.node_index) + 1, "a border of style none painted")
 	}
+
 	testing.expect_value(t, border_records, 4)
 	testing.expect_value(t, ink_records, 4)
 	// A shorthand with a part that it does not read sets nothing.
-	declarations := parse_declarations(transmute([]u8)string("border: 1px solid red blue"))
+	declarations := parse_declarations(transmute([]u8) string("border: 1px solid red blue"))
 	testing.expect(t, !declarations.has_border_width && !declarations.has_border_style, "two colors refused")
-	declarations = parse_declarations(transmute([]u8)string("border: -1px solid"))
+	declarations = parse_declarations(transmute([]u8) string("border: -1px solid"))
 	testing.expect(t, !declarations.has_border_width, "a negative width refused")
 }
 
@@ -320,25 +328,28 @@ borders_take_room_and_paint :: proc(t: ^testing.T) {
 box_shorthands_one_to_four_values :: proc(t: ^testing.T) {
 	css_join_reset()
 	Case :: struct {
-		value:                    string,
+		value: string,
 		top, right, bottom, left: i32,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"1px", 1, 1, 1, 1},
 		{"1px 2px", 1, 2, 1, 2},
 		{"1px 2px 3px", 1, 2, 3, 2},
 		{"1px 2px 3px 4px", 1, 2, 3, 4},
 		{"0 65537px -3px 4", 0, MAX_LAYOUT_COORD, -3, 4},
 	]
+
 	for item in cases {
-		d := parse_declarations(transmute([]u8)join("margin: ", item.value))
+		d := parse_declarations(transmute([]u8) join("margin: ", item.value))
 		testing.expect(t, d.has_margin_top && d.margin_top == item.top && d.margin_right == item.right && d.margin_bottom == item.bottom && d.margin_left == item.left, "margin shorthand mismatch")
 	}
+
 	for refused in (string.["", "1px 2px 3px 4px 5px", "1em", "auto", "1px x"]) {
-		d := parse_declarations(transmute([]u8)join("margin: ", refused, "; padding: ", refused))
+		d := parse_declarations(transmute([]u8) join("margin: ", refused, "; padding: ", refused))
 		testing.expect(t, !d.has_margin_top && !d.has_padding_top, "invalid margin/padding accepted")
 	}
-	d := parse_declarations(transmute([]u8)string("padding: 1px -2px"))
+
+	d := parse_declarations(transmute([]u8) string("padding: 1px -2px"))
 	testing.expect(t, !d.has_padding_left, "a negative padding refused")
 }
 
@@ -382,18 +393,22 @@ table_grid_rows_and_columns :: proc(t: ^testing.T) {
 	testing.expect(t, a.width > b.width, "the wider column stays wider")
 	// More cells than columns of the capacity: the cells past it get no box.
 	builder := strings.builder_make(0, memory.arena_allocator(&css_join_arena))
-	{ _, _werr := strings.builder_write_string(&builder, "<table><tr>"); assert(_werr == .None) }
-	for _ in 0 ..< TABLE_COLUMN_CAPACITY + 4 {
-		{ _, _werr := strings.builder_write_string(&builder, "<td>c</td>"); assert(_werr == .None) }
+	{_, _werr := strings.builder_write_string(&builder, "<table><tr>"); assert(_werr == .None)}
+
+	for _ in 0..<TABLE_COLUMN_CAPACITY + 4 {
+		{_, _werr := strings.builder_write_string(&builder, "<td>c</td>"); assert(_werr == .None)}
 	}
-	{ _, _werr := strings.builder_write_string(&builder, "</tr></table>"); assert(_werr == .None) }
+
+	{_, _werr := strings.builder_write_string(&builder, "</tr></table>"); assert(_werr == .None)}
 	fixture_lay_out(fixture, strings.to_string(&builder), "")
 	cells := 0
+
 	for box in fixture.layout.boxes[:fixture.layout.box_count] {
 		if !box.is_text && fixture.tree.nodes[box.node_index].tag == .Td {
 			cells += 1
 		}
 	}
+
 	testing.expect_value(t, cells, TABLE_COLUMN_CAPACITY)
 }
 
@@ -405,7 +420,7 @@ display_modes_by_css :: proc(t: ^testing.T) {
 	fixture := fixture_make()
 	defer fixture_free(fixture)
 	html := `<div class="gone"><p id="hidden">h</p></div><div id="i1" class="inline">aa</div><div id="i2" class="inline">bb</div><span id="blk" class="block">c</span><div class="row"><div id="f1">1</div><div id="f2">2</div></div><div class="grid"><div class="r"><div id="g1" class="c">ab</div><div id="g2" class="c">c</div></div></div>`
-	css := `.gone { display: none } .inline { display: inline } .block { display: block } .row { display: flex; flex-direction: row; gap: 4px } #f1 { width: 30px } .grid { display: table } .r { display: table-row } .c { display: table-cell }`
+	css  := `.gone { display: none } .inline { display: inline } .block { display: block } .row { display: flex; flex-direction: row; gap: 4px } #f1 { width: 30px } .grid { display: table } .r { display: table-row } .c { display: table-cell }`
 	fixture_lay_out(fixture, html, css)
 	_, hidden := layout_find_box_by_id(&fixture.tree, &fixture.layout, "hidden")
 	testing.expect(t, !hidden, "a box under display: none")
@@ -425,7 +440,7 @@ display_modes_by_css :: proc(t: ^testing.T) {
 	testing.expect_value(t, g2.y, g1.y)
 	testing.expect_value(t, g2.x, g1.x + 16)
 	// An unknown display keeps the default.
-	d := parse_declarations(transmute([]u8)string("display: grid"))
+	d := parse_declarations(transmute([]u8) string("display: grid"))
 	testing.expect(t, !d.has_display, "display: grid is not read")
 }
 

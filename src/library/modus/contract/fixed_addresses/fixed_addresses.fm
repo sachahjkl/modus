@@ -125,9 +125,9 @@ Fixed_Range :: enum u8 {
 	// it: a resource of the boot image, with its size in a value of the
 	// context.
 	Edit_Target_Page = 17, // The target store name and object path, read-only, in an editor started with edit(store, name) (modus:contract/root_ring).
-	Start_Modules = 18, // The initial module placements of processes that root starts.
-	Usb_Keyboard = 19, // HID writes physical key transitions. Only input reads them.
-	Source_Trust = 20, // Read-only origin and trust store selected by the signed boot plan.
+	Start_Modules    = 18, // The initial module placements of processes that root starts.
+	Usb_Keyboard     = 19, // HID writes physical key transitions. Only input reads them.
+	Source_Trust     = 20, // Read-only origin and trust store selected by the signed boot plan.
 	// One page, read-only, that the root service writes before the editor
 	// starts when a principal opens an object of a store with edit(store, name).
 }
@@ -136,7 +136,7 @@ Fixed_Range :: enum u8 {
 // Fixed_Ranges: a set of ranges, one bit for each member, the bit of the
 // value of the member. The value op.CONTEXT_VALUE_FIXED_RANGES_MAPPED of
 // the context of a process is the set that its starter mapped.
-Fixed_Ranges :: bit_set[Fixed_Range;u64]
+Fixed_Ranges :: bit_set[Fixed_Range; u64]
 #assert(size_of(Fixed_Ranges) == size_of(u64))
 
 // fixed_ranges_of_word is the border of the value of the fixed ranges: the
@@ -145,13 +145,15 @@ Fixed_Ranges :: bit_set[Fixed_Range;u64]
 // changes no state, so a host test gives it each refused word.
 fixed_ranges_of_word :: proc "contextless" (word: u64) -> (ranges: Fixed_Ranges, ok: bool) {
 	members: u64
+
 	for member in Fixed_Range {
 		members |= u64(1) << uint(member)
 	}
+
 	if word & ~members != 0 {
 		return {}, false
 	}
-	return transmute(Fixed_Ranges)word, true
+	return transmute(Fixed_Ranges) word, true
 }
 
 // ranges_mapped gives the ranges that the starter of a process mapped for
@@ -165,7 +167,7 @@ ranges_mapped :: proc "contextless" (values: ^[op.CONTEXT_VALUES]u64) -> Fixed_R
 // range_mapped_add is for a starter: it states in the values of its child
 // that it maps a range.
 range_mapped_add :: proc "contextless" (values: ^[op.CONTEXT_VALUES]u64, range: Fixed_Range) {
-	values[op.CONTEXT_VALUE_FIXED_RANGES_MAPPED] |= transmute(u64)Fixed_Ranges{range}
+	values[op.CONTEXT_VALUE_FIXED_RANGES_MAPPED] |= transmute(u64) Fixed_Ranges {range}
 }
 
 // The band is after the addresses that the kernel chooses and the modules,

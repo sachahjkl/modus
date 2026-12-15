@@ -39,15 +39,15 @@ BODY_REGION_CAPACITY_LIMIT :: u32(64 * 1024 * 1024)
 // that its writer did not initialize has the generation 0, which the reader
 // refuses.
 Body_Region_Header :: struct {
-	reserved_head:        [2]u32, // Must be 0.
-	alignment:            u32, // Power of two in BODY_REGION_ALIGNMENT_LEAST ..= BODY_REGION_ALIGNMENT_MOST.
-	data_capacity:        u32, // Bytes in the data area; must equal len(region) - BODY_REGION_HEADER_SIZE.
-	generation:           u32, // Wrap generation counter, starting at 1; 0 is refused.
-	write_offset:         u32, // Next write offset in 0 ..= data_capacity, aligned to alignment.
+	reserved_head: [2]u32, // Must be 0.
+	alignment:     u32, // Power of two in BODY_REGION_ALIGNMENT_LEAST ..= BODY_REGION_ALIGNMENT_MOST.
+	data_capacity: u32, // Bytes in the data area; must equal len(region) - BODY_REGION_HEADER_SIZE.
+	generation:    u32, // Wrap generation counter, starting at 1; 0 is refused.
+	write_offset:  u32, // Next write offset in 0 ..= data_capacity, aligned to alignment.
 	previous_wrap_offset: u32, // End offset written in generation - 1 before wrapping; 0 when generation == 1.
-	next_serial:          u32, // Next serial assigned by the writer.
-	total_written:        u64, // Monotonic count of bodies written into this region.
-	reserved:             [6]u32, // Must be 0.
+	next_serial:   u32, // Next serial assigned by the writer.
+	total_written: u64, // Monotonic count of bodies written into this region.
+	reserved:      [6]u32, // Must be 0.
 }
 #assert(size_of(Body_Region_Header) == BODY_REGION_HEADER_SIZE)
 
@@ -68,18 +68,18 @@ Body_Length_Rule :: enum u8 {
 
 // Closed set of faults returned by body region border validation, writes, and reads.
 Body_Region_Fault :: enum u8 {
-	None                  = 0,
-	Region_Too_Small      = 1,
-	Region_Too_Large      = 2,
-	Bad_Header            = 3,
-	Bad_Alignment         = 4,
-	Misaligned            = 5,
-	Zero_Length           = 6,
-	Payload_Too_Large     = 7,
-	Out_Of_Bounds         = 8,
-	Wrap_Corruption       = 9,
-	Stale_Generation      = 10,
-	Future_Generation     = 11,
+	None = 0,
+	Region_Too_Small  = 1,
+	Region_Too_Large  = 2,
+	Bad_Header        = 3,
+	Bad_Alignment     = 4,
+	Misaligned        = 5,
+	Zero_Length       = 6,
+	Payload_Too_Large = 7,
+	Out_Of_Bounds     = 8,
+	Wrap_Corruption   = 9,
+	Stale_Generation  = 10,
+	Future_Generation = 11,
 	Generation_Exhausted  = 12,
 	Serial_Mismatch       = 13,
 	Destination_Too_Small = 14,
@@ -89,8 +89,8 @@ Body_Region_Fault :: enum u8 {
 // within BODY_REGION_ALIGNMENT_LEAST ..= BODY_REGION_ALIGNMENT_MOST.
 body_region_alignment_valid :: proc "contextless" (alignment: u32) -> bool {
 	return alignment >= BODY_REGION_ALIGNMENT_LEAST &&
-		alignment <= BODY_REGION_ALIGNMENT_MOST &&
-		(alignment & (alignment - 1)) == 0
+	alignment <= BODY_REGION_ALIGNMENT_MOST &&
+	(alignment & (alignment - 1)) == 0
 }
 
 // align_up_u64 rounds value up to a multiple of alignment (a non-zero power of two).
@@ -120,13 +120,13 @@ body_region_init :: proc "contextless" (region: []u8, alignment: u32 = BODY_REGI
 	}
 	intrinsics.mem_zero(raw_data(region), len(region))
 	header := Body_Region_Header {
-		alignment            = alignment,
-		data_capacity        = u32(data_size),
-		generation           = 1,
-		write_offset         = 0,
+		alignment     = alignment,
+		data_capacity = u32(data_size),
+		generation    = 1,
+		write_offset  = 0,
 		previous_wrap_offset = 0,
-		next_serial          = 0,
-		total_written        = 0,
+		next_serial   = 0,
+		total_written = 0,
 	}
 	intrinsics.mem_copy_non_overlapping(raw_data(region), &header, BODY_REGION_HEADER_SIZE)
 	return .None
@@ -144,7 +144,7 @@ body_region_header_read :: proc "contextless" (region: []u8) -> (header: Body_Re
 	}
 	copied: Body_Region_Header
 	intrinsics.mem_copy_non_overlapping(&copied, raw_data(region), BODY_REGION_HEADER_SIZE)
-	if copied.reserved_head != ([2]u32{}) || copied.reserved != ([6]u32{}) {
+	if copied.reserved_head != ([2]u32 {}) || copied.reserved != ([6]u32 {}) {
 		return {}, .Bad_Header
 	}
 	if !body_region_alignment_valid(copied.alignment) {
@@ -208,9 +208,9 @@ body_region_reference_check :: proc "contextless" (
 		return .Out_Of_Bounds
 	}
 
-	offset64 := u64(ref.offset)
-	length64 := u64(ref.length)
-	capacity64 := u64(header.data_capacity)
+	offset64         := u64(ref.offset)
+	length64         := u64(ref.length)
+	capacity64       := u64(header.data_capacity)
 	aligned_length64 := align_up_u64(length64, u64(header.alignment))
 	if offset64 > capacity64 || length64 > capacity64 - offset64 || aligned_length64 > capacity64 - offset64 {
 		return .Out_Of_Bounds
@@ -259,7 +259,7 @@ body_region_write :: proc "contextless" (
 		return {}, .Zero_Length
 	}
 	payload_len64 := u64(len(payload))
-	capacity64 := u64(header.data_capacity)
+	capacity64    := u64(header.data_capacity)
 	if payload_len64 > capacity64 {
 		return {}, .Payload_Too_Large
 	}
@@ -268,8 +268,8 @@ body_region_write :: proc "contextless" (
 		return {}, .Payload_Too_Large
 	}
 
-	target_offset := u64(header.write_offset)
-	next_generation := header.generation
+	target_offset      := u64(header.write_offset)
+	next_generation    := header.generation
 	next_previous_wrap := header.previous_wrap_offset
 	if target_offset + aligned_len64 > capacity64 {
 		if header.generation == max(u32) {
@@ -278,8 +278,8 @@ body_region_write :: proc "contextless" (
 		// Never wrap before writing anything (impossible since aligned_len64 <= capacity64
 		// and target_offset == 0 would satisfy target_offset + aligned_len64 <= capacity64).
 		next_previous_wrap = header.write_offset
-		next_generation = header.generation + 1
-		target_offset = 0
+		next_generation    = header.generation + 1
+		target_offset      = 0
 	}
 
 	data_start := BODY_REGION_HEADER_SIZE + int(target_offset)
@@ -300,8 +300,8 @@ body_region_write :: proc "contextless" (
 
 	header.generation = next_generation
 	header.previous_wrap_offset = next_previous_wrap
-	header.write_offset = u32(target_offset + aligned_len64)
-	header.next_serial = header.next_serial + 1
+	header.write_offset         = u32(target_offset + aligned_len64)
+	header.next_serial   = header.next_serial + 1
 	header.total_written = header.total_written + 1
 	intrinsics.mem_copy_non_overlapping(raw_data(region), &header, BODY_REGION_HEADER_SIZE)
 	return ref, .None

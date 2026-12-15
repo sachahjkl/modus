@@ -19,7 +19,7 @@ LARGEST_HEIGHT :: 1440
 // 32-bit 0x00RRGGBB pixels. Serves as the reference twin for SSE2 host tests,
 // non-amd64 targets, and trailing 0..3 pixels.
 blit_indexed_row_scalar :: proc "contextless" (dst: [^]graphics.Color, src: [^]u8, palette: ^[256]graphics.Color, count: int) {
-	for x in 0 ..< count {
+	for x in 0..<count {
 		dst[x] = palette[src[x]]
 	}
 }
@@ -37,9 +37,9 @@ blit_indexed_row :: #force_inline proc "contextless" (dst: [^]graphics.Color, sr
 // blit_indexed_row_2x_scalar expands `src_width` indexed pixels 2x horizontally
 // into `src_width * 2` destination colors.
 blit_indexed_row_2x_scalar :: proc "contextless" (dst: [^]graphics.Color, src: [^]u8, palette: ^[256]graphics.Color, src_width: int) {
-	for x in 0 ..< src_width {
-		color := palette[src[x]]
-		dst[x * 2] = color
+	for x in 0..<src_width {
+		color         := palette[src[x]]
+		dst[x * 2]     = color
 		dst[x * 2 + 1] = color
 	}
 }
@@ -61,7 +61,8 @@ blit_indexed_row_scaled_scalar :: proc "contextless" (dst: [^]graphics.Color, ds
 	if dst_width <= 0 || src_width <= 0 {
 		return
 	}
-	for x in 0 ..< dst_width {
+
+	for x in 0..<dst_width {
 		src_x := (x * src_width) / dst_width
 		dst[x] = palette[src[src_x]]
 	}
@@ -84,17 +85,19 @@ blit_indexed_frame_scalar :: proc "contextless" (canvas: graphics.Canvas, src: [
 		return
 	}
 	if canvas.width == src_width * 2 && canvas.height == src_height * 2 {
-		for y in 0 ..< src_height {
+		for y in 0..<src_height {
 			src_row := src[y * src_width:]
 			dst_top := canvas.pixels[(y * 2) * canvas.stride:]
 			dst_bot := canvas.pixels[(y * 2 + 1) * canvas.stride:]
 			blit_indexed_row_2x_scalar(dst_top, src_row, palette, src_width)
 			blit_indexed_row_2x_scalar(dst_bot, src_row, palette, src_width)
 		}
+
 		return
 	}
-	for y in 0 ..< canvas.height {
-		src_y := (y * src_height) / canvas.height
+
+	for y in 0..<canvas.height {
+		src_y   := (y * src_height) / canvas.height
 		src_row := src[src_y * src_width:]
 		dst_row := canvas.pixels[y * canvas.stride:]
 		if canvas.width == src_width {
@@ -113,31 +116,36 @@ blit_indexed_frame :: proc "contextless" (canvas: graphics.Canvas, src: [^]u8, s
 		return
 	}
 	if canvas.width == src_width * 2 && canvas.height == src_height * 2 {
-		for y in 0 ..< src_height {
+		for y in 0..<src_height {
 			src_row := src[y * src_width:]
 			dst_top := canvas.pixels[(y * 2) * canvas.stride:]
 			dst_bot := canvas.pixels[(y * 2 + 1) * canvas.stride:]
 			blit_indexed_row_2x(dst_top, src_row, palette, src_width)
+
 			// Reuse the already-converted row for the duplicate scanline.
-			for x in 0 ..< canvas.width {
+			for x in 0..<canvas.width {
 				dst_bot[x] = dst_top[x]
 			}
 		}
+
 		return
 	}
 	last_src_y := -1
-	for y in 0 ..< canvas.height {
-		src_y := (y * src_height) / canvas.height
+
+	for y in 0..<canvas.height {
+		src_y   := (y * src_height) / canvas.height
 		dst_row := canvas.pixels[y * canvas.stride:]
 		if src_y == last_src_y && y > 0 {
 			prev_row := canvas.pixels[(y - 1) * canvas.stride:]
-			for x in 0 ..< canvas.width {
+
+			for x in 0..<canvas.width {
 				dst_row[x] = prev_row[x]
 			}
+
 			continue
 		}
 		last_src_y = src_y
-		src_row := src[src_y * src_width:]
+		src_row   := src[src_y * src_width:]
 		if canvas.width == src_width {
 			blit_indexed_row(dst_row, src_row, palette, src_width)
 		} else {
@@ -175,9 +183,11 @@ canvas_fill_black :: proc "contextless" (canvas: graphics.Canvas, left, top, cou
 	if count <= 0 {
 		return
 	}
-	for y in top ..< top + rows {
+
+	for y in top..<top + rows {
 		row := canvas.pixels[y * canvas.stride + left:]
-		for x in 0 ..< count {
+
+		for x in 0..<count {
 			row[x] = graphics.Color(0xFF000000)
 		}
 	}
@@ -196,6 +206,6 @@ blit_indexed_frame_fit :: proc "contextless" (canvas: graphics.Canvas, src: [^]u
 	canvas_fill_black(canvas, 0, r.y + r.height, canvas.width, canvas.height - r.y - r.height)
 	canvas_fill_black(canvas, 0, r.y, r.x, r.height)
 	canvas_fill_black(canvas, r.x + r.width, r.y, canvas.width - r.x - r.width, r.height)
-	inner := graphics.Canvas{pixels = canvas.pixels[r.y * canvas.stride + r.x:], width = r.width, height = r.height, stride = canvas.stride}
+	inner := graphics.Canvas {pixels = canvas.pixels[r.y * canvas.stride + r.x:], width = r.width, height = r.height, stride = canvas.stride}
 	blit_indexed_frame(inner, src, src_width, src_height, palette)
 }

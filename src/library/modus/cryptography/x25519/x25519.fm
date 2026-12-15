@@ -17,7 +17,7 @@ SCALAR_SIZE :: 32
 POINT_SIZE :: 32
 
 #if crypto.COMPACT_IMPLS == true {
-	@(private,rodata)
+	@(private, rodata)
 	_BASE_POINT: [32]byte = {9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 }
 
@@ -39,7 +39,7 @@ _scalarmult :: proc "contextless" (out, scalar, point: ^[32]byte) {
 
 	// computes the actual scalar product (the result is in x2 and z2)
 	x2, x3, z2, z3: field.Tight_Field_Element = ---, ---, ---, ---
-	t0, t1: field.Loose_Field_Element = ---, ---
+	t0, t1: field.Loose_Field_Element         = ---, ---
 
 	// Montgomery ladder
 	// In projective coordinates, to avoid divisions: x = X / Z
@@ -50,9 +50,10 @@ _scalarmult :: proc "contextless" (out, scalar, point: ^[32]byte) {
 	field.fe_one(&z3)
 
 	swap: int
+
 	for pos := 255 - 1; pos >= 0; pos = pos - 1 {
 		// constant time conditional swap before ladder step
-		b := int(_scalar_bit(scalar, pos))
+		b    := int(_scalar_bit(scalar, pos))
 		swap ~= b // xor trick avoids swapping at the end of the loop
 		field.fe_cond_swap(&x2, &x3, swap)
 		field.fe_cond_swap(&z2, &z3, swap)
@@ -87,6 +88,7 @@ _scalarmult :: proc "contextless" (out, scalar, point: ^[32]byte) {
 		field.fe_carry_mul(&z3, field.fe_relax_cast(&x1), field.fe_relax_cast(&z2))
 		field.fe_carry_mul(&z2, &t1, &t0)
 	}
+
 	// last swap is necessary to compensate for the xor trick
 	// Note: after this swap, P3 == P2 + P1.
 	field.fe_cond_swap(&x2, &x3, swap)
@@ -97,8 +99,8 @@ _scalarmult :: proc "contextless" (out, scalar, point: ^[32]byte) {
 	field.fe_carry_mul(&x2, field.fe_relax_cast(&x2), field.fe_relax_cast(&z2))
 	field.fe_to_bytes(out, &x2)
 
-	field.fe_clear_vec([]^field.Tight_Field_Element{&x1, &x2, &x3, &z2, &z3})
-	field.fe_clear_vec([]^field.Loose_Field_Element{&t0, &t1})
+	field.fe_clear_vec([]^field.Tight_Field_Element {&x1, &x2, &x3, &z2, &z3})
+	field.fe_clear_vec([]^field.Loose_Field_Element {&t0, &t1})
 }
 
 // scalarmult "multiplies" the provided scalar and point, and writes the
@@ -111,7 +113,7 @@ scalarmult :: proc(dst, scalar, point: []byte) {
 	// "clamp" the scalar
 	e: [32]byte = ---
 	copy_slice(e[:], scalar)
-	e[0] &= 248
+	e[0]  &= 248
 	e[31] &= 127
 	e[31] |= 64
 
@@ -138,9 +140,9 @@ scalarmult_basepoint :: proc(dst, scalar: []byte) {
 		ed.ge_scalarmult_basepoint(&ge, &sc)
 
 		// u = (y + z)/(z - y)
-		y_plus_z: field.Loose_Field_Element = ---
+		y_plus_z: field.Loose_Field_Element  = ---
 		z_minus_y: field.Loose_Field_Element = ---
-		u: field.Tight_Field_Element = ---
+		u: field.Tight_Field_Element         = ---
 
 		field.fe_add(&y_plus_z, &ge.y, &ge.z)
 		field.fe_sub(&z_minus_y, &ge.z, &ge.y)
@@ -150,7 +152,7 @@ scalarmult_basepoint :: proc(dst, scalar: []byte) {
 		dst_ := (^[32]byte)(raw_data(dst))
 		field.fe_to_bytes(dst_, &u)
 
-		field.fe_clear_vec([]^field.Loose_Field_Element{&y_plus_z, &z_minus_y})
+		field.fe_clear_vec([]^field.Loose_Field_Element {&y_plus_z, &z_minus_y})
 		field.fe_clear(&u)
 		ed.sc_clear(&sc)
 		ed.ge_clear(&ge)

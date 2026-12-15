@@ -36,8 +36,8 @@ Garbage_Root_Row :: struct {
 
 // One row returned by collect_garbage: counts of the completed pass.
 Garbage_Measure :: struct {
-	marked:          i64,
-	swept:           i64,
+	marked: i64,
+	swept:  i64,
 	trees_traversed: i64,
 }
 #assert(size_of(Garbage_Measure) == 24)
@@ -55,12 +55,12 @@ gc_sweep_hashes: [GC_CANDIDATE_CAPACITY]blake3.Hash
 // Context carried by immutable_tree.Store_Backend callbacks inside one call.
 @(private = "file")
 Immutable_Context :: struct {
-	caller:            ^Caller,
-	source_path:       ^Path,
-	target_path:       ^Path,
-	last_error:        errors.Error_Record,
-	last_outcome:      call_outcome.Call_Outcome, // The outcome of the last refused step of the store; Succeeded for none.
-	objects_written:   int, // The objects that the call wrote: a refusal after one is a partial change.
+	caller:       ^Caller,
+	source_path:  ^Path,
+	target_path:  ^Path,
+	last_error:   errors.Error_Record,
+	last_outcome: call_outcome.Call_Outcome, // The outcome of the last refused step of the store; Succeeded for none.
+	objects_written: int, // The objects that the call wrote: a refusal after one is a partial change.
 }
 
 // path_is_same_or_under says whether candidate equals base or lies inside base.
@@ -69,17 +69,19 @@ path_is_same_or_under :: proc "contextless" (candidate: ^Path, base: ^Path) -> b
 	if candidate.store.name != base.store.name || candidate.depth < base.depth {
 		return false
 	}
-	for index in 0 ..< base.depth {
+
+	for index in 0..<base.depth {
 		if candidate.names[index] != base.names[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
 @(private = "file")
 kept_name_of_hex :: proc "contextless" (hex: [immutable_tree.HASH_HEX_LENGTH]u8) -> (kept: Kept_Name) {
-	kept.key = key_of_hex(hex)
+	kept.key   = key_of_hex(hex)
 	kept.count = immutable_tree.HASH_HEX_LENGTH
 	return kept
 }
@@ -94,7 +96,7 @@ key_of_hex :: proc "contextless" (hex: [immutable_tree.HASH_HEX_LENGTH]u8) -> En
 
 @(private = "file")
 immutable_has_object :: proc "contextless" (backend: ^immutable_tree.Store_Backend, name: [immutable_tree.HASH_HEX_LENGTH]u8) -> (bool, immutable_tree.Backend_Status) {
-	ctx := (^Immutable_Context)(backend.data)
+	ctx         := (^Immutable_Context)(backend.data)
 	store_index := store_find(ctx.target_path.store.name)
 	if store_index < 0 {
 		return false, .Ok
@@ -118,7 +120,7 @@ immutable_has_object :: proc "contextless" (backend: ^immutable_tree.Store_Backe
 
 @(private = "file")
 immutable_read_object :: proc "contextless" (backend: ^immutable_tree.Store_Backend, name: [immutable_tree.HASH_HEX_LENGTH]u8, buffer: []u8) -> (int, immutable_tree.Backend_Status) {
-	ctx := (^Immutable_Context)(backend.data)
+	ctx         := (^Immutable_Context)(backend.data)
 	store_index := store_find(ctx.target_path.store.name)
 	if store_index < 0 {
 		return 0, .Absent
@@ -145,9 +147,9 @@ immutable_read_object :: proc "contextless" (backend: ^immutable_tree.Store_Back
 	read_err: errors.Error_Record
 	read_bytes, read_outcome := state_read(store_index, current_state(&value), 0, buffer[:value.size], &read_err, 2)
 	if read_outcome != .Succeeded {
-		ctx.last_error = read_err
+		ctx.last_error   = read_err
 		ctx.last_outcome = read_outcome
-		return 0, read_outcome == .Callee_Unavailable ? .Device_Error : .Damaged
+		return 0, read_outcome == .Callee_Unavailable ? .Device_Error: .Damaged
 	}
 	return int(read_bytes), .Ok
 }
@@ -168,7 +170,7 @@ export_error_to_backend_status :: proc "contextless" (result: call_outcome.Call_
 
 @(private = "file")
 immutable_write_object :: proc "contextless" (backend: ^immutable_tree.Store_Backend, name: [immutable_tree.HASH_HEX_LENGTH]u8, data: []u8) -> immutable_tree.Backend_Status {
-	ctx := (^Immutable_Context)(backend.data)
+	ctx  := (^Immutable_Context)(backend.data)
 	kept := kept_name_of_hex(name)
 	write_err: errors.Error_Record
 	_, result := object_change(
@@ -183,7 +185,7 @@ immutable_write_object :: proc "contextless" (backend: ^immutable_tree.Store_Bac
 		2,
 	)
 	if result != .Succeeded {
-		ctx.last_error = write_err
+		ctx.last_error   = write_err
 		ctx.last_outcome = result
 		return export_error_to_backend_status(result)
 	}
@@ -196,9 +198,9 @@ immutable_entry_digest :: proc "contextless" (backend: ^immutable_tree.Store_Bac
 	if state_damaged(entry.pointer) do return {}, .Damaged
 	// Only blocks before the last can replace a chaining value with a hole.
 	if entry.size <= format.BLOCK_SIZE do return entry.hash, .Ok
-	ctx := (^Immutable_Context)(backend.data)
+	ctx   := (^Immutable_Context)(backend.data)
 	index := store_find(ctx.source_path.store.name)
-	item := entry
+	item  := entry
 	state := current_state(&item)
 	{
 		scope, entered := store_crypto_enter(index)
@@ -209,12 +211,13 @@ immutable_entry_digest :: proc "contextless" (backend: ^immutable_tree.Store_Bac
 		if count == immutable_tree.dense_blocks(entry.size) do return entry.hash, .Ok
 	}
 	hasher := blake3.hasher_make()
+
 	for offset := u64(0); offset < entry.size; {
 		count := min(entry.size - offset, u64(len(immutable_tree_scratch)))
 		error: errors.Error_Record
 		read, outcome := state_read(index, state, offset, immutable_tree_scratch[:count], &error, 1)
 		if outcome != .Succeeded {
-			ctx.last_error = error
+			ctx.last_error   = error
 			ctx.last_outcome = outcome
 			return {}, export_error_to_backend_status(outcome)
 		}
@@ -222,6 +225,7 @@ immutable_entry_digest :: proc "contextless" (backend: ^immutable_tree.Store_Bac
 		blake3.hasher_update(&hasher, immutable_tree_scratch[:count])
 		offset += count
 	}
+
 	return blake3.hasher_finish(&hasher), .Ok
 }
 
@@ -248,7 +252,7 @@ immutable_persist_entry_object :: proc "contextless" (backend: ^immutable_tree.S
 			2,
 		)
 		if result != .Succeeded {
-			ctx.last_error = write_err
+			ctx.last_error   = write_err
 			ctx.last_outcome = result
 			return export_error_to_backend_status(result)
 		}
@@ -259,37 +263,39 @@ immutable_persist_entry_object :: proc "contextless" (backend: ^immutable_tree.S
 	if pending_find(ctx.caller.connection.ring_memory, ctx.target_path, kept.key) != nil do return .Full
 	ranged: Ranged
 	ranged.named.caller = ctx.caller^
-	ranged.named.path = ctx.target_path^
-	ranged.named.name = kept
+	ranged.named.path   = ctx.target_path^
+	ranged.named.name   = kept
 	if _, started := ranged_pending(&ranged, &write_err); started != .Succeeded {
-		ctx.last_error = write_err
+		ctx.last_error   = write_err
 		ctx.last_outcome = started
 		return export_error_to_backend_status(started)
 	}
 	defer pending_drop(ranged.pending)
 	entry_copy := entry
-	state := current_state(&entry_copy)
-	index := store_find(ctx.source_path.store.name)
+	state      := current_state(&entry_copy)
+	index      := store_find(ctx.source_path.store.name)
+
 	for offset := u64(0); offset < entry.size; offset += BLOCK_SIZE {
 		part, taken := pending_block_take(&ranged, offset / BLOCK_SIZE, &write_err)
 		if taken != .Succeeded {
-			ctx.last_error = write_err
+			ctx.last_error   = write_err
 			ctx.last_outcome = taken
 			return export_error_to_backend_status(taken)
 		}
-		length := min(entry.size - offset, u64(BLOCK_SIZE))
+		length        := min(entry.size - offset, u64(BLOCK_SIZE))
 		read, outcome := state_read(index, state, offset, part.bytes[:length], &write_err, 1)
 		if outcome != .Succeeded {
-			ctx.last_error = write_err
+			ctx.last_error   = write_err
 			ctx.last_outcome = outcome
 			return export_error_to_backend_status(outcome)
 		}
 		if read != i64(length) do return .Damaged
 	}
+
 	ranged.pending.size = entry.size
 	_, result := pending_commit(&ranged, &write_err)
 	if result != .Succeeded {
-		ctx.last_error = write_err
+		ctx.last_error   = write_err
 		ctx.last_outcome = result
 		return export_error_to_backend_status(result)
 	}
@@ -427,12 +433,12 @@ freeze_tree :: proc "c" (place: i64, target_place: i64, result: ^[]u8, error: ^e
 		target_path = &target_path,
 	}
 	backend := immutable_tree.Store_Backend {
-		read_object          = immutable_read_object,
-		has_object           = immutable_has_object,
-		write_object         = immutable_write_object,
+		read_object  = immutable_read_object,
+		has_object   = immutable_has_object,
+		write_object = immutable_write_object,
 		persist_entry_object = immutable_persist_entry_object,
-		entry_digest = immutable_entry_digest,
-		data                 = &ctx,
+		entry_digest         = immutable_entry_digest,
+		data = &ctx,
 	}
 	scope, crypto_read := store_crypto_enter(source_store_index)
 	if crypto_read != .Good {
@@ -543,7 +549,7 @@ tree_entry :: proc "c" (place: i64, hash_hex: ^string, name: ^string, result: ^[
 	}
 	found_entry, status := immutable_tree.tree_entry(&backend, hash, kept_text(&kept_name), immutable_tree_scratch[:])
 	if status != .Ok {
-		return tree_store_status_fail(status, &ctx, error, status == .Invalid_Name ? 3 : 2)
+		return tree_store_status_fail(status, &ctx, error, status == .Invalid_Name ?3: 2)
 	}
 	if len(result) > 0 {
 		result[0] = {
@@ -644,7 +650,8 @@ collect_garbage :: proc "c" (place: i64, roots: ^system.Table_To_Read(Garbage_Ro
 	}
 	// Copy roots from call region and convert Root_Kind at the border.
 	root_count := len(records)
-	for index in 0 ..< root_count {
+
+	for index in 0..<root_count {
 		row := records[index]
 		checked_kind := module_gc.root_kind_of_word(u64(row.kind)) or {
 			return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Records, 2, row.kind, i64(module_gc.Root_Kind.Pinned_Tree), i64(index + 1))
@@ -655,7 +662,7 @@ collect_garbage :: proc "c" (place: i64, roots: ^system.Table_To_Read(Garbage_Ro
 		}
 	}
 
-	store_index := store_find(target_path.store.name)
+	store_index  := store_find(target_path.store.name)
 	stored_count := 0
 	if store_index >= 0 {
 		if store_damaged[store_index] {
@@ -679,24 +686,25 @@ collect_garbage :: proc "c" (place: i64, roots: ^system.Table_To_Read(Garbage_Ro
 		defer store_crypto_leave(&gc_scope)
 		cursor: Entry_Name
 		has_cursor := false
+
 		for {
 			tree.pool_reset(&freeze_tree_pool)
-			work := tree.Work{pool = &freeze_tree_pool, source = &node_source, shape = tree.TREE_SHAPE, root = root_node}
+			work := tree.Work {pool = &freeze_tree_pool, source = &node_source, shape = tree.TREE_SHAPE, root = root_node}
 			key: Entry_Name
 			value: Entry
 			if !tree.first_from(&work, cursor[:], has_cursor, key[:], entry_bytes(&value)) {
 				if freeze_tree_pool.failure != .None {
-					return call_outcome.fail(error, freeze_tree_pool.failure == .Device ? .Callee_Unavailable : .Data_Damaged, freeze_tree_pool.failure == .Device ? .Device : .Damaged, .Stores)
+					return call_outcome.fail(error, freeze_tree_pool.failure == .Device ? .Callee_Unavailable: .Data_Damaged, freeze_tree_pool.failure == .Device ? .Device: .Damaged, .Stores)
 				}
 				break
 			}
-			cursor = key
+			cursor     = key
 			has_cursor = true
 			if value.kind != u64(format.Entry_Kind.Object) {
 				continue
 			}
 			name_text := format.name_of(&key)
-			parsed_hash := immutable_tree.hex_to_hash(transmute([]u8)name_text) or {
+			parsed_hash := immutable_tree.hex_to_hash(transmute([]u8) name_text) or {
 				continue
 			}
 			// Durably pinned objects in this store are protected from collection.
@@ -745,8 +753,8 @@ collect_garbage :: proc "c" (place: i64, roots: ^system.Table_To_Read(Garbage_Ro
 	}
 	if len(result) > 0 {
 		result[0] = {
-			marked          = i64(collect_result.marked_count),
-			swept           = i64(deleted_count),
+			marked = i64(collect_result.marked_count),
+			swept  = i64(deleted_count),
 			trees_traversed = i64(collect_result.trees_traversed),
 		}
 	}

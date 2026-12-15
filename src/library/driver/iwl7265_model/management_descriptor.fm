@@ -9,29 +9,31 @@ decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: 
 	// A scheduler entry has only four bits for the station.
 	if station_id > 15 || tx_mask == 0 || tx_mask > 7 do return nil, false
 	if !driver_harness.dma_memory_valid(dma) || dma.size != 9 * 4096 ||
-	   dma.phys + dma.size > 1 << 36 || len(table) != 640 do return nil, false
+	dma.phys + dma.size > 1 << 36 || len(table) != 640 do return nil, false
 	start := uintptr(&table[0])
 	if start < dma.virt + uintptr(dma.size) && start + 640 > dma.virt do return nil, false
 
 	ring := ([^]u8)(dma.virt)[:0x8000]
 	slot := 128 * int(index)
-	tfd := ring[slot:slot + 128]
+	tfd  := ring[slot:slot + 128]
 	if byte_order.read_u32_little_endian(tfd, 0) != 3 << 24 do return nil, false
-	page := ([^]u8)(dma.virt + 0x8000)[:4096]
+	page   := ([^]u8)(dma.virt + 0x8000)[:4096]
 	length := int(byte_order.read_u16_little_endian(page, 4))
 	if length <= 24 || length > len(page) - 60 do return nil, false
 
 	// The first buffer includes scratch. The second ends at the MAC header.
-	body := dma.phys + 0x8000
+	body    := dma.phys + 0x8000
 	address := body
-	sizes := [3]int{20, 64, length - 24}
+	sizes   := [3]int {20, 64, length - 24}
+
 	for size, i in sizes {
-		offset := 4 + 6 * i
-		word := byte_order.read_u16_little_endian(tfd, offset + 4)
+		offset   := 4 + 6 * i
+		word     := byte_order.read_u16_little_endian(tfd, offset + 4)
 		physical := u64(byte_order.read_u32_little_endian(tfd, offset)) | u64(word & 15) << 32
 		if physical != address || int(word >> 4) != size do return nil, false
 		address += u64(size)
 	}
+
 	for value in tfd[22:] {
 		if value != 0 do return nil, false
 	}
@@ -40,17 +42,17 @@ decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: 
 	// the first 64 entries past the end of the ring for read-ahead.
 	words := (length + 8 + 3) / 4
 	if pairwise != nil do words += 2 // The controller appends the CCMP MIC.
-	entry := (u16(station_id) << 12) | u16(words)
+	entry  := (u16(station_id) << 12) | u16(words)
 	offset := 2 * int(index)
 	if byte_order.read_u16_little_endian(table, offset) != entry ||
-	   index < 64 && byte_order.read_u16_little_endian(table, offset + 512) != entry do return nil, false
+	index < 64 && byte_order.read_u16_little_endian(table, offset + 512) != entry do return nil, false
 
 	// Compare the entire legacy TX command against the installed key and station.
 	expected: [60]u8
 	expected[0], expected[2], expected[3] = 0x1c, index, 5
 	byte_order.write_u16_little_endian(expected[:], 4, u16(length))
 	expected[8] = 8
-	rate := u32(0x400d)
+	rate       := u32(0x400d)
 	if tx_mask & 1 == 0 do rate = 0x800d if tx_mask & 2 != 0 else 0x1000d
 	byte_order.write_u32_little_endian(expected[:], 16, rate)
 	expected[20] = station_id
@@ -62,9 +64,9 @@ decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: 
 	case pairwise != nil:
 		// The non-QoS MAC and CCMP headers precede a 1..2304 byte MSDU.
 		if length < 33 || length > 2336 || page[60] != 8 || page[61] != 0x41 ||
-		   page[82] & 15 != 0 || page[86] != 0 || page[87] != 0x20 do return nil, false
+		page[82] & 15 != 0 || page[86] != 0 || page[87] != 0x20 do return nil, false
 		if byte_order.read_u16_little_endian(page, 84) == 0 &&
-		   byte_order.read_u32_little_endian(page, 88) == 0 do return nil, false
+		byte_order.read_u32_little_endian(page, 88) == 0 do return nil, false
 		expected[21], expected[55] = 2, 0
 		copy(expected[24:40], pairwise[:])
 	case page[60] == 0xb0: expected[56] = 2

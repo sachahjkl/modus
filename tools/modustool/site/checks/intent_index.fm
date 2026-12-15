@@ -35,8 +35,9 @@ intent_files_under :: proc(folder, inside: string, files: ^collections.Array(Int
 	entries := rt.list_dir(folder) or {
 		return false
 	}
+
 	for entry in entries {
-		p := foundation.join(folder, "/", entry.name)
+		p        := foundation.join(folder, "/", entry.name)
 		relative := rt.str_clone(entry.name)
 		if inside != "" {
 			relative = foundation.join(inside, "/", entry.name)
@@ -49,9 +50,10 @@ intent_files_under :: proc(folder, inside: string, files: ^collections.Array(Int
 			content := foundation.read_text_file_quiet(p) or {
 				return false
 			}
-			rt.arr_push(files, Intent_File{path = relative, content = content})
+			rt.arr_push(files, Intent_File {path = relative, content = content})
 		}
 	}
+
 	return true
 }
 
@@ -78,6 +80,7 @@ intent_files_read :: proc() -> (files: []Intent_File, ok: bool) {
 // fences of code, is a heading of level 1.
 intent_has_title :: proc(content: string) -> bool {
 	fenced := false
+
 	for line in foundation.lines_of_text(content) {
 		if rt.str_has_prefix(rt.str_trim_space(line), "```") {
 			fenced = !fenced
@@ -90,13 +93,15 @@ intent_has_title :: proc(content: string) -> bool {
 			return level == 1
 		}
 	}
+
 	return false
 }
 
 // intent_links gives each link "[text](target)" of a file whose target is a path.
 intent_links :: proc(content: string) -> []Intent_Link {
-	links := rt.arr_make(Intent_Link)
+	links  := rt.arr_make(Intent_Link)
 	fenced := false
+
 	for line, line_index in foundation.lines_of_text(content) {
 		if rt.str_has_prefix(rt.str_trim_space(line), "```") {
 			fenced = !fenced
@@ -106,6 +111,7 @@ intent_links :: proc(content: string) -> []Intent_Link {
 			continue
 		}
 		position := 0
+
 		for position < len(line) {
 			if line[position] == '`' {
 				span_end := rt.str_index_byte(line[position + 1:], '`')
@@ -123,7 +129,7 @@ intent_links :: proc(content: string) -> []Intent_Link {
 			if target_end < 0 {
 				break
 			}
-			target := line[position + 2:position + 2 + target_end]
+			target   := line[position + 2:position + 2 + target_end]
 			position += 2 + target_end + 1
 			if anchor := rt.str_index_byte(target, '#'); anchor >= 0 {
 				target = target[:anchor]
@@ -131,26 +137,30 @@ intent_links :: proc(content: string) -> []Intent_Link {
 			if target == "" || rt.str_contains(target, "://") || rt.str_has_prefix(target, "mailto:") {
 				continue
 			}
-			rt.arr_push(&links, Intent_Link{target = target, line = line_index + 1, text = line, after = position})
+			rt.arr_push(&links, Intent_Link {target = target, line = line_index + 1, text = line, after = position})
 		}
 	}
+
 	return rt.arr_slice(&links)
 }
 
 // intent_link_path gives the path, from the root of the repository, that a
 // relative link names.
 intent_link_path :: proc(file, target: string) -> (p: string, ok: bool) {
-	parts := rt.arr_make(string)
-	slash := rt.str_last_index_byte(file, '/')
-	folder := slash > 0 ? file[:slash] : ""
+	parts  := rt.arr_make(string)
+	slash  := rt.str_last_index_byte(file, '/')
+	folder := slash > 0 ?file[:slash]: ""
+
 	for part in rt.str_split(folder, "/") {
 		if part != "" {
 			rt.arr_push(&parts, part)
 		}
 	}
+
 	if rt.str_has_prefix(target, "/") {
 		return "", false
 	}
+
 	for part in rt.str_split(target, "/") {
 		if part == "" || part == "." {
 			continue
@@ -164,6 +174,7 @@ intent_link_path :: proc(file, target: string) -> (p: string, ok: bool) {
 		}
 		rt.arr_push(&parts, part)
 	}
+
 	if parts.count == 0 {
 		return "", false
 	}
@@ -184,7 +195,7 @@ intent_index_entry :: proc(line: string) -> (target: string, description: string
 		return "", "", false
 	}
 	found := line[middle + 2:middle + 2 + target_end]
-	rest := line[middle + 2 + target_end + 1:]
+	rest  := line[middle + 2 + target_end + 1:]
 	if !rt.str_has_prefix(rest, ": ") {
 		return "", "", false
 	}
@@ -198,19 +209,22 @@ intent_index_entry :: proc(line: string) -> (target: string, description: string
 // intent_index_problems gives each fault of the intent folder.
 intent_index_problems :: proc(files: []Intent_File, outside_exists: proc(p: string) -> bool) -> []string {
 	problems := rt.arr_make(string)
-	known := rt.map_str_make(bool)
-	readme := -1
+	known    := rt.map_str_make(bool)
+	readme   := -1
+
 	for file, file_index in files {
 		rt.map_str_set(&known, file.path, true)
 		if file.path == INTENT_README {
 			readme = file_index
 		}
 	}
+
 	for file in files {
 		from := foundation.join(INTENT_PREFIX, file.path)
 		if !intent_has_title(file.content) {
 			rt.arr_push(&problems, foundation.join(from, ": the first heading of the file is not a heading of level 1"))
 		}
+
 		for link in intent_links(file.content) {
 			p, inside_repository := intent_link_path(from, link.target)
 			exists := false
@@ -224,14 +238,16 @@ intent_index_problems :: proc(files: []Intent_File, outside_exists: proc(p: stri
 			}
 		}
 	}
+
 	if readme < 0 {
 		rt.arr_push(&problems, foundation.join(INTENT_PREFIX, INTENT_README, " does not exist: the intent folder has no entry point"))
 		return rt.arr_slice(&problems)
 	}
-	listed := rt.map_str_make(int)
+	listed         := rt.map_str_make(int)
 	index_headings := 0
-	in_index := false
-	fenced := false
+	in_index       := false
+	fenced         := false
+
 	for line, line_index in foundation.lines_of_text(files[readme].content) {
 		trimmed := rt.str_trim_space(line)
 		if rt.str_has_prefix(trimmed, "```") {
@@ -271,9 +287,11 @@ intent_index_problems :: proc(files: []Intent_File, outside_exists: proc(p: stri
 		prev, _ := rt.map_str_get(&listed, target)
 		rt.map_str_set(&listed, target, prev + 1)
 	}
+
 	if index_headings != 1 {
 		rt.arr_push(&problems, foundation.join(INTENT_PREFIX, INTENT_README, " has ", rt.fmt_int(index_headings), " headings \"", INTENT_INDEX_HEADING, "\": it has exactly one"))
 	}
+
 	for file in files {
 		if file.path == INTENT_README {
 			continue
@@ -285,6 +303,7 @@ intent_index_problems :: proc(files: []Intent_File, outside_exists: proc(p: stri
 			rt.arr_push(&problems, foundation.join(INTENT_PREFIX, file.path, " is ", rt.fmt_int(count), " times in the file index of ", INTENT_README))
 		}
 	}
+
 	return rt.arr_slice(&problems)
 }
 

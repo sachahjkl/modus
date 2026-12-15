@@ -13,8 +13,8 @@ Window_Close :: struct {
 	stop_due:        bool, // The answer or the bound came: the stop goes to the root service.
 	stop_sent:       bool, // The control ring took the stop.
 	answers_refused: u64,
-	tag:             u32,
-	choosing:        bool,
+	tag:      u32,
+	choosing: bool,
 }
 
 // Why a stop of a close is due.
@@ -32,7 +32,7 @@ close_press :: proc "contextless" (close: ^Window_Close, now: u64) -> (ask: bool
 		return false
 	}
 	close.asked_at = max(now, 1)
-	close.tag += 1
+	close.tag     += 1
 	return true
 }
 

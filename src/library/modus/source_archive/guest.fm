@@ -7,6 +7,7 @@
 unpack_guest :: proc "contextless" (input: []u8, workspace: ^system.Arena, expected: ^Identity = nil) -> (result: Archive, refusal: Problem) {
 	if workspace == nil || workspace.used_bytes != 0 do return {}, .Space
 	defer if refusal != .None do system.arena_reset(workspace)
+
 	for {
 		space, status := system.arena_extend_to(workspace, workspace.used_bytes + system.PAGE_SIZE)
 		if status != .Succeeded do return {}, .Space

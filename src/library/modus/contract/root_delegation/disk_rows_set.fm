@@ -33,22 +33,22 @@ PRINCIPALS_VALUE_IMAGE_SIZE :: 0 // The context value with the bytes of the boot
 // Commands accepted on the delegated principals service ring.
 // Zero means unset and is refused at the border.
 Principals_Ring_Command :: enum u32 {
-	None                 = 0,
+	None = 0,
 	Register_Principal   = 1,
 	Session_Transition   = 2,
 	Replace_Disk_Rows    = 3,
 	Client_Key_Command   = 4,
 	Start_Policy_Command = 5,
-	Table_Key            = 6, // values[0..3] the key of the tag of the table, values[4] the principal (principals_tables.odin).
-	Table_Read           = 7, // values[0..2] the storage handles, values[3] the offset of a Table_Call_Input.
-	Table_Write          = 8, // As Table_Read; the input holds the table to write.
+	Table_Key   = 6, // values[0..3] the key of the tag of the table, values[4] the principal (principals_tables.odin).
+	Table_Read  = 7, // values[0..2] the storage handles, values[3] the offset of a Table_Call_Input.
+	Table_Write = 8, // As Table_Read; the input holds the table to write.
 }
 
 // Completion statuses returned on the delegated principals service ring.
 Principals_Ring_Status :: enum u32 {
-	Ok              = 0,
-	Refused         = 1,
-	Bad_Command     = 2,
+	Ok      = 0,
+	Refused = 1,
+	Bad_Command = 2,
 	// The storage service refused the call of a table: the values are its
 	// error record (errors.Error_Record).
 	Storage_Refused = 3,
@@ -65,22 +65,22 @@ Disk_Row_Class :: enum u32 {
 
 // Why validate_disk_rows_set_request refused a Disk_Rows_Set_Request.
 Disk_Rows_Set_Refusal :: enum u8 {
-	None                               = 0,
-	Zero_Generation                    = 1,
-	Too_Many_Rows                      = 2,
-	Unknown_Row_Class                  = 3,
-	Invalid_Nickname                   = 4,
-	Zero_Module_Hash                   = 5,
-	Duplicate_Nickname                 = 6,
-	Store_Blocks_Out_Of_Range          = 7,
-	Multiple_Start_Policy_Rows         = 8,
+	None = 0,
+	Zero_Generation    = 1,
+	Too_Many_Rows      = 2,
+	Unknown_Row_Class  = 3,
+	Invalid_Nickname   = 4,
+	Zero_Module_Hash   = 5,
+	Duplicate_Nickname = 6,
+	Store_Blocks_Out_Of_Range  = 7,
+	Multiple_Start_Policy_Rows = 8,
 	Start_Policy_Requires_Principal_Zero = 9,
-	Zero_Client_Key                    = 10,
-	Bad_Client_Uses                    = 11,
-	Duplicate_Client_Key               = 12,
-	Store_Row_Limit_Exceeded           = 13,
-	Client_Key_Limit_Exceeded          = 14,
-	Unexpected_Field_Data              = 15,
+	Zero_Client_Key      = 10,
+	Bad_Client_Uses      = 11,
+	Duplicate_Client_Key = 12,
+	Store_Row_Limit_Exceeded  = 13,
+	Client_Key_Limit_Exceeded = 14,
+	Unexpected_Field_Data     = 15,
 }
 
 // One row inside a Disk_Rows_Set_Request. Unused fields for the selected class
@@ -106,9 +106,9 @@ Disk_Rows_Set_Request :: struct {
 
 // Validation summary returned by validate_disk_rows_set_request.
 Disk_Rows_Set_Validation :: struct {
-	refusal:                Disk_Rows_Set_Refusal,
-	offending_index:        u32,
-	store_row_count:        u32,
+	refusal:         Disk_Rows_Set_Refusal,
+	offending_index: u32,
+	store_row_count: u32,
 	start_policy_row_count: u32,
 	client_key_row_count:   u32,
 }
@@ -146,6 +146,7 @@ nickname_bytes_all_zero :: proc "contextless" (bytes: ^[NICKNAME_CAPACITY]u8) ->
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -154,11 +155,13 @@ entry_nickname_valid :: proc "contextless" (entry: ^Disk_Row_Entry) -> (name: st
 	if entry.nickname_length == 0 || int(entry.nickname_length) > NICKNAME_CAPACITY {
 		return "", false
 	}
-	for index in int(entry.nickname_length) ..< NICKNAME_CAPACITY {
+
+	for index in int(entry.nickname_length)..<NICKNAME_CAPACITY {
 		if entry.nickname[index] != 0 {
 			return "", false
 		}
 	}
+
 	candidate := string(entry.nickname[:entry.nickname_length])
 	if validate_nickname(candidate) != .None {
 		return "", false
@@ -178,12 +181,12 @@ validate_disk_rows_set_request :: proc "contextless" (request: ^Disk_Rows_Set_Re
 		return {refusal = .Too_Many_Rows}
 	}
 
-	store_rows := u32(0)
+	store_rows        := u32(0)
 	start_policy_rows := u32(0)
-	client_key_rows := u32(0)
+	client_key_rows   := u32(0)
 	disk_process_rows := u32(0)
 
-	for index in u32(0) ..< request.row_count {
+	for index in u32(0)..<request.row_count {
 		entry := &request.rows[index]
 		class := disk_row_class_from_word(u64(entry.class_word)) or {
 			return {refusal = .Unknown_Row_Class, offending_index = index}
@@ -193,19 +196,20 @@ validate_disk_rows_set_request :: proc "contextless" (request: ^Disk_Rows_Set_Re
 		case .None:
 			return {refusal = .Unknown_Row_Class, offending_index = index}
 		case .Store:
-			if entry.client_key != ([32]u8{}) || entry.client_uses_word != 0 {
+			if entry.client_key != ([32]u8 {}) || entry.client_uses_word != 0 {
 				return {refusal = .Unexpected_Field_Data, offending_index = index}
 			}
 			name := entry_nickname_valid(entry) or {
 				return {refusal = .Invalid_Nickname, offending_index = index}
 			}
-			if entry.module_hash == (blake3.Hash{}) {
+			if entry.module_hash == (blake3.Hash {}) {
 				return {refusal = .Zero_Module_Hash, offending_index = index}
 			}
 			if entry.store_blocks > STORE_BLOCKS_LIMIT {
 				return {refusal = .Store_Blocks_Out_Of_Range, offending_index = index}
 			}
-			for earlier_index in u32(0) ..< index {
+
+			for earlier_index in u32(0)..<index {
 				earlier := &request.rows[earlier_index]
 				earlier_class, _ := disk_row_class_from_word(u64(earlier.class_word))
 				if earlier_class == .Store || earlier_class == .Start_Policy {
@@ -214,6 +218,7 @@ validate_disk_rows_set_request :: proc "contextless" (request: ^Disk_Rows_Set_Re
 					}
 				}
 			}
+
 			disk_process_rows += 1
 			if disk_process_rows > STORE_ROWS_LIMIT {
 				return {refusal = .Store_Row_Limit_Exceeded, offending_index = index}
@@ -221,7 +226,7 @@ validate_disk_rows_set_request :: proc "contextless" (request: ^Disk_Rows_Set_Re
 			store_rows += 1
 
 		case .Start_Policy:
-			if entry.client_key != ([32]u8{}) || entry.client_uses_word != 0 || entry.store_blocks != 0 {
+			if entry.client_key != ([32]u8 {}) || entry.client_uses_word != 0 || entry.store_blocks != 0 {
 				return {refusal = .Unexpected_Field_Data, offending_index = index}
 			}
 			if request.principal != role_contract.MACHINE_PRINCIPAL {
@@ -233,10 +238,11 @@ validate_disk_rows_set_request :: proc "contextless" (request: ^Disk_Rows_Set_Re
 			name := entry_nickname_valid(entry) or {
 				return {refusal = .Invalid_Nickname, offending_index = index}
 			}
-			if entry.module_hash == (blake3.Hash{}) {
+			if entry.module_hash == (blake3.Hash {}) {
 				return {refusal = .Zero_Module_Hash, offending_index = index}
 			}
-			for earlier_index in u32(0) ..< index {
+
+			for earlier_index in u32(0)..<index {
 				earlier := &request.rows[earlier_index]
 				earlier_class, _ := disk_row_class_from_word(u64(earlier.class_word))
 				if earlier_class == .Store || earlier_class == .Start_Policy {
@@ -245,6 +251,7 @@ validate_disk_rows_set_request :: proc "contextless" (request: ^Disk_Rows_Set_Re
 					}
 				}
 			}
+
 			disk_process_rows += 1
 			if disk_process_rows > STORE_ROWS_LIMIT {
 				return {refusal = .Store_Row_Limit_Exceeded, offending_index = index}
@@ -252,22 +259,24 @@ validate_disk_rows_set_request :: proc "contextless" (request: ^Disk_Rows_Set_Re
 			start_policy_rows += 1
 
 		case .Client_Key:
-			if entry.nickname_length != 0 || !nickname_bytes_all_zero(&entry.nickname) || entry.module_hash != (blake3.Hash{}) || entry.store_blocks != 0 {
+			if entry.nickname_length != 0 || !nickname_bytes_all_zero(&entry.nickname) || entry.module_hash != (blake3.Hash {}) || entry.store_blocks != 0 {
 				return {refusal = .Unexpected_Field_Data, offending_index = index}
 			}
-			if entry.client_key == ([32]u8{}) {
+			if entry.client_key == ([32]u8 {}) {
 				return {refusal = .Zero_Client_Key, offending_index = index}
 			}
 			if _, uses_ok := remote.client_uses_of_word(entry.client_uses_word); !uses_ok {
 				return {refusal = .Bad_Client_Uses, offending_index = index}
 			}
-			for earlier_index in u32(0) ..< index {
+
+			for earlier_index in u32(0)..<index {
 				earlier := &request.rows[earlier_index]
 				earlier_class, _ := disk_row_class_from_word(u64(earlier.class_word))
 				if earlier_class == .Client_Key && earlier.client_key == entry.client_key {
 					return {refusal = .Duplicate_Client_Key, offending_index = index}
 				}
 			}
+
 			client_key_rows += 1
 			if client_key_rows > CLIENT_KEY_ROWS_LIMIT {
 				return {refusal = .Client_Key_Limit_Exceeded, offending_index = index}
@@ -276,8 +285,8 @@ validate_disk_rows_set_request :: proc "contextless" (request: ^Disk_Rows_Set_Re
 	}
 
 	return {
-		refusal                = .None,
-		store_row_count        = store_rows,
+		refusal         = .None,
+		store_row_count = store_rows,
 		start_policy_row_count = start_policy_rows,
 		client_key_row_count   = client_key_rows,
 	}

@@ -24,15 +24,15 @@ Signer_Key :: [SIGNER_KEY_BYTES]u8
 // Closed set of outcomes returned by grant policy, timed grant, quota, and
 // expiry table checks. Values cross process borders explicitly.
 Grant_Policy_Refusal :: enum u8 {
-	None               = 0,
-	Expired            = 1,
+	None    = 0,
+	Expired = 1,
 	Duration_Past_Cap  = 2,
 	Quota_Exceeded     = 3,
 	Signer_Not_Allowed = 4,
 	Grant_Class_Locked = 5,
-	Bad_Value          = 6,
-	Capacity_Full      = 7,
-	Not_Found          = 8,
+	Bad_Value     = 6,
+	Capacity_Full = 7,
+	Not_Found     = 8,
 }
 
 // Closed set of ordinary grant classes subject to machine-level duration caps
@@ -90,9 +90,11 @@ grant_policy_refusal_of_word :: proc "contextless" (word: u64) -> (refusal: Gran
 // signer_key_is_zero reports whether key consists exclusively of zero bytes.
 signer_key_is_zero :: proc "contextless" (key: Signer_Key) -> bool {
 	accum: u8
+
 	for b in key {
 		accum |= b
 	}
+
 	return accum == 0
 }
 
@@ -126,7 +128,7 @@ timed_grant_create :: proc "contextless" (now_ms: u64, duration_ms: u64, max_dur
 		if max_duration_ms > 0 {
 			return {}, .Duration_Past_Cap
 		}
-		return Timed_Grant_Term{granted_at_ms = now_ms, expires_at_ms = 0}, .None
+		return Timed_Grant_Term {granted_at_ms = now_ms, expires_at_ms = 0}, .None
 	}
 	if max_duration_ms > 0 && duration_ms > max_duration_ms {
 		return {}, .Duration_Past_Cap
@@ -134,7 +136,7 @@ timed_grant_create :: proc "contextless" (now_ms: u64, duration_ms: u64, max_dur
 	if now_ms > max(u64) - duration_ms {
 		return {}, .Bad_Value
 	}
-	return Timed_Grant_Term{
+	return Timed_Grant_Term {
 		granted_at_ms = now_ms,
 		expires_at_ms = now_ms + duration_ms,
 	}, .None
@@ -184,18 +186,20 @@ policy_add_allowed_signer :: proc "contextless" (policy: ^Machine_Grant_Policy, 
 	if count > ALLOWED_SIGNER_CAPACITY {
 		return .Bad_Value
 	}
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		if policy.allowed_signers[i] == key {
 			policy.signer_lock_active = true
 			return .None
 		}
 	}
+
 	if count >= ALLOWED_SIGNER_CAPACITY {
 		return .Capacity_Full
 	}
 	policy.allowed_signers[count] = key
-	policy.allowed_signer_count = u8(count + 1)
-	policy.signer_lock_active = true
+	policy.allowed_signer_count   = u8(count + 1)
+	policy.signer_lock_active     = true
 	return .None
 }
 
@@ -214,11 +218,13 @@ policy_signer_allowed :: proc "contextless" (policy: ^Machine_Grant_Policy, key:
 	if !policy.signer_lock_active && count == 0 {
 		return .None
 	}
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		if policy.allowed_signers[i] == key {
 			return .None
 		}
 	}
+
 	return .Signer_Not_Allowed
 }
 

@@ -88,15 +88,19 @@ Site_Search_Chart_Row :: struct {
 // types.
 site_search_chart_rows :: proc(site: ^Site, entries: []Site_Search_Entry) -> []Site_Search_Chart_Row {
 	counts: [Site_Search_Kind]int
+
 	for entry in entries {
 		counts[entry.kind] += 1
 	}
+
 	rows := rt.arr_make(Site_Search_Chart_Row)
+
 	for kind in Site_Search_Kind {
 		if counts[kind] > 0 {
-			rt.arr_push(&rows, Site_Search_Chart_Row{kind = kind, count = counts[kind], page = site_search_kind_page(site, kind)})
+			rt.arr_push(&rows, Site_Search_Chart_Row {kind = kind, count = counts[kind], page = site_search_kind_page(site, kind)})
 		}
 	}
+
 	return rt.arr_slice(&rows)
 }
 
@@ -125,13 +129,15 @@ site_search_chart_segments :: proc(counts: []int) -> []Site_Search_Chart_Segment
 site_share_segments :: proc(counts: []int, least_share: int) -> []Site_Search_Chart_Segment {
 	segments := rt.alloc_slice(Site_Search_Chart_Segment, len(counts))
 	total, shown, last := 0, 0, -1
+
 	for count, index in counts {
 		if count > 0 {
 			total += count
 			shown += 1
-			last = index
+			last   = index
 		}
 	}
+
 	if total == 0 {
 		return segments
 	}
@@ -140,19 +146,23 @@ site_share_segments :: proc(counts: []int, least_share: int) -> []Site_Search_Ch
 		least = 1000 / shown
 	}
 	rest := 1000 - shown * least
-	sum := 0
+	sum  := 0
+
 	for count, index in counts {
 		if count > 0 {
 			segments[index].width = least + rest * count / total
 			sum += segments[index].width
 		}
 	}
+
 	segments[last].width += 1000 - sum
 	start := 0
+
 	for &segment in segments {
 		segment.start = start
-		start += segment.width
+		start        += segment.width
 	}
+
 	return segments
 }
 
@@ -173,15 +183,18 @@ site_search_chart_percent :: proc(per_mille: int) -> string {
 // of a text of the field (docs/SITE.md, "The chart of what the search
 // finds").
 site_search_chart :: proc(b: ^strings.Builder, site: ^Site, path: string, rows: []Site_Search_Chart_Row) {
-	total := 0
+	total  := 0
 	counts := rt.alloc_slice(int, len(rows))
+
 	for row, index in rows {
-		total += row.count
+		total        += row.count
 		counts[index] = row.count
 	}
+
 	segments := site_search_chart_segments(counts)
 	rt.sb_write(b, "<section class=\"search-chart\" aria-labelledby=\"search-finds\">\n<h2 class=\"search-chart-heading\" id=\"search-finds\">What the search finds</h2>\n<div class=\"search-chart-line\">\n")
 	rt.sb_write(b, "<svg class=\"search-chart-bar\" id=\"search-chart-bar\" aria-hidden=\"true\" focusable=\"false\">")
+
 	for row, index in rows {
 		value_name := value_kinds.VALUE_KIND_NAMES[site_search_kinds[row.kind].value_kind]
 		rt.sb_write(b, "<rect class=\"search-chart-segment value-")
@@ -194,6 +207,7 @@ site_search_chart :: proc(b: ^strings.Builder, site: ^Site, path: string, rows: 
 		rt.sb_write(b, site_search_chart_percent(segments[index].width))
 		rt.sb_write(b, "\" height=\"100%\"/>")
 	}
+
 	rt.sb_write(b, "</svg>\n")
 	rt.sb_write(b, "<p class=\"search-chart-total\"><span id=\"search-chart-matched\" hidden><code class=\"value value-number\" id=\"search-chart-matched-count\">0</code> of </span><code class=\"value value-number\">")
 	rt.sb_write_int(b, total)
@@ -201,9 +215,10 @@ site_search_chart :: proc(b: ^strings.Builder, site: ^Site, path: string, rows: 
 	// The least share of a segment is in the rule of the script, which the
 	// tool writes: the markup does not repeat it.
 	rt.sb_write(b, "<ul class=\"search-chart-rows\" id=\"search-chart\">\n")
+
 	for row in rows {
 		description := site_search_kinds[row.kind]
-		value_name := value_kinds.VALUE_KIND_NAMES[description.value_kind]
+		value_name  := value_kinds.VALUE_KIND_NAMES[description.value_kind]
 		// The name of a chip is the name of its kind for many entries, at
 		// every count: the width of a chip does not change while the reader
 		// types, so the row of chips does not break at another place.
@@ -231,8 +246,9 @@ site_search_chart :: proc(b: ^strings.Builder, site: ^Site, path: string, rows: 
 		rt.sb_write(b, "</span><code class=\"value value-number search-chart-count\">")
 		rt.sb_write_int(b, row.count)
 		rt.sb_write(b, "</code>")
-		rt.sb_write(b, row.page != "" ? "</a></li>\n" : "</span></li>\n")
+		rt.sb_write(b, row.page != "" ?"</a></li>\n": "</span></li>\n")
 	}
+
 	rt.sb_write(b, "</ul>\n</section>\n")
 }
 
@@ -242,13 +258,14 @@ site_search_chart :: proc(b: ^strings.Builder, site: ^Site, path: string, rows: 
 // index reads, are known now.
 site_docs_home_add :: proc(site: ^Site) {
 	description := site_description_cut(rt.fmt3("The docs of {}: {} guides on how each part is designed and why, {} reference tables generated from the code, and one search over the whole site.", SITE_SYSTEM_NAME, len(rt.arr_slice(&site.guides)), len(site.reference_entries)))
-	site_page_add(site, Site_Page{path = site_section_page(.Docs), is_index = true, title = site_section_titles[.Docs], description = description, section = .Docs, crumbs = site_crumbs(.Home), sources = site_sources(SITE_README_FILE), search_in_page = true})
+	site_page_add(site, Site_Page {path = site_section_page(.Docs), is_index = true, title = site_section_titles[.Docs], description = description, section = .Docs, crumbs = site_crumbs(.Home), sources = site_sources(SITE_README_FILE), search_in_page = true})
 }
 
 // site_docs_home_fill writes the text of the home of the docs, once the
 // entries of the index of the search are known.
 site_docs_home_fill :: proc(site: ^Site, entries: []Site_Search_Entry) {
 	path := site_section_page(.Docs)
+
 	for &page in rt.arr_slice(&site.pages) {
 		if page.path == path {
 			page.body = site_docs_home_body(site, path, entries)
@@ -261,7 +278,7 @@ site_docs_home_fill :: proc(site: ^Site, entries: []Site_Search_Entry) {
 // under it, then the card of the guides and the card of the reference.
 site_docs_home_body :: proc(site: ^Site, path: string, entries: []Site_Search_Entry) -> string {
 	b := rt.sb_make()
-	guides_page := site_section_page(.Guides)
+	guides_page    := site_section_page(.Guides)
 	reference_page := site_section_page(.Reference)
 
 	rt.sb_write(&b, "<div class=\"docs-head\">\n<h1>")
@@ -289,12 +306,14 @@ site_docs_home_body :: proc(site: ^Site, path: string, entries: []Site_Search_En
 		rt.sb_write(&b, "\">")
 		rt.sb_write(&b, site_section_titles[.Guides])
 		rt.sb_write(&b, "</a></h2>\n<p>How each part is designed, and why, in reading order.</p>\n<ol class=\"docs-rows\">\n")
+
 		for guide, index in rt.arr_slice(&site.guides) {
 			// The line of the guide in the table of documents of README.md
 			// is its short description; a guide that has none shows its
 			// title alone.
-			site_docs_row(&b, Site_Docs_Row{number = index + 1, name = guide.title, address = site_page_link(site, path, guide.path), about = site_search_plain(guide.about)})
+			site_docs_row(&b, Site_Docs_Row {number = index + 1, name = guide.title, address = site_page_link(site, path, guide.path), about = site_search_plain(guide.about)})
 		}
+
 		rt.sb_write(&b, "</ol>\n</section>\n")
 	}
 	if site_page_exists(site, reference_page) {
@@ -303,9 +322,11 @@ site_docs_home_body :: proc(site: ^Site, path: string, entries: []Site_Search_En
 		rt.sb_write(&b, "\">")
 		rt.sb_write(&b, site_section_titles[.Reference])
 		rt.sb_write(&b, "</a></h2>\n<p>What exists in this build, generated from the code.</p>\n<ul class=\"docs-rows docs-rows-one-line\">\n")
+
 		for entry in site.reference_entries {
-			site_docs_row(&b, Site_Docs_Row{kind = entry.kind, name = entry.title, address = site_page_link(site, path, entry.path), about = entry.what, count = entry.count, has_count = true})
+			site_docs_row(&b, Site_Docs_Row {kind = entry.kind, name = entry.title, address = site_page_link(site, path, entry.path), about = entry.what, count = entry.count, has_count = true})
 		}
+
 		rt.sb_write(&b, "</ul>\n</section>\n")
 	}
 	rt.sb_write(&b, "</div>\n")

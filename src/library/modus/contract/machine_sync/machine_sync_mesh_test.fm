@@ -10,11 +10,11 @@ _ft :: #import "std:testing"
 #import "modus:contract/role_contract"
 
 @(private = "file")
-LOCAL_MACHINE :: [32]u8{0 = 0x11}
+LOCAL_MACHINE :: [32]u8 {0 = 0x11}
 @(private = "file")
-PEER_MACHINE :: [32]u8{0 = 0x22}
+PEER_MACHINE :: [32]u8 {0 = 0x22}
 @(private = "file")
-SECRET :: [32]u8{0 = 0xAA, 31 = 0x55}
+SECRET :: [32]u8 {0 = 0xAA, 31 = 0x55}
 
 @(private = "file")
 grant_for :: proc(nonce: u64, expiry_seconds: u64) -> Cross_Machine_Grant {
@@ -46,27 +46,29 @@ cross_grant_refuses_more_than_one_day_expiry_tampering_and_replay :: proc(t: ^te
 	testing.expect_value(t, seen.count, 2)
 
 	// Each field changed after the tag, and another secret, are refused.
-	base := grant_for(7, now + 10)
+	base    := grant_for(7, now + 10)
 	changed := Cross_Machine_Grant.[base, base, base, base, base]
-	changed[0].scope_flags = 3
+	changed[0].scope_flags     = 3
 	changed[1].expiry_seconds += 1
-	changed[2].role_word = u16(role_contract.Role.Network)
-	changed[3].mac[31] ~= 1
-	changed[4].grant_nonce = 8
+	changed[2].role_word       = u16(role_contract.Role.Network)
+	changed[3].mac[31]        ~= 1
+	changed[4].grant_nonce     = 8
+
 	for grant in changed {
 		testing.expect(t, !cross_grant_verify(SECRET, LOCAL_MACHINE, PEER_MACHINE, grant, now, &seen))
 	}
-	other_secret := SECRET
+
+	other_secret    := SECRET
 	other_secret[0] ~= 1
 	testing.expect(t, !cross_grant_verify(other_secret, LOCAL_MACHINE, PEER_MACHINE, base, now, &seen))
 	// A role word that names no member, and the role None, are refused.
 	unknown := base
 	unknown.role_word = 0xFFFF
-	unknown.mac = cross_grant_mac(SECRET, unknown)
+	unknown.mac       = cross_grant_mac(SECRET, unknown)
 	testing.expect(t, !cross_grant_verify(SECRET, LOCAL_MACHINE, PEER_MACHINE, unknown, now, &seen))
 	none := base
 	none.role_word = u16(role_contract.Role.None)
-	none.mac = cross_grant_mac(SECRET, none)
+	none.mac       = cross_grant_mac(SECRET, none)
 	testing.expect(t, !cross_grant_verify(SECRET, LOCAL_MACHINE, PEER_MACHINE, none, now, &seen))
 	// The machine itself as the issuer.
 	testing.expect(t, !cross_grant_verify(SECRET, LOCAL_MACHINE, LOCAL_MACHINE, base, now, &seen))
@@ -81,9 +83,11 @@ cross_grant_refuses_more_than_one_day_expiry_tampering_and_replay :: proc(t: ^te
 cross_grant_refuses_each_grant_once_the_replay_set_is_full :: proc(t: ^testing.T) {
 	now := u64(500)
 	seen: Nonce_Replay_Set
-	for nonce in 1 ..= u64(MAX_SEEN_NONCES) {
+
+	for nonce in 1..=u64(MAX_SEEN_NONCES) {
 		testing.expect(t, cross_grant_verify(SECRET, LOCAL_MACHINE, PEER_MACHINE, grant_for(nonce, now + 60), now, &seen))
 	}
+
 	testing.expect_value(t, seen.count, MAX_SEEN_NONCES)
 	// A new nonce that the set cannot record is refused, and the first nonce
 	// is still refused as a replay.
@@ -106,15 +110,15 @@ object_store_keeps_only_bytes_that_hash_to_the_requested_hash :: proc(t: ^testin
 	testing.expect(t, object_store_init(&store, rows[:], bytes[:]))
 	testing.expect_value(t, object_store_accept(nil, .Blob, {}, nil), Object_Store_Status.Refused_Nil_Input)
 
-	payload := transmute([]u8)string("the bytes of one object")
-	hash := blake3.hash(payload)
+	payload := transmute([]u8) string("the bytes of one object")
+	hash    := blake3.hash(payload)
 
 	// One bit changed in the bytes, or in the requested hash.
 	corrupted: [23]u8
 	copy(corrupted[:], payload)
 	corrupted[0] ~= 0x01
 	testing.expect_value(t, object_store_accept(&store, .Blob, hash, corrupted[:]), Object_Store_Status.Refused_Hash_Mismatch)
-	wrong_hash := hash
+	wrong_hash     := hash
 	wrong_hash[31] ~= 0x80
 	testing.expect_value(t, object_store_accept(&store, .Blob, wrong_hash, payload), Object_Store_Status.Refused_Hash_Mismatch)
 	// The bytes of an object under the hash of the empty object.
@@ -145,18 +149,18 @@ object_store_keeps_only_bytes_that_hash_to_the_requested_hash :: proc(t: ^testin
 	testing.expect_value(t, store.bytes_used, 64)
 	// The empty object fits in no byte; then the rows are full.
 	testing.expect_value(t, object_store_accept(&store, .Blob, blake3.hash(nil), nil), Object_Store_Status.Stored)
-	other := [1]u8{7}
+	other := [1]u8 {7}
 	testing.expect_value(t, object_store_accept(&store, .Blob, blake3.hash(other[:]), other[:0]), Object_Store_Status.Refused_Hash_Mismatch)
 	testing.expect_value(t, object_store_accept(&store, .Blob, blake3.hash(nil), nil), Object_Store_Status.Already_Stored)
 	store.bytes_used = 0
-	store.count = 3
+	store.count      = 3
 	testing.expect_value(t, object_store_accept(&store, .Blob, blake3.hash(other[:]), other[:]), Object_Store_Status.Refused_Full)
 	// A store whose counts are damaged is refused, never read past its end.
 	store.count = 4
 	testing.expect_value(t, object_store_accept(&store, .Blob, hash, payload), Object_Store_Status.Refused_Nil_Input)
 	_, _, found = object_store_lookup(&store, hash)
 	testing.expect(t, !found)
-	store.count = 1
+	store.count      = 1
 	store.bytes_used = 65
 	testing.expect_value(t, object_store_accept(&store, .Blob, hash, payload), Object_Store_Status.Refused_Nil_Input)
 }

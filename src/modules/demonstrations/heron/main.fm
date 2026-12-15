@@ -107,7 +107,7 @@ WIDTH :: 640
 HEIGHT :: 488
 #assert(HEIGHT == STAGE_HEIGHT + BAND_HEIGHT)
 // The tool counts the module, its load, its stacks and its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = WIDTH, window_height = HEIGHT}
 
 // The sizes of a cell that the key z gives, the largest first.
 @(rodata)
@@ -150,7 +150,7 @@ PICTURE_EMPTY :: graphics.Color(0xFF000000)
 
 // The key of each animation, in the order of mark.Animation.
 @(rodata)
-animation_keys := [mark.ANIMATION_COUNT]string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"}
+animation_keys := [mark.ANIMATION_COUNT]string {"1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"}
 
 // What the heron does now.
 State :: enum u8 {
@@ -286,6 +286,7 @@ animations :: proc "c" (result: ^[]Animation_Row) -> i64 {
 		}
 		copy(row.name[:len(row.name) - 1], mark.animation_names[candidate])
 	}
+
 	return mark.ANIMATION_COUNT
 }
 
@@ -319,22 +320,22 @@ chance :: proc "contextless" () -> u32 {
 // key or a call asked for it, so its pictures are counted and its end is
 // on the log; it does not enter the memory of the order of chance.
 animation_start :: proc "contextless" (wanted: mark.Animation, by_request: bool) {
-	state = .Animation
+	state     = .Animation
 	animation = wanted
 	animation_time = 0
-	asked = by_request
+	asked        = by_request
 	asked_frames = 0
-	asked_ways = 0
+	asked_ways   = 0
 	asked_left_the_window = false
-	asked_pictures = 0
-	asked_draw_time = 0
-	asked_damage = 0
+	asked_pictures        = 0
+	asked_draw_time       = 0
+	asked_damage      = 0
 	played_line_waits = false
 }
 
 // still_start makes the heron stand for a still time of chance.
 still_start :: proc "contextless" () {
-	state = .Still
+	state      = .Still
 	still_left = mark.still_time(chance()) * 1000
 }
 
@@ -434,10 +435,10 @@ key_take :: proc "contextless" (character: rune) {
 		slow = !slow
 		speed_line_waits = true
 	case character == 'l':
-		lines_shown = !lines_shown
+		lines_shown      = !lines_shown
 		shows_line_waits = true
 	case character == 'g':
-		way = way == .On_The_Grid ? Move_Way.Free : Move_Way.On_The_Grid
+		way = way == .On_The_Grid ?Move_Way.Free: Move_Way.On_The_Grid
 		shows_line_waits = true
 	case character == 'z':
 		cell_size_index = (cell_size_index + 1) % len(cell_sizes)
@@ -456,8 +457,9 @@ stage_rectangle_clear :: proc "contextless" (rectangle: interface.Rectangle) {
 		return
 	}
 	graphics.fill(stage, cut.left, cut.top, cut.right - cut.left, cut.bottom - cut.top, COLOR_STAGE)
-	for row in cut.top / TILE ..= (cut.bottom - 1) / TILE {
-		for column in cut.left / TILE ..= (cut.right - 1) / TILE {
+
+	for row in cut.top / TILE..=(cut.bottom - 1) / TILE {
+		for column in cut.left / TILE..=(cut.right - 1) / TILE {
 			tile_generations[row * TILE_COLUMNS + column] += 1
 		}
 	}
@@ -467,7 +469,7 @@ stage_rectangle_clear :: proc "contextless" (rectangle: interface.Rectangle) {
 // cell size: the drawing of src/library/modus/mark, with the top left corner of the
 // natural heron at the reach of the forms from the corner of the picture.
 form_picture_draw :: proc "contextless" (form: mark.Form, frame, cell: int) {
-	picture := graphics.Canvas{pixels = raw_data(form_pixels[:]), width = mark.FORM_COLUMNS_MOST * cell, height = mark.FORM_ROWS_MOST * cell, stride = FORM_PICTURE_WIDTH}
+	picture := graphics.Canvas {pixels = raw_data(form_pixels[:]), width = mark.FORM_COLUMNS_MOST * cell, height = mark.FORM_ROWS_MOST * cell, stride = FORM_PICTURE_WIDTH}
 	graphics.fill(picture, 0, 0, picture.width, picture.height, PICTURE_EMPTY)
 	form_drawn, _ = mark.form_cells(form, animation, frame)
 	mark.form_cells_draw(picture, &form_drawn, mark.FORM_REACH_LEFT * cell, mark.FORM_REACH_UP * cell, cell, .Smooth, false)
@@ -486,10 +488,12 @@ covered_pixels_copy :: proc "contextless" (x, y: int, picture: graphics.Canvas) 
 	if interface.empty(cut) {
 		return
 	}
-	for line in cut.top ..< cut.bottom {
+
+	for line in cut.top..<cut.bottom {
 		source_line := picture.pixels[(line - y) * picture.stride:]
 		target_line := stage.pixels[line * stage.stride:]
-		for column in cut.left ..< cut.right {
+
+		for column in cut.left..<cut.right {
 			if color := source_line[column - x]; color != PICTURE_EMPTY {
 				target_line[column] = color
 			}
@@ -501,8 +505,9 @@ covered_pixels_copy :: proc "contextless" (x, y: int, picture: graphics.Canvas) 
 // takes, at their place.
 water_draw :: proc "contextless" (water: interface.Rectangle, cell: int) {
 	first_line := mark.BODY_ROWS * cell
-	for y in 0 ..< water.bottom - water.top {
-		for x in 0 ..< water.right - water.left {
+
+	for y in 0..<water.bottom - water.top {
+		for x in 0..<water.right - water.left {
 			if color, covered := mark.cells_pixel(.Modus_Heron, &frame_cells, cell, x, first_line + y, .Smooth, false); covered {
 				graphics.pixel(stage, water.left + x, water.top + y, color)
 			}
@@ -519,19 +524,19 @@ water_draw :: proc "contextless" (water: interface.Rectangle, cell: int) {
 // rectangle where it is now. The water is drawn again only when a cell
 // changed. A new cell size draws the whole stage.
 stage_draw :: proc "contextless" () {
-	cell := cell_sizes[cell_size_index]
-	size := mark.mark_size(cell)
-	home_left := (STAGE_WIDTH - size) / 2
+	cell         := cell_sizes[cell_size_index]
+	size         := mark.mark_size(cell)
+	home_left    := (STAGE_WIDTH - size) / 2
 	water_height := mark.WATER_ROWS * cell
-	water_top := STAGE_HEIGHT - GROUND_MARGIN - water_height
-	natural_top := water_top - mark.BODY_ROWS * cell
-	home_body = {home_left, natural_top, home_left + size, water_top}
+	water_top    := STAGE_HEIGHT - GROUND_MARGIN - water_height
+	natural_top  := water_top - mark.BODY_ROWS * cell
+	home_body     = {home_left, natural_top, home_left + size, water_top}
 	// How far the dash goes: until the widest form is outside the stage.
 	travel := mark.Move_Travel {
 		cells_to_right_edge = (STAGE_WIDTH - home_left + cell - 1) / cell + mark.FORM_REACH_LEFT,
 		cells_to_left_edge  = (home_left + cell - 1) / cell + mark.BODY_COLUMNS + mark.FORM_REACH_RIGHT,
 	}
-	now := Scene{drawn = true, cell_size = cell, way = way, lines = lines_shown}
+	now   := Scene {drawn = true, cell_size = cell, way = way, lines = lines_shown}
 	frame := frame_now()
 	// A time before the first key: the natural heron in its place.
 	at := -1
@@ -542,21 +547,21 @@ stage_draw :: proc "contextless" () {
 	if way == .On_The_Grid {
 		pose := mark.move_pose(animation, at, travel)
 		columns, rows := mark.form_size(pose.form)
-		left := home_left + (mark.form_first_column(pose.form) + pose.cells_right) * cell
-		top := natural_top + (mark.form_first_row(pose.form) - pose.cells_up) * cell
+		left    := home_left + (mark.form_first_column(pose.form) + pose.cells_right) * cell
+		top     := natural_top + (mark.form_first_row(pose.form) - pose.cells_up) * cell
 		now.form = pose.form
 		now.cells_right = pose.cells_right
-		now.cells_up = pose.cells_up
-		now.body = {left, top, left + columns * cell, top + rows * cell}
+		now.cells_up    = pose.cells_up
+		now.body        = {left, top, left + columns * cell, top + rows * cell}
 	} else {
-		box := free_box_at(animation, at, travel, cell)
+		box     := free_box_at(animation, at, travel, cell)
 		now.form = .Natural
 		now.body = {home_left + box.left, natural_top + box.top, home_left + box.left + box.width, natural_top + box.top + box.height}
 	}
 	if now == shown {
 		return
 	}
-	whole := !shown.drawn || shown.cell_size != cell
+	whole         := !shown.drawn || shown.cell_size != cell
 	cells_changed := whole || now.frame_key != shown.frame_key
 	if cells_changed {
 		frame_cells, _ = mark.animation_frame_cells(animation, frame)
@@ -564,7 +569,7 @@ stage_draw :: proc "contextless" () {
 	if cells_changed || now.form != shown.form {
 		form_picture_draw(now.form, frame, cell)
 	}
-	water := interface.Rectangle{home_left, water_top, home_left + size, water_top + water_height}
+	water       := interface.Rectangle {home_left, water_top, home_left + size, water_top + water_height}
 	water_drawn := cells_changed || now.lines != shown.lines
 	if whole {
 		stage_rectangle_clear({0, 0, STAGE_WIDTH, STAGE_HEIGHT})
@@ -608,55 +613,68 @@ lines_draw :: proc "contextless" (body, water: interface.Rectangle, cell: int, d
 	row_sources: [mark.FORM_ROWS_MOST]int
 	if drawn_way == .On_The_Grid {
 		columns = min(width / cell, mark.FORM_COLUMNS_MOST)
-		rows = min(height / cell, mark.FORM_ROWS_MOST)
+		rows    = min(height / cell, mark.FORM_ROWS_MOST)
 	} else if width < columns || height < rows {
 		return
 	}
-	for column in 0 ..= columns {
-		column_edges[column] = drawn_way == .On_The_Grid ? column * cell : scaled_cell_edge(column, columns, width)
+
+	for column in 0..=columns {
+		column_edges[column] = drawn_way == .On_The_Grid ?column * cell: scaled_cell_edge(column, columns, width)
 	}
-	for row in 0 ..= rows {
-		row_edges[row] = drawn_way == .On_The_Grid ? row * cell : scaled_cell_edge(row, rows, height)
+
+	for row in 0..=rows {
+		row_edges[row] = drawn_way == .On_The_Grid ?row * cell: scaled_cell_edge(row, rows, height)
 	}
-	for column in 0 ..< columns {
+
+	for column in 0..<columns {
 		column_sources[column] = column
 		if drawn_way == .On_The_Grid {
 			column_sources[column], _ = mark.form_source_column(form, column)
 		}
 		graphics.fill(stage, body.left + column_edges[column], body.top, 1, height, COLOR_LINES)
 	}
+
 	graphics.fill(stage, body.right - 1, body.top, 1, height, COLOR_LINES)
-	for row in 0 ..< rows {
+
+	for row in 0..<rows {
 		row_sources[row] = row
 		if drawn_way == .On_The_Grid {
 			row_sources[row], _ = mark.form_source_row(form, row)
 		}
 		graphics.fill(stage, body.left, body.top + row_edges[row], width, 1, COLOR_LINES)
 	}
+
 	graphics.fill(stage, body.left, body.bottom - 1, width, 1, COLOR_LINES)
 	still := mark.still_cells(.Modus_Heron)
-	for row in 0 ..< rows {
-		for column in 0 ..< columns {
+
+	for row in 0..<rows {
+		for column in 0..<columns {
 			if frame_cells[row_sources[row]][column_sources[column]] == still[row_sources[row]][column_sources[column]] {
 				continue
 			}
 			graphics.outline(stage, body.left + column_edges[column], body.top + row_edges[row], column_edges[column + 1] - column_edges[column], row_edges[row + 1] - row_edges[row], 1, COLOR_CHANGED)
 		}
 	}
+
 	if !with_water {
 		return
 	}
+
 	// The rows of the water never move: their cells have the cell size.
-	for column in 0 ..< mark.BODY_COLUMNS {
+	for column in 0..<mark.BODY_COLUMNS {
 		graphics.fill(stage, water.left + column * cell, water.top, 1, water.bottom - water.top, COLOR_LINES)
 	}
+
 	graphics.fill(stage, water.right - 1, water.top, 1, water.bottom - water.top, COLOR_LINES)
-	for row in 0 ..< mark.WATER_ROWS {
+
+	for row in 0..<mark.WATER_ROWS {
 		graphics.fill(stage, water.left, water.top + row * cell, water.right - water.left, 1, COLOR_LINES)
 	}
+
 	graphics.fill(stage, water.left, water.bottom - 1, water.right - water.left, 1, COLOR_LINES)
-	for row in 0 ..< mark.WATER_ROWS {
-		for column in 0 ..< mark.BODY_COLUMNS {
+
+	for row in 0..<mark.WATER_ROWS {
+		for column in 0..<mark.BODY_COLUMNS {
 			if frame_cells[mark.BODY_ROWS + row][column] != still[mark.BODY_ROWS + row][column] {
 				graphics.outline(stage, water.left + column * cell, water.top + row * cell, cell, cell, 1, COLOR_CHANGED)
 			}
@@ -681,12 +699,12 @@ band_key :: proc "contextless" (table: ^interface.Draw_Table, x, y: int, key, te
 // state_color gives the color of the text of a key of the band: the color
 // of a state that runs when its state is on, else the dim color.
 state_color :: proc "contextless" (on: bool) -> graphics.Color {
-	return graphics.Color(on ? graphics.colors.process : graphics.colors.dim)
+	return graphics.Color(on ?graphics.colors.process: graphics.colors.dim)
 }
 
 // way_text gives the plain words of the way of a move.
 way_text :: proc "contextless" (which: Move_Way) -> string {
-	return which == .On_The_Grid ? "on the grid" : "free"
+	return which == .On_The_Grid ?"on the grid": "free"
 }
 
 // The band is in the font of the cells, in both settings of the font: 8
@@ -732,8 +750,8 @@ band_draw :: proc "contextless" (frame: ^interface.Frame) {
 	table := frame.table
 	interface.draw_rectangle(table, 0, STAGE_HEIGHT, WIDTH, 1, graphics.colors.track)
 	playing := state == .Animation
-	y := STAGE_HEIGHT + 8
-	interface.draw_text(table, BAND_MARGIN, y, playing ? mark.animation_names[animation] : "still", graphics.colors.text, interface.FONT_BOLD)
+	y       := STAGE_HEIGHT + 8
+	interface.draw_text(table, BAND_MARGIN, y, playing ?mark.animation_names[animation]: "still", graphics.colors.text, interface.FONT_BOLD)
 	builder: interface.Text_Builder
 	progress, whole: u64 = 0, 1
 	if playing {
@@ -746,12 +764,14 @@ band_draw :: proc "contextless" (frame: ^interface.Frame) {
 	}
 	interface.bar(frame, {PROGRESS_X, y + 4, WIDTH - PROGRESS_X - BAND_MARGIN, 8}, progress, whole, graphics.colors.kernel)
 	y += interface.LINE + 8
+
 	for name, index in animation_keys {
 		key_animation := enum_word.member_of_word(mark.Animation, u64(index)) or {
 			continue
 		}
 		band_key(table, BAND_MARGIN + index % KEYS_IN_A_LINE * KEY_COLUMN, y + index / KEYS_IN_A_LINE * interface.LINE, name, mark.animation_names[key_animation], state_color(playing && animation == key_animation))
 	}
+
 	y += KEY_LINES * interface.LINE + 4
 	band_key(table, CONTROL_PAUSE_X, y, "space", "pause", state_color(paused))
 	band_key(table, CONTROL_FRAME_X, y, ".", "next frame", graphics.colors.dim)
@@ -762,19 +782,21 @@ band_draw :: proc "contextless" (frame: ^interface.Frame) {
 	interface.text_put_number(&builder, u64(cell_sizes[cell_size_index]))
 	band_key(table, CONTROL_CELL_X, y, "z", interface.text_of(&builder), graphics.colors.dim)
 	// The way of a move is one of two states, and each has its words.
-	band_key(table, CONTROL_WAY_X, y, "g", way_text(way), graphics.Color(way == .On_The_Grid ? graphics.colors.process : graphics.colors.boot_program))
+	band_key(table, CONTROL_WAY_X, y, "g", way_text(way), graphics.Color(way == .On_The_Grid ?graphics.colors.process: graphics.colors.boot_program))
 }
 
 // damage_pixels gives the count of the pixels of the damage rectangles of
 // the last frame of the window.
 damage_pixels :: proc "contextless" (count: int) -> u64 {
 	total: u64
+
 	for rectangle in window_memory.drawing.damage.rectangles[:clamp(count, 0, len(window_memory.drawing.damage.rectangles))] {
 		cut := interface.intersection(rectangle, {0, 0, WIDTH, HEIGHT})
 		if !interface.empty(cut) {
 			total += u64(cut.right - cut.left) * u64(cut.bottom - cut.top)
 		}
 	}
+
 	return total
 }
 
@@ -788,16 +810,18 @@ damage_pixels :: proc "contextless" (count: int) -> u64 {
 played_line_write :: proc "contextless" () {
 	name := mark.animation_names[animation]
 	frames: u64
-	for bit in 0 ..< 32 {
+
+	for bit in 0..<32 {
 		frames += u64(asked_frames >> uint(bit) & 1)
 	}
+
 	if !asked {
 		if own_order_lines < OWN_ORDER_LINES_MOST {
 			own_order_lines += 1
 			// Not the start of the line of an asked animation: a reader
 			// of the log that waits for "dash played: " must not take
 			// a dash of the own order for the dash that it asked for.
-			system.log_fact(.Info, Played_In_Own_Order{frames = frames, animation = value_kinds.text_field(name, 16)})
+			system.log_fact(.Info, Played_In_Own_Order {frames = frames, animation = value_kinds.text_field(name, 16)})
 		}
 		return
 	}
@@ -819,13 +843,13 @@ played_line_write :: proc "contextless" () {
 	} else if asked_ways == u32(1) << u32(Move_Way.Free) {
 		ways = ", free"
 	}
-	system.log_fact(.Info, Played{frames = frames, animation = value_kinds.text_field(name, 16), motion = value_kinds.text_field(what, 48), ways = value_kinds.text_field(ways, 24)})
+	system.log_fact(.Info, Played {frames = frames, animation = value_kinds.text_field(name, 16), motion = value_kinds.text_field(what, 48), ways = value_kinds.text_field(ways, 24)})
 	if measure_line_written || asked_pictures == 0 {
 		return
 	}
 	measure_line_written = true
 	mean := asked_draw_time / asked_pictures
-	system.log_fact(.Info, Picture_Measured{picture_time = value_kinds.Nanoseconds_As_Microseconds(mean), damaged_pixels = u64(asked_damage / asked_pictures), window_pixels = u64(WIDTH * HEIGHT), pictures = u64(asked_pictures), animation = value_kinds.text_field(name, 16)})
+	system.log_fact(.Info, Picture_Measured {picture_time = value_kinds.Nanoseconds_As_Microseconds(mean), damaged_pixels = u64(asked_damage / asked_pictures), window_pixels = u64(WIDTH * HEIGHT), pictures = u64(asked_pictures), animation = value_kinds.text_field(name, 16)})
 }
 
 // shows_line_write writes the line of what the window shows, after a
@@ -835,20 +859,20 @@ played_line_write :: proc "contextless" () {
 // the way with the form and the place of src/library/modus/mark or with the size of
 // the stretched frame, the lines, and the cells that the frame changed.
 shows_line_write :: proc "contextless" () {
-	lines := lines_shown ? "shown" : "hidden"
+	lines := lines_shown ?"shown": "hidden"
 	if state != .Animation {
-		system.log_fact(.Info, Still_Shown{way = value_kinds.text_field(way_text(shown.way), 16), cell_lines = value_kinds.text_field(lines, 8)})
+		system.log_fact(.Info, Still_Shown {way = value_kinds.text_field(way_text(shown.way), 16), cell_lines = value_kinds.text_field(lines, 8)})
 		return
 	}
-	held := value_kinds.text_field(paused ? ", held" : "", 8)
+	held    := value_kinds.text_field(paused ?", held": "", 8)
 	changed := u64(changed_cells())
 	animation_name := value_kinds.text_field(mark.animation_names[animation], 16)
 	if shown.way == .On_The_Grid {
-		side: string = shown.cells_right < 0 ? "left" : "right"
-		system.log_fact(.Info, Grid_Frame_Shown{frame = u64(frame_now()), frame_count = u64(mark.animation_frame_count(animation)), cells_sideways = u64(abs(shown.cells_right)), cells_up = u64(max(shown.cells_up, 0)), changed_cells = changed, animation = animation_name, held = held, form = value_kinds.text_field(mark.form_names[shown.form], 16), side = value_kinds.text_field(side, 8), cell_lines = value_kinds.text_field(lines, 8)})
+		side: string = shown.cells_right < 0 ?"left": "right"
+		system.log_fact(.Info, Grid_Frame_Shown {frame = u64(frame_now()), frame_count = u64(mark.animation_frame_count(animation)), cells_sideways = u64(abs(shown.cells_right)), cells_up = u64(max(shown.cells_up, 0)), changed_cells = changed, animation = animation_name, held = held, form = value_kinds.text_field(mark.form_names[shown.form], 16), side = value_kinds.text_field(side, 8), cell_lines = value_kinds.text_field(lines, 8)})
 		return
 	}
-	system.log_fact(.Info, Free_Frame_Shown{frame = u64(frame_now()), frame_count = u64(mark.animation_frame_count(animation)), width = u64(max(shown.body.right - shown.body.left, 0)), height = u64(max(shown.body.bottom - shown.body.top, 0)), changed_cells = changed, animation = animation_name, held = held, cell_lines = value_kinds.text_field(lines, 8)})
+	system.log_fact(.Info, Free_Frame_Shown {frame = u64(frame_now()), frame_count = u64(mark.animation_frame_count(animation)), width = u64(max(shown.body.right - shown.body.left, 0)), height = u64(max(shown.body.bottom - shown.body.top, 0)), changed_cells = changed, animation = animation_name, held = held, cell_lines = value_kinds.text_field(lines, 8)})
 }
 
 // entry opens the window and plays the animations until the process is
@@ -863,9 +887,9 @@ shows_line_write :: proc "contextless" () {
 // (with no end while paused). With no random seed, it stops with
 // `Refused`; with no window, with `Failed`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	if !random.generator_from_context(&process_generator, ctx) {
-		system.log_fact(.Info, No_Random_Seed{})
+		system.log_fact(.Info, No_Random_Seed {})
 		system.stop(.Refused)
 	}
 	service, _ := system.service_open(ctx)
@@ -877,18 +901,22 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.stop(.Failed)
 	}
 	stage = {pixels = raw_data(stage_pixels[:]), width = STAGE_WIDTH, height = STAGE_HEIGHT, stride = STAGE_WIDTH}
+
 	for &picture, index in pictures {
 		picture = graphics.view(stage, index % TILE_COLUMNS * TILE, index / TILE_COLUMNS * TILE, TILE, TILE)
 	}
+
 	picture_memories[0] = stage_pixels[:]
-	window_memory.drawing.now.picture_memories = picture_memories[:]
+	window_memory.drawing.now.picture_memories    = picture_memories[:]
 	window_memory.drawing.before.picture_memories = picture_memories[:]
 	order_memory = mark.ORDER_MEMORY_EMPTY
 	still_start()
-	last := system.nanoseconds()
+	last   := system.nanoseconds()
 	logged := false
+
 	for {
 		system.service_run(&service)
+
 		for event in interface.window_next_event(&window_memory.drawing, &window) {
 			switch event.kind {
 			case .Key:
@@ -902,6 +930,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// next_event never gives None, and this window does nothing for the other events.
 			}
 		}
+
 		// The compositor did not take the last picture yet: it can still
 		// read the picture that the process would draw in. The keys are
 		// taken; the picture waits. The wait ends when the compositor has
@@ -916,27 +945,29 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		start := system.nanoseconds()
 		advance(start - last)
-		last = start
+		last     = start
 		counted := state == .Animation && !paused
 		stage_draw()
 		frame := interface.window_frame_start(&window_memory, &window)
+
 		for generation, index in tile_generations {
 			interface.draw_picture(frame.table, index % TILE_COLUMNS * TILE, index / TILE_COLUMNS * TILE, pictures[index], generation)
 		}
+
 		band_draw(&frame)
 		damage_count := interface.window_frame_end(&window_memory.drawing, &frame, &window)
 		if counted {
-			asked_pictures += 1
+			asked_pictures  += 1
 			asked_draw_time += system.nanoseconds() - start
-			asked_damage += damage_pixels(damage_count)
-			asked_frames |= u32(1) << uint(frame_now())
-			asked_ways |= u32(1) << u32(shown.way)
+			asked_damage    += damage_pixels(damage_count)
+			asked_frames    |= u32(1) << uint(frame_now())
+			asked_ways      |= u32(1) << u32(shown.way)
 			if shown.body.left >= STAGE_WIDTH || shown.body.right <= 0 {
 				asked_left_the_window = true
 			}
 		}
 		if !logged {
-			system.log_fact(.Info, First_Picture_Presented{})
+			system.log_fact(.Info, First_Picture_Presented {})
 			logged = true
 		}
 		if played_line_waits {
@@ -946,22 +977,22 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if pause_line_waits {
 			pause_line_waits = false
 			if paused {
-				system.log_fact(.Info, Paused{})
+				system.log_fact(.Info, Paused {})
 			} else {
-				system.log_fact(.Info, Plays_Again{})
+				system.log_fact(.Info, Plays_Again {})
 			}
 		}
 		if speed_line_waits {
 			speed_line_waits = false
 			if slow {
-				system.log_fact(.Info, Slow{})
+				system.log_fact(.Info, Slow {})
 			} else {
-				system.log_fact(.Info, Full_Speed{})
+				system.log_fact(.Info, Full_Speed {})
 			}
 		}
 		if cell_line_waits {
 			cell_line_waits = false
-			system.log_fact(.Info, Cell_Size_Changed{cell_size = u64(cell_sizes[cell_size_index])})
+			system.log_fact(.Info, Cell_Size_Changed {cell_size = u64(cell_sizes[cell_size_index])})
 		}
 		if shows_line_waits {
 			shows_line_waits = false
@@ -972,8 +1003,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if state == .Animation {
 				deadline = system.time() + PICTURE_INTERVAL
 			} else {
-				factor: u64 = slow ? SLOW_FACTOR : 1
-				deadline = system.time() + u64(max(still_left, 0)) * factor / 1000 + 1
+				factor: u64 = slow ?SLOW_FACTOR: 1
+				deadline    = system.time() + u64(max(still_left, 0)) * factor / 1000 + 1
 			}
 		}
 		wait: system.Wait

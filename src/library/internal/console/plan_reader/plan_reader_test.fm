@@ -23,7 +23,7 @@ pr :: #import "modus:contract/plans_recipes"
 @(private = "file")
 Fake_Image :: struct {
 	display, other_display, browser, storage: []u8,
-	other_hash:                               blake3.Hash,
+	other_hash: blake3.Hash,
 }
 
 @(private = "file")
@@ -43,17 +43,17 @@ fake_of_name :: proc "contextless" (user: rawptr, name: string) -> []u8 {
 @(private = "file")
 fake_of_hash :: proc "contextless" (user: rawptr, hash: blake3.Hash) -> []u8 {
 	image := (^Fake_Image)(user)
-	return hash == image.other_hash ? image.other_display : nil
+	return hash == image.other_hash ?image.other_display: nil
 }
 
 @(private = "file")
 file_of_parts :: proc(t: ^testing.T, arena: ^memory.Arena, exports: []module_file_writer.Export_Part, records: []module_file_writer.Record_Description = nil, enums: []module_file_writer.Enum_Description = nil, settings: []module_file_writer.Parameter_Setting = nil) -> []u8 {
-	code := [16]u8{0 = 0xC3}
-	segments := [1]module_file_writer.Segment_Part{{memory_offset = 0, memory_size = mod.PAGE_SIZE, flags = {.Read, .Execute}, data = code[:]}}
-	parts := module_file_writer.Module_Parts{segments = segments[:], exports = exports, records = records, enums = enums, parameter_settings = settings}
+	code     := [16]u8 {0 = 0xC3}
+	segments := [1]module_file_writer.Segment_Part {{memory_offset = 0, memory_size = mod.PAGE_SIZE, flags = {.Read, .Execute}, data = code[:]}}
+	parts    := module_file_writer.Module_Parts {segments = segments[:], exports = exports, records = records, enums = enums, parameter_settings = settings}
 	needed, size_refusal := module_file_writer.file_size_needed(parts)
 	testing.expect_value(t, size_refusal.refusal, module_file_writer.Refusal.None)
-	bytes, _ := memory.arena_allocate_bytes(arena, int(needed), 8)
+	bytes, _   := memory.arena_allocate_bytes(arena, int(needed), 8)
 	_, refusal := module_file_writer.write(parts, bytes)
 	testing.expect_value(t, refusal.refusal, module_file_writer.Refusal.None)
 	return bytes
@@ -61,33 +61,33 @@ file_of_parts :: proc(t: ^testing.T, arena: ^memory.Arena, exports: []module_fil
 
 @(private = "file")
 fake_image_make :: proc(t: ^testing.T, arena: ^memory.Arena) -> ^Fake_Image {
-	image := (^Fake_Image)(_rt.heap_alloc(size_of(Fake_Image)))
+	image         := (^Fake_Image)(_rt.heap_alloc(size_of(Fake_Image)))
 	display_parts := (^role_contract.Display_Module_Parts)(_rt.heap_alloc(size_of(role_contract.Display_Module_Parts)))
 	defer _rt.heap_free(display_parts)
 	role_contract.display_module_parts_write(display_parts)
 	image.display = file_of_parts(t, arena, display_parts.exports[:], display_parts.records[:], display_parts.enums[:], display_parts.set_ranges[:])
 	// Another holder of Display whose setter has only bar_edge.
-	other_types := [1]module_file_writer.Type{.Enum}
-	other_names := [1]string{"bar_edge"}
-	other_needs := [1]module_file_writer.Parameter_Need{.Optional}
-	other_details := [1]u32{}
+	other_types        := [1]module_file_writer.Type {.Enum}
+	other_names        := [1]string {"bar_edge"}
+	other_needs        := [1]module_file_writer.Parameter_Need {.Optional}
+	other_details      := [1]u32 {}
 	other_details[0], _ = mod.enum_detail_make(1, 0)
-	other_exports := [1]module_file_writer.Export_Part{{name = "set", parameters = other_types[:], parameter_names = other_names[:], parameter_details = other_details[:], parameter_needs = other_needs[:], result = .Integer}}
+	other_exports      := [1]module_file_writer.Export_Part {{name = "set", parameters = other_types[:], parameter_names = other_names[:], parameter_details = other_details[:], parameter_needs = other_needs[:], result = .Integer}}
 	image.other_display = file_of_parts(t, arena, other_exports[:], nil, display_parts.enums[:1], nil)
 	image.other_hash[0] = 0xAB
-	browser_types := [1]module_file_writer.Type{.Text}
-	browser_names := [1]string{"home"}
-	browser_needs := [1]module_file_writer.Parameter_Need{.Optional}
-	browser_exports := [1]module_file_writer.Export_Part{{name = "set", parameters = browser_types[:], parameter_names = browser_names[:], parameter_needs = browser_needs[:], result = .Integer}}
+	browser_types      := [1]module_file_writer.Type {.Text}
+	browser_names      := [1]string {"home"}
+	browser_needs      := [1]module_file_writer.Parameter_Need {.Optional}
+	browser_exports    := [1]module_file_writer.Export_Part {{name = "set", parameters = browser_types[:], parameter_names = browser_names[:], parameter_needs = browser_needs[:], result = .Integer}}
 	// A bound of 40 bytes: both of its ends fit a line of the console.
-	browser_bound := [1]module_file_writer.Parameter_Setting{{export_index = 1, parameter = 0, has_range = 1, least = 1, most = 40}}
-	image.browser = file_of_parts(t, arena, browser_exports[:], nil, nil, browser_bound[:])
-	storage_types := [2]module_file_writer.Type{.Integer, .Integer}
-	storage_names := [2]string{"keep_all_minutes", "hours_end_hours"}
-	storage_needs := [2]module_file_writer.Parameter_Need{.Optional, .Optional}
-	storage_exports := [1]module_file_writer.Export_Part{{name = "plan_only", parameters = storage_types[:], parameter_names = storage_names[:], parameter_needs = storage_needs[:], result = .Integer}}
-	storage_ranges := [2]module_file_writer.Parameter_Setting{{export_index = 1, parameter = 0, has_range = 1, least = 1, most = 1440}, {export_index = 1, parameter = 1, has_range = 1, least = 1, most = 720}}
-	image.storage = file_of_parts(t, arena, storage_exports[:], nil, nil, storage_ranges[:])
+	browser_bound   := [1]module_file_writer.Parameter_Setting {{export_index = 1, parameter = 0, has_range = 1, least = 1, most = 40}}
+	image.browser    = file_of_parts(t, arena, browser_exports[:], nil, nil, browser_bound[:])
+	storage_types   := [2]module_file_writer.Type {.Integer, .Integer}
+	storage_names   := [2]string {"keep_all_minutes", "hours_end_hours"}
+	storage_needs   := [2]module_file_writer.Parameter_Need {.Optional, .Optional}
+	storage_exports := [1]module_file_writer.Export_Part {{name = "plan_only", parameters = storage_types[:], parameter_names = storage_names[:], parameter_needs = storage_needs[:], result = .Integer}}
+	storage_ranges  := [2]module_file_writer.Parameter_Setting {{export_index = 1, parameter = 0, has_range = 1, least = 1, most = 1440}, {export_index = 1, parameter = 1, has_range = 1, least = 1, most = 720}}
+	image.storage    = file_of_parts(t, arena, storage_exports[:], nil, nil, storage_ranges[:])
 	return image
 }
 
@@ -159,10 +159,12 @@ Run :: struct {
 @(private = "file")
 plan_with_room :: proc(arena: ^memory.Arena, count: int) -> pr.Plan_Spec {
 	bytes, _ := pr.plan_bytes_for(count)
-	buf, _ := memory.arena_allocate_bytes(arena, bytes, 8)
+	buf, _   := memory.arena_allocate_bytes(arena, bytes, 8)
+
 	for &b in buf {
 		b = 0
 	}
+
 	return pr.plan_of_memory(0, buf)
 }
 
@@ -171,9 +173,9 @@ plan_with_room :: proc(arena: ^memory.Arena, count: int) -> pr.Plan_Spec {
 read_text :: proc(image: ^Fake_Image, text: string, rows_given := TEST_ROWS) -> ^Run {
 	run := (^Run)(_rt.heap_alloc(size_of(Run)))
 	lex_parser.parse_console(text, {}, &run.buffers, &run.tree)
-	host := lex_evaluator.Evaluation_Host{data = &run.evaluation, name_value = host_none, command_find = host_command_find, call_run = host_call_run, record_memory = host_memory}
+	host := lex_evaluator.Evaluation_Host {data = &run.evaluation, name_value = host_none, command_find = host_command_find, call_run = host_call_run, record_memory = host_memory}
 	lex_evaluator.evaluation_start(&run.evaluation, &run.tree, .Console, host, &run.eval_buffers, lex_evaluator.EVALUATION_BUDGET_STEPS, 2 * 1024 * 1024)
-	value, ok := lex_evaluator.line_force(&run.evaluation)
+	value, ok    := lex_evaluator.line_force(&run.evaluation)
 	run.evaluated = ok
 	if !ok {
 		return run
@@ -184,15 +186,16 @@ read_text :: proc(image: ^Fake_Image, text: string, rows_given := TEST_ROWS) -> 
 
 @(private = "file")
 sentence_of :: proc(buf: ^[512]u8, refusal: Refusal) -> string {
-	writer := sentence.Writer{buffer = buf[:]}
+	writer := sentence.Writer {buffer = buf[:]}
 	refusal_write(&writer, refusal)
 	return sentence.written(&writer)
 }
 
 @(private = "file")
 pr_replace_all :: proc(arena: ^memory.Arena, text: string, needle: string, replacement: string) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b    := strings.builder_make(0, memory.arena_allocator(arena))
 	rest := text
+
 	for {
 		idx := strings.index_string(rest, needle)
 		if idx < 0 {
@@ -203,15 +206,18 @@ pr_replace_all :: proc(arena: ^memory.Arena, text: string, needle: string, repla
 		_, _ = strings.builder_write_string(&b, replacement)
 		rest = rest[idx + len(needle):]
 	}
+
 	return strings.to_string(&b)
 }
 
 @(private = "file")
 pr_repeat :: proc(arena: ^memory.Arena, s: string, count: int) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	for _ in 0 ..< count {
+
+	for _ in 0..<count {
 		_, _ = strings.builder_write_string(&b, s)
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -238,14 +244,16 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		sentence: string, // "": the problem alone is checked.
 	}
 	long_home_b := strings.builder_make(0, memory.arena_allocator(&arena))
-	_, _ = strings.builder_write_string(&long_home_b, "plan { values = { browser = { home = \"")
-	for _ in 0 ..< 41 {
+	_, _         = strings.builder_write_string(&long_home_b, "plan { values = { browser = { home = \"")
+
+	for _ in 0..<41 {
 		_ = strings.builder_write_byte(&long_home_b, 'a')
 	}
-	_, _ = strings.builder_write_string(&long_home_b, "\" } } }")
+
+	_, _       = strings.builder_write_string(&long_home_b, "\" } } }")
 	long_home := strings.to_string(&long_home_b)
 
-	cases := Case .[
+	cases := Case.[
 		{"plan { value = { display = { bar_edge = .top } } }", .Plan_Field_Unknown, "the plan has no field value: its fields are roles, stores, values and locks"},
 		{"plan { roles = { displays = module(blake3:HASH) } }", .Role_Unknown, "the plan names the role displays, which no role contract has"},
 		{"plan { roles = { display = 4 } }", .Role_Not_A_Module, "the role display is given no module: write display = module(blake3:…)"},
@@ -287,17 +295,20 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		{"plan { roles = { display = module(blake3:OTHER) }, values = { display = { magnifier_eighths = 16 } } }", .Field_Unknown, "the owner display has no value magnifier_eighths: its values are bar_edge, store_blocks, budget_pages, budget_share_parts, budget_ceiling_pages, budget_strict, budget_processor, budget_log_records, budget_screen_pages"},
 	]
 	other_hex_b := strings.builder_make(0, memory.arena_allocator(&arena))
-	_, _ = strings.builder_write_string(&other_hex_b, "ab")
-	for _ in 0 ..< 31 {
+	_, _         = strings.builder_write_string(&other_hex_b, "ab")
+
+	for _ in 0..<31 {
 		_, _ = strings.builder_write_string(&other_hex_b, "00")
 	}
+
 	other_hex := strings.to_string(&other_hex_b)
 	sent_buf: [512]u8
+
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		text := pr_replace_all(&arena, item.text, "OTHER", other_hex)
-		text = pr_replace_all(&arena, text, "HASH", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-		run := read_text(image, text)
+		text  = pr_replace_all(&arena, text, "HASH", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+		run  := read_text(image, text)
 		if testing.expect(t, run.evaluated, text) {
 			testing.expect_value(t, run.refusal.problem, item.problem)
 			testing.expect_value(t, run.count, 0)
@@ -308,6 +319,7 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		_rt.heap_free(run)
 		memory.arena_reset(&arena, mark)
 	}
+
 	// The evaluation refuses the rights of a store before the reader sees
 	// them: a right twice, no rights, the rights as more arguments, and a
 	// number as the rights.
@@ -315,18 +327,20 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		text:    string,
 		refusal: lex_evaluator.Refusal,
 	}
-	evaluation_cases := Evaluation_Case .[
+	evaluation_cases := Evaluation_Case.[
 		{"plan { stores = [store(\"notes\", .Read | .Read)] }", .Set_Member_Twice},
 		{"plan { stores = [store(\"notes\")] }", .Host_Refused},
 		{"plan { stores = [store(\"notes\", .Read, .Write)] }", .Host_Refused},
 		{"plan { stores = [store(\"notes\", 3)] }", .Host_Refused},
 		{"plan { stores = [store(\"notes\", .Read || .Write)] }", .Condition_Not_Boolean},
 	]
+
 	for item in evaluation_cases {
 		run := read_text(image, item.text)
 		testing.expect(t, !run.evaluated && run.evaluation.refusal.refusal == item.refusal, item.text)
 		_rt.heap_free(run)
 	}
+
 	// No plan: a number.
 	none := read_text(image, "4")
 	testing.expect_value(t, none.refusal.problem, Problem.Not_A_Plan)
@@ -355,11 +369,14 @@ a_plan_converts_and_checks_units :: proc(t: ^testing.T) {
 	testing.expect_value(t, ok_run.count, 5)
 
 	found_pages, found_us, found_blocks, found_headroom, found_mag := false, false, false, false, false
+
 	for &row in ok_run.rows[:ok_run.count] {
 		name_len := 0
+
 		for name_len < len(row.name) && row.name[name_len] != 0 {
 			name_len += 1
 		}
+
 		name := string(row.name[:name_len])
 		switch name {
 		case "display.budget_pages":
@@ -379,15 +396,17 @@ a_plan_converts_and_checks_units :: proc(t: ^testing.T) {
 			found_mag = true
 		}
 	}
+
 	testing.expect(t, found_pages && found_us && found_blocks && found_headroom && found_mag)
 
 	// Refusals: non-exact bytes->pages, time->pages, unit on dimensionless field, blocks->pages.
-	bad_cases := string .[
+	bad_cases := string.[
 		`plan { values = { display = { budget_pages = 100 bytes } } }`,
 		`plan { values = { display = { budget_pages = 5 ms } } }`,
 		`plan { values = { display = { budget_pages = 4 blocks } } }`,
 		`plan { values = { display = { magnifier_eighths = 16 MiB } } }`,
 	]
+
 	for text in bad_cases {
 		bad := read_text(image, text)
 		testing.expect(t, bad.evaluated && bad.refusal.problem == .Unit_Mismatch, text)
@@ -403,6 +422,7 @@ expect_plan_value :: proc(t: ^testing.T, plan: ^pr.Plan_Spec, name: string, word
 			return
 		}
 	}
+
 	testing.expect(t, false, name, loc = loc)
 }
 
@@ -431,34 +451,39 @@ a_plan_becomes_its_rows :: proc(t: ^testing.T) {
 	testing.expect(t, core.evaluated && core.refusal.problem == .None && core.count == 2)
 	// A home of 40 bytes, the end of the bound of the fixture: one row of
 	// text; a home of 81 bytes takes three rows.
-	home := pr_repeat(&arena, "h", 40)
+	home       := pr_repeat(&arena, "h", 40)
 	text_src_b := strings.builder_make(0, memory.arena_allocator(&arena))
-	_, _ = strings.builder_write_string(&text_src_b, "plan { values = { browser = { home = \"")
-	_, _ = strings.builder_write_string(&text_src_b, home)
-	_, _ = strings.builder_write_string(&text_src_b, "\" } } }")
-	text_plan := read_text(image, strings.to_string(&text_src_b))
+	_, _        = strings.builder_write_string(&text_src_b, "plan { values = { browser = { home = \"")
+	_, _        = strings.builder_write_string(&text_src_b, home)
+	_, _        = strings.builder_write_string(&text_src_b, "\" } } }")
+	text_plan  := read_text(image, strings.to_string(&text_src_b))
 	defer _rt.heap_free(text_plan)
 	testing.expect(t, text_plan.evaluated && text_plan.refusal.problem == .None && text_plan.count == 1)
 
 	plan := plan_with_room(&arena, TEST_ROWS)
 	all: [TEST_ROWS]pr.Plan_Entry_Row
 	all_count := 0
+
 	for r in run.rows[:run.count] {
 		all[all_count] = r
-		all_count += 1
+		all_count     += 1
 	}
+
 	for r in values.rows[:values.count] {
 		all[all_count] = r
-		all_count += 1
+		all_count     += 1
 	}
+
 	for r in core.rows[:core.count] {
 		all[all_count] = r
-		all_count += 1
+		all_count     += 1
 	}
+
 	for r in text_plan.rows[:text_plan.count] {
 		all[all_count] = r
-		all_count += 1
+		all_count     += 1
 	}
+
 	refusal, _ := pr.plan_of_rows(0, all[:all_count], &plan)
 	testing.expect_value(t, refusal, pr.Plan_Refusal.None)
 	// .bottom is the word 2 of the enum of the holder.
@@ -469,6 +494,7 @@ a_plan_becomes_its_rows :: proc(t: ^testing.T) {
 	expect_plan_value(t, &plan, "display.consent_arm_milliseconds", 10000, .Locked)
 	expect_plan_value(t, &plan, "browser.store_blocks", 1, .Locked)
 	found_home, found_role, found_store := false, false, false
+
 	for &entry in plan.entries[:plan.entry_count] {
 		switch string(entry.name_bytes[:entry.name_length]) {
 		case "browser.home":
@@ -479,12 +505,13 @@ a_plan_becomes_its_rows :: proc(t: ^testing.T) {
 			found_store = entry.store_rights_word == u64(pr.Plan_Store_Rights.Read_Write)
 		}
 	}
+
 	testing.expect(t, found_home && found_role && found_store)
 }
 
 @(private = "file")
 write_layout_record :: proc(t: ^testing.T, arena: ^memory.Arena, fields: []module_file_writer.Field_Description, size: u32) -> []u8 {
-	records := [1]module_file_writer.Record_Description{{name = "Plan_Entry_Row", size = size, fields = fields}}
+	records  := [1]module_file_writer.Record_Description {{name = "Plan_Entry_Row", size = size, fields = fields}}
 	bytes, _ := memory.arena_allocate_bytes(arena, 8192, 8)
 	written, refusal := module_file_writer.write({records = records[:]}, bytes)
 	testing.expect_value(t, refusal.refusal, module_file_writer.Refusal.None)
@@ -501,10 +528,11 @@ the_layout_of_the_rows_is_checked :: proc(t: ^testing.T) {
 	arena := memory.arena_make(backing[:128 * 1024])
 
 	fields: [len(ROW_FIELDS)]module_file_writer.Field_Description
+
 	for item, idx in ROW_FIELDS {
-		type := module_file_writer.Type.Integer
+		type   := module_file_writer.Type.Integer
 		detail := u32(0) // An Integer of 8 bytes.
-		kind := module_file_writer.Field_Kind.Plain
+		kind   := module_file_writer.Field_Kind.Plain
 		switch item.name {
 		case "module_hash", "interposed_over_hash", "recipe_hash":
 			type, detail, kind = .Bytes, 32, .Hash
@@ -513,11 +541,12 @@ the_layout_of_the_rows_is_checked :: proc(t: ^testing.T) {
 		case "value_text":
 			type, detail = .Text, 40
 		}
-		fields[idx] = module_file_writer.Field_Description{name = item.name, offset = item.offset, type = type, detail = detail, kind = kind}
+		fields[idx] = module_file_writer.Field_Description {name = item.name, offset = item.offset, type = type, detail = detail, kind = kind}
 	}
+
 	testing.expect(t, rows_layout_matches(write_layout_record(t, &arena, fields[:], size_of(pr.Plan_Entry_Row)), 1))
 	testing.expect(t, !rows_layout_matches(write_layout_record(t, &arena, fields[:len(fields) - 1], size_of(pr.Plan_Entry_Row)), 1))
-	renamed := fields
+	renamed        := fields
 	renamed[0].name = "kind"
 	testing.expect(t, !rows_layout_matches(write_layout_record(t, &arena, renamed[:], size_of(pr.Plan_Entry_Row)), 1))
 	moved := fields
@@ -546,11 +575,11 @@ the_rows_of_a_plan_are_typed_at_the_border_of_plans :: proc(t: ^testing.T) {
 
 	image := fake_image_make(t, &arena)
 	defer _rt.heap_free(image)
-	described_image := description.Image{user = image, module_of_name = fake_of_name, module_of_hash = fake_of_hash}
+	described_image := description.Image {user = image, module_of_name = fake_of_name, module_of_hash = fake_of_hash}
 	good := read_text(image, "plan { values = { display = { bar_edge = .bottom, notification_show_milliseconds = 1000 }, browser = { home = \"modus://welcome\" } } }")
 	defer _rt.heap_free(good)
 	testing.expect(t, good.evaluated && good.refusal.problem == .None && good.count == 3)
-	plan := plan_with_room(&arena, TEST_ROWS)
+	plan       := plan_with_room(&arena, TEST_ROWS)
 	refusal, _ := pr.plan_of_rows(0, good.rows[:good.count], &plan)
 	testing.expect_value(t, refusal, pr.Plan_Refusal.None)
 	passed, _ := description.entries_check(described_image, &plan)
@@ -565,7 +594,7 @@ the_rows_of_a_plan_are_typed_at_the_border_of_plans :: proc(t: ^testing.T) {
 	WORD :: u64(chosen_values.Entry_Kind.Word)
 	TEXT :: u64(chosen_values.Entry_Kind.Text)
 	long_text := pr_repeat(&arena, "a", 41)
-	cases := Case .[
+	cases := Case.[
 		{"display", "notification_show_milliseconds", 999, "", WORD, .Out_Of_Range},
 		{"display", "notification_show_milliseconds", 60001, "", WORD, .Out_Of_Range},
 		{"display", "notification_show_milliseconds", max(u64), "", WORD, .Out_Of_Range},
@@ -582,6 +611,7 @@ the_rows_of_a_plan_are_typed_at_the_border_of_plans :: proc(t: ^testing.T) {
 		{"root", "store_blocks", 4, "", WORD, .Field_Unknown},
 		{"display", "nothing", 1, "", WORD, .Field_Unknown},
 	]
+
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		// A copy in memory of its own: each case changes one entry of its
@@ -594,7 +624,8 @@ the_rows_of_a_plan_are_typed_at_the_border_of_plans :: proc(t: ^testing.T) {
 			entry^, made = pr.plan_entry_make_text_value(item.owner, item.field, "x", .Plan_Default)
 			copy(entry.value_text[:], item.text)
 			entry.value_text_length = u16(len(item.text))
-			for index in len(item.text) ..< len(entry.value_text) {
+
+			for index in len(item.text)..<len(entry.value_text) {
 				entry.value_text[index] = 0
 			}
 		} else {
@@ -619,14 +650,14 @@ budget_policy_rows_are_checked_at_both_plan_borders :: proc(t: ^testing.T) {
 
 	image := fake_image_make(t, &arena)
 	defer _rt.heap_free(image)
-	described_image := description.Image{user = image, module_of_name = fake_of_name, module_of_hash = fake_of_hash}
+	described_image := description.Image {user = image, module_of_name = fake_of_name, module_of_hash = fake_of_hash}
 
 	Refusal_Case :: struct {
 		text:     string,
 		problem:  Problem,
 		sentence: string,
 	}
-	refusals := Refusal_Case .[
+	refusals := Refusal_Case.[
 		{`plan { values = { display = { budget_pages = .unbounded } } }`, .Value_Kind, "display.budget_pages takes a number"},
 		{`plan { values = { display = { budget_pages = "unbounded" } } }`, .Value_Kind, "display.budget_pages takes a number"},
 		{`plan { values = { display = { budget_pages = 0 } } }`, .Out_Of_Range, ""},
@@ -638,6 +669,7 @@ budget_policy_rows_are_checked_at_both_plan_borders :: proc(t: ^testing.T) {
 		{`plan { values = { display = { budget_pages = 4096 } }, locks = { display = { budget_share_parts = 128 } } }`, .Budget_Size_Conflict, "display cannot set both budget_pages and budget_share_parts"},
 	]
 	sent_buf: [512]u8
+
 	for item in refusals {
 		run := read_text(image, item.text)
 		if testing.expect(t, run.evaluated, item.text) {

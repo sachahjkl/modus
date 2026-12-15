@@ -24,9 +24,9 @@ draw_toggle_switch :: proc "contextless" (table: ^Draw_Table, x, y, w, h: int, o
 
 	track_fill: graphics.Color
 	if on {
-		track_fill = hovered ? graphics.shade(graphics.colors.chosen, 112) : graphics.colors.chosen
+		track_fill = hovered ?graphics.shade(graphics.colors.chosen, 112): graphics.colors.chosen
 	} else {
-		track_fill = hovered ? graphics.colors.track : graphics.colors.recess
+		track_fill = hovered ?graphics.colors.track: graphics.colors.recess
 	}
 	draw_bordered_box(table, x, y, w, h, track_fill, graphics.colors.edge)
 
@@ -42,9 +42,9 @@ draw_toggle_switch :: proc "contextless" (table: ^Draw_Table, x, y, w, h: int, o
 	if w >= 2 * pad + 2 {
 		thumb_w = min(thumb_w, max(w / 2 - pad, 1))
 	}
-	thumb_y := y + (h - thumb_h) / 2
-	thumb_x := on ? (x + w - pad - thumb_w) : (x + pad)
-	thumb_fill := on ? graphics.COLOR_WHITE : (hovered ? graphics.colors.text_strong : graphics.colors.text)
+	thumb_y    := y + (h - thumb_h) / 2
+	thumb_x    := on ? (x + w - pad - thumb_w): (x + pad)
+	thumb_fill := on ?graphics.COLOR_WHITE: (hovered ?graphics.colors.text_strong: graphics.colors.text)
 	draw_bordered_box(table, thumb_x, thumb_y, thumb_w, thumb_h, thumb_fill, graphics.colors.edge)
 
 	if focused {
@@ -101,14 +101,15 @@ draw_segmented_control :: proc "contextless" (
 		draw_bordered_box(table, x, y, w, h, graphics.colors.card_top, graphics.colors.edge)
 	}
 
-	theme := widget_theme_default()
+	theme   := widget_theme_default()
 	inner_y := y + 1
 	inner_h := max(h - 2, 0)
-	text_h := line_height(FONT_INTERFACE)
-	ty := y + (h - text_h) / 2
+	text_h  := line_height(FONT_INTERFACE)
+	ty      := y + (h - text_h) / 2
 
 	item_widths_ok = true
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		seg_x0, seg_x1 := segmented_bounds(x, w, count, i)
 		if i > 0 && table != nil && inner_h > 0 {
 			draw_rectangle(table, seg_x0, inner_y, 1, inner_h, graphics.colors.edge)
@@ -116,11 +117,11 @@ draw_segmented_control :: proc "contextless" (
 
 		// Stay inside the outer 1px border and after any left 1px divider.
 		inner_x0 := seg_x0 + 1
-		inner_x1 := i == count - 1 ? seg_x1 - 1 : seg_x1
-		inner_w := max(inner_x1 - inner_x0, 0)
+		inner_x1 := i == count - 1 ?seg_x1 - 1: seg_x1
+		inner_w  := max(inner_x1 - inner_x0, 0)
 
 		is_selected := i == selected
-		is_hovered := i == hovered_idx
+		is_hovered  := i == hovered_idx
 		if table != nil && inner_w > 0 && inner_h > 0 {
 			if is_selected {
 				draw_rectangle(table, inner_x0, inner_y, inner_w, inner_h, graphics.colors.chosen)
@@ -129,7 +130,7 @@ draw_segmented_control :: proc "contextless" (
 			}
 		}
 
-		room := max(inner_w - 2 * SEGMENTED_PAD_X, 0)
+		room   := max(inner_w - 2 * SEGMENTED_PAD_X, 0)
 		full_w := text_measured_width(table, FONT_INTERFACE, labels[i])
 		if full_w > room {
 			item_widths_ok = false
@@ -138,9 +139,9 @@ draw_segmented_control :: proc "contextless" (
 		if table != nil && inner_w > 0 && inner_h > 0 && len(labels[i]) > 0 {
 			fitted := text_fit(table, FONT_INTERFACE, labels[i], room)
 			if len(fitted) > 0 {
-				fg := is_selected ? theme.text_on_chosen : (is_hovered ? graphics.colors.text_strong : graphics.colors.text)
+				fg       := is_selected ?theme.text_on_chosen: (is_hovered ?graphics.colors.text_strong: graphics.colors.text)
 				fitted_w := text_measured_width(table, FONT_INTERFACE, fitted)
-				tx := inner_x0 + max((inner_w - fitted_w) / 2, 0)
+				tx       := inner_x0 + max((inner_w - fitted_w) / 2, 0)
 				draw_text(table, tx, ty, fitted, fg, FONT_INTERFACE)
 			}
 		}
@@ -156,12 +157,12 @@ slider_value_at_x :: proc "contextless" (x, w, min_val, max_val, px: int) -> int
 		return min_val
 	}
 	if w == 1 {
-		return px <= x ? min_val : max_val
+		return px <= x ?min_val: max_val
 	}
-	thumb_w := min(SLIDER_THUMB_WIDTH, w)
-	travel := w - thumb_w
-	usable_x0 := travel > 0 ? (x + thumb_w / 2) : x
-	usable_w := travel > 0 ? travel : (w - 1)
+	thumb_w   := min(SLIDER_THUMB_WIDTH, w)
+	travel    := w - thumb_w
+	usable_x0 := travel > 0 ? (x + thumb_w / 2): x
+	usable_w  := travel > 0 ?travel: (w - 1)
 
 	if px <= usable_x0 {
 		return min_val
@@ -169,8 +170,8 @@ slider_value_at_x :: proc "contextless" (x, w, min_val, max_val, px: int) -> int
 	if px >= usable_x0 + usable_w {
 		return max_val
 	}
-	span := i64(max_val) - i64(min_val)
-	rel := i64(px - usable_x0)
+	span   := i64(max_val) - i64(min_val)
+	rel    := i64(px - usable_x0)
 	offset := int((rel * span + i64(usable_w) / 2) / i64(usable_w))
 	return clamp(min_val + offset, min_val, max_val)
 }
@@ -182,31 +183,31 @@ draw_slider :: proc "contextless" (table: ^Draw_Table, x, y, w, h: int, value, m
 		return
 	}
 
-	track_h := h < 4 ? h : clamp(h / 3, 4, 8)
+	track_h := h < 4 ?h: clamp(h / 3, 4, 8)
 	track_y := y + (h - track_h) / 2
 	draw_bordered_box(table, x, track_y, w, track_h, graphics.colors.recess, graphics.colors.edge)
 
 	thumb_w := min(SLIDER_THUMB_WIDTH, w)
 	thumb_h := min(h, max(track_h + 8, 12))
 	thumb_y := y + (h - thumb_h) / 2
-	travel := max(w - thumb_w, 0)
+	travel  := max(w - thumb_w, 0)
 
 	thumb_x := x
 	if min_val < max_val && travel > 0 {
 		clamped := clamp(value, min_val, max_val)
-		span := i64(max_val) - i64(min_val)
-		num := (i64(clamped) - i64(min_val)) * i64(travel) + span / 2
-		thumb_x = x + int(num / span)
+		span    := i64(max_val) - i64(min_val)
+		num     := (i64(clamped) - i64(min_val)) * i64(travel) + span / 2
+		thumb_x  = x + int(num / span)
 	}
 
 	thumb_center_x := thumb_x + thumb_w / 2
-	fill_w := clamp(thumb_center_x - (x + 1), 0, max(w - 2, 0))
+	fill_w         := clamp(thumb_center_x - (x + 1), 0, max(w - 2, 0))
 	if fill_w > 0 && track_h > 2 {
 		draw_rectangle(table, x + 1, track_y + 1, fill_w, track_h - 2, graphics.colors.chosen)
 	}
 
-	thumb_fill := hovered ? graphics.COLOR_WHITE : graphics.colors.text
-	thumb_border := hovered ? graphics.colors.chosen : graphics.colors.edge
+	thumb_fill   := hovered ?graphics.COLOR_WHITE: graphics.colors.text
+	thumb_border := hovered ?graphics.colors.chosen: graphics.colors.edge
 	draw_bordered_box(table, thumb_x, thumb_y, thumb_w, thumb_h, thumb_fill, thumb_border)
 }
 
@@ -223,12 +224,12 @@ draw_section_card :: proc "contextless" (table: ^Draw_Table, x, y, w, h: int, ic
 		return
 	}
 
-	title_h := line_height(FONT_INTERFACE_BOLD)
-	has_sub := len(subtitle) > 0
+	title_h    := line_height(FONT_INTERFACE_BOLD)
+	has_sub    := len(subtitle) > 0
 	sub_line_h := line_height(FONT_CAPTION)
-	sub_h := has_sub ? (SECTION_CARD_SUBTITLE_GAP + sub_line_h) : 0
+	sub_h      := has_sub ? (SECTION_CARD_SUBTITLE_GAP + sub_line_h): 0
 	desired_header_h := SECTION_CARD_PAD_Y * 2 + title_h + sub_h
-	header_h := min(desired_header_h, h - 2)
+	header_h         := min(desired_header_h, h - 2)
 
 	if header_h > 0 {
 		draw_rectangle(table, x + 1, y + 1, w - 2, header_h, graphics.colors.card_top)
@@ -238,7 +239,7 @@ draw_section_card :: proc "contextless" (table: ^Draw_Table, x, y, w, h: int, ic
 	}
 
 	cursor_x := x + SECTION_CARD_PAD_X
-	right_x := x + w - SECTION_CARD_PAD_X
+	right_x  := x + w - SECTION_CARD_PAD_X
 	if icon != 0 && cursor_x + SECTION_CARD_ICON_SIZE <= right_x && header_h >= SECTION_CARD_ICON_SIZE {
 		icon_y := y + 1 + (header_h - SECTION_CARD_ICON_SIZE) / 2
 		draw_icon(table, cursor_x, icon_y, SECTION_CARD_ICON_SIZE, icon, graphics.colors.title)
@@ -251,7 +252,7 @@ draw_section_card :: proc "contextless" (table: ^Draw_Table, x, y, w, h: int, ic
 	}
 
 	text_block_h := title_h + sub_h
-	title_y := y + 1 + max((header_h - text_block_h) / 2, 0)
+	title_y      := y + 1 + max((header_h - text_block_h) / 2, 0)
 	if len(title) > 0 && title_y + title_h <= y + 1 + header_h {
 		fitted_title := text_fit(table, FONT_INTERFACE_BOLD, title, room)
 		if len(fitted_title) > 0 {

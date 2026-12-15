@@ -55,65 +55,65 @@ Wide_Grant_Row :: struct {
 
 // One remembered disk grant row of the current principal.
 Disk_Row :: struct {
-	nickname:          [disk_process.NAME_LIMIT]u8,
-	nickname_length:   int,
-	hash_prefix:       u64,
-	grants:            disk_process.Disk_Grants,
-	persistence:       root_ring.Disk_Grant_Row_Persistence,
+	nickname:        [disk_process.NAME_LIMIT]u8,
+	nickname_length: int,
+	hash_prefix:     u64,
+	grants:      disk_process.Disk_Grants,
+	persistence: root_ring.Disk_Grant_Row_Persistence,
 	forget_by_default: bool,
-	lasting:           root_ring.Disk_Grant_Lasting,
+	lasting: root_ring.Disk_Grant_Lasting,
 }
 
 // One revocable principal Device_Grant binding shown in the Grants window.
 Device_Grant_Row :: struct {
-	serial:                   u64,
-	pci_vendor_id:            u16,
-	pci_device_id:            u16,
-	role:                     rd.Device_Class_Role,
-	pci_class:                u8,
-	pci_subclass:             u8,
-	pci_revision:             u8,
-	pin_location:             bool,
-	location:                 rd.Pci_Location,
+	serial:        u64,
+	pci_vendor_id: u16,
+	pci_device_id: u16,
+	role:         rd.Device_Class_Role,
+	pci_class:    u8,
+	pci_subclass: u8,
+	pci_revision: u8,
+	pin_location: bool,
+	location:     rd.Pci_Location,
 	allow_shared_iommu_group: bool,
-	iommu_group_id:           u32,
-	from_disk:                bool,
-	firmware_count:           u8,
-	module_hash_prefix:       u64,
-	firmware_hash_prefix:     u64,
-	active_running:           bool,
+	iommu_group_id: u32,
+	from_disk:      bool,
+	firmware_count: u8,
+	module_hash_prefix:   u64,
+	firmware_hash_prefix: u64,
+	active_running:       bool,
 }
 
 // Immutable grant state captured by the worker thread from the root service.
 Snapshot :: struct {
-	loaded:                  bool,
-	has_error:               bool,
-	wide_grant:              Wide_Grant_Row,
-	processes:               [PROCESS_ROW_CAPACITY]Process_Row,
-	process_count:           int,
-	processes_total:         u64,
-	processes_truncated:     u64,
-	disks:                   [DISK_ROW_CAPACITY]Disk_Row,
-	disk_count:              int,
-	disks_total:             u64,
-	disks_truncated:         u64,
-	device_grants:           [DEVICE_GRANT_ROW_CAPACITY]Device_Grant_Row,
-	device_grant_count:      int,
-	device_grants_total:     u64,
+	loaded:        bool,
+	has_error:     bool,
+	wide_grant:    Wide_Grant_Row,
+	processes:     [PROCESS_ROW_CAPACITY]Process_Row,
+	process_count: int,
+	processes_total:     u64,
+	processes_truncated: u64,
+	disks:       [DISK_ROW_CAPACITY]Disk_Row,
+	disk_count:  int,
+	disks_total: u64,
+	disks_truncated:     u64,
+	device_grants:       [DEVICE_GRANT_ROW_CAPACITY]Device_Grant_Row,
+	device_grant_count:  int,
+	device_grants_total: u64,
 	device_grants_truncated: u64,
 }
 
 // What one revocation action targets.
 Action_Target_Kind :: enum u8 {
-	None          = 0,
-	Wide_Grant    = 1,
+	None       = 0,
+	Wide_Grant = 1,
 	Process_Grant = 2,
 	Disk_Grant    = 3,
 	Device_Grant  = 4,
 }
 
 Action_Target :: struct {
-	kind:               Action_Target_Kind,
+	kind: Action_Target_Kind,
 	process_index:      int,
 	root_grant:         system.Root_Grant,
 	disk_index:         int,
@@ -150,16 +150,16 @@ Display_Row_Kind :: enum u8 {
 
 // One flat row in the precomputed view list; rebuilt only when Snapshot changes.
 Display_Row :: struct {
-	kind:               Display_Row_Kind,
-	section:            Section_Kind,
+	kind:    Display_Row_Kind,
+	section: Section_Kind,
 	process_index:      int,
 	root_grant:         system.Root_Grant,
 	grant_revoked:      bool, // True when Process_Grant is already revoked (read-only).
 	disk_index:         int,
 	disk_grant:         disk_process.Disk_Grant,
 	device_grant_index: int,
-	has_grant:          bool, // True when Disk_Grant_Item names a held grant; false when the row holds no grant.
-	removable:          bool,
+	has_grant: bool, // True when Disk_Grant_Item names a held grant; false when the row holds no grant.
+	removable: bool,
 }
 
 // Precomputed flat list of rows for O(visible) frame rendering.
@@ -192,7 +192,7 @@ snapshot_add_process_completion :: proc "contextless" (snap: ^Snapshot, values: 
 	total = values[6]
 	snap.processes_total = total
 	unpacked := system.name_unpack({values[0], values[1], values[2], values[3]})
-	name := system.name_of(unpacked[:])
+	name     := system.name_of(unpacked[:])
 	if len(name) == 0 {
 		return total, false
 	}
@@ -206,10 +206,10 @@ snapshot_add_process_completion :: proc "contextless" (snap: ^Snapshot, values: 
 	}
 	row := &snap.processes[snap.process_count]
 	row^ = {
-		granted = transmute(system.Root_Grants)values[4],
-		revoked = transmute(system.Root_Grants)values[5],
+		granted = transmute(system.Root_Grants) values[4],
+		revoked = transmute(system.Root_Grants) values[5],
 	}
-	row.name_length = copy(row.name[:], name)
+	row.name_length     = copy(row.name[:], name)
 	snap.process_count += 1
 	return total, true
 }
@@ -229,7 +229,7 @@ snapshot_set_wide_grant_completion :: proc "contextless" (snap: ^Snapshot, value
 	if !scopes_ok || scopes == {} {
 		return false
 	}
-	key := transmute([32]u8)([4]u64{values[0], values[1], values[2], values[3]})
+	key := transmute([32]u8)([4]u64 {values[0], values[1], values[2], values[3]})
 	if key == {} {
 		return false
 	}
@@ -270,14 +270,14 @@ snapshot_add_disk_completion :: proc "contextless" (snap: ^Snapshot, values: [7]
 	}
 	row := &snap.disks[snap.disk_count]
 	row^ = {
-		hash_prefix       = values[3],
-		grants            = transmute(disk_process.Disk_Grants)u8(values[4]),
-		persistence       = persistence,
+		hash_prefix = values[3],
+		grants      = transmute(disk_process.Disk_Grants) u8(values[4]),
+		persistence = persistence,
 		forget_by_default = forget_by_default,
-		lasting           = lasting,
+		lasting = lasting,
 	}
 	row.nickname_length = copy(row.nickname[:], nickname_bytes[:nickname_length])
-	snap.disk_count += 1
+	snap.disk_count    += 1
 	return total, true
 }
 
@@ -311,7 +311,7 @@ snapshot_add_device_grant_completion :: proc "contextless" (snap: ^Snapshot, val
 	if fw_count > rd.FIRMWARE_BLOB_CAPACITY {
 		return total, false
 	}
-	loc := rd.Pci_Location{
+	loc := rd.Pci_Location {
 		bus      = u8((values[2] >> 16) & 0xFF),
 		device   = u8((values[2] >> 24) & 0xFF),
 		function = u8((values[2] >> 32) & 0xFF),
@@ -320,7 +320,7 @@ snapshot_add_device_grant_completion :: proc "contextless" (snap: ^Snapshot, val
 	if running_word > 1 || (values[2] >> 48) != 0 {
 		return total, false
 	}
-	flags := transmute(rd.Device_Grant_Flags)flags_byte
+	flags := transmute(rd.Device_Grant_Flags) flags_byte
 	if .Pin_Location in flags && !rd.pci_location_valid(loc) {
 		return total, false
 	}
@@ -333,22 +333,22 @@ snapshot_add_device_grant_completion :: proc "contextless" (snap: ^Snapshot, val
 		return total, false
 	}
 	snap.device_grants[snap.device_grant_count] = {
-		serial                   = serial,
-		pci_vendor_id            = vendor,
-		pci_device_id            = device,
-		role                     = role,
-		pci_class                = u8((values[3] >> 32) & 0xFF),
-		pci_subclass             = u8((values[3] >> 40) & 0xFF),
-		pci_revision             = u8((values[3] >> 48) & 0xFF),
-		pin_location             = .Pin_Location in flags,
-		location                 = loc,
+		serial        = serial,
+		pci_vendor_id = vendor,
+		pci_device_id = device,
+		role         = role,
+		pci_class    = u8((values[3] >> 32) & 0xFF),
+		pci_subclass = u8((values[3] >> 40) & 0xFF),
+		pci_revision = u8((values[3] >> 48) & 0xFF),
+		pin_location = .Pin_Location in flags,
+		location     = loc,
 		allow_shared_iommu_group = .Allow_Shared_Iommu_Group in flags,
-		iommu_group_id           = iommu_group_id,
-		from_disk                = .From_Disk in flags,
-		firmware_count           = fw_count,
-		module_hash_prefix       = values[4],
-		firmware_hash_prefix     = values[5],
-		active_running           = running_word == 1,
+		iommu_group_id = iommu_group_id,
+		from_disk      = .From_Disk in flags,
+		firmware_count = fw_count,
+		module_hash_prefix   = values[4],
+		firmware_hash_prefix = values[5],
+		active_running       = running_word == 1,
 	}
 	snap.device_grant_count += 1
 	return total, true
@@ -434,7 +434,7 @@ confirm_arm :: proc "contextless" (state: ^Confirm_State, snap: ^Snapshot, targe
 	if state == nil || !target_valid(snap, target) {
 		return false
 	}
-	state.armed = true
+	state.armed  = true
 	state.target = target
 	return true
 }
@@ -493,34 +493,37 @@ display_list_build :: proc "contextless" (list: ^Display_List, snap: ^Snapshot) 
 	if snap.process_count == 0 {
 		display_list_append(list, {kind = .Empty_Notice, section = .Process})
 	} else {
-		for p in 0 ..< snap.process_count {
+		for p in 0..<snap.process_count {
 			row := &snap.processes[p]
 			display_list_append(list, {kind = .Process_Heading, section = .Process, process_index = p})
+
 			for grant in system.Root_Grant {
 				if grant in row.granted {
 					display_list_append(list, {
-						kind          = .Process_Grant,
-						section       = .Process,
-						process_index = p,
-						root_grant    = grant,
-						grant_revoked = false,
-						removable     = true,
-					})
+							kind    = .Process_Grant,
+							section = .Process,
+							process_index = p,
+							root_grant    = grant,
+							grant_revoked = false,
+							removable     = true,
+						})
 				}
 			}
+
 			for grant in system.Root_Grant {
 				if grant in row.revoked && grant not_in row.granted {
 					display_list_append(list, {
-						kind          = .Process_Grant,
-						section       = .Process,
-						process_index = p,
-						root_grant    = grant,
-						grant_revoked = true,
-						removable     = false,
-					})
+							kind    = .Process_Grant,
+							section = .Process,
+							process_index = p,
+							root_grant    = grant,
+							grant_revoked = true,
+							removable     = false,
+						})
 				}
 			}
 		}
+
 		if snap.processes_truncated > 0 {
 			display_list_append(list, {kind = .Truncation_Notice, section = .Process})
 		}
@@ -531,33 +534,36 @@ display_list_build :: proc "contextless" (list: ^Display_List, snap: ^Snapshot) 
 	if snap.disk_count == 0 {
 		display_list_append(list, {kind = .Empty_Notice, section = .Disk_Grant})
 	} else {
-		for d in 0 ..< snap.disk_count {
-			row := &snap.disks[d]
+		for d in 0..<snap.disk_count {
+			row     := &snap.disks[d]
 			emitted := false
+
 			for grant in disk_process.Disk_Grant {
 				if grant in row.grants {
 					display_list_append(list, {
-						kind       = .Disk_Grant_Item,
-						section    = .Disk_Grant,
-						disk_index = d,
-						disk_grant = grant,
-						has_grant  = true,
-						removable  = grant == .Store,
-					})
+							kind       = .Disk_Grant_Item,
+							section    = .Disk_Grant,
+							disk_index = d,
+							disk_grant = grant,
+							has_grant  = true,
+							removable  = grant == .Store,
+						})
 					emitted = true
 				}
 			}
+
 			if !emitted {
 				display_list_append(list, {
-					kind       = .Disk_Grant_Item,
-					section    = .Disk_Grant,
-					disk_index = d,
-					disk_grant = .Store,
-					has_grant  = false,
-					removable  = false,
-				})
+						kind       = .Disk_Grant_Item,
+						section    = .Disk_Grant,
+						disk_index = d,
+						disk_grant = .Store,
+						has_grant  = false,
+						removable  = false,
+					})
 			}
 		}
+
 		if snap.disks_truncated > 0 {
 			display_list_append(list, {kind = .Truncation_Notice, section = .Disk_Grant})
 		}
@@ -568,14 +574,15 @@ display_list_build :: proc "contextless" (list: ^Display_List, snap: ^Snapshot) 
 	if snap.device_grant_count == 0 {
 		display_list_append(list, {kind = .Empty_Notice, section = .Device_Grant})
 	} else {
-		for dg in 0 ..< snap.device_grant_count {
+		for dg in 0..<snap.device_grant_count {
 			display_list_append(list, {
-				kind               = .Device_Grant_Item,
-				section            = .Device_Grant,
-				device_grant_index = dg,
-				removable          = snap.device_grants[dg].serial != 0,
-			})
+					kind    = .Device_Grant_Item,
+					section = .Device_Grant,
+					device_grant_index = dg,
+					removable = snap.device_grants[dg].serial != 0,
+				})
 		}
+
 		if snap.device_grants_truncated > 0 {
 			display_list_append(list, {kind = .Truncation_Notice, section = .Device_Grant})
 		}
@@ -588,7 +595,7 @@ device_grant_shared_group_badge :: proc "contextless" (out: ^[32]u8, row: ^Devic
 	if out == nil || row == nil || !row.allow_shared_iommu_group || row.iommu_group_id == 0 {
 		return "", false
 	}
-	w := system.Writer{buffer = out[:]}
+	w := system.Writer {buffer = out[:]}
 	system.write_part(&w, "SHARED IOMMU GROUP ")
 	system.write_part(&w, u64(row.iommu_group_id))
 	return system.written(&w), true
@@ -598,33 +605,35 @@ device_grant_shared_group_badge :: proc "contextless" (out: ^[32]u8, row: ^Devic
 // (for example "1022:149c").
 format_pci_id :: proc "contextless" (out: ^[9]u8, vendor, device: u16) -> string {
 	digits := "0123456789abcdef"
-	out[0] = digits[(vendor >> 12) & 0xF]
-	out[1] = digits[(vendor >> 8) & 0xF]
-	out[2] = digits[(vendor >> 4) & 0xF]
-	out[3] = digits[vendor & 0xF]
-	out[4] = ':'
-	out[5] = digits[(device >> 12) & 0xF]
-	out[6] = digits[(device >> 8) & 0xF]
-	out[7] = digits[(device >> 4) & 0xF]
-	out[8] = digits[device & 0xF]
+	out[0]  = digits[(vendor >> 12) & 0xF]
+	out[1]  = digits[(vendor >> 8) & 0xF]
+	out[2]  = digits[(vendor >> 4) & 0xF]
+	out[3]  = digits[vendor & 0xF]
+	out[4]  = ':'
+	out[5]  = digits[(device >> 12) & 0xF]
+	out[6]  = digits[(device >> 8) & 0xF]
+	out[7]  = digits[(device >> 4) & 0xF]
+	out[8]  = digits[device & 0xF]
 	return string(out[:])
 }
 
 // format_hex_prefix formats an 8-byte little-endian word as 16 lowercase
 // hexadecimal digits matching the console and monitor hash prefix convention.
 format_hex_prefix :: proc "contextless" (out: ^[16]u8, word: u64) -> string {
-	bytes := transmute([8]u8)word
+	bytes  := transmute([8]u8) word
 	digits := "0123456789abcdef"
+
 	for b, i in bytes {
-		out[2 * i] = digits[b >> 4]
+		out[2 * i]     = digits[b >> 4]
 		out[2 * i + 1] = digits[b & 15]
 	}
+
 	return string(out[:])
 }
 
 // format_wide_scopes writes the active scopes of a wide grant in plain words.
 format_wide_scopes :: proc "contextless" (out: ^[32]u8, scopes: wide_grants.Wide_Authorities) -> string {
-	w := system.Writer{buffer = out[:]}
+	w := system.Writer {buffer = out[:]}
 	if .View_Screen in scopes {
 		system.write_part(&w, "view screen")
 	}
@@ -646,7 +655,7 @@ format_remaining_time :: proc "contextless" (out: ^[24]u8, now_ms, ends_at_ms: u
 		return "ending"
 	}
 	remaining_ms := ends_at_ms - now_ms
-	w := system.Writer{buffer = out[:]}
+	w := system.Writer {buffer = out[:]}
 	if remaining_ms >= 60_000 {
 		minutes := (remaining_ms + 59_999) / 60_000
 		system.write_part(&w, minutes)
@@ -683,7 +692,7 @@ disk_persistence_label :: proc "contextless" (row: ^Disk_Row) -> string {
 	case .Forget:
 		return "forgotten at stop"
 	case .Global:
-		return row.forget_by_default ? "forgotten at stop" : "kept on disk"
+		return row.forget_by_default ?"forgotten at stop": "kept on disk"
 	}
 	return "until stop"
 }

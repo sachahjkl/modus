@@ -40,7 +40,7 @@ a_connected_end_with_a_fact_missing_is_refused :: proc(t: ^testing.T) {
 	}
 	no_grant := whole
 	no_grant.asker_acts_for_principal = false
-	no_grant.started_by_asker = true
+	no_grant.started_by_asker         = true
 	testing.expect(t, !wiring_end_allowed(.Connected, no_grant))
 	not_a_service := whole
 	not_a_service.process_is_a_service = false
@@ -56,7 +56,7 @@ a_connected_end_with_a_fact_missing_is_refused :: proc(t: ^testing.T) {
 // both are refused with every fact true.
 @(test)
 an_end_that_names_nothing_is_refused :: proc(t: ^testing.T) {
-	every_fact := End_Facts{true, true, true, true, true, true, true}
+	every_fact := End_Facts {true, true, true, true, true, true, true}
 	testing.expect(t, !wiring_end_allowed(.None, every_fact))
 	testing.expect(t, !wiring_end_allowed(Wiring_End(u32(max(Wiring_End)) + 1), every_fact))
 }
@@ -76,19 +76,22 @@ a_start_policy_names_only_the_ends_of_a_start_list :: proc(t: ^testing.T) {
 	}
 	expect(t, .Start, .Child, .Asker, .Reader_End)
 	expect(t, .Wire, .Started, .Asker, .Writer_End)
+
 	for writer in Wiring_End {
 		for reader in Wiring_End {
 			if writer == .Child && reader == .Started {
 				continue
 			}
-			expect(t, .Start, writer, reader, writer == .Child ? .Reader_End : .Writer_End)
+			expect(t, .Start, writer, reader, writer == .Child ? .Reader_End: .Writer_End)
 		}
 	}
+
 	for writer in Wiring_End {
 		for reader in Wiring_End {
 			expect(t, .Wire, writer, reader, .Writer_End)
 		}
 	}
+
 	field, allowed := start_policy_row_allowed(.Start, .Child, .Started)
 	testing.expect(t, allowed, "the row of a start list is refused")
 	testing.expect_value(t, field, Wiring_Field.Whole)

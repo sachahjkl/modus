@@ -18,16 +18,18 @@ a_row_is_found_by_its_slot_and_its_serial :: proc(t: ^testing.T) {
 	defer _rt.heap_free(page)
 	page.row_count = ROW_CAPACITY
 	hash: [HASH_SIZE]u8
+
 	for &byte, index in hash {
 		byte = u8(index * 7 + 1)
 	}
+
 	row_write(page, 3, row_of(5, 9, "store_importer", hash))
 	testing.expect_value(t, page.change_count, u64(2))
 	found, ok := row_find(page, 5, 9)
 	testing.expect(t, ok)
 	nickname := nickname_of(found.nickname)
 	testing.expect_value(t, nickname_text(&nickname), "store_importer")
-	testing.expect_value(t, transmute([HASH_SIZE]u8)found.hash, hash)
+	testing.expect_value(t, transmute([HASH_SIZE]u8) found.hash, hash)
 	_, other_serial := row_find(page, 5, 10)
 	testing.expect(t, !other_serial)
 	_, other_slot := row_find(page, 6, 9)
@@ -60,7 +62,7 @@ a_page_in_the_middle_of_a_change_gives_no_row :: proc(t: ^testing.T) {
 // digits of the whole hash, the first byte first.
 @(test)
 the_nickname_and_the_hash_prefix :: proc(t: ^testing.T) {
-	long := row_of(1, 1, "a_nickname_of_more_than_23_bytes", {})
+	long     := row_of(1, 1, "a_nickname_of_more_than_23_bytes", {})
 	nickname := nickname_of(long.nickname)
 	testing.expect_value(t, nickname.length, NICKNAME_LIMIT)
 	hash: [HASH_SIZE]u8
@@ -84,14 +86,17 @@ a_write_past_the_rows_changes_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, page_pages(255), u64(5))
 	testing.expect_value(t, page_pages(0), u64(1))
 	testing.expect_value(t, page_pages(-1), u64(1))
+
 	for rows in (int.[255, ROW_CAPACITY]) {
 		page := (^Page)(_rt.heap_alloc(size_of(Page)))
 		defer _rt.heap_free(page)
 		page.row_count = u64(rows)
+
 		for place in (int.[-1, rows, rows + 1, ROW_CAPACITY, max(int)]) {
 			row_write(page, place, row_of(7, 1, "outside", {}))
 			testing.expect_value(t, page.change_count, u64(0))
 		}
+
 		_, outside := row_find(page, 7, 1)
 		testing.expect(t, !outside)
 		row_write(page, rows - 1, row_of(255, 4, "last", {}))
@@ -100,15 +105,16 @@ a_write_past_the_rows_changes_nothing :: proc(t: ^testing.T) {
 		nickname := nickname_of(found.nickname)
 		testing.expect_value(t, nickname_text(&nickname), "last")
 	}
+
 	// A row in the memory of the type past the row count is not read.
 	page := (^Page)(_rt.heap_alloc(size_of(Page)))
 	defer _rt.heap_free(page)
 	page.row_count = 10
-	page.rows[10] = row_of(9, 9, "hidden", {})
-	_, hidden := row_find(page, 9, 9)
+	page.rows[10]  = row_of(9, 9, "hidden", {})
+	_, hidden     := row_find(page, 9, 9)
 	testing.expect(t, !hidden)
 	page.row_count = max(u64)
-	_, past := row_find(page, 9, 9)
+	_, past       := row_find(page, 9, 9)
 	testing.expect(t, past)
 }
 

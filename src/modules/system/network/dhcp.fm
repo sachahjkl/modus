@@ -33,18 +33,18 @@ network_plan_copy: system.Plan_Values_Copy
 // client, and the log says it.
 address_start :: proc "contextless" (ctx: ^system.Context, now: u64) {
 	plan, _ := system.plan_values_of_process(&ctx.values, &network_plan_copy)
-	seeded := random.generator_from_context(&dhcp_generator, ctx)
+	seeded  := random.generator_from_context(&dhcp_generator, ctx)
 	static, found, problem := dhcp_client.static_of(plan)
 	if found && problem == .None {
 		address_take(static.address, static.mask, static.prefix, static.gateway)
-		system.log_fact(.Info, Address_Static{address = address_field(static.address), prefix = u64(static.prefix), gateway = address_field(static.gateway)})
+		system.log_fact(.Info, Address_Static {address = address_field(static.address), prefix = u64(static.prefix), gateway = address_field(static.gateway)})
 		return
 	}
 	if found {
-		system.log_fact(.Warning, Address_Static_Refused{address_problem = value_kinds.text_field(network.INTERFACE_TEXT_PROBLEM_TEXTS[problem], ADDRESS_PROBLEM_FIELD_BYTES)})
+		system.log_fact(.Warning, Address_Static_Refused {address_problem = value_kinds.text_field(network.INTERFACE_TEXT_PROBLEM_TEXTS[problem], ADDRESS_PROBLEM_FIELD_BYTES)})
 	}
 	if !seeded {
-		system.log_fact(.Error, Address_No_Seed{})
+		system.log_fact(.Error, Address_No_Seed {})
 		return
 	}
 	dhcp_client.client_start(&dhcp, hardware, now)
@@ -80,7 +80,7 @@ dhcp_step :: proc "contextless" (now: u64) -> (deadline: u64) {
 	// spends nothing at the other turns of the loop.
 	word: [4]u8
 	random.fill(&dhcp_generator, word[:])
-	output := dhcp_client.client_tick(&dhcp, dhcp_message[:], now, transmute(u32)word)
+	output := dhcp_client.client_tick(&dhcp, dhcp_message[:], now, transmute(u32) word)
 	dhcp_output(output)
 	return dhcp.deadline
 }
@@ -96,7 +96,7 @@ dhcp_arrived :: proc "contextless" (packet: network.Packet, now: u64) {
 		return
 	}
 	output := dhcp_client.client_receive(&dhcp, data, dhcp_message[:], now) or problem {
-		system.log_fact(.Warning, Address_Reply_Refused{reply_problem = value_kinds.text_field(REPLY_PROBLEM_NAMES[problem], 24)})
+		system.log_fact(.Warning, Address_Reply_Refused {reply_problem = value_kinds.text_field(REPLY_PROBLEM_NAMES[problem], 24)})
 		return
 	}
 	dhcp_output(output)
@@ -107,20 +107,20 @@ dhcp_output :: proc "contextless" (output: dhcp_client.Output) {
 	switch output.event {
 	case .None:
 	case .Bound, .Renewed:
-		lease := dhcp.lease
-		dns_address = lease.name_server_count > 0 ? lease.name_servers[0] : 0
+		lease      := dhcp.lease
+		dns_address = lease.name_server_count > 0 ?lease.name_servers[0]: 0
 		address_take(lease.address, lease.mask, lease.prefix, lease.router)
 		if output.event == .Bound {
-			system.log_fact(.Info, Address_Bound{address = address_field(lease.address), prefix = u64(lease.prefix), gateway = address_field(lease.router), lease = value_kinds.Time_In_Seconds(i64(lease.lease_seconds))})
+			system.log_fact(.Info, Address_Bound {address = address_field(lease.address), prefix = u64(lease.prefix), gateway = address_field(lease.router), lease = value_kinds.Time_In_Seconds(i64(lease.lease_seconds))})
 		}
 		if lease.name_server_count == 0 {
-			system.log_fact(.Info, Lease_No_Name_Servers{})
+			system.log_fact(.Info, Lease_No_Name_Servers {})
 		} else {
-			system.log_fact(.Info, Lease_Name_Servers{first = address_field(lease.name_servers[0]), count = u64(lease.name_server_count)})
+			system.log_fact(.Info, Lease_Name_Servers {first = address_field(lease.name_servers[0]), count = u64(lease.name_server_count)})
 		}
 	case .Lost:
 		dns_address = 0
-		system.log_fact(.Warning, Address_Lost{address = address_field(local_address)})
+		system.log_fact(.Warning, Address_Lost {address = address_field(local_address)})
 		address_take(0, 0, 0, 0)
 	}
 	if !output.send {
@@ -150,26 +150,26 @@ dhcp_output :: proc "contextless" (output: dhcp_client.Output) {
 // The name of each problem of a reply, for a line of the log.
 @(rodata)
 REPLY_PROBLEM_NAMES := [dhcp_client.Reply_Problem]string {
-	.None              = "none",
-	.Too_Short         = "too short",
-	.Not_A_Reply       = "not a reply",
-	.Not_Ethernet      = "not Ethernet",
+	.None = "none",
+	.Too_Short = "too short",
+	.Not_A_Reply = "not a reply",
+	.Not_Ethernet = "not Ethernet",
 	.Other_Transaction = "another transaction",
-	.Other_Client      = "another client",
-	.No_Cookie         = "no magic cookie",
-	.Option_Past_End   = "an option past its end",
-	.Bytes_After_End   = "bytes after the end",
-	.Option_Twice      = "an option twice",
+	.Other_Client = "another client",
+	.No_Cookie = "no magic cookie",
+	.Option_Past_End = "an option past its end",
+	.Bytes_After_End = "bytes after the end",
+	.Option_Twice = "an option twice",
 	.Bad_Option_Length = "an option length",
-	.No_Message_Type   = "no message type",
-	.Bad_Message_Type  = "a message type",
-	.No_Server         = "no server",
-	.No_Lease          = "no lease",
-	.Zero_Lease        = "a lease of 0",
-	.Bad_Mask          = "a mask",
-	.Bad_Address       = "an address",
-	.Router_Outside    = "a router outside",
-	.Bad_Times         = "the times",
-	.Overload          = "an overload",
-	.Bad_Name_Server   = "a DNS server address",
+	.No_Message_Type = "no message type",
+	.Bad_Message_Type = "a message type",
+	.No_Server = "no server",
+	.No_Lease = "no lease",
+	.Zero_Lease = "a lease of 0",
+	.Bad_Mask = "a mask",
+	.Bad_Address = "an address",
+	.Router_Outside = "a router outside",
+	.Bad_Times = "the times",
+	.Overload = "an overload",
+	.Bad_Name_Server = "a DNS server address",
 }

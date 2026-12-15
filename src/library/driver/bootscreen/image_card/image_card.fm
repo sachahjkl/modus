@@ -92,9 +92,9 @@ Layout :: struct {
 // layout_reset empties a layout.
 layout_reset :: proc "contextless" (layout: ^Layout) {
 	layout.file_count = 0
-	layout.kinds = {}
+	layout.kinds      = {}
 	layout.tile_count = 0
-	layout.valid = false
+	layout.valid      = false
 }
 
 // layout_compute reads the files of an image and places them: the strip
@@ -114,33 +114,37 @@ files_read :: proc "contextless" (layout: ^Layout, image: []u8, failed_name: str
 		return
 	}
 	layout.valid = true
+
 	for &entry in modules {
 		file, inside := info.image_entry_bytes(image, &entry)
-		kind := File_Kind.No_Entry
+		kind         := File_Kind.No_Entry
 		if head, error := module.header(file); error == .None && head.entry_export != 0 {
 			kind = .Entry
 		}
-		file_add(layout, entry_name(&entry), inside ? entry.size : 0, kind, failed_name)
+		file_add(layout, entry_name(&entry), inside ?entry.size: 0, kind, failed_name)
 	}
+
 	for &entry in resources {
 		_, inside := info.image_entry_bytes(image, &entry)
-		file_add(layout, entry_name(&entry), inside ? entry.size : 0, .Resource, failed_name)
+		file_add(layout, entry_name(&entry), inside ?entry.size: 0, .Resource, failed_name)
 	}
 }
 
 // file_add puts a file at its place in the order of the card.
 file_add :: proc "contextless" (layout: ^Layout, name: string, size: u64, kind: File_Kind, failed_name: string) {
-	summary := &layout.kinds[kind]
+	summary       := &layout.kinds[kind]
 	summary.count += 1
 	summary.bytes += size
 	if layout.file_count == FILE_CAPACITY {
 		return
 	}
 	place := layout.file_count
+
 	for place > 0 && file_goes_before(kind, size, &layout.files[place - 1]) {
 		layout.files[place] = layout.files[place - 1]
 		place -= 1
 	}
+
 	layout.files[place] = File {
 		name   = name,
 		size   = size,
@@ -163,9 +167,11 @@ file_goes_before :: proc "contextless" (kind: File_Kind, size: u64, other: ^File
 // first zero.
 entry_name :: proc "contextless" (entry: ^info.Image_Entry) -> string {
 	count := 0
+
 	for count < len(entry.name) && entry.name[count] != 0 {
 		count += 1
 	}
+
 	return string(entry.name[:count])
 }
 
@@ -180,12 +186,15 @@ layout_place :: proc "contextless" (layout: ^Layout, strip_width, names_width: i
 @(private)
 kind_ranges :: proc "contextless" (layout: ^Layout) {
 	index := 0
+
 	for kind in File_Kind {
-		summary := &layout.kinds[kind]
+		summary      := &layout.kinds[kind]
 		summary.first = index
+
 		for index < layout.file_count && layout.files[index].kind == kind {
 			index += 1
 		}
+
 		summary.end = index
 	}
 }
@@ -195,17 +204,19 @@ kind_ranges :: proc "contextless" (layout: ^Layout) {
 // FAILED_LEAST_WIDTH for the failed file, else STRIP_LEAST_WIDTH, at most
 // `width`.
 least_width :: proc "contextless" (file: ^File, width: int) -> int {
-	return min(file.failed ? FAILED_LEAST_WIDTH : STRIP_LEAST_WIDTH, width)
+	return min(file.failed ?FAILED_LEAST_WIDTH: STRIP_LEAST_WIDTH, width)
 }
 
 // strip_place gives each file a part of the strip: its width is its share
 // of the bytes, with a least width, and the parts fill the width exactly.
 strip_place :: proc "contextless" (layout: ^Layout, width: int) {
 	files := layout.files[:layout.file_count]
+
 	for &file in files {
-		file.strip_x = 0
+		file.strip_x     = 0
 		file.strip_width = 0
 	}
+
 	if width <= 0 || len(files) == 0 {
 		return
 	}
@@ -213,33 +224,41 @@ strip_place :: proc "contextless" (layout: ^Layout, width: int) {
 	// files have no part. The failed file always has one.
 	kept: [FILE_CAPACITY]bool
 	least_total := 0
+
 	for &file, index in files {
-		kept[index] = true
+		kept[index]  = true
 		least_total += least_width(&file, width)
 	}
+
 	// The files of a kind go from the largest to the smallest: the smallest
 	// kept file of a kind is the last kept one of its range.
 	last: [File_Kind]int
+
 	for kind in File_Kind {
 		last[kind] = layout.kinds[kind].end - 1
 	}
+
 	for least_total > width {
 		smallest := -1
+
 		for kind in File_Kind {
 			first := layout.kinds[kind].first
+
 			for last[kind] >= first && (!kept[last[kind]] || files[last[kind]].failed) {
 				last[kind] -= 1
 			}
+
 			candidate := last[kind]
 			if candidate >= first && (smallest < 0 || files[candidate].size <= files[smallest].size) {
 				smallest = candidate
 			}
 		}
+
 		if smallest < 0 {
 			break // Only the failed file is left, at no more than the width.
 		}
 		kept[smallest] = false
-		least_total -= least_width(&files[smallest], width)
+		least_total   -= least_width(&files[smallest], width)
 	}
 
 	// A file whose share is under its least width takes its least width,
@@ -248,39 +267,47 @@ strip_place :: proc "contextless" (layout: ^Layout, width: int) {
 	fixed: [FILE_CAPACITY]bool
 	room := width
 	bytes: u64
+
 	for &file, index in files {
 		if kept[index] {
 			bytes += file.size
 		}
 	}
+
 	changed := true
+
 	for changed {
 		changed = false
+
 		for &file, index in files {
 			if !kept[index] || fixed[index] {
 				continue
 			}
 			least := least_width(&file, width)
 			if bytes == 0 || file.size * u64(room) < u64(least) * bytes {
-				fixed[index] = true
+				fixed[index]     = true
 				file.strip_width = least
-				room -= least
-				bytes -= file.size
+				room   -= least
+				bytes  -= file.size
 				changed = true
 			}
 		}
 	}
+
 	// The other files share the room by their bytes. A file that is left
 	// here has bytes, so bytes is not zero. The pixels that the division
 	// loses go one each to the first of these files.
 	given := 0
+
 	for &file, index in files {
 		if kept[index] && !fixed[index] {
 			file.strip_width = int(file.size * u64(room) / bytes)
 			given += file.strip_width
 		}
 	}
+
 	left := room - given
+
 	for &file, index in files {
 		if left == 0 {
 			break
@@ -290,6 +317,7 @@ strip_place :: proc "contextless" (layout: ^Layout, width: int) {
 			left -= 1
 		}
 	}
+
 	// When every part has its least width, the first part takes the rest.
 	if left > 0 {
 		for &file, index in files {
@@ -300,6 +328,7 @@ strip_place :: proc "contextless" (layout: ^Layout, width: int) {
 		}
 	}
 	x := 0
+
 	for &file, index in files {
 		if kept[index] {
 			file.strip_x = x
@@ -311,9 +340,11 @@ strip_place :: proc "contextless" (layout: ^Layout, width: int) {
 // more_width gives the width of the text "+count".
 more_width :: proc "contextless" (count: int) -> int {
 	digits := 1
+
 	for rest := count; rest >= 10; rest /= 10 {
 		digits += 1
 	}
+
 	return (1 + digits) * CELL_WIDTH
 }
 
@@ -323,37 +354,43 @@ more_width :: proc "contextless" (count: int) -> int {
 names_place :: proc "contextless" (layout: ^Layout, width: int) {
 	layout.tile_count = 0
 	present := 0
+
 	for kind in File_Kind {
 		summary := &layout.kinds[kind]
-		summary.row_count = summary.count > 0 ? 1 : 0
+		summary.row_count = summary.count > 0 ?1: 0
 		summary.first_row = 0
 		present += summary.row_count
 	}
-	for _ in present ..< NAME_ROW_COUNT {
+
+	for _ in present..<NAME_ROW_COUNT {
 		most: File_Kind
-		most_found := false
+		most_found  := false
 		most_hidden := 0
+
 		for kind in File_Kind {
 			if layout.kinds[kind].row_count == 0 {
 				continue
 			}
 			hidden := layout.kinds[kind].count - kind_place(layout, kind, width, false)
 			if hidden > most_hidden {
-				most = kind
-				most_found = true
+				most        = kind
+				most_found  = true
 				most_hidden = hidden
 			}
 		}
+
 		if !most_found {
 			break
 		}
 		layout.kinds[most].row_count += 1
 	}
+
 	row := 0
+
 	for kind in File_Kind {
 		summary := &layout.kinds[kind]
 		summary.first_row = row
-		summary.named = kind_place(layout, kind, width, true)
+		summary.named     = kind_place(layout, kind, width, true)
 		row += summary.row_count
 	}
 }
@@ -370,13 +407,15 @@ kind_place :: proc "contextless" (layout: ^Layout, kind: File_Kind, width: int, 
 		return 0
 	}
 	row, x := 0, 0
-	for index in summary.first ..< summary.end {
+
+	for index in summary.first..<summary.end {
 		tile_width := len(layout.files[index].name) * CELL_WIDTH + 2 * TILE_PADDING
-		after := summary.count - named - 1 // The files after this one.
-		placed := false
+		after      := summary.count - named - 1 // The files after this one.
+		placed     := false
+
 		for {
 			last_row := row == summary.row_count - 1
-			reserve := last_row && after > 0 ? TILE_GAP + more_width(after) : 0
+			reserve  := last_row && after > 0 ?TILE_GAP + more_width(after): 0
 			if x + tile_width + reserve <= width && (!write || layout.tile_count < TILE_CAPACITY) {
 				placed = true
 				break
@@ -385,8 +424,9 @@ kind_place :: proc "contextless" (layout: ^Layout, kind: File_Kind, width: int, 
 				break
 			}
 			row += 1
-			x = 0
+			x    = 0
 		}
+
 		if !placed {
 			break
 		}
@@ -394,12 +434,13 @@ kind_place :: proc "contextless" (layout: ^Layout, kind: File_Kind, width: int, 
 			layout.tiles[layout.tile_count] = {file = index, row = summary.first_row + row, x = x, width = tile_width}
 			layout.tile_count += 1
 		}
-		x += tile_width + TILE_GAP
+		x     += tile_width + TILE_GAP
 		named += 1
 	}
+
 	if write {
 		summary.more_row = summary.first_row + row
-		summary.more_x = x
+		summary.more_x   = x
 	}
 	return
 }
@@ -409,6 +450,7 @@ file_total :: proc "contextless" (layout: ^Layout) -> (total: int) {
 	for summary in layout.kinds {
 		total += summary.count
 	}
+
 	return
 }
 
@@ -417,5 +459,6 @@ byte_total :: proc "contextless" (layout: ^Layout) -> (total: u64) {
 	for summary in layout.kinds {
 		total += summary.bytes
 	}
+
 	return
 }

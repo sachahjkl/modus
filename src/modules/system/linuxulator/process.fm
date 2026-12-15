@@ -47,12 +47,12 @@ Process_State :: enum u8 {
 }
 
 Process_Record :: struct {
-	state:           Process_State,
-	pid:             u64,
-	ppid:            u64,
-	tid:             u64,
-	exit_code:       i64,
-	exit_signal:     u32,
+	state:       Process_State,
+	pid:         u64,
+	ppid:        u64,
+	tid:         u64,
+	exit_code:   i64,
+	exit_signal: u32,
 	pending_signals: u64,
 }
 
@@ -91,13 +91,13 @@ Rlimit_Pair :: struct {
 }
 
 Pending_Fork :: struct {
-	active:          bool,
-	child_pid:       u64,
-	clone_flags:     u64,
-	child_stack:     u64,
-	parent_tid_ptr:  u64,
-	child_tid_ptr:   u64,
-	tls:             u64,
+	active:         bool,
+	child_pid:      u64,
+	clone_flags:    u64,
+	child_stack:    u64,
+	parent_tid_ptr: u64,
+	child_tid_ptr:  u64,
+	tls: u64,
 }
 
 Pending_Exec :: struct {
@@ -113,9 +113,9 @@ Pending_Exec :: struct {
 }
 
 process_table_init :: proc "contextless" (pt: ^Process_Table) {
-	pt^ = {}
+	pt^         = {}
 	pt.next_pid = 2
-	pt.slots[0] = Process_Record{
+	pt.slots[0] = Process_Record {
 		state = .Running,
 		pid   = 1,
 		ppid  = 0,
@@ -124,11 +124,11 @@ process_table_init :: proc "contextless" (pt: ^Process_Table) {
 }
 
 process_alloc_child :: proc "contextless" (pt: ^Process_Table, ppid: u64) -> (pid: u64, ok: bool) {
-	for i in 0 ..< MAX_PROCESSES {
+	for i in 0..<MAX_PROCESSES {
 		if pt.slots[i].state == .Unused {
 			pid = pt.next_pid
 			pt.next_pid += 1
-			pt.slots[i] = Process_Record{
+			pt.slots[i] = Process_Record {
 				state = .Running,
 				pid   = pid,
 				ppid  = ppid,
@@ -137,15 +137,17 @@ process_alloc_child :: proc "contextless" (pt: ^Process_Table, ppid: u64) -> (pi
 			return pid, true
 		}
 	}
+
 	return 0, false
 }
 
 process_find :: proc "contextless" (pt: ^Process_Table, pid: u64) -> ^Process_Record {
-	for i in 0 ..< MAX_PROCESSES {
+	for i in 0..<MAX_PROCESSES {
 		if pt.slots[i].state != .Unused && pt.slots[i].pid == pid {
 			return &pt.slots[i]
 		}
 	}
+
 	return nil
 }
 
@@ -154,8 +156,8 @@ process_mark_zombie :: proc "contextless" (pt: ^Process_Table, pid: u64, exit_co
 	if rec == nil {
 		return false
 	}
-	rec.state = .Zombie
-	rec.exit_code = exit_code & 0xFF
+	rec.state       = .Zombie
+	rec.exit_code   = exit_code & 0xFF
 	rec.exit_signal = exit_signal
 	return true
 }
@@ -167,7 +169,7 @@ process_reap_child :: proc "contextless" (
 	ppid: u64,
 	target_pid: i64,
 ) -> (reaped_pid: u64, wstatus: u32, found_zombie: bool, has_matching: bool) {
-	for i in 0 ..< MAX_PROCESSES {
+	for i in 0..<MAX_PROCESSES {
 		rec := &pt.slots[i]
 		if rec.state == .Unused || rec.ppid != ppid {
 			continue
@@ -187,6 +189,7 @@ process_reap_child :: proc "contextless" (
 			return reaped_pid, wstatus, true, true
 		}
 	}
+
 	return 0, 0, false, has_matching
 }
 
@@ -195,7 +198,7 @@ signal_state_init :: proc "contextless" (sig: ^Signal_State) {
 }
 
 signal_state_reset_on_exec :: proc "contextless" (sig: ^Signal_State) {
-	for i in 0 ..< MAX_SIGNALS {
+	for i in 0..<MAX_SIGNALS {
 		// Preserve SIG_IGN (1) across execve; reset caught handlers to SIG_DFL (0).
 		if sig.actions[i].handler != 1 {
 			sig.actions[i] = {}
@@ -208,9 +211,9 @@ futex_table_init :: proc "contextless" (ft: ^Futex_Table) {
 }
 
 futex_add_waiter :: proc "contextless" (ft: ^Futex_Table, uaddr: u64, val: u32, tid: u64) -> bool {
-	for i in 0 ..< MAX_FUTEX_WAITERS {
+	for i in 0..<MAX_FUTEX_WAITERS {
 		if !ft.waiters[i].in_use {
-			ft.waiters[i] = Futex_Waiter{
+			ft.waiters[i] = Futex_Waiter {
 				in_use = true,
 				uaddr  = uaddr,
 				val    = val,
@@ -219,30 +222,35 @@ futex_add_waiter :: proc "contextless" (ft: ^Futex_Table, uaddr: u64, val: u32, 
 			return true
 		}
 	}
+
 	return false
 }
 
 futex_wake :: proc "contextless" (ft: ^Futex_Table, uaddr: u64, max_wake: u32) -> i64 {
 	woken := i64(0)
-	for i in 0 ..< MAX_FUTEX_WAITERS {
+
+	for i in 0..<MAX_FUTEX_WAITERS {
 		if woken >= i64(max_wake) {
 			break
 		}
 		if ft.waiters[i].in_use && ft.waiters[i].uaddr == uaddr {
 			ft.waiters[i] = {}
-			woken += 1
+			woken        += 1
 		}
 	}
+
 	return woken
 }
 
 default_rlimits :: proc "contextless" () -> [RLIM_NLIMITS]Rlimit_Pair {
 	out: [RLIM_NLIMITS]Rlimit_Pair
-	for i in 0 ..< RLIM_NLIMITS {
-		out[i] = Rlimit_Pair{cur = RLIM_INFINITY, max = RLIM_INFINITY}
+
+	for i in 0..<RLIM_NLIMITS {
+		out[i] = Rlimit_Pair {cur = RLIM_INFINITY, max = RLIM_INFINITY}
 	}
-	out[RLIMIT_STACK] = Rlimit_Pair{cur = 8 * 1024 * 1024, max = RLIM_INFINITY}
-	out[RLIMIT_NOFILE] = Rlimit_Pair{cur = FD_TABLE_CAPACITY, max = FD_TABLE_CAPACITY}
-	out[RLIMIT_NPROC] = Rlimit_Pair{cur = MAX_PROCESSES, max = MAX_PROCESSES}
+
+	out[RLIMIT_STACK]  = Rlimit_Pair {cur = 8 * 1024 * 1024, max = RLIM_INFINITY}
+	out[RLIMIT_NOFILE] = Rlimit_Pair {cur = FD_TABLE_CAPACITY, max = FD_TABLE_CAPACITY}
+	out[RLIMIT_NPROC]  = Rlimit_Pair {cur = MAX_PROCESSES, max = MAX_PROCESSES}
 	return out
 }

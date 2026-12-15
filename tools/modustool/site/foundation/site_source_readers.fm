@@ -38,13 +38,13 @@ Start_Grant_Set_Row :: struct {
 // One built-in command of the console:
 // `command("<name>", {.<Kind>, ...}, .<Kind>, "<help>", <procedure>)`.
 Console_Command_Entry :: struct {
-	name:          string,
-	parameters:    []string,
-	result:        string,
-	about:         string,
+	name:       string,
+	parameters: []string,
+	result:     string,
+	about:      string,
 	documentation: string,
-	file:          string,
-	line:          int,
+	file: string,
+	line: int,
 	optional_last: bool,
 }
 
@@ -53,11 +53,13 @@ is_odin_identifier :: proc(text: string) -> bool {
 	if text == "" || (text[0] >= '0' && text[0] <= '9') {
 		return false
 	}
-	for character in transmute([]u8)text {
+
+	for character in transmute([]u8) text {
 		if !((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character == '_') {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -72,21 +74,22 @@ Comment_Syntax :: struct {
 // extension of its name; known is false for another kind of file.
 comment_syntax_of :: proc(p: string) -> (syntax: Comment_Syntax, known: bool) {
 	if rt.str_has_suffix(p, ".fm") || rt.str_has_suffix(p, ".odin") {
-		return Comment_Syntax{marker = "//", escaped_quotes = "\"'", raw_quotes = "`"}, true
+		return Comment_Syntax {marker = "//", escaped_quotes = "\"'", raw_quotes = "`"}, true
 	}
 	if rt.str_has_suffix(p, ".asm") {
-		return Comment_Syntax{marker = ";", raw_quotes = "\"'`"}, true
+		return Comment_Syntax {marker = ";", raw_quotes = "\"'`"}, true
 	}
 	if rt.str_has_suffix(p, ".nix") {
-		return Comment_Syntax{marker = "#", escaped_quotes = "\""}, true
+		return Comment_Syntax {marker = "#", escaped_quotes = "\""}, true
 	}
-	return Comment_Syntax{}, false
+	return Comment_Syntax {}, false
 }
 
 // source_code_and_comment splits a line of a source into its code and the
 // text of its comment. A marker inside a string is not a comment.
 source_code_and_comment :: proc(line: string, syntax: Comment_Syntax) -> (code: string, comment: string) {
 	quote: u8 = 0
+
 	for index := 0; index < len(line); index += 1 {
 		character := line[index]
 		if quote != 0 {
@@ -101,6 +104,7 @@ source_code_and_comment :: proc(line: string, syntax: Comment_Syntax) -> (code: 
 			return rt.str_trim_space(line[:index]), rt.str_trim_space(line[index + len(syntax.marker):])
 		}
 	}
+
 	return rt.str_trim_space(line), ""
 }
 
@@ -120,17 +124,19 @@ Comment_Block :: struct {
 // comment_blocks gives the comments of a source, in their order.
 comment_blocks :: proc(content: string, syntax: Comment_Syntax) -> []Comment_Block {
 	blocks := rt.arr_make(Comment_Block)
-	lines := lines_of_text(content)
-	index := 0
+	lines  := lines_of_text(content)
+	index  := 0
+
 	for index < len(lines) {
 		_, first := source_code_and_comment(lines[index], syntax)
 		if first == "" {
 			index += 1
 			continue
 		}
-		builder := rt.sb_make()
-		starts := rt.arr_make(int)
+		builder    := rt.sb_make()
+		starts     := rt.arr_make(int)
 		block_line := index
+
 		for index < len(lines) {
 			_, comment := source_code_and_comment(lines[index], syntax)
 			if comment == "" {
@@ -143,19 +149,23 @@ comment_blocks :: proc(content: string, syntax: Comment_Syntax) -> []Comment_Blo
 			rt.sb_write(&builder, comment)
 			index += 1
 		}
-		rt.arr_push(&blocks, Comment_Block{text = rt.sb_str(&builder), first_line = block_line, starts = rt.arr_slice(&starts)})
+
+		rt.arr_push(&blocks, Comment_Block {text = rt.sb_str(&builder), first_line = block_line, starts = rt.arr_slice(&starts)})
 	}
+
 	return rt.arr_slice(&blocks)
 }
 
 // comment_block_line gives the 1-based line of the file where a byte of a comment is.
 comment_block_line :: proc(block: Comment_Block, offset: int) -> int {
 	line := block.first_line
+
 	for start, start_index in block.starts {
 		if start <= offset {
 			line = block.first_line + start_index
 		}
 	}
+
 	return line + 1
 }
 
@@ -163,27 +173,32 @@ comment_block_line :: proc(block: Comment_Block, offset: int) -> int {
 enumeration_read :: proc(content, file, enumeration: string) -> (members: []Enumeration_Member, problem: string) {
 	lines := lines_of_text(content)
 	start := join(enumeration, " :: enum")
-	list := rt.arr_make(Enumeration_Member)
+	list  := rt.arr_make(Enumeration_Member)
 	first := -1
+
 	for line, index in lines {
 		if rt.str_has_prefix(line, start) && rt.str_has_suffix(line, "{") {
 			first = index + 1
 			break
 		}
 	}
+
 	if first < 0 {
 		return nil, join(file, ": no line \"", start, " <type> {\"")
 	}
-	for index in first ..< len(lines) {
+
+	for index in first..<len(lines) {
 		line := lines[index]
 		if line == "}" {
 			s := rt.arr_slice(&list)
 			if len(s) == 0 {
 				return nil, join(file, ", line ", rt.fmt_int(index + 1), ": the enumeration ", enumeration, " has no member")
 			}
-			for i in 0 ..< len(s) {
+
+			for i in 0..<len(s) {
 				s[i].comment = markdown_comment_end(s[i].comment)
 			}
+
 			return s, ""
 		}
 		code, comment, is_comment := markdown_comment_line(line)
@@ -198,10 +213,10 @@ enumeration_read :: proc(content, file, enumeration: string) -> (members: []Enum
 		if !rt.str_has_suffix(code, ",") {
 			return nil, join(file, ", line ", rt.fmt_int(index + 1), ": a member of ", enumeration, " is \"<Name> = <number>,\" or \"<Name>,\"; the line is \"", rt.str_trim_space(line), "\"")
 		}
-		code = rt.str_trim_suffix(code, ",")
-		member := Enumeration_Member{number = len(rt.arr_slice(&list)), comment = comment, line = index + 1}
+		code    = rt.str_trim_suffix(code, ",")
+		member := Enumeration_Member {number = len(rt.arr_slice(&list)), comment = comment, line = index + 1}
 		if equals := rt.str_index_byte(code, '='); equals >= 0 {
-			member.name = rt.str_trim_space(code[:equals])
+			member.name   = rt.str_trim_space(code[:equals])
 			member.number = decimal_digits_value(rt.str_trim_space(code[equals + 1:]))
 		} else {
 			member.name = code
@@ -211,32 +226,36 @@ enumeration_read :: proc(content, file, enumeration: string) -> (members: []Enum
 		}
 		rt.arr_push(&list, member)
 	}
+
 	return nil, join(file, ": the enumeration ", enumeration, " has no line \"}\" at its end")
 }
 
 // names_table_read reads a table of texts of an enumeration.
 names_table_read :: proc(content, file, table: string) -> (names: collections.Map(string, string), problem: string) {
-	lines := lines_of_text(content)
-	start := join(table, " := [")
+	lines        := lines_of_text(content)
+	start        := join(table, " := [")
 	sparse_start := join(table, " := #sparse [")
-	names = rt.map_str_make(string)
-	first := -1
+	names         = rt.map_str_make(string)
+	first        := -1
+
 	for line, index in lines {
 		if (rt.str_has_prefix(line, start) || rt.str_has_prefix(line, sparse_start)) && rt.str_has_suffix(line, "{") {
 			first = index + 1
 			break
 		}
 	}
+
 	if first < 0 {
 		return names, join(file, ": no line \"", start, "<Enumeration>]string {\"")
 	}
-	for index in first ..< len(lines) {
+
+	for index in first..<len(lines) {
 		line := lines[index]
 		if line == "}" {
 			return names, ""
 		}
 		code, _ := code_and_comment(line)
-		equals := rt.str_index(code, " = ")
+		equals  := rt.str_index(code, " = ")
 		if !rt.str_has_prefix(code, ".") || equals < 0 {
 			return names, join(file, ", line ", rt.fmt_int(index + 1), ": a line of ", table, " is \".<Name> = \"<text>\",\"")
 		}
@@ -246,63 +265,74 @@ names_table_read :: proc(content, file, table: string) -> (names: collections.Ma
 		}
 		rt.map_str_set(&names, rt.str_trim_space(code[1:equals]), text)
 	}
+
 	return names, join(file, ": the table ", table, " has no line \"}\" at its end")
 }
 
 // constants_read reads the constants of a file whose name starts with one of the prefixes.
 constants_read :: proc(content, file, first: string, prefixes: []string) -> (constants: []Source_Constant, problem: string) {
 	lines := lines_of_text(content)
-	list := rt.arr_make(Source_Constant)
+	list  := rt.arr_make(Source_Constant)
 	start := 0
 	if first != "" {
 		start = -1
+
 		for line, index in lines {
 			if rt.str_has_prefix(line, first) {
 				start = index
 				break
 			}
 		}
+
 		if start < 0 {
 			return nil, join(file, ": no line that starts with \"", first, "\"")
 		}
 	}
-	for index in start ..< len(lines) {
-		line := lines[index]
+
+	for index in start..<len(lines) {
+		line      := lines[index]
 		separator := rt.str_index(line, " :: ")
 		if separator <= 0 || !is_odin_identifier(line[:separator]) {
 			continue
 		}
-		name := line[:separator]
+		name   := line[:separator]
 		wanted := false
+
 		for prefix in prefixes {
 			if rt.str_has_prefix(name, prefix) {
 				wanted = true
 			}
 		}
+
 		if !wanted {
 			continue
 		}
 		code, comment := code_and_comment(line[separator + len(" :: "):])
-		value := decimal_digits_value(code)
+		value         := decimal_digits_value(code)
 		if value < 0 {
 			return nil, join(file, ", line ", rt.fmt_int(index + 1), ": the constant ", name, " is \"", name, " :: <decimal>\"; its value is \"", code, "\"")
 		}
 		above := index
+
 		for above > 0 && rt.str_has_prefix(rt.str_trim_space(lines[above - 1]), "//") {
 			above -= 1
 		}
+
 		comment_above := ""
+
 		for comment_line in lines[above:index] {
-			_, text, _ := markdown_comment_line(comment_line)
+			_, text, _   := markdown_comment_line(comment_line)
 			comment_above = markdown_comment_add(comment_above, text)
 		}
-		rt.arr_push(&list, Source_Constant{
-			name    = name,
-			value   = value,
-			comment = markdown_comment_end(markdown_comment_add(comment_above, comment)),
-			line    = index + 1,
-		})
+
+		rt.arr_push(&list, Source_Constant {
+				name    = name,
+				value   = value,
+				comment = markdown_comment_end(markdown_comment_add(comment_above, comment)),
+				line    = index + 1,
+			})
 	}
+
 	result := rt.arr_slice(&list)
 	if len(result) == 0 {
 		return nil, join(file, ": no constant \"<NAME> :: <decimal>\" whose name starts with ", rt.str_join(prefixes, ", "))
@@ -314,21 +344,27 @@ constants_read :: proc(content, file, first: string, prefixes: []string) -> (con
 // starts with a prefix ("Operation :: enum"), joined, or "" when there is none.
 comment_above_declaration :: proc(content, prefix: string) -> string {
 	lines := lines_of_text(content)
+
 	for line, index in lines {
 		if !rt.str_has_prefix(line, prefix) {
 			continue
 		}
 		above := index
+
 		for above > 0 && rt.str_has_prefix(rt.str_trim_space(lines[above - 1]), "//") {
 			above -= 1
 		}
+
 		comment := ""
+
 		for comment_line in lines[above:index] {
 			_, text, _ := markdown_comment_line(comment_line)
-			comment = markdown_comment_add(comment, text)
+			comment     = markdown_comment_add(comment, text)
 		}
+
 		return markdown_comment_end(comment)
 	}
+
 	return ""
 }
 
@@ -339,6 +375,7 @@ find_top_level_comp_lit :: proc(tokens: []rt.Fm_Token, target_name: string) -> (
 	n := len(tokens)
 	brace_depth := 0
 	i := 0
+
 	for i < n {
 		t := tokens[i]
 		if t.kind == .Newline || t.kind == .Comment {
@@ -360,8 +397,9 @@ find_top_level_comp_lit :: proc(tokens: []rt.Fm_Token, target_name: string) -> (
 		if brace_depth == 0 && t.kind == .Ident && t.text == target_name {
 			op_idx := rt.fm_next_sig(tokens, i + 1)
 			if op_idx < n && (tokens[op_idx].text == ":=" || tokens[op_idx].text == "::") {
-				k := rt.fm_next_sig(tokens, op_idx + 1)
+				k        := rt.fm_next_sig(tokens, op_idx + 1)
 				d_p, d_b := 0, 0
+
 				for k < n {
 					tk := tokens[k]
 					if tk.kind == .Comment {
@@ -405,14 +443,15 @@ find_top_level_comp_lit :: proc(tokens: []rt.Fm_Token, target_name: string) -> (
 		}
 		i += 1
 	}
+
 	return 0, 0, false
 }
 
 // start_grant_set_table_read reads the table of the start grant sets of the root service
 // using rt.fm_tokenize.
 start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Start_Grant_Set_Row, problem: string) {
-	lines := lines_of_text(content)
-	list := rt.arr_make(Start_Grant_Set_Row)
+	lines  := lines_of_text(content)
+	list   := rt.arr_make(Start_Grant_Set_Row)
 	tokens := rt.fm_tokenize(content)
 	table_open, table_close, found := find_top_level_comp_lit(tokens, table)
 	if !found {
@@ -420,6 +459,7 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 	}
 	previous_end := tokens[table_open].line
 	idx := table_open + 1
+
 	for idx < table_close {
 		idx = rt.fm_next_sig(tokens, idx)
 		if idx >= table_close {
@@ -433,14 +473,15 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 		if tokens[idx].text != "{" {
 			return nil, wrong_row
 		}
-		row_open := idx
+		row_open  := idx
 		row_close := rt.fm_find_matching(tokens, row_open, "{", "}")
 		if row_close >= table_close || tokens[row_close].text != "}" {
 			return nil, wrong_row
 		}
-		row := Start_Grant_Set_Row{line = tokens[row_open].line}
+		row := Start_Grant_Set_Row {line = tokens[row_open].line}
 		name_seen, scope_seen, grants_seen, terms_seen := false, false, false, false
 		fi := row_open + 1
+
 		for fi < row_close {
 			fi = rt.fm_next_sig(tokens, fi)
 			if fi >= row_close {
@@ -454,7 +495,7 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 				return nil, wrong_row
 			}
 			field_name := tokens[fi].text
-			eq_idx := rt.fm_next_sig(tokens, fi + 1)
+			eq_idx     := rt.fm_next_sig(tokens, fi + 1)
 			if eq_idx >= row_close || tokens[eq_idx].text != "=" {
 				return nil, wrong_row
 			}
@@ -471,9 +512,9 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 				if !ok || name == "" {
 					return nil, wrong_row
 				}
-				row.name = name
+				row.name  = name
 				name_seen = true
-				fi = val_idx + 1
+				fi        = val_idx + 1
 			case "scope":
 				if scope_seen || tokens[val_idx].text != "." {
 					return nil, wrong_row
@@ -482,9 +523,9 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 				if mem_idx >= row_close || tokens[mem_idx].kind != .Ident {
 					return nil, wrong_row
 				}
-				row.scope = tokens[mem_idx].text
+				row.scope  = tokens[mem_idx].text
 				scope_seen = true
-				fi = mem_idx + 1
+				fi         = mem_idx + 1
 			case "grants":
 				if grants_seen || tokens[val_idx].text != "{" {
 					return nil, wrong_row
@@ -494,7 +535,8 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 					return nil, wrong_row
 				}
 				grants := rt.arr_make(string)
-				gi := val_idx + 1
+				gi     := val_idx + 1
+
 				for gi < g_close {
 					gi = rt.fm_next_sig(tokens, gi)
 					if gi >= g_close {
@@ -518,7 +560,8 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 						return nil, wrong_row
 					}
 				}
-				row.grants = rt.arr_slice(&grants)
+
+				row.grants  = rt.arr_slice(&grants)
 				grants_seen = true
 				fi = g_close + 1
 			case "terms":
@@ -533,10 +576,10 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 				if rt.str_contains(text, "//") {
 					return nil, join(file, ", line ", rt.fmt_int(tokens[val_idx].line), ": the terms of a row of ", table, " hold a comment: the comment goes above the row")
 				}
-				text = rt.str_trim_suffix(rt.str_trim_prefix(rt.str_trim_space(text), "{"), "}")
-				row.terms = rt.str_join(rt.str_fields(text), " ")
+				text       = rt.str_trim_suffix(rt.str_trim_prefix(rt.str_trim_space(text), "{"), "}")
+				row.terms  = rt.str_join(rt.str_fields(text), " ")
 				terms_seen = true
-				fi = t_close + 1
+				fi         = t_close + 1
 			case:
 				return nil, wrong_row
 			}
@@ -545,14 +588,16 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 				return nil, wrong_row
 			}
 		}
+
 		if !name_seen {
 			return nil, wrong_row
 		}
-		row.comment = row_comment(lines, previous_end + 1, tokens[row_close].line)
+		row.comment  = row_comment(lines, previous_end + 1, tokens[row_close].line)
 		previous_end = tokens[row_close].line
 		rt.arr_push(&list, row)
 		idx = row_close + 1
 	}
+
 	result := rt.arr_slice(&list)
 	if len(result) == 0 {
 		return nil, join(file, ", line ", rt.fmt_int(tokens[table_open].line), ": ", table, " has no row")
@@ -562,13 +607,14 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 
 // string_list_read reads a top-level list of string literals `<list> := <type> {"a", "b"}`.
 string_list_read :: proc(content, file, list_name: string) -> (texts: []string, problem: string) {
-	list := rt.arr_make(string)
+	list   := rt.arr_make(string)
 	tokens := rt.fm_tokenize(content)
 	list_open, list_close, found := find_top_level_comp_lit(tokens, list_name)
 	if !found {
 		return nil, join(file, ": no array literal for list ", list_name)
 	}
 	idx := list_open + 1
+
 	for idx < list_close {
 		idx = rt.fm_next_sig(tokens, idx)
 		if idx >= list_close {
@@ -587,11 +633,12 @@ string_list_read :: proc(content, file, list_name: string) -> (texts: []string, 
 		}
 		rt.arr_push(&list, text)
 		idx += 1
-		idx = rt.fm_next_sig(tokens, idx)
+		idx  = rt.fm_next_sig(tokens, idx)
 		if idx < list_close && tokens[idx].text != "," && tokens[idx].text != ";" {
 			return nil, join(file, ", line ", rt.fmt_int(tokens[idx].line), ": an element of ", list_name, " is a string literal")
 		}
 	}
+
 	return rt.arr_slice(&list), ""
 }
 
@@ -599,7 +646,8 @@ string_list_read :: proc(content, file, list_name: string) -> (texts: []string, 
 // each line from its first line to its last, numbered from 1.
 row_comment :: proc(lines: []string, first_line, last_line: int) -> string {
 	comment := ""
-	for number in first_line ..= last_line {
+
+	for number in first_line..=last_line {
 		if number < 1 || number > len(lines) {
 			continue
 		}
@@ -612,18 +660,21 @@ row_comment :: proc(lines: []string, first_line, last_line: int) -> string {
 		}
 		comment = markdown_comment_add(comment, text)
 	}
+
 	return markdown_comment_end(comment)
 }
 
 // odin_unquote gives the text of a string literal interior with its escapes \" and \\.
 odin_unquote :: proc(text: string) -> string {
 	builder := rt.sb_make()
+
 	for index := 0; index < len(text); index += 1 {
 		if text[index] == '\\' && index + 1 < len(text) {
 			index += 1
 		}
 		rt.sb_write_byte(&builder, text[index])
 	}
+
 	return rt.sb_str(&builder)
 }
 
@@ -632,6 +683,7 @@ odin_string_at :: proc(text: string, start: int) -> (value: string, end: int, fo
 	if start < 0 || start >= len(text) || text[start] != '"' {
 		return "", 0, false
 	}
+
 	for index := start + 1; index < len(text); index += 1 {
 		switch text[index] {
 		case '\\':
@@ -640,13 +692,15 @@ odin_string_at :: proc(text: string, start: int) -> (value: string, end: int, fo
 			return odin_unquote(text[start + 1:index]), index + 1, true
 		}
 	}
+
 	return "", 0, false
 }
 
 // console_commands_read reads the built-in commands of the console.
 console_commands_read :: proc(content, file: string) -> (commands: []Console_Command_Entry, problem: string) {
-	list := rt.arr_make(Console_Command_Entry)
+	list  := rt.arr_make(Console_Command_Entry)
 	lines := lines_of_text(content)
+
 	for line, index in lines {
 		code, _ := code_and_comment(line)
 		if !rt.str_has_prefix(code, "command(\"") {
@@ -658,11 +712,12 @@ console_commands_read :: proc(content, file: string) -> (commands: []Console_Com
 			return nil, wrong
 		}
 		list_start := after_name + len(", {")
-		list_end := rt.str_index_byte(code[list_start:], '}')
+		list_end   := rt.str_index_byte(code[list_start:], '}')
 		if list_end < 0 {
 			return nil, wrong
 		}
 		parameters := rt.arr_make(string)
+
 		for part in rt.str_split(code[list_start:list_start + list_end], ",") {
 			kind := rt.str_trim_space(part)
 			if kind == "" {
@@ -671,13 +726,14 @@ console_commands_read :: proc(content, file: string) -> (commands: []Console_Com
 			if !rt.str_has_prefix(kind, ".") || !is_odin_identifier(kind[1:]) {
 				return nil, wrong
 			}
-			rt.arr_push(&parameters, kind[1:] == "None" ? "Value" : kind[1:])
+			rt.arr_push(&parameters, kind[1:] == "None" ?"Value": kind[1:])
 		}
+
 		rest := code[list_start + list_end + 1:]
 		if !rt.str_has_prefix(rest, ", .") {
 			return nil, wrong
 		}
-		rest = rest[len(", ."):]
+		rest   = rest[len(", ."):]
 		comma := rt.str_index(rest, ", ")
 		if comma < 0 || !is_odin_identifier(rest[:comma]) {
 			return nil, wrong
@@ -691,6 +747,7 @@ console_commands_read :: proc(content, file: string) -> (commands: []Console_Com
 			return nil, join(file, ", line ", rt.fmt_int(index + 1), ": after the help of a command come its procedure, its units `{...}`, then the named arguments `forms = {.<Form>, ...}` and `optional_last = true`, each once")
 		}
 		params_slice := rt.arr_slice(&parameters)
+
 		for form, form_index in tail.forms {
 			if form_index >= len(params_slice) {
 				return nil, wrong
@@ -707,29 +764,35 @@ console_commands_read :: proc(content, file: string) -> (commands: []Console_Com
 				return nil, join(file, ", line ", rt.fmt_int(index + 1), ": the form .", form, " names no Parameter_Form of the console")
 			}
 		}
+
 		if tail.optional_last && len(params_slice) == 0 {
 			return nil, join(file, ", line ", rt.fmt_int(index + 1), ": optional_last on a command with no parameter")
 		}
 		above := index
+
 		for above > 0 && rt.str_has_prefix(rt.str_trim_space(lines[above - 1]), "//") {
 			above -= 1
 		}
+
 		documentation := ""
+
 		for comment_line in lines[above:index] {
-			_, text, _ := markdown_comment_line(comment_line)
+			_, text, _   := markdown_comment_line(comment_line)
 			documentation = markdown_comment_add(documentation, text)
 		}
-		rt.arr_push(&list, Console_Command_Entry{
-			name          = name,
-			parameters    = params_slice,
-			result        = result,
-			about         = about,
-			documentation = markdown_comment_end(documentation),
-			file          = file,
-			line          = index + 1,
-			optional_last = tail.optional_last,
-		})
+
+		rt.arr_push(&list, Console_Command_Entry {
+				name       = name,
+				parameters = params_slice,
+				result     = result,
+				about      = about,
+				documentation = markdown_comment_end(documentation),
+				file = file,
+				line = index + 1,
+				optional_last = tail.optional_last,
+			})
 	}
+
 	res := rt.arr_slice(&list)
 	if len(res) == 0 {
 		return nil, join(file, ": no line `command(\"<name>\", ...)`")
@@ -744,16 +807,17 @@ Console_Command_Tail :: struct {
 }
 
 console_command_tail_read :: proc(text: string) -> (tail: Console_Command_Tail, ok: bool) {
-	parts := rt.arr_make(string)
+	parts        := rt.arr_make(string)
 	depth, start := 0, 0
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		switch text[index] {
 		case '{', '(':
 			depth += 1
 		case '}', ')':
 			depth -= 1
 			if depth < 0 {
-				return Console_Command_Tail{}, false
+				return Console_Command_Tail {}, false
 			}
 		case ',':
 			if depth == 0 {
@@ -762,57 +826,62 @@ console_command_tail_read :: proc(text: string) -> (tail: Console_Command_Tail, 
 			}
 		}
 	}
+
 	if depth != 0 {
-		return Console_Command_Tail{}, false
+		return Console_Command_Tail {}, false
 	}
 	rt.arr_push(&parts, rt.str_trim_space(text[start:]))
 	part_list := rt.arr_slice(&parts)
 	if len(part_list) == 0 || !is_odin_identifier(part_list[0]) {
-		return Console_Command_Tail{}, false
+		return Console_Command_Tail {}, false
 	}
 	named := false
 	units_seen, forms_seen, optional_seen := false, false, false
+
 	for part in part_list[1:] {
 		equal := rt.str_index(part, " = ")
 		if equal < 0 {
 			if named || units_seen || !rt.str_has_prefix(part, "{") || !rt.str_has_suffix(part, "}") {
-				return Console_Command_Tail{}, false
+				return Console_Command_Tail {}, false
 			}
 			units_seen = true
 			continue
 		}
-		named = true
+		named       = true
 		key, value := part[:equal], part[equal + len(" = "):]
 		switch key {
 		case "units":
 			if units_seen || !rt.str_has_prefix(value, "{") || !rt.str_has_suffix(value, "}") {
-				return Console_Command_Tail{}, false
+				return Console_Command_Tail {}, false
 			}
 			units_seen = true
 		case "forms":
 			if forms_seen || !rt.str_has_prefix(value, "{") || !rt.str_has_suffix(value, "}") {
-				return Console_Command_Tail{}, false
+				return Console_Command_Tail {}, false
 			}
 			forms_seen = true
-			forms := rt.arr_make(string)
+			forms     := rt.arr_make(string)
+
 			for member in rt.str_split(value[1:len(value) - 1], ",") {
 				trimmed := rt.str_trim_space(member)
 				if !rt.str_has_prefix(trimmed, ".") || !is_odin_identifier(trimmed[1:]) {
-					return Console_Command_Tail{}, false
+					return Console_Command_Tail {}, false
 				}
 				rt.arr_push(&forms, trimmed[1:])
 			}
+
 			tail.forms = rt.arr_slice(&forms)
 		case "optional_last":
 			if optional_seen || (value != "true" && value != "false") {
-				return Console_Command_Tail{}, false
+				return Console_Command_Tail {}, false
 			}
-			optional_seen = true
+			optional_seen      = true
 			tail.optional_last = value == "true"
 		case:
-			return Console_Command_Tail{}, false
+			return Console_Command_Tail {}, false
 		}
 	}
+
 	return tail, true
 }
 
@@ -821,6 +890,7 @@ console_signature :: proc(command: Console_Command_Entry) -> string {
 	builder := rt.sb_make()
 	rt.sb_write(&builder, command.name)
 	rt.sb_write_byte(&builder, '(')
+
 	for parameter, index in command.parameters {
 		if index > 0 {
 			rt.sb_write(&builder, ", ")
@@ -834,6 +904,7 @@ console_signature :: proc(command: Console_Command_Entry) -> string {
 			rt.sb_write_byte(&builder, ']')
 		}
 	}
+
 	rt.sb_write_byte(&builder, ')')
 	if command.result != "None" {
 		rt.sb_write(&builder, " -> ")
@@ -852,14 +923,15 @@ Operation_Comment_Parts :: struct {
 
 // operation_comment_split splits the comment of an operation.
 operation_comment_split :: proc(member: Enumeration_Member) -> Operation_Comment_Parts {
-	operation := Operation_Comment_Parts{member = member, text = member.comment}
-	comment := member.comment
+	operation := Operation_Comment_Parts {member = member, text = member.comment}
+	comment   := member.comment
 	if !rt.str_has_prefix(comment, "(") {
 		return operation
 	}
-	depth := 0
+	depth   := 0
 	closing := -1
-	for index in 0 ..< len(comment) {
+
+	for index in 0..<len(comment) {
 		if comment[index] == '(' {
 			depth += 1
 		} else if comment[index] == ')' {
@@ -870,6 +942,7 @@ operation_comment_split :: proc(member: Enumeration_Member) -> Operation_Comment
 			}
 		}
 	}
+
 	if closing < 0 {
 		return operation
 	}
@@ -878,12 +951,14 @@ operation_comment_split :: proc(member: Enumeration_Member) -> Operation_Comment
 	if rt.str_has_prefix(rest, " -> ") {
 		rest = rest[len(" -> "):]
 		end := -1
-		for index in 0 ..< len(rest) {
+
+		for index in 0..<len(rest) {
 			if rest[index] == '.' && (index + 1 == len(rest) || rest[index + 1] == ' ' || rest[index + 1] == '\n') {
 				end = index
 				break
 			}
 		}
+
 		if end < 0 {
 			operation.result = rt.str_replace_all(rt.str_trim_space(rest), "\n", " ")
 			rest = ""

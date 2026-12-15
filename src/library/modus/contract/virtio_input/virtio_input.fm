@@ -138,7 +138,7 @@ event_from_bytes :: proc "contextless" (bytes: []u8) -> (raw: Raw_Event, ok: boo
 	}
 	raw.type_word = byte_order.read_u16_little_endian(bytes, 0)
 	raw.code_word = byte_order.read_u16_little_endian(bytes, 2)
-	raw.value = i32(byte_order.read_u32_little_endian(bytes, 4))
+	raw.value     = i32(byte_order.read_u32_little_endian(bytes, 4))
 	return raw, true
 }
 
@@ -160,10 +160,10 @@ abs_info_from_bytes :: proc "contextless" (bytes: []u8) -> (info: Abs_Info, ok: 
 	if len(bytes) < ABS_INFO_SIZE {
 		return {}, false
 	}
-	info.minimum = i32(byte_order.read_u32_little_endian(bytes, 0))
-	info.maximum = i32(byte_order.read_u32_little_endian(bytes, 4))
-	info.fuzz = i32(byte_order.read_u32_little_endian(bytes, 8))
-	info.flat = i32(byte_order.read_u32_little_endian(bytes, 12))
+	info.minimum    = i32(byte_order.read_u32_little_endian(bytes, 0))
+	info.maximum    = i32(byte_order.read_u32_little_endian(bytes, 4))
+	info.fuzz       = i32(byte_order.read_u32_little_endian(bytes, 8))
+	info.flat       = i32(byte_order.read_u32_little_endian(bytes, 12))
 	info.resolution = i32(byte_order.read_u32_little_endian(bytes, 16))
 	return info, true
 }
@@ -231,8 +231,8 @@ scale_axis_coordinate :: proc "contextless" (raw_value: i32, axis_range: Axis_Ra
 		return 0, .None
 	}
 	clamped := clamp(raw_value, axis_range.minimum, axis_range.maximum)
-	offset := u64(i64(clamped) - i64(axis_range.minimum))
-	span := u64(i64(axis_range.maximum) - i64(axis_range.minimum))
+	offset  := u64(i64(clamped) - i64(axis_range.minimum))
+	span    := u64(i64(axis_range.maximum) - i64(axis_range.minimum))
 	target_maximum := u64(screen_extent - 1)
 	// Maximum possible numerator is (2^32 - 1)^2 + (2^32 - 1)/2 < 2^64 - 1.
 	scaled := (offset * target_maximum + span / 2) / span

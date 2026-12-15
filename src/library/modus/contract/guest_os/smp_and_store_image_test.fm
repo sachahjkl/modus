@@ -11,9 +11,11 @@ _ft :: #import "std:testing"
 @(private = "file")
 make_guest_hash :: proc(tag: u8) -> blake3.Hash {
 	h: blake3.Hash
-	for i in 0 ..< len(h) {
+
+	for i in 0..<len(h) {
 		h[i] = tag + u8(i) + 1
 	}
+
 	return h
 }
 
@@ -28,7 +30,7 @@ guest_madt_builder_refusals_and_exact_acpi_output :: proc(t: ^testing.T) {
 
 	flags, f_ok := guest_grant_flags_of_word(GUEST_GRANT_FLAGS_KNOWN_MASK)
 	testing.expect(t, f_ok)
-	testing.expect_value(t, flags, Guest_Grant_Flags{.Persistent_Disk_Store, .Scoped_Network_Grant, .Wine_Nt_Profile})
+	testing.expect_value(t, flags, Guest_Grant_Flags {.Persistent_Disk_Store, .Scoped_Network_Grant, .Wine_Nt_Profile})
 	_, bad_flags := guest_grant_flags_of_word(1 << 3)
 	testing.expect(t, !bad_flags)
 	_, bad_flags_max := guest_grant_flags_of_word(max(u64))
@@ -67,7 +69,7 @@ guest_madt_builder_refusals_and_exact_acpi_output :: proc(t: ^testing.T) {
 	testing.expect_value(t, byte_order.read_u32_little_endian(buf[:], 36), GUEST_LOCAL_APIC_DEFAULT_BASE)
 	testing.expect_value(t, guest_madt_checksum(buf[:written]), u8(0))
 
-	for cpu in u8(0) ..< 4 {
+	for cpu in u8(0)..<4 {
 		off := MADT_HEADER_BYTES + int(cpu) * MADT_LOCAL_APIC_ENTRY_BYTES
 		testing.expect_value(t, buf[off + 0], MADT_ENTRY_TYPE_LOCAL_APIC)
 		testing.expect_value(t, buf[off + 1], MADT_LOCAL_APIC_ENTRY_BYTES)
@@ -77,7 +79,7 @@ guest_madt_builder_refusals_and_exact_acpi_output :: proc(t: ^testing.T) {
 	}
 
 	// Maximum 32 vCPUs fits and checksums cleanly.
-	max_size := guest_madt_size(GUEST_MAX_VCPUS)
+	max_size       := guest_madt_size(GUEST_MAX_VCPUS)
 	written32, r32 := guest_madt_build(GUEST_MAX_VCPUS, u64(GUEST_MAX_VCPUS), GUEST_LOCAL_APIC_DEFAULT_BASE, buf[:])
 	testing.expect_value(t, r32, Guest_Smp_Image_Refusal.None)
 	testing.expect_value(t, written32, max_size)

@@ -58,9 +58,9 @@ Scope_Kind :: enum u8 {
 }
 
 Scope :: struct {
-	kind:           Scope_Kind,
-	principal:      u64, // Principal_Records: the principal of the caller.
-	process:        u64, // Own_Records: the process slot. 0: no record.
+	kind:      Scope_Kind,
+	principal: u64, // Principal_Records: the principal of the caller.
+	process:   u64, // Own_Records: the process slot. 0: no record.
 	process_serial: u64, // Own_Records: the process serial.
 }
 
@@ -180,7 +180,7 @@ session_entry_put :: proc "contextless" (table: ^SESSION_TABLE, process: u64, pr
 	word := session_word(process_serial, principal) or {
 		return false
 	}
-	entry := &table[process]
+	entry   := &table[process]
 	current := intrinsics.atomic_load(&entry.current)
 	if current == word {
 		return true
@@ -209,11 +209,13 @@ record_principal :: proc "contextless" (table: ^SESSION_TABLE, process: u64, pro
 		return 0, false
 	}
 	entry := &table[process]
-	for word in ([2]u64{intrinsics.atomic_load(&entry.current), intrinsics.atomic_load(&entry.previous)}) {
+
+	for word in ([2]u64 { intrinsics.atomic_load(&entry.current), intrinsics.atomic_load(&entry.previous) }) {
 		if word & SESSION_WORD_PRESENT != 0 && word & OWN_SERIAL_MASK == process_serial {
 			return (word & ~SESSION_WORD_PRESENT) >> SESSION_WORD_PRINCIPAL_SHIFT, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -249,7 +251,7 @@ settle_decision :: proc "contextless" (table: ^SESSION_TABLE, process: u64, proc
 		return 0, .No_Principal
 	}
 	current := intrinsics.atomic_load(&table[process].current)
-	newer := current & SESSION_WORD_PRESENT != 0 && current & OWN_SERIAL_MASK > process_serial
+	newer   := current & SESSION_WORD_PRESENT != 0 && current & OWN_SERIAL_MASK > process_serial
 	if newer || age_microseconds >= ROW_WAIT_MICROSECONDS {
 		return 0, .No_Principal
 	}

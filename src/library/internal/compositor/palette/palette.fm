@@ -30,22 +30,22 @@ process_page :: #import "modus:contract/disk_process_page"
 // The state of the panel. One value says all of it: no state is a pair of
 // flags.
 State :: enum u8 {
-	Closed  = 0, // The panel is not on the screen. The keys go to the window that has the focus.
-	Search  = 1, // The panel is open: the input types a part of a name and moves the choice.
-	Confirm = 2, // The chosen entry destroys something: the panel asks for a second Enter.
-	Running = 3, // The panel sent the chosen entry to its provider, and waits for what it gives.
-	Result  = 4, // The panel shows what the entry gave: a short result, or an error.
+	Closed    = 0, // The panel is not on the screen. The keys go to the window that has the focus.
+	Search    = 1, // The panel is open: the input types a part of a name and moves the choice.
+	Confirm   = 2, // The chosen entry destroys something: the panel asks for a second Enter.
+	Running   = 3, // The panel sent the chosen entry to its provider, and waits for what it gives.
+	Result    = 4, // The panel shows what the entry gave: a short result, or an error.
 	Arguments = 5, // The input band is the form of the chosen entry: one field for each of its parameters.
 }
 
 // What an entry is. The list says it in words at the right of each row.
 Entry_Kind :: enum u8 {
-	Window       = 0, // A window: the choice brings it to the front.
-	Module       = 1, // A module of the table bar.names: the choice starts it.
-	Close_Window = 2, // The close of a window: the choice stops its process, after a second Enter.
-	Command      = 3, // A command of the palette provider: the provider runs it.
-	Export       = 4, // An export of a module or of a service, which the palette provider calls.
-	Setting      = 5, // A setting of the machine, or a state that the palette provider sets (the scheduling strategy): a setting row with one button for each value, or one value alone. The provider sets it.
+	Window        = 0, // A window: the choice brings it to the front.
+	Module        = 1, // A module of the table bar.names: the choice starts it.
+	Close_Window  = 2, // The close of a window: the choice stops its process, after a second Enter.
+	Command       = 3, // A command of the palette provider: the provider runs it.
+	Export        = 4, // An export of a module or of a service, which the palette provider calls.
+	Setting       = 5, // A setting of the machine, or a state that the palette provider sets (the scheduling strategy): a setting row with one button for each value, or one value alone. The provider sets it.
 	Move_Window   = 6, // The move of the window in front by keys: the choice gives the arrows to the compositor until Enter or Escape.
 	Resize_Window = 7, // The resize of the window in front by keys, when it is resizable: as Move_Window, and Enter asks the one Resized.
 	Maximize_Window = 8, // The maximize of the window in front, or its restore when it is maximized: the choice toggles it.
@@ -56,7 +56,7 @@ Entry_Flag :: enum u8 {
 	Destroys        = 0, // The entry destroys something.
 	Needs_Arguments = 1, // The entry has parameters: the panel cannot run it, and opens it in the window of its provider.
 }
-Entry_Flags :: bit_set[Entry_Flag;u8]
+Entry_Flags :: bit_set[Entry_Flag; u8]
 
 // The one fact of an entry that its icon says beside its kind, by its
 // color or, for an entry that destroys, by its form (docs/DESIGN.md,
@@ -115,9 +115,11 @@ Entry :: struct {
 // that is no window of a disk process.
 entry_hash_prefix :: proc "contextless" (entry: ^Entry) -> string {
 	count := 0
+
 	for count < len(entry.hash_prefix) && entry.hash_prefix[count] != 0 {
 		count += 1
 	}
+
 	return string(entry.hash_prefix[:count])
 }
 
@@ -145,20 +147,20 @@ entry_of_provider :: proc "contextless" (entry: ^Entry) -> bool {
 
 // A window, as the owner of the client table gives it to entries_collect.
 Window :: struct {
-	title:  string, // The title of the window.
-	number: u32, // The index of the window in the table of its owner.
-	focus:  bool, // The window has the focus.
-	resizable: bool, // Its process declared it resizable, and no resize of it waits for its process.
-	maximized: bool, // It fills the work area: its entry of the maximize is the restore.
+	title:       string, // The title of the window.
+	number:      u32, // The index of the window in the table of its owner.
+	focus:       bool, // The window has the focus.
+	resizable:   bool, // Its process declared it resizable, and no resize of it waits for its process.
+	maximized:   bool, // It fills the work area: its entry of the maximize is the restore.
 	hash_prefix: string, // A window of a disk process: the hash prefix of its file, as the root service gave it. "" for another window.
 }
 
 // What a row of the list is.
 Row_Kind :: enum u8 {
-	Entry            = 0, // An entry: the input can choose it.
-	Heading_Recent   = 1, // The heading of the entries that the input chose lately.
-	Heading_Windows  = 2, // The heading of the windows.
-	Heading_Modules  = 3, // The heading of the modules.
+	Entry = 0, // An entry: the input can choose it.
+	Heading_Recent  = 1, // The heading of the entries that the input chose lately.
+	Heading_Windows = 2, // The heading of the windows.
+	Heading_Modules = 3, // The heading of the modules.
 }
 
 // One row of the list, in the order of the screen.
@@ -186,10 +188,10 @@ Provider_State :: enum u8 {
 // of a panel sizes its slices via list_bind_memory (on any thread) and gives
 // the panel the pointer. There is no fixed entry cap.
 List :: struct {
-	entries:       []Entry, // The entries of each source; entry_count in use.
-	entry_count:   int, // The entries in use.
-	rows:          []Row, // The list for the typed part, the best match first; row_count in use.
-	row_count:     int, // The rows in use.
+	entries:     []Entry, // The entries of each source; entry_count in use.
+	entry_count: int, // The entries in use.
+	rows:        []Row, // The list for the typed part, the best match first; row_count in use.
+	row_count:   int, // The rows in use.
 	matched_count: int, // The entries that match the typed part, shown or not.
 	provider:      Provider_State, // What the list has of a provider.
 	sequence:      u32, // For the owner: the number of the request that this list answers.
@@ -199,11 +201,11 @@ List :: struct {
 	// counts, the provider, and each row with its entry. Two lists with one
 	// hash show the same rows: the panel adopts the second one with no
 	// change of its choice and no new frame.
-	content:       u64,
-	snapshot:      palette_table.Snapshot, // The checked copy of the table of the provider.
+	content:  u64,
+	snapshot: palette_table.Snapshot, // The checked copy of the table of the provider.
 	// The scratch memory of one ranking, sized for len(entries).
-	candidates:    []line_editor.Candidate,
-	ranked:        []line_editor.Ranked,
+	candidates: []line_editor.Candidate,
+	ranked:     []line_editor.Ranked,
 }
 
 @(private)
@@ -239,11 +241,11 @@ list_memory_bytes :: proc "contextless" (provider_capacity, total_capacity: int)
 	// Reserve 16 bytes of leading alignment slack so even a 1-byte-aligned
 	// host slice can satisfy 16-byte alignment for Row (u128 Match_Places).
 	offset: u64 = 16
-	offset = add_array(offset, u64(provider_capacity), size_of(palette_table.Entry), align_of(palette_table.Entry)) or_return
-	offset = add_array(offset, u64(total_capacity), size_of(Entry), align_of(Entry)) or_return
-	offset = add_array(offset, row_cap, size_of(Row), align_of(Row)) or_return
-	offset = add_array(offset, u64(total_capacity), size_of(line_editor.Candidate), align_of(line_editor.Candidate)) or_return
-	offset = add_array(offset, u64(total_capacity), size_of(line_editor.Ranked), align_of(line_editor.Ranked)) or_return
+	offset      = add_array(offset, u64(provider_capacity), size_of(palette_table.Entry), align_of(palette_table.Entry)) or_return
+	offset      = add_array(offset, u64(total_capacity), size_of(Entry), align_of(Entry)) or_return
+	offset      = add_array(offset, row_cap, size_of(Row), align_of(Row)) or_return
+	offset      = add_array(offset, u64(total_capacity), size_of(line_editor.Candidate), align_of(line_editor.Candidate)) or_return
+	offset      = add_array(offset, u64(total_capacity), size_of(line_editor.Ranked), align_of(line_editor.Ranked)) or_return
 	return offset, true
 }
 
@@ -255,52 +257,52 @@ list_bind_memory :: proc "contextless" (list: ^List, memory: []u8, provider_capa
 	if !ok || u64(len(memory)) < needed {
 		return false
 	}
-	base := u64(uintptr(raw_data(memory)))
-	end := base + u64(len(memory))
+	base   := u64(uintptr(raw_data(memory)))
+	end    := base + u64(len(memory))
 	cursor := base
 	carve :: proc "contextless" (cursor: ^u64, end: u64, count: int, $T: typeid) -> (res: []T, ok: bool) {
 		aligned := align_up_u64(cursor^, align_of(T)) or_return
-		size := u64(count) * size_of(T)
+		size    := u64(count) * size_of(T)
 		if aligned > end || size > end - aligned {
 			return nil, false
 		}
 		cursor^ = aligned + size
-		return count > 0 ? ([^]T)(uintptr(aligned))[:count] : nil, true
+		return count > 0 ? ([^]T)(uintptr(aligned))[:count]: nil, true
 	}
 	row_cap := list_row_capacity_for(total_capacity)
-	snap := carve(&cursor, end, provider_capacity, palette_table.Entry) or_return
-	ents := carve(&cursor, end, total_capacity, Entry) or_return
-	rws := carve(&cursor, end, row_cap, Row) or_return
-	cands := carve(&cursor, end, total_capacity, line_editor.Candidate) or_return
-	rnkd := carve(&cursor, end, total_capacity, line_editor.Ranked) or_return
+	snap    := carve(&cursor, end, provider_capacity, palette_table.Entry) or_return
+	ents    := carve(&cursor, end, total_capacity, Entry) or_return
+	rws     := carve(&cursor, end, row_cap, Row) or_return
+	cands   := carve(&cursor, end, total_capacity, line_editor.Candidate) or_return
+	rnkd    := carve(&cursor, end, total_capacity, line_editor.Ranked) or_return
 	list.snapshot.entries = snap
-	list.entries = ents
-	list.rows = rws
+	list.entries    = ents
+	list.rows       = rws
 	list.candidates = cands
-	list.ranked = rnkd
+	list.ranked     = rnkd
 	return true
 }
 
 // What a provider gave for the chosen entry, as the panel shows it: a
 // checked copy of the result area of the table.
 Result :: struct {
-	outcome:     palette_table.Outcome, // Shown_In_Panel, Failed or Refused.
-	kind:        palette_table.Value_Kind, // The kind of the value.
-	count:       int, // The bytes of `runs` in use.
-	runs:        [palette_table.RESULT_CAPACITY]u8, // The lines of the result, as runs.
+	outcome: palette_table.Outcome, // Shown_In_Panel, Failed or Refused.
+	kind:    palette_table.Value_Kind, // The kind of the value.
+	count:   int, // The bytes of `runs` in use.
+	runs:    [palette_table.RESULT_CAPACITY]u8, // The lines of the result, as runs.
 }
 
 // The panel: all that the palette keeps, in the memory of its owner.
 Panel :: struct {
-	state:         State, // Closed, or what the panel asks of the input.
-	line:          line_editor.Line, // The typed part and its caret.
-	list:          ^List, // The entries and their list. The owner sets it before each other call.
-	choice:        int, // The chosen row, or NO_ROW.
-	first_row:     int, // The first row that the panel shows.
-	pressed_row:   int, // The row, or in a form the candidate, where the left button of the pointer went down, until it goes up; or NO_ROW.
+	state:       State, // Closed, or what the panel asks of the input.
+	line:        line_editor.Line, // The typed part and its caret.
+	list:        ^List, // The entries and their list. The owner sets it before each other call.
+	choice:      int, // The chosen row, or NO_ROW.
+	first_row:   int, // The first row that the panel shows.
+	pressed_row: int, // The row, or in a form the candidate, where the left button of the pointer went down, until it goes up; or NO_ROW.
 	// What the pointer did to the scroll bar in the last draw of the panel
 	// (panel_draw). The owner applies it with view_scrolled.
-	scrolled:      interface.Scroll_Bar_Result,
+	scrolled: interface.Scroll_Bar_Result,
 	// A list that came for the same typed part moved the choice to another
 	// entry, and no frame showed it yet: Enter runs nothing until the owner
 	// drew the panel (panel_drawn). The palette runs the row that is drawn.
@@ -310,16 +312,16 @@ Panel :: struct {
 	// part, also when the text came back to what it was. Its first entry is
 	// chosen, and the adoption of that list clears the bit.
 	typed_since_list: bool,
-	recents:       [RECENT_CAPACITY]Recent, // The chosen entries, the newest first.
-	recent_count:  int, // The remembered choices in use.
+	recents:      [RECENT_CAPACITY]Recent, // The chosen entries, the newest first.
+	recent_count: int, // The remembered choices in use.
 	// The names of the entries that the input ran, how often and how
 	// lately (src/md/features/fuzzy_match.md, "The frecency model"). In the
 	// memory of the compositor only, as the recent choices.
-	frecency:      line_editor.Frecency,
-	form:          Form, // Arguments: the fields of the chosen entry.
-	sent_name:     [NAME_CAPACITY]u8, // Running and Result: the name of the entry that the panel sent.
-	sent_length:   int, // The bytes of `sent_name` in use.
-	result:        Result, // Result: what the entry gave.
+	frecency:    line_editor.Frecency,
+	form:        Form, // Arguments: the fields of the chosen entry.
+	sent_name:   [NAME_CAPACITY]u8, // Running and Result: the name of the entry that the panel sent.
+	sent_length: int, // The bytes of `sent_name` in use.
+	result:      Result, // Result: what the entry gave.
 	// The value that Left and Right chose on a setting row, by the name of
 	// the row: a new list keeps it on its row. Another row starts at its
 	// value in use (value_chosen).
@@ -328,11 +330,11 @@ Panel :: struct {
 	value_choice:     int, // The chosen value of that row, from 0.
 	// For the owner: an open window names the act name of the chosen
 	// entry, so the band offers go to. The owner sets it before each draw.
-	go_to_offered:    bool,
+	go_to_offered: bool,
 	// Enter came with no chosen entry: the detail line says "nothing to
 	// run" until the next edit of the typed part or the next open
 	// (src/md/features/palette.md, "Enter with nothing to run").
-	nothing_to_run:   bool,
+	nothing_to_run: bool,
 }
 
 // The words of the detail line after Enter with no chosen entry.
@@ -370,8 +372,8 @@ entry_add :: proc "contextless" (list: ^List, uses: Uses, added: Entry, name_sta
 	entry.name_length = u8(length)
 	copy(entry.name[:], name_start)
 	copy(entry.name[len(name_start):], name_end)
-	entry.recent = recent_age_in(uses.recents, entry.kind, entry_name(entry))
-	entry.bonus = line_editor.frecency_bonus(uses.frecency, entry_name(entry))
+	entry.recent      = recent_age_in(uses.recents, entry.kind, entry_name(entry))
+	entry.bonus       = line_editor.frecency_bonus(uses.frecency, entry_name(entry))
 	list.entry_count += 1
 }
 
@@ -413,21 +415,26 @@ FRONT_WINDOW_ENTRY_COUNT :: 3
 // ran (panel_uses).
 list_collect :: proc "contextless" (list: ^List, uses: Uses, process_names: []string, windows: []Window, table: []u8, entries: palette_table.Entries_Source) -> (problem: palette_table.Problem, problem_index: int) {
 	list.entry_count = 0
-	list.provider = .Absent
+	list.provider    = .Absent
+
 	for window in windows {
-		added := Entry{kind = .Window, mark = window.focus ? Entry_Mark.Has_Focus : Entry_Mark.Window, number = window.number}
+		added := Entry {kind = .Window, mark = window.focus ?Entry_Mark.Has_Focus: Entry_Mark.Window, number = window.number}
 		copy(added.hash_prefix[:], window.hash_prefix)
 		entry_add(list, uses, added, window.title, "")
 	}
+
 	for name, index in process_names {
 		count := 0
+
 		for window in windows {
 			if window.title == name {
 				count += 1
 			}
 		}
-		entry_add(list, uses, {kind = .Module, mark = count > 0 ? Entry_Mark.Has_Window : Entry_Mark.No_Window, windows = u8(min(count, 255)), number = u32(index)}, name, "")
+
+		entry_add(list, uses, {kind = .Module, mark = count > 0 ?Entry_Mark.Has_Window: Entry_Mark.No_Window, windows = u8(min(count, 255)), number = u32(index)}, name, "")
 	}
+
 	// The window in front can move and resize by keys: the two entries
 	// name the act, and number names the window that the choice reaches.
 	for window in windows {
@@ -439,15 +446,17 @@ list_collect :: proc "contextless" (list: ^List, uses: Uses, process_names: []st
 			entry_add(list, uses, {kind = .Resize_Window, mark = .Has_Focus, number = window.number}, RESIZE_WINDOW_NAME, "")
 		}
 		if window.resizable || window.maximized {
-			entry_add(list, uses, {kind = .Maximize_Window, mark = .Has_Focus, number = window.number}, window.maximized ? RESTORE_WINDOW_NAME : MAXIMIZE_WINDOW_NAME, "")
+			entry_add(list, uses, {kind = .Maximize_Window, mark = .Has_Focus, number = window.number}, window.maximized ?RESTORE_WINDOW_NAME: MAXIMIZE_WINDOW_NAME, "")
 		}
 		break
 	}
+
 	for window in windows {
-		added := Entry{kind = .Close_Window, mark = .Destroys, flags = {.Destroys}, number = window.number}
+		added := Entry {kind = .Close_Window, mark = .Destroys, flags = {.Destroys}, number = window.number}
 		copy(added.hash_prefix[:], window.hash_prefix)
 		entry_add(list, uses, added, CLOSE_NAME_START, window.title)
 	}
+
 	if table == nil {
 		list.snapshot.entry_count = 0
 		return .None, 0
@@ -458,13 +467,14 @@ list_collect :: proc "contextless" (list: ^List, uses: Uses, process_names: []st
 		return
 	}
 	list.provider = .Ready
-	given_index := 0
+	given_index  := 0
 	// The entries before this index are the values of a setting with more
 	// values than a row holds: each one is an entry of its own.
 	singles_end := 0
+
 	for given_index < list.snapshot.entry_count {
 		given := &list.snapshot.entries[given_index]
-		act := given.act_name_length > 0 ? display.act_name_hash(string(given.act_name[:given.act_name_length])) : 0
+		act   := given.act_name_length > 0 ?display.act_name_hash(string(given.act_name[:given.act_name_length])): 0
 		// The values of one setting, side by side in the table, are one
 		// row: the panel sends the entry of the chosen value, as it sends
 		// one entry.
@@ -500,7 +510,7 @@ list_collect :: proc "contextless" (list: ^List, uses: Uses, process_names: []st
 		case .Provider_Setting:
 			kind = .Setting
 		}
-		mark := destroys ? Entry_Mark.Destroys : Entry_Mark.None
+		mark := destroys ?Entry_Mark.Destroys: Entry_Mark.None
 		if given_kind == .Provider_Setting && .In_Use in given.flags {
 			// The mark is in the content of the list: a table that moves
 			// it gives a list that the panel draws again.
@@ -509,6 +519,7 @@ list_collect :: proc "contextless" (list: ^List, uses: Uses, process_names: []st
 		entry_add(list, uses, {kind = kind, mark = mark, flags = flags, number = u32(given_index), act = act}, string(given.name[:given.name_length]), "")
 		given_index += 1
 	}
+
 	return .None, 0
 }
 
@@ -526,14 +537,16 @@ setting_run_length :: proc "contextless" (snapshot: ^palette_table.Snapshot, ind
 		return 0
 	}
 	setting_name := string(first.setting_name[:first.setting_name_length])
-	act_name := string(first.act_name[:first.act_name_length])
-	count := 1
+	act_name     := string(first.act_name[:first.act_name_length])
+	count        := 1
+
 	for &next in snapshot.entries[index + 1:snapshot.entry_count] {
 		if next.kind != first.kind || string(next.setting_name[:next.setting_name_length]) != setting_name || string(next.act_name[:next.act_name_length]) != act_name {
 			break
 		}
 		count += 1
 	}
+
 	return count
 }
 
@@ -563,14 +576,14 @@ list_build :: proc "contextless" (panel: ^Panel) -> Adoption {
 // What the panel showed before a new list: the typed part and the content
 // of its list, and the chosen entry by what it is, not by its row.
 Shown :: struct {
-	listed:        bool, // The panel had a list.
-	query:         [TYPED_CAPACITY]u8, // The typed part of that list.
-	query_length:  int,
-	content:       u64, // List.content of that list.
-	chosen:        bool, // The list had a chosen entry.
-	kind:          Entry_Kind, // The kind of the chosen entry.
-	name:          [NAME_CAPACITY]u8, // Its name.
-	name_length:   int,
+	listed:       bool, // The panel had a list.
+	query:        [TYPED_CAPACITY]u8, // The typed part of that list.
+	query_length: int,
+	content:      u64, // List.content of that list.
+	chosen:       bool, // The list had a chosen entry.
+	kind:         Entry_Kind, // The kind of the chosen entry.
+	name:         [NAME_CAPACITY]u8, // Its name.
+	name_length:  int,
 }
 
 // panel_shown gives what the panel shows now.
@@ -579,12 +592,12 @@ panel_shown :: proc "contextless" (panel: ^Panel) -> (shown: Shown) {
 	if list == nil {
 		return shown
 	}
-	shown.listed = true
+	shown.listed       = true
 	shown.query_length = copy(shown.query[:], list.query[:clamp(list.query_length, 0, TYPED_CAPACITY)])
-	shown.content = list.content
+	shown.content      = list.content
 	if entry := chosen_entry(panel); entry != nil {
-		shown.chosen = true
-		shown.kind = entry.kind
+		shown.chosen      = true
+		shown.kind        = entry.kind
 		shown.name_length = copy(shown.name[:], entry_name(entry))
 	}
 	return shown
@@ -621,10 +634,10 @@ panel_adopt :: proc "contextless" (panel: ^Panel, list: ^List) -> Adoption {
 // of the list before: shown is what the panel showed, taken before.
 panel_adopt_after :: proc "contextless" (panel: ^Panel, list: ^List, shown_before: Shown) -> Adoption {
 	// A copy that has an address: a parameter is not sliced.
-	shown := shown_before
+	shown     := shown_before
 	panel.list = list
 	panel.pressed_row = NO_ROW
-	list_query := string(list.query[:clamp(list.query_length, 0, TYPED_CAPACITY)])
+	list_query       := string(list.query[:clamp(list.query_length, 0, TYPED_CAPACITY)])
 	// Keys changed the typed part since the list shown: this list answers
 	// them, also when the text is again what that list answered (a
 	// character, then Backspace). The choice of the list before was made
@@ -641,6 +654,7 @@ panel_adopt_after :: proc "contextless" (panel: ^Panel, list: ^List, shown_befor
 	}
 	if same_typed_part && shown.chosen {
 		name := string(shown.name[:shown.name_length])
+
 		for row, index in list.rows[:list.row_count] {
 			if row.kind != .Entry || int(row.entry) >= list.entry_count {
 				continue
@@ -657,13 +671,15 @@ panel_adopt_after :: proc "contextless" (panel: ^Panel, list: ^List, shown_befor
 		panel.state = .Search
 	}
 	panel.first_row = 0
-	panel.choice = NO_ROW
+	panel.choice    = NO_ROW
+
 	for row, index in list.rows[:list.row_count] {
 		if row.kind == .Entry {
 			panel.choice = index
 			break
 		}
 	}
+
 	if same_typed_part && shown.chosen {
 		panel.choice_undrawn = true
 		return .Moved
@@ -723,7 +739,7 @@ kind_tie_order :: proc "contextless" (kind: Entry_Kind) -> u32 {
 // equal scores; the frecency is in the score, as a bonus of at most
 // line_editor.FRECENCY_BONUS_LIMIT points.
 tie_order :: proc "contextless" (entry: ^Entry, index: int) -> u32 {
-	recent := entry.recent != 0 ? u32(entry.recent) - 1 : RECENT_CAPACITY
+	recent := entry.recent != 0 ?u32(entry.recent) - 1: RECENT_CAPACITY
 	return recent << 27 | kind_tie_order(entry.kind) << 24 | (u32(index) & 0x00FF_FFFF)
 }
 
@@ -814,35 +830,40 @@ list_rank :: proc "contextless" (list: ^List, query: string) {
 list_content :: proc "contextless" (list: ^List) -> u64 {
 	mix :: proc "contextless" (hash: u64, bytes: []u8) -> u64 {
 		mixed := hash
+
 		for value in bytes {
 			mixed = (mixed ~ u64(value)) * 0x0000_0100_0000_01B3
 		}
+
 		return mixed
 	}
+
 	number :: proc "contextless" (hash: u64, value: u64) -> u64 {
-		bytes := transmute([8]u8)value
+		bytes := transmute([8]u8) value
 		return mix(hash, bytes[:])
 	}
 	hash: u64 = 0xCBF2_9CE4_8422_2325
-	hash = mix(hash, list.query[:clamp(list.query_length, 0, TYPED_CAPACITY)])
-	hash = number(hash, u64(list.entry_count))
-	hash = number(hash, u64(list.matched_count))
-	hash = number(hash, u64(list.provider))
-	hash = number(hash, u64(list.snapshot.generation))
+	hash      = mix(hash, list.query[:clamp(list.query_length, 0, TYPED_CAPACITY)])
+	hash      = number(hash, u64(list.entry_count))
+	hash      = number(hash, u64(list.matched_count))
+	hash      = number(hash, u64(list.provider))
+	hash      = number(hash, u64(list.snapshot.generation))
+
 	for row in list.rows[:list.row_count] {
-		hash = number(hash, u64(row.kind))
-		places := transmute(u128)row.places
-		hash = number(hash, u64(places & 0xFFFF_FFFF_FFFF_FFFF))
-		hash = number(hash, u64(places >> 64))
+		hash    = number(hash, u64(row.kind))
+		places := transmute(u128) row.places
+		hash    = number(hash, u64(places & 0xFFFF_FFFF_FFFF_FFFF))
+		hash    = number(hash, u64(places >> 64))
 		if row.kind == .Entry && int(row.entry) < list.entry_count {
 			entry := &list.entries[row.entry]
-			flags := transmute(u8)entry.flags
-			hash = number(hash, u64(entry.kind) | u64(entry.mark) << 8 | u64(flags) << 16 | u64(entry.windows) << 24 | u64(entry.number) << 32)
-			hash = number(hash, u64(entry.value_count))
-			hash = number(hash, u64(entry.act))
-			hash = mix(hash, entry.name[:entry.name_length])
+			flags := transmute(u8) entry.flags
+			hash   = number(hash, u64(entry.kind) | u64(entry.mark) << 8 | u64(flags) << 16 | u64(entry.windows) << 24 | u64(entry.number) << 32)
+			hash   = number(hash, u64(entry.value_count))
+			hash   = number(hash, u64(entry.act))
+			hash   = mix(hash, entry.name[:entry.name_length])
 		}
 	}
+
 	return hash
 }
 
@@ -872,6 +893,7 @@ ranked_sort :: proc "contextless" (candidates: []line_editor.Candidate, items: [
 	}
 	sift_down :: proc "contextless" (candidates: []line_editor.Candidate, items: []line_editor.Ranked, start, end: int) {
 		root := start
+
 		for {
 			child := root * 2 + 1
 			if child >= end {
@@ -891,9 +913,11 @@ ranked_sort :: proc "contextless" (candidates: []line_editor.Candidate, items: [
 			root = worst
 		}
 	}
+
 	for start := n / 2 - 1; start >= 0; start -= 1 {
 		sift_down(candidates, items, start, n)
 	}
+
 	for end := n - 1; end > 0; end -= 1 {
 		items[0], items[end] = items[end], items[0]
 		sift_down(candidates, items, 0, end)
@@ -903,13 +927,14 @@ ranked_sort :: proc "contextless" (candidates: []line_editor.Candidate, items: [
 // rows_rank makes the rows of list_rank.
 @(private)
 rows_rank :: proc "contextless" (list: ^List, query: string) {
-	list.row_count = 0
+	list.row_count     = 0
 	list.matched_count = 0
-	prefix, rest := prefix_of(query)
+	prefix, rest      := prefix_of(query)
 	if len(query) == 0 {
 		// The entries chosen lately, by their age.
 		heading_shown := false
-		for age in 1 ..= RECENT_ROWS {
+
+		for age in 1..=RECENT_ROWS {
 			for &entry, index in list.entries[:list.entry_count] {
 				if int(entry.recent) != age || entry_destroys(&entry) {
 					continue
@@ -921,23 +946,27 @@ rows_rank :: proc "contextless" (list: ^List, query: string) {
 				row_add(list, {kind = .Entry, entry = u32(index)})
 			}
 		}
-		for kind in ([2]Entry_Kind{.Window, .Module}) {
+
+		for kind in ([2]Entry_Kind { .Window, .Module }) {
 			heading_shown = false
+
 			for &entry, index in list.entries[:list.entry_count] {
 				if entry.kind != kind {
 					continue
 				}
 				if !heading_shown {
-					row_add(list, {kind = kind == .Window ? Row_Kind.Heading_Windows : Row_Kind.Heading_Modules})
+					row_add(list, {kind = kind == .Window ?Row_Kind.Heading_Windows: Row_Kind.Heading_Modules})
 					heading_shown = true
 				}
 				row_add(list, {kind = .Entry, entry = u32(index)})
 				list.matched_count += 1
 			}
 		}
+
 		return
 	}
 	admitted := 0
+
 	for &entry, index in list.entries[:list.entry_count] {
 		if admitted >= len(list.candidates) {
 			break
@@ -947,24 +976,28 @@ rows_rank :: proc "contextless" (list: ^List, query: string) {
 			admitted += 1
 		}
 	}
+
 	// Match all admitted entries using the portable SIMD fuzzy matcher + frecency,
 	// then sort all matches in place in O(M log M) with zero allocation.
 	matched := 0
-	kept := 0
+	kept    := 0
+
 	for &candidate, index in list.candidates[:admitted] {
 		score, places, ok := line_editor.fuzzy_match(rest, candidate.name)
 		if !ok {
 			continue
 		}
 		matched += 1
-		score += int(min(candidate.bonus, line_editor.FRECENCY_BONUS_LIMIT))
+		score   += int(min(candidate.bonus, line_editor.FRECENCY_BONUS_LIMIT))
 		if kept < len(list.ranked) {
 			list.ranked[kept] = {candidate = index, score = score, places = places}
 			kept += 1
 		}
 	}
+
 	ranked_sort(list.candidates[:admitted], list.ranked[:kept])
 	list.matched_count = matched
+
 	for ranked in list.ranked[:kept] {
 		row_add(list, {kind = .Entry, entry = list.candidates[ranked.candidate].number, places = ranked.places})
 	}
@@ -1013,27 +1046,32 @@ choice_move :: proc "contextless" (panel: ^Panel, step: Choice_Step) -> bool {
 		return false
 	}
 	before := panel.choice
-	count := panel.list.row_count
+	count  := panel.list.row_count
 	switch step {
 	case .Previous, .Next:
 		// At most one turn of the list: it has an entry, the chosen one.
-		direction := step == .Next ? 1 : count - 1
-		row := (before + direction) % count
+		direction := step == .Next ?1: count - 1
+		row       := (before + direction) % count
+
 		for row != before && !row_is_entry(panel, row) {
 			row = (row + direction) % count
 		}
+
 		panel.choice = row
 	case .Page_Before, .Page_After:
-		direction := step == .Page_After ? 1 : -1
-		row := clamp(before + direction * PAGE_ROWS, 0, count - 1)
+		direction := step == .Page_After ?1: -1
+		row       := clamp(before + direction * PAGE_ROWS, 0, count - 1)
+
 		// A heading at the place: the entry nearest to it, first farther
 		// in the direction of the move, then back toward the start.
 		for row >= 0 && row < count && !row_is_entry(panel, row) {
 			row += direction
 		}
+
 		for (row < 0 || row >= count || !row_is_entry(panel, row)) && row != before {
 			row = clamp(row, 0, count - 1) - direction
 		}
+
 		panel.choice = row
 	}
 	view_follow_choice(panel)
@@ -1093,6 +1131,7 @@ recent_age_in :: proc "contextless" (recents: []Recent, kind: Entry_Kind, name: 
 			return u8(index + 1)
 		}
 	}
+
 	return 0
 }
 
@@ -1106,7 +1145,7 @@ recent_note :: proc "contextless" (panel: ^Panel, entry: ^Entry) {
 		return
 	}
 	line_editor.frecency_note_use(&panel.frecency, {entry_name(entry)})
-	noted := Recent{kind = entry.kind, name_length = entry.name_length, name = entry.name}
+	noted := Recent {kind = entry.kind, name_length = entry.name_length, name = entry.name}
 	count := min(panel.recent_count, RECENT_CAPACITY)
 	// The place that the choice had, or the last place of a full table.
 	place := count
@@ -1117,8 +1156,10 @@ recent_note :: proc "contextless" (panel: ^Panel, entry: ^Entry) {
 	} else {
 		panel.recent_count = count + 1
 	}
+
 	for index := place; index > 0; index -= 1 {
 		panel.recents[index] = panel.recents[index - 1]
 	}
+
 	panel.recents[0] = noted
 }

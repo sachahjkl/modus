@@ -16,7 +16,7 @@
 #import "modus:contract/tree_hash"
 
 Recipe_Caller :: enum u64 {
-	Ordinary = 0,
+	Ordinary         = 0,
 	Lexicon_Resolver = 1,
 }
 
@@ -58,56 +58,56 @@ recipe_refusal_of_word :: plans_recipes_status.recipe_refusal_of_word
 // that names one.
 @(rodata)
 recipe_refusal_words := [Recipe_Refusal]string {
-	.None                  = "no refusal",
-	.Zero_Builder_Hash     = "the builder has a zero hash",
-	.Bad_Output_Kind       = "the output kind is no kind",
-	.Bad_Build_Mode        = "the build mode is no mode",
-	.Too_Many_Inputs       = "more inputs than a recipe holds",
-	.Invalid_Input_Name    = "an input has a name that a tree refuses",
-	.Zero_Input_Hash       = "an input has a zero hash",
-	.Duplicate_Input       = "two inputs have one name",
-	.Bad_Input_Kind        = "an input kind is no kind",
-	.Arguments_Too_Large   = "the arguments pass the bytes of a recipe",
-	.Nonzero_Padding       = "the padding of the record is not zero",
-	.Buffer_Too_Small      = "the buffer is too small",
-	.Cache_Miss            = "no cache has the realisation",
+	.None = "no refusal",
+	.Zero_Builder_Hash = "the builder has a zero hash",
+	.Bad_Output_Kind = "the output kind is no kind",
+	.Bad_Build_Mode = "the build mode is no mode",
+	.Too_Many_Inputs = "more inputs than a recipe holds",
+	.Invalid_Input_Name = "an input has a name that a tree refuses",
+	.Zero_Input_Hash = "an input has a zero hash",
+	.Duplicate_Input = "two inputs have one name",
+	.Bad_Input_Kind = "an input kind is no kind",
+	.Arguments_Too_Large = "the arguments pass the bytes of a recipe",
+	.Nonzero_Padding = "the padding of the record is not zero",
+	.Buffer_Too_Small = "the buffer is too small",
+	.Cache_Miss = "no cache has the realisation",
 	.Untrusted_Realisation = "the realisation has no trusted signer",
-	.Hash_Mismatch         = "the output does not have its hash",
-	.Bad_Signature         = "the signature of the realisation is wrong",
-	.Malformed_Output      = "the output does not decode",
-	.Builder_Failed        = "the builder failed",
-	.Verify_Disagreement   = "two builds gave two outputs",
-	.Sandbox_Violation     = "the builder left its sandbox",
-	.Store_Full            = "the store is full",
-	.Bad_Head_Value        = "a value of the head is wrong",
-	.Unknown_Recipe        = "no recipe has this hash",
-	.Recipe_Limit_Reached  = "the registry holds no more recipes",
+	.Hash_Mismatch = "the output does not have its hash",
+	.Bad_Signature = "the signature of the realisation is wrong",
+	.Malformed_Output = "the output does not decode",
+	.Builder_Failed = "the builder failed",
+	.Verify_Disagreement = "two builds gave two outputs",
+	.Sandbox_Violation = "the builder left its sandbox",
+	.Store_Full = "the store is full",
+	.Bad_Head_Value = "a value of the head is wrong",
+	.Unknown_Recipe = "no recipe has this hash",
+	.Recipe_Limit_Reached = "the registry holds no more recipes",
 	.Builder_Needs_Sandbox = "the builder needs the sandbox",
-	.Store_Failed          = "the store did not take the realisation",
-	.Store_Damaged         = "the realisation of the store is damaged",
-	.Untyped_Hash          = "a bare hash names no input: use here() or module(...)",
-	.Nested_Input          = "a tree or a module below the first level of the arguments",
-	.Not_A_Recipe          = "the value is not a recipe",
-	.Damaged_Recipe        = "the recipe does not decode",
-	.Unsupported_Argument  = "an argument of a kind that a recipe does not take",
-	.Builder_Absent        = "no module of the boot image is the builder",
-	.Input_Absent          = "an input is not an output of a build of this machine",
-	.Builder_Timed_Out     = "the builder gave no answer within the bound of a build",
-	.Input_Too_Large       = "the inputs hold more objects than one build takes",
-	.Output_Too_Large      = "the output passes the size bound of the recipe",
-	.Builder_Busy          = "the guest builds of the service are full",
-	.Memory_Past_Bound     = "the guest build needs more memory than the service has",
-	.Put_Quota_Reached     = "the principal kept as many objects in the hour as it may",
-	.Build_Cancelled       = "the principal cancelled the build",
-	.Nothing_To_Compare    = "no cache has a signed realisation to compare with a local build",
-	.Entry_Absent          = "the output of a recipe that an input names has no file of that name",
-	.Not_A_Stage           = "the input stage is absent or is not a module of the stage form",
+	.Store_Failed = "the store did not take the realisation",
+	.Store_Damaged = "the realisation of the store is damaged",
+	.Untyped_Hash = "a bare hash names no input: use here() or module(...)",
+	.Nested_Input = "a tree or a module below the first level of the arguments",
+	.Not_A_Recipe = "the value is not a recipe",
+	.Damaged_Recipe = "the recipe does not decode",
+	.Unsupported_Argument = "an argument of a kind that a recipe does not take",
+	.Builder_Absent = "no module of the boot image is the builder",
+	.Input_Absent = "an input is not an output of a build of this machine",
+	.Builder_Timed_Out = "the builder gave no answer within the bound of a build",
+	.Input_Too_Large = "the inputs hold more objects than one build takes",
+	.Output_Too_Large = "the output passes the size bound of the recipe",
+	.Builder_Busy = "the guest builds of the service are full",
+	.Memory_Past_Bound = "the guest build needs more memory than the service has",
+	.Put_Quota_Reached = "the principal kept as many objects in the hour as it may",
+	.Build_Cancelled = "the principal cancelled the build",
+	.Nothing_To_Compare = "no cache has a signed realisation to compare with a local build",
+	.Entry_Absent = "the output of a recipe that an input names has no file of that name",
+	.Not_A_Stage = "the input stage is absent or is not a module of the stage form",
 }
 
 // Closed set of commands accepted on the recipes service ring.
 Recipes_Ring_Command :: enum u32 {
-	None             = 0,
-	Build_Recipe     = 1,
+	None         = 0,
+	Build_Recipe = 1,
 	Query_Provenance = 2,
 	Query_Counts     = 3,
 }
@@ -140,13 +140,13 @@ Entry_Name :: struct {
 // entries and no input carries the bytes of a name that it does not have
 // (src/md/features/recipes.md, "An output entry as an input").
 Entry_Name_Table :: struct {
-	inline:         [ENTRY_NAMES_INLINE]Entry_Name,
-	arena:          []Entry_Name, // The names past the inline capacity.
-	count:          u32,
+	inline: [ENTRY_NAMES_INLINE]Entry_Name,
+	arena:  []Entry_Name, // The names past the inline capacity.
+	count:  u32,
 	// grow gives the arena with room for at least minimum names, the names
 	// before kept in place; nil for a holder with no arena.
-	grow:           proc "contextless" (data: rawptr, current: []Entry_Name, minimum: int) -> (grown: []Entry_Name, ok: bool),
-	grow_data:      rawptr,
+	grow:      proc "contextless" (data: rawptr, current: []Entry_Name, minimum: int) -> (grown: []Entry_Name, ok: bool),
+	grow_data: rawptr,
 	names_in_arena: u64,
 }
 
@@ -155,18 +155,20 @@ Entry_Name_Table :: struct {
 // no arena callback; Memory_Past_Bound when the arena callback refuses to grow;
 // Invalid_Input_Name for a name that a tree refuses.
 entry_name_number :: proc "contextless" (table: ^Entry_Name_Table, name: string) -> (number: u32, refusal: Recipe_Refusal) {
-	raw := transmute([]u8)name
+	raw := transmute([]u8) name
 	if len(raw) > MAX_ENTRY_NAME_BYTES || tree_hash.tree_name_validate(raw) != .None {
 		return 0, .Invalid_Input_Name
 	}
 	if table == nil {
 		return 0, .Buffer_Too_Small
 	}
-	for index in 1 ..= table.count {
+
+	for index in 1..=table.count {
 		if known, _ := entry_name_text(table, index); known == name {
 			return index, .None
 		}
 	}
+
 	slot: ^Entry_Name
 	if table.count < ENTRY_NAMES_INLINE {
 		slot = &table.inline[table.count]
@@ -195,7 +197,7 @@ entry_name_number :: proc "contextless" (table: ^Entry_Name_Table, name: string)
 // names atomically when a later validation or allocation step refuses.
 @(private)
 Entry_Names_Mark :: struct {
-	count:          u32,
+	count: u32,
 	names_in_arena: u64,
 }
 
@@ -254,9 +256,9 @@ Recipe_Input :: struct {
 // builder, output kind, source date, input set (regardless of order), and
 // canonical arguments produce the same recipe_hash.
 Recipe_Spec :: struct {
-	builder_hash:       blake3.Hash, // A module file, or the recipe of an output entry.
-	builder_source:     Recipe_Input_Source,
-	builder_entry:      u32, // An output entry: the number of its name; else 0.
+	builder_hash:   blake3.Hash, // A module file, or the recipe of an output entry.
+	builder_source: Recipe_Input_Source,
+	builder_entry:  u32, // An output entry: the number of its name; else 0.
 	// The entry names of the holder of the spec, which outlive it. A spec
 	// that crosses a border has none, so it names no output entry.
 	entry_names:        ^Entry_Name_Table,
@@ -264,9 +266,9 @@ Recipe_Spec :: struct {
 	source_date_unix:   u64,
 	output_block_limit: u64,
 	input_count:        u32,
-	inputs:             [MAX_RECIPE_INPUTS]Recipe_Input,
-	arguments_length:   u32,
-	arguments:          [MAX_RECIPE_ARG_BYTES]u8,
+	inputs: [MAX_RECIPE_INPUTS]Recipe_Input,
+	arguments_length: u32,
+	arguments:        [MAX_RECIPE_ARG_BYTES]u8,
 }
 
 // Sandboxed builder execution environment derived from a validated Recipe_Spec.
@@ -285,20 +287,20 @@ Builder_Sandbox_Spec :: struct {
 	output_store_empty: bool,
 	entry_names:        ^Entry_Name_Table, // The names of the output entries before the service resolves them.
 	input_count:        u32,
-	inputs:             [MAX_RECIPE_INPUTS]Recipe_Input,
-	arguments_length:   u32,
-	arguments:          [MAX_RECIPE_ARG_BYTES]u8,
+	inputs: [MAX_RECIPE_INPUTS]Recipe_Input,
+	arguments_length: u32,
+	arguments:        [MAX_RECIPE_ARG_BYTES]u8,
 }
 
 // Result returned by recipes.build, including provenance and Verify comparison.
 Recipe_Build_Result :: struct {
-	outcome:               Recipe_Build_Outcome,
-	refusal:               Recipe_Refusal,
-	recipe_hash:           blake3.Hash,
-	output_hash:           blake3.Hash,
-	local_output_hash:     blake3.Hash,
-	output_kind:           object_cache.Cache_Object_Kind,
-	signer_public_key:     [object_cache.PUBLIC_KEY_SIZE]u8,
+	outcome:     Recipe_Build_Outcome,
+	refusal:     Recipe_Refusal,
+	recipe_hash: blake3.Hash,
+	output_hash: blake3.Hash,
+	local_output_hash: blake3.Hash,
+	output_kind:       object_cache.Cache_Object_Kind,
+	signer_public_key: [object_cache.PUBLIC_KEY_SIZE]u8,
 	verified_reproducible: bool,
 }
 
@@ -349,23 +351,23 @@ recipe_input_make :: proc "contextless" (name: string, kind: object_cache.Cache_
 	if hash_is_zero(hash) {
 		return {}, .Zero_Input_Hash
 	}
-	raw := transmute([]u8)name
+	raw := transmute([]u8) name
 	if tree_hash.tree_name_validate(raw) != .None {
 		return {}, .Invalid_Input_Name
 	}
 	copy(input.name_bytes[:len(raw)], raw)
 	input.name_length = u8(len(raw))
-	input.kind = kind
-	input.source = .Object
-	input.hash = hash
+	input.kind        = kind
+	input.source      = .Object
+	input.hash        = hash
 	return input, .None
 }
 
 // recipe_entry_input_make constructs the input name that is the file entry
 // of the output of the recipe recipe, its name in names.
 recipe_entry_input_make :: proc "contextless" (names: ^Entry_Name_Table, name: string, recipe: blake3.Hash, entry: string) -> (input: Recipe_Input, refusal: Recipe_Refusal) {
-	input = recipe_input_make(name, .Blob, recipe) or_return
-	input.entry = entry_name_number(names, entry) or_return
+	input        = recipe_input_make(name, .Blob, recipe) or_return
+	input.entry  = entry_name_number(names, entry) or_return
 	input.source = .Output_Entry
 	return input, .None
 }
@@ -374,9 +376,9 @@ recipe_entry_input_make :: proc "contextless" (names: ^Entry_Name_Table, name: s
 // when entry is empty, else the file entry of the output of the recipe
 // builder, its name in the entry names of spec.
 recipe_builder_set :: proc "contextless" (spec: ^Recipe_Spec, builder: blake3.Hash, entry: string) -> Recipe_Refusal {
-	spec.builder_hash = builder
+	spec.builder_hash   = builder
 	spec.builder_source = .Object
-	spec.builder_entry = 0
+	spec.builder_entry  = 0
 	if len(entry) == 0 {
 		return .None
 	}
@@ -384,7 +386,7 @@ recipe_builder_set :: proc "contextless" (spec: ^Recipe_Spec, builder: blake3.Ha
 		return refusal
 	}
 	spec.builder_source = .Output_Entry
-	spec.builder_entry = number
+	spec.builder_entry  = number
 	return .None
 }
 
@@ -443,13 +445,14 @@ recipe_validate_non_entries :: proc "contextless" (spec: ^Recipe_Spec) -> (refus
 	if spec.arguments_length > MAX_RECIPE_ARG_BYTES {
 		return .Arguments_Too_Large, 0
 	}
+
 	for pad in spec.arguments[spec.arguments_length:] {
 		if pad != 0 {
 			return .Nonzero_Padding, 0
 		}
 	}
 
-	for index in u32(0) ..< spec.input_count {
+	for index in u32(0)..<spec.input_count {
 		input := &spec.inputs[index]
 		if int(input.name_length) == 0 || int(input.name_length) > MAX_ENTRY_NAME_BYTES {
 			return .Invalid_Input_Name, index
@@ -457,11 +460,13 @@ recipe_validate_non_entries :: proc "contextless" (spec: ^Recipe_Spec) -> (refus
 		if tree_hash.tree_name_validate(input.name_bytes[:input.name_length]) != .None {
 			return .Invalid_Input_Name, index
 		}
+
 		for pad in input.name_bytes[input.name_length:] {
 			if pad != 0 {
 				return .Nonzero_Padding, index
 			}
 		}
+
 		if _, kind_ok := object_cache.cache_object_kind_of_word(u64(input.kind)); !kind_ok {
 			return .Bad_Input_Kind, index
 		}
@@ -471,13 +476,15 @@ recipe_validate_non_entries :: proc "contextless" (spec: ^Recipe_Spec) -> (refus
 		if hash_is_zero(input.hash) {
 			return .Zero_Input_Hash, index
 		}
-		for earlier in u32(0) ..< index {
+
+		for earlier in u32(0)..<index {
 			prev := &spec.inputs[earlier]
 			if bytes_equal(prev.name_bytes[:prev.name_length], input.name_bytes[:input.name_length]) {
 				return .Duplicate_Input, index
 			}
 		}
 	}
+
 	return .None, 0
 }
 
@@ -492,24 +499,28 @@ recipe_validate :: proc "contextless" (spec: ^Recipe_Spec) -> (refusal: Recipe_R
 	entry_name_check(spec.entry_names, spec.builder_source, spec.builder_entry) or builder_refusal {
 		return builder_refusal, 0
 	}
-	for index in u32(0) ..< spec.input_count {
+
+	for index in u32(0)..<spec.input_count {
 		input := &spec.inputs[index]
 		entry_name_check(spec.entry_names, input.source, input.entry) or entry_refusal {
 			return entry_refusal, index
 		}
 	}
+
 	return .None, 0
 }
 
 @(private = "file")
 sort_recipe_input_indices :: proc "contextless" (spec: ^Recipe_Spec, order: ^[MAX_RECIPE_INPUTS]u32) {
-	for index in u32(0) ..< spec.input_count {
+	for index in u32(0)..<spec.input_count {
 		order[index] = index
 	}
-	for i in u32(1) ..< spec.input_count {
+
+	for i in u32(1)..<spec.input_count {
 		key_index := order[i]
-		key_name := spec.inputs[key_index].name_bytes[:spec.inputs[key_index].name_length]
-		j := int(i) - 1
+		key_name  := spec.inputs[key_index].name_bytes[:spec.inputs[key_index].name_length]
+		j         := int(i) - 1
+
 		for j >= 0 {
 			cur := &spec.inputs[order[j]]
 			if compare_bytes(cur.name_bytes[:cur.name_length], key_name) <= 0 {
@@ -518,6 +529,7 @@ sort_recipe_input_indices :: proc "contextless" (spec: ^Recipe_Spec, order: ^[MA
 			order[j + 1] = order[j]
 			j -= 1
 		}
+
 		order[j + 1] = key_index
 	}
 }
@@ -540,17 +552,18 @@ recipe_hash :: proc "contextless" (spec: ^Recipe_Spec) -> (digest: blake3.Hash, 
 	order: [MAX_RECIPE_INPUTS]u32
 	sort_recipe_input_indices(spec, &order)
 
-	hasher := blake3.hasher_make_derive_key(RECIPE_HASH_DOMAIN)
+	hasher        := blake3.hasher_make_derive_key(RECIPE_HASH_DOMAIN)
 	builder_entry := recipe_builder_entry_name(spec)
 	hash_byte(&hasher, u8(spec.builder_source))
 	blake3.hasher_update(&hasher, spec.builder_hash[:])
 	hash_u32(&hasher, u32(len(builder_entry)))
-	blake3.hasher_update(&hasher, transmute([]u8)builder_entry)
+	blake3.hasher_update(&hasher, transmute([]u8) builder_entry)
 	hash_byte(&hasher, u8(spec.output_kind))
 	hash_u64(&hasher, spec.source_date_unix)
 	hash_u64(&hasher, spec.output_block_limit)
 	hash_u32(&hasher, spec.input_count)
-	for pos in u32(0) ..< spec.input_count {
+
+	for pos in u32(0)..<spec.input_count {
 		input := &spec.inputs[order[pos]]
 		hash_u32(&hasher, u32(input.name_length))
 		blake3.hasher_update(&hasher, input.name_bytes[:input.name_length])
@@ -559,8 +572,9 @@ recipe_hash :: proc "contextless" (spec: ^Recipe_Spec) -> (digest: blake3.Hash, 
 		hash_byte(&hasher, u8(input.source))
 		blake3.hasher_update(&hasher, input.hash[:])
 		hash_u32(&hasher, u32(len(entry)))
-		blake3.hasher_update(&hasher, transmute([]u8)entry)
+		blake3.hasher_update(&hasher, transmute([]u8) entry)
 	}
+
 	hash_u32(&hasher, spec.arguments_length)
 	blake3.hasher_update(&hasher, spec.arguments[:spec.arguments_length])
 	return blake3.hasher_finish(&hasher), .None
@@ -568,19 +582,19 @@ recipe_hash :: proc "contextless" (spec: ^Recipe_Spec) -> (digest: blake3.Hash, 
 
 @(private = "file")
 hash_byte :: proc "contextless" (hasher: ^blake3.Hasher, value: u8) {
-	bytes := [1]u8{value}
+	bytes := [1]u8 {value}
 	blake3.hasher_update(hasher, bytes[:])
 }
 
 @(private = "file")
 hash_u32 :: proc "contextless" (hasher: ^blake3.Hasher, value: u32) {
-	bytes := transmute([4]u8)u32le(value)
+	bytes := transmute([4]u8) u32le(value)
 	blake3.hasher_update(hasher, bytes[:])
 }
 
 @(private = "file")
 hash_u64 :: proc "contextless" (hasher: ^blake3.Hasher, value: u64) {
-	bytes := transmute([8]u8)u64le(value)
+	bytes := transmute([8]u8) u64le(value)
 	blake3.hasher_update(hasher, bytes[:])
 }
 
@@ -601,9 +615,11 @@ MAX_RECIPE_OBJECT_BYTES :: format_header.HEADER_SIZE + MAX_RECIPE_CANONICAL_BYTE
 @(private = "file")
 recipe_canonical_size :: proc "contextless" (spec: ^Recipe_Spec) -> int {
 	size := 1 + blake3.HASH_SIZE + 4 + len(recipe_builder_entry_name(spec)) + 1 + 8 + 8 + 4
-	for index in 0 ..< int(spec.input_count) {
+
+	for index in 0..<int(spec.input_count) {
 		size += 4 + int(spec.inputs[index].name_length) + 1 + 1 + blake3.HASH_SIZE + 4 + len(recipe_input_entry_name(spec.entry_names, &spec.inputs[index]))
 	}
+
 	return size + 4 + int(spec.arguments_length)
 }
 
@@ -624,22 +640,24 @@ recipe_object_encode :: proc "contextless" (spec: ^Recipe_Spec, output: []u8) ->
 	order: [MAX_RECIPE_INPUTS]u32
 	sort_recipe_input_indices(spec, &order)
 	format_header.header_write(output, .Recipe_Object)
-	encoder := Canonical_Encoder{buffer = output[format_header.HEADER_SIZE:size]}
+	encoder := Canonical_Encoder {buffer = output[format_header.HEADER_SIZE:size]}
 	encoder_byte(&encoder, u8(spec.builder_source))
 	encoder_raw_bytes(&encoder, spec.builder_hash[:])
-	encoder_bytes(&encoder, transmute([]u8)recipe_builder_entry_name(spec))
+	encoder_bytes(&encoder, transmute([]u8) recipe_builder_entry_name(spec))
 	encoder_byte(&encoder, u8(spec.output_kind))
 	encoder_u64(&encoder, spec.source_date_unix)
 	encoder_u64(&encoder, spec.output_block_limit)
 	encoder_u32(&encoder, spec.input_count)
-	for pos in u32(0) ..< spec.input_count {
+
+	for pos in u32(0)..<spec.input_count {
 		input := &spec.inputs[order[pos]]
 		encoder_bytes(&encoder, input.name_bytes[:input.name_length])
 		encoder_byte(&encoder, u8(input.kind))
 		encoder_byte(&encoder, u8(input.source))
 		encoder_raw_bytes(&encoder, input.hash[:])
-		encoder_bytes(&encoder, transmute([]u8)recipe_input_entry_name(spec.entry_names, input))
+		encoder_bytes(&encoder, transmute([]u8) recipe_input_entry_name(spec.entry_names, input))
 	}
+
 	encoder_bytes(&encoder, spec.arguments[:spec.arguments_length])
 	if encoder.overflow || encoder.position != size - format_header.HEADER_SIZE {
 		return 0, .Buffer_Too_Small
@@ -658,7 +676,7 @@ recipe_object_decode :: proc "contextless" (input: []u8, spec: ^Recipe_Spec) -> 
 		return {}, .Damaged_Recipe
 	}
 	names := spec.entry_names
-	mark := entry_names_mark(names)
+	mark  := entry_names_mark(names)
 	digest, refusal = recipe_object_decode_whole(input, spec, names)
 	if refusal != .None {
 		entry_names_restore(names, mark)
@@ -680,24 +698,26 @@ recipe_object_decode_whole :: proc "contextless" (input: []u8, spec: ^Recipe_Spe
 	canonical := input[format_header.HEADER_SIZE:]
 	intrinsics.mem_zero(spec, size_of(Recipe_Spec))
 	spec.entry_names = names
-	position := 0
+	position        := 0
 	take :: proc "contextless" (canonical: []u8, position: ^int, count: int) -> (bytes: []u8, ok: bool) {
 		if count < 0 || len(canonical) - position^ < count {
 			return nil, false
 		}
-		bytes = canonical[position^:position^ + count]
+		bytes      = canonical[position^:position^ + count]
 		position^ += count
 		return bytes, true
 	}
+
 	// An entry name: a length of 4 bytes, then at most MAX_ENTRY_NAME_BYTES bytes.
 	take_name :: proc "contextless" (canonical: []u8, position: ^int) -> (bytes: []u8, ok: bool) {
 		length_bytes := take(canonical, position, 4) or_return
-		length := byte_order.read_u32_little_endian(length_bytes, 0)
+		length       := byte_order.read_u32_little_endian(length_bytes, 0)
 		if length > MAX_ENTRY_NAME_BYTES {
 			return nil, false
 		}
 		return take(canonical, position, int(length))
 	}
+
 	entry_bytes_match_source :: proc "contextless" (source: Recipe_Input_Source, entry: []u8) -> bool {
 		switch source {
 		case .Object:
@@ -727,8 +747,8 @@ recipe_object_decode_whole :: proc "contextless" (input: []u8, spec: ^Recipe_Spe
 	output_kind := object_cache.cache_object_kind_of_word(u64(head[0])) or {
 		return {}, .Bad_Output_Kind
 	}
-	spec.output_kind = output_kind
-	spec.source_date_unix = byte_order.read_u64_little_endian(head, 1)
+	spec.output_kind        = output_kind
+	spec.source_date_unix   = byte_order.read_u64_little_endian(head, 1)
 	spec.output_block_limit = byte_order.read_u64_little_endian(head, 9)
 	input_count := byte_order.read_u32_little_endian(head, 17)
 	if input_count > MAX_RECIPE_INPUTS {
@@ -736,7 +756,8 @@ recipe_object_decode_whole :: proc "contextless" (input: []u8, spec: ^Recipe_Spe
 	}
 	spec.input_count = input_count
 	input_entries: [MAX_RECIPE_INPUTS][]u8
-	for index in 0 ..< int(input_count) {
+
+	for index in 0..<int(input_count) {
 		length_bytes := take(canonical, &position, 4) or {
 			return {}, .Damaged_Recipe
 		}
@@ -749,7 +770,7 @@ recipe_object_decode_whole :: proc "contextless" (input: []u8, spec: ^Recipe_Spe
 		if !name_ok || !rest_ok {
 			return {}, .Damaged_Recipe
 		}
-		input_kind, input_kind_ok := object_cache.cache_object_kind_of_word(u64(kind_source_and_hash[0]))
+		input_kind, input_kind_ok     := object_cache.cache_object_kind_of_word(u64(kind_source_and_hash[0]))
 		input_source, input_source_ok := recipe_input_source_of_word(u64(kind_source_and_hash[1]))
 		if !input_kind_ok || !input_source_ok {
 			return {}, .Bad_Input_Kind
@@ -761,11 +782,12 @@ recipe_object_decode_whole :: proc "contextless" (input: []u8, spec: ^Recipe_Spe
 		item := &spec.inputs[index]
 		copy(item.name_bytes[:], name)
 		item.name_length = u8(name_length)
-		item.kind = input_kind
-		item.source = input_source
+		item.kind        = input_kind
+		item.source      = input_source
 		copy(item.hash[:], kind_source_and_hash[2:])
 		input_entries[index] = entry
 	}
+
 	arguments_length_bytes := take(canonical, &position, 4) or {
 		return {}, .Damaged_Recipe
 	}
@@ -784,21 +806,25 @@ recipe_object_decode_whole :: proc "contextless" (input: []u8, spec: ^Recipe_Spe
 	if validation, _ := recipe_validate_non_entries(spec); validation != .None {
 		return {}, validation
 	}
-	for index in 1 ..< int(input_count) {
+
+	for index in 1..<int(input_count) {
 		previous := &spec.inputs[index - 1]
-		current := &spec.inputs[index]
+		current  := &spec.inputs[index]
 		if compare_bytes(previous.name_bytes[:previous.name_length], current.name_bytes[:current.name_length]) >= 0 {
 			return {}, .Damaged_Recipe
 		}
 	}
+
 	if builder_source == .Output_Entry {
 		spec.builder_entry = entry_name_number(names, string(builder_entry)) or_return
 	}
-	for index in 0 ..< int(input_count) {
+
+	for index in 0..<int(input_count) {
 		if spec.inputs[index].source == .Output_Entry {
 			spec.inputs[index].entry = entry_name_number(names, string(input_entries[index])) or_return
 		}
 	}
+
 	if validation, _ := recipe_validate(spec); validation != .None {
 		return {}, validation
 	}
@@ -820,22 +846,24 @@ builder_sandbox_prepare :: proc "contextless" (spec: ^Recipe_Spec, sandbox: ^Bui
 	order: [MAX_RECIPE_INPUTS]u32
 	sort_recipe_input_indices(spec, &order)
 
-	sandbox.recipe_hash = rhash
-	sandbox.builder_hash = spec.builder_hash
-	sandbox.output_kind = spec.output_kind
-	sandbox.random_seed = rhash
-	sandbox.frozen_date_unix = spec.source_date_unix
+	sandbox.recipe_hash        = rhash
+	sandbox.builder_hash       = spec.builder_hash
+	sandbox.output_kind        = spec.output_kind
+	sandbox.random_seed        = rhash
+	sandbox.frozen_date_unix   = spec.source_date_unix
 	sandbox.output_block_limit = spec.output_block_limit
-	sandbox.allow_network = false
-	sandbox.allow_root_ring = false
-	sandbox.inputs_read_only = true
+	sandbox.allow_network      = false
+	sandbox.allow_root_ring    = false
+	sandbox.inputs_read_only   = true
 	sandbox.output_store_empty = true
-	sandbox.entry_names = spec.entry_names
-	sandbox.input_count = spec.input_count
-	sandbox.arguments_length = spec.arguments_length
-	for pos in u32(0) ..< spec.input_count {
+	sandbox.entry_names        = spec.entry_names
+	sandbox.input_count        = spec.input_count
+	sandbox.arguments_length   = spec.arguments_length
+
+	for pos in u32(0)..<spec.input_count {
 		sandbox.inputs[pos] = spec.inputs[order[pos]]
 	}
+
 	if spec.arguments_length > 0 {
 		copy(sandbox.arguments[:spec.arguments_length], spec.arguments[:spec.arguments_length])
 	}
@@ -861,13 +889,15 @@ builder_sandbox_validate :: proc "contextless" (sandbox: ^Builder_Sandbox_Spec) 
 	if sandbox.input_count > MAX_RECIPE_INPUTS || sandbox.arguments_length > MAX_RECIPE_ARG_BYTES {
 		return .Sandbox_Violation
 	}
+
 	// A builder reads objects only: the service resolved each output entry
 	// to its object before (builder_sandbox_entry_resolve).
-	for index in 0 ..< int(sandbox.input_count) {
+	for index in 0..<int(sandbox.input_count) {
 		if sandbox.inputs[index].source != .Object {
 			return .Sandbox_Violation
 		}
 	}
+
 	return .None
 }
 
@@ -879,11 +909,11 @@ builder_sandbox_entry_resolve :: proc "contextless" (sandbox: ^Builder_Sandbox_S
 	if index < 0 || index >= int(sandbox.input_count) || sandbox.inputs[index].source != .Output_Entry || hash_is_zero(object_hash) {
 		return .Sandbox_Violation
 	}
-	item := &sandbox.inputs[index]
+	item       := &sandbox.inputs[index]
 	item.source = .Object
-	item.kind = kind
-	item.hash = object_hash
-	item.entry = 0
+	item.kind   = kind
+	item.hash   = object_hash
+	item.entry  = 0
 	return .None
 }
 
@@ -911,7 +941,7 @@ recipe_verify_cache_realisation :: proc "contextless" (
 
 	realisation_decision := object_cache.substitution_check(
 		policy,
-		object_cache.Substitution_Realisation_Subject{expected_recipe_hash = rhash, realisation = realisation^},
+		object_cache.Substitution_Realisation_Subject {expected_recipe_hash = rhash, realisation = realisation^},
 		verify_signature,
 		user_data,
 	)
@@ -930,7 +960,7 @@ recipe_verify_cache_realisation :: proc "contextless" (
 
 	object_decision := object_cache.substitution_check(
 		policy,
-		object_cache.Substitution_Object_Subject{
+		object_cache.Substitution_Object_Subject {
 			expected_hash = realisation.output_hash,
 			object_kind   = realisation.output_kind,
 			payload       = payload,
@@ -1012,13 +1042,14 @@ ring_recipe_write :: proc "contextless" (spec: ^Recipe_Spec, output: []u8) -> (w
 	section: [RING_ENTRY_NAMES_MOST]string
 	count := 0
 	number_of :: proc "contextless" (section: ^[RING_ENTRY_NAMES_MOST]string, count: ^int, name: string) -> u32 {
-		for index in 0 ..< count^ {
+		for index in 0..<count^ {
 			if section[index] == name {
 				return u32(index + 1)
 			}
 		}
+
 		section[count^] = name
-		count^ += 1
+		count^         += 1
 		return u32(count^)
 	}
 	builder_number: u32
@@ -1026,11 +1057,13 @@ ring_recipe_write :: proc "contextless" (spec: ^Recipe_Spec, output: []u8) -> (w
 	if spec.builder_source == .Output_Entry {
 		builder_number = number_of(&section, &count, recipe_builder_entry_name(spec))
 	}
-	for index in 0 ..< int(spec.input_count) {
+
+	for index in 0..<int(spec.input_count) {
 		if spec.inputs[index].source == .Output_Entry {
 			input_numbers[index] = number_of(&section, &count, recipe_input_entry_name(spec.entry_names, &spec.inputs[index]))
 		}
 	}
+
 	if len(output) < ring_recipe_bytes(count) {
 		return 0, .Buffer_Too_Small
 	}
@@ -1041,13 +1074,13 @@ ring_recipe_write :: proc "contextless" (spec: ^Recipe_Spec, output: []u8) -> (w
 	write_field :: proc "contextless" (dst: []u8, field_offset: uintptr, src: rawptr, n: int) {
 		intrinsics.mem_copy_non_overlapping(&dst[int(field_offset)], src, n)
 	}
-	builder_hash := spec.builder_hash
-	builder_source := spec.builder_source
-	output_kind := spec.output_kind
-	source_date_unix := spec.source_date_unix
+	builder_hash       := spec.builder_hash
+	builder_source     := spec.builder_source
+	output_kind        := spec.output_kind
+	source_date_unix   := spec.source_date_unix
 	output_block_limit := spec.output_block_limit
-	input_count := spec.input_count
-	arguments_length := spec.arguments_length
+	input_count        := spec.input_count
+	arguments_length   := spec.arguments_length
 	write_field(output, offset_of(Recipe_Spec, builder_hash), &builder_hash, size_of(builder_hash))
 	write_field(output, offset_of(Recipe_Spec, builder_source), &builder_source, size_of(builder_source))
 	write_field(output, offset_of(Recipe_Spec, builder_entry), &builder_number, size_of(builder_number))
@@ -1055,12 +1088,13 @@ ring_recipe_write :: proc "contextless" (spec: ^Recipe_Spec, output: []u8) -> (w
 	write_field(output, offset_of(Recipe_Spec, source_date_unix), &source_date_unix, size_of(source_date_unix))
 	write_field(output, offset_of(Recipe_Spec, output_block_limit), &output_block_limit, size_of(output_block_limit))
 	write_field(output, offset_of(Recipe_Spec, input_count), &input_count, size_of(input_count))
-	for index in 0 ..< int(spec.input_count) {
-		in_off := offset_of(Recipe_Spec, inputs) + uintptr(index) * size_of(Recipe_Input)
-		item := &spec.inputs[index]
-		name_len := item.name_length
-		kind := item.kind
-		source := item.source
+
+	for index in 0..<int(spec.input_count) {
+		in_off    := offset_of(Recipe_Spec, inputs) + uintptr(index) * size_of(Recipe_Input)
+		item      := &spec.inputs[index]
+		name_len  := item.name_length
+		kind      := item.kind
+		source    := item.source
 		entry_num := input_numbers[index]
 		item_hash := item.hash
 		if name_len > 0 {
@@ -1072,17 +1106,20 @@ ring_recipe_write :: proc "contextless" (spec: ^Recipe_Spec, output: []u8) -> (w
 		write_field(output, in_off + offset_of(Recipe_Input, entry), &entry_num, size_of(entry_num))
 		write_field(output, in_off + offset_of(Recipe_Input, hash), &item_hash, size_of(item_hash))
 	}
+
 	write_field(output, offset_of(Recipe_Spec, arguments_length), &arguments_length, size_of(arguments_length))
 	if spec.arguments_length > 0 {
 		copy(output[int(offset_of(Recipe_Spec, arguments)):], spec.arguments[:spec.arguments_length])
 	}
 	byte_order.write_u32_little_endian(output, size_of(Recipe_Spec), u32(count))
+
 	for name, index in section[:count] {
 		at := size_of(Recipe_Spec) + 4 + index * RING_ENTRY_NAME_BYTES
 		intrinsics.mem_zero(&output[at], RING_ENTRY_NAME_BYTES)
 		output[at] = u8(len(name))
 		copy(output[at + 1:], name)
 	}
+
 	return ring_recipe_bytes(count), .None
 }
 
@@ -1097,7 +1134,7 @@ ring_recipe_read :: proc "contextless" (record: []u8, spec: ^Recipe_Spec, names:
 	if spec == nil || scratch == nil {
 		return .Buffer_Too_Small
 	}
-	mark := entry_names_mark(names)
+	mark    := entry_names_mark(names)
 	refusal := ring_recipe_read_whole(record, spec, names, scratch)
 	if refusal != .None {
 		entry_names_restore(names, mark)
@@ -1121,11 +1158,13 @@ ring_name_read :: proc "contextless" (record: []u8, count: int, number: u32, slo
 	if length == 0 || length > MAX_ENTRY_NAME_BYTES || tree_hash.tree_name_validate(slot[1:1 + length]) != .None {
 		return .Invalid_Input_Name
 	}
+
 	for pad in slot[1 + length:] {
 		if pad != 0 {
 			return .Nonzero_Padding
 		}
 	}
+
 	return .None
 }
 
@@ -1175,28 +1214,33 @@ ring_recipe_read_whole :: proc "contextless" (record: []u8, spec: ^Recipe_Spec, 
 		return .None
 	}
 	check(record, count, ring_names, spec.builder_source, spec.builder_entry) or_return
-	for index in 0 ..< int(spec.input_count) {
+
+	for index in 0..<int(spec.input_count) {
 		check(record, count, ring_names, spec.inputs[index].source, spec.inputs[index].entry) or_return
 	}
+
 	// Refuse unused entries in the section so a ring record carries only the
 	// distinct names referenced by the spec.
-	for index in 0 ..< count {
+	for index in 0..<count {
 		if !ring_names.read[index] {
 			return .Damaged_Recipe
 		}
 	}
+
 	// The second pass gives each entry its number in the table.
 	renumber :: proc "contextless" (ring_names: ^Ring_Names, names: ^Entry_Name_Table, source: Recipe_Input_Source, number: ^u32) -> Recipe_Refusal {
 		if source == .Output_Entry {
-			slot := &ring_names.slots[number^ - 1]
+			slot   := &ring_names.slots[number^ - 1]
 			number^ = entry_name_number(names, string(slot[1:1 + int(slot[0])])) or_return
 		}
 		return .None
 	}
 	renumber(ring_names, names, spec.builder_source, &spec.builder_entry) or_return
-	for index in 0 ..< int(spec.input_count) {
+
+	for index in 0..<int(spec.input_count) {
 		renumber(ring_names, names, spec.inputs[index].source, &spec.inputs[index].entry) or_return
 	}
+
 	refusal, _ := recipe_validate(spec)
 	return refusal
 }

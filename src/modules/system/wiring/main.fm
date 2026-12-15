@@ -62,14 +62,14 @@ wiring_wait: system.Growing_Wait_Set
 
 // Kernel handles associated with one registered Process_Entry in `state`.
 Process_Handles :: struct {
-	process_token:        system.Handle, // Give-only process handle token.
-	wiring_memory:        system.Handle, // Process wiring ring memory (Read, Write).
-	wiring_ring:          ring.Ring, // Mapped only while the process holds ends.
-	wiring_ring_ready:    bool, // True once Handle_Give succeeded on wiring_memory.
-	asker_budget:         system.Handle, // Child wiring budget (Spend only).
-	list_memory:          system.Handle, // Asker's list page, paid from asker_budget.
+	process_token:     system.Handle, // Give-only process handle token.
+	wiring_memory:     system.Handle, // Process wiring ring memory (Read, Write).
+	wiring_ring:       ring.Ring, // Mapped only while the process holds ends.
+	wiring_ring_ready: bool, // True once Handle_Give succeeded on wiring_memory.
+	asker_budget:      system.Handle, // Child wiring budget (Spend only).
+	list_memory:       system.Handle, // Asker's list page, paid from asker_budget.
 	unknown_wiring_words: u64,
-	had_wirings:          bool, // The process held wirings that it asked before the pass: its emptying is told once.
+	had_wirings: bool, // The process held wirings that it asked before the pass: its emptying is told once.
 }
 
 // Transient memory handles made for one row before delivery completes.
@@ -173,7 +173,7 @@ end_words_write_and_wake :: proc "contextless" (wiring_slot: int, end_word: outp
 	}
 	address, status := system.memory_map(end_mem)
 	if status != .Succeeded {
-		system.log_fact(.Warning, End_Page_Not_Mapped{wiring_slot = u64(wiring_slot), status = call_outcome.Call_Outcome_Word(status)})
+		system.log_fact(.Warning, End_Page_Not_Mapped {wiring_slot = u64(wiring_slot), status = call_outcome.Call_Outcome_Word(status)})
 		return
 	}
 	words := (^output.End_Words)(address)
@@ -200,7 +200,7 @@ wiring_ring_hold :: proc "contextless" (proc_idx: int, drop_stale: bool = true) 
 	}
 	ph.wiring_ring = opened
 	if drop_stale {
-		for _ in 0 ..< ring.capacity(&ph.wiring_ring.completions) {
+		for _ in 0..<ring.capacity(&ph.wiring_ring.completions) {
 			if _, received := system.receive(&ph.wiring_ring.completions); !received {
 				break
 			}
@@ -211,8 +211,8 @@ wiring_ring_hold :: proc "contextless" (proc_idx: int, drop_stale: bool = true) 
 
 @(private = "file")
 wiring_rings_let_go :: proc "contextless" () {
-	for idx in 0 ..< len(state.processes) {
-		ph := &process_handles[idx]
+	for idx in 0..<len(state.processes) {
+		ph    := &process_handles[idx]
 		entry := &state.processes[idx]
 		if ph.wiring_ring.head != nil && (!entry.active || entry.ends_given - entry.log_ends_given <= 0) {
 			system.ring_close(&ph.wiring_ring)
@@ -234,7 +234,7 @@ ring_room_callback :: proc "contextless" (data: rawptr, proc_idx: int) -> (avail
 		return 0, 0, false
 	}
 	commands := &ph.wiring_ring.commands
-	cap := ring.capacity(commands)
+	cap      := ring.capacity(commands)
 	return cap - ring.count(commands), cap, true
 }
 
@@ -269,11 +269,13 @@ image_module_name :: proc "contextless" (offset, size: u64) -> string {
 	if size == 0 {
 		return ""
 	}
+
 	for &entry in system.image_entries(image) {
 		if entry.offset == offset && entry.size == size {
 			return system.name_of(entry.name[:])
 		}
 	}
+
 	return ""
 }
 
@@ -308,9 +310,9 @@ make_row_objects :: proc "contextless" (asker_budget: system.Handle, plan: ^wiri
 		error^ = errors.error_make(.Bad_Value, .Record_Types)
 		return .Argument_Refused
 	}
-	compartment := output.compartment_size(description.size)
+	compartment    := output.compartment_size(description.size)
 	obj.ring_memory = system.memory_create(ring.compartment_pages(plan.row.capacity, compartment), asker_budget, error = error) or_return
-	obj.end_memory = system.memory_create(output.END_WORDS_PAGES, asker_budget, error = error) or_return
+	obj.end_memory  = system.memory_create(output.END_WORDS_PAGES, asker_budget, error = error) or_return
 	if plan.row.terms_count != 0 {
 		// The names of the source after the terms. A name that does not
 		// fit its field leaves the names 0, which the border of the reader
@@ -322,7 +324,7 @@ make_row_objects :: proc "contextless" (asker_budget: system.Handle, plan: ^wiri
 		obj.terms_memory = page_write(asker_budget, terms_page_copy[:], error) or_return
 	}
 	if plan.has_condition {
-		condition_bytes := transmute([size_of(output.Writer_Condition)]u8)plan.condition
+		condition_bytes     := transmute([size_of(output.Writer_Condition)]u8) plan.condition
 		obj.condition_memory = page_write(asker_budget, condition_bytes[:], error) or_return
 	}
 	size := output.description_file_write(description_copy[:], writer_file, plan.description) or {
@@ -350,11 +352,11 @@ given_end_of_row :: proc "contextless" (plan: ^wiring_core.Row_Plan, obj: ^Row_O
 			reader_principal = wiring_core.reader_principal_word(&state, plan),
 		}
 	}
-	cmd := plan.row.reader_end == .Asker ? output.Wiring_Command.Asker_End : output.Wiring_Command.Reader_End
+	cmd := plan.row.reader_end == .Asker ?output.Wiring_Command.Asker_End: output.Wiring_Command.Reader_End
 	// The writer of a pair gives each record the serial of its record
 	// output, which the rings of its other pairs share: the serials of one
 	// ring then move forward by any count, as on a ring with a condition.
-	filter := plan.has_condition || plan.paired || plan.by_principal ? output.Reader_Filter.By_Writer : output.Reader_Filter.None
+	filter := plan.has_condition || plan.paired || plan.by_principal ?output.Reader_Filter.By_Writer: output.Reader_Filter.None
 	return {
 		command     = cmd,
 		tag         = plan.allocated_number,
@@ -379,18 +381,20 @@ process_stop_pending :: proc "contextless" (id: ws.Process_Identity) -> bool {
 	if q.counters == nil || q.records == nil {
 		return false
 	}
-	r := intrinsics.atomic_load_explicit(&q.counters.read, .Acquire)
-	w := intrinsics.atomic_load_explicit(&q.counters.write, .Acquire)
+	r     := intrinsics.atomic_load_explicit(&q.counters.read, .Acquire)
+	w     := intrinsics.atomic_load_explicit(&q.counters.write, .Acquire)
 	count := w - r
 	if count > ring.capacity(q) {
 		return false
 	}
-	for offset in u32(0) ..< count {
+
+	for offset in u32(0)..<count {
 		rec := q.records[(r + offset) & q.mask]
 		if notice, ok := ws.stop_notice_from_record(rec); ok && notice.process_slot == id.slot && notice.process_serial == id.serial {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -409,18 +413,19 @@ wiring_end_give :: proc "contextless" (proc_idx: int, end: output.Given_End) -> 
 	}
 	wiring_ring_hold(proc_idx) or_return
 	given := end
-	sources := [5]system.Handle{
+	sources := [5]system.Handle {
 		system.Handle(end.ring),
 		system.Handle(end.end_words),
 		system.Handle(end.terms),
 		system.Handle(end.description),
 		system.Handle(end.condition),
 	}
-	rights := [5]system.Rights{{.Read, .Write}, {.Read}, {.Read}, {.Read}, {.Read}}
-	results := [5]^op.Handle{&given.ring, &given.end_words, &given.terms, &given.description, &given.condition}
-	status := call_outcome.Call_Outcome.Succeeded
-	gifts := 0
+	rights    := [5]system.Rights {{.Read, .Write}, {.Read}, {.Read}, {.Read}, {.Read}}
+	results   := [5]^op.Handle {&given.ring, &given.end_words, &given.terms, &given.description, &given.condition}
+	status    := call_outcome.Call_Outcome.Succeeded
+	gifts     := 0
 	target_id := state.processes[proc_idx].id
+
 	for source, idx in sources {
 		if source == 0 {
 			continue
@@ -432,8 +437,9 @@ wiring_end_give :: proc "contextless" (proc_idx: int, end: output.Given_End) -> 
 		// immediately if a stop notice is pending, and never retrying
 		// Grant_Or_Right_Missing or once ready.
 		if g_status == .Wrong_State && !ph.wiring_ring_ready {
-			deadline := system.time() + DELIVER_STARTUP_GRACE_MS
+			deadline    := system.time() + DELIVER_STARTUP_GRACE_MS
 			backoff: u64 = 1
+
 			for g_status == .Wrong_State {
 				if process_stop_pending(target_id) {
 					g_status = .Wrong_State
@@ -445,7 +451,7 @@ wiring_end_give :: proc "contextless" (proc_idx: int, end: output.Given_End) -> 
 				}
 				wake_at := min(now + backoff, deadline)
 				system.sleep(wake_at)
-				backoff = min(backoff * 2, 10)
+				backoff     = min(backoff * 2, 10)
 				h, g_status = system.give(ph.wiring_memory, source, rights[idx])
 			}
 		}
@@ -454,14 +460,15 @@ wiring_end_give :: proc "contextless" (proc_idx: int, end: output.Given_End) -> 
 			break
 		}
 		ph.wiring_ring_ready = true
-		results[idx]^ = op.Handle(h)
+		results[idx]^        = op.Handle(h)
 		gifts = idx + 1
 	}
+
 	if status == .Succeeded && !system.send(&ph.wiring_ring.commands, output.given_end_record(given)) {
 		status = .Callee_Busy
 	}
 	if status != .Succeeded {
-		for idx in 0 ..< gifts {
+		for idx in 0..<gifts {
 			if sources[idx] != 0 {
 				_, _ = system.handle_revoke(sources[idx], 0)
 			}
@@ -472,7 +479,7 @@ wiring_end_give :: proc "contextless" (proc_idx: int, end: output.Given_End) -> 
 
 @(private = "file")
 revoke_row_objects :: proc "contextless" (obj: ^Row_Objects) {
-	for h in ([5]system.Handle{obj.ring_memory, obj.end_memory, obj.terms_memory, obj.description_memory, obj.condition_memory}) {
+	for h in ([5]system.Handle { obj.ring_memory, obj.end_memory, obj.terms_memory, obj.description_memory, obj.condition_memory }) {
 		if h != 0 {
 			_, _ = system.handle_revoke(h, 0)
 		}
@@ -484,19 +491,21 @@ abort_prepared_batch :: proc "contextless" () {
 	if !prepared_batch.active {
 		return
 	}
-	for number in 1 ..= prepared_batch.work.list.row_count {
+
+	for number in 1..=prepared_batch.work.list.row_count {
 		plan := &prepared_batch.work.plans[number - 1]
-		obj := &prepared_batch.objects[number - 1]
+		obj  := &prepared_batch.objects[number - 1]
 		if plan.allocated_slot >= 0 {
 			_, _ = wiring_core.wiring_end_slot(&state, plan.allocated_slot, .None)
-			wiring_end_memory[plan.allocated_slot] = 0
-			wiring_ring_memory[plan.allocated_slot] = 0
+			wiring_end_memory[plan.allocated_slot]    = 0
+			wiring_ring_memory[plan.allocated_slot]   = 0
 			wiring_ring_capacity[plan.allocated_slot] = 0
 			plan.allocated_slot = -1
 		}
 		revoke_row_objects(obj)
 		close_row_objects(obj, keep_end = false, keep_ring = false)
 	}
+
 	prepared_batch = {}
 }
 
@@ -539,7 +548,7 @@ handle_register_process :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 			system.ring_close(&ph.wiring_ring)
 		}
 		close_handle(&ph.wiring_memory)
-		ph.wiring_memory = system.Handle(cmd.wiring_ring_handle)
+		ph.wiring_memory     = system.Handle(cmd.wiring_ring_handle)
 		ph.wiring_ring_ready = false
 	}
 	return {outcome = .Succeeded, tag = cmd.tag}
@@ -588,14 +597,14 @@ handle_list_page :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 			return {outcome = system.own_operation_outcome(status), tag = cmd.tag, error_record = call_outcome.record_explained(system.own_operation_outcome(status), err)}
 		}
 		ph.list_memory = mem
-		made_page = true
+		made_page      = true
 	}
 	ring_given: system.Handle
 	if ph.wiring_memory == 0 {
 		mem, status := system.memory_create(ring.pages(output.WIRING_RING_CAPACITY), ph.asker_budget, error = &err)
 		if status == .Succeeded {
 			ph.wiring_memory = mem
-			made_ring = true
+			made_ring        = true
 			ring_given, status = system.give(core_ring_memory, mem, {.Read, .Write, .Give})
 		}
 		if status != .Succeeded {
@@ -625,7 +634,7 @@ handle_list_page :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 		return {outcome = system.own_operation_outcome(give_status), tag = cmd.tag, error_record = call_outcome.record_explained(system.own_operation_outcome(give_status), rec)}
 	}
 	return {
-		outcome      = .Succeeded,
+		outcome     = .Succeeded,
 		tag         = cmd.tag,
 		list_page   = op.Handle(page_given),
 		wiring_ring = op.Handle(ring_given),
@@ -643,20 +652,20 @@ process_module_name :: proc "contextless" (idx: int) -> string {
 
 @(private = "file")
 log_wiring_created :: proc "contextless" (plan: ^wiring_core.Row_Plan, number: u32) {
-	writer_name := process_module_name(plan.writer_index)
-	reader_name := process_module_name(plan.reader_index)
+	writer_name   := process_module_name(plan.writer_index)
+	reader_name   := process_module_name(plan.reader_index)
 	writer_module := value_kinds.module_name_field(writer_name)
 	reader_module := value_kinds.module_name_field(reader_name)
-	asker := plan.row.reader_end == .Asker
+	asker         := plan.row.reader_end == .Asker
 	switch {
 	case plan.row.writer_stream == .Log && asker:
-		system.log_fact(.Info, Log_Wired_To_Asker{wiring_number = u64(number), writer_module = writer_module, reader_module = reader_module})
+		system.log_fact(.Info, Log_Wired_To_Asker {wiring_number = u64(number), writer_module = writer_module, reader_module = reader_module})
 	case plan.row.writer_stream == .Log:
-		system.log_fact(.Info, Log_Wired{wiring_number = u64(number), writer_module = writer_module, reader_module = reader_module})
+		system.log_fact(.Info, Log_Wired {wiring_number = u64(number), writer_module = writer_module, reader_module = reader_module})
 	case asker:
-		system.log_fact(.Info, Output_Wired_To_Asker{writer_output = u64(plan.row.writer_index), wiring_number = u64(number), writer_module = writer_module, reader_module = reader_module})
+		system.log_fact(.Info, Output_Wired_To_Asker {writer_output = u64(plan.row.writer_index), wiring_number = u64(number), writer_module = writer_module, reader_module = reader_module})
 	case:
-		system.log_fact(.Info, Output_Wired{writer_output = u64(plan.row.writer_index), wiring_number = u64(number), writer_module = writer_module, reader_module = reader_module})
+		system.log_fact(.Info, Output_Wired {writer_output = u64(plan.row.writer_index), wiring_number = u64(number), writer_module = writer_module, reader_module = reader_module})
 	}
 }
 
@@ -668,7 +677,7 @@ handle_wire :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 	if st != .Succeeded {
 		return {outcome = st, tag = cmd.tag, error_record = refusal}
 	}
-	asker_idx := wire_work.asker_index
+	asker_idx    := wire_work.asker_index
 	asker_budget := process_handles[asker_idx].asker_budget
 	if asker_budget == 0 {
 		err := errors.error_make(.Budget_Hidden, .Pages)
@@ -682,7 +691,7 @@ handle_wire :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 	if make_status != .Succeeded {
 		close_row_objects(&obj, keep_end = false)
 		err.operation = i64(op_code)
-		err.found = 1
+		err.found     = 1
 		return {outcome = system.own_operation_outcome(make_status), tag = cmd.tag, error_record = call_outcome.record_explained(system.own_operation_outcome(make_status), err)}
 	}
 	slot, number, alloc_ok := wiring_core.wiring_slot_allocate(&state, asker_idx, plan)
@@ -696,7 +705,7 @@ handle_wire :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 	wiring_end_memory[slot] = obj.end_memory
 	keep_ring := plan.row.pace == .Always_Holds_Writer
 	if keep_ring {
-		wiring_ring_memory[slot] = obj.ring_memory
+		wiring_ring_memory[slot]   = obj.ring_memory
 		wiring_ring_capacity[slot] = plan.row.capacity
 	}
 	deliv_status := wiring_end_give(plan.writer_index, given_end_of_row(plan, &obj, true))
@@ -717,8 +726,8 @@ handle_wire :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 	wiring_core.wiring_mark_delivered(&state, slot, plan)
 	log_wiring_created(plan, number)
 	return {
-		outcome        = .Succeeded,
-		tag           = cmd.tag,
+		outcome = .Succeeded,
+		tag     = cmd.tag,
 		wiring_number = number,
 		asker_active  = u64(state.processes[asker_idx].wirings_asked),
 	}
@@ -734,37 +743,37 @@ handle_prepare_start_wiring :: proc "contextless" (cmd: ws.Command) -> ws.Respon
 	}
 	region_read_request()
 	request_copy.child_module_offset = cmd.module_offset
-	request_copy.child_module_size = cmd.module_size
+	request_copy.child_module_size   = cmd.module_size
 	st, refusal := wiring_core.plan_resolve(&state, image, list_copy[:], &request_copy, cmd.process, op_code, &prepared_batch.work, ring_room_callback, nil)
 	if st != .Succeeded {
 		return {outcome = st, tag = cmd.tag, error_record = refusal}
 	}
-	asker_idx := prepared_batch.work.asker_index
+	asker_idx    := prepared_batch.work.asker_index
 	asker_budget := process_handles[asker_idx].asker_budget
 	if asker_budget == 0 {
 		err := errors.error_make(.Budget_Hidden, .Pages)
 		err.operation = i64(op_code)
 		return {outcome = .Budget_Or_Capacity_Exhausted, tag = cmd.tag, error_record = call_outcome.record_explained(.Budget_Or_Capacity_Exhausted, err)}
 	}
-	batch_id := next_batch_id
-	next_batch_id = next_batch_id == max(u32) ? 1 : next_batch_id + 1
+	batch_id     := next_batch_id
+	next_batch_id = next_batch_id == max(u32) ?1: next_batch_id + 1
 	prepared_batch.active = true
-	prepared_batch.id = batch_id
-	response_staging = {batch_id = batch_id}
+	prepared_batch.id     = batch_id
+	response_staging      = {batch_id = batch_id}
 
 	// Phase 1: allocate every row's memory objects and wiring slot before
 	// giving any handle to the core, so a budget or slot refusal on a later
 	// row never leaves unclaimed handles in the core's handle table.
-	for number in 1 ..= prepared_batch.work.list.row_count {
+	for number in 1..=prepared_batch.work.list.row_count {
 		plan := &prepared_batch.work.plans[number - 1]
-		obj := &prepared_batch.objects[number - 1]
+		obj  := &prepared_batch.objects[number - 1]
 		err: errors.Error_Record
 		make_status := make_row_objects(asker_budget, plan, obj, &err, cmd.module_offset, cmd.module_size)
 		if make_status != .Succeeded {
 			close_row_objects(obj, keep_end = false)
 			abort_prepared_batch()
 			err.operation = i64(op_code)
-			err.found = i64(number)
+			err.found     = i64(number)
 			return {outcome = system.own_operation_outcome(make_status), tag = cmd.tag, error_record = call_outcome.record_explained(system.own_operation_outcome(make_status), err)}
 		}
 		slot, _, alloc_ok := wiring_core.wiring_slot_allocate(&state, asker_idx, plan)
@@ -781,11 +790,12 @@ handle_prepare_start_wiring :: proc "contextless" (cmd: ws.Command) -> ws.Respon
 			response_staging.asker_wiring_count += 1
 		}
 	}
+
 	// Phase 2: all rows fit; now give child handles to the core through
 	// SERVICE_RING so core passes them into system.process_start.
-	for number in 1 ..= prepared_batch.work.list.row_count {
+	for number in 1..=prepared_batch.work.list.row_count {
 		plan := &prepared_batch.work.plans[number - 1]
-		obj := &prepared_batch.objects[number - 1]
+		obj  := &prepared_batch.objects[number - 1]
 		if plan.writer_index == wiring_core.CHILD_PROCESS_INDEX && plan.row.writer_stream == .Log {
 			g_ring, g_st := system.give(core_ring_memory, obj.ring_memory, {.Read, .Write, .Give})
 			g_end: system.Handle
@@ -798,7 +808,7 @@ handle_prepare_start_wiring :: proc "contextless" (cmd: ws.Command) -> ws.Respon
 				rec.operation = i64(op_code)
 				return {outcome = system.own_operation_outcome(g_st), tag = cmd.tag, error_record = call_outcome.record_explained(system.own_operation_outcome(g_st), rec)}
 			}
-			response_staging.log_ring = u32(g_ring)
+			response_staging.log_ring      = u32(g_ring)
 			response_staging.log_end_words = u32(g_end)
 		} else if plan.writer_index == wiring_core.CHILD_PROCESS_INDEX {
 			given, g_st := give_child_end_to_core(given_end_of_row(plan, obj, true))
@@ -823,6 +833,7 @@ handle_prepare_start_wiring :: proc "contextless" (cmd: ws.Command) -> ws.Respon
 			response_staging.child_end_count += 1
 		}
 	}
+
 	region_write_response()
 	return {outcome = .Succeeded, tag = cmd.tag, batch_id = batch_id}
 }
@@ -830,21 +841,22 @@ handle_prepare_start_wiring :: proc "contextless" (cmd: ws.Command) -> ws.Respon
 @(private = "file")
 give_child_end_to_core :: proc "contextless" (end: output.Given_End) -> (given: output.Given_End, status: call_outcome.Call_Outcome) {
 	given = end
-	sources := [5]system.Handle{
+	sources := [5]system.Handle {
 		system.Handle(end.ring),
 		system.Handle(end.end_words),
 		system.Handle(end.terms),
 		system.Handle(end.description),
 		system.Handle(end.condition),
 	}
-	rights := [5]system.Rights{
+	rights := [5]system.Rights {
 		{.Read, .Write, .Give},
 		{.Read, .Give},
 		{.Read, .Give},
 		{.Read, .Give},
 		{.Read, .Give},
 	}
-	results := [5]^op.Handle{&given.ring, &given.end_words, &given.terms, &given.description, &given.condition}
+	results := [5]^op.Handle {&given.ring, &given.end_words, &given.terms, &given.description, &given.condition}
+
 	for source, idx in sources {
 		if source == 0 {
 			continue
@@ -855,6 +867,7 @@ give_child_end_to_core :: proc "contextless" (end: output.Given_End) -> (given: 
 		}
 		results[idx]^ = op.Handle(h)
 	}
+
 	return given, .Succeeded
 }
 
@@ -867,19 +880,20 @@ handle_commit_start_wiring :: proc "contextless" (cmd: ws.Command) -> ws.Respons
 		abort_prepared_batch()
 		return {outcome = .Nothing_Has_That_Name, tag = cmd.tag, error_record = errors.error_make(.Absent, .Processes)}
 	}
-	asker_idx := prepared_batch.work.asker_index
+	asker_idx       := prepared_batch.work.asker_index
 	response_staging = {batch_id = prepared_batch.id}
 	// The rows that reached both sides: a pair whose source did not reach
 	// the collector names a wiring that it does not hold, so it ends too.
 	delivered: [output.WIRING_LIST_ROW_LIMIT]bool
-	for number in 1 ..= prepared_batch.work.list.row_count {
+
+	for number in 1..=prepared_batch.work.list.row_count {
 		plan := &prepared_batch.work.plans[number - 1]
-		obj := &prepared_batch.objects[number - 1]
+		obj  := &prepared_batch.objects[number - 1]
 		slot := plan.allocated_slot
 		pair: u32
 		if plan.paired {
 			source := &prepared_batch.work.plans[plan.row.paired_row - 1]
-			pair = source.allocated_number
+			pair    = source.allocated_number
 		}
 		wiring_core.wiring_bind_child(&state, slot, child_idx)
 		if plan.writer_index == wiring_core.CHILD_PROCESS_INDEX {
@@ -900,7 +914,7 @@ handle_commit_start_wiring :: proc "contextless" (cmd: ws.Command) -> ws.Respons
 		}
 		keep_ring := plan.row.pace == .Always_Holds_Writer
 		if keep_ring {
-			wiring_ring_memory[slot] = obj.ring_memory
+			wiring_ring_memory[slot]   = obj.ring_memory
 			wiring_ring_capacity[slot] = plan.row.capacity
 		}
 		close_row_objects(obj, keep_end = true, keep_ring = keep_ring)
@@ -922,12 +936,13 @@ handle_commit_start_wiring :: proc "contextless" (cmd: ws.Command) -> ws.Respons
 			response_staging.asker_wiring_count += 1
 		}
 	}
+
 	if state.processes[child_idx].ends_given - state.processes[child_idx].log_ends_given > 0 {
 		// Keep completions the child may already have written for its start ends.
 		_ = wiring_ring_hold(child_idx, drop_stale = false)
 	}
 	region_write_response()
-	asker_active := u64(state.processes[asker_idx].wirings_asked)
+	asker_active  := u64(state.processes[asker_idx].wirings_asked)
 	prepared_batch = {}
 	return {outcome = .Succeeded, tag = cmd.tag, asker_active = asker_active}
 }
@@ -958,11 +973,13 @@ handle_revoke_asker :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 	count := wiring_core.revoke_asker_apply(&state, cmd.process, actions) or {
 		return {outcome = .Succeeded, tag = cmd.tag, ended_count = 0}
 	}
-	for idx in 0 ..< count {
+
+	for idx in 0..<count {
 		act := actions[idx]
 		end_words_write_and_wake(act.wiring_slot, act.end_word)
 		wiring_slot_handles_close(act.wiring_slot)
 	}
+
 	return {outcome = .Succeeded, tag = cmd.tag, ended_count = u64(count)}
 }
 
@@ -973,8 +990,8 @@ handle_query :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 		return {outcome = .Operation_Unsupported, tag = cmd.tag, error_record = errors.error_make(.Unsupported)}
 	case .Machine_Totals:
 		return {
-			outcome       = .Succeeded,
-			tag          = cmd.tag,
+			outcome = .Succeeded,
+			tag     = cmd.tag,
 			query_values = {u64(state.wirings_running), wiring_core.registered_process_count(&state), u64(state.list_page_holders)},
 		}
 	case .Asker_Count:
@@ -994,16 +1011,18 @@ handle_query :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 @(private = "file")
 stops_drain :: proc "contextless" () {
 	actions := stop_actions
+
 	for record in system.receive(&stops_ring.commands) {
 		notice := ws.stop_notice_from_record(record) or {
-			system.log_fact(.Warning, Stop_Notice_Refused{notice_kind = u64(record.kind)})
+			system.log_fact(.Warning, Stop_Notice_Refused {notice_kind = u64(record.kind)})
 			continue
 		}
 		count, proc_idx, matched := wiring_core.process_stop_apply(&state, notice, actions)
 		if !matched {
 			continue
 		}
-		for i in 0 ..< count {
+
+		for i in 0..<count {
 			act := actions[i]
 			switch act.kind {
 			case .Detach:
@@ -1012,6 +1031,7 @@ stops_drain :: proc "contextless" () {
 				wiring_slot_handles_close(act.wiring_slot)
 			}
 		}
+
 		ph := &process_handles[proc_idx]
 		if ph.wiring_ring.head != nil {
 			system.ring_close(&ph.wiring_ring)
@@ -1027,14 +1047,14 @@ stops_drain :: proc "contextless" () {
 
 @(private = "file")
 asker_wirings_snapshot :: proc "contextless" () {
-	for i in 0 ..< len(state.processes) {
+	for i in 0..<len(state.processes) {
 		process_handles[i].had_wirings = state.processes[i].active && state.processes[i].wirings_asked > 0
 	}
 }
 
 @(private = "file")
 asker_wirings_notify_emptied :: proc "contextless" () {
-	for i in 0 ..< len(state.processes) {
+	for i in 0..<len(state.processes) {
 		if process_handles[i].had_wirings && state.processes[i].active && state.processes[i].wirings_asked == 0 {
 			_ = system.send(&core_ring.completions, ws.asker_wirings_empty_to_record(state.processes[i].id))
 		}
@@ -1043,12 +1063,13 @@ asker_wirings_notify_emptied :: proc "contextless" () {
 
 @(private = "file")
 process_completions_drain :: proc "contextless" () {
-	for proc_idx in 0 ..< len(state.processes) {
+	for proc_idx in 0..<len(state.processes) {
 		ph := &process_handles[proc_idx]
 		if !state.processes[proc_idx].active || ph.wiring_ring.head == nil {
 			continue
 		}
-		for _ in 0 ..< system.records_of_turn(&ph.wiring_ring.completions) {
+
+		for _ in 0..<system.records_of_turn(&ph.wiring_ring.completions) {
 			rec := system.receive(&ph.wiring_ring.completions) or_break
 			act := wiring_core.wiring_completion_apply(&state, proc_idx, rec)
 			switch act.effect {
@@ -1057,18 +1078,18 @@ process_completions_drain :: proc "contextless" () {
 				end_words_write_and_wake(act.wiring_slot, act.end_word)
 			case .End_Wiring:
 				if act.end_word == .Refused {
-					system.log_fact(.Info, Wiring_End_Refused{wiring_number = u64(act.wiring_number), process_module = value_kinds.module_name_field(process_module_name(proc_idx))})
+					system.log_fact(.Info, Wiring_End_Refused {wiring_number = u64(act.wiring_number), process_module = value_kinds.module_name_field(process_module_name(proc_idx))})
 				}
 				end_words_write_and_wake(act.wiring_slot, act.end_word)
 				wiring_slot_handles_close(act.wiring_slot)
 			case .Unknown_Word:
 				ph.unknown_wiring_words += 1
 				if ph.unknown_wiring_words == 1 {
-					system.log_fact(.Info, Unknown_Wiring_Word{process_module = value_kinds.module_name_field(process_module_name(proc_idx))})
+					system.log_fact(.Info, Unknown_Wiring_Word {process_module = value_kinds.module_name_field(process_module_name(proc_idx))})
 				}
 			case .Dropped_Word:
 				if act.first_drop {
-					system.log_fact(.Info, Wiring_Word_Dropped{wiring_number = u64(act.wiring_number), process_module = value_kinds.module_name_field(process_module_name(proc_idx))})
+					system.log_fact(.Info, Wiring_Word_Dropped {wiring_number = u64(act.wiring_number), process_module = value_kinds.module_name_field(process_module_name(proc_idx))})
 				}
 			}
 		}
@@ -1079,9 +1100,9 @@ process_completions_drain :: proc "contextless" () {
 core_commands_serve :: proc "contextless" () {
 	for record in system.receive(&core_ring.commands) {
 		cmd := ws.command_from_record(record) or {
-			resp := ws.Response{
-				outcome      = .Operation_Unsupported,
-				tag          = record.tag,
+			resp := ws.Response {
+				outcome = .Operation_Unsupported,
+				tag     = record.tag,
 				error_record = errors.error_make(.Unsupported, .None, 0, i64(record.kind)),
 			}
 			_ = system.send(&core_ring.completions, ws.response_to_record(resp, .Wire))
@@ -1120,54 +1141,55 @@ core_commands_serve :: proc "contextless" () {
 // context handles, then serves stops notices, process wiring completions,
 // and core commands forever.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	core_ring_memory = ctx.handles[ws.SERVICE_RING]
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	core_ring_memory  = ctx.handles[ws.SERVICE_RING]
 	stops_ring_memory = ctx.handles[ws.SERVICE_STOPS_RING]
-	image_memory := ctx.handles[ws.SERVICE_IMAGE]
-	region_memory := ctx.handles[ws.SERVICE_REGION]
-	image_size := ctx.values[ws.VALUE_IMAGE_SIZE]
+	image_memory     := ctx.handles[ws.SERVICE_IMAGE]
+	region_memory    := ctx.handles[ws.SERVICE_REGION]
+	image_size       := ctx.values[ws.VALUE_IMAGE_SIZE]
 
 	status: call_outcome.Call_Outcome
 	core_ring, status = system.ring_open(core_ring_memory, receive_handles = true)
 	if status != .Succeeded {
-		system.log_fact(.Error, No_Service_Ring{})
+		system.log_fact(.Error, No_Service_Ring {})
 		system.stop(.Failed)
 	}
 	stops_ring, status = system.ring_open(stops_ring_memory)
 	if status != .Succeeded {
-		system.log_fact(.Error, No_Stops_Ring{})
+		system.log_fact(.Error, No_Stops_Ring {})
 		system.stop(.Failed)
 	}
 	img_kind, img_rights, _ := system.handle_state(image_memory)
 	if img_kind != .Memory || !ws.attenuated_rights_allowed(.Read_Only_Image, img_rights) || image_size == 0 {
-		system.log_fact(.Error, No_Boot_Image{})
+		system.log_fact(.Error, No_Boot_Image {})
 		system.stop(.Failed)
 	}
 	img_addr, img_status := system.memory_map(image_memory, {})
 	if img_status != .Succeeded {
-		system.log_fact(.Error, Boot_Image_Not_Mapped{})
+		system.log_fact(.Error, Boot_Image_Not_Mapped {})
 		system.stop(.Failed)
 	}
 	image = ([^]u8)(img_addr)[:image_size]
 
 	reg_pages, reg_size_status := system.memory_size(region_memory)
 	if reg_size_status != .Succeeded || reg_pages < ws.SERVICE_REGION_PAGES {
-		system.log_fact(.Error, Transfer_Region_Too_Small{})
+		system.log_fact(.Error, Transfer_Region_Too_Small {})
 		system.stop(.Failed)
 	}
 	reg_addr, reg_map_status := system.memory_map(region_memory, {.Write})
 	if reg_map_status != .Succeeded {
-		system.log_fact(.Error, Transfer_Region_Not_Mapped{})
+		system.log_fact(.Error, Transfer_Region_Not_Mapped {})
 		system.stop(.Failed)
 	}
 	region = ([^]u8)(reg_addr)[:ws.SERVICE_REGION_SIZE]
 
 	wiring_core.state_init(&state, wiring_tables_port()) // wiring_tables.odin
-	system.log_fact(.Info, Ready{image_bytes = image_size})
+	system.log_fact(.Info, Ready {image_bytes = image_size})
 
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
 		wait := system.wait_begin(&wiring_wait.set)
 		// Serve core commands (Register_Process, Commit_Start_Wiring) before
@@ -1183,7 +1205,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 		system.wait_records(&wait, &stops_ring.commands)
 		system.wait_records(&wait, &core_ring.commands)
-		for proc_idx in 0 ..< len(state.processes) {
+
+		for proc_idx in 0..<len(state.processes) {
 			// Each ring fits a set that the budget paid. A set that the
 			// budget did not pay keeps its places, and the rings past them
 			// are not waited on: wait_set_room wrote why on the log.
@@ -1195,6 +1218,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				system.wait_records(&wait, &ph.wiring_ring.completions)
 			}
 		}
+
 		deadline := system.WAIT_FOREVER
 		if next_deadline, watched := wiring_core.wiring_stall_next_deadline(&state, system.time(), STALL_POLL_INTERVAL_MS); watched {
 			deadline = next_deadline
@@ -1210,7 +1234,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 @(private = "file")
 stall_rings_check :: proc "contextless" () {
 	now_ms := system.time()
-	for slot in 0 ..< len(state.wirings) {
+
+	for slot in 0..<len(state.wirings) {
 		kept := &state.wirings[slot]
 		if !kept.active || !kept.asked_counted || kept.pace != .Always_Holds_Writer {
 			continue
@@ -1224,19 +1249,21 @@ stall_rings_check :: proc "contextless" () {
 		if status != .Succeeded {
 			continue
 		}
-		head := (^ring.Head)(address)
+		head  := (^ring.Head)(address)
 		write := intrinsics.atomic_load_explicit(&head.commands.write, .Acquire)
-		read := intrinsics.atomic_load_explicit(&head.commands.read, .Acquire)
+		read  := intrinsics.atomic_load_explicit(&head.commands.read, .Acquire)
 		system.memory_unmap(address)
 		ring_full := (write - read) >= capacity
 		wiring_core.wiring_stall_observe(&state, slot, ring_full, read, now_ms)
 	}
+
 	actions := stop_actions
 	revoked := wiring_core.wiring_stall_expire(&state, now_ms, actions)
-	for i in 0 ..< revoked {
+
+	for i in 0..<revoked {
 		act := actions[i]
 		end_words_write_and_wake(act.wiring_slot, act.end_word)
 		wiring_slot_handles_close(act.wiring_slot)
-		system.log_fact(.Warning, Stalled_Wiring_Revoked{wiring_number = u64(act.wiring_number)})
+		system.log_fact(.Warning, Stalled_Wiring_Revoked {wiring_number = u64(act.wiring_number)})
 	}
 }

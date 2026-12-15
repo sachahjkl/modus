@@ -45,7 +45,7 @@ levels := Level.[{" info    ", .Good}, {" info    ", .Good}, {" debug   ", .Dim}
 names := string.["scheduler ", "memory    ", "ring      ", "compositor", "storage   ", "network   ", "loader    ", "terminal  "]
 
 @(rodata)
-texts := string .[
+texts := string.[
 	"  the thread 4 took the processor 2 after a wait of 12 microseconds",
 	"  a memory object of 64 pages returned to its budget",
 	"  one wake for 2048 records: the reader continued",
@@ -64,20 +64,23 @@ texts := string .[
 // while paused it waits for a key with no processor use. With no terminal,
 // it writes `flood: no terminal` and stops with `Refused`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	output, ok := terminal.open(ctx)
 	if !ok {
-		system.log_fact(.Info, No_Terminal{})
+		system.log_fact(.Info, No_Terminal {})
 		system.stop(.Refused)
 	}
-	system.log_fact(.Info, Running{})
+	system.log_fact(.Info, Running {})
 	digits: [10]u8
+
 	for &digit in digits {
 		digit = '0'
 	}
+
 	for number: u64 = 1;; number += 1 {
 		if number % KEY_LINES == 0 {
 			paused := false
+
 			for {
 				pressed, has_key := terminal.key(&output)
 				if has_key && pressed.character == ' ' {
@@ -85,10 +88,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					if paused {
 						terminal.status(&output, "lines written", number % ROUND, ROUND, {tone = u8(terminal.Tone.Warning)})
 						terminal.edit(&output, "the lines wait: the key Space continues", style = {tone = u8(terminal.Tone.Warning)})
-						system.log_fact(.Info, Lines_Paused{last_line = number - 1})
+						system.log_fact(.Info, Lines_Paused {last_line = number - 1})
 					} else {
 						terminal.edit(&output, "")
-						system.log_fact(.Info, Lines_Continue{})
+						system.log_fact(.Info, Lines_Continue {})
 					}
 				}
 				if has_key {
@@ -102,6 +105,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				system.wait_end(&wait)
 			}
 		}
+
 		// Add 1 to the decimal number.
 		for place := len(digits) - 1; place >= 0; place -= 1 {
 			if digits[place] != '9' {
@@ -110,11 +114,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			}
 			digits[place] = '0'
 		}
+
 		level := levels[number * 7 / 3 % len(levels)]
 		terminal.line(
 			&output,
 			{string(digits[:]), {tone = u8(terminal.Tone.Number)}},
-			{level.text, {tone = u8(level.tone), flags = level.tone == .Bad ? {.Reverse} : {}}},
+			{level.text, {tone = u8(level.tone), flags = level.tone == .Bad ? {.Reverse}: {}}},
 			{names[number / 3 % len(names)], {tone = u8(terminal.Tone.Accent)}},
 			{texts[number * 5 / 2 % len(texts)], {}},
 		)

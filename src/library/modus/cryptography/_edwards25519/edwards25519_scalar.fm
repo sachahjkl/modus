@@ -16,7 +16,7 @@ SC_ELL := field.Non_Montgomery_Domain_Field_Element {
 }
 
 sc_set_u64 :: proc "contextless" (sc: ^Scalar, i: u64) {
-	tmp := field.Non_Montgomery_Domain_Field_Element{i, 0, 0, 0}
+	tmp := field.Non_Montgomery_Domain_Field_Element {i, 0, 0, 0}
 	field.fe_to_montgomery(sc, &tmp)
 
 	zero_explicit(&tmp, size_of(tmp))

@@ -37,21 +37,21 @@ Net_Frame_Ring :: struct {
 }
 
 Linux_Virtio_Net :: struct {
-	enabled:      bool,
-	transport:    Mmio_Transport,
-	mac:          [6]u8,
-	link_up:      bool,
-	tx_ring:      Net_Frame_Ring, // Guest -> Host Ethernet frames.
-	rx_ring:      Net_Frame_Ring, // Host -> Guest Ethernet frames waiting for RX buffers.
-	tx_frames:    u64,
-	tx_dropped:   u64,
-	rx_frames:    u64,
-	rx_dropped:   u64,
+	enabled:    bool,
+	transport:  Mmio_Transport,
+	mac:        [6]u8,
+	link_up:    bool,
+	tx_ring:    Net_Frame_Ring, // Guest -> Host Ethernet frames.
+	rx_ring:    Net_Frame_Ring, // Host -> Guest Ethernet frames waiting for RX buffers.
+	tx_frames:  u64,
+	tx_dropped: u64,
+	rx_frames:  u64,
+	rx_dropped: u64,
 	rx_too_small: u64,
 	chain:        [MMIO_CHAIN_MAX_BUFFERS]Mmio_Chain_Buffer,
 }
 
-DEFAULT_LINUX_NET_MAC :: [6]u8{0x02, 0x4D, 0x4F, 0x44, 0x55, 0x53}
+DEFAULT_LINUX_NET_MAC :: [6]u8 {0x02, 0x4D, 0x4F, 0x44, 0x55, 0x53}
 
 virtio_net_init :: proc "contextless" (dev: ^Linux_Virtio_Net, mac: [6]u8 = DEFAULT_LINUX_NET_MAC, link_up := true) {
 	if dev == nil {
@@ -60,7 +60,7 @@ virtio_net_init :: proc "contextless" (dev: ^Linux_Virtio_Net, mac: [6]u8 = DEFA
 	dev^ = {}
 	mmio_transport_init(&dev.transport, VIRTIO_ID_NET, 2)
 	dev.enabled = true
-	dev.mac = mac
+	dev.mac     = mac
 	dev.link_up = link_up
 }
 
@@ -73,7 +73,7 @@ virtio_net_config_byte :: proc "contextless" (dev: ^Linux_Virtio_Net, index: u64
 	if index < 6 {
 		return dev.mac[index]
 	}
-	status := dev.link_up ? VIRTIO_NET_S_LINK_UP : u16(0)
+	status := dev.link_up ?VIRTIO_NET_S_LINK_UP: u16(0)
 	if index == 6 {
 		return u8(status & 0xFF)
 	}
@@ -91,11 +91,13 @@ virtio_net_mmio_read :: proc "contextless" (dev: ^Linux_Virtio_Net, offset: u64,
 		return mmio_transport_read(&dev.transport, virtio_net_features(), offset)
 	}
 	cfg := offset - guest_os.VIRTIO_CONFIG_OFFSET
-	n := min(u64(size), u64(4))
+	n   := min(u64(size), u64(4))
 	val := u32(0)
-	for i in u64(0) ..< n {
+
+	for i in u64(0)..<n {
 		val |= u32(virtio_net_config_byte(dev, cfg + i)) << (i * 8)
 	}
+
 	return val
 }
 
@@ -116,13 +118,13 @@ frame_ring_pop :: proc "contextless" (ring: ^Net_Frame_Ring, out: []u8) -> (n: i
 	if ring == nil || ring.count == 0 {
 		return 0, false
 	}
-	slot := &ring.slots[ring.head]
+	slot      := &ring.slots[ring.head]
 	frame_len := int(slot.length)
 	if frame_len > len(out) {
 		return 0, false
 	}
 	copy(out[:frame_len], slot.bytes[:frame_len])
-	ring.head = (ring.head + 1) % NET_FRAME_RING_SLOTS
+	ring.head   = (ring.head + 1) % NET_FRAME_RING_SLOTS
 	ring.count -= 1
 	return frame_len, true
 }
@@ -146,6 +148,7 @@ virtio_net_deliver_rx :: proc "contextless" (dev: ^Linux_Virtio_Net, memory: gue
 	if !q.ready {
 		return 0
 	}
+
 	for dev.rx_ring.count > 0 {
 		head, count, found, malformed := mmio_vq_pop_chain(q, memory, dev.chain[:])
 		if malformed {
@@ -155,10 +158,10 @@ virtio_net_deliver_rx :: proc "contextless" (dev: ^Linux_Virtio_Net, memory: gue
 		if !found {
 			return delivered
 		}
-		chain := dev.chain[:count]
-		_, writable := mmio_chain_totals(chain)
-		slot := &dev.rx_ring.slots[dev.rx_ring.head]
-		frame_len := int(slot.length)
+		chain        := dev.chain[:count]
+		_, writable  := mmio_chain_totals(chain)
+		slot         := &dev.rx_ring.slots[dev.rx_ring.head]
+		frame_len    := int(slot.length)
 		total_needed := u64(VIRTIO_NET_HDR_BYTES + frame_len)
 		if writable < total_needed {
 			dev.rx_too_small += 1
@@ -171,14 +174,15 @@ virtio_net_deliver_rx :: proc "contextless" (dev: ^Linux_Virtio_Net, memory: gue
 		hdr: [VIRTIO_NET_HDR_BYTES]u8
 		_ = mmio_chain_write_bytes(memory, chain, 0, hdr[:])
 		_ = mmio_chain_write_bytes(memory, chain, u64(VIRTIO_NET_HDR_BYTES), slot.bytes[:frame_len])
-		dev.rx_ring.head = (dev.rx_ring.head + 1) % NET_FRAME_RING_SLOTS
+		dev.rx_ring.head   = (dev.rx_ring.head + 1) % NET_FRAME_RING_SLOTS
 		dev.rx_ring.count -= 1
-		dev.rx_frames += 1
-		delivered += 1
+		dev.rx_frames     += 1
+		delivered         += 1
 		if !mmio_vq_push_used(&dev.transport, q, memory, head, u32(total_needed)) {
 			return delivered
 		}
 	}
+
 	return delivered
 }
 
@@ -200,7 +204,8 @@ linux_net_rx_push :: proc "contextless" (dev: ^Linux_Virtio_Net, memory: guest_o
 @(private = "file")
 virtio_net_serve_tx :: proc "contextless" (dev: ^Linux_Virtio_Net, memory: guest_os.Guest_Memory) {
 	q := &dev.transport.queues[VIRTIO_NET_QUEUE_TX]
-	for _ in u32(0) ..< MMIO_VQ_MAX_SIZE {
+
+	for _ in u32(0)..<MMIO_VQ_MAX_SIZE {
 		head, count, found, malformed := mmio_vq_pop_chain(q, memory, dev.chain[:])
 		if malformed {
 			mmio_transport_fail(&dev.transport)
@@ -209,7 +214,7 @@ virtio_net_serve_tx :: proc "contextless" (dev: ^Linux_Virtio_Net, memory: guest
 		if !found {
 			return
 		}
-		chain := dev.chain[:count]
+		chain       := dev.chain[:count]
 		readable, _ := mmio_chain_totals(chain)
 		if readable < u64(VIRTIO_NET_HDR_BYTES) {
 			mmio_transport_fail(&dev.transport)

@@ -38,37 +38,45 @@ frecency_decay :: proc(t: ^testing.T) {
 	frecency_note_use(&table, {"other"})
 	testing.expect_value(t, frecency_score(&table, "old"), FRECENCY_USE_WEIGHT - FRECENCY_USE_WEIGHT / 32)
 	expected: u32 = FRECENCY_USE_WEIGHT - FRECENCY_USE_WEIGHT / 32
-	uses := 1
+	uses         := 1
+
 	for frecency_score(&table, "old") > FRECENCY_USE_WEIGHT / 2 {
 		frecency_note_use(&table, {})
 		expected -= (expected + 31) / 32
 		testing.expect_value(t, frecency_score(&table, "old"), expected)
 		uses += 1
 	}
+
 	testing.expect_value(t, uses, 22)
 	testing.expect_value(t, frecency_score(&table, "old"), 501)
 	// The bonus follows the score down: 501 >> 7 is 3, of bit length 2.
 	testing.expect_value(t, frecency_bonus(&table, "old"), 2)
+
 	for frecency_score(&table, "old") > 0 {
 		frecency_note_use(&table, {})
 		uses += 1
 	}
+
 	// The rounding up takes the score to 0, and the name leaves; "other",
 	// used one use later, is still there.
 	testing.expect_value(t, uses, 128)
 	testing.expect_value(t, table.count, 1)
 	testing.expect(t, frecency_score(&table, "other") > 0, "the name used later stays")
+
 	// From the highest score, a name that is never used again leaves
 	// after at most 260 uses.
-	for _ in 0 ..< 2000 {
+	for _ in 0..<2000 {
 		frecency_note_use(&table, {"top"})
 	}
+
 	testing.expect_value(t, frecency_score(&table, "top"), 32737)
 	left_after := 0
+
 	for frecency_score(&table, "top") > 0 {
 		frecency_note_use(&table, {})
 		left_after += 1
 	}
+
 	testing.expect(t, left_after <= 260, "the highest score leaves after at most 260 uses")
 }
 
@@ -80,23 +88,29 @@ frecency_bound :: proc(t: ^testing.T) {
 	table: Frecency
 	names: [FRECENCY_CAPACITY + 40]string
 	buffer: [FRECENCY_CAPACITY + 40][8]u8
-	for index in 0 ..< len(names) {
+
+	for index in 0..<len(names) {
 		buffer[index] = {'n', 'a', 'm', 'e', u8('a' + index / 26 % 26), u8('a' + index % 26), 0, 0}
-		names[index] = string(buffer[index][:6])
+		names[index]  = string(buffer[index][:6])
 	}
+
 	for name in names {
 		frecency_note_use(&table, {name})
 		testing.expect(t, table.count <= FRECENCY_CAPACITY, "the table stays in its bound")
 	}
+
 	testing.expect_value(t, table.count, FRECENCY_CAPACITY)
 	testing.expect_value(t, frecency_score(&table, names[0]), 0) // The oldest left first.
 	testing.expect_value(t, frecency_score(&table, names[len(names) - 1]), FRECENCY_USE_WEIGHT)
-	for index in 1 ..< table.count {
+
+	for index in 1..<table.count {
 		testing.expect(t, table.entries[index - 1].key < table.entries[index].key, "the keys stay in order")
 	}
-	for _ in 0 ..< 5000 {
+
+	for _ in 0..<5000 {
 		frecency_note_use(&table, {"often"})
 	}
+
 	score := frecency_score(&table, "often")
 	testing.expect(t, score < FRECENCY_SCORE_LIMIT && score > FRECENCY_SCORE_LIMIT - FRECENCY_USE_WEIGHT, "the score stays under its limit")
 	testing.expect_value(t, frecency_bonus(&table, "often"), FRECENCY_BONUS_LIMIT)
@@ -107,10 +121,13 @@ frecency_bound :: proc(t: ^testing.T) {
 	testing.expect_value(t, table.count, FRECENCY_NAMES_PER_USE)
 	testing.expect_value(t, frecency_score(&table, names[FRECENCY_NAMES_PER_USE]), 0)
 	table = {}
+
 	for name in names[:FRECENCY_CAPACITY] {
 		frecency_note_use(&table, {name})
 	}
+
 	frecency_note_use(&table, names[FRECENCY_CAPACITY:][:FRECENCY_NAMES_PER_USE])
+
 	for name in names[FRECENCY_CAPACITY:][:FRECENCY_NAMES_PER_USE] {
 		testing.expect_value(t, frecency_score(&table, name), FRECENCY_USE_WEIGHT)
 	}
@@ -129,12 +146,13 @@ frecency_hostile_counts :: proc(t: ^testing.T) {
 		frecency_note_use(&table, {"a"})
 		testing.expect(t, table.count >= 0 && table.count <= FRECENCY_CAPACITY, "the count is in its bounds")
 	}
+
 	table: Frecency
 	frecency_note_use(&table, {"a"})
 	table.entries[0].score = max(u32)
 	frecency_note_use(&table, {"a"})
 	testing.expect(t, frecency_score(&table, "a") < FRECENCY_SCORE_LIMIT, "a score past the limit comes back under it")
-	table = {}
+	table       = {}
 	table.count = 2
 	table.entries[1] = {key = frecency_key("b"), score = 5000}
 	frecency_note_use(&table, {})
@@ -200,19 +218,23 @@ frecency_in_the_ranking :: proc(t: ^testing.T) {
 	frecency_note_use(&table, {"monitor.counts"})
 	names := string.["monitor.count", "monitor.counts", "manual.replacements"]
 	candidates: [len(names)]Candidate
+
 	for name, index in names {
 		candidates[index] = {name = name, bonus = frecency_bonus(&table, name)}
 	}
+
 	ranked: [RANKED_CAPACITY]Ranked
 	kept, _ := rank_candidates("mcnt", candidates[:], ranked[:])
 	testing.expect_value(t, kept, 3)
 	// monitor.count and monitor.counts have one score: the used one comes first.
 	testing.expect_value(t, candidates[ranked[0].candidate].name, "monitor.counts")
 	testing.expect_value(t, ranked[0].score, 123 + 4)
+
 	// The bonus does not pass 29 points of match.
-	for _ in 0 ..< 100 {
+	for _ in 0..<100 {
 		frecency_note_use(&table, {"manual.replacements"})
 	}
+
 	candidates[2].bonus = frecency_bonus(&table, "manual.replacements")
 	testing.expect_value(t, candidates[2].bonus, FRECENCY_BONUS_LIMIT)
 	kept, _ = rank_candidates("mcnt", candidates[:], ranked[:])
@@ -234,7 +256,7 @@ frecency_bonus_thresholds_and_eviction_tie :: proc(t: ^testing.T) {
 		score: u32,
 		bonus: u8,
 	}
-	thresholds := Threshold .[
+	thresholds := Threshold.[
 		{0, 0},
 		{127, 0},
 		{128, 1},
@@ -254,21 +276,24 @@ frecency_bonus_thresholds_and_eviction_tie :: proc(t: ^testing.T) {
 	table: Frecency
 	table.count = 1
 	table.entries[0].key = frecency_key("x")
+
 	for item in thresholds {
 		table.entries[0].score = item.score
 		testing.expect(t, frecency_bonus(&table, "x") == item.bonus, "score %d gives bonus %d, not %d")
 	}
 
 	// Fill a table with equal scores: the first entry in key order leaves.
-	table = {}
+	table       = {}
 	table.count = FRECENCY_CAPACITY
-	for index in 0 ..< FRECENCY_CAPACITY {
+
+	for index in 0..<FRECENCY_CAPACITY {
 		table.entries[index] = {key = u64(index + 10), score = 500}
 	}
+
 	frecency_note_use(&table, {"evictor"})
 	testing.expect_value(t, table.count, FRECENCY_CAPACITY)
 	// Key 10 had the lowest key among equal scores and left; key 11 stayed.
-	_, found_first := frecency_find(&table, 10)
+	_, found_first  := frecency_find(&table, 10)
 	_, found_second := frecency_find(&table, 11)
 	testing.expect(t, !found_first, "the first key among equal lowest scores leaves")
 	testing.expect(t, found_second, "the next key stays")

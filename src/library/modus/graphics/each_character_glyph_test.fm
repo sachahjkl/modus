@@ -45,19 +45,21 @@ PRINTABLE_LAST :: 126
 each_printable_character_draws_its_own_glyph_in_each_face :: proc(t: ^testing.T) {
 	sync.spin_lock_acquire(&fallback_test_lock)
 	defer sync.spin_lock_release(&fallback_test_lock)
-	faces := Face_Font .[
+	faces := Face_Font.[
 		{.Interface, .B612, b612_file},
 		{.Interface_Bold, .B612_Bold, b612_bold_file},
 		{.Cells, .Paper_Mono, paper_mono_file},
 		{.Cells_Bold, .Paper_Mono_Semibold, paper_mono_semibold_file},
 	]
+
 	for item in faces {
 		glyphs := test_glyphs_of(t, item.face)
 		defer test_glyphs_free(glyphs)
-		for scale in 1 ..= TEST_SCALE_COUNT {
-			for position in 0 ..< glyphs.position_count {
-				for first in rune(PRINTABLE_FIRST) ..= PRINTABLE_LAST {
-					for second in first + 1 ..= PRINTABLE_LAST {
+
+		for scale in 1..=TEST_SCALE_COUNT {
+			for position in 0..<glyphs.position_count {
+				for first in rune(PRINTABLE_FIRST)..=PRINTABLE_LAST {
+					for second in first + 1..=PRINTABLE_LAST {
 						testing.expect(t, !glyphs_equal(glyphs, first, second, scale, position), "two printable characters draw one glyph")
 					}
 				}
@@ -75,16 +77,18 @@ the_drawing_maps_each_printable_character_as_its_font_file :: proc(t: ^testing.T
 	outline_slab := fallback_open_for_test(t)
 	defer if len(outline_slab) > 0 { _ = os.memory_free(outline_slab) }
 	defer text_rendering.state = {}
-	faces := Face_Font .[
+	faces := Face_Font.[
 		{.Interface, .B612, b612_file},
 		{.Interface_Bold, .B612_Bold, b612_bold_file},
 		{.Cells, .Paper_Mono, paper_mono_file},
 		{.Cells_Bold, .Paper_Mono_Semibold, paper_mono_semibold_file},
 	]
+
 	for item in faces {
 		file, problem := vector_font.font_open(item.bytes)
 		testing.expect(t, problem == .None, "the font file does not open")
-		for character in rune(PRINTABLE_FIRST) ..= PRINTABLE_LAST {
+
+		for character in rune(PRINTABLE_FIRST)..=PRINTABLE_LAST {
 			font, index := text_rendering.font_glyph_of(item.face, character)
 			expected, expected_problem := vector_font.glyph_of(&file, character)
 			testing.expect(t, expected_problem == .None && expected != 0, "the font file has no glyph")
@@ -97,7 +101,7 @@ the_drawing_maps_each_printable_character_as_its_font_file :: proc(t: ^testing.T
 // the same words.
 @(private = "file")
 glyphs_equal :: proc(glyphs: ^Test_Glyphs, first, second: rune, scale, position: int) -> bool {
-	first_entry, first_words, _ := test_glyph(glyphs, first, scale, position)
+	first_entry, first_words, _   := test_glyph(glyphs, first, scale, position)
 	second_entry, second_words, _ := test_glyph(glyphs, second, scale, position)
 	if first_entry.width != second_entry.width || first_entry.row_count != second_entry.row_count {
 		return false
@@ -106,11 +110,13 @@ glyphs_equal :: proc(glyphs: ^Test_Glyphs, first, second: rune, scale, position:
 	if count == 0 {
 		return true
 	}
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		if first_words[i] != second_words[i] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -131,7 +137,8 @@ each_printable_character_draws_its_own_glyph_in_spleen :: proc(t: ^testing.T) {
 	if !slab_ok do return
 	defer _ = os.memory_free(slab)
 	arena := memory.arena_make(slab)
-	for scale in 1 ..= 3 {
+
+	for scale in 1..=3 {
 		size := scale * CELL_HEIGHT * text_rendering.SUBPIXEL
 		if text_rendering.size_check(size) != .None {
 			continue
@@ -140,14 +147,16 @@ each_printable_character_draws_its_own_glyph_in_spleen :: proc(t: ^testing.T) {
 		pictures, alloc_ok := memory.arena_allocate_slice(&arena, [WIDTH * HEIGHT]Color, COUNT)
 		testing.expect(t, alloc_ok, "allocate spleen pictures")
 		if !alloc_ok do return
-		for character in PRINTABLE_FIRST ..= PRINTABLE_LAST {
-			one := [1]u8{u8(character)}
+
+		for character in PRINTABLE_FIRST..=PRINTABLE_LAST {
+			one     := [1]u8 {u8(character)}
 			picture := &pictures[character - PRINTABLE_FIRST]
-			canvas := Canvas{pixels = raw_data(picture[:]), width = WIDTH, height = HEIGHT, stride = WIDTH}
-			text_sized(canvas, 0, 0, transmute(string)one[:], 0xFFFFFF, size)
+			canvas  := Canvas {pixels = raw_data(picture[:]), width = WIDTH, height = HEIGHT, stride = WIDTH}
+			text_sized(canvas, 0, 0, transmute(string) one[:], 0xFFFFFF, size)
 		}
-		for first in 0 ..< COUNT {
-			for second in first + 1 ..< COUNT {
+
+		for first in 0..<COUNT {
+			for second in first + 1..<COUNT {
 				testing.expect(t, pictures[first] != pictures[second], "Spleen characters draw one picture")
 			}
 		}

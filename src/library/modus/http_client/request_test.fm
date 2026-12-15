@@ -20,34 +20,41 @@ run_request_test :: proc() -> int {
 source_request :: proc(t: ^testing.T) {
 	hosts := string.["site.test", "127.0.0.1"]
 	buffer: [128]u8
-	for index in 0 ..< len(buffer) do buffer[index] = 0xA5
+
+	for index in 0..<len(buffer) do buffer[index] = 0xA5
+
 	before := buffer
+
 	for url in (string.[
-		"", "/relative", "http://site.test", "https:/site.test", "https://",
-		"https://site.test:80", "https://site.test:", "https://site.test:65536",
-		"https://person@site.test", "https://[site.test]", "https://127.0.0.1",
-		"https://-site.test", "https://site..test", "https://site.test\\other",
-		"https://site.test/a b", "https://site.test/\r\nX: x", "https://site.test/%",
-		"https://site.test/?a=%2", "https://site.test/%gg", "https://site.test/#a#b",
-	]) {
+			"", "/relative", "http://site.test", "https:/site.test", "https://",
+			"https://site.test:80", "https://site.test:", "https://site.test:65536",
+			"https://person@site.test", "https://[site.test]", "https://127.0.0.1",
+			"https://-site.test", "https://site..test", "https://site.test\\other",
+			"https://site.test/a b", "https://site.test/\r\nX: x", "https://site.test/%",
+			"https://site.test/?a=%2", "https://site.test/%gg", "https://site.test/#a#b",
+		]) {
 		result, problem := request_make(buffer[:], hosts[:], url, .Get)
 		testing.expect(t, problem == .Address && result.host == "" && buffer == before)
 	}
+
 	for url in (string.["https://site.test.other", "https://sub.site.test", "https://site.test"]) {
 		grants := hosts[:1]
 		if url == "https://site.test" do grants = nil
 		_, problem := request_make(buffer[:], grants, url, .Get)
 		testing.expect(t, problem == .Host_Not_Granted && buffer == before)
 	}
+
 	url :: "HTTPS://SITE.test:443?x=%2F#local"
 	_, method := request_make(buffer[:], hosts[:], url, Method(255))
 	testing.expect(t, method == .Method && buffer == before)
-	_, body := request_make(buffer[:], hosts[:], url, .Get, transmute([]u8)"x")
+	_, body := request_make(buffer[:], hosts[:], url, .Get, transmute([]u8) "x")
 	testing.expect(t, body == .Body && buffer == before)
-	for size in 0 ..< len("/?x=%2F") {
+
+	for size in 0..<len("/?x=%2F") {
 		_, problem := request_make(buffer[:size], hosts[:], url, .Get)
 		testing.expect(t, problem == .Space && buffer == before)
 	}
+
 	request, problem := request_make(buffer[:], hosts[:], url, .Get)
 	testing.expect(t, problem == .None && request.host == "site.test" && request.target == "/?x=%2F")
 }
@@ -56,26 +63,29 @@ source_request :: proc(t: ^testing.T) {
 source_wire :: proc(t: ^testing.T) {
 	hosts := string.["site.test"]
 	wire: [256]u8
-	before := wire
-	request := Request{host = "site.test", target = "/path\r\n", method = .Get}
+	before    := wire
+	request   := Request {host = "site.test", target = "/path\r\n", method = .Get}
 	_, syntax := request_write(wire[:], hosts[:], request)
 	testing.expect(t, syntax == .Address && wire == before)
 	request.target = "/path"
-	_, denied := request_write(wire[:], nil, request)
+	_, denied     := request_write(wire[:], nil, request)
 	testing.expect(t, denied == .Host_Not_Granted && wire == before)
 	headers :: " /path HTTP/1.1\r\nHost: site.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n"
+
 	for expected, index in (string.[
-		"GET" + headers + "\r\n",
-		"POST" + headers + "Content-Length: 0\r\n\r\n",
-		"POST" + headers + "Content-Length: 10\r\n\r\n0123456789",
-	]) {
+			"GET" + headers + "\r\n",
+			"POST" + headers + "Content-Length: 0\r\n\r\n",
+			"POST" + headers + "Content-Length: 10\r\n\r\n0123456789",
+		]) {
 		if index > 0 do request.method = .Post
-		if index == 2 do request.body = transmute([]u8)"0123456789"
+		if index == 2 do request.body = transmute([]u8) "0123456789"
 		before = wire
-		for size in 0 ..< len(expected) {
+
+		for size in 0..<len(expected) {
 			output, problem := request_write(wire[:size], hosts[:], request)
 			testing.expect(t, problem == .Space && len(output) == 0 && wire == before)
 		}
+
 		output, problem := request_write(wire[:len(expected)], hosts[:], request)
 		testing.expect(t, problem == .None && string(output) == expected)
 	}
@@ -85,22 +95,22 @@ source_wire :: proc(t: ^testing.T) {
 git_relocation :: proc(t: ^testing.T) {
 	hosts := string.["site.test"]
 	space, next: [128]u8
-	request := Request{host = "site.test", target = "/old" + GIT_DISCOVERY, method = .Get, git_v2 = true}
-	fields := http.Header.[{"Location", "/new" + GIT_DISCOVERY}]
-	head := http.Response{status = .Moved_Permanently, headers = fields[:]}
+	request := Request {host = "site.test", target = "/old" + GIT_DISCOVERY, method = .Get, git_v2 = true}
+	fields  := http.Header.[{"Location", "/new" + GIT_DISCOVERY}]
+	head    := http.Response {status = .Moved_Permanently, headers = fields[:]}
 	moved, status := redirect(space[:], hosts[:], request, head)
 	testing.expect(t, status == .None)
-	body := transmute([]u8)"0000"
+	body       := transmute([]u8) "0000"
 	post, made := git_post(next[:], moved, body)
 	testing.expect(t, made == .None && post.target == "/new/git-upload-pack" && post.method == .Post)
-	head.status = .Temporary_Redirect
-	fields[0].value = "/moved/upload"
+	head.status       = .Temporary_Redirect
+	fields[0].value   = "/moved/upload"
 	target, followed := redirect(space[:], hosts[:], post, head)
 	testing.expect(t, followed == .None && target.method == .Post && string(target.body) == "0000")
 	fetch, ready := git_post(next[:], target, body)
 	testing.expect(t, ready == .None && fetch.target == "/moved/upload" && fetch.redirects == 0)
 	request.target = "/login"
-	_, issue := git_post(space[:], request, body)
+	_, issue      := git_post(space[:], request, body)
 	testing.expect(t, issue == .Location)
 }
 
@@ -108,21 +118,22 @@ git_relocation :: proc(t: ^testing.T) {
 git_wire :: proc(t: ^testing.T) {
 	hosts := string.["site.test"]
 	wire: [320]u8
-	request := Request{host = "site.test", target = "/repo", git_v2 = true}
-	fields := http.Header.[{"Content-Type", "text/html"}, {"content-type", "application/x-git-upload-pack-result"}]
-	response := http.Response{status = .Ok}
+	request  := Request {host = "site.test", target = "/repo", git_v2 = true}
+	fields   := http.Header.[{"Content-Type", "text/html"}, {"content-type", "application/x-git-upload-pack-result"}]
+	response := http.Response {status = .Ok}
 	shared :: " /repo HTTP/1.1\r\nHost: site.test\r\nAccept-Encoding: identity\r\nConnection: close\r\nGit-Protocol: version=2\r\nAccept: application/x-git-upload-pack-"
-	for expected, index in ([2]string{
-		"GET" + shared + "advertisement\r\n\r\n",
-		"POST" + shared + "result\r\nContent-Type: application/x-git-upload-pack-request\r\nContent-Length: 4\r\n\r\n0000",
-	}) {
+
+	for expected, index in ([2]string {
+			"GET" + shared + "advertisement\r\n\r\n",
+			"POST" + shared + "result\r\nContent-Type: application/x-git-upload-pack-request\r\nContent-Length: 4\r\n\r\n0000",
+		}) {
 		if index == 1 {
 			request.method = .Post
-			request.body = transmute([]u8)"0000"
+			request.body   = transmute([]u8) "0000"
 		}
 		size, problem := request_size(hosts[:], request)
 		testing.expect(t, problem == .None && size == len(expected))
-		before := wire
+		before   := wire
 		_, short := request_write(wire[:len(expected) - 1], hosts[:], request)
 		testing.expect(t, short == .Space && wire == before)
 		bytes, written := request_write(wire[:len(expected)], hosts[:], request)
@@ -130,9 +141,9 @@ git_wire :: proc(t: ^testing.T) {
 		response.headers = nil
 		testing.expect(t, !git_response_valid(request, response))
 		response.headers = fields[:1]
-		fields[0].value = "text/html"
+		fields[0].value  = "text/html"
 		testing.expect(t, !git_response_valid(request, response))
-		fields[0].value = git_media_type(request.method)
+		fields[0].value  = git_media_type(request.method)
 		response.headers = fields[:]
 		testing.expect(t, !git_response_valid(request, response))
 		response.headers = fields[:1]
@@ -142,60 +153,71 @@ git_wire :: proc(t: ^testing.T) {
 
 @(test)
 source_redirect :: proc(t: ^testing.T) {
-	hosts := string.["site.test", "cdn.test"]
-	previous := Request{host = "site.test", target = "/one/two?old", method = .Post, body = transmute([]u8)"data"}
+	hosts    := string.["site.test", "cdn.test"]
+	previous := Request {host = "site.test", target = "/one/two?old", method = .Post, body = transmute([]u8) "data"}
 	buffer: [128]u8
-	before := buffer
-	fields := http.Header.[{"location", ""}, {"Location", "/next"}]
-	response := http.Response{status = .Found}
+	before   := buffer
+	fields   := http.Header.[{"location", ""}, {"Location", "/next"}]
+	response := http.Response {status = .Found}
+
 	for count in (int.[0, 2]) {
 		response.headers = fields[:count]
-		_, problem := redirect(buffer[:], hosts[:], previous, response)
+		_, problem      := redirect(buffer[:], hosts[:], previous, response)
 		testing.expect(t, problem == .Location && buffer == before)
 	}
+
 	response.headers = fields[:1]
+
 	for limit in (uint.[0, 1, DEFAULT_REDIRECT_LIMIT, ~uint(0)]) {
 		exhausted := previous
 		exhausted.redirects = limit
-		_, problem := redirect(buffer[:], hosts[:], exhausted, response, limit)
+		_, problem         := redirect(buffer[:], hosts[:], exhausted, response, limit)
 		testing.expect(t, problem == .Redirect_Limit && buffer == before)
 	}
+
 	response.status = .Ok
-	_, status := redirect(buffer[:], hosts[:], previous, response)
+	_, status      := redirect(buffer[:], hosts[:], previous, response)
 	testing.expect(t, status == .Status && buffer == before)
 	response.status = .Temporary_Redirect
+
 	for location in (string.["http://site.test/x", "https:site.test", "///x", "//site.test:80", "a:b", "/bad%"]) {
 		fields[0].value = location
-		_, problem := redirect(buffer[:], hosts[:], previous, response)
+		_, problem     := redirect(buffer[:], hosts[:], previous, response)
 		testing.expect(t, problem == .Address && buffer == before)
 	}
+
 	for location in (string.["//other.test/x", "https://other.test/x"]) {
 		fields[0].value = location
-		_, problem := redirect(buffer[:], hosts[:], previous, response)
+		_, problem     := redirect(buffer[:], hosts[:], previous, response)
 		testing.expect(t, problem == .Host_Not_Granted && buffer == before)
 	}
+
 	fields[0].value = "//cdn.test/file"
+
 	for code in (http.Status.[.Temporary_Redirect, .Permanent_Redirect]) {
 		response.status = code
-		_, problem := redirect(buffer[:], hosts[:], previous, response)
+		_, problem     := redirect(buffer[:], hosts[:], previous, response)
 		testing.expect(t, problem == .Cross_Origin_Post && buffer == before)
 	}
+
 	for code in (http.Status.[.Moved_Permanently, .Found, .See_Other]) {
 		response.status = code
-		next, problem := redirect(buffer[:], hosts[:], previous, response, 1)
+		next, problem  := redirect(buffer[:], hosts[:], previous, response, 1)
 		testing.expect(t, problem == .None && next.host == "cdn.test" && next.target == "/file")
 		testing.expect(t, next.method == .Get && len(next.body) == 0 && next.redirects == 1)
 	}
+
 	hosts[0] = "Site.TEST"
+
 	for item in ((struct { location, target: string }).[
-		{"", "/one/two?old"},
-		{"../three?x#ref", "/three?x"}, {"./a//b/.", "/one/a//b/"}, {"?new", "/one/two?new"},
-		{"#ref", "/one/two?old"}, {"/a/../../b", "/b"}, {"%2e%2e/x", "/one/%2e%2e/x"},
-		{"https://SITE.test:443/a/..", "/"}, {"//site.test?", "/?"},
-	]) {
+			{"", "/one/two?old"},
+			{"../three?x#ref", "/three?x"}, {"./a//b/.", "/one/a//b/"}, {"?new", "/one/two?new"},
+			{"#ref", "/one/two?old"}, {"/a/../../b", "/b"}, {"%2e%2e/x", "/one/%2e%2e/x"},
+			{"https://SITE.test:443/a/..", "/"}, {"//site.test?", "/?"},
+		]) {
 		fields[0].value = item.location
 		response.status = .Permanent_Redirect
-		next, problem := redirect(buffer[:], hosts[:], previous, response)
+		next, problem  := redirect(buffer[:], hosts[:], previous, response)
 		testing.expect(t, problem == .None && next.target == item.target && next.host == hosts[0])
 		testing.expect(t, next.redirects == 1)
 		testing.expect(t, next.method == .Post && string(next.body) == "data")
@@ -204,19 +226,21 @@ source_redirect :: proc(t: ^testing.T) {
 
 @(test)
 source_split_response :: proc(t: ^testing.T) {
-	raw := transmute([]u8)"HTTP/1.1 302 Found\r\nLocation: /asset\r\nContent-Length: 1\r\n\r\nx"
+	raw := transmute([]u8) "HTTP/1.1 302 Found\r\nLocation: /asset\r\nContent-Length: 1\r\n\r\nx"
 	headers: [2]http.Header
 	head_size := len(raw) - 1
-	for size in 0 ..< head_size {
+
+	for size in 0..<head_size {
 		_, problem := http.parse_response(raw[:size], headers[:])
 		testing.expect(t, problem == .Incomplete)
 	}
+
 	_, head_error := http.parse_response(raw[:head_size], headers[:])
 	testing.expect(t, head_error == .Incomplete)
 	response, err := http.parse_response(raw, headers[:])
 	testing.expect(t, err == .None && string(response.body) == "x")
 	hosts := string.["site.test"]
 	buffer: [6]u8
-	next, problem := redirect(buffer[:], hosts[:], Request{host = "site.test", target = "/"}, response)
+	next, problem := redirect(buffer[:], hosts[:], Request {host = "site.test", target = "/"}, response)
 	testing.expect(t, problem == .None && next.target == "/asset")
 }

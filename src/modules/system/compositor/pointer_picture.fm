@@ -50,7 +50,7 @@ POINTER_MEASURE_FRAMES :: 256
 // theme file: X is a black square of 2 pixels, . a white one, the point is
 // the top left square.
 @(rodata)
-pointer_arrow_without_theme := string .[
+pointer_arrow_without_theme := string.[
 	"X       ",
 	"XX      ",
 	"X.X     ",
@@ -95,7 +95,7 @@ pointer_invalidate :: proc "contextless" () {
 		damage_screen_add(pointer_drawn.left, pointer_drawn.top, pointer_drawn.right - pointer_drawn.left, pointer_drawn.bottom - pointer_drawn.top)
 		pointer_drawn_valid = false
 	}
-	pointer_scaled_active = false
+	pointer_scaled_active  = false
 	pointer_scaled_percent = 0
 	pointer_update(0)
 }
@@ -105,7 +105,7 @@ pointer_invalidate :: proc "contextless" () {
 // theme picture size, and scales the hot-spot proportionally.
 @(private = "file")
 pointer_rebuild_scaled :: proc "contextless" (chosen: pointer_pictures.Chosen) {
-	pointer_scaled_active = false
+	pointer_scaled_active  = false
 	pointer_scaled_percent = live_pointer_percent
 	src_w := int(chosen.picture.width)
 	src_h := int(chosen.picture.height)
@@ -122,10 +122,10 @@ pointer_rebuild_scaled :: proc "contextless" (chosen: pointer_pictures.Chosen) {
 		return
 	}
 	graphics.scale_premultiplied(chosen.pixels, src_w, src_h, pointer_scaled_pixels[:], dst_w, dst_h)
-	pointer_scaled_width = dst_w
+	pointer_scaled_width  = dst_w
 	pointer_scaled_height = dst_h
-	pointer_scaled_hot_x = clamp((int(chosen.picture.hot_spot_x) * dst_w + src_w / 2) / src_w, 0, dst_w - 1)
-	pointer_scaled_hot_y = clamp((int(chosen.picture.hot_spot_y) * dst_h + src_h / 2) / src_h, 0, dst_h - 1)
+	pointer_scaled_hot_x  = clamp((int(chosen.picture.hot_spot_x) * dst_w + src_w / 2) / src_w, 0, dst_w - 1)
+	pointer_scaled_hot_y  = clamp((int(chosen.picture.hot_spot_y) * dst_h + src_h / 2) / src_h, 0, dst_h - 1)
 	pointer_scaled_active = true
 }
 // The measure of the cost of the pointer in a frame: the time of its blend
@@ -155,6 +155,7 @@ pointer_theme_load :: proc "contextless" (store: ^storage.Client, store_open: bo
 	if !store_open {
 		return
 	}
+
 	for path, index in POINTER_THEME_PATHS {
 		mapped, _, map_status, _ := storage.map_object(store, path)
 		if map_status != .Ok || len(mapped.bytes) == 0 {
@@ -162,7 +163,7 @@ pointer_theme_load :: proc "contextless" (store: ^storage.Client, store_open: bo
 			continue
 		}
 		pointer_theme_mapped[index] = mapped
-		pointer_theme_files[index] = mapped.bytes
+		pointer_theme_files[index]  = mapped.bytes
 		pointer_theme_states[index] = .Unchecked
 	}
 }
@@ -172,7 +173,7 @@ pointer_theme_load :: proc "contextless" (store: ^storage.Client, store_open: bo
 pointer_theme_open :: proc "contextless" () {
 	pointer_theme_choose(.Of_The_Owner)
 	if pointer_theme == nil {
-		system.log_fact(.Warning, No_Pointer_Theme{})
+		system.log_fact(.Warning, No_Pointer_Theme {})
 		pointer_update(0)
 	}
 }
@@ -188,18 +189,18 @@ pointer_theme_valid :: proc "contextless" (index: int) -> bool {
 		return true
 	case .Unchecked:
 	}
-	file := pointer_theme_files[index]
-	start := system.nanoseconds()
+	file    := pointer_theme_files[index]
+	start   := system.nanoseconds()
 	problem := pointer_pictures.validate(file)
-	spent := system.nanoseconds() - start
+	spent   := system.nanoseconds() - start
 	if problem.kind != .None {
 		pointer_theme_states[index] = .Refused
-		system.log_fact(.Warning, Pointer_Theme_Refused{problem_kind = pointer_pictures.Problem_Kind_Word(problem.kind), theme_part = pointer_pictures.Part_Word(problem.part), theme_field = pointer_pictures.Field_Word(problem.field), place_index = problem.index, value = problem.value, limit = problem.limit, theme_file = value_kinds.text_field(pointer_pictures.RESOURCE_PREFERENCE[index], THEME_FILE_FIELD_BYTES)})
+		system.log_fact(.Warning, Pointer_Theme_Refused {problem_kind = pointer_pictures.Problem_Kind_Word(problem.kind), theme_part = pointer_pictures.Part_Word(problem.part), theme_field = pointer_pictures.Field_Word(problem.field), place_index = problem.index, value = problem.value, limit = problem.limit, theme_file = value_kinds.text_field(pointer_pictures.RESOURCE_PREFERENCE[index], THEME_FILE_FIELD_BYTES)})
 		return false
 	}
 	pointer_theme_states[index] = .Valid
 	head := pointer_pictures.header(file)
-	system.log_fact(.Info, Pointer_Theme_Validated{shapes = u64(head.shape_count), pictures = u64(head.picture_count), size = value_kinds.Size_In_Bytes(u64(len(file))), elapsed = value_kinds.Time_In_Microseconds(spent / 1000), theme = value_kinds.text_field(pointer_pictures.text_of(head.theme_name[:]), THEME_TEXT_FIELD_BYTES), license = value_kinds.text_field(pointer_pictures.text_of(head.license[:]), THEME_TEXT_FIELD_BYTES)})
+	system.log_fact(.Info, Pointer_Theme_Validated {shapes = u64(head.shape_count), pictures = u64(head.picture_count), size = value_kinds.Size_In_Bytes(u64(len(file))), elapsed = value_kinds.Time_In_Microseconds(spent / 1000), theme = value_kinds.text_field(pointer_pictures.text_of(head.theme_name[:]), THEME_TEXT_FIELD_BYTES), license = value_kinds.text_field(pointer_pictures.text_of(head.license[:]), THEME_TEXT_FIELD_BYTES)})
 	return true
 }
 
@@ -210,12 +211,12 @@ pointer_theme_valid :: proc "contextless" (index: int) -> bool {
 // setting; the compositor reads the page again at that change, so the
 // pointer changes its form at the next frame.
 pointer_form_in_force :: proc "contextless" (choice: settings.Choice) -> pointer_pictures.Pointer_Form {
-	return choice.appearance_in_force == .Light ? .Light : .Dark
+	return choice.appearance_in_force == .Light ? .Light: .Dark
 }
 
 // pointer_form_name gives the name of a form, as the log and pointer() write it.
 pointer_form_name :: proc "contextless" (form: pointer_pictures.Pointer_Form) -> string {
-	return form == .Light ? "light" : "dark"
+	return form == .Light ?"light": "dark"
 }
 
 // pointer_form_choose takes a form and draws the pointer again with it.
@@ -223,10 +224,10 @@ pointer_form_choose :: proc "contextless" (form: pointer_pictures.Pointer_Form) 
 	if form == pointer_form {
 		return
 	}
-	pointer_form = form
+	pointer_form        = form
 	pointer_drawn_valid = false // The next update chooses its picture in the new form.
 	pointer_update(0)
-	system.log_fact(.Info, Pointer_Form_In_Use{pointer_form = value_kinds.text_field(pointer_form_name(form), POINTER_FORM_FIELD_BYTES)})
+	system.log_fact(.Info, Pointer_Form_In_Use {pointer_form = value_kinds.text_field(pointer_form_name(form), POINTER_FORM_FIELD_BYTES)})
 }
 
 // pointer_theme_choose takes the theme of the setting: the first theme of
@@ -239,19 +240,21 @@ pointer_theme_choose :: proc "contextless" (setting: settings.Pointer_Theme) {
 	if setting == .Of_The_System && pointer_theme_valid(last) {
 		chosen = pointer_theme_files[last]
 	}
-	for index in 0 ..< len(pointer_theme_files) {
+
+	for index in 0..<len(pointer_theme_files) {
 		if chosen == nil && pointer_theme_valid(index) {
 			chosen = pointer_theme_files[index]
 		}
 	}
+
 	if raw_data(chosen) == raw_data(pointer_theme) && len(chosen) == len(pointer_theme) {
 		return
 	}
-	pointer_theme = chosen
+	pointer_theme       = chosen
 	pointer_drawn_valid = false // The next update chooses its picture in the new theme.
 	pointer_update(0)
 	if chosen != nil {
-		system.log_fact(.Info, Pointer_Theme_In_Use{theme = value_kinds.text_field(pointer_pictures.text_of(pointer_pictures.header(chosen).theme_name[:]), THEME_TEXT_FIELD_BYTES)})
+		system.log_fact(.Info, Pointer_Theme_In_Use {theme = value_kinds.text_field(pointer_pictures.text_of(pointer_pictures.header(chosen).theme_name[:]), THEME_TEXT_FIELD_BYTES)})
 	}
 }
 
@@ -293,7 +296,7 @@ pointer_shape_under :: proc "contextless" () -> pointer_pictures.Pointer_Shape {
 	}
 	if interface.context_menu_contains(&desktop_context_menu, pointer_x, pointer_y) {
 		if row := interface.context_menu_row_at(&desktop_context_menu, pointer_x, pointer_y); row >= 0 {
-			return interface.context_menu_row_enabled(&desktop_context_menu, row) ? .Pointing_Hand : .Arrow
+			return interface.context_menu_row_enabled(&desktop_context_menu, row) ? .Pointing_Hand: .Arrow
 		}
 		if interface.context_menu_filter_contains(&desktop_context_menu, pointer_x, pointer_y) {
 			return .Text
@@ -330,7 +333,7 @@ pointer_shape_under :: proc "contextless" () -> pointer_pictures.Pointer_Shape {
 		return resize_shape_of(edges)
 	}
 	if position := window_position_at(pointer_x, pointer_y); position >= 0 {
-		index := order[position]
+		index  := order[position]
 		client := &clients[index]
 		_, _, on_surface := surface_point(client, pointer_x, pointer_y)
 		switch {
@@ -357,8 +360,8 @@ pointer_update :: proc "contextless" (now: u64) {
 		}
 		return
 	}
-	shape := pointer_shape_under()
-	chosen := pointer_chosen
+	shape       := pointer_shape_under()
+	chosen      := pointer_chosen
 	need_choose := shape != pointer_shape || !pointer_drawn_valid || pointer_scaled_percent != live_pointer_percent || (!live_reduced_motion && chosen.next_frame != 0 && now >= chosen.next_frame)
 	if pointer_theme != nil && need_choose {
 		chosen = pointer_pictures.choose(pointer_theme, pointer_form, shape, pointer_size_asked(), now)
@@ -373,9 +376,9 @@ pointer_update :: proc "contextless" (now: u64) {
 		damage_screen_add(pointer_drawn.left, pointer_drawn.top, pointer_drawn.right - pointer_drawn.left, pointer_drawn.bottom - pointer_drawn.top)
 	}
 	damage_screen_add(place.left, place.top, place.right - place.left, place.bottom - place.top)
-	pointer_shape = shape
-	pointer_chosen = chosen
-	pointer_drawn = place
+	pointer_shape       = shape
+	pointer_chosen      = chosen
+	pointer_drawn       = place
 	pointer_drawn_valid = true
 }
 
@@ -389,11 +392,11 @@ pointer_rectangle :: proc "contextless" (chosen: pointer_pictures.Chosen) -> Rec
 	}
 	if pointer_scaled_active {
 		left := x - pointer_scaled_hot_x
-		top := y - pointer_scaled_hot_y
+		top  := y - pointer_scaled_hot_y
 		return {left, top, left + pointer_scaled_width, top + pointer_scaled_height}
 	}
 	left := x - int(chosen.picture.hot_spot_x)
-	top := y - int(chosen.picture.hot_spot_y)
+	top  := y - int(chosen.picture.hot_spot_y)
 	return {left, top, left + int(chosen.picture.width), top + int(chosen.picture.height)}
 }
 
@@ -411,11 +414,11 @@ pointer_wake :: proc "contextless" () -> u64 {
 // refused, with a line: the surface keeps its shape.
 pointer_shape_request :: proc "contextless" (client: ^Client, record: ring.Record) {
 	shape := enum_word.member_of_word(pointer_pictures.Pointer_Shape, record.values[0]) or {
-		system.log_fact(.Warning, Pointer_Shape_Refused{window = window_field(client.title[:]), shape = record.values[0]})
+		system.log_fact(.Warning, Pointer_Shape_Refused {window = window_field(client.title[:]), shape = record.values[0]})
 		return
 	}
 	client.pointer_shape = shape
-	system.log_fact(.Info, Pointer_Shape_Asked{shape_name = value_kinds.text_field(pointer_pictures.SHAPE_NAMES[client.pointer_shape], SHAPE_NAME_FIELD_BYTES), window = window_field(client.title[:])})
+	system.log_fact(.Info, Pointer_Shape_Asked {shape_name = value_kinds.text_field(pointer_pictures.SHAPE_NAMES[client.pointer_shape], SHAPE_NAME_FIELD_BYTES), window = window_field(client.title[:])})
 }
 
 // pointer_draw draws the pointer in one damage rectangle: the canvas is the
@@ -427,8 +430,9 @@ pointer_draw :: proc "contextless" (canvas: graphics.Canvas, origin_x, origin_y:
 	if pointer_theme == nil {
 		screen_x, screen_y := pointer_screen_place()
 		sq := pointer_arrow_square_size()
+
 		for row, y in pointer_arrow_without_theme {
-			for column in 0 ..< len(row) {
+			for column in 0..<len(row) {
 				color: graphics.Color = switch row[column] {
 				case 'X':
 					graphics.COLOR_BLACK
@@ -440,6 +444,7 @@ pointer_draw :: proc "contextless" (canvas: graphics.Canvas, origin_x, origin_y:
 				graphics.fill(canvas, screen_x + column * sq + origin_x, screen_y + y * sq + origin_y, sq, sq, color)
 			}
 		}
+
 		return
 	}
 	place := pointer_drawn
@@ -449,9 +454,9 @@ pointer_draw :: proc "contextless" (canvas: graphics.Canvas, origin_x, origin_y:
 	start := system.nanoseconds()
 	picture: graphics.Canvas
 	if pointer_scaled_active {
-		picture = graphics.Canvas{pixels = raw_data(pointer_scaled_pixels[:]), width = pointer_scaled_width, height = pointer_scaled_height, stride = pointer_scaled_width}
+		picture = graphics.Canvas {pixels = raw_data(pointer_scaled_pixels[:]), width = pointer_scaled_width, height = pointer_scaled_height, stride = pointer_scaled_width}
 	} else {
-		picture = graphics.Canvas{pixels = raw_data(pointer_chosen.pixels), width = int(pointer_chosen.picture.width), height = int(pointer_chosen.picture.height), stride = int(pointer_chosen.picture.width)}
+		picture = graphics.Canvas {pixels = raw_data(pointer_chosen.pixels), width = int(pointer_chosen.picture.width), height = int(pointer_chosen.picture.height), stride = int(pointer_chosen.picture.width)}
 	}
 	graphics.blend_premultiplied_alpha(canvas, place.left + origin_x, place.top + origin_y, picture)
 	pointer_frame_time += system.nanoseconds() - start
@@ -465,11 +470,11 @@ pointer_frame_end :: proc "contextless" () {
 		return
 	}
 	pointer_measure_frames += 1
-	pointer_measure_time += pointer_frame_time
+	pointer_measure_time   += pointer_frame_time
 	pointer_measure_longest = max(pointer_measure_longest, pointer_frame_time)
-	pointer_frame_time = 0
+	pointer_frame_time      = 0
 	if pointer_measure_frames == POINTER_MEASURE_FRAMES {
-		system.log_fact(.Info, Pointer_Picture_Measured{frames = u64(POINTER_MEASURE_FRAMES), mean_time = value_kinds.Time_In_Nanoseconds(pointer_measure_time / POINTER_MEASURE_FRAMES), longest_time = value_kinds.Time_In_Nanoseconds(pointer_measure_longest)})
+		system.log_fact(.Info, Pointer_Picture_Measured {frames = u64(POINTER_MEASURE_FRAMES), mean_time = value_kinds.Time_In_Nanoseconds(pointer_measure_time / POINTER_MEASURE_FRAMES), longest_time = value_kinds.Time_In_Nanoseconds(pointer_measure_longest)})
 	}
 }
 
@@ -496,18 +501,18 @@ pointer_motion_frame_end :: proc "contextless" (flipped: u64) {
 	if pointer_motion_first == 0 || flipped - pointer_motion_last > POINTER_MOTION_GAP_NANOSECONDS {
 		// The first frame starts the series: the records that it shows
 		// came before the series.
-		pointer_motion_first, pointer_motion_last = flipped, flipped
+		pointer_motion_first, pointer_motion_last     = flipped, flipped
 		pointer_motion_frames, pointer_motion_records = 0, 0
 		return
 	}
-	pointer_motion_frames += 1
+	pointer_motion_frames  += 1
 	pointer_motion_records += moved
-	pointer_motion_last = flipped
+	pointer_motion_last     = flipped
 	if pointer_motion_frames < POINTER_MOTION_FRAMES {
 		return
 	}
 	span := pointer_motion_last - pointer_motion_first
-	system.log_fact(.Info, Pointer_Motion_Measured{frames = pointer_motion_frames, span = value_kinds.Nanoseconds_As_Microseconds(span), frames_each_second = pointer_motion_frames * 1_000_000_000 / max(span, 1), records = pointer_motion_records})
+	system.log_fact(.Info, Pointer_Motion_Measured {frames = pointer_motion_frames, span = value_kinds.Nanoseconds_As_Microseconds(span), frames_each_second = pointer_motion_frames * 1_000_000_000 / max(span, 1), records = pointer_motion_records})
 	pointer_motion_first = 0
 }
 
@@ -516,24 +521,30 @@ pointer_motion_frame_end :: proc "contextless" (flipped: u64) {
 // nanoseconds for one picture, and a copy of the same size with no alpha.
 pointer_blend_measure :: proc "contextless" () {
 	ROUNDS :: 2000
-	chosen := pointer_pictures.choose(pointer_theme, pointer_form, .Arrow, pointer_size_asked(), 0)
-	picture := graphics.Canvas{pixels = raw_data(chosen.pixels), width = int(chosen.picture.width), height = int(chosen.picture.height), stride = int(chosen.picture.width)}
-	start := system.nanoseconds()
-	for round in 0 ..< ROUNDS {
+	chosen  := pointer_pictures.choose(pointer_theme, pointer_form, .Arrow, pointer_size_asked(), 0)
+	picture := graphics.Canvas {pixels = raw_data(chosen.pixels), width = int(chosen.picture.width), height = int(chosen.picture.height), stride = int(chosen.picture.width)}
+	start   := system.nanoseconds()
+
+	for round in 0..<ROUNDS {
 		graphics.blend_premultiplied_alpha(frame, 100 + round % 7, 100, picture)
 	}
-	blend := (system.nanoseconds() - start) / ROUNDS
-	opaque := graphics.Canvas{pixels = background.pixels, width = picture.width, height = picture.height, stride = background.stride}
-	start = system.nanoseconds()
-	for round in 0 ..< ROUNDS {
+
+	blend  := (system.nanoseconds() - start) / ROUNDS
+	opaque := graphics.Canvas {pixels = background.pixels, width = picture.width, height = picture.height, stride = background.stride}
+	start   = system.nanoseconds()
+
+	for round in 0..<ROUNDS {
 		graphics.copy(frame, 100 + round % 7, 100, opaque)
 	}
-	copied := (system.nanoseconds() - start) / ROUNDS
+
+	copied      := (system.nanoseconds() - start) / ROUNDS
 	transparent := 0
+
 	for pixel in chosen.pixels {
 		if pixel >> 24 == 0 {
 			transparent += 1
 		}
 	}
-	system.log_fact(.Info, Arrow_Blend_Measured{width = u64(picture.width), height = u64(picture.height), transparent_pixels = u64(transparent), pixels = u64(len(chosen.pixels)), blend_time = value_kinds.Time_In_Nanoseconds(blend), copy_time = value_kinds.Time_In_Nanoseconds(copied)})
+
+	system.log_fact(.Info, Arrow_Blend_Measured {width = u64(picture.width), height = u64(picture.height), transparent_pixels = u64(transparent), pixels = u64(len(chosen.pixels)), blend_time = value_kinds.Time_In_Nanoseconds(blend), copy_time = value_kinds.Time_In_Nanoseconds(copied)})
 }

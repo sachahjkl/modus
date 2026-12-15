@@ -46,8 +46,8 @@ Mark :: enum u8 {
 // mark only through this table: a word that names no mark is refused.
 @(rodata)
 mark_names := [Mark]string {
-	.Modus_Heron              = "modus_heron",
-	.Lexpkgs_Crates           = "lexpkgs_crates",
+	.Modus_Heron = "modus_heron",
+	.Lexpkgs_Crates = "lexpkgs_crates",
 	.Lexpkgs_Heron_With_Crate = "lexpkgs_heron_with_crate",
 }
 
@@ -59,6 +59,7 @@ mark_of_name :: proc "contextless" (name: string) -> (which: Mark, found: bool) 
 			return candidate, true
 		}
 	}
+
 	return .Modus_Heron, false
 }
 
@@ -151,14 +152,14 @@ Part :: struct {
 	letter:         u8, // The letter of the part in the rows.
 	color_on_dark:  u32, // 0xRRGGBB, on BACKGROUND_DARK.
 	color_on_light: u32, // 0xRRGGBB, on BACKGROUND_LIGHT.
-	flat:           bool, // One color, no gradient.
-	box:            Cell_Box, // The box of the cells of the part.
+	flat: bool, // One color, no gradient.
+	box:  Cell_Box, // The box of the cells of the part.
 }
 
 // The pale neck is darker on a light background, so that it stays visible
 // there. The eye has the color of the dark background on both.
 @(rodata)
-heron_parts := Part .[
+heron_parts := Part.[
 	{letter = 'v', color_on_dark = graphics.DARK_FIRMWARE, color_on_light = graphics.DARK_FIRMWARE, box = {0, 0, 15, 15}}, // The crest and the tail: one part.
 	{letter = 'h', color_on_dark = graphics.DARK_TEXT, color_on_light = 0x9FB2C8, box = {13, 1, 18, 12}}, // The head and the neck.
 	{letter = 'k', color_on_dark = BACKGROUND_DARK, color_on_light = BACKGROUND_DARK, flat = true, box = {17, 2, 17, 2}}, // The eye.
@@ -177,6 +178,7 @@ part_of_letter :: proc "contextless" (which: Mark, letter: u8) -> (index: int, f
 			return part_index, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -210,7 +212,7 @@ Variant :: enum u8 {
 @(rodata)
 variant_names := [Variant]string {
 	.Smooth = "smooth",
-	.Cells  = "cells",
+	.Cells = "cells",
 }
 
 // The smallest cell size of the smooth variant. With one pixel for a cell,
@@ -302,18 +304,20 @@ gradient_color :: proc "contextless" (base: u32, box: Cell_Box, cell_size, x, y:
 	from_start_y := i64(2 * y + 1) - i64(2 * cell_size * box.first_row)
 	// t = numerator / denominator; the factor 2 * cell_size turns the
 	// direction in cells into half pixels.
-	numerator := from_start_x * direction_x + from_start_y * direction_y
+	numerator   := from_start_x * direction_x + from_start_y * direction_y
 	denominator := 2 * i64(cell_size) * (direction_x * direction_x + direction_y * direction_y)
-	numerator = clamp(numerator, 0, denominator)
+	numerator    = clamp(numerator, 0, denominator)
 	color: u32
-	channel_shifts := [3]u32{16, 8, 0} // Red, green, blue.
+	channel_shifts := [3]u32 {16, 8, 0} // Red, green, blue.
+
 	for shift in channel_shifts {
-		channel := i64((base >> shift) & 0xFF)
+		channel         := i64((base >> shift) & 0xFF)
 		value_numerator := 7 * channel * denominator + 765 * (denominator - numerator)
 		value_denominator := 10 * denominator
 		rounded := (2 * value_numerator + value_denominator) / (2 * value_denominator)
-		color |= u32(clamp(rounded, 0, 255)) << shift
+		color   |= u32(clamp(rounded, 0, 255)) << shift
 	}
+
 	return color
 }
 
@@ -398,7 +402,8 @@ name_cell_is_filled :: proc "contextless" (which: Mark, column, row: int) -> boo
 	}
 	// The letters from the left: each takes its own width, then the gap.
 	letter_left := 0
-	for letter in 0 ..< name_letter_count(which) {
+
+	for letter in 0..<name_letter_count(which) {
 		cells := name_letter_row(which, letter, row)
 		if column < letter_left + len(cells) {
 			return cells[column - letter_left] == '1'
@@ -408,6 +413,7 @@ name_cell_is_filled :: proc "contextless" (which: Mark, column, row: int) -> boo
 			return false // A gap.
 		}
 	}
+
 	return false
 }
 
@@ -470,8 +476,9 @@ mark_draw :: proc "contextless" (canvas: graphics.Canvas, which: Mark, x, y, cel
 	if !inside {
 		return
 	}
-	for canvas_y in first_y ..< last_y {
-		for canvas_x in first_x ..< last_x {
+
+	for canvas_y in first_y..<last_y {
+		for canvas_x in first_x..<last_x {
 			if color, covered := mark_pixel(which, cell_size, canvas_x - x, canvas_y - y, variant, on_light); covered {
 				canvas.pixels[canvas_y * canvas.stride + canvas_x] = color_in_order(color, order)
 			}
@@ -488,8 +495,9 @@ name_draw :: proc "contextless" (canvas: graphics.Canvas, which: Mark, x, y, cel
 	if !inside {
 		return
 	}
-	for canvas_y in first_y ..< last_y {
-		for canvas_x in first_x ..< last_x {
+
+	for canvas_y in first_y..<last_y {
+		for canvas_x in first_x..<last_x {
 			if color, covered := name_pixel(which, cell_size, canvas_x - x, canvas_y - y, on_light); covered {
 				canvas.pixels[canvas_y * canvas.stride + canvas_x] = color_in_order(color, order)
 			}
@@ -510,7 +518,7 @@ place_in_canvas :: proc "contextless" (canvas: graphics.Canvas, x, y, width, hei
 	}
 	first_x = max(x, 0)
 	first_y = max(y, 0)
-	last_x = min(x + width, canvas.width)
-	last_y = min(y + height, canvas.height)
+	last_x  = min(x + width, canvas.width)
+	last_y  = min(y + height, canvas.height)
 	return first_x, first_y, last_x, last_y, first_x < last_x && first_y < last_y
 }

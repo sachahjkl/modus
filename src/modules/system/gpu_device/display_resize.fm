@@ -55,18 +55,18 @@ display_resize_apply_info :: proc "contextless" (
 		if scanout == state.active_scanout_id && width == state.display_width && height == state.display_height {
 			return false
 		}
-		state.active_scanout_id = scanout
-		state.display_width = width
-		state.display_height = height
-		state.pending_change = true
+		state.active_scanout_id  = scanout
+		state.display_width      = width
+		state.display_height     = height
+		state.pending_change     = true
 		state.pending_scanout_id = scanout
-		state.pending_width = width
-		state.pending_height = height
+		state.pending_width      = width
+		state.pending_height     = height
 		return true
 	}
 	state.active_scanout_id = scanout
-	state.display_width = width
-	state.display_height = height
+	state.display_width     = width
+	state.display_height    = height
 	return true
 }
 
@@ -76,10 +76,10 @@ display_resize_take_event :: proc "contextless" (state: ^Display_Resize_State) -
 	if state == nil || !state.pending_change {
 		return {}, false
 	}
-	state.pending_change = false
+	state.pending_change        = false
 	kind, tag, values, encoded := virtio_gpu.display_changed_record_encode(state.pending_width, state.pending_height, state.pending_scanout_id)
 	if !encoded {
 		return {}, false
 	}
-	return ring.Record{kind = kind, tag = tag, values = values}, true
+	return ring.Record {kind = kind, tag = tag, values = values}, true
 }

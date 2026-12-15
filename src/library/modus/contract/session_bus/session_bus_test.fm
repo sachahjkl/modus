@@ -12,6 +12,7 @@ test_session_bus_enum_borders :: proc(t: ^testing.T) {
 	testing.expect(t, !ok0)
 	_, ok_oob := topic_id_from_word(u32(max(Topic_Id)) + 1)
 	testing.expect(t, !ok_oob)
+
 	for topic in Topic_Id {
 		if topic == .None {
 			continue
@@ -26,6 +27,7 @@ test_session_bus_enum_borders :: proc(t: ^testing.T) {
 	testing.expect(t, !cmd0)
 	_, cmd_oob := bus_command_from_word(u32(max(Bus_Command)) + 1)
 	testing.expect(t, !cmd_oob)
+
 	for cmd in Bus_Command {
 		if cmd == .None {
 			continue
@@ -39,6 +41,7 @@ test_session_bus_enum_borders :: proc(t: ^testing.T) {
 		parsed, ok := bus_status_from_word(u32(st))
 		testing.expect(t, ok && parsed == st)
 	}
+
 	_, st_oob := bus_status_from_word(u32(max(Bus_Status)) + 1)
 	testing.expect(t, !st_oob)
 
@@ -49,7 +52,7 @@ test_session_bus_enum_borders :: proc(t: ^testing.T) {
 	testing.expect(t, !m_oob)
 
 	// Action_Flags refuses unknown bits.
-	all := Action_Flags{.Enabled, .Destructive, .Global, .Checkable, .Checked}
+	all := Action_Flags {.Enabled, .Destructive, .Global, .Checkable, .Checked}
 	decoded, f_ok := action_flags_from_word(action_flags_to_word(all))
 	testing.expect(t, f_ok && decoded == all)
 	_, bad_bits := action_flags_from_word(u32(1) << 10)
@@ -88,9 +91,9 @@ test_bus_header_encode_decode_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, bv, Bus_Status.Bad_Version)
 
 	// Publish without topic refused.
-	no_topic := hdr
+	no_topic      := hdr
 	no_topic.topic = .None
-	_, nt := bus_header_encode(&no_topic, buf[:])
+	_, nt         := bus_header_encode(&no_topic, buf[:])
 	testing.expect_value(t, nt, Bus_Status.Unknown_Topic)
 
 	// Non-zero reserved refused.
@@ -164,9 +167,9 @@ test_metrics_and_wm_state_snapshots_roundtrip :: proc(t: ^testing.T) {
 	// Wm_State_Snapshot round-trip.
 	w := Wm_State_Snapshot {
 		active_workspace = 3,
-		mode             = .Tiling,
-		occupied_mask    = 0b0000_0101_0011,
-		modifier_is_alt  = true,
+		mode = .Tiling,
+		occupied_mask   = 0b0000_0101_0011,
+		modifier_is_alt = true,
 	}
 	testing.expect_value(t, wm_state_snapshot_set_title(&w, "terminal — modus"), Bus_Status.Ok)
 	testing.expect_value(t, wm_state_snapshot_title(&w), "terminal — modus")
@@ -193,9 +196,9 @@ test_metrics_and_wm_state_snapshots_roundtrip :: proc(t: ^testing.T) {
 @(test)
 test_action_registry_upsert_list_and_bounds :: proc(t: ^testing.T) {
 	reg: Action_Registry
-	a1, _ := action_descriptor_make(1, 100, 0, 0, "Split H", {.Enabled})
-	a2, _ := action_descriptor_make(2, 100, 0, 0, "Split V", {.Enabled})
-	g1, _ := action_descriptor_make(10, 0, 0, 0, "Command Palette", {.Enabled, .Global})
+	a1, _    := action_descriptor_make(1, 100, 0, 0, "Split H", {.Enabled})
+	a2, _    := action_descriptor_make(2, 100, 0, 0, "Split V", {.Enabled})
+	g1, _    := action_descriptor_make(10, 0, 0, 0, "Command Palette", {.Enabled, .Global})
 	other, _ := action_descriptor_make(1, 200, 0, 0, "Close Tab", {.Enabled})
 
 	testing.expect_value(t, action_registry_register(&reg, a1), Bus_Status.Ok)
@@ -227,10 +230,12 @@ test_action_registry_upsert_list_and_bounds :: proc(t: ^testing.T) {
 
 	// Capacity bound check.
 	full_reg: Action_Registry
-	for i in 1 ..= MAX_REGISTERED_ACTIONS {
+
+	for i in 1..=MAX_REGISTERED_ACTIONS {
 		d, _ := action_descriptor_make(u32(i), 500, 0, 0, "Act", {.Enabled})
 		testing.expect_value(t, action_registry_register(&full_reg, d), Bus_Status.Ok)
 	}
+
 	overflow, _ := action_descriptor_make(MAX_REGISTERED_ACTIONS + 1, 500, 0, 0, "Overflow", {.Enabled})
 	testing.expect_value(t, action_registry_register(&full_reg, overflow), Bus_Status.Registry_Full)
 }
@@ -269,9 +274,11 @@ test_topic_router_subscribe_unsubscribe_and_bounds :: proc(t: ^testing.T) {
 
 	// Capacity bound check.
 	full: Topic_Router
-	for i in 1 ..= MAX_SUBSCRIBERS_PER_TOPIC {
+
+	for i in 1..=MAX_SUBSCRIBERS_PER_TOPIC {
 		testing.expect_value(t, topic_router_subscribe(&full, .Sys_Notify, u64(i)), Bus_Status.Ok)
 	}
+
 	testing.expect_value(t, topic_router_subscribe(&full, .Sys_Notify, MAX_SUBSCRIBERS_PER_TOPIC + 1), Bus_Status.Registry_Full)
 }
 

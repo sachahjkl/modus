@@ -23,8 +23,8 @@ clear_command_body :: proc "contextless" (q: ^Command_Queue) {
 Command_State :: enum { Empty, Prepared, Ready, Outstanding, Stopping }
 
 Command_Queue :: struct {
-	io: driver_harness.Register_IO,
-	dma: driver_harness.Dma_Memory,
+	io:    driver_harness.Register_IO,
+	dma:   driver_harness.Dma_Memory,
 	state: Command_State,
 	index: u8,
 }
@@ -83,8 +83,8 @@ command_timeout_snapshot :: proc "contextless" (queue: ^Command_Queue) -> wifi_s
 
 command_prepare :: proc "contextless" (q: ^Command_Queue, io: driver_harness.Register_IO, dma: driver_harness.Dma_Memory) -> bool {
 	if q == nil || q.state != .Empty || io.user == nil || io.read_32 == nil || io.write_32 == nil ||
-	   !driver_harness.dma_memory_valid(dma) || dma.virt % 4096 != 0 ||
-	   dma.size != COMMAND_PAGES * 4096 || dma.phys + dma.size > DMA_END do return false
+	!driver_harness.dma_memory_valid(dma) || dma.virt % 4096 != 0 ||
+	dma.size != COMMAND_PAGES * 4096 || dma.phys + dma.size > DMA_END do return false
 
 	control, ok := command_peripheral_read(io, 0x2da8)
 	if !ok do return false
@@ -105,7 +105,7 @@ command_start :: proc "contextless" (q: ^Command_Queue, scd_base: u32) -> bool {
 	context_start :: 0x600
 	table_end :: (0x7e0 + 31 * 2) &~ 3
 	if q == nil || q.state != .Prepared || scd_base % 4 != 0 ||
-	   scd_base < 0x800000 || scd_base > 0x817a00 - table_end do return false
+	scd_base < 0x800000 || scd_base > 0x817a00 - table_end do return false
 	io := q.io
 	base, valid := command_peripheral_read(io, 0x2c00)
 	if !valid || base != scd_base do return false
@@ -119,9 +119,11 @@ command_start :: proc "contextless" (q: ^Command_Queue, scd_base: u32) -> bool {
 	// HBUS advances by one word per write. Clear stale contexts, status
 	// and translations before selecting queue zero (pcie/tx.c).
 	io.write_32(io.user, 0x410, base + context_start)
+
 	for offset := context_start; offset < table_end; offset += 4 {
 		io.write_32(io.user, 0x418, 0)
 	}
+
 	command_peripheral_write(io, 0x2c08, u32((q.dma.phys + COMMAND_TABLE) >> 10))
 	command_peripheral_write(io, 0x2e54, 0)
 	command_peripheral_write(io, 0x2d0c, 1 << 19)
@@ -135,9 +137,11 @@ command_start :: proc "contextless" (q: ^Command_Queue, scd_base: u32) -> bool {
 	command_peripheral_write(io, 0x2d0c, 0x017f_001f)
 	command_peripheral_write(io, 0x2e54, 1)
 	command_peripheral_write(io, 0x2c10, 0xff)
-	for channel in 0 ..< 8 {
+
+	for channel in 0..<8 {
 		io.write_32(io.user, 0x1d00 + u64(channel) * 0x20, 0x8000_0008)
 	}
+
 	io.write_32(io.user, 0x1e98, retry | 2)
 	command_peripheral_write(io, 0x3010, power &~ 0x800)
 	q.state = .Ready
@@ -157,7 +161,7 @@ command_send :: proc "contextless" (q: ^Command_Queue, command: Radio_Command, p
 	case .Add_Channel, .Add_Mac, .Bind_Mac, .Add_Station:
 	case .Configure_Queue, .Passive_Scan, .Phy, .Calibration_Data, .Nvm, .Antennas:
 	}
-	body := ([^]u8)(q.dma.virt + COMMAND_BODY)[:4096]
+	body   := ([^]u8)(q.dma.virt + COMMAND_BODY)[:4096]
 	body[0] = u8(command)
 	body[1] = 0
 	body[2] = q.index
@@ -174,8 +178,8 @@ command_send :: proc "contextless" (q: ^Command_Queue, command: Radio_Command, p
 	// The first four bytes contain three reserved bytes and the count.
 	// The next six hold address bits 31:0, then length and bits 35:32.
 	descriptor := q.dma.virt + uintptr(q.index) * 128
-	address := q.dma.phys + COMMAND_BODY
-	(^u32)(descriptor)^ = 1 << 24
+	address    := q.dma.phys + COMMAND_BODY
+	(^u32)(descriptor)^     = 1 << 24
 	(^u32)(descriptor + 4)^ = u32(address)
 	(^u16)(descriptor + 8)^ = (u16(len(payload) + header) << 4) | u16(address >> 32)
 	q.state = .Outstanding
@@ -196,14 +200,17 @@ command_stop :: proc "contextless" (q: ^Command_Queue, clock: Power_Clock) -> bo
 	if q.state == .Empty do return true
 	if clock.now == nil || clock.yield_cpu == nil do return false
 	q.state = .Stopping
-	io := q.io
+	io     := q.io
 	command_peripheral_write(io, 0x2c10, 0)
-	for channel in 0 ..< 8 {
+
+	for channel in 0..<8 {
 		io.write_32(io.user, 0x1d00 + u64(channel) * 0x20, 0)
 	}
+
 	// Plan value: Linux pcie/tx.c allows 5 ms for all eight DMA
 	// channels to drain. Keep the memory reserved on timeout.
 	start := clock.now(clock.user)
+
 	for {
 		status, ok := command_read(io, 0x1eb0)
 		if !ok do return false
@@ -211,6 +218,7 @@ command_stop :: proc "contextless" (q: ^Command_Queue, clock: Power_Clock) -> bo
 		if clock.now(clock.user) - start >= 5_000_000 do return false
 		clock.yield_cpu(clock.user)
 	}
+
 	clear_command_body(q)
 	q^ = {}
 	return true

@@ -32,15 +32,17 @@ NUMBERS_WRITTEN :: 16
 numbers: system.Record_Output(Wired_Number)
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	// The ends of the list of its start are the first records of its
 	// wiring ring: the count of the readers is known before the first
 	// write.
 	readers := system.output_reader_count(&numbers)
-	for number in u64(0) ..< NUMBERS_WRITTEN {
-		_ = system.output_write(&numbers, Wired_Number{number = number, square = number * number})
+
+	for number in u64(0)..<NUMBERS_WRITTEN {
+		_ = system.output_write(&numbers, Wired_Number {number = number, square = number * number})
 	}
+
 	_ = system.output_end(&numbers)
-	system.log_fact(.Info, Numbers_Written{numbers = NUMBERS_WRITTEN, readers = u64(readers)})
+	system.log_fact(.Info, Numbers_Written {numbers = NUMBERS_WRITTEN, readers = u64(readers)})
 	system.stop(.Done)
 }

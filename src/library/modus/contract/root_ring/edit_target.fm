@@ -45,12 +45,14 @@ edit_store_validate :: proc "contextless" (name: string) -> (refusal: Edit_Store
 	if len(name) > EDIT_TARGET_STORE_LIMIT {
 		return .Too_Long, 0
 	}
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		if name[index] == 0 || name[index] == '/' {
 			return .Bad_Byte, index
 		}
 	}
-	if place, found := text_encoding.invalid_sequence_find(transmute([]u8)name); found {
+
+	if place, found := text_encoding.invalid_sequence_find(transmute([]u8) name); found {
 		return .Bad_Byte, place
 	}
 	return .None, 0
@@ -67,12 +69,15 @@ edit_path_validate :: proc "contextless" (path: string) -> (refusal: Edit_Path_R
 		return .Too_Long, 0
 	}
 	segments := 0
-	start := 0
+	start    := 0
+
 	for {
 		end := start
+
 		for end < len(path) && path[end] != '/' {
 			end += 1
 		}
+
 		segments += 1
 		if segments > store.NESTING_LIMIT + 1 {
 			return .Too_Deep, start
@@ -87,6 +92,7 @@ edit_path_validate :: proc "contextless" (path: string) -> (refusal: Edit_Path_R
 		}
 		start = end + 1
 	}
+
 	return .None, 0
 }
 
@@ -97,12 +103,12 @@ edit_target_read :: proc "contextless" (page: ^Edit_Target) -> (store_name: stri
 		return "", "", false
 	}
 	store_length := page.store_length
-	path_length := page.path_length
+	path_length  := page.path_length
 	if store_length == 0 || store_length > EDIT_TARGET_STORE_LIMIT || path_length == 0 || path_length > EDIT_TARGET_PATH_LIMIT {
 		return "", "", false
 	}
 	store_name = string(page.store[:store_length])
-	path = string(page.path[:path_length])
+	path       = string(page.path[:path_length])
 	if store_refusal, _ := edit_store_validate(store_name); store_refusal != .None {
 		return "", "", false
 	}
@@ -116,9 +122,11 @@ edit_target_read :: proc "contextless" (page: ^Edit_Target) -> (store_name: stri
 // validated path starting at byte index `start`.
 edit_path_next_segment :: proc "contextless" (path: string, start: int) -> (segment: string, next_start: int, is_last: bool) {
 	end := start
+
 	for end < len(path) && path[end] != '/' {
 		end += 1
 	}
+
 	if end >= len(path) {
 		return path[start:end], len(path), true
 	}

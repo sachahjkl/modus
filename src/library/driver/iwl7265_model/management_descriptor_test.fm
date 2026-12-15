@@ -19,25 +19,28 @@ management_descriptor :: proc(t: ^testing.T) {
 	raw := _rt.heap_alloc(size)
 	defer _rt.heap_free(raw)
 	memory := ([^]u8)(raw)[:size]
+
 	for &value in memory do value = 0
-	dma := driver_harness.Dma_Memory{virt = uintptr(raw), phys = (1 << 36) - size, size = size}
+
+	dma  := driver_harness.Dma_Memory {virt = uintptr(raw), phys = (1 << 36) - size, size = size}
 	page := memory[0x8000:]
 	table: [640]u8
-	indices := [4]u8{0, 63, 64, 255}
+	indices := [4]u8 {0, 63, 64, 255}
+
 	for index in indices {
 		offset := 128 * int(index)
-		tfd := memory[offset:offset + 128]
-		copy(tfd, []u8{
-			0,0,0,3, 0,0xf0,0xff,0xff,0x4f,1,
-			0x14,0xf0,0xff,0xff,0x0f,4, 0x54,0xf0,0xff,0xff,0x6f,0,
-		})
-		copy(page, []u8{
-			0x1c,0,index,5, 30,0,0,0, 8,0,0,0, 0,0,0,0,
-			0x0d,0x40,0,0, 1,0,0,0,
-		})
-		copy(page[44:], []u8{
-			0xff,0xff,0xff,0xff, 12,0xf0,0xff,0xff, 15,60,15,8, 2,0,0,0, 0xb0,
-		})
+		tfd    := memory[offset:offset + 128]
+		copy(tfd, []u8 {
+				0, 0, 0, 3, 0, 0xf0, 0xff, 0xff, 0x4f, 1,
+				0x14, 0xf0, 0xff, 0xff, 0x0f, 4, 0x54, 0xf0, 0xff, 0xff, 0x6f, 0,
+			})
+		copy(page, []u8 {
+				0x1c, 0, index, 5, 30, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0,
+				0x0d, 0x40, 0, 0, 1, 0, 0, 0,
+			})
+		copy(page[44:], []u8 {
+				0xff, 0xff, 0xff, 0xff, 12, 0xf0, 0xff, 0xff, 15, 60, 15, 8, 2, 0, 0, 0, 0xb0,
+			})
 		entry := 2 * int(index)
 		table[entry], table[entry + 1] = 10, 0x10
 		if index < 64 {
@@ -46,10 +49,10 @@ management_descriptor :: proc(t: ^testing.T) {
 		}
 		expect_refusal(t, dma, table[:639], index)
 		expect_refusal(t, dma, memory[4096:4096 + 640], index)
-		bad := dma
+		bad      := dma
 		bad.phys += 4096
 		expect_refusal(t, bad, table[:], index)
-		bad = dma
+		bad       = dma
 		bad.size -= 4096
 		expect_refusal(t, bad, table[:], index)
 
@@ -57,7 +60,8 @@ management_descriptor :: proc(t: ^testing.T) {
 		tfd[16] = 0x14
 		expect_refusal(t, dma, table[:], index)
 		tfd[16] = 0x54
-		fields := [3][]u8{tfd, page[:60], table[entry:entry + 2]}
+		fields := [3][]u8 {tfd, page[:60], table[entry:entry + 2]}
+
 		for bytes in fields {
 			for _, i in bytes {
 				bytes[i] ~= 1
@@ -65,12 +69,13 @@ management_descriptor :: proc(t: ^testing.T) {
 				bytes[i] ~= 1
 			}
 		}
+
 		page[5] = 0xff
 		expect_refusal(t, dma, table[:], index)
 		page[5] = 0
 		page[4] = 24
 		expect_refusal(t, dma, table[:], index)
-		page[4] = 30
+		page[4]    = 30
 		frame, ok := decode_management(dma, table[:], index, 1, 3)
 		testing.expect(t, ok && len(frame) == 30 && &frame[0] == &page[60])
 
@@ -83,7 +88,7 @@ management_descriptor :: proc(t: ^testing.T) {
 		testing.expect(t, ok && len(frame) == 43 && &frame[0] == &page[60])
 
 		for id in (u8.[16, 255, 0, 15]) {
-			page[20] = id
+			page[20]         = id
 			table[entry + 1] = id << 4
 			if index < 64 do table[513 + entry] = id << 4
 			// A consistent command for another station must still be refused.
@@ -101,48 +106,53 @@ management_descriptor :: proc(t: ^testing.T) {
 @(test)
 protected_descriptor :: proc(t: ^testing.T) {
 	memory: [9 * 4096]u8
-	dma := driver_harness.Dma_Memory{uintptr(&memory[0]), 0x1000, len(memory)}
+	dma := driver_harness.Dma_Memory {uintptr(&memory[0]), 0x1000, len(memory)}
 	table: [640]u8
 	page := memory[0x8000:]
-	copy(memory[:], []u8{
-		0,0,0,3, 0,0x90,0,0,0x40,1, 20,0x90,0,0,0,4, 84,0x90,0,0,
-	})
-	copy(page, []u8{
-		0x1c,0,0,5, 0,0,0,0, 8,0,0,0, 0,0,0,0,
-		0x0d,0x40,0,0, 1,2,0,0,
-	})
-	copy(page[44:], []u8{
-		255,255,255,255, 12,0x90,0,0, 0,60,15,0, 0,0,0,0, 8,0x41,
-	})
+	copy(memory[:], []u8 {
+			0, 0, 0, 3, 0, 0x90, 0, 0, 0x40, 1, 20, 0x90, 0, 0, 0, 4, 84, 0x90, 0, 0,
+		})
+	copy(page, []u8 {
+			0x1c, 0, 0, 5, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0,
+			0x0d, 0x40, 0, 0, 1, 2, 0, 0,
+		})
+	copy(page[44:], []u8 {
+			255, 255, 255, 255, 12, 0x90, 0, 0, 0, 60, 15, 0, 0, 0, 0, 0, 8, 0x41,
+		})
 	page[87], page[91] = 0x20, 1
 	key: [16]u8
+
 	for &value, i in key do value = u8(i + 1)
+
 	copy(page[24:40], key[:])
+
 	for length in (int.[32, 2337, 33, 73, 2336]) {
-		page[4], page[5] = u8(length), u8(length >> 8)
+		page[4], page[5]       = u8(length), u8(length >> 8)
 		memory[20], memory[21] = u8((length - 24) << 4), u8((length - 24) >> 4)
 		count := (length + 3) / 4 + 4
-		table[0], table[1] = u8(count), 0x10 | u8(count >> 8)
+		table[0], table[1]     = u8(count), 0x10 | u8(count >> 8)
 		table[512], table[513] = table[0], table[1]
 		expect_refusal(t, dma, table[:], 0)
+
 		for offset in (int.[21, 24, 39, 55, 56, 60, 61, 82, 86, 87, 91]) {
 			page[offset] ~= 1
-			before := memory
-			frame, ok := decode_management(dma, table[:], 0, 1, 3, &key)
+			before       := memory
+			frame, ok    := decode_management(dma, table[:], 0, 1, 3, &key)
 			testing.expect(t, !ok && len(frame) == 0 && before == memory)
 			page[offset] ~= 1
 		}
-		key[7] ~= 1
+
+		key[7]    ~= 1
 		frame, ok := decode_management(dma, table[:], 0, 1, 3, &key)
 		testing.expect(t, !ok && len(frame) == 0)
-		key[7] ~= 1
-		table[0] -= 2
+		key[7]     ~= 1
+		table[0]   -= 2
 		table[512] -= 2
-		frame, ok = decode_management(dma, table[:], 0, 1, 3, &key)
+		frame, ok   = decode_management(dma, table[:], 0, 1, 3, &key)
 		testing.expect(t, !ok && len(frame) == 0)
-		table[0] += 2
+		table[0]   += 2
 		table[512] += 2
-		frame, ok = decode_management(dma, table[:], 0, 1, 3, &key)
+		frame, ok   = decode_management(dma, table[:], 0, 1, 3, &key)
 		if length == 32 || length == 2337 {
 			testing.expect(t, !ok && len(frame) == 0)
 		} else {

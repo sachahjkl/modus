@@ -47,23 +47,28 @@ workspace_order :: proc "contextless" (order: []int, workspace_of: []Workspace, 
 	if len(result) < len(order) {
 		return false
 	}
+
 	for index in order {
 		if index < 0 || index >= len(workspace_of) {
 			return false
 		}
 	}
+
 	count := 0
+
 	for index in order {
 		if workspace_of[index] != shown {
 			result[count] = index
-			count += 1
+			count        += 1
 		}
 	}
+
 	for index in order {
 		if workspace_of[index] == shown {
 			result[count] = index
-			count += 1
+			count        += 1
 		}
 	}
+
 	return true
 }

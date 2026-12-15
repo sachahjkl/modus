@@ -87,8 +87,8 @@ boot_image_handle: system.Handle
 boot_image_bytes: []u8
 
 Sqlite_Host :: struct {
-	conn:             system.Call_Connection,
-	sqlite_file:      []u8,
+	conn:        system.Call_Connection,
+	sqlite_file: []u8,
 	sqlite_file_mem:  system.Handle,
 	exp_open:         u32,
 	exp_execute:      u32,
@@ -97,8 +97,8 @@ Sqlite_Host :: struct {
 	exp_info:         u32,
 	exp_last_diag:    u32,
 	exp_close:        u32,
-	started:          bool,
-	session_open:     bool,
+	started:      bool,
+	session_open: bool,
 }
 
 sqlite_host: Sqlite_Host
@@ -126,7 +126,7 @@ worker_pop_result :: proc "contextless" (out: ^core.Worker_Result) -> bool {
 
 worker_ack_snapshot :: proc "contextless" (new_index: int) {
 	system.lock(&worker_lock)
-	active_snapshot = new_index
+	active_snapshot    = new_index
 	snapshot_in_flight = false
 	system.unlock(&worker_lock)
 	system.event_wake(&snapshot_acked_event)
@@ -139,7 +139,7 @@ worker_acquire_back_snapshot :: proc "contextless" () -> (index: int, snap: ^cor
 		seen := system.event_count(&snapshot_acked_event)
 		system.lock(&worker_lock)
 		in_flight := snapshot_in_flight
-		cur := active_snapshot
+		cur       := active_snapshot
 		system.unlock(&worker_lock)
 		if !in_flight {
 			back := 1 - cur
@@ -153,6 +153,7 @@ worker_acquire_back_snapshot :: proc "contextless" () -> (index: int, snap: ^cor
 @(private = "file")
 worker_publish_result :: proc "contextless" (res: ^core.Worker_Result, owns_snapshot: bool) {
 	res.has_snapshot = owns_snapshot
+
 	for {
 		seen := system.event_count(&res_space_event)
 		system.lock(&worker_lock)
@@ -177,7 +178,7 @@ db_ensure_capacity :: proc "contextless" (needed_bytes: u64) -> bool {
 	if needed_bytes <= u64(len(db_bytes)) && db_memory != 0 {
 		return true
 	}
-	needed_pages := max((needed_bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE, DB_MEMORY_INITIAL_PAGES)
+	needed_pages        := max((needed_bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE, DB_MEMORY_INITIAL_PAGES)
 	remaining, b_status := system.budget_read()
 	if b_status != .Succeeded {
 		return false
@@ -213,7 +214,7 @@ db_ensure_capacity :: proc "contextless" (needed_bytes: u64) -> bool {
 		system.close(db_memory)
 	}
 	db_memory = new_mem
-	db_bytes = new_slice
+	db_bytes  = new_slice
 	db_capacity_pages = target_pages
 	return true
 }
@@ -224,7 +225,7 @@ db_ensure_capacity :: proc "contextless" (needed_bytes: u64) -> bool {
 init_ipc_buffers :: proc "contextless" () -> bool {
 	cells_bytes := u64(core.SNAPSHOT_MAX_CELLS * size_of(core.Cell_Row))
 	cells_pages := (cells_bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE
-	cm, cs := system.memory_create(cells_pages)
+	cm, cs      := system.memory_create(cells_pages)
 	if cs != .Succeeded {
 		return false
 	}
@@ -237,7 +238,7 @@ init_ipc_buffers :: proc "contextless" () -> bool {
 	cells_mapped = ([^]core.Cell_Row)(ca)[:core.SNAPSHOT_MAX_CELLS]
 
 	pay_pages := (u64(core.SNAPSHOT_PAYLOAD_BYTES) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
-	pm, ps := system.memory_create(pay_pages)
+	pm, ps    := system.memory_create(pay_pages)
 	if ps != .Succeeded {
 		return false
 	}
@@ -310,13 +311,13 @@ sqlite_host_start_from_memory :: proc "contextless" (host_module_bytes: []u8, sq
 	region := ([^]u8)(reg_addr)[:isolated.REGION_PAGES * system.PAGE_SIZE]
 
 	sqlite_pages := (u64(len(sqlite_bytes)) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
-	mappings := [2]system.Mapping{
+	mappings := [2]system.Mapping {
 		{memory = files_mem, address = isolated.FILE_ADDRESS},
 		{memory = sqlite_mem, address = isolated.FILE_ADDRESS + system.PAGE_SIZE, first = 0, page_count = sqlite_pages},
 	}
 	// Zero grants except call ring and call region.
 	grants: [op.CONTEXT_HANDLES]system.Grant
-	grants[isolated.GRANT_RING] = {ring_mem, {.Read, .Write}}
+	grants[isolated.GRANT_RING]   = {ring_mem, {.Read, .Write}}
 	grants[isolated.GRANT_REGION] = {region_mem, {.Read, .Write}}
 
 	values: [op.CONTEXT_VALUES]u64
@@ -324,7 +325,7 @@ sqlite_host_start_from_memory :: proc "contextless" (host_module_bytes: []u8, sq
 		values = random.values_with_seed(&worker_rng, {})
 	}
 	values[isolated.VALUE_FILE_ADDRESS] = isolated.FILE_ADDRESS
-	values[isolated.VALUE_FILE_SIZE] = system.PAGE_SIZE + sqlite_pages * system.PAGE_SIZE
+	values[isolated.VALUE_FILE_SIZE]    = system.PAGE_SIZE + sqlite_pages * system.PAGE_SIZE
 
 	proc_handle, p_status := system.process_start(
 		host_module_bytes,
@@ -365,7 +366,7 @@ read_store_object_to_memory :: proc "contextless" (name: string) -> (mem: system
 	if sz_status != .Ok || sz <= 0 {
 		return 0, nil, nil, false
 	}
-	mod_pages := (u64(sz) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+	mod_pages     := (u64(sz) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	mod_mem, m_st := system.memory_create(mod_pages)
 	if m_st != .Succeeded {
 		return 0, nil, nil, false
@@ -376,7 +377,8 @@ read_store_object_to_memory :: proc "contextless" (name: string) -> (mem: system
 		return 0, nil, nil, false
 	}
 	mod_buf := ([^]u8)(mod_addr)[:u64(sz)]
-	filled := u64(0)
+	filled  := u64(0)
+
 	for filled < u64(sz) {
 		part, r_st := storage.read_range(&worker_store, worker_store_place, name, filled, mod_buf[filled:])
 		if r_st != .Ok || len(part) == 0 || u64(len(part)) > u64(sz) - filled {
@@ -386,6 +388,7 @@ read_store_object_to_memory :: proc "contextless" (name: string) -> (mem: system
 		}
 		filled += u64(len(part))
 	}
+
 	if module.validate(mod_buf) != .None {
 		system.memory_unmap(mod_addr)
 		system.close(mod_mem)
@@ -402,25 +405,25 @@ sqlite_host_start :: proc "contextless" (ctx: ^system.Context) -> bool {
 	sqlite_host_stop()
 
 	if boot_image_handle == 0 {
-		img_h := ctx.handles[system.GRANT_IMAGE]
+		img_h  := ctx.handles[system.GRANT_IMAGE]
 		img_sz := ctx.values[system.GRANT_VALUE_IMAGE_SIZE]
 		if img_h != 0 && img_sz > 0 {
 			if addr, st := system.memory_map(img_h, {}); st == .Succeeded {
 				boot_image_handle = img_h
-				boot_image_bytes = ([^]u8)(addr)[:img_sz]
+				boot_image_bytes  = ([^]u8)(addr)[:img_sz]
 			}
 		}
 	}
 
 	// Path 1: sqlite is present in the boot image.
-	img_sqlite := len(boot_image_bytes) > 0 ? system.image_find(boot_image_bytes, SQLITE_MODULE_NAME) : nil
+	img_sqlite := len(boot_image_bytes) > 0 ?system.image_find(boot_image_bytes, SQLITE_MODULE_NAME): nil
 	if len(img_sqlite) > 0 {
 		values: [op.CONTEXT_VALUES]u64
 		if worker_rng_ready {
 			values = random.values_with_seed(&worker_rng, {})
 		}
 		load_err: module.Load_Error
-		added := system.Call_Host_Context{pages = SQLITE_HOST_PAGES}
+		added := system.Call_Host_Context {pages = SQLITE_HOST_PAGES}
 		conn, st := system.call_host_start(
 			boot_image_bytes,
 			boot_image_handle,
@@ -433,12 +436,12 @@ sqlite_host_start :: proc "contextless" (ctx: ^system.Context) -> bool {
 		if st != .Succeeded {
 			return false
 		}
-		sqlite_host.conn = conn
+		sqlite_host.conn        = conn
 		sqlite_host.sqlite_file = img_sqlite
 	} else if worker_store_opened {
 		// Path 2: sqlite.module resides in the store; load host from the boot
 		// image when granted or from "host.module" in the store for disk processes.
-		host_bytes := len(boot_image_bytes) > 0 ? system.image_find(boot_image_bytes, "host") : nil
+		host_bytes := len(boot_image_bytes) > 0 ?system.image_find(boot_image_bytes, "host"): nil
 		host_mem: system.Handle
 		host_addr: rawptr
 		defer if host_mem != 0 {
@@ -462,19 +465,19 @@ sqlite_host_start :: proc "contextless" (ctx: ^system.Context) -> bool {
 			return false
 		}
 		sqlite_host.sqlite_file_mem = mod_mem
-		sqlite_host.sqlite_file = mod_buf
+		sqlite_host.sqlite_file     = mod_buf
 	} else {
 		return false
 	}
 
 	f := sqlite_host.sqlite_file
-	sqlite_host.exp_open = module.export_find(f, "sqlite_session_open")
-	sqlite_host.exp_execute = module.export_find(f, "sqlite_session_execute")
+	sqlite_host.exp_open         = module.export_find(f, "sqlite_session_open")
+	sqlite_host.exp_execute      = module.export_find(f, "sqlite_session_execute")
 	sqlite_host.exp_dirty_ranges = module.export_find(f, "sqlite_session_dirty_ranges")
-	sqlite_host.exp_mark_synced = module.export_find(f, "sqlite_session_mark_synced")
-	sqlite_host.exp_info = module.export_find(f, "sqlite_session_info")
-	sqlite_host.exp_last_diag = module.export_find(f, "sqlite_session_last_diagnostic")
-	sqlite_host.exp_close = module.export_find(f, "sqlite_session_close")
+	sqlite_host.exp_mark_synced  = module.export_find(f, "sqlite_session_mark_synced")
+	sqlite_host.exp_info         = module.export_find(f, "sqlite_session_info")
+	sqlite_host.exp_last_diag    = module.export_find(f, "sqlite_session_last_diagnostic")
+	sqlite_host.exp_close        = module.export_find(f, "sqlite_session_close")
 	if sqlite_host.exp_open == 0 || sqlite_host.exp_execute == 0 || sqlite_host.exp_dirty_ranges == 0 || sqlite_host.exp_mark_synced == 0 || sqlite_host.exp_info == 0 || sqlite_host.exp_last_diag == 0 || sqlite_host.exp_close == 0 {
 		sqlite_host_stop()
 		return false
@@ -493,7 +496,7 @@ isolated_bridge :: proc "contextless" () -> core.Sqlite_Bridge {
 				return .Callee_Unavailable
 			}
 			info_rows: [1]core.Session_Info
-			args := [3]isolated.Argument{
+			args := [3]isolated.Argument {
 				{record = ([^]u8)(options)[:size_of(core.Open_Options)]},
 				{table = {records = database, count = u64(len(database)), memory_handle = u64(db_memory)}},
 				{table = {records = ([^]u8)(&info_rows)[:size_of(core.Session_Info)], count = 0}},
@@ -524,8 +527,8 @@ isolated_bridge :: proc "contextless" () -> core.Sqlite_Bridge {
 				return .Callee_Unavailable
 			}
 			summary_rows: [1]core.Query_Summary
-			args := [7]isolated.Argument{
-				{text = transmute([]u8)sql},
+			args := [7]isolated.Argument {
+				{text = transmute([]u8) sql},
 				{table = {records = database, count = u64(len(database)), memory_handle = u64(db_memory)}},
 				{table = {records = ([^]u8)(raw_data(columns))[:len(columns) * size_of(core.Column_Row)], count = 0}},
 				{table = {records = ([^]u8)(raw_data(cells_mapped))[:len(cells_mapped) * size_of(core.Cell_Row)], count = 0, memory_handle = u64(cells_memory)}},
@@ -534,17 +537,17 @@ isolated_bridge :: proc "contextless" () -> core.Sqlite_Bridge {
 				{table = {records = ([^]u8)(&summary_rows)[:size_of(core.Query_Summary)], count = 0}},
 			}
 			_, outcome := system.call_isolated(&sqlite_host.conn, sqlite_host.sqlite_file, sqlite_host.exp_execute, args[:], err, keep_memory_objects = true, deadline = system.time() + SQLITE_CALL_TIMEOUT_MS)
-			col_count^ = int(min(args[2].table.count, u64(len(columns))))
-			cc := int(min(args[3].table.count, u64(min(len(cells), len(cells_mapped)))))
+			col_count^  = int(min(args[2].table.count, u64(len(columns))))
+			cc         := int(min(args[3].table.count, u64(min(len(cells), len(cells_mapped)))))
 			if cc > 0 {
 				copy(cells[:cc], cells_mapped[:cc])
 			}
 			cell_count^ = cc
-			pc := int(min(args[4].table.count, u64(min(len(payload), len(payload_mapped)))))
+			pc         := int(min(args[4].table.count, u64(min(len(payload), len(payload_mapped)))))
 			if pc > 0 {
 				copy(payload[:pc], payload_mapped[:pc])
 			}
-			pay_count^ = pc
+			pay_count^  = pc
 			diag_count^ = int(min(args[5].table.count, u64(len(diagnostic))))
 			if args[6].table.count >= 1 {
 				summary_out^ = summary_rows[0]
@@ -555,7 +558,7 @@ isolated_bridge :: proc "contextless" () -> core.Sqlite_Bridge {
 			if !sqlite_host.started {
 				return .Callee_Unavailable
 			}
-			args := [1]isolated.Argument{
+			args := [1]isolated.Argument {
 				{table = {records = ([^]u8)(raw_data(ranges))[:len(ranges) * size_of(core.Dirty_Range_Row)], count = 0}},
 			}
 			res, outcome := system.call_isolated(&sqlite_host.conn, sqlite_host.sqlite_file, sqlite_host.exp_dirty_ranges, args[:], err, deadline = system.time() + SQLITE_CALL_TIMEOUT_MS)
@@ -576,7 +579,7 @@ isolated_bridge :: proc "contextless" () -> core.Sqlite_Bridge {
 				return .Callee_Unavailable
 			}
 			rows: [1]core.Session_Info
-			args := [1]isolated.Argument{
+			args := [1]isolated.Argument {
 				{table = {records = ([^]u8)(&rows)[:size_of(core.Session_Info)], count = 0}},
 			}
 			_, outcome := system.call_isolated(&sqlite_host.conn, sqlite_host.sqlite_file, sqlite_host.exp_info, args[:], err, deadline = system.time() + SQLITE_CALL_TIMEOUT_MS)
@@ -589,18 +592,18 @@ isolated_bridge :: proc "contextless" () -> core.Sqlite_Bridge {
 			if !sqlite_host.started {
 				return .Callee_Unavailable
 			}
-			args := [1]isolated.Argument{
+			args := [1]isolated.Argument {
 				{table = {records = out_diag, count = 0}},
 			}
 			_, outcome := system.call_isolated(&sqlite_host.conn, sqlite_host.sqlite_file, sqlite_host.exp_last_diag, args[:], err, deadline = system.time() + SQLITE_CALL_TIMEOUT_MS)
-			out_count^ = int(min(args[0].table.count, u64(len(out_diag))))
+			out_count^  = int(min(args[0].table.count, u64(len(out_diag))))
 			return outcome
 		},
 		close = proc "contextless" (_: rawptr, database: []u8, err: ^errors.Error_Record) -> call_outcome.Call_Outcome {
 			if !sqlite_host.started || !sqlite_host.session_open {
 				return .Succeeded
 			}
-			args := [1]isolated.Argument{
+			args := [1]isolated.Argument {
 				{table = {records = database, count = u64(len(database)), memory_handle = u64(db_memory)}},
 			}
 			_, outcome := system.call_isolated(&sqlite_host.conn, sqlite_host.sqlite_file, sqlite_host.exp_close, args[:], err, keep_memory_objects = true, deadline = system.time() + SQLITE_CALL_TIMEOUT_MS)
@@ -622,15 +625,16 @@ storage_sync_port :: proc "contextless" () -> core.Storage_Sync_Port {
 			// Chunk writes to fit the 64 KiB storage call region safely.
 			CHUNK :: u64(48 * 1024)
 			pos := u64(0)
+
 			for pos < u64(len(data)) {
 				end := min(pos + CHUNK, u64(len(data)))
 				err: errors.Error_Record
 				_, st := storage.write_range(&worker_store, worker_store_place, DATABASE_OBJECT_NAME, offset + pos, data[pos:end], &err)
 				if st != .Ok {
 					if st == .Gone {
-						worker_store_opened = false
+						worker_store_opened    = false
 						worker_store_read_only = true
-						system.log_fact(.Info, Store_Revoked{})
+						system.log_fact(.Info, Store_Revoked {})
 					} else {
 						system.log_fact(.Info, Store_Call_Refused(errors.error_record_fact_fields(err)))
 					}
@@ -638,6 +642,7 @@ storage_sync_port :: proc "contextless" () -> core.Storage_Sync_Port {
 				}
 				pos = end
 			}
+
 			return true
 		},
 		set_size = proc "contextless" (_: rawptr, size: u64) -> bool {
@@ -648,9 +653,9 @@ storage_sync_port :: proc "contextless" () -> core.Storage_Sync_Port {
 			st := storage.set_size(&worker_store, worker_store_place, DATABASE_OBJECT_NAME, size, &err)
 			if st != .Ok {
 				if st == .Gone {
-					worker_store_opened = false
+					worker_store_opened    = false
 					worker_store_read_only = true
-					system.log_fact(.Info, Store_Revoked{})
+					system.log_fact(.Info, Store_Revoked {})
 				} else {
 					system.log_fact(.Info, Store_Call_Refused(errors.error_record_fact_fields(err)))
 				}
@@ -666,16 +671,16 @@ storage_sync_port :: proc "contextless" () -> core.Storage_Sync_Port {
 			measure, st := storage.commit(&worker_store, worker_store_place, DATABASE_OBJECT_NAME, &err)
 			if st != .Ok {
 				if st == .Gone {
-					worker_store_opened = false
+					worker_store_opened    = false
 					worker_store_read_only = true
-					system.log_fact(.Info, Store_Revoked{})
+					system.log_fact(.Info, Store_Revoked {})
 				} else {
 					system.log_fact(.Info, Store_Call_Refused(errors.error_record_fact_fields(err)))
 				}
 				return 0, false
 			}
 			worker_current_generation = measure.generation
-			system.log_fact(.Info, Database_Committed{bytes = committed_bytes, generation = measure.generation})
+			system.log_fact(.Info, Database_Committed {bytes = committed_bytes, generation = measure.generation})
 			return measure.generation, true
 		},
 	}
@@ -688,16 +693,16 @@ open_sqlite_over_buffer :: proc "contextless" (fresh: bool, read_only: bool) -> 
 		close_err: errors.Error_Record
 		_ = bridge.close(nil, db_bytes, &close_err)
 	}
-	seed := worker_rng_ready ? random.next_u64(&worker_rng) : u64(0x9E37_79B9_7F4A_7C15)
+	seed := worker_rng_ready ?random.next_u64(&worker_rng): u64(0x9E37_79B9_7F4A_7C15)
 	if seed == 0 {
 		seed = 1
 	}
-	opts := core.Open_Options{
-		fresh          = fresh ? 1 : 0,
-		read_only      = read_only ? 1 : 0,
-		page_size      = core.SQLITE_PAGE_SIZE,
-		random_seed    = seed,
-		database_bytes = fresh ? 0 : db_size,
+	opts := core.Open_Options {
+		fresh       = fresh ?1: 0,
+		read_only   = read_only ?1: 0,
+		page_size   = core.SQLITE_PAGE_SIZE,
+		random_seed = seed,
+		database_bytes = fresh ?0: db_size,
 		heap_bytes     = SQLITE_DEFAULT_HEAP_BYTES,
 	}
 	info_out: core.Session_Info
@@ -720,9 +725,9 @@ load_database_from_store :: proc "contextless" (generation: i64) -> (fresh: bool
 		return true, .None
 	}
 	if !storage.connected(&worker_store) {
-		worker_store_opened = false
+		worker_store_opened    = false
 		worker_store_read_only = true
-		system.log_fact(.Info, Store_Revoked{})
+		system.log_fact(.Info, Store_Revoked {})
 		return false, .Store_Revoked
 	}
 	if generation > 0 {
@@ -733,14 +738,16 @@ load_database_from_store :: proc "contextless" (generation: i64) -> (fresh: bool
 			return false, .Version_Unreadable
 		}
 		target_bytes := i64(0)
-		found := false
+		found        := false
+
 		for row in rows {
 			if row.generation == generation {
 				target_bytes = row.bytes
-				found = true
+				found        = true
 				break
 			}
 		}
+
 		if !found || target_bytes < 0 {
 			return false, .Version_Unreadable
 		}
@@ -769,9 +776,9 @@ load_database_from_store :: proc "contextless" (generation: i64) -> (fresh: bool
 		return false, .Database_Damaged
 	}
 	if st == .Gone {
-		worker_store_opened = false
+		worker_store_opened    = false
 		worker_store_read_only = true
-		system.log_fact(.Info, Store_Revoked{})
+		system.log_fact(.Info, Store_Revoked {})
 		return false, .Store_Revoked
 	}
 	if st != .Ok || sz < 0 {
@@ -786,12 +793,13 @@ load_database_from_store :: proc "contextless" (generation: i64) -> (fresh: bool
 		return true, .None
 	}
 	filled := u64(0)
+
 	for filled < u64(sz) {
 		part, r_st := storage.read_range(&worker_store, worker_store_place, DATABASE_OBJECT_NAME, filled, db_bytes[filled:u64(sz)], &err)
 		if r_st == .Gone {
-			worker_store_opened = false
+			worker_store_opened    = false
 			worker_store_read_only = true
-			system.log_fact(.Info, Store_Revoked{})
+			system.log_fact(.Info, Store_Revoked {})
 			return false, .Store_Revoked
 		}
 		if r_st != .Ok || len(part) == 0 || u64(len(part)) > u64(sz) - filled {
@@ -799,6 +807,7 @@ load_database_from_store :: proc "contextless" (generation: i64) -> (fresh: bool
 		}
 		filled += u64(len(part))
 	}
+
 	db_size = filled
 	return false, .None
 }
@@ -830,13 +839,13 @@ request_powerbox_store_pick :: proc "contextless" (ctx: ^system.Context) -> bool
 		return false
 	}
 	disp_file := boot_image_bytes[entry.offset:][:entry.size]
-	pick := module.export_find(disp_file, "powerbox_pick_store")
+	pick      := module.export_find(disp_file, "powerbox_pick_store")
 	if pick == 0 {
 		return false
 	}
 	asker := "db_browser"
-	mode := "read_write"
-	args := [2]isolated.Argument{{text = transmute([]u8)asker}, {text = transmute([]u8)mode}}
+	mode  := "read_write"
+	args  := [2]isolated.Argument {{text = transmute([]u8) asker}, {text = transmute([]u8) mode}}
 	err: errors.Error_Record
 	res, outcome := system.call_isolated(&disp_conn, disp_file, pick, args[:], &err)
 	return outcome == .Succeeded && res > 0
@@ -845,15 +854,15 @@ request_powerbox_store_pick :: proc "contextless" (ctx: ^system.Context) -> bool
 @(private = "file")
 worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Worker_Request) {
 	res: core.Worker_Result
-	res.serial = req.serial
+	res.serial       = req.serial
 	res.error_offset = -1
 	res.store_connected = worker_store_opened && storage.connected(&worker_store)
 	if worker_store_opened && !res.store_connected {
-		worker_store_opened = false
+		worker_store_opened    = false
 		worker_store_read_only = true
-		system.log_fact(.Info, Store_Revoked{})
+		system.log_fact(.Info, Store_Revoked {})
 	}
-	res.read_only = worker_store_read_only
+	res.read_only    = worker_store_read_only
 	res.engine_ready = sqlite_host.started
 
 	switch req.kind {
@@ -869,13 +878,13 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		}
 		worker_store, worker_store_opened = storage.open(ctx)
 		if !worker_store_opened {
-			system.log_fact(.Info, No_Store{})
+			system.log_fact(.Info, No_Store {})
 			res.problem = .No_Store
 		}
 		res.store_connected = worker_store_opened
 		if !sqlite_host_start(ctx) {
-			system.log_fact(.Info, Engine_Unavailable{})
-			res.problem = .Engine_Unavailable
+			system.log_fact(.Info, Engine_Unavailable {})
+			res.problem      = .Engine_Unavailable
 			res.engine_ready = false
 			worker_publish_result(&res, false)
 			return
@@ -889,21 +898,21 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		}
 		open_prob, diag_len := open_sqlite_over_buffer(fresh, worker_store_read_only)
 		if open_prob != .None {
-			res.problem = open_prob
+			res.problem    = open_prob
 			res.detail_len = copy(res.detail[:], worker_scratch.diagnostic[:diag_len])
 			worker_publish_result(&res, false)
 			return
 		}
 
-		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
+		back_idx, snap     := worker_acquire_back_snapshot()
+		snap.serial         = req.serial
 		snap.database_bytes = db_size
-		snap.generation = worker_current_generation
+		snap.generation     = worker_current_generation
 		bridge := isolated_bridge()
-		_ = core.worker_refresh_schema(&bridge, db_bytes, snap, &worker_scratch)
-		system.log_fact(.Info, Database_Opened{bytes = db_size, tables = u64(snap.table_count), generation = worker_current_generation})
+		_       = core.worker_refresh_schema(&bridge, db_bytes, snap, &worker_scratch)
+		system.log_fact(.Info, Database_Opened {bytes = db_size, tables = u64(snap.table_count), generation = worker_current_generation})
 		res.snapshot_index = back_idx
-		res.generation = worker_current_generation
+		res.generation     = worker_current_generation
 		worker_publish_result(&res, true)
 
 	case .Execute_Sql, .Browse_Table:
@@ -929,15 +938,15 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		}
 
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
+		snap.serial     = req.serial
 		if req.kind == .Browse_Table && req.table_index >= 0 && req.table_index < snap.table_count {
 			snap.selected_table = req.table_index
 		}
 
-		sql := string(req.sql[:min(req.sql_len, len(req.sql))])
-		bridge := isolated_bridge()
-		sync := storage_sync_port()
-		sync_ptr := worker_store_opened ? &sync : nil
+		sql      := string(req.sql[:min(req.sql_len, len(req.sql))])
+		bridge   := isolated_bridge()
+		sync     := storage_sync_port()
+		sync_ptr := worker_store_opened ? & sync: nil
 
 		outcome, prob, err_off, diag_len, committed_gen := core.worker_execute_and_sync(
 			&bridge,
@@ -958,7 +967,7 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			// Refresh table/column sidebar after every successful or schema-changing statement.
 			if outcome == .Succeeded {
 				_ = core.worker_refresh_schema(&bridge, db_bytes, snap, &worker_scratch)
-				system.log_fact(.Info, Query_Executed{rows = u64(snap.row_count), columns = u64(snap.column_count), changes = snap.changes})
+				system.log_fact(.Info, Query_Executed {rows = u64(snap.row_count), columns = u64(snap.column_count), changes = snap.changes})
 			}
 		}
 		if committed_gen > 0 {
@@ -966,13 +975,13 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			snap.generation = committed_gen
 		}
 		snap.database_bytes = db_size
-		res.snapshot_index = back_idx
-		res.problem = prob
-		res.error_offset = err_off
-		res.detail_len = copy(res.detail[:], worker_scratch.diagnostic[:diag_len])
+		res.snapshot_index  = back_idx
+		res.problem         = prob
+		res.error_offset    = err_off
+		res.detail_len      = copy(res.detail[:], worker_scratch.diagnostic[:diag_len])
 		res.store_connected = worker_store_opened
-		res.read_only = worker_store_read_only
-		res.generation = worker_current_generation
+		res.read_only       = worker_store_read_only
+		res.generation      = worker_current_generation
 		worker_publish_result(&res, true)
 
 	case .Refresh_Schema:
@@ -983,21 +992,21 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			return
 		}
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
+		snap.serial     = req.serial
 		if req.table_index >= 0 && req.table_index < snap.table_count {
 			snap.selected_table = req.table_index
 		}
 		bridge := isolated_bridge()
-		_ = core.worker_refresh_schema(&bridge, db_bytes, snap, &worker_scratch)
+		_       = core.worker_refresh_schema(&bridge, db_bytes, snap, &worker_scratch)
 		res.snapshot_index = back_idx
 		worker_publish_result(&res, true)
 
 	case .Sort_Results:
-		res.kind = .Sorted
+		res.kind        = .Sorted
 		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
+		snap.serial     = req.serial
 		_ = core.snapshot_sort_by_column(snap, req.sort_column, req.sort_direction)
-		system.log_fact(.Info, Query_Sorted{column = u64(req.sort_column), direction = u64(req.sort_direction)})
+		system.log_fact(.Info, Query_Sorted {column = u64(req.sort_column), direction = u64(req.sort_direction)})
 		res.snapshot_index = back_idx
 		worker_publish_result(&res, true)
 
@@ -1009,12 +1018,12 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			return
 		}
 		if !storage.connected(&worker_store) {
-			worker_store_opened = false
+			worker_store_opened    = false
 			worker_store_read_only = true
-			res.store_connected = false
+			res.store_connected    = false
 			res.read_only = true
-			res.problem = .Store_Revoked
-			system.log_fact(.Info, Store_Revoked{})
+			res.problem   = .Store_Revoked
+			system.log_fact(.Info, Store_Revoked {})
 			worker_publish_result(&res, false)
 			return
 		}
@@ -1026,6 +1035,7 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			return
 		}
 		res.version_count = len(rows)
+
 		for row, i in rows {
 			res.versions[i] = {
 				generation = row.generation,
@@ -1034,6 +1044,7 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 				current    = row.current != 0,
 			}
 		}
+
 		worker_publish_result(&res, false)
 
 	case .Preview_Version:
@@ -1052,22 +1063,22 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		preview_ro := req.generation > 0 || worker_store_read_only
 		open_prob, diag_len := open_sqlite_over_buffer(fresh, preview_ro)
 		if open_prob != .None {
-			res.problem = open_prob
+			res.problem    = open_prob
 			res.detail_len = copy(res.detail[:], worker_scratch.diagnostic[:diag_len])
 			worker_publish_result(&res, false)
 			return
 		}
-		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
+		back_idx, snap     := worker_acquire_back_snapshot()
+		snap.serial         = req.serial
 		snap.database_bytes = db_size
-		snap.generation = req.generation > 0 ? req.generation : worker_current_generation
+		snap.generation     = req.generation > 0 ?req.generation: worker_current_generation
 		bridge := isolated_bridge()
-		_ = core.worker_refresh_schema(&bridge, db_bytes, snap, &worker_scratch)
+		_       = core.worker_refresh_schema(&bridge, db_bytes, snap, &worker_scratch)
 		if req.generation > 0 {
-			system.log_fact(.Info, Version_Previewed{generation = req.generation})
+			system.log_fact(.Info, Version_Previewed {generation = req.generation})
 		}
 		res.snapshot_index = back_idx
-		res.generation = snap.generation
+		res.generation     = snap.generation
 		worker_publish_result(&res, true)
 
 	case .Restore_Version:
@@ -1080,17 +1091,17 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		err: errors.Error_Record
 		new_gen, st := storage.restore(&worker_store, worker_store_place, DATABASE_OBJECT_NAME, req.generation, &err)
 		if st != .Ok || new_gen < 0 {
-			res.problem = st == .Gone ? .Store_Revoked : .Version_Unreadable
+			res.problem = st == .Gone ? .Store_Revoked: .Version_Unreadable
 			if st == .Gone {
-				worker_store_opened = false
+				worker_store_opened    = false
 				worker_store_read_only = true
-				system.log_fact(.Info, Store_Revoked{})
+				system.log_fact(.Info, Store_Revoked {})
 			}
 			worker_publish_result(&res, false)
 			return
 		}
 		worker_current_generation = new_gen
-		system.log_fact(.Info, Version_Restored{from_generation = req.generation, to_generation = new_gen})
+		system.log_fact(.Info, Version_Restored {from_generation = req.generation, to_generation = new_gen})
 
 		fresh := load_database_from_store(0) or load_prob {
 			res.problem = load_prob
@@ -1103,14 +1114,14 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			worker_publish_result(&res, false)
 			return
 		}
-		back_idx, snap := worker_acquire_back_snapshot()
-		snap.serial = req.serial
+		back_idx, snap     := worker_acquire_back_snapshot()
+		snap.serial         = req.serial
 		snap.database_bytes = db_size
-		snap.generation = new_gen
+		snap.generation     = new_gen
 		bridge := isolated_bridge()
-		_ = core.worker_refresh_schema(&bridge, db_bytes, snap, &worker_scratch)
+		_       = core.worker_refresh_schema(&bridge, db_bytes, snap, &worker_scratch)
 		res.snapshot_index = back_idx
-		res.generation = new_gen
+		res.generation     = new_gen
 		worker_publish_result(&res, true)
 
 	case .Pick_Store:
@@ -1122,12 +1133,13 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 	}
 }
 
-worker_thread_entry :: proc "c" (parameter: rawptr) -> ! {
-	ctx := (^system.Context)(parameter)
+worker_thread_entry :: proc "c" (parameter: rawptr) -> !{
+	ctx       := (^system.Context)(parameter)
 	worker_ctx = ctx
 	worker_rng_ready = random.generator_from_context(&worker_rng, ctx)
 
 	req: core.Worker_Request
+
 	for {
 		seen := system.event_count(&req_event)
 		system.lock(&worker_lock)

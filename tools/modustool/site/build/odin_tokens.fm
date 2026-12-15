@@ -40,23 +40,25 @@ Odin_Token :: struct {
 // line feeds are skipped; the caller writes the bytes between two tokens as
 // they are.
 odin_tokens :: proc(source: string) -> (tokens: []Odin_Token, ok: bool) {
-	raw := rt.fm_tokenize(source)
-	list := rt.arr_make(Odin_Token)
+	raw      := rt.fm_tokenize(source)
+	list     := rt.arr_make(Odin_Token)
 	position := 0
+
 	for tok in raw {
 		if tok.kind == .Newline || tok.kind == .EOF {
 			continue
 		}
 		start := tok.offset
-		end := tok.offset + len(tok.text)
+		end   := tok.offset + len(tok.text)
 		// Each token after the one before it, inside the text: else the
 		// output would not be the text.
 		if tok.kind == .Invalid || start < position || end < start || end > len(source) || len(rt.arr_slice(&list)) > len(source) {
 			return nil, false
 		}
-		rt.arr_push(&list, Odin_Token{kind = tok.kind, start = start, end = end})
+		rt.arr_push(&list, Odin_Token {kind = tok.kind, start = start, end = end})
 		position = end
 	}
+
 	return rt.arr_slice(&list), true
 }
 
@@ -64,11 +66,13 @@ odin_tokens :: proc(source: string) -> (tokens: []Odin_Token, ok: bool) {
 // type: no declaration of the sources has it.
 is_odin_word :: proc(name: string) -> bool {
 	built_in := ODIN_BUILT_IN_TYPES
+
 	for type_name in built_in {
 		if name == type_name {
 			return true
 		}
 	}
+
 	return rt.fm_is_keyword(name)
 }
 
@@ -81,7 +85,8 @@ name_is_capital :: proc(name: string) -> bool {
 // letters: PAGE_SIZE.
 name_is_constant :: proc(name: string) -> bool {
 	letters := 0
-	for character in transmute([]u8)name {
+
+	for character in transmute([]u8) name {
 		switch {
 		case character >= 'a' && character <= 'z':
 			return false
@@ -89,6 +94,7 @@ name_is_constant :: proc(name: string) -> bool {
 			letters += 1
 		}
 	}
+
 	return letters >= 2
 }
 
@@ -100,6 +106,7 @@ file_name_of_path :: proc(p: string) -> string {
 // path_without_dots resolves the parts "." and ".." of a relative path.
 path_without_dots :: proc(p: string) -> string {
 	parts := rt.arr_make(string)
+
 	for part in rt.str_split(p, "/") {
 		switch part {
 		case "", ".":
@@ -114,6 +121,7 @@ path_without_dots :: proc(p: string) -> string {
 			rt.arr_push(&parts, part)
 		}
 	}
+
 	return rt.str_join(rt.arr_slice(&parts), "/")
 }
 
@@ -124,6 +132,7 @@ odin_files_under :: proc(folder: string, paths: ^collections.Array(string)) {
 	if !listed {
 		return
 	}
+
 	for entry in entries {
 		p := foundation.join(folder, "/", entry.name)
 		if entry.is_dir {

@@ -21,6 +21,7 @@ is_all :: proc(buf: []u8, marker: u8) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -46,12 +47,15 @@ body_region_init_refuses_bad_alignment_and_size :: proc(t: ^testing.T) {
 	for bad_align in (u32.[0, 1, 2, 4, 7, 9, 12, 24, 63, 65, 128, max(u32)]) {
 		testing.expect_value(t, body_region_init(buf[:], bad_align), Body_Region_Fault.Bad_Alignment)
 	}
+
 	for small in (int.[0, 1, BODY_REGION_HEADER_SIZE - 1, BODY_REGION_HEADER_SIZE, BODY_REGION_HEADER_SIZE + 7]) {
 		testing.expect_value(t, body_region_init(buf[:small], 8), Body_Region_Fault.Region_Too_Small)
 	}
+
 	for misaligned in (int.[BODY_REGION_HEADER_SIZE + 9, BODY_REGION_HEADER_SIZE + 15, BODY_REGION_HEADER_SIZE + 63]) {
 		testing.expect_value(t, body_region_init(buf[:misaligned], 8), Body_Region_Fault.Misaligned)
 	}
+
 	testing.expect(t, is_all(buf[:], 0xCC))
 
 	// Valid alignments: 8, 16, 32, 64.
@@ -84,7 +88,8 @@ body_region_header_border_refuses_corrupt_headers :: proc(t: ^testing.T) {
 
 	// Nonzero words at the head.
 	h := valid
-	for index in 0 ..< len(h.reserved_head) {
+
+	for index in 0..<len(h.reserved_head) {
 		for bad_word in (u32.[1, max(u32)]) {
 			h = valid
 			h.reserved_head[index] = bad_word
@@ -95,7 +100,7 @@ body_region_header_border_refuses_corrupt_headers :: proc(t: ^testing.T) {
 	}
 
 	// Nonzero reserved words.
-	for slot in 0 ..< len(valid.reserved) {
+	for slot in 0..<len(valid.reserved) {
 		h = valid
 		h.reserved[slot] = 1
 		write_raw_header(region[:], h)
@@ -128,7 +133,7 @@ body_region_header_border_refuses_corrupt_headers :: proc(t: ^testing.T) {
 
 	// Write offset or previous_wrap_offset past capacity.
 	h = valid
-	h.write_offset = 72
+	h.write_offset  = 72
 	h.total_written = 1
 	write_raw_header(region[:], h)
 	_, fault = body_region_header_read(region[:])
@@ -137,14 +142,14 @@ body_region_header_border_refuses_corrupt_headers :: proc(t: ^testing.T) {
 	h = valid
 	h.generation = 2
 	h.previous_wrap_offset = 72
-	h.total_written = 2
+	h.total_written        = 2
 	write_raw_header(region[:], h)
 	_, fault = body_region_header_read(region[:])
 	testing.expect_value(t, fault, Body_Region_Fault.Wrap_Corruption)
 
 	// Misaligned write_offset or previous_wrap_offset.
 	h = valid
-	h.write_offset = 4
+	h.write_offset  = 4
 	h.total_written = 1
 	write_raw_header(region[:], h)
 	_, fault = body_region_header_read(region[:])
@@ -153,7 +158,7 @@ body_region_header_border_refuses_corrupt_headers :: proc(t: ^testing.T) {
 	h = valid
 	h.generation = 2
 	h.previous_wrap_offset = 12
-	h.total_written = 2
+	h.total_written        = 2
 	write_raw_header(region[:], h)
 	_, fault = body_region_header_read(region[:])
 	testing.expect_value(t, fault, Body_Region_Fault.Misaligned)
@@ -169,7 +174,7 @@ body_region_header_border_refuses_corrupt_headers :: proc(t: ^testing.T) {
 	h = valid
 	h.generation = 2
 	h.previous_wrap_offset = 0
-	h.total_written = 1
+	h.total_written        = 1
 	write_raw_header(region[:], h)
 	_, fault = body_region_header_read(region[:])
 	testing.expect_value(t, fault, Body_Region_Fault.Wrap_Corruption)
@@ -177,14 +182,14 @@ body_region_header_border_refuses_corrupt_headers :: proc(t: ^testing.T) {
 	h = valid
 	h.generation = 2
 	h.previous_wrap_offset = 32
-	h.total_written = 0
+	h.total_written        = 0
 	write_raw_header(region[:], h)
 	_, fault = body_region_header_read(region[:])
 	testing.expect_value(t, fault, Body_Region_Fault.Wrap_Corruption)
 
 	// total_written == 0 with write_offset != 0.
 	h = valid
-	h.write_offset = 8
+	h.write_offset  = 8
 	h.total_written = 0
 	write_raw_header(region[:], h)
 	_, fault = body_region_header_read(region[:])
@@ -207,7 +212,7 @@ body_region_read_refuses_invalid_references_without_touching_destination :: proc
 	testing.expect_value(t, fault, Body_Region_Fault.Out_Of_Bounds)
 
 	// Write one 13-byte payload (occupies offsets 0..15 with 3 zero padding bytes).
-	payload := [13]u8{'h', 'e', 'l', 'l', 'o', '_', 'm', 'o', 'd', 'u', 's', '!', '!'}
+	payload     := [13]u8 {'h', 'e', 'l', 'l', 'o', '_', 'm', 'o', 'd', 'u', 's', '!', '!'}
 	ref, wfault := body_region_write(region[:], payload[:])
 	testing.expect_value(t, wfault, Body_Region_Fault.None)
 	testing.expect_value(t, ref.offset, u32(0))
@@ -242,6 +247,7 @@ body_region_read_refuses_invalid_references_without_touching_destination :: proc
 	// Stale generation 0 and future generations.
 	_, fault = body_region_read(region[:], {offset = 0, length = 13, generation = 0, serial = 0}, dst[:])
 	testing.expect_value(t, fault, Body_Region_Fault.Stale_Generation)
+
 	for future in (u32.[2, max(u32)]) {
 		_, fault = body_region_read(region[:], {offset = 0, length = 13, generation = future, serial = 0}, dst[:])
 		testing.expect_value(t, fault, Body_Region_Fault.Future_Generation)
@@ -276,10 +282,10 @@ body_region_wrap_lifecycle_and_stale_eviction :: proc(t: ^testing.T) {
 	testing.expect_value(t, body_region_init(region[:], 8), Body_Region_Fault.None)
 
 	// Write A (20 bytes -> aligned 24, offsets 0..23) and B (21 bytes -> aligned 24, offsets 24..47).
-	a_data := [20]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
-	b_data := [21]u8{21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41}
-	c_data := [24]u8{50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73}
-	d_data := [16]u8{80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95}
+	a_data := [20]u8 {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
+	b_data := [21]u8 {21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41}
+	c_data := [24]u8 {50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73}
+	d_data := [16]u8 {80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95}
 
 	ref_a, fa := body_region_write(region[:], a_data[:])
 	ref_b, fb := body_region_write(region[:], b_data[:])
@@ -330,9 +336,11 @@ body_region_wrap_lifecycle_and_stale_eviction :: proc(t: ^testing.T) {
 
 	// Write full-capacity payload (64 bytes): forces wrap to generation 3.
 	full: [64]u8
+
 	for &b, idx in full {
 		b = u8(idx + 1)
 	}
+
 	ref_full, ff := body_region_write(region[:], full[:])
 	testing.expect_value(t, ff, Body_Region_Fault.None)
 	testing.expect(t, ref_full.offset == 0 && ref_full.length == 64 && ref_full.generation == 3 && ref_full.serial == 4)
@@ -349,7 +357,7 @@ body_region_wrap_lifecycle_and_stale_eviction :: proc(t: ^testing.T) {
 
 	// Payload one byte past capacity is refused without changing region.
 	too_big: [65]u8
-	before := region
+	before       := region
 	_, big_fault := body_region_write(region[:], too_big[:])
 	testing.expect_value(t, big_fault, Body_Region_Fault.Payload_Too_Large)
 	testing.expect(t, memory.bytes_equal(region[:], before[:]))
@@ -358,7 +366,7 @@ body_region_wrap_lifecycle_and_stale_eviction :: proc(t: ^testing.T) {
 	h := read_raw_header(region[:])
 	h.generation = max(u32)
 	write_raw_header(region[:], h)
-	before_exhaust := region
+	before_exhaust   := region
 	_, exhaust_fault := body_region_write(region[:], d_data[:])
 	testing.expect_value(t, exhaust_fault, Body_Region_Fault.Generation_Exhausted)
 	testing.expect(t, memory.bytes_equal(region[:], before_exhaust[:]))
@@ -385,7 +393,8 @@ body_region_zero_length_policy_and_error_records :: proc(t: ^testing.T) {
 	_, rf = body_region_read(region[:], ref, dst[:], .Non_Empty_Required)
 	testing.expect_value(t, rf, Body_Region_Fault.Zero_Length)
 
-	testing.expect_value(t, body_region_error(.None), errors.Error_Record{})
+	testing.expect_value(t, body_region_error(.None), errors.Error_Record {})
+
 	for member in Body_Region_Fault {
 		if member == .None {
 			continue

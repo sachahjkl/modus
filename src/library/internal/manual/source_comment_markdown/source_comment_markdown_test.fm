@@ -27,6 +27,7 @@ shown :: proc(arena: ^memory.Arena, text: string) -> string {
 		return "the table is too small"
 	}
 	b := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for block, index in blocks[:table.block_count] {
 		if block.after_empty_line {
 			_, _ = strings.builder_write_string(&b, "+")
@@ -52,8 +53,9 @@ shown :: proc(arena: ^memory.Arena, text: string) -> string {
 			_, _ = strings.builder_write_string(&b, "^")
 			_, _ = strings.builder_write_u64(&b, u64(block.depth))
 		}
-		_, _ = strings.builder_write_string(&b, "]")
-		last := index + 1 < table.block_count ? blocks[index + 1].first_span : table.span_count
+		_, _  = strings.builder_write_string(&b, "]")
+		last := index + 1 < table.block_count ?blocks[index + 1].first_span: table.span_count
+
 		for span in spans[block.first_span:last] {
 			_, _ = strings.builder_write_string(&b, "{")
 			if .Bold in span.styles {
@@ -77,18 +79,21 @@ shown :: proc(arena: ^memory.Arena, text: string) -> string {
 			_, _ = strings.builder_write_string(&b, "}")
 		}
 	}
+
 	return strings.to_string(&b)
 }
 
 @(private = "file")
 repeat_str :: proc(arena: ^memory.Arena, s: string, count: int) -> string {
-	total := len(s) * count
+	total  := len(s) * count
 	buf, _ := memory.arena_allocate_bytes(arena, total, 1)
-	pos := 0
-	for _ in 0 ..< count {
+	pos    := 0
+
+	for _ in 0..<count {
 		copy(buf[pos:], s)
 		pos += len(s)
 	}
+
 	return string(buf)
 }
 
@@ -102,14 +107,14 @@ reads_each_construct :: proc(t: ^testing.T) {
 	backing: [16 * 1024]u8
 	arena := memory.arena_make(backing[:])
 	expected :=
-		"[P]{:Seals a }{b:text}{: with a }{i:key}{:, as }{l:the seal->system.word_wait}{: says. The second sentence.\nIt continues the paragraph.}" +
-		"+[I0 -]{c:key}{:: 32 bytes;}" +
-		"[I0 -]{c:nonce}{:: 12 bytes, which\nnever repeat;}" +
-		"[I1 -]{:a nested item.}" +
-		"+[I0 1]{:the first result;}" +
-		"[I0 2]{:the second result.}" +
-		"+[F odin]{c:x := seal(&key)}" +
-		"+[E]{c:a line   kept as it is}"
+	"[P]{:Seals a }{b:text}{: with a }{i:key}{:, as }{l:the seal->system.word_wait}{: says. The second sentence.\nIt continues the paragraph.}" +
+	"+[I0 -]{c:key}{:: 32 bytes;}" +
+	"[I0 -]{c:nonce}{:: 12 bytes, which\nnever repeat;}" +
+	"[I1 -]{:a nested item.}" +
+	"+[I0 1]{:the first result;}" +
+	"[I0 2]{:the second result.}" +
+	"+[F odin]{c:x := seal(&key)}" +
+	"+[E]{c:a line   kept as it is}"
 	testing.expect_value(t, shown(&arena, COMMENT_WITH_EACH_CONSTRUCT), expected)
 }
 
@@ -211,7 +216,7 @@ a_very_long_word :: proc(t: ^testing.T) {
 	backing := ([^]u8)(_rt.heap_alloc(1024 * 1024))
 	defer _rt.heap_free(backing)
 	arena := memory.arena_make(backing[:1024 * 1024])
-	word := repeat_str(&arena, "x", 5000)
+	word  := repeat_str(&arena, "x", 5000)
 	blocks: [2]Block
 	spans: [2]Span
 	table := Table {
@@ -219,10 +224,11 @@ a_very_long_word :: proc(t: ^testing.T) {
 		spans  = spans[:],
 	}
 	testing.expect(t, read_into_table(word, &table))
-	testing.expect(t, table.block_count == 1 && table.span_count == 1 && spans[0].start == 0 && spans[0].end == 5000 && spans[0].styles == Styles{})
+	testing.expect(t, table.block_count == 1 && table.span_count == 1 && spans[0].start == 0 && spans[0].end == 5000 && spans[0].styles == Styles {})
 	marks_list := string.["*a ", "**", "[", "[a](", "`a` *b ", "](("]
+
 	for marks in marks_list {
-		mark := memory.arena_mark(&arena)
+		mark    := memory.arena_mark(&arena)
 		hostile := repeat_str(&arena, marks, 20000)
 		read_into_table(hostile, &table)
 		testing.expect(t, table.block_count >= 1, "repeated marks must give a block")

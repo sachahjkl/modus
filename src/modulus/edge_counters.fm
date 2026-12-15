@@ -74,10 +74,11 @@ EDGE_COUNTED_PROCESS_NAME :: "operation_sequence_runner"
 			log("kernel: TEST BUILD: the counted kernel counts the code of one processor, and a processor that did not start was not reset")
 			machine_stop(.Start_Failed)
 		}
-		first := u64(uintptr(&edge_counters))
-		count := edge_counter_count
+		first      := u64(uintptr(&edge_counters))
+		count      := edge_counter_count
 		first_page := first &~ (PAGE_SIZE - 1)
 		physical_first_page: u64
+
 		// Each entry is the entry of a page of 4 KiB: the boot program maps
 		// each page of the kernel module with a small page
 		// (src/boot/main.odin, "The kernel, in small pages"), and the kernel
@@ -100,6 +101,7 @@ EDGE_COUNTED_PROCESS_NAME :: "operation_sequence_runner"
 				machine_stop(.Start_Failed)
 			}
 		}
+
 		log(TEST_BUILD_LINE_EDGE_COUNTERS, physical_first_page + (first - first_page), ", ", count, " edges")
 	}
 
@@ -112,6 +114,6 @@ EDGE_COUNTED_PROCESS_NAME :: "operation_sequence_runner"
 
 	// edge_counting_set sets or clears the counting word.
 	edge_counting_set :: proc "contextless" (counting: bool) {
-		edge_counting = counting ? 1 : 0
+		edge_counting = counting ?1: 0
 	}
 }

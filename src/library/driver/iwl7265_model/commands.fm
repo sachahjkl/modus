@@ -6,9 +6,11 @@
 @(private)
 same :: proc "contextless" (a, b: []u8) -> bool {
 	if len(a) != len(b) do return false
+
 	for value, i in a {
 		if value != b[i] do return false
 	}
+
 	return true
 }
 
@@ -17,10 +19,10 @@ same :: proc "contextless" (a, b: []u8) -> bool {
 @(private = "file")
 record_matches :: proc "contextless" (index: int, data: []u8) -> bool {
 	switch index {
-	case 0: return same(data, []u8{1, 0, 1, 0, 7})
-	case 1: return same(data, []u8{2, 0, 1, 0, 8})
-	case 2, 3, 4, 5: return same(data, []u8{4, 0, 2, 0, u8(index - 2), 0})
-	case 6: return same(data, []u8{5, 0, 6, 0, 0, 0, 0, 0, 38, 0})
+	case 0: return same(data, []u8 {1, 0, 1, 0, 7})
+	case 1: return same(data, []u8 {2, 0, 1, 0, 8})
+	case 2, 3, 4, 5: return same(data, []u8 {4, 0, 2, 0, u8(index - 2), 0})
+	case 6: return same(data, []u8 {5, 0, 6, 0, 0, 0, 0, 0, 38, 0})
 	}
 	return false
 }
@@ -31,21 +33,21 @@ accept_command :: proc "contextless" (m: ^Adapter, command: iwl7265.Radio_Comman
 	if !m.running || m.report.starts != (1 if n < 4 else 2) do return false
 	switch n {
 	case 0:
-		if command != .Nvm || !same(payload, []u8{0,0,0,0,42,0,6,0}) do return false
+		if command != .Nvm || !same(payload, []u8 { 0, 0, 0, 0, 42, 0, 6, 0 }) do return false
 	case 1:
-		if command != .Nvm || !same(payload, []u8{0,0,1,0,0,0,8,0}) do return false
+		if command != .Nvm || !same(payload, []u8 { 0, 0, 1, 0, 0, 0, 8, 0 }) do return false
 	case 2, 4:
-		if command != .Antennas || !same(payload, []u8{3,0,0,0}) do return false
+		if command != .Antennas || !same(payload, []u8 { 3, 0, 0, 0 }) do return false
 	case 3, COMMANDS - 2:
 		if command != .Phy || len(payload) != 12 || byte_order.read_u32_little_endian(payload, 0) != 0x330018 do return false
-		flow := u32(0x8c15fb)
+		flow  := u32(0x8c15fb)
 		event := u32(0)
 		if n == COMMANDS - 2 {
 
 			if m.image.runtime.count == 3 {
 				event = 0x9133
 			} else {
-				flow = 0x8c35fb
+				flow  = 0x8c35fb
 				event = 0xb133
 			}
 		}
@@ -54,7 +56,7 @@ accept_command :: proc "contextless" (m: ^Adapter, command: iwl7265.Radio_Comman
 		if command != .Calibration_Data || !record_matches(n - 5, payload) do return false
 		m.report.replayed += 1
 	case COMMANDS - 1:
-		if command != .Enable_Queues || !same(payload, []u8{0,0,0,0}) || m.setup != .Empty do return false
+		if command != .Enable_Queues || !same(payload, []u8 { 0, 0, 0, 0 }) || m.setup != .Empty do return false
 	case COMMANDS, COMMANDS + 1, COMMANDS + 2:
 		if command != .Passive_Scan || m.setup != .Queues || !scan_request(m, payload) do return false
 	case COMMANDS + 3:
@@ -63,14 +65,14 @@ accept_command :: proc "contextless" (m: ^Adapter, command: iwl7265.Radio_Comman
 		if !station_request(m, command, payload) do return false
 	case COMMANDS + 7:
 		if command != .Configure_Queue || m.setup != .Station || !m.management_reset || m.report.scans != 3 ||
-		   !same(payload, []u8{0,m.station,8,5,1,0,3,64,0,0,0,0}) do return false
+		!same(payload, []u8 {0, m.station, 8, 5, 1, 0, 3, 64, 0, 0, 0, 0}) do return false
 	case COMMANDS + 8, COMMANDS + 9:
 		if command != .Install_Key || !key_command(m, payload) do return false
 	case:
 		return false
 	}
 	m.report.commands += 1
-	m.pending = command
+	m.pending      = command
 	m.notification = 0
 	return true
 }
@@ -78,7 +80,7 @@ accept_command :: proc "contextless" (m: ^Adapter, command: iwl7265.Radio_Comman
 @(private)
 response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 	m.packet = {}
-	p := m.packet[:]
+	p       := m.packet[:]
 	if m.completions_pending > 0 && (m.report.management_descriptors == 1 || m.reply_length == 0) {
 		return transmit_response(m, p), true
 	}
@@ -90,11 +92,11 @@ response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 	if m.pending == .Passive_Scan do return scan_response(m, p), true
 	if m.pending == .Install_Key do return key_status(m, p), true
 	if m.pending == .Enable_Queues || m.pending == .Add_Channel || m.pending == .Add_Mac ||
-	   m.pending == .Bind_Mac || m.pending == .Add_Station {
+	m.pending == .Bind_Mac || m.pending == .Add_Station {
 		return station_response(m, p), true
 	}
 	if m.pending == .Configure_Queue {
-		copy(p[4:], []u8{0,m.station,8,5})
+		copy(p[4:], []u8 {0, m.station, 8, 5})
 		if m.fault == .Queue_Refused {
 			p[7] = 4
 		} else {
@@ -104,14 +106,14 @@ response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 	}
 	switch m.report.commands {
 	case 1:
-		copy(p[4:], []u8{42,0,6,0,0,0,0,0, 0x11,2,0x33,0x22,0x55,0x44})
+		copy(p[4:], []u8 {42, 0, 6, 0, 0, 0, 0, 0, 0x11, 2, 0x33, 0x22, 0x55, 0x44})
 		if m.fault == .Bad_Address do p[13] = 1
 		if m.fault == .Bad_Nvm do p[10] = 1
 		if m.fault == .Short_Nvm do return p[:17], true
 		return p[:18], true
 	case 2:
 		if m.fault == .Software_Nvm_No_Reply do return nil, true
-		copy(p[4:], []u8{0,0,8,0,1,0,0,0, 0x11,0x0c,0x18,0,15,0,1,0})
+		copy(p[4:], []u8 {0, 0, 8, 0, 1, 0, 0, 0, 0x11, 0x0c, 0x18, 0, 15, 0, 1, 0})
 		if m.fault == .No_Band do p[16] = 0
 		return p[:20], true
 	case 3:
@@ -129,14 +131,14 @@ response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 		p[0], p[2], p[3] = 0x6b, 0, 0x80
 		switch step {
 		case 0:
-			copy(p[4:], []u8{2,0,1,0,8})
+			copy(p[4:], []u8 {2, 0, 1, 0, 8})
 			return p[:9], true
 		case 2:
-			copy(p[4:], []u8{1,0,1,0,7})
+			copy(p[4:], []u8 {1, 0, 1, 0, 7})
 			if m.fault == .Duplicate do p[4] = 2
 			return p[:9], true
 		case 3:
-			copy(p[4:], []u8{5,0,6,0,0,0,0,0,38,0})
+			copy(p[4:], []u8 {5, 0, 6, 0, 0, 0, 0, 0, 38, 0})
 			if m.fault == .Short_Coverage do p[12] = 13
 			return p[:14], true
 		case 4, 5, 6, 7:
@@ -144,7 +146,7 @@ response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 				p[0] = 4
 				return p[:4], true
 			}
-			copy(p[4:], []u8{4,0,2,0,u8(7-step),0})
+			copy(p[4:], []u8 {4, 0, 2, 0, u8(7 - step), 0})
 			return p[:10], true
 		case 8:
 			p[0] = 4

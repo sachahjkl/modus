@@ -49,9 +49,11 @@ act_emit :: proc "contextless" (write: Act_Write, user: rawptr, record: Act_Stre
 // and the bytes of the request.
 call_made_record :: proc "contextless" (grant_serial: u64, principal_id: u64, service_hash: [32]u8, request_bytes: u64, time_ms: u64) -> Act_Stream_Record {
 	head: u64
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		head |= u64(service_hash[index]) << (8 * u64(index))
 	}
+
 	return {
 		grant_serial  = grant_serial,
 		principal_id  = principal_id,

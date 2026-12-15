@@ -33,15 +33,17 @@ site_png_compress :: proc(data: []u8) -> (compressed: []u8, ok: bool) {
 	}
 	if header.channels == 3 {
 		pixel_count := source.width * source.height
-		rgb := rt.alloc_bytes(pixel_count * 3, 1)
+		rgb         := rt.alloc_bytes(pixel_count * 3, 1)
 		if rgb == nil {
 			return nil, false
 		}
-		for i in 0 ..< pixel_count {
+
+		for i in 0..<pixel_count {
 			rgb[i * 3 + 0] = source.pixels[i * 4 + 0]
 			rgb[i * 3 + 1] = source.pixels[i * 4 + 1]
 			rgb[i * 3 + 2] = source.pixels[i * 4 + 2]
 		}
+
 		output := resources.png_encode(source.width, source.height, 3, rgb) or {
 			return nil, false
 		}

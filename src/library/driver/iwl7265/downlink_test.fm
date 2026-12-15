@@ -8,8 +8,8 @@ _rt :: #import "base:runtime"
 
 @(test)
 downlink_checks_before_delivery :: proc(t: ^testing.T) {
-	local := [6]u8{2, 17, 34, 51, 68, 85}
-	bssid := [6]u8{2, 0, 0, 0, 0, 2}
+	local := [6]u8 {2, 17, 34, 51, 68, 85}
+	bssid := [6]u8 {2, 0, 0, 0, 0, 2}
 	frame: [40 + 2305]u8
 	frame[0], frame[1] = 8, 0x42
 	copy(frame[4:10], local[:])
@@ -19,47 +19,58 @@ downlink_checks_before_delivery :: proc(t: ^testing.T) {
 	frame[32], frame[33] = 0x55, 0xaa
 	output: [2305]u8
 	output[0] = 0xcc
-	before := output
-	counters := Receive_Counters{3, 1}
-	initial := counters
+	before   := output
+	counters := Receive_Counters {3, 1}
+	initial  := counters
 
 	sizes := int.[0, 1, 39, 40, 2345]
+
 	for size in sizes {
 		n, result := accept_downlink(&counters, local, bssid, 0xa43, frame[:size], output[:])
 		testing.expect(t, n == 0 && result == .Rejected && counters == initial && output == before)
 	}
+
 	bits := u32.[1, 2, 0x40, 0x100, 0x200, 0x400, 0x800]
+
 	for bit in bits {
 		n, result := accept_downlink(&counters, local, bssid, 0xa43 ~ bit, frame[:42], output[:])
 		testing.expect(t, n == 0 && result == .Integrity && counters == initial && output == before)
 	}
+
 	changes := ([2]u8).[
 		{0, 0x88}, {1, 2}, {1, 0x41}, {1, 0x46}, {1, 0xc2}, {4, 1}, {9, 0},
 		{15, 3}, {16, 3}, {22, 1}, {26, 1}, {27, 0}, {27, 0x21}, {27, 0x60}, {27, 0xe0},
 	]
+
 	for change in changes {
 		bad := frame
 		bad[change[0]] = change[1]
-		n, result := accept_downlink(&counters, local, bssid, 0xa43, bad[:42], output[:])
+		n, result     := accept_downlink(&counters, local, bssid, 0xa43, bad[:42], output[:])
 		testing.expect(t, n == 0 && result == .Rejected && counters == initial && output == before)
 	}
+
 	numbers := u8.[0, 1, 3]
+
 	for number in numbers {
-		frame[24] = number
+		frame[24]  = number
 		n, result := accept_downlink(&counters, local, bssid, 0xa43, frame[:42], output[:])
 		testing.expect(t, n == 0 && result == .Replay && counters == initial && output == before)
 	}
+
 	frame[24] = 4
-	for size in 0 ..< 2 {
+
+	for size in 0..<2 {
 		n, result := accept_downlink(&counters, local, bssid, 0xa43, frame[:42], output[:size])
 		testing.expect(t, n == 0 && result == .Short_Buffer && counters == initial && output == before)
 	}
+
 	storage: [44]u8
 	copy(storage[1:43], frame[:42])
-	saved := storage
+	saved  := storage
 	starts := int.[0, 1, 33, 42]
+
 	for start in starts {
-		n, result := accept_downlink(&counters, local, bssid, 0xa43, storage[1:43], storage[start:start+2])
+		n, result := accept_downlink(&counters, local, bssid, 0xa43, storage[1:43], storage[start:start + 2])
 		testing.expect(t, n == 0 && result == .Rejected && counters == initial && storage == saved)
 	}
 
@@ -67,13 +78,15 @@ downlink_checks_before_delivery :: proc(t: ^testing.T) {
 	n, result := accept_downlink(&counters, local, bssid, 0x1a43, frame[:41], output[:])
 	testing.expect(t, result == .Accepted && n == 1 && output[0] == 0x55 && output[1] == 0)
 	testing.expect(t, counters.pairwise == 4 && counters.group == 1)
-	frame[4], frame[27], frame[24] = 1, 0x60, 2
-	frame[32+2303], frame[32+2304] = 0x77, 0xff
+	frame[4], frame[27], frame[24]     = 1, 0x60, 2
+	frame[32 + 2303], frame[32 + 2304] = 0x77, 0xff
 	n, result = accept_downlink(&counters, local, bssid, 0xa43, frame[:2344], output[:])
 	testing.expect(t, result == .Accepted && n == 2304 && output[2303] == 0x77 && output[2304] == 0)
 	testing.expect(t, counters.pairwise == 4 && counters.group == 2)
 	offsets := int.[24, 25, 28, 29, 30, 31]
+
 	for i in offsets do frame[i] = 0xff
+
 	n, result = accept_downlink(&counters, local, bssid, 0xa43, frame[:42], output[:2])
 	testing.expect(t, result == .Accepted && n == 2 && counters.group == (1 << 48) - 1 && counters.pairwise == 4)
 }

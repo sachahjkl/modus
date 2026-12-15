@@ -11,7 +11,7 @@ PART_FIELD_BYTES :: 24
 // The start list is refused, at one of its rows.
 @(log_fact = "start_policy: the start list is refused: {list_problem}, at its row {row}: no row starts")
 Start_List_Refused :: struct {
-	row:          u64,
+	row: u64,
 	list_problem: [56]u8,
 }
 
@@ -70,9 +70,9 @@ Row_Stopped_Past_Restarts_Without_Outcome :: struct {
 // A needed row past its restart bound: the line of the root service gave its stop.
 @(log_fact = "start_policy: {row_process} is past its {restarts} restarts in a window of {restart_window_seconds} seconds, 0 for the whole run: the machine is not usable without it, and the start policy stops")
 Needed_Row_Past_Restarts :: struct {
-	restarts:               u32,
+	restarts: u32,
 	restart_window_seconds: u32,
-	row_process:            value_kinds.Module_Name_Field,
+	row_process: value_kinds.Module_Name_Field,
 }
 
 // A needed row past its restart bound that the principal closed: the start

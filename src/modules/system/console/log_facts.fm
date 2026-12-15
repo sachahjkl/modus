@@ -172,13 +172,13 @@ Palette_Runs_Line :: struct {
 // name, the longest ranking, and the runs of code of its first row.
 @(log_fact = "console: the completion list opens by Tab: {matched_names} names of {names} match \"{query}\", the first is {first_name}; one ranking takes {longest_ranking} at most, over {rankings} keys; its first row has {code_runs} runs of code")
 Completion_List_Opened :: struct {
-	matched_names:   u64,
-	names:           u64,
+	matched_names: u64,
+	names:         u64,
 	longest_ranking: value_kinds.Time_In_Microseconds,
 	rankings:        u64,
 	code_runs:       u64,
-	query:           value_kinds.Text_View,
-	first_name:      value_kinds.Text_View,
+	query:      value_kinds.Text_View,
+	first_name: value_kinds.Text_View,
 }
 
 // The palette opened a command in the edit line, with the caret between
@@ -275,7 +275,7 @@ Palette_Mark_Moved :: struct {
 	command:   [72]u8,
 	parameter: [32]u8,
 }
-#assert(size_of(Palette_Mark_Moved{}.member) == MARK_MEMBER_FIELD_BYTES && size_of(Palette_Mark_Moved{}.command) == MARK_COMMAND_FIELD_BYTES && size_of(Palette_Mark_Moved{}.parameter) == MARK_PARAMETER_FIELD_BYTES)
+#assert(size_of(Palette_Mark_Moved {} .member) == MARK_MEMBER_FIELD_BYTES && size_of(Palette_Mark_Moved {} .command) == MARK_COMMAND_FIELD_BYTES && size_of(Palette_Mark_Moved {} .parameter) == MARK_PARAMETER_FIELD_BYTES)
 
 // The bytes of the Text fields of a moved mark: the longest name of a
 // member (31), of a command of a row (64) and of a row (24), and a zero
@@ -289,14 +289,14 @@ MARK_PARAMETER_FIELD_BYTES :: 32
 // process of the console, which no refresh calls.
 @(log_fact = "console: the palette refreshed its marks: {sent} getters sent, {in_the_console} getters in the process of the console not called")
 Palette_Marks_Refreshed :: struct {
-	sent:           u64,
+	sent: u64,
 	in_the_console: u64,
 }
 
 // The console wrote the table of the palette.
 @(log_fact = "console: the palette table has {entries} entries, generation {table_generation}")
 Palette_Table_Written :: struct {
-	entries:          u64,
+	entries: u64,
 	table_generation: u64,
 }
 
@@ -326,7 +326,7 @@ Palette_Result_In_Console :: struct {
 @(log_fact = "console: the palette gets {result_kind}, {result_lines} lines")
 Palette_Result_Given :: struct {
 	result_lines: u64,
-	result_kind: [16]u8,
+	result_kind:  [16]u8,
 }
 
 // A line took more stack of the evaluator than each line before it in this

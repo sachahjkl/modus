@@ -95,7 +95,8 @@ Site_Diagram :: struct {
 site_diagram_quote :: proc(text: string) -> string {
 	b := rt.sb_make()
 	rt.sb_write_byte(&b, '"')
-	for i in 0 ..< len(text) {
+
+	for i in 0..<len(text) {
 		c := text[i]
 		switch c {
 		case '\\':
@@ -117,6 +118,7 @@ site_diagram_quote :: proc(text: string) -> string {
 			}
 		}
 	}
+
 	rt.sb_write_byte(&b, '"')
 	return rt.sb_str(&b)
 }
@@ -125,15 +127,17 @@ site_diagram_quote :: proc(text: string) -> string {
 // text means that the diagram is refused.
 site_diagram_parse :: proc(body: string) -> (diagram: Site_Diagram, problem: Site_Diagram_Problem) {
 	lines := rt.str_split_lines(body)
-	head := -1
+	head  := -1
+
 	for line, index in lines {
 		if rt.str_trim_space(line) != "" {
 			head = index
 			break
 		}
 	}
+
 	if head < 0 {
-		return Site_Diagram{}, Site_Diagram_Problem{line = 0, text = "an empty diagram"}
+		return Site_Diagram {}, Site_Diagram_Problem {line = 0, text = "an empty diagram"}
 	}
 	fields := rt.str_fields(rt.str_trim_space(lines[head]))
 	switch {
@@ -142,11 +146,11 @@ site_diagram_parse :: proc(body: string) -> (diagram: Site_Diagram, problem: Sit
 		diagram.sequence, problem = site_diagram_sequence_parse(lines, head)
 	case len(fields) == 2 && fields[0] == "flowchart" && (fields[1] == "LR" || fields[1] == "TB"):
 		diagram.kind = .Flowchart
-		diagram.flowchart, problem = site_diagram_flowchart_parse(lines, head, fields[1] == "LR" ? Site_Diagram_Direction.Left_To_Right : Site_Diagram_Direction.Top_To_Bottom)
+		diagram.flowchart, problem = site_diagram_flowchart_parse(lines, head, fields[1] == "LR" ?Site_Diagram_Direction.Left_To_Right: Site_Diagram_Direction.Top_To_Bottom)
 	case len(fields) >= 1 && fields[0] == "flowchart":
-		problem = Site_Diagram_Problem{line = head + 1, text = "a flowchart has the direction LR or TB: \"flowchart LR\" or \"flowchart TB\""}
+		problem = Site_Diagram_Problem {line = head + 1, text = "a flowchart has the direction LR or TB: \"flowchart LR\" or \"flowchart TB\""}
 	case:
-		problem = Site_Diagram_Problem{line = head + 1, text = rt.fmt1("the diagram kind {}: the site draws \"flowchart LR\", \"flowchart TB\" and \"sequenceDiagram\"", site_diagram_quote(rt.str_trim_space(lines[head])))}
+		problem = Site_Diagram_Problem {line = head + 1, text = rt.fmt1("the diagram kind {}: the site draws \"flowchart LR\", \"flowchart TB\" and \"sequenceDiagram\"", site_diagram_quote(rt.str_trim_space(lines[head])))}
 	}
 	return
 }
@@ -156,6 +160,7 @@ site_diagram_parse :: proc(body: string) -> (diagram: Site_Diagram, problem: Sit
 // a statement, so the text would not be the text that mermaid shows.
 site_diagram_text_problem :: proc(text: string) -> string {
 	it := utf8.iterator_make_string(text)
+
 	for {
 		character, _, ok := utf8.iterator_next(&it)
 		if !ok {
@@ -163,13 +168,14 @@ site_diagram_text_problem :: proc(text: string) -> string {
 		}
 		switch character {
 		case '<', '>', '#', ';', '`':
-			ch := [1]u8{u8(character)}
+			ch := [1]u8 {u8(character)}
 			return rt.fmt1("the character {} in a label, which mermaid reads as markup", transmute(string)(ch[:]))
 		}
 		if character < ' ' || character == 0x7F {
 			return "a control character in a label"
 		}
 	}
+
 	return ""
 }
 
@@ -181,9 +187,11 @@ site_diagram_is_id_byte :: proc(character: u8) -> bool {
 // letters, digits and "_".
 site_diagram_id_length :: proc(text: string) -> int {
 	length := 0
+
 	for length < len(text) && site_diagram_is_id_byte(text[length]) {
 		length += 1
 	}
+
 	return length
 }
 
@@ -199,32 +207,32 @@ Site_Diagram_Named :: struct {
 site_diagram_named_parse :: proc(text: string) -> (named: Site_Diagram_Named, problem: string) {
 	length := site_diagram_id_length(text)
 	if length == 0 {
-		return Site_Diagram_Named{}, rt.fmt1("a node id of letters, digits and _ is expected at {}", site_diagram_quote(text))
+		return Site_Diagram_Named {}, rt.fmt1("a node id of letters, digits and _ is expected at {}", site_diagram_quote(text))
 	}
 	named.id = text[:length]
 	if named.id == "end" || named.id == "subgraph" {
-		return Site_Diagram_Named{}, rt.fmt1("the word {} is not a node id", named.id)
+		return Site_Diagram_Named {}, rt.fmt1("the word {} is not a node id", named.id)
 	}
 	rest := text[length:]
 	if rt.str_has_prefix(rest, "[\"") {
 		closing := rt.str_index_byte(rest[2:], '"')
 		if closing < 0 || !rt.str_has_prefix(rest[2 + closing + 1:], "]") {
-			return Site_Diagram_Named{}, "a label is a text in quotes inside brackets: id[\"label\"]"
+			return Site_Diagram_Named {}, "a label is a text in quotes inside brackets: id[\"label\"]"
 		}
-		named.label = rt.str_trim_space(rest[2:2 + closing])
+		named.label     = rt.str_trim_space(rest[2:2 + closing])
 		named.has_label = true
 		if named.label == "" {
-			return Site_Diagram_Named{}, rt.fmt1("the node {} has an empty label", named.id)
+			return Site_Diagram_Named {}, rt.fmt1("the node {} has an empty label", named.id)
 		}
 		if text_problem := site_diagram_text_problem(named.label); text_problem != "" {
-			return Site_Diagram_Named{}, text_problem
+			return Site_Diagram_Named {}, text_problem
 		}
 		rest = rest[2 + closing + 2:]
 	} else if rt.str_has_prefix(rest, "[") {
 		// The shape is a box; only the quotes are missing.
-		return Site_Diagram_Named{}, rt.fmt1("the label of the node {} has no quotes: a label is a text in quotes inside brackets: id[\"label\"]", named.id)
+		return Site_Diagram_Named {}, rt.fmt1("the label of the node {} has no quotes: a label is a text in quotes inside brackets: id[\"label\"]", named.id)
 	} else if len(rest) > 0 && rt.str_index_byte("({>", rest[0]) >= 0 {
-		return Site_Diagram_Named{}, rt.fmt1("the node {} has a shape other than a box: write id[\"label\"]", named.id)
+		return Site_Diagram_Named {}, rt.fmt1("the node {} has a shape other than a box: write id[\"label\"]", named.id)
 	}
 	named.rest = rt.str_trim_left_space(rest)
 	return named, ""
@@ -266,25 +274,26 @@ site_diagram_arrow_parse :: proc(text: string) -> (style: Site_Diagram_Edge_Styl
 
 site_diagram_flowchart_parse :: proc(lines: []string, head: int, direction: Site_Diagram_Direction) -> (chart: Site_Diagram_Flowchart, problem: Site_Diagram_Problem) {
 	chart.direction = direction
-	chart.line = head + 1
-	chart.nodes = rt.arr_make(Site_Diagram_Node)
-	chart.groups = rt.arr_make(Site_Diagram_Group)
-	chart.edges = rt.arr_make(Site_Diagram_Edge)
-	declared := rt.map_str_make(int) // An id to the line that declares it.
-	open_group := -1
+	chart.line      = head + 1
+	chart.nodes     = rt.arr_make(Site_Diagram_Node)
+	chart.groups    = rt.arr_make(Site_Diagram_Group)
+	chart.edges     = rt.arr_make(Site_Diagram_Edge)
+	declared       := rt.map_str_make(int) // An id to the line that declares it.
+	open_group     := -1
 	declare_node :: proc(chart: ^Site_Diagram_Flowchart, declared: ^collections.Map(string, int), named: Site_Diagram_Named, group, line: int) -> string {
 		if first, found := rt.map_str_get(declared, named.id); found {
 			return rt.fmt2("the id {} is declared twice: on line {} and here", named.id, first)
 		}
 		rt.map_str_set(declared, named.id, line)
-		rt.arr_push(&chart.nodes, Site_Diagram_Node{id = named.id, label = named.label, group = group, line = line})
+		rt.arr_push(&chart.nodes, Site_Diagram_Node {id = named.id, label = named.label, group = group, line = line})
 		if group >= 0 {
 			groups := rt.arr_slice(&chart.groups)
 			rt.arr_push(&groups[group].nodes, len(rt.arr_slice(&chart.nodes)) - 1)
 		}
 		return ""
 	}
-	for index in head + 1 ..< len(lines) {
+
+	for index in head + 1..<len(lines) {
 		line := index + 1
 		text := rt.str_trim_space(lines[index])
 		if text == "" {
@@ -292,113 +301,123 @@ site_diagram_flowchart_parse :: proc(lines: []string, head: int, direction: Site
 		}
 		if text == "end" {
 			if open_group < 0 {
-				return chart, Site_Diagram_Problem{line = line, text = "an end with no subgraph"}
+				return chart, Site_Diagram_Problem {line = line, text = "an end with no subgraph"}
 			}
 			groups := rt.arr_slice(&chart.groups)
 			if len(rt.arr_slice(&groups[open_group].nodes)) == 0 {
-				return chart, Site_Diagram_Problem{line = groups[open_group].line, text = rt.fmt1("the subgraph {} holds no node", groups[open_group].id)}
+				return chart, Site_Diagram_Problem {line = groups[open_group].line, text = rt.fmt1("the subgraph {} holds no node", groups[open_group].id)}
 			}
 			open_group = -1
 			continue
 		}
 		if rt.str_has_prefix(text, "subgraph ") {
 			if open_group >= 0 {
-				return chart, Site_Diagram_Problem{line = line, text = "a subgraph inside a subgraph"}
+				return chart, Site_Diagram_Problem {line = line, text = "a subgraph inside a subgraph"}
 			}
 			named, named_problem := site_diagram_named_parse(rt.str_trim_space(text[len("subgraph "):]))
 			if named_problem != "" {
-				return chart, Site_Diagram_Problem{line = line, text = named_problem}
+				return chart, Site_Diagram_Problem {line = line, text = named_problem}
 			}
 			if !named.has_label {
-				return chart, Site_Diagram_Problem{line = line, text = rt.fmt1("the subgraph {} has no label: write subgraph id[\"label\"]", named.id)}
+				return chart, Site_Diagram_Problem {line = line, text = rt.fmt1("the subgraph {} has no label: write subgraph id[\"label\"]", named.id)}
 			}
 			if named.rest != "" {
-				return chart, Site_Diagram_Problem{line = line, text = rt.fmt1("text after the label of the subgraph {}", named.id)}
+				return chart, Site_Diagram_Problem {line = line, text = rt.fmt1("text after the label of the subgraph {}", named.id)}
 			}
 			if first, found := rt.map_str_get(&declared, named.id); found {
-				return chart, Site_Diagram_Problem{line = line, text = rt.fmt2("the id {} is declared twice: on line {} and here", named.id, first)}
+				return chart, Site_Diagram_Problem {line = line, text = rt.fmt2("the id {} is declared twice: on line {} and here", named.id, first)}
 			}
 			rt.map_str_set(&declared, named.id, line)
-			rt.arr_push(&chart.groups, Site_Diagram_Group{id = named.id, label = named.label, line = line, nodes = rt.arr_make(int)})
+			rt.arr_push(&chart.groups, Site_Diagram_Group {id = named.id, label = named.label, line = line, nodes = rt.arr_make(int)})
 			open_group = len(rt.arr_slice(&chart.groups)) - 1
 			continue
 		}
 		first, first_problem := site_diagram_named_parse(text)
 		if first_problem != "" {
-			return chart, Site_Diagram_Problem{line = line, text = first_problem}
+			return chart, Site_Diagram_Problem {line = line, text = first_problem}
 		}
 		if first.rest == "" {
 			if !first.has_label {
-				return chart, Site_Diagram_Problem{line = line, text = rt.fmt1("the node {} has no label: write id[\"label\"]", first.id)}
+				return chart, Site_Diagram_Problem {line = line, text = rt.fmt1("the node {} has no label: write id[\"label\"]", first.id)}
 			}
 			if declare_problem := declare_node(&chart, &declared, first, open_group, line); declare_problem != "" {
-				return chart, Site_Diagram_Problem{line = line, text = declare_problem}
+				return chart, Site_Diagram_Problem {line = line, text = declare_problem}
 			}
 			continue
 		}
 		if open_group >= 0 {
-			return chart, Site_Diagram_Problem{line = line, text = "an edge inside a subgraph: write the edges after its end"}
+			return chart, Site_Diagram_Problem {line = line, text = "an edge inside a subgraph: write the edges after its end"}
 		}
 		style, label, after_arrow, arrow_problem := site_diagram_arrow_parse(first.rest)
 		if arrow_problem != "" {
-			return chart, Site_Diagram_Problem{line = line, text = arrow_problem}
+			return chart, Site_Diagram_Problem {line = line, text = arrow_problem}
 		}
 		second, second_problem := site_diagram_named_parse(after_arrow)
 		if second_problem != "" {
-			return chart, Site_Diagram_Problem{line = line, text = second_problem}
+			return chart, Site_Diagram_Problem {line = line, text = second_problem}
 		}
 		if second.rest != "" {
-			return chart, Site_Diagram_Problem{line = line, text = rt.fmt1("text after the end of an edge: {}", site_diagram_quote(second.rest))}
+			return chart, Site_Diagram_Problem {line = line, text = rt.fmt1("text after the end of an edge: {}", site_diagram_quote(second.rest))}
 		}
-		pair := [2]Site_Diagram_Named{first, second}
+		pair := [2]Site_Diagram_Named {first, second}
+
 		for named in pair {
 			if named.has_label {
 				if declare_problem := declare_node(&chart, &declared, named, -1, line); declare_problem != "" {
-					return chart, Site_Diagram_Problem{line = line, text = declare_problem}
+					return chart, Site_Diagram_Problem {line = line, text = declare_problem}
 				}
 			}
 		}
-		rt.arr_push(&chart.edges, Site_Diagram_Edge{from = Site_Diagram_End{id = first.id}, to = Site_Diagram_End{id = second.id}, label = label, style = style, line = line})
+
+		rt.arr_push(&chart.edges, Site_Diagram_Edge {from = Site_Diagram_End {id = first.id}, to = Site_Diagram_End {id = second.id}, label = label, style = style, line = line})
 	}
+
 	if open_group >= 0 {
 		groups := rt.arr_slice(&chart.groups)
-		return chart, Site_Diagram_Problem{line = groups[open_group].line, text = rt.fmt1("the subgraph {} has no end", groups[open_group].id)}
+		return chart, Site_Diagram_Problem {line = groups[open_group].line, text = rt.fmt1("the subgraph {} has no end", groups[open_group].id)}
 	}
 	nodes := rt.arr_slice(&chart.nodes)
 	if len(nodes) == 0 {
-		return chart, Site_Diagram_Problem{line = chart.line, text = "a flowchart with no node"}
+		return chart, Site_Diagram_Problem {line = chart.line, text = "a flowchart with no node"}
 	}
 	// The ends of the edges, now that each id is declared: an edge may name
 	// a node that a later line declares.
 	groups := rt.arr_slice(&chart.groups)
-	edges := rt.arr_slice(&chart.edges)
+	edges  := rt.arr_slice(&chart.edges)
+
 	for &edge in edges {
-		ends := [2]^Site_Diagram_End{&edge.from, &edge.to}
+		ends := [2]^Site_Diagram_End {&edge.from, &edge.to}
+
 		for end in ends {
 			found := false
+
 			for node, node_index in nodes {
 				if node.id == end.id {
-					end^ = Site_Diagram_End{id = end.id, group = false, index = node_index}
+					end^  = Site_Diagram_End {id = end.id, group = false, index = node_index}
 					found = true
 				}
 			}
+
 			for group, group_index in groups {
 				if group.id == end.id {
-					end^ = Site_Diagram_End{id = end.id, group = true, index = group_index}
+					end^  = Site_Diagram_End {id = end.id, group = true, index = group_index}
 					found = true
 				}
 			}
+
 			if !found {
-				return chart, Site_Diagram_Problem{line = edge.line, text = rt.fmt1("the edge names {}, which is no node and no subgraph", end.id)}
+				return chart, Site_Diagram_Problem {line = edge.line, text = rt.fmt1("the edge names {}, which is no node and no subgraph", end.id)}
 			}
 		}
+
 		from_outer := site_diagram_outer_of(&chart, edge.from)
-		to_outer := site_diagram_outer_of(&chart, edge.to)
+		to_outer   := site_diagram_outer_of(&chart, edge.to)
 		if from_outer.group == to_outer.group && from_outer.index == to_outer.index {
-			return chart, Site_Diagram_Problem{line = edge.line, text = rt.fmt2("the edge from {} to {} stays inside one box: a node to itself, or a subgraph and a node inside it", edge.from.id, edge.to.id)}
+			return chart, Site_Diagram_Problem {line = edge.line, text = rt.fmt2("the edge from {} to {} stays inside one box: a node to itself, or a subgraph and a node inside it", edge.from.id, edge.to.id)}
 		}
 	}
-	return chart, Site_Diagram_Problem{}
+
+	return chart, Site_Diagram_Problem {}
 }
 
 // An item at the top of a flowchart: a subgraph, or a node outside each
@@ -411,84 +430,89 @@ Site_Diagram_Outer :: struct {
 // site_diagram_outer_of gives the item at the top that holds an end.
 site_diagram_outer_of :: proc(chart: ^Site_Diagram_Flowchart, end: Site_Diagram_End) -> Site_Diagram_Outer {
 	if end.group {
-		return Site_Diagram_Outer{group = true, index = end.index}
+		return Site_Diagram_Outer {group = true, index = end.index}
 	}
 	nodes := rt.arr_slice(&chart.nodes)
 	if group := nodes[end.index].group; group >= 0 {
-		return Site_Diagram_Outer{group = true, index = group}
+		return Site_Diagram_Outer {group = true, index = group}
 	}
-	return Site_Diagram_Outer{group = false, index = end.index}
+	return Site_Diagram_Outer {group = false, index = end.index}
 }
 
 site_diagram_sequence_parse :: proc(lines: []string, head: int) -> (sequence: Site_Diagram_Sequence, problem: Site_Diagram_Problem) {
-	sequence.line = head + 1
+	sequence.line         = head + 1
 	sequence.participants = rt.arr_make(Site_Diagram_Participant)
-	sequence.messages = rt.arr_make(Site_Diagram_Message)
+	sequence.messages     = rt.arr_make(Site_Diagram_Message)
 	find :: proc(sequence: ^Site_Diagram_Sequence, id: string) -> int {
 		for participant, index in rt.arr_slice(&sequence.participants) {
 			if participant.id == id {
 				return index
 			}
 		}
+
 		return -1
 	}
-	for index in head + 1 ..< len(lines) {
+
+	for index in head + 1..<len(lines) {
 		line := index + 1
 		text := rt.str_trim_space(lines[index])
 		if text == "" {
 			continue
 		}
 		if rt.str_has_prefix(text, "participant ") {
-			rest := rt.str_trim_space(text[len("participant "):])
+			rest   := rt.str_trim_space(text[len("participant "):])
 			length := site_diagram_id_length(rest)
-			after := rest[length:]
+			after  := rest[length:]
 			if length == 0 || (after != "" && !rt.str_has_prefix(after, " as ")) {
-				return sequence, Site_Diagram_Problem{line = line, text = "a participant is \"participant id\" or \"participant id as name\""}
+				return sequence, Site_Diagram_Problem {line = line, text = "a participant is \"participant id\" or \"participant id as name\""}
 			}
-			id := rest[:length]
-			name := after == "" ? id : rt.str_trim_space(after[len(" as "):])
+			id   := rest[:length]
+			name := after == "" ?id: rt.str_trim_space(after[len(" as "):])
 			if name == "" {
-				return sequence, Site_Diagram_Problem{line = line, text = rt.fmt1("the participant {} has an empty name", id)}
+				return sequence, Site_Diagram_Problem {line = line, text = rt.fmt1("the participant {} has an empty name", id)}
 			}
 			if text_problem := site_diagram_text_problem(name); text_problem != "" {
-				return sequence, Site_Diagram_Problem{line = line, text = text_problem}
+				return sequence, Site_Diagram_Problem {line = line, text = text_problem}
 			}
 			if first := find(&sequence, id); first >= 0 {
 				participants := rt.arr_slice(&sequence.participants)
-				return sequence, Site_Diagram_Problem{line = line, text = rt.fmt2("the participant {} is declared twice: on line {} and here", id, participants[first].line)}
+				return sequence, Site_Diagram_Problem {line = line, text = rt.fmt2("the participant {} is declared twice: on line {} and here", id, participants[first].line)}
 			}
-			rt.arr_push(&sequence.participants, Site_Diagram_Participant{id = id, name = name, line = line})
+			rt.arr_push(&sequence.participants, Site_Diagram_Participant {id = id, name = name, line = line})
 			continue
 		}
 		refused :: "a line of a sequence diagram is \"participant id as name\" or a message \"a->>b: text\""
 		from_length := site_diagram_id_length(text)
 		if from_length == 0 || !rt.str_has_prefix(text[from_length:], "->>") {
-			return sequence, Site_Diagram_Problem{line = line, text = refused}
+			return sequence, Site_Diagram_Problem {line = line, text = refused}
 		}
-		rest := text[from_length + len("->>"):]
+		rest      := text[from_length + len("->>"):]
 		to_length := site_diagram_id_length(rest)
 		if to_length == 0 || !rt.str_has_prefix(rest[to_length:], ":") {
-			return sequence, Site_Diagram_Problem{line = line, text = refused}
+			return sequence, Site_Diagram_Problem {line = line, text = refused}
 		}
 		from := find(&sequence, text[:from_length])
-		to := find(&sequence, rest[:to_length])
-		ends := [2]int{from, to}
+		to   := find(&sequence, rest[:to_length])
+		ends := [2]int {from, to}
+
 		for end, end_index in ends {
 			if end < 0 {
-				return sequence, Site_Diagram_Problem{line = line, text = rt.fmt1("the message names {}, which no participant line above declares", end_index == 0 ? text[:from_length] : rest[:to_length])}
+				return sequence, Site_Diagram_Problem {line = line, text = rt.fmt1("the message names {}, which no participant line above declares", end_index == 0 ?text[:from_length]: rest[:to_length])}
 			}
 		}
+
 		message := rt.str_trim_space(rest[to_length + 1:])
 		if message == "" {
-			return sequence, Site_Diagram_Problem{line = line, text = "a message with no text"}
+			return sequence, Site_Diagram_Problem {line = line, text = "a message with no text"}
 		}
 		if text_problem := site_diagram_text_problem(message); text_problem != "" {
-			return sequence, Site_Diagram_Problem{line = line, text = text_problem}
+			return sequence, Site_Diagram_Problem {line = line, text = text_problem}
 		}
-		rt.arr_push(&sequence.messages, Site_Diagram_Message{from = from, to = to, text = message, line = line})
+		rt.arr_push(&sequence.messages, Site_Diagram_Message {from = from, to = to, text = message, line = line})
 	}
+
 	if len(rt.arr_slice(&sequence.participants)) == 0 {
-		return sequence, Site_Diagram_Problem{line = sequence.line, text = "a sequence diagram with no participant"}
+		return sequence, Site_Diagram_Problem {line = sequence.line, text = "a sequence diagram with no participant"}
 	}
-	return sequence, Site_Diagram_Problem{}
+	return sequence, Site_Diagram_Problem {}
 }

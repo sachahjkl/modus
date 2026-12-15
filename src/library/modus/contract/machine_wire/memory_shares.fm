@@ -23,7 +23,7 @@ MEMORY_PEER_SHARE_PARTS :: 2
 // memory_shares_of gives the shares of a budget of budget_pages that keeps
 // kept_pages for the rest of its process.
 memory_shares_of :: proc "contextless" (budget_pages, kept_pages: u64) -> Memory_Shares {
-	mesh := budget_pages > kept_pages ? budget_pages - kept_pages : 0
+	mesh := budget_pages > kept_pages ?budget_pages - kept_pages: 0
 	return {kept_pages = kept_pages, store_share_pages = mesh / MEMORY_STORE_SHARE_PARTS, peer_share_pages = mesh / MEMORY_PEER_SHARE_PARTS}
 }
 

@@ -34,10 +34,10 @@ Png_Filter_Strategy :: enum u8 {
 
 @(private = "file")
 png_paeth_predictor :: proc "contextless" (left, above, upper_left: u8) -> u8 {
-	a := int(left)
-	b := int(above)
-	c := int(upper_left)
-	p := a + b - c
+	a  := int(left)
+	b  := int(above)
+	c  := int(upper_left)
+	p  := a + b - c
 	pa := p - a
 	if pa < 0 do pa = -pa
 	pb := p - b
@@ -52,12 +52,13 @@ png_paeth_predictor :: proc "contextless" (left, above, upper_left: u8) -> u8 {
 @(private = "file")
 png_filter_scanline :: proc "contextless" (dst, current, previous: []u8, bpp: int, filter_type: u8, row_bytes: int) -> int {
 	score := 0
-	for i in 0 ..< row_bytes {
-		raw := current[i]
-		left: u8 = i >= bpp ? current[i - bpp] : 0
-		above: u8 = len(previous) > 0 ? previous[i] : 0
-		upper_left: u8 = (len(previous) > 0 && i >= bpp) ? previous[i - bpp] : 0
-		out_byte: u8 = raw
+
+	for i in 0..<row_bytes {
+		raw      := current[i]
+		left: u8  = i >= bpp ?current[i - bpp]: 0
+		above: u8 = len(previous) > 0 ?previous[i]: 0
+		upper_left: u8 = (len(previous) > 0 && i >= bpp) ?previous[i - bpp]: 0
+		out_byte: u8   = raw
 		switch filter_type {
 		case 0:
 			out_byte = raw
@@ -66,17 +67,18 @@ png_filter_scanline :: proc "contextless" (dst, current, previous: []u8, bpp: in
 		case 2:
 			out_byte = u8((int(raw) - int(above)) & 0xFF)
 		case 3:
-			avg := (int(left) + int(above)) / 2
+			avg     := (int(left) + int(above)) / 2
 			out_byte = u8((int(raw) - avg) & 0xFF)
 		case 4:
-			pred := png_paeth_predictor(left, above, upper_left)
+			pred    := png_paeth_predictor(left, above, upper_left)
 			out_byte = u8((int(raw) - int(pred)) & 0xFF)
 		}
-		dst[i] = out_byte
+		dst[i]      = out_byte
 		signed_val := int(out_byte)
 		if signed_val > 127 do signed_val = 256 - signed_val
 		score += signed_val
 	}
+
 	return score
 }
 
@@ -91,7 +93,7 @@ png_put_u32_be :: proc "contextless" (dst: []u8, offset: int, value: u32) {
 @(private = "file")
 png_write_raw_chunk :: proc "contextless" (dst: []u8, pos: ^int, a, b, c, d: u8, payload: []u8) {
 	png_put_u32_be(dst, pos^, u32(len(payload)))
-	type_off := pos^ + 4
+	type_off         := pos^ + 4
 	dst[type_off + 0] = a
 	dst[type_off + 1] = b
 	dst[type_off + 2] = c
@@ -118,8 +120,8 @@ png_encode_with :: proc(width, height, channels: int, pixels: []u8, filter: Png_
 		return nil, .Invalid_Argument
 	}
 	filtered_stride := 1 + row_bytes
-	filtered_total := height * filtered_stride
-	filtered := rt.alloc_bytes(filtered_total, 1)
+	filtered_total  := height * filtered_stride
+	filtered        := rt.alloc_bytes(filtered_total, 1)
 	if filtered == nil {
 		return nil, .Out_Of_Memory
 	}
@@ -128,7 +130,7 @@ png_encode_with :: proc(width, height, channels: int, pixels: []u8, filter: Png_
 		return nil, .Out_Of_Memory
 	}
 
-	for row in 0 ..< height {
+	for row in 0..<height {
 		current_row := pixels[row * row_bytes:(row + 1) * row_bytes]
 		previous_row: []u8
 		if row > 0 {
@@ -154,40 +156,44 @@ png_encode_with :: proc(width, height, channels: int, pixels: []u8, filter: Png_
 			_ = png_filter_scanline(target_row, current_row, previous_row, channels, 4, row_bytes)
 		case .Adaptive:
 			best_filter := u8(0)
-			best_score := png_filter_scanline(target_row, current_row, previous_row, channels, 0, row_bytes)
-			for f in u8(1) ..= u8(4) {
+			best_score  := png_filter_scanline(target_row, current_row, previous_row, channels, 0, row_bytes)
+
+			for f in u8(1)..=u8(4) {
 				score := png_filter_scanline(candidate, current_row, previous_row, channels, f, row_bytes)
 				if score < best_score {
-					best_score = score
+					best_score  = score
 					best_filter = f
 					_ = memory.bytes_copy(target_row, candidate)
 				}
 			}
+
 			filtered[target_off] = best_filter
 		}
 	}
 
-	zlib_opts := deflate.Options{mode = deflate_mode}
+	zlib_opts := deflate.Options {mode = deflate_mode}
 	compressed := zlib.compress(filtered, zlib_opts, memory.arena_allocator(rt.site_arena)) or {
 		return nil, .Invalid_Data
 	}
 
 	// PNG layout: 8 signature + 25 IHDR + (12 + len(compressed)) IDAT + 12 IEND.
 	total_size := 8 + 25 + 12 + len(compressed) + 12
-	output := rt.alloc_bytes(total_size, 1)
+	output     := rt.alloc_bytes(total_size, 1)
 	if output == nil {
 		return nil, .Out_Of_Memory
 	}
-	sig := transmute([]u8)string(PNG_SIGNATURE)
-	for i in 0 ..< 8 {
+	sig := transmute([]u8) string(PNG_SIGNATURE)
+
+	for i in 0..<8 {
 		output[i] = sig[i]
 	}
+
 	pos := 8
 	ihdr: [13]u8
 	png_put_u32_be(ihdr[:], 0, u32(width))
 	png_put_u32_be(ihdr[:], 4, u32(height))
-	ihdr[8] = 8
-	ihdr[9] = channels == 3 ? u8(2) : u8(6)
+	ihdr[8]  = 8
+	ihdr[9]  = channels == 3 ?u8(2): u8(6)
 	ihdr[10] = 0
 	ihdr[11] = 0
 	ihdr[12] = 0
@@ -226,13 +232,15 @@ png_has_pixels :: proc(file: []u8, width, height, channels: int, pixels: []u8) -
 	}
 	if channels == 3 {
 		pixel_count := width * height
-		for i in 0 ..< pixel_count {
+
+		for i in 0..<pixel_count {
 			if picture.pixels[i * 4 + 0] != pixels[i * 3 + 0] ||
-			   picture.pixels[i * 4 + 1] != pixels[i * 3 + 1] ||
-			   picture.pixels[i * 4 + 2] != pixels[i * 3 + 2] {
+			picture.pixels[i * 4 + 1] != pixels[i * 3 + 1] ||
+			picture.pixels[i * 4 + 2] != pixels[i * 3 + 2] {
 				return false
 			}
 		}
+
 		return true
 	}
 	return false
@@ -246,18 +254,19 @@ png_has_pixels :: proc(file: []u8, width, height, channels: int, pixels: []u8) -
 // that the tool can read. The file is input from the disk: each length is
 // checked against the size of the file before its use.
 png_data_is_stored :: proc(file: []u8) -> (stored: bool, readable: bool) {
-	if len(file) < len(PNG_SIGNATURE) || transmute(string)file[:len(PNG_SIGNATURE)] != PNG_SIGNATURE {
+	if len(file) < len(PNG_SIGNATURE) || transmute(string) file[:len(PNG_SIGNATURE)] != PNG_SIGNATURE {
 		return false, false
 	}
 	// Each chunk: its length (4 bytes, big endian), its kind (4 bytes), its
 	// data, its CRC (4 bytes).
 	position := len(PNG_SIGNATURE)
+
 	for len(file) - position >= 12 {
 		length := int(file[position]) << 24 | int(file[position + 1]) << 16 | int(file[position + 2]) << 8 | int(file[position + 3])
 		if length < 0 || length > len(file) - position - 12 {
 			return false, false
 		}
-		kind := transmute(string)file[position + 4:position + 8]
+		kind := transmute(string) file[position + 4:position + 8]
 		if kind == "IDAT" {
 			// A zlib header of 2 bytes (the method 8 is deflate), then the
 			// first block: bit 0 is the last block, bits 1 and 2 its type
@@ -269,6 +278,7 @@ png_data_is_stored :: proc(file: []u8) -> (stored: bool, readable: bool) {
 		}
 		position += 12 + length
 	}
+
 	return false, false
 }
 
@@ -287,6 +297,7 @@ png_files_under :: proc(folder: string, paths: ^collections.Array(string)) -> bo
 		rt.err_str(foundation.join("modustool: cannot list ", folder, "\n"))
 		return false
 	}
+
 	for entry in entries {
 		p := foundation.join(folder, "/", entry.name)
 		if entry.is_dir {
@@ -297,6 +308,7 @@ png_files_under :: proc(folder: string, paths: ^collections.Array(string)) -> bo
 			rt.arr_push(paths, p)
 		}
 	}
+
 	return true
 }
 
@@ -307,18 +319,22 @@ png_files_under :: proc(folder: string, paths: ^collections.Array(string)) -> bo
 // fails stops the run, with its name.
 pictures_compress :: proc(folders: []string) -> (count: Picture_Compression_Count, ok: bool) {
 	paths := rt.arr_make(string)
+
 	for folder in folders {
 		if !png_files_under(folder, &paths) {
 			return count, false
 		}
 	}
+
 	sorted := rt.arr_slice(&paths)
 	rt.str_sort(sorted)
+
 	for p in sorted {
 		if !picture_compress(p, &count) {
 			return count, false
 		}
 	}
+
 	return count, true
 }
 
@@ -349,15 +365,17 @@ picture_compress :: proc(p: string, count: ^Picture_Compression_Count) -> bool {
 		return false
 	}
 	channels := int(header.channels)
-	pixels := picture.pixels
+	pixels   := picture.pixels
 	if channels == 3 {
 		pixel_count := picture.width * picture.height
-		rgb := rt.alloc_bytes(pixel_count * 3, 1)
-		for i in 0 ..< pixel_count {
+		rgb         := rt.alloc_bytes(pixel_count * 3, 1)
+
+		for i in 0..<pixel_count {
 			rgb[i * 3 + 0] = picture.pixels[i * 4 + 0]
 			rgb[i * 3 + 1] = picture.pixels[i * 4 + 1]
 			rgb[i * 3 + 2] = picture.pixels[i * 4 + 2]
 		}
+
 		pixels = rgb
 	} else {
 		channels = 4
@@ -375,8 +393,8 @@ picture_compress :: proc(p: string, count: ^Picture_Compression_Count) -> bool {
 		return false
 	}
 	count.compressed_count += 1
-	count.bytes_before += len(before)
-	count.bytes_after += len(after)
+	count.bytes_before     += len(before)
+	count.bytes_after      += len(after)
 	rt.out_str(rt.fmt3("modustool: compressed {}: {} bytes before, {} bytes after\n", p, len(before), len(after)))
 	return true
 }

@@ -15,7 +15,7 @@ the_element_names_of_a_frame :: proc(t: ^testing.T) {
 	defer process_drawing_end()
 	records: [128]Draw_Record
 	characters: [4096]u8
-	table := Draw_Table{records = records[:], text = characters[:]}
+	table := Draw_Table {records = records[:], text = characters[:]}
 	state: Interface_State
 	input: Input
 	frame := frame_begin(&table, &state, &input)
@@ -33,28 +33,31 @@ the_element_names_of_a_frame :: proc(t: ^testing.T) {
 	testing.expect_value(t, places.count, 3)
 	testing.expect_value(t, places.dropped, 2)
 	testing.expect_value(t, element_place_name(&places.places[0]), "watch")
-	testing.expect_value(t, places.places[0].area, Area{0, 0, 96, 24})
+	testing.expect_value(t, places.places[0].area, Area {0, 0, 96, 24})
 	testing.expect_value(t, element_place_name(&places.places[1]), "the debug place")
 	testing.expect_value(t, element_place_name(&places.places[2]), "scroll bar arrow up")
-	testing.expect_value(t, places.places[2].area, Area{200, 96, 17, 17})
+	testing.expect_value(t, places.places[2].area, Area {200, 96, 17, 17})
 
 	// The set that the log has: empty, then the same set, then one moved
 	// rectangle.
 	written: Element_Places
 	testing.expect(t, element_place_changed(&written, &places.places[0]))
 	written = places^
+
 	for &place in places.places[:places.count] {
 		testing.expect(t, !element_place_changed(&written, &place))
 	}
+
 	written.places[0].area.x = 4
 	testing.expect(t, element_place_changed(&written, &places.places[0]))
 	testing.expect(t, !element_place_changed(&written, &places.places[1]))
 
 	// The capacity: the names past it are counted.
-	for index in 0 ..< ELEMENT_PLACE_CAPACITY {
-		name := [3]u8{'n', u8('0' + index / 10), u8('0' + index % 10)}
+	for index in 0..<ELEMENT_PLACE_CAPACITY {
+		name := [3]u8 {'n', u8('0' + index / 10), u8('0' + index % 10)}
 		element_name(&frame, {index, 0, 1, 1}, string(name[:]))
 	}
+
 	testing.expect_value(t, places.count, ELEMENT_PLACE_CAPACITY)
 	testing.expect_value(t, places.dropped, 2 + 3)
 	frame_end(&frame)
@@ -66,7 +69,7 @@ element_names_respect_active_clip :: proc(t: ^testing.T) {
 	defer process_drawing_end()
 	records: [128]Draw_Record
 	characters: [4096]u8
-	table := Draw_Table{records = records[:], text = characters[:]}
+	table := Draw_Table {records = records[:], text = characters[:]}
 	state: Interface_State
 	input: Input
 	frame := frame_begin(&table, &state, &input)
@@ -86,13 +89,13 @@ element_names_respect_active_clip :: proc(t: ^testing.T) {
 	// Partly clipped at top edge -> cut to visible intersection.
 	element_name(&frame, {15, 10, 50, 30}, "partial")
 	testing.expect_value(t, frame.element_places.count, 1)
-	testing.expect_value(t, frame.element_places.places[0].area, Area{15, 20, 50, 20})
+	testing.expect_value(t, frame.element_places.places[0].area, Area {15, 20, 50, 20})
 
 	// Nested clip narrows further; empty nested clip omits everything inside.
 	draw_clip_push(frame.table, 20, 30, 40, 20)
 	element_name(&frame, {15, 25, 60, 40}, "nested")
 	testing.expect_value(t, frame.element_places.count, 2)
-	testing.expect_value(t, frame.element_places.places[1].area, Area{20, 30, 40, 20})
+	testing.expect_value(t, frame.element_places.places[1].area, Area {20, 30, 40, 20})
 	draw_clip_push(frame.table, 0, 0, 0, 0)
 	element_name(&frame, {25, 35, 10, 10}, "empty_clip")
 	testing.expect_value(t, frame.element_places.count, 2)
@@ -103,7 +106,7 @@ element_names_respect_active_clip :: proc(t: ^testing.T) {
 	draw_clip_pop(frame.table)
 	element_name(&frame, {0, 0, 200, 20}, "unclipped")
 	testing.expect_value(t, frame.element_places.count, 3)
-	testing.expect_value(t, frame.element_places.places[2].area, Area{0, 0, 200, 20})
+	testing.expect_value(t, frame.element_places.places[2].area, Area {0, 0, 200, 20})
 	frame_end(&frame)
 }
 

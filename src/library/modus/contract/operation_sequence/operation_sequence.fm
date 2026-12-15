@@ -112,11 +112,11 @@ Step_Record :: struct {
 // Where the value of one argument comes from. The runner converts each
 // argument into the word of the command record.
 Argument_Source :: enum u64 {
-	Value        = 0, // The word `value`, as it is.
-	Budget       = 1, // The start handle of the budget of the sequence.
-	Log          = 2, // The start handle of the log.
-	Machine      = 3, // The start handle of the machine: 0 while the service holds the machine with Physical only, which it cannot give, so the kernel refuses each step that needs it.
-	Area_Handle  = 4, // The start handle of the memory object of the area `area`.
+	Value       = 0, // The word `value`, as it is.
+	Budget      = 1, // The start handle of the budget of the sequence.
+	Log         = 2, // The start handle of the log.
+	Machine     = 3, // The start handle of the machine: 0 while the service holds the machine with Physical only, which it cannot give, so the kernel refuses each step that needs it.
+	Area_Handle = 4, // The start handle of the memory object of the area `area`.
 	Area_Address = 5, // The address of the area `area`, plus `offset`: at most the area and its page with no access.
 	Thread_Entry = 6, // The address of a thread entry of the runner: the only code that a sequence names.
 	Result       = 7, // The value `place` of the completion of the earlier step `step`, plus `offset`.
@@ -124,8 +124,8 @@ Argument_Source :: enum u64 {
 
 // The thread entries of the runner, which a sequence step names as code.
 Thread_Entry :: enum u64 {
-	Wait_On_Word      = 0, // Waits on a word of the runner, with no deadline.
-	Return            = 1, // Returns at once: the thread ends.
+	Wait_On_Word = 0, // Waits on a word of the runner, with no deadline.
+	Return       = 1, // Returns at once: the thread ends.
 	Read_Address_Zero = 2, // Reads the address 0: a page fault of the thread.
 }
 
@@ -136,7 +136,7 @@ Step_Flag :: enum u32 {
 	No_Error_Details = 0,
 	// The step runs in the same kernel entry as the step before it: the
 	// runner writes both command records, then enters the kernel once.
-	Same_Entry       = 1,
+	Same_Entry = 1,
 }
 Step_Flags :: bit_set[Step_Flag; u32]
 // The bits of the flags that the format knows. The reader refuses each
@@ -182,25 +182,25 @@ Sequence :: struct {
 // Why the reader refuses a sequence. The comment of each problem says what
 // the `index` of the `Refusal` names.
 Problem :: enum u8 {
-	None              = 0, // The sequence follows its format.
-	Too_Small         = 1, // It has fewer bytes than a header.
-	Magic             = 2, // It does not start with the magic of the row Operation_Sequence.
-	Format            = 3, // It has another version of that row.
-	Step_Count        = 4, // It counts more steps than `STEPS_MOST`.
-	Area_Count        = 5, // It counts more areas than `AREAS_MOST`.
-	Size              = 6, // Its size is not its header, its areas, its steps and their contents exactly.
-	Area_Pages        = 7, // The area `index` has 0 pages, or more than `AREA_PAGES_MOST`.
-	Area_Content      = 8, // The content of the area `index` passes its pages, or the contents up to it pass `CONTENT_BYTES_MOST`.
-	Operation_Word    = 9, // The operation word of the step `index` has the bit `COMMAND_NAMES_ERROR_DETAILS`.
-	Step_Flags        = 10, // The step `index` has a flag that the format does not know.
-	Entry_First       = 11, // The first step has the flag `Same_Entry`: no step is before it.
-	Entry_Steps       = 12, // The step `index` makes its kernel entry longer than `ENTRY_STEPS_MOST`.
-	Argument_Source   = 13, // The argument `argument` of the step `index` has a source word that names no member.
-	Unused_Field      = 14, // The argument has a word that its source does not use, and the word is not 0.
-	Area_Index        = 15, // The argument names an area that the sequence does not have.
-	Offset            = 16, // The offset of the argument passes its area and its page with no access, or `RESULT_OFFSET_MOST`.
-	Thread_Entry      = 17, // The argument has an entry word that names no `Thread_Entry`.
-	Result_Later      = 18, // The argument names the result of this step or of a later one.
+	None         = 0, // The sequence follows its format.
+	Too_Small    = 1, // It has fewer bytes than a header.
+	Magic        = 2, // It does not start with the magic of the row Operation_Sequence.
+	Format       = 3, // It has another version of that row.
+	Step_Count   = 4, // It counts more steps than `STEPS_MOST`.
+	Area_Count   = 5, // It counts more areas than `AREAS_MOST`.
+	Size         = 6, // Its size is not its header, its areas, its steps and their contents exactly.
+	Area_Pages   = 7, // The area `index` has 0 pages, or more than `AREA_PAGES_MOST`.
+	Area_Content = 8, // The content of the area `index` passes its pages, or the contents up to it pass `CONTENT_BYTES_MOST`.
+	Operation_Word  = 9, // The operation word of the step `index` has the bit `COMMAND_NAMES_ERROR_DETAILS`.
+	Step_Flags      = 10, // The step `index` has a flag that the format does not know.
+	Entry_First     = 11, // The first step has the flag `Same_Entry`: no step is before it.
+	Entry_Steps     = 12, // The step `index` makes its kernel entry longer than `ENTRY_STEPS_MOST`.
+	Argument_Source = 13, // The argument `argument` of the step `index` has a source word that names no member.
+	Unused_Field    = 14, // The argument has a word that its source does not use, and the word is not 0.
+	Area_Index      = 15, // The argument names an area that the sequence does not have.
+	Offset       = 16, // The offset of the argument passes its area and its page with no access, or `RESULT_OFFSET_MOST`.
+	Thread_Entry = 17, // The argument has an entry word that names no `Thread_Entry`.
+	Result_Later = 18, // The argument names the result of this step or of a later one.
 	Result_Same_Entry = 19, // The argument names the result of a step of the same kernel entry: the runner writes the command before that result exists.
 	Result_Place      = 20, // The argument names a value of a completion at `ARGUMENTS` or past it.
 }
@@ -263,9 +263,10 @@ check_into :: proc "contextless" (bytes: []u8, sequence: ^Sequence) -> Refusal {
 	sequence.area_count = area_count
 
 	content_total := 0
-	for area in 0 ..< area_count {
-		offset := HEADER_SIZE + area * AREA_SIZE
-		pages := byte_order.read_u32_little_endian(bytes, offset + int(offset_of(Area_Record, pages)))
+
+	for area in 0..<area_count {
+		offset        := HEADER_SIZE + area * AREA_SIZE
+		pages         := byte_order.read_u32_little_endian(bytes, offset + int(offset_of(Area_Record, pages)))
 		content_bytes := byte_order.read_u32_little_endian(bytes, offset + int(offset_of(Area_Record, content_bytes)))
 		if pages == 0 || pages > AREA_PAGES_MOST {
 			return {.Area_Pages, area, -1}
@@ -273,26 +274,28 @@ check_into :: proc "contextless" (bytes: []u8, sequence: ^Sequence) -> Refusal {
 		if u64(content_bytes) > u64(pages) * operation.PAGE_SIZE || content_total + int(content_bytes) > CONTENT_BYTES_MOST {
 			return {.Area_Content, area, -1}
 		}
-		content_total += int(content_bytes)
+		content_total       += int(content_bytes)
 		sequence.areas[area] = {pages = int(pages), content_bytes = int(content_bytes)}
 	}
+
 	if len(bytes) != records_size + content_total {
 		return {.Size, -1, -1}
 	}
 
 	entry_first := 0
 	entry_steps := 0
-	for step in 0 ..< step_count {
-		offset := HEADER_SIZE + area_count * AREA_SIZE + step * STEP_SIZE
+
+	for step in 0..<step_count {
+		offset         := HEADER_SIZE + area_count * AREA_SIZE + step * STEP_SIZE
 		operation_word := byte_order.read_u32_little_endian(bytes, offset + int(offset_of(Step_Record, operation)))
-		flags_word := byte_order.read_u32_little_endian(bytes, offset + int(offset_of(Step_Record, flags)))
+		flags_word     := byte_order.read_u32_little_endian(bytes, offset + int(offset_of(Step_Record, flags)))
 		if operation_word & operation.COMMAND_NAMES_ERROR_DETAILS != 0 {
 			return {.Operation_Word, step, -1}
 		}
 		if flags_word & ~STEP_FLAGS_KNOWN != 0 {
 			return {.Step_Flags, step, -1}
 		}
-		flags := transmute(Step_Flags)flags_word
+		flags := transmute(Step_Flags) flags_word
 		if .Same_Entry in flags {
 			if step == 0 {
 				return {.Entry_First, step, -1}
@@ -307,15 +310,17 @@ check_into :: proc "contextless" (bytes: []u8, sequence: ^Sequence) -> Refusal {
 		}
 		read := &sequence.steps[step]
 		read.operation = operation_word
-		read.flags = flags
-		for argument in 0 ..< ARGUMENTS {
+		read.flags     = flags
+
+		for argument in 0..<ARGUMENTS {
 			argument_offset := offset + int(offset_of(Step_Record, arguments)) + argument * ARGUMENT_SIZE
-			problem := argument_read(bytes, argument_offset, sequence, step, entry_first, &read.arguments[argument])
+			problem         := argument_read(bytes, argument_offset, sequence, step, entry_first, &read.arguments[argument])
 			if problem != .None {
 				return {problem, step, argument}
 			}
 		}
 	}
+
 	content_offset := records_size
 	copy(sequence.content[:content_total], bytes[content_offset:content_offset + content_total])
 	return {.None, -1, -1}
@@ -326,9 +331,9 @@ check_into :: proc "contextless" (bytes: []u8, sequence: ^Sequence) -> Refusal {
 @(private = "file")
 argument_read :: proc "contextless" (bytes: []u8, offset: int, sequence: ^Sequence, step, entry_first: int, argument: ^Argument) -> Problem {
 	source_word := byte_order.read_u64_little_endian(bytes, offset + int(offset_of(Argument_Record, source)))
-	index_word := byte_order.read_u64_little_endian(bytes, offset + int(offset_of(Argument_Record, index)))
-	place_word := byte_order.read_u64_little_endian(bytes, offset + int(offset_of(Argument_Record, place)))
-	value_word := byte_order.read_u64_little_endian(bytes, offset + int(offset_of(Argument_Record, value)))
+	index_word  := byte_order.read_u64_little_endian(bytes, offset + int(offset_of(Argument_Record, index)))
+	place_word  := byte_order.read_u64_little_endian(bytes, offset + int(offset_of(Argument_Record, place)))
+	value_word  := byte_order.read_u64_little_endian(bytes, offset + int(offset_of(Argument_Record, value)))
 	source := enum_word.member_of_word(Argument_Source, source_word) or {
 		return .Argument_Source
 	}
@@ -365,7 +370,7 @@ argument_read :: proc "contextless" (bytes: []u8, offset: int, sequence: ^Sequen
 		if value_word > area_bytes + operation.PAGE_SIZE - 1 {
 			return .Offset
 		}
-		argument.area = int(index_word)
+		argument.area   = int(index_word)
 		argument.offset = value_word
 	case .Thread_Entry:
 		if place_word != 0 || value_word != 0 {
@@ -388,8 +393,8 @@ argument_read :: proc "contextless" (bytes: []u8, offset: int, sequence: ^Sequen
 		if value_word > RESULT_OFFSET_MOST {
 			return .Offset
 		}
-		argument.step = int(index_word)
-		argument.place = int(place_word)
+		argument.step   = int(index_word)
+		argument.place  = int(place_word)
 		argument.offset = value_word
 	}
 	return .None
@@ -404,12 +409,14 @@ size :: proc "contextless" (sequence: ^Sequence) -> (bytes: int, ok: bool) {
 		return 0, false
 	}
 	content_total := 0
+
 	for area in sequence.areas[:sequence.area_count] {
 		if area.pages < 0 || u64(area.pages) > u64(max(u32)) || area.content_bytes < 0 || area.content_bytes > CONTENT_BYTES_MOST - content_total {
 			return 0, false
 		}
 		content_total += area.content_bytes
 	}
+
 	return HEADER_SIZE + sequence.area_count * AREA_SIZE + sequence.step_count * STEP_SIZE + content_total, true
 }
 
@@ -431,19 +438,22 @@ write :: proc "contextless" (out: []u8, sequence: ^Sequence) -> (written: []u8, 
 	byte_order.write_u16_little_endian(bytes, int(offset_of(Header_Record, step_count)), u16(sequence.step_count))
 	byte_order.write_u16_little_endian(bytes, int(offset_of(Header_Record, area_count)), u16(sequence.area_count))
 	content_total := 0
+
 	for area, index in sequence.areas[:sequence.area_count] {
 		offset := HEADER_SIZE + index * AREA_SIZE
 		byte_order.write_u32_little_endian(bytes, offset + int(offset_of(Area_Record, pages)), u32(area.pages))
 		byte_order.write_u32_little_endian(bytes, offset + int(offset_of(Area_Record, content_bytes)), u32(area.content_bytes))
 		content_total += area.content_bytes
 	}
-	for step in 0 ..< sequence.step_count {
-		item := &sequence.steps[step]
+
+	for step in 0..<sequence.step_count {
+		item   := &sequence.steps[step]
 		offset := HEADER_SIZE + sequence.area_count * AREA_SIZE + step * STEP_SIZE
 		byte_order.write_u32_little_endian(bytes, offset + int(offset_of(Step_Record, operation)), item.operation)
-		byte_order.write_u32_little_endian(bytes, offset + int(offset_of(Step_Record, flags)), transmute(u32)item.flags)
-		for argument in 0 ..< ARGUMENTS {
-			argument_offset := offset + int(offset_of(Step_Record, arguments)) + argument * ARGUMENT_SIZE
+		byte_order.write_u32_little_endian(bytes, offset + int(offset_of(Step_Record, flags)), transmute(u32) item.flags)
+
+		for argument in 0..<ARGUMENTS {
+			argument_offset     := offset + int(offset_of(Step_Record, arguments)) + argument * ARGUMENT_SIZE
 			index, place, value := argument_words(item.arguments[argument])
 			byte_order.write_u64_little_endian(bytes, argument_offset + int(offset_of(Argument_Record, source)), u64(item.arguments[argument].source))
 			byte_order.write_u64_little_endian(bytes, argument_offset + int(offset_of(Argument_Record, index)), index)
@@ -451,6 +461,7 @@ write :: proc "contextless" (out: []u8, sequence: ^Sequence) -> (written: []u8, 
 			byte_order.write_u64_little_endian(bytes, argument_offset + int(offset_of(Argument_Record, value)), value)
 		}
 	}
+
 	content_offset := total - content_total
 	copy(bytes[content_offset:], sequence.content[:content_total])
 	return bytes, true
@@ -484,9 +495,11 @@ argument_words :: proc "contextless" (argument: Argument) -> (index, place, valu
 // start of the area.
 area_content :: proc "contextless" (sequence: ^Sequence, area: int) -> []u8 {
 	start := 0
+
 	for item in sequence.areas[:area] {
 		start += item.content_bytes
 	}
+
 	return sequence.content[start:start + sequence.areas[area].content_bytes]
 }
 

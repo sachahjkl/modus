@@ -60,7 +60,7 @@ HAND_PICTURE_PAGES :: 671
 MODULE_START_OBJECTS :: system.Start_Object.[HAND_PICTURE_PAGES]
 // The tool counts the module, its stack, its window at the largest scale and
 // the hand picture in MODULE_START_OBJECTS.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = WIDTH, window_height = HEIGHT}
 
 // The picture of the window, in its logical pixels (interface.Hand_Picture).
 hand_picture: interface.Hand_Picture
@@ -78,14 +78,14 @@ THEME_CAPACITY :: 4
 
 // A theme file mapped read-only from storage that the process checked.
 Theme :: struct {
-	resource:   string,
-	mapped:     storage.Mapped_Object,
-	file:       []u8,
-	hash:       [32]u8,
-	valid:      bool,
-	problem:    [256]u8, // The sentence of the problem when it is not valid.
+	resource: string,
+	mapped:   storage.Mapped_Object,
+	file:     []u8,
+	hash:     [32]u8,
+	valid:    bool,
+	problem:  [256]u8, // The sentence of the problem when it is not valid.
 	problem_count: int,
-	check_time: u64, // Nanoseconds: the hash and the validation.
+	check_time:    u64, // Nanoseconds: the hash and the validation.
 }
 
 // Exact image-tree paths mapped through storage, in compositor preference order.
@@ -95,7 +95,7 @@ Theme_Target :: struct {
 }
 
 @(rodata)
-THEME_TARGETS := Theme_Target .[
+THEME_TARGETS := Theme_Target.[
 	{resource = pointer_pictures.RESOURCE_OF_THE_OWNER, path = "pointer_themes/posy"},
 	{resource = pointer_pictures.RESOURCE_OF_THE_SYSTEM, path = "pointer_themes/system"},
 ]
@@ -108,20 +108,21 @@ table_text: [16384]u8
 table: interface.Draw_Table
 state: interface.Interface_State
 input: interface.Input
-asked_shape := pointer_pictures.Pointer_Shape.Arrow // The last shape that this process asked for.
+asked_shape        := pointer_pictures.Pointer_Shape.Arrow // The last shape that this process asked for.
 tile_under_pointer := -1
 
 // The area of the tile of the shape at a place of the shape table.
 tile_area :: proc "contextless" (index: int) -> interface.Area {
 	column := index % COLUMNS
-	line := index / COLUMNS
+	line   := index / COLUMNS
 	return {16 + column * (TILE_WIDTH + TILE_GAP), TILES_TOP + line * (TILE_HEIGHT + TILE_GAP), TILE_WIDTH, TILE_HEIGHT}
 }
 
 hexadecimal :: proc "contextless" (builder: ^interface.Text_Builder, bytes: []u8) {
 	digits := "0123456789abcdef"
+
 	for byte in bytes {
-		pair := [2]u8{digits[byte >> 4], digits[byte & 15]}
+		pair := [2]u8 {digits[byte >> 4], digits[byte & 15]}
 		interface.text_put(builder, string(pair[:]))
 	}
 }
@@ -132,13 +133,13 @@ build :: proc "contextless" (frame: ^interface.Frame) -> int {
 	builder: interface.Text_Builder
 	interface.background(frame, {0, 0, WIDTH, HEIGHT})
 	theme := &themes[shown]
-	head := pointer_pictures.header(theme.file)
+	head  := pointer_pictures.header(theme.file)
 	count: interface.Text_Builder
 	interface.text_put_number(&count, u64(shown + 1))
 	interface.text_put(&count, " of ")
 	interface.text_put_number(&count, u64(theme_count))
 	content := interface.card(frame, {8, 8, WIDTH - 16, TILES_TOP - 16}, "POINTER THEME", "resource table of the boot image", graphics.colors.machine, interface.text_of(&count))
-	column := interface.column_of(content, 0)
+	column  := interface.column_of(content, 0)
 
 	// The buttons that choose the theme, the last theme of the preference
 	// first: the theme of the system, which every boot image holds, keeps
@@ -146,16 +147,18 @@ build :: proc "contextless" (frame: ^interface.Frame) -> int {
 	// writes its line even on the theme shown, so a reader and a test see
 	// the press with one theme as with two.
 	buttons := interface.column_take(&column, 24)
-	for index in 0 ..< theme_count {
-		label := themes[index].resource
-		place := theme_count - 1 - index
-		area := interface.Area{buttons.x + place * 200, buttons.y, 192, 24}
+
+	for index in 0..<theme_count {
+		label  := themes[index].resource
+		place  := theme_count - 1 - index
+		area   := interface.Area {buttons.x + place * 200, buttons.y, 192, 24}
 		result := interface.button(frame, area, interface.identity_with(interface.identity("theme"), index), label, index == shown)
 		if result.activated {
 			shown = index
-			system.log_fact(.Info, Theme_Shown{theme = resource_field(label)})
+			system.log_fact(.Info, Theme_Shown {theme = resource_field(label)})
 		}
 	}
+
 	interface.column_take(&column, 8)
 	if !theme.valid {
 		interface.label_value_line(frame, interface.column_take(&column, 16), "not valid", string(theme.problem[:theme.problem_count]), graphics.colors.failed, 128)
@@ -176,51 +179,57 @@ build :: proc "contextless" (frame: ^interface.Frame) -> int {
 	interface.label_value_line(frame, interface.column_take(&column, 16), "file", interface.text_of(&builder), graphics.colors.text, 128)
 	// The attribution, in lines of at most 98 characters, cut at a space.
 	attribution := pointer_pictures.text_of(head.attribution[:])
-	first := true
+	first       := true
+
 	for len(attribution) > 0 {
 		cut := len(attribution)
 		if cut > 98 {
 			cut = 98
+
 			for cut > 0 && attribution[cut] != ' ' {
 				cut -= 1
 			}
+
 			if cut == 0 {
 				cut = 98
 			}
 		}
-		interface.label_value_line(frame, interface.column_take(&column, 16), first ? "attribution" : "", attribution[:cut], graphics.colors.text, 128)
-		first = false
+		interface.label_value_line(frame, interface.column_take(&column, 16), first ?"attribution": "", attribution[:cut], graphics.colors.text, 128)
+		first       = false
 		attribution = attribution[min(cut + 1, len(attribution)):]
 	}
 
 	// The tiles: one for each shape of the theme.
-	under := -1
+	under    := -1
 	pictures := pointer_pictures.picture_entries(theme.file)
+
 	for entry, index in pointer_pictures.shape_entries(theme.file, .Dark) {
 		area := tile_area(index)
 		if input.pointer_known && interface.area_contains(area, input.pointer_x, input.pointer_y) {
 			under = index
 		}
-		interface.draw_vertical_gradient(frame.table, area.x, area.y, area.width, area.height, under == index ? graphics.shade(graphics.colors.card_top, 140) : graphics.colors.card_top, graphics.colors.card_bottom)
-		interface.draw_rectangle(frame.table, area.x, area.y, area.width, 1, graphics.shade(graphics.colors.machine, under == index ? 60 : 28))
+		interface.draw_vertical_gradient(frame.table, area.x, area.y, area.width, area.height, under == index ?graphics.shade(graphics.colors.card_top, 140): graphics.colors.card_top, graphics.colors.card_bottom)
+		interface.draw_rectangle(frame.table, area.x, area.y, area.width, 1, graphics.shade(graphics.colors.machine, under == index ?60: 28))
 		// The name, on two lines when it is longer than a line: cut after
 		// an underscore.
-		name := pointer_pictures.shape_name(entry.shape)
-		name_color := graphics.Color(under == index ? graphics.COLOR_WHITE : graphics.colors.text)
+		name       := pointer_pictures.shape_name(entry.shape)
+		name_color := graphics.Color(under == index ?graphics.COLOR_WHITE: graphics.colors.text)
 		if len(name) <= NAME_LIMIT {
 			interface.draw_text(frame.table, area.x + 8, area.y + 4, name, name_color)
 		} else {
 			cut := NAME_LIMIT
+
 			for cut > 0 && name[cut - 1] != '_' {
 				cut -= 1
 			}
-			cut = cut == 0 ? NAME_LIMIT : cut
+
+			cut = cut == 0 ?NAME_LIMIT: cut
 			interface.draw_text(frame.table, area.x + 8, area.y + 4, name[:cut], name_color)
 			interface.draw_text(frame.table, area.x + 8, area.y + 20, name[cut:], name_color)
 		}
 		// The facts: the hot spot of the first size, and the frames.
 		first_picture := pictures[entry.first_picture]
-		builder = {}
+		builder        = {}
 		interface.text_put(&builder, "hot ")
 		interface.text_put_number(&builder, u64(first_picture.hot_spot_x))
 		interface.text_put(&builder, ",")
@@ -240,14 +249,16 @@ build :: proc "contextless" (frame: ^interface.Frame) -> int {
 		// The theme file holds the word of the shape: a word that names no
 		// shape draws no track.
 		entry_shape, entry_shape_ok := enum_word.member_of_word(pointer_pictures.Pointer_Shape, u64(entry.shape))
+
 		for form in forms_of(theme.file) {
 			form_entry, found := pointer_pictures.shape_entry_of(theme.file, form, entry_shape)
 			if !entry_shape_ok || !found {
 				continue
 			}
-			for size in 0 ..< form_entry.size_count {
+
+			for size in 0..<form_entry.size_count {
 				picture := pictures[form_entry.first_picture + size * form_entry.frame_count]
-				side := int(picture.nominal_size)
+				side    := int(picture.nominal_size)
 				if x + side > area.x + area.width - 8 {
 					break
 				}
@@ -261,6 +272,7 @@ build :: proc "contextless" (frame: ^interface.Frame) -> int {
 			}
 		}
 	}
+
 	builder = {}
 	interface.text_put(&builder, "the lines in amber cross at the hot spot; over a tile, this process asks the compositor for its shape")
 	interface.draw_text(frame.table, 16, HEIGHT - 24, interface.text_of(&builder), graphics.colors.dim)
@@ -275,20 +287,23 @@ pictures_draw :: proc "contextless" (canvas: graphics.Canvas) {
 		return
 	}
 	pictures := pointer_pictures.picture_entries(theme.file)
+
 	for entry, index in pointer_pictures.shape_entries(theme.file, .Dark) {
 		area := tile_area(index)
-		x := area.x + 8
+		x    := area.x + 8
 		// The theme file holds the word of the shape: a word that names no
 		// shape draws no track.
 		entry_shape, entry_shape_ok := enum_word.member_of_word(pointer_pictures.Pointer_Shape, u64(entry.shape))
+
 		for form in forms_of(theme.file) {
 			form_entry, found := pointer_pictures.shape_entry_of(theme.file, form, entry_shape)
 			if !entry_shape_ok || !found {
 				continue
 			}
-			for size in 0 ..< form_entry.size_count {
+
+			for size in 0..<form_entry.size_count {
 				picture := pictures[form_entry.first_picture + size * form_entry.frame_count]
-				side := int(picture.nominal_size)
+				side    := int(picture.nominal_size)
 				if x + side > area.x + area.width - 8 {
 					break
 				}
@@ -307,7 +322,7 @@ pictures_draw :: proc "contextless" (canvas: graphics.Canvas) {
 // of that form, whatever the appearance in force: each form is seen on the
 // surfaces it is drawn for.
 TRACK_OF_FORM := [pointer_pictures.Pointer_Form]graphics.Color {
-	.Dark  = graphics.DARK_COLOR_TOKENS.track,
+	.Dark = graphics.DARK_COLOR_TOKENS.track,
 	.Light = graphics.LIGHT_COLOR_TOKENS.track,
 }
 
@@ -323,10 +338,10 @@ forms_of :: proc "contextless" (file: []u8) -> []pointer_pictures.Pointer_Form {
 // frame_draw builds the window, draws it whole, then the pictures, and
 // presents it. The window changes only with an event.
 frame_draw :: proc "contextless" (window: ^display.Window) -> u64 {
-	start := system.nanoseconds()
-	frame := interface.frame_begin(&table, &state, &input)
+	start  := system.nanoseconds()
+	frame  := interface.frame_begin(&table, &state, &input)
 	before := shown
-	under := build(&frame)
+	under  := build(&frame)
 	interface.frame_end(&frame)
 	interface.input_clear(&input)
 	if shown != before {
@@ -362,7 +377,7 @@ frame_draw :: proc "contextless" (window: ^display.Window) -> u64 {
 	if under != tile_under_pointer {
 		tile_under_pointer = under
 		if under >= 0 {
-			system.log_fact(.Info, Pointer_Over_Tile{shape = value_kinds.text_field(pointer_pictures.SHAPE_NAMES[shape], SHAPE_FIELD_BYTES)})
+			system.log_fact(.Info, Pointer_Over_Tile {shape = value_kinds.text_field(pointer_pictures.SHAPE_NAMES[shape], SHAPE_FIELD_BYTES)})
 		}
 	}
 	return system.nanoseconds() - start
@@ -379,12 +394,13 @@ frame_draw :: proc "contextless" (window: ^display.Window) -> u64 {
 // stops with `Failed`. Then it draws, and draws again after each event that
 // changes the window.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	client, storage_ok := storage.open(ctx)
 	if !storage_ok {
-		system.log_fact(.Info, No_Boot_Image{})
+		system.log_fact(.Info, No_Boot_Image {})
 		system.stop(.Failed)
 	}
+
 	// The themes, in the order in which the compositor prefers them.
 	for target in THEME_TARGETS {
 		if theme_count == THEME_CAPACITY {
@@ -394,16 +410,16 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if map_status != .Ok {
 			continue
 		}
-		theme := &themes[theme_count]
-		theme_count += 1
+		theme         := &themes[theme_count]
+		theme_count   += 1
 		theme.resource = target.resource
-		theme.mapped = mapped
-		theme.file = mapped.bytes
-		start := system.nanoseconds()
-		theme.hash = blake3.hash(theme.file)
-		problem := pointer_pictures.validate(theme.file)
+		theme.mapped   = mapped
+		theme.file     = mapped.bytes
+		start         := system.nanoseconds()
+		theme.hash     = blake3.hash(theme.file)
+		problem       := pointer_pictures.validate(theme.file)
 		theme.check_time = system.nanoseconds() - start
-		theme.valid = theme.hash == mapped.hash && problem.kind == .None
+		theme.valid      = theme.hash == mapped.hash && problem.kind == .None
 		if theme.hash != mapped.hash {
 			theme.problem_count = copy(theme.problem[:], "the bytes do not have the hash of the entry of the resource")
 		} else if problem.kind != .None {
@@ -411,11 +427,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		if theme.valid {
 			head := pointer_pictures.header(theme.file)
-			system.log_fact(.Info, Theme_Valid{shapes = u64(head.shape_count), pictures = u64(head.picture_count), file_size = value_kinds.Size_In_Bytes(mapped.size), check = value_kinds.Time_In_Microseconds(theme.check_time / 1000), theme = resource_field(target.resource), theme_name = theme_text_field(pointer_pictures.text_of(head.theme_name[:])), license = theme_text_field(pointer_pictures.text_of(head.license[:]))})
+			system.log_fact(.Info, Theme_Valid {shapes = u64(head.shape_count), pictures = u64(head.picture_count), file_size = value_kinds.Size_In_Bytes(mapped.size), check = value_kinds.Time_In_Microseconds(theme.check_time / 1000), theme = resource_field(target.resource), theme_name = theme_text_field(pointer_pictures.text_of(head.theme_name[:])), license = theme_text_field(pointer_pictures.text_of(head.license[:]))})
 		} else {
 			theme_not_valid_log(target.resource, theme.hash != mapped.hash, problem)
 		}
 	}
+
 	// Map startup fonts from the granted "fonts" tree before closing the
 	// temporary storage connection, so display.open reuses them cleanly.
 	display.fonts_map_from_storage(&client)
@@ -424,24 +441,27 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// window.
 	storage.close(&client)
 	if theme_count == 0 {
-		system.log_fact(.Info, No_Pointer_Theme{})
+		system.log_fact(.Info, No_Pointer_Theme {})
 		system.stop(.Failed)
 	}
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "pointers")
 	if !ok || interface.hand_picture_open(&hand_picture, &window) != .Succeeded {
 		system.stop(.Failed)
 	}
-	table = {records = table_records[:], text = table_text[:]}
+	table  = {records = table_records[:], text = table_text[:]}
 	spent := frame_draw(&window)
-	system.log_fact(.Info, Window_Drawn{themes = u64(theme_count), drawing = value_kinds.Time_In_Microseconds(spent / 1000), theme = resource_field(themes[shown].resource)})
+	system.log_fact(.Info, Window_Drawn {themes = u64(theme_count), drawing = value_kinds.Time_In_Microseconds(spent / 1000), theme = resource_field(themes[shown].resource)})
+
 	for {
 		display.wait(&window)
 		came := false
+
 		// The elements of the frame are in the coordinates of the layout,
 		// which the window scrolls when it does not fit.
 		for event in interface.window_next_event(&hand_picture.drawing, &window) {
 			came = interface.input_add(&input, event) || came
 		}
+
 		came ||= interface.window_scroll_frame_take(&hand_picture.drawing)
 		if came {
 			frame_draw(&window)

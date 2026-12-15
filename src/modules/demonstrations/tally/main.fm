@@ -42,7 +42,7 @@ window_memory: interface.Window_Memory(512, 8192)
 WIDTH :: 400
 HEIGHT :: 214
 // The tool counts the module, its load, its stacks and its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = WIDTH, window_height = HEIGHT}
 NOTE_CAPACITY :: 8
 NOTE_SIZE :: 36
 
@@ -83,12 +83,14 @@ add :: proc "c" (amount: i64, note: ^string, error: ^errors.Error_Record) -> (ou
 	if amount > max(i64) - count {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, amount, max(i64) - count)
 	}
-	item := &notes[u64(calls) % NOTE_CAPACITY]
+	item       := &notes[u64(calls) % NOTE_CAPACITY]
 	item.amount = amount
-	item.count = min(len(note), NOTE_SIZE)
-	for i in 0 ..< item.count {
+	item.count  = min(len(note), NOTE_SIZE)
+
+	for i in 0..<item.count {
 		item.text[i] = note[i]
 	}
+
 	calls += 1
 	count += amount
 	return .Succeeded, count
@@ -121,9 +123,11 @@ last :: proc "c" (result: ^[]u8) -> i64 {
 		return 0
 	}
 	item := &notes[u64(calls - 1) % NOTE_CAPACITY]
-	for i in 0 ..< min(item.count, len(result)) {
+
+	for i in 0..<min(item.count, len(result)) {
 		result[i] = item.text[i]
 	}
+
 	return i64(item.count)
 }
 
@@ -146,9 +150,9 @@ draw :: proc "contextless" (window: ^display.Window, service: ^system.Service) {
 	// The action bar"), at the right of the counts of the service. Its item
 	// stands from the right edge: the counts change, the item keeps its
 	// place.
-	bar_y := HEIGHT - interface.ACTION_BAR_ROW_HEIGHT
-	bar_left := facts_end + 16
-	items := bar_items()
+	bar_y      := HEIGHT - interface.ACTION_BAR_ROW_HEIGHT
+	bar_left   := facts_end + 16
+	items      := bar_items()
 	bar_result := interface.action_bar(&frame, {bar_left, bar_y, WIDTH - bar_left, interface.ACTION_BAR_ROW_HEIGHT}, items[:], &bar, {alignment = .Right})
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
 	if bar_result.ran {
@@ -186,22 +190,24 @@ draw_records :: proc "contextless" (table: ^interface.Draw_Table, service: ^syst
 	x = interface.draw_text(table, x + 24, 10, "adds ", graphics.colors.dim)
 	interface.draw_text(table, x, 10, system.format(buffer[:], calls), graphics.colors.text)
 	interface.draw_rectangle(table, 12, 32, WIDTH - 24, 1, graphics.colors.track)
+
 	// The notes, the last one first.
-	for row in 0 ..< min(calls, NOTE_CAPACITY) {
-		item := &notes[u64(calls - 1 - row) % NOTE_CAPACITY]
-		y := 40 + int(row) * 18
+	for row in 0..<min(calls, NOTE_CAPACITY) {
+		item   := &notes[u64(calls - 1 - row) % NOTE_CAPACITY]
+		y      := 40 + int(row) * 18
 		amount := system.format(buffer[:], item.amount)
 		// An amount is a value: the text color. Its sign says whether it
 		// adds or takes away.
 		if item.amount >= 0 {
 			interface.draw_text(table, 12, y, "+", graphics.colors.text)
 		}
-		interface.draw_text(table, item.amount >= 0 ? 20 : 12, y, amount, graphics.colors.text)
-		interface.draw_text(table, 92, y, string(item.text[:item.count]), row == 0 ? graphics.colors.text : graphics.colors.dim)
+		interface.draw_text(table, item.amount >= 0 ?20: 12, y, amount, graphics.colors.text)
+		interface.draw_text(table, 92, y, string(item.text[:item.count]), row == 0 ?graphics.colors.text: graphics.colors.dim)
 	}
+
 	// The band of the action bar, from edge to edge, with the counts of the
 	// service at its left.
-	bar_y := HEIGHT - interface.ACTION_BAR_ROW_HEIGHT
+	bar_y  := HEIGHT - interface.ACTION_BAR_ROW_HEIGHT
 	text_y := bar_y + (interface.ACTION_BAR_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2
 	interface.draw_rectangle(table, 0, bar_y, WIDTH, interface.ACTION_BAR_ROW_HEIGHT, graphics.colors.card_bottom)
 	interface.draw_rectangle(table, 0, bar_y, WIDTH, 1, graphics.colors.track)
@@ -220,13 +226,14 @@ draw_records :: proc "contextless" (table: ^interface.Draw_Table, service: ^syst
 // draws the window, waits for an event or a call, runs the calls, then the
 // keys: Space is one add of 1.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	service, _ := system.service_open(ctx)
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "tally")
 	if !ok {
 		system.stop(.Failed)
 	}
-	system.log_fact(.Info, Running{})
+	system.log_fact(.Info, Running {})
+
 	for {
 		draw(&window, &service)
 		// A press on the item of the action bar added: the next turn
@@ -241,6 +248,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.service_wait(&wait, &service)
 		system.wait_end(&wait)
 		system.service_run(&service)
+
 		for event in interface.window_next_event(&window_memory.drawing, &window, .Every_Event) {
 			switch event.kind {
 			case .Pointer:
@@ -251,7 +259,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					continue
 				}
 				// The open list of the action bar takes its keys first.
-				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
+				press   := interface.Key_Press {code = event.code, character = event.character, modifiers = event.modifiers}
 				outcome := interface.action_bar_key(&bar, press)
 				if outcome.ran {
 					key_run(outcome.run)

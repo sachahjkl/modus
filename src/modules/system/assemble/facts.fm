@@ -32,35 +32,35 @@ WRITER_REFUSAL_FIELD_BYTES :: 40
 // The name of each refusal of the writer of module files, as its member.
 @(rodata)
 WRITER_REFUSAL_NAMES := [module_file_writer.Refusal]string {
-	.None                         = "None",
-	.Table_Past_Bound             = "Table_Past_Bound",
-	.Not_A_Name                   = "Not_A_Name",
-	.Name_Twice                   = "Name_Twice",
-	.Export_Without_Description   = "Export_Without_Description",
-	.Too_Many_Arguments           = "Too_Many_Arguments",
-	.Parameter_Lists_Disagree     = "Parameter_Lists_Disagree",
-	.Export_Outside_Code          = "Export_Outside_Code",
-	.Segment_Not_On_Pages         = "Segment_Not_On_Pages",
-	.Segment_Past_Address_Range   = "Segment_Past_Address_Range",
-	.Segment_Data_Past_Size       = "Segment_Data_Past_Size",
-	.Segment_Overlap              = "Segment_Overlap",
+	.None = "None",
+	.Table_Past_Bound = "Table_Past_Bound",
+	.Not_A_Name = "Not_A_Name",
+	.Name_Twice = "Name_Twice",
+	.Export_Without_Description = "Export_Without_Description",
+	.Too_Many_Arguments = "Too_Many_Arguments",
+	.Parameter_Lists_Disagree = "Parameter_Lists_Disagree",
+	.Export_Outside_Code = "Export_Outside_Code",
+	.Segment_Not_On_Pages = "Segment_Not_On_Pages",
+	.Segment_Past_Address_Range = "Segment_Past_Address_Range",
+	.Segment_Data_Past_Size = "Segment_Data_Past_Size",
+	.Segment_Overlap = "Segment_Overlap",
 	.Segment_Written_And_Executed = "Segment_Written_And_Executed",
-	.Import_Slot_Not_Valid               = "Import_Slot_Not_Valid",
-	.Rebase_Not_Valid             = "Rebase_Not_Valid",
-	.Record_Not_Valid             = "Record_Not_Valid",
-	.Fact_Not_Valid               = "Fact_Not_Valid",
+	.Import_Slot_Not_Valid = "Import_Slot_Not_Valid",
+	.Rebase_Not_Valid = "Rebase_Not_Valid",
+	.Record_Not_Valid = "Record_Not_Valid",
+	.Fact_Not_Valid = "Fact_Not_Valid",
 	.Facts_Without_Own_Hash_Place = "Facts_Without_Own_Hash_Place",
-	.Own_Hash_Place_Not_Writable  = "Own_Hash_Place_Not_Writable",
-	.Output_Too_Small             = "Output_Too_Small",
-	.Written_File_Not_Valid       = "Written_File_Not_Valid",
-	.Record_Streams_Past_Bound    = "Record_Streams_Past_Bound",
+	.Own_Hash_Place_Not_Writable = "Own_Hash_Place_Not_Writable",
+	.Output_Too_Small = "Output_Too_Small",
+	.Written_File_Not_Valid = "Written_File_Not_Valid",
+	.Record_Streams_Past_Bound = "Record_Streams_Past_Bound",
 	.Record_Stream_Without_Description = "Record_Stream_Without_Description",
-	.Record_Stream_Place_Not_Writable  = "Record_Stream_Place_Not_Writable",
-	.Record_Streams_Not_Valid     = "Record_Streams_Not_Valid",
-	.Enum_Not_Valid               = "Enum_Not_Valid",
-	.Member_Text_Not_Valid        = "Member_Text_Not_Valid",
-	.Need_Not_Valid               = "Need_Not_Valid",
-	.Parameter_Setting_Not_Valid  = "Parameter_Setting_Not_Valid",
+	.Record_Stream_Place_Not_Writable = "Record_Stream_Place_Not_Writable",
+	.Record_Streams_Not_Valid = "Record_Streams_Not_Valid",
+	.Enum_Not_Valid = "Enum_Not_Valid",
+	.Member_Text_Not_Valid = "Member_Text_Not_Valid",
+	.Need_Not_Valid = "Need_Not_Valid",
+	.Parameter_Setting_Not_Valid = "Parameter_Setting_Not_Valid",
 }
 
 // A module file written whole.
@@ -73,24 +73,24 @@ Module_File_Written :: struct {
 // The assembler refused the source, at a place of the text.
 @(log_fact = "assemble: line {line}, column {column}: {refusal_sentence} (refusal {refusal}, value {value})")
 Source_Refused :: struct {
-	line:             u32,
-	column:           u32,
-	value:            u64,
-	refusal:          u32,
+	line:    u32,
+	column:  u32,
+	value:   u64,
+	refusal: u32,
 	refusal_sentence: [124]u8,
 }
 
 // The writer of module files refused the parts that the assembler gave.
 @(log_fact = "assemble: the module file writer refused the parts: refusal {writer_refusal}, index {index}")
 Parts_Refused :: struct {
-	index:          u64,
+	index: u64,
 	writer_refusal: [40]u8,
 }
 
 // The writer of module files refused the file.
 @(log_fact = "assemble: the module file writer refused the file: refusal {writer_refusal}, index {index}")
 File_Refused :: struct {
-	index:          u64,
+	index: u64,
 	writer_refusal: [40]u8,
 }
 

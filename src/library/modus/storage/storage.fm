@@ -75,16 +75,16 @@ Client :: struct {
 	service:       system.Handle, // The process of the storage service, with Read: its state.
 	calls:         ring.Ring, // The call ring, mapped.
 	region:        []u8, // The call region, mapped.
-	file:          []u8, // The file of the storage service: the descriptions of its exports.
-	tag:           u32, // The tag of the last call.
-	gone:          bool, // The connection ended: each call gives Gone.
+	file: []u8, // The file of the storage service: the descriptions of its exports.
+	tag:  u32, // The tag of the last call.
+	gone: bool, // The connection ended: each call gives Gone.
 	// A call past its bound whose answer has not come: the service can still
 	// write the call region, so the next call waits for that answer first.
 	// 0: none.
-	late_tag:      u32,
+	late_tag: u32,
 	// Caller runs with Process_Flag.No_Clock: never read system.time() or
 	// sleep on wall-clock deadlines.
-	no_clock:      bool,
+	no_clock: bool,
 }
 
 // open opens the connection that the root service gave in the context of
@@ -103,9 +103,9 @@ open :: proc "contextless" (ctx: ^system.Context) -> (client: Client, ok: bool) 
 // of the context than the usual ones: the holder of the display, whose first
 // values are its screen, gets its role store this way.
 open_of_handles :: proc "contextless" (ring_memory, region_memory, service: system.Handle, file_size: u64) -> (client: Client, ok: bool) {
-	client.ring_memory = ring_memory
+	client.ring_memory   = ring_memory
 	client.region_memory = region_memory
-	client.service = service
+	client.service       = service
 	if client.ring_memory == 0 || client.region_memory == 0 {
 		return {}, false
 	}
@@ -124,7 +124,7 @@ open_of_handles :: proc "contextless" (ring_memory, region_memory, service: syst
 	}
 	client.region = ([^]u8)(address)[:region_pages * system.PAGE_SIZE]
 	file_address := uintptr(FILE_ADDRESS)
-	client.file = ([^]u8)(file_address)[:file_size]
+	client.file   = ([^]u8)(file_address)[:file_size]
 	if module.validate(client.file) != .None {
 		system.ring_close(&client.calls)
 		system.memory_unmap(raw_data(client.region))
@@ -155,7 +155,7 @@ close :: proc "contextless" (client: ^Client) {
 	}
 	if client.calls.head != nil {
 		if !client.gone {
-			_ = system.send(&client.calls.commands, ring.Record{kind = isolated.CALL_CLOSE})
+			_ = system.send(&client.calls.commands, ring.Record {kind = isolated.CALL_CLOSE})
 		}
 		system.ring_close(&client.calls)
 	}
@@ -197,9 +197,9 @@ connected :: proc "contextless" (client: ^Client) -> bool {
 	if client.gone {
 		return false
 	}
-	kind, _, _ := system.handle_state(client.ring_memory)
+	kind, _, _        := system.handle_state(client.ring_memory)
 	region_kind, _, _ := system.handle_state(client.region_memory)
-	state, _, _ := system.process_state(client.service)
+	state, _, _       := system.process_state(client.service)
 	if kind != .Memory || region_kind != .Memory || state == .Stopped || state == .None {
 		client.gone = true
 	}
@@ -224,7 +224,8 @@ call :: proc "contextless" (client: ^Client, name: string, arguments: []isolated
 	if sent, status = call_send(client, name, arguments); status != .Ok {
 		return 0, nil, status, .Succeeded
 	}
-	deadline := client.no_clock ? system.WAIT_FOREVER : call_deadline(system.time())
+	deadline := client.no_clock ?system.WAIT_FOREVER: call_deadline(system.time())
+
 	for {
 		// A revocation and the stop of the service are events.
 		wait := system.wait_begin()
@@ -253,10 +254,12 @@ call :: proc "contextless" (client: ^Client, name: string, arguments: []isolated
 // the connection ended.
 @(private = "file")
 late_answer_wait :: proc "contextless" (client: ^Client) -> storage_status.Status {
-	deadline := client.no_clock ? system.WAIT_FOREVER : call_deadline(system.time())
+	deadline := client.no_clock ?system.WAIT_FOREVER: call_deadline(system.time())
+
 	for {
 		wait := system.wait_begin()
-		for _ in 0 ..< ring.CAPACITY {
+
+		for _ in 0..<ring.CAPACITY {
 			completion := system.receive(&client.calls.completions) or {
 				break
 			}
@@ -264,6 +267,7 @@ late_answer_wait :: proc "contextless" (client: ^Client) -> storage_status.Statu
 				return .Ok
 			}
 		}
+
 		if !connected(client) {
 			return .Gone
 		}
@@ -300,10 +304,10 @@ call_deadline :: proc "contextless" (now: u64) -> u64 {
 // file, because it never waits for the storage service
 // (docs/MODULE_CONTRACT.md, "A module from a disk").
 Sent_Call :: struct {
-	function:    module.Function, // The description of the export.
-	offset:      u64, // The argument record in the call region.
-	buffer:      isolated.Slice, // Where the export writes a Text or a Table result.
-	tag:         u32, // The tag of the command: its completion has it.
+	function: module.Function, // The description of the export.
+	offset:   u64, // The argument record in the call region.
+	buffer:   isolated.Slice, // Where the export writes a Text or a Table result.
+	tag:      u32, // The tag of the command: its completion has it.
 }
 
 // call_send sends one isolated call of the export with a name, and does
@@ -316,13 +320,15 @@ call_send :: proc "contextless" (client: ^Client, name: string, arguments: []iso
 	head, _ := module.header(client.file)
 	export: u32
 	function: module.Function
-	for index in 1 ..< module.count(client.file, .Exports) {
+
+	for index in 1..<module.count(client.file, .Exports) {
 		candidate, described := module.function(client.file, index)
 		if described && index != head.entry_export && module.string_at(client.file, candidate.name_offset, candidate.name_count) == name {
 			export, function = index, candidate
 			break
 		}
 	}
+
 	if export == 0 {
 		return {}, .Refused
 	}
@@ -331,7 +337,7 @@ call_send :: proc "contextless" (client: ^Client, name: string, arguments: []iso
 		return {}, .Refused
 	}
 	client.tag += 1
-	if !system.send(&client.calls.commands, ring.Record{kind = export, tag = client.tag, values = {0 = offset, 1 = size}}) {
+	if !system.send(&client.calls.commands, ring.Record { kind = export, tag = client.tag, values = { 0 = offset, 1 = size } }) {
 		return {}, .Refused
 	}
 	return {function = function, offset = offset, buffer = buffer, tag = client.tag}, .Ok
@@ -342,7 +348,7 @@ call_send :: proc "contextless" (client: ^Client, name: string, arguments: []iso
 // completions of the call ring, or does other work. arguments are the
 // arguments of call_send. The results are those of call.
 call_answer :: proc "contextless" (client: ^Client, sent: ^Sent_Call, arguments: []isolated.Argument, error: ^errors.Error_Record = nil) -> (value: i64, text: []u8, status: storage_status.Status, outcome: call_outcome.Call_Outcome, answered: bool) {
-	for _ in 0 ..< ring.CAPACITY {
+	for _ in 0..<ring.CAPACITY {
 		completion := system.receive(&client.calls.completions) or {
 			break
 		}
@@ -381,6 +387,7 @@ call_answer :: proc "contextless" (client: ^Client, sent: ^Sent_Call, arguments:
 		}
 		return answer, nil, .Ok, .Succeeded, true
 	}
+
 	return 0, nil, .Ok, .Succeeded, false
 }
 
@@ -388,7 +395,7 @@ call_answer :: proc "contextless" (client: ^Client, sent: ^Sent_Call, arguments:
 // commit. The result is the generation of the commit, or the status Failed
 // and the error record (see the export write of the storage service).
 write :: proc "contextless" (client: ^Client, place: Place, name: string, data: []u8, error: ^errors.Error_Record = nil) -> (generation: i64, status: storage_status.Status) {
-	arguments := [3]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}, {text = data}}
+	arguments := [3]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}, {text = data}}
 	generation, _, status, _ = call(client, "write", arguments[:], error)
 	return generation, status
 }
@@ -398,7 +405,7 @@ write :: proc "contextless" (client: ^Client, place: Place, name: string, data: 
 // generation of the commit, or the status Failed and the error record; the
 // status Absent when the tree has no entry with this name.
 remove :: proc "contextless" (client: ^Client, place: Place, name: string, error: ^errors.Error_Record = nil) -> (generation: i64, status: storage_status.Status) {
-	arguments := [2]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}}
+	arguments := [2]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}}
 	outcome: call_outcome.Call_Outcome
 	generation, _, status, outcome = call(client, "remove", arguments[:], error)
 	if outcome == .Nothing_Has_That_Name {
@@ -412,7 +419,7 @@ remove :: proc "contextless" (client: ^Client, place: Place, name: string, error
 // that the store has the object and that its bytes did not come: the
 // caller must not take it for an empty object.
 read :: proc "contextless" (client: ^Client, place: Place, name: string, result: []u8, error: ^errors.Error_Record = nil) -> (bytes: []u8, found: bool, status: storage_status.Status) {
-	arguments := [2]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}}
+	arguments := [2]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}}
 	size: i64
 	outcome: call_outcome.Call_Outcome
 	size, _, status, outcome = call(client, "size", arguments[:], error)
@@ -444,7 +451,7 @@ read :: proc "contextless" (client: ^Client, place: Place, name: string, result:
 // the pending changes of this connection. The status is Absent when the tree
 // has no such object.
 size :: proc "contextless" (client: ^Client, place: Place, name: string, error: ^errors.Error_Record = nil) -> (bytes: i64, status: storage_status.Status) {
-	arguments := [2]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}}
+	arguments := [2]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}}
 	outcome: call_outcome.Call_Outcome
 	bytes, _, status, outcome = call(client, "size", arguments[:], error)
 	#partial switch outcome {
@@ -460,7 +467,7 @@ size :: proc "contextless" (client: ^Client, place: Place, name: string, error: 
 // to its end, as this connection sees it: with its pending changes. A hole
 // reads as zero bytes. bytes is empty at the end.
 read_range :: proc "contextless" (client: ^Client, place: Place, name: string, offset: u64, result: []u8, error: ^errors.Error_Record = nil) -> (bytes: []u8, status: storage_status.Status) {
-	arguments := [3]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}, {integer = offset}}
+	arguments := [3]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}, {integer = offset}}
 	count: i64
 	text: []u8
 	outcome: call_outcome.Call_Outcome
@@ -482,7 +489,7 @@ read_range :: proc "contextless" (client: ^Client, place: Place, name: string, o
 // this connection: no commit, no hash. The result is the size of the object
 // with the pending changes. commit makes the pending changes one commit.
 write_range :: proc "contextless" (client: ^Client, place: Place, name: string, offset: u64, data: []u8, error: ^errors.Error_Record = nil) -> (size: i64, status: storage_status.Status) {
-	arguments := [4]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}, {integer = offset}, {text = data}}
+	arguments         := [4]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}, {integer = offset}, {text = data}}
 	size, _, status, _ = call(client, "write_range", arguments[:], error)
 	return size, status
 }
@@ -490,7 +497,7 @@ write_range :: proc "contextless" (client: ^Client, place: Place, name: string, 
 // set_size makes the size of an object `size` bytes, as a pending change of
 // this connection: a cut, or an extension with zero bytes.
 set_size :: proc "contextless" (client: ^Client, place: Place, name: string, size: u64, error: ^errors.Error_Record = nil) -> storage_status.Status {
-	arguments := [3]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}, {integer = size}}
+	arguments       := [3]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}, {integer = size}}
 	_, _, status, _ := call(client, "set_size", arguments[:], error)
 	return status
 }
@@ -512,7 +519,7 @@ Commit_Measure :: struct {
 // commit, on the disk at the return. The measure says what it hashed and
 // wrote.
 commit :: proc "contextless" (client: ^Client, place: Place, name: string, error: ^errors.Error_Record = nil) -> (measure: Commit_Measure, status: storage_status.Status) {
-	arguments := [2]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}}
+	arguments := [2]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}}
 	bytes: []u8
 	_, bytes, status, _ = call(client, "commit", arguments[:], error)
 	if status == .Ok && len(bytes) >= size_of(Commit_Measure) {
@@ -526,14 +533,14 @@ commit :: proc "contextless" (client: ^Client, place: Place, name: string, error
 // objects of the connection stay. Failed with Pending: the object has no
 // pending change.
 drop_pending :: proc "contextless" (client: ^Client, place: Place, name: string, error: ^errors.Error_Record = nil) -> storage_status.Status {
-	arguments := [2]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}}
+	arguments       := [2]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}}
 	_, _, status, _ := call(client, "drop_pending", arguments[:], error)
 	return status
 }
 
 // open_tree gives the place of the tree `name` under a place.
 open_tree :: proc "contextless" (client: ^Client, place: Place, name: string, error: ^errors.Error_Record = nil) -> (opened: Place, status: storage_status.Status) {
-	arguments := [2]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}}
+	arguments := [2]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}}
 	result: i64
 	result, _, status, _ = call(client, "open", arguments[:], error)
 	return Place(result), status
@@ -543,7 +550,7 @@ open_tree :: proc "contextless" (client: ^Client, place: Place, name: string, er
 // that can name it (the export open_store): a caller that acts for the
 // principal. Another caller gets Failed with the error kind No_Grant.
 open_store :: proc "contextless" (client: ^Client, store: string, error: ^errors.Error_Record = nil) -> (opened: Place, status: storage_status.Status) {
-	arguments := [1]isolated.Argument{{text = transmute([]u8)store}}
+	arguments := [1]isolated.Argument {{text = transmute([]u8) store}}
 	result: i64
 	result, _, status, _ = call(client, "open_store", arguments[:], error)
 	return Place(result), status
@@ -551,7 +558,7 @@ open_store :: proc "contextless" (client: ^Client, store: string, error: ^errors
 
 // close_tree frees a place.
 close_tree :: proc "contextless" (client: ^Client, place: Place, error: ^errors.Error_Record = nil) -> storage_status.Status {
-	arguments := [1]isolated.Argument{{integer = u64(place)}}
+	arguments       := [1]isolated.Argument {{integer = u64(place)}}
 	_, _, status, _ := call(client, "close", arguments[:], error)
 	return status
 }
@@ -570,6 +577,7 @@ entry_kind_of_word :: proc "contextless" (word: i64) -> (kind: Entry_Kind, ok: b
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -592,9 +600,9 @@ Add_Row :: struct {
 // ```
 add :: proc "contextless" (client: ^Client, place: Place, rows: []Add_Row, names: []u8, error: ^errors.Error_Record = nil) -> (generation: i64, status: storage_status.Status) {
 	arguments: [3]isolated.Argument
-	arguments[0].integer = u64(place)
-	arguments[1].table = {records = ([^]u8)(raw_data(rows))[:len(rows) * size_of(Add_Row)], count = u64(len(rows))}
-	arguments[2].table = {records = names, count = u64(len(names))}
+	arguments[0].integer     = u64(place)
+	arguments[1].table       = {records = ([^]u8)(raw_data(rows))[:len(rows) * size_of(Add_Row)], count = u64(len(rows))}
+	arguments[2].table       = {records = names, count = u64(len(names))}
 	generation, _, status, _ = call(client, "add", arguments[:], error)
 	return generation, status
 }
@@ -614,9 +622,9 @@ Listed :: struct {
 list :: proc "contextless" (client: ^Client, place: Place, after: string, rows: []Listed, names: []u8, error: ^errors.Error_Record = nil) -> (page: []Listed, status: storage_status.Status) {
 	arguments: [4]isolated.Argument
 	arguments[0].integer = u64(place)
-	arguments[1].text = transmute([]u8)after
-	arguments[2].table = {records = ([^]u8)(raw_data(rows))[:len(rows) * size_of(Listed)], count = 0}
-	arguments[3].table = {records = names, count = 0}
+	arguments[1].text    = transmute([]u8) after
+	arguments[2].table   = {records = ([^]u8)(raw_data(rows))[:len(rows) * size_of(Listed)], count = 0}
+	arguments[3].table   = {records = names, count = 0}
 	count: i64
 	count, _, status, _ = call(client, "list", arguments[:], error)
 	if status != .Ok {
@@ -628,7 +636,7 @@ list :: proc "contextless" (client: ^Client, place: Place, after: string, rows: 
 // rename moves the entry `name` under a place to `to_name` under
 // `to_place`, in one commit.
 rename :: proc "contextless" (client: ^Client, place: Place, name: string, to_place: Place, to_name: string, error: ^errors.Error_Record = nil) -> (generation: i64, status: storage_status.Status) {
-	arguments := [4]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}, {integer = u64(to_place)}, {text = transmute([]u8)to_name}}
+	arguments := [4]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}, {integer = u64(to_place)}, {text = transmute([]u8) to_name}}
 	generation, _, status, _ = call(client, "rename", arguments[:], error)
 	return generation, status
 }
@@ -647,7 +655,7 @@ Shared :: struct {
 // limit) that refuses writes past it without thinning parent store versions;
 // 0 inherits the store limit.
 share :: proc "contextless" (client: ^Client, place: Place, read_only: bool, error: ^errors.Error_Record = nil, block_limit: u64 = 0) -> (shared: Client, number: i64, status: storage_status.Status) {
-	arguments := [3]isolated.Argument{{integer = u64(place)}, {integer = read_only ? 1 : 0}, {integer = block_limit}}
+	arguments := [3]isolated.Argument {{integer = u64(place)}, {integer = read_only ?1: 0}, {integer = block_limit}}
 	bytes: []u8
 	_, bytes, status, _ = call(client, "share", arguments[:], error)
 	if status != .Ok {
@@ -686,10 +694,10 @@ open_handles :: proc "contextless" (ring_memory, region_memory: system.Handle, s
 // it in its context (builder_stores_open), opens it here.
 @(private = "package")
 open_mapped :: proc "contextless" (ring_memory, region_memory: system.Handle, service: system.Handle, file: []u8, no_clock := false) -> (client: Client, ok: bool) {
-	client.ring_memory = ring_memory
+	client.ring_memory   = ring_memory
 	client.region_memory = region_memory
-	client.service = service
-	client.file = file
+	client.service       = service
+	client.file     = file
 	client.no_clock = no_clock
 	region_pages, size_status := system.memory_size(region_memory)
 	if size_status != .Succeeded {
@@ -710,7 +718,7 @@ open_mapped :: proc "contextless" (ring_memory, region_memory: system.Handle, se
 
 // unshare ends a share that this connection made.
 unshare :: proc "contextless" (client: ^Client, number: i64, error: ^errors.Error_Record = nil) -> storage_status.Status {
-	arguments := [1]isolated.Argument{{integer = u64(number)}}
+	arguments       := [1]isolated.Argument {{integer = u64(number)}}
 	_, _, status, _ := call(client, "unshare", arguments[:], error)
 	return status
 }
@@ -763,16 +771,18 @@ Version :: struct {
 // `into`, the oldest first, the current version last. total is the count of
 // all the states: more than len(rows) when they did not fit.
 versions :: proc "contextless" (client: ^Client, place: Place, name: string, into: []Version, error: ^errors.Error_Record = nil) -> (rows: []Version, total: i64, status: storage_status.Status) {
-	arguments := [2]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}}
+	arguments := [2]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}}
 	bytes: []u8
 	total, bytes, status, _ = call(client, "versions", arguments[:], error)
 	if status != .Ok {
 		return nil, total, status
 	}
 	count := min(len(bytes) / size_of(Version), len(into))
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		into[index] = (^Version)(raw_data(bytes[index * size_of(Version):]))^
 	}
+
 	return into[:count], total, .Ok
 }
 
@@ -783,6 +793,7 @@ versions :: proc "contextless" (client: ^Client, place: Place, name: string, int
 // changes, so the pieces are of one state.
 version :: proc "contextless" (client: ^Client, place: Place, name: string, generation: i64, result: []u8, error: ^errors.Error_Record = nil) -> (bytes: []u8, status: storage_status.Status) {
 	filled := 0
+
 	for {
 		piece: []u8
 		piece, status = version_range(client, place, name, generation, u64(filled), result[filled:], error)
@@ -814,7 +825,7 @@ version :: proc "contextless" (client: ^Client, place: Place, name: string, gene
 // `offset` into result, up to the end of the state or of the call region.
 // bytes is empty at the end of the state.
 version_range :: proc "contextless" (client: ^Client, place: Place, name: string, generation: i64, offset: u64, result: []u8, error: ^errors.Error_Record = nil) -> (bytes: []u8, status: storage_status.Status) {
-	arguments := [4]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}, {integer = u64(generation)}, {integer = offset}}
+	arguments := [4]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}, {integer = u64(generation)}, {integer = offset}}
 	count: i64
 	text: []u8
 	outcome: call_outcome.Call_Outcome
@@ -843,16 +854,18 @@ Byte_Range :: struct {
 // states of an object (two generations). The ranges that do not fit in
 // `into` are not given.
 compare :: proc "contextless" (client: ^Client, place: Place, name: string, first: i64, second: i64, into: []Byte_Range, error: ^errors.Error_Record = nil) -> (rows: []Byte_Range, status: storage_status.Status) {
-	arguments := [4]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}, {integer = u64(first)}, {integer = u64(second)}}
+	arguments := [4]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}, {integer = u64(first)}, {integer = u64(second)}}
 	bytes: []u8
 	_, bytes, status, _ = call(client, "compare", arguments[:], error)
 	if status != .Ok {
 		return nil, status
 	}
 	count := min(len(bytes) / size_of(Byte_Range), len(into))
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		into[index] = (^Byte_Range)(raw_data(bytes[index * size_of(Byte_Range):]))^
 	}
+
 	return into[:count], .Ok
 }
 
@@ -872,7 +885,7 @@ Erase_Measure :: struct {
 // store: another process, and a share, get Failed with No_Grant. An object
 // with no version gives a row of zeros, and the disk does not change.
 erase_versions :: proc "contextless" (client: ^Client, place: Place, name: string, error: ^errors.Error_Record = nil) -> (measure: Erase_Measure, status: storage_status.Status) {
-	arguments := [2]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}}
+	arguments := [2]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}}
 	bytes: []u8
 	_, bytes, status, _ = call(client, "erase_versions", arguments[:], error)
 	if status == .Ok && len(bytes) >= size_of(Erase_Measure) {
@@ -884,7 +897,7 @@ erase_versions :: proc "contextless" (client: ^Client, place: Place, name: strin
 // restore makes a version of an object its current version again, in one
 // commit. The result is the generation of the commit.
 restore :: proc "contextless" (client: ^Client, place: Place, name: string, generation: i64, error: ^errors.Error_Record = nil) -> (commit: i64, status: storage_status.Status) {
-	arguments := [3]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}, {integer = u64(generation)}}
+	arguments := [3]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}, {integer = u64(generation)}}
 	commit, _, status, _ = call(client, "restore", arguments[:], error)
 	return commit, status
 }
@@ -893,7 +906,7 @@ restore :: proc "contextless" (client: ^Client, place: Place, name: string, gene
 // `name` under the same place, in one commit: the two name the same blocks
 // until one of them changes. The result is the generation of the commit.
 clone :: proc "contextless" (client: ^Client, place: Place, name: string, new_name: string, error: ^errors.Error_Record = nil) -> (commit: i64, status: storage_status.Status) {
-	arguments := [3]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}, {text = transmute([]u8)new_name}}
+	arguments := [3]isolated.Argument {{integer = u64(place)}, {text = transmute([]u8) name}, {text = transmute([]u8) new_name}}
 	commit, _, status, _ = call(client, "clone", arguments[:], error)
 	return commit, status
 }
@@ -917,7 +930,7 @@ store_flags :: proc "contextless" (client: ^Client, error: ^errors.Error_Record 
 // set_store_flags updates the persisted Store_Flags of the caller's own
 // private store in one commit.
 set_store_flags :: proc "contextless" (client: ^Client, flags: Store_Flags, error: ^errors.Error_Record = nil) -> (generation: i64, status: storage_status.Status) {
-	arguments := [1]isolated.Argument{{integer = transmute(u64)flags}}
+	arguments := [1]isolated.Argument {{integer = transmute(u64) flags}}
 	generation, _, status, _ = call(client, "set_store_flags", arguments[:], error)
 	return generation, status
 }

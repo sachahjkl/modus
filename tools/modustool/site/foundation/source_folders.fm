@@ -6,15 +6,15 @@
 
 rt :: #import "../rt"
 
-SOURCE_FOLDER_KERNEL   :: "src/modulus" // The kernel.
-SOURCE_FOLDER_BOOT     :: "src/boot" // The boot program.
-SOURCE_FOLDER_RUNTIME  :: "src/runtime" // The memory procedures in assembly.
-SOURCE_FOLDER_MODULES  :: "src/modules" // Each module of the system: one folder for each, in the folder of its module group.
-SOURCE_FOLDER_LIBRARY  :: "src/library" // The four source libraries of the modules: modus, driver, lex, and internal.
-SOURCE_FOLDER_PUBLIC   :: SOURCE_FOLDER_LIBRARY + "/" + SOURCE_LIBRARY_NAME // The public library: contracts and public app SDK packages.
+SOURCE_FOLDER_KERNEL :: "src/modulus" // The kernel.
+SOURCE_FOLDER_BOOT :: "src/boot" // The boot program.
+SOURCE_FOLDER_RUNTIME :: "src/runtime" // The memory procedures in assembly.
+SOURCE_FOLDER_MODULES :: "src/modules" // Each module of the system: one folder for each, in the folder of its module group.
+SOURCE_FOLDER_LIBRARY :: "src/library" // The four source libraries of the modules: modus, driver, lex, and internal.
+SOURCE_FOLDER_PUBLIC :: SOURCE_FOLDER_LIBRARY + "/" + SOURCE_LIBRARY_NAME // The public library: contracts and public app SDK packages.
 SOURCE_FOLDER_CONTRACT :: SOURCE_FOLDER_PUBLIC + "/" + LIBRARY_PART_CONTRACT // The contract packages.
-SOURCE_FOLDER_DRIVER   :: SOURCE_FOLDER_LIBRARY + "/" + DRIVER_LIBRARY_NAME // Hardware, boot, and privileged system support (excluded from SDK).
-SOURCE_FOLDER_LEX      :: SOURCE_FOLDER_LIBRARY + "/" + LEX_LIBRARY_NAME // Self-contained extractable Lex language subsystem (excluded from SDK).
+SOURCE_FOLDER_DRIVER :: SOURCE_FOLDER_LIBRARY + "/" + DRIVER_LIBRARY_NAME // Hardware, boot, and privileged system support (excluded from SDK).
+SOURCE_FOLDER_LEX :: SOURCE_FOLDER_LIBRARY + "/" + LEX_LIBRARY_NAME // Self-contained extractable Lex language subsystem (excluded from SDK).
 SOURCE_FOLDER_INTERNAL :: SOURCE_FOLDER_LIBRARY + "/" + INTERNAL_LIBRARY_NAME // The internal parts: one folder for each module that has one, named by the module.
 
 // The works of others in C that a module compiles in.
@@ -22,13 +22,13 @@ SOURCE_FOLDER_OUTSIDE :: "src/outside"
 
 // The bootstrap seed in commented hexadecimal, and the ported stages of the native chain.
 SOURCE_FOLDER_BOOTSTRAP :: "src/bootstrap"
-BOOTSTRAP_SEED_FOLDER   :: SOURCE_FOLDER_BOOTSTRAP + "/hex0"
+BOOTSTRAP_SEED_FOLDER :: SOURCE_FOLDER_BOOTSTRAP + "/hex0"
 
 // The programs of the system that run inside a guest of Linux, not on modus.
 SOURCE_FOLDER_GUEST :: "src/guest"
 
 // Each folder of the sources of the system.
-SOURCE_FOLDERS :: [9]string{
+SOURCE_FOLDERS :: [9]string {
 	SOURCE_FOLDER_KERNEL,
 	SOURCE_FOLDER_BOOT,
 	SOURCE_FOLDER_RUNTIME,
@@ -44,7 +44,7 @@ SOURCE_FOLDERS :: [9]string{
 TOOLS_FOLDER :: "tools"
 
 // The folders of the sources that a move removed.
-SOURCE_FOLDERS_GONE :: [5]string{
+SOURCE_FOLDERS_GONE :: [5]string {
 	"src/programs",
 	"src/library/support",
 	"src/library/contract",
@@ -61,18 +61,18 @@ Module_Group :: enum {
 	Tests, // The test modules, which only a machine test starts or imports.
 }
 
-SYSTEM_MODULE_SOURCES        :: SOURCE_FOLDER_MODULES + "/system/"
-APPLICATION_MODULE_SOURCES   :: SOURCE_FOLDER_MODULES + "/applications/"
-LIBRARY_MODULE_SOURCES       :: SOURCE_FOLDER_MODULES + "/libraries/"
+SYSTEM_MODULE_SOURCES :: SOURCE_FOLDER_MODULES + "/system/"
+APPLICATION_MODULE_SOURCES :: SOURCE_FOLDER_MODULES + "/applications/"
+LIBRARY_MODULE_SOURCES :: SOURCE_FOLDER_MODULES + "/libraries/"
 DEMONSTRATION_MODULE_SOURCES :: SOURCE_FOLDER_MODULES + "/demonstrations/"
-TEST_MODULE_SOURCES          :: SOURCE_FOLDER_MODULES + "/tests/"
+TEST_MODULE_SOURCES :: SOURCE_FOLDER_MODULES + "/tests/"
 
 MODULE_GROUP_SOURCES :: [Module_Group]string {
-	.System         = SYSTEM_MODULE_SOURCES,
-	.Applications   = APPLICATION_MODULE_SOURCES,
-	.Libraries      = LIBRARY_MODULE_SOURCES,
+	.System = SYSTEM_MODULE_SOURCES,
+	.Applications = APPLICATION_MODULE_SOURCES,
+	.Libraries = LIBRARY_MODULE_SOURCES,
 	.Demonstrations = DEMONSTRATION_MODULE_SOURCES,
-	.Tests          = TEST_MODULE_SOURCES,
+	.Tests = TEST_MODULE_SOURCES,
 }
 
 // module_group_of_source gives the group of the source folder of a module,
@@ -80,21 +80,23 @@ MODULE_GROUP_SOURCES :: [Module_Group]string {
 // the kernel, and a folder outside src/modules.
 module_group_of_source :: proc(source: string) -> (group: Module_Group, found: bool) {
 	starts := MODULE_GROUP_SOURCES
+
 	for candidate in Module_Group {
 		start := starts[candidate]
 		if len(source) > len(start) && rt.str_has_prefix(source, start) {
 			return candidate, true
 		}
 	}
+
 	return .System, false
 }
 
 // The public source library of the system.
-SOURCE_LIBRARY_NAME         :: "modus"
-LIBRARY_PART_CONTRACT       :: "contract"
+SOURCE_LIBRARY_NAME :: "modus"
+LIBRARY_PART_CONTRACT :: "contract"
 SOURCE_LIBRARY_IMPORT_START :: SOURCE_LIBRARY_NAME + ":"
-CONTRACT_IMPORT_START       :: SOURCE_LIBRARY_IMPORT_START + LIBRARY_PART_CONTRACT + "/"
-SOURCE_LIBRARY_FLAG         :: "-collection:" + SOURCE_LIBRARY_NAME + "=" + SOURCE_FOLDER_PUBLIC
+CONTRACT_IMPORT_START :: SOURCE_LIBRARY_IMPORT_START + LIBRARY_PART_CONTRACT + "/"
+SOURCE_LIBRARY_FLAG :: "-collection:" + SOURCE_LIBRARY_NAME + "=" + SOURCE_FOLDER_PUBLIC
 
 // The driver and platform source library.
 DRIVER_LIBRARY_NAME :: "driver"
@@ -112,13 +114,13 @@ INTERNAL_IMPORT_START :: INTERNAL_LIBRARY_NAME + ":"
 INTERNAL_LIBRARY_FLAG :: "-collection:" + INTERNAL_LIBRARY_NAME + "=" + SOURCE_FOLDER_INTERNAL
 
 // Custom attributes read by the tool.
-LOG_FACT_ATTRIBUTE_NAME            :: "log_fact"
-ENUM_GETTERS_ATTRIBUTE_NAME        :: "enum_getters"
-PARAMETER_RANGES_ATTRIBUTE_NAME    :: "parameter_ranges"
-PARAMETER_CHOICES_ATTRIBUTE_NAME   :: "parameter_choices"
+LOG_FACT_ATTRIBUTE_NAME :: "log_fact"
+ENUM_GETTERS_ATTRIBUTE_NAME :: "enum_getters"
+PARAMETER_RANGES_ATTRIBUTE_NAME :: "parameter_ranges"
+PARAMETER_CHOICES_ATTRIBUTE_NAME :: "parameter_choices"
 PARAMETER_INSTANCES_ATTRIBUTE_NAME :: "parameter_instances"
-MEMBER_TEXTS_ATTRIBUTE_NAME        :: "member_texts"
-CUSTOM_ATTRIBUTES_FLAG             :: "-custom-attribute:" + LOG_FACT_ATTRIBUTE_NAME + "," + ENUM_GETTERS_ATTRIBUTE_NAME + "," + MEMBER_TEXTS_ATTRIBUTE_NAME + "," + PARAMETER_RANGES_ATTRIBUTE_NAME + "," + PARAMETER_CHOICES_ATTRIBUTE_NAME + "," + PARAMETER_INSTANCES_ATTRIBUTE_NAME
+MEMBER_TEXTS_ATTRIBUTE_NAME :: "member_texts"
+CUSTOM_ATTRIBUTES_FLAG :: "-custom-attribute:" + LOG_FACT_ATTRIBUTE_NAME + "," + ENUM_GETTERS_ATTRIBUTE_NAME + "," + MEMBER_TEXTS_ATTRIBUTE_NAME + "," + PARAMETER_RANGES_ATTRIBUTE_NAME + "," + PARAMETER_CHOICES_ATTRIBUTE_NAME + "," + PARAMETER_INSTANCES_ATTRIBUTE_NAME
 
 // The source library of the kernel, modulus.
 KERNEL_LIBRARY_NAME :: "modulus"
@@ -149,6 +151,7 @@ module_group_of_name :: proc(name: string) -> (group: Module_Group, found: bool)
 			return module_group_of_source(build.source)
 		}
 	}
+
 	return .System, false
 }
 
@@ -246,10 +249,12 @@ tool_library_package_folder :: proc(import_path: string) -> (folder: string, fou
 // repository to its root: "../" for each part of the path of the folder.
 path_from_folder_to_root :: proc(folder: string) -> string {
 	parts := rt.str_count(rt.str_trim_suffix(folder, "/"), "/") + 1
-	b := rt.sb_make()
-	for _ in 0 ..< parts {
+	b     := rt.sb_make()
+
+	for _ in 0..<parts {
 		rt.sb_write(&b, "../")
 	}
+
 	return rt.sb_str(&b)
 }
 
@@ -318,10 +323,10 @@ git_commit_read :: proc() -> string {
 	}
 	head := read_trimmed(join(git_folder, "/HEAD"))
 	if !rt.str_has_prefix(head, "ref: ") {
-		return len(head) == 40 ? head : ""
+		return len(head) == 40 ?head: ""
 	}
 	reference := head[len("ref: "):]
-	common := git_folder
+	common    := git_folder
 	if relative := read_trimmed(join(git_folder, "/commondir")); relative != "" {
 		if len(relative) > 0 && relative[0] == '/' {
 			common = relative
@@ -329,17 +334,21 @@ git_commit_read :: proc() -> string {
 			common = join(git_folder, "/", relative)
 		}
 	}
-	folders := [2]string{git_folder, common}
+	folders := [2]string {git_folder, common}
+
 	for folder in folders {
 		if commit := read_trimmed(join(folder, "/", reference)); len(commit) == 40 {
 			return commit
 		}
 	}
+
 	ref_suffix := join(" ", reference)
+
 	for line in lines_of_text(read_trimmed(join(common, "/packed-refs"))) {
 		if rt.str_has_suffix(line, ref_suffix) && len(line) > 40 {
 			return line[:40]
 		}
 	}
+
 	return ""
 }

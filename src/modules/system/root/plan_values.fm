@@ -90,12 +90,14 @@ plan_values_command :: proc "contextless" (item: ^Started, values: [7]u64, answe
 		return root_ring.refuse(answer, .Argument_Refused, kind, .Bad_Value, .None, 1, i64(min(values[0], u64(max(i64)))), i64(rd.Plan_Roles_Step.Rollback))
 	}
 	// values[1] of Committed is its generation; each other word is 0.
-	first_zero := step == .Committed ? 2 : 1
-	for index in first_zero ..< len(values) {
+	first_zero := step == .Committed ?2: 1
+
+	for index in first_zero..<len(values) {
 		if values[index] != 0 {
 			return root_ring.refuse(answer, .Argument_Refused, kind, .Bad_Value, .None, i64(index + 1), i64(min(values[index], u64(max(i64)))), 0)
 		}
 	}
+
 	switch step {
 	case .None, .Loaded:
 		// Refused above; the answer still carries its error record.
@@ -114,15 +116,15 @@ plan_values_command :: proc "contextless" (item: ^Started, values: [7]u64, answe
 	}
 	intrinsics.mem_copy_non_overlapping(&plan_values_copy, plan_values_pages, plan_values.SET_SIZE)
 	head := plan_values.set_check(plan_values_copy[:]) or problem {
-		system.log_fact(.Warning, Plan_Values_Refused{set_problem = text_field(plan_values.SET_PROBLEM_NAMES[problem], 24)})
+		system.log_fact(.Warning, Plan_Values_Refused {set_problem = text_field(plan_values.SET_PROBLEM_NAMES[problem], 24)})
 		return root_ring.refuse(answer, .Argument_Refused, kind, .Refused, .Records, 0, 0, 0, i64(problem))
 	}
 	// The set waits for the commit of the store (the step Committed): an
 	// owner never holds a value of a generation that the store refused.
 	plan_values_pending = plan_values_copy
 	plan_values_pending_generation = head.generation
-	plan_values_pending_held = true
-	system.log_fact(.Info, Plan_Values_Taken{generation = head.generation, owners = u64(head.owner_count)})
+	plan_values_pending_held       = true
+	system.log_fact(.Info, Plan_Values_Taken {generation = head.generation, owners = u64(head.owner_count)})
 	answer^ = {0 = head.generation}
 	return .Succeeded
 }
@@ -145,22 +147,22 @@ plan_values_commit :: proc "contextless" (generation: u64, answer: ^[7]u64) -> c
 	grants_change_begin()
 	plan_values_saved = plan_values_in_force
 	plan_values_saved_generation = plan_values_generation
-	plan_values_saved_given = plan_values_given
-	plan_values_in_force = plan_values_pending
-	plan_values_generation = generation
+	plan_values_saved_given      = plan_values_given
+	plan_values_in_force         = plan_values_pending
+	plan_values_generation       = generation
 	plan_values_given = true
 	if !grants_change_room() {
-		plan_values_in_force = plan_values_saved
+		plan_values_in_force   = plan_values_saved
 		plan_values_generation = plan_values_saved_generation
-		plan_values_given = plan_values_saved_given
-		system.log_fact(.Warning, Plan_Values_Grants_Busy{generation = generation})
+		plan_values_given      = plan_values_saved_given
+		system.log_fact(.Warning, Plan_Values_Grants_Busy {generation = generation})
 		return root_ring.refuse(answer, .Callee_Busy, kind, .Busy, .Requests)
 	}
 	plan_values_pending_held = false
 	grants_change_send()
 	pages := plan_values_pages_publish()
 	root_plan_read()
-	system.log_fact(.Info, Plan_Values_Replaced{generation = head.generation, owners = u64(head.owner_count), pages = u64(pages)})
+	system.log_fact(.Info, Plan_Values_Replaced {generation = head.generation, owners = u64(head.owner_count), pages = u64(pages)})
 	answer^ = {0 = head.generation}
 	return .Succeeded
 }
@@ -173,6 +175,7 @@ plan_values_pages_publish :: proc "contextless" () -> (pages: int) {
 	if plan_values_owner_memory == 0 {
 		return 0
 	}
+
 	for &item, index in started {
 		if item.process == 0 || !plan_values_page_mapped[index] {
 			continue
@@ -180,11 +183,12 @@ plan_values_pages_publish :: proc "contextless" () -> (pages: int) {
 		page := plan_values_owner_page(index)
 		owner_values, _ := plan_values_of(role_policy.store_name_of_module(&role_holder_names, system.name_of(item.name[:])))
 		if !plan_values.owner_page_publish(page, owner_values) {
-			system.log_fact(.Warning, Plan_Values_Page_Too_Small{})
+			system.log_fact(.Warning, Plan_Values_Page_Too_Small {})
 		}
 		system.word_wake(plan_values.owner_page_sequence(page), system.WAKE_ALL)
 		pages += 1
 	}
+
 	return pages
 }
 
@@ -210,7 +214,7 @@ plan_values_pages_give :: proc "contextless" (item: ^Started, answer: ^[7]u64) -
 			return map_status
 		}
 		plan_values_memory = memory
-		plan_values_pages = ([^]u8)(address)
+		plan_values_pages  = ([^]u8)(address)
 	}
 	given, status := system.give(item.requests_memory, plan_values_memory, {.Read, .Write})
 	if status != .Succeeded {
@@ -229,12 +233,12 @@ plan_values_resource_load :: proc "contextless" (resource_name: string, target: 
 		return false
 	}
 	if entry.size > plan_values.SET_SIZE {
-		system.log_fact(.Warning, Plan_Values_Refused{set_problem = text_field(plan_values.SET_PROBLEM_NAMES[.Too_Large], 24)})
+		system.log_fact(.Warning, Plan_Values_Refused {set_problem = text_field(plan_values.SET_PROBLEM_NAMES[.Too_Large], 24)})
 		return false
 	}
 	bytes := image[entry.offset:][:entry.size]
 	if _, problem := plan_values.set_check(bytes); problem != .None {
-		system.log_fact(.Warning, Plan_Values_Refused{set_problem = text_field(plan_values.SET_PROBLEM_NAMES[problem], 24)})
+		system.log_fact(.Warning, Plan_Values_Refused {set_problem = text_field(plan_values.SET_PROBLEM_NAMES[problem], 24)})
 		return false
 	}
 	target^ = {}
@@ -247,9 +251,9 @@ plan_values_resource_load :: proc "contextless" (resource_name: string, target: 
 // the optional test-only plan (TEST_IMAGE_PLAN_RESOURCE, absent in releases).
 plan_values_image_load :: proc "contextless" () {
 	plan_values_default_image_loaded = plan_values_resource_load(plan_values.DEFAULT_IMAGE_PLAN_RESOURCE, &plan_values_default_image)
-	plan_values_image_loaded = plan_values_resource_load(plan_values.TEST_IMAGE_PLAN_RESOURCE, &plan_values_image)
-	plan_values_image_refused = !plan_values_default_image_loaded ||
-		(!plan_values_image_loaded && system.image_resource_find(image, plan_values.TEST_IMAGE_PLAN_RESOURCE) != nil)
+	plan_values_image_loaded         = plan_values_resource_load(plan_values.TEST_IMAGE_PLAN_RESOURCE, &plan_values_image)
+	plan_values_image_refused        = !plan_values_default_image_loaded ||
+	(!plan_values_image_loaded && system.image_resource_find(image, plan_values.TEST_IMAGE_PLAN_RESOURCE) != nil)
 }
 
 // plan_values_of gives the values of an owner in the set in force: the
@@ -296,12 +300,12 @@ root_plan_in_force: root_plan_values.Root_Plan = root_plan_values.ROOT_PLAN_DEFA
 root_plan_read :: proc "contextless" () {
 	values, _ := plan_values_of(root_plan_values.OWNER)
 	plan, sizes_refused := root_plan_values.root_plan_of(values)
-	root_plan_in_force = plan
+	root_plan_in_force   = plan
 	_ = budget_share_take(root_plan_in_force.budget_share)
 	_ = growth_factor_take(root_plan_in_force.default_growth_factor)
 	apps_budget_update_headroom(root_plan_in_force.system_headroom_parts)
 	script_fonts_plan_values_changed()
-	system.log_fact(.Info, Root_Plan_Values_Read{budget_share = plan.budget_share, start_width = u64(plan.memory_screen_start_width), start_height = u64(plan.memory_screen_start_height), most_width = u64(plan.memory_screen_most_width), most_height = u64(plan.memory_screen_most_height), sizes_refused = sizes_refused ? 1 : 0})
+	system.log_fact(.Info, Root_Plan_Values_Read {budget_share = plan.budget_share, start_width = u64(plan.memory_screen_start_width), start_height = u64(plan.memory_screen_start_height), most_width = u64(plan.memory_screen_most_width), most_height = u64(plan.memory_screen_most_height), sizes_refused = sizes_refused ?1: 0})
 }
 
 // module_budget_policy_in_set reads the budget policy row of a module in one
@@ -362,7 +366,7 @@ plan_values_owner_pages_create :: proc "contextless" () {
 		address, status = system.memory_map(plan_values_owner_memory)
 	}
 	if status != .Succeeded {
-		system.log_fact(.Warning, Plan_Values_Pages_Failed{status = status})
+		system.log_fact(.Warning, Plan_Values_Pages_Failed {status = status})
 		if plan_values_owner_memory != 0 {
 			system.close(plan_values_owner_memory)
 		}
@@ -396,7 +400,7 @@ plan_values_page_give :: proc "contextless" (item: ^Started, module_name: string
 	}
 	page := plan_values_owner_page(index)
 	if !plan_values.owner_page_publish(page, owner_values) {
-		system.log_fact(.Warning, Plan_Values_Page_Too_Small{})
+		system.log_fact(.Warning, Plan_Values_Page_Too_Small {})
 	}
 	plan_values_page_mapped[index] = true
 	mappings[count^] = {memory = plan_values_owner_memory, address = plan_values.OWNER_PAGE_ADDRESS, first = u64(index), page_count = 1}

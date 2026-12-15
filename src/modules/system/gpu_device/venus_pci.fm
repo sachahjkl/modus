@@ -42,19 +42,19 @@ Pci_Controlq_Submit_Proc :: proc "contextless" (
 
 // Closed set of errors returned by Venus_Pci_Backend operations.
 Venus_Pci_Error :: enum u8 {
-	None                   = 0,
-	Nil_Input              = 1,
-	No_Transport           = 2,
-	Not_Ready              = 3,
-	Missing_Features       = 4,
-	No_Capsets             = 5,
+	None         = 0,
+	Nil_Input    = 1,
+	No_Transport = 2,
+	Not_Ready    = 3,
+	Missing_Features = 4,
+	No_Capsets       = 5,
 	Venus_Capset_Not_Found = 6,
-	Encode_Failed          = 7,
-	Transport_Failed       = 8,
-	Decode_Failed          = 9,
-	Device_Error_Response  = 10,
-	Invalid_Venus_Capset   = 11,
-	Fence_Mismatch         = 12,
+	Encode_Failed         = 7,
+	Transport_Failed      = 8,
+	Decode_Failed         = 9,
+	Device_Error_Response = 10,
+	Invalid_Venus_Capset  = 11,
+	Fence_Mismatch        = 12,
 }
 
 venus_pci_error_of_word :: proc "contextless" (word: u64) -> (err: Venus_Pci_Error, ok: bool) {
@@ -63,34 +63,34 @@ venus_pci_error_of_word :: proc "contextless" (word: u64) -> (err: Venus_Pci_Err
 
 // Host PCI VirtIO-GPU 3D/Venus backend state.
 Venus_Pci_Backend :: struct {
-	ready:                bool,
-	negotiated_features:  u32,
-	num_capsets:          u32,
-	venus_capset_index:   u32,
-	venus_max_version:    u32,
-	venus_max_size:       u32,
-	capset_config:        vgpu.Venus_Capset_Config,
+	ready: bool,
+	negotiated_features: u32,
+	num_capsets:         u32,
+	venus_capset_index:  u32,
+	venus_max_version:   u32,
+	venus_max_size:      u32,
+	capset_config:       vgpu.Venus_Capset_Config,
 
-	submit_controlq:      Pci_Controlq_Submit_Proc,
-	transport_data:       rawptr,
+	submit_controlq: Pci_Controlq_Submit_Proc,
+	transport_data:  rawptr,
 
 	last_submitted_fence: u64,
 	last_completed_fence: u64,
 	fences_completed:     u64,
 
-	last_error:           Venus_Pci_Error,
+	last_error: Venus_Pci_Error,
 	last_device_response: vgpu.Command_Type,
 	commands_submitted:   u64,
 	commands_failed:      u64,
 
-	tx_buf:               [VENUS_PCI_TX_BUF_BYTES]u8,
-	rx_buf:               [VENUS_PCI_RX_BUF_BYTES]u8,
+	tx_buf: [VENUS_PCI_TX_BUF_BYTES]u8,
+	rx_buf: [VENUS_PCI_RX_BUF_BYTES]u8,
 }
 
 @(private = "file")
 venus_pci_fail :: proc "contextless" (b: ^Venus_Pci_Backend, err: Venus_Pci_Error) -> Venus_Pci_Error {
 	b.commands_failed += 1
-	b.last_error = err
+	b.last_error       = err
 	return err
 }
 
@@ -103,7 +103,7 @@ venus_pci_check_fence :: proc "contextless" (b: ^Venus_Pci_Backend, header: vgpu
 		return venus_pci_fail(b, .Fence_Mismatch)
 	}
 	b.last_completed_fence = expected_fence
-	b.fences_completed += 1
+	b.fences_completed    += 1
 	return .None
 }
 
@@ -162,13 +162,14 @@ venus_pci_backend_init :: proc "contextless" (
 	}
 
 	b.negotiated_features = negotiated
-	b.num_capsets = num_capsets
-	b.submit_controlq = submit_controlq
-	b.transport_data = transport_data
+	b.num_capsets         = num_capsets
+	b.submit_controlq     = submit_controlq
+	b.transport_data      = transport_data
 
-	limit := min(num_capsets, VENUS_PCI_MAX_CAPSETS_PROBED)
+	limit       := min(num_capsets, VENUS_PCI_MAX_CAPSETS_PROBED)
 	venus_found := false
-	for idx in u32(0) ..< limit {
+
+	for idx in u32(0)..<limit {
 		written := vgpu.get_capset_info_encode(idx, b.tx_buf[:]) or {
 			return venus_pci_fail(b, .Encode_Failed)
 		}
@@ -187,12 +188,13 @@ venus_pci_backend_init :: proc "contextless" (
 		b.commands_submitted += 1
 		if info.capset_id == .Venus {
 			b.venus_capset_index = idx
-			b.venus_max_version = info.capset_max_version
-			b.venus_max_size = info.capset_max_size
+			b.venus_max_version  = info.capset_max_version
+			b.venus_max_size     = info.capset_max_size
 			venus_found = true
 			break
 		}
 	}
+
 	if !venus_found {
 		b.last_error = .Venus_Capset_Not_Found
 		return .Venus_Capset_Not_Found
@@ -201,13 +203,13 @@ venus_pci_backend_init :: proc "contextless" (
 	written := vgpu.get_capset_encode(.Venus, b.venus_max_version, b.tx_buf[:]) or {
 		return venus_pci_fail(b, .Encode_Failed)
 	}
-	max_data := u32(VENUS_PCI_RX_BUF_BYTES - vgpu.CTRL_HEADER_SIZE)
+	max_data  := u32(VENUS_PCI_RX_BUF_BYTES - vgpu.CTRL_HEADER_SIZE)
 	want_data := b.venus_max_size
 	if want_data == 0 || want_data > max_data {
 		want_data = max_data
 	}
 	expected_resp := vgpu.CTRL_HEADER_SIZE + int(want_data)
-	received, ok := b.submit_controlq(b.transport_data, b.tx_buf[:written], b.rx_buf[:expected_resp])
+	received, ok  := b.submit_controlq(b.transport_data, b.tx_buf[:written], b.rx_buf[:expected_resp])
 	if !ok || received < 0 || received > expected_resp {
 		return venus_pci_fail(b, .Transport_Failed)
 	}
@@ -225,8 +227,8 @@ venus_pci_backend_init :: proc "contextless" (
 	}
 
 	b.commands_submitted += 1
-	b.capset_config = cfg
-	b.ready = true
+	b.capset_config       = cfg
+	b.ready      = true
 	b.last_error = .None
 	return .None
 }
@@ -436,21 +438,21 @@ venus_pci_submit_3d :: proc "contextless" (
 
 @(private = "file")
 venus_pci_op_ctx_create :: proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32, capset: vgpu.Capset_Id, name: string) -> bool {
-	_ = owner_pid
+	_  = owner_pid
 	b := (^Venus_Pci_Backend)(user_data)
 	return venus_pci_ctx_create(b, ctx_id, capset, name) == .None
 }
 
 @(private = "file")
 venus_pci_op_ctx_destroy :: proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32) -> bool {
-	_ = owner_pid
+	_  = owner_pid
 	b := (^Venus_Pci_Backend)(user_data)
 	return venus_pci_ctx_destroy(b, ctx_id) == .None
 }
 
 @(private = "file")
 venus_pci_op_submit_3d :: proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32, cmd_bytes: []u8, fence_id: u64) -> bool {
-	_ = owner_pid
+	_  = owner_pid
 	b := (^Venus_Pci_Backend)(user_data)
 	return venus_pci_submit_3d(b, ctx_id, cmd_bytes, fence_id) == .None
 }
@@ -466,21 +468,21 @@ venus_pci_op_blob_create :: proc "contextless" (
 	blob_id: u64,
 	size: u64,
 ) -> bool {
-	_ = owner_pid
+	_  = owner_pid
 	b := (^Venus_Pci_Backend)(user_data)
 	return venus_pci_blob_create(b, res_id, ctx_id, blob_mem, blob_flags, blob_id, size) == .None
 }
 
 @(private = "file")
 venus_pci_op_blob_destroy :: proc "contextless" (user_data: rawptr, owner_pid: u64, res_id: u32) -> bool {
-	_ = owner_pid
+	_  = owner_pid
 	b := (^Venus_Pci_Backend)(user_data)
 	return venus_pci_blob_destroy(b, res_id) == .None
 }
 
 // venus_pci_backend_ops returns a Venus_Backend_Ops table wired to b.
 venus_pci_backend_ops :: proc "contextless" (b: ^Venus_Pci_Backend) -> Venus_Backend_Ops {
-	return Venus_Backend_Ops{
+	return Venus_Backend_Ops {
 		user_data       = b,
 		on_ctx_create   = venus_pci_op_ctx_create,
 		on_ctx_destroy  = venus_pci_op_ctx_destroy,

@@ -20,7 +20,7 @@
 #import "base:intrinsics"
 
 // A set of the slots 0 to capacity - 1.
-Slot_Set :: struct($capacity: int) where capacity > 0 {
+Slot_Set :: struct ($capacity: int) where capacity > 0 {
 	words: [(capacity + 63) / 64]u64,
 }
 
@@ -68,6 +68,7 @@ empty :: proc "contextless" (set: ^Slot_Set($N)) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -78,6 +79,7 @@ first :: proc "contextless" (set: ^Slot_Set($N)) -> (slot: u32, found: bool) {
 			return u32(index) * 64 + u32(intrinsics.count_trailing_zeros(word)), true
 		}
 	}
+
 	return 0, false
 }
 

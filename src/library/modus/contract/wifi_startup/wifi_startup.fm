@@ -6,7 +6,7 @@ Init_Timeout_Snapshot :: enum u32 {
 	Hardware_Error = 1,
 	Firmware_Error = 2,
 	Write_Index_Not_Advanced = 3,
-	Read_Index_Pending = 4,
-	Read_Index_Advanced = 5,
+	Read_Index_Pending       = 4,
+	Read_Index_Advanced      = 5,
 	Unavailable = 6,
 }

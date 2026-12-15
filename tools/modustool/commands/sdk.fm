@@ -23,11 +23,11 @@
 #import "std:strings"
 #import "std:text/strconv"
 
-DEBUG_OBJECT_MAGIC       :: "DEBUGOBJ"
-DEBUG_OBJECT_VERSION     :: u32(2)
+DEBUG_OBJECT_MAGIC :: "DEBUGOBJ"
+DEBUG_OBJECT_VERSION :: u32(2)
 DEBUG_OBJECT_HEADER_SIZE :: 88
-DEBUG_OBJECT_PROC_SIZE   :: 16
-DEBUG_OBJECT_FILE_SIZE   :: 40
+DEBUG_OBJECT_PROC_SIZE :: 16
+DEBUG_OBJECT_FILE_SIZE :: 40
 
 Debug_Object_Info :: struct {
 	procedure_count: u32,
@@ -37,7 +37,7 @@ Debug_Object_Info :: struct {
 }
 
 Outside_Build_Result :: struct {
-	ok:           bool,
+	ok: bool,
 	module_name:  string,
 	module_path:  string,
 	debug_path:   string,
@@ -61,51 +61,54 @@ validate_debug_object_v2 :: proc(
 	if read_u32_le(data, 8) != DEBUG_OBJECT_VERSION do return {}, "debug object has wrong version (expected 2)"
 
 	proc_count := read_u32_le(data, 12)
-	for i in 0 ..< 32 {
+
+	for i in 0..<32 {
 		info.module_hash[i] = data[16 + i]
 	}
+
 	if expected_module_hash != nil {
 		if !crypto.constant_time_equal(info.module_hash[:], expected_module_hash[:]) {
 			return {}, "debug object module_hash does not match .module BLAKE3"
 		}
 	}
-	file_count := read_u32_le(data, 48)
-	line_count := read_u32_le(data, 52)
-	string_size := read_u32_le(data, 56)
-	type_count := read_u32_le(data, 60)
-	field_count := read_u32_le(data, 64)
-	enum_count := read_u32_le(data, 68)
+	file_count   := read_u32_le(data, 48)
+	line_count   := read_u32_le(data, 52)
+	string_size  := read_u32_le(data, 56)
+	type_count   := read_u32_le(data, 60)
+	field_count  := read_u32_le(data, 64)
+	enum_count   := read_u32_le(data, 68)
 	global_count := read_u32_le(data, 72)
-	var_count := read_u32_le(data, 76)
+	var_count    := read_u32_le(data, 76)
 	vrange_count := read_u32_le(data, 80)
-	reserved := read_u32_le(data, 84)
+	reserved     := read_u32_le(data, 84)
 	if reserved != 0 do return {}, "debug object reserved header word is non-zero"
 	if file_count == 0 do return {}, "debug object file_count must include file 0 sentinel"
 
 	expected_size := DEBUG_OBJECT_HEADER_SIZE +
-		int(proc_count) * DEBUG_OBJECT_PROC_SIZE +
-		int(file_count) * DEBUG_OBJECT_FILE_SIZE +
-		int(line_count) * 8 +
-		int(type_count) * 28 +
-		int(field_count) * 20 +
-		int(enum_count) * 16 +
-		int(global_count) * 16 +
-		int(var_count) * 16 +
-		int(vrange_count) * 12 +
-		int(string_size)
+	int(proc_count) * DEBUG_OBJECT_PROC_SIZE +
+	int(file_count) * DEBUG_OBJECT_FILE_SIZE +
+	int(line_count) * 8 +
+	int(type_count) * 28 +
+	int(field_count) * 20 +
+	int(enum_count) * 16 +
+	int(global_count) * 16 +
+	int(var_count) * 16 +
+	int(vrange_count) * 12 +
+	int(string_size)
 	if len(data) != expected_size {
 		return {}, "debug object byte length disagrees with header table counts"
 	}
 
 	// Verify procedure records are strictly sorted and non-overlapping.
-	prev_end := u32(0)
+	prev_end  := u32(0)
 	proc_base := DEBUG_OBJECT_HEADER_SIZE
-	for i in 0 ..< int(proc_count) {
-		off := proc_base + i * DEBUG_OBJECT_PROC_SIZE
+
+	for i in 0..<int(proc_count) {
+		off    := proc_base + i * DEBUG_OBJECT_PROC_SIZE
 		pstart := read_u32_le(data, off + 0)
-		psize := read_u32_le(data, off + 4)
-		noff := read_u32_le(data, off + 8)
-		nlen := u32(read_u16_le(data, off + 12))
+		psize  := read_u32_le(data, off + 4)
+		noff   := read_u32_le(data, off + 8)
+		nlen   := u32(read_u16_le(data, off + 12))
 		if psize == 0 do return {}, "debug object procedure has zero size"
 		if i > 0 && pstart < prev_end do return {}, "debug object procedures overlap or are unsorted"
 		if noff + nlen > string_size do return {}, "debug object procedure name out of string table bounds"
@@ -114,8 +117,9 @@ validate_debug_object_v2 :: proc(
 
 	// Verify file records have valid string slices (file 0 is empty sentinel).
 	file_base := proc_base + int(proc_count) * DEBUG_OBJECT_PROC_SIZE
-	for i in 0 ..< int(file_count) {
-		off := file_base + i * DEBUG_OBJECT_FILE_SIZE
+
+	for i in 0..<int(file_count) {
+		off  := file_base + i * DEBUG_OBJECT_FILE_SIZE
 		poff := read_u32_le(data, off + 0)
 		plen := read_u32_le(data, off + 4)
 		if i == 0 {
@@ -128,8 +132,8 @@ validate_debug_object_v2 :: proc(
 	}
 
 	info.procedure_count = proc_count
-	info.file_count = file_count
-	info.string_size = string_size
+	info.file_count      = file_count
+	info.string_size     = string_size
 	return info, ""
 }
 
@@ -157,38 +161,41 @@ collect_outside_source_files :: proc(
 ) {
 	dir := root_dir
 	if len(rel_prefix) > 0 {
-		j := join_path(arena, root_dir, rel_prefix) or { return }
+		j  := join_path(arena, root_dir, rel_prefix) or { return }
 		dir = j
 	}
 	entries := list_dir(arena, dir) or { return }
-	names := collections.array_make(string, 0, memory.arena_allocator(arena))
+	names   := collections.array_make(string, 0, memory.arena_allocator(arena))
+
 	for e in entries {
 		if strings.has_prefix(e.name, ".") || e.name == "build" do continue
 		_ = collections.append(&names, e.name)
 	}
+
 	nslice := collections.to_slice(&names)
 	sort_strings(nslice)
+
 	for name in nslice {
 		full, _ := join_path(arena, dir, name)
-		rel := name
+		rel     := name
 		if len(rel_prefix) > 0 {
 			rb := strings.builder_make(0, memory.arena_allocator(arena))
-			_ = sb_append_str(&rb, rel_prefix)
-			_ = sb_append_byte(&rb, '/')
-			_ = sb_append_str(&rb, name)
+			_   = sb_append_str(&rb, rel_prefix)
+			_   = sb_append_byte(&rb, '/')
+			_   = sb_append_str(&rb, name)
 			rel = strings.to_string(&rb)
 		}
 		if os.is_dir(full) {
 			collect_outside_source_files(arena, root_dir, rel, out)
 		} else if is_non_test_fm(name) {
-			mark := memory.arena_mark(arena)
+			mark       := memory.arena_mark(arena)
 			bytes, rok := read_file_bytes(arena, full)
 			digest: blake3.Digest
 			if rok do digest = blake3.hash(bytes)
 			memory.arena_reset(arena, mark)
 			if rok {
 				cl_rel, _ := memory.arena_clone_string(arena, rel)
-				_ = collections.append(out, Debug_File_Record{rel_path = cl_rel, hash = digest})
+				_ = collections.append(out, Debug_File_Record {rel_path = cl_rel, hash = digest})
 			}
 		}
 	}
@@ -198,11 +205,13 @@ collect_outside_source_files :: proc(
 sort_debug_procs :: proc(procs: []Debug_Proc_Record) {
 	for i := 1; i < len(procs); i += 1 {
 		key := procs[i]
-		j := i - 1
+		j   := i - 1
+
 		for j >= 0 && procs[j].start > key.start {
 			procs[j + 1] = procs[j]
 			j -= 1
 		}
+
 		procs[j + 1] = key
 	}
 }
@@ -217,53 +226,64 @@ encode_debug_object_v2 :: proc(
 ) -> (bytes: []u8, ok: bool) {
 	// Deduplicate and drop overlapping/zero-size procedures after sorting by start.
 	sorted := memory.arena_allocate_slice(arena, Debug_Proc_Record, len(procs_in)) or { return nil, false }
-	for i in 0 ..< len(procs_in) do sorted[i] = procs_in[i]
+
+	for i in 0..<len(procs_in) do sorted[i] = procs_in[i]
+
 	sort_debug_procs(sorted)
 
 	clean_procs := collections.array_make(Debug_Proc_Record, 0, memory.arena_allocator(arena))
-	prev_end := u32(0)
+	prev_end    := u32(0)
+
 	for p in sorted {
 		if p.size == 0 || len(p.name) == 0 do continue
 		if clean_procs.count > 0 && p.start < prev_end do continue
-		_ = collections.append(&clean_procs, p)
+		_        = collections.append(&clean_procs, p)
 		prev_end = p.start + p.size
 	}
+
 	procs := collections.to_slice(&clean_procs)
 
 	// Build contiguous string pool and record offsets.
-	str_pool := strings.builder_make(0, memory.arena_allocator(arena))
+	str_pool  := strings.builder_make(0, memory.arena_allocator(arena))
 	proc_offs := memory.arena_allocate_slice(arena, u32, len(procs)) or { return nil, false }
-	for i in 0 ..< len(procs) {
+
+	for i in 0..<len(procs) {
 		proc_offs[i] = u32(str_pool.length)
 		_ = sb_append_str(&str_pool, procs[i].name)
 	}
+
 	file_offs := memory.arena_allocate_slice(arena, u32, len(files)) or { return nil, false }
-	for i in 0 ..< len(files) {
+
+	for i in 0..<len(files) {
 		file_offs[i] = u32(str_pool.length)
 		_ = sb_append_str(&str_pool, files[i].rel_path)
 	}
-	str_bytes := transmute([]u8)strings.to_string(&str_pool)
+
+	str_bytes := transmute([]u8) strings.to_string(&str_pool)
 
 	file_count := u32(1 + len(files)) // includes file 0 sentinel
-	total := DEBUG_OBJECT_HEADER_SIZE +
-		len(procs) * DEBUG_OBJECT_PROC_SIZE +
-		int(file_count) * DEBUG_OBJECT_FILE_SIZE +
-		len(str_bytes)
+	total      := DEBUG_OBJECT_HEADER_SIZE +
+	len(procs) * DEBUG_OBJECT_PROC_SIZE +
+	int(file_count) * DEBUG_OBJECT_FILE_SIZE +
+	len(str_bytes)
 	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
 
 	// 88-byte Header
-	magic := transmute([]u8)string(DEBUG_OBJECT_MAGIC)
-	_ = memory.bytes_copy(buf[0:8], magic)
+	magic := transmute([]u8) string(DEBUG_OBJECT_MAGIC)
+	_      = memory.bytes_copy(buf[0:8], magic)
 	write_u32_le(buf, 8, DEBUG_OBJECT_VERSION)
 	write_u32_le(buf, 12, u32(len(procs)))
-	for i in 0 ..< 32 do buf[16 + i] = module_hash[i]
+
+	for i in 0..<32 do buf[16 + i] = module_hash[i]
+
 	write_u32_le(buf, 48, file_count)
 	write_u32_le(buf, 52, 0) // line_count
 	write_u32_le(buf, 56, u32(len(str_bytes)))
 	// type..variable_range counts + reserved remain 0
 
 	cursor := DEBUG_OBJECT_HEADER_SIZE
-	for i in 0 ..< len(procs) {
+
+	for i in 0..<len(procs) {
 		write_u32_le(buf, cursor + 0, procs[i].start)
 		write_u32_le(buf, cursor + 4, procs[i].size)
 		write_u32_le(buf, cursor + 8, proc_offs[i])
@@ -274,15 +294,18 @@ encode_debug_object_v2 :: proc(
 
 	// File 0 sentinel (40 zero bytes)
 	cursor += DEBUG_OBJECT_FILE_SIZE
-	for i in 0 ..< len(files) {
+
+	for i in 0..<len(files) {
 		write_u32_le(buf, cursor + 0, file_offs[i])
 		write_u32_le(buf, cursor + 4, u32(len(files[i].rel_path)))
-		for b in 0 ..< 32 do buf[cursor + 8 + b] = files[i].hash[b]
+
+		for b in 0..<32 do buf[cursor + 8 + b] = files[i].hash[b]
+
 		cursor += DEBUG_OBJECT_FILE_SIZE
 	}
 
 	if len(str_bytes) > 0 {
-		_ = memory.bytes_copy(buf[cursor : cursor + len(str_bytes)], str_bytes)
+		_ = memory.bytes_copy(buf[cursor:cursor + len(str_bytes)], str_bytes)
 	}
 	return buf, true
 }
@@ -291,6 +314,7 @@ encode_debug_object_v2 :: proc(
 copy_dir_non_test_recursive :: proc(arena: ^memory.Arena, src_dir: string, dst_dir: string) -> bool {
 	if os.make_directory_all(dst_dir) != .None do return false
 	entries := list_dir(arena, src_dir) or { return false }
+
 	for e in entries {
 		if strings.has_prefix(e.name, ".") || e.name == "build" do continue
 		src_p, _ := join_path(arena, src_dir, e.name)
@@ -301,6 +325,7 @@ copy_dir_non_test_recursive :: proc(arena: ^memory.Arena, src_dir: string, dst_d
 			if !copy_file_writable(src_p, dst_p) do return false
 		}
 	}
+
 	return true
 }
 
@@ -316,7 +341,7 @@ generate_outside_module_build_fm :: proc(
 	dep_results: []^Module_Compile_Result,
 ) -> string {
 	floor := scan_module_floor_spec(arena, desc.source, desc.name)
-	base := generate_module_build_fm(arena, desc, src_dir_name, exports, dep_results, floor, records = records)
+	base  := generate_module_build_fm(arena, desc, src_dir_name, exports, dep_results, floor, records = records)
 	return with_procedure_table(arena, base, desc.name)
 }
 
@@ -324,7 +349,7 @@ with_procedure_table :: proc(arena: ^memory.Arena, base, name: string) -> string
 	close_idx := strings.last_index_byte(base, '}')
 	if close_idx < 0 do return base
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&b, base[:close_idx])
+	_  = sb_append_str(&b, base[:close_idx])
 	_ = sb_append_str(&b, `	// Emit procedure offset table for companion DEBUGOBJ v2 builder.
 	if !#config(WRITE_PROCEDURE_TABLE, false) do return
 	p_count := compiler.procedure_count(w)
@@ -385,23 +410,25 @@ with_procedure_table :: proc(arena: ^memory.Arena, base, name: string) -> string
 }
 
 parse_procs_txt :: proc(arena: ^memory.Arena, text: string) -> []Debug_Proc_Record {
-	out := collections.array_make(Debug_Proc_Record, 0, memory.arena_allocator(arena))
+	out   := collections.array_make(Debug_Proc_Record, 0, memory.arena_allocator(arena))
 	lines := split_by_byte(arena, text, '\n') or { return nil }
-	if len(lines) < 2 || lines[len(lines)-1] != "" do return nil
+	if len(lines) < 2 || lines[len(lines) - 1] != "" do return nil
 	count := strconv.parse_i64(lines[0], 10) or { return nil }
-	if count != i64(len(lines)-2) do return nil
-	for line in lines[1:len(lines)-1] {
+	if count != i64(len(lines) - 2) do return nil
+
+	for line in lines[1:len(lines) - 1] {
 		sp1 := strings.index_byte(line, ' ')
 		if sp1 <= 0 do return nil
 		rest := line[sp1 + 1:]
-		sp2 := strings.index_byte(rest, ' ')
+		sp2  := strings.index_byte(rest, ' ')
 		if sp2 <= 0 do return nil
 		start := strconv.parse_i64(line[:sp1], 10) or { return nil }
-		size := strconv.parse_i64(rest[:sp2], 10) or { return nil }
-		name := rest[sp2 + 1:]
+		size  := strconv.parse_i64(rest[:sp2], 10) or { return nil }
+		name  := rest[sp2 + 1:]
 		if start < 0 || start > i64(max(u32)) || size <= 0 || size > i64(max(u32)) || len(name) == 0 || len(name) > int(max(u16)) do return nil
-		if collections.append(&out, Debug_Proc_Record{u32(start), u32(size), name}) != .None do return nil
+		if collections.append(&out, Debug_Proc_Record { u32(start), u32(size), name }) != .None do return nil
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -477,6 +504,7 @@ build_outside_module :: proc(
 		}
 		// Build missing imports if needed.
 		need_csv := strings.builder_make(0, memory.arena_allocator(arena))
+
 		for imp in desc.imports {
 			imp_mod_b := strings.builder_make(0, memory.arena_allocator(arena))
 			_ = sb_append_str(&imp_mod_b, WORK_MODULES_DIR)
@@ -490,6 +518,7 @@ build_outside_module :: proc(
 				_ = sb_append_str(&need_csv, imp)
 			}
 		}
+
 		if need_csv.length > 0 {
 			mstats := build_modules_formula(arena, tc, release, 0, strings.to_string(&need_csv), false)
 			if !mstats.ok {
@@ -497,26 +526,29 @@ build_outside_module :: proc(
 				return res
 			}
 		}
+
 		for imp in desc.imports {
 			imp_mod_b := strings.builder_make(0, memory.arena_allocator(arena))
-			_ = sb_append_str(&imp_mod_b, WORK_MODULES_DIR)
-			_ = sb_append_byte(&imp_mod_b, '/')
-			_ = sb_append_str(&imp_mod_b, imp)
-			_ = sb_append_byte(&imp_mod_b, '/')
-			_ = sb_append_str(&imp_mod_b, imp)
-			_ = sb_append_str(&imp_mod_b, ".module")
+			_         = sb_append_str(&imp_mod_b, WORK_MODULES_DIR)
+			_         = sb_append_byte(&imp_mod_b, '/')
+			_         = sb_append_str(&imp_mod_b, imp)
+			_         = sb_append_byte(&imp_mod_b, '/')
+			_         = sb_append_str(&imp_mod_b, imp)
+			_         = sb_append_str(&imp_mod_b, ".module")
 			imp_path := strings.to_string(&imp_mod_b)
 			imp_bytes := read_file_bytes(arena, imp_path) or {
 				res.error_text = "cannot read built imported module"
 				return res
 			}
 			imp_src_dir := ""
+
 			for sm in all_sys_mods {
 				if sm.name == imp {
 					imp_src_dir = sm.source
 					break
 				}
 			}
+
 			if len(imp_src_dir) == 0 {
 				res.error_text = "imported module not found in system catalog"
 				return res
@@ -525,9 +557,9 @@ build_outside_module :: proc(
 				res.error_text = "arena allocation failed for import descriptor"
 				return res
 			}
-			dep_ptr := (^Module_Compile_Result)(raw_data(slot_bytes))
-			dep_ptr.ok = true
-			dep_ptr.hash = blake3.hash(imp_bytes)
+			dep_ptr        := (^Module_Compile_Result)(raw_data(slot_bytes))
+			dep_ptr.ok      = true
+			dep_ptr.hash    = blake3.hash(imp_bytes)
 			dep_ptr.exports = scan_module_exports(arena, imp_src_dir)
 			_ = collections.append(&dep_results, dep_ptr)
 		}
@@ -554,8 +586,9 @@ build_outside_module :: proc(
 			return res
 		}
 	}
+
 	exports, records := scan_module_exports_and_records(arena, stage_src, public_sdk_dir)
-	build_fm_src := generate_outside_module_build_fm(arena, desc, "src_mod", exports, records, collections.to_slice(&dep_results))
+	build_fm_src     := generate_outside_module_build_fm(arena, desc, "src_mod", exports, records, collections.to_slice(&dep_results))
 	build_fm_path, _ := join_path(arena, stage_root, "build.fm")
 	if !write_text_file(build_fm_path, build_fm_src) {
 		res.error_text = "cannot write outside module build.fm"
@@ -566,25 +599,25 @@ build_outside_module :: proc(
 	cmd := collections.array_make(string, 0, memory.arena_allocator(arena))
 	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, build_fm_path)
 	if len(compiler_source) > 0 {
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, "tool=tools/modustool/commands")
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, "internal=src/library/internal")
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, "lex=src/library/lex")
+		_        = collections.append(&cmd, "--collection")
+		_        = collections.append(&cmd, "tool=tools/modustool/commands")
+		_        = collections.append(&cmd, "--collection")
+		_        = collections.append(&cmd, "internal=src/library/internal")
+		_        = collections.append(&cmd, "--collection")
+		_        = collections.append(&cmd, "lex=src/library/lex")
 		mapping := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&mapping, "formula_compiler=")
-		_ = sb_append_str(&mapping, compiler_source)
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, strings.to_string(&mapping))
+		_        = sb_append_str(&mapping, "formula_compiler=")
+		_        = sb_append_str(&mapping, compiler_source)
+		_        = collections.append(&cmd, "--collection")
+		_        = collections.append(&cmd, strings.to_string(&mapping))
 	}
 	if release do _ = collections.append(&cmd, "--release")
 	if len(tc.formula_library) > 0 {
 		lb := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&lb, "std=")
-		_ = sb_append_str(&lb, tc.formula_library)
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, strings.to_string(&lb))
+		_   = sb_append_str(&lb, "std=")
+		_   = sb_append_str(&lb, tc.formula_library)
+		_   = collections.append(&cmd, "--collection")
+		_   = collections.append(&cmd, strings.to_string(&lb))
 	}
 	sdk_coll_b := strings.builder_make(0, memory.arena_allocator(arena))
 	_ = sb_append_str(&sdk_coll_b, "modus=")
@@ -593,21 +626,23 @@ build_outside_module :: proc(
 	_ = collections.append(&cmd, strings.to_string(&sdk_coll_b))
 	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TARGET_OS=Freestanding")
 	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "WRITE_PROCEDURE_TABLE=true")
+
 	for def in desc.defines {
 		db := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&db, def.key)
-		_ = sb_append_byte(&db, '=')
-		_ = sb_append_str(&db, def.value)
-		_ = collections.append(&cmd, "--define")
-		_ = collections.append(&cmd, strings.to_string(&db))
+		_   = sb_append_str(&db, def.key)
+		_   = sb_append_byte(&db, '=')
+		_   = sb_append_str(&db, def.value)
+		_   = collections.append(&cmd, "--define")
+		_   = collections.append(&cmd, strings.to_string(&db))
 	}
+
 	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, stage_out)
 
 	pres, ran := run_capture(arena, tc.formula_bin, collections.to_slice(&cmd))
 	if !ran || pres.exit_code != 0 {
 		err_str("modustool: module-build compile stderr:\n")
-		if len(pres.stderr_bytes) > 0 do err_str(transmute(string)pres.stderr_bytes)
-		if len(pres.stdout_bytes) > 0 do err_str(transmute(string)pres.stdout_bytes)
+		if len(pres.stderr_bytes) > 0 do err_str(transmute(string) pres.stderr_bytes)
+		if len(pres.stdout_bytes) > 0 do err_str(transmute(string) pres.stdout_bytes)
 		res.error_text = "Formula compile failed for outside module"
 		return res
 	}
@@ -632,7 +667,7 @@ build_outside_module :: proc(
 	_ = sb_append_str(&procs_path_b, stage_out); _ = sb_append_byte(&procs_path_b, '/')
 	_ = sb_append_str(&procs_path_b, desc.name); _ = sb_append_str(&procs_path_b, ".procs.txt")
 	procs_txt, _ := read_text_file(arena, strings.to_string(&procs_path_b))
-	proc_recs := parse_procs_txt(arena, procs_txt)
+	proc_recs    := parse_procs_txt(arena, procs_txt)
 	if len(proc_recs) == 0 {
 		res.error_text = "cannot read the compiler procedure table"
 		return res
@@ -657,12 +692,12 @@ build_outside_module :: proc(
 		if strings.has_suffix(out_override, ".module") {
 			final_mod_path = out_override
 			stem := out_override[:len(out_override) - len(".module")]
-			db := strings.builder_make(0, memory.arena_allocator(arena))
-			_ = sb_append_str(&db, stem)
-			_ = sb_append_str(&db, ".debug")
+			db   := strings.builder_make(0, memory.arena_allocator(arena))
+			_     = sb_append_str(&db, stem)
+			_     = sb_append_str(&db, ".debug")
 			final_dbg_path = strings.to_string(&db)
 		} else {
-			_ = os.make_directory_all(out_override)
+			_   = os.make_directory_all(out_override)
 			mb := strings.builder_make(0, memory.arena_allocator(arena))
 			_ = sb_append_str(&mb, out_override); _ = sb_append_byte(&mb, '/')
 			_ = sb_append_str(&mb, desc.name); _ = sb_append_str(&mb, ".module")
@@ -674,7 +709,7 @@ build_outside_module :: proc(
 		}
 	} else {
 		out_dir, _ := join_path(arena, module_dir, "build")
-		_ = os.make_directory_all(out_dir)
+		_   = os.make_directory_all(out_dir)
 		mb := strings.builder_make(0, memory.arena_allocator(arena))
 		_ = sb_append_str(&mb, out_dir); _ = sb_append_byte(&mb, '/')
 		_ = sb_append_str(&mb, desc.name); _ = sb_append_str(&mb, ".module")
@@ -693,14 +728,14 @@ build_outside_module :: proc(
 	}
 
 	res.ok = true
-	res.module_path = final_mod_path
-	res.debug_path = final_dbg_path
+	res.module_path  = final_mod_path
+	res.debug_path   = final_dbg_path
 	res.module_bytes = len(mod_bytes)
-	res.debug_bytes = len(debug_bytes)
-	res.proc_count = dbg_info.procedure_count
-	res.file_count = dbg_info.file_count - 1 // exclude file 0 sentinel
-	res.module_hash = mod_hash
-	res.elapsed_ns = os.monotonic_nanoseconds() - t0
+	res.debug_bytes  = len(debug_bytes)
+	res.proc_count   = dbg_info.procedure_count
+	res.file_count   = dbg_info.file_count - 1 // exclude file 0 sentinel
+	res.module_hash  = mod_hash
+	res.elapsed_ns   = os.monotonic_nanoseconds() - t0
 	return res
 }
 
@@ -709,7 +744,7 @@ cmd_module_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		err_str("modustool: module-build requires a module folder path: `modustool module-build <folder> [--out=<file.module|dir>] [--system=<dir>]`\n")
 		return EXIT_USAGE
 	}
-	tc := discover_toolchain(arena)
+	tc       := discover_toolchain(arena)
 	sys_root := opts.system_path
 	if len(sys_root) == 0 {
 		if env_sys, ok := os.lookup_env("MODUS_SYSTEM", memory.arena_allocator(arena)); ok && len(env_sys) > 0 {
@@ -721,7 +756,7 @@ cmd_module_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		err_fmt(arena, "modustool: [FAIL] module-build `{}`: {}\n", opts.subcommand, res.error_text)
 		return EXIT_FAILURE
 	}
-	h, _ := blake3_hex(arena, res.module_hash)
+	h, _    := blake3_hex(arena, res.module_hash)
 	short_h := h[:16] if len(h) >= 16 else h
 	out_fmt(arena, "modustool: [PASS] module-build `{}` -> {} ({} B, blake3={}, .debug {} B / {} procs) in {}\n", res.module_name, res.module_path, res.module_bytes, short_h, res.debug_bytes, int(res.proc_count), format_duration_ms(arena, res.elapsed_ns))
 	return EXIT_OK
@@ -731,7 +766,7 @@ cmd_module_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 // `modustool sdk-check`: builds all 5 real outside-module examples outside repo
 // ============================================================================
 
-SDK_CHECK_EXAMPLES :: [5]string{
+SDK_CHECK_EXAMPLES :: [5]string {
 	"src/modules/demonstrations/agenda",
 	"src/modules/demonstrations/tally",
 	"src/modules/tests/visitor",
@@ -761,7 +796,8 @@ cmd_sdk_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	defer _ = remove_all(tmp_base)
 
 	examples := SDK_CHECK_EXAMPLES
-	passed := 0
+	passed   := 0
+
 	for ex_src in examples {
 		base_name := ex_src
 		if sl := strings.last_index_byte(ex_src, '/'); sl >= 0 {
@@ -773,9 +809,9 @@ cmd_sdk_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			return EXIT_FAILURE
 		}
 		out_dir_b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&out_dir_b, tmp_base)
-		_ = sb_append_str(&out_dir_b, "/out_")
-		_ = sb_append_str(&out_dir_b, base_name)
+		_    = sb_append_str(&out_dir_b, tmp_base)
+		_    = sb_append_str(&out_dir_b, "/out_")
+		_    = sb_append_str(&out_dir_b, base_name)
 		res := build_outside_module(arena, tc, isolated_src, strings.to_string(&out_dir_b), ".", opts.release)
 		if !res.ok {
 			err_fmt(arena, "modustool: [FAIL] sdk-check `{}`: {}\n", ex_src, res.error_text)
@@ -785,7 +821,7 @@ cmd_sdk_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			err_fmt(arena, "modustool: [FAIL] sdk-check `{}`: .debug object has 0 procedures or 0 files\n", ex_src)
 			return EXIT_FAILURE
 		}
-		h, _ := blake3_hex(arena, res.module_hash)
+		h, _    := blake3_hex(arena, res.module_hash)
 		short_h := h[:16] if len(h) >= 16 else h
 		out_fmt(arena, "  [SDK] {:<16} {:>8} B (v9, blake3={}) | .debug {:>6} B ({} src files) ({})\n", res.module_name, res.module_bytes, short_h, res.debug_bytes, int(res.file_count), format_duration_ms(arena, res.elapsed_ns))
 		passed += 1

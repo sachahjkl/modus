@@ -10,9 +10,10 @@ completion_files: [system.IMAGE_CHECK_CAPACITY]u32
 completion_file_count: u32
 
 completion_index_build :: proc "contextless" () {
-	count := 0
+	count   := 0
 	entries := system.image_entries(image)
 	if len(entries) > len(completion_files) do return
+
 	for &entry, index in entries {
 		file, ok := fact_image_file(&entry)
 		if !ok || module.count(file, .Exports) <= 2 do continue
@@ -23,6 +24,7 @@ completion_index_build :: proc "contextless" () {
 			count += 1
 		}
 	}
+
 	intrinsics.atomic_store_explicit(&completion_file_count, u32(count), .Release)
 }
 
@@ -34,12 +36,14 @@ completion_image_indices :: proc "contextless" () -> []u32 {
 completion_image_file :: proc "contextless" (owner: string) -> []u8 {
 	if service_connected(owner) do return nil
 	entries := system.image_entries(image)
+
 	for index in completion_image_indices() {
 		entry := &entries[index]
 		if system.name_of(entry.name[:]) == owner {
 			return image[entry.offset:][:entry.size]
 		}
 	}
+
 	return nil
 }
 

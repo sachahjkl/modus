@@ -40,7 +40,7 @@ lexpkgs_crates_rows := [MARK_GRID_SIZE]string {
 }
 
 @(rodata)
-lexpkgs_crates_parts := Part .[
+lexpkgs_crates_parts := Part.[
 	{letter = 'y', color_on_dark = graphics.DARK_BOOT_PROGRAM, color_on_light = graphics.DARK_BOOT_PROGRAM, box = {7, 5, 15, 11}}, // The top crate.
 	{letter = 'b', color_on_dark = graphics.DARK_KERNEL, color_on_light = graphics.DARK_KERNEL, box = {1, 14, 9, 21}}, // The crate at the bottom left.
 	{letter = 'v', color_on_dark = graphics.DARK_FIRMWARE, color_on_light = graphics.DARK_FIRMWARE, box = {13, 14, 21, 21}}, // The crate at the bottom right.
@@ -80,7 +80,7 @@ lexpkgs_heron_with_crate_rows := [MARK_GRID_SIZE]string {
 }
 
 @(rodata)
-lexpkgs_heron_with_crate_parts := Part .[
+lexpkgs_heron_with_crate_parts := Part.[
 	{letter = 'v', color_on_dark = graphics.DARK_FIRMWARE, color_on_light = graphics.DARK_FIRMWARE, box = {0, 0, 15, 15}}, // The crest and the tail: one part.
 	{letter = 'h', color_on_dark = graphics.DARK_TEXT, color_on_light = 0x9FB2C8, box = {13, 1, 18, 12}}, // The head and the neck.
 	{letter = 'k', color_on_dark = BACKGROUND_DARK, color_on_light = BACKGROUND_DARK, flat = true, box = {17, 2, 17, 2}}, // The eye.

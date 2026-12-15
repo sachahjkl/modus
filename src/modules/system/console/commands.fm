@@ -82,21 +82,21 @@ module :: #import "modus:contract/module"
 //
 // The keys of the line, the completion list and the line history: (docs/CONSOLE.md, "1. The keys").
 Command :: struct {
-	name:            string,
-	parameters:      [ARGUMENT_CAPACITY]Kind,
+	name:       string,
+	parameters: [ARGUMENT_CAPACITY]Kind,
 	parameter_names: [ARGUMENT_CAPACITY]string, // From the description of an export. "": no name.
 	parameter_units: [ARGUMENT_CAPACITY]value_kinds.Integer_Unit, // What the Integer of each parameter counts, as a built-in command or the description of an export states it. {}: a plain number.
 	parameter_count: int,
 	parameter_forms: [ARGUMENT_CAPACITY]Parameter_Form, // What the parser reads for each parameter: an expression, but for a few built-in commands.
-	result:          Kind,
-	about:           string,
-	run:             proc "contextless" (arguments: []Value) -> Value, // A command of the console itself.
-	address:         uintptr, // Not 0: an export of a module in this process. The call is direct.
-	sandbox:         int, // Not 0: an export of sandboxes[sandbox - 1]. The call is isolated.
-	export:          u32, // The index of the export in its module.
-	function:        module.Function, // The description of the export: the details of its types.
-	file:            []u8, // The module of the description.
-	record:          u32, // Not 0: the command makes a record with this description of file, from its fields.
+	result:   Kind,
+	about:    string,
+	run:      proc "contextless" (arguments: []Value) -> Value, // A command of the console itself.
+	address:  uintptr, // Not 0: an export of a module in this process. The call is direct.
+	sandbox:  int, // Not 0: an export of sandboxes[sandbox - 1]. The call is isolated.
+	export:   u32, // The index of the export in its module.
+	function: module.Function, // The description of the export: the details of its types.
+	file:     []u8, // The module of the description.
+	record:   u32, // Not 0: the command makes a record with this description of file, from its fields.
 	// Not 0: the number, from 1, of the parameter of the export that is its
 	// table of error details. The console gives the table; the input does
 	// not write it, so parameter_count does not count it.
@@ -120,29 +120,29 @@ ERROR_DETAILS_CAPACITY :: 16
 // service that runs and serves its own exports (the console has a
 // connection to it).
 Sandbox :: struct {
-	name:          string,
-	service:       bool, // A service that runs: the console does not start it and does not stop it.
-	quiet:         bool, // A service that the console connected to for itself, to read the log records of a line: its exports are no commands yet.
-	hash:          [32]u8, // A service: the hash of the file of the process.
+	name:    string,
+	service: bool, // A service that runs: the console does not start it and does not stop it.
+	quiet:   bool, // A service that the console connected to for itself, to read the log records of a line: its exports are no commands yet.
+	hash:    [32]u8, // A service: the hash of the file of the process.
 	// A call host: the files that it loads, in the boot image: the module,
 	// its imports, and the modules of the replacements. files_memory has the
 	// list of the files and the replacements (isolated.VALUE_FILE_ADDRESS).
-	files:              [FILE_CAPACITY]^info.Image_Entry,
-	file_count:         int,
-	file_offsets:       [FILE_CAPACITY]u64, // Where each file is, from isolated.FILE_ADDRESS.
-	files_memory:       system.Handle,
-	files_size:         u64,
+	files:        [FILE_CAPACITY]^info.Image_Entry,
+	file_count:   int,
+	file_offsets: [FILE_CAPACITY]u64, // Where each file is, from isolated.FILE_ADDRESS.
+	files_memory: system.Handle,
+	files_size:   u64,
 	replacement_offset: u64,
 	replacement_count:  u64,
 	// A module from memory (isolate_memory): the copy of its file in a
 	// memory object of the console, mapped at module_address, and its entry
 	// in the list of the files. 0: the module is a file of the boot image.
-	module_memory:      system.Handle,
-	module_address:     rawptr,
-	module_entry:       info.Image_Entry,
-	process:       system.Handle, // 0: no call host runs, or no connection exists. The next call makes one.
-	ring_memory:   system.Handle,
-	ring:          ring.Ring,
+	module_memory:  system.Handle,
+	module_address: rawptr,
+	module_entry:   info.Image_Entry,
+	process:        system.Handle, // 0: no call host runs, or no connection exists. The next call makes one.
+	ring_memory:    system.Handle,
+	ring: ring.Ring,
 	region_memory: system.Handle,
 	region:        []u8,
 	calls:         u32, // The tag of the last call.
@@ -166,6 +166,7 @@ sandbox_free :: proc "contextless" () -> (sandbox: ^Sandbox, number: int) {
 			return &item, index + 1
 		}
 	}
+
 	return nil, 0
 }
 image_memory: system.Handle
@@ -180,11 +181,11 @@ Loaded :: struct {
 	handle_id:     u64, // Monotonic unique handle identifier (from next_module_handle_id).
 	binding:       [VARIABLE_NAME_SIZE]u8,
 	binding_count: int,
-	hash:          [32]u8,
-	name:          string, // In the boot image; for a module from memory, in its sandbox, which unload sets to zero.
-	file:          []u8, // In the boot image.
-	place:         int, // A direct load: the place of the module in `space`.
-	sandbox:       int, // Not 0: the module is in sandboxes[sandbox - 1].
+	hash:    [32]u8,
+	name:    string, // In the boot image; for a module from memory, in its sandbox, which unload sets to zero.
+	file:    []u8, // In the boot image.
+	place:   int, // A direct load: the place of the module in `space`.
+	sandbox: int, // Not 0: the module is in sandboxes[sandbox - 1].
 	service_alias: bool, // True for `s = connect("svc")`: shares the service sandbox without owning it exclusively.
 }
 
@@ -250,14 +251,14 @@ command :: proc "contextless" (name: string, parameters: []Kind, result: Kind, a
 
 // commands_start maps what the root service granted, and lists the commands.
 commands_start :: proc "contextless" () {
-	machine = ctx.handles[system.GRANT_MACHINE]
+	machine      = ctx.handles[system.GRANT_MACHINE]
 	image_memory = ctx.handles[system.GRANT_IMAGE]
 	if address, status := system.memory_map(image_memory, {}); status == .Succeeded {
 		image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	}
-	debug_names = system.debug_names_of(ctx)
+	debug_names     = system.debug_names_of(ctx)
 	requests_memory = ctx.handles[system.GRANT_ROOT]
-	requests, _ = system.ring_open(requests_memory, receive_handles = true)
+	requests, _     = system.ring_open(requests_memory, receive_handles = true)
 	if address, status := system.memory_map(ctx.handles[system.GRANT_REPLACEMENTS], {}); status == .Succeeded {
 		replacement_table = (^system.Replacement_Table)(address)
 	}
@@ -1213,10 +1214,11 @@ help :: proc "contextless" (arguments: []Value) -> Value {
 			return fail("help: argument 1 must be a command name Text or a module handle Record, not ", type_text(arguments[0].file, arguments[0].kind, arguments[0].detail))
 		}
 	}
-	columns := [3]Column{text_column("name", 48), text_column("signature", 104), text_column("about", 104)}
+	columns := [3]Column {text_column("name", 48), text_column("signature", 104), text_column("about", 104)}
 	table := made_table("Command", columns[:]) or {
 		return fail("help: the line has no room for the description")
 	}
+
 	for &item in commands[:command_count] {
 		if filter_handle != 0 && item.handle_id != filter_handle {
 			continue
@@ -1231,6 +1233,7 @@ help :: proc "contextless" (arguments: []Value) -> Value {
 		made_text(&table, row, 1, system.written(&writer))
 		made_text(&table, row, 2, item.about)
 	}
+
 	return made_value(&table, "help")
 }
 
@@ -1252,6 +1255,7 @@ command_of_service :: proc "contextless" (service: string, export: string) -> ^C
 			return &item
 		}
 	}
+
 	return nil
 }
 
@@ -1262,7 +1266,7 @@ command_of_service :: proc "contextless" (service: string, export: string) -> ^C
 bound_call :: proc "contextless" (service: string, export: string, arguments: []Value) -> Value {
 	found := command_of_service(service, export)
 	if found == nil {
-		connect_arguments := [1]Value{{kind = .Text, text = service}}
+		connect_arguments := [1]Value {{kind = .Text, text = service}}
 		connect_service(connect_arguments[:])
 		if failed {
 			return {}
@@ -1277,9 +1281,9 @@ bound_call :: proc "contextless" (service: string, export: string, arguments: []
 
 @(rodata)
 process_state_names := [op.Process_State]string {
-	.None    = "",
+	.None = "",
 	.Created = "created",
-	.Ready   = "ready",
+	.Ready = "ready",
 	.Waiting = "waiting",
 	.Stopped = "stopped",
 }
@@ -1294,7 +1298,7 @@ processes_of_monitor :: proc "contextless" (arguments: []Value) -> Value {
 	report := system_report() or {
 		return {}
 	}
-	columns := [11]Column{
+	columns := [11]Column {
 		integer_column("slot"),
 		text_column("name", 32),
 		text_column("state", 8),
@@ -1310,7 +1314,8 @@ processes_of_monitor :: proc "contextless" (arguments: []Value) -> Value {
 	table := made_table("Process", columns[:]) or {
 		return fail("processes: the line has no room for the description")
 	}
-	for slot in 1 ..< report.process_slots {
+
+	for slot in 1..<report.process_slots {
 		process: op.Process_Report
 		if _, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process)); status != .Succeeded || process.state == .None {
 			continue
@@ -1334,6 +1339,7 @@ processes_of_monitor :: proc "contextless" (arguments: []Value) -> Value {
 		made_integer(&table, row, 9, i64(process.run_time))
 		made_integer(&table, row, 10, i64(process.entries))
 	}
+
 	return made_value(&table, "processes")
 }
 
@@ -1354,8 +1360,8 @@ process_modules :: proc "contextless" (arguments: []Value) -> Value {
 	report := system_report() or {
 		return {}
 	}
-	_ = report
-	columns := [6]Column{integer_column("slot"), text_column("process", 32), text_column("module", 32), text_column("replaces", 32), text_column("hash_head", 16), text_column("writer", 8)}
+	_        = report
+	columns := [6]Column {integer_column("slot"), text_column("process", 32), text_column("module", 32), text_column("replaces", 32), text_column("hash_head", 16), text_column("writer", 8)}
 	table := made_table("Process_Module", columns[:]) or {
 		return fail("process_modules: the line has no room for the description")
 	}
@@ -1396,9 +1402,11 @@ show_memory :: proc "contextless" (arguments: []Value) -> Value {
 		i64(report.processors),
 	}
 	row := made_row(&table)
+
 	for value, index in values {
 		made_integer(&table, row, index, value)
 	}
+
 	return made_record(&table, "memory")
 }
 
@@ -1406,16 +1414,18 @@ list_locks :: proc "contextless" (arguments: []Value) -> Value {
 	report := system_report() or {
 		return {}
 	}
-	columns := [3]Column{text_column("lock", 16), integer_column("waits"), integer_column("takes")}
+	columns := [3]Column {text_column("lock", 16), integer_column("waits"), integer_column("takes")}
 	table := made_table("Lock", columns[:]) or {
 		return fail("locks: the line has no room for the description")
 	}
+
 	for kind in op.Lock_Kind {
 		row := made_row(&table)
 		made_text(&table, row, 0, op.LOCK_KIND_NAMES[kind])
 		made_integer(&table, row, 1, i64(report.locks[kind].waits))
 		made_integer(&table, row, 2, i64(report.locks[kind].takes))
 	}
+
 	return made_value(&table, "locks")
 }
 
@@ -1433,15 +1443,17 @@ dmesg_table_from_report :: proc "contextless" (report: ^op.Boot_Log_Report) -> V
 		return fail("dmesg: the line has no room for the description")
 	}
 	count := min(int(report.count), op.BOOT_LOG_ENTRY_CAPACITY)
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		entry := &report.entries[index]
-		row := made_row(&table)
+		row   := made_row(&table)
 		made_text(&table, row, 0, op.boot_log_section_name(entry.section))
 		made_text(&table, row, 1, op.boot_log_entry_key(entry))
 		made_text(&table, row, 2, op.boot_log_status_name(entry.status))
 		made_text(&table, row, 3, op.boot_log_entry_value(entry))
 		made_integer(&table, row, 4, i64(entry.timestamp_us))
 	}
+
 	return made_value(&table, "dmesg")
 }
 
@@ -1454,18 +1466,20 @@ show_dmesg :: proc "contextless" (arguments: []Value) -> Value {
 }
 
 hex_text :: proc "contextless" (bytes: []u8) -> string {
-	start := scratch_count
+	start    := scratch_count
 	alphabet := system.HEX_DIGITS
+
 	for b in bytes {
-		scratch_text(string([]u8{alphabet[b >> 4], alphabet[b & 0xF]}))
+		scratch_text(string([]u8 {alphabet[b >> 4], alphabet[b & 0xF]}))
 	}
+
 	return string(scratch[start:scratch_count])
 }
 
 // module_text gives the name of a module in the boot image, and the start
 // of its hash, for a sentence.
 module_text :: proc "contextless" (value: [32]u8) -> string {
-	hash := value
+	hash  := value
 	start := scratch_count
 	if entry := system.image_entry_of(image, hash); entry != nil {
 		scratch_text(system.name_of(entry.name[:]), " ")
@@ -1476,10 +1490,11 @@ module_text :: proc "contextless" (value: [32]u8) -> string {
 }
 
 list_modules :: proc "contextless" (arguments: []Value) -> Value {
-	columns := [3]Column{text_column("name", 32), size_column("size", .Bytes), text_column("hash_head", 16)}
+	columns := [3]Column {text_column("name", 32), size_column("size", .Bytes), text_column("hash_head", 16)}
 	table := made_table("Module", columns[:]) or {
 		return fail("modules: the line has no room for the description")
 	}
+
 	for &entry in system.image_entries(image) {
 		row := made_row(&table)
 		head: [16]u8
@@ -1487,6 +1502,7 @@ list_modules :: proc "contextless" (arguments: []Value) -> Value {
 		made_integer(&table, row, 1, i64(entry.size))
 		made_text(&table, row, 2, hash_head_text(&head, entry.hash))
 	}
+
 	return made_value(&table, "modules")
 }
 
@@ -1494,7 +1510,7 @@ list_modules :: proc "contextless" (arguments: []Value) -> Value {
 // the binding, the module, the count of its commands, how a call runs, and the
 // head of its hash.
 loaded_record :: proc "contextless" (binding: string, name: string, callable: int, how: string, hash: [32]u8) -> Value {
-	columns := [5]Column{text_column("binding", 32), text_column("module", 32), integer_column("commands"), text_column("call", 8), text_column("hash_head", 16)}
+	columns := [5]Column {text_column("binding", 32), text_column("module", 32), integer_column("commands"), text_column("call", 8), text_column("hash_head", 16)}
 	table := made_table("Loaded", columns[:]) or {
 		return fail(name, ": the line has no room for the description of its result")
 	}
@@ -1513,7 +1529,7 @@ loaded_record :: proc "contextless" (binding: string, name: string, callable: in
 // call runs, the module that each import names, and the module that the loader
 // gave in its place.
 list_loaded :: proc "contextless" (arguments: []Value) -> Value {
-	columns := [6]Column{text_column("binding", 32), text_column("module", 32), text_column("call", 8), text_column("imported_by", 32), text_column("in_place_of", 32), text_column("hash_head", 16)}
+	columns := [6]Column {text_column("binding", 32), text_column("module", 32), text_column("call", 8), text_column("imported_by", 32), text_column("in_place_of", 32), text_column("hash_head", 16)}
 	table := made_table("Loaded_Module", columns[:]) or {
 		return fail("loaded: the line has no room for the description")
 	}
@@ -1527,6 +1543,7 @@ list_loaded :: proc "contextless" (arguments: []Value) -> Value {
 		made_text(table, row, 4, in_place_of)
 		made_text(table, row, 5, hash_head_text(&head, hash))
 	}
+
 	for &item in loaded[:loaded_count] {
 		bname := binding_name(&item)
 		if item.service_alias {
@@ -1536,33 +1553,40 @@ list_loaded :: proc "contextless" (arguments: []Value) -> Value {
 		if item.sandbox != 0 {
 			loaded_row(&table, bname, item.name, "isolated", "", "", item.hash)
 			sandbox := &sandboxes[item.sandbox - 1]
+
 			for file in sandbox.files[1:max(sandbox.file_count, 1)] {
 				loaded_row(&table, bname, system.name_of(file.name[:]), "isolated", item.name, "", file.hash)
 			}
+
 			continue
 		}
 		loaded_row(&table, bname, item.name, "direct", "", "", item.hash)
 		placed := &space.modules[item.place]
-		for number in 0 ..< int(placed.import_count) {
+
+		for number in 0..<int(placed.import_count) {
 			record, _ := module.record(placed.file, .Imports, u32(number + 1), module.Import)
-			used := &space.modules[placed.import_places[number]]
-			loaded_row(&table, bname, module_name_of(used.hash), "direct", item.name, used.hash != record.hash ? module_name_of(record.hash) : "", used.hash)
+			used      := &space.modules[placed.import_places[number]]
+			loaded_row(&table, bname, module_name_of(used.hash), "direct", item.name, used.hash != record.hash ?module_name_of(record.hash): "", used.hash)
 		}
 	}
+
 	for &sandbox in sandboxes {
 		if sandbox.service && !sandbox.quiet {
 			has_bare := false
+
 			for &entry in commands[:command_count] {
 				if entry.handle_id == 0 && entry.run == nil && entry.sandbox != 0 && &sandboxes[entry.sandbox - 1] == &sandbox {
 					has_bare = true
 					break
 				}
 			}
+
 			if has_bare {
 				loaded_row(&table, sandbox.name, sandbox.name, "service", "", "", sandbox.hash)
 			}
 		}
 	}
+
 	return made_value(&table, "loaded")
 }
 
@@ -1571,8 +1595,8 @@ list_loaded :: proc "contextless" (arguments: []Value) -> Value {
 // and has a variable slot available before spawning any process or mapping.
 handle_binding_check :: proc "contextless" (command_name: string, module_hint: string) -> (binding: string, ok: bool) {
 	if line_binding_target == "" {
-		hint := module_hint != "" ? module_hint : "m"
-		_ = fail(command_name, " returns a module handle; bind it at the top level: ", hint, " = ", command_name, "(\"", hint, "\")")
+		hint := module_hint != "" ?module_hint: "m"
+		_     = fail(command_name, " returns a module handle; bind it at the top level: ", hint, " = ", command_name, "(\"", hint, "\")")
 		return "", false
 	}
 	binding = line_binding_target
@@ -1603,7 +1627,7 @@ names_needed_for :: proc "contextless" (file: []u8, prefix: string, prefix_recor
 	}
 	total := 0
 	if prefix_records {
-		for index in 1 ..< module.count(file, .Records) {
+		for index in 1..<module.count(file, .Records) {
 			described, ok := module.record_type(file, index)
 			if !ok || described.field_count > ARGUMENT_CAPACITY || module.record_is_fact(file, index) {
 				continue
@@ -1612,7 +1636,8 @@ names_needed_for :: proc "contextless" (file: []u8, prefix: string, prefix_recor
 		}
 	}
 	head, _ := module.header(file)
-	for index in 1 ..< module.count(file, .Exports) {
+
+	for index in 1..<module.count(file, .Exports) {
 		if index == head.entry_export {
 			continue
 		}
@@ -1622,6 +1647,7 @@ names_needed_for :: proc "contextless" (file: []u8, prefix: string, prefix_recor
 		}
 		total += len(prefix) + 1 + int(function.name_count)
 	}
+
 	return total
 }
 
@@ -1642,7 +1668,7 @@ isolate_module :: proc "contextless" (arguments: []Value) -> Value {
 // add_module validates the bound variable target and delegates to
 // add_module_internal, recording line_loaded_handle for atomic assignment.
 add_module :: proc "contextless" (name: string, isolate: bool) -> Value {
-	binding := handle_binding_check(isolate ? "isolate" : "load", name) or {
+	binding := handle_binding_check(isolate ?"isolate": "load", name) or {
 		return {}
 	}
 	line_binding_target = ""
@@ -1679,7 +1705,7 @@ add_module_internal :: proc "contextless" (name: string, isolate: bool, binding:
 		}
 		base: u64
 		number := 0
-		place := -1
+		place  := -1
 		if isolate {
 			sandbox: ^Sandbox
 			sandbox, number = sandbox_free()
@@ -1720,11 +1746,12 @@ add_module_internal :: proc "contextless" (name: string, isolate: bool, binding:
 			sandbox   = number,
 		}
 		slot.binding_count = copy(slot.binding[:], binding)
-		loaded_count += 1
+		loaded_count      += 1
 		bname := binding_name(slot)
 		commands_add(file, bname, number, base, handle_id)
-		return loaded_record(bname, slot.name, callable, isolate ? "isolated" : "direct", entry.hash), handle_id
+		return loaded_record(bname, slot.name, callable, isolate ?"isolated": "direct", entry.hash), handle_id
 	}
+
 	return fail("no module has the name ", name), 0
 }
 
@@ -1752,14 +1779,16 @@ isolate_from_memory :: proc "contextless" (arguments: []Value) -> Value {
 // constructors under `binding` with a fresh handle_id.
 isolate_from_memory_internal :: proc "contextless" (name: string, memory: system.Handle, size: i64, binding: string) -> (Value, u64) {
 	name_valid := len(name) >= 1 && len(name) < info.IMAGE_NAME_SIZE
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		character := name[index]
-		letter := character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || character == '_'
-		digit := character >= '0' && character <= '9'
+		letter    := character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || character == '_'
+		digit     := character >= '0' && character <= '9'
 		if !letter && !(digit && index > 0) {
 			name_valid = false
 		}
 	}
+
 	if !name_valid {
 		return fail("isolate_memory: \"", name, "\" is no name of a module: 1 to ", i64(info.IMAGE_NAME_SIZE - 1), " ASCII letters, digits and _, with no digit first"), 0
 	}
@@ -1815,7 +1844,7 @@ isolate_from_memory_internal :: proc "contextless" (name: string, memory: system
 		copy_end(copy_address, copy_memory)
 		return fail("isolate_memory: the module imports another module; a module from memory takes no import"), 0
 	}
-	hash := blake3.hash(file)
+	hash     := blake3.hash(file)
 	callable := callable_count(file)
 	if callable == 0 {
 		copy_end(copy_address, copy_memory)
@@ -1853,10 +1882,10 @@ isolate_from_memory_internal :: proc "contextless" (name: string, memory: system
 		sandbox   = number,
 	}
 	slot.binding_count = copy(slot.binding[:], binding)
-	loaded_count += 1
+	loaded_count      += 1
 	bname := binding_name(slot)
 	commands_add(file, bname, number, 0, handle_id)
-	system.log_fact(.Info, Module_From_Memory{size = value_kinds.Size_In_Bytes(size), module_hash = value_kinds.Hash_Field(hash), module_name = value_kinds.module_name_field(sandbox.name)})
+	system.log_fact(.Info, Module_From_Memory {size = value_kinds.Size_In_Bytes(size), module_hash = value_kinds.Hash_Field(hash), module_name = value_kinds.module_name_field(sandbox.name)})
 	return loaded_record(bname, sandbox.name, callable, "isolated", hash), handle_id
 }
 
@@ -1864,9 +1893,10 @@ isolate_from_memory_internal :: proc "contextless" (name: string, memory: system
 // name slice points into names[:], reclaiming bytes freed by unload so
 // repeated load/unload cycles never exhaust the buffer.
 names_compact :: proc "contextless" () {
-	base := uintptr(raw_data(names[:]))
-	end := base + uintptr(len(names))
+	base    := uintptr(raw_data(names[:]))
+	end     := base + uintptr(len(names))
 	written := 0
+
 	for &entry in commands[:command_count] {
 		ptr := uintptr(raw_data(entry.name))
 		if len(entry.name) > 0 && ptr >= base && ptr < end {
@@ -1874,16 +1904,19 @@ names_compact :: proc "contextless" () {
 			written += len(entry.name)
 		}
 	}
+
 	copy(names[:written], names_scratch[:written])
 	cursor := 0
+
 	for &entry in commands[:command_count] {
 		ptr := uintptr(raw_data(entry.name))
 		if len(entry.name) > 0 && ptr >= base && ptr < end {
-			length := len(entry.name)
+			length    := len(entry.name)
 			entry.name = string(names[cursor:cursor + length])
-			cursor += length
+			cursor    += length
 		}
 	}
+
 	names_count = written
 }
 
@@ -1897,7 +1930,7 @@ loaded_entry_of_record :: proc "contextless" (val: Value) -> (item: ^Loaded, ind
 		return nil, -1, false
 	}
 	bval, has_binding := field_value(val, "binding")
-	mval, has_module := field_value(val, "module")
+	mval, has_module  := field_value(val, "module")
 	if !has_binding || bval.kind != .Text || len(bval.text) == 0 || !has_module || mval.kind != .Text {
 		return nil, -1, false
 	}
@@ -1910,11 +1943,13 @@ loaded_entry_of_record :: proc "contextless" (val: Value) -> (item: ^Loaded, ind
 				if variable.module_handle == 0 {
 					return nil, -1, true
 				}
+
 				for &entry, i in loaded[:loaded_count] {
 					if entry.handle_id == variable.module_handle {
 						return &entry, i, true
 					}
 				}
+
 				return nil, -1, true
 			}
 		}
@@ -1926,10 +1961,11 @@ loaded_entry_of_record :: proc "contextless" (val: Value) -> (item: ^Loaded, ind
 // handle_id, compacts names[:], releases its sandbox or module-space slot, and
 // optionally clears the owning Variable slot.
 unload_entry_at :: proc "contextless" (index: int, clear_variable: bool) -> (binding_buf: [VARIABLE_NAME_SIZE]u8, binding_len: int, mod_buf: [info.IMAGE_NAME_SIZE]u8, mod_len: int, removed: int, memory: string, ok: bool) {
-	item := loaded[index]
+	item       := loaded[index]
 	binding_len = copy(binding_buf[:], binding_name(&item))
-	mod_len = copy(mod_buf[:], item.name)
-	kept := 0
+	mod_len     = copy(mod_buf[:], item.name)
+	kept       := 0
+
 	for &entry in commands[:command_count] {
 		if entry.handle_id == item.handle_id {
 			if entry.record == 0 {
@@ -1940,6 +1976,7 @@ unload_entry_at :: proc "contextless" (index: int, clear_variable: bool) -> (bin
 		commands[kept] = entry
 		kept += 1
 	}
+
 	command_count = kept
 	names_compact()
 
@@ -1948,12 +1985,14 @@ unload_entry_at :: proc "contextless" (index: int, clear_variable: bool) -> (bin
 		// Disconnect the underlying service sandbox only when no other handle
 		// or bare service command references it.
 		still_used := false
+
 		for &other, oi in loaded[:loaded_count] {
 			if oi != index && other.sandbox == item.sandbox {
 				still_used = true
 				break
 			}
 		}
+
 		if !still_used {
 			for &entry in commands[:command_count] {
 				if entry.sandbox == item.sandbox {
@@ -1966,7 +2005,7 @@ unload_entry_at :: proc "contextless" (index: int, clear_variable: bool) -> (bin
 			sandbox := &sandboxes[item.sandbox - 1]
 			service_disconnect(sandbox)
 			sandbox^ = {}
-			memory = "disconnected service"
+			memory   = "disconnected service"
 		} else {
 			memory = "removed handle alias"
 		}
@@ -1983,7 +2022,7 @@ unload_entry_at :: proc "contextless" (index: int, clear_variable: bool) -> (bin
 			system.close(sandbox.module_memory)
 		}
 		sandbox^ = {}
-		memory = "its sandboxed process stopped"
+		memory   = "its sandboxed process stopped"
 	} else if item.place >= 0 {
 		// A module that another module imports stays: one copy for all.
 		// An import that no other module uses leaves with the module.
@@ -1999,7 +2038,7 @@ unload_entry_at :: proc "contextless" (index: int, clear_variable: bool) -> (bin
 		for &variable in variables {
 			if variable.module_handle == item.handle_id {
 				variable_memory_end(&variable)
-				variable.name_count = 0
+				variable.name_count    = 0
 				variable.module_handle = 0
 			}
 		}
@@ -2014,6 +2053,7 @@ unload_handle_id :: proc "contextless" (handle_id: u64, clear_variable := false)
 	if handle_id == 0 {
 		return
 	}
+
 	for &item, index in loaded[:loaded_count] {
 		if item.handle_id == handle_id {
 			_, _, _, _, _, _, _ = unload_entry_at(index, clear_variable)
@@ -2036,7 +2076,7 @@ unload_module :: proc "contextless" (arguments: []Value) -> Value {
 	if !ok {
 		return {}
 	}
-	columns := [4]Column{text_column("binding", 32), text_column("module", 32), integer_column("commands"), text_column("memory", 40)}
+	columns := [4]Column {text_column("binding", 32), text_column("module", 32), integer_column("commands"), text_column("memory", 40)}
 	table := made_table("Unloaded", columns[:]) or {
 		return fail(string(mod_buf[:mod_len]), ": the line has no room for the description of its result")
 	}
@@ -2052,11 +2092,13 @@ unload_module :: proc "contextless" (arguments: []Value) -> Value {
 // can call.
 callable_count :: proc "contextless" (file: []u8) -> (callable: int) {
 	head, _ := module.header(file)
-	for index in 1 ..< module.count(file, .Exports) {
+
+	for index in 1..<module.count(file, .Exports) {
 		if function, ok := module.function(file, index); ok && index != head.entry_export && callable_by_console(file, function) {
 			callable += 1
 		}
 	}
+
 	return callable
 }
 
@@ -2065,11 +2107,13 @@ callable_count :: proc "contextless" (file: []u8) -> (callable: int) {
 // that commands_add can take, at most.
 record_command_count :: proc "contextless" (file: []u8) -> int {
 	count := 0
-	for index in 1 ..< module.count(file, .Records) {
+
+	for index in 1..<module.count(file, .Records) {
 		if !module.record_is_fact(file, index) {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -2082,7 +2126,8 @@ record_command_count :: proc "contextless" (file: []u8) -> int {
 //   handle_id: 0 for bare service connections, non-zero for bound handles.
 commands_add :: proc "contextless" (file: []u8, prefix: string, sandbox: int, base: u64, handle_id: u64 = 0) {
 	head, _ := module.header(file)
-	for index in 1 ..< module.count(file, .Records) {
+
+	for index in 1..<module.count(file, .Records) {
 		described, ok := module.record_type(file, index)
 		// A fact type is read through facts(), never made by hand: it is
 		// no command, and takes no room of the commands.
@@ -2090,23 +2135,24 @@ commands_add :: proc "contextless" (file: []u8, prefix: string, sandbox: int, ba
 			continue
 		}
 		raw_name := module.string_at(file, described.name_offset, described.name_count)
-		item := &commands[command_count]
+		item     := &commands[command_count]
 		item^ = {
-			name            = raw_name,
-			about           = "make a record from its fields",
+			name  = raw_name,
+			about = "make a record from its fields",
 			parameter_count = int(described.field_count),
-			result          = .Record,
-			file            = file,
-			record          = index,
-			sandbox         = sandbox, // The owner of the command. A record has no call.
-			handle_id       = handle_id,
+			result    = .Record,
+			file      = file,
+			record    = index,
+			sandbox   = sandbox, // The owner of the command. A record has no call.
+			handle_id = handle_id,
 		}
 		item.function.result_detail = index
 		// record_type refused a field of no type; the border reads each
 		// byte again, and a record with such a field is no command.
 		fields_known := true
-		for number in 0 ..< described.field_count {
-			field, _ := module.field(file, described, number)
+
+		for number in 0..<described.field_count {
+			field, _      := module.field(file, described, number)
 			kind, kind_ok := kind_of_type_word(field.type)
 			// A hash is a Bytes field: the console has no value of a hash
 			// to type, so a record with one is no command.
@@ -2114,10 +2160,11 @@ commands_add :: proc "contextless" (file: []u8, prefix: string, sandbox: int, ba
 				fields_known = false
 				break
 			}
-			item.parameters[number] = kind
+			item.parameters[number]      = kind
 			item.parameter_names[number] = module.string_at(file, field.name_offset, field.name_count)
 			item.function.parameter_details[number] = field.detail
 		}
+
 		if !fields_known {
 			continue
 		}
@@ -2129,12 +2176,13 @@ commands_add :: proc "contextless" (file: []u8, prefix: string, sandbox: int, ba
 			if existing := command_find(candidate); existing != nil && existing.run != nil {
 				continue
 			}
-			item.name = candidate
+			item.name    = candidate
 			names_count += len(item.name)
 		}
 		command_count += 1
 	}
-	for index in 1 ..< module.count(file, .Exports) {
+
+	for index in 1..<module.count(file, .Exports) {
 		address, has_address := module.export_address(file, uintptr(base), index)
 		if !has_address || index == head.entry_export {
 			continue
@@ -2155,7 +2203,7 @@ commands_add :: proc "contextless" (file: []u8, prefix: string, sandbox: int, ba
 			if existing := command_find(candidate); existing != nil && existing.run != nil {
 				continue
 			}
-			item.name = candidate
+			item.name    = candidate
 			names_count += len(item.name)
 		}
 		if sandbox != 0 {
@@ -2182,19 +2230,20 @@ export_command_make :: proc "contextless" (item: ^Command, file: []u8, index: u3
 		return false
 	}
 	item^ = {
-		name            = module.string_at(file, function.name_offset, function.name_count),
-		about           = module.string_at(file, function.about_offset, function.about_count),
+		name  = module.string_at(file, function.name_offset, function.name_count),
+		about = module.string_at(file, function.about_offset, function.about_count),
 		parameter_count = int(function.parameter_count),
-		result          = result_kind,
-		export          = index,
-		function        = function,
-		file            = file,
+		result   = result_kind,
+		export   = index,
+		function = function,
+		file     = file,
 	}
+
 	for word, parameter in function.parameters[:function.parameter_count] {
 		kind := kind_of_type_word(word) or {
 			return false
 		}
-		item.parameters[parameter] = kind
+		item.parameters[parameter]      = kind
 		item.parameter_names[parameter] = module.string_at(file, function.parameter_names[parameter], u32(function.parameter_name_counts[parameter]))
 		// The description of the export states what its number counts,
 		// as a built-in command states it in `command`. A detail out of
@@ -2204,11 +2253,12 @@ export_command_make :: proc "contextless" (item: ^Command, file: []u8, index: u3
 			item.parameter_units[parameter], _ = value_kinds.integer_unit_of_detail(function.parameter_details[parameter])
 		}
 	}
+
 	// The table of error details is the last parameter: the console
 	// gives it, and the command shows the parameters before it.
 	if details_index, has_details := module.error_details_parameter(file, function); has_details {
 		item.details_parameter = details_index + 1
-		item.parameter_count = details_index
+		item.parameter_count   = details_index
 	}
 	return true
 }
@@ -2220,8 +2270,8 @@ export_command_make :: proc "contextless" (item: ^Command, file: []u8, index: u3
 // call the service. It names the file of the process by its hash: the console
 // reads the descriptions there.
 connect_service :: proc "contextless" (arguments: []Value) -> Value {
-	name := arguments[0].text
-	bound := line_binding_target != ""
+	name    := arguments[0].text
+	bound   := line_binding_target != ""
 	binding := ""
 	if bound {
 		ok: bool
@@ -2234,6 +2284,7 @@ connect_service :: proc "contextless" (arguments: []Value) -> Value {
 	line_records_try_again()
 	sandbox: ^Sandbox
 	number := 0
+
 	for &item, index in sandboxes {
 		if !item.service || item.name != name {
 			continue
@@ -2241,18 +2292,20 @@ connect_service :: proc "contextless" (arguments: []Value) -> Value {
 		// Already connected with commands.
 		if !item.quiet {
 			if entry := system.image_entry_of(image, item.hash); entry != nil {
-				file := image[entry.offset:][:entry.size]
+				file     := image[entry.offset:][:entry.size]
 				callable := callable_count(file)
 				if !bound {
 					// If it was connected only via a bound alias earlier, ensure
 					// bare `service.*` commands exist now.
 					has_bare := false
+
 					for &cmd in commands[:command_count] {
 						if cmd.handle_id == 0 && cmd.run == nil && cmd.sandbox == index + 1 {
 							has_bare = true
 							break
 						}
 					}
+
 					if !has_bare {
 						needed := names_needed_for(file, item.name, false)
 						if command_count + callable + record_command_count(file) > COMMAND_CAPACITY || len(names) - names_count < needed {
@@ -2270,16 +2323,16 @@ connect_service :: proc "contextless" (arguments: []Value) -> Value {
 				next_module_handle_id += 1
 				slot := &loaded[loaded_count]
 				slot^ = {
-					handle_id     = handle_id,
-					hash          = entry.hash,
-					name          = item.name,
-					file          = file,
-					place         = -1,
-					sandbox       = index + 1,
+					handle_id = handle_id,
+					hash      = entry.hash,
+					name      = item.name,
+					file      = file,
+					place     = -1,
+					sandbox   = index + 1,
 					service_alias = true,
 				}
 				slot.binding_count = copy(slot.binding[:], binding)
-				loaded_count += 1
+				loaded_count      += 1
 				bname := binding_name(slot)
 				commands_add(file, bname, index + 1, 0, handle_id)
 				line_loaded_handle = handle_id
@@ -2290,6 +2343,7 @@ connect_service :: proc "contextless" (arguments: []Value) -> Value {
 		// The console connected for itself: the commands come now.
 		sandbox, number = &item, index + 1
 	}
+
 	fresh := sandbox == nil
 	if fresh {
 		sandbox, number = sandbox_free()
@@ -2310,11 +2364,12 @@ connect_service :: proc "contextless" (arguments: []Value) -> Value {
 				return fail("cannot connect to ", name, ": the service stopped, or did not open the connection before the hang bound of ", i64(system.ANSWER_BOUND_MILLISECONDS / 1000), " s")
 			}
 			if refused.kind == 0 {
-				return fail("cannot connect to ", name, ": ", outcome == .Deadline_Passed_During_The_Call ? "the root service did not answer" : "the call ring or the call region does not map")
+				return fail("cannot connect to ", name, ": ", outcome == .Deadline_Passed_During_The_Call ?"the root service did not answer": "the call ring or the call region does not map")
 			}
 			return fail_root(scratch_text("cannot connect to ", name, ": "), refused)
 		}
 	}
+
 	for &entry in system.image_entries(image) {
 		if entry.hash != sandbox.hash || entry.offset > u64(len(image)) || entry.size > u64(len(image)) - entry.offset {
 			continue
@@ -2324,30 +2379,30 @@ connect_service :: proc "contextless" (arguments: []Value) -> Value {
 			break
 		}
 		callable := callable_count(file)
-		prefix := bound ? binding : system.name_of(entry.name[:])
-		needed := names_needed_for(file, prefix, bound)
+		prefix   := bound ?binding: system.name_of(entry.name[:])
+		needed   := names_needed_for(file, prefix, bound)
 		if callable == 0 || (bound && loaded_count == LOADED_CAPACITY) || command_count + callable + record_command_count(file) > COMMAND_CAPACITY || len(names) - names_count < needed {
 			service_disconnect(sandbox)
 			sandbox^ = {}
-			return fail("the service ", name, callable == 0 ? " exports no command" : ": no room for its commands")
+			return fail("the service ", name, callable == 0 ?" exports no command": ": no room for its commands")
 		}
-		sandbox.name = system.name_of(entry.name[:]) // The text of the line does not stay.
+		sandbox.name  = system.name_of(entry.name[:]) // The text of the line does not stay.
 		sandbox.quiet = false
 		if bound {
 			handle_id := next_module_handle_id
 			next_module_handle_id += 1
 			slot := &loaded[loaded_count]
 			slot^ = {
-				handle_id     = handle_id,
-				hash          = entry.hash,
-				name          = sandbox.name,
-				file          = file,
-				place         = -1,
-				sandbox       = number,
+				handle_id = handle_id,
+				hash      = entry.hash,
+				name      = sandbox.name,
+				file      = file,
+				place     = -1,
+				sandbox   = number,
 				service_alias = true,
 			}
 			slot.binding_count = copy(slot.binding[:], binding)
-			loaded_count += 1
+			loaded_count      += 1
 			bname := binding_name(slot)
 			commands_add(file, bname, number, 0, handle_id)
 			line_loaded_handle = handle_id
@@ -2356,6 +2411,7 @@ connect_service :: proc "contextless" (arguments: []Value) -> Value {
 		commands_add(file, sandbox.name, number, 0, 0)
 		return loaded_record(sandbox.name, sandbox.name, callable, "service", entry.hash)
 	}
+
 	service_disconnect(sandbox)
 	sandbox^ = {}
 	return fail("the boot image has no file with the hash of the process ", name)
@@ -2364,8 +2420,8 @@ connect_service :: proc "contextless" (arguments: []Value) -> Value {
 // root_refusal_text gives the sentence of the error record of a completion
 // of the root ring that failed.
 root_refusal_text :: proc "contextless" (buffer: []u8, completion: ring.Record) -> string {
-	error := errors.completion_record(completion.values)
-	writer := system.Writer{buffer = buffer}
+	error  := errors.completion_record(completion.values)
+	writer := system.Writer {buffer = buffer}
 	system.ring_error_text(&writer, &error, "root", root_ring.root_command_name(error.operation), root_ring.root_argument_name(error.operation, error.argument))
 	return system.written(&writer)
 }
@@ -2388,7 +2444,7 @@ service_connect :: proc "contextless" (sandbox: ^Sandbox, refused: ^ring.Record 
 		// root ring closes any late Connect handles without holding the
 		// console.
 		if requests.head != nil {
-			connect_tag := request_count
+			connect_tag   := request_count
 			request_count += 1
 			system.connect_abandon(&requests, &abandoned_connects, connect_tag, request_count, system.name_pack(sandbox.name))
 		}
@@ -2402,20 +2458,20 @@ service_connect :: proc "contextless" (sandbox: ^Sandbox, refused: ^ring.Record 
 		}
 		return outcome
 	}
-	sandbox.process = system.Handle(completion.values[0])
-	sandbox.ring_memory = system.Handle(completion.values[1])
+	sandbox.process       = system.Handle(completion.values[0])
+	sandbox.ring_memory   = system.Handle(completion.values[1])
 	sandbox.region_memory = system.Handle(completion.values[2])
-	hash := transmute([32]u8)[4]u64{completion.values[3], completion.values[4], completion.values[5], completion.values[6]}
-	calls, ring_status := system.ring_open(sandbox.ring_memory, receive_handles = true)
+	hash := transmute([32]u8)[4]u64 {completion.values[3], completion.values[4], completion.values[5], completion.values[6]}
+	calls, ring_status   := system.ring_open(sandbox.ring_memory, receive_handles = true)
 	bytes, region_status := system.memory_map(sandbox.region_memory)
 	sandbox.ring = calls
 	// A refused handle has no pages: the region is empty.
 	region_pages, _ := system.memory_size(sandbox.region_memory)
-	sandbox.region = ([^]u8)(bytes)[:region_status == .Succeeded ? region_pages * system.PAGE_SIZE : 0]
+	sandbox.region   = ([^]u8)(bytes)[:region_status == .Succeeded ?region_pages * system.PAGE_SIZE:0]
 	// After the first connection, the commands are those of one file.
 	if ring_status != .Succeeded || region_status != .Succeeded {
 		service_disconnect(sandbox)
-		return system.own_operation_outcome(ring_status != .Succeeded ? ring_status : region_status)
+		return system.own_operation_outcome(ring_status != .Succeeded ?ring_status: region_status)
 	}
 	// After the first connection, the module is the module of the commands.
 	if sandbox.hash != {} && sandbox.hash != hash {
@@ -2465,6 +2521,7 @@ services_check :: proc "contextless" () {
 			}
 		}
 	}
+
 	stream_owners_check()
 }
 
@@ -2484,6 +2541,7 @@ callable_by_console :: proc "contextless" (file: []u8, function: module.Function
 		}
 	}
 	details_index, has_details := module.error_details_parameter(file, function)
+
 	for word, index in function.parameters[:function.parameter_count] {
 		direction := module.direction_of_word(function.parameter_directions[index]) or {
 			return false
@@ -2517,6 +2575,7 @@ callable_by_console :: proc "contextless" (file: []u8, function: module.Function
 			}
 		}
 	}
+
 	// The console names the members of each enum and the palette calls
 	// each getter: an enum or a getter that breaks a rule of the format
 	// makes the export not callable.
@@ -2529,11 +2588,13 @@ callable_by_console :: proc "contextless" (file: []u8, function: module.Function
 	if !lex_parser.name_valid(module.string_at(file, function.name_offset, function.name_count)) {
 		return false
 	}
-	for index in 0 ..< int(function.parameter_count) {
+
+	for index in 0..<int(function.parameter_count) {
 		if !lex_parser.name_valid(module.string_at(file, function.parameter_names[index], u32(function.parameter_name_counts[index]))) {
 			return false
 		}
 	}
+
 	return isolated.directions_valid(function)
 }
 
@@ -2551,10 +2612,11 @@ type_text_of_field :: proc "contextless" (file: []u8, field: module.Field) -> st
 // order of the description.
 record_build :: proc "contextless" (item: ^Command, arguments: []Value) -> Value {
 	described, _ := module.record_type(item.file, item.record)
-	bytes := scratch_bytes(int(described.size))
+	bytes        := scratch_bytes(int(described.size))
 	if bytes == nil {
 		return fail("the line has too many records")
 	}
+
 	for argument, number in arguments {
 		field, _ := module.field(item.file, described, u32(number))
 		if field.type == u8(module.Type.Text) {
@@ -2568,6 +2630,7 @@ record_build :: proc "contextless" (item: ^Command, arguments: []Value) -> Value
 			module.field_integer_set(bytes, field, argument.integer)
 		}
 	}
+
 	return {kind = .Record, record = bytes, file = item.file, detail = item.record}
 }
 
@@ -2586,22 +2649,23 @@ call_export :: proc "contextless" (item: ^Command, arguments: []Value) -> Value 
 	// memory of the value. A Change table changes it in place: a variable
 	// holds the changed rows after the call.
 	places: [ARGUMENT_CAPACITY]module.Table_Place
+
 	for &argument, index in arguments {
 		// The word of the value in the call form: an optional parameter
 		// has its Presence word before it, and one that the line leaves
 		// out gives Absent and 0.
 		word := module.parameter_word_index(item.function, index)
 		if module.parameter_optional(item.function, index) {
-			integers[word - 1] = u64(argument.kind == .None ? module.Presence.Absent : module.Presence.Given)
+			integers[word - 1] = u64(argument.kind == .None ?module.Presence.Absent: module.Presence.Given)
 			if argument.kind == .None {
 				continue
 			}
 		}
 		if index < int(item.parameter_count) && (item.parameters[index] == .Table || item.parameters[index] == .Bytes) {
-			bytes := argument.kind == .Text ? transmute([]u8)argument.text : argument.record
-			size, _, _ := isolated.table_record(item.file, u8(type_of_kind(item.parameters[index])), item.function.parameter_details[index])
-			count := u64(len(bytes)) / max(size, 1)
-			places[index] = {address = u64(uintptr(raw_data(bytes))), count = count, capacity = count}
+			bytes         := argument.kind == .Text ? transmute([]u8) argument.text: argument.record
+			size, _, _    := isolated.table_record(item.file, u8(type_of_kind(item.parameters[index])), item.function.parameter_details[index])
+			count         := u64(len(bytes)) / max(size, 1)
+			places[index]  = {address = u64(uintptr(raw_data(bytes))), count = count, capacity = count}
 			integers[word] = u64(uintptr(&places[index]))
 			continue
 		}
@@ -2618,6 +2682,7 @@ call_export :: proc "contextless" (item: ^Command, arguments: []Value) -> Value 
 			integers[word] = u64(argument.integer)
 		}
 	}
+
 	// The table of error details: the last parameter, after those of the
 	// input. The export appends to it only when it fails.
 	details: [ERROR_DETAILS_CAPACITY]errors.Error_Record
@@ -2633,7 +2698,7 @@ call_export :: proc "contextless" (item: ^Command, arguments: []Value) -> Value 
 	record: []u8
 	if item.result == .Record {
 		described, _ := module.record_type(item.file, item.function.result_detail)
-		record = scratch_bytes(int(described.size))
+		record        = scratch_bytes(int(described.size))
 		if record == nil {
 			return fail("the line has too many records")
 		}
@@ -2670,7 +2735,7 @@ call_export :: proc "contextless" (item: ^Command, arguments: []Value) -> Value 
 				error = unreadable
 			}
 			error.operation = i64(item.export)
-			result := export_failure(item, &error, outcome)
+			result         := export_failure(item, &error, outcome)
 			failure_details_set(details[:], details_place.count)
 			return result
 		}
@@ -2774,7 +2839,7 @@ sandbox_files :: proc "contextless" (sandbox: ^Sandbox, file: []u8) -> bool {
 	if sandbox.module_memory != 0 {
 		// A module from memory is the one file: isolate_memory refused a
 		// module with an import.
-		sandbox.files[0] = &sandbox.module_entry
+		sandbox.files[0]   = &sandbox.module_entry
 		sandbox.file_count = 1
 	} else {
 		sandbox.file_count = system.source_closure(source, file, &sandbox.files)
@@ -2796,20 +2861,22 @@ sandbox_files :: proc "contextless" (sandbox: ^Sandbox, file: []u8) -> bool {
 	page := ([^]u8)(address)[:system.PAGE_SIZE]
 	(^info.Image_Header)(address)^ = info.image_header_of(u32(sandbox.file_count), 0)
 	entries := ([^]info.Image_Entry)(raw_data(page[size_of(info.Image_Header):]))[:sandbox.file_count]
-	offset := u64(system.PAGE_SIZE)
+	offset  := u64(system.PAGE_SIZE)
+
 	for item, index in sandbox.files[:sandbox.file_count] {
 		if item.offset % system.PAGE_SIZE != 0 {
 			system.close(sandbox.files_memory)
 			return false
 		}
-		entries[index] = item^
+		entries[index]        = item^
 		entries[index].offset = offset
 		sandbox.file_offsets[index] = offset
 		offset += (item.size + system.PAGE_SIZE - 1) / system.PAGE_SIZE * system.PAGE_SIZE
 	}
-	sandbox.files_size = offset
+
+	sandbox.files_size         = offset
 	sandbox.replacement_offset = u64(list_size + 7) &~ 7
-	sandbox.replacement_count = u64(len(source.replacements))
+	sandbox.replacement_count  = u64(len(source.replacements))
 	copy(([^]module.Replacement)(raw_data(page[sandbox.replacement_offset:]))[:len(source.replacements)], source.replacements)
 	return true
 }
@@ -2830,15 +2897,16 @@ sandbox_start :: proc "contextless" (sandbox: ^Sandbox) -> call_outcome.Call_Out
 	sandbox.ring.head^ = {}
 	grants: [op.CONTEXT_HANDLES]system.Grant
 	values: [op.CONTEXT_VALUES]u64
-	grants[isolated.GRANT_RING] = {sandbox.ring_memory, {.Read, .Write}}
+	grants[isolated.GRANT_RING]   = {sandbox.ring_memory, {.Read, .Write}}
 	grants[isolated.GRANT_REGION] = {sandbox.region_memory, {.Read, .Write}}
-	if !development_console do grants[op.CONTEXT_LOG] = {system.context_record().handles[op.CONTEXT_LOG], {.Write}}
+	if !development_console do grants[op.CONTEXT_LOG] = { system.context_record().handles[op.CONTEXT_LOG], { .Write } }
 	values[isolated.VALUE_FILE_ADDRESS] = isolated.FILE_ADDRESS
-	values[isolated.VALUE_FILE_SIZE] = sandbox.files_size
+	values[isolated.VALUE_FILE_SIZE]    = sandbox.files_size
 	values[isolated.VALUE_REPLACEMENT_OFFSET] = sandbox.replacement_offset
-	values[isolated.VALUE_REPLACEMENT_COUNT] = sandbox.replacement_count
+	values[isolated.VALUE_REPLACEMENT_COUNT]  = sandbox.replacement_count
 	mappings: [FILE_CAPACITY + 1]system.Mapping
 	mappings[0] = {memory = sandbox.files_memory, address = isolated.FILE_ADDRESS}
+
 	for item, index in sandbox.files[:sandbox.file_count] {
 		source_memory := image_memory
 		if sandbox.module_memory != 0 {
@@ -2846,17 +2914,18 @@ sandbox_start :: proc "contextless" (sandbox: ^Sandbox) -> call_outcome.Call_Out
 		}
 		mappings[index + 1] = {memory = source_memory, address = isolated.FILE_ADDRESS + sandbox.file_offsets[index], first = item.offset / system.PAGE_SIZE, page_count = (item.size + system.PAGE_SIZE - 1) / system.PAGE_SIZE}
 	}
+
 	status: call_outcome.Call_Outcome
 	load_error = {}
 	// Keep the initial reserve for the host, module, stack and call region.
 	// The catalog copy and parsing pools grow under the shared parent budget.
-	sandbox_budget := system.Budget_Amounts{pages = 512, processes = 1, threads = 1, processor = 500_000, log_records = SANDBOX_LOG_RECORDS}
+	sandbox_budget := system.Budget_Amounts {pages = 512, processes = 1, threads = 1, processor = 500_000, log_records = SANDBOX_LOG_RECORDS}
 	if sandbox.name == "declaration_eval" {
 		bounds, read := system.budget_read_pages()
 		if read != .Succeeded do return read
 		sandbox_budget.limit_pages = max(bounds.reserved, bounds.limit)
 	}
-	host := development_console ? development_host : system.image_find(image, "host")
+	host := development_console ?development_host: system.image_find(image, "host")
 	sandbox.process, status = system.process_start(host, sandbox.name, grants, random.values_with_seed(&process_generator, values), sandbox_budget, mappings[:sandbox.file_count + 1], &prepared)
 	if status != .Succeeded {
 		return status
@@ -2905,11 +2974,14 @@ fail_load :: proc "contextless" (what: string, name: string) -> Value {
 		}
 		system.load_error_text(&writer, record)
 		text := system.written(&writer)
+
 		for len(text) > 0 {
 			end := 0
+
 			for end < len(text) && text[end] != '\n' {
 				end += 1
 			}
+
 			fail_note(text[:end])
 			text = text[min(end + 1, len(text)):]
 		}
@@ -2917,11 +2989,13 @@ fail_load :: proc "contextless" (what: string, name: string) -> Value {
 	load_error_lines(&load_error, 0, 0)
 	if load_details.count >= 2 {
 		shown := min(load_details.count, load_details.capacity)
+
 		for &detail, index in load_detail_records[:shown] {
 			load_error_lines(&detail, u64(index + 1), load_details.count)
 		}
+
 		buffer: [128]u8
-		writer := system.Writer{buffer = buffer[:]}
+		writer := system.Writer {buffer = buffer[:]}
 		system.error_details_rest_text(&writer, shown, load_details.count)
 		if rest := system.written(&writer); rest != "" {
 			fail_note(rest)
@@ -2938,8 +3012,8 @@ fail_load :: proc "contextless" (what: string, name: string) -> Value {
 fault_print :: proc "contextless" (report: ^op.Stop_Report) {
 	if report.module.size != 0 {
 		buffer: [256]u8
-		writer := system.Writer{buffer = buffer[:]}
-		named := false
+		writer := system.Writer {buffer = buffer[:]}
+		named  := false
 		if entry := system.image_entry_of(image, report.module.hash); entry != nil && debug_names.image != nil {
 			named = system.place_write(&writer, system.debug_object_of(&debug_names, report.module.hash), report.instruction - report.module.base, system.name_of(entry.name[:]), false)
 		}
@@ -2952,12 +3026,13 @@ fault_print :: proc "contextless" (report: ^op.Stop_Report) {
 			fail_note(module_text(report.module.hash), " runs in place of ", module_text(report.module.replaces))
 		}
 	}
+
 	// The stack trace: the instruction, then the return address of each call.
 	for &frame, number in report.frames[:min(report.frame_count, op.STOP_FRAME_CAPACITY)] {
 		buffer: [256]u8
-		writer := system.Writer{buffer = buffer[:]}
+		writer := system.Writer {buffer = buffer[:]}
 		system.frame_text(&writer, image, &debug_names, &frame, number)
-		fail_note("frame ", u64(number), ": ", system.written(&writer), number == 0 ? ", the instruction" : "")
+		fail_note("frame ", u64(number), ": ", system.written(&writer), number == 0 ?", the instruction": "")
 	}
 }
 
@@ -2976,13 +3051,13 @@ sandbox_end :: proc "contextless" (sandbox: ^Sandbox) {
 // that failed: the sentence of the record, and the record itself with the
 // names of the export and of its parameters, from the description.
 export_failure :: proc "contextless" (item: ^Command, error: ^errors.Error_Record, outcome: call_outcome.Call_Outcome) -> Value {
-	already := failed
+	already  := failed
 	argument := ""
 	if error.argument >= 1 && error.argument <= i64(item.parameter_count) {
 		argument = item.parameter_names[error.argument - 1]
 	}
 	buffer: [240]u8
-	writer := system.Writer{buffer = buffer[:]}
+	writer := system.Writer {buffer = buffer[:]}
 	system.call_failure_text(&writer, outcome, error, item.name, argument)
 	result := fail(system.written(&writer))
 	if !already {
@@ -3066,24 +3141,26 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, downloa
 			load_details.count = 0 // A call host gives no details of its load.
 			return fail_load("cannot start a sandboxed process for ", sandbox.name)
 		}
-		return fail(sandbox.service ? "no service runs with the name " : "cannot start a sandboxed process for ", sandbox.name)
+		return fail(sandbox.service ?"no service runs with the name ": "cannot start a sandboxed process for ", sandbox.name)
 	}
 	line_records_call_begins(sandbox.name)
 	encoded: [ARGUMENT_CAPACITY]isolated.Argument
+
 	for argument, index in arguments {
-		encoded[index] = {integer = u64(argument.integer), text = transmute([]u8)argument.text, record = argument.record}
+		encoded[index] = {integer = u64(argument.integer), text = transmute([]u8) argument.text, record = argument.record}
 		// An optional parameter that the line leaves out: Absent.
 		if module.parameter_optional(item.function, index) {
-			encoded[index].presence = argument.kind == .None ? .Absent : .Given
+			encoded[index].presence = argument.kind == .None ? .Absent: .Given
 		}
 		// A Table or Bytes parameter: the records go into the call region,
 		// and those of a Change table come back.
 		if item.parameters[index] == .Table || item.parameters[index] == .Bytes {
-			bytes := argument.kind == .Text ? transmute([]u8)argument.text : argument.record
+			bytes      := argument.kind == .Text ? transmute([]u8) argument.text: argument.record
 			size, _, _ := isolated.table_record(item.file, u8(type_of_kind(item.parameters[index])), item.function.parameter_details[index])
 			encoded[index].table = {records = bytes, count = u64(len(bytes)) / max(size, 1)}
 		}
 	}
+
 	// The table of error details: the last parameter, after those of the
 	// input. Its places are reserved in the call region; the details come
 	// back when the export fails.
@@ -3091,7 +3168,7 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, downloa
 	details: [ERROR_DETAILS_CAPACITY]errors.Error_Record
 	if item.details_parameter != 0 {
 		encoded[parameter_total] = {table = {records = ([^]u8)(&details[0])[:size_of(details)], count = 0}}
-		parameter_total += 1
+		parameter_total         += 1
 	}
 	// The handles: the other process receives a copy of each one, with the
 	// rights of the description, through the call ring.
@@ -3132,14 +3209,15 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, downloa
 			return fail(item.name, ": the root service did not authorize the download from ", download_host)
 		}
 	}
-	if !system.send(&sandbox.ring.commands, ring.Record{kind = item.export, tag = sandbox.calls, values = {0 = offset, 1 = size}}) {
+	if !system.send(&sandbox.ring.commands, ring.Record { kind = item.export, tag = sandbox.calls, values = { 0 = offset, 1 = size } }) {
 		sandbox_end(sandbox)
-		return fail("the call ring of ", sandbox.name, " is full: the console ", sandbox.service ? "closed the connection" : "stopped the process")
+		return fail("the call ring of ", sandbox.name, " is full: the console ", sandbox.service ?"closed the connection": "stopped the process")
 	}
 	// The log records that the process writes show under the line while
 	// the call runs: the console reads them at this interval, never before
 	// the first look at the answer.
 	records_due := system.time() + STATUS_INTERVAL
+
 	for {
 		if system.time() >= records_due {
 			line_records_show_during(item.sandbox)
@@ -3147,9 +3225,10 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, downloa
 		}
 		// The stop of the call host is an event.
 		wait := system.wait_begin()
+
 		// The other side writes this queue: read a bounded number of records,
 		// and ignore each one that does not answer this call.
-		for _ in 0 ..< ring.CAPACITY {
+		for _ in 0..<ring.CAPACITY {
 			completion := system.receive(&sandbox.ring.completions) or {
 				break
 			}
@@ -3176,7 +3255,7 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, downloa
 				details_wrong := false
 				if item.details_parameter != 0 {
 					problem, parameter := isolated.error_details_return(item.file, item.function, encoded[:parameter_total], sandbox.region, offset)
-					details_wrong = problem != .None
+					details_wrong       = problem != .None
 					if details_wrong {
 						// The record says what was unreadable, as
 						// system.call_isolated says it.
@@ -3184,7 +3263,7 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, downloa
 						error.operation = i64(item.export)
 					}
 				}
-				result := export_failure(item, &error, details_wrong ? .Answer_Unreadable : outcome)
+				result := export_failure(item, &error, details_wrong ? .Answer_Unreadable: outcome)
 				if details_wrong {
 					fail_note("the process ", sandbox.name, " gave a wrong count for the table of error details: the details are missing")
 				} else if item.details_parameter != 0 {
@@ -3194,7 +3273,7 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, downloa
 			}
 			// The rows of a Change table come back into the memory of the value.
 			if problem, parameter := isolated.tables_return(item.file, item.function, encoded[:parameter_total], sandbox.region, offset); problem != .None {
-				name := parameter >= 1 && parameter <= item.parameter_count ? item.parameter_names[parameter - 1] : "of error details"
+				name := parameter >= 1 && parameter <= item.parameter_count ?item.parameter_names[parameter - 1]: "of error details"
 				return fail("the process ", sandbox.name, " gave a wrong count for the table ", name)
 			}
 			switch item.result {
@@ -3220,7 +3299,7 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, downloa
 				// The other process wrote the records and the count:
 				// read no more than the buffer, and copy the records
 				// out of the call region.
-				described, _ := module.record_type(item.file, item.function.result_detail)
+				described, _   := module.record_type(item.file, item.function.result_detail)
 				rows, complete := isolated.result_table(sandbox.region, buffer, u64(value), u64(described.size))
 				if !complete {
 					return fail("the result of ", item.name, " has ", u64(value), " records; ", i64(len(rows) / int(max(described.size, 1))), " fit in the call region")
@@ -3242,11 +3321,12 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, downloa
 			}
 			return {}
 		}
+
 		if state, cause, outcome := system.process_state(sandbox.process); state == .Stopped {
 			report := system.process_stop_report(sandbox.process)
 			sandbox_end(sandbox)
 			buffer: [96]u8
-			reason := system.Writer{buffer = buffer[:]}
+			reason := system.Writer {buffer = buffer[:]}
 			stop_reason_write(&reason, cause, outcome, report.vector)
 			result := fail("the process ", sandbox.name, " stopped: ", system.written(&reason))
 			// Fault causes have a stack trace; a Failed or Refused self-stop
@@ -3261,7 +3341,7 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, downloa
 						argument = item.parameter_names[report.error.argument - 1]
 					}
 					text_buffer: [240]u8
-					text_out := system.Writer{buffer = text_buffer[:]}
+					text_out := system.Writer {buffer = text_buffer[:]}
 					system.error_text(&text_out, &report.error, item.name, argument)
 					fail_note(system.written(&text_out))
 				}
@@ -3271,7 +3351,7 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, downloa
 		}
 		if intrinsics.atomic_load_explicit(&work.cancel, .Relaxed) != 0 {
 			sandbox_end(sandbox)
-			return fail("Escape stopped the call of ", item.name, sandbox.service ? ": the console closed the connection to " : ": the console stopped the process ", sandbox.name)
+			return fail("Escape stopped the call of ", item.name, sandbox.service ?": the console closed the connection to ": ": the console stopped the process ", sandbox.name)
 		}
 		system.wait_records(&wait, &sandbox.ring.completions)
 		system.wait_word(&wait, &work.cancel, 0)
@@ -3293,9 +3373,9 @@ request_record :: proc "contextless" (kind: root_ring.Root_Command, name: string
 	if len(name) >= size_of(system.Name) {
 		return {kind = u32(call_outcome.Call_Outcome.Argument_Refused), values = errors.ring_fail(u32(kind), .Too_Long, .Bytes, 1, i64(len(name)), size_of(system.Name) - 1)}, true
 	}
-	packed := system.name_pack(name)
+	packed        := system.name_pack(name)
 	request_count += 1
-	system.send(&requests.commands, ring.Record{kind = u32(kind), tag = request_count, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = value}})
+	system.send(&requests.commands, ring.Record {kind = u32(kind), tag = request_count, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = value}})
 	// A completion with another tag answers a command that this process
 	// waits for no more: root_answer_step skips it. stoppable: a wait of a
 	// line, which Escape ends as a wait with no answer; the root service
@@ -3308,6 +3388,7 @@ request_record :: proc "contextless" (kind: root_ring.Root_Command, name: string
 	defer if stoppable {
 		call_stoppable_leave()
 	}
+
 	for {
 		wait := system.wait_begin()
 		if record, came, done := system.root_answer_step(&requests, request_count, system.time(), deadline, &abandoned_connects); done {
@@ -3348,13 +3429,14 @@ grants :: proc "contextless" (arguments: []Value) -> Value {
 	if completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
 		return fail_root("", completion)
 	}
-	columns := [5]Column{text_column("process", 32), text_column("grant", 24), text_column("state", 8), integer_column("principal"), text_column("principal_name", 32)}
+	columns := [5]Column {text_column("process", 32), text_column("grant", 24), text_column("state", 8), integer_column("principal"), text_column("principal_name", 32)}
 	table := made_table("Grant", columns[:]) or {
 		return fail("grants: the line has no room for the description")
 	}
 	// Who the grants are for: the principal of the session of the process.
 	principal_name := system.name_unpack({completion.values[3], completion.values[4], completion.values[5], completion.values[6]})
-	for set, pass in ([2]system.Root_Grants{transmute(system.Root_Grants)completion.values[0], transmute(system.Root_Grants)completion.values[1]}) {
+
+	for set, pass in ([2]system.Root_Grants { transmute(system.Root_Grants) completion.values[0], transmute(system.Root_Grants) completion.values[1] }) {
 		for grant in system.Root_Grant {
 			if grant not_in set {
 				continue
@@ -3362,11 +3444,12 @@ grants :: proc "contextless" (arguments: []Value) -> Value {
 			row := made_row(&table)
 			made_text(&table, row, 0, name)
 			made_text(&table, row, 1, system.root_grant_names[grant])
-			made_text(&table, row, 2, pass == 0 ? "held" : "lost")
+			made_text(&table, row, 2, pass == 0 ?"held": "lost")
 			made_integer(&table, row, 3, i64(completion.values[2]))
 			made_text(&table, row, 4, system.name_of(principal_name[:]))
 		}
 	}
+
 	return made_value(&table, "grants")
 }
 
@@ -3397,9 +3480,9 @@ lock_session :: proc "contextless" (arguments: []Value) -> Value {
 
 @(rodata)
 principal_state_names := [root_ring.Principal_State]string {
-	.Absent   = "absent",
-	.Machine  = "machine",
-	.Locked   = "locked",
+	.Absent = "absent",
+	.Machine = "machine",
+	.Locked = "locked",
 	.Unlocked = "unlocked",
 	.Creating = "creating",
 	.Removing = "removing",
@@ -3409,22 +3492,25 @@ principal_state_names := [root_ring.Principal_State]string {
 // hexadecimal digits: the start of a key or of a measure as a reader
 // compares it.
 first_bytes_hexadecimal :: proc "contextless" (value: u64) -> (digits: [16]u8) {
-	bytes := transmute([8]u8)value
+	bytes       := transmute([8]u8) value
 	hexadecimal := "0123456789abcdef"
+
 	for item, index in bytes {
-		digits[2 * index] = hexadecimal[item >> 4]
+		digits[2 * index]     = hexadecimal[item >> 4]
 		digits[2 * index + 1] = hexadecimal[item & 15]
 	}
+
 	return
 }
 
 // list_principals gives one row for each principal of the root service.
 list_principals :: proc "contextless" (arguments: []Value) -> Value {
-	columns := [5]Column{integer_column("number"), text_column("name", 32), text_column("state", 12), text_column("public_key_head", 16), text_column("measure_head", 16)}
+	columns := [5]Column {integer_column("number"), text_column("name", 32), text_column("state", 12), text_column("public_key_head", 16), text_column("measure_head", 16)}
 	table := made_table("Principal", columns[:]) or {
 		return fail("principals: the line has no room for the description")
 	}
-	for number in u64(0) ..< 2 {
+
+	for number in u64(0)..<2 {
 		completion := request_record(.Principals, "", number) or {
 			return fail_no_answer()
 		}
@@ -3451,6 +3537,7 @@ list_principals :: proc "contextless" (arguments: []Value) -> Value {
 			made_text(&table, row, 4, string(measure_digits[:]))
 		}
 	}
+
 	return made_value(&table, "principals")
 }
 
@@ -3458,6 +3545,7 @@ list_principals :: proc "contextless" (arguments: []Value) -> Value {
 // and gives the count of the holdings that ended.
 revoke :: proc "contextless" (arguments: []Value) -> Value {
 	name := arguments[0].text
+
 	for grant in system.Root_Grant {
 		if system.root_grant_names[grant] != arguments[1].text {
 			continue
@@ -3473,6 +3561,7 @@ revoke :: proc "contextless" (arguments: []Value) -> Value {
 		}
 		return fail_root("", completion)
 	}
+
 	return fail("no grant has the name ", arguments[1].text, ": the grants are log, machine, image, log_records, store, network, acts_for_principal, history, debug, palette")
 }
 
@@ -3487,6 +3576,7 @@ replace :: proc "contextless" (arguments: []Value) -> Value {
 				value = u64(index + 1)
 			}
 		}
+
 		if value == 0 {
 			return fail("no module has the name ", by)
 		}
@@ -3513,7 +3603,7 @@ replace :: proc "contextless" (arguments: []Value) -> Value {
 	case .Replaces_Itself:
 		return fail("a module does not replace itself")
 	case .No_Module:
-		return fail(by == "" ? "no replacement of the module " : "no module has the name ", name)
+		return fail(by == "" ?"no replacement of the module ": "no module has the name ", name)
 	case .No_Signed_Row:
 		// Its log line gives the whole reason (docs/MODULE_CONTRACT.md, "Who
 		// may replace a module").
@@ -3535,10 +3625,11 @@ list_replacements :: proc "contextless" (arguments: []Value) -> Value {
 	if replacement_table == nil {
 		return fail("the console has no grant to read the replacement table")
 	}
-	columns := [4]Column{text_column("module", 32), text_column("by", 32), text_column("module_hash_head", 16), text_column("by_hash_head", 16)}
+	columns := [4]Column {text_column("module", 32), text_column("by", 32), text_column("module_hash_head", 16), text_column("by_hash_head", 16)}
 	table := made_table("Replacement", columns[:]) or {
 		return fail("replacements: the line has no room for the description")
 	}
+
 	for item in system.replacements_read(replacement_table, &replacement_records) {
 		row := made_row(&table)
 		from_head, to_head: [16]u8
@@ -3547,6 +3638,7 @@ list_replacements :: proc "contextless" (arguments: []Value) -> Value {
 		made_text(&table, row, 2, hash_head_text(&from_head, item.from))
 		made_text(&table, row, 3, hash_head_text(&to_head, item.to))
 	}
+
 	return made_value(&table, "replacements")
 }
 
@@ -3588,7 +3680,7 @@ start_process :: proc "contextless" (arguments: []Value) -> Value {
 	// the end Started of a wiring, and its record outputs by their typed
 	// names (streams.odin).
 	packed := system.name_pack(name)
-	completion := disk_request(.Start, {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(root_ring.Start_Wiring_List.None), 5 = u64(root_ring.Start_Answer.Process_Handle), 6 = 0}) or {
+	completion := disk_request(.Start, { 0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(root_ring.Start_Wiring_List.None), 5 = u64(root_ring.Start_Answer.Process_Handle), 6 = 0 }) or {
 		return fail_no_answer()
 	}
 	if outcome, _ := call_outcome.completion_outcome(completion.kind, completion.values); outcome != .Succeeded {
@@ -3603,7 +3695,7 @@ start_process :: proc "contextless" (arguments: []Value) -> Value {
 // edit_object starts `edit` on the named text object of a store of the
 // principal of this console (Root_Command.Start_Edit).
 edit_object :: proc "contextless" (arguments: []Value) -> Value {
-	store_name := arguments[0].text
+	store_name  := arguments[0].text
 	object_path := arguments[1].text
 	store_refusal, store_offset := root_ring.edit_store_validate(store_name)
 	switch store_refusal {
@@ -3647,7 +3739,7 @@ edit_object :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("edit: cannot give the object path to the root service: ", call_outcome.CALL_OUTCOME_NAMES[give_status])
 	}
 	packed := system.name_pack(store_name)
-	completion := disk_request(.Start_Edit, {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(given_path), 5 = u64(len(object_path)), 6 = 0}) or {
+	completion := disk_request(.Start_Edit, { 0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(given_path), 5 = u64(len(object_path)), 6 = 0 }) or {
 		return fail_no_answer()
 	}
 	if outcome, _ := call_outcome.completion_outcome(completion.kind, completion.values); outcome != .Succeeded {
@@ -3695,9 +3787,9 @@ start_from_disk_run :: proc "contextless" (command_name: string, name: string, h
 			return fail(command_name, ": the hash must be ", u64(disk_process.HASH_DIGITS), " hexadecimal digits, or empty for the hash of the row of the nickname; the argument has ", u64(len(hash_text)), " bytes, or a byte that is no digit")
 		}
 	}
-	hash_values := transmute([4]u64)hash
+	hash_values := transmute([4]u64) hash
 	name_values := disk_process.name_pack(name)
-	record := disk_request(.Start_From_Disk, {0 = hash_values[0], 1 = hash_values[1], 2 = hash_values[2], 3 = hash_values[3], 4 = name_values[0], 5 = name_values[1], 6 = name_values[2]}, START_FROM_DISK_ANSWER_LIMIT) or {
+	record := disk_request(.Start_From_Disk, { 0 = hash_values[0], 1 = hash_values[1], 2 = hash_values[2], 3 = hash_values[3], 4 = name_values[0], 5 = name_values[1], 6 = name_values[2] }, START_FROM_DISK_ANSWER_LIMIT) or {
 		return fail_no_answer()
 	}
 	if record.kind == u32(call_outcome.Call_Outcome.Succeeded) {
@@ -3715,8 +3807,9 @@ disk_request :: proc "contextless" (kind: root_ring.Root_Command, values: [7]u64
 		return {}, false
 	}
 	request_count += 1
-	if !system.send(&requests.commands, ring.Record{kind = u32(kind), tag = request_count, values = values}) do return {}, false
+	if !system.send(&requests.commands, ring.Record { kind = u32(kind), tag = request_count, values = values }) do return {}, false
 	deadline := system.time() + time_limit
+
 	for {
 		wait := system.wait_begin()
 		if record, came, done := system.root_answer_step(&requests, request_count, system.time(), deadline, &abandoned_connects); done {
@@ -3755,7 +3848,8 @@ disk_grant_named :: proc "contextless" (text: string) -> (grant: start_grant.Gra
 			continue
 		}
 		same := true
-		for index in 0 ..< len(name) {
+
+		for index in 0..<len(name) {
 			first, second := name[index], text[index]
 			if first >= 'A' && first <= 'Z' {
 				first += 'a' - 'A'
@@ -3768,10 +3862,12 @@ disk_grant_named :: proc "contextless" (text: string) -> (grant: start_grant.Gra
 				break
 			}
 		}
+
 		if same {
 			return candidate, true
 		}
 	}
+
 	return .Root_Ring, false
 }
 
@@ -3787,11 +3883,11 @@ disk_grant_command :: proc "contextless" (command_name: string, action: root_rin
 		return fail(command_name, ": no start grant has the name ", arguments[1].text, "; a command gives a disk process the grant store")
 	}
 	packed := disk_process.name_pack(nickname)
-	completion := disk_request(.Disk_Grant, {0 = packed[0], 1 = packed[1], 2 = packed[2], 4 = u64(action), 5 = u64(grant)}) or {
+	completion := disk_request(.Disk_Grant, { 0 = packed[0], 1 = packed[1], 2 = packed[2], 4 = u64(action), 5 = u64(grant) }) or {
 		return fail_no_answer()
 	}
 	if completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
-		return fail_root(command_name == "allow" ? "allow: " : "disallow: ", completion)
+		return fail_root(command_name == "allow" ?"allow: ": "disallow: ", completion)
 	}
 	return {}
 }
@@ -3813,7 +3909,7 @@ remote_client_request :: proc "contextless" (command_name: string, text: string,
 	key := disk_process.hash_parse(text) or {
 		return {}, fail(command_name, ": the key must be 64 hexadecimal digits; the argument has ", u64(len(text)), " bytes, or a byte that is no digit"), true
 	}
-	key_values := transmute([4]u64)key
+	key_values := transmute([4]u64) key
 	answered: bool
 	completion, answered = disk_request(.Remote_Client, {0 = key_values[0], 1 = key_values[1], 2 = key_values[2], 3 = key_values[3], 4 = u64(action), 5 = remote.client_uses_word(uses)})
 	if !answered {
@@ -3888,15 +3984,15 @@ agent_allow :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("agent_allow: the scopes must be \"view\" or \"view_and_input\"")
 	}
 	minutes := arguments[2].integer
-	most := i64(wide_grants.MAX_WIDE_GRANT_DURATION_MS / 60_000)
+	most    := i64(wide_grants.MAX_WIDE_GRANT_DURATION_MS / 60_000)
 	if minutes < 1 || minutes > most {
 		return fail("agent_allow: the minutes must be 1 to ", u64(most), "; the argument is out of that range")
 	}
 	key := disk_process.hash_parse(arguments[0].text) or {
 		return fail("agent_allow: the key must be 64 hexadecimal digits; the argument has ", u64(len(arguments[0].text)), " bytes, or a byte that is no digit")
 	}
-	key_values := transmute([4]u64)key
-	completion := disk_request(.Wide_Grant_Ask, {0 = key_values[0], 1 = key_values[1], 2 = key_values[2], 3 = key_values[3], 4 = wide_grants.wide_authorities_to_word(scopes), 5 = u64(minutes) * 60_000}) or {
+	key_values := transmute([4]u64) key
+	completion := disk_request(.Wide_Grant_Ask, { 0 = key_values[0], 1 = key_values[1], 2 = key_values[2], 3 = key_values[3], 4 = wide_grants.wide_authorities_to_word(scopes), 5 = u64(minutes) * 60_000 }) or {
 		return fail_no_answer()
 	}
 	if call_outcome.Call_Outcome(completion.kind) != .Succeeded {
@@ -3910,8 +4006,8 @@ agent_disallow :: proc "contextless" (arguments: []Value) -> Value {
 	key := disk_process.hash_parse(arguments[0].text) or {
 		return fail("agent_disallow: the key must be 64 hexadecimal digits; the argument has ", u64(len(arguments[0].text)), " bytes, or a byte that is no digit")
 	}
-	key_values := transmute([4]u64)key
-	completion := disk_request(.Wide_Grant_End, {0 = key_values[0], 1 = key_values[1], 2 = key_values[2], 3 = key_values[3]}) or {
+	key_values := transmute([4]u64) key
+	completion := disk_request(.Wide_Grant_End, { 0 = key_values[0], 1 = key_values[1], 2 = key_values[2], 3 = key_values[3] }) or {
 		return fail_no_answer()
 	}
 	if call_outcome.Call_Outcome(completion.kind) != .Succeeded {
@@ -3924,14 +4020,15 @@ agent_disallow :: proc "contextless" (arguments: []Value) -> Value {
 // the principal of this console allowed: the root service gives a caller
 // the rows of its own principal only.
 remote_clients :: proc "contextless" (arguments: []Value) -> Value {
-	columns := [4]Column{text_column("key", 64), integer_column("principal"), text_column("state", 9), text_column("uses", 21)}
+	columns := [4]Column {text_column("key", 64), integer_column("principal"), text_column("state", 9), text_column("uses", 21)}
 	table := made_table("Remote_Client", columns[:]) or {
 		return fail("remote_clients: the line has no room for the description")
 	}
+
 	// Each row of the client table; the root service returns rows of the
 	// caller's principal only.
-	for place in u64(0) ..< remote.CLIENT_READ_PLACES {
-		completion := disk_request(.Remote_Client, {4 = u64(root_ring.Remote_Client_Action.Read), 5 = place}) or {
+	for place in u64(0)..<remote.CLIENT_READ_PLACES {
+		completion := disk_request(.Remote_Client, { 4 = u64(root_ring.Remote_Client_Action.Read), 5 = place }) or {
 			return fail_no_answer()
 		}
 		if completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
@@ -3940,13 +4037,15 @@ remote_clients :: proc "contextless" (arguments: []Value) -> Value {
 		if completion.values[5] == 0 {
 			continue // A free row, or a row of another principal.
 		}
-		key := transmute([32]u8)[4]u64{completion.values[0], completion.values[1], completion.values[2], completion.values[3]}
+		key := transmute([32]u8)[4]u64 {completion.values[0], completion.values[1], completion.values[2], completion.values[3]}
 		digits: [64]u8
 		hexadecimal := "0123456789abcdef"
+
 		for item, index in key {
-			digits[2 * index] = hexadecimal[item >> 4]
+			digits[2 * index]     = hexadecimal[item >> 4]
 			digits[2 * index + 1] = hexadecimal[item & 15]
 		}
+
 		row := made_row(&table)
 		made_text(&table, row, 0, string(digits[:]))
 		made_integer(&table, row, 1, i64(completion.values[4]))
@@ -3981,6 +4080,7 @@ remote_clients :: proc "contextless" (arguments: []Value) -> Value {
 		}
 		made_text(&table, row, 3, uses_text)
 	}
+
 	return made_value(&table, "remote_clients")
 }
 
@@ -3994,9 +4094,9 @@ nickname_move :: proc "contextless" (arguments: []Value) -> Value {
 	hash := disk_process.hash_parse(arguments[1].text) or {
 		return fail("nickname_move: the hash must be ", u64(disk_process.HASH_DIGITS), " hexadecimal digits; the argument has ", u64(len(arguments[1].text)), " bytes, or a byte that is no digit")
 	}
-	hash_values := transmute([4]u64)hash
-	packed := disk_process.name_pack(nickname)
-	completion := disk_request(.Nickname_Move, {0 = hash_values[0], 1 = hash_values[1], 2 = hash_values[2], 3 = hash_values[3], 4 = packed[0], 5 = packed[1], 6 = packed[2]}) or {
+	hash_values := transmute([4]u64) hash
+	packed      := disk_process.name_pack(nickname)
+	completion := disk_request(.Nickname_Move, { 0 = hash_values[0], 1 = hash_values[1], 2 = hash_values[2], 3 = hash_values[3], 4 = packed[0], 5 = packed[1], 6 = packed[2] }) or {
 		return fail_no_answer()
 	}
 	if completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
@@ -4030,7 +4130,7 @@ disk_persistence :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("disk_persistence: the setting is \"persist\", \"forget\" or \"global\"")
 	}
 	packed := disk_process.name_pack(nickname)
-	completion := disk_request(.Disk_Grant_Persistence, {0 = packed[0], 1 = packed[1], 2 = packed[2], 4 = u64(persistence)}) or {
+	completion := disk_request(.Disk_Grant_Persistence, { 0 = packed[0], 1 = packed[1], 2 = packed[2], 4 = u64(persistence) }) or {
 		return fail_no_answer()
 	}
 	if completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
@@ -4083,9 +4183,9 @@ start_policy_choose :: proc "contextless" (arguments: []Value) -> Value {
 			return fail("start_policy_choose: the hash must be ", u64(disk_process.HASH_DIGITS), " hexadecimal digits, or empty for the hash of the row of the nickname; the argument has ", u64(len(arguments[1].text)), " bytes, or a byte that is no digit")
 		}
 	}
-	hash_values := transmute([4]u64)hash
-	packed := disk_process.name_pack(nickname)
-	completion := disk_request(.Start_Policy_Choice, {0 = hash_values[0], 1 = hash_values[1], 2 = hash_values[2], 3 = hash_values[3], 4 = packed[0], 5 = packed[1], 6 = packed[2]}) or {
+	hash_values := transmute([4]u64) hash
+	packed      := disk_process.name_pack(nickname)
+	completion := disk_request(.Start_Policy_Choice, { 0 = hash_values[0], 1 = hash_values[1], 2 = hash_values[2], 3 = hash_values[3], 4 = packed[0], 5 = packed[1], 6 = packed[2] }) or {
 		return fail_no_answer()
 	}
 	if completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
@@ -4140,7 +4240,8 @@ change_request :: proc "contextless" (change: root_ring.Principal_Change) -> Val
 	call_stoppable_enter()
 	defer call_stoppable_leave()
 	request_count += 1
-	system.send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Principal_Change), tag = request_count, values = {4 = u64(change)}})
+	system.send(&requests.commands, ring.Record {kind = u32(root_ring.Root_Command.Principal_Change), tag = request_count, values = {4 = u64(change)}})
+
 	for {
 		// A completion with another tag answers a command that this
 		// process waits for no more; an abandoned Connect closes its
@@ -4193,7 +4294,7 @@ start_from_disk_refusal :: proc "contextless" (name: string, completion: ring.Re
 }
 
 start_from_disk_refusal_for :: proc "contextless" (command_name: string, name: string, completion: ring.Record, unified_no_hash: bool) -> Value {
-	error := errors.completion_record(completion.values)
+	error   := errors.completion_record(completion.values)
 	already := failed
 	result: Value
 	kind := errors.kind_of_word(error.kind) or {
@@ -4204,8 +4305,8 @@ start_from_disk_refusal_for :: proc "contextless" (command_name: string, name: s
 	// own, and each other kind of the large set gets the general sentence.
 	#partial switch kind {
 	case .Not_Authentic:
-		head := transmute([8]u8)u64(error.value)
-		result = fail(command_name, ": the bytes of \"", name, "\" in the store module_files do not have the hash asked: their hash starts with ", system.Hash{head[:]}, ". The root service started nothing")
+		head  := transmute([8]u8) u64(error.value)
+		result = fail(command_name, ": the bytes of \"", name, "\" in the store module_files do not have the hash asked: their hash starts with ", system.Hash {head[:]}, ". The root service started nothing")
 	case .Absent:
 		if errors.Unit(error.unit) == .Grants {
 			if unified_no_hash {
@@ -4220,8 +4321,8 @@ start_from_disk_refusal_for :: proc "contextless" (command_name: string, name: s
 		}
 	case .Exists:
 		if errors.Unit(error.unit) == .Grants {
-			head := transmute([8]u8)u64(error.value)
-			result = fail(command_name, ": the nickname \"", name, "\" names the file whose hash starts with ", system.Hash{head[:]}, ": nickname_move points it to another file. The root service started nothing")
+			head  := transmute([8]u8) u64(error.value)
+			result = fail(command_name, ": the nickname \"", name, "\" names the file whose hash starts with ", system.Hash {head[:]}, ": nickname_move points it to another file. The root service started nothing")
 		} else {
 			result = fail(command_name, ": a module of the boot image has the name \"", name, "\": start() starts that module, and a disk process takes another name")
 		}
@@ -4235,7 +4336,7 @@ start_from_disk_refusal_for :: proc "contextless" (command_name: string, name: s
 		return fail_root(scratch_text(command_name, ": "), completion)
 	}
 	if !already {
-		argument_names := [2]string{"name", "hash"}
+		argument_names := [2]string {"name", "hash"}
 		failure_record_set(error, "root.Start_From_Disk", argument_names[:])
 	}
 	return result
@@ -4255,7 +4356,7 @@ time :: proc "contextless" (arguments: []Value) -> Value {
 }
 
 hash :: proc "contextless" (arguments: []Value) -> Value {
-	result := blake3.hash(transmute([]u8)arguments[0].text)
+	result := blake3.hash(transmute([]u8) arguments[0].text)
 	return {kind = .Text, text = hex_text(result[:])}
 }
 
@@ -4284,12 +4385,14 @@ character_text :: proc "contextless" (arguments: []Value) -> Value {
 
 repeat :: proc "contextless" (arguments: []Value) -> Value {
 	start := scratch_count
-	for _ in 0 ..< arguments[1].integer {
+
+	for _ in 0..<arguments[1].integer {
 		if len(arguments[0].text) > len(scratch) - scratch_count - 256 {
 			return fail("the text is too long")
 		}
 		scratch_text(arguments[0].text)
 	}
+
 	return {kind = .Text, text = string(scratch[start:scratch_count])}
 }
 
@@ -4306,13 +4409,13 @@ buffer_create :: proc "contextless" (arguments: []Value) -> Value {
 // buffer_byte reads one byte of a memory object: the console maps the
 // object for the time of the command.
 buffer_byte :: proc "contextless" (arguments: []Value) -> Value {
-	memory := system.Handle(arguments[0].integer)
+	memory     := system.Handle(arguments[0].integer)
 	kind, _, _ := system.handle_state(memory)
 	// A refused handle has no pages, so it has no byte.
 	pages, _ := system.memory_size(memory)
-	size := kind == .Memory ? pages * system.PAGE_SIZE : 0
+	size     := kind == .Memory ?pages * system.PAGE_SIZE: 0
 	if arguments[1].integer < 0 || u64(arguments[1].integer) >= size {
-		return fail(kind == .Memory ? "the memory object has no byte " : "the handle names no memory object: byte ", arguments[1].integer)
+		return fail(kind == .Memory ?"the memory object has no byte ": "the handle names no memory object: byte ", arguments[1].integer)
 	}
 	address, status := system.memory_map(memory, {})
 	if status != .Succeeded {
@@ -4328,9 +4431,9 @@ BYTES_MOST :: 4096 // The most bytes that one call of bytes copies.
 // line: the console maps the object for the time of the command. The value
 // keeps the place of its first byte, for the view.
 buffer_bytes :: proc "contextless" (arguments: []Value) -> Value {
-	memory := system.Handle(arguments[0].integer)
+	memory       := system.Handle(arguments[0].integer)
 	first, count := arguments[1].integer, arguments[2].integer
-	kind, _, _ := system.handle_state(memory)
+	kind, _, _   := system.handle_state(memory)
 	if kind != .Memory {
 		return fail("bytes: the handle names no memory object")
 	}
@@ -4339,7 +4442,7 @@ buffer_bytes :: proc "contextless" (arguments: []Value) -> Value {
 	}
 	// A refused handle has no pages, so it has no byte.
 	pages, _ := system.memory_size(memory)
-	size := pages * system.PAGE_SIZE
+	size     := pages * system.PAGE_SIZE
 	if first < 0 || u64(first) > size || u64(count) > size - u64(first) {
 		return fail("bytes: the memory object has ", size, " bytes; it does not have ", count, " bytes from the byte ", first)
 	}
@@ -4367,16 +4470,17 @@ release :: proc "contextless" (arguments: []Value) -> Value {
 // list_variables gives one row for each variable: its name, its type, and
 // its value as a text.
 list_variables :: proc "contextless" (arguments: []Value) -> Value {
-	columns := [3]Column{text_column("name", VARIABLE_NAME_SIZE), text_column("type", 64), text_column("value", 128)}
+	columns := [3]Column {text_column("name", VARIABLE_NAME_SIZE), text_column("type", 64), text_column("value", 128)}
 	table := made_table("Variable", columns[:]) or {
 		return fail("variables: the line has no room for the description")
 	}
+
 	for &variable in variables {
 		if variable.name_count == 0 {
 			continue
 		}
 		value := variable.value
-		row := made_row(&table)
+		row   := made_row(&table)
 		type_buffer: [64]u8
 		type_writer := system.Writer {
 			buffer = type_buffer[:],
@@ -4394,7 +4498,7 @@ list_variables :: proc "contextless" (arguments: []Value) -> Value {
 		switch value.kind {
 		case .List:
 			system.write_part(&value_writer, i64(value.detail))
-			system.write_part(&value_writer, value.detail == 1 ? " item" : " items")
+			system.write_part(&value_writer, value.detail == 1 ?" item": " items")
 		case .None, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Flag_Set, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Described:
 			// No value, and bytes with no description: the cell stays empty.
 			// No variable keeps a Stream, or a member or a set not typed.
@@ -4424,13 +4528,14 @@ list_variables :: proc "contextless" (arguments: []Value) -> Value {
 		case .Table:
 			if rows, ok := table_of(value); ok {
 				system.write_part(&value_writer, i64(rows.rows))
-				system.write_part(&value_writer, rows.rows == 1 ? " row" : " rows")
+				system.write_part(&value_writer, rows.rows == 1 ?" row": " rows")
 			}
 		}
 		made_text(&table, row, 0, string(variable.name[:variable.name_count]))
 		made_text(&table, row, 1, system.written(&type_writer))
 		made_text(&table, row, 2, system.written(&value_writer))
 	}
+
 	return made_value(&table, "variables")
 }
 

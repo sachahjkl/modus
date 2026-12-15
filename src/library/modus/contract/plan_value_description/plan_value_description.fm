@@ -21,7 +21,7 @@ pr :: #import "modus:contract/plans_recipes"
 // The boot image as the description reads it: the module file of a name,
 // or of a hash; an empty file for none.
 Image :: struct {
-	user:           rawptr,
+	user: rawptr,
 	module_of_name: proc "contextless" (user: rawptr, name: string) -> []u8,
 	module_of_hash: proc "contextless" (user: rawptr, hash: blake3.Hash) -> []u8,
 }
@@ -36,7 +36,7 @@ Role_Holders :: struct {
 // The exports whose parameters describe the values of an owner: its setter,
 // then the description of its plan-only values.
 @(rodata)
-DESCRIBING_EXPORTS := [2]string{"set", "plan_only"}
+DESCRIBING_EXPORTS := [2]string {"set", "plan_only"}
 
 // The description of one value of an owner.
 Described :: struct {
@@ -51,16 +51,16 @@ Described :: struct {
 
 // Why a value is refused at the border of a plan.
 Problem :: enum u8 {
-	None                 = 0,
-	Owner_Unknown        = 1, // An owner that is no module of the image and no role with a holder.
-	Owner_Is_A_Holder    = 2, // A module that holds a role: the plan names its values by the role (role).
-	Field_Unknown        = 3, // A field that its owner does not describe (file, root).
-	Field_Type           = 4, // A parameter that is no Integer, Enum or Text: a plan gives it no value.
-	Value_Kind           = 5, // A value of another kind than its parameter (expected).
-	Member_Unknown       = 6, // A word that names no member of the enum of the parameter (file, enum_type).
-	Out_Of_Range         = 7, // A number outside the range of its parameter (integer, least, most).
-	Text_Past_Bound      = 8, // A text outside the bound of its parameter, or past PLAN_VALUE_TEXT_BYTES (integer: its bytes, least, most).
-	Text_Not_Plain       = 9, // A text that is not UTF-8, or holds a control byte.
+	None = 0,
+	Owner_Unknown     = 1, // An owner that is no module of the image and no role with a holder.
+	Owner_Is_A_Holder = 2, // A module that holds a role: the plan names its values by the role (role).
+	Field_Unknown     = 3, // A field that its owner does not describe (file, root).
+	Field_Type        = 4, // A parameter that is no Integer, Enum or Text: a plan gives it no value.
+	Value_Kind        = 5, // A value of another kind than its parameter (expected).
+	Member_Unknown    = 6, // A word that names no member of the enum of the parameter (file, enum_type).
+	Out_Of_Range      = 7, // A number outside the range of its parameter (integer, least, most).
+	Text_Past_Bound   = 8, // A text outside the bound of its parameter, or past PLAN_VALUE_TEXT_BYTES (integer: its bytes, least, most).
+	Text_Not_Plain    = 9, // A text that is not UTF-8, or holds a control byte.
 	Budget_Size_Conflict = 10, // One owner gives both budget_pages and budget_share_parts.
 }
 
@@ -112,6 +112,7 @@ role_of_owner_module :: proc "contextless" (image: Image, holders: ^Role_Holders
 	if len(file) == 0 {
 		return .None, false
 	}
+
 	for candidate in role_contract.Role {
 		if candidate == .None {
 			continue
@@ -121,6 +122,7 @@ role_of_owner_module :: proc "contextless" (image: Image, holders: ^Role_Holders
 			return candidate, true
 		}
 	}
+
 	return .None, false
 }
 
@@ -128,12 +130,12 @@ role_of_owner_module :: proc "contextless" (image: Image, holders: ^Role_Holders
 root_field_unit :: proc "contextless" (field: string) -> value_kinds.Integer_Unit {
 	switch field {
 	case root_plan_values.DISK_PROCESSES_PAGES_FIELD,
-	     root_plan_values.BUDGET_PAGES_FIELD,
-	     root_plan_values.BUDGET_CEILING_PAGES_FIELD,
-	     root_plan_values.BUDGET_SCREEN_PAGES_FIELD:
+		root_plan_values.BUDGET_PAGES_FIELD,
+		root_plan_values.BUDGET_CEILING_PAGES_FIELD,
+		root_plan_values.BUDGET_SCREEN_PAGES_FIELD:
 		return value_kinds.size_in(.Pages)
 	case root_plan_values.DISK_PROCESSES_PROCESSOR_FIELD,
-	     root_plan_values.BUDGET_PROCESSOR_FIELD:
+		root_plan_values.BUDGET_PROCESSOR_FIELD:
 		return value_kinds.time_in(.Microseconds)
 	case root_plan_values.STORE_BLOCKS_FIELD:
 		return value_kinds.size_in(.Blocks)
@@ -174,12 +176,14 @@ describe :: proc "contextless" (image: Image, holders: ^Role_Holders, owner, fie
 			most         = i64(range.most),
 		}, {}
 	}
+
 	for export_name in DESCRIBING_EXPORTS {
 		export_index, function, found := export_of_name(file, export_name)
 		if !found {
 			continue
 		}
-		for index in 0 ..< min(int(function.parameter_count), module.PARAMETER_CAPACITY) {
+
+		for index in 0..<min(int(function.parameter_count), module.PARAMETER_CAPACITY) {
 			if module.string_at(file, function.parameter_names[index], u32(function.parameter_name_counts[index])) != field {
 				continue
 			}
@@ -203,29 +207,32 @@ describe :: proc "contextless" (image: Image, holders: ^Role_Holders, owner, fie
 			return described, {}
 		}
 	}
+
 	return {}, {problem = .Field_Unknown, file = file}
 }
 
 // export_of_name gives the export of a name of a module file.
 export_of_name :: proc "contextless" (file: []u8, name: string) -> (export_index: u32, function: module.Function, found: bool) {
-	for index in u32(1) ..< module.count(file, .Exports) {
+	for index in u32(1)..<module.count(file, .Exports) {
 		item, ok := module.function(file, index)
 		if ok && module.string_at(file, item.name_offset, item.name_count) == name {
 			return index, item, true
 		}
 	}
+
 	return 0, {}, false
 }
 
 // member_word_of_name gives the word of a member of the enum of a value, by
 // its name as the line writes it.
 member_word_of_name :: proc "contextless" (described: Described, name: string) -> (word: u64, found: bool) {
-	for number in 0 ..< described.enum_type.member_count {
+	for number in 0..<described.enum_type.member_count {
 		member, ok := module.enum_member(described.file, described.enum_type, number)
 		if ok && module.string_at(described.file, member.name_offset, member.name_count) == name {
 			return u64(member.value), true
 		}
 	}
+
 	return 0, false
 }
 
@@ -240,12 +247,13 @@ word_check :: proc "contextless" (described: Described, word: u64) -> (refusal: 
 		}
 		return {}
 	case .Enum:
-		for number in 0 ..< described.enum_type.member_count {
+		for number in 0..<described.enum_type.member_count {
 			member, ok := module.enum_member(described.file, described.enum_type, number)
 			if ok && u64(member.value) == word {
 				return {}
 			}
 		}
+
 		return {problem = .Member_Unknown, file = described.file, enum_type = described.enum_type}
 	case .Text:
 		return {problem = .Value_Kind, expected = .Text}
@@ -263,8 +271,8 @@ text_check :: proc "contextless" (described: Described, text: string) -> (refusa
 	case:
 		return {problem = .Field_Type}
 	}
-	least := described.has_range ? described.least : 0
-	most := described.has_range ? min(described.most, pr.PLAN_VALUE_TEXT_BYTES) : pr.PLAN_VALUE_TEXT_BYTES
+	least := described.has_range ?described.least: 0
+	most  := described.has_range ?min(described.most, pr.PLAN_VALUE_TEXT_BYTES): pr.PLAN_VALUE_TEXT_BYTES
 	if i64(len(text)) < least || i64(len(text)) > most {
 		return {problem = .Text_Past_Bound, integer = i64(len(text)), least = least, most = most}
 	}
@@ -284,7 +292,8 @@ holders_of_plan :: proc "contextless" (plan: ^pr.Plan_Spec) -> (holders: Role_Ho
 	role_counts: [role_contract.Role]int
 	role_last: [role_contract.Role]int
 	has_multi := false
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		entry := &plan.entries[index]
 		if entry.kind_word != u64(pr.Plan_Entry_Kind.Role_Holder) {
 			continue
@@ -294,20 +303,23 @@ holders_of_plan :: proc "contextless" (plan: ^pr.Plan_Spec) -> (holders: Role_Ho
 			continue
 		}
 		role_counts[role] += 1
-		role_last[role] = index
+		role_last[role]    = index
 		if role_counts[role] > 1 {
 			has_multi = true
 		}
 	}
+
 	for role in role_contract.Role {
 		if role_counts[role] == 1 {
 			holders.hashes[role], holders.given[role] = plan.entries[role_last[role]].module_hash, true
 		}
 	}
+
 	if !has_multi {
 		return holders
 	}
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		entry := &plan.entries[index]
 		if entry.kind_word != u64(pr.Plan_Entry_Kind.Role_Holder) {
 			continue
@@ -317,17 +329,20 @@ holders_of_plan :: proc "contextless" (plan: ^pr.Plan_Spec) -> (holders: Role_Ho
 			continue
 		}
 		outermost := true
-		for other_index in 0 ..< count {
+
+		for other_index in 0..<count {
 			other := &plan.entries[other_index]
 			if other_index != index && other.kind_word == entry.kind_word && other.role_word == entry.role_word && other.interposed_over_hash == entry.module_hash {
 				outermost = false
 				break
 			}
 		}
+
 		if outermost {
 			holders.hashes[role], holders.given[role] = entry.module_hash, true
 		}
 	}
+
 	return holders
 }
 
@@ -337,7 +352,8 @@ holders_of_plan :: proc "contextless" (plan: ^pr.Plan_Spec) -> (holders: Role_Ho
 // entry that it names. index is the entry, from 0.
 entries_check :: proc "contextless" (image: Image, plan: ^pr.Plan_Spec) -> (refusal: Refusal, index: u32) {
 	holders := holders_of_plan(plan)
-	for entry_index in u32(0) ..< plan.entry_count {
+
+	for entry_index in u32(0)..<plan.entry_count {
 		entry := &plan.entries[entry_index]
 		if entry.kind_word != u64(pr.Plan_Entry_Kind.Value) {
 			continue
@@ -362,9 +378,10 @@ entries_check :: proc "contextless" (image: Image, plan: ^pr.Plan_Spec) -> (refu
 			return refusal, entry_index
 		}
 	}
+
 	// Cross-field budget row rule per owner: refuse budget_pages combined with
 	// budget_share_parts.
-	for entry_index in u32(0) ..< plan.entry_count {
+	for entry_index in u32(0)..<plan.entry_count {
 		entry := &plan.entries[entry_index]
 		if entry.kind_word != u64(pr.Plan_Entry_Kind.Value) {
 			continue
@@ -374,7 +391,7 @@ entries_check :: proc "contextless" (image: Image, plan: ^pr.Plan_Spec) -> (refu
 			continue
 		}
 		if field == root_plan_values.BUDGET_SHARE_PARTS_FIELD {
-			for other_index in u32(0) ..< plan.entry_count {
+			for other_index in u32(0)..<plan.entry_count {
 				other := &plan.entries[other_index]
 				if other.kind_word != u64(pr.Plan_Entry_Kind.Value) {
 					continue
@@ -386,5 +403,6 @@ entries_check :: proc "contextless" (image: Image, plan: ^pr.Plan_Spec) -> (refu
 			}
 		}
 	}
+
 	return {}, 0
 }

@@ -26,8 +26,8 @@ REPLY_RING_PENDING_CAPACITY :: 32
 
 // Closed refusal set returned by reply frame and tracker procedures.
 Reply_Ring_Refusal :: enum u8 {
-	None                  = 0,
-	Null_State            = 1,
+	None       = 0,
+	Null_State = 1,
 	Buffer_Too_Short      = 2,
 	Non_Zero_Reserved     = 4,
 	Unknown_Command_Type  = 5,
@@ -60,18 +60,18 @@ Reply_Frame :: struct {
 
 // One tracked in-flight Venus submission waiting for its sequenced host reply.
 Pending_Reply_Slot :: struct {
-	active:          bool,
-	seqno:           u32,
-	command_type:    Command_Type,
+	active:       bool,
+	seqno:        u32,
+	command_type: Command_Type,
 	max_reply_bytes: u32,
 }
 
 // Fixed-capacity driver-side tracker of in-flight sequenced Venus requests.
 Reply_Ring_Tracker :: struct {
-	slots:             [REPLY_RING_PENDING_CAPACITY]Pending_Reply_Slot,
-	pending_count:     int,
-	completed_count:   u64,
-	refused_count:     u64,
+	slots:         [REPLY_RING_PENDING_CAPACITY]Pending_Reply_Slot,
+	pending_count: int,
+	completed_count: u64,
+	refused_count:   u64,
 }
 
 // reply_frame_encode serializes header and payload into dst. Writes zero bytes
@@ -141,7 +141,7 @@ reply_frame_decode :: proc "contextless" (
 		return {}, .Unknown_Vk_Result
 	}
 	payload_bytes := byte_order.read_u32_little_endian(src, 16)
-	reserved := byte_order.read_u32_little_endian(src, 20)
+	reserved      := byte_order.read_u32_little_endian(src, 20)
 	if reserved != 0 {
 		return {}, .Non_Zero_Reserved
 	}
@@ -200,7 +200,8 @@ reply_ring_track_submit :: proc "contextless" (
 		return .Payload_Misaligned
 	}
 	free_index := -1
-	for index in 0 ..< REPLY_RING_PENDING_CAPACITY {
+
+	for index in 0..<REPLY_RING_PENDING_CAPACITY {
 		slot := tracker.slots[index]
 		if slot.active {
 			if slot.seqno == seqno {
@@ -210,13 +211,14 @@ reply_ring_track_submit :: proc "contextless" (
 			free_index = index
 		}
 	}
+
 	if free_index < 0 {
 		return .Pending_Queue_Full
 	}
 	tracker.slots[free_index] = Pending_Reply_Slot {
-		active          = true,
-		seqno           = seqno,
-		command_type    = command_type,
+		active       = true,
+		seqno        = seqno,
+		command_type = command_type,
 		max_reply_bytes = max_reply_bytes,
 	}
 	tracker.pending_count += 1
@@ -243,12 +245,14 @@ reply_ring_consume_frame :: proc "contextless" (
 		return {}, .Zero_Sequence
 	}
 	slot_index := -1
-	for index in 0 ..< REPLY_RING_PENDING_CAPACITY {
+
+	for index in 0..<REPLY_RING_PENDING_CAPACITY {
 		if tracker.slots[index].active && tracker.slots[index].seqno == expected_seqno {
 			slot_index = index
 			break
 		}
 	}
+
 	if slot_index < 0 {
 		tracker.refused_count += 1
 		return {}, .Pending_Not_Found
@@ -289,7 +293,7 @@ reply_ring_consume_frame :: proc "contextless" (
 		return {}, dec_r
 	}
 	tracker.slots[slot_index] = {}
-	tracker.pending_count -= 1
-	tracker.completed_count += 1
+	tracker.pending_count    -= 1
+	tracker.completed_count  += 1
 	return decoded, .None
 }

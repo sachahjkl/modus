@@ -41,7 +41,7 @@ Fill_Random_Proc :: #type proc "contextless" (bytes: []u8, user_data: rawptr) ->
 // outcome of the call; a failure gives no value and no result.
 Role_Holder_Proc :: #type proc "contextless" (role: role_contract.Role, export: u32, arguments: []u8, result: []u8, user_data: rawptr) -> (value: i64, result_count: int, outcome: call_outcome.Call_Outcome)
 
-Role_Set :: bit_set[role_contract.Role;u64]
+Role_Set :: bit_set[role_contract.Role; u64]
 
 // What a paired machine may ask of this machine. A pairing gives no use:
 // the plan of the principal gives each use to each paired machine, and each
@@ -54,16 +54,16 @@ Machine_Use :: enum u32 {
 	Relay   = 3, // Relay_Deposit and Relay_Collect, on the routes that name this machine.
 	Grants  = 4, // Grant_Present: a signed grant for the principal that the transport proved.
 }
-Machine_Uses :: bit_set[Machine_Use;u32]
+Machine_Uses :: bit_set[Machine_Use; u32]
 
 // machine_uses_of_word is the border of the word of the uses: it refuses a
 // bit that names no use.
 machine_uses_of_word :: proc "contextless" (word: u32) -> (uses: Machine_Uses, ok: bool) {
-	known := Machine_Uses{.Objects, .Stores, .Roles, .Relay, .Grants}
-	if word & ~transmute(u32)known != 0 {
+	known := Machine_Uses {.Objects, .Stores, .Roles, .Relay, .Grants}
+	if word & ~transmute(u32) known != 0 {
 		return {}, false
 	}
-	return transmute(Machine_Uses)word, true
+	return transmute(Machine_Uses) word, true
 }
 
 // The uses and the roles that this machine gives one paired machine, by the
@@ -88,31 +88,31 @@ Serve_Context :: struct {
 	peer_identity:        [machine_mesh.PUBLIC_KEY_SIZE]u8, // The key that the handshake proved.
 	peer_root_public_key: machine_mesh.Principal_Root_Public_Key, // The principal root key whose list names that key; zero when none.
 	channel_binding:      [machine_mesh.PAIRING_CHANNEL_BINDING_SIZE]u8, // channel_binding_of_identities.
-	now_ms:               u64,
+	now_ms: u64,
 }
 
 Peer :: struct {
-	identity:          machine_mesh.Machine_Identity,
-	has_identity:      bool,
-	services:          Peer_Services,
-	pairing:           machine_mesh.Pairing_Session,
-	spent_codes:       machine_mesh.Pairing_Code_Ledger,
-	paired:            machine_mesh.Paired_Machine_Table,
+	identity:     machine_mesh.Machine_Identity,
+	has_identity: bool,
+	services:     Peer_Services,
+	pairing:      machine_mesh.Pairing_Session,
+	spent_codes:  machine_mesh.Pairing_Code_Ledger,
+	paired:       machine_mesh.Paired_Machine_Table,
 	// The uses that the principal gave at the offer or the join: the row of
 	// the other machine takes them when the exchange confirms. The caller
 	// took them at its border (remote.client_uses_of_word).
-	pairing_uses:      remote.Client_Uses,
-	machine_list:      machine_mesh.Machine_List_Holder,
-	has_principal:     bool,
+	pairing_uses:  remote.Client_Uses,
+	machine_list:  machine_mesh.Machine_List_Holder,
+	has_principal: bool,
 	// Zero: a machine with no TPM attestation is refused, as the design
 	// asks by default.
-	join_policy:       machine_mesh.Join_Policy,
-	revocations:       machine_mesh.Revocation_List,
-	has_revocations:   bool,
-	objects:           machine_sync.Object_Store,
-	stores:            Store_Table,
-	machine_grants:    [machine_mesh.MAX_PAIRED_MACHINES]Machine_Grant,
-	relay:             Relay_Table,
+	join_policy:     machine_mesh.Join_Policy,
+	revocations:     machine_mesh.Revocation_List,
+	has_revocations: bool,
+	objects:         machine_sync.Object_Store,
+	stores:         Store_Table,
+	machine_grants: [machine_mesh.MAX_PAIRED_MACHINES]Machine_Grant,
+	relay: Relay_Table,
 }
 
 // The memory of a peer that grows with the principal: the objects by hash
@@ -124,17 +124,17 @@ Peer :: struct {
 // size that it was given, and the entries and the conflicts are divided
 // among the stores.
 Peer_Memory :: struct {
-	object_rows:       []machine_sync.Stored_Object,
-	object_bytes:      []u8,
-	object_grow:       machine_sync.Object_Store_Grow,
-	stores:            []Exchanged_Store,
-	store_table_grow:  Store_Table_Grow,
-	store_entries:     []Store_Entry,
-	store_conflicts:   []Store_Conflict,
-	version_grow:      Store_Version_Grow,
-	version_trim:      Store_Version_Trim,
-	object_trim:       machine_sync.Object_Store_Trim,
-	grow_user:         rawptr, // The user of each growth and trim procedure.
+	object_rows:  []machine_sync.Stored_Object,
+	object_bytes: []u8,
+	object_grow:  machine_sync.Object_Store_Grow,
+	stores:       []Exchanged_Store,
+	store_table_grow: Store_Table_Grow,
+	store_entries:    []Store_Entry,
+	store_conflicts:  []Store_Conflict,
+	version_grow:     Store_Version_Grow,
+	version_trim:     Store_Version_Trim,
+	object_trim:      machine_sync.Object_Store_Trim,
+	grow_user:        rawptr, // The user of each growth and trim procedure.
 }
 
 // peer_init takes the public identity key of this machine, binds its
@@ -147,21 +147,22 @@ peer_init :: proc "contextless" (peer: ^Peer, identity_public_key: [machine_mesh
 	identity := machine_mesh.machine_identity_from_public_key(identity_public_key) or {
 		return false
 	}
-	peer^ = {}
+	peer^         = {}
 	peer.identity = identity
 	peer.has_identity = true
-	peer.services = services
+	peer.services     = services
 	peer.stores = Store_Table {
-		rows              = memory.stores,
-		grow              = memory.store_table_grow,
-		grow_user         = memory.grow_user,
-		version_grow      = memory.version_grow,
+		rows         = memory.stores,
+		grow         = memory.store_table_grow,
+		grow_user    = memory.grow_user,
+		version_grow = memory.version_grow,
 		version_grow_user = memory.grow_user,
 		version_trim      = memory.version_trim,
 	}
 	if store_count := len(memory.stores); store_count > 0 {
-		entry_share := len(memory.store_entries) / store_count
+		entry_share    := len(memory.store_entries) / store_count
 		conflict_share := len(memory.store_conflicts) / store_count
+
 		for &store, index in memory.stores {
 			store = {}
 			store_exchange_memory_bind(&store, memory.store_entries[index * entry_share:][:entry_share], memory.store_conflicts[index * conflict_share:][:conflict_share])
@@ -220,22 +221,24 @@ machine_grant_set :: proc "contextless" (peer: ^Peer, identity: [machine_mesh.PU
 		return false
 	}
 	free := -1
+
 	for &grant, index in peer.machine_grants {
 		if grant.uses != {} && grant.identity == identity {
-			grant = uses == {} ? {} : Machine_Grant{identity = identity, uses = uses, roles = roles}
+			grant = uses == {}? {}: Machine_Grant {identity = identity, uses = uses, roles = roles}
 			return true
 		}
 		if grant.uses == {} && free < 0 {
 			free = index
 		}
 	}
+
 	if uses == {} {
 		return true
 	}
 	if free < 0 {
 		return false
 	}
-	peer.machine_grants[free] = Machine_Grant{identity = identity, uses = uses, roles = roles}
+	peer.machine_grants[free] = Machine_Grant {identity = identity, uses = uses, roles = roles}
 	return true
 }
 
@@ -255,11 +258,13 @@ machine_grant_of :: proc "contextless" (peer: ^Peer, identity: [machine_mesh.PUB
 	if !peer_is_paired(peer, identity) {
 		return {}, false
 	}
+
 	for item in peer.machine_grants {
 		if item.uses != {} && item.identity == identity {
 			return item, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -545,9 +550,9 @@ Object_Fetch_Status :: enum u8 {
 	Malformed      = 4, // The answer broke the format.
 	Other_Object   = 5, // The answer names another hash or another kind than the request.
 	Hash_Mismatch  = 6, // The bytes do not hash to the requested hash: nothing was kept.
-	Full           = 7,
-	Too_Large      = 8,
-	Partial        = 9, // A piece was kept: the next piece is wanted at the offset given.
+	Full      = 7,
+	Too_Large = 8,
+	Partial   = 9, // A piece was kept: the next piece is wanted at the offset given.
 }
 
 // object_response_accept takes one piece of an object that this machine
@@ -567,8 +572,8 @@ object_response_accept :: proc "contextless" (peer: ^Peer, kind: object_cache.Ca
 	if len(body) < OBJECT_RESPONSE_HEADER_SIZE {
 		return .Malformed, .None, 0
 	}
-	count := u64(byte_order.read_u32_little_endian(body, 4))
-	total := byte_order.read_u64_little_endian(body, 40)
+	count  := u64(byte_order.read_u32_little_endian(body, 4))
+	total  := byte_order.read_u64_little_endian(body, 40)
 	offset := byte_order.read_u64_little_endian(body, 48)
 	if count != u64(len(body) - OBJECT_RESPONSE_HEADER_SIZE) || count > OBJECT_CHUNK_BYTES || offset != requested_offset || offset > total || count > total - offset || (count == 0 && total != 0) {
 		return .Malformed, .None, 0
@@ -653,7 +658,7 @@ serve_grant_present :: proc "contextless" (peer: ^Peer, serve_context: ^Serve_Co
 	if decode_status != .Accepted {
 		return refusal_write(output, .Grant_Refused, u32(decode_status))
 	}
-	revocations: ^machine_mesh.Revocation_List = peer.has_revocations ? &peer.revocations : nil
+	revocations: ^machine_mesh.Revocation_List = peer.has_revocations ? & peer.revocations: nil
 	status := machine_mesh.signed_grant_check(&grant, &peer.machine_list.list, peer.identity.public_key, serve_context.peer_root_public_key, serve_context.now_ms, revocations, peer.services.signature_verify, peer.services.user_data)
 	if status != .Accepted {
 		return refusal_write(output, .Grant_Refused, u32(status))
@@ -723,7 +728,7 @@ serve_role_call :: proc "contextless" (peer: ^Peer, grant: ^Machine_Grant, body:
 	if outcome != .Succeeded {
 		value, result_count = 0, 0
 	}
-	reply := role_reply_write(output, Role_Reply{identifier = call.identifier, outcome = outcome, value = value, result = result[:result_count]})
+	reply := role_reply_write(output, Role_Reply {identifier = call.identifier, outcome = outcome, value = value, result = result[:result_count]})
 	if reply == nil {
 		return refusal_write(output, .Role_Holder_Fault, u32(call.role))
 	}

@@ -42,7 +42,8 @@ result_lines_of :: proc "contextless" (entry: ^conversation.Entry, table: ^conve
 		return nil
 	}
 	result_frame += 1
-	oldest := &result_slots[0]
+	oldest       := &result_slots[0]
+
 	for &slot in result_slots {
 		if slot.valid && slot.act == entry.act && slot.row_count == table.row_count && slot.row_offset == row_offset && slot.width_cells == width_cells && slot.line_room == line_room {
 			slot.used = result_frame
@@ -52,6 +53,7 @@ result_lines_of :: proc "contextless" (entry: ^conversation.Entry, table: ^conve
 			oldest = &slot
 		}
 	}
+
 	// The fields are set in place: a slot holds about 64 KiB of lines, and
 	// a record literal of it would be a temporary on the stack. fit resets
 	// the counts of the lines.
@@ -107,28 +109,33 @@ result_lines_paint :: proc "contextless" (draw_table: ^interface.Draw_Table, lin
 		}
 		// Blanks at the end of a run draw nothing.
 		end := count^
+
 		for end > 0 && run[end - 1] == ' ' {
 			end -= 1
 		}
+
 		if end > 0 {
 			interface.draw_text(draw_table, x + column * cell_width, y, string(run[:end]), color, FONT_CODE)
 		}
 		count^ = 0
 	}
-	for index in 0 ..< lines.part_count {
+
+	for index in 0..<lines.part_count {
 		part := lines.parts[index]
 		if int(part.line) != line {
 			flush(draw_table, run[:], &run_count, x, y + line * line_height, run_column, cell_width, run_color, visible_top, visible_bottom, line_height)
 			line, column = int(part.line), 0
 		}
-		text := string(lines.text[part.start:][:part.count])
+		text  := string(lines.text[part.start:][:part.count])
 		blank := true
-		for character in transmute([]u8)text {
+
+		for character in transmute([]u8) text {
 			if character != ' ' {
 				blank = false
 				break
 			}
 		}
+
 		color := result_part_color(part.part)
 		switch {
 		case blank:
@@ -149,5 +156,6 @@ result_lines_paint :: proc "contextless" (draw_table: ^interface.Draw_Table, lin
 		}
 		column += console_results.text_columns(text)
 	}
+
 	flush(draw_table, run[:], &run_count, x, y + line * line_height, run_column, cell_width, run_color, visible_top, visible_bottom, line_height)
 }

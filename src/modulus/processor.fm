@@ -11,8 +11,8 @@ op :: #import "modus:contract/operation"
 Frame :: struct {
 	r15, r14, r13, r12, r11, r10, r9, r8: u64,
 	rdi, rsi, rbp, rbx, rdx, rcx, rax:    u64,
-	vector, error:                        u64,
-	rip, cs, rflags, rsp, ss:             u64,
+	vector, error: u64,
+	rip, cs, rflags, rsp, ss: u64,
 }
 #assert(size_of(Frame) == 22 * 8)
 
@@ -91,11 +91,11 @@ PROCESSOR_CAPACITY :: 64
 FRAME_CACHE_CAPACITY :: 256 // Chosen by measure among 16, 64 and 256.
 FRAME_CACHE_BATCH :: FRAME_CACHE_CAPACITY / 2
 
-Frame_Cache :: struct #align (64) {
-	lock:          Lock,
-	count:         u32, // The frames of the stack.
-	taken:         u64, // Reserved pages that the stack served, not yet subtracted from reserved_pages.
-	refills:       u64, // The takes that found the stack empty.
+Frame_Cache :: struct #align(64) {
+	lock:    Lock,
+	count:   u32, // The frames of the stack.
+	taken:   u64, // Reserved pages that the stack served, not yet subtracted from reserved_pages.
+	refills: u64, // The takes that found the stack empty.
 	batches_taken: u64, // Batches that the stack took from the frame table.
 	batches_given: u64, // Batches that the stack gave back.
 	drains:        u64, // Drains that took frames from this stack.
@@ -108,11 +108,11 @@ Frame_Cache :: struct #align (64) {
 Processor :: struct {
 	// These three fields are read through the gs register: the first two
 	// by processor.asm, self by processor_self (instructions_amd64.odin).
-	stack_top:     u64, // The top of the kernel stack (paging.odin).
-	user_stack:    u64,
-	self:          ^Processor,
-	index:         u32,
-	apic_id:       u32,
+	stack_top:  u64, // The top of the kernel stack (paging.odin).
+	user_stack: u64,
+	self:       ^Processor,
+	index:      u32,
+	apic_id:    u32,
 	// The thread that runs. 0: none. Only this processor writes it
 	// (queue_pick, schedule): schedule saves the extended state of this
 	// thread when it leaves it, and a 0 written by another processor would
@@ -121,7 +121,7 @@ Processor :: struct {
 	record_thread: u32, // The thread whose thread record address is in the gs register of processes.
 	ports_loaded:  u32, // The process whose ports are open in the task state.
 	pending:       u32, // Not 0: another processor waits in processor_sync.
-	idle:          bool, // The processor waits for an interrupt, with no thread. Another processor clears it to wake it (kick).
+	idle: bool, // The processor waits for an interrupt, with no thread. Another processor clears it to wake it (kick).
 	extended_state_refused: bool, // At its start, the processor could not save the extended state that the first processor saves: it never runs a thread.
 	// The debug registers of this processor hold the breakpoints of a
 	// thread (breakpoints.odin). Only this processor writes it: the switch
@@ -136,60 +136,60 @@ Processor :: struct {
 	// continuation: schedule opens one interrupt window with no thread and no
 	// lock held before picking the next thread. Only this processor writes it.
 	continuation_yield: bool,
-	table:         u64, // The page table that the processor uses. Only this processor writes it; others read it (unmap).
-	slice_left:    u64, // Ticks left of the time slice, the longest stint under each strategy; 0: the stint ends (strategy.odin).
-	charged_from:  u64, // The cycle counter when the kernel last counted the time of the current thread (limit.odin).
+	table:        u64, // The page table that the processor uses. Only this processor writes it; others read it (unmap).
+	slice_left:   u64, // Ticks left of the time slice, the longest stint under each strategy; 0: the stint ends (strategy.odin).
+	charged_from: u64, // The cycle counter when the kernel last counted the time of the current thread (limit.odin).
 	// The steal counter of the record below when the kernel last counted
 	// the time of the current thread, in nanoseconds (stolen_time.odin).
 	// Only this processor reads and writes it.
-	stolen_counted: u64,
+	stolen_counted:         u64,
 	stolen_time_registered: bool, // The host fills the record below: written once, in the setup of this processor.
 	// The first processor accepted the start of this processor, which then
 	// registers its steal-time record (processor_entry). The first
 	// processor writes it (atomic); a processor that started too late never
 	// sees it, and is reset before its record is freed.
 	start_accepted: bool,
-	stint_start:   u64, // The cycle counter when the processor picked its current thread.
+	stint_start:    u64, // The cycle counter when the processor picked its current thread.
 	// The scheduler (strategy.odin): counts of this processor only.
-	picks:         u64, // Threads that a pick gave to this processor.
-	preemptions:   u64, // Stints that a wake preemption ended.
-	moves:         u64, // Threads that this processor took from the queue of another processor.
-	pick_cycles:   u64, // The cycles of all the picks.
+	picks:       u64, // Threads that a pick gave to this processor.
+	preemptions: u64, // Stints that a wake preemption ended.
+	moves:       u64, // Threads that this processor took from the queue of another processor.
+	pick_cycles: u64, // The cycles of all the picks.
 	// Another processor sets it: a thread that woke preempts the thread
 	// that runs here (kick). The processor clears it (atomic).
-	preempt:       bool,
+	preempt: bool,
 	// Another processor that wakes this idle processor stores 1 + the queue
 	// of the thread that woke: schedule_pick looks there first. The
 	// processor clears it (atomic).
-	look_first:    u32,
+	look_first: u32,
 	// 1 + time_milliseconds of the last wake preemption of this processor
 	// by a thread of another process (thread_ready_held). Run lock of this
 	// processor.
-	preempted_at:  u64,
+	preempted_at: u64,
 	// The cost of the preemptions by interrupt: from the handler of the
 	// interrupt to the resume of the next thread (run). Its processor only.
-	preempt_from:  u64,
+	preempt_from: u64,
 	interrupt_preemptions: u64,
-	preempt_cycles: u64,
-	busy_time:     u64, // Ticks with a thread.
+	preempt_cycles:        u64,
+	busy_time: u64, // Ticks with a thread.
 	// Counts of this processor only: no other processor writes them, and
 	// the reports add the counts of all processors.
-	entries:       u64, // Kernel entries.
-	interrupts:    u64, // Device interrupts.
+	entries:         u64, // Kernel entries.
+	interrupts:      u64, // Device interrupts.
 	idle_interrupts: u64, // Interrupts that came over the kernel: at idle_wait or in interrupt_window.
 	first_use_faults: u64, // Page faults after which the page was present.
-	lock_counts:   [op.LOCK_KIND_CAPACITY]op.Lock_Count, // By Lock_Kind (lock.odin).
-	held:          [op.Lock_Kind]u32, // The locks of each kind that the processor holds.
+	lock_counts:      [op.LOCK_KIND_CAPACITY]op.Lock_Count, // By Lock_Kind (lock.odin).
+	held: [op.Lock_Kind]u32, // The locks of each kind that the processor holds.
 	processes_held: Process_Set, // The processes whose lock the processor holds.
-	ports_serial:  u64, // The ports_serial of the process whose ports are open (ports_switch).
-	record_serial: u32, // The serial of the thread whose record address is in the gs register of processes.
+	ports_serial:   u64, // The ports_serial of the process whose ports are open (ports_switch).
+	record_serial:  u32, // The serial of the thread whose record address is in the gs register of processes.
 	// The thread whose extended state still lives in this processor's x87, SSE
 	// and AVX registers (extended_state.odin, modulus:extended_switch). Only
 	// this processor reads and writes these fields.
-	extended_state_cache:            extended_switch.Processor_Cache,
+	extended_state_cache: extended_switch.Processor_Cache,
 	extended_state_restores_skipped: u64,
 	// The kernel operation of the current thread that runs here (enter.odin).
-	operation:     Operation_In_Progress,
+	operation: Operation_In_Progress,
 	// The serial of process n when the operation stopped it: read only for
 	// a bit of operation.stopped_processes, so the reset of the record at
 	// each command does not write it.
@@ -198,10 +198,10 @@ Processor :: struct {
 	// KVM (stolen_time.odin). The record is in the direct map and aligned on
 	// 64 bytes, so it does not cross a page.
 	stolen_time_record: stolen_time.Record,
-	frame_cache:   Frame_Cache,
+	frame_cache:        Frame_Cache,
 	// The table of ranges of the Memory_Commit or Memory_Protect that runs
 	// on this processor (a copy of the table of the caller).
-	range_table:   [op.RANGE_TABLE_CAPACITY]op.Page_Range,
+	range_table: [op.RANGE_TABLE_CAPACITY]op.Page_Range,
 	// Records too large for the kernel stack, for the operation that runs on
 	// this processor.
 	log_text:       [op.LOG_TEXT_BYTES_MOST]u8,
@@ -211,13 +211,13 @@ Processor :: struct {
 	// locks, then copied to the caller with no lock of another process.
 	process_mapping_report: op.Process_Mapping_Report,
 	thread_table_report:    op.Thread_Table_Report,
-	stop_report:            op.Stop_Report,
+	stop_report: op.Stop_Report,
 	// The extended state area that a Thread_Control on this processor
 	// writes: copied from the caller once, checked here, then copied to the
 	// thread, so the caller cannot change it between the check and the use.
 	extended_state_written: Extended_State_Area,
-	segments:      [7]u64,
-	task_state:    Task_State,
+	segments:   [7]u64,
+	task_state: Task_State,
 }
 
 #assert(offset_of(Processor, user_stack) == 8)
@@ -238,13 +238,16 @@ processor_sync :: proc "contextless" (set: u64) {
 	if set == 0 {
 		return
 	}
+
 	for cpu in processors[:processor_count] {
 		if set & (1 << cpu.index) != 0 {
 			intrinsics.atomic_store(&cpu.pending, 1)
 			apic_send(cpu.apic_id, VECTOR_SYNC)
 		}
 	}
+
 	self := processor_self()
+
 	for cpu in processors[:processor_count] {
 		if set & (1 << cpu.index) != 0 {
 			for intrinsics.atomic_load(&cpu.pending) != 0 {
@@ -300,9 +303,9 @@ processor_create :: proc "contextless" (index: u32, apic_id: u32) -> ^Processor 
 		frames_free(address, (size_of(Processor) + PAGE_SIZE - 1) / PAGE_SIZE)
 		return nil
 	}
-	cpu := direct(address, Processor)
-	cpu.self = cpu
-	cpu.index = index
+	cpu        := direct(address, Processor)
+	cpu.self    = cpu
+	cpu.index   = index
 	cpu.apic_id = apic_id
 	cpu.stack_top = tops.kernel
 	// The interrupt stacks of the task state (the gates name them in
@@ -314,17 +317,19 @@ processor_create :: proc "contextless" (index: u32, apic_id: u32) -> ^Processor 
 	// chose (docs/ARCHITECTURE.md, "The windows of the entry and of the
 	// return").
 	cpu.task_state.interrupts[INTERRUPT_STACK_DOUBLE_FAULT - 1] = tops.double_fault
-	cpu.task_state.interrupts[INTERRUPT_STACK_DEBUG - 1] = tops.interrupts[0]
+	cpu.task_state.interrupts[INTERRUPT_STACK_DEBUG - 1]        = tops.interrupts[0]
 	cpu.task_state.interrupts[INTERRUPT_STACK_NON_MASKABLE_INTERRUPT - 1] = tops.interrupts[1]
 	cpu.task_state.interrupts[INTERRUPT_STACK_MACHINE_CHECK - 1] = tops.interrupts[2]
 	cpu.table = kernel_table
-	cpu.task_state.stack_0 = cpu.stack_top
+	cpu.task_state.stack_0     = cpu.stack_top
 	cpu.task_state.port_offset = u16(offset_of(Task_State, ports))
+
 	for &b in cpu.task_state.ports {
 		b = 0xFF
 	}
+
 	task_address := u64(uintptr(&cpu.task_state))
-	task_limit := u64(size_of(Task_State) - 1)
+	task_limit   := u64(size_of(Task_State) - 1)
 	cpu.segments = {
 		0,
 		0x00AF_9A00_0000_FFFF, // kernel code
@@ -403,7 +408,7 @@ user_instruction_prevention: bool
 
 // processor_setup loads the registers of the processor that runs it.
 processor_setup :: proc "contextless" (cpu: ^Processor) {
-	descriptor := Table_Descriptor{size_of(cpu.segments) - 1, u64(uintptr(&cpu.segments))}
+	descriptor := Table_Descriptor {size_of(cpu.segments) - 1, u64(uintptr(&cpu.segments))}
 	gdt_load(&descriptor)
 	task_register_load(SELECTOR_TASK)
 	// The gs bases before the interrupt table: the load of the segment
@@ -475,7 +480,7 @@ processor_tsd_sync :: proc "contextless" (cpu: ^Processor, want_tsd: bool) {
 		return
 	}
 	cr4 := control_register_4_read()
-	control_register_4_write(want_tsd ? (cr4 | CR4_TSD) : (cr4 &~ CR4_TSD))
+	control_register_4_write(want_tsd ? (cr4 | CR4_TSD): (cr4 &~ CR4_TSD))
 	cpu.tsd_loaded = want_tsd
 }
 
@@ -490,11 +495,12 @@ processor_start :: proc "contextless" () {
 			offset_high = u32(stub >> 32),
 		}
 	}
+
 	// The vectors with a stack of their own: the number of an interrupt
 	// stack of the task state (processor_create gives each processor its
 	// stacks).
 	gates[VECTOR_DOUBLE_FAULT].stack = INTERRUPT_STACK_DOUBLE_FAULT
-	gates[VECTOR_DEBUG].stack = INTERRUPT_STACK_DEBUG
+	gates[VECTOR_DEBUG].stack        = INTERRUPT_STACK_DEBUG
 	gates[VECTOR_NON_MASKABLE_INTERRUPT].stack = INTERRUPT_STACK_NON_MASKABLE_INTERRUPT
 	gates[VECTOR_MACHINE_CHECK].stack = INTERRUPT_STACK_MACHINE_CHECK
 	// int3 of a process reaches its gate only with the privilege level 3 in
@@ -523,7 +529,7 @@ processor_start :: proc "contextless" () {
 		log("kernel: no memory for the record of the processor")
 		machine_stop(.Start_Failed)
 	}
-	processors[0] = cpu
+	processors[0]   = cpu
 	processor_count = 1
 	extended_state_first_setup()
 	processor_setup(cpu)
@@ -541,7 +547,7 @@ processor_start :: proc "contextless" () {
 // control_registers_log names, at boot, the control registers of the first
 // processor, and what a process can read of the tables of the kernel.
 control_registers_log :: proc "contextless" () {
-	log("kernel: control registers: cr0 ", Hex(control_register_0_read()), ", cr4 ", Hex(control_register_4_read()), user_instruction_prevention ? string("; UMIP on: sgdt, sidt, sldt, smsw and str of a process give a protection fault") : string("; no UMIP: a process reads with sgdt and sidt the addresses of the segment table and of the interrupt table of its processor"))
+	log("kernel: control registers: cr0 ", Hex(control_register_0_read()), ", cr4 ", Hex(control_register_4_read()), user_instruction_prevention ?string("; UMIP on: sgdt, sidt, sldt, smsw and str of a process give a protection fault"): string("; no UMIP: a process reads with sgdt and sidt the addresses of the segment table and of the interrupt table of its processor"))
 }
 
 interrupt_end :: proc "contextless" (line: u64) {
@@ -553,7 +559,7 @@ interrupt_end :: proc "contextless" (line: u64) {
 
 // ports_allow lets the process on a processor use, or not use, a range of ports.
 ports_allow :: proc "contextless" (cpu: ^Processor, first, count: u64, allow: bool) {
-	for port in first ..< min(first + count, 65536) {
+	for port in first..<min(first + count, 65536) {
 		if allow {
 			cpu.task_state.ports[port / 8] &~= 1 << (port % 8)
 		} else {

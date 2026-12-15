@@ -38,6 +38,7 @@ Plate_Window :: struct {
 // restore. ok is false when no window has the name.
 plate_press :: proc "contextless" (windows: []Plate_Window, name: string) -> (act: Plate_Act, position: int, ok: bool) {
 	shown, minimized := -1, -1
+
 	for place := len(windows) - 1; place >= 0; place -= 1 {
 		if windows[place].name != name {
 			continue
@@ -50,6 +51,7 @@ plate_press :: proc "contextless" (windows: []Plate_Window, name: string) -> (ac
 			shown = place
 		}
 	}
+
 	if shown < 0 && minimized < 0 {
 		return .Raise, -1, false
 	}

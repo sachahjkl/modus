@@ -127,11 +127,13 @@ powerbox_ring_end :: proc "contextless" () {
 	if powerbox_ring.head != nil {
 		system.ring_close(&powerbox_ring)
 	}
-	for handle in ([2]system.Handle{powerbox_ring_memory, powerbox_region_memory}) {
+
+	for handle in ([2]system.Handle { powerbox_ring_memory, powerbox_region_memory }) {
 		if handle != 0 {
 			system.close(handle)
 		}
 	}
+
 	powerbox_ring, powerbox_ring_memory, powerbox_region_memory, powerbox_holder = {}, 0, 0, nil
 }
 
@@ -152,7 +154,7 @@ powerbox_service_start :: proc "contextless" () {
 		return
 	}
 	if outcome := start(name); outcome != .Succeeded {
-		system.log_fact(.Warning, Powerbox_Start_Failed{outcome = outcome})
+		system.log_fact(.Warning, Powerbox_Start_Failed {outcome = outcome})
 	}
 }
 
@@ -177,12 +179,12 @@ picker_listing_connection_ended :: proc "contextless" (connection: ^Connection) 
 // comes, so the Open that waits for it ends now and not at its bound.
 @(private = "file")
 picker_listing_refuse :: proc "contextless" (principal: u64) {
-	system.log_fact(.Warning, Picker_Listing_Refused{principal = principal})
+	system.log_fact(.Warning, Picker_Listing_Refused {principal = principal})
 	if powerbox_ring.head == nil {
 		return
 	}
-	powerbox_next_tag = powerbox_next_tag == max(u32) ? 1 : powerbox_next_tag + 1
-	system.send(&powerbox_ring.commands, ring.Record{kind = u32(powerbox.Service_Ring_Command.Stores_Refused), tag = powerbox_next_tag, values = {0 = principal}})
+	powerbox_next_tag = powerbox_next_tag == max(u32) ?1: powerbox_next_tag + 1
+	system.send(&powerbox_ring.commands, ring.Record {kind = u32(powerbox.Service_Ring_Command.Stores_Refused), tag = powerbox_next_tag, values = {0 = principal}})
 }
 
 // picker_listing_begin makes the connection that lists the stores of a
@@ -199,11 +201,13 @@ picker_listing_begin :: proc "contextless" (principal: u64) {
 		return
 	}
 	storage_place: u64
+
 	for &item, index in system.image_entries(image) {
 		if is_role_holder(system.name_of(item.name[:]), .Storage) {
 			storage_place = u64(index + 1)
 		}
 	}
+
 	picker_store_lister = {}
 	copy(picker_store_lister.name[:len(picker_store_lister.name) - 1], disk_process.STORE_NAME)
 	picker_store_lister.principal = principal
@@ -217,11 +221,12 @@ picker_listing_begin :: proc "contextless" (principal: u64) {
 	// keeps none of the memory.
 	defer system.close(ring_memory)
 	defer system.close(region_memory)
-	sources := [3]system.Handle{service.process, ring_memory, region_memory}
-	rights := [3]system.Rights{{.Read}, {.Read, .Write}, {.Read, .Write}}
+	sources := [3]system.Handle {service.process, ring_memory, region_memory}
+	rights  := [3]system.Rights {{.Read}, {.Read, .Write}, {.Read, .Write}}
 	given: [3]system.Handle
 	given_count := 0
 	status: call_outcome.Call_Outcome
+
 	for source, index in sources {
 		given[index], status = system.give(powerbox_ring_memory, source, rights[index])
 		if status != .Succeeded {
@@ -229,15 +234,17 @@ picker_listing_begin :: proc "contextless" (principal: u64) {
 		}
 		given_count += 1
 	}
-	powerbox_next_tag = powerbox_next_tag == max(u32) ? 1 : powerbox_next_tag + 1
-	tag := powerbox_next_tag
-	sent := status == .Succeeded && system.send(&powerbox_ring.commands, ring.Record{kind = u32(powerbox.Service_Ring_Command.Stores_Connection), tag = tag, values = {u64(given[0]), u64(given[1]), u64(given[2]), principal, storage_place, 0, 0}})
+
+	powerbox_next_tag = powerbox_next_tag == max(u32) ?1: powerbox_next_tag + 1
+	tag  := powerbox_next_tag
+	sent := status == .Succeeded && system.send(&powerbox_ring.commands, ring.Record {kind = u32(powerbox.Service_Ring_Command.Stores_Connection), tag = tag, values = {u64(given[0]), u64(given[1]), u64(given[2]), principal, storage_place, 0, 0}})
 	if !sent {
 		// A refusal names no handle, so the powerbox closes none: the
 		// handles given before it are revoked here.
 		for source in sources[:given_count] {
 			system.handle_revoke(source, powerbox_holder.process)
 		}
+
 		disconnect(connection)
 		picker_listing_refuse(principal)
 		return
@@ -255,7 +262,8 @@ powerbox_answers :: proc "contextless" (wait: ^system.Wait) {
 		powerbox_ring_end()
 		return
 	}
-	for _ in 0 ..< powerbox.REQUESTS_PER_PASS {
+
+	for _ in 0..<powerbox.REQUESTS_PER_PASS {
 		record := root_receive(&powerbox_ring.completions, "the powerbox") or_break
 		if record.tag == 0 && record.kind == u32(powerbox.Service_Ring_Status.Stores_Wanted) {
 			picker_listing_begin(record.values[0])
@@ -263,6 +271,7 @@ powerbox_answers :: proc "contextless" (wait: ^system.Wait) {
 			picker_listing_end()
 		}
 	}
+
 	if picker_listing.connection != nil && system.time() >= picker_listing.deadline {
 		picker_listing_end()
 	}
@@ -272,5 +281,5 @@ powerbox_answers :: proc "contextless" (wait: ^system.Wait) {
 // picker_listing_deadline gives the time at which the loop must run again
 // for a listing, or no time.
 picker_listing_deadline :: proc "contextless" () -> u64 {
-	return picker_listing.connection != nil ? picker_listing.deadline : system.WAIT_FOREVER
+	return picker_listing.connection != nil ?picker_listing.deadline: system.WAIT_FOREVER
 }

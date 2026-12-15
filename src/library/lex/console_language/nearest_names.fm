@@ -52,11 +52,13 @@ nearest_name_offer :: proc "contextless" (nearest: ^Nearest_Names, candidate: st
 	if len(candidate) == 0 || candidate == nearest.wanted {
 		return
 	}
+
 	for kept in nearest.names[:nearest.count] {
 		if kept == candidate {
 			return
 		}
 	}
+
 	distance := name_distance(nearest.wanted, candidate, nearest.bound)
 	if distance > nearest.bound {
 		return
@@ -72,24 +74,30 @@ nearest_name_keep :: proc "contextless" (nearest: ^Nearest_Names, candidate: str
 	if len(candidate) == 0 || candidate == nearest.wanted {
 		return
 	}
+
 	for kept in nearest.names[:nearest.count] {
 		if kept == candidate {
 			return
 		}
 	}
+
 	// The place of the candidate: after each kept name that is as near,
 	// so that the order of the offers decides between equal distances.
 	place := nearest.count
+
 	for place > 0 && nearest.distances[place - 1] > distance {
 		place -= 1
 	}
+
 	if place >= NEAREST_NAME_CAPACITY {
 		return
 	}
 	last := min(nearest.count, NEAREST_NAME_CAPACITY - 1)
+
 	for index := last; index > place; index -= 1 {
 		nearest.names[index], nearest.distances[index] = nearest.names[index - 1], nearest.distances[index - 1]
 	}
+
 	nearest.names[place], nearest.distances[place] = candidate, distance
 	nearest.count = min(nearest.count + 1, NEAREST_NAME_CAPACITY)
 }
@@ -113,27 +121,32 @@ name_distance :: proc "contextless" (first, second: string, bound: int) -> int {
 	// Three rows of the table, the row of line L at rows[L % 3]: the row
 	// before the row before is read for an exchange of two bytes.
 	rows: [3][NAME_DISTANCE_BYTES_MOST + 1]int
-	for column in 0 ..= len(second) {
+
+	for column in 0..=len(second) {
 		rows[0][column] = column
 	}
-	for line in 1 ..= len(first) {
+
+	for line in 1..=len(first) {
 		current, before, before_before := &rows[line % 3], &rows[(line + 2) % 3], &rows[(line + 1) % 3]
 		current[0] = line
-		least := line
-		for column in 1 ..= len(second) {
-			change := first[line - 1] == second[column - 1] ? 0 : 1
-			value := min(before[column] + 1, current[column - 1] + 1, before[column - 1] + change)
+		least     := line
+
+		for column in 1..=len(second) {
+			change := first[line - 1] == second[column - 1] ?0: 1
+			value  := min(before[column] + 1, current[column - 1] + 1, before[column - 1] + change)
 			if line > 1 && column > 1 && first[line - 1] == second[column - 2] && first[line - 2] == second[column - 1] {
 				value = min(value, before_before[column - 2] + 1)
 			}
 			current[column] = value
 			least = min(least, value)
 		}
+
 		// Each later row is at least the least value of this one.
 		if least > bound {
 			return farther
 		}
 	}
+
 	result := rows[len(first) % 3][len(second)]
-	return result > bound ? farther : result
+	return result > bound ?farther: result
 }

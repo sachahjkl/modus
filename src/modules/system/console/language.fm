@@ -133,33 +133,33 @@ kind_of_type_word :: proc "contextless" (word: u8) -> (kind: Kind, ok: bool) {
 
 @(rodata)
 kind_names := [Kind]string {
-	.None           = "None",
-	.Integer        = "Integer",
-	.Text           = "Text",
-	.Record         = "Record",
-	.Handle         = "Handle",
-	.Table          = "Table",
-	.Bytes          = "Bytes",
-	.Stream         = "Stream",
-	.Record_Input   = "Record_Input",
+	.None = "None",
+	.Integer = "Integer",
+	.Text = "Text",
+	.Record = "Record",
+	.Handle = "Handle",
+	.Table = "Table",
+	.Bytes = "Bytes",
+	.Stream = "Stream",
+	.Record_Input = "Record_Input",
 	.Record_Literal = "a record literal",
-	.Enum           = "Enum",
-	.Member         = "a member",
-	.Function       = "a function",
-	.List           = "a list",
-	.Hash           = "Hash",
-	.Boolean        = "Boolean",
-	.Record_With    = "a record",
-	.Module_Ref     = "a module reference",
-	.Recipe_Ref     = "a recipe",
-	.Follow_Ref     = "a release pointer",
-	.Store_Ref      = "a store grant",
-	.Plan_Value     = "a plan",
-	.Lexicon_Value  = "a lexicon",
-	.Tree_Ref       = "a tree",
-	.Enum_Set       = "Enum_Set",
-	.Flag_Set       = "a flag set",
-	.Described      = "a described value",
+	.Enum = "Enum",
+	.Member = "a member",
+	.Function = "a function",
+	.List = "a list",
+	.Hash = "Hash",
+	.Boolean = "Boolean",
+	.Record_With = "a record",
+	.Module_Ref = "a module reference",
+	.Recipe_Ref = "a recipe",
+	.Follow_Ref = "a release pointer",
+	.Store_Ref = "a store grant",
+	.Plan_Value = "a plan",
+	.Lexicon_Value = "a lexicon",
+	.Tree_Ref = "a tree",
+	.Enum_Set = "Enum_Set",
+	.Flag_Set = "a flag set",
+	.Described = "a described value",
 }
 
 // type_text gives the name of a type: "Integer", the name of a record or of
@@ -212,10 +212,12 @@ scratch_bytes :: proc "contextless" (size: int) -> []u8 {
 		return nil
 	}
 	scratch_count = start + size
-	bytes := scratch[start:scratch_count]
+	bytes        := scratch[start:scratch_count]
+
 	for &b in bytes {
 		b = 0
 	}
+
 	return bytes
 }
 
@@ -239,13 +241,13 @@ ARGUMENT_CAPACITY :: module.PARAMETER_CAPACITY // The arguments of a call: those
 VARIABLE_LIST_ITEM_CAPACITY :: lex_evaluator.KEPT_LIST_ITEM_CAPACITY
 
 Variable :: struct {
-	name:            [VARIABLE_NAME_SIZE]u8,
-	name_count:      int, // 0: the slot is free.
-	value:           Value,
+	name:       [VARIABLE_NAME_SIZE]u8,
+	name_count: int, // 0: the slot is free.
+	value:      Value,
 	// The memory object of the bytes of the value, mapped; 0: the value
 	// holds no byte of a line.
-	memory:          system.Handle,
-	memory_bytes:    []u8,
+	memory:       system.Handle,
+	memory_bytes: []u8,
 	// A List: its items from 0, then the items of each nested list, in
 	// memory_bytes. The value of a nested list names its first item here.
 	list_items:      []Value,
@@ -256,7 +258,7 @@ Variable :: struct {
 	list_line:       u64,
 	list_line_first: int,
 	// Non-zero when this variable owns a live bound module handle in loaded[].
-	module_handle:   u64,
+	module_handle: u64,
 }
 
 variables: [VARIABLE_CAPACITY]Variable
@@ -291,13 +293,13 @@ line_eval_buffers: lex_evaluator.Console_Eval_Buffers
 // that fails the line gives ok false, and the evaluator stops.
 console_host :: proc "contextless" () -> lex_evaluator.Evaluation_Host {
 	return {
-		name_value = host_name_value,
-		command_find = host_command_find,
-		call_run = host_call_run,
+		name_value      = host_name_value,
+		command_find    = host_command_find,
+		call_run        = host_call_run,
 		condition_value = host_condition_value,
 		fact_name_value = host_fact_name_value,
-		values_add = host_values_add,
-		record_memory = host_record_memory,
+		values_add      = host_values_add,
+		record_memory   = host_record_memory,
 	}
 }
 
@@ -327,6 +329,7 @@ variable_slot_available :: proc "contextless" (name: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -354,12 +357,13 @@ handle_call_precheck :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, assig
 	if tree.refusal.refusal != .None {
 		return true
 	}
-	for i in 0 ..< tree.node_count {
+
+	for i in 0..<tree.node_count {
 		node := tree.nodes[i]
 		if node.kind != .Call {
 			continue
 		}
-		idx := lex_parser.Node_Index(i)
+		idx    := lex_parser.Node_Index(i)
 		callee := lex_parser.node_text(tree, idx)
 		if !handle_call_requires_binding(callee) {
 			continue
@@ -404,6 +408,7 @@ handle_call_precheck :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, assig
 		}
 		return false
 	}
+
 	return true
 }
 
@@ -414,21 +419,21 @@ handle_call_precheck :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, assig
 run_line :: proc "contextless" (text: string) {
 	failed, scratch_count, table_used, line_conditions.count, line_stream_count = false, 0, 0, 0, 0
 	line_binding_target = ""
-	line_loaded_handle = 0
-	line_serial += 1
+	line_loaded_handle  = 0
+	line_serial        += 1
 	failure_reset()
 	line_records_start()
 
 	// Keep a stable copy of the line text for slices returned during this line.
 	source_len := copy(line_source[:], text)
-	source := string(line_source[:source_len])
+	source     := string(line_source[:source_len])
 	name: string
 	assigned := false
 	value: Value
 	// A line of spaces and a comment has no token: it does nothing.
 	if !failed && console_language.token_next(source, 0).kind != .None {
 		lex_parser.parse_console(source, {form_of = parameter_form_of}, &line_tree_buffers, &line_tree)
-		name = line_tree.assigned_name
+		name     = line_tree.assigned_name
 		assigned = len(name) > 0
 		if handle_call_precheck(&line_tree, assigned) {
 			if assigned {
@@ -452,7 +457,7 @@ run_line :: proc "contextless" (text: string) {
 		unload_handle_id(line_loaded_handle, clear_variable = false)
 		line_loaded_handle = 0
 	}
-	line_value = assigned && !bound_handle ? Value{} : value
+	line_value = assigned && !bound_handle ?Value {}: value
 	// A Stream is drawn one row at a time as each record comes, until its
 	// end or Escape: its draw reads it, and can fail.
 	// A record input has no record to draw: stream_draw says so.
@@ -474,7 +479,7 @@ run_line :: proc "contextless" (text: string) {
 }
 
 assign :: proc "contextless" (name: string, value: Value) {
-	new_handle := line_loaded_handle
+	new_handle        := line_loaded_handle
 	line_loaded_handle = 0
 	cleanup_new := proc "contextless" (handle_id: u64) {
 		if handle_id != 0 {
@@ -525,6 +530,7 @@ assign :: proc "contextless" (name: string, value: Value) {
 		return
 	}
 	slot: ^Variable
+
 	for &variable in variables {
 		if string(variable.name[:variable.name_count]) == name {
 			slot = &variable
@@ -534,6 +540,7 @@ assign :: proc "contextless" (name: string, value: Value) {
 			slot = &variable
 		}
 	}
+
 	if slot == nil {
 		cleanup_new(new_handle)
 		fail("the console keeps ", i64(VARIABLE_CAPACITY), " variables: give a new value to one of them")
@@ -557,8 +564,8 @@ assign :: proc "contextless" (name: string, value: Value) {
 	case .Record, .Table:
 		kept_bytes = len(value.record)
 	}
-	description_bytes := in_table_memory(value.file) ? len(value.file) : 0
-	value_end := (kept_bytes + 7) &~ 7
+	description_bytes := in_table_memory(value.file) ?len(value.file): 0
+	value_end         := (kept_bytes + 7) &~ 7
 	memory: system.Handle
 	memory_bytes: []u8
 	if value_end + description_bytes > 0 {
@@ -582,7 +589,7 @@ assign :: proc "contextless" (name: string, value: Value) {
 	old_handle := slot.module_handle
 	variable_memory_end(slot)
 	slot.name_count = copy(slot.name[:], name)
-	slot.value = value
+	slot.value      = value
 	slot.memory, slot.memory_bytes = memory, memory_bytes
 	slot.module_handle = new_handle
 	switch value.kind {
@@ -652,12 +659,12 @@ list_keep :: proc "contextless" (value: Value) -> bool {
 // of a variable: its items first, then their bytes, where each text and
 // record of an item then points.
 list_keeping_commit :: proc "contextless" (slot: ^Variable) {
-	items_end := list_keeping.item_count * size_of(Value)
+	items_end      := list_keeping.item_count * size_of(Value)
 	slot.list_items = ([^]Value)(raw_data(slot.memory_bytes))[:list_keeping.item_count]
 	slot.list_item_count = lex_evaluator.list_keeping_commit(&list_keeping, slot.list_items, slot.memory_bytes[items_end:])
 	// The top list is the first items; the next line copies them again.
 	slot.value.integer = 0
-	slot.list_line = 0
+	slot.list_line     = 0
 }
 
 // list_variable_read gives the list of a variable as a List of the line that
@@ -687,8 +694,8 @@ line_evaluate :: proc "contextless" () -> Value {
 	if !pipe_stage_precheck(&line_tree, line_tree.root) {
 		return {}
 	}
-	stack_limit := uint(single_threaded ? 32 * 1024 : lex_evaluator.EVALUATION_STACK_BYTES)
-	host := console_host()
+	stack_limit := uint(single_threaded ?32 * 1024: lex_evaluator.EVALUATION_STACK_BYTES)
+	host        := console_host()
 	if work.typed && literal_download(&line_tree) {
 		host.call_run = literal_download_run
 	}
@@ -697,7 +704,7 @@ line_evaluate :: proc "contextless" () -> Value {
 	// A line that the bound stopped measures the bound, not the line.
 	if line_evaluation.refusal.refusal != .Stack_Exceeded && line_evaluation.stack_deepest > deepest_line_stack {
 		deepest_line_stack = line_evaluation.stack_deepest
-		system.log_fact(.Info, Evaluator_Stack_Deepest{stack_bytes = u64(deepest_line_stack), bound_bytes = u64(line_evaluation.stack_bytes)})
+		system.log_fact(.Info, Evaluator_Stack_Deepest {stack_bytes = u64(deepest_line_stack), bound_bytes = u64(line_evaluation.stack_bytes)})
 	}
 	if !ok {
 		evaluation_refusal_fail(line_evaluation.refusal)
@@ -739,7 +746,7 @@ evaluation_refusal_fail :: proc "contextless" (record: lex_evaluator.Refusal_Rec
 		}
 	case .Literal_Field_Unknown:
 		described, _ := module.record_type(record.file, record.detail)
-		fail(record_name(record.file, record.detail), " has no field ", record.field, fields_text(Table{file = record.file, record = described}, record.field, "its"))
+		fail(record_name(record.file, record.detail), " has no field ", record.field, fields_text(Table {file = record.file, record = described}, record.field, "its"))
 	case .Literal_Field_Missing:
 		fail(record_name(record.file, record.detail), " needs the field ", record.field, ", which has no default")
 	case .Literal_Field_Kind:
@@ -764,7 +771,7 @@ evaluation_refusal_fail :: proc "contextless" (record: lex_evaluator.Refusal_Rec
 		switch {
 		case record.file != nil:
 			described, _ := module.record_type(record.file, record.detail)
-			fail(record_name(record.file, record.detail), " has no field ", record.field, fields_text(Table{file = record.file, record = described}, record.field, "its"))
+			fail(record_name(record.file, record.detail), " has no field ", record.field, fields_text(Table {file = record.file, record = described}, record.field, "its"))
 		case record.left_kind == .Record_Literal:
 			fail("the record literal has no field ", record.field)
 		case:
@@ -788,7 +795,7 @@ evaluation_refusal_fail :: proc "contextless" (record: lex_evaluator.Refusal_Rec
 		}
 	case .Set_Enums_Differ:
 		// The two enums of one flag set (src/md/features/flag_sets.md).
-		first, _ := module.enum_type(record.file, record.detail)
+		first, _  := module.enum_type(record.file, record.detail)
 		second, _ := module.enum_type(record.other_file, record.other_detail)
 		if record.command == "" {
 			fail("the flag set joins members of ", module.enum_name(record.file, first), " and of ", module.enum_name(record.other_file, second), ": one set holds the members of one enum")
@@ -901,7 +908,7 @@ evaluation_refusal_fail :: proc "contextless" (record: lex_evaluator.Refusal_Rec
 	case .Index_Out_Of_Bounds:
 		fail(record.command, ": index ", record.left, " is outside the list length ", record.right)
 	case .Parameter_Kind:
-		pname := record.field != "" ? record.field : scratch_text(i64(record.parameter))
+		pname := record.field != "" ?record.field: scratch_text(i64(record.parameter))
 		fail("parameter ", pname, " takes ", param_annot_name(record.expected_annot), ", not ", kind_names[record.left_kind])
 	case .Empty_Separator:
 		fail(record.command, ": the separator text is empty")
@@ -910,25 +917,25 @@ evaluation_refusal_fail :: proc "contextless" (record: lex_evaluator.Refusal_Rec
 
 param_annot_name :: proc "contextless" (annot: lex_parser.Param_Kind_Annot) -> string {
 	switch annot {
-	case .None:       return "any value"
-	case .Integer:    return "Integer"
-	case .Boolean:    return "Boolean"
-	case .Text:       return "Text"
-	case .Hash:       return "Hash"
-	case .List:       return "List"
-	case .Record:     return "Record"
-	case .Function:   return "Function"
-	case .Enum:       return "Enum"
+	case .None: return "any value"
+	case .Integer: return "Integer"
+	case .Boolean: return "Boolean"
+	case .Text: return "Text"
+	case .Hash: return "Hash"
+	case .List: return "List"
+	case .Record: return "Record"
+	case .Function: return "Function"
+	case .Enum: return "Enum"
 	case .Module_Ref: return "Module_Ref"
-	case .Tree_Ref:   return "Tree_Ref"
+	case .Tree_Ref: return "Tree_Ref"
 	case .Recipe_Ref: return "Recipe_Ref"
 	case .Follow_Ref: return "Follow_Ref"
-	case .Store_Ref:  return "Store_Ref"
-	case .Plan:       return "Plan"
-	case .Lexicon:    return "Lexicon"
-	case .Handle:     return "Handle"
-	case .Table:      return "Table"
-	case .Bytes:      return "Bytes"
+	case .Store_Ref: return "Store_Ref"
+	case .Plan: return "Plan"
+	case .Lexicon: return "Lexicon"
+	case .Handle: return "Handle"
+	case .Table: return "Table"
+	case .Bytes: return "Bytes"
 	}
 	return "value"
 }
@@ -936,7 +943,7 @@ param_annot_name :: proc "contextless" (annot: lex_parser.Param_Kind_Annot) -> s
 // arguments_text gives a count of arguments with its noun: "1 argument",
 // "2 arguments". The text lasts for one line.
 arguments_text :: proc "contextless" (count: i64) -> string {
-	return scratch_text(count, count == 1 ? " argument" : " arguments")
+	return scratch_text(count, count == 1 ?" argument": " arguments")
 }
 
 // enum_members_text gives the members of an enum as a line names them:
@@ -946,10 +953,12 @@ enum_members_text :: proc "contextless" (file: []u8, enum_index: u32) -> string 
 		return "none that the module file describes"
 	}
 	start := scratch_count
-	for number in 0 ..< described.member_count {
+
+	for number in 0..<described.member_count {
 		member, _ := module.enum_member(file, described, number)
-		scratch_text(number == 0 ? "." : ", .", module.string_at(file, member.name_offset, member.name_count))
+		scratch_text(number == 0 ?".": ", .", module.string_at(file, member.name_offset, member.name_count))
 	}
+
 	return string(scratch[start:scratch_count])
 }
 
@@ -966,15 +975,17 @@ parameter_names_text :: proc "contextless" (command_name: string) -> string {
 	if found == nil {
 		return "it has no parameters"
 	}
-	start := scratch_count
+	start   := scratch_count
 	written := 0
+
 	for name in found.parameter_names[:clamp(found.parameter_count, 0, ARGUMENT_CAPACITY)] {
 		if name == "" {
 			continue
 		}
-		scratch_text(written == 0 ? "its parameters are " : ", ", name)
+		scratch_text(written == 0 ?"its parameters are ": ", ", name)
 		written += 1
 	}
+
 	if written == 0 {
 		return "its parameters have no names"
 	}
@@ -1149,10 +1160,11 @@ host_command_find :: proc "contextless" (data: rawptr, name: string) -> (signatu
 		command_unknown_fail(name)
 		return {}, false
 	}
-	signature.has_effect = true
+	signature.has_effect      = true
 	signature.parameter_count = clamp(item.parameter_count, 0, ARGUMENT_CAPACITY)
-	signature.optional_last = item.optional_last
-	for index in 0 ..< signature.parameter_count {
+	signature.optional_last   = item.optional_last
+
+	for index in 0..<signature.parameter_count {
 		signature.names[index] = item.parameter_names[index]
 		signature.kinds[index] = item.parameters[index]
 		// An export (or a built-in frontend with an attached record description,
@@ -1172,6 +1184,7 @@ host_command_find :: proc "contextless" (data: rawptr, name: string) -> (signatu
 		// or an Enum (src/md/features/module_settings.md).
 		signature.optional[index] = item.run == nil && module.parameter_optional(item.function, index)
 	}
+
 	return signature, true
 }
 
@@ -1228,43 +1241,50 @@ name_evaluate :: proc "contextless" (name: string) -> Value {
 			return variable.value
 		}
 	}
+
 	for &command in commands[:command_count] {
 		if command.name == name {
 			return fail(name, " is a command: write ", name, "(...)")
 		}
 	}
+
 	// variable.field: one field of a Record.
 	for split := len(name) - 1; split > 0; split -= 1 {
 		if name[split] != '.' {
 			continue
 		}
+
 		for &variable in variables {
 			if string(variable.name[:variable.name_count]) == name[:split] && variable.value.kind == .Record {
 				if value, found := field_value(variable.value, name[split + 1:]); found {
 					return value
 				}
 				described, _ := module.record_type(variable.value.file, variable.value.detail)
-				return fail(type_text(variable.value.file, .Record, variable.value.detail), " has no field ", name[split + 1:], fields_text(Table{file = variable.value.file, record = described}, name[split + 1:], "its"))
+				return fail(type_text(variable.value.file, .Record, variable.value.detail), " has no field ", name[split + 1:], fields_text(Table {file = variable.value.file, record = described}, name[split + 1:], "its"))
 			}
 		}
+
 		break
 	}
+
 	// owner.stream: a record output of a process that the console started
 	// or of a service that it connected.
 	if value, named := stream_value_of_name(name); named {
 		return value
 	}
 	nearest := console_language.nearest_names_start(name)
+
 	for &variable in variables {
 		console_language.nearest_name_offer(&nearest, string(variable.name[:clamp(variable.name_count, 0, VARIABLE_NAME_SIZE)]))
 	}
+
 	return fail("no variable has the name ", name, nearest_names_text(&nearest))
 }
 
 // service_export_split gives the service and the export of a name
 // `service.export`, or ok false for a name with no period inside it.
 service_export_split :: proc "contextless" (name: string) -> (service, export: string, ok: bool) {
-	for character, index in transmute([]u8)name {
+	for character, index in transmute([]u8) name {
 		if character == '.' {
 			if index == 0 || index == len(name) - 1 {
 				return "", "", false
@@ -1272,6 +1292,7 @@ service_export_split :: proc "contextless" (name: string) -> (service, export: s
 			return name[:index], name[index + 1:], true
 		}
 	}
+
 	return "", "", false
 }
 
@@ -1283,6 +1304,7 @@ service_connected :: proc "contextless" (service: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -1313,7 +1335,8 @@ image_export_command :: proc "contextless" (name: string) -> ^Command {
 
 described_export_command :: proc "contextless" (item: ^Command, file: []u8, name, export: string) -> ^Command {
 	head, _ := module.header(file)
-	for index in 1 ..< module.count(file, .Exports) {
+
+	for index in 1..<module.count(file, .Exports) {
 		if index == head.entry_export {
 			continue
 		}
@@ -1327,6 +1350,7 @@ described_export_command :: proc "contextless" (item: ^Command, file: []u8, name
 		item.name = name
 		return item
 	}
+
 	return nil
 }
 
@@ -1356,45 +1380,49 @@ nearest_names_text :: proc "contextless" (nearest: ^console_language.Nearest_Nam
 // the names of the commands near it, or the way to the list of all.
 command_unknown_fail :: proc "contextless" (name: string) -> Value {
 	nearest := console_language.nearest_names_start(name)
+
 	for builtin_name in (string.[
-		lex_evaluator.MAP_NAME,
-		lex_evaluator.FILTER_NAME,
-		lex_evaluator.FOLD_NAME,
-		lex_evaluator.ZIP_NAME,
-		lex_evaluator.FIELDS_NAME,
-		lex_evaluator.VALUES_NAME,
-		lex_evaluator.HAS_NAME,
-		lex_evaluator.EXTEND_NAME,
-		lex_evaluator.MERGE_DEEP_NAME,
-		lex_evaluator.ASSERT_NAME,
-		lex_evaluator.TRACE_NAME,
-		lex_evaluator.FROM_ENTRIES_NAME,
-		lex_evaluator.LEN_NAME,
-		lex_evaluator.AT_NAME,
-		lex_evaluator.SLICE_NAME,
-		lex_evaluator.ANY_NAME,
-		lex_evaluator.ALL_NAME,
-		lex_evaluator.FLAT_MAP_NAME,
-		lex_evaluator.UNIQUE_NAME,
-		lex_evaluator.SORT_BY_NAME,
-		lex_evaluator.SPLIT_NAME,
-		lex_evaluator.JOIN_TEXT_NAME,
-		lex_evaluator.STARTS_WITH_NAME,
-		lex_evaluator.ENDS_WITH_NAME,
-		lex_evaluator.CONTAINS_NAME,
-		lex_evaluator.REPLACE_TEXT_NAME,
-	]) {
+			lex_evaluator.MAP_NAME,
+			lex_evaluator.FILTER_NAME,
+			lex_evaluator.FOLD_NAME,
+			lex_evaluator.ZIP_NAME,
+			lex_evaluator.FIELDS_NAME,
+			lex_evaluator.VALUES_NAME,
+			lex_evaluator.HAS_NAME,
+			lex_evaluator.EXTEND_NAME,
+			lex_evaluator.MERGE_DEEP_NAME,
+			lex_evaluator.ASSERT_NAME,
+			lex_evaluator.TRACE_NAME,
+			lex_evaluator.FROM_ENTRIES_NAME,
+			lex_evaluator.LEN_NAME,
+			lex_evaluator.AT_NAME,
+			lex_evaluator.SLICE_NAME,
+			lex_evaluator.ANY_NAME,
+			lex_evaluator.ALL_NAME,
+			lex_evaluator.FLAT_MAP_NAME,
+			lex_evaluator.UNIQUE_NAME,
+			lex_evaluator.SORT_BY_NAME,
+			lex_evaluator.SPLIT_NAME,
+			lex_evaluator.JOIN_TEXT_NAME,
+			lex_evaluator.STARTS_WITH_NAME,
+			lex_evaluator.ENDS_WITH_NAME,
+			lex_evaluator.CONTAINS_NAME,
+			lex_evaluator.REPLACE_TEXT_NAME,
+		]) {
 		console_language.nearest_name_offer(&nearest, builtin_name)
 	}
+
 	for &command in commands[:command_count] {
 		console_language.nearest_name_offer(&nearest, command.name)
 	}
+
 	// The exports of a module of the image that is not connected: a fault
 	// in the name of an export gets the name, and connects nothing.
 	if service, _, split := service_export_split(name); !development_console && split && !service_connected(service) {
 		if file, _, found := image_module_file(service); found {
 			head, _ := module.header(file)
-			for index in 1 ..< module.count(file, .Exports) {
+
+			for index in 1..<module.count(file, .Exports) {
 				function, ok := module.function(file, index)
 				if !ok || index == head.entry_export || !callable_by_console(file, function) {
 					continue
@@ -1426,8 +1454,8 @@ command_find_connecting :: proc "contextless" (name: string) -> ^Command {
 	if image_export_command(name) == nil {
 		return nil
 	}
-	service, _, _ := service_export_split(name)
-	connect_arguments := [1]Value{{kind = .Text, text = service}}
+	service, _, _     := service_export_split(name)
+	connect_arguments := [1]Value {{kind = .Text, text = service}}
 	connect_service(connect_arguments[:])
 	if failed {
 		return nil
@@ -1452,6 +1480,7 @@ command_find :: proc "contextless" (name: string) -> (found: ^Command) {
 			found = &command
 		}
 	}
+
 	return found
 }
 
@@ -1525,7 +1554,7 @@ argument_refusal :: proc "contextless" (name: string, found: ^Command, index: in
 call_run :: proc "contextless" (name: string, arguments: []Value, download_host: string = "") -> Value {
 	found := command_find_connecting(name)
 	if found == nil {
-		return failed ? {} : command_unknown_fail(name)
+		return failed ? {}: command_unknown_fail(name)
 	}
 	count := len(arguments)
 	// A command whose last parameter may be left out takes one argument
@@ -1533,6 +1562,7 @@ call_run :: proc "contextless" (name: string, arguments: []Value, download_host:
 	if count != found.parameter_count && !(found.optional_last && count == found.parameter_count - 1) {
 		return argument_count_fail(name, found, count)
 	}
+
 	for kind, index in found.parameters[:count] {
 		argument := &arguments[index]
 		// An optional parameter that the line leaves out has no value: the
@@ -1559,7 +1589,7 @@ call_run :: proc "contextless" (name: string, arguments: []Value, download_host:
 				converted, ustatus := lex_evaluator.convert_integer_unit(argument.integer, argument.integer_unit, expected_unit, true)
 				switch ustatus {
 				case .Ok:
-					argument.integer = converted
+					argument.integer      = converted
 					argument.integer_unit = expected_unit
 				case .Overflow:
 					return fail(name, ": argument ", i64(index + 1), " does not fit in an Integer when converted to", value_kinds.integer_unit_text(expected_unit))
@@ -1595,6 +1625,7 @@ call_run :: proc "contextless" (name: string, arguments: []Value, download_host:
 			argument.record = bytes
 		}
 	}
+
 	if found.record != 0 {
 		return record_build(found, arguments[:count])
 	}
@@ -1635,11 +1666,13 @@ pipe_left_value_node :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, left_
 		return {kind = .Text}, .Whole
 	case .Name:
 		name := lex_parser.node_text(tree, left_idx)
+
 		for &variable in variables {
 			if variable.name_count > 0 && string(variable.name[:variable.name_count]) == name {
 				return variable.value, .Whole
 			}
 		}
+
 		if file, detail, kind, known := stream_name_known(name); known {
 			return {kind = kind, file = file, detail = detail}, .Whole
 		}
@@ -1671,7 +1704,7 @@ pipe_left_record_node :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, left
 	if rn == nil || rn.kind != .Call {
 		return nil, 0, false
 	}
-	before_name := lex_parser.node_text(tree, right)
+	before_name    := lex_parser.node_text(tree, right)
 	before_command := command_find(before_name)
 	if before_command == nil || before_command.run == nil {
 		return nil, 0, false
@@ -1686,7 +1719,7 @@ pipe_left_record_node :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, left
 		return nil, 0, false
 	}
 	arg := args[0]
-	an := lex_parser.node_at(tree, arg)
+	an  := lex_parser.node_at(tree, arg)
 	if an == nil || (an.kind != .Fact_Name && an.kind != .Name) {
 		return nil, 0, false
 	}
@@ -1749,7 +1782,7 @@ pipe_stage_precheck :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, idx: l
 	if rn == nil || rn.kind != .Call {
 		return true
 	}
-	name := lex_parser.node_text(tree, right_idx)
+	name  := lex_parser.node_text(tree, right_idx)
 	found := command_find(name)
 	if found == nil || found.parameter_count != 2 {
 		return true
@@ -1778,7 +1811,7 @@ pipe_stage_precheck :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, idx: l
 		return !failed
 	case .Condition:
 		left_val, left_knowledge := pipe_left_value_node(tree, left_idx)
-		file, detail, known := pipe_left_record_node(tree, left_idx, left_val, left_knowledge, precheck_description[:])
+		file, detail, known      := pipe_left_record_node(tree, left_idx, left_val, left_knowledge, precheck_description[:])
 		if !known {
 			return true
 		}
@@ -1843,7 +1876,7 @@ pipe_stage_precheck :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, idx: l
 			return true
 		}
 		left_val, left_knowledge := pipe_left_value_node(tree, left_idx)
-		file, detail, known := pipe_left_record_node(tree, left_idx, left_val, left_knowledge, precheck_description[:])
+		file, detail, known      := pipe_left_record_node(tree, left_idx, left_val, left_knowledge, precheck_description[:])
 		if !known {
 			return true
 		}
@@ -1851,13 +1884,14 @@ pipe_stage_precheck :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, idx: l
 			return true
 		}
 		argument := lex_parser.node_text(tree, arg)
+
 		for token := console_language.token_next(argument, 0); token.kind != .None; token = console_language.token_next(argument, token.end) {
 			if token.kind != .Name {
 				continue
 			}
 			field_name := argument[token.start:token.end]
 			if _, field_found := console_condition.field_find(file, record, field_name); !field_found {
-				named := Table{file = file, record = record}
+				named := Table {file = file, record = record}
 				fail(name, ": the records ", module.string_at(file, record.name_offset, record.name_count), " have no field ", field_name, fields_text(named, field_name))
 				return false
 			}
@@ -1881,7 +1915,7 @@ pipe_stage_takes :: proc "contextless" (item: ^Command, left: Value, knowledge: 
 		if kind == .None && item.run != nil {
 			return true
 		}
-		return (kind == .Bytes ? Kind.Text : kind) == left.kind
+		return (kind == .Bytes ?Kind.Text: kind) == left.kind
 	case .Whole:
 		return argument_accepted(item, 0, left)
 	}

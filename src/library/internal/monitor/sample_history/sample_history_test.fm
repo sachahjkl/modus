@@ -7,7 +7,7 @@ _ft :: #import "std:testing"
 #import "std:testing"
 
 // The box of a graph of the window of monitor.
-TEST_BOX :: Graph_Box{left = 216, top = 120, width = 288, height = 40}
+TEST_BOX :: Graph_Box {left = 216, top = 120, width = 288, height = 40}
 
 // The places of the edges of the curve in TEST_BOX, as curve_place states
 // them: 1 pixel inside each edge, in units.
@@ -20,9 +20,11 @@ TEST_BASE :: i32((120 + 40 - 1) * UNITS)
 // the points as one path.
 points_valid :: proc(points: []Path_Point) -> bool {
 	records: [AREA_POINT_CAPACITY]draw_record.Path_Point_Record
+
 	for point, index in points {
 		records[index] = {command = u32(point.command), x = point.x, y = point.y}
 	}
+
 	return draw_record.path_points_check(records[:len(points)]) == .None
 }
 
@@ -35,7 +37,7 @@ a_box_that_holds_no_graph_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, sample_history_start(&history, .Rounded_Up, TEST_BOX))
 	testing.expect(t, sample_history_push(&history, 7, 0))
 	kept := history
-	boxes := Graph_Box .[
+	boxes := Graph_Box.[
 		{0, 0, 0, 10},
 		{0, 0, 1, 10},
 		{0, 0, BOX_SIDE_LEAST - 1, 10},
@@ -51,10 +53,12 @@ a_box_that_holds_no_graph_is_refused :: proc(t: ^testing.T) {
 		{draw_record.COORDINATE_LIMIT - 10 + 1, 0, 10, 10},
 		{0, draw_record.COORDINATE_LIMIT - 10 + 1, 10, 10},
 	]
+
 	for box in boxes {
 		testing.expect(t, !sample_history_start(&history, .Fixed, box), "the box %v is taken")
 		testing.expect(t, history == kept, "the refused box %v changed the history")
 	}
+
 	testing.expect(t, sample_history_start(&history, .Fixed, {draw_record.COORDINATE_LIMIT - 10, draw_record.COORDINATE_LIMIT - 10, 10, 10}))
 	testing.expect(t, sample_history_start(&history, .Fixed, {0, 0, BOX_SIDE_LEAST, BOX_SIDE_LEAST}))
 	testing.expect_value(t, history.count, 0)
@@ -67,7 +71,7 @@ a_push_with_no_box_or_no_top_is_refused :: proc(t: ^testing.T) {
 	never: Sample_History
 	testing.expect(t, !sample_history_push(&never, 5, 100))
 	testing.expect_value(t, never.count, 0)
-	testing.expect(t, never == Sample_History{})
+	testing.expect(t, never == Sample_History {})
 
 	history: Sample_History
 	testing.expect(t, sample_history_start(&history, .Fixed, TEST_BOX))
@@ -114,11 +118,11 @@ two_samples_draw_one_segment :: proc(t: ^testing.T) {
 	testing.expect_value(t, history.stroke_count, 2)
 	testing.expect_value(t, history.area_count, 5)
 	step := (TEST_RIGHT - TEST_LEFT) / (SAMPLE_HISTORY_LENGTH - 1)
-	testing.expect_value(t, history.stroke[0], Path_Point{command = .Move, x = TEST_RIGHT - step, y = TEST_BASE})
-	testing.expect_value(t, history.stroke[1], Path_Point{command = .Line, x = TEST_RIGHT, y = TEST_TOP})
-	testing.expect_value(t, history.area[0], Path_Point{command = .Move, x = TEST_RIGHT - step, y = TEST_BASE})
-	testing.expect_value(t, history.area[3], Path_Point{command = .Line, x = TEST_RIGHT, y = TEST_BASE})
-	testing.expect_value(t, history.area[4], Path_Point{command = .Close})
+	testing.expect_value(t, history.stroke[0], Path_Point {command = .Move, x = TEST_RIGHT - step, y = TEST_BASE})
+	testing.expect_value(t, history.stroke[1], Path_Point {command = .Line, x = TEST_RIGHT, y = TEST_TOP})
+	testing.expect_value(t, history.area[0], Path_Point {command = .Move, x = TEST_RIGHT - step, y = TEST_BASE})
+	testing.expect_value(t, history.area[3], Path_Point {command = .Line, x = TEST_RIGHT, y = TEST_BASE})
+	testing.expect_value(t, history.area[4], Path_Point {command = .Close})
 	testing.expect(t, points_valid(history.stroke[:history.stroke_count]))
 	testing.expect(t, points_valid(history.area[:history.area_count]))
 }
@@ -130,9 +134,11 @@ two_samples_draw_one_segment :: proc(t: ^testing.T) {
 a_full_history_and_one_more_sample :: proc(t: ^testing.T) {
 	history: Sample_History
 	testing.expect(t, sample_history_start(&history, .Rounded_Up, TEST_BOX))
-	for value in 0 ..< SAMPLE_HISTORY_LENGTH + 1 {
+
+	for value in 0..<SAMPLE_HISTORY_LENGTH + 1 {
 		testing.expect(t, sample_history_push(&history, u64(value), 0))
 	}
+
 	testing.expect_value(t, history.count, SAMPLE_HISTORY_LENGTH)
 	testing.expect_value(t, value_at(&history, 0), 1)
 	testing.expect_value(t, value_at(&history, SAMPLE_HISTORY_LENGTH - 1), SAMPLE_HISTORY_LENGTH)
@@ -147,9 +153,11 @@ a_full_history_and_one_more_sample :: proc(t: ^testing.T) {
 	peak: Sample_History
 	testing.expect(t, sample_history_start(&peak, .Rounded_Up, TEST_BOX))
 	testing.expect(t, sample_history_push(&peak, 9000, 0))
-	for _ in 0 ..< SAMPLE_HISTORY_LENGTH {
+
+	for _ in 0..<SAMPLE_HISTORY_LENGTH {
 		testing.expect(t, sample_history_push(&peak, 3, 0))
 	}
+
 	testing.expect_value(t, peak.top, 5)
 }
 
@@ -201,7 +209,7 @@ rounded_top_at_its_edges :: proc(t: ^testing.T) {
 	Case :: struct {
 		value, top: u64,
 	}
-	cases := Case .[
+	cases := Case.[
 		{0, 1},
 		{1, 1},
 		{2, 2},
@@ -220,6 +228,7 @@ rounded_top_at_its_edges :: proc(t: ^testing.T) {
 		{ROUNDED_TOP_LARGEST + 1, ROUNDED_TOP_LARGEST},
 		{max(u64), ROUNDED_TOP_LARGEST},
 	]
+
 	for test_case in cases {
 		testing.expect(t, rounded_top(test_case.value) == test_case.top, "%d: the top %d, not %d")
 	}
@@ -283,7 +292,7 @@ compact_numbers_at_their_edges :: proc(t: ^testing.T) {
 		value: u64,
 		text:  string,
 	}
-	cases := Case .[
+	cases := Case.[
 		{0, "0"},
 		{9, "9"},
 		{10, "10"},
@@ -296,6 +305,7 @@ compact_numbers_at_their_edges :: proc(t: ^testing.T) {
 		{ROUNDED_TOP_LARGEST, "10E"},
 		{max(u64), "18E"},
 	]
+
 	for test_case in cases {
 		buffer: [COMPACT_TEXT_SIZE]u8
 		text := compact_number_text(&buffer, test_case.value)
@@ -317,7 +327,7 @@ a_move_to_a_box_that_holds_no_graph_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, sample_history_push(&history, 3, 0))
 	testing.expect(t, sample_history_push(&history, 9, 0))
 	kept := history
-	boxes := Graph_Box .[
+	boxes := Graph_Box.[
 		{0, 0, 0, 10},
 		{0, 0, BOX_SIDE_LEAST - 1, 10},
 		{0, 0, 10, BOX_SIDE_LEAST - 1},
@@ -326,6 +336,7 @@ a_move_to_a_box_that_holds_no_graph_is_refused :: proc(t: ^testing.T) {
 		{draw_record.COORDINATE_LIMIT - 9, 0, 10, 10},
 		{0, draw_record.COORDINATE_LIMIT - 9, 10, 10},
 	]
+
 	for box in boxes {
 		testing.expect(t, !sample_history_box_set(&history, box), "the box %v is taken")
 		testing.expect(t, history == kept, "the box %v changed the history")
@@ -337,14 +348,16 @@ a_move_to_a_box_that_holds_no_graph_is_refused :: proc(t: ^testing.T) {
 // box from its start: no value is lost, and the scale stays.
 @(test)
 a_move_places_the_kept_curve_in_the_new_box :: proc(t: ^testing.T) {
-	moved_box := Graph_Box{left = 240, top = 144, width = 480, height = 40}
+	moved_box := Graph_Box {left = 240, top = 144, width = 480, height = 40}
 	moved, direct: Sample_History
 	testing.expect(t, sample_history_start(&moved, .Rounded_Up, TEST_BOX))
 	testing.expect(t, sample_history_start(&direct, .Rounded_Up, moved_box))
+
 	for value in (u64.[4, 17, 0, 250]) {
 		testing.expect(t, sample_history_push(&moved, value, 0))
 		testing.expect(t, sample_history_push(&direct, value, 0))
 	}
+
 	kept := moved
 	testing.expect(t, sample_history_box_set(&moved, TEST_BOX))
 	testing.expect(t, moved == kept)

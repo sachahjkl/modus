@@ -30,104 +30,104 @@ Element_Detail_Record :: draw_record.Element_Detail_Record
 // The standard WAI-ARIA 1.2 name of each concrete element role.
 @(rodata)
 ELEMENT_ROLE_NAMES := [Element_Role]string {
-	.None               = "none",
-	.Alert              = "alert",
-	.Alert_Dialog       = "alertdialog",
-	.Application        = "application",
-	.Article            = "article",
-	.Banner             = "banner",
-	.Blockquote         = "blockquote",
-	.Button             = "button",
-	.Caption            = "caption",
-	.Cell               = "cell",
-	.Checkbox           = "checkbox",
-	.Code               = "code",
-	.Column_Header      = "columnheader",
-	.Combobox           = "combobox",
-	.Complementary      = "complementary",
-	.Content_Info       = "contentinfo",
-	.Definition         = "definition",
-	.Deletion           = "deletion",
-	.Dialog             = "dialog",
-	.Directory          = "directory",
-	.Document           = "document",
-	.Emphasis           = "emphasis",
-	.Feed               = "feed",
-	.Figure             = "figure",
-	.Form               = "form",
-	.Generic            = "generic",
-	.Grid               = "grid",
-	.Grid_Cell          = "gridcell",
-	.Group              = "group",
-	.Heading            = "heading",
-	.Image              = "img",
-	.Insertion          = "insertion",
-	.Link               = "link",
-	.List               = "list",
-	.List_Box           = "listbox",
-	.List_Item          = "listitem",
-	.Log                = "log",
-	.Main               = "main",
-	.Marquee            = "marquee",
-	.Math               = "math",
-	.Menu               = "menu",
-	.Menu_Bar           = "menubar",
-	.Menu_Item          = "menuitem",
+	.None = "none",
+	.Alert = "alert",
+	.Alert_Dialog = "alertdialog",
+	.Application = "application",
+	.Article = "article",
+	.Banner = "banner",
+	.Blockquote = "blockquote",
+	.Button = "button",
+	.Caption = "caption",
+	.Cell = "cell",
+	.Checkbox = "checkbox",
+	.Code = "code",
+	.Column_Header = "columnheader",
+	.Combobox = "combobox",
+	.Complementary = "complementary",
+	.Content_Info = "contentinfo",
+	.Definition = "definition",
+	.Deletion = "deletion",
+	.Dialog = "dialog",
+	.Directory = "directory",
+	.Document = "document",
+	.Emphasis = "emphasis",
+	.Feed = "feed",
+	.Figure = "figure",
+	.Form = "form",
+	.Generic = "generic",
+	.Grid = "grid",
+	.Grid_Cell = "gridcell",
+	.Group = "group",
+	.Heading = "heading",
+	.Image = "img",
+	.Insertion = "insertion",
+	.Link = "link",
+	.List = "list",
+	.List_Box = "listbox",
+	.List_Item = "listitem",
+	.Log = "log",
+	.Main = "main",
+	.Marquee = "marquee",
+	.Math = "math",
+	.Menu = "menu",
+	.Menu_Bar = "menubar",
+	.Menu_Item = "menuitem",
 	.Menu_Item_Checkbox = "menuitemcheckbox",
-	.Menu_Item_Radio    = "menuitemradio",
-	.Meter              = "meter",
-	.Navigation         = "navigation",
-	.Note               = "note",
-	.Option             = "option",
-	.Paragraph          = "paragraph",
-	.Progress_Bar       = "progressbar",
-	.Radio              = "radio",
-	.Radio_Group        = "radiogroup",
-	.Region             = "region",
-	.Row                = "row",
-	.Row_Group          = "rowgroup",
-	.Row_Header         = "rowheader",
-	.Scroll_Bar         = "scrollbar",
-	.Search             = "search",
-	.Search_Box         = "searchbox",
-	.Separator          = "separator",
-	.Slider             = "slider",
-	.Spin_Button        = "spinbutton",
-	.Status             = "status",
-	.Strong             = "strong",
-	.Subscript          = "subscript",
-	.Superscript        = "superscript",
-	.Switch             = "switch",
-	.Tab                = "tab",
-	.Tab_List           = "tablist",
-	.Tab_Panel          = "tabpanel",
-	.Table              = "table",
-	.Term               = "term",
-	.Text_Box           = "textbox",
-	.Time               = "time",
-	.Timer              = "timer",
-	.Toolbar            = "toolbar",
-	.Tooltip            = "tooltip",
-	.Tree               = "tree",
-	.Tree_Grid          = "treegrid",
-	.Tree_Item          = "treeitem",
+	.Menu_Item_Radio = "menuitemradio",
+	.Meter = "meter",
+	.Navigation = "navigation",
+	.Note = "note",
+	.Option = "option",
+	.Paragraph = "paragraph",
+	.Progress_Bar = "progressbar",
+	.Radio = "radio",
+	.Radio_Group = "radiogroup",
+	.Region = "region",
+	.Row = "row",
+	.Row_Group = "rowgroup",
+	.Row_Header = "rowheader",
+	.Scroll_Bar = "scrollbar",
+	.Search = "search",
+	.Search_Box = "searchbox",
+	.Separator = "separator",
+	.Slider = "slider",
+	.Spin_Button = "spinbutton",
+	.Status = "status",
+	.Strong = "strong",
+	.Subscript = "subscript",
+	.Superscript = "superscript",
+	.Switch = "switch",
+	.Tab = "tab",
+	.Tab_List = "tablist",
+	.Tab_Panel = "tabpanel",
+	.Table = "table",
+	.Term = "term",
+	.Text_Box = "textbox",
+	.Time = "time",
+	.Timer = "timer",
+	.Toolbar = "toolbar",
+	.Tooltip = "tooltip",
+	.Tree = "tree",
+	.Tree_Grid = "treegrid",
+	.Tree_Item = "treeitem",
 }
 
 // The closed set of declared actions an element may support. An assistive
 // holder acts on an element only through the actions declared in its last frame.
 Element_Action :: enum u8 {
-	Press            = 0,
-	Focus            = 1,
-	Increment        = 2,
-	Decrement        = 3,
-	Set_Value        = 4,
-	Insert_Text      = 5,
-	Expand           = 6,
-	Collapse         = 7,
-	Select           = 8,
+	Press       = 0,
+	Focus       = 1,
+	Increment   = 2,
+	Decrement   = 3,
+	Set_Value   = 4,
+	Insert_Text = 5,
+	Expand      = 6,
+	Collapse    = 7,
+	Select      = 8,
 	Scroll_Into_View = 9,
 	Show_Menu        = 10,
-	Dismiss          = 11,
+	Dismiss = 11,
 }
 
 // A packed set of declared element actions, carried in a 64-bit detail value.
@@ -139,39 +139,39 @@ ELEMENT_ACTIONS_VALID_MASK :: u64((u64(1) << (u64(max(Element_Action)) + 1)) - 1
 // The closed set of 16-byte detail kinds attached to an Element_Push in the
 // byte table. Value 0 names no detail so a zeroed record is refused.
 Element_Detail_Kind :: enum u32 {
-	Value_Now         = 1,  // Signed 64-bit integer value in the element's unit.
-	Value_Minimum     = 2,  // Signed 64-bit minimum value.
-	Value_Maximum     = 3,  // Signed 64-bit maximum value.
-	Value_Text        = 4,  // Byte-table UTF-8 range (low 32: first, high 32: count).
-	Caret             = 5,  // Character offset of the caret.
-	Selection_Start   = 6,  // Character offset of the selection start.
-	Selection_End     = 7,  // Character offset of the selection end.
-	Description       = 8,  // Byte-table UTF-8 range for accessible description.
-	Placeholder       = 9,  // Byte-table UTF-8 range for placeholder text.
-	Key_Shortcuts     = 10, // Byte-table UTF-8 range for aria-keyshortcuts.
-	Level             = 11, // Positive integer heading or tree level.
-	Position_In_Set   = 12, // 1-based position within a set (aria-posinset).
-	Set_Size          = 13, // Total count of items in a set (aria-setsize).
-	Row_Index         = 14, // 1-based row index (aria-rowindex).
-	Row_Count         = 15, // Total row count (aria-rowcount).
-	Column_Index      = 16, // 1-based column index (aria-colindex).
-	Column_Count      = 17, // Total column count (aria-colcount).
-	Row_Span          = 18, // Row span count (aria-rowspan).
-	Column_Span       = 19, // Column span count (aria-colspan).
-	Orientation       = 20, // Element_Orientation word (aria-orientation).
-	Sort              = 21, // Element_Sort word (aria-sort).
-	Current           = 22, // Element_Current word (aria-current).
-	Has_Popup         = 23, // Element_Popup word (aria-haspopup).
-	Auto_Complete     = 24, // Element_Auto_Complete word (aria-autocomplete).
-	Relevant          = 25, // Element_Relevant_Set bit mask (aria-relevant).
-	Language          = 26, // Byte-table UTF-8 range for BCP 47 locale tag.
-	Actions           = 27, // Element_Actions bit mask of declared actions.
-	Labelled_By       = 28, // Relation: element word (low 32 bits, high 32 zero).
-	Described_By      = 29, // Relation: element word.
-	Controls          = 30, // Relation: element word.
-	Details           = 31, // Relation: element word.
-	Error_Message     = 32, // Relation: element word.
-	Flow_To           = 33, // Relation: element word.
+	Value_Now     = 1, // Signed 64-bit integer value in the element's unit.
+	Value_Minimum = 2, // Signed 64-bit minimum value.
+	Value_Maximum = 3, // Signed 64-bit maximum value.
+	Value_Text    = 4, // Byte-table UTF-8 range (low 32: first, high 32: count).
+	Caret         = 5, // Character offset of the caret.
+	Selection_Start = 6, // Character offset of the selection start.
+	Selection_End   = 7, // Character offset of the selection end.
+	Description     = 8, // Byte-table UTF-8 range for accessible description.
+	Placeholder     = 9, // Byte-table UTF-8 range for placeholder text.
+	Key_Shortcuts   = 10, // Byte-table UTF-8 range for aria-keyshortcuts.
+	Level = 11, // Positive integer heading or tree level.
+	Position_In_Set = 12, // 1-based position within a set (aria-posinset).
+	Set_Size        = 13, // Total count of items in a set (aria-setsize).
+	Row_Index       = 14, // 1-based row index (aria-rowindex).
+	Row_Count       = 15, // Total row count (aria-rowcount).
+	Column_Index    = 16, // 1-based column index (aria-colindex).
+	Column_Count    = 17, // Total column count (aria-colcount).
+	Row_Span        = 18, // Row span count (aria-rowspan).
+	Column_Span     = 19, // Column span count (aria-colspan).
+	Orientation     = 20, // Element_Orientation word (aria-orientation).
+	Sort      = 21, // Element_Sort word (aria-sort).
+	Current   = 22, // Element_Current word (aria-current).
+	Has_Popup = 23, // Element_Popup word (aria-haspopup).
+	Auto_Complete = 24, // Element_Auto_Complete word (aria-autocomplete).
+	Relevant      = 25, // Element_Relevant_Set bit mask (aria-relevant).
+	Language      = 26, // Byte-table UTF-8 range for BCP 47 locale tag.
+	Actions       = 27, // Element_Actions bit mask of declared actions.
+	Labelled_By   = 28, // Relation: element word (low 32 bits, high 32 zero).
+	Described_By  = 29, // Relation: element word.
+	Controls      = 30, // Relation: element word.
+	Details       = 31, // Relation: element word.
+	Error_Message = 32, // Relation: element word.
+	Flow_To       = 33, // Relation: element word.
 	Active_Descendant = 34, // Relation: element word.
 }
 
@@ -271,7 +271,7 @@ element_actions_of_word :: proc "contextless" (word: u64) -> (actions: Element_A
 	if word & ~ELEMENT_ACTIONS_VALID_MASK != 0 {
 		return {}, false
 	}
-	return transmute(Element_Actions)word, true
+	return transmute(Element_Actions) word, true
 }
 
 element_detail_kind_of_word :: proc "contextless" (word: u32) -> (kind: Element_Detail_Kind, ok: bool) {
@@ -302,7 +302,7 @@ element_relevant_of_word :: proc "contextless" (word: u64) -> (relevant: Element
 	if word & ~ELEMENT_RELEVANT_VALID_MASK != 0 {
 		return {}, false
 	}
-	return transmute(Element_Relevant_Set)u8(word), true
+	return transmute(Element_Relevant_Set) u8(word), true
 }
 
 // Role classification helpers following WAI-ARIA 1.2.
@@ -389,13 +389,13 @@ detail_range_record :: proc "contextless" (kind: Element_Detail_Kind, first, cou
 	return {
 		kind       = u32(kind),
 		reserved   = 0,
-		value_low  = count == 0 ? 0 : first,
+		value_low  = count == 0 ?0: first,
 		value_high = count,
 	}
 }
 
 detail_actions_record :: proc "contextless" (actions: Element_Actions) -> Element_Detail_Record {
-	return detail_unsigned_record(.Actions, transmute(u64)actions)
+	return detail_unsigned_record(.Actions, transmute(u64) actions)
 }
 
 detail_relation_record :: proc "contextless" (kind: Element_Detail_Kind, target_element: u32) -> Element_Detail_Record {
@@ -428,7 +428,7 @@ detail_auto_complete_record :: proc "contextless" (auto_complete: Element_Auto_C
 }
 
 detail_relevant_record :: proc "contextless" (relevant: Element_Relevant_Set) -> Element_Detail_Record {
-	return detail_unsigned_record(.Relevant, u64(transmute(u8)relevant))
+	return detail_unsigned_record(.Relevant, u64(transmute(u8) relevant))
 }
 
 // detail_record_copy_from_bytes reads one 16-byte detail record once from a
@@ -439,10 +439,12 @@ detail_record_copy_from_bytes :: proc "contextless" (bytes: []u8) -> Element_Det
 		return detail_record_copy_once((^Element_Detail_Record)(raw_data(bytes)))
 	}
 	raw: [ELEMENT_DETAIL_RECORD_SIZE]u8
-	for i in 0 ..< ELEMENT_DETAIL_RECORD_SIZE {
+
+	for i in 0..<ELEMENT_DETAIL_RECORD_SIZE {
 		raw[i] = intrinsics.volatile_load(&bytes[i])
 	}
-	return transmute(Element_Detail_Record)raw
+
+	return transmute(Element_Detail_Record) raw
 }
 
 // detail_record_copy_once reads one 16-byte detail record once with volatile

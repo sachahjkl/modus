@@ -17,6 +17,7 @@ write_elf64_header :: proc(
 	for &b in buf[:ELF_HEADER_SIZE] {
 		b = 0
 	}
+
 	buf[0] = 0x7F
 	buf[1] = 'E'
 	buf[2] = 'L'
@@ -72,9 +73,11 @@ flat_write_bytes :: proc "contextless" (user_data: rawptr, vaddr: u64, data: []u
 	if off + u64(len(data)) > u64(len(target.mem)) {
 		return false
 	}
-	for i in 0 ..< len(data) {
+
+	for i in 0..<len(data) {
 		target.mem[int(off) + i] = data[i]
 	}
+
 	return true
 }
 
@@ -175,6 +178,7 @@ test_syscall_abi_layouts_and_borders :: proc(t: ^testing.T) {
 		{318, .Getrandom},
 		{332, .Statx},
 	]
+
 	for c in cases {
 		call, ok := linux_syscall_of_word(c.num)
 		testing.expect(t, ok && call == c.want, "syscall number mapping mismatch")
@@ -220,6 +224,7 @@ test_elf64_parse_refusals :: proc(t: ^testing.T) {
 		for &b in buf {
 			b = 0
 		}
+
 		write_elf64_header(buf, u16(Elf64_Type.Exec), ELF_MACHINE_X86_64, 0x401000, 64, 1)
 		write_elf64_phdr(buf, 64, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x1000, 0x401000, 16, 16, 0x1000)
 	}
@@ -272,6 +277,7 @@ test_elf64_parse_refusals :: proc(t: ^testing.T) {
 	for &b in buf {
 		b = 0
 	}
+
 	write_elf64_header(buf[:], u16(Elf64_Type.Exec), ELF_MACHINE_X86_64, 0x401000, 64, 2)
 	write_elf64_phdr(buf[:], 64, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x1000, 0x401000, 16, 16, 0x1000)
 	write_elf64_phdr(buf[:], 64 + ELF64_PHDR_SIZE, PT_LOAD, ELF_PF_R | ELF_PF_W, 0x1800, 0x401800, 16, 16, 0x1000)
@@ -303,9 +309,11 @@ test_elf64_parse_and_load_exec_and_dyn :: proc(t: ^testing.T) {
 	write_elf64_phdr(elf[:], 64 + 0 * ELF64_PHDR_SIZE, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x0000, 0x400000, 0x1010, 0x1010, 0x1000)
 	write_elf64_phdr(elf[:], 64 + 1 * ELF64_PHDR_SIZE, PT_LOAD, ELF_PF_R | ELF_PF_W, 0x2000, 0x402000, 4, 64, 0x1000)
 	interp_str := "/lib64/ld-linux-x86-64.so.2"
-	for i in 0 ..< len(interp_str) {
+
+	for i in 0..<len(interp_str) {
 		elf[0x400 + i] = interp_str[i]
 	}
+
 	elf[0x400 + len(interp_str)] = 0
 	write_elf64_phdr(elf[:], 64 + 2 * ELF64_PHDR_SIZE, PT_INTERP, ELF_PF_R, 0x0400, 0x400400, u64(len(interp_str) + 1), u64(len(interp_str) + 1), 1)
 	write_elf64_phdr(elf[:], 64 + 3 * ELF64_PHDR_SIZE, PT_TLS, ELF_PF_R, 0x2000, 0x402000, 4, 16, 8)
@@ -328,11 +336,13 @@ test_elf64_parse_and_load_exec_and_dyn :: proc(t: ^testing.T) {
 
 	// Pre-fill target memory with 0xCC to confirm BSS and page padding are zeroed.
 	target_ram: [16384]u8
+
 	for &b in target_ram {
 		b = 0xCC
 	}
-	target := Flat_Target{base = 0x400000, mem = target_ram[:]}
-	ops := Elf64_Memory_Ops{user_data = &target, write_bytes = flat_write_bytes}
+
+	target := Flat_Target {base = 0x400000, mem = target_ram[:]}
+	ops    := Elf64_Memory_Ops {user_data = &target, write_bytes = flat_write_bytes}
 
 	// Non-zero load bias on ET_EXEC must be refused.
 	_, bias_err := elf64_load_into_memory(&img, elf[:], 0x10000, ops)
@@ -347,8 +357,9 @@ test_elf64_parse_and_load_exec_and_dyn :: proc(t: ^testing.T) {
 	testing.expect_value(t, target_ram[0x1001], u8(0xC3))
 	testing.expect_value(t, target_ram[0x2000], u8(0xDE))
 	testing.expect_value(t, target_ram[0x2003], u8(0xEF))
+
 	// BSS byte at 0x2004..0x203F must be zeroed.
-	for i in 0x2004 ..< 0x2040 {
+	for i in 0x2004..<0x2040 {
 		testing.expect_value(t, target_ram[i], u8(0))
 	}
 
@@ -364,8 +375,8 @@ test_elf64_parse_and_load_exec_and_dyn :: proc(t: ^testing.T) {
 	testing.expect_value(t, pie_img.elf_type, Elf64_Type.Dyn)
 
 	pie_ram: [8192]u8
-	pie_target := Flat_Target{base = 0x100000, mem = pie_ram[:]}
-	pie_ops := Elf64_Memory_Ops{user_data = &pie_target, write_bytes = flat_write_bytes}
+	pie_target := Flat_Target {base = 0x100000, mem = pie_ram[:]}
+	pie_ops    := Elf64_Memory_Ops {user_data = &pie_target, write_bytes = flat_write_bytes}
 
 	// Unaligned load bias must be refused.
 	_, unaligned_err := elf64_load_into_memory(&pie_img, pie[:], 0x100123, pie_ops)
@@ -385,9 +396,11 @@ test_elf64_load_with_interpreter :: proc(t: ^testing.T) {
 	interp_str := "/lib/ld-musl-x86_64.so.1"
 	write_elf64_header(main_elf[:], u16(Elf64_Type.Dyn), ELF_MACHINE_X86_64, 0x1000, 64, 2)
 	write_elf64_phdr(main_elf[:], 64 + 0 * ELF64_PHDR_SIZE, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x0000, 0x0000, 0x1010, 0x1010, 0x1000)
-	for i in 0 ..< len(interp_str) {
+
+	for i in 0..<len(interp_str) {
 		main_elf[0x400 + i] = interp_str[i]
 	}
+
 	main_elf[0x400 + len(interp_str)] = 0
 	write_elf64_phdr(main_elf[:], 64 + 1 * ELF64_PHDR_SIZE, PT_INTERP, ELF_PF_R, 0x0400, 0x0400, u64(len(interp_str) + 1), u64(len(interp_str) + 1), 1)
 	main_elf[0x1000] = 0xAA
@@ -409,8 +422,8 @@ test_elf64_load_with_interpreter :: proc(t: ^testing.T) {
 
 	// Address space: 0x100000..0x110000 (64 KiB).
 	ram: [65536]u8
-	target := Flat_Target{base = 0x100000, mem = ram[:]}
-	ops := Elf64_Memory_Ops{user_data = &target, write_bytes = flat_write_bytes}
+	target := Flat_Target {base = 0x100000, mem = ram[:]}
+	ops    := Elf64_Memory_Ops {user_data = &target, write_bytes = flat_write_bytes}
 
 	// Refusal: PT_INTERP present but interp_image is nil.
 	_, miss_err := elf64_load_with_interpreter(&main_img, main_elf[:], 0x100000, nil, nil, 0x108000, ops)
@@ -458,15 +471,15 @@ test_elf64_load_with_interpreter :: proc(t: ^testing.T) {
 test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 	stack_mem: [4096]u8
 	stack_base := u64(0x7FFF_0000)
-	target := Flat_Target{base = stack_base, mem = stack_mem[:]}
-	ops := Elf64_Memory_Ops{user_data = &target, write_bytes = flat_write_bytes}
+	target     := Flat_Target {base = stack_base, mem = stack_mem[:]}
+	ops        := Elf64_Memory_Ops {user_data = &target, write_bytes = flat_write_bytes}
 
-	argv := string.["/bin/hello", "--flag"]
-	envp := string.["HOME=/", "PATH=/bin"]
-	rand_bytes := [16]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	argv       := string.["/bin/hello", "--flag"]
+	envp       := string.["HOME=/", "PATH=/bin"]
+	rand_bytes := [16]u8 {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 
 	rsp, err := sysv_stack_build(
-		Sysv_Stack_Input{
+		Sysv_Stack_Input {
 			stack_bottom = stack_base,
 			stack_top    = stack_base + 4096,
 			argv         = argv[:],
@@ -476,11 +489,11 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 			phnum        = 2,
 			entry_vaddr  = 0x401000,
 			interp_base  = 0x7F00_0000,
-			uid          = 1000,
-			euid         = 1000,
-			gid          = 100,
-			egid         = 100,
-			execfn       = "/usr/bin/hello",
+			uid    = 1000,
+			euid   = 1000,
+			gid    = 100,
+			egid   = 100,
+			execfn = "/usr/bin/hello",
 			random_bytes = rand_bytes,
 		},
 		ops,
@@ -488,17 +501,17 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, Elf64_Error.None)
 	testing.expect(t, (rsp & 0xF) == 0, "initial RSP must be 16-byte aligned")
 
-	off := int(rsp - stack_base)
+	off  := int(rsp - stack_base)
 	argc := byte_order.read_u64_little_endian(stack_mem[:], off)
 	testing.expect_value(t, argc, u64(2))
 	off += 8
 
 	argv0_ptr := byte_order.read_u64_little_endian(stack_mem[:], off)
-	off += 8
+	off       += 8
 	argv1_ptr := byte_order.read_u64_little_endian(stack_mem[:], off)
-	off += 8
+	off       += 8
 	argv_null := byte_order.read_u64_little_endian(stack_mem[:], off)
-	off += 8
+	off       += 8
 	testing.expect_value(t, argv_null, u64(0))
 
 	// Check argv string contents in stack memory.
@@ -508,11 +521,11 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 	testing.expect(t, string(stack_mem[a1_off:a1_off + 6]) == "--flag" && stack_mem[a1_off + 6] == 0, "argv[1] mismatch")
 
 	env0_ptr := byte_order.read_u64_little_endian(stack_mem[:], off)
-	off += 8
+	off      += 8
 	env1_ptr := byte_order.read_u64_little_endian(stack_mem[:], off)
-	off += 8
+	off      += 8
 	env_null := byte_order.read_u64_little_endian(stack_mem[:], off)
-	off += 8
+	off      += 8
 	testing.expect_value(t, env_null, u64(0))
 
 	e0_off := int(env0_ptr - stack_base)
@@ -521,7 +534,7 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 	testing.expect(t, string(stack_mem[e1_off:e1_off + 9]) == "PATH=/bin" && stack_mem[e1_off + 9] == 0, "envp[1] mismatch")
 
 	// Verify all 15 auxv entries.
-	expected_auxv := [12][2]u64{
+	expected_auxv := [12][2]u64 {
 		{u64(Auxv_Type.AT_PHDR), 0x400040},
 		{u64(Auxv_Type.AT_PHENT), 56},
 		{u64(Auxv_Type.AT_PHNUM), 2},
@@ -535,24 +548,28 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 		{u64(Auxv_Type.AT_CLKTCK), 100},
 		{u64(Auxv_Type.AT_SECURE), 0},
 	}
-	for i in 0 ..< 12 {
+
+	for i in 0..<12 {
 		k := byte_order.read_u64_little_endian(stack_mem[:], off)
 		v := byte_order.read_u64_little_endian(stack_mem[:], off + 8)
 		testing.expect_value(t, k, expected_auxv[i][0])
 		testing.expect_value(t, v, expected_auxv[i][1])
 		off += 16
 	}
+
 	at_rand_k := byte_order.read_u64_little_endian(stack_mem[:], off)
 	at_rand_v := byte_order.read_u64_little_endian(stack_mem[:], off + 8)
-	off += 16
+	off       += 16
 	testing.expect_value(t, at_rand_k, u64(Auxv_Type.AT_RANDOM))
 	r_off := int(at_rand_v - stack_base)
-	for i in 0 ..< 16 {
+
+	for i in 0..<16 {
 		testing.expect_value(t, stack_mem[r_off + i], rand_bytes[i])
 	}
+
 	at_execfn_k := byte_order.read_u64_little_endian(stack_mem[:], off)
 	at_execfn_v := byte_order.read_u64_little_endian(stack_mem[:], off + 8)
-	off += 16
+	off         += 16
 	testing.expect_value(t, at_execfn_k, u64(Auxv_Type.AT_EXECFN))
 	ef_off := int(at_execfn_v - stack_base)
 	testing.expect(t, string(stack_mem[ef_off:ef_off + 14]) == "/usr/bin/hello" && stack_mem[ef_off + 14] == 0, "AT_EXECFN mismatch")
@@ -564,7 +581,7 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 
 	// Default AT_EXECFN falls back to argv[0] when input.execfn is empty.
 	rsp2, err2 := sysv_stack_build(
-		Sysv_Stack_Input{
+		Sysv_Stack_Input {
 			stack_bottom = stack_base,
 			stack_top    = stack_base + 4096,
 			argv         = argv[:],
@@ -573,7 +590,7 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 		ops,
 	)
 	testing.expect_value(t, err2, Elf64_Error.None)
-	off2 := int(rsp2 - stack_base)
+	off2       := int(rsp2 - stack_base)
 	argv0_ptr2 := byte_order.read_u64_little_endian(stack_mem[:], off2 + 8)
 	// Skip argc(1) + argv(2) + NULL(1) + envp(2) + NULL(1) = 7 words (56 bytes), then 13 auxv pairs (208 bytes).
 	execfn_off2 := off2 + 7 * 8 + 13 * 16
@@ -582,7 +599,7 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 
 	// Refusal: tiny stack must return Stack_Overflow.
 	_, ov_err := sysv_stack_build(
-		Sysv_Stack_Input{
+		Sysv_Stack_Input {
 			stack_bottom = stack_base,
 			stack_top    = stack_base + 32,
 			argv         = argv[:],

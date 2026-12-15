@@ -27,16 +27,16 @@ PROCESSOR_PERIOD_MICROSECONDS :: u64(100_000)
 // step-debt scheduling, and report row construction. Explicit values cross
 // transport borders.
 Work_Accounting_Refusal :: enum u8 {
-	None                 = 0,
-	Bad_Value            = 1,
+	None      = 0,
+	Bad_Value = 1,
 	Insufficient_Budget  = 2,
 	Period_Exhausted     = 3,
 	Pages_Exceeded       = 4,
 	Capacity_Full        = 5,
 	Duplicate_Connection = 6,
-	Not_Found            = 7,
-	Queue_Empty          = 8,
-	Overflow             = 9,
+	Not_Found   = 7,
+	Queue_Empty = 8,
+	Overflow    = 9,
 }
 
 // Exclusive processor-time budget for one process or child hierarchy.
@@ -53,15 +53,15 @@ Processor_Time_Budget :: struct {
 // Per-connection memory, processor time, and shared-step debt tracked by a
 // shared service for one client.
 Client_Work_Snapshot :: struct {
-	connection_id:            u64,
-	pages_used:               u64,
-	pages_limit:              u64,
-	pages_peak:               u64,
+	connection_id: u64,
+	pages_used:    u64,
+	pages_limit:   u64,
+	pages_peak:    u64,
 	processor_last_period_us: u64,
 	processor_total_us:       u64,
-	step_debt_ns:             u64,
-	period_index:             u64,
-	active:                   bool,
+	step_debt_ns: u64,
+	period_index: u64,
+	active:       bool,
 }
 
 // Fixed-capacity table holding Client_Work_Snapshot entries for one service.
@@ -91,14 +91,14 @@ Step_Debt_Scheduler :: struct {
 // One row of `work(process)` showing what a shared service spent for a client
 // connection.
 Process_Work_Report_Row :: struct {
-	service_name:             [SERVICE_NAME_CAPACITY]u8,
-	service_name_length:      u8,
-	connection_id:            u64,
-	pages_used:               u64,
-	pages_limit:              u64,
+	service_name:        [SERVICE_NAME_CAPACITY]u8,
+	service_name_length: u8,
+	connection_id:       u64,
+	pages_used:  u64,
+	pages_limit: u64,
 	processor_last_period_us: u64,
 	processor_total_us:       u64,
-	step_debt_ns:             u64,
+	step_debt_ns: u64,
 }
 
 // work_accounting_refusal_of_word converts a raw word into
@@ -134,7 +134,7 @@ processor_budget_advance_period :: proc "contextless" (b: ^Processor_Time_Budget
 		return .Bad_Value
 	}
 	if new_period > b.period_index {
-		b.used_us = 0
+		b.used_us      = 0
 		b.period_index = new_period
 	}
 	return .None
@@ -156,12 +156,12 @@ divide_to_child :: proc "contextless" (parent: ^Processor_Time_Budget, share_us:
 		return {}, .Insufficient_Budget
 	}
 	new_parent_allowance := parent.allowance_us - share_us
-	moved_used: u64 = 0
+	moved_used: u64       = 0
 	if parent.used_us > new_parent_allowance {
 		moved_used = parent.used_us - new_parent_allowance
 	}
 	parent.allowance_us = new_parent_allowance
-	parent.used_us -= moved_used
+	parent.used_us     -= moved_used
 	return Processor_Time_Budget {
 		allowance_us = share_us,
 		used_us      = moved_used,
@@ -180,14 +180,14 @@ reclaim_from_child :: proc "contextless" (parent: ^Processor_Time_Budget, child:
 	if parent.allowance_us > max(u64) - child.allowance_us {
 		return .Overflow
 	}
-	returned_used := child.period_index == parent.period_index ? child.used_us : u64(0)
+	returned_used := child.period_index == parent.period_index ?child.used_us: u64(0)
 	if parent.used_us > max(u64) - returned_used {
 		return .Overflow
 	}
 	parent.allowance_us += child.allowance_us
-	parent.used_us += returned_used
-	child.allowance_us = 0
-	child.used_us = 0
+	parent.used_us      += returned_used
+	child.allowance_us   = 0
+	child.used_us        = 0
 	return .None
 }
 
@@ -198,7 +198,7 @@ charge_period :: proc "contextless" (b: ^Processor_Time_Budget, elapsed_us: u64,
 	if b == nil || current_period < b.period_index {
 		return .Bad_Value
 	}
-	base_used := current_period > b.period_index ? u64(0) : b.used_us
+	base_used := current_period > b.period_index ?u64(0): b.used_us
 	if base_used > b.allowance_us || elapsed_us > b.allowance_us - base_used {
 		return .Period_Exhausted
 	}
@@ -206,8 +206,8 @@ charge_period :: proc "contextless" (b: ^Processor_Time_Budget, elapsed_us: u64,
 		return .Overflow
 	}
 	b.period_index = current_period
-	b.used_us = base_used + elapsed_us
-	b.total_us += elapsed_us
+	b.used_us      = base_used + elapsed_us
+	b.total_us    += elapsed_us
 	return .None
 }
 
@@ -225,6 +225,7 @@ service_work_register :: proc "contextless" (
 		return .Bad_Value
 	}
 	free_slot := -1
+
 	for &slot, i in table.slots {
 		if slot.active {
 			if slot.connection_id == connection_id {
@@ -234,6 +235,7 @@ service_work_register :: proc "contextless" (
 			free_slot = i
 		}
 	}
+
 	if free_slot < 0 {
 		return .Capacity_Full
 	}
@@ -253,6 +255,7 @@ service_work_remove :: proc "contextless" (table: ^Service_Work_Table, connectio
 	if table == nil || connection_id == 0 {
 		return .Bad_Value
 	}
+
 	for &slot in table.slots {
 		if slot.active && slot.connection_id == connection_id {
 			slot = {}
@@ -262,6 +265,7 @@ service_work_remove :: proc "contextless" (table: ^Service_Work_Table, connectio
 			return .None
 		}
 	}
+
 	return .Not_Found
 }
 
@@ -280,12 +284,14 @@ charge_client_pages_and_time :: proc "contextless" (
 		return .Bad_Value
 	}
 	target: ^Client_Work_Snapshot
+
 	for &slot in table.slots {
 		if slot.active && slot.connection_id == connection_id {
 			target = &slot
 			break
 		}
 	}
+
 	if target == nil {
 		return .Not_Found
 	}
@@ -309,7 +315,7 @@ charge_client_pages_and_time :: proc "contextless" (
 		}
 		new_pages = target.pages_used - sub
 	}
-	base_period_us := current_period > target.period_index ? u64(0) : target.processor_last_period_us
+	base_period_us := current_period > target.period_index ?u64(0): target.processor_last_period_us
 	if base_period_us > max(u64) - elapsed_us || target.processor_total_us > max(u64) - elapsed_us {
 		return .Overflow
 	}
@@ -319,7 +325,7 @@ charge_client_pages_and_time :: proc "contextless" (
 	}
 	target.period_index = current_period
 	target.processor_last_period_us = base_period_us + elapsed_us
-	target.processor_total_us += elapsed_us
+	target.processor_total_us      += elapsed_us
 	return .None
 }
 
@@ -329,12 +335,14 @@ service_work_set_step_debt :: proc "contextless" (table: ^Service_Work_Table, co
 	if table == nil || connection_id == 0 {
 		return .Bad_Value
 	}
+
 	for &slot in table.slots {
 		if slot.active && slot.connection_id == connection_id {
 			slot.step_debt_ns = step_debt_ns
 			return .None
 		}
 	}
+
 	return .Not_Found
 }
 
@@ -344,11 +352,13 @@ service_work_snapshot :: proc "contextless" (table: ^Service_Work_Table, connect
 	if table == nil || connection_id == 0 {
 		return {}, .Bad_Value
 	}
+
 	for slot in table.slots {
 		if slot.active && slot.connection_id == connection_id {
 			return slot, .None
 		}
 	}
+
 	return {}, .Not_Found
 }
 
@@ -358,15 +368,17 @@ step_debt_min_waiting :: proc "contextless" (sched: ^Step_Debt_Scheduler) -> (mi
 	if sched == nil {
 		return 0, false
 	}
+
 	for entry in sched.entries {
 		if !entry.occupied || !entry.waiting {
 			continue
 		}
 		if !has_waiting || entry.step_debt_ns < min_debt {
-			min_debt = entry.step_debt_ns
+			min_debt    = entry.step_debt_ns
 			has_waiting = true
 		}
 	}
+
 	return min_debt, has_waiting
 }
 
@@ -378,6 +390,7 @@ step_debt_register :: proc "contextless" (sched: ^Step_Debt_Scheduler, connectio
 		return .Bad_Value
 	}
 	free_slot := -1
+
 	for &entry, i in sched.entries {
 		if entry.occupied {
 			if entry.connection_id == connection_id {
@@ -387,6 +400,7 @@ step_debt_register :: proc "contextless" (sched: ^Step_Debt_Scheduler, connectio
 			free_slot = i
 		}
 	}
+
 	if free_slot < 0 {
 		return .Capacity_Full
 	}
@@ -407,6 +421,7 @@ step_debt_remove :: proc "contextless" (sched: ^Step_Debt_Scheduler, connection_
 	if sched == nil || connection_id == 0 {
 		return .Bad_Value
 	}
+
 	for &entry in sched.entries {
 		if entry.occupied && entry.connection_id == connection_id {
 			entry = {}
@@ -416,6 +431,7 @@ step_debt_remove :: proc "contextless" (sched: ^Step_Debt_Scheduler, connection_
 			return .None
 		}
 	}
+
 	return .Not_Found
 }
 
@@ -427,6 +443,7 @@ step_debt_mark_waiting :: proc "contextless" (sched: ^Step_Debt_Scheduler, conne
 		return .Bad_Value
 	}
 	floor, has_waiting := step_debt_min_waiting(sched)
+
 	for &entry in sched.entries {
 		if entry.occupied && entry.connection_id == connection_id {
 			if !entry.waiting {
@@ -434,12 +451,13 @@ step_debt_mark_waiting :: proc "contextless" (sched: ^Step_Debt_Scheduler, conne
 					entry.step_debt_ns = floor
 				}
 				sched.next_sequence += 1
-				entry.enqueue_order = sched.next_sequence
-				entry.waiting = true
+				entry.enqueue_order  = sched.next_sequence
+				entry.waiting        = true
 			}
 			return .None
 		}
 	}
+
 	return .Not_Found
 }
 
@@ -451,6 +469,7 @@ next_client_by_lowest_step_debt :: proc "contextless" (sched: ^Step_Debt_Schedul
 		return 0, .Bad_Value
 	}
 	best_index := -1
+
 	for entry, i in sched.entries {
 		if !entry.occupied || !entry.waiting {
 			continue
@@ -461,11 +480,12 @@ next_client_by_lowest_step_debt :: proc "contextless" (sched: ^Step_Debt_Schedul
 		}
 		best := sched.entries[best_index]
 		if entry.step_debt_ns < best.step_debt_ns ||
-		   (entry.step_debt_ns == best.step_debt_ns && entry.enqueue_order < best.enqueue_order) ||
-		   (entry.step_debt_ns == best.step_debt_ns && entry.enqueue_order == best.enqueue_order && entry.connection_id < best.connection_id) {
+		(entry.step_debt_ns == best.step_debt_ns && entry.enqueue_order < best.enqueue_order) ||
+		(entry.step_debt_ns == best.step_debt_ns && entry.enqueue_order == best.enqueue_order && entry.connection_id < best.connection_id) {
 			best_index = i
 		}
 	}
+
 	if best_index < 0 {
 		return 0, .Queue_Empty
 	}
@@ -479,6 +499,7 @@ step_debt_record_duration :: proc "contextless" (sched: ^Step_Debt_Scheduler, co
 	if sched == nil || connection_id == 0 {
 		return .Bad_Value
 	}
+
 	for &entry in sched.entries {
 		if entry.occupied && entry.connection_id == connection_id {
 			if entry.step_debt_ns > max(u64) - step_duration_ns {
@@ -488,6 +509,7 @@ step_debt_record_duration :: proc "contextless" (sched: ^Step_Debt_Scheduler, co
 			return .None
 		}
 	}
+
 	return .Not_Found
 }
 
@@ -503,11 +525,11 @@ process_work_report_row_of :: proc "contextless" (service_name: string, snap: Cl
 	}
 	copy(row.service_name[:], service_name)
 	row.service_name_length = u8(len(service_name))
-	row.connection_id = snap.connection_id
-	row.pages_used = snap.pages_used
+	row.connection_id       = snap.connection_id
+	row.pages_used  = snap.pages_used
 	row.pages_limit = snap.pages_limit
 	row.processor_last_period_us = snap.processor_last_period_us
-	row.processor_total_us = snap.processor_total_us
+	row.processor_total_us       = snap.processor_total_us
 	row.step_debt_ns = snap.step_debt_ns
 	return row, .None
 }

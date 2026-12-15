@@ -14,9 +14,11 @@
 // above value, and 0 for 0.
 highest_power_of_two_at_most :: proc "contextless" (value: u64) -> u64 {
 	power := u64(1) << 63
+
 	for power > value {
 		power >>= 1
 	}
+
 	return power
 }
 

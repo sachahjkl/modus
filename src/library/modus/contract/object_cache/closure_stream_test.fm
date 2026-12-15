@@ -11,15 +11,16 @@
 
 @(private = "file")
 closure_test_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [4]u8{'c', 'l', 's', tag}
+	data := [4]u8 {'c', 'l', 's', tag}
 	return blake3.hash(data[:])
 }
 
 @(private = "file")
 closure_test_keypair :: proc(seed_byte: u8) -> (seed: ed25519.Seed, pub: [PUBLIC_KEY_SIZE]u8) {
-	for i in 0 ..< len(seed) {
+	for i in 0..<len(seed) {
 		seed[i] = seed_byte + u8(i * 13)
 	}
+
 	pub = ed25519.public_key(seed)
 	return seed, pub
 }
@@ -53,7 +54,9 @@ closure_stream_refusal_border_refuses_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, got, member)
 	}
+
 	bad_words := u64.[16, 255, max(u64)]
+
 	for bad in bad_words {
 		_, ok := closure_stream_refusal_of_word(bad)
 		testing.expect(t, !ok, "word must not map to Closure_Stream_Refusal")
@@ -63,7 +66,7 @@ closure_stream_refusal_border_refuses_unknown_words :: proc(t: ^testing.T) {
 @(test)
 closure_header_and_record_headers_refuse_every_edge_and_corruption :: proc(t: ^testing.T) {
 	hdr_buf: [CLOSURE_STREAM_HEADER_SIZE]u8
-	valid_hdr := Closure_Stream_Header{
+	valid_hdr := Closure_Stream_Header {
 		has_realisation = true,
 		root_kind       = .Tree,
 		root_hash       = closure_test_hash(1),
@@ -102,13 +105,15 @@ closure_header_and_record_headers_refuse_every_edge_and_corruption :: proc(t: ^t
 	testing.expect_value(t, n, CLOSURE_STREAM_HEADER_SIZE)
 
 	got_hdr, rref := closure_header_read(hdr_buf[:])
+
 	// Each case of the format header: the version 0, one before, one after,
 	// the largest u32, another magic and 11 bytes are refused.
 	for header_case in format_header.Header_Case {
-		changed := hdr_buf
+		changed         := hdr_buf
 		_, case_refusal := closure_header_read(format_header.header_case_write(changed[:], .Closure_Stream, header_case))
 		testing.expect(t, case_refusal != .None, "Closure_Stream header case taken")
 	}
+
 	testing.expect_value(t, rref, Closure_Stream_Refusal.None)
 	testing.expect_value(t, got_hdr, valid_hdr)
 
@@ -116,12 +121,13 @@ closure_header_and_record_headers_refuse_every_edge_and_corruption :: proc(t: ^t
 	_, rref = closure_header_read(hdr_buf[:CLOSURE_STREAM_HEADER_SIZE - 1])
 	testing.expect_value(t, rref, Closure_Stream_Refusal.Truncated)
 
-	bad_magic := hdr_buf
+	bad_magic    := hdr_buf
 	bad_magic[7] ~= 1
-	_, rref = closure_header_read(bad_magic[:])
+	_, rref       = closure_header_read(bad_magic[:])
 	testing.expect_value(t, rref, Closure_Stream_Refusal.Bad_Magic)
 
 	bad_versions := u32.[0, format_header.identity(.Closure_Stream).version - 1, format_header.identity(.Closure_Stream).version + 1, max(u32)]
+
 	for version in bad_versions {
 		bad_ver_bytes := hdr_buf
 		byte_order.write_u32_little_endian(bad_ver_bytes[:], format_header.VERSION_OFFSET, version)
@@ -134,24 +140,24 @@ closure_header_and_record_headers_refuse_every_edge_and_corruption :: proc(t: ^t
 	_, rref = closure_header_read(bad_flags[:])
 	testing.expect_value(t, rref, Closure_Stream_Refusal.Reserved_Nonzero)
 
-	bad_res := hdr_buf
+	bad_res    := hdr_buf
 	bad_res[63] = 1
-	_, rref = closure_header_read(bad_res[:])
+	_, rref     = closure_header_read(bad_res[:])
 	testing.expect_value(t, rref, Closure_Stream_Refusal.Reserved_Nonzero)
 
-	bad_kind_bytes := hdr_buf
+	bad_kind_bytes    := hdr_buf
 	bad_kind_bytes[56] = 0
 	_, rref = closure_header_read(bad_kind_bytes[:])
 	testing.expect_value(t, rref, Closure_Stream_Refusal.Bad_Object_Kind)
 
 	// Record header write & read refusals.
 	rec_buf: [CLOSURE_RECORD_HEADER_SIZE]u8
-	valid_rec := Closure_Record_Header{kind = .Blob, size = 12, hash = closure_test_hash(2)}
-	_, rref = closure_record_header_write(&valid_rec, rec_buf[:CLOSURE_RECORD_HEADER_SIZE - 1])
+	valid_rec := Closure_Record_Header {kind = .Blob, size = 12, hash = closure_test_hash(2)}
+	_, rref    = closure_record_header_write(&valid_rec, rec_buf[:CLOSURE_RECORD_HEADER_SIZE - 1])
 	testing.expect_value(t, rref, Closure_Stream_Refusal.Buffer_Too_Small)
 
-	oversized_tree := Closure_Record_Header{kind = .Tree, size = u64(MAX_TREE_PAYLOAD_BYTES) + 1, hash = closure_test_hash(2)}
-	_, rref = closure_record_header_write(&oversized_tree, rec_buf[:])
+	oversized_tree := Closure_Record_Header {kind = .Tree, size = u64(MAX_TREE_PAYLOAD_BYTES) + 1, hash = closure_test_hash(2)}
+	_, rref         = closure_record_header_write(&oversized_tree, rec_buf[:])
 	testing.expect_value(t, rref, Closure_Stream_Refusal.Too_Large)
 
 	rn, rwref := closure_record_header_write(&valid_rec, rec_buf[:])
@@ -165,45 +171,47 @@ closure_header_and_record_headers_refuse_every_edge_and_corruption :: proc(t: ^t
 	_, rrref = closure_record_header_read(rec_buf[:CLOSURE_RECORD_HEADER_SIZE - 1])
 	testing.expect_value(t, rrref, Closure_Stream_Refusal.Truncated)
 
-	bad_rec_res := rec_buf
+	bad_rec_res   := rec_buf
 	bad_rec_res[2] = 0x80
-	_, rrref = closure_record_header_read(bad_rec_res[:])
+	_, rrref       = closure_record_header_read(bad_rec_res[:])
 	testing.expect_value(t, rrref, Closure_Stream_Refusal.Reserved_Nonzero)
 
 	bad_rec_zero := rec_buf
-	for i in 12 ..< 44 {
+
+	for i in 12..<44 {
 		bad_rec_zero[i] = 0
 	}
+
 	_, rrref = closure_record_header_read(bad_rec_zero[:])
 	testing.expect_value(t, rrref, Closure_Stream_Refusal.Zero_Hash)
 }
 
 @(test)
 closure_stream_roundtrip_blob_nested_tree_signed_realisation_and_tamper_refusals :: proc(t: ^testing.T) {
-	priv, pub := closure_test_keypair(0x51)
+	priv, pub        := closure_test_keypair(0x51)
 	_, untrusted_pub := closure_test_keypair(0x99)
 
 	// Build leaf blob -> child tree -> root tree.
-	leaf := transmute([]u8)string("program-binary-bytes-v1")
+	leaf      := transmute([]u8) string("program-binary-bytes-v1")
 	leaf_hash := blake3.hash(leaf)
 
 	sub_buf: [256]u8
-	e_leaf, _ := tree_hash.tree_entry_make(.Object, "helper", leaf_hash)
-	sub_entries := [1]tree_hash.Tree_Entry{e_leaf}
-	sub_len, _ := tree_hash.tree_encode(sub_entries[:], sub_buf[:])
-	sub_bytes := sub_buf[:sub_len]
+	e_leaf, _   := tree_hash.tree_entry_make(.Object, "helper", leaf_hash)
+	sub_entries := [1]tree_hash.Tree_Entry {e_leaf}
+	sub_len, _  := tree_hash.tree_encode(sub_entries[:], sub_buf[:])
+	sub_bytes   := sub_buf[:sub_len]
 	sub_hash, _ := tree_hash.tree_hash(sub_bytes)
 
 	root_buf: [256]u8
-	e_mod, _ := tree_hash.tree_entry_make(.Object, "module", leaf_hash)
-	e_mods, _ := tree_hash.tree_entry_make(.Tree, "modules", sub_hash)
-	root_entries := [2]tree_hash.Tree_Entry{e_mod, e_mods}
-	root_len, _ := tree_hash.tree_encode(root_entries[:], root_buf[:])
-	root_bytes := root_buf[:root_len]
+	e_mod, _     := tree_hash.tree_entry_make(.Object, "module", leaf_hash)
+	e_mods, _    := tree_hash.tree_entry_make(.Tree, "modules", sub_hash)
+	root_entries := [2]tree_hash.Tree_Entry {e_mod, e_mods}
+	root_len, _  := tree_hash.tree_encode(root_entries[:], root_buf[:])
+	root_bytes   := root_buf[:root_len]
 	root_hash, _ := tree_hash.tree_hash(root_bytes)
 
 	recipe_hash := closure_test_hash(77)
-	real := Realisation_Record{
+	real := Realisation_Record {
 		recipe_hash       = recipe_hash,
 		output_hash       = root_hash,
 		output_kind       = .Tree,
@@ -216,7 +224,7 @@ closure_stream_roundtrip_blob_nested_tree_signed_realisation_and_tamper_refusals
 	// Assemble complete bottom-up closure stream in memory: [leaf, sub_tree, root_tree] + realisation.
 	stream: Stream_Buffer
 
-	hdr := Closure_Stream_Header{
+	hdr := Closure_Stream_Header {
 		has_realisation = true,
 		root_kind       = .Tree,
 		root_hash       = root_hash,
@@ -232,13 +240,14 @@ closure_stream_roundtrip_blob_nested_tree_signed_realisation_and_tamper_refusals
 		hash:    blake3.Hash,
 		payload: []u8,
 	}
-	records := [3]Record_Entry{
+	records := [3]Record_Entry {
 		{.Blob, leaf_hash, leaf},
 		{.Tree, sub_hash, sub_bytes},
 		{.Tree, root_hash, root_bytes},
 	}
+
 	for r in records {
-		rec_hdr := Closure_Record_Header{kind = r.kind, size = u64(len(r.payload)), hash = r.hash}
+		rec_hdr := Closure_Record_Header {kind = r.kind, size = u64(len(r.payload)), hash = r.hash}
 		rec_raw: [CLOSURE_RECORD_HEADER_SIZE]u8
 		_, rref := closure_record_header_write(&rec_hdr, rec_raw[:])
 		testing.expect_value(t, rref, Closure_Stream_Refusal.None)
@@ -253,14 +262,14 @@ closure_stream_roundtrip_blob_nested_tree_signed_realisation_and_tamper_refusals
 
 	stream_bytes := stream.data[:stream.length]
 
-	trusted := [1][PUBLIC_KEY_SIZE]u8{pub}
+	trusted := [1][PUBLIC_KEY_SIZE]u8 {pub}
 	got_hdr, got_real, vref := closure_stream_verify_buffer(stream_bytes, trusted[:], closure_test_verify_ed25519)
 	testing.expect_value(t, vref, Closure_Stream_Refusal.None)
 	testing.expect_value(t, got_hdr, hdr)
 	testing.expect_value(t, got_real, real)
 
 	// Untrusted signer refused.
-	untrusted := [1][PUBLIC_KEY_SIZE]u8{untrusted_pub}
+	untrusted := [1][PUBLIC_KEY_SIZE]u8 {untrusted_pub}
 	_, _, vref = closure_stream_verify_buffer(stream_bytes, untrusted[:], closure_test_verify_ed25519)
 	testing.expect_value(t, vref, Closure_Stream_Refusal.Untrusted_Signer)
 
@@ -287,14 +296,14 @@ closure_stream_roundtrip_blob_nested_tree_signed_realisation_and_tamper_refusals
 	stripped.data[13] = 0
 	stripped.data[14] = 0
 	stripped.data[15] = 0
-	_, _, vref = closure_stream_verify_buffer(stripped.data[:stripped.length], trusted[:], closure_test_verify_ed25519)
+	_, _, vref        = closure_stream_verify_buffer(stripped.data[:stripped.length], trusted[:], closure_test_verify_ed25519)
 	testing.expect_value(t, vref, Closure_Stream_Refusal.Untrusted_Signer)
 
 	// Trailing garbage byte refused.
 	trailing := stream
 	trailing.data[trailing.length] = 0x00
 	trailing.length += 1
-	_, _, vref = closure_stream_verify_buffer(trailing.data[:trailing.length], trusted[:], closure_test_verify_ed25519)
+	_, _, vref       = closure_stream_verify_buffer(trailing.data[:trailing.length], trusted[:], closure_test_verify_ed25519)
 	testing.expect_value(t, vref, Closure_Stream_Refusal.Trailing_Bytes)
 }
 

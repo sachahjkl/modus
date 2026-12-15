@@ -46,9 +46,11 @@ net_row_subtitle_lens: [network_mgmt.MAX_ADAPTERS]int
 
 net_adapter_name :: proc "contextless" (adapter: ^network_mgmt.Adapter_Snapshot) -> string {
 	n := 0
+
 	for n < len(adapter.name) && adapter.name[n] != 0 {
 		n += 1
 	}
+
 	return string(adapter.name[:n])
 }
 
@@ -111,28 +113,30 @@ net_parse_ipv4 :: proc "contextless" (text: string) -> (addr: [4]u8, ok: bool) {
 		return {}, false
 	}
 	octet_idx := 0
-	val: u32 = 0
-	digits := 0
-	for i in 0 ..< len(text) {
+	val: u32   = 0
+	digits    := 0
+
+	for i in 0..<len(text) {
 		ch := text[i]
 		if ch == '.' {
 			if digits == 0 || octet_idx >= 3 || val > 255 {
 				return {}, false
 			}
 			addr[octet_idx] = u8(val)
-			octet_idx += 1
-			val = 0
+			octet_idx      += 1
+			val    = 0
 			digits = 0
 		} else if ch >= '0' && ch <= '9' {
 			if digits >= 3 {
 				return {}, false
 			}
-			val = val * 10 + u32(ch - '0')
+			val     = val * 10 + u32(ch - '0')
 			digits += 1
 		} else {
 			return {}, false
 		}
 	}
+
 	if octet_idx != 3 || digits == 0 || val > 255 {
 		return {}, false
 	}
@@ -146,13 +150,15 @@ net_parse_prefix :: proc "contextless" (text: string) -> (prefix: u8, ok: bool) 
 		return 0, false
 	}
 	val: u32 = 0
-	for i in 0 ..< len(text) {
+
+	for i in 0..<len(text) {
 		ch := text[i]
 		if ch < '0' || ch > '9' {
 			return 0, false
 		}
 		val = val * 10 + u32(ch - '0')
 	}
+
 	if val > 32 {
 		return 0, false
 	}
@@ -185,22 +191,24 @@ net_selected_adapter_index :: proc "contextless" (view: ^Network_Snapshot) -> in
 	if view.adapter_count <= 0 {
 		return -1
 	}
-	for i in 0 ..< view.adapter_count {
+
+	for i in 0..<view.adapter_count {
 		if view.adapters[i].id == net_selected_id {
 			return i
 		}
 	}
+
 	net_selected_id = view.adapters[0].id
 	return 0
 }
 
 net_sync_edit_fields :: proc "contextless" (adapter: ^network_mgmt.Adapter_Snapshot) {
 	net_edit_adapter_id = adapter.id
-	net_edit_dhcp = adapter.dhcp != 0
-	net_edit_ipv4_len = net_format_ipv4(net_edit_ipv4[:], adapter.ipv4)
+	net_edit_dhcp       = adapter.dhcp != 0
+	net_edit_ipv4_len   = net_format_ipv4(net_edit_ipv4[:], adapter.ipv4)
 	net_edit_prefix_len = net_format_u8(net_edit_prefix[:], adapter.prefix_len)
-	net_edit_gw_len = net_format_ipv4(net_edit_gw[:], adapter.gateway)
-	net_edit_dns_len = net_format_ipv4(net_edit_dns[:], adapter.dns)
+	net_edit_gw_len     = net_format_ipv4(net_edit_gw[:], adapter.gateway)
+	net_edit_dns_len    = net_format_ipv4(net_edit_dns[:], adapter.dns)
 }
 
 Net_List_View_Ctx :: struct {
@@ -262,18 +270,20 @@ net_wireless_bars_draw :: proc "contextless" (table: ^interface.Draw_Table, them
 	case pct > 0:
 		lit = 1
 	}
-	bar_w := 4
-	bar_gap := 2
-	max_h := min(height, 16)
-	base_y := y + (height + max_h) / 2
-	active_col := pct >= 50 ? theme.ok : (pct >= 25 ? theme.warning : theme.danger)
-	for i in 0 ..< 4 {
-		bh := max((max_h * (i + 1)) / 4, 3)
-		bx := x + i * (bar_w + bar_gap)
-		by := base_y - bh
-		col := i < lit ? active_col : graphics.colors.track
+	bar_w      := 4
+	bar_gap    := 2
+	max_h      := min(height, 16)
+	base_y     := y + (height + max_h) / 2
+	active_col := pct >= 50 ?theme.ok: (pct >= 25 ?theme.warning: theme.danger)
+
+	for i in 0..<4 {
+		bh  := max((max_h * (i + 1)) / 4, 3)
+		bx  := x + i * (bar_w + bar_gap)
+		by  := base_y - bh
+		col := i < lit ?active_col: graphics.colors.track
 		interface.draw_rectangle(table, bx, by, bar_w, bh, col)
 	}
+
 	return 4 * bar_w + 3 * bar_gap
 }
 
@@ -286,46 +296,48 @@ net_traffic_graph_draw :: proc "contextless" (frame: ^interface.Frame, area: int
 	theme := interface.theme_current(frame)
 	interface.draw_bordered_box(table, area.x, area.y, area.width, area.height, graphics.colors.recess, graphics.colors.edge)
 
-	inner := interface.Area{area.x + 1, area.y + 1, area.width - 2, area.height - 2}
+	inner := interface.Area {area.x + 1, area.y + 1, area.width - 2, area.height - 2}
 	if inner.width <= 4 || inner.height <= 4 {
 		return
 	}
 	interface.draw_clip_push(table, inner.x, inner.y, inner.width, inner.height)
 	defer interface.draw_clip_pop(table)
 
-	pad := 6
+	pad      := 6
 	legend_h := interface.line_height(interface.FONT_CAPTION) + 4
-	plot_x := inner.x + pad
-	plot_y := inner.y + pad
-	plot_w := max(inner.width - 2 * pad, 1)
-	plot_h := max(inner.height - 2 * pad - legend_h, 8)
+	plot_x   := inner.x + pad
+	plot_y   := inner.y + pad
+	plot_w   := max(inner.width - 2 * pad, 1)
+	plot_h   := max(inner.height - 2 * pad - legend_h, 8)
 
 	// Horizontal guide lines at 25%, 50%, 75%.
-	for q in 1 ..= 3 {
+	for q in 1..=3 {
 		gy := plot_y + (plot_h * q) / 4
 		interface.draw_rectangle(table, plot_x, gy, plot_w, 1, graphics.colors.track)
 	}
 
 	// Find peak throughput across stored samples (minimum 1 KB/s scale).
 	peak_bps: i64 = 1024
-	count := clamp(view.history_count, 0, network_mgmt.TRAFFIC_HISTORY_LEN)
-	for i in 0 ..< count {
+	count        := clamp(view.history_count, 0, network_mgmt.TRAFFIC_HISTORY_LEN)
+
+	for i in 0..<count {
 		peak_bps = max(peak_bps, view.history[i].rx_bps, view.history[i].tx_bps)
 	}
 
 	// Render 60 columns (right-aligned so newest sample is at the right edge).
-	slots := network_mgmt.TRAFFIC_HISTORY_LEN
+	slots   := network_mgmt.TRAFFIC_HISTORY_LEN
 	rx_fill := graphics.shade(theme.chosen, 68)
-	rx_top := theme.chosen
-	tx_top := theme.ok
-	for i in 0 ..< count {
-		slot := slots - count + i
-		x0 := plot_x + (slot * plot_w) / slots
-		x1 := plot_x + ((slot + 1) * plot_w) / slots
-		col_w := max(x1 - x0, 1)
+	rx_top  := theme.chosen
+	tx_top  := theme.ok
+
+	for i in 0..<count {
+		slot   := slots - count + i
+		x0     := plot_x + (slot * plot_w) / slots
+		x1     := plot_x + ((slot + 1) * plot_w) / slots
+		col_w  := max(x1 - x0, 1)
 		sample := view.history[i]
-		rx_h := int(clamp(sample.rx_bps, 0, peak_bps) * i64(plot_h) / peak_bps)
-		tx_h := int(clamp(sample.tx_bps, 0, peak_bps) * i64(plot_h) / peak_bps)
+		rx_h   := int(clamp(sample.rx_bps, 0, peak_bps) * i64(plot_h) / peak_bps)
+		tx_h   := int(clamp(sample.tx_bps, 0, peak_bps) * i64(plot_h) / peak_bps)
 		if rx_h > 0 {
 			ry := plot_y + plot_h - rx_h
 			interface.draw_rectangle(table, x0, ry, col_w, rx_h, rx_fill)
@@ -338,10 +350,10 @@ net_traffic_graph_draw :: proc "contextless" (frame: ^interface.Frame, area: int
 	}
 
 	// Bottom legend: RX swatch, TX swatch, and right-aligned peak scale.
-	leg_y := plot_y + plot_h + 4
-	cap_h := interface.line_height(interface.FONT_CAPTION)
+	leg_y    := plot_y + plot_h + 4
+	cap_h    := interface.line_height(interface.FONT_CAPTION)
 	swatch_y := leg_y + (cap_h - 8) / 2
-	cx := plot_x
+	cx       := plot_x
 	interface.draw_rectangle(table, cx, swatch_y, 8, 8, rx_top)
 	cx += 12
 	interface.draw_text(table, cx, leg_y, "RX", graphics.colors.dim, interface.FONT_CAPTION)
@@ -354,7 +366,7 @@ net_traffic_graph_draw :: proc "contextless" (frame: ^interface.Frame, area: int
 	interface.text_put(&scale_b, "Scale: ")
 	net_put_rate(&scale_b, peak_bps)
 	scale_str := interface.text_of(&scale_b)
-	sw := interface.text_measured_width(table, interface.FONT_CAPTION, scale_str)
+	sw        := interface.text_measured_width(table, interface.FONT_CAPTION, scale_str)
 	if plot_x + plot_w - sw > cx + 28 {
 		interface.draw_text(table, plot_x + plot_w - sw, leg_y, scale_str, graphics.colors.dim, interface.FONT_CAPTION)
 	}
@@ -371,18 +383,18 @@ network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Setting
 	if boxes.net_adapter_list == layout.NO_BOX {
 		return false
 	}
-	tree := &layout_tree
-	table := frame.table
-	theme := interface.theme_current(frame)
-	view := live_network()
+	tree    := &layout_tree
+	table   := frame.table
+	theme   := interface.theme_current(frame)
+	view    := live_network()
 	sel_idx := net_selected_adapter_index(view)
 
 	// Card 1: Adapter List_View + selected adapter header + Enable/Disable toggle.
 	list_area := area_of(tree, boxes.net_adapter_list)
-	ctx := Net_List_View_Ctx{view = view, selected_id = net_selected_id}
-	list_el := interface.identity("network adapter list")
-	style := interface.LIST_VIEW_STYLE_DEFAULT
-	style.row_height = NET_ITEM_HEIGHT
+	ctx       := Net_List_View_Ctx {view = view, selected_id = net_selected_id}
+	list_el   := interface.identity("network adapter list")
+	style     := interface.LIST_VIEW_STYLE_DEFAULT
+	style.row_height      = NET_ITEM_HEIGHT
 	picked, list_changed := interface.list_view_draw(frame, list_area, &net_list_state, view.adapter_count, net_adapter_row_at, &ctx, style, frame.state.focus == list_el)
 	list_res := interface.element_interact(frame, list_el, list_area, .List)
 	interface.element_name(frame, list_area, "Network adapters")
@@ -394,7 +406,7 @@ network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Setting
 	}
 	if picked >= 0 && picked < view.adapter_count && view.adapters[picked].id != net_selected_id {
 		net_selected_id = view.adapters[picked].id
-		sel_idx = picked
+		sel_idx         = picked
 		net_sync_edit_fields(&view.adapters[sel_idx])
 		draw_again = true
 	}
@@ -409,26 +421,26 @@ network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Setting
 
 	// Selected adapter status bar + wireless signal bars + Enable/Disable button.
 	if boxes.net_selected_header != layout.NO_BOX {
-		hdr := area_of(tree, boxes.net_selected_header)
+		hdr         := area_of(tree, boxes.net_selected_header)
 		is_loopback := adapter.kind == i64(network_mgmt.Adapter_Kind.Loopback)
-		is_enabled := adapter.enabled != 0
-		right := hdr.x + hdr.width
+		is_enabled  := adapter.enabled != 0
+		right       := hdr.x + hdr.width
 		if !is_loopback {
-			btn_label := is_enabled ? "Disable" : "Enable"
-			btn_w := button_width(table, "Disable", 64)
-			btn_area := interface.Area{right - btn_w, hdr.y + (hdr.height - BUTTON_HEIGHT) / 2, btn_w, BUTTON_HEIGHT}
-			btn_res := interface.button(frame, btn_area, interface.identity("network toggle adapter"), btn_label)
+			btn_label := is_enabled ?"Disable": "Enable"
+			btn_w     := button_width(table, "Disable", 64)
+			btn_area  := interface.Area {right - btn_w, hdr.y + (hdr.height - BUTTON_HEIGHT) / 2, btn_w, BUTTON_HEIGHT}
+			btn_res   := interface.button(frame, btn_area, interface.identity("network toggle adapter"), btn_label)
 			if btn_res.focused {
 				focus_area^ = btn_area
 			}
 			if btn_res.activated {
-				_ = live_action_push({kind = .Net_Toggle, node = adapter.id, value = is_enabled ? 0 : 1})
+				_ = live_action_push({kind = .Net_Toggle, node = adapter.id, value = is_enabled ?0: 1})
 				draw_again = true
 			}
 			right = btn_area.x - 8
 		}
 		state_label := net_adapter_state_label(adapter.state)
-		state_col := theme.warning
+		state_col   := theme.warning
 		switch network_mgmt.Adapter_State(adapter.state) {
 		case .Up:
 			state_col = theme.ok
@@ -446,7 +458,7 @@ network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Setting
 		cx := hdr.x
 		if adapter.kind == i64(network_mgmt.Adapter_Kind.Wireless) && adapter.signal_percent >= 0 {
 			bars_w := net_wireless_bars_draw(table, theme, cx, hdr.y, hdr.height, adapter.signal_percent)
-			cx += bars_w + 8
+			cx     += bars_w + 8
 		}
 		title_b: interface.Text_Builder
 		interface.text_put(&title_b, net_adapter_name(adapter))
@@ -498,28 +510,29 @@ network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Setting
 		is_loopback := adapter.kind == i64(network_mgmt.Adapter_Kind.Loopback)
 
 		if boxes.net_mode_control != layout.NO_BOX {
-			mode_area := area_of(tree, boxes.net_mode_control)
-			mode_labels := [2]string{"DHCP", "Static IPv4"}
-			mode_idx := net_edit_dhcp ? 0 : 1
-			hovered := -1
+			mode_area   := area_of(tree, boxes.net_mode_control)
+			mode_labels := [2]string {"DHCP", "Static IPv4"}
+			mode_idx    := net_edit_dhcp ?0: 1
+			hovered     := -1
 			if !is_loopback && frame.input.pointer_known {
 				hovered = interface.segmented_hit_index(mode_area.x, mode_area.y, mode_area.width, mode_area.height, 2, frame.input.pointer_x, frame.input.pointer_y)
 				if frame.input.pressed {
 					hit := interface.segmented_hit_index(mode_area.x, mode_area.y, mode_area.width, mode_area.height, 2, frame.input.press_x, frame.input.press_y)
 					if hit >= 0 && hit != mode_idx {
 						net_edit_dhcp = hit == 0
-						draw_again = true
+						draw_again    = true
 					}
 				}
 			}
 			_ = interface.draw_segmented_control(table, mode_area.x, mode_area.y, mode_area.width, mode_area.height, mode_labels[:], mode_idx, hovered)
 		}
 
-		field_labels := [NET_FIELD_COUNT]string{"IPv4 address", "Prefix length", "Gateway", "DNS server"}
-		field_placeholders := [NET_FIELD_COUNT]string{"192.168.1.42", "24", "192.168.1.1", "1.1.1.1"}
-		field_bufs := [NET_FIELD_COUNT][]u8{net_edit_ipv4[:], net_edit_prefix[:], net_edit_gw[:], net_edit_dns[:]}
-		field_lens := [NET_FIELD_COUNT]^int{&net_edit_ipv4_len, &net_edit_prefix_len, &net_edit_gw_len, &net_edit_dns_len}
-		for idx in 0 ..< NET_FIELD_COUNT {
+		field_labels       := [NET_FIELD_COUNT]string {"IPv4 address", "Prefix length", "Gateway", "DNS server"}
+		field_placeholders := [NET_FIELD_COUNT]string {"192.168.1.42", "24", "192.168.1.1", "1.1.1.1"}
+		field_bufs         := [NET_FIELD_COUNT][]u8 {net_edit_ipv4[:], net_edit_prefix[:], net_edit_gw[:], net_edit_dns[:]}
+		field_lens         := [NET_FIELD_COUNT]^int {&net_edit_ipv4_len, &net_edit_prefix_len, &net_edit_gw_len, &net_edit_dns_len}
+
+		for idx in 0..<NET_FIELD_COUNT {
 			if boxes.net_field_rows[idx] == layout.NO_BOX {
 				continue
 			}
@@ -527,12 +540,12 @@ network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Setting
 			if net_edit_dhcp || is_loopback {
 				info_row_draw(table, row, field_labels[idx], string(field_bufs[idx][:field_lens[idx]^]))
 			} else {
-				label_w := min(NET_FIELD_LABEL_WIDTH, max(row.width / 3, 60))
-				ty := row.y + (row.height - interface.LINE) / 2
+				label_w  := min(NET_FIELD_LABEL_WIDTH, max(row.width / 3, 60))
+				ty       := row.y + (row.height - interface.LINE) / 2
 				fitted_l := interface.text_fit(table, interface.FONT_INTERFACE_BOLD, field_labels[idx], max(label_w - 8, 0))
 				interface.draw_text(table, row.x, ty, fitted_l, graphics.colors.dim, interface.FONT_INTERFACE_BOLD)
-				in_area := interface.Area{row.x + label_w, row.y, max(row.width - label_w, 1), row.height}
-				res := interface.text_input(frame, in_area, interface.identity_with(interface.identity("net field"), idx), field_bufs[idx], field_lens[idx], field_placeholders[idx], name = field_labels[idx])
+				in_area := interface.Area {row.x + label_w, row.y, max(row.width - label_w, 1), row.height}
+				res     := interface.text_input(frame, in_area, interface.identity_with(interface.identity("net field"), idx), field_bufs[idx], field_lens[idx], field_placeholders[idx], name = field_labels[idx])
 				if res.focused {
 					focus_area^ = in_area
 				}
@@ -541,18 +554,18 @@ network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Setting
 
 		if boxes.net_apply_btn != layout.NO_BOX && !is_loopback {
 			apply_area := area_of(tree, boxes.net_apply_btn)
-			apply_res := interface.button(frame, apply_area, interface.identity("network apply config"), "Apply")
+			apply_res  := interface.button(frame, apply_area, interface.identity("network apply config"), "Apply")
 			if apply_res.focused {
 				focus_area^ = apply_area
 			}
 			if apply_res.activated {
-				cfg := network_mgmt.Adapter_Config{dhcp = net_edit_dhcp}
+				cfg   := network_mgmt.Adapter_Config {dhcp = net_edit_dhcp}
 				valid := true
 				if !net_edit_dhcp {
-					ipv4, ip_ok := net_parse_ipv4(string(net_edit_ipv4[:net_edit_ipv4_len]))
+					ipv4, ip_ok    := net_parse_ipv4(string(net_edit_ipv4[:net_edit_ipv4_len]))
 					prefix, pfx_ok := net_parse_prefix(string(net_edit_prefix[:net_edit_prefix_len]))
-					gw, gw_ok := net_parse_ipv4(string(net_edit_gw[:net_edit_gw_len]))
-					dns, dns_ok := net_parse_ipv4(string(net_edit_dns[:net_edit_dns_len]))
+					gw, gw_ok      := net_parse_ipv4(string(net_edit_gw[:net_edit_gw_len]))
+					dns, dns_ok    := net_parse_ipv4(string(net_edit_dns[:net_edit_dns_len]))
 					if !ip_ok || network_mgmt.ipv4_to_word(ipv4) == 0 {
 						live_net_status_set("Invalid IPv4 address (expected a.b.c.d).")
 						valid = false
@@ -560,7 +573,7 @@ network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Setting
 						live_net_status_set("Invalid prefix length (expected 1..32).")
 						valid = false
 					} else {
-						cfg.ipv4 = ipv4
+						cfg.ipv4       = ipv4
 						cfg.prefix_len = prefix
 						if gw_ok {
 							cfg.gateway = gw

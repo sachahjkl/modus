@@ -46,7 +46,7 @@ Member_Text_Problem :: enum u8 {
 // canonical case. It gives -1, 0 or 1. The writer of module files and the
 // build order their parts with it.
 member_text_order :: proc "contextless" (enum_index, member_number: u32, tag: string, other_enum, other_member: u32, other_tag: string) -> int {
-	high := u64(enum_index) << 32 | u64(member_number)
+	high       := u64(enum_index) << 32 | u64(member_number)
 	other_high := u64(other_enum) << 32 | u64(other_member)
 	switch {
 	case high < other_high:
@@ -72,7 +72,7 @@ member_text_row :: proc "contextless" (file: []u8, index: u32) -> (row: Member_T
 		return {}, "", "", .No_Enum
 	}
 	described, enum_problem := enum_type(file, row.enum_index)
-	tag, text, problem = member_text_row_of_enum(file, row, described, enum_problem)
+	tag, text, problem       = member_text_row_of_enum(file, row, described, enum_problem)
 	return row, tag, text, problem
 }
 
@@ -92,7 +92,7 @@ member_text_row_of_enum :: proc "contextless" (file: []u8, row: Member_Text, des
 		return "", "", .Bad_Tag
 	}
 	text = string_at(file, row.text_offset, row.text_count)
-	if row.text_count == 0 || row.text_count > MEMBER_TEXT_CAPACITY || u32(len(text)) != row.text_count || !text_encoding.display_text_valid(transmute([]u8)text) {
+	if row.text_count == 0 || row.text_count > MEMBER_TEXT_CAPACITY || u32(len(text)) != row.text_count || !text_encoding.display_text_valid(transmute([]u8) text) {
 		return "", "", .Bad_Text
 	}
 	return tag, text, .None
@@ -109,7 +109,8 @@ member_texts_check :: proc "contextless" (file: []u8) -> (row_index: u32, proble
 	described: Enum_Type
 	enum_problem: Enum_Problem
 	enum_read := false
-	for index in u32(1) ..< count(file, .Member_Texts) {
+
+	for index in u32(1)..<count(file, .Member_Texts) {
 		row, _ := record(file, .Member_Texts, index, Member_Text)
 		if !enum_read || before.enum_index != row.enum_index {
 			described, enum_problem = enum_type(file, row.enum_index)
@@ -129,6 +130,7 @@ member_texts_check :: proc "contextless" (file: []u8) -> (row_index: u32, proble
 		}
 		before, before_tag = row, tag
 	}
+
 	return 0, .None
 }
 
@@ -140,13 +142,14 @@ member_texts_check :: proc "contextless" (file: []u8) -> (row_index: u32, proble
 // module gives no text for any of them, or each row that matched breaks a
 // rule: the reader then shows the name.
 member_text :: proc "contextless" (file: []u8, enum_index, member_number: u32, tags: []string) -> (text: string, found: bool) {
-	for index in 0 ..= len(tags) {
-		tag := index < len(tags) ? tags[index] : FALLBACK_TAG
+	for index in 0..=len(tags) {
+		tag := index < len(tags) ?tags[index]: FALLBACK_TAG
 		// A tag that is not well-formed names no language: its pieces
 		// are no shorter tags of it.
 		if language_tag.problem(tag) != .None {
 			continue
 		}
+
 		for {
 			if text, found = member_text_of_tag(file, enum_index, member_number, tag); found {
 				return
@@ -157,6 +160,7 @@ member_text :: proc "contextless" (file: []u8, enum_index, member_number: u32, t
 			tag = shorter
 		}
 	}
+
 	return "", false
 }
 
@@ -170,6 +174,7 @@ member_text_of_tag :: proc "contextless" (file: []u8, enum_index, member_number:
 		return "", false
 	}
 	low, high := u32(1), count(file, .Member_Texts)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		row := record(file, .Member_Texts, middle, Member_Text) or {
@@ -186,6 +191,7 @@ member_text_of_tag :: proc "contextless" (file: []u8, enum_index, member_number:
 			high = middle
 		}
 	}
+
 	return "", false
 }
 

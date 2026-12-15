@@ -33,37 +33,37 @@ Search_Motion :: enum u8 {
 // The search state of the editor. The zero value is closed with an empty
 // query and active_match == -1 after search_open.
 Search :: struct {
-	active:            bool,
-	query:             [SEARCH_QUERY_CAPACITY]u8,
-	query_count:       int,
-	query_caret:       int,
-	origin:            int, // Where incremental typing searches from, so typing "fo" after "f" does not jump past the current match.
-	matches:           []i32, // Active slice of match byte offsets (external_matches or inline_matches[:]).
-	inline_matches:    [MATCH_CAPACITY]i32,
-	external_matches:  []i32,
-	grow:              Match_Grow,
-	grow_data:         rawptr,
-	match_count:       int,
-	active_match:      int, // Index in matches[:match_count], or -1 when there is no match.
+	active:      bool,
+	query:       [SEARCH_QUERY_CAPACITY]u8,
+	query_count: int,
+	query_caret: int,
+	origin:      int, // Where incremental typing searches from, so typing "fo" after "f" does not jump past the current match.
+	matches:     []i32, // Active slice of match byte offsets (external_matches or inline_matches[:]).
+	inline_matches:   [MATCH_CAPACITY]i32,
+	external_matches: []i32,
+	grow:         Match_Grow,
+	grow_data:    rawptr,
+	match_count:  int,
+	active_match: int, // Index in matches[:match_count], or -1 when there is no match.
 	matches_truncated: bool, // True if the text had more matches than the caller's match budget held.
 	// A letter of ASCII matches its other case unless this is set. A
 	// character past ASCII matches only itself: a fold of each script
 	// needs the tables of Unicode, which the system does not carry.
-	match_case:        bool,
-	tier_moves:        u64, // Visible counter of moves onto or growths of external_matches.
+	match_case: bool,
+	tier_moves: u64, // Visible counter of moves onto or growths of external_matches.
 }
 
 // search_init_buffer attaches a caller-supplied match buffer and optional
 // growth callback to search.
 search_init_buffer :: proc "contextless" (search: ^Search, buffer: []i32, grow: Match_Grow = nil, grow_data: rawptr = nil) {
 	search.external_matches = buffer
-	search.matches = len(buffer) > 0 ? buffer : search.inline_matches[:]
-	search.grow = grow
-	search.grow_data = grow_data
-	search.match_count = 0
+	search.matches      = len(buffer) > 0 ?buffer: search.inline_matches[:]
+	search.grow         = grow
+	search.grow_data    = grow_data
+	search.match_count  = 0
 	search.active_match = -1
 	search.matches_truncated = false
-	search.tier_moves = 0
+	search.tier_moves        = 0
 }
 
 @(private)
@@ -96,7 +96,7 @@ search_ensure_capacity :: proc "contextless" (search: ^Search, needed: int, used
 		copy(grown[:used], storage[:used])
 	}
 	search.external_matches = grown
-	search.matches = grown
+	search.matches     = grown
 	search.tier_moves += 1
 	return true
 }
@@ -115,11 +115,11 @@ search_query_valid :: proc "contextless" (bytes: []u8) -> bool {
 // search_open opens the search bar with an empty query anchored at the
 // current caret position.
 search_open :: proc "contextless" (search: ^Search, text: ^Text) {
-	search.active = true
-	search.query_count = 0
-	search.query_caret = 0
-	search.origin = text.caret
-	search.match_count = 0
+	search.active       = true
+	search.query_count  = 0
+	search.query_caret  = 0
+	search.origin       = text.caret
+	search.match_count  = 0
 	search.active_match = -1
 }
 
@@ -134,20 +134,22 @@ search_close :: proc "contextless" (search: ^Search) {
 // (wrapping to match 0 if none is after from_place); when move_caret is
 // true, it moves text.caret and text.anchor to that match.
 search_recompute :: proc "contextless" (search: ^Search, text: ^Text, from_place: int, move_caret: bool) {
-	search.matches = search_storage(search)
-	search.match_count = 0
+	search.matches      = search_storage(search)
+	search.match_count  = 0
 	search.active_match = -1
 	search.matches_truncated = false
 	query_length := search.query_count
-	length := text_length(text)
+	length       := text_length(text)
 	if query_length == 0 || query_length > length {
 		return
 	}
 	place := 0
 	limit := length - query_length
+
 	for place <= limit {
 		matched := true
-		for offset in 0 ..< query_length {
+
+		for offset in 0..<query_length {
 			found, wanted := byte_at(text, place + offset), search.query[offset]
 			if !search.match_case {
 				found, wanted = ascii_lower(found), ascii_lower(wanted)
@@ -157,6 +159,7 @@ search_recompute :: proc "contextless" (search: ^Search, text: ^Text, from_place
 				break
 			}
 		}
+
 		if matched {
 			if !search_ensure_capacity(search, search.match_count + 1, search.match_count) {
 				search.matches_truncated = true
@@ -169,16 +172,19 @@ search_recompute :: proc "contextless" (search: ^Search, text: ^Text, from_place
 			place += 1
 		}
 	}
+
 	if search.match_count == 0 {
 		return
 	}
 	chosen := 0
-	for index in 0 ..< search.match_count {
+
+	for index in 0..<search.match_count {
 		if int(search.matches[index]) >= from_place {
 			chosen = index
 			break
 		}
 	}
+
 	search.active_match = chosen
 	if move_caret {
 		target := int(search.matches[chosen])
@@ -260,9 +266,11 @@ query_character_length :: proc "contextless" (search: ^Search, place: int) -> in
 @(private = "file")
 query_previous_character_start :: proc "contextless" (search: ^Search, place: int) -> int {
 	start := place - 1
+
 	for start > 0 && place - start < text_encoding.CHARACTER_BYTES_LIMIT && search.query[start] & 0xC0 == 0x80 {
 		start -= 1
 	}
+
 	return start
 }
 
@@ -272,11 +280,11 @@ search_query_delete_before :: proc "contextless" (search: ^Search, text: ^Text) 
 	if search.query_caret == 0 {
 		return false
 	}
-	start := query_previous_character_start(search, search.query_caret)
+	start   := query_previous_character_start(search, search.query_caret)
 	removed := search.query_caret - start
 	copy(search.query[start:search.query_count - removed], search.query[search.query_caret:search.query_count])
 	search.query_count -= removed
-	search.query_caret = start
+	search.query_caret  = start
 	search_recompute(search, text, search.origin, true)
 	return true
 }
@@ -328,7 +336,7 @@ search_next :: proc "contextless" (search: ^Search, text: ^Text) -> bool {
 		return true
 	}
 	search.active_match = (search.active_match + 1) % search.match_count
-	target := int(search.matches[search.active_match])
+	target       := int(search.matches[search.active_match])
 	search.origin = target
 	text.caret, text.anchor, text.has_goal = target, target, false
 	return true
@@ -346,20 +354,22 @@ search_previous :: proc "contextless" (search: ^Search, text: ^Text) -> bool {
 			return false
 		}
 		chosen := search.match_count - 1
+
 		for index := search.match_count - 1; index >= 0; index -= 1 {
 			if int(search.matches[index]) <= text.caret {
 				chosen = index
 				break
 			}
 		}
+
 		search.active_match = chosen
-		target := int(search.matches[chosen])
+		target       := int(search.matches[chosen])
 		search.origin = target
 		text.caret, text.anchor, text.has_goal = target, target, false
 		return true
 	}
 	search.active_match = (search.active_match + search.match_count - 1) % search.match_count
-	target := int(search.matches[search.active_match])
+	target       := int(search.matches[search.active_match])
 	search.origin = target
 	text.caret, text.anchor, text.has_goal = target, target, false
 	return true
@@ -374,6 +384,7 @@ search_first_match_overlapping :: proc "contextless" (search: ^Search, start: in
 		return search.match_count
 	}
 	low, high := 0, search.match_count
+
 	for low < high {
 		middle := (low + high) / 2
 		if int(search.matches[middle]) + search.query_count <= start {
@@ -382,8 +393,10 @@ search_first_match_overlapping :: proc "contextless" (search: ^Search, start: in
 			high = middle
 		}
 	}
+
 	return low
 }
+
 // ascii_lower gives the lower case of a letter of ASCII, and each other
 // byte as it is: a byte of a character past ASCII is never a letter of
 // ASCII, so a match never starts or ends inside a character.
@@ -422,7 +435,7 @@ search_replace_active :: proc "contextless" (search: ^Search, text: ^Text, repla
 		return .Not_Text
 	}
 	first := int(search.matches[search.active_match])
-	last := first + search.query_count
+	last  := first + search.query_count
 	if last > text_length(text) {
 		return .Empty
 	}
@@ -459,6 +472,7 @@ search_replace_all :: proc "contextless" (search: ^Search, text: ^Text, replacem
 		}
 	}
 	truncated = search.matches_truncated
+
 	for index := search.match_count - 1; index >= 0; index -= 1 {
 		first := int(search.matches[index])
 		bytes_remove_at(text, first, first + search.query_count)
@@ -466,8 +480,9 @@ search_replace_all :: proc "contextless" (search: ^Search, text: ^Text, replacem
 			bytes_insert_at(text, first, replacement)
 		}
 	}
+
 	replaced = search.match_count
-	after := int(search.matches[0]) + len(replacement)
+	after   := int(search.matches[0]) + len(replacement)
 	text.caret, text.anchor, text.has_goal = after, after, false
 	search.origin = after
 	search_recompute(search, text, after, false)

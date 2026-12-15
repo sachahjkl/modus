@@ -20,19 +20,19 @@ VALUE_WAKES :: 5 // Role.Untouched_Wait: 1: the process wakes its own word after
 // The role of a locker process in ctx.values[VALUE_ROLE].
 Role :: enum u64 {
 	// A locker of the measures: it works on the board.
-	Measure        = 0,
+	Measure = 0,
 	// A locker of the stress case: it has no board. Two threads compute with no
 	// end, and the first thread makes threads that end at once, and stops one
 	// of the two and makes it again, with no end, until a stop: `locks` stops
 	// the process while its threads run, closes its last handle at once, and
 	// the process can stop itself or its peer at the same time.
-	Churn          = 1,
+	Churn = 1,
 	// A locker of the case of the wait room: it asks for a room of
 	// VALUE_ROOM_WORDS words, ends its budget when VALUE_BUDGET_END says so,
 	// adds 1 to `done` of the slot 0 of the board, then waits on ROOM_WAITED
 	// words of its own with no end, until `locks` stops it. The pages of the
 	// room return to the budget that pays the process then, whichever it is.
-	Wait_Room      = 2,
+	Wait_Room = 2,
 	// A locker of the case of the untouched page: it maps a new memory object
 	// and touches no page of it; a thread waits on the word at UNTOUCHED_OFFSET
 	// of it, which the wait itself makes present. With VALUE_WAKES, its first
@@ -46,7 +46,7 @@ Role :: enum u64 {
 	// when its wait ended before its deadline: only the unmap ended it, as no
 	// one changes or wakes the word. Then `done` gets 1, and the process waits
 	// for its stop.
-	Unmap_Wait     = 4,
+	Unmap_Wait = 4,
 }
 
 CHURN_THREADS :: 4 // The threads that a churn locker can have at one time.
@@ -72,15 +72,15 @@ LARGE_PAGES :: 600 // Three list pages: the kernel takes the frames of the list 
 
 // One place of the board. `locks` writes the command, then adds 1 to
 // `command`; the locker writes the result, then adds 1 to `done`.
-Slot :: struct #align (64) {
-	command:       u32, // The locker waits on this word.
-	mode:          u32, // The work of the command: the word of a Mode, which the locker reads through enum_word.member_of_word.
-	start:         u64, // Milliseconds since boot (the time page).
-	end:           u64, // The time when the locker stops the work.
-	done:          u32, // `locks` waits on this word. The locker adds 1 when it is ready, then for each command.
-	_:             u32,
-	count:         u64, // Entries: the operations. Faults: the pages written for the first time.
-	entries:       u64, // The kernel entries of the locker during the command, as its library counted them.
+Slot :: struct #align(64) {
+	command: u32, // The locker waits on this word.
+	mode:    u32, // The work of the command: the word of a Mode, which the locker reads through enum_word.member_of_word.
+	start:   u64, // Milliseconds since boot (the time page).
+	end:     u64, // The time when the locker stops the work.
+	done:    u32, // `locks` waits on this word. The locker adds 1 when it is ready, then for each command.
+	_:       u32,
+	count:   u64, // Entries: the operations. Faults: the pages written for the first time.
+	entries: u64, // The kernel entries of the locker during the command, as its library counted them.
 	budget_before: u64, // The pages of the budget of the locker before the command.
 	budget_after:  u64, // The same, after the command: each page returned.
 	limit:         u64, // The count of the work after which the locker stops before `end`: operations, pages or objects. 0: none, the work ends at `end`.

@@ -20,20 +20,22 @@ Test_Disk :: struct {
 @(private)
 disk_push_block :: proc "contextless" (disk: ^Test_Disk, bytes: Block) -> u64 {
 	if disk.block_count >= disk.block_cap {
-		new_cap := disk.block_cap == 0 ? 64 : disk.block_cap * 2
+		new_cap := disk.block_cap == 0 ?64: disk.block_cap * 2
 		new_buf := ([^]Block)(_rt.heap_alloc(size_of(Block) * new_cap))
-		for i in 0 ..< disk.block_count {
+
+		for i in 0..<disk.block_count {
 			new_buf[i] = disk.blocks[i]
 		}
+
 		if disk.blocks != nil {
 			_rt.heap_free(disk.blocks)
 		}
-		disk.blocks = new_buf
+		disk.blocks    = new_buf
 		disk.block_cap = new_cap
 	}
 	number := disk.block_count
 	disk.blocks[number] = bytes
-	disk.block_count += 1
+	disk.block_count   += 1
 	return u64(number)
 }
 
@@ -43,25 +45,25 @@ test_read :: proc "contextless" (source: ^Source, pointer: Pointer, into: ^Block
 	if pointer.block < 2 || int(pointer.block) >= disk.block_count {
 		return .Wrong
 	}
-	into^ = disk.blocks[pointer.block]
+	into^       = disk.blocks[pointer.block]
 	disk.reads += 1
-	return format.check(into[:]) == pointer.check ? .Good : .Wrong
+	return format.check(into[:]) == pointer.check ? .Good: .Wrong
 }
 
 @(private = "file")
 test_write :: proc "contextless" (writer: ^Writer, bytes: ^Block) -> Pointer {
-	disk := (^Test_Disk)(writer.data)
+	disk   := (^Test_Disk)(writer.data)
 	number := disk_push_block(disk, bytes^)
 	return {block = number, check = format.check(bytes[:])}
 }
 
 @(private)
 disk_make :: proc() -> ^Test_Disk {
-	disk := (^Test_Disk)(_rt.heap_alloc(size_of(Test_Disk)))
+	disk       := (^Test_Disk)(_rt.heap_alloc(size_of(Test_Disk)))
 	disk.source = {read = test_read, data = disk}
 	disk.writer = {write = test_write, data = disk}
-	_ = disk_push_block(disk, Block{})
-	_ = disk_push_block(disk, Block{}) // The two places of the root.
+	_ = disk_push_block(disk, Block {})
+	_ = disk_push_block(disk, Block {}) // The two places of the root.
 	return disk
 }
 
@@ -79,32 +81,36 @@ disk_free :: proc(disk: ^Test_Disk) {
 name_of_number :: proc(number: u64) -> format.Entry_Name {
 	buf: [9]u8
 	buf[0] = 'k'
-	v := number
+	v     := number
+
 	for i := 8; i >= 1; i -= 1 {
 		buf[i] = u8('0' + (v % 10))
-		v /= 10
+		v     /= 10
 	}
+
 	return format.entry_name(string(buf[:]))
 }
 
 @(private = "file")
 number_of_name :: proc "contextless" (key: []u8) -> u64 {
-	name := (^format.Entry_Name)(raw_data(key))
-	text := format.name_of(name)
+	name    := (^format.Entry_Name)(raw_data(key))
+	text    := format.name_of(name)
 	val: u64 = 0
-	for i in 1 ..< len(text) {
+
+	for i in 1..<len(text) {
 		ch := text[i]
 		if ch >= '0' && ch <= '9' {
 			val = val * 10 + u64(ch - '0')
 		}
 	}
+
 	return val
 }
 
 @(private)
 entry_of_number :: proc(number: u64) -> (value: format.Entry) {
-	value.kind = u64(format.Entry_Kind.Object)
-	value.size = number * 3
+	value.kind       = u64(format.Entry_Kind.Object)
+	value.size       = number * 3
 	value.generation = number
 	return value
 }
@@ -119,16 +125,18 @@ U64_List :: struct {
 @(private = "file")
 u64_list_push :: proc "contextless" (list: ^U64_List, value: u64) {
 	if list.count >= list.cap {
-		new_cap := list.cap == 0 ? 64 : list.cap * 2
+		new_cap := list.cap == 0 ?64: list.cap * 2
 		new_buf := ([^]u64)(_rt.heap_alloc(size_of(u64) * new_cap))
-		for i in 0 ..< list.count {
+
+		for i in 0..<list.count {
 			new_buf[i] = list.data[i]
 		}
+
 		if list.data != nil {
 			_rt.heap_free(list.data)
 		}
 		list.data = new_buf
-		list.cap = new_cap
+		list.cap  = new_cap
 	}
 	list.data[list.count] = value
 	list.count += 1
@@ -147,18 +155,19 @@ u64_list_free :: proc(list: ^U64_List) {
 	if list.data != nil {
 		_rt.heap_free(list.data)
 	}
-	list.data = nil
+	list.data  = nil
 	list.count = 0
-	list.cap = 0
+	list.cap   = 0
 }
 
 @(private = "file")
 u64_is_sorted :: proc(values: []u64) -> bool {
-	for i in 1 ..< len(values) {
+	for i in 1..<len(values) {
 		if values[i] < values[i - 1] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -167,11 +176,13 @@ u64_equal :: proc(a, b: []u64) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		if a[i] != b[i] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -182,6 +193,7 @@ u64_contains :: proc(values: []u64, target: u64) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -191,12 +203,13 @@ u64_shuffle :: proc(values: []u64, seed: u64) {
 	if state == 0 {
 		state = 0x9E3779B97F4A7C15
 	}
+
 	for i := len(values) - 1; i > 0; i -= 1 {
-		state ~= state << 13
-		state ~= state >> 7
-		state ~= state << 17
-		j := int(state % u64(i + 1))
-		tmp := values[i]
+		state    ~= state << 13
+		state    ~= state >> 7
+		state    ~= state << 17
+		j        := int(state % u64(i + 1))
+		tmp      := values[i]
 		values[i] = values[j]
 		values[j] = tmp
 	}
@@ -205,9 +218,10 @@ u64_shuffle :: proc(values: []u64, seed: u64) {
 @(private = "file")
 u64_sift_down :: proc(values: []u64, start: int, end: int) {
 	root := start
+
 	for root * 2 + 1 <= end {
 		child := root * 2 + 1
-		swap := root
+		swap  := root
 		if values[swap] < values[child] {
 			swap = child
 		}
@@ -217,10 +231,10 @@ u64_sift_down :: proc(values: []u64, start: int, end: int) {
 		if swap == root {
 			return
 		}
-		tmp := values[root]
+		tmp         := values[root]
 		values[root] = values[swap]
 		values[swap] = tmp
-		root = swap
+		root         = swap
 	}
 }
 
@@ -230,13 +244,15 @@ u64_sort :: proc(values: []u64) {
 	if n <= 1 {
 		return
 	}
+
 	for start := (n - 2) / 2; start >= 0; start -= 1 {
 		u64_sift_down(values, start, n - 1)
 	}
+
 	for end := n - 1; end > 0; end -= 1 {
-		tmp := values[end]
+		tmp        := values[end]
 		values[end] = values[0]
-		values[0] = tmp
+		values[0]   = tmp
 		u64_sift_down(values, 0, end - 1)
 	}
 }
@@ -252,7 +268,7 @@ Walked :: struct {
 walk_record_entry :: proc "contextless" (walk: ^Walk, key: []u8, value: []u8) {
 	walked := (^Walked)(walk.data)
 	number := number_of_name(key)
-	entry := (^format.Entry)(raw_data(value))
+	entry  := (^format.Entry)(raw_data(value))
 	if entry.size != number * 3 {
 		walked.bad_values += 1
 	}
@@ -264,10 +280,10 @@ walk_all :: proc(disk: ^Test_Disk, root: Pointer) -> (keys: U64_List, nodes: u64
 	walked: Walked
 	walk := (^Walk)(_rt.heap_alloc(size_of(Walk)))
 	defer _rt.heap_free(walk)
-	walk.source = &disk.source
-	walk.shape = TREE_SHAPE
+	walk.source       = &disk.source
+	walk.shape        = TREE_SHAPE
 	walk.visit_record = walk_record_entry
-	walk.data = &walked
+	walk.data         = &walked
 	failure = walk_tree(walk, root)
 	return walked.keys, walk.nodes, failure, walked.bad_values
 }
@@ -283,7 +299,7 @@ the_sizes_of_the_format :: proc(t: ^testing.T) {
 	testing.expect_value(t, size_of(format.Store_Block), BLOCK_SIZE)
 	testing.expect_value(t, size_of(format.Root), BLOCK_SIZE)
 	// The removal queue is in the order of the removes.
-	first := format.removal_name(255)
+	first  := format.removal_name(255)
 	second := format.removal_name(256)
 	testing.expect(t, compare(first[:], second[:]) < 0)
 }
@@ -297,26 +313,31 @@ insert_split_and_order :: proc(t: ^testing.T) {
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
 	pool_reset(pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
 	COUNT :: 20000
 	order := ([^]u64)(_rt.heap_alloc(size_of(u64) * COUNT))[:COUNT]
 	defer _rt.heap_free(raw_data(order))
+
 	for &identifier, index in order {
 		identifier = u64(index) + 16
 	}
+
 	u64_shuffle(order, 20261112)
+
 	// Commits of 100 inserts: the pool holds the dirty nodes of one commit.
 	for first := 0; first < COUNT; first += 100 {
-		for identifier in order[first : first + 100] {
-			key := name_of_number(identifier)
-			value := entry_of_number(identifier)
+		for identifier in order[first:first + 100] {
+			key     := name_of_number(identifier)
+			value   := entry_of_number(identifier)
 			existed := put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false)
 			testing.expect(t, !existed)
 		}
+
 		testing.expect_value(t, pool.failure, Failure.None)
 		finish(&work, &disk.writer)
 		pool_reset(pool)
 	}
+
 	keys, nodes, failure, bad := walk_all(disk, work.root)
 	defer u64_list_free(&keys)
 	testing.expect_value(t, failure, Failure.None)
@@ -327,17 +348,19 @@ insert_split_and_order :: proc(t: ^testing.T) {
 	// records, and at most a third of that in branches of 14 children.
 	leaves_most := u64(COUNT / minimum_count(TREE_SHAPE, 0))
 	testing.expect(t, nodes <= leaves_most + leaves_most / 3 + 100)
-	for identifier in ([4]u64{16, 17, 9000, COUNT + 15}) {
+
+	for identifier in ([4]u64 { 16, 17, 9000, COUNT + 15 }) {
 		key := name_of_number(identifier)
 		value: format.Entry
 		testing.expect(t, get(&work, key[:], ([^]u8)(&value)[:size_of(value)]))
 		testing.expect_value(t, value.size, identifier * 3)
 	}
+
 	missing := name_of_number(COUNT + 16)
 	value: format.Entry
 	testing.expect(t, !get(&work, missing[:], ([^]u8)(&value)[:size_of(value)]))
 	// A key that exists is not put again without replace.
-	key := name_of_number(100)
+	key   := name_of_number(100)
 	other := entry_of_number(7)
 	testing.expect(t, put(&work, key[:], ([^]u8)(&other)[:size_of(other)], false))
 	testing.expect(t, !is_reference(work.root))
@@ -352,10 +375,11 @@ remove_merge_and_empty :: proc(t: ^testing.T) {
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
 	pool_reset(pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
 	COUNT :: 6000
-	for identifier in u64(16) ..< u64(16 + COUNT) {
-		key := name_of_number(identifier)
+
+	for identifier in u64(16)..<u64(16 + COUNT) {
+		key   := name_of_number(identifier)
 		value := entry_of_number(identifier)
 		put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false)
 		if identifier % 100 == 0 {
@@ -363,31 +387,38 @@ remove_merge_and_empty :: proc(t: ^testing.T) {
 			pool_reset(pool)
 		}
 	}
+
 	finish(&work, &disk.writer)
 	pool_reset(pool)
 	full_keys, full_nodes, _, _ := walk_all(disk, work.root)
 	u64_list_free(&full_keys)
 	order := ([^]u64)(_rt.heap_alloc(size_of(u64) * COUNT))[:COUNT]
 	defer _rt.heap_free(raw_data(order))
+
 	for &identifier, index in order {
 		identifier = u64(index) + 16
 	}
+
 	u64_shuffle(order, 7)
 	// Remove nine keys of ten.
 	removed := COUNT - COUNT / 10
+
 	for first := 0; first < removed; first += 50 {
 		batch := 50
 		if removed - first < batch {
 			batch = removed - first
 		}
-		for identifier in order[first : first + batch] {
+
+		for identifier in order[first:first + batch] {
 			key := name_of_number(identifier)
 			testing.expect(t, remove(&work, key[:]))
 		}
+
 		testing.expect_value(t, pool.failure, Failure.None)
 		finish(&work, &disk.writer)
 		pool_reset(pool)
 	}
+
 	keys, nodes, failure, bad := walk_all(disk, work.root)
 	testing.expect_value(t, failure, Failure.None)
 	testing.expect_value(t, keys.count, COUNT / 10)
@@ -395,7 +426,7 @@ remove_merge_and_empty :: proc(t: ^testing.T) {
 	testing.expect(t, u64_is_sorted(u64_list_slice(&keys)))
 	// The merges keep the nodes at least a third full.
 	testing.expect(t, nodes < full_nodes / 3)
-	rem_len := COUNT - removed
+	rem_len  := COUNT - removed
 	expected := ([^]u64)(_rt.heap_alloc(size_of(u64) * rem_len))[:rem_len]
 	defer _rt.heap_free(raw_data(expected))
 	copy(expected, order[removed:])
@@ -405,10 +436,12 @@ remove_merge_and_empty :: proc(t: ^testing.T) {
 	// A key that is not there.
 	key := name_of_number(order[0])
 	testing.expect(t, !remove(&work, key[:]))
+
 	for identifier in order[removed:] {
 		key = name_of_number(identifier)
 		testing.expect(t, remove(&work, key[:]))
 	}
+
 	finish(&work, &disk.writer)
 	testing.expect(t, is_empty(work.root))
 }
@@ -423,9 +456,10 @@ copy_on_write_keeps_the_tree_before :: proc(t: ^testing.T) {
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
 	pool_reset(pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
-	for identifier in u64(16) ..< u64(2016) {
-		key := name_of_number(identifier)
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
+
+	for identifier in u64(16)..<u64(2016) {
+		key   := name_of_number(identifier)
 		value := entry_of_number(identifier)
 		put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false)
 		if identifier % 64 == 0 {
@@ -433,15 +467,16 @@ copy_on_write_keeps_the_tree_before :: proc(t: ^testing.T) {
 			pool_reset(pool)
 		}
 	}
+
 	before := finish(&work, &disk.writer)
 	pool_reset(pool)
 	blocks_before := disk.block_count
 	key := name_of_number(1000)
 	remove(&work, key[:])
-	key = name_of_number(5000)
+	key    = name_of_number(5000)
 	value := entry_of_number(5000)
 	put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false)
-	after := finish(&work, &disk.writer)
+	after    := finish(&work, &disk.writer)
 	released := pool.released[:pool.released_count]
 	// Only new blocks were written.
 	testing.expect(t, pool.written == disk.block_count - blocks_before)
@@ -464,14 +499,15 @@ copy_on_write_keeps_the_tree_before :: proc(t: ^testing.T) {
 	walk := (^Walk)(_rt.heap_alloc(size_of(Walk)))
 	defer _rt.heap_free(walk)
 	walk.source = &disk.source
-	walk.shape = TREE_SHAPE
-	walk.data = &named_new
+	walk.shape  = TREE_SHAPE
+	walk.data   = &named_new
 	walk.visit_node = proc "contextless" (walk: ^Walk, pointer: Pointer) -> bool {
 		u64_list_push(&(^Named)(walk.data).blocks, pointer.block)
 		return true
 	}
 	walk_tree(walk, after)
 	testing.expect(t, len(released) > 0)
+
 	for pointer in released {
 		testing.expect(t, int(pointer.block) < blocks_before)
 		testing.expect(t, !u64_contains(u64_list_slice(&named_new.blocks), pointer.block))
@@ -488,19 +524,22 @@ names_in_order_and_in_pages :: proc(t: ^testing.T) {
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
 	pool_reset(pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
-	names := [7]string{"b", "ab", "a", "abc", "z", "B", "é"}
+	work  := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
+	names := [7]string {"b", "ab", "a", "abc", "z", "B", "é"}
+
 	for name, index in names {
-		key := format.entry_name(name)
-		value := format.Entry{kind = u64(format.Entry_Kind.Object), size = u64(index)}
+		key   := format.entry_name(name)
+		value := format.Entry {kind = u64(format.Entry_Kind.Object), size = u64(index)}
 		put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false)
 	}
+
 	finish(&work, &disk.writer)
 	pool_reset(pool)
 	listed: [16]format.Entry_Name
 	listed_count := 0
 	cursor: format.Entry_Name
 	after := false
+
 	for {
 		key_out: format.Entry_Name
 		value_out: format.Entry
@@ -508,18 +547,21 @@ names_in_order_and_in_pages :: proc(t: ^testing.T) {
 			break
 		}
 		listed[listed_count] = key_out
-		listed_count += 1
+		listed_count        += 1
 		cursor = key_out
-		after = true
+		after  = true
 	}
-	expected := [7]string{"B", "a", "ab", "abc", "b", "z", "é"}
+
+	expected := [7]string {"B", "a", "ab", "abc", "b", "z", "é"}
 	testing.expect_value(t, listed_count, len(expected))
+
 	for name, index in expected {
 		testing.expect_value(t, format.name_of(&listed[index]), name)
 	}
+
 	// Pages over many leaves: each name once, in order.
-	for number in u64(0) ..< u64(3000) {
-		key := name_of_number(number)
+	for number in u64(0)..<u64(3000) {
+		key   := name_of_number(number)
 		value := entry_of_number(number)
 		put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false)
 		if number % 200 == 0 {
@@ -527,12 +569,14 @@ names_in_order_and_in_pages :: proc(t: ^testing.T) {
 			pool_reset(pool)
 		}
 	}
+
 	finish(&work, &disk.writer)
 	pool_reset(pool)
 	start := name_of_number(0)
 	cursor = start
-	after = false
+	after  = false
 	count: u64
+
 	for {
 		key_out: format.Entry_Name
 		value_out: format.Entry
@@ -545,8 +589,9 @@ names_in_order_and_in_pages :: proc(t: ^testing.T) {
 		testing.expect_value(t, number_of_name(key_out[:]), count)
 		count += 1
 		cursor = key_out
-		after = true
+		after  = true
 	}
+
 	testing.expect_value(t, count, u64(3000))
 }
 
@@ -558,9 +603,11 @@ names_that_are_refused :: proc(t: ^testing.T) {
 		offset:  int,
 	}
 	long: [format.ENTRY_NAME_CAPACITY + 1]u8
+
 	for &byte in long {
 		byte = 'x'
 	}
+
 	cases := [15]Case {
 		{"", .Empty, 0},
 		{".", .Bad_Byte, 0},
@@ -578,6 +625,7 @@ names_that_are_refused :: proc(t: ^testing.T) {
 		{"...", .None, 0},
 		{".hidden", .None, 0},
 	}
+
 	for item in cases {
 		refusal, offset, _ := format.name_refusal(item.name)
 		testing.expect(t, refusal == item.refusal && offset == item.offset, item.name)
@@ -593,13 +641,15 @@ a_damaged_node_is_found :: proc(t: ^testing.T) {
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
 	pool_reset(pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
+
 	// One leaf: the order of its records is checked from the record 0.
-	for identifier in u64(16) ..< u64(16 + TREE_SHAPE.leaf_capacity) {
-		key := name_of_number(identifier)
+	for identifier in u64(16)..<u64(16 + TREE_SHAPE.leaf_capacity) {
+		key   := name_of_number(identifier)
 		value := entry_of_number(identifier)
 		put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false)
 	}
+
 	root := finish(&work, &disk.writer)
 	testing.expect_value(t, header(&disk.blocks[root.block]).level, u32(0))
 	// The same bytes with another kind word: a block of another kind.
@@ -618,7 +668,7 @@ a_damaged_node_is_found :: proc(t: ^testing.T) {
 	pointer = test_write(&disk.writer, &swapped)
 	pool_reset(pool)
 	work.root = pointer
-	key := name_of_number(20)
+	key      := name_of_number(20)
 	value: format.Entry
 	testing.expect(t, !get(&work, key[:], ([^]u8)(&value)[:size_of(value)]))
 	testing.expect_value(t, pool.failure, Failure.Damaged)
@@ -641,19 +691,23 @@ a_stale_name_at_the_record_0_of_a_branch :: proc(t: ^testing.T) {
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
 	pool_reset(pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
-	for number in u64(1000) ..< 1100 {
-		key := name_of_number(number)
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
+
+	for number in u64(1000)..<1100 {
+		key   := name_of_number(number)
 		value := entry_of_number(number)
 		put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false)
 	}
+
 	finish(&work, &disk.writer)
 	pool_reset(pool)
-	for number in u64(0) ..< 100 {
-		key := name_of_number(number)
+
+	for number in u64(0)..<100 {
+		key   := name_of_number(number)
 		value := entry_of_number(number)
 		put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false)
 	}
+
 	testing.expect_value(t, pool.failure, Failure.None)
 	finish(&work, &disk.writer)
 	pool_reset(pool)
@@ -666,7 +720,8 @@ a_stale_name_at_the_record_0_of_a_branch :: proc(t: ^testing.T) {
 	testing.expect_value(t, failure, Failure.None)
 	testing.expect_value(t, keys.count, 200)
 	testing.expect_value(t, bad, 0)
-	for number in ([4]u64{0, 99, 1000, 1099}) {
+
+	for number in ([4]u64 { 0, 99, 1000, 1099 }) {
 		key := name_of_number(number)
 		value: format.Entry
 		testing.expect(t, get(&work, key[:], ([^]u8)(&value)[:size_of(value)]))
@@ -681,10 +736,11 @@ a_reference_out_of_the_pool_is_damaged :: proc(t: ^testing.T) {
 	defer disk_free(disk)
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
+
 	for check in (u64.[POOL_CAPACITY + 1, 1 << 63, max(u64)]) {
 		pool_reset(pool)
-		work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
-		testing.expect_value(t, load(&work, Pointer{block = 0, check = check}, -1), -1)
+		work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
+		testing.expect_value(t, load(&work, Pointer {block = 0, check = check}, -1), -1)
 		testing.expect_value(t, pool.failure, Failure.Damaged)
 	}
 }
@@ -694,18 +750,20 @@ a_reference_out_of_the_pool_is_damaged :: proc(t: ^testing.T) {
 // the pool, a value that a conversion to int makes negative, the value
 // that the fuzz target found, and the largest.
 @(private = "file")
-DAMAGED_REFERENCE_CHECKS :: [7]u64{0, 1, POOL_CAPACITY, POOL_CAPACITY + 1, 1 << 63, 7534161270214233299, max(u64)}
+DAMAGED_REFERENCE_CHECKS :: [7]u64 {0, 1, POOL_CAPACITY, POOL_CAPACITY + 1, 1 << 63, 7534161270214233299, max(u64)}
 
 // two_level_tree writes a tree whose root is a branch over leaves.
 @(private = "file")
 two_level_tree :: proc(t: ^testing.T, disk: ^Test_Disk, pool: ^Pool) -> Pointer {
 	pool_reset(pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
-	for identifier in u64(16) ..< u64(16 + 2 * TREE_SHAPE.leaf_capacity) {
-		key := name_of_number(identifier)
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
+
+	for identifier in u64(16)..<u64(16 + 2 * TREE_SHAPE.leaf_capacity) {
+		key   := name_of_number(identifier)
 		value := entry_of_number(identifier)
 		put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false)
 	}
+
 	root := finish(&work, &disk.writer)
 	testing.expect_value(t, pool.failure, Failure.None)
 	testing.expect(t, header(&disk.blocks[root.block]).level > 0)
@@ -725,9 +783,9 @@ expect_damaged_tree :: proc(t: ^testing.T, disk: ^Test_Disk, pool: ^Pool, damage
 	testing.expect_value(t, walk_failure, Failure.Damaged, loc = location)
 	// A change in the child 0, then the commit: the path of the fault.
 	pool_reset(pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE, root = damaged_root}
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE, root = damaged_root}
 	blocks_before := disk.block_count
-	key := name_of_number(16)
+	key   := name_of_number(16)
 	value := entry_of_number(16)
 	testing.expect(t, !put(&work, key[:], ([^]u8)(&value)[:size_of(value)], true), "put accepts the change", loc = location)
 	testing.expect_value(t, pool.failure, Failure.Damaged, loc = location)
@@ -755,23 +813,25 @@ a_child_with_no_block_is_damaged :: proc(t: ^testing.T) {
 	defer disk_free(disk)
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
-	root := two_level_tree(t, disk, pool)
-	last := int(header(&disk.blocks[root.block]).count) - 1
-	checks := DAMAGED_REFERENCE_CHECKS
-	positions := [2]int{0, last}
+	root      := two_level_tree(t, disk, pool)
+	last      := int(header(&disk.blocks[root.block]).count) - 1
+	checks    := DAMAGED_REFERENCE_CHECKS
+	positions := [2]int {0, last}
+
 	for position in positions {
 		for check in checks {
 			damaged := disk.blocks[root.block]
-			child_at(&damaged, TREE_SHAPE, position)^ = Pointer{block = 0, check = check}
+			child_at(&damaged, TREE_SHAPE, position)^ = Pointer {block = 0, check = check}
 			testing.expect(t, !node_valid(&damaged, TREE_SHAPE), "branch with block-0 child must be invalid")
 			damaged_root := test_write(&disk.writer, &damaged)
 			expect_damaged_tree(t, disk, pool, damaged_root, damaged_root.block)
 		}
 	}
+
 	// The branch of the disk with a block for each child is still read.
 	pool_reset(pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
-	key := name_of_number(16)
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
+	key  := name_of_number(16)
 	value: format.Entry
 	testing.expect(t, get(&work, key[:], ([^]u8)(&value)[:size_of(value)]))
 	testing.expect_value(t, value.size, u64(16 * 3))
@@ -783,10 +843,11 @@ a_child_with_no_block_is_damaged :: proc(t: ^testing.T) {
 @(private = "file")
 three_level_tree :: proc(t: ^testing.T, disk: ^Test_Disk, pool: ^Pool) -> Pointer {
 	pool_reset(pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
 	root: Pointer
-	for identifier in u64(16) ..< u64(16 + 2 * TREE_SHAPE.leaf_capacity * TREE_SHAPE.branch_capacity) {
-		key := name_of_number(identifier)
+
+	for identifier in u64(16)..<u64(16 + 2 * TREE_SHAPE.leaf_capacity * TREE_SHAPE.branch_capacity) {
+		key   := name_of_number(identifier)
 		value := entry_of_number(identifier)
 		put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false)
 		if identifier % 100 == 0 {
@@ -794,6 +855,7 @@ three_level_tree :: proc(t: ^testing.T, disk: ^Test_Disk, pool: ^Pool) -> Pointe
 			pool_reset(pool)
 		}
 	}
+
 	root = finish(&work, &disk.writer)
 	testing.expect_value(t, pool.failure, Failure.None)
 	testing.expect_value(t, header(&disk.blocks[root.block]).level, u32(2))
@@ -810,23 +872,24 @@ a_child_with_no_block_at_each_level_is_damaged :: proc(t: ^testing.T) {
 	defer disk_free(disk)
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
-	root := three_level_tree(t, disk, pool)
+	root   := three_level_tree(t, disk, pool)
 	checks := DAMAGED_REFERENCE_CHECKS
+
 	for check in checks {
 		// In the root, at the level 2: its last child.
 		damaged_root_node := disk.blocks[root.block]
 		last := int(header(&damaged_root_node).count) - 1
-		child_at(&damaged_root_node, TREE_SHAPE, last)^ = Pointer{block = 0, check = check}
+		child_at(&damaged_root_node, TREE_SHAPE, last)^ = Pointer {block = 0, check = check}
 		testing.expect(t, !node_valid(&damaged_root_node, TREE_SHAPE), "level-2 root with block-0 child must be invalid")
 		damaged_root := test_write(&disk.writer, &damaged_root_node)
 		expect_damaged_tree(t, disk, pool, damaged_root, damaged_root.block)
 		// In the branch of the level 1 under the child 0 of the root: its
 		// last child. The root names the damaged branch with its check.
-		first_branch := child_at(&disk.blocks[root.block], TREE_SHAPE, 0)^
+		first_branch   := child_at(&disk.blocks[root.block], TREE_SHAPE, 0)^
 		damaged_branch := disk.blocks[first_branch.block]
 		testing.expect_value(t, header(&damaged_branch).level, u32(1))
 		branch_last := int(header(&damaged_branch).count) - 1
-		child_at(&damaged_branch, TREE_SHAPE, branch_last)^ = Pointer{block = 0, check = check}
+		child_at(&damaged_branch, TREE_SHAPE, branch_last)^ = Pointer {block = 0, check = check}
 		testing.expect(t, !node_valid(&damaged_branch, TREE_SHAPE), "level-1 branch with block-0 child must be invalid")
 		damaged_branch_pointer := test_write(&disk.writer, &damaged_branch)
 		root_node := disk.blocks[root.block]
@@ -835,10 +898,11 @@ a_child_with_no_block_at_each_level_is_damaged :: proc(t: ^testing.T) {
 		root_over_damage := test_write(&disk.writer, &root_node)
 		expect_damaged_tree(t, disk, pool, root_over_damage, damaged_branch_pointer.block)
 	}
+
 	// The tree with a block for each child is still read.
 	pool_reset(pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
-	key := name_of_number(16)
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
+	key  := name_of_number(16)
 	value: format.Entry
 	testing.expect(t, get(&work, key[:], ([^]u8)(&value)[:size_of(value)]))
 	testing.expect_value(t, value.size, u64(16 * 3))
@@ -856,18 +920,19 @@ a_root_of_the_disk_with_no_block_is_damaged :: proc(t: ^testing.T) {
 	defer _rt.heap_free(pool)
 	// The check 0 is the empty tree, the last case.
 	checks := DAMAGED_REFERENCE_CHECKS
+
 	for check in checks[1:] {
 		// Another tree of the commit makes the slot 0 dirty.
 		pool_reset(pool)
-		other := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
-		other_key := name_of_number(7)
+		other       := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
+		other_key   := name_of_number(7)
 		other_value := entry_of_number(7)
 		put(&other, other_key[:], ([^]u8)(&other_value)[:size_of(other_value)], false)
 		testing.expect(t, other.root_is_reference)
-		other_node := pool.slots[0].bytes
-		damaged_root := Pointer{block = 0, check = check}
-		work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE, root = damaged_root}
-		key := name_of_number(8)
+		other_node   := pool.slots[0].bytes
+		damaged_root := Pointer {block = 0, check = check}
+		work         := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE, root = damaged_root}
+		key   := name_of_number(8)
 		value := entry_of_number(8)
 		testing.expect(t, !put(&work, key[:], ([^]u8)(&value)[:size_of(value)], false))
 		testing.expect(t, pool.failure == .Damaged, "damaged disk root must fail with Damaged")
@@ -883,15 +948,16 @@ a_root_of_the_disk_with_no_block_is_damaged :: proc(t: ^testing.T) {
 		testing.expect_value(t, pool.written, 0)
 		// The commit of a tree that no change touched refuses that root too.
 		pool_reset(pool)
-		untouched := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE, root = damaged_root}
+		untouched := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE, root = damaged_root}
 		testing.expect_value(t, finish(&untouched, &disk.writer), damaged_root)
 		testing.expect_value(t, pool.failure, Failure.Damaged)
 		testing.expect_value(t, disk.block_count, blocks_before)
 	}
+
 	// An empty root is no damage.
 	pool_reset(pool)
-	empty := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
-	testing.expect_value(t, finish(&empty, &disk.writer), Pointer{})
+	empty := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
+	testing.expect_value(t, finish(&empty, &disk.writer), Pointer {})
 	testing.expect_value(t, pool.failure, Failure.None)
 }
 
@@ -907,20 +973,21 @@ a_reference_to_no_dirty_slot_refuses_the_commit :: proc(t: ^testing.T) {
 	root := two_level_tree(t, disk, pool)
 	// A reference with the check 0 is no reference: the first case is 1.
 	checks := DAMAGED_REFERENCE_CHECKS
+
 	for check in checks[1:] {
 		pool_reset(pool)
-		work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
+		work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
 		// A change in the last child: the first child, which the commit
 		// writes first, keeps the Pointer of the disk until the damage.
-		key := name_of_number(16 + 2 * u64(TREE_SHAPE.leaf_capacity) - 1)
+		key   := name_of_number(16 + 2 * u64(TREE_SHAPE.leaf_capacity) - 1)
 		value := entry_of_number(16 + 2 * u64(TREE_SHAPE.leaf_capacity) - 1)
 		testing.expect(t, put(&work, key[:], ([^]u8)(&value)[:size_of(value)], true))
 		testing.expect_value(t, pool.failure, Failure.None)
 		testing.expect(t, work.root_is_reference)
 		root_index := int(work.root.check - 1)
-		branch := &pool.slots[root_index].bytes
+		branch     := &pool.slots[root_index].bytes
 		testing.expect(t, int(header(branch).count) >= 2)
-		child_at(branch, TREE_SHAPE, 0)^ = Pointer{block = 0, check = check}
+		child_at(branch, TREE_SHAPE, 0)^ = Pointer {block = 0, check = check}
 		// The check 1 names the slot of the root itself: a cycle that the
 		// bound of the depth ends before any write.
 		blocks_before := disk.block_count
@@ -929,22 +996,23 @@ a_reference_to_no_dirty_slot_refuses_the_commit :: proc(t: ^testing.T) {
 		testing.expect(t, work.root_is_reference)
 		testing.expect_value(t, disk.block_count, blocks_before)
 	}
+
 	// The damage in the last child, and a change in the first: the commit
 	// writes the first child before it meets the damage. The commit is
 	// still refused, and its root names no block; the blocks that it wrote
 	// are the ones that the caller drops with the commit.
 	for check in checks[1:] {
 		pool_reset(pool)
-		work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
-		key := name_of_number(16)
+		work  := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
+		key   := name_of_number(16)
 		value := entry_of_number(16)
 		testing.expect(t, put(&work, key[:], ([^]u8)(&value)[:size_of(value)], true))
 		testing.expect_value(t, pool.failure, Failure.None)
 		reference_before := work.root
 		branch := &pool.slots[int(work.root.check - 1)].bytes
-		last := int(header(branch).count) - 1
+		last   := int(header(branch).count) - 1
 		testing.expect(t, last >= 1)
-		child_at(branch, TREE_SHAPE, last)^ = Pointer{block = 0, check = check}
+		child_at(branch, TREE_SHAPE, last)^ = Pointer {block = 0, check = check}
 		blocks_before := disk.block_count
 		testing.expect_value(t, finish(&work, &disk.writer), reference_before)
 		testing.expect(t, pool.failure == .Damaged, "bad last-child dirty-slot reference must fail with Damaged")
@@ -966,21 +1034,23 @@ a_root_collapsed_onto_a_child_of_the_disk :: proc(t: ^testing.T) {
 	defer disk_free(disk)
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
-	root := two_level_tree(t, disk, pool)
-	child := child_at(&disk.blocks[root.block], TREE_SHAPE, 0)^
+	root   := two_level_tree(t, disk, pool)
+	child  := child_at(&disk.blocks[root.block], TREE_SHAPE, 0)^
 	single := disk.blocks[root.block]
-	for index in 1 ..< int(header(&single).count) {
+
+	for index in 1..<int(header(&single).count) {
 		for &byte in record_at(&single, TREE_SHAPE, index) {
 			byte = 0
 		}
 	}
+
 	header(&single).count = 1
 	testing.expect(t, node_valid(&single, TREE_SHAPE))
 	single_root := test_write(&disk.writer, &single)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE, root = single_root}
-	index := load(&work, single_root, -1)
+	work        := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE, root = single_root}
+	index       := load(&work, single_root, -1)
 	testing.expect(t, index >= 0)
-	path := Path{depth = 1}
+	path         := Path {depth = 1}
 	path.slots[0] = index
 	path_dirty(&work, &path)
 	testing.expect(t, work.root_is_reference)
@@ -1010,12 +1080,14 @@ a_remove_collapses_the_root :: proc(t: ^testing.T) {
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
 	root := two_level_tree(t, disk, pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
 	KEPT :: 4
-	for identifier in u64(16) ..< u64(16 + 2 * TREE_SHAPE.leaf_capacity - KEPT) {
+
+	for identifier in u64(16)..<u64(16 + 2 * TREE_SHAPE.leaf_capacity - KEPT) {
 		key := name_of_number(identifier)
 		testing.expect(t, remove(&work, key[:]))
 	}
+
 	testing.expect_value(t, pool.failure, Failure.None)
 	testing.expect(t, work.root_is_reference)
 	testing.expect_value(t, header(&pool.slots[int(work.root.check - 1)].bytes).level, u32(0))
@@ -1039,8 +1111,8 @@ a_release_past_the_list_is_full :: proc(t: ^testing.T) {
 	defer disk_free(disk)
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
-	root := two_level_tree(t, disk, pool)
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
+	root  := two_level_tree(t, disk, pool)
+	work  := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE, root = root}
 	index := load(&work, root, -1)
 	testing.expect(t, index >= 0)
 	pool.released_count = len(pool.released)

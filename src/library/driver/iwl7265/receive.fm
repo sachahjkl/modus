@@ -34,9 +34,9 @@ RECEIVE_PAGES :: 1 + RECEIVE_BUFFERS
 @(private = "file")
 receive_memory_valid :: proc "contextless" (dma: driver_harness.Dma_Memory) -> bool {
 	return driver_harness.dma_memory_valid(dma) &&
-	       dma.virt % RECEIVE_BUFFER_BYTES == 0 &&
-	       dma.size == RECEIVE_PAGES * RECEIVE_BUFFER_BYTES &&
-	       dma.phys + dma.size <= DMA_END
+	dma.virt % RECEIVE_BUFFER_BYTES == 0 &&
+	dma.size == RECEIVE_PAGES * RECEIVE_BUFFER_BYTES &&
+	dma.phys + dma.size <= DMA_END
 }
 
 // The caller holds NIC access after reset, before releasing the INIT CPU.
@@ -60,10 +60,12 @@ receive_start :: proc "contextless" (io: driver_harness.Register_IO, dma: driver
 	// A stale completion or packet must not certify a new firmware load.
 	intrinsics.mem_zero(rawptr(dma.virt), int(dma.size))
 	descriptors := ([^]u32)(dma.virt)
-	for index in 0 ..< RECEIVE_BUFFERS {
+
+	for index in 0..<RECEIVE_BUFFERS {
 		address := dma.phys + u64(index + 1) * RECEIVE_BUFFER_BYTES
 		descriptors[index] = u32(address >> 8)
 	}
+
 	intrinsics.atomic_thread_fence(.Seq_Cst)
 	io.write_32(io.user, 0x1bc4, u32(dma.phys >> 8))
 	io.write_32(io.user, 0x1bc0, u32((dma.phys + RECEIVE_STATUS_OFFSET) >> 4))
@@ -98,7 +100,7 @@ receive_alive :: proc "contextless" (dma: driver_harness.Dma_Memory, stage: Firm
 	// Linux v6.12 iwlwifi/iwl-trans.h and fw/api/alive.h: the length
 	// counts the command header and the single-LMAC v3 payload, but
 	// excludes the length word. Queue and reserved bits must be zero.
-	packet := dma.virt + RECEIVE_BUFFER_BYTES
+	packet       := dma.virt + RECEIVE_BUFFER_BYTES
 	length_flags := intrinsics.volatile_load((^u32)(packet))
 	alive_length :: 4 + (4 + 48 + 16)
 	if length_flags & 0x183f_ffff != alive_length {
@@ -111,8 +113,8 @@ receive_alive :: proc "contextless" (dma: driver_harness.Dma_Memory, stage: Firm
 	}
 	// Both stages have ver_subtype zero. Only ver_type distinguishes them.
 	if intrinsics.volatile_load((^u16)(packet + 8)) != 0xcafe ||
-	   intrinsics.volatile_load((^u8)(packet + 20)) != 0 ||
-	   intrinsics.volatile_load((^u8)(packet + 21)) != u8(stage) {
+	intrinsics.volatile_load((^u8)(packet + 20)) != 0 ||
+	intrinsics.volatile_load((^u8)(packet + 21)) != u8(stage) {
 		return .Firmware_Error
 	}
 	return .None
@@ -120,22 +122,22 @@ receive_alive :: proc "contextless" (dma: driver_harness.Dma_Memory, stage: Firm
 
 // One consumer owns the queue. A packet borrows the copy until the next poll.
 Receive_Queue :: struct {
-	io: driver_harness.Register_IO,
-	dma: driver_harness.Dma_Memory,
-	next: int,
+	io:     driver_harness.Register_IO,
+	dma:    driver_harness.Dma_Memory,
+	next:   int,
 	closed: int,
 	offset: int,
-	page: [RECEIVE_BUFFER_BYTES]u8,
+	page:   [RECEIVE_BUFFER_BYTES]u8,
 }
 
 @(private = "file")
 receive_copy :: proc "contextless" (q: ^Receive_Queue) {
-	page := q.dma.virt + uintptr(q.next + 1) * RECEIVE_BUFFER_BYTES
+	page  := q.dma.virt + uintptr(q.next + 1) * RECEIVE_BUFFER_BYTES
 	q.page = (^[RECEIVE_BUFFER_BYTES]u8)(page)^
 	// A shorter packet on the next lap must leave no old reply in its tail.
 	intrinsics.mem_zero(rawptr(page), RECEIVE_BUFFER_BYTES)
 	q.offset = 0
-	q.next = (q.next + 1) % RECEIVE_BUFFERS
+	q.next   = (q.next + 1) % RECEIVE_BUFFERS
 	if q.next % RECEIVE_BATCH == 0 {
 		// Descriptors stay fixed. Publish the cleared pages before the doorbell.
 		intrinsics.atomic_thread_fence(.Seq_Cst)
@@ -150,7 +152,7 @@ receive_open :: proc "contextless" (q: ^Receive_Queue, io: driver_harness.Regist
 	status := (^u16)(dma.virt + RECEIVE_STATUS_OFFSET)
 	closed := int(intrinsics.atomic_load_explicit(status, .Acquire) & 0x0fff)
 	if closed == 0 || closed > RECEIVE_POSTED do return 0, false
-	q^ = Receive_Queue{io = io, dma = dma, closed = closed}
+	q^ = Receive_Queue {io = io, dma = dma, closed = closed}
 	receive_copy(q)
 	// fw/api/alive.h: 8 bytes of framing, status and flags, 16 bytes
 	// before dbg_ptrs and five words before scd_base_ptr.
@@ -162,6 +164,7 @@ receive_poll :: proc "contextless" (q: ^Receive_Queue) -> (packet: []u8, ok: boo
 	if q == nil || q.io.write_32 == nil do return nil, false
 	// Drain only the acquired completions, even if the device keeps writing.
 	refreshed := false
+
 	for {
 		if q.offset < RECEIVE_BUFFER_BYTES {
 			// Linux v6.12 iwlwifi/pcie/rx.c: round the whole record up
@@ -169,7 +172,7 @@ receive_poll :: proc "contextless" (q: ^Receive_Queue) -> (packet: []u8, ok: boo
 			flags := (^u32)(&q.page[q.offset])^
 			if flags != 0x5555_0000 && (flags != 0 || q.offset == 0) {
 				length := int(flags & 0x3fff)
-				start := q.offset + 4
+				start  := q.offset + 4
 				if flags & 0x183f_c000 != 0 || length < 4 || length > RECEIVE_BUFFER_BYTES - start do return nil, false
 				q.offset = (start + length + 63) &~ 63
 				return q.page[start:start + length], true
@@ -183,7 +186,7 @@ receive_poll :: proc "contextless" (q: ^Receive_Queue) -> (packet: []u8, ok: boo
 			count := (closed + RECEIVE_BUFFERS - q.next) % RECEIVE_BUFFERS
 			if count > RECEIVE_POSTED - q.next % RECEIVE_BATCH do return nil, false
 			if count == 0 do return nil, true
-			q.closed = closed
+			q.closed  = closed
 			refreshed = true
 		}
 		receive_copy(q)

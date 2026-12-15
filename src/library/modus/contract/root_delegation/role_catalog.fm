@@ -59,7 +59,7 @@ input_faces := [1]role_contract.Required_Face {
 		kind = .Ring,
 		name = "input_ring",
 		ring_face = {
-			name             = "input_ring",
+			name = "input_ring",
 			command_count    = 2,
 			event_count      = 0,
 			carries_handles  = false,
@@ -73,19 +73,19 @@ input_faces := [1]role_contract.Required_Face {
 @(private = "file", rodata)
 console_faces := [2]role_contract.Required_Face {
 	{kind = .Exports, name = "console_exports", exports = {
-		{
-			name              = "status",
-			parameters        = nil,
-			result            = .Integer,
-			has_error_record  = true,
-			error_record_name = "Error_Record",
-		},
-	}},
+			{
+				name       = "status",
+				parameters = nil,
+				result     = .Integer,
+				has_error_record  = true,
+				error_record_name = "Error_Record",
+			},
+		}},
 	{
 		kind = .Ring,
 		name = "palette_ring",
 		ring_face = {
-			name             = "palette_ring",
+			name = "palette_ring",
 			command_count    = 5,
 			event_count      = 7,
 			carries_handles  = false,
@@ -102,7 +102,7 @@ terminal_faces := [1]role_contract.Required_Face {
 		kind = .Ring,
 		name = "terminal_ring",
 		ring_face = {
-			name             = "terminal_ring",
+			name = "terminal_ring",
 			command_count    = 4,
 			event_count      = 4,
 			carries_handles  = true,
@@ -119,7 +119,7 @@ start_policy_faces := [2]role_contract.Required_Face {
 		kind = .Ring,
 		name = "start_policy_ring",
 		ring_face = {
-			name             = "start_policy_ring",
+			name = "start_policy_ring",
 			command_count    = 4,
 			event_count      = 4,
 			carries_handles  = false,
@@ -142,38 +142,38 @@ start_policy_faces := [2]role_contract.Required_Face {
 @(private = "file", rodata)
 storage_faces := [1]role_contract.Required_Face {
 	{kind = .Exports, name = "storage_exports", exports = {
-		{
-			name              = "read",
-			parameters        = {
-				{type = .Integer, direction = .Read},
-				{type = .Text, direction = .Read},
+			{
+				name = "read",
+				parameters = {
+					{type = .Integer, direction = .Read},
+					{type = .Text, direction = .Read},
+				},
+				result = .Text,
+				has_error_record  = true,
+				error_record_name = "Error_Record",
 			},
-			result            = .Text,
-			has_error_record  = true,
-			error_record_name = "Error_Record",
-		},
-		{
-			name              = "write",
-			parameters        = {
-				{type = .Integer, direction = .Read},
-				{type = .Text, direction = .Read},
-				{type = .Text, direction = .Read},
+			{
+				name = "write",
+				parameters = {
+					{type = .Integer, direction = .Read},
+					{type = .Text, direction = .Read},
+					{type = .Text, direction = .Read},
+				},
+				result = .Integer,
+				has_error_record  = true,
+				error_record_name = "Error_Record",
 			},
-			result            = .Integer,
-			has_error_record  = true,
-			error_record_name = "Error_Record",
-		},
-		{
-			name              = "remove",
-			parameters        = {
-				{type = .Integer, direction = .Read},
-				{type = .Text, direction = .Read},
+			{
+				name = "remove",
+				parameters = {
+					{type = .Integer, direction = .Read},
+					{type = .Text, direction = .Read},
+				},
+				result = .Integer,
+				has_error_record  = true,
+				error_record_name = "Error_Record",
 			},
-			result            = .Integer,
-			has_error_record  = true,
-			error_record_name = "Error_Record",
-		},
-	}},
+		}},
 }
 
 // --- Network ---
@@ -183,7 +183,7 @@ network_faces := [2]role_contract.Required_Face {
 		kind = .Ring,
 		name = "network_control_ring",
 		ring_face = {
-			name             = "network_control_ring",
+			name = "network_control_ring",
 			command_count    = 4,
 			event_count      = 4,
 			carries_handles  = true,
@@ -195,7 +195,7 @@ network_faces := [2]role_contract.Required_Face {
 		kind = .Ring,
 		name = "network_endpoint_ring",
 		ring_face = {
-			name             = "network_endpoint_ring",
+			name = "network_endpoint_ring",
 			command_count    = 6,
 			event_count      = 6,
 			carries_handles  = false,
@@ -212,7 +212,7 @@ remote_display_faces := [2]role_contract.Required_Face {
 		kind = .Ring,
 		name = "capture_ring",
 		ring_face = {
-			name             = "capture_ring",
+			name = "capture_ring",
 			command_count    = 3,
 			event_count      = 3,
 			carries_handles  = true,
@@ -224,7 +224,7 @@ remote_display_faces := [2]role_contract.Required_Face {
 		kind = .Ring,
 		name = "remote_input_ring",
 		ring_face = {
-			name             = "remote_input_ring",
+			name = "remote_input_ring",
 			command_count    = 3,
 			event_count      = 1,
 			carries_handles  = false,
@@ -238,20 +238,20 @@ remote_display_faces := [2]role_contract.Required_Face {
 @(private = "file", rodata)
 disk_processes_faces := [2]role_contract.Required_Face {
 	{kind = .Exports, name = "disk_processes_exports", exports = {
-		{
-			name               = "status",
-			parameters         = nil,
-			result             = .Record,
-			result_record_name = "Disk_Processes_Status",
-			has_error_record   = true,
-			error_record_name  = "Error_Record",
-		},
-	}},
+			{
+				name       = "status",
+				parameters = nil,
+				result     = .Record,
+				result_record_name = "Disk_Processes_Status",
+				has_error_record   = true,
+				error_record_name  = "Error_Record",
+			},
+		}},
 	{
 		kind = .Ring,
 		name = "disk_processes_ring",
 		ring_face = {
-			name             = "disk_processes_ring",
+			name = "disk_processes_ring",
 			command_count    = 4,
 			event_count      = 3,
 			carries_handles  = true,
@@ -265,20 +265,20 @@ disk_processes_faces := [2]role_contract.Required_Face {
 @(private = "file", rodata)
 principals_faces := [2]role_contract.Required_Face {
 	{kind = .Exports, name = "principals_exports", exports = {
-		{
-			name               = "status",
-			parameters         = nil,
-			result             = .Record,
-			result_record_name = "Principals_Status",
-			has_error_record   = true,
-			error_record_name  = "Error_Record",
-		},
-	}},
+			{
+				name       = "status",
+				parameters = nil,
+				result     = .Record,
+				result_record_name = "Principals_Status",
+				has_error_record   = true,
+				error_record_name  = "Error_Record",
+			},
+		}},
 	{
 		kind = .Ring,
 		name = "principals_ring",
 		ring_face = {
-			name             = "principals_ring",
+			name = "principals_ring",
 			command_count    = 5,
 			event_count      = 4,
 			carries_handles  = false,
@@ -292,20 +292,20 @@ principals_faces := [2]role_contract.Required_Face {
 @(private = "file", rodata)
 devices_faces := [2]role_contract.Required_Face {
 	{kind = .Exports, name = "devices_exports", exports = {
-		{
-			name               = "status",
-			parameters         = nil,
-			result             = .Record,
-			result_record_name = "Devices_Status",
-			has_error_record   = true,
-			error_record_name  = "Error_Record",
-		},
-	}},
+			{
+				name       = "status",
+				parameters = nil,
+				result     = .Record,
+				result_record_name = "Devices_Status",
+				has_error_record   = true,
+				error_record_name  = "Error_Record",
+			},
+		}},
 	{
 		kind = .Ring,
 		name = "devices_ring",
 		ring_face = {
-			name             = "devices_ring",
+			name = "devices_ring",
 			command_count    = 4,
 			event_count      = 3,
 			carries_handles  = true,
@@ -322,79 +322,79 @@ devices_faces := [2]role_contract.Required_Face {
 @(private = "file", rodata)
 settings_faces := [1]role_contract.Required_Face {
 	{kind = .Exports, name = "settings_exports", exports = {
-		{
-			name              = "set_time_zone",
-			parameters        = {
-				{type = .Text, direction = .Read},
+			{
+				name = "set_time_zone",
+				parameters = {
+					{type = .Text, direction = .Read},
+				},
+				result = .Integer,
+				has_error_record  = true,
+				error_record_name = "Error_Record",
 			},
-			result            = .Integer,
-			has_error_record  = true,
-			error_record_name = "Error_Record",
-		},
-		{
-			name              = "font",
-			parameters        = nil,
-			result            = .Enum,
-			has_error_record  = false,
-		},
-		{
-			name              = "appearance",
-			parameters        = nil,
-			result            = .Enum,
-			has_error_record  = false,
-		},
-		{
-			name              = "scale",
-			parameters        = nil,
-			result            = .Enum,
-			has_error_record  = false,
-		},
-		// The settings of the role are kept by the holder in the store of
-		// the role: a reset makes a choice absent, and the state gives the
-		// layer of each value (src/md/features/module_settings.md).
-		{
-			name              = "reset",
-			parameters        = {{type = .Enum, direction = .Read, record_name = "Setting"}},
-			result            = .Integer,
-			has_error_record  = true,
-			error_record_name = "Error_Record",
-		},
-		{
-			name               = "settings_state",
-			parameters         = nil,
-			result             = .Table,
-			result_record_name = "Setting_State",
-			has_error_record   = true,
-			error_record_name  = "Error_Record",
-		},
-	}},
+			{
+				name       = "font",
+				parameters = nil,
+				result     = .Enum,
+				has_error_record = false,
+			},
+			{
+				name       = "appearance",
+				parameters = nil,
+				result     = .Enum,
+				has_error_record = false,
+			},
+			{
+				name       = "scale",
+				parameters = nil,
+				result     = .Enum,
+				has_error_record = false,
+			},
+			// The settings of the role are kept by the holder in the store of
+			// the role: a reset makes a choice absent, and the state gives the
+			// layer of each value (src/md/features/module_settings.md).
+			{
+				name       = "reset",
+				parameters = {{type = .Enum, direction = .Read, record_name = "Setting"}},
+				result     = .Integer,
+				has_error_record  = true,
+				error_record_name = "Error_Record",
+			},
+			{
+				name       = "settings_state",
+				parameters = nil,
+				result     = .Table,
+				result_record_name = "Setting_State",
+				has_error_record   = true,
+				error_record_name  = "Error_Record",
+			},
+		}},
 }
 
 // --- Plans ---
 @(private = "file", rodata)
 plans_faces := [2]role_contract.Required_Face {
 	{kind = .Exports, name = "plans_exports", exports = {
-		{
-			name               = "status",
-			parameters         = nil,
-			result             = .Record,
-			result_record_name = "Plans_Status",
-			has_error_record   = true,
-			error_record_name  = "Error_Record",
-		},
-		{
-			name              = "current_generation",
-			parameters        = nil,
-			result            = .Integer,
-			has_error_record  = true,
-			error_record_name = "Error_Record",
-		},
-	}},
+			{
+				name       = "status",
+				parameters = nil,
+				result     = .Record,
+				result_record_name = "Plans_Status",
+				has_error_record   = true,
+				error_record_name  = "Error_Record",
+			},
+			{
+				name       = "current_generation",
+				parameters = nil,
+				result     = .Integer,
+				has_error_record  = true,
+				error_record_name = "Error_Record",
+			},
+		}},
 	{
 		kind = .Ring,
 		name = "plans_service_ring",
 		ring_face = {
-			name             = "plans_service_ring",
+			name = "plans_service_ring",
 			command_count    = 4,
 			event_count      = 4,
 			carries_handles  = false,
@@ -408,20 +408,20 @@ plans_faces := [2]role_contract.Required_Face {
 @(private = "file", rodata)
 recipes_faces := [2]role_contract.Required_Face {
 	{kind = .Exports, name = "recipes_exports", exports = {
-		{
-			name               = "status",
-			parameters         = nil,
-			result             = .Record,
-			result_record_name = "Recipes_Status",
-			has_error_record   = true,
-			error_record_name  = "Error_Record",
-		},
-	}},
+			{
+				name       = "status",
+				parameters = nil,
+				result     = .Record,
+				result_record_name = "Recipes_Status",
+				has_error_record   = true,
+				error_record_name  = "Error_Record",
+			},
+		}},
 	{
 		kind = .Ring,
 		name = "recipes_service_ring",
 		ring_face = {
-			name             = "recipes_service_ring",
+			name = "recipes_service_ring",
 			command_count    = 3,
 			event_count      = 4,
 			carries_handles  = false,
@@ -435,27 +435,27 @@ recipes_faces := [2]role_contract.Required_Face {
 @(private = "file", rodata)
 lexicons_faces := [2]role_contract.Required_Face {
 	{kind = .Exports, name = "lexicons_exports", exports = {
-		{
-			name               = "status",
-			parameters         = nil,
-			result             = .Record,
-			result_record_name = "Lexicons_Status",
-			has_error_record   = true,
-			error_record_name  = "Error_Record",
-		},
-		{
-			name              = "active_console_count",
-			parameters        = nil,
-			result            = .Integer,
-			has_error_record  = true,
-			error_record_name = "Error_Record",
-		},
-	}},
+			{
+				name       = "status",
+				parameters = nil,
+				result     = .Record,
+				result_record_name = "Lexicons_Status",
+				has_error_record   = true,
+				error_record_name  = "Error_Record",
+			},
+			{
+				name       = "active_console_count",
+				parameters = nil,
+				result     = .Integer,
+				has_error_record  = true,
+				error_record_name = "Error_Record",
+			},
+		}},
 	{
 		kind = .Ring,
 		name = "lexicons_service_ring",
 		ring_face = {
-			name             = "lexicons_service_ring",
+			name = "lexicons_service_ring",
 			command_count    = 4,
 			event_count      = 4,
 			carries_handles  = false,
@@ -472,7 +472,7 @@ assistive_faces := [1]role_contract.Required_Face {
 		kind = .Ring,
 		name = "assistive_ring",
 		ring_face = {
-			name             = "assistive_ring",
+			name = "assistive_ring",
 			command_count    = 4,
 			event_count      = 4,
 			carries_handles  = true,
@@ -498,7 +498,7 @@ speech_faces := [2]role_contract.Required_Face {
 		kind = .Ring,
 		name = "speech_stream_ring",
 		ring_face = {
-			name             = "speech_stream_ring",
+			name = "speech_stream_ring",
 			command_count    = 3,
 			event_count      = 9,
 			carries_handles  = true,
@@ -515,7 +515,7 @@ block_device_faces := [1]role_contract.Required_Face {
 		kind = .Ring,
 		name = "block_ring",
 		ring_face = {
-			name             = "block_ring",
+			name = "block_ring",
 			command_count    = 6,
 			event_count      = 1,
 			carries_handles  = true,
@@ -532,7 +532,7 @@ network_device_faces := [1]role_contract.Required_Face {
 		kind = .Ring,
 		name = "frame_ring",
 		ring_face = {
-			name             = "frame_ring",
+			name = "frame_ring",
 			command_count    = 7,
 			event_count      = 1,
 			carries_handles  = true,
@@ -549,7 +549,7 @@ sound_device_faces := [1]role_contract.Required_Face {
 		kind = .Ring,
 		name = "sound_stream_ring",
 		ring_face = {
-			name             = "sound_stream_ring",
+			name = "sound_stream_ring",
 			command_count    = 3,
 			event_count      = 9,
 			carries_handles  = true,
@@ -566,7 +566,7 @@ entropy_device_faces := [1]role_contract.Required_Face {
 		kind = .Ring,
 		name = "entropy_ring",
 		ring_face = {
-			name             = "entropy_ring",
+			name = "entropy_ring",
 			command_count    = 1,
 			event_count      = 1,
 			carries_handles  = false,
@@ -583,7 +583,7 @@ tpm_faces := [2]role_contract.Required_Face {
 		kind = .Ring,
 		name = "tpm_client_ring",
 		ring_face = {
-			name             = "tpm_client_ring",
+			name = "tpm_client_ring",
 			command_count    = 4,
 			event_count      = 1,
 			carries_handles  = false,
@@ -595,7 +595,7 @@ tpm_faces := [2]role_contract.Required_Face {
 		kind = .Ring,
 		name = "tpm_measure_ring",
 		ring_face = {
-			name             = "tpm_measure_ring",
+			name = "tpm_measure_ring",
 			command_count    = 1,
 			event_count      = 1,
 			carries_handles  = false,
@@ -679,17 +679,19 @@ role_contract_hash_by_role :: proc "contextless" (role: role_contract.Role) -> (
 role_contracts_digest :: proc "contextless" () -> (digest: blake3.Hash, contracts: u64, encoded: u64) {
 	bytes: [len(role_contract.Role) * (2 + blake3.HASH_SIZE)]u8
 	written := 0
+
 	for role in role_contract.Role {
 		if _, known := role_contract_by_role(role); !known {
 			continue
 		}
-		hash, hashed := role_contract_hash_by_role(role)
-		bytes[written] = u8(role)
-		bytes[written + 1] = hashed ? 1 : 0
+		hash, hashed      := role_contract_hash_by_role(role)
+		bytes[written]     = u8(role)
+		bytes[written + 1] = hashed ?1: 0
 		copy(bytes[written + 2:][:blake3.HASH_SIZE], hash[:])
-		written += 2 + blake3.HASH_SIZE
+		written   += 2 + blake3.HASH_SIZE
 		contracts += 1
-		encoded += hashed ? 1 : 0
+		encoded   += hashed ?1: 0
 	}
+
 	return blake3.hash(bytes[:written]), contracts, encoded
 }

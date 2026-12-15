@@ -12,12 +12,12 @@ module :: #import "modus:contract/module"
 // file of the storage service is not mapped: the process is no builder.
 builder_stores_open :: proc "contextless" (ctx: ^system.Context) -> (input, output: Client, ok: bool) {
 	service := ctx.handles[builder.GRANT_STORAGE_SERVICE]
-	size := ctx.values[builder.VALUE_STORAGE_FILE_SIZE]
+	size    := ctx.values[builder.VALUE_STORAGE_FILE_SIZE]
 	if service == 0 || size == 0 {
 		return {}, {}, false
 	}
 	file_address := uintptr(FILE_ADDRESS)
-	file := ([^]u8)(file_address)[:size]
+	file         := ([^]u8)(file_address)[:size]
 	if module.validate(file) != .None {
 		return {}, {}, false
 	}

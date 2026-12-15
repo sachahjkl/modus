@@ -72,7 +72,7 @@ tone_completed: bool
 
 // fail stops the process after the log fact that its caller wrote: the
 // fact says why.
-fail :: proc "contextless" () -> ! {
+fail :: proc "contextless" () -> !{
 	system.stop(.Failed)
 }
 
@@ -82,12 +82,13 @@ fail :: proc "contextless" () -> ! {
 // one frame. The recurrence of two terms gives each next value with one
 // product.
 tone_write :: proc "contextless" (region: [^]u32) {
-	step := trigonometry.cosine(f64(TONE_HERTZ) / f64(timed_stream.FRAME_RATE))
+	step        := trigonometry.cosine(f64(TONE_HERTZ) / f64(timed_stream.FRAME_RATE))
 	before, now := step, 1.0 // The cosine of -step and of 0.
-	for index in 0 ..< TONE_FRAMES {
-		sample := u32(u16(i16(now * TONE_AMPLITUDE)))
+
+	for index in 0..<TONE_FRAMES {
+		sample       := u32(u16(i16(now * TONE_AMPLITUDE)))
 		region[index] = sample | sample << 16
-		before, now = now, 2 * step * now - before
+		before, now   = now, 2 * step * now - before
 	}
 }
 
@@ -95,8 +96,10 @@ tone_write :: proc "contextless" (region: [^]u32) {
 // can come first: it is kept. The bound only ends a hang.
 receive_tag :: proc "contextless" (tag: u32) -> (record: ring.Record, ok: bool) {
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for {
 		wait := system.wait_begin()
+
 		for {
 			received := system.receive(&stream.completions) or_break
 			if received.tag == tag {
@@ -109,9 +112,10 @@ receive_tag :: proc "contextless" (tag: u32) -> (record: ring.Record, ok: bool) 
 				}
 				continue
 			}
-			system.log_fact(.Info, Tag_Unknown{tag = u64(received.tag)})
+			system.log_fact(.Info, Tag_Unknown {tag = u64(received.tag)})
 			fail()
 		}
+
 		if tag == TAG_TONE && tone_completed {
 			return tone_completion, true
 		}
@@ -125,13 +129,13 @@ receive_tag :: proc "contextless" (tag: u32) -> (record: ring.Record, ok: bool) 
 
 // call sends one command and waits for its completion.
 call :: proc "contextless" (command: timed_stream.Command, tag: u32, values: [7]u64 = {}) -> ring.Record {
-	if !system.send(&stream.commands, ring.Record{kind = u32(command), tag = tag, values = values}) {
-		system.log_fact(.Info, Stream_Ring_Full{})
+	if !system.send(&stream.commands, ring.Record { kind = u32(command), tag = tag, values = values }) {
+		system.log_fact(.Info, Stream_Ring_Full {})
 		fail()
 	}
 	record, ok := receive_tag(tag)
 	if !ok {
-		system.log_fact(.Info, Completion_Missing{command = value_kinds.text_field(timed_stream.COMMAND_NAMES[command], COMMAND_FIELD_BYTES)})
+		system.log_fact(.Info, Completion_Missing {command = value_kinds.text_field(timed_stream.COMMAND_NAMES[command], COMMAND_FIELD_BYTES)})
 		fail()
 	}
 	return record
@@ -143,7 +147,7 @@ call :: proc "contextless" (command: timed_stream.Command, tag: u32, values: [7]
 status_of :: proc "contextless" (record: ring.Record) -> timed_stream.Status {
 	status, known := timed_stream.status_of_completion_word(record.kind)
 	if !known {
-		system.log_fact(.Info, Status_Word_Unknown{tag = u64(record.tag), word = u64(record.kind)})
+		system.log_fact(.Info, Status_Word_Unknown {tag = u64(record.tag), word = u64(record.kind)})
 		fail()
 	}
 	return status
@@ -151,11 +155,11 @@ status_of :: proc "contextless" (record: ring.Record) -> timed_stream.Status {
 
 // A record that the service must refuse, with what its completion holds.
 Refused_Case :: struct {
-	name:   string,
-	values: [7]u64,
-	status: timed_stream.Status,
-	kind:   errors.Kind,
-	unit:   errors.Unit,
+	name:     string,
+	values:   [7]u64,
+	status:   timed_stream.Status,
+	kind:     errors.Kind,
+	unit:     errors.Unit,
 	argument: i64,
 }
 
@@ -163,12 +167,12 @@ Refused_Case :: struct {
 // its status and its error record.
 case_check :: proc "contextless" (tag: u32, command: timed_stream.Command, refused: Refused_Case) {
 	record := call(command, tag, refused.values)
-	error := errors.completion_record(record.values)
+	error  := errors.completion_record(record.values)
 	if status_of(record) != refused.status || error.kind != i64(refused.kind) || error.unit != i64(refused.unit) || error.argument != refused.argument || error.operation != i64(command) {
-		system.log_fact(.Info, Case_Answered_Wrong{status_word = u64(record.kind), kind = errors.Kind_Word(error.kind), unit = errors.Unit_Word(error.unit), argument = error.argument, case_name = value_kinds.text_field(refused.name, CASE_FIELD_BYTES)})
+		system.log_fact(.Info, Case_Answered_Wrong {status_word = u64(record.kind), kind = errors.Kind_Word(error.kind), unit = errors.Unit_Word(error.unit), argument = error.argument, case_name = value_kinds.text_field(refused.name, CASE_FIELD_BYTES)})
 		fail()
 	}
-	system.log_fact(.Info, Case_Refused{case_name = value_kinds.text_field(refused.name, CASE_FIELD_BYTES), status = status_field(refused.status)})
+	system.log_fact(.Info, Case_Refused {case_name = value_kinds.text_field(refused.name, CASE_FIELD_BYTES), status = status_field(refused.status)})
 }
 
 timed_stream_status_name :: proc "contextless" (status: timed_stream.Status) -> string {
@@ -196,17 +200,17 @@ timed_stream_status_name :: proc "contextless" (status: timed_stream.Status) -> 
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	ring_memory := ctx.handles[timed_stream.GRANT_RING]
 	status: call_outcome.Call_Outcome
 	if stream, status = system.ring_open(ring_memory); status != .Succeeded {
-		system.log_fact(.Info, No_Stream_Ring{})
+		system.log_fact(.Info, No_Stream_Ring {})
 		fail()
 	}
 	memory, memory_status := system.memory_create(REGION_PAGES)
-	address, map_status := system.memory_map(memory, {.Write})
+	address, map_status   := system.memory_map(memory, {.Write})
 	if memory_status != .Succeeded || map_status != .Succeeded {
-		system.log_fact(.Info, No_Sample_Region{})
+		system.log_fact(.Info, No_Sample_Region {})
 		fail()
 	}
 	tone_write(([^]u32)(address))
@@ -216,17 +220,19 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// does not know the other side. The bound only ends a hang.
 	given: system.Handle
 	give_status := call_outcome.Call_Outcome.Argument_Refused
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; give_status != .Succeeded && system.time() < deadline; {
-		if given, give_status = system.give(ring_memory, memory, {.Read}); give_status != .Succeeded {
+		if given, give_status = system.give(ring_memory, memory, { .Read }); give_status != .Succeeded {
 			system.sleep(system.time() + 1)
 		}
 	}
+
 	if give_status != .Succeeded {
-		system.log_fact(.Info, Stream_Ring_Not_Mapped{})
+		system.log_fact(.Info, Stream_Ring_Not_Mapped {})
 		fail()
 	}
-	if attached := call(.Attach, TAG_ATTACH, {0 = u64(given)}); status_of(attached) != .Ok {
-		system.log_fact(.Info, Sample_Region_Refused{status_word = u64(attached.kind)})
+	if attached := call(.Attach, TAG_ATTACH, { 0 = u64(given) }); status_of(attached) != .Ok {
+		system.log_fact(.Info, Sample_Region_Refused {status_word = u64(attached.kind)})
 		fail()
 	}
 	// A second region is refused, and the service closes the handle that
@@ -234,32 +240,32 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// stream does not start.
 	second, second_status := system.give(ring_memory, memory, {.Read})
 	if second_status != .Succeeded {
-		system.log_fact(.Info, Second_Give_Refused{status = second_status})
+		system.log_fact(.Info, Second_Give_Refused {status = second_status})
 		fail()
 	}
 	case_check(TAG_SECOND_ATTACH, .Attach, {"a second sample region", {0 = u64(second)}, .Bad_Command, .State, .None, 0})
 	case_check(TAG_DAMAGED_START, .Start, {"a Start with a value", {0 = 1}, .Bad_Command, .Bad_Value, .None, 1})
 	started := call(.Start, TAG_START)
 	if status_of(started) != .Ok {
-		system.log_fact(.Info, Start_Refused{status_word = u64(started.kind)})
+		system.log_fact(.Info, Start_Refused {status_word = u64(started.kind)})
 		fail()
 	}
-	anchor := timed_stream.Anchor{frame = 0, time = started.values[0]}
+	anchor := timed_stream.Anchor {frame = 0, time = started.values[0]}
 	if started.values[2] != u64(timed_stream.Format.Signed_16_Stereo_48000) {
-		system.log_fact(.Info, Format_Unknown{format = started.values[2]})
+		system.log_fact(.Info, Format_Unknown {format = started.values[2]})
 		fail()
 	}
-	system.log_fact(.Info, Stream_Started{held = value_kinds.Time_In_Nanoseconds(started.values[1])})
+	system.log_fact(.Info, Stream_Started {held = value_kinds.Time_In_Nanoseconds(started.values[1])})
 
 	tone_time := anchor.time + TONE_OFFSET_NANOSECONDS
-	format := u64(timed_stream.Format.Signed_16_Stereo_48000)
-	if !system.send(&stream.commands, ring.Record{kind = u32(timed_stream.Command.Play), tag = TAG_TONE, values = {0 = tone_time, 1 = format, 2 = TONE_FRAMES, 3 = 0}}) {
-		system.log_fact(.Info, Stream_Ring_Full{})
+	format    := u64(timed_stream.Format.Signed_16_Stereo_48000)
+	if !system.send(&stream.commands, ring.Record { kind = u32(timed_stream.Command.Play), tag = TAG_TONE, values = { 0 = tone_time, 1 = format, 2 = TONE_FRAMES, 3 = 0 } }) {
+		system.log_fact(.Info, Stream_Ring_Full {})
 		fail()
 	}
 
 	// The refusals first; the tone is the case that plays.
-	cases := Refused_Case .[
+	cases := Refused_Case.[
 		{"a record over the tone", {0 = tone_time + TONE_OFFSET_NANOSECONDS / 5, 1 = format, 2 = 1}, .Overlap, .Overlap, .Frames, 1},
 		{"a record at the frame 0", {0 = anchor.time, 1 = format, 2 = 1}, .Late, .Too_Small, .Nanoseconds, 1},
 		{"a record 20 s ahead", {0 = anchor.time + 20 * timed_stream.NANOSECONDS_IN_A_SECOND, 1 = format, 2 = 1}, .Too_Far, .Over_Limit, .Nanoseconds, 1},
@@ -267,34 +273,36 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{"a record of too many frames", {0 = tone_time + timed_stream.NANOSECONDS_IN_A_SECOND, 1 = format, 2 = timed_stream.FRAME_COUNT_LIMIT + 1}, .Bad_Command, .Too_Long, .Frames, 3},
 		{"a record past the end of the region", {0 = tone_time + timed_stream.NANOSECONDS_IN_A_SECOND, 1 = format, 2 = 2, 3 = REGION_BYTES - timed_stream.FRAME_BYTES}, .Out_Of_Range, .Out_Of_Range, .Bytes, 4},
 	]
+
 	for refused, index in cases {
 		case_check(TAG_FIRST_CASE + u32(index), .Play, refused)
 	}
 
 	tone, ok := receive_tag(TAG_TONE)
 	if !ok {
-		system.log_fact(.Info, Tone_Not_Ended{})
+		system.log_fact(.Info, Tone_Not_Ended {})
 		fail()
 	}
 	if status_of(tone) != .Ok {
-		system.log_fact(.Info, Tone_Refused{status_word = u64(tone.kind)})
+		system.log_fact(.Info, Tone_Refused {status_word = u64(tone.kind)})
 		fail()
 	}
 	played_time, frame, underruns := tone.values[0], tone.values[1], tone.values[2]
 	expected_frame, _ := timed_stream.frame_of_time(anchor, tone_time)
-	expected_time, _ := timed_stream.time_of_frame(anchor, expected_frame)
-	system.log_fact(.Info, Tone_Played{frame = frame, frames = u64(TONE_FRAMES), underruns = underruns})
+	expected_time, _  := timed_stream.time_of_frame(anchor, expected_frame)
+	system.log_fact(.Info, Tone_Played {frame = frame, frames = u64(TONE_FRAMES), underruns = underruns})
 	// A record keeps its frames: an underrun moves its time, never its
 	// frame. With no underrun, its time is the time of that frame.
 	if frame != expected_frame || (underruns == 0 && played_time != expected_time) {
-		system.log_fact(.Info, Tone_At_Another_Frame{frame = frame, played_time = value_kinds.Time_In_Nanoseconds(played_time), expected_frame = expected_frame, expected_time = value_kinds.Time_In_Nanoseconds(expected_time)})
+		system.log_fact(.Info, Tone_At_Another_Frame {frame = frame, played_time = value_kinds.Time_In_Nanoseconds(played_time), expected_frame = expected_frame, expected_time = value_kinds.Time_In_Nanoseconds(expected_time)})
 		fail()
 	}
-	system.log_fact(.Info, Tone_At_Its_Frame{})
+	system.log_fact(.Info, Tone_At_Its_Frame {})
 
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
 		system.sleep(system.WAIT_FOREVER)
 	}

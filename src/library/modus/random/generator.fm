@@ -61,15 +61,15 @@ BUFFER_SIZE :: REFILL_SIZE - SEED_SIZE // The bytes served from one refill: 800,
 // seed_for_a_child of the first. A draw that finds the generator in use by
 // another draw stops the process with a sentence that says so.
 Generator :: struct {
-	key:       [SEED_SIZE]u8, // The key of the next refill.
-	buffer:    [BUFFER_SIZE]u8, // The bytes of the last refill; a served byte is zero.
-	available: int, // Bytes of the buffer not served: they are its last ones.
-	seeded:    bool, // A seed was given: a draw is allowed.
-	strength:  Seed_Strength, // The strength of the seed of the system from which this seed comes.
-	in_use:    bool, // A draw runs: a second draw at the same time is refused.
-	refills:   u64, // The refills since the seed.
-	served:    u64, // Bytes served since the seed.
-	fresh_page:         ^fresh_bytes.Page, // The fresh bytes page of the process; nil: none.
+	key:        [SEED_SIZE]u8, // The key of the next refill.
+	buffer:     [BUFFER_SIZE]u8, // The bytes of the last refill; a served byte is zero.
+	available:  int, // Bytes of the buffer not served: they are its last ones.
+	seeded:     bool, // A seed was given: a draw is allowed.
+	strength:   Seed_Strength, // The strength of the seed of the system from which this seed comes.
+	in_use:     bool, // A draw runs: a second draw at the same time is refused.
+	refills:    u64, // The refills since the seed.
+	served:     u64, // Bytes served since the seed.
+	fresh_page: ^fresh_bytes.Page, // The fresh bytes page of the process; nil: none.
 	fresh_change_count: u32, // The change count of the page that the key has: a change is mixed once.
 	fresh_mixes:        u64, // The changes of the page mixed into the key since the seed.
 }
@@ -81,10 +81,10 @@ generator_seed :: proc "contextless" (generator: ^Generator, seed: ^[SEED_SIZE]u
 	if crypto.is_zero_constant_time(seed[:]) == 1 {
 		return false
 	}
-	generator^ = {}
+	generator^    = {}
 	generator.key = seed^
 	crypto.zero_explicit(seed, SEED_SIZE)
-	generator.seeded = true
+	generator.seeded   = true
 	generator.strength = strength
 	return true
 }
@@ -115,7 +115,7 @@ refill :: #force_no_inline proc "contextless" (generator: ^Generator) {
 	copy(generator.buffer[:], block[SEED_SIZE:])
 	crypto.zero_explicit(&block, size_of(block))
 	generator.available = BUFFER_SIZE
-	generator.refills += 1
+	generator.refills  += 1
 }
 
 // fill writes random bytes in output. A generator that is not seeded stops
@@ -137,6 +137,7 @@ fill_bytes :: proc "contextless" (generator: ^Generator, output: []u8, for_a_key
 		fresh_bytes_take(generator)
 	}
 	done := 0
+
 	for done < len(output) {
 		if generator.available == 0 {
 			fresh_bytes_take(generator)
@@ -150,6 +151,7 @@ fill_bytes :: proc "contextless" (generator: ^Generator, output: []u8, for_a_key
 		generator.available -= count
 		done += count
 	}
+
 	generator.served += u64(len(output))
 	intrinsics.atomic_store(&generator.in_use, false)
 }
@@ -192,7 +194,7 @@ fresh_bytes_take :: proc "contextless" (generator: ^Generator) {
 	crypto.zero_explicit(&generator.buffer, size_of(generator.buffer))
 	generator.available = 0
 	generator.fresh_change_count = change_count
-	generator.fresh_mixes += 1
+	generator.fresh_mixes       += 1
 }
 
 // fresh_bytes_attach gives a generator the fresh bytes page of the process
@@ -249,12 +251,15 @@ reseed :: proc "contextless" (generator: ^Generator, fresh: []u8) {
 // then has no generator, and each key that it asks for is refused.
 generator_from_context :: proc "contextless" (generator: ^Generator, ctx: ^system.Context) -> bool {
 	seed: [SEED_SIZE]u8
-	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
+
+	for index in 0..<op.CONTEXT_VALUE_SEED_COUNT {
 		value := ctx.values[op.CONTEXT_VALUE_SEED + index]
-		for byte in 0 ..< 8 {
+
+		for byte in 0..<8 {
 			seed[index * 8 + byte] = u8(value >> (8 * uint(byte)))
 		}
 	}
+
 	crypto.zero_explicit(&ctx.values[op.CONTEXT_VALUE_SEED], op.CONTEXT_VALUE_SEED_COUNT * 8)
 	// A strength that names no member refuses the seed: taken for the
 	// strongest, it would let a key come from a seed that nothing measured.
@@ -274,14 +279,18 @@ generator_from_context :: proc "contextless" (generator: ^Generator, ctx: ^syste
 // start with no seed).
 values_with_seed :: proc "contextless" (generator: ^Generator, values: [op.CONTEXT_VALUES]u64) -> (with_seed: [op.CONTEXT_VALUES]u64) {
 	with_seed = values
-	seed := seed_for_a_child(generator)
-	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
+	seed     := seed_for_a_child(generator)
+
+	for index in 0..<op.CONTEXT_VALUE_SEED_COUNT {
 		value: u64
-		for byte in 0 ..< 8 {
+
+		for byte in 0..<8 {
 			value |= u64(seed[index * 8 + byte]) << (8 * uint(byte))
 		}
+
 		with_seed[op.CONTEXT_VALUE_SEED + index] = value
 	}
+
 	// The child's seed comes from this stream: it has the strength of the
 	// seed of the system, as this one has.
 	with_seed[op.CONTEXT_VALUE_SEED_STRENGTH] = u64(generator.strength)

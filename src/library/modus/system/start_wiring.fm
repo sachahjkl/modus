@@ -22,21 +22,21 @@ Start_Wiring :: struct {
 	// In: each end of the child. ring and terms are handles of the starter;
 	// process_start gives them through the wiring ring, and the command
 	// names the handles of the child. ends_make, when it is set, gives them.
-	ends:          []output.Given_End,
+	ends: []output.Given_End,
 	// In: makes the objects of the ends and gives the ends, after the load
 	// of the modules. A refusal stops the start; the starter ends what it
 	// made. nil: ends is the list.
-	ends_make:     proc "contextless" (data: rawptr) -> (ends: []output.Given_End, status: call_outcome.Call_Outcome),
-	ends_data:     rawptr,
+	ends_make: proc "contextless" (data: rawptr) -> (ends: []output.Given_End, status: call_outcome.Call_Outcome),
+	ends_data: rawptr,
 	// In: the starter keeps a handle of the budget of the child, because
 	// the child can ask for wirings, which its budget pays.
-	keep_budget:   bool,
+	keep_budget: bool,
 	// Out: the memory of the wiring ring, with Read and Write, in the
 	// starter; 0 when the child declares no record stream and has no end.
 	wiring_memory: Handle,
 	// Out, with keep_budget: a handle of the budget of the child with Read
 	// and Spend. The starter closes it at the stop of the child.
-	budget:        Handle,
+	budget: Handle,
 	// In: the output ring and the end page of the record output `log` of
 	// the child, handles of the starter; 0 when the list does not wire
 	// `log`. ends_make may set them, as it makes the objects of the list.
@@ -107,6 +107,7 @@ start_wiring_give :: proc "contextless" (process: Handle, budget: Handle, record
 			return status
 		}
 		defer memory_unmap(child_ring_address, process)
+
 		for end in wiring.ends {
 			given := end
 			// The handles go through the memory of the wiring ring: the child

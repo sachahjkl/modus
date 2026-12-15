@@ -18,23 +18,23 @@
 #import "std:strings"
 
 FONT_OUTLINES_RESOURCE_NAME :: "font_outlines"
-FONT_OUTLINES_HEADER_SIZE   :: 64
-FONT_OUTLINES_RECORD_SIZE   :: 80
-FONT_OUTLINES_NAME_SIZE     :: 32
-FONT_OUTLINES_ALIGNMENT     :: 8
-FONT_OUTLINES_DIR           :: "resources/fonts"
+FONT_OUTLINES_HEADER_SIZE :: 64
+FONT_OUTLINES_RECORD_SIZE :: 80
+FONT_OUTLINES_NAME_SIZE :: 32
+FONT_OUTLINES_ALIGNMENT :: 8
+FONT_OUTLINES_DIR :: "resources/fonts"
 
-FREEDOOM_WAD_ENV             :: "MODUS_FREEDOOM_WAD"
-FREEDOOM_LICENSE_PATH        :: "resources/freedoom/LICENSE"
-LINUX_RECORDER_ELF_ENV       :: "MODUS_LINUX_RECORDER_ELF"
+FREEDOOM_WAD_ENV :: "MODUS_FREEDOOM_WAD"
+FREEDOOM_LICENSE_PATH :: "resources/freedoom/LICENSE"
+LINUX_RECORDER_ELF_ENV :: "MODUS_LINUX_RECORDER_ELF"
 LINUX_RECORDER_RESOURCE_NAME :: "linux_recorder.elf"
 
 SESSIONS_RESOURCE_NAME :: "sessions"
-SESSIONS_FILE_PATH     :: "resources/sessions.lex"
-DEFAULT_SESSIONS_TEXT  :: "sessions = [\n  { id = \"i3\", label = \"i3 Tiling\", compositor = \"compositor\", mode = \"tiling\" },\n  { id = \"floating\", label = \"Modus Desktop\", compositor = \"compositor\", mode = \"floating\" },\n]\n"
+SESSIONS_FILE_PATH :: "resources/sessions.lex"
+DEFAULT_SESSIONS_TEXT :: "sessions = [\n  { id = \"i3\", label = \"i3 Tiling\", compositor = \"compositor\", mode = \"tiling\" },\n  { id = \"floating\", label = \"Modus Desktop\", compositor = \"compositor\", mode = \"floating\" },\n]\n"
 
 DEFAULT_PLAN_RESOURCE_NAME :: plan_values.DEFAULT_IMAGE_PLAN_RESOURCE
-DEFAULT_PLAN_FILE_PATH     :: "resources/default_plan.lex"
+DEFAULT_PLAN_FILE_PATH :: "resources/default_plan.lex"
 
 Session_Config_Entry :: struct {
 	id:         string,
@@ -51,7 +51,7 @@ Plan_Owner_Spec :: struct {
 // Ordered list of vector font subsets packed into `font_outlines` matching
 // `modus:text_rendering` (`b612`, `b612_bold`, `paper_mono`,
 // `paper_mono_semibold`, `noto_sans`).
-FONT_OUTLINES_FONTS := [5]string{
+FONT_OUTLINES_FONTS := [5]string {
 	"b612",
 	"b612_bold",
 	"paper_mono",
@@ -68,27 +68,28 @@ encode_font_outlines_v1 :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool)
 	font_offsets: [len(names)]int
 
 	place := FONT_OUTLINES_HEADER_SIZE + len(names) * FONT_OUTLINES_RECORD_SIZE
+
 	for name, i in names {
 		if len(name) == 0 || len(name) >= FONT_OUTLINES_NAME_SIZE do return nil, false
 		pb := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&pb, FONT_OUTLINES_DIR)
-		_ = sb_append_byte(&pb, '/')
-		_ = sb_append_str(&pb, name)
-		_ = sb_append_str(&pb, ".ttf")
+		_   = sb_append_str(&pb, FONT_OUTLINES_DIR)
+		_   = sb_append_byte(&pb, '/')
+		_   = sb_append_str(&pb, name)
+		_   = sb_append_str(&pb, ".ttf")
 		data, rok := read_file_bytes(arena, strings.to_string(&pb))
 		if !rok || len(data) == 0 do return nil, false
 		font_data[i] = data
-		place = (place + FONT_OUTLINES_ALIGNMENT - 1) & ~int(FONT_OUTLINES_ALIGNMENT - 1)
+		place        = (place + FONT_OUTLINES_ALIGNMENT - 1) & ~int(FONT_OUTLINES_ALIGNMENT - 1)
 		font_offsets[i] = place
 		place += len(data)
 	}
 
 	total_size := place
-	buf := memory.arena_allocate_bytes(arena, total_size, FONT_OUTLINES_ALIGNMENT) or { return nil, false }
+	buf        := memory.arena_allocate_bytes(arena, total_size, FONT_OUTLINES_ALIGNMENT) or { return nil, false }
 	memory.bytes_zero(buf)
 
 	// Header (64 bytes): "OUTLINES", version=1, font_count, file_size, reserved[40].
-	_ = memory.bytes_copy(buf[0:8], transmute([]u8)string("OUTLINES"))
+	_ = memory.bytes_copy(buf[0:8], transmute([]u8) string("OUTLINES"))
 	write_u32_le(buf, 8, 1)
 	write_u32_le(buf, 12, u32(len(names)))
 	write_u64_le(buf, 16, u64(total_size))
@@ -96,16 +97,19 @@ encode_font_outlines_v1 :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool)
 	// Font_Record table (80 bytes each) + 8-byte aligned font payloads.
 	for name, i in names {
 		rec_off := FONT_OUTLINES_HEADER_SIZE + i * FONT_OUTLINES_RECORD_SIZE
-		nb := transmute([]u8)name
-		_ = memory.bytes_copy(buf[rec_off : rec_off + len(nb)], nb)
-		digest := blake3.hash(font_data[i])
-		for b_idx in 0 ..< 32 {
+		nb      := transmute([]u8) name
+		_        = memory.bytes_copy(buf[rec_off:rec_off + len(nb)], nb)
+		digest  := blake3.hash(font_data[i])
+
+		for b_idx in 0..<32 {
 			buf[rec_off + 32 + b_idx] = digest[b_idx]
 		}
+
 		write_u64_le(buf, rec_off + 64, u64(font_offsets[i]))
 		write_u64_le(buf, rec_off + 72, u64(len(font_data[i])))
-		_ = memory.bytes_copy(buf[font_offsets[i] : font_offsets[i] + len(font_data[i])], font_data[i])
+		_ = memory.bytes_copy(buf[font_offsets[i]:font_offsets[i] + len(font_data[i])], font_data[i])
 	}
+
 	return buf, true
 }
 
@@ -122,7 +126,7 @@ session_mode_valid :: proc "contextless" (mode: string) -> bool {
 //   sessions = [ { id = "...", label = "...", compositor = "...", mode = "..." }, ... ]
 parse_sessions_lex :: proc(arena: ^memory.Arena, src: string) -> (entries: []Session_Config_Entry, ok: bool) {
 	if arena == nil do return nil, false
-	r := Lex_Reader{arena = arena, source = src, pos = 0}
+	r := Lex_Reader {arena = arena, source = src, pos = 0}
 	top_key, key_ok := lex_read_ident(&r)
 	if !key_ok || top_key != "sessions" do return nil, false
 	if lex_peek(&r) != '=' do return nil, false
@@ -131,6 +135,7 @@ parse_sessions_lex :: proc(arena: ^memory.Arena, src: string) -> (entries: []Ses
 	r.pos += 1
 
 	arr := collections.array_make(Session_Config_Entry, 0, memory.arena_allocator(arena))
+
 	for {
 		ch := lex_peek(&r)
 		if ch == ']' {
@@ -142,6 +147,7 @@ parse_sessions_lex :: proc(arena: ^memory.Arena, src: string) -> (entries: []Ses
 
 		entry: Session_Config_Entry
 		has_id, has_label, has_comp, has_mode := false, false, false, false
+
 		for {
 			rc := lex_peek(&r)
 			if rc == '}' {
@@ -152,24 +158,24 @@ parse_sessions_lex :: proc(arena: ^memory.Arena, src: string) -> (entries: []Ses
 			field, fok := lex_read_ident(&r)
 			if !fok || lex_peek(&r) != '=' do return nil, false
 			r.pos += 1
-			val := lex_read_string(&r) or { return nil, false }
+			val   := lex_read_string(&r) or { return nil, false }
 			switch field {
 			case "id":
 				if has_id do return nil, false
 				entry.id = val
-				has_id = true
+				has_id   = true
 			case "label":
 				if has_label do return nil, false
 				entry.label = val
-				has_label = true
+				has_label   = true
 			case "compositor":
 				if has_comp do return nil, false
 				entry.compositor = val
-				has_comp = true
+				has_comp         = true
 			case "mode":
 				if has_mode do return nil, false
 				entry.mode = val
-				has_mode = true
+				has_mode   = true
 			case:
 				return nil, false
 			}
@@ -184,9 +190,11 @@ parse_sessions_lex :: proc(arena: ^memory.Arena, src: string) -> (entries: []Ses
 		if !has_id || !has_label || !has_comp || !has_mode do return nil, false
 		if len(entry.id) == 0 || len(entry.label) == 0 || len(entry.compositor) == 0 do return nil, false
 		if !session_mode_valid(entry.mode) do return nil, false
+
 		for existing in collections.to_slice(&arr) {
 			if existing.id == entry.id do return nil, false
 		}
+
 		if collections.append(&arr, entry) != .None do return nil, false
 
 		next := lex_peek(&r)
@@ -215,16 +223,15 @@ read_sessions_resource :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) 
 		return data, true
 	}
 	if _, vok := parse_sessions_lex(arena, DEFAULT_SESSIONS_TEXT); !vok do return nil, false
-	fallback := transmute([]u8)string(DEFAULT_SESSIONS_TEXT)
-	buf := memory.arena_allocate_bytes(arena, len(fallback), 1) or { return nil, false }
-	_ = memory.bytes_copy(buf, fallback)
+	fallback := transmute([]u8) string(DEFAULT_SESSIONS_TEXT)
+	buf      := memory.arena_allocate_bytes(arena, len(fallback), 1) or { return nil, false }
+	_         = memory.bytes_copy(buf, fallback)
 	return buf, true
 }
 
 // ============================================================================
 // Data-driven `default_plan.lex` -> `PLANVALS` v2 / `CHOSENVL` v3 Encoder
 // ============================================================================
-
 
 @(private = "file")
 plan_budget_field_valid :: proc "contextless" (name: string, val: u64) -> bool {
@@ -247,13 +254,15 @@ plan_budget_field_valid :: proc "contextless" (name: string, val: u64) -> bool {
 plan_parse_u64 :: proc "contextless" (s: string) -> (val: u64, ok: bool) {
 	if len(s) == 0 do return 0, false
 	acc: u64
-	for i in 0 ..< len(s) {
+
+	for i in 0..<len(s) {
 		c := s[i]
 		if c < '0' || c > '9' do return 0, false
 		d := u64(c - '0')
 		if acc > (max(u64) - d) / 10 do return 0, false
 		acc = acc * 10 + d
 	}
+
 	return acc, true
 }
 
@@ -261,7 +270,7 @@ plan_parse_u64 :: proc "contextless" (s: string) -> (val: u64, ok: bool) {
 //   owners = [ { owner = "unlock", budget_strict = 1 }, ... ]
 parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []Plan_Owner_Spec, ok: bool) {
 	if arena == nil do return nil, false
-	r := Lex_Reader{arena = arena, source = src, pos = 0}
+	r := Lex_Reader {arena = arena, source = src, pos = 0}
 	top_key, key_ok := lex_read_ident(&r)
 	if !key_ok || top_key != "owners" do return nil, false
 	if lex_peek(&r) != '=' do return nil, false
@@ -270,6 +279,7 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 	r.pos += 1
 
 	arr := collections.array_make(Plan_Owner_Spec, 0, memory.arena_allocator(arena))
+
 	for {
 		ch := lex_peek(&r)
 		if ch == ']' {
@@ -280,9 +290,9 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 		r.pos += 1
 
 		owner_name := ""
-		has_owner := false
-		has_pages := false
-		has_share := false
+		has_owner  := false
+		has_pages  := false
+		has_share  := false
 
 		fields := collections.array_make(chosen_values.Change, 0, memory.arena_allocator(arena))
 
@@ -301,18 +311,18 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 				v, vok := plan_plain_string(&r)
 				if !vok || !chosen_values.name_valid(v) do return nil, false
 				owner_name = v
-				has_owner = true
+				has_owner  = true
 			} else if field == "network_redirect_hosts" {
 				text, read := plan_redirect_hosts(&r)
 				if !read do return nil, false
-				if collections.append(&fields, chosen_values.Change{name = field, kind = .Choose_Text, text = text}) != .None do return nil, false
+				if collections.append(&fields, chosen_values.Change { name = field, kind = .Choose_Text, text = text }) != .None do return nil, false
 			} else if field == "network_host" || field == "trust_store" {
 				text, read := plan_plain_string(&r)
 				if !read do return nil, false
-				if collections.append(&fields, chosen_values.Change{name = field, kind = .Choose_Text, text = text}) != .None do return nil, false
+				if collections.append(&fields, chosen_values.Change { name = field, kind = .Choose_Text, text = text }) != .None do return nil, false
 			} else {
 				if digit := lex_peek(&r); digit < '0' || digit > '9' do return nil, false
-				atom := lex_read_atom(&r) or { return nil, false }
+				atom     := lex_read_atom(&r) or { return nil, false }
 				val, uok := plan_parse_u64(atom)
 				if !uok do return nil, false
 				if field != "network_port" && !plan_budget_field_valid(field, val) {
@@ -320,10 +330,12 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 				}
 				if field == "budget_pages" do has_pages = true
 				if field == "budget_share_parts" do has_share = true
+
 				for existing in collections.to_slice(&fields) {
 					if existing.name == field do return nil, false
 				}
-				if collections.append(&fields, chosen_values.Change{name = field, kind = .Choose, value = val}) != .None do return nil, false
+
+				if collections.append(&fields, chosen_values.Change { name = field, kind = .Choose, value = val }) != .None do return nil, false
 			}
 			next := lex_peek(&r)
 			if next == ',' {
@@ -335,10 +347,12 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 
 		if !has_owner || (has_pages && has_share) || fields.count == 0 do return nil, false
 		if !plan_endpoint_valid(collections.to_slice(&fields)) do return nil, false
+
 		for existing in collections.to_slice(&arr) {
 			if existing.owner == owner_name do return nil, false
 		}
-		if collections.append(&arr, Plan_Owner_Spec{owner = owner_name, fields = collections.to_slice(&fields)}) != .None do return nil, false
+
+		if collections.append(&arr, Plan_Owner_Spec { owner = owner_name, fields = collections.to_slice(&fields) }) != .None do return nil, false
 
 		next := lex_peek(&r)
 		if next == ',' {
@@ -359,7 +373,7 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 @(private = "file")
 plan_plain_string :: proc(reader: ^Lex_Reader) -> (string, bool) {
 	if lex_peek(reader) != '"' do return "", false
-	start := reader.pos + 1
+	start     := reader.pos + 1
 	value, ok := lex_read_string(reader)
 	return value, ok && reader.pos == start + len(value) + 1
 }
@@ -368,23 +382,24 @@ plan_plain_string :: proc(reader: ^Lex_Reader) -> (string, bool) {
 plan_redirect_hosts :: proc(reader: ^Lex_Reader) -> (string, bool) {
 	if lex_peek(reader) != '[' do return "", false
 	reader.pos += 1
-	packed := memory.arena_allocate_bytes(reader.arena, chosen_values.TEXT_BYTES_MOST, 1) or { return "", false }
-	count := 0
+	packed     := memory.arena_allocate_bytes(reader.arena, chosen_values.TEXT_BYTES_MOST, 1) or { return "", false }
+	count      := 0
+
 	for {
 		host, read := plan_plain_string(reader)
 		// Check before joining so a comma inside a string cannot add a host.
-		if !read || !powerbox.host_name_valid(transmute([]u8)host) || len(host) > len(packed) - count do return "", false
+		if !read || !powerbox.host_name_valid(transmute([]u8) host) || len(host) > len(packed) - count do return "", false
 		copy(packed[count:], host)
 		count += len(host)
-		next := lex_peek(reader)
+		next  := lex_peek(reader)
 		if next == ']' {
 			reader.pos += 1
 			return string(packed[:count]), true
 		}
 		if next != ',' || count == len(packed) do return "", false
-		reader.pos += 1
+		reader.pos   += 1
 		packed[count] = ','
-		count += 1
+		count        += 1
 	}
 }
 
@@ -394,16 +409,17 @@ plan_endpoint_valid :: proc(fields: []chosen_values.Change) -> bool {
 	host := ""
 	has_port, has_trust := false, false
 	redirects: datagram.Redirect_Hosts
+
 	for field in fields {
 		switch field.name {
 		case "network_host":
-			if host != "" || field.kind != .Choose_Text || !powerbox.host_name_valid(transmute([]u8)field.text) do return false
+			if host != "" || field.kind != .Choose_Text || !powerbox.host_name_valid(transmute([]u8) field.text) do return false
 			host = field.text
 		case "network_port":
 			if has_port || field.kind != .Choose || field.value == 0 || field.value > u64(max(u16)) do return false
 			has_port = true
 		case "trust_store":
-			_, valid := plans_recipes.hash_of_hexadecimal(transmute([]u8)field.text)
+			_, valid := plans_recipes.hash_of_hexadecimal(transmute([]u8) field.text)
 			if has_trust || field.kind != .Choose_Text || !valid do return false
 			has_trust = true
 		case "network_redirect_hosts":
@@ -412,6 +428,7 @@ plan_endpoint_valid :: proc(fields: []chosen_values.Change) -> bool {
 			copy(redirects.bytes[:], field.text)
 		}
 	}
+
 	if (host != "") != has_port || (has_trust && !has_port) do return false
 	return redirects.length == 0 || (has_trust && datagram.redirects_valid(&redirects, host))
 }
@@ -423,14 +440,16 @@ encode_plan_values_v2 :: proc(arena: ^memory.Arena, owners: []Plan_Owner_Spec) -
 	empty: [chosen_values.HEADER_SIZE]u8
 	_, empty_problem := chosen_values.write_record({}, nil, empty[:])
 	if empty_problem != .None do return nil, false
+
 	for owner, index in owners {
 		if !plan_endpoint_valid(owner.fields) do return nil, false
-		record := memory.arena_allocate_bytes(arena, plan_values.OWNER_PAGE_SIZE, 8) or { return nil, false }
+		record         := memory.arena_allocate_bytes(arena, plan_values.OWNER_PAGE_SIZE, 8) or { return nil, false }
 		count, problem := chosen_values.write_record({}, owner.fields, record)
 		if problem != .None do return nil, false
 		blocks[index] = {owner = owner.owner, defaults = record[:count], locks = empty[:]}
 	}
-	out := memory.arena_allocate_bytes(arena, plan_values.SET_SIZE, 8) or { return nil, false }
+
+	out  := memory.arena_allocate_bytes(arena, plan_values.SET_SIZE, 8) or { return nil, false }
 	size := plan_values.set_write(out, 0, 1, blocks[:len(owners)])
 	if _, problem := plan_values.set_check(out[:size]); problem != .None do return nil, false
 	return out[:size], true
@@ -438,13 +457,13 @@ encode_plan_values_v2 :: proc(arena: ^memory.Arena, owners: []Plan_Owner_Spec) -
 
 encode_default_plan_values_resource :: proc(arena: ^memory.Arena, download_roots: []u8 = nil) -> (bytes: []u8, ok: bool) {
 	if arena == nil do return nil, false
-	data := read_file_bytes(arena, DEFAULT_PLAN_FILE_PATH) or { return nil, false }
+	data   := read_file_bytes(arena, DEFAULT_PLAN_FILE_PATH) or { return nil, false }
 	owners := parse_default_plan_lex(arena, string(data)) or { return nil, false }
 	if len(download_roots) == 0 do return encode_plan_values_v2(arena, owners)
 	// Sign the selected object digest even for a desktop without a fixed origin.
 	digest := blake3_hex(arena, blake3.hash(download_roots)) or { return nil, false }
-	fields := [1]chosen_values.Change{{name = "download_trust", kind = .Choose_Text, text = digest}}
-	rows := memory.arena_allocate_slice(arena, Plan_Owner_Spec, len(owners) + 1) or { return nil, false }
+	fields := [1]chosen_values.Change {{name = "download_trust", kind = .Choose_Text, text = digest}}
+	rows   := memory.arena_allocate_slice(arena, Plan_Owner_Spec, len(owners) + 1) or { return nil, false }
 	copy(rows, owners)
 	rows[len(owners)] = {owner = "archive_source", fields = fields[:]}
 	return encode_plan_values_v2(arena, rows)
@@ -452,7 +471,7 @@ encode_default_plan_values_resource :: proc(arena: ^memory.Arena, download_roots
 
 append_default_plan :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File), download_roots: []u8 = nil) -> bool {
 	plan_bytes := encode_default_plan_values_resource(arena, download_roots) or { return false }
-	return collections.append(extra_res, Boot_Image_File{name = DEFAULT_PLAN_RESOURCE_NAME, data = plan_bytes}) == .None
+	return collections.append(extra_res, Boot_Image_File {name = DEFAULT_PLAN_RESOURCE_NAME, data = plan_bytes}) == .None
 }
 
 // The signed trust store is separate from the public desktop image tree.
@@ -460,32 +479,36 @@ append_required_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^coll
 	if arena == nil || extra_res == nil do return false
 	font_bytes := encode_font_outlines_v1(arena) or { return false }
 	sess_bytes := read_sessions_resource(arena) or { return false }
-	if collections.append(extra_res, Boot_Image_File{name = FONT_OUTLINES_RESOURCE_NAME, data = font_bytes}) != .None do return false
-	if collections.append(extra_res, Boot_Image_File{name = SESSIONS_RESOURCE_NAME, data = sess_bytes}) != .None do return false
+	if collections.append(extra_res, Boot_Image_File { name = FONT_OUTLINES_RESOURCE_NAME, data = font_bytes }) != .None do return false
+	if collections.append(extra_res, Boot_Image_File { name = SESSIONS_RESOURCE_NAME, data = sess_bytes }) != .None do return false
 	selected := roots
 	if len(selected) == 0 do selected = mozilla_roots(arena) or { return false }
 	if !append_default_plan(arena, extra_res, selected) do return false
-	return collections.append(extra_res, Boot_Image_File{name = source_trust.RESOURCE, data = selected}) == .None
+	return collections.append(extra_res, Boot_Image_File {name = source_trust.RESOURCE, data = selected}) == .None
 }
 
 // Test grants are already in the output. Only base files come from the catalog.
 select_image_resources :: proc(arena: ^memory.Arena, names: []string, base: []Boot_Image_File, output: ^collections.Array(Boot_Image_File)) -> bool {
 	selected := 0
+
 	for name in names {
 		if name == "image_tree" {
 			if selected != len(base) do return false
 			tree := encode_image_tree_v2(arena, collections.to_slice(output)) or { return false }
-			return collections.append(output, Boot_Image_File{name = name, data = tree}) == .None
+			return collections.append(output, Boot_Image_File {name = name, data = tree}) == .None
 		}
 		found := false
+
 		for file in base {
 			if file.name != name do continue
 			if found || len(file.data) == 0 || collections.append(output, file) != .None do return false
-			found = true
+			found     = true
 			selected += 1
 		}
+
 		if !found do return false
 	}
+
 	return false
 }
 
@@ -499,15 +522,15 @@ append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.A
 	if has_wad && len(wad_path) > 0 && is_regular_file(wad_path) {
 		wad_bytes := read_file_bytes(arena, wad_path) or { return false }
 		lic_bytes := read_file_bytes(arena, FREEDOOM_LICENSE_PATH) or { return false }
-		if collections.append(extra_res, Boot_Image_File{name = "freedoom/freedoom1.wad", data = wad_bytes}) != .None do return false
-		if collections.append(extra_res, Boot_Image_File{name = "freedoom/LICENSE", data = lic_bytes}) != .None do return false
+		if collections.append(extra_res, Boot_Image_File { name = "freedoom/freedoom1.wad", data = wad_bytes }) != .None do return false
+		if collections.append(extra_res, Boot_Image_File { name = "freedoom/LICENSE", data = lic_bytes }) != .None do return false
 	}
 
 	// The Linux recorder ELF is optional: when provided, `linuxulator` falls back to it.
 	rec_path, has_rec := os.lookup_env(LINUX_RECORDER_ELF_ENV, memory.arena_allocator(arena))
 	if has_rec && len(rec_path) > 0 && is_regular_file(rec_path) {
 		rec_bytes := read_file_bytes(arena, rec_path) or { return false }
-		if collections.append(extra_res, Boot_Image_File{name = LINUX_RECORDER_RESOURCE_NAME, data = rec_bytes}) != .None do return false
+		if collections.append(extra_res, Boot_Image_File { name = LINUX_RECORDER_RESOURCE_NAME, data = rec_bytes }) != .None do return false
 	}
 	return true
 }
@@ -519,13 +542,13 @@ append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.A
 @(private = "file")
 IMAGE_TREE_HEADER_SIZE :: 24
 @(private = "file")
-IMAGE_TREE_NODE_SIZE   :: 16
+IMAGE_TREE_NODE_SIZE :: 16
 @(private = "file")
-IMAGE_TREE_ENTRY_SIZE  :: 56
+IMAGE_TREE_ENTRY_SIZE :: 56
 @(private = "file")
 IMAGE_TREE_KIND_OBJECT :: u8(1)
 @(private = "file")
-IMAGE_TREE_KIND_TREE   :: u8(2)
+IMAGE_TREE_KIND_TREE :: u8(2)
 
 @(private = "file")
 image_tree_is_reserved_boot_record :: proc(name: string) -> bool {
@@ -578,11 +601,13 @@ Image_Tree_Draft_Node :: struct {
 @(private = "file")
 cmp_utf8_bytes :: proc(a, b: string) -> int {
 	n := len(a) if len(a) < len(b) else len(b)
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		if a[i] != b[i] {
 			return -1 if a[i] < b[i] else 1
 		}
 	}
+
 	if len(a) < len(b) do return -1
 	if len(a) > len(b) do return 1
 	return 0
@@ -590,13 +615,15 @@ cmp_utf8_bytes :: proc(a, b: string) -> int {
 
 @(private = "file")
 sort_draft_entries :: proc(entries: []Image_Tree_Draft_Entry) {
-	for i in 1 ..< len(entries) {
+	for i in 1..<len(entries) {
 		key := entries[i]
-		j := i - 1
+		j   := i - 1
+
 		for j >= 0 && cmp_utf8_bytes(entries[j].name, key.name) > 0 {
 			entries[j + 1] = entries[j]
 			j -= 1
 		}
+
 		entries[j + 1] = key
 	}
 }
@@ -609,7 +636,7 @@ encode_image_tree_v2 :: proc(arena: ^memory.Arena, resources: []Boot_Image_File)
 	alloc := memory.arena_allocator(arena)
 
 	nodes := collections.array_make(Image_Tree_Draft_Node, 0, alloc)
-	root_node := Image_Tree_Draft_Node{
+	root_node := Image_Tree_Draft_Node {
 		parent_draft = -1,
 		entries      = collections.array_make(Image_Tree_Draft_Entry, 0, alloc),
 	}
@@ -624,13 +651,15 @@ encode_image_tree_v2 :: proc(arena: ^memory.Arena, resources: []Boot_Image_File)
 		if !sok || len(segs) == 0 do return nil, false
 
 		cur_node := 0
-		for seg_i in 0 ..< len(segs) - 1 {
+
+		for seg_i in 0..<len(segs) - 1 {
 			seg := segs[seg_i]
 			if len(seg) == 0 || len(seg) > 255 do return nil, false
 			// Find existing Tree entry in cur_node.
-			nslice := collections.to_slice(&nodes)
-			eslice := collections.to_slice(&nslice[cur_node].entries)
+			nslice      := collections.to_slice(&nodes)
+			eslice      := collections.to_slice(&nslice[cur_node].entries)
 			found_child := -1
+
 			for e in eslice {
 				if e.name == seg {
 					if e.kind != IMAGE_TREE_KIND_TREE do return nil, false
@@ -638,21 +667,22 @@ encode_image_tree_v2 :: proc(arena: ^memory.Arena, resources: []Boot_Image_File)
 					break
 				}
 			}
+
 			if found_child >= 0 {
 				cur_node = found_child
 			} else {
 				new_idx := nodes.count
-				child := Image_Tree_Draft_Node{
+				child := Image_Tree_Draft_Node {
 					parent_draft = cur_node,
 					entries      = collections.array_make(Image_Tree_Draft_Entry, 0, alloc),
 				}
 				if collections.append(&nodes, child) != .None do return nil, false
 				nslice = collections.to_slice(&nodes)
-				if collections.append(&nslice[cur_node].entries, Image_Tree_Draft_Entry{
-					kind         = IMAGE_TREE_KIND_TREE,
-					name         = seg,
-					target_index = u32(new_idx),
-				}) != .None do return nil, false
+				if collections.append(&nslice[cur_node].entries, Image_Tree_Draft_Entry {
+						kind         = IMAGE_TREE_KIND_TREE,
+						name         = seg,
+						target_index = u32(new_idx),
+					}) != .None do return nil, false
 				cur_node = new_idx
 			}
 		}
@@ -660,21 +690,24 @@ encode_image_tree_v2 :: proc(arena: ^memory.Arena, resources: []Boot_Image_File)
 		leaf_name := segs[len(segs) - 1]
 		if len(leaf_name) == 0 || len(leaf_name) > 255 do return nil, false
 		nslice := collections.to_slice(&nodes)
+
 		for e in collections.to_slice(&nslice[cur_node].entries) {
 			if e.name == leaf_name do return nil, false // Duplicate or path conflict.
 		}
-		if collections.append(&nslice[cur_node].entries, Image_Tree_Draft_Entry{
-			kind         = IMAGE_TREE_KIND_OBJECT,
-			name         = leaf_name,
-			target_index = u32(res_idx),
-			size         = u64(len(res.data)),
-			hash         = blake3.hash(res.data),
-		}) != .None do return nil, false
+
+		if collections.append(&nslice[cur_node].entries, Image_Tree_Draft_Entry {
+				kind         = IMAGE_TREE_KIND_OBJECT,
+				name         = leaf_name,
+				target_index = u32(res_idx),
+				size         = u64(len(res.data)),
+				hash         = blake3.hash(res.data),
+			}) != .None do return nil, false
 	}
 
 	// Sort entries in every node by strict UTF-8 byte order.
 	nslice := collections.to_slice(&nodes)
-	for i in 0 ..< len(nslice) {
+
+	for i in 0..<len(nslice) {
 		sort_draft_entries(collections.to_slice(&nslice[i].entries))
 	}
 
@@ -682,13 +715,15 @@ encode_image_tree_v2 :: proc(arena: ^memory.Arena, resources: []Boot_Image_File)
 	order := collections.array_make(int, 0, alloc)
 	stack := collections.array_make(int, 0, alloc)
 	if collections.append(&stack, 0) != .None do return nil, false
+
 	for stack.count > 0 {
-		s_slice := collections.to_slice(&stack)
-		draft_idx := s_slice[len(s_slice) - 1]
+		s_slice     := collections.to_slice(&stack)
+		draft_idx   := s_slice[len(s_slice) - 1]
 		stack.count -= 1
 		nslice[draft_idx].final_index = u32(order.count)
 		if collections.append(&order, draft_idx) != .None do return nil, false
 		eslice := collections.to_slice(&nslice[draft_idx].entries)
+
 		// Push children in reverse so smallest name is visited first.
 		for k := len(eslice) - 1; k >= 0; k -= 1 {
 			if eslice[k].kind == IMAGE_TREE_KIND_TREE {
@@ -698,36 +733,38 @@ encode_image_tree_v2 :: proc(arena: ^memory.Arena, resources: []Boot_Image_File)
 	}
 
 	order_slice := collections.to_slice(&order)
-	node_count := len(order_slice)
+	node_count  := len(order_slice)
 	entry_count := 0
 	names_bytes := 0
+
 	for draft_idx in order_slice {
-		eslice := collections.to_slice(&nslice[draft_idx].entries)
+		eslice      := collections.to_slice(&nslice[draft_idx].entries)
 		entry_count += len(eslice)
+
 		for e in eslice {
 			names_bytes += len(e.name)
 		}
 	}
 
 	total_size := IMAGE_TREE_HEADER_SIZE + node_count * IMAGE_TREE_NODE_SIZE + entry_count * IMAGE_TREE_ENTRY_SIZE + names_bytes
-	buf := memory.arena_allocate_bytes(arena, total_size, 8) or { return nil, false }
+	buf        := memory.arena_allocate_bytes(arena, total_size, 8) or { return nil, false }
 	memory.bytes_zero(buf)
 
 	// Header (24 bytes): "IMGTREEF", version=2, node_count, entry_count, names_bytes.
-	_ = memory.bytes_copy(buf[0:8], transmute([]u8)string("IMGTREEF"))
+	_ = memory.bytes_copy(buf[0:8], transmute([]u8) string("IMGTREEF"))
 	write_u32_le(buf, 8, 2)
 	write_u32_le(buf, 12, u32(node_count))
 	write_u32_le(buf, 16, u32(entry_count))
 	write_u32_le(buf, 20, u32(names_bytes))
 
-	entries_base := IMAGE_TREE_HEADER_SIZE + node_count * IMAGE_TREE_NODE_SIZE
-	names_base := entries_base + entry_count * IMAGE_TREE_ENTRY_SIZE
+	entries_base  := IMAGE_TREE_HEADER_SIZE + node_count * IMAGE_TREE_NODE_SIZE
+	names_base    := entries_base + entry_count * IMAGE_TREE_ENTRY_SIZE
 	running_entry := u32(0)
-	running_name := u32(0)
+	running_name  := u32(0)
 
 	for draft_idx, final_idx in order_slice {
-		eslice := collections.to_slice(&nslice[draft_idx].entries)
-		node_off := IMAGE_TREE_HEADER_SIZE + final_idx * IMAGE_TREE_NODE_SIZE
+		eslice       := collections.to_slice(&nslice[draft_idx].entries)
+		node_off     := IMAGE_TREE_HEADER_SIZE + final_idx * IMAGE_TREE_NODE_SIZE
 		parent_final := u32(0xFFFF_FFFF)
 		if nslice[draft_idx].parent_draft >= 0 {
 			parent_final = nslice[nslice[draft_idx].parent_draft].final_index
@@ -738,7 +775,7 @@ encode_image_tree_v2 :: proc(arena: ^memory.Arena, resources: []Boot_Image_File)
 		write_u32_le(buf, node_off + 12, 0)
 
 		for e in eslice {
-			e_off := entries_base + int(running_entry) * IMAGE_TREE_ENTRY_SIZE
+			e_off  := entries_base + int(running_entry) * IMAGE_TREE_ENTRY_SIZE
 			target := e.target_index
 			if e.kind == IMAGE_TREE_KIND_TREE {
 				target = nslice[int(e.target_index)].final_index
@@ -751,12 +788,12 @@ encode_image_tree_v2 :: proc(arena: ^memory.Arena, resources: []Boot_Image_File)
 			// e_off + 12..16 reserved_u32 = 0
 			write_u64_le(buf, e_off + 16, e.size)
 			if e.kind == IMAGE_TREE_KIND_OBJECT {
-				for h_idx in 0 ..< 32 {
+				for h_idx in 0..<32 {
 					buf[e_off + 24 + h_idx] = e.hash[h_idx]
 				}
 			}
-			_ = memory.bytes_copy(buf[names_base + int(running_name) : names_base + int(running_name) + len(e.name)], transmute([]u8)e.name)
-			running_name += u32(len(e.name))
+			_ = memory.bytes_copy(buf[names_base + int(running_name):names_base + int(running_name) + len(e.name)], transmute([]u8) e.name)
+			running_name  += u32(len(e.name))
 			running_entry += 1
 		}
 	}

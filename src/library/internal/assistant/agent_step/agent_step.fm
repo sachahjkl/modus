@@ -79,44 +79,44 @@ ACT_LOG_CAPACITY :: 256
 
 // Closed set of step execution refusal causes.
 Step_Refusal :: enum u8 {
-	None                 = 0,
-	Empty_Step           = 1,
-	Too_Many_Lines       = 2,
-	Invalid_Line         = 3,
-	Line_Too_Long        = 4,
-	Pipe_Refused         = 5,
-	Parse_Refused        = 6,
-	No_Grant             = 7,
-	Call_Limit_Exceeded  = 8,
-	Time_Bound_Exceeded  = 9,
-	Act_Log_Full         = 10,
-	Evaluation_Refused   = 11,
-	Variables_Full       = 12,
-	Tables_Full          = 13,
-	Strings_Full         = 14,
-	Transport_Failed     = 15,
-	Invalid_Argument     = 16,
+	None       = 0,
+	Empty_Step = 1,
+	Too_Many_Lines = 2,
+	Invalid_Line   = 3,
+	Line_Too_Long  = 4,
+	Pipe_Refused   = 5,
+	Parse_Refused  = 6,
+	No_Grant       = 7,
+	Call_Limit_Exceeded = 8,
+	Time_Bound_Exceeded = 9,
+	Act_Log_Full        = 10,
+	Evaluation_Refused  = 11,
+	Variables_Full      = 12,
+	Tables_Full         = 13,
+	Strings_Full        = 14,
+	Transport_Failed    = 15,
+	Invalid_Argument    = 16,
 }
 
 @(rodata)
 STEP_REFUSAL_NAMES := [Step_Refusal]string {
-	.None                = "None",
-	.Empty_Step          = "Empty_Step",
-	.Too_Many_Lines      = "Too_Many_Lines",
-	.Invalid_Line        = "Invalid_Line",
-	.Line_Too_Long       = "Line_Too_Long",
-	.Pipe_Refused        = "Pipe_Refused",
-	.Parse_Refused       = "Parse_Refused",
-	.No_Grant            = "No_Grant",
+	.None = "None",
+	.Empty_Step = "Empty_Step",
+	.Too_Many_Lines = "Too_Many_Lines",
+	.Invalid_Line = "Invalid_Line",
+	.Line_Too_Long = "Line_Too_Long",
+	.Pipe_Refused = "Pipe_Refused",
+	.Parse_Refused = "Parse_Refused",
+	.No_Grant = "No_Grant",
 	.Call_Limit_Exceeded = "Call_Limit_Exceeded",
 	.Time_Bound_Exceeded = "Time_Bound_Exceeded",
-	.Act_Log_Full        = "Act_Log_Full",
-	.Evaluation_Refused  = "Evaluation_Refused",
-	.Variables_Full      = "Variables_Full",
-	.Tables_Full         = "Tables_Full",
-	.Strings_Full        = "Strings_Full",
-	.Transport_Failed    = "Transport_Failed",
-	.Invalid_Argument    = "Invalid_Argument",
+	.Act_Log_Full = "Act_Log_Full",
+	.Evaluation_Refused = "Evaluation_Refused",
+	.Variables_Full = "Variables_Full",
+	.Tables_Full = "Tables_Full",
+	.Strings_Full = "Strings_Full",
+	.Transport_Failed = "Transport_Failed",
+	.Invalid_Argument = "Invalid_Argument",
 }
 
 // One cell of a typed table or record carried inside a step session.
@@ -179,19 +179,19 @@ Step_Transport :: struct {
 
 // Comparison operator parsed in `where(table, field op value)`.
 Compare_Op :: enum u8 {
-	Equal         = 1,
-	Not_Equal     = 2,
-	Less          = 3,
-	Less_Equal    = 4,
-	Greater       = 5,
+	Equal      = 1,
+	Not_Equal  = 2,
+	Less       = 3,
+	Less_Equal = 4,
+	Greater    = 5,
 	Greater_Equal = 6,
 }
 
 Step_Condition :: struct {
-	field:       [RESULT_NAME_BYTES]u8,
-	field_len:   u8,
-	op:          Compare_Op,
-	is_integer:  bool,
+	field:      [RESULT_NAME_BYTES]u8,
+	field_len:  u8,
+	op:         Compare_Op,
+	is_integer: bool,
 	integer_val: i64,
 	text_val:    [RESULT_CELL_BYTES]u8,
 	text_len:    u8,
@@ -199,15 +199,15 @@ Step_Condition :: struct {
 
 // One persistent variable stored across lines and steps of a single request.
 Step_Variable :: struct {
-	used:            bool,
-	name:            [VARIABLE_NAME_BYTES]u8,
-	name_count:      u8,
-	kind:            lex_evaluator.Kind,
-	integer:         i64, // Integer, Boolean, or table index (when Table/Record).
-	text_offset:     int,
-	text_len:        int,
-	list_first:      int,
-	list_count:      int,
+	used:        bool,
+	name:        [VARIABLE_NAME_BYTES]u8,
+	name_count:  u8,
+	kind:        lex_evaluator.Kind,
+	integer:     i64, // Integer, Boolean, or table index (when Table/Record).
+	text_offset: int,
+	text_len:    int,
+	list_first:  int,
+	list_count:  int,
 }
 
 // Summary of one executed line in a step.
@@ -226,51 +226,51 @@ Line_Outcome :: struct {
 
 // Result of executing one multi-line Lex step.
 Step_Outcome :: struct {
-	ok:                   bool,
-	refusal:              Step_Refusal,
-	failed_line:          int, // 1-based line number on failure, 0 if step-level.
-	line_count:           int,
-	calls_made:           int,
-	act_records_written:  int,
-	refused_command:      [128]u8,
-	refused_command_len:  int,
-	lines:                [STEP_LINE_CAPACITY]Line_Outcome,
+	ok:      bool,
+	refusal: Step_Refusal,
+	failed_line: int, // 1-based line number on failure, 0 if step-level.
+	line_count:  int,
+	calls_made:  int,
+	act_records_written: int,
+	refused_command:     [128]u8,
+	refused_command_len: int,
+	lines: [STEP_LINE_CAPACITY]Line_Outcome,
 	text_budget_exceeded: bool,
 }
 
 // Persistent session state for one request of an agent. Allocate on heap or in
 // static module memory — never on the stack.
 Step_Session :: struct {
-	grant_serial:        u64,
-	step_serial:         u64,
-	time_bound_ms:       u64,
-	act_log_capacity:    int,
-	act_log:             [ACT_LOG_CAPACITY]wide_grants.Act_Record,
-	act_log_count:       int,
-	last_act_hash:       blake3.Hash,
+	grant_serial:     u64,
+	step_serial:      u64,
+	time_bound_ms:    u64,
+	act_log_capacity: int,
+	act_log:       [ACT_LOG_CAPACITY]wide_grants.Act_Record,
+	act_log_count: int,
+	last_act_hash: blake3.Hash,
 
-	variables:           [VARIABLE_CAPACITY]Step_Variable,
-	var_list_items:      [VAR_LIST_ITEM_CAPACITY]lex_evaluator.Host_Value,
+	variables:      [VARIABLE_CAPACITY]Step_Variable,
+	var_list_items: [VAR_LIST_ITEM_CAPACITY]lex_evaluator.Host_Value,
 	var_list_item_count: int,
 
-	strings:             [STRING_POOL_BYTES]u8,
-	string_used:         int,
+	strings:     [STRING_POOL_BYTES]u8,
+	string_used: int,
 
-	tables:              [TABLE_POOL_CAPACITY]Step_Table,
-	conditions:          [CONDITION_CAPACITY]Step_Condition,
-	condition_count:     int,
+	tables:     [TABLE_POOL_CAPACITY]Step_Table,
+	conditions: [CONDITION_CAPACITY]Step_Condition,
+	condition_count: int,
 
 	// Per-line parser and evaluator working storage (kept in session, never on stack).
-	tree:                lex_parser.Syntax_Tree,
-	tree_buffers:        lex_parser.Console_Tree_Buffers,
-	evaluation:          lex_evaluator.Evaluation,
-	eval_buffers:        lex_evaluator.Console_Eval_Buffers,
-	call_result:         Step_Call_Result,
+	tree:         lex_parser.Syntax_Tree,
+	tree_buffers: lex_parser.Console_Tree_Buffers,
+	evaluation:   lex_evaluator.Evaluation,
+	eval_buffers: lex_evaluator.Console_Eval_Buffers,
+	call_result:  Step_Call_Result,
 
 	// Active step transient fields accessed by evaluation host callbacks.
-	transport:           Step_Transport,
-	step_start_ms:       u64,
-	step_calls_made:     int,
+	transport:       Step_Transport,
+	step_start_ms:   u64,
+	step_calls_made: int,
 	step_records_added:  int,
 	active_refusal:      Step_Refusal,
 	refused_command:     [128]u8,
@@ -281,10 +281,10 @@ Step_Session :: struct {
 // and step time bound.
 session_init :: proc "contextless" (session: ^Step_Session, grant_serial: u64 = 0, act_log_capacity := ACT_LOG_CAPACITY, time_bound_ms := STEP_TIME_BOUND_MS) {
 	intrinsics.mem_zero(session, size_of(Step_Session))
-	session.grant_serial = grant_serial
+	session.grant_serial     = grant_serial
 	session.act_log_capacity = clamp(act_log_capacity, 0, ACT_LOG_CAPACITY)
-	session.time_bound_ms = time_bound_ms > 0 ? time_bound_ms : STEP_TIME_BOUND_MS
-	session.last_act_hash = wide_grants.GENESIS_PREVIOUS_HASH
+	session.time_bound_ms    = time_bound_ms > 0 ?time_bound_ms: STEP_TIME_BOUND_MS
+	session.last_act_hash    = wide_grants.GENESIS_PREVIOUS_HASH
 }
 
 // session_reset_bindings clears all persistent variable bindings, string pool,
@@ -294,10 +294,12 @@ session_reset_bindings :: proc "contextless" (session: ^Step_Session) {
 	for &v in session.variables {
 		v = {}
 	}
+
 	session.var_list_item_count = 0
-	session.string_used = 0
+	session.string_used         = 0
+
 	for &tbl in session.tables {
-		tbl.used = false
+		tbl.used   = false
 		tbl.pinned = false
 	}
 }
@@ -366,8 +368,8 @@ append_act_record :: proc "contextless" (session: ^Step_Session, now_ms: u64, ki
 	}
 	rec.record_hash = digest
 	session.act_log[session.act_log_count] = rec
-	session.act_log_count += 1
-	session.last_act_hash = digest
+	session.act_log_count      += 1
+	session.last_act_hash       = digest
 	session.step_records_added += 1
 	return true
 }
@@ -386,7 +388,7 @@ validate_line_text :: proc "contextless" (line: string) -> Step_Refusal {
 	if len(line) > STEP_LINE_BYTES {
 		return .Line_Too_Long
 	}
-	if agent_bridge.validate_lex_line(transmute([]u8)line) != .None {
+	if agent_bridge.validate_lex_line(transmute([]u8) line) != .None {
 		return .Invalid_Line
 	}
 	return .None
@@ -426,21 +428,23 @@ intern_string :: proc "contextless" (session: ^Step_Session, s: string) -> (offs
 @(private = "file")
 alloc_table_slot :: proc "contextless" (session: ^Step_Session) -> (index: int, ok: bool) {
 	// Prefer a free slot first.
-	for i in 0 ..< len(session.tables) {
+	for i in 0..<len(session.tables) {
 		if !session.tables[i].used {
 			intrinsics.mem_zero(&session.tables[i], size_of(Step_Table))
 			session.tables[i].used = true
 			return i, true
 		}
 	}
+
 	// Reclaim an unpinned slot from an earlier completed step if needed.
-	for i in 0 ..< len(session.tables) {
+	for i in 0..<len(session.tables) {
 		if !session.tables[i].pinned {
 			intrinsics.mem_zero(&session.tables[i], size_of(Step_Table))
 			session.tables[i].used = true
 			return i, true
 		}
 	}
+
 	return -1, false
 }
 
@@ -449,6 +453,7 @@ recompute_pinned_tables :: proc "contextless" (session: ^Step_Session) {
 	for &tbl in session.tables {
 		tbl.pinned = false
 	}
+
 	for &v in session.variables {
 		if !v.used {
 			continue
@@ -489,18 +494,21 @@ is_ident :: proc "contextless" (s: string) -> bool {
 	if len(s) == 0 || s[0] < 'a' || s[0] > 'z' {
 		return false
 	}
-	for c in transmute([]u8)s {
+
+	for c in transmute([]u8) s {
 		if !is_ident_char(c) {
 			return false
 		}
 	}
+
 	return true
 }
 
 @(private = "file")
 split_service_export :: proc "contextless" (name: string) -> (service, export: string, ok: bool) {
 	dot := -1
-	for i in 0 ..< len(name) {
+
+	for i in 0..<len(name) {
 		if name[i] == '.' {
 			if dot >= 0 {
 				return "", "", false
@@ -508,11 +516,12 @@ split_service_export :: proc "contextless" (name: string) -> (service, export: s
 			dot = i
 		}
 	}
+
 	if dot <= 0 || dot + 1 >= len(name) {
 		return "", "", false
 	}
 	service = name[:dot]
-	export = name[dot + 1:]
+	export  = name[dot + 1:]
 	if !is_ident(service) || !is_ident(export) {
 		return "", "", false
 	}
@@ -535,13 +544,14 @@ variable_find :: proc "contextless" (session: ^Step_Session, name: string) -> ^S
 			return &v
 		}
 	}
+
 	return nil
 }
 
 @(private = "file")
 host_name_value :: proc "contextless" (data: rawptr, name: string) -> (value: lex_evaluator.Host_Value, ok: bool) {
 	session := (^Step_Session)(data)
-	v := variable_find(session, name)
+	v       := variable_find(session, name)
 	if v == nil {
 		set_refusal(session, .Evaluation_Refused, name)
 		return {}, false
@@ -588,7 +598,7 @@ host_command_find :: proc "contextless" (data: rawptr, name: string) -> (sig: le
 	// isolate, revoke, lock, unlock) or any export outside READ_ONLY_EXPORTS
 	// is refused immediately with No_Grant and zero dialog.
 	service, export, valid_pair := split_service_export(name)
-	if !valid_pair || !agent_bridge.lex_export_is_read_only(transmute([]u8)service, transmute([]u8)export) {
+	if !valid_pair || !agent_bridge.lex_export_is_read_only(transmute([]u8) service, transmute([]u8) export) {
 		set_refusal(session, .No_Grant, name)
 		return {}, false
 	}
@@ -597,10 +607,12 @@ host_command_find :: proc "contextless" (data: rawptr, name: string) -> (sig: le
 		parameter_count = lex_parser.ARGUMENT_CAPACITY,
 		untyped         = true,
 	}
-	for i in 0 ..< lex_parser.ARGUMENT_CAPACITY {
+
+	for i in 0..<lex_parser.ARGUMENT_CAPACITY {
 		sig.optional[i] = true
-		sig.kinds[i] = .None
+		sig.kinds[i]    = .None
 	}
+
 	return sig, true
 }
 
@@ -618,9 +630,10 @@ parse_int64 :: proc "contextless" (s: string) -> (val: i64, ok: bool) {
 	if idx >= len(s) {
 		return 0, false
 	}
-	limit := neg ? u64(max(i64)) + 1 : u64(max(i64))
+	limit   := neg ?u64(max(i64)) + 1: u64(max(i64))
 	acc: u64 = 0
-	for ; idx < len(s); idx += 1 {
+
+	for; idx < len(s); idx += 1 {
 		c := s[idx]
 		if c < '0' || c > '9' {
 			return 0, false
@@ -631,6 +644,7 @@ parse_int64 :: proc "contextless" (s: string) -> (val: i64, ok: bool) {
 		}
 		acc = acc * 10 + digit
 	}
+
 	if neg {
 		if acc == u64(max(i64)) + 1 {
 			return min(i64), true
@@ -642,8 +656,8 @@ parse_int64 :: proc "contextless" (s: string) -> (val: i64, ok: bool) {
 
 @(private = "file")
 host_condition_value :: proc "contextless" (data: rawptr, evaluation: ^lex_evaluator.Evaluation, command_name: string, before: []lex_evaluator.Host_Value, node: lex_parser.Node_Index) -> (value: lex_evaluator.Host_Value, ok: bool) {
-	_ = command_name
-	_ = before
+	_        = command_name
+	_        = before
 	session := (^Step_Session)(data)
 	if session.condition_count >= len(session.conditions) {
 		set_refusal(session, .Evaluation_Refused, "where")
@@ -678,7 +692,7 @@ host_condition_value :: proc "contextless" (data: rawptr, evaluation: ^lex_evalu
 	cond := &session.conditions[session.condition_count]
 	cond^ = {}
 	cond.field_len = u8(copy(cond.field[:], head.field))
-	cond.op = op
+	cond.op        = op
 
 	// Evaluate the RHS expression directly via lex_evaluator (supports literals,
 	// variables, arithmetic, and read-only calls; forbids unauthorized calls!).
@@ -691,7 +705,7 @@ host_condition_value :: proc "contextless" (data: rawptr, evaluation: ^lex_evalu
 				member := lex_parser.node_text(evaluation.tree, rhs_node)
 				if len(member) > 0 && len(member) <= RESULT_CELL_BYTES {
 					cond.is_integer = false
-					cond.text_len = u8(copy(cond.text_val[:], member))
+					cond.text_len   = u8(copy(cond.text_val[:], member))
 					idx := session.condition_count
 					session.condition_count += 1
 					return {kind = .Integer, integer = i64(idx)}, true
@@ -703,7 +717,7 @@ host_condition_value :: proc "contextless" (data: rawptr, evaluation: ^lex_evalu
 	}
 	switch rhs_val.kind {
 	case .Integer:
-		cond.is_integer = true
+		cond.is_integer  = true
 		cond.integer_val = rhs_val.integer
 	case .Text:
 		if len(rhs_val.text) > RESULT_CELL_BYTES {
@@ -711,10 +725,10 @@ host_condition_value :: proc "contextless" (data: rawptr, evaluation: ^lex_evalu
 			return {}, false
 		}
 		cond.is_integer = false
-		cond.text_len = u8(copy(cond.text_val[:], rhs_val.text))
+		cond.text_len   = u8(copy(cond.text_val[:], rhs_val.text))
 	case .Boolean:
 		cond.is_integer = false
-		b := rhs_val.integer != 0 ? "true" : "false"
+		b := rhs_val.integer != 0 ?"true": "false"
 		cond.text_len = u8(copy(cond.text_val[:], b))
 	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set, .Described:
 		set_refusal(session, .Invalid_Argument, "where")
@@ -747,7 +761,8 @@ host_values_add :: proc "contextless" (data: rawptr, left, right: lex_evaluator.
 @(private = "file")
 compare_strings :: proc "contextless" (a, b: string) -> int {
 	n := min(len(a), len(b))
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		if a[i] < b[i] {
 			return -1
 		}
@@ -755,6 +770,7 @@ compare_strings :: proc "contextless" (a, b: string) -> int {
 			return 1
 		}
 	}
+
 	if len(a) < len(b) {
 		return -1
 	}
@@ -810,22 +826,23 @@ cell_matches :: proc "contextless" (cell: ^Step_Cell, cond: ^Step_Condition) -> 
 
 @(private = "file")
 table_find_column :: proc "contextless" (tbl: ^Step_Table, name: string) -> int {
-	for c in 0 ..< tbl.column_count {
+	for c in 0..<tbl.column_count {
 		if string(tbl.columns[c][:tbl.column_lens[c]]) == name {
 			return c
 		}
 	}
+
 	return -1
 }
 
 @(private = "file")
 table_copy_schema :: proc "contextless" (dst, src: ^Step_Table) {
-	dst.is_record = false
-	dst.name = src.name
-	dst.name_count = src.name_count
+	dst.is_record    = false
+	dst.name         = src.name
+	dst.name_count   = src.name_count
 	dst.column_count = src.column_count
-	dst.columns = src.columns
-	dst.column_lens = src.column_lens
+	dst.columns      = src.columns
+	dst.column_lens  = src.column_lens
 	dst.column_kinds = src.column_kinds
 	dst.column_units = src.column_units
 }
@@ -833,7 +850,8 @@ table_copy_schema :: proc "contextless" (dst, src: ^Step_Table) {
 @(private = "file")
 table_copy_row :: proc "contextless" (dst: ^Step_Table, dst_row: int, src: ^Step_Table, src_row: int) {
 	cols := src.column_count
-	for c in 0 ..< cols {
+
+	for c in 0..<cols {
 		dst.cells[dst_row * cols + c] = src.cells[src_row * cols + c]
 	}
 }
@@ -890,18 +908,21 @@ run_builtin_helper :: proc "contextless" (session: ^Step_Session, name: string, 
 		table_copy_schema(dst, src)
 		n := int(min(args[1].integer, i64(src.row_count)))
 		if name == "first" {
-			for r in 0 ..< n {
+			for r in 0..<n {
 				table_copy_row(dst, r, src, r)
 			}
-			dst.row_count = n
+
+			dst.row_count  = n
 			dst.total_rows = n
 		} else {
 			out_r := 0
-			for r in n ..< src.row_count {
+
+			for r in n..<src.row_count {
 				table_copy_row(dst, out_r, src, r)
 				out_r += 1
 			}
-			dst.row_count = out_r
+
+			dst.row_count  = out_r
 			dst.total_rows = out_r
 		}
 		return {kind = .Table, integer = i64(dst_idx)}, true
@@ -911,14 +932,14 @@ run_builtin_helper :: proc "contextless" (session: ^Step_Session, name: string, 
 			set_refusal(session, .Invalid_Argument, name)
 			return {}, false
 		}
-		src := session_table(session, int(args[0].integer))
+		src      := session_table(session, int(args[0].integer))
 		cond_idx := int(args[1].integer)
 		if src == nil || cond_idx < 0 || cond_idx >= session.condition_count {
 			set_refusal(session, .Invalid_Argument, name)
 			return {}, false
 		}
 		cond := &session.conditions[cond_idx]
-		col := table_find_column(src, string(cond.field[:cond.field_len]))
+		col  := table_find_column(src, string(cond.field[:cond.field_len]))
 		if col < 0 {
 			set_refusal(session, .Invalid_Argument, name)
 			return {}, false
@@ -930,13 +951,15 @@ run_builtin_helper :: proc "contextless" (session: ^Step_Session, name: string, 
 		dst := &session.tables[dst_idx]
 		table_copy_schema(dst, src)
 		out_r := 0
-		for r in 0 ..< src.row_count {
+
+		for r in 0..<src.row_count {
 			if cell_matches(&src.cells[r * src.column_count + col], cond) {
 				table_copy_row(dst, out_r, src, r)
 				out_r += 1
 			}
 		}
-		dst.row_count = out_r
+
+		dst.row_count  = out_r
 		dst.total_rows = out_r
 		return {kind = .Table, integer = i64(dst_idx)}, true
 
@@ -962,17 +985,20 @@ run_builtin_helper :: proc "contextless" (session: ^Step_Session, name: string, 
 		dst := &session.tables[dst_idx]
 		table_copy_schema(dst, src)
 		order: [RESULT_ROW_CAPACITY]int
-		for r in 0 ..< src.row_count {
+
+		for r in 0..<src.row_count {
 			order[r] = r
 		}
+
 		// Insertion sort (stable, bounded by RESULT_ROW_CAPACITY = 64).
-		for i in 1 ..< src.row_count {
-			key_row := order[i]
+		for i in 1..<src.row_count {
+			key_row  := order[i]
 			key_cell := &src.cells[key_row * src.column_count + col]
-			j := i - 1
+			j        := i - 1
+
 			for j >= 0 {
 				cur_cell := &src.cells[order[j] * src.column_count + col]
-				greater := false
+				greater  := false
 				if cur_cell.has_integer && key_cell.has_integer {
 					greater = cur_cell.integer > key_cell.integer
 				} else {
@@ -984,12 +1010,15 @@ run_builtin_helper :: proc "contextless" (session: ^Step_Session, name: string, 
 				order[j + 1] = order[j]
 				j -= 1
 			}
+
 			order[j + 1] = key_row
 		}
-		for r in 0 ..< src.row_count {
+
+		for r in 0..<src.row_count {
 			table_copy_row(dst, r, src, order[r])
 		}
-		dst.row_count = src.row_count
+
+		dst.row_count  = src.row_count
 		dst.total_rows = src.row_count
 		return {kind = .Table, integer = i64(dst_idx)}, true
 
@@ -1009,7 +1038,8 @@ run_builtin_helper :: proc "contextless" (session: ^Step_Session, name: string, 
 			return {}, false
 		}
 		items: [RESULT_ROW_CAPACITY]lex_evaluator.Host_Value
-		for r in 0 ..< src.row_count {
+
+		for r in 0..<src.row_count {
 			cell := &src.cells[r * src.column_count + col]
 			if cell.has_integer {
 				items[r] = {kind = .Integer, integer = cell.integer}
@@ -1022,6 +1052,7 @@ run_builtin_helper :: proc "contextless" (session: ^Step_Session, name: string, 
 				items[r] = {kind = .Text, text = string(session.strings[off:off + ln])}
 			}
 		}
+
 		first := lex_evaluator.list_items_add_host(&session.evaluation, items[:src.row_count]) or {
 			set_refusal(session, .Evaluation_Refused, name)
 			return {}, false
@@ -1041,7 +1072,7 @@ host_call_run :: proc "contextless" (data: rawptr, name: string, arguments: []le
 
 	// Defense in depth: re-verify read-only allowlist at execution border.
 	service, export, valid_pair := split_service_export(name)
-	if !valid_pair || !agent_bridge.lex_export_is_read_only(transmute([]u8)service, transmute([]u8)export) {
+	if !valid_pair || !agent_bridge.lex_export_is_read_only(transmute([]u8) service, transmute([]u8) export) {
 		set_refusal(session, .No_Grant, name)
 		return {}, false
 	}
@@ -1058,12 +1089,15 @@ host_call_run :: proc "contextless" (data: rawptr, name: string, arguments: []le
 
 	// Strip trailing omitted optional arguments (.None).
 	effective := len(arguments)
+
 	for effective > 0 && arguments[effective - 1].kind == .None {
 		effective -= 1
 	}
+
 	args_buf: [lex_parser.ARGUMENT_CAPACITY]Step_Arg
 	member_bufs: [lex_parser.ARGUMENT_CAPACITY][RESULT_NAME_BYTES + 1]u8
-	for i in 0 ..< effective {
+
+	for i in 0..<effective {
 		arg := arguments[i]
 		switch arg.kind {
 		case .Integer:
@@ -1079,7 +1113,7 @@ host_call_run :: proc "contextless" (data: rawptr, name: string, arguments: []le
 				return {}, false
 			}
 			member_bufs[i][0] = '.'
-			copied := copy(member_bufs[i][1:], member_name)
+			copied     := copy(member_bufs[i][1:], member_name)
 			args_buf[i] = {kind = .Member, text = string(member_bufs[i][:1 + copied])}
 		case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set, .Described:
 			set_refusal(session, .Invalid_Argument, name)
@@ -1088,7 +1122,7 @@ host_call_run :: proc "contextless" (data: rawptr, name: string, arguments: []le
 	}
 
 	// Fail-closed: record the export call in the BLAKE3 act chain BEFORE executing it.
-	call_detail_0 := hash_head_u64(transmute([]u8)name)
+	call_detail_0 := hash_head_u64(transmute([]u8) name)
 	call_detail_1 := (session.step_serial << 16) | u64(session.step_calls_made + 1)
 	if !append_act_record(session, clock_now(session), .Call_Made, call_detail_0, call_detail_1) {
 		set_refusal(session, .Act_Log_Full, name)
@@ -1121,16 +1155,16 @@ host_call_run :: proc "contextless" (data: rawptr, name: string, arguments: []le
 			return {}, false
 		}
 		tbl := &session.tables[tbl_idx]
-		tbl.is_record = res.kind == .Record
-		tbl.row_count = clamp(tbl.row_count, 0, RESULT_ROW_CAPACITY)
+		tbl.is_record    = res.kind == .Record
+		tbl.row_count    = clamp(tbl.row_count, 0, RESULT_ROW_CAPACITY)
 		tbl.column_count = clamp(tbl.column_count, 0, RESULT_COLUMN_CAPACITY)
-		return {kind = res.kind == .Record ? .Record : .Table, integer = i64(tbl_idx)}, true
+		return {kind = res.kind == .Record ? .Record: .Table, integer = i64(tbl_idx)}, true
 	case .Integer:
 		session.tables[tbl_idx].used = false
 		return {kind = .Integer, integer = res.integer}, true
 	case .Boolean:
 		session.tables[tbl_idx].used = false
-		return {kind = .Boolean, integer = res.boolean ? 1 : 0}, true
+		return {kind = .Boolean, integer = res.boolean ?1: 0}, true
 	case .Text, .Enum_Member:
 		session.tables[tbl_idx].used = false
 		s := string(res.text[:clamp(res.text_count, 0, len(res.text))])
@@ -1193,8 +1227,9 @@ bind_variable :: proc "contextless" (session: ^Step_Session, name: string, value
 		}
 		first := session.var_list_item_count
 		saved_string_used := session.string_used
+
 		for vm_item, idx in items {
-			stored := lex_evaluator.value_to_host(&session.evaluation, vm_item)
+			stored         := lex_evaluator.value_to_host(&session.evaluation, vm_item)
 			stored.vm_value = {}
 			if stored.kind == .Text {
 				off, ln, ok := intern_string(session, stored.text)
@@ -1206,6 +1241,7 @@ bind_variable :: proc "contextless" (session: ^Step_Session, name: string, value
 			}
 			session.var_list_items[first + idx] = stored
 		}
+
 		session.var_list_item_count += len(items)
 		slot^ = {
 			used       = true,
@@ -1229,7 +1265,7 @@ write_i64 :: proc "contextless" (dst: []u8, pos: ^int, value: i64) {
 	v := value
 	if v < 0 {
 		dst[pos^] = '-'
-		pos^ += 1
+		pos^     += 1
 		if v == min(i64) {
 			write_str(dst, pos, "9223372036854775808")
 			return
@@ -1240,17 +1276,18 @@ write_i64 :: proc "contextless" (dst: []u8, pos: ^int, value: i64) {
 	count := 0
 	if v == 0 {
 		digits[0] = '0'
-		count = 1
+		count     = 1
 	} else {
 		for v > 0 {
 			digits[count] = u8('0' + (v % 10))
-			v /= 10
+			v     /= 10
 			count += 1
 		}
 	}
+
 	for i := count - 1; i >= 0 && pos^ < len(dst); i -= 1 {
 		dst[pos^] = digits[i]
-		pos^ += 1
+		pos^     += 1
 	}
 }
 
@@ -1262,7 +1299,7 @@ write_str :: proc "contextless" (dst: []u8, pos: ^int, s: string) {
 	room := len(dst) - pos^
 	take := len(s)
 	if take > room {
-		take = text_encoding.complete_characters(transmute([]u8)s[:room])
+		take = text_encoding.complete_characters(transmute([]u8) s[:room])
 	}
 	if take > 0 {
 		copy(dst[pos^:pos^ + take], s[:take])
@@ -1272,15 +1309,15 @@ write_str :: proc "contextless" (dst: []u8, pos: ^int, s: string) {
 
 @(private = "file")
 summarize_value :: proc "contextless" (session: ^Step_Session, value: lex_evaluator.Host_Value, out: ^Line_Outcome) {
-	out.kind = value.kind
-	out.integer = value.integer
+	out.kind        = value.kind
+	out.integer     = value.integer
 	out.table_index = -1
 	pos := 0
 	switch value.kind {
 	case .Integer:
 		write_i64(out.summary[:], &pos, value.integer)
 	case .Boolean:
-		write_str(out.summary[:], &pos, value.integer != 0 ? "true" : "false")
+		write_str(out.summary[:], &pos, value.integer != 0 ?"true": "false")
 	case .Text:
 		write_str(out.summary[:], &pos, value.text)
 	case .Table, .Record:
@@ -1297,6 +1334,7 @@ summarize_value :: proc "contextless" (session: ^Step_Session, value: lex_evalua
 	case .List:
 		items := lex_evaluator.list_items_of(&session.evaluation, value.vm_value)
 		write_str(out.summary[:], &pos, "[")
+
 		for vm_item, idx in items {
 			if idx > 0 {
 				write_str(out.summary[:], &pos, ", ")
@@ -1310,13 +1348,14 @@ summarize_value :: proc "contextless" (session: ^Step_Session, value: lex_evalua
 			case .Integer:
 				write_i64(out.summary[:], &pos, item.integer)
 			case .Boolean:
-				write_str(out.summary[:], &pos, item.integer != 0 ? "true" : "false")
+				write_str(out.summary[:], &pos, item.integer != 0 ?"true": "false")
 			case .Text:
 				write_str(out.summary[:], &pos, item.text)
 			case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set, .Described:
 				write_str(out.summary[:], &pos, "?")
 			}
 		}
+
 		write_str(out.summary[:], &pos, "]")
 	case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set, .Described:
 		write_str(out.summary[:], &pos, "ok")
@@ -1337,20 +1376,21 @@ step_run :: proc "contextless" (session: ^Step_Session, lines: []string, transpo
 		outcome.refusal = .Too_Many_Lines
 		return outcome
 	}
+
 	for line, idx in lines {
 		validate_line_text(line) or r {
-			outcome.refusal = r
+			outcome.refusal     = r
 			outcome.failed_line = idx + 1
 			return outcome
 		}
 	}
 
-	session.transport = transport
-	session.step_serial += 1
-	session.step_start_ms = clock_now(session)
+	session.transport       = transport
+	session.step_serial    += 1
+	session.step_start_ms   = clock_now(session)
 	session.step_calls_made = 0
 	session.step_records_added = 0
-	session.condition_count = 0
+	session.condition_count    = 0
 
 	// Fail-closed: record the step start before executing line 1.
 	step_hash_word := u64(len(lines)) | (session.step_serial << 16)
@@ -1360,37 +1400,38 @@ step_run :: proc "contextless" (session: ^Step_Session, lines: []string, transpo
 	}
 
 	host := lex_evaluator.Evaluation_Host {
-		data            = session,
-		name_value      = host_name_value,
-		command_find    = host_command_find,
-		call_run        = host_call_run,
+		data         = session,
+		name_value   = host_name_value,
+		command_find = host_command_find,
+		call_run     = host_call_run,
 		condition_value = host_condition_value,
 		values_add      = host_values_add,
 	}
 
 	summary_bytes_used := 0
+
 	for line, idx in lines {
 		line_num := idx + 1
 		if time_expired(session) {
-			outcome.refusal = .Time_Bound_Exceeded
+			outcome.refusal     = .Time_Bound_Exceeded
 			outcome.failed_line = line_num
-			outcome.calls_made = session.step_calls_made
+			outcome.calls_made  = session.step_calls_made
 			outcome.act_records_written = session.step_records_added
 			return outcome
 		}
 
 		// Fail-closed: record each line in the BLAKE3 act chain before parsing/evaluating it.
-		line_detail_0 := hash_head_u64(transmute([]u8)line)
+		line_detail_0 := hash_head_u64(transmute([]u8) line)
 		line_detail_1 := (session.step_serial << 16) | u64(line_num)
 		if !append_act_record(session, clock_now(session), .Call_Made, line_detail_0, line_detail_1) {
-			outcome.refusal = .Act_Log_Full
+			outcome.refusal     = .Act_Log_Full
 			outcome.failed_line = line_num
-			outcome.calls_made = session.step_calls_made
+			outcome.calls_made  = session.step_calls_made
 			outcome.act_records_written = session.step_records_added
 			return outcome
 		}
 
-		session.active_refusal = .None
+		session.active_refusal      = .None
 		session.refused_command_len = 0
 
 		// Parse line natively with Lex v2 (handles `|>` pipes directly).
@@ -1403,18 +1444,18 @@ step_run :: proc "contextless" (session: ^Step_Session, lines: []string, transpo
 				outcome.refusal = .Parse_Refused
 			}
 			outcome.failed_line = line_num
-			outcome.calls_made = session.step_calls_made
+			outcome.calls_made  = session.step_calls_made
 			outcome.act_records_written = session.step_records_added
 			return outcome
 		}
 
 		lex_evaluator.evaluation_start(&session.evaluation, &session.tree, .Console, host, &session.eval_buffers, eval_budget)
 		val := lex_evaluator.line_force(&session.evaluation) or {
-			outcome.refusal = session.active_refusal != .None ? session.active_refusal : .Evaluation_Refused
+			outcome.refusal     = session.active_refusal != .None ?session.active_refusal: .Evaluation_Refused
 			outcome.failed_line = line_num
-			outcome.calls_made = session.step_calls_made
+			outcome.calls_made  = session.step_calls_made
 			outcome.act_records_written = session.step_records_added
-			outcome.refused_command = session.refused_command
+			outcome.refused_command     = session.refused_command
 			outcome.refused_command_len = session.refused_command_len
 			return outcome
 		}
@@ -1423,13 +1464,13 @@ step_run :: proc "contextless" (session: ^Step_Session, lines: []string, transpo
 		line_out^ = {line_index = line_num, table_index = -1}
 		if len(session.tree.assigned_name) > 0 {
 			bind_variable(session, session.tree.assigned_name, val) or bind_err {
-				outcome.refusal = bind_err
+				outcome.refusal     = bind_err
 				outcome.failed_line = line_num
-				outcome.calls_made = session.step_calls_made
+				outcome.calls_made  = session.step_calls_made
 				outcome.act_records_written = session.step_records_added
 				return outcome
 			}
-			line_out.assigned = true
+			line_out.assigned     = true
 			line_out.assigned_len = u8(copy(line_out.assigned_buf[:], session.tree.assigned_name))
 		}
 		summarize_value(session, val, line_out)
@@ -1444,7 +1485,7 @@ step_run :: proc "contextless" (session: ^Step_Session, lines: []string, transpo
 		outcome.line_count += 1
 	}
 
-	outcome.ok = true
+	outcome.ok         = true
 	outcome.calls_made = session.step_calls_made
 	outcome.act_records_written = session.step_records_added
 	return outcome

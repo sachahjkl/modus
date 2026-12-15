@@ -33,7 +33,7 @@ processor_time_budget_enforces_strict_sibling_isolation :: proc(t: ^testing.T) {
 	testing.expect_value(t, reclaim_from_child(nil, nil), Work_Accounting_Refusal.Bad_Value)
 
 	parent := processor_budget_init(PROCESSOR_PERIOD_MICROSECONDS, 10)
-	_, ref = divide_to_child(&parent, 0)
+	_, ref  = divide_to_child(&parent, 0)
 	testing.expect_value(t, ref, Work_Accounting_Refusal.Bad_Value)
 	_, ref = divide_to_child(&parent, PROCESSOR_PERIOD_MICROSECONDS + 1)
 	testing.expect_value(t, ref, Work_Accounting_Refusal.Insufficient_Budget)
@@ -76,7 +76,7 @@ processor_time_budget_enforces_strict_sibling_isolation :: proc(t: ^testing.T) {
 	testing.expect_value(t, child_b.allowance_us, u64(0))
 
 	// Overflow guard on total_us leaves budget unchanged.
-	near_max := Processor_Time_Budget{allowance_us = 100, used_us = 0, total_us = max(u64) - 5, period_index = 1}
+	near_max := Processor_Time_Budget {allowance_us = 100, used_us = 0, total_us = max(u64) - 5, period_index = 1}
 	testing.expect_value(t, charge_period(&near_max, 6, 1), Work_Accounting_Refusal.Overflow)
 	testing.expect_value(t, near_max.used_us, u64(0))
 	testing.expect_value(t, near_max.total_us, max(u64) - 5)
@@ -94,9 +94,10 @@ service_work_table_charges_pages_time_and_builds_report_rows :: proc(t: ^testing
 	testing.expect_value(t, charge_client_pages_and_time(table, 99, 1, 10, 0), Work_Accounting_Refusal.Not_Found)
 
 	// Fill table up to SERVICE_WORK_CAPACITY; duplicate and capacity+1 refused cleanly.
-	for i in 0 ..< SERVICE_WORK_CAPACITY {
+	for i in 0..<SERVICE_WORK_CAPACITY {
 		testing.expect_value(t, service_work_register(table, u64(i + 1), 16, 0, 1), Work_Accounting_Refusal.None)
 	}
+
 	testing.expect_value(t, table.count, SERVICE_WORK_CAPACITY)
 	testing.expect_value(t, service_work_register(table, 1, 16, 0, 1), Work_Accounting_Refusal.Duplicate_Connection)
 	testing.expect_value(t, service_work_register(table, u64(SERVICE_WORK_CAPACITY + 1), 16, 0, 1), Work_Accounting_Refusal.Capacity_Full)
@@ -132,7 +133,7 @@ service_work_table_charges_pages_time_and_builds_report_rows :: proc(t: ^testing
 	testing.expect_value(t, row_ref, Work_Accounting_Refusal.Bad_Value)
 	_, row_ref = process_work_report_row_of("012345678901234567890123456789012", snap)
 	testing.expect_value(t, row_ref, Work_Accounting_Refusal.Bad_Value)
-	_, row_ref = process_work_report_row_of("storage", Client_Work_Snapshot{})
+	_, row_ref = process_work_report_row_of("storage", Client_Work_Snapshot {})
 	testing.expect_value(t, row_ref, Work_Accounting_Refusal.Bad_Value)
 
 	row, ok_ref := process_work_report_row_of("storage", snap)
@@ -199,9 +200,10 @@ step_debt_scheduler_deterministic_fairness_and_zero_starvation :: proc(t: ^testi
 	testing.expect_value(t, step_debt_record_duration(sched, 30, max(u64)), Work_Accounting_Refusal.Overflow)
 
 	// Capacity boundary: fill to STEP_DEBT_CAPACITY, refuse capacity+1.
-	for i in 3 ..< STEP_DEBT_CAPACITY {
+	for i in 3..<STEP_DEBT_CAPACITY {
 		testing.expect_value(t, step_debt_register(sched, u64(100 + i)), Work_Accounting_Refusal.None)
 	}
+
 	testing.expect_value(t, sched.count, STEP_DEBT_CAPACITY)
 	testing.expect_value(t, step_debt_register(sched, 9999), Work_Accounting_Refusal.Capacity_Full)
 	testing.expect_value(t, step_debt_remove(sched, 10), Work_Accounting_Refusal.None)

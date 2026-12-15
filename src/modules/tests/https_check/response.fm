@@ -5,13 +5,15 @@ icon_valid :: proc "contextless" (body: []u8) -> bool {
 	// An ICO has a six-byte header and a 16-byte entry per image.
 	if len(body) < 6 || string(body[:4]) != "\x00\x00\x01\x00" do return false
 	count := int(byte_order.read_u16_little_endian(body, 4))
-	end := 6 + 16 * count
+	end   := 6 + 16 * count
 	if count == 0 || end > len(body) do return false
-	for index in 0 ..< count {
-		entry := 6 + 16 * index
-		size := int(byte_order.read_u32_little_endian(body, entry + 8))
+
+	for index in 0..<count {
+		entry  := 6 + 16 * index
+		size   := int(byte_order.read_u32_little_endian(body, entry + 8))
 		offset := int(byte_order.read_u32_little_endian(body, entry + 12))
 		if size == 0 || offset < end || offset > len(body) || size > len(body) - offset do return false
 	}
+
 	return true
 }

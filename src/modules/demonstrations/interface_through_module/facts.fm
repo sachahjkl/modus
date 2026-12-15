@@ -25,9 +25,9 @@ FULL_COUNT_FIELD_BYTES :: 32
 // One frame built through the module and with the package compiled in.
 @(log_fact = "interface_through_module: one frame of {records} draw records and {text_bytes} text bytes in {calls} element calls: {through_module} through the module, {compiled_in} with the package compiled in, the least of {builds}")
 Frame_Built :: struct {
-	records:        u64,
-	text_bytes:     u64,
-	calls:          u64,
+	records:    u64,
+	text_bytes: u64,
+	calls:      u64,
 	through_module: value_kinds.Time_In_Nanoseconds,
 	compiled_in:    value_kinds.Time_In_Nanoseconds,
 	builds:         u64,
@@ -77,5 +77,5 @@ Pixels_Differ :: struct {
 // full_count_field gives the Text field that says whether a count is the
 // count of the full frame.
 full_count_field :: proc "contextless" (full: bool) -> [FULL_COUNT_FIELD_BYTES]u8 {
-	return value_kinds.text_field(full ? "the count of the full frame" : "not the count of the full frame", FULL_COUNT_FIELD_BYTES)
+	return value_kinds.text_field(full ?"the count of the full frame": "not the count of the full frame", FULL_COUNT_FIELD_BYTES)
 }

@@ -17,97 +17,97 @@ Instruction :: distinct u32
 Opcode :: enum u8 {
 	Nop = 0,
 	// Moves & constants
-	Move,             // R[A] = R[B]
-	Load_None,        // R[A] = None
-	Load_Bool,        // R[A] = Bool(B != 0)
-	Load_Int_Imm,     // R[A] = i64(sBx)
-	Load_Const,       // R[A] = consts[Bx]
+	Move, // R[A] = R[B]
+	Load_None, // R[A] = None
+	Load_Bool, // R[A] = Bool(B != 0)
+	Load_Int_Imm, // R[A] = i64(sBx)
+	Load_Const, // R[A] = consts[Bx]
 	// Lexical environment & thunks
-	Get_Upval,        // R[A] = force(frame.env[Bx])
-	Get_Let,          // R[A] = force(frame.let_slots[Bx])
-	Let_Enter,        // allocate N thunks from let_descs[Bx]; Console mode forces left-to-right
+	Get_Upval, // R[A] = force(frame.env[Bx])
+	Get_Let, // R[A] = force(frame.let_slots[Bx])
+	Let_Enter, // allocate N thunks from let_descs[Bx]; Console mode forces left-to-right
 	// Arithmetic, boolean & comparisons
-	Neg,               // R[A] = -R[B]
-	Not,               // R[A] = !R[B] (strict Boolean)
-	Add,               // R[A] = R[B] + R[C]
-	Sub,               // R[A] = R[B] - R[C]
-	Mul,               // R[A] = R[B] * R[C]
-	Div,               // R[A] = R[B] / R[C]
-	Rem,               // R[A] = R[B] % R[C]
-	List_Concat,       // R[A] = R[B] ++ R[C] (List ++ List)
-	Flag_Set,          // R[A] = R[B] | R[C] (members and flag sets)
-	Eq,                // R[A] = (R[B] == R[C])
-	Neq,               // R[A] = (R[B] != R[C])
-	Lt,                // R[A] = (R[B] <  R[C])
-	Le,                // R[A] = (R[B] <= R[C])
-	Gt,                // R[A] = (R[B] >  R[C])
-	Ge,                // R[A] = (R[B] >= R[C])
+	Neg, // R[A] = -R[B]
+	Not, // R[A] = !R[B] (strict Boolean)
+	Add, // R[A] = R[B] + R[C]
+	Sub, // R[A] = R[B] - R[C]
+	Mul, // R[A] = R[B] * R[C]
+	Div, // R[A] = R[B] / R[C]
+	Rem, // R[A] = R[B] % R[C]
+	List_Concat, // R[A] = R[B] ++ R[C] (List ++ List)
+	Flag_Set, // R[A] = R[B] | R[C] (members and flag sets)
+	Eq, // R[A] = (R[B] == R[C])
+	Neq, // R[A] = (R[B] != R[C])
+	Lt, // R[A] = (R[B] <  R[C])
+	Le, // R[A] = (R[B] <= R[C])
+	Gt, // R[A] = (R[B] >  R[C])
+	Ge, // R[A] = (R[B] >= R[C])
 	// Control flow & short-circuit booleans
-	Jmp,               // ip += sBx
-	Jmp_If_False,      // if !bool(R[A]) -> ip += sBx (refuses non-Bool with Condition_Not_Boolean)
+	Jmp, // ip += sBx
+	Jmp_If_False, // if !bool(R[A]) -> ip += sBx (refuses non-Bool with Condition_Not_Boolean)
 	Jmp_If_False_Keep, // short-circuit &&: refuses non-Bool with Operator_Kinds(.Logical_And)
-	Jmp_If_True_Keep,  // short-circuit || / assert: if bool(R[A]) -> ip += sBx (refuses non-Bool)
-	Check_Bool,        // validate R[A] is Boolean (B = u8(Operator) for Operator_Kinds)
+	Jmp_If_True_Keep, // short-circuit || / assert: if bool(R[A]) -> ip += sBx (refuses non-Bool)
+	Check_Bool, // validate R[A] is Boolean (B = u8(Operator) for Operator_Kinds)
 	// Functions & calls
-	Closure,           // R[A] = Closure(protos[Bx], captured upvals)
-	Check_Call,        // validate R[A] is Function with B params before evaluating args
-	Call,              // R[A] = call R[A](R[A+1 .. A+B]) (fast positional)
-	Tail_Call,         // tail-call R[A](R[A+1 .. A+B]) (O(1) frame reuse)
-	Call_Builtin,      // R[A] = builtin B on args R[A+1 .. A+C]
-	Call_Site,         // R[A] = execute call_sites[Bx] (host commands, named args, console forms)
-	Ret,               // return R[A]
+	Closure, // R[A] = Closure(protos[Bx], captured upvals)
+	Check_Call, // validate R[A] is Function with B params before evaluating args
+	Call, // R[A] = call R[A](R[A+1 .. A+B]) (fast positional)
+	Tail_Call, // tail-call R[A](R[A+1 .. A+B]) (O(1) frame reuse)
+	Call_Builtin, // R[A] = builtin B on args R[A+1 .. A+C]
+	Call_Site, // R[A] = execute call_sites[Bx] (host commands, named args, console forms)
+	Ret, // return R[A]
 	// Records, destructuring, lists, comprehensions, matching & string interpolation
-	Make_Record,       // R[A] = Lazy_Record(record_descs[Bx]); Console forces fields in source order
-	Get_Field,         // R[A] = R[B].field_syms[C] (or Extra_Arg if C == 255)
-	Try_Get_Field,     // R[A] = try R[B].field_syms[C_or_extra], R[A+1] = Bool(found); refuses non-record R[B]
-	With,              // R[A] = R[B] with R[C] (strictly override-only; handles nested path patches)
-	Make_Rec_Comp,     // R[A] = record comprehension over list R[A] using comp_descs[Bx]
-	Destructure,       // destructure R[A] using pattern_descs[Bx] into frame.let_slots
-	Set_Let_Val,       // frame.let_slots[Bx] = forced_thunk(R[A])
-	Match_Eq,          // R[A] = Bool(match_literal_eq(R[B], R[C])) (never refuses on kind/unit mismatch)
-	Check_Rec_Shape,   // R[A+1] = Bool(R[A] matches record shape pat_descs[Bx])
-	Match_Bind_Field,  // frame.let_slots[pf.let_slot] = lazy_thunk(R[A], pf.sym) for pat_fields[Bx]
-	Match_Fail,        // refuse with No_Matching_Arm at node_idx
-	Refuse_Eval,       // refuse with Refusal(B) at node_idx (e.g. Literal_Path_Outside_With, Coalesce_Not_Field_Access)
-	List_Begin,        // push list scratch mark
-	List_Push,         // push R[A] onto list scratch (validates Console item kind)
-	List_End,          // R[A] = finalized List from scratch mark
-	Str_Begin,         // push interpolation scratch mark
-	Str_Push,          // validate & push formatted interpolation piece R[A]
-	Str_End,           // R[A] = concatenated interpolated Text in text_arena
+	Make_Record, // R[A] = Lazy_Record(record_descs[Bx]); Console forces fields in source order
+	Get_Field, // R[A] = R[B].field_syms[C] (or Extra_Arg if C == 255)
+	Try_Get_Field, // R[A] = try R[B].field_syms[C_or_extra], R[A+1] = Bool(found); refuses non-record R[B]
+	With, // R[A] = R[B] with R[C] (strictly override-only; handles nested path patches)
+	Make_Rec_Comp, // R[A] = record comprehension over list R[A] using comp_descs[Bx]
+	Destructure, // destructure R[A] using pattern_descs[Bx] into frame.let_slots
+	Set_Let_Val, // frame.let_slots[Bx] = forced_thunk(R[A])
+	Match_Eq, // R[A] = Bool(match_literal_eq(R[B], R[C])) (never refuses on kind/unit mismatch)
+	Check_Rec_Shape, // R[A+1] = Bool(R[A] matches record shape pat_descs[Bx])
+	Match_Bind_Field, // frame.let_slots[pf.let_slot] = lazy_thunk(R[A], pf.sym) for pat_fields[Bx]
+	Match_Fail, // refuse with No_Matching_Arm at node_idx
+	Refuse_Eval, // refuse with Refusal(B) at node_idx (e.g. Literal_Path_Outside_With, Coalesce_Not_Field_Access)
+	List_Begin, // push list scratch mark
+	List_Push, // push R[A] onto list scratch (validates Console item kind)
+	List_End, // R[A] = finalized List from scratch mark
+	Str_Begin, // push interpolation scratch mark
+	Str_Push, // validate & push formatted interpolation piece R[A]
+	Str_End, // R[A] = concatenated interpolated Text in text_arena
 	// Diagnostics & tracing
-	Assert_Fail,       // refuse with Assertion_Failed carrying Text R[A]
-	Trace,             // append Text R[A] to caller Trace_Log and mark eval.traced = true
+	Assert_Fail, // refuse with Assertion_Failed carrying Text R[A]
+	Trace, // append Text R[A] to caller Trace_Log and mark eval.traced = true
 	// Host & console special forms
-	Load_Global,       // R[A] = host.name_value(consts[Bx])
-	Refuse_Parse,      // emit Refusal.Text for partial-parse Refused AST node (node_idx = Bx)
+	Load_Global, // R[A] = host.name_value(consts[Bx])
+	Refuse_Parse, // emit Refusal.Text for partial-parse Refused AST node (node_idx = Bx)
 	// Wide 24-bit prefix operand for the immediately following instruction.
 	Extra_Arg,
 }
 
 // Fast built-in function identifiers for OP_CALL_BUILTIN.
 Builtin_Id :: enum u8 {
-	None         = 0,
-	Map          = 1,
-	Filter       = 2,
-	Fold         = 3,
-	Zip          = 4,
-	Fields       = 5,
-	Values       = 6,
-	Has          = 7,
-	Extend       = 8,
-	Merge_Deep   = 9,
+	None       = 0,
+	Map        = 1,
+	Filter     = 2,
+	Fold       = 3,
+	Zip        = 4,
+	Fields     = 5,
+	Values     = 6,
+	Has        = 7,
+	Extend     = 8,
+	Merge_Deep = 9,
 	From_Entries = 10,
-	Len          = 11,
-	At           = 12,
-	Slice        = 13,
-	Any          = 14,
-	All          = 15,
-	Flat_Map     = 16,
-	Unique       = 17,
-	Sort_By      = 18,
-	Split        = 19,
-	Join_Text    = 20,
+	Len       = 11,
+	At        = 12,
+	Slice     = 13,
+	Any       = 14,
+	All       = 15,
+	Flat_Map  = 16,
+	Unique    = 17,
+	Sort_By   = 18,
+	Split     = 19,
+	Join_Text = 20,
 	Starts_With  = 21,
 	Ends_With    = 22,
 	Contains     = 23,
@@ -273,25 +273,25 @@ Const_Kind :: enum u8 {
 }
 
 Const_Entry :: struct {
-	kind:     Const_Kind,
-	unit:     value_kinds.Integer_Unit, // For .Integer: optional typed unit.
-	pad:      u8,
-	offset:   u32, // For Text: source byte offset. For Sym/Member: u32(Sym_Id).
-	length:   u32, // For Text: byte length. For Member: u32(node_idx).
-	integer:  i64,
-	hash:     blake3.Hash,
+	kind:    Const_Kind,
+	unit:    value_kinds.Integer_Unit, // For .Integer: optional typed unit.
+	pad:     u8,
+	offset:  u32, // For Text: source byte offset. For Sym/Member: u32(Sym_Id).
+	length:  u32, // For Text: byte length. For Member: u32(node_idx).
+	integer: i64,
+	hash:    blake3.Hash,
 }
 
 // Per-parameter metadata stored on Proto for call-border kind/unit checking,
 // default filling, and inspection by manual/palette/callers.
 Function_Param_Meta :: struct {
-	name_sym:      lex_parser.Sym_Id,
-	kind_annot:    lex_parser.Param_Kind_Annot,
-	has_default:   bool,
-	is_pattern:    bool,
-	pad:           u8,
-	unit:          value_kinds.Integer_Unit,
-	pad2:          u16,
+	name_sym:    lex_parser.Sym_Id,
+	kind_annot:  lex_parser.Param_Kind_Annot,
+	has_default: bool,
+	is_pattern:  bool,
+	pad:         u8,
+	unit:        value_kinds.Integer_Unit,
+	pad2:        u16,
 	default_proto: u32,
 	node_idx:      lex_parser.Node_Index,
 }
@@ -324,12 +324,12 @@ Proto :: struct {
 	boxed_param_mask: u16, // Bit i set => parameter i is captured by an inner closure/thunk.
 	upval_start:      u32,
 	upval_count:      u16,
-	flags:            u16,
+	flags: u16,
 	// Parameter names, kind/unit annotations, defaults, and source spans.
-	params:           [lex_parser.ARGUMENT_CAPACITY]Function_Param_Meta,
-	node_idx:         lex_parser.Node_Index,
-	fn_open_off:      u32,
-	fn_arrow_end:     u32,
+	params:       [lex_parser.ARGUMENT_CAPACITY]Function_Param_Meta,
+	node_idx:     lex_parser.Node_Index,
+	fn_open_off:  u32,
+	fn_arrow_end: u32,
 }
 
 // Compiled `let` block descriptor: allocates `binding_count` thunks in
@@ -357,7 +357,7 @@ Record_Desc :: struct {
 // How a Call_Site resolves its callee.
 Call_Site_Callee :: enum u8 {
 	Host_Or_Builtin = 0, // Lookup in builtins (map/filter) then host.command_find.
-	Reg             = 1, // Callee value already evaluated in reg `callee_reg`.
+	Reg = 1, // Callee value already evaluated in reg `callee_reg`.
 }
 
 // Kind of one argument inside a Call_Site_Desc.
@@ -376,8 +376,8 @@ Call_Site_Arg :: struct {
 	is_member:   bool, // Direct .Member (for pre-validation against Enum param).
 	name_sym:    lex_parser.Sym_Id, // Parameter name for named args.
 	member_sym:  lex_parser.Sym_Id, // Member name for direct .Member args.
-	proto_id:    u32,  // Compiled expression proto for .Expr.
-	record_desc: u32,  // Record_Desc index when is_literal == true.
+	proto_id:    u32, // Compiled expression proto for .Expr.
+	record_desc: u32, // Record_Desc index when is_literal == true.
 	node_idx:    lex_parser.Node_Index, // Argument node (or Named_Argument node).
 	val_node:    lex_parser.Node_Index, // Inner value node (for Named_Argument / Literal / Member).
 }
@@ -393,17 +393,17 @@ Call_Site_Desc :: struct {
 	node_idx:        lex_parser.Node_Index,
 	args_start:      u32,
 	arg_count:       u16,
-	pad:             u16,
+	pad: u16,
 }
 
 // Compiled record destructuring or match record pattern field.
 Pattern_Field_Desc :: struct {
-	sym:           lex_parser.Sym_Id,
-	let_slot:      u16,
-	has_default:   bool,
-	kind_annot:    lex_parser.Param_Kind_Annot,
-	unit:          value_kinds.Integer_Unit,
-	pad:           u16,
+	sym:         lex_parser.Sym_Id,
+	let_slot:    u16,
+	has_default: bool,
+	kind_annot:  lex_parser.Param_Kind_Annot,
+	unit:        value_kinds.Integer_Unit,
+	pad:         u16,
 	default_proto: u32, // Relative proto_id in chunk when has_default == true.
 	node_idx:      lex_parser.Node_Index,
 }
@@ -414,8 +414,8 @@ Pattern_Desc :: struct {
 	as_let_slot:  u16,
 	fields_start: u32, // Slice into eval.pattern_fields[fields_start : fields_start + field_count].
 	field_count:  u16,
-	pad:          u16,
-	node_idx:     lex_parser.Node_Index,
+	pad:      u16,
+	node_idx: lex_parser.Node_Index,
 }
 
 // Compiled record comprehension descriptor (`{ for pat in iter [if cond]: key = val }`).
@@ -430,13 +430,13 @@ Comp_Desc :: struct {
 
 // Compiled bytecode chunk for one source file / console line.
 Chunk :: struct {
-	source:          string,
-	tree:            ^lex_parser.Syntax_Tree, // Retained for console Condition/Fact_Name/place lookup.
-	root_proto:      u32,
-	proto_start:     u32,
-	proto_count:     u32,
-	const_start:     u32,
-	const_count:     u32,
+	source:      string,
+	tree:        ^lex_parser.Syntax_Tree, // Retained for console Condition/Fact_Name/place lookup.
+	root_proto:  u32,
+	proto_start: u32,
+	proto_count: u32,
+	const_start: u32,
+	const_count: u32,
 	let_desc_start:  u32,
 	let_desc_count:  u32,
 	rec_desc_start:  u32,

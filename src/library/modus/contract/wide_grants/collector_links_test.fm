@@ -63,7 +63,7 @@ consumer_write :: proc "contextless" (user: rawptr, pair: u32, bytes: []u8) -> F
 	}
 	copy(consumer.taken[consumer.taken_count][:], bytes)
 	consumer.taken_count += 1
-	consumer.held += 1
+	consumer.held        += 1
 	return .Taken
 }
 
@@ -90,6 +90,7 @@ link_record_of :: proc(serial: u64) -> (record: [LINK_RECORD_SIZE]u8) {
 	for &value, index in record {
 		value = u8(serial * 3 + u64(index) + 7)
 	}
+
 	return record
 }
 
@@ -115,7 +116,7 @@ link_fixture_start :: proc(fixture: ^Link_Fixture) {
 
 @(private = "file")
 bytes_of :: proc(value: string) -> []u8 {
-	return transmute([]u8)value
+	return transmute([]u8) value
 }
 
 // Each refusal of a new source, first, with no link added: the tag 0 and
@@ -127,7 +128,7 @@ a_source_that_breaks_a_rule_opens_no_link :: proc(t: ^testing.T) {
 	fixture := (^Link_Fixture)(_rt.heap_alloc(size_of(Link_Fixture)))
 	defer _rt.heap_free(fixture)
 	link_fixture_start(fixture)
-	terms := link_terms(.Audit, 4, .Forward)
+	terms      := link_terms(.Audit, 4, .Forward)
 	_, refusal := link_open(&fixture.links, &fixture.store, 0, bytes_of("shop"), bytes_of("orders"), terms, LINK_RECORD_SIZE)
 	testing.expect_value(t, refusal, Space_Refusal.Space_Held)
 	_, refusal = link_open(&fixture.links, &fixture.store, 1, bytes_of("shop"), bytes_of("orders"), terms, LINK_RECORD_SIZE + 1)
@@ -136,9 +137,11 @@ a_source_that_breaks_a_rule_opens_no_link :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal, Space_Refusal.Wrong_Size)
 	_, refusal = link_open(&fixture.links, &fixture.store, 1, bytes_of(""), bytes_of("orders"), terms, LINK_RECORD_SIZE)
 	testing.expect_value(t, refusal, Space_Refusal.Bad_Name)
+
 	for &link in fixture.links.links {
 		testing.expect(t, !link.active)
 	}
+
 	first, opened := link_open(&fixture.links, &fixture.store, 1, bytes_of("shop"), bytes_of("orders"), terms, LINK_RECORD_SIZE)
 	testing.expect_value(t, opened, Space_Refusal.None)
 	testing.expect(t, first != nil && first.pair == .Waiting && first.state == .Open)
@@ -150,10 +153,12 @@ a_source_that_breaks_a_rule_opens_no_link :: proc(t: ^testing.T) {
 	// the space above and twelve more; the next one is refused.
 	names := string.["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]
 	#assert(len(names) + 1 + ACT_SPACES_RESERVED == 16)
+
 	for name, index in names {
 		_, each := link_open(&fixture.links, &fixture.store, u32(10 + index), bytes_of(name), bytes_of("log"), link_terms(.Keep, 4, .Keeps), LINK_RECORD_SIZE)
 		testing.expect_value(t, each, Space_Refusal.None)
 	}
+
 	_, refusal = link_open(&fixture.links, &fixture.store, 30, bytes_of("m"), bytes_of("log"), link_terms(.Keep, 4, .Keeps), LINK_RECORD_SIZE)
 	testing.expect_value(t, refusal, Space_Refusal.Memory_Refused)
 }
@@ -203,9 +208,11 @@ a_record_that_the_space_cannot_keep_stays_pending :: proc(t: ^testing.T) {
 @(private = "file")
 pump :: proc(t: ^testing.T, fixture: ^Link_Fixture, link: ^Source_Link, consumer: ^Consumer_Ring, first, count: u64) {
 	port := consumer_port(consumer)
-	for serial in first ..< first + count {
-		record := link_record_of(serial)
+
+	for serial in first..<first + count {
+		record  := link_record_of(serial)
 		step, _ := link_keep(&fixture.store, link, record[:], 1000 + serial)
+
 		for step == .Held {
 			forward_pass(&fixture.store, &fixture.links, port)
 			// The consumer reads one record: room for one more.
@@ -214,8 +221,10 @@ pump :: proc(t: ^testing.T, fixture: ^Link_Fixture, link: ^Source_Link, consumer
 			}
 			step, _ = link_retry(&fixture.store, link)
 		}
+
 		testing.expect_value(t, step, Link_Step.Kept)
 	}
+
 	forward_pass(&fixture.store, &fixture.links, port)
 }
 
@@ -232,9 +241,9 @@ a_source_reaches_its_pair_through_the_store_with_backpressure :: proc(t: ^testin
 	fixture := (^Link_Fixture)(_rt.heap_alloc(size_of(Link_Fixture)))
 	defer _rt.heap_free(fixture)
 	link_fixture_start(fixture)
-	link, _ := link_open(&fixture.links, &fixture.store, 7, bytes_of("shop"), bytes_of("orders"), link_terms(.Audit, 64, .Forward), LINK_RECORD_SIZE)
+	link, _      := link_open(&fixture.links, &fixture.store, 7, bytes_of("shop"), bytes_of("orders"), link_terms(.Audit, 64, .Forward), LINK_RECORD_SIZE)
 	space_number := link.space
-	consumer := Consumer_Ring{store = &fixture.store, space = space_number, pair = 7, capacity = 2}
+	consumer     := Consumer_Ring {store = &fixture.store, space = space_number, pair = 7, capacity = 2}
 	// No ring of the pair yet: the first record waits in the queue.
 	consumer.missing = true
 	first := link_record_of(0)
@@ -245,14 +254,18 @@ a_source_reaches_its_pair_through_the_store_with_backpressure :: proc(t: ^testin
 	consumer.missing = false
 
 	pump(t, fixture, link, &consumer, 1, 39)
+
 	for consumer.held > 0 || fixture.store.forward_count > 0 {
 		consumer.held = 0
 		forward_pass(&fixture.store, &fixture.links, consumer_port(&consumer))
 	}
+
 	testing.expect_value(t, consumer.taken_count, 40)
-	for serial in 0 ..< consumer.taken_count {
+
+	for serial in 0..<consumer.taken_count {
 		testing.expect_value(t, consumer.taken[serial], link_record_of(u64(serial)))
 	}
+
 	testing.expect_value(t, consumer.unkept_sent, 0)
 	testing.expect_value(t, consumer.wrong_pair, 0)
 	testing.expect_value(t, link.pair, Pair_State.Live)
@@ -284,7 +297,7 @@ a_source_reaches_its_pair_through_the_store_with_backpressure :: proc(t: ^testin
 	testing.expect_value(t, opened, Space_Refusal.None)
 	testing.expect_value(t, again.space, space_number)
 	// The serials before 40 went to the pair before the stop.
-	consumer_after := Consumer_Ring{store = &fixture.store, space = space_number, pair = 9, capacity = 4, taken_count = 40}
+	consumer_after := Consumer_Ring {store = &fixture.store, space = space_number, pair = 9, capacity = 4, taken_count = 40}
 	pump(t, fixture, again, &consumer_after, 40, 1)
 	testing.expect_value(t, consumer_after.taken_count, 41)
 	testing.expect_value(t, consumer_after.taken[40], link_record_of(40))
@@ -300,14 +313,16 @@ a_pair_that_ends_drops_its_queue_and_the_space_keeps_each_record :: proc(t: ^tes
 	fixture := (^Link_Fixture)(_rt.heap_alloc(size_of(Link_Fixture)))
 	defer _rt.heap_free(fixture)
 	link_fixture_start(fixture)
-	link, _ := link_open(&fixture.links, &fixture.store, 3, bytes_of("shop"), bytes_of("orders"), link_terms(.Audit, 64, .Forward), LINK_RECORD_SIZE)
-	consumer := Consumer_Ring{store = &fixture.store, space = link.space, pair = 3, capacity = 2}
+	link, _  := link_open(&fixture.links, &fixture.store, 3, bytes_of("shop"), bytes_of("orders"), link_terms(.Audit, 64, .Forward), LINK_RECORD_SIZE)
+	consumer := Consumer_Ring {store = &fixture.store, space = link.space, pair = 3, capacity = 2}
+
 	// The part of the queue of one space: 4 records, 2 of which the
 	// consumer takes.
-	for serial in u64(0) ..< FORWARD_QUEUE_PER_SPACE_LIMIT {
+	for serial in u64(0)..<FORWARD_QUEUE_PER_SPACE_LIMIT {
 		record := link_record_of(serial)
 		{step, refusal := link_keep(&fixture.store, link, record[:], serial); expect_step(t, step, refusal, .Kept)}
 	}
+
 	testing.expect_value(t, forward_pass(&fixture.store, &fixture.links, consumer_port(&consumer)), Forward_Step.Moved)
 	testing.expect_value(t, forward_pass(&fixture.store, &fixture.links, consumer_port(&consumer)), Forward_Step.Full)
 	testing.expect_value(t, consumer.taken_count, 2)
@@ -330,10 +345,12 @@ a_pair_that_ends_drops_its_queue_and_the_space_keeps_each_record :: proc(t: ^tes
 	testing.expect(t, link_of(&fixture.links, 3) == nil)
 
 	keep, _ := link_open(&fixture.links, &fixture.store, 5, bytes_of("server"), bytes_of("log"), link_terms(.Keep, 2, .Keeps), LINK_RECORD_SIZE)
-	for serial in u64(0) ..< 40 {
+
+	for serial in u64(0)..<40 {
 		record := link_record_of(serial)
 		{step, refusal := link_keep(&fixture.store, keep, record[:], serial); expect_step(t, step, refusal, .Kept)}
 	}
+
 	testing.expect_value(t, fixture.store.forward_count, u32(0))
 	testing.expect_value(t, space_of(&fixture.store, keep.space).removed, u64(38))
 }
@@ -347,15 +364,15 @@ Two_Pairs :: struct {
 
 @(private = "file")
 two_pairs_write :: proc "contextless" (user: rawptr, pair: u32, bytes: []u8) -> Forward_Write {
-	pairs := (^Two_Pairs)(user)
-	consumer := pair == pairs.first.pair ? pairs.first : pairs.second
+	pairs    := (^Two_Pairs)(user)
+	consumer := pair == pairs.first.pair ?pairs.first: pairs.second
 	return consumer_write(consumer, pair, bytes)
 }
 
 @(private = "file")
 two_pairs_finish :: proc "contextless" (user: rawptr, pair: u32, record_size: u32, error: errors.Error_Record) {
 	pairs := (^Two_Pairs)(user)
-	consumer_finish(pair == pairs.first.pair ? pairs.first : pairs.second, pair, record_size, error)
+	consumer_finish(pair == pairs.first.pair ?pairs.first: pairs.second, pair, record_size, error)
 }
 
 // A source that asks to forward and whose pair never comes holds only its
@@ -369,22 +386,26 @@ a_pair_that_never_comes_holds_only_its_own_space :: proc(t: ^testing.T) {
 	defer _rt.heap_free(fixture)
 	link_fixture_start(fixture)
 	lonely, _ := link_open(&fixture.links, &fixture.store, 1, bytes_of("shop"), bytes_of("orders"), link_terms(.Audit, 8, .Forward), LINK_RECORD_SIZE)
-	live, _ := link_open(&fixture.links, &fixture.store, 2, bytes_of("bank"), bytes_of("payments"), link_terms(.Audit, 8, .Forward), LINK_RECORD_SIZE)
-	missing := Consumer_Ring{store = &fixture.store, space = lonely.space, pair = 1, capacity = 8, missing = true}
-	reader := Consumer_Ring{store = &fixture.store, space = live.space, pair = 2, capacity = 8}
-	pairs := Two_Pairs{&missing, &reader}
-	port := Forward_Port{user = &pairs, write = two_pairs_write, finish = two_pairs_finish}
-	first := link_record_of(0)
+	live, _   := link_open(&fixture.links, &fixture.store, 2, bytes_of("bank"), bytes_of("payments"), link_terms(.Audit, 8, .Forward), LINK_RECORD_SIZE)
+	missing   := Consumer_Ring {store = &fixture.store, space = lonely.space, pair = 1, capacity = 8, missing = true}
+	reader    := Consumer_Ring {store = &fixture.store, space = live.space, pair = 2, capacity = 8}
+	pairs     := Two_Pairs {&missing, &reader}
+	port      := Forward_Port {user = &pairs, write = two_pairs_write, finish = two_pairs_finish}
+	first     := link_record_of(0)
 	{step, refusal := link_keep(&fixture.store, lonely, first[:], 1); expect_step(t, step, refusal, .Kept)}
-	for serial in u64(0) ..< 3 {
+
+	for serial in u64(0)..<3 {
 		record := link_record_of(10 + serial)
 		{step, refusal := link_keep(&fixture.store, live, record[:], 2 + serial); expect_step(t, step, refusal, .Kept)}
 	}
+
 	testing.expect_value(t, forward_pass(&fixture.store, &fixture.links, port), Forward_Step.Moved)
 	testing.expect_value(t, reader.taken_count, 3)
-	for serial in 0 ..< 3 {
+
+	for serial in 0..<3 {
 		testing.expect_value(t, reader.taken[serial], link_record_of(u64(10 + serial)))
 	}
+
 	testing.expect_value(t, fixture.store.forward_count, u32(1))
 	testing.expect_value(t, forward_pass(&fixture.store, &fixture.links, port), Forward_Step.Waiting)
 	testing.expect_value(t, lonely.pair, Pair_State.Waiting)
@@ -415,28 +436,32 @@ a_full_ring_of_a_pair_holds_only_its_own_space :: proc(t: ^testing.T) {
 	link_fixture_start(fixture)
 	slow, _ := link_open(&fixture.links, &fixture.store, 1, bytes_of("shop"), bytes_of("orders"), link_terms(.Audit, 8, .Forward), LINK_RECORD_SIZE)
 	fast, _ := link_open(&fixture.links, &fixture.store, 2, bytes_of("bank"), bytes_of("payments"), link_terms(.Audit, 8, .Forward), LINK_RECORD_SIZE)
-	stalled := Consumer_Ring{store = &fixture.store, space = slow.space, pair = 1, capacity = 1}
-	reader := Consumer_Ring{store = &fixture.store, space = fast.space, pair = 2, capacity = 8}
-	pairs := Two_Pairs{&stalled, &reader}
-	port := Forward_Port{user = &pairs, write = two_pairs_write, finish = two_pairs_finish}
-	for serial in u64(0) ..< 3 {
+	stalled := Consumer_Ring {store = &fixture.store, space = slow.space, pair = 1, capacity = 1}
+	reader  := Consumer_Ring {store = &fixture.store, space = fast.space, pair = 2, capacity = 8}
+	pairs   := Two_Pairs {&stalled, &reader}
+	port    := Forward_Port {user = &pairs, write = two_pairs_write, finish = two_pairs_finish}
+
+	for serial in u64(0)..<3 {
 		slow_record := link_record_of(serial)
 		{step, refusal := link_keep(&fixture.store, slow, slow_record[:], serial); expect_step(t, step, refusal, .Kept)}
 		fast_record := link_record_of(20 + serial)
 		{step, refusal := link_keep(&fixture.store, fast, fast_record[:], serial); expect_step(t, step, refusal, .Kept)}
 	}
+
 	testing.expect_value(t, forward_pass(&fixture.store, &fixture.links, port), Forward_Step.Moved)
 	testing.expect_value(t, stalled.taken_count, 1)
 	testing.expect_value(t, reader.taken_count, 3)
 	testing.expect_value(t, fixture.store.forward_count, u32(2))
 	testing.expect_value(t, forward_pass(&fixture.store, &fixture.links, port), Forward_Step.Full)
-	stalled.held = 0
+	stalled.held     = 0
 	stalled.capacity = 8
 	testing.expect_value(t, forward_pass(&fixture.store, &fixture.links, port), Forward_Step.Empty)
 	testing.expect_value(t, stalled.taken_count, 3)
-	for serial in 0 ..< 3 {
+
+	for serial in 0..<3 {
 		testing.expect_value(t, stalled.taken[serial], link_record_of(u64(serial)))
 	}
+
 	testing.expect_value(t, space_of(&fixture.store, slow.space).forwarded, u64(3))
 }
 
@@ -449,8 +474,8 @@ a_pair_of_a_space_that_does_not_forward_ends_with_its_source :: proc(t: ^testing
 	link_fixture_start(fixture)
 	link, _ := link_open(&fixture.links, &fixture.store, 4, bytes_of("server"), bytes_of("log"), link_terms(.Keep, 4, .Keeps), LINK_RECORD_SIZE)
 	testing.expect_value(t, link.pair, Pair_State.None)
-	consumer := Consumer_Ring{store = &fixture.store, space = link.space, pair = 4, capacity = 2}
-	end := errors.error_make(.State, .Wirings, 0, 1, 0, 4)
+	consumer := Consumer_Ring {store = &fixture.store, space = link.space, pair = 4, capacity = 2}
+	end      := errors.error_make(.State, .Wirings, 0, 1, 0, 4)
 	link_end(link, end)
 	links_settle(&fixture.store, &fixture.links, consumer_port(&consumer))
 	testing.expect_value(t, consumer.finished, 1)
@@ -469,14 +494,15 @@ a_space_whose_pair_never_comes_fills_its_own_part_of_the_queue :: proc(t: ^testi
 	defer _rt.heap_free(fixture)
 	link_fixture_start(fixture)
 	lonely, _ := link_open(&fixture.links, &fixture.store, 1, bytes_of("shop"), bytes_of("orders"), link_terms(.Audit, 32, .Forward), LINK_RECORD_SIZE)
-	live, _ := link_open(&fixture.links, &fixture.store, 2, bytes_of("bank"), bytes_of("payments"), link_terms(.Audit, 32, .Forward), LINK_RECORD_SIZE)
-	missing := Consumer_Ring{store = &fixture.store, space = lonely.space, pair = 1, capacity = 64, missing = true}
-	reader := Consumer_Ring{store = &fixture.store, space = live.space, pair = 2, capacity = 64}
-	pairs := Two_Pairs{&missing, &reader}
-	port := Forward_Port{user = &pairs, write = two_pairs_write, finish = two_pairs_finish}
-	kept := 0
-	for serial in u64(0) ..< 17 {
-		record := link_record_of(serial)
+	live, _   := link_open(&fixture.links, &fixture.store, 2, bytes_of("bank"), bytes_of("payments"), link_terms(.Audit, 32, .Forward), LINK_RECORD_SIZE)
+	missing   := Consumer_Ring {store = &fixture.store, space = lonely.space, pair = 1, capacity = 64, missing = true}
+	reader    := Consumer_Ring {store = &fixture.store, space = live.space, pair = 2, capacity = 64}
+	pairs     := Two_Pairs {&missing, &reader}
+	port      := Forward_Port {user = &pairs, write = two_pairs_write, finish = two_pairs_finish}
+	kept      := 0
+
+	for serial in u64(0)..<17 {
+		record        := link_record_of(serial)
 		step, refusal := link_keep(&fixture.store, lonely, record[:], serial)
 		forward_pass(&fixture.store, &fixture.links, port)
 		if step == .Held {
@@ -485,20 +511,24 @@ a_space_whose_pair_never_comes_fills_its_own_part_of_the_queue :: proc(t: ^testi
 		}
 		kept += 1
 	}
+
 	testing.expect_value(t, kept, FORWARD_QUEUE_PER_SPACE_LIMIT)
 	testing.expect(t, lonely.pending && lonely.state == .Open)
 	testing.expect_value(t, forward_count_of(&fixture.store, lonely.space), u32(FORWARD_QUEUE_PER_SPACE_LIMIT))
 	{step, _ := link_retry(&fixture.store, lonely); testing.expect_value(t, step, Link_Step.Held)}
 
-	for serial in u64(0) ..< 20 {
+	for serial in u64(0)..<20 {
 		record := link_record_of(100 + serial)
 		{step, refusal := link_keep(&fixture.store, live, record[:], serial); expect_step(t, step, refusal, .Kept)}
 		forward_pass(&fixture.store, &fixture.links, port)
 	}
+
 	testing.expect_value(t, reader.taken_count, 20)
-	for serial in 0 ..< 20 {
+
+	for serial in 0..<20 {
 		testing.expect_value(t, reader.taken[serial], link_record_of(u64(100 + serial)))
 	}
+
 	testing.expect_value(t, reader.unkept_sent, 0)
 	testing.expect_value(t, forward_count_of(&fixture.store, live.space), u32(0))
 	testing.expect_value(t, fixture.store.forward_count, u32(FORWARD_QUEUE_PER_SPACE_LIMIT))
@@ -518,7 +548,7 @@ a_pair_that_comes_with_its_source_is_not_closed :: proc(t: ^testing.T) {
 	defer _rt.heap_free(fixture)
 	link_fixture_start(fixture)
 	stale: []u32
-	fresh := [1]u32{9}
+	fresh := [1]u32 {9}
 	testing.expect(t, pair_orphaned(&fixture.links, 9, stale))
 	testing.expect(t, !pair_orphaned(&fixture.links, 9, fresh[:]))
 	testing.expect(t, pair_orphaned(&fixture.links, 8, fresh[:]))

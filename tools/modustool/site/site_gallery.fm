@@ -63,17 +63,17 @@ Site_Gallery_Group_Text :: struct {
 }
 
 site_gallery_groups := [Site_Gallery_Group]Site_Gallery_Group_Text {
-	.Desktop         = {"The desktop and the palette", "The windows, the bar with its two menus, the palette that the key super opens, and the pointer."},
-	.Console         = {"The console and the terminal", "The console, where a command is a typed function, the terminal that draws the lines of a process, and the log."},
-	.Mark            = {"The mark and the graphics", "The process that plays the animations of the heron of the mark, and the hall of fame of the people whose work inspired the system."},
-	.Rights          = {"Rights, grants and faults", "Modules that show what a process reaches and what the kernel refuses: rights, revocation, isolation, budgets, faults and errors."},
-	.Modules         = {"Modules", "One file in several roles, the replacement of an import, and the information that each module carries."},
-	.Memory          = {"Memory, threads and time", "The address space of a process, its threads on several processors, the scheduling, and the paths that enter the kernel seldom."},
+	.Desktop = {"The desktop and the palette", "The windows, the bar with its two menus, the palette that the key super opens, and the pointer."},
+	.Console = {"The console and the terminal", "The console, where a command is a typed function, the terminal that draws the lines of a process, and the log."},
+	.Mark = {"The mark and the graphics", "The process that plays the animations of the heron of the mark, and the hall of fame of the people whose work inspired the system."},
+	.Rights = {"Rights, grants and faults", "Modules that show what a process reaches and what the kernel refuses: rights, revocation, isolation, budgets, faults and errors."},
+	.Modules = {"Modules", "One file in several roles, the replacement of an import, and the information that each module carries."},
+	.Memory = {"Memory, threads and time", "The address space of a process, its threads on several processors, the scheduling, and the paths that enter the kernel seldom."},
 	.Developer_Tools = {"The developer tools", "The tool that inspects a process that runs or that stopped, and the call of an export from the host."},
-	.Interface       = {"The interface and the fonts", "The elements of the interface package, the two fonts of the system, and the settings that change them while the processes run."},
-	.Network         = {"The network, the cryptography and the randomness", "The network service and its endpoints, TCP and QUIC in processes, the cryptography module and the seed of the system."},
-	.Storage         = {"The storage", "The block service, the storage service with its stores and its versions, and a process that keeps its data across a restart."},
-	.Boot            = {"The boot and the trusted boot", "The boot display with the stages of the start, the rescue start policy, and the starts that the trusted boot refuses."},
+	.Interface = {"The interface and the fonts", "The elements of the interface package, the two fonts of the system, and the settings that change them while the processes run."},
+	.Network = {"The network, the cryptography and the randomness", "The network service and its endpoints, TCP and QUIC in processes, the cryptography module and the seed of the system."},
+	.Storage = {"The storage", "The block service, the storage service with its stores and its versions, and a process that keeps its data across a restart."},
+	.Boot = {"The boot and the trusted boot", "The boot display with the stages of the start, the rescue start policy, and the starts that the trusted boot refuses."},
 }
 
 // One picture of the table: a file of docs/screenshots, its group, a
@@ -90,7 +90,7 @@ Site_Gallery_Row :: struct {
 	film:    string, // A film of docs/films, or "".
 }
 
-site_gallery_rows := Site_Gallery_Row .[
+site_gallery_rows := Site_Gallery_Row.[
 	// The desktop and the palette.
 	{file = "desktop.png", group = .Desktop, home = true, guide = "docs/INTERFACE.md", caption = "The desktop: the console, life, monitor and plasma in windows, under the bar with the mark, the two menus and the clock."},
 	{file = "desktop_moved.png", group = .Desktop, guide = "docs/INTERFACE.md", caption = "Windows after a move with the pointer: plasma, paint, life and monitor where the pointer put them."},
@@ -268,24 +268,24 @@ site_gallery_rows := Site_Gallery_Row .[
 // reason. The list is short: a picture is in the table, or it has its
 // reason here.
 Site_Gallery_Excluded :: struct {
-	file:                  string,
-	reason:                string,
+	file:   string,
+	reason: string,
 	not_in_the_repository: bool, // git ignores the file: the folder of a developer can hold it, and a clean copy of the repository does not.
 }
 
-site_gallery_excluded := Site_Gallery_Excluded .[
+site_gallery_excluded := Site_Gallery_Excluded.[
 	{"public_object_cache.png", "A page of a host that runs modustool cache-serve, not a picture of the screen of the system: the news entry of the page of a public object cache shows it.", false},
 	{"pointers.png", "The repository does not hold this picture, and git ignores it: it shows a pointer theme whose license allows no commercial use. The folder of a developer has it after a test; the picture pointers_system shows the theme of the system.", true},
 ]
 
 // One picture of the table as the pages show it.
 Site_Gallery_Picture :: struct {
-	row:            Site_Gallery_Row,
-	site_path:      string, // The picture at its full size, in the site.
+	row:       Site_Gallery_Row,
+	site_path: string, // The picture at its full size, in the site.
 	thumbnail_path: string, // Its thumbnail, in the site; "" for a row with a film.
-	width:          int,
-	height:         int,
-	film:           Site_News, // The film of the row as the news shows a film; its field film is "" for a row with none.
+	width:  int,
+	height: int,
+	film:   Site_News, // The film of the row as the news shows a film; its field film is "" for a row with none.
 }
 
 // site_gallery_picture_id gives the id of a picture on a page: the gallery
@@ -326,13 +326,16 @@ site_gallery_caption_problem :: proc(caption: string) -> string {
 // is a document of docs/; a film is a WebM file of docs/films; the home
 // shows at least one picture and at most SITE_HOME_PICTURE_LIMIT.
 site_gallery_table_problems :: proc(rows: []Site_Gallery_Row, excluded: []Site_Gallery_Excluded, folder_files: []string) -> []string {
-	problems := rt.arr_make(string)
+	problems  := rt.arr_make(string)
 	in_folder := rt.map_str_make(bool)
+
 	for file in folder_files {
 		rt.map_str_set(&in_folder, file, true)
 	}
-	named := rt.map_str_make(bool)
+
+	named      := rt.map_str_make(bool)
 	home_count := 0
+
 	for row in rows {
 		if rt.map_str_has(&named, row.file) {
 			rt.arr_push(&problems, foundation.join(row.file, ": two rows of the table of the gallery"))
@@ -352,9 +355,11 @@ site_gallery_table_problems :: proc(rows: []Site_Gallery_Row, excluded: []Site_G
 		if row.film != "" && (!rt.str_has_prefix(row.film, checks.FILM_DOCUMENT_FOLDER + "/") || !rt.str_has_suffix(row.film, ".webm")) {
 			rt.arr_push(&problems, foundation.join(row.file, ": the film \"", row.film, "\" is not a WebM file of ", checks.FILM_DOCUMENT_FOLDER))
 		}
-		home_count += row.home ? 1 : 0
+		home_count += row.home ?1: 0
 	}
+
 	excluded_names := rt.map_str_make(bool)
+
 	for line in excluded {
 		if rt.map_str_has(&excluded_names, line.file) {
 			rt.arr_push(&problems, foundation.join(line.file, ": two lines of the excluded files"))
@@ -370,11 +375,13 @@ site_gallery_table_problems :: proc(rows: []Site_Gallery_Row, excluded: []Site_G
 			rt.arr_push(&problems, foundation.join(line.file, ": an excluded file with no reason"))
 		}
 	}
+
 	for file in folder_files {
 		if !rt.map_str_has(&named, file) && !rt.map_str_has(&excluded_names, file) {
 			rt.arr_push(&problems, foundation.join(SITE_SCREEN_PICTURE_FOLDER, "/", file, ": a picture that is in no row of the table of the gallery and not in the excluded files (", SITE_GALLERY_SOURCE_FILE, ")"))
 		}
 	}
+
 	if home_count == 0 || home_count > SITE_HOME_PICTURE_LIMIT {
 		rt.arr_push(&problems, rt.fmt2("the home shows {} pictures of the table of the gallery; at least 1 and at most {}", home_count, SITE_HOME_PICTURE_LIMIT))
 	}
@@ -385,10 +392,12 @@ site_gallery_table_problems :: proc(rows: []Site_Gallery_Row, excluded: []Site_G
 // of the pictures of the screen, in the order of their names.
 site_gallery_folder_files :: proc() -> (names: []string, ok: bool) {
 	paths := foundation.files_with_suffix(SITE_SCREEN_PICTURE_FOLDER, ".png") or_return
-	list := rt.alloc_slice(string, len(paths))
+	list  := rt.alloc_slice(string, len(paths))
+
 	for path, index in paths {
 		list[index] = build.file_name_of_path(path)
 	}
+
 	return list, true
 }
 
@@ -407,15 +416,17 @@ site_screen_picture_size :: proc(data: []u8) -> (width, height: int, is_screen: 
 // the copies (site_gallery_thumbnails_write).
 site_gallery_read :: proc(site: ^Site) -> bool {
 	folder_files := site_gallery_folder_files() or_return
-	problems := site_gallery_table_problems(site_gallery_rows[:], site_gallery_excluded[:], folder_files)
+	problems     := site_gallery_table_problems(site_gallery_rows[:], site_gallery_excluded[:], folder_files)
 	if len(problems) > 0 {
 		for problem in problems {
 			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 		}
+
 		rt.err_str(rt.fmt1("modustool: site: {} problems of the table of the gallery; no page is written\n", len(problems)))
 		return false
 	}
 	pictures := rt.arr_make(Site_Gallery_Picture)
+
 	for row in site_gallery_rows {
 		source := foundation.join(SITE_SCREEN_PICTURE_FOLDER, "/", row.file)
 		if !rt.map_str_has(&site.documents, row.guide) {
@@ -428,7 +439,7 @@ site_gallery_read :: proc(site: ^Site) -> bool {
 			rt.err_str(rt.fmt3("modustool: site: {} is not a PNG file of {} by {} pixels, the reference screen of the system: the gallery shows pictures of the screen only, and `modustool screenshots` makes each of them again at that size\n", source, SITE_SCREEN_PICTURE_WIDTH, SITE_SCREEN_PICTURE_HEIGHT))
 			return false
 		}
-		picture := Site_Gallery_Picture{row = row, width = width, height = height}
+		picture := Site_Gallery_Picture {row = row, width = width, height = height}
 		picture.site_path = foundation.join(resources.SITE_PICTURE_FOLDER, "/", row.file)
 		rt.map_str_set(&site.copies, picture.site_path, source)
 		if row.film == "" {
@@ -441,13 +452,14 @@ site_gallery_read :: proc(site: ^Site) -> bool {
 				rt.err_str(foundation.join("modustool: site: the film ", row.film, " states no width and no height of its pictures\n"))
 				return false
 			}
-			picture.film = Site_News{picture = picture.site_path, picture_width = width, picture_height = height, picture_alt = row.caption}
+			picture.film      = Site_News {picture = picture.site_path, picture_width = width, picture_height = height, picture_alt = row.caption}
 			picture.film.film = foundation.join(SITE_FILM_FOLDER, "/", build.file_name_of_path(row.film))
 			picture.film.film_width, picture.film.film_height, picture.film.film_bytes = film_width, film_height, len(film_data)
 			rt.map_str_set(&site.copies, picture.film.film, row.film)
 		}
 		rt.arr_push(&pictures, picture)
 	}
+
 	site.gallery = rt.arr_slice(&pictures)
 	return true
 }
@@ -464,26 +476,30 @@ site_thumbnail_pixels :: proc(pixels: []u8, width, height, channels: int) -> (th
 	if width <= 0 || height <= 0 || channels <= 0 || width % SITE_THUMBNAIL_DIVISOR != 0 || height % SITE_THUMBNAIL_DIVISOR != 0 || len(pixels) != width * height * channels {
 		return nil, 0, 0, false
 	}
-	thumbnail_width = width / SITE_THUMBNAIL_DIVISOR
+	thumbnail_width  = width / SITE_THUMBNAIL_DIVISOR
 	thumbnail_height = height / SITE_THUMBNAIL_DIVISOR
-	thumbnail = rt.alloc_bytes(thumbnail_width * thumbnail_height * channels, 1)
+	thumbnail        = rt.alloc_bytes(thumbnail_width * thumbnail_height * channels, 1)
 	if thumbnail == nil {
 		return nil, 0, 0, false
 	}
 	square :: SITE_THUMBNAIL_DIVISOR * SITE_THUMBNAIL_DIVISOR
-	for y in 0 ..< thumbnail_height {
-		for x in 0 ..< thumbnail_width {
-			for channel in 0 ..< channels {
+
+	for y in 0..<thumbnail_height {
+		for x in 0..<thumbnail_width {
+			for channel in 0..<channels {
 				sum := 0
-				for row in 0 ..< SITE_THUMBNAIL_DIVISOR {
-					for column in 0 ..< SITE_THUMBNAIL_DIVISOR {
+
+				for row in 0..<SITE_THUMBNAIL_DIVISOR {
+					for column in 0..<SITE_THUMBNAIL_DIVISOR {
 						sum += int(pixels[((y * SITE_THUMBNAIL_DIVISOR + row) * width + x * SITE_THUMBNAIL_DIVISOR + column) * channels + channel])
 					}
 				}
+
 				thumbnail[(y * thumbnail_width + x) * channels + channel] = u8((sum + square / 2) / square)
 			}
 		}
 	}
+
 	return thumbnail, thumbnail_width, thumbnail_height, true
 }
 
@@ -516,11 +532,12 @@ site_thumbnail_encode :: proc(data: []u8) -> (file: []u8, ok: bool) {
 // the gallery.
 site_gallery_thumbnails_write :: proc(site: ^Site) -> bool {
 	thumbnail_bytes, picture_bytes, count := 0, 0, 0
+
 	for picture in site.gallery {
 		if picture.thumbnail_path == "" {
 			continue
 		}
-		source, _ := rt.map_str_get(&site.copies, picture.site_path)
+		source, _  := rt.map_str_get(&site.copies, picture.site_path)
 		prev_arena := rt.scratch_enter()
 		data := foundation.read_file(source) or {
 			rt.scratch_leave(prev_arena)
@@ -534,10 +551,11 @@ site_gallery_thumbnails_write :: proc(site: ^Site) -> bool {
 		}
 		site_write_file(site, picture.thumbnail_path, thumbnail) or_return
 		thumbnail_bytes += len(thumbnail)
-		pic_size, _ := rt.map_str_get(&site.files, picture.site_path)
-		picture_bytes += pic_size
+		pic_size, _     := rt.map_str_get(&site.files, picture.site_path)
+		picture_bytes   += pic_size
 		count += 1
 	}
+
 	rt.out_str(rt.fmt3("modustool: site: {} thumbnails of the gallery: {} bytes; the same pictures at full size: {} bytes\n", count, thumbnail_bytes, picture_bytes))
 	return true
 }
@@ -549,11 +567,13 @@ site_gallery_guide_link :: proc(site: ^Site, b: ^strings.Builder, from_page, gui
 		return
 	}
 	title := rt.str_trim_suffix(build.file_name_of_path(guide), ".md")
+
 	for candidate in rt.arr_slice(&site.guides) {
 		if candidate.source == guide {
 			title = candidate.title
 		}
 	}
+
 	rt.sb_write(b, " <a class=\"gallery-guide\" href=\"")
 	rt.sb_write(b, site_page_link(site, from_page, page))
 	rt.sb_write(b, "\">Guide: ")
@@ -617,9 +637,11 @@ site_gallery_figure :: proc(site: ^Site, b: ^strings.Builder, from_page: string,
 // site_gallery_group_count gives the count of the pictures of a group.
 site_gallery_group_count :: proc(pictures: []Site_Gallery_Picture, group: Site_Gallery_Group) -> int {
 	count := 0
+
 	for picture in pictures {
-		count += picture.row.group == group ? 1 : 0
+		count += picture.row.group == group ?1: 0
 	}
+
 	return count
 }
 
@@ -631,7 +653,7 @@ site_gallery_group_html :: proc(site: ^Site, b: ^strings.Builder, from_page: str
 	if count == 0 {
 		return
 	}
-	id := site_gallery_group_id(group)
+	id   := site_gallery_group_id(group)
 	text := site_gallery_groups[group]
 	rt.sb_write(b, "<section aria-labelledby=\"")
 	rt.sb_write(b, id)
@@ -641,17 +663,19 @@ site_gallery_group_html :: proc(site: ^Site, b: ^strings.Builder, from_page: str
 	foundation.html_escape(b, text.title)
 	rt.sb_write(b, "</h2>\n<p>")
 	foundation.html_escape(b, text.about)
-	word: string = count == 1 ? "picture" : "pictures"
+	word: string = count == 1 ?"picture": "pictures"
 	rt.sb_write_byte(b, ' ')
 	rt.sb_write_int(b, count)
 	rt.sb_write_byte(b, ' ')
 	rt.sb_write(b, word)
 	rt.sb_write(b, ".</p>\n<div class=\"pictures gallery-pictures\">\n")
+
 	for picture in site.gallery {
 		if picture.row.group == group {
 			site_gallery_figure(site, b, from_page, picture)
 		}
 	}
+
 	rt.sb_write(b, "</div>\n</section>\n")
 }
 
@@ -662,11 +686,13 @@ site_gallery_add :: proc(site: ^Site) {
 		return
 	}
 	path := site_section_page(.Gallery)
-	b := rt.sb_make()
+	b    := rt.sb_make()
 	group_count := 0
+
 	for group in Site_Gallery_Group {
-		group_count += site_gallery_group_count(site.gallery, group) > 0 ? 1 : 0
+		group_count += site_gallery_group_count(site.gallery, group) > 0 ?1: 0
 	}
+
 	rt.sb_write(&b, "<h1>Gallery</h1>\n<p class=\"lead\">")
 	rt.sb_write_int(&b, len(site.gallery))
 	rt.sb_write(&b, " pictures of the screen of ")
@@ -675,6 +701,7 @@ site_gallery_add :: proc(site: ^Site) {
 	rt.sb_write_int(&b, group_count)
 	rt.sb_write(&b, " groups.</p>\n<p>The machine tests take each picture under QEMU, and the repository holds them. A picture of this page is at one half of its size, and opens at its full size: one pixel of the picture for one pixel of the screen of the system. Each caption says what the picture shows, and links to the guide of its subject.</p>\n")
 	rt.sb_write(&b, "<nav class=\"gallery-groups\" aria-label=\"Groups of pictures\">\n<ul class=\"doors\">\n")
+
 	for group in Site_Gallery_Group {
 		if site_gallery_group_count(site.gallery, group) == 0 {
 			continue
@@ -685,24 +712,29 @@ site_gallery_add :: proc(site: ^Site) {
 		foundation.html_escape(&b, site_gallery_groups[group].title)
 		rt.sb_write(&b, "</a></li>\n")
 	}
+
 	rt.sb_write(&b, "</ul>\n</nav>\n")
+
 	for group in Site_Gallery_Group {
 		site_gallery_group_html(site, &b, path, group)
 	}
+
 	site_source_line(site, &b, SITE_GALLERY_SOURCE_FILE, SITE_SCREEN_PICTURE_FOLDER)
 	description := rt.fmt3("{} pictures of the screen of {}, in {} groups: what each picture shows, with the guide of its subject.", len(site.gallery), SITE_SYSTEM_NAME, group_count)
-	site_page_add(site, Site_Page{path = path, title = "Gallery", description = site_description_cut(description), section = .Gallery, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = site_sources(SITE_GALLERY_SOURCE_FILE)})
+	site_page_add(site, Site_Page {path = path, title = "Gallery", description = site_description_cut(description), section = .Gallery, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = site_sources(SITE_GALLERY_SOURCE_FILE)})
 }
 
 // site_gallery_home_pictures gives the pictures that the home shows, in
 // the order of the table.
 site_gallery_home_pictures :: proc(pictures: []Site_Gallery_Picture) -> []Site_Gallery_Picture {
 	shown := rt.arr_make(Site_Gallery_Picture)
+
 	for picture in pictures {
 		if picture.row.home {
 			rt.arr_push(&shown, picture)
 		}
 	}
+
 	return rt.arr_slice(&shown)
 }
 
@@ -720,6 +752,7 @@ site_carousel_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string)
 	}
 	rt.sb_write(b, "<section class=\"carousel\" aria-labelledby=\"pictures\">\n<h2 id=\"pictures\">The machine</h2>\n<p class=\"source\">Pictures of the screen that the machine tests take under QEMU. A picture opens at its full size.</p>\n")
 	rt.sb_write(b, "<nav class=\"carousel-controls\" aria-label=\"Pictures of the machine\">\n<ol>\n")
+
 	for picture, index in shown {
 		rt.sb_write(b, "<li><a href=\"#")
 		rt.sb_write(b, site_gallery_picture_id(picture.row.file))
@@ -735,7 +768,9 @@ site_carousel_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string)
 		rt.sb_write_int(b, index + 1)
 		rt.sb_write(b, "</a></li>\n")
 	}
+
 	rt.sb_write(b, "</ol>\n</nav>\n<div class=\"carousel-track\" role=\"region\" aria-label=\"Pictures of the machine, one in view\" tabindex=\"0\">\n")
+
 	for picture, index in shown {
 		link := site_relative(from_page, picture.site_path)
 		rt.sb_write(b, "<figure class=\"carousel-slide\" id=\"")
@@ -754,6 +789,7 @@ site_carousel_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string)
 		site_gallery_caption(site, b, from_page, picture, rt.fmt2("{} of {}", index + 1, len(shown)))
 		rt.sb_write(b, "</figure>\n")
 	}
+
 	rt.sb_write(b, "</div>\n")
 	if site_page_exists(site, site_section_page(.Gallery)) {
 		rt.sb_write(b, "<p><a href=\"")
@@ -797,7 +833,7 @@ site_gallery_rules :: proc() -> string {
 	// The braces of a rule are not in a format: the formatter reads a brace
 	// as the start of a value.
 	thumbnail_width := rt.fmt_int(SITE_SCREEN_PICTURE_WIDTH / SITE_THUMBNAIL_DIVISOR)
-	picture_width := rt.fmt_int(SITE_SCREEN_PICTURE_WIDTH)
+	picture_width   := rt.fmt_int(SITE_SCREEN_PICTURE_WIDTH)
 	return foundation.join(SITE_GALLERY_RULES, ".gallery-pictures figure img { max-width: ", thumbnail_width, "px; }\n.carousel-slide img { max-width: ", picture_width, "px; }\n.news-film { max-width: ", picture_width, "px; }\n")
 }
 

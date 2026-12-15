@@ -46,7 +46,7 @@ dma_memory_bounds_and_overflow_refusals :: proc(t: ^testing.T) {
 	testing.expect(t, !dma_memory_valid({virt = 0x1000, phys = 0x1000, size = 0x800}))
 	testing.expect(t, !dma_memory_valid({virt = 0x1000, phys = max(u64) - 0xFFF, size = 0x2000}))
 
-	dma := Dma_Memory{virt = 0x1000_0000, phys = 0x2000_0000, size = 0x4000}
+	dma := Dma_Memory {virt = 0x1000_0000, phys = 0x2000_0000, size = 0x4000}
 	testing.expect(t, dma_memory_valid(dma))
 
 	// Refusal edges: zero length, below base, past end, overflow.
@@ -70,8 +70,8 @@ dma_memory_bounds_and_overflow_refusals :: proc(t: ^testing.T) {
 
 @(test)
 fault_injector_surprise_unplug_forced_read_and_reset_replay :: proc(t: ^testing.T) {
-	regs := Fake_Registers{words = {0 = 0x1234_5678, 1 = 0x9ABC_DEF0, 7 = 0x0000_0001}}
-	backend := Register_IO{read_32 = fake_read_32, write_32 = fake_write_32, read_64 = fake_read_64, write_64 = fake_write_64, user = &regs}
+	regs    := Fake_Registers {words = {0 = 0x1234_5678, 1 = 0x9ABC_DEF0, 7 = 0x0000_0001}}
+	backend := Register_IO {read_32 = fake_read_32, write_32 = fake_write_32, read_64 = fake_read_64, write_64 = fake_write_64, user = &regs}
 
 	inj: Fault_Injector
 	fault_injector_init(&inj, backend)

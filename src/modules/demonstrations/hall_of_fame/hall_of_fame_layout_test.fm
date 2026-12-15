@@ -25,30 +25,34 @@ areas_apart :: proc(first, second: interface.Area) -> bool {
 @(private = "file")
 hall_layout_refuses_bad_sizes :: proc() -> int {
 	tokens, _ := layout.tokens_for(.Dark, .Standard)
-	heights := [ROW_COUNT]int{200, 200, 200, 200, 200, 120}
-	bad_sizes := [5][2]int{
+	heights   := [ROW_COUNT]int {200, 200, 200, 200, 200, 120}
+	bad_sizes := [5][2]int {
 		{0, HEIGHT},
 		{WIDTH, 0},
 		{-1, HEIGHT},
 		{WIDTH, -1},
 		{layout.LENGTH_LIMIT + 1, HEIGHT},
 	}
+
 	for size in bad_sizes {
 		places, ok := hall_window_layout(&hall_test_tree, size[0], size[1], heights[:], 0, 2, tokens)
 		if ok || places != {} do return 1
 	}
+
 	return 0
 }
 
 @(private = "file")
 hall_layout_non_overlap_across_scroll_rows_and_scales :: proc() -> int {
-	heights := [ROW_COUNT]int{210, 210, 210, 210, 210, 140}
+	heights := [ROW_COUNT]int {210, 210, 210, 210, 210, 140}
+
 	for appearance in graphics.Appearance {
 		tokens := layout.tokens_for(appearance, .Standard) or { return 10 }
-		window := interface.Area{0, 0, WIDTH, HEIGHT}
-		for first in 0 ..< ROW_COUNT {
+		window := interface.Area {0, 0, WIDTH, HEIGHT}
+
+		for first in 0..<ROW_COUNT {
 			visible := min(3, ROW_COUNT - first)
-			places := hall_window_layout(&hall_test_tree, WIDTH, HEIGHT, heights[:], first, visible, tokens) or { return 11 }
+			places  := hall_window_layout(&hall_test_tree, WIDTH, HEIGHT, heights[:], first, visible, tokens) or { return 11 }
 			if !area_inside(places.header, window) do return 12
 			if !area_inside(places.cards_view, window) do return 13
 			if !area_inside(places.scroll_bar, window) do return 14
@@ -58,7 +62,8 @@ hall_layout_non_overlap_across_scroll_rows_and_scales :: proc() -> int {
 
 			shown_cards: [PERSON_COUNT]interface.Area
 			shown_count := 0
-			for i in 0 ..< PERSON_COUNT {
+
+			for i in 0..<PERSON_COUNT {
 				if places.card_shown[i] {
 					shown_cards[shown_count] = places.cards[i]
 					shown_count += 1
@@ -66,19 +71,23 @@ hall_layout_non_overlap_across_scroll_rows_and_scales :: proc() -> int {
 					if !areas_apart(places.cards[i], places.scroll_bar) do return 19
 				}
 			}
+
 			if shown_count <= 0 do return 20
-			for i in 0 ..< shown_count {
-				for j in i + 1 ..< shown_count {
+
+			for i in 0..<shown_count {
+				for j in i + 1..<shown_count {
 					if !areas_apart(shown_cards[i], shown_cards[j]) do return 21
 				}
 			}
 		}
+
 		for scale in scale_factor.Scale {
 			sw := scale_factor.screen_pixel_of_logical_pixel(i32(WIDTH), scale)
 			sh := scale_factor.screen_pixel_of_logical_pixel(i32(HEIGHT), scale)
 			if sw < i64(WIDTH) || sh < i64(HEIGHT) do return 22
 		}
 	}
+
 	return 0
 }
 

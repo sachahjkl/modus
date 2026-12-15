@@ -137,6 +137,7 @@ parameter_setting_ranged :: proc "contextless" (setting: Parameter_Setting) -> b
 // rule, from 0, or -1 for the reserved field; valid is true for none.
 function_needs_check :: proc "contextless" (function: Function) -> (parameter: int, valid: bool) {
 	count := min(int(function.parameter_count), PARAMETER_CAPACITY)
+
 	for word, index in function.parameter_needs {
 		need, ok := parameter_need_of_word(word)
 		if !ok || index >= count && need != .Required {
@@ -148,6 +149,7 @@ function_needs_check :: proc "contextless" (function: Function) -> (parameter: i
 			}
 		}
 	}
+
 	if function.reserved != 0 {
 		return -1, false
 	}
@@ -159,9 +161,11 @@ function_needs_check :: proc "contextless" (function: Function) -> (parameter: i
 parameter_word_count :: proc "contextless" (function: Function) -> int {
 	count := min(int(function.parameter_count), PARAMETER_CAPACITY)
 	words := 0
-	for index in 0 ..< count {
-		words += parameter_optional(function, index) ? 2 : 1
+
+	for index in 0..<count {
+		words += parameter_optional(function, index) ?2: 1
 	}
+
 	return words
 }
 
@@ -173,10 +177,12 @@ parameter_word_count :: proc "contextless" (function: Function) -> int {
 // parameter 1, font, has its value in the word 2.
 parameter_word_index :: proc "contextless" (function: Function, index: int) -> int {
 	words := 0
-	for before in 0 ..< min(index, PARAMETER_CAPACITY) {
-		words += parameter_optional(function, before) ? 2 : 1
+
+	for before in 0..<min(index, PARAMETER_CAPACITY) {
+		words += parameter_optional(function, before) ?2: 1
 	}
-	return words + (parameter_optional(function, index) ? 1 : 0)
+
+	return words + (parameter_optional(function, index) ?1: 0)
 }
 
 // The settings of one parameter: its range, the export that gives its
@@ -187,12 +193,12 @@ parameter_word_index :: proc "contextless" (function: Function, index: int) -> i
 // Example: the parameter notification_show_milliseconds of the export set
 // of the compositor has the range 1000 to 60000.
 Parameter_Setting :: struct {
-	export_index:     u32, // The export whose parameter this is: an index in the table Exports, from 1.
-	parameter:        u8, // The parameter, from 0.
-	has_range:        u8, // PARAMETER_RANGE_GIVEN: least and most hold the range of an Integer, or the bound of the bytes of a Text, from 0. PARAMETER_RANGE_NONE: no range. The check refuses each other byte.
-	reserved:         u16, // 0.
-	least:            i64, // The least value that the export takes.
-	most:             i64, // The largest value that the export takes.
+	export_index: u32, // The export whose parameter this is: an index in the table Exports, from 1.
+	parameter:    u8, // The parameter, from 0.
+	has_range:    u8, // PARAMETER_RANGE_GIVEN: least and most hold the range of an Integer, or the bound of the bytes of a Text, from 0. PARAMETER_RANGE_NONE: no range. The check refuses each other byte.
+	reserved:     u16, // 0.
+	least:        i64, // The least value that the export takes.
+	most:         i64, // The largest value that the export takes.
 	choices_export:   u32, // The export that gives the choices of an open set, 0 for none: no parameter, a Table result.
 	instances_export: u32, // The export that gives the instances that the first parameter names, 0 for none: no parameter, a Table result.
 }
@@ -205,11 +211,11 @@ PARAMETER_RANGE_GIVEN :: u8(1)
 
 // What parameter_settings_check refuses in a row.
 Parameter_Setting_Problem :: enum u8 {
-	None          = 0, // The row keeps each rule.
-	No_Export     = 1, // The export index names no export, or names the entry.
-	No_Parameter  = 2, // The parameter is past the parameters of its export.
-	Bad_Range     = 3, // A byte has_range other than 0 and 1, a range on a parameter that is no Integer and no Text, least above most, or a bound of a Text below 0.
-	Bad_Choices   = 4, // A choices export on a parameter that is no Integer, or an export that does not exist, takes a parameter or gives no Table.
+	None         = 0, // The row keeps each rule.
+	No_Export    = 1, // The export index names no export, or names the entry.
+	No_Parameter = 2, // The parameter is past the parameters of its export.
+	Bad_Range    = 3, // A byte has_range other than 0 and 1, a range on a parameter that is no Integer and no Text, least above most, or a bound of a Text below 0.
+	Bad_Choices  = 4, // A choices export on a parameter that is no Integer, or an export that does not exist, takes a parameter or gives no Table.
 	Bad_Instances = 5, // An instances export on a parameter other than the first, of no Integer, or an export that does not exist, takes a parameter or gives no Table.
 	Nothing       = 6, // A row with no range, no choices and no instances, or a reserved field that is not 0.
 	Out_Of_Order  = 7, // The row does not come after the row before it, in the order of the export and of the parameter: two rows of one parameter included.
@@ -232,7 +238,7 @@ parameter_setting_row :: proc "contextless" (file: []u8, row: Parameter_Setting)
 		return .Nothing
 	}
 	type, type_ok := function_parameter_type(function, int(row.parameter))
-	integer := type_ok && type == .Integer
+	integer       := type_ok && type == .Integer
 	text := type_ok && type == .Text
 	if ranged && (!(integer || text) || row.least > row.most || text && row.least < 0) || !ranged && (row.least != 0 || row.most != 0) {
 		return .Bad_Range
@@ -260,7 +266,8 @@ table_export :: proc "contextless" (file: []u8, export_index: u32) -> bool {
 // file whose rows keep each rule, or that has no row.
 parameter_settings_check :: proc "contextless" (file: []u8) -> (row_index: u32, problem: Parameter_Setting_Problem) {
 	before: Parameter_Setting
-	for index in u32(1) ..< count(file, .Parameter_Settings) {
+
+	for index in u32(1)..<count(file, .Parameter_Settings) {
 		row, _ := record(file, .Parameter_Settings, index, Parameter_Setting)
 		parameter_setting_row(file, row) or row_problem {
 			return index, row_problem
@@ -270,6 +277,7 @@ parameter_settings_check :: proc "contextless" (file: []u8) -> (row_index: u32, 
 		}
 		before = row
 	}
+
 	return 0, .None
 }
 
@@ -279,8 +287,9 @@ parameter_setting :: proc "contextless" (file: []u8, export_index: u32, index: i
 	if index < 0 || index >= PARAMETER_CAPACITY {
 		return {}, false
 	}
-	key := u64(export_index) << 8 | u64(index)
+	key       := u64(export_index) << 8 | u64(index)
 	low, high := u32(1), count(file, .Parameter_Settings)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		candidate := record(file, .Parameter_Settings, middle, Parameter_Setting) or {
@@ -296,6 +305,7 @@ parameter_setting :: proc "contextless" (file: []u8, export_index: u32, index: i
 			high = middle
 		}
 	}
+
 	return {}, false
 }
 
@@ -319,23 +329,27 @@ range_stops :: proc "contextless" (least, most: i64, out: []i64) -> int {
 	span := u64(most) - u64(least)
 	if span < u64(limit) {
 		count := int(span) + 1
-		for i in 0 ..< count {
+
+		for i in 0..<count {
 			out[i] = i64(u64(least) + u64(i))
 		}
+
 		return count
 	}
 	// Use 5 stops when 5 or more slots are available for a wide range so the
 	// stops fall on clean quarters (0%, 25%, 50%, 75%, 100%).
-	desired := limit >= 5 ? 5 : limit
+	desired := limit >= 5 ?5: limit
 	// Choose a clean snapping step when the span is wide enough.
 	snap_step: u64 = 1
 	if span >= 100 {
 		rough := span / u64((desired - 1) * 4)
 		// Largest 1/2/5 * 10^k <= rough.
 		base: u64 = 1
+
 		for base <= rough / 10 {
 			base *= 10
 		}
+
 		switch {
 		case base * 5 <= rough:
 			snap_step = base * 5
@@ -347,26 +361,27 @@ range_stops :: proc "contextless" (least, most: i64, out: []i64) -> int {
 	}
 	out[0] = least
 	count := 1
-	for i in 1 ..< desired - 1 {
-		offset := u64((u128(span) * u128(i)) / u128(desired - 1))
+
+	for i in 1..<desired - 1 {
+		offset    := u64((u128(span) * u128(i)) / u128(desired - 1))
 		candidate := i64(u64(least) + offset)
 		if snap_step > 1 {
 			// Snap to nearest multiple of snap_step using unsigned distance
 			// from zero when possible, without crossing out[count - 1] or most.
 			snapped: i64
 			if candidate >= 0 {
-				mag := u64(candidate)
-				rem := mag % snap_step
-				rounded := rem >= snap_step / 2 ? mag + (snap_step - rem) : mag - rem
+				mag     := u64(candidate)
+				rem     := mag % snap_step
+				rounded := rem >= snap_step / 2 ?mag + (snap_step - rem): mag - rem
 				if rounded <= u64(max(i64)) {
 					snapped = i64(rounded)
 				} else {
 					snapped = candidate
 				}
 			} else {
-				mag := u64(-candidate)
-				rem := mag % snap_step
-				rounded := rem >= snap_step / 2 ? mag + (snap_step - rem) : mag - rem
+				mag     := u64(-candidate)
+				rem     := mag % snap_step
+				rounded := rem >= snap_step / 2 ?mag + (snap_step - rem): mag - rem
 				if rounded <= u64(1) << 63 {
 					snapped = i64(-rounded)
 				} else {
@@ -379,10 +394,11 @@ range_stops :: proc "contextless" (least, most: i64, out: []i64) -> int {
 		}
 		if candidate > out[count - 1] && candidate < most {
 			out[count] = candidate
-			count += 1
+			count     += 1
 		}
 	}
+
 	out[count] = most
-	count += 1
+	count     += 1
 	return count
 }

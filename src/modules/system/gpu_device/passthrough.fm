@@ -42,27 +42,27 @@ Gpu_Bar_Kind :: enum u8 {
 }
 
 Passthrough_State :: enum u8 {
-	Unbound         = 0,
-	Probed          = 1,
+	Unbound = 0,
+	Probed  = 1,
 	Domain_Attached = 2,
 	Guest_Assigned  = 3,
 }
 
 Passthrough_Refusal :: enum u8 {
-	None                  = 0,
-	Nil_Input             = 1,
-	Bad_State             = 2,
-	Bad_Pci_Address       = 3,
-	Not_Display_Class     = 4,
-	Unsupported_Vendor    = 5,
-	Bad_Bar_Slot          = 6,
-	Bad_Bar_Geometry      = 7,
-	Bar_Overlap           = 8,
-	Bad_Msix_Capability   = 9,
-	Iommu_Dma_Refused     = 10,
-	Iommu_Irq_Refused     = 11,
-	Bad_Guest_Ram_Range   = 12,
-	Ecam_Refused          = 13,
+	None      = 0,
+	Nil_Input = 1,
+	Bad_State = 2,
+	Bad_Pci_Address     = 3,
+	Not_Display_Class   = 4,
+	Unsupported_Vendor  = 5,
+	Bad_Bar_Slot        = 6,
+	Bad_Bar_Geometry    = 7,
+	Bar_Overlap         = 8,
+	Bad_Msix_Capability = 9,
+	Iommu_Dma_Refused   = 10,
+	Iommu_Irq_Refused   = 11,
+	Bad_Guest_Ram_Range = 12,
+	Ecam_Refused        = 13,
 }
 
 passthrough_refusal_of_word :: proc "contextless" (word: u64) -> (r: Passthrough_Refusal, ok: bool) {
@@ -70,19 +70,19 @@ passthrough_refusal_of_word :: proc "contextless" (word: u64) -> (r: Passthrough
 }
 
 Pci_Gpu_Identity :: struct {
-	segment:       u16,
-	bus:           u8,
-	device:        u8,
-	function:      u8,
-	vendor_id:     u16,
-	device_id:     u16,
-	class_code:    u8,
+	segment:    u16,
+	bus:        u8,
+	device:     u8,
+	function:   u8,
+	vendor_id:  u16,
+	device_id:  u16,
+	class_code: u8,
 	subclass_code: u8,
 }
 
 Gpu_Bar_Descriptor :: struct {
-	kind:          Gpu_Bar_Kind,
-	prefetchable:  bool,
+	kind:         Gpu_Bar_Kind,
+	prefetchable: bool,
 	physical_base: u64,
 	size_bytes:    u64,
 }
@@ -96,12 +96,12 @@ Msix_Capability :: struct {
 }
 
 Gpu_Passthrough_Device :: struct {
-	state:               Passthrough_State,
-	identity:            Pci_Gpu_Identity,
-	bdf:                 u16,
-	ecam_page_phys:      u64,
-	bars:                [PCI_BAR_COUNT]Gpu_Bar_Descriptor,
-	msix:                Msix_Capability,
+	state:    Passthrough_State,
+	identity: Pci_Gpu_Identity,
+	bdf:      u16,
+	ecam_page_phys: u64,
+	bars: [PCI_BAR_COUNT]Gpu_Bar_Descriptor,
+	msix: Msix_Capability,
 	iommu_domain_id:     u16,
 	guest_ram_phys_base: u64,
 	guest_ram_bytes:     u64,
@@ -160,9 +160,9 @@ passthrough_probe :: proc "contextless" (
 		return .Ecam_Refused
 	}
 
-	dev.state = .Probed
+	dev.state    = .Probed
 	dev.identity = id
-	dev.bdf = pci_bdf_of(id.bus, id.device, id.function)
+	dev.bdf      = pci_bdf_of(id.bus, id.device, id.function)
 	dev.ecam_page_phys = ecam_page
 	return .None
 }
@@ -211,8 +211,8 @@ passthrough_add_bar :: proc "contextless" (
 	}
 
 	dev.bars[slot] = {
-		kind          = kind,
-		prefetchable  = prefetchable,
+		kind         = kind,
+		prefetchable = prefetchable,
 		physical_base = physical_base,
 		size_bytes    = size_bytes,
 	}
@@ -253,7 +253,7 @@ passthrough_configure_msix :: proc "contextless" (
 		return .Bad_Msix_Capability
 	}
 	table_bytes := u64(table_size) * MSIX_ENTRY_BYTES
-	pba_bytes := ((u64(table_size) + 63) / 64) * 8
+	pba_bytes   := ((u64(table_size) + 63) / 64) * 8
 
 	t_start := u64(table_offset)
 	p_start := u64(pba_offset)
@@ -309,21 +309,24 @@ passthrough_attach_iommu_domain :: proc "contextless" (
 	if iommu.irte_count + len(irq_vectors) > pci_topology.MAX_IOMMU_IRTE {
 		return .Iommu_Irq_Refused
 	}
+
 	for vec in irq_vectors {
 		if vec < 32 {
 			return .Iommu_Irq_Refused
 		}
 	}
+
 	for vec, i in irq_vectors {
 		if !pci_topology.amd_iommu_bind_irq(iommu, dev.bdf, vec, dest_apic) {
 			return .Iommu_Irq_Refused
 		}
 		dev.bound_vectors[i] = vec
 	}
-	dev.bound_vector_count = len(irq_vectors)
-	dev.iommu_domain_id = domain_id
+
+	dev.bound_vector_count  = len(irq_vectors)
+	dev.iommu_domain_id     = domain_id
 	dev.guest_ram_phys_base = guest_ram_phys_base
-	dev.guest_ram_bytes = guest_ram_bytes
+	dev.guest_ram_bytes     = guest_ram_bytes
 	dev.state = .Domain_Attached
 	return .None
 }
@@ -340,11 +343,13 @@ passthrough_assign_to_guest :: proc "contextless" (
 	if dev.state != .Domain_Attached || dev.bound_vector_count == 0 {
 		return .Bad_State
 	}
-	for i in 0 ..< dev.bound_vector_count {
+
+	for i in 0..<dev.bound_vector_count {
 		if pci_topology.amd_iommu_verify_interrupt(iommu, dev.bdf, dev.bound_vectors[i]) != .Allow {
 			return .Iommu_Irq_Refused
 		}
 	}
+
 	dev.state = .Guest_Assigned
 	return .None
 }

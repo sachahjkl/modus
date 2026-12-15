@@ -14,13 +14,13 @@ pr :: #import "modus:contract/plans_recipes"
 #import "std:crypto"
 
 Cache_File :: struct {
-	kind: cache.Cache_Object_Kind,
-	hash: [32]u8,
+	kind:  cache.Cache_Object_Kind,
+	hash:  [32]u8,
 	bytes: []u8,
 }
 
 Cache_Connection :: struct {
-	stream: socket.Tcp_Stream,
+	stream:        socket.Tcp_Stream,
 	send, receive: []u8,
 }
 
@@ -31,7 +31,7 @@ cache_exchange :: proc(client: ^Cache_Connection, request: cache.Cache_Request) 
 	if ok, _ := cs_tcp_read_exact(client.stream, header, false); !ok do return {}, false
 	kind, _, length, problem := cache.inspect_response_header(header)
 	if problem != .None || kind != request.kind || length > len(client.receive) - len(header) do return {}, false
-	frame := client.receive[:len(header)+length]
+	frame := client.receive[:len(header) + length]
 	if ok, _ := cs_tcp_read_exact(client.stream, frame[len(header):], false); !ok do return {}, false
 	reply := cache.decode_response(frame) or { return {}, false }
 	return reply, reply.status == .Ok || reply.status == .Busy
@@ -39,18 +39,20 @@ cache_exchange :: proc(client: ^Cache_Connection, request: cache.Cache_Request) 
 
 cache_upload_object :: proc(client: ^Cache_Connection, file: Cache_File, key: ^ed25519.Seed, public: [32]u8) -> bool {
 	data, hash := file.bytes, file.hash
-	request := cache.Cache_Request{kind = .Put_Object, object_kind = file.kind, object_hash = hash, object_size = u64(len(data)), uploader_public_key = public}
-	message := cache.put_object_signing_bytes(file.kind, hash, request.object_size, public) or { return false }
+	request    := cache.Cache_Request {kind = .Put_Object, object_kind = file.kind, object_hash = hash, object_size = u64(len(data)), uploader_public_key = public}
+	message    := cache.put_object_signing_bytes(file.kind, hash, request.object_size, public) or { return false }
 	request.uploader_signature = ed25519.sign(key^, message[:])
 	reply := cache_exchange(client, request) or { return false }
 	if reply.status != .Ok do return false
 	if reply.put_state == .Already_Present do return true
 	if reply.put_state != .Accept_Frames do return false
+
 	for offset := 0; offset < len(data); offset += cache.FRAME_PAYLOAD_BYTES {
 		payload := data[offset:min(len(data), offset + cache.FRAME_PAYLOAD_BYTES)]
-		frame := cache_exchange(client, {kind = .Put_Object_Frame, object_kind = file.kind, object_hash = hash, offset = u64(offset), payload = payload}) or { return false }
+		frame   := cache_exchange(client, { kind = .Put_Object_Frame, object_kind = file.kind, object_hash = hash, offset = u64(offset), payload = payload }) or { return false }
 		if frame.status != .Ok do return false
 	}
+
 	return true
 }
 
@@ -58,10 +60,11 @@ cache_check_object :: proc(client: ^Cache_Connection, file: Cache_File, arena: ^
 	// Verification can start with only the pinned builder digest.
 	size := u64(len(file.bytes))
 	progress, announced: u64
-	for offset := u64(0); ; {
-		reply := cache_exchange(client, {kind = .Get_Object, object_kind = file.kind, object_hash = file.hash, offset = offset}) or { return false }
+
+	for offset := u64(0);; {
+		reply := cache_exchange(client, { kind = .Get_Object, object_kind = file.kind, object_hash = file.hash, offset = offset }) or { return false }
 		if reply.status == .Busy {
-			if reply.frame_count > cache.MAX_OBJECT_BYTES/cache.FRAME_PAYLOAD_BYTES do return false
+			if reply.frame_count > cache.MAX_OBJECT_BYTES / cache.FRAME_PAYLOAD_BYTES do return false
 			if announced != 0 && reply.frame_count != announced do return false
 			announced = reply.frame_count
 			if size != 0 {
@@ -74,7 +77,7 @@ cache_check_object :: proc(client: ^Cache_Connection, file: Cache_File, arena: ^
 		}
 		if reply.status != .Ok || reply.object_kind != file.kind || reply.offset != offset do return false
 		if size == 0 {
-			size = reply.object_size
+			size   = reply.object_size
 			count := cache.object_frame_count(size) or { return false }
 			if announced != 0 && count != announced do return false
 		}
@@ -105,14 +108,14 @@ cache_formula_exchange :: proc(arena: ^memory.Arena, address: net.Socket_Address
 // A verifier needs only the catalog and public key. Authenticate the tree
 // before trusting the module digest, then verify every frame of the module.
 read_library_tree :: proc(arena: ^memory.Arena, client: ^Cache_Connection, files: []Cache_File, hash: [32]u8) -> bool {
-	root := &files[len(files)-1]
+	root     := &files[len(files) - 1]
 	root.hash = hash
 	if !cache_check_object(client, root^, arena, &root.bytes) do return false
 	digest := tree_hash.tree_hash(root.bytes) or { return false }
 	if digest != hash do return false
 	entry, end := tree_hash.tree_entry_next(root.bytes, tree_hash.HEADER_SIZE) or { return false }
 	if end != len(root.bytes) || entry.kind != .Object || tree_hash.tree_entry_name(&entry) != "module" do return false
-	output := &files[len(files)-2]
+	output := &files[len(files) - 2]
 	if output.hash != {} && output.hash != entry.hash do return false
 	output.hash = entry.hash
 	if !cache_check_object(client, output^, arena, &output.bytes) do return false
@@ -120,11 +123,11 @@ read_library_tree :: proc(arena: ^memory.Arena, client: ^Cache_Connection, files
 }
 
 cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address, public: [32]u8, key: ^ed25519.Seed, digest: [32]u8, files: []Cache_File, verify_library: bool = false, reused: ^int = nil) -> string {
-	root := files[len(files)-1]
+	root := files[len(files) - 1]
 	client: Cache_Connection
-	client.send = memory.arena_allocate_bytes(arena, cache.FRAME_HEADER_SIZE + cache.MAX_REQUEST_BODY_BYTES, 8) or { return "cannot reserve the request frame" }
+	client.send    = memory.arena_allocate_bytes(arena, cache.FRAME_HEADER_SIZE + cache.MAX_REQUEST_BODY_BYTES, 8) or { return "cannot reserve the request frame" }
 	client.receive = memory.arena_allocate_bytes(arena, cache.FRAME_HEADER_SIZE + cache.MAX_RESPONSE_BODY_BYTES, 8) or { return "cannot reserve the response frame" }
-	client.stream = socket.tcp_connect(address) or { return "cannot connect to the object cache" }
+	client.stream  = socket.tcp_connect(address) or { return "cannot connect to the object cache" }
 	defer socket.tcp_close(&client.stream)
 	// Match the TCP server's idle deadline.
 	if socket.tcp_set_timeout(client.stream, 30 * temporal.Second) != .None do return "cannot set the cache timeout"
@@ -140,14 +143,15 @@ cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address,
 		for file in files {
 			if !cache_upload_object(&client, file, key, public) do return "the cache did not accept the object"
 		}
-		record := cache.Realisation_Record{recipe_hash = digest, output_kind = root.kind, output_hash = root.hash, signer_public_key = public}
+
+		record  := cache.Realisation_Record {recipe_hash = digest, output_kind = root.kind, output_hash = root.hash, signer_public_key = public}
 		message := cache.realisation_signing_bytes(&record) or { return "cannot encode the realisation" }
 		record.signature = ed25519.sign(key^, message[:])
-		put := cache_exchange(&client, {kind = .Put_Realisation, realisation = record}) or { return "the cache did not accept the realisation" }
+		put := cache_exchange(&client, { kind = .Put_Realisation, realisation = record }) or { return "the cache did not accept the realisation" }
 		if put.status != .Ok do return "the cache did not store the realisation"
 	}
 	if !existing {
-		get = cache_exchange(&client, {kind = .Get_Realisation, recipe_hash = digest}) or { return "cannot retrieve the realisation" }
+		get = cache_exchange(&client, { kind = .Get_Realisation, recipe_hash = digest }) or { return "cannot retrieve the realisation" }
 	}
 	record := get.realisation
 	if record.recipe_hash != digest || (!verify_library && record.output_hash != root.hash) || record.output_kind != root.kind || record.signer_public_key != public do return "the cache returned another realisation or signer"
@@ -156,11 +160,13 @@ cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address,
 	remaining := files
 	if verify_library {
 		if key != nil || !read_library_tree(arena, &client, files, record.output_hash) do return "the cache did not reproduce the library tree"
-		remaining = files[:len(files)-2]
+		remaining = files[:len(files) - 2]
 	}
+
 	for file in remaining {
 		if !cache_check_object(&client, file) do return "the cache did not reproduce the objects"
 	}
+
 	if existing do reused^ += 1
 	text := blake3_hex(arena, digest) or { return "cannot format the recipe hash" }
 	out_fmt(arena, "modustool: [PASS] signed recipe {}: {} objects, all frames verified\n", text, len(files))
@@ -168,7 +174,7 @@ cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address,
 }
 
 cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
-	publish := opts.subcommand == "publish"
+	publish   := opts.subcommand == "publish"
 	libraries := opts.command == .Cache_Libraries
 	if libraries && opts.subcommand == "native" do return native_library_check(arena, opts)
 	batch: Library_Batch
@@ -182,7 +188,7 @@ cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	release_modules := opts.command == .Cache_Modules && opts.release
 	build := (libraries || release_modules) && opts.subcommand == "build"
 	if (libraries && (len(opts.positional) < 3 || !opts.release)) || (!libraries && len(opts.positional) != 1) ||
-	   (!publish && !build && opts.subcommand != "verify") || len(opts.signer_keys) != (1 if publish else 0) {
+	(!publish && !build && opts.subcommand != "verify") || len(opts.signer_keys) != (1 if publish else 0) {
 		if libraries {
 			err_str("modustool: cache-libraries pins|build|publish|verify DIR NAME... --release [--endpoint=IP:PORT] [--signer-key PATH]\n")
 		} else {
@@ -196,8 +202,10 @@ cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	if libraries {
 		for name, index in opts.positional[2:] {
 			if !search_name_valid(name) do return EXIT_USAGE
-			for earlier in opts.positional[2:2+index] do if name == earlier do return EXIT_USAGE
+
+			for earlier in opts.positional[2:2 + index] do if name == earlier do return EXIT_USAGE
 		}
+
 		if build || publish {
 			tc := discover_toolchain(arena)
 			folder :: WORK_MACHINE_DIR + "/libraries"
@@ -240,8 +248,8 @@ cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 	folder :: WORK_MACHINE_DIR + "/formula/"
 	manifest := read_file_bytes(arena, folder + "formula.manifest") or { err_str("modustool: run machine formula first\n"); return EXIT_FAILURE }
-	recipe := read_file_bytes(arena, folder + "formula.recipe") or { return EXIT_FAILURE }
-	module := read_file_bytes(arena, folder + "formula.module") or { return EXIT_FAILURE }
+	recipe   := read_file_bytes(arena, folder + "formula.recipe") or { return EXIT_FAILURE }
+	module   := read_file_bytes(arena, folder + "formula.module") or { return EXIT_FAILURE }
 	if reason := cache_formula_exchange(arena, address, public, &private if publish else nil, manifest, recipe, module); len(reason) > 0 {
 		err_fmt(arena, "modustool: {}\n", reason)
 		return EXIT_FAILURE

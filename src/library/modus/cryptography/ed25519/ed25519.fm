@@ -31,10 +31,10 @@ Private_Key :: struct {
 	// values are allowed to be altered.
 	//
 	// See: https://github.com/MystenLabs/ed25519-unsafe-libs
-	_b:              [PRIVATE_KEY_SIZE]byte,
-	_s:              grp.Scalar,
-	_hdigest2:       [HDIGEST2_SIZE]byte,
-	_pub_key:        Public_Key,
+	_b:        [PRIVATE_KEY_SIZE]byte,
+	_s:        grp.Scalar,
+	_hdigest2: [HDIGEST2_SIZE]byte,
+	_pub_key:  Public_Key,
 	_is_initialized: bool,
 }
 
@@ -42,9 +42,9 @@ Private_Key :: struct {
 Public_Key :: struct {
 	// WARNING: All of the members are to be treated as internal (ie:
 	// the Public_Key structure is intended to be opaque).
-	_b:              [PUBLIC_KEY_SIZE]byte,
-	_neg_A:          grp.Group_Element,
-	_is_valid:       bool,
+	_b:        [PUBLIC_KEY_SIZE]byte,
+	_neg_A:    grp.Group_Element,
+	_is_valid: bool,
 	_is_initialized: bool,
 }
 
@@ -90,7 +90,7 @@ private_key_set_bytes :: proc(priv_key: ^Private_Key, b: []byte) -> bool {
 	grp.ge_scalarmult_basepoint(&A, &priv_key._s)
 	grp.ge_bytes(&A, priv_key._pub_key._b[:])
 	grp.ge_negate(&priv_key._pub_key._neg_A, &A)
-	priv_key._pub_key._is_valid = !grp.ge_is_small_order(&A)
+	priv_key._pub_key._is_valid       = !grp.ge_is_small_order(&A)
 	priv_key._pub_key._is_initialized = true
 
 	priv_key._is_initialized = true
@@ -203,7 +203,7 @@ public_key_set_bytes :: proc "contextless" (pub_key: ^Public_Key, b: []byte) -> 
 
 	copy(pub_key._b[:], b)
 	grp.ge_negate(&pub_key._neg_A, &A)
-	pub_key._is_valid = !grp.ge_is_small_order(&A)
+	pub_key._is_valid       = !grp.ge_is_small_order(&A)
 	pub_key._is_initialized = true
 
 	return true
@@ -226,7 +226,7 @@ public_key_set_priv :: proc(pub_key: ^Public_Key, priv_key: ^Private_Key) {
 	src := &priv_key._pub_key
 	copy(pub_key._b[:], src._b[:])
 	grp.ge_set(&pub_key._neg_A, &src._neg_A)
-	pub_key._is_valid = src._is_valid
+	pub_key._is_valid       = src._is_valid
 	pub_key._is_initialized = src._is_initialized
 }
 

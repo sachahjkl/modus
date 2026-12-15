@@ -10,15 +10,16 @@
 
 @(private = "file")
 test_challenge_bytes :: proc(seed: u8) -> [HARDWARE_KEY_CHALLENGE_SIZE]u8 {
-	input := [4]u8{seed, seed ~ 0x6B, seed + 31, 0x91}
+	input := [4]u8 {seed, seed ~ 0x6B, seed + 31, 0x91}
 	return blake3.hash(input[:])
 }
 
 @(private = "file")
 test_keypair :: proc(seed_byte: u8) -> (priv: ed25519.Seed, pub: [HARDWARE_KEY_PUBLIC_KEY_SIZE]u8) {
-	for index in 0 ..< len(priv) {
+	for index in 0..<len(priv) {
 		priv[index] = seed_byte + u8(index * 19 + 11)
 	}
+
 	pub = ed25519.public_key(priv)
 	return priv, pub
 }
@@ -66,14 +67,14 @@ make_signed_assertion :: proc(
 hardware_key_refuses_all_bad_edges :: proc(t: ^testing.T) {
 	priv, pub := test_keypair(30)
 	priv_other, pub_other := test_keypair(31)
-	nonce := test_challenge_bytes(1)
+	nonce       := test_challenge_bytes(1)
 	other_nonce := test_challenge_bytes(2)
 
 	ch := Hardware_Key_Challenge {
-		protocol                  = .Ctap2_Fido2,
-		purpose                   = .Approve_Wide_Grant,
-		challenge                 = nonce,
-		scope                     = "modus.wide_grant",
+		protocol  = .Ctap2_Fido2,
+		purpose   = .Approve_Wide_Grant,
+		challenge = nonce,
+		scope     = "modus.wide_grant",
 		require_user_presence     = true,
 		require_user_verification = true,
 	}
@@ -85,9 +86,11 @@ hardware_key_refuses_all_bad_edges :: proc(t: ^testing.T) {
 
 	// Encode refuses short buffer without mutating it.
 	short_dst: [HARDWARE_KEY_HEADER_SIZE]u8
+
 	for &b in short_dst {
 		b = 0xCC
 	}
+
 	short_written, short_ref := hardware_key_assertion_encode(&valid, short_dst[:])
 	testing.expect_value(t, short_ref, Hardware_Key_Refusal.Bad_Wire_Length)
 	testing.expect_value(t, short_written, 0)
@@ -97,17 +100,18 @@ hardware_key_refuses_all_bad_edges :: proc(t: ^testing.T) {
 	_, ref_short := hardware_key_assertion_decode(wire[:written - 1])
 	testing.expect_value(t, ref_short, Hardware_Key_Refusal.Bad_Wire_Length)
 	wire[written] = 0x00
-	_, ref_long := hardware_key_assertion_decode(wire[:written + 1])
+	_, ref_long  := hardware_key_assertion_decode(wire[:written + 1])
 	testing.expect_value(t, ref_long, Hardware_Key_Refusal.Bad_Wire_Length)
 
 	// Decode refuses bad magic, bad version, unknown protocol, unknown purpose, unknown flags, nonzero reserved.
-	bad_magic := wire
+	bad_magic    := wire
 	bad_magic[0] ~= 0x01
 	_, ref_magic := hardware_key_assertion_decode(bad_magic[:written])
 	testing.expect_value(t, ref_magic, Hardware_Key_Refusal.Bad_Magic)
 
 	this_version := format_header.identity(.Hardware_Key_Record).version
-	for version in ([]u32{0, this_version - 1, this_version + 1, max(u32)}) {
+
+	for version in ([]u32 { 0, this_version - 1, this_version + 1, max(u32) }) {
 		if version == this_version {
 			continue
 		}
@@ -117,22 +121,22 @@ hardware_key_refuses_all_bad_edges :: proc(t: ^testing.T) {
 		testing.expect_value(t, ref_ver, Hardware_Key_Refusal.Unsupported_Version)
 	}
 
-	bad_proto := wire
+	bad_proto    := wire
 	bad_proto[12] = 99
 	_, ref_proto := hardware_key_assertion_decode(bad_proto[:written])
 	testing.expect_value(t, ref_proto, Hardware_Key_Refusal.Unknown_Protocol)
 
-	bad_purpose := wire
+	bad_purpose    := wire
 	bad_purpose[13] = 99
 	_, ref_purpose := hardware_key_assertion_decode(bad_purpose[:written])
 	testing.expect_value(t, ref_purpose, Hardware_Key_Refusal.Unknown_Purpose)
 
-	bad_flags := wire
+	bad_flags    := wire
 	bad_flags[14] = 0x04
 	_, ref_flags := hardware_key_assertion_decode(bad_flags[:written])
 	testing.expect_value(t, ref_flags, Hardware_Key_Refusal.Unknown_Flags)
 
-	bad_res := wire
+	bad_res    := wire
 	bad_res[15] = 1
 	_, ref_res := hardware_key_assertion_decode(bad_res[:written])
 	testing.expect_value(t, ref_res, Hardware_Key_Refusal.Nonzero_Reserved)
@@ -141,9 +145,11 @@ hardware_key_refuses_all_bad_edges :: proc(t: ^testing.T) {
 	empty_scope_assertion := valid
 	testing.expect_value(t, hardware_key_assertion_scope_set(&empty_scope_assertion, ""), Hardware_Key_Refusal.Empty_Scope)
 	long_scope: [HARDWARE_KEY_SCOPE_LIMIT + 1]u8
+
 	for &b in long_scope {
 		b = 'x'
 	}
+
 	testing.expect_value(t, hardware_key_assertion_scope_set(&empty_scope_assertion, string(long_scope[:])), Hardware_Key_Refusal.Scope_Too_Long)
 	testing.expect_value(t, hardware_key_assertion_scope_set(&empty_scope_assertion, "bad scope"), Hardware_Key_Refusal.Bad_Scope_Byte)
 
@@ -215,14 +221,14 @@ hardware_key_refuses_all_bad_edges :: proc(t: ^testing.T) {
 hardware_key_all_protocols_and_purposes_round_trip :: proc(t: ^testing.T) {
 	priv, pub := test_keypair(60)
 	cases := (struct {
-		protocol: Hardware_Key_Protocol,
-		purpose:  Hardware_Key_Purpose,
-		scope:    string,
-		flags:    Hardware_Key_Flags,
-		req_up:   bool,
-		req_uv:   bool,
-		count:    u32,
-	} ).[
+			protocol: Hardware_Key_Protocol,
+			purpose:  Hardware_Key_Purpose,
+			scope:    string,
+			flags:    Hardware_Key_Flags,
+			req_up:   bool,
+			req_uv:   bool,
+			count:    u32,
+		}).[
 		{.Ctap2_Fido2, .Unlock, "modus.unlock", {.User_Present, .User_Verified}, true, true, 1},
 		{.Ctap2_Fido2, .Approve_Wide_Grant, "modus.wide_grant", {.User_Present, .User_Verified}, true, true, 2},
 		{.Smartcard_OpenPGP, .Sign_Realisation, "cache.modus.systems", {.User_Verified}, false, true, 0},
@@ -232,10 +238,10 @@ hardware_key_all_protocols_and_purposes_round_trip :: proc(t: ^testing.T) {
 	for entry, index in cases {
 		nonce := test_challenge_bytes(u8(index + 10))
 		ch := Hardware_Key_Challenge {
-			protocol                  = entry.protocol,
-			purpose                   = entry.purpose,
-			challenge                 = nonce,
-			scope                     = entry.scope,
+			protocol  = entry.protocol,
+			purpose   = entry.purpose,
+			challenge = nonce,
+			scope     = entry.scope,
 			require_user_presence     = entry.req_up,
 			require_user_verification = entry.req_uv,
 		}
@@ -245,6 +251,7 @@ hardware_key_all_protocols_and_purposes_round_trip :: proc(t: ^testing.T) {
 		testing.expect_value(t, enc_ref, Hardware_Key_Refusal.None)
 
 		decoded, dec_ref := hardware_key_assertion_decode(wire[:written])
+
 		// Each case of the format header: the version 0, one before, one after,
 		// the largest u32, another magic and 11 bytes are refused.
 		for header_case in format_header.Header_Case {
@@ -253,6 +260,7 @@ hardware_key_all_protocols_and_purposes_round_trip :: proc(t: ^testing.T) {
 			_, case_refusal := hardware_key_assertion_decode(format_header.header_case_write(changed[:written], .Hardware_Key_Record, header_case))
 			testing.expect(t, case_refusal != .None, "format header case was taken")
 		}
+
 		testing.expect_value(t, dec_ref, Hardware_Key_Refusal.None)
 		testing.expect_value(t, hardware_key_assertion_scope(&decoded), entry.scope)
 		testing.expect_value(t, hardware_key_assertion_verify(&ch, &decoded, pub, 0, ed25519_verify_callback), Hardware_Key_Refusal.None)

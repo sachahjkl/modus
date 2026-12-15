@@ -83,11 +83,11 @@ pointer_speed_apply_scales_both_axes :: proc(t: ^testing.T) {
 @(test)
 pointer_packet_apply_settings_combines_all_pointer_options :: proc(t: ^testing.T) {
 	choice := settings.choice_default()
-	choice.pointer_speed = .Fast
+	choice.pointer_speed    = .Fast
 	choice.scroll_direction = .Natural
-	choice.primary_button = .Right
+	choice.primary_button   = .Right
 
-	raw := Pointer_Packet{motion_x = 4, motion_y = -2, buttons = 0x01, wheel = 2}
+	raw := Pointer_Packet {motion_x = 4, motion_y = -2, buttons = 0x01, wheel = 2}
 	got := pointer_packet_apply_settings(raw, choice)
 	testing.expect_value(t, got.motion_x, i64(6))
 	testing.expect_value(t, got.motion_y, i64(-3))

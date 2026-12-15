@@ -56,18 +56,19 @@ hang_deadline :: proc "contextless" () -> u64 {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 // entry waits for the first record input that has a writer, and reads it.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	deadline := hang_deadline()
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
 		switch {
 		case system.input_has_writer(&probes):
@@ -80,12 +81,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			// The joined record and the probe, then the stop: the writer
 			// reads Reader_Stopped.
 			probe: Probe
-			first, _ := system.input_read(&watched, &probe, hang_deadline())
+			first, _       := system.input_read(&watched, &probe, hang_deadline())
 			second, status := system.input_read(&watched, &probe, hang_deadline())
 			if first.kind != .Joined || status != .Ok || second.kind != .Record {
 				wrong("watched did not give the joined record and one probe; the status", u64(status))
 			}
-			system.log_fact(.Info, Watched_Read{})
+			system.log_fact(.Info, Watched_Read {})
 			system.stop(.Done)
 		}
 		if system.time() >= deadline {
@@ -104,17 +105,19 @@ probes_read :: proc "contextless" () {
 		wrong("the first compartment of probes is not a joined record; the status", u64(status))
 	}
 	joined := item.serial
-	for serial in joined ..< PROBES_OF_THE_STREAM {
+
+	for serial in joined..<PROBES_OF_THE_STREAM {
 		item, status = system.input_read(&probes, &probe, hang_deadline())
 		if status != .Ok || item.kind != .Record || item.serial != serial || probe.serial != u64(serial) || probe.mark != PROBE_MARK | u64(serial) {
 			wrong("a probe is not the next one; the serial", u64(item.serial))
 		}
 	}
+
 	item, status = system.input_read(&probes, &probe, hang_deadline())
 	if status != .Ended || item.kind != .End || item.error.kind != 0 || item.serial != PROBES_OF_THE_STREAM {
 		wrong("probes did not end with a clean end record; the status", u64(status))
 	}
-	system.log_fact(.Info, Probes_Read{joined_serial = u64(joined), first_probe = u64(joined), last_probe = PROBES_OF_THE_STREAM - 1})
+	system.log_fact(.Info, Probes_Read {joined_serial = u64(joined), first_probe = u64(joined), last_probe = PROBES_OF_THE_STREAM - 1})
 }
 
 // unended_read reads the joined record of 0, one probe, and the end word
@@ -136,5 +139,5 @@ unended_read :: proc "contextless" () {
 	if end.stop_cause != .Itself || end.stop_outcome != .Done {
 		wrong("unended did not carry the stop itself, Done; the stop cause", u64(end.stop_cause))
 	}
-	system.log_fact(.Info, Unended_Read{stop_cause = op.Stop_Cause_Word(end.stop_cause), stop_outcome = op.Stop_Outcome_Word(end.stop_outcome), end_word = value_kinds.text_field(output.end_word_names[end.end_word], END_WORD_FIELD_BYTES)})
+	system.log_fact(.Info, Unended_Read {stop_cause = op.Stop_Cause_Word(end.stop_cause), stop_outcome = op.Stop_Outcome_Word(end.stop_outcome), end_word = value_kinds.text_field(output.end_word_names[end.end_word], END_WORD_FIELD_BYTES)})
 }

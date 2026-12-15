@@ -49,11 +49,11 @@ browser_resize_open :: proc "contextless" (framebuffer_pages: u64) {
 	// Keep sequence tracking at 0 on open so any resize request written during
 	// boot before the compositor attached stays pending and runs on the first
 	// ready turn of browser_resize_poll instead of being acknowledged unapplied.
-	browser_resize_last_seq = 0
+	browser_resize_last_seq    = 0
 	browser_resize_pending_seq = 0
-	browser_resize_ack_seq = 0
+	browser_resize_ack_seq     = 0
 	browser_resize_keyboard_layout_last_seq = 0
-	candidate.ack_width = u32(screen.width)
+	candidate.ack_width  = u32(screen.width)
 	candidate.ack_height = u32(screen.height)
 	// desktop_width and desktop_height are published in browser_resize_ack_after_frame once desktop_scale_take has run.
 	intrinsics.atomic_store_explicit(&candidate.ack_seq, 0, .Release)
@@ -85,7 +85,7 @@ browser_keyboard_layout_poll :: proc "contextless" () {
 	case .French:
 		layout = .French
 	}
-	if !system.send(&control.completions, ring.Record{kind = u32(display.Control.Keyboard_Layout_Set), tag = settings.seat_generation_of(display.settings_page), values = {0 = u64(layout)}}) {
+	if !system.send(&control.completions, ring.Record { kind = u32(display.Control.Keyboard_Layout_Set), tag = settings.seat_generation_of(display.settings_page), values = { 0 = u64(layout) } }) {
 		// Control ring full: keep last_seq unchanged so the next poll retries.
 		return
 	}
@@ -104,11 +104,11 @@ browser_resize_poll :: proc "contextless" () -> bool {
 	}
 	browser_keyboard_layout_poll()
 	req_seq := intrinsics.atomic_load_explicit(&page.req_seq, .Acquire)
-	ready := frame.pixels != nil && background.pixels != nil && desktop_features_ready && bar_layout_known
-	req_w := int(page.req_width)
-	req_h := int(page.req_height)
-	max_w := min(int(page.max_width), info.BROWSER_RESIZE_MAX_WIDTH)
-	max_h := min(int(page.max_height), info.BROWSER_RESIZE_MAX_HEIGHT)
+	ready   := frame.pixels != nil && background.pixels != nil && desktop_features_ready && bar_layout_known
+	req_w   := int(page.req_width)
+	req_h   := int(page.req_height)
+	max_w   := min(int(page.max_width), info.BROWSER_RESIZE_MAX_WIDTH)
+	max_h   := min(int(page.max_height), info.BROWSER_RESIZE_MAX_HEIGHT)
 	free_pages: u64
 	if budget_left, budget_status := system.budget_read(); budget_status == .Succeeded && budget_left.pages > 0 {
 		free_pages = u64(budget_left.pages)
@@ -134,7 +134,7 @@ browser_resize_poll :: proc "contextless" () -> bool {
 	case .None, .Defer:
 		return false
 	case .Acknowledge_Unchanged, .Refuse_Invalid, .Refuse_Budget:
-		browser_resize_last_seq = req_seq
+		browser_resize_last_seq    = req_seq
 		browser_resize_pending_seq = req_seq
 		damage_whole_screen()
 		return true
@@ -163,7 +163,7 @@ browser_resize_poll :: proc "contextless" () -> bool {
 		// Release background temporarily to bound peak memory by old_frame + new_frame
 		// while keeping old frame intact until new_frame succeeds.
 		canvas_free(background, background_memory_handle)
-		background, background_memory_handle = {}, 0
+		background, background_memory_handle     = {}, 0
 		new_frame, new_frame_memory, frame_made := canvas_try_create(req_w, req_h)
 		if !frame_made {
 			if restored_bg, restored_mem, bg_ok := canvas_try_create(screen.width, screen.height); bg_ok {
@@ -197,9 +197,9 @@ browser_resize_poll :: proc "contextless" () -> bool {
 		background, background_memory_handle = new_bg, new_bg_mem
 	}
 
-	screen.width = req_w
-	screen.height = req_h
-	screen.stride = req_w
+	screen.width    = req_w
+	screen.height   = req_h
+	screen.stride   = req_w
 	screen_pages[0] = screen
 	desktop_size_follow_screen(true) // scale.odin
 	background_build()
@@ -207,6 +207,7 @@ browser_resize_poll :: proc "contextless" () -> bool {
 	bar_layout_update()
 	pointer_drawn_valid = false
 	pointer_update(0)
+
 	for &client in clients {
 		if client.ring.head == nil || !client.created {
 			continue
@@ -214,6 +215,7 @@ browser_resize_poll :: proc "contextless" () -> bool {
 		work_area_send(&client)
 		window_fit_now(&client) // scale.odin
 	}
+
 	damage_whole_screen()
 	palette_refresh()
 	browser_resize_pending_seq = req_seq
@@ -232,17 +234,19 @@ browser_resize_note_damage :: proc "contextless" (areas: []Rectangle) {
 		return
 	}
 	box := areas[0]
+
 	for area in areas[1:] {
-		box.left = min(box.left, area.left)
-		box.top = min(box.top, area.top)
-		box.right = max(box.right, area.right)
+		box.left   = min(box.left, area.left)
+		box.top    = min(box.top, area.top)
+		box.right  = max(box.right, area.right)
 		box.bottom = max(box.bottom, area.bottom)
 	}
-	box.left = max(box.left, 0)
-	box.top = max(box.top, 0)
-	box.right = min(box.right, screen.width)
+
+	box.left   = max(box.left, 0)
+	box.top    = max(box.top, 0)
+	box.right  = min(box.right, screen.width)
 	box.bottom = min(box.bottom, screen.height)
-	browser_resize_dirty = box
+	browser_resize_dirty     = box
 	browser_resize_has_dirty = box.left < box.right && box.top < box.bottom
 }
 
@@ -255,14 +259,14 @@ browser_resize_ack_after_frame :: proc "contextless" () {
 		return
 	}
 	resized := browser_resize_pending_seq != browser_resize_ack_seq
-	page.desktop_width = u32(max(desktop_width, 0))
+	page.desktop_width  = u32(max(desktop_width, 0))
 	page.desktop_height = u32(max(desktop_height, 0))
 	if resized {
-		page.dirty_x = 0
-		page.dirty_y = 0
-		page.dirty_w = u32(screen.width)
-		page.dirty_h = u32(screen.height)
-		page.ack_width = u32(screen.width)
+		page.dirty_x    = 0
+		page.dirty_y    = 0
+		page.dirty_w    = u32(screen.width)
+		page.dirty_h    = u32(screen.height)
+		page.ack_width  = u32(screen.width)
 		page.ack_height = u32(screen.height)
 		intrinsics.atomic_store_explicit(&page.ack_seq, browser_resize_pending_seq, .Release)
 		browser_resize_ack_seq = browser_resize_pending_seq
@@ -277,7 +281,7 @@ browser_resize_ack_after_frame :: proc "contextless" () {
 		page.dirty_w = u32(screen.width)
 		page.dirty_h = u32(screen.height)
 	}
-	browser_resize_has_dirty = false
+	browser_resize_has_dirty  = false
 	browser_resize_frame_seq += 1
 	if browser_resize_frame_seq == 0 {
 		browser_resize_frame_seq = 1

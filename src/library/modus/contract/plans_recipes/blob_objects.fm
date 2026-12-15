@@ -23,5 +23,5 @@ hash_of_blob_object_name :: proc "contextless" (text: string) -> (hash: blake3.H
 	if len(text) != 2 * blake3.HASH_SIZE {
 		return {}, false
 	}
-	return hash_of_hexadecimal(transmute([]u8)text)
+	return hash_of_hexadecimal(transmute([]u8) text)
 }

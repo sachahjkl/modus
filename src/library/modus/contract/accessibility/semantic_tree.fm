@@ -17,20 +17,20 @@ SEMANTIC_FOCUS_LIMIT :: 64
 
 // Why semantic_tree_extract refuses a draw table.
 Semantic_Tree_Refusal :: enum u8 {
-	None                       = 0,  // The table is well formed and extracted into the tree.
-	Record_Invalid             = 1,  // A record failed draw_record.read (invalid kind, role, state, box, or reserved byte).
-	Pop_Without_Push           = 2,  // An Element_Pop or Clip_Pop with no matching push open.
-	Push_Past_Depth_Limit      = 3,  // Nesting depth exceeded ELEMENT_DEPTH_LIMIT or CLIP_DEPTH_LIMIT.
-	Push_Without_Pop           = 4,  // The table ended with an Element_Push or Clip_Push still open.
-	Pop_Wrong_Kind             = 5,  // A Clip_Pop tried to close an Element_Push, or vice versa.
-	Element_Word_Zero          = 6,  // An Element_Push carried element word 0.
-	Element_Word_Mismatch      = 7,  // A record under an open Element_Push carried another element's word.
-	Name_Range_Out_Of_Bounds   = 8,  // An Element_Push name range exceeded the byte table.
-	Name_Invalid_Text          = 9,  // An Element_Push name was not valid UTF-8 without controls.
+	None = 0, // The table is well formed and extracted into the tree.
+	Record_Invalid        = 1, // A record failed draw_record.read (invalid kind, role, state, box, or reserved byte).
+	Pop_Without_Push      = 2, // An Element_Pop or Clip_Pop with no matching push open.
+	Push_Past_Depth_Limit = 3, // Nesting depth exceeded ELEMENT_DEPTH_LIMIT or CLIP_DEPTH_LIMIT.
+	Push_Without_Pop      = 4, // The table ended with an Element_Push or Clip_Push still open.
+	Pop_Wrong_Kind        = 5, // A Clip_Pop tried to close an Element_Push, or vice versa.
+	Element_Word_Zero     = 6, // An Element_Push carried element word 0.
+	Element_Word_Mismatch = 7, // A record under an open Element_Push carried another element's word.
+	Name_Range_Out_Of_Bounds = 8, // An Element_Push name range exceeded the byte table.
+	Name_Invalid_Text        = 9, // An Element_Push name was not valid UTF-8 without controls.
 	Detail_Range_Out_Of_Bounds = 10, // An Element_Push detail range exceeded the byte table or alignment.
-	Detail_Invalid             = 11, // A 16-byte detail record had an unknown kind, non-zero reserved field, or invalid value.
-	Node_Capacity_Exceeded     = 12, // The table holds more element pushes than SEMANTIC_TREE_NODE_CAPACITY.
-	Text_Capacity_Exceeded     = 13, // The tree text buffer could not hold all resolved names and values.
+	Detail_Invalid         = 11, // A 16-byte detail record had an unknown kind, non-zero reserved field, or invalid value.
+	Node_Capacity_Exceeded = 12, // The table holds more element pushes than SEMANTIC_TREE_NODE_CAPACITY.
+	Text_Capacity_Exceeded = 13, // The tree text buffer could not hold all resolved names and values.
 }
 
 // Bounding rectangle of a semantic node, in whole logical pixels.
@@ -48,78 +48,78 @@ Semantic_Relation :: struct {
 
 // One flat node in a Semantic_Tree, linked by integer indices into tree.nodes.
 Semantic_Node :: struct {
-	element:                u32, // Element word from the push, or 0 if converted to anonymous group on duplicate identity.
-	parent:                 i32, // Index of parent node, or -1 at top level.
-	first_child:            i32, // Index of first child node, or -1.
-	next_sibling:           i32, // Index of next sibling node, or -1.
-	record_index:           i32, // Index of the Element_Push record in the draw table.
-	box:                    Semantic_Box,
-	clipped:                bool, // True when active clips reduce box to empty.
-	role:                   Element_Role,
-	live:                   Live_Mode, // Effective politeness (explicit or role default).
-	explicit_live:          Live_Mode,
-	toggle:                 Toggle_State,
-	expanded:               Expanded_State,
-	states:                 Element_States,
-	actions:                Element_Actions,
-	name_first:             u32,
-	name_count:             u16,
-	description_first:      u32,
-	description_count:      u16,
-	placeholder_first:      u32,
-	placeholder_count:      u16,
-	key_shortcuts_first:    u32,
-	key_shortcuts_count:    u16,
-	value_text_first:       u32,
-	value_text_count:       u16,
-	live_text_first:        u32,
-	live_text_count:        u16,
-	has_value_now:          bool,
-	value_now:              i64,
-	has_value_minimum:      bool,
-	value_minimum:          i64,
-	has_value_maximum:      bool,
-	value_maximum:          i64,
-	has_caret:              bool,
-	caret:                  u64,
-	has_selection:          bool,
-	selection_start:        u64,
-	selection_end:          u64,
-	level:                  u16,
-	position_in_set:        u32,
-	set_size:               u32,
-	row_index:              u32,
-	row_count:              u32,
-	column_index:           u32,
-	column_count:           u32,
-	orientation:            Element_Orientation,
-	sort:                   Element_Sort,
-	current:                Element_Current,
-	has_popup:              Element_Popup,
-	auto_complete:          Element_Auto_Complete,
-	relevant:               Element_Relevant_Set,
-	labelled_by:            u32,
-	described_by:           u32,
-	controls:               u32,
-	active_descendant:      u32,
-	relations:              [SEMANTIC_NODE_RELATION_CAPACITY]Semantic_Relation,
-	relation_count:         u8,
+	element:      u32, // Element word from the push, or 0 if converted to anonymous group on duplicate identity.
+	parent:       i32, // Index of parent node, or -1 at top level.
+	first_child:  i32, // Index of first child node, or -1.
+	next_sibling: i32, // Index of next sibling node, or -1.
+	record_index: i32, // Index of the Element_Push record in the draw table.
+	box:     Semantic_Box,
+	clipped: bool, // True when active clips reduce box to empty.
+	role:    Element_Role,
+	live:    Live_Mode, // Effective politeness (explicit or role default).
+	explicit_live: Live_Mode,
+	toggle:        Toggle_State,
+	expanded:      Expanded_State,
+	states:        Element_States,
+	actions:       Element_Actions,
+	name_first:    u32,
+	name_count:    u16,
+	description_first:   u32,
+	description_count:   u16,
+	placeholder_first:   u32,
+	placeholder_count:   u16,
+	key_shortcuts_first: u32,
+	key_shortcuts_count: u16,
+	value_text_first:    u32,
+	value_text_count:    u16,
+	live_text_first:     u32,
+	live_text_count:     u16,
+	has_value_now:       bool,
+	value_now:         i64,
+	has_value_minimum: bool,
+	value_minimum:     i64,
+	has_value_maximum: bool,
+	value_maximum:     i64,
+	has_caret:         bool,
+	caret:         u64,
+	has_selection: bool,
+	selection_start: u64,
+	selection_end:   u64,
+	level: u16,
+	position_in_set: u32,
+	set_size:        u32,
+	row_index:       u32,
+	row_count:       u32,
+	column_index:    u32,
+	column_count:    u32,
+	orientation:     Element_Orientation,
+	sort:      Element_Sort,
+	current:   Element_Current,
+	has_popup: Element_Popup,
+	auto_complete: Element_Auto_Complete,
+	relevant:      Element_Relevant_Set,
+	labelled_by:   u32,
+	described_by:  u32,
+	controls:      u32,
+	active_descendant: u32,
+	relations:         [SEMANTIC_NODE_RELATION_CAPACITY]Semantic_Relation,
+	relation_count:    u8,
 	unresolved_relations:   u32,
 	protected_value_leaked: bool, // True if a Protected push tried to attach value/caret/selection (value is still withheld).
 }
 
 // Snapshot of the semantic tree reconstructed from one frame's draw table.
 Semantic_Tree :: struct {
-	nodes:                 [SEMANTIC_TREE_NODE_CAPACITY]Semantic_Node,
-	node_count:            int,
-	first_root:            i32, // Index of first top-level node, or -1.
-	focused_node:          i32, // Index of the focused node, or -1.
+	nodes:        [SEMANTIC_TREE_NODE_CAPACITY]Semantic_Node,
+	node_count:   int,
+	first_root:   i32, // Index of first top-level node, or -1.
+	focused_node: i32, // Index of the focused node, or -1.
 	focusable_count:       int,
 	duplicate_identities:  u32, // Count of Element_Push records that repeated an earlier element word.
 	unresolved_relations:  u32, // Total unresolved relation references across all nodes.
 	protected_value_leaks: u32, // Count of Protected nodes that attempted to publish value/caret/selection.
-	text_buffer:           [SEMANTIC_TREE_TEXT_CAPACITY]u8,
-	text_count:            int,
+	text_buffer: [SEMANTIC_TREE_TEXT_CAPACITY]u8,
+	text_count:  int,
 }
 
 // Text field accessors on an extracted Semantic_Tree.
@@ -167,11 +167,13 @@ semantic_tree_find_by_element :: proc "contextless" (tree: ^Semantic_Tree, eleme
 	if element == 0 {
 		return -1
 	}
-	for index in 0 ..< tree.node_count {
+
+	for index in 0..<tree.node_count {
 		if tree.nodes[index].element == element {
 			return i32(index)
 		}
 	}
+
 	return -1
 }
 
@@ -212,11 +214,11 @@ Extract_Stack_Kind :: enum u8 {
 
 @(private = "file")
 Extract_Stack_Entry :: struct {
-	kind:           Extract_Stack_Kind,
-	element_word:   u32,
-	node_index:     i32,
-	element_slot:   int, // 0 ..< ELEMENT_DEPTH_LIMIT for .Element entries.
-	is_protected:   bool,
+	kind:         Extract_Stack_Kind,
+	element_word: u32,
+	node_index:   i32,
+	element_slot: int, // 0 ..< ELEMENT_DEPTH_LIMIT for .Element entries.
+	is_protected: bool,
 }
 
 @(private = "file")
@@ -230,7 +232,7 @@ append_joined_text :: proc "contextless" (buffer: []u8, length: ^u16, piece: []u
 			return
 		}
 		buffer[used] = ' '
-		used += 1
+		used        += 1
 	}
 	room := len(buffer) - used
 	if room <= 0 {
@@ -260,19 +262,21 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 	}
 
 	stack: [draw_record.CLIP_DEPTH_LIMIT + ELEMENT_DEPTH_LIMIT]Extract_Stack_Entry
-	stack_depth := 0
-	clip_depth := 0
-	element_depth := 0
+	stack_depth     := 0
+	clip_depth      := 0
+	element_depth   := 0
 	protected_depth := 0
 	current_element: u32 = 0
-	outermost_open := 0
+	outermost_open      := 0
 
 	clip_boxes: [draw_record.CLIP_DEPTH_LIMIT]Semantic_Box
 	element_node_stack: [ELEMENT_DEPTH_LIMIT]i32
 	last_child_of: [SEMANTIC_TREE_NODE_CAPACITY]i32
+
 	for &slot in last_child_of {
 		slot = -1
 	}
+
 	last_root: i32 = -1
 
 	// Buffers for accumulating content-derived names and live-region text
@@ -282,7 +286,7 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 	live_buffers: [ELEMENT_DEPTH_LIMIT][ELEMENT_NAME_LIMIT]u8
 	live_lengths: [ELEMENT_DEPTH_LIMIT]u16
 
-	for record_index in 0 ..< len(records) {
+	for record_index in 0..<len(records) {
 		record := draw_record.copy_once(&records[record_index])
 		kind := draw_record.draw_kind_of_word(record.kind) or {
 			return fail(tree, .Record_Invalid, record_index)
@@ -332,20 +336,20 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 			if stack_depth == 0 {
 				outermost_open = record_index
 			}
-			box := Semantic_Box{
+			box := Semantic_Box {
 				left   = i32(draw_record.pixels_floor(record.left)),
 				top    = i32(draw_record.pixels_floor(record.top)),
 				right  = i32(draw_record.pixels_ceiling(record.right)),
 				bottom = i32(draw_record.pixels_ceiling(record.bottom)),
 			}
-			clip_boxes[clip_depth] = clip_depth == 0 ? box : semantic_box_intersect(clip_boxes[clip_depth - 1], box)
-			stack[stack_depth] = {kind = .Clip}
+			clip_boxes[clip_depth] = clip_depth == 0 ?box: semantic_box_intersect(clip_boxes[clip_depth - 1], box)
+			stack[stack_depth]     = {kind = .Clip}
 			stack_depth += 1
-			clip_depth += 1
+			clip_depth  += 1
 
 		case draw_record.Draw_Clip_Pop:
 			stack_depth -= 1
-			clip_depth -= 1
+			clip_depth  -= 1
 
 		case draw_record.Draw_Element_Push:
 			if tree.node_count >= SEMANTIC_TREE_NODE_CAPACITY {
@@ -368,12 +372,12 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 				}
 			}
 
-			node_index := i32(tree.node_count)
+			node_index      := i32(tree.node_count)
 			tree.node_count += 1
 			node := &tree.nodes[node_index]
-			parent_index: i32 = element_depth > 0 ? element_node_stack[element_depth - 1] : -1
+			parent_index: i32 = element_depth > 0 ?element_node_stack[element_depth - 1]: -1
 
-			box := Semantic_Box{
+			box := Semantic_Box {
 				left   = i32(draw_record.pixels_floor(record.left)),
 				top    = i32(draw_record.pixels_floor(record.top)),
 				right  = i32(draw_record.pixels_ceiling(record.right)),
@@ -381,31 +385,31 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 			}
 			clipped := clip_depth > 0 && semantic_box_empty(semantic_box_intersect(clip_boxes[clip_depth - 1], box))
 
-			duplicate := semantic_tree_find_by_element(tree, record.element) >= 0
+			duplicate         := semantic_tree_find_by_element(tree, record.element) >= 0
 			effective_element := record.element
-			effective_role := fields.role
-			effective_states := fields.states
+			effective_role    := fields.role
+			effective_states  := fields.states
 			if duplicate {
 				// Second push with the same element word becomes an anonymous
 				// group that takes no focus and no action.
 				tree.duplicate_identities += 1
 				effective_element = 0
-				effective_role = .Group
+				effective_role    = .Group
 				effective_states -= {.Focusable, .Focused}
 			}
 
-			effective_live := fields.live != .Off ? fields.live : element_role_default_live_mode(effective_role)
+			effective_live := fields.live != .Off ?fields.live: element_role_default_live_mode(effective_role)
 
 			node^ = {
-				element       = effective_element,
-				parent        = parent_index,
-				first_child   = -1,
-				next_sibling  = -1,
-				record_index  = i32(record_index),
-				box           = box,
-				clipped       = clipped,
-				role          = effective_role,
-				live          = effective_live,
+				element      = effective_element,
+				parent       = parent_index,
+				first_child  = -1,
+				next_sibling = -1,
+				record_index = i32(record_index),
+				box     = box,
+				clipped = clipped,
+				role    = effective_role,
+				live    = effective_live,
 				explicit_live = fields.live,
 				toggle        = fields.toggle,
 				expanded      = fields.expanded,
@@ -422,9 +426,9 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 
 			// Parse and attach each 16-byte detail record through its border.
 			if fields.detail_count > 0 {
-				for i in 0 ..< int(fields.detail_count) {
+				for i in 0..<int(fields.detail_count) {
 					offset := int(fields.detail_first) + i * ELEMENT_DETAIL_RECORD_SIZE
-					raw := detail_record_copy_from_bytes(byte_table[offset:][:ELEMENT_DETAIL_RECORD_SIZE])
+					raw    := detail_record_copy_from_bytes(byte_table[offset:][:ELEMENT_DETAIL_RECORD_SIZE])
 					detail := element_detail_read(raw, byte_table) or detail_refusal {
 						return fail(tree, detail_refusal, record_index)
 					}
@@ -435,14 +439,14 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 							node.protected_value_leaked = true
 						} else {
 							node.has_value_now = true
-							node.value_now = i64(detail.value)
+							node.value_now     = i64(detail.value)
 						}
 					case .Value_Minimum:
 						node.has_value_minimum = true
-						node.value_minimum = i64(detail.value)
+						node.value_minimum     = i64(detail.value)
 					case .Value_Maximum:
 						node.has_value_maximum = true
-						node.value_maximum = i64(detail.value)
+						node.value_maximum     = i64(detail.value)
 					case .Value_Text:
 						if is_protected {
 							node.protected_value_leaked = true
@@ -458,13 +462,13 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 							node.protected_value_leaked = true
 						} else {
 							node.has_caret = true
-							node.caret = detail.value
+							node.caret     = detail.value
 						}
 					case .Selection_Start:
 						if is_protected {
 							node.protected_value_leaked = true
 						} else {
-							node.has_selection = true
+							node.has_selection   = true
 							node.selection_start = detail.value
 						}
 					case .Selection_End:
@@ -588,8 +592,8 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 			}
 			slot := element_depth
 			content_lengths[slot] = 0
-			live_lengths[slot] = 0
-			is_protected := .Protected in node.states
+			live_lengths[slot]    = 0
+			is_protected         := .Protected in node.states
 			if is_protected {
 				protected_depth += 1
 			}
@@ -601,13 +605,13 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 				is_protected = is_protected,
 			}
 			element_node_stack[element_depth] = node_index
-			stack_depth += 1
-			element_depth += 1
+			stack_depth    += 1
+			element_depth  += 1
 			current_element = record.element
 
 		case draw_record.Draw_Element_Pop:
-			entry := stack[stack_depth - 1]
-			stack_depth -= 1
+			entry         := stack[stack_depth - 1]
+			stack_depth   -= 1
 			element_depth -= 1
 			if entry.is_protected {
 				protected_depth -= 1
@@ -630,6 +634,7 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 			}
 			// Restore innermost open element word.
 			current_element = 0
+
 			for i := stack_depth - 1; i >= 0; i -= 1 {
 				if stack[i].kind == .Element {
 					current_element = stack[i].element_word
@@ -647,7 +652,8 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 						if inner_node.name_count == 0 && element_role_takes_name_from_content(inner_node.role) {
 							append_joined_text(content_buffers[inner_slot][:], &content_lengths[inner_slot], run)
 						}
-						for slot in 0 ..< element_depth {
+
+						for slot in 0..<element_depth {
 							ancestor := &tree.nodes[element_node_stack[slot]]
 							if ancestor.live != .Off {
 								append_joined_text(live_buffers[slot][:], &live_lengths[slot], run)
@@ -667,7 +673,7 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 
 	// Pass 2: resolve same-frame relations, derive Labelled_By/Described_By
 	// text, and record focus summary.
-	for index in 0 ..< tree.node_count {
+	for index in 0..<tree.node_count {
 		node := &tree.nodes[index]
 		if .Focusable in node.states {
 			tree.focusable_count += 1
@@ -675,7 +681,8 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 		if .Focused in node.states && tree.focused_node < 0 {
 			tree.focused_node = i32(index)
 		}
-		for r in 0 ..< int(node.relation_count) {
+
+		for r in 0..<int(node.relation_count) {
 			target_index := semantic_tree_find_by_element(tree, node.relations[r].target)
 			if target_index >= 0 {
 				node.relations[r].resolved = true
@@ -687,7 +694,7 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 	}
 
 	// Resolve accessible name from Labelled_By and description from Described_By.
-	for index in 0 ..< tree.node_count {
+	for index in 0..<tree.node_count {
 		node := &tree.nodes[index]
 		if node.name_count == 0 && node.labelled_by != 0 {
 			if target_index := semantic_tree_find_by_element(tree, node.labelled_by); target_index >= 0 {
@@ -713,8 +720,8 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 // Semantic tree audit: checks structural validity and accessibility invariants.
 
 Audit_Problem :: enum u8 {
-	None                       = 0,
-	Table_Refused              = 1, // Unmatched push/pop, depth past bound, invalid role/state/record word.
+	None = 0,
+	Table_Refused = 1, // Unmatched push/pop, depth past bound, invalid role/state/record word.
 	Focusable_Without_Name     = 2, // A focusable node has an empty accessible name.
 	Pressable_Without_Keyboard = 3, // A clickable/pressable node lacks a declared action or keyboard reachability.
 	Focus_Count_Past_Limit     = 4, // More than SEMANTIC_FOCUS_LIMIT focusable nodes in one tree.
@@ -726,9 +733,9 @@ Audit_Problem :: enum u8 {
 Audit_Finding :: struct {
 	problem:      Audit_Problem,
 	refusal:      Semantic_Tree_Refusal, // Non-None when problem == .Table_Refused.
-	node_index:   i32,                   // Node index in Semantic_Tree, or -1.
-	record_index: i32,                   // Draw record index, or -1.
-	element:      u32,                   // Element word, or 0.
+	node_index:   i32, // Node index in Semantic_Tree, or -1.
+	record_index: i32, // Draw record index, or -1.
+	element:      u32, // Element word, or 0.
 	role:         Element_Role,
 }
 
@@ -743,6 +750,7 @@ audit_finding_emit :: proc "contextless" (findings: []Audit_Finding, total: ^int
 @(private = "file")
 has_focusable_composite_ancestor :: proc "contextless" (tree: ^Semantic_Tree, node_index: i32) -> bool {
 	parent := tree.nodes[node_index].parent
+
 	for steps := 0; parent >= 0 && parent < i32(tree.node_count) && steps < ELEMENT_DEPTH_LIMIT; steps += 1 {
 		ancestor := &tree.nodes[parent]
 		if element_role_is_composite(ancestor.role) && (.Focusable in ancestor.states || ancestor.key_shortcuts_count > 0) {
@@ -750,6 +758,7 @@ has_focusable_composite_ancestor :: proc "contextless" (tree: ^Semantic_Tree, no
 		}
 		parent = ancestor.parent
 	}
+
 	return false
 }
 
@@ -759,63 +768,65 @@ has_focusable_composite_ancestor :: proc "contextless" (tree: ^Semantic_Tree, no
 semantic_tree_audit_nodes :: proc "contextless" (tree: ^Semantic_Tree, findings: []Audit_Finding) -> (written: int, total: int) {
 	if tree.focusable_count > SEMANTIC_FOCUS_LIMIT {
 		audit_finding_emit(findings, &total, {
-			problem      = .Focus_Count_Past_Limit,
-			node_index   = -1,
-			record_index = -1,
-		})
+				problem      = .Focus_Count_Past_Limit,
+				node_index   = -1,
+				record_index = -1,
+			})
 	}
-	for index in 0 ..< tree.node_count {
+
+	for index in 0..<tree.node_count {
 		node := &tree.nodes[index]
 		if node.element == 0 && tree.duplicate_identities > 0 {
 			audit_finding_emit(findings, &total, {
-				problem      = .Duplicate_Element_Identity,
-				node_index   = i32(index),
-				record_index = node.record_index,
-				role         = node.role,
-			})
+					problem      = .Duplicate_Element_Identity,
+					node_index   = i32(index),
+					record_index = node.record_index,
+					role         = node.role,
+				})
 		}
 		if .Focusable in node.states && .Hidden not_in node.states && node.name_count == 0 {
 			audit_finding_emit(findings, &total, {
-				problem      = .Focusable_Without_Name,
-				node_index   = i32(index),
-				record_index = node.record_index,
-				element      = node.element,
-				role         = node.role,
-			})
-		}
-		is_pressable := element_role_is_pressable(node.role) || (.Press in node.actions)
-		if is_pressable && .Disabled not_in node.states && .Hidden not_in node.states {
-			has_action := node.actions != {}
-			has_keyboard := (.Focusable in node.states) || node.key_shortcuts_count > 0 || has_focusable_composite_ancestor(tree, i32(index))
-			if !has_action || !has_keyboard {
-				audit_finding_emit(findings, &total, {
-					problem      = .Pressable_Without_Keyboard,
+					problem      = .Focusable_Without_Name,
 					node_index   = i32(index),
 					record_index = node.record_index,
 					element      = node.element,
 					role         = node.role,
 				})
+		}
+		is_pressable := element_role_is_pressable(node.role) || (.Press in node.actions)
+		if is_pressable && .Disabled not_in node.states && .Hidden not_in node.states {
+			has_action   := node.actions != {}
+			has_keyboard := (.Focusable in node.states) || node.key_shortcuts_count > 0 || has_focusable_composite_ancestor(tree, i32(index))
+			if !has_action || !has_keyboard {
+				audit_finding_emit(findings, &total, {
+						problem      = .Pressable_Without_Keyboard,
+						node_index   = i32(index),
+						record_index = node.record_index,
+						element      = node.element,
+						role         = node.role,
+					})
 			}
 		}
 		if node.unresolved_relations > 0 {
 			audit_finding_emit(findings, &total, {
-				problem      = .Unresolved_Relation,
-				node_index   = i32(index),
-				record_index = node.record_index,
-				element      = node.element,
-				role         = node.role,
-			})
+					problem      = .Unresolved_Relation,
+					node_index   = i32(index),
+					record_index = node.record_index,
+					element      = node.element,
+					role         = node.role,
+				})
 		}
 		if node.protected_value_leaked {
 			audit_finding_emit(findings, &total, {
-				problem      = .Protected_Field_Has_Value,
-				node_index   = i32(index),
-				record_index = node.record_index,
-				element      = node.element,
-				role         = node.role,
-			})
+					problem      = .Protected_Field_Has_Value,
+					node_index   = i32(index),
+					record_index = node.record_index,
+					element      = node.element,
+					role         = node.role,
+				})
 		}
 	}
+
 	return min(total, len(findings)), total
 }
 
@@ -826,11 +837,11 @@ semantic_tree_audit_into :: proc "contextless" (records: []draw_record.Draw_Reco
 	refusal, problem_index := semantic_tree_extract(records, byte_table, tree)
 	if refusal != .None {
 		audit_finding_emit(findings, &total, {
-			problem      = .Table_Refused,
-			refusal      = refusal,
-			node_index   = -1,
-			record_index = i32(problem_index),
-		})
+				problem      = .Table_Refused,
+				refusal      = refusal,
+				node_index   = -1,
+				record_index = i32(problem_index),
+			})
 		return min(total, len(findings)), total
 	}
 	return semantic_tree_audit_nodes(tree, findings)
@@ -840,7 +851,7 @@ semantic_tree_audit_into :: proc "contextless" (records: []draw_record.Draw_Reco
 // produces typed assistive events.
 
 Semantic_Event_Kind :: enum u8 {
-	None              = 0,
+	None = 0,
 	Focus_Changed     = 1,
 	Name_Changed      = 2,
 	State_Changed     = 3,
@@ -896,25 +907,25 @@ effective_live_text :: proc "contextless" (tree: ^Semantic_Tree, node: ^Semantic
 // and emits typed assistive events into events, returning (written, total).
 semantic_tree_diff :: proc "contextless" (before, now: ^Semantic_Tree, events: []Semantic_Event) -> (written: int, total: int) {
 	// Nodes removed since the previous frame.
-	for i in 0 ..< before.node_count {
+	for i in 0..<before.node_count {
 		old := &before.nodes[i]
 		if old.element == 0 {
 			continue
 		}
 		if semantic_tree_find_by_element(now, old.element) < 0 {
 			event_emit(events, &total, {
-				kind         = .Tree_Changed,
-				element      = old.element,
-				previous     = parent_element_of(before, old),
-				node_index   = -1,
-				before_index = i32(i),
-				role         = old.role,
-			})
+					kind         = .Tree_Changed,
+					element      = old.element,
+					previous     = parent_element_of(before, old),
+					node_index   = -1,
+					before_index = i32(i),
+					role         = old.role,
+				})
 		}
 	}
 
 	// Nodes added or updated in the new frame.
-	for j in 0 ..< now.node_count {
+	for j in 0..<now.node_count {
 		cur := &now.nodes[j]
 		if cur.element == 0 {
 			continue
@@ -922,81 +933,81 @@ semantic_tree_diff :: proc "contextless" (before, now: ^Semantic_Tree, events: [
 		old_index := semantic_tree_find_by_element(before, cur.element)
 		if old_index < 0 {
 			event_emit(events, &total, {
-				kind         = .Tree_Changed,
-				element      = cur.element,
-				node_index   = i32(j),
-				before_index = -1,
-				role         = cur.role,
-			})
-			if cur.live != .Off && .Protected not_in cur.states && len(effective_live_text(now, cur)) > 0 {
-				event_emit(events, &total, {
-					kind         = .Live_Announcement,
+					kind         = .Tree_Changed,
 					element      = cur.element,
 					node_index   = i32(j),
 					before_index = -1,
 					role         = cur.role,
-					live         = cur.live,
 				})
+			if cur.live != .Off && .Protected not_in cur.states && len(effective_live_text(now, cur)) > 0 {
+				event_emit(events, &total, {
+						kind         = .Live_Announcement,
+						element      = cur.element,
+						node_index   = i32(j),
+						before_index = -1,
+						role         = cur.role,
+						live         = cur.live,
+					})
 			}
 			continue
 		}
 
-		old := &before.nodes[old_index]
+		old        := &before.nodes[old_index]
 		old_parent := parent_element_of(before, old)
 		cur_parent := parent_element_of(now, cur)
 		if old_parent != cur_parent || old.role != cur.role {
 			event_emit(events, &total, {
-				kind         = .Tree_Changed,
-				element      = cur.element,
-				previous     = old_parent,
-				node_index   = i32(j),
-				before_index = old_index,
-				role         = cur.role,
-			})
+					kind         = .Tree_Changed,
+					element      = cur.element,
+					previous     = old_parent,
+					node_index   = i32(j),
+					before_index = old_index,
+					role         = cur.role,
+				})
 		}
 
 		if semantic_node_name(before, old) != semantic_node_name(now, cur) {
 			event_emit(events, &total, {
-				kind         = .Name_Changed,
-				element      = cur.element,
-				node_index   = i32(j),
-				before_index = old_index,
-				role         = cur.role,
-			})
-		}
-
-		if old.states != cur.states || old.toggle != cur.toggle || old.expanded != cur.expanded {
-			event_emit(events, &total, {
-				kind         = .State_Changed,
-				element      = cur.element,
-				node_index   = i32(j),
-				before_index = old_index,
-				role         = cur.role,
-				old_states   = old.states,
-				new_states   = cur.states,
-				old_toggle   = old.toggle,
-				new_toggle   = cur.toggle,
-				old_expanded = old.expanded,
-				new_expanded = cur.expanded,
-			})
-		}
-
-		if .Protected not_in old.states && .Protected not_in cur.states {
-			value_changed := (old.has_value_now != cur.has_value_now) ||
-				(old.has_value_now && old.value_now != cur.value_now) ||
-				(semantic_node_value_text(before, old) != semantic_node_value_text(now, cur)) ||
-				(old.has_caret != cur.has_caret) ||
-				(old.has_caret && old.caret != cur.caret) ||
-				(old.has_selection != cur.has_selection) ||
-				(old.has_selection && (old.selection_start != cur.selection_start || old.selection_end != cur.selection_end))
-			if value_changed {
-				event_emit(events, &total, {
-					kind         = .Value_Changed,
+					kind         = .Name_Changed,
 					element      = cur.element,
 					node_index   = i32(j),
 					before_index = old_index,
 					role         = cur.role,
 				})
+		}
+
+		if old.states != cur.states || old.toggle != cur.toggle || old.expanded != cur.expanded {
+			event_emit(events, &total, {
+					kind         = .State_Changed,
+					element      = cur.element,
+					node_index   = i32(j),
+					before_index = old_index,
+					role         = cur.role,
+					old_states   = old.states,
+					new_states   = cur.states,
+					old_toggle   = old.toggle,
+					new_toggle   = cur.toggle,
+					old_expanded = old.expanded,
+					new_expanded = cur.expanded,
+				})
+		}
+
+		if .Protected not_in old.states && .Protected not_in cur.states {
+			value_changed := (old.has_value_now != cur.has_value_now) ||
+			(old.has_value_now && old.value_now != cur.value_now) ||
+			(semantic_node_value_text(before, old) != semantic_node_value_text(now, cur)) ||
+			(old.has_caret != cur.has_caret) ||
+			(old.has_caret && old.caret != cur.caret) ||
+			(old.has_selection != cur.has_selection) ||
+			(old.has_selection && (old.selection_start != cur.selection_start || old.selection_end != cur.selection_end))
+			if value_changed {
+				event_emit(events, &total, {
+						kind         = .Value_Changed,
+						element      = cur.element,
+						node_index   = i32(j),
+						before_index = old_index,
+						role         = cur.role,
+					})
 			}
 		}
 
@@ -1005,33 +1016,33 @@ semantic_tree_diff :: proc "contextless" (before, now: ^Semantic_Tree, events: [
 			cur_text := effective_live_text(now, cur)
 			if len(cur_text) > 0 && old_text != cur_text {
 				event_emit(events, &total, {
-					kind         = .Live_Announcement,
-					element      = cur.element,
-					node_index   = i32(j),
-					before_index = old_index,
-					role         = cur.role,
-					live         = cur.live,
-				})
+						kind         = .Live_Announcement,
+						element      = cur.element,
+						node_index   = i32(j),
+						before_index = old_index,
+						role         = cur.role,
+						live         = cur.live,
+					})
 			}
 		}
 	}
 
 	// Focus transition between snapshots.
-	before_focus := before.focused_node >= 0 && int(before.focused_node) < before.node_count ? before.nodes[before.focused_node].element : 0
-	now_focus := now.focused_node >= 0 && int(now.focused_node) < now.node_count ? now.nodes[now.focused_node].element : 0
+	before_focus := before.focused_node >= 0 && int(before.focused_node) < before.node_count ?before.nodes[before.focused_node].element: 0
+	now_focus    := now.focused_node >= 0 && int(now.focused_node) < now.node_count ?now.nodes[now.focused_node].element: 0
 	if before_focus != now_focus {
 		role := Element_Role.None
 		if now.focused_node >= 0 && int(now.focused_node) < now.node_count {
 			role = now.nodes[now.focused_node].role
 		}
 		event_emit(events, &total, {
-			kind         = .Focus_Changed,
-			element      = now_focus,
-			previous     = before_focus,
-			node_index   = now.focused_node,
-			before_index = before.focused_node,
-			role         = role,
-		})
+				kind         = .Focus_Changed,
+				element      = now_focus,
+				previous     = before_focus,
+				node_index   = now.focused_node,
+				before_index = before.focused_node,
+				role         = role,
+			})
 	}
 
 	return min(total, len(events)), total

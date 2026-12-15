@@ -59,6 +59,7 @@ Changing_Bytes :: struct {
 @(private = "file")
 flip_until_stopped :: proc "contextless" (data: rawptr) {
 	shared := (^Changing_Bytes)(data)
+
 	for !intrinsics.atomic_load(&shared.stop) {
 		intrinsics.volatile_store(&shared.bytes[shared.place], shared.second)
 		intrinsics.volatile_store(&shared.bytes[shared.place], shared.first)
@@ -77,31 +78,33 @@ flip_until_stopped :: proc "contextless" (data: rawptr) {
 an_open_while_another_thread_changes_the_sealed_text :: proc(t: ^testing.T) {
 	backing: [2048]u8
 	arena := memory.arena_make(backing[:])
+
 	for aead in Aead {
-		key := aead == .ChaCha20_Poly1305 ? bytes_of(&arena, "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f") : bytes_of(&arena, "feffe9928665731c6d6a8f9467308308")
-		key_text := transmute(string)key
-		nonce := transmute(string)bytes_of(&arena, "070000004041424344454647")
-		additional := transmute(string)bytes_of(&arena, "50515253c0c1c2c3c4c5c6c7")
-		text := SUNSCREEN
+		key        := aead == .ChaCha20_Poly1305 ?bytes_of(&arena, "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"): bytes_of(&arena, "feffe9928665731c6d6a8f9467308308")
+		key_text   := transmute(string) key
+		nonce      := transmute(string) bytes_of(&arena, "070000004041424344454647")
+		additional := transmute(string) bytes_of(&arena, "50515253c0c1c2c3c4c5c6c7")
+		text       := SUNSCREEN
 		shared: Changing_Bytes
 		sealed_buffer := shared.bytes[:]
 		error: errors.Error_Record
 		_, sealed_count := aead_call(aead, true, &key_text, &nonce, &additional, &text, &sealed_buffer, &error)
-		shared.count = int(sealed_count)
+		shared.count     = int(sealed_count)
 		testing.expect_value(t, shared.count, len(SUNSCREEN) + TAG_SIZE)
-		shared.place = 20
-		shared.first = shared.bytes[20]
-		shared.second = shared.bytes[20] ~ 0x40
+		shared.place      = 20
+		shared.first      = shared.bytes[20]
+		shared.second     = shared.bytes[20] ~ 0x40
 		changer, spawned := threads.thread_spawn(flip_until_stopped, &shared)
 		testing.expect(t, spawned, "failed to spawn changer thread")
 		true_texts, refusals, wrong_texts := 0, 0, 0
-		for _ in 0 ..< 200_000 {
-			sealed := transmute(string)shared.bytes[:shared.count]
+
+		for _ in 0..<200_000 {
+			sealed := transmute(string) shared.bytes[:shared.count]
 			opened: [256]u8
-			opened_buffer := opened[:]
+			opened_buffer         := opened[:]
 			opened_outcome, count := aead_call(aead, false, &key_text, &nonce, &additional, &sealed, &opened_buffer, &error)
 			switch {
-			case opened_outcome == .Succeeded && count == i64(len(SUNSCREEN)) && transmute(string)opened[:count] == SUNSCREEN:
+			case opened_outcome == .Succeeded && count == i64(len(SUNSCREEN)) && transmute(string) opened[:count] == SUNSCREEN:
 				true_texts += 1
 			case opened_outcome == .Argument_Refused && count == 0 && error.kind == i64(errors.Kind.Not_Authentic):
 				refusals += 1
@@ -109,6 +112,7 @@ an_open_while_another_thread_changes_the_sealed_text :: proc(t: ^testing.T) {
 				wrong_texts += 1
 			}
 		}
+
 		intrinsics.atomic_store(&shared.stop, true)
 		_ = threads.thread_join(&changer)
 		testing.expect(t, wrong_texts == 0, "an open gave a text that is not the sealed one")
@@ -124,16 +128,18 @@ an_open_while_another_thread_changes_the_sealed_text :: proc(t: ^testing.T) {
 @(test)
 a_signature_while_another_thread_changes_the_message :: proc(t: ^testing.T) {
 	backing: [1024]u8
-	arena := memory.arena_make(backing[:])
-	secret := transmute(string)bytes_of(&arena, "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb")
-	public := transmute(string)bytes_of(&arena, "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
+	arena  := memory.arena_make(backing[:])
+	secret := transmute(string) bytes_of(&arena, "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb")
+	public := transmute(string) bytes_of(&arena, "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
 	shared: Changing_Bytes
 	shared.count = 64
+
 	for &b, index in shared.bytes[:64] {
 		b = u8(index)
 	}
-	shared.place = 7
-	shared.first = shared.bytes[7]
+
+	shared.place  = 7
+	shared.first  = shared.bytes[7]
 	shared.second = 0xEE
 	error: errors.Error_Record
 	of_first, of_second, of_neither := 0, 0, 0
@@ -143,26 +149,28 @@ a_signature_while_another_thread_changes_the_message :: proc(t: ^testing.T) {
 	first_message, second_message: [64]u8
 	copy(first_message[:], shared.bytes[:64])
 	copy(second_message[:], shared.bytes[:64])
-	first_message[shared.place] = shared.first
+	first_message[shared.place]  = shared.first
 	second_message[shared.place] = shared.second
-	first_text, second_text := transmute(string)first_message[:], transmute(string)second_message[:]
+	first_text, second_text     := transmute(string) first_message[:], transmute(string) second_message[:]
 	changer, spawned := threads.thread_spawn(flip_until_stopped, &shared)
 	testing.expect(t, spawned, "failed to spawn changer thread")
-	for _ in 0 ..< 20_000 {
-		message := transmute(string)shared.bytes[:shared.count]
+
+	for _ in 0..<20_000 {
+		message := transmute(string) shared.bytes[:shared.count]
 		signature: [64]u8
 		signature_buffer := signature[:]
-		testing.expect_value(t, answer_of(ed25519_sign(&secret, &message, &signature_buffer, &error)), Answer{.Succeeded, 64})
-		signature_text := transmute(string)signature[:]
+		testing.expect_value(t, answer_of(ed25519_sign(&secret, &message, &signature_buffer, &error)), Answer {.Succeeded, 64})
+		signature_text := transmute(string) signature[:]
 		switch {
-		case answer_of(ed25519_verify(&public, &first_text, &signature_text, &error)) == Answer{.Succeeded, 0}:
+		case answer_of(ed25519_verify(&public, &first_text, &signature_text, &error)) == Answer {.Succeeded, 0}:
 			of_first += 1
-		case answer_of(ed25519_verify(&public, &second_text, &signature_text, &error)) == Answer{.Succeeded, 0}:
+		case answer_of(ed25519_verify(&public, &second_text, &signature_text, &error)) == Answer {.Succeeded, 0}:
 			of_second += 1
 		case:
 			of_neither += 1
 		}
 	}
+
 	intrinsics.atomic_store(&shared.stop, true)
 	_ = threads.thread_join(&changer)
 	testing.expect(t, of_neither == 0, "signatures are of neither message")
@@ -175,32 +183,36 @@ a_signature_while_another_thread_changes_the_message :: proc(t: ^testing.T) {
 arguments_of_a_wrong_size :: proc(t: ^testing.T) {
 	key_bytes: [40]u8
 	nonce_bytes: [16]u8
-	text := "some text"
+	text  := "some text"
 	empty := ""
 	output: [64]u8
 	result := output[:]
 	error: errors.Error_Record
 	key_sizes := int.[0, 15, 17, 31, 33]
+
 	for size in key_sizes {
-		key := transmute(string)key_bytes[:size]
-		nonce := transmute(string)nonce_bytes[:NONCE_SIZE]
+		key   := transmute(string) key_bytes[:size]
+		nonce := transmute(string) nonce_bytes[:NONCE_SIZE]
 		testing.expect(t, refused(seal_with_chacha20_poly1305(&key, &nonce, &empty, &text, &result, &error)) && error.argument == 1, "a ChaCha20 key of a wrong size")
 		if size != 16 {
 			testing.expect(t, refused(seal_with_aes_128_gcm(&key, &nonce, &empty, &text, &result, &error)) && error.argument == 1, "an AES key of a wrong size")
 		}
 	}
-	key := transmute(string)key_bytes[:32]
+
+	key         := transmute(string) key_bytes[:32]
 	nonce_sizes := int.[11, 13]
+
 	for size in nonce_sizes {
-		nonce := transmute(string)nonce_bytes[:size]
+		nonce := transmute(string) nonce_bytes[:size]
 		testing.expect(t, refused(seal_with_chacha20_poly1305(&key, &nonce, &empty, &text, &result, &error)) && error.argument == 2)
 	}
-	nonce := transmute(string)nonce_bytes[:NONCE_SIZE]
-	short := transmute(string)output[:15]
+
+	nonce := transmute(string) nonce_bytes[:NONCE_SIZE]
+	short := transmute(string) output[:15]
 	testing.expect(t, refused(open_with_chacha20_poly1305(&key, &nonce, &empty, &short, &result, &error)) && error.kind == i64(errors.Kind.Too_Small) && error.argument == 4)
 	long_additional_buf := ([^]u8)(_rt.heap_alloc(ADDITIONAL_LIMIT + 1))[:ADDITIONAL_LIMIT + 1]
 	defer _rt.heap_free(raw_data(long_additional_buf))
-	long_additional := transmute(string)long_additional_buf
+	long_additional := transmute(string) long_additional_buf
 	testing.expect(t, refused(seal_with_chacha20_poly1305(&key, &nonce, &long_additional, &text, &result, &error)) && error.argument == 3)
 }
 
@@ -211,17 +223,17 @@ arguments_of_a_wrong_size :: proc(t: ^testing.T) {
 a_result_with_no_room :: proc(t: ^testing.T) {
 	key_bytes: [32]u8
 	nonce_bytes: [NONCE_SIZE]u8
-	key, nonce, empty := transmute(string)key_bytes[:], transmute(string)nonce_bytes[:], ""
+	key, nonce, empty := transmute(string) key_bytes[:], transmute(string) nonce_bytes[:], ""
 	text := SUNSCREEN
 	sealed_bytes: [256]u8
 	sealed_buffer := sealed_bytes[:]
 	error: errors.Error_Record
 	small: [8]u8
 	small_buffer := small[:]
-	testing.expect_value(t, answer_of(seal_with_chacha20_poly1305(&key, &nonce, &empty, &text, &small_buffer, &error)), Answer{.Succeeded, i64(len(SUNSCREEN) + TAG_SIZE)})
-	testing.expect(t, small == [8]u8{})
+	testing.expect_value(t, answer_of(seal_with_chacha20_poly1305(&key, &nonce, &empty, &text, &small_buffer, &error)), Answer {.Succeeded, i64(len(SUNSCREEN) + TAG_SIZE)})
+	testing.expect(t, small == [8]u8 {})
 	_, count := seal_with_chacha20_poly1305(&key, &nonce, &empty, &text, &sealed_buffer, &error)
-	sealed := transmute(string)sealed_bytes[:count]
+	sealed   := transmute(string) sealed_bytes[:count]
 	testing.expect(t, refused(open_with_chacha20_poly1305(&key, &nonce, &empty, &sealed, &small_buffer, &error)) && error.kind == i64(errors.Kind.Too_Small) && error.argument == 5)
 }
 
@@ -232,31 +244,34 @@ a_result_with_no_room :: proc(t: ^testing.T) {
 results_that_overlap_and_refused_opens :: proc(t: ^testing.T) {
 	key_bytes: [32]u8
 	nonce_bytes: [NONCE_SIZE]u8
-	key, nonce, empty := transmute(string)key_bytes[:], transmute(string)nonce_bytes[:], ""
+	key, nonce, empty := transmute(string) key_bytes[:], transmute(string) nonce_bytes[:], ""
 	area: [300]u8
 	copy(area[:], SUNSCREEN)
 	error: errors.Error_Record
-	text := transmute(string)area[:len(SUNSCREEN)]
+	text    := transmute(string) area[:len(SUNSCREEN)]
 	shifted := area[1:]
 	testing.expect(t, refused(seal_with_chacha20_poly1305(&key, &nonce, &empty, &text, &shifted, &error)) && error.kind == i64(errors.Kind.Bad_Value) && error.argument == 5)
 	in_place := area[:]
 	_, count := seal_with_chacha20_poly1305(&key, &nonce, &empty, &text, &in_place, &error)
 	testing.expect_value(t, count, i64(len(SUNSCREEN) + TAG_SIZE))
-	sealed := transmute(string)area[:count]
+	sealed := transmute(string) area[:count]
 	opened_in_place := area[:]
-	testing.expect_value(t, answer_of(open_with_chacha20_poly1305(&key, &nonce, &empty, &sealed, &opened_in_place, &error)), Answer{.Succeeded, i64(len(SUNSCREEN))})
-	testing.expect_value(t, transmute(string)area[:len(SUNSCREEN)], SUNSCREEN)
+	testing.expect_value(t, answer_of(open_with_chacha20_poly1305(&key, &nonce, &empty, &sealed, &opened_in_place, &error)), Answer {.Succeeded, i64(len(SUNSCREEN))})
+	testing.expect_value(t, transmute(string) area[:len(SUNSCREEN)], SUNSCREEN)
 	testing.expect(t, refused(seal_with_aes_128_gcm(&key, &nonce, &empty, &text, &in_place, &error))) // An AES key of 32 bytes: argument 1.
-	aes_key := transmute(string)key_bytes[:16]
-	_, count = seal_with_aes_128_gcm(&aes_key, &nonce, &empty, &text, &in_place, &error)
+	aes_key         := transmute(string) key_bytes[:16]
+	_, count         = seal_with_aes_128_gcm(&aes_key, &nonce, &empty, &text, &in_place, &error)
 	area[count - 1] ~= 1
-	sealed = transmute(string)area[:count]
+	sealed = transmute(string) area[:count]
 	opened: [256]u8
+
 	for &b in opened {
 		b = 0xA5
 	}
+
 	opened_buffer := opened[:]
 	testing.expect(t, refused(open_with_aes_128_gcm(&aes_key, &nonce, &empty, &sealed, &opened_buffer, &error)) && error.kind == i64(errors.Kind.Not_Authentic))
+
 	for b in opened[:len(SUNSCREEN)] {
 		testing.expect_value(t, b, u8(0))
 	}
@@ -267,15 +282,15 @@ results_that_overlap_and_refused_opens :: proc(t: ^testing.T) {
 @(test)
 hkdf_expand_at_its_limit :: proc(t: ^testing.T) {
 	key_bytes: [32]u8
-	key, info := transmute(string)key_bytes[:], "label"
-	output := ([^]u8)(_rt.heap_alloc(HKDF_EXPAND_LIMIT + 1))[:HKDF_EXPAND_LIMIT + 1]
+	key, info := transmute(string) key_bytes[:], "label"
+	output    := ([^]u8)(_rt.heap_alloc(HKDF_EXPAND_LIMIT + 1))[:HKDF_EXPAND_LIMIT + 1]
 	defer _rt.heap_free(raw_data(output))
 	error: errors.Error_Record
-	testing.expect_value(t, answer_of(hkdf_sha256_expand(&key, &info, HKDF_EXPAND_LIMIT, &output, &error)), Answer{.Succeeded, HKDF_EXPAND_LIMIT})
+	testing.expect_value(t, answer_of(hkdf_sha256_expand(&key, &info, HKDF_EXPAND_LIMIT, &output, &error)), Answer {.Succeeded, HKDF_EXPAND_LIMIT})
 	testing.expect(t, refused(hkdf_sha256_expand(&key, &info, HKDF_EXPAND_LIMIT + 1, &output, &error)) && error.kind == i64(errors.Kind.Bad_Value) && error.argument == 3)
 	long_info_buf := ([^]u8)(_rt.heap_alloc(INFO_LIMIT + 1))[:INFO_LIMIT + 1]
 	defer _rt.heap_free(raw_data(long_info_buf))
-	long_info := transmute(string)long_info_buf
+	long_info := transmute(string) long_info_buf
 	testing.expect(t, refused(hkdf_sha256_expand(&key, &long_info, 32, &output, &error)) && error.argument == 2)
 }
 
@@ -285,7 +300,7 @@ hkdf_expand_at_its_limit :: proc(t: ^testing.T) {
 x25519_refuses_points_of_small_order :: proc(t: ^testing.T) {
 	backing: [2048]u8
 	arena := memory.arena_make(backing[:])
-	points := string .[
+	points := string.[
 		"0000000000000000000000000000000000000000000000000000000000000000",
 		"0100000000000000000000000000000000000000000000000000000000000000",
 		"e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
@@ -294,14 +309,15 @@ x25519_refuses_points_of_small_order :: proc(t: ^testing.T) {
 		"edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
 		"eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
 	]
-	scalar := transmute(string)bytes_of(&arena, "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
+	scalar := transmute(string) bytes_of(&arena, "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
+
 	for point_text in points {
-		point := transmute(string)bytes_of(&arena, point_text)
+		point := transmute(string) bytes_of(&arena, point_text)
 		output: [32]u8
 		result := output[:]
 		error: errors.Error_Record
 		testing.expect(t, refused(x25519(&scalar, &point, &result, &error)) && error.kind == i64(errors.Kind.Bad_Value) && error.argument == 2, "small-order point not refused")
-		testing.expect(t, output == [32]u8{})
+		testing.expect(t, output == [32]u8 {})
 	}
 }
 

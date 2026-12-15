@@ -57,10 +57,10 @@ element_name_joined :: proc "contextless" (frame: ^Frame, area: Area, first, sec
 		frame.element_places.dropped += 1
 		return
 	}
-	count := copy(buffer[:], first)
+	count        := copy(buffer[:], first)
 	buffer[count] = ' '
-	count += 1
-	count += copy(buffer[count:], second)
+	count        += 1
+	count        += copy(buffer[count:], second)
 	element_places_add(&frame.element_places, clipped, string(buffer[:count]))
 }
 
@@ -89,11 +89,13 @@ element_places_equal :: proc "contextless" (a, b: ^Element_Places) -> bool {
 	if a.count != b.count {
 		return false
 	}
+
 	for &place in a.places[:a.count] {
 		if element_place_changed(b, &place) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -122,7 +124,7 @@ element_places_step_decide :: proc "contextless" (
 		return .Defer_Until_Release, 0
 	}
 	if scrolling && settle_wired {
-		due := now_ms > system.WAIT_FOREVER - ELEMENT_PLACES_SCROLL_SETTLE_MILLISECONDS ? system.WAIT_FOREVER : now_ms + ELEMENT_PLACES_SCROLL_SETTLE_MILLISECONDS
+		due := now_ms > system.WAIT_FOREVER - ELEMENT_PLACES_SCROLL_SETTLE_MILLISECONDS ?system.WAIT_FOREVER: now_ms + ELEMENT_PLACES_SCROLL_SETTLE_MILLISECONDS
 		return .Defer_Until_Deadline, due
 	}
 	if pending_dirty && equal_to_pending && settle_wired && current_deadline_ms != 0 && now_ms < current_deadline_ms {
@@ -144,11 +146,13 @@ element_places_add :: proc "contextless" (places: ^Element_Places, area: Area, n
 		places.dropped += 1
 		return
 	}
+
 	for &kept in places.places[:places.count] {
 		if element_place_name(&kept) == name {
 			return
 		}
 	}
+
 	if places.count >= ELEMENT_PLACE_CAPACITY {
 		places.dropped += 1
 		return
@@ -166,6 +170,7 @@ element_places_find :: proc "contextless" (places: ^Element_Places, name: string
 			return &kept
 		}
 	}
+
 	return nil
 }
 
@@ -222,25 +227,28 @@ Element_Gone :: struct {
 // element_places_keep).
 element_places_publish :: proc "contextless" (written, now: ^Element_Places, window_title: string) {
 	window := value_kinds.text_field(window_title, ELEMENT_FACT_TEXT_BYTES)
+
 	for &place in now.places[:now.count] {
 		if !element_place_changed(written, &place) {
 			continue
 		}
-		system.log_fact(.Info, Element_Placed{window = window, element = value_kinds.text_field(element_place_name(&place), ELEMENT_FACT_TEXT_BYTES), x = i64(place.area.x), y = i64(place.area.y), width = i64(place.area.width), height = i64(place.area.height)})
+		system.log_fact(.Info, Element_Placed {window = window, element = value_kinds.text_field(element_place_name(&place), ELEMENT_FACT_TEXT_BYTES), x = i64(place.area.x), y = i64(place.area.y), width = i64(place.area.width), height = i64(place.area.height)})
 	}
+
 	for &place in written.places[:written.count] {
 		name := element_place_name(&place)
 		if element_places_find(now, name) == nil {
-			system.log_fact(.Info, Element_Gone{window = window, element = value_kinds.text_field(name, ELEMENT_FACT_TEXT_BYTES)})
+			system.log_fact(.Info, Element_Gone {window = window, element = value_kinds.text_field(name, ELEMENT_FACT_TEXT_BYTES)})
 		}
 	}
+
 	element_places_keep(written, now)
 }
 
 // element_places_keep keeps the set of the frame that is drawn now as the
 // set that was written.
 element_places_keep :: proc "contextless" (written, now: ^Element_Places) {
-	written.places = now.places
-	written.count = now.count
+	written.places  = now.places
+	written.count   = now.count
 	written.dropped = now.dropped
 }

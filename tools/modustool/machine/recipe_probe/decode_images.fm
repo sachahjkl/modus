@@ -13,9 +13,9 @@ check_round_trip :: proc(space: ^system.Module_Space, file: []u8, base: uintptr,
 	load: module.Load_Error
 	index := system.module_space_load(space, writer_file, &load) or { fail("image writer load", u64(load.stage)) }
 	defer system.module_space_release(space, index, &load)
-	encode := transmute(Encode_Image)library_export(writer_file, uintptr(space.modules[index].base), "stb_image_write_encode")
-	read_info := transmute(Read_Image_Info)library_export(file, base, "stb_image_info")
-	decode := transmute(Decode_Image)library_export(file, base, "stb_image_decode")
+	encode    := transmute(Encode_Image) library_export(writer_file, uintptr(space.modules[index].base), "stb_image_write_encode")
+	read_info := transmute(Read_Image_Info) library_export(file, base, "stb_image_info")
+	decode    := transmute(Decode_Image) library_export(file, base, "stb_image_decode")
 
 	// Unequal rows expose inversion. Adjacent equal pixels exercise TGA runs.
 	source := u8.[
@@ -23,53 +23,58 @@ check_round_trip :: proc(space: ^system.Module_Space, file: []u8, base: uintptr,
 		9, 8, 7, 0, 255, 0, 128, 1, 200, 201, 202, 203,
 	]
 	original := source
-	pixels := module.Table_Place{address = u64(uintptr(&source[0])), count = len(source), capacity = len(source)}
+	pixels   := module.Table_Place {address = u64(uintptr(&source[0])), count = len(source), capacity = len(source)}
 	// Match the encoder and decoder budgets in the lexpkgs package tests.
 	write_bytes := os.memory_allocate(8 << 20) or { fail("writer arena") }
 	defer os.memory_free(write_bytes)
 	read_bytes := os.memory_allocate(16 << 20) or { fail("reader arena") }
 	defer os.memory_free(read_bytes)
-	write_arena := module.Table_Place{address = u64(uintptr(raw_data(write_bytes))), count = u64(len(write_bytes)), capacity = u64(len(write_bytes))}
-	read_arena := module.Table_Place{address = u64(uintptr(raw_data(read_bytes))), count = u64(len(read_bytes)), capacity = u64(len(read_bytes))}
+	write_arena := module.Table_Place {address = u64(uintptr(raw_data(write_bytes))), count = u64(len(write_bytes)), capacity = u64(len(write_bytes))}
+	read_arena  := module.Table_Place {address = u64(uintptr(raw_data(read_bytes))), count = u64(len(read_bytes)), capacity = u64(len(read_bytes))}
 	// One page holds the file headers and six pixels even without compression.
 	encoded: [system.PAGE_SIZE]u8
-	expected_info := Image_Info{3, 2, 4, 8}
+	expected_info := Image_Info {3, 2, 4, 8}
+
 	for format in Image_Format {
 		error: errors.Error_Record
-		data := module.Table_Place{address = u64(uintptr(&encoded[0])), capacity = len(encoded)}
+		data   := module.Table_Place {address = u64(uintptr(&encoded[0])), capacity = len(encoded)}
 		answer := encode(&pixels, 3, 2, i64(format), &data, &write_arena, &error)
 		if answer.outcome != .Succeeded || answer.value <= 0 || data.count != u64(answer.value) || data.count > data.capacity do fail("encode image", u64(format))
 		data.capacity = data.count
 		row: Image_Info
-		info := module.Table_Place{address = u64(uintptr(&row)), capacity = 1}
-		output: [len(source)+1]u8
+		info := module.Table_Place {address = u64(uintptr(&row)), capacity = 1}
+		output: [len(source) + 1]u8
+
 		for &byte in output do byte = 0xa5
+
 		before := output
-		dst := module.Table_Place{address = u64(uintptr(&output[0])), count = 1, capacity = len(output)}
+		dst    := module.Table_Place {address = u64(uintptr(&output[0])), count = 1, capacity = len(output)}
 		if format == .Png {
 			// A changed IHDR byte must fail its CRC at the first chunk offset.
 			encoded[16] = encoded[16] ~ 1
-			answer = decode(&data, &dst, &info, &read_arena, &error)
-			expected := errors.Error_Record{kind = i64(errors.Kind.Damaged), unit = i64(errors.Unit.Bytes), operation = 2, argument = 1, value = 8}
+			answer      = decode(&data, &dst, &info, &read_arena, &error)
+			expected   := errors.Error_Record {kind = i64(errors.Kind.Damaged), unit = i64(errors.Unit.Bytes), operation = 2, argument = 1, value = 8}
 			if answer.outcome != .Data_Damaged || answer.value != 0 || error != expected || output != before || dst.count != 1 || info.count != 0 || row != {} do fail("damaged PNG")
 			encoded[16] = encoded[16] ~ 1
 		}
 		dst.capacity -= 1
-		answer = decode(&data, &dst, &info, &read_arena, &error)
-		expected := errors.Error_Record{kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Bytes), operation = 2, argument = 2, value = len(source)-1, limit = len(source)}
+		answer        = decode(&data, &dst, &info, &read_arena, &error)
+		expected     := errors.Error_Record {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Bytes), operation = 2, argument = 2, value = len(source) - 1, limit = len(source)}
 		if answer.outcome != .Budget_Or_Capacity_Exhausted || answer.value != 0 || error != expected || output != before || dst.count != 1 || info.count != 0 || row != {} do fail("short pixel output", u64(format))
 		answer = read_info(&data, &info, &error)
 		if answer.outcome != .Succeeded || answer.value != 1 || info.count != 1 || row != expected_info do fail("image info", u64(format))
 		info.count = 0
-		row = {}
+		row        = {}
 		dst.capacity += 1
-		answer = decode(&data, &dst, &info, &read_arena, &error)
+		answer        = decode(&data, &dst, &info, &read_arena, &error)
 		if answer.outcome != .Succeeded || answer.value != len(source) || dst.count != len(output) || output[0] != before[0] ||
-		   info.count != 1 || row != expected_info do fail("decode image", u64(format))
+		info.count != 1 || row != expected_info do fail("decode image", u64(format))
 		if source != original do fail("encoder changed pixels", u64(format))
+
 		for byte, offset in original {
-			if output[offset+1] != byte do fail("RGBA mismatch", u64(offset))
+			if output[offset + 1] != byte do fail("RGBA mismatch", u64(offset))
 		}
+
 		system.log(.Info, "RGBA round trip format ", u64(format), " file bytes ", data.count)
 	}
 }

@@ -30,38 +30,38 @@ fixture_make :: proc(fixture: ^Fixture) -> (stream: webgpu_subset.Gpu_Command_St
 	fixture.pipelines = {
 		{topology = .Triangle_List, color_format = .RGBA8_Unorm, src_blend = .Src_Alpha, dst_blend = .One_Minus_Src_Alpha, vertex_stride = 32},
 	}
-	resources = webgpu_subset.Resource_Registry{
-		buffers          = fixture.buffers[:],
-		textures         = fixture.textures[:],
-		pipelines        = fixture.pipelines[:],
+	resources = webgpu_subset.Resource_Registry {
+		buffers   = fixture.buffers[:],
+		textures  = fixture.textures[:],
+		pipelines = fixture.pipelines[:],
 		bind_group_count = 1,
 	}
 	encoder := webgpu_subset.encoder_init(fixture.records[:])
-	_ = webgpu_subset.encode_copy_buffer_to_buffer(&encoder, 3, 1, 0, 0, 512)
-	_ = webgpu_subset.encode_copy_buffer_to_texture(&encoder, 3, 1, 0, 256, 0, 0, 64, 4)
-	_ = webgpu_subset.encode_begin_render_pass(&encoder, 1, 2, .Clear, .Store, webgpu_subset.Clear_Color{r_bits = 0x3F00_0000, a_bits = 0x3F80_0000})
-	_ = webgpu_subset.encode_set_pipeline(&encoder, 1)
-	_ = webgpu_subset.encode_set_vertex_buffer(&encoder, 0, 1, 64, 512)
-	_ = webgpu_subset.encode_set_index_buffer(&encoder, 2, .Uint32, 0, 128)
-	_ = webgpu_subset.encode_set_bind_group(&encoder, 0, 1)
-	_ = webgpu_subset.encode_set_scissor_rect(&encoder, 16, 16, 320, 240)
-	_ = webgpu_subset.encode_draw(&encoder, 6, 1, 0, 0)
-	_ = webgpu_subset.encode_draw_indexed(&encoder, 12, 1, 0, -3, 0)
-	_ = webgpu_subset.encode_end_render_pass(&encoder)
+	_        = webgpu_subset.encode_copy_buffer_to_buffer(&encoder, 3, 1, 0, 0, 512)
+	_        = webgpu_subset.encode_copy_buffer_to_texture(&encoder, 3, 1, 0, 256, 0, 0, 64, 4)
+	_        = webgpu_subset.encode_begin_render_pass(&encoder, 1, 2, .Clear, .Store, webgpu_subset.Clear_Color {r_bits = 0x3F00_0000, a_bits = 0x3F80_0000})
+	_        = webgpu_subset.encode_set_pipeline(&encoder, 1)
+	_        = webgpu_subset.encode_set_vertex_buffer(&encoder, 0, 1, 64, 512)
+	_        = webgpu_subset.encode_set_index_buffer(&encoder, 2, .Uint32, 0, 128)
+	_        = webgpu_subset.encode_set_bind_group(&encoder, 0, 1)
+	_        = webgpu_subset.encode_set_scissor_rect(&encoder, 16, 16, 320, 240)
+	_        = webgpu_subset.encode_draw(&encoder, 6, 1, 0, 0)
+	_        = webgpu_subset.encode_draw_indexed(&encoder, 12, 1, 0, -3, 0)
+	_        = webgpu_subset.encode_end_render_pass(&encoder)
 	return webgpu_subset.encoder_finish(&encoder), resources
 }
 
 @(private = "file")
-OBJECTS :: Translation_Objects{
-	command_buffer      = 100,
-	queue               = 200,
-	fence               = 300,
-	pipeline_layout     = 400,
-	render_pass_base    = 1000,
-	framebuffer_base    = 2000,
-	buffer_base         = 3000,
-	image_base          = 4000,
-	pipeline_base       = 5000,
+OBJECTS :: Translation_Objects {
+	command_buffer = 100,
+	queue = 200,
+	fence = 300,
+	pipeline_layout  = 400,
+	render_pass_base = 1000,
+	framebuffer_base = 2000,
+	buffer_base      = 3000,
+	image_base       = 4000,
+	pipeline_base    = 5000,
 	descriptor_set_base = 6000,
 }
 
@@ -84,15 +84,17 @@ webgpu_stream_becomes_the_exact_venus_sequence :: proc(t: ^testing.T) {
 	]
 	decoder := decoder_init(destination[:written])
 	commands: [len(expected)]Decoded_Command
+
 	for want, index in expected {
 		command, decode_problem := command_decode_next(&decoder)
 		testing.expect_value(t, decode_problem, Venus_Problem.None)
 		testing.expect_value(t, command.command_type, want)
 		// Recording commands ask no reply; the renderer runs them in order.
-		testing.expect_value(t, command.flags, Command_Flags{})
-		testing.expect_value(t, command.objects[0], index == len(expected) - 1 ? Object_Id(200) : Object_Id(100))
+		testing.expect_value(t, command.flags, Command_Flags {})
+		testing.expect_value(t, command.objects[0], index == len(expected) - 1 ?Object_Id(200): Object_Id(100))
 		commands[index] = command
 	}
+
 	testing.expect(t, decoder_done(&decoder), "the translation must hold only the expected commands")
 
 	// vkCmdCopyBuffer: buffer 3 to buffer 1, 512 bytes.
@@ -150,9 +152,11 @@ webgpu_translation_refusals_leave_the_destination_untouched :: proc(t: ^testing.
 	fixture: Fixture
 	stream, resources := fixture_make(&fixture)
 	destination: [4096]u8
+
 	for &byte_value in destination {
 		byte_value = 0xAA
 	}
+
 	untouched :: proc(t: ^testing.T, destination: []u8, loc := #caller_location) {
 		for byte_value in destination {
 			if byte_value != 0xAA {
@@ -164,12 +168,12 @@ webgpu_translation_refusals_leave_the_destination_untouched :: proc(t: ^testing.
 
 	objects := OBJECTS
 	objects.command_buffer = 0
-	written, problem := webgpu_stream_to_venus(stream, resources, objects, destination[:])
+	written, problem      := webgpu_stream_to_venus(stream, resources, objects, destination[:])
 	testing.expect_value(t, problem, Venus_Problem.Zero_Object_Id)
 	testing.expect_value(t, written, 0)
-	objects = OBJECTS
+	objects       = OBJECTS
 	objects.queue = 0
-	_, problem = webgpu_stream_to_venus(stream, resources, objects, destination[:])
+	_, problem    = webgpu_stream_to_venus(stream, resources, objects, destination[:])
 	testing.expect_value(t, problem, Venus_Problem.Zero_Object_Id)
 
 	// A base so high that the id of object 1 overflows.
@@ -183,17 +187,19 @@ webgpu_translation_refusals_leave_the_destination_untouched :: proc(t: ^testing.
 	_, problem = webgpu_stream_to_venus(stream, resources, objects, destination[:])
 	testing.expect_value(t, problem, Venus_Problem.Zero_Object_Id)
 
-	cut := webgpu_subset.Gpu_Command_Stream{bytes = stream.bytes[:len(stream.bytes) - 1]}
+	cut       := webgpu_subset.Gpu_Command_Stream {bytes = stream.bytes[:len(stream.bytes) - 1]}
 	_, problem = webgpu_stream_to_venus(cut, resources, OBJECTS, destination[:])
 	testing.expect_value(t, problem, Venus_Problem.Webgpu_Stream_Invalid)
-	unbalanced := webgpu_subset.Gpu_Command_Stream{bytes = stream.bytes[:len(stream.bytes) - webgpu_subset.COMMAND_RECORD_SIZE]}
-	_, problem = webgpu_stream_to_venus(unbalanced, resources, OBJECTS, destination[:])
+	unbalanced := webgpu_subset.Gpu_Command_Stream {bytes = stream.bytes[:len(stream.bytes) - webgpu_subset.COMMAND_RECORD_SIZE]}
+	_, problem  = webgpu_stream_to_venus(unbalanced, resources, OBJECTS, destination[:])
 	testing.expect_value(t, problem, Venus_Problem.Webgpu_Stream_Invalid)
 
 	needed, _ := webgpu_stream_to_venus(stream, resources, OBJECTS, destination[:])
+
 	for &byte_value in destination {
 		byte_value = 0xAA
 	}
+
 	_, problem = webgpu_stream_to_venus(stream, resources, OBJECTS, destination[:needed - 4])
 	testing.expect_value(t, problem, Venus_Problem.Buffer_Too_Short)
 	untouched(t, destination[:])
@@ -216,9 +222,9 @@ webgpu_translation_refusals_leave_the_destination_untouched :: proc(t: ^testing.
 
 @(test)
 webgpu_buffers_become_vulkan_buffers :: proc(t: ^testing.T) {
-	testing.expect_value(t, buffer_usage_of_webgpu({.Vertex, .Copy_Dst}), Buffer_Usage{.Vertex_Buffer, .Transfer_Destination})
-	testing.expect_value(t, buffer_usage_of_webgpu({.Index, .Uniform, .Storage, .Copy_Src}), Buffer_Usage{.Index_Buffer, .Uniform_Buffer, .Storage_Buffer, .Transfer_Source})
-	testing.expect_value(t, buffer_usage_of_webgpu({}), Buffer_Usage{})
+	testing.expect_value(t, buffer_usage_of_webgpu({.Vertex, .Copy_Dst}), Buffer_Usage {.Vertex_Buffer, .Transfer_Destination})
+	testing.expect_value(t, buffer_usage_of_webgpu({.Index, .Uniform, .Storage, .Copy_Src}), Buffer_Usage {.Index_Buffer, .Uniform_Buffer, .Storage_Buffer, .Transfer_Source})
+	testing.expect_value(t, buffer_usage_of_webgpu({}), Buffer_Usage {})
 
 	fixture: Fixture
 	_, resources := fixture_make(&fixture)
@@ -227,7 +233,8 @@ webgpu_buffers_become_vulkan_buffers :: proc(t: ^testing.T) {
 	testing.expect_value(t, encode_webgpu_buffers(&encoder, resources, 3, 3000), Venus_Problem.None)
 	testing.expect_value(t, encoder.command_count, u32(3))
 	decoder := decoder_init(encoder_bytes(&encoder))
-	for index in 0 ..< 3 {
+
+	for index in 0..<3 {
 		command, problem := command_decode_next(&decoder)
 		testing.expect_value(t, problem, Venus_Problem.None)
 		testing.expect_value(t, command.command_type, Command_Type.Create_Buffer)

@@ -42,45 +42,45 @@ cs_string_add :: proc(parts: ^CS_Test_File, text: string) -> (offset, count: u32
 
 @(private = "file")
 cs_field_add :: proc(parts: ^CS_Test_File, name: string, offset: u32) {
-	name_offset, name_count := cs_string_add(parts, name)
-	parts.fields[parts.field_count] = mod.Field{name_offset = name_offset, name_count = name_count, offset = offset, type = u8(mod.Type.Integer), unsigned = true}
+	name_offset, name_count        := cs_string_add(parts, name)
+	parts.fields[parts.field_count] = mod.Field {name_offset = name_offset, name_count = name_count, offset = offset, type = u8(mod.Type.Integer), unsigned = true}
 	parts.field_count += 1
 }
 
 @(private = "file")
 cs_record_add :: proc(parts: ^CS_Test_File, name: string, size, field_count: u32) {
 	name_offset, name_count := cs_string_add(parts, name)
-	parts.records[parts.record_count] = mod.Record{name_offset = name_offset, name_count = name_count, size = size, first_field = u32(parts.field_count), field_count = field_count}
+	parts.records[parts.record_count] = mod.Record {name_offset = name_offset, name_count = name_count, size = size, first_field = u32(parts.field_count), field_count = field_count}
 	parts.record_count += 1
 }
 
 @(private = "file")
 cs_output_add :: proc(parts: ^CS_Test_File, name: string, record: u32, pairing: mod.Record_Output_Pairing, about_offset, about_count: u32) {
 	name_offset, name_count := cs_string_add(parts, name)
-	parts.outputs[parts.output_count] = mod.Record_Output{name_offset = name_offset, name_count = name_count, about_offset = about_offset, about_count = about_count, text_offset = about_offset, text_count = about_count, record = record, pairing = u8(pairing)}
+	parts.outputs[parts.output_count] = mod.Record_Output {name_offset = name_offset, name_count = name_count, about_offset = about_offset, about_count = about_count, text_offset = about_offset, text_count = about_count, record = record, pairing = u8(pairing)}
 	parts.output_count += 1
 }
 
 @(private = "file")
 cs_input_add :: proc(parts: ^CS_Test_File, name: string, record: u32, wirings: mod.Wiring_Count, about_offset, about_count: u32) {
-	name_offset, name_count := cs_string_add(parts, name)
-	parts.inputs[parts.input_count] = mod.Record_Input{name_offset = name_offset, name_count = name_count, about_offset = about_offset, about_count = about_count, text_offset = about_offset, text_count = about_count, record = record, wirings = u8(wirings)}
+	name_offset, name_count        := cs_string_add(parts, name)
+	parts.inputs[parts.input_count] = mod.Record_Input {name_offset = name_offset, name_count = name_count, about_offset = about_offset, about_count = about_count, text_offset = about_offset, text_count = about_count, record = record, wirings = u8(wirings)}
 	parts.input_count += 1
 }
 
 @(private = "file")
 test_file_parts :: proc() -> (parts: CS_Test_File) {
-	parts.strings[0] = 0
-	parts.string_len = 1
+	parts.strings[0]   = 0
+	parts.string_len   = 1
 	parts.record_count = 1
-	parts.field_count = 1
+	parts.field_count  = 1
 	cs_record_add(&parts, "Counted", 16, 2)
 	cs_field_add(&parts, "serial", 0)
 	cs_field_add(&parts, "status", 8)
 	cs_record_add(&parts, "Other", 8, 1)
 	cs_field_add(&parts, "serial", 0)
 	about_offset, about_count := cs_string_add(&parts, "One line of help.")
-	parts.output_count = 1
+	parts.output_count         = 1
 	cs_output_add(&parts, "counts", COUNTED, .Unpaired, about_offset, about_count)
 	cs_output_add(&parts, "mixed", 0, .Unpaired, about_offset, about_count)
 	parts.input_count = 1
@@ -90,7 +90,7 @@ test_file_parts :: proc() -> (parts: CS_Test_File) {
 }
 
 @(private = "file")
-bytes_of :: proc(items: []$T) -> []u8 {
+bytes_of :: proc(items: [] $T) -> []u8 {
 	return ([^]u8)(raw_data(items))[:len(items) * size_of(T)]
 }
 
@@ -98,8 +98,9 @@ bytes_of :: proc(items: []$T) -> []u8 {
 cs_dir_add :: proc(buf: []u8, pos: ^int, directory: ^[mod.TABLE_COUNT]mod.Table_Entry, kind: mod.Table_Kind, bytes: []u8, count, record_size: u32) {
 	for pos^ % 8 != 0 {
 		buf[pos^] = 0
-		pos^ += 1
+		pos^     += 1
 	}
+
 	directory[kind] = {offset = u64(pos^), count = count, record_size = record_size}
 	copy(buf[pos^:], bytes)
 	pos^ += len(bytes)
@@ -132,6 +133,7 @@ a_typed_name_with_no_owner_or_no_stream_is_refused :: proc(t: ^testing.T) {
 		_, _, ok := typed_name_split(name)
 		testing.expect(t, !ok, "invalid typed name must be refused")
 	}
+
 	owner, stream, ok := typed_name_split("s.r")
 	testing.expect(t, ok && owner == "s" && stream == "r")
 	owner, stream, ok = typed_name_split("server.requests")
@@ -146,11 +148,13 @@ a_record_output_is_found_only_by_its_whole_name :: proc(t: ^testing.T) {
 	backing: [16384]u8
 	arena := memory.arena_make(backing[:])
 	parts := test_file_parts()
-	file := test_file(&arena, &parts)
+	file  := test_file(&arena, &parts)
+
 	for name in (string.["", "count", "countss", "Counts", "counts ", "requests"]) {
 		_, _, found := record_output_find(file, name)
 		testing.expect_value(t, found, Output_Find.Absent)
 	}
+
 	index, record, found := record_output_find(file, "mixed")
 	testing.expect(t, found == .Generic && index == 2 && record == 0)
 
@@ -174,7 +178,7 @@ the_names_of_the_record_outputs_are_listed :: proc(t: ^testing.T) {
 	backing: [8192]u8
 	arena := memory.arena_make(backing[:])
 	buffer: [128]u8
-	writer := sentence.Writer{buffer = buffer[:]}
+	writer := sentence.Writer {buffer = buffer[:]}
 	record_output_names_write(&writer, nil)
 	testing.expect_value(t, sentence.written(&writer), "")
 	writer = {buffer = buffer[:]}
@@ -185,7 +189,7 @@ the_names_of_the_record_outputs_are_listed :: proc(t: ^testing.T) {
 
 @(private = "file")
 note_text :: proc(buf: ^[256]u8, note: Note) -> (text: string, written: bool) {
-	writer := sentence.Writer{buffer = buf[:]}
+	writer := sentence.Writer {buffer = buf[:]}
 	written = note_write(&writer, note)
 	return sentence.written(&writer), written
 }
@@ -212,14 +216,15 @@ each_note_has_its_sentence :: proc(t: ^testing.T) {
 	text, _ = note_text(&buf, {kind = .Escape, count = 0})
 	testing.expect_value(t, text, "Escape closed the stream after 0 rows")
 	wanted := [output.End_Word]string {
-		.None           = "the stream ended: no end word",
+		.None = "the stream ended: no end word",
 		.Writer_Stopped = "the stream ended: the writer stopped",
 		.Reader_Stopped = "the stream ended: the reader stopped",
-		.Asker_Stopped  = "the stream ended: the asker stopped",
-		.Revoked        = "the stream ended: the wiring was revoked",
-		.Refused        = "the stream ended: a side refused its end",
-		.Side_Closed    = "the stream ended: the writer closed its end",
+		.Asker_Stopped = "the stream ended: the asker stopped",
+		.Revoked = "the stream ended: the wiring was revoked",
+		.Refused = "the stream ended: a side refused its end",
+		.Side_Closed = "the stream ended: the writer closed its end",
 	}
+
 	for sentence_wanted, word in wanted {
 		text, written = note_text(&buf, {kind = .Ended_By, end_word = word})
 		testing.expect(t, written && text == sentence_wanted, "end word sentence mismatch")
@@ -257,12 +262,14 @@ a_sum_of_two_tables_is_whole_or_refused :: proc(t: ^testing.T) {
 	backing: [8192]u8
 	arena := memory.arena_make(backing[:])
 	parts := test_file_parts()
-	file := test_file(&arena, &parts)
-	one := [16]u8{1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}
-	two := [32]u8{}
+	file  := test_file(&arena, &parts)
+	one   := [16]u8 {1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}
+	two   := [32]u8 {}
+
 	for &value, index in two {
 		value = u8(100 + index)
 	}
+
 	into: [48]u8
 	untouched :: proc(t: ^testing.T, into: []u8) {
 		for value in into {
@@ -300,7 +307,7 @@ a_sum_of_two_tables_is_whole_or_refused :: proc(t: ^testing.T) {
 @(test)
 the_refusals_have_their_sentences :: proc(t: ^testing.T) {
 	buffer: [256]u8
-	writer := sentence.Writer{buffer = buffer[:]}
+	writer := sentence.Writer {buffer = buffer[:]}
 	sum_refusal_write(&writer, .Different_Records, "Counted", "Other", 0)
 	testing.expect_value(t, sentence.written(&writer), "\"+\" joins two tables of one record: the left one has records Counted, the right one Other")
 	writer = {buffer = buffer[:]}
@@ -325,11 +332,13 @@ a_record_input_is_found_only_by_its_whole_name :: proc(t: ^testing.T) {
 	backing: [16384]u8
 	arena := memory.arena_make(backing[:])
 	parts := test_file_parts()
-	file := test_file(&arena, &parts)
+	file  := test_file(&arena, &parts)
+
 	for name in (string.["", "order", "Orders", "counts", "orders "]) {
 		_, _, found := record_input_find(file, name)
 		testing.expect_value(t, found, Output_Find.Absent)
 	}
+
 	index, record, found := record_input_find(file, "sources")
 	testing.expect(t, found == .Generic && index == 2 && record == 0)
 	damaged := test_file_parts()
@@ -373,10 +382,12 @@ a_row_of_a_start_names_the_module_at_one_end :: proc(t: ^testing.T) {
 @(test)
 a_list_of_a_start_fits_its_bounds :: proc(t: ^testing.T) {
 	refused := ([3]int).[{0, 0, 0}, {-1, 0, 0}, {output.WIRING_LIST_ROW_LIMIT + 1, 0, 0}, {1, output.WIRING_LIST_HANDLE_LIMIT + 1, 0}, {1, -1, 0}, {1, 0, 2}, {1, 0, -1}]
+
 	for counts in refused {
 		_, fits := start_list_fits(counts[0], counts[1], counts[2])
 		testing.expect(t, !fits, "out-of-bounds list counts must not fit")
 	}
+
 	start, fits := start_list_fits(1, 0, 1)
 	testing.expect(t, fits && start == output.wiring_terms_start(1, 0))
 	start, fits = start_list_fits(output.WIRING_LIST_ROW_LIMIT, output.WIRING_LIST_HANDLE_LIMIT, output.WIRING_LIST_ROW_LIMIT)

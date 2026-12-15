@@ -20,8 +20,8 @@ Linux_Guest_Mode :: enum u8 {
 }
 
 Linux_Launch_Target :: enum u8 {
-	None            = 0,
-	Gui_Window      = 1,
+	None       = 0,
+	Gui_Window = 1,
 	Terminal_Window = 2,
 }
 
@@ -41,12 +41,12 @@ Linux_Desktop_Catalog :: struct {
 }
 
 Linux_Runtime_Session :: struct {
-	mode:               Linux_Guest_Mode,
+	mode: Linux_Guest_Mode,
 	terminal_attached:  bool,
 	terminal_requested: bool,
 	gui_requested:      bool,
-	catalog:            Linux_Desktop_Catalog,
-	launches:           u64,
+	catalog:  Linux_Desktop_Catalog,
+	launches: u64,
 }
 
 desktop_entry_name :: proc "contextless" (entry: ^Linux_Desktop_Entry) -> string {
@@ -83,11 +83,13 @@ ascii_equal_fold :: proc "contextless" (a, b: string) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		if ascii_lower_byte(a[i]) != ascii_lower_byte(b[i]) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -100,18 +102,22 @@ ascii_contains_fold :: proc "contextless" (haystack, needle: string) -> bool {
 		return false
 	}
 	limit := len(haystack) - len(needle)
+
 	for start := 0; start <= limit; start += 1 {
 		matched := true
-		for j in 0 ..< len(needle) {
+
+		for j in 0..<len(needle) {
 			if ascii_lower_byte(haystack[start + j]) != ascii_lower_byte(needle[j]) {
 				matched = false
 				break
 			}
 		}
+
 		if matched {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -119,12 +125,15 @@ ascii_contains_fold :: proc "contextless" (haystack, needle: string) -> bool {
 trim_spaces :: proc "contextless" (s: []u8) -> []u8 {
 	lo := 0
 	hi := len(s)
+
 	for lo < hi && (s[lo] == ' ' || s[lo] == '\t' || s[lo] == '\r') {
 		lo += 1
 	}
+
 	for hi > lo && (s[hi - 1] == ' ' || s[hi - 1] == '\t' || s[hi - 1] == '\r') {
 		hi -= 1
 	}
+
 	return s[lo:hi]
 }
 
@@ -140,9 +149,10 @@ is_exec_field_code :: proc "contextless" (b: u8) -> bool {
 // desktop_strip_exec_field_codes removes FreeDesktop Exec field codes
 // (%u, %U, %f, %F, %i, %c, %k, etc.), unescapes %%, and collapses extra spaces.
 desktop_strip_exec_field_codes :: proc "contextless" (raw: []u8, out: []u8) -> int {
-	written := 0
+	written       := 0
 	pending_space := false
 	i := 0
+
 	for i < len(raw) {
 		b := raw[i]
 		if b == '%' && i + 1 < len(raw) {
@@ -164,15 +174,16 @@ desktop_strip_exec_field_codes :: proc "contextless" (raw: []u8, out: []u8) -> i
 		}
 		if pending_space && written < len(out) {
 			out[written] = ' '
-			written += 1
+			written     += 1
 		}
 		pending_space = false
 		if written < len(out) {
 			out[written] = b
-			written += 1
+			written     += 1
 		}
 		i += 1
 	}
+
 	return written
 }
 
@@ -185,16 +196,19 @@ desktop_entry_parse :: proc "contextless" (content: []u8, out: ^Linux_Desktop_En
 	}
 	out^ = {}
 	in_desktop_entry := false
-	is_application := false
-	no_display := false
+	is_application   := false
+	no_display       := false
 	hidden := false
 
 	pos := 0
+
 	for pos < len(content) {
 		line_start := pos
+
 		for pos < len(content) && content[pos] != '\n' {
 			pos += 1
 		}
+
 		line := trim_spaces(content[line_start:pos])
 		if pos < len(content) && content[pos] == '\n' {
 			pos += 1
@@ -203,7 +217,7 @@ desktop_entry_parse :: proc "contextless" (content: []u8, out: ^Linux_Desktop_En
 			continue
 		}
 		if line[0] == '[' && line[len(line) - 1] == ']' {
-			section := string(line[1:len(line) - 1])
+			section         := string(line[1:len(line) - 1])
 			in_desktop_entry = section == "Desktop Entry"
 			continue
 		}
@@ -211,17 +225,19 @@ desktop_entry_parse :: proc "contextless" (content: []u8, out: ^Linux_Desktop_En
 			continue
 		}
 		eq := -1
-		for idx in 0 ..< len(line) {
+
+		for idx in 0..<len(line) {
 			if line[idx] == '=' {
 				eq = idx
 				break
 			}
 		}
+
 		if eq <= 0 {
 			continue
 		}
-		key := string(trim_spaces(line[:eq]))
-		val := trim_spaces(line[eq + 1:])
+		key     := string(trim_spaces(line[:eq]))
+		val     := trim_spaces(line[eq + 1:])
 		val_str := string(val)
 
 		switch key {
@@ -266,12 +282,14 @@ desktop_catalog_add :: proc "contextless" (cat: ^Linux_Desktop_Catalog, content:
 		return false
 	}
 	parsed_name := desktop_entry_name(&parsed)
-	for i in 0 ..< cat.count {
+
+	for i in 0..<cat.count {
 		if ascii_equal_fold(desktop_entry_name(&cat.entries[i]), parsed_name) {
 			cat.entries[i] = parsed
 			return true
 		}
 	}
+
 	if cat.count >= LINUX_DESKTOP_MAX_APPS {
 		return false
 	}
@@ -285,11 +303,13 @@ desktop_catalog_find :: proc "contextless" (cat: ^Linux_Desktop_Catalog, name: s
 	if cat == nil || len(name) == 0 {
 		return nil, false
 	}
-	for i in 0 ..< cat.count {
+
+	for i in 0..<cat.count {
 		if ascii_equal_fold(desktop_entry_name(&cat.entries[i]), name) {
 			return &cat.entries[i], true
 		}
 	}
+
 	return nil, false
 }
 
@@ -299,7 +319,8 @@ desktop_catalog_filter :: proc "contextless" (cat: ^Linux_Desktop_Catalog, query
 	if cat == nil || len(out_indices) == 0 {
 		return 0
 	}
-	for i in 0 ..< cat.count {
+
+	for i in 0..<cat.count {
 		if matched >= len(out_indices) {
 			break
 		}
@@ -309,6 +330,7 @@ desktop_catalog_filter :: proc "contextless" (cat: ^Linux_Desktop_Catalog, query
 			matched += 1
 		}
 	}
+
 	return matched
 }
 
@@ -319,7 +341,7 @@ linux_session_init :: proc "contextless" (session: ^Linux_Runtime_Session, has_t
 		return
 	}
 	session^ = {
-		mode              = has_terminal_grant ? .Terminal : .Background,
+		mode = has_terminal_grant ? .Terminal: .Background,
 		terminal_attached = has_terminal_grant,
 	}
 }
@@ -352,9 +374,9 @@ linux_launch_app :: proc "contextless" (
 	cmd_buf: [LINUX_DESKTOP_EXEC_BYTES + 48]u8
 	pos := 0
 	if entry.terminal {
-		pos += copy(cmd_buf[pos:], exec_cmd)
+		pos         += copy(cmd_buf[pos:], exec_cmd)
 		cmd_buf[pos] = '\n'
-		pos += 1
+		pos         += 1
 		if !pending_push(pending, cmd_buf[:pos]) {
 			return .None, false
 		}
@@ -372,6 +394,6 @@ linux_launch_app :: proc "contextless" (
 		return .None, false
 	}
 	session.gui_requested = true
-	session.launches += 1
+	session.launches     += 1
 	return .Gui_Window, true
 }

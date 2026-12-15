@@ -52,8 +52,8 @@ bytes_of :: proc(value: ^$T) -> []u8 {
 // The border of a Shared_Mapping payload: each field at and past its edge.
 @(test)
 shared_mapping_border_refuses_each_bad_field :: proc(t: ^testing.T) {
-	good := Shared_Mapping_Payload{virtual_address = 0x10_0000, page_count = 2, access = u32(Shared_Mapping_Access.Read_Write)}
-	bytes := transmute([size_of(Shared_Mapping_Payload)]u8)good
+	good  := Shared_Mapping_Payload {virtual_address = 0x10_0000, page_count = 2, access = u32(Shared_Mapping_Access.Read_Write)}
+	bytes := transmute([size_of(Shared_Mapping_Payload)]u8) good
 	entry, access, ok := shared_mapping_validate(bytes[:])
 	testing.expect(t, ok)
 	testing.expect_value(t, access, Shared_Mapping_Access.Read_Write)
@@ -70,36 +70,42 @@ shared_mapping_border_refuses_each_bad_field :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 
 	refused :: proc(t: ^testing.T, entry: Shared_Mapping_Payload) {
-		bytes := transmute([size_of(Shared_Mapping_Payload)]u8)entry
+		bytes    := transmute([size_of(Shared_Mapping_Payload)]u8) entry
 		_, _, ok := shared_mapping_validate(bytes[:])
 		testing.expect(t, !ok)
 		testing.expect(t, !payload_valid(.Shared_Mapping, bytes[:]))
 	}
+
 	accepted :: proc(t: ^testing.T, entry: Shared_Mapping_Payload) {
-		bytes := transmute([size_of(Shared_Mapping_Payload)]u8)entry
+		bytes    := transmute([size_of(Shared_Mapping_Payload)]u8) entry
 		_, _, ok := shared_mapping_validate(bytes[:])
 		testing.expect(t, ok)
 	}
+
 	for word in (u32.[u32(Shared_Mapping_Access.None), u32(max(Shared_Mapping_Access)) + 1, 255, max(u32)]) {
-		bad := good
+		bad       := good
 		bad.access = word
 		refused(t, bad)
 	}
+
 	for reserved in (u32.[1, 0x8000_0000, max(u32)]) {
-		bad := good
+		bad         := good
 		bad.reserved = reserved
 		refused(t, bad)
 	}
+
 	for count in (u64.[0, SHARED_MAPPING_PAGE_LIMIT + 1, max(u64)]) {
 		bad := good
 		bad.page_count = count
 		refused(t, bad)
 	}
+
 	for address in (u64.[0, 0x10_0001, 0x10_0FFF, op.USER_END, op.USER_END + HISTORY_PAGE_SIZE, max(u64) &~ (HISTORY_PAGE_SIZE - 1)]) {
 		bad := good
 		bad.virtual_address = address
 		refused(t, bad)
 	}
+
 	// A range that ends past USER_END, by one page.
 	crossing := good
 	crossing.virtual_address = op.USER_END - HISTORY_PAGE_SIZE
@@ -112,7 +118,7 @@ shared_mapping_border_refuses_each_bad_field :: proc(t: ^testing.T) {
 	most := good
 	most.page_count = SHARED_MAPPING_PAGE_LIMIT
 	accepted(t, most)
-	read_only := good
+	read_only       := good
 	read_only.access = u32(Shared_Mapping_Access.Read)
 	accepted(t, read_only)
 
@@ -121,6 +127,7 @@ shared_mapping_border_refuses_each_bad_field :: proc(t: ^testing.T) {
 		testing.expect(t, parsed_ok)
 		testing.expect_value(t, parsed, access_value)
 	}
+
 	for bad in (u64.[u64(max(Shared_Mapping_Access)) + 1, u64(max(u32)), max(u64)]) {
 		_, parsed_ok := shared_mapping_access_of_word(bad)
 		testing.expect(t, !parsed_ok)
@@ -139,7 +146,7 @@ stand_in_mapping_set_refuses_overlaps_and_bounds :: proc(t: ^testing.T) {
 
 	// The same start, one page in from below, one page in from above, a
 	// range inside, a range that holds it.
-	for entry in (Shared_Mapping_Payload .[
+	for entry in (Shared_Mapping_Payload.[
 			{virtual_address = base, page_count = 1},
 			{virtual_address = base - page, page_count = 2},
 			{virtual_address = base + 3 * page, page_count = 2},
@@ -148,6 +155,7 @@ stand_in_mapping_set_refuses_overlaps_and_bounds :: proc(t: ^testing.T) {
 		]) {
 		testing.expect(t, !stand_in_mapping_set_add(&set, entry, .Read, 1))
 	}
+
 	testing.expect(t, set == before)
 	// An access None is refused, and so are zero pages and too many.
 	testing.expect(t, !stand_in_mapping_set_add(&set, {virtual_address = base + 8 * page, page_count = 1}, .None, 1))
@@ -186,9 +194,11 @@ stand_in_mapping_set_refuses_overlaps_and_bounds :: proc(t: ^testing.T) {
 
 	// The full set: STAND_IN_MAPPING_CAPACITY one-page ranges, then one more.
 	full: Stand_In_Mapping_Set
-	for slot in 0 ..< STAND_IN_MAPPING_CAPACITY {
+
+	for slot in 0..<STAND_IN_MAPPING_CAPACITY {
 		testing.expect(t, stand_in_mapping_set_add(&full, {virtual_address = 0x40_0000 + u64(slot) * 2 * page, page_count = 1}, .Read, u32(slot)))
 	}
+
 	testing.expect(t, !stand_in_mapping_set_add(&full, {virtual_address = 0x80_0000, page_count = 1}, .Read, 99))
 	testing.expect_value(t, full.count, STAND_IN_MAPPING_CAPACITY)
 }
@@ -207,7 +217,7 @@ page_delta_capture_on_several_pages :: proc(t: ^testing.T) {
 	scratch: [PAGE_DELTA_MAX_BYTES]u8
 
 	capture_and_apply :: proc(t: ^testing.T, base: u64, live, baseline, replayed: ^[2][HISTORY_PAGE_SIZE]u8, scratch: []u8) -> (changed_pages: int) {
-		for page in 0 ..< 2 {
+		for page in 0..<2 {
 			written, changed, ok := page_delta_capture(base + u64(page) * HISTORY_PAGE_SIZE, &baseline[page], &live[page], scratch)
 			testing.expect(t, ok)
 			if changed {
@@ -216,17 +226,20 @@ page_delta_capture_on_several_pages :: proc(t: ^testing.T) {
 			}
 			testing.expect(t, baseline[page] == live[page])
 		}
+
 		return changed_pages
 	}
 
 	// The two edges of each page, and a run that ends at the last byte.
-	live[0][0] = 1
+	live[0][0]    = 1
 	live[0][4095] = 2
-	live[1][0] = 3
+	live[1][0]    = 3
 	live[1][4000] = 4
-	for index in 4090 ..< 4096 {
+
+	for index in 4090..<4096 {
 		live[1][index] = u8(index)
 	}
+
 	testing.expect_value(t, capture_and_apply(t, base, live, baseline, replayed, scratch[:]), 2)
 	testing.expect(t, replayed^ == live^)
 
@@ -240,11 +253,12 @@ page_delta_capture_on_several_pages :: proc(t: ^testing.T) {
 	testing.expect(t, replayed^ == live^)
 
 	// Every other byte of a page: one full-page range, never more.
-	for index in 0 ..< int(HISTORY_PAGE_SIZE) {
+	for index in 0..<int(HISTORY_PAGE_SIZE) {
 		if index % 2 == 0 {
 			live[0][index] = 0xAA
 		}
 	}
+
 	written, changed, ok := page_delta_capture(base, &baseline[0], &live[0], scratch[:])
 	testing.expect(t, ok && changed)
 	testing.expect(t, written <= PAGE_DELTA_MAX_BYTES)
@@ -253,8 +267,8 @@ page_delta_capture_on_several_pages :: proc(t: ^testing.T) {
 
 	// A refusal leaves the baseline: a bad address, a destination too small.
 	live[1][7] = 0x77
-	kept := baseline[1]
-	_, _, ok = page_delta_capture(base + 1, &baseline[1], &live[1], scratch[:])
+	kept      := baseline[1]
+	_, _, ok   = page_delta_capture(base + 1, &baseline[1], &live[1], scratch[:])
 	testing.expect(t, !ok)
 	testing.expect(t, baseline[1] == kept)
 	_, _, ok = page_delta_capture(op.USER_END, &baseline[1], &live[1], scratch[:])
@@ -270,43 +284,49 @@ page_delta_capture_on_several_pages :: proc(t: ^testing.T) {
 @(test)
 page_delta_refuses_overlapping_and_out_of_range :: proc(t: ^testing.T) {
 	build :: proc(buffer: []u8, ranges: []Page_Delta_Range) -> int {
-		header := Page_Delta_Header{virtual_address = 0x40_0000, range_count = u32(len(ranges))}
+		header       := Page_Delta_Header {virtual_address = 0x40_0000, range_count = u32(len(ranges))}
 		header_value := header
 		copy(buffer, bytes_of(&header_value))
 		cursor := size_of(Page_Delta_Header)
+
 		for entry in ranges {
 			entry_value := entry
 			copy(buffer[cursor:], bytes_of(&entry_value))
 			cursor += size_of(Page_Delta_Range)
 			length := min(int(entry.length), int(HISTORY_PAGE_SIZE))
-			for index in 0 ..< length {
+
+			for index in 0..<length {
 				buffer[cursor + index] = 0xC3
 			}
+
 			cursor += length
 		}
+
 		return cursor
 	}
 	buffer := alloc_zero_bytes(4 * PAGE_DELTA_MAX_BYTES)
 	defer free_bytes(buffer)
 	page: [HISTORY_PAGE_SIZE]u8
-	cases := ([]Page_Delta_Range ).[
+	cases := ([]Page_Delta_Range).[
 		{{offset = 10, length = 10}, {offset = 15, length = 2}}, // Overlap.
 		{{offset = 10, length = 10}, {offset = 19, length = 1}}, // Overlap by the last byte.
-		{{offset = 20, length = 1}, {offset = 10, length = 1}},  // Out of order.
-		{{offset = 10, length = 1}, {offset = 10, length = 1}},  // The same range twice.
-		{{offset = 4096, length = 1}},                           // Offset past the page.
-		{{offset = 4095, length = 2}},                           // One byte past the page.
-		{{offset = 0, length = 4097}},                           // Longer than a page.
-		{{offset = 0xFFFF, length = 1}},                         // The largest offset.
-		{{offset = 4000, length = 0}},                           // An empty range.
+		{{offset = 20, length = 1}, {offset = 10, length = 1}}, // Out of order.
+		{{offset = 10, length = 1}, {offset = 10, length = 1}}, // The same range twice.
+		{{offset = 4096, length = 1}}, // Offset past the page.
+		{{offset = 4095, length = 2}}, // One byte past the page.
+		{{offset = 0, length = 4097}}, // Longer than a page.
+		{{offset = 0xFFFF, length = 1}}, // The largest offset.
+		{{offset = 4000, length = 0}}, // An empty range.
 	]
+
 	for ranges in cases {
 		written := build(buffer, ranges)
-		_, ok := page_delta_validate(buffer[:written])
+		_, ok   := page_delta_validate(buffer[:written])
 		testing.expect(t, !ok)
 		testing.expect(t, !page_delta_apply(buffer[:written], &page))
-		testing.expect(t, page == [HISTORY_PAGE_SIZE]u8{})
+		testing.expect(t, page == [HISTORY_PAGE_SIZE]u8 {})
 	}
+
 	// Adjacent ranges and the last byte of the page are accepted.
 	written := build(buffer, {{offset = 10, length = 10}, {offset = 20, length = 1}, {offset = 4095, length = 1}})
 	testing.expect(t, page_delta_apply(buffer[:written], &page))
@@ -320,7 +340,7 @@ reader_refuses_points_that_do_not_grow_and_damaged_mappings :: proc(t: ^testing.
 	buffer: [4096]u8
 	writer, ok := history_writer_init(buffer[:], {}, 1, 0, 3)
 	testing.expect(t, ok)
-	mapping := Shared_Mapping_Payload{virtual_address = 0x10_0000, page_count = 1, access = u32(Shared_Mapping_Access.Read_Write)}
+	mapping := Shared_Mapping_Payload {virtual_address = 0x10_0000, page_count = 1, access = u32(Shared_Mapping_Access.Read_Write)}
 	testing.expect(t, history_writer_append(&writer, .Shared_Mapping, 0, 0, bytes_of(&mapping)))
 	testing.expect(t, history_writer_append_cycle_counter(&writer, 0x40_1000, 0x7000, {cycles = 5}))
 	testing.expect(t, history_writer_append_cycle_counter(&writer, 0x40_1000, 0x7000, {cycles = 6}))
@@ -330,7 +350,8 @@ reader_refuses_points_that_do_not_grow_and_damaged_mappings :: proc(t: ^testing.
 	// Unchanged: three records with points 1, 2, 3.
 	reader, opened := history_reader_open(buffer[:])
 	testing.expect(t, opened)
-	for expected_point in u64(1) ..= 3 {
+
+	for expected_point in u64(1)..=3 {
 		testing.expect_value(t, history_reader_next_point(&reader), expected_point)
 		record_header, _, _, has_more, read_ok := history_reader_next_into(&reader, scratch)
 		testing.expect(t, read_ok && has_more)
@@ -339,6 +360,7 @@ reader_refuses_points_that_do_not_grow_and_damaged_mappings :: proc(t: ^testing.
 
 	// The second record starts after the first: its header and 24 bytes.
 	second := size_of(History_Header) + size_of(History_Record_Header) + int(align_up_record(size_of(Shared_Mapping_Payload)))
+
 	for point in (u64.[0, 1]) {
 		damaged := buffer
 		(^History_Record_Header)(&damaged[second])^.point_number = point
@@ -357,12 +379,13 @@ reader_refuses_points_that_do_not_grow_and_damaged_mappings :: proc(t: ^testing.
 	// A damaged Shared_Mapping record: an access None, an access past the
 	// enum, a reserved word, an unaligned address, no pages.
 	payload_offset := size_of(History_Header) + size_of(History_Record_Header)
-	for edit in ((proc(entry: ^Shared_Mapping_Payload) ).[
-			proc(entry: ^Shared_Mapping_Payload) {entry.access = 0},
-			proc(entry: ^Shared_Mapping_Payload) {entry.access = 3},
-			proc(entry: ^Shared_Mapping_Payload) {entry.reserved = 1},
-			proc(entry: ^Shared_Mapping_Payload) {entry.virtual_address += 8},
-			proc(entry: ^Shared_Mapping_Payload) {entry.page_count = 0},
+
+	for edit in ((proc(entry: ^Shared_Mapping_Payload)).[
+			proc(entry: ^Shared_Mapping_Payload) { entry.access = 0 },
+			proc(entry: ^Shared_Mapping_Payload) { entry.access = 3 },
+			proc(entry: ^Shared_Mapping_Payload) { entry.reserved = 1 },
+			proc(entry: ^Shared_Mapping_Payload) { entry.virtual_address += 8 },
+			proc(entry: ^Shared_Mapping_Payload) { entry.page_count = 0 },
 		]) {
 		damaged := buffer
 		edit((^Shared_Mapping_Payload)(&damaged[payload_offset]))
@@ -378,19 +401,20 @@ reader_refuses_points_that_do_not_grow_and_damaged_mappings :: proc(t: ^testing.
 @(test)
 replay_end_check_refuses_each_other_end :: proc(t: ^testing.T) {
 	end_of :: proc(reason: History_End_Reason, kind: Divergence_Kind = .None, expected: u64 = 0, actual: u64 = 0) -> [size_of(History_End_Payload)]u8 {
-		payload := History_End_Payload{reason = u32(reason), divergence_kind = u32(kind), expected_value = expected, actual_value = actual}
-		return transmute([size_of(History_End_Payload)]u8)payload
+		payload := History_End_Payload {reason = u32(reason), divergence_kind = u32(kind), expected_value = expected, actual_value = actual}
+		return transmute([size_of(History_End_Payload)]u8) payload
 	}
 	normal := end_of(.Normal_Stop)
 	testing.expect_value(t, replay_end_check(true, .History_End, normal[:]).divergence, Divergence_Kind.None)
 
 	for reason in (History_End_Reason.[.Recorder_Stopped, .Stint_Bound_Reached, .Revocation, .Buffer_Full]) {
 		payload := end_of(reason)
-		result := replay_end_check(true, .History_End, payload[:])
+		result  := replay_end_check(true, .History_End, payload[:])
 		testing.expect_value(t, result.divergence, Divergence_Kind.Unexpected_End)
 		testing.expect_value(t, result.expected, u64(reason))
 		testing.expect_value(t, result.actual, u64(History_End_Reason.Normal_Stop))
 	}
+
 	diverged := end_of(.Divergence, .Unexpected_Arguments, 1, 2)
 	testing.expect_value(t, replay_end_check(true, .History_End, diverged[:]).divergence, Divergence_Kind.Unexpected_End)
 
@@ -401,6 +425,7 @@ replay_end_check_refuses_each_other_end :: proc(t: ^testing.T) {
 		testing.expect_value(t, result.expected, u64(kind))
 		testing.expect_value(t, result.actual, u64(History_Record_Kind.History_End))
 	}
+
 	// No record, a record of kind None, a damaged end.
 	testing.expect_value(t, replay_end_check(false, .None, nil).divergence, Divergence_Kind.Unexpected_End)
 	testing.expect_value(t, replay_end_check(true, .None, nil).divergence, Divergence_Kind.Unexpected_End)
@@ -438,10 +463,10 @@ SIMULATED_WAIT :: u32(op.Operation.Word_Wait)
 @(private = "file")
 Simulated_Variant :: enum {
 	Same,
-	Other_Operation,      // Round 2 enters with Word_Wait in place of Word_Wake.
+	Other_Operation, // Round 2 enters with Word_Wait in place of Word_Wake.
 	Other_Cycles_Address, // Round 2 reads the cycle counter at another instruction.
-	Other_Cpuid_Leaf,     // Round 2 asks another leaf of cpuid.
-	Stops_Early,          // The program stops after round 2.
+	Other_Cpuid_Leaf, // Round 2 asks another leaf of cpuid.
+	Stops_Early, // The program stops after round 2.
 }
 
 @(private = "file")
@@ -463,17 +488,20 @@ Simulated_Session :: struct {
 // before the entry of a round. The replay never runs it.
 @(private = "file")
 simulated_peer_write :: proc(session: ^Simulated_Session, round: int) {
-	for index in 0 ..< 8 {
+	for index in 0..<8 {
 		session.pages[0][16 * round + index] = u8(round * 7 + index)
 	}
+
 	// The same bytes each round: deltas that overlap earlier ones.
-	for index in 100 ..< 104 {
+	for index in 100..<104 {
 		session.pages[0][index] = u8(round)
 	}
+
 	// The last bytes of the second page.
-	for index in 4090 ..< 4096 {
+	for index in 4090..<4096 {
 		session.pages[1][index] = u8(0xA0 + round)
 	}
+
 	if round == 2 {
 		session.pages[1][0] = 0x55
 	}
@@ -484,7 +512,8 @@ simulated_peer_write :: proc(session: ^Simulated_Session, round: int) {
 @(private = "file")
 simulated_capture :: proc(t: ^testing.T, session: ^Simulated_Session, instruction_address: u64) {
 	delta: [PAGE_DELTA_MAX_BYTES]u8
-	for page in 0 ..< 2 {
+
+	for page in 0..<2 {
 		written, changed, ok := page_delta_capture(SIMULATED_SHARED_BASE + u64(page) * HISTORY_PAGE_SIZE, &session.baseline[page], &session.pages[page], delta[:])
 		testing.expect(t, ok)
 		if changed {
@@ -502,17 +531,17 @@ simulated_apply_deltas :: proc(session: ^Simulated_Session) -> bool {
 		record_header, kind, payload, stride, has_more, ok := history_reader_peek_into(&session.reader, session.scratch[:])
 		if !ok {
 			session.divergence = {.Missing_Record, 0, 0}
-			session.point = history_reader_next_point(&session.reader)
+			session.point      = history_reader_next_point(&session.reader)
 			return false
 		}
 		if !has_more || kind != .Page_Delta {
 			return true
 		}
-		delta_header, _ := page_delta_validate(payload)
+		delta_header, _       := page_delta_validate(payload)
 		stand_in, page, found := stand_in_mapping_set_find(&session.stand_ins, delta_header.virtual_address)
 		if !found || !page_delta_apply(payload, &session.pages[page + u64(stand_in.place)]) {
 			session.divergence = {.Missing_Record, 0, 0}
-			session.point = record_header.point_number
+			session.point      = record_header.point_number
 			return false
 		}
 		history_reader_advance(&session.reader, record_header, stride)
@@ -526,7 +555,7 @@ simulated_event :: proc(t: ^testing.T, session: ^Simulated_Session, actual: Repl
 	if !session.replaying {
 		switch actual.kind {
 		case .Kernel_Completion:
-			entry := Kernel_Completion_Payload{command_kind = actual.command_kind, command_values = actual.command_values, completion_status = u32(call_outcome.Call_Outcome.Succeeded)}
+			entry := Kernel_Completion_Payload {command_kind = actual.command_kind, command_values = actual.command_values, completion_status = u32(call_outcome.Call_Outcome.Succeeded)}
 			testing.expect(t, history_writer_append_kernel_completion(&session.writer, actual.instruction_address, actual.stack_pointer, entry, nil))
 		case .Cycle_Counter:
 			testing.expect(t, history_writer_append_cycle_counter(&session.writer, actual.instruction_address, actual.stack_pointer, {cycles = recorded_value}))
@@ -544,17 +573,17 @@ simulated_event :: proc(t: ^testing.T, session: ^Simulated_Session, actual: Repl
 	check := replay_step_check(actual, ok && has_more, record_header, kind, payload)
 	if check.divergence != .None {
 		session.divergence = check
-		session.point = ok && has_more ? record_header.point_number : history_reader_next_point(&session.reader)
+		session.point      = ok && has_more ?record_header.point_number: history_reader_next_point(&session.reader)
 		return 0, false
 	}
 	value = 0
 	switch kind {
 	case .Cycle_Counter:
 		entry, _ := cycle_counter_from_payload(payload)
-		value = entry.cycles
+		value     = entry.cycles
 	case .Processor_Identification:
 		entry, _ := cpuid_from_payload(payload)
-		value = u64(entry.eax)
+		value     = u64(entry.eax)
 	case .Kernel_Completion, .None, .Page_Delta, .History_End, .Shared_Mapping:
 	}
 	// The deltas after the entry: what the writers wrote while the thread
@@ -571,13 +600,14 @@ simulated_event :: proc(t: ^testing.T, session: ^Simulated_Session, actual: Repl
 simulated_program :: proc(t: ^testing.T, session: ^Simulated_Session) {
 	checksum := u64(0x9E37_79B9_7F4A_7C15)
 	go_on: bool
-	for round in 1 ..= SIMULATED_ROUNDS {
+
+	for round in 1..=SIMULATED_ROUNDS {
 		if session.replaying && session.variant == .Stops_Early && round == SIMULATED_ROUNDS {
 			break
 		}
 		// The wait of the round: the peer writes while the thread is at
 		// this input point, and the record captures its writes there.
-		wait := Replay_Actual_Event{kind = .Kernel_Completion, instruction_address = SIMULATED_WAIT_ADDRESS, stack_pointer = SIMULATED_STACK, command_kind = SIMULATED_WAIT, command_values = {0 = 0x60_0000, 1 = 1}}
+		wait := Replay_Actual_Event {kind = .Kernel_Completion, instruction_address = SIMULATED_WAIT_ADDRESS, stack_pointer = SIMULATED_STACK, command_kind = SIMULATED_WAIT, command_values = {0 = 0x60_0000, 1 = 1}}
 		if _, go_on = simulated_event(t, session, wait, 0); !go_on {
 			return
 		}
@@ -585,18 +615,20 @@ simulated_program :: proc(t: ^testing.T, session: ^Simulated_Session) {
 			simulated_peer_write(session, round)
 			simulated_capture(t, session, SIMULATED_WAIT_ADDRESS)
 		}
+
 		for page in session.pages {
 			for byte_value, index in page {
 				checksum = (checksum ~ u64(byte_value) * u64(index + 1)) * 0x1000_0000_01B3
 			}
 		}
+
 		operation := SIMULATED_WAKE
 		if session.replaying && session.variant == .Other_Operation && round == 2 {
 			operation = SIMULATED_WAIT
 		}
 		// The checksum is an argument of an entry: a replay that read other
 		// bytes diverges at this point.
-		carrier := Replay_Actual_Event{kind = .Kernel_Completion, instruction_address = SIMULATED_CHECKSUM_ADDRESS, stack_pointer = SIMULATED_STACK, command_kind = operation, command_values = {0 = 0x60_0008, 1 = checksum}}
+		carrier := Replay_Actual_Event {kind = .Kernel_Completion, instruction_address = SIMULATED_CHECKSUM_ADDRESS, stack_pointer = SIMULATED_STACK, command_kind = operation, command_values = {0 = 0x60_0008, 1 = checksum}}
 		if _, go_on = simulated_event(t, session, carrier, 0); !go_on {
 			return
 		}
@@ -610,7 +642,7 @@ simulated_program :: proc(t: ^testing.T, session: ^Simulated_Session) {
 			return
 		}
 		checksum = (checksum ~ cycles) * 0x1000_0000_01B3
-		leaf := u32(1)
+		leaf    := u32(1)
 		if session.replaying && session.variant == .Other_Cpuid_Leaf && round == 2 {
 			leaf = 7
 		}
@@ -621,6 +653,7 @@ simulated_program :: proc(t: ^testing.T, session: ^Simulated_Session) {
 		}
 		checksum = (checksum ~ answer) * 0x1000_0000_01B3
 	}
+
 	session.checksum = checksum
 	if !session.replaying {
 		testing.expect(t, history_writer_append_end(&session.writer, 0, 0, .Normal_Stop))
@@ -634,7 +667,7 @@ simulated_program :: proc(t: ^testing.T, session: ^Simulated_Session) {
 	check := replay_end_check(ok && has_more, kind, payload)
 	if check.divergence != .None {
 		session.divergence = check
-		session.point = ok && has_more ? record_header.point_number : history_reader_next_point(&session.reader)
+		session.point      = ok && has_more ?record_header.point_number: history_reader_next_point(&session.reader)
 	}
 }
 
@@ -647,7 +680,7 @@ simulated_record :: proc(t: ^testing.T, buffer: []u8) -> (checksum: u64) {
 	session.writer, ok = history_writer_init(buffer, {}, 1_000_000_000, 0, 3)
 	testing.expect(t, ok)
 	// The head: the shared mapping, then the first bytes of its pages.
-	mapping := Shared_Mapping_Payload{virtual_address = SIMULATED_SHARED_BASE, page_count = 2, access = u32(Shared_Mapping_Access.Read_Write)}
+	mapping := Shared_Mapping_Payload {virtual_address = SIMULATED_SHARED_BASE, page_count = 2, access = u32(Shared_Mapping_Access.Read_Write)}
 	testing.expect(t, history_writer_append(&session.writer, .Shared_Mapping, 0, 0, bytes_of(&mapping)))
 	session.pages[0][0], session.pages[0][1], session.pages[1][2] = 1, 2, 3
 	simulated_capture(t, session, 0)
@@ -661,13 +694,14 @@ simulated_record :: proc(t: ^testing.T, buffer: []u8) -> (checksum: u64) {
 simulated_replay :: proc(t: ^testing.T, buffer: []u8, variant: Simulated_Variant) -> (result: Replay_Check_Result, point: u64, checksum: u64) {
 	session := alloc_zero_value(Simulated_Session)
 	session.replaying = true
-	session.variant = variant
+	session.variant   = variant
 	opened: bool
 	session.reader, opened = history_reader_open(buffer)
 	if !opened {
 		_rt.heap_free(session)
 		return {.Missing_Record, 0, 0}, 0, 0
 	}
+
 	// The head: each Shared_Mapping makes a stand-in mapping (its place is the index
 	// of its first page here), then the program applies the first deltas.
 	for {
@@ -688,9 +722,10 @@ simulated_replay :: proc(t: ^testing.T, buffer: []u8, variant: Simulated_Variant
 		}
 		history_reader_advance(&session.reader, record_header, stride)
 	}
+
 	simulated_program(t, session)
-	result = session.divergence
-	point = session.point
+	result   = session.divergence
+	point    = session.point
 	checksum = session.checksum
 	_rt.heap_free(session)
 	return result, point, checksum
@@ -704,20 +739,23 @@ simulated_replay_with_no_peer_has_no_divergence :: proc(t: ^testing.T) {
 	defer free_bytes(buffer)
 	recorded := simulated_record(t, buffer)
 	testing.expect(t, recorded != 0)
-	for _ in 0 ..< 3 {
+
+	for _ in 0..<3 {
 		result, point, replayed := simulated_replay(t, buffer, .Same)
 		testing.expect_value(t, result.divergence, Divergence_Kind.None)
 		testing.expect_value(t, point, u64(0))
 		testing.expect_value(t, replayed, recorded)
 	}
+
 	// The record holds the deltas of both pages, the overlapping writes of
 	// each round, and an end with Normal_Stop.
 	reader, _ := history_reader_open(buffer)
-	scratch := alloc_zero_bytes(int(MAX_RECORD_PAYLOAD_BYTES))
+	scratch   := alloc_zero_bytes(int(MAX_RECORD_PAYLOAD_BYTES))
 	defer free_bytes(scratch)
 	deltas, mappings: int
 	pages_seen: [2]bool
 	last_kind: History_Record_Kind
+
 	for {
 		_, kind, payload, has_more, ok := history_reader_next_into(&reader, scratch)
 		testing.expect(t, ok)
@@ -729,11 +767,12 @@ simulated_replay_with_no_peer_has_no_divergence :: proc(t: ^testing.T) {
 			mappings += 1
 		}
 		if kind == .Page_Delta {
-			deltas += 1
+			deltas    += 1
 			header, _ := page_delta_validate(payload)
 			pages_seen[(header.virtual_address - SIMULATED_SHARED_BASE) / HISTORY_PAGE_SIZE] = true
 		}
 	}
+
 	testing.expect_value(t, mappings, 1)
 	testing.expect(t, pages_seen[0] && pages_seen[1])
 	testing.expect_value(t, deltas, 2 + 2 * SIMULATED_ROUNDS)
@@ -745,9 +784,10 @@ simulated_replay_with_no_peer_has_no_divergence :: proc(t: ^testing.T) {
 @(private = "file")
 find_record :: proc(buffer: []u8, wanted: History_Record_Kind, nth: int) -> (payload_offset: int, point: u64, found: bool) {
 	reader, _ := history_reader_open(buffer)
-	scratch := alloc_zero_bytes(int(MAX_RECORD_PAYLOAD_BYTES))
+	scratch   := alloc_zero_bytes(int(MAX_RECORD_PAYLOAD_BYTES))
 	defer free_bytes(scratch)
 	seen := 0
+
 	for {
 		offset := reader.read_offset
 		record_header, kind, _, has_more, ok := history_reader_next_into(&reader, scratch)
@@ -821,7 +861,7 @@ simulated_replay_finds_changed_counter_values :: proc(t: ^testing.T) {
 		}
 		// The checksum of round 3: the sixth kernel completion.
 		_, carrier_point, _ := find_record(buffer, .Kernel_Completion, 6)
-		result, point, _ := simulated_replay(t, buffer, .Same)
+		result, point, _    := simulated_replay(t, buffer, .Same)
 		testing.expect_value(t, result.divergence, Divergence_Kind.Unexpected_Arguments)
 		testing.expect_value(t, point, carrier_point)
 	}
@@ -835,9 +875,9 @@ simulated_replay_finds_each_kind_of_divergence :: proc(t: ^testing.T) {
 	defer free_bytes(buffer)
 	simulated_record(t, buffer)
 	_, carrier_point, _ := find_record(buffer, .Kernel_Completion, 4)
-	_, cycles_point, _ := find_record(buffer, .Cycle_Counter, 2)
-	_, cpuid_point, _ := find_record(buffer, .Processor_Identification, 2)
-	_, wait_point, _ := find_record(buffer, .Kernel_Completion, 5)
+	_, cycles_point, _  := find_record(buffer, .Cycle_Counter, 2)
+	_, cpuid_point, _   := find_record(buffer, .Processor_Identification, 2)
+	_, wait_point, _    := find_record(buffer, .Kernel_Completion, 5)
 
 	result, point, _ := simulated_replay(t, buffer, .Other_Operation)
 	testing.expect_value(t, result.divergence, Divergence_Kind.Unexpected_Operation)
@@ -893,7 +933,7 @@ simulated_replay_refuses_damaged_histories :: proc(t: ^testing.T) {
 	offset, delta_point, _ = find_record(overlapping, .Page_Delta, 3)
 	header := (^Page_Delta_Header)(&overlapping[offset])^
 	testing.expect(t, header.range_count >= 2)
-	first := (^Page_Delta_Range)(&overlapping[offset + size_of(Page_Delta_Header)])^
+	first         := (^Page_Delta_Range)(&overlapping[offset + size_of(Page_Delta_Header)])^
 	second_offset := offset + size_of(Page_Delta_Header) + size_of(Page_Delta_Range) + int(first.length)
 	(^Page_Delta_Range)(&overlapping[second_offset])^.offset = first.offset
 	result, point, _ = simulated_replay(t, overlapping, .Same)
@@ -938,7 +978,7 @@ divergence_report_of_history_edges :: proc(t: ^testing.T) {
 	testing.expect(t, !ok && !found)
 
 	reader, _ := history_reader_open(buffer)
-	past := reader.header.point_count + 5
+	past      := reader.header.point_count + 5
 	testing.expect(t, history_header_record_end(buffer, .Divergence, .Unexpected_End, past, 1, 2))
 	report, report_found, report_ok := divergence_report_of_history(buffer, scratch)
 	testing.expect(t, report_ok && report_found)
@@ -966,9 +1006,11 @@ stand_in_mapping_set_holds_96_and_removes_by_place :: proc(t: ^testing.T) {
 	set := alloc_zero_value(Stand_In_Mapping_Set)
 	defer _rt.heap_free(set)
 	page := HISTORY_PAGE_SIZE
-	for slot in 0 ..< STAND_IN_MAPPING_CAPACITY {
+
+	for slot in 0..<STAND_IN_MAPPING_CAPACITY {
 		testing.expect(t, stand_in_mapping_set_add(set, {virtual_address = 0x40_0000 + u64(slot) * 2 * page, page_count = 1}, .Read_Write, u32(100 + slot), u64(1000 + slot)))
 	}
+
 	testing.expect_value(t, set.count, 96)
 	testing.expect_value(t, set.page_count, u64(96))
 	before := set^
@@ -991,13 +1033,15 @@ stand_in_mapping_set_holds_96_and_removes_by_place :: proc(t: ^testing.T) {
 	testing.expect_value(t, set.page_count, u64(95))
 	_, _, ok = stand_in_mapping_set_find(set, 0x40_0000 + 10 * 2 * page)
 	testing.expect(t, !ok)
-	for slot in 0 ..< STAND_IN_MAPPING_CAPACITY {
+
+	for slot in 0..<STAND_IN_MAPPING_CAPACITY {
 		if slot == 10 {
 			continue
 		}
 		found, _, ok = stand_in_mapping_set_find(set, 0x40_0000 + u64(slot) * 2 * page)
 		testing.expect(t, ok && found.place == u32(100 + slot) && found.place_serial == u64(1000 + slot))
 	}
+
 	testing.expect(t, stand_in_mapping_set_add(set, {virtual_address = 0x100_0000, page_count = 1}, .Read, 999, 1))
 	testing.expect_value(t, set.count, 96)
 

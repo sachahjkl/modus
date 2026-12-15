@@ -7,13 +7,13 @@
 #import "modus:source_transport"
 #import "modus:system"
 
-refuse :: proc "contextless" (problem: source_transport.Problem) -> ! {
-	system.log_fact(.Error, Https_Refused{problem = u64(problem)})
+refuse :: proc "contextless" (problem: source_transport.Problem) -> !{
+	system.log_fact(.Error, Https_Refused {problem = u64(problem)})
 	system.stop(.Failed)
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	host, _, _, ok := source_trust.inputs(ctx)
 	if !ok || (host != "source.test" && host != "github.com") do refuse(.Setup)
 	live := host == "github.com"
@@ -23,7 +23,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if created != .Succeeded do refuse(.Setup)
 	scratch, reserved := system.arena_create(system.arena_reservation_pages(budget.pages))
 	if reserved != .Succeeded do refuse(.Setup)
-	url := live ? "https://github.com/favicon.ico" : "https://source.test/source"
+	url := live ?"https://github.com/favicon.ico": "https://source.test/source"
 	destination, redirected := datagram.redirect_host(source_trust.redirects(ctx), 1)
 	asset := live && redirected
 	if asset {
@@ -41,7 +41,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			system.log(.Info, "TLS refused: premature end without archive digest")
 		}
 		if digest, complete := response.rejected_digest.?; complete && response.chunked && response.close {
-			system.log(.Info, "TLS refused: premature end after body ", system.Hash{bytes = digest[:]})
+			system.log(.Info, "TLS refused: premature end after body ", system.Hash {bytes = digest[:]})
 		}
 		if response.terminal == .Bad_Certificate do system.log(.Info, "TLS refused: bad certificate")
 		if response.terminal == .Certificate_Expired do system.log(.Info, "TLS refused: certificate expired")
@@ -50,7 +50,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if problem != .None do refuse(problem)
 	body := response.body
 	if asset {
-		expected := blake3.Hash{
+		expected := blake3.Hash {
 			0x69, 0x09, 0x59, 0xba, 0x3d, 0xed, 0x8b, 0x33,
 			0x32, 0x41, 0xf5, 0xd7, 0x7e, 0xb8, 0x28, 0xa4,
 			0x5c, 0x13, 0x6f, 0x1c, 0x96, 0xe6, 0xc7, 0x3d,
@@ -68,8 +68,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if issue != .None || len(archive.members) != 1 do refuse(.Response)
 		file := archive.members[0]
 		if file.path != "source" || string(file.data) != "modus source\n" do refuse(.Response)
-		system.log(.Info, "Archive ", system.Hash{bytes = archive.bytes[:]}, " tree ", system.Hash{bytes = archive.tree[:]})
+		system.log(.Info, "Archive ", system.Hash {bytes = archive.bytes[:]}, " tree ", system.Hash {bytes = archive.tree[:]})
 	}
-	system.log_fact(.Info, Https_Checked{})
+	system.log_fact(.Info, Https_Checked {})
 	system.stop(.Done)
 }

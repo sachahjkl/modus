@@ -46,10 +46,10 @@ C_Build_Step :: enum u8 {
 
 // The two modules of the builder, from the boot image.
 C_Builder :: struct {
-	ready:          bool,
-	image:          []u8,
-	image_memory:   system.Handle,
-	compiler_file:  []u8,
+	ready:         bool,
+	image:         []u8,
+	image_memory:  system.Handle,
+	compiler_file: []u8,
 	assembler_file: []u8,
 	compiler_hash:  blake3.Hash,
 	assembler_hash: blake3.Hash,
@@ -64,9 +64,9 @@ C_Build_Work :: struct {
 	source:         []u8,
 	module_memory:  system.Handle,
 	module_address: rawptr,
-	step:           C_Build_Step,
-	outcome:        call_outcome.Call_Outcome, // The outcome that build_c gives for the failed step.
-	error:          errors.Error_Record, // The record of the step, with the kind that the step gave: the log keeps it.
+	step:    C_Build_Step,
+	outcome: call_outcome.Call_Outcome, // The outcome that build_c gives for the failed step.
+	error:   errors.Error_Record, // The record of the step, with the kind that the step gave: the log keeps it.
 }
 
 // c_build_work_end unmaps and closes the memory of the module of a build.
@@ -94,18 +94,18 @@ c_builder_bind :: proc "contextless" (ctx: ^system.Context) {
 	if map_status != .Succeeded {
 		return
 	}
-	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
-	compiler := system.image_find(image, "c_compiler")
+	image     := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	compiler  := system.image_find(image, "c_compiler")
 	assembler := system.image_find(image, "assemble")
 	if len(compiler) == 0 || len(assembler) == 0 {
 		system.memory_unmap(address)
 		return
 	}
 	c_builder = {
-		ready          = true,
-		image          = image,
-		image_memory   = image_handle,
-		compiler_file  = compiler,
+		ready         = true,
+		image         = image,
+		image_memory  = image_handle,
+		compiler_file = compiler,
 		assembler_file = assembler,
 		compiler_hash  = blake3.hash(compiler),
 		assembler_hash = blake3.hash(assembler),
@@ -150,13 +150,16 @@ c_builder_host_pages :: proc "contextless" () -> u64 {
 // entropy, so its strength is Weak.
 @(private = "file")
 c_builder_values :: proc "contextless" (seed: blake3.Hash) -> (values: [op.CONTEXT_VALUES]u64) {
-	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
+	for index in 0..<op.CONTEXT_VALUE_SEED_COUNT {
 		value: u64
-		for byte in 0 ..< 8 {
+
+		for byte in 0..<8 {
 			value |= u64(seed[index * 8 + byte]) << (8 * uint(byte))
 		}
+
 		values[op.CONTEXT_VALUE_SEED + index] = value
 	}
+
 	values[op.CONTEXT_VALUE_SEED_STRENGTH] = u64(op.Seed_Strength.Weak)
 	return values
 }
@@ -168,9 +171,9 @@ c_builder_values :: proc "contextless" (seed: blake3.Hash) -> (values: [op.CONTE
 // gives Callee_Unavailable.
 @(private = "file")
 c_build_fail :: proc "contextless" (work: ^C_Build_Work, step: C_Build_Step, record: errors.Error_Record, outcome: call_outcome.Call_Outcome = .Callee_Unavailable) {
-	work.step = step
+	work.step    = step
 	work.outcome = outcome
-	work.error = record
+	work.error   = record
 }
 
 // c_builder_call starts a call host of file, calls its export with the
@@ -182,7 +185,7 @@ c_build_fail :: proc "contextless" (work: ^C_Build_Work, step: C_Build_Step, rec
 @(private = "file")
 c_builder_call :: proc "contextless" (work: ^C_Build_Work, file: []u8, name: string, export_name: string, arguments: []isolated.Argument, seed: blake3.Hash, start_step, call_step: C_Build_Step) -> (result: i64, ok: bool) {
 	load_error: module.Load_Error
-	added := system.Call_Host_Context{pages = c_builder_host_pages(), no_clock = true}
+	added := system.Call_Host_Context {pages = c_builder_host_pages(), no_clock = true}
 	connection, status := system.call_host_start(c_builder.image, c_builder.image_memory, file, name, c_builder_values(seed), &load_error, added = &added)
 	if status != .Succeeded {
 		c_build_fail(work, start_step, errors.error_make(.Refused, .Kernel_Status, 0, 0, 0, i64(status)))
@@ -220,7 +223,8 @@ c_builder_call :: proc "contextless" (work: ^C_Build_Work, file: []u8, name: str
 @(private = "file")
 c_builder_call_sized :: proc "contextless" (work: ^C_Build_Work, file: []u8, name: string, export_name: string, arguments: []isolated.Argument, output: int, first_bytes, most_bytes: u64, seed: blake3.Hash, start_step, call_step: C_Build_Step) -> (result: i64, memory: system.Handle, ok: bool) {
 	bytes := min(first_bytes, most_bytes)
-	for attempt in 0 ..< 2 {
+
+	for attempt in 0..<2 {
 		pages := max((bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE, 1)
 		status: call_outcome.Call_Outcome
 		if memory, status = system.memory_create(pages); status != .Succeeded {
@@ -239,6 +243,7 @@ c_builder_call_sized :: proc "contextless" (work: ^C_Build_Work, file: []u8, nam
 		work.step, work.outcome, work.error = .None, .Succeeded, {}
 		bytes = u64(needed)
 	}
+
 	return 0, 0, false
 }
 
@@ -259,14 +264,14 @@ c_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, stagi
 		return nil, false
 	}
 	if needed, fits := c_build_plan(own.pages, u64(len(work.source))); !fits {
-		left := own.pages > C_BUILD_SERVICE_PAGES_KEPT ? own.pages - C_BUILD_SERVICE_PAGES_KEPT : 0
+		left := own.pages > C_BUILD_SERVICE_PAGES_KEPT ?own.pages - C_BUILD_SERVICE_PAGES_KEPT: 0
 		c_build_fail(work, .Compiler_Start, errors.error_make(.Budget, .Pages, 0, 0, i64(needed), i64(left)), .Budget_Or_Capacity_Exhausted)
 		return nil, false
 	}
 	// The source goes through its memory object, which the call host maps
 	// with Read only; the text memory with the rights of the description.
-	compile_arguments := [2]isolated.Argument{{table = {records = work.source, count = u64(len(work.source)), memory_handle = u64(work.source_memory)}}, {}}
-	text_first := max(u64(len(work.source)) * C_TEXT_BYTES_FOR_EACH_SOURCE_BYTE, C_TEXT_FIRST_BYTES_LEAST)
+	compile_arguments := [2]isolated.Argument {{table = {records = work.source, count = u64(len(work.source)), memory_handle = u64(work.source_memory)}}, {}}
+	text_first        := max(u64(len(work.source)) * C_TEXT_BYTES_FOR_EACH_SOURCE_BYTE, C_TEXT_FIRST_BYTES_LEAST)
 	text_size, text_memory, compiled := c_builder_call_sized(work, c_builder.compiler_file, "c_compiler", "compile", compile_arguments[:], 1, text_first, pr.C_TEXT_BYTES_LIMIT, sandbox.random_seed, .Compiler_Start, .Compile)
 	if !compiled {
 		return nil, false
@@ -284,14 +289,14 @@ c_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, stagi
 	}
 	defer system.memory_unmap(text_address)
 	text := ([^]u8)(text_address)[:text_size]
-	assemble_arguments := [2]isolated.Argument{{table = {records = text, count = u64(len(text)), memory_handle = u64(text_memory)}}, {}}
-	module_first := u64(text_size) / 4 + C_MODULE_FIRST_BYTES_MORE
+	assemble_arguments := [2]isolated.Argument {{table = {records = text, count = u64(len(text)), memory_handle = u64(text_memory)}}, {}}
+	module_first       := u64(text_size) / 4 + C_MODULE_FIRST_BYTES_MORE
 	module_size, module_memory, assembled := c_builder_call_sized(work, c_builder.assembler_file, "assemble", "assemble", assemble_arguments[:], 1, module_first, pr.C_MODULE_BYTES_LIMIT, sandbox.random_seed, .Assembler_Start, .Assemble)
 	if !assembled {
 		return nil, false
 	}
 	work.module_memory = module_memory
-	module_pages, _ := system.memory_size(module_memory)
+	module_pages, _   := system.memory_size(module_memory)
 	if refusal := pr.c_build_written_refusal(module_size, i64(min(module_pages * system.PAGE_SIZE, pr.C_MODULE_BYTES_LIMIT))); refusal.kind != 0 {
 		c_build_fail(work, .Assemble, refusal)
 		return nil, false

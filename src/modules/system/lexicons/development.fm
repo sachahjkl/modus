@@ -21,6 +21,7 @@ late_start_tag: u32
 
 development_drain :: proc "contextless" (wait: ^system.Wait) {
 	if late_start_tag == 0 do return
+
 	for answer in system.receive(&late_start.completions) {
 		if answer.tag != late_start_tag do continue
 		if answer.kind == u32(call_outcome.Call_Outcome.Succeeded) {
@@ -31,6 +32,7 @@ development_drain :: proc "contextless" (wait: ^system.Wait) {
 		late_start_tag = 0
 		return
 	}
+
 	system.wait_records(wait, &late_start.completions)
 }
 
@@ -40,6 +42,7 @@ development_ready :: proc "contextless" (process, channel: system.Handle, link: 
 	startup := system.ring_open(channel) or status { return system.own_operation_outcome(status) }
 	defer if link.memory == 0 do system.ring_close(&startup)
 	deadline := system.answer_deadline(system.time())
+
 	for {
 		wait := system.wait_begin()
 		state, cause, outcome := system.process_state(process)
@@ -50,7 +53,8 @@ development_ready :: proc "contextless" (process, channel: system.Handle, link: 
 		if system.time() >= deadline do return .Deadline_Passed_During_The_Call
 		if ready, received := system.receive(&startup.commands); received {
 			if ready.kind != u32(root_ring.Root_Command.Ready) || ready.tag != 1 || ready.values != {} do return .Answer_Unreadable
-			if !system.send(&startup.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded), tag = ready.tag}) do return .Callee_Busy
+			if !system.send(&startup.completions, ring.Record { kind = u32(call_outcome.Call_Outcome.Succeeded), tag = ready.tag }) do return .Callee_Busy
+
 			for ring.count(&startup.completions) != 0 {
 				state_now, _, _ := system.process_state(process)
 				if state_now == .Stopped || state_now == .None do return .Callee_Stopped_During_The_Call
@@ -59,8 +63,9 @@ development_ready :: proc "contextless" (process, channel: system.Handle, link: 
 				system.wait_room_for(&consumed, &startup.completions, ring.capacity(&startup.completions))
 				system.wait_end(&consumed, deadline)
 			}
+
 			link.memory = channel
-			link.port = startup
+			link.port   = startup
 			return .Succeeded
 		}
 		system.wait_records(&wait, &startup.commands)
@@ -77,7 +82,7 @@ development_reap :: proc "contextless" () {
 			if state != .None && state != .Stopped do continue
 			child := &service_state.consoles[index]
 			report := lexicons_core.exit_lexicon_with_report(&service_state, child.console_id, child.principal) or refusal {
-				system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
+				system.log_fact(.Warning, Lexicon_Command_Refused {refusal_code = u64(refusal)})
 				continue
 			}
 			link := &console_links[index]
@@ -86,7 +91,7 @@ development_reap :: proc "contextless" () {
 			link^ = {}
 			system.close(process)
 			process = 0
-			system.log_fact(.Info, Lexicon_Exited{console_id = report.exited_console_id, principal = report.principal})
+			system.log_fact(.Info, Lexicon_Exited {console_id = report.exited_console_id, principal = report.principal})
 		}
 	}
 }
@@ -104,23 +109,23 @@ development_start :: proc "contextless" (link: ^Console_Link, child: ^lexicons_c
 	address, mapped := system.memory_map(memory)
 	if mapped != .Succeeded do return 0, system.own_operation_outcome(mapped)
 	record := (^pr.Development_Console)(address)
-	record.console_id = child.console_id
+	record.console_id        = child.console_id
 	record.parent_connection = parent_connection
 	record.depth = child.depth
-	record.spec = spec^
+	record.spec  = spec^
 	system.memory_unmap(address)
 	given, status := system.give(resolver_root, memory, {.Read})
 	if status != .Succeeded do return 0, system.own_operation_outcome(status)
 	// Reserve the tags used for Recipes Connect and Disconnect.
 	development_tag += 1
 	if development_tag < 3 do development_tag = 3
-	request := ring.Record{kind = u32(root_ring.Root_Command.Start_Development_Console), tag = development_tag, values = {0 = u64(given)}}
+	request := ring.Record {kind = u32(root_ring.Root_Command.Start_Development_Console), tag = development_tag, values = {0 = u64(given)}}
 	if !system.send(&requests.commands, request) {
 		_, _ = system.handle_revoke(memory)
 		return 0, .Callee_Busy
 	}
 	answer := system.root_answer_wait(&requests, request.tag) or {
-		late_start = requests
+		late_start     = requests
 		late_start_tag = request.tag
 		_, _ = system.handle_revoke(memory)
 		return 0, .Deadline_Passed_During_The_Call
@@ -164,7 +169,7 @@ development_enter :: proc "contextless" (name: []u8, principal, parent_connectio
 	lexicon := lexicons_core.lexicon_of(&loaded_lexicons, &service_state, principal, name) or refusal {
 		return lexicon_refusal_fail(error, refusal, 1)
 	}
-	resolution := Development_Resolution{error = error}
+	resolution := Development_Resolution {error = error}
 	spec := pr.lexicon_development_spec_from_declaration(&lexicon.declaration, principal, parent, resolve_development_entry, &resolution) or refusal {
 		if resolution.outcome == .Nothing_Has_That_Name do return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Modules)
 		if resolution.outcome != .Succeeded do return resolution.outcome, 0
@@ -173,6 +178,7 @@ development_enter :: proc "contextless" (name: []u8, principal, parent_connectio
 	if !pr.development_store_valid(&spec, parent_connection) do return lexicon_refusal_fail(error, .Store_Rights_Exceeded, 1)
 	// The parent can already isolate exactly the files in its boot image.
 	held := spec.modules[:spec.module_count]
+
 	for &requested in held {
 		entry := system.image_entry_of(resolver_image, requested.module_hash)
 		if entry == nil || !system.image_entry_check(resolver_image, nil, entry) || module.validate(resolver_image[entry.offset:][:entry.size]) != .None {
@@ -183,6 +189,7 @@ development_enter :: proc "contextless" (name: []u8, principal, parent_connectio
 		}
 		requested = binding
 	}
+
 	// Only the original image console already holds every verified module.
 	if parent != 0 {
 		return nested_enter(string(name), &spec, parent_connection, tag, error)
@@ -194,6 +201,7 @@ development_enter :: proc "contextless" (name: []u8, principal, parent_connectio
 
 development_launch :: proc "contextless" (child: lexicons_core.Child_Console_Context, spec: ^pr.Lexicon_Development_Spec, parent_connection: u64, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
 	principal := spec.principal
+
 	for &slot, index in service_state.consoles {
 		if !slot.active || slot.console_id != child.console_id do continue
 		start_error: errors.Error_Record
@@ -209,8 +217,9 @@ development_launch :: proc "contextless" (child: lexicons_core.Child_Console_Con
 		}
 		development_processes[index] = process
 		link.original = parent_connection
-		system.log_fact(.Info, Lexicon_Entered{console_id = child.console_id, principal = principal})
+		system.log_fact(.Info, Lexicon_Entered {console_id = child.console_id, principal = principal})
 		return .Succeeded, i64(child.console_id)
 	}
+
 	return call_outcome.fail(error, .Wrong_State, .State, .Requests)
 }

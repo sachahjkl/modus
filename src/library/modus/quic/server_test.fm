@@ -38,8 +38,8 @@ Harness_Remote_List :: struct {
 
 harness_datagram_push :: proc(list: ^Harness_Datagram_List, item: Harness_Datagram) {
 	if list.count >= len(list.items) {
-		new_cap := len(list.items) == 0 ? 64 : len(list.items) * 2
-		next := ([^]Harness_Datagram)(_rt.heap_alloc(size_of(Harness_Datagram) * new_cap))[:new_cap]
+		new_cap := len(list.items) == 0 ?64: len(list.items) * 2
+		next    := ([^]Harness_Datagram)(_rt.heap_alloc(size_of(Harness_Datagram) * new_cap))[:new_cap]
 		if list.count > 0 {
 			copy(next[:list.count], list.items[:list.count])
 		}
@@ -54,8 +54,8 @@ harness_datagram_push :: proc(list: ^Harness_Datagram_List, item: Harness_Datagr
 
 harness_remote_push :: proc(list: ^Harness_Remote_List, item: Remote) {
 	if list.count >= len(list.items) {
-		new_cap := len(list.items) == 0 ? 64 : len(list.items) * 2
-		next := ([^]Remote)(_rt.heap_alloc(size_of(Remote) * new_cap))[:new_cap]
+		new_cap := len(list.items) == 0 ?64: len(list.items) * 2
+		next    := ([^]Remote)(_rt.heap_alloc(size_of(Remote) * new_cap))[:new_cap]
 		if list.count > 0 {
 			copy(next[:list.count], list.items[:list.count])
 		}
@@ -69,26 +69,26 @@ harness_remote_push :: proc(list: ^Harness_Remote_List, item: Remote) {
 }
 
 Harness :: struct {
-	cryptography:         Cryptography,
-	server_generator:     random.Generator,
-	client_generators:    [HARNESS_CLIENT_LIMIT]random.Generator,
-	server:               Server,
-	connections:          []Connection,
-	records:              []Server_Record,
-	clients:              []Connection,
-	streams:              []Stream, // The stream records of the server.
-	client_streams:       []Stream, // HARNESS_STREAMS records for each client, in the order of the clients.
-	client_remotes:       [HARNESS_CLIENT_LIMIT]Remote,
+	cryptography:      Cryptography,
+	server_generator:  random.Generator,
+	client_generators: [HARNESS_CLIENT_LIMIT]random.Generator,
+	server:         Server,
+	connections:    []Connection,
+	records:        []Server_Record,
+	clients:        []Connection,
+	streams:        []Stream, // The stream records of the server.
+	client_streams: []Stream, // HARNESS_STREAMS records for each client, in the order of the clients.
+	client_remotes: [HARNESS_CLIENT_LIMIT]Remote,
 	client_configuration: Connection_Configuration,
-	vanished:             [HARNESS_CLIENT_LIMIT]bool, // A client whose datagrams are lost, both ways.
-	queue:                Harness_Datagram_List,
-	due:                  Harness_Datagram_List, // The datagrams of one step that are due: a delivery can add to the queue.
-	now:                  u64,
-	released:             Harness_Remote_List, // Each remote that the server asked to release.
-	most_in_use:          int,
-	clients_not_started:  int, // A client whose start failed: a fault of the harness.
+	vanished:    [HARNESS_CLIENT_LIMIT]bool, // A client whose datagrams are lost, both ways.
+	queue:       Harness_Datagram_List,
+	due:         Harness_Datagram_List, // The datagrams of one step that are due: a delivery can add to the queue.
+	now:         u64,
+	released:    Harness_Remote_List, // Each remote that the server asked to release.
+	most_in_use: int,
+	clients_not_started: int, // A client whose start failed: a fault of the harness.
 	// The echo of each stream record of the server.
-	stream_echoes:        []Server_Stream_Echo,
+	stream_echoes: []Server_Stream_Echo,
 }
 
 harness_make :: proc(client_count: int, client_address := u32(0), record_count := HARNESS_RECORDS, limits := SERVER_LIMITS_DEFAULT) -> ^Harness {
@@ -96,25 +96,25 @@ harness_make :: proc(client_count: int, client_address := u32(0), record_count :
 	harness.cryptography = module_cryptography()
 	harness.now = 1_000_000
 	if record_count > 0 {
-		harness.connections = ([^]Connection)(_rt.heap_alloc(size_of(Connection) * record_count))[:record_count]
-		harness.records = ([^]Server_Record)(_rt.heap_alloc(size_of(Server_Record) * record_count))[:record_count]
-		harness.streams = ([^]Stream)(_rt.heap_alloc(size_of(Stream) * record_count * HARNESS_STREAMS))[:record_count * HARNESS_STREAMS]
+		harness.connections   = ([^]Connection)(_rt.heap_alloc(size_of(Connection) * record_count))[:record_count]
+		harness.records       = ([^]Server_Record)(_rt.heap_alloc(size_of(Server_Record) * record_count))[:record_count]
+		harness.streams       = ([^]Stream)(_rt.heap_alloc(size_of(Stream) * record_count * HARNESS_STREAMS))[:record_count * HARNESS_STREAMS]
 		harness.stream_echoes = ([^]Server_Stream_Echo)(_rt.heap_alloc(size_of(Server_Stream_Echo) * record_count * HARNESS_STREAMS))[:record_count * HARNESS_STREAMS]
 	}
 	if client_count > 0 {
 		harness.clients = ([^]Connection)(_rt.heap_alloc(size_of(Connection) * client_count))[:client_count]
 	}
-	client_stream_count := max(client_count, 1) * HARNESS_STREAMS
+	client_stream_count   := max(client_count, 1) * HARNESS_STREAMS
 	harness.client_streams = ([^]Stream)(_rt.heap_alloc(size_of(Stream) * client_stream_count))[:client_stream_count]
 	// generator_seed erases the seed that it takes: each generator gets a
 	// seed array of its own, made just before.
 	server_seed := harness_seed(0xA0)
 	random.generator_seed(&harness.server_generator, &server_seed, .Processor)
-	server_configuration := Connection_Configuration{idle_timeout_milliseconds = 30_000}
+	server_configuration    := Connection_Configuration {idle_timeout_milliseconds = 30_000}
 	server_configuration.tls = {role = .Server, least_seed_strength = .Processor}
 	server_configuration.tls.application_protocol_length = text_into(server_configuration.tls.application_protocol[:], "kernel-remote")
 	copy(server_configuration.tls.server_private_key[:], bytes_of(SERVER_PRIVATE_KEY_OF_THE_TEST))
-	harness.client_configuration = {idle_timeout_milliseconds = 30_000}
+	harness.client_configuration     = {idle_timeout_milliseconds = 30_000}
 	harness.client_configuration.tls = {role = .Client, least_seed_strength = .Processor}
 	harness.client_configuration.tls.application_protocol_length = text_into(harness.client_configuration.tls.application_protocol[:], "kernel-remote")
 	error: errors.Error_Record
@@ -122,25 +122,28 @@ harness_make :: proc(client_count: int, client_address := u32(0), record_count :
 	result := harness.client_configuration.tls.server_public_key[:]
 	harness.cryptography.ed25519_public_key(&secret, &result, &error)
 	server_init(&harness.server, harness.connections, harness.records, harness.streams, &server_configuration, &harness.cryptography, &harness.server_generator, limits, &error)
-	for index in 0 ..< client_count {
+
+	for index in 0..<client_count {
 		client_seed := harness_seed(u8(index))
 		random.generator_seed(&harness.client_generators[index], &client_seed, .Processor)
 		// One address for each client, unless the test gives one for all.
-		address := client_address != 0 ? client_address : u32(0x0A00_0300 + index)
+		address := client_address != 0 ?client_address: u32(0x0A00_0300 + index)
 		harness.client_remotes[index] = {address, u16(50_000 + index)}
 		if !connection_start_client(&harness.clients[index], harness_client_streams(harness, index), &harness.client_configuration, &harness.cryptography, &harness.client_generators[index], harness.now, &error) {
 			harness.clients_not_started += 1
 		}
 	}
+
 	return harness
 }
 
 // harness_seed gives a seed that no other generator of the harness has:
 // its first byte names the generator, and no seed is all zeros.
 harness_seed :: proc(first: u8) -> (seed: [random.SEED_SIZE]u8) {
-	for index in 0 ..< random.SEED_SIZE {
+	for index in 0..<random.SEED_SIZE {
 		seed[index] = u8(41 + index)
 	}
+
 	seed[0] = first
 	return
 }
@@ -162,18 +165,19 @@ harness_send :: proc(harness: ^Harness, to_server: bool, client: int, remote: Re
 	if client >= 0 && harness.vanished[client] {
 		return
 	}
-	item := Harness_Datagram{to_server = to_server, client = client, remote = remote, deliver_at = harness.now + HARNESS_DELAY}
+	item       := Harness_Datagram {to_server = to_server, client = client, remote = remote, deliver_at = harness.now + HARNESS_DELAY}
 	item.length = copy(item.bytes[:], bytes)
 	harness_datagram_push(&harness.queue, item)
 }
 
 // harness_client_of gives the client of a remote, or -1.
 harness_client_of :: proc(harness: ^Harness, remote: Remote) -> int {
-	for index in 0 ..< len(harness.clients) {
+	for index in 0..<len(harness.clients) {
 		if harness.client_remotes[index] == remote {
 			return index
 		}
 	}
+
 	return -1
 }
 
@@ -210,8 +214,9 @@ harness_echo :: proc(harness: ^Harness) {
 // due, runs the timers, and moves the clock to the next event (1 ms at most).
 harness_step :: proc(harness: ^Harness) {
 	buffer: [MAX_DATAGRAM_SIZE]u8
+
 	for &client, index in harness.clients {
-		for _ in 0 ..< 64 {
+		for _ in 0..<64 {
 			length := connection_datagram_send(&client, buffer[:], harness.now)
 			if length == 0 {
 				break
@@ -219,16 +224,19 @@ harness_step :: proc(harness: ^Harness) {
 			harness_send(harness, true, index, harness.client_remotes[index], buffer[:length])
 		}
 	}
-	for _ in 0 ..< 256 {
+
+	for _ in 0..<256 {
 		length, remote := server_datagram_send(&harness.server, buffer[:], harness.now)
 		if length == 0 {
 			break
 		}
 		harness_send(harness, false, harness_client_of(harness, remote), remote, buffer[:length])
 	}
+
 	harness.due.count = 0
 	kept := 0
-	for index in 0 ..< harness.queue.count {
+
+	for index in 0..<harness.queue.count {
 		item := harness.queue.items[index]
 		if item.deliver_at > harness.now {
 			harness.queue.items[kept] = item
@@ -237,9 +245,11 @@ harness_step :: proc(harness: ^Harness) {
 			harness_datagram_push(&harness.due, item)
 		}
 	}
+
 	harness.queue.count = kept
-	for index in 0 ..< harness.due.count {
-		item := &harness.due.items[index]
+
+	for index in 0..<harness.due.count {
+		item  := &harness.due.items[index]
 		bytes := item.bytes[:item.length]
 		if item.to_server {
 			harness_server_receive(harness, item.remote, bytes)
@@ -248,34 +258,42 @@ harness_step :: proc(harness: ^Harness) {
 			connection_datagram_receive(&harness.clients[item.client], bytes, harness.now, &error)
 		}
 	}
+
 	for &client in harness.clients {
 		if connection_deadline(&client) <= harness.now {
 			connection_time_passes(&client, harness.now)
 		}
 	}
+
 	server_time_passes(&harness.server, harness.now)
 	released: [HARNESS_CLIENT_LIMIT]Remote
 	count := server_sweep(&harness.server, released[:])
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		harness_remote_push(&harness.released, released[index])
 	}
+
 	harness.most_in_use = max(harness.most_in_use, server_connections_in_use(&harness.server))
 	next := min(server_deadline(&harness.server), harness.now + 1000)
+
 	for &client in harness.clients {
 		next = min(next, connection_deadline(&client))
 	}
-	for index in 0 ..< harness.queue.count {
+
+	for index in 0..<harness.queue.count {
 		next = min(next, harness.queue.items[index].deliver_at)
 	}
+
 	harness.now = max(harness.now + 1, next)
 }
 
 harness_was_released :: proc(harness: ^Harness, remote: Remote) -> bool {
-	for index in 0 ..< harness.released.count {
+	for index in 0..<harness.released.count {
 		if harness.released.items[index] == remote {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -283,15 +301,17 @@ harness_was_released :: proc(harness: ^Harness, remote: Remote) -> bool {
 // Destination Connection ID of 8 random bytes: no key opens it.
 forged_initial :: proc(state: ^u64) -> [MAX_DATAGRAM_SIZE]u8 {
 	forged: [MAX_DATAGRAM_SIZE]u8
+
 	for &value in forged {
 		state^ ~= state^ << 13
 		state^ ~= state^ >> 7
 		state^ ~= state^ << 17
-		value = u8(state^)
+		value   = u8(state^)
 	}
+
 	forged[0] = LONG_HEADER_FORM | FIXED_BIT | u8(PACKET_NUMBER_SIZE - 1)
 	forged[1], forged[2], forged[3], forged[4] = 0, 0, 0, 1
-	forged[5] = CONNECTION_ID_SIZE
+	forged[5]  = CONNECTION_ID_SIZE
 	forged[14] = 0
 	forged[15] = 0
 	variable_length_integer_write(forged[:], 16, MAX_DATAGRAM_SIZE - 18, 2)
@@ -338,8 +358,10 @@ harness_run :: proc(t: ^testing.T, harness: ^Harness, total: int, clock_limit: u
 	finished: [HARNESS_CLIENT_LIMIT]bool
 	chunk: [4096]u8
 	end := harness.now + clock_limit
+
 	for harness.now < end {
 		done := 0
+
 		for &client, index in harness.clients {
 			if harness.vanished[index] {
 				continue
@@ -347,53 +369,66 @@ harness_run :: proc(t: ^testing.T, harness: ^Harness, total: int, clock_limit: u
 			if !opened[index] {
 				identifiers[index], opened[index] = stream_open(&client)
 			}
+
 			for opened[index] && written[index] < total {
 				count := min(len(chunk), total - written[index])
-				for place in 0 ..< count {
+
+				for place in 0..<count {
 					chunk[place] = pattern_byte(written[index] + place)
 				}
+
 				taken := stream_write(&client, identifiers[index], chunk[:count], written[index] + count == total)
 				written[index] += taken
 				if taken < count {
 					break
 				}
 			}
+
 			for opened[index] {
 				count, ended, _ := stream_read(&client, identifiers[index], chunk[:])
-				for place in 0 ..< count {
+
+				for place in 0..<count {
 					if chunk[place] != pattern_byte(read[index] + place) {
 						testing.expect(t, false, "client echo byte came back changed")
 						return done
 					}
 				}
-				read[index] += count
+
+				read[index]    += count
 				finished[index] = finished[index] || ended
 				if count == 0 {
 					break
 				}
 			}
+
 			if finished[index] {
 				done += 1
 			}
 		}
+
 		active := 0
-		for index in 0 ..< len(harness.clients) {
+
+		for index in 0..<len(harness.clients) {
 			if !harness.vanished[index] {
 				active += 1
 			}
 		}
+
 		if done == active {
 			return done
 		}
 		harness_echo(harness)
 		harness_step(harness)
 	}
+
 	done := 0
-	for index in 0 ..< len(harness.clients) {
+
+	for index in 0..<len(harness.clients) {
 		if finished[index] {
 			done += 1
 		}
 	}
+
 	return done
 }
 
@@ -409,6 +444,7 @@ eight_clients_at_once :: proc(t: ^testing.T) {
 	testing.expect(t, ended == 8, "not all 8 clients ended their echo")
 	testing.expect(t, harness.server.counters.accepted == 8, "server did not accept 8 clients")
 	testing.expect(t, harness.most_in_use <= HARNESS_RECORDS, "most_in_use exceeded HARNESS_RECORDS")
+
 	for client in harness.clients {
 		testing.expect(t, client.state == Connection_State.Connected, "client is not connected")
 	}
@@ -465,22 +501,25 @@ a_flood_of_forged_initials :: proc(t: ^testing.T) {
 	// Each client started: its generator took its seed.
 	testing.expect(t, harness.clients_not_started == 0, "clients failed to start")
 	state: u64 = 0x464c_4f4f_4400_0001
-	for index in 0 ..< 1000 {
+
+	for index in 0..<1000 {
 		forged := forged_initial(&state)
 		// Spread across distinct /24 ranges so this test exercises the stateless
 		// Retry path rather than per-/24 rate limiting.
-		remote := Remote{u32(0x0B00_0001) + (u32(index) << 8), 40_000}
+		remote  := Remote {u32(0x0B00_0001) + (u32(index) << 8), 40_000}
 		outcome := harness_server_receive(harness, remote, forged[:])
 		testing.expect(t, outcome.record < 0 && outcome.release_remote)
 	}
-	for address in 0 ..< 3 {
-		for index in 0 ..< 5 {
+
+	for address in 0..<3 {
+		for index in 0..<5 {
 			identifier: [CONNECTION_ID_SIZE]u8
 			identifier[0], identifier[1] = u8(address), u8(index)
 			datagram := authentic_initial(&harness.cryptography, identifier)
 			harness_server_receive(harness, {u32(0x0C00_0000 + address), u16(40_000 + index)}, datagram[:])
 		}
 	}
+
 	testing.expect(t, server_connections_in_use(&harness.server) == 0, "flood took a connection record")
 	testing.expect(t, harness.server.counters.retries == 1015, "unexpected retry count")
 	testing.expect(t, harness.server.counters.authenticity_checks == 0, "flood spent authenticity checks")
@@ -505,7 +544,7 @@ spoofed_authentic_initials_take_no_record :: proc(t: ^testing.T) {
 	harness.vanished[0] = true
 	round := 0
 	attack :: proc(harness: ^Harness, round: int) {
-		for index in 0 ..< 8 {
+		for index in 0..<8 {
 			identifier: [CONNECTION_ID_SIZE]u8
 			identifier[0], identifier[1] = u8(round), u8(index)
 			datagram := authentic_initial(&harness.cryptography, identifier)
@@ -513,6 +552,7 @@ spoofed_authentic_initials_take_no_record :: proc(t: ^testing.T) {
 		}
 	}
 	start := harness.now
+
 	for harness.now < start + 15_000_000 {
 		if harness.now >= start + u64(round) * 10_000_000 {
 			attack(harness, round)
@@ -521,13 +561,14 @@ spoofed_authentic_initials_take_no_record :: proc(t: ^testing.T) {
 		harness_step(harness)
 		testing.expect(t, server_connections_in_use(&harness.server) == 0, "spoofed initials took a record")
 	}
+
 	harness.vanished[0] = false
 	harness.queue.count = 0
 	error: errors.Error_Record
 	testing.expect(t, connection_start_client(&harness.clients[0], harness_client_streams(harness, 0), &harness.client_configuration, &harness.cryptography, &harness.client_generators[0], harness.now, &error))
 	attack(harness, round)
 	connected_at := harness.now
-	ended := harness_run(t, harness, 4096, 30_000_000)
+	ended        := harness_run(t, harness, 4096, 30_000_000)
 	testing.expect(t, ended == 1, "real client did not end its echo")
 	testing.expect(t, harness.now - connected_at < 1_000_000, "client echo took too long")
 	testing.expect(t, harness.server.counters.retries >= 24 && harness.server.counters.accepted == 1 && harness.most_in_use == 1, "unexpected server counters")
@@ -540,14 +581,18 @@ a_client_that_vanishes_in_the_handshake :: proc(t: ^testing.T) {
 	harness := harness_make(1)
 	defer harness_free(harness)
 	testing.expect(t, harness.clients_not_started == 0, "clients failed to start")
+
 	for harness.server.counters.accepted == 0 && harness.now < 1_000_000 + HANDSHAKE_TIME_LIMIT {
 		harness_step(harness)
 	}
+
 	harness.vanished[0] = true
 	harness.queue.count = 0
+
 	for harness.now < 1_000_000 + 2 * HANDSHAKE_TIME_LIMIT && harness.server.counters.ended == 0 {
 		harness_step(harness)
 	}
+
 	testing.expect(t, harness.server.counters.retries == 1, "expected 1 retry")
 	testing.expect(t, harness.server.counters.accepted == 1, "expected 1 accepted")
 	testing.expect(t, harness.server.counters.ended == 1, "expected 1 ended")
@@ -567,17 +612,19 @@ version_negotiation_for_another_version :: proc(t: ^testing.T) {
 	datagram[0] = LONG_HEADER_FORM | FIXED_BIT
 	datagram[1], datagram[2], datagram[3], datagram[4] = 0xFF, 0x00, 0x00, 0x1D
 	datagram[5] = 8
-	copy(datagram[6:14], []u8{1, 1, 1, 1, 1, 1, 1, 1})
+	copy(datagram[6:14], []u8 {1, 1, 1, 1, 1, 1, 1, 1})
 	datagram[14] = 8
-	copy(datagram[15:23], []u8{2, 2, 2, 2, 2, 2, 2, 2})
+	copy(datagram[15:23], []u8 {2, 2, 2, 2, 2, 2, 2, 2})
 	answer: [MAX_DATAGRAM_SIZE]u8
 	outcome := server_datagram_receive(&harness.server, datagram[:], {0x0A00_0302, 40_000}, answer[:], harness.now)
 	testing.expect_value(t, outcome.answer_length, 27)
 	testing.expect(t, outcome.release_remote, "expected remote release")
 	testing.expect_value(t, hex_of(answer[:27]), "800000000008020202020202020208010101010101010100000001")
-	for _ in 0 ..< 20 {
+
+	for _ in 0..<20 {
 		server_datagram_receive(&harness.server, datagram[:], {0x0A00_0302, 40_000}, answer[:], harness.now)
 	}
+
 	testing.expect_value(t, harness.server.counters.version_negotiations, u64(16))
 	testing.expect_value(t, harness.server.counters.version_negotiations_dropped, u64(5))
 	outcome = server_datagram_receive(&harness.server, datagram[:100], {0x0A00_0302, 40_000}, answer[:], harness.now + 2_000_000)
@@ -620,7 +667,7 @@ a_handshake_with_a_client_with_an_empty_identifier :: proc(t: ^testing.T) {
 	harness := harness_make(1)
 	defer harness_free(harness)
 	error: errors.Error_Record
-	remote := Remote{0x0A00_0202, 42_000}
+	remote := Remote {0x0A00_0202, 42_000}
 	// The first Initial, with no token: the answer is a Retry.
 	first := authentic_initial(&harness.cryptography, {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7})
 	answer: [MAX_DATAGRAM_SIZE]u8
@@ -640,7 +687,7 @@ a_handshake_with_a_client_with_an_empty_identifier :: proc(t: ^testing.T) {
 	// identifier.
 	parameters := sent_transport_parameters_default()
 	parameters.initial_max_data = STREAM_BUFFER_SIZE
-	parameters.initial_max_stream_data_bidirectional_local = STREAM_BUFFER_SIZE
+	parameters.initial_max_stream_data_bidirectional_local  = STREAM_BUFFER_SIZE
 	parameters.initial_max_stream_data_bidirectional_remote = STREAM_BUFFER_SIZE
 	parameters.initial_source_connection_id = {}
 	configuration := harness.client_configuration.tls
@@ -672,11 +719,11 @@ a_handshake_with_a_client_with_an_empty_identifier :: proc(t: ^testing.T) {
 	at += variable_length_integer_write(datagram[:], at, u64(len(token)), variable_length_integer_size(u64(len(token))))
 	at += copy(datagram[at:], token)
 	frames_length := MAX_DATAGRAM_SIZE - (at + 2 + PACKET_NUMBER_SIZE) - TAG_SIZE
-	at += variable_length_integer_write(datagram[:], at, u64(PACKET_NUMBER_SIZE + frames_length + TAG_SIZE), 2)
-	frames := datagram[at + PACKET_NUMBER_SIZE:][:frames_length]
+	at       += variable_length_integer_write(datagram[:], at, u64(PACKET_NUMBER_SIZE + frames_length + TAG_SIZE), 2)
+	frames   := datagram[at + PACKET_NUMBER_SIZE:][:frames_length]
 	frames[0] = FRAME_CRYPTO
 	frames[1] = 0 // The offset.
-	written := 2 + variable_length_integer_write(frames, 2, u64(len(hello)), 2)
+	written  := 2 + variable_length_integer_write(frames, 2, u64(len(hello)), 2)
 	copy(frames[written:], hello) // Then PADDING: zeros.
 	end, sealed := packet_seal(&harness.cryptography, &client_keys, datagram[:], 0, at, frames_length, 1, &error)
 	if !testing.expect(t, sealed && end == MAX_DATAGRAM_SIZE, "packet_seal failed") {
@@ -743,25 +790,28 @@ one_address_with_a_valid_token_cannot_spend_the_budget_of_initial_checks :: proc
 	harness := harness_make(1)
 	defer harness_free(harness)
 	testing.expect(t, harness.clients_not_started == 0, "clients failed to start")
-	attacker := Remote{0x0B00_0001, 40_000}
+	attacker := Remote {0x0B00_0001, 40_000}
 	token, retry_source, has_retry := retry_of(harness, attacker, {0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7})
 	if !testing.expect(t, has_retry, "no retry for attacker") {
 		return
 	}
 	garbage := authentic_initial(&harness.cryptography, retry_source, token[:])
 	garbage[MAX_DATAGRAM_SIZE - 1] ~= 0x01 // The tag: the Initial does not open.
-	start := harness.now
+	start       := harness.now
 	next_attack := start
-	attacks := 0
+	attacks     := 0
+
 	for harness.now < start + 2_000_000 {
 		for next_attack <= harness.now {
 			harness_server_receive(harness, attacker, garbage[:])
-			attacks += 1
+			attacks     += 1
 			next_attack += 2000 // 500 in each second.
 		}
+
 		harness_echo(harness)
 		harness_step(harness)
 	}
+
 	counters := harness.server.counters
 	testing.expect(t, attacks >= 1000, "too few attacker initials")
 	// 4 at once, then 1 in each second, for the attacker; the real client
@@ -781,7 +831,7 @@ one_address_with_a_valid_token_cannot_spend_the_budget_of_initial_checks :: proc
 a_token_takes_a_record_once :: proc(t: ^testing.T) {
 	harness := harness_make(0)
 	defer harness_free(harness)
-	remote := Remote{0x0B00_0002, 40_001}
+	remote := Remote {0x0B00_0002, 40_001}
 	token, retry_source, has_retry := retry_of(harness, remote, {0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7})
 	if !testing.expect(t, has_retry, "no retry for remote") {
 		return
@@ -797,7 +847,7 @@ a_token_takes_a_record_once :: proc(t: ^testing.T) {
 	released: [HARNESS_RECORDS]Remote
 	testing.expect_value(t, server_sweep(&harness.server, released[:]), 1)
 	harness.now += 1000
-	outcome = server_datagram_receive(&harness.server, initial[:], remote, answer[:], harness.now)
+	outcome      = server_datagram_receive(&harness.server, initial[:], remote, answer[:], harness.now)
 	testing.expect(t, outcome.record < 0 && harness.server.counters.accepted == 1 && harness.server.counters.tokens_used_again == 1, "reused token was not refused")
 	testing.expect(t, harness.server.counters.authenticity_checks == 1, "reused token spent an authenticity check")
 }
@@ -810,19 +860,23 @@ a_token_takes_a_record_once :: proc(t: ^testing.T) {
 a_sweep_with_few_places_loses_no_remote :: proc(t: ^testing.T) {
 	harness := harness_make(0)
 	defer harness_free(harness)
-	remotes := [3]Remote{{0x0B00_0003, 40_001}, {0x0B00_0004, 40_002}, {0x0B00_0005, 40_003}}
+	remotes := [3]Remote {{0x0B00_0003, 40_001}, {0x0B00_0004, 40_002}, {0x0B00_0005, 40_003}}
+
 	for remote, place in remotes {
-		harness.records[place] = Server_Record{in_use = true, remote = remote, generation = 1}
+		harness.records[place] = Server_Record {in_use = true, remote = remote, generation = 1}
 		harness.connections[place].state = .Closed
 	}
+
 	seen: [3]bool
 	one: [1]Remote
-	for sweep in 0 ..< 3 {
+
+	for sweep in 0..<3 {
 		count := server_sweep(&harness.server, one[:])
 		if !testing.expect(t, count == 1, "sweep did not give 1 remote") {
 			return
 		}
 		testing.expect_value(t, server_connections_in_use(&harness.server), 2 - sweep)
+
 		for remote, place in remotes {
 			if remote == one[0] {
 				testing.expect(t, !seen[place], "remote was given two times")
@@ -830,18 +884,21 @@ a_sweep_with_few_places_loses_no_remote :: proc(t: ^testing.T) {
 			}
 		}
 	}
+
 	testing.expect(t, seen[0] && seen[1] && seen[2], "a remote of a freed record was never given")
 	testing.expect_value(t, harness.server.counters.ended, u64(3))
 	testing.expect_value(t, server_sweep(&harness.server, one[:]), 0)
 
 	// Two records of one remote, and a third remote, with one place.
-	shared := Remote{0x0B00_0006, 40_004}
-	harness.records[0] = Server_Record{in_use = true, remote = shared, generation = 2}
-	harness.records[1] = Server_Record{in_use = true, remote = shared, generation = 2}
-	harness.records[2] = Server_Record{in_use = true, remote = remotes[2], generation = 2}
-	for place in 0 ..< 3 {
+	shared := Remote {0x0B00_0006, 40_004}
+	harness.records[0] = Server_Record {in_use = true, remote = shared, generation = 2}
+	harness.records[1] = Server_Record {in_use = true, remote = shared, generation = 2}
+	harness.records[2] = Server_Record {in_use = true, remote = remotes[2], generation = 2}
+
+	for place in 0..<3 {
 		harness.connections[place].state = .Closed
 	}
+
 	testing.expect_value(t, server_sweep(&harness.server, one[:]), 1)
 	testing.expect(t, one[0] == shared, "the remote of two records was not given when its last record was freed")
 	testing.expect_value(t, server_connections_in_use(&harness.server), 1)
@@ -859,26 +916,28 @@ two_datagrams_of_a_new_connection_in_one_batch :: proc(t: ^testing.T) {
 	harness := harness_make(0)
 	defer harness_free(harness)
 	answer: [MAX_DATAGRAM_SIZE]u8
-	known_remote := Remote{0x0B00_0003, 40_002}
+	known_remote := Remote {0x0B00_0003, 40_002}
 	known_token, known_source, known_retry := retry_of(harness, known_remote, {0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7})
-	new_remote := Remote{0x0B00_0004, 40_003}
+	new_remote := Remote {0x0B00_0004, 40_003}
 	new_token, new_source, new_retry := retry_of(harness, new_remote, {0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7})
 	if !testing.expect(t, known_retry && new_retry, "retry_of failed") {
 		return
 	}
-	known := authentic_initial(&harness.cryptography, known_source, known_token[:])
+	known   := authentic_initial(&harness.cryptography, known_source, known_token[:])
 	outcome := server_datagram_receive(&harness.server, known[:], known_remote, answer[:], harness.now)
 	testing.expect(t, outcome.record >= 0)
-	first := authentic_initial(&harness.cryptography, new_source, new_token[:])
+	first  := authentic_initial(&harness.cryptography, new_source, new_token[:])
 	second := first
-	batch := []Server_Datagram{{first[:], new_remote}, {second[:], new_remote}, {known[:], known_remote}}
+	batch  := []Server_Datagram {{first[:], new_remote}, {second[:], new_remote}, {known[:], known_remote}}
 	order: [3]int
 	testing.expect_value(t, server_batch_order(&harness.server, batch, order[:]), 3)
-	testing.expect_value(t, order, [3]int{2, 0, 1})
+	testing.expect_value(t, order, [3]int {2, 0, 1})
 	records: [3]int
+
 	for index in order {
 		records[index] = server_datagram_receive(&harness.server, batch[index].bytes, batch[index].remote, answer[:], harness.now).record
 	}
+
 	testing.expect(t, records[0] >= 0 && records[1] == records[0] && records[2] != records[0], "batch records mismatch")
 	testing.expect(t, harness.server.counters.accepted == 2, "expected 2 accepted connections")
 }
@@ -891,7 +950,7 @@ two_datagrams_of_a_new_connection_in_one_batch :: proc(t: ^testing.T) {
 a_record_asks_for_its_validation_until_it_is_confirmed :: proc(t: ^testing.T) {
 	harness := harness_make(0)
 	defer harness_free(harness)
-	remote := Remote{0x0B00_0005, 40_004}
+	remote := Remote {0x0B00_0005, 40_004}
 	token, retry_source, has_retry := retry_of(harness, remote, {0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7})
 	if !testing.expect(t, has_retry, "no retry for remote") {
 		return
@@ -902,7 +961,7 @@ a_record_asks_for_its_validation_until_it_is_confirmed :: proc(t: ^testing.T) {
 	if !testing.expect(t, outcome.record >= 0 && outcome.validate_remote) {
 		return
 	}
-	place := outcome.record
+	place      := outcome.record
 	generation := harness.records[place].generation
 	// Each next datagram of the record: the same Initial again.
 	again :: proc(harness: ^Harness, initial: []u8, remote: Remote) -> Server_Outcome {
@@ -930,12 +989,13 @@ rotating_attack :: proc(t: ^testing.T, harness: ^Harness, address_count: int, da
 	harness.vanished[1] = true
 	garbage := ([^][MAX_DATAGRAM_SIZE]u8)(_rt.heap_alloc(size_of([MAX_DATAGRAM_SIZE]u8) * address_count))[:address_count]
 	defer _rt.heap_free(raw_data(garbage))
-	for index in 0 ..< address_count {
+
+	for index in 0..<address_count {
 		identifier: [CONNECTION_ID_SIZE]u8
 		identifier[0], identifier[1], identifier[2] = 0x7A, u8(index >> 8), u8(index)
 		// Place each rotating address in its own /24 range so this test
 		// exercises the per-address budget table.
-		remote := Remote{u32(0x0C00_0001) + (u32(index) << 8), 40_000}
+		remote := Remote {u32(0x0C00_0001) + (u32(index) << 8), 40_000}
 		token, retry_source, has_retry := retry_of(harness, remote, identifier)
 		if !testing.expect(t, has_retry, "no Retry for rotating address") {
 			return 0
@@ -943,30 +1003,35 @@ rotating_attack :: proc(t: ^testing.T, harness: ^Harness, address_count: int, da
 		garbage[index] = authentic_initial(&harness.cryptography, retry_source, token[:])
 		garbage[index][MAX_DATAGRAM_SIZE - 1] ~= 0x01 // The tag: the Initial does not open.
 	}
+
 	// The budget of Retries refills before the attack: the real clients
 	// get their own Retry.
-	harness.now += 200_000
-	start := harness.now
-	interval := 1_000_000 / datagrams_per_second
-	next_attack := start
-	attacks := 0
+	harness.now  += 200_000
+	start        := harness.now
+	interval     := 1_000_000 / datagrams_per_second
+	next_attack  := start
+	attacks      := 0
 	late_started := false
+
 	for harness.now < start + duration {
 		if !late_started && harness.now >= start + late_start {
-			late_started = true
+			late_started        = true
 			harness.vanished[1] = false
 			error: errors.Error_Record
 			testing.expect(t, connection_start_client(&harness.clients[1], harness_client_streams(harness, 1), &harness.client_configuration, &harness.cryptography, &harness.client_generators[1], harness.now, &error))
 		}
+
 		for next_attack <= harness.now {
 			index := attacks % address_count
 			harness_server_receive(harness, {u32(0x0C00_0001) + (u32(index) << 8), 40_000}, garbage[index][:])
-			attacks += 1
+			attacks     += 1
 			next_attack += interval
 		}
+
 		harness_echo(harness)
 		harness_step(harness)
 	}
+
 	return attacks
 }
 
@@ -984,7 +1049,7 @@ thirty_three_addresses_that_rotate_get_bounded_checks :: proc(t: ^testing.T) {
 	harness := harness_make(2)
 	defer harness_free(harness)
 	testing.expect(t, harness.clients_not_started == 0, "clients failed to start")
-	attacks := rotating_attack(t, harness, 33, 2000, 2_000_000, 1_000_000)
+	attacks  := rotating_attack(t, harness, 33, 2000, 2_000_000, 1_000_000)
 	counters := harness.server.counters
 	testing.expect(t, attacks >= 3900, "too few attack initials")
 	testing.expect(t, counters.authenticity_checks <= 33 * (4 + 2) + 8, "too many authenticity checks")
@@ -1018,9 +1083,9 @@ two_thousand_addresses_that_rotate_fill_the_table :: proc(t: ^testing.T) {
 	harness := harness_make(2)
 	defer harness_free(harness)
 	testing.expect(t, harness.clients_not_started == 0, "clients failed to start")
-	attacks := rotating_attack(t, harness, 2000, 2400, 2_000_000, 1_500_000)
-	counters := harness.server.counters
-	limits := SERVER_LIMITS_DEFAULT
+	attacks        := rotating_attack(t, harness, 2000, 2400, 2_000_000, 1_500_000)
+	counters       := harness.server.counters
+	limits         := SERVER_LIMITS_DEFAULT
 	attack_seconds := 2
 	bound := SERVER_ADDRESS_BUDGETS * (limits.initial_checks_per_address_depth + limits.initial_checks_per_address_per_second * attack_seconds) + 2 * limits.initial_checks_per_address_depth
 	testing.expect(t, attacks >= 4700, "too few attack initials")

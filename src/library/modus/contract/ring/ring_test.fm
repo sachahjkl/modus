@@ -30,7 +30,7 @@ UNTOUCHED :: u64(0xA5A5_A5A5_A5A5_A5A5)
 @(private = "file")
 memory_of_pages :: proc(page_count: u64) -> []u64 {
 	word_count := int(page_count * PAGE_SIZE / size_of(u64))
-	raw := _rt.heap_alloc(word_count * size_of(u64))
+	raw        := _rt.heap_alloc(word_count * size_of(u64))
 	mem.bytes_zero(([^]u8)(raw)[:word_count * size_of(u64)])
 	return ([^]u64)(raw)[:word_count]
 }
@@ -38,8 +38,8 @@ memory_of_pages :: proc(page_count: u64) -> []u64 {
 @(private = "file")
 clone_u64_slice :: proc(src: []u64) -> []u64 {
 	byte_len := len(src) * size_of(u64)
-	raw := _rt.heap_alloc(byte_len)
-	dst := ([^]u64)(raw)[:len(src)]
+	raw      := _rt.heap_alloc(byte_len)
+	dst      := ([^]u64)(raw)[:len(src)]
 	copy(dst, src)
 	return dst
 }
@@ -57,10 +57,12 @@ equal_u64_slice :: proc(a, b: []u64) -> bool {
 // disagree.
 @(private = "file")
 numbered_record :: proc "contextless" (number: u32) -> Record {
-	record := Record{kind = max(u32), tag = number}
+	record := Record {kind = max(u32), tag = number}
+
 	for &value in record.values {
 		value = max(u64)
 	}
+
 	record.values[0] = u64(number)
 	record.values[len(record.values) - 1] = ~u64(number)
 	return record
@@ -83,7 +85,7 @@ open_refuses_each_count_of_pages_that_no_ring_has :: proc(t: ^testing.T) {
 	nil_ring, nil_opened := open(nil, PAGE_COUNT)
 	testing.expect(t, !nil_opened, "a nil address is refused")
 	testing.expect(t, nil_ring.head == nil)
-	refused := u64 .[
+	refused := u64.[
 		0,
 		1,
 		PAGE_COUNT + 2, // A capacity of 96.
@@ -96,11 +98,13 @@ open_refuses_each_count_of_pages_that_no_ring_has :: proc(t: ^testing.T) {
 		max(u64) - 1,
 		max(u64),
 	]
+
 	for page_count in refused {
 		ring, opened := open(address, page_count)
 		testing.expect(t, !opened, "an invalid page count must be refused")
 		testing.expect(t, ring.head == nil)
 	}
+
 	// The successful cases last: each power of two from the smallest to the
 	// largest, with its two queues one after the other. open reads no byte,
 	// so a count of pages past this memory is given safely.
@@ -112,6 +116,7 @@ open_refuses_each_count_of_pages_that_no_ring_has :: proc(t: ^testing.T) {
 		testing.expect_value(t, uintptr(ring.commands.records), uintptr(address) + PAGE_SIZE)
 		testing.expect_value(t, uintptr(ring.completions.records), uintptr(address) + PAGE_SIZE + uintptr(capacity_of_ring) * size_of(Record))
 	}
+
 	for word in memory {
 		testing.expect_value(t, word, u64(0))
 	}
@@ -126,9 +131,11 @@ a_full_queue_refuses_a_push_and_changes_nothing :: proc(t: ^testing.T) {
 	ring, opened := open(raw_data(memory), PAGE_COUNT)
 	testing.expect(t, opened)
 	queue := &ring.commands
-	for number in 0 ..< u32(CAPACITY) {
+
+	for number in 0..<u32(CAPACITY) {
 		testing.expect(t, push(queue, numbered_record(number)))
 	}
+
 	testing.expect_value(t, count(queue), u32(CAPACITY))
 	before := clone_u64_slice(memory)
 	defer _rt.heap_free(raw_data(before))
@@ -152,18 +159,18 @@ a_pop_that_erases_leaves_no_copy_in_the_ring :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(memory))
 	ring, opened := open(raw_data(memory), PAGE_COUNT)
 	testing.expect(t, opened)
-	queue := &ring.commands
+	queue  := &ring.commands
 	before := clone_u64_slice(memory)
 	defer _rt.heap_free(raw_data(before))
 	record, popped := pop_erasing(queue)
-	testing.expect(t, !popped && record == Record{})
+	testing.expect(t, !popped && record == Record {})
 	testing.expect(t, equal_u64_slice(before, memory), "a pop of an empty queue wrote a byte")
 	testing.expect(t, push(queue, numbered_record(1)))
 	testing.expect(t, push(queue, numbered_record(2)))
 	record, popped = pop_erasing(queue)
 	testing.expect(t, popped)
 	testing.expect_value(t, record, numbered_record(1))
-	testing.expect_value(t, queue.records[0], Record{})
+	testing.expect_value(t, queue.records[0], Record {})
 	testing.expect_value(t, queue.records[1], numbered_record(2))
 	testing.expect_value(t, count(queue), u32(1))
 	// Counters past the capacity: refused, nothing erased.
@@ -185,7 +192,7 @@ an_empty_queue_gives_no_record :: proc(t: ^testing.T) {
 	queue := &ring.commands
 	record, popped := pop(queue)
 	testing.expect(t, !popped, "an empty queue gives no record")
-	testing.expect_value(t, record, Record{})
+	testing.expect_value(t, record, Record {})
 	testing.expect(t, empty(queue))
 	testing.expect_value(t, count(queue), u32(0))
 	testing.expect_value(t, ring.head.commands.read, u32(0))
@@ -194,7 +201,7 @@ an_empty_queue_gives_no_record :: proc(t: ^testing.T) {
 	testing.expect(t, popped)
 	record, popped = pop(queue)
 	testing.expect(t, !popped, "a queue that its reader emptied gives no record")
-	testing.expect_value(t, record, Record{})
+	testing.expect_value(t, record, Record {})
 	testing.expect_value(t, ring.head.commands.read, u32(1))
 	testing.expect_value(t, ring.head.commands.write, u32(1))
 }
@@ -211,24 +218,31 @@ the_counters_wrap_at_the_top_of_their_type :: proc(t: ^testing.T) {
 	queue := &ring.commands
 	start := max(u32) - 1
 	ring.head.commands.write = start
-	ring.head.commands.read = start
-	for number in 0 ..< u32(3) {
+	ring.head.commands.read  = start
+
+	for number in 0..<u32(3) {
 		testing.expect(t, push(queue, numbered_record(number)))
 	}
+
 	testing.expect_value(t, ring.head.commands.write, start + 3)
 	testing.expect_value(t, count(queue), u32(3))
-	for number in 0 ..< u32(3) {
+
+	for number in 0..<u32(3) {
 		testing.expect_value(t, queue.records[(start + number) & queue.mask], numbered_record(number))
 	}
-	for number in 0 ..< u32(3) {
+
+	for number in 0..<u32(3) {
 		record, popped := pop(queue)
 		testing.expect(t, popped)
 		testing.expect_value(t, record, numbered_record(number))
 	}
+
 	testing.expect(t, empty(queue))
-	for number in 0 ..< u32(CAPACITY) {
+
+	for number in 0..<u32(CAPACITY) {
 		testing.expect(t, push(queue, numbered_record(number)))
 	}
+
 	testing.expect(t, !push(queue, numbered_record(max(u32))), "a full queue across the wrap refuses a push")
 	testing.expect_value(t, count(queue), u32(CAPACITY))
 }
@@ -245,41 +259,46 @@ hostile_counters_are_refused :: proc(t: ^testing.T) {
 	ring, opened := open(raw_data(memory), PAGE_COUNT)
 	testing.expect(t, opened)
 	queue := &ring.commands
-	for place in 0 ..< u32(CAPACITY) {
+
+	for place in 0..<u32(CAPACITY) {
 		queue.records[place] = numbered_record(place)
 	}
+
 	Hostile_Counters :: struct {
 		write: u32,
 		read:  u32,
 	}
-	hostile := Hostile_Counters .[
+	hostile := Hostile_Counters.[
 		{write = 0, read = 1}, // The read one past the write.
 		{write = CAPACITY + 1, read = 0}, // One past the capacity.
 		{write = max(u32), read = 0},
 		{write = 0, read = 1 << 31},
 		{write = CAPACITY, read = max(u32)}, // One past the capacity, across the wrap.
 	]
+
 	for counters in hostile {
 		queue.counters.write = counters.write
-		queue.counters.read = counters.read
+		queue.counters.read  = counters.read
 		testing.expect(t, count(queue) == u32(CAPACITY), "hostile counters clamp count to capacity")
 		before := clone_u64_slice(memory)
 		testing.expect(t, !push(queue, numbered_record(max(u32))), "hostile counters refuse a push")
 		record, popped := pop(queue)
 		testing.expect(t, !popped, "hostile counters refuse a pop")
-		testing.expect_value(t, record, Record{})
+		testing.expect_value(t, record, Record {})
 		testing.expect(t, equal_u64_slice(before, memory), "a refused push and a refused pop change no byte and no counter")
 		_rt.heap_free(raw_data(before))
 	}
+
 	// The successful cases last: true counts.
-	true_counts := Hostile_Counters .[
+	true_counts := Hostile_Counters.[
 		{write = 0, read = max(u32)}, // A distance of 1, across the wrap.
 		{write = max(u32), read = max(u32) - CAPACITY}, // The capacity: a full queue.
 		{write = CAPACITY - 1, read = max(u32)}, // The capacity, across the wrap.
 	]
+
 	for counters in true_counts {
 		queue.counters.write = counters.write
-		queue.counters.read = counters.read
+		queue.counters.read  = counters.read
 		testing.expect_value(t, count(queue), counters.write - counters.read)
 		record, popped := pop(queue)
 		testing.expect(t, popped)
@@ -305,7 +324,7 @@ full_says_what_the_next_push_answers :: proc(t: ^testing.T) {
 		write: u32,
 		read:  u32,
 	}
-	full_counts := Counts .[
+	full_counts := Counts.[
 		{write = CAPACITY, read = 0}, // The capacity.
 		{write = CAPACITY + 1, read = 0}, // One past the capacity: a false count.
 		{write = max(u32), read = 0}, // The largest distance.
@@ -313,9 +332,10 @@ full_says_what_the_next_push_answers :: proc(t: ^testing.T) {
 		{write = CAPACITY - 1, read = max(u32)}, // The capacity, across the wrap.
 		{write = CAPACITY, read = max(u32)}, // One past the capacity, across the wrap.
 	]
+
 	for counts in full_counts {
 		queue.counters.write = counts.write
-		queue.counters.read = counts.read
+		queue.counters.read  = counts.read
 		before := clone_u64_slice(memory)
 		testing.expect(t, full(queue), "full counts are full")
 		testing.expect(t, equal_u64_slice(before, memory), "full writes no byte")
@@ -323,22 +343,25 @@ full_says_what_the_next_push_answers :: proc(t: ^testing.T) {
 		testing.expect(t, equal_u64_slice(before, memory), "the refused push writes no byte")
 		_rt.heap_free(raw_data(before))
 	}
+
 	// The successful cases last: 0, one record, and one place of room, at
 	// the start and across the wrap. Each takes one push.
-	room_counts := Counts .[
+	room_counts := Counts.[
 		{write = 0, read = 0},
 		{write = 1, read = 0},
 		{write = CAPACITY - 1, read = 0}, // One place of room.
 		{write = CAPACITY - 2, read = max(u32)}, // One place of room, across the wrap.
 		{write = max(u32), read = max(u32)}, // Empty at the top of the type.
 	]
+
 	for counts in room_counts {
 		queue.counters.write = counts.write
-		queue.counters.read = counts.read
+		queue.counters.read  = counts.read
 		testing.expect(t, !full(queue), "room counts have room")
 		testing.expect(t, push(queue, numbered_record(2)), "room counts take a push")
 		testing.expect_value(t, queue.counters.write, counts.write + 1)
 	}
+
 	testing.expect(t, empty(&ring.commands), "full and push of the completions touch no command")
 }
 
@@ -350,22 +373,27 @@ a_push_writes_its_slot_only :: proc(t: ^testing.T) {
 	// One page past the ring holds UNTOUCHED, to see a write past it.
 	memory := memory_of_pages(PAGE_COUNT + 1)
 	defer _rt.heap_free(raw_data(memory))
+
 	for &word in memory {
 		word = UNTOUCHED
 	}
+
 	ring, opened := open(raw_data(memory), PAGE_COUNT)
 	testing.expect(t, opened)
 	ring.head^ = {}
 	words_of_record :: size_of(Record) / size_of(u64)
 	first_record_word :: PAGE_SIZE / size_of(u64)
-	for queue_index in 0 ..< 2 {
-		queue := queue_index == 0 ? &ring.commands : &ring.completions
-		first_word := first_record_word + queue_index * CAPACITY * words_of_record
+
+	for queue_index in 0..<2 {
+		queue        := queue_index == 0 ? & ring.commands: &ring.completions
+		first_word   := first_record_word + queue_index * CAPACITY * words_of_record
 		counter_word := int(uintptr(&queue.counters.write) - uintptr(raw_data(memory))) / size_of(u64)
-		for place in 0 ..< CAPACITY {
+
+		for place in 0..<CAPACITY {
 			before := clone_u64_slice(memory)
 			testing.expect(t, push(queue, numbered_record(u32(place))))
 			slot := first_word + place * words_of_record
+
 			for word, index in memory {
 				if index == counter_word || (index >= slot && index < slot + words_of_record) {
 					continue
@@ -374,9 +402,11 @@ a_push_writes_its_slot_only :: proc(t: ^testing.T) {
 					testing.expect(t, false, "a push wrote a word outside its slot and counter")
 				}
 			}
+
 			_rt.heap_free(raw_data(before))
 		}
 	}
+
 	for word in memory[(PAGE_COUNT * PAGE_SIZE) / size_of(u64):] {
 		testing.expect_value(t, word, UNTOUCHED)
 	}
@@ -401,7 +431,7 @@ Stall_Watch :: struct {
 @(private = "file")
 now_nanoseconds :: proc "contextless" () -> i64 {
 	ns: i64
-	push_context() {
+	push_context () {
 		ns = os.monotonic_nanoseconds()
 	}
 	return ns
@@ -429,8 +459,9 @@ stalled :: proc "contextless" (watch: ^Stall_Watch, progress: ^u32, abandoned: ^
 
 @(private = "file")
 ring_writer :: proc "contextless" (raw: rawptr) {
-	work := (^Ring_Work)(raw)
-	watch := Stall_Watch{since_ns = now_nanoseconds()}
+	work  := (^Ring_Work)(raw)
+	watch := Stall_Watch {since_ns = now_nanoseconds()}
+
 	for number: u32 = 0; number < work.total; {
 		if push(&work.ring.commands, numbered_record(number)) {
 			intrinsics.atomic_add(&work.progress, 1)
@@ -445,8 +476,9 @@ ring_writer :: proc "contextless" (raw: rawptr) {
 
 @(private = "file")
 ring_reader :: proc "contextless" (raw: rawptr) {
-	work := (^Ring_Work)(raw)
-	watch := Stall_Watch{since_ns = now_nanoseconds()}
+	work  := (^Ring_Work)(raw)
+	watch := Stall_Watch {since_ns = now_nanoseconds()}
+
 	for work.received < work.total {
 		record, popped := pop(&work.ring.commands)
 		if popped {
@@ -480,7 +512,7 @@ a_writer_and_a_reader_on_two_threads_keep_the_order :: proc(t: ^testing.T) {
 	opened: bool
 	work.ring, opened = open(raw_data(memory), PAGE_COUNT)
 	testing.expect(t, opened)
-	work.total = 1 << 18
+	work.total    = 1 << 18
 	writer, w_ok := threads.thread_spawn(ring_writer, work)
 	reader, r_ok := threads.thread_spawn(ring_reader, work)
 	testing.expect(t, w_ok && r_ok)
@@ -504,11 +536,13 @@ shared_open_refuses_each_count_of_pages_that_no_shared_queue_has :: proc(t: ^tes
 	testing.expect(t, !nil_opened, "a nil address is refused")
 	testing.expect(t, nil_queue.head == nil)
 	refused := u64.[shared_pages(SHARED_CAPACITY_LIMIT) - 1, shared_pages(SHARED_CAPACITY_LIMIT) + 1, shared_pages(SHARED_CAPACITY_LIMIT * 2), max(u64)]
+
 	for page_count in refused {
 		queue, opened := shared_open(address, page_count)
 		testing.expect(t, !opened, "an invalid shared queue page count is refused")
 		testing.expect(t, queue.head == nil)
 	}
+
 	// shared_open reads no byte, so a count of pages past this memory is
 	// given safely.
 	for page_count: u64 = 0; page_count <= 5; page_count += 1 {
@@ -524,6 +558,7 @@ shared_open_refuses_each_count_of_pages_that_no_shared_queue_has :: proc(t: ^tes
 			testing.expect(t, queue.head == nil)
 		}
 	}
+
 	for capacity_of_queue := u32(SHARED_CAPACITY); capacity_of_queue <= SHARED_CAPACITY_LIMIT; capacity_of_queue *= 2 {
 		queue, opened := shared_open(address, shared_pages(capacity_of_queue))
 		testing.expect(t, opened, "a shared queue of valid capacity opens")
@@ -546,26 +581,30 @@ a_full_shared_queue_refuses_a_push_and_an_empty_one_a_pop :: proc(t: ^testing.T)
 	testing.expect(t, opened)
 	record, popped := shared_pop(&queue)
 	testing.expect(t, !popped, "an empty shared queue gives no record")
-	testing.expect_value(t, record, Record{})
+	testing.expect_value(t, record, Record {})
 	testing.expect(t, !shared_ready(&queue))
 	testing.expect(t, shared_room(&queue))
-	for number in 0 ..< u32(SHARED_CAPACITY) {
+
+	for number in 0..<u32(SHARED_CAPACITY) {
 		testing.expect(t, shared_push(&queue, numbered_record(number)))
 	}
+
 	testing.expect_value(t, shared_count(&queue), u32(SHARED_CAPACITY))
 	testing.expect(t, !shared_room(&queue))
 	before := clone_u64_slice(memory)
 	defer _rt.heap_free(raw_data(before))
 	testing.expect(t, !shared_push(&queue, numbered_record(max(u32))), "a full shared queue refuses a push")
 	testing.expect(t, equal_u64_slice(before, memory), "a refused push writes no byte")
-	for number in 0 ..< u32(SHARED_CAPACITY) {
+
+	for number in 0..<u32(SHARED_CAPACITY) {
 		record, popped = shared_pop(&queue)
 		testing.expect(t, popped)
 		testing.expect_value(t, record, numbered_record(number))
 	}
+
 	record, popped = shared_pop(&queue)
 	testing.expect(t, !popped, "a shared queue that its readers emptied gives no record")
-	testing.expect_value(t, record, Record{})
+	testing.expect_value(t, record, Record {})
 	testing.expect_value(t, shared_count(&queue), u32(0))
 	testing.expect(t, !shared_ready(&queue))
 }
@@ -580,27 +619,34 @@ the_shared_counts_wrap_at_the_top_of_their_type :: proc(t: ^testing.T) {
 	testing.expect(t, opened)
 	start := max(u32) - 1
 	queue.head.write = start
-	queue.head.read = start
+	queue.head.read  = start
+
 	// The free count of each place is the first count from start that falls
 	// on it; its turn word is that count less the place.
-	for place in 0 ..< u32(SHARED_CAPACITY) {
-		free_count := start + ((place - start) & queue.mask)
+	for place in 0..<u32(SHARED_CAPACITY) {
+		free_count        := start + ((place - start) & queue.mask)
 		queue.turns[place] = free_count - place
 	}
-	for number in 0 ..< u32(3) {
+
+	for number in 0..<u32(3) {
 		testing.expect(t, shared_push(&queue, numbered_record(number)))
 	}
+
 	testing.expect_value(t, queue.head.write, start + 3)
 	testing.expect_value(t, shared_count(&queue), u32(3))
-	for number in 0 ..< u32(3) {
+
+	for number in 0..<u32(3) {
 		record, popped := shared_pop(&queue)
 		testing.expect(t, popped)
 		testing.expect_value(t, record, numbered_record(number))
 	}
+
 	testing.expect_value(t, queue.head.read, start + 3)
-	for number in 0 ..< u32(SHARED_CAPACITY) {
+
+	for number in 0..<u32(SHARED_CAPACITY) {
 		testing.expect(t, shared_push(&queue, numbered_record(number)))
 	}
+
 	testing.expect(t, !shared_push(&queue, numbered_record(max(u32))), "a full shared queue across the wrap refuses a push")
 }
 
@@ -613,23 +659,25 @@ hostile_shared_words_keep_each_access_inside_the_queue :: proc(t: ^testing.T) {
 	// One page past the queue holds UNTOUCHED, to see a write past it.
 	memory := memory_of_pages(page_count + 1)
 	defer _rt.heap_free(raw_data(memory))
+
 	for &word in memory[page_count * PAGE_SIZE / size_of(u64):] {
 		word = UNTOUCHED
 	}
+
 	queue, opened := shared_open(raw_data(memory), page_count)
 	testing.expect(t, opened)
 	// The read past the write, and a distance above the capacity.
 	queue.head.write = 0
-	queue.head.read = 1
+	queue.head.read  = 1
 	testing.expect_value(t, shared_count(&queue), u32(0))
 	queue.head.write = 1 << 20
-	queue.head.read = 0
+	queue.head.read  = 0
 	testing.expect_value(t, shared_count(&queue), u32(SHARED_CAPACITY))
 	// A turn word ahead of the count: the place seems taken by another
 	// writer at each try. The push gives up and writes nothing.
 	queue.head.write = 0
-	queue.head.read = 0
-	queue.turns[0] = 5
+	queue.head.read  = 0
+	queue.turns[0]   = 5
 	before := clone_u64_slice(memory)
 	testing.expect(t, !shared_push(&queue, numbered_record(1)), "a push that finds no free turn gives up")
 	testing.expect(t, equal_u64_slice(before, memory), "a push that gave up writes no byte")
@@ -637,35 +685,39 @@ hostile_shared_words_keep_each_access_inside_the_queue :: proc(t: ^testing.T) {
 	// A turn word behind the count: the record of one lap before was not
 	// read. The push is refused at once.
 	queue.head.write = 7
-	queue.turns[7] = max(u32) - 7
+	queue.turns[7]   = max(u32) - 7
 	before = clone_u64_slice(memory)
 	testing.expect(t, !shared_push(&queue, numbered_record(1)))
 	testing.expect(t, equal_u64_slice(before, memory))
 	_rt.heap_free(raw_data(before))
 	// A pop that finds no completed record gives none, and writes nothing.
 	queue.head.read = 3
-	queue.turns[3] = 9
+	queue.turns[3]  = 9
 	before = clone_u64_slice(memory)
 	record, popped := shared_pop(&queue)
 	testing.expect(t, !popped)
-	testing.expect_value(t, record, Record{})
+	testing.expect_value(t, record, Record {})
 	testing.expect(t, equal_u64_slice(before, memory))
 	_rt.heap_free(raw_data(before))
 	// Counts at the top of the type and turn words of each value: each
 	// access stays at a place of the queue.
 	hostile_words := u32.[0, 1, queue.mask, queue.mask + 1, 1 << 31, max(u32) - 1, max(u32)]
+
 	for count_word in hostile_words {
 		for turn_word in hostile_words {
 			queue.head.write = count_word
-			queue.head.read = count_word
-			for place in 0 ..< u32(SHARED_CAPACITY) {
+			queue.head.read  = count_word
+
+			for place in 0..<u32(SHARED_CAPACITY) {
 				queue.turns[place] = turn_word
 			}
-			_ = shared_push(&queue, numbered_record(count_word))
+
+			_    = shared_push(&queue, numbered_record(count_word))
 			_, _ = shared_pop(&queue)
 			testing.expect(t, shared_count(&queue) <= shared_capacity(&queue))
 		}
 	}
+
 	for word in memory[page_count * PAGE_SIZE / size_of(u64):] {
 		testing.expect_value(t, word, UNTOUCHED)
 	}
@@ -692,8 +744,9 @@ Shared_Writer :: struct {
 @(private = "file")
 shared_writer :: proc "contextless" (raw: rawptr) {
 	writer := (^Shared_Writer)(raw)
-	work := writer.work
-	watch := Stall_Watch{since_ns = now_nanoseconds()}
+	work   := writer.work
+	watch  := Stall_Watch {since_ns = now_nanoseconds()}
+
 	for number := writer.first; number < writer.first + writer.count; {
 		if shared_push(&work.queue, numbered_record(number)) {
 			intrinsics.atomic_add(&work.progress, 1)
@@ -708,8 +761,9 @@ shared_writer :: proc "contextless" (raw: rawptr) {
 
 @(private = "file")
 shared_reader :: proc "contextless" (raw: rawptr) {
-	work := (^Shared_Work)(raw)
-	watch := Stall_Watch{since_ns = now_nanoseconds()}
+	work  := (^Shared_Work)(raw)
+	watch := Stall_Watch {since_ns = now_nanoseconds()}
+
 	for intrinsics.atomic_load(&work.received) < work.total {
 		record, popped := shared_pop(&work.queue)
 		if popped {
@@ -745,17 +799,17 @@ two_writers_and_two_readers_move_each_record_once :: proc(t: ^testing.T) {
 	opened: bool
 	work.queue, opened = shared_open(raw_data(memory), shared_pages(SHARED_CAPACITY))
 	testing.expect(t, opened)
-	work.total = 1 << 18
+	work.total  = 1 << 18
 	seen_bytes := int(work.total) * size_of(u32)
-	seen_raw := _rt.heap_alloc(seen_bytes)
+	seen_raw   := _rt.heap_alloc(seen_bytes)
 	defer _rt.heap_free(seen_raw)
 	mem.bytes_zero(([^]u8)(seen_raw)[:seen_bytes])
 	work.seen = ([^]u32)(seen_raw)[:int(work.total)]
-	writers := [2]Shared_Writer{{work = work, first = 0, count = work.total / 2}, {work = work, first = work.total / 2, count = work.total / 2}}
-	t0, ok0 := threads.thread_spawn(shared_writer, &writers[0])
-	t1, ok1 := threads.thread_spawn(shared_writer, &writers[1])
-	t2, ok2 := threads.thread_spawn(shared_reader, work)
-	t3, ok3 := threads.thread_spawn(shared_reader, work)
+	writers  := [2]Shared_Writer {{work = work, first = 0, count = work.total / 2}, {work = work, first = work.total / 2, count = work.total / 2}}
+	t0, ok0  := threads.thread_spawn(shared_writer, &writers[0])
+	t1, ok1  := threads.thread_spawn(shared_writer, &writers[1])
+	t2, ok2  := threads.thread_spawn(shared_reader, work)
+	t3, ok3  := threads.thread_spawn(shared_reader, work)
 	testing.expect(t, ok0 && ok1 && ok2 && ok3)
 	testing.expect(t, threads.thread_join(&t0))
 	testing.expect(t, threads.thread_join(&t1))
@@ -765,11 +819,13 @@ two_writers_and_two_readers_move_each_record_once :: proc(t: ^testing.T) {
 	testing.expect_value(t, work.received, work.total)
 	testing.expect_value(t, work.torn, u32(0))
 	wrong := 0
+
 	for times in work.seen {
 		if times != 1 {
 			wrong += 1
 		}
 	}
+
 	testing.expect(t, wrong == 0, "some numbers were not read exactly once")
 	testing.expect_value(t, shared_count(&work.queue), u32(0))
 }
@@ -787,14 +843,18 @@ a_false_count_is_refused_and_a_flood_is_not :: proc(t: ^testing.T) {
 	testing.expect(t, opened)
 	queue := &ring.commands
 	testing.expect(t, !counters_refused(queue), "a ring never written")
-	for number in 0 ..< u32(CAPACITY) {
+
+	for number in 0..<u32(CAPACITY) {
 		testing.expect(t, push(queue, numbered_record(number)))
 	}
+
 	testing.expect(t, !counters_refused(queue), "a flood up to the capacity")
-	for _ in 0 ..< CAPACITY {
+
+	for _ in 0..<CAPACITY {
 		_, popped := pop(queue)
 		testing.expect(t, popped)
 	}
+
 	testing.expect(t, empty(queue) && !counters_refused(queue), "a flood that was read")
 	ring.head.commands.write = ring.head.commands.read + u32(CAPACITY) + 1
 	testing.expect(t, counters_refused(queue), "one past the capacity")
@@ -821,9 +881,11 @@ a_false_count_is_refused_by_the_count_of_the_reader :: proc(t: ^testing.T) {
 	queue := &ring.commands
 	refused, first := false_count_refuse(queue)
 	testing.expect(t, !refused && !first, "an empty queue")
-	for number in 0 ..< u32(CAPACITY) {
+
+	for number in 0..<u32(CAPACITY) {
 		testing.expect(t, push(queue, numbered_record(number)))
 	}
+
 	refused, first = false_count_refuse(queue)
 	testing.expect(t, !refused && !first, "a full queue")
 	testing.expect_value(t, count(queue), u32(CAPACITY))

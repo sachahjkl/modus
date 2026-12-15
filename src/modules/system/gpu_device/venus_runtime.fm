@@ -37,26 +37,26 @@ VENUS_CONTROL_CMD_MAX_BYTES :: 128
 
 // Closed set of outcomes when submitting a client Venus stream through the live ring.
 Venus_Ring_Submit_Result :: enum u8 {
-	Submitted               = 1,
-	Submitted_Needs_Notify  = 2,
-	Fallback_To_Submit_3d   = 3,
-	Refused_Client_Stream   = 4,
-	Refused_Ring_Fatal      = 5,
+	Submitted = 1,
+	Submitted_Needs_Notify = 2,
+	Fallback_To_Submit_3d  = 3,
+	Refused_Client_Stream  = 4,
+	Refused_Ring_Fatal     = 5,
 }
 
 // Live state of the GPU device service's Venus ring and reply stream inside
 // the mapped host-visible blob region.
 Venus_Ring_Runtime :: struct {
-	active:          bool,
-	fatal:           bool,
-	ring_id:         u64,
-	resource_id:     u32,
-	cache:           virtio_gpu.Map_Cache,
-	ring:            venus_vulkan.Ring,
-	reply_stream:    venus_vulkan.Reply_Stream,
-	submissions:     u64,
-	notifications:   u64,
-	last_seqno:      u32,
+	active:       bool,
+	fatal:        bool,
+	ring_id:      u64,
+	resource_id:  u32,
+	cache:        virtio_gpu.Map_Cache,
+	ring:         venus_vulkan.Ring,
+	reply_stream: venus_vulkan.Reply_Stream,
+	submissions:  u64,
+	notifications: u64,
+	last_seqno:    u32,
 }
 
 // venus_shm_window_valid checks that the host-visible blob window lies
@@ -105,7 +105,7 @@ venus_runtime_init :: proc "contextless" (
 	if _, cache_ok := venus_map_flags_for_cache(cache); !cache_ok {
 		return 0, .Ring_Status_Invalid
 	}
-	ring_bytes := venus_vulkan.ring_shared_bytes(ring_buffer_bytes, 0)
+	ring_bytes   := venus_vulkan.ring_shared_bytes(ring_buffer_bytes, 0)
 	reply_offset := (ring_bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE * system.PAGE_SIZE
 	if u64(len(blob_shared)) < reply_offset + 4096 {
 		return 0, .Ring_Memory_Too_Small
@@ -114,22 +114,22 @@ venus_runtime_init :: proc "contextless" (
 		return 0, ring_prob
 	}
 	reply_len := u64(len(blob_shared)) - reply_offset
-	reply_len = reply_len &~ u64(3)
+	reply_len  = reply_len &~ u64(3)
 	reply_stream := venus_vulkan.reply_stream_init(blob_shared[reply_offset:][:reply_len], resource_id, reply_offset) or reply_prob {
 		return 0, reply_prob
 	}
 
 	info := venus_vulkan.ring_create_info(&ring, resource_id, 0, VENUS_RING_IDLE_TIMEOUT_NS)
-	enc := venus_vulkan.encoder_init(create_cmd_out)
+	enc  := venus_vulkan.encoder_init(create_cmd_out)
 	venus_vulkan.encode_create_ring(&enc, VENUS_RING_OBJECT_ID, info) or enc_prob {
 		return 0, enc_prob
 	}
 
-	rt.active = true
-	rt.ring_id = VENUS_RING_OBJECT_ID
-	rt.resource_id = resource_id
-	rt.cache = cache
-	rt.ring = ring
+	rt.active       = true
+	rt.ring_id      = VENUS_RING_OBJECT_ID
+	rt.resource_id  = resource_id
+	rt.cache        = cache
+	rt.ring         = ring
 	rt.reply_stream = reply_stream
 	return len(venus_vulkan.encoder_bytes(&enc)), .None
 }
@@ -165,7 +165,7 @@ venus_runtime_submit_client :: proc "contextless" (
 		return .Refused_Ring_Fatal, 0, 0, write_prob
 	}
 	rt.submissions += 1
-	rt.last_seqno = written_seqno
+	rt.last_seqno   = written_seqno
 
 	needs_notify := venus_vulkan.ring_needs_notify(&rt.ring) or status_prob {
 		rt.fatal = true
@@ -207,7 +207,7 @@ venus_runtime_submit_with_reply :: proc "contextless" (
 		return {}, 0, sub_prob
 	}
 	rt.submissions += 1
-	rt.last_seqno = sub.seqno
+	rt.last_seqno   = sub.seqno
 	needs_notify := venus_vulkan.ring_needs_notify(&rt.ring) or status_prob {
 		rt.fatal = true
 		return {}, 0, status_prob
@@ -219,7 +219,7 @@ venus_runtime_submit_with_reply :: proc "contextless" (
 			return {}, 0, enc_prob
 		}
 		rt.notifications += 1
-		notify_len = len(venus_vulkan.encoder_bytes(&enc))
+		notify_len        = len(venus_vulkan.encoder_bytes(&enc))
 	}
 	return sub, notify_len, .None
 }

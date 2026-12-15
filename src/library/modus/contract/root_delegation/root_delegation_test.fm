@@ -13,14 +13,14 @@ op :: #import "modus:contract/operation"
 @(private = "file")
 fill_nickname :: proc(dst: ^[NICKNAME_CAPACITY]u8, name: string) -> u8 {
 	dst^ = {}
-	n := copy(dst[:], name)
+	n   := copy(dst[:], name)
 	return u8(n)
 }
 
 @(private = "file")
 make_test_hash :: proc(tag: u8) -> blake3.Hash {
 	h: blake3.Hash
-	h[0] = tag
+	h[0]  = tag
 	h[31] = tag ~ 0xA5
 	return h
 }
@@ -32,12 +32,15 @@ make_test_hash :: proc(tag: u8) -> blake3.Hash {
 a_nickname_refuses_each_name_outside_its_rule :: proc(t: ^testing.T) {
 	testing.expect_value(t, validate_nickname(""), Nickname_Refusal.Empty)
 	testing.expect_value(t, validate_nickname("abcdefghijklmnopqrstuvwx"), Nickname_Refusal.Too_Long)
+
 	for bad in (string.["bad/path", "dot.name", "has space", "..", ".", "\x00", "tab\t"]) {
 		testing.expect_value(t, validate_nickname(bad), Nickname_Refusal.Bad_Byte)
 	}
+
 	for reserved in (string.["module_files", "grant_table", "root", "devices", "disk_processes", "principals"]) {
 		testing.expect_value(t, validate_nickname(reserved), Nickname_Refusal.Reserved)
 	}
+
 	testing.expect_value(t, validate_nickname("a"), Nickname_Refusal.None)
 	testing.expect_value(t, validate_nickname("Az09-_Az09-_Az09-_Az09-"), Nickname_Refusal.None)
 }
@@ -48,68 +51,68 @@ disk_rows_set_enforces_narrow_classes_and_single_start_policy :: proc(t: ^testin
 	zero_gen: Disk_Rows_Set_Request
 	testing.expect_value(t, validate_disk_rows_set_request(&zero_gen).refusal, Disk_Rows_Set_Refusal.Zero_Generation)
 
-	too_many := Disk_Rows_Set_Request{principal = 0, generation = 1, row_count = DISK_ROWS_CAPACITY + 1}
+	too_many := Disk_Rows_Set_Request {principal = 0, generation = 1, row_count = DISK_ROWS_CAPACITY + 1}
 	testing.expect_value(t, validate_disk_rows_set_request(&too_many).refusal, Disk_Rows_Set_Refusal.Too_Many_Rows)
 
 	// Unknown row classes (0, 4, max(u32)) are refused.
 	for bad_class in (u32.[0, u32(Disk_Row_Class.Client_Key) + 1, 99, max(u32)]) {
-		req := Disk_Rows_Set_Request{principal = 0, generation = 1, row_count = 1}
+		req := Disk_Rows_Set_Request {principal = 0, generation = 1, row_count = 1}
 		req.rows[0].class_word = bad_class
 		testing.expect_value(t, validate_disk_rows_set_request(&req).refusal, Disk_Rows_Set_Refusal.Unknown_Row_Class)
 	}
 
 	// Start_Policy is refused for non-zero principal.
-	non_zero_sp := Disk_Rows_Set_Request{principal = 1, generation = 1, row_count = 1}
-	non_zero_sp.rows[0].class_word = u32(Disk_Row_Class.Start_Policy)
+	non_zero_sp := Disk_Rows_Set_Request {principal = 1, generation = 1, row_count = 1}
+	non_zero_sp.rows[0].class_word      = u32(Disk_Row_Class.Start_Policy)
 	non_zero_sp.rows[0].nickname_length = fill_nickname(&non_zero_sp.rows[0].nickname, "custom-policy")
-	non_zero_sp.rows[0].module_hash = make_test_hash(10)
+	non_zero_sp.rows[0].module_hash     = make_test_hash(10)
 	testing.expect_value(t, validate_disk_rows_set_request(&non_zero_sp).refusal, Disk_Rows_Set_Refusal.Start_Policy_Requires_Principal_Zero)
 
 	// Two Start_Policy rows for principal 0 are refused.
-	two_sp := Disk_Rows_Set_Request{principal = 0, generation = 1, row_count = 2}
-	two_sp.rows[0].class_word = u32(Disk_Row_Class.Start_Policy)
+	two_sp := Disk_Rows_Set_Request {principal = 0, generation = 1, row_count = 2}
+	two_sp.rows[0].class_word      = u32(Disk_Row_Class.Start_Policy)
 	two_sp.rows[0].nickname_length = fill_nickname(&two_sp.rows[0].nickname, "policy-a")
-	two_sp.rows[0].module_hash = make_test_hash(11)
-	two_sp.rows[1].class_word = u32(Disk_Row_Class.Start_Policy)
+	two_sp.rows[0].module_hash     = make_test_hash(11)
+	two_sp.rows[1].class_word      = u32(Disk_Row_Class.Start_Policy)
 	two_sp.rows[1].nickname_length = fill_nickname(&two_sp.rows[1].nickname, "policy-b")
-	two_sp.rows[1].module_hash = make_test_hash(12)
+	two_sp.rows[1].module_hash     = make_test_hash(12)
 	testing.expect_value(t, validate_disk_rows_set_request(&two_sp).refusal, Disk_Rows_Set_Refusal.Multiple_Start_Policy_Rows)
 
 	// Store row exceeding block limit or smuggling client_key is refused.
-	bad_blocks := Disk_Rows_Set_Request{principal = 0, generation = 1, row_count = 1}
-	bad_blocks.rows[0].class_word = u32(Disk_Row_Class.Store)
+	bad_blocks := Disk_Rows_Set_Request {principal = 0, generation = 1, row_count = 1}
+	bad_blocks.rows[0].class_word      = u32(Disk_Row_Class.Store)
 	bad_blocks.rows[0].nickname_length = fill_nickname(&bad_blocks.rows[0].nickname, "notes-disk")
-	bad_blocks.rows[0].module_hash = make_test_hash(13)
-	bad_blocks.rows[0].store_blocks = STORE_BLOCKS_LIMIT + 1
+	bad_blocks.rows[0].module_hash     = make_test_hash(13)
+	bad_blocks.rows[0].store_blocks    = STORE_BLOCKS_LIMIT + 1
 	testing.expect_value(t, validate_disk_rows_set_request(&bad_blocks).refusal, Disk_Rows_Set_Refusal.Store_Blocks_Out_Of_Range)
 
-	smuggled := Disk_Rows_Set_Request{principal = 0, generation = 1, row_count = 1}
-	smuggled.rows[0].class_word = u32(Disk_Row_Class.Store)
-	smuggled.rows[0].nickname_length = fill_nickname(&smuggled.rows[0].nickname, "notes-disk")
-	smuggled.rows[0].module_hash = make_test_hash(13)
+	smuggled := Disk_Rows_Set_Request {principal = 0, generation = 1, row_count = 1}
+	smuggled.rows[0].class_word       = u32(Disk_Row_Class.Store)
+	smuggled.rows[0].nickname_length  = fill_nickname(&smuggled.rows[0].nickname, "notes-disk")
+	smuggled.rows[0].module_hash      = make_test_hash(13)
 	smuggled.rows[0].client_uses_word = 1
 	testing.expect_value(t, validate_disk_rows_set_request(&smuggled).refusal, Disk_Rows_Set_Refusal.Unexpected_Field_Data)
 
 	// Client_Key row with Input without View is refused; zero key and duplicate key refused.
-	bad_uses := Disk_Rows_Set_Request{principal = 0, generation = 1, row_count = 1}
-	bad_uses.rows[0].class_word = u32(Disk_Row_Class.Client_Key)
-	bad_uses.rows[0].client_key[0] = 0xAA
+	bad_uses := Disk_Rows_Set_Request {principal = 0, generation = 1, row_count = 1}
+	bad_uses.rows[0].class_word       = u32(Disk_Row_Class.Client_Key)
+	bad_uses.rows[0].client_key[0]    = 0xAA
 	bad_uses.rows[0].client_uses_word = remote.client_uses_word({.Input})
 	testing.expect_value(t, validate_disk_rows_set_request(&bad_uses).refusal, Disk_Rows_Set_Refusal.Bad_Client_Uses)
 
 	// Valid mixed request: Store + single Start_Policy + Client_Key passes.
-	valid := Disk_Rows_Set_Request{principal = 0, generation = 2, row_count = 3}
-	valid.rows[0].class_word = u32(Disk_Row_Class.Store)
+	valid := Disk_Rows_Set_Request {principal = 0, generation = 2, row_count = 3}
+	valid.rows[0].class_word      = u32(Disk_Row_Class.Store)
 	valid.rows[0].nickname_length = fill_nickname(&valid.rows[0].nickname, "editor-disk")
-	valid.rows[0].module_hash = make_test_hash(20)
-	valid.rows[0].store_blocks = 128
+	valid.rows[0].module_hash     = make_test_hash(20)
+	valid.rows[0].store_blocks    = 128
 
-	valid.rows[1].class_word = u32(Disk_Row_Class.Start_Policy)
+	valid.rows[1].class_word      = u32(Disk_Row_Class.Start_Policy)
 	valid.rows[1].nickname_length = fill_nickname(&valid.rows[1].nickname, "boot-policy")
-	valid.rows[1].module_hash = make_test_hash(21)
+	valid.rows[1].module_hash     = make_test_hash(21)
 
-	valid.rows[2].class_word = u32(Disk_Row_Class.Client_Key)
-	valid.rows[2].client_key[0] = 0x42
+	valid.rows[2].class_word       = u32(Disk_Row_Class.Client_Key)
+	valid.rows[2].client_key[0]    = 0x42
 	valid.rows[2].client_uses_word = remote.client_uses_word({.Calls, .View})
 
 	summary := validate_disk_rows_set_request(&valid)
@@ -139,12 +142,12 @@ device_identity_table_and_grant_spec_refuse_unknown_duplicates_and_escalation ::
 
 	// Valid attenuated grant spec for VirtIO Block.
 	valid_spec := Device_Grant_Spec {
-		location            = {bus = 0, device = 0x10, function = 0},
-		pci_vendor_id       = PCI_VENDOR_VIRTIO,
-		pci_device_id       = PCI_DEVICE_VIRTIO_BLOCK,
-		role                = .Block_Device,
-		bar_count           = 1,
-		bars                = {0 = {base_address = 0xFE00_0000, page_count = 4}},
+		location      = {bus = 0, device = 0x10, function = 0},
+		pci_vendor_id = PCI_VENDOR_VIRTIO,
+		pci_device_id = PCI_DEVICE_VIRTIO_BLOCK,
+		role      = .Block_Device,
+		bar_count = 1,
+		bars      = {0 = {base_address = 0xFE00_0000, page_count = 4}},
 		interrupt_vector    = 0x40,
 		has_interrupt       = true,
 		iommu_allowed       = true,
@@ -159,7 +162,7 @@ device_identity_table_and_grant_spec_refuse_unknown_duplicates_and_escalation ::
 	testing.expect_value(t, validate_device_grant_spec(&bad_cfg, &table), Device_Grant_Refusal.Config_Write_Forbidden)
 
 	// Role mismatch refused.
-	bad_role := valid_spec
+	bad_role     := valid_spec
 	bad_role.role = .Network_Device
 	testing.expect_value(t, validate_device_grant_spec(&bad_role, &table), Device_Grant_Refusal.Role_Mismatch)
 
@@ -170,18 +173,18 @@ device_identity_table_and_grant_spec_refuse_unknown_duplicates_and_escalation ::
 
 	overlapping := valid_spec
 	overlapping.bar_count = 2
-	overlapping.bars[1] = {base_address = 0xFE00_2000, page_count = 2}
+	overlapping.bars[1]   = {base_address = 0xFE00_2000, page_count = 2}
 	testing.expect_value(t, validate_device_grant_spec(&overlapping, &table), Device_Grant_Refusal.Overlapping_Bar_Ranges)
 
 	// Elevated rights (Control, Devices, Spend, Give, Debug, 0) refused.
 	for bad_rights in (u64.[
-		0,
-		DEVICE_GRANT_ALLOWED_RIGHTS_MASK | (u64(1) << u64(op.Right.Control)),
-		DEVICE_GRANT_ALLOWED_RIGHTS_MASK | (u64(1) << u64(op.Right.Devices)),
-		DEVICE_GRANT_ALLOWED_RIGHTS_MASK | (u64(1) << u64(op.Right.Spend)),
-		DEVICE_GRANT_ALLOWED_RIGHTS_MASK | (u64(1) << u64(op.Right.Debug)),
-		max(u64),
-	]) {
+			0,
+			DEVICE_GRANT_ALLOWED_RIGHTS_MASK | (u64(1) << u64(op.Right.Control)),
+			DEVICE_GRANT_ALLOWED_RIGHTS_MASK | (u64(1) << u64(op.Right.Devices)),
+			DEVICE_GRANT_ALLOWED_RIGHTS_MASK | (u64(1) << u64(op.Right.Spend)),
+			DEVICE_GRANT_ALLOWED_RIGHTS_MASK | (u64(1) << u64(op.Right.Debug)),
+			max(u64),
+		]) {
 		spec := valid_spec
 		spec.granted_rights_word = bad_rights
 		testing.expect_value(t, validate_device_grant_spec(&spec, &table), Device_Grant_Refusal.Elevated_Or_Empty_Rights)
@@ -189,12 +192,12 @@ device_identity_table_and_grant_spec_refuse_unknown_duplicates_and_escalation ::
 
 	// TPM does not need IOMMU; granting IOMMU to TPM is refused.
 	tpm_spec := Device_Grant_Spec {
-		location            = {bus = 0, device = 0x1F, function = 0},
-		pci_vendor_id       = PCI_VENDOR_INFINEON_TPM,
-		pci_device_id       = PCI_DEVICE_TPM_SLB9670,
-		role                = .Tpm_Device,
-		bar_count           = 1,
-		bars                = {0 = {base_address = 0xFED4_0000, page_count = 5}},
+		location      = {bus = 0, device = 0x1F, function = 0},
+		pci_vendor_id = PCI_VENDOR_INFINEON_TPM,
+		pci_device_id = PCI_DEVICE_TPM_SLB9670,
+		role      = .Tpm_Device,
+		bar_count = 1,
+		bars      = {0 = {base_address = 0xFED4_0000, page_count = 5}},
 		has_interrupt       = false,
 		iommu_allowed       = true,
 		config_read_only    = true,
@@ -225,7 +228,7 @@ canonical_role_catalog_covers_all_roles_with_unique_blake3_hashes :: proc(t: ^te
 	}
 
 	hashes: [len(CORE_CATALOG_ROLES)]role_contract.Contract_Hash
-	display_hash := role_contract.display_contract_hash()
+	display_hash  := role_contract.display_contract_hash()
 	powerbox_hash := role_contract.powerbox_contract_hash()
 
 	for role, idx in CORE_CATALOG_ROLES {
@@ -237,7 +240,7 @@ canonical_role_catalog_covers_all_roles_with_unique_blake3_hashes :: proc(t: ^te
 
 		digest, hash_ok := role_contract_hash_by_role(role)
 		testing.expect(t, hash_ok, "contract_hash must succeed for role %v")
-		testing.expect(t, digest != (role_contract.Contract_Hash{}))
+		testing.expect(t, digest != (role_contract.Contract_Hash {}))
 		// Deterministic repeatability.
 		digest_again, hash_ok_again := role_contract_hash_by_role(role)
 		testing.expect(t, hash_ok_again)
@@ -246,11 +249,14 @@ canonical_role_catalog_covers_all_roles_with_unique_blake3_hashes :: proc(t: ^te
 		// Distinct from Display, Powerbox, and every earlier core role.
 		testing.expect(t, digest != display_hash)
 		testing.expect(t, digest != powerbox_hash)
-		for earlier in 0 ..< idx {
+
+		for earlier in 0..<idx {
 			testing.expect(t, hashes[earlier] != digest, "duplicate contract hash between roles %v and %v")
 		}
+
 		hashes[idx] = digest
 	}
+
 	digest, contracts, encoded := role_contracts_digest()
 	testing.expect(t, digest != {})
 	testing.expect_value(t, contracts, u64(len(role_contract.Role) - 1))
@@ -263,6 +269,7 @@ principals_ring_command_and_status_borders :: proc(t: ^testing.T) {
 		_, ok := principals_ring_command_from_word(bad)
 		testing.expect(t, !ok)
 	}
+
 	for cmd in Principals_Ring_Command {
 		if cmd == .None {
 			continue
@@ -271,10 +278,12 @@ principals_ring_command_and_status_borders :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, got, cmd)
 	}
+
 	for bad in (u32.[u32(max(Principals_Ring_Status)) + 1, max(u32)]) {
 		_, ok := principals_ring_status_from_word(bad)
 		testing.expect(t, !ok)
 	}
+
 	for st in Principals_Ring_Status {
 		got, ok := principals_ring_status_from_word(u32(st))
 		testing.expect(t, ok)
@@ -291,10 +300,12 @@ devices_ring_words_refuse_unknown_commands_and_statuses :: proc(t: ^testing.T) {
 		_, ok := devices_ring_command_from_word(word)
 		testing.expect(t, !ok, "the command word %d is taken")
 	}
+
 	for word in (u32.[u32(Devices_Ring_Status.Bad_Command) + 1, max(u32)]) {
 		_, ok := devices_ring_status_from_word(word)
 		testing.expect(t, !ok, "the status word %d is taken")
 	}
+
 	for command in Devices_Ring_Command {
 		if command == .None {
 			continue
@@ -303,7 +314,9 @@ devices_ring_words_refuse_unknown_commands_and_statuses :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, got, command)
 	}
+
 	testing.expect_value(t, u32(Devices_Ring_Command.Lookup_Identity), u32(5))
+
 	for status in Devices_Ring_Status {
 		got, ok := devices_ring_status_from_word(u32(status))
 		testing.expect(t, ok)
@@ -318,13 +331,13 @@ devices_ring_words_refuse_unknown_commands_and_statuses :: proc(t: ^testing.T) {
 // each default identity is read back whole last.
 @(test)
 device_identity_answers_refuse_out_of_range_words :: proc(t: ^testing.T) {
-	table := device_identity_table_default()
+	table    := device_identity_table_default()
 	block, _ := device_identity_table_lookup(&table, PCI_VENDOR_VIRTIO, PCI_DEVICE_VIRTIO_BLOCK)
-	good := device_identity_answer_values(block)
+	good     := device_identity_answer_values(block)
 	bad_answers := (struct {
-		place: int,
-		word:  u64,
-	}).[
+			place: int,
+			word:  u64,
+		}).[
 		{0, 0},
 		{0, u64(max(Device_Class_Role)) + 1},
 		{0, max(u64)},
@@ -338,14 +351,16 @@ device_identity_answers_refuse_out_of_range_words :: proc(t: ^testing.T) {
 		{5, max(u64)},
 		{6, 1},
 	]
+
 	for bad in bad_answers {
 		values := good
 		values[bad.place] = bad.word
 		_, ok := device_identity_answer_of_values(values, PCI_VENDOR_VIRTIO, PCI_DEVICE_VIRTIO_BLOCK)
 		testing.expect(t, !ok, "the word %d at %d is taken")
 	}
-	for index in 0 ..< int(table.count) {
-		entry := table.entries[index]
+
+	for index in 0..<int(table.count) {
+		entry    := table.entries[index]
 		read, ok := device_identity_answer_of_values(device_identity_answer_values(entry), entry.pci_vendor_id, entry.pci_device_id)
 		testing.expect(t, ok)
 		testing.expect_value(t, read, entry)
@@ -364,15 +379,17 @@ devices_bind_places_stay_inside_the_region :: proc(t: ^testing.T) {
 			_, _, ok := devices_bind_place_offsets(place, places)
 			testing.expect(t, !ok, "the place %d of %d is taken")
 		}
+
 		region_bytes := devices_region_pages(places) * op.PAGE_SIZE
 		first_discovered, first_spec, first_ok := devices_bind_place_offsets(0, places)
-		last_discovered, last_spec, last_ok := devices_bind_place_offsets(places - 1, places)
+		last_discovered, last_spec, last_ok    := devices_bind_place_offsets(places - 1, places)
 		testing.expect(t, first_ok && last_ok)
 		testing.expect_value(t, first_discovered, u64(0))
 		testing.expect(t, first_spec >= first_discovered + size_of(Pci_Discovered_Device))
 		testing.expect(t, last_discovered >= first_spec + size_of(Device_Grant_Spec))
 		testing.expect(t, last_spec + size_of(Device_Grant_Spec) <= region_bytes)
 	}
+
 	// A count past the most places takes the most, and no place is past
 	// the region of the most.
 	testing.expect_value(t, devices_region_pages(max(int)), devices_region_pages(DEVICES_BIND_PLACE_COUNT))
@@ -385,19 +402,19 @@ devices_bind_places_stay_inside_the_region :: proc(t: ^testing.T) {
 
 @(test)
 samsung_nvme_identity_and_iommu_group_grant_validation :: proc(t: ^testing.T) {
-	table := device_identity_table_default()
+	table      := device_identity_table_default()
 	entry, ref := device_identity_table_lookup(&table, PCI_VENDOR_SAMSUNG, PCI_DEVICE_SAMSUNG_NVME_SM981)
 	testing.expect_value(t, ref, Device_Identity_Refusal.None)
 	testing.expect_value(t, entry.role, Device_Class_Role.Block_Device)
 	testing.expect(t, entry.needs_iommu && entry.needs_interrupt)
 
 	spec := Device_Grant_Spec {
-		location            = {bus = 1, device = 0, function = 0},
-		pci_vendor_id       = PCI_VENDOR_SAMSUNG,
-		pci_device_id       = PCI_DEVICE_SAMSUNG_NVME_SM981,
-		role                = .Block_Device,
-		bar_count           = 1,
-		bars                = {0 = {base_address = 0xFC80_0000, page_count = 2}},
+		location      = {bus = 1, device = 0, function = 0},
+		pci_vendor_id = PCI_VENDOR_SAMSUNG,
+		pci_device_id = PCI_DEVICE_SAMSUNG_NVME_SM981,
+		role      = .Block_Device,
+		bar_count = 1,
+		bars      = {0 = {base_address = 0xFC80_0000, page_count = 2}},
 		interrupt_vector    = 0x41,
 		has_interrupt       = true,
 		iommu_allowed       = true,
@@ -409,7 +426,7 @@ samsung_nvme_identity_and_iommu_group_grant_validation :: proc(t: ^testing.T) {
 
 	// Shared group flag with zero group_id is refused.
 	bad_zero_group := spec
-	bad_zero_group.iommu_group_id = 0
+	bad_zero_group.iommu_group_id     = 0
 	bad_zero_group.shared_iommu_group = true
 	testing.expect_value(t, validate_device_grant_spec(&bad_zero_group, &table), Device_Grant_Refusal.Invalid_Iommu_Group)
 
@@ -420,8 +437,8 @@ samsung_nvme_identity_and_iommu_group_grant_validation :: proc(t: ^testing.T) {
 
 	// Valid shared group with explicit grant passes border validation.
 	shared_ok := spec
-	shared_ok.iommu_group_id = 15
-	shared_ok.shared_iommu_group = true
+	shared_ok.iommu_group_id       = 15
+	shared_ok.shared_iommu_group   = true
 	shared_ok.shared_group_granted = true
 	testing.expect_value(t, validate_device_grant_spec(&shared_ok, &table), Device_Grant_Refusal.None)
 }
@@ -438,9 +455,9 @@ xhci_identities_and_principal_device_grant_borders :: proc(t: ^testing.T) {
 	testing.expect_value(t, qemu_ref, Device_Identity_Refusal.None)
 	testing.expect_value(t, qemu_xhci.role, Device_Class_Role.Usb_Host_Controller)
 
-	mod_hash := blake3.hash(transmute([]u8)string("xhci-third-party-module"))
-	fw_bytes := transmute([]u8)string("xhci-firmware-image-v1")
-	fw_hash := blake3.hash(fw_bytes)
+	mod_hash := blake3.hash(transmute([]u8) string("xhci-third-party-module"))
+	fw_bytes := transmute([]u8) string("xhci-firmware-image-v1")
+	fw_hash  := blake3.hash(fw_bytes)
 
 	base := Device_Grant {
 		serial = 1,
@@ -455,19 +472,19 @@ xhci_identities_and_principal_device_grant_borders :: proc(t: ^testing.T) {
 			pin_location   = true,
 			location       = {bus = 0x0D, device = 0x00, function = 3},
 		},
-		role                     = .Usb_Host_Controller,
-		module_hash              = mod_hash,
-		firmware_hashes          = {0 = fw_hash},
-		firmware_count           = 1,
+		role        = .Usb_Host_Controller,
+		module_hash = mod_hash,
+		firmware_hashes = {0 = fw_hash},
+		firmware_count  = 1,
 		allow_shared_iommu_group = false,
-		iommu_group_id           = 0,
-		from_disk                = true,
+		iommu_group_id = 0,
+		from_disk      = true,
 	}
 	testing.expect_value(t, device_grant_validate(&base), Principal_Device_Grant_Refusal.None)
 
 	// Refusal edges: zero serial, bad PCI ID, unknown class, nonzero unpinned location,
 	// zero module hash, too many firmware blobs, trailing firmware hash, invalid shared group flag.
-	bad := base
+	bad       := base
 	bad.serial = 0
 	testing.expect_value(t, device_grant_validate(&bad), Principal_Device_Grant_Refusal.Zero_Serial)
 
@@ -475,7 +492,7 @@ xhci_identities_and_principal_device_grant_borders :: proc(t: ^testing.T) {
 	bad.identity.pci_vendor_id = 0xFFFF
 	testing.expect_value(t, device_grant_validate(&bad), Principal_Device_Grant_Refusal.Invalid_Pci_Id)
 
-	bad = base
+	bad      = base
 	bad.role = .None
 	testing.expect_value(t, device_grant_validate(&bad), Principal_Device_Grant_Refusal.Unknown_Device_Class)
 
@@ -518,8 +535,8 @@ xhci_identities_and_principal_device_grant_borders :: proc(t: ^testing.T) {
 
 	// Firmware bundle build and verify + tampered byte refusal.
 	bundle_buf: [512]u8
-	blobs := [1][]u8{fw_bytes}
-	hashes := [1]blake3.Hash{fw_hash}
+	blobs  := [1][]u8 {fw_bytes}
+	hashes := [1]blake3.Hash {fw_hash}
 	total, build_ref := firmware_bundle_build(bundle_buf[:], blobs[:], hashes[:])
 	testing.expect_value(t, build_ref, Principal_Device_Grant_Refusal.None)
 	testing.expect(t, total == u64(FIRMWARE_BUNDLE_HEADER_BYTES + len(fw_bytes)))
@@ -537,15 +554,15 @@ xhci_identities_and_principal_device_grant_borders :: proc(t: ^testing.T) {
 	decoded, dec_ref := device_grant_decode(raw[:])
 	testing.expect_value(t, dec_ref, Principal_Device_Grant_Refusal.None)
 	testing.expect_value(t, decoded, base)
-	raw[15] |= 0x80 // Unknown flag bit.
+	raw[15]         |= 0x80 // Unknown flag bit.
 	_, bad_flag_ref := device_grant_decode(raw[:])
 	testing.expect_value(t, bad_flag_ref, Principal_Device_Grant_Refusal.Unknown_Flags)
 
 	// Table add, find, duplicate refusal, revoke.
 	dg_table: Device_Grant_Table
-	base_no_serial := base
+	base_no_serial       := base
 	base_no_serial.serial = 0
-	serial, add_ref := device_grant_table_add(&dg_table, base_no_serial)
+	serial, add_ref      := device_grant_table_add(&dg_table, base_no_serial)
 	testing.expect_value(t, add_ref, Principal_Device_Grant_Refusal.None)
 	testing.expect_value(t, serial, u64(1))
 	_, dup_ref := device_grant_table_add(&dg_table, base_no_serial)
@@ -566,7 +583,7 @@ shared_chipset_group_identities_and_group_grant_revocation :: proc(t: ^testing.T
 	testing.expect_value(t, maxio.role, Device_Class_Role.Block_Device)
 	testing.expect(t, maxio.needs_iommu && maxio.needs_interrupt)
 
-	for dev_id in ([3]u16{PCI_DEVICE_INTEL_I225_V, PCI_DEVICE_INTEL_82576_IGB, PCI_DEVICE_INTEL_82574L_E1000E}) {
+	for dev_id in ([3]u16 { PCI_DEVICE_INTEL_I225_V, PCI_DEVICE_INTEL_82576_IGB, PCI_DEVICE_INTEL_82574L_E1000E }) {
 		nic, nic_ref := device_identity_table_lookup(&table, PCI_VENDOR_INTEL, dev_id)
 		testing.expect_value(t, nic_ref, Device_Identity_Refusal.None)
 		testing.expect_value(t, nic.role, Device_Class_Role.Network_Device)
@@ -575,12 +592,12 @@ shared_chipset_group_identities_and_group_grant_revocation :: proc(t: ^testing.T
 
 	// Device_Grant_Spec refuses shared_trust_recorded without shared_group_granted.
 	bad_trust := Device_Grant_Spec {
-		location              = {bus = 0x0A, device = 0, function = 0},
-		pci_vendor_id         = PCI_VENDOR_INTEL,
-		pci_device_id         = PCI_DEVICE_INTEL_I225_V,
-		role                  = .Network_Device,
-		bar_count             = 1,
-		bars                  = {0 = {base_address = 0xFC70_0000, page_count = 32}},
+		location      = {bus = 0x0A, device = 0, function = 0},
+		pci_vendor_id = PCI_VENDOR_INTEL,
+		pci_device_id = PCI_DEVICE_INTEL_I225_V,
+		role      = .Network_Device,
+		bar_count = 1,
+		bars      = {0 = {base_address = 0xFC70_0000, page_count = 32}},
 		interrupt_vector      = 0x45,
 		has_interrupt         = true,
 		iommu_allowed         = true,
@@ -594,9 +611,9 @@ shared_chipset_group_identities_and_group_grant_revocation :: proc(t: ^testing.T
 	testing.expect_value(t, validate_device_grant_spec(&bad_trust, &table), Device_Grant_Refusal.Invalid_Iommu_Group)
 
 	// Group 15 sibling Device_Grants (Intel I225-V + MAXIO MAP1202) + isolated Group 14 (Samsung NVMe).
-	mod_nic := blake3.hash(transmute([]u8)string("frame-i225v-module"))
-	mod_nvme := blake3.hash(transmute([]u8)string("block-map1202-module"))
-	mod_samsung := blake3.hash(transmute([]u8)string("block-sm981-module"))
+	mod_nic     := blake3.hash(transmute([]u8) string("frame-i225v-module"))
+	mod_nvme    := blake3.hash(transmute([]u8) string("block-map1202-module"))
+	mod_samsung := blake3.hash(transmute([]u8) string("block-sm981-module"))
 
 	dg_nic := Device_Grant {
 		identity = {
@@ -610,11 +627,11 @@ shared_chipset_group_identities_and_group_grant_revocation :: proc(t: ^testing.T
 			pin_location   = true,
 			location       = {bus = 0x0A, device = 0, function = 0},
 		},
-		role                     = .Network_Device,
-		module_hash              = mod_nic,
+		role        = .Network_Device,
+		module_hash = mod_nic,
 		allow_shared_iommu_group = true,
-		iommu_group_id           = 15,
-		from_disk                = true,
+		iommu_group_id = 15,
+		from_disk      = true,
 	}
 	dg_maxio := Device_Grant {
 		identity = {
@@ -626,11 +643,11 @@ shared_chipset_group_identities_and_group_grant_revocation :: proc(t: ^testing.T
 			pin_location  = true,
 			location      = {bus = 0x08, device = 0, function = 0},
 		},
-		role                     = .Block_Device,
-		module_hash              = mod_nvme,
+		role        = .Block_Device,
+		module_hash = mod_nvme,
 		allow_shared_iommu_group = true,
-		iommu_group_id           = 15,
-		from_disk                = true,
+		iommu_group_id = 15,
+		from_disk      = true,
 	}
 	dg_samsung := Device_Grant {
 		identity = {
@@ -642,11 +659,11 @@ shared_chipset_group_identities_and_group_grant_revocation :: proc(t: ^testing.T
 			pin_location  = true,
 			location      = {bus = 0x01, device = 0, function = 0},
 		},
-		role                     = .Block_Device,
-		module_hash              = mod_samsung,
+		role        = .Block_Device,
+		module_hash = mod_samsung,
 		allow_shared_iommu_group = false,
-		iommu_group_id           = 0,
-		from_disk                = true,
+		iommu_group_id = 0,
+		from_disk      = true,
 	}
 
 	dg_table: Device_Grant_Table

@@ -138,7 +138,7 @@ terminal :: #import "modus:terminal"
 // the module and six thread stacks (measured peak at ready 2552 pages for a
 // floor of 6246 pages); the line thread stack, variable values, connections
 // and sandboxes fit inside the floor and growth factor.
-MODULE_BUDGET :: system.Stated_Budget{processes = 5, threads = 6}
+MODULE_BUDGET :: system.Stated_Budget {processes = 5, threads = 6}
 
 // The stack of the second thread, which runs the lines: the bytes that the
 // evaluator may take, and 128 KiB for the host and the command that a call
@@ -269,21 +269,21 @@ process_generator: random.Generator
 // no second thread, with `Failed`. Else it never returns: `stop("console")` or
 // `shutdown()` ends it.
 @(export, link_name = "entry")
-entry :: proc "c" (start_context: ^system.Context) -> ! {
+entry :: proc "c" (start_context: ^system.Context) -> !{
 	// The random generator of this process, from the seed that its starter
 	// gave: it gives the seed of each process that this one starts.
 	if !random.generator_from_context(&process_generator, start_context) {
-		system.log_fact(.Info, No_Random_Seed{})
+		system.log_fact(.Info, No_Random_Seed {})
 		system.stop(.Refused)
 	}
 	ctx = start_context
 	ok: bool
 	if output, ok = terminal.open(ctx); !ok {
-		system.log_fact(.Info, No_Terminal{})
+		system.log_fact(.Info, No_Terminal {})
 		system.stop(.Refused)
 	}
 	development_console = ctx.handles[system.GRANT_DEVELOPMENT_CONSOLE] != 0
-	running = true
+	running    = true
 	work.since = system.time()
 	commands_loading = 1
 	if !development_console {
@@ -299,7 +299,7 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 			completion_index_build()
 			commands_loading = 0
 		} else {
-			system.log_fact(.Info, Thread_Not_Started{})
+			system.log_fact(.Info, Thread_Not_Started {})
 			system.stop(.Failed)
 		}
 	}
@@ -315,13 +315,15 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 
 	// The first key needs both history and the published command index.
 	announced := false
+
 	for {
 		seen := intrinsics.atomic_load_explicit(&changes, .Acquire)
 		if !development_console && !announced && intrinsics.atomic_load_explicit(&commands_loading, .Acquire) == 0 {
 			announced = true
-			system.log_fact(.Info, Ready{})
+			system.log_fact(.Info, Ready {})
 			system.ready()
 		}
+
 		for {
 			// Retire a finished line before reading the next key so keys that
 			// arrived after the line ended act immediately and never fill or
@@ -361,7 +363,7 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 			// it is a key of the next line, as the keys before it.
 			switch line_editor.running_key_action(pressed.code == display.KEY_ESCAPE, line_now, pending.count, PENDING_CAPACITY) {
 			case .Stop_Call:
-				system.log_fact(.Info, Escape_Stops_Line{line_time = value_kinds.Time_In_Milliseconds(system.time() - work.since), waiting_keys = u64(pending.count)})
+				system.log_fact(.Info, Escape_Stops_Line {line_time = value_kinds.Time_In_Milliseconds(system.time() - work.since), waiting_keys = u64(pending.count)})
 				intrinsics.atomic_store(&work.cancel, 1)
 				system.word_wake(&work.cancel)
 			case .Wait:
@@ -372,10 +374,11 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 				// The console must read each key to find an Escape that
 				// stops the call, and it has no place for this one.
 				if key_path.loss_count(&keys_loss) {
-					system.log_fact(.Info, Waiting_Keys_Full{capacity = u64(PENDING_CAPACITY)})
+					system.log_fact(.Info, Waiting_Keys_Full {capacity = u64(PENDING_CAPACITY)})
 				}
 			}
 		}
+
 		if completed_line_finish() && !running {
 			// A line finished after the key loop stopped (for example while
 			// pending held a full burst and keys waited in the terminal ring):
@@ -401,7 +404,7 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 			system.wait_records(&wait, &palette_ring.commands)
 		}
 		system.wait_word(&wait, &changes, seen)
-		system.wait_end(&wait, running ? system.time() + STATUS_INTERVAL : system.WAIT_FOREVER)
+		system.wait_end(&wait, running ?system.time() + STATUS_INTERVAL: system.WAIT_FOREVER)
 	}
 }
 
@@ -416,13 +419,15 @@ completed_line_finish :: proc "contextless" () -> (ended: bool) {
 	}
 	running = false
 	if lost, loss_ended := key_path.loss_end(&keys_loss); loss_ended {
-		system.log_fact(.Info, Line_Ended_With_Lost_Keys{lost_keys = lost})
+		system.log_fact(.Info, Line_Ended_With_Lost_Keys {lost_keys = lost})
 	}
+
 	// The keys that waited, until one of them starts a line.
 	for !running {
 		waiting := line_editor.waiting_keys_take_first(&pending) or_break
 		key(waiting)
 	}
+
 	return true
 }
 
@@ -436,7 +441,7 @@ completed_line_finish :: proc "contextless" () -> (ended: bool) {
 // with no such call, the keys stay in the terminal ring.
 running_line_read :: proc "contextless" () -> line_editor.Running_Line {
 	return {
-		runs           = running,
+		runs = running,
 		call_stoppable = running && intrinsics.atomic_load_explicit(&work.call_stoppable, .Acquire) != 0,
 		stop_asked     = intrinsics.atomic_load_explicit(&work.cancel, .Acquire) != 0,
 	}
@@ -448,15 +453,15 @@ running_line_read :: proc "contextless" () -> line_editor.Running_Line {
 // the marks of the palette and the save of the line history wait until no
 // line waits. Each is a call of another process, which a loaded host can
 // make slow, and a line that the principal entered never waits for one.
-run_lines :: proc "c" (parameter: rawptr) -> ! {
+run_lines :: proc "c" (parameter: rawptr) -> !{
 	if development_console {
 		modules, ok := development_start()
 		if !ok || !development_confirm() {
-			system.log_fact(.Info, Development_Refused{})
+			system.log_fact(.Info, Development_Refused {})
 			system.stop(.Refused)
 		}
 		print("Lexicon console. Type help() for commands or exit() to leave.\n")
-		system.log_fact(.Info, Development_Ready{modules = modules})
+		system.log_fact(.Info, Development_Ready {modules = modules})
 		system.ready()
 	} else {
 		completion_index_build()
@@ -464,8 +469,9 @@ run_lines :: proc "c" (parameter: rawptr) -> ! {
 	intrinsics.atomic_store(&commands_loading, 0)
 	change()
 	done: u32
+
 	for {
-		seen := intrinsics.atomic_load_explicit(&work.wake, .Acquire)
+		seen       := intrinsics.atomic_load_explicit(&work.wake, .Acquire)
 		line_waits := intrinsics.atomic_load_explicit(&work.started, .Acquire) != done
 		getters_asked := intrinsics.atomic_load_explicit(&work.refresh, .Acquire) != 0
 		switch line_editor.line_thread_work_choose(line_waits, getters_asked, history_save_owed()) {
@@ -579,7 +585,7 @@ line_enter :: proc "contextless" (typed := false) {
 			}
 			system.unlock(&history_lock)
 		}
-		system.log_fact(.Info, Line_Entered{}, text)
+		system.log_fact(.Info, Line_Entered {}, text)
 		work.typed = typed && !development_console
 		work.count = copy(work.text[:], text)
 		work.since = system.time()
@@ -659,6 +665,7 @@ edit_show :: proc "contextless" () {
 		system.write_part(&writer, ".")
 		system.write_part(&writer, elapsed / 100 % 10)
 		system.write_part(&writer, " s. Escape stops a call or a record stream. Keys that wait: ")
+
 		for waiting in pending.keys[:pending.count] {
 			shown_key: rune = '^' // A key with no character: an arrow key, Control with a key.
 			switch {
@@ -675,6 +682,7 @@ edit_show :: proc "contextless" () {
 			length := text_encoding.character_encode(shown_key, character[:])
 			system.write_part(&writer, string(character[:length]))
 		}
+
 		style.tone = u8(terminal.Tone.Warning)
 	} else {
 		// The whole line: the terminal takes it in parts of one record
@@ -687,7 +695,7 @@ edit_show :: proc "contextless" () {
 	system.lock(&output_lock)
 	defer system.unlock(&output_lock)
 	if shown_count != len(text) || string(shown[:max(shown_count, 0)]) != text || cursor != shown_cursor {
-		shown_count = copy(shown[:], text)
+		shown_count  = copy(shown[:], text)
 		shown_cursor = cursor
 		// The edit line is code: its runs go first, and the Edit
 		// that follows takes them. The time of a line that runs has none.
@@ -700,11 +708,11 @@ edit_show :: proc "contextless" () {
 		// The terminal has the line now: its next picture shows it.
 		if !running && pasted_characters > 0 {
 			pasted_characters = 0
-			paste_shown = true
-			system.log_fact(.Info, Line_After_Paste{}, line_editor.line_text(&line))
+			paste_shown       = true
+			system.log_fact(.Info, Line_After_Paste {}, line_editor.line_text(&line))
 		} else if !running && paste_shown && len(line_editor.line_text(&line)) == 0 {
 			paste_shown = false
-			system.log_fact(.Info, Line_Empty_After_Paste{})
+			system.log_fact(.Info, Line_Empty_After_Paste {})
 		}
 	}
 	completion_show()
@@ -728,10 +736,11 @@ emit :: proc "contextless" (text: string, style: terminal.Style) {
 	if output_logged {
 		// The log: a line longer than one Log call goes in parts.
 		logged := text
+
 		for len(logged) > 0 {
-			taken := copy(log_line[log_count:], logged)
+			taken     := copy(log_line[log_count:], logged)
 			log_count += taken
-			logged = logged[taken:]
+			logged     = logged[taken:]
 			if log_count == len(log_line) {
 				// A line of the log ends after a whole character; the bytes
 				// of a cut character start the next line.
@@ -744,14 +753,15 @@ emit :: proc "contextless" (text: string, style: terminal.Style) {
 			}
 		}
 	}
-	rest := transmute([]u8)text
+	rest := transmute([]u8) text
+
 	for len(rest) > 0 {
 		if output_column >= WINDOW_COLUMNS {
-			terminal.write(&output, terminal.Run{"", {flags = {.End_Line}}})
-			blank := "                                                "
+			terminal.write(&output, terminal.Run {"", {flags = {.End_Line}}})
+			blank        := "                                                "
 			output_column = clamp(output_continuation, 0, len(blank))
 			if output_column > 0 {
-				terminal.write(&output, terminal.Run{blank[:output_column], {}})
+				terminal.write(&output, terminal.Run {blank[:output_column], {}})
 			}
 		}
 		// The text is UTF-8, and the terminal shows a character in its
@@ -767,7 +777,7 @@ emit :: proc "contextless" (text: string, style: terminal.Style) {
 			output_column = WINDOW_COLUMNS
 			continue
 		}
-		terminal.write(&output, terminal.Run{string(rest[:part_bytes]), style})
+		terminal.write(&output, terminal.Run {string(rest[:part_bytes]), style})
 		output_column += part_columns
 		rest = rest[part_bytes:]
 	}
@@ -776,7 +786,7 @@ emit :: proc "contextless" (text: string, style: terminal.Style) {
 // emit_end ends the output line: on the terminal, and on the log when the
 // line has bytes. The caller holds output_lock.
 emit_end :: proc "contextless" () {
-	terminal.write(&output, terminal.Run{"", {flags = {.End_Line}}})
+	terminal.write(&output, terminal.Run {"", {flags = {.End_Line}}})
 	output_column = 0
 	if output_logged && log_count > 0 {
 		system.log_text(string(log_line[:log_count]))
@@ -791,11 +801,14 @@ print :: proc "contextless" (text: string) {
 	system.lock(&output_lock)
 	defer system.unlock(&output_lock)
 	rest := text
+
 	for len(rest) > 0 {
 		end := 0
+
 		for end < len(rest) && rest[end] != '\n' {
 			end += 1
 		}
+
 		emit(rest[:end], {})
 		if end < len(rest) {
 			emit_end()

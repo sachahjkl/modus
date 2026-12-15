@@ -41,9 +41,9 @@ Buffer_Usage :: bit_set[Buffer_Usage_Flag; u32]
 
 // Closed set of pixel and depth formats in the WebGPU subset.
 Texture_Format :: enum u32 {
-	None             = 0,
-	BGRA8_Unorm      = 1,
-	RGBA8_Unorm      = 2,
+	None        = 0,
+	BGRA8_Unorm = 1,
+	RGBA8_Unorm = 2,
 	RGBA8_Unorm_Srgb = 3,
 	R8_Unorm         = 4,
 	Depth24_Plus     = 5,
@@ -51,10 +51,10 @@ Texture_Format :: enum u32 {
 
 // Allowed usages of a GPU texture.
 Texture_Usage_Flag :: enum u32 {
-	Copy_Src          = 0,
-	Copy_Dst          = 1,
-	Texture_Binding   = 2,
-	Storage_Binding   = 3,
+	Copy_Src        = 0,
+	Copy_Dst        = 1,
+	Texture_Binding = 2,
+	Storage_Binding = 3,
 	Render_Attachment = 4,
 }
 
@@ -62,7 +62,7 @@ Texture_Usage :: bit_set[Texture_Usage_Flag; u32]
 
 // Closed set of primitive topologies.
 Primitive_Topology :: enum u32 {
-	None           = 0,
+	None = 0,
 	Triangle_List  = 1,
 	Triangle_Strip = 2,
 	Line_List      = 3,
@@ -70,11 +70,11 @@ Primitive_Topology :: enum u32 {
 
 // Closed set of blend factors.
 Blend_Factor :: enum u32 {
-	Zero                = 0,
-	One                 = 1,
-	Src_Alpha           = 2,
+	Zero      = 0,
+	One       = 1,
+	Src_Alpha = 2,
 	One_Minus_Src_Alpha = 3,
-	Dst_Alpha           = 4,
+	Dst_Alpha = 4,
 	One_Minus_Dst_Alpha = 5,
 }
 
@@ -101,15 +101,15 @@ Index_Format :: enum u32 {
 
 // Closed set of GPU command kinds in a Gpu_Command_Stream.
 Gpu_Command_Kind :: enum u32 {
-	None                   = 0,
-	Begin_Render_Pass      = 1,
-	Set_Pipeline           = 2,
-	Set_Vertex_Buffer      = 3,
-	Set_Index_Buffer       = 4,
-	Set_Bind_Group         = 5,
-	Set_Scissor_Rect       = 6,
-	Draw                   = 7,
-	Draw_Indexed           = 8,
+	None = 0,
+	Begin_Render_Pass = 1,
+	Set_Pipeline      = 2,
+	Set_Vertex_Buffer = 3,
+	Set_Index_Buffer  = 4,
+	Set_Bind_Group    = 5,
+	Set_Scissor_Rect  = 6,
+	Draw         = 7,
+	Draw_Indexed = 8,
 	End_Render_Pass        = 9,
 	Copy_Buffer_To_Buffer  = 10,
 	Copy_Buffer_To_Texture = 11,
@@ -163,10 +163,10 @@ Gpu_Refusal :: enum u8 {
 
 // Validated metadata extracted from a precompiled SPIR-V binary module.
 Spirv_Header_Info :: struct {
-	version_major:     u32,
-	version_minor:     u32,
-	generator:         u32,
-	id_bound:          u32,
+	version_major: u32,
+	version_minor: u32,
+	generator:     u32,
+	id_bound:      u32,
 	instruction_count: u32,
 }
 
@@ -196,9 +196,9 @@ Pipeline_Desc :: struct {
 // Caller-supplied tables of declared resources against which a stream is validated.
 // Object identifier N (1-based) addresses entry N - 1 of the matching table.
 Resource_Registry :: struct {
-	buffers:          []Buffer_Desc,
-	textures:         []Texture_Desc,
-	pipelines:        []Pipeline_Desc,
+	buffers:   []Buffer_Desc,
+	textures:  []Texture_Desc,
+	pipelines: []Pipeline_Desc,
 	bind_group_count: u32,
 }
 
@@ -233,19 +233,19 @@ Clear_Color :: struct {
 // Border conversions from wire words to closed enumerations.
 
 buffer_usage_of_word :: proc "contextless" (word: u32) -> (usage: Buffer_Usage, ok: bool) {
-	known := transmute(u32)(Buffer_Usage{.Vertex, .Index, .Uniform, .Storage, .Copy_Src, .Copy_Dst})
+	known := transmute(u32)(Buffer_Usage {.Vertex, .Index, .Uniform, .Storage, .Copy_Src, .Copy_Dst})
 	if word & ~known != 0 {
 		return {}, false
 	}
-	return transmute(Buffer_Usage)word, true
+	return transmute(Buffer_Usage) word, true
 }
 
 texture_usage_of_word :: proc "contextless" (word: u32) -> (usage: Texture_Usage, ok: bool) {
-	known := transmute(u32)(Texture_Usage{.Copy_Src, .Copy_Dst, .Texture_Binding, .Storage_Binding, .Render_Attachment})
+	known := transmute(u32)(Texture_Usage {.Copy_Src, .Copy_Dst, .Texture_Binding, .Storage_Binding, .Render_Attachment})
 	if word & ~known != 0 {
 		return {}, false
 	}
-	return transmute(Texture_Usage)word, true
+	return transmute(Texture_Usage) word, true
 }
 
 texture_format_of_word :: proc "contextless" (word: u32) -> (format: Texture_Format, ok: bool) {
@@ -359,9 +359,10 @@ spirv_header_validate :: proc "contextless" (words: []u32) -> (info: Spirv_Heade
 
 	instruction_count: u32 = 0
 	cursor := SPIRV_HEADER_WORDS
+
 	for cursor < len(words) {
 		instruction_word := words[cursor]
-		word_count := int(instruction_word >> 16)
+		word_count       := int(instruction_word >> 16)
 		if word_count == 0 {
 			return {}, .Spirv_Bad_Instruction_Word_Count
 		}
@@ -372,11 +373,11 @@ spirv_header_validate :: proc "contextless" (words: []u32) -> (info: Spirv_Heade
 		instruction_count += 1
 	}
 
-	return Spirv_Header_Info{
-		version_major     = major,
-		version_minor     = minor,
-		generator         = words[2],
-		id_bound          = id_bound,
+	return Spirv_Header_Info {
+		version_major = major,
+		version_minor = minor,
+		generator     = words[2],
+		id_bound      = id_bound,
 		instruction_count = instruction_count,
 	}, .None
 }
@@ -404,7 +405,7 @@ spirv_bytes_validate :: proc "contextless" (bytes: []u8) -> (info: Spirv_Header_
 		return {}, .Spirv_Bad_Version
 	}
 	generator := byte_order.read_u32_little_endian(bytes, 8)
-	id_bound := byte_order.read_u32_little_endian(bytes, 12)
+	id_bound  := byte_order.read_u32_little_endian(bytes, 12)
 	if id_bound == 0 {
 		return {}, .Spirv_Zero_Bound
 	}
@@ -417,9 +418,10 @@ spirv_bytes_validate :: proc "contextless" (bytes: []u8) -> (info: Spirv_Header_
 
 	instruction_count: u32 = 0
 	cursor := SPIRV_HEADER_WORDS
+
 	for cursor < word_len {
 		instruction_word := byte_order.read_u32_little_endian(bytes, cursor * 4)
-		word_count := int(instruction_word >> 16)
+		word_count       := int(instruction_word >> 16)
 		if word_count == 0 {
 			return {}, .Spirv_Bad_Instruction_Word_Count
 		}
@@ -430,11 +432,11 @@ spirv_bytes_validate :: proc "contextless" (bytes: []u8) -> (info: Spirv_Header_
 		instruction_count += 1
 	}
 
-	return Spirv_Header_Info{
-		version_major     = major,
-		version_minor     = minor,
-		generator         = generator,
-		id_bound          = id_bound,
+	return Spirv_Header_Info {
+		version_major = major,
+		version_minor = minor,
+		generator     = generator,
+		id_bound      = id_bound,
 		instruction_count = instruction_count,
 	}, .None
 }
@@ -442,11 +444,11 @@ spirv_bytes_validate :: proc "contextless" (bytes: []u8) -> (info: Spirv_Header_
 // Command stream encoder helpers.
 
 encoder_init :: proc "contextless" (storage: []u8) -> Gpu_Command_Encoder {
-	return Gpu_Command_Encoder{storage = storage}
+	return Gpu_Command_Encoder {storage = storage}
 }
 
 encoder_finish :: proc "contextless" (encoder: ^Gpu_Command_Encoder) -> Gpu_Command_Stream {
-	return Gpu_Command_Stream{bytes = encoder.storage[:encoder.used_bytes]}
+	return Gpu_Command_Stream {bytes = encoder.storage[:encoder.used_bytes]}
 }
 
 @(private = "file")
@@ -457,13 +459,15 @@ encoder_reserve_record :: proc "contextless" (encoder: ^Gpu_Command_Encoder, kin
 	if encoder.command_count >= MAX_COMMAND_STREAM_COMMANDS {
 		return nil, .Stream_Too_Large
 	}
-	slot = encoder.storage[encoder.used_bytes : encoder.used_bytes + COMMAND_RECORD_SIZE]
-	for index in 0 ..< COMMAND_RECORD_SIZE {
+	slot = encoder.storage[encoder.used_bytes:encoder.used_bytes + COMMAND_RECORD_SIZE]
+
+	for index in 0..<COMMAND_RECORD_SIZE {
 		slot[index] = 0
 	}
+
 	byte_order.write_u32_little_endian(slot, 0, u32(kind))
 	byte_order.write_u32_little_endian(slot, 4, 0)
-	encoder.used_bytes += COMMAND_RECORD_SIZE
+	encoder.used_bytes    += COMMAND_RECORD_SIZE
 	encoder.command_count += 1
 	return slot, .None
 }
@@ -660,8 +664,8 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 		return {}, .Stream_Too_Large
 	}
 
-	in_render_pass := false
-	pass_width: u32 = 0
+	in_render_pass  := false
+	pass_width: u32  = 0
 	pass_height: u32 = 0
 	pass_color_format: Texture_Format = .None
 
@@ -671,15 +675,16 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 	vertex_bound: [MAX_VERTEX_BUFFER_SLOTS]bool
 	vertex_sizes: [MAX_VERTEX_BUFFER_SLOTS]u64
 
-	has_index_buffer := false
-	index_stride: u64 = 0
+	has_index_buffer      := false
+	index_stride: u64      = 0
 	index_buffer_size: u64 = 0
 
 	record_count := len(stream.bytes) / COMMAND_RECORD_SIZE
-	for index in 0 ..< record_count {
-		record := stream.bytes[index * COMMAND_RECORD_SIZE : (index + 1) * COMMAND_RECORD_SIZE]
+
+	for index in 0..<record_count {
+		record    := stream.bytes[index * COMMAND_RECORD_SIZE:(index + 1) * COMMAND_RECORD_SIZE]
 		kind_word := byte_order.read_u32_little_endian(record, 0)
-		reserved := byte_order.read_u32_little_endian(record, 4)
+		reserved  := byte_order.read_u32_little_endian(record, 4)
 		if reserved != 0 {
 			return {}, .Non_Zero_Reserved
 		}
@@ -697,8 +702,8 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			}
 			color_texture_id := byte_order.read_u32_little_endian(record, 8)
 			depth_texture_id := byte_order.read_u32_little_endian(record, 12)
-			load_word := byte_order.read_u32_little_endian(record, 16)
-			store_word := byte_order.read_u32_little_endian(record, 20)
+			load_word        := byte_order.read_u32_little_endian(record, 16)
+			store_word       := byte_order.read_u32_little_endian(record, 20)
 			if _, load_ok := load_op_of_word(load_word); !load_ok {
 				return {}, .Unknown_Enum_Word
 			}
@@ -725,16 +730,16 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 					return {}, .Format_Mismatch
 				}
 			}
-			in_render_pass = true
-			pass_width = color_desc.width
-			pass_height = color_desc.height
+			in_render_pass    = true
+			pass_width        = color_desc.width
+			pass_height       = color_desc.height
 			pass_color_format = color_desc.format
-			has_pipeline = false
-			active_pipeline = {}
-			vertex_bound = {}
-			vertex_sizes = {}
-			has_index_buffer = false
-			index_stride = 0
+			has_pipeline      = false
+			active_pipeline   = {}
+			vertex_bound      = {}
+			vertex_sizes      = {}
+			has_index_buffer  = false
+			index_stride      = 0
 			index_buffer_size = 0
 			summary.render_pass_count += 1
 
@@ -749,7 +754,7 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			if pipeline_desc.color_format != pass_color_format {
 				return {}, .Format_Mismatch
 			}
-			has_pipeline = true
+			has_pipeline    = true
 			active_pipeline = pipeline_desc
 
 		case .Set_Vertex_Buffer:
@@ -757,9 +762,9 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 				return {}, .Render_Pass_Not_Active
 			}
 			slot_index := byte_order.read_u32_little_endian(record, 8)
-			buffer_id := byte_order.read_u32_little_endian(record, 12)
-			offset := byte_order.read_u64_little_endian(record, 16)
-			size := byte_order.read_u64_little_endian(record, 24)
+			buffer_id  := byte_order.read_u32_little_endian(record, 12)
+			offset     := byte_order.read_u64_little_endian(record, 16)
+			size       := byte_order.read_u64_little_endian(record, 24)
 			if slot_index >= MAX_VERTEX_BUFFER_SLOTS {
 				return {}, .Invalid_Slot
 			}
@@ -779,10 +784,10 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			if !in_render_pass {
 				return {}, .Render_Pass_Not_Active
 			}
-			buffer_id := byte_order.read_u32_little_endian(record, 8)
+			buffer_id   := byte_order.read_u32_little_endian(record, 8)
 			format_word := byte_order.read_u32_little_endian(record, 12)
-			offset := byte_order.read_u64_little_endian(record, 16)
-			size := byte_order.read_u64_little_endian(record, 24)
+			offset      := byte_order.read_u64_little_endian(record, 16)
+			size        := byte_order.read_u64_little_endian(record, 24)
 			idx_format := index_format_of_word(format_word) or {
 				return {}, .Unknown_Enum_Word
 			}
@@ -796,15 +801,15 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			if size == 0 || offset % stride != 0 || size % stride != 0 || !range_fits_u64(offset, size, buf_desc.size) {
 				return {}, .Index_Range_Out_Of_Bounds
 			}
-			has_index_buffer = true
-			index_stride = stride
+			has_index_buffer  = true
+			index_stride      = stride
 			index_buffer_size = size
 
 		case .Set_Bind_Group:
 			if !in_render_pass {
 				return {}, .Render_Pass_Not_Active
 			}
-			slot_index := byte_order.read_u32_little_endian(record, 8)
+			slot_index    := byte_order.read_u32_little_endian(record, 8)
 			bind_group_id := byte_order.read_u32_little_endian(record, 12)
 			if slot_index >= MAX_BIND_GROUPS {
 				return {}, .Invalid_Slot
@@ -820,9 +825,9 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			if !in_render_pass {
 				return {}, .Render_Pass_Not_Active
 			}
-			x := byte_order.read_u32_little_endian(record, 8)
-			y := byte_order.read_u32_little_endian(record, 12)
-			width := byte_order.read_u32_little_endian(record, 16)
+			x      := byte_order.read_u32_little_endian(record, 8)
+			y      := byte_order.read_u32_little_endian(record, 12)
+			width  := byte_order.read_u32_little_endian(record, 16)
 			height := byte_order.read_u32_little_endian(record, 20)
 			if width == 0 || height == 0 {
 				return {}, .Zero_Extent
@@ -838,9 +843,9 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			if !has_pipeline {
 				return {}, .Missing_Pipeline
 			}
-			vertex_count := byte_order.read_u32_little_endian(record, 8)
+			vertex_count   := byte_order.read_u32_little_endian(record, 8)
 			instance_count := byte_order.read_u32_little_endian(record, 12)
-			first_vertex := byte_order.read_u32_little_endian(record, 16)
+			first_vertex   := byte_order.read_u32_little_endian(record, 16)
 			if vertex_count == 0 || instance_count == 0 {
 				return {}, .Zero_Draw_Count
 			}
@@ -869,9 +874,9 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			if !has_index_buffer {
 				return {}, .Missing_Index_Buffer
 			}
-			index_count := byte_order.read_u32_little_endian(record, 8)
+			index_count    := byte_order.read_u32_little_endian(record, 8)
 			instance_count := byte_order.read_u32_little_endian(record, 12)
-			first_index := byte_order.read_u32_little_endian(record, 16)
+			first_index    := byte_order.read_u32_little_endian(record, 16)
 			if index_count == 0 || instance_count == 0 {
 				return {}, .Zero_Draw_Count
 			}
@@ -888,16 +893,16 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			if !in_render_pass {
 				return {}, .Render_Pass_Not_Active
 			}
-			in_render_pass = false
-			pass_width = 0
-			pass_height = 0
+			in_render_pass    = false
+			pass_width        = 0
+			pass_height       = 0
 			pass_color_format = .None
-			has_pipeline = false
-			active_pipeline = {}
-			vertex_bound = {}
-			vertex_sizes = {}
-			has_index_buffer = false
-			index_stride = 0
+			has_pipeline      = false
+			active_pipeline   = {}
+			vertex_bound      = {}
+			vertex_sizes      = {}
+			has_index_buffer  = false
+			index_stride      = 0
 			index_buffer_size = 0
 
 		case .Copy_Buffer_To_Buffer:
@@ -906,8 +911,8 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			}
 			src_buffer_id := byte_order.read_u32_little_endian(record, 8)
 			dst_buffer_id := byte_order.read_u32_little_endian(record, 12)
-			src_offset := byte_order.read_u64_little_endian(record, 16)
-			dst_offset := byte_order.read_u64_little_endian(record, 24)
+			src_offset    := byte_order.read_u64_little_endian(record, 16)
+			dst_offset    := byte_order.read_u64_little_endian(record, 24)
 			size := byte_order.read_u64_little_endian(record, 32)
 			src_desc := buffer_lookup(resources, src_buffer_id) or src_refusal {
 				return {}, src_refusal
@@ -933,13 +938,13 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			if in_render_pass {
 				return {}, .Copy_Inside_Render_Pass
 			}
-			src_buffer_id := byte_order.read_u32_little_endian(record, 8)
+			src_buffer_id  := byte_order.read_u32_little_endian(record, 8)
 			dst_texture_id := byte_order.read_u32_little_endian(record, 12)
-			src_offset := byte_order.read_u64_little_endian(record, 16)
-			bytes_per_row := byte_order.read_u32_little_endian(record, 24)
-			dst_x := byte_order.read_u32_little_endian(record, 28)
-			dst_y := byte_order.read_u32_little_endian(record, 32)
-			width := byte_order.read_u32_little_endian(record, 36)
+			src_offset     := byte_order.read_u64_little_endian(record, 16)
+			bytes_per_row  := byte_order.read_u32_little_endian(record, 24)
+			dst_x  := byte_order.read_u32_little_endian(record, 28)
+			dst_y  := byte_order.read_u32_little_endian(record, 32)
+			width  := byte_order.read_u32_little_endian(record, 36)
 			height := byte_order.read_u32_little_endian(record, 40)
 			src_desc := buffer_lookup(resources, src_buffer_id) or src_refusal {
 				return {}, src_refusal

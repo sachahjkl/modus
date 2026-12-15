@@ -55,19 +55,19 @@ no_grant :: proc "contextless" (error: ^errors.Error_Record) -> (call_outcome.Ca
 // byte-for-byte so modustool's module descriptor emits table metadata for
 // list_nodes and list_links.
 Node_Row :: struct {
-	id:             i64,
+	id: i64,
 	media_class:    i64,
 	channels:       i64,
 	channel_map:    i64,
 	sample_rate:    i64,
 	volume_percent: i64,
 	balance:        i64,
-	muted:          i64,
-	state:          i64,
-	peak_l:         i64,
-	peak_r:         i64,
-	is_default:     i64,
-	name:           [32]u8,
+	muted:      i64,
+	state:      i64,
+	peak_l:     i64,
+	peak_r:     i64,
+	is_default: i64,
+	name:       [32]u8,
 }
 #assert(size_of(Node_Row) == size_of(sound_graph.Node_Snapshot))
 
@@ -95,11 +95,13 @@ Link_Row :: struct {
 list_nodes :: proc "c" (result: ^[]Node_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	snapshot: sound_graph.Graph_Snapshot
 	sound_graph.graph_snapshot(&audio_graph, &snapshot)
-	for row in 0 ..< int(snapshot.node_count) {
+
+	for row in 0..<int(snapshot.node_count) {
 		if row < len(result^) {
-			result[row] = transmute(Node_Row)snapshot.nodes[row]
+			result[row] = transmute(Node_Row) snapshot.nodes[row]
 		}
 	}
+
 	return .Succeeded, i64(snapshot.node_count)
 }
 
@@ -117,11 +119,13 @@ list_nodes :: proc "c" (result: ^[]Node_Row, error: ^errors.Error_Record) -> (ou
 list_links :: proc "c" (result: ^[]Link_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	snapshot: sound_graph.Graph_Snapshot
 	sound_graph.graph_snapshot(&audio_graph, &snapshot)
-	for row in 0 ..< int(snapshot.link_count) {
+
+	for row in 0..<int(snapshot.link_count) {
 		if row < len(result^) {
-			result[row] = transmute(Link_Row)snapshot.links[row]
+			result[row] = transmute(Link_Row) snapshot.links[row]
 		}
 	}
+
 	return .Succeeded, i64(snapshot.link_count)
 }
 

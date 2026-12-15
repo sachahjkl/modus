@@ -18,7 +18,7 @@ storage_principal_keys :: proc "contextless" (_: ^system.Service, command: isola
 	outcome, other_identity := keys.take(&principal_storage, command, values)
 	switch outcome {
 	case .Refused:
-		system.log_fact(.Warning, Principal_Keys_Refused{slot = slot, command_code = u64(command)})
+		system.log_fact(.Warning, Principal_Keys_Refused {slot = slot, command_code = u64(command)})
 	case .Identity_Taken:
 		if other_identity {
 			owned_checks_clear(slot) // owned_stores.odin
@@ -29,11 +29,11 @@ storage_principal_keys :: proc "contextless" (_: ^system.Service, command: isola
 		// The stores checked under no key or a key of before are checked
 		// again under this one.
 		owned_checks_clear(slot)
-		system.log_fact(.Info, Principal_Keys_Taken{slot = slot})
+		system.log_fact(.Info, Principal_Keys_Taken {slot = slot})
 	case .Erased:
 		owned_checks_clear(slot)
 		storage_object_purge_principal(slot, clear_pins = false)
-		system.log_fact(.Info, Principal_Keys_Erased{slot = slot})
+		system.log_fact(.Info, Principal_Keys_Erased {slot = slot})
 	}
 }
 

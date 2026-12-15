@@ -39,18 +39,18 @@ Locker_Not_Started :: struct {
 // stopped, and the budget and the free pages after it.
 @(log_fact = "locks: stress: {started} processes started, {stopped} stopped by this process (some by a thread while another thread closed the last handle), {closed_only} only by the close of their last handle, while their threads ran and they stopped each other; budget: pages {pages} of {pages_at_start}, processes {processes} of {processes_at_start}, threads {threads} of {threads_at_start}; free pages {free_pages}, in budgets {budget_pages}, reserved {reserved_pages}")
 Stress_Done :: struct {
-	started:            u64,
-	stopped:            u64,
-	closed_only:        u64,
-	pages:              u64,
-	pages_at_start:     u64,
-	processes:          u64,
+	started:     u64,
+	stopped:     u64,
+	closed_only: u64,
+	pages:       u64,
+	pages_at_start: u64,
+	processes:      u64,
 	processes_at_start: u64,
-	threads:            u64,
-	threads_at_start:   u64,
-	free_pages:         u64,
-	budget_pages:       u64,
-	reserved_pages:     u64,
+	threads: u64,
+	threads_at_start: u64,
+	free_pages:       u64,
+	budget_pages:     u64,
+	reserved_pages:   u64,
 }
 
 // The waits of the locks of one kind, over the takes, while 4 lockers
@@ -177,13 +177,13 @@ Wait_Room_Checked :: struct {
 	most_words:      u64,
 	too_many_status: call_outcome.Call_Outcome_Word,
 	other_status:    call_outcome.Call_Outcome_Word,
-	asked:           u64,
-	held:            u64,
-	pages:           u64,
-	held_status:     call_outcome.Call_Outcome_Word,
-	past_status:     call_outcome.Call_Outcome_Word,
-	returned:        u64,
-	verdict:         [16]u8,
+	asked:       u64,
+	held:        u64,
+	pages:       u64,
+	held_status: call_outcome.Call_Outcome_Word,
+	past_status: call_outcome.Call_Outcome_Word,
+	returned:    u64,
+	verdict:     [16]u8,
 }
 
 // The pages of a room returned to the budget at each end of the room.
@@ -249,7 +249,7 @@ Untouched_Page_Waits :: struct {
 // verdict_field gives the Text field of the verdict of a case in the words
 // of the line: "as it must" or "WRONG".
 verdict_field :: proc "contextless" (right: bool) -> [16]u8 {
-	return value_kinds.text_field(right ? "as it must" : "WRONG", 16)
+	return value_kinds.text_field(right ?"as it must": "WRONG", 16)
 }
 
 // A check failed: each check as 1 when it passed, and the lost wakes.
@@ -259,7 +259,7 @@ Checks_Wrong :: struct {
 	faults_right:  u64,
 	pages_right:   u64,
 	wakes_right:   u64,
-	lost:          u64,
-	stress_right:  u64,
-	frames_right:  u64,
+	lost:         u64,
+	stress_right: u64,
+	frames_right: u64,
 }

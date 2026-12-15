@@ -17,15 +17,16 @@ _rt :: #import "base:runtime"
 
 @(private = "file")
 make_hash :: proc(seed: u8) -> blake3.Hash {
-	input := [4]u8{seed, seed ~ 0x5A, seed + 17, 0xA5}
+	input := [4]u8 {seed, seed ~ 0x5A, seed + 17, 0xA5}
 	return blake3.hash(input[:])
 }
 
 @(private = "file")
 make_keypair :: proc(seed_byte: u8) -> (private_seed: ed25519.Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {
-	for index in 0 ..< len(private_seed) {
+	for index in 0..<len(private_seed) {
 		private_seed[index] = seed_byte + u8(index * 11 + 3)
 	}
+
 	return private_seed, ed25519.public_key(private_seed)
 }
 
@@ -49,16 +50,16 @@ make_machine_entry :: proc(
 ) -> (entry: Machine_Entry, signing_priv: ed25519.Seed) {
 	_, machine_id := make_keypair(seed)
 	signing_key, signing_pub := make_keypair(seed + 1)
-	_, transport_pub := make_keypair(seed + 2)
+	_, transport_pub         := make_keypair(seed + 2)
 	entry = Machine_Entry {
-		machine_id           = machine_id,
-		signing_public_key   = signing_pub,
+		machine_id         = machine_id,
+		signing_public_key = signing_pub,
 		transport_public_key = transport_pub,
-		uses                 = {.Calls, .View},
-		tpm_attested         = tpm_attested,
-		state                = state,
-		added_at_ms          = added_at_ms,
-		revoked_at_ms        = revoked_at_ms,
+		uses         = {.Calls, .View},
+		tpm_attested = tpm_attested,
+		state        = state,
+		added_at_ms  = added_at_ms,
+		revoked_at_ms = revoked_at_ms,
 	}
 	return entry, signing_key
 }
@@ -80,7 +81,7 @@ sign_grant :: proc(grant: ^Signed_Grant, signing_priv: ed25519.Seed) {
 
 @(private = "file")
 sign_revocation_list :: proc(list: ^Revocation_List, signing_priv: ed25519.Seed) {
-	sz := revocation_list_signing_bytes_size(list.revoked_count)
+	sz  := revocation_list_signing_bytes_size(list.revoked_count)
 	buf := ([^]u8)(_rt.heap_alloc(sz))[:sz]
 	defer _rt.heap_free(raw_data(buf))
 	written, status := revocation_list_signing_bytes(list, buf)
@@ -96,13 +97,14 @@ sign_revocation_list :: proc(list: ^Revocation_List, signing_priv: ed25519.Seed)
 sha512_matches_core_crypto_across_boundaries :: proc(t: ^testing.T) {
 	lengths := int.[0, 1, 3, 63, 64, 111, 112, 113, 127, 128, 129, 255, 256, 384, 513]
 	buffer: [513]u8
-	for index in 0 ..< len(buffer) {
+
+	for index in 0..<len(buffer) {
 		buffer[index] = u8((index * 37 + 13) & 0xFF)
 	}
 
 	for length in lengths {
-		input := buffer[:length]
-		got := sha512_sum(input)
+		input    := buffer[:length]
+		got      := sha512_sum(input)
 		expected := sha512.hash_bytes(input)
 		testing.expect_value(t, got, expected)
 	}
@@ -112,13 +114,15 @@ sha512_matches_core_crypto_across_boundaries :: proc(t: ^testing.T) {
 	state: Sha512_State
 	sha512_init(&state)
 	offset := 0
-	step := 1
+	step   := 1
+
 	for offset < len(stream_input) {
 		take := min(step, len(stream_input) - offset)
 		sha512_update(&state, stream_input[offset:offset + take])
 		offset += take
-		step = (step * 5 + 3) % 41 + 1
+		step    = (step * 5 + 3) % 41 + 1
 	}
+
 	streamed := sha512_final(&state)
 	testing.expect_value(t, streamed, sha512_sum(stream_input))
 	testing.expect(t, bytes_all_zero(([^]u8)(&state)[:size_of(Sha512_State)]))
@@ -239,7 +243,7 @@ RISTRETTO_TRIAL_REFS := [16]Ristretto_Trial_Ref {
 
 // Bitmask of valid Ristretto255 byte-0 probes (probe = {b0, 0, ..., 0}) per RFC 9496.
 @(private = "file", rodata)
-RISTRETTO_BYTE0_VALID_MASK := [4]u64{0x0011440040500051, 0x1000400100004404, 0x0451000501011400, 0x4000044000015100}
+RISTRETTO_BYTE0_VALID_MASK := [4]u64 {0x0011440040500051, 0x1000400100004404, 0x0451000501011400, 0x4000044000015100}
 
 @(test)
 ristretto255_matches_core_crypto_and_refuses_non_canonical :: proc(t: ^testing.T) {
@@ -257,22 +261,22 @@ ristretto255_matches_core_crypto_and_refuses_non_canonical :: proc(t: ^testing.T
 	testing.expect_value(t, ristretto255_encode(ristretto255_from_uniform_bytes(rfc_a3_v1)), rfc_a3_v1_expected)
 
 	// Cross-verify from_uniform_bytes + encode + decode + scalar_mul against RFC 9496 reference vectors.
-	for trial in 0 ..< 16 {
+	for trial in 0..<16 {
 		uniform: [64]u8
 		switch trial {
 		case 0:
 			// All zeros.
 		case 1:
-			for index in 0 ..< 64 {
+			for index in 0..<64 {
 				uniform[index] = 0xFF
 			}
 		case:
-			seed := [2]u8{u8(trial), u8(trial * 29 + 7)}
+			seed   := [2]u8 {u8(trial), u8(trial * 29 + 7)}
 			uniform = sha512_sum(seed[:])
 		}
 
-		ref := RISTRETTO_TRIAL_REFS[trial]
-		ours := ristretto255_from_uniform_bytes(uniform)
+		ref       := RISTRETTO_TRIAL_REFS[trial]
+		ours      := ristretto255_from_uniform_bytes(uniform)
 		our_bytes := ristretto255_encode(ours)
 		testing.expect_value(t, our_bytes, ref.enc)
 
@@ -284,10 +288,10 @@ ristretto255_matches_core_crypto_and_refuses_non_canonical :: proc(t: ^testing.T
 
 		// Scalar multiplication matches RFC 9496 reference across wide scalars.
 		wide_scalar := sha512_sum(our_bytes[:])
-		our_scalar := ristretto255_scalar_reduce_64(wide_scalar)
+		our_scalar  := ristretto255_scalar_reduce_64(wide_scalar)
 		testing.expect_value(t, our_scalar, ref.sc)
 
-		our_prod := ristretto255_scalar_mul(our_scalar, decoded)
+		our_prod       := ristretto255_scalar_mul(our_scalar, decoded)
 		our_prod_bytes := ristretto255_encode(our_prod)
 		testing.expect_value(t, our_prod_bytes, ref.prod)
 	}
@@ -299,17 +303,17 @@ ristretto255_matches_core_crypto_and_refuses_non_canonical :: proc(t: ^testing.T
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
 	}
-	testing.expect(t, ristretto255_scalar_is_zero([32]u8{}))
+	testing.expect(t, ristretto255_scalar_is_zero([32]u8 {}))
 	testing.expect(t, ristretto255_scalar_is_zero(order_l))
-	l_plus_one := order_l
+	l_plus_one    := order_l
 	l_plus_one[0] += 1
-	reduced_one := ristretto255_scalar_reduce_32(l_plus_one)
-	expected_one := [32]u8{0 = 1}
+	reduced_one   := ristretto255_scalar_reduce_32(l_plus_one)
+	expected_one  := [32]u8 {0 = 1}
 	testing.expect_value(t, reduced_one, expected_one)
 
 	// Invalid / non-canonical encodings covering every RFC 9496 decode refusal branch:
 	// >= p, high bit set, odd s, non-square, negative t (s=2), and y == 0 (s=p-1).
-	invalid_encodings := ([32]u8 ).[
+	invalid_encodings := ([32]u8).[
 		// Non-canonical field element (p = 2^255 - 19).
 		{0xed, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f},
 		// High bit set (non-canonical).
@@ -323,13 +327,14 @@ ristretto255_matches_core_crypto_and_refuses_non_canonical :: proc(t: ^testing.T
 		// y == 0 (s = p - 1 = 2^255 - 20, even and canonical).
 		{0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f},
 	]
+
 	for invalid in invalid_encodings {
 		_, our_ok := ristretto255_decode(invalid)
 		testing.expect(t, !our_ok)
 	}
 
 	// Cross-check decode acceptance/refusal across all 256 values of byte 0.
-	for candidate_byte in 0 ..< 256 {
+	for candidate_byte in 0..<256 {
 		probe: [32]u8
 		probe[0] = u8(candidate_byte)
 		our_point, our_ok := ristretto255_decode(probe)
@@ -347,11 +352,11 @@ ristretto255_matches_core_crypto_and_refuses_non_canonical :: proc(t: ^testing.T
 
 @(test)
 cpace_matching_pairing_code_derives_identical_isk_and_confirms :: proc(t: ^testing.T) {
-	prs := transmute([]u8)string("A7K9-M2P4-Q8R3")
-	channel_id := transmute([]u8)string("tls-exporter-channel-binding-v1")
-	sid := transmute([]u8)string("pairing-session-01")
-	ad_initiator := transmute([]u8)string("machine-a-id-key")
-	ad_responder := transmute([]u8)string("machine-b-id-key")
+	prs        := transmute([]u8) string("A7K9-M2P4-Q8R3")
+	channel_id := transmute([]u8) string("tls-exporter-channel-binding-v1")
+	sid        := transmute([]u8) string("pairing-session-01")
+	ad_initiator := transmute([]u8) string("machine-a-id-key")
+	ad_responder := transmute([]u8) string("machine-b-id-key")
 
 	scalar_a := make_hash(0x11)
 	scalar_b := make_hash(0x22)
@@ -401,10 +406,10 @@ cpace_matching_pairing_code_derives_identical_isk_and_confirms :: proc(t: ^testi
 
 @(test)
 cpace_one_character_wrong_code_fails_confirmation_and_erases_keys :: proc(t: ^testing.T) {
-	prs_a := transmute([]u8)string("A7K9-M2P4-Q8R3")
-	prs_b := transmute([]u8)string("A7K9-M2P4-Q8R4") // One character changed.
-	channel_id := transmute([]u8)string("tls-exporter-channel-binding-v1")
-	sid := transmute([]u8)string("pairing-session-02")
+	prs_a      := transmute([]u8) string("A7K9-M2P4-Q8R3")
+	prs_b      := transmute([]u8) string("A7K9-M2P4-Q8R4") // One character changed.
+	channel_id := transmute([]u8) string("tls-exporter-channel-binding-v1")
+	sid        := transmute([]u8) string("pairing-session-02")
 
 	initiator, responder: Cpace_Session
 	ya, st_a := cpace_start(&initiator, .Initiator, prs_a, channel_id, sid, nil, make_hash(0x31))
@@ -437,17 +442,17 @@ cpace_one_character_wrong_code_fails_confirmation_and_erases_keys :: proc(t: ^te
 
 @(test)
 cpace_mismatched_channel_sid_ad_or_roles_fails_confirmation :: proc(t: ^testing.T) {
-	prs := transmute([]u8)string("B9X2-L4N7")
+	prs := transmute([]u8) string("B9X2-L4N7")
 
 	// 1. Mismatched channel identifier.
 	{
 		a, b: Cpace_Session
-		ya, _ := cpace_start(&a, .Initiator, prs, transmute([]u8)string("channel-A"), transmute([]u8)string("sid"), nil, make_hash(1))
-		yb, _ := cpace_start(&b, .Responder, prs, transmute([]u8)string("channel-B"), transmute([]u8)string("sid"), nil, make_hash(2))
+		ya, _    := cpace_start(&a, .Initiator, prs, transmute([]u8) string("channel-A"), transmute([]u8) string("sid"), nil, make_hash(1))
+		yb, _    := cpace_start(&b, .Responder, prs, transmute([]u8) string("channel-B"), transmute([]u8) string("sid"), nil, make_hash(2))
 		tag_a, _ := cpace_finish(&a, yb, nil)
 		tag_b, _ := cpace_finish(&b, ya, nil)
-		_, st_a := cpace_verify_peer_confirmation(&a, tag_b)
-		_, st_b := cpace_verify_peer_confirmation(&b, tag_a)
+		_, st_a  := cpace_verify_peer_confirmation(&a, tag_b)
+		_, st_b  := cpace_verify_peer_confirmation(&b, tag_a)
 		testing.expect_value(t, st_a, Cpace_Status.Refused_Confirmation_Failed)
 		testing.expect_value(t, st_b, Cpace_Status.Refused_Confirmation_Failed)
 	}
@@ -455,11 +460,11 @@ cpace_mismatched_channel_sid_ad_or_roles_fails_confirmation :: proc(t: ^testing.
 	// 2. Mismatched session identifier.
 	{
 		a, b: Cpace_Session
-		ya, _ := cpace_start(&a, .Initiator, prs, transmute([]u8)string("ch"), transmute([]u8)string("sid-1"), nil, make_hash(3))
-		yb, _ := cpace_start(&b, .Responder, prs, transmute([]u8)string("ch"), transmute([]u8)string("sid-2"), nil, make_hash(4))
+		ya, _    := cpace_start(&a, .Initiator, prs, transmute([]u8) string("ch"), transmute([]u8) string("sid-1"), nil, make_hash(3))
+		yb, _    := cpace_start(&b, .Responder, prs, transmute([]u8) string("ch"), transmute([]u8) string("sid-2"), nil, make_hash(4))
 		tag_a, _ := cpace_finish(&a, yb, nil)
 		tag_b, _ := cpace_finish(&b, ya, nil)
-		_, st_a := cpace_verify_peer_confirmation(&a, tag_b)
+		_, st_a  := cpace_verify_peer_confirmation(&a, tag_b)
 		testing.expect_value(t, st_a, Cpace_Status.Refused_Confirmation_Failed)
 		_, st_b := cpace_verify_peer_confirmation(&b, tag_a)
 		testing.expect_value(t, st_b, Cpace_Status.Refused_Confirmation_Failed)
@@ -468,12 +473,12 @@ cpace_mismatched_channel_sid_ad_or_roles_fails_confirmation :: proc(t: ^testing.
 	// 3. Mismatched associated data.
 	{
 		a, b: Cpace_Session
-		ya, _ := cpace_start(&a, .Initiator, prs, transmute([]u8)string("ch"), transmute([]u8)string("sid"), transmute([]u8)string("ad-a"), make_hash(5))
-		yb, _ := cpace_start(&b, .Responder, prs, transmute([]u8)string("ch"), transmute([]u8)string("sid"), transmute([]u8)string("ad-b"), make_hash(6))
-		tag_a, _ := cpace_finish(&a, yb, transmute([]u8)string("ad-b-tampered"))
-		tag_b, _ := cpace_finish(&b, ya, transmute([]u8)string("ad-a"))
-		_, st_a := cpace_verify_peer_confirmation(&a, tag_b)
-		_, st_b := cpace_verify_peer_confirmation(&b, tag_a)
+		ya, _    := cpace_start(&a, .Initiator, prs, transmute([]u8) string("ch"), transmute([]u8) string("sid"), transmute([]u8) string("ad-a"), make_hash(5))
+		yb, _    := cpace_start(&b, .Responder, prs, transmute([]u8) string("ch"), transmute([]u8) string("sid"), transmute([]u8) string("ad-b"), make_hash(6))
+		tag_a, _ := cpace_finish(&a, yb, transmute([]u8) string("ad-b-tampered"))
+		tag_b, _ := cpace_finish(&b, ya, transmute([]u8) string("ad-a"))
+		_, st_a  := cpace_verify_peer_confirmation(&a, tag_b)
+		_, st_b  := cpace_verify_peer_confirmation(&b, tag_a)
 		testing.expect_value(t, st_a, Cpace_Status.Refused_Confirmation_Failed)
 		testing.expect_value(t, st_b, Cpace_Status.Refused_Confirmation_Failed)
 	}
@@ -481,10 +486,10 @@ cpace_mismatched_channel_sid_ad_or_roles_fails_confirmation :: proc(t: ^testing.
 	// 4. Reflection attack: feeding own confirmation tag back fails because tags are role-separated.
 	{
 		a, b: Cpace_Session
-		ya, _ := cpace_start(&a, .Initiator, prs, transmute([]u8)string("ch"), transmute([]u8)string("sid"), nil, make_hash(7))
-		yb, _ := cpace_start(&b, .Responder, prs, transmute([]u8)string("ch"), transmute([]u8)string("sid"), nil, make_hash(8))
+		ya, _    := cpace_start(&a, .Initiator, prs, transmute([]u8) string("ch"), transmute([]u8) string("sid"), nil, make_hash(7))
+		yb, _    := cpace_start(&b, .Responder, prs, transmute([]u8) string("ch"), transmute([]u8) string("sid"), nil, make_hash(8))
 		tag_a, _ := cpace_finish(&a, yb, nil)
-		_, _ = cpace_finish(&b, ya, nil)
+		_, _      = cpace_finish(&b, ya, nil)
 		_, st_reflected := cpace_verify_peer_confirmation(&a, tag_a)
 		testing.expect_value(t, st_reflected, Cpace_Status.Refused_Confirmation_Failed)
 	}
@@ -493,15 +498,15 @@ cpace_mismatched_channel_sid_ad_or_roles_fails_confirmation :: proc(t: ^testing.
 @(test)
 cpace_refuses_zero_identity_invalid_points_and_edge_inputs :: proc(t: ^testing.T) {
 	session: Cpace_Session
-	prs := transmute([]u8)string("CODE-1234")
+	prs := transmute([]u8) string("CODE-1234")
 	valid_scalar := make_hash(0x44)
 
 	// Nil session.
 	_, st := cpace_start(nil, .Initiator, prs, nil, nil, nil, valid_scalar)
 	testing.expect_value(t, st, Cpace_Status.Refused_Nil_Input)
-	_, st = cpace_finish(nil, [32]u8{}, nil)
+	_, st = cpace_finish(nil, [32]u8 {}, nil)
 	testing.expect_value(t, st, Cpace_Status.Refused_Nil_Input)
-	_, st = cpace_verify_peer_confirmation(nil, [32]u8{})
+	_, st = cpace_verify_peer_confirmation(nil, [32]u8 {})
 	testing.expect_value(t, st, Cpace_Status.Refused_Nil_Input)
 
 	// Invalid role words (0, 3, 255).
@@ -528,7 +533,7 @@ cpace_refuses_zero_identity_invalid_points_and_edge_inputs :: proc(t: ^testing.T
 	testing.expect_value(t, st, Cpace_Status.Refused_Input_Too_Long)
 
 	// Zero scalar and scalar == group order l.
-	_, st = cpace_start(&session, .Initiator, prs, nil, nil, nil, [32]u8{})
+	_, st = cpace_start(&session, .Initiator, prs, nil, nil, nil, [32]u8 {})
 	testing.expect_value(t, st, Cpace_Status.Refused_Zero_Scalar)
 	order_l := [32]u8 {
 		0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58,
@@ -541,15 +546,15 @@ cpace_refuses_zero_identity_invalid_points_and_edge_inputs :: proc(t: ^testing.T
 
 	// Out-of-phase calls.
 	uninit: Cpace_Session
-	_, st = cpace_finish(&uninit, [32]u8{0 = 2}, nil)
+	_, st = cpace_finish(&uninit, [32]u8 {0 = 2}, nil)
 	testing.expect_value(t, st, Cpace_Status.Refused_Bad_Phase)
-	_, st = cpace_verify_peer_confirmation(&uninit, [32]u8{})
+	_, st = cpace_verify_peer_confirmation(&uninit, [32]u8 {})
 	testing.expect_value(t, st, Cpace_Status.Refused_Bad_Phase)
 
 	// Oversized peer_associated_data in cpace_finish refuses, marks Failed, and wipes secret_scalar.
 	_, st = cpace_start(&session, .Initiator, prs, nil, nil, nil, valid_scalar)
 	testing.expect_value(t, st, Cpace_Status.Ok)
-	_, st = cpace_finish(&session, [32]u8{0 = 4}, big_buf[:CPACE_MAX_AD_BYTES + 1])
+	_, st = cpace_finish(&session, [32]u8 {0 = 4}, big_buf[:CPACE_MAX_AD_BYTES + 1])
 	testing.expect_value(t, st, Cpace_Status.Refused_Input_Too_Long)
 	testing.expect_value(t, session.phase, Cpace_Phase.Failed)
 	testing.expect(t, bytes_all_zero(session.secret_scalar[:]))
@@ -557,7 +562,7 @@ cpace_refuses_zero_identity_invalid_points_and_edge_inputs :: proc(t: ^testing.T
 	// Zero / identity peer point refused and secret scalar erased.
 	_, st = cpace_start(&session, .Initiator, prs, nil, nil, nil, valid_scalar)
 	testing.expect_value(t, st, Cpace_Status.Ok)
-	_, st = cpace_finish(&session, [32]u8{}, nil)
+	_, st = cpace_finish(&session, [32]u8 {}, nil)
 	testing.expect_value(t, st, Cpace_Status.Refused_Identity_Point)
 	testing.expect_value(t, session.phase, Cpace_Phase.Failed)
 	testing.expect(t, bytes_all_zero(session.secret_scalar[:]))
@@ -565,8 +570,8 @@ cpace_refuses_zero_identity_invalid_points_and_edge_inputs :: proc(t: ^testing.T
 	// Non-canonical / invalid peer point refused and secret scalar erased.
 	_, st = cpace_start(&session, .Initiator, prs, nil, nil, nil, valid_scalar)
 	testing.expect_value(t, st, Cpace_Status.Ok)
-	invalid_peer := [32]u8{0 = 1} // Odd LSB is never canonical in Ristretto255.
-	_, st = cpace_finish(&session, invalid_peer, nil)
+	invalid_peer := [32]u8 {0 = 1} // Odd LSB is never canonical in Ristretto255.
+	_, st         = cpace_finish(&session, invalid_peer, nil)
 	testing.expect_value(t, st, Cpace_Status.Refused_Invalid_Peer_Point)
 	testing.expect_value(t, session.phase, Cpace_Phase.Failed)
 	testing.expect(t, bytes_all_zero(session.secret_scalar[:]))
@@ -574,9 +579,9 @@ cpace_refuses_zero_identity_invalid_points_and_edge_inputs :: proc(t: ^testing.T
 
 @(test)
 cpace_generator_hashes_channel_identifier_before_session_identifier :: proc(t: ^testing.T) {
-	prs := transmute([]u8)string("PAIR-9876")
-	ci := transmute([]u8)string("channel-binding-alpha")
-	sid := transmute([]u8)string("session-id-beta")
+	prs := transmute([]u8) string("PAIR-9876")
+	ci  := transmute([]u8) string("channel-binding-alpha")
+	sid := transmute([]u8) string("session-id-beta")
 
 	gen_ci_then_sid, st_a := cpace_calculate_generator(prs, ci, sid)
 	testing.expect_value(t, st_a, Cpace_Status.Ok)
@@ -632,8 +637,8 @@ machine_list_valid_sign_update_and_instant_revocation :: proc(t: ^testing.T) {
 
 	list_v1 := Signed_Machine_List {
 		principal_root_public_key = root_pub,
-		sequence_number           = 1,
-		entry_count               = 2,
+		sequence_number = 1,
+		entry_count     = 2,
 	}
 	list_v1.entries[0] = entry_a
 	list_v1.entries[1] = entry_b
@@ -641,7 +646,7 @@ machine_list_valid_sign_update_and_instant_revocation :: proc(t: ^testing.T) {
 
 	state: Signed_Machine_List
 	policy := default_join_policy()
-	st := machine_list_apply_update(&state, false, &list_v1, policy, ed25519_verify_callback)
+	st     := machine_list_apply_update(&state, false, &list_v1, policy, ed25519_verify_callback)
 	testing.expect_value(t, st, Machine_List_Status.Accepted)
 
 	found_a, ok_a := machine_list_find_active_by_machine_id(&state, entry_a.machine_id)
@@ -655,19 +660,21 @@ machine_list_valid_sign_update_and_instant_revocation :: proc(t: ^testing.T) {
 	written, enc_st := machine_list_encode(&state, wire_buf[:])
 	testing.expect_value(t, enc_st, Machine_List_Status.Accepted)
 	decoded, dec_st := machine_list_decode(wire_buf[:written])
+
 	// Each case of the format header: the version 0, one before, one after,
 	// the largest u32, another magic and 11 bytes are refused.
 	for header_case in format_header.Header_Case {
-		changed_buf := wire_buf
+		changed_buf     := wire_buf
 		_, case_refusal := machine_list_decode(format_header.header_case_write(changed_buf[:written], .Machine_List, header_case))
 		testing.expect(t, case_refusal != .Accepted && case_refusal != .Accepted_Without_Tpm_Warning, "Machine_List header case must be refused")
 	}
+
 	testing.expect_value(t, dec_st, Machine_List_Status.Accepted)
 	testing.expect_value(t, machine_list_validate(nil, &decoded, policy, ed25519_verify_callback), Machine_List_Status.Accepted)
 
 	// Machine B is stolen: root key signs seq 2 revoking B without changing principal_root_public_key.
 	list_v2 := list_v1
-	list_v2.sequence_number = 2
+	list_v2.sequence_number  = 2
 	list_v2.entries[1].state = .Revoked
 	list_v2.entries[1].revoked_at_ms = 5_000
 	sign_machine_list(&list_v2, root_priv)
@@ -678,7 +685,7 @@ machine_list_valid_sign_update_and_instant_revocation :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.sequence_number, u64(2))
 
 	// Machine B is revoked immediately; Machine A remains active.
-	_, b_active_id := machine_list_find_active_by_machine_id(&state, entry_b.machine_id)
+	_, b_active_id  := machine_list_find_active_by_machine_id(&state, entry_b.machine_id)
 	_, b_active_sig := machine_list_find_active_by_signing_key(&state, entry_b.signing_public_key)
 	testing.expect(t, !b_active_id)
 	testing.expect(t, !b_active_sig)
@@ -688,15 +695,15 @@ machine_list_valid_sign_update_and_instant_revocation :: proc(t: ^testing.T) {
 
 @(test)
 machine_list_refuses_replay_downgrade_duplicates_and_bad_signatures :: proc(t: ^testing.T) {
-	root_priv, root_pub := make_keypair(0x40)
-	other_priv, other_pub := make_keypair(0x48)
+	root_priv, root_pub     := make_keypair(0x40)
+	other_priv, other_pub   := make_keypair(0x48)
 	entry_a, signing_a_priv := make_machine_entry(0x50, true, .Active, 1_000, 0)
 	entry_b, _ := make_machine_entry(0x60, true, .Active, 2_000, 0)
 
 	list_v5 := Signed_Machine_List {
 		principal_root_public_key = root_pub,
-		sequence_number           = 5,
-		entry_count               = 1,
+		sequence_number = 5,
+		entry_count     = 1,
 	}
 	list_v5.entries[0] = entry_a
 	sign_machine_list(&list_v5, root_priv)
@@ -740,22 +747,22 @@ machine_list_refuses_replay_downgrade_duplicates_and_bad_signatures :: proc(t: ^
 	// Duplicate machine_id, signing_public_key, transport_public_key, and signing_key == root_key.
 	dup_id := list_v5
 	dup_id.sequence_number = 6
-	dup_id.entry_count = 2
-	dup_id.entries[1] = entry_b
+	dup_id.entry_count     = 2
+	dup_id.entries[1]      = entry_b
 	dup_id.entries[1].machine_id = entry_a.machine_id
 	testing.expect_value(t, machine_list_validate(nil, &dup_id, policy, ed25519_verify_callback), Machine_List_Status.Refused_Duplicate_Machine_Id)
 
 	dup_sig := list_v5
 	dup_sig.sequence_number = 6
-	dup_sig.entry_count = 2
-	dup_sig.entries[1] = entry_b
+	dup_sig.entry_count     = 2
+	dup_sig.entries[1]      = entry_b
 	dup_sig.entries[1].signing_public_key = entry_a.signing_public_key
 	testing.expect_value(t, machine_list_validate(nil, &dup_sig, policy, ed25519_verify_callback), Machine_List_Status.Refused_Duplicate_Signing_Key)
 
 	dup_trans := list_v5
 	dup_trans.sequence_number = 6
-	dup_trans.entry_count = 2
-	dup_trans.entries[1] = entry_b
+	dup_trans.entry_count     = 2
+	dup_trans.entries[1]      = entry_b
 	dup_trans.entries[1].transport_public_key = entry_a.transport_public_key
 	testing.expect_value(t, machine_list_validate(nil, &dup_trans, policy, ed25519_verify_callback), Machine_List_Status.Refused_Duplicate_Transport_Key)
 
@@ -786,11 +793,11 @@ machine_list_refuses_replay_downgrade_duplicates_and_bad_signatures :: proc(t: ^
 	bad_ts_active.entries[0].revoked_at_ms = 999
 	testing.expect_value(t, machine_list_validate(nil, &bad_ts_active, policy, ed25519_verify_callback), Machine_List_Status.Refused_Bad_Timestamps)
 	bad_ts_revoked_zero := list_v5
-	bad_ts_revoked_zero.entries[0].state = .Revoked
+	bad_ts_revoked_zero.entries[0].state         = .Revoked
 	bad_ts_revoked_zero.entries[0].revoked_at_ms = 0
 	testing.expect_value(t, machine_list_validate(nil, &bad_ts_revoked_zero, policy, ed25519_verify_callback), Machine_List_Status.Refused_Bad_Timestamps)
 	bad_ts_revoked_before := list_v5
-	bad_ts_revoked_before.entries[0].state = .Revoked
+	bad_ts_revoked_before.entries[0].state         = .Revoked
 	bad_ts_revoked_before.entries[0].revoked_at_ms = 500
 	testing.expect_value(t, machine_list_validate(nil, &bad_ts_revoked_before, policy, ed25519_verify_callback), Machine_List_Status.Refused_Bad_Timestamps)
 
@@ -809,11 +816,11 @@ machine_list_refuses_replay_downgrade_duplicates_and_bad_signatures :: proc(t: ^
 
 	// Wire corruption refusals.
 	wire_buf: [MAX_MACHINE_LIST_WIRE_BYTES]u8
-	written, _ := machine_list_encode(&list_v5, wire_buf[:])
+	written, _   := machine_list_encode(&list_v5, wire_buf[:])
 	_, dec_trunc := machine_list_decode(wire_buf[:written - 1])
 	testing.expect_value(t, dec_trunc, Machine_List_Status.Refused_Malformed_Wire)
-	bad_magic := wire_buf
-	bad_magic[0] = 'X'
+	bad_magic    := wire_buf
+	bad_magic[0]  = 'X'
 	_, dec_magic := machine_list_decode(bad_magic[:written])
 	testing.expect_value(t, dec_magic, Machine_List_Status.Refused_Malformed_Wire)
 	bad_tpm_byte := wire_buf
@@ -829,13 +836,13 @@ machine_list_refuses_replay_downgrade_duplicates_and_bad_signatures :: proc(t: ^
 @(test)
 machine_list_tpm_policy_default_refusal_opt_in_warning_and_revocation :: proc(t: ^testing.T) {
 	root_priv, root_pub := make_keypair(0x70)
-	entry_tpm, _ := make_machine_entry(0x74, true, .Active, 1_000, 0)
-	entry_no_tpm, _ := make_machine_entry(0x78, false, .Active, 2_000, 0)
+	entry_tpm, _        := make_machine_entry(0x74, true, .Active, 1_000, 0)
+	entry_no_tpm, _     := make_machine_entry(0x78, false, .Active, 2_000, 0)
 
 	list_no_tpm := Signed_Machine_List {
 		principal_root_public_key = root_pub,
-		sequence_number           = 1,
-		entry_count               = 2,
+		sequence_number = 1,
+		entry_count     = 2,
 	}
 	list_no_tpm.entries[0] = entry_tpm
 	list_no_tpm.entries[1] = entry_no_tpm
@@ -848,14 +855,14 @@ machine_list_tpm_policy_default_refusal_opt_in_warning_and_revocation :: proc(t:
 	testing.expect_value(t, state.sequence_number, u64(0))
 
 	// Explicit opt-in policy accepts with mandatory warning status.
-	opt_in := Join_Policy{allow_without_tpm = true}
+	opt_in    := Join_Policy {allow_without_tpm = true}
 	st_opt_in := machine_list_apply_update(&state, false, &list_no_tpm, opt_in, ed25519_verify_callback)
 	testing.expect_value(t, st_opt_in, Machine_List_Status.Accepted_Without_Tpm_Warning)
 	testing.expect_value(t, state.sequence_number, u64(1))
 
 	// Revoking the non-TPM machine is accepted cleanly even under the strict default policy.
 	list_revoked := list_no_tpm
-	list_revoked.sequence_number = 2
+	list_revoked.sequence_number  = 2
 	list_revoked.entries[1].state = .Revoked
 	list_revoked.entries[1].revoked_at_ms = 3_000
 	sign_machine_list(&list_revoked, root_priv)
@@ -870,10 +877,10 @@ machine_list_tpm_policy_default_refusal_opt_in_warning_and_revocation :: proc(t:
 
 @(test)
 address_hint_default_off_keyed_tag_and_refusals :: proc(t: ^testing.T) {
-	hint_key := make_hash(0x81)
+	hint_key  := make_hash(0x81)
 	other_key := make_hash(0x82)
-	ipv4_addr := [ADDRESS_HINT_ADDRESS_SIZE]u8{0 = 192, 1 = 168, 2 = 1, 3 = 42}
-	nonce := [ADDRESS_HINT_NONCE_SIZE]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	ipv4_addr := [ADDRESS_HINT_ADDRESS_SIZE]u8 {0 = 192, 1 = 168, 2 = 1, 3 = 42}
+	nonce     := [ADDRESS_HINT_NONCE_SIZE]u8 {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 
 	// Default config is disabled and refuses both build and verify.
 	default_cfg := default_address_hint_config()
@@ -882,7 +889,7 @@ address_hint_default_off_keyed_tag_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, st_disabled, Address_Hint_Status.Refused_Disabled)
 
 	// Enabled build + wire round-trip + verify.
-	enabled_cfg := Address_Hint_Config{enabled = true}
+	enabled_cfg     := Address_Hint_Config {enabled = true}
 	dgram, st_build := address_hint_build(enabled_cfg, hint_key, .IPv4, 4433, ipv4_addr, nonce)
 	testing.expect_value(t, st_build, Address_Hint_Status.Ok)
 	testing.expect_value(t, address_hint_verify(default_cfg, hint_key, &dgram), Address_Hint_Status.Refused_Disabled)
@@ -894,27 +901,29 @@ address_hint_default_off_keyed_tag_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, written, ADDRESS_HINT_WIRE_SIZE)
 
 	// Ensure the hint_key itself never appears anywhere in clear in the wire datagram.
-	for offset in 0 ..= len(wire) - PUBLIC_KEY_SIZE {
+	for offset in 0..=len(wire) - PUBLIC_KEY_SIZE {
 		testing.expect(t, !slices_equal_constant_time(wire[offset:offset + PUBLIC_KEY_SIZE], hint_key[:]))
 	}
 
 	decoded, st_dec := address_hint_decode(wire[:])
+
 	// Each case of the format header: the version 0, one before, one after,
 	// the largest u32, another magic and 11 bytes are refused.
 	for header_case in format_header.Header_Case {
-		changed_buf := wire
+		changed_buf     := wire
 		_, case_refusal := address_hint_decode(format_header.header_case_write(changed_buf[:], .Address_Hint, header_case))
 		testing.expect(t, case_refusal != .Ok, "Address_Hint header case must be refused")
 	}
+
 	testing.expect_value(t, st_dec, Address_Hint_Status.Ok)
 	testing.expect_value(t, address_hint_verify(enabled_cfg, hint_key, &decoded), Address_Hint_Status.Ok)
 
 	// Wrong peer key or 1-bit tamper in tag, nonce, port, or address fails tag check.
 	testing.expect_value(t, address_hint_verify(enabled_cfg, other_key, &decoded), Address_Hint_Status.Refused_Bad_Tag)
-	tampered := decoded
+	tampered         := decoded
 	tampered.tag[31] ~= 0x01
 	testing.expect_value(t, address_hint_verify(enabled_cfg, hint_key, &tampered), Address_Hint_Status.Refused_Bad_Tag)
-	tampered = decoded
+	tampered       = decoded
 	tampered.port += 1
 	testing.expect_value(t, address_hint_verify(enabled_cfg, hint_key, &tampered), Address_Hint_Status.Refused_Bad_Tag)
 	tampered = decoded
@@ -922,27 +931,27 @@ address_hint_default_off_keyed_tag_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, address_hint_verify(enabled_cfg, hint_key, &tampered), Address_Hint_Status.Refused_Bad_Tag)
 
 	// IPv6 succeeds when non-zero.
-	ipv6_addr := [ADDRESS_HINT_ADDRESS_SIZE]u8{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
+	ipv6_addr       := [ADDRESS_HINT_ADDRESS_SIZE]u8 {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
 	v6_dgram, st_v6 := address_hint_build(enabled_cfg, hint_key, .IPv6, 8443, ipv6_addr, nonce)
 	testing.expect_value(t, st_v6, Address_Hint_Status.Ok)
 	testing.expect_value(t, address_hint_verify(enabled_cfg, hint_key, &v6_dgram), Address_Hint_Status.Ok)
 
 	// Edge refusals: zero key, bad family, port 0, zero IPv4, dirty IPv4 pad, zero IPv6, zero nonce, small buffer.
-	_, st := address_hint_build(enabled_cfg, [32]u8{}, .IPv4, 4433, ipv4_addr, nonce)
+	_, st := address_hint_build(enabled_cfg, [32]u8 {}, .IPv4, 4433, ipv4_addr, nonce)
 	testing.expect_value(t, st, Address_Hint_Status.Refused_Zero_Key)
 	_, st = address_hint_build(enabled_cfg, hint_key, Address_Family(0), 4433, ipv4_addr, nonce)
 	testing.expect_value(t, st, Address_Hint_Status.Refused_Bad_Family)
 	_, st = address_hint_build(enabled_cfg, hint_key, .IPv4, 0, ipv4_addr, nonce)
 	testing.expect_value(t, st, Address_Hint_Status.Refused_Bad_Port)
-	_, st = address_hint_build(enabled_cfg, hint_key, .IPv4, 4433, [16]u8{}, nonce)
+	_, st = address_hint_build(enabled_cfg, hint_key, .IPv4, 4433, [16]u8 {}, nonce)
 	testing.expect_value(t, st, Address_Hint_Status.Refused_Bad_Address)
-	dirty_ipv4 := ipv4_addr
+	dirty_ipv4   := ipv4_addr
 	dirty_ipv4[4] = 1
-	_, st = address_hint_build(enabled_cfg, hint_key, .IPv4, 4433, dirty_ipv4, nonce)
+	_, st         = address_hint_build(enabled_cfg, hint_key, .IPv4, 4433, dirty_ipv4, nonce)
 	testing.expect_value(t, st, Address_Hint_Status.Refused_Bad_Address)
-	_, st = address_hint_build(enabled_cfg, hint_key, .IPv6, 4433, [16]u8{}, nonce)
+	_, st = address_hint_build(enabled_cfg, hint_key, .IPv6, 4433, [16]u8 {}, nonce)
 	testing.expect_value(t, st, Address_Hint_Status.Refused_Bad_Address)
-	_, st = address_hint_build(enabled_cfg, hint_key, .IPv4, 4433, ipv4_addr, [16]u8{})
+	_, st = address_hint_build(enabled_cfg, hint_key, .IPv4, 4433, ipv4_addr, [16]u8 {})
 	testing.expect_value(t, st, Address_Hint_Status.Refused_Zero_Nonce)
 
 	small_out: [ADDRESS_HINT_WIRE_SIZE - 1]u8
@@ -958,11 +967,12 @@ address_hint_default_off_keyed_tag_and_refusals :: proc(t: ^testing.T) {
 	// The format header: a changed byte of the magic, version 0, the next
 	// version, the largest u32.
 	for place in (int.[0, format_header.MAGIC_SIZE - 1]) {
-		changed := wire
+		changed        := wire
 		changed[place] ~= 0x20
-		_, st_magic := address_hint_decode(changed[:])
+		_, st_magic    := address_hint_decode(changed[:])
 		testing.expect_value(t, st_magic, Address_Hint_Status.Refused_Malformed_Wire)
 	}
+
 	for version in (u32.[0, format_header.identity(.Address_Hint).version + 1, max(u32)]) {
 		changed := wire
 		byte_order.write_u32_little_endian(changed[:], format_header.VERSION_OFFSET, version)
@@ -978,34 +988,34 @@ address_hint_default_off_keyed_tag_and_refusals :: proc(t: ^testing.T) {
 @(test)
 signed_grant_short_lived_and_long_lived_with_revocation :: proc(t: ^testing.T) {
 	grantor_root_priv, grantor_root_pub := make_keypair(0x90)
-	_, grantee_root_pub := make_keypair(0x94)
+	_, grantee_root_pub  := make_keypair(0x94)
 	_, other_grantee_pub := make_keypair(0x98)
 
 	machine_entry, machine_signing_priv := make_machine_entry(0xA0, true, .Active, 1_000, 0)
 	grantor_list := Signed_Machine_List {
 		principal_root_public_key = grantor_root_pub,
-		sequence_number           = 1,
-		entry_count               = 1,
+		sequence_number = 1,
+		entry_count     = 1,
 	}
 	grantor_list.entries[0] = machine_entry
 	sign_machine_list(&grantor_list, grantor_root_priv)
 
 	store_hash := make_hash(0xB1)
-	issued := u64(10_000)
+	issued     := u64(10_000)
 
 	// 1. Short-lived grant (exact 1-day bound = MAX_SHORT_GRANT_LIFE_MS) needs no revocation list.
 	short_grant := Signed_Grant {
-		grant_serial               = 42,
+		grant_serial = 42,
 		grantor_root_public_key    = grantor_root_pub,
 		grantor_signing_public_key = machine_entry.signing_public_key,
 		serving_machine_id         = machine_entry.machine_id,
 		grantee_root_public_key    = grantee_root_pub,
-		target_kind                = .Store_Object,
-		target_hash                = store_hash,
-		rights                     = {.Read},
-		issued_at_ms               = issued,
-		expires_at_ms              = issued + MAX_SHORT_GRANT_LIFE_MS,
-		revocation_list_epoch      = 0,
+		target_kind   = .Store_Object,
+		target_hash   = store_hash,
+		rights        = {.Read},
+		issued_at_ms  = issued,
+		expires_at_ms = issued + MAX_SHORT_GRANT_LIFE_MS,
+		revocation_list_epoch = 0,
 	}
 	sign_grant(&short_grant, machine_signing_priv)
 
@@ -1021,7 +1031,7 @@ signed_grant_short_lived_and_long_lived_with_revocation :: proc(t: ^testing.T) {
 
 	// 2. Grant exceeding 1 day by even 1 ms without revocation list is refused.
 	over_one_day := short_grant
-	over_one_day.grant_serial = 43
+	over_one_day.grant_serial  = 43
 	over_one_day.expires_at_ms = issued + MAX_SHORT_GRANT_LIFE_MS + 1
 	over_one_day.revocation_list_epoch = 0
 	sign_grant(&over_one_day, machine_signing_priv)
@@ -1029,8 +1039,8 @@ signed_grant_short_lived_and_long_lived_with_revocation :: proc(t: ^testing.T) {
 
 	// 3. Long-lived grant (30 days) with revocation_list_epoch = 2.
 	long_grant := short_grant
-	long_grant.grant_serial = 100
-	long_grant.rights = {.Read, .Write}
+	long_grant.grant_serial  = 100
+	long_grant.rights        = {.Read, .Write}
 	long_grant.expires_at_ms = issued + 30 * MAX_SHORT_GRANT_LIFE_MS
 	long_grant.revocation_list_epoch = 2
 	sign_grant(&long_grant, machine_signing_priv)
@@ -1042,8 +1052,8 @@ signed_grant_short_lived_and_long_lived_with_revocation :: proc(t: ^testing.T) {
 	rev_v1 := Revocation_List {
 		grantor_root_public_key = grantor_root_pub,
 		signer_public_key       = machine_entry.signing_public_key,
-		epoch                   = 1,
-		revoked_count           = 0,
+		epoch         = 1,
+		revoked_count = 0,
 	}
 	sign_revocation_list(&rev_v1, machine_signing_priv)
 	testing.expect_value(t, signed_grant_check(&long_grant, &grantor_list, machine_entry.machine_id, grantee_root_pub, issued + 100, &rev_v1, ed25519_verify_callback), Grant_Check_Status.Refused_Stale_Revocation_List)
@@ -1055,8 +1065,8 @@ signed_grant_short_lived_and_long_lived_with_revocation :: proc(t: ^testing.T) {
 	rev_v2 := Revocation_List {
 		grantor_root_public_key = grantor_root_pub,
 		signer_public_key       = machine_entry.signing_public_key,
-		epoch                   = 2,
-		revoked_count           = 1,
+		epoch         = 2,
+		revoked_count = 1,
 	}
 	rev_v2.revoked_serials[0] = 55
 	sign_revocation_list(&rev_v2, machine_signing_priv)
@@ -1071,8 +1081,8 @@ signed_grant_short_lived_and_long_lived_with_revocation :: proc(t: ^testing.T) {
 	rev_v3 := Revocation_List {
 		grantor_root_public_key = grantor_root_pub,
 		signer_public_key       = machine_entry.signing_public_key,
-		epoch                   = 3,
-		revoked_count           = 3,
+		epoch         = 3,
+		revoked_count = 3,
 	}
 	rev_v3.revoked_serials[0] = 42
 	rev_v3.revoked_serials[1] = 55
@@ -1085,7 +1095,7 @@ signed_grant_short_lived_and_long_lived_with_revocation :: proc(t: ^testing.T) {
 
 	// Revoking the grantor's signing machine invalidates grants signed by that machine immediately.
 	revoked_grantor_list := grantor_list
-	revoked_grantor_list.sequence_number = 2
+	revoked_grantor_list.sequence_number  = 2
 	revoked_grantor_list.entries[0].state = .Revoked
 	revoked_grantor_list.entries[0].revoked_at_ms = 20_000
 	sign_machine_list(&revoked_grantor_list, grantor_root_priv)
@@ -1095,32 +1105,32 @@ signed_grant_short_lived_and_long_lived_with_revocation :: proc(t: ^testing.T) {
 	machine_b, machine_b_signing_priv := make_machine_entry(0xA6, true, .Active, 1_500, 0)
 	two_machine_v1 := Signed_Machine_List {
 		principal_root_public_key = grantor_root_pub,
-		sequence_number           = 1,
-		entry_count               = 2,
+		sequence_number = 1,
+		entry_count     = 2,
 	}
 	two_machine_v1.entries[0] = machine_entry
 	two_machine_v1.entries[1] = machine_b
 	sign_machine_list(&two_machine_v1, grantor_root_priv)
 
 	cross_machine_grant := Signed_Grant {
-		grant_serial               = 200,
+		grant_serial = 200,
 		grantor_root_public_key    = grantor_root_pub,
 		grantor_signing_public_key = machine_b.signing_public_key,
 		serving_machine_id         = machine_entry.machine_id,
 		grantee_root_public_key    = grantee_root_pub,
-		target_kind                = .Store_Object,
-		target_hash                = store_hash,
-		rights                     = {.Read},
-		issued_at_ms               = issued,
-		expires_at_ms              = issued + MAX_SHORT_GRANT_LIFE_MS,
-		revocation_list_epoch      = 0,
+		target_kind   = .Store_Object,
+		target_hash   = store_hash,
+		rights        = {.Read},
+		issued_at_ms  = issued,
+		expires_at_ms = issued + MAX_SHORT_GRANT_LIFE_MS,
+		revocation_list_epoch = 0,
 	}
 	sign_grant(&cross_machine_grant, machine_b_signing_priv)
 	testing.expect_value(t, signed_grant_check(&cross_machine_grant, &two_machine_v1, machine_entry.machine_id, grantee_root_pub, issued + 100, nil, ed25519_verify_callback), Grant_Check_Status.Accepted)
 
 	// Revoke Machine A (serving machine) at seq 2 while Machine B (signer) stays active.
 	two_machine_v2 := two_machine_v1
-	two_machine_v2.sequence_number = 2
+	two_machine_v2.sequence_number  = 2
 	two_machine_v2.entries[0].state = .Revoked
 	two_machine_v2.entries[0].revoked_at_ms = 25_000
 	sign_machine_list(&two_machine_v2, grantor_root_priv)
@@ -1128,7 +1138,7 @@ signed_grant_short_lived_and_long_lived_with_revocation :: proc(t: ^testing.T) {
 
 	// Revoke Machine B (signer) at seq 3 while Machine A stays active -> Refused_Grantor_Key_Not_Active.
 	two_machine_v3 := two_machine_v1
-	two_machine_v3.sequence_number = 3
+	two_machine_v3.sequence_number  = 3
 	two_machine_v3.entries[1].state = .Revoked
 	two_machine_v3.entries[1].revoked_at_ms = 30_000
 	sign_machine_list(&two_machine_v3, grantor_root_priv)
@@ -1136,7 +1146,7 @@ signed_grant_short_lived_and_long_lived_with_revocation :: proc(t: ^testing.T) {
 
 	// Unlisted serving_machine_id is also refused even when grant matches it.
 	_, unlisted_machine_id := make_keypair(0xAC)
-	unlisted_grant := cross_machine_grant
+	unlisted_grant         := cross_machine_grant
 	unlisted_grant.serving_machine_id = unlisted_machine_id
 	sign_grant(&unlisted_grant, machine_b_signing_priv)
 	testing.expect_value(t, signed_grant_check(&unlisted_grant, &two_machine_v1, unlisted_machine_id, grantee_root_pub, issued + 100, nil, ed25519_verify_callback), Grant_Check_Status.Refused_Serving_Machine_Not_Active)
@@ -1150,24 +1160,24 @@ signed_grant_refuses_all_adversarial_inputs :: proc(t: ^testing.T) {
 	machine_entry, machine_signing_priv := make_machine_entry(0xC0, true, .Active, 1_000, 0)
 	grantor_list := Signed_Machine_List {
 		principal_root_public_key = grantor_root_pub,
-		sequence_number           = 1,
-		entry_count               = 1,
+		sequence_number = 1,
+		entry_count     = 1,
 	}
 	grantor_list.entries[0] = machine_entry
 	sign_machine_list(&grantor_list, grantor_root_priv)
 
 	base_grant := Signed_Grant {
-		grant_serial               = 7,
+		grant_serial = 7,
 		grantor_root_public_key    = grantor_root_pub,
 		grantor_signing_public_key = machine_entry.signing_public_key,
 		serving_machine_id         = machine_entry.machine_id,
 		grantee_root_public_key    = grantee_root_pub,
-		target_kind                = .Role_Contract,
-		target_hash                = make_hash(0xC9),
-		rights                     = {.Read},
-		issued_at_ms               = 5_000,
-		expires_at_ms              = 6_000,
-		revocation_list_epoch      = 0,
+		target_kind   = .Role_Contract,
+		target_hash   = make_hash(0xC9),
+		rights        = {.Read},
+		issued_at_ms  = 5_000,
+		expires_at_ms = 6_000,
+		revocation_list_epoch = 0,
 	}
 	sign_grant(&base_grant, machine_signing_priv)
 
@@ -1177,13 +1187,15 @@ signed_grant_refuses_all_adversarial_inputs :: proc(t: ^testing.T) {
 	testing.expect_value(t, enc_st, Grant_Check_Status.Accepted)
 	testing.expect_value(t, written, SIGNED_GRANT_WIRE_SIZE)
 	decoded, dec_st := signed_grant_decode(wire[:])
+
 	// Each case of the format header: the version 0, one before, one after,
 	// the largest u32, another magic and 11 bytes are refused.
 	for header_case in format_header.Header_Case {
-		changed_buf := wire
+		changed_buf     := wire
 		_, case_refusal := signed_grant_decode(format_header.header_case_write(changed_buf[:], .Signed_Grant, header_case))
 		testing.expect(t, case_refusal != .Accepted, "Signed_Grant header case must be refused")
 	}
+
 	testing.expect_value(t, dec_st, Grant_Check_Status.Accepted)
 	testing.expect_value(t, signed_grant_check(&decoded, &grantor_list, machine_entry.machine_id, grantee_root_pub, 5_500, nil, ed25519_verify_callback), Grant_Check_Status.Accepted)
 
@@ -1197,11 +1209,11 @@ signed_grant_refuses_all_adversarial_inputs :: proc(t: ^testing.T) {
 	_, rights_max_ok := share_rights_of_word(max(u64))
 	testing.expect(t, !rights_max_ok)
 
-	bad := base_grant
+	bad       := base_grant
 	bad.rights = {}
 	testing.expect_value(t, signed_grant_check(&bad, &grantor_list, machine_entry.machine_id, grantee_root_pub, 5_500, nil, ed25519_verify_callback), Grant_Check_Status.Refused_Bad_Rights)
 
-	bad = base_grant
+	bad        = base_grant
 	bad.rights = {.Write}
 	testing.expect_value(t, signed_grant_check(&bad, &grantor_list, machine_entry.machine_id, grantee_root_pub, 5_500, nil, ed25519_verify_callback), Grant_Check_Status.Refused_Bad_Rights)
 	bad_wire_write_only := wire
@@ -1229,7 +1241,7 @@ signed_grant_refuses_all_adversarial_inputs :: proc(t: ^testing.T) {
 	testing.expect_value(t, signed_grant_check(&base_grant, &grantor_list, other_machine_id, grantee_root_pub, 5_500, nil, ed25519_verify_callback), Grant_Check_Status.Refused_Wrong_Serving_Machine)
 
 	// Escalating rights without re-signing fails Ed25519 verification.
-	escalated := base_grant
+	escalated       := base_grant
 	escalated.rights = {.Read, .Write}
 	testing.expect_value(t, signed_grant_check(&escalated, &grantor_list, machine_entry.machine_id, grantee_root_pub, 5_500, nil, ed25519_verify_callback), Grant_Check_Status.Refused_Invalid_Signature)
 
@@ -1237,8 +1249,8 @@ signed_grant_refuses_all_adversarial_inputs :: proc(t: ^testing.T) {
 	bad_rev := Revocation_List {
 		grantor_root_public_key = grantor_root_pub,
 		signer_public_key       = machine_entry.signing_public_key,
-		epoch                   = 1,
-		revoked_count           = 2,
+		epoch         = 1,
+		revoked_count = 2,
 	}
 	bad_rev.revoked_serials[0] = 20
 	bad_rev.revoked_serials[1] = 10
@@ -1251,8 +1263,8 @@ signed_grant_refuses_all_adversarial_inputs :: proc(t: ^testing.T) {
 	testing.expect_value(t, revocation_list_validate(&grantor_list, nil, &bad_rev, ed25519_verify_callback), Revocation_List_Status.Refused_Too_Many_Entries)
 
 	// Malformed wire grant refusals.
-	bad_wire := wire
-	bad_wire[12] = 99
+	bad_wire       := wire
+	bad_wire[12]    = 99
 	_, st_bad_kind := signed_grant_decode(bad_wire[:])
 	testing.expect_value(t, st_bad_kind, Grant_Check_Status.Refused_Bad_Target_Kind)
 	bad_wire = wire
@@ -1270,25 +1282,25 @@ signed_grant_refuses_all_adversarial_inputs :: proc(t: ^testing.T) {
 @(test)
 sync_wire_roundtrip_and_strict_refusals :: proc(t: ^testing.T) {
 	store_id := make_hash(0xD1)
-	base_h := make_hash(0xD2)
-	head_1 := make_hash(0xD3)
-	head_2 := make_hash(0xD4)
-	payload := transmute([]u8)string("versioned store blob content")
-	blob_h := blake3.hash(payload)
+	base_h   := make_hash(0xD2)
+	head_1   := make_hash(0xD3)
+	head_2   := make_hash(0xD4)
+	payload  := transmute([]u8) string("versioned store blob content")
+	blob_h   := blake3.hash(payload)
 
 	frame_buf: [2048]u8
 
 	// 1. Heads_Offer round-trip.
 	offer := Sync_Frame {
-		kind             = .Heads_Offer,
-		store_id         = store_id,
+		kind     = .Heads_Offer,
+		store_id = store_id,
 		has_common_base  = true,
 		common_base_hash = base_h,
 		head_count       = 2,
 	}
 	offer.heads[0] = head_1
 	offer.heads[1] = head_2
-	written, ref := sync_frame_encode(&offer, frame_buf[:])
+	written, ref  := sync_frame_encode(&offer, frame_buf[:])
 	testing.expect_value(t, ref, Sync_Wire_Refusal.None)
 	dec_offer, dec_ref := sync_frame_decode(frame_buf[:written])
 	testing.expect_value(t, dec_ref, Sync_Wire_Refusal.None)
@@ -1303,7 +1315,7 @@ sync_wire_roundtrip_and_strict_refusals :: proc(t: ^testing.T) {
 		want_count = 1,
 	}
 	want.want_hashes[0] = blob_h
-	written, ref = sync_frame_encode(&want, frame_buf[:])
+	written, ref        = sync_frame_encode(&want, frame_buf[:])
 	testing.expect_value(t, ref, Sync_Wire_Refusal.None)
 	dec_want, dec_want_ref := sync_frame_decode(frame_buf[:written])
 	testing.expect_value(t, dec_want_ref, Sync_Wire_Refusal.None)
@@ -1311,11 +1323,11 @@ sync_wire_roundtrip_and_strict_refusals :: proc(t: ^testing.T) {
 
 	// 3. Send_Object round-trip.
 	send := Sync_Frame {
-		kind               = .Send_Object,
-		store_id           = store_id,
-		object_hash        = blob_h,
-		object_kind        = .Blob,
-		payload            = payload,
+		kind        = .Send_Object,
+		store_id    = store_id,
+		object_hash = blob_h,
+		object_kind = .Blob,
+		payload     = payload,
 		object_total_bytes = u64(len(payload)),
 	}
 	written, ref = sync_frame_encode(&send, frame_buf[:])
@@ -1327,8 +1339,8 @@ sync_wire_roundtrip_and_strict_refusals :: proc(t: ^testing.T) {
 
 	// 4. Sync_Ack round-trip.
 	ack := Sync_Frame {
-		kind                 = .Sync_Ack,
-		store_id             = store_id,
+		kind     = .Sync_Ack,
+		store_id = store_id,
 		acked_head_hash      = head_1,
 		new_common_base_hash = head_1,
 	}
@@ -1340,20 +1352,22 @@ sync_wire_roundtrip_and_strict_refusals :: proc(t: ^testing.T) {
 
 	// 5. Sync_Refusal round-trip.
 	refusal_frame := Sync_Frame {
-		kind           = .Sync_Refusal,
-		store_id       = store_id,
+		kind     = .Sync_Refusal,
+		store_id = store_id,
 		refusal_reason = .Revoked,
 	}
 	written, ref = sync_frame_encode(&refusal_frame, frame_buf[:])
 	testing.expect_value(t, ref, Sync_Wire_Refusal.None)
 	dec_refusal, dec_refusal_err := sync_frame_decode(frame_buf[:written])
+
 	// Each case of the format header: the version 0, one before, one after,
 	// the largest u32, another magic and 11 bytes are refused.
 	for header_case in format_header.Header_Case {
-		changed_buf := frame_buf
+		changed_buf     := frame_buf
 		_, case_refusal := sync_frame_decode(format_header.header_case_write(changed_buf[:written], .Store_Sync_Message, header_case))
 		testing.expect(t, case_refusal != .None, "Store_Sync_Message header case must be refused")
 	}
+
 	testing.expect_value(t, dec_refusal_err, Sync_Wire_Refusal.None)
 	testing.expect_value(t, dec_refusal.refusal_reason, Sync_Refusal_Reason.Revoked)
 
@@ -1363,9 +1377,9 @@ sync_wire_roundtrip_and_strict_refusals :: proc(t: ^testing.T) {
 	_, err = sync_frame_decode(frame_buf[:written + 1])
 	testing.expect_value(t, err, Sync_Wire_Refusal.Trailing_Bytes)
 
-	bad_frame := frame_buf
+	bad_frame   := frame_buf
 	bad_frame[0] = 'Z'
-	_, err = sync_frame_decode(bad_frame[:written])
+	_, err       = sync_frame_decode(bad_frame[:written])
 	testing.expect_value(t, err, Sync_Wire_Refusal.Bad_Magic)
 
 	for version in (u32.[0, format_header.identity(.Store_Sync_Message).version + 1, max(u32)]) {
@@ -1375,14 +1389,14 @@ sync_wire_roundtrip_and_strict_refusals :: proc(t: ^testing.T) {
 		testing.expect_value(t, err, Sync_Wire_Refusal.Unsupported_Version)
 	}
 
-	bad_frame = frame_buf
+	bad_frame     = frame_buf
 	bad_frame[12] = 0
-	_, err = sync_frame_decode(bad_frame[:written])
+	_, err        = sync_frame_decode(bad_frame[:written])
 	testing.expect_value(t, err, Sync_Wire_Refusal.Bad_Frame_Kind)
 
-	bad_frame = frame_buf
+	bad_frame     = frame_buf
 	bad_frame[13] = 1
-	_, err = sync_frame_decode(bad_frame[:written])
+	_, err        = sync_frame_decode(bad_frame[:written])
 	testing.expect_value(t, err, Sync_Wire_Refusal.Reserved_Nonzero)
 
 	bad_frame = frame_buf
@@ -1391,10 +1405,10 @@ sync_wire_roundtrip_and_strict_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, Sync_Wire_Refusal.Bad_Refusal_Reason)
 
 	// Duplicate heads in Heads_Offer refused; output buffer untouched.
-	dup_offer := offer
+	dup_offer         := offer
 	dup_offer.heads[1] = head_1
 	sentinel: [16]u8
-	sentinel[0] = 0x55
+	sentinel[0]     = 0x55
 	w_dup, dup_ref := sync_frame_encode(&dup_offer, sentinel[:])
 	testing.expect_value(t, dup_ref, Sync_Wire_Refusal.Duplicate_Hash)
 	testing.expect_value(t, w_dup, 0)
@@ -1419,8 +1433,8 @@ sync_wire_roundtrip_and_strict_refusals :: proc(t: ^testing.T) {
 @(test)
 sync_three_way_reconcile_fast_forward_conflict_fork_and_session :: proc(t: ^testing.T) {
 	store_id := make_hash(0xE0)
-	base_h := make_hash(0xE1)
-	local_h := make_hash(0xE2)
+	base_h   := make_hash(0xE1)
+	local_h  := make_hash(0xE2)
 	remote_h := make_hash(0xE3)
 
 	// 1. Already up to date.
@@ -1490,7 +1504,7 @@ sync_three_way_reconcile_fast_forward_conflict_fork_and_session :: proc(t: ^test
 	testing.expect_value(t, h_both, local_h)
 
 	dec_conf_a, h_conf_a, cv_a := reconcile_object(base_h, local_h, remote_h)
-	dec_conf_b, h_conf_b, _ := reconcile_object(base_h, remote_h, local_h)
+	dec_conf_b, h_conf_b, _    := reconcile_object(base_h, remote_h, local_h)
 	testing.expect_value(t, dec_conf_a, Object_Merge_Decision.Conflict_Keep_Both)
 	testing.expect_value(t, dec_conf_b, Object_Merge_Decision.Conflict_Keep_Both)
 	testing.expect_value(t, cv_a.base_hash, base_h)
@@ -1500,10 +1514,10 @@ sync_three_way_reconcile_fast_forward_conflict_fork_and_session :: proc(t: ^test
 
 	// 8. Full Sync_Session receiving a Blob, a canonical Tree, and a domain-separated Version_Node,
 	// refusing kind confusion and corruption without losing verified progress.
-	blob_payload := transmute([]u8)string("note paragraph from laptop")
-	blob_hash := blake3.hash(blob_payload)
-	version_payload := transmute([]u8)string("note paragraph from laptop") // Same bytes, distinct domain hash.
-	version_hash := version_node_hash(version_payload)
+	blob_payload    := transmute([]u8) string("note paragraph from laptop")
+	blob_hash       := blake3.hash(blob_payload)
+	version_payload := transmute([]u8) string("note paragraph from laptop") // Same bytes, distinct domain hash.
+	version_hash    := version_node_hash(version_payload)
 	testing.expect(t, !keys_equal_constant_time(blob_hash, version_hash))
 	testing.expect(t, sync_object_verify(.Blob, blob_hash, blob_payload))
 	testing.expect(t, !sync_object_verify(.Version_Node, blob_hash, blob_payload))
@@ -1512,7 +1526,7 @@ sync_three_way_reconcile_fast_forward_conflict_fork_and_session :: proc(t: ^test
 
 	tree_entry, entry_ref := tree_hash.tree_entry_make(.Object, "note.txt", blob_hash)
 	testing.expect_value(t, entry_ref, tree_hash.Tree_Refusal.None)
-	tree_entries := [1]tree_hash.Tree_Entry{tree_entry}
+	tree_entries := [1]tree_hash.Tree_Entry {tree_entry}
 	tree_buf: [256]u8
 	tree_len, tree_enc_ref := tree_hash.tree_encode(tree_entries[:], tree_buf[:])
 	testing.expect_value(t, tree_enc_ref, tree_hash.Tree_Refusal.None)
@@ -1535,11 +1549,11 @@ sync_three_way_reconcile_fast_forward_conflict_fork_and_session :: proc(t: ^test
 	copy(corrupt_payload[:], blob_payload)
 	corrupt_payload[0] ~= 0x01
 	bad_send := Sync_Frame {
-		kind               = .Send_Object,
-		store_id           = store_id,
-		object_hash        = blob_hash,
-		object_kind        = .Blob,
-		payload            = corrupt_payload[:],
+		kind        = .Send_Object,
+		store_id    = store_id,
+		object_hash = blob_hash,
+		object_kind = .Blob,
+		payload     = corrupt_payload[:],
 		object_total_bytes = u64(len(corrupt_payload[:])),
 	}
 	reason, recv_ok := sync_session_receive_object(&session, &bad_send, sync_assembly[:])
@@ -1550,11 +1564,11 @@ sync_three_way_reconcile_fast_forward_conflict_fork_and_session :: proc(t: ^test
 
 	// Kind confusion: a Blob masquerading as a Version_Node (and vice versa) is refused.
 	blob_as_version := Sync_Frame {
-		kind               = .Send_Object,
-		store_id           = store_id,
-		object_hash        = blob_hash,
-		object_kind        = .Version_Node,
-		payload            = blob_payload,
+		kind        = .Send_Object,
+		store_id    = store_id,
+		object_hash = blob_hash,
+		object_kind = .Version_Node,
+		payload     = blob_payload,
 		object_total_bytes = u64(len(blob_payload)),
 	}
 	reason, recv_ok = sync_session_receive_object(&session, &blob_as_version, sync_assembly[:])
@@ -1563,11 +1577,11 @@ sync_three_way_reconcile_fast_forward_conflict_fork_and_session :: proc(t: ^test
 	testing.expect_value(t, session.received_mask, u64(0))
 
 	version_as_blob := Sync_Frame {
-		kind               = .Send_Object,
-		store_id           = store_id,
-		object_hash        = version_hash,
-		object_kind        = .Blob,
-		payload            = version_payload,
+		kind        = .Send_Object,
+		store_id    = store_id,
+		object_hash = version_hash,
+		object_kind = .Blob,
+		payload     = version_payload,
 		object_total_bytes = u64(len(version_payload)),
 	}
 	reason, recv_ok = sync_session_receive_object(&session, &version_as_blob, sync_assembly[:])
@@ -1576,20 +1590,20 @@ sync_three_way_reconcile_fast_forward_conflict_fork_and_session :: proc(t: ^test
 	testing.expect_value(t, session.received_mask, u64(0))
 
 	// Wrong store ID refused with Unknown_Store.
-	wrong_store := bad_send
+	wrong_store         := bad_send
 	wrong_store.store_id = make_hash(0xFF)
-	wrong_store.payload = blob_payload
-	reason, recv_ok = sync_session_receive_object(&session, &wrong_store, sync_assembly[:])
+	wrong_store.payload  = blob_payload
+	reason, recv_ok      = sync_session_receive_object(&session, &wrong_store, sync_assembly[:])
 	testing.expect(t, !recv_ok)
 	testing.expect_value(t, reason, Sync_Refusal_Reason.Unknown_Store)
 
 	// Valid blob accepted.
 	good_blob := Sync_Frame {
-		kind               = .Send_Object,
-		store_id           = store_id,
-		object_hash        = blob_hash,
-		object_kind        = .Blob,
-		payload            = blob_payload,
+		kind        = .Send_Object,
+		store_id    = store_id,
+		object_hash = blob_hash,
+		object_kind = .Blob,
+		payload     = blob_payload,
 		object_total_bytes = u64(len(blob_payload)),
 	}
 	_, recv_ok = sync_session_receive_object(&session, &good_blob, sync_assembly[:])
@@ -1603,11 +1617,11 @@ sync_three_way_reconcile_fast_forward_conflict_fork_and_session :: proc(t: ^test
 
 	// Valid canonical tree accepted while version node is still pending.
 	good_tree := Sync_Frame {
-		kind               = .Send_Object,
-		store_id           = store_id,
-		object_hash        = computed_tree_hash,
-		object_kind        = .Tree,
-		payload            = tree_bytes,
+		kind        = .Send_Object,
+		store_id    = store_id,
+		object_hash = computed_tree_hash,
+		object_kind = .Tree,
+		payload     = tree_bytes,
 		object_total_bytes = u64(len(tree_bytes)),
 	}
 	_, recv_ok = sync_session_receive_object(&session, &good_tree, sync_assembly[:])
@@ -1616,11 +1630,11 @@ sync_three_way_reconcile_fast_forward_conflict_fork_and_session :: proc(t: ^test
 
 	// Valid domain-separated Version_Node completes the session and reconciles into the conflict fork.
 	good_version := Sync_Frame {
-		kind               = .Send_Object,
-		store_id           = store_id,
-		object_hash        = version_hash,
-		object_kind        = .Version_Node,
-		payload            = version_payload,
+		kind        = .Send_Object,
+		store_id    = store_id,
+		object_hash = version_hash,
+		object_kind = .Version_Node,
+		payload     = version_payload,
 		object_total_bytes = u64(len(version_payload)),
 	}
 	_, recv_ok = sync_session_receive_object(&session, &good_version, sync_assembly[:])
@@ -1635,13 +1649,13 @@ sync_three_way_reconcile_fast_forward_conflict_fork_and_session :: proc(t: ^test
 mm_sync_piece :: proc(store_id, hash: blake3.Hash, blob: []u8, offset: int) -> Sync_Frame {
 	end := min(offset + SYNC_CHUNK_BYTES, len(blob))
 	return Sync_Frame {
-		kind               = .Send_Object,
-		store_id           = store_id,
-		object_hash        = hash,
-		object_kind        = .Blob,
+		kind        = .Send_Object,
+		store_id    = store_id,
+		object_hash = hash,
+		object_kind = .Blob,
 		object_total_bytes = u64(len(blob)),
 		chunk_offset       = u64(offset),
-		payload            = blob[offset:end],
+		payload = blob[offset:end],
 	}
 }
 
@@ -1654,49 +1668,52 @@ sync_object_of_200_kibibytes_crosses_in_pieces :: proc(t: ^testing.T) {
 	SIZE :: 200 * 1024
 	blob := ([^]u8)(_rt.heap_alloc(SIZE))[:SIZE]
 	defer _rt.heap_free(raw_data(blob))
-	for index in 0 ..< SIZE {
+
+	for index in 0..<SIZE {
 		blob[index] = u8(index * 13 + index / 509)
 	}
-	hash := blake3.hash(blob)
-	store_id := blake3.hash(transmute([]u8)string("store of a large note"))
-	missing := [1]Expected_Sync_Object{{kind = .Blob, hash = hash}}
-	b1 := [1]u8{1}
-	b2 := [1]u8{2}
+
+	hash     := blake3.hash(blob)
+	store_id := blake3.hash(transmute([]u8) string("store of a large note"))
+	missing  := [1]Expected_Sync_Object {{kind = .Blob, hash = hash}}
+	b1       := [1]u8 {1}
+	b2       := [1]u8 {2}
 	local_h, remote_h := blake3.hash(b1[:]), blake3.hash(b2[:])
 	assembly := ([^]u8)(_rt.heap_alloc(SIZE))[:SIZE]
 	defer _rt.heap_free(raw_data(assembly))
 	wire_size := MAX_SYNC_BODY_BYTES + SYNC_FRAME_HEADER_SIZE
-	wire := ([^]u8)(_rt.heap_alloc(wire_size))[:wire_size]
+	wire      := ([^]u8)(_rt.heap_alloc(wire_size))[:wire_size]
 	defer _rt.heap_free(raw_data(wire))
 
 	// The border: a piece past the bound of a frame, a piece past the size,
 	// an offset past the size, an empty piece of an object that is not empty.
-	too_big := mm_sync_piece(store_id, hash, blob, 0)
+	too_big        := mm_sync_piece(store_id, hash, blob, 0)
 	too_big.payload = blob[:SYNC_CHUNK_BYTES + 1]
-	_, refusal := sync_frame_encoded_size(&too_big)
+	_, refusal     := sync_frame_encoded_size(&too_big)
 	testing.expect_value(t, refusal, Sync_Wire_Refusal.Too_Large)
-	past := mm_sync_piece(store_id, hash, blob, SIZE - 10)
+	past        := mm_sync_piece(store_id, hash, blob, SIZE - 10)
 	past.payload = blob[SIZE - 10 - 5:SIZE - 5 + 1]
-	_, refusal = sync_frame_encoded_size(&past)
+	_, refusal   = sync_frame_encoded_size(&past)
 	testing.expect_value(t, refusal, Sync_Wire_Refusal.Bad_Count)
-	empty := mm_sync_piece(store_id, hash, blob, 0)
+	empty        := mm_sync_piece(store_id, hash, blob, 0)
 	empty.payload = nil
-	_, refusal = sync_frame_encoded_size(&empty)
+	_, refusal    = sync_frame_encoded_size(&empty)
 	testing.expect_value(t, refusal, Sync_Wire_Refusal.Bad_Count)
 
 	session, begin_ok := sync_session_begin_receive(store_id, false, {}, local_h, remote_h, missing[:])
 	testing.expect(t, begin_ok)
 	// An object larger than the buffer of the receiver.
-	first := mm_sync_piece(store_id, hash, blob, 0)
+	first      := mm_sync_piece(store_id, hash, blob, 0)
 	reason, ok := sync_session_receive_object(&session, &first, assembly[:SIZE - 1])
 	testing.expect(t, !ok && reason == .Object_Too_Large)
 	// A piece that is not the first starts nothing.
-	second := mm_sync_piece(store_id, hash, blob, SYNC_CHUNK_BYTES)
+	second    := mm_sync_piece(store_id, hash, blob, SYNC_CHUNK_BYTES)
 	reason, ok = sync_session_receive_object(&session, &second, assembly)
 	testing.expect(t, !ok && reason == .Protocol_Error)
 	// The pieces in order, each one encoded and decoded, with one byte
 	// changed in the third: the whole object is refused at its end.
 	pieces := 0
+
 	for offset := 0; offset < SIZE; offset += SYNC_CHUNK_BYTES {
 		frame := mm_sync_piece(store_id, hash, blob, offset)
 		written, encode_refusal := sync_frame_encode(&frame, wire)
@@ -1709,28 +1726,31 @@ sync_object_of_200_kibibytes_crosses_in_pieces :: proc(t: ^testing.T) {
 		testing.expect_value(t, decoded.chunk_offset, u64(offset))
 		testing.expect_value(t, decoded.object_total_bytes, u64(SIZE))
 		reason, ok = sync_session_receive_object(&session, &decoded, assembly)
-		pieces += 1
+		pieces    += 1
 		if offset + SYNC_CHUNK_BYTES < SIZE {
 			testing.expect(t, ok)
 		} else {
 			testing.expect(t, !ok && reason == .Hash_Mismatch)
 		}
 	}
+
 	testing.expect_value(t, pieces, 4)
 	testing.expect_value(t, session.state, Sync_Session_State.Waiting_Objects)
 	// A piece out of order in the middle ends the object.
 	frame := mm_sync_piece(store_id, hash, blob, 0)
-	_, ok = sync_session_receive_object(&session, &frame, assembly)
+	_, ok  = sync_session_receive_object(&session, &frame, assembly)
 	testing.expect(t, ok)
-	frame = mm_sync_piece(store_id, hash, blob, 2 * SYNC_CHUNK_BYTES)
+	frame      = mm_sync_piece(store_id, hash, blob, 2 * SYNC_CHUNK_BYTES)
 	reason, ok = sync_session_receive_object(&session, &frame, assembly)
 	testing.expect(t, !ok && reason == .Protocol_Error)
+
 	// The true pieces: the object is received, and the session reconciles.
 	for offset := 0; offset < SIZE; offset += SYNC_CHUNK_BYTES {
 		frame = mm_sync_piece(store_id, hash, blob, offset)
 		_, ok = sync_session_receive_object(&session, &frame, assembly)
 		testing.expect(t, ok)
 	}
+
 	testing.expect_value(t, session.state, Sync_Session_State.Reconciled)
 	testing.expect(t, string(assembly) == string(blob))
 }
@@ -1746,17 +1766,17 @@ mm_make_long_grant :: proc(
 	priv: ed25519.Seed,
 ) -> Signed_Grant {
 	g := Signed_Grant {
-		grant_serial               = serial,
+		grant_serial = serial,
 		grantor_root_public_key    = grantor_root,
 		grantor_signing_public_key = entry.signing_public_key,
 		serving_machine_id         = entry.machine_id,
 		grantee_root_public_key    = grantee,
-		target_kind                = .Store_Object,
-		target_hash                = make_hash(0xE1),
-		rights                     = {.Read},
-		issued_at_ms               = issued_at,
-		expires_at_ms              = issued_at + 10 * MAX_SHORT_GRANT_LIFE_MS,
-		revocation_list_epoch      = epoch,
+		target_kind   = .Store_Object,
+		target_hash   = make_hash(0xE1),
+		rights        = {.Read},
+		issued_at_ms  = issued_at,
+		expires_at_ms = issued_at + 10 * MAX_SHORT_GRANT_LIFE_MS,
+		revocation_list_epoch = epoch,
 	}
 	sign_grant(&g, priv)
 	return g
@@ -1769,8 +1789,8 @@ revocation_list_crosses_inline_tier_and_fails_closed :: proc(t: ^testing.T) {
 	machine_entry, machine_signing_priv := make_machine_entry(0xD8, true, .Active, 1_000, 0)
 	grantor_list := Signed_Machine_List {
 		principal_root_public_key = grantor_root_pub,
-		sequence_number           = 1,
-		entry_count               = 1,
+		sequence_number = 1,
+		entry_count     = 1,
 	}
 	grantor_list.entries[0] = machine_entry
 	sign_machine_list(&grantor_list, grantor_root_priv)
@@ -1781,12 +1801,14 @@ revocation_list_crosses_inline_tier_and_fails_closed :: proc(t: ^testing.T) {
 	rev_64 := Revocation_List {
 		grantor_root_public_key = grantor_root_pub,
 		signer_public_key       = machine_entry.signing_public_key,
-		epoch                   = 1,
-		revoked_count           = INLINE_REVOKED_GRANTS,
+		epoch         = 1,
+		revoked_count = INLINE_REVOKED_GRANTS,
 	}
-	for i in 0 ..< INLINE_REVOKED_GRANTS {
+
+	for i in 0..<INLINE_REVOKED_GRANTS {
 		rev_64.revoked_serials[i] = u64(i + 1)
 	}
+
 	sign_revocation_list(&rev_64, machine_signing_priv)
 	testing.expect_value(t, revocation_list_validate(&grantor_list, nil, &rev_64, ed25519_verify_callback), Revocation_List_Status.Accepted)
 	testing.expect_value(t, rev_64.slow_tier_uses, u64(0))
@@ -1798,8 +1820,8 @@ revocation_list_crosses_inline_tier_and_fails_closed :: proc(t: ^testing.T) {
 	rev_65_no_ext := Revocation_List {
 		grantor_root_public_key = grantor_root_pub,
 		signer_public_key       = machine_entry.signing_public_key,
-		epoch                   = 2,
-		revoked_count           = INLINE_REVOKED_GRANTS + 1,
+		epoch         = 2,
+		revoked_count = INLINE_REVOKED_GRANTS + 1,
 	}
 	testing.expect_value(t, revocation_list_validate(&grantor_list, &rev_64, &rev_65_no_ext, ed25519_verify_callback), Revocation_List_Status.Refused_Too_Many_Entries)
 
@@ -1808,20 +1830,22 @@ revocation_list_crosses_inline_tier_and_fails_closed :: proc(t: ^testing.T) {
 	//    - signed_grant_check without scratch fails closed (Refused_Bad_Revocation_List)
 	//    - exact scratch succeeds, increments slow_tier_uses, revokes #65, accepts #66.
 	serials_65: [INLINE_REVOKED_GRANTS + 1]u64
-	for i in 0 ..< len(serials_65) {
+
+	for i in 0..<len(serials_65) {
 		serials_65[i] = u64(i + 1)
 	}
+
 	rev_65 := Revocation_List {
 		grantor_root_public_key = grantor_root_pub,
 		signer_public_key       = machine_entry.signing_public_key,
-		epoch                   = 2,
-		revoked_count           = u16(len(serials_65)),
-		external_serials        = serials_65[:],
+		epoch         = 2,
+		revoked_count = u16(len(serials_65)),
+		external_serials = serials_65[:],
 	}
 	sign_revocation_list(&rev_65, machine_signing_priv)
 
 	required_65 := revocation_list_signing_bytes_size(rev_65.revoked_count)
-	scratch_65 := ([^]u8)(_rt.heap_alloc(required_65))[:required_65]
+	scratch_65  := ([^]u8)(_rt.heap_alloc(required_65))[:required_65]
 	defer _rt.heap_free(raw_data(scratch_65))
 
 	testing.expect_value(t, revocation_list_validate(&grantor_list, &rev_64, &rev_65, ed25519_verify_callback), Revocation_List_Status.Refused_Buffer_Too_Small)
@@ -1839,18 +1863,20 @@ revocation_list_crosses_inline_tier_and_fails_closed :: proc(t: ^testing.T) {
 	// 4. Larger tier (256 revocations): validates cleanly, refuses unsorted/duplicate/zero serial past 64,
 	//    and refused apply_update leaves state unchanged.
 	serials_256: [256]u64
-	for i in 0 ..< len(serials_256) {
+
+	for i in 0..<len(serials_256) {
 		serials_256[i] = u64((i + 1) * 10)
 	}
+
 	rev_256 := Revocation_List {
 		grantor_root_public_key = grantor_root_pub,
 		signer_public_key       = machine_entry.signing_public_key,
-		epoch                   = 3,
-		revoked_count           = 256,
-		external_serials        = serials_256[:],
+		epoch         = 3,
+		revoked_count = 256,
+		external_serials = serials_256[:],
 	}
 	sign_revocation_list(&rev_256, machine_signing_priv)
-	req_256 := revocation_list_signing_bytes_size(256)
+	req_256     := revocation_list_signing_bytes_size(256)
 	scratch_256 := ([^]u8)(_rt.heap_alloc(req_256))[:req_256]
 	defer _rt.heap_free(raw_data(scratch_256))
 
@@ -1863,7 +1889,7 @@ revocation_list_crosses_inline_tier_and_fails_closed :: proc(t: ^testing.T) {
 	testing.expect(t, !revocation_list_contains_serial(&state, 2555))
 
 	// A second slow-tier update preserves and increments cumulative slow_tier_uses on state.
-	rev_256_next := rev_256
+	rev_256_next      := rev_256
 	rev_256_next.epoch = 4
 	rev_256_next.slow_tier_uses = 0
 	sign_revocation_list(&rev_256_next, machine_signing_priv)
@@ -1872,10 +1898,10 @@ revocation_list_crosses_inline_tier_and_fails_closed :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.slow_tier_uses, u64(2))
 
 	// Unsorted entry at index 200 refused, leaving state unchanged.
-	bad_serials := serials_256
+	bad_serials     := serials_256
 	bad_serials[200] = bad_serials[199]
-	bad_rev := rev_256
-	bad_rev.epoch = 5
+	bad_rev         := rev_256
+	bad_rev.epoch    = 5
 	bad_rev.external_serials = bad_serials[:]
 	testing.expect_value(t, revocation_list_apply_update(&grantor_list, &state, true, &bad_rev, ed25519_verify_callback, nil, scratch_256), Revocation_List_Status.Refused_Not_Strictly_Sorted)
 	testing.expect_value(t, state.epoch, u64(4))
@@ -1887,7 +1913,7 @@ revocation_list_crosses_inline_tier_and_fails_closed :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.epoch, u64(4))
 
 	// External slice shorter than revoked_count refused.
-	short_rev := rev_256
+	short_rev      := rev_256
 	short_rev.epoch = 5
 	short_rev.external_serials = serials_256[:255]
 	testing.expect_value(t, revocation_list_apply_update(&grantor_list, &state, true, &short_rev, ed25519_verify_callback, nil, scratch_256), Revocation_List_Status.Refused_Too_Many_Entries)

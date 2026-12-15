@@ -15,7 +15,7 @@ op :: #import "modus:contract/operation"
 // process_slot_named gives the slot of the process that runs with a name,
 // or 0.
 process_slot_named :: proc "contextless" (report: op.System_Report, name: string) -> u64 {
-	for slot in u64(1) ..< report.process_slots {
+	for slot in u64(1)..<report.process_slots {
 		process: op.Process_Report
 		if _, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process)); status != .Succeeded {
 			continue
@@ -24,6 +24,7 @@ process_slot_named :: proc "contextless" (report: op.System_Report, name: string
 			return slot
 		}
 	}
+
 	return 0
 }
 
@@ -56,6 +57,7 @@ work_command :: proc "contextless" (arguments: []Value) -> Value {
 	table := made_table("Service_Work", columns[:]) or {
 		return fail("work: the line has no room for the description")
 	}
+
 	for &sandbox in sandboxes {
 		// A service with no process handle has no connection now: the
 		// next call makes one.
@@ -63,7 +65,7 @@ work_command :: proc "contextless" (arguments: []Value) -> Value {
 			continue
 		}
 		work := work_budget.work_row_unaccounted()
-		row := made_row(&table)
+		row  := made_row(&table)
 		made_text(&table, row, 0, sandbox.name)
 		made_text(&table, row, 1, work_budget.work_row_state_text(work))
 		made_integer(&table, row, 2, i64(work.pages_charged))
@@ -71,5 +73,6 @@ work_command :: proc "contextless" (arguments: []Value) -> Value {
 		made_integer(&table, row, 4, i64(work.processor_microseconds))
 		made_integer(&table, row, 5, i64(work.step_debt_microseconds))
 	}
+
 	return made_value(&table, "work")
 }

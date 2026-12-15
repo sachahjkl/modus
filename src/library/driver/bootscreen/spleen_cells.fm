@@ -24,7 +24,7 @@ Spleen_Size :: enum u8 {
 // The width of the cell of each size: the height is twice the width.
 @(rodata)
 spleen_size_widths := [Spleen_Size]int {
-	.Cells_8x16  = graphics.CELL_WIDTH,
+	.Cells_8x16 = graphics.CELL_WIDTH,
 	.Cells_12x24 = SPLEEN_12X24_WIDTH,
 	.Cells_16x32 = SPLEEN_16X32_WIDTH,
 	.Cells_32x64 = SPLEEN_32X64_WIDTH,
@@ -47,6 +47,7 @@ spleen_form_of :: proc "contextless" (cell_width: int) -> (form: Spleen_Form, ok
 			return {size = size, factor = 1}, true
 		}
 	}
+
 	if cell_width > graphics.CELL_WIDTH && cell_width % graphics.CELL_WIDTH == 0 {
 		return {size = .Cells_8x16, factor = cell_width / graphics.CELL_WIDTH}, true
 	}
@@ -62,15 +63,16 @@ spleen_text_draw :: proc "contextless" (canvas: graphics.Canvas, x, y: int, char
 	form := spleen_form_of(cell_width) or {
 		return
 	}
-	bytes := transmute([]u8)characters
+	bytes     := transmute([]u8) characters
 	at, place := x, 0
+
 	for place < len(bytes) {
 		character, length, _ := text_encoding.character_decode(bytes, place)
 		if at < canvas.width && at + cell_width > 0 {
 			spleen_character_draw(canvas, at, y, character, color, form)
 		}
 		place += length
-		at += cell_width
+		at    += cell_width
 	}
 }
 
@@ -107,7 +109,8 @@ spleen_rows_draw :: proc "contextless" (canvas: graphics.Canvas, x, y: int, rows
 		if line < 0 || line >= canvas.height || bits == 0 {
 			continue
 		}
-		for column in 0 ..< width {
+
+		for column in 0..<width {
 			pixel_x := x + column
 			if bits << uint(column) & 0x8000 != 0 && pixel_x >= 0 && pixel_x < canvas.width {
 				canvas.pixels[line * canvas.stride + pixel_x] = color
@@ -125,7 +128,8 @@ spleen_wide_rows_draw :: proc "contextless" (canvas: graphics.Canvas, x, y: int,
 		if line < 0 || line >= canvas.height || bits == 0 {
 			continue
 		}
-		for column in 0 ..< width {
+
+		for column in 0..<width {
 			pixel_x := x + column
 			if bits << uint(column) & 0x8000_0000 != 0 && pixel_x >= 0 && pixel_x < canvas.width {
 				canvas.pixels[line * canvas.stride + pixel_x] = color

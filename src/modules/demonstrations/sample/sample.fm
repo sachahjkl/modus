@@ -89,7 +89,7 @@ bytes_of :: proc "contextless" (memory: system.Handle, flags: op.Map_Flags, argu
 			// own arguments.
 			error^ = refusal
 			error.operation = 0
-			error.argument = refusal.argument == MEMORY_MAP_ARGUMENT_MEMORY ? argument : 0
+			error.argument  = refusal.argument == MEMORY_MAP_ARGUMENT_MEMORY ?argument: 0
 			if refusal.kind == i64(errors.Kind.None) {
 				error^ = errors.error_make(.Refused, .Kernel_Status, found = i64(status))
 			}
@@ -107,14 +107,16 @@ bytes_of :: proc "contextless" (memory: system.Handle, flags: op.Map_Flags, argu
 // The handle is lent for this call only: the module cannot keep it. The value is taken modulo 256. When the
 // kernel refuses the map, the result is the outcome of the refusal with the error record of the kernel for the argument memory.
 @(export, link_name = "fill")
-fill :: proc "c" (memory: system.Lent({.Read, .Write}), value: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, result_value: i64) {
+fill :: proc "c" (memory: system.Lent({ .Read, .Write }), value: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, result_value: i64) {
 	bytes, mapped := bytes_of(memory.handle, {.Write}, 1, error)
 	if mapped != .Succeeded {
 		return mapped, 0
 	}
+
 	for &b in bytes {
 		b = u8(value)
 	}
+
 	system.memory_unmap(raw_data(bytes))
 	return .Succeeded, i64(len(bytes))
 }
@@ -124,15 +126,17 @@ fill :: proc "c" (memory: system.Lent({.Read, .Write}), value: i64, error: ^erro
 //
 // When the kernel refuses the map, the result is the outcome of the refusal with the error record of the kernel for the argument memory.
 @(export, link_name = "total")
-total :: proc "c" (memory: system.Lent({.Read}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+total :: proc "c" (memory: system.Lent({ .Read }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	bytes, mapped := bytes_of(memory.handle, {}, 1, error)
 	if mapped != .Succeeded {
 		return mapped, 0
 	}
 	sum: i64
+
 	for b in bytes {
 		sum += i64(b)
 	}
+
 	system.memory_unmap(raw_data(bytes))
 	return .Succeeded, sum
 }
@@ -165,7 +169,7 @@ span_total :: proc "c" (span: ^Span, error: ^errors.Error_Record) -> (outcome: c
 // The handle has the right Read only, as the description says, so the kernel refuses the map with Write. The
 // result 0 means that the lent handle had more rights than its description.
 @(export, link_name = "spoil")
-spoil :: proc "c" (memory: system.Lent({.Read})) -> i64 {
+spoil :: proc "c" (memory: system.Lent({ .Read })) -> i64 {
 	address, status := system.memory_map(memory.handle, {.Write})
 	if status == .Succeeded {
 		// The map took the handle, so the kernel gives its size.
@@ -189,12 +193,13 @@ Reading :: struct {
 // readings gives a table of `count` readings: sensor n, time n, value 10 * (n + 1). The result is a Table of the readings that fit in the memory of the caller, and its count is `count`.
 @(export, link_name = "readings")
 readings :: proc "c" (count: i64, result: ^[]Reading) -> i64 {
-	for number in 0 ..< max(count, 0) {
+	for number in 0..<max(count, 0) {
 		if int(number) < len(result) {
-			value := 10 * (number + 1)
+			value         := 10 * (number + 1)
 			result[number] = {sensor = number, time = number, value = value, minimum = value, maximum = value}
 		}
 	}
+
 	return max(count, 0)
 }
 
@@ -202,9 +207,11 @@ readings :: proc "c" (count: i64, result: ^[]Reading) -> i64 {
 @(export, link_name = "sum_values")
 sum_values :: proc "c" (readings: ^system.Table_To_Read(Reading)) -> i64 {
 	sum: i64
+
 	for reading in system.table_records(readings) {
 		sum += reading.value
 	}
+
 	return sum
 }
 
@@ -212,10 +219,11 @@ sum_values :: proc "c" (readings: ^system.Table_To_Read(Reading)) -> i64 {
 @(export, link_name = "scale_values")
 scale_values :: proc "c" (readings: ^system.Table_To_Change(Reading), factor: i64) -> i64 {
 	for &reading in system.table_changed_records(readings) {
-		reading.value *= factor
+		reading.value   *= factor
 		reading.minimum *= factor
 		reading.maximum *= factor
 	}
+
 	return i64(readings.count)
 }
 
@@ -223,11 +231,13 @@ scale_values :: proc "c" (readings: ^system.Table_To_Change(Reading), factor: i6
 @(export, link_name = "append_readings")
 append_readings :: proc "c" (count: i64, first_value: i64, readings: ^system.Table_To_Append(Reading)) -> i64 {
 	written: i64
-	for number in 0 ..< max(count, 0) {
-		value := first_value + number
-		reading := Reading{sensor = i64(readings.count), time = number, value = value, minimum = value, maximum = value}
-		written += system.table_append(readings, reading) ? 1 : 0
+
+	for number in 0..<max(count, 0) {
+		value   := first_value + number
+		reading := Reading {sensor = i64(readings.count), time = number, value = value, minimum = value, maximum = value}
+		written += system.table_append(readings, reading) ?1: 0
 	}
+
 	return written
 }
 
@@ -243,6 +253,7 @@ Word :: struct {
 @(export, link_name = "sum_words")
 sum_words :: proc "c" (words: ^system.Table_To_Change(Word), text: ^system.Bytes_To_Read, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	total: i64
+
 	for &word, number in system.table_changed_records(words) {
 		// The rule of an export (docs/MODULE_CONTRACT.md): it copies a
 		// record before it checks it, and uses only the copy. In an
@@ -250,19 +261,22 @@ sum_words :: proc "c" (words: ^system.Table_To_Change(Word), text: ^system.Bytes
 		// thread of the caller can change during the call. One volatile
 		// load: the compiler cannot read the record a second time.
 		copied := intrinsics.volatile_load(&word)
-		end := u64(copied.start) + u64(copied.count)
+		end    := u64(copied.start) + u64(copied.count)
 		if end > text.count {
 			// The words before this one hold their sums in the table of the
 			// caller.
-			return call_outcome.fail(error, number > 0 ? .Stopped_After_A_Partial_Change : .Argument_Refused, .Out_Of_Range, .Bytes, 1, i64(end), i64(text.count), i64(number + 1))
+			return call_outcome.fail(error, number > 0 ? .Stopped_After_A_Partial_Change: .Argument_Refused, .Out_Of_Range, .Bytes, 1, i64(end), i64(text.count), i64(number + 1))
 		}
 		sum: i64
+
 		for b in text.bytes[copied.start:end] {
 			sum += i64(b)
 		}
+
 		word.sum = sum
-		total += sum
+		total   += sum
 	}
+
 	return .Succeeded, total
 }
 
@@ -270,12 +284,14 @@ sum_words :: proc "c" (words: ^system.Table_To_Change(Word), text: ^system.Bytes
 @(export, link_name = "upper_case")
 upper_case :: proc "c" (text: ^system.Bytes_To_Change) -> i64 {
 	changed: i64
+
 	for &b in text.bytes[:text.count] {
 		if b >= 'a' && b <= 'z' {
-			b -= 'a' - 'A'
+			b       -= 'a' - 'A'
 			changed += 1
 		}
 	}
+
 	return changed
 }
 
@@ -289,17 +305,19 @@ scale_values_up_to :: proc "c" (readings: ^system.Table_To_Change(Reading), fact
 		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .None, 2, factor, 1)
 	}
 	changed := false
+
 	for &reading in system.table_changed_records(readings) {
 		// The record is copied before it is checked: in an isolated call it
 		// is in the call region, which the caller can change during the call.
 		copied := intrinsics.volatile_load(&reading)
 		if copied.value > largest_value / factor {
 			// A change that happened is never hidden behind a refusal.
-			return call_outcome.fail(error, call_outcome.outcome_passed_on(.Argument_Refused, changed), .Bad_Value, .None, 2, factor, copied.value > 0 ? largest_value / copied.value : 0)
+			return call_outcome.fail(error, call_outcome.outcome_passed_on(.Argument_Refused, changed), .Bad_Value, .None, 2, factor, copied.value > 0 ?largest_value / copied.value: 0)
 		}
 		changed = true
 		reading = {sensor = copied.sensor, time = copied.time, value = copied.value * factor, minimum = copied.minimum * factor, maximum = copied.maximum * factor}
 	}
+
 	return .Succeeded, i64(readings.count)
 }
 
@@ -318,9 +336,11 @@ weigh :: proc "c" (first, second, third, fourth, fifth, sixth, seventh, eighth: 
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 9, i64(len(text)), WEIGH_LABEL_LIMIT)
 	}
 	sum := first + 2 * second + 3 * third + 4 * fourth + 5 * fifth + 6 * sixth + 7 * seventh + 8 * eighth
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		sum += i64(text[index])
 	}
+
 	return .Succeeded, sum
 }
 
@@ -331,13 +351,14 @@ weigh :: proc "c" (first, second, third, fourth, fifth, sixth, seventh, eighth: 
 // ring" and stops with `Refused`. It writes "sample: serves its exports",
 // then waits for calls and runs them for ever. It has no window.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	service, ok := system.service_open(ctx)
 	if !ok {
-		system.log_fact(.Info, No_Service_Ring{})
+		system.log_fact(.Info, No_Service_Ring {})
 		system.stop(.Refused)
 	}
-	system.log_fact(.Info, Serving{})
+	system.log_fact(.Info, Serving {})
+
 	for {
 		wait: system.Wait
 		system.service_wait(&wait, &service)

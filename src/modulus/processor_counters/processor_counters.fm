@@ -18,9 +18,9 @@
 // event n.
 Event :: enum u32 {
 	Instructions_Retired = 0,
-	Cycles               = 1,
-	Cache_Misses         = 2,
-	Branch_Misses        = 3,
+	Cycles        = 1,
+	Cache_Misses  = 2,
+	Branch_Misses = 3,
 }
 
 // The count of the events, and of the general counters that the kernel uses.
@@ -62,56 +62,56 @@ AMD_FAMILY_ZEN :: u32(0x17)
 @(rodata)
 INTEL_EVENTS := [Event]u64 {
 	.Instructions_Retired = 0x00C0,
-	.Cycles               = 0x003C, // Core cycles, not halted.
-	.Cache_Misses         = 0x412E, // Misses of the last level cache.
-	.Branch_Misses        = 0x00C5, // Branches mispredicted, retired.
+	.Cycles = 0x003C, // Core cycles, not halted.
+	.Cache_Misses = 0x412E, // Misses of the last level cache.
+	.Branch_Misses = 0x00C5, // Branches mispredicted, retired.
 }
 
 @(rodata)
 AMD_EVENTS := [Event]u64 {
 	.Instructions_Retired = 0x00C0,
-	.Cycles               = 0x0076, // Cycles, not halted.
-	.Cache_Misses         = 0x0964, // Misses of the L2 cache, from the data cache and the instruction cache.
-	.Branch_Misses        = 0x00C3, // Branches mispredicted, retired.
+	.Cycles = 0x0076, // Cycles, not halted.
+	.Cache_Misses = 0x0964, // Misses of the L2 cache, from the data cache and the instruction cache.
+	.Branch_Misses = 0x00C3, // Branches mispredicted, retired.
 }
 
 // The bit of EBX of the Intel leaf 0xA that says that an event is absent.
 @(rodata)
 INTEL_EVENT_ABSENT_BITS := [Event]u32 {
 	.Instructions_Retired = 1,
-	.Cycles               = 0,
-	.Cache_Misses         = 4,
-	.Branch_Misses        = 6,
+	.Cycles = 0,
+	.Cache_Misses = 4,
+	.Branch_Misses = 6,
 }
 
 // The values of CPUID that the plan reads. The kernel fills each one that
 // its highest leaf allows, and leaves the others 0.
 Identification :: struct {
 	vendor_b, vendor_c, vendor_d: u32, // The vendor string of leaf 0.
-	highest_leaf:                 u32, // EAX of leaf 0.
-	signature:                    u32, // EAX of leaf 1: the family and the model.
-	intel_monitoring_a:           u32, // EAX of leaf 0xA.
-	intel_monitoring_b:           u32, // EBX of leaf 0xA.
-	highest_extended_leaf:        u32, // EAX of leaf 0x80000000.
-	extended_features_c:          u32, // ECX of leaf 0x80000001.
-	amd_monitoring_a:             u32, // EAX of leaf 0x80000022.
-	amd_monitoring_b:             u32, // EBX of leaf 0x80000022.
+	highest_leaf: u32, // EAX of leaf 0.
+	signature:    u32, // EAX of leaf 1: the family and the model.
+	intel_monitoring_a:    u32, // EAX of leaf 0xA.
+	intel_monitoring_b:    u32, // EBX of leaf 0xA.
+	highest_extended_leaf: u32, // EAX of leaf 0x80000000.
+	extended_features_c:   u32, // ECX of leaf 0x80000001.
+	amd_monitoring_a:      u32, // EAX of leaf 0x80000022.
+	amd_monitoring_b:      u32, // EBX of leaf 0x80000022.
 }
 
 // Why a machine has no plan, for the line of the boot.
 Absence :: enum u8 {
-	None                     = 0, // A plan.
-	Unknown_Vendor           = 1, // Neither "GenuineIntel" nor "AuthenticAMD".
-	Intel_No_Monitoring      = 2, // No leaf 0xA, or its version 0.
-	Intel_Too_Few_Counters   = 3, // Fewer than EVENT_COUNT general counters.
-	Intel_Event_Absent       = 4, // Leaf 0xA says that one of the four events is absent.
-	Amd_No_Core_Extension    = 5, // No core counter extension.
-	Amd_Family_Before_Zen    = 6, // A family before 0x17: other event numbers.
+	None = 0, // A plan.
+	Unknown_Vendor         = 1, // Neither "GenuineIntel" nor "AuthenticAMD".
+	Intel_No_Monitoring    = 2, // No leaf 0xA, or its version 0.
+	Intel_Too_Few_Counters = 3, // Fewer than EVENT_COUNT general counters.
+	Intel_Event_Absent     = 4, // Leaf 0xA says that one of the four events is absent.
+	Amd_No_Core_Extension  = 5, // No core counter extension.
+	Amd_Family_Before_Zen  = 6, // A family before 0x17: other event numbers.
 	// The outcomes of the trial of the registers (trial_step_outcome). Each
 	// one names the register of the step that failed.
-	Register_Refused         = 7, // The processor refused an access with a protection fault.
-	Counter_In_Use           = 8, // A select was on: another user counts with its counter.
-	Counter_Not_Kept         = 9, // A counter did not give back the value that the kernel wrote.
+	Register_Refused = 7, // The processor refused an access with a protection fault.
+	Counter_In_Use   = 8, // A select was on: another user counts with its counter.
+	Counter_Not_Kept = 9, // A counter did not give back the value that the kernel wrote.
 }
 
 // The text of each absence, after "none that the kernel uses: ". The text
@@ -119,16 +119,16 @@ Absence :: enum u8 {
 // writes after it.
 @(rodata)
 ABSENCE_TEXTS := [Absence]string {
-	.None                   = "",
-	.Unknown_Vendor         = "the vendor is not Intel or AMD",
-	.Intel_No_Monitoring    = "Intel with no architectural performance monitoring",
+	.None = "",
+	.Unknown_Vendor = "the vendor is not Intel or AMD",
+	.Intel_No_Monitoring = "Intel with no architectural performance monitoring",
 	.Intel_Too_Few_Counters = "Intel with fewer than 4 general counters",
-	.Intel_Event_Absent     = "Intel, and CPUID leaf 0xA says that one of the four events is absent",
-	.Amd_No_Core_Extension  = "AMD with no core counter extension",
-	.Amd_Family_Before_Zen  = "AMD before the family 0x17 (Zen)",
-	.Register_Refused       = "CPUID lists the counters, and the processor refused a trial access with a protection fault, to the register",
-	.Counter_In_Use         = "a counter was on before the kernel: another user counts with it, at the select register",
-	.Counter_Not_Kept       = "a counter did not give back the value that the kernel wrote, at the register",
+	.Intel_Event_Absent = "Intel, and CPUID leaf 0xA says that one of the four events is absent",
+	.Amd_No_Core_Extension = "AMD with no core counter extension",
+	.Amd_Family_Before_Zen = "AMD before the family 0x17 (Zen)",
+	.Register_Refused = "CPUID lists the counters, and the processor refused a trial access with a protection fault, to the register",
+	.Counter_In_Use = "a counter was on before the kernel: another user counts with it, at the select register",
+	.Counter_Not_Kept = "a counter did not give back the value that the kernel wrote, at the register",
 }
 
 // absence_names_a_register says if the line of an absence names a register:
@@ -142,12 +142,12 @@ absence_names_a_register :: proc "contextless" (absence: Absence) -> bool {
 // control register with the bits that turn on the counters 0 to 3, or 0
 // when the processor has none.
 Plan :: struct {
-	vendor:                Vendor,
-	select_registers:      [Event]u32,
-	counter_registers:     [Event]u32,
-	select_values:         [Event]u64,
-	global_control:        u32,
-	global_control_value:  u64,
+	vendor: Vendor,
+	select_registers:     [Event]u32,
+	counter_registers:    [Event]u32,
+	select_values:        [Event]u64,
+	global_control:       u32,
+	global_control_value: u64,
 }
 
 // The bits of a global control register for the counters 0 to 3.
@@ -192,18 +192,22 @@ plan_of_identification :: proc "contextless" (identification: Identification) ->
 		}
 		// The length of the vector of EBX: an event past it is absent.
 		length := identification.intel_monitoring_a >> 24 & 0xFF
+
 		for event in Event {
 			bit := INTEL_EVENT_ABSENT_BITS[event]
 			if bit >= length || identification.intel_monitoring_b & (u32(1) << bit) != 0 {
 				return {}, .Intel_Event_Absent
 			}
 		}
+
 		plan.vendor = .Intel
+
 		for event in Event {
-			plan.select_registers[event] = INTEL_EVENT_SELECT_FIRST + u32(event)
+			plan.select_registers[event]  = INTEL_EVENT_SELECT_FIRST + u32(event)
 			plan.counter_registers[event] = INTEL_COUNTER_FIRST + u32(event)
-			plan.select_values[event] = INTEL_EVENTS[event] | SELECT_USER_MODE | SELECT_ENABLE
+			plan.select_values[event]     = INTEL_EVENTS[event] | SELECT_USER_MODE | SELECT_ENABLE
 		}
+
 		if version >= 2 {
 			plan.global_control, plan.global_control_value = INTEL_GLOBAL_CONTROL, GLOBAL_CONTROL_FOUR_COUNTERS
 		}
@@ -216,11 +220,13 @@ plan_of_identification :: proc "contextless" (identification: Identification) ->
 			return {}, .Amd_Family_Before_Zen
 		}
 		plan.vendor = .Amd
+
 		for event in Event {
-			plan.select_registers[event] = AMD_EVENT_SELECT_FIRST + AMD_REGISTER_STEP * u32(event)
+			plan.select_registers[event]  = AMD_EVENT_SELECT_FIRST + AMD_REGISTER_STEP * u32(event)
 			plan.counter_registers[event] = AMD_COUNTER_FIRST + AMD_REGISTER_STEP * u32(event)
-			plan.select_values[event] = AMD_EVENTS[event] | SELECT_USER_MODE | SELECT_ENABLE
+			plan.select_values[event]     = AMD_EVENTS[event] | SELECT_USER_MODE | SELECT_ENABLE
 		}
+
 		// The global control exists only with the monitoring version 2, and
 		// a bit past the counters of the processor is reserved.
 		version_2 := identification.highest_extended_leaf >= AMD_MONITORING_LEAF && identification.amd_monitoring_a & 1 != 0
@@ -246,9 +252,9 @@ TRIAL_COUNTER_VALUE :: u64(0xABCD)
 
 Trial_Step_Kind :: enum u8 {
 	Read_Select_Off = 0, // Read a select: Enable must be clear, else another user counts with it.
-	Write           = 1, // Write the value.
-	Read_Back       = 2, // Read the register: it must give the value.
-	Add_Bits        = 3, // Read the register, then write it with the bits of the value added.
+	Write     = 1, // Write the value.
+	Read_Back = 2, // Read the register: it must give the value.
+	Add_Bits  = 3, // Read the register, then write it with the bits of the value added.
 }
 
 // One access of the trial to one register.
@@ -272,10 +278,12 @@ trial_steps_of_plan :: proc "contextless" (plan: Plan) -> (steps: [TRIAL_STEP_CA
 	if plan.vendor == .None {
 		return
 	}
+
 	for event in Event {
 		steps[count] = {.Read_Select_Off, plan.select_registers[event], 0}
-		count += 1
+		count       += 1
 	}
+
 	for event in Event {
 		steps[count + 0] = {.Write, plan.counter_registers[event], TRIAL_COUNTER_VALUE}
 		steps[count + 1] = {.Read_Back, plan.counter_registers[event], TRIAL_COUNTER_VALUE}
@@ -284,9 +292,10 @@ trial_steps_of_plan :: proc "contextless" (plan: Plan) -> (steps: [TRIAL_STEP_CA
 		steps[count + 4] = {.Write, plan.select_registers[event], 0}
 		count += 5
 	}
+
 	if plan.global_control != 0 {
 		steps[count] = {.Add_Bits, plan.global_control, plan.global_control_value}
-		count += 1
+		count       += 1
 	}
 	return
 }

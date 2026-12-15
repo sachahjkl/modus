@@ -17,11 +17,13 @@
 @(private = "file")
 index_write :: proc "contextless" () -> bool {
 	index: [PAGE_CAPACITY * web.PAGE_INDEX_ENTRY_SIZE]u8
+
 	for &item, place in pages {
 		if item.used {
 			copy(index[place * web.PAGE_INDEX_ENTRY_SIZE:][:web.PAGE_INDEX_ENTRY_SIZE - 1], page_name(place))
 		}
 	}
+
 	_, status := storage.write(&store_client, storage.ROOT, PAGE_INDEX_NAME, ([^]u8)(&index)[:size_of(index)])
 	return status == .Ok
 }
@@ -74,7 +76,7 @@ put :: proc "c" (name: ^string, text: ^string, error: ^errors.Error_Record) -> (
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1, i64(len(name^)), PAGE_NAME_LIMIT)
 	}
 	if ok, bad := web.page_name_valid(string(name_copy[:name_length])); !ok {
-		return call_outcome.fail(error, .Argument_Refused, .Bad_Byte, .Bytes, 1, i64(max(bad, 0)), 0, bad >= 0 ? i64(name_copy[bad]) : 0)
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Byte, .Bytes, 1, i64(max(bad, 0)), 0, bad >= 0 ?i64(name_copy[bad]): 0)
 	}
 	if len(text^) > PAGE_SIZE_LIMIT {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2, i64(len(text^)), PAGE_SIZE_LIMIT)
@@ -82,7 +84,7 @@ put :: proc "c" (name: ^string, text: ^string, error: ^errors.Error_Record) -> (
 	if !store_connected {
 		return call_outcome.fail(error, .Callee_Unavailable, .Refused, .Store)
 	}
-	key := string(name_copy[:name_length])
+	key   := string(name_copy[:name_length])
 	place := page_find(key)
 	if place < 0 {
 		for &item, index in pages {
@@ -100,12 +102,12 @@ put :: proc "c" (name: ^string, text: ^string, error: ^errors.Error_Record) -> (
 	// served changes only when the store took it.
 	length := copy(page_staging[:PAGE_SIZE_LIMIT], text^)
 	if _, status := storage.write(&store_client, storage.ROOT, key, page_staging[:length]); status != .Ok {
-		system.log_fact(.Info, Page_Refused{page = page_field(key)})
+		system.log_fact(.Info, Page_Refused {page = page_field(key)})
 		return call_outcome.fail(error, .Callee_Unavailable, .Refused, .Store, 0, 0, 0, i64(status))
 	}
 	was_used := pages[place].used
 	// A page that changes keeps its count of answers.
-	served := was_used ? pages[place].served : 0
+	served := was_used ?pages[place].served: 0
 	copy(page_memory[place * PAGE_SIZE_LIMIT:][:PAGE_SIZE_LIMIT], page_staging[:length])
 	pages[place] = {length = length, used = true, name_length = name_length, served = served, generation = page_generation_new()}
 	copy(pages[place].name[:], key)
@@ -113,12 +115,12 @@ put :: proc "c" (name: ^string, text: ^string, error: ^errors.Error_Record) -> (
 		// The index does not name the page: the page goes out again, so
 		// that the store and what is served stay the same.
 		pages[place] = {generation = page_generation_new()}
-		arguments := [2]isolated.Argument{{integer = u64(storage.ROOT)}, {text = name_copy[:name_length]}}
+		arguments   := [2]isolated.Argument {{integer = u64(storage.ROOT)}, {text = name_copy[:name_length]}}
 		storage.call(&store_client, "remove", arguments[:])
-		system.log_fact(.Info, Index_Refused{page = page_field(key)})
+		system.log_fact(.Info, Index_Refused {page = page_field(key)})
 		return call_outcome.fail(error, .Callee_Unavailable, .Refused, .Store)
 	}
-	system.log_fact(.Info, Page_Stored{page_size = value_kinds.Size_In_Bytes(length), page = page_field(key)})
+	system.log_fact(.Info, Page_Stored {page_size = value_kinds.Size_In_Bytes(length), page = page_field(key)})
 	return .Succeeded, i64(length)
 }
 
@@ -150,19 +152,19 @@ remove :: proc "c" (name: ^string, error: ^errors.Error_Record) -> (outcome: cal
 	// The store first: a page that the store keeps stays served. Else a
 	// refused remove gives 404 until the next start of the server, and then
 	// the page again.
-	arguments := [2]isolated.Argument{{integer = u64(storage.ROOT)}, {text = name_copy[:name_length]}}
+	arguments       := [2]isolated.Argument {{integer = u64(storage.ROOT)}, {text = name_copy[:name_length]}}
 	_, _, status, _ := storage.call(&store_client, "remove", arguments[:])
 	if status != .Ok {
-		system.log_fact(.Info, Removal_Refused{page = page_field(string(name_copy[:name_length]))})
+		system.log_fact(.Info, Removal_Refused {page = page_field(string(name_copy[:name_length]))})
 		return call_outcome.fail(error, .Callee_Unavailable, .Refused, .Store, 0, 0, 0, i64(status))
 	}
 	pages[place] = {generation = page_generation_new()}
 	if !index_write() {
 		// The object is out of the store; the index still names it, and the
 		// next start skips a name with no object.
-		system.log_fact(.Info, Index_Refused_After_Removal{page = page_field(string(name_copy[:name_length]))})
+		system.log_fact(.Info, Index_Refused_After_Removal {page = page_field(string(name_copy[:name_length]))})
 	}
-	system.log_fact(.Info, Page_Removed{page = page_field(string(name_copy[:name_length]))})
+	system.log_fact(.Info, Page_Removed {page = page_field(string(name_copy[:name_length]))})
 	return .Succeeded, 0
 }
 
@@ -176,18 +178,20 @@ remove :: proc "c" (name: ^string, error: ^errors.Error_Record) -> (outcome: cal
 @(export, link_name = "pages")
 pages_export :: proc "c" (result: ^[]Page_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	total := 0
+
 	for &item, index in pages {
 		if !item.used {
 			continue
 		}
 		if total < len(result^) {
-			row := &result[total]
-			row^ = {bytes = i64(item.length), served = i64(item.served)}
+			row     := &result[total]
+			row^     = {bytes = i64(item.length), served = i64(item.served)}
 			row.name = value_kinds.text_field(page_name(index), PAGE_ROW_NAME_BYTES)
 			copy(row.type[:len(row.type) - 1], web.content_type_of_name(page_name(index)))
 		}
 		total += 1
 	}
+
 	return .Succeeded, i64(total)
 }
 
@@ -202,21 +206,23 @@ pages_export :: proc "c" (result: ^[]Page_Row, error: ^errors.Error_Record) -> (
 @(export, link_name = "served")
 served :: proc "c" (result: ^Served) {
 	page_count := 0
+
 	for &item in pages {
 		if item.used {
 			page_count += 1
 		}
 	}
+
 	result^ = {
-		requests             = i64(requests_answered),
-		answers_2xx          = i64(status_classes[2]),
-		answers_4xx          = i64(status_classes[4]),
-		answers_5xx          = i64(status_classes[5]),
+		requests    = i64(requests_answered),
+		answers_2xx = i64(status_classes[2]),
+		answers_4xx = i64(status_classes[4]),
+		answers_5xx = i64(status_classes[5]),
 		connections_accepted = i64(accepted),
 		connections_open     = i64(tcp_open_count()),
-		bytes_in             = i64(bytes_in),
-		bytes_out            = i64(bytes_out),
-		pages                = i64(page_count),
-		calls                = i64(service.calls),
+		bytes_in  = i64(bytes_in),
+		bytes_out = i64(bytes_out),
+		pages     = i64(page_count),
+		calls     = i64(service.calls),
 	}
 }

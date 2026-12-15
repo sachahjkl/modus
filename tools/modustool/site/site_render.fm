@@ -17,9 +17,9 @@
 #import "rt"
 
 Site_Heading :: struct {
-	level:           int,
-	text:            string,
-	id:              string,
+	level: int,
+	text:  string,
+	id:    string,
 	first_paragraph: string, // The Markdown of the first paragraph under it, or "": its text in the search index.
 }
 
@@ -36,32 +36,32 @@ Site_List_Item :: struct {
 
 // A term of the glossary: the page links its first use in each other page.
 Site_Term :: struct {
-	name:           string,
-	id:             string,
-	definition:     string, // Its short definition: its text in the search index and in the page graph.
-	page:           string, // The page of its group (site_glossary_group_page): each link to the term names it.
+	name:       string,
+	id:         string,
+	definition: string, // Its short definition: its text in the search index and in the page graph.
+	page:       string, // The page of its group (site_glossary_group_page): each link to the term names it.
 	second_of_name: bool, // The glossary has a term of this name before it: a page links the name to that one.
 }
 
 Site_Renderer :: struct {
-	site:               ^Site,
-	page:               string, // The site path of the page.
-	source:             string, // The repository path of the Markdown file.
-	builder:            strings.Builder,
-	ids:                collections.Map(string, bool),
-	headings:           collections.Array(Site_Heading),
-	items:              collections.Array(Site_List_Item),
-	section:            string,
-	linked_terms:       collections.Map(string, bool),
-	glossary:           bool, // A page of a group of the glossary: a term links to its entry with no tooltip.
-	in_heading:         bool,
+	site:     ^Site,
+	page:     string, // The site path of the page.
+	source:   string, // The repository path of the Markdown file.
+	builder:  strings.Builder,
+	ids:      collections.Map(string, bool),
+	headings: collections.Array(Site_Heading),
+	items:    collections.Array(Site_List_Item),
+	section:  string,
+	linked_terms: collections.Map(string, bool),
+	glossary:     bool, // A page of a group of the glossary: a term links to its entry with no tooltip.
+	in_heading:   bool,
 	// A source comment, not a document (docs/SITE.md, "The Markdown of a
 	// source comment"): a heading, a table, a quote, a line of HTML and a
 	// picture are text; a line that starts with a space is a line of an
 	// example; a fence with no language is Formula/Odin; a link names a place
 	// of the site (site_comment_link_target); no term of the glossary links by
 	// itself, because each comment of a page is rendered alone.
-	comment:            bool,
+	comment: bool,
 	// The references of the pointers to documents that are words of their
 	// sentence: site_comment_parts put a mark (a zero byte, its number, a
 	// zero byte) in the text in their place.
@@ -89,18 +89,18 @@ site_renderer_context_folders :: proc(renderer: ^Site_Renderer) -> []string {
 // the text: the Markdown file, or the page for a source comment, which has
 // no file of its own here.
 site_renderer_place :: proc(renderer: ^Site_Renderer) -> string {
-	return renderer.source != "" ? renderer.source : renderer.page
+	return renderer.source != "" ?renderer.source: renderer.page
 }
 
 site_renderer_make :: proc(site: ^Site, page, source: string) -> Site_Renderer {
-	return Site_Renderer{
-		site         = site,
-		page         = page,
-		source       = source,
-		builder      = rt.sb_make(),
-		ids          = rt.map_str_make(bool),
-		headings     = rt.arr_make(Site_Heading),
-		items        = rt.arr_make(Site_List_Item),
+	return Site_Renderer {
+		site     = site,
+		page     = page,
+		source   = source,
+		builder  = rt.sb_make(),
+		ids      = rt.map_str_make(bool),
+		headings = rt.arr_make(Site_Heading),
+		items    = rt.arr_make(Site_List_Item),
 		linked_terms = rt.map_str_make(bool),
 	}
 }
@@ -109,9 +109,11 @@ site_renderer_make :: proc(site: ^Site, page, source: string) -> Site_Renderer {
 // has it already.
 site_unique_id :: proc(renderer: ^Site_Renderer, wanted: string) -> string {
 	id := wanted
+
 	for number := 2; rt.map_str_has(&renderer.ids, id); number += 1 {
 		id = rt.fmt2("{}-{}", wanted, number)
 	}
+
 	rt.map_str_set(&renderer.ids, id, true)
 	return id
 }
@@ -125,11 +127,13 @@ site_is_table_separator :: proc(line: string) -> bool {
 	if !rt.str_has_prefix(trimmed, "|") {
 		return false
 	}
-	for character in transmute([]u8)trimmed {
+
+	for character in transmute([]u8) trimmed {
 		if character != '|' && character != '-' && character != ':' && character != ' ' {
 			return false
 		}
 	}
+
 	return rt.str_contains(trimmed, "-")
 }
 
@@ -138,12 +142,13 @@ site_is_table_separator :: proc(line: string) -> bool {
 // (1 for a guide, whose title is the h1 of its page).
 site_render_markdown :: proc(renderer: ^Site_Renderer, content: string, first_line_number: int = 1) {
 	lines := foundation.lines_of_text(content)
-	b := &renderer.builder
+	b     := &renderer.builder
 	index := 0
+
 	for index < len(lines) {
-		line := lines[index]
+		line    := lines[index]
 		trimmed := rt.str_trim_space(line)
-		number := index + first_line_number
+		number  := index + first_line_number
 		if trimmed == "" {
 			index += 1
 			continue
@@ -173,13 +178,13 @@ site_render_markdown :: proc(renderer: ^Site_Renderer, content: string, first_li
 			if renderer.site != nil {
 				switch {
 				case level <= 2:
-					renderer.section_folders = site_context_folders(&renderer.site.declarations, text)
+					renderer.section_folders    = site_context_folders(&renderer.site.declarations, text)
 					renderer.subsection_folders = nil
 				case level == 3:
 					renderer.subsection_folders = site_context_folders(&renderer.site.declarations, text)
 				}
 			}
-			rt.arr_push(&renderer.headings, Site_Heading{level = level, text = text, id = id})
+			rt.arr_push(&renderer.headings, Site_Heading {level = level, text = text, id = id})
 			rt.sb_write(b, "<h")
 			rt.sb_write_int(b, level)
 			rt.sb_write(b, " id=\"")
@@ -201,10 +206,12 @@ site_render_markdown :: proc(renderer: ^Site_Renderer, content: string, first_li
 		if rt.str_has_prefix(trimmed, ">") {
 			rt.sb_write(b, "<blockquote>\n")
 			quoted := rt.arr_make(string)
+
 			for index < len(lines) && rt.str_has_prefix(rt.str_trim_space(lines[index]), ">") {
 				rt.arr_push(&quoted, rt.str_trim_space(rt.str_trim_prefix(rt.str_trim_space(lines[index]), ">")))
 				index += 1
 			}
+
 			rt.sb_write(b, "<p>")
 			site_render_inline(renderer, rt.str_join(rt.arr_slice(&quoted), " "))
 			rt.sb_write(b, "</p>\n</blockquote>\n")
@@ -228,6 +235,7 @@ site_render_markdown :: proc(renderer: ^Site_Renderer, content: string, first_li
 site_render_paragraph :: proc(renderer: ^Site_Renderer, lines: []string, start: int) -> int {
 	parts := rt.arr_make(string)
 	index := start
+
 	for index < len(lines) {
 		line := lines[index]
 		next := rt.str_trim_space(line)
@@ -252,8 +260,9 @@ site_render_paragraph :: proc(renderer: ^Site_Renderer, lines: []string, start: 
 		rt.arr_push(&parts, next)
 		index += 1
 	}
+
 	paragraph := rt.str_join(rt.arr_slice(&parts), " ")
-	headings := rt.arr_slice(&renderer.headings)
+	headings  := rt.arr_slice(&renderer.headings)
 	if len(headings) > 0 && headings[len(headings) - 1].first_paragraph == "" {
 		headings[len(headings) - 1].first_paragraph = paragraph
 	}
@@ -270,8 +279,9 @@ site_render_paragraph :: proc(renderer: ^Site_Renderer, lines: []string, start: 
 // so it is not colored: these lines are often words aligned in columns. It
 // gives the line after the block.
 site_render_example :: proc(renderer: ^Site_Renderer, lines: []string, start: int) -> int {
-	end := start
+	end    := start
 	shared := -1
+
 	for end < len(lines) {
 		line := lines[end]
 		if line == "" || line[0] != ' ' {
@@ -282,32 +292,36 @@ site_render_example :: proc(renderer: ^Site_Renderer, lines: []string, start: in
 		}
 		if rt.str_trim_space(line) != "" {
 			indent := len(line) - len(rt.str_trim_left(line, " "))
-			shared = shared < 0 ? indent : min(shared, indent)
+			shared  = shared < 0 ?indent: min(shared, indent)
 		}
 		end += 1
 	}
+
 	b := &renderer.builder
 	rt.sb_write(b, "<pre><code>")
+
 	for line in lines[start:end] {
 		foundation.html_escape(b, line[min(max(shared, 0), len(line)):])
 		rt.sb_write_byte(b, '\n')
 	}
+
 	rt.sb_write(b, "</code></pre>\n")
 	return max(end, start + 1)
 }
 
 site_render_fence :: proc(renderer: ^Site_Renderer, lines: []string, start: int, first_line_number: int) -> int {
-	b := &renderer.builder
-	opening := rt.str_trim_space(lines[start])
+	b        := &renderer.builder
+	opening  := rt.str_trim_space(lines[start])
 	language := rt.str_trim_space(opening[3:])
 	// A source comment is rendered alone, in a page or in a cell: it has no
 	// picture, so its diagram stays text.
 	if language == SITE_DIAGRAM_LANGUAGE && renderer.comment && renderer.site != nil {
 		site_not_rendered(renderer, start + first_line_number, "a mermaid diagram of a source comment, shown as its text")
 	}
-	indent := rt.str_index(lines[start], "```")
-	index := start + 1
+	indent    := rt.str_index(lines[start], "```")
+	index     := start + 1
 	code_text := rt.sb_make()
+
 	for index < len(lines) && rt.str_trim_space(lines[index]) != "```" {
 		code := lines[index]
 		// The code of a fence inside a list item has the indentation of the item.
@@ -318,6 +332,7 @@ site_render_fence :: proc(renderer: ^Site_Renderer, lines: []string, start: int,
 		rt.sb_write_byte(&code_text, '\n')
 		index += 1
 	}
+
 	raw_code := rt.sb_str(&code_text)
 	// A fence of byte layouts of a guide: the diagrams in its place; its
 	// body is their text form for a reader of the raw Markdown.
@@ -339,7 +354,7 @@ site_render_fence :: proc(renderer: ^Site_Renderer, lines: []string, start: int,
 	// A runnable Lex console block inside a guide page gets an interactive
 	// inline console widget wrapping its highlighted <pre><code> block.
 	if language == "lex" && !renderer.comment && renderer.site != nil {
-		place := rt.fmt2("{}:{}", site_renderer_place(renderer), start + first_line_number)
+		place     := rt.fmt2("{}:{}", site_renderer_place(renderer), start + first_line_number)
 		code_html := site_code_lex_block_html(renderer.site, raw_code, place)
 		if rt.str_has_prefix(renderer.page, SITE_GUIDE_FOLDER + "/") {
 			if runnable := site_guide_console_lines(raw_code); len(runnable) > 0 {
@@ -379,11 +394,13 @@ site_render_fence :: proc(renderer: ^Site_Renderer, lines: []string, start: int,
 }
 
 site_render_table :: proc(renderer: ^Site_Renderer, lines: []string, start: int, first_line_number: int) -> int {
-	b := &renderer.builder
+	b   := &renderer.builder
 	end := start
+
 	for end < len(lines) && rt.str_has_prefix(rt.str_trim_space(lines[end]), "|") {
 		end += 1
 	}
+
 	if end - start < 2 || !site_is_table_separator(lines[start + 1]) {
 		site_not_rendered(renderer, start + first_line_number, "a table with no line of dashes, shown as text")
 		rt.sb_write(b, "<p>")
@@ -396,30 +413,35 @@ site_render_table :: proc(renderer: ^Site_Renderer, lines: []string, start: int,
 	// heading above the table. A column of a document has no known kind: it
 	// gets the general least width, and a cell that holds only a number or
 	// a date is never broken.
-	headings := rt.arr_slice(&renderer.headings)
-	region_name := len(headings) > 0 ? headings[len(headings) - 1].text : "Table"
+	headings    := rt.arr_slice(&renderer.headings)
+	region_name := len(headings) > 0 ?headings[len(headings) - 1].text: "Table"
 	rt.sb_write(b, "<div class=\"table\" role=\"region\" tabindex=\"0\" aria-label=\"")
 	site_plain(b, region_name)
 	rt.sb_write(b, "\"><table>\n<thead><tr>")
+
 	for cell in header {
 		rt.sb_write(b, "<th scope=\"col\" class=\"column-any\">")
 		site_render_inline(renderer, cell)
 		rt.sb_write(b, "</th>")
 	}
+
 	rt.sb_write(b, "</tr></thead>\n<tbody>\n")
 	// The head of each column as plain text: on a narrow screen a row is a
 	// block, and each cell after the first says its column.
 	labels := rt.alloc_slice(string, len(header))
+
 	for cell, cell_index in header {
 		label := rt.sb_make()
 		site_plain(&label, cell)
 		labels[cell_index] = rt.sb_str(&label)
 	}
+
 	for row in lines[start + 2:end] {
 		cells := build.table_row_cells(row)
 		rt.sb_write(b, "<tr>")
-		for cell_index in 0 ..< len(header) {
-			kind := cell_index < len(cells) ? site_cell_kind(cells[cell_index]) : Site_Column_Kind.Any
+
+		for cell_index in 0..<len(header) {
+			kind := cell_index < len(cells) ?site_cell_kind(cells[cell_index]): Site_Column_Kind.Any
 			if cell_index > 0 && labels[cell_index] != "" {
 				rt.sb_write(b, "<td data-label=\"")
 				rt.sb_write(b, labels[cell_index])
@@ -436,8 +458,10 @@ site_render_table :: proc(renderer: ^Site_Renderer, lines: []string, start: int,
 			}
 			rt.sb_write(b, "</td>")
 		}
+
 		rt.sb_write(b, "</tr>\n")
 	}
+
 	rt.sb_write(b, "</tbody></table></div>\n")
 	return end
 }
@@ -454,16 +478,19 @@ Site_Pending_Item :: struct {
 site_render_list :: proc(renderer: ^Site_Renderer, lines: []string, start: int, first_line_number: int) -> int {
 	items := rt.arr_make(Site_Pending_Item)
 	index := start
+
 	for index < len(lines) {
-		line := lines[index]
+		line    := lines[index]
 		trimmed := rt.str_trim_space(line)
 		if trimmed == "" {
 			// The list goes on after an empty line only with an item or an
 			// indented line.
 			next := index + 1
+
 			for next < len(lines) && rt.str_trim_space(lines[next]) == "" {
 				next += 1
 			}
+
 			if next >= len(lines) {
 				index = next
 				break
@@ -476,7 +503,7 @@ site_render_list :: proc(renderer: ^Site_Renderer, lines: []string, start: int, 
 			break
 		}
 		if marker, is_marker := build.list_marker_read(line); is_marker {
-			item := Site_Pending_Item{
+			item := Site_Pending_Item {
 				marker = marker,
 				text   = rt.arr_make(string),
 				code   = rt.arr_make(string),
@@ -507,31 +534,35 @@ site_render_list :: proc(renderer: ^Site_Renderer, lines: []string, start: int, 
 		}
 		break
 	}
+
 	items_slice := rt.arr_slice(&items)
-	position := 0
+	position    := 0
+
 	for position < len(items_slice) {
 		site_write_list(renderer, items_slice, &position, items_slice[position].marker.indent, 0)
 	}
+
 	return index
 }
 
 // site_write_list writes the items from position that have the indentation
 // of the first one, and the deeper items inside them.
 site_write_list :: proc(renderer: ^Site_Renderer, items: []Site_Pending_Item, position: ^int, indent: int, depth: int) {
-	b := &renderer.builder
+	b       := &renderer.builder
 	ordered := items[position^].marker.ordered
-	rt.sb_write(b, ordered ? "<ol class=\"labelled\">\n" : "<ul>\n")
+	rt.sb_write(b, ordered ?"<ol class=\"labelled\">\n": "<ul>\n")
+
 	for position^ < len(items) && items[position^].marker.indent >= indent && items[position^].marker.ordered == ordered {
-		item := items[position^]
+		item      := items[position^]
 		position^ += 1
-		text := rt.str_join(rt.arr_slice(&item.text), " ")
+		text      := rt.str_join(rt.arr_slice(&item.text), " ")
 		if ordered {
 			id := ""
 			// An item of a comment has no id: a page holds many comments,
 			// and a pointer names the items of a document only.
 			if depth == 0 && !renderer.comment {
-				id = site_unique_id(renderer, foundation.join(renderer.section != "" ? renderer.section : "item", "-", item.marker.label))
-				rt.arr_push(&renderer.items, Site_List_Item{section = renderer.section, label = item.marker.label, id = id, text = text, line = item.line, heading = renderer.headings.count - 1})
+				id = site_unique_id(renderer, foundation.join(renderer.section != "" ?renderer.section: "item", "-", item.marker.label))
+				rt.arr_push(&renderer.items, Site_List_Item {section = renderer.section, label = item.marker.label, id = id, text = text, line = item.line, heading = renderer.headings.count - 1})
 				rt.sb_write(b, "<li id=\"")
 				rt.sb_write(b, id)
 				rt.sb_write(b, "\">")
@@ -545,15 +576,19 @@ site_write_list :: proc(renderer: ^Site_Renderer, items: []Site_Pending_Item, po
 			rt.sb_write(b, "<li>")
 		}
 		site_render_inline(renderer, text)
+
 		for code in rt.arr_slice(&item.code) {
 			rt.sb_write(b, code)
 		}
+
 		for position^ < len(items) && items[position^].marker.indent > indent {
 			site_write_list(renderer, items, position, items[position^].marker.indent, depth + 1)
 		}
+
 		rt.sb_write(b, "</li>\n")
 	}
-	rt.sb_write(b, ordered ? "</ol>\n" : "</ul>\n")
+
+	rt.sb_write(b, ordered ?"</ol>\n": "</ul>\n")
 }
 
 // site_repository_path says if a code span names a file or a folder of the
@@ -570,8 +605,9 @@ site_repository_path :: proc(source, text: string) -> (p: string, found: bool) {
 	if candidate == "" || rt.str_contains_any(candidate, " *?<>\"'(){}$`") || !rt.str_contains_any(candidate, "/.") || rt.str_has_prefix(candidate, "-") || rt.str_has_prefix(candidate, ".") || rt.str_has_prefix(candidate, "/") {
 		return "", false
 	}
-	folder := source[:max(rt.str_last_index_byte(source, '/'), 0)]
-	options := [2]string{candidate, foundation.join(folder, "/", candidate)}
+	folder  := source[:max(rt.str_last_index_byte(source, '/'), 0)]
+	options := [2]string {candidate, foundation.join(folder, "/", candidate)}
+
 	for option in options {
 		cleaned := rt.str_trim_suffix(option, "/")
 		// A text with no folder (a source comment) has no folder option: "/"
@@ -583,6 +619,7 @@ site_repository_path :: proc(source, text: string) -> (p: string, found: bool) {
 			return cleaned, true
 		}
 	}
+
 	return "", false
 }
 
@@ -590,11 +627,11 @@ site_repository_path :: proc(source, text: string) -> (p: string, found: bool) {
 // name a guide or a file of the repository), bold, links, pictures, and the
 // first use of each term of the glossary on the page.
 site_render_inline :: proc(renderer: ^Site_Renderer, text: string) {
-	b := &renderer.builder
+	b         := &renderer.builder
 	bold_open := false
 	italic_close := -1
-	plain_start := 0
-	index := 0
+	plain_start  := 0
+	index        := 0
 	// A source comment names no folder around its spans.
 	if renderer.site != nil && !renderer.in_heading && !renderer.comment {
 		renderer.paragraph_folders = site_context_folders(&renderer.site.declarations, text)
@@ -602,13 +639,14 @@ site_render_inline :: proc(renderer: ^Site_Renderer, text: string) {
 	flush :: proc(renderer: ^Site_Renderer, text: string) {
 		site_write_with_terms(renderer, text)
 	}
+
 	for index < len(text) {
 		character := text[index]
 		if character == '`' {
 			end := rt.str_index_byte(text[index + 1:], '`')
 			if end >= 0 {
 				flush(renderer, text[plain_start:index])
-				code := text[index + 1:index + 1 + end]
+				code  := text[index + 1:index + 1 + end]
 				index += end + 2
 				// A code span that names a document, with the labels of a
 				// place after it (`ARCHITECTURE.md`, "The fault ring"), is a
@@ -619,7 +657,7 @@ site_render_inline :: proc(renderer: ^Site_Renderer, text: string) {
 					if len(targets) > 0 {
 						site_document_references_count(renderer.site, doc_path, labels, targets)
 						site_document_references_write(renderer.site, &renderer.builder, renderer.page, targets, " and ")
-						index = labels_end
+						index       = labels_end
 						plain_start = index
 						continue
 					}
@@ -631,9 +669,9 @@ site_render_inline :: proc(renderer: ^Site_Renderer, text: string) {
 		}
 		if character == '*' && index + 1 < len(text) && text[index + 1] == '*' {
 			flush(renderer, text[plain_start:index])
-			rt.sb_write(b, bold_open ? "</strong>" : "<strong>")
-			bold_open = !bold_open
-			index += 2
+			rt.sb_write(b, bold_open ?"</strong>": "<strong>")
+			bold_open   = !bold_open
+			index      += 2
 			plain_start = index
 			continue
 		}
@@ -648,7 +686,7 @@ site_render_inline :: proc(renderer: ^Site_Renderer, text: string) {
 				rt.sb_write(b, "<em>")
 				italic_close = build.markdown_italic_close(text, index + 1)
 			}
-			index += 1
+			index      += 1
 			plain_start = index
 			continue
 		}
@@ -662,7 +700,7 @@ site_render_inline :: proc(renderer: ^Site_Renderer, text: string) {
 				if number >= 0 && number < len(renderer.comment_references) {
 					site_document_references_write(renderer.site, b, renderer.page, renderer.comment_references[number], " and ")
 				}
-				index += closing + 2
+				index      += closing + 2
 				plain_start = index
 				continue
 			}
@@ -673,7 +711,7 @@ site_render_inline :: proc(renderer: ^Site_Renderer, text: string) {
 			if label, target, end, found := build.markdown_link_at(text, index); found {
 				flush(renderer, text[plain_start:index])
 				site_comment_link_write(renderer, label, target)
-				index = end
+				index       = end
 				plain_start = index
 				continue
 			}
@@ -682,7 +720,7 @@ site_render_inline :: proc(renderer: ^Site_Renderer, text: string) {
 		}
 		is_picture := !renderer.comment && character == '!' && index + 1 < len(text) && text[index + 1] == '['
 		if (character == '[' && !renderer.comment) || is_picture {
-			open := is_picture ? index + 1 : index
+			open    := is_picture ?index + 1: index
 			closing := rt.str_index_byte(text[open + 1:], ']')
 			if closing >= 0 {
 				after := open + 1 + closing + 1
@@ -690,14 +728,14 @@ site_render_inline :: proc(renderer: ^Site_Renderer, text: string) {
 					end := rt.str_index_byte(text[after + 1:], ')')
 					if end >= 0 {
 						flush(renderer, text[plain_start:index])
-						label := text[open + 1:open + 1 + closing]
+						label  := text[open + 1:open + 1 + closing]
 						target := text[after + 1:after + 1 + end]
 						if is_picture {
 							site_write_picture(renderer, label, target)
 						} else {
 							site_write_link(renderer, label, target)
 						}
-						index = after + 1 + end + 1
+						index       = after + 1 + end + 1
 						plain_start = index
 						continue
 					}
@@ -706,6 +744,7 @@ site_render_inline :: proc(renderer: ^Site_Renderer, text: string) {
 		}
 		index += 1
 	}
+
 	flush(renderer, text[plain_start:])
 	if italic_close >= 0 {
 		rt.sb_write(b, "</em>")
@@ -753,7 +792,7 @@ site_write_code_span :: proc(renderer: ^Site_Renderer, code: string) {
 }
 
 site_write_link :: proc(renderer: ^Site_Renderer, label, target: string) {
-	b := &renderer.builder
+	b       := &renderer.builder
 	address := target
 	if hash := rt.str_index_byte(address, '#'); hash >= 0 {
 		// The anchor of another file is dropped: the ids of a page of the
@@ -772,7 +811,7 @@ site_write_link :: proc(renderer: ^Site_Renderer, label, target: string) {
 		rt.sb_write(b, "</a>")
 		return
 	}
-	folder := renderer.source[:max(rt.str_last_index_byte(renderer.source, '/'), 0)]
+	folder   := renderer.source[:max(rt.str_last_index_byte(renderer.source, '/'), 0)]
 	resolved := site_path_join(folder, address)
 	if page, is_guide := rt.map_str_get(&renderer.site.documents, resolved); is_guide {
 		rt.sb_write(b, "<a href=\"")
@@ -797,8 +836,8 @@ site_write_link :: proc(renderer: ^Site_Renderer, label, target: string) {
 // site_write_picture writes a picture of the repository: the command copies
 // it into the site (site.copies).
 site_write_picture :: proc(renderer: ^Site_Renderer, alt, target: string) {
-	folder := renderer.source[:max(rt.str_last_index_byte(renderer.source, '/'), 0)]
-	resolved := site_path_join(folder, target)
+	folder        := renderer.source[:max(rt.str_last_index_byte(renderer.source, '/'), 0)]
+	resolved      := site_path_join(folder, target)
 	data, read_ok := rt.read_file(resolved)
 	width, height, is_png := foundation.png_size(data)
 	if !read_ok || !is_png {
@@ -837,6 +876,7 @@ site_path_join :: proc(folder, relative: string) -> string {
 			rt.arr_push(&parts, part)
 		}
 	}
+
 	for part in rt.str_split(rt.str_trim_prefix(relative, "/"), "/") {
 		switch part {
 		case "", ".":
@@ -848,11 +888,12 @@ site_path_join :: proc(folder, relative: string) -> string {
 			rt.arr_push(&parts, part)
 		}
 	}
+
 	return rt.str_join(rt.arr_slice(&parts), "/")
 }
 
 site_lower :: proc(character: u8) -> u8 {
-	return character >= 'A' && character <= 'Z' ? character + ('a' - 'A') : character
+	return character >= 'A' && character <= 'Z' ?character + ('a' - 'A'): character
 }
 
 site_terms_index_ensure :: proc(site: ^Site) {
@@ -861,6 +902,7 @@ site_terms_index_ensure :: proc(site: ^Site) {
 	}
 	counts: [256]int
 	total := 0
+
 	for term in site.terms {
 		if term.second_of_name || len(term.name) == 0 {
 			continue
@@ -868,13 +910,17 @@ site_terms_index_ensure :: proc(site: ^Site) {
 		counts[site_lower(term.name[0])] += 1
 		total += 1
 	}
+
 	backing := rt.alloc_slice(int, total)
-	cursor := 0
-	for b in 0 ..< 256 {
+	cursor  := 0
+
+	for b in 0..<256 {
 		site.terms_by_first_byte[b] = backing[cursor:cursor + counts[b]]
 		cursor += counts[b]
 	}
+
 	pos: [256]int
+
 	for term, term_index in site.terms {
 		if term.second_of_name || len(term.name) == 0 {
 			continue
@@ -883,7 +929,8 @@ site_terms_index_ensure :: proc(site: ^Site) {
 		site.terms_by_first_byte[first][pos[first]] = term_index
 		pos[first] += 1
 	}
-	site.terms_index_data = raw_data(site.terms)
+
+	site.terms_index_data  = raw_data(site.terms)
 	site.terms_index_count = len(site.terms)
 }
 
@@ -893,11 +940,13 @@ site_term_at :: proc(text: string, index: int, name: string) -> (length: int, fo
 	if index + len(name) > len(text) || (index > 0 && foundation.is_word_byte(text[index - 1])) {
 		return 0, false
 	}
-	for offset in 0 ..< len(name) {
+
+	for offset in 0..<len(name) {
 		if site_lower(text[index + offset]) != site_lower(name[offset]) {
 			return 0, false
 		}
 	}
+
 	end := index + len(name)
 	if end < len(text) && text[end] == 's' && (end + 1 >= len(text) || !foundation.is_word_byte(text[end + 1])) {
 		end += 1
@@ -921,7 +970,8 @@ site_write_with_terms :: proc(renderer: ^Site_Renderer, text: string) {
 	}
 	site_terms_index_ensure(renderer.site)
 	written := 0
-	index := 0
+	index   := 0
+
 	for index < len(text) {
 		if index > 0 && foundation.is_word_byte(text[index - 1]) {
 			index += 1
@@ -933,6 +983,7 @@ site_write_with_terms :: proc(renderer: ^Site_Renderer, text: string) {
 			continue
 		}
 		matched := false
+
 		// The terms are sorted from the longest: "Module metadata" before "Module".
 		for term_index in bucket {
 			term := renderer.site.terms[term_index]
@@ -969,14 +1020,16 @@ site_write_with_terms :: proc(renderer: ^Site_Renderer, text: string) {
 			foundation.html_escape(b, text[index:index + length])
 			rt.sb_write(b, "</a>")
 			rt.map_str_set(&renderer.linked_terms, term.id, true)
-			index += length
+			index  += length
 			written = index
 			matched = true
 			break
 		}
+
 		if !matched {
 			index += 1
 		}
 	}
+
 	foundation.html_escape(b, text[written:])
 }

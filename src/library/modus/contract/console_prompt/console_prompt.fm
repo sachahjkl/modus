@@ -13,9 +13,9 @@
 // ============================================================================
 
 Act_Policy :: enum u8 {
-	Allow_Silent      = 1,
-	Ask_Each_Time     = 2,
-	Refuse_Always     = 3,
+	Allow_Silent  = 1,
+	Ask_Each_Time = 2,
+	Refuse_Always = 3,
 }
 
 act_policy_of_word :: proc "contextless" (word: u64) -> (p: Act_Policy, ok: bool) {
@@ -23,12 +23,12 @@ act_policy_of_word :: proc "contextless" (word: u64) -> (p: Act_Policy, ok: bool
 }
 
 Act_Kind :: enum u8 {
-	Read_Log            = 1,
-	Send_Window_Key     = 2,
-	Modify_Store        = 3,
+	Read_Log        = 1,
+	Send_Window_Key = 2,
+	Modify_Store    = 3,
 	Apply_Plan_Add_Grant = 4,
-	Install_Module      = 5,
-	Revoke_Principal    = 6,
+	Install_Module       = 5,
+	Revoke_Principal     = 6,
 }
 
 // wide_grant_act_policy enforces that sensitive acts (adding a grant,
@@ -37,9 +37,9 @@ Act_Kind :: enum u8 {
 wide_grant_act_policy :: proc "contextless" (act: Act_Kind, agent_has_wide_grant: bool) -> Act_Policy {
 	switch act {
 	case .Read_Log:
-		return agent_has_wide_grant ? .Allow_Silent : .Ask_Each_Time
+		return agent_has_wide_grant ? .Allow_Silent: .Ask_Each_Time
 	case .Send_Window_Key, .Modify_Store:
-		return agent_has_wide_grant ? .Allow_Silent : .Ask_Each_Time
+		return agent_has_wide_grant ? .Allow_Silent: .Ask_Each_Time
 	case .Apply_Plan_Add_Grant, .Install_Module, .Revoke_Principal:
 		return .Ask_Each_Time // Never silent even with a wide grant.
 	}
@@ -60,9 +60,9 @@ Restart_Decision :: enum u8 {
 }
 
 Start_Row_Supervision :: struct {
-	active:            bool,
-	row_id:            u16,
-	rank:              u8, // Lower rank starts first (0 = core, 1 = display/store, 2 = apps)
+	active: bool,
+	row_id: u16,
+	rank:   u8, // Lower rank starts first (0 = core, 1 = display/store, 2 = apps)
 	restart_group:     u8, // Non-zero: stopping restarts all rows in the group
 	needed_for_usable: bool,
 	window_ms:         u64,
@@ -82,10 +82,10 @@ supervision_on_row_stop :: proc "contextless" (row: ^Start_Row_Supervision, now_
 		row.restarts_in_win = 0
 	}
 	if row.restarts_in_win >= row.max_restarts {
-		return (row.needed_for_usable && machine_usable) ? .Escalate_Machine : .Leave_Stopped
+		return (row.needed_for_usable && machine_usable) ? .Escalate_Machine: .Leave_Stopped
 	}
 	row.restarts_in_win += 1
-	return row.restart_group != 0 ? .Restart_Group : .Restart_Row
+	return row.restart_group != 0 ? .Restart_Group: .Restart_Row
 }
 
 // ============================================================================
@@ -95,10 +95,10 @@ supervision_on_row_stop :: proc "contextless" (row: ^Start_Row_Supervision, now_
 MAX_TRACKED_CLIENTS :: 32
 
 Client_Service_Charge :: struct {
-	active:          bool,
-	client_process:  u64,
-	service_ns:      u64,
-	service_calls:   u64,
+	active:         bool,
+	client_process: u64,
+	service_ns:     u64,
+	service_calls:  u64,
 }
 
 Service_Time_Ledger :: struct {
@@ -110,9 +110,10 @@ ledger_charge_client :: proc "contextless" (l: ^Service_Time_Ledger, client_proc
 		return false
 	}
 	free_idx := -1
+
 	for &e, i in l.entries {
 		if e.active && e.client_process == client_process {
-			e.service_ns += elapsed_ns
+			e.service_ns    += elapsed_ns
 			e.service_calls += 1
 			return true
 		}
@@ -120,6 +121,7 @@ ledger_charge_client :: proc "contextless" (l: ^Service_Time_Ledger, client_proc
 			free_idx = i
 		}
 	}
+
 	if free_idx < 0 {
 		return false
 	}
@@ -131,10 +133,12 @@ ledger_client_total_ns :: proc "contextless" (l: ^Service_Time_Ledger, client_pr
 	if l == nil {
 		return 0
 	}
+
 	for e in l.entries {
 		if e.active && e.client_process == client_process {
 			return e.service_ns
 		}
 	}
+
 	return 0
 }

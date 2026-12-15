@@ -37,7 +37,7 @@ rectangle_at_scale :: proc "contextless" (record: Draw_Record, scale: scale_fact
 // place.
 damage_at_scale :: proc "contextless" (damage: ^Damage, scale: scale_factor.Scale) {
 	for &rectangle in damage.rectangles[:clamp(damage.count, 0, DAMAGE_CAPACITY)] {
-		screen := scale_factor.screen_rectangle_of_logical_rectangle(logical_edge_of(rectangle.left), logical_edge_of(rectangle.top), logical_edge_of(rectangle.right), logical_edge_of(rectangle.bottom), scale)
+		screen   := scale_factor.screen_rectangle_of_logical_rectangle(logical_edge_of(rectangle.left), logical_edge_of(rectangle.top), logical_edge_of(rectangle.right), logical_edge_of(rectangle.bottom), scale)
 		rectangle = {int(screen.left), int(screen.top), int(screen.right), int(screen.bottom)}
 	}
 }
@@ -55,7 +55,7 @@ logical_edge_of :: proc "contextless" (pixel: int) -> i32 {
 @(private)
 record_with_box :: proc "contextless" (record: Draw_Record, box: Rectangle) -> Draw_Record {
 	moved := record
-	moved.left, moved.top = draw_record.units_of_pixels(box.left), draw_record.units_of_pixels(box.top)
+	moved.left, moved.top     = draw_record.units_of_pixels(box.left), draw_record.units_of_pixels(box.top)
 	moved.right, moved.bottom = draw_record.units_of_pixels(box.right), draw_record.units_of_pixels(box.bottom)
 	return moved
 }
@@ -66,7 +66,7 @@ record_with_box :: proc "contextless" (record: Draw_Record, box: Rectangle) -> D
 @(private)
 record_at_scale_draw :: proc "contextless" (table: ^Draw_Table, canvas: graphics.Canvas, cut: Rectangle, origin_x, origin_y: int, record: Draw_Record, primitive: draw_record.Draw_Primitive, scale: scale_factor.Scale) {
 	place := rectangle_at_scale(record, scale)
-	area := intersection(cut, place)
+	area  := intersection(cut, place)
 	if empty(area) {
 		return
 	}
@@ -78,17 +78,17 @@ record_at_scale_draw :: proc "contextless" (table: ^Draw_Table, canvas: graphics
 	case draw_record.Draw_Rectangle:
 		// The box on the screen is on whole pixels: no pixel is covered
 		// in part.
-		if fields.repetition != (draw_record.Repetition{}) {
+		if fields.repetition != (draw_record.Repetition {}) {
 			pattern_at_scale_draw(view, area, fields.repetition, fields.color, scale)
 		} else {
 			graphics.blend_fill(view, x, y, width, height, u32(fields.color), &graphics.text_state.square_root)
 		}
 	case draw_record.Draw_Gradient:
-		gradient := fields
+		gradient        := fields
 		gradient.start_x = i32(scale_factor.screen_place(fields.start_x, scale))
 		gradient.start_y = i32(scale_factor.screen_place(fields.start_y, scale))
-		gradient.end_x = i32(scale_factor.screen_place(fields.end_x, scale))
-		gradient.end_y = i32(scale_factor.screen_place(fields.end_y, scale))
+		gradient.end_x   = i32(scale_factor.screen_place(fields.end_x, scale))
+		gradient.end_y   = i32(scale_factor.screen_place(fields.end_y, scale))
 		gradient_draw(view, area, record_with_box(record, place), gradient)
 	case draw_record.Draw_Text:
 		color, alpha := draw_record.channels_of(fields.color), u32(draw_record.alpha_of(fields.color))
@@ -136,7 +136,7 @@ record_at_scale_draw :: proc "contextless" (table: ^Draw_Table, canvas: graphics
 // pixel blends at most once.
 @(private)
 pattern_at_scale_draw :: proc "contextless" (view: graphics.Canvas, area: Rectangle, pattern: draw_record.Repetition, draw_color: draw_record.Draw_Color, scale: scale_factor.Scale) {
-	color := u32(draw_color)
+	color       := u32(draw_color)
 	square_root := &graphics.text_state.square_root
 	cell_x, cell_y := draw_record.pixels_floor(pattern.cell_x), draw_record.pixels_floor(pattern.cell_y)
 	cell_width, cell_height := int(pattern.cell_width) >> draw_record.UNIT_SHIFT, int(pattern.cell_height) >> draw_record.UNIT_SHIFT
@@ -146,19 +146,21 @@ pattern_at_scale_draw :: proc "contextless" (view: graphics.Canvas, area: Rectan
 		return
 	}
 	// The logical pixels that hold the pixels of the area.
-	logical_left := int(scale_factor.logical_pixel_of_screen_pixel(i32(area.left), scale))
-	logical_top := int(scale_factor.logical_pixel_of_screen_pixel(i32(area.top), scale))
-	logical_right := int(scale_factor.logical_pixel_of_screen_pixel(i32(area.right - 1), scale)) + 1
+	logical_left   := int(scale_factor.logical_pixel_of_screen_pixel(i32(area.left), scale))
+	logical_top    := int(scale_factor.logical_pixel_of_screen_pixel(i32(area.top), scale))
+	logical_right  := int(scale_factor.logical_pixel_of_screen_pixel(i32(area.right - 1), scale)) + 1
 	logical_bottom := int(scale_factor.logical_pixel_of_screen_pixel(i32(area.bottom - 1), scale)) + 1
-	first_x := cell_x + (divide_down(logical_left - cell_x - cell_width, step_x) + 1) * step_x
-	first_y := cell_y + (divide_down(logical_top - cell_y - cell_height, step_y) + 1) * step_y
+	first_x        := cell_x + (divide_down(logical_left - cell_x - cell_width, step_x) + 1) * step_x
+	first_y        := cell_y + (divide_down(logical_top - cell_y - cell_height, step_y) + 1) * step_y
+
 	for top := first_y; top < logical_bottom; top += step_y {
-		screen_top := int(scale_factor.screen_pixel_of_logical_pixel(i32(top), scale))
+		screen_top    := int(scale_factor.screen_pixel_of_logical_pixel(i32(top), scale))
 		screen_bottom := int(scale_factor.screen_pixel_of_logical_pixel(i32(top + cell_height), scale))
+
 		for left := first_x; left < logical_right; left += step_x {
-			screen_left := int(scale_factor.screen_pixel_of_logical_pixel(i32(left), scale))
+			screen_left  := int(scale_factor.screen_pixel_of_logical_pixel(i32(left), scale))
 			screen_right := int(scale_factor.screen_pixel_of_logical_pixel(i32(left + cell_width), scale))
-			cell := intersection(area, {screen_left, screen_top, screen_right, screen_bottom})
+			cell         := intersection(area, {screen_left, screen_top, screen_right, screen_bottom})
 			if !empty(cell) {
 				graphics.blend_fill(view, cell.left - area.left, cell.top - area.top, cell.right - cell.left, cell.bottom - cell.top, color, square_root)
 			}
@@ -176,16 +178,20 @@ pattern_at_scale_draw :: proc "contextless" (view: graphics.Canvas, area: Rectan
 @(private)
 picture_at_scale_draw :: proc "contextless" (view: graphics.Canvas, area: Rectangle, logical: Rectangle, picture: graphics.Canvas, format: draw_record.Picture_Format, scale: scale_factor.Scale) {
 	row: [512]graphics.Color
-	for line in 0 ..< view.height {
+
+	for line in 0..<view.height {
 		source_line := int(scale_factor.logical_pixel_of_screen_pixel(i32(area.top + line), scale)) - logical.top
-		source_line = clamp(source_line, 0, picture.height - 1)
+		source_line  = clamp(source_line, 0, picture.height - 1)
+
 		for part := 0; part < view.width; part += len(row) {
 			count := min(len(row), view.width - part)
+
 			for &pixel, index in row[:count] {
 				column := int(scale_factor.logical_pixel_of_screen_pixel(i32(area.left + part + index), scale)) - logical.left
-				pixel = picture.pixels[source_line * picture.stride + clamp(column, 0, picture.width - 1)]
+				pixel   = picture.pixels[source_line * picture.stride + clamp(column, 0, picture.width - 1)]
 			}
-			source := graphics.Canvas{pixels = raw_data(row[:]), width = count, height = 1, stride = count}
+
+			source := graphics.Canvas {pixels = raw_data(row[:]), width = count, height = 1, stride = count}
 			switch format {
 			case .Opaque:
 				graphics.copy(view, part, line, source)
@@ -210,12 +216,12 @@ interface_text_at_scale_draw :: proc "contextless" (table: ^Draw_Table, fields: 
 	if start + count > u64(table.text_count) {
 		return
 	}
-	text := table.text[start:][:count]
-	font := Font{kind = .Interface, size = fields.size, weight = fields.weight}
+	text        := table.text[start:][:count]
+	font        := Font {kind = .Interface, size = fields.size, weight = fields.weight}
 	screen_size := scale_factor.screen_text_size(fields.size, scale)
 	screen_origin := scale_factor.screen_place(fields.origin_x, scale)
-	origin := screen_origin - i64(view_left) * draw_record.UNITS_PER_PIXEL
-	color, alpha := draw_record.channels_of(fields.color), u32(draw_record.alpha_of(fields.color))
+	origin        := screen_origin - i64(view_left) * draw_record.UNITS_PER_PIXEL
+	color, alpha  := draw_record.channels_of(fields.color), u32(draw_record.alpha_of(fields.color))
 	if table.interface_font == nil {
 		text_draw(view, int(origin >> draw_record.UNIT_SHIFT), y, string(text), color, screen_size, font.weight, alpha, spleen_advance_on_screen(fields.size, scale))
 		return
@@ -227,13 +233,15 @@ interface_text_at_scale_draw :: proc "contextless" (table: ^Draw_Table, fields: 
 	placed: [INTERFACE_TEXT_LIMIT]text_rendering.Placed_Glyph
 	placed_count, _, _ := text_rendering.shape(&spacing, text, placed[:])
 	shown := placed[:min(placed_count, len(placed))]
+
 	// The x of a glyph is from the origin: the place of the glyph on the
 	// screen less the origin on the screen, so the rounding of each glyph
 	// is the rounding of its own place, and no error adds up along a text.
 	for &glyph in shown {
-		glyph.x = i32(scale_factor.screen_place(fields.origin_x + glyph.x, scale) - screen_origin)
+		glyph.x       = i32(scale_factor.screen_place(fields.origin_x + glyph.x, scale) - screen_origin)
 		glyph.advance = i32(scale_factor.screen_place(glyph.advance, scale))
 	}
+
 	graphics.text_proportional(view, origin, y, shown, face, screen_size, color, alpha)
 }
 

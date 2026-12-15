@@ -41,6 +41,7 @@ view_zoom_apply_keys :: proc "contextless" (state: ^Interface_State, input: ^Inp
 	if state == nil || input == nil {
 		return
 	}
+
 	for &key in input.keys[:input.key_count] {
 		if key.taken || (key.modifiers & display.MODIFIER_CONTROL) == 0 {
 			continue

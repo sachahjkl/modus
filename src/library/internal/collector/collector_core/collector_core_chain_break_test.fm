@@ -13,9 +13,9 @@ _rt :: #import "base:runtime"
 @(private = "file")
 chain_of_four :: proc(t: ^testing.T, collector: ^Act_Collector) {
 	testing.expect(t, collector_init(collector, 8))
-	_, first := collector_append(collector, 1, 100, .Grant_Started, 0, 1, 2)
+	_, first  := collector_append(collector, 1, 100, .Grant_Started, 0, 1, 2)
 	_, second := collector_append(collector, 1, 110, .Frame_Read, 10)
-	_, third := collector_append(collector, 2, 120, .Key_Injected, 20, 'a', 0)
+	_, third  := collector_append(collector, 2, 120, .Key_Injected, 20, 'a', 0)
 	_, fourth := collector_append(collector, 2, 130, .Pointer_Clicked, 20)
 	testing.expect(t, first == .None && second == .None && third == .None && fourth == .None, "four valid records append")
 	refusal, _ := collector_verify(collector)
@@ -63,7 +63,7 @@ test_collector_verify_finds_dropped_swapped_and_reordered_records :: proc(t: ^te
 	// The last record dropped from the count and the sequence counter: the
 	// head hash names the dropped record.
 	chain_of_four(t, &collector)
-	collector.count = 3
+	collector.count         = 3
 	collector.next_sequence = 3
 	refusal, index = collector_verify(&collector)
 	testing.expect_value(t, refusal, wide_grants.Wide_Grant_Refusal.Chain_Tampered)
@@ -86,7 +86,7 @@ test_collector_verify_finds_dropped_swapped_and_reordered_records :: proc(t: ^te
 
 	// A first record that does not start from the genesis hash.
 	chain_of_four(t, &collector)
-	collector.records[0].previous_hash = blake3.hash(transmute([]u8)string("not genesis"))
+	collector.records[0].previous_hash = blake3.hash(transmute([]u8) string("not genesis"))
 	refusal, index = collector_verify(&collector)
 	testing.expect_value(t, refusal, wide_grants.Wide_Grant_Refusal.Chain_Tampered)
 	testing.expect_value(t, index, u64(0))
@@ -105,13 +105,13 @@ test_collector_verify_refuses_counts_past_their_bounds :: proc(t: ^testing.T) {
 
 	chain_of_four(t, &collector)
 	collector.capacity = COLLECTOR_ACT_CAPACITY + 1
-	refusal, _ = collector_verify(&collector)
+	refusal, _         = collector_verify(&collector)
 	testing.expect_value(t, refusal, wide_grants.Wide_Grant_Refusal.Chain_Tampered)
 
 	// An empty collector whose head hash is not the genesis hash.
 	testing.expect(t, collector_init(&collector, 8))
-	collector.head_hash = blake3.hash(transmute([]u8)string("forged head"))
-	refusal, index = collector_verify(&collector)
+	collector.head_hash = blake3.hash(transmute([]u8) string("forged head"))
+	refusal, index      = collector_verify(&collector)
 	testing.expect_value(t, refusal, wide_grants.Wide_Grant_Refusal.Chain_Tampered)
 	testing.expect_value(t, index, u64(0))
 }
@@ -124,7 +124,7 @@ test_manager_verify_chain_fails_closed_and_counts_each_call :: proc(t: ^testing.
 	// A manager that was never initialized verifies nothing.
 	refusal, _ := manager_verify_chain(manager)
 	testing.expect_value(t, refusal, wide_grants.Wide_Grant_Refusal.Chain_Tampered)
-	authority_key := blake3.hash(transmute([]u8)string("unlock-authority-key"))
+	authority_key := blake3.hash(transmute([]u8) string("unlock-authority-key"))
 	testing.expect(t, !manager_init(manager, 1, authority_key, {}, 0), "a collector of capacity 0 is refused")
 	testing.expect(t, !manager_init(manager, 1, {}, {}, 8), "the all-zero authority key is refused")
 	refusal, _ = manager_verify_chain(manager)

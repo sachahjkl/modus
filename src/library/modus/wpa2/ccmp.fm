@@ -32,13 +32,19 @@ ccmp_packet_number :: proc "contextless" (frame, output: []u8, size: int, direct
 		// The MIC does not cover the key ID. Bind it to the destination group bit.
 		if frame[27] != 0x20 | ((frame[4] & 1) << 6) do return 0
 	}
-	for offset in (int.[4,10,16]) {
+
+	for offset in (int.[4, 10, 16]) {
 		combined: u8
-		for value in frame[offset:offset+6] do combined |= value
+
+		for value in frame[offset:offset + 6] do combined |= value
+
 		if combined == 0 do return 0
 	}
+
 	number := u64(frame[24]) | u64(frame[25]) << 8
-	for index in 0 ..< 4 do number |= u64(frame[28 + index]) << u32(16 + 8 * index)
+
+	for index in 0..<4 do number |= u64(frame[28 + index]) << u32(16 + 8 * index)
+
 	return number
 }
 
@@ -47,30 +53,35 @@ ccmp_counter :: proc "contextless" (frame: []u8, number: u64) -> aes.Block {
 	// Two length bytes, priority zero, transmitter, then big-endian PN.
 	counter: aes.Block
 	counter[0] = 1
-	for index in 0 ..< 6 {
+
+	for index in 0..<6 {
 		counter[index + 2] = frame[index + 10]
 		counter[index + 8] = u8(number >> u32(40 - 8 * index))
 	}
+
 	return counter
 }
 
 @(private)
 ccmp_transform :: proc "contextless" (schedule: ^aes.Key_Schedule_128, counter: aes.Block, source, target: []u8) {
 	block := counter
+
 	for offset := 0; offset < len(source); offset += 16 {
 		// At most 144 blocks fit in one MSDU. Counter zero protects the MIC.
 		block[15] += 1
-		stream := aes.encrypt_block_128(schedule, block)
-		for index in 0 ..< min(16, len(source) - offset) {
+		stream    := aes.encrypt_block_128(schedule, block)
+
+		for index in 0..<min(16, len(source) - offset) {
 			target[offset + index] = source[offset + index] ~ stream[index]
 		}
+
 		#secure stream = {}
 	}
 }
 
 @(private)
 ccmp_mic :: proc "contextless" (schedule: ^aes.Key_Schedule_128, counter: aes.Block, frame, plain: []u8) -> [8]u8 {
-	first := counter
+	first   := counter
 	first[0] = 0x59 // Additional data, eight-byte MIC, two length bytes.
 	first[14], first[15] = u8(len(plain) >> 8), u8(len(plain))
 	state := aes.encrypt_block_128(schedule, first)
@@ -80,21 +91,28 @@ ccmp_mic :: proc "contextless" (schedule: ^aes.Key_Schedule_128, counter: aes.Bl
 	additional: [32]u8
 	additional[1] = 22
 	additional[2], additional[3] = frame[0] & 0x8f, frame[1] & 0xc7
-	for index in 4 ..< 22 do additional[index] = frame[index]
+
+	for index in 4..<22 do additional[index] = frame[index]
+
 	additional[22] = frame[22] & 15
-	parts := [2][]u8{additional[:], plain}
+	parts         := [2][]u8 {additional[:], plain}
+
 	for bytes in parts {
 		for offset := 0; offset < len(bytes); offset += 16 {
-			for index in 0 ..< min(16, len(bytes) - offset) {
+			for index in 0..<min(16, len(bytes) - offset) {
 				state[index] ~= bytes[offset + index]
 			}
+
 			state = aes.encrypt_block_128(schedule, state)
 		}
 	}
+
 	mask := aes.encrypt_block_128(schedule, counter)
 	defer { #secure mask = {} }
 	tag: [8]u8
-	for index in 0 ..< 8 do tag[index] = state[index] ~ mask[index]
+
+	for index in 0..<8 do tag[index] = state[index] ~ mask[index]
+
 	return tag
 }
 
@@ -114,10 +132,14 @@ ccmp_seal_frame :: proc "contextless" (key: [16]u8, frame, output: []u8, directi
 	schedule := aes.expand_key_128(key)
 	defer { #secure schedule = {} }
 	counter := ccmp_counter(frame, number)
-	tag := ccmp_mic(&schedule, counter, frame, frame[CCMP_HEADER:])
-	for index in 0 ..< CCMP_HEADER do output[index] = frame[index]
+	tag     := ccmp_mic(&schedule, counter, frame, frame[CCMP_HEADER:])
+
+	for index in 0..<CCMP_HEADER do output[index] = frame[index]
+
 	ccmp_transform(&schedule, counter, frame[CCMP_HEADER:], output[CCMP_HEADER:len(frame)])
+
 	for value, index in tag do output[len(frame) + index] = value
+
 	return true
 }
 
@@ -135,7 +157,7 @@ ccmp_open_downlink :: proc "contextless" (key: [16]u8, frame, output: []u8) -> b
 @(private)
 ccmp_open_frame :: proc "contextless" (key: [16]u8, frame, output: []u8, last: ^u64, direction: CCMP_Direction) -> bool {
 	if len(frame) != len(output) + 8 do return false
-	size := len(output) - CCMP_HEADER
+	size   := len(output) - CCMP_HEADER
 	number := ccmp_packet_number(frame, output, size, direction)
 	if number <= last^ do return false
 	schedule := aes.expand_key_128(key)
@@ -147,8 +169,11 @@ ccmp_open_frame :: proc "contextless" (key: [16]u8, frame, output: []u8, last: ^
 	ccmp_transform(&schedule, counter, frame[CCMP_HEADER:len(output)], plain[:size])
 	tag := ccmp_mic(&schedule, counter, frame, plain[:size])
 	if !crypto.constant_time_equal(tag[:], frame[len(output):]) do return false
-	for index in 0 ..< CCMP_HEADER do output[index] = frame[index]
-	for index in 0 ..< size do output[CCMP_HEADER + index] = plain[index]
+
+	for index in 0..<CCMP_HEADER do output[index] = frame[index]
+
+	for index in 0..<size do output[CCMP_HEADER + index] = plain[index]
+
 	last^ = number
 	return true
 }

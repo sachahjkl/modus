@@ -69,16 +69,16 @@ Still_Shown :: struct {
 // The window shows a frame of an animation on the grid.
 @(log_fact = "heron: shows {animation} at frame {frame} of {frame_count}{held}, on the grid: the form {form}, {cells_sideways} cells to the {side} and {cells_up} up; the lines of the cells {cell_lines}; {changed_cells} cells of the frame differ from the still heron")
 Grid_Frame_Shown :: struct {
-	frame:          u64,
-	frame_count:    u64,
+	frame:       u64,
+	frame_count: u64,
 	cells_sideways: u64,
 	cells_up:       u64,
 	changed_cells:  u64,
 	animation:      [16]u8,
-	held:           [8]u8,
-	form:           [16]u8,
-	side:           [8]u8,
-	cell_lines:     [8]u8,
+	held:       [8]u8,
+	form:       [16]u8,
+	side:       [8]u8,
+	cell_lines: [8]u8,
 }
 
 // The window shows a frame of an animation, free.
@@ -90,8 +90,8 @@ Free_Frame_Shown :: struct {
 	height:        u64,
 	changed_cells: u64,
 	animation:     [16]u8,
-	held:          [8]u8,
-	cell_lines:    [8]u8,
+	held:       [8]u8,
+	cell_lines: [8]u8,
 }
 
 // The size of the cells changed.

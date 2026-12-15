@@ -68,7 +68,7 @@ put_byte :: proc "contextless" (line: ^Line, value: u8) {
 
 @(private = "file")
 put_raw :: proc "contextless" (line: ^Line, text: string) {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		put_byte(line, text[index])
 	}
 }
@@ -77,15 +77,17 @@ put_raw :: proc "contextless" (line: ^Line, text: string) {
 put_unsigned :: proc "contextless" (line: ^Line, value: u64) {
 	digits: [20]u8
 	count := 0
-	rest := value
+	rest  := value
+
 	for {
 		digits[count] = u8('0' + rest % 10)
-		count += 1
-		rest /= 10
+		count        += 1
+		rest         /= 10
 		if rest == 0 {
 			break
 		}
 	}
+
 	for count > 0 {
 		count -= 1
 		put_byte(line, digits[count])
@@ -121,6 +123,7 @@ put_name :: proc "contextless" (line: ^Line, name: string) {
 put_string :: proc "contextless" (line: ^Line, text: []u8) {
 	put_byte(line, '"')
 	place := 0
+
 	for place < len(text) {
 		character, length, valid := text_encoding.character_decode(text, place)
 		length = max(length, 1)
@@ -132,7 +135,7 @@ put_string :: proc "contextless" (line: ^Line, text: []u8) {
 		case valid && character == '\\':
 			put_raw(line, "\\\\")
 		case valid:
-			for index in 0 ..< length {
+			for index in 0..<length {
 				put_byte(line, text[place + index])
 			}
 		case:
@@ -140,6 +143,7 @@ put_string :: proc "contextless" (line: ^Line, text: []u8) {
 		}
 		place += length
 	}
+
 	put_byte(line, '"')
 }
 
@@ -149,12 +153,14 @@ put_string :: proc "contextless" (line: ^Line, text: []u8) {
 // character for each one that this counts.
 characters_before :: proc "contextless" (text: []u8, place: int) -> int {
 	count := 0
-	at := 0
+	at    := 0
+
 	for at < len(text) && at < place {
 		_, length, _ := text_encoding.character_decode(text, at)
-		at += max(length, 1)
+		at    += max(length, 1)
 		count += 1
 	}
+
 	return count
 }
 
@@ -243,6 +249,7 @@ list_icon_name :: proc "contextless" (icon: terminal_records.List_Icon) -> strin
 put_runs :: proc "contextless" (line: ^Line, runs: []code_runs.Code_Run, text: []u8) {
 	put_byte(line, '[')
 	written := 0
+
 	for run in runs {
 		kind, kind_ok := code_runs.code_kind_of(run.kind)
 		if !kind_ok || kind == .None {
@@ -260,16 +267,19 @@ put_runs :: proc "contextless" (line: ^Line, runs: []code_runs.Code_Run, text: [
 		put_byte(line, ']')
 		written += 1
 	}
+
 	put_byte(line, ']')
 }
 
 @(private = "file")
 put_hex_color :: proc "contextless" (line: ^Line, color: u32) {
 	put_raw(line, "\"#")
+
 	for shift := 20; shift >= 0; shift -= 4 {
 		digit := u8((color >> uint(shift)) & 0xF)
-		put_byte(line, digit < 10 ? '0' + digit : 'a' + digit - 10)
+		put_byte(line, digit < 10 ?'0' + digit: 'a' + digit - 10)
 	}
+
 	put_byte(line, '"')
 }
 
@@ -371,18 +381,20 @@ write_list :: proc "contextless" (line: ^Line, shown: ^terminal_records.List_Sho
 	put_count(line, characters_before(edit.text[:clamp(edit.length, 0, terminal_records.RUN_LIMIT)], shown.anchor))
 	put_key(line, "items")
 	put_byte(line, '[')
-	for index in 0 ..< row_count {
+
+	for index in 0..<row_count {
 		if index > 0 {
 			put_byte(line, ',')
 		}
 		put_list_item(line, &shown.rows[index])
 	}
+
 	put_raw(line, "]}\n")
 }
 
 @(private = "file")
 put_list_item :: proc "contextless" (line: ^Line, row: ^terminal_records.List_Row) {
-	text := row.text[:clamp(row.length, 0, terminal_records.RUN_LIMIT)]
+	text        := row.text[:clamp(row.length, 0, terminal_records.RUN_LIMIT)]
 	name_length := clamp(row.name_length, 0, len(text))
 	put_byte(line, '{')
 	put_key(line, "name", true)
@@ -396,18 +408,20 @@ put_list_item :: proc "contextless" (line: ^Line, row: ^terminal_records.List_Ro
 	// A match is a bit for each byte of the name; the page marks the
 	// character that starts at a marked byte.
 	written := 0
-	place := 0
+	place   := 0
 	character_index := 0
+
 	for place < name_length {
 		_, length, _ := text_encoding.character_decode(text[:name_length], place)
 		if place < MATCHED_BYTES_LIMIT && (row.matched[place / 64] >> uint(place % 64)) & 1 != 0 {
-			put_raw(line, written == 0 ? ",\"match\":[" : ",")
+			put_raw(line, written == 0 ?",\"match\":[": ",")
 			put_count(line, character_index)
 			written += 1
 		}
 		place += max(length, 1)
 		character_index += 1
 	}
+
 	if written > 0 {
 		put_byte(line, ']')
 	}

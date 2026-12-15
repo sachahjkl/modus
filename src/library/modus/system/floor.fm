@@ -38,25 +38,25 @@ Stated_Budget :: struct {
 	// module, each checked by the peak of its budget at its first state of
 	// work. Left out: none.
 	working_memory_pages: u64,
-	processes:             u64, // The process itself and each child at one time. Left out: 1.
-	threads:              u64, // Each thread at one time, the first one and the threads of the children. Left out: 1.
-	window_width:         u64, // The size of its window, in pixels, as it passes it to display.open. Left out: no window.
-	window_height:        u64,
+	processes:     u64, // The process itself and each child at one time. Left out: 1.
+	threads:       u64, // Each thread at one time, the first one and the threads of the children. Left out: 1.
+	window_width:  u64, // The size of its window, in pixels, as it passes it to display.open. Left out: no window.
+	window_height: u64,
 	// The least size of a resizable window, the names of the constants that
 	// it passes to display.resizable_set. Stated and within the logical
 	// screen at the largest scale: the tool cuts the window pages to the
 	// screen (src/md/features/desktop_to_browser.md, "The budgets"). Left
 	// out: no cut.
-	window_least_width:   u64,
-	window_least_height:  u64,
+	window_least_width:  u64,
+	window_least_height: u64,
 	// Pictures of the size of the screen in force that the process holds (a
 	// copy of the screen, a frame): the starter adds their pages for the
 	// screen of the machine (module.floor_of_screen). Left out: none.
-	screen_pictures:      u64,
+	screen_pictures: u64,
 	// The pages of the rings of the wirings that the process asks for: the
 	// root service carves its wiring budget to that measure, and the tool
 	// adds them to its pages. Left out: half of its pages.
-	wiring_pages:         u64,
+	wiring_pages: u64,
 }
 
 // One memory object that a module or a package makes before the first
@@ -95,17 +95,17 @@ Start_Budget :: distinct u64
 
 // One part of a budget that slots or pages bound.
 Budget_Part :: enum u8 {
-	Pages    = 0,
+	Pages     = 0,
 	Processes = 1,
-	Threads  = 2,
+	Threads   = 2,
 }
 
 // The name of each part in a line of the log.
 @(rodata)
 budget_part_names := [Budget_Part]string {
-	.Pages    = "pages",
+	.Pages = "pages",
 	.Processes = "processes",
-	.Threads  = "threads",
+	.Threads = "threads",
 }
 
 // budget_part gives one part of an amount.
@@ -130,6 +130,7 @@ budget_first_short_part :: proc "contextless" (needed, holds: Budget_Amounts) ->
 			return candidate, true
 		}
 	}
+
 	return .Pages, false
 }
 
@@ -173,8 +174,8 @@ budget_size :: proc "contextless" (floor_pages: u64, largest_pages: u64, growth_
 	}
 	rounded := grown
 	if remainder := grown % op.MEMORY_LIST_ENTRIES; remainder != 0 {
-		step := op.MEMORY_LIST_ENTRIES - remainder
-		rounded = grown > max(u64) - step ? max(u64) : grown + step
+		step   := op.MEMORY_LIST_ENTRIES - remainder
+		rounded = grown > max(u64) - step ?max(u64): grown + step
 	}
 	return max(min(rounded, largest_pages), floor_pages)
 }
@@ -206,24 +207,28 @@ Start_Size :: struct {
 // to 4096.
 start_list_sizes :: proc "contextless" (list: []Start_Size, pages: u64, kept: u64) -> (fits: bool) {
 	floors, growth: u128
+
 	for item in list {
 		floors += u128(item.floor)
 		growth += u128(item.size - min(item.size, item.floor))
 	}
+
 	if floors > u128(pages) {
 		return false
 	}
-	spare := u128(pages) - floors
-	for_growth := spare > u128(kept) ? spare - u128(kept) : 0
+	spare      := u128(pages) - floors
+	for_growth := spare > u128(kept) ?spare - u128(kept): 0
 	if growth <= for_growth {
 		return true
 	}
+
 	for &item in list {
-		own := u128(item.size - min(item.size, item.floor))
-		size := item.floor + u64(own * for_growth / growth)
-		size -= size % op.MEMORY_LIST_ENTRIES
+		own      := u128(item.size - min(item.size, item.floor))
+		size     := item.floor + u64(own * for_growth / growth)
+		size     -= size % op.MEMORY_LIST_ENTRIES
 		item.size = max(size, item.floor)
 	}
+
 	return true
 }
 // The reserves of a starter for the rows of its start list that have not
@@ -266,6 +271,7 @@ start_list_reserve_size :: proc "contextless" (reserves: ^Start_List_Reserves, n
 			return reserve.size, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -273,11 +279,11 @@ start_list_reserve_size :: proc "contextless" (reserves: ^Start_List_Reserves, n
 // succeeded, and its budget holds its pages. A name with no reserve
 // changes nothing.
 start_list_reserve_end :: proc "contextless" (reserves: ^Start_List_Reserves, name: string) {
-	for index in 0 ..< reserves.count {
+	for index in 0..<reserves.count {
 		if name_of(reserves.rows[index].name[:]) != name {
 			continue
 		}
-		reserves.count -= 1
+		reserves.count      -= 1
 		reserves.rows[index] = reserves.rows[reserves.count]
 		return
 	}
@@ -289,8 +295,9 @@ start_list_reserve_end :: proc "contextless" (reserves: ^Start_List_Reserves, na
 start_list_reserved_pages :: proc "contextless" (reserves: ^Start_List_Reserves, name: string) -> (pages: u64) {
 	for &reserve in reserves.rows[:reserves.count] {
 		if name_of(reserve.name[:]) != name {
-			pages = pages > max(u64) - reserve.size ? max(u64) : pages + reserve.size
+			pages = pages > max(u64) - reserve.size ?max(u64): pages + reserve.size
 		}
 	}
+
 	return pages
 }

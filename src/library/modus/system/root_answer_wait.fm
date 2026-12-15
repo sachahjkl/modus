@@ -30,17 +30,20 @@ abandoned_connect_add :: proc "contextless" (abandoned: ^Abandoned_Connects, tag
 	if abandoned == nil || tag == 0 {
 		return
 	}
+
 	for existing in abandoned.tags {
 		if existing == tag {
 			return
 		}
 	}
+
 	for &slot in abandoned.tags {
 		if slot == 0 {
 			slot = tag
 			return
 		}
 	}
+
 	abandoned.tags[abandoned.next] = tag
 	abandoned.next = (abandoned.next + 1) % ABANDONED_CONNECT_CAPACITY
 }
@@ -51,12 +54,14 @@ abandoned_connect_take :: proc "contextless" (abandoned: ^Abandoned_Connects, ta
 	if abandoned == nil || tag == 0 {
 		return false
 	}
+
 	for &slot in abandoned.tags {
 		if slot == tag {
 			slot = 0
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -79,6 +84,7 @@ root_answer_step :: proc "contextless" (
 			on_abandoned(completion)
 		}
 	}
+
 	return {}, false, now >= deadline
 }
 
@@ -86,6 +92,7 @@ root_answer_step :: proc "contextless" (
 // the root service, until the hang bound of an answer.
 root_answer_wait :: proc "contextless" (requests: ^ring.Ring, tag: u32) -> (record: ring.Record, answered: bool) {
 	deadline := answer_deadline(time())
+
 	for {
 		wait := wait_begin()
 		if completion, came, done := root_answer_step(requests, tag, time(), deadline); done {
@@ -102,7 +109,7 @@ root_answer_wait :: proc "contextless" (requests: ^ring.Ring, tag: u32) -> (reco
 // ring closes the handles of any late Connect answer, and sends Disconnect.
 connect_abandon :: proc "contextless" (requests: ^ring.Ring, abandoned: ^Abandoned_Connects, connect_tag, disconnect_tag: u32, packed: [4]u64) {
 	abandoned_connect_add(abandoned, connect_tag)
-	send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Disconnect), tag = disconnect_tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+	send(&requests.commands, ring.Record {kind = u32(root_ring.Root_Command.Disconnect), tag = disconnect_tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
 }
 
 // A role can move while Connect is pending. Keep the process handle
@@ -121,7 +128,8 @@ connect_answer_close :: proc "contextless" (record: ring.Record) {
 	if record.kind != u32(call_outcome.Call_Outcome.Succeeded) {
 		return
 	}
-	for index in 0 ..< 3 {
+
+	for index in 0..<3 {
 		if value := record.values[index]; value != 0 && value >> 32 == 0 {
 			close(Handle(value))
 		}

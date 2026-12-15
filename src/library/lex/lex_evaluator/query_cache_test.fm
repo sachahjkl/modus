@@ -16,14 +16,15 @@ QC_File_Map :: struct {
 
 @(private = "file")
 qc_file_set :: proc(m: ^QC_File_Map, path: string, content: string) {
-	for i in 0 ..< m.count {
+	for i in 0..<m.count {
 		if m.paths[i] == path {
 			m.contents[i] = content
 			return
 		}
 	}
+
 	assert(m.count < len(m.paths))
-	m.paths[m.count] = path
+	m.paths[m.count]    = path
 	m.contents[m.count] = content
 	m.count += 1
 }
@@ -31,11 +32,13 @@ qc_file_set :: proc(m: ^QC_File_Map, path: string, content: string) {
 @(private = "file")
 qc_map_load :: proc "contextless" (data: rawptr, path: string) -> (string, bool) {
 	m := (^QC_File_Map)(data)
-	for i in 0 ..< m.count {
+
+	for i in 0..<m.count {
 		if m.paths[i] == path {
 			return m.contents[i], true
 		}
 	}
+
 	return "", false
 }
 
@@ -77,10 +80,10 @@ expect_cached_matches_uncached :: proc(
 ) -> []u8 {
 	_ = label
 	buf_cached, _ := memory.arena_allocate_bytes(arena, 64 * 1024)
-	buf_fresh, _ := memory.arena_allocate_bytes(arena, 64 * 1024)
-	wc, okc := query_cache_evaluate_to_buffer(cache, ws, source, field_path, cfg, buf_cached)
-	fresh_cfg := cfg
-	fresh_cfg.profile = nil
+	buf_fresh, _  := memory.arena_allocate_bytes(arena, 64 * 1024)
+	wc, okc       := query_cache_evaluate_to_buffer(cache, ws, source, field_path, cfg, buf_cached)
+	fresh_cfg     := cfg
+	fresh_cfg.profile       = nil
 	fresh_cfg.compile_cache = nil
 	wf, okf := declaration_evaluate_to_buffer(ws, source, field_path, fresh_cfg, buf_fresh)
 	testing.expect(t, okc == okf, "ok mismatch between cached and fresh")
@@ -102,8 +105,8 @@ query_cache_carve_refusals :: proc(t: ^testing.T) {
 	defer _ = os.memory_free(mem_bytes)
 	arena := memory.arena_make(mem_bytes)
 
-	pools := Query_Cache_Pools{l1_entries = 16, l1_nodes = 256, l1_extra = 256, l1_int_consts = 64, l2_entries = 16, l2_deps = 64, l2_field_deps = 128, l2_bytes = 4096, tracker_imports = 64}
-	need := query_cache_bytes(pools)
+	pools := Query_Cache_Pools {l1_entries = 16, l1_nodes = 256, l1_extra = 256, l1_int_consts = 64, l2_entries = 16, l2_deps = 64, l2_field_deps = 128, l2_bytes = 4096, tracker_imports = 64}
+	need  := query_cache_bytes(pools)
 	c: Query_Cache
 	// Nil cache pointer refused.
 	backing, ok := memory.arena_allocate_bytes(&arena, need + 64, 64)
@@ -124,7 +127,7 @@ query_cache_l1_and_l2_hits_and_leaf_invalidation :: proc(t: ^testing.T) {
 	defer _ = os.memory_free(mem_bytes)
 	arena := memory.arena_make(mem_bytes)
 
-	ws := qc_test_workspace(&arena)
+	ws    := qc_test_workspace(&arena)
 	cache := qc_test_cache(&arena)
 
 	files: QC_File_Map
@@ -134,7 +137,7 @@ query_cache_l1_and_l2_hits_and_leaf_invalidation :: proc(t: ^testing.T) {
 	root := `{ a = import("a.lex").val, b = import("b.lex").val }`
 
 	prof: Evaluation_Profile
-	cfg := Declaration_Config{loader = {data = &files, load_path = qc_map_load}, profile = &prof}
+	cfg := Declaration_Config {loader = {data = &files, load_path = qc_map_load}, profile = &prof}
 
 	// Cold run of "a": L2 miss, L1 misses for root, a, lib.
 	expect_cached_matches_uncached(t, &arena, cache, ws, root, "a", cfg, "cold a")
@@ -146,7 +149,7 @@ query_cache_l1_and_l2_hits_and_leaf_invalidation :: proc(t: ^testing.T) {
 	prof = {}
 	expect_cached_matches_uncached(t, &arena, cache, ws, root, "b", cfg, "cold b")
 	testing.expect_value(t, prof.cache_l2_misses, u64(1))
-	testing.expect_value(t, prof.cache_l1_hits, u64(2))   // root + lib
+	testing.expect_value(t, prof.cache_l1_hits, u64(2)) // root + lib
 	testing.expect_value(t, prof.cache_l1_misses, u64(1)) // b
 
 	// Warm repeat of "a": instant L2 hit (zero parses!).
@@ -162,14 +165,14 @@ query_cache_l1_and_l2_hits_and_leaf_invalidation :: proc(t: ^testing.T) {
 	expect_cached_matches_uncached(t, &arena, cache, ws, root, "a", cfg, "a after editing b")
 	testing.expect_value(t, prof.cache_l2_hits, u64(1))
 
-	prof = {}
+	prof   = {}
 	out_b := expect_cached_matches_uncached(t, &arena, cache, ws, root, "b", cfg, "b after editing b")
 	testing.expect_value(t, prof.cache_l2_misses, u64(1))
 	testing.expect(t, prof.cache_l1_hits >= 2)
 	testing.expect_value(t, prof.cache_l1_misses, u64(1)) // edited b parsed once only!
 	_, r, _ := declaration_eval.output_read_header(out_b)
-	tag, _ := declaration_eval.output_read_tag(&r)
-	iv, _ := declaration_eval.output_read_i64(&r)
+	tag, _  := declaration_eval.output_read_tag(&r)
+	iv, _   := declaration_eval.output_read_i64(&r)
 	testing.expect_value(t, tag, declaration_eval.Value_Tag.Integer)
 	testing.expect_value(t, iv, i64(120))
 }
@@ -181,7 +184,7 @@ query_cache_early_cutoff_on_internal_refactor :: proc(t: ^testing.T) {
 	defer _ = os.memory_free(mem_bytes)
 	arena := memory.arena_make(mem_bytes)
 
-	ws := qc_test_workspace(&arena)
+	ws    := qc_test_workspace(&arena)
 	cache := qc_test_cache(&arena)
 
 	files: QC_File_Map
@@ -190,7 +193,7 @@ query_cache_early_cutoff_on_internal_refactor :: proc(t: ^testing.T) {
 	root := `{ out = import("mid.lex").doubled }`
 
 	prof: Evaluation_Profile
-	cfg := Declaration_Config{loader = {data = &files, load_path = qc_map_load}, profile = &prof}
+	cfg := Declaration_Config {loader = {data = &files, load_path = qc_map_load}, profile = &prof}
 
 	expect_cached_matches_uncached(t, &arena, cache, ws, root, "out", cfg, "cold")
 	testing.expect_value(t, prof.cache_l2_misses, u64(1))
@@ -215,8 +218,8 @@ query_cache_early_cutoff_on_internal_refactor :: proc(t: ^testing.T) {
 	out := expect_cached_matches_uncached(t, &arena, cache, ws, root, "out", cfg, "real change")
 	testing.expect_value(t, prof.cache_l2_misses, u64(1))
 	_, r, _ := declaration_eval.output_read_header(out)
-	_, _ = declaration_eval.output_read_tag(&r)
-	iv, _ := declaration_eval.output_read_i64(&r)
+	_, _     = declaration_eval.output_read_tag(&r)
+	iv, _   := declaration_eval.output_read_i64(&r)
 	testing.expect_value(t, iv, i64(100))
 }
 
@@ -227,45 +230,45 @@ query_cache_negative_shape_dependencies :: proc(t: ^testing.T) {
 	defer _ = os.memory_free(mem_bytes)
 	arena := memory.arena_make(mem_bytes)
 
-	ws := qc_test_workspace(&arena)
+	ws    := qc_test_workspace(&arena)
 	cache := qc_test_cache(&arena)
 
 	files: QC_File_Map
 	qc_file_set(&files, "dep.lex", `{ a = 1 }`)
 
 	prof: Evaluation_Profile
-	cfg := Declaration_Config{loader = {data = &files, load_path = qc_map_load}, profile = &prof}
+	cfg := Declaration_Config {loader = {data = &files, load_path = qc_map_load}, profile = &prof}
 
 	// 1. `has(dep, "extra")` -> false, then add `extra = 2` -> MUST invalidate and return true!
 	root_has := `{ present = has(import("dep.lex"), "extra") }`
 	expect_cached_matches_uncached(t, &arena, cache, ws, root_has, "present", cfg, "has before")
 
 	qc_file_set(&files, "dep.lex", `{ a = 1, extra = 2 }`)
-	prof = {}
+	prof     = {}
 	out_has := expect_cached_matches_uncached(t, &arena, cache, ws, root_has, "present", cfg, "has after adding extra")
 	testing.expect_value(t, prof.cache_l2_misses, u64(1))
 	_, rh, _ := declaration_eval.output_read_header(out_has)
-	_, _ = declaration_eval.output_read_tag(&rh)
-	bv, _ := declaration_eval.output_read_u8(&rh)
+	_, _      = declaration_eval.output_read_tag(&rh)
+	bv, _    := declaration_eval.output_read_u8(&rh)
 	testing.expect_value(t, bv, u8(1))
 
 	// 2. Destructuring with default + rest: `let { a, b = 99, ... } = import("dep.lex") in a + b`.
 	// Adding `b = 5` to dep.lex MUST invalidate via shape_hash!
 	qc_file_set(&files, "dep.lex", `{ a = 1 }`)
 	root_pat := `{ sum = let { a, b = 99, ... } = import("dep.lex") in a + b }`
-	out1 := expect_cached_matches_uncached(t, &arena, cache, ws, root_pat, "sum", cfg, "destructure before")
+	out1     := expect_cached_matches_uncached(t, &arena, cache, ws, root_pat, "sum", cfg, "destructure before")
 	_, r1, _ := declaration_eval.output_read_header(out1)
-	_, _ = declaration_eval.output_read_tag(&r1)
-	v1, _ := declaration_eval.output_read_i64(&r1)
+	_, _      = declaration_eval.output_read_tag(&r1)
+	v1, _    := declaration_eval.output_read_i64(&r1)
 	testing.expect_value(t, v1, i64(100))
 
 	qc_file_set(&files, "dep.lex", `{ a = 1, b = 5 }`)
-	prof = {}
+	prof  = {}
 	out2 := expect_cached_matches_uncached(t, &arena, cache, ws, root_pat, "sum", cfg, "destructure after adding b")
 	testing.expect_value(t, prof.cache_l2_misses, u64(1))
 	_, r2, _ := declaration_eval.output_read_header(out2)
-	_, _ = declaration_eval.output_read_tag(&r2)
-	v2, _ := declaration_eval.output_read_i64(&r2)
+	_, _      = declaration_eval.output_read_tag(&r2)
+	v2, _    := declaration_eval.output_read_i64(&r2)
 	testing.expect_value(t, v2, i64(6))
 }
 
@@ -276,40 +279,41 @@ query_cache_closure_fallback_and_trace_opt_out :: proc(t: ^testing.T) {
 	defer _ = os.memory_free(mem_bytes)
 	arena := memory.arena_make(mem_bytes)
 
-	ws := qc_test_workspace(&arena)
+	ws    := qc_test_workspace(&arena)
 	cache := qc_test_cache(&arena)
 
 	files: QC_File_Map
 	qc_file_set(&files, "fn.lex", `{ inc = (x) => x + 1, k = 10 }`)
 
 	prof: Evaluation_Profile
-	cfg := Declaration_Config{loader = {data = &files, load_path = qc_map_load}, profile = &prof}
+	cfg := Declaration_Config {loader = {data = &files, load_path = qc_map_load}, profile = &prof}
 
 	// Closure export: editing `inc` MUST invalidate (cannot early-cutoff closures).
-	root_fn := `let m = import("fn.lex"), f = m.inc in { res = f(40) }`
-	out1 := expect_cached_matches_uncached(t, &arena, cache, ws, root_fn, "res", cfg, "closure v1")
+	root_fn  := `let m = import("fn.lex"), f = m.inc in { res = f(40) }`
+	out1     := expect_cached_matches_uncached(t, &arena, cache, ws, root_fn, "res", cfg, "closure v1")
 	_, r1, _ := declaration_eval.output_read_header(out1)
-	_, _ = declaration_eval.output_read_tag(&r1)
-	v1, _ := declaration_eval.output_read_i64(&r1)
+	_, _      = declaration_eval.output_read_tag(&r1)
+	v1, _    := declaration_eval.output_read_i64(&r1)
 	testing.expect_value(t, v1, i64(41))
 
 	qc_file_set(&files, "fn.lex", `{ inc = (x) => x + 2, k = 10 }`)
-	prof = {}
+	prof  = {}
 	out2 := expect_cached_matches_uncached(t, &arena, cache, ws, root_fn, "res", cfg, "closure v2")
 	testing.expect_value(t, prof.cache_l2_misses, u64(1))
 	_, r2, _ := declaration_eval.output_read_header(out2)
-	_, _ = declaration_eval.output_read_tag(&r2)
-	v2, _ := declaration_eval.output_read_i64(&r2)
+	_, _      = declaration_eval.output_read_tag(&r2)
+	v2, _    := declaration_eval.output_read_i64(&r2)
 	testing.expect_value(t, v2, i64(42))
 
 	// `trace(...)` opt-out: MUST NOT serve from L2 cache; Trace_Log runs every time!
 	root_trace := `{ res = trace("ping", 77) }`
 	buf: [4096]u8
-	for run in 0 ..< 3 {
+
+	for run in 0..<3 {
 		_ = run
 		tlog: Trace_Log
 		tprof: Evaluation_Profile
-		tcfg := Declaration_Config{trace_log = &tlog, profile = &tprof}
+		tcfg  := Declaration_Config {trace_log = &tlog, profile = &tprof}
 		w, ok := query_cache_evaluate_to_buffer(cache, ws, root_trace, "res", tcfg, buf[:])
 		testing.expect(t, ok && w > 0, "trace run failed")
 		testing.expect_value(t, tprof.cache_l2_hits, u64(0))
@@ -347,7 +351,7 @@ query_cache_new_transitive_import_and_bounded_eviction :: proc(t: ^testing.T) {
 	root := `{ out = import("lib.lex").v }`
 
 	prof: Evaluation_Profile
-	cfg := Declaration_Config{loader = {data = &files, load_path = qc_map_load}, profile = &prof}
+	cfg := Declaration_Config {loader = {data = &files, load_path = qc_map_load}, profile = &prof}
 
 	expect_cached_matches_uncached(t, &arena, cache, ws, root, "out", cfg, "before transitive import")
 
@@ -364,16 +368,17 @@ query_cache_new_transitive_import_and_bounded_eviction :: proc(t: ^testing.T) {
 	out := expect_cached_matches_uncached(t, &arena, cache, ws, root, "out", cfg, "edit new transitive import")
 	testing.expect_value(t, prof.cache_l2_misses, u64(1))
 	_, r, _ := declaration_eval.output_read_header(out)
-	_, _ = declaration_eval.output_read_tag(&r)
-	iv, _ := declaration_eval.output_read_i64(&r)
+	_, _     = declaration_eval.output_read_tag(&r)
+	iv, _   := declaration_eval.output_read_i64(&r)
 	testing.expect_value(t, iv, i64(99))
 
 	// Push >32 distinct queries through the 16-slot cache to exercise clean eviction.
 	loop_mark := memory.arena_mark(&arena)
-	for i in 0 ..< 40 {
+
+	for i in 0..<40 {
 		memory.arena_reset(&arena, loop_mark)
-		b := [1]Declaration_Binding{{name = "k", kind = .Integer, integer = i64(i)}}
-		bcfg := Declaration_Config{bindings = b[:]}
+		b    := [1]Declaration_Binding {{name = "k", kind = .Integer, integer = i64(i)}}
+		bcfg := Declaration_Config {bindings = b[:]}
 		expect_cached_matches_uncached(t, &arena, cache, ws, `{ v = k * 3 }`, "v", bcfg, "eviction stress")
 	}
 }
@@ -385,18 +390,19 @@ query_cache_lazy_trace_distinct_roots_budget_and_partial_dep_failure :: proc(t: 
 	defer _ = os.memory_free(mem_bytes)
 	arena := memory.arena_make(mem_bytes)
 
-	ws := qc_test_workspace(&arena)
-	cache := qc_test_cache(&arena)
+	ws     := qc_test_workspace(&arena)
+	cache  := qc_test_cache(&arena)
 	buf, _ := memory.arena_allocate_bytes(&arena, 64 * 1024)
 
 	// 1. Lazy record field containing `trace(...)` forced only during
 	//    `serialize_value_into` MUST opt out of L2 caching on every run!
 	lazy_trace_src := `{ a = trace("lazy_ping", 42), b = 1 }`
-	for run in 0 ..< 3 {
+
+	for run in 0..<3 {
 		_ = run
 		tlog: Trace_Log
 		prof: Evaluation_Profile
-		cfg := Declaration_Config{trace_log = &tlog, profile = &prof}
+		cfg   := Declaration_Config {trace_log = &tlog, profile = &prof}
 		w, ok := query_cache_evaluate_to_buffer(cache, ws, lazy_trace_src, "", cfg, buf)
 		testing.expect(t, ok && w > 0, "lazy trace run failed")
 		testing.expect_value(t, prof.cache_l2_hits, u64(0))
@@ -410,34 +416,34 @@ query_cache_lazy_trace_distinct_roots_budget_and_partial_dep_failure :: proc(t: 
 	root_a := `{ out = 10 }`
 	root_b := `{ out = 20 }`
 	prof: Evaluation_Profile
-	cfg := Declaration_Config{profile = &prof}
+	cfg := Declaration_Config {profile = &prof}
 	expect_cached_matches_uncached(t, &arena, cache, ws, root_a, "out", cfg, "root_a cold")
 	expect_cached_matches_uncached(t, &arena, cache, ws, root_b, "out", cfg, "root_b cold")
-	prof = {}
+	prof   = {}
 	out_a := expect_cached_matches_uncached(t, &arena, cache, ws, root_a, "out", cfg, "root_a warm")
 	out_b := expect_cached_matches_uncached(t, &arena, cache, ws, root_b, "out", cfg, "root_b warm")
 	testing.expect_value(t, prof.cache_l2_hits, u64(2))
 	testing.expect_value(t, prof.cache_l2_misses, u64(0))
 	_, ra, _ := declaration_eval.output_read_header(out_a)
-	_, _ = declaration_eval.output_read_tag(&ra)
-	va, _ := declaration_eval.output_read_i64(&ra)
+	_, _      = declaration_eval.output_read_tag(&ra)
+	va, _    := declaration_eval.output_read_i64(&ra)
 	testing.expect_value(t, va, i64(10))
 	_, rb, _ := declaration_eval.output_read_header(out_b)
-	_, _ = declaration_eval.output_read_tag(&rb)
-	vb, _ := declaration_eval.output_read_i64(&rb)
+	_, _      = declaration_eval.output_read_tag(&rb)
+	vb, _    := declaration_eval.output_read_i64(&rb)
 	testing.expect_value(t, vb, i64(20))
 
 	// 3. Tight budget after wide-budget hit MUST NOT hit the wide-budget entry;
 	//    it must run and refuse with Step_Bound_Reached!
 	loop_src := `{ out = let f = (n) => if n = 0 then 0 else f(n - 1) in f(200) }`
 	wide_prof: Evaluation_Profile
-	wide_cfg := Declaration_Config{budget = 100_000, profile = &wide_prof}
+	wide_cfg := Declaration_Config {budget = 100_000, profile = &wide_prof}
 	expect_cached_matches_uncached(t, &arena, cache, ws, loop_src, "out", wide_cfg, "wide budget")
 	testing.expect_value(t, wide_prof.cache_l2_misses, u64(1))
 
 	tight_prof: Evaluation_Profile
-	tight_cfg := Declaration_Config{budget = 25, profile = &tight_prof}
-	wt, okt := query_cache_evaluate_to_buffer(cache, ws, loop_src, "out", tight_cfg, buf)
+	tight_cfg := Declaration_Config {budget = 25, profile = &tight_prof}
+	wt, okt   := query_cache_evaluate_to_buffer(cache, ws, loop_src, "out", tight_cfg, buf)
 	testing.expect(t, okt && wt > 0)
 	testing.expect_value(t, tight_prof.cache_l2_hits, u64(0))
 	testing.expect_value(t, tight_prof.cache_l2_misses, u64(1))
@@ -453,14 +459,14 @@ query_cache_lazy_trace_distinct_roots_budget_and_partial_dep_failure :: proc(t: 
 	qc_file_set(&files, "d1.lex", `{ v = 20 }`)
 	pair_root := `{ out = import("d0.lex").v + import("d1.lex").v }`
 	pprof: Evaluation_Profile
-	pcfg := Declaration_Config{loader = {data = &files, load_path = qc_map_load}, profile = &pprof}
+	pcfg := Declaration_Config {loader = {data = &files, load_path = qc_map_load}, profile = &pprof}
 	expect_cached_matches_uncached(t, &arena, cache, ws, pair_root, "out", pcfg, "pair cold")
 
 	// d0 passes early cutoff (same v=10), d1 fails (division by zero), so
 	// validation fails and the subsequent miss returns a refusal.
 	qc_file_set(&files, "d0.lex", `let k = 5 in { v = k * 2 }`)
 	qc_file_set(&files, "d1.lex", `{ v = 1 / 0 }`)
-	pprof = {}
+	pprof    = {}
 	wf, okf := query_cache_evaluate_to_buffer(cache, ws, pair_root, "out", pcfg, buf)
 	testing.expect(t, okf && wf > 0)
 	testing.expect_value(t, pprof.cache_l2_hits, u64(0))
@@ -472,12 +478,12 @@ query_cache_lazy_trace_distinct_roots_budget_and_partial_dep_failure :: proc(t: 
 	// committed), the next query MUST miss and compute 120!
 	qc_file_set(&files, "d0.lex", `let k = 50 in { v = k * 2 }`)
 	qc_file_set(&files, "d1.lex", `{ v = 20 }`)
-	pprof = {}
+	pprof     = {}
 	out_pair := expect_cached_matches_uncached(t, &arena, cache, ws, pair_root, "out", pcfg, "pair after failed miss")
 	testing.expect_value(t, pprof.cache_l2_misses, u64(1))
 	_, rp, _ := declaration_eval.output_read_header(out_pair)
-	_, _ = declaration_eval.output_read_tag(&rp)
-	vp, _ := declaration_eval.output_read_i64(&rp)
+	_, _      = declaration_eval.output_read_tag(&rp)
+	vp, _    := declaration_eval.output_read_i64(&rp)
 	testing.expect_value(t, vp, i64(120))
 }
 

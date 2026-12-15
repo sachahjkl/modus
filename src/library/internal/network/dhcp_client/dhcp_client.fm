@@ -53,27 +53,27 @@ Message_Type :: enum u8 {
 // The options that the client reads or writes (RFC 2132). The values cross
 // the network, so they are stated.
 Option :: enum u8 {
-	Pad               = 0,
-	Subnet_Mask       = 1,
-	Router            = 3,
+	Pad         = 0,
+	Subnet_Mask = 1,
+	Router      = 3,
 	Name_Servers      = 6,
 	Requested_Address = 50,
 	Lease_Time        = 51,
-	Overload          = 52,
-	Message_Type      = 53,
-	Server            = 54,
-	Parameters        = 55,
-	Renew_Time        = 58,
-	Rebind_Time       = 59,
-	End               = 255,
+	Overload     = 52,
+	Message_Type = 53,
+	Server       = 54,
+	Parameters   = 55,
+	Renew_Time   = 58,
+	Rebind_Time  = 59,
+	End = 255,
 }
 
 // Why the border refused a message. A refused message changes nothing.
 Reply_Problem :: enum u8 {
-	None              = 0,
-	Too_Short         = 1, // Fewer bytes than the fixed part and the magic cookie.
-	Not_A_Reply       = 2, // The op is not BOOTREPLY (2).
-	Not_Ethernet      = 3, // The hardware type is not 1 or its length not 6.
+	None         = 0,
+	Too_Short    = 1, // Fewer bytes than the fixed part and the magic cookie.
+	Not_A_Reply  = 2, // The op is not BOOTREPLY (2).
+	Not_Ethernet = 3, // The hardware type is not 1 or its length not 6.
 	Other_Transaction = 4, // The transaction word is not the word of the transaction in flight.
 	Other_Client      = 5, // The hardware address is not the address of this device.
 	No_Cookie         = 6,
@@ -84,14 +84,14 @@ Reply_Problem :: enum u8 {
 	No_Message_Type   = 11,
 	Bad_Message_Type  = 12, // A message type that is not OFFER, ACK or NAK.
 	No_Server         = 13,
-	No_Lease          = 14,
-	Zero_Lease        = 15,
-	Bad_Mask          = 16, // No subnet mask, a mask that is not ones then zeros, or a prefix shorter than 8 or longer than 30.
-	Bad_Address       = 17, // An address that a machine of its subnet cannot hold.
-	Router_Outside    = 18, // A router that is not an address of the subnet.
-	Bad_Times         = 19, // T1, T2 and the lease are not in the order T1 < T2 < lease.
-	Overload          = 20, // The option 52: the client reads no field file or sname.
-	Bad_Name_Server   = 21, // A DNS server that cannot be a unicast destination.
+	No_Lease        = 14,
+	Zero_Lease      = 15,
+	Bad_Mask        = 16, // No subnet mask, a mask that is not ones then zeros, or a prefix shorter than 8 or longer than 30.
+	Bad_Address     = 17, // An address that a machine of its subnet cannot hold.
+	Router_Outside  = 18, // A router that is not an address of the subnet.
+	Bad_Times       = 19, // T1, T2 and the lease are not in the order T1 < T2 < lease.
+	Overload        = 20, // The option 52: the client reads no field file or sname.
+	Bad_Name_Server = 21, // A DNS server that cannot be a unicast destination.
 }
 
 // What a reply gives that passed the border.
@@ -99,17 +99,17 @@ Reply_Problem :: enum u8 {
 NAME_SERVER_CAPACITY :: int(max(u8)) / 4
 
 Reply :: struct {
-	kind:           Message_Type, // Offer, Ack or Nak.
-	address:        u32, // yiaddr: the address offered or bound. 0 in a NAK.
-	server:         u32, // The server identifier.
-	mask:           u32,
-	prefix:         u8,
-	router:         u32, // 0: none.
-	name_servers:   [NAME_SERVER_CAPACITY]u32,
+	kind:         Message_Type, // Offer, Ack or Nak.
+	address:      u32, // yiaddr: the address offered or bound. 0 in a NAK.
+	server:       u32, // The server identifier.
+	mask:         u32,
+	prefix:       u8,
+	router:       u32, // 0: none.
+	name_servers: [NAME_SERVER_CAPACITY]u32,
 	name_server_count: int,
-	lease_seconds:  u32,
-	renew_seconds:  u32, // T1.
-	rebind_seconds: u32, // T2.
+	lease_seconds:     u32,
+	renew_seconds:     u32, // T1.
+	rebind_seconds:    u32, // T2.
 }
 
 @(private)
@@ -126,10 +126,12 @@ be32_put :: proc "contextless" (bytes: []u8, at: int, value: u32) {
 // for any other mask.
 prefix_of_mask :: proc "contextless" (mask: u32) -> (prefix: u8, ok: bool) {
 	ones := u8(0)
+
 	for ones < 32 && mask & (u32(1) << (31 - u32(ones))) != 0 {
 		ones += 1
 	}
-	expected := ones == 0 ? u32(0) : ~u32(0) << (32 - u32(ones))
+
+	expected := ones == 0 ?u32(0): ~u32(0) << (32 - u32(ones))
 	return ones, mask == expected
 }
 
@@ -162,11 +164,13 @@ reply_read :: proc "contextless" (message: []u8, transaction: u32, hardware: [6]
 	case be32(message, 4) != transaction:
 		return {}, .Other_Transaction
 	}
+
 	for byte, index in hardware {
 		if message[28 + index] != byte {
 			return {}, .Other_Client
 		}
 	}
+
 	if be32(message, FIXED_SIZE) != MAGIC_COOKIE {
 		return {}, .No_Cookie
 	}
@@ -174,8 +178,9 @@ reply_read :: proc "contextless" (message: []u8, transaction: u32, hardware: [6]
 	seen: [256]bool
 	has_type, has_server, has_lease, has_mask: bool
 	type_word: u8
-	at := MESSAGE_LEAST
+	at    := MESSAGE_LEAST
 	ended := false
+
 	for at < len(message) {
 		code := message[at]
 		if ended {
@@ -191,19 +196,19 @@ reply_read :: proc "contextless" (message: []u8, transaction: u32, hardware: [6]
 		}
 		if code == u8(Option.End) {
 			ended = true
-			at += 1
+			at   += 1
 			continue
 		}
 		if at + 1 >= len(message) || int(message[at + 1]) > len(message) - at - 2 {
 			return {}, .Option_Past_End
 		}
 		length := int(message[at + 1])
-		value := message[at + 2:][:length]
+		value  := message[at + 2:][:length]
 		if seen[code] {
 			return {}, .Option_Twice
 		}
 		seen[code] = true
-		four := length == 4
+		four      := length == 4
 		if option, known := enum_word.member_of_word(Option, u64(code)); known {
 			switch option {
 			case .Pad, .End, .Requested_Address, .Parameters:
@@ -245,6 +250,7 @@ reply_read :: proc "contextless" (message: []u8, transaction: u32, hardware: [6]
 					return {}, .Bad_Option_Length
 				}
 				reply.name_server_count = length / 4
+
 				for &server, index in reply.name_servers[:reply.name_server_count] {
 					server = be32(value, index * 4)
 				}
@@ -258,6 +264,7 @@ reply_read :: proc "contextless" (message: []u8, transaction: u32, hardware: [6]
 		}
 		at += 2 + length
 	}
+
 	if !has_type {
 		return {}, .No_Message_Type
 	}
@@ -296,6 +303,7 @@ reply_read :: proc "contextless" (message: []u8, transaction: u32, hardware: [6]
 	if reply.router != 0 && (reply.router & reply.mask != reply.address & reply.mask || !address_holdable(reply.router, reply.mask)) {
 		return {}, .Router_Outside
 	}
+
 	for server in reply.name_servers[:reply.name_server_count] {
 		first := server >> 24
 		local := server & reply.mask == reply.address & reply.mask
@@ -303,6 +311,7 @@ reply_read :: proc "contextless" (message: []u8, transaction: u32, hardware: [6]
 			return {}, .Bad_Name_Server
 		}
 	}
+
 	if reply.lease_seconds != INFINITE_LEASE {
 		if reply.renew_seconds == 0 {
 			reply.renew_seconds = reply.lease_seconds / 2
@@ -323,8 +332,8 @@ Output :: struct {
 	broadcast:    bool, // To 255.255.255.255; else to `destination`, through its next hop.
 	from_address: bool, // From the address that the client holds (Renewing, Rebinding: RFC 2131, section 4.4.5); else from 0.0.0.0.
 	destination:  u32,
-	length:      int,
-	event:       Event,
+	length:       int,
+	event:        Event,
 }
 
 // A change of the address that the caller applies.
@@ -350,7 +359,7 @@ Client :: struct {
 	phase:       Phase,
 	hardware:    [6]u8,
 	transaction: u32,
-	offer:       struct {address, server: u32}, // Only the two fields that identify an offer.
+	offer:       struct { address, server: u32 }, // Only the two fields that identify an offer.
 	lease:       Reply, // Bound, Renewing, Rebinding: the lease held.
 	bound_at:    u64, // The time of the ACK of the lease held, in milliseconds.
 	wait:        u64, // The wait of the message in flight.
@@ -365,9 +374,11 @@ message_write :: proc "contextless" (out: []u8, client: ^Client, kind: Message_T
 	if len(out) < MESSAGE_CAPACITY {
 		return 0
 	}
+
 	for &byte in out[:MESSAGE_CAPACITY] {
 		byte = 0
 	}
+
 	out[0], out[1], out[2] = 1, 1, 6
 	be32_put(out, 4, client.transaction)
 	holding := client.phase == .Renewing || client.phase == .Rebinding
@@ -394,7 +405,7 @@ message_write :: proc "contextless" (out: []u8, client: ^Client, kind: Message_T
 	parameters := u8.[u8(Option.Subnet_Mask), u8(Option.Router), u8(Option.Name_Servers), u8(Option.Lease_Time), u8(Option.Server), u8(Option.Renew_Time), u8(Option.Rebind_Time)]
 	out[at], out[at + 1] = u8(Option.Parameters), u8(len(parameters))
 	copy(out[at + 2:], parameters[:])
-	at += 2 + len(parameters)
+	at     += 2 + len(parameters)
 	out[at] = u8(Option.End)
 	return MESSAGE_LEAST + 64 // A fixed length, with room after END: padding.
 }
@@ -408,14 +419,14 @@ client_start :: proc "contextless" (client: ^Client, hardware: [6]u8, now: u64) 
 // send_in_flight writes the message of the phase and sets the wait.
 @(private)
 send_in_flight :: proc "contextless" (client: ^Client, out: []u8, now: u64, kind: Message_Type, wait: u64) -> Output {
-	client.wait = wait
+	client.wait     = wait
 	client.deadline = now + wait
-	length := message_write(out, client, kind)
-	unicast := client.phase == .Renewing
+	length         := message_write(out, client, kind)
+	unicast        := client.phase == .Renewing
 	// A client that holds a lease sends from its address, by unicast in
 	// RENEWING and by broadcast in REBINDING; before a lease it has none.
 	holding := client.phase == .Renewing || client.phase == .Rebinding
-	return {send = length > 0, broadcast = !unicast, from_address = holding, destination = unicast ? client.lease.server : 0xFFFF_FFFF, length = length}
+	return {send = length > 0, broadcast = !unicast, from_address = holding, destination = unicast ?client.lease.server: 0xFFFF_FFFF, length = length}
 }
 
 // lease_deadline gives the next time of a lease held: T1, T2 or its end.
@@ -512,7 +523,7 @@ client_receive :: proc "contextless" (client: ^Client, message: []u8, out: []u8,
 				return {}, .None
 			}
 			client.lease, client.bound_at, client.phase = reply, now, .Bound
-			client.offer = {}
+			client.offer    = {}
 			client.deadline = lease_deadline(client)
 			return {event = .Bound}, .None
 		case .Offer, .Discover, .Request, .Decline, .Release, .Inform:
@@ -563,7 +574,7 @@ Static :: struct {
 // gives an address that the border refuses, or one text without the other;
 // the service asks DHCP, and the log says why.
 static_of :: proc "contextless" (plan: plan_values.Owner_Values) -> (static: Static, found: bool, problem: network.Interface_Text_Problem) {
-	any :: proc "contextless" (text: string) -> bool {return true}
+	any :: proc "contextless" (text: string) -> bool { return true }
 	empty: chosen_values.Record
 	address_text, _, has_address := plan_values.text_in_force(STATIC_ADDRESS_FIELD, empty, plan, any)
 	gateway_text, _, has_gateway := plan_values.text_in_force(STATIC_GATEWAY_FIELD, empty, plan, any)

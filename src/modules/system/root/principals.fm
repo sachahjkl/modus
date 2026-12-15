@@ -51,9 +51,9 @@ Principal_Record :: struct {
 	// The principal identifier from its file (Principal_Identifier): the name
 	// of the principal on the disk. All zero until `unlock` gives it; a
 	// session never starts without it.
-	identifier:  principals.Principal_Identifier,
-	measured:    bool, // Principal 0: the boot program measured the system into PCR 11.
-	measure:     [32]u8, // Principal 0: the value of PCR 11.
+	identifier: principals.Principal_Identifier,
+	measured:   bool, // Principal 0: the boot program measured the system into PCR 11.
+	measure:    [32]u8, // Principal 0: the value of PCR 11.
 }
 
 principal_records: [principals.PRINCIPAL_CAPACITY]Principal_Record
@@ -74,12 +74,12 @@ seat: principals.Seat
 // this service.
 session_change :: proc "contextless" (number: u64, event: principals.Session_Event) -> bool {
 	if number == principals.MACHINE || number >= principals.PRINCIPAL_CAPACITY {
-		system.log_fact(.Warning, Session_Event_Refused{principal = number, event_code = u64(event), state_code = 0})
+		system.log_fact(.Warning, Session_Event_Refused {principal = number, event_code = u64(event), state_code = 0})
 		return false
 	}
 	record := &principal_records[number]
 	next := principals.session_next(record.state, event) or {
-		system.log_fact(.Warning, Session_Event_Refused{principal = number, event_code = u64(event), state_code = u64(record.state)})
+		system.log_fact(.Warning, Session_Event_Refused {principal = number, event_code = u64(event), state_code = u64(record.state)})
 		return false
 	}
 	record.state = next
@@ -89,7 +89,7 @@ session_change :: proc "contextless" (number: u64, event: principals.Session_Eve
 // seat_change changes the seat: the one place that writes it.
 seat_change :: proc "contextless" (event: principals.Seat_Event, principal: u64 = principals.MACHINE) -> bool {
 	next := principals.seat_next(seat, event, principal) or {
-		system.log_fact(.Warning, Seat_Event_Refused{principal = principal, event_code = u64(event), state_code = u64(seat.state)})
+		system.log_fact(.Warning, Seat_Event_Refused {principal = principal, event_code = u64(event), state_code = u64(seat.state)})
 		return false
 	}
 	if settings_layout_page != nil && principals.principal_in_front(next) != desktop_principal() {
@@ -141,15 +141,15 @@ UNLOCK_RESTART_LIMIT :: 3
 
 // The one `unlock` of this service: its stage, and what each stage reads.
 Unlock_Run :: struct {
-	stage:        Unlock_Stage,
+	stage: Unlock_Stage,
 	// Starting: what start() gives to `unlock` (VALUE_MODE): to unlock, to
 	// create the principal with the name below, to set the machine
 	// passphrase. Running and Stop_Asked: what it runs for, which the line
 	// of a lock that stops it names (principal_lock).
-	mode:         principals.Unlock_Mode,
-	name:             [principals.NAME_LIMIT]u8, // Starting: the name of the principal to create.
-	name_length:      int,
-	principal:        u64, // Starting: the number of the principal that asked for a change.
+	mode:        principals.Unlock_Mode,
+	name:        [principals.NAME_LIMIT]u8, // Starting: the name of the principal to create.
+	name_length: int,
+	principal:   u64, // Starting: the number of the principal that asked for a change.
 	target_principal: u64, // Starting: the target slot for Create_Principal or Remove_Principal_By_Grant.
 	failed_stops:     int, // Below UNLOCK_RESTART_LIMIT: see above.
 }
@@ -190,10 +190,10 @@ principals_start :: proc "contextless" () {
 	trust := &trust_boot_report.trust
 	if trust.measure == u64(info.Measure_State.Measured) {
 		machine_record.measured = true
-		machine_record.measure = trust.measure_value
-		system.log_fact(.Info, Machine_Principal_Measured{measure_register = trust.measure_register, measure_value = value_kinds.Hash_Field(trust.measure_value)})
+		machine_record.measure  = trust.measure_value
+		system.log_fact(.Info, Machine_Principal_Measured {measure_register = trust.measure_register, measure_value = value_kinds.Hash_Field(trust.measure_value)})
 	} else {
-		system.log_fact(.Info, Machine_Principal_Unmeasured{})
+		system.log_fact(.Info, Machine_Principal_Unmeasured {})
 	}
 }
 
@@ -203,31 +203,31 @@ principals_start :: proc "contextless" () {
 // writes its record in refusal, when the caller gives one.
 unlock_start :: proc "contextless" (mode: principals.Unlock_Mode, name: string, principal: u64 = principals.MACHINE, target_principal: u64 = principals.MACHINE, refusal: ^[7]u64 = nil) -> call_outcome.Call_Outcome {
 	own_refusal: [7]u64
-	record := refusal != nil ? refusal : &own_refusal
+	record := refusal != nil ?refusal: &own_refusal
 	// An `unlock` that runs keeps its stage: it is reaped first. Busy of
 	// the processes with the value 1: one `unlock` at a time.
 	outcome := root_ring.refuse(record, .Callee_Busy, u32(root_ring.Root_Command.Start), .Busy, .Processes, 1, 1, 1)
 	if unlock_run.stage == .Stopped {
 		record^ = {}
-		unlock_run.stage = .Starting
-		unlock_run.mode = mode
+		unlock_run.stage       = .Starting
+		unlock_run.mode        = mode
 		unlock_run.name_length = copy(unlock_run.name[:], name)
-		unlock_run.principal = principal
+		unlock_run.principal   = principal
 		unlock_run.target_principal = target_principal
-		outcome = start("unlock", refusal = record)
+		outcome         = start("unlock", refusal = record)
 		unlock_run.name = {}
-		unlock_run.name_length = 0
-		unlock_run.principal = principals.MACHINE
+		unlock_run.name_length      = 0
+		unlock_run.principal        = principals.MACHINE
 		unlock_run.target_principal = principals.MACHINE
-		unlock_run.stage = outcome == .Succeeded ? .Running : .Stopped
+		unlock_run.stage = outcome == .Succeeded ? .Running: .Stopped
 		if outcome == .Succeeded && mode == .Create_Principal {
-			create_slot := target_principal != principals.MACHINE ? target_principal : 1
+			create_slot := target_principal != principals.MACHINE ?target_principal: 1
 			session_change(create_slot, .Creation_Begun)
 		}
 		seat_unlock_window_settle()
 	}
 	if outcome != .Succeeded {
-		system.log_fact(.Warning, Unlock_Start_Failed{outcome = outcome})
+		system.log_fact(.Warning, Unlock_Start_Failed {outcome = outcome})
 	}
 	return outcome
 }
@@ -282,11 +282,13 @@ unlock_creating :: proc "contextless" () -> bool {
 @(private = "file")
 named_principal_count :: proc "contextless" () -> int {
 	total := 0
-	for idx in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+
+	for idx in u64(1)..<principals.PRINCIPAL_CAPACITY {
 		if principal_records[idx].state != .Absent {
 			total += 1
 		}
 	}
+
 	return total
 }
 
@@ -300,6 +302,7 @@ principal_session_lock_quiet :: proc "contextless" (number: u64) {
 	}
 	wide_grant_principal_locked(number)
 	count: u64
+
 	for &item in started {
 		if item.process != 0 && item.principal == number {
 			if wide_grant_collector_held_at_lock(&item) {
@@ -312,6 +315,7 @@ principal_session_lock_quiet :: proc "contextless" (number: u64) {
 			}
 		}
 	}
+
 	session_change(number, .Locked)
 	seat_change(.Session_Locked, number)
 	session_budget_close(number)
@@ -319,7 +323,7 @@ principal_session_lock_quiet :: proc "contextless" (number: u64) {
 		storage_principal_locked(number)
 	}
 	remote_clients_session_changed(number, true)
-	system.log_fact(.Info, Session_Ended{principal = number, stopped_processes = count, principal_name = text_field(principal_name(number), 24)})
+	system.log_fact(.Info, Session_Ended {principal = number, stopped_processes = count, principal_name = text_field(principal_name(number), 24)})
 }
 
 // principal_create starts `unlock` to create a named principal in the lowest
@@ -335,7 +339,8 @@ principal_create :: proc "contextless" (caller: ^Started, name: string, values: 
 	if find("unlock") != nil {
 		return root_ring.refuse(values, .Callee_Busy, kind, .Busy, .Requests, 0, 1, 1)
 	}
-	for idx in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+
+	for idx in u64(1)..<principals.PRINCIPAL_CAPACITY {
 		if principal_records[idx].state == .Creating {
 			return root_ring.refuse(values, .Callee_Busy, kind, .Busy, .Requests, 0, 1, 1)
 		}
@@ -343,6 +348,7 @@ principal_create :: proc "contextless" (caller: ^Started, name: string, values: 
 			return root_ring.refuse(values, .Name_Already_Taken, kind, .Exists, .Principals, 1)
 		}
 	}
+
 	existing_named := named_principal_count()
 	if existing_named > 0 {
 		if caller == nil || .Acts_For_Principal not_in grants_held(caller) {
@@ -353,9 +359,10 @@ principal_create :: proc "contextless" (caller: ^Started, name: string, values: 
 			return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Principals, 1)
 		}
 	}
-	target_slot := u64(principals.MACHINE)
+	target_slot       := u64(principals.MACHINE)
 	has_retired_empty := false
-	for idx in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+
+	for idx in u64(1)..<principals.PRINCIPAL_CAPACITY {
 		if principal_records[idx].state != .Absent {
 			continue
 		}
@@ -366,6 +373,7 @@ principal_create :: proc "contextless" (caller: ^Started, name: string, values: 
 		target_slot = idx
 		break
 	}
+
 	if target_slot == principals.MACHINE {
 		if has_retired_empty {
 			return root_ring.refuse(values, .Wrong_State, kind, .State, .Principals, 0, 1)
@@ -381,7 +389,7 @@ principal_create :: proc "contextless" (caller: ^Started, name: string, values: 
 			entered_admission = true
 		}
 	}
-	system.log_fact(.Info, Principal_Creation_Started{principal_name = text_field(name, 24)})
+	system.log_fact(.Info, Principal_Creation_Started {principal_name = text_field(name, 24)})
 	outcome := unlock_start(.Create_Principal, name, target_principal = target_slot, refusal = values)
 	if outcome != .Succeeded && entered_admission && seat.state == .Admission {
 		seat_change(.Admission_Ended)
@@ -393,8 +401,8 @@ principal_create :: proc "contextless" (caller: ^Started, name: string, values: 
 // principal from `unlock`: values[0..3] its public key, values[4..6] its
 // name. The values are a copy in this service: `unlock` cannot change them.
 principal_record :: proc "contextless" (values: [7]u64, completion: ^[7]u64) -> call_outcome.Call_Outcome {
-	kind := u32(root_ring.Root_Command.Principal_Record)
-	public_key := transmute([32]u8)([4]u64{values[0], values[1], values[2], values[3]})
+	kind       := u32(root_ring.Root_Command.Principal_Record)
+	public_key := transmute([32]u8)([4]u64 {values[0], values[1], values[2], values[3]})
 	name, name_length, requested_slot, slot_ok := principals.record_name_and_slot_unpack({values[4], values[5], values[6]})
 	if !slot_ok {
 		return root_ring.refuse(completion, .Argument_Refused, kind, .Bad_Value, .Principals, 7, i64(requested_slot), i64(principals.PRINCIPAL_CAPACITY - 1))
@@ -408,8 +416,9 @@ principal_record :: proc "contextless" (values: [7]u64, completion: ^[7]u64) -> 
 	// slot is refused. When requested_slot != 0, preserve that exact slot
 	// across reboots so TPM pins and encrypted store names stay aligned.
 	creating_slot := u64(principals.MACHINE)
-	free_slot := u64(principals.MACHINE)
-	for idx in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+	free_slot     := u64(principals.MACHINE)
+
+	for idx in u64(1)..<principals.PRINCIPAL_CAPACITY {
 		rec := &principal_records[idx]
 		if rec.state == .Creating {
 			if creating_slot == principals.MACHINE {
@@ -423,7 +432,7 @@ principal_record :: proc "contextless" (values: [7]u64, completion: ^[7]u64) -> 
 			}
 			continue
 		}
-		same_key := rec.public_key == public_key
+		same_key  := rec.public_key == public_key
 		same_name := string(rec.name[:rec.name_length]) == candidate_name
 		if same_key && same_name {
 			if requested_slot != principals.MACHINE && requested_slot != idx {
@@ -436,6 +445,7 @@ principal_record :: proc "contextless" (values: [7]u64, completion: ^[7]u64) -> 
 			return root_ring.refuse(completion, .Name_Already_Taken, kind, .Exists, .Principals, 5)
 		}
 	}
+
 	slot: u64
 	if requested_slot != principals.MACHINE {
 		target := &principal_records[requested_slot]
@@ -447,7 +457,7 @@ principal_record :: proc "contextless" (values: [7]u64, completion: ^[7]u64) -> 
 		}
 		slot = requested_slot
 	} else {
-		slot = creating_slot != principals.MACHINE ? creating_slot : free_slot
+		slot = creating_slot != principals.MACHINE ?creating_slot: free_slot
 		if slot == principals.MACHINE {
 			return root_ring.refuse(completion, .Budget_Or_Capacity_Exhausted, kind, .Full, .Principals, 0, 0, principals.PRINCIPAL_CAPACITY - 1)
 		}
@@ -463,8 +473,8 @@ principal_record :: proc "contextless" (values: [7]u64, completion: ^[7]u64) -> 
 	// over a table that does not verify (principal_key_take).
 	principal_created_in_this_run[slot] = unlock_creating()
 	completion^[0] = slot
-	digits := system_description.hexadecimal(public_key)
-	system.log_fact(.Info, Principal_Recorded{principal_name = text_field(principal_name(slot), 24), public_key_head = text_field(string(digits[:16]), 24)})
+	digits        := system_description.hexadecimal(public_key)
+	system.log_fact(.Info, Principal_Recorded {principal_name = text_field(principal_name(slot), 24), public_key_head = text_field(string(digits[:16]), 24)})
 	return .Succeeded
 }
 
@@ -473,26 +483,30 @@ principal_record :: proc "contextless" (values: [7]u64, completion: ^[7]u64) -> 
 // are a copy in this service. A record keeps its first identifier: a second
 // one or a duplicate across slots is refused.
 principal_identifier :: proc "contextless" (values: [7]u64, completion: ^[7]u64) -> call_outcome.Call_Outcome {
-	kind := u32(root_ring.Root_Command.Principal_Identifier)
+	kind   := u32(root_ring.Root_Command.Principal_Identifier)
 	number := values[4]
-	for index in 5 ..< len(values) {
+
+	for index in 5..<len(values) {
 		if values[index] != 0 {
 			completion^ = root_ring.word_refusal(.Principal_Identifier, i64(index) + 1, values[index], 0)
 			return .Argument_Refused
 		}
 	}
+
 	if number == principals.MACHINE || number >= principals.PRINCIPAL_CAPACITY || principal_records[number].state == .Absent || principal_records[number].state == .Creating {
 		return root_ring.refuse(completion, .Nothing_Has_That_Name, kind, .Absent, .Principals, 5, i64(min(number, 1 << 62)))
 	}
-	identifier := transmute(principals.Principal_Identifier)([4]u64{values[0], values[1], values[2], values[3]})
+	identifier := transmute(principals.Principal_Identifier)([4]u64 {values[0], values[1], values[2], values[3]})
 	if principals.identifier_is_zero(identifier[:]) {
 		return root_ring.refuse(completion, .Argument_Refused, kind, .Bad_Value, .None, 1)
 	}
-	for other in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+
+	for other in u64(1)..<principals.PRINCIPAL_CAPACITY {
 		if other != number && principal_records[other].state != .Absent && principal_records[other].identifier == identifier {
 			return root_ring.refuse(completion, .Name_Already_Taken, kind, .Exists, .Principals, 5, i64(number))
 		}
 	}
+
 	record := &principal_records[number]
 	if !principals.identifier_is_zero(record.identifier[:]) {
 		if record.identifier != identifier {
@@ -520,6 +534,7 @@ storage_holder :: proc "contextless" () -> ^Started {
 			return &item
 		}
 	}
+
 	return nil
 }
 
@@ -530,11 +545,11 @@ storage_holder :: proc "contextless" () -> ^Started {
 principal_storage_key :: proc "contextless" (values: ^[7]u64, completion: ^[7]u64) -> call_outcome.Call_Outcome {
 	kind := u32(root_ring.Root_Command.Principal_Storage_Key)
 	defer intrinsics.mem_zero_volatile(values, size_of(values^))
-	number := values[4]
+	number       := values[4]
 	record_state := principals.Session_State.Absent
 	identifier_zero := true
 	if number < principals.PRINCIPAL_CAPACITY {
-		record_state = principal_records[number].state
+		record_state    = principal_records[number].state
 		identifier_zero = principals.identifier_is_zero(principal_records[number].identifier[:])
 	}
 	holder := storage_holder()
@@ -553,7 +568,7 @@ principal_storage_key :: proc "contextless" (values: ^[7]u64, completion: ^[7]u6
 		// re-checking erase state and room for the new key records.
 		wide_grant_deferred_storage_lock_force(number)
 		ring_free = ring.capacity(&holder.service.commands) - ring.count(&holder.service.commands)
-		decision = principal_unlock_flow.storage_key_check(&storage_key_flow, values^, record_state, identifier_zero, holder != nil, ring_free)
+		decision  = principal_unlock_flow.storage_key_check(&storage_key_flow, values^, record_state, identifier_zero, holder != nil, ring_free)
 		if !decision.send {
 			completion^ = decision.refusal
 			return decision.outcome
@@ -563,11 +578,11 @@ principal_storage_key :: proc "contextless" (values: ^[7]u64, completion: ^[7]u6
 	// the storage service, and an identity with no key opens nothing. The
 	// storage service erases the slot of each record that it takes; the copy
 	// here is erased at once.
-	identifier := transmute([4]u64)principal_records[number].identifier
-	key_record := ring.Record{kind = u32(isolated.Service_Command.Principal_Storage_Key), values = {values[0], values[1], values[2], values[3], number, 0, 0}}
+	identifier := transmute([4]u64) principal_records[number].identifier
+	key_record := ring.Record {kind = u32(isolated.Service_Command.Principal_Storage_Key), values = {values[0], values[1], values[2], values[3], number, 0, 0}}
 	defer intrinsics.mem_zero_volatile(&key_record, size_of(key_record))
-	identity_sent := system.send(&holder.service.commands, ring.Record{kind = u32(isolated.Service_Command.Principal_Identity), values = {identifier[0], identifier[1], identifier[2], identifier[3], number, 0, 0}})
-	key_sent := identity_sent && system.send(&holder.service.commands, key_record)
+	identity_sent := system.send(&holder.service.commands, ring.Record {kind = u32(isolated.Service_Command.Principal_Identity), values = {identifier[0], identifier[1], identifier[2], identifier[3], number, 0, 0}})
+	key_sent      := identity_sent && system.send(&holder.service.commands, key_record)
 	succeeded, owe_erase := principal_unlock_flow.storage_key_sent(&storage_key_flow, number, identity_sent, key_sent)
 	if !succeeded {
 		if owe_erase {
@@ -588,7 +603,7 @@ storage_key_flow: principal_unlock_flow.Flow
 storage_erase_owe :: proc "contextless" (number: u64) {
 	principal_unlock_flow.erase_owe(&storage_key_flow, number)
 	if !storage_erase_send(number) {
-		system.log_fact(.Warning, Storage_Lock_Not_Sent{principal = number})
+		system.log_fact(.Warning, Storage_Lock_Not_Sent {principal = number})
 	}
 }
 
@@ -597,7 +612,7 @@ storage_erase_owe :: proc "contextless" (number: u64) {
 @(private = "file")
 storage_erase_send :: proc "contextless" (number: u64) -> bool {
 	holder := storage_holder()
-	sent := holder != nil && system.send(&holder.service.commands, ring.Record{kind = u32(isolated.Service_Command.Principal_Locked), values = {4 = number}})
+	sent   := holder != nil && system.send(&holder.service.commands, ring.Record {kind = u32(isolated.Service_Command.Principal_Locked), values = {4 = number}})
 	return principal_unlock_flow.erase_attempt(&storage_key_flow, number, holder != nil, sent)
 }
 
@@ -606,11 +621,13 @@ storage_erase_send :: proc "contextless" (number: u64) -> bool {
 // it at each pass.
 storage_erase_step :: proc "contextless" (wait: ^system.Wait) {
 	still_owed := false
+
 	for owed, number in storage_key_flow.erase_owed {
 		if owed && !storage_erase_send(u64(number)) {
 			still_owed = true
 		}
 	}
+
 	if still_owed {
 		if holder := storage_holder(); holder != nil {
 			system.wait_room(wait, &holder.service.commands)
@@ -638,17 +655,19 @@ reclaim_service_tag: u32
 // the caller's completion until Storage replies on its service completions ring.
 principal_stores_reclaim :: proc "contextless" (asker: ^Started, tag: u32, values: [7]u64, completion: ^[7]u64) -> (outcome: call_outcome.Call_Outcome, held: bool) {
 	kind := u32(root_ring.Root_Command.Principal_Stores_Reclaim)
-	for index in 5 ..< len(values) {
+
+	for index in 5..<len(values) {
 		if values[index] != 0 {
 			completion^ = root_ring.word_refusal(.Principal_Stores_Reclaim, i64(index) + 1, values[index], 0)
 			return .Argument_Refused, false
 		}
 	}
+
 	number := values[4]
 	if number == principals.MACHINE || number >= principals.PRINCIPAL_CAPACITY {
 		return root_ring.refuse(completion, .Argument_Refused, kind, .Bad_Value, .Principals, 2, i64(min(number, 1 << 62)), principals.PRINCIPAL_CAPACITY - 1), false
 	}
-	identifier := transmute(principals.Principal_Identifier)([4]u64{values[0], values[1], values[2], values[3]})
+	identifier := transmute(principals.Principal_Identifier)([4]u64 {values[0], values[1], values[2], values[3]})
 	if principals.identifier_is_zero(identifier[:]) {
 		return root_ring.refuse(completion, .Argument_Refused, kind, .Bad_Value, .None, 1), false
 	}
@@ -677,16 +696,16 @@ principal_stores_reclaim :: proc "contextless" (asker: ^Started, tag: u32, value
 	}
 	// Lock the slot first on the FIFO service ring so Storage erases the slot's
 	// keys before validating and marking the removed principal's stores.
-	locked_sent := system.send(&holder.service.commands, ring.Record{kind = u32(isolated.Service_Command.Principal_Locked), values = {4 = number}})
-	reclaim_sent := locked_sent && system.send(&holder.service.commands, ring.Record{kind = u32(isolated.Service_Command.Principal_Reclaim), tag = reclaim_service_tag, values = values})
+	locked_sent  := system.send(&holder.service.commands, ring.Record {kind = u32(isolated.Service_Command.Principal_Locked), values = {4 = number}})
+	reclaim_sent := locked_sent && system.send(&holder.service.commands, ring.Record {kind = u32(isolated.Service_Command.Principal_Reclaim), tag = reclaim_service_tag, values = values})
 	if !reclaim_sent {
 		if locked_sent {
 			storage_erase_owe(number)
 		}
 		return root_ring.refuse(completion, .Callee_Busy, kind, .Busy, .Requests, 0, 1, 1), false
 	}
-	reclaim_waiting = true
-	reclaim_asker = asker
+	reclaim_waiting   = true
+	reclaim_asker     = asker
 	reclaim_asker_tag = tag
 	return .Succeeded, true
 }
@@ -698,6 +717,7 @@ storage_completions_drain :: proc "contextless" (holder: ^Started) {
 	if holder == nil || holder.service.head == nil {
 		return
 	}
+
 	for {
 		record := root_receive(&holder.service.completions, system.name_of(holder.name[:])) or {
 			break
@@ -719,7 +739,7 @@ storage_completions_drain :: proc "contextless" (holder: ^Started) {
 			continue
 		}
 		outcome, unreadable := call_outcome.outcome_of_word(u64(record.kind))
-		values := outcome == .Answer_Unreadable ? errors.completion_values(unreadable) : record.values
+		values := outcome == .Answer_Unreadable ?errors.completion_values(unreadable): record.values
 		storage_reclaim_complete(outcome, values)
 	}
 }
@@ -744,12 +764,12 @@ storage_reclaim_step :: proc "contextless" (wait: ^system.Wait) {
 @(private = "file")
 storage_reclaim_complete :: proc "contextless" (outcome: call_outcome.Call_Outcome, values: [7]u64) {
 	asker := reclaim_asker
-	tag := reclaim_asker_tag
-	reclaim_waiting = false
-	reclaim_asker = nil
+	tag   := reclaim_asker_tag
+	reclaim_waiting   = false
+	reclaim_asker     = nil
 	reclaim_asker_tag = 0
 	if asker != nil && asker.process != 0 && asker.requests.head != nil {
-		_ = system.send(&asker.requests.completions, ring.Record{kind = u32(outcome), tag = tag, values = values})
+		_ = system.send(&asker.requests.completions, ring.Record {kind = u32(outcome), tag = tag, values = values})
 	}
 }
 
@@ -775,7 +795,7 @@ storage_reclaim_forget :: proc "contextless" (item: ^Started) {
 // completion: the values of the command hold a key where a name would be,
 // so the record of `refusal` is never built from them.
 principal_unlock :: proc "contextless" (values: ^[7]u64, completion: ^[7]u64) -> call_outcome.Call_Outcome {
-	number := values[4]
+	number  := values[4]
 	outcome := principal_unlock_checked(values, completion)
 	// The storage key of this unlock was sent: a session that did not start
 	// leaves no key in the storage service.
@@ -787,12 +807,12 @@ principal_unlock :: proc "contextless" (values: ^[7]u64, completion: ^[7]u64) ->
 
 @(private = "file")
 principal_unlock_checked :: proc "contextless" (values: ^[7]u64, completion: ^[7]u64) -> call_outcome.Call_Outcome {
-	kind := u32(root_ring.Root_Command.Principal_Unlock)
-	number := values[4]
+	kind         := u32(root_ring.Root_Command.Principal_Unlock)
+	number       := values[4]
 	record_state := principals.Session_State.Absent
 	identifier_zero := true
 	if number < principals.PRINCIPAL_CAPACITY {
-		record_state = principal_records[number].state
+		record_state    = principal_records[number].state
 		identifier_zero = principals.identifier_is_zero(principal_records[number].identifier[:])
 	}
 	// The seat before the key: a seat that refuses the session takes no key
@@ -824,7 +844,7 @@ principal_unlock_checked :: proc "contextless" (values: ^[7]u64, completion: ^[7
 	// The proofs of wide grants not given count from 0 again.
 	wide_grant_principal_unlocked(number) // wide_grant_authority.odin
 	unlock_run.failed_stops = 0
-	system.log_fact(.Info, Session_Started{principal = number, principal_name = text_field(principal_name(number), 24)})
+	system.log_fact(.Info, Session_Started {principal = number, principal_name = text_field(principal_name(number), 24)})
 	return .Succeeded
 }
 
@@ -842,6 +862,7 @@ principal_lock :: proc "contextless" (completion: ^[7]u64) -> call_outcome.Call_
 	// collector stops when the end settled, after its record of the end.
 	wide_grant_principal_locked(number) // wide_grant_authority.odin
 	count: u64
+
 	for &item in started {
 		if item.process != 0 && item.principal == number {
 			if wide_grant_collector_held_at_lock(&item) {
@@ -854,6 +875,7 @@ principal_lock :: proc "contextless" (completion: ^[7]u64) -> call_outcome.Call_
 			}
 		}
 	}
+
 	session_change(number, .Locked)
 	seat_change(.Session_Locked, number)
 	session_budget_close(number)
@@ -864,7 +886,7 @@ principal_lock :: proc "contextless" (completion: ^[7]u64) -> call_outcome.Call_
 	// locked: the connections of its client keys end.
 	remote_clients_session_changed(number, true)
 	completion^[0] = count
-	system.log_fact(.Info, Session_Ended{principal = number, stopped_processes = count, principal_name = text_field(principal_name(number), 24)})
+	system.log_fact(.Info, Session_Ended {principal = number, stopped_processes = count, principal_name = text_field(principal_name(number), 24)})
 	unlock_run.failed_stops = 0
 	// One `unlock` runs at a time. During a session only the session can
 	// have asked for it (a change, a machine passphrase, a seal of the
@@ -878,7 +900,7 @@ principal_lock :: proc "contextless" (completion: ^[7]u64) -> call_outcome.Call_
 	if running := find("unlock"); running != nil {
 		unlock_stop_ask()
 		started_process_stop(running)
-		system.log_fact(.Info, Unlock_Stopped_By_Lock{unlock_mode = text_field(principals.mode_words(unlock_run.mode), 40)})
+		system.log_fact(.Info, Unlock_Stopped_By_Lock {unlock_mode = text_field(principals.mode_words(unlock_run.mode), 40)})
 	}
 	// Tear down the display holder of the locked session and start a fresh one
 	// after reap so no clipboard, palette ranking, glyph cache, or notification
@@ -904,17 +926,20 @@ unlock_stopped :: proc "contextless" () {
 	// the stage Stopped says that no `unlock` creates.
 	asked := unlock_run.stage == .Stop_Asked
 	unlock_run.stage = .Stopped
+
 	// An unlock that stopped between its key and its session owes its erase.
 	for owed, number in principal_unlock_flow.unlock_stopped_collect(&storage_key_flow) {
 		if owed {
 			storage_erase_owe(u64(number))
 		}
 	}
-	for idx in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+
+	for idx in u64(1)..<principals.PRINCIPAL_CAPACITY {
 		if principal_records[idx].state == .Creating {
 			session_change(idx, .Creation_Abandoned)
 		}
 	}
+
 	if seat.state == .Unlock_Window {
 		seat_change(.Unlock_Window_Closed)
 	} else if seat.state == .Admission {
@@ -927,18 +952,20 @@ unlock_stopped :: proc "contextless" () {
 	}
 	unlock_run.failed_stops += 1
 	if unlock_run.failed_stops == UNLOCK_RESTART_LIMIT {
-		system.log_fact(.Warning, Unlock_Restarts_Given_Up{restart_limit = u64(UNLOCK_RESTART_LIMIT)})
+		system.log_fact(.Warning, Unlock_Restarts_Given_Up {restart_limit = u64(UNLOCK_RESTART_LIMIT)})
 	}
 }
 
 // Other accounts stay locked throughout a successful session.
 chooser_needs_unlock :: proc "contextless" () -> bool {
 	if seat.state != .Chooser do return false
+
 	for &record, number in principal_records {
 		if number != principals.MACHINE && record.state == .Locked {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -987,15 +1014,15 @@ principal_change_end :: proc "contextless" (values: [7]u64, completion: ^[7]u64)
 // the root service tears down the session, revokes its keys, retires the slot
 // for this run, and restarts the display holder.
 principal_change_finish :: proc "contextless" (end: principals.Change_End, problem: principals.Change_Problem) {
-	principal_change_waiting = false
-	changed_principal := principal_change_principal
+	principal_change_waiting   = false
+	changed_principal         := principal_change_principal
 	principal_change_principal = principals.MACHINE
-	system.log_fact(.Info, Principal_Change_Ended{change_end = text_field(principals.change_end_sentences[end], 64)})
+	system.log_fact(.Info, Principal_Change_Ended {change_end = text_field(principals.change_end_sentences[end], 64)})
 	asker := principal_change_asker
 	principal_change_asker = nil
 	if asker != nil && asker.process != 0 && asker.requests.head != nil {
-		if !system.send(&asker.requests.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded), tag = principal_change_tag, values = {0 = u64(end), 1 = u64(problem)}}) {
-			system.log_fact(.Warning, Change_End_Not_Delivered{caller = module_name_field(system.name_of(asker.name[:]))})
+		if !system.send(&asker.requests.completions, ring.Record { kind = u32(call_outcome.Call_Outcome.Succeeded), tag = principal_change_tag, values = { 0 = u64(end), 1 = u64(problem) } }) {
+			system.log_fact(.Warning, Change_End_Not_Delivered {caller = module_name_field(system.name_of(asker.name[:]))})
 		}
 	}
 	if end == .Principal_Removed && changed_principal != principals.MACHINE && changed_principal < principals.PRINCIPAL_CAPACITY {
@@ -1010,17 +1037,20 @@ principal_change_finish :: proc "contextless" (end: principals.Change_End, probl
 // display holder when a session ended.
 @(private = "file")
 principal_remove_finish :: proc "contextless" (number: u64) {
-	was_in_front := seat.state == .Session && seat.in_front == number
+	was_in_front       := seat.state == .Session && seat.in_front == number
 	removed_identifier := principal_records[number].identifier
-	other_named := 0
-	for idx in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+	other_named        := 0
+
+	for idx in u64(1)..<principals.PRINCIPAL_CAPACITY {
 		if idx != number && principal_records[idx].state != .Absent {
 			other_named += 1
 		}
 	}
+
 	session_change(number, .Removal_Begun)
 	wide_grant_principal_locked(number)
 	count: u64
+
 	for &item in started {
 		if item.process != 0 && item.principal == number {
 			if wide_grant_collector_held_at_lock(&item) {
@@ -1033,6 +1063,7 @@ principal_remove_finish :: proc "contextless" (number: u64) {
 			}
 		}
 	}
+
 	session_budget_close(number)
 	storage_principal_locked(number)
 	remote_clients_principal_removed(number)
@@ -1055,7 +1086,7 @@ principal_remove_finish :: proc "contextless" (number: u64) {
 		seat_change(.Last_Named_Principal_Removed, principals.MACHINE)
 	}
 	remote_clients_front_follow()
-	system.log_fact(.Info, Principal_Removed{principal = number, stopped_processes = count})
+	system.log_fact(.Info, Principal_Removed {principal = number, stopped_processes = count})
 	if was_in_front {
 		_ = display_holder_restart_request()
 	}
@@ -1066,33 +1097,37 @@ principal_remove_finish :: proc "contextless" (number: u64) {
 // or reading any secret of the target.
 principal_remove_by_grant :: proc "contextless" (caller: ^Started, tag: u32, values: [7]u64, completion: ^[7]u64) -> (outcome: call_outcome.Call_Outcome, held: bool) {
 	kind := u32(root_ring.Root_Command.Principal_Remove_By_Grant)
-	for index in 0 ..< len(values) {
+
+	for index in 0..<len(values) {
 		if index != 4 && values[index] != 0 {
 			completion^ = root_ring.word_refusal(.Principal_Remove_By_Grant, i64(index) + 1, values[index], 0)
 			return .Argument_Refused, false
 		}
 	}
+
 	if caller == nil || .Acts_For_Principal not_in grants_held(caller) {
 		return root_ring.refuse(completion, .Grant_Or_Right_Missing, kind, .No_Grant, .Acts_For_Principal, 1), false
 	}
-	actor := caller.principal
+	actor  := caller.principal
 	target := values[4]
 	actor_holds_principals := false
 	if actor != principals.MACHINE && actor < principals.PRINCIPAL_CAPACITY && principal_records[actor].state == .In_Front {
 		actor_holds_principals = disk_process.table_machine_grant_holds(&disk_grant_tables[principals.MACHINE], principal_records[actor].identifier, .Principals)
 	}
-	target_exists := target != principals.MACHINE && target < principals.PRINCIPAL_CAPACITY && (principal_records[target].state == .Locked || principal_records[target].state == .In_Front)
+	target_exists       := target != principals.MACHINE && target < principals.PRINCIPAL_CAPACITY && (principal_records[target].state == .Locked || principal_records[target].state == .In_Front)
 	target_holds_system := false
 	if target_exists {
 		target_holds_system = disk_process.table_machine_grant_holds(&disk_grant_tables[principals.MACHINE], principal_records[target].identifier, .System)
 	}
 	other_named_exist := false
-	for idx in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+
+	for idx in u64(1)..<principals.PRINCIPAL_CAPACITY {
 		if idx != target && principal_records[idx].state != .Absent {
 			other_named_exist = true
 			break
 		}
 	}
+
 	system_count := disk_process.table_machine_grant_count_scope(&disk_grant_tables[principals.MACHINE], .System)
 	switch principals.removal_by_grant_allowed(actor, target, actor_holds_principals, target_exists, target_holds_system, system_count, other_named_exist) {
 	case .None:
@@ -1106,14 +1141,14 @@ principal_remove_by_grant :: proc "contextless" (caller: ^Started, tag: u32, val
 	if find("unlock") != nil || principal_change_waiting {
 		return root_ring.refuse(completion, .Callee_Busy, kind, .Busy, .Requests, 0, 1, 1), false
 	}
-	system.log_fact(.Info, Principal_Removal_Started{principal = target, principal_name = text_field(principal_name(target), 24)})
+	system.log_fact(.Info, Principal_Removal_Started {principal = target, principal_name = text_field(principal_name(target), 24)})
 	started_outcome := unlock_start(.Remove_Principal_By_Grant, "", actor, target, completion)
 	if started_outcome != .Succeeded {
 		return started_outcome, false
 	}
-	principal_change_waiting = true
-	principal_change_asker = caller
-	principal_change_tag = tag
+	principal_change_waiting   = true
+	principal_change_asker     = caller
+	principal_change_tag       = tag
 	principal_change_principal = target
 	return .Succeeded, true
 }
@@ -1144,9 +1179,9 @@ principal_change_forget :: proc "contextless" (item: ^Started) {
 principal_change :: proc "contextless" (caller: ^Started, tag: u32, change: u64, values: ^[7]u64) -> (outcome: call_outcome.Call_Outcome, held: bool) {
 	outcome, held = principal_change_begin(caller, change, values)
 	if held {
-		principal_change_waiting = true
-		principal_change_asker = caller
-		principal_change_tag = tag
+		principal_change_waiting   = true
+		principal_change_asker     = caller
+		principal_change_tag       = tag
 		principal_change_principal = caller.principal
 	}
 	return
@@ -1173,19 +1208,21 @@ principal_change_begin :: proc "contextless" (caller: ^Started, change: u64, val
 	}
 	number := caller.principal
 	if number == principals.MACHINE || number >= principals.PRINCIPAL_CAPACITY || principal_records[number].state != .In_Front {
-		system.log_fact(.Warning, Passphrase_Change_Refused_No_Session{})
+		system.log_fact(.Warning, Passphrase_Change_Refused_No_Session {})
 		return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Principals), false
 	}
 	if asked == .Remove {
-		holds_system := disk_process.table_machine_grant_holds(&disk_grant_tables[principals.MACHINE], principal_records[number].identifier, .System)
-		system_count := disk_process.table_machine_grant_count_scope(&disk_grant_tables[principals.MACHINE], .System)
+		holds_system      := disk_process.table_machine_grant_holds(&disk_grant_tables[principals.MACHINE], principal_records[number].identifier, .System)
+		system_count      := disk_process.table_machine_grant_count_scope(&disk_grant_tables[principals.MACHINE], .System)
 		other_named_exist := false
-		for idx in u64(1) ..< principals.PRINCIPAL_CAPACITY {
+
+		for idx in u64(1)..<principals.PRINCIPAL_CAPACITY {
 			if idx != number && principal_records[idx].state != .Absent {
 				other_named_exist = true
 				break
 			}
 		}
+
 		if !principals.self_removal_allowed(holds_system, system_count, other_named_exist) {
 			return root_ring.refuse(values, .Wrong_State, kind, .Refused, .Principals, 2, i64(number)), false
 		}
@@ -1193,16 +1230,16 @@ principal_change_begin :: proc "contextless" (caller: ^Started, change: u64, val
 	// A change that waits for its end is a change whose `unlock` runs, or
 	// is not reaped yet: one at a time.
 	if find("unlock") != nil || principal_change_waiting {
-		system.log_fact(.Warning, Passphrase_Change_Refused_Unlock_Runs{})
+		system.log_fact(.Warning, Passphrase_Change_Refused_Unlock_Runs {})
 		return root_ring.refuse(values, .Callee_Busy, kind, .Busy, .Requests, 0, 1, 1), false
 	}
 	switch asked {
 	case .Passphrase:
-		system.log_fact(.Info, Passphrase_Change_Started{principal = number, principal_name = text_field(principal_name(number), 24)})
+		system.log_fact(.Info, Passphrase_Change_Started {principal = number, principal_name = text_field(principal_name(number), 24)})
 	case .Recovery_Key:
-		system.log_fact(.Info, Recovery_Key_Change_Started{principal = number, principal_name = text_field(principal_name(number), 24)})
+		system.log_fact(.Info, Recovery_Key_Change_Started {principal = number, principal_name = text_field(principal_name(number), 24)})
 	case .Remove:
-		system.log_fact(.Info, Principal_Removal_Started{principal = number, principal_name = text_field(principal_name(number), 24)})
+		system.log_fact(.Info, Principal_Removal_Started {principal = number, principal_name = text_field(principal_name(number), 24)})
 	}
 	if started := unlock_start(mode, "", number, refusal = values); started != .Succeeded {
 		return started, false
@@ -1220,14 +1257,14 @@ principal_read :: proc "contextless" (number: u64, completion: ^[7]u64) -> call_
 		return root_ring.refuse(completion, .Nothing_Has_That_Name, kind, .Absent, .Principals, 2, i64(min(number, 1 << 62)))
 	}
 	record := &principal_records[number]
-	state := principals.principal_state_word(number, record.state)
+	state  := principals.principal_state_word(number, record.state)
 	if state == .Absent {
 		return root_ring.refuse(completion, .Nothing_Has_That_Name, kind, .Absent, .Principals, 2, i64(number))
 	}
-	packed := system.name_pack(string(record.name[:record.name_length]))
-	key := transmute([4]u64)record.public_key
-	measure := transmute([4]u64)record.measure
-	completion^ = {u64(state), packed[0], packed[1], packed[2], packed[3], key[0], record.measured ? measure[0] : 0}
+	packed     := system.name_pack(string(record.name[:record.name_length]))
+	key        := transmute([4]u64) record.public_key
+	measure    := transmute([4]u64) record.measure
+	completion^ = {u64(state), packed[0], packed[1], packed[2], packed[3], key[0], record.measured ?measure[0]: 0}
 	return .Succeeded
 }
 

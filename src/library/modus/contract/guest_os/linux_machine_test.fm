@@ -13,9 +13,9 @@ op :: #import "modus:contract/operation"
 @(test)
 device_access_decode_forms :: proc(t: ^testing.T) {
 	cases := (struct {
-		bytes: []u8,
-		want:  Device_Access,
-	} ).[
+			bytes: []u8,
+			want:  Device_Access,
+		}).[
 		{{0x8B, 0x07}, {direction = .Read, size = 4, register = .Rax, destination_size = 4, length = 2}},
 		{{0x89, 0x47, 0x50}, {direction = .Write, size = 4, register = .Rax, length = 3}},
 		{{0x48, 0x8B, 0x4F, 0x08}, {direction = .Read, size = 8, register = .Rcx, destination_size = 8, length = 4}},
@@ -58,13 +58,15 @@ device_access_decode_forms :: proc(t: ^testing.T) {
 		{{0xC7, 0x04, 0x25, 0x70, 0x00, 0x00, 0xD0, 0x0F, 0x00, 0x00, 0x00}, {direction = .Write, size = 4, immediate = true, immediate_value = 0xF, length = 11}}, // mov dword [0xD0000070], 15
 		{{0xC6, 0x84, 0x24, 0x00, 0x01, 0x00, 0x00, 0xFF}, {direction = .Write, size = 1, immediate = true, immediate_value = 0xFF, length = 8}}, // mov byte [rsp + 0x100], 0xFF
 	]
+
 	for entry in cases {
 		access, refusal := device_access_decode(entry.bytes, true)
 		// The operand has its own test (memory_operand_of_each_form).
 		access.operand = {}
 		testing.expect(t, refusal == .None && access == entry.want, "% x gives %v %v")
+
 		// Each cut of the instruction is refused.
-		for length in 0 ..< len(entry.bytes) {
+		for length in 0..<len(entry.bytes) {
 			_, cut := device_access_decode(entry.bytes[:length], true)
 			testing.expect(t, cut == .Truncated, "% x cut at %v gives %v")
 		}
@@ -74,10 +76,10 @@ device_access_decode_forms :: proc(t: ^testing.T) {
 @(test)
 device_access_decode_refusals :: proc(t: ^testing.T) {
 	refusals := (struct {
-		bytes:     []u8,
-		long_mode: bool,
-		want:      Instruction_Refusal,
-	} ).[
+			bytes:     []u8,
+			long_mode: bool,
+			want:      Instruction_Refusal,
+		}).[
 		{{0x89, 0xC0}, true, .Register_Operand},
 		{{0x8B, 0xC8}, true, .Register_Operand},
 		{{0xFF, 0x07}, true, .Unknown_Opcode},
@@ -91,25 +93,29 @@ device_access_decode_refusals :: proc(t: ^testing.T) {
 		{{0x0F, 0xBE, 0xC0}, true, .Register_Operand}, // movsx eax, al.
 		{{0xF0, 0x89, 0x03}, true, .Unknown_Opcode}, // A lock prefix: no mov takes it.
 	]
+
 	for entry in refusals {
 		_, refusal := device_access_decode(entry.bytes, entry.long_mode)
 		testing.expect(t, refusal == entry.want, "% x gives %v")
 	}
+
 	prefixes: [20]u8
+
 	for &value in prefixes {
 		value = 0x66
 	}
+
 	_, refusal := device_access_decode(prefixes[:], true)
 	testing.expect_value(t, refusal, Instruction_Refusal.Too_Long)
 	long: [16]u8 = {0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x48, 0xC7, 0x87, 0, 0, 0, 0}
-	_, refusal = device_access_decode(long[:], true)
+	_, refusal   = device_access_decode(long[:], true)
 	testing.expect(t, refusal == .Too_Long || refusal == .Truncated)
 }
 
 // A read writes its register with the rules of the processor.
 @(test)
 device_access_register_rules :: proc(t: ^testing.T) {
-	registers := op.Guest_Registers{rax = 0x1111_2222_3333_4444, rbx = 0x5555_6666_7777_8888, rip = 0x1000}
+	registers := op.Guest_Registers {rax = 0x1111_2222_3333_4444, rbx = 0x5555_6666_7777_8888, rip = 0x1000}
 	device_access_complete(&registers, {direction = .Read, size = 1, register = .Rax, destination_size = 1, length = 2}, 0xAB)
 	testing.expect_value(t, registers.rax, u64(0x1111_2222_3333_44AB))
 	device_access_complete(&registers, {direction = .Read, size = 1, register = .Rbx, high_byte = true, destination_size = 1, length = 2}, 0xCD)
@@ -127,7 +133,7 @@ device_access_register_rules :: proc(t: ^testing.T) {
 	testing.expect_value(t, value, u64(0xFFFF))
 	// movsx: the sign fills the register to its size; a write of 4 bytes
 	// clears the high half, a write of 2 bytes keeps it.
-	signed := op.Guest_Registers{rax = 0x1111_2222_3333_4444}
+	signed := op.Guest_Registers {rax = 0x1111_2222_3333_4444}
 	device_access_complete(&signed, {direction = .Read, size = 1, register = .Rax, destination_size = 8, sign_extend = true, length = 5}, 0x80)
 	testing.expect_value(t, signed.rax, u64(0xFFFF_FFFF_FFFF_FF80))
 	device_access_complete(&signed, {direction = .Read, size = 1, register = .Rax, destination_size = 4, sign_extend = true, length = 3}, 0xFFFF_FF7F)
@@ -161,12 +167,12 @@ machine_model_specific_registers :: proc(t: ^testing.T) {
 		registers.rcx = u64(register)
 		registers.rax = value & 0xFFFF_FFFF
 		registers.rdx = value >> 32
-		return linux_machine_handle_exit(machine, registers, {kind = .Other, code = u64(Other_Exit_Code.Model_Specific_Register), information = write ? 1 : 0})
+		return linux_machine_handle_exit(machine, registers, {kind = .Other, code = u64(Other_Exit_Code.Model_Specific_Register), information = write ?1: 0})
 	}
 	refused := (struct {
-		register: u32,
-		value:    u64,
-	} ).[
+			register: u32,
+			value:    u64,
+		}).[
 		{0xC000_0082, 0x0000_8000_0000_0000},
 		{0xC000_0082, 0xFFFF_7FFF_FFFF_FFFF},
 		{0xC000_0083, 0x8000_0000_0000_0000},
@@ -188,40 +194,44 @@ machine_model_specific_registers :: proc(t: ^testing.T) {
 		{0x0000_010A, 0}, // ARCH_CAPABILITIES: cpuid does not offer it.
 		{0xFFFF_FFFF, 0},
 	]
+
 	for entry in refused {
 		registers := long
-		step := msr_exit(machine, &registers, entry.register, true, entry.value)
+		step      := msr_exit(machine, &registers, entry.register, true, entry.value)
 		testing.expect_value(t, step, Machine_Step.Continue)
 		testing.expect(t, registers.inject_kind == u8(op.Guest_Inject_Kind.Exception) && registers.inject_vector == VECTOR_GENERAL_PROTECTION && registers.inject_error_code_valid == 1, "msr %x value %x gives a fault")
 		testing.expect(t, registers.rip == long.rip, "msr %x: the instruction does not complete")
 		testing.expect(t, registers.lstar == 0 && registers.fs_base == 0 && registers.gs_base == 0 && registers.kernel_gs_base == 0 && registers.sfmask == 0 && registers.efer == long.efer)
 	}
+
 	testing.expect_value(t, machine.faults_injected, u64(len(refused)))
 	// A change of LME while paging is on: the processor refuses it, in both
 	// directions, and with LMA kept.
 	lme_changes := (struct {
-		registers: op.Guest_Registers,
-		value:     u64,
-	} ).[
+			registers: op.Guest_Registers,
+			value:     u64,
+		}).[
 		{long, u64(op.GUEST_EFER_LONG_MODE_ACTIVE)},
 		{long, u64(op.GUEST_EFER_SYSTEM_CALL | op.GUEST_EFER_NO_EXECUTE)},
 		{{rip = 0x1000, cr0 = op.GUEST_CONTROL_0_PROTECTION | op.GUEST_CONTROL_0_PAGING}, u64(op.GUEST_EFER_LONG_MODE_ENABLE)},
 	]
+
 	for entry in lme_changes {
 		registers := entry.registers
 		msr_exit(machine, &registers, 0xC000_0080, true, entry.value)
 		testing.expect(t, registers.inject_vector == VECTOR_GENERAL_PROTECTION && registers.rip == entry.registers.rip, "EFER %x with paging on is refused")
 		testing.expect_value(t, registers.efer, entry.registers.efer)
 	}
+
 	testing.expect_value(t, machine.faults_injected, u64(len(refused) + len(lme_changes)))
 	// With paging off, LME turns on; with paging on, a write that keeps LME
 	// is accepted.
-	unpaged := op.Guest_Registers{rip = 0x1000, cr0 = op.GUEST_CONTROL_0_PROTECTION}
+	unpaged := op.Guest_Registers {rip = 0x1000, cr0 = op.GUEST_CONTROL_0_PROTECTION}
 	msr_exit(machine, &unpaged, 0xC000_0080, true, u64(op.GUEST_EFER_LONG_MODE_ENABLE))
 	testing.expect(t, unpaged.inject_kind == 0 && unpaged.efer == op.GUEST_EFER_LONG_MODE_ENABLE && unpaged.rip == 0x1002)
 	// The next instruction that the kernel gives wins: a prefix makes the
 	// instruction longer than 2 bytes.
-	prefixed := long
+	prefixed    := long
 	prefixed.rcx = 0xC000_0081
 	prefixed.rax, prefixed.rdx = 1, 0
 	linux_machine_handle_exit(machine, &prefixed, {kind = .Other, code = u64(Other_Exit_Code.Model_Specific_Register), information = 1, next = long.rip + 3})
@@ -231,6 +241,7 @@ machine_model_specific_registers :: proc(t: ^testing.T) {
 	odd := long
 	testing.expect_value(t, linux_machine_handle_exit(machine, &odd, {kind = .Other, code = u64(Other_Exit_Code.Model_Specific_Register), information = 2}), Machine_Step.Failed)
 	testing.expect_value(t, machine.failure, Machine_Failure.Unknown_Exit)
+
 	// A read of the local APIC faults too: cpuid does not offer it. So do
 	// the reads of the registers of speculation that cpuid does not offer:
 	// Linux reads them only with the check of a fault.
@@ -239,13 +250,14 @@ machine_model_specific_registers :: proc(t: ^testing.T) {
 		msr_exit(machine, &registers, register, false, 0)
 		testing.expect(t, registers.inject_vector == VECTOR_GENERAL_PROTECTION && registers.rip == long.rip, "a read of msr %x faults")
 	}
+
 	registers := long
 	// The successful cases last.
 	registers = long
 	accepted := (struct {
-		register: u32,
-		value:    u64,
-	} ).[
+			register: u32,
+			value:    u64,
+		}).[
 		{0xC000_0081, 0x0023_0010_0000_0000},
 		{0xC000_0082, 0xFFFF_FFFF_8100_0000},
 		{0xC000_0083, 0xFFFF_FFFF_8100_1000},
@@ -256,11 +268,13 @@ machine_model_specific_registers :: proc(t: ^testing.T) {
 		{0x0000_0174, 0x10},
 		{0xC000_0080, u64(op.GUEST_EFER_SYSTEM_CALL | op.GUEST_EFER_LONG_MODE_ENABLE | op.GUEST_EFER_NO_EXECUTE | op.GUEST_EFER_LONG_MODE_ACTIVE)},
 	]
+
 	for entry, index in accepted {
 		msr_exit(machine, &registers, entry.register, true, entry.value)
 		testing.expect(t, registers.inject_kind == 0, "msr %x is accepted")
 		testing.expect_value(t, registers.rip, long.rip + u64(index + 1) * 2)
 	}
+
 	testing.expect_value(t, registers.star, u64(0x0023_0010_0000_0000))
 	testing.expect_value(t, registers.lstar, u64(0xFFFF_FFFF_8100_0000))
 	testing.expect_value(t, machine.compatibility_system_call_target, u64(0xFFFF_FFFF_8100_1000))
@@ -289,32 +303,35 @@ machine_early_boot_model_specific_registers :: proc(t: ^testing.T) {
 	linux_machine_start(machine, {}, nil, nil)
 	read :: proc(machine: ^Linux_Machine, register: u32) -> (value: u64, registers: op.Guest_Registers, step: Machine_Step) {
 		registers = {rip = 0x10_0000, rcx = u64(register), rax = max(u64), rdx = max(u64)}
-		step = linux_machine_handle_exit(machine, &registers, {kind = .Other, code = u64(Other_Exit_Code.Model_Specific_Register), information = 0})
+		step      = linux_machine_handle_exit(machine, &registers, {kind = .Other, code = u64(Other_Exit_Code.Model_Specific_Register), information = 0})
 		return registers.rdx << 32 | registers.rax, registers, step
 	}
+
 	write :: proc(machine: ^Linux_Machine, register: u32, value: u64) -> op.Guest_Registers {
-		registers := op.Guest_Registers{rip = 0x10_0000, rcx = u64(register), rax = value & 0xFFFF_FFFF, rdx = value >> 32}
+		registers := op.Guest_Registers {rip = 0x10_0000, rcx = u64(register), rax = value & 0xFFFF_FFFF, rdx = value >> 32}
 		linux_machine_handle_exit(machine, &registers, {kind = .Other, code = u64(Other_Exit_Code.Model_Specific_Register), information = 1})
 		return registers
 	}
 	expected := (struct {
-		register: u32,
-		value:    u64,
-	} ).[
+			register: u32,
+			value:    u64,
+		}).[
 		{0x0000_0277, PAGE_ATTRIBUTE_TABLE_RESET},
 		{0x0000_00FE, 0},
 		{0x0000_01A0, 0},
 		{0x0000_02FF, 0},
 	]
+
 	for entry in expected {
 		value, registers, step := read(machine, entry.register)
 		testing.expect_value(t, step, Machine_Step.Continue)
 		testing.expect(t, registers.inject_kind == 0 && value == entry.value && registers.rip == 0x10_0002, "msr %x reads %x")
 	}
+
 	testing.expect_value(t, machine.failure, Machine_Failure.None)
 	// The counter of the virtual clock, as rdtsc gives it: each exit moves
 	// the clock, so two reads never give one value.
-	first, _, _ := read(machine, 0x10)
+	first, _, _  := read(machine, 0x10)
 	second, _, _ := read(machine, 0x10)
 	testing.expect_value(t, first, machine.clock * LINUX_TIME_STAMP_COUNTS_PER_TICK - LINUX_TICKS_PER_EXIT * LINUX_TIME_STAMP_COUNTS_PER_TICK)
 	testing.expect(t, second > first)
@@ -322,13 +339,15 @@ machine_early_boot_model_specific_registers :: proc(t: ^testing.T) {
 	// back, write combining, uncached-minus, uncached, write back, write
 	// protected, uncached-minus, write through) lands and reads back.
 	LINUX_PAGE_ATTRIBUTE_TABLE :: u64(0x0407_0506_0007_0106)
+
 	for entry in ((struct {
-			register: u32,
-			value:    u64,
-		}).[{0x01A0, 0}, {0x02FF, 0}, {0x0277, LINUX_PAGE_ATTRIBUTE_TABLE}]) {
+				register: u32,
+				value:    u64,
+			}).[{0x01A0, 0}, {0x02FF, 0}, {0x0277, LINUX_PAGE_ATTRIBUTE_TABLE}]) {
 		registers := write(machine, entry.register, entry.value)
 		testing.expect(t, registers.inject_kind == 0 && registers.rip == 0x10_0002, "a write of %x to msr %x is accepted")
 	}
+
 	value, _, _ := read(machine, 0x277)
 	testing.expect_value(t, value, LINUX_PAGE_ATTRIBUTE_TABLE)
 	testing.expect_value(t, machine.faults_injected, u64(0))
@@ -347,23 +366,24 @@ machine_cache_write_back :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(bytes))
 	linux_machine_start(machine, {bytes}, nil, nil)
 	// Paging off: the linear address is the physical address.
-	unpaged := op.Guest_Registers{cr0 = op.GUEST_CONTROL_0_PROTECTION}
-	exit := Machine_Exit{kind = .Other, code = u64(Other_Exit_Code.Write_Back_Invalidate)}
+	unpaged := op.Guest_Registers {cr0 = op.GUEST_CONTROL_0_PROTECTION}
+	exit    := Machine_Exit {kind = .Other, code = u64(Other_Exit_Code.Write_Back_Invalidate)}
 	cases := (struct {
-		bytes: []u8,
-		step:  Machine_Step,
-		next:  u64,
-	} ).[
+			bytes: []u8,
+			step:  Machine_Step,
+			next:  u64,
+		}).[
 		{{0x0F, 0x08}, .Failed, 0}, // invd: not answered.
 		{{0x66, 0x0F, 0x09}, .Failed, 0}, // A prefix that the machine does not know.
 		{{0x0F}, .Failed, 0}, // Cut at the end of the memory.
 		{{0x0F, 0x09}, .Continue, 2},
 		{{0xF3, 0x0F, 0x09}, .Continue, 3},
 	]
+
 	for entry in cases {
 		machine.failure = .None
-		registers := unpaged
-		registers.rip = u64(len(bytes) - len(entry.bytes))
+		registers      := unpaged
+		registers.rip   = u64(len(bytes) - len(entry.bytes))
 		copy(bytes[registers.rip:], entry.bytes)
 		step := linux_machine_handle_exit(machine, &registers, exit)
 		testing.expect(t, step == entry.step, "% x gives %v")
@@ -386,10 +406,12 @@ machine_cpuid :: proc(t: ^testing.T) {
 	testing.expect(t, d1 & (1 << 9) == 0) // No APIC.
 	testing.expect(t, c & (1 << 26) == 0) // No XSAVE.
 	testing.expect(t, c & (1 << 31) != 0) // A hypervisor.
+
 	// The features that Linux needs of a processor of 64 bits.
 	for bit in (u32.[0, 3, 5, 6, 8, 13, 15, 24, 25, 26]) {
 		testing.expect(t, d1 & (1 << bit) != 0, "leaf 1 edx bit %v")
 	}
+
 	a, b, c2, d2 := linux_cpuid(0x4000_0000, 0)
 	testing.expect(t, a == 0 && b == 0 && c2 == 0 && d2 == 0)
 	a, _, _, _ = linux_cpuid(0x8000_0009, 0)
@@ -404,11 +426,13 @@ machine_ports :: proc(t: ^testing.T) {
 	machine := (^Linux_Machine)(_rt.heap_alloc(size_of(Linux_Machine)))
 	defer _rt.heap_free(machine)
 	linux_machine_start(machine, {}, nil, nil)
-	registers := op.Guest_Registers{rip = 0x100}
+	registers := op.Guest_Registers {rip = 0x100}
+
 	for value in "ok\n" {
 		step := linux_machine_handle_exit(machine, &registers, {kind = .Port_Write, a = 0x3F8, b = 1, c = u64(value), next = registers.rip + 1})
 		testing.expect_value(t, step, Machine_Step.Continue)
 	}
+
 	testing.expect_value(t, string(machine.serial.capture[:machine.serial.captured]), "ok\n")
 	testing.expect_value(t, registers.rip, u64(0x103))
 	linux_machine_handle_exit(machine, &registers, {kind = .Port_Write, a = 0x3FC, b = 1, c = 0x1A, next = 0})
@@ -435,13 +459,15 @@ machine_timer_interrupts :: proc(t: ^testing.T) {
 	machine := (^Linux_Machine)(_rt.heap_alloc(size_of(Linux_Machine)))
 	defer _rt.heap_free(machine)
 	linux_machine_start(machine, {}, nil, nil)
-	registers := op.Guest_Registers{rflags = 0x2}
+	registers := op.Guest_Registers {rflags = 0x2}
 	out :: proc(machine: ^Linux_Machine, registers: ^op.Guest_Registers, port: u16, value: u8) {
 		linux_machine_handle_exit(machine, registers, {kind = .Port_Write, a = u64(port), b = 1, c = u64(value), next = registers.rip})
 	}
-	for pair in (([2]u16).[{0x20, 0x11}, {0x21, 0x30}, {0x21, 0x04}, {0x21, 0x01}, {0xA0, 0x11}, {0xA1, 0x38}, {0xA1, 0x02}, {0xA1, 0x01}, {0x21, 0xFF}, {0xA1, 0xFF}]) {
+
+	for pair in (([2]u16).[{ 0x20, 0x11 }, { 0x21, 0x30 }, { 0x21, 0x04 }, { 0x21, 0x01 }, { 0xA0, 0x11 }, { 0xA1, 0x38 }, { 0xA1, 0x02 }, { 0xA1, 0x01 }, { 0x21, 0xFF }, { 0xA1, 0xFF }]) {
 		out(machine, &registers, pair[0], u8(pair[1]))
 	}
+
 	out(machine, &registers, 0x43, 0x34) // Channel 0, both bytes, mode 2.
 	out(machine, &registers, 0x40, 0x00)
 	out(machine, &registers, 0x40, 0x10) // 4096 ticks.
@@ -489,8 +515,8 @@ machine_timer_interrupts :: proc(t: ^testing.T) {
 machine_device_access :: proc(t: ^testing.T) {
 	bytes := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(TEST_MEMORY_BYTES)))[:int(TEST_MEMORY_BYTES)]
 	defer _rt.heap_free(raw_data(bytes))
-	memory := Guest_Memory{bytes}
-	top, _ := linux_page_tables_write(memory, LINUX_PAGE_TABLES_ADDRESS)
+	memory  := Guest_Memory {bytes}
+	top, _  := linux_page_tables_write(memory, LINUX_PAGE_TABLES_ADDRESS)
 	machine := (^Linux_Machine)(_rt.heap_alloc(size_of(Linux_Machine)))
 	defer _rt.heap_free(machine)
 	disk: [4096]u8
@@ -502,35 +528,36 @@ machine_device_access :: proc(t: ^testing.T) {
 		cr4  = op.GUEST_CONTROL_4_PHYSICAL_ADDRESS_EXTENSION,
 		efer = op.GUEST_EFER_LONG_MODE_ENABLE | op.GUEST_EFER_LONG_MODE_ACTIVE,
 	}
-	copy(bytes[0x20_0000 - 1:], []u8{0x8B, 0x07}) // mov eax, [rdi]
+	copy(bytes[0x20_0000 - 1:], []u8 {0x8B, 0x07}) // mov eax, [rdi]
 	step := linux_machine_handle_exit(machine, &registers, {kind = .Memory, a = LINUX_VIRTIO_BASE + 0x1000, b = 0})
 	testing.expect_value(t, step, Machine_Step.Continue)
 	testing.expect_value(t, registers.rax, u64(VIRTIO_MAGIC))
 	testing.expect_value(t, registers.rip, LINUX_HIGHER_HALF + 0x20_0001)
 	// A write: mov [rdi+0x70], esi with esi 1 (ACKNOWLEDGE) to Status.
-	copy(bytes[0x20_0001:], []u8{0x89, 0x77, 0x70})
+	copy(bytes[0x20_0001:], []u8 {0x89, 0x77, 0x70})
 	registers.rsi = 0xFFFF_FFFF_0000_0001
 	step = linux_machine_handle_exit(machine, &registers, {kind = .Memory, a = LINUX_VIRTIO_BASE + 0x1070, b = FAULT_ACCESS_WRITE | 1})
 	testing.expect_value(t, step, Machine_Step.Continue)
 	testing.expect_value(t, machine.devices[.Input_Disk].status, VIRTIO_STATUS_ACKNOWLEDGE)
 	// An address where no device answers: the read gives all ones.
-	copy(bytes[0x20_0004:], []u8{0x8B, 0x0F})
+	copy(bytes[0x20_0004:], []u8 {0x8B, 0x0F})
 	step = linux_machine_handle_exit(machine, &registers, {kind = .Memory, a = 0xFEE0_0030, b = 0})
 	testing.expect(t, step == .Continue && registers.rcx == 0xFFFF_FFFF)
 	testing.expect_value(t, machine.unclaimed_accesses, u64(1))
 	// Refusals: the instruction reads where the exit says write, an
 	// instruction that is not decoded, an instruction on no page.
 	at := registers.rip
-	copy(bytes[0x20_0006:], []u8{0x8B, 0x07})
+	copy(bytes[0x20_0006:], []u8 {0x8B, 0x07})
 	testing.expect_value(t, linux_machine_handle_exit(machine, &registers, {kind = .Memory, a = LINUX_VIRTIO_BASE, b = FAULT_ACCESS_WRITE}), Machine_Step.Failed)
 	testing.expect_value(t, machine.failure, Machine_Failure.Access_Mismatch)
-	copy(bytes[0x20_0006:], []u8{0xF3, 0xA5})
+	copy(bytes[0x20_0006:], []u8 {0xF3, 0xA5})
 	testing.expect_value(t, linux_machine_handle_exit(machine, &registers, {kind = .Memory, a = LINUX_VIRTIO_BASE, b = FAULT_ACCESS_WRITE}), Machine_Step.Failed)
 	testing.expect_value(t, machine.failure, Machine_Failure.Undecoded_Instruction)
 	registers.rip = 0x0000_7000_0000_0000
 	testing.expect_value(t, linux_machine_handle_exit(machine, &registers, {kind = .Memory, a = LINUX_VIRTIO_BASE, b = 0}), Machine_Step.Failed)
 	testing.expect_value(t, machine.devices[.Input_Disk].status, VIRTIO_STATUS_ACKNOWLEDGE)
 	registers.rip = at
+
 	// Inside the memory: the kernel switches each page itself, so a fault
 	// that reaches the machine is one that the kernel refused.
 	for access in (u64.[FAULT_ACCESS_WRITE | 1, FAULT_ACCESS_EXECUTE | 1, 1]) {
@@ -549,15 +576,17 @@ machine_time_stamp_counter :: proc(t: ^testing.T) {
 	machine := (^Linux_Machine)(_rt.heap_alloc(size_of(Linux_Machine)))
 	defer _rt.heap_free(machine)
 	linux_machine_start(machine, {}, nil, nil)
+
 	// An exit code that the machine does not answer stops the guest.
 	for code in (u64.[0x6D, 0x6F, 0x86, 0x88, max(u64)]) {
-		registers := op.Guest_Registers{rip = 0x1000}
+		registers := op.Guest_Registers {rip = 0x1000}
 		testing.expect(t, linux_machine_handle_exit(machine, &registers, {kind = .Other, code = code}) == .Failed, "exit code %x")
 		testing.expect_value(t, registers.rip, u64(0x1000))
 	}
+
 	machine^ = {}
 	linux_machine_start(machine, {}, nil, nil)
-	registers := op.Guest_Registers{rip = 0x1000, rax = max(u64), rcx = 0x55, rdx = max(u64)}
+	registers := op.Guest_Registers {rip = 0x1000, rax = max(u64), rcx = 0x55, rdx = max(u64)}
 	testing.expect_value(t, linux_machine_handle_exit(machine, &registers, {kind = .Other, code = 0x6E}), Machine_Step.Continue)
 	testing.expect_value(t, registers.rax, LINUX_TICKS_PER_EXIT * LINUX_TIME_STAMP_COUNTS_PER_TICK)
 	testing.expect_value(t, registers.rdx, u64(0))
@@ -581,10 +610,11 @@ machine_time_stamp_counter :: proc(t: ^testing.T) {
 	defer _rt.heap_free(other)
 	linux_machine_start(machine, {}, nil, nil)
 	linux_machine_start(other, {}, nil, nil)
-	first := op.Guest_Registers{rip = 0x1000}
+	first  := op.Guest_Registers {rip = 0x1000}
 	second := first
-	last := u64(0)
-	for index in 0 ..< 100 {
+	last   := u64(0)
+
+	for index in 0..<100 {
 		linux_machine_handle_exit(machine, &first, {kind = .Other, code = 0x6E, next = first.rip + 2})
 		linux_machine_handle_exit(other, &second, {kind = .Other, code = 0x6E, next = second.rip + 2})
 		read := first.rdx << 32 | first.rax
@@ -592,6 +622,7 @@ machine_time_stamp_counter :: proc(t: ^testing.T) {
 		testing.expect_value(t, second.rdx << 32 | second.rax, read)
 		last = read
 	}
+
 	testing.expect_value(t, first, second)
 	_, refusal := op.guest_registers_check(first)
 	testing.expect_value(t, refusal, op.Guest_Registers_Refusal.None)
@@ -607,13 +638,15 @@ machine_interrupt_shadow_defers_the_tick :: proc(t: ^testing.T) {
 	machine := (^Linux_Machine)(_rt.heap_alloc(size_of(Linux_Machine)))
 	defer _rt.heap_free(machine)
 	linux_machine_start(machine, {}, nil, nil)
-	registers := op.Guest_Registers{rflags = 0x2, rip = 0x100}
+	registers := op.Guest_Registers {rflags = 0x2, rip = 0x100}
 	out :: proc(machine: ^Linux_Machine, registers: ^op.Guest_Registers, port: u16, value: u8) {
 		linux_machine_handle_exit(machine, registers, {kind = .Port_Write, a = u64(port), b = 1, c = u64(value), next = registers.rip + 1})
 	}
-	for pair in (([2]u16).[{0x20, 0x11}, {0x21, 0x30}, {0x21, 0x04}, {0x21, 0x01}, {0xA0, 0x11}, {0xA1, 0x38}, {0xA1, 0x02}, {0xA1, 0x01}, {0x21, 0xFE}, {0xA1, 0xFF}]) {
+
+	for pair in (([2]u16).[{ 0x20, 0x11 }, { 0x21, 0x30 }, { 0x21, 0x04 }, { 0x21, 0x01 }, { 0xA0, 0x11 }, { 0xA1, 0x38 }, { 0xA1, 0x02 }, { 0xA1, 0x01 }, { 0x21, 0xFE }, { 0xA1, 0xFF }]) {
 		out(machine, &registers, pair[0], u8(pair[1]))
 	}
+
 	out(machine, &registers, 0x43, 0x34)
 	out(machine, &registers, 0x40, 0x00)
 	out(machine, &registers, 0x40, 0x10) // 4096 ticks.
@@ -624,7 +657,8 @@ machine_interrupt_shadow_defers_the_tick :: proc(t: ^testing.T) {
 	registers.rflags = 0x202
 	registers.interrupt_shadow = 1
 	at := registers.rip
-	for _ in 0 ..< 3 {
+
+	for _ in 0..<3 {
 		testing.expect_value(t, linux_machine_handle_exit(machine, &registers, {kind = .Interrupted}), Machine_Step.Continue)
 		testing.expect_value(t, registers.inject_kind, u8(op.Guest_Inject_Kind.External_Interrupt))
 		testing.expect(t, machine.window_requested)
@@ -634,6 +668,7 @@ machine_interrupt_shadow_defers_the_tick :: proc(t: ^testing.T) {
 		_, refusal := op.guest_registers_check(registers)
 		testing.expect_value(t, refusal, op.Guest_Registers_Refusal.None)
 	}
+
 	// An exception of the machine in the shadow is still given: a refused
 	// model-specific register does not complete, and the shadow stays.
 	registers.rcx = 0x1B
@@ -673,15 +708,17 @@ host_interruptions_do_not_advance_guest_tsc_and_rdpru_faults :: proc(t: ^testing
 	machine := (^Linux_Machine)(_rt.heap_alloc(size_of(Linux_Machine)))
 	defer _rt.heap_free(machine)
 	linux_machine_start(machine, {}, nil, nil)
-	registers := op.Guest_Registers{rip = 0x1000, rflags = 0x2}
+	registers := op.Guest_Registers {rip = 0x1000, rflags = 0x2}
 
 	// First rdtsc exit.
 	testing.expect_value(t, linux_machine_handle_exit(machine, &registers, {kind = .Other, code = u64(Other_Exit_Code.Time_Stamp_Counter), next = 0x1002}), Machine_Step.Continue)
 	tsc1 := (registers.rdx << 32) | (registers.rax & 0xFFFF_FFFF)
+
 	// Several host-caused .Interrupted exits must not move the guest clock.
-	for _ in 0 ..< 10 {
+	for _ in 0..<10 {
 		testing.expect_value(t, linux_machine_handle_exit(machine, &registers, {kind = .Interrupted}), Machine_Step.Continue)
 	}
+
 	testing.expect_value(t, linux_machine_handle_exit(machine, &registers, {kind = .Other, code = u64(Other_Exit_Code.Time_Stamp_Counter), next = 0x1004}), Machine_Step.Continue)
 	tsc2 := (registers.rdx << 32) | (registers.rax & 0xFFFF_FFFF)
 	testing.expect_value(t, tsc2 - tsc1, LINUX_TICKS_PER_EXIT * LINUX_TIME_STAMP_COUNTS_PER_TICK)
@@ -705,7 +742,7 @@ machine_interrupt_window_and_unprogrammed_controller :: proc(t: ^testing.T) {
 	machine := (^Linux_Machine)(_rt.heap_alloc(size_of(Linux_Machine)))
 	defer _rt.heap_free(machine)
 	linux_machine_start(machine, {}, nil, nil)
-	registers := op.Guest_Registers{rflags = 0x202, rip = 0x100}
+	registers := op.Guest_Registers {rflags = 0x202, rip = 0x100}
 	out :: proc(machine: ^Linux_Machine, registers: ^op.Guest_Registers, port: u16, value: u8) {
 		linux_machine_handle_exit(machine, registers, {kind = .Port_Write, a = u64(port), b = 1, c = u64(value), next = registers.rip + 1})
 	}
@@ -715,19 +752,23 @@ machine_interrupt_window_and_unprogrammed_controller :: proc(t: ^testing.T) {
 	out(machine, &registers, 0x40, 0x00)
 	out(machine, &registers, 0x40, 0x10) // 4096 ticks.
 	machine.clock += 2 * 4096
-	for _ in 0 ..< 3 {
+
+	for _ in 0..<3 {
 		testing.expect_value(t, linux_machine_handle_exit(machine, &registers, {kind = .Interrupted}), Machine_Step.Continue)
 		testing.expect_value(t, registers.inject_kind, u8(op.Guest_Inject_Kind.None))
 		testing.expect_value(t, machine.interrupts.primary.service, u8(0))
 		_, refusal := op.guest_registers_check(registers)
 		testing.expect_value(t, refusal, op.Guest_Registers_Refusal.None)
 	}
+
 	// The guest programs the controllers at 0x30 and 0x38, the timer line
 	// alone unmasked, with interrupts off.
 	registers.rflags = 0x2
-	for pair in (([2]u16).[{0x20, 0x11}, {0x21, 0x30}, {0x21, 0x04}, {0x21, 0x01}, {0xA0, 0x11}, {0xA1, 0x38}, {0xA1, 0x02}, {0xA1, 0x01}, {0x21, 0xFE}, {0xA1, 0xFF}]) {
+
+	for pair in (([2]u16).[{ 0x20, 0x11 }, { 0x21, 0x30 }, { 0x21, 0x04 }, { 0x21, 0x01 }, { 0xA0, 0x11 }, { 0xA1, 0x38 }, { 0xA1, 0x02 }, { 0xA1, 0x01 }, { 0x21, 0xFE }, { 0xA1, 0xFF }]) {
 		out(machine, &registers, pair[0], u8(pair[1]))
 	}
+
 	machine.clock += 2 * 4096
 	linux_machine_handle_exit(machine, &registers, {kind = .Interrupted})
 	// Interrupts off: the record asks for 0x30 to open the window, and the
@@ -786,25 +827,28 @@ machine_own_page_write_edges :: proc(t: ^testing.T) {
 		for &value in ram {
 			value = 0
 		}
+
 		copy(ram[CODE:], code)
 		linux_machine_start(machine, {ram}, nil, nil)
-		return op.Guest_Registers{rip = CODE, cr0 = 1, rax = 0x1122_3344_5566_7788, rdi = target}
+		return op.Guest_Registers {rip = CODE, cr0 = 1, rax = 0x1122_3344_5566_7788, rdi = target}
 	}
+
 	unchanged :: proc(t: ^testing.T, ram: []u8) -> bool {
 		for value, place in ram {
 			if (place < CODE || place >= CODE + 16) && value != 0 {
 				return false
 			}
 		}
+
 		return true
 	}
 	refused := (struct {
-		code:    []u8,
-		target:  u64, // rdi: the address of the operand.
-		address: u64, // a of the exit.
-		bits:    u64, // b of the exit: 1 for 64-bit code.
-		about:   string,
-	}).[
+			code:    []u8,
+			target:  u64, // rdi: the address of the operand.
+			address: u64, // a of the exit.
+			bits:    u64, // b of the exit: 1 for 64-bit code.
+			about:   string,
+		}).[
 		{{0x89, 0x07}, 0x1100, 0x1100, 0, "code that is not 64-bit"},
 		{{0x0F, 0x0B}, 0x1100, 0x1100, 1, "ud2"},
 		{{0x8B, 0x07}, 0x1100, 0x1100, 1, "a read"},
@@ -817,19 +861,21 @@ machine_own_page_write_edges :: proc(t: ^testing.T) {
 		{{0x89, 0x07}, MEMORY - 2, MEMORY - 2, 1, "past the memory"},
 		{{0x89, 0x07}, max(u64), max(u64), 1, "the largest address"},
 	]
+
 	for case_of in refused {
 		registers := start(machine, ram, case_of.code, case_of.target)
-		step := linux_machine_handle_exit(machine, &registers, {kind = .Writes_Own_Page, a = case_of.address, b = case_of.bits})
+		step      := linux_machine_handle_exit(machine, &registers, {kind = .Writes_Own_Page, a = case_of.address, b = case_of.bits})
 		testing.expect(t, step == .Failed && machine.failure == .Writes_Own_Page, "%s is refused")
 		testing.expect(t, registers.rip == CODE && machine.own_page_writes == 0 && unchanged(t, ram), "%s changes nothing")
 	}
+
 	// The successful cases last.
 	accepted := (struct {
-		code:   []u8,
-		target: u64,
-		wanted: []u8,
-		about:  string,
-	}).[
+			code:   []u8,
+			target: u64,
+			wanted: []u8,
+			about:  string,
+		}).[
 		{{0x89, 0x07}, 0x1FFC, {0x88, 0x77, 0x66, 0x55}, "4 bytes at the end of a page"},
 		{{0x48, 0x89, 0x07}, 0x1100, {0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11}, "8 bytes with REX.W"},
 		{{0x66, 0x89, 0x07}, 0x1100, {0x88, 0x77}, "2 bytes with 66"},
@@ -837,9 +883,10 @@ machine_own_page_write_edges :: proc(t: ^testing.T) {
 		{{0x88, 0x27}, 0x2000, {0x77}, "ah at the first byte of a page"},
 		{{0x89, 0x47, 0x08}, 0x10F8, {0x88, 0x77, 0x66, 0x55}, "rdi plus 8"},
 	]
+
 	for case_of in accepted {
 		registers := start(machine, ram, case_of.code, case_of.target)
-		address := case_of.target
+		address   := case_of.target
 		if case_of.about == "rdi plus 8" {
 			address += 8
 		}
@@ -858,15 +905,15 @@ machine_own_page_write_edges :: proc(t: ^testing.T) {
 // refusal first: an address of 32 bits is not computed.
 @(test)
 memory_operand_of_each_form :: proc(t: ^testing.T) {
-	registers := op.Guest_Registers{rax = 0x10, rbx = 0x1000, rsp = 0x7000, r9 = 0x3, r13 = 0x5000, r15 = 0x20, rip = 0x40_0000, fs_base = 0x9_0000, gs_base = 0xA_0000}
+	registers     := op.Guest_Registers {rax = 0x10, rbx = 0x1000, rsp = 0x7000, r9 = 0x3, r13 = 0x5000, r15 = 0x20, rip = 0x40_0000, fs_base = 0x9_0000, gs_base = 0xA_0000}
 	address_32, _ := device_access_decode({0x67, 0x89, 0x03}, true)
-	_, computed := memory_operand_linear(registers, address_32)
+	_, computed   := memory_operand_linear(registers, address_32)
 	testing.expect(t, !computed)
 	cases := (struct {
-		bytes:  []u8,
-		linear: u64,
-		about:  string,
-	}).[
+			bytes:  []u8,
+			linear: u64,
+			about:  string,
+		}).[
 		{{0x89, 0x03}, 0x1000, "[rbx]"},
 		{{0x89, 0x43, 0x70}, 0x1070, "[rbx + 0x70]"},
 		{{0x89, 0x43, 0xF8}, 0x0FF8, "[rbx - 8]"},
@@ -884,9 +931,10 @@ memory_operand_of_each_form :: proc(t: ^testing.T) {
 		{{0x64, 0x3E, 0x26, 0x36, 0x89, 0x03}, 0x9_1000, "fs then ds, es and ss"},
 		{{0x64, 0x65, 0x89, 0x03}, 0xA_1000, "fs then gs: the last one"},
 	]
+
 	for case_of in cases {
 		access, refusal := device_access_decode(case_of.bytes, true)
-		linear, ok := memory_operand_linear(registers, access)
+		linear, ok      := memory_operand_linear(registers, access)
 		testing.expect(t, refusal == .None && ok && linear == case_of.linear, "%s gives %x, not %x")
 	}
 }
@@ -917,14 +965,16 @@ machine_own_page_write_through_the_page_table :: proc(t: ^testing.T) {
 	machine := (^Linux_Machine)(_rt.heap_alloc(size_of(Linux_Machine)))
 	defer _rt.heap_free(machine)
 	put :: proc(ram: []u8, address: u64, value: u64) {
-		for index in 0 ..< u64(8) {
+		for index in 0..<u64(8) {
 			ram[address + index] = u8(value >> (index * 8))
 		}
 	}
+
 	start :: proc(machine: ^Linux_Machine, ram: []u8, target: u64, five_level: bool) -> op.Guest_Registers {
 		for &value in ram {
 			value = 0
 		}
+
 		put(ram, PML5, PML4 | ENTRY)
 		put(ram, PML4, PDPT | ENTRY)
 		put(ram, PDPT, PD | ENTRY)
@@ -933,56 +983,61 @@ machine_own_page_write_through_the_page_table :: proc(t: ^testing.T) {
 		put(ram, PD + 3 * 8, 0x10_0000 | ENTRY) // A table past the memory.
 		put(ram, PT, CODE | ENTRY)
 		put(ram, PT + 8, DATA | ENTRY)
-		copy(ram[CODE:], []u8{0x89, 0x07}) // mov [rdi], eax
+		copy(ram[CODE:], []u8 {0x89, 0x07}) // mov [rdi], eax
 		linux_machine_start(machine, {ram}, nil, nil)
-		registers := op.Guest_Registers{rip = CODE_LINEAR, rax = 0x5566_7788, rdi = target}
-		registers.cr0 = op.GUEST_CONTROL_0_PROTECTION | op.GUEST_CONTROL_0_PAGING
-		registers.cr4 = op.GUEST_CONTROL_4_PHYSICAL_ADDRESS_EXTENSION
+		registers     := op.Guest_Registers {rip = CODE_LINEAR, rax = 0x5566_7788, rdi = target}
+		registers.cr0  = op.GUEST_CONTROL_0_PROTECTION | op.GUEST_CONTROL_0_PAGING
+		registers.cr4  = op.GUEST_CONTROL_4_PHYSICAL_ADDRESS_EXTENSION
 		registers.efer = op.GUEST_EFER_LONG_MODE_ENABLE | op.GUEST_EFER_LONG_MODE_ACTIVE
-		registers.cr3 = PML4
+		registers.cr3  = PML4
 		if five_level {
 			registers.cr4 |= op.GUEST_CONTROL_4_FIVE_LEVEL_PAGING
-			registers.cr3 = PML5
+			registers.cr3  = PML5
 		}
 		return registers
 	}
+
 	data_unchanged :: proc(ram: []u8) -> bool {
 		for value in ram[DATA:][:4096] {
 			if value != 0 {
 				return false
 			}
 		}
+
 		return true
 	}
 	refused := (struct {
-		target:  u64,
-		address: u64,
-		about:   string,
-	}).[
+			target:  u64,
+			address: u64,
+			about:   string,
+		}).[
 		{ABSENT_LINEAR + 0x10, DATA + 0x10, "an entry not present"},
 		{FAR_LINEAR + 0x10, DATA + 0x10, "a table past the memory"},
 		{DATA_LINEAR + 0x10, DATA + 0x20, "another address than the exit"},
 		{DATA_LINEAR + 0x10, CODE + 0x10, "another page than the exit"},
 	]
+
 	for case_of in refused {
 		registers := start(machine, ram, case_of.target, false)
-		step := linux_machine_handle_exit(machine, &registers, {kind = .Writes_Own_Page, a = case_of.address, b = 1})
+		step      := linux_machine_handle_exit(machine, &registers, {kind = .Writes_Own_Page, a = case_of.address, b = 1})
 		testing.expect(t, step == .Failed && machine.failure == .Writes_Own_Page, "%s is refused")
 		testing.expect(t, registers.rip == CODE_LINEAR && data_unchanged(ram), "%s changes nothing")
 	}
+
 	// The successful cases last: four levels, five levels, a page of 1 GiB.
 	accepted := (struct {
-		target:     u64,
-		five_level: bool,
-		about:      string,
-	}).[
+			target:     u64,
+			five_level: bool,
+			about:      string,
+		}).[
 		{DATA_LINEAR + 0x10, false, "four levels"},
 		{DATA_LINEAR + 0x10, true, "five levels"},
 		{GIANT_LINEAR + DATA + 0x10, false, "a page of 1 GiB"},
 	]
+
 	for case_of in accepted {
 		registers := start(machine, ram, case_of.target, case_of.five_level)
-		step := linux_machine_handle_exit(machine, &registers, {kind = .Writes_Own_Page, a = DATA + 0x10, b = 1})
+		step      := linux_machine_handle_exit(machine, &registers, {kind = .Writes_Own_Page, a = DATA + 0x10, b = 1})
 		testing.expect(t, step == .Continue, "%s is done")
 		testing.expect(t, registers.rip == CODE_LINEAR + 2, "%s moves rip past it")
 		testing.expect(t, ram[DATA + 0x10] == 0x88 && ram[DATA + 0x11] == 0x77 && ram[DATA + 0x12] == 0x66 && ram[DATA + 0x13] == 0x55 && ram[DATA + 0x14] == 0, "%s writes its 4 bytes")
@@ -999,9 +1054,11 @@ linux_machine_console_resize_edges :: proc(t: ^testing.T) {
 	defer _rt.heap_free(machine)
 	linux_machine_start(machine, {}, nil, nil)
 	before := machine.devices[.Console].configuration_generation
-	for size in (([2]int).[{0, 24}, {80, 0}, {65536, 24}, {80, 65536}, {-1, 24}, {max(int), max(int)}]) {
+
+	for size in (([2]int).[{ 0, 24 }, { 80, 0 }, { 65536, 24 }, { 80, 65536 }, { -1, 24 }, { max(int), max(int) }]) {
 		testing.expect(t, !linux_machine_console_resize(machine, size[0], size[1]), "the size %v is refused")
 	}
+
 	testing.expect_value(t, machine.devices[.Console].configuration_generation, before)
 	testing.expect(t, linux_machine_console_resize(machine, 65535, 65535))
 	testing.expect_value(t, machine.devices[.Console].console_cols, u16(65535))
@@ -1013,13 +1070,13 @@ linux_machine_console_resize_edges :: proc(t: ^testing.T) {
 // machine and a driver that is not ready take nothing and give nothing.
 @(test)
 linux_machine_console_input_needs_a_ready_driver :: proc(t: ^testing.T) {
-	testing.expect_value(t, linux_machine_console_input(nil, []u8{'a'}), 0)
+	testing.expect_value(t, linux_machine_console_input(nil, []u8 {'a'}), 0)
 	out: [8]u8
 	testing.expect_value(t, linux_machine_console_output_take(nil, out[:]), 0)
 	machine := (^Linux_Machine)(_rt.heap_alloc(size_of(Linux_Machine)))
 	defer _rt.heap_free(machine)
 	linux_machine_start(machine, {}, nil, nil)
-	testing.expect_value(t, linux_machine_console_input(machine, []u8{'a'}), 0)
+	testing.expect_value(t, linux_machine_console_input(machine, []u8 {'a'}), 0)
 	testing.expect_value(t, linux_machine_console_output_take(machine, out[:]), 0)
 }
 

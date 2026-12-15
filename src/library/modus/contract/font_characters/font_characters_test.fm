@@ -19,10 +19,12 @@ the_character_index_covers_two_ranges :: proc(t: ^testing.T) {
 	_, largest := character_of_index(max(int))
 	testing.expect(t, !largest)
 	outside := rune.[0, ASCII_FIRST - 1, ASCII_LAST + 1, LATIN_FIRST - 1, LATIN_LAST + 1, EURO_SIGN - 1, EURO_SIGN + 1, 0xFFFD, max(rune), -1]
+
 	for character in outside {
 		_, found := character_index(character)
 		testing.expect(t, !found, "%v has no character index")
 	}
+
 	first_latin, _ := character_index(LATIN_FIRST)
 	testing.expect_value(t, first_latin, ASCII_COUNT)
 	e_acute, _ := character_index('é')
@@ -31,7 +33,8 @@ the_character_index_covers_two_ranges :: proc(t: ^testing.T) {
 	testing.expect(t, euro_found)
 	testing.expect_value(t, euro, ADDED_FIRST_INDEX)
 	testing.expect_value(t, CHARACTER_COUNT, ADDED_FIRST_INDEX + len(added_characters))
-	for index in 0 ..< CHARACTER_COUNT {
+
+	for index in 0..<CHARACTER_COUNT {
 		character, found := character_of_index(index)
 		testing.expect(t, found)
 		back, in_font := character_index(character)
@@ -47,6 +50,7 @@ the_character_index_covers_two_ranges :: proc(t: ^testing.T) {
 @(test)
 the_added_characters_are_in_order :: proc(t: ^testing.T) {
 	previous := rune(LATIN_LAST)
+
 	for character in added_characters {
 		testing.expect(t, character > previous, "U+%04X comes after U+%04X")
 		testing.expect(t, character < 0xFFFF && (character < 0xD800 || character > 0xDFFF), "U+%04X is a character of the basic plane")

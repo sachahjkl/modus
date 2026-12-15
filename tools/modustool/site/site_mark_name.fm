@@ -70,7 +70,7 @@ site_mark_name_rules :: proc() -> string {
 // the baseline.
 @(private = "file")
 site_mark_name_size_write :: proc(b: ^strings.Builder, cell_size: int) {
-	width, _ := mark.name_size(.Modus_Heron, cell_size)
+	width, _  := mark.name_size(.Modus_Heron, cell_size)
 	font_size := site_mark_name_font_size(cell_size)
 	rt.sb_write(b, "width: ")
 	rt.sb_write_int(b, width)

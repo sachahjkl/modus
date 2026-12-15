@@ -18,8 +18,8 @@ PAGE_BYTES :: output.WIRING_LIST_BYTES_MOST
 
 // How the start of one row goes after its wiring rows.
 Outcome :: enum u8 {
-	No_List            = 0, // The row writes into no wiring row: its Start names no list.
-	Listed             = 1, // The list of the row is in the page: its Start names it.
+	No_List = 0, // The row writes into no wiring row: its Start names no list.
+	Listed  = 1, // The list of the row is in the page: its Start names it.
 	Reader_Not_Running = 2, // A reader row does not run: the row does not start.
 	Lend_Refused       = 3, // A lend failed: the row does not start.
 	List_Not_Written   = 4, // The list does not fit the page: the row does not start.
@@ -34,7 +34,7 @@ Prepared :: struct {
 	// failure: sent with Wire, the root service refuses it and closes each
 	// one (src/md/features/module_outputs.md, "A lent handle with no
 	// command").
-	give_back:  bool,
+	give_back: bool,
 }
 
 // A lend of the process of the start row reader_row (from 0) to the root
@@ -50,6 +50,7 @@ row_has_wirings :: proc "contextless" (list: ^start_list.List, writer: int) -> b
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -69,17 +70,20 @@ readers_of_row :: proc "contextless" (list: ^start_list.List, writer: int, runni
 			return 0, reader
 		}
 		known := false
+
 		for earlier in readers[:count] {
 			known ||= earlier == reader
 		}
+
 		// The rows of one writer are the list of its start, one command:
 		// a reader past the room of a list stays out, and list_of_row then
 		// writes no list for the row.
 		if !known && count < len(readers) {
 			readers[count] = reader
-			count += 1
+			count         += 1
 		}
 	}
+
 	return count, -1
 }
 
@@ -96,17 +100,20 @@ list_of_row :: proc "contextless" (list: ^start_list.List, writer: int, readers:
 	}
 	written: [output.WIRING_LIST_ROW_LIMIT]output.Wiring
 	terms_of: [output.WIRING_LIST_ROW_LIMIT]int // The wiring row of each written row.
+
 	for &wiring_row, row_index in list.wirings[:list.wiring_count] {
 		if wiring_row.writer_row != writer {
 			continue
 		}
 		place := -1
+
 		for reader, index in readers {
 			if reader == wiring_row.reader_row {
 				place = index
 				break
 			}
 		}
+
 		if place < 0 || rows >= len(written) {
 			return 0, false
 		}
@@ -115,26 +122,31 @@ list_of_row :: proc "contextless" (list: ^start_list.List, writer: int, readers:
 		terms_of[rows] = row_index
 		rows += 1
 	}
+
 	if rows == 0 {
 		return 0, false
 	}
 	terms_at := output.wiring_terms_start(rows, len(handles))
-	for index in 0 ..< rows {
+
+	for index in 0..<rows {
 		if written[index].terms_count == 0 {
 			continue
 		}
 		written[index].terms_offset = u32(terms_at)
 		terms_at += start_list.START_LIST_TERMS_BYTES
 	}
+
 	if terms_at > len(page) || !output.wiring_list_write(page, written[:rows], handles) {
 		return 0, false
 	}
-	for index in 0 ..< rows {
+
+	for index in 0..<rows {
 		if written[index].terms_count != 0 {
 			terms := list.wirings[terms_of[index]].terms
 			copy(page[written[index].terms_offset:][:start_list.START_LIST_TERMS_BYTES], terms[:])
 		}
 	}
+
 	return rows, true
 }
 
@@ -154,8 +166,9 @@ row_list_prepare :: proc "contextless" (list: ^start_list.List, writer: int, run
 		return {outcome = .No_List, status = .Succeeded}
 	}
 	handles: [output.WIRING_LIST_ROW_LIMIT]u32
-	prepared := Prepared{outcome = .Listed, status = .Succeeded}
-	lent := 0
+	prepared := Prepared {outcome = .Listed, status = .Succeeded}
+	lent     := 0
+
 	for reader in readers[:count] {
 		number, status := lend(reader)
 		if status != .Succeeded {
@@ -163,8 +176,9 @@ row_list_prepare :: proc "contextless" (list: ^start_list.List, writer: int, run
 			break
 		}
 		handles[lent] = number
-		lent += 1
+		lent         += 1
 	}
+
 	page_clear(page)
 	if prepared.outcome == .Listed {
 		if _, written := list_of_row(list, writer, readers[:count], handles[:lent], page); written {

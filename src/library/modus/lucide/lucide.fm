@@ -101,14 +101,14 @@ icon_font_open :: proc "contextless" () -> (font: Icon_Font, ok: bool) {
 	file := vector_font.font_open(DATA) or {
 		return {}, false
 	}
-	return Icon_Font{file = file, ready = true}, true
+	return Icon_Font {file = file, ready = true}, true
 }
 
 @(private = "file")
 icon_map_point :: proc "contextless" (x2, y2, origin_x, origin_y, size_units, upem, top_y: i64) -> (sx, sy: i32, ok: bool) {
 	denom := 2 * upem
-	px := origin_x + draw_record.divide_rounded(x2 * size_units, denom)
-	py := origin_y + draw_record.divide_rounded((2 * top_y - y2) * size_units, denom)
+	px    := origin_x + draw_record.divide_rounded(x2 * size_units, denom)
+	py    := origin_y + draw_record.divide_rounded((2 * top_y - y2) * size_units, denom)
 	if px < i64(-draw_record.COORDINATE_UNIT_LIMIT) || px > i64(draw_record.COORDINATE_UNIT_LIMIT) {
 		return 0, 0, false
 	}
@@ -123,7 +123,7 @@ icon_emit_point :: proc "contextless" (out_points: []draw_record.Path_Point, cou
 	if count^ >= limit {
 		return false
 	}
-	out_points[count^] = draw_record.Path_Point{command = cmd, x = x, y = y}
+	out_points[count^] = draw_record.Path_Point {command = cmd, x = x, y = y}
 	count^ += 1
 	return true
 }
@@ -140,7 +140,7 @@ icon_outline_to_path :: proc "contextless" (font: ^Icon_Font, icon: rune, x, y, 
 	}
 	outline_points: [512]vector_font.Outline_Point
 	contour_ends: [64]int
-	outline := vector_font.Outline{
+	outline := vector_font.Outline {
 		points       = outline_points[:],
 		contour_ends = contour_ends[:],
 	}
@@ -152,18 +152,19 @@ icon_outline_to_path :: proc "contextless" (font: ^Icon_Font, icon: rune, x, y, 
 	}
 
 	limit := min(len(out_points), draw_record.PATH_POINT_LIMIT)
-	upem := i64(font.file.units_per_em)
+	upem  := i64(font.file.units_per_em)
 	if upem <= 0 {
 		return 0, false
 	}
 	// Map [0, units_per_em] in font coordinates to [0, size] in screen coordinates.
-	top_y := upem
-	origin_x := i64(x) * draw_record.UNITS_PER_PIXEL
-	origin_y := i64(y) * draw_record.UNITS_PER_PIXEL
+	top_y      := upem
+	origin_x   := i64(x) * draw_record.UNITS_PER_PIXEL
+	origin_y   := i64(y) * draw_record.UNITS_PER_PIXEL
 	size_units := i64(size) * draw_record.UNITS_PER_PIXEL
 
 	contour_start := 0
-	for c in 0 ..< outline.contour_count {
+
+	for c in 0..<outline.contour_count {
 		contour_end := outline.contour_ends[c]
 		if contour_end > outline.point_count || contour_end < contour_start {
 			return 0, false
@@ -180,20 +181,20 @@ icon_outline_to_path :: proc "contextless" (font: ^Icon_Font, icon: rune, x, y, 
 		start_x2, start_y2: i64
 		first_idx, last_idx: int
 		if pts[0].on_curve {
-			start_x2 = i64(pts[0].x) * 2
-			start_y2 = i64(pts[0].y) * 2
+			start_x2  = i64(pts[0].x) * 2
+			start_y2  = i64(pts[0].y) * 2
 			first_idx = 1
-			last_idx = n
+			last_idx  = n
 		} else if pts[n - 1].on_curve {
-			start_x2 = i64(pts[n - 1].x) * 2
-			start_y2 = i64(pts[n - 1].y) * 2
+			start_x2  = i64(pts[n - 1].x) * 2
+			start_y2  = i64(pts[n - 1].y) * 2
 			first_idx = 0
-			last_idx = n - 1
+			last_idx  = n - 1
 		} else {
-			start_x2 = i64(pts[n - 1].x) + i64(pts[0].x)
-			start_y2 = i64(pts[n - 1].y) + i64(pts[0].y)
+			start_x2  = i64(pts[n - 1].x) + i64(pts[0].x)
+			start_y2  = i64(pts[n - 1].y) + i64(pts[0].y)
 			first_idx = 0
-			last_idx = n
+			last_idx  = n
 		}
 
 		sx, sy, map_ok := icon_map_point(start_x2, start_y2, origin_x, origin_y, size_units, upem, top_y)
@@ -203,8 +204,9 @@ icon_outline_to_path :: proc "contextless" (font: ^Icon_Font, icon: rune, x, y, 
 
 		has_ctrl := false
 		ctrl_x2, ctrl_y2: i64
-		for i in first_idx ..< last_idx {
-			p := pts[i]
+
+		for i in first_idx..<last_idx {
+			p   := pts[i]
 			px2 := i64(p.x) * 2
 			py2 := i64(p.y) * 2
 			if p.on_curve {
@@ -221,8 +223,8 @@ icon_outline_to_path :: proc "contextless" (font: ^Icon_Font, icon: rune, x, y, 
 				}
 			} else {
 				if has_ctrl {
-					mid_x2 := (ctrl_x2 + px2) / 2
-					mid_y2 := (ctrl_y2 + py2) / 2
+					mid_x2       := (ctrl_x2 + px2) / 2
+					mid_y2       := (ctrl_y2 + py2) / 2
 					cx, cy, c_ok := icon_map_point(ctrl_x2, ctrl_y2, origin_x, origin_y, size_units, upem, top_y)
 					if !c_ok || !icon_emit_point(out_points, &count, limit, .Curve_Control, cx, cy) {
 						return 0, false
@@ -232,8 +234,8 @@ icon_outline_to_path :: proc "contextless" (font: ^Icon_Font, icon: rune, x, y, 
 						return 0, false
 					}
 				}
-				ctrl_x2 = px2
-				ctrl_y2 = py2
+				ctrl_x2  = px2
+				ctrl_y2  = py2
 				has_ctrl = true
 			}
 		}

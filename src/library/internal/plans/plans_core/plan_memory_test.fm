@@ -21,8 +21,8 @@ test_memory_port :: proc(mem: ^Test_Memory) -> Memory_Port {
 
 @(private = "file")
 test_memory_take :: proc "contextless" (user: rawptr, bytes: int) -> []u8 {
-	context = Context{}
-	mem := (^Test_Memory)(user)
+	context = Context {}
+	mem    := (^Test_Memory)(user)
 	if bytes > mem.bytes_left {
 		return nil
 	}
@@ -39,8 +39,8 @@ test_memory_take :: proc "contextless" (user: rawptr, bytes: int) -> []u8 {
 
 @(private = "file")
 test_memory_give :: proc "contextless" (user: rawptr, block: []u8) {
-	context = Context{}
-	mem := (^Test_Memory)(user)
+	context = Context {}
+	mem    := (^Test_Memory)(user)
 	if mem.bytes_left <= max(int) - len(block) {
 		mem.bytes_left += len(block)
 	}
@@ -93,7 +93,7 @@ test_store_free :: proc(store: ^pr.Memory_Private_Store) {
 
 test_plan :: proc(principal: u64, count: u32, capacity := TEST_PLAN_CAPACITY) -> pr.Plan_Spec {
 	bytes, _ := pr.plan_bytes_for(max(int(count), capacity))
-	plan := pr.plan_of_memory(principal, test_alloc_zero_bytes(bytes))
+	plan     := pr.plan_of_memory(principal, test_alloc_zero_bytes(bytes))
 	plan.entry_count = count
 	return plan
 }
@@ -123,7 +123,7 @@ test_plan_memory_port_tracks_blocks_and_budget :: proc(t: ^testing.T) {
 	mem: Test_Memory
 	port := test_memory_port(&mem)
 	mem.bytes_left = 128
-	block := port.take(port.user, 64)
+	block         := port.take(port.user, 64)
 	testing.expect_value(t, len(block), 64)
 	testing.expect_value(t, mem.blocks_out, 1)
 	testing.expect_value(t, mem.bytes_left, 64)

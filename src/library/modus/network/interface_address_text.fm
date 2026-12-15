@@ -17,10 +17,10 @@ INTERFACE_TEXT_BYTES_MOST :: 18
 
 // Why interface_address_of_text refused the texts of an interface.
 Interface_Text_Problem :: enum u8 {
-	None          = 0,
-	Address_Text  = 1, // The address is not four numbers of 0 to 255 with a period between them, each with no zero before its first digit.
-	Prefix_Text   = 2, // The address has no "/" and a number of 1 or 2 digits after it.
-	Gateway_Text  = 3, // The gateway is not four numbers of 0 to 255 with a period between them.
+	None         = 0,
+	Address_Text = 1, // The address is not four numbers of 0 to 255 with a period between them, each with no zero before its first digit.
+	Prefix_Text  = 2, // The address has no "/" and a number of 1 or 2 digits after it.
+	Gateway_Text = 3, // The gateway is not four numbers of 0 to 255 with a period between them.
 	Prefix_Length = 4, // interface_address_check: a prefix of 0 bits, or past 32.
 	Local_Address = 5, // interface_address_check: the address cannot be the address of a machine of its prefix.
 	Gateway       = 6, // interface_address_check: the gateway is not on the link, or is the address.
@@ -29,13 +29,13 @@ Interface_Text_Problem :: enum u8 {
 // The words of each problem, for a line of the log and a sentence.
 @(rodata)
 INTERFACE_TEXT_PROBLEM_TEXTS := [Interface_Text_Problem]string {
-	.None          = "",
-	.Address_Text  = "the address is not written as 10.0.2.15/24",
-	.Prefix_Text   = "the address has no prefix: write it as 10.0.2.15/24",
-	.Gateway_Text  = "the gateway is not written as 10.0.2.2",
+	.None = "",
+	.Address_Text = "the address is not written as 10.0.2.15/24",
+	.Prefix_Text = "the address has no prefix: write it as 10.0.2.15/24",
+	.Gateway_Text = "the gateway is not written as 10.0.2.2",
 	.Prefix_Length = "the prefix is not 1 to 32 bits",
 	.Local_Address = "no machine of its prefix can hold the address",
-	.Gateway       = "the gateway is not on the link of the address, or is the address",
+	.Gateway = "the gateway is not on the link of the address, or is the address",
 }
 
 // address_of_text reads an IPv4 address: four numbers of 0 to 255, each of
@@ -46,7 +46,8 @@ address_of_text :: proc "contextless" (text: string) -> (address: u32, ok: bool)
 		return 0, false
 	}
 	part, digits, parts := u32(0), 0, 0
-	for index in 0 ..= len(text) {
+
+	for index in 0..=len(text) {
 		if index == len(text) || text[index] == '.' {
 			if digits == 0 || parts == 4 {
 				return 0, false
@@ -59,12 +60,13 @@ address_of_text :: proc "contextless" (text: string) -> (address: u32, ok: bool)
 		if character < '0' || character > '9' || digits == 3 || digits == 1 && part == 0 {
 			return 0, false
 		}
-		part = part * 10 + u32(character - '0')
+		part    = part * 10 + u32(character - '0')
 		digits += 1
 		if part > 255 {
 			return 0, false
 		}
 	}
+
 	return address, parts == 4
 }
 
@@ -76,15 +78,17 @@ interface_address_of_text :: proc "contextless" (address_text, gateway_text: str
 		return {}, 0, .Address_Text
 	}
 	slash := -1
-	for index in 0 ..< len(address_text) {
+
+	for index in 0..<len(address_text) {
 		if address_text[index] == '/' {
 			slash = index
 			break
 		}
 	}
+
 	if slash < 0 {
 		_, is_address := address_of_text(address_text)
-		return {}, 0, is_address ? .Prefix_Text : .Address_Text
+		return {}, 0, is_address ? .Prefix_Text: .Address_Text
 	}
 	local := address_of_text(address_text[:slash]) or {
 		return {}, 0, .Address_Text
@@ -94,12 +98,14 @@ interface_address_of_text :: proc "contextless" (address_text, gateway_text: str
 		return {}, 0, .Prefix_Text
 	}
 	prefix := 0
-	for character in transmute([]u8)prefix_text {
+
+	for character in transmute([]u8) prefix_text {
 		if character < '0' || character > '9' {
 			return {}, 0, .Prefix_Text
 		}
 		prefix = prefix * 10 + int(character - '0')
 	}
+
 	gateway := address_of_text(gateway_text) or {
 		return {}, 0, .Gateway_Text
 	}

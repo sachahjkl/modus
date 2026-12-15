@@ -22,24 +22,24 @@ pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 Builder_Behaviour :: enum u8 {
-	Honest            = 0, // The output is a function of the recipe.
+	Honest = 0, // The output is a function of the recipe.
 	Non_Deterministic = 1, // The output gains one byte: another hash for the same recipe.
 }
 
 @(private = "file")
 Sim_Machine :: struct {
-	peer:          machine_wire.Peer,
-	object_rows:   [16]machine_sync.Stored_Object,
-	object_bytes:  [4 * machine_wire.OBJECT_CHUNK_BYTES]u8,
-	private_key:   ed25519.Seed,
-	signer_key:    ed25519.Seed, // The key that signs its realisations.
+	peer:         machine_wire.Peer,
+	object_rows:  [16]machine_sync.Stored_Object,
+	object_bytes: [4 * machine_wire.OBJECT_CHUNK_BYTES]u8,
+	private_key:  ed25519.Seed,
+	signer_key:   ed25519.Seed, // The key that signs its realisations.
 	signer_public: [32]u8,
-	seed:          u8,
-	counter:       u64,
-	behaviour:     Builder_Behaviour,
-	builds:        int, // The builds that this machine ran.
-	host:          Remote_Recipes_Host,
-	cache_record:  object_cache.Realisation_Record,
+	seed:         u8,
+	counter:      u64,
+	behaviour:    Builder_Behaviour,
+	builds:       int, // The builds that this machine ran.
+	host:         Remote_Recipes_Host,
+	cache_record: object_cache.Realisation_Record,
 	cache_payload: [256]u8,
 	cache_length:  int,
 	has_cache:     bool,
@@ -47,9 +47,10 @@ Sim_Machine :: struct {
 
 @(private = "file")
 sim_key :: proc "contextless" (seed_byte: u8) -> (private_key: ed25519.Seed, public_key: [32]u8) {
-	for index in 0 ..< len(private_key) {
+	for index in 0..<len(private_key) {
 		private_key[index] = seed_byte ~ u8(index * 13 + 5)
 	}
+
 	public_key = ed25519.public_key(private_key)
 	return private_key, public_key
 }
@@ -61,15 +62,17 @@ sim_verify :: proc "contextless" (public_key: [32]u8, message: []u8, signature: 
 
 @(private = "file")
 sim_random :: proc "contextless" (bytes: []u8, user_data: rawptr) -> bool {
-	machine := (^Sim_Machine)(user_data)
+	machine         := (^Sim_Machine)(user_data)
 	machine.counter += 1
 	input: [9]u8
 	input[0] = machine.seed
 	byte_order.write_u64_little_endian(input[:], 1, machine.counter)
 	derived := blake3.derive_key("modus distributed builder test random", input[:])
-	for index in 0 ..< len(bytes) {
+
+	for index in 0..<len(bytes) {
 		bytes[index] = derived[index % 32]
 	}
+
 	return true
 }
 
@@ -77,15 +80,17 @@ sim_random :: proc "contextless" (bytes: []u8, user_data: rawptr) -> bool {
 // hashes, or a tree with one entry named "out".
 @(private = "file")
 sim_build :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, output: []u8, user_data: rawptr) -> ([]u8, bool) {
-	machine := (^Sim_Machine)(user_data)
+	machine        := (^Sim_Machine)(user_data)
 	machine.builds += 1
 	digest_input: [blake3.HASH_SIZE * (1 + pr.MAX_RECIPE_INPUTS) + 1]u8
 	copy(digest_input[:32], sandbox.recipe_hash[:])
 	length := 32
-	for index in 0 ..< sandbox.input_count {
+
+	for index in 0..<sandbox.input_count {
 		copy(digest_input[length:][:32], sandbox.inputs[index].hash[:])
 		length += 32
 	}
+
 	if machine.behaviour == .Non_Deterministic {
 		digest_input[length] = u8(machine.builds)
 		length += 1
@@ -93,7 +98,7 @@ sim_build :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, output: []u8
 	digest := blake3.hash(digest_input[:length])
 	switch sandbox.output_kind {
 	case .Blob:
-		text := "built "
+		text  := "built "
 		count := copy(output, text)
 		count += copy(output[count:], digest[:])
 		return output[:count], true
@@ -101,7 +106,7 @@ sim_build :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, output: []u8
 		entry := tree_hash.tree_entry_make(.Object, "out", digest) or {
 			return nil, false
 		}
-		entries := [1]tree_hash.Tree_Entry{entry}
+		entries := [1]tree_hash.Tree_Entry {entry}
 		written, encode_refusal := tree_hash.tree_encode(entries[:], output)
 		return output[:written], encode_refusal == .None
 	}
@@ -110,16 +115,16 @@ sim_build :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, output: []u8
 
 @(private = "file")
 sim_sign :: proc "contextless" (signing_bytes: []u8, public_key: ^[object_cache.PUBLIC_KEY_SIZE]u8, signature: ^[object_cache.SIGNATURE_SIZE]u8, user_data: rawptr) -> bool {
-	machine := (^Sim_Machine)(user_data)
+	machine    := (^Sim_Machine)(user_data)
 	public_key^ = machine.signer_public
-	signature^ = ed25519.sign(machine.signer_key, signing_bytes)
+	signature^  = ed25519.sign(machine.signer_key, signing_bytes)
 	return true
 }
 
 @(private = "file")
 sim_publish :: proc "contextless" (kind: object_cache.Cache_Object_Kind, hash: blake3.Hash, bytes: []u8, user_data: rawptr) -> bool {
 	machine := (^Sim_Machine)(user_data)
-	status := machine_wire.object_publish(&machine.peer, kind, hash, bytes)
+	status  := machine_wire.object_publish(&machine.peer, kind, hash, bytes)
 	return status == .Stored || status == .Already_Stored
 }
 
@@ -144,7 +149,7 @@ sim_role_holder :: proc "contextless" (role: role_contract.Role, export: u32, ar
 
 @(private = "file")
 sim_machine_make :: proc(seed: u8, builder: bool) -> ^Sim_Machine {
-	machine := (^Sim_Machine)(_rt.heap_alloc(size_of(Sim_Machine)))
+	machine     := (^Sim_Machine)(_rt.heap_alloc(size_of(Sim_Machine)))
 	machine.seed = seed
 	public_key: [32]u8
 	machine.private_key, public_key = sim_key(seed)
@@ -152,13 +157,13 @@ sim_machine_make :: proc(seed: u8, builder: bool) -> ^Sim_Machine {
 	ok := machine_wire.peer_init(
 		&machine.peer,
 		public_key,
-		machine_wire.Peer_Services{signature_verify = sim_verify, fill_random = sim_random, role_holder = sim_role_holder, user_data = machine},
-		machine_wire.Peer_Memory{object_rows = machine.object_rows[:], object_bytes = machine.object_bytes[:]},
+		machine_wire.Peer_Services {signature_verify = sim_verify, fill_random = sim_random, role_holder = sim_role_holder, user_data = machine},
+		machine_wire.Peer_Memory {object_rows = machine.object_rows[:], object_bytes = machine.object_bytes[:]},
 	)
 	assert(ok)
-	machine.host = Remote_Recipes_Host{lookup = sim_lookup, publish = sim_publish, user_data = machine}
+	machine.host = Remote_Recipes_Host {lookup = sim_lookup, publish = sim_publish, user_data = machine}
 	if builder {
-		machine.host.builder_invoke = sim_build
+		machine.host.builder_invoke   = sim_build
 		machine.host.sign_realisation = sim_sign
 	}
 	return machine
@@ -174,16 +179,16 @@ dag_round_limit :: 8
 
 @(private = "file")
 Sim_Network :: struct {
-	client:         ^Sim_Machine,
-	machines:       [5]^Sim_Machine,
-	count:          int,
-	now_ms:         u64,
-	down:           [32]u8, // A machine that is down.
+	client:   ^Sim_Machine,
+	machines: [5]^Sim_Machine,
+	count:    int,
+	now_ms:   u64,
+	down:     [32]u8, // A machine that is down.
 	lose_build_of:  [32]u8, // A builder that runs a build and loses its answer.
 	flip_object_of: [32]u8, // A machine whose object answers lose one bit in transit.
 	output:         [machine_wire.FRAME_LIMIT]u8,
-	calls:          [5][dag_round_limit]int, // The build calls of each machine in each round.
-	round:          int,
+	calls: [5][dag_round_limit]int, // The build calls of each machine in each round.
+	round: int,
 }
 
 @(private = "file")
@@ -193,12 +198,13 @@ sim_find :: proc "contextless" (network: ^Sim_Network, key: [32]u8) -> (^Sim_Mac
 			return machine, index
 		}
 	}
+
 	return nil, -1
 }
 
 @(private = "file")
 sim_connect :: proc "contextless" (pinned: [32]u8, _: u64, user_data: rawptr) -> ([32]u8, bool) {
-	network := (^Sim_Network)(user_data)
+	network    := (^Sim_Network)(user_data)
 	machine, _ := sim_find(network, pinned)
 	if machine == nil || (!machine_mesh.key_is_zero(network.down) && network.down == pinned) {
 		return {}, false
@@ -208,22 +214,22 @@ sim_connect :: proc "contextless" (pinned: [32]u8, _: u64, user_data: rawptr) ->
 
 @(private = "file")
 sim_round_trip :: proc "contextless" (pinned: [32]u8, request: []u8, answer_buffer: []u8, _: u64, user_data: rawptr) -> (int, machine_wire.Mesh_Delivery) {
-	network := (^Sim_Network)(user_data)
+	network    := (^Sim_Network)(user_data)
 	machine, _ := sim_find(network, pinned)
 	if machine == nil || (!machine_mesh.key_is_zero(network.down) && network.down == pinned) {
 		return 0, .Not_Connected
 	}
 	client := network.client.peer.identity.public_key
-	serve_context := machine_wire.Serve_Context{
+	serve_context := machine_wire.Serve_Context {
 		peer_identity   = client,
 		channel_binding = machine_wire.channel_binding_of_identities(pinned, client),
-		now_ms          = network.now_ms,
+		now_ms = network.now_ms,
 	}
 	frame, _ := machine_wire.frame_decode(request)
 	is_build := false
 	if frame.message == .Role_Call {
 		call, read_ok := machine_wire.role_call_read(frame.body)
-		is_build = read_ok && call.export == u32(Remote_Recipes_Export.Build)
+		is_build       = read_ok && call.export == u32(Remote_Recipes_Export.Build)
 	}
 	answer := machine_wire.serve(&machine.peer, &serve_context, request, network.output[:])
 	if is_build && !machine_mesh.key_is_zero(network.lose_build_of) && network.lose_build_of == pinned {
@@ -248,13 +254,13 @@ Sim_Buffers :: struct {
 // of the laptop, and gives the laptop the uses of the plan on it.
 @(private = "file")
 sim_pair :: proc(t: ^testing.T, laptop, other: ^Sim_Machine, network: ^Sim_Network, uses: machine_wire.Machine_Uses, roles: machine_wire.Role_Set) {
-	random_bytes := [8]u8{other.seed, laptop.seed, 3, 4, 5, 6, 7, 8}
+	random_bytes       := [8]u8 {other.seed, laptop.seed, 3, 4, 5, 6, 7, 8}
 	code, offer_status := machine_mesh.pairing_offer(&other.peer.pairing, identity(other), random_bytes, network.now_ms)
 	testing.expect_value(t, offer_status, machine_mesh.Pairing_Status.Ok)
-	other.peer.pairing_uses = {.Calls}
+	other.peer.pairing_uses  = {.Calls}
 	laptop.peer.pairing_uses = {.Calls}
 	testing.expect_value(t, machine_mesh.pairing_join(&laptop.peer.pairing, identity(laptop), code[:], network.now_ms), machine_mesh.Pairing_Status.Ok)
-	transport := machine_wire.Mesh_Transport{connect = sim_connect, round_trip = sim_round_trip, user_data = network}
+	transport := machine_wire.Mesh_Transport {connect = sim_connect, round_trip = sim_round_trip, user_data = network}
 	link: machine_wire.Mesh_Link
 	testing.expect_value(t, machine_wire.mesh_connect(&link, &laptop.peer, &transport, identity(other), .Pairing, network.now_ms, 1_000), machine_wire.Mesh_Client_Status.Ok)
 	buffers := (^Sim_Buffers)(_rt.heap_alloc(size_of(Sim_Buffers)))
@@ -270,33 +276,33 @@ sim_pair :: proc(t: ^testing.T, laptop, other: ^Sim_Machine, network: ^Sim_Netwo
 @(private = "file")
 World :: struct {
 	laptop, b, c, d, e: ^Sim_Machine,
-	network:            ^Sim_Network,
-	transport:          machine_wire.Mesh_Transport,
-	scheduler:          ^Distributed_Builder,
-	trusted:            [3][32]u8,
-	local_builds:       int,
+	network:      ^Sim_Network,
+	transport:    machine_wire.Mesh_Transport,
+	scheduler:    ^Distributed_Builder,
+	trusted:      [3][32]u8,
+	local_builds: int,
 }
 
 @(private = "file")
 world_make :: proc(t: ^testing.T, grant_b_roles := true) -> ^World {
-	world := (^World)(_rt.heap_alloc(size_of(World)))
-	world.laptop = sim_machine_make(0x10, true)
-	world.b = sim_machine_make(0x20, true)
-	world.c = sim_machine_make(0x30, true)
-	world.d = sim_machine_make(0x40, false)
-	world.e = sim_machine_make(0x50, true)
+	world        := (^World)(_rt.heap_alloc(size_of(World)))
+	world.laptop  = sim_machine_make(0x10, true)
+	world.b       = sim_machine_make(0x20, true)
+	world.c       = sim_machine_make(0x30, true)
+	world.d       = sim_machine_make(0x40, false)
+	world.e       = sim_machine_make(0x50, true)
 	world.network = (^Sim_Network)(_rt.heap_alloc(size_of(Sim_Network)))
-	world.network.client = world.laptop
-	world.network.now_ms = 100_000
+	world.network.client   = world.laptop
+	world.network.now_ms   = 100_000
 	world.network.machines = {world.b, world.c, world.d, world.e, world.laptop}
-	world.network.count = 4
-	world.transport = machine_wire.Mesh_Transport{connect = sim_connect, round_trip = sim_round_trip, user_data = world.network}
-	b_uses := grant_b_roles ? machine_wire.Machine_Uses{.Roles, .Objects} : machine_wire.Machine_Uses{.Objects}
-	b_roles := grant_b_roles ? machine_wire.Role_Set{.Recipes} : machine_wire.Role_Set{}
+	world.network.count    = 4
+	world.transport        = machine_wire.Mesh_Transport {connect = sim_connect, round_trip = sim_round_trip, user_data = world.network}
+	b_uses  := grant_b_roles ?machine_wire.Machine_Uses {.Roles, .Objects}: machine_wire.Machine_Uses {.Objects}
+	b_roles := grant_b_roles ?machine_wire.Role_Set {.Recipes}: machine_wire.Role_Set {}
 	sim_pair(t, world.laptop, world.b, world.network, b_uses, b_roles)
 	sim_pair(t, world.laptop, world.c, world.network, {.Roles, .Objects}, {.Recipes})
 	sim_pair(t, world.laptop, world.d, world.network, {.Roles, .Objects}, {.Recipes})
-	world.trusted = {world.b.signer_public, world.c.signer_public, world.d.signer_public}
+	world.trusted   = {world.b.signer_public, world.c.signer_public, world.d.signer_public}
 	world.scheduler = (^Distributed_Builder)(_rt.heap_alloc(size_of(Distributed_Builder)))
 	return world
 }
@@ -331,8 +337,8 @@ world_local_build :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, outp
 
 @(private = "file")
 world_policy :: proc(world: ^World, mode: pr.Build_Mode, local := true) -> Distributed_Policy {
-	policy := Distributed_Policy{
-		mode             = mode,
+	policy := Distributed_Policy {
+		mode = mode,
 		trusted_signers  = world.trusted[:],
 		verify_signature = sim_verify,
 		transport        = &world.transport,
@@ -347,18 +353,20 @@ world_policy :: proc(world: ^World, mode: pr.Build_Mode, local := true) -> Distr
 
 @(private = "file")
 spec_make :: proc(name: string, kind: object_cache.Cache_Object_Kind, inputs: []string, argument: u8) -> (spec: pr.Recipe_Spec) {
-	spec.builder_hash = blake3.hash(transmute([]u8)string("modus test builder"))
-	spec.output_kind = kind
-	spec.source_date_unix = 1_700_000_000
+	spec.builder_hash       = blake3.hash(transmute([]u8) string("modus test builder"))
+	spec.output_kind        = kind
+	spec.source_date_unix   = 1_700_000_000
 	spec.output_block_limit = 64
+
 	for input_name, index in inputs {
-		source := blake3.hash(transmute([]u8)input_name)
+		source         := blake3.hash(transmute([]u8) input_name)
 		input, refusal := pr.recipe_input_make(input_name, .Blob, source)
 		assert(refusal == .None)
 		spec.inputs[index] = input
 	}
-	spec.input_count = u32(len(inputs))
-	spec.arguments[0] = argument
+
+	spec.input_count      = u32(len(inputs))
+	spec.arguments[0]     = argument
 	spec.arguments_length = 1
 	_ = name
 	return spec
@@ -378,13 +386,13 @@ cache_prepare_on :: proc(cache: ^Sim_Machine, spec: ^pr.Recipe_Spec, signer: ^Si
 	sandbox: pr.Builder_Sandbox_Spec
 	refusal := pr.builder_sandbox_prepare(spec, &sandbox)
 	assert(refusal == .None)
-	builds := cache.builds
+	builds    := cache.builds
 	built, ok := sim_build(&sandbox, cache.cache_payload[:], cache)
 	assert(ok)
-	cache.builds = builds
+	cache.builds       = builds
 	cache.cache_length = len(built)
-	output_hash, _ := pr.recipe_hash_output(sandbox.output_kind, built)
-	cache.cache_record = object_cache.Realisation_Record{
+	output_hash, _    := pr.recipe_hash_output(sandbox.output_kind, built)
+	cache.cache_record = object_cache.Realisation_Record {
 		recipe_hash       = sandbox.recipe_hash,
 		output_hash       = output_hash,
 		output_kind       = sandbox.output_kind,
@@ -401,27 +409,27 @@ cache_prepare_on :: proc(cache: ^Sim_Machine, spec: ^pr.Recipe_Spec, signer: ^Si
 distributed_dag_runs_across_builders_and_cache :: proc(t: ^testing.T) {
 	world := world_make(t)
 	defer world_free(world)
-	pool := world_pool(world)
+	pool       := world_pool(world)
 	refusal, _ := distributed_builder_init(world.scheduler, &world.laptop.peer, pool[:])
 	testing.expect_value(t, refusal, Distributed_Refusal.None)
 
 	// Six recipes: three leaves, two recipes of the second level, one of
 	// the third. D holds the realisation of the leaf gamma.
-	alpha := spec_make("alpha", .Blob, []string{"source"}, 1)
-	beta := spec_make("beta", .Tree, []string{"source"}, 2)
-	gamma := spec_make("gamma", .Blob, []string{"source"}, 3)
+	alpha := spec_make("alpha", .Blob, []string {"source"}, 1)
+	beta  := spec_make("beta", .Tree, []string {"source"}, 2)
+	gamma := spec_make("gamma", .Blob, []string {"source"}, 3)
 	cache_prepare(world, &gamma, world.d)
-	join := spec_make("join", .Blob, []string{"alpha", "beta"}, 4)
+	join := spec_make("join", .Blob, []string {"alpha", "beta"}, 4)
 	join.inputs[1].kind = .Tree
-	single := spec_make("single", .Blob, []string{"gamma"}, 5)
-	top := spec_make("top", .Blob, []string{"join", "single"}, 6)
+	single := spec_make("single", .Blob, []string {"gamma"}, 5)
+	top    := spec_make("top", .Blob, []string {"join", "single"}, 6)
 
-	index_alpha, _ := dag_recipe_add(world.scheduler, &alpha, nil)
-	index_beta, _ := dag_recipe_add(world.scheduler, &beta, nil)
-	index_gamma, _ := dag_recipe_add(world.scheduler, &gamma, nil)
-	index_join, _ := dag_recipe_add(world.scheduler, &join, []Dag_Dependency{{producer = u32(index_alpha), input_index = 0}, {producer = u32(index_beta), input_index = 1}})
-	index_single, _ := dag_recipe_add(world.scheduler, &single, []Dag_Dependency{{producer = u32(index_gamma), input_index = 0}})
-	index_top, add_refusal := dag_recipe_add(world.scheduler, &top, []Dag_Dependency{{producer = u32(index_join), input_index = 0}, {producer = u32(index_single), input_index = 1}})
+	index_alpha, _  := dag_recipe_add(world.scheduler, &alpha, nil)
+	index_beta, _   := dag_recipe_add(world.scheduler, &beta, nil)
+	index_gamma, _  := dag_recipe_add(world.scheduler, &gamma, nil)
+	index_join, _   := dag_recipe_add(world.scheduler, &join, []Dag_Dependency {{producer = u32(index_alpha), input_index = 0}, {producer = u32(index_beta), input_index = 1}})
+	index_single, _ := dag_recipe_add(world.scheduler, &single, []Dag_Dependency {{producer = u32(index_gamma), input_index = 0}})
+	index_top, add_refusal := dag_recipe_add(world.scheduler, &top, []Dag_Dependency {{producer = u32(index_join), input_index = 0}, {producer = u32(index_single), input_index = 1}})
 	testing.expect_value(t, add_refusal, Distributed_Refusal.None)
 	testing.expect_value(t, index_top, 5)
 
@@ -447,11 +455,13 @@ distributed_dag_runs_across_builders_and_cache :: proc(t: ^testing.T) {
 	testing.expect_value(t, world.scheduler.recipes[index_join].spec.inputs[0].hash, results[index_alpha].output_hash)
 	testing.expect_value(t, world.scheduler.recipes[index_join].spec.inputs[1].hash, results[index_beta].output_hash)
 	testing.expect_value(t, world.scheduler.recipes[index_top].spec.inputs[1].hash, results[index_single].output_hash)
-	for index in 0 ..< 6 {
+
+	for index in 0..<6 {
 		testing.expect_value(t, results[index].phase, Dag_Phase.Done)
 		recomputed, _ := pr.recipe_hash_output(results[index].output_kind, dag_output(world.scheduler, index))
 		testing.expect_value(t, recomputed, results[index].output_hash)
 	}
+
 	testing.expect_value(t, results[index_beta].output_kind, object_cache.Cache_Object_Kind.Tree)
 	testing.expect_value(t, world.b.builds + world.c.builds, 5)
 	testing.expect_value(t, world.local_builds, 0)
@@ -464,8 +474,8 @@ distributed_dag_runs_across_builders_and_cache :: proc(t: ^testing.T) {
 distributed_cache_refuses_a_tampered_byte_and_an_untrusted_signer :: proc(t: ^testing.T) {
 	world := world_make(t)
 	defer world_free(world)
-	pool := world_pool(world)
-	gamma := spec_make("gamma", .Blob, []string{"source"}, 3)
+	pool  := world_pool(world)
+	gamma := spec_make("gamma", .Blob, []string {"source"}, 3)
 
 	// One bit of the output changes between D and the laptop.
 	cache_prepare(world, &gamma, world.d)
@@ -513,12 +523,12 @@ distributed_build_fails_over_when_a_builder_link_breaks :: proc(t: ^testing.T) {
 	defer world_free(world)
 	pool := world_pool(world)
 	distributed_builder_init(world.scheduler, &world.laptop.peer, pool[:])
-	alpha := spec_make("alpha", .Blob, []string{"source"}, 1)
-	beta := spec_make("beta", .Blob, []string{"source"}, 2)
-	join := spec_make("join", .Blob, []string{"alpha", "beta"}, 4)
+	alpha := spec_make("alpha", .Blob, []string {"source"}, 1)
+	beta  := spec_make("beta", .Blob, []string {"source"}, 2)
+	join  := spec_make("join", .Blob, []string {"alpha", "beta"}, 4)
 	dag_recipe_add(world.scheduler, &alpha, nil)
 	dag_recipe_add(world.scheduler, &beta, nil)
-	dag_recipe_add(world.scheduler, &join, []Dag_Dependency{{producer = 0, input_index = 0}, {producer = 1, input_index = 1}})
+	dag_recipe_add(world.scheduler, &join, []Dag_Dependency {{producer = 0, input_index = 0}, {producer = 1, input_index = 1}})
 
 	// B runs the build of alpha, and its link breaks before the answer.
 	world.network.lose_build_of = identity(world.b)
@@ -533,7 +543,8 @@ distributed_build_fails_over_when_a_builder_link_breaks :: proc(t: ^testing.T) {
 	testing.expect_value(t, results[2].machine, identity(world.c))
 	testing.expect_value(t, world.scheduler.counters.links_lost, 1)
 	testing.expect_value(t, world.scheduler.links[0].state, machine_wire.Mesh_Link_State.Broken)
-	for index in 0 ..< 3 {
+
+	for index in 0..<3 {
 		testing.expect_value(t, results[index].phase, Dag_Phase.Done)
 	}
 
@@ -554,7 +565,7 @@ distributed_build_fails_over_when_a_builder_link_breaks :: proc(t: ^testing.T) {
 	// dependents with it.
 	distributed_builder_init(world.scheduler, &world.laptop.peer, pool[:])
 	dag_recipe_add(world.scheduler, &alpha, nil)
-	dag_recipe_add(world.scheduler, &join, []Dag_Dependency{{producer = 0, input_index = 0}})
+	dag_recipe_add(world.scheduler, &join, []Dag_Dependency {{producer = 0, input_index = 0}})
 	policy = world_policy(world, .Prefer_Cache, local = false)
 	testing.expect_value(t, distributed_build(world.scheduler, &world.laptop.peer, &policy, 100_000), Distributed_Refusal.No_Builder)
 	testing.expect_value(t, results[1].refusal, Distributed_Refusal.Dependency_Failed)
@@ -565,8 +576,8 @@ distributed_build_fails_over_when_a_builder_link_breaks :: proc(t: ^testing.T) {
 distributed_verify_compares_two_machines :: proc(t: ^testing.T) {
 	world := world_make(t)
 	defer world_free(world)
-	pool := world_pool(world)
-	alpha := spec_make("alpha", .Blob, []string{"source"}, 1)
+	pool  := world_pool(world)
+	alpha := spec_make("alpha", .Blob, []string {"source"}, 1)
 
 	// B and C give the same output.
 	distributed_builder_init(world.scheduler, &world.laptop.peer, pool[:])
@@ -610,10 +621,10 @@ distributed_verify_compares_two_machines :: proc(t: ^testing.T) {
 distributed_verify_never_compares_one_machine_with_itself :: proc(t: ^testing.T) {
 	world := world_make(t)
 	defer world_free(world)
-	alpha := spec_make("alpha", .Blob, []string{"source"}, 1)
+	alpha := spec_make("alpha", .Blob, []string {"source"}, 1)
 
 	// A pool that names one builder twice is refused before any work.
-	twice := [2]Distributed_Peer{
+	twice := [2]Distributed_Peer {
 		{identity = identity(world.b), purpose = .Builder, uses = {.Roles, .Objects}},
 		{identity = identity(world.b), purpose = .Builder, uses = {.Roles, .Objects}},
 	}
@@ -622,7 +633,7 @@ distributed_verify_never_compares_one_machine_with_itself :: proc(t: ^testing.T)
 
 	// One builder and no builder on this machine: refused, with no kept
 	// output, and B built once only.
-	single := [1]Distributed_Peer{{identity = identity(world.b), purpose = .Builder, uses = {.Roles, .Objects}}}
+	single    := [1]Distributed_Peer {{identity = identity(world.b), purpose = .Builder, uses = {.Roles, .Objects}}}
 	refusal, _ = distributed_builder_init(world.scheduler, &world.laptop.peer, single[:])
 	testing.expect_value(t, refusal, Distributed_Refusal.None)
 	dag_recipe_add(world.scheduler, &alpha, nil)
@@ -671,31 +682,33 @@ distributed_pool_refuses_unpaired_and_ungranted_machines :: proc(t: ^testing.T) 
 	world := world_make(t, grant_b_roles = false)
 	defer world_free(world)
 	scheduler := world.scheduler
-	peer := &world.laptop.peer
+	peer      := &world.laptop.peer
 
-	stranger := [1]Distributed_Peer{{identity = identity(world.e), purpose = .Builder, uses = {.Roles, .Objects}}}
+	stranger := [1]Distributed_Peer {{identity = identity(world.e), purpose = .Builder, uses = {.Roles, .Objects}}}
 	refusal, bad_index := distributed_builder_init(scheduler, peer, stranger[:])
 	testing.expect(t, refusal == .Peer_Not_Paired && bad_index == 0)
-	lacking := [2]Distributed_Peer{
+	lacking := [2]Distributed_Peer {
 		{identity = identity(world.c), purpose = .Builder, uses = {.Roles, .Objects}},
 		{identity = identity(world.d), purpose = .Cache, uses = {.Objects}},
 	}
 	refusal, bad_index = distributed_builder_init(scheduler, peer, lacking[:])
 	testing.expect(t, refusal == .Peer_Lacks_Use && bad_index == 1)
-	no_objects := [1]Distributed_Peer{{identity = identity(world.c), purpose = .Builder, uses = {.Roles}}}
-	refusal, _ = distributed_builder_init(scheduler, peer, no_objects[:])
+	no_objects := [1]Distributed_Peer {{identity = identity(world.c), purpose = .Builder, uses = {.Roles}}}
+	refusal, _  = distributed_builder_init(scheduler, peer, no_objects[:])
 	testing.expect_value(t, refusal, Distributed_Refusal.Peer_Lacks_Use)
 	bad := Distributed_Peer.[
 		{identity = {}, purpose = .Builder, uses = {.Roles, .Objects}},
 		{identity = identity(world.laptop), purpose = .Builder, uses = {.Roles, .Objects}},
 		{identity = identity(world.c), purpose = .None, uses = {.Roles, .Objects}},
 	]
+
 	for item in bad {
-		single := [1]Distributed_Peer{item}
+		single    := [1]Distributed_Peer {item}
 		refusal, _ = distributed_builder_init(scheduler, peer, single[:])
 		testing.expect_value(t, refusal, Distributed_Refusal.Bad_Peer)
 	}
-	twice := [2]Distributed_Peer{
+
+	twice := [2]Distributed_Peer {
 		{identity = identity(world.c), purpose = .Builder, uses = {.Roles, .Objects}},
 		{identity = identity(world.c), purpose = .Cache, uses = {.Roles, .Objects}},
 	}
@@ -707,10 +720,10 @@ distributed_pool_refuses_unpaired_and_ungranted_machines :: proc(t: ^testing.T) 
 
 	// B is paired, and its plan gives this machine no use Roles: B refuses
 	// the call before it runs, leaves the run, and C builds.
-	pool := world_pool(world)
+	pool      := world_pool(world)
 	refusal, _ = distributed_builder_init(scheduler, peer, pool[:])
 	testing.expect_value(t, refusal, Distributed_Refusal.None)
-	alpha := spec_make("alpha", .Blob, []string{"source"}, 1)
+	alpha := spec_make("alpha", .Blob, []string {"source"}, 1)
 	dag_recipe_add(scheduler, &alpha, nil)
 	policy := world_policy(world, .Prefer_Cache, local = false)
 	testing.expect_value(t, distributed_build(scheduler, peer, &policy, 100_000), Distributed_Refusal.None)
@@ -724,37 +737,37 @@ distributed_graph_refuses_each_bad_edge :: proc(t: ^testing.T) {
 	world := world_make(t)
 	defer world_free(world)
 	scheduler := world.scheduler
-	pool := world_pool(world)
+	pool      := world_pool(world)
 	distributed_builder_init(scheduler, &world.laptop.peer, pool[:])
-	alpha := spec_make("alpha", .Blob, []string{"source"}, 1)
-	join := spec_make("join", .Blob, []string{"alpha", "beta"}, 4)
+	alpha := spec_make("alpha", .Blob, []string {"source"}, 1)
+	join  := spec_make("join", .Blob, []string {"alpha", "beta"}, 4)
 
 	// A producer that is this recipe or a later one: the graph has no cycle.
-	_, refusal := dag_recipe_add(scheduler, &join, []Dag_Dependency{{producer = 0, input_index = 0}})
+	_, refusal := dag_recipe_add(scheduler, &join, []Dag_Dependency {{producer = 0, input_index = 0}})
 	testing.expect_value(t, refusal, Distributed_Refusal.Producer_Not_Earlier)
 	dag_recipe_add(scheduler, &alpha, nil)
-	_, refusal = dag_recipe_add(scheduler, &join, []Dag_Dependency{{producer = 1, input_index = 0}})
+	_, refusal = dag_recipe_add(scheduler, &join, []Dag_Dependency {{producer = 1, input_index = 0}})
 	testing.expect_value(t, refusal, Distributed_Refusal.Producer_Not_Earlier)
-	_, refusal = dag_recipe_add(scheduler, &join, []Dag_Dependency{{producer = 0, input_index = 2}})
+	_, refusal = dag_recipe_add(scheduler, &join, []Dag_Dependency {{producer = 0, input_index = 2}})
 	testing.expect_value(t, refusal, Distributed_Refusal.Bad_Dependency_Input)
-	_, refusal = dag_recipe_add(scheduler, &join, []Dag_Dependency{{producer = 0, input_index = 0}, {producer = 0, input_index = 0}})
+	_, refusal = dag_recipe_add(scheduler, &join, []Dag_Dependency {{producer = 0, input_index = 0}, {producer = 0, input_index = 0}})
 	testing.expect_value(t, refusal, Distributed_Refusal.Bad_Dependency_Input)
 	broken := join
 	broken.builder_hash = {}
-	_, refusal = dag_recipe_add(scheduler, &broken, []Dag_Dependency{{producer = 0, input_index = 0}})
+	_, refusal = dag_recipe_add(scheduler, &broken, []Dag_Dependency {{producer = 0, input_index = 0}})
 	testing.expect_value(t, refusal, Distributed_Refusal.Bad_Recipe)
 	// A placeholder hash of zero is allowed for an input that a producer fills.
 	placeholder := join
 	placeholder.inputs[0].hash = {}
-	_, refusal = dag_recipe_add(scheduler, &placeholder, []Dag_Dependency{{producer = 0, input_index = 0}})
+	_, refusal = dag_recipe_add(scheduler, &placeholder, []Dag_Dependency {{producer = 0, input_index = 0}})
 	testing.expect_value(t, refusal, Distributed_Refusal.None)
 	testing.expect_value(t, scheduler.recipe_count, 2)
 
 	// The input of a producer whose output kind is not the kind of the input.
-	tree := spec_make("tree", .Tree, []string{"source"}, 7)
+	tree := spec_make("tree", .Tree, []string {"source"}, 7)
 	tree_index, _ := dag_recipe_add(scheduler, &tree, nil)
-	wrong_kind := spec_make("wrong", .Blob, []string{"tree"}, 8)
-	dag_recipe_add(scheduler, &wrong_kind, []Dag_Dependency{{producer = u32(tree_index), input_index = 0}})
+	wrong_kind    := spec_make("wrong", .Blob, []string {"tree"}, 8)
+	dag_recipe_add(scheduler, &wrong_kind, []Dag_Dependency {{producer = u32(tree_index), input_index = 0}})
 	policy := world_policy(world, .Prefer_Cache)
 	testing.expect_value(t, distributed_build(scheduler, &world.laptop.peer, &policy, 100_000), Distributed_Refusal.Bad_Dependency_Input)
 	testing.expect_value(t, scheduler.results[3].refusal, Distributed_Refusal.Bad_Dependency_Input)
@@ -762,11 +775,13 @@ distributed_graph_refuses_each_bad_edge :: proc(t: ^testing.T) {
 
 	// The graph holds DAG_RECIPE_CAPACITY recipes, and not one more.
 	distributed_builder_init(scheduler, &world.laptop.peer, pool[:])
-	for index in 0 ..< DAG_RECIPE_CAPACITY {
-		leaf := spec_make("leaf", .Blob, []string{"source"}, u8(index))
+
+	for index in 0..<DAG_RECIPE_CAPACITY {
+		leaf := spec_make("leaf", .Blob, []string {"source"}, u8(index))
 		_, add_refusal := dag_recipe_add(scheduler, &leaf, nil)
 		testing.expect_value(t, add_refusal, Distributed_Refusal.None)
 	}
+
 	_, refusal = dag_recipe_add(scheduler, &alpha, nil)
 	testing.expect_value(t, refusal, Distributed_Refusal.Graph_Full)
 	// A bad mode builds nothing: the builds are still the three of alpha,
@@ -801,7 +816,7 @@ distributed_graph_refuses_bad_counts_and_checks_the_local_store :: proc(t: ^test
 	local_store_fixture = {}
 	world := world_make(t)
 	defer world_free(world)
-	alpha := spec_make("alpha", .Blob, []string{"source"}, 1)
+	alpha      := spec_make("alpha", .Blob, []string {"source"}, 1)
 	_, refusal := dag_recipe_add(nil, &alpha, nil)
 	testing.expect_value(t, refusal, Distributed_Refusal.Bad_Recipe)
 	_, refusal = dag_recipe_add(world.scheduler, nil, nil)
@@ -826,7 +841,7 @@ distributed_graph_refuses_bad_counts_and_checks_the_local_store :: proc(t: ^test
 	built, _ := sim_build(&sandbox, local_store_fixture.payload[:], world.laptop)
 	local_store_fixture.length = len(built)
 	output_hash, _ := pr.recipe_hash_output(.Blob, local_store_fixture.payload[:local_store_fixture.length])
-	local_store_fixture.record = object_cache.Realisation_Record{
+	local_store_fixture.record = object_cache.Realisation_Record {
 		recipe_hash = sandbox.recipe_hash,
 		output_hash = output_hash,
 		output_kind = .Blob,
@@ -850,14 +865,14 @@ distributed_graph_refuses_bad_counts_and_checks_the_local_store :: proc(t: ^test
 
 @(test)
 remote_build_arguments_cross_whole_and_refuse_damage :: proc(t: ^testing.T) {
-	spec := spec_make("join", .Tree, []string{"alpha", "beta", "gamma"}, 9)
+	spec := spec_make("join", .Tree, []string {"alpha", "beta", "gamma"}, 9)
 	buffer: [machine_wire.ROLE_ARGUMENT_LIMIT]u8
 	bytes, refusal := remote_build_arguments_write(&spec, buffer[:])
 	testing.expect_value(t, refusal, pr.Recipe_Refusal.None)
 	decoded: pr.Recipe_Spec
 	testing.expect_value(t, remote_build_arguments_read(bytes, &decoded), pr.Recipe_Refusal.None)
 	original_hash, _ := pr.recipe_hash(&spec)
-	decoded_hash, _ := pr.recipe_hash(&decoded)
+	decoded_hash, _  := pr.recipe_hash(&decoded)
 	testing.expect_value(t, decoded_hash, original_hash)
 
 	// Each damage: one byte short, one byte more, a reserved byte, a count
@@ -900,7 +915,7 @@ remote_build_arguments_cross_whole_and_refuse_damage :: proc(t: ^testing.T) {
 	defer world_free(world)
 	pool := world_pool(world)
 	distributed_builder_init(world.scheduler, &world.laptop.peer, pool[:])
-	large_leaf := spec_make("large", .Blob, []string{"source"}, 1)
+	large_leaf := spec_make("large", .Blob, []string {"source"}, 1)
 	large_leaf.arguments_length = machine_wire.ROLE_ARGUMENT_LIMIT
 	dag_recipe_add(world.scheduler, &large_leaf, nil)
 	policy := world_policy(world, .Prefer_Cache)
@@ -914,7 +929,7 @@ remote_build_arguments_cross_whole_and_refuse_damage :: proc(t: ^testing.T) {
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Operation_Unsupported)
 	_, _, outcome = remote_recipes_serve(&world.b.host, 3, nil, result[:])
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Operation_Unsupported)
-	_, _, outcome = remote_recipes_serve(&world.b.host, u32(Remote_Recipes_Export.Realisation_Lookup), []u8{1, 2}, result[:])
+	_, _, outcome = remote_recipes_serve(&world.b.host, u32(Remote_Recipes_Export.Realisation_Lookup), []u8 {1, 2}, result[:])
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Argument_Refused)
 	_, _, outcome = remote_recipes_serve(&world.d.host, u32(Remote_Recipes_Export.Build), bytes, result[:])
 	testing.expect(t, call_outcome.effect_group_of(outcome) == .Nothing_Changed, "the build of d changes nothing")
@@ -933,8 +948,8 @@ remote_build_arguments_cross_whole_and_refuse_damage :: proc(t: ^testing.T) {
 distributed_cache_first_skips_a_faulty_cache_peer :: proc(t: ^testing.T) {
 	world := world_make(t)
 	defer world_free(world)
-	gamma := spec_make("gamma", .Blob, []string{"source"}, 3)
-	cache_uses := machine_wire.Machine_Uses{.Roles, .Objects}
+	gamma      := spec_make("gamma", .Blob, []string {"source"}, 3)
+	cache_uses := machine_wire.Machine_Uses {.Roles, .Objects}
 
 	// D gives the realisation and withholds the output: the builders of
 	// the pool build the recipe.
@@ -953,8 +968,9 @@ distributed_cache_first_skips_a_faulty_cache_peer :: proc(t: ^testing.T) {
 
 	// A pool with the faulty cache alone: this machine builds the recipe,
 	// whatever the fault of the cache.
-	only_cache := [1]Distributed_Peer{{identity = identity(world.d), purpose = .Cache, uses = cache_uses}}
-	for fault in 0 ..< 3 {
+	only_cache := [1]Distributed_Peer {{identity = identity(world.d), purpose = .Cache, uses = cache_uses}}
+
+	for fault in 0..<3 {
 		cache_prepare(world, &gamma, world.d)
 		switch fault {
 		case 0:
@@ -972,7 +988,7 @@ distributed_cache_first_skips_a_faulty_cache_peer :: proc(t: ^testing.T) {
 		testing.expect_value(t, world.scheduler.results[0].source, Distributed_Source.Local_Build)
 		testing.expect_value(t, world.local_builds, local_builds + 1)
 		testing.expect_value(t, world.scheduler.counters.cache_faults, 1)
-		world.d.host.publish = sim_publish
+		world.d.host.publish         = sim_publish
 		world.network.flip_object_of = {}
 	}
 
@@ -988,7 +1004,7 @@ distributed_cache_first_skips_a_faulty_cache_peer :: proc(t: ^testing.T) {
 	// Last: D is faulty and C is an honest cache after it. Cache_Only takes
 	// the output from C, and no machine builds.
 	cache_prepare_on(world.c, &gamma, world.c)
-	two_caches := [2]Distributed_Peer{
+	two_caches := [2]Distributed_Peer {
 		{identity = identity(world.d), purpose = .Cache, uses = cache_uses},
 		{identity = identity(world.c), purpose = .Cache, uses = cache_uses},
 	}

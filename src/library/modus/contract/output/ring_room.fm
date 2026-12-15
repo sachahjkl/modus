@@ -42,12 +42,12 @@ ring_room_of :: proc "contextless" (write, read, capacity, needed: u32, pace: Wi
 
 // What one ring of a record output does in the decision of a write.
 Ring_Part :: enum u8 {
-	Skipped         = 0, // The record fails the condition of the ring: the ring takes nothing of it, and holds nothing.
-	Takes           = 1, // The ring has room for the write.
+	Skipped = 0, // The record fails the condition of the ring: the ring takes nothing of it, and holds nothing.
+	Takes   = 1, // The ring has room for the write.
 	Holds_By_Choice = 2, // The ring is full, of the pace Writer_Chooses: it holds a writer that waits.
 	Holds_Always    = 3, // The ring is full, of the pace Always_Holds_Writer: it holds the writer whatever its call says.
 	Refuses         = 4, // The ring is full, of the pace Never_Holds_Writer: it refuses the record for its reader alone.
-	Broken          = 5, // The reader wrote a count past the write of the writer: the writer closes the end.
+	Broken = 5, // The reader wrote a count past the write of the writer: the writer closes the end.
 }
 
 // ring_part_of gives what one ring does with a write: skips says that the
@@ -66,7 +66,7 @@ ring_part_of :: proc "contextless" (skips: bool, room: Ring_Room, pace: Wiring_P
 	case .Broken:
 		return .Broken
 	case .Holds:
-		return pace == .Always_Holds_Writer ? .Holds_Always : .Holds_By_Choice
+		return pace == .Always_Holds_Writer ? .Holds_Always: .Holds_By_Choice
 	}
 	return .Broken
 }
@@ -138,7 +138,7 @@ room_wait_of :: proc "contextless" (refused_full: bool, room: Ring_Room) -> bool
 // with no condition, the count stops below the wrap of its 32 bits, which
 // would give a gap of no record.
 gap_count_most :: proc "contextless" (filtered: bool) -> u32 {
-	return filtered ? SERIAL_FORWARD_MOST - 1 : max(u32)
+	return filtered ?SERIAL_FORWARD_MOST - 1: max(u32)
 }
 
 // gap_after_refused_record gives the gap of a ring after it refused the
@@ -184,12 +184,12 @@ write_counts_after :: proc "contextless" (counts: Writer_Counts, step: Write_Ste
 // What a reader that waits for its ring to be full and to hold its writer
 // does after one look at the counters that it loaded once.
 Full_Wait_Step :: enum u8 {
-	Held          = 0, // The ring is full and its writer waits for room in it, or will.
-	Broken        = 1, // The counters are no counters of an honest writer (reader_ring_fault_of): the reader closes the end.
+	Held   = 0, // The ring is full and its writer waits for room in it, or will.
+	Broken = 1, // The counters are no counters of an honest writer (reader_ring_fault_of): the reader closes the end.
 	Past_Deadline = 2, // The deadline passed: the reader stops its wait.
-	Wait          = 3, // The reader waits on the write of the writer and on its flag writer_waits, until the deadline.
-	No_End        = 4, // The record input has no end that opens: no ring to wait on.
-	Ended         = 5, // The end ended by its end word: the reader reads it, after the records that its ring holds.
+	Wait   = 3, // The reader waits on the write of the writer and on its flag writer_waits, until the deadline.
+	No_End = 4, // The record input has no end that opens: no ring to wait on.
+	Ended  = 5, // The end ended by its end word: the reader reads it, after the records that its ring holds.
 }
 
 // full_wait_step_of decides one look of a reader that waits, with no read,
@@ -242,7 +242,7 @@ write_step_of :: proc "contextless" (held_by_choice, held_always, wait: bool) ->
 
 // Why a reader refuses a ring before it reads it.
 Reader_Ring_Fault :: enum u8 {
-	None                = 0, // The ring can be read.
+	None = 0, // The ring can be read.
 	Count_Past_Capacity = 1, // The writer wrote a count of compartments past the capacity: the reader would read stale compartments, and wait on a word that is never equal.
 	Completions_Full    = 2, // The completion queue is full: the writer reads none of its completions, and the reader could never answer.
 }

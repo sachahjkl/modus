@@ -15,14 +15,14 @@ _ft :: #import "std:testing"
 @(private = "file")
 request_make :: proc() -> (request: Request) {
 	request.format = format_header.header_of(.Remote_Stream)
-	request.kind = u32(Request_Kind.Call)
+	request.kind   = u32(Request_Kind.Call)
 	request.export = 3
 	name_set(&request.service, "monitor")
-	request.hash = {0 = 0xAB, 31 = 0xCD}
-	request.record_size = 24
+	request.hash         = {0 = 0xAB, 31 = 0xCD}
+	request.record_size  = 24
 	request.result_start = 64
 	request.result_count = REGION_SIZE - 64
-	request.result_unit = 200
+	request.result_unit  = 200
 	return request
 }
 
@@ -32,9 +32,11 @@ request_make :: proc() -> (request: Request) {
 request_round_trip :: proc(t: ^testing.T) {
 	out: [REQUEST_SIZE + 64]u8
 	arguments: [40]u8
+
 	for &byte, index in arguments {
 		byte = u8(index * 7)
 	}
+
 	bytes, written := request_write(out[:], request_make(), arguments[:])
 	testing.expect(t, written)
 	testing.expect_value(t, len(bytes), REQUEST_SIZE + 40)
@@ -64,33 +66,35 @@ request_refusals :: proc(t: ^testing.T) {
 		field:  i64,
 		kind:   errors.Kind,
 	}
-	cases := Case .[
-		{proc(request: ^Request) {request.kind = u32(Request_Kind.None)}, FIELD_KIND, .Bad_Value},
-		{proc(request: ^Request) {request.kind = u32(max(Request_Kind)) + 1}, FIELD_KIND, .Bad_Value},
-		{proc(request: ^Request) {request.kind = 9}, FIELD_KIND, .Bad_Value},
-		{proc(request: ^Request) {request.kind = max(u32)}, FIELD_KIND, .Bad_Value},
-		{proc(request: ^Request) {request.service = {}}, FIELD_SERVICE, .Empty},
-		{proc(request: ^Request) {for &byte in request.service {byte = 'a'}}, FIELD_SERVICE, .Too_Long},
-		{proc(request: ^Request) {request.record_size = 41}, FIELD_RECORD_SIZE, .Too_Long},
-		{proc(request: ^Request) {request.result_start = REGION_SIZE + 8; request.result_count = 0; request.result_unit = 0}, FIELD_RESULT_START, .Bad_Value},
-		{proc(request: ^Request) {request.result_count = REGION_SIZE}, FIELD_RESULT_COUNT, .Too_Long},
-		{proc(request: ^Request) {request.result_count = 100; request.result_unit = 101}, FIELD_RESULT_UNIT, .Too_Long},
-		{proc(request: ^Request) {request.details_end = 20}, FIELD_DETAILS_END, .Bad_Value},
-		{proc(request: ^Request) {request.details_end = 16}, FIELD_DETAILS_END, .Bad_Value},
-		{proc(request: ^Request) {request.details_end = 32}, FIELD_DETAILS_END, .Bad_Value}, // Past the argument record of 24 bytes.
+	cases := Case.[
+		{ proc(request: ^Request) { request.kind = u32(Request_Kind.None) }, FIELD_KIND, .Bad_Value },
+		{ proc(request: ^Request) { request.kind = u32(max(Request_Kind)) + 1 }, FIELD_KIND, .Bad_Value },
+		{ proc(request: ^Request) { request.kind = 9 }, FIELD_KIND, .Bad_Value },
+		{ proc(request: ^Request) { request.kind = max(u32) }, FIELD_KIND, .Bad_Value },
+		{ proc(request: ^Request) { request.service = {} }, FIELD_SERVICE, .Empty },
+		{ proc(request: ^Request) { for &byte in request.service { byte = 'a' } }, FIELD_SERVICE, .Too_Long },
+		{ proc(request: ^Request) { request.record_size = 41 }, FIELD_RECORD_SIZE, .Too_Long },
+		{ proc(request: ^Request) { request.result_start = REGION_SIZE + 8; request.result_count = 0; request.result_unit = 0 }, FIELD_RESULT_START, .Bad_Value },
+		{ proc(request: ^Request) { request.result_count = REGION_SIZE }, FIELD_RESULT_COUNT, .Too_Long },
+		{ proc(request: ^Request) { request.result_count = 100; request.result_unit = 101 }, FIELD_RESULT_UNIT, .Too_Long },
+		{ proc(request: ^Request) { request.details_end = 20 }, FIELD_DETAILS_END, .Bad_Value },
+		{ proc(request: ^Request) { request.details_end = 16 }, FIELD_DETAILS_END, .Bad_Value },
+		{ proc(request: ^Request) { request.details_end = 32 }, FIELD_DETAILS_END, .Bad_Value }, // Past the argument record of 24 bytes.
 	]
 	out: [REQUEST_SIZE + 64]u8
 	arguments: [40]u8
+
 	for item in cases {
 		request := request_make()
 		item.change(&request)
-		bytes, _ := request_write(out[:], request, arguments[:])
+		bytes, _        := request_write(out[:], request, arguments[:])
 		_, _, error, ok := request_check(bytes, REGION_SIZE)
 		testing.expect(t, !ok, "case must be refused")
 		testing.expect(t, error.argument == item.field && error.kind == i64(item.kind), "refusal field/kind mismatch")
 	}
+
 	// The count of the bytes of the arguments against the stream.
-	bytes, _ := request_write(out[:], request_make(), arguments[:])
+	bytes, _        := request_write(out[:], request_make(), arguments[:])
 	_, _, error, ok := request_check(bytes[:len(bytes) - 1], REGION_SIZE)
 	testing.expect(t, !ok && error.argument == FIELD_ARGUMENTS && error.kind == i64(errors.Kind.Too_Long) && error.value == 40 && error.limit == 39)
 	_, _, error, ok = request_check(out[:len(bytes) + 1], REGION_SIZE)
@@ -114,19 +118,23 @@ error_details_of_an_answer :: proc(t: ^testing.T) {
 	request := request_make()
 	request.record_size = 40
 	request.details_end = 40 // The field is the bytes 8 ..< 40 of the argument record.
-	bytes, _ := request_write(out[:], request, arguments[:])
+	bytes, _    := request_write(out[:], request, arguments[:])
 	_, _, _, ok := request_check(bytes, REGION_SIZE)
 	testing.expect(t, ok, "a field of the table of error details inside the argument record")
 
 	region := ([^]u8)(_rt.heap_alloc(REGION_SIZE))[:REGION_SIZE]
 	defer _rt.heap_free(raw_data(region))
+
 	for &b in region {
 		b = 0
 	}
-	write(region[8:], isolated.Table_Field{start = 64, count = 3, capacity = 16})
-	for number in 0 ..< 3 {
+
+	write(region[8:], isolated.Table_Field {start = 64, count = 3, capacity = 16})
+
+	for number in 0..<3 {
 		write(region[64 + number * isolated.ERROR_RECORD_SIZE:], errors.error_make(.Absent, .None, 1, 0, 0, i64(number + 1)))
 	}
+
 	details, count := details_bytes(request, region)
 	testing.expect_value(t, count, 3)
 	testing.expect_value(t, len(details), 3 * isolated.ERROR_RECORD_SIZE)
@@ -134,36 +142,36 @@ error_details_of_an_answer :: proc(t: ^testing.T) {
 
 	// A count over the capacity: the capacity of records, and the count of
 	// the full answer.
-	write(region[8:], isolated.Table_Field{start = 64, count = 40, capacity = 16})
+	write(region[8:], isolated.Table_Field {start = 64, count = 40, capacity = 16})
 	details, count = details_bytes(request, region)
 	testing.expect_value(t, count, 40)
 	testing.expect_value(t, len(details), 16 * isolated.ERROR_RECORD_SIZE)
 
 	// A field that the service changed to name bytes past the call region:
 	// cut to the region.
-	write(region[8:], isolated.Table_Field{start = REGION_SIZE - 100, count = 1 << 40, capacity = 1 << 40})
+	write(region[8:], isolated.Table_Field {start = REGION_SIZE - 100, count = 1 << 40, capacity = 1 << 40})
 	details, count = details_bytes(request, region)
 	testing.expect_value(t, len(details), isolated.ERROR_RECORD_SIZE)
-	write(region[8:], isolated.Table_Field{start = REGION_SIZE + 8, count = 2, capacity = 2})
+	write(region[8:], isolated.Table_Field {start = REGION_SIZE + 8, count = 2, capacity = 2})
 	details, count = details_bytes(request, region)
 	testing.expect_value(t, len(details), 0)
 	testing.expect_value(t, count, 2)
 	request.details_end = 0
-	details, count = details_bytes(request, region)
+	details, count      = details_bytes(request, region)
 	testing.expect(t, details == nil && count == 0, "no table of error details")
 
 	// The host: a count that lies.
-	answer := Answer{details = 3}
+	answer       := Answer {details = 3}
 	shown, sound := details_shown(answer, 3 * isolated.ERROR_RECORD_SIZE)
 	testing.expect(t, shown == 3 && sound, "three records and a count of 3")
 	answer.details = 1000
-	shown, sound = details_shown(answer, 2 * isolated.ERROR_RECORD_SIZE)
+	shown, sound   = details_shown(answer, 2 * isolated.ERROR_RECORD_SIZE)
 	testing.expect(t, shown == 2 && sound, "a count larger than the records: the Append rule, the rest did not fit")
 	answer.details = 1
-	shown, sound = details_shown(answer, 5 * isolated.ERROR_RECORD_SIZE)
+	shown, sound   = details_shown(answer, 5 * isolated.ERROR_RECORD_SIZE)
 	testing.expect(t, shown == 1 && !sound, "more records than the count: the host reads the count, and says that the answer lies")
 	answer.details = 4
-	shown, sound = details_shown(answer, 2 * isolated.ERROR_RECORD_SIZE + 10)
+	shown, sound   = details_shown(answer, 2 * isolated.ERROR_RECORD_SIZE + 10)
 	testing.expect(t, shown == 2 && !sound, "bytes that are not whole records")
 }
 
@@ -178,7 +186,7 @@ result_bytes_counts :: proc(t: ^testing.T) {
 	request.result_unit = 1 // A Text.
 	testing.expect_value(t, result_bytes(request, 10), u64(10))
 	testing.expect_value(t, result_bytes(request, 1 << 40), u64(REGION_SIZE - 64))
-	request.result_unit = 0 // A Record: the whole place.
+	request.result_unit  = 0 // A Record: the whole place.
 	request.result_count = 48
 	testing.expect_value(t, result_bytes(request, -1), u64(48))
 	request.result_count = 0
@@ -191,11 +199,14 @@ result_bytes_counts :: proc(t: ^testing.T) {
 answer_round_trip :: proc(t: ^testing.T) {
 	result := ([^]u8)(_rt.heap_alloc(REGION_SIZE))[:REGION_SIZE]
 	defer _rt.heap_free(raw_data(result))
+
 	for &byte, index in result {
 		byte = u8(index * 13 + index / 256)
 	}
+
 	out := ([^]u8)(_rt.heap_alloc(ANSWER_LIMIT))[:ANSWER_LIMIT]
 	defer _rt.heap_free(raw_data(out))
+
 	for total in (int.[0, 1, 1200, 5000, REGION_SIZE]) {
 		bytes, written := answer_write(out, {value = i64(total)}, result[:total])
 		testing.expect(t, written)
@@ -206,6 +217,7 @@ answer_round_trip :: proc(t: ^testing.T) {
 		testing.expect_value(t, header.value, i64(total))
 		testing.expect(t, string(data) == string(result[:total]))
 	}
+
 	big_out := ([^]u8)(_rt.heap_alloc(ANSWER_LIMIT + 1))[:ANSWER_LIMIT + 1]
 	defer _rt.heap_free(raw_data(big_out))
 	big_res := ([^]u8)(_rt.heap_alloc(REGION_SIZE + 1))[:REGION_SIZE + 1]
@@ -236,10 +248,10 @@ stream_header_refusals :: proc(t: ^testing.T) {
 	format_header.header_write(ask[:], .Remote_Stream)
 	byte_order.write_u32_little_endian(ask[:], KIND_OFFSET, u32(Request_Kind.Wide_Grant_Ask))
 
-	for index in 0 ..< format_header.MAGIC_SIZE {
+	for index in 0..<format_header.MAGIC_SIZE {
 		for bytes in (([]u8).[request_bytes, answer_bytes, ask[:]]) {
 			bytes[index] ~= 0x01
-			reading := stream_header_read(bytes)
+			reading      := stream_header_read(bytes)
 			testing.expect_value(t, reading.refusal, format_header.Header_Refusal.Other_Magic)
 			record := stream_header_error(reading)
 			testing.expect(t, record.argument == FIELD_FORMAT && record.kind == i64(errors.Kind.Bad_Value) && record.unit == i64(errors.Unit.None))
@@ -247,15 +259,17 @@ stream_header_refusals :: proc(t: ^testing.T) {
 			testing.expect(t, !kind_ok, "a stream of another magic has no kind")
 			bytes[index] ~= 0x01
 		}
+
 		request_out[index] ~= 0x01
-		_, _, error, ok := request_check(request_bytes, REGION_SIZE)
+		_, _, error, ok    := request_check(request_bytes, REGION_SIZE)
 		testing.expect(t, !ok && error.argument == FIELD_FORMAT && error.kind == i64(errors.Kind.Bad_Value))
 		request_out[index] ~= 0x01
-		answer_out[index] ~= 0x01
-		_, _, answer_ok := answer_check(answer_bytes)
+		answer_out[index]  ~= 0x01
+		_, _, answer_ok    := answer_check(answer_bytes)
 		testing.expect(t, !answer_ok, "an answer of another magic")
 		answer_out[index] ~= 0x01
 	}
+
 	for version in (u32.[0, this_version - 1, this_version + 1, max(u32)]) {
 		if version == this_version {
 			continue
@@ -272,18 +286,21 @@ stream_header_refusals :: proc(t: ^testing.T) {
 		reading := stream_header_read(answer_bytes)
 		testing.expect(t, reading.refusal == .Other_Version && reading.found_version == version)
 	}
+
 	byte_order.write_u32_little_endian(request_bytes, format_header.VERSION_OFFSET, this_version)
 	byte_order.write_u32_little_endian(answer_bytes, format_header.VERSION_OFFSET, this_version)
+
 	for count in (int.[0, 1, format_header.MAGIC_SIZE, STREAM_HEADER_SIZE - 1]) {
 		_, _, error, ok := request_check(request_bytes[:count], REGION_SIZE)
 		testing.expect(t, !ok && error.argument == FIELD_FORMAT && error.kind == i64(errors.Kind.Too_Small) && error.value == i64(count) && error.limit == STREAM_HEADER_SIZE)
 		_, _, answer_ok := answer_check(answer_bytes[:count])
 		testing.expect(t, !answer_ok)
 	}
+
 	// A whole header with no kind word after it.
 	_, kind_ok := request_kind_of_stream(request_bytes[:KIND_OFFSET + 3])
 	testing.expect(t, !kind_ok)
-	testing.expect_value(t, stream_header_error(stream_header_read(request_bytes)), errors.Error_Record{})
+	testing.expect_value(t, stream_header_error(stream_header_read(request_bytes)), errors.Error_Record {})
 
 	// The header of this build is taken.
 	_, _, _, ok := request_check(request_bytes, REGION_SIZE)
@@ -307,13 +324,13 @@ answer_refusals :: proc(t: ^testing.T) {
 	testing.expect(t, !ok, "an answer shorter than its total")
 	_, _, ok = answer_check(bytes[:ANSWER_SIZE - 1])
 	testing.expect(t, !ok, "shorter than the header")
-	header := (^Answer)(&out[0])
+	header      := (^Answer)(&out[0])
 	header.total = 2999
 	refused, refused_result, refused_total := answer_check(bytes)
 	testing.expect(t, !refused_total, "more bytes than the total")
-	testing.expect(t, refused == (Answer{}) && refused_result == nil, "a refusal of the total gives no header and no result, as each refusal")
+	testing.expect(t, refused == (Answer {}) && refused_result == nil, "a refusal of the total gives no header and no result, as each refusal")
 	header.total = REGION_SIZE + 1
-	_, _, ok = answer_check(bytes)
+	_, _, ok     = answer_check(bytes)
 	testing.expect(t, !ok, "a total larger than a call region")
 }
 
@@ -330,6 +347,7 @@ answer_outcome_reads_the_two_words :: proc(t: ^testing.T) {
 		outcome, record, refused = answer_outcome({outcome = word})
 		testing.expect(t, outcome == .Answer_Unreadable && record.kind == i64(errors.Kind.Bad_Value) && !refused, "invalid export word not refused")
 	}
+
 	// A relay outcome that is not a refusal before any call, and a record
 	// whose kind the outcome does not explain or that names no kind: each is
 	// no answer of this contract.
@@ -352,7 +370,7 @@ answer_outcome_reads_the_two_words :: proc(t: ^testing.T) {
 	outcome, record, refused = answer_outcome({value = 5})
 	testing.expect(t, !refused)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
-	testing.expect_value(t, record, errors.Error_Record{})
+	testing.expect_value(t, record, errors.Error_Record {})
 }
 
 // The framing of a call on a stream: a request of REQUEST_LIMIT bytes is
@@ -381,7 +399,7 @@ stream_progress_of_a_call :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(args))
 	request := request_make()
 	request.record_size = 24
-	bytes, written := request_write(out, request, args)
+	bytes, written     := request_write(out, request, args)
 	testing.expect(t, written && len(bytes) == REQUEST_LIMIT)
 	_, _, _, ok = request_check(bytes, REGION_SIZE)
 	testing.expect(t, ok, "a request of a whole call region")
@@ -397,6 +415,7 @@ stream_error_codes :: proc(t: ^testing.T) {
 	testing.expect_value(t, stream_error_name(0), "None")
 	testing.expect_value(t, stream_error_name(u64(max(Stream_Error)) + 1), "")
 	testing.expect_value(t, stream_error_name(max(u64)), "")
+
 	for code in Stream_Error {
 		testing.expect(t, STREAM_ERROR_NAMES[code] != "")
 	}
@@ -407,11 +426,13 @@ stream_error_codes :: proc(t: ^testing.T) {
 @(test)
 request_kind_border_refuses_unknown_words :: proc(t: ^testing.T) {
 	refused := u32.[u32(max(Request_Kind)) + 1, 9, max(u32)]
+
 	for word in refused {
 		kind, ok := request_kind_of_word(word)
 		testing.expect(t, !ok, "unknown request kind word accepted")
 		testing.expect_value(t, kind, Request_Kind.None)
 	}
+
 	for member in Request_Kind {
 		read, ok := request_kind_of_word(u32(member))
 		testing.expect(t, ok)
@@ -427,19 +448,22 @@ request_random :: proc(t: ^testing.T) {
 	rng := random.random_from_seed(0x5EED_C0DE)
 	out: [2048]u8
 	accepted := 0
-	for _ in 0 ..< 200_000 {
+
+	for _ in 0..<200_000 {
 		count := int(random.next_bounded_u64(&rng, u64(len(out) + 1)))
+
 		for &byte in out[:count] {
 			byte = u8(random.next_u32(&rng))
 		}
+
 		if count >= REQUEST_SIZE && random.next_bounded_u64(&rng, 2) == 0 {
 			// Near a valid header, so that the checks after the first ones run.
 			request := request_make()
 			request.result_start = u32(random.next_bounded_u64(&rng, u64(REGION_SIZE + 100)))
 			request.result_count = u32(random.next_bounded_u64(&rng, u64(REGION_SIZE + 100)))
-			request.result_unit = u32(random.next_bounded_u64(&rng, 300))
-			request.record_size = u32(random.next_bounded_u64(&rng, u64(count - REQUEST_SIZE + 10)))
-			request.arguments = u32(count - REQUEST_SIZE)
+			request.result_unit  = u32(random.next_bounded_u64(&rng, 300))
+			request.record_size  = u32(random.next_bounded_u64(&rng, u64(count - REQUEST_SIZE + 10)))
+			request.arguments    = u32(count - REQUEST_SIZE)
 			(^Request)(&out[0])^ = request
 		}
 		request, arguments, _, ok := request_check(out[:count], REGION_SIZE)
@@ -451,6 +475,7 @@ request_random :: proc(t: ^testing.T) {
 		testing.expect(t, u64(request.result_start) + u64(request.result_count) <= REGION_SIZE)
 		testing.expect(t, result_bytes(request, i64(random.next_u64(&rng))) <= u64(request.result_count))
 	}
+
 	testing.expect(t, accepted > 1000, "the random requests reach the end of the checks")
 }
 

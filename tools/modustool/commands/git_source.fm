@@ -16,15 +16,15 @@ git_check_pin :: proc(arena: ^memory.Arena, fixture_tree: string) -> ([]u8, bool
 		source = read_text_file(arena, PINS_FILE) or_return
 	} else {
 		address = "https://source.test/old"
-		source = fmt_arena(arena, `{}{}{}`, `{lexpkgs = {address = "https://source.test/old", commit = "3adb83c9da1b9751776e0922d6a00ceb1f4702ac", tree = blake3:`, fixture_tree, "}}") or_return
+		source  = fmt_arena(arena, `{}{}{}`, `{lexpkgs = {address = "https://source.test/old", commit = "3adb83c9da1b9751776e0922d6a00ceb1f4702ac", tree = blake3:`, fixture_tree, "}}") or_return
 	}
-	ws := memory.arena_allocate(arena, lex_evaluator.Declaration_Workspace) or_return
+	ws    := memory.arena_allocate(arena, lex_evaluator.Declaration_Workspace) or_return
 	pools := lex_evaluator.declaration_pools_of_scale(0)
 	space := memory.arena_allocate_bytes(arena, lex_evaluator.declaration_workspace_bytes(pools), 64) or_return
 	if !lex_evaluator.declaration_workspace_carve(ws, space, pools) do return nil, false
-	output := memory.arena_allocate_bytes(arena, declaration_eval.OUTPUT_HEADER_BYTES + lexicon_pins.PIN_OUTPUT_BYTES_MOST) or_return
+	output  := memory.arena_allocate_bytes(arena, declaration_eval.OUTPUT_HEADER_BYTES + lexicon_pins.PIN_OUTPUT_BYTES_MOST) or_return
 	written := lex_evaluator.declaration_evaluate_to_buffer(ws, source, "lexpkgs", {}, output) or_return
-	pin := lexicon_pins.selected_pin(output[:written], "lexpkgs") or_return
+	pin     := lexicon_pins.selected_pin(output[:written], "lexpkgs") or_return
 	if lexicon_pins.pin_address(&pin) != address || pin.path_length != 0 || !lexicon_pins.commit_valid(lexicon_pins.pin_commit(&pin)) do return nil, false
 	return output[:written], true
 }
@@ -52,19 +52,19 @@ git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, update: bool, bui
 		// Independent tree oracle: neither the foreign commit nor the LFS object is in the pack.
 		pointer :: "version https://git-lfs.github.com/spec/v1\noid sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nsize 12\n"
 		entries := tree.Entry.[
-			{kind = .Object, name = "asset", digest = blake3.hash(transmute([]u8)pointer)},
-			{kind = .Object, name = "dep", digest = blake3.hash(transmute([]u8)string("abcdef0123456789abcdef0123456789abcdef01"))},
+			{kind = .Object, name = "asset", digest = blake3.hash(transmute([]u8) pointer)},
+			{kind = .Object, name = "dep", digest = blake3.hash(transmute([]u8) string("abcdef0123456789abcdef0123456789abcdef01"))},
 		]
 		digest, issue := tree.hash_entries(entries[:], memory.arena_allocator(arena))
 		if issue != .None do return false
-		state.tree_hash = blake3_hex(arena, digest) or_return
+		state.tree_hash       = blake3_hex(arena, digest) or_return
 		state.git_requests[3] = post + "114\r\n\r\n0012command=fetch\n00010010no-progress\n000ddeepen 1\n0032want " + GIT_UPDATE_COMMIT + "\n0009done\n0000"
 		prefix = result + "335\r\n\r\n000dpackfile\n013e\x01"
 	}
 	wire := memory.arena_allocate_bytes(arena, len(prefix) + len(pack) + 4) or_return
 	copy(wire, prefix)
 	copy(wire[len(prefix):], pack)
-	copy(wire[len(prefix)+len(pack):], "0000")
+	copy(wire[len(prefix) + len(pack):], "0000")
 	state.git_responses = {
 		"HTTP/1.1 301 Moved Permanently\r\nLocation: /new/info/refs?service=git-upload-pack\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
 		ok + "advertisement\r\nConnection: close\r\nContent-Length: 48\r\n\r\n" + "000eversion 2\n000cls-refs\n0012fetch=shallow\n0000",
@@ -73,16 +73,16 @@ git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, update: bool, bui
 	}
 	if update do state.git_responses[2] = result + "65\r\n\r\n003d" + GIT_UPDATE_COMMIT + " refs/heads/main\n0000"
 	if tagged {
-		state.git_requests[2] = post + "79\r\n\r\n0014command=ls-refs\n0001000csymrefs\n0009peel\n001eref-prefix refs/tags/main\n0000"
+		state.git_requests[2]  = post + "79\r\n\r\n0014command=ls-refs\n0001000csymrefs\n0009peel\n001eref-prefix refs/tags/main\n0000"
 		state.git_responses[2] = result + "112\r\n\r\n006c02a29ae0bdd71d07cd2af48f987c4482ac81f1a6 refs/tags/main peeled:" + GIT_UPDATE_COMMIT + "\n0000"
 	}
 	state.git_exchanges = len(state.git_requests)
 	if build {
 		// A pinned build requests the commit directly, with no ls-refs.
-		state.git_exchanges = 2
+		state.git_exchanges   = 2
 		state.git_requests[0] = state.git_requests[1]
 		commit := "d74a94c0ef5d926c25bcbe0aca89cf7f18373342" if state.build_case == .Wrong_Bytes else "d74a94c0ef5d926c25bcbe0aca89cf7f18373341"
-		state.git_requests[1] = fmt_arena(arena, "{}{}{}", post + "114\r\n\r\n0012command=fetch\n00010010no-progress\n000ddeepen 1\n0032want ", commit, "\n0009done\n0000") or_return
+		state.git_requests[1]  = fmt_arena(arena, "{}{}{}", post + "114\r\n\r\n0012command=fetch\n00010010no-progress\n000ddeepen 1\n0032want ", commit, "\n0009done\n0000") or_return
 		state.git_responses[0] = state.git_responses[1]
 		state.git_responses[1] = state.git_responses[3]
 	}

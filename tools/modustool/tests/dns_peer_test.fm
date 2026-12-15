@@ -22,7 +22,7 @@
 #import "std:strings"
 #import "std:sys/linux"
 
-GUEST :: network.Hardware{0x52, 0x54, 0, 0x12, 0x34, 0x56}
+GUEST :: network.Hardware {0x52, 0x54, 0, 0x12, 0x34, 0x56}
 
 run_dns_peer_tests :: proc() -> int {
 	t: testing.T
@@ -44,15 +44,17 @@ lease :: proc(t: ^testing.T) {
 	data := frame[commands.DNS_PEER_DATA:]
 	dhcp_client.client_start(&client, GUEST, 0)
 	output := dhcp_client.client_tick(&client, data, 0, 12345)
-	for round in 0 ..< 2 {
+
+	for round in 0..<2 {
 		// Unknown message type or a request for a different address.
-		field := round == 0 ? 242 : 248
-		saved := data[field]
+		field      := round == 0 ?242: 248
+		saved      := data[field]
 		data[field] = 255
-		for attempt in 0 ..< 2 {
+
+		for attempt in 0..<2 {
 			length := network.udp_header_write(frame[network.IPV4_DATA:], 0, max(u32), 68, 67, output.length)
-			size := network.ipv4_frame(frame[:], network.BROADCAST, GUEST, 0, max(u32), network.PROTOCOL_UDP, length, 0)
-			count := commands.dns_peer_reply(&peer, frame[:size], reply[:])
+			size   := network.ipv4_frame(frame[:], network.BROADCAST, GUEST, 0, max(u32), network.PROTOCOL_UDP, length, 0)
+			count  := commands.dns_peer_reply(&peer, frame[:size], reply[:])
 			if attempt == 0 {
 				testing.expect(t, count == 0)
 				data[field] = saved
@@ -67,6 +69,7 @@ lease :: proc(t: ^testing.T) {
 			output = result
 		}
 	}
+
 	testing.expect(t, output.event == .Bound && client.lease.address == 0x0A00_020F && client.lease.prefix == 24)
 	testing.expect(t, peer.guest_hardware == GUEST)
 	testing.expect(t, client.lease.router == 0x0A00_0202 && client.lease.server == client.lease.router)
@@ -82,22 +85,23 @@ viewer_relay :: proc(t: ^testing.T) {
 	if !testing.expect(t, commands.dns_peer_open(&peer)) do return
 	defer commands.dns_peer_close(&peer)
 	if !testing.expect(t, commands.dns_peer_new_relay(&peer)) do return
-	guest := socket.udp_bind({address = address.IP4_LOOPBACK}) or { testing.expect(t, false); return }
+	guest := socket.udp_bind({ address = address.IP4_LOOPBACK }) or { testing.expect(t, false); return }
 	defer socket.udp_close(&guest)
-	viewer := socket.udp_bind({address = address.IP4_LOOPBACK}) or { testing.expect(t, false); return }
+	viewer := socket.udp_bind({ address = address.IP4_LOOPBACK }) or { testing.expect(t, false); return }
 	defer socket.udp_close(&viewer)
-	local := socket.udp_local_address(viewer) or { testing.expect(t, false); return }
+	local         := socket.udp_local_address(viewer) or { testing.expect(t, false); return }
 	guest_address := socket.udp_local_address(guest) or { testing.expect(t, false); return }
-	relay := address.Socket_Address{address = address.IP4_LOOPBACK, port = peer.relay_port}
-	wire := address.Socket_Address{address = address.IP4_LOOPBACK, port = peer.peer_port}
-	peer.guest_port = guest_address.port
+	relay         := address.Socket_Address {address = address.IP4_LOOPBACK, port = peer.relay_port}
+	wire := address.Socket_Address {address = address.IP4_LOOPBACK, port = peer.peer_port}
+	peer.guest_port     = guest_address.port
 	peer.guest_hardware = GUEST
 	frame: [commands.DNS_PEER_FRAME]u8
 	data: [commands.DNS_PEER_FRAME - commands.DNS_PEER_DATA + 1]u8
-	data[0], data[len(data)-2] = 17, 91
-	for attempt in 0 ..< 3 {
-		length := len(data) if attempt == 0 else len(data)-1
-		client := guest if attempt == 2 else viewer
+	data[0], data[len(data) - 2] = 17, 91
+
+	for attempt in 0..<3 {
+		length       := len(data) if attempt == 0 else len(data) - 1
+		client       := guest if attempt == 2 else viewer
 		sent, status := socket.udp_send_to(client, data[:length], relay)
 		if !testing.expect(t, status == .None && sent == length) do return
 		ready, problem := socket.poll_readable_udp(peer.relay, bound)
@@ -116,18 +120,19 @@ viewer_relay :: proc(t: ^testing.T) {
 		testing.expect(t, packet.source_port == local.port && packet.destination_port == 7101)
 		testing.expect(t, packet.source_address == commands.DNS_PEER_ROUTER && packet.destination_address == commands.DNS_PEER_GUEST)
 		payload, ok := network.udp_data_read(packet.data, packet.source_address, packet.destination_address, .Verify)
-		testing.expect(t, ok && len(payload) == length && payload[0] == 17 && payload[length-1] == 91)
+		testing.expect(t, ok && len(payload) == length && payload[0] == 17 && payload[length - 1] == 91)
 	}
-	for attempt in 0 ..< 7 {
-		source := commands.DNS_PEER_SERVER if attempt == 0 else commands.DNS_PEER_GUEST
-		target := commands.DNS_PEER_SOURCE if attempt == 1 else commands.DNS_PEER_ROUTER
-		port := u16(7102) if attempt == 2 else u16(7101)
+
+	for attempt in 0..<7 {
+		source      := commands.DNS_PEER_SERVER if attempt == 0 else commands.DNS_PEER_GUEST
+		target      := commands.DNS_PEER_SOURCE if attempt == 1 else commands.DNS_PEER_ROUTER
+		port        := u16(7102) if attempt == 2 else u16(7101)
 		destination := u16(0) if attempt == 3 else local.port
 		frame[commands.DNS_PEER_DATA] = u8(attempt)
 		length := network.udp_header_write(frame[network.IPV4_DATA:], source, target, port, destination, 1)
-		size := network.ipv4_frame(frame[:], commands.DNS_PEER_HARDWARE, GUEST, source, target, network.PROTOCOL_UDP, length, 0)
+		size   := network.ipv4_frame(frame[:], commands.DNS_PEER_HARDWARE, GUEST, source, target, network.PROTOCOL_UDP, length, 0)
 		if attempt == 4 do frame[commands.DNS_PEER_DATA] = 99
-		client := viewer if attempt == 5 else guest
+		client       := viewer if attempt == 5 else guest
 		sent, status := socket.udp_send_to(client, frame[:size], wire)
 		if !testing.expect(t, status == .None && sent == size) do return
 		ready, problem := socket.poll_readable_udp(peer.wire, bound)
@@ -142,15 +147,16 @@ viewer_relay :: proc(t: ^testing.T) {
 		count, sender, received := socket.udp_recv_from(viewer, data[:])
 		testing.expect(t, received == .None && address.socket_address_equal(sender, relay) && count == 1 && data[0] == 6)
 	}
+
 	// Leave a packet queued when the first viewer exits.
-	_, queued := socket.udp_send_to(viewer, data[:1], relay)
+	_, queued     := socket.udp_send_to(viewer, data[:1], relay)
 	ready, status := socket.poll_readable_udp(peer.relay, bound)
 	if !testing.expect(t, queued == .None && ready && status == .None) do return
 	if !testing.expect(t, commands.dns_peer_new_relay(&peer)) do return
 	testing.expect(t, peer.relay_port != relay.port && peer.viewer_port == 0)
 	testing.expect(t, commands.dns_peer_viewer_step(&peer) && peer.viewer_port == 0)
-	relay.port = peer.relay_port
-	_, sent := socket.udp_send_to(guest, data[:1], relay)
+	relay.port    = peer.relay_port
+	_, sent      := socket.udp_send_to(guest, data[:1], relay)
 	ready, status = socket.poll_readable_udp(peer.relay, bound)
 	if !testing.expect(t, sent == .None && ready && status == .None) do return
 	testing.expect(t, commands.dns_peer_viewer_step(&peer) && peer.viewer_port == guest_address.port)
@@ -164,10 +170,12 @@ viewer_facts :: proc(t: ^testing.T) {
 	key :: "[remote_display] #00000000:33c617 " + payload + "\r\n"
 	listening :: "[remote_display] #00000000:45f792 bd1bl08\r"
 	refused := string.[key, listening + key, key + key + listening, "[other] #00000000:33c617 " + payload + "\r\n" + listening]
+
 	for log in refused {
 		_, ok := commands.viewer_machine_key(&arena, log)
 		testing.expect(t, !ok)
 	}
+
 	text, ok := commands.viewer_machine_key(&arena, key + listening)
 	testing.expect(t, ok && text == "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef")
 }
@@ -178,15 +186,16 @@ viewer_revocation :: proc(t: ^testing.T) {
 	arena := memory.arena_make(storage[:])
 	success :: "[console] 0 connections to services ended"
 	responses := string.[success + "; the disk grant table did not take the revocation\r", "[other] 0 connections to services ended\r", success + "\r"]
+
 	for line, index in responses {
 		reader, writer, opened := linux.pipe_open(linux.O_NONBLOCK)
 		if !testing.expect(t, opened) do return
 		defer _ = linux.file_close(reader)
 		defer _ = linux.file_close(writer)
-		sess := commands.Qemu_Session{com1_fd = reader, com2_out_fd = -1}
+		sess         := commands.Qemu_Session {com1_fd = reader, com2_out_fd = -1}
 		sess.com1_log = strings.builder_make(0, memory.arena_allocator(&arena))
 		// The response is absent from the log until the first serial poll.
-		if !testing.expect(t, linux.write_bytes(writer, transmute([]u8)line) == i64(len(line))) do return
+		if !testing.expect(t, linux.write_bytes(writer, transmute([]u8) line) == i64(len(line))) do return
 		ok := commands.viewer_wait_revocation(&arena, &sess, 0, system.TEST_HANG_BOUND_MILLISECONDS)
 		testing.expect(t, ok == (index == 2))
 	}
@@ -197,8 +206,9 @@ arp :: proc(t: ^testing.T) {
 	frame, reply: [commands.DNS_PEER_FRAME]u8
 	peer: commands.Dns_Peer
 	targets := u32.[commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, commands.DNS_PEER_ROUTER, commands.DNS_PEER_SERVER]
+
 	for target in targets {
-		size := network.arp_frame(frame[:], network.ARP_REQUEST, GUEST, commands.DNS_PEER_GUEST, {}, target)
+		size  := network.arp_frame(frame[:], network.ARP_REQUEST, GUEST, commands.DNS_PEER_GUEST, {}, target)
 		count := commands.dns_peer_reply(&peer, frame[:size], reply[:])
 		if target == commands.DNS_PEER_GUEST {
 			testing.expect(t, count == 0)
@@ -219,26 +229,29 @@ questions :: proc(t: ^testing.T) {
 	}
 	defer commands.dns_peer_close(&peer)
 	testing.expect(t, commands.dns_peer_step(&peer))
-	guest := socket.udp_bind({address = address.IP4_LOOPBACK}) or { testing.expect(t, false); return }
+	guest := socket.udp_bind({ address = address.IP4_LOOPBACK }) or { testing.expect(t, false); return }
 	defer socket.udp_close(&guest)
-	destination := address.Socket_Address{address = address.IP4_LOOPBACK, port = peer.peer_port}
+	destination := address.Socket_Address {address = address.IP4_LOOPBACK, port = peer.peer_port}
 	frame, reply: [commands.DNS_PEER_FRAME]u8
-	question := network.Dns_Question{host = "source.test", transaction = 0xABCD, local_port = 54321, server = commands.DNS_PEER_SERVER}
-	for attempt in 0 ..< 5 {
+	question := network.Dns_Question {host = "source.test", transaction = 0xABCD, local_port = 54321, server = commands.DNS_PEER_SERVER}
+
+	for attempt in 0..<5 {
 		query, status := network.dns_query(question, frame[commands.DNS_PEER_DATA:])
 		testing.expect(t, status == .None)
 		if attempt == 0 do query[13] = 97
 		if attempt == 1 do query[len(query) - 3] = 28
 		if attempt == 2 do query[len(query) - 1] = 3
 		length := network.udp_header_write(frame[network.IPV4_DATA:], commands.DNS_PEER_GUEST, question.server, question.local_port, 53, len(query))
-		size := network.ipv4_frame(frame[:], commands.DNS_PEER_HARDWARE, GUEST, commands.DNS_PEER_GUEST, question.server, network.PROTOCOL_UDP, length, 0)
+		size   := network.ipv4_frame(frame[:], commands.DNS_PEER_HARDWARE, GUEST, commands.DNS_PEER_GUEST, question.server, network.PROTOCOL_UDP, length, 0)
 		if attempt < 3 {
 			testing.expect(t, commands.dns_peer_reply(&peer, frame[:size], reply[:]) == 0 && peer.questions == 0)
 			continue
 		}
-		for cut in 0 ..< size {
+
+		for cut in 0..<size {
 			testing.expect(t, commands.dns_peer_reply(&peer, frame[:cut], reply[:]) == 0)
 		}
+
 		sent, err := socket.udp_send_to(guest, frame[:size], destination)
 		bound :: system.TEST_HANG_BOUND_MILLISECONDS * temporal.Millisecond
 		arrived, arrival_error := socket.poll_readable_udp(peer.wire, bound)
@@ -259,16 +272,18 @@ questions :: proc(t: ^testing.T) {
 		testing.expect(t, result == .None && answer.count == 1 && answer.addresses[0] == 0x0A00_0264 && answer.seconds == 0)
 		if peer.questions == 1 do handshake(t, &peer)
 	}
+
 	testing.expect(t, peer.questions_at_accept == 1 && peer.questions == 2)
 }
 
 handshake :: proc(t: ^testing.T, peer: ^commands.Dns_Peer) {
 	frame, reply: [commands.DNS_PEER_FRAME]u8
-	header := tcp.Header{source_port = 50176, destination_port = 443, sequence = 42, flags = {.Syn}, window = 1}
-	for first in ([2]bool{true, false}) {
+	header := tcp.Header {source_port = 50176, destination_port = 443, sequence = 42, flags = {.Syn}, window = 1}
+
+	for first in ([2]bool { true, false }) {
 		length := tcp.header_size(header)
 		tcp.header_write(frame[network.IPV4_DATA:], commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, header, length)
-		size := network.ipv4_frame(frame[:], commands.DNS_PEER_HARDWARE, GUEST, commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, network.PROTOCOL_TCP, length, 0)
+		size  := network.ipv4_frame(frame[:], commands.DNS_PEER_HARDWARE, GUEST, commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, network.PROTOCOL_TCP, length, 0)
 		count := commands.dns_peer_reply(peer, frame[:size], reply[:])
 		if !first {
 			testing.expect(t, peer.questions_at_accept == 1)
@@ -276,9 +291,9 @@ handshake :: proc(t: ^testing.T, peer: ^commands.Dns_Peer) {
 		}
 		testing.expect(t, peer.questions_at_accept == 0)
 		packet, problem := network.parse(reply[:count])
-		syn_ack, ok := tcp.header_read(packet.data)
+		syn_ack, ok     := tcp.header_read(packet.data)
 		testing.expect(t, problem.kind == .None && ok && syn_ack.flags == {.Syn, .Ack} && syn_ack.acknowledgment == header.sequence + 1)
-		header.flags = {.Ack}
+		header.flags     = {.Ack}
 		header.sequence += 1
 		header.acknowledgment = syn_ack.sequence + 1
 	}
@@ -286,7 +301,7 @@ handshake :: proc(t: ^testing.T, peer: ^commands.Dns_Peer) {
 
 @(test)
 https :: proc(t: ^testing.T) {
-	cases := (struct{fixture: commands.Https_Case, refusal: tls.Tls_Error, wrong_request, damaged_alert: bool}).[
+	cases := (struct { fixture: commands.Https_Case, refusal: tls.Tls_Error, wrong_request, damaged_alert: bool }).[
 		{fixture = .Wrong_San, refusal = .Bad_Certificate},
 		{fixture = .Expired, refusal = .Certificate_Expired},
 		{fixture = .Wrong_Store, refusal = .Unknown_Ca},
@@ -295,12 +310,13 @@ https :: proc(t: ^testing.T) {
 		{damaged_alert = true},
 		{},
 	]
+
 	for scenario in cases {
 		peer: commands.Dns_Peer
 		_, early := commands.dns_peer_https(&peer)
 		if !testing.expect(t, !early && commands.dns_peer_open(&peer)) do return
 		defer commands.dns_peer_close(&peer)
-		object, ok := commands.dns_peer_https(&peer, scenario.fixture)
+		object, ok  := commands.dns_peer_https(&peer, scenario.fixture)
 		_, repeated := commands.dns_peer_https(&peer)
 		if !testing.expect(t, ok && !repeated && !peer.https_served) do return
 		buffer, allocated := memory.make_slice(u8, 1024 * 1024, context.allocator)
@@ -308,18 +324,18 @@ https :: proc(t: ^testing.T) {
 		defer memory.free_slice(buffer, context.allocator)
 		scratch := memory.arena_make(buffer)
 		if !testing.expect(t, commands.dns_peer_archive(&scratch, peer.https)) do return
-		guest := socket.udp_bind({address = address.IP4_LOOPBACK}) or { testing.expect(t, false); return }
+		guest := socket.udp_bind({ address = address.IP4_LOOPBACK }) or { testing.expect(t, false); return }
 		defer socket.udp_close(&guest)
-		link := Guest_Link{guest = guest, peer = &peer}
+		link       := Guest_Link {guest = guest, peer = &peer}
 		link.header = {source_port = 50176, destination_port = 443, sequence = 42, flags = {.Syn}, window = max(u16), mss = tcp.MSS_LOCAL}
-		if !testing.expect(t, transmit(&link, nil) && next_segment(&link) && link.flags == {.Syn, .Ack}) do return
+		if !testing.expect(t, transmit(&link, nil) && next_segment(&link) && link.flags == { .Syn, .Ack }) do return
 		// Lose the SYN-ACK and expire its timer without waiting on the host clock.
 		peer.connection[0].retransmit_at = 1
 		peer.https.deadline = 1
 		if !testing.expect(t, commands.dns_peer_timeout_ms(&peer, 1) == 0 && commands.dns_peer_step(&peer)) do return
-		if !testing.expect(t, next_segment(&link) && link.flags == {.Syn, .Ack}) do return
+		if !testing.expect(t, next_segment(&link) && link.flags == { .Syn, .Ack }) do return
 		link.header.flags = {.Ack}
-		link.header.mss = 0
+		link.header.mss   = 0
 		if !testing.expect(t, transmit(&link, nil)) do return
 
 		stream: source_tls.Stream
@@ -332,8 +348,10 @@ https :: proc(t: ^testing.T) {
 		if !testing.expect(t, transmit(&link, stream.outbound[:1]) && next_segment(&link) && len(link.data) == 0) do return
 		if !testing.expect(t, transmit(&link, stream.outbound[1:])) do return
 		stream.outbound = nil
+
 		for stream.client.phase != .Connected && stream.terminal == .None {
 			if !testing.expect(t, next_segment(&link)) do return
+
 			for len(link.data) > 0 {
 				used, status := source_tls.receive(&stream, link.data)
 				if status != .None {
@@ -344,6 +362,7 @@ https :: proc(t: ^testing.T) {
 				link.data = link.data[used:]
 			}
 		}
+
 		if scenario.refusal != .None {
 			testing.expect(t, stream.terminal == scenario.refusal && !peer.https_served && peer.https.matched == 0)
 			continue
@@ -363,26 +382,32 @@ https :: proc(t: ^testing.T) {
 		if !testing.expect(t, first_status == .None && first == 5 && transmit(&link, stream.outbound)) do return
 		if !testing.expect(t, next_segment(&link) && len(link.data) == 0 && !peer.https_served) do return
 		stream.outbound = nil
-		used, sent := source_tls.send(&stream, wire[5:])
+		used, sent     := source_tls.send(&stream, wire[5:])
 		if !testing.expect(t, sent == .None && used == len(wire) - 5 && transmit(&link, stream.outbound)) do return
 		stream.outbound = nil
-		expected := peer.https.archive_response
-		matched := 0
+		expected       := peer.https.archive_response
+		matched        := 0
+
 		for stream.terminal == .None {
 			if !testing.expect(t, next_segment(&link)) do return
 			if .Rst in link.flags do break
+
 			for len(link.data) > 0 {
 				count, opened := source_tls.receive(&stream, link.data)
 				if !testing.expect(t, count > 0 && (opened == .None || opened == .Closed)) do return
 				link.data = link.data[count:]
+
 				for value in stream.plaintext {
 					if !testing.expect(t, matched < len(expected) && value == expected[matched]) do return
 					matched += 1
 				}
+
 				stream.plaintext = nil
 			}
+
 			if .Fin in link.flags do _ = source_tls.end_input(&stream)
 		}
+
 		if scenario.wrong_request {
 			testing.expect(t, .Rst in link.flags && matched == 0 && !peer.https_served)
 		} else if scenario.fixture == .Missing_Close {
@@ -400,7 +425,7 @@ https :: proc(t: ^testing.T) {
 				testing.expect(t, .Rst in link.flags && !peer.https.close_received && !peer.https_closed)
 				continue
 			}
-			if !testing.expect(t, link.flags == {.Ack} && peer.https.close_received && !peer.https_closed) do return
+			if !testing.expect(t, link.flags == { .Ack } && peer.https.close_received && !peer.https_closed) do return
 			link.header.flags = {.Ack, .Fin}
 			if !testing.expect(t, transmit(&link, nil) && next_segment(&link)) do return
 			testing.expect(t, link.flags == {.Ack} && link.acknowledged == link.header.sequence && peer.https_closed)
@@ -409,24 +434,24 @@ https :: proc(t: ^testing.T) {
 }
 
 Guest_Link :: struct {
-	guest: socket.Udp_Socket,
-	peer: ^commands.Dns_Peer,
-	header: tcp.Header,
-	frame: [commands.DNS_PEER_FRAME]u8,
-	data: []u8,
-	flags: tcp.Flags,
+	guest:        socket.Udp_Socket,
+	peer:         ^commands.Dns_Peer,
+	header:       tcp.Header,
+	frame:        [commands.DNS_PEER_FRAME]u8,
+	data:         []u8,
+	flags:        tcp.Flags,
 	acknowledged: u32,
 }
 
 transmit :: proc(link: ^Guest_Link, payload: []u8) -> bool {
 	segment := link.frame[network.IPV4_DATA:]
-	offset := tcp.header_size(link.header)
-	length := offset + len(payload)
+	offset  := tcp.header_size(link.header)
+	length  := offset + len(payload)
 	copy(segment[offset:], payload)
 	tcp.header_write(segment, commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, link.header, length)
-	size := network.ipv4_frame(link.frame[:], commands.DNS_PEER_HARDWARE, GUEST, commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, network.PROTOCOL_TCP, length, 0)
-	destination := address.Socket_Address{address = address.IP4_LOOPBACK, port = link.peer.peer_port}
-	sent, err := socket.udp_send_to(link.guest, link.frame[:size], destination)
+	size        := network.ipv4_frame(link.frame[:], commands.DNS_PEER_HARDWARE, GUEST, commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, network.PROTOCOL_TCP, length, 0)
+	destination := address.Socket_Address {address = address.IP4_LOOPBACK, port = link.peer.peer_port}
+	sent, err   := socket.udp_send_to(link.guest, link.frame[:size], destination)
 	if err != .None || sent != size do return false
 	link.header.sequence += u32(len(payload)) + u32(.Syn in link.header.flags) + u32(.Fin in link.header.flags)
 	return commands.dns_peer_step(link.peer)
@@ -441,8 +466,8 @@ next_segment :: proc(link: ^Guest_Link) -> bool {
 	if problem.kind != .None || packet.kind != .Tcp do return false
 	header, ok := tcp.header_read(packet.data)
 	if !ok do return false
-	link.flags = header.flags
-	link.data = packet.data[tcp.header_size(header):]
+	link.flags        = header.flags
+	link.data         = packet.data[tcp.header_size(header):]
 	link.acknowledged = header.acknowledgment
 	link.header.acknowledgment = header.sequence + u32(len(link.data)) + u32(.Syn in header.flags) + u32(.Fin in header.flags)
 	return true

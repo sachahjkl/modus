@@ -7,7 +7,7 @@ _ft :: #import "std:testing"
 
 // The work area of the scale 2 under a bar of 32 lines: 960 x 508.
 @(private = "file")
-WORK_AT_2 :: Work_Box{left = 0, top = 32, width = 960, height = 508}
+WORK_AT_2 :: Work_Box {left = 0, top = 32, width = 960, height = 508}
 
 @(private = "file")
 terminal_at :: proc(x, y, width, height: int) -> Fit_Window {
@@ -56,10 +56,12 @@ a_window_larger_than_the_work_area_gets_the_size_that_fits :: proc(t: ^testing.T
 a_window_gets_at_most_the_room_and_never_less_than_one :: proc(t: ^testing.T) {
 	x, y, width, height := window_fit(terminal_at(500, 300, 1200, 700), WORK_AT_2)
 	testing.expect(t, width == 958 && height == 467 && x == 0 && y == 32)
-	for work in (Work_Box.[{left = 0, top = 32, width = 2, height = 41}, {left = 0, top = 32, width = 0, height = 0}, {left = 0, top = 32, width = -5, height = -5}]) {
+
+	for work in (Work_Box.[{ left = 0, top = 32, width = 2, height = 41 }, { left = 0, top = 32, width = 0, height = 0 }, { left = 0, top = 32, width = -5, height = -5 }]) {
 		x, y, width, height = window_fit(terminal_at(50, 60, 300, 200), work)
 		testing.expect(t, width == 1 && height == 1 && x == 0 && y == 32, "%v gives %d, %d, %dx%d")
 	}
+
 	// A wanted size of 0 or less is 1.
 	x, y, width, height = window_fit(terminal_at(0, 32, 0, -4), WORK_AT_2)
 	testing.expect(t, width == 1 && height == 1)
@@ -73,13 +75,14 @@ a_smaller_window_keeps_its_size_and_moves_on_the_screen :: proc(t: ^testing.T) {
 	Case :: struct {
 		x, y, kept_x, kept_y: int,
 	}
-	cases := Case .[
+	cases := Case.[
 		{x = 900, y = 500, kept_x = 960 - 402, kept_y = 32 + 508 - 241},
 		{x = -300, y = 0, kept_x = 0, kept_y = 32},
 		{x = max(int) / 2, y = max(int) / 2, kept_x = 960 - 402, kept_y = 32 + 508 - 241},
 		{x = min(int) / 2, y = min(int) / 2, kept_x = 0, kept_y = 32},
 		{x = 100, y = 100, kept_x = 100, kept_y = 100},
 	]
+
 	for each in cases {
 		x, y, width, height := window_fit(terminal_at(each.x, each.y, 400, 200), WORK_AT_2)
 		testing.expect(t, x == each.kept_x && y == each.kept_y && width == 400 && height == 200, "%v gives %d, %d, %dx%d")
@@ -88,7 +91,7 @@ a_smaller_window_keeps_its_size_and_moves_on_the_screen :: proc(t: ^testing.T) {
 
 // The work area of the scale 1.25 under a bar of 32 lines: 1536 x 832.
 @(private = "file")
-WORK_AT_1_25 :: Work_Box{left = 0, top = 32, width = 1536, height = 832}
+WORK_AT_1_25 :: Work_Box {left = 0, top = 32, width = 1536, height = 832}
 
 // A request keeps the size before the cut as wanted: settings wants
 // 560 x 688; at 2 it is asked the room under its frame, 482 lines, and

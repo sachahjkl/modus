@@ -50,7 +50,7 @@ Command_Answer :: struct {
 	// The completion comes when the work ends (a load from the disk, a
 	// change of a passphrase): the loop goes on meanwhile, and the work
 	// sends it.
-	held:    bool,
+	held: bool,
 	development_child: ^Started, // Stop the pair if the completion cannot reach Lexicons.
 }
 
@@ -61,17 +61,18 @@ root_ring_serve :: proc "contextless" (item: ^Started) {
 	for !ring.full(&item.requests.completions) {
 		record := system.receive_erasing(&item.requests.commands) or_break
 		answer := root_command_answer(item, &record)
-		tag := record.tag
+		tag    := record.tag
 		// Key commands carry secrets in their values: no copy of a record
 		// stays in this frame.
 		intrinsics.mem_zero_volatile(&record, size_of(record))
 		if answer.held {
 			continue
 		}
-		if !system.send(&item.requests.completions, ring.Record{kind = u32(answer.outcome), tag = tag, values = answer.values}) && answer.development_child != nil {
+		if !system.send(&item.requests.completions, ring.Record { kind = u32(answer.outcome), tag = tag, values = answer.values }) && answer.development_child != nil {
 			development_console_stop(answer.development_child)
 		}
 	}
+
 	// Counters that say more records than the ring holds: no command can be
 	// read, and a wait on the ring ends at once. The root ring of the
 	// process ends, or this service loops with no wait; each later answer
@@ -79,7 +80,7 @@ root_ring_serve :: proc "contextless" (item: ^Started) {
 	// process: a give through it still names the process, never this
 	// service (system.give with the handle 0 gives to the caller).
 	if ring.counters_refused(&item.requests.commands) {
-		system.log_fact(.Warning, Root_Ring_Counters_Refused{caller = module_name_field(system.name_of(item.name[:]))})
+		system.log_fact(.Warning, Root_Ring_Counters_Refused {caller = module_name_field(system.name_of(item.name[:]))})
 		system.ring_close(&item.requests)
 	}
 }
@@ -97,7 +98,7 @@ root_receive :: proc "contextless" (queue: ^ring.Queue, writer: string) -> (reco
 		return record, true
 	}
 	if refused, first := ring.false_count_refuse(queue); refused && first {
-		system.log_fact(.Warning, Ring_Counters_Refused{ring_writer = text_field(writer, 32)})
+		system.log_fact(.Warning, Ring_Counters_Refused {ring_writer = text_field(writer, 32)})
 	}
 	return {}, false
 }
@@ -128,7 +129,7 @@ needed_service_failed :: proc "contextless" (values: ^[7]u64) -> call_outcome.Ca
 // a call in doubt stays in doubt.
 changed_then_refused :: proc "contextless" (values: ^[7]u64, refused: call_outcome.Call_Outcome) -> call_outcome.Call_Outcome {
 	outcome := call_outcome.outcome_passed_on(refused, changed_before = true)
-	values^ = errors.completion_values(call_outcome.record_explained(outcome, errors.completion_record(values^)))
+	values^  = errors.completion_values(call_outcome.record_explained(outcome, errors.completion_record(values^)))
 	return outcome
 }
 
@@ -143,8 +144,8 @@ root_command_answer :: proc "contextless" (item: ^Started, record: ^ring.Record)
 	if record.kind != u32(root_ring.Root_Command.Wifi_Profile) && record.kind != u32(root_ring.Root_Command.Machine_Key) && record.kind != u32(root_ring.Root_Command.Principal_Unlock) && record.kind != u32(root_ring.Root_Command.Principal_Storage_Key) {
 		name_bytes = system.name_unpack({record.values[0], record.values[1], record.values[2], record.values[3]})
 	}
-	raw_name := system.name_of(name_bytes[:])
-	name := raw_name
+	raw_name    := system.name_of(name_bytes[:])
+	name        := raw_name
 	resolved_ok := true
 	if record.kind == u32(root_ring.Root_Command.Connect) || (record.kind == u32(root_ring.Root_Command.Disconnect) && record.values[6] == 0) {
 		name, resolved_ok = role_target_resolve_strict(raw_name)
@@ -153,10 +154,10 @@ root_command_answer :: proc "contextless" (item: ^Started, record: ^ring.Record)
 	// sender that may send the command, so a process learns nothing of a
 	// command that it cannot send. A name that resolves to nothing is on no
 	// list of a start grant set.
-	listed := resolved_ok && start_grant_set_may_connect(&item.start_grant_set, name)
+	listed      := resolved_ok && start_grant_set_may_connect(&item.start_grant_set, name)
 	development := record.kind == u32(root_ring.Root_Command.Start_Development_Console)
 	active_lexicons := development && development_console_sender(item)
-	decision := root_ring.dispatch_decide(record.kind, item.start_grant_set.grants, listed, active_lexicons)
+	decision        := root_ring.dispatch_decide(record.kind, item.start_grant_set.grants, listed, active_lexicons)
 	switch decision.step {
 	case .Border, .Sender:
 		if development {
@@ -203,6 +204,7 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 		// service: the process keeps its history when it ends its calls to
 		// the storage service.
 		answer.outcome = root_ring.refuse(&answer.values, .Nothing_Has_That_Name, kind, .Absent, .Connections, 1)
+
 		for &connection in connections {
 			// values[4]: the row of the client table that the connection is
 			// for, as Connect named it; 0 for none.
@@ -221,7 +223,7 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 		slot, serial := record.values[4], record.values[5]
 		if record.values[6] != 0 do return answer
 		if slot == 0 && serial == 0 && len(name) > 0 {
-			other = grants_manage_only(item) ? find_for_principal(name, item.principal) : find(name)
+			other = grants_manage_only(item) ?find_for_principal(name, item.principal): find(name)
 		} else if slot != 0 && serial != 0 && (record.values[0] | record.values[1] | record.values[2] | record.values[3]) == 0 {
 			for &candidate in started {
 				if candidate.process == 0 || candidate.is_terminal do continue
@@ -232,8 +234,8 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 			}
 		}
 		if other != nil {
-			packed := system.name_pack(principal_name(other.principal))
-			answer.values = {transmute(u64)other.granted, transmute(u64)other.revoked, other.principal, packed[0], packed[1], packed[2], packed[3]}
+			packed        := system.name_pack(principal_name(other.principal))
+			answer.values  = {transmute(u64) other.granted, transmute(u64) other.revoked, other.principal, packed[0], packed[1], packed[2], packed[3]}
 			answer.outcome = .Succeeded
 		}
 	case .Revoke:
@@ -242,9 +244,9 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 		answer.outcome = replace(item, name, record.values[4], &answer.values)
 	case .Connect_History:
 		answer.outcome = .Grant_Or_Right_Missing
-		answer.values = root_ring.sender_refusal(.Connect_History)
+		answer.values  = root_ring.sender_refusal(.Connect_History)
 		if .History_Store in item.start_grant_set.grants && .History not_in item.revoked && is_role_holder(name, .Storage) {
-			answer.values = {}
+			answer.values  = {}
 			answer.outcome = connect(item, role_holder_name(.Storage), &answer.values, history = true)
 		}
 	case .Principal_Create:
@@ -349,14 +351,15 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 grants_read_command :: proc "contextless" (caller: ^Started, record: ring.Record, values: ^[7]u64) -> call_outcome.Call_Outcome {
 	read_kind, index, bad_place, ok := root_ring.grants_read_words_of_values(record.values)
 	if !ok {
-		limit: u64 = bad_place == 1 ? u64(max(root_ring.Grants_Read_Kind)) : 0
-		values^ = root_ring.word_refusal(.Grants_Read, bad_place, record.values[bad_place - 1], limit)
+		limit: u64 = bad_place == 1 ?u64(max(root_ring.Grants_Read_Kind)): 0
+		values^    = root_ring.word_refusal(.Grants_Read, bad_place, record.values[bad_place - 1], limit)
 		return .Argument_Refused
 	}
 	switch read_kind {
 	case .Process:
 		total: u64
 		found: ^Started
+
 		for &other in started {
 			if other.process == 0 || other.is_terminal || other.principal != caller.principal {
 				continue
@@ -369,6 +372,7 @@ grants_read_command :: proc "contextless" (caller: ^Started, record: ring.Record
 			}
 			total += 1
 		}
+
 		if found == nil {
 			values^ = {6 = total}
 			return .Succeeded
@@ -379,8 +383,8 @@ grants_read_command :: proc "contextless" (caller: ^Started, record: ring.Record
 			1 = packed[1],
 			2 = packed[2],
 			3 = packed[3],
-			4 = transmute(u64)found.granted,
-			5 = transmute(u64)found.revoked,
+			4 = transmute(u64) found.granted,
+			5 = transmute(u64) found.revoked,
 			6 = total,
 		}
 		return .Succeeded
@@ -390,7 +394,7 @@ grants_read_command :: proc "contextless" (caller: ^Started, record: ring.Record
 			values^ = {}
 			return .Succeeded
 		}
-		key_words := transmute([4]u64)flow.client_key
+		key_words := transmute([4]u64) flow.client_key
 		values^ = {
 			0 = key_words[0],
 			1 = key_words[1],
@@ -412,9 +416,9 @@ grants_read_command :: proc "contextless" (caller: ^Started, record: ring.Record
 			values^ = {6 = total}
 			return .Succeeded
 		}
-		row := &table.rows[index]
-		packed := disk_process.name_pack(disk_process.row_nickname(row))
-		hash_words := transmute([4]u64)row.hash
+		row        := &table.rows[index]
+		packed     := disk_process.name_pack(disk_process.row_nickname(row))
+		hash_words := transmute([4]u64) row.hash
 		persistence: root_ring.Disk_Grant_Row_Persistence
 		switch row.persistence {
 		case .Global:
@@ -438,7 +442,7 @@ grants_read_command :: proc "contextless" (caller: ^Started, record: ring.Record
 			1 = packed[1],
 			2 = packed[2],
 			3 = hash_words[0],
-			4 = u64(transmute(u8)row.grants),
+			4 = u64(transmute(u8) row.grants),
 			5 = root_ring.disk_grant_meta_pack(persistence, table.forget_by_default, lasting),
 			6 = total,
 		}
@@ -454,21 +458,23 @@ grants_read_command :: proc "contextless" (caller: ^Started, record: ring.Record
 			values^ = {6 = total}
 			return .Succeeded
 		}
-		dg := &table.device_grants.grants[index]
+		dg      := &table.device_grants.grants[index]
 		running := false
+
 		for &other in started {
 			if other.process != 0 && other.is_driver && other.principal == caller.principal && other.device_grant_serial == dg.serial {
 				running = true
 				break
 			}
 		}
+
 		flags_byte := rd.device_grant_flags_pack(dg)
-		mod_words := transmute([4]u64)dg.module_hash
-		fw_prefix := dg.firmware_count > 0 ? (transmute([4]u64)dg.firmware_hashes[0])[0] : u64(0)
+		mod_words  := transmute([4]u64) dg.module_hash
+		fw_prefix  := dg.firmware_count > 0 ? (transmute([4]u64) dg.firmware_hashes[0])[0]: u64(0)
 		values^ = {
 			0 = dg.serial,
 			1 = u64(dg.identity.pci_vendor_id) | (u64(dg.identity.pci_device_id) << 16) | (u64(dg.role) << 32),
-			2 = u64(flags_byte) | (u64(dg.firmware_count) << 8) | (u64(dg.identity.location.bus) << 16) | (u64(dg.identity.location.device) << 24) | (u64(dg.identity.location.function) << 32) | (u64(running ? 1 : 0) << 40),
+			2 = u64(flags_byte) | (u64(dg.firmware_count) << 8) | (u64(dg.identity.location.bus) << 16) | (u64(dg.identity.location.device) << 24) | (u64(dg.identity.location.function) << 32) | (u64(running ?1: 0) << 40),
 			3 = u64(dg.iommu_group_id) | (u64(dg.identity.pci_class) << 32) | (u64(dg.identity.pci_subclass) << 40) | (u64(dg.identity.pci_revision) << 48),
 			4 = mod_words[0],
 			5 = fw_prefix,
@@ -487,8 +493,8 @@ device_grant_command :: proc "contextless" (caller: ^Started, record: ring.Recor
 	kind := u32(root_ring.Root_Command.Device_Grant)
 	action, target, bad_place, ok := root_ring.device_grant_words_of_values(record.values)
 	if !ok {
-		limit: u64 = bad_place == 1 ? u64(max(root_ring.Device_Grant_Action)) : 0
-		values^ = root_ring.word_refusal(.Device_Grant, bad_place, record.values[bad_place - 1], limit)
+		limit: u64 = bad_place == 1 ?u64(max(root_ring.Device_Grant_Action)): 0
+		values^    = root_ring.word_refusal(.Device_Grant, bad_place, record.values[bad_place - 1], limit)
 		return .Argument_Refused
 	}
 	switch action {
@@ -528,7 +534,7 @@ device_grant_command :: proc "contextless" (caller: ^Started, record: ring.Recor
 		if table == nil {
 			return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Principals, 0)
 		}
-		decoded.serial = 0
+		decoded.serial   = 0
 		serial, add_ref := rd.device_grant_table_add(&table.device_grants, decoded)
 		switch add_ref {
 		case .None:
@@ -540,12 +546,12 @@ device_grant_command :: proc "contextless" (caller: ^Started, record: ring.Recor
 			return root_ring.refuse(values, .Argument_Refused, kind, .Bad_Value, .Records, 2, i64(add_ref))
 		}
 		persisted_table_changed(caller.principal)
-		system.log_fact(.Info, Device_Grant_Registered{
-			principal = caller.principal,
-			serial    = serial,
-			vendor    = u64(decoded.identity.pci_vendor_id),
-			device    = u64(decoded.identity.pci_device_id),
-		})
+		system.log_fact(.Info, Device_Grant_Registered {
+				principal = caller.principal,
+				serial    = serial,
+				vendor    = u64(decoded.identity.pci_vendor_id),
+				device    = u64(decoded.identity.pci_device_id),
+			})
 		values^ = {0 = serial}
 		return .Succeeded
 	case .Revoke:
@@ -567,7 +573,7 @@ device_grant_command :: proc "contextless" (caller: ^Started, record: ring.Recor
 // (start_policy.odin), with the wiring list of the wiring rows of its
 // start list.
 start_command :: proc "contextless" (item: ^Started, record: ring.Record, name: string, values: ^[7]u64, held: ^bool) -> call_outcome.Call_Outcome {
-	command := root_ring.Root_Command.Start
+	command       := root_ring.Root_Command.Start
 	list, list_ok := root_ring.start_wiring_list_of_word(record.values[4])
 	answer, answer_ok := root_ring.start_answer_of_word(record.values[5])
 	from_start_policy := .Start_Policy in item.start_grant_set.grants
@@ -575,7 +581,7 @@ start_command :: proc "contextless" (item: ^Started, record: ring.Record, name: 
 	// machine with no screen (src/md/features/screen_of_memory.md); for every
 	// other caller, must be 0.
 	memory_width, memory_height: u32
-	memory_ok := true
+	memory_ok   := true
 	trailing_ok := true
 	if from_start_policy {
 		memory_width, memory_height, memory_ok = start_policy_rules.screen_of_memory_of_start(record.values[6], true, name, !no_screen_at_the_start)
@@ -593,7 +599,7 @@ start_command :: proc "contextless" (item: ^Started, record: ring.Record, name: 
 	case !trailing_ok:
 		refusal = root_ring.word_refusal(command, 4, record.values[6], 0)
 	}
-	if refusal != ([7]u64{}) {
+	if refusal != ([7]u64 {}) {
 		// A refused Start keeps none of the handles that its list lent.
 		lent_handles_close(item)
 		values^ = refusal
@@ -627,6 +633,7 @@ start_command :: proc "contextless" (item: ^Started, record: ring.Record, name: 
 // ask for, so each of its refusals is the one record Absent.
 stop_command :: proc "contextless" (item: ^Started, name: string, values: ^[7]u64) -> call_outcome.Call_Outcome {
 	kind := u32(root_ring.Root_Command.Stop)
+
 	for &other in started {
 		// A start policy stops only a process that it asked for: one whose
 		// handle it holds, a part too, whose procedure names no asker. The
@@ -641,6 +648,7 @@ stop_command :: proc "contextless" (item: ^Started, name: string, values: ^[7]u6
 			return .Succeeded
 		}
 	}
+
 	if .Start_Policy in item.start_grant_set.grants {
 		values^ = start_policy_rules.stop_record()
 		return .Nothing_Has_That_Name
@@ -692,14 +700,16 @@ root_connect :: proc "contextless" (item: ^Started, record: ring.Record, name: s
 // store, or edit's own store block limit for any other store name.
 edit_store_limit :: proc "contextless" (store_name: string) -> u64 {
 	// Strip optional ".principal.<number>" suffix to match the module row.
-	base := store_name
+	base   := store_name
 	marker := ".principal."
+
 	for index := 0; index + len(marker) < len(store_name); index += 1 {
 		if store_name[index:index + len(marker)] == marker {
 			base = store_name[:index]
 			break
 		}
 	}
+
 	suffix := ".history"
 	if len(base) > len(suffix) && base[len(base) - len(suffix):] == suffix {
 		return HISTORY_STORE_LIMIT
@@ -715,9 +725,9 @@ edit_store_limit :: proc "contextless" (store_name: string) -> u64 {
 // start_edit_command runs Start_Edit: starts `edit` connected to a store
 // of the principal of the caller, editing the named object path.
 start_edit_command :: proc "contextless" (item: ^Started, record: ring.Record, store_name: string, values: ^[7]u64) -> call_outcome.Call_Outcome {
-	command := u32(root_ring.Root_Command.Start_Edit)
+	command     := u32(root_ring.Root_Command.Start_Edit)
 	path_handle := system.Handle(record.values[4])
-	path_count := record.values[5]
+	path_count  := record.values[5]
 	kind, rights, through := system.handle_state(path_handle, item.requests_memory)
 	defer if through {
 		system.close(path_handle)
@@ -775,7 +785,7 @@ start_edit_command :: proc "contextless" (item: ^Started, record: ring.Record, s
 	case .Too_Deep:
 		return root_ring.refuse(values, .Argument_Refused, command, .Too_Long, .Objects, 2, i64(path_offset))
 	case .Bad_Segment:
-		found := path_offset < len(path) ? i64(path[path_offset]) : 0
+		found := path_offset < len(path) ?i64(path[path_offset]): 0
 		return root_ring.refuse(values, .Argument_Refused, command, .Bad_Byte, .Bytes, 2, i64(path_offset), 0, found)
 	}
 	target_page, page_status := system.memory_create(1)
@@ -790,7 +800,7 @@ start_edit_command :: proc "contextless" (item: ^Started, record: ring.Record, s
 	target := (^root_ring.Edit_Target)(target_address)
 	target^ = {}
 	target.store_length = u32(len(store_name))
-	target.path_length = u32(len(path))
+	target.path_length  = u32(len(path))
 	copy(target.store[:], store_name)
 	copy(target.path[:], path)
 	system.memory_unmap(target_address)

@@ -19,14 +19,15 @@ compiler_part :: proc(job: ^Job) -> (module_program.C_Part, bool) {
 	files := collections.to_slice(&job.files)
 	// The compiler sees only its declared source names. The seed and
 	// translation units do not belong in Formula's source table.
-	alloc := memory.arena_allocator(&job.arena)
+	alloc    := memory.arena_allocator(&job.arena)
 	job.files = collections.array_make(checker.Source_Override, 0, alloc)
 	less :: proc(a, b: checker.Source_Override) -> bool { return a.path < b.path }
 	sort.sort_slice(files, less)
 	units := collections.array_make(c_units.File, 0, alloc)
 	seed, bytes, jump: []u8
+
 	for file in files {
-		data := transmute([]u8)file.source
+		data := transmute([]u8) file.source
 		switch file.path {
 		case "seed.module": seed = data
 		case "source/self_host/bytes.c": bytes = data
@@ -36,21 +37,22 @@ compiler_part :: proc(job: ^Job) -> (module_program.C_Part, bool) {
 			name := strings.trim_prefix(file.path, "source/")
 			if strings.contains(name, "/") && !strings.has_prefix(name, "libc/include/") do return {}, false
 			if !strings.has_suffix(name, ".h") && !strings.has_suffix(name, ".c") do return {}, false
-			if collections.append(&units, c_units.File{name, data}) != .None do return {}, false
+			if collections.append(&units, c_units.File { name, data }) != .None do return {}, false
 		}
 	}
+
 	if len(seed) == 0 || blake3.hash(seed) != blake3.Hash(compiler_seed_hash) || len(bytes) == 0 || len(jump) == 0 do return {}, false
-	if collections.append(&units, c_units.File{"bytes.c", bytes}) != .None do return {}, false
-	if collections.append(&units, c_units.File{"jump.s", jump}) != .None do return {}, false
+	if collections.append(&units, c_units.File { "bytes.c", bytes }) != .None do return {}, false
+	if collections.append(&units, c_units.File { "jump.s", jump }) != .None do return {}, false
 	space := memory.arena_allocate(&job.arena, system.Module_Space) or { return {}, false }
 	// The call host loads the builder from the bottom of the module range.
 	// The pinned seed has no imports. Give it the last complete slot.
-	head := module.header(seed) or { return {}, false }
-	space^ = {next = fixed_addresses.MODULES_END - system.PAGE_SIZE - head.memory_size}
-	compiler := c_units.C_Compiler{space, seed}
-	work := os.arena_reserve(1 << 30) or { return {}, false }
+	head     := module.header(seed) or { return {}, false }
+	space^    = {next = fixed_addresses.MODULES_END - system.PAGE_SIZE - head.memory_size}
+	compiler := c_units.C_Compiler {space, seed}
+	work     := os.arena_reserve(1 << 30) or { return {}, false }
 	defer os.arena_release(work)
-	entries := [1]string{"compile_record_at"}
+	entries := [1]string {"compile_record_at"}
 	result, place, problem := c_units.build(&work, collections.to_slice(&units), entries[:], c_units.invoke_unit, &compiler)
 	if len(problem) > 0 {
 		system.log_text(place)
@@ -65,6 +67,6 @@ compiler_part :: proc(job: ^Job) -> (module_program.C_Part, bool) {
 compiler_assets :: proc(job: ^Job, part: ^module_program.C_Part) -> bool {
 	prefix :: "build/tool/work/outside/chibicc/"
 	words := ([^]u8)(raw_data(part.rebases))[:len(part.rebases) * size_of(u64)]
-	return collections.append(&job.files, checker.Source_Override{path = prefix + "c_part.image", source = transmute(string)part.image}) == .None &&
-	       collections.append(&job.files, checker.Source_Override{path = prefix + "c_part.rebases", source = transmute(string)words}) == .None
+	return collections.append(&job.files, checker.Source_Override {path = prefix + "c_part.image", source = transmute(string) part.image}) == .None &&
+	collections.append(&job.files, checker.Source_Override {path = prefix + "c_part.rebases", source = transmute(string) words}) == .None
 }

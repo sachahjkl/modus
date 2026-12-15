@@ -92,13 +92,13 @@ MAP_OBJECT_FLAGS_KNOWN_MASK :: u32(1) << u32(Map_Object_Flag.Has_Expected_Hash)
 
 // Closed set of wire encoding and border validation refusals.
 Wire_Problem :: enum u8 {
-	None                = 0,
-	Truncated           = 1,
-	Trailing_Bytes      = 2,
-	Buffer_Too_Small    = 3,
-	Bad_Kind            = 6,
-	Bad_Enum            = 7,
-	Bad_Flags           = 8,
+	None      = 0,
+	Truncated = 1,
+	Trailing_Bytes   = 2,
+	Buffer_Too_Small = 3,
+	Bad_Kind         = 6,
+	Bad_Enum         = 7,
+	Bad_Flags        = 8,
 	Non_Zero_Reserved   = 9,
 	Invalid_Path        = 10,
 	Invalid_Text        = 11,
@@ -113,7 +113,7 @@ wire_problem_of_word :: proc "contextless" (word: u64) -> (problem: Wire_Problem
 
 // Decoded read-only object map request.
 Map_Object_Request :: struct {
-	path:               string,
+	path: string,
 	has_expected_hash:  bool,
 	expected_hash:      blake3.Hash,
 	ambiguity_capacity: u32,
@@ -121,11 +121,11 @@ Map_Object_Request :: struct {
 
 // Decoded read-only object map answer.
 Map_Object_Answer :: struct {
-	result:          Map_Object_Result,
-	path_problem:    store.Object_Path_Problem,
+	result:       Map_Object_Result,
+	path_problem: store.Object_Path_Problem,
 	ambiguity_total: u32,
-	size:            u64,
-	hash:            blake3.Hash,
+	size: u64,
+	hash: blake3.Hash,
 }
 
 // One matching tree entry in a call-region Ambiguity_Table.
@@ -231,7 +231,7 @@ map_object_request_encode :: proc "contextless" (request: Map_Object_Request, ou
 		return 0, .Buffer_Too_Small
 	}
 	write_envelope(output, .Map_Object_Request)
-	flags: u32 = request.has_expected_hash ? MAP_OBJECT_FLAGS_KNOWN_MASK : 0
+	flags: u32 = request.has_expected_hash ?MAP_OBJECT_FLAGS_KNOWN_MASK: 0
 	byte_order.write_u32_little_endian(output, 12, flags)
 	byte_order.write_u32_little_endian(output, 16, u32(len(request.path)))
 	byte_order.write_u32_little_endian(output, 20, request.ambiguity_capacity)
@@ -255,7 +255,7 @@ map_object_request_decode :: proc "contextless" (bytes: []u8) -> (request: Map_O
 	if flags & ~MAP_OBJECT_FLAGS_KNOWN_MASK != 0 {
 		return {}, .Bad_Flags
 	}
-	path_length := byte_order.read_u32_little_endian(bytes, 16)
+	path_length        := byte_order.read_u32_little_endian(bytes, 16)
 	ambiguity_capacity := byte_order.read_u32_little_endian(bytes, 20)
 	reserved := byte_order.read_u32_little_endian(bytes, 24)
 	if reserved != 0 {
@@ -285,7 +285,7 @@ map_object_request_decode :: proc "contextless" (bytes: []u8) -> (request: Map_O
 		return {}, .Invalid_Path
 	}
 	return {
-		path               = path,
+		path = path,
 		has_expected_hash  = has_expected_hash,
 		expected_hash      = expected_hash,
 		ambiguity_capacity = ambiguity_capacity,
@@ -371,10 +371,10 @@ map_object_answer_decode :: proc "contextless" (bytes: []u8) -> (answer: Map_Obj
 		return {}, .Non_Zero_Reserved
 	}
 	decoded := Map_Object_Answer {
-		result          = result,
-		path_problem    = path_problem,
+		result       = result,
+		path_problem = path_problem,
 		ambiguity_total = byte_order.read_u32_little_endian(bytes, 16),
-		size            = byte_order.read_u64_little_endian(bytes, 24),
+		size = byte_order.read_u64_little_endian(bytes, 24),
 	}
 	copy(decoded.hash[:], bytes[32:64])
 	map_object_answer_validate_fields(decoded) or p {
@@ -394,6 +394,7 @@ ambiguity_table_encoded_size :: proc "contextless" (entries: []Ambiguity_Entry) 
 		return 0
 	}
 	total := AMBIGUITY_TABLE_HEADER_SIZE
+
 	for &entry in entries {
 		if len(entry.tree_name) == 0 || len(entry.tree_name) > TREE_NAME_LIMIT {
 			return 0
@@ -406,6 +407,7 @@ ambiguity_table_encoded_size :: proc "contextless" (entries: []Ambiguity_Entry) 
 		}
 		total += AMBIGUITY_ENTRY_HEADER_SIZE + len(entry.tree_name) + len(entry.path)
 	}
+
 	return total
 }
 
@@ -422,6 +424,7 @@ ambiguity_table_encode :: proc "contextless" (total_matches: u32, entries: []Amb
 		return 0, .Invalid_State
 	}
 	total := AMBIGUITY_TABLE_HEADER_SIZE
+
 	for &entry in entries {
 		if len(entry.tree_name) == 0 || len(entry.tree_name) > TREE_NAME_LIMIT {
 			return 0, .Invalid_Text
@@ -434,6 +437,7 @@ ambiguity_table_encode :: proc "contextless" (total_matches: u32, entries: []Amb
 		}
 		total += AMBIGUITY_ENTRY_HEADER_SIZE + len(entry.tree_name) + len(entry.path)
 	}
+
 	if len(output) < total {
 		return 0, .Buffer_Too_Small
 	}
@@ -444,6 +448,7 @@ ambiguity_table_encode :: proc "contextless" (total_matches: u32, entries: []Amb
 	byte_order.write_u32_little_endian(output, 20, 0)
 
 	cursor := AMBIGUITY_TABLE_HEADER_SIZE
+
 	for &entry in entries {
 		byte_order.write_u32_little_endian(output, cursor + 0, entry.grant_index)
 		byte_order.write_u16_little_endian(output, cursor + 4, u16(len(entry.tree_name)))
@@ -457,6 +462,7 @@ ambiguity_table_encode :: proc "contextless" (total_matches: u32, entries: []Amb
 		copy(output[cursor:cursor + len(entry.path)], entry.path)
 		cursor += len(entry.path)
 	}
+
 	return total, .None
 }
 
@@ -471,8 +477,8 @@ ambiguity_table_decode :: proc "contextless" (bytes: []u8, out: []Ambiguity_Entr
 		return 0, 0, 0, .Truncated
 	}
 	total_matches = byte_order.read_u32_little_endian(bytes, 12)
-	raw_count := byte_order.read_u32_little_endian(bytes, 16)
-	reserved := byte_order.read_u32_little_endian(bytes, 20)
+	raw_count    := byte_order.read_u32_little_endian(bytes, 16)
+	reserved     := byte_order.read_u32_little_endian(bytes, 20)
 	if reserved != 0 {
 		return 0, 0, 0, .Non_Zero_Reserved
 	}
@@ -485,7 +491,8 @@ ambiguity_table_decode :: proc "contextless" (bytes: []u8, out: []Ambiguity_Entr
 
 	// Pass 1: validate entire payload before mutating out.
 	cursor := AMBIGUITY_TABLE_HEADER_SIZE
-	for _ in 0 ..< int(raw_count) {
+
+	for _ in 0..<int(raw_count) {
 		if len(bytes) - cursor < AMBIGUITY_ENTRY_HEADER_SIZE {
 			return 0, 0, 0, .Truncated
 		}
@@ -511,23 +518,25 @@ ambiguity_table_decode :: proc "contextless" (bytes: []u8, out: []Ambiguity_Entr
 		}
 		cursor += name_len + path_len
 	}
+
 	if cursor != len(bytes) {
 		return 0, 0, 0, .Trailing_Bytes
 	}
 
 	// Pass 2: populate out up to len(out).
 	cursor = AMBIGUITY_TABLE_HEADER_SIZE
-	for index in 0 ..< int(raw_count) {
+
+	for index in 0..<int(raw_count) {
 		grant_index := byte_order.read_u32_little_endian(bytes, cursor + 0)
-		name_len := int(byte_order.read_u16_little_endian(bytes, cursor + 4))
-		path_len := int(byte_order.read_u16_little_endian(bytes, cursor + 6))
-		size := byte_order.read_u64_little_endian(bytes, cursor + 8)
+		name_len    := int(byte_order.read_u16_little_endian(bytes, cursor + 4))
+		path_len    := int(byte_order.read_u16_little_endian(bytes, cursor + 6))
+		size        := byte_order.read_u64_little_endian(bytes, cursor + 8)
 		hash: blake3.Hash
 		copy(hash[:], bytes[cursor + 16:cursor + 48])
-		cursor += AMBIGUITY_ENTRY_HEADER_SIZE
+		cursor    += AMBIGUITY_ENTRY_HEADER_SIZE
 		tree_name := string(bytes[cursor:cursor + name_len])
-		path := string(bytes[cursor + name_len:cursor + name_len + path_len])
-		cursor += name_len + path_len
+		path      := string(bytes[cursor + name_len:cursor + name_len + path_len])
+		cursor    += name_len + path_len
 		if index < len(out) {
 			out[index] = {
 				grant_index = grant_index,
@@ -539,6 +548,7 @@ ambiguity_table_decode :: proc "contextless" (bytes: []u8, out: []Ambiguity_Entr
 			written += 1
 		}
 	}
+
 	return total_matches, int(raw_count), written, .None
 }
 
@@ -620,11 +630,13 @@ list_pins_answer_encode :: proc "contextless" (total_pins: u32, records: []Pin_R
 	if total_pins < u32(len(records)) {
 		return 0, .Invalid_State
 	}
+
 	for &rec in records {
 		if rec.pin_count == 0 {
 			return 0, .Invalid_State
 		}
 	}
+
 	required := LIST_PINS_HEADER_SIZE + len(records) * PIN_RECORD_SIZE
 	if len(output) < required {
 		return 0, .Buffer_Too_Small
@@ -634,6 +646,7 @@ list_pins_answer_encode :: proc "contextless" (total_pins: u32, records: []Pin_R
 	byte_order.write_u32_little_endian(output, 16, u32(len(records)))
 	byte_order.write_u32_little_endian(output, 20, 0)
 	cursor := LIST_PINS_HEADER_SIZE
+
 	for &rec in records {
 		byte_order.write_u64_little_endian(output, cursor + 0, rec.principal_id)
 		byte_order.write_u32_little_endian(output, cursor + 8, rec.store_index)
@@ -642,6 +655,7 @@ list_pins_answer_encode :: proc "contextless" (total_pins: u32, records: []Pin_R
 		copy(output[cursor + 16:cursor + 48], hash[:])
 		cursor += PIN_RECORD_SIZE
 	}
+
 	return required, .None
 }
 
@@ -657,7 +671,7 @@ list_pins_answer_decode :: proc "contextless" (bytes: []u8, out: []Pin_Record) -
 	}
 	total_pins = byte_order.read_u32_little_endian(bytes, 12)
 	raw_count := byte_order.read_u32_little_endian(bytes, 16)
-	reserved := byte_order.read_u32_little_endian(bytes, 20)
+	reserved  := byte_order.read_u32_little_endian(bytes, 20)
 	if reserved != 0 {
 		return 0, 0, 0, .Non_Zero_Reserved
 	}
@@ -676,7 +690,7 @@ list_pins_answer_decode :: proc "contextless" (bytes: []u8, out: []Pin_Record) -
 	}
 
 	// Pass 1: validate all pin records before mutating out.
-	for i in 0 ..< int(raw_count) {
+	for i in 0..<int(raw_count) {
 		offset := LIST_PINS_HEADER_SIZE + i * PIN_RECORD_SIZE
 		if byte_order.read_u32_little_endian(bytes, offset + 12) == 0 {
 			return 0, 0, 0, .Invalid_State
@@ -684,7 +698,7 @@ list_pins_answer_decode :: proc "contextless" (bytes: []u8, out: []Pin_Record) -
 	}
 
 	// Pass 2: populate out up to len(out).
-	for i in 0 ..< int(raw_count) {
+	for i in 0..<int(raw_count) {
 		if i < len(out) {
 			offset := LIST_PINS_HEADER_SIZE + i * PIN_RECORD_SIZE
 			rec := Pin_Record {
@@ -693,9 +707,10 @@ list_pins_answer_decode :: proc "contextless" (bytes: []u8, out: []Pin_Record) -
 				pin_count    = byte_order.read_u32_little_endian(bytes, offset + 12),
 			}
 			copy(rec.hash[:], bytes[offset + 16:offset + 48])
-			out[i] = rec
+			out[i]   = rec
 			written += 1
 		}
 	}
+
 	return total_pins, int(raw_count), written, .None
 }

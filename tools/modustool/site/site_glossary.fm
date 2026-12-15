@@ -23,7 +23,7 @@ SITE_GLOSSARY_PAGE_BYTE_LIMIT :: 1_000_000
 // site_glossary_group_page gives the page of a group: a folder under the
 // glossary, named by the slug of the heading of the group.
 site_glossary_group_page :: proc(group_id: string) -> string {
-	parts := [3]string{SITE_GLOSSARY_FOLDER, "/", group_id}
+	parts := [3]string {SITE_GLOSSARY_FOLDER, "/", group_id}
 	return site_page_file(rt.str_concat(parts[:]))
 }
 
@@ -32,9 +32,11 @@ site_glossary_group_page :: proc(group_id: string) -> string {
 site_glossary_page_paths :: proc(glossary: build.Glossary) -> []string {
 	paths := rt.arr_make(string)
 	rt.arr_push(&paths, site_page_file(SITE_GLOSSARY_FOLDER))
+
 	for group in glossary.groups {
 		rt.arr_push(&paths, site_glossary_group_page(group.id))
 	}
+
 	return rt.arr_slice(&paths)
 }
 
@@ -44,6 +46,7 @@ site_glossary_page_paths :: proc(glossary: build.Glossary) -> []string {
 // from the root only: its name alone is the name of other files.
 site_glossary_documents_add :: proc(site: ^Site) {
 	rt.map_str_set(&site.documents, build.GLOSSARY_INDEX_FILE, site_page_file(SITE_GLOSSARY_FOLDER))
+
 	for group in site.glossary.groups {
 		rt.map_str_set(&site.documents, group.file, site_glossary_group_page(group.id))
 	}
@@ -57,6 +60,7 @@ site_glossary_group_of_page :: proc(glossary: build.Glossary, path: string) -> i
 			return index
 		}
 	}
+
 	return -1
 }
 
@@ -67,12 +71,14 @@ site_glossary_anchor_page :: proc(site: ^Site, id: string) -> string {
 		if group.id == id {
 			return site_glossary_group_page(group.id)
 		}
+
 		for term in group.terms {
 			if term.id == id {
 				return site_glossary_group_page(group.id)
 			}
 		}
 	}
+
 	return site_page_file(SITE_GLOSSARY_FOLDER)
 }
 
@@ -96,6 +102,7 @@ site_glossary_write :: proc(renderer: ^Site_Renderer, group: build.Glossary_Grou
 	if group.introduction != "" {
 		site_render_markdown(renderer, group.introduction, group.introduction_line)
 	}
+
 	for term in group.terms {
 		rt.map_str_set(&renderer.ids, term.id, true)
 		// An entry links the first use of each other term in it: a reader
@@ -103,7 +110,7 @@ site_glossary_write :: proc(renderer: ^Site_Renderer, group: build.Glossary_Grou
 		// its own term.
 		renderer.linked_terms = rt.map_str_make(bool)
 		rt.map_str_set(&renderer.linked_terms, term.id, true)
-		rt.arr_push(&renderer.headings, Site_Heading{level = 2, text = term.name, id = term.id, first_paragraph = term.definition})
+		rt.arr_push(&renderer.headings, Site_Heading {level = 2, text = term.name, id = term.id, first_paragraph = term.definition})
 		rt.sb_write(b, "<div class=\"term-entry\">\n<h2 id=\"")
 		rt.sb_write(b, term.id)
 		rt.sb_write(b, "\">")
@@ -128,6 +135,7 @@ site_glossary_write :: proc(renderer: ^Site_Renderer, group: build.Glossary_Grou
 // what the system does not call its concept.
 site_glossary_avoided_write :: proc(b: ^strings.Builder, words: string) {
 	rest := words
+
 	for {
 		open := rt.str_index_byte(rest, '`')
 		if open < 0 {
@@ -143,18 +151,20 @@ site_glossary_avoided_write :: proc(b: ^strings.Builder, words: string) {
 		rt.sb_write(b, "</code>")
 		rest = rest[open + 1 + closing + 1:]
 	}
+
 	foundation.html_escape(b, rest)
 }
 
 // site_glossary_name_less orders two names of terms as a dictionary does:
 // the letters with no regard to case.
 site_glossary_name_less :: proc(a, b: string) -> bool {
-	for index in 0 ..< min(len(a), len(b)) {
+	for index in 0..<min(len(a), len(b)) {
 		left, right := site_lower(a[index]), site_lower(b[index])
 		if left != right {
 			return left < right
 		}
 	}
+
 	return len(a) < len(b)
 }
 
@@ -175,9 +185,9 @@ site_glossary_letter :: proc(name: string) -> string {
 		first -= 'a' - 'A'
 	}
 	if first >= 'A' && first <= 'Z' {
-		buf := rt.alloc_bytes(1, 1)
+		buf   := rt.alloc_bytes(1, 1)
 		buf[0] = first
-		return transmute(string)buf
+		return transmute(string) buf
 	}
 	return "#"
 }
@@ -188,7 +198,7 @@ site_glossary_letter_id :: proc(letter: string) -> string {
 	if letter == "#" {
 		return "letter-signs"
 	}
-	parts := [2]string{"letter-", foundation.text_slug(letter)}
+	parts := [2]string {"letter-", foundation.text_slug(letter)}
 	return rt.str_concat(parts[:])
 }
 
@@ -203,21 +213,25 @@ site_glossary_letter_id :: proc(letter: string) -> string {
 site_glossary_index_write :: proc(site: ^Site, index_page: string) -> string {
 	glossary := site.glossary
 	renderer := site_renderer_make(site, index_page, build.GLOSSARY_INDEX_FILE)
+
 	// The index links each term by its own row: no word of a definition
 	// links a term, so that a link to a term never names the index.
 	for term in site.terms {
 		rt.map_str_set(&renderer.linked_terms, term.id, true)
 	}
+
 	terms := rt.clone_slice(build.glossary_terms_in_order(glossary))
 	if len(terms) > 1 {
 		sort.in_place_merge_sort(terms, site_glossary_term_less)
 	}
+
 	for term in terms {
 		rt.map_str_set(&renderer.ids, term.id, true)
 	}
-	title_id := site_unique_id(&renderer, foundation.text_slug(glossary.title))
+
+	title_id  := site_unique_id(&renderer, foundation.text_slug(glossary.title))
 	groups_id := site_unique_id(&renderer, "groups")
-	terms_id := site_unique_id(&renderer, "terms-from-a-to-z")
+	terms_id  := site_unique_id(&renderer, "terms-from-a-to-z")
 
 	b := &renderer.builder
 	rt.sb_write(b, "<article class=\"prose\">\n<h1 id=\"")
@@ -240,6 +254,7 @@ site_glossary_index_write :: proc(site: ^Site, index_page: string) -> string {
 	rt.sb_write(b, "<h2 id=\"")
 	rt.sb_write(b, groups_id)
 	rt.sb_write(b, "\">The groups</h2>\n<ul class=\"glossary-groups\">\n")
+
 	for group in glossary.groups {
 		rt.sb_write(b, "<li><a href=\"")
 		rt.sb_write(b, site_page_link(site, index_page, site_glossary_group_page(group.id)))
@@ -249,20 +264,24 @@ site_glossary_index_write :: proc(site: ^Site, index_page: string) -> string {
 		rt.sb_write(b, site_glossary_term_count_words(len(group.terms)))
 		rt.sb_write(b, "</span></li>\n")
 	}
+
 	rt.sb_write(b, "</ul>\n")
 
 	// The letters, then the terms under each letter.
 	letters := rt.arr_make(string)
+
 	for term in terms {
-		letter := site_glossary_letter(term.name)
+		letter       := site_glossary_letter(term.name)
 		letter_slice := rt.arr_slice(&letters)
 		if len(letter_slice) == 0 || letter_slice[len(letter_slice) - 1] != letter {
 			rt.arr_push(&letters, letter)
 		}
 	}
+
 	rt.sb_write(b, "<h2 id=\"")
 	rt.sb_write(b, terms_id)
 	rt.sb_write(b, "\">The terms from A to Z</h2>\n<nav class=\"glossary-letters\" aria-label=\"Letters\">\n")
+
 	for letter in rt.arr_slice(&letters) {
 		rt.sb_write(b, "<a href=\"#")
 		rt.sb_write(b, site_glossary_letter_id(letter))
@@ -270,8 +289,10 @@ site_glossary_index_write :: proc(site: ^Site, index_page: string) -> string {
 		rt.sb_write(b, letter)
 		rt.sb_write(b, "</a>\n")
 	}
+
 	rt.sb_write(b, "</nav>\n")
 	current_letter := ""
+
 	for term in terms {
 		letter := site_glossary_letter(term.name)
 		if letter != current_letter {
@@ -299,6 +320,7 @@ site_glossary_index_write :: proc(site: ^Site, index_page: string) -> string {
 		foundation.html_escape(b, term.group)
 		rt.sb_write(b, "</span></li>\n")
 	}
+
 	if current_letter != "" {
 		rt.sb_write(b, "</ul>\n")
 	}
@@ -309,16 +331,16 @@ site_glossary_index_write :: proc(site: ^Site, index_page: string) -> string {
 // site_glossary_pages_add adds the page of each group and the index of the
 // glossary, and gives the entry of the index in the reference.
 site_glossary_pages_add :: proc(site: ^Site) -> Site_Reference_Entry {
-	glossary := site.glossary
-	index_page := site_page_file(SITE_GLOSSARY_FOLDER)
-	title := glossary.title
-	term_count := len(build.glossary_terms_in_order(glossary))
+	glossary     := site.glossary
+	index_page   := site_page_file(SITE_GLOSSARY_FOLDER)
+	title        := glossary.title
+	term_count   := len(build.glossary_terms_in_order(glossary))
 	group_crumbs := rt.arr_make(Site_Crumb)
 	rt.arr_push_slice(&group_crumbs, site_crumbs(.Reference))
-	rt.arr_push(&group_crumbs, Site_Crumb{title = title, path = index_page})
+	rt.arr_push(&group_crumbs, Site_Crumb {title = title, path = index_page})
 
 	for group, group_index in glossary.groups {
-		path := site_glossary_group_page(group.id)
+		path     := site_glossary_group_page(group.id)
 		renderer := site_renderer_make(site, path, group.file)
 		renderer.glossary = true
 		rt.map_str_set(&renderer.ids, group.id, true)
@@ -353,12 +375,12 @@ site_glossary_pages_add :: proc(site: ^Site) -> Site_Reference_Entry {
 		}
 		rt.sb_write(&b, "</nav>\n")
 		description := site_description_cut(rt.fmt3("The group {} of the glossary of {}: {}, each with its definition, what it is for, how it differs from the word of other systems, and the words that it replaces.", group.name, SITE_SYSTEM_NAME, site_glossary_term_count_words(len(group.terms))))
-		site_page_add(site, Site_Page{path = path, title = rt.fmt2("{}: {}", title, group.name), description = description, section = .Reference, crumbs = rt.arr_slice(&group_crumbs), body = rt.sb_str(&b), sources = site_sources(group.file), layout = .Documentation})
+		site_page_add(site, Site_Page {path = path, title = rt.fmt2("{}: {}", title, group.name), description = description, section = .Reference, crumbs = rt.arr_slice(&group_crumbs), body = rt.sb_str(&b), sources = site_sources(group.file), layout = .Documentation})
 	}
 
 	description := site_description_cut(rt.fmt3("The {} terms of {} from A to Z: each term with its group and a link to its entry on the page of one of the {} groups.", term_count, SITE_SYSTEM_NAME, len(glossary.groups)))
-	site_page_add(site, Site_Page{path = index_page, title = title, description = description, section = .Reference, crumbs = site_crumbs(.Reference), body = site_glossary_index_write(site, index_page), sources = site_sources(build.GLOSSARY_INDEX_FILE), layout = .Documentation, script = SITE_GLOSSARY_SCRIPT})
-	return Site_Reference_Entry{path = index_page, title = title, what = "Each term of the project: its definition, what it is for, and how it works. A term on another page links here.", source = build.GLOSSARY_INDEX_FILE, count = term_count, kind = .Term}
+	site_page_add(site, Site_Page {path = index_page, title = title, description = description, section = .Reference, crumbs = site_crumbs(.Reference), body = site_glossary_index_write(site, index_page), sources = site_sources(build.GLOSSARY_INDEX_FILE), layout = .Documentation, script = SITE_GLOSSARY_SCRIPT})
+	return Site_Reference_Entry {path = index_page, title = title, what = "Each term of the project: its definition, what it is for, and how it works. A term on another page links here.", source = build.GLOSSARY_INDEX_FILE, count = term_count, kind = .Term}
 }
 
 // site_glossary_problems checks the pages of the glossary as the command
@@ -368,6 +390,7 @@ site_glossary_pages_add :: proc(site: ^Site) -> Site_Reference_Entry {
 // the group has the entry at the same anchor.
 site_glossary_problems :: proc(site: ^Site, written: ^collections.Map(string, string)) -> []string {
 	problems := rt.arr_make(string)
+
 	for path in site_glossary_page_paths(site.glossary) {
 		html := rt.map_str_get(written, path) or {
 			rt.arr_push(&problems, rt.fmt1("{}: a page of the glossary that the command does not write", path))
@@ -377,12 +400,15 @@ site_glossary_problems :: proc(site: ^Site, written: ^collections.Map(string, st
 			rt.arr_push(&problems, rt.fmt3("{}: {} bytes; a page of the glossary has at most {}", path, len(html), SITE_GLOSSARY_PAGE_BYTE_LIMIT))
 		}
 	}
-	index_page := site_page_file(SITE_GLOSSARY_FOLDER)
+
+	index_page    := site_page_file(SITE_GLOSSARY_FOLDER)
 	index_html, _ := rt.map_str_get(written, index_page)
+
 	for group in site.glossary.groups {
-		group_page := site_glossary_group_page(group.id)
+		group_page    := site_glossary_group_page(group.id)
 		group_html, _ := rt.map_str_get(written, group_page)
-		group_link := site_page_link(site, index_page, group_page)
+		group_link    := site_page_link(site, index_page, group_page)
+
 		for term in group.terms {
 			id_attribute := rt.fmt1(" id=\"{}\"", term.id)
 			if count := rt.str_count(index_html, id_attribute); count != 1 {
@@ -397,6 +423,7 @@ site_glossary_problems :: proc(site: ^Site, written: ^collections.Map(string, st
 			}
 		}
 	}
+
 	return rt.arr_slice(&problems)
 }
 

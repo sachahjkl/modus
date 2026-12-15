@@ -61,9 +61,11 @@ test_inline_type_editing_and_presets :: proc(t: ^testing.T) {
 	// One Backspace clears the whole prefilled "u64".
 	testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
 	custom := "^Packet_Header"
-	for i in 0 ..< len(custom) {
+
+	for i in 0..<len(custom) {
 		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, custom[i]))
 	}
+
 	testing.expect(t, editor_commit_inline(&test_ed, &test_mod))
 	testing.expect_value(t, member_type_str(&test_mod.decls[0].params[1]), "^Packet_Header")
 
@@ -87,7 +89,7 @@ test_inline_type_editing_and_presets :: proc(t: ^testing.T) {
 	ftok := editor_focused_token(&test_ed)
 	testing.expect(t, ftok != nil)
 	click_line := test_ed.cursor_line
-	click_col := int(ftok.col_start)
+	click_col  := int(ftok.col_start)
 	// Move focus away first, then click the type token to verify direct inline type entry.
 	testing.expect(t, editor_focus_slot(&test_ed, .Decl_Name, 0))
 	testing.expect(t, editor_click_at(&test_ed, &test_mod, click_line, click_col))
@@ -268,7 +270,8 @@ test_codec_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	err_dec := formula_decode(test_bin_buf[:written], &test_mod_dec)
 	testing.expect_value(t, err_dec, Codec_Error.Ok)
 	testing.expect_value(t, test_mod_dec.decl_count, test_mod.decl_count)
-	for i in 0 ..< int(test_mod.decl_count) {
+
+	for i in 0..<int(test_mod.decl_count) {
 		testing.expect_value(t, decl_name_str(&test_mod_dec.decls[i]), decl_name_str(&test_mod.decls[i]))
 		testing.expect_value(t, test_mod_dec.decls[i].hash, test_mod.decls[i].hash)
 	}
@@ -308,9 +311,11 @@ test_whole_module_view_and_folding :: proc(t: ^testing.T) {
 
 	// Whole-module view is enabled by default and projects all 4 sample declarations.
 	testing.expect(t, test_ed.whole_module_view)
-	for d_idx in 0 ..< int(test_mod.decl_count) {
+
+	for d_idx in 0..<int(test_mod.decl_count) {
 		testing.expect(t, test_ed.decl_first_line[d_idx] >= 0)
 	}
+
 	whole_lines := test_ed.line_count
 	testing.expect(t, whole_lines > 12)
 
@@ -357,9 +362,11 @@ test_dynamic_type_picker_and_wrappers :: proc(t: ^testing.T) {
 	// The first Backspace clears the whole prefilled text (replace-on-type).
 	testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
 	testing.expect_value(t, test_ed.inline_len, 0)
+
 	for ch in "Poi" {
 		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
 	}
+
 	testing.expect(t, test_ed.picker_filtered_count >= 1)
 	top := &test_ed.picker_items[test_ed.picker_filtered[0]]
 	testing.expect_value(t, picker_item_label(top), "Point")
@@ -379,9 +386,11 @@ test_dynamic_type_picker_and_wrappers :: proc(t: ^testing.T) {
 	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Param_Type, 1))
 	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
 	testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
+
 	for ch in "Stat" {
 		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
 	}
+
 	testing.expect(t, test_ed.picker_filtered_count >= 1)
 	testing.expect_value(t, test_ed.picker_items[test_ed.picker_filtered[0]].badge, Picker_Kind_Badge.Enum)
 	test_ed.picker_navigated = true
@@ -404,9 +413,11 @@ test_mid_block_stmt_insertion_and_diagnostics :: proc(t: ^testing.T) {
 	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Stmt_Expr, 1))
 	testing.expect(t, editor_open_stmt_picker(&test_ed, &test_mod, true))
 	testing.expect_value(t, test_ed.mode, Edit_Mode.Pick_Add_Stmt)
+
 	for ch in "def" {
 		testing.expect(t, editor_picker_type_char(&test_ed, u8(ch)))
 	}
+
 	testing.expect(t, test_ed.picker_filtered_count >= 1)
 	testing.expect(t, editor_picker_confirm(&test_ed, &test_mod))
 
@@ -495,6 +506,7 @@ test_inline_caret_insert_delete_and_movement :: proc(t: ^testing.T) {
 	for ch in "fast_" {
 		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
 	}
+
 	testing.expect_value(t, editor_inline_text(&test_ed), "fast_compute_sum")
 	testing.expect_value(t, test_ed.inline_cursor, 5)
 
@@ -511,9 +523,11 @@ test_inline_caret_insert_delete_and_movement :: proc(t: ^testing.T) {
 	// End moves caret to end (14), Left 3 moves to 11 (before "sum"), insert "total_".
 	testing.expect(t, editor_inline_move_end(&test_ed, &test_mod))
 	testing.expect_value(t, test_ed.inline_cursor, 14)
-	for _ in 0 ..< 3 {
+
+	for _ in 0..<3 {
 		testing.expect(t, editor_inline_move_left(&test_ed, &test_mod))
 	}
+
 	testing.expect_value(t, test_ed.inline_cursor, 11)
 	testing.expect(t, editor_inline_move_right(&test_ed, &test_mod))
 	testing.expect_value(t, test_ed.inline_cursor, 12)
@@ -523,6 +537,7 @@ test_inline_caret_insert_delete_and_movement :: proc(t: ^testing.T) {
 	for ch in "total_" {
 		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
 	}
+
 	testing.expect_value(t, editor_inline_text(&test_ed), "fastompute_total_sum")
 	testing.expect(t, editor_commit_inline(&test_ed, &test_mod))
 	testing.expect_value(t, decl_name_str(&test_mod.decls[0]), "fastompute_total_sum")
@@ -550,12 +565,13 @@ test_ctrl_up_down_declaration_jump :: proc(t: ^testing.T) {
 	testing.expect(t, !editor_jump_decl_header(&test_ed, &test_mod, -1))
 
 	// Ctrl+Down walks through decls 1, 2, 3 headers in order.
-	for expected in 1 ..< int(test_mod.decl_count) {
+	for expected in 1..<int(test_mod.decl_count) {
 		testing.expect(t, editor_jump_decl_header(&test_ed, &test_mod, 1))
 		testing.expect(t, test_ed.lines[test_ed.cursor_line].is_decl_header)
 		testing.expect_value(t, test_ed.active_decl, expected)
 		testing.expect_value(t, test_ed.cursor_line, int(test_ed.decl_first_line[expected]))
 	}
+
 	// Past the last declaration header returns false.
 	testing.expect(t, !editor_jump_decl_header(&test_ed, &test_mod, 1))
 
@@ -590,15 +606,17 @@ test_command_palette_filtering :: proc(t: ^testing.T) {
 	for ch in "Source" {
 		testing.expect(t, editor_picker_type_char(&test_ed, u8(ch)))
 	}
+
 	testing.expect(t, test_ed.picker_filtered_count >= 1)
 	top := &test_ed.picker_items[test_ed.picker_filtered[0]]
 	testing.expect_value(t, picker_item_label(top), "Toggle Formula Source preview")
 	testing.expect_value(t, top.badge, Picker_Kind_Badge.Command)
 
 	// Backspacing restores all matches.
-	for _ in 0 ..< 6 {
+	for _ in 0..<6 {
 		testing.expect(t, editor_picker_backspace(&test_ed))
 	}
+
 	testing.expect_value(t, test_ed.picker_filtered_count, int(test_mod.decl_count) + 3)
 }
 
@@ -620,6 +638,7 @@ test_struct_first_picker_and_replace_on_type :: proc(t: ^testing.T) {
 	for ch in "Point" {
 		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
 	}
+
 	testing.expect(t, !test_ed.inline_replace_on_type)
 	testing.expect_value(t, editor_inline_text(&test_ed), "Point")
 	testing.expect(t, editor_type_picker_confirm(&test_ed, &test_mod))
@@ -628,7 +647,7 @@ test_struct_first_picker_and_replace_on_type :: proc(t: ^testing.T) {
 	// Selecting the top row without typing commits "Point" too.
 	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Param_Type, 1))
 	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
-	test_ed.picker_selected = 0
+	test_ed.picker_selected  = 0
 	test_ed.picker_navigated = true
 	testing.expect(t, editor_type_picker_confirm(&test_ed, &test_mod))
 	testing.expect_value(t, member_type_str(&test_mod.decls[0].params[1]), "Point")
@@ -645,6 +664,7 @@ test_struct_first_picker_and_replace_on_type :: proc(t: ^testing.T) {
 @(private = "file")
 expect_member_labels :: proc(t: ^testing.T, labels: []string) {
 	testing.expect_value(t, test_ed.picker_filtered_count, len(labels))
+
 	for l, i in labels {
 		if i < test_ed.picker_filtered_count {
 			testing.expect_value(t, picker_item_label(&test_ed.picker_items[test_ed.picker_filtered[i]]), l)
@@ -665,6 +685,7 @@ test_expression_member_drill_down :: proc(t: ^testing.T) {
 	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Stmt_Expr, 3))
 	testing.expect(t, editor_begin_inline_for_focused(&test_ed, &test_mod))
 	testing.expect_value(t, test_ed.inline_slot, Focus_Slot.Stmt_Expr)
+
 	for test_ed.inline_len > 0 {
 		testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
 	}
@@ -672,6 +693,7 @@ test_expression_member_drill_down :: proc(t: ^testing.T) {
 	for ch in "p." {
 		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
 	}
+
 	expect_member_labels(t, {"x", "y", "label"})
 	testing.expect_value(t, test_ed.picker_items[test_ed.picker_filtered[2]].badge, Picker_Kind_Badge.Member)
 	testing.expect_value(t, string(test_ed.picker_items[test_ed.picker_filtered[0]].detail[:test_ed.picker_items[test_ed.picker_filtered[0]].detail_len]), "f64")
@@ -693,9 +715,11 @@ test_expression_member_drill_down :: proc(t: ^testing.T) {
 	for test_ed.inline_len > 0 {
 		testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
 	}
+
 	for ch in "Status." {
 		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
 	}
+
 	expect_member_labels(t, {"Idle", "Active", "Done"})
 	testing.expect_value(t, string(test_ed.picker_items[test_ed.picker_filtered[0]].detail[:test_ed.picker_items[test_ed.picker_filtered[0]].detail_len]), "variant")
 	testing.expect(t, editor_expr_member_confirm(&test_ed, &test_mod))

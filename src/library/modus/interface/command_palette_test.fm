@@ -73,7 +73,7 @@ command_palette_filters_navigates_and_triggers :: proc(t: ^testing.T) {
 
 	// Disabled item refuses Enter and pointer press; clicking outside closes.
 	command_palette_open(&p, "Commands", items[:], 600)
-	p.selected = 3
+	p.selected   = 3
 	consumed, id = command_palette_handle_key(&p, display.KEY_ENTER, 0, true, 0, 600)
 	testing.expect(t, consumed && id == 0 && p.open)
 	res := command_palette_pointer(&p, 2, 2, true, 0, 800, 600)
@@ -83,9 +83,11 @@ command_palette_filters_navigates_and_triggers :: proc(t: ^testing.T) {
 @(test)
 command_palette_bounds_short_window_and_overflow :: proc(t: ^testing.T) {
 	many: [COMMAND_PALETTE_MAX_ITEMS + 4]Command_Palette_Item
-	for i in 0 ..< len(many) {
+
+	for i in 0..<len(many) {
 		many[i] = {id = u32(i + 1), label = "Item"}
 	}
+
 	p: Command_Palette_State
 	// Short window (win_h = 160 -> capacity 2 rows) caps item count at COMMAND_PALETTE_MAX_ITEMS.
 	command_palette_open(&p, "Many", many[:], 160)
@@ -101,22 +103,24 @@ command_palette_bounds_short_window_and_overflow :: proc(t: ^testing.T) {
 	testing.expect_value(t, p.visible_rows, 2)
 
 	// Pressing Down past visible_rows advances first_row so selected stays visible.
-	for _ in 0 ..< 5 {
+	for _ in 0..<5 {
 		_, _ = command_palette_handle_key(&p, display.KEY_DOWN, 0, true, 0, 160)
 	}
+
 	testing.expect(t, p.selected == 5)
 	testing.expect(t, p.selected >= p.first_row && p.selected < p.first_row + p.visible_rows)
 
 	// Filter stops cleanly at COMMAND_PALETTE_MAX_FILTER.
-	for _ in 0 ..< COMMAND_PALETTE_MAX_FILTER + 8 {
+	for _ in 0..<COMMAND_PALETTE_MAX_FILTER + 8 {
 		_, _ = command_palette_handle_key(&p, 0, 'i', true, 0, 160)
 	}
+
 	testing.expect_value(t, p.filter_len, COMMAND_PALETTE_MAX_FILTER)
 
 	// Extreme wheel delta does not overflow int.
 	command_palette_open(&p, "Many", many[:], 160)
 	card := command_palette_card_rect(&p, 400, 160)
-	_ = command_palette_pointer(&p, card.x + 20, card.y + 50, false, max(int), 400, 160)
+	_     = command_palette_pointer(&p, card.x + 20, card.y + 50, false, max(int), 400, 160)
 	testing.expect(t, p.first_row >= 0 && p.first_row <= p.match_count - 1)
 	_ = command_palette_pointer(&p, card.x + 20, card.y + 50, false, min(int) + 1, 400, 160)
 	testing.expect_value(t, p.first_row, 0)
@@ -124,7 +128,7 @@ command_palette_bounds_short_window_and_overflow :: proc(t: ^testing.T) {
 	// Narrow and degenerate windows (0, negative, 20 px) never emit negative-width draw records.
 	records: [128]Draw_Record
 	text_buf: [1024]u8
-	table := Draw_Table{records = records[:], text = text_buf[:]}
+	table := Draw_Table {records = records[:], text = text_buf[:]}
 	command_palette_draw(&table, &p, 0, 0)
 	testing.expect_value(t, table.record_count, 0)
 	command_palette_draw(&table, &p, -50, -50)
@@ -133,6 +137,7 @@ command_palette_bounds_short_window_and_overflow :: proc(t: ^testing.T) {
 	testing.expect_value(t, table.record_count, 0)
 	command_palette_draw(&table, &p, 200, 160)
 	testing.expect(t, table.record_count > 0)
+
 	for rec in table.records[:table.record_count] {
 		testing.expect(t, rec.right >= rec.left && rec.bottom >= rec.top)
 	}
@@ -154,7 +159,7 @@ compact_context_menu_and_right_click_input :: proc(t: ^testing.T) {
 	testing.expect(t, context_menu_row_enabled(&cm, 2))
 	_, y0, _, h0, ok0 := context_menu_row_rect(&cm, 0)
 	_, y1, _, h1, ok1 := context_menu_row_rect(&cm, 1)
-	_, y2, _, _, ok2 := context_menu_row_rect(&cm, 2)
+	_, y2, _, _, ok2  := context_menu_row_rect(&cm, 2)
 	testing.expect(t, ok0 && ok1 && ok2)
 	testing.expect_value(t, y0, cm.y + CONTEXT_MENU_COMPACT_HEAD)
 	testing.expect_value(t, y1, y0 + h0)

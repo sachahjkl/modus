@@ -22,14 +22,14 @@ GCM_P_MAX :: 0xfffffffe0 // 2^39 - 256 bits -> bytes
 
 // Context_GCM is a keyed AES-GCM instance.
 Context_GCM :: struct {
-	_impl:           Context_Impl,
+	_impl: Context_Impl,
 	_is_initialized: bool,
 }
 
 // init_gcm initializes a Context_GCM with the provided key.
 init_gcm :: proc(ctx: ^Context_GCM, key: []byte, impl := DEFAULT_IMPLEMENTATION) {
 	#if aes_hw.HAS_GHASH {
-		impl := aes_hw.is_ghash_supported() ? impl : .Portable
+		impl := aes_hw.is_ghash_supported() ?impl: .Portable
 
 	}
 	init_impl(&ctx._impl, key, impl)
@@ -175,7 +175,8 @@ final_ghash_ct64 :: proc(
 	endian.unchecked_put_u64be(blk[8:], u64(t_len) * 8)
 
 	ct64.ghash(s[:], h[:], blk[:])
-	for i in 0 ..< len(s) {
+
+	for i in 0..<len(s) {
 		s[i] ~= j0[i]
 	}
 }
@@ -199,7 +200,8 @@ gctr_ct64 :: proc(
 	tmp, tmp2: [ct64.STRIDE][BLOCK_SIZE]byte = ---, ---
 	ctrs, blks: [ct64.STRIDE][]byte = ---, ---
 	ctr := endian.unchecked_get_u32be(iv[GCM_IV_SIZE:]) + 1
-	for i in 0 ..< ct64.STRIDE {
+
+	for i in 0..<ct64.STRIDE {
 		// Setup scratch space for the keystream.
 		blks[i] = tmp2[i][:]
 
@@ -208,10 +210,11 @@ gctr_ct64 :: proc(
 		copy(ctrs[i], iv[:GCM_IV_SIZE])
 	}
 
-	impl := &ctx._impl.(ct64.Context)
+	impl     := &ctx._impl.(ct64.Context)
 	src, dst := src, dst
 
 	nr_blocks := len(src) / BLOCK_SIZE
+
 	for nr_blocks > 0 {
 		n := min(ct64.STRIDE, nr_blocks)
 		l := n * BLOCK_SIZE
@@ -222,9 +225,10 @@ gctr_ct64 :: proc(
 
 		// The keystream is written to a separate buffer, as we will
 		// reuse the first 96-bits of each counter.
-		for i in 0 ..< n {
+		for i in 0..<n {
 			ctr = ct64_inc_ctr32(ctrs[i], ctr)
 		}
+
 		ct64.encrypt_blocks(impl, blks[:n], ctrs[:n])
 
 		xor_blocks(dst, src, blks[:n])
@@ -233,10 +237,11 @@ gctr_ct64 :: proc(
 			ct64.ghash(s[:], h[:], dst[:l])
 		}
 
-		src = src[l:]
-		dst = dst[l:]
+		src        = src[l:]
+		dst        = dst[l:]
 		nr_blocks -= n
 	}
+
 	if l := len(src); l > 0 {
 		if !is_seal {
 			ct64.ghash(s[:], h[:], src[:l])
@@ -245,7 +250,7 @@ gctr_ct64 :: proc(
 		ct64_inc_ctr32(ctrs[0], ctr)
 		ct64.encrypt_block(impl, ctrs[0], ctrs[0])
 
-		for i in 0 ..< l {
+		for i in 0..<l {
 			dst[i] = src[i] ~ ctrs[0][i]
 		}
 

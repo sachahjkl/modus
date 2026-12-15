@@ -88,9 +88,11 @@ quic_varint_decode :: proc "contextless" (data: []u8) -> (val: u64, consumed: in
 		return 0, 0, false
 	}
 	acc := u64(data[0] & 0x3F)
+
 	for i := 1; i < length; i += 1 {
 		acc = (acc << 8) | u64(data[i])
 	}
+
 	return acc, length, true
 }
 
@@ -137,9 +139,9 @@ http3_read_frame :: proc "contextless" (data: []u8) -> (frame: Http3_Frame, refu
 		return {}, .Incomplete
 	}
 	total := n1 + n2 + int(plen)
-	return Http3_Frame{
+	return Http3_Frame {
 		frame_type = ft,
-		payload    = data[n1 + n2 : total],
+		payload    = data[n1 + n2:total],
 		total_size = total,
 	}, .None
 }
@@ -151,14 +153,14 @@ qpack_write_literal_field :: proc "contextless" (name: []u8, value: []u8, out: [
 		return false
 	}
 	out[pos^] = 0x20
-	pos^ += 1
-	n1, ok1 := quic_varint_encode(u64(len(name)), out[pos^:])
+	pos^     += 1
+	n1, ok1  := quic_varint_encode(u64(len(name)), out[pos^:])
 	if !ok1 || pos^ + n1 + len(name) > len(out) {
 		return false
 	}
 	pos^ += n1
 	copy(out[pos^:], name)
-	pos^ += len(name)
+	pos^    += len(name)
 	n2, ok2 := quic_varint_encode(u64(len(value)), out[pos^:])
 	if !ok2 || pos^ + n2 + len(value) > len(out) {
 		return false
@@ -176,6 +178,7 @@ has_uppercase_ascii :: proc "contextless" (bytes: []u8) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -198,21 +201,21 @@ http3_encode_request :: proc "contextless" (method: Http_Method, scheme: string,
 	m := http_method_of_word(u8(method)) or {
 		return 0, .Invalid_Method
 	}
-	scheme_ok, scheme_inj := is_valid_http3_scheme(transmute([]u8)scheme)
+	scheme_ok, scheme_inj := is_valid_http3_scheme(transmute([]u8) scheme)
 	if scheme_inj {
 		return 0, .Header_Injection
 	}
 	if !scheme_ok {
 		return 0, .Invalid_Scheme
 	}
-	auth_ok, auth_inj := is_valid_host(transmute([]u8)authority)
+	auth_ok, auth_inj := is_valid_host(transmute([]u8) authority)
 	if auth_inj {
 		return 0, .Header_Injection
 	}
 	if !auth_ok {
 		return 0, .Invalid_Host
 	}
-	path_ok, path_inj := is_valid_target(transmute([]u8)path)
+	path_ok, path_inj := is_valid_target(transmute([]u8) path)
 	if path_inj {
 		return 0, .Header_Injection
 	}
@@ -221,20 +224,20 @@ http3_encode_request :: proc "contextless" (method: Http_Method, scheme: string,
 	}
 
 	qpack_buf: [MAX_HEADER_BLOCK_SIZE]u8
-	qpos := 2
+	qpos        := 2
 	qpack_buf[0] = 0
 	qpack_buf[1] = 0
 
-	if !qpack_write_literal_field(transmute([]u8)string(":method"), transmute([]u8)http_method_name(m), qpack_buf[:], &qpos) ||
-	   !qpack_write_literal_field(transmute([]u8)string(":scheme"), transmute([]u8)scheme, qpack_buf[:], &qpos) ||
-	   !qpack_write_literal_field(transmute([]u8)string(":authority"), transmute([]u8)authority, qpack_buf[:], &qpos) ||
-	   !qpack_write_literal_field(transmute([]u8)string(":path"), transmute([]u8)path, qpack_buf[:], &qpos) {
+	if !qpack_write_literal_field(transmute([]u8) string(":method"), transmute([]u8) http_method_name(m), qpack_buf[:], &qpos) ||
+	!qpack_write_literal_field(transmute([]u8) string(":scheme"), transmute([]u8) scheme, qpack_buf[:], &qpos) ||
+	!qpack_write_literal_field(transmute([]u8) string(":authority"), transmute([]u8) authority, qpack_buf[:], &qpos) ||
+	!qpack_write_literal_field(transmute([]u8) string(":path"), transmute([]u8) path, qpack_buf[:], &qpos) {
 		return 0, .Header_Too_Large
 	}
 
 	for hdr in headers {
-		nbytes := transmute([]u8)hdr.name
-		vbytes := transmute([]u8)hdr.value
+		nbytes := transmute([]u8) hdr.name
+		vbytes := transmute([]u8) hdr.value
 		if has_crlf_or_nul(nbytes) || has_crlf_or_nul(vbytes) {
 			return 0, .Header_Injection
 		}
@@ -269,21 +272,22 @@ http3_encode_response :: proc "contextless" (status_code: u16, headers: []Http_H
 	if status_code < 100 || status_code > 599 {
 		return 0, .Invalid_Status_Code
 	}
-	status_str := [3]u8{
+	status_str := [3]u8 {
 		u8('0' + (status_code / 100)),
 		u8('0' + ((status_code / 10) % 10)),
 		u8('0' + (status_code % 10)),
 	}
 	qpack_buf: [MAX_HEADER_BLOCK_SIZE]u8
-	qpos := 2
+	qpos        := 2
 	qpack_buf[0] = 0
 	qpack_buf[1] = 0
-	if !qpack_write_literal_field(transmute([]u8)string(":status"), status_str[:], qpack_buf[:], &qpos) {
+	if !qpack_write_literal_field(transmute([]u8) string(":status"), status_str[:], qpack_buf[:], &qpos) {
 		return 0, .Header_Too_Large
 	}
+
 	for hdr in headers {
-		nbytes := transmute([]u8)hdr.name
-		vbytes := transmute([]u8)hdr.value
+		nbytes := transmute([]u8) hdr.name
+		vbytes := transmute([]u8) hdr.value
 		if has_crlf_or_nul(nbytes) || has_crlf_or_nul(vbytes) {
 			return 0, .Header_Injection
 		}
@@ -314,7 +318,7 @@ http3_encode_response :: proc "contextless" (status_code: u16, headers: []Http_H
 
 // http3_decode_response decodes HTTP/3 HEADERS + DATA frames into Http_Response_Head and body_out.
 http3_decode_response :: proc "contextless" (stream: []u8, head_out: ^Http_Response_Head, body_out: []u8) -> (body_len: int, refusal: Http_Parse_Refusal) {
-	head_out^ = {}
+	head_out^        = {}
 	head_out.version = .Http_3
 
 	hdr_frame := http3_read_frame(stream) or r1 {
@@ -330,9 +334,10 @@ http3_decode_response :: proc "contextless" (stream: []u8, head_out: ^Http_Respo
 	if len(q) < 2 || q[0] != 0 || q[1] != 0 {
 		return 0, .Malformed_Header
 	}
-	qpos := 2
+	qpos       := 2
 	has_status := false
 	seen_regular_header := false
+
 	for qpos < len(q) {
 		if q[qpos] != 0x20 {
 			return 0, .Malformed_Header
@@ -351,7 +356,7 @@ http3_decode_response :: proc "contextless" (stream: []u8, head_out: ^Http_Respo
 			return 0, .Malformed_Header
 		}
 		qpos += c2
-		val := q[qpos:qpos + int(vlen)]
+		val  := q[qpos:qpos + int(vlen)]
 		qpos += int(vlen)
 
 		if has_crlf_or_nul(name) || has_crlf_or_nul(val) {
@@ -397,7 +402,7 @@ http3_decode_response :: proc "contextless" (stream: []u8, head_out: ^Http_Respo
 				}
 			} else {
 				head_out.has_content_length = true
-				head_out.content_length = cl_val
+				head_out.content_length     = cl_val
 			}
 		}
 		if head_out.header_count >= MAX_HEADERS {
@@ -407,9 +412,10 @@ http3_decode_response :: proc "contextless" (stream: []u8, head_out: ^Http_Respo
 		copy(slot.name[:len(name)], name)
 		slot.name_len = u16(len(name))
 		copy(slot.value[:len(val)], val)
-		slot.value_len = u16(len(val))
+		slot.value_len         = u16(len(val))
 		head_out.header_count += 1
 	}
+
 	if !has_status {
 		return 0, .Invalid_Status_Code
 	}
@@ -418,6 +424,7 @@ http3_decode_response :: proc "contextless" (stream: []u8, head_out: ^Http_Respo
 	pos := hdr_frame.total_size
 	cumulative_data: u64 = 0
 	out_pos := 0
+
 	for pos < len(stream) {
 		f := http3_read_frame(stream[pos:]) or rf {
 			return 0, rf

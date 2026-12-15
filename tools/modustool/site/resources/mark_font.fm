@@ -121,37 +121,41 @@ mark_font_letter_cell_is_filled :: proc(letter, column, row: int) -> bool {
 // contour takes the one most to the right, and stays around its own cell.
 mark_font_letter_contours :: proc(letter: int) -> (contours: [][]Mark_Font_Point, ok: bool) {
 	edges := rt.arr_make(Mark_Font_Edge)
-	for row in 0 ..< mark.MODUS_NAME_ROWS {
-		for column in 0 ..< mark.NAME_LETTER_COLUMNS {
+
+	for row in 0..<mark.MODUS_NAME_ROWS {
+		for column in 0..<mark.NAME_LETTER_COLUMNS {
 			if !mark_font_letter_cell_is_filled(letter, column, row) {
 				continue
 			}
-			left := column
-			right := column + 1
-			top := mark.MODUS_NAME_ROWS - row
+			left   := column
+			right  := column + 1
+			top    := mark.MODUS_NAME_ROWS - row
 			bottom := top - 1
 			if !mark_font_letter_cell_is_filled(letter, column - 1, row) {
-				rt.arr_push(&edges, Mark_Font_Edge{from = {left, bottom}, to = {left, top}})
+				rt.arr_push(&edges, Mark_Font_Edge {from = {left, bottom}, to = {left, top}})
 			}
 			if !mark_font_letter_cell_is_filled(letter, column, row - 1) {
-				rt.arr_push(&edges, Mark_Font_Edge{from = {left, top}, to = {right, top}})
+				rt.arr_push(&edges, Mark_Font_Edge {from = {left, top}, to = {right, top}})
 			}
 			if !mark_font_letter_cell_is_filled(letter, column + 1, row) {
-				rt.arr_push(&edges, Mark_Font_Edge{from = {right, top}, to = {right, bottom}})
+				rt.arr_push(&edges, Mark_Font_Edge {from = {right, top}, to = {right, bottom}})
 			}
 			if !mark_font_letter_cell_is_filled(letter, column, row + 1) {
-				rt.arr_push(&edges, Mark_Font_Edge{from = {right, bottom}, to = {left, bottom}})
+				rt.arr_push(&edges, Mark_Font_Edge {from = {right, bottom}, to = {left, bottom}})
 			}
 		}
 	}
+
 	edge_slice := rt.arr_slice(&edges)
-	found := rt.arr_make([]Mark_Font_Point)
-	for first in 0 ..< len(edge_slice) {
+	found      := rt.arr_make([]Mark_Font_Point)
+
+	for first in 0..<len(edge_slice) {
 		if edge_slice[first].used {
 			continue
 		}
-		points := rt.arr_make(Mark_Font_Point)
+		points  := rt.arr_make(Mark_Font_Point)
 		current := first
+
 		for {
 			edge_slice[current].used = true
 			rt.arr_push(&points, edge_slice[current].from)
@@ -164,8 +168,10 @@ mark_font_letter_contours :: proc(letter: int) -> (contours: [][]Mark_Font_Point
 			}
 			current = next
 		}
+
 		rt.arr_push(&found, mark_font_corners(rt.arr_slice(&points)))
 	}
+
 	return rt.arr_slice(&found), true
 }
 
@@ -176,8 +182,9 @@ mark_font_letter_contours :: proc(letter: int) -> (contours: [][]Mark_Font_Point
 mark_font_next_edge :: proc(edges: []Mark_Font_Edge, arrival: int) -> int {
 	arrival_x := edges[arrival].to.x - edges[arrival].from.x
 	arrival_y := edges[arrival].to.y - edges[arrival].from.y
-	best := -1
+	best      := -1
 	best_turn := 0
+
 	for edge, index in edges {
 		if edge.used || !mark_font_point_equal(edge.from, edges[arrival].to) {
 			continue
@@ -185,10 +192,11 @@ mark_font_next_edge :: proc(edges: []Mark_Font_Edge, arrival: int) -> int {
 		// Under 0: a turn to the right; 0: straight on; over 0: to the left.
 		turn := arrival_x * (edge.to.y - edge.from.y) - arrival_y * (edge.to.x - edge.from.x)
 		if best < 0 || turn < best_turn {
-			best = index
+			best      = index
 			best_turn = turn
 		}
 	}
+
 	return best
 }
 
@@ -198,14 +206,16 @@ mark_font_next_edge :: proc(edges: []Mark_Font_Edge, arrival: int) -> int {
 @(private = "file")
 mark_font_corners :: proc(points: []Mark_Font_Point) -> []Mark_Font_Point {
 	corners := rt.arr_make(Mark_Font_Point)
-	count := len(points)
+	count   := len(points)
+
 	for point, index in points {
 		before := points[(index + count - 1) % count]
-		after := points[(index + 1) % count]
+		after  := points[(index + 1) % count]
 		if (point.x - before.x) * (after.y - point.y) - (point.y - before.y) * (after.x - point.x) != 0 {
 			rt.arr_push(&corners, point)
 		}
 	}
+
 	return rt.arr_slice(&corners)
 }
 
@@ -224,13 +234,15 @@ mark_font_glyph_contours :: proc(glyph: int) -> (contours: [][]Mark_Font_Point, 
 // letters only, so a text "Modus" in this font still shows the mark.
 mark_font_mappings :: proc() -> []Mark_Font_Mapping {
 	mappings := rt.arr_make(Mark_Font_Mapping)
-	rt.arr_push(&mappings, Mark_Font_Mapping{character = ' ', glyph = MARK_FONT_GLYPH_SPACE})
+	rt.arr_push(&mappings, Mark_Font_Mapping {character = ' ', glyph = MARK_FONT_GLYPH_SPACE})
 	letters := MARK_FONT_LETTERS
-	for index in 0 ..< len(letters) {
+
+	for index in 0..<len(letters) {
 		small := int(letters[index])
-		rt.arr_push(&mappings, Mark_Font_Mapping{character = small, glyph = MARK_FONT_GLYPH_FIRST_LETTER + index})
-		rt.arr_push(&mappings, Mark_Font_Mapping{character = small - 'a' + 'A', glyph = MARK_FONT_GLYPH_FIRST_LETTER + index})
+		rt.arr_push(&mappings, Mark_Font_Mapping {character = small, glyph = MARK_FONT_GLYPH_FIRST_LETTER + index})
+		rt.arr_push(&mappings, Mark_Font_Mapping {character = small - 'a' + 'A', glyph = MARK_FONT_GLYPH_FIRST_LETTER + index})
 	}
+
 	result := rt.arr_slice(&mappings)
 	if len(result) > 1 {
 		sort.in_place_merge_sort(result, mark_font_mapping_less)
@@ -254,21 +266,23 @@ mark_font_glyph_data :: proc(contours: [][]Mark_Font_Point) -> (data: []u8, box:
 		return nil, {}, 0
 	}
 	first_point := true
+
 	for contour in contours {
 		for point in contour {
 			x := point.x * MARK_FONT_UNITS_OF_A_CELL
 			y := point.y * MARK_FONT_UNITS_OF_A_CELL
 			if first_point {
-				box = {x, y, x, y}
+				box         = {x, y, x, y}
 				first_point = false
 			}
-			box.x_least = min(box.x_least, x)
-			box.y_least = min(box.y_least, y)
-			box.x_most = max(box.x_most, x)
-			box.y_most = max(box.y_most, y)
+			box.x_least  = min(box.x_least, x)
+			box.y_least  = min(box.y_least, y)
+			box.x_most   = max(box.x_most, x)
+			box.y_most   = max(box.y_most, y)
 			point_count += 1
 		}
 	}
+
 	bytes := rt.arr_make(u8)
 	append_units(&bytes, len(contours))
 	append_units(&bytes, box.x_least)
@@ -276,15 +290,20 @@ mark_font_glyph_data :: proc(contours: [][]Mark_Font_Point) -> (data: []u8, box:
 	append_units(&bytes, box.x_most)
 	append_units(&bytes, box.y_most)
 	last_point := -1
+
 	for contour in contours {
 		last_point += len(contour)
 		append_units(&bytes, last_point)
 	}
+
 	append_units(&bytes, 0)
-	for _ in 0 ..< point_count {
+
+	for _ in 0..<point_count {
 		rt.arr_push(&bytes, u8(MARK_FONT_FLAG_ON_CURVE))
 	}
+
 	before := 0
+
 	for contour in contours {
 		for point in contour {
 			x := point.x * MARK_FONT_UNITS_OF_A_CELL
@@ -292,7 +311,9 @@ mark_font_glyph_data :: proc(contours: [][]Mark_Font_Point) -> (data: []u8, box:
 			before = x
 		}
 	}
+
 	before = 0
+
 	for contour in contours {
 		for point in contour {
 			y := point.y * MARK_FONT_UNITS_OF_A_CELL
@@ -300,6 +321,7 @@ mark_font_glyph_data :: proc(contours: [][]Mark_Font_Point) -> (data: []u8, box:
 			before = y
 		}
 	}
+
 	return rt.arr_slice(&bytes), box, point_count
 }
 
@@ -312,14 +334,16 @@ MARK_FONT_FLAG_ON_CURVE :: 1
 mark_font_name_text :: proc(text: string) -> []u8 {
 	bytes := rt.arr_make(u8)
 	index := 0
+
 	for index < len(text) {
 		character, size := rt.utf8_decode(text[index:])
 		if size <= 0 {
 			size = 1
 		}
-		append_units(&bytes, character < 0x10000 ? int(character) : '?')
+		append_units(&bytes, character < 0x10000 ?int(character): '?')
 		index += size
 	}
+
 	return rt.arr_slice(&bytes)
 }
 
@@ -332,6 +356,7 @@ mark_font_copyright :: proc(license_text: string) -> string {
 			return trimmed
 		}
 	}
+
 	return ""
 }
 
@@ -352,7 +377,8 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 	most_points, most_contours := 0, 0
 	least_left, least_right, most_extent := 0, 0, 0
 	first_outline := true
-	for glyph in 0 ..< MARK_FONT_GLYPH_COUNT {
+
+	for glyph in 0..<MARK_FONT_GLYPH_COUNT {
 		contours := mark_font_glyph_contours(glyph) or_return
 		point_count: int
 		glyph_data[glyph], glyph_boxes[glyph], point_count = mark_font_glyph_data(contours)
@@ -361,22 +387,23 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 		}
 		box := glyph_boxes[glyph]
 		if first_outline {
-			font_box = box
-			least_left = box.x_least
-			least_right = MARK_FONT_ADVANCE - box.x_most
-			most_extent = box.x_most
+			font_box      = box
+			least_left    = box.x_least
+			least_right   = MARK_FONT_ADVANCE - box.x_most
+			most_extent   = box.x_most
 			first_outline = false
 		}
 		font_box.x_least = min(font_box.x_least, box.x_least)
 		font_box.y_least = min(font_box.y_least, box.y_least)
-		font_box.x_most = max(font_box.x_most, box.x_most)
-		font_box.y_most = max(font_box.y_most, box.y_most)
-		least_left = min(least_left, box.x_least)
-		least_right = min(least_right, MARK_FONT_ADVANCE - box.x_most)
-		most_extent = max(most_extent, box.x_most)
-		most_points = max(most_points, point_count)
-		most_contours = max(most_contours, len(contours))
+		font_box.x_most  = max(font_box.x_most, box.x_most)
+		font_box.y_most  = max(font_box.y_most, box.y_most)
+		least_left       = min(least_left, box.x_least)
+		least_right      = min(least_right, MARK_FONT_ADVANCE - box.x_most)
+		most_extent      = max(most_extent, box.x_most)
+		most_points      = max(most_points, point_count)
+		most_contours    = max(most_contours, len(contours))
 	}
+
 	if first_outline {
 		return nil, false // No letter has a filled cell.
 	}
@@ -386,15 +413,18 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 	// offset of each record in `glyf`, and the end of the last one, each as
 	// half its value in 16 bits (the short form). A glyph with no record has
 	// the offset of the next one.
-	glyphs := rt.arr_make(u8)
+	glyphs    := rt.arr_make(u8)
 	locations := rt.arr_make(u8)
-	for glyph in 0 ..< MARK_FONT_GLYPH_COUNT {
+
+	for glyph in 0..<MARK_FONT_GLYPH_COUNT {
 		append_units(&locations, glyphs.count / 2)
 		rt.arr_push_slice(&glyphs, glyph_data[glyph])
+
 		for glyphs.count % 4 != 0 {
 			rt.arr_push(&glyphs, u8(0))
 		}
 	}
+
 	append_units(&locations, glyphs.count / 2)
 
 	// `head`: the font as a whole.
@@ -406,9 +436,11 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 	append_u32(&head, 0x5F0F3CF5)
 	append_units(&head, 0x000B)
 	append_units(&head, MARK_FONT_UNITS_OF_THE_EM)
-	for _ in 0 ..< 4 {
+
+	for _ in 0..<4 {
 		append_u32(&head, 0) // Created and modified: 64 bits each.
 	}
+
 	append_units(&head, font_box.x_least)
 	append_units(&head, font_box.y_least)
 	append_units(&head, font_box.x_most)
@@ -433,15 +465,18 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 	append_units(&horizontal_header, 1)
 	append_units(&horizontal_header, 0)
 	append_units(&horizontal_header, 0)
-	for _ in 0 ..< 4 {
+
+	for _ in 0..<4 {
 		append_units(&horizontal_header, 0)
 	}
+
 	append_units(&horizontal_header, 0)
 	append_units(&horizontal_header, MARK_FONT_GLYPH_COUNT)
 
 	// `hmtx`: for each glyph, its advance and the space at its left.
 	horizontal_metrics := rt.arr_make(u8)
-	for glyph in 0 ..< MARK_FONT_GLYPH_COUNT {
+
+	for glyph in 0..<MARK_FONT_GLYPH_COUNT {
 		append_units(&horizontal_metrics, MARK_FONT_ADVANCE)
 		append_units(&horizontal_metrics, glyph_boxes[glyph].x_least)
 	}
@@ -455,7 +490,8 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 	append_units(&maximum_profile, 0)
 	append_units(&maximum_profile, 0)
 	append_units(&maximum_profile, 2)
-	for _ in 0 ..< 8 {
+
+	for _ in 0..<8 {
 		append_units(&maximum_profile, 0)
 	}
 
@@ -477,9 +513,11 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 	append_units(&system_metrics, MARK_FONT_UNITS_OF_A_CELL)
 	append_units(&system_metrics, 3 * MARK_FONT_UNITS_OF_A_CELL)
 	append_units(&system_metrics, 0)
-	for _ in 0 ..< 10 {
+
+	for _ in 0..<10 {
 		rt.arr_push(&system_metrics, u8(0))
 	}
+
 	append_u32(&system_metrics, 1)
 	append_u32(&system_metrics, 0)
 	append_u32(&system_metrics, 0)
@@ -507,10 +545,12 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 	// `cmap`: from a character to its glyph.
 	segment_count := len(mappings) + 1
 	largest_power, exponent := 1, 0
+
 	for largest_power * 2 <= segment_count {
 		largest_power *= 2
-		exponent += 1
+		exponent      += 1
 	}
+
 	character_map := rt.arr_make(u8)
 	append_units(&character_map, 0)
 	append_units(&character_map, 1)
@@ -524,20 +564,27 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 	append_units(&character_map, 2 * largest_power)
 	append_units(&character_map, exponent)
 	append_units(&character_map, 2 * segment_count - 2 * largest_power)
+
 	for mapping in mappings {
 		append_units(&character_map, mapping.character)
 	}
+
 	append_units(&character_map, 0xFFFF)
 	append_units(&character_map, 0) // A reserved word between the two lists.
+
 	for mapping in mappings {
 		append_units(&character_map, mapping.character)
 	}
+
 	append_units(&character_map, 0xFFFF)
+
 	for mapping in mappings {
 		append_units(&character_map, mapping.glyph - mapping.character)
 	}
+
 	append_units(&character_map, 1)
-	for _ in 0 ..< segment_count {
+
+	for _ in 0..<segment_count {
 		append_units(&character_map, 0)
 	}
 
@@ -558,6 +605,7 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 	append_units(&name_table, 0)
 	append_units(&name_table, len(names))
 	append_units(&name_table, 6 + 12 * len(names))
+
 	for name in names {
 		text := mark_font_name_text(name.text)
 		append_units(&name_table, 3)
@@ -568,6 +616,7 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 		append_units(&name_table, name_texts.count)
 		rt.arr_push_slice(&name_texts, text)
 	}
+
 	if name_texts.count > 0xFFFF {
 		return nil, false // The license is longer than the table can say.
 	}
@@ -580,7 +629,8 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 	append_units(&printer_table, -MARK_FONT_DESCENT / 2)
 	append_units(&printer_table, MARK_FONT_UNITS_OF_A_CELL)
 	append_u32(&printer_table, 1)
-	for _ in 0 ..< 4 {
+
+	for _ in 0..<4 {
 		append_u32(&printer_table, 0)
 	}
 
@@ -607,7 +657,7 @@ mark_font_build :: proc(license_text: string) -> (file: []u8, ok: bool) {
 // serves.
 mark_font_of_the_repository :: proc() -> (file: []u8, ok: bool) {
 	license_text := foundation.read_file(MARK_FONT_LICENSE_FILE) or_return
-	file, ok = mark_font_build(transmute(string)license_text)
+	file, ok      = mark_font_build(transmute(string) license_text)
 	if !ok {
 		rt.err_str("modustool: cannot build the font of the name of the mark from the letters of " + MARK_SOURCE_FOLDER + "\n")
 	}

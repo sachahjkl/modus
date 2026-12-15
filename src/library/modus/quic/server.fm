@@ -66,24 +66,24 @@
 // each one. A limit of records is a count; a budget of work is a pair, a rate
 // in each second and a depth (`Work_Bucket`).
 Server_Limits :: struct {
-	connections_per_remote_address:  int, // The most records that one remote address holds, on all its ports: one host cannot take the whole table.
-	handshakes_per_remote_address:   int, // The most records in the handshake that one remote address holds: a host that starts handshakes and never ends them holds this many records, each until its handshake deadline.
-	handshakes_at_once:              int, // The most records in the handshake, for all remotes: the other records stay for connections that completed.
+	connections_per_remote_address: int, // The most records that one remote address holds, on all its ports: one host cannot take the whole table.
+	handshakes_per_remote_address:  int, // The most records in the handshake that one remote address holds: a host that starts handshakes and never ends them holds this many records, each until its handshake deadline.
+	handshakes_at_once: int, // The most records in the handshake, for all remotes: the other records stay for connections that completed.
 	version_negotiations_per_second: int, // The most Version Negotiation packets that the server writes in one second of the clock: the others are dropped and counted.
 	// The budgets of work: each one a rate in each second and a depth, the
 	// most units that a burst takes at once (server_budgets.odin).
-	retries_per_second:                    int, // The rate of the budget of Retries: the Retry packets that the server writes in each second, for Initial packets with no token.
-	retries_depth:                         int, // The depth of the budget of Retries: the most Retries of one burst.
-	token_checks_per_second:               int, // The rate of the budget of token checks: the Retry tokens that the server opens in each second.
-	token_checks_depth:                    int, // The depth of the budget of token checks.
-	initial_checks_per_second:             int, // The rate of the shared budget of Initial checks: the Initial packets with a valid token that the server opens in each second, for all addresses.
-	initial_checks_depth:                  int, // The depth of the shared budget of Initial checks.
+	retries_per_second: int, // The rate of the budget of Retries: the Retry packets that the server writes in each second, for Initial packets with no token.
+	retries_depth:      int, // The depth of the budget of Retries: the most Retries of one burst.
+	token_checks_per_second:   int, // The rate of the budget of token checks: the Retry tokens that the server opens in each second.
+	token_checks_depth:        int, // The depth of the budget of token checks.
+	initial_checks_per_second: int, // The rate of the shared budget of Initial checks: the Initial packets with a valid token that the server opens in each second, for all addresses.
+	initial_checks_depth:      int, // The depth of the shared budget of Initial checks.
 	initial_checks_per_address_per_second: int, // The rate of the budget of Initial checks of one address whose token opened (`SERVER_ADDRESS_BUDGETS`): it is taken before the shared budget.
 	initial_checks_per_address_depth:      int, // The depth of the budget of Initial checks of one address: the Initial packets that a new client can have opened at once.
 	source_range_attempts_per_second:      int, // The rate of the admission budget of a source range: new-connection Initial attempts admitted per second for one range.
-	source_range_burst:                    int, // The burst depth of the admission budget of a source range.
-	handshakes_per_source_range:           int, // The most records in the handshake that one source range holds at once.
-	source_range_prefix_length:            u8, // The bits of an address that name its source range: 24, an IPv4 /24, by default (SOURCE_RANGE_PREFIX_LENGTH).
+	source_range_burst: int, // The burst depth of the admission budget of a source range.
+	handshakes_per_source_range: int, // The most records in the handshake that one source range holds at once.
+	source_range_prefix_length:  u8, // The bits of an address that name its source range: 24, an IPv4 /24, by default (SOURCE_RANGE_PREFIX_LENGTH).
 }
 
 // The limits of quic_echo, and of the tests: a table of 16 records. The
@@ -110,22 +110,22 @@ Server_Limits :: struct {
 // half of the shared budget, which keeps the other half for addresses
 // that the table refuses or that come back.
 SERVER_LIMITS_DEFAULT :: Server_Limits {
-	connections_per_remote_address        = 8,
-	handshakes_per_remote_address         = 2,
-	handshakes_at_once                    = 8,
-	version_negotiations_per_second       = 16,
-	retries_per_second                    = 20_000,
-	retries_depth                         = 2000,
-	token_checks_per_second               = 30_000,
-	token_checks_depth                    = 3000,
-	initial_checks_per_second             = 2000,
-	initial_checks_depth                  = 200,
+	connections_per_remote_address = 8,
+	handshakes_per_remote_address  = 2,
+	handshakes_at_once = 8,
+	version_negotiations_per_second = 16,
+	retries_per_second = 20_000,
+	retries_depth      = 2000,
+	token_checks_per_second   = 30_000,
+	token_checks_depth        = 3000,
+	initial_checks_per_second = 2000,
+	initial_checks_depth      = 200,
 	initial_checks_per_address_per_second = 1,
 	initial_checks_per_address_depth      = 4,
 	source_range_attempts_per_second      = 32,
-	source_range_burst                    = 64,
-	handshakes_per_source_range           = 4,
-	source_range_prefix_length            = SOURCE_RANGE_PREFIX_LENGTH,
+	source_range_burst = 64,
+	handshakes_per_source_range = 4,
+	source_range_prefix_length  = SOURCE_RANGE_PREFIX_LENGTH,
 }
 
 // server_limits_of_one_address gives the limits of a server whose listen
@@ -141,11 +141,11 @@ SERVER_LIMITS_DEFAULT :: Server_Limits {
 server_limits_of_one_address :: proc "contextless" (capacity: int) -> Server_Limits {
 	limits := SERVER_LIMITS_DEFAULT
 	limits.connections_per_remote_address = capacity
-	limits.handshakes_per_remote_address = capacity
+	limits.handshakes_per_remote_address  = capacity
 	limits.handshakes_at_once = capacity
 	limits.handshakes_per_source_range = capacity
 	// Each client can lose an Initial and send it again.
-	limits.initial_checks_per_address_depth = 2 * capacity
+	limits.initial_checks_per_address_depth      = 2 * capacity
 	limits.initial_checks_per_address_per_second = capacity
 	limits.source_range_burst = max(SERVER_LIMITS_DEFAULT.source_range_burst, 2 * capacity)
 	limits.source_range_attempts_per_second = max(SERVER_LIMITS_DEFAULT.source_range_attempts_per_second, capacity)
@@ -188,33 +188,33 @@ Server_Record :: struct {
 // Each counter only grows, from `server_init`. A process logs them or shows
 // them, and a test reads them to prove which rule dropped a datagram.
 Server_Counters :: struct {
-	accepted:                     u64, // Records taken: an Initial with a valid token that passed each limit and opened.
-	ended:                        u64, // Records freed by `server_sweep`.
-	datagrams:                    u64, // Datagrams given to `server_datagram_receive`, of every kind.
-	unreadable:                   u64, // Datagrams over `DATAGRAM_LIMIT`, or whose first header does not read.
-	retries:                      u64, // Retry packets written: Initials with no token, within the budget of Retries.
-	tokens_refused:               u64, // Tokens that do not open for their remote, or that name another identifier than the one that the Initial uses.
-	tokens_expired:               u64, // Tokens older than their lifetime, or of a time to come.
-	not_authentic:                u64, // Initials with a valid token that do not open with the Initial keys of their identifier.
-	too_small:                    u64, // Initials of an unknown identifier in a datagram under 1200 bytes or with an identifier under 8 bytes, and long headers of another version in a datagram under 1200 bytes: no answer.
+	accepted:   u64, // Records taken: an Initial with a valid token that passed each limit and opened.
+	ended:      u64, // Records freed by `server_sweep`.
+	datagrams:  u64, // Datagrams given to `server_datagram_receive`, of every kind.
+	unreadable: u64, // Datagrams over `DATAGRAM_LIMIT`, or whose first header does not read.
+	retries:    u64, // Retry packets written: Initials with no token, within the budget of Retries.
+	tokens_refused: u64, // Tokens that do not open for their remote, or that name another identifier than the one that the Initial uses.
+	tokens_expired: u64, // Tokens older than their lifetime, or of a time to come.
+	not_authentic:  u64, // Initials with a valid token that do not open with the Initial keys of their identifier.
+	too_small:      u64, // Initials of an unknown identifier in a datagram under 1200 bytes or with an identifier under 8 bytes, and long headers of another version in a datagram under 1200 bytes: no answer.
 	// The Initials refused by a limit: each datagram counts, so a client
 	// that waits for its turn counts again at each try.
-	refused_remote_limit:         u64, // Initials refused because their remote address holds its most records, or its most records in the handshake.
-	refused_handshake_limit:      u64, // Initials refused because `handshakes_at_once` records are in the handshake.
-	refused_full:                 u64, // Initials refused because no record is free.
-	over_budget:                  u64, // Datagrams of unknown identifiers dropped over a shared budget (Retries, token checks, Initial checks), before any cryptography.
-	over_address_budget:            u64, // Initials with a valid token dropped over the budget of Initial checks of their address, before the Initial is opened.
-	address_table_full:             u64, // Initials with a valid token of a new address, dropped because no place of the table of address budgets was free or full again.
-	over_source_budget:             u64, // Initials dropped because their source range spent its admission budget or carried a backwards timestamp.
+	refused_remote_limit:    u64, // Initials refused because their remote address holds its most records, or its most records in the handshake.
+	refused_handshake_limit: u64, // Initials refused because `handshakes_at_once` records are in the handshake.
+	refused_full:        u64, // Initials refused because no record is free.
+	over_budget:         u64, // Datagrams of unknown identifiers dropped over a shared budget (Retries, token checks, Initial checks), before any cryptography.
+	over_address_budget: u64, // Initials with a valid token dropped over the budget of Initial checks of their address, before the Initial is opened.
+	address_table_full:  u64, // Initials with a valid token of a new address, dropped because no place of the table of address budgets was free or full again.
+	over_source_budget:  u64, // Initials dropped because their source range spent its admission budget or carried a backwards timestamp.
 	refused_source_handshake_limit: u64, // Initials refused because their source range holds its most records in the handshake.
-	source_table_full:              u64, // Initials of a new source range that no slot of the table of source ranges could take: the shared budgets alone admitted them.
-	tokens_used_again:            u64, // A valid token whose record was taken before.
-	used_tokens_forgotten:        u64, // A used token that the full table forgot before it expired: it can take a record again.
-	other_remote:                 u64, // A known identifier from another remote.
-	no_connection:                u64, // A packet that is not an Initial, for no record.
-	version_negotiations:         u64, // Version Negotiation packets written.
+	source_table_full:     u64, // Initials of a new source range that no slot of the table of source ranges could take: the shared budgets alone admitted them.
+	tokens_used_again:     u64, // A valid token whose record was taken before.
+	used_tokens_forgotten: u64, // A used token that the full table forgot before it expired: it can take a record again.
+	other_remote:         u64, // A known identifier from another remote.
+	no_connection:        u64, // A packet that is not an Initial, for no record.
+	version_negotiations: u64, // Version Negotiation packets written.
 	version_negotiations_dropped: u64, // Long headers of another version that got no answer: over the count of the second.
-	authenticity_checks:          u64, // Initials opened on a copy: the most costly work of a new connection, about 11 exports of the cryptography module each.
+	authenticity_checks: u64, // Initials opened on a copy: the most costly work of a new connection, about 11 exports of the cryptography module each.
 }
 
 // What one datagram asks of the caller: the result of
@@ -237,8 +237,8 @@ Server_Counters :: struct {
 // }
 // ```
 Server_Outcome :: struct {
-	record:          int, // The place of the record that took the datagram: an existing connection, or a record that a new client just took. -1: no record took it.
-	answer_length:   int, // The bytes of a Retry or of a Version Negotiation packet that the server wrote in the answer buffer, for the remote of the datagram. 0: no answer.
+	record:        int, // The place of the record that took the datagram: an existing connection, or a record that a new client just took. -1: no record took it.
+	answer_length: int, // The bytes of a Retry or of a Version Negotiation packet that the server wrote in the answer buffer, for the remote of the datagram. 0: no answer.
 	validate_remote: bool, // The remote proved its address: the caller marks it validated at the network service, before it sends the datagrams of the record, and gives the result to `server_validation_confirmed`. It is asked again at each datagram of the record until a result confirms it.
 	release_remote:  bool, // The server keeps nothing of this remote: the caller releases it at the network service, after it sent the answer, so that a flood does not fill the admitted remotes.
 }
@@ -261,16 +261,16 @@ Server_Work :: enum u8 {
 // time. A caller reads `connections`, `records` and `counters`, and writes no
 // field.
 Server :: struct {
-	connections:        []Connection, // The connection records: memory of the caller, a mapping, never a stack. The connection at a place belongs to the server record at the same place.
-	records:            []Server_Record, // The server records, one for each connection record: memory of the caller.
-	streams:            []Stream, // The stream records of every connection: memory of the caller, `streams_per_connection` for each connection, in the order of the connections.
+	connections: []Connection, // The connection records: memory of the caller, a mapping, never a stack. The connection at a place belongs to the server record at the same place.
+	records:     []Server_Record, // The server records, one for each connection record: memory of the caller.
+	streams:     []Stream, // The stream records of every connection: memory of the caller, `streams_per_connection` for each connection, in the order of the connections.
 	streams_per_connection: int, // The stream records of one connection: the streams that one client has open at one time.
-	configuration:      Connection_Configuration, // The configuration of each connection, with the role of a server: it holds the private key of the server for the life of the server.
-	cryptography:       ^Cryptography, // The cryptography module of the process: each connection uses it too.
-	generator:          ^random.Generator, // The random generator of the thread: the key of the tokens, the identifier of each Retry and the identifiers of the connections come from it.
-	limits:             Server_Limits, // The limits and the budgets that `server_init` got.
-	counters:           Server_Counters, // What the server counted since `server_init`.
-	send_next:          int, // The place of the record that sends first at the next call of `server_datagram_send`: each record gets its turn.
+	configuration: Connection_Configuration, // The configuration of each connection, with the role of a server: it holds the private key of the server for the life of the server.
+	cryptography:  ^Cryptography, // The cryptography module of the process: each connection uses it too.
+	generator:     ^random.Generator, // The random generator of the thread: the key of the tokens, the identifier of each Retry and the identifiers of the connections come from it.
+	limits:        Server_Limits, // The limits and the budgets that `server_init` got.
+	counters:      Server_Counters, // What the server counted since `server_init`.
+	send_next:     int, // The place of the record that sends first at the next call of `server_datagram_send`: each record gets its turn.
 	next_generation:    u64, // The generation of the record taken last: the next one gets this value plus 1.
 	negotiation_second: u64, // The second of the clock in which the last Version Negotiation packet was asked for.
 	negotiation_count:  int, // The Version Negotiation packets written in that second.
@@ -278,10 +278,10 @@ Server :: struct {
 	source_budgets:     Source_Budget_Table, // The admission budgets of the source ranges for new-connection Initial packets.
 	address_budgets:    [SERVER_ADDRESS_BUDGETS]Server_Address_Budget, // The table of address budgets: the Initial checks of each address whose token opened.
 	used_tokens:        [SERVER_USED_TOKENS]Server_Used_Token, // The Retry tokens that took a record, kept for their lifetime: each token takes a record once.
-	retry_key:          [RETRY_TOKEN_KEY_SIZE]u8, // The key that seals the Retry tokens, made at `server_init` from the generator: the tokens of another start of the server do not open.
-	token_counter:      u64, // The count of tokens made: the nonce of each token, never used two times with one key.
-	datagram_copy:      [DATAGRAM_LIMIT]u8, // Private memory: the copy of the datagram, on which each decision is taken. The record that takes the datagram opens these same bytes.
-	authenticity_copy:  [DATAGRAM_LIMIT]u8, // Private memory: a second copy, which the check of an Initial changes when it removes the header protection, so that `datagram_copy` stays as it came.
+	retry_key:         [RETRY_TOKEN_KEY_SIZE]u8, // The key that seals the Retry tokens, made at `server_init` from the generator: the tokens of another start of the server do not open.
+	token_counter:     u64, // The count of tokens made: the nonce of each token, never used two times with one key.
+	datagram_copy:     [DATAGRAM_LIMIT]u8, // Private memory: the copy of the datagram, on which each decision is taken. The record that takes the datagram opens these same bytes.
+	authenticity_copy: [DATAGRAM_LIMIT]u8, // Private memory: a second copy, which the check of an Initial changes when it removes the header protection, so that `datagram_copy` stays as it came.
 }
 
 // server_init prepares a server over the memory of the caller, and makes the
@@ -358,22 +358,24 @@ server_init :: proc "contextless" (server: ^Server, connections: []Connection, r
 	if !connection_seed_strength_check(configuration, 5, error) {
 		return false
 	}
-	server.connections = connections
-	server.records = records
+	server.connections   = connections
+	server.records       = records
 	server.configuration = configuration^
 	server.configuration.tls.role = .Server
-	server.cryptography = cryptography
-	server.generator = generator
-	server.limits = limits
-	server.counters = {}
+	server.cryptography  = cryptography
+	server.generator     = generator
+	server.limits        = limits
+	server.counters      = {}
 	server.token_counter = 0
-	server.work_buckets = {}
+	server.work_buckets  = {}
 	source_budget_table_init(&server.source_budgets)
 	server.address_budgets = {}
-	server.used_tokens = {}
+	server.used_tokens     = {}
+
 	for &record in records {
 		record = {}
 	}
+
 	return random.fill_for_a_key(generator, server.retry_key[:], configuration.tls.least_seed_strength, error)
 }
 
@@ -412,26 +414,29 @@ server_batch_order :: proc "contextless" (server: ^Server, batch: []Server_Datag
 	// The known datagrams fill order from its front, the others from its
 	// back; the back part is then turned round, to the order of arrival.
 	front, back := 0, count
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		item := batch[index]
 		error: errors.Error_Record
 		header: Packet_Header
 		known := false
 		if len(item.bytes) <= DATAGRAM_LIMIT && header_read(item.bytes, 0, CONNECTION_ID_SIZE, &header, &error) {
 			record, _ := server_record_of(server, &header, item.remote)
-			known = record >= 0
+			known      = record >= 0
 		}
 		if known {
 			order[front] = index
-			front += 1
+			front       += 1
 		} else {
-			back -= 1
+			back       -= 1
 			order[back] = index
 		}
 	}
+
 	for left, right := front, count - 1; left < right; left, right = left + 1, right - 1 {
 		order[left], order[right] = order[right], order[left]
 	}
+
 	return count
 }
 
@@ -457,6 +462,7 @@ server_validation_confirmed :: proc "contextless" (server: ^Server, place: int, 
 	if !record.in_use || record.generation != generation {
 		return
 	}
+
 	for &other in server.records {
 		if other.in_use && other.remote == record.remote {
 			other.validation_confirmed = true
@@ -503,13 +509,13 @@ server_datagram_receive :: proc "contextless" (server: ^Server, received: []u8, 
 	// and the record opens the same bytes.
 	datagram := datagram_take(received, server.datagram_copy[:], &error) or {
 		server.counters.unreadable += 1
-		outcome.release_remote = !server_remote_has_record(server, remote)
+		outcome.release_remote      = !server_remote_has_record(server, remote)
 		return
 	}
 	header: Packet_Header
 	if !header_read(datagram, 0, CONNECTION_ID_SIZE, &header, &error) {
 		server.counters.unreadable += 1
-		outcome.release_remote = !server_remote_has_record(server, remote)
+		outcome.release_remote      = !server_remote_has_record(server, remote)
 		return
 	}
 	index, other_remote := server_record_of(server, &header, remote)
@@ -533,7 +539,7 @@ server_datagram_receive :: proc "contextless" (server: ^Server, received: []u8, 
 		if index >= 0 {
 			outcome.record = index
 			outcome.validate_remote = true
-			outcome.release_remote = false
+			outcome.release_remote  = false
 		}
 	case:
 		server.counters.no_connection += 1
@@ -554,12 +560,13 @@ server_datagram_receive :: proc "contextless" (server: ^Server, received: []u8, 
 @(private)
 server_record_of :: proc "contextless" (server: ^Server, header: ^Packet_Header, remote: Remote) -> (index: int, other_remote: bool) {
 	destination := connection_identifier_bytes(&header.destination_connection_id)
+
 	for &record, place in server.records {
 		if !record.in_use {
 			continue
 		}
 		connection := &server.connections[place]
-		ours := bytes_equal(destination, connection.local_connection_id[:])
+		ours       := bytes_equal(destination, connection.local_connection_id[:])
 		if !ours && header.type == .Initial {
 			ours = header.destination_connection_id == connection.original_destination_connection_id
 		}
@@ -571,6 +578,7 @@ server_record_of :: proc "contextless" (server: ^Server, header: ^Packet_Header,
 		}
 		return place, false
 	}
+
 	return -1, false
 }
 
@@ -584,6 +592,7 @@ server_remote_has_record :: proc "contextless" (server: ^Server, remote: Remote)
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -646,12 +655,14 @@ server_work_take :: proc "contextless" (server: ^Server, work: Server_Work, now:
 server_source_range_handshakes :: proc "contextless" (server: ^Server, address: u32) -> int {
 	length := server.limits.source_range_prefix_length
 	prefix := source_range_prefix(address, length)
-	count := 0
+	count  := 0
+
 	for record, place in server.records {
 		if record.in_use && server.connections[place].state == .Handshake && source_range_prefix(record.remote.address, length) == prefix {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -662,10 +673,10 @@ server_new_connection :: proc "contextless" (server: ^Server, datagram: []u8, he
 		return -1, 0
 	}
 	source_limits := Source_Budget_Limits {
-		attempts_per_second     = server.limits.source_range_attempts_per_second,
-		burst                   = server.limits.source_range_burst,
+		attempts_per_second = server.limits.source_range_attempts_per_second,
+		burst = server.limits.source_range_burst,
 		active_handshakes_limit = server.limits.handshakes_per_source_range,
-		prefix_length           = server.limits.source_range_prefix_length,
+		prefix_length = server.limits.source_range_prefix_length,
 	}
 	switch source_budget_take(&server.source_budgets, remote.address, source_limits, now, server_source_range_handshakes(server, remote.address)) {
 	case .Admitted:
@@ -709,6 +720,7 @@ server_new_connection :: proc "contextless" (server: ^Server, datagram: []u8, he
 	}
 	of_address, handshakes_of_address, handshakes := 0, 0, 0
 	free := -1
+
 	for record, place in server.records {
 		if !record.in_use {
 			if free < 0 {
@@ -727,6 +739,7 @@ server_new_connection :: proc "contextless" (server: ^Server, datagram: []u8, he
 			}
 		}
 	}
+
 	switch {
 	case of_address >= server.limits.connections_per_remote_address, handshakes_of_address >= server.limits.handshakes_per_remote_address:
 		server.counters.refused_remote_limit += 1
@@ -754,7 +767,7 @@ server_new_connection :: proc "contextless" (server: ^Server, datagram: []u8, he
 		server.counters.not_authentic += 1
 		return -1, 0
 	}
-	connection := &server.connections[free]
+	connection       := &server.connections[free]
 	streams_of_place := server.streams[free * server.streams_per_connection:][:server.streams_per_connection]
 	if !connection_start_server(connection, streams_of_place, &server.configuration, server.cryptography, server.generator, now, &error) {
 		return -1, 0
@@ -774,7 +787,7 @@ server_new_connection :: proc "contextless" (server: ^Server, datagram: []u8, he
 		return -1, 0
 	}
 	server.next_generation += 1
-	server.records[free] = {in_use = true, remote = remote, started_at = now, generation = server.next_generation}
+	server.records[free]    = {in_use = true, remote = remote, started_at = now, generation = server.next_generation}
 	server_token_mark_used(server, facts.counter, facts.issued_at, now)
 	server.counters.accepted += 1
 	return free, 0
@@ -797,7 +810,7 @@ server_retry :: proc "contextless" (server: ^Server, header: ^Packet_Header, rem
 		return 0
 	}
 	error: errors.Error_Record
-	facts := Retry_Token_Facts{issued_at = now}
+	facts := Retry_Token_Facts {issued_at = now}
 	facts.original_destination_connection_id = header.destination_connection_id
 	if !random.fill_for_a_key(server.generator, facts.retry_source_connection_id[:], server.configuration.tls.least_seed_strength, &error) {
 		return 0
@@ -871,22 +884,22 @@ server_version_negotiation :: proc "contextless" (server: ^Server, datagram: []u
 		return 0
 	}
 	destination := connection_identifier_bytes(&header.source_connection_id)
-	source := connection_identifier_bytes(&header.destination_connection_id)
-	length := 1 + 4 + 1 + len(destination) + 1 + len(source) + 4
+	source      := connection_identifier_bytes(&header.destination_connection_id)
+	length      := 1 + 4 + 1 + len(destination) + 1 + len(source) + 4
 	if len(answer) < length {
 		return 0
 	}
-	at := 0
+	at        := 0
 	answer[at] = LONG_HEADER_FORM // The other bits have no meaning in this packet.
-	at += 1
+	at        += 1
 	answer[at], answer[at + 1], answer[at + 2], answer[at + 3] = 0, 0, 0, 0 // The version 0.
-	at += 4
+	at        += 4
 	answer[at] = u8(len(destination))
-	at += 1
-	at += copy(answer[at:], destination)
+	at        += 1
+	at        += copy(answer[at:], destination)
 	answer[at] = u8(len(source))
-	at += 1
-	at += copy(answer[at:], source)
+	at        += 1
+	at        += copy(answer[at:], source)
 	answer[at], answer[at + 1], answer[at + 2], answer[at + 3] = 0, 0, 0, 1 // The one version that this library speaks.
 	server.negotiation_count += 1
 	server.counters.version_negotiations += 1
@@ -907,7 +920,8 @@ server_version_negotiation :: proc "contextless" (server: ^Server, datagram: []u
 // it gives 0.
 server_datagram_send :: proc "contextless" (server: ^Server, buffer: []u8, now: u64) -> (length: int, remote: Remote) {
 	count := len(server.records)
-	for step in 0 ..< count {
+
+	for step in 0..<count {
 		place := (server.send_next + step) % count
 		if !server.records[place].in_use {
 			continue
@@ -918,6 +932,7 @@ server_datagram_send :: proc "contextless" (server: ^Server, buffer: []u8, now: 
 			return length, server.records[place].remote
 		}
 	}
+
 	return 0, {}
 }
 
@@ -926,11 +941,13 @@ server_datagram_send :: proc "contextless" (server: ^Server, buffer: []u8, now: 
 // calls `server_time_passes`. `NO_DEADLINE` when no record has a timer.
 server_deadline :: proc "contextless" (server: ^Server) -> u64 {
 	deadline := NO_DEADLINE
+
 	for record, place in server.records {
 		if record.in_use {
 			deadline = min(deadline, connection_deadline(&server.connections[place]))
 		}
 	}
+
 	return deadline
 }
 
@@ -965,6 +982,7 @@ server_time_passes :: proc "contextless" (server: ^Server, now: u64) {
 // its counts) before this call: after it the place can go to a new client.
 server_sweep :: proc "contextless" (server: ^Server, released: []Remote) -> int {
 	count := 0
+
 	for &record, place in server.records {
 		if !record.in_use || server.connections[place].state != .Closed {
 			continue
@@ -982,6 +1000,7 @@ server_sweep :: proc "contextless" (server: ^Server, released: []Remote) -> int 
 		}
 		server.counters.ended += 1
 	}
+
 	return count
 }
 
@@ -989,10 +1008,12 @@ server_sweep :: proc "contextless" (server: ^Server, released: []Remote) -> int 
 // server holds now, in any state until `server_sweep` frees them.
 server_connections_in_use :: proc "contextless" (server: ^Server) -> int {
 	count := 0
+
 	for record in server.records {
 		if record.in_use {
 			count += 1
 		}
 	}
+
 	return count
 }

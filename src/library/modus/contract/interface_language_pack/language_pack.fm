@@ -36,18 +36,18 @@ Script_Code :: enum u8 {
 
 // Closed refusal reasons for pack manifest encoding, validation, and fetch planning.
 Pack_Manifest_Refusal :: enum u8 {
-	None                = 0,
-	Buffer_Too_Small    = 1,
-	Bad_Magic           = 2,
+	None = 0,
+	Buffer_Too_Small = 1,
+	Bad_Magic        = 2,
 	Unsupported_Version = 3,
-	Bad_Length          = 4,
-	Too_Many_Entries    = 5,
-	Invalid_Tag         = 6,
-	Unknown_Enum_Word   = 7,
-	Zero_Hash           = 8,
-	Zero_Byte_Size      = 9,
-	Duplicate_Entry     = 10,
-	Entry_Not_Found     = 11,
+	Bad_Length        = 4,
+	Too_Many_Entries  = 5,
+	Invalid_Tag       = 6,
+	Unknown_Enum_Word = 7,
+	Zero_Hash         = 8,
+	Zero_Byte_Size    = 9,
+	Duplicate_Entry   = 10,
+	Entry_Not_Found   = 11,
 }
 
 script_code_of_word :: proc "contextless" (word: u64) -> (code: Script_Code, ok: bool) {
@@ -57,18 +57,20 @@ script_code_of_word :: proc "contextless" (word: u64) -> (code: Script_Code, ok:
 @(private = "file")
 hash_is_zero :: proc "contextless" (hash: blake3.Hash) -> bool {
 	acc := u8(0)
+
 	for b in hash {
 		acc |= b
 	}
+
 	return acc == 0
 }
 
 // One content-addressed language pack entry inside Language_Pack_Manifest.
 Language_Pack_Entry :: struct {
-	tag:        Cldr_Language_Tag, // 36 bytes
-	reserved:   u32,               // 4 bytes (must be 0)
-	object_hash: blake3.Hash,      // 32 bytes (BLAKE3 in object cache)
-	byte_size:  u64,               // 8 bytes (must be > 0)
+	tag:         Cldr_Language_Tag, // 36 bytes
+	reserved:    u32, // 4 bytes (must be 0)
+	object_hash: blake3.Hash, // 32 bytes (BLAKE3 in object cache)
+	byte_size:   u64, // 8 bytes (must be > 0)
 }
 #assert(size_of(Language_Pack_Entry) == LANGUAGE_PACK_ENTRY_SIZE)
 
@@ -106,7 +108,8 @@ language_pack_manifest_encode :: proc "contextless" (manifest: ^Language_Pack_Ma
 	if total > len(out) {
 		return 0, .Buffer_Too_Small
 	}
-	for i in u32(0) ..< manifest.entry_count {
+
+	for i in u32(0)..<manifest.entry_count {
 		entry := manifest.entries[i]
 		if cldr_tag_record_valid(entry.tag) != .None {
 			return 0, .Invalid_Tag
@@ -120,7 +123,8 @@ language_pack_manifest_encode :: proc "contextless" (manifest: ^Language_Pack_Ma
 		if entry.byte_size == 0 {
 			return 0, .Zero_Byte_Size
 		}
-		for j in u32(0) ..< i {
+
+		for j in u32(0)..<i {
 			if manifest.entries[j].tag == entry.tag {
 				return 0, .Duplicate_Entry
 			}
@@ -133,22 +137,24 @@ language_pack_manifest_encode :: proc "contextless" (manifest: ^Language_Pack_Ma
 	byte_order.write_u32_little_endian(out, 20, u32(total))
 
 	at := PACK_MANIFEST_HEADER_SIZE
-	for i in u32(0) ..< manifest.entry_count {
+
+	for i in u32(0)..<manifest.entry_count {
 		entry := manifest.entries[i]
-		copy(out[at + 0 : at + 8], entry.tag.language[:])
-		copy(out[at + 8 : at + 12], entry.tag.script[:])
-		copy(out[at + 12 : at + 16], entry.tag.region[:])
-		copy(out[at + 16 : at + 24], entry.tag.variants[0][:])
-		copy(out[at + 24 : at + 32], entry.tag.variants[1][:])
+		copy(out[at + 0:at + 8], entry.tag.language[:])
+		copy(out[at + 8:at + 12], entry.tag.script[:])
+		copy(out[at + 12:at + 16], entry.tag.region[:])
+		copy(out[at + 16:at + 24], entry.tag.variants[0][:])
+		copy(out[at + 24:at + 32], entry.tag.variants[1][:])
 		out[at + 32] = entry.tag.variant_count
 		out[at + 33] = 0
 		out[at + 34] = 0
 		out[at + 35] = 0
 		byte_order.write_u32_little_endian(out, at + 36, 0)
-		copy(out[at + 40 : at + 72], entry.object_hash[:])
+		copy(out[at + 40:at + 72], entry.object_hash[:])
 		byte_order.write_u64_little_endian(out, at + 72, entry.byte_size)
 		at += LANGUAGE_PACK_ENTRY_SIZE
 	}
+
 	return total, .None
 }
 
@@ -164,7 +170,7 @@ language_pack_manifest_decode :: proc "contextless" (bytes: []u8, manifest: ^Lan
 		return .Unsupported_Version
 	}
 	cldr_ver := byte_order.read_u32_little_endian(bytes, 12)
-	count := byte_order.read_u32_little_endian(bytes, 16)
+	count    := byte_order.read_u32_little_endian(bytes, 16)
 	declared_total := byte_order.read_u32_little_endian(bytes, 20)
 	if count > LANGUAGE_PACK_ENTRY_LIMIT {
 		return .Too_Many_Entries
@@ -176,19 +182,20 @@ language_pack_manifest_decode :: proc "contextless" (bytes: []u8, manifest: ^Lan
 
 	parsed: Language_Pack_Manifest
 	parsed.cldr_version = cldr_ver
-	parsed.entry_count = count
+	parsed.entry_count  = count
 	at := PACK_MANIFEST_HEADER_SIZE
-	for i in u32(0) ..< count {
+
+	for i in u32(0)..<count {
 		entry: Language_Pack_Entry
-		copy(entry.tag.language[:], bytes[at + 0 : at + 8])
-		copy(entry.tag.script[:], bytes[at + 8 : at + 12])
-		copy(entry.tag.region[:], bytes[at + 12 : at + 16])
-		copy(entry.tag.variants[0][:], bytes[at + 16 : at + 24])
-		copy(entry.tag.variants[1][:], bytes[at + 24 : at + 32])
+		copy(entry.tag.language[:], bytes[at + 0:at + 8])
+		copy(entry.tag.script[:], bytes[at + 8:at + 12])
+		copy(entry.tag.region[:], bytes[at + 12:at + 16])
+		copy(entry.tag.variants[0][:], bytes[at + 16:at + 24])
+		copy(entry.tag.variants[1][:], bytes[at + 24:at + 32])
 		entry.tag.variant_count = bytes[at + 32]
-		entry.tag.reserved = {bytes[at + 33], bytes[at + 34], bytes[at + 35]}
+		entry.tag.reserved      = {bytes[at + 33], bytes[at + 34], bytes[at + 35]}
 		entry.reserved = byte_order.read_u32_little_endian(bytes, at + 36)
-		copy(entry.object_hash[:], bytes[at + 40 : at + 72])
+		copy(entry.object_hash[:], bytes[at + 40:at + 72])
 		entry.byte_size = byte_order.read_u64_little_endian(bytes, at + 72)
 
 		if cldr_tag_record_valid(entry.tag) != .None {
@@ -203,14 +210,17 @@ language_pack_manifest_decode :: proc "contextless" (bytes: []u8, manifest: ^Lan
 		if entry.byte_size == 0 {
 			return .Zero_Byte_Size
 		}
-		for j in u32(0) ..< i {
+
+		for j in u32(0)..<i {
 			if parsed.entries[j].tag == entry.tag {
 				return .Duplicate_Entry
 			}
 		}
+
 		parsed.entries[i] = entry
 		at += LANGUAGE_PACK_ENTRY_SIZE
 	}
+
 	manifest^ = parsed
 	return .None
 }
@@ -226,7 +236,8 @@ script_font_manifest_encode :: proc "contextless" (manifest: ^Script_Font_Pack_M
 	if total > len(out) {
 		return 0, .Buffer_Too_Small
 	}
-	for i in u32(0) ..< manifest.entry_count {
+
+	for i in u32(0)..<manifest.entry_count {
 		entry := manifest.entries[i]
 		if _, ok := script_code_of_word(u64(entry.script)); !ok {
 			return 0, .Unknown_Enum_Word
@@ -240,7 +251,8 @@ script_font_manifest_encode :: proc "contextless" (manifest: ^Script_Font_Pack_M
 		if entry.byte_size == 0 {
 			return 0, .Zero_Byte_Size
 		}
-		for j in u32(0) ..< i {
+
+		for j in u32(0)..<i {
 			if manifest.entries[j].script == entry.script {
 				return 0, .Duplicate_Entry
 			}
@@ -253,16 +265,20 @@ script_font_manifest_encode :: proc "contextless" (manifest: ^Script_Font_Pack_M
 	byte_order.write_u32_little_endian(out, 20, u32(total))
 
 	at := PACK_MANIFEST_HEADER_SIZE
-	for i in u32(0) ..< manifest.entry_count {
-		entry := manifest.entries[i]
+
+	for i in u32(0)..<manifest.entry_count {
+		entry      := manifest.entries[i]
 		out[at + 0] = u8(entry.script)
-		for k in 1 ..< 8 {
+
+		for k in 1..<8 {
 			out[at + k] = 0
 		}
-		copy(out[at + 8 : at + 40], entry.object_hash[:])
+
+		copy(out[at + 8:at + 40], entry.object_hash[:])
 		byte_order.write_u64_little_endian(out, at + 40, entry.byte_size)
 		at += SCRIPT_FONT_ENTRY_SIZE
 	}
+
 	return total, .None
 }
 
@@ -278,7 +294,7 @@ script_font_manifest_decode :: proc "contextless" (bytes: []u8, manifest: ^Scrip
 		return .Unsupported_Version
 	}
 	unicode_ver := byte_order.read_u32_little_endian(bytes, 12)
-	count := byte_order.read_u32_little_endian(bytes, 16)
+	count       := byte_order.read_u32_little_endian(bytes, 16)
 	declared_total := byte_order.read_u32_little_endian(bytes, 20)
 	if count > SCRIPT_FONT_ENTRY_LIMIT {
 		return .Too_Many_Entries
@@ -290,20 +306,23 @@ script_font_manifest_decode :: proc "contextless" (bytes: []u8, manifest: ^Scrip
 
 	parsed: Script_Font_Pack_Manifest
 	parsed.unicode_version = unicode_ver
-	parsed.entry_count = count
+	parsed.entry_count     = count
 	at := PACK_MANIFEST_HEADER_SIZE
-	for i in u32(0) ..< count {
+
+	for i in u32(0)..<count {
 		entry: Script_Font_Entry
 		script_member := script_code_of_word(u64(bytes[at + 0])) or {
 			return .Unknown_Enum_Word
 		}
 		entry.script = script_member
-		for k in 0 ..< 7 {
+
+		for k in 0..<7 {
 			if bytes[at + 1 + k] != 0 {
 				return .Bad_Length
 			}
 		}
-		copy(entry.object_hash[:], bytes[at + 8 : at + 40])
+
+		copy(entry.object_hash[:], bytes[at + 8:at + 40])
 		entry.byte_size = byte_order.read_u64_little_endian(bytes, at + 40)
 		if hash_is_zero(entry.object_hash) {
 			return .Zero_Hash
@@ -311,14 +330,17 @@ script_font_manifest_decode :: proc "contextless" (bytes: []u8, manifest: ^Scrip
 		if entry.byte_size == 0 {
 			return .Zero_Byte_Size
 		}
-		for j in u32(0) ..< i {
+
+		for j in u32(0)..<i {
 			if parsed.entries[j].script == entry.script {
 				return .Duplicate_Entry
 			}
 		}
+
 		parsed.entries[i] = entry
 		at += SCRIPT_FONT_ENTRY_SIZE
 	}
+
 	manifest^ = parsed
 	return .None
 }
@@ -336,26 +358,30 @@ plan_fetch_hashes_collect :: proc "contextless" (
 		if hash_is_zero(h) {
 			return .Zero_Hash
 		}
-		for i in 0 ..< used^ {
+
+		for i in 0..<used^ {
 			if dst[i] == h {
 				return .None
 			}
 		}
+
 		if used^ >= len(dst) {
 			return .Buffer_Too_Small
 		}
 		dst[used^] = h
-		used^ += 1
+		used^     += 1
 		return .None
 	}
 
 	used := 0
+
 	for wanted in wanted_languages {
 		if lang_manifest == nil {
 			return 0, .Entry_Not_Found
 		}
 		found := false
-		for i in u32(0) ..< lang_manifest.entry_count {
+
+		for i in u32(0)..<lang_manifest.entry_count {
 			if lang_manifest.entries[i].tag == wanted {
 				append_unique(out_hashes, &used, lang_manifest.entries[i].object_hash) or err {
 					return 0, err
@@ -364,16 +390,19 @@ plan_fetch_hashes_collect :: proc "contextless" (
 				break
 			}
 		}
+
 		if !found {
 			return 0, .Entry_Not_Found
 		}
 	}
+
 	for wanted in wanted_scripts {
 		if font_manifest == nil {
 			return 0, .Entry_Not_Found
 		}
 		found := false
-		for i in u32(0) ..< font_manifest.entry_count {
+
+		for i in u32(0)..<font_manifest.entry_count {
 			if font_manifest.entries[i].script == wanted {
 				append_unique(out_hashes, &used, font_manifest.entries[i].object_hash) or err {
 					return 0, err
@@ -382,9 +411,11 @@ plan_fetch_hashes_collect :: proc "contextless" (
 				break
 			}
 		}
+
 		if !found {
 			return 0, .Entry_Not_Found
 		}
 	}
+
 	return used, .None
 }

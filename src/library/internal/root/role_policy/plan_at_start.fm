@@ -83,8 +83,8 @@ plan_at_start_begin :: proc "contextless" (read: ^Plan_At_Start, facts: Plan_At_
 		read.stage = .Ended
 		return skip, true
 	}
-	read.stage = .Waiting
-	read.deadline = bound > max(u64) - now ? max(u64) : now + bound
+	read.stage    = .Waiting
+	read.deadline = bound > max(u64) - now ?max(u64): now + bound
 	return .None, true
 }
 
@@ -103,7 +103,7 @@ plan_at_start_loaded :: proc "contextless" (read: ^Plan_At_Start, outcome: rd.Pl
 	if read.stage != .Waiting || outcome == .None {
 		return false
 	}
-	read.stage = .Ended
+	read.stage   = .Ended
 	read.outcome = outcome
 	return true
 }
@@ -128,5 +128,5 @@ plan_at_start_check :: proc "contextless" (read: ^Plan_At_Start, now: u64, holde
 // plan_at_start_wake gives the time at which the loop must run the check
 // with no event.
 plan_at_start_wake :: proc "contextless" (read: ^Plan_At_Start, forever: u64) -> u64 {
-	return read.stage == .Waiting ? read.deadline : forever
+	return read.stage == .Waiting ?read.deadline: forever
 }

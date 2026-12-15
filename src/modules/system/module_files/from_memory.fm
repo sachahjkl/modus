@@ -22,8 +22,8 @@
 // file of that name is never made, and none is read.
 nickname_check :: proc "contextless" (nickname: ^string, name_copy: ^[disk_process.NAME_LIMIT]u8, use: disk_process.Nickname_Use, error: ^errors.Error_Record) -> (name: string, outcome: call_outcome.Call_Outcome) {
 	nickname_text := nickname^
-	name_length := copy(name_copy[:], nickname_text)
-	name = string(name_copy[:name_length])
+	name_length   := copy(name_copy[:], nickname_text)
+	name     = string(name_copy[:name_length])
 	refusal := disk_process.nickname_refusal(name, len(nickname_text), 1, use)
 	if refusal.kind == 0 {
 		return name, .Succeeded
@@ -73,7 +73,7 @@ memory_failure :: proc "contextless" (error: ^errors.Error_Record, argument: i64
 //
 // Example: `module_files.put("hello", module, 4096)`.
 @(export, link_name = "put")
-put :: proc "c" (nickname: ^string, module: system.Lent({.Read}), size: i64, result: ^[]u8, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+put :: proc "c" (nickname: ^string, module: system.Lent({ .Read }), size: i64, result: ^[]u8, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if !caller_allowed() {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
@@ -107,6 +107,7 @@ put :: proc "c" (nickname: ^string, module: system.Lent({.Read}), size: i64, res
 		return store_failure(error, &stream.store_error, status, .File, name)
 	}
 	defer file_stream_abandon_reported(&stream)
+
 	for stream.written < count {
 		taken := min(len(piece), count - stream.written)
 		intrinsics.mem_copy_non_overlapping(&piece[0], rawptr(uintptr(address) + uintptr(stream.written)), taken)
@@ -115,6 +116,7 @@ put :: proc "c" (nickname: ^string, module: system.Lent({.Read}), size: i64, res
 			return store_failure(error, &stream.store_error, status, .File, name)
 		}
 	}
+
 	system.memory_unmap(address)
 	hash, status := module_files_core.file_stream_end(&stream)
 	if status != .Ok {
@@ -122,7 +124,7 @@ put :: proc "c" (nickname: ^string, module: system.Lent({.Read}), size: i64, res
 	}
 	digits: [disk_process.HASH_DIGITS]u8
 	disk_process.hash_write(&digits, hash)
-	system.log_fact(.Info, File_Put{size = value_kinds.Size_In_Bytes(count), file_hash = value_kinds.Hash_Field(hash), nickname = value_kinds.module_name_field(name)})
+	system.log_fact(.Info, File_Put {size = value_kinds.Size_In_Bytes(count), file_hash = value_kinds.Hash_Field(hash), nickname = value_kinds.module_name_field(name)})
 	copy(result^, digits[:])
 	return .Succeeded, disk_process.HASH_DIGITS
 }
@@ -149,7 +151,7 @@ put :: proc "c" (nickname: ^string, module: system.Lent({.Read}), size: i64, res
 //
 // Example: `module_files.read("hello", module)`.
 @(export, link_name = "read")
-read :: proc "c" (nickname: ^string, module: system.Lent({.Read, .Write}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+read :: proc "c" (nickname: ^string, module: system.Lent({ .Read, .Write }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if !caller_allowed() {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
@@ -169,7 +171,7 @@ read :: proc "c" (nickname: ^string, module: system.Lent({.Read, .Write}), error
 	}
 	if refusal := disk_process.stored_file_refusal(object_size, absent, 1); refusal.kind != 0 {
 		error^ = refusal
-		return absent ? .Nothing_Has_That_Name : .Argument_Refused, 0
+		return absent ? .Nothing_Has_That_Name: .Argument_Refused, 0
 	}
 	count := int(object_size)
 	pages, pages_status := system.memory_size(module.handle)
@@ -187,16 +189,18 @@ read :: proc "c" (nickname: ^string, module: system.Lent({.Read, .Write}), error
 	// The ranges go into the memory of the caller by pieces of this
 	// service: the file costs this service no memory of its size.
 	received := 0
+
 	for received < count {
 		bytes, status := storage.read_range(&store_client, storage.ROOT, name, u64(received), piece[:min(len(piece), count - received)], &store_error)
 		// An answer with no byte before the end would come again for ever.
 		if status != .Ok || len(bytes) == 0 {
 			system.memory_unmap(address)
-			return store_failure(error, &store_error, status == .Ok ? .Refused : status, .File, name)
+			return store_failure(error, &store_error, status == .Ok ? .Refused: status, .File, name)
 		}
 		intrinsics.mem_copy_non_overlapping(rawptr(uintptr(address) + uintptr(received)), raw_data(bytes), len(bytes))
 		received += len(bytes)
 	}
+
 	system.memory_unmap(address)
 	return .Succeeded, i64(count)
 }

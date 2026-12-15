@@ -9,8 +9,8 @@
 @(private)
 management_doorbell :: proc "contextless" (m: ^Adapter, value: u32) -> bool {
 	if !m.running || m.responding || m.report.starts != 2 || m.report.stops != 1 ||
-	   m.setup != .Station || m.reply_length != 0 || m.completions_pending != 0 ||
-	   m.scheduler[0x10 / 4] & 8 == 0 || m.registers[0x1d60 / 4] != 0x8000_0008 do return false
+	m.setup != .Station || m.reply_length != 0 || m.completions_pending != 0 ||
+	m.scheduler[0x10 / 4] & 8 == 0 || m.registers[0x1d60 / 4] != 0x8000_0008 do return false
 	base := u64(m.registers[0x19e4 / 4]) << 8
 	size :: 9 * 4096
 	if base != m.dma.phys + m.dma.size - size - 4096 do return false
@@ -20,8 +20,8 @@ management_doorbell :: proc "contextless" (m: ^Adapter, value: u32) -> bool {
 		return true
 	}
 	if value != 0x500 | ((u32(m.management_index) + 1) & 255) do return false
-	location := driver_harness.dma_phys_to_virt(m.dma, base, size) or { return false }
-	dma := driver_harness.Dma_Memory{virt = location, phys = base, size = size}
+	location  := driver_harness.dma_phys_to_virt(m.dma, base, size) or { return false }
+	dma       := driver_harness.Dma_Memory {virt = location, phys = base, size = size}
 	scheduler := u64(m.scheduler[8 / 4]) << 10
 	if scheduler != m.dma.phys + iwl7265.RECEIVE_PAGES * 4096 + 0x9000 do return false
 	table := driver_harness.dma_phys_to_virt(m.dma, scheduler + 5 * 640, 640) or { return false }
@@ -48,10 +48,10 @@ management_doorbell :: proc "contextless" (m: ^Adapter, value: u32) -> bool {
 // A station that trusts the peer alone will leave a completion unread.
 @(private)
 transmit_response :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
-	m.completions_pending -= 1
+	m.completions_pending   -= 1
 	m.report.tx_completions += 1
-	p[0], p[2], p[3] = 0x1c, u8((u32(m.management_index) + 255) & 255), 5
-	p[4], p[37], p[40] = 1, m.station << 4 | 8, 1
+	p[0], p[2], p[3]         = 0x1c, u8((u32(m.management_index) + 255) & 255), 5
+	p[4], p[37], p[40]       = 1, m.station << 4 | 8, 1
 	if m.report.installed_keys == 2 {
 		p[37] = m.station << 4
 		if m.fault == .Data_Refused do p[40] = 0x83

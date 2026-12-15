@@ -74,7 +74,7 @@ Measure_Tree_State :: enum {
 
 measure_tree_state_names := [Measure_Tree_State]string {
 	.Unknown = "unknown",
-	.Clean   = "clean",
+	.Clean = "clean",
 	.Changed = "changed",
 }
 
@@ -88,22 +88,22 @@ Measure_Run_Facts :: struct {
 // One number of `measure_entries` in the record: the whole line of the log
 // that holds it, or why the run did not give it.
 Measure_Record_Number :: struct {
-	sentence:       string, // The sentence of the table: the key of the number.
-	found:          bool,
-	log:            string, // The path of the log, relative to the repository.
-	line_number:    int,
+	sentence:    string, // The sentence of the table: the key of the number.
+	found:       bool,
+	log:         string, // The path of the log, relative to the repository.
+	line_number: int,
 	matching_lines: int,
 	machine:        string, // The machine that wrote the log.
-	line:           string, // The whole line, with its label "[process] ".
-	absent:         string, // Why the run did not give the number.
+	line:   string, // The whole line, with its label "[process] ".
+	absent: string, // Why the run did not give the number.
 }
 
 Measure_Record :: struct {
-	time:          string, // When the record was written, "2026-11-12 02:09 UTC".
-	release:       string, // The newest release of the changelog in the tree of the run.
-	commit:        string, // The commit of the tree of the run, or "".
-	tree:          Measure_Tree_State,
-	host:          string, // The processor of the host and the accelerator of QEMU.
+	time:    string, // When the record was written, "2026-11-12 02:09 UTC".
+	release: string, // The newest release of the changelog in the tree of the run.
+	commit:  string, // The commit of the tree of the run, or "".
+	tree:    Measure_Tree_State,
+	host:    string, // The processor of the host and the accelerator of QEMU.
 	checks_passed: int,
 	numbers:       []Measure_Record_Number,
 	boot_lines:    []string, // The lines "kernel: boot: ..." of the main machine.
@@ -120,7 +120,7 @@ Measure_Private_Names :: struct {
 // measure_time_text gives a time (Unix nanoseconds) as the pages show it.
 measure_time_text :: proc(ns: i64) -> string {
 	dt := rt.unix_ns_to_utc(ns)
-	b := rt.sb_make()
+	b  := rt.sb_make()
 	rt.sb_write_int_pad(&b, dt.year, 4)
 	rt.sb_write_byte(&b, '-')
 	rt.sb_write_int_pad(&b, dt.month, 2)
@@ -157,6 +157,7 @@ measure_text_without_private :: proc(text: string, names: Measure_Private_Names)
 measure_host_text :: proc(processor_information: string, has_kvm: bool) -> string {
 	model := "a processor whose model the tool cannot read"
 	count := 0
+
 	for line in foundation.lines_of_text(processor_information) {
 		colon := rt.str_index_byte(line, ':')
 		if colon < 0 {
@@ -170,7 +171,8 @@ measure_host_text :: proc(processor_information: string, has_kvm: bool) -> strin
 			model = rt.str_trim_space(line[colon + 1:])
 		}
 	}
-	accelerator: string = has_kvm ? "QEMU with KVM" : "QEMU with TCG, with no KVM"
+
+	accelerator: string = has_kvm ?"QEMU with KVM": "QEMU with TCG, with no KVM"
 	return foundation.join(model, ", ", rt.fmt_int(count), " logical processors; ", accelerator)
 }
 
@@ -181,12 +183,12 @@ measure_record_number_from_log :: proc(number: ^Measure_Record_Number, measure: 
 	if matching_lines == 0 {
 		return false
 	}
-	number.found = true
-	number.log = measure_text_without_private(p, names)
+	number.found       = true
+	number.log         = measure_text_without_private(p, names)
 	number.line_number = line_number
 	number.matching_lines = matching_lines
-	number.machine = measure_output_conditions(p)
-	number.line = measure_text_without_private(line, names)
+	number.machine        = measure_output_conditions(p)
+	number.line   = measure_text_without_private(line, names)
 	number.absent = ""
 	return true
 }
@@ -199,8 +201,9 @@ measure_log_rendered :: proc(content: string) -> (rendered: string, problem: str
 
 // measure_record_number_read reads one number from the logs of the run.
 measure_record_number_read :: proc(measure: Measure_Entry, started_ns: i64, names: Measure_Private_Names) -> Measure_Record_Number {
-	number := Measure_Record_Number{sentence = measure.sentence}
+	number  := Measure_Record_Number {sentence = measure.sentence}
 	reasons := rt.arr_make(string)
+
 	for p in measure.files {
 		if p == "" {
 			continue
@@ -227,6 +230,7 @@ measure_record_number_read :: proc(measure: Measure_Entry, started_ns: i64, name
 		}
 		rt.arr_push(&reasons, foundation.join(p, ": no line with \"", measure.pattern, "\""))
 	}
+
 	number.absent = measure_text_without_private(rt.str_join(rt.arr_slice(&reasons), "; "), names)
 	return number
 }
@@ -235,18 +239,20 @@ measure_record_number_read :: proc(measure: Measure_Entry, started_ns: i64, name
 // the main machine, with the texts of the host cut out.
 measure_boot_lines :: proc(content: string, names: Measure_Private_Names) -> []string {
 	lines := rt.arr_make(string)
+
 	for line in foundation.lines_of_text(content) {
 		if rt.str_has_prefix(line, BOOT_STAGE_PREFIX) {
 			rt.arr_push(&lines, measure_text_without_private(line, names))
 		}
 	}
+
 	return rt.arr_slice(&lines)
 }
 
 // measure_value gives a text that fits on one line of the record.
 measure_value :: proc(text: string) -> string {
 	one_line := rt.str_replace_all(text, "\n", " ")
-	one_line = rt.str_replace_all(one_line, "\r", " ")
+	one_line  = rt.str_replace_all(one_line, "\r", " ")
 	return one_line
 }
 
@@ -261,7 +267,7 @@ measure_record_format :: proc(record: Measure_Record) -> string {
 	rt.sb_write(&b, "release ")
 	rt.sb_write(&b, measure_value(record.release))
 	rt.sb_write_byte(&b, '\n')
-	commit: string = record.commit != "" ? record.commit : "unknown"
+	commit: string = record.commit != "" ?record.commit: "unknown"
 	rt.sb_write(&b, "commit ")
 	rt.sb_write(&b, measure_value(commit))
 	rt.sb_write_byte(&b, '\n')
@@ -274,6 +280,7 @@ measure_record_format :: proc(record: Measure_Record) -> string {
 	rt.sb_write(&b, "checks ")
 	rt.sb_write_int(&b, record.checks_passed)
 	rt.sb_write_byte(&b, '\n')
+
 	for number in record.numbers {
 		rt.sb_write(&b, "number ")
 		rt.sb_write(&b, measure_value(number.sentence))
@@ -300,11 +307,13 @@ measure_record_format :: proc(record: Measure_Record) -> string {
 			rt.sb_write_byte(&b, '\n')
 		}
 	}
+
 	for line in record.boot_lines {
 		rt.sb_write(&b, "boot ")
 		rt.sb_write(&b, measure_value(line))
 		rt.sb_write_byte(&b, '\n')
 	}
+
 	rt.sb_write(&b, MEASURE_RECORD_LAST_LINE)
 	rt.sb_write_byte(&b, '\n')
 	return rt.sb_str(&b)
@@ -313,23 +322,26 @@ measure_record_format :: proc(record: Measure_Record) -> string {
 // measure_record_parse reads a record in its form.
 measure_record_parse :: proc(text: string) -> (record: Measure_Record, problem: string) {
 	lines := foundation.lines_of_text(text)
+
 	for len(lines) > 0 && lines[len(lines) - 1] == "" {
 		lines = lines[:len(lines) - 1]
 	}
+
 	if len(lines) == 0 || lines[0] != MEASURE_RECORD_FIRST_LINE {
-		return Measure_Record{}, foundation.join("the first line is not \"", MEASURE_RECORD_FIRST_LINE, "\"")
+		return Measure_Record {}, foundation.join("the first line is not \"", MEASURE_RECORD_FIRST_LINE, "\"")
 	}
 	if len(lines) < 2 || lines[len(lines) - 1] != MEASURE_RECORD_LAST_LINE {
-		return Measure_Record{}, foundation.join("the last line is not \"", MEASURE_RECORD_LAST_LINE, "\": the file is not whole")
+		return Measure_Record {}, foundation.join("the last line is not \"", MEASURE_RECORD_LAST_LINE, "\": the file is not whole")
 	}
-	numbers := rt.arr_make(Measure_Record_Number)
+	numbers    := rt.arr_make(Measure_Record_Number)
 	boot_lines := rt.arr_make(string)
+
 	for line, index in lines[1:len(lines) - 1] {
 		line_number := index + 2
-		key := line
-		value := ""
+		key         := line
+		value       := ""
 		if space := rt.str_index_byte(line, ' '); space >= 0 {
-			key = line[:space]
+			key   = line[:space]
 			value = line[space + 1:]
 		}
 		num_slice := rt.arr_slice(&numbers)
@@ -343,42 +355,44 @@ measure_record_parse :: proc(text: string) -> (record: Measure_Record, problem: 
 		case "release":
 			record.release = value
 		case "commit":
-			record.commit = value == "unknown" ? "" : value
+			record.commit = value == "unknown" ?"": value
 		case "tree":
 			known := false
+
 			for state in Measure_Tree_State {
 				if measure_tree_state_names[state] == value {
 					record.tree = state
-					known = true
+					known       = true
 				}
 			}
+
 			if !known {
-				return Measure_Record{}, foundation.join("line ", rt.fmt_int(line_number), ": the tree \"", value, "\" is not clean, changed or unknown")
+				return Measure_Record {}, foundation.join("line ", rt.fmt_int(line_number), ": the tree \"", value, "\" is not clean, changed or unknown")
 			}
 		case "host":
 			record.host = value
 		case "checks":
 			checks_count, checks_ok := rt.parse_int(value)
 			if !checks_ok || checks_count < 0 {
-				return Measure_Record{}, foundation.join("line ", rt.fmt_int(line_number), ": the count of checks \"", value, "\" is not a count")
+				return Measure_Record {}, foundation.join("line ", rt.fmt_int(line_number), ": the count of checks \"", value, "\" is not a count")
 			}
 			record.checks_passed = checks_count
 		case "number":
-			rt.arr_push(&numbers, Measure_Record_Number{sentence = value})
+			rt.arr_push(&numbers, Measure_Record_Number {sentence = value})
 		case "boot":
 			rt.arr_push(&boot_lines, value)
 		case "log", "line", "matching", "machine", "text", "absent":
 			if current == nil {
-				return Measure_Record{}, foundation.join("line ", rt.fmt_int(line_number), ": \"", key, "\" before the first line \"number\"")
+				return Measure_Record {}, foundation.join("line ", rt.fmt_int(line_number), ": \"", key, "\" before the first line \"number\"")
 			}
 			switch key {
 			case "log":
-				current.log = value
+				current.log   = value
 				current.found = true
 			case "line", "matching":
 				count, count_ok := rt.parse_int(value)
 				if !count_ok || count < 1 {
-					return Measure_Record{}, foundation.join("line ", rt.fmt_int(line_number), ": \"", value, "\" is not a count of at least 1")
+					return Measure_Record {}, foundation.join("line ", rt.fmt_int(line_number), ": \"", value, "\" is not a count of at least 1")
 				}
 				if key == "line" {
 					current.line_number = count
@@ -393,35 +407,40 @@ measure_record_parse :: proc(text: string) -> (record: Measure_Record, problem: 
 				current.absent = value
 			}
 		case:
-			return Measure_Record{}, foundation.join("line ", rt.fmt_int(line_number), ": the key \"", key, "\" is not a key of the form")
+			return Measure_Record {}, foundation.join("line ", rt.fmt_int(line_number), ": the key \"", key, "\" is not a key of the form")
 		}
 	}
+
 	if record.time == "" || record.release == "" {
-		return Measure_Record{}, "the line \"time\" or the line \"release\" is absent"
+		return Measure_Record {}, "the line \"time\" or the line \"release\" is absent"
 	}
 	final_numbers := rt.arr_slice(&numbers)
+
 	for number in final_numbers {
 		if number.found == (number.absent != "") {
-			return Measure_Record{}, foundation.join("the number \"", number.sentence, "\" needs a line \"log\" or a line \"absent\", not both")
+			return Measure_Record {}, foundation.join("the number \"", number.sentence, "\" needs a line \"log\" or a line \"absent\", not both")
 		}
 		if number.found && (number.line_number == 0 || number.matching_lines == 0 || number.line == "") {
-			return Measure_Record{}, foundation.join("the number \"", number.sentence, "\" has a log but no line, count or text")
+			return Measure_Record {}, foundation.join("the number \"", number.sentence, "\" has a log but no line, count or text")
 		}
 	}
-	record.numbers = final_numbers
+
+	record.numbers    = final_numbers
 	record.boot_lines = rt.arr_slice(&boot_lines)
 	return record, ""
 }
 
 // measure_process_lines gives the lines of a log that a process wrote.
 measure_process_lines :: proc(log: string, name: string) -> []string {
-	mark := foundation.join(name, ": ")
+	mark  := foundation.join(name, ": ")
 	lines := rt.arr_make(string)
+
 	for line in rt.str_split_lines(log) {
 		if rt.str_contains(line, mark) {
 			rt.arr_push(&lines, rt.str_trim_right(line, "\r"))
 		}
 	}
+
 	return rt.arr_slice(&lines)
 }
 
@@ -521,10 +540,11 @@ log_line_choose :: proc(content, pattern: string, choice: Measure_Line_Choice) -
 		}
 		matching_lines += 1
 		if matching_lines == 1 || choice == .Last {
-			line = candidate
+			line        = candidate
 			line_number = index + 1
 		}
 	}
+
 	return line, line_number, matching_lines
 }
 
@@ -534,25 +554,26 @@ measure_output_conditions :: proc(p: string) -> string {
 			return output.conditions
 		}
 	}
+
 	return ""
 }
 
 // measure_record_example gives a record with each kind of field.
 measure_record_example :: proc() -> Measure_Record {
-	numbers := rt.alloc_slice(Measure_Record_Number, 2)
-	numbers[0] = Measure_Record_Number{sentence = "Reads of the time", found = true, log = "build/test_output.txt", line_number = 812, matching_lines = 2, machine = "The main machine of `modustool test`", line = "[clock] clock: the time page: 1000 reads"}
-	numbers[1] = Measure_Record_Number{sentence = "A full frame of the compositor", absent = "build/test_output.txt: no line with \"compositor: a full frame of\""}
-	boot_lines := rt.alloc_slice(string, 2)
+	numbers      := rt.alloc_slice(Measure_Record_Number, 2)
+	numbers[0]    = Measure_Record_Number {sentence = "Reads of the time", found = true, log = "build/test_output.txt", line_number = 812, matching_lines = 2, machine = "The main machine of `modustool test`", line = "[clock] clock: the time page: 1000 reads"}
+	numbers[1]    = Measure_Record_Number {sentence = "A full frame of the compositor", absent = "build/test_output.txt: no line with \"compositor: a full frame of\""}
+	boot_lines   := rt.alloc_slice(string, 2)
 	boot_lines[0] = "kernel: boot: firmware: 1031293 us"
 	boot_lines[1] = "kernel: boot: kernel: root service: 2096 us"
 	return Measure_Record {
-		time = "2026-11-12 02:09 UTC",
+		time    = "2026-11-12 02:09 UTC",
 		release = "0.91.0",
-		commit = "264fa303aaaabbbbccccddddeeeeffff00001111",
-		tree = .Changed,
-		host = "AMD Ryzen 7 5800X 8-Core Processor, 16 logical processors; QEMU with KVM",
+		commit  = "264fa303aaaabbbbccccddddeeeeffff00001111",
+		tree    = .Changed,
+		host    = "AMD Ryzen 7 5800X 8-Core Processor, 16 logical processors; QEMU with KVM",
 		checks_passed = 1234,
-		numbers = numbers,
-		boot_lines = boot_lines,
+		numbers       = numbers,
+		boot_lines    = boot_lines,
 	}
 }

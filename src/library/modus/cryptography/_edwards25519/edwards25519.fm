@@ -73,7 +73,7 @@ GE_BASEPOINT := Group_Element {
 		900719925474099,
 		1801439850948198,
 	},
-	field.Tight_Field_Element{1, 0, 0, 0, 0},
+	field.Tight_Field_Element {1, 0, 0, 0, 0},
 	field.Tight_Field_Element {
 		1841354044333475,
 		16398895984059,
@@ -84,10 +84,10 @@ GE_BASEPOINT := Group_Element {
 }
 @(rodata)
 GE_IDENTITY := Group_Element {
-	field.Tight_Field_Element{0, 0, 0, 0, 0},
-	field.Tight_Field_Element{1, 0, 0, 0, 0},
-	field.Tight_Field_Element{1, 0, 0, 0, 0},
-	field.Tight_Field_Element{0, 0, 0, 0, 0},
+	field.Tight_Field_Element {0, 0, 0, 0, 0},
+	field.Tight_Field_Element {1, 0, 0, 0, 0},
+	field.Tight_Field_Element {1, 0, 0, 0, 0},
+	field.Tight_Field_Element {0, 0, 0, 0, 0},
 }
 
 Group_Element :: struct {
@@ -156,7 +156,7 @@ ge_set_bytes :: proc "contextless" (ge: ^Group_Element, b: []byte) -> bool {
 	// Reject non-canonical encodings of ge.
 	buf: [32]byte = ---
 	field.fe_to_bytes(&buf, &tmp.y)
-	buf[31] |= byte(field.fe_is_negative(&tmp.x)) << 7
+	buf[31]      |= byte(field.fe_is_negative(&tmp.x)) << 7
 	is_canonical := crypto.compare_constant_time(b, buf[:])
 
 	ge_cond_assign(ge, &tmp, is_canonical)
@@ -183,7 +183,7 @@ ge_bytes :: proc "contextless" (ge: ^Group_Element, dst: []byte) {
 	// significant bit of the encoded y-coordinate.
 	dst_[31] |= byte((x[0] & 1) << 7)
 
-	field.fe_clear_vec([]^field.Tight_Field_Element{&x, &y, &z_inv})
+	field.fe_clear_vec([]^field.Tight_Field_Element {&x, &y, &z_inv})
 }
 
 ge_identity :: proc "contextless" (ge: ^Group_Element) {
@@ -274,7 +274,7 @@ ge_add_addend :: proc "contextless" (
 
 	A, B, C, D := &scratch.A, &scratch.B, &scratch.C, &scratch.D
 	E, F, G, H := &scratch.E, &scratch.F, &scratch.G, &scratch.H
-	t0, t2 := &scratch.t0, &scratch.t2
+	t0, t2     := &scratch.t0, &scratch.t2
 
 	field.fe_sub(t0, &a.y, &a.x)
 	t1 := &b.y2_minus_x2
@@ -301,7 +301,7 @@ Double_Scratch :: struct {
 	A, B, C, D, G: field.Tight_Field_Element,
 	t0, t2, t3:    field.Tight_Field_Element,
 	E, F, H:       field.Loose_Field_Element,
-	t1:            field.Loose_Field_Element,
+	t1: field.Loose_Field_Element,
 }
 
 ge_double :: proc "contextless" (ge, a: ^Group_Element, scratch: ^Double_Scratch = nil) {
@@ -331,8 +331,8 @@ ge_double :: proc "contextless" (ge, a: ^Group_Element, scratch: ^Double_Scratch
 	}
 
 	A, B, C, D, G := &scratch.A, &scratch.B, &scratch.C, &scratch.D, &scratch.G
-	t0, t2, t3 := &scratch.t0, &scratch.t2, &scratch.t3
-	E, F, H := &scratch.E, &scratch.F, &scratch.H
+	t0, t2, t3    := &scratch.t0, &scratch.t2, &scratch.t3
+	E, F, H       := &scratch.E, &scratch.F, &scratch.H
 	t1 := &scratch.t1
 
 	field.fe_carry_square(A, field.fe_relax_cast(&a.x))
@@ -399,7 +399,7 @@ ge_equal :: proc "contextless" (a, b: ^Group_Element) -> int {
 
 	ret := field.fe_equal(&ax_bz, &bx_az) & field.fe_equal(&ay_bz, &by_az)
 
-	field.fe_clear_vec([]^field.Tight_Field_Element{&ax_bz, &ay_bz, &bx_az, &by_az})
+	field.fe_clear_vec([]^field.Tight_Field_Element {&ax_bz, &ay_bz, &bx_az, &by_az})
 
 	return ret
 }

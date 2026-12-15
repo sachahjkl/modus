@@ -13,6 +13,7 @@ _ft :: #import "std:testing"
 @(test)
 a_cause_word_of_no_member_is_refused :: proc(t: ^testing.T) {
 	words := u64.[u64(max(Stop_Cause)) + 1, u64(max(u32)), u64(max(u32)) + 1 + u64(Stop_Cause.Itself), max(u64)]
+
 	for word in words {
 		_, cause_ok := stop_cause_of_word(word)
 		testing.expect(t, !cause_ok, "the cause word %x is refused")
@@ -29,6 +30,7 @@ a_cause_word_of_no_member_is_refused :: proc(t: ^testing.T) {
 @(test)
 an_outcome_word_of_no_member_is_refused :: proc(t: ^testing.T) {
 	words := u64.[u64(max(Stop_Outcome)) + 1, u64(max(u32)), u64(max(u32)) + 1 + u64(Stop_Outcome.Done), max(u64)]
+
 	for word in words {
 		_, outcome_ok := stop_outcome_of_word(word)
 		testing.expect(t, !outcome_ok, "the outcome word %x is refused")
@@ -45,6 +47,7 @@ an_outcome_word_of_no_member_is_refused :: proc(t: ^testing.T) {
 @(test)
 a_state_word_of_no_member_is_refused :: proc(t: ^testing.T) {
 	words := u64.[u64(max(Process_State)) + 1, u64(max(u32)) + 1 + u64(Process_State.Stopped), max(u64)]
+
 	for word in words {
 		for cause in Stop_Cause {
 			for outcome in Stop_Outcome {
@@ -74,6 +77,7 @@ a_stop_fact_of_a_process_that_did_not_stop_is_refused :: proc(t: ^testing.T) {
 		if state == .Stopped {
 			continue
 		}
+
 		for cause in Stop_Cause {
 			for outcome in Stop_Outcome {
 				if cause == .None && outcome == .None {
@@ -103,6 +107,7 @@ an_outcome_of_another_cause_is_refused :: proc(t: ^testing.T) {
 		if cause == .Itself || cause == .None {
 			continue
 		}
+
 		for outcome in Stop_Outcome {
 			if outcome == .None {
 				continue
@@ -120,6 +125,7 @@ an_outcome_of_another_cause_is_refused :: proc(t: ^testing.T) {
 @(test)
 an_operation_word_of_a_stop_of_itself_names_an_outcome :: proc(t: ^testing.T) {
 	words := u64.[u64(Stop_Outcome.None), u64(max(Stop_Outcome)) + 1, u64(max(u32)), u64(max(u32)) + 1 + u64(Stop_Outcome.Done), max(u64)]
+
 	for word in words {
 		outcome, limit, ok := stop_outcome_of_operation_word(word, true)
 		testing.expect(t, !ok, "the word %x of a stop of itself is refused")
@@ -135,12 +141,14 @@ an_operation_word_of_a_stop_of_itself_names_an_outcome :: proc(t: ^testing.T) {
 @(test)
 an_operation_word_of_a_holder_is_zero :: proc(t: ^testing.T) {
 	words := u64.[u64(Stop_Outcome.Done), u64(Stop_Outcome.Failed), u64(Stop_Outcome.Refused), u64(Stop_Outcome.Stopped_On_Request), u64(max(Stop_Outcome)) + 1, u64(1) << 32, max(u64)]
+
 	for word in words {
 		outcome, limit, ok := stop_outcome_of_operation_word(word, false)
 		testing.expect(t, !ok, "the word %x of a holder is refused")
 		testing.expect_value(t, outcome, Stop_Outcome.None)
 		testing.expect_value(t, limit, u64(0))
 	}
+
 	outcome, _, ok := stop_outcome_of_operation_word(0, false)
 	testing.expect(t, ok)
 	testing.expect_value(t, outcome, Stop_Outcome.None)
@@ -152,14 +160,17 @@ an_operation_word_of_a_holder_is_zero :: proc(t: ^testing.T) {
 each_cause_and_each_outcome_has_a_text_of_its_own :: proc(t: ^testing.T) {
 	for first in Stop_Cause {
 		testing.expect(t, len(STOP_CAUSE_TEXTS[first]) > 0, "the cause %v has a text")
+
 		for second in Stop_Cause {
 			if first != second {
 				testing.expect(t, STOP_CAUSE_TEXTS[first] != STOP_CAUSE_TEXTS[second], "the causes %v and %v have one text")
 			}
 		}
 	}
+
 	for first in Stop_Outcome {
 		testing.expect(t, len(STOP_OUTCOME_TEXTS[first]) > 0, "the outcome %v has a text")
+
 		for second in Stop_Outcome {
 			if first != second {
 				testing.expect(t, STOP_OUTCOME_TEXTS[first] != STOP_OUTCOME_TEXTS[second], "the outcomes %v and %v have one text")
@@ -197,6 +208,7 @@ each_possible_triple_reads_back :: proc(t: ^testing.T) {
 		if cause == .None {
 			continue
 		}
+
 		for outcome in Stop_Outcome {
 			if (cause == .Itself) != (outcome != .None) {
 				continue
@@ -207,10 +219,12 @@ each_possible_triple_reads_back :: proc(t: ^testing.T) {
 			testing.expect_value(t, read_cause, cause)
 			testing.expect_value(t, read_outcome, outcome)
 		}
+
 		alone, alone_ok := stop_cause_of_word(u64(cause))
 		testing.expect(t, alone_ok)
 		testing.expect_value(t, alone, cause)
 	}
+
 	for state in Process_State {
 		if state == .Stopped {
 			continue
@@ -221,6 +235,7 @@ each_possible_triple_reads_back :: proc(t: ^testing.T) {
 		testing.expect_value(t, read_cause, Stop_Cause.None)
 		testing.expect_value(t, read_outcome, Stop_Outcome.None)
 	}
+
 	for outcome in Stop_Outcome {
 		alone, alone_ok := stop_outcome_of_word(u64(outcome))
 		testing.expect(t, alone_ok)
@@ -240,7 +255,7 @@ each_possible_triple_reads_back :: proc(t: ^testing.T) {
 // address at edges (1, page-aligned, max(u32), 1 << 32, max(u64)).
 @(test)
 a_disallowed_stop_error_address_is_refused :: proc(t: ^testing.T) {
-	addresses := u64.[1, 0x1000, u64(max(u32)), u64(1) << 32, max(u64)]
+	addresses    := u64.[1, 0x1000, u64(max(u32)), u64(1) << 32, max(u64)]
 	valid_record := errors.error_make(.Bad_Value, .Bytes, 1, 7, 4)
 
 	// Any holder stop with a non-zero error address is refused across all outcomes.
@@ -248,30 +263,31 @@ a_disallowed_stop_error_address_is_refused :: proc(t: ^testing.T) {
 		testing.expect(t, stop_error_address_allowed(false, outcome, 0))
 		accepted, ok0 := stop_error_of_operation(false, outcome, 0, valid_record)
 		testing.expect(t, ok0)
-		testing.expect_value(t, accepted, errors.Error_Record{})
+		testing.expect_value(t, accepted, errors.Error_Record {})
 
 		for address in addresses {
 			testing.expect(t, !stop_error_address_allowed(false, outcome, address), "holder stop must refuse error address %x with outcome %v")
 			got, ok := stop_error_of_operation(false, outcome, address, valid_record)
 			testing.expect(t, !ok, "holder stop_error_of_operation must refuse address %x with outcome %v")
-			testing.expect_value(t, got, errors.Error_Record{})
+			testing.expect_value(t, got, errors.Error_Record {})
 		}
 	}
 
 	// Self-stops with None, Done, or Stopped_On_Request must refuse every non-zero address.
 	disallowed_self := Stop_Outcome.[.None, .Done, .Stopped_On_Request]
+
 	for outcome in disallowed_self {
 		testing.expect(t, !stop_outcome_takes_error(outcome))
 		testing.expect(t, stop_error_address_allowed(true, outcome, 0))
 		accepted, ok0 := stop_error_of_operation(true, outcome, 0, valid_record)
 		testing.expect(t, ok0)
-		testing.expect_value(t, accepted, errors.Error_Record{})
+		testing.expect_value(t, accepted, errors.Error_Record {})
 
 		for address in addresses {
 			testing.expect(t, !stop_error_address_allowed(true, outcome, address), "self-stop %v must refuse error address %x")
 			got, ok := stop_error_of_operation(true, outcome, address, valid_record)
 			testing.expect(t, !ok, "self-stop %v must refuse record at address %x")
-			testing.expect_value(t, got, errors.Error_Record{})
+			testing.expect_value(t, got, errors.Error_Record {})
 		}
 	}
 }
@@ -299,22 +315,24 @@ an_invalid_stop_error_record_is_refused :: proc(t: ^testing.T) {
 	allowed_outcomes := Stop_Outcome.[.Failed, .Refused]
 
 	for bad_kind in bad_kinds {
-		rec := errors.Error_Record{kind = bad_kind, unit = i64(errors.Unit.None)}
+		rec := errors.Error_Record {kind = bad_kind, unit = i64(errors.Unit.None)}
 		testing.expect(t, !stop_error_record_valid(rec), "bad kind %d must be refused")
+
 		for outcome in allowed_outcomes {
 			got, ok := stop_error_of_operation(true, outcome, 0x4000, rec)
 			testing.expect(t, !ok, "outcome %v must refuse bad kind %d")
-			testing.expect_value(t, got, errors.Error_Record{})
+			testing.expect_value(t, got, errors.Error_Record {})
 		}
 	}
 
 	for bad_unit in bad_units {
-		rec := errors.Error_Record{kind = i64(errors.Kind.Bad_Value), unit = bad_unit}
+		rec := errors.Error_Record {kind = i64(errors.Kind.Bad_Value), unit = bad_unit}
 		testing.expect(t, !stop_error_record_valid(rec), "bad unit %d must be refused")
+
 		for outcome in allowed_outcomes {
 			got, ok := stop_error_of_operation(true, outcome, 0x4000, rec)
 			testing.expect(t, !ok, "outcome %v must refuse bad unit %d")
-			testing.expect_value(t, got, errors.Error_Record{})
+			testing.expect_value(t, got, errors.Error_Record {})
 		}
 	}
 }
@@ -324,6 +342,7 @@ an_invalid_stop_error_record_is_refused :: proc(t: ^testing.T) {
 @(test)
 a_valid_failed_or_refused_stop_error_record_is_accepted :: proc(t: ^testing.T) {
 	allowed_outcomes := Stop_Outcome.[.Failed, .Refused]
+
 	for outcome in allowed_outcomes {
 		testing.expect(t, stop_outcome_takes_error(outcome))
 		testing.expect(t, stop_error_address_allowed(true, outcome, 0))
@@ -332,7 +351,7 @@ a_valid_failed_or_refused_stop_error_record_is_accepted :: proc(t: ^testing.T) {
 		// Address 0 produces zero record even if a non-zero scratch value is passed.
 		zeroed, ok_zero := stop_error_of_operation(true, outcome, 0, errors.error_make(.Bad_Value, .Bytes))
 		testing.expect(t, ok_zero)
-		testing.expect_value(t, zeroed, errors.Error_Record{})
+		testing.expect_value(t, zeroed, errors.Error_Record {})
 
 		for kind in errors.Kind {
 			if kind == .None {

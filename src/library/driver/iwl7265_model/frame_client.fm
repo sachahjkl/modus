@@ -7,7 +7,7 @@
 
 @(private = "file")
 Client_Region :: struct {
-	bytes: []u8,
+	bytes:  []u8,
 	mapped: bool,
 	closed: int,
 }
@@ -42,48 +42,51 @@ exercise_network :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session) 
 	calls, opened := ring.open(&memory[0], ring.pages(frame.RING_CAPACITY))
 	region: [2 * frame.PLACE_SIZE]u8
 	provider: iwl7265.Frame_Provider
-	client := Client_Region{bytes = region[:]}
+	client  := Client_Region {bytes = region[:]}
 	control := iwl7265.service_begin(true, 0)
 	if iwl7265.service_request(&control, u32(iwl7265.Request.Start), 0) != .Enable do return .Configuration
-	if !opened || !ring.push(&calls.commands, {kind = u32(frame.Command.Attach), values = {0 = 1}}) ||
-	   !iwl7265.start_mapped_provider(&provider, s, &calls, {user = &client, open = client_open, close = client_close}) do return .Configuration
+	if !opened || !ring.push(&calls.commands, { kind = u32(frame.Command.Attach), values = { 0 = 1 } }) ||
+	!iwl7265.start_mapped_provider(&provider, s, &calls, {user = &client, open = client_open, close = client_close}) do return .Configuration
 	defer iwl7265.detach_provider(&provider)
 	if iwl7265.service_request(&control, u32(iwl7265.Request.Serving), 1) != .Keep ||
-	   iwl7265.provider_step(&provider) != .None do return .Configuration
+	iwl7265.provider_step(&provider) != .None do return .Configuration
 	if _, attached := completed(&calls, 0); !attached || !client.mapped do return .Configuration
+
 	// Cross the diagnostic deadline with the network region still lent.
-	for tick in 1 ..= 12 {
-		if iwl7265.service_request(&control, u32(iwl7265.Request.Heartbeat), u64(tick)*iwl7265.HEARTBEAT_INTERVAL) != .Keep ||
-		   iwl7265.provider_step(&provider) != .None || !iwl7265.provider_online(s) do return .Stop
+	for tick in 1..=12 {
+		if iwl7265.service_request(&control, u32(iwl7265.Request.Heartbeat), u64(tick) * iwl7265.HEARTBEAT_INTERVAL) != .Keep ||
+		iwl7265.provider_step(&provider) != .None || !iwl7265.provider_online(s) do return .Stop
 	}
-	if !ring.push(&calls.commands, {kind = u32(frame.Command.Info), tag = 1}) ||
-	   iwl7265.provider_step(&provider) != .None do return .Configuration
+
+	if !ring.push(&calls.commands, { kind = u32(frame.Command.Info), tag = 1 }) ||
+	iwl7265.provider_step(&provider) != .None do return .Configuration
 	info, known := completed(&calls, 1)
-	station := frame.hardware(info.values[0])
+	station     := frame.hardware(info.values[0])
 	if !known || station != s.radio.address || info.values[1] != 1 || info.values[2] != frame.FRAME_LIMIT do return .Configuration
 
-	input := region[:0]
+	input  := region[:0]
 	output := region[frame.PLACE_SIZE:]
+
 	// Two DHCP messages, one ARP request and two echo requests.
-	for round in 0 ..< 5 {
+	for round in 0..<5 {
 		length := m.link.step(m.link.user, station, input, output, m.now / 1_000_000)
 		if length <= 0 || length > frame.FRAME_LIMIT do return .Configuration
-		rx := u32(2 + round*2)
+		rx := u32(2 + round * 2)
 		tx := rx + 1
-		if !ring.push(&calls.commands, {kind = u32(frame.Command.Receive), tag = rx, values = {0,frame.PLACE_SIZE}}) ||
-		   iwl7265.provider_step(&provider) != .None do return .Receive
+		if !ring.push(&calls.commands, { kind = u32(frame.Command.Receive), tag = rx, values = { 0, frame.PLACE_SIZE } }) ||
+		iwl7265.provider_step(&provider) != .None do return .Receive
 		// An idle poll with a posted receive must not complete it or stop DMA.
 		if iwl7265.provider_step(&provider) != .None || !ring.empty(&calls.completions) ||
-		   !m.running || s.state != .Associated || s.provider != &provider do return .Receive
-		if !ring.push(&calls.commands, {kind = u32(frame.Command.Send), tag = tx, values = {frame.PLACE_SIZE,u64(length)}}) do return .Transmit
+		!m.running || s.state != .Associated || s.provider != &provider do return .Receive
+		if !ring.push(&calls.commands, { kind = u32(frame.Command.Send), tag = tx, values = { frame.PLACE_SIZE, u64(length) } }) do return .Transmit
 		if issue := iwl7265.provider_step(&provider); issue != .None do return issue
 		if round == 1 {
 			if _, sent := completed(&calls, tx); !sent do return .Transmit
 			if iwl7265.provider_step(&provider) != .None || !ring.empty(&calls.completions) ||
-			   s.received_packets.group != 1 do return .Receive
+			s.received_packets.group != 1 do return .Receive
 			// A pending Info command must not starve a posted receive.
-			if !ring.push(&calls.commands, {kind = u32(frame.Command.Info), tag = 13}) ||
-			   iwl7265.provider_step(&provider) != .None do return .Receive
+			if !ring.push(&calls.commands, { kind = u32(frame.Command.Info), tag = 13 }) ||
+			iwl7265.provider_step(&provider) != .None do return .Receive
 		}
 		reply, received := completed(&calls, rx)
 		if !received || reply.values[0] == 0 || reply.values[0] > frame.FRAME_LIMIT do return .Receive
@@ -93,20 +96,21 @@ exercise_network :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session) 
 		if round != 1 {
 			if _, sent := completed(&calls, tx); !sent do return .Transmit
 		}
-		if !ring.empty(&calls.completions) || s.received_packets.group != u64(min(round+1, 2)) ||
-		   s.received_packets.pairwise != u64(max(round-1, 0)) || m.last_packet != u64(round+1) do return .Receive
+		if !ring.empty(&calls.completions) || s.received_packets.group != u64(min(round + 1, 2)) ||
+		s.received_packets.pairwise != u64(max(round - 1, 0)) || m.last_packet != u64(round + 1) do return .Receive
 		input = region[:reply.values[0]]
 	}
+
 	if m.link.step(m.link.user, station, input, output, m.now / 1_000_000) != 0 do return .Configuration
-	if !ring.push(&calls.commands, {kind = u32(frame.Command.Statistics), tag = 12}) ||
-	   iwl7265.provider_step(&provider) != .None do return .Receive
+	if !ring.push(&calls.commands, { kind = u32(frame.Command.Statistics), tag = 12 }) ||
+	iwl7265.provider_step(&provider) != .None do return .Receive
 	stats, valid := completed(&calls, 12)
 	if !valid || stats.values[0] != 5 || stats.values[1] != 5 || !m.running || s.state != .Associated ||
-	   s.provider != &provider || m.report.stops != 1 do return .Receive
+	s.provider != &provider || m.report.stops != 1 do return .Receive
 	m.report.provider_active = true
 	iwl7265.detach_provider(&provider)
 	if client.mapped || client.closed != 1 ||
-	   iwl7265.service_request(&control, u32(iwl7265.Request.Heartbeat), control.deadline) != .Revoke do return .Stop
+	iwl7265.service_request(&control, u32(iwl7265.Request.Heartbeat), control.deadline) != .Revoke do return .Stop
 	if iwl7265.provider_step(&provider) != .Configuration || s.provider != nil do return .Receive
 	return .None
 }

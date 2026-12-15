@@ -28,16 +28,18 @@ values_command :: proc "contextless" (step: rd.Plan_Roles_Step, generation: u64 
 		return {}, false
 	}
 	tag := root_requests_tag_next()
-	if !system.send(&root_requests.ring.commands, ring.Record{kind = u32(root_ring.Root_Command.Plan_Values), tag = tag, values = {0 = u64(step), 1 = generation}}) {
+	if !system.send(&root_requests.ring.commands, ring.Record { kind = u32(root_ring.Root_Command.Plan_Values), tag = tag, values = { 0 = u64(step), 1 = generation } }) {
 		return {}, false
 	}
 	limit := system.time() + ROLES_ANSWER_BOUND_MILLISECONDS
+
 	for {
 		for record in system.receive(&root_requests.ring.completions) {
 			if record.tag == tag {
 				return record, true
 			}
 		}
+
 		wait := system.wait_begin()
 		system.wait_records(&wait, &root_requests.ring.completions)
 		if system.wait_end(&wait, limit) >= limit {

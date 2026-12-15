@@ -122,8 +122,8 @@ BATCH_RESPONSE_SLOT_BYTES :: virtio_gpu.CTRL_HEADER_SIZE
 #assert(2 * virtio_gpu.PRESENT_RECTANGLE_CAPACITY * BATCH_REQUEST_SLOT_BYTES <= REQUEST_BUFFER_BYTES)
 #assert(2 * virtio_gpu.PRESENT_RECTANGLE_CAPACITY * BATCH_RESPONSE_SLOT_BYTES <= system.PAGE_SIZE)
 
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -149,6 +149,7 @@ control_exchange :: proc "contextless" (name: string, request_bytes: u32, expect
 	virtio.notify(&control_queue)
 
 	deadline := system.time() + DEVICE_ANSWER_BOUND_MILLISECONDS
+
 	for {
 		wait := system.wait_begin()
 		if used, got := virtio.used(&control_queue); got {
@@ -169,7 +170,7 @@ control_exchange :: proc "contextless" (name: string, request_bytes: u32, expect
 			// can receive the answer of this one, or let the device write
 			// the response buffer while the service reads it. The service
 			// stops, and the device is no longer used.
-			system.log_fact(.Error, Device_Silent{bound = DEVICE_ANSWER_BOUND_MILLISECONDS, request = request_field(name)})
+			system.log_fact(.Error, Device_Silent {bound = DEVICE_ANSWER_BOUND_MILLISECONDS, request = request_field(name)})
 			fail("the device did not answer a control request")
 		}
 		system.wait_end(&wait, deadline)
@@ -185,7 +186,7 @@ control_nodata :: proc "contextless" (name: string, request_bytes: int) -> (head
 	decoded, problem := virtio_gpu.nodata_response_decode(response[:received])
 	if problem != .None {
 		if problem == .Device_Error_Response {
-			system.log_fact(.Error, Request_Refused{response_word = u64(decoded.command_type), request = request_field(name)})
+			system.log_fact(.Error, Request_Refused {response_word = u64(decoded.command_type), request = request_field(name)})
 		}
 		return decoded, false
 	}
@@ -237,7 +238,7 @@ query_display_info :: proc "contextless" (fail_on_error := true, emit_event := f
 	info, dec_problem := virtio_gpu.display_info_response_decode(response[:received])
 	if dec_problem != .None {
 		if dec_problem == .Device_Error_Response {
-			system.log_fact(.Error, Request_Refused{response_word = u64(info.header.command_type), request = request_field("GET_DISPLAY_INFO")})
+			system.log_fact(.Error, Request_Refused {response_word = u64(info.header.command_type), request = request_field("GET_DISPLAY_INFO")})
 		}
 		if fail_on_error {
 			fail("the device returned a display info response that breaks the virtio GPU contract")
@@ -246,24 +247,24 @@ query_display_info :: proc "contextless" (fail_on_error := true, emit_event := f
 	}
 	if display_resize_apply_info(&display_resize, info, num_scanouts, emit_event) {
 		active_scanout_id = display_resize.active_scanout_id
-		display_width = display_resize.display_width
-		display_height = display_resize.display_height
+		display_width     = display_resize.display_width
+		display_height    = display_resize.display_height
 		if emit_event {
-			system.log_fact(.Info, Display_Resized{
-				scanout = u64(active_scanout_id),
-				width   = u64(display_width),
-				height  = u64(display_height),
-			})
+			system.log_fact(.Info, Display_Resized {
+					scanout = u64(active_scanout_id),
+					width   = u64(display_width),
+					height  = u64(display_height),
+				})
 		}
 		return
 	}
 	if fail_on_error {
 		active_scanout_id = 0
-		display_width = info.displays[0].rect.width
-		display_height = info.displays[0].rect.height
+		display_width     = info.displays[0].rect.width
+		display_height    = info.displays[0].rect.height
 		display_resize.active_scanout_id = active_scanout_id
-		display_resize.display_width = display_width
-		display_resize.display_height = display_height
+		display_resize.display_width     = display_width
+		display_resize.display_height    = display_height
 	}
 }
 
@@ -285,7 +286,8 @@ probe_venus_capsets :: proc "contextless" () {
 		return
 	}
 	limit := min(num_capsets, MAX_CAPSETS_PROBED)
-	for capset_index in u32(0) ..< limit {
+
+	for capset_index in u32(0)..<limit {
 		written := virtio_gpu.get_capset_info_encode(capset_index, request_buffer[:REQUEST_BUFFER_BYTES]) or {
 			continue
 		}
@@ -297,10 +299,10 @@ probe_venus_capsets :: proc "contextless" () {
 			continue
 		}
 		if capset.capset_id == .Venus {
-			venus_available = true
+			venus_available   = true
 			venus_max_version = capset.capset_max_version
-			venus_max_size = capset.capset_max_size
-			system.log_fact(.Info, Venus_Probed{max_version = u64(venus_max_version), max_size = u64(venus_max_size)})
+			venus_max_size    = capset.capset_max_size
+			system.log_fact(.Info, Venus_Probed {max_version = u64(venus_max_version), max_size = u64(venus_max_size)})
 			return
 		}
 	}
@@ -311,7 +313,7 @@ probe_venus_capsets :: proc "contextless" () {
 venus_unavailable :: proc "contextless" (reason: string) {
 	venus_context_id = 0
 	if has_virgl {
-		system.log_fact(.Info, Venus_Unavailable{reason = value_kinds.text_field(reason, REASON_FIELD_BYTES)})
+		system.log_fact(.Info, Venus_Unavailable {reason = value_kinds.text_field(reason, REASON_FIELD_BYTES)})
 	}
 }
 
@@ -370,12 +372,12 @@ venus_context_start :: proc "contextless" () {
 	}
 	venus_context_id = VENUS_CONTEXT_ID
 	venus_ring_start()
-	system.log_fact(.Info, Venus_Context_Ready{
-		context_id       = u64(venus_context_id),
-		vk_xml_version   = u64(venus_capset.vk_xml_version),
-		ring_resource_id = u64(venus_ring_resource_id),
-		ring_cache       = u64(venus_ring_cache),
-	})
+	system.log_fact(.Info, Venus_Context_Ready {
+			context_id       = u64(venus_context_id),
+			vk_xml_version   = u64(venus_capset.vk_xml_version),
+			ring_resource_id = u64(venus_ring_resource_id),
+			ring_cache       = u64(venus_ring_cache),
+		})
 }
 
 // venus_ring_start creates the host blob of the command ring and asks its
@@ -386,7 +388,7 @@ venus_ring_start :: proc "contextless" () {
 		return
 	}
 	resource_id := next_resource_id
-	blob_written := virtio_gpu.resource_create_blob_encode(venus_context_id, resource_id, .Host3D, {.Use_Mappable}, 0, 0, VENUS_RING_BLOB_BYTES, request_buffer[:REQUEST_BUFFER_BYTES]) or {
+	blob_written := virtio_gpu.resource_create_blob_encode(venus_context_id, resource_id, .Host3D, { .Use_Mappable }, 0, 0, VENUS_RING_BLOB_BYTES, request_buffer[:REQUEST_BUFFER_BYTES]) or {
 		return
 	}
 	if _, ok := control_nodata("RESOURCE_CREATE_BLOB", blob_written); !ok {
@@ -474,14 +476,14 @@ venus_submit :: proc "contextless" (command: ring.Record) -> (status: virtio_gpu
 	}
 	// A handle that did not come through the ring is one of the service:
 	// its kind and its rights say nothing of the client.
-	needed := system.Rights{.Read}
+	needed := system.Rights {.Read}
 	switch {
 	case !through:
 		return .Bad_Command, errors.ring_fail(SUBMIT, .Absent, .Region, 1)
 	case kind != .Memory:
 		return .Bad_Command, errors.ring_fail(SUBMIT, .Handle_Kind, .None, 1, i64(handle), i64(op.Object_Kind.Memory), i64(kind))
 	case !(needed <= rights):
-		return .Bad_Command, errors.ring_fail(SUBMIT, .Handle_Rights, .None, 1, i64(handle), i64(transmute(u32)needed), i64(transmute(u32)rights))
+		return .Bad_Command, errors.ring_fail(SUBMIT, .Handle_Rights, .None, 1, i64(handle), i64(transmute(u32) needed), i64(transmute(u32) rights))
 	}
 	if venus_context_id == 0 {
 		return .Unsupported, errors.ring_fail(SUBMIT, .Unsupported, .None, 0)
@@ -554,16 +556,16 @@ start_device :: proc "contextless" (queues: system.Handle) {
 	case .Reset_Not_Done:
 		fail("the device did not finish its reset")
 	}
-	offered_features = offered
-	has_virgl = offered & (1 << virtio_gpu.FEATURE_VIRGL) != 0
+	offered_features  = offered
+	has_virgl         = offered & (1 << virtio_gpu.FEATURE_VIRGL) != 0
 	has_resource_blob = offered & (1 << virtio_gpu.FEATURE_RESOURCE_BLOB) != 0
-	has_context_init = offered & (1 << virtio_gpu.FEATURE_CONTEXT_INIT) != 0
+	has_context_init  = offered & (1 << virtio_gpu.FEATURE_CONTEXT_INIT) != 0
 
 	if device.device_config_length < virtio_gpu.CONFIG_TOTAL_SIZE {
 		fail("the device configuration is too short")
 	}
 	num_scanouts = virtio.load_32(device.device_config + virtio_gpu.CONFIG_OFFSET_NUM_SCANOUTS)
-	num_capsets = virtio.load_32(device.device_config + virtio_gpu.CONFIG_OFFSET_NUM_CAPSETS)
+	num_capsets  = virtio.load_32(device.device_config + virtio_gpu.CONFIG_OFFSET_NUM_CAPSETS)
 	if num_scanouts == 0 {
 		fail("the device reports zero scanouts")
 	}
@@ -571,10 +573,10 @@ start_device :: proc "contextless" (queues: system.Handle) {
 	if queue_pages, queue_status := system.memory_size(queues); queue_status != .Succeeded || queue_pages < pci.QUEUE_PAGES {
 		fail("the memory of the queue is too small")
 	}
-	address, map_status := system.memory_map(queues, {.Write})
+	address, map_status       := system.memory_map(queues, {.Write})
 	physical, physical_status := system.memory_physical(machine, queues)
 	if map_status != .Succeeded || physical_status != .Succeeded {
-		system.log_fact(.Error, Queue_Not_Mapped{map_status = map_status, address_status = physical_status})
+		system.log_fact(.Error, Queue_Not_Mapped {map_status = map_status, address_status = physical_status})
 		fail("no physical address for the queue")
 	}
 	base := uintptr(address)
@@ -589,9 +591,9 @@ start_device :: proc "contextless" (queues: system.Handle) {
 	case .Bad_Notify:
 		fail("the notify register of the control queue is outside the device registers")
 	}
-	request_buffer = ([^]u8)(base + PAGE_REQUEST_BUFFER * system.PAGE_SIZE)
-	request_physical = physical + PAGE_REQUEST_BUFFER * system.PAGE_SIZE
-	response_buffer = ([^]u8)(base + PAGE_RESPONSE_BUFFER * system.PAGE_SIZE)
+	request_buffer    = ([^]u8)(base + PAGE_REQUEST_BUFFER * system.PAGE_SIZE)
+	request_physical  = physical + PAGE_REQUEST_BUFFER * system.PAGE_SIZE
+	response_buffer   = ([^]u8)(base + PAGE_RESPONSE_BUFFER * system.PAGE_SIZE)
 	response_physical = physical + PAGE_RESPONSE_BUFFER * system.PAGE_SIZE
 
 	// Route VirtIO-GPU configuration change interrupts (VIRTIO_GPU_EVENT_DISPLAY)
@@ -607,13 +609,13 @@ start_device :: proc "contextless" (queues: system.Handle) {
 	if venus_pci_backend_init(&venus_pci_backend, offered_features, num_capsets, gpu_device_controlq_submit) == .None {
 		venus_pci_ops = venus_pci_backend_ops(&venus_pci_backend)
 	}
-	system.log_fact(.Info, Device_Ready{
-		scanout    = u64(active_scanout_id),
-		width      = u64(display_width),
-		height     = u64(display_height),
-		queue_size = u64(control_queue.size),
-		capsets    = u64(num_capsets),
-	})
+	system.log_fact(.Info, Device_Ready {
+			scanout    = u64(active_scanout_id),
+			width      = u64(display_width),
+			height     = u64(display_height),
+			queue_size = u64(control_queue.size),
+			capsets    = u64(num_capsets),
+		})
 }
 
 // resource_release removes a 2D resource from the device. The device holds
@@ -646,19 +648,19 @@ attach_framebuffer :: proc "contextless" (command: ring.Record) -> (status: virt
 	}
 	// A handle that did not come through the ring is one of the service:
 	// its kind and its rights say nothing of the client.
-	needed := system.Rights{.Read}
+	needed := system.Rights {.Read}
 	switch {
 	case !through:
 		return .No_Framebuffer, errors.ring_fail(ATTACH, .Absent, .Region, 1)
 	case kind != .Memory:
 		return .No_Framebuffer, errors.ring_fail(ATTACH, .Handle_Kind, .None, 1, i64(handle), i64(op.Object_Kind.Memory), i64(kind))
 	case !(needed <= rights):
-		return .No_Framebuffer, errors.ring_fail(ATTACH, .Handle_Rights, .None, 1, i64(handle), i64(transmute(u32)needed), i64(transmute(u32)rights))
+		return .No_Framebuffer, errors.ring_fail(ATTACH, .Handle_Rights, .None, 1, i64(handle), i64(transmute(u32) needed), i64(transmute(u32) rights))
 	}
 	if command.values[1] > u64(virtio_gpu.MAX_RESOURCE_DIMENSION) || command.values[2] > u64(virtio_gpu.MAX_RESOURCE_DIMENSION) {
 		return .Bad_Command, errors.ring_fail(ATTACH, .Too_Long, .None, 2, i64(min(max(command.values[1], command.values[2]), 1 << 62)), virtio_gpu.MAX_RESOURCE_DIMENSION)
 	}
-	width := u32(command.values[1])
+	width  := u32(command.values[1])
 	height := u32(command.values[2])
 	virtio_gpu.dimensions_validate(width, height) or {
 		return .Bad_Command, errors.ring_fail(ATTACH, .Bad_Value, .None, 2, i64(width), i64(height))
@@ -677,7 +679,7 @@ attach_framebuffer :: proc "contextless" (command: ring.Record) -> (status: virt
 	if size_status != .Succeeded {
 		return .No_Framebuffer, errors.ring_fail(ATTACH, .Refused, .None, 1, i64(handle), 0, i64(size_status))
 	}
-	region_bytes := pages * system.PAGE_SIZE
+	region_bytes   := pages * system.PAGE_SIZE
 	required_bytes := u64(width) * u64(height) * 4
 	// The pixels, then the page of the present list.
 	needed_bytes := virtio_gpu.framebuffer_bytes_with_list(width, height) or {
@@ -699,7 +701,7 @@ attach_framebuffer :: proc "contextless" (command: ring.Record) -> (status: virt
 
 	// The previous scanout stays on the screen and keeps its memory until
 	// the new one is bound: a refusal below leaves it as it was.
-	resource_id := next_resource_id
+	resource_id      := next_resource_id
 	next_resource_id += 1
 	if next_resource_id == 0 {
 		next_resource_id = 1
@@ -714,7 +716,7 @@ attach_framebuffer :: proc "contextless" (command: ring.Record) -> (status: virt
 	}
 
 	// 2. Resource_Attach_Backing
-	backing := [1]virtio_gpu.Mem_Entry{{address = physical, length = u32(required_bytes)}}
+	backing := [1]virtio_gpu.Mem_Entry {{address = physical, length = u32(required_bytes)}}
 	attach_bytes := virtio_gpu.resource_attach_backing_encode(resource_id, backing[:], request_buffer[:REQUEST_BUFFER_BYTES]) or attach_prob {
 		return .Bad_Command, errors.ring_fail(ATTACH, .Bad_Value, .None, 0, i64(attach_prob))
 	}
@@ -724,7 +726,7 @@ attach_framebuffer :: proc "contextless" (command: ring.Record) -> (status: virt
 	}
 
 	// 3. Set_Scanout
-	full_rect := virtio_gpu.Rect{x = 0, y = 0, width = width, height = height}
+	full_rect := virtio_gpu.Rect {x = 0, y = 0, width = width, height = height}
 	scanout_bytes := virtio_gpu.set_scanout_encode(active_scanout_id, resource_id, full_rect, width, height, request_buffer[:REQUEST_BUFFER_BYTES]) or scanout_prob {
 		resource_release(resource_id)
 		return .Bad_Command, errors.ring_fail(ATTACH, .Bad_Value, .None, 0, i64(scanout_prob))
@@ -745,22 +747,22 @@ attach_framebuffer :: proc "contextless" (command: ring.Record) -> (status: virt
 	if framebuffer_memory != 0 {
 		system.close(framebuffer_memory)
 	}
-	kept = true
+	kept         = true
 	mapping_kept = true
-	framebuffer_mapping = mapping
-	framebuffer_frames = 0
-	framebuffer_memory = handle
-	framebuffer_physical = physical
-	framebuffer_size = region_bytes
-	framebuffer_width = width
-	framebuffer_height = height
+	framebuffer_mapping     = mapping
+	framebuffer_frames      = 0
+	framebuffer_memory      = handle
+	framebuffer_physical    = physical
+	framebuffer_size        = region_bytes
+	framebuffer_width       = width
+	framebuffer_height      = height
 	framebuffer_resource_id = resource_id
-	system.log_fact(.Info, Scanout_Bound{
-		scanout     = u64(active_scanout_id),
-		resource_id = u64(resource_id),
-		width       = u64(width),
-		height      = u64(height),
-	})
+	system.log_fact(.Info, Scanout_Bound {
+			scanout     = u64(active_scanout_id),
+			resource_id = u64(resource_id),
+			width       = u64(width),
+			height      = u64(height),
+		})
 	return .Ok, {0 = u64(resource_id), 1 = u64(active_scanout_id)}
 }
 
@@ -796,22 +798,25 @@ present_frame :: proc "contextless" (command: ring.Record) -> (status: virtio_gp
 	// queue, so a failed encode leaves no partial chains queued.
 	requests := 2 * int(count)
 	request_lengths: [2 * virtio_gpu.PRESENT_RECTANGLE_CAPACITY]int
-	for index in 0 ..< int(count) {
-		rectangle := rectangles[index]
+
+	for index in 0..<int(count) {
+		rectangle   := rectangles[index]
 		byte_offset := (u64(rectangle.y) * u64(framebuffer_width) + u64(rectangle.x)) * 4
-		transfer := request_buffer[(2 * index) * BATCH_REQUEST_SLOT_BYTES:][:BATCH_REQUEST_SLOT_BYTES]
+		transfer    := request_buffer[(2 * index) * BATCH_REQUEST_SLOT_BYTES:][:BATCH_REQUEST_SLOT_BYTES]
 		transfer_bytes, transfer_problem := virtio_gpu.transfer_to_host_2d_encode(framebuffer_resource_id, rectangle, byte_offset, framebuffer_width, framebuffer_height, transfer)
 		flush := request_buffer[(2 * index + 1) * BATCH_REQUEST_SLOT_BYTES:][:BATCH_REQUEST_SLOT_BYTES]
 		flush_bytes, flush_problem := virtio_gpu.resource_flush_encode(framebuffer_resource_id, rectangle, framebuffer_width, framebuffer_height, flush)
 		if transfer_problem != .None || flush_problem != .None {
 			return .Bad_Command, errors.ring_fail(PRESENT, .Bad_Value, .None, 0, i64(transfer_problem), i64(flush_problem))
 		}
-		request_lengths[2 * index] = transfer_bytes
+		request_lengths[2 * index]     = transfer_bytes
 		request_lengths[2 * index + 1] = flush_bytes
 	}
-	for slot in 0 ..< requests {
+
+	for slot in 0..<requests {
 		batch_request_give(slot, request_lengths[slot])
 	}
+
 	// The answers of an earlier batch are in the same slots: a device that
 	// writes a short answer must not leave an old Ok there.
 	intrinsics.mem_zero(response_buffer, requests * BATCH_RESPONSE_SLOT_BYTES)
@@ -820,7 +825,8 @@ present_frame :: proc "contextless" (command: ring.Record) -> (status: virtio_gp
 	received := batch_answers_wait(requests) or {
 		return .Device_Error, errors.ring_fail(PRESENT, .Device, .None, 0)
 	}
-	for slot in 0 ..< requests {
+
+	for slot in 0..<requests {
 		answer: [BATCH_RESPONSE_SLOT_BYTES]u8
 		answer_bytes := int(min(received[slot], BATCH_RESPONSE_SLOT_BYTES))
 		if answer_bytes > 0 {
@@ -829,14 +835,15 @@ present_frame :: proc "contextless" (command: ring.Record) -> (status: virtio_gp
 		decoded, problem := virtio_gpu.nodata_response_decode(answer[:answer_bytes])
 		if problem != .None {
 			if problem == .Device_Error_Response {
-				system.log_fact(.Error, Request_Refused{response_word = u64(decoded.command_type), request = request_field(slot % 2 == 0 ? "TRANSFER_TO_HOST_2D" : "RESOURCE_FLUSH")})
+				system.log_fact(.Error, Request_Refused {response_word = u64(decoded.command_type), request = request_field(slot % 2 == 0 ?"TRANSFER_TO_HOST_2D": "RESOURCE_FLUSH")})
 			}
 			return .Device_Error, errors.ring_fail(PRESENT, .Device, .None, 0, i64(problem))
 		}
 	}
+
 	framebuffer_frames += 1
 	if framebuffer_frames == 1 {
-		system.log_fact(.Info, Frame_Batch_First{resource_id = u64(framebuffer_resource_id), rectangles = count, requests = u64(requests)})
+		system.log_fact(.Info, Frame_Batch_First {resource_id = u64(framebuffer_resource_id), rectangles = count, requests = u64(requests)})
 	}
 	return .Ok, {0 = framebuffer_frames}
 }
@@ -868,9 +875,11 @@ batch_request_give :: proc "contextless" (slot: int, request_bytes: int) {
 batch_answers_wait :: proc "contextless" (requests: int) -> (received: [2 * virtio_gpu.PRESENT_RECTANGLE_CAPACITY]u32, ok: bool) {
 	used_heads: [2 * virtio_gpu.PRESENT_RECTANGLE_CAPACITY]bool
 	used_count := 0
-	deadline := system.time() + DEVICE_ANSWER_BOUND_MILLISECONDS
+	deadline   := system.time() + DEVICE_ANSWER_BOUND_MILLISECONDS
+
 	for used_count < requests {
 		wait := system.wait_begin()
+
 		for used_count < requests {
 			item := virtio.used(&control_queue) or_break
 			if item.id % 2 != 0 || int(item.id / 2) >= requests || used_heads[item.id / 2] {
@@ -882,11 +891,12 @@ batch_answers_wait :: proc "contextless" (requests: int) -> (received: [2 * virt
 			// the caller passes received[slot] to nodata_response_decode,
 			// which refuses a short header.
 			if item.length < BATCH_RESPONSE_SLOT_BYTES {
-				system.log_fact(.Error, Request_Refused{response_word = u64(item.length), request = request_field("a short answer of a frame")})
+				system.log_fact(.Error, Request_Refused {response_word = u64(item.length), request = request_field("a short answer of a frame")})
 			}
 			used_heads[slot] = true
-			used_count += 1
+			used_count      += 1
 		}
+
 		if used_count == requests {
 			break
 		}
@@ -894,11 +904,12 @@ batch_answers_wait :: proc "contextless" (requests: int) -> (received: [2 * virt
 			fail("the device needs a reset")
 		}
 		if system.time() >= deadline {
-			system.log_fact(.Error, Device_Silent{bound = DEVICE_ANSWER_BOUND_MILLISECONDS, request = request_field("a frame batch")})
+			system.log_fact(.Error, Device_Silent {bound = DEVICE_ANSWER_BOUND_MILLISECONDS, request = request_field("a frame batch")})
 			fail("the device did not answer a frame batch")
 		}
 		system.wait_end(&wait, deadline)
 	}
+
 	return received, true
 }
 
@@ -906,8 +917,8 @@ batch_answers_wait :: proc "contextless" (requests: int) -> (received: [2 * virt
 // VirtIO-GPU control queue, discovers display geometry and Venus capability
 // sets, and serves the GPU client ring.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	machine = ctx.handles[pci.GRANT_MACHINE]
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	machine     = ctx.handles[pci.GRANT_MACHINE]
 	ring_memory = ctx.handles[virtio_gpu.SERVICE_RING]
 	ring_status: call_outcome.Call_Outcome
 	if clients, ring_status = system.ring_open(ring_memory, receive_handles = true); ring_status != .Succeeded {
@@ -918,8 +929,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("no configuration of the device")
 	}
 	configuration := ([^]u8)(configuration_address)[:pci.CONFIGURATION_SIZE]
-	vendor_id := byte_order.read_u16_little_endian(configuration, 0)
-	device_id := byte_order.read_u16_little_endian(configuration, 2)
+	vendor_id     := byte_order.read_u16_little_endian(configuration, 0)
+	device_id     := byte_order.read_u16_little_endian(configuration, 2)
 	if vendor_id != virtio_gpu.PCI_VENDOR_ID || device_id != virtio_gpu.PCI_DEVICE_ID {
 		fail("the pci device is not a virtio-gpu device")
 	}
@@ -929,14 +940,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	if shm_bar, shm_off, shm_len, shm_found := virtio.shared_memory_place(configuration, VIRTIO_GPU_SHM_ID_HOST_VISIBLE); shm_found {
 		venus_shm_bar_handle = ctx.handles[pci.GRANT_BAR + int(shm_bar)]
-		venus_shm_offset = shm_off
-		venus_shm_length = shm_len
+		venus_shm_offset     = shm_off
+		venus_shm_length     = shm_len
 	}
 	start_device(ctx.handles[pci.GRANT_QUEUES])
 
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
 		wait := system.wait_begin()
 		if virtio.status_read(&device) & virtio.STATUS_NEEDS_RESET != 0 {
@@ -950,10 +962,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				answered = true
 			}
 		}
+
 		for ring.count(&clients.completions) < ring.capacity(&clients.completions) {
-			command := system.receive(&clients.commands) or_break
+			command       := system.receive(&clients.commands) or_break
 			kind, kind_ok := virtio_gpu.service_command_of_ring_word(command.kind)
-			result := virtio_gpu.Service_Status.Ok
+			result        := virtio_gpu.Service_Status.Ok
 			values: [7]u64
 			if !kind_ok {
 				result = .Bad_Command
@@ -990,9 +1003,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					result, values = venus_submit(command)
 				}
 			}
-			ring.push(&clients.completions, ring.Record{kind = u32(result), tag = command.tag, values = values})
+			ring.push(&clients.completions, ring.Record {kind = u32(result), tag = command.tag, values = values})
 			answered = true
 		}
+
 		if answered {
 			system.wake_reader(&clients.completions)
 		}

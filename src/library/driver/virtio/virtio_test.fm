@@ -12,7 +12,7 @@ _ft :: #import "std:testing"
 @(test)
 reset_is_done_when_the_status_is_zero :: proc(t: ^testing.T) {
 	registers: [64]u8
-	device := Device{common = uintptr(&registers[0])}
+	device := Device {common = uintptr(&registers[0])}
 	testing.expect(t, reset_done(&device))
 }
 
@@ -22,7 +22,7 @@ reset_is_done_when_the_status_is_zero :: proc(t: ^testing.T) {
 reset_wait_ends_on_a_device_that_keeps_its_status :: proc(t: ^testing.T) {
 	registers: [64]u8
 	registers[COMMON_STATUS] = STATUS_ACKNOWLEDGE
-	device := Device{common = uintptr(&registers[0])}
+	device := Device {common = uintptr(&registers[0])}
 	testing.expect(t, !reset_done(&device))
 	testing.expect_value(t, registers[COMMON_STATUS], u8(STATUS_ACKNOWLEDGE))
 }
@@ -33,7 +33,7 @@ reset_wait_ends_on_a_device_that_keeps_its_status :: proc(t: ^testing.T) {
 start_goes_past_a_reset_that_is_done :: proc(t: ^testing.T) {
 	registers: [64]u8
 	registers[COMMON_STATUS] = STATUS_DRIVER_OK
-	device := Device{common = uintptr(&registers[0])}
+	device         := Device {common = uintptr(&registers[0])}
 	_, start_error := start(&device, 0)
 	testing.expect_value(t, start_error, Start_Error.No_Version_1)
 	testing.expect_value(t, registers[COMMON_STATUS], u8(STATUS_ACKNOWLEDGE | STATUS_DRIVER))
@@ -60,7 +60,7 @@ configuration_with_capability :: proc(kind, bar: u8, place, length: u32) -> (con
 @(test)
 the_common_configuration_is_found_only_where_it_fits :: proc(t: ^testing.T) {
 	found_configuration := configuration_with_capability(CAPABILITY_COMMON, 4, 0x3000, COMMON_CONFIG_SIZE)
-	bar, place, found := common_place(found_configuration[:])
+	bar, place, found   := common_place(found_configuration[:])
 	testing.expect(t, found && bar == 4 && place == 0x3000)
 	refused := ([pci.CONFIGURATION_SIZE]u8).[
 		configuration_with_capability(CAPABILITY_NOTIFY, 4, 0x3000, COMMON_CONFIG_SIZE),
@@ -69,10 +69,12 @@ the_common_configuration_is_found_only_where_it_fits :: proc(t: ^testing.T) {
 		configuration_with_capability(CAPABILITY_COMMON, 4, 0x3000, COMMON_CONFIG_SIZE - 1), // One byte short.
 		configuration_with_capability(CAPABILITY_COMMON, 4, 0x3000, 0),
 	]
+
 	for &configuration in refused {
 		_, _, refused_found := common_place(configuration[:])
 		testing.expect(t, !refused_found)
 	}
+
 	short := found_configuration
 	_, _, short_found := common_place(short[:pci.CONFIGURATION_SIZE - 1])
 	testing.expect(t, !short_found)
@@ -82,7 +84,7 @@ the_common_configuration_is_found_only_where_it_fits :: proc(t: ^testing.T) {
 	testing.expect(t, !before_found)
 	// A capability of another kind that names itself as the next one: the
 	// walk ends at its bound.
-	looping := configuration_with_capability(CAPABILITY_NOTIFY, 4, 0x3000, COMMON_CONFIG_SIZE)
+	looping      := configuration_with_capability(CAPABILITY_NOTIFY, 4, 0x3000, COMMON_CONFIG_SIZE)
 	looping[0x41] = 0x40
 	_, _, looping_found := common_place(looping[:])
 	testing.expect(t, !looping_found)
@@ -109,6 +111,7 @@ the_size_of_a_queue_is_a_power_of_two :: proc(t: ^testing.T) {
 		offered, chosen: u32,
 	}
 	cases := Case.[{0, 0}, {1, 1}, {2, 2}, {3, 2}, {12, 8}, {255, 128}, {QUEUE_SIZE_LIMIT, QUEUE_SIZE_LIMIT}, {QUEUE_SIZE_LIMIT + 1, QUEUE_SIZE_LIMIT}, {u32(max(u16)), QUEUE_SIZE_LIMIT}]
+
 	for item in cases {
 		testing.expect(t, queue_size_choose(item.offered) == item.chosen, "queue_size_choose mismatch")
 	}
@@ -121,9 +124,9 @@ the_size_of_a_queue_is_a_power_of_two :: proc(t: ^testing.T) {
 a_queue_refuses_a_notify_register_outside_the_capability :: proc(t: ^testing.T) {
 	registers: [64]u8
 	notify: [16]u8
-	(^u16)(&registers[COMMON_QUEUE_SIZE])^ = 12
+	(^u16)(&registers[COMMON_QUEUE_SIZE])^       = 12
 	(^u16)(&registers[COMMON_QUEUE_NOTIFY_OFF])^ = 5
-	device := Device{common = uintptr(&registers[0]), notify_base = uintptr(&notify[0]), notify_length = size_of(notify), multiplier = 4}
+	device := Device {common = uintptr(&registers[0]), notify_base = uintptr(&notify[0]), notify_length = size_of(notify), multiplier = 4}
 	// 5 * 4 + 2 bytes pass the 16 bytes of the capability.
 	_, error := queue_start(&device, 0, 0, 0, 1, 0)
 	testing.expect_value(t, error, Queue_Error.Bad_Notify)
@@ -157,6 +160,7 @@ configuration_with_list :: proc(capabilities: []Extent_Capability) -> (configura
 	if len(capabilities) > 0 {
 		configuration[pci.OFFSET_CAPABILITIES] = u8(capabilities[0].place)
 	}
+
 	for capability, index in capabilities {
 		copy(configuration[capability.place:], capability.bytes)
 		next := u8(0)
@@ -165,6 +169,7 @@ configuration_with_list :: proc(capabilities: []Extent_Capability) -> (configura
 		}
 		configuration[capability.place + 1] = next
 	}
+
 	return
 }
 
@@ -174,7 +179,7 @@ virtio_capability :: proc(arena: ^memory.Arena, kind, bar: u8, place, length: u3
 	bytes, _ := memory.arena_allocate_bytes(arena, 16, 4)
 	memory.bytes_zero(bytes)
 	bytes[0], bytes[2], bytes[3], bytes[4] = CAPABILITY_VIRTIO, 16, kind, bar
-	(^u32)(&bytes[8])^ = place
+	(^u32)(&bytes[8])^  = place
 	(^u32)(&bytes[12])^ = length
 	return bytes
 }
@@ -195,7 +200,7 @@ register_extents_are_the_end_of_the_last_structure_of_each_bar :: proc(t: ^testi
 	(^u32)(&msi_x[8])^ = 0x0800 | 4
 	shared: [24]u8
 	shared[0], shared[2], shared[3], shared[4] = CAPABILITY_VIRTIO, 24, CAPABILITY_SHARED_MEMORY, 3
-	(^u32)(&shared[8])^ = 0
+	(^u32)(&shared[8])^  = 0
 	(^u32)(&shared[12])^ = 0
 	(^u32)(&shared[16])^ = 0 // Offset 0.
 	(^u32)(&shared[20])^ = 1 // Length 1 << 32.
@@ -208,7 +213,7 @@ register_extents_are_the_end_of_the_last_structure_of_each_bar :: proc(t: ^testi
 		{0x90, shared[:]},
 	]
 	configuration := configuration_with_list(caps[:])
-	extents := register_extents(configuration[:])
+	extents       := register_extents(configuration[:])
 	testing.expect_value(t, extents[0], u64(0))
 	testing.expect_value(t, extents[1], u64(0))
 	testing.expect_value(t, extents[2], u64(0x4000))
@@ -226,7 +231,7 @@ register_extents_are_the_end_of_the_last_structure_of_each_bar :: proc(t: ^testi
 @(test)
 register_extents_refuse_what_places_no_structure :: proc(t: ^testing.T) {
 	backing: [2048]u8
-	arena := memory.arena_make(backing[:])
+	arena        := memory.arena_make(backing[:])
 	short_shared := virtio_capability(&arena, CAPABILITY_SHARED_MEMORY, 1, 0x100, 0x100)
 	refused_caps := Extent_Capability.[
 		{0x40, virtio_capability(&arena, CAPABILITY_COMMON, pci.BAR_COUNT, 0x1000, 0x800)},
@@ -236,18 +241,18 @@ register_extents_refuse_what_places_no_structure :: proc(t: ^testing.T) {
 		{0x80, short_shared},
 	]
 	refused := configuration_with_list(refused_caps[:])
-	testing.expect_value(t, register_extents(refused[:]), [pci.BAR_COUNT]u64{})
+	testing.expect_value(t, register_extents(refused[:]), [pci.BAR_COUNT]u64 {})
 	whole_caps := Extent_Capability.[{0x40, virtio_capability(&arena, CAPABILITY_COMMON, 2, 0x1000, 0x800)}]
-	whole := configuration_with_list(whole_caps[:])
-	testing.expect_value(t, register_extents(whole[:pci.CONFIGURATION_SIZE - 1]), [pci.BAR_COUNT]u64{})
+	whole      := configuration_with_list(whole_caps[:])
+	testing.expect_value(t, register_extents(whole[:pci.CONFIGURATION_SIZE - 1]), [pci.BAR_COUNT]u64 {})
 	before := whole
 	before[pci.OFFSET_CAPABILITIES] = 0x3C
-	testing.expect_value(t, register_extents(before[:]), [pci.BAR_COUNT]u64{})
-	looping := whole
+	testing.expect_value(t, register_extents(before[:]), [pci.BAR_COUNT]u64 {})
+	looping      := whole
 	looping[0x41] = 0x40
 	testing.expect_value(t, register_extents(looping[:])[2], u64(0x1800))
 	past_caps := Extent_Capability.[{0x40, virtio_capability(&arena, CAPABILITY_COMMON, 2, max(u32), max(u32))}]
-	past := configuration_with_list(past_caps[:])
+	past      := configuration_with_list(past_caps[:])
 	testing.expect_value(t, register_extents(past[:])[2], u64(max(u32)) + u64(max(u32)))
 
 	// A 12-byte MSI-X capability at 0xF4 (past 0xF0) still fits in the
@@ -258,7 +263,7 @@ register_extents_refuse_what_places_no_structure :: proc(t: ^testing.T) {
 	(^u32)(&msi_x_tail[4])^ = 0x0000 | 4
 	(^u32)(&msi_x_tail[8])^ = 0x0400 | 4
 	at_end_caps := Extent_Capability.[{0xF4, msi_x_tail[:]}]
-	at_end := configuration_with_list(at_end_caps[:])
+	at_end      := configuration_with_list(at_end_caps[:])
 	testing.expect_value(t, register_extents(at_end[:])[4], u64(0x0400 + 8))
 
 	// A 4-byte non-virtio capability at 0xFC links on to a virtio cap.
@@ -272,22 +277,22 @@ register_extents_refuse_what_places_no_structure :: proc(t: ^testing.T) {
 	testing.expect_value(t, register_extents(linked_end[:])[2], u64(0x1800))
 
 	// A virtio capability with declared length below 16 is ignored.
-	short_virtio := virtio_capability(&arena, CAPABILITY_COMMON, 2, 0x1000, 0x800)
+	short_virtio   := virtio_capability(&arena, CAPABILITY_COMMON, 2, 0x1000, 0x800)
 	short_virtio[2] = 15
 	short_cfg_caps := Extent_Capability.[{0x40, short_virtio}]
-	short_cfg := configuration_with_list(short_cfg_caps[:])
-	testing.expect_value(t, register_extents(short_cfg[:]), [pci.BAR_COUNT]u64{})
+	short_cfg      := configuration_with_list(short_cfg_caps[:])
+	testing.expect_value(t, register_extents(short_cfg[:]), [pci.BAR_COUNT]u64 {})
 
 	// A 64-bit shared memory capability whose place + length wraps u64
 	// saturates to max(u64).
 	wrap_shared: [24]u8
 	wrap_shared[0], wrap_shared[2], wrap_shared[3], wrap_shared[4] = CAPABILITY_VIRTIO, 24, CAPABILITY_SHARED_MEMORY, 3
-	(^u32)(&wrap_shared[8])^ = max(u32) - 15
+	(^u32)(&wrap_shared[8])^  = max(u32) - 15
 	(^u32)(&wrap_shared[12])^ = 32
 	(^u32)(&wrap_shared[16])^ = max(u32)
 	(^u32)(&wrap_shared[20])^ = 0
 	wrap_cfg_caps := Extent_Capability.[{0x40, wrap_shared[:]}]
-	wrap_cfg := configuration_with_list(wrap_cfg_caps[:])
+	wrap_cfg      := configuration_with_list(wrap_cfg_caps[:])
 	testing.expect_value(t, register_extents(wrap_cfg[:])[3], max(u64))
 }
 
@@ -302,7 +307,7 @@ bar_addresses_skip_upper_dword_of_every_64_bit_bar :: proc(t: ^testing.T) {
 	// BAR 1: I/O port BAR (bit 0 set).
 	(^u32)(&cfg[pci.OFFSET_BAR + 4])^ = 0x0000_C001
 	// BAR 2+3: 64-bit memory BAR at 0x0000_0001_FE00_0000.
-	(^u32)(&cfg[pci.OFFSET_BAR + 8])^ = 0xFE00_000C
+	(^u32)(&cfg[pci.OFFSET_BAR + 8])^  = 0xFE00_000C
 	(^u32)(&cfg[pci.OFFSET_BAR + 12])^ = 0x0000_0001
 	// BAR 4+5: 64-bit memory BAR at 0x0000_0380_0000_0000.
 	(^u32)(&cfg[pci.OFFSET_BAR + 16])^ = 0x0000_000C
@@ -316,7 +321,7 @@ bar_addresses_skip_upper_dword_of_every_64_bit_bar :: proc(t: ^testing.T) {
 	testing.expect_value(t, addresses[5], u64(0))
 
 	// Short configuration gives zeroes.
-	testing.expect_value(t, pci.bar_addresses(cfg[:pci.CONFIGURATION_SIZE - 1]), [pci.BAR_COUNT]u64{})
+	testing.expect_value(t, pci.bar_addresses(cfg[:pci.CONFIGURATION_SIZE - 1]), [pci.BAR_COUNT]u64 {})
 
 	// A 64-bit BAR starting at the last slot (BAR 5) gives 0.
 	last_wide: [pci.CONFIGURATION_SIZE]u8

@@ -21,7 +21,7 @@ PCI_PROG_IF_ETHERNET :: u8(0x00)
 // Format property: minimum BAR0 register window sizes required for each
 // controller family so all accessed MMIO registers stay strictly in bounds.
 MIN_BAR0_BYTES_IGB_IGC :: u64(0x10000) // Covers TX queue 0 registers up to 0xE028.
-MIN_BAR0_BYTES_E1000E :: u64(0x6000)   // Covers RAL0/RAH0 at 0x5400..0x5407.
+MIN_BAR0_BYTES_E1000E :: u64(0x6000) // Covers RAL0/RAH0 at 0x5400..0x5407.
 
 // Format property: 4 KiB DMA page size and minimum 2 DMA pages (page 0 TX ring,
 // page 1 RX ring).
@@ -168,29 +168,29 @@ RX_STATUS_EOP :: u8(1 << 1)
 
 // Closed set of supported Intel Ethernet PCI controller families.
 Controller_Variant :: enum u8 {
-	None          = 0,
-	I225_Igc      = 1, // Intel I225-V 2.5GbE (8086:15F3).
-	I82576_Igb    = 2, // Intel 82576 GbE (8086:10C9, QEMU igb).
+	None       = 0,
+	I225_Igc   = 1, // Intel I225-V 2.5GbE (8086:15F3).
+	I82576_Igb = 2, // Intel 82576 GbE (8086:10C9, QEMU igb).
 	I82574_E1000e = 3, // Intel 82574L GbE (8086:10D3, QEMU e1000e).
 }
 
 // Closed set of refusals returned by the Intel Ethernet hardware state machine.
 Refusal :: enum u8 {
-	None                 = 0,
-	Bad_Argument         = 1,
-	Bad_Bar              = 2,
-	Bad_Dma              = 3,
+	None         = 0,
+	Bad_Argument = 1,
+	Bad_Bar      = 2,
+	Bad_Dma      = 3,
 	Not_Initialized      = 4,
 	Surprise_Unplug      = 5,
 	Reset_Timeout        = 6,
 	Queue_Enable_Timeout = 7,
 	Invalid_Mac_Address  = 8,
-	Ring_Full            = 9,
-	Frame_Too_Small      = 10,
-	Frame_Too_Large      = 11,
-	Buffer_Too_Small     = 12,
-	Rx_Hardware_Error    = 13,
-	Link_Down            = 14,
+	Ring_Full         = 9,
+	Frame_Too_Small   = 10,
+	Frame_Too_Large   = 11,
+	Buffer_Too_Small  = 12,
+	Rx_Hardware_Error = 13,
+	Link_Down         = 14,
 }
 
 // Format property: 16-byte little-endian legacy Transmit Descriptor layout.
@@ -241,28 +241,28 @@ Adv_Rx_Descriptor_Wb :: struct {
 
 // Variant-specific register offsets resolved once at controller startup.
 Register_Map :: struct {
-	icr:                u64,
-	ims:                u64,
-	imc:                u64,
-	gpie:               u64,
-	eims:               u64,
-	eimc:               u64,
-	eicr:               u64,
-	ivar0:              u64,
-	ivar_misc:          u64,
-	rdbal:              u64,
-	rdbah:              u64,
-	rdlen:              u64,
-	srrctl:             u64,
-	rdh:                u64,
-	rdt:                u64,
-	rxdctl:             u64,
-	tdbal:              u64,
-	tdbah:              u64,
-	tdlen:              u64,
-	tdh:                u64,
-	tdt:                u64,
-	txdctl:             u64,
+	icr:       u64,
+	ims:       u64,
+	imc:       u64,
+	gpie:      u64,
+	eims:      u64,
+	eimc:      u64,
+	eicr:      u64,
+	ivar0:     u64,
+	ivar_misc: u64,
+	rdbal:     u64,
+	rdbah:     u64,
+	rdlen:     u64,
+	srrctl:    u64,
+	rdh:       u64,
+	rdt:       u64,
+	rxdctl:    u64,
+	tdbal:     u64,
+	tdbah:     u64,
+	tdlen:     u64,
+	tdh:       u64,
+	tdt:       u64,
+	txdctl:    u64,
 	min_bar_bytes:      u64,
 	has_extended_irq:   bool,
 	has_srrctl:         bool,
@@ -271,7 +271,7 @@ Register_Map :: struct {
 
 // Link status decoded from the controller STATUS register.
 Link_Status :: struct {
-	up:          bool,
+	up: bool,
 	full_duplex: bool,
 	speed_mbps:  u32,
 }
@@ -286,29 +286,29 @@ Rx_Frame_Info :: struct {
 
 // Pure freestanding state machine for one Intel IGC/IGB/e1000e Ethernet NIC.
 Controller :: struct {
-	initialized:   bool,
-	running:       bool,
-	faulted:       bool,
-	variant:       Controller_Variant,
-	regs:          Register_Map,
-	io:            driver_harness.Register_IO,
-	bar_size:      u64,
-	poll_limit:    u32,
-	mac:           [6]u8,
-	link:          Link_Status,
+	initialized: bool,
+	running:     bool,
+	faulted:     bool,
+	variant:     Controller_Variant,
+	regs:        Register_Map,
+	io:         driver_harness.Register_IO,
+	bar_size:   u64,
+	poll_limit: u32,
+	mac:        [6]u8,
+	link:       Link_Status,
 
-	tx_ring:       [^]Tx_Descriptor,
-	tx_ring_phys:  u64,
-	tx_head:       u16, // Next descriptor index to reclaim.
-	tx_tail:       u16, // Next descriptor index to populate.
-	tx_in_flight:  u16, // Number of active TX descriptors in flight.
+	tx_ring:        [^]Tx_Descriptor,
+	tx_ring_phys:   u64,
+	tx_head:        u16, // Next descriptor index to reclaim.
+	tx_tail:        u16, // Next descriptor index to populate.
+	tx_in_flight:   u16, // Number of active TX descriptors in flight.
 	tx_desc_is_eop: [RING_SIZE]bool,
 
-	rx_ring:       [^]Rx_Descriptor,
-	rx_ring_phys:  u64,
-	rx_head:       u16, // Next descriptor index expected from hardware.
-	rx_tail:       u16, // Next descriptor index to post a free buffer to.
-	rx_posted:     u16, // Number of posted RX buffers awaiting packets.
+	rx_ring:      [^]Rx_Descriptor,
+	rx_ring_phys: u64,
+	rx_head:      u16, // Next descriptor index expected from hardware.
+	rx_tail:      u16, // Next descriptor index to post a free buffer to.
+	rx_posted:    u16, // Number of posted RX buffers awaiting packets.
 }
 
 // register_map_for returns the BAR0 register offset map for variant.
@@ -319,28 +319,28 @@ register_map_for :: proc "contextless" (variant: Controller_Variant) -> (regs: R
 		return {}, false
 	case .I225_Igc, .I82576_Igb:
 		return {
-			icr                = REG_IGB_ICR,
-			ims                = REG_IGB_IMS,
-			imc                = REG_IGB_IMC,
-			gpie               = REG_IGB_GPIE,
-			eims               = REG_IGB_EIMS,
-			eimc               = REG_IGB_EIMC,
-			eicr               = REG_IGB_EICR,
-			ivar0              = REG_IGB_IVAR0,
-			ivar_misc          = REG_IGB_IVAR_MISC,
-			rdbal              = REG_IGB_RDBAL0,
-			rdbah              = REG_IGB_RDBAH0,
-			rdlen              = REG_IGB_RDLEN0,
-			srrctl             = REG_IGB_SRRCTL0,
-			rdh                = REG_IGB_RDH0,
-			rdt                = REG_IGB_RDT0,
-			rxdctl             = REG_IGB_RXDCTL0,
-			tdbal              = REG_IGB_TDBAL0,
-			tdbah              = REG_IGB_TDBAH0,
-			tdlen              = REG_IGB_TDLEN0,
-			tdh                = REG_IGB_TDH0,
-			tdt                = REG_IGB_TDT0,
-			txdctl             = REG_IGB_TXDCTL0,
+			icr       = REG_IGB_ICR,
+			ims       = REG_IGB_IMS,
+			imc       = REG_IGB_IMC,
+			gpie      = REG_IGB_GPIE,
+			eims      = REG_IGB_EIMS,
+			eimc      = REG_IGB_EIMC,
+			eicr      = REG_IGB_EICR,
+			ivar0     = REG_IGB_IVAR0,
+			ivar_misc = REG_IGB_IVAR_MISC,
+			rdbal     = REG_IGB_RDBAL0,
+			rdbah     = REG_IGB_RDBAH0,
+			rdlen     = REG_IGB_RDLEN0,
+			srrctl    = REG_IGB_SRRCTL0,
+			rdh       = REG_IGB_RDH0,
+			rdt       = REG_IGB_RDT0,
+			rxdctl    = REG_IGB_RXDCTL0,
+			tdbal     = REG_IGB_TDBAL0,
+			tdbah     = REG_IGB_TDBAH0,
+			tdlen     = REG_IGB_TDLEN0,
+			tdh       = REG_IGB_TDH0,
+			tdt       = REG_IGB_TDT0,
+			txdctl    = REG_IGB_TXDCTL0,
 			min_bar_bytes      = MIN_BAR0_BYTES_IGB_IGC,
 			has_extended_irq   = true,
 			has_srrctl         = true,
@@ -348,22 +348,22 @@ register_map_for :: proc "contextless" (variant: Controller_Variant) -> (regs: R
 		}, true
 	case .I82574_E1000e:
 		return {
-			icr                = REG_E1000E_ICR,
-			ims                = REG_E1000E_IMS,
-			imc                = REG_E1000E_IMC,
-			ivar0              = REG_E1000E_IVAR,
-			rdbal              = REG_E1000E_RDBAL0,
-			rdbah              = REG_E1000E_RDBAH0,
-			rdlen              = REG_E1000E_RDLEN0,
-			rdh                = REG_E1000E_RDH0,
-			rdt                = REG_E1000E_RDT0,
-			rxdctl             = REG_E1000E_RXDCTL0,
-			tdbal              = REG_E1000E_TDBAL0,
-			tdbah              = REG_E1000E_TDBAH0,
-			tdlen              = REG_E1000E_TDLEN0,
-			tdh                = REG_E1000E_TDH0,
-			tdt                = REG_E1000E_TDT0,
-			txdctl             = REG_E1000E_TXDCTL0,
+			icr    = REG_E1000E_ICR,
+			ims    = REG_E1000E_IMS,
+			imc    = REG_E1000E_IMC,
+			ivar0  = REG_E1000E_IVAR,
+			rdbal  = REG_E1000E_RDBAL0,
+			rdbah  = REG_E1000E_RDBAH0,
+			rdlen  = REG_E1000E_RDLEN0,
+			rdh    = REG_E1000E_RDH0,
+			rdt    = REG_E1000E_RDT0,
+			rxdctl = REG_E1000E_RXDCTL0,
+			tdbal  = REG_E1000E_TDBAL0,
+			tdbah  = REG_E1000E_TDBAH0,
+			tdlen  = REG_E1000E_TDLEN0,
+			tdh    = REG_E1000E_TDH0,
+			tdt    = REG_E1000E_TDT0,
+			txdctl = REG_E1000E_TXDCTL0,
 			min_bar_bytes      = MIN_BAR0_BYTES_E1000E,
 			has_extended_irq   = false,
 			has_srrctl         = false,
@@ -381,8 +381,8 @@ pci_detect_variant :: proc "contextless" (configuration: []u8) -> (variant: Cont
 		return .None, false
 	}
 	if configuration[PCI_OFFSET_CLASS_CODE] != PCI_CLASS_NETWORK ||
-		configuration[PCI_OFFSET_SUBCLASS] != PCI_SUBCLASS_ETHERNET ||
-		configuration[PCI_OFFSET_PROG_IF] != PCI_PROG_IF_ETHERNET {
+	configuration[PCI_OFFSET_SUBCLASS] != PCI_SUBCLASS_ETHERNET ||
+	configuration[PCI_OFFSET_PROG_IF] != PCI_PROG_IF_ETHERNET {
 		return .None, false
 	}
 	vendor := byte_order.read_u16_little_endian(configuration, 0)
@@ -412,6 +412,7 @@ pci_is_intel_ethernet :: proc "contextless" (configuration: []u8) -> bool {
 mac_valid :: proc "contextless" (mac: [6]u8) -> bool {
 	all_zero := true
 	all_ones := true
+
 	for b in mac {
 		if b != 0 {
 			all_zero = false
@@ -420,6 +421,7 @@ mac_valid :: proc "contextless" (mac: [6]u8) -> bool {
 			all_ones = false
 		}
 	}
+
 	if all_zero || all_ones {
 		return false
 	}
@@ -431,9 +433,11 @@ mac_valid :: proc "contextless" (mac: [6]u8) -> bool {
 // modus:contract/frame Info wire convention.
 mac_to_u64 :: proc "contextless" (mac: [6]u8) -> u64 {
 	word: u64
+
 	for b, idx in mac {
 		word |= u64(b) << (8 * uint(idx))
 	}
+
 	return word
 }
 
@@ -441,7 +445,7 @@ mac_to_u64 :: proc "contextless" (mac: [6]u8) -> u64 {
 decode_link_status :: proc "contextless" (variant: Controller_Variant, status_reg: u32) -> Link_Status {
 	up := (status_reg & STATUS_LU) != 0
 	full_duplex := (status_reg & STATUS_FD) != 0
-	speed_mbps := u32(0)
+	speed_mbps  := u32(0)
 	if up {
 		switch (status_reg >> STATUS_SPEED_SHIFT) & STATUS_SPEED_MASK {
 		case 0:
@@ -450,7 +454,7 @@ decode_link_status :: proc "contextless" (variant: Controller_Variant, status_re
 			speed_mbps = 100
 		case 2, 3:
 			// I225-V reports 2.5GbE using speed code 3 (or 2 for 1GbE).
-			speed_mbps = (variant == .I225_Igc && ((status_reg >> STATUS_SPEED_SHIFT) & STATUS_SPEED_MASK) == 3) ? 2500 : 1000
+			speed_mbps = (variant == .I225_Igc && ((status_reg >> STATUS_SPEED_SHIFT) & STATUS_SPEED_MASK) == 3) ?2500: 1000
 		}
 	}
 	return {up = up, full_duplex = full_duplex, speed_mbps = speed_mbps}
@@ -466,7 +470,7 @@ disable_interrupts :: proc "contextless" (ctrl: ^Controller) {
 
 @(private = "file")
 wait_bits_equal :: proc "contextless" (ctrl: ^Controller, offset: u64, mask: u32, want: u32) -> (ok: bool, unplugged: bool) {
-	for _ in u32(0) ..< ctrl.poll_limit {
+	for _ in u32(0)..<ctrl.poll_limit {
 		val := ctrl.io.read_32(ctrl.io.user, offset)
 		if driver_harness.is_surprise_unplug_32(val) {
 			return false, true
@@ -476,6 +480,7 @@ wait_bits_equal :: proc "contextless" (ctrl: ^Controller, offset: u64, mask: u32
 		}
 		intrinsics.cpu_relax()
 	}
+
 	return false, false
 }
 
@@ -505,12 +510,12 @@ start_controller :: proc "contextless" (
 		return .Bad_Dma
 	}
 
-	ctrl^ = {}
-	ctrl.variant = variant
-	ctrl.regs = regs
-	ctrl.io = io
+	ctrl^         = {}
+	ctrl.variant  = variant
+	ctrl.regs     = regs
+	ctrl.io       = io
 	ctrl.bar_size = bar_size
-	ctrl.poll_limit = poll_limit > 0 ? poll_limit : DEFAULT_POLL_LIMIT
+	ctrl.poll_limit = poll_limit > 0 ?poll_limit: DEFAULT_POLL_LIMIT
 
 	// Disable interrupts and stop RX/TX before global reset.
 	disable_interrupts(ctrl)
@@ -546,7 +551,7 @@ start_controller :: proc "contextless" (
 		ctrl.faulted = true
 		return .Surprise_Unplug
 	}
-	mac := [6]u8{
+	mac := [6]u8 {
 		u8(ral0 & 0xFF),
 		u8((ral0 >> 8) & 0xFF),
 		u8((ral0 >> 16) & 0xFF),
@@ -576,9 +581,9 @@ start_controller :: proc "contextless" (
 
 	// Zero TX (page 0) and RX (page 1) descriptor ring pages before exposing them to DMA.
 	intrinsics.mem_zero(rawptr(dma.virt), int(MIN_DMA_PAGES * PAGE_SIZE))
-	ctrl.tx_ring = ([^]Tx_Descriptor)(dma.virt)
+	ctrl.tx_ring      = ([^]Tx_Descriptor)(dma.virt)
 	ctrl.tx_ring_phys = dma.phys
-	ctrl.rx_ring = ([^]Rx_Descriptor)(dma.virt + uintptr(PAGE_SIZE))
+	ctrl.rx_ring      = ([^]Rx_Descriptor)(dma.virt + uintptr(PAGE_SIZE))
 	ctrl.rx_ring_phys = dma.phys + PAGE_SIZE
 
 	// Program RX Queue 0 descriptor ring.
@@ -651,9 +656,9 @@ start_controller :: proc "contextless" (
 			return .Surprise_Unplug
 		}
 	}
-	ctrl.link = decode_link_status(variant, status_reg)
+	ctrl.link        = decode_link_status(variant, status_reg)
 	ctrl.initialized = true
-	ctrl.running = true
+	ctrl.running     = true
 	return .None
 }
 
@@ -732,7 +737,7 @@ transmit_frame_scattered :: proc "contextless" (
 	if seg0_len == 0 {
 		return 0, .Frame_Too_Small
 	}
-	needed: u16 = seg1_len > 0 ? 2 : 1
+	needed: u16 = seg1_len > 0 ?2: 1
 	// Keep at least one sentinel slot between TDT and TDH so full != empty.
 	if ctrl.tx_in_flight + needed >= RING_SIZE {
 		return 0, .Ring_Full
@@ -762,7 +767,7 @@ transmit_frame_scattered :: proc "contextless" (
 			cmd         = TX_CMD_EOP | TX_CMD_IFCS | TX_CMD_RS,
 			status      = 0,
 		}
-		ctrl.tx_desc_is_eop[first] = false
+		ctrl.tx_desc_is_eop[first]  = false
 		ctrl.tx_desc_is_eop[second] = true
 		ctrl.tx_tail = (second + 1) & RING_MASK
 	}
@@ -785,8 +790,8 @@ tx_completed_ready :: proc "contextless" (ctrl: ^Controller) -> bool {
 	if ctrl == nil || !ctrl.initialized || ctrl.tx_in_flight == 0 {
 		return false
 	}
-	check_idx := ctrl.tx_desc_is_eop[ctrl.tx_head] ? ctrl.tx_head : ((ctrl.tx_head + 1) & RING_MASK)
-	status := intrinsics.atomic_load_explicit(&ctrl.tx_ring[check_idx].status, .Acquire)
+	check_idx := ctrl.tx_desc_is_eop[ctrl.tx_head] ?ctrl.tx_head: ((ctrl.tx_head + 1) & RING_MASK)
+	status    := intrinsics.atomic_load_explicit(&ctrl.tx_ring[check_idx].status, .Acquire)
 	return (status & TX_STATUS_DD) != 0
 }
 
@@ -800,26 +805,26 @@ reclaim_tx_frame :: proc "contextless" (ctrl: ^Controller) -> (head_index: u16, 
 	if ctrl.tx_in_flight == 0 {
 		return 0, false, .None
 	}
-	first := ctrl.tx_head
+	first     := ctrl.tx_head
 	is_single := ctrl.tx_desc_is_eop[first]
-	check_idx := is_single ? first : ((first + 1) & RING_MASK)
-	status := intrinsics.atomic_load_explicit(&ctrl.tx_ring[check_idx].status, .Acquire)
+	check_idx := is_single ?first: ((first + 1) & RING_MASK)
+	status    := intrinsics.atomic_load_explicit(&ctrl.tx_ring[check_idx].status, .Acquire)
 	if (status & TX_STATUS_DD) == 0 {
 		return 0, false, .None
 	}
 	intrinsics.atomic_thread_fence(.Acquire)
 	if is_single {
-		ctrl.tx_ring[first] = {}
+		ctrl.tx_ring[first]        = {}
 		ctrl.tx_desc_is_eop[first] = false
-		ctrl.tx_head = (first + 1) & RING_MASK
+		ctrl.tx_head       = (first + 1) & RING_MASK
 		ctrl.tx_in_flight -= 1
 	} else {
 		second := (first + 1) & RING_MASK
-		ctrl.tx_ring[first] = {}
-		ctrl.tx_ring[second] = {}
-		ctrl.tx_desc_is_eop[first] = false
+		ctrl.tx_ring[first]         = {}
+		ctrl.tx_ring[second]        = {}
+		ctrl.tx_desc_is_eop[first]  = false
 		ctrl.tx_desc_is_eop[second] = false
-		ctrl.tx_head = (second + 1) & RING_MASK
+		ctrl.tx_head       = (second + 1) & RING_MASK
 		ctrl.tx_in_flight -= 2
 	}
 	return first, true, .None
@@ -851,7 +856,7 @@ post_receive_buffer :: proc "contextless" (ctrl: ^Controller, buf_phys: u64, buf
 		errors      = 0,
 		special     = 0,
 	}
-	ctrl.rx_tail = (idx + 1) & RING_MASK
+	ctrl.rx_tail    = (idx + 1) & RING_MASK
 	ctrl.rx_posted += 1
 
 	intrinsics.atomic_thread_fence(.Seq_Cst)
@@ -885,7 +890,7 @@ poll_receive_frame :: proc "contextless" (ctrl: ^Controller) -> (info: Rx_Frame_
 	if ctrl.rx_posted == 0 {
 		return {}, false, .None
 	}
-	idx := ctrl.rx_head
+	idx      := ctrl.rx_head
 	desc_ptr := &ctrl.rx_ring[idx]
 	status: u8
 	errors: u8
@@ -910,8 +915,8 @@ poll_receive_frame :: proc "contextless" (ctrl: ^Controller) -> (info: Rx_Frame_
 		errors = intrinsics.volatile_load(&desc_ptr.errors)
 	}
 
-	desc_ptr^ = {}
-	ctrl.rx_head = (idx + 1) & RING_MASK
+	desc_ptr^       = {}
+	ctrl.rx_head    = (idx + 1) & RING_MASK
 	ctrl.rx_posted -= 1
 
 	info = {

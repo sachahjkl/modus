@@ -10,9 +10,10 @@ _rt :: #import "base:runtime"
 
 @(private = "file")
 browser_keypair :: proc(seed_byte: u8) -> (seed: ed25519.Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {
-	for index in 0 ..< len(seed) {
+	for index in 0..<len(seed) {
 		seed[index] = seed_byte + u8(index * 3)
 	}
+
 	public_bytes = ed25519.public_key(seed)
 	return seed, public_bytes
 }
@@ -26,9 +27,9 @@ browser_ed25519_verify :: proc "contextless" (public_key: [PUBLIC_KEY_SIZE]u8, m
 @(private = "file")
 browser_signed_realisation :: proc(recipe_hash: blake3.Hash, seed: ed25519.Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) -> [REALISATION_WIRE_SIZE]u8 {
 	payload := "the output of the recipe"
-	record := Realisation_Record{
+	record := Realisation_Record {
 		recipe_hash       = recipe_hash,
-		output_hash       = blake3.hash(transmute([]u8)payload),
+		output_hash       = blake3.hash(transmute([]u8) payload),
 		output_kind       = .Blob,
 		signer_public_key = public_bytes,
 	}
@@ -43,17 +44,19 @@ browser_signed_realisation :: proc(recipe_hash: blake3.Hash, seed: ed25519.Seed,
 
 @(test)
 browser_cache_url_path_refuses_each_wrong_request :: proc(t: ^testing.T) {
-	hash := blake3.hash(transmute([]u8)string("an object"))
+	hash := blake3.hash(transmute([]u8) string("an object"))
 	output: [BROWSER_CACHE_PATH_LIMIT]u8
 	// The kinds 0 and 3 and the largest word name no member.
 	bad_kinds := u8.[0, 3, 0xFF]
+
 	for word in bad_kinds {
 		written, status := browser_cache_url_path(Browser_Cache_Object_Kind(word), hash, output[:])
 		testing.expect_value(t, status, Browser_Cache_Status.Invalid_Request)
 		testing.expect_value(t, written, 0)
 		testing.expect_value(t, browser_cache_body_limit(Browser_Cache_Object_Kind(word)), 0)
 	}
-	testing.expect_value(t, output, [BROWSER_CACHE_PATH_LIMIT]u8{})
+
+	testing.expect_value(t, output, [BROWSER_CACHE_PATH_LIMIT]u8 {})
 	// An all-zero hash names no object.
 	_, status := browser_cache_url_path(.Blob, {}, output[:])
 	testing.expect_value(t, status, Browser_Cache_Status.Invalid_Request)
@@ -63,20 +66,22 @@ browser_cache_url_path_refuses_each_wrong_request :: proc(t: ^testing.T) {
 	written, status = browser_cache_url_path(.Blob, hash, short[:])
 	testing.expect_value(t, status, Browser_Cache_Status.Invalid_Request)
 	testing.expect_value(t, written, 0)
-	testing.expect_value(t, short, [len(short)]u8{})
+	testing.expect_value(t, short, [len(short)]u8 {})
 
 	// Last: the two paths, lowercase, at the exact size.
 	all_ones: blake3.Hash
+
 	for &value in all_ones {
 		value = 0xFF
 	}
+
 	written, status = browser_cache_url_path(.Realisation, all_ones, output[:])
 	testing.expect_value(t, status, Browser_Cache_Status.Ok)
 	testing.expect_value(t, written, BROWSER_CACHE_PATH_LIMIT)
 	testing.expect_value(t, string(output[:written]), "/realisations/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
 	small: blake3.Hash
 	small[0], small[31] = 0x0A, 0x01
-	written, status = browser_cache_url_path(.Blob, small, output[:])
+	written, status     = browser_cache_url_path(.Blob, small, output[:])
 	testing.expect_value(t, status, Browser_Cache_Status.Ok)
 	testing.expect_value(t, string(output[:written]), "/blobs/0a00000000000000000000000000000000000000000000000000000000000001")
 	testing.expect_value(t, browser_cache_body_limit(.Blob), BROWSER_CACHE_OBJECT_LIMIT)
@@ -87,19 +92,23 @@ browser_cache_url_path_refuses_each_wrong_request :: proc(t: ^testing.T) {
 browser_cache_verify_blob_refuses_each_wrong_body :: proc(t: ^testing.T) {
 	body := ([^]u8)(_rt.heap_alloc(4096))[:4096]
 	defer _rt.heap_free(raw_data(body))
+
 	for &value, index in body {
 		value = u8(index * 31)
 	}
+
 	hash := blake3.hash(body)
 	// An all-zero hash, even for bytes that hash to anything.
 	testing.expect_value(t, browser_cache_verify_blob({}, body), Browser_Cache_Status.Invalid_Request)
 	// Each single bit flipped: the first, one in the middle, the last.
 	flip_bits := int.[0, 4096 * 4 + 3, 4096 * 8 - 1]
+
 	for bit in flip_bits {
 		body[bit / 8] ~= u8(1) << uint(bit % 8)
 		testing.expect_value(t, browser_cache_verify_blob(hash, body), Browser_Cache_Status.Hash_Mismatch)
 		body[bit / 8] ~= u8(1) << uint(bit % 8)
 	}
+
 	// One byte short, one byte more, and no byte.
 	testing.expect_value(t, browser_cache_verify_blob(hash, body[:len(body) - 1]), Browser_Cache_Status.Hash_Mismatch)
 	longer := ([^]u8)(_rt.heap_alloc(len(body) + 1))[:len(body) + 1]
@@ -125,8 +134,8 @@ browser_cache_verify_blob_refuses_each_wrong_body :: proc(t: ^testing.T) {
 browser_cache_verify_realisation_refuses_each_wrong_record :: proc(t: ^testing.T) {
 	private_key, public_key := browser_keypair(0x21)
 	other_private_key, other_public_key := browser_keypair(0x63)
-	recipe := blake3.hash(transmute([]u8)string("a recipe"))
-	wire := browser_signed_realisation(recipe, private_key, public_key)
+	recipe := blake3.hash(transmute([]u8) string("a recipe"))
+	wire   := browser_signed_realisation(recipe, private_key, public_key)
 
 	// The requests that name nothing: no recipe, no signer, no verifier.
 	_, status := browser_cache_verify_realisation({}, public_key, wire[:], browser_ed25519_verify)
@@ -145,17 +154,17 @@ browser_cache_verify_realisation_refuses_each_wrong_record :: proc(t: ^testing.T
 	_, status = browser_cache_verify_realisation(recipe, public_key, nil, browser_ed25519_verify)
 	testing.expect_value(t, status, Browser_Cache_Status.Malformed_Record)
 	// An output kind that names no member.
-	damaged := wire
+	damaged    := wire
 	damaged[64] = 9
-	_, status = browser_cache_verify_realisation(recipe, public_key, damaged[:], browser_ed25519_verify)
+	_, status   = browser_cache_verify_realisation(recipe, public_key, damaged[:], browser_ed25519_verify)
 	testing.expect_value(t, status, Browser_Cache_Status.Malformed_Record)
 	// The record of another recipe, signed well: the page answered another name.
-	other_recipe := blake3.hash(transmute([]u8)string("another recipe"))
-	_, status = browser_cache_verify_realisation(other_recipe, public_key, wire[:], browser_ed25519_verify)
+	other_recipe := blake3.hash(transmute([]u8) string("another recipe"))
+	_, status     = browser_cache_verify_realisation(other_recipe, public_key, wire[:], browser_ed25519_verify)
 	testing.expect_value(t, status, Browser_Cache_Status.Hash_Mismatch)
 	// A record signed well by another key.
 	signed_by_other := browser_signed_realisation(recipe, other_private_key, other_public_key)
-	_, status = browser_cache_verify_realisation(recipe, public_key, signed_by_other[:], browser_ed25519_verify)
+	_, status        = browser_cache_verify_realisation(recipe, public_key, signed_by_other[:], browser_ed25519_verify)
 	testing.expect_value(t, status, Browser_Cache_Status.Untrusted_Signer)
 	// The trusted key written in a record that the other key signed.
 	swapped := signed_by_other
@@ -164,13 +173,14 @@ browser_cache_verify_realisation_refuses_each_wrong_record :: proc(t: ^testing.T
 	testing.expect_value(t, status, Browser_Cache_Status.Bad_Signature)
 	// One bit of the signature, and one bit of the output hash.
 	tamper_offsets := int.[100, 163, 32, 63]
+
 	for offset in tamper_offsets {
-		tampered := wire
+		tampered         := wire
 		tampered[offset] ~= 0x01
 		record: Realisation_Record
 		record, status = browser_cache_verify_realisation(recipe, public_key, tampered[:], browser_ed25519_verify)
 		testing.expect(t, status == .Bad_Signature, "tampered byte must give Bad_Signature")
-		testing.expect_value(t, record, Realisation_Record{})
+		testing.expect_value(t, record, Realisation_Record {})
 	}
 
 	// Last: the record of the recipe, signed by the trusted key.
@@ -184,19 +194,24 @@ browser_cache_verify_realisation_refuses_each_wrong_record :: proc(t: ^testing.T
 @(test)
 browser_cache_words_name_each_member_once :: proc(t: ^testing.T) {
 	bad_kinds := u64.[0, 3, 256, max(u64)]
+
 	for word in bad_kinds {
 		_, ok := browser_cache_object_kind_of_word(word)
 		testing.expect(t, !ok, "unknown kind word read")
 	}
+
 	bad_statuses := u64.[10, 255, 256, max(u64)]
+
 	for word in bad_statuses {
 		_, ok := browser_cache_status_of_word(word)
 		testing.expect(t, !ok, "unknown status word read")
 	}
+
 	for status in Browser_Cache_Status {
 		read, ok := browser_cache_status_of_word(u64(status))
 		testing.expect(t, ok && read == status)
 	}
+
 	kind, ok := browser_cache_object_kind_of_word(2)
 	testing.expect(t, ok && kind == .Realisation)
 }

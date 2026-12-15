@@ -82,7 +82,7 @@ Memory_Range :: struct {
 
 // The order of the bytes of one pixel of the framebuffer.
 Pixel_Format :: enum u32 {
-	None             = 0, // No framebuffer: the firmware gave none, or one of a format that the system does not draw.
+	None = 0, // No framebuffer: the firmware gave none, or one of a format that the system does not draw.
 	Blue_Green_Red_X = 1, // 4 bytes per pixel, blue first.
 	Red_Green_Blue_X = 2, // 4 bytes per pixel, red first.
 }
@@ -96,11 +96,11 @@ pixel_format_of_word :: proc "contextless" (word: u32) -> (format: Pixel_Format,
 // The framebuffer that the firmware set up: the screen that the boot
 // display and the compositor draw on.
 Framebuffer :: struct {
-	address:         u64, // The physical address of the first pixel.
-	width:           u32, // Pixels.
-	height:          u32, // Pixels.
+	address: u64, // The physical address of the first pixel.
+	width:   u32, // Pixels.
+	height:  u32, // Pixels.
 	pixels_per_line: u32, // The distance between two lines, in pixels.
-	format:          u32, // The word of a Pixel_Format (pixel_format_of_word).
+	format: u32, // The word of a Pixel_Format (pixel_format_of_word).
 }
 
 // The boot record: what the boot program found and loaded, given to the
@@ -110,9 +110,9 @@ Framebuffer :: struct {
 // what it needs in its `op.Boot_Report`, and gives the boot image, the
 // framebuffer and the debug image to the root service as memory objects.
 Boot_Info :: struct {
-	format:             format_header.Header, // The row Boot_Information: the kernel stops when it is not.
-	reserved:           u32, // 0: the fields of 8 bytes after it start at offset 16.
-	memory_ranges:      u64, // Address of an array of Memory_Range.
+	format:        format_header.Header, // The row Boot_Information: the kernel stops when it is not.
+	reserved:      u32, // 0: the fields of 8 bytes after it start at offset 16.
+	memory_ranges: u64, // Address of an array of Memory_Range.
 	memory_range_count: u64, // The records at `memory_ranges`.
 	direct_map_size:    u64, // Bytes of physical memory that are mapped at DIRECT_MAP_BASE.
 	page_table:         u64, // Address of the top level page table that the boot program built.
@@ -123,22 +123,22 @@ Boot_Info :: struct {
 	boot_image:         u64, // The boot image: the modules of the first processes.
 	boot_image_size:    u64, // The bytes of the boot image.
 	framebuffer:        Framebuffer, // The screen. `format` None: no screen.
-	acpi_root:          u64, // The root record of the ACPI tables of the firmware ("RSD PTR "). 0: none.
+	acpi_root: u64, // The root record of the ACPI tables of the firmware ("RSD PTR "). 0: none.
 	// The cycle counter of the processor at two moments of the boot program.
 	// The counter is 0 when the machine starts.
-	cycles_start:       u64, // The boot program starts.
-	cycles_loaded:      u64, // The kernel and the boot image are in memory.
-	firmware_vendor:    [32]u8, // Zero bytes after the name.
-	firmware_revision:  u64, // The revision of the firmware, as the firmware gives it.
-	self_test:          u64, // The word of a Self_Test (self_test_of_word). None for a normal boot. Another value: the kernel does that test on itself and stops.
-	trust:              Boot_Trust, // What the boot program verified and measured.
+	cycles_start:      u64, // The boot program starts.
+	cycles_loaded:     u64, // The kernel and the boot image are in memory.
+	firmware_vendor:   [32]u8, // Zero bytes after the name.
+	firmware_revision: u64, // The revision of the firmware, as the firmware gives it.
+	self_test:         u64, // The word of a Self_Test (self_test_of_word). None for a normal boot. Another value: the kernel does that test on itself and stops.
+	trust: Boot_Trust, // What the boot program verified and measured.
 	// The debug image: the debug objects of the modules, a file of the boot
 	// volume beside the boot program (docs/MODULE_CONTRACT.md, "Debug
 	// information"). 0: the volume has none, or the boot program could not
 	// read it. It is data for a reader of names: the boot program does not
 	// verify it, and no code comes from it.
-	debug_image:        u64,
-	debug_image_size:   u64, // Computed: the size of the file, inside one range of the memory of the boot.
+	debug_image:      u64,
+	debug_image_size: u64, // Computed: the size of the file, inside one range of the memory of the boot.
 	// The start policy that the root service starts: the word of a
 	// Start_Request, and the word of the Start_Request_Source that asked
 	// for it (start_request_of_words).
@@ -169,7 +169,7 @@ Start_Request_Source :: enum u64 {
 // that no principal chose.
 start_request_of_words :: proc "contextless" (request_word, source_word: u64) -> (request: Start_Request, source: Start_Request_Source, ok: bool) {
 	read_request, request_known := enum_word.member_of_word(Start_Request, request_word)
-	read_source, source_known := enum_word.member_of_word(Start_Request_Source, source_word)
+	read_source, source_known   := enum_word.member_of_word(Start_Request_Source, source_word)
 	if !request_known || !source_known {
 		return .Chosen, .None, false
 	}
@@ -193,11 +193,11 @@ Load_Options_Record :: struct #packed {
 
 // What the read of the load options found.
 Load_Options_Reading :: enum u8 {
-	Not_Tagged     = 0, // They do not start with the tag: not a flag of this system. Chosen, with no line.
-	Read           = 1, // A whole record: its request.
-	Wrong_Size     = 2, // The tag, and not 16 bytes.
-	Wrong_Version  = 3, // The tag and another version: the word is the version of the record.
-	Unknown_Word   = 4, // A word that names no Start_Request.
+	Not_Tagged = 0, // They do not start with the tag: not a flag of this system. Chosen, with no line.
+	Read       = 1, // A whole record: its request.
+	Wrong_Size = 2, // The tag, and not 16 bytes.
+	Wrong_Version = 3, // The tag and another version: the word is the version of the record.
+	Unknown_Word  = 4, // A word that names no Start_Request.
 }
 
 // load_options_read reads a copy of the load options. Bytes that do not
@@ -237,7 +237,7 @@ load_options_read :: proc "contextless" (bytes: []u8) -> (request: Start_Request
 
 // load_options_write gives the record of a request.
 load_options_write :: proc "contextless" (request: Start_Request) -> (record: Load_Options_Record) {
-	record.format = format_header.header_of(.Boot_Load_Options)
+	record.format  = format_header.header_of(.Boot_Load_Options)
 	record.request = u32(request)
 	return record
 }
@@ -251,25 +251,25 @@ load_options_write :: proc "contextless" (request: Start_Request) -> (record: Lo
 // program compared, and the two floors that it read before it raised them:
 // the key floor, and the version floor of its key number.
 Boot_Trust :: struct {
-	verifier:            u64, // The word of a Verifier (verifier_of_word): who verified the system description.
-	key_kind:            u64, // The word of a Signing_Key_Kind (signing_key_kind_of_word): the kind of key that signed it.
-	public_key:          [32]u8, // The Ed25519 public key that verified the description signature.
-	description_hash:    [32]u8, // The BLAKE3 hash of the system description.
-	entry_count:         u64, // The entries of the system description, the kernel included.
-	check_cycles:        u64, // The cycles of the check of the signature and of every hash.
-	measure:             u64, // The word of a Measure_State (measure_state_of_word): what the measure into the TPM gave.
-	measure_register:    u64, // The register of the TPM that the boot program extended.
-	measure_value:       [32]u8, // The value of the register in the SHA-256 bank, read back from the TPM.
-	measure_status:      u64, // The status of the firmware, or the response code of the TPM, when measure is Refused or Not_Read.
-	measure_tries:       u64, // The tries of the extension: 1 when the first one worked.
-	security_version:    u64, // The security version of the system description.
-	key_number:          u64, // The key number that the boot program holds beside the public key.
-	version_floor:       u64, // The lowest security version that the TPM lets start with this key number. 0: none.
+	verifier:         u64, // The word of a Verifier (verifier_of_word): who verified the system description.
+	key_kind:         u64, // The word of a Signing_Key_Kind (signing_key_kind_of_word): the kind of key that signed it.
+	public_key:       [32]u8, // The Ed25519 public key that verified the description signature.
+	description_hash: [32]u8, // The BLAKE3 hash of the system description.
+	entry_count:      u64, // The entries of the system description, the kernel included.
+	check_cycles:     u64, // The cycles of the check of the signature and of every hash.
+	measure: u64, // The word of a Measure_State (measure_state_of_word): what the measure into the TPM gave.
+	measure_register: u64, // The register of the TPM that the boot program extended.
+	measure_value:    [32]u8, // The value of the register in the SHA-256 bank, read back from the TPM.
+	measure_status:   u64, // The status of the firmware, or the response code of the TPM, when measure is Refused or Not_Read.
+	measure_tries:    u64, // The tries of the extension: 1 when the first one worked.
+	security_version: u64, // The security version of the system description.
+	key_number:       u64, // The key number that the boot program holds beside the public key.
+	version_floor:    u64, // The lowest security version that the TPM lets start with this key number. 0: none.
 	version_floor_state: u64, // What the read of the version floor of this key number found: the word of a Floor_State (floor_state_of_word).
-	key_floor:           u64, // The lowest key number that the TPM lets start. 0: none.
-	key_floor_state:     u64, // What the read of the key floor found: the word of a Floor_State (floor_state_of_word).
-	floor_status:        u64, // The status of the firmware, or the response code of the TPM, of the first read that failed.
-	file_check:          u64, // The word of a File_Check (file_check_of_word): who checks the hash of each file of the boot image, and when.
+	key_floor:       u64, // The lowest key number that the TPM lets start. 0: none.
+	key_floor_state: u64, // What the read of the key floor found: the word of a Floor_State (floor_state_of_word).
+	floor_status:    u64, // The status of the firmware, or the response code of the TPM, of the first read that failed.
+	file_check:      u64, // The word of a File_Check (file_check_of_word): who checks the hash of each file of the boot image, and when.
 }
 
 // What the boot program found at the index of a TPM floor. In each state but
@@ -277,11 +277,11 @@ Boot_Trust :: struct {
 // Secure Boot on, the boot program removes the index of the states Foreign,
 // Never_Written and Read_Refused, and defines its own.
 Floor_State :: enum u64 {
-	None          = 0, // The boot program did not read it: the firmware has no TPM.
-	Absent        = 1, // The TPM has no index there: no system defined the floor yet, or a clear removed it.
-	Held          = 2, // The index has the attributes and the policy of a floor of this system, and holds bits: they are the floor.
-	Foreign       = 3, // An index is there with other attributes or another policy: another system defined it, or PCR 7 changed.
-	Not_Read      = 4, // The firmware or the TPM refused a read for another reason: floor_status has the code.
+	None     = 0, // The boot program did not read it: the firmware has no TPM.
+	Absent   = 1, // The TPM has no index there: no system defined the floor yet, or a clear removed it.
+	Held     = 2, // The index has the attributes and the policy of a floor of this system, and holds bits: they are the floor.
+	Foreign  = 3, // An index is there with other attributes or another policy: another system defined it, or PCR 7 changed.
+	Not_Read = 4, // The firmware or the TPM refused a read for another reason: floor_status has the code.
 	Never_Written = 5, // The area of a floor that was never written. This system writes each floor that it defines at once, so another system planted it: it can hold an authorization value that refuses each later read.
 	Read_Refused  = 6, // The area of a floor whose read the TPM refuses for its authorization: another system planted it with an authorization value.
 }
@@ -296,6 +296,7 @@ floor_state_of_word :: proc "contextless" (word: u64) -> (state: Floor_State, ok
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -328,8 +329,8 @@ version_floor_index :: proc "contextless" (key_number: u64) -> u32 {
 // did not verify can be replaced by anyone who can write the boot volume,
 // so the record says which of the two cases holds.
 Verifier :: enum u64 {
-	None                      = 0, // Nothing verified the system description.
-	Boot_Program              = 1, // The boot program verified it. The firmware did not verify the boot program.
+	None         = 0, // Nothing verified the system description.
+	Boot_Program = 1, // The boot program verified it. The firmware did not verify the boot program.
 	Firmware_And_Boot_Program = 2, // Secure Boot was on: the firmware verified the boot program, then the boot program verified the description.
 }
 
@@ -345,8 +346,8 @@ verifier_of_word :: proc "contextless" (word: u64) -> (verifier: Verifier, ok: b
 // machine where nothing checked the files before the kernel names the root
 // service, never the boot program.
 File_Check :: enum u64 {
-	None                 = 0, // No member: the root service refuses the record.
-	Boot_Program         = 1, // The boot program hashed each file before the kernel; the root service hashes each one again at its start.
+	None         = 0, // No member: the root service refuses the record.
+	Boot_Program = 1, // The boot program hashed each file before the kernel; the root service hashes each one again at its start.
 	Root_Service_At_Load = 2, // Nothing hashed the files before the kernel; the root service hashes each one at its first use, a load or a give, and refuses one whose hash differs.
 }
 
@@ -360,10 +361,10 @@ file_check_of_word :: proc "contextless" (word: u64) -> (check: File_Check, ok: 
 // description: the record names who checked the files and who verified
 // the description, and the two must agree with what can have happened.
 Trust_Decision :: enum u8 {
-	Accepted                      = 0,
-	No_File_Check                 = 1, // The file check is None.
-	Unknown_File_Check            = 2, // A word that names no File_Check.
-	Unknown_Verifier              = 3, // A word that names no Verifier.
+	Accepted      = 0,
+	No_File_Check = 1, // The file check is None.
+	Unknown_File_Check = 2, // A word that names no File_Check.
+	Unknown_Verifier   = 3, // A word that names no Verifier.
 	Boot_Program_Without_Verifier = 4, // The boot program hashed the files, and the record names no verifier of the description.
 	Verifier_Without_Boot_Program = 5, // Nothing hashed the files before the kernel, and the record names a verifier of the description.
 }
@@ -399,10 +400,10 @@ trust_decision :: proc "contextless" (trust: Boot_Trust) -> (file_check: File_Ch
 // The sentence of each refusal, for the log and the boot display.
 @(rodata)
 trust_decision_sentences := [Trust_Decision]string {
-	.Accepted                      = "the trust record is accepted",
-	.No_File_Check                 = "the boot record names no check of the files of the boot image",
-	.Unknown_File_Check            = "the boot record names a check of the files that no member names",
-	.Unknown_Verifier              = "the boot record names a verifier of the system description that no member names",
+	.Accepted = "the trust record is accepted",
+	.No_File_Check = "the boot record names no check of the files of the boot image",
+	.Unknown_File_Check = "the boot record names a check of the files that no member names",
+	.Unknown_Verifier = "the boot record names a verifier of the system description that no member names",
 	.Boot_Program_Without_Verifier = "the boot program did not verify the system description",
 	.Verifier_Without_Boot_Program = "the boot record names a verifier of the system description, and no check of its files before the kernel",
 }
@@ -449,7 +450,7 @@ MEASURE_REGISTER :: 11
 // after the refusal, says so and stops the machine with the code 0. The
 // modus tool builds one boot program for each test.
 Self_Test :: enum u64 {
-	None             = 0, // No test: a normal boot.
+	None = 0, // No test: a normal boot.
 	Stack_Overflow   = 1, // Use more than the kernel stack.
 	Write_Code       = 2, // Write to the code of the kernel.
 	Write_Code_View  = 3, // Write to the code of the kernel through the direct map.
@@ -469,6 +470,7 @@ self_test_of_word :: proc "contextless" (word: u64) -> (test: Self_Test, ok: boo
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -500,8 +502,8 @@ IMAGE_NAME_SIZE :: 32 // The bytes of the name of an entry, with zero bytes afte
 
 // The first 24 bytes of the boot image. The build tool writes it.
 Image_Header :: struct {
-	format:         format_header.Header, // The row Boot_Image of format_header.
-	count:          u32, // The modules.
+	format: format_header.Header, // The row Boot_Image of format_header.
+	count:  u32, // The modules.
 	resource_count: u32, // The resources, after the modules. 0: none.
 	reserved:       u32, // 0: the entries after the header start on 8 bytes.
 }
@@ -524,7 +526,7 @@ image_header_of :: proc "contextless" (count, resource_count: u32) -> Image_Head
 
 // Why image_header_read refused the header of a boot image.
 Image_Header_Problem :: enum u8 {
-	None              = 0, // The header is whole and valid.
+	None = 0, // The header is whole and valid.
 	Format_Refused    = 1, // The format header failed: reading names the magic, version or short header.
 	Truncated         = 2, // The format header matched, and the image has fewer than size_of(Image_Header) bytes.
 	Reserved_Not_Zero = 3, // The reserved word of Image_Header is not 0.
@@ -598,6 +600,7 @@ DEBUG_IMAGE_FREE_SHARE :: u64(4)
 // the root service). Ranges whose page count wraps an address are ignored.
 debug_image_bound :: proc "contextless" (ranges: []Memory_Range, range_span: u64) -> u64 {
 	free_bytes := u64(0)
+
 	for range in ranges {
 		kind, ok := memory_kind_of_word(range.kind)
 		if !ok || kind != .Free || range.page_count > (max(u64) - range.start) / PAGE_SIZE {
@@ -610,6 +613,7 @@ debug_image_bound :: proc "contextless" (ranges: []Memory_Range, range_span: u64
 			free_bytes += bytes
 		}
 	}
+
 	return min(free_bytes / DEBUG_IMAGE_FREE_SHARE, range_span)
 }
 
@@ -627,6 +631,7 @@ debug_image_pages :: proc "contextless" (start, size: u64, ranges: []Memory_Rang
 		return 0, false
 	}
 	end := start + span
+
 	for range in ranges {
 		if kind, ok := memory_kind_of_word(range.kind); !ok || kind != .Boot || range.page_count > (max(u64) - range.start) / PAGE_SIZE {
 			continue
@@ -635,5 +640,6 @@ debug_image_pages :: proc "contextless" (start, size: u64, ranges: []Memory_Rang
 			return pages, true
 		}
 	}
+
 	return 0, false
 }

@@ -14,61 +14,69 @@
 // expected centre so a different hotspot or a transparent margin does not move
 // the comparison to a neighbouring shape.
 settings_shape_matches :: proc(pixels, theme: []u8, shape: pointer_pictures.Pointer_Shape, centre_x, centre_y: int, preview: bool) -> bool {
-	width := 24 if preview else 30
+	width  := 24 if preview else 30
 	chosen := pointer_pictures.choose(theme, .Dark, shape, u32(width), 0)
-	w, h := int(chosen.picture.width), int(chosen.picture.height)
+	w, h   := int(chosen.picture.width), int(chosen.picture.height)
 	if w == 0 || h == 0 || chosen.shape != shape do return false
-	height := (h*width+w/2)/w
+	height := (h * width + w / 2) / w
 	if height <= 0 || height > 128 do return false
-	source, expected: [30*128]graphics.Color
+	source, expected: [30 * 128]graphics.Color
 	graphics.scale_premultiplied(chosen.pixels, w, h, source[:], width, height)
-	canvas := graphics.Canvas{pixels = raw_data(expected[:]), width = width, height = height, stride = width}
+	canvas := graphics.Canvas {pixels = raw_data(expected[:]), width = width, height = height, stride = width}
 	graphics.fill(canvas, 0, 0, width, height, graphics.Color(0x0d131b) if preview else graphics.Color(0x111822))
 	graphics.blend_premultiplied_alpha(canvas, 0, 0, {pixels = raw_data(source[:]), width = width, height = height, stride = width})
 	scale := scale_factor.Scale.Ten_Eighths if preview else scale_factor.Scale.Eight_Eighths
-	for top in centre_y-44 ..< centre_y+12 {
-		for left in centre_x-36 ..< centre_x+12 {
+
+	for top in centre_y - 44..<centre_y + 12 {
+		for left in centre_x - 36..<centre_x + 12 {
 			// The tiled content starts at (963, 28). Scale relative to that origin.
 			// A logical pixel can cover one or two screen pixels.
-			x0 := scale_factor.logical_pixel_of_screen_pixel(i32(left-963), scale)
-			y0 := scale_factor.logical_pixel_of_screen_pixel(i32(top-28), scale)
+			x0      := scale_factor.logical_pixel_of_screen_pixel(i32(left - 963), scale)
+			y0      := scale_factor.logical_pixel_of_screen_pixel(i32(top - 28), scale)
 			matches := true
+
 			for y := top; matches; y += 1 {
-				row := int(scale_factor.logical_pixel_of_screen_pixel(i32(y-28), scale)-y0)
+				row := int(scale_factor.logical_pixel_of_screen_pixel(i32(y - 28), scale) - y0)
 				if row >= height do break
-				for x := left; ; x += 1 {
-					column := int(scale_factor.logical_pixel_of_screen_pixel(i32(x-963), scale)-x0)
+
+				for x := left;; x += 1 {
+					column := int(scale_factor.logical_pixel_of_screen_pixel(i32(x - 963), scale) - x0)
 					if column >= width do break
-					p := pixels[(y*1920+x)*4:][:3]
-					if u32(expected[row*width+column]) != u32(p[0])<<16 | u32(p[1])<<8 | u32(p[2]) {
+					p := pixels[(y * 1920 + x) * 4:][:3]
+					if u32(expected[row * width + column]) != u32(p[0]) << 16 | u32(p[1]) << 8 | u32(p[2]) {
 						matches = false
 						break
 					}
 				}
 			}
+
 			if matches do return true
 		}
 	}
+
 	return false
 }
 
 // The reference crop contains only the Display heading and its description,
 // outside the font picker. Compare the whole RGBA rectangle, including spacing.
 settings_capture :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder, name, reference: string, theme: []u8, timeout_ms: i64) -> bool {
-	path := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
-	deadline := os.monotonic_nanoseconds()+timeout_ms*1_000_000
+	path     := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
+	deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
+
 	for {
 		mark := memory.arena_mark(arena)
 		defer memory.arena_reset(arena, mark)
 		if !capture_application(arena, sess, folder, name) do return false
-		data := read_file_bytes(arena, path) or { return false }
+		data       := read_file_bytes(arena, path) or { return false }
 		img, issue := png.decode(data, memory.arena_allocator(arena))
 		if issue != .None || img.width != 1920 || img.height != 1080 do return false
 		if theme == nil {
-			crop := memory.arena_allocate_bytes(arena, 590*64*4, 1) or { return false }
-			for y in 0 ..< 64 {
-				copy(crop[y*590*4:][:590*4], img.pixels[((36+y)*1920+1255)*4:][:590*4])
+			crop := memory.arena_allocate_bytes(arena, 590 * 64 * 4, 1) or { return false }
+
+			for y in 0..<64 {
+				copy(crop[y * 590 * 4:][:590 * 4], img.pixels[((36 + y) * 1920 + 1255) * 4:][:590 * 4])
 			}
+
 			digest := blake3_hex(arena, blake3.hash(crop)) or { return false }
 			if digest == reference {
 				out_fmt(arena, "modustool: [PASS] {}: Display text {}\n", name, digest)
@@ -76,9 +84,11 @@ settings_capture :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder, name
 			}
 		} else {
 			count := 0
-			for shape, i in ([3]pointer_pictures.Pointer_Shape{.Arrow, .Text, .Pointing_Hand}) {
-				if settings_shape_matches(img.pixels, theme, shape, 1645+89*i, 282, true) do count += 1
+
+			for shape, i in ([3]pointer_pictures.Pointer_Shape { .Arrow, .Text, .Pointing_Hand }) {
+				if settings_shape_matches(img.pixels, theme, shape, 1645 + 89 * i, 282, true) do count += 1
 			}
+
 			live := settings_shape_matches(img.pixels, theme, .Arrow, 1110, 550, false)
 			if count == 3 && live {
 				out_fmt(arena, "modustool: [PASS] {}: three previews and desktop arrow match the theme\n", name)

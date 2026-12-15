@@ -10,12 +10,14 @@ _ft :: #import "std:testing"
 @(test)
 limit_table_counts_every_field_of_vulkan_core :: proc(t: ^testing.T) {
 	value_count := 0
-	wire_bytes := 0
+	wire_bytes  := 0
+
 	for field in LIMIT_FIELDS {
 		value_count += int(field.count)
-		width := field.kind == .Unsigned_64 ? 8 : 4
-		wire_bytes += width * int(field.count) + (field.count > 1 ? 8 : 0)
+		width       := field.kind == .Unsigned_64 ?8: 4
+		wire_bytes  += width * int(field.count) + (field.count > 1 ?8: 0)
 	}
+
 	testing.expect_value(t, value_count, LIMIT_VALUE_COUNT)
 	// 91 fields of 4 bytes, 9 of 8 bytes, 6 fixed arrays of 14 words.
 	testing.expect_value(t, wire_bytes, 540)
@@ -26,9 +28,9 @@ limit_table_counts_every_field_of_vulkan_core :: proc(t: ^testing.T) {
 @(test)
 replies_decode_results_and_echoed_objects :: proc(t: ^testing.T) {
 	storage: [4096]u8
-	encoder := encoder_init(storage[:])
-	physical := [2]Object_Id{2, 4}
-	command_buffers := [2]Object_Id{20, 21}
+	encoder         := encoder_init(storage[:])
+	physical        := [2]Object_Id {2, 4}
+	command_buffers := [2]Object_Id {20, 21}
 	testing.expect_value(t, encode_create_object_reply(&encoder, .Create_Instance, .Success, 1), Venus_Problem.None)
 	testing.expect_value(t, encode_enumerate_physical_devices_reply(&encoder, .Success, 2, nil), Venus_Problem.None)
 	testing.expect_value(t, encode_enumerate_physical_devices_reply(&encoder, .Incomplete, 1, physical[:1]), Venus_Problem.None)
@@ -38,7 +40,7 @@ replies_decode_results_and_echoed_objects :: proc(t: ^testing.T) {
 	testing.expect_value(t, encode_result_reply(&encoder, .Queue_Wait_Idle, .Error_Device_Lost), Venus_Problem.None)
 
 	// The reply stream holds the replies in order; each decoder advances.
-	decoder := decoder_init(encoder_bytes(&encoder))
+	decoder         := decoder_init(encoder_bytes(&encoder))
 	result, problem := decode_create_object_reply(&decoder, .Create_Instance, 1)
 	testing.expect_value(t, problem, Venus_Problem.None)
 	testing.expect_value(t, result, Vulkan_Result.Success)
@@ -66,11 +68,11 @@ replies_decode_results_and_echoed_objects :: proc(t: ^testing.T) {
 replies_refuse_wrong_types_results_ids_and_cuts :: proc(t: ^testing.T) {
 	storage: [256]u8
 	encoder := encoder_init(storage[:])
-	_ = encode_create_object_reply(&encoder, .Create_Buffer, .Success, 9)
-	reply := encoder_bytes(&encoder)
+	_        = encode_create_object_reply(&encoder, .Create_Buffer, .Success, 9)
+	reply   := encoder_bytes(&encoder)
 	testing.expect_value(t, len(reply), 24)
 
-	decoder := decoder_init(reply)
+	decoder    := decoder_init(reply)
 	_, problem := decode_create_object_reply(&decoder, .Create_Buffer, 10)
 	testing.expect_value(t, problem, Venus_Problem.Object_Id_Mismatch)
 	testing.expect_value(t, decoder.cursor, 0)
@@ -83,40 +85,41 @@ replies_refuse_wrong_types_results_ids_and_cuts :: proc(t: ^testing.T) {
 	_, problem = decode_result_reply(&decoder, .Create_Buffer)
 	testing.expect_value(t, problem, Venus_Problem.Unexpected_Command_Type)
 
-	for cut in 0 ..< len(reply) {
-		cut_decoder := decoder_init(reply[:cut])
+	for cut in 0..<len(reply) {
+		cut_decoder    := decoder_init(reply[:cut])
 		_, cut_problem := decode_create_object_reply(&cut_decoder, .Create_Buffer, 9)
 		testing.expect_value(t, cut_problem, Venus_Problem.Stream_Truncated)
 		testing.expect_value(t, cut_decoder.cursor, 0)
 	}
 
-	for word in ([]u32{6, 0xFFFF_FFF2, 0x8000_0000, 1000001003}) {
+	for word in ([]u32 { 6, 0xFFFF_FFF2, 0x8000_0000, 1000001003 }) {
 		corrupt: [24]u8
 		copy(corrupt[:], reply)
 		byte_order.write_u32_little_endian(corrupt[:], 4, word)
-		corrupt_decoder := decoder_init(corrupt[:])
+		corrupt_decoder    := decoder_init(corrupt[:])
 		_, corrupt_problem := decode_create_object_reply(&corrupt_decoder, .Create_Buffer, 9)
 		testing.expect(t, corrupt_problem == .Unknown_Result, "result word 0x%x must be refused")
 	}
+
 	{
 		corrupt: [24]u8
 		copy(corrupt[:], reply)
 		byte_order.write_u64_little_endian(corrupt[:], 8, 2)
-		corrupt_decoder := decoder_init(corrupt[:])
+		corrupt_decoder    := decoder_init(corrupt[:])
 		_, corrupt_problem := decode_create_object_reply(&corrupt_decoder, .Create_Buffer, 9)
 		testing.expect_value(t, corrupt_problem, Venus_Problem.Pointer_Invalid)
 		byte_order.write_u64_little_endian(corrupt[:], 8, 0)
-		corrupt_decoder = decoder_init(corrupt[:])
+		corrupt_decoder    = decoder_init(corrupt[:])
 		_, corrupt_problem = decode_create_object_reply(&corrupt_decoder, .Create_Buffer, 9)
 		testing.expect_value(t, corrupt_problem, Venus_Problem.Pointer_Invalid)
 	}
 
 	// vkEnumeratePhysicalDevices: ids that differ, more devices than ids, an
 	// array for a count query, a count over the bound.
-	physical := [2]Object_Id{2, 4}
-	encoder = encoder_init(storage[:])
-	_ = encode_enumerate_physical_devices_reply(&encoder, .Success, 2, []Object_Id{2, 5})
-	decoder = decoder_init(encoder_bytes(&encoder))
+	physical := [2]Object_Id {2, 4}
+	encoder   = encoder_init(storage[:])
+	_         = encode_enumerate_physical_devices_reply(&encoder, .Success, 2, []Object_Id {2, 5})
+	decoder   = decoder_init(encoder_bytes(&encoder))
 	_, _, problem = decode_enumerate_physical_devices_reply(&decoder, physical[:])
 	testing.expect_value(t, problem, Venus_Problem.Object_Id_Mismatch)
 	_, _, problem = decode_enumerate_physical_devices_reply(&decoder, physical[:1])
@@ -124,18 +127,18 @@ replies_refuse_wrong_types_results_ids_and_cuts :: proc(t: ^testing.T) {
 	_, _, problem = decode_enumerate_physical_devices_reply(&decoder, nil)
 	testing.expect_value(t, problem, Venus_Problem.Array_Size_Mismatch)
 	encoder = encoder_init(storage[:])
-	_ = encode_enumerate_physical_devices_reply(&encoder, .Success, MAX_ARRAY_ELEMENTS + 1, nil)
+	_       = encode_enumerate_physical_devices_reply(&encoder, .Success, MAX_ARRAY_ELEMENTS + 1, nil)
 	decoder = decoder_init(encoder_bytes(&encoder))
 	_, _, problem = decode_enumerate_physical_devices_reply(&decoder, nil)
 	testing.expect_value(t, problem, Venus_Problem.Count_Out_Of_Range)
 
 	// vkAllocateCommandBuffers: a different id, a different count.
 	encoder = encoder_init(storage[:])
-	_ = encode_allocate_command_buffers_reply(&encoder, .Success, []Object_Id{20, 22})
+	_       = encode_allocate_command_buffers_reply(&encoder, .Success, []Object_Id {20, 22})
 	decoder = decoder_init(encoder_bytes(&encoder))
-	_, problem = decode_allocate_command_buffers_reply(&decoder, []Object_Id{20, 21})
+	_, problem = decode_allocate_command_buffers_reply(&decoder, []Object_Id {20, 21})
 	testing.expect_value(t, problem, Venus_Problem.Object_Id_Mismatch)
-	_, problem = decode_allocate_command_buffers_reply(&decoder, []Object_Id{20})
+	_, problem = decode_allocate_command_buffers_reply(&decoder, []Object_Id {20})
 	testing.expect_value(t, problem, Venus_Problem.Array_Size_Mismatch)
 	_, problem = decode_allocate_command_buffers_reply(&decoder, nil)
 	testing.expect_value(t, problem, Venus_Problem.Count_Out_Of_Range)
@@ -145,16 +148,18 @@ replies_refuse_wrong_types_results_ids_and_cuts :: proc(t: ^testing.T) {
 physical_device_properties_reply_roundtrip :: proc(t: ^testing.T) {
 	properties: Physical_Device_Properties
 	properties.api_version = API_VERSION_1_1
-	properties.vendor_id = 0x1AF4
-	properties.device_id = 0x1050
+	properties.vendor_id   = 0x1AF4
+	properties.device_id   = 0x1050
 	properties.device_type = .Virtual_Gpu
 	copy(properties.device_name[:], "Virtio-GPU Venus (llvmpipe)")
 	properties.pipeline_cache_uuid[15] = 0xEE
-	for index in 0 ..< LIMIT_VALUE_COUNT {
+
+	for index in 0..<LIMIT_VALUE_COUNT {
 		properties.limits[index] = u64(index + 1)
 	}
+
 	properties.limits[LIMIT_VALUE_NON_COHERENT_ATOM_SIZE] = 0x1_0000_0040
-	min_texel_offset := i64(-8)
+	min_texel_offset         := i64(-8)
 	properties.limits[70 + 6] = u64(min_texel_offset) // minTexelOffset
 	properties.sparse_properties[4] = 1
 
@@ -197,13 +202,13 @@ physical_device_properties_reply_roundtrip :: proc(t: ^testing.T) {
 
 @(test)
 venus_capset_decodes_and_refuses :: proc(t: ^testing.T) {
-	capset := Venus_Capset{
-		wire_format_version                       = WIRE_FORMAT_VERSION,
-		vk_xml_version                            = (1 << 22) | (4 << 12) | 309,
+	capset := Venus_Capset {
+		wire_format_version = WIRE_FORMAT_VERSION,
+		vk_xml_version      = (1 << 22) | (4 << 12) | 309,
 		vk_ext_command_serialization_spec_version = 1,
 		vk_mesa_venus_protocol_spec_version       = 3,
-		supports_blob_id_0                        = true,
-		supports_multiple_timelines               = true,
+		supports_blob_id_0 = true,
+		supports_multiple_timelines = true,
 	}
 	capset.vk_extension_mask[0] = 1
 	bytes: [VENUS_CAPSET_BYTES]u8
@@ -229,13 +234,14 @@ venus_capset_decodes_and_refuses :: proc(t: ^testing.T) {
 	_, short_buffer := venus_capset_encode(capset, bytes[:VENUS_CAPSET_BYTES - 1])
 	testing.expect_value(t, short_buffer, Venus_Problem.Buffer_Too_Short)
 
-	for version in ([]u32{0, 2, max(u32)}) {
+	for version in ([]u32 { 0, 2, max(u32) }) {
 		corrupt := bytes
 		byte_order.write_u32_little_endian(corrupt[:], 0, version)
 		_, version_problem := venus_capset_decode(corrupt[:])
 		testing.expect_value(t, version_problem, Venus_Problem.Capset_Wire_Format_Unsupported)
 	}
-	for offset in ([]int{16, 148, 152, 156}) {
+
+	for offset in ([]int { 16, 148, 152, 156 }) {
 		corrupt := bytes
 		byte_order.write_u32_little_endian(corrupt[:], offset, 2)
 		_, flag_problem := venus_capset_decode(corrupt[:])

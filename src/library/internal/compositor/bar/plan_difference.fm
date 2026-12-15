@@ -106,33 +106,33 @@ Plan_Difference_Item :: struct {
 }
 
 Plan_Difference_Dialog :: struct {
-	open:                 bool,
-	face:                 Plan_Difference_Face, // Of the dialog that shows, or of the last one.
-	serial:               u64, // The number of the last dialog shown; 0 before the first.
-	plan_name:            [PLAN_DIFFERENCE_NAME_BYTES]u8,
-	plan_name_length:     int,
+	open:      bool,
+	face:      Plan_Difference_Face, // Of the dialog that shows, or of the last one.
+	serial:    u64, // The number of the last dialog shown; 0 before the first.
+	plan_name: [PLAN_DIFFERENCE_NAME_BYTES]u8,
+	plan_name_length: int,
 	// The items of each side: parts of the memory that the caller gave at
 	// the open, or act_item on the act face.
-	added:                []Plan_Difference_Item,
-	added_count:          int,
-	removed:              []Plan_Difference_Item,
-	removed_count:        int,
-	act_item:             [1]Plan_Difference_Item,
-	shown_at_milliseconds: u64, // The clock of the system when the dialog showed.
+	added:         []Plan_Difference_Item,
+	added_count:   int,
+	removed:       []Plan_Difference_Item,
+	removed_count: int,
+	act_item:      [1]Plan_Difference_Item,
+	shown_at_milliseconds:   u64, // The clock of the system when the dialog showed.
 	armed_from_milliseconds: u64, // An act counts from this time on: the show, plus the arm time; on the act face, the last move of the focus too.
 	arm_milliseconds_of_the_principal: u64, // A longer arm time that the principal chose; under the one of the contract it changes nothing.
-	focus:                Plan_Difference_Button,
-	decision:             Plan_Difference_Decision, // Of the last dialog.
-	first_line:           int, // The first line of the body that shows.
+	focus:      Plan_Difference_Button,
+	decision:   Plan_Difference_Decision, // Of the last dialog.
+	first_line: int, // The first line of the body that shows.
 	// The view showed the last line of the body: only then does an accept
 	// count. A body that fits shows it at once.
-	seen_through:         bool,
+	seen_through: bool,
 	// The difference is read by the worker: the body says so, no act
 	// accepts, and Escape refuses.
-	reading:              bool,
+	reading: bool,
 	// The dialog ended with no decision of the principal: the worker gave no
 	// line. The serial is then unknown to a poll.
-	unread:               bool,
+	unread: bool,
 }
 
 // plan_difference_open shows the difference of a plan: its name, and the
@@ -169,25 +169,25 @@ plan_difference_open :: proc "contextless" (dialog: ^Plan_Difference_Dialog, pla
 	if removed_count > len(items) - added_count {
 		return 0, .Too_Many_Items, 3
 	}
-	added_items := items[:added_count]
+	added_items   := items[:added_count]
 	removed_items := items[added_count:][:removed_count]
 	plan_difference_items(added, added_items)
 	plan_difference_items(removed, removed_items)
 	dialog.serial += 1
-	dialog.open = true
-	dialog.face = .Plan
+	dialog.open    = true
+	dialog.face    = .Plan
 	copy(dialog.plan_name[:], plan_name)
 	dialog.plan_name_length = len(plan_name)
-	dialog.added, dialog.added_count = added_items, added_count
+	dialog.added, dialog.added_count     = added_items, added_count
 	dialog.removed, dialog.removed_count = removed_items, removed_count
-	dialog.shown_at_milliseconds = now_milliseconds
-	dialog.armed_from_milliseconds = now_milliseconds
-	dialog.focus = .Refuse
-	dialog.decision = .Pending
-	dialog.first_line = 0
+	dialog.shown_at_milliseconds         = now_milliseconds
+	dialog.armed_from_milliseconds       = now_milliseconds
+	dialog.focus        = .Refuse
+	dialog.decision     = .Pending
+	dialog.first_line   = 0
 	dialog.seen_through = plan_difference_body_lines(dialog) <= PLAN_DIFFERENCE_VISIBLE_LINES
-	dialog.reading = false
-	dialog.unread = false
+	dialog.reading      = false
+	dialog.unread       = false
 	return dialog.serial, .None, 0
 }
 
@@ -216,7 +216,7 @@ Plan_Difference_Read :: struct {
 // has exactly the pages of the two sides. An Uncommitted object is
 // refused: its maker can leave pages with no frame.
 plan_difference_object_check :: proc "contextless" (kind: op.Object_Kind, rights: op.Rights, through: bool, object_pages: u64, object_flags: op.Memory_Flags, added_bytes, removed_bytes: i64) -> Plan_Difference_Refusal {
-	if !through || kind != .Memory || rights != {.Read} || .Uncommitted in object_flags {
+	if !through || kind != .Memory || rights != { .Read } || .Uncommitted in object_flags {
 		return .Not_A_Difference
 	}
 	if added_bytes < 0 || removed_bytes < 0 || added_bytes > max(i64) - removed_bytes {
@@ -265,7 +265,7 @@ plan_difference_read :: proc "contextless" (source: Plan_Difference_Source, adde
 	if source.copy == nil || !source.copy(source.user, copied[:total]) {
 		return {refusal = .Not_A_Difference, argument = 2}
 	}
-	added := string(copied[:added_bytes])
+	added   := string(copied[:added_bytes])
 	removed := string(copied[added_bytes:total])
 	added_count, removed_count: int
 	if added_count, read.refusal = plan_difference_items(added, nil); read.refusal != .None {
@@ -304,20 +304,20 @@ plan_difference_reading_open :: proc "contextless" (dialog: ^Plan_Difference_Dia
 		return 0, .Name_Too_Long, 1
 	}
 	dialog.serial += 1
-	dialog.open = true
-	dialog.face = .Plan
+	dialog.open    = true
+	dialog.face    = .Plan
 	copy(dialog.plan_name[:], plan_name)
 	dialog.plan_name_length = len(plan_name)
-	dialog.added, dialog.added_count = nil, 0
+	dialog.added, dialog.added_count     = nil, 0
 	dialog.removed, dialog.removed_count = nil, 0
-	dialog.shown_at_milliseconds = now_milliseconds
-	dialog.armed_from_milliseconds = now_milliseconds
-	dialog.focus = .Refuse
-	dialog.decision = .Pending
-	dialog.first_line = 0
+	dialog.shown_at_milliseconds         = now_milliseconds
+	dialog.armed_from_milliseconds       = now_milliseconds
+	dialog.focus        = .Refuse
+	dialog.decision     = .Pending
+	dialog.first_line   = 0
 	dialog.seen_through = false
-	dialog.reading = true
-	dialog.unread = false
+	dialog.reading      = true
+	dialog.unread       = false
 	return dialog.serial, .None, 0
 }
 
@@ -333,14 +333,14 @@ plan_difference_adopt :: proc "contextless" (dialog: ^Plan_Difference_Dialog, se
 	}
 	dialog.reading = false
 	if read.refusal != .None {
-		dialog.open = false
+		dialog.open   = false
 		dialog.unread = true
 		return true
 	}
-	dialog.added, dialog.added_count = read.items[:read.added_count], read.added_count
+	dialog.added, dialog.added_count     = read.items[:read.added_count], read.added_count
 	dialog.removed, dialog.removed_count = read.items[read.added_count:][:read.removed_count], read.removed_count
-	dialog.armed_from_milliseconds = now_milliseconds
-	dialog.first_line = 0
+	dialog.armed_from_milliseconds       = now_milliseconds
+	dialog.first_line   = 0
 	dialog.seen_through = plan_difference_body_lines(dialog) <= PLAN_DIFFERENCE_VISIBLE_LINES
 	return true
 }
@@ -359,35 +359,37 @@ plan_difference_act_open :: proc "contextless" (dialog: ^Plan_Difference_Dialog,
 		return 0, .Not_A_Name, 1
 	}
 	period := -1
-	for character, index in transmute([]u8)act {
+
+	for character, index in transmute([]u8) act {
 		if character == '.' {
 			period = index
 			break
 		}
 	}
+
 	if len(act) > PLAN_DIFFERENCE_ITEM_BYTES || period < 0 || !identifier_valid(act[:period]) || !identifier_valid(act[period + 1:]) {
 		return 0, .Not_An_Act, 2
 	}
 	dialog.serial += 1
-	dialog.open = true
-	dialog.face = .Act
+	dialog.open    = true
+	dialog.face    = .Act
 	copy(dialog.plan_name[:], asker)
 	dialog.plan_name_length = len(asker)
-	dialog.reading = false
-	dialog.unread = false
+	dialog.reading  = false
+	dialog.unread   = false
 	dialog.act_item = {}
 	copy(dialog.act_item[0].text[:], act)
 	dialog.act_item[0].length = len(act)
-	dialog.act_item[0].lines = pr.plan_display_item_lines(act)
-	dialog.added = dialog.act_item[:]
-	dialog.added_count = 1
-	dialog.removed = nil
+	dialog.act_item[0].lines  = pr.plan_display_item_lines(act)
+	dialog.added         = dialog.act_item[:]
+	dialog.added_count   = 1
+	dialog.removed       = nil
 	dialog.removed_count = 0
-	dialog.shown_at_milliseconds = now_milliseconds
+	dialog.shown_at_milliseconds   = now_milliseconds
 	dialog.armed_from_milliseconds = now_milliseconds
-	dialog.focus = .Refuse
-	dialog.decision = .Pending
-	dialog.first_line = 0
+	dialog.focus        = .Refuse
+	dialog.decision     = .Pending
+	dialog.first_line   = 0
 	dialog.seen_through = true
 	return dialog.serial, .None, 0
 }
@@ -399,13 +401,15 @@ identifier_valid :: proc "contextless" (text: string) -> bool {
 	if len(text) == 0 || text[0] < 'a' || text[0] > 'z' {
 		return false
 	}
-	for character in transmute([]u8)text {
+
+	for character in transmute([]u8) text {
 		letter := character >= 'a' && character <= 'z'
-		digit := character >= '0' && character <= '9'
+		digit  := character >= '0' && character <= '9'
 		if !letter && !digit && character != '_' {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -413,17 +417,19 @@ identifier_valid :: proc "contextless" (text: string) -> bool {
 // needs for two lists: one for each line feed of a list that is not blank,
 // and one more. It checks nothing: the open does.
 plan_difference_items_needed :: proc "contextless" (added, removed: string) -> (needed: int) {
-	for list in ([2]string{added, removed}) {
+	for list in ([2]string { added, removed }) {
 		if len(plan_difference_trim(list)) == 0 {
 			continue
 		}
 		needed += 1
-		for character in transmute([]u8)list {
+
+		for character in transmute([]u8) list {
 			if character == '\n' {
 				needed += 1
 			}
 		}
 	}
+
 	return needed
 }
 
@@ -439,13 +445,14 @@ plan_difference_items :: proc "contextless" (list: string, items: []Plan_Differe
 		return 0, .None
 	}
 	start := 0
-	for index in 0 ..= len(list) {
+
+	for index in 0..=len(list) {
 		if index < len(list) && list[index] != '\n' {
 			continue
 		}
 		// text_valid refuses a control character and a sequence that is not
 		// UTF-8: the line feeds are between the items, never in one.
-		if !text_encoding.text_valid(transmute([]u8)list[start:index]) {
+		if !text_encoding.text_valid(transmute([]u8) list[start:index]) {
 			return 0, .Item_Not_Text
 		}
 		item := plan_difference_trim(list[start:index])
@@ -459,24 +466,28 @@ plan_difference_items :: proc "contextless" (list: string, items: []Plan_Differe
 		if count < len(items) {
 			items[count] = {}
 			copy(items[count].text[:], item)
-			items[count].length = len(item)
-			items[count].lines = pr.plan_display_item_lines(item)
-			items[count].first_line = count == 0 ? 0 : items[count - 1].first_line + items[count - 1].lines
+			items[count].length     = len(item)
+			items[count].lines      = pr.plan_display_item_lines(item)
+			items[count].first_line = count == 0 ?0: items[count - 1].first_line + items[count - 1].lines
 		}
 		count += 1
 	}
+
 	return count, .None
 }
 
 @(private = "file")
 plan_difference_trim :: proc "contextless" (text: string) -> string {
 	first, last := 0, len(text)
+
 	for first < last && text[first] == ' ' {
 		first += 1
 	}
+
 	for last > first && text[last - 1] == ' ' {
 		last -= 1
 	}
+
 	return text[first:last]
 }
 
@@ -501,7 +512,8 @@ plan_difference_side_lines :: proc "contextless" (items: []Plan_Difference_Item)
 plan_difference_item_line :: proc "contextless" (item: ^Plan_Difference_Item, line: int) -> string {
 	text := plan_difference_item_text(item)
 	start, characters := 0, 0
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		if text[index] & 0xC0 == 0x80 {
 			continue
 		}
@@ -513,6 +525,7 @@ plan_difference_item_line :: proc "contextless" (item: ^Plan_Difference_Item, li
 		}
 		characters += 1
 	}
+
 	if characters <= line * PLAN_DIFFERENCE_LINE_CHARACTERS {
 		return ""
 	}
@@ -563,7 +576,7 @@ plan_difference_focus_move :: proc "contextless" (dialog: ^Plan_Difference_Dialo
 // plan_difference_decide closes the dialog with a decision.
 @(private = "file")
 plan_difference_decide :: proc "contextless" (dialog: ^Plan_Difference_Dialog, decision: Plan_Difference_Decision) -> Plan_Difference_Decision {
-	dialog.open = false
+	dialog.open     = false
 	dialog.decision = decision
 	return decision
 }
@@ -591,7 +604,7 @@ plan_difference_key :: proc "contextless" (dialog: ^Plan_Difference_Dialog, key:
 	switch key {
 	case .Other:
 	case .Next:
-		plan_difference_focus_move(dialog, dialog.focus == .Refuse ? .Accept : .Refuse, now_milliseconds)
+		plan_difference_focus_move(dialog, dialog.focus == .Refuse ? .Accept: .Refuse, now_milliseconds)
 	case .Line_Previous:
 		plan_difference_scroll(dialog, -1)
 	case .Line_Next:
@@ -649,6 +662,7 @@ plan_difference_line :: proc "contextless" (dialog: ^Plan_Difference_Dialog, ind
 	// it, by a binary search on the first lines.
 	side_line :: proc "contextless" (items: []Plan_Difference_Item, at: int, added: bool) -> Plan_Difference_Line {
 		low, high := 0, len(items) - 1
+
 		for low < high {
 			middle := (low + high + 1) / 2
 			if items[middle].first_line <= at {
@@ -657,6 +671,7 @@ plan_difference_line :: proc "contextless" (dialog: ^Plan_Difference_Dialog, ind
 				high = middle - 1
 			}
 		}
+
 		return {added = added, item = &items[low], item_line = at - items[low].first_line}
 	}
 	rest := index
@@ -700,7 +715,7 @@ plan_difference_scroll :: proc "contextless" (dialog: ^Plan_Difference_Dialog, l
 		return false
 	}
 	last_first := max(plan_difference_body_lines(dialog) - PLAN_DIFFERENCE_VISIBLE_LINES, 0)
-	before := dialog.first_line
+	before     := dialog.first_line
 	dialog.first_line = clamp(dialog.first_line + lines, 0, last_first)
 	if dialog.first_line == last_first {
 		dialog.seen_through = true
@@ -720,15 +735,15 @@ plan_difference_place :: proc "contextless" (dialog: ^Plan_Difference_Dialog, sc
 		height += PLAN_DIFFERENCE_GAP + visible * PLAN_DIFFERENCE_LINE
 	}
 	height += PLAN_DIFFERENCE_MARGIN + PLAN_DIFFERENCE_BUTTON_HEIGHT + PLAN_DIFFERENCE_MARGIN
-	x = max(0, (screen_width - width) / 2)
-	y = max(work_top + PLAN_DIFFERENCE_MARGIN, work_top + (work_bottom - work_top - height) / 2)
+	x       = max(0, (screen_width - width) / 2)
+	y       = max(work_top + PLAN_DIFFERENCE_MARGIN, work_top + (work_bottom - work_top - height) / 2)
 	return x, y, width, height
 }
 
 // plan_difference_button_place gives the place of a button of a dialog at
 // (x, y, width, height): both at the foot, at the right, Refuse last.
 plan_difference_button_place :: proc "contextless" (x, y, width, height: int, button: Plan_Difference_Button) -> (button_x, button_y, button_width, button_height: int) {
-	button_y = y + height - PLAN_DIFFERENCE_MARGIN - PLAN_DIFFERENCE_BUTTON_HEIGHT
+	button_y  = y + height - PLAN_DIFFERENCE_MARGIN - PLAN_DIFFERENCE_BUTTON_HEIGHT
 	refuse_x := x + width - PLAN_DIFFERENCE_MARGIN - PLAN_DIFFERENCE_BUTTON_WIDTH
 	switch button {
 	case .Refuse:
@@ -750,6 +765,7 @@ plan_difference_press :: proc "contextless" (dialog: ^Plan_Difference_Dialog, sc
 		return .Pending
 	}
 	x, y, width, height := plan_difference_place(dialog, screen_width, work_top, work_bottom)
+
 	for button in Plan_Difference_Button {
 		button_x, button_y, button_width, button_height := plan_difference_button_place(x, y, width, height, button)
 		if !inside(point_x, point_y, button_x, button_y, button_width, button_height) {
@@ -766,6 +782,7 @@ plan_difference_press :: proc "contextless" (dialog: ^Plan_Difference_Dialog, sc
 		}
 		return plan_difference_key(dialog, .Act, now_milliseconds)
 	}
+
 	return .Pending
 }
 

@@ -41,7 +41,7 @@ HEAD_FIRST_COLUMN :: 13
 HEAD_LAST_ROW :: 3
 
 // A set of columns, or of rows, of the heron.
-Line_Set :: bit_set[0 ..< MARK_GRID_SIZE;u32]
+Line_Set :: bit_set[0..<MARK_GRID_SIZE; u32]
 
 // A form of the heron: one drawing of the part above the water.
 Form :: enum u8 {
@@ -61,16 +61,16 @@ Form :: enum u8 {
 // The name of each form, for a test and a caption.
 @(rodata)
 form_names := [Form]string {
-	.Natural   = "natural",
-	.Gather    = "gather",
-	.Crouch    = "crouch",
-	.Run       = "run",
-	.Brake     = "brake",
-	.Slide     = "slide",
-	.Rebound   = "rebound",
-	.Tall      = "tall",
-	.Thin      = "thin",
-	.Neck      = "neck",
+	.Natural = "natural",
+	.Gather = "gather",
+	.Crouch = "crouch",
+	.Run = "run",
+	.Brake = "brake",
+	.Slide = "slide",
+	.Rebound = "rebound",
+	.Tall = "tall",
+	.Thin = "thin",
+	.Neck = "neck",
 	.Long_Neck = "long neck",
 }
 
@@ -129,7 +129,7 @@ Form_Correction :: struct {
 // The corrections. A frame that repeats a pose with no change of its own
 // (the steps of the run of the dash) takes the corrections of that pose.
 @(rodata)
-form_corrections := Form_Correction .[
+form_corrections := Form_Correction.[
 	// Crouch: the two repeated columns of the body widen the gap between
 	// the tip of the tail and the body in the last row of the body. One
 	// cell of body closes it to the two cells of the still heron.
@@ -165,6 +165,7 @@ form_origin :: proc "contextless" (form: Form) -> Form_Origin {
 			return .Corrected
 		}
 	}
+
 	lines := form_lines[form]
 	if card(lines.columns_twice) + card(lines.columns_out) + card(lines.rows_twice) + card(lines.rows_out) == 0 {
 		return .Frame
@@ -191,12 +192,14 @@ line_times :: proc "contextless" (line: int, twice, out: Line_Set) -> int {
 @(private)
 line_source :: proc "contextless" (count: int, twice, out: Line_Set, target: int) -> (source: int, found: bool) {
 	drawn := 0
-	for line in 0 ..< count {
+
+	for line in 0..<count {
 		drawn += line_times(line, twice, out)
 		if target < drawn {
 			return line, target >= 0
 		}
 	}
+
 	return 0, false
 }
 
@@ -204,9 +207,11 @@ line_source :: proc "contextless" (count: int, twice, out: Line_Set, target: int
 @(private)
 line_count :: proc "contextless" (count: int, twice, out: Line_Set) -> int {
 	drawn := 0
-	for line in 0 ..< count {
+
+	for line in 0..<count {
 		drawn += line_times(line, twice, out)
 	}
+
 	return drawn
 }
 
@@ -263,18 +268,22 @@ Form_Cells :: struct {
 // frame again. A frame with a change of its own is its own pose.
 animation_pose_frame :: proc "contextless" (animation: Animation, frame: int) -> int {
 	pose := frame
-	for _ in 0 ..< BASE_FRAME_DEPTH_LIMIT {
+
+	for _ in 0..<BASE_FRAME_DEPTH_LIMIT {
 		row, found := animation_frame(animation, pose)
 		if !found || row.base_frame == 0 {
 			return pose
 		}
+
 		for change in animation_changes {
 			if change.animation == animation && int(change.frame) == pose {
 				return pose
 			}
 		}
+
 		pose = int(row.base_frame)
 	}
+
 	return pose
 }
 
@@ -286,22 +295,26 @@ animation_pose_frame :: proc "contextless" (animation: Animation, frame: int) ->
 form_cells :: proc "contextless" (form: Form, animation: Animation, frame: int) -> (drawn: Form_Cells, found: bool) {
 	frame_cells := animation_frame_cells(animation, frame) or_return
 	drawn.columns, drawn.rows = form_size(form)
-	drawn.first_column = form_first_column(form)
+	drawn.first_column        = form_first_column(form)
 	drawn.first_row = form_first_row(form)
 	if drawn.columns > FORM_COLUMNS_MOST || drawn.rows > FORM_ROWS_MOST {
 		return {}, false
 	}
-	for row in 0 ..< FORM_ROWS_MOST {
+
+	for row in 0..<FORM_ROWS_MOST {
 		source_row, has_row := form_source_row(form, row)
-		for column in 0 ..< FORM_COLUMNS_MOST {
+
+		for column in 0..<FORM_COLUMNS_MOST {
 			source_column, has_column := form_source_column(form, column)
-			drawn.cells[row][column] = '.'
+			drawn.cells[row][column]   = '.'
 			if has_row && has_column {
 				drawn.cells[row][column] = frame_cells[source_row][source_column]
 			}
 		}
 	}
+
 	pose := animation_pose_frame(animation, frame)
+
 	for correction in form_corrections {
 		if correction.form != form {
 			continue
@@ -315,6 +328,7 @@ form_cells :: proc "contextless" (form: Form, animation: Animation, frame: int) 
 		}
 		drawn.cells[correction.row][correction.column] = correction.letter
 	}
+
 	return drawn, true
 }
 
@@ -328,7 +342,7 @@ form_cells_pixel :: proc "contextless" (drawn: ^Form_Cells, cell_size, x, y: int
 		return 0, false
 	}
 	from_left := x - drawn.first_column * cell_size
-	from_top := y - drawn.first_row * cell_size
+	from_top  := y - drawn.first_row * cell_size
 	if from_left < 0 || from_top < 0 || from_left >= drawn.columns * cell_size || from_top >= drawn.rows * cell_size {
 		return 0, false
 	}
@@ -348,13 +362,14 @@ form_cells_draw :: proc "contextless" (canvas: graphics.Canvas, drawn: ^Form_Cel
 		return
 	}
 	left := x + drawn.first_column * cell_size
-	top := y + drawn.first_row * cell_size
+	top  := y + drawn.first_row * cell_size
 	first_x, first_y, last_x, last_y, inside := place_in_canvas(canvas, left, top, drawn.columns * cell_size, drawn.rows * cell_size)
 	if !inside {
 		return
 	}
-	for canvas_y in first_y ..< last_y {
-		for canvas_x in first_x ..< last_x {
+
+	for canvas_y in first_y..<last_y {
+		for canvas_x in first_x..<last_x {
 			if color, covered := form_cells_pixel(drawn, cell_size, canvas_x - x, canvas_y - y, variant, on_light); covered {
 				canvas.pixels[canvas_y * canvas.stride + canvas_x] = color_in_order(color, order)
 			}
@@ -366,13 +381,14 @@ form_cells_draw :: proc "contextless" (canvas: graphics.Canvas, drawn: ^Form_Cel
 // water in the rows of the water: a foot, which stays with the water when
 // the part above it moves.
 cells_have_foot_in_water :: proc "contextless" (cells: ^Mark_Cells) -> bool {
-	for row in BODY_ROWS ..< MARK_GRID_SIZE {
-		for column in 0 ..< MARK_GRID_SIZE {
+	for row in BODY_ROWS..<MARK_GRID_SIZE {
+		for column in 0..<MARK_GRID_SIZE {
 			if cells[row][column] != '.' && cells[row][column] != 't' {
 				return true
 			}
 		}
 	}
+
 	return false
 }
 
@@ -395,11 +411,11 @@ Move_Pace :: enum u8 {
 Move_Key :: struct {
 	animation:       Animation, // The animation of the move.
 	at_milliseconds: int, // The time of the key, from the start of the animation.
-	form:            Form, // The form from this key to the next one.
-	cells_right:     int, // Cells toward the right; negative: toward the left.
-	cells_up:        int, // Cells upward.
-	edge:            Move_Edge, // In its place, or past an edge of the window.
-	pace:            Move_Pace, // From this key to the next one.
+	form:        Form, // The form from this key to the next one.
+	cells_right: int, // Cells toward the right; negative: toward the left.
+	cells_up:    int, // Cells upward.
+	edge:        Move_Edge, // In its place, or past an edge of the window.
+	pace:        Move_Pace, // From this key to the next one.
 }
 
 // The keys of each animation that moves, in the order of time. The first
@@ -416,7 +432,7 @@ Move_Key :: struct {
 // comes in at one speed, to 3 cells past its place. There it brakes for
 // 100 ms, slides back in 120 ms, rebounds on its legs, and stands.
 @(rodata)
-move_keys := Move_Key .[
+move_keys := Move_Key.[
 	{.Dash, 0, .Natural, 0, 0, .None, .Step},
 	{.Dash, 90, .Gather, 0, 0, .None, .Step},
 	{.Dash, 180, .Crouch, 0, 0, .None, .Step},
@@ -471,6 +487,7 @@ animation_moves :: proc "contextless" (animation: Animation) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -515,6 +532,7 @@ move_key_place :: proc "contextless" (key: Move_Key, travel: Move_Travel) -> (ce
 move_pose :: proc "contextless" (animation: Animation, at_milliseconds: int, travel: Move_Travel) -> Move_Pose {
 	first, second: Move_Key
 	has_first, has_second := false, false
+
 	for key in move_keys {
 		if key.animation != animation {
 			continue
@@ -525,18 +543,19 @@ move_pose :: proc "contextless" (animation: Animation, at_milliseconds: int, tra
 			second, has_second = key, true
 		}
 	}
+
 	if !has_first {
-		return Move_Pose{}
+		return Move_Pose {}
 	}
 	right, up := move_key_place(first, travel)
-	span := second.at_milliseconds - first.at_milliseconds
+	span      := second.at_milliseconds - first.at_milliseconds
 	if has_second && first.pace == .Step && span > 0 {
 		next_right, next_up := move_key_place(second, travel)
 		passed := at_milliseconds - first.at_milliseconds
-		right += (next_right - right) * passed / span
-		up += (next_up - up) * passed / span
+		right  += (next_right - right) * passed / span
+		up     += (next_up - up) * passed / span
 	}
-	return Move_Pose{form = first.form, cells_right = right, cells_up = up}
+	return Move_Pose {form = first.form, cells_right = right, cells_up = up}
 }
 
 // A fault of a table of keys.
@@ -558,6 +577,7 @@ move_keys_fault :: proc "contextless" (table: []Move_Key) -> (fault: Move_Fault,
 		count := 0
 		previous: Move_Key
 		last: Move_Key
+
 		for key in table {
 			if key.animation != candidate {
 				continue
@@ -585,9 +605,10 @@ move_keys_fault :: proc "contextless" (table: []Move_Key) -> (fault: Move_Fault,
 				}
 			}
 			previous = key
-			last = key
-			count += 1
+			last     = key
+			count   += 1
 		}
+
 		if count == 0 {
 			continue
 		}
@@ -603,22 +624,26 @@ move_keys_fault :: proc "contextless" (table: []Move_Key) -> (fault: Move_Fault,
 		// each form keeps the last row of the frame, where the leg meets
 		// the foot.
 		start := 0
-		for frame in 1 ..= animation_frame_count(candidate) {
-			row, _ := animation_frame(candidate, frame)
+
+		for frame in 1..=animation_frame_count(candidate) {
+			row, _   := animation_frame(candidate, frame)
 			cells, _ := animation_frame_cells(candidate, frame)
-			end := start + int(row.duration_milliseconds)
+			end      := start + int(row.duration_milliseconds)
 			if cells_have_foot_in_water(&cells) {
 				from, to := 0, duration
+
 				for key in table {
 					if key.animation == candidate && key.at_milliseconds <= start {
 						from = key.at_milliseconds
 					}
 				}
+
 				#reverse for key in table {
 					if key.animation == candidate && key.at_milliseconds >= end {
 						to = key.at_milliseconds
 					}
 				}
+
 				for key in table {
 					if key.animation != candidate || key.at_milliseconds < from || key.at_milliseconds > to {
 						continue
@@ -634,5 +659,6 @@ move_keys_fault :: proc "contextless" (table: []Move_Key) -> (fault: Move_Fault,
 			start = end
 		}
 	}
+
 	return .None, .Blink, 0
 }

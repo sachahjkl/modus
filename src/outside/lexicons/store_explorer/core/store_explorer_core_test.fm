@@ -14,13 +14,15 @@ box_layout :: #import "modus:layout"
 @(private = "file")
 ascii_lower :: proc(arena: ^memory.Arena, text: string) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	for ch in transmute([]u8)text {
+
+	for ch in transmute([]u8) text {
 		if ch >= 'A' && ch <= 'Z' {
 			_ = strings.builder_write_byte(&b, ch + ('a' - 'A'))
 		} else {
 			_ = strings.builder_write_byte(&b, ch)
 		}
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -30,19 +32,23 @@ entry_name_validation_refuses_disallowed_inputs :: proc(t: ^testing.T) {
 	testing.expect(t, !validate_entry_name("bad/slash"), "slash in name refused")
 	testing.expect(t, !validate_entry_name("bad\x00nul"), "NUL byte refused")
 	testing.expect(t, !validate_entry_name("bad\nline"), "control byte refused")
-	bad_utf8 := [2]u8{0xFF, 0xFE}
+	bad_utf8 := [2]u8 {0xFF, 0xFE}
 	testing.expect(t, !validate_entry_name(string(bad_utf8[:])), "invalid UTF-8 refused")
 
 	too_long: [ENTRY_NAME_MAX_BYTES + 1]u8
+
 	for &b in too_long {
 		b = 'a'
 	}
+
 	testing.expect(t, !validate_entry_name(string(too_long[:])), "256-byte name refused")
 
 	max_ok: [ENTRY_NAME_MAX_BYTES]u8
+
 	for &b in max_ok {
 		b = 'x'
 	}
+
 	testing.expect(t, validate_entry_name(string(max_ok[:])), "255-byte name accepted")
 	testing.expect(t, validate_entry_name("main.db"), "normal object name accepted")
 	testing.expect(t, validate_entry_name("notes-café"), "UTF-8 name accepted")
@@ -103,7 +109,7 @@ hex_inspector_and_streaming_blake3_handle_large_and_binary_objects :: proc(t: ^t
 	arena := memory.arena_make(mem_buf)
 
 	// Format canonical 16-byte hex row.
-	sample := [18]u8{'H', 'e', 'l', 'l', 'o', 0x00, 0x7F, 0xFF, ' ', 'm', 'o', 'd', 'u', 's', '!', '\n', 0x41, 0x42}
+	sample := [18]u8 {'H', 'e', 'l', 'l', 'o', 0x00, 0x7F, 0xFF, ' ', 'm', 'o', 'd', 'u', 's', '!', '\n', 0x41, 0x42}
 	row_buf: [96]u8
 	r0 := format_hex_row(sample[:], 0, row_buf[:])
 	testing.expect(t, strings.has_prefix(r0, "00000000  48 65 6c 6c 6f 00 7f ff  20 6d 6f 64 75 73 21 0a  |Hello... modus!.|"), "canonical row 0 hex format")
@@ -117,14 +123,16 @@ hex_inspector_and_streaming_blake3_handle_large_and_binary_objects :: proc(t: ^t
 	big, big_ok := memory.arena_allocate_bytes(&arena, PREVIEW_MAX_BYTES + 16384, 8)
 	testing.expect(t, big_ok)
 	if !big_ok do return
-	for i in 0 ..< len(big) {
+
+	for i in 0..<len(big) {
 		big[i] = u8('a' + (i % 26))
 		if i % 64 == 63 {
 			big[i] = '\n'
 		}
 	}
+
 	Mock_Reader :: struct {
-		data:           []u8,
+		data: []u8,
 		overrun_attack: bool,
 	}
 	reader_proc :: proc "contextless" (ud: rawptr, offset: u64, dst: []u8) -> ([]u8, Problem_Kind) {
@@ -145,7 +153,7 @@ hex_inspector_and_streaming_blake3_handle_large_and_binary_objects :: proc(t: ^t
 	testing.expect(t, snap_ok)
 	if !snap_ok do return
 	chunk: [8192]u8
-	mock := Mock_Reader{data = big}
+	mock := Mock_Reader {data = big}
 	prob := inspect_object_stream(snap, "big.txt", i64(len(big)), 7, reader_proc, &mock, chunk[:])
 	testing.expect_value(t, prob, Problem_Kind.None)
 	testing.expect(t, snap.has_hash && snap.object_hash == blake3.hash(big), "full BLAKE3 hash matches entire 80 KiB object")
@@ -154,19 +162,19 @@ hex_inspector_and_streaming_blake3_handle_large_and_binary_objects :: proc(t: ^t
 	testing.expect(t, snap.preview_is_utf8 && snap.preview_line_count > 100, "UTF-8 preview lines pre-indexed")
 
 	// Binary detection flips preview_is_utf8 to false.
-	bin := [4]u8{0x89, 0x50, 0x4E, 0x00}
-	mock_bin := Mock_Reader{data = bin[:]}
-	prob = inspect_object_stream(snap, "img.bin", 4, 2, reader_proc, &mock_bin, chunk[:])
+	bin      := [4]u8 {0x89, 0x50, 0x4E, 0x00}
+	mock_bin := Mock_Reader {data = bin[:]}
+	prob      = inspect_object_stream(snap, "img.bin", 4, 2, reader_proc, &mock_bin, chunk[:])
 	testing.expect_value(t, prob, Problem_Kind.None)
 	testing.expect(t, !snap.preview_is_utf8, "binary object detected as non-UTF-8")
 
 	// Hostile/overrun chunk refused as Object_Damaged.
-	mock_bad := Mock_Reader{data = big, overrun_attack = true}
-	prob = inspect_object_stream(snap, "bad.bin", 4, 1, reader_proc, &mock_bad, chunk[:])
+	mock_bad := Mock_Reader {data = big, overrun_attack = true}
+	prob      = inspect_object_stream(snap, "bad.bin", 4, 1, reader_proc, &mock_bad, chunk[:])
 	testing.expect_value(t, prob, Problem_Kind.Object_Damaged)
 
 	// Refusal & edge cases: size 0, negative size, 0-byte short read, nil read_fn, empty chunk_buf.
-	empty_reader := Mock_Reader{data = nil}
+	empty_reader := Mock_Reader {data = nil}
 	prob = inspect_object_stream(snap, "empty.txt", 0, 1, reader_proc, &empty_reader, chunk[:])
 	testing.expect_value(t, prob, Problem_Kind.None)
 	testing.expect(t, snap.has_hash && snap.object_hash == blake3.hash(nil) && snap.preview_len == 0 && snap.preview_is_utf8)
@@ -187,14 +195,16 @@ hex_inspector_and_streaming_blake3_handle_large_and_binary_objects :: proc(t: ^t
 	split_utf8, split_ok := memory.arena_allocate_bytes(&arena, PREVIEW_MAX_BYTES + 16, 8)
 	testing.expect(t, split_ok)
 	if !split_ok do return
-	for i in 0 ..< len(split_utf8) {
+
+	for i in 0..<len(split_utf8) {
 		split_utf8[i] = 'a'
 	}
+
 	split_utf8[PREVIEW_MAX_BYTES - 1] = 0xE2
-	split_utf8[PREVIEW_MAX_BYTES] = 0x82
+	split_utf8[PREVIEW_MAX_BYTES]     = 0x82
 	split_utf8[PREVIEW_MAX_BYTES + 1] = 0xAC
-	mock_split := Mock_Reader{data = split_utf8}
-	prob = inspect_object_stream(snap, "utf8_edge.txt", i64(len(split_utf8)), 3, reader_proc, &mock_split, chunk[:])
+	mock_split := Mock_Reader {data = split_utf8}
+	prob        = inspect_object_stream(snap, "utf8_edge.txt", i64(len(split_utf8)), 3, reader_proc, &mock_split, chunk[:])
 	testing.expect_value(t, prob, Problem_Kind.None)
 	testing.expect(t, snap.preview_is_utf8, "UTF-8 character split across PREVIEW_MAX_BYTES boundary must trim cleanly")
 	testing.expect_value(t, snap.preview_len, PREVIEW_MAX_BYTES - 1)
@@ -205,16 +215,16 @@ hex_inspector_and_streaming_blake3_handle_large_and_binary_objects :: proc(t: ^t
 stores_listing_parser_and_formatters_work :: proc(t: ^testing.T) {
 	listing := "disk: 1048576 blocks\nnotes: 12 blocks, 4 objects\ndb_browser: 32 blocks, 1 object\nbadline_without_colon\n"
 	stores: [8]Store_Item
-	n := parse_stores_listing(transmute([]u8)listing, stores[:])
+	n := parse_stores_listing(transmute([]u8) listing, stores[:])
 	testing.expect_value(t, n, 2)
 	testing.expect_value(t, string(stores[0].name[:stores[0].name_len]), "notes")
 	testing.expect_value(t, string(stores[1].name[:stores[1].name_len]), "db_browser")
 
 	// Edge & refusal cases for parse_stores_listing: empty, header-only, >32-byte name, invalid UTF-8, full out slice.
 	testing.expect_value(t, parse_stores_listing(nil, stores[:]), 0)
-	testing.expect_value(t, parse_stores_listing(transmute([]u8)string("disk: 1024 blocks\n"), stores[:]), 0)
+	testing.expect_value(t, parse_stores_listing(transmute([]u8) string("disk: 1024 blocks\n"), stores[:]), 0)
 	overlong := "disk: 1024 blocks\nthis_store_name_is_far_longer_than_thirty_two_bytes: 1 block\nok: 2 blocks\n"
-	testing.expect_value(t, parse_stores_listing(transmute([]u8)overlong, stores[:]), 1)
+	testing.expect_value(t, parse_stores_listing(transmute([]u8) overlong, stores[:]), 1)
 	testing.expect_value(t, string(stores[0].name[:stores[0].name_len]), "ok")
 
 	bad_utf8_listing := u8.['d', '\n', 0xFF, 0xFE, ':', ' ', '1', '\n', 'a', ':', ' ', '2', '\n']
@@ -222,14 +232,14 @@ stores_listing_parser_and_formatters_work :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(stores[0].name[:stores[0].name_len]), "a")
 
 	small_out: [1]Store_Item
-	testing.expect_value(t, parse_stores_listing(transmute([]u8)listing, small_out[:]), 1)
+	testing.expect_value(t, parse_stores_listing(transmute([]u8) listing, small_out[:]), 1)
 
 	buf: [128]u8
-	usage := Usage_Info{objects = 5, trees = 2, versions = 11, blocks = 48, limit = 1024, has_usage = true}
+	usage := Usage_Info {objects = 5, trees = 2, versions = 11, blocks = 48, limit = 1024, has_usage = true}
 	testing.expect_value(t, format_usage_summary(usage, false, buf[:]), "48/1024 blocks · 5 objects · 11 versions")
 	testing.expect_value(t, format_usage_summary(usage, true, buf[:]), "48/1024 blocks · 5 objects · 11 versions · read only")
 
-	diffs := [2]Diff_Range{{first = 0, count = 512}, {first = 4096, count = 512}}
+	diffs := [2]Diff_Range {{first = 0, count = 512}, {first = 4096, count = 512}}
 	testing.expect_value(t, format_diff_summary(diffs[:], buf[:]), "2 changed ranges (1 KiB)")
 	testing.expect_value(t, format_diff_summary(nil, buf[:]), "Matches current version")
 }
@@ -251,16 +261,17 @@ layout_spec_never_overlaps_across_all_window_sizes :: proc(t: ^testing.T) {
 	_, ok = compute_layout(tree, LEAST_WIDTH, LEAST_HEIGHT - 1, DEFAULT_SPLIT_RATIOS, 180)
 	testing.expect(t, !ok, "height below LEAST_HEIGHT refused")
 
-	sizes := [3][2]i32{
+	sizes := [3][2]i32 {
 		{LEAST_WIDTH, LEAST_HEIGHT},
 		{DEFAULT_WIDTH, DEFAULT_HEIGHT},
 		{LARGEST_WIDTH, LARGEST_HEIGHT},
 	}
-	extreme := [3]Split_Ratios{
+	extreme := [3]Split_Ratios {
 		{sidebar_ratio = 0, list_ratio = 0},
 		DEFAULT_SPLIT_RATIOS,
 		{sidebar_ratio = 10_000, list_ratio = 10_000},
 	}
+
 	for sz in sizes {
 		for r in extreme {
 			lay, solved := compute_layout(tree, sz[0], sz[1], r, 240)
@@ -272,7 +283,7 @@ layout_spec_never_overlaps_across_all_window_sizes :: proc(t: ^testing.T) {
 			testing.expect(t, lay.status.height == STATUS_HEIGHT)
 			testing.expect(t, lay.action_bar.height == ACTION_BAR_HEIGHT)
 
-			regions := [7]box_layout.Rect{
+			regions := [7]box_layout.Rect {
 				lay.sidebar_stores,
 				lay.sidebar_path,
 				lay.sidebar_divider,
@@ -281,11 +292,13 @@ layout_spec_never_overlaps_across_all_window_sizes :: proc(t: ^testing.T) {
 				lay.inspector_pane,
 				lay.status,
 			}
-			for i in 0 ..< len(regions) {
-				for j in i + 1 ..< len(regions) {
+
+			for i in 0..<len(regions) {
+				for j in i + 1..<len(regions) {
 					testing.expect(t, !rects_overlap(regions[i], regions[j]), "sibling panes must never overlap")
 				}
 			}
+
 			testing.expect(t, !rects_overlap(lay.status, lay.action_bar))
 			testing.expect(t, !rects_overlap(lay.list_header, lay.list_body))
 			testing.expect(t, !rects_overlap(lay.list_body, lay.list_scroll))
@@ -314,10 +327,12 @@ session_state_and_writing_rules_hold :: proc(t: ^testing.T) {
 
 	// Queue overflow refusal.
 	q: Ring_Queue(int)
-	for i in 0 ..< QUEUE_CAPACITY {
+
+	for i in 0..<QUEUE_CAPACITY {
 		v := i
 		testing.expect(t, queue_push(&q, &v))
 	}
+
 	extra := 42
 	testing.expect(t, !queue_push(&q, &extra), "full queue must refuse push")
 
@@ -325,9 +340,9 @@ session_state_and_writing_rules_hold :: proc(t: ^testing.T) {
 	snap, snap_ok := memory.arena_allocate(&arena, Explorer_Snapshot)
 	testing.expect(t, snap_ok)
 	if !snap_ok do return
-	snap.version_count = 2
-	snap.versions[0] = {generation = 1, current = false}
-	snap.versions[1] = {generation = 2, current = true}
+	snap.version_count  = 2
+	snap.versions[0]    = {generation = 1, current = false}
+	snap.versions[1]    = {generation = 2, current = true}
 	snap.version_chosen = 0
 	s.mode = .Versions
 	s.store_connected = true
@@ -351,20 +366,24 @@ session_state_and_writing_rules_hold :: proc(t: ^testing.T) {
 	testing.expect_value(t, session_prompt_text(&s), "caf")
 
 	long_name: [ENTRY_NAME_MAX_BYTES]u8
+
 	for &b in long_name {
 		b = 'z'
 	}
+
 	session_prompt_open(&s, .Confirm_Remove, string(long_name[:]))
 	testing.expect_value(t, len(session_prompt_text(&s)), ENTRY_NAME_MAX_BYTES)
 	testing.expect(t, !session_prompt_push_rune(&s, 'x'), "256th byte refused")
 
 	// docs/WRITING.md audit on every Problem_Kind sentence.
 	forbidden := string.["invalid", "illegal", "fatal", "please", "sorry", "failed", "Error", "n't", "can't", "won't"]
+
 	for kind in Problem_Kind {
 		sentence := PROBLEM_SENTENCES[kind]
-		lower := ascii_lower(&arena, sentence)
+		lower    := ascii_lower(&arena, sentence)
+
 		for bad in forbidden {
-			check := bad == "Error" ? sentence : lower
+			check := bad == "Error" ?sentence: lower
 			testing.expect(t, !strings.contains(check, bad), "Problem_Kind sentence violates docs/WRITING.md")
 		}
 	}
@@ -372,7 +391,7 @@ session_state_and_writing_rules_hold :: proc(t: ^testing.T) {
 
 @(test)
 lexicon_lex_and_pins_evaluate_cleanly :: proc(t: ^testing.T) {
-	pools := lex_evaluator.declaration_pools_of_scale(0)
+	pools    := lex_evaluator.declaration_pools_of_scale(0)
 	ws_bytes := lex_evaluator.declaration_workspace_bytes(pools)
 	mem_buf, mem_ok := os.memory_allocate(ws_bytes + 4 * 1024 * 1024)
 	testing.expect(t, mem_ok)
@@ -386,7 +405,7 @@ lexicon_lex_and_pins_evaluate_cleanly :: proc(t: ^testing.T) {
 	testing.expect(t, pins_err == .None && len(pins_bytes) > 0, "pins.lex must exist and be readable")
 	if lex_err != .None || pins_err != .None do return
 
-	workspace, ws_ok := memory.arena_allocate(&arena, lex_evaluator.Declaration_Workspace)
+	workspace, ws_ok  := memory.arena_allocate(&arena, lex_evaluator.Declaration_Workspace)
 	ws_mem, ws_mem_ok := memory.arena_allocate_bytes(&arena, ws_bytes, 64)
 	testing.expect(t, ws_ok && ws_mem_ok)
 	if !ws_ok || !ws_mem_ok do return
@@ -405,11 +424,11 @@ lexicon_lex_and_pins_evaluate_cleanly :: proc(t: ^testing.T) {
 	bundle_bytes, bb_ok := memory.arena_allocate_bytes(&arena, 1 << 16, 8)
 	testing.expect(t, bb_ok)
 	if !bb_ok do return
-	entries := [1]declaration_eval.Bundle_Input_Entry{{kind = .File_Path, path = "pins.lex", content = string(pins_bytes)}}
+	entries := [1]declaration_eval.Bundle_Input_Entry {{kind = .File_Path, path = "pins.lex", content = string(pins_bytes)}}
 	written, bundle_refusal := declaration_eval.bundle_write(bundle_bytes, entries[:], true, here)
 	testing.expect_value(t, bundle_refusal, declaration_eval.Bundle_Refusal.None)
 	bundle := bundle_bytes[:written]
-	cfg := lex_evaluator.Declaration_Config{loader = lex_evaluator.bundle_loader(&bundle), has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}
+	cfg    := lex_evaluator.Declaration_Config {loader = lex_evaluator.bundle_loader(&bundle), has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}
 	absent := lex_evaluator.declaration_evaluate(workspace, string(lexicon_bytes), "outputs.default", cfg)
 	testing.expect(t, !absent.ok && absent.failure_kind == .Tree_Absent, "with no tree of modus: expected Tree_Absent")
 }

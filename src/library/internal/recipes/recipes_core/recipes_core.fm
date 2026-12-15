@@ -116,54 +116,54 @@ Local_Object_Slot :: struct {
 
 // One recorded realisation and its provenance in the local store.
 Local_Realisation_Slot :: struct {
-	active:                bool,
-	origin:                Provenance_Origin,
+	active: bool,
+	origin: Provenance_Origin,
 	verified_reproducible: bool,
-	record:                object_cache.Realisation_Record,
-	last_use:              u64,
+	record:   object_cache.Realisation_Record,
+	last_use: u64,
 }
 
 // Aggregate counters for status inspection.
 Recipes_Counters :: struct {
-	total_builds:          u64,
-	cache_hits_local:      u64,
-	cache_hits_store:      u64, // The local hits that the private store answered, after a start.
-	cache_hits_remote:     u64,
-	retention_removals:    u64, // The realisations that the retention rule removed from the store.
-	local_builds:          u64,
-	verify_agreements:     u64,
-	verify_disagreements:  u64,
-	total_refusals:        u64,
+	total_builds:         u64,
+	cache_hits_local:     u64,
+	cache_hits_store:     u64, // The local hits that the private store answered, after a start.
+	cache_hits_remote:    u64,
+	retention_removals:   u64, // The realisations that the retention rule removed from the store.
+	local_builds:         u64,
+	verify_agreements:    u64,
+	verify_disagreements: u64,
+	total_refusals:       u64,
 }
 
 // Complete state of the recipes build and cache engine: the index of the
 // local store, and the memory of one build.
 Recipes_State :: struct {
-	initialized:    bool,
-	objects:        [OBJECT_INDEX_CAPACITY]Local_Object_Slot,
-	realisations:   [REALISATION_INDEX_CAPACITY]Local_Realisation_Slot,
-	uses:           u64, // The clock of the index: each use of an entry takes the next value.
-	cache_staging:  [STAGING_BYTES]u8,
-	build_staging:  [STAGING_BYTES]u8,
-	counters:       Recipes_Counters,
+	initialized:  bool,
+	objects:      [OBJECT_INDEX_CAPACITY]Local_Object_Slot,
+	realisations: [REALISATION_INDEX_CAPACITY]Local_Realisation_Slot,
+	uses:         u64, // The clock of the index: each use of an entry takes the next value.
+	cache_staging: [STAGING_BYTES]u8,
+	build_staging: [STAGING_BYTES]u8,
+	counters:      Recipes_Counters,
 	// The sandbox of the build that runs: about 90 KiB, too large for the
 	// stack of the service.
-	sandbox:        pr.Builder_Sandbox_Spec,
-	store:          pr.Private_Store_Port,
-	store_head:     [pr.REALISATION_OBJECT_HEAD_SIZE]u8,
+	sandbox:    pr.Builder_Sandbox_Spec,
+	store:      pr.Private_Store_Port,
+	store_head: [pr.REALISATION_OBJECT_HEAD_SIZE]u8,
 	// One piece of an object that the service reads: the hash of an output
 	// is checked piece by piece, so an output costs no memory of its size.
-	store_piece:    [STORE_PIECE_BYTES]u8,
+	store_piece: [STORE_PIECE_BYTES]u8,
 	// The listing of the store of the retention rule.
-	list_rows:      [RETENTION_LIST_ROWS]pr.Private_Store_Entry,
-	list_names:     [RETENTION_LIST_ROWS * 64]u8,
+	list_rows:  [RETENTION_LIST_ROWS]pr.Private_Store_Entry,
+	list_names: [RETENTION_LIST_ROWS * 64]u8,
 	// What the retention rule never removes: the inputs of the registered
 	// recipes, of the build that runs, and of a holder that the service
 	// names (a queue of builds). nil: none.
-	registry:            ^Recipe_Registry,
-	building:            ^pr.Recipe_Spec,
-	retention_keep:            proc "contextless" (hash: blake3.Hash, user_data: rawptr) -> bool,
-	retention_keep_user:       rawptr,
+	registry:       ^Recipe_Registry,
+	building:       ^pr.Recipe_Spec,
+	retention_keep: proc "contextless" (hash: blake3.Hash, user_data: rawptr) -> bool,
+	retention_keep_user: rawptr,
 	// The service supplies all roots before eviction and after each head removal.
 	collect_before_evict:      proc "contextless" (user_data: rawptr) -> bool,
 	collect_before_evict_user: rawptr,
@@ -191,7 +191,7 @@ Boot_Image_Realise_Proc :: proc "contextless" (recipe_hash: blake3.Hash, user_da
 state_init :: proc "contextless" (state: ^Recipes_State, store: pr.Private_Store_Port) {
 	state^ = {}
 	state.initialized = true
-	state.store = store
+	state.store       = store
 }
 
 // realisation_head_persist writes only the realisation_<recipe_hash> record
@@ -251,16 +251,17 @@ stored_output_check :: proc "contextless" (state: ^Recipes_State, hash: blake3.H
 			return outcome
 		}
 		recomputed, refusal := pr.recipe_hash_output(.Tree, bytes)
-		return refusal == .None && recomputed == hash ? .Whole : .Damaged
+		return refusal == .None && recomputed == hash ? .Whole: .Damaged
 	case .Blob:
-		hasher := blake3.hasher_make()
+		hasher   := blake3.hasher_make()
 		read: u64 = 0
+
 		for {
 			bytes, status := pr.private_store_read_range(&state.store, text, read, state.store_piece[:])
 			switch status {
 			case .Ok:
 			case .Absent:
-				return read == 0 ? .Absent : .Damaged
+				return read == 0 ? .Absent: .Damaged
 			case .Too_Large, .Failed:
 				return .Damaged
 			}
@@ -273,7 +274,8 @@ stored_output_check :: proc "contextless" (state: ^Recipes_State, hash: blake3.H
 			}
 			blake3.hasher_update(&hasher, bytes)
 		}
-		return read == length && blake3.hasher_finish(&hasher) == hash ? .Whole : .Damaged
+
+		return read == length && blake3.hasher_finish(&hasher) == hash ? .Whole: .Damaged
 	}
 	return .Damaged
 }
@@ -283,12 +285,13 @@ stored_output_check :: proc "contextless" (state: ^Recipes_State, hash: blake3.H
 @(private = "file")
 stored_output_read :: proc "contextless" (state: ^Recipes_State, name: string, length: u64, into: []u8) -> (bytes: []u8, outcome: Stored_Output) {
 	read: u64 = 0
+
 	for read < length {
 		piece, status := pr.private_store_read_range(&state.store, name, read, into[read:length])
 		switch status {
 		case .Ok:
 		case .Absent:
-			return nil, read == 0 ? .Absent : .Damaged
+			return nil, read == 0 ? .Absent: .Damaged
 		case .Too_Large, .Failed:
 			return nil, .Damaged
 		}
@@ -297,6 +300,7 @@ stored_output_read :: proc "contextless" (state: ^Recipes_State, name: string, l
 		}
 		read += u64(len(piece))
 	}
+
 	// One byte more than the realisation says is an object of another size.
 	if extra, status := pr.private_store_read_range(&state.store, name, length, state.store_piece[:1]); status != .Ok || len(extra) != 0 {
 		return nil, .Damaged
@@ -346,7 +350,7 @@ realisation_recall :: proc "contextless" (state: ^Recipes_State, recipe_hash: bl
 // the local store or from a remote cache. The sum stops at the largest u64, so
 // two large counters never wrap to a small count.
 cache_hit_count :: proc "contextless" (state: ^Recipes_State) -> u64 {
-	local := state.counters.cache_hits_local
+	local  := state.counters.cache_hits_local
 	remote := state.counters.cache_hits_remote
 	if remote > max(u64) - local {
 		return max(u64)
@@ -368,6 +372,7 @@ find_local_object :: proc "contextless" (state: ^Recipes_State, hash: blake3.Has
 			return &slot
 		}
 	}
+
 	return nil
 }
 
@@ -379,6 +384,7 @@ find_local_realisation :: proc "contextless" (state: ^Recipes_State, recipe_hash
 			return &slot
 		}
 	}
+
 	return nil
 }
 
@@ -391,6 +397,7 @@ store_local_object :: proc "contextless" (state: ^Recipes_State, hash: blake3.Ha
 		return
 	}
 	place := &state.objects[0]
+
 	for &slot in state.objects {
 		if !slot.active {
 			place = &slot
@@ -400,6 +407,7 @@ store_local_object :: proc "contextless" (state: ^Recipes_State, hash: blake3.Ha
 			place = &slot
 		}
 	}
+
 	place^ = {active = true, hash = hash, kind = kind, length = length, last_use = use_next(state)}
 }
 
@@ -419,6 +427,7 @@ store_local_realisation :: proc "contextless" (
 		return
 	}
 	place := &state.realisations[0]
+
 	for &slot in state.realisations {
 		if !slot.active {
 			place = &slot
@@ -428,12 +437,13 @@ store_local_realisation :: proc "contextless" (
 			place = &slot
 		}
 	}
+
 	place^ = {
-		active                = true,
-		origin                = origin,
+		active = true,
+		origin = origin,
 		verified_reproducible = verified_reproducible,
-		record                = record,
-		last_use              = use_next(state),
+		record   = record,
+		last_use = use_next(state),
 	}
 }
 
@@ -445,7 +455,7 @@ retention_make_room :: proc "contextless" (state: ^Recipes_State, bytes: u64) ->
 		return .None
 	}
 	// The blocks of the output, the node of its blocks and the head.
-	needed := blocks_of_bytes(bytes) + 2
+	needed        := blocks_of_bytes(bytes) + 2
 	fits, refusal := retention_fits(state, needed, 0)
 	if refusal != .None || fits {
 		return refusal
@@ -463,8 +473,9 @@ retention_make_room :: proc "contextless" (state: ^Recipes_State, bytes: u64) ->
 		return scan_refusal
 	}
 	if fits, refusal = retention_fits(state, needed, removable); refusal != .None || !fits {
-		return refusal != .None ? refusal : .Store_Full
+		return refusal != .None ?refusal: .Store_Full
 	}
+
 	for count > 0 {
 		for &candidate in oldest[:count] {
 			if refusal = retention_remove(state, &candidate); refusal != .None {
@@ -475,11 +486,13 @@ retention_make_room :: proc "contextless" (state: ^Recipes_State, bytes: u64) ->
 				return refusal
 			}
 		}
+
 		count, _, scan_refusal = retention_scan(state, oldest[:])
 		if scan_refusal != .None {
 			return scan_refusal
 		}
 	}
+
 	return .Store_Full
 }
 
@@ -511,11 +524,12 @@ retention_fits :: proc "contextless" (state: ^Recipes_State, needed: i64, freed:
 @(private)
 retention_protected :: proc "contextless" (state: ^Recipes_State, hash: blake3.Hash) -> bool {
 	spec_names :: proc "contextless" (spec: ^pr.Recipe_Spec, hash: blake3.Hash) -> bool {
-		for index in 0 ..< min(int(spec.input_count), len(spec.inputs)) {
+		for index in 0..<min(int(spec.input_count), len(spec.inputs)) {
 			if spec.inputs[index].hash == hash {
 				return true
 			}
 		}
+
 		return false
 	}
 	if state.building != nil && spec_names(state.building, hash) {
@@ -548,6 +562,7 @@ Retention_Candidate :: struct {
 retention_scan :: proc "contextless" (state: ^Recipes_State, oldest: []Retention_Candidate) -> (count: int, removable: i64, refusal: pr.Recipe_Refusal) {
 	after: [64]u8
 	after_length := 0
+
 	for {
 		page, status := pr.private_store_list(&state.store, string(after[:after_length]), state.list_rows[:], state.list_names[:])
 		if status != .Ok {
@@ -556,6 +571,7 @@ retention_scan :: proc "contextless" (state: ^Recipes_State, oldest: []Retention
 		if len(page) == 0 {
 			return count, removable, .None
 		}
+
 		// The names of the page are copied before a read of a head: the
 		// read uses the memory of the service, not the names of the page.
 		for row in page {
@@ -567,8 +583,8 @@ retention_scan :: proc "contextless" (state: ^Recipes_State, oldest: []Retention
 			if len(name) <= len(pr.REALISATION_OBJECT_PREFIX) || name[:len(pr.REALISATION_OBJECT_PREFIX)] != pr.REALISATION_OBJECT_PREFIX {
 				continue
 			}
-			candidate := Retention_Candidate{generation = row.generation}
-			candidate.length = copy(candidate.name[:], name)
+			candidate         := Retention_Candidate {generation = row.generation}
+			candidate.length   = copy(candidate.name[:], name)
 			output_blocks: i64 = 0
 			head, head_status := pr.private_store_read(&state.store, name, state.store_head[:])
 			// The head is read at its one border: a head that it refuses
@@ -587,18 +603,22 @@ retention_scan :: proc "contextless" (state: ^Recipes_State, oldest: []Retention
 			// The candidates stay sorted, the oldest first: a newer one than
 			// each of a full list is no candidate.
 			place := count
+
 			for place > 0 && oldest[place - 1].generation > row.generation {
 				place -= 1
 			}
+
 			if place == len(oldest) {
 				continue
 			}
 			last := min(count, len(oldest) - 1)
+
 			for index := last; index > place; index -= 1 {
 				oldest[index] = oldest[index - 1]
 			}
+
 			oldest[place] = candidate
-			count = min(count + 1, len(oldest))
+			count         = min(count + 1, len(oldest))
 		}
 	}
 }
@@ -609,11 +629,13 @@ retention_remove :: proc "contextless" (state: ^Recipes_State, candidate: ^Reten
 	if removed := pr.private_store_remove(&state.store, name); removed != .Ok && removed != .Absent {
 		return .Store_Failed
 	}
+
 	for &slot in state.realisations {
 		if slot.active && slot.record.recipe_hash == candidate.recipe_hash {
 			slot = {}
 		}
 	}
+
 	state.counters.retention_removals += 1
 	return .None
 }
@@ -649,8 +671,8 @@ boot_image_materialise :: proc "contextless" (state: ^Recipes_State, recipe_hash
 		if len(tree) != 0 {
 			if record.recipe_hash != recipe_hash do return nil, .Hash_Mismatch
 			if record.output_kind != .Tree do return nil, .Malformed_Output
-			if (record.signer_public_key == [object_cache.PUBLIC_KEY_SIZE]u8{}) do return nil, .Untrusted_Realisation
-			if (record.signature == [object_cache.SIGNATURE_SIZE]u8{}) do return nil, .Bad_Signature
+			if (record.signer_public_key == [object_cache.PUBLIC_KEY_SIZE]u8 {}) do return nil, .Untrusted_Realisation
+			if (record.signature == [object_cache.SIGNATURE_SIZE]u8 {}) do return nil, .Bad_Signature
 			hash := tree_hash.tree_hash(tree) or {
 				return nil, .Malformed_Output
 			}
@@ -668,7 +690,7 @@ boot_image_materialise :: proc "contextless" (state: ^Recipes_State, recipe_hash
 		return nil, .Malformed_Output
 	}
 	node_buf: [tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST]u8
-	written := tree_hash.tree_encode([]tree_hash.Tree_Entry{entry}, node_buf[:]) or {
+	written := tree_hash.tree_encode([]tree_hash.Tree_Entry { entry }, node_buf[:]) or {
 		return nil, .Malformed_Output
 	}
 	output_hash := tree_hash.tree_hash(node_buf[:written]) or {
@@ -728,13 +750,13 @@ build_recipe :: proc "contextless" (
 		return {outcome = .Refused, refusal = hash_refusal}
 	}
 	// recipe_hash refused a spec whose kinds name no member.
-	expected_kind := spec.output_kind
+	expected_kind     := spec.output_kind
 	result.recipe_hash = rhash
 	result.output_kind = expected_kind
 	state.counters.total_builds += 1
 
 	effective_policy := object_cache.Substitution_Policy {
-		mode            = sub_mode,
+		mode = sub_mode,
 		trusted_signers = policy.trusted_signers,
 	}
 
@@ -756,11 +778,11 @@ build_recipe :: proc "contextless" (
 						state.counters.cache_hits_store += 1
 					}
 					return {
-						outcome               = .From_Cache,
-						refusal               = .None,
-						recipe_hash           = rhash,
-						output_hash           = existing_real.record.output_hash,
-						output_kind           = expected_kind,
+						outcome     = .From_Cache,
+						refusal     = .None,
+						recipe_hash = rhash,
+						output_hash = existing_real.record.output_hash,
+						output_kind = expected_kind,
 						signer_public_key     = existing_real.record.signer_public_key,
 						verified_reproducible = existing_real.verified_reproducible,
 					}
@@ -770,10 +792,10 @@ build_recipe :: proc "contextless" (
 	}
 
 	// Step 2: check remote object_cache for Prefer_Cache, Cache_Only, and Verify.
-	have_verified_cache := false
+	have_verified_cache     := false
 	cached_fetched_to_store := false
 	cached_realisation: object_cache.Realisation_Record
-	cached_payload_len := 0
+	cached_payload_len     := 0
 	cached_fetched_len: u64 = 0
 	if checked_mode == .Prefer_Cache || checked_mode == .Cache_Only || checked_mode == .Verify {
 		if cache_lookup != nil {
@@ -796,7 +818,7 @@ build_recipe :: proc "contextless" (
 				)
 				if verify_refusal == .None {
 					have_verified_cache = true
-					cached_realisation = remote_real
+					cached_realisation  = remote_real
 					cached_realisation.output_hash = verified_hash
 					cached_payload_len = payload_len
 				} else {
@@ -814,7 +836,7 @@ build_recipe :: proc "contextless" (
 			}
 		} else if state.remote_cache_fetch != nil {
 			remote_real: object_cache.Realisation_Record
-			remote_length: u64 = 0
+			remote_length: u64    = 0
 			found, fetch_refusal := state.remote_cache_fetch(state, expected_kind, rhash, effective_policy, &remote_real, &remote_length, state.remote_cache_user)
 			if fetch_refusal != .None {
 				if fetch_refusal != .Untrusted_Realisation || checked_mode == .Cache_Only || checked_mode == .Verify {
@@ -824,10 +846,10 @@ build_recipe :: proc "contextless" (
 					return result
 				}
 			} else if found {
-				have_verified_cache = true
+				have_verified_cache     = true
 				cached_fetched_to_store = true
-				cached_realisation = remote_real
-				cached_fetched_len = remote_length
+				cached_realisation      = remote_real
+				cached_fetched_len      = remote_length
 			}
 		}
 
@@ -836,10 +858,10 @@ build_recipe :: proc "contextless" (
 			stored_length: u64
 			if cached_fetched_to_store {
 				persist_refusal = realisation_head_persist(state, &cached_realisation, .Remote_Cache, cached_fetched_len)
-				stored_length = cached_fetched_len
+				stored_length   = cached_fetched_len
 			} else {
 				persist_refusal = realisation_persist(state, &cached_realisation, .Remote_Cache, state.cache_staging[:cached_payload_len])
-				stored_length = u64(cached_payload_len)
+				stored_length   = u64(cached_payload_len)
 			}
 			if persist_refusal != .None {
 				state.counters.total_refusals += 1
@@ -851,11 +873,11 @@ build_recipe :: proc "contextless" (
 			store_local_realisation(state, cached_realisation, .Remote_Cache, false)
 			state.counters.cache_hits_remote += 1
 			return {
-				outcome               = .From_Cache,
-				refusal               = .None,
-				recipe_hash           = rhash,
-				output_hash           = cached_realisation.output_hash,
-				output_kind           = expected_kind,
+				outcome     = .From_Cache,
+				refusal     = .None,
+				recipe_hash = rhash,
+				output_hash = cached_realisation.output_hash,
+				output_kind = expected_kind,
 				signer_public_key     = cached_realisation.signer_public_key,
 				verified_reproducible = false,
 			}
@@ -880,7 +902,7 @@ build_recipe :: proc "contextless" (
 
 	// Step 3: invoke sandboxed builder (Build_Only, Prefer_Cache fallback, or
 	// Verify with a realisation to compare).
-	sandbox := &state.sandbox
+	sandbox    := &state.sandbox
 	sb_refusal := pr.builder_sandbox_prepare(spec, sandbox)
 	if sb_refusal != .None {
 		state.counters.total_refusals += 1
@@ -927,15 +949,15 @@ build_recipe :: proc "contextless" (
 	if checked_mode == .Verify {
 		if local_hash != cached_realisation.output_hash {
 			state.counters.verify_disagreements += 1
-			state.counters.total_refusals += 1
+			state.counters.total_refusals       += 1
 			return {
-				outcome               = .Refused,
-				refusal               = .Verify_Disagreement,
-				recipe_hash           = rhash,
-				output_hash           = cached_realisation.output_hash,
-				local_output_hash     = local_hash,
-				output_kind           = expected_kind,
-				signer_public_key     = cached_realisation.signer_public_key,
+				outcome     = .Refused,
+				refusal     = .Verify_Disagreement,
+				recipe_hash = rhash,
+				output_hash = cached_realisation.output_hash,
+				local_output_hash = local_hash,
+				output_kind       = expected_kind,
+				signer_public_key = cached_realisation.signer_public_key,
 				verified_reproducible = false,
 			}
 		}
@@ -970,13 +992,13 @@ build_recipe :: proc "contextless" (
 	store_local_realisation(state, local_realisation, .Local_Build, verified_match)
 	state.counters.local_builds += 1
 	return {
-		outcome               = .Built_Locally,
-		refusal               = .None,
-		recipe_hash           = rhash,
-		output_hash           = local_hash,
-		local_output_hash     = local_hash,
-		output_kind           = expected_kind,
-		signer_public_key     = local_realisation.signer_public_key,
+		outcome     = .Built_Locally,
+		refusal     = .None,
+		recipe_hash = rhash,
+		output_hash = local_hash,
+		local_output_hash = local_hash,
+		output_kind       = expected_kind,
+		signer_public_key = local_realisation.signer_public_key,
 		verified_reproducible = verified_match,
 	}
 }

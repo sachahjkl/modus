@@ -81,11 +81,11 @@ mesh_caller_check :: proc "contextless" (error: ^errors.Error_Record) -> (failur
 @(private = "file")
 hex_nibble :: proc "contextless" (ch: u8) -> (value: u8, ok: bool) {
 	switch ch {
-	case '0' ..= '9':
+	case '0'..='9':
 		return ch - '0', true
-	case 'a' ..= 'f':
+	case 'a'..='f':
 		return ch - 'a' + 10, true
-	case 'A' ..= 'F':
+	case 'A'..='F':
 		return ch - 'A' + 10, true
 	}
 	return 0, false
@@ -102,7 +102,8 @@ hex_decode_exact :: proc "contextless" (text: ^string, out: []u8, argument: i64,
 		outcome, _ = call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, argument, i64(len(raw)), i64(len(out) * 2))
 		return outcome, false
 	}
-	for index in 0 ..< len(out) {
+
+	for index in 0..<len(out) {
 		hi, hi_ok := hex_nibble(raw[2 * index])
 		lo, lo_ok := hex_nibble(raw[2 * index + 1])
 		if !hi_ok || !lo_ok {
@@ -111,6 +112,7 @@ hex_decode_exact :: proc "contextless" (text: ^string, out: []u8, argument: i64,
 		}
 		out[index] = (hi << 4) | lo
 	}
+
 	return .Succeeded, true
 }
 
@@ -126,10 +128,11 @@ ipv4_parse :: proc "contextless" (text: ^string, argument: i64, error: ^errors.E
 		return 0, outcome, false
 	}
 	octets: [4]u32
-	part := 0
-	digits := 0
+	part      := 0
+	digits    := 0
 	value: u32 = 0
-	for index in 0 ..< len(raw) {
+
+	for index in 0..<len(raw) {
 		ch := raw[index]
 		if ch == '.' {
 			if digits == 0 || part >= 3 {
@@ -137,28 +140,29 @@ ipv4_parse :: proc "contextless" (text: ^string, argument: i64, error: ^errors.E
 				return 0, outcome, false
 			}
 			octets[part] = value
-			part += 1
-			digits = 0
-			value = 0
+			part        += 1
+			digits       = 0
+			value        = 0
 			continue
 		}
 		if ch < '0' || ch > '9' {
 			outcome, _ = call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument)
 			return 0, outcome, false
 		}
-		value = value * 10 + u32(ch - '0')
+		value   = value * 10 + u32(ch - '0')
 		digits += 1
 		if digits > 3 || value > 255 {
 			outcome, _ = call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument)
 			return 0, outcome, false
 		}
 	}
+
 	if part != 3 || digits == 0 {
 		outcome, _ = call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument)
 		return 0, outcome, false
 	}
 	octets[3] = value
-	packed := (octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]
+	packed   := (octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]
 	if packed == 0 {
 		outcome, _ = call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument)
 		return 0, outcome, false
@@ -169,15 +173,17 @@ ipv4_parse :: proc "contextless" (text: ^string, argument: i64, error: ^errors.E
 @(private = "file")
 role_set_of_word :: proc "contextless" (word: u64) -> (roles: machine_wire.Role_Set, ok: bool) {
 	known: machine_wire.Role_Set
+
 	for role in role_contract.Role {
 		if role != .None {
 			known += {role}
 		}
 	}
-	if word & ~transmute(u64)known != 0 {
+
+	if word & ~transmute(u64) known != 0 {
 		return {}, false
 	}
-	return transmute(machine_wire.Role_Set)word, true
+	return transmute(machine_wire.Role_Set) word, true
 }
 
 @(private = "file")
@@ -191,7 +197,7 @@ store_id_of_name :: proc "contextless" (name: ^string, argument: i64, error: ^er
 		outcome, _ = call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, argument, i64(len(raw)), 255)
 		return {}, outcome, false
 	}
-	return blake3.hash(transmute([]u8)raw), .Succeeded, true
+	return blake3.hash(transmute([]u8) raw), .Succeeded, true
 }
 
 // mesh_identity returns the 64-character lowercase hexadecimal public machine
@@ -232,29 +238,35 @@ mesh_status_export :: proc "c" (result: ^Mesh_Status, error: ^errors.Error_Recor
 		return outcome
 	}
 	links_up: i64
+
 	for &link in mesh_client.links {
 		if link.in_use && link.session.state == .Up {
 			links_up += 1
 		}
 	}
+
 	stores_active: i64
+
 	for &store in mesh.stores.rows {
 		if store.in_use {
 			stores_active += 1
 		}
 	}
+
 	routes_active: i64
+
 	for &route in mesh.relay.routes {
 		if route.in_use {
 			routes_active += 1
 		}
 	}
+
 	result^ = {
-		paired_machines   = i64(mesh.paired.count),
-		links_up          = links_up,
-		objects_stored    = i64(mesh.objects.count),
-		exchanged_stores  = stores_active,
-		relay_routes      = routes_active,
+		paired_machines  = i64(mesh.paired.count),
+		links_up         = links_up,
+		objects_stored   = i64(mesh.objects.count),
+		exchanged_stores = stores_active,
+		relay_routes     = routes_active,
 		role_calls_served = i64(mesh_role_calls_served),
 	}
 	return .Succeeded
@@ -309,7 +321,7 @@ mesh_pair_join_export :: proc "c" (code_text: ^string, uses_word: i64, error: ^e
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2, uses_word)
 	}
 	raw := code_text^
-	return mesh_pairing_join(transmute([]u8)raw, u64(uses_word), error)
+	return mesh_pairing_join(transmute([]u8) raw, u64(uses_word), error)
 }
 
 // mesh_grant sets the mesh uses and allowed remote roles for a paired machine.
@@ -362,7 +374,7 @@ mesh_paired_has_export :: proc "c" (peer_key_hex: ^string, error: ^errors.Error_
 		return decode_outcome, 0
 	}
 	_, found := machine_mesh.paired_machine_find(&mesh.paired, identity)
-	return .Succeeded, found ? 1 : 0
+	return .Succeeded, found ?1: 0
 }
 
 // mesh_link_open initiates an outbound QUIC connection pinning peer_key_hex at
@@ -491,14 +503,16 @@ mesh_object_put_export :: proc "c" (kind_word: i64, payload: ^string, repeat_cou
 	if i64(len(raw)) > MESH_PUBLISH_STAGING_LIMIT / repeat_count {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2, i64(len(raw)) * repeat_count, MESH_PUBLISH_STAGING_LIMIT)
 	}
-	total := int(i64(len(raw)) * repeat_count)
+	total  := int(i64(len(raw)) * repeat_count)
 	offset := 0
-	for _ in 0 ..< int(repeat_count) {
+
+	for _ in 0..<int(repeat_count) {
 		copy(mesh_publish_staging[offset:], raw)
 		offset += len(raw)
 	}
+
 	bytes := mesh_publish_staging[:total]
-	hash := blake3.hash(bytes)
+	hash  := blake3.hash(bytes)
 	mesh_assembly_partner = mesh.identity.public_key
 	status := machine_wire.object_publish(&mesh, kind, hash, bytes)
 	switch status {
@@ -616,7 +630,7 @@ mesh_store_add_export :: proc "c" (store_name: ^string, peer_key_hex: ^string, e
 	}
 	_, status := machine_wire.store_exchange_add(&mesh.stores, store_id, identity)
 	if status != .Ok {
-		return call_outcome.fail(error, status == .Refused_Full ? .Budget_Or_Capacity_Exhausted : .Argument_Refused, status == .Refused_Full ? .Full : .Bad_Value, .Stores, 1, 0, 0, i64(status))
+		return call_outcome.fail(error, status == .Refused_Full ? .Budget_Or_Capacity_Exhausted: .Argument_Refused, status == .Refused_Full ? .Full: .Bad_Value, .Stores, 1, 0, 0, i64(status))
 	}
 	return .Succeeded, 0
 }
@@ -650,10 +664,10 @@ mesh_store_put_export :: proc "c" (store_name: ^string, object_name: ^string, va
 		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Stores, 1)
 	}
 	raw := value_text^
-	content_hash := blake3.hash(transmute([]u8)raw)
-	status := machine_wire.store_write(store, object_id, content_hash)
+	content_hash := blake3.hash(transmute([]u8) raw)
+	status       := machine_wire.store_write(store, object_id, content_hash)
 	if status != .Ok {
-		return call_outcome.fail(error, status == .Refused_Holds_Conflict ? .Wrong_State : .Budget_Or_Capacity_Exhausted, status == .Refused_Holds_Conflict ? .State : .Full, .Stores, 2, 0, 0, i64(status))
+		return call_outcome.fail(error, status == .Refused_Holds_Conflict ? .Wrong_State: .Budget_Or_Capacity_Exhausted, status == .Refused_Holds_Conflict ? .State: .Full, .Stores, 2, 0, 0, i64(status))
 	}
 	return .Succeeded, 0
 }
@@ -687,8 +701,8 @@ mesh_store_resolve_export :: proc "c" (store_name: ^string, object_name: ^string
 		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Stores, 1)
 	}
 	raw := value_text^
-	content_hash := blake3.hash(transmute([]u8)raw)
-	status := machine_wire.store_conflict_resolve(store, object_id, content_hash)
+	content_hash := blake3.hash(transmute([]u8) raw)
+	status       := machine_wire.store_conflict_resolve(store, object_id, content_hash)
 	if status != .Ok {
 		return call_outcome.fail(error, .Wrong_State, .State, .Stores, 2, 0, 0, i64(status))
 	}
@@ -721,7 +735,7 @@ mesh_store_info_export :: proc "c" (store_name: ^string, result: ^Mesh_Store_Inf
 		return outcome
 	}
 	current_hash := machine_wire.store_version_hash(&store.current)
-	common_hash := machine_wire.store_version_hash(&store.common)
+	common_hash  := machine_wire.store_version_hash(&store.common)
 	result^ = {
 		entry_count      = i64(store.current.count),
 		conflict_count   = i64(store.current.conflict_count),
@@ -828,7 +842,7 @@ mesh_relay_route_export :: proc "c" (sender_key_hex: ^string, receiver_key_hex: 
 		status = machine_wire.relay_route_remove(&mesh.relay, token)
 	}
 	if status != .Ok {
-		return call_outcome.fail(error, status == .Refused_Table_Full ? .Budget_Or_Capacity_Exhausted : .Argument_Refused, status == .Refused_Table_Full ? .Full : .Bad_Value, .Records, 3, 0, 0, i64(status))
+		return call_outcome.fail(error, status == .Refused_Table_Full ? .Budget_Or_Capacity_Exhausted: .Argument_Refused, status == .Refused_Table_Full ? .Full: .Bad_Value, .Records, 3, 0, 0, i64(status))
 	}
 	return .Succeeded, 0
 }
@@ -863,7 +877,7 @@ mesh_relay_send_export :: proc "c" (relay_key_hex: ^string, peer_key_hex: ^strin
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 4)
 	}
 	raw := payload^
-	return mesh_relay_deposit(relay_id, peer_id, u64(epoch), transmute([]u8)raw, error)
+	return mesh_relay_deposit(relay_id, peer_id, u64(epoch), transmute([]u8) raw, error)
 }
 
 // mesh_relay_receive sends a Relay_Collect to relay_key_hex for the routing

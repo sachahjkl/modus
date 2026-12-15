@@ -45,33 +45,33 @@ Topic_Id :: enum u32 {
 
 @(rodata)
 TOPIC_ID_NAMES := [Topic_Id]string {
-	.None         = "none",
-	.Wm_State     = "wm.state.v1",
-	.Sys_Metrics  = "sys.metrics.v1",
+	.None = "none",
+	.Wm_State = "wm.state.v1",
+	.Sys_Metrics = "sys.metrics.v1",
 	.Sys_Settings = "sys.settings.v1",
-	.Sys_Net      = "sys.net.v1",
-	.Sys_Audio    = "sys.audio.v1",
-	.Sys_Notify   = "sys.notify.v1",
+	.Sys_Net = "sys.net.v1",
+	.Sys_Audio = "sys.audio.v1",
+	.Sys_Notify = "sys.notify.v1",
 }
 
 // Closed set of commands accepted by session_bus.
 // Zero means unset and is refused at the border.
 Bus_Command :: enum u32 {
-	None             = 0,
-	Publish          = 1,
-	Subscribe        = 2,
-	Unsubscribe      = 3,
+	None        = 0,
+	Publish     = 1,
+	Subscribe   = 2,
+	Unsubscribe = 3,
 	Register_Actions = 4,
 	List_Actions     = 5,
 	Invoke_Action    = 6,
 	Launcher_Spawn   = 7,
-	Call             = 8,
-	Reply            = 9,
+	Call  = 8,
+	Reply = 9,
 }
 
 // Closed set of status codes returned by bus codecs and broker operations.
 Bus_Status :: enum u32 {
-	Ok                = 0,
+	Ok = 0,
 	Bad_Version       = 1,
 	Unknown_Command   = 2,
 	Unknown_Topic     = 3,
@@ -99,10 +99,10 @@ Action_Flag :: enum u32 {
 Action_Flags :: bit_set[Action_Flag; u32]
 
 ACTION_FLAGS_KNOWN_MASK :: (u32(1) << u32(Action_Flag.Enabled)) |
-	(u32(1) << u32(Action_Flag.Destructive)) |
-	(u32(1) << u32(Action_Flag.Global)) |
-	(u32(1) << u32(Action_Flag.Checkable)) |
-	(u32(1) << u32(Action_Flag.Checked))
+(u32(1) << u32(Action_Flag.Destructive)) |
+(u32(1) << u32(Action_Flag.Global)) |
+(u32(1) << u32(Action_Flag.Checkable)) |
+(u32(1) << u32(Action_Flag.Checked))
 
 // Active window-manager layout mode published on wm.state.v1.
 Wm_Layout_Mode :: enum u8 {
@@ -136,7 +136,7 @@ Bus_Message_Header :: struct {
 // Fixed 72-byte action advertised by a surface or global service for the
 // command palette and right-click context menu.
 Action_Descriptor :: struct {
-	id:            u32,
+	id: u32,
 	shortcut_phys: u16,
 	shortcut_mods: u16,
 	surface_id:    u64,
@@ -178,13 +178,13 @@ Metrics_Snapshot :: struct {
 
 // Fixed 72-byte window-manager state payload published on wm.state.v1.
 Wm_State_Snapshot :: struct {
-	active_workspace:  u8,
-	mode:              Wm_Layout_Mode,
+	active_workspace: u8,
+	mode: Wm_Layout_Mode,
 	occupied_mask:     u16,
 	modifier_is_alt:   bool,
 	focused_title_len: u8,
-	reserved:          [2]u8,
-	focused_title:     [FOCUSED_TITLE_CAPACITY]u8,
+	reserved:      [2]u8,
+	focused_title: [FOCUSED_TITLE_CAPACITY]u8,
 }
 
 #assert(size_of(Wm_State_Snapshot) == WM_STATE_SNAPSHOT_SIZE)
@@ -231,14 +231,14 @@ wm_layout_mode_from_word :: proc "contextless" (word: u8) -> (mode: Wm_Layout_Mo
 }
 
 action_flags_to_word :: proc "contextless" (flags: Action_Flags) -> u32 {
-	return transmute(u32)flags & ACTION_FLAGS_KNOWN_MASK
+	return transmute(u32) flags & ACTION_FLAGS_KNOWN_MASK
 }
 
 action_flags_from_word :: proc "contextless" (word: u32) -> (flags: Action_Flags, ok: bool) {
 	if word & ~ACTION_FLAGS_KNOWN_MASK != 0 {
 		return {}, false
 	}
-	return transmute(Action_Flags)word, true
+	return transmute(Action_Flags) word, true
 }
 
 // Helpers for fixed-capacity UTF-8 text fields.
@@ -246,9 +246,11 @@ action_flags_from_word :: proc "contextless" (word: u32) -> (flags: Action_Flags
 @(private = "file")
 tail_all_zero :: proc "contextless" (data: []u8) -> bool {
 	acc: u8 = 0
+
 	for b in data {
 		acc |= b
 	}
+
 	return acc == 0
 }
 
@@ -263,7 +265,7 @@ action_descriptor_make :: proc "contextless" (
 	if id == 0 {
 		return {}, .Invalid_Field
 	}
-	raw := transmute([]u8)label
+	raw := transmute([]u8) label
 	if len(raw) == 0 || len(raw) > ACTION_LABEL_CAPACITY {
 		return {}, .Invalid_Text
 	}
@@ -271,16 +273,18 @@ action_descriptor_make :: proc "contextless" (
 		return {}, .Invalid_Text
 	}
 	desc = Action_Descriptor {
-		id            = id,
+		id = id,
 		shortcut_phys = shortcut_phys,
 		shortcut_mods = shortcut_mods,
 		surface_id    = surface_id,
 		flags         = flags,
 		label_len     = u8(len(raw)),
 	}
-	for i in 0 ..< len(raw) {
+
+	for i in 0..<len(raw) {
 		desc.label[i] = raw[i]
 	}
+
 	return desc, .Ok
 }
 
@@ -299,18 +303,21 @@ wm_state_snapshot_set_title :: proc "contextless" (snap: ^Wm_State_Snapshot, tit
 	if snap == nil {
 		return .Invalid_Field
 	}
-	raw := transmute([]u8)title
+	raw := transmute([]u8) title
 	if len(raw) > 0 && !text_encoding.text_valid(raw) {
 		return .Invalid_Text
 	}
 	limit := min(len(raw), FOCUSED_TITLE_CAPACITY)
-	cut := text_encoding.complete_characters(raw[:limit])
-	for i in 0 ..< FOCUSED_TITLE_CAPACITY {
+	cut   := text_encoding.complete_characters(raw[:limit])
+
+	for i in 0..<FOCUSED_TITLE_CAPACITY {
 		snap.focused_title[i] = 0
 	}
-	for i in 0 ..< cut {
+
+	for i in 0..<cut {
 		snap.focused_title[i] = raw[i]
 	}
+
 	snap.focused_title_len = u8(cut)
 	return .Ok
 }
@@ -374,7 +381,7 @@ bus_header_decode :: proc "contextless" (data: []u8) -> (hdr: Bus_Message_Header
 	cmd := bus_command_from_word(byte_order.read_u32_little_endian(data, 4)) or {
 		return {}, .Unknown_Command
 	}
-	topic_word := byte_order.read_u32_little_endian(data, 8)
+	topic_word     := byte_order.read_u32_little_endian(data, 8)
 	topic: Topic_Id = .None
 	if topic_word != 0 {
 		t := topic_id_from_word(topic_word) or {
@@ -387,7 +394,7 @@ bus_header_decode :: proc "contextless" (data: []u8) -> (hdr: Bus_Message_Header
 	st := bus_status_from_word(byte_order.read_u32_little_endian(data, 12)) or {
 		return {}, .Invalid_Field
 	}
-	request_id := byte_order.read_u64_little_endian(data, 16)
+	request_id  := byte_order.read_u64_little_endian(data, 16)
 	payload_len := byte_order.read_u32_little_endian(data, 24)
 	if payload_len > MAX_BUS_PAYLOAD_BYTES {
 		return {}, .Payload_Too_Large
@@ -411,7 +418,7 @@ action_descriptor_validate :: proc "contextless" (desc: ^Action_Descriptor) -> B
 	if desc == nil || desc.id == 0 {
 		return .Invalid_Field
 	}
-	if transmute(u32)desc.flags & ~ACTION_FLAGS_KNOWN_MASK != 0 {
+	if transmute(u32) desc.flags & ~ACTION_FLAGS_KNOWN_MASK != 0 {
 		return .Invalid_Field
 	}
 	if desc.reserved[0] != 0 || desc.reserved[1] != 0 || desc.reserved[2] != 0 {
@@ -445,9 +452,11 @@ action_descriptor_encode :: proc "contextless" (desc: ^Action_Descriptor, out: [
 	out[21] = 0
 	out[22] = 0
 	out[23] = 0
-	for i in 0 ..< ACTION_LABEL_CAPACITY {
+
+	for i in 0..<ACTION_LABEL_CAPACITY {
 		out[24 + i] = desc.label[i]
 	}
+
 	return ACTION_DESCRIPTOR_SIZE, .Ok
 }
 
@@ -462,7 +471,7 @@ action_descriptor_decode :: proc "contextless" (data: []u8) -> (desc: Action_Des
 		return {}, .Invalid_Field
 	}
 	desc = Action_Descriptor {
-		id            = byte_order.read_u32_little_endian(data, 0),
+		id = byte_order.read_u32_little_endian(data, 0),
 		shortcut_phys = byte_order.read_u16_little_endian(data, 4),
 		shortcut_mods = byte_order.read_u16_little_endian(data, 6),
 		surface_id    = byte_order.read_u64_little_endian(data, 8),
@@ -470,9 +479,11 @@ action_descriptor_decode :: proc "contextless" (data: []u8) -> (desc: Action_Des
 		label_len     = data[20],
 		reserved      = {data[21], data[22], data[23]},
 	}
-	for i in 0 ..< ACTION_LABEL_CAPACITY {
+
+	for i in 0..<ACTION_LABEL_CAPACITY {
 		desc.label[i] = data[24 + i]
 	}
+
 	if check := action_descriptor_validate(&desc); check != .Ok {
 		return {}, check
 	}
@@ -566,13 +577,15 @@ wm_state_snapshot_encode :: proc "contextless" (snap: ^Wm_State_Snapshot, out: [
 	out[0] = snap.active_workspace
 	out[1] = u8(snap.mode)
 	byte_order.write_u16_little_endian(out, 2, snap.occupied_mask)
-	out[4] = snap.modifier_is_alt ? 1 : 0
+	out[4] = snap.modifier_is_alt ?1: 0
 	out[5] = snap.focused_title_len
 	out[6] = 0
 	out[7] = 0
-	for i in 0 ..< FOCUSED_TITLE_CAPACITY {
+
+	for i in 0..<FOCUSED_TITLE_CAPACITY {
 		out[8 + i] = snap.focused_title[i]
 	}
+
 	return WM_STATE_SNAPSHOT_SIZE, .Ok
 }
 
@@ -590,16 +603,18 @@ wm_state_snapshot_decode :: proc "contextless" (data: []u8) -> (snap: Wm_State_S
 		return {}, .Invalid_Field
 	}
 	snap = Wm_State_Snapshot {
-		active_workspace  = data[0],
-		mode              = mode,
+		active_workspace = data[0],
+		mode = mode,
 		occupied_mask     = byte_order.read_u16_little_endian(data, 2),
 		modifier_is_alt   = data[4] == 1,
 		focused_title_len = data[5],
-		reserved          = {data[6], data[7]},
+		reserved = {data[6], data[7]},
 	}
-	for i in 0 ..< FOCUSED_TITLE_CAPACITY {
+
+	for i in 0..<FOCUSED_TITLE_CAPACITY {
 		snap.focused_title[i] = data[8 + i]
 	}
+
 	if check := wm_state_snapshot_validate(&snap); check != .Ok {
 		return {}, check
 	}
@@ -626,7 +641,8 @@ action_registry_register :: proc "contextless" (reg: ^Action_Registry, desc: Act
 		return check
 	}
 	free_slot := -1
-	for i in 0 ..< MAX_REGISTERED_ACTIONS {
+
+	for i in 0..<MAX_REGISTERED_ACTIONS {
 		if reg.occupied[i] {
 			if reg.entries[i].surface_id == local.surface_id && reg.entries[i].id == local.id {
 				reg.entries[i] = local
@@ -636,10 +652,11 @@ action_registry_register :: proc "contextless" (reg: ^Action_Registry, desc: Act
 			free_slot = i
 		}
 	}
+
 	if free_slot < 0 {
 		return .Registry_Full
 	}
-	reg.entries[free_slot] = local
+	reg.entries[free_slot]  = local
 	reg.occupied[free_slot] = true
 	reg.count += 1
 	return .Ok
@@ -650,14 +667,16 @@ action_registry_unregister :: proc "contextless" (reg: ^Action_Registry, surface
 	if reg == nil || action_id == 0 {
 		return .Invalid_Field
 	}
-	for i in 0 ..< MAX_REGISTERED_ACTIONS {
+
+	for i in 0..<MAX_REGISTERED_ACTIONS {
 		if reg.occupied[i] && reg.entries[i].surface_id == surface_id && reg.entries[i].id == action_id {
 			reg.occupied[i] = false
-			reg.entries[i] = {}
-			reg.count -= 1
+			reg.entries[i]  = {}
+			reg.count      -= 1
 			return .Ok
 		}
 	}
+
 	return .Not_Found
 }
 
@@ -667,14 +686,16 @@ action_registry_unregister_surface :: proc "contextless" (reg: ^Action_Registry,
 		return 0
 	}
 	removed: u32 = 0
-	for i in 0 ..< MAX_REGISTERED_ACTIONS {
+
+	for i in 0..<MAX_REGISTERED_ACTIONS {
 		if reg.occupied[i] && reg.entries[i].surface_id == surface_id {
 			reg.occupied[i] = false
-			reg.entries[i] = {}
-			reg.count -= 1
-			removed += 1
+			reg.entries[i]  = {}
+			reg.count      -= 1
+			removed        += 1
 		}
 	}
+
 	return removed
 }
 
@@ -690,21 +711,23 @@ action_registry_list_for_surface :: proc "contextless" (
 		return 0
 	}
 	written := 0
-	for i in 0 ..< MAX_REGISTERED_ACTIONS {
+
+	for i in 0..<MAX_REGISTERED_ACTIONS {
 		if !reg.occupied[i] {
 			continue
 		}
-		entry := reg.entries[i]
+		entry   := reg.entries[i]
 		matches := entry.surface_id == surface_id || (include_global && (.Global in entry.flags))
 		if !matches {
 			continue
 		}
 		out[written] = entry
-		written += 1
+		written     += 1
 		if written == len(out) {
 			break
 		}
 	}
+
 	return written
 }
 
@@ -713,11 +736,13 @@ action_registry_find :: proc "contextless" (reg: ^Action_Registry, surface_id: u
 	if reg == nil || action_id == 0 {
 		return {}, false
 	}
-	for i in 0 ..< MAX_REGISTERED_ACTIONS {
+
+	for i in 0..<MAX_REGISTERED_ACTIONS {
 		if reg.occupied[i] && reg.entries[i].surface_id == surface_id && reg.entries[i].id == action_id {
 			return reg.entries[i], true
 		}
 	}
+
 	return {}, false
 }
 
@@ -751,11 +776,13 @@ topic_router_subscribe :: proc "contextless" (router: ^Topic_Router, topic: Topi
 		return .Unknown_Topic
 	}
 	list := &router.topics[idx]
-	for i in 0 ..< int(list.count) {
+
+	for i in 0..<int(list.count) {
 		if list.subscribers[i] == client_id {
 			return .Already_Exists
 		}
 	}
+
 	if int(list.count) >= MAX_SUBSCRIBERS_PER_TOPIC {
 		return .Registry_Full
 	}
@@ -772,15 +799,17 @@ topic_router_unsubscribe :: proc "contextless" (router: ^Topic_Router, topic: To
 		return .Unknown_Topic
 	}
 	list := &router.topics[idx]
-	for i in 0 ..< int(list.count) {
+
+	for i in 0..<int(list.count) {
 		if list.subscribers[i] == client_id {
 			last := int(list.count) - 1
-			list.subscribers[i] = list.subscribers[last]
+			list.subscribers[i]    = list.subscribers[last]
 			list.subscribers[last] = 0
 			list.count -= 1
 			return .Ok
 		}
 	}
+
 	return .Not_Found
 }
 
@@ -789,20 +818,23 @@ topic_router_unsubscribe_all :: proc "contextless" (router: ^Topic_Router, clien
 		return 0
 	}
 	removed: u32 = 0
-	for t in 0 ..< TOPIC_COUNT {
+
+	for t in 0..<TOPIC_COUNT {
 		list := &router.topics[t]
+
 		for i := 0; i < int(list.count); {
 			if list.subscribers[i] == client_id {
 				last := int(list.count) - 1
-				list.subscribers[i] = list.subscribers[last]
+				list.subscribers[i]    = list.subscribers[last]
 				list.subscribers[last] = 0
 				list.count -= 1
-				removed += 1
+				removed    += 1
 			} else {
 				i += 1
 			}
 		}
 	}
+
 	return removed
 }
 
@@ -814,10 +846,12 @@ topic_router_subscribers :: proc "contextless" (router: ^Topic_Router, topic: To
 		return 0
 	}
 	list := &router.topics[idx]
-	n := min(int(list.count), len(out))
-	for i in 0 ..< n {
+	n    := min(int(list.count), len(out))
+
+	for i in 0..<n {
 		out[i] = list.subscribers[i]
 	}
+
 	return n
 }
 
@@ -829,10 +863,12 @@ topic_router_is_subscribed :: proc "contextless" (router: ^Topic_Router, topic: 
 		return false
 	}
 	list := &router.topics[idx]
-	for i in 0 ..< int(list.count) {
+
+	for i in 0..<int(list.count) {
 		if list.subscribers[i] == client_id {
 			return true
 		}
 	}
+
 	return false
 }

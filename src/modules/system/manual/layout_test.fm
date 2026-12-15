@@ -18,8 +18,8 @@ areas_overlap :: proc(a, b: interface.Area) -> bool {
 @(private = "file")
 area_inside :: proc(inner: interface.Area, width, height: int) -> bool {
 	return inner.width > 0 && inner.height > 0 &&
-		inner.x >= 0 && inner.y >= 0 &&
-		inner.x + inner.width <= width && inner.y + inner.height <= height
+	inner.x >= 0 && inner.y >= 0 &&
+	inner.x + inner.width <= width && inner.y + inner.height <= height
 }
 
 @(private = "file")
@@ -27,7 +27,7 @@ manual_layout_refuses_out_of_bounds_and_avoids_overlap :: proc(t: ^testing.T) {
 	manual_test_tree = {}
 	tree := &manual_test_tree
 
-	dark_tokens, dark_ok := box_layout.tokens_for(.Dark, .Standard)
+	dark_tokens, dark_ok   := box_layout.tokens_for(.Dark, .Standard)
 	light_tokens, light_ok := box_layout.tokens_for(.Light, .Standard)
 	testing.expect(t, dark_ok && light_ok)
 
@@ -36,7 +36,8 @@ manual_layout_refuses_out_of_bounds_and_avoids_overlap :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 	_, ok = manual_layout(tree, WIDTH, HEIGHT, -1, dark_tokens)
 	testing.expect(t, !ok)
-	for bad in (([2]int).[{0, 0}, {-1, HEIGHT}, {WIDTH, -1}, {MINIMUM_WIDTH - 1, HEIGHT}, {WIDTH, MINIMUM_HEIGHT - 1}]) {
+
+	for bad in (([2]int).[{ 0, 0 }, { -1, HEIGHT }, { WIDTH, -1 }, { MINIMUM_WIDTH - 1, HEIGHT }, { WIDTH, MINIMUM_HEIGHT - 1 }]) {
 		_, bad_ok := manual_layout(tree, bad[0], bad[1], 1, dark_tokens)
 		testing.expect(t, !bad_ok, "expected refusal for out-of-bounds size")
 	}
@@ -49,12 +50,14 @@ manual_layout_refuses_out_of_bounds_and_avoids_overlap :: proc(t: ^testing.T) {
 	testing.expect_value(t, def.scroll_bar.width, SCROLL_WIDTH)
 
 	// Valid sizes across dark/light tokens and multiple heading heights: zero overlap and full containment.
-	sizes := ([2]int).[{MINIMUM_WIDTH, MINIMUM_HEIGHT}, {WIDTH, HEIGHT}, {1280, 800}]
+	sizes       := ([2]int).[{MINIMUM_WIDTH, MINIMUM_HEIGHT}, {WIDTH, HEIGHT}, {1280, 800}]
 	appearances := box_layout.Element_Tokens.[dark_tokens, light_tokens]
-	headings := int.[0, 2, 4]
+	headings    := int.[0, 2, 4]
+
 	for tokens in appearances {
 		for dim in sizes {
 			w, h := dim[0], dim[1]
+
 			for hrows in headings {
 				boxes, solved := manual_layout(tree, w, h, hrows, tokens)
 				testing.expect(t, solved)

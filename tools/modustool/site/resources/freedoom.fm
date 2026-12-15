@@ -38,7 +38,7 @@ freedoom_resources :: proc() -> (wad: Resource_File, license: Resource_File, ok:
 		rt.err_str(rt.fmt2("modustool: cannot open {} ({})\n", wad_path, FREEDOOM_WAD_VARIABLE))
 		return {}, {}, false
 	}
-	if len(data) < WAD_HEADER_BYTES || transmute(string)data[:len(IWAD_MAGIC)] != IWAD_MAGIC {
+	if len(data) < WAD_HEADER_BYTES || transmute(string) data[:len(IWAD_MAGIC)] != IWAD_MAGIC {
 		rt.err_str(rt.fmt4("modustool: {} ({}) is not an IWAD: its first {} bytes are not a WAD header that starts with \"{}\"\n", wad_path, FREEDOOM_WAD_VARIABLE, WAD_HEADER_BYTES, IWAD_MAGIC))
 		return {}, {}, false
 	}
@@ -46,5 +46,5 @@ freedoom_resources :: proc() -> (wad: Resource_File, license: Resource_File, ok:
 		rt.err_str(rt.fmt1("modustool: cannot find {}, the license notice of Freedoom\n", FREEDOOM_LICENSE_FILE))
 		return {}, {}, false
 	}
-	return Resource_File{name = FREEDOOM_WAD_OBJECT, path = wad_path}, Resource_File{name = FREEDOOM_LICENSE_OBJECT, path = FREEDOOM_LICENSE_FILE}, true
+	return Resource_File {name = FREEDOOM_WAD_OBJECT, path = wad_path}, Resource_File {name = FREEDOOM_LICENSE_OBJECT, path = FREEDOOM_LICENSE_FILE}, true
 }

@@ -13,7 +13,7 @@ _ft :: #import "std:testing"
 // The facts of a Start that runs: the sender runs, the name does not run,
 // it is in the image, and it is no start policy.
 @(private = "file")
-RUNS :: Start_Facts{sender_runs = true, name_in_image = true, processes_read = true}
+RUNS :: Start_Facts {sender_runs = true, name_in_image = true, processes_read = true}
 
 // The step before a Start of a start policy with a list. Refused first,
 // each with its outcome and its record, the lent numbers closed, and no
@@ -26,33 +26,37 @@ RUNS :: Start_Facts{sender_runs = true, name_in_image = true, processes_read = t
 a_start_with_a_list_is_refused_before_any_start :: proc(t: ^testing.T) {
 	start := u32(root_ring.Root_Command.Start)
 	counts: Name_Counts
+
 	for procedure in start_list.Root_Procedure {
 		if procedure == .None {
 			continue
 		}
 		name := start_list.ROOT_PROCEDURE_NAMES[procedure]
-		for from_disk in ([2]bool{false, true}) {
+
+		for from_disk in ([2]bool { false, true }) {
 			step := start_step(true, RUNS, &counts, from_disk, name)
-			testing.expect_value(t, step, Start_Step{outcome = .Operation_Unsupported, refusal = errors.ring_fail(start, .Unsupported, .Wiring_Rows, 2), lent_close = true})
-			testing.expect_value(t, counts, Name_Counts{})
+			testing.expect_value(t, step, Start_Step {outcome = .Operation_Unsupported, refusal = errors.ring_fail(start, .Unsupported, .Wiring_Rows, 2), lent_close = true})
+			testing.expect_value(t, counts, Name_Counts {})
 		}
+
 		// With no list, the procedure of the name runs.
 		testing.expect_value(t, start_step(false, RUNS, &counts, false, name).outcome, call_outcome.Call_Outcome.Succeeded)
 	}
+
 	runs := RUNS
 	runs.name_runs = .Asked_By_The_Sender
 	step := start_step(true, runs, &counts, true, "wired_writer")
-	testing.expect_value(t, step, Start_Step{outcome = .Name_Already_Taken, refusal = errors.ring_fail(start, .Exists, .Processes, 1), lent_close = true})
-	testing.expect_value(t, counts, Name_Counts{})
+	testing.expect_value(t, step, Start_Step {outcome = .Name_Already_Taken, refusal = errors.ring_fail(start, .Exists, .Processes, 1), lent_close = true})
+	testing.expect_value(t, counts, Name_Counts {})
 	testing.expect_value(t, start_step(false, runs, &counts, true, "wired_writer").lent_close, false)
 
 	// The bound of the restarts from the disk: the name has had each of
 	// its starts, and one more is refused, with its list closed.
 	full: Name_Counts
 	full[0].name_length = copy(full[0].name[:], "wired_writer")
-	full[0].starts = start_list.RESTART_LIMIT + 1
+	full[0].starts      = start_list.RESTART_LIMIT + 1
 	before := full
-	step = start_step(true, RUNS, &full, true, "wired_writer")
+	step    = start_step(true, RUNS, &full, true, "wired_writer")
 	testing.expect_value(t, step.outcome, call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
 	testing.expect_value(t, step.refusal, restart_record(start_list.RESTART_LIMIT + 1, false))
 	testing.expect(t, step.lent_close && step.counted == nil, "a refused restart keeps its lent numbers or a count")
@@ -62,7 +66,7 @@ a_start_with_a_list_is_refused_before_any_start :: proc(t: ^testing.T) {
 	step = start_step(true, RUNS, &counts, true, "wired_writer")
 	testing.expect_value(t, step.outcome, call_outcome.Call_Outcome.Succeeded)
 	testing.expect(t, !step.lent_close && step.counted == &counts[0], "an allowed start closes its list or has no count")
-	testing.expect_value(t, start_step(true, RUNS, &counts, false, "wired_writer"), Start_Step{outcome = .Succeeded})
+	testing.expect_value(t, start_step(true, RUNS, &counts, false, "wired_writer"), Start_Step {outcome = .Succeeded})
 }
 
 // Each refusal of a Start of a start policy, first: a start of a start
@@ -96,8 +100,9 @@ a_start_of_a_start_policy_is_refused_by_its_facts :: proc(t: ^testing.T) {
 	expect(t, twice, .Name_Already_Taken, .Exists, .Processes)
 	part_of_another := RUNS
 	part_of_another.name_is_a_part = true
-	part_of_another.name_runs = .Asked_By_Another
+	part_of_another.name_runs      = .Asked_By_Another
 	expect(t, part_of_another, .Name_Already_Taken, .Exists, .Processes)
+
 	// A sender that no longer runs learns nothing of the process of the
 	// name, whoever asked for it.
 	for runs in Name_Runs {
@@ -105,6 +110,7 @@ a_start_of_a_start_policy_is_refused_by_its_facts :: proc(t: ^testing.T) {
 		gone_with_name.name_runs = runs
 		expect(t, gone_with_name, .Nothing_Has_That_Name, .Absent, .Processes)
 	}
+
 	absent_test := RUNS
 	absent_test.name_is_of_a_test_machine = true
 	absent_test.name_in_image = false
@@ -112,10 +118,11 @@ a_start_of_a_start_policy_is_refused_by_its_facts :: proc(t: ^testing.T) {
 	// The test machine that holds it starts it.
 	held_test := RUNS
 	held_test.name_is_of_a_test_machine = true
-	for facts in ([2]Start_Facts{held_test, RUNS}) {
+
+	for facts in ([2]Start_Facts { held_test, RUNS }) {
 		outcome, refusal := start_refusal(facts)
 		testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
-		testing.expect_value(t, refusal, [7]u64{})
+		testing.expect_value(t, refusal, [7]u64 {})
 	}
 }
 
@@ -132,7 +139,7 @@ a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 		is_part: bool,
 		outcome: call_outcome.Call_Outcome,
 	}
-	cases := Case .[
+	cases := Case.[
 		{.Asked_By_The_Sender, false, .Name_Already_Taken},
 		{.Asked_By_The_Sender, true, .Name_Already_Taken},
 		{.Asked_By_Another, true, .Name_Already_Taken},
@@ -140,18 +147,20 @@ a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 		{.Not_Running, true, .Succeeded},
 		{.Not_Running, false, .Succeeded},
 	]
+
 	for item in cases {
 		facts := RUNS
-		facts.name_runs = item.runs
+		facts.name_runs      = item.runs
 		facts.name_is_a_part = item.is_part
-		outcome, refusal := start_refusal(facts)
+		outcome, refusal    := start_refusal(facts)
 		testing.expect(t, outcome == item.outcome, "%v, part %v: %v")
 		if item.outcome == .Succeeded {
-			testing.expect_value(t, refusal, [7]u64{})
+			testing.expect_value(t, refusal, [7]u64 {})
 		} else {
 			testing.expect_value(t, refusal, errors.ring_fail(u32(root_ring.Root_Command.Start), .Exists, .Processes, 1))
 		}
 	}
+
 	// The step of a Start with a list: the refusal closes the lent numbers
 	// and counts nothing; the start beside a console of the menu counts.
 	counts: Name_Counts
@@ -159,7 +168,7 @@ a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 	of_the_sender.name_runs = .Asked_By_The_Sender
 	step := start_step(true, of_the_sender, &counts, true, "console")
 	testing.expect(t, step.outcome == .Name_Already_Taken && step.lent_close && step.counted == nil, "a second start of a row of the sender runs")
-	testing.expect_value(t, counts, Name_Counts{})
+	testing.expect_value(t, counts, Name_Counts {})
 	beside := RUNS
 	beside.name_runs = .Asked_By_Another
 	step = start_step(true, beside, &counts, true, "console")
@@ -170,13 +179,13 @@ a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 	// that stops gives Busy, and a header that its border refused gives
 	// Data_Damaged; a name that is not in the image is left to start().
 	once := RUNS
-	once.processes = .One_On_The_Machine
-	once.once = .Runs
-	once.name_runs = .Asked_By_Another
+	once.processes    = .One_On_The_Machine
+	once.once         = .Runs
+	once.name_runs    = .Asked_By_Another
 	outcome, refusal := start_refusal(once)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Name_Already_Taken)
 	testing.expect_value(t, refusal, errors.ring_fail(u32(root_ring.Root_Command.Start), .Exists, .Processes, 1, module.PROCESSES_RUNS_RECORD_VALUE))
-	once.once = .Stops
+	once.once  = .Stops
 	outcome, _ = start_refusal(once)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Callee_Busy)
 	damaged := RUNS
@@ -193,10 +202,10 @@ a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 // another asker, in either order.
 @(test)
 the_asker_of_a_name_that_runs_is_read_from_the_table :: proc(t: ^testing.T) {
-	other_name := Name_Entry{same_name = false, running = true, asked_by_sender = true}
-	stopped := Name_Entry{same_name = true, running = false, asked_by_sender = true}
-	menu := Name_Entry{same_name = true, running = true}
-	own := Name_Entry{same_name = true, running = true, asked_by_sender = true}
+	other_name := Name_Entry {same_name = false, running = true, asked_by_sender = true}
+	stopped    := Name_Entry {same_name = true, running = false, asked_by_sender = true}
+	menu       := Name_Entry {same_name = true, running = true}
+	own        := Name_Entry {same_name = true, running = true, asked_by_sender = true}
 	testing.expect_value(t, name_runs_take(.Not_Running, other_name), Name_Runs.Not_Running)
 	testing.expect_value(t, name_runs_take(.Not_Running, stopped), Name_Runs.Not_Running)
 	testing.expect_value(t, name_runs_take(.Not_Running, menu), Name_Runs.Asked_By_Another)
@@ -211,11 +220,11 @@ the_asker_of_a_name_that_runs_is_read_from_the_table :: proc(t: ^testing.T) {
 // beside one that stops, and under another name: the entry names the file.
 @(test)
 the_processes_of_a_file_are_read_from_the_table :: proc(t: ^testing.T) {
-	replay := Once_Entry{same_file = true, running = true, held_for_replay = true}
-	stopped := Once_Entry{same_file = true, running = false}
-	other_file := Once_Entry{same_file = false, running = true}
-	leftover := Once_Entry{same_file = true, running = true, stop_asked_by_root_service = true}
-	real := Once_Entry{same_file = true, running = true}
+	replay     := Once_Entry {same_file = true, running = true, held_for_replay = true}
+	stopped    := Once_Entry {same_file = true, running = false}
+	other_file := Once_Entry {same_file = false, running = true}
+	leftover   := Once_Entry {same_file = true, running = true, stop_asked_by_root_service = true}
+	real       := Once_Entry {same_file = true, running = true}
 	testing.expect_value(t, once_state_of(nil), Once_State.None_Runs)
 	testing.expect_value(t, once_state_of({replay}), Once_State.None_Runs)
 	testing.expect_value(t, once_state_of({stopped, other_file}), Once_State.None_Runs)
@@ -235,15 +244,17 @@ the_processes_of_a_file_are_read_from_the_table :: proc(t: ^testing.T) {
 @(test)
 a_second_start_of_a_module_that_runs_once_is_refused :: proc(t: ^testing.T) {
 	start := u32(root_ring.Root_Command.Start)
+
 	for once in Once_State {
 		for processes in module.Module_Processes {
-			for replay in ([2]bool{false, true}) {
+			for replay in ([2]bool { false, true }) {
 				outcome, refusal := processes_start_refusal(false, processes, replay, once)
 				testing.expect_value(t, outcome, call_outcome.Call_Outcome.Data_Damaged)
 				testing.expect_value(t, refusal, errors.ring_fail(start, .Damaged, .Modules, 1))
 			}
 		}
 	}
+
 	outcome, refusal := processes_start_refusal(true, .One_On_The_Machine, false, .Runs)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Name_Already_Taken)
 	testing.expect_value(t, refusal, errors.ring_fail(start, .Exists, .Processes, 1, module.PROCESSES_RUNS_RECORD_VALUE))
@@ -252,12 +263,14 @@ a_second_start_of_a_module_that_runs_once_is_refused :: proc(t: ^testing.T) {
 	outcome, refusal = processes_start_refusal(true, .One_On_The_Machine, false, .Stops)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Callee_Busy)
 	testing.expect_value(t, refusal, errors.ring_fail(start, .Busy, .Processes, 1, module.PROCESSES_STOPS_RECORD_VALUE))
+
 	for once in Once_State {
 		outcome, refusal = processes_start_refusal(true, .One_On_The_Machine, true, once)
 		testing.expect(t, outcome == .Succeeded && refusal == {}, "a replay beside %v: %v")
 		outcome, refusal = processes_start_refusal(true, .Any, false, once)
 		testing.expect(t, outcome == .Succeeded && refusal == {}, "any count beside %v: %v")
 	}
+
 	outcome, refusal = processes_start_refusal(true, .One_On_The_Machine, false, .None_Runs)
 	testing.expect(t, outcome == .Succeeded && refusal == {})
 }
@@ -281,9 +294,10 @@ a_machine_usable_that_is_not_the_first_of_the_policy_is_refused :: proc(t: ^test
 			testing.expect_value(t, second_refusal, refusal)
 		}
 	}
+
 	status, refusal := usable_decision(true, .Running)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
-	testing.expect_value(t, refusal, [7]u64{})
+	testing.expect_value(t, refusal, [7]u64 {})
 }
 
 // The stop of the start policy, in each stage, for the rescue and for
@@ -294,11 +308,12 @@ a_machine_usable_that_is_not_the_first_of_the_policy_is_refused :: proc(t: ^test
 // Machine_Usable, starts the rescue.
 @(test)
 the_stop_of_a_start_policy_escalates_before_and_after_the_machine_is_usable :: proc(t: ^testing.T) {
-	for rescue_runs in ([2]bool{false, true}) {
+	for rescue_runs in ([2]bool { false, true }) {
 		testing.expect_value(t, stop_action(.None, rescue_runs), Stop_Action.Nothing)
 		testing.expect_value(t, stop_action(.Stopping, rescue_runs), Stop_Action.Nothing)
 		testing.expect_value(t, stop_action(.No_Policy, rescue_runs), Stop_Action.Nothing)
 	}
+
 	testing.expect_value(t, stop_action(.Running, true), Stop_Action.No_Policy)
 	testing.expect_value(t, stop_action(.Usable, true), Stop_Action.No_Policy)
 	testing.expect_value(t, stop_action(.Running, false), Stop_Action.Rescue)
@@ -311,24 +326,26 @@ the_stop_of_a_start_policy_escalates_before_and_after_the_machine_is_usable :: p
 // and its own first Machine_Usable is taken, and its second refused.
 @(test)
 the_rescue_after_the_machine_is_usable_says_machine_usable_once :: proc(t: ^testing.T) {
-	stage := Stage.Running
+	stage    := Stage.Running
 	first, _ := usable_decision(true, stage)
 	testing.expect_value(t, first, call_outcome.Call_Outcome.Succeeded)
-	stage = .Usable
+	stage     = .Usable
 	again, _ := usable_decision(true, stage)
 	testing.expect_value(t, again, call_outcome.Call_Outcome.Wrong_State)
 	testing.expect_value(t, stop_action(stage, false), Stop_Action.Rescue)
 	stage = .Stopping
-	for sender_runs in ([2]bool{false, true}) {
+
+	for sender_runs in ([2]bool { false, true }) {
 		during, _ := usable_decision(sender_runs, stage)
 		testing.expect_value(t, during, call_outcome.Call_Outcome.Wrong_State)
 	}
-	stage = .Running
+
+	stage        = .Running
 	stranger, _ := usable_decision(false, stage)
 	testing.expect_value(t, stranger, call_outcome.Call_Outcome.Wrong_State)
 	rescue_first, rescue_refusal := usable_decision(true, stage)
 	testing.expect_value(t, rescue_first, call_outcome.Call_Outcome.Succeeded)
-	testing.expect_value(t, rescue_refusal, [7]u64{})
+	testing.expect_value(t, rescue_refusal, [7]u64 {})
 	stage = .Usable
 	rescue_again, _ := usable_decision(true, stage)
 	testing.expect_value(t, rescue_again, call_outcome.Call_Outcome.Wrong_State)
@@ -343,6 +360,7 @@ the_rescue_after_the_machine_is_usable_says_machine_usable_once :: proc(t: ^test
 @(test)
 a_restart_past_the_bound_of_a_start_policy_from_the_disk_is_refused :: proc(t: ^testing.T) {
 	refused := u64.[start_list.RESTART_LIMIT + 1, start_list.RESTART_LIMIT + 2, max(u64)]
+
 	for earlier in refused {
 		testing.expect(t, restart_refusal(true, earlier, false) == .Budget_Or_Capacity_Exhausted, "the start after %d starts is taken")
 		record := errors.completion_record(restart_record(earlier, false))
@@ -352,7 +370,9 @@ a_restart_past_the_bound_of_a_start_policy_from_the_disk_is_refused :: proc(t: ^
 		testing.expect_value(t, record.operation, i64(root_ring.Root_Command.Start))
 		testing.expect_value(t, restart_refusal(false, earlier, false), call_outcome.Call_Outcome.Succeeded)
 	}
+
 	full := u64.[0, 1, start_list.RESTART_LIMIT]
+
 	for earlier in full {
 		testing.expect_value(t, restart_refusal(true, earlier, true), call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
 		record := errors.completion_record(restart_record(earlier, true))
@@ -361,6 +381,7 @@ a_restart_past_the_bound_of_a_start_policy_from_the_disk_is_refused :: proc(t: ^
 		testing.expect_value(t, record.limit, i64(RESTARTED_NAME_CAPACITY))
 		testing.expect_value(t, restart_refusal(false, earlier, true), call_outcome.Call_Outcome.Succeeded)
 	}
+
 	testing.expect_value(t, restart_refusal(true, start_list.RESTART_LIMIT, false), call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, restart_refusal(true, 1, false), call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, restart_refusal(true, 0, false), call_outcome.Call_Outcome.Succeeded)
@@ -375,12 +396,14 @@ a_restart_past_the_bound_of_a_start_policy_from_the_disk_is_refused :: proc(t: ^
 @(test)
 the_restart_check_of_the_root_service_holds_the_bound :: proc(t: ^testing.T) {
 	counts: Name_Counts
-	for _ in 0 ..= start_list.RESTART_LIMIT {
+
+	for _ in 0..=start_list.RESTART_LIMIT {
 		status, _, place := restart_check(&counts, true, "console")
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 		testing.expect(t, place != nil)
 		place.starts += 1
 	}
+
 	before := counts
 	status, refusal, place := restart_check(&counts, true, "console")
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
@@ -393,12 +416,14 @@ the_restart_check_of_the_root_service_holds_the_bound :: proc(t: ^testing.T) {
 	testing.expect(t, place != nil && place.starts == 0)
 	// Every place holds another name: a new name is refused.
 	full: Name_Counts
+
 	for &item, index in full {
-		item.name[0] = 'a' + u8(index % 26)
-		item.name[1] = 'a' + u8(index / 26)
+		item.name[0]     = 'a' + u8(index % 26)
+		item.name[1]     = 'a' + u8(index / 26)
 		item.name_length = 2
-		item.starts = 1
+		item.starts      = 1
 	}
+
 	status, refusal, place = restart_check(&full, true, "console")
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
 	testing.expect(t, place == nil)
@@ -420,10 +445,11 @@ an_empty_nickname_with_a_hash_is_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, errors.Kind(record.kind), errors.Kind.Bad_Value)
 	testing.expect_value(t, record.argument, 2)
 	testing.expect_value(t, record.operation, i64(root_ring.Root_Command.Start_Policy_Choice))
-	for form in ([3][2]bool{{true, true}, {false, true}, {false, false}}) {
+
+	for form in ([3][2]bool { { true, true }, { false, true }, { false, false } }) {
 		status, refusal = choice_form_refusal(form[0], form[1])
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
-		testing.expect_value(t, refusal, [7]u64{})
+		testing.expect_value(t, refusal, [7]u64 {})
 	}
 }
 
@@ -438,28 +464,30 @@ a_choice_of_a_start_policy_is_refused_by_its_facts :: proc(t: ^testing.T) {
 		refusal: Choice_Refusal,
 		kind:    errors.Kind,
 	}
-	cases := Case .[
+	cases := Case.[
 		{{caller_is_principal_0 = false, machine_key_record = true, machine_key_without_passphrase = true}, .Named_Principal, .No_Grant},
 		{{caller_is_principal_0 = false}, .Named_Principal, .No_Grant},
 		{{caller_is_principal_0 = true}, .No_Machine_Key, .Refused},
 		{{caller_is_principal_0 = true, machine_key_without_passphrase = true}, .No_Machine_Key, .Refused},
 		{{caller_is_principal_0 = true, machine_key_record = true}, .Passphrase, .Refused},
 	]
+
 	for item in cases {
 		refusal := choice_refusal(item.facts)
 		testing.expect(t, refusal == item.refusal, "%v: %v, expected %v")
 		outcome, values := choice_record(refusal)
-		testing.expect_value(t, outcome, refusal == .Named_Principal ? call_outcome.Call_Outcome.Grant_Or_Right_Missing : call_outcome.Call_Outcome.Wrong_State)
+		testing.expect_value(t, outcome, refusal == .Named_Principal ?call_outcome.Call_Outcome.Grant_Or_Right_Missing: call_outcome.Call_Outcome.Wrong_State)
 		record := errors.completion_record(values)
 		testing.expect_value(t, errors.Kind(record.kind), item.kind)
 		testing.expect_value(t, errors.Unit(record.unit), errors.Unit.Principals)
 		testing.expect_value(t, record.operation, i64(root_ring.Root_Command.Start_Policy_Choice))
 	}
-	allowed := Choice_Facts{caller_is_principal_0 = true, machine_key_record = true, machine_key_without_passphrase = true}
+
+	allowed := Choice_Facts {caller_is_principal_0 = true, machine_key_record = true, machine_key_without_passphrase = true}
 	testing.expect_value(t, choice_refusal(allowed), Choice_Refusal.None)
 	none_outcome, none_record := choice_record(.None)
 	testing.expect_value(t, none_outcome, call_outcome.Call_Outcome.Succeeded)
-	testing.expect_value(t, none_record, [7]u64{})
+	testing.expect_value(t, none_record, [7]u64 {})
 }
 
 // A refused Stop of a start policy gives Absent, the one record for a name
@@ -479,23 +507,28 @@ a_refused_stop_of_a_start_policy_is_absent :: proc(t: ^testing.T) {
 // last, from a start policy, for display, on a machine with no screen.
 @(test)
 a_screen_of_memory_in_a_start_is_refused_outside_its_case :: proc(t: ^testing.T) {
-	size := root_ring.screen_of_memory_word(1920, 1080)
+	size     := root_ring.screen_of_memory_word(1920, 1080)
 	_, _, ok := screen_of_memory_of_start(size, false, "display", false)
 	testing.expect(t, !ok, "a sender that is not a start policy gave a size")
+
 	for name in (string.["console", "compositor", "input", ""]) {
 		_, _, ok = screen_of_memory_of_start(size, true, name, false)
 		testing.expect(t, !ok, "the name %q took a size")
 	}
+
 	_, _, ok = screen_of_memory_of_start(size, true, "display", true)
 	testing.expect(t, !ok, "a machine with a screen took a size")
+
 	for word in (u64.[root_ring.screen_of_memory_word(319, 240), root_ring.screen_of_memory_word(7681, 4320), root_ring.screen_of_memory_word(1920, 0), max(u64)]) {
 		_, _, ok = screen_of_memory_of_start(word, true, "display", false)
 		testing.expect(t, !ok, "the word %x was taken")
 	}
+
 	for sender in (bool.[false, true]) {
 		width, height, none_ok := screen_of_memory_of_start(0, sender, "console", true)
 		testing.expect(t, none_ok && width == 0 && height == 0)
 	}
+
 	width, height, taken := screen_of_memory_of_start(size, true, "display", false)
 	testing.expect(t, taken && width == 1920 && height == 1080)
 }
@@ -507,7 +540,7 @@ a_screen_of_memory_in_a_start_is_refused_outside_its_case :: proc(t: ^testing.T)
 // saturate at max(u64).
 @(test)
 kept_pages_of_start_list_counts_the_start_policy_once :: proc(t: ^testing.T) {
-	renderers := []string{"serial_terminal", "grid_terminal", "dom_terminal"}
+	renderers := []string {"serial_terminal", "grid_terminal", "dom_terminal"}
 	parts := []Kept_Floor {
 		{"root", 9_000},
 		{"start_policy", 400},
@@ -520,19 +553,19 @@ kept_pages_of_start_list_counts_the_start_policy_once :: proc(t: ^testing.T) {
 	// Start policy also in system_parts: counted once (400), root (9000) and
 	// row "input" (500) skipped, largest renderer (700), wiring (600), disk
 	// budget (200) -> 400 + 600 + 700 + 200 = 1900.
-	got := kept_pages_of_start_list("start_policy", 400, parts, renderers, []string{"input"}, 200, 1000)
+	got := kept_pages_of_start_list("start_policy", 400, parts, renderers, []string {"input"}, 200, 1000)
 	testing.expect_value(t, got, u64(1900))
 	// Start policy named as a row: counted zero times in kept (already in
 	// row sizes), even when also listed in system_parts -> 600 + 700 + 200 = 1500.
-	got = kept_pages_of_start_list("start_policy", 400, parts, renderers, []string{"input", "start_policy"}, 200, 1000)
+	got = kept_pages_of_start_list("start_policy", 400, parts, renderers, []string {"input", "start_policy"}, 200, 1000)
 	testing.expect_value(t, got, u64(1500))
 	// Sum below largest_pages: returns largest_pages.
-	got = kept_pages_of_start_list("start_policy", 400, parts, renderers, []string{"input"}, 0, 5000)
+	got = kept_pages_of_start_list("start_policy", 400, parts, renderers, []string {"input"}, 0, 5000)
 	testing.expect_value(t, got, u64(5000))
 	// Empty inputs: returns largest_pages (0 when 0).
 	testing.expect_value(t, kept_pages_of_start_list("", 0, nil, nil, nil, 0, 0), u64(0))
 	// Saturates at max(u64) without wrapping.
-	overflow := []Kept_Floor{{"wiring", max(u64)}}
+	overflow := []Kept_Floor {{"wiring", max(u64)}}
 	testing.expect_value(t, kept_pages_of_start_list("start_policy", max(u64), overflow, nil, nil, 10, 0), max(u64))
 }
 
@@ -543,9 +576,10 @@ kept_pages_of_start_list_counts_the_start_policy_once :: proc(t: ^testing.T) {
 @(test)
 a_module_that_runs_once_waits_for_the_rescue :: proc(t: ^testing.T) {
 	start := u32(root_ring.Root_Command.Start)
+
 	for once in Once_State {
 		outcome, refusal := processes_start_refusal(true, .One_On_The_Machine, false, once, true)
-		expected: call_outcome.Call_Outcome = once == .Runs ? .Name_Already_Taken : .Callee_Busy
+		expected: call_outcome.Call_Outcome = once == .Runs ? .Name_Already_Taken: .Callee_Busy
 		testing.expect(t, outcome == expected, "beside %v: %v")
 		if once != .Runs {
 			testing.expect_value(t, refusal, errors.ring_fail(start, .Busy, .Processes, 1, module.PROCESSES_STOPS_RECORD_VALUE))
@@ -564,8 +598,8 @@ a_module_that_runs_once_waits_for_the_rescue :: proc(t: ^testing.T) {
 @(test)
 a_disk_copy_of_a_module_that_runs_once_is_refused :: proc(t: ^testing.T) {
 	disk := u32(root_ring.Root_Command.Start_From_Disk)
-	remote_of_the_menu := Once_Entry{same_file = true, running = true}
-	once := once_state_of({Once_Entry{same_file = false, running = true}, remote_of_the_menu})
+	remote_of_the_menu := Once_Entry {same_file = true, running = true}
+	once := once_state_of({Once_Entry {same_file = false, running = true}, remote_of_the_menu})
 	outcome, refusal := processes_start_refusal(true, .One_On_The_Machine, false, once, false, .Start_From_Disk)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Name_Already_Taken)
 	testing.expect_value(t, refusal, errors.ring_fail(disk, .Exists, .Processes, 1, module.PROCESSES_RUNS_RECORD_VALUE))
@@ -606,20 +640,21 @@ a_stop_of_a_start_policy_reaches_only_its_own_rows :: proc(t: ^testing.T) {
 @(test)
 rescue_waits_for_asker_blocks_takeover_until_usable :: proc(t: ^testing.T) {
 	for stage in Stage {
-		for rescue in ([2]bool{false, true}) {
-			for is_policy in ([2]bool{false, true}) {
+		for rescue in ([2]bool { false, true }) {
+			for is_policy in ([2]bool { false, true }) {
 				expected := stage == .Stopping || (rescue && stage == .Running && !is_policy)
 				testing.expect(t, rescue_waits_for_asker(stage, rescue, is_policy) == expected, "%v rescue=%v policy=%v")
 			}
 		}
 	}
+
 	// A surviving menu console asking during rescue startup gets Callee_Busy,
 	// while the rescue start policy itself succeeds.
 	menu_waits := rescue_waits_for_asker(.Running, true, false)
 	outcome, _ := processes_start_refusal(true, .One_On_The_Machine, false, .None_Runs, menu_waits)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Callee_Busy)
 	rescue_waits := rescue_waits_for_asker(.Running, true, true)
-	outcome, _ = processes_start_refusal(true, .One_On_The_Machine, false, .None_Runs, rescue_waits)
+	outcome, _    = processes_start_refusal(true, .One_On_The_Machine, false, .None_Runs, rescue_waits)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
 }
 

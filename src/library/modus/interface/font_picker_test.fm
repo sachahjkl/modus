@@ -61,10 +61,10 @@ font_picker_filters_highlights_and_activates :: proc(t: ^testing.T) {
 	memory: Font_Picker_Frame
 	picker: Font_Picker_State
 	memory.state.focus = identity("font_picker_search")
-	_ = input_add(&memory.input, {kind = .Key, character = 's', pressed = true})
-	_ = input_add(&memory.input, {kind = .Key, character = 'p', pressed = true})
-	_ = input_add(&memory.input, {kind = .Key, character = 'l', pressed = true})
-	_ = input_add(&memory.input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+	_      = input_add(&memory.input, {kind = .Key, character = 's', pressed = true})
+	_      = input_add(&memory.input, {kind = .Key, character = 'p', pressed = true})
+	_      = input_add(&memory.input, {kind = .Key, character = 'l', pressed = true})
+	_      = input_add(&memory.input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
 	frame := font_picker_frame(&memory)
 	chosen_id, chosen := font_picker_draw(&frame, {0, 0, 640, 320}, &picker, fonts[:], 10)
 	frame_end(&frame)

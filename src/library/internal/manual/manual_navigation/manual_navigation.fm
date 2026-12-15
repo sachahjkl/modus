@@ -36,7 +36,7 @@ History :: struct {
 history_push :: proc "contextless" (history: ^History, place: Page_Place) {
 	if history.count >= HISTORY_CAPACITY {
 		copy(history.places[:HISTORY_CAPACITY - 1], history.places[1:])
-		history.count = HISTORY_CAPACITY - 1
+		history.count      = HISTORY_CAPACITY - 1
 		history.forgotten += 1
 	}
 	history.places[history.count] = place
@@ -65,9 +65,9 @@ focus_step :: proc "contextless" (link_count, focused, first_in_view: int, backw
 	if focused < 0 || focused >= link_count {
 		start := clamp(first_in_view, 0, link_count)
 		if backward {
-			return start > 0 ? start - 1 : link_count - 1
+			return start > 0 ?start - 1: link_count - 1
 		}
-		return start < link_count ? start : 0
+		return start < link_count ?start: 0
 	}
 	if backward {
 		return (focused + link_count - 1) % link_count

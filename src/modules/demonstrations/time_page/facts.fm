@@ -34,7 +34,7 @@ Kernel_Entry_Measured :: struct {
 // The check of the reads of the time page, outside a measure run.
 @(log_fact = "time_page: the check of the time page: {reads} reads, {kernel_entries} kernel entries")
 Time_Page_Checked :: struct {
-	reads:          u64,
+	reads: u64,
 	kernel_entries: u64,
 }
 
@@ -42,7 +42,7 @@ Time_Page_Checked :: struct {
 // measure run.
 @(log_fact = "time_page: the check of a kernel entry: {reads} reads, {kernel_entries} kernel entries")
 Kernel_Entry_Checked :: struct {
-	reads:          u64,
+	reads: u64,
 	kernel_entries: u64,
 }
 
@@ -78,7 +78,7 @@ Picture_Measured :: struct {
 // damage, and the time of each part.
 @(log_fact = "time_page: the interface: {records} records, {damage_rectangles} damage rectangles; build {build_time}, difference {difference_time}, draw {draw_time}")
 Interface_Measured :: struct {
-	records:           u64,
+	records: u64,
 	damage_rectangles: u64,
 	build_time:        value_kinds.Nanoseconds_As_Microseconds,
 	difference_time:   value_kinds.Nanoseconds_As_Microseconds,

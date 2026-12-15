@@ -29,8 +29,8 @@ Sym_Span :: struct {
 String_Interner :: struct {
 	index:     hash_table.Slice_Hash_Index(u32),
 	spans:     []Sym_Span, // Indexed by Sym_Id (slot 0 unused so NO_SYM == 0).
-	sym_count: u32,        // Number of interned symbols; next Sym_Id is sym_count + 1.
-	bytes:     []u8,       // Backing byte arena holding copied symbol UTF-8 bytes.
+	sym_count: u32, // Number of interned symbols; next Sym_Id is sym_count + 1.
+	bytes:     []u8, // Backing byte arena holding copied symbol UTF-8 bytes.
 	byte_used: u32,
 }
 
@@ -47,7 +47,7 @@ interner_init :: proc "contextless" (
 	if len(spans) < 2 {
 		return {}, false
 	}
-	idx := hash_table.slice_index_init(u32, controls, references, seed) or_return
+	idx     := hash_table.slice_index_init(u32, controls, references, seed) or_return
 	spans[0] = {}
 	return {
 		index     = idx,
@@ -68,7 +68,7 @@ interner_clear :: proc "contextless" (interner: ^String_Interner) {
 @(private = "file")
 interner_hash_of_reference :: proc "contextless" (owner: rawptr, reference: u64) -> u64 {
 	interner := (^String_Interner)(owner)
-	idx := int(reference)
+	idx      := int(reference)
 	if idx <= 0 || idx >= len(interner.spans) {
 		return 0
 	}
@@ -80,8 +80,9 @@ intern_lookup :: proc "contextless" (interner: ^String_Interner, text: string) -
 	if interner == nil || interner.index.group_count <= 0 {
 		return NO_SYM, false
 	}
-	h := hash_table.slice_index_hash_bytes(&interner.index, transmute([]u8)text)
+	h      := hash_table.slice_index_hash_bytes(&interner.index, transmute([]u8) text)
 	search := hash_table.slice_index_search_begin(&interner.index, h)
+
 	for ref, _ in hash_table.slice_index_search_next(&interner.index, &search) {
 		if int(ref) <= int(interner.sym_count) {
 			span := interner.spans[ref]
@@ -90,6 +91,7 @@ intern_lookup :: proc "contextless" (interner: ^String_Interner, text: string) -
 			}
 		}
 	}
+
 	return NO_SYM, false
 }
 
@@ -100,8 +102,9 @@ intern :: proc "contextless" (interner: ^String_Interner, text: string) -> (sym:
 	if interner == nil || interner.index.group_count <= 0 {
 		return NO_SYM, false
 	}
-	h := hash_table.slice_index_hash_bytes(&interner.index, transmute([]u8)text)
+	h      := hash_table.slice_index_hash_bytes(&interner.index, transmute([]u8) text)
 	search := hash_table.slice_index_search_begin(&interner.index, h)
+
 	for ref, _ in hash_table.slice_index_search_next(&interner.index, &search) {
 		if int(ref) <= int(interner.sym_count) {
 			span := interner.spans[ref]
@@ -110,6 +113,7 @@ intern :: proc "contextless" (interner: ^String_Interner, text: string) -> (sym:
 			}
 		}
 	}
+
 	next_id := interner.sym_count + 1
 	if int(next_id) >= len(interner.spans) {
 		return NO_SYM, false

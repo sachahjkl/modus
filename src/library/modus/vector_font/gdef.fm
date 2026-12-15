@@ -73,10 +73,11 @@ class_value :: proc "contextless" (definition: []u8, glyph: int) -> int {
 			return 0
 		}
 		low, high := 0, count
+
 		for low < high {
 			middle := low + (high - low) / 2
-			start := read_u16(definition, 4 + 6 * middle) or_else 0
-			end := read_u16(definition, 6 + 6 * middle) or_else 0
+			start  := read_u16(definition, 4 + 6 * middle) or_else 0
+			end    := read_u16(definition, 6 + 6 * middle) or_else 0
 			switch {
 			case glyph < start:
 				high = middle
@@ -98,7 +99,7 @@ glyph_class_of :: proc "contextless" (gdef: ^Gdef, glyph: int) -> Glyph_Class {
 		return .None
 	}
 	class, ok := enum_word.member_of_word(Glyph_Class, u64(value))
-	return ok ? class : .None
+	return ok ?class: .None
 }
 
 // mark_set_holds says if the mark set of an index holds a glyph; false for
@@ -111,7 +112,7 @@ mark_set_holds :: proc "contextless" (gdef: ^Gdef, set, glyph: int) -> bool {
 	if set < 0 || set >= count {
 		return false
 	}
-	offset := read_u32(gdef.mark_sets, 4 + 4 * set) or_else -1
+	offset       := read_u32(gdef.mark_sets, 4 + 4 * set) or_else -1
 	coverage, ok := part_at(gdef.mark_sets, offset)
 	if !ok || offset < 0 {
 		return false

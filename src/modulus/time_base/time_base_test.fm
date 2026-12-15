@@ -46,7 +46,7 @@ the_signature_of_intel :: proc(t: ^testing.T) {
 a_processor_of_another_vendor :: proc(t: ^testing.T) {
 	other := with_crystal()
 	other.vendor_is_intel = false
-	hertz, absence := stated_frequency(other)
+	hertz, absence       := stated_frequency(other)
 	testing.expect_value(t, absence, Absence.Not_Intel)
 	testing.expect_value(t, hertz, u64(0))
 	hertz, absence = stated_frequency({})
@@ -78,16 +78,17 @@ a_processor_that_states_no_frequency :: proc(t: ^testing.T) {
 	expect_absence(t, no_numerator, .No_Ratio)
 	// No crystal, and leaf 0x16 absent, or present with 0 in its low bits.
 	no_crystal := with_crystal()
-	no_crystal.crystal_hertz = 0
-	no_crystal.highest_leaf = FREQUENCY_RATIO_LEAF
+	no_crystal.crystal_hertz  = 0
+	no_crystal.highest_leaf   = FREQUENCY_RATIO_LEAF
 	no_crystal.base_frequency = 2000
 	expect_absence(t, no_crystal, .No_Crystal)
-	no_crystal.highest_leaf = BASE_FREQUENCY_LEAF
+	no_crystal.highest_leaf   = BASE_FREQUENCY_LEAF
 	no_crystal.base_frequency = 0
 	expect_absence(t, no_crystal, .No_Crystal)
 	// The high bits of EAX of leaf 0x16 are reserved: they state nothing.
 	no_crystal.base_frequency = ~BASE_FREQUENCY_MASK
 	expect_absence(t, no_crystal, .No_Crystal)
+
 	// Each absence has a text for the line of the kernel; None alone has none.
 	for absence in Absence {
 		testing.expect(t, (ABSENCE_TEXTS[absence] == "") == (absence == .None), "absence text mismatch")
@@ -141,7 +142,7 @@ a_processor_that_states_its_frequency :: proc(t: ^testing.T) {
 	both.base_frequency = 3000
 	expect_frequency(t, both, u64(CRYSTAL) * u64(NUMERATOR) / u64(DENOMINATOR))
 	base := with_crystal()
-	base.crystal_hertz = 0
+	base.crystal_hertz  = 0
 	base.base_frequency = 2100
 	expect_frequency(t, base, 2100 * HERTZ_IN_A_MEGAHERTZ)
 	// The reserved high bits of EAX do not change the base frequency.
@@ -172,6 +173,7 @@ the_bound_of_a_wait :: proc(t: ^testing.T) {
 	seconds := max(u64) / FREQUENCY_MOST
 	testing.expect_value(t, bound_cycles(seconds * MICROSECONDS_IN_A_SECOND + MICROSECONDS_IN_A_SECOND - 1, FREQUENCY_MOST), max(u64))
 	testing.expect_value(t, bound_cycles(seconds * MICROSECONDS_IN_A_SECOND, FREQUENCY_MOST), seconds * FREQUENCY_MOST)
+
 	// An unknown frequency gives a bound that is never shorter than the
 	// bound of a frequency that the kernel takes.
 	for frequency in (u64.[FREQUENCY_LEAST, 3_800_000_000, FREQUENCY_MOST]) {

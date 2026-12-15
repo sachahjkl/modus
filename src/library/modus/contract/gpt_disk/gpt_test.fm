@@ -14,12 +14,12 @@ test_disk_buf_8m: [16384 * GPT_SECTOR_SIZE]u8
 
 @(private = "file")
 test_disk_guid :: proc() -> Gpt_Guid {
-	return gpt_guid_make(0x11223344, 0x5566, 0x7788, [8]u8{0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01})
+	return gpt_guid_make(0x11223344, 0x5566, 0x7788, [8]u8 {0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01})
 }
 
 @(private = "file")
 test_part_guid :: proc(id: u8) -> Gpt_Guid {
-	return gpt_guid_make(0xA0B0C0D0, 0x1234, 0x5678, [8]u8{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, id})
+	return gpt_guid_make(0xA0B0C0D0, 0x1234, 0x5678, [8]u8 {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, id})
 }
 
 // Rewrites both GPT header and array CRCs on an already-written disk so tests
@@ -29,15 +29,17 @@ recompute_disk_crcs :: proc(disk: []u8) {
 	head := disk[:GPT_HEAD_BYTES]
 	tail := disk[len(disk) - GPT_TAIL_BYTES:]
 
-	primary_arr := head[2 * GPT_SECTOR_SIZE : GPT_HEAD_BYTES]
-	backup_arr := tail[0:GPT_ARRAY_BYTES]
-	for i in 0 ..< GPT_ARRAY_BYTES {
+	primary_arr := head[2 * GPT_SECTOR_SIZE:GPT_HEAD_BYTES]
+	backup_arr  := tail[0:GPT_ARRAY_BYTES]
+
+	for i in 0..<GPT_ARRAY_BYTES {
 		backup_arr[i] = primary_arr[i]
 	}
+
 	arr_crc := crc32_ieee(primary_arr)
 
 	// Primary header at LBA 1
-	ph := head[GPT_SECTOR_SIZE : 2 * GPT_SECTOR_SIZE]
+	ph := head[GPT_SECTOR_SIZE:2 * GPT_SECTOR_SIZE]
 	byte_order.write_u32_little_endian(ph, 88, arr_crc)
 	byte_order.write_u32_little_endian(ph, 16, 0)
 	byte_order.write_u32_little_endian(ph, 16, crc32_ieee(ph[:GPT_HEADER_SIZE]))
@@ -52,9 +54,11 @@ recompute_disk_crcs :: proc(disk: []u8) {
 @(private = "file")
 crc32_ieee_reference_bitwise :: proc(data: []u8) -> u32 {
 	crc: u32 = 0xFFFF_FFFF
+
 	for b in data {
 		crc ~= u32(b)
-		for _ in 0 ..< 8 {
+
+		for _ in 0..<8 {
 			if (crc & 1) != 0 {
 				crc = (crc >> 1) ~ 0xEDB8_8320
 			} else {
@@ -62,41 +66,46 @@ crc32_ieee_reference_bitwise :: proc(data: []u8) -> u32 {
 			}
 		}
 	}
+
 	return ~crc
 }
 
 @(test)
 crc32_and_standard_guids_match_specs :: proc(t: ^testing.T) {
 	testing.expect_value(t, crc32_ieee(nil), u32(0x0000_0000))
-	testing.expect_value(t, crc32_ieee(transmute([]u8)string("123456789")), u32(0xCBF4_3926))
+	testing.expect_value(t, crc32_ieee(transmute([]u8) string("123456789")), u32(0xCBF4_3926))
 
 	// Verify exact bit-for-bit equality across lengths 0..17 at base alignments 0..3.
 	small_buf: [24]u8
-	for i in 0 ..< len(small_buf) {
+
+	for i in 0..<len(small_buf) {
 		small_buf[i] = u8((i * 37 + 13) & 0xFF)
 	}
-	for align in 0 ..< 4 {
-		for length in 0 ..= 17 {
-			slice := small_buf[align : align + length]
+
+	for align in 0..<4 {
+		for length in 0..=17 {
+			slice := small_buf[align:align + length]
 			testing.expect_value(t, crc32_ieee(slice), crc32_ieee_reference_bitwise(slice))
 		}
 	}
 
 	// Verify exact equality on a 16 KiB GPT partition entry array.
 	array_buf: [GPT_ARRAY_BYTES]u8
-	for i in 0 ..< GPT_ARRAY_BYTES {
+
+	for i in 0..<GPT_ARRAY_BYTES {
 		array_buf[i] = u8((i * 131 + 7) & 0xFF)
 	}
+
 	testing.expect_value(t, crc32_ieee(array_buf[:]), u32(0x2437_A504))
 	testing.expect_value(t, crc32_ieee(array_buf[:]), crc32_ieee_reference_bitwise(array_buf[:]))
 
-	efi := gpt_guid_make(0xC12A7328, 0xF81F, 0x11D2, [8]u8{0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xB9, 0x3B})
+	efi := gpt_guid_make(0xC12A7328, 0xF81F, 0x11D2, [8]u8 {0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xB9, 0x3B})
 	testing.expect(t, gpt_guid_equal(efi, GUID_EFI_SYSTEM))
 
-	store := gpt_guid_make(0x4D4F4455, 0x5353, 0x544F, [8]u8{0x52, 0x45, 0x44, 0x49, 0x53, 0x4B, 0x00, 0x01})
+	store := gpt_guid_make(0x4D4F4455, 0x5353, 0x544F, [8]u8 {0x52, 0x45, 0x44, 0x49, 0x53, 0x4B, 0x00, 0x01})
 	testing.expect(t, gpt_guid_equal(store, GUID_MODUS_STORE))
 
-	linux_fs := gpt_guid_make(0x0FC63DAF, 0x8483, 0x4772, [8]u8{0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4})
+	linux_fs := gpt_guid_make(0x0FC63DAF, 0x8483, 0x4772, [8]u8 {0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4})
 	testing.expect(t, gpt_guid_equal(linux_fs, GUID_LINUX_FILESYSTEM))
 }
 
@@ -104,8 +113,10 @@ crc32_and_standard_guids_match_specs :: proc(t: ^testing.T) {
 valid_two_partition_disk_round_trips :: proc(t: ^testing.T) {
 	// 4 MiB = 8192 sectors (2048 ESP + remaining Modus Store).
 	disk_buf := test_disk_buf_4m[:]
-	for i in 0 ..< len(disk_buf) do disk_buf[i] = 0
-	specs := [2]Gpt_Partition_Spec{
+
+	for i in 0..<len(disk_buf) do disk_buf[i] = 0
+
+	specs := [2]Gpt_Partition_Spec {
 		{
 			type_guid   = GUID_EFI_SYSTEM,
 			unique_guid = test_part_guid(1),
@@ -150,8 +161,10 @@ valid_two_partition_disk_round_trips :: proc(t: ^testing.T) {
 valid_three_partition_disk_round_trips :: proc(t: ^testing.T) {
 	// 8 MiB = 16384 sectors: ESP (2048) + Modus Store (flexible) + Linux (2048).
 	disk_buf := test_disk_buf_8m[:]
-	for i in 0 ..< len(disk_buf) do disk_buf[i] = 0
-	specs := [3]Gpt_Partition_Spec{
+
+	for i in 0..<len(disk_buf) do disk_buf[i] = 0
+
+	specs := [3]Gpt_Partition_Spec {
 		{
 			type_guid   = GUID_EFI_SYSTEM,
 			unique_guid = test_part_guid(1),
@@ -192,8 +205,10 @@ valid_three_partition_disk_round_trips :: proc(t: ^testing.T) {
 @(test)
 corruption_detection_catches_header_array_and_mbr_faults :: proc(t: ^testing.T) {
 	disk_buf := test_disk_buf_4m[:]
-	for i in 0 ..< len(disk_buf) do disk_buf[i] = 0
-	specs := [2]Gpt_Partition_Spec{
+
+	for i in 0..<len(disk_buf) do disk_buf[i] = 0
+
+	specs := [2]Gpt_Partition_Spec {
 		{type_guid = GUID_EFI_SYSTEM, unique_guid = test_part_guid(1), sectors = 2048, name = "ESP"},
 		{type_guid = GUID_MODUS_STORE, unique_guid = test_part_guid(2), sectors = 0, name = "STORE"},
 	}
@@ -203,7 +218,7 @@ corruption_detection_catches_header_array_and_mbr_faults :: proc(t: ^testing.T) 
 
 	// 1. Corrupt Protective MBR boot signature.
 	disk_buf[510] ~= 0x01
-	_, err_mbr := gpt_validate(disk_buf)
+	_, err_mbr    := gpt_validate(disk_buf)
 	testing.expect_value(t, err_mbr, Gpt_Problem.Invalid_Protective_Mbr)
 	disk_buf[510] ~= 0x01
 
@@ -233,18 +248,18 @@ corruption_detection_catches_header_array_and_mbr_faults :: proc(t: ^testing.T) 
 	testing.expect_value(t, err_ba, Gpt_Problem.Backup_Array_Crc_Mismatch)
 
 	// 6. Update Backup Header CRCs so Backup Array passes CRC but differs from Primary Array.
-	new_ba_crc := crc32_ieee(disk_buf[backup_arr_off : backup_arr_off + GPT_ARRAY_BYTES])
-	byte_order.write_u32_little_endian(disk_buf[backup_hdr_off : backup_hdr_off + GPT_SECTOR_SIZE], 88, new_ba_crc)
-	byte_order.write_u32_little_endian(disk_buf[backup_hdr_off : backup_hdr_off + GPT_SECTOR_SIZE], 16, 0)
-	new_bh_crc := crc32_ieee(disk_buf[backup_hdr_off : backup_hdr_off + int(GPT_HEADER_SIZE)])
-	byte_order.write_u32_little_endian(disk_buf[backup_hdr_off : backup_hdr_off + GPT_SECTOR_SIZE], 16, new_bh_crc)
+	new_ba_crc := crc32_ieee(disk_buf[backup_arr_off:backup_arr_off + GPT_ARRAY_BYTES])
+	byte_order.write_u32_little_endian(disk_buf[backup_hdr_off:backup_hdr_off + GPT_SECTOR_SIZE], 88, new_ba_crc)
+	byte_order.write_u32_little_endian(disk_buf[backup_hdr_off:backup_hdr_off + GPT_SECTOR_SIZE], 16, 0)
+	new_bh_crc := crc32_ieee(disk_buf[backup_hdr_off:backup_hdr_off + int(GPT_HEADER_SIZE)])
+	byte_order.write_u32_little_endian(disk_buf[backup_hdr_off:backup_hdr_off + GPT_SECTOR_SIZE], 16, new_bh_crc)
 	_, err_diff := gpt_validate(disk_buf)
 	testing.expect_value(t, err_diff, Gpt_Problem.Backup_Array_Content_Mismatch)
 }
 
 @(test)
 overlap_misalignment_and_undersized_disks_are_rejected :: proc(t: ^testing.T) {
-	specs := [2]Gpt_Partition_Spec{
+	specs := [2]Gpt_Partition_Spec {
 		{type_guid = GUID_EFI_SYSTEM, unique_guid = test_part_guid(1), sectors = 2048, name = "ESP"},
 		{type_guid = GUID_MODUS_STORE, unique_guid = test_part_guid(2), sectors = 0, name = "STORE"},
 	}
@@ -256,7 +271,7 @@ overlap_misalignment_and_undersized_disks_are_rejected :: proc(t: ^testing.T) {
 	testing.expect_value(t, small_err2, Gpt_Problem.Disk_Too_Small)
 
 	// Multiple flexible partitions refused.
-	two_flex := [2]Gpt_Partition_Spec{
+	two_flex := [2]Gpt_Partition_Spec {
 		{type_guid = GUID_EFI_SYSTEM, unique_guid = test_part_guid(1), sectors = 0, name = "A"},
 		{type_guid = GUID_MODUS_STORE, unique_guid = test_part_guid(2), sectors = 0, name = "B"},
 	}
@@ -270,7 +285,9 @@ overlap_misalignment_and_undersized_disks_are_rejected :: proc(t: ^testing.T) {
 
 	// Build a valid disk, then inject an overlapping partition with valid CRCs.
 	disk_buf := test_disk_buf_4m[:]
-	for i in 0 ..< len(disk_buf) do disk_buf[i] = 0
+
+	for i in 0..<len(disk_buf) do disk_buf[i] = 0
+
 	layout, plan_err := gpt_plan_layout(8192, test_disk_guid(), specs[:])
 	testing.expect_value(t, plan_err, Gpt_Problem.None)
 	testing.expect_value(t, gpt_write_tables(disk_buf, layout), Gpt_Problem.None)

@@ -37,10 +37,12 @@ uri_component_valid :: proc "contextless" (text: string) -> bool {
 		value := text[index]
 		if value == '%' {
 			if len(text) - index < 3 do return false
-			for offset in 1 ..= 2 {
+
+			for offset in 1..=2 {
 				digit := text[index + offset]
 				if !(digit >= '0' && digit <= '9' || digit >= 'a' && digit <= 'f' || digit >= 'A' && digit <= 'F') do return false
 			}
+
 			index += 2
 			continue
 		}
@@ -50,6 +52,7 @@ uri_component_valid :: proc "contextless" (text: string) -> bool {
 		case: return false
 		}
 	}
+
 	return true
 }
 
@@ -66,7 +69,7 @@ CODE_POINT_LAST :: 0x10FFFF
 // character_in_text says if a code point is a character of a text: no
 // control character, no surrogate, nothing above U+10FFFF.
 character_in_text :: proc "contextless" (character: rune) -> bool {
-	control := character < 0x20 || character >= 0x7F && character <= 0x9F
+	control   := character < 0x20 || character >= 0x7F && character <= 0x9F
 	surrogate := character >= 0xD800 && character <= 0xDFFF
 	return !control && !surrogate && character <= CODE_POINT_LAST
 }
@@ -151,6 +154,7 @@ invalid_sequence_find :: proc "contextless" (bytes: []u8) -> (place: int, found:
 		}
 		place += length
 	}
+
 	return 0, false
 }
 
@@ -174,7 +178,7 @@ text_valid_byte_by_byte :: proc "contextless" (bytes: []u8) -> bool {
 // byte order. A text with one of them can show as another text.
 character_hidden :: proc "contextless" (character: rune) -> bool {
 	switch character {
-	case 0x200B ..= 0x200F, 0x202A ..= 0x202E, 0x2066 ..= 0x2069, 0x2028, 0x2029, 0xFEFF:
+	case 0x200B..=0x200F, 0x202A..=0x202E, 0x2066..=0x2069, 0x2028, 0x2029, 0xFEFF:
 		return true
 	}
 	return false
@@ -186,7 +190,7 @@ character_hidden :: proc "contextless" (character: rune) -> bool {
 // the ideographic space and the space mark of Ogham.
 character_space :: proc "contextless" (character: rune) -> bool {
 	switch character {
-	case 0x20, 0xA0, 0x1680, 0x2000 ..= 0x200A, 0x202F, 0x205F, 0x3000:
+	case 0x20, 0xA0, 0x1680, 0x2000..=0x200A, 0x202F, 0x205F, 0x3000:
 		return true
 	}
 	return false
@@ -204,6 +208,7 @@ display_text_valid :: proc "contextless" (bytes: []u8) -> bool {
 		return false
 	}
 	seen := false
+
 	for place := 0; place < len(bytes); {
 		character, length, _ := character_decode(bytes, place)
 		if length == 0 || character_hidden(character) {
@@ -214,6 +219,7 @@ display_text_valid :: proc "contextless" (bytes: []u8) -> bool {
 		}
 		place += length
 	}
+
 	return seen
 }
 
@@ -223,6 +229,7 @@ display_text_valid :: proc "contextless" (bytes: []u8) -> bool {
 // A reader that draws uses the replacement glyph instead.
 invalid_sequences_replace :: proc "contextless" (bytes: []u8) {
 	place := 0
+
 	for place < len(bytes) {
 		_, length, valid := character_decode(bytes, place)
 		if !valid {
@@ -246,10 +253,12 @@ complete_characters :: proc "contextless" (bytes: []u8) -> int {
 		return 0
 	}
 	start := count - 1
+
 	for start > 0 && count - start < CHARACTER_BYTES_LIMIT && bytes[start] & 0xC0 == 0x80 {
 		start -= 1
 	}
-	lead := bytes[start]
+
+	lead   := bytes[start]
 	length := 1
 	switch {
 	case lead & 0xE0 == 0xC0:
@@ -277,6 +286,7 @@ identifier_valid :: proc "contextless" (bytes: []u8) -> bool {
 			return false
 		}
 	}
+
 	return len(bytes) > 0
 }
 
@@ -290,6 +300,7 @@ identifier_words_valid :: proc "contextless" (bytes: []u8) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -297,11 +308,13 @@ identifier_words_valid :: proc "contextless" (bytes: []u8) -> bool {
 // one cell for each character, and one for each invalid sequence.
 character_count :: proc "contextless" (bytes: []u8) -> int {
 	count, place := 0, 0
+
 	for place < len(bytes) {
 		_, length, _ := character_decode(bytes, place)
-		place += length
-		count += 1
+		place        += length
+		count        += 1
 	}
+
 	return count
 }
 

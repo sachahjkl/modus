@@ -30,7 +30,7 @@ Row_Part_Flag :: enum u8 {
 	From_Markdown, // The part comes from a documentation text.
 	Opens_A_Page, // A part of a link that opens a page: a press, or Enter with the focus, shows it.
 }
-Row_Part_Flags :: bit_set[Row_Part_Flag;u8]
+Row_Part_Flags :: bit_set[Row_Part_Flag; u8]
 
 // One run of text of the page. The text is in the file of the module, in
 // the resource of the link pages, or in built.
@@ -55,9 +55,9 @@ Link_Destination_Kind :: enum u8 {
 }
 
 Link_Destination :: struct {
-	kind:   Link_Destination_Kind,
-	index:  int, // Module, Export, Record: the module in the boot image. Link_Page: the page in the resource.
-	name:   string, // Export, Record: its name, in the module file.
+	kind:  Link_Destination_Kind,
+	index: int, // Module, Export, Record: the module in the boot image. Link_Page: the page in the resource.
+	name:  string, // Export, Record: its name, in the module file.
 }
 
 // One link of the page that opens: its target, where it goes, the text of
@@ -113,9 +113,9 @@ heading_rows: int // The rows of the text column that the heading takes.
 // takes: its lines at the heading size in the width of the text, never
 // cut, and a gap under them.
 heading_set :: proc "contextless" (text: string, color: graphics.Color) {
-	measure_table.interface_font = display.interface_font_of()
+	measure_table.interface_font     = display.interface_font_of()
 	page_heading, page_heading_color = text, color
-	height := interface.heading_height(&measure_table, text, TEXT_WIDTH) + graphics.GAP
+	height      := interface.heading_height(&measure_table, text, TEXT_WIDTH) + graphics.GAP
 	heading_rows = (height + CELL_HEIGHT - 1) / CELL_HEIGHT
 }
 
@@ -145,7 +145,7 @@ row_part_add :: proc "contextless" (part: Row_Part) -> bool {
 	}
 	row_parts[row_part_count] = part
 	row_part_count += 1
-	row_count += int(.Row_Start in part.flags)
+	row_count      += int(.Row_Start in part.flags)
 	return true
 }
 
@@ -162,6 +162,7 @@ put :: proc "contextless" (text: string, indent: int, color: graphics.Color) {
 	}
 	room := max(COLUMNS - indent, 1) * CELL_WIDTH
 	rest := text
+
 	for len(rest) > 0 {
 		line: string
 		line, rest = interface.text_wrap_line(nil, {}, rest, room)
@@ -231,7 +232,7 @@ Flow :: struct {
 	link_number:       i32, // Its number in page_links, or 0 when it does not open.
 	// The address of the last link, "(https://...)", which follows its
 	// label when the link ends.
-	pending_address:   string,
+	pending_address: string,
 }
 flow: Flow
 
@@ -248,7 +249,7 @@ measure :: proc "contextless" (font: interface.Font, text: string) -> int {
 put_markdown :: proc "contextless" (text: string, indent: int, color: graphics.Color) {
 	measure_table.interface_font = display.interface_font_of()
 	flow.base_indent, flow.color = indent * CELL_WIDTH, color
-	flow.left = flow.base_indent
+	flow.left  = flow.base_indent
 	flow.space = max(measure(interface.FONT_INTERFACE, " "), 2)
 	flow.space_before, flow.any_block, flow.lines, flow.mark_on_row = false, false, false, false
 	flow.piece_count = 0
@@ -268,7 +269,7 @@ markdown_block :: proc "contextless" (data: rawptr, text: string, block: markdow
 	flow.any_block = true
 	flow.space_before, flow.mark_on_row = false, false
 	flow.lines = block.kind == .Fenced || block.kind == .Example
-	indent := flow.base_indent + int(block.depth) * LIST_INDENT
+	indent    := flow.base_indent + int(block.depth) * LIST_INDENT
 	switch block.kind {
 	case .List_Item:
 		mark := "-"
@@ -277,11 +278,11 @@ markdown_block :: proc "contextless" (data: rawptr, text: string, block: markdow
 			mark = text[block.mark_start:min(block.mark_end + 1, len(text))]
 		}
 		row_part_add({text = mark, x = i32(indent), width = i32(len(mark) * CELL_WIDTH), color = graphics.colors.dim, flags = {.Row_Start, .From_Markdown}})
-		flow.left = indent + (len(mark) + 1) * CELL_WIDTH
-		flow.mark_on_row = true
+		flow.left         = indent + (len(mark) + 1) * CELL_WIDTH
+		flow.mark_on_row  = true
 		page_marks.items += 1
 	case .Paragraph, .Fenced, .Example:
-		flow.left = indent + (block.inside_item ? LIST_INDENT : 0)
+		flow.left = indent + (block.inside_item ?LIST_INDENT: 0)
 		page_marks.examples += int(flow.lines)
 	}
 	// A deep item keeps room for words.
@@ -303,15 +304,15 @@ markdown_span :: proc "contextless" (data: rawptr, text: string, span: markdown.
 	switch {
 	case .Code in span.styles:
 		// Code is a text that a reader copies: the font of the cells.
-		style.font = bold ? interface.FONT_BOLD : interface.Font{}
-		style.color = graphics.colors.text
+		style.font       = bold ?interface.FONT_BOLD: interface.Font {}
+		style.color      = graphics.colors.text
 		page_marks.code += 1
 	case bold:
 		style.font = interface.FONT_INTERFACE_BOLD
 	}
 	page_marks.bold += int(bold)
 	if .Italic in span.styles {
-		style.flags += {.Underlined}
+		style.flags       += {.Underlined}
 		page_marks.italic += 1
 	}
 	if .Link in span.styles {
@@ -321,13 +322,14 @@ markdown_span :: proc "contextless" (data: rawptr, text: string, span: markdown.
 		}
 		if flow.link_number != 0 {
 			style.flags += {.Opens_A_Page}
-			style.link = flow.link_number
+			style.link   = flow.link_number
 		}
 	} else {
 		link_address_place()
 		flow.link_target_start, flow.link_number = -1, 0
 	}
 	index := 0
+
 	for index < len(part) {
 		if is_space(part[index]) {
 			flow.space_before = true
@@ -335,9 +337,11 @@ markdown_span :: proc "contextless" (data: rawptr, text: string, span: markdown.
 			continue
 		}
 		end := index
+
 		for end < len(part) && !is_space(part[end]) {
 			end += 1
 		}
+
 		word_place(part[index:end], style)
 		index = end
 	}
@@ -352,20 +356,24 @@ is_space :: proc "contextless" (character: u8) -> bool {
 // one.
 code_line :: proc "contextless" (line: string) {
 	columns := max((TEXT_WIDTH - flow.left) / CELL_WIDTH, 1)
-	rest := line
+	rest    := line
+
 	for first := true; first || len(rest) > 0; first = false {
 		cut := len(rest)
 		if cut > columns {
 			cut = columns
+
 			for cut > 0 && rest[cut] != ' ' {
 				cut -= 1
 			}
+
 			if cut == 0 {
 				cut = columns // A word longer than the row.
 			}
 		}
 		row_part_add({text = rest[:cut], x = i32(flow.left), width = i32(cut * CELL_WIDTH), color = graphics.colors.text, flags = {.Row_Start, .Code_Block, .From_Markdown}})
 		rest = rest[cut:]
+
 		for len(rest) > 0 && len(rest) < len(line) && rest[0] == ' ' {
 			rest = rest[1:]
 		}
@@ -377,9 +385,10 @@ code_line :: proc "contextless" (line: string) {
 // bold word and the comma after it) moves to the next row with it. Only a
 // word that is longer than a row is cut.
 word_place :: proc "contextless" (word: string, style: Text_Style) {
-	rest := word
+	rest  := word
 	glued := !flow.space_before && flow.piece_count > 0
 	flow.space_before = false
+
 	for len(rest) > 0 {
 		if flow.piece_count == PIECE_CAPACITY {
 			row_flush(flow.piece_count)
@@ -388,16 +397,16 @@ word_place :: proc "contextless" (word: string, style: Text_Style) {
 		// A text in the interface font has a limit of bytes: a longer one
 		// is drawn in another font than the font that measured it.
 		head := rest[:min(len(rest), interface.INTERFACE_TEXT_LIMIT)]
-		x := flow.left
+		x    := flow.left
 		if flow.piece_count > 0 {
 			last := flow.pieces[flow.piece_count - 1]
-			x = last.x + last.width + (glued ? 0 : flow.space)
+			x     = last.x + last.width + (glued ?0: flow.space)
 		}
 		width := measure(style.font, head)
 		if x + width <= TEXT_WIDTH {
 			flow.pieces[flow.piece_count] = {text = head, style = style, x = x, width = width, glued = glued}
 			flow.piece_count += 1
-			rest = rest[len(head):]
+			rest  = rest[len(head):]
 			glued = true
 			continue
 		}
@@ -406,6 +415,7 @@ word_place :: proc "contextless" (word: string, style: Text_Style) {
 			unit := flow.piece_count
 			if glued {
 				unit -= 1
+
 				for unit > 0 && flow.pieces[unit].glued {
 					unit -= 1
 				}
@@ -427,7 +437,7 @@ word_place :: proc "contextless" (word: string, style: Text_Style) {
 		}
 		flow.pieces[flow.piece_count] = {text = fit, style = style, x = x, width = measure(style.font, fit), glued = glued}
 		flow.piece_count += 1
-		rest = rest[len(fit):]
+		rest  = rest[len(fit):]
 		glued = true
 		if len(rest) > 0 {
 			row_flush(flow.piece_count)
@@ -444,18 +454,20 @@ row_flush :: proc "contextless" (count: int) {
 	if count <= 0 {
 		return
 	}
-	x := flow.pieces[0].x
+	x     := flow.pieces[0].x
 	index := 0
+
 	for index < count {
 		piece := flow.pieces[index]
 		if index > 0 && !piece.glued {
 			x += flow.space
 		}
 		merged := piece.text
-		index += 1
+		index  += 1
+
 		for index < count {
 			next := flow.pieces[index]
-			gap := next.glued ? 0 : 1
+			gap  := next.glued ?0: 1
 			if !same_style(next.style, piece.style) || len(merged) + gap + len(next.text) > interface.INTERFACE_TEXT_LIMIT {
 				break
 			}
@@ -470,6 +482,7 @@ row_flush :: proc "contextless" (count: int) {
 			merged = string(raw_data(merged)[:len(merged) + gap + len(next.text)])
 			index += 1
 		}
+
 		width := measure(piece.style.font, merged)
 		flags := piece.style.flags
 		if !flow.mark_on_row {
@@ -477,7 +490,7 @@ row_flush :: proc "contextless" (count: int) {
 		}
 		flow.mark_on_row = true // The row has its start: the next parts are on it.
 		link := piece.style.link
-		if row_part_add({text = merged, x = i32(x), width = i32(width), color = piece.style.color, font = piece.style.font, flags = flags, link = link}) && link > 0 && int(link) <= page_link_count {
+		if row_part_add({ text = merged, x = i32(x), width = i32(width), color = piece.style.color, font = piece.style.font, flags = flags, link = link }) && link > 0 && int(link) <= page_link_count {
 			// The first part of a link gives its row, its place and its
 			// element name.
 			link_record := &page_links[link - 1]
@@ -490,14 +503,17 @@ row_flush :: proc "contextless" (count: int) {
 		}
 		x += width
 	}
+
 	flow.mark_on_row = false
 	kept := flow.piece_count - count
 	if kept > 0 {
 		shift := flow.pieces[count].x - flow.left
-		for place in 0 ..< kept {
-			flow.pieces[place] = flow.pieces[count + place]
+
+		for place in 0..<kept {
+			flow.pieces[place]    = flow.pieces[count + place]
 			flow.pieces[place].x -= shift
 		}
+
 		flow.pieces[0].glued = false
 	}
 	flow.piece_count = kept
@@ -509,7 +525,7 @@ link_begin :: proc "contextless" (text: string, span: markdown.Span) {
 	link_address_place()
 	flow.link_target_start, flow.link_number = span.target_start, 0
 	page_marks.links += 1
-	target := text[span.target_start:span.target_end]
+	target      := text[span.target_start:span.target_end]
 	destination := link_resolve(target)
 	switch destination.kind {
 	case .None:
@@ -542,15 +558,18 @@ link_label :: proc "contextless" (text: string, target_start: int) -> string {
 	if target_start < 2 || target_start > len(text) || text[target_start - 1] != '(' || text[target_start - 2] != ']' {
 		return ""
 	}
-	label_end := target_start - 2
+	label_end   := target_start - 2
 	label_start := label_end
+
 	for label_start > 0 && text[label_start - 1] != '[' {
 		label_start -= 1
 	}
+
 	writer := system.Writer {
 		buffer = built[built_count:],
 	}
-	for index in label_start ..< label_end {
+
+	for index in label_start..<label_end {
 		switch text[index] {
 		case '`', '*':
 		case '\n', '\r', '\t':
@@ -559,6 +578,7 @@ link_label :: proc "contextless" (text: string, target_start: int) -> string {
 			system.write_part(&writer, text[index:index + 1])
 		}
 	}
+
 	built_count += writer.count
 	return system.written(&writer)
 }
@@ -571,7 +591,7 @@ link_address_place :: proc "contextless" () {
 	}
 	address := flow.pending_address
 	flow.pending_address = ""
-	flow.space_before = true
+	flow.space_before    = true
 	word_place(address, {font = {}, color = graphics.colors.dim, flags = {.From_Markdown}})
 }
 
@@ -593,12 +613,14 @@ link_resolve :: proc "contextless" (target: string) -> Link_Destination {
 	case .Name:
 	}
 	name, export := target, ""
-	for place in 0 ..< len(target) {
+
+	for place in 0..<len(target) {
 		if target[place] == '.' {
 			name, export = target[:place], target[place + 1:]
 			break
 		}
 	}
+
 	if len(export) > 2 && export[len(export) - 2:] == "()" {
 		export = export[:len(export) - 2]
 	}
@@ -608,7 +630,8 @@ link_resolve :: proc "contextless" (target: string) -> Link_Destination {
 				return {kind = .Module, index = index}
 			}
 			head, _ := module.header(file)
-			for export_index in 1 ..< module.count(file, .Exports) {
+
+			for export_index in 1..<module.count(file, .Exports) {
 				function, ok := module.function(file, export_index)
 				if ok && export_index != head.entry_export && function.name_count != 0 && module.string_at(file, function.name_offset, function.name_count) == export {
 					return {kind = .Export, index = index, name = export}
@@ -620,20 +643,24 @@ link_resolve :: proc "contextless" (target: string) -> Link_Destination {
 	// record Module). The package of a declaration is no module name, so
 	// the module of the page comes first.
 	record := target
+
 	for place := len(target) - 1; place >= 0; place -= 1 {
 		if target[place] == '.' {
 			record = target[place + 1:]
 			break
 		}
 	}
+
 	if page_kind == .Module && record_described(selected, record) {
 		return {kind = .Record, index = selected, name = record}
 	}
-	for index in 0 ..< len(system.image_entries(image)) {
+
+	for index in 0..<len(system.image_entries(image)) {
 		if record_described(index, record) {
 			return {kind = .Record, index = index, name = record}
 		}
 	}
+
 	// A declaration that no module describes: its page, which the build
 	// took from the sources, under the target of the link.
 	if index, found := manual_pages.find(link_pages, target); found {
@@ -653,24 +680,27 @@ record_described :: proc "contextless" (index: int, name: string) -> bool {
 	if file == nil {
 		return false
 	}
-	for record_index in 1 ..< module.count(file, .Records) {
+
+	for record_index in 1..<module.count(file, .Records) {
 		if described, ok := module.record_type(file, record_index); ok && module.string_at(file, described.name_offset, described.name_count) == name {
 			return true
 		}
 	}
+
 	return false
 }
 
 // link_at_place gives the number of the link that opens a page at a place
 // of the window, or 0.
 link_at_place :: proc "contextless" (x, y: int) -> int {
-	left := last_boxes.text_column.x > 0 ? last_boxes.text_column.x : LIST_WIDTH + MARGIN
-	top := rows_top()
+	left := last_boxes.text_column.x > 0 ?last_boxes.text_column.x: LIST_WIDTH + MARGIN
+	top  := rows_top()
 	if y < top || y >= top + view_rows() * CELL_HEIGHT {
 		return 0
 	}
 	wanted := first_line + (y - top) / CELL_HEIGHT
-	row := -1
+	row    := -1
+
 	for &part in row_parts[:row_part_count] {
 		row += int(.Row_Start in part.flags)
 		if row > wanted {
@@ -680,6 +710,7 @@ link_at_place :: proc "contextless" (x, y: int) -> int {
 			return int(part.link)
 		}
 	}
+
 	return 0
 }
 
@@ -693,7 +724,7 @@ link_open :: proc "contextless" (number: int) {
 	// are bytes of a module file, of the resource or of built; the log
 	// line is written before the page changes.
 	link := page_links[number - 1]
-	system.log_fact(.Info, Link_Opened{}, link.label, link.target)
+	system.log_fact(.Info, Link_Opened {}, link.label, link.target)
 	navigation_leave()
 	destination_show(link.destination)
 }
@@ -706,8 +737,8 @@ destination_show :: proc "contextless" (destination: Link_Destination) {
 	case .Module, .Export, .Record:
 		// The bytes of the name are in the boot image or in the resource:
 		// they stay when the page changes.
-		wanted_export = destination.kind == .Export ? destination.name : ""
-		wanted_record = destination.kind == .Record ? destination.name : ""
+		wanted_export = destination.kind == .Export ?destination.name: ""
+		wanted_record = destination.kind == .Record ?destination.name: ""
 		select(destination.index)
 		wanted_export, wanted_record = "", ""
 		if wanted_row >= 0 {
@@ -724,24 +755,26 @@ destination_show :: proc "contextless" (destination: Link_Destination) {
 // or to the one before, and scrolls the page so that the view shows it.
 link_focus_move :: proc "contextless" (backward: bool) {
 	first_in_view := page_link_count
-	for index in 0 ..< page_link_count {
+
+	for index in 0..<page_link_count {
 		if page_links[index].first_row >= first_line {
 			first_in_view = index
 			break
 		}
 	}
+
 	next := manual_navigation.focus_step(page_link_count, focused_link - 1, first_in_view, backward)
 	if next < 0 {
 		focused_link = 0
-		system.log_fact(.Info, No_Link_That_Opens{})
+		system.log_fact(.Info, No_Link_That_Opens {})
 		return
 	}
 	focused_link = next + 1
-	link := &page_links[next]
+	link        := &page_links[next]
 	if link.first_row >= 0 && (link.first_row < first_line || link.first_row >= first_line + view_rows()) {
 		first_line = clamp(link.first_row - view_rows() / 3, 0, max(rows() - view_rows(), 0))
 	}
-	system.log_fact(.Info, Link_Focused{}, link.label, link.target)
+	system.log_fact(.Info, Link_Focused {}, link.label, link.target)
 }
 
 // The link pages: the object `manual/pages` mapped read-only from the storage
@@ -756,32 +789,32 @@ link_pages: manual_pages.Pages
 // format, and writes the result on the log.
 link_pages_open :: proc "contextless" (ctx: ^system.Context) {
 	store_client := storage.open(ctx) or {
-		system.log_fact(.Info, No_Link_Pages{})
+		system.log_fact(.Info, No_Link_Pages {})
 		return
 	}
 	defer storage.close(&store_client)
 	mapped, answer, map_status, _ := storage.map_object(&store_client, "manual/pages")
 	if map_status != .Ok {
 		if answer.result == .Damaged {
-			system.log_fact(.Warning, Link_Pages_Hash_Wrong{})
+			system.log_fact(.Warning, Link_Pages_Hash_Wrong {})
 		} else {
-			system.log_fact(.Info, No_Link_Pages{})
+			system.log_fact(.Info, No_Link_Pages {})
 		}
 		return
 	}
 	if blake3.hash(mapped.bytes) != mapped.hash {
 		storage.mapped_object_close(&mapped)
-		system.log_fact(.Warning, Link_Pages_Hash_Wrong{})
+		system.log_fact(.Warning, Link_Pages_Hash_Wrong {})
 		return
 	}
 	pages := manual_pages.validate(mapped.bytes) or problem {
 		storage.mapped_object_close(&mapped)
-		system.log_fact(.Warning, Link_Pages_Refused{rule = u64(problem)})
+		system.log_fact(.Warning, Link_Pages_Refused {rule = u64(problem)})
 		return
 	}
 	link_pages_mapped = mapped
-	link_pages = pages
-	system.log_fact(.Info, Link_Pages_Read{pages = u64(pages.count)})
+	link_pages        = pages
+	system.log_fact(.Info, Link_Pages_Read {pages = u64(pages.count)})
 }
 
 // link_page_build writes a link page: its title as its heading, where it
@@ -798,7 +831,8 @@ link_page_build :: proc "contextless" (index: int) {
 		source = "docs/glossary"
 	case .Guide:
 		source = target
-		for place in 0 ..< len(target) {
+
+		for place in 0..<len(target) {
 			if target[place] == '#' {
 				source = target[:place]
 				break
@@ -821,8 +855,9 @@ link_page_build :: proc "contextless" (index: int) {
 // window shows, and writes the result on the log. The entry runs it on the
 // page of the manual itself, whose comments use each of these marks.
 markdown_check :: proc "contextless" () {
-	widest := 0
+	widest     := 0
 	marks_left := 0
+
 	for &part in row_parts[:row_part_count] {
 		if .From_Markdown not_in part.flags {
 			continue
@@ -831,16 +866,18 @@ markdown_check :: proc "contextless" () {
 		if part.font.kind != .Interface {
 			continue // Code keeps its signs.
 		}
+
 		for character, place in part.text {
 			if character == '`' || character == '*' && place + 1 < len(part.text) && part.text[place + 1] == '*' {
 				marks_left += 1
 			}
 		}
 	}
+
 	marks := page_marks
 	if marks.bold > 0 && marks.italic > 0 && marks.code > 0 && marks.items > 0 && marks.links_that_open > 0 && marks_left == 0 && widest <= TEXT_WIDTH {
-		system.log_fact(.Info, Markdown_Check_Passed{})
+		system.log_fact(.Info, Markdown_Check_Passed {})
 		return
 	}
-	system.log_fact(.Info, Markdown_Check_Failed{bold = u64(marks.bold), italics = u64(marks.italic), code = u64(marks.code), list_items = u64(marks.items), links_that_open = u64(marks.links_that_open), links = u64(marks.links), marks_left = u64(marks_left), widest = u64(widest), text_width = u64(TEXT_WIDTH)})
+	system.log_fact(.Info, Markdown_Check_Failed {bold = u64(marks.bold), italics = u64(marks.italic), code = u64(marks.code), list_items = u64(marks.items), links_that_open = u64(marks.links_that_open), links = u64(marks.links), marks_left = u64(marks_left), widest = u64(widest), text_width = u64(TEXT_WIDTH)})
 }

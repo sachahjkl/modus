@@ -40,7 +40,7 @@ put32 :: proc(bytes: ^Bytes, value: int) {
 
 @(private = "file")
 set16 :: proc(bytes: ^Bytes, at, value: int) {
-	bytes.data[at] = u8(value >> 8)
+	bytes.data[at]     = u8(value >> 8)
 	bytes.data[at + 1] = u8(value)
 }
 
@@ -50,9 +50,11 @@ coverage_bytes :: proc(arena: ^memory.Arena, glyphs: []int) -> []u8 {
 	bytes := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	put16(&bytes, 1)
 	put16(&bytes, len(glyphs))
+
 	for glyph in glyphs {
 		put16(&bytes, glyph)
 	}
+
 	return collections.to_slice(&bytes)
 }
 
@@ -68,10 +70,11 @@ Part :: struct {
 with_parts :: proc(arena: ^memory.Arena, head: []u8, parts: []Part, wide := false) -> []u8 {
 	bytes := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	append_bytes(&bytes, head)
+
 	for part in parts {
 		offset := bytes.count
 		if wide {
-			bytes.data[part.at] = u8(offset >> 24)
+			bytes.data[part.at]     = u8(offset >> 24)
 			bytes.data[part.at + 1] = u8(offset >> 16)
 			bytes.data[part.at + 2] = u8(offset >> 8)
 			bytes.data[part.at + 3] = u8(offset)
@@ -80,6 +83,7 @@ with_parts :: proc(arena: ^memory.Arena, head: []u8, parts: []Part, wide := fals
 		}
 		append_bytes(&bytes, part.data)
 	}
+
 	return collections.to_slice(&bytes)
 }
 
@@ -90,10 +94,12 @@ lookup_bytes :: proc(arena: ^memory.Arena, type, flag: int, subtables: [][]u8) -
 	put16(&head, flag)
 	put16(&head, len(subtables))
 	parts := collections.array_make(Part, 0, memory.arena_allocator(arena))
+
 	for subtable in subtables {
-		_ = collections.append(&parts, Part{head.count, subtable})
+		_ = collections.append(&parts, Part {head.count, subtable})
 		put16(&head, 0)
 	}
+
 	return with_parts(arena, collections.to_slice(&head), collections.to_slice(&parts))
 }
 
@@ -123,54 +129,62 @@ gsub_bytes :: proc(arena: ^memory.Arena, lookups: [][]u8, feature_lookups: []int
 	put16(&feature_list, 8)
 	put16(&feature_list, 0)
 	put16(&feature_list, len(feature_lookups))
+
 	for index in feature_lookups {
 		put16(&feature_list, index)
 	}
+
 	lookup_head := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	put16(&lookup_head, len(lookups))
 	parts := collections.array_make(Part, 0, memory.arena_allocator(arena))
+
 	for lookup in lookups {
-		_ = collections.append(&parts, Part{lookup_head.count, lookup})
+		_ = collections.append(&parts, Part {lookup_head.count, lookup})
 		put16(&lookup_head, 0)
 	}
+
 	lookup_list := with_parts(arena, collections.to_slice(&lookup_head), collections.to_slice(&parts))
-	head := collections.array_make(u8, 0, memory.arena_allocator(arena))
+	head        := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	put16(&head, 1)
 	put16(&head, 0)
 	put16(&head, 0)
 	put16(&head, 0)
 	put16(&head, 0)
-	top_parts := [3]Part{{4, collections.to_slice(&script_list)}, {6, collections.to_slice(&feature_list)}, {8, lookup_list}}
+	top_parts := [3]Part {{4, collections.to_slice(&script_list)}, {6, collections.to_slice(&feature_list)}, {8, lookup_list}}
 	return with_parts(arena, collections.to_slice(&head), top_parts[:])
 }
 
 @(private = "file")
-TEST :: Feature_Tag{'t', 'e', 's', 't'}
+TEST :: Feature_Tag {'t', 'e', 's', 't'}
 
 // engine_run shapes glyphs with a table GSUB of the test.
 @(private = "file")
 engine_run :: proc(gsub: []u8, glyphs: []int, limit := LAYOUT_WORK_FLOOR) -> (buffer: Engine_Buffer, problem: Font_Problem) {
-	budget := Layout_Budget{limit = limit}
+	budget := Layout_Budget {limit = limit}
 	font: Font_File
-	font.bytes = gsub
-	font.gsub = {offset = 0, length = len(gsub)}
+	font.bytes       = gsub
+	font.gsub        = {offset = 0, length = len(gsub)}
 	font.glyph_count = 100
-	buffer.count = len(glyphs)
+	buffer.count     = len(glyphs)
+
 	for glyph, index in glyphs {
 		buffer.glyphs[index] = {glyph = u16(glyph), place = u8(index), mask = 1}
 	}
+
 	engine_buffer_prepare(&font, &buffer)
-	features := [1]Engine_Feature{{TEST, 1}}
-	problem = engine_stage(&font, .Substitution, {'D', 'F', 'L', 'T'}, features[:], &buffer, &budget)
+	features := [1]Engine_Feature {{TEST, 1}}
+	problem   = engine_stage(&font, .Substitution, {'D', 'F', 'L', 'T'}, features[:], &buffer, &budget)
 	return buffer, problem
 }
 
 @(private = "file")
 glyphs_of :: proc(arena: ^memory.Arena, buffer: ^Engine_Buffer) -> []int {
 	out, _ := memory.arena_allocate_slice(arena, int, buffer.count)
+
 	for glyph, index in buffer.glyphs[:buffer.count] {
 		out[index] = int(glyph.glyph)
 	}
+
 	return out
 }
 
@@ -179,11 +193,13 @@ same :: proc(a, b: []int) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
+
 	for value, index in a {
 		if b[index] != value {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -194,10 +210,12 @@ single_bytes :: proc(arena: ^memory.Arena, from, to: []int) -> []u8 {
 	put16(&head, 2)
 	put16(&head, 0)
 	put16(&head, len(to))
+
 	for glyph in to {
 		put16(&head, glyph)
 	}
-	parts := [1]Part{{2, coverage_bytes(arena, from)}}
+
+	parts := [1]Part {{2, coverage_bytes(arena, from)}}
 	return with_parts(arena, collections.to_slice(&head), parts[:])
 }
 
@@ -206,16 +224,18 @@ single_bytes :: proc(arena: ^memory.Arena, from, to: []int) -> []u8 {
 multiple_bytes :: proc(arena: ^memory.Arena, from: int, sequence: []int) -> []u8 {
 	sequence_bytes := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	put16(&sequence_bytes, len(sequence))
+
 	for glyph in sequence {
 		put16(&sequence_bytes, glyph)
 	}
+
 	head := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	put16(&head, 1)
 	put16(&head, 0)
 	put16(&head, 1)
 	put16(&head, 0)
-	one := [1]int{from}
-	parts := [2]Part{{2, coverage_bytes(arena, one[:])}, {6, collections.to_slice(&sequence_bytes)}}
+	one   := [1]int {from}
+	parts := [2]Part {{2, coverage_bytes(arena, one[:])}, {6, collections.to_slice(&sequence_bytes)}}
 	return with_parts(arena, collections.to_slice(&head), parts[:])
 }
 
@@ -228,15 +248,18 @@ context_format_3 :: proc(arena: ^memory.Arena, inputs: []int, records: [][2]int)
 	put16(&head, len(inputs))
 	put16(&head, len(records))
 	parts := collections.array_make(Part, 0, memory.arena_allocator(arena))
+
 	for input in inputs {
-		one := [1]int{input}
-		_ = collections.append(&parts, Part{head.count, coverage_bytes(arena, one[:])})
+		one := [1]int {input}
+		_    = collections.append(&parts, Part {head.count, coverage_bytes(arena, one[:])})
 		put16(&head, 0)
 	}
+
 	for record in records {
 		put16(&head, record[0])
 		put16(&head, record[1])
 	}
+
 	return with_parts(arena, collections.to_slice(&head), collections.to_slice(&parts))
 }
 
@@ -246,19 +269,24 @@ chain_format_3 :: proc(arena: ^memory.Arena, backtrack, inputs, lookahead: []int
 	head := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	put16(&head, 3)
 	parts := collections.array_make(Part, 0, memory.arena_allocator(arena))
-	for group in ([3][]int{backtrack, inputs, lookahead}) {
+
+	for group in ([3][]int { backtrack, inputs, lookahead }) {
 		put16(&head, len(group))
+
 		for glyph in group {
-			one := [1]int{glyph}
-			_ = collections.append(&parts, Part{head.count, coverage_bytes(arena, one[:])})
+			one := [1]int {glyph}
+			_    = collections.append(&parts, Part {head.count, coverage_bytes(arena, one[:])})
 			put16(&head, 0)
 		}
 	}
+
 	put16(&head, len(records))
+
 	for record in records {
 		put16(&head, record[0])
 		put16(&head, record[1])
 	}
+
 	return with_parts(arena, collections.to_slice(&head), collections.to_slice(&parts))
 }
 
@@ -271,28 +299,28 @@ the_engine_applies_each_lookup :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	g5 := [1]int{5}
-	g9 := [1]int{9}
-	g4 := [1]int{4}
-	g6 := [1]int{6}
-	g1 := [1]int{1}
-	f0 := [1]int{0}
-	to_9_sub := [1][]u8{single_bytes(&arena, g5[:], g9[:])}
-	to_9 := lookup_bytes(&arena, 1, 0, to_9_sub[:])
+	g5       := [1]int {5}
+	g9       := [1]int {9}
+	g4       := [1]int {4}
+	g6       := [1]int {6}
+	g1       := [1]int {1}
+	f0       := [1]int {0}
+	to_9_sub := [1][]u8 {single_bytes(&arena, g5[:], g9[:])}
+	to_9     := lookup_bytes(&arena, 1, 0, to_9_sub[:])
 
 	// Single.
-	lookups_single := [1][]u8{to_9}
-	in_456 := [3]int{4, 5, 6}
-	exp_496 := [3]int{4, 9, 6}
+	lookups_single := [1][]u8 {to_9}
+	in_456         := [3]int {4, 5, 6}
+	exp_496        := [3]int {4, 9, 6}
 	buffer, problem := engine_run(gsub_bytes(&arena, lookups_single[:], f0[:]), in_456[:])
 	testing.expect(t, problem == .None && same(glyphs_of(&arena, &buffer), exp_496[:]))
 
 	// Multiple: 5 becomes 7 8, and the places stay those of 5.
-	seq_78 := [2]int{7, 8}
-	mult_sub := [1][]u8{multiple_bytes(&arena, 5, seq_78[:])}
-	lookups_mult := [1][]u8{lookup_bytes(&arena, 2, 0, mult_sub[:])}
-	exp_4786 := [4]int{4, 7, 8, 6}
-	buffer, _ = engine_run(gsub_bytes(&arena, lookups_mult[:], f0[:]), in_456[:])
+	seq_78       := [2]int {7, 8}
+	mult_sub     := [1][]u8 {multiple_bytes(&arena, 5, seq_78[:])}
+	lookups_mult := [1][]u8 {lookup_bytes(&arena, 2, 0, mult_sub[:])}
+	exp_4786     := [4]int {4, 7, 8, 6}
+	buffer, _     = engine_run(gsub_bytes(&arena, lookups_mult[:], f0[:]), in_456[:])
 	testing.expect(t, same(glyphs_of(&arena, &buffer), exp_4786[:]) && buffer.glyphs[2].place == 1)
 
 	// Ligature: 1 2 3 becomes 50.
@@ -304,41 +332,41 @@ the_engine_applies_each_lookup :: proc(t: ^testing.T) {
 	set_head := collections.array_make(u8, 0, memory.arena_allocator(&arena))
 	put16(&set_head, 1)
 	put16(&set_head, 0)
-	set_parts := [1]Part{{2, collections.to_slice(&ligature)}}
-	set := with_parts(&arena, collections.to_slice(&set_head), set_parts[:])
+	set_parts := [1]Part {{2, collections.to_slice(&ligature)}}
+	set       := with_parts(&arena, collections.to_slice(&set_head), set_parts[:])
 	ligature_head := collections.array_make(u8, 0, memory.arena_allocator(&arena))
 	put16(&ligature_head, 1)
 	put16(&ligature_head, 0)
 	put16(&ligature_head, 1)
 	put16(&ligature_head, 0)
-	lig_parts := [2]Part{{2, coverage_bytes(&arena, g1[:])}, {6, set}}
+	lig_parts         := [2]Part {{2, coverage_bytes(&arena, g1[:])}, {6, set}}
 	ligature_subtable := with_parts(&arena, collections.to_slice(&ligature_head), lig_parts[:])
-	lig_subs := [1][]u8{ligature_subtable}
-	lookups_lig := [1][]u8{lookup_bytes(&arena, 4, 0, lig_subs[:])}
-	in_1234 := [4]int{1, 2, 3, 4}
-	exp_50_4 := [2]int{50, 4}
-	buffer, _ = engine_run(gsub_bytes(&arena, lookups_lig[:], f0[:]), in_1234[:])
+	lig_subs    := [1][]u8 {ligature_subtable}
+	lookups_lig := [1][]u8 {lookup_bytes(&arena, 4, 0, lig_subs[:])}
+	in_1234     := [4]int {1, 2, 3, 4}
+	exp_50_4    := [2]int {50, 4}
+	buffer, _    = engine_run(gsub_bytes(&arena, lookups_lig[:], f0[:]), in_1234[:])
 	testing.expect(t, same(glyphs_of(&arena, &buffer), exp_50_4[:]))
 
 	// Contextual, format 3: in 4 5, the 5 becomes 9 by the lookup 1.
-	in_45 := [2]int{4, 5}
-	rec_1_1 := [1][2]int{{1, 1}}
-	ctx3_subs := [1][]u8{context_format_3(&arena, in_45[:], rec_1_1[:])}
+	in_45     := [2]int {4, 5}
+	rec_1_1   := [1][2]int {{1, 1}}
+	ctx3_subs := [1][]u8 {context_format_3(&arena, in_45[:], rec_1_1[:])}
 	context_lookup := lookup_bytes(&arena, 5, 0, ctx3_subs[:])
-	lookups_ctx3 := [2][]u8{context_lookup, to_9}
-	in_455 := [3]int{4, 5, 5}
-	exp_495 := [3]int{4, 9, 5}
-	buffer, _ = engine_run(gsub_bytes(&arena, lookups_ctx3[:], f0[:]), in_455[:])
+	lookups_ctx3   := [2][]u8 {context_lookup, to_9}
+	in_455         := [3]int {4, 5, 5}
+	exp_495        := [3]int {4, 9, 5}
+	buffer, _       = engine_run(gsub_bytes(&arena, lookups_ctx3[:], f0[:]), in_455[:])
 	testing.expect(t, same(glyphs_of(&arena, &buffer), exp_495[:]), "contextual 3")
 
 	// Chaining, format 3: 5 after 4 and before 6.
-	rec_0_1 := [1][2]int{{0, 1}}
-	ch3_subs := [1][]u8{chain_format_3(&arena, g4[:], g5[:], g6[:], rec_0_1[:])}
+	rec_0_1      := [1][2]int {{0, 1}}
+	ch3_subs     := [1][]u8 {chain_format_3(&arena, g4[:], g5[:], g6[:], rec_0_1[:])}
 	chain_lookup := lookup_bytes(&arena, 6, 0, ch3_subs[:])
-	lookups_ch3 := [2][]u8{chain_lookup, to_9}
-	in_45657 := [5]int{4, 5, 6, 5, 7}
-	exp_49657 := [5]int{4, 9, 6, 5, 7}
-	buffer, _ = engine_run(gsub_bytes(&arena, lookups_ch3[:], f0[:]), in_45657[:])
+	lookups_ch3  := [2][]u8 {chain_lookup, to_9}
+	in_45657     := [5]int {4, 5, 6, 5, 7}
+	exp_49657    := [5]int {4, 9, 6, 5, 7}
+	buffer, _     = engine_run(gsub_bytes(&arena, lookups_ch3[:], f0[:]), in_45657[:])
 	testing.expect(t, same(glyphs_of(&arena, &buffer), exp_49657[:]), "chaining 3")
 
 	// Chaining, format 1: glyphs.
@@ -354,20 +382,20 @@ the_engine_applies_each_lookup :: proc(t: ^testing.T) {
 	rule_set_head := collections.array_make(u8, 0, memory.arena_allocator(&arena))
 	put16(&rule_set_head, 1)
 	put16(&rule_set_head, 0)
-	rs_parts := [1]Part{{2, collections.to_slice(&rule)}}
-	rule_set := with_parts(&arena, collections.to_slice(&rule_set_head), rs_parts[:])
+	rs_parts     := [1]Part {{2, collections.to_slice(&rule)}}
+	rule_set     := with_parts(&arena, collections.to_slice(&rule_set_head), rs_parts[:])
 	chain_1_head := collections.array_make(u8, 0, memory.arena_allocator(&arena))
 	put16(&chain_1_head, 1)
 	put16(&chain_1_head, 0)
 	put16(&chain_1_head, 1)
 	put16(&chain_1_head, 0)
-	ch1_parts := [2]Part{{2, coverage_bytes(&arena, g5[:])}, {6, rule_set}}
-	chain_1 := with_parts(&arena, collections.to_slice(&chain_1_head), ch1_parts[:])
-	ch1_subs := [1][]u8{chain_1}
-	lookups_ch1 := [2][]u8{lookup_bytes(&arena, 6, 0, ch1_subs[:]), to_9}
-	in_4565 := [4]int{4, 5, 6, 5}
-	exp_4965 := [4]int{4, 9, 6, 5}
-	buffer, _ = engine_run(gsub_bytes(&arena, lookups_ch1[:], f0[:]), in_4565[:])
+	ch1_parts   := [2]Part {{2, coverage_bytes(&arena, g5[:])}, {6, rule_set}}
+	chain_1     := with_parts(&arena, collections.to_slice(&chain_1_head), ch1_parts[:])
+	ch1_subs    := [1][]u8 {chain_1}
+	lookups_ch1 := [2][]u8 {lookup_bytes(&arena, 6, 0, ch1_subs[:]), to_9}
+	in_4565     := [4]int {4, 5, 6, 5}
+	exp_4965    := [4]int {4, 9, 6, 5}
+	buffer, _    = engine_run(gsub_bytes(&arena, lookups_ch1[:], f0[:]), in_4565[:])
 	testing.expect(t, same(glyphs_of(&arena, &buffer), exp_4965[:]), "chaining 1")
 
 	// Contextual, format 2: classes; the class of 5 is 1, of 4 is 2.
@@ -386,8 +414,8 @@ the_engine_applies_each_lookup :: proc(t: ^testing.T) {
 	class_set_head := collections.array_make(u8, 0, memory.arena_allocator(&arena))
 	put16(&class_set_head, 1)
 	put16(&class_set_head, 0)
-	cs_parts := [1]Part{{2, collections.to_slice(&class_rule)}}
-	class_set := with_parts(&arena, collections.to_slice(&class_set_head), cs_parts[:])
+	cs_parts       := [1]Part {{2, collections.to_slice(&class_rule)}}
+	class_set      := with_parts(&arena, collections.to_slice(&class_set_head), cs_parts[:])
 	context_2_head := collections.array_make(u8, 0, memory.arena_allocator(&arena))
 	put16(&context_2_head, 2)
 	put16(&context_2_head, 0)
@@ -396,12 +424,12 @@ the_engine_applies_each_lookup :: proc(t: ^testing.T) {
 	put16(&context_2_head, 0)
 	put16(&context_2_head, 0)
 	put16(&context_2_head, 0)
-	ctx2_parts := [3]Part{{2, coverage_bytes(&arena, g4[:])}, {4, collections.to_slice(&classes)}, {12, class_set}}
-	context_2 := with_parts(&arena, collections.to_slice(&context_2_head), ctx2_parts[:])
-	ctx2_subs := [1][]u8{context_2}
-	lookups_ctx2 := [2][]u8{lookup_bytes(&arena, 5, 0, ctx2_subs[:]), to_9}
-	exp_49 := [2]int{4, 9}
-	buffer, _ = engine_run(gsub_bytes(&arena, lookups_ctx2[:], f0[:]), in_45[:])
+	ctx2_parts   := [3]Part {{2, coverage_bytes(&arena, g4[:])}, {4, collections.to_slice(&classes)}, {12, class_set}}
+	context_2    := with_parts(&arena, collections.to_slice(&context_2_head), ctx2_parts[:])
+	ctx2_subs    := [1][]u8 {context_2}
+	lookups_ctx2 := [2][]u8 {lookup_bytes(&arena, 5, 0, ctx2_subs[:]), to_9}
+	exp_49       := [2]int {4, 9}
+	buffer, _     = engine_run(gsub_bytes(&arena, lookups_ctx2[:], f0[:]), in_45[:])
 	testing.expect(t, same(glyphs_of(&arena, &buffer), exp_49[:]), "contextual 2")
 
 	// The class of the first glyph at the count of the class sets: no set,
@@ -413,10 +441,10 @@ the_engine_applies_each_lookup :: proc(t: ^testing.T) {
 	put16(&short_head, 2) // class sets 0 and 1: the class 2 of glyph 4 is at the count
 	put16(&short_head, 0)
 	put16(&short_head, 0)
-	short_parts := [2]Part{{2, coverage_bytes(&arena, g4[:])}, {4, collections.to_slice(&classes)}}
-	short := with_parts(&arena, collections.to_slice(&short_head), short_parts[:])
-	short_subs := [1][]u8{short}
-	lookups_short := [2][]u8{lookup_bytes(&arena, 5, 0, short_subs[:]), to_9}
+	short_parts   := [2]Part {{2, coverage_bytes(&arena, g4[:])}, {4, collections.to_slice(&classes)}}
+	short         := with_parts(&arena, collections.to_slice(&short_head), short_parts[:])
+	short_subs    := [1][]u8 {short}
+	lookups_short := [2][]u8 {lookup_bytes(&arena, 5, 0, short_subs[:]), to_9}
 	buffer, problem = engine_run(gsub_bytes(&arena, lookups_short[:], f0[:]), in_45[:])
 	testing.expect(t, problem == .None && same(glyphs_of(&arena, &buffer), in_45[:]), "a class at the count of the sets")
 
@@ -429,13 +457,13 @@ the_engine_applies_each_lookup :: proc(t: ^testing.T) {
 	put16(&reverse_head, 0) // lookahead coverage
 	put16(&reverse_head, 1)
 	put16(&reverse_head, 9)
-	rev_parts := [2]Part{{2, coverage_bytes(&arena, g5[:])}, {8, coverage_bytes(&arena, g6[:])}}
-	reverse := with_parts(&arena, collections.to_slice(&reverse_head), rev_parts[:])
-	rev_subs := [1][]u8{reverse}
-	lookups_rev := [1][]u8{lookup_bytes(&arena, 8, 0, rev_subs[:])}
-	in_565 := [3]int{5, 6, 5}
-	exp_965 := [3]int{9, 6, 5}
-	buffer, _ = engine_run(gsub_bytes(&arena, lookups_rev[:], f0[:]), in_565[:])
+	rev_parts   := [2]Part {{2, coverage_bytes(&arena, g5[:])}, {8, coverage_bytes(&arena, g6[:])}}
+	reverse     := with_parts(&arena, collections.to_slice(&reverse_head), rev_parts[:])
+	rev_subs    := [1][]u8 {reverse}
+	lookups_rev := [1][]u8 {lookup_bytes(&arena, 8, 0, rev_subs[:])}
+	in_565      := [3]int {5, 6, 5}
+	exp_965     := [3]int {9, 6, 5}
+	buffer, _    = engine_run(gsub_bytes(&arena, lookups_rev[:], f0[:]), in_565[:])
 	testing.expect(t, same(glyphs_of(&arena, &buffer), exp_965[:]), "reverse chaining")
 }
 
@@ -449,52 +477,56 @@ the_engine_meets_its_bounds :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	g5 := [1]int{5}
-	g9 := [1]int{9}
-	f0 := [1]int{0}
-	f01 := [2]int{0, 1}
-	rec_0_0 := [1][2]int{{0, 0}}
-	rec_0_1 := [1][2]int{{0, 1}}
-	self_subs := [1][]u8{context_format_3(&arena, g5[:], rec_0_0[:])}
-	itself := lookup_bytes(&arena, 5, 0, self_subs[:])
-	lookups_self := [1][]u8{itself}
-	in_555 := [3]int{5, 5, 5}
+	g5        := [1]int {5}
+	g9        := [1]int {9}
+	f0        := [1]int {0}
+	f01       := [2]int {0, 1}
+	rec_0_0   := [1][2]int {{0, 0}}
+	rec_0_1   := [1][2]int {{0, 1}}
+	self_subs := [1][]u8 {context_format_3(&arena, g5[:], rec_0_0[:])}
+	itself    := lookup_bytes(&arena, 5, 0, self_subs[:])
+	lookups_self := [1][]u8 {itself}
+	in_555       := [3]int {5, 5, 5}
 	buffer, problem := engine_run(gsub_bytes(&arena, lookups_self[:], f0[:]), in_555[:])
 	testing.expect(t, problem == .None && same(glyphs_of(&arena, &buffer), in_555[:]))
 
-	first_subs := [1][]u8{chain_format_3(&arena, nil, g5[:], nil, rec_0_1[:])}
-	first := lookup_bytes(&arena, 6, 0, first_subs[:])
-	second_subs := [1][]u8{context_format_3(&arena, g5[:], rec_0_0[:])}
-	second := lookup_bytes(&arena, 5, 0, second_subs[:])
-	lookups_pair := [2][]u8{first, second}
-	in_55 := [2]int{5, 5}
+	first_subs   := [1][]u8 {chain_format_3(&arena, nil, g5[:], nil, rec_0_1[:])}
+	first        := lookup_bytes(&arena, 6, 0, first_subs[:])
+	second_subs  := [1][]u8 {context_format_3(&arena, g5[:], rec_0_0[:])}
+	second       := lookup_bytes(&arena, 5, 0, second_subs[:])
+	lookups_pair := [2][]u8 {first, second}
+	in_55        := [2]int {5, 5}
 	buffer, problem = engine_run(gsub_bytes(&arena, lookups_pair[:], f01[:]), in_55[:])
 	testing.expect(t, problem == .None && buffer.count == 2)
 
-	for length in ([3]int{0, SEQUENCE_LIMIT, SEQUENCE_LIMIT + 1}) {
+	for length in ([3]int { 0, SEQUENCE_LIMIT, SEQUENCE_LIMIT + 1 }) {
 		sequence, ok_seq := memory.arena_allocate_slice(&arena, int, length)
 		testing.expect(t, ok_seq)
+
 		for &glyph, index in sequence {
 			glyph = 10 + index
 		}
-		m_subs := [1][]u8{multiple_bytes(&arena, 5, sequence)}
-		m_lookups := [1][]u8{lookup_bytes(&arena, 2, 0, m_subs[:])}
-		buffer, _ = engine_run(gsub_bytes(&arena, m_lookups[:], f0[:]), g5[:])
-		taken := length >= 1 && length <= SEQUENCE_LIMIT
+
+		m_subs    := [1][]u8 {multiple_bytes(&arena, 5, sequence)}
+		m_lookups := [1][]u8 {lookup_bytes(&arena, 2, 0, m_subs[:])}
+		buffer, _  = engine_run(gsub_bytes(&arena, m_lookups[:], f0[:]), g5[:])
+		taken     := length >= 1 && length <= SEQUENCE_LIMIT
 		testing.expect(t, (buffer.count == length) == taken && (taken || buffer.glyphs[0].glyph == 5), "unexpected sequence length bound result")
 	}
 
 	// 30 glyphs, and a sequence of 4 for one of them: 33 would pass 32.
 	glyphs, ok_glyphs := memory.arena_allocate_slice(&arena, int, 30)
 	testing.expect(t, ok_glyphs)
+
 	for &glyph in glyphs {
 		glyph = 4
 	}
-	glyphs[0] = 5
-	seq_7777 := [4]int{7, 7, 7, 7}
-	over_subs := [1][]u8{multiple_bytes(&arena, 5, seq_7777[:])}
-	over_lookups := [1][]u8{lookup_bytes(&arena, 2, 0, over_subs[:])}
-	buffer, _ = engine_run(gsub_bytes(&arena, over_lookups[:], f0[:]), glyphs)
+
+	glyphs[0]     = 5
+	seq_7777     := [4]int {7, 7, 7, 7}
+	over_subs    := [1][]u8 {multiple_bytes(&arena, 5, seq_7777[:])}
+	over_lookups := [1][]u8 {lookup_bytes(&arena, 2, 0, over_subs[:])}
+	buffer, _     = engine_run(gsub_bytes(&arena, over_lookups[:], f0[:]), glyphs)
 	testing.expect_value(t, buffer.count, 30)
 
 	// 65 lookups of one feature, each single 5 to 9: the walk keeps 64.
@@ -502,15 +534,17 @@ the_engine_meets_its_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, ok_many)
 	names, ok_names := memory.arena_allocate_slice(&arena, int, SUBSTITUTION_LOOKUP_LIMIT + 1)
 	testing.expect(t, ok_names)
-	for index in 0 ..< len(many) {
-		s_subs := [1][]u8{single_bytes(&arena, g5[:], g9[:])}
-		many[index] = lookup_bytes(&arena, 1, 0, s_subs[:])
+
+	for index in 0..<len(many) {
+		s_subs      := [1][]u8 {single_bytes(&arena, g5[:], g9[:])}
+		many[index]  = lookup_bytes(&arena, 1, 0, s_subs[:])
 		names[index] = index
 	}
+
 	table := gsub_bytes(&arena, many, names)
 	font: Font_File
-	font.bytes = table
-	font.gsub = {offset = 0, length = len(table)}
+	font.bytes       = table
+	font.gsub        = {offset = 0, length = len(table)}
 	font.glyph_count = 100
 	lookups: Layout_Lookups
 	testing.expect_value(t, layout_lookups(&font, font.gsub, {'D', 'F', 'L', 'T'}, {'D', 'F', 'L', 'T'}, TEST, &lookups), Font_Problem.None)
@@ -519,9 +553,9 @@ the_engine_meets_its_bounds :: proc(t: ^testing.T) {
 	// A feature that names one lookup 64 times walks it once.
 	repeated, ok_rep := memory.arena_allocate_slice(&arena, int, SUBSTITUTION_LOOKUP_LIMIT)
 	testing.expect(t, ok_rep)
-	table = gsub_bytes(&arena, many[:1], repeated)
+	table      = gsub_bytes(&arena, many[:1], repeated)
 	font.bytes = table
-	font.gsub = {offset = 0, length = len(table)}
+	font.gsub  = {offset = 0, length = len(table)}
 	testing.expect_value(t, layout_lookups(&font, font.gsub, {'D', 'F', 'L', 'T'}, {'D', 'F', 'L', 'T'}, TEST, &lookups), Font_Problem.None)
 	testing.expect_value(t, lookups.count, 1)
 }

@@ -30,15 +30,15 @@ LINUX_GUI_OPEN_LOGICAL_HEIGHT :: 480
 // Plan value: bounded ring buffer capacity for translated guest GUI input events.
 LINUX_GUI_INPUT_CAPACITY :: 128
 
-Linux_Gui_Input_Kind :: enum {None, Key, Pointer}
+Linux_Gui_Input_Kind :: enum { None, Key, Pointer }
 
 Linux_Gui_Input_Event :: struct {
-	kind: Linux_Gui_Input_Kind,
-	code: u32,
+	kind:    Linux_Gui_Input_Kind,
+	code:    u32,
 	pressed: bool,
-	x, y: i32,
+	x, y:    i32,
 	buttons: u32,
-	wheel: i32,
+	wheel:   i32,
 }
 Linux_Gui_Input_Queue :: struct {
 	events:  [LINUX_GUI_INPUT_CAPACITY]Linux_Gui_Input_Event,
@@ -57,7 +57,7 @@ gui_input_push :: proc "contextless" (q: ^Linux_Gui_Input_Queue, ev: Linux_Gui_I
 	}
 	tail := (q.head + q.count) % LINUX_GUI_INPUT_CAPACITY
 	q.events[tail] = ev
-	q.count += 1
+	q.count       += 1
 	return true
 }
 
@@ -65,8 +65,8 @@ gui_input_pop :: proc "contextless" (q: ^Linux_Gui_Input_Queue) -> (ev: Linux_Gu
 	if q == nil || q.count <= 0 {
 		return {}, false
 	}
-	ev = q.events[q.head]
-	q.head = (q.head + 1) % LINUX_GUI_INPUT_CAPACITY
+	ev       = q.events[q.head]
+	q.head   = (q.head + 1) % LINUX_GUI_INPUT_CAPACITY
 	q.count -= 1
 	return ev, true
 }
@@ -80,16 +80,16 @@ pointer_axis :: proc "contextless" (position, extent: int) -> i32 {
 gui_input_translate_display_event :: proc "contextless" (win: ^Linux_Gui_Window, ev: display.Event) -> int {
 	switch ev.kind {
 	case .Key:
-		if gui_input_push(&win.input, {kind = .Key, code = ev.code, pressed = ev.pressed}) do return 1
+		if gui_input_push(&win.input, { kind = .Key, code = ev.code, pressed = ev.pressed }) do return 1
 	case .Pointer:
 		if gui_input_push(&win.pointer_input, {
-			kind = .Pointer,
-			x = pointer_axis(ev.x, win.window.width),
-			y = pointer_axis(ev.y, win.window.height),
-			buttons = ev.buttons,
-			wheel = i32(ev.wheel),
-		}) do return 1
-	// Cage uses an absolute seat. The window does not request pointer lock.
+				kind    = .Pointer,
+				x       = pointer_axis(ev.x, win.window.width),
+				y       = pointer_axis(ev.y, win.window.height),
+				buttons = ev.buttons,
+				wheel   = i32(ev.wheel),
+			}) do return 1
+		// Cage uses an absolute seat. The window does not request pointer lock.
 	case .Pointer_Delta, .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Surface_Answer, .Capture_Disconnect, .Work_Area, .Capture_Opened, .Pointer_Lock_Changed, .Close_Asked:
 	}
 	return 0
@@ -98,15 +98,15 @@ gui_input_translate_display_event :: proc "contextless" (win: ^Linux_Gui_Window,
 // Linux_Gui_Window binds a Linux guest's VirtIO-GPU scanout surface to a
 // composited Modus window tile and its guest input queue.
 Linux_Gui_Window :: struct {
-	opened:               bool,
-	close_requested:      bool,
-	needs_full_redraw:    bool,
-	window:               display.Window,
+	opened: bool,
+	close_requested:   bool,
+	needs_full_redraw: bool,
+	window: display.Window,
 	presented_generation: u64,
 	frames_presented:     u64,
-	last_damage:          Gui_Damage_Rect,
-	pointer_input:        Linux_Gui_Input_Queue,
-	input:                Linux_Gui_Input_Queue,
+	last_damage:   Gui_Damage_Rect,
+	pointer_input: Linux_Gui_Input_Queue,
+	input:         Linux_Gui_Input_Queue,
 }
 
 // gui_window_size_limits returns the resizable tile bounds for the Linux GUI
@@ -152,15 +152,18 @@ gui_window_blit_damage :: proc "contextless" (
 	if !last_ok || last_off + GUI_BYTES_PER_PIXEL > u64(len(surface_pixels)) {
 		return clamped, 0, false
 	}
-	for row in u32(0) ..< ch {
-		sy := clamped.y + row
-		src_off := surface.front_offset + u64(sy) * u64(surface.stride_bytes) + u64(clamped.x) * GUI_BYTES_PER_PIXEL
+
+	for row in u32(0)..<ch {
+		sy        := clamped.y + row
+		src_off   := surface.front_offset + u64(sy) * u64(surface.stride_bytes) + u64(clamped.x) * GUI_BYTES_PER_PIXEL
 		src_words := ([^]u32)(&surface_pixels[src_off])
-		dst_row := canvas.pixels[int(sy) * canvas.stride + int(clamped.x):]
-		for col in u32(0) ..< cw {
+		dst_row   := canvas.pixels[int(sy) * canvas.stride + int(clamped.x):]
+
+		for col in u32(0)..<cw {
 			dst_row[int(col)] = graphics.Color(src_words[int(col)] & 0x00FFFFFF)
 		}
 	}
+
 	return clamped, u64(cw) * u64(ch), true
 }
 
@@ -198,12 +201,12 @@ gui_window_prepare :: proc "contextless" (win: ^Linux_Gui_Window, ctx: ^system.C
 			phys_h := u32(win.window.canvas.height)
 			if phys_w != gpu.surface.width || phys_h != gpu.surface.height {
 				ref := virtio_gpu_set_scanout_size(gpu, phys_w, phys_h)
-				system.log_fact(.Info, Gpu_Scanout_Resized{
-					width      = u64(phys_w),
-					height     = u64(phys_h),
-					generation = u64(gpu.transport.configuration_generation),
-					refusal    = u64(ref),
-				})
+				system.log_fact(.Info, Gpu_Scanout_Resized {
+						width      = u64(phys_w),
+						height     = u64(phys_h),
+						generation = u64(gpu.transport.configuration_generation),
+						refusal    = u64(ref),
+					})
 			}
 		}
 	}
@@ -243,8 +246,8 @@ gui_window_present_from_gpu :: proc "contextless" (
 		return false
 	}
 	win.presented_generation = gpu.surface.present_generation
-	win.frames_presented += 1
-	win.needs_full_redraw = false
+	win.frames_presented    += 1
+	win.needs_full_redraw    = false
 	win.last_damage = clamped
 	return true
 }
@@ -256,6 +259,7 @@ gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window, gpu: ^Linu
 	if win == nil || !win.opened {
 		return 0
 	}
+
 	// Leave the next event with the compositor until a complete report fits.
 	for win.input.count < len(win.input.events) && win.pointer_input.count < len(win.pointer_input.events) {
 		ev := display.next_event(&win.window) or_break
@@ -267,35 +271,35 @@ gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window, gpu: ^Linu
 		case .Resized:
 			if display.surface_resize(&win.window, ev.width, ev.height) == .Succeeded {
 				win.needs_full_redraw = true
-				win.frames_presented = 0
+				win.frames_presented  = 0
 				if gpu != nil && gpu.enabled {
-					new_w := win.window.asked_surface.screen_width > 0 ? u32(win.window.asked_surface.screen_width) : u32(ev.width)
-					new_h := win.window.asked_surface.screen_height > 0 ? u32(win.window.asked_surface.screen_height) : u32(ev.height)
+					new_w := win.window.asked_surface.screen_width > 0 ?u32(win.window.asked_surface.screen_width): u32(ev.width)
+					new_h := win.window.asked_surface.screen_height > 0 ?u32(win.window.asked_surface.screen_height): u32(ev.height)
 					if new_w != gpu.surface.width || new_h != gpu.surface.height {
 						ref := virtio_gpu_set_scanout_size(gpu, new_w, new_h)
-						system.log_fact(.Info, Gpu_Scanout_Resized{
-							width      = u64(new_w),
-							height     = u64(new_h),
-							generation = u64(gpu.transport.configuration_generation),
-							refusal    = u64(ref),
-						})
+						system.log_fact(.Info, Gpu_Scanout_Resized {
+								width      = u64(new_w),
+								height     = u64(new_h),
+								generation = u64(gpu.transport.configuration_generation),
+								refusal    = u64(ref),
+							})
 					}
 				}
 			}
 		case .Surface_Answer:
 			win.needs_full_redraw = true
-			win.frames_presented = 0
+			win.frames_presented  = 0
 			if gpu != nil && gpu.enabled && win.window.canvas.width > 0 && win.window.canvas.height > 0 {
 				phys_w := u32(win.window.canvas.width)
 				phys_h := u32(win.window.canvas.height)
 				if phys_w != gpu.surface.width || phys_h != gpu.surface.height {
 					ref := virtio_gpu_set_scanout_size(gpu, phys_w, phys_h)
-					system.log_fact(.Info, Gpu_Scanout_Resized{
-						width      = u64(phys_w),
-						height     = u64(phys_h),
-						generation = u64(gpu.transport.configuration_generation),
-						refusal    = u64(ref),
-					})
+					system.log_fact(.Info, Gpu_Scanout_Resized {
+							width      = u64(phys_w),
+							height     = u64(phys_h),
+							generation = u64(gpu.transport.configuration_generation),
+							refusal    = u64(ref),
+						})
 				}
 			}
 		case .Close_Asked:
@@ -305,5 +309,6 @@ gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window, gpu: ^Linu
 		}
 		queued += gui_input_translate_display_event(win, ev)
 	}
+
 	return queued
 }

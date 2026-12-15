@@ -17,15 +17,15 @@ registers_of_a_process :: proc() -> Thread_Registers {
 // each flag that a process can set itself, and the trap flag.
 @(test)
 the_registers_of_a_process_are_accepted :: proc(t: ^testing.T) {
-	registers := registers_of_a_process()
+	registers  := registers_of_a_process()
 	refusal, _ := thread_registers_refusal(&registers)
 	testing.expect_value(t, refusal, Thread_Write_Refusal.None)
 	registers.rflags = THREAD_FLAGS_ALLOWED
-	refusal, _ = thread_registers_refusal(&registers)
+	refusal, _       = thread_registers_refusal(&registers)
 	testing.expect_value(t, refusal, Thread_Write_Refusal.None)
 	registers.rip = USER_END - 1
 	registers.rsp = max(u64) // Canonical: all the high bits are 1.
-	refusal, _ = thread_registers_refusal(&registers)
+	refusal, _    = thread_registers_refusal(&registers)
 	testing.expect_value(t, refusal, Thread_Write_Refusal.None)
 }
 
@@ -38,17 +38,18 @@ the_registers_that_a_process_cannot_hold_are_refused :: proc(t: ^testing.T) {
 		refusal: Thread_Write_Refusal,
 		value:   u64,
 	}
-	cases := Case .[
-		{proc(registers: ^Thread_Registers) {registers.cs = 0x08}, .Code_Selector, 0x08}, // The code selector of the kernel.
-		{proc(registers: ^Thread_Registers) {registers.ss = 0x10}, .Stack_Selector, 0x10},
-		{proc(registers: ^Thread_Registers) {registers.rflags |= 0x3000}, .Flags, 0x3202}, // The I/O privilege level 3.
-		{proc(registers: ^Thread_Registers) {registers.rflags = 0x2}, .Flags, 0x2}, // Interrupts off.
-		{proc(registers: ^Thread_Registers) {registers.rflags |= 0x4000}, .Flags, 0x4202}, // Nested task.
-		{proc(registers: ^Thread_Registers) {registers.rflags |= 1 << 17}, .Flags, 0x20202}, // Virtual-8086.
-		{proc(registers: ^Thread_Registers) {registers.rip = USER_END}, .Instruction_Address, USER_END},
-		{proc(registers: ^Thread_Registers) {registers.rip = 0xFFFF_8000_0000_0000}, .Instruction_Address, 0xFFFF_8000_0000_0000}, // An address of the kernel.
-		{proc(registers: ^Thread_Registers) {registers.rsp = 0x8000_0000_0000_0000}, .Stack_Address, 0x8000_0000_0000_0000},
+	cases := Case.[
+		{ proc(registers: ^Thread_Registers) { registers.cs = 0x08 }, .Code_Selector, 0x08 }, // The code selector of the kernel.
+		{ proc(registers: ^Thread_Registers) { registers.ss = 0x10 }, .Stack_Selector, 0x10 },
+		{ proc(registers: ^Thread_Registers) { registers.rflags |= 0x3000 }, .Flags, 0x3202 }, // The I/O privilege level 3.
+		{ proc(registers: ^Thread_Registers) { registers.rflags = 0x2 }, .Flags, 0x2 }, // Interrupts off.
+		{ proc(registers: ^Thread_Registers) { registers.rflags |= 0x4000 }, .Flags, 0x4202 }, // Nested task.
+		{ proc(registers: ^Thread_Registers) { registers.rflags |= 1 << 17 }, .Flags, 0x20202 }, // Virtual-8086.
+		{ proc(registers: ^Thread_Registers) { registers.rip = USER_END }, .Instruction_Address, USER_END },
+		{ proc(registers: ^Thread_Registers) { registers.rip = 0xFFFF_8000_0000_0000 }, .Instruction_Address, 0xFFFF_8000_0000_0000 }, // An address of the kernel.
+		{ proc(registers: ^Thread_Registers) { registers.rsp = 0x8000_0000_0000_0000 }, .Stack_Address, 0x8000_0000_0000_0000 },
 	]
+
 	for item in cases {
 		registers := registers_of_a_process()
 		item.change(&registers)
@@ -65,10 +66,10 @@ the_registers_that_a_process_cannot_hold_are_refused :: proc(t: ^testing.T) {
 the_extended_state_that_the_processor_refuses_is_refused :: proc(t: ^testing.T) {
 	area: [EXTENDED_STATE_LEGACY_BYTES + EXTENDED_STATE_HEADER_BYTES]u8
 	components := u64(0b111) // x87, SSE, AVX.
-	mask := u32(0xFFFF)
-	area[EXTENDED_STATE_MXCSR_OFFSET] = 0x80
+	mask       := u32(0xFFFF)
+	area[EXTENDED_STATE_MXCSR_OFFSET]     = 0x80
 	area[EXTENDED_STATE_MXCSR_OFFSET + 1] = 0x1F // MXCSR 0x1F80.
-	area[EXTENDED_STATE_LEGACY_BYTES] = 0b111
+	area[EXTENDED_STATE_LEGACY_BYTES]     = 0b111
 	refusal, value := extended_state_refusal(area[:], components, mask, true)
 	testing.expect_value(t, refusal, Thread_Write_Refusal.None)
 
@@ -79,7 +80,7 @@ the_extended_state_that_the_processor_refuses_is_refused :: proc(t: ^testing.T) 
 	refusal, _ = extended_state_refusal(area[:], components, mask, false)
 	testing.expect_value(t, refusal, Thread_Write_Refusal.None)
 
-	area[EXTENDED_STATE_LEGACY_BYTES] = 0b11
+	area[EXTENDED_STATE_LEGACY_BYTES]      = 0b11
 	area[EXTENDED_STATE_LEGACY_BYTES + 15] = 0x80 // XCOMP_BV bit 63: the compacted form.
 	refusal, value = extended_state_refusal(area[:], components, mask, true)
 	testing.expect_value(t, refusal, Thread_Write_Refusal.Header_Reserved)
@@ -101,7 +102,7 @@ the_form_of_thread_control :: proc(t: ^testing.T) {
 	testing.expect_value(t, form.parameters[2].form, Form.Choice)
 	testing.expect_value(t, form.parameters[2].limit, u64(max(Thread_Control_Command)))
 	// No right in the form: each command has its own.
-	testing.expect_value(t, form.parameters[0].rights, Rights{})
+	testing.expect_value(t, form.parameters[0].rights, Rights {})
 }
 
 // A hold and each read need Inspect; a write of the registers needs Write
@@ -114,7 +115,7 @@ the_rights_of_each_command :: proc(t: ^testing.T) {
 		rights := thread_control_rights(command)
 		switch command {
 		case .Write_Registers, .Write_Extended_State, .Read_Memory:
-			testing.expect_value(t, rights, Rights{.Inspect, .Write})
+			testing.expect_value(t, rights, Rights {.Inspect, .Write})
 			testing.expect(t, .Control not_in rights)
 		case .Write_Breakpoints:
 			// No thread handle writes a breakpoint: only the debugger of
@@ -122,11 +123,11 @@ the_rights_of_each_command :: proc(t: ^testing.T) {
 			testing.expect(t, thread_control_needs_the_debugger(command))
 			testing.expect(t, thread_control_takes_debug_handle(command))
 		case .None, .Stop, .Resume, .Read_Registers, .Read_Extended_State, .Read_Schedule, .Read_Breakpoints, .Read_Placement:
-			testing.expect_value(t, rights, Rights{.Inspect})
+			testing.expect_value(t, rights, Rights {.Inspect})
 		case .Write_Schedule, .Write_Placement:
 			// A write that only lowers a share, or only narrows a set of
 			// processors: less than the end of the thread.
-			testing.expect_value(t, rights, Rights{.Control})
+			testing.expect_value(t, rights, Rights {.Control})
 		case .Read_Process_Schedule, .Write_Process_Schedule:
 			// No thread handle takes them: they name a process, through
 			// the machine handle only.
@@ -139,7 +140,7 @@ the_rights_of_each_command :: proc(t: ^testing.T) {
 			// No thread handle takes them: they act on the calling
 			// thread, through the machine handle with Counters only.
 			testing.expect(t, thread_control_counts_the_caller(command))
-			testing.expect_value(t, THREAD_COUNTERS_RIGHTS, Rights{.Counters})
+			testing.expect_value(t, THREAD_COUNTERS_RIGHTS, Rights {.Counters})
 		}
 		if command != .Read_Process_Schedule && command != .Write_Process_Schedule {
 			testing.expect(t, !thread_control_names_a_process(command))
@@ -155,13 +156,13 @@ the_rights_of_each_command :: proc(t: ^testing.T) {
 		#partial switch command {
 		case .Read_Schedule, .Read_Placement:
 			testing.expect(t, by_machine_number)
-			testing.expect_value(t, machine_rights, Rights{.Schedule, .Inspect})
+			testing.expect_value(t, machine_rights, Rights {.Schedule, .Inspect})
 		case .Write_Schedule, .Write_Placement, .Read_Process_Schedule, .Write_Process_Schedule:
 			testing.expect(t, by_machine_number)
-			testing.expect_value(t, machine_rights, Rights{.Schedule, .Inspect})
+			testing.expect_value(t, machine_rights, Rights {.Schedule, .Inspect})
 		case:
 			testing.expect(t, !by_machine_number)
-			testing.expect_value(t, machine_rights, Rights{})
+			testing.expect_value(t, machine_rights, Rights {})
 		}
 	}
 }
@@ -193,12 +194,12 @@ FOUR_PROCESSORS :: u64(0b1111)
 // dropped.
 @(test)
 a_process_only_narrows_a_placement :: proc(t: ^testing.T) {
-	whole := Thread_Placement{processors = FOUR_PROCESSORS, processors_limit = FOUR_PROCESSORS}
+	whole := Thread_Placement {processors = FOUR_PROCESSORS, processors_limit = FOUR_PROCESSORS}
 	cases := (struct {
-		written: Thread_Placement,
-		held:    Thread_Placement,
-		after:   Thread_Placement,
-	} ).[
+			written: Thread_Placement,
+			held:    Thread_Placement,
+			after:   Thread_Placement,
+		}).[
 		// One processor of the four.
 		{{processors = 0b0100}, whole, {0b0100, FOUR_PROCESSORS}},
 		// 0 keeps the set.
@@ -211,6 +212,7 @@ a_process_only_narrows_a_placement :: proc(t: ^testing.T) {
 		{{processors = 0b0001, processors_limit = max(u64)}, {0b0011, 0b0011}, {0b0001, 0b0011}},
 		{{processors_limit = max(u64)}, {0b0011, 0b0011}, {0b0011, 0b0011}},
 	]
+
 	for item in cases {
 		after, refusal, _ := thread_placement_after_write(item.written, item.held, FOUR_PROCESSORS, false)
 		testing.expect_value(t, refusal, Thread_Write_Refusal.None)
@@ -225,10 +227,10 @@ a_process_only_narrows_a_placement :: proc(t: ^testing.T) {
 @(test)
 the_placements_that_a_process_cannot_write :: proc(t: ^testing.T) {
 	cases := (struct {
-		written: u64,
-		held:    Thread_Placement,
-		most:    u64,
-	} ).[
+			written: u64,
+			held:    Thread_Placement,
+			most:    u64,
+		}).[
 		// A wider set.
 		{0b0011, {0b0001, FOUR_PROCESSORS}, 0b0001},
 		// Another processor, also inside the limit of the thread.
@@ -239,6 +241,7 @@ the_placements_that_a_process_cannot_write :: proc(t: ^testing.T) {
 		{0b1_0000, {FOUR_PROCESSORS, FOUR_PROCESSORS}, FOUR_PROCESSORS},
 		{u64(1) << 63, {0b0001, 0b0001}, FOUR_PROCESSORS},
 	]
+
 	for item in cases {
 		after, refusal, most := thread_placement_after_write({processors = item.written}, item.held, FOUR_PROCESSORS, false)
 		testing.expect_value(t, refusal, Thread_Write_Refusal.Processors)
@@ -252,11 +255,11 @@ the_placements_that_a_process_cannot_write :: proc(t: ^testing.T) {
 // that is outside the new limit is dropped.
 @(test)
 the_machine_handle_writes_any_placement :: proc(t: ^testing.T) {
-	narrow := Thread_Placement{processors = 0b0001, processors_limit = 0b0001}
+	narrow := Thread_Placement {processors = 0b0001, processors_limit = 0b0001}
 	cases := (struct {
-		written: Thread_Placement,
-		after:   Thread_Placement,
-	} ).[
+			written: Thread_Placement,
+			after:   Thread_Placement,
+		}).[
 		// The zero record: every processor, also for a thread that was narrowed.
 		{{}, {FOUR_PROCESSORS, FOUR_PROCESSORS}},
 		// A set wider than the set of the thread, and another limit.
@@ -270,6 +273,7 @@ the_machine_handle_writes_any_placement :: proc(t: ^testing.T) {
 		// All ones for both.
 		{{processors = max(u64), processors_limit = max(u64)}, {FOUR_PROCESSORS, FOUR_PROCESSORS}},
 	]
+
 	for item in cases {
 		after, refusal, _ := thread_placement_after_write(item.written, narrow, FOUR_PROCESSORS, true)
 		testing.expect_value(t, refusal, Thread_Write_Refusal.None)
@@ -283,12 +287,12 @@ the_machine_handle_writes_any_placement :: proc(t: ^testing.T) {
 // no processor.
 @(test)
 the_placements_that_the_machine_handle_cannot_write :: proc(t: ^testing.T) {
-	held := Thread_Placement{processors = 0b0011, processors_limit = 0b0111}
+	held := Thread_Placement {processors = 0b0011, processors_limit = 0b0111}
 	cases := (struct {
-		written: Thread_Placement,
-		refusal: Thread_Write_Refusal,
-		most:    u64,
-	} ).[
+			written: Thread_Placement,
+			refusal: Thread_Write_Refusal,
+			most:    u64,
+		}).[
 		{{processors_limit = 0b1_0000}, .Processors_Limit, FOUR_PROCESSORS},
 		{{processors = 0b0001, processors_limit = u64(1) << 40}, .Processors_Limit, FOUR_PROCESSORS},
 		{{processors = 0b1_0000}, .Processors, FOUR_PROCESSORS},
@@ -296,6 +300,7 @@ the_placements_that_the_machine_handle_cannot_write :: proc(t: ^testing.T) {
 		{{processors = 0b1000, processors_limit = 0b0011}, .Processors, 0b0011},
 		{{processors = 0b0100, processors_limit = 0b1011}, .Processors, 0b1011},
 	]
+
 	for item in cases {
 		after, refusal, most := thread_placement_after_write(item.written, held, FOUR_PROCESSORS, true)
 		testing.expect_value(t, refusal, item.refusal)
@@ -311,18 +316,20 @@ the_placements_that_the_machine_handle_cannot_write :: proc(t: ^testing.T) {
 @(test)
 no_write_leaves_a_placement_outside_its_bounds :: proc(t: ^testing.T) {
 	machines := u64.[0b1, FOUR_PROCESSORS, max(u64)]
-	writers := bool.[false, true]
+	writers  := bool.[false, true]
+
 	for machine in machines {
-		for held_set in u64(1) ..< 16 {
-			for held_limit in u64(1) ..< 16 {
+		for held_set in u64(1)..<16 {
+			for held_limit in u64(1)..<16 {
 				// A placement that the kernel can hold: a set inside its
 				// limit, both inside the machine.
 				if held_set & machine != held_set || held_limit & machine != held_limit || held_set & held_limit != held_set {
 					continue
 				}
-				held := Thread_Placement{held_set, held_limit}
-				for set in u64(0) ..< 32 {
-					for limit in u64(0) ..< 32 {
+				held := Thread_Placement {held_set, held_limit}
+
+				for set in u64(0)..<32 {
+					for limit in u64(0)..<32 {
 						for by_machine in writers {
 							after, refusal, _ := thread_placement_after_write({set, limit}, held, machine, by_machine)
 							if refusal != .None {
@@ -365,10 +372,10 @@ the_breakpoints_that_a_thread_can_have :: proc(t: ^testing.T) {
 	testing.expect_value(t, thread_breakpoints_control(&breakpoints), u64(0x400 | 0b0101_0001 | 0b1001 << 24 | 0b1111 << 28))
 
 	refused := (struct {
-		breakpoint: Thread_Breakpoint,
-		refusal:    Thread_Write_Refusal,
-		value:      u64,
-	} ).[
+			breakpoint: Thread_Breakpoint,
+			refusal:    Thread_Write_Refusal,
+			value:      u64,
+		}).[
 		{{address = USER_END, kind = .Execute}, .Breakpoint_Address, USER_END},
 		{{address = 0xFFFF_8000_0000_0000, kind = .Write, length = 1}, .Breakpoint_Address, 0xFFFF_8000_0000_0000},
 		{{address = USER_END - 4, kind = .Write, length = 8}, .Breakpoint_Address, USER_END - 4},
@@ -379,10 +386,11 @@ the_breakpoints_that_a_thread_can_have :: proc(t: ^testing.T) {
 		{{address = 0x1000}, .Breakpoint_Address, 0x1000},
 		{{address = 0x1000, kind = Thread_Breakpoint_Kind(4)}, .Breakpoint_Kind, 4},
 	]
+
 	for item in refused {
 		one: Thread_Breakpoints
 		one.breakpoints[1] = item.breakpoint
-		refusal, value = thread_breakpoints_refusal(&one)
+		refusal, value     = thread_breakpoints_refusal(&one)
 		testing.expect_value(t, refusal, item.refusal)
 		testing.expect_value(t, value, item.value)
 	}
@@ -421,13 +429,13 @@ the_values_of_a_schedule :: proc(t: ^testing.T) {
 @(test)
 the_machine_handle_writes_a_schedule :: proc(t: ^testing.T) {
 	LIMIT :: u32(WEIGHT_FULL / 4)
-	testing.expect_value(t, thread_schedule_after_machine_write({}), Thread_Schedule{weight = WEIGHT_FULL, request = REQUEST_DEFAULT, weight_limit = WEIGHT_FULL, new_thread_weight_limit = WEIGHT_FULL})
+	testing.expect_value(t, thread_schedule_after_machine_write({}), Thread_Schedule {weight = WEIGHT_FULL, request = REQUEST_DEFAULT, weight_limit = WEIGHT_FULL, new_thread_weight_limit = WEIGHT_FULL})
 	// The new-thread weight limit 0 is the weight limit of the write.
-	testing.expect_value(t, thread_schedule_after_machine_write({weight_limit = LIMIT}), Thread_Schedule{weight = LIMIT, request = REQUEST_DEFAULT, weight_limit = LIMIT, new_thread_weight_limit = LIMIT})
+	testing.expect_value(t, thread_schedule_after_machine_write({weight_limit = LIMIT}), Thread_Schedule {weight = LIMIT, request = REQUEST_DEFAULT, weight_limit = LIMIT, new_thread_weight_limit = LIMIT})
 	// A weight and a new-thread weight limit above the weight limit become it.
-	testing.expect_value(t, thread_schedule_after_machine_write({weight = LIMIT + 1, weight_limit = LIMIT, new_thread_weight_limit = LIMIT + 1}), Thread_Schedule{weight = LIMIT, request = REQUEST_DEFAULT, weight_limit = LIMIT, new_thread_weight_limit = LIMIT})
+	testing.expect_value(t, thread_schedule_after_machine_write({weight = LIMIT + 1, weight_limit = LIMIT, new_thread_weight_limit = LIMIT + 1}), Thread_Schedule {weight = LIMIT, request = REQUEST_DEFAULT, weight_limit = LIMIT, new_thread_weight_limit = LIMIT})
 	// A lower new-thread weight limit stays, with the full weight.
-	testing.expect_value(t, thread_schedule_after_machine_write({new_thread_weight_limit = LIMIT, request = 1}), Thread_Schedule{weight = WEIGHT_FULL, request = 1, weight_limit = WEIGHT_FULL, new_thread_weight_limit = LIMIT})
+	testing.expect_value(t, thread_schedule_after_machine_write({new_thread_weight_limit = LIMIT, request = 1}), Thread_Schedule {weight = WEIGHT_FULL, request = 1, weight_limit = WEIGHT_FULL, new_thread_weight_limit = LIMIT})
 }
 
 // A new thread gets the new-thread weight limit of its creator as its
@@ -438,10 +446,10 @@ a_new_thread_gets_the_new_thread_weight_limit :: proc(t: ^testing.T) {
 	LIMIT :: u32(WEIGHT_FULL / THREAD_CAPACITY)
 	schedule, ok := thread_schedule_of_new_thread(LIMIT, 0, 0)
 	testing.expect(t, ok)
-	testing.expect_value(t, schedule, Thread_Schedule{weight = LIMIT, request = REQUEST_DEFAULT, weight_limit = LIMIT, new_thread_weight_limit = LIMIT})
+	testing.expect_value(t, schedule, Thread_Schedule {weight = LIMIT, request = REQUEST_DEFAULT, weight_limit = LIMIT, new_thread_weight_limit = LIMIT})
 	schedule, ok = thread_schedule_of_new_thread(LIMIT, u64(LIMIT - 1), 1)
 	testing.expect(t, ok)
-	testing.expect_value(t, schedule, Thread_Schedule{weight = LIMIT - 1, request = 1, weight_limit = LIMIT, new_thread_weight_limit = LIMIT})
+	testing.expect_value(t, schedule, Thread_Schedule {weight = LIMIT - 1, request = 1, weight_limit = LIMIT, new_thread_weight_limit = LIMIT})
 	// The weight that the creator could have itself, and a request above
 	// the most of the contract, are refused.
 	_, ok = thread_schedule_of_new_thread(LIMIT, u64(LIMIT + 1), 0)

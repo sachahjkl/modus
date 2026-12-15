@@ -123,28 +123,28 @@ theme_not_valid_log :: proc "contextless" (resource: string, hash_differs: bool,
 	owner := resource == pointer_pictures.RESOURCE_OF_THE_OWNER
 	if hash_differs {
 		if owner {
-			system.log_fact(.Info, Owner_Theme_Hash_Differs{})
+			system.log_fact(.Info, Owner_Theme_Hash_Differs {})
 		} else {
-			system.log_fact(.Info, System_Theme_Hash_Differs{})
+			system.log_fact(.Info, System_Theme_Hash_Differs {})
 		}
 		return
 	}
-	part := value_kinds.text_field(pointer_pictures.PART_NAMES[problem.part], PART_FIELD_BYTES)
+	part  := value_kinds.text_field(pointer_pictures.PART_NAMES[problem.part], PART_FIELD_BYTES)
 	field := value_kinds.text_field(pointer_pictures.FIELD_NAMES[problem.field], FIELD_NAME_FIELD_BYTES)
-	rule := value_kinds.text_field(pointer_pictures.KIND_SENTENCES[problem.kind], RULE_FIELD_BYTES)
+	rule  := value_kinds.text_field(pointer_pictures.KIND_SENTENCES[problem.kind], RULE_FIELD_BYTES)
 	switch {
 	case problem.part == .Pixels && owner:
-		system.log_fact(.Info, Owner_Theme_Pixel_Not_Valid{index = problem.index, value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
+		system.log_fact(.Info, Owner_Theme_Pixel_Not_Valid {index = problem.index, value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
 	case problem.part == .Pixels:
-		system.log_fact(.Info, System_Theme_Pixel_Not_Valid{index = problem.index, value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
+		system.log_fact(.Info, System_Theme_Pixel_Not_Valid {index = problem.index, value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
 	case (problem.part == .Shapes || problem.part == .Pictures) && owner:
-		system.log_fact(.Info, Owner_Theme_Entry_Not_Valid{index = problem.index, value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
+		system.log_fact(.Info, Owner_Theme_Entry_Not_Valid {index = problem.index, value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
 	case problem.part == .Shapes || problem.part == .Pictures:
-		system.log_fact(.Info, System_Theme_Entry_Not_Valid{index = problem.index, value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
+		system.log_fact(.Info, System_Theme_Entry_Not_Valid {index = problem.index, value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
 	case owner:
-		system.log_fact(.Info, Owner_Theme_Not_Valid{value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
+		system.log_fact(.Info, Owner_Theme_Not_Valid {value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
 	case:
-		system.log_fact(.Info, System_Theme_Not_Valid{value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
+		system.log_fact(.Info, System_Theme_Not_Valid {value = problem.value, limit = problem.limit, part = part, field = field, rule = rule})
 	}
 }
 

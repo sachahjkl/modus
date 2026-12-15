@@ -20,7 +20,7 @@ a_size_that_has_no_buffer_is_refused :: proc(t: ^testing.T) {
 		descriptor_size: u64,
 		problem:         Size_Problem,
 	}
-	refusals := Refusal .[
+	refusals := Refusal.[
 		{0, DESCRIPTOR_SIZE_MINIMUM, .Map_Empty},
 		{0, 0, .Map_Empty},
 		{DESCRIPTOR_SIZE_MINIMUM, 1, .Descriptor_Too_Small},
@@ -33,6 +33,7 @@ a_size_that_has_no_buffer_is_refused :: proc(t: ^testing.T) {
 		{limit - DESCRIPTOR_SIZE_MINIMUM * MARGIN_DESCRIPTORS + 1, DESCRIPTOR_SIZE_MINIMUM, .Too_Large},
 		{limit, DESCRIPTOR_SIZE_MINIMUM, .Too_Large},
 	]
+
 	for refusal in refusals {
 		pages, problem := buffer_pages(refusal.needed_bytes, refusal.descriptor_size)
 		testing.expect(t, problem == refusal.problem && pages == 0, "a map of %d bytes with a step of %d gives %d pages and %v, not %v")
@@ -44,14 +45,14 @@ a_size_that_has_no_buffer_is_refused :: proc(t: ^testing.T) {
 // byte more, a step that the firmware did not give, and the limit exactly.
 @(test)
 a_buffer_holds_the_map_and_its_margin :: proc(t: ^testing.T) {
-	limit := u64(BUFFER_PAGE_LIMIT) * info.PAGE_SIZE
+	limit  := u64(BUFFER_PAGE_LIMIT) * info.PAGE_SIZE
 	margin := u64(DESCRIPTOR_SIZE_MINIMUM * MARGIN_DESCRIPTORS)
 	Case :: struct {
 		needed_bytes:    u64,
 		descriptor_size: u64,
-		pages:           u64,
+		pages: u64,
 	}
-	cases := Case .[
+	cases := Case.[
 		{1, DESCRIPTOR_SIZE_MINIMUM, 1},
 		{DESCRIPTOR_SIZE_MINIMUM, DESCRIPTOR_SIZE_MINIMUM, 1},
 		{info.PAGE_SIZE - margin, DESCRIPTOR_SIZE_MINIMUM, 1},
@@ -66,10 +67,11 @@ a_buffer_holds_the_map_and_its_margin :: proc(t: ^testing.T) {
 		// The largest step: its margin is 8 pages.
 		{info.PAGE_SIZE, DESCRIPTOR_SIZE_MAXIMUM, 1 + MARGIN_DESCRIPTORS * DESCRIPTOR_SIZE_MAXIMUM / info.PAGE_SIZE},
 	]
+
 	for one in cases {
 		pages, problem := buffer_pages(one.needed_bytes, one.descriptor_size)
 		testing.expect(t, problem == .None && pages == one.pages, "a map of %d bytes with a step of %d gives %d pages and %v, not %d pages")
-		step := one.descriptor_size == 0 ? u64(DESCRIPTOR_SIZE_MINIMUM) : one.descriptor_size
+		step := one.descriptor_size == 0 ?u64(DESCRIPTOR_SIZE_MINIMUM): one.descriptor_size
 		testing.expect(t, pages * info.PAGE_SIZE >= one.needed_bytes + step * MARGIN_DESCRIPTORS, "%d pages hold the map of %d bytes and its margin")
 	}
 }
@@ -81,14 +83,18 @@ a_buffer_holds_the_map_and_its_margin :: proc(t: ^testing.T) {
 @(test)
 a_step_that_is_not_one_descriptor_is_refused :: proc(t: ^testing.T) {
 	MAP :: 64 * DESCRIPTOR_SIZE_MAXIMUM
-	for size in ([]u64{0, 1, DESCRIPTOR_SIZE_MINIMUM - 1, DESCRIPTOR_SIZE_MAXIMUM + 1, max(u64)}) {
+
+	for size in ([]u64 { 0, 1, DESCRIPTOR_SIZE_MINIMUM - 1, DESCRIPTOR_SIZE_MAXIMUM + 1, max(u64) }) {
 		testing.expect(t, !descriptor_size_valid(size, MAP), "a step of %d bytes is taken")
 	}
+
 	testing.expect(t, !descriptor_size_valid(DESCRIPTOR_SIZE_MINIMUM + 1, DESCRIPTOR_SIZE_MINIMUM), "a step one byte larger than the map is taken")
 	testing.expect(t, !descriptor_size_valid(DESCRIPTOR_SIZE_MINIMUM, 0), "a step in a map of 0 bytes is taken")
-	for size in ([]u64{DESCRIPTOR_SIZE_MINIMUM, DESCRIPTOR_SIZE_MINIMUM + 8, DESCRIPTOR_SIZE_MAXIMUM}) {
+
+	for size in ([]u64 { DESCRIPTOR_SIZE_MINIMUM, DESCRIPTOR_SIZE_MINIMUM + 8, DESCRIPTOR_SIZE_MAXIMUM }) {
 		testing.expect(t, descriptor_size_valid(size, MAP), "a step of %d bytes is refused")
 	}
+
 	testing.expect(t, descriptor_size_valid(DESCRIPTOR_SIZE_MINIMUM, DESCRIPTOR_SIZE_MINIMUM), "a map of one descriptor is refused")
 }
 
@@ -102,8 +108,9 @@ the_walk_of_the_map_stays_inside_it :: proc(t: ^testing.T) {
 	testing.expect_value(t, descriptor_count(0, DESCRIPTOR_SIZE_MINIMUM), 0)
 	testing.expect_value(t, descriptor_count(3 * DESCRIPTOR_SIZE_MINIMUM - 1, DESCRIPTOR_SIZE_MINIMUM), 2)
 	testing.expect_value(t, descriptor_count(3 * DESCRIPTOR_SIZE_MINIMUM, DESCRIPTOR_SIZE_MINIMUM), 3)
-	for map_bytes in ([]u64{DESCRIPTOR_SIZE_MAXIMUM, 5 * DESCRIPTOR_SIZE_MAXIMUM - 1, u64(BUFFER_PAGE_LIMIT) * info.PAGE_SIZE}) {
-		for step in ([]u64{DESCRIPTOR_SIZE_MINIMUM, DESCRIPTOR_SIZE_MINIMUM + 8, DESCRIPTOR_SIZE_MAXIMUM}) {
+
+	for map_bytes in ([]u64 { DESCRIPTOR_SIZE_MAXIMUM, 5 * DESCRIPTOR_SIZE_MAXIMUM - 1, u64(BUFFER_PAGE_LIMIT) * info.PAGE_SIZE }) {
+		for step in ([]u64 { DESCRIPTOR_SIZE_MINIMUM, DESCRIPTOR_SIZE_MINIMUM + 8, DESCRIPTOR_SIZE_MAXIMUM }) {
 			count := descriptor_count(map_bytes, step)
 			testing.expect(t, count * step <= map_bytes && (count + 1) * step > map_bytes, "a map of %d bytes with a step of %d gives %d descriptors")
 		}
@@ -130,22 +137,26 @@ a_map_larger_than_its_buffer_is_refused :: proc(t: ^testing.T) {
 // buffer is followed by one more, and a success is read.
 @(test)
 the_reads_of_the_map_are_bounded :: proc(t: ^testing.T) {
-	for read in ([]int{0, -1, READ_TRY_LIMIT + 1, max(int), min(int)}) {
-		for status in ([]u64{EFI_SUCCESS, EFI_BUFFER_TOO_SMALL}) {
+	for read in ([]int { 0, -1, READ_TRY_LIMIT + 1, max(int), min(int) }) {
+		for status in ([]u64 { EFI_SUCCESS, EFI_BUFFER_TOO_SMALL }) {
 			testing.expect(t, read_outcome(read, status) == .Still_Growing, "read %d with status %X does not stop")
 		}
 	}
-	for status in ([]u64{1, EFI_BUFFER_TOO_SMALL + 1, EFI_BUFFER_TOO_SMALL - 1, u64(1) << 63, 5, max(u64)}) {
-		for read in 1 ..= READ_TRY_LIMIT {
+
+	for status in ([]u64 { 1, EFI_BUFFER_TOO_SMALL + 1, EFI_BUFFER_TOO_SMALL - 1, u64(1) << 63, 5, max(u64) }) {
+		for read in 1..=READ_TRY_LIMIT {
 			testing.expect(t, read_outcome(read, status) == .Refused, "read %d with status %X is not refused")
 		}
 	}
+
 	testing.expect_value(t, read_outcome(READ_TRY_LIMIT, EFI_BUFFER_TOO_SMALL), Read_Outcome.Still_Growing)
 	testing.expect(t, READ_TRY_LIMIT >= 2, "a read that allocates a buffer is followed by one more")
-	for read in 1 ..< READ_TRY_LIMIT {
+
+	for read in 1..<READ_TRY_LIMIT {
 		testing.expect_value(t, read_outcome(read, EFI_BUFFER_TOO_SMALL), Read_Outcome.Larger_Buffer)
 	}
-	for read in 1 ..= READ_TRY_LIMIT {
+
+	for read in 1..=READ_TRY_LIMIT {
 		testing.expect_value(t, read_outcome(read, EFI_SUCCESS), Read_Outcome.Read)
 	}
 }
@@ -162,10 +173,12 @@ added :: proc(list: ^Range_List, start: u64, page_count: u64, kind: info.Memory_
 @(test)
 a_map_whose_usable_ranges_pass_the_room_is_refused :: proc(t: ^testing.T) {
 	room: [4]info.Memory_Range
-	for usable in ([]int{len(room) + 1, -1, max(int)}) {
+
+	for usable in ([]int { len(room) + 1, -1, max(int) }) {
 		list, fits := list_begin(room[:], usable)
 		testing.expect(t, !fits && list.ranges == nil && list.count == 0, "a map with %d usable ranges in a room of %d is taken")
 	}
+
 	empty: []info.Memory_Range
 	_, fits := list_begin(empty, 1)
 	testing.expect(t, !fits, "one usable range in no room is taken")
@@ -183,9 +196,11 @@ a_usable_range_past_its_count_is_refused :: proc(t: ^testing.T) {
 	before := room
 	testing.expect_value(t, list_add(&list, 16 * info.PAGE_SIZE, 1, .Free), Add_Status.No_Room)
 	testing.expect_value(t, list.count, 2)
+
 	for range, index in room {
 		testing.expect(t, range == before[index], "a refused range changed the kept range %d")
 	}
+
 	testing.expect_value(t, list.dropped_count, 0)
 }
 
@@ -216,9 +231,11 @@ the_reserved_ranges_past_the_room_are_counted :: proc(t: ^testing.T) {
 	list, fits = list_begin(room^[:], 1)
 	testing.expect(t, fits)
 	testing.expect(t, added(&list, 0, 1, .Free))
-	for index in 0 ..< u64(ROOM - 1) {
+
+	for index in 0..<u64(ROOM - 1) {
 		testing.expect(t, add_reserved(&list, index, 1))
 	}
+
 	testing.expect_value(t, list.count, ROOM)
 	testing.expect_value(t, list.dropped_count, 0)
 	testing.expect_value(t, list.dropped_pages, 0)
@@ -233,7 +250,7 @@ the_reserved_ranges_past_the_room_are_counted :: proc(t: ^testing.T) {
 	testing.expect_value(t, list.dropped_count, 3)
 	testing.expect_value(t, list.dropped_pages, max(u64))
 	testing.expect_value(t, list.count, ROOM)
-	testing.expect_value(t, room^[0], info.Memory_Range{start = 0, page_count = 1, kind = u32(info.Memory_Kind.Free)})
+	testing.expect_value(t, room^[0], info.Memory_Range {start = 0, page_count = 1, kind = u32(info.Memory_Kind.Free)})
 }
 
 // The usable ranges keep their room: a map whose Reserved ranges come
@@ -266,13 +283,13 @@ a_usable_range_past_the_addresses_is_refused :: proc(t: ^testing.T) {
 	list, fits := list_begin(room[:], 3)
 	testing.expect(t, fits)
 	last_page := ADDRESS_LIMIT - info.PAGE_SIZE
-	top := max(u64) - (max(u64) % info.PAGE_SIZE)
+	top       := max(u64) - (max(u64) % info.PAGE_SIZE)
 	Refusal :: struct {
 		start:      u64,
 		page_count: u64,
 		status:     Add_Status,
 	}
-	refusals := Refusal .[
+	refusals := Refusal.[
 		{1, 1, .Not_On_Page},
 		{info.PAGE_SIZE + 1, 1, .Not_On_Page},
 		{ADDRESS_LIMIT - 1, 1, .Not_On_Page},
@@ -282,18 +299,20 @@ a_usable_range_past_the_addresses_is_refused :: proc(t: ^testing.T) {
 		{info.PAGE_SIZE, max(u64), .Past_Address_Limit},
 		{0, ADDRESS_LIMIT / info.PAGE_SIZE + 1, .Past_Address_Limit},
 	]
-	for kind in ([]info.Memory_Kind{.Free, .Boot}) {
+
+	for kind in ([]info.Memory_Kind { .Free, .Boot }) {
 		for refusal in refusals {
 			status := list_add(&list, refusal.start, refusal.page_count, kind)
 			testing.expect(t, status == refusal.status, "a %v range at %X of %d pages gives %v, not %v")
 			testing.expect_value(t, list.count, 0)
 		}
 	}
+
 	testing.expect(t, added(&list, last_page, 1, .Free), "a range that ends at the limit is refused")
 	testing.expect(t, added(&list, 0, ADDRESS_LIMIT / info.PAGE_SIZE - 1, .Boot), "a range of every page below the last page is refused")
 	testing.expect(t, added(&list, top, 1, .Reserved), "a Reserved range at the top is refused")
 	testing.expect_value(t, list.count, 3)
-	testing.expect_value(t, room[0], info.Memory_Range{start = last_page, page_count = 1, kind = u32(info.Memory_Kind.Free)})
+	testing.expect_value(t, room[0], info.Memory_Range {start = last_page, page_count = 1, kind = u32(info.Memory_Kind.Free)})
 }
 
 // A range that follows the last one with the same kind joins it; one of

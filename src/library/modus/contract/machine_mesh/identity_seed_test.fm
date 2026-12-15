@@ -8,9 +8,10 @@
 
 @(private = "file")
 seed_test_keypair :: proc(seed_byte: u8) -> (private_seed: ed25519.Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {
-	for index in 0 ..< len(private_seed) {
+	for index in 0..<len(private_seed) {
 		private_seed[index] = seed_byte + u8(index * 13 + 5)
 	}
+
 	return private_seed, ed25519.public_key(private_seed)
 }
 
@@ -26,18 +27,18 @@ seed_test_verify_ed25519 :: proc "contextless" (
 
 @(private = "file")
 seed_test_make_entry :: proc(seed: u8, added_at_ms: u64) -> Machine_Entry {
-	_, machine_id := seed_test_keypair(seed)
-	_, signing_pub := seed_test_keypair(seed + 1)
+	_, machine_id    := seed_test_keypair(seed)
+	_, signing_pub   := seed_test_keypair(seed + 1)
 	_, transport_pub := seed_test_keypair(seed + 2)
 	return Machine_Entry {
-		machine_id           = machine_id,
-		signing_public_key   = signing_pub,
+		machine_id         = machine_id,
+		signing_public_key = signing_pub,
 		transport_public_key = transport_pub,
-		uses                 = {.Calls, .View},
-		tpm_attested         = true,
-		state                = .Active,
-		added_at_ms          = added_at_ms,
-		revoked_at_ms        = 0,
+		uses         = {.Calls, .View},
+		tpm_attested = true,
+		state        = .Active,
+		added_at_ms  = added_at_ms,
+		revoked_at_ms = 0,
 	}
 }
 
@@ -56,6 +57,7 @@ identity_seed_enum_word_borders_refuse_unknown_values :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, got, member)
 	}
+
 	_, bad_ref_1 := machine_identity_seed_refusal_of_word(4)
 	_, bad_ref_2 := machine_identity_seed_refusal_of_word(max(u64))
 	testing.expect(t, !bad_ref_1)
@@ -66,8 +68,9 @@ identity_seed_enum_word_borders_refuse_unknown_values :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, got, member)
 	}
-	_, bad_rev_0 := machine_revocation_status_of_word(0)
-	_, bad_rev_9 := machine_revocation_status_of_word(9)
+
+	_, bad_rev_0   := machine_revocation_status_of_word(0)
+	_, bad_rev_9   := machine_revocation_status_of_word(9)
 	_, bad_rev_max := machine_revocation_status_of_word(max(u64))
 	testing.expect(t, !bad_rev_0)
 	testing.expect(t, !bad_rev_9)
@@ -81,8 +84,8 @@ derive_machine_identity_seed_refuses_zero_and_separates_domains :: proc(t: ^test
 	testing.expect_value(t, zero_ref, Machine_Identity_Seed_Refusal.Zero_Machine_Key)
 	testing.expect(t, bytes_all_zero(zero_seed[:]))
 
-	m1 := [8]u8{'m', 'a', 'c', 'h', 'i', 'n', 'e', '1'}
-	machine_key := blake3.hash(m1[:])
+	m1 := [8]u8 {'m', 'a', 'c', 'h', 'i', 'n', 'e', '1'}
+	machine_key   := blake3.hash(m1[:])
 	seed_a, ref_a := derive_machine_identity_seed(machine_key)
 	seed_b, ref_b := derive_machine_identity_seed(machine_key)
 	testing.expect_value(t, ref_a, Machine_Identity_Seed_Refusal.None)
@@ -93,7 +96,7 @@ derive_machine_identity_seed_refuses_zero_and_separates_domains :: proc(t: ^test
 	plain_hash := blake3.hash(machine_key[:])
 	testing.expect(t, seed_a != plain_hash)
 
-	flipped := machine_key
+	flipped    := machine_key
 	flipped[0] ~= 0x01
 	seed_flipped, ref_flipped := derive_machine_identity_seed(flipped)
 	testing.expect_value(t, ref_flipped, Machine_Identity_Seed_Refusal.None)
@@ -103,8 +106,8 @@ derive_machine_identity_seed_refuses_zero_and_separates_domains :: proc(t: ^test
 @(test)
 machine_identity_quote_qualifying_data_refuses_zeros_and_binds_inputs :: proc(t: ^testing.T) {
 	_, pub := seed_test_keypair(20)
-	n1 := [6]u8{'n', 'o', 'n', 'c', 'e', '1'}
-	nonce := blake3.hash(n1[:])
+	n1     := [6]u8 {'n', 'o', 'n', 'c', 'e', '1'}
+	nonce  := blake3.hash(n1[:])
 	zero_pub: [PUBLIC_KEY_SIZE]u8
 	zero_nonce: [MACHINE_IDENTITY_QUOTE_NONCE_SIZE]u8
 
@@ -127,13 +130,13 @@ machine_identity_quote_qualifying_data_refuses_zeros_and_binds_inputs :: proc(t:
 	testing.expect(t, qa == qb)
 	testing.expect(t, !bytes_all_zero(qa[:]))
 
-	other_pub := pub
+	other_pub     := pub
 	other_pub[31] ~= 0x80
-	qc, rc := machine_identity_quote_qualifying_data(other_pub, nonce)
+	qc, rc        := machine_identity_quote_qualifying_data(other_pub, nonce)
 	testing.expect_value(t, rc, Machine_Identity_Seed_Refusal.None)
 	testing.expect(t, qc != qa)
 
-	other_nonce := nonce
+	other_nonce     := nonce
 	other_nonce[15] ~= 0x04
 	qd, rd := machine_identity_quote_qualifying_data(pub, other_nonce)
 	testing.expect_value(t, rd, Machine_Identity_Seed_Refusal.None)
@@ -143,22 +146,22 @@ machine_identity_quote_qualifying_data_refuses_zeros_and_binds_inputs :: proc(t:
 @(test)
 machine_list_prepare_revocation_refusals_and_monotonic_apply :: proc(t: ^testing.T) {
 	root_priv, root_pub := seed_test_keypair(40)
-	entry_a := seed_test_make_entry(50, 1000)
-	entry_b := seed_test_make_entry(60, 2000)
+	entry_a      := seed_test_make_entry(50, 1000)
+	entry_b      := seed_test_make_entry(60, 2000)
 	_, absent_id := seed_test_keypair(90)
 	zero_id: [PUBLIC_KEY_SIZE]u8
 
 	current := Signed_Machine_List {
 		principal_root_public_key = root_pub,
-		sequence_number           = 1,
-		entry_count               = 2,
+		sequence_number = 1,
+		entry_count     = 2,
 	}
 	current.entries[0] = entry_a
 	current.entries[1] = entry_b
 	seed_test_sign_list(&current, root_priv)
 
-	sentinel := Signed_Machine_List{sequence_number = 77}
-	out := sentinel
+	sentinel := Signed_Machine_List {sequence_number = 77}
+	out      := sentinel
 
 	// Nil inputs.
 	testing.expect_value(t, machine_list_prepare_revocation(nil, entry_a.machine_id, 3000, &out), Machine_Revocation_Status.Refused_Nil_Input)
@@ -204,7 +207,7 @@ machine_list_prepare_revocation_refusals_and_monotonic_apply :: proc(t: ^testing
 
 	// Sign successor with offline root key and apply monotonically.
 	seed_test_sign_list(&out, root_priv)
-	state := current
+	state        := current
 	apply_status := machine_list_apply_update(&state, true, &out, policy, seed_test_verify_ed25519)
 	testing.expect_value(t, apply_status, Machine_List_Status.Accepted)
 	testing.expect_value(t, state.sequence_number, u64(2))

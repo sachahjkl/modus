@@ -155,11 +155,11 @@ PUT_OBJECT_SIGNING_BYTES_SIZE :: len(PUT_OBJECT_SIGNING_DOMAIN) + 1 + 1 + 3 + bl
 
 // Closed set of request kinds on the object cache wire protocol.
 Cache_Request_Kind :: enum u8 {
-	Has             = 1,
-	Get_Object      = 2,
+	Has        = 1,
+	Get_Object = 2,
 	Get_Realisation = 3,
-	Put_Object          = 4,
-	Put_Realisation     = 5,
+	Put_Object      = 4,
+	Put_Realisation = 5,
 	Put_Release_Pointer = 6, // A signed release pointer; the signer must be a key of the host.
 	Get_Release_Pointer = 7, // The pointer of a publisher and a name with the highest number.
 	Put_Object_Frame    = 8,
@@ -168,18 +168,18 @@ Cache_Request_Kind :: enum u8 {
 
 // Closed set of response statuses returned by an object cache server.
 Cache_Response_Status :: enum u8 {
-	Ok            = 1,
-	Not_Found     = 2,
-	Refused       = 3,
-	Too_Large     = 4,
-	Bad_Hash      = 5,
+	Ok        = 1,
+	Not_Found = 2,
+	Refused   = 3,
+	Too_Large = 4,
+	Bad_Hash  = 5,
 	Bad_Signature = 6,
 	Unauthorized  = 7,
 	Out_Of_Range  = 8,
 	// Get_Object only: the server builds the outboard of the object, a
 	// bounded part at each get; the client asks again. The body says how
 	// many frames are built of how many.
-	Busy          = 9,
+	Busy = 9,
 }
 
 // Closed set of states returned by Put_Object when accepted.
@@ -196,8 +196,8 @@ Cache_Object_Kind :: enum u8 {
 
 // Closed set of substitution verification outcomes.
 Substitution_Decision :: enum u8 {
-	Trust_By_Hash           = 1,
-	Trust_By_Signer         = 2,
+	Trust_By_Hash   = 1,
+	Trust_By_Signer = 2,
 	Refuse_Untrusted_Signer = 3,
 	Refuse_Hash_Mismatch    = 4,
 	Refuse_Bad_Signature    = 5,
@@ -214,24 +214,24 @@ Substitution_Mode :: enum u8 {
 
 // Closed set of framing and validation refusals for wire messages.
 Wire_Refusal :: enum u8 {
-	None                = 0,
-	Truncated           = 1,
-	Bad_Magic           = 2,
+	None      = 0,
+	Truncated = 1,
+	Bad_Magic = 2,
 	Unsupported_Version = 3,
 	Bad_Request_Kind    = 4,
 	Bad_Response_Status = 5,
 	Bad_Object_Kind     = 6,
-	Zero_Hash           = 7,
-	Too_Large           = 8,
-	Trailing_Bytes      = 9,
-	Bad_Count           = 10,
-	Buffer_Too_Small    = 11,
-	Reserved_Nonzero    = 12,
-	Bad_Name            = 13, // A name of a release pointer that is not a valid tree entry name.
-	Zero_Number         = 14, // A release pointer with the number 0: the first number is 1.
-	Unaligned_Offset    = 15,
-	Bad_Range           = 16,
-	Bad_Put_State       = 17,
+	Zero_Hash        = 7,
+	Too_Large        = 8,
+	Trailing_Bytes   = 9,
+	Bad_Count        = 10,
+	Buffer_Too_Small = 11,
+	Reserved_Nonzero = 12,
+	Bad_Name         = 13, // A name of a release pointer that is not a valid tree entry name.
+	Zero_Number      = 14, // A release pointer with the number 0: the first number is 1.
+	Unaligned_Offset = 15,
+	Bad_Range        = 16,
+	Bad_Put_State    = 17,
 }
 
 // Signed record binding a recipe hash to its output hash and object kind.
@@ -248,11 +248,11 @@ Realisation_Record :: struct {
 // (src/md/infrastructure/cache_browser.md, "The release pointers").
 Release_Pointer :: struct {
 	publisher_public_key: [PUBLIC_KEY_SIZE]u8,
-	name_length:          u8,
-	name:                 [RELEASE_POINTER_NAME_CAPACITY]u8,
-	number:               u64,
-	tree_hash:            blake3.Hash,
-	signature:            [SIGNATURE_SIZE]u8,
+	name_length: u8,
+	name:        [RELEASE_POINTER_NAME_CAPACITY]u8,
+	number:      u64,
+	tree_hash:   blake3.Hash,
+	signature:   [SIGNATURE_SIZE]u8,
 }
 
 // Decoded or buildable request message for the object cache wire protocol.
@@ -260,23 +260,23 @@ Release_Pointer :: struct {
 // Put_Release_Pointer carries a whole pointer; Get_Release_Pointer carries
 // the publisher key and the name of release_pointer only.
 Cache_Request :: struct {
-	kind:                Cache_Request_Kind,
-	hash_count:          u8,
-	hashes:              [MAX_HAS_HASHES]blake3.Hash,
-	object_hash:         blake3.Hash,
-	object_kind:         Cache_Object_Kind,
+	kind:        Cache_Request_Kind,
+	hash_count:  u8,
+	hashes:      [MAX_HAS_HASHES]blake3.Hash,
+	object_hash: blake3.Hash,
+	object_kind: Cache_Object_Kind,
 	// Put_Object: the size of the whole object, which the signature covers.
-	object_size:         u64,
+	object_size: u64,
 	// Get_Object and Put_Object_Frame: the first byte of one frame, a
 	// multiple of FRAME_PAYLOAD_BYTES. The length is the length of that
 	// frame, so no length travels.
-	offset:              u64,
-	recipe_hash:         blake3.Hash,
+	offset:      u64,
+	recipe_hash: blake3.Hash,
 	uploader_public_key: [PUBLIC_KEY_SIZE]u8,
 	uploader_signature:  [SIGNATURE_SIZE]u8,
-	payload:             []u8,
-	realisation:         Realisation_Record,
-	release_pointer:     Release_Pointer,
+	payload:         []u8,
+	realisation:     Realisation_Record,
+	release_pointer: Release_Pointer,
 }
 
 // Decoded or buildable response message for the object cache wire protocol.
@@ -287,11 +287,11 @@ Cache_Response :: struct {
 	status:         Cache_Response_Status,
 	present_bitset: u64,
 	object_kind:    Cache_Object_Kind,
-	object_size:     u64,
-	offset:          u64,
-	proof:           []u8,
-	payload:         []u8,
-	put_state:       Put_Object_State,
+	object_size:    u64,
+	offset:         u64,
+	proof:     []u8,
+	payload:   []u8,
+	put_state: Put_Object_State,
 	// Busy: the frames of the outboard built, of frame_count.
 	frames_built:    u64,
 	frame_count:     u64,
@@ -299,7 +299,7 @@ Cache_Response :: struct {
 	release_pointer: Release_Pointer,
 	// Get_References with status == .Ok: packed 32-byte non-zero hashes,
 	// borrowing from the input frame during decode.
-	references:      []u8,
+	references: []u8,
 }
 
 // response_reference_count returns the count of hashes carried by a
@@ -325,7 +325,7 @@ response_reference_at :: proc "contextless" (response: ^Cache_Response, index: i
 
 // Policy governing whether a principal trusts a fetched object or realisation.
 Substitution_Policy :: struct {
-	mode:            Substitution_Mode,
+	mode: Substitution_Mode,
 	trusted_signers: [][PUBLIC_KEY_SIZE]u8,
 }
 
@@ -339,7 +339,7 @@ Substitution_Object_Subject :: struct {
 // Verification subject for a signed realisation mapping a recipe to an output.
 Substitution_Realisation_Subject :: struct {
 	expected_recipe_hash: blake3.Hash,
-	realisation:          Realisation_Record,
+	realisation: Realisation_Record,
 }
 
 // Closed union of subjects accepted by substitution_check.
@@ -381,9 +381,11 @@ substitution_mode_of_word :: proc "contextless" (word: u64) -> (mode: Substituti
 // bytes_all_zero returns true when every byte of input is zero.
 bytes_all_zero :: proc "contextless" (input: []u8) -> bool {
 	accumulated: u8 = 0
+
 	for value in input {
 		accumulated |= value
 	}
+
 	return accumulated == 0
 }
 
@@ -396,9 +398,11 @@ hash_is_zero :: proc "contextless" (value: blake3.Hash) -> bool {
 // hashes_equal_constant_time compares two 32-byte values without early exit.
 hashes_equal_constant_time :: proc "contextless" (left, right: [32]u8) -> bool {
 	difference: u8 = 0
-	for index in 0 ..< 32 {
+
+	for index in 0..<32 {
 		difference |= left[index] ~ right[index]
 	}
+
 	return difference == 0
 }
 
@@ -455,9 +459,9 @@ put_object_signing_bytes :: proc "contextless" (
 	if object_size > payload_bound_for_kind(checked_kind) {
 		return {}, false
 	}
-	domain := PUT_OBJECT_SIGNING_DOMAIN
+	domain    := PUT_OBJECT_SIGNING_DOMAIN
 	hash_copy := object_hash
-	key_copy := uploader_public_key
+	key_copy  := uploader_public_key
 	copy(signing_bytes[0:len(domain)], domain)
 	signing_bytes[19] = 0
 	signing_bytes[20] = u8(checked_kind)
@@ -584,7 +588,7 @@ release_pointer_make :: proc "contextless" (publisher_public_key: [PUBLIC_KEY_SI
 	pointer.publisher_public_key = publisher_public_key
 	pointer.name_length = u8(len(name))
 	copy(pointer.name[:], name)
-	pointer.number = number
+	pointer.number    = number
 	pointer.tree_hash = tree
 	release_pointer_check(&pointer) or check_refusal {
 		return {}, check_refusal
@@ -633,9 +637,11 @@ encode_release_pointer :: proc "contextless" (pointer: ^Release_Pointer, output:
 release_pointer_head_write :: proc "contextless" (pointer: ^Release_Pointer, output: []u8) {
 	copy(output[0:32], pointer.publisher_public_key[:])
 	output[32] = pointer.name_length
-	for index in 33 ..< 40 {
+
+	for index in 33..<40 {
 		output[index] = 0
 	}
+
 	copy(output[40:104], pointer.name[:])
 }
 
@@ -686,11 +692,13 @@ validate_request :: proc "contextless" (request: ^Cache_Request) -> (checked_kin
 		if request.hash_count == 0 || int(request.hash_count) > MAX_HAS_HASHES {
 			return {}, 0, .Bad_Count
 		}
-		for index in 0 ..< int(request.hash_count) {
+
+		for index in 0..<int(request.hash_count) {
 			if hash_is_zero(request.hashes[index]) {
 				return {}, 0, .Zero_Hash
 			}
 		}
+
 		return kind, HAS_HEADER_SIZE + int(request.hash_count) * blake3.HASH_SIZE, .None
 	case .Get_Object:
 		if hash_is_zero(request.object_hash) {
@@ -792,7 +800,8 @@ encode_request :: proc "contextless" (request: ^Cache_Request, output: []u8) -> 
 		body[1] = 0
 		body[2] = 0
 		body[3] = 0
-		for index in 0 ..< int(request.hash_count) {
+
+		for index in 0..<int(request.hash_count) {
 			offset := HAS_HEADER_SIZE + index * blake3.HASH_SIZE
 			copy(body[offset:offset + blake3.HASH_SIZE], request.hashes[index][:])
 		}
@@ -882,7 +891,7 @@ decode_request :: proc "contextless" (frame: []u8) -> (request: Cache_Request, r
 	if len(frame) > expected_total {
 		return {}, .Trailing_Bytes
 	}
-	body := frame[FRAME_HEADER_SIZE:expected_total]
+	body        := frame[FRAME_HEADER_SIZE:expected_total]
 	request.kind = kind
 	switch kind {
 	case .Has:
@@ -904,7 +913,8 @@ decode_request :: proc "contextless" (frame: []u8) -> (request: Cache_Request, r
 			return {}, .Trailing_Bytes
 		}
 		request.hash_count = count
-		for index in 0 ..< int(count) {
+
+		for index in 0..<int(count) {
 			offset := HAS_HEADER_SIZE + index * blake3.HASH_SIZE
 			copy(request.hashes[index][:], body[offset:offset + blake3.HASH_SIZE])
 			if hash_is_zero(request.hashes[index]) {
@@ -936,7 +946,7 @@ decode_request :: proc "contextless" (frame: []u8) -> (request: Cache_Request, r
 			return {}, .Bad_Range
 		}
 		request.object_kind = obj_kind
-		request.offset = offset
+		request.offset      = offset
 	case .Get_Realisation:
 		if len(body) < GET_REALISATION_BODY_SIZE {
 			return {}, .Truncated
@@ -1016,7 +1026,7 @@ decode_request :: proc "contextless" (frame: []u8) -> (request: Cache_Request, r
 		if len(body) > expected_body {
 			return {}, .Trailing_Bytes
 		}
-		request.offset = offset
+		request.offset  = offset
 		request.payload = body[PUT_OBJECT_FRAME_HEADER_SIZE:expected_body]
 	case .Get_References:
 		if len(body) < GET_REFERENCES_BODY_SIZE {
@@ -1157,12 +1167,14 @@ validate_response :: proc "contextless" (response: ^Cache_Response) -> (checked_
 		if count > MAX_REFERENCES {
 			return {}, {}, 0, .Bad_Count
 		}
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			offset := index * blake3.HASH_SIZE
 			if bytes_all_zero(response.references[offset:offset + blake3.HASH_SIZE]) {
 				return {}, {}, 0, .Zero_Hash
 			}
 		}
+
 		return kind, status, GET_REFERENCES_RESPONSE_HEADER_SIZE + len(response.references), .None
 	}
 	return {}, {}, 0, .Bad_Request_Kind
@@ -1208,10 +1220,10 @@ encode_response :: proc "contextless" (response: ^Cache_Response, output: []u8) 
 		byte_order.write_u64_little_endian(body, 0, response.present_bitset)
 	case .Get_Object:
 		proof_count := u8(len(response.proof) / PROOF_ENTRY_SIZE)
-		body[0] = u8(response.object_kind)
-		body[1] = proof_count
-		body[2] = 0
-		body[3] = 0
+		body[0]      = u8(response.object_kind)
+		body[1]      = proof_count
+		body[2]      = 0
+		body[3]      = 0
 		byte_order.write_u32_little_endian(body, 4, u32(len(response.payload)))
 		byte_order.write_u64_little_endian(body, 8, response.object_size)
 		byte_order.write_u64_little_endian(body, 16, response.offset)
@@ -1235,9 +1247,11 @@ encode_response :: proc "contextless" (response: ^Cache_Response, output: []u8) 
 		}
 	case .Put_Object:
 		body[0] = u8(response.put_state)
-		for index in 1 ..< 8 {
+
+		for index in 1..<8 {
 			body[index] = 0
 		}
+
 		byte_order.write_u64_little_endian(body, 8, response.offset)
 	case .Put_Realisation:
 		// No response body on Ok.
@@ -1251,7 +1265,7 @@ encode_response :: proc "contextless" (response: ^Cache_Response, output: []u8) 
 	case .Put_Object_Frame:
 		// No response body on Ok.
 	case .Get_References:
-		count := u16(len(response.references) / blake3.HASH_SIZE)
+		count  := u16(len(response.references) / blake3.HASH_SIZE)
 		body[0] = u8(count)
 		body[1] = u8(count >> 8)
 		body[2] = 0
@@ -1309,7 +1323,7 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 		return {}, .Trailing_Bytes
 	}
 	response.request_kind = kind
-	response.status = status
+	response.status       = status
 	body := frame[FRAME_HEADER_SIZE:expected_total]
 	if status == .Busy {
 		if len(body) < BUSY_RESPONSE_BODY_SIZE {
@@ -1319,7 +1333,7 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 			return {}, .Trailing_Bytes
 		}
 		response.frames_built = byte_order.read_u64_little_endian(body, 0)
-		response.frame_count = byte_order.read_u64_little_endian(body, 8)
+		response.frame_count  = byte_order.read_u64_little_endian(body, 8)
 		busy_progress_check(kind, response.frames_built, response.frame_count) or busy_refusal {
 			return {}, busy_refusal
 		}
@@ -1358,9 +1372,9 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 		if u64(raw_frame_length) > FRAME_PAYLOAD_BYTES {
 			return {}, .Too_Large
 		}
-		object_size := byte_order.read_u64_little_endian(body, 8)
-		offset := byte_order.read_u64_little_endian(body, 16)
-		proof_bytes := int(proof_count) * PROOF_ENTRY_SIZE
+		object_size   := byte_order.read_u64_little_endian(body, 8)
+		offset        := byte_order.read_u64_little_endian(body, 16)
+		proof_bytes   := int(proof_count) * PROOF_ENTRY_SIZE
 		expected_body := GET_OBJECT_RESPONSE_HEADER_SIZE + proof_bytes + int(raw_frame_length)
 		if len(body) < expected_body {
 			return {}, .Truncated
@@ -1374,9 +1388,9 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 		proof_end := GET_OBJECT_RESPONSE_HEADER_SIZE + proof_bytes
 		response.object_kind = obj_kind
 		response.object_size = object_size
-		response.offset = offset
-		response.proof = body[GET_OBJECT_RESPONSE_HEADER_SIZE:proof_end]
-		response.payload = body[proof_end:expected_body]
+		response.offset      = offset
+		response.proof       = body[GET_OBJECT_RESPONSE_HEADER_SIZE:proof_end]
+		response.payload     = body[proof_end:expected_body]
 	case .Get_Realisation:
 		record := decode_realisation_record(body) or record_refusal {
 			return {}, record_refusal
@@ -1392,11 +1406,13 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 		put_state := put_object_state_of_word(u64(body[0])) or {
 			return {}, .Bad_Put_State
 		}
-		for index in 1 ..< 8 {
+
+		for index in 1..<8 {
 			if body[index] != 0 {
 				return {}, .Reserved_Nonzero
 			}
 		}
+
 		next_offset := byte_order.read_u64_little_endian(body, 8)
 		switch put_state {
 		case .Accept_Frames:
@@ -1409,7 +1425,7 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 			}
 		}
 		response.put_state = put_state
-		response.offset = next_offset
+		response.offset    = next_offset
 	case .Put_Realisation:
 		if len(body) > 0 {
 			return {}, .Trailing_Bytes
@@ -1442,12 +1458,14 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 			return {}, .Trailing_Bytes
 		}
 		refs := body[GET_REFERENCES_RESPONSE_HEADER_SIZE:expected_body]
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			offset := index * blake3.HASH_SIZE
 			if bytes_all_zero(refs[offset:offset + blake3.HASH_SIZE]) {
 				return {}, .Zero_Hash
 			}
 		}
+
 		response.references = refs
 	}
 	return response, .None
@@ -1500,11 +1518,13 @@ signer_is_trusted :: proc "contextless" (trusted_signers: [][PUBLIC_KEY_SIZE]u8,
 		return false
 	}
 	matched := false
+
 	for key in trusted_signers {
 		if hashes_equal_constant_time(key, candidate) {
 			matched = true
 		}
 	}
+
 	return matched
 }
 

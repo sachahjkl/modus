@@ -106,12 +106,12 @@ BLOCK_SIZE :: 4096 // The bytes of one block of the disk: one page, one block of
 // kind, so a block has no format header of its own. The values are the
 // four bytes of a name, as the blocks of the disk hold them.
 Block_Kind :: enum u32 {
-	Store_Table_Page    = 0x524F5453, // The bytes "STOR".
-	Count_Page          = 0x53544E43, // The bytes "CNTS".
-	Release_List        = 0x534C4552, // The bytes "RELS".
-	Count_Directory     = 0x52494443, // The bytes "CDIR".
-	Tree_Node           = 0x45455254, // The bytes "TREE".
-	Object_Node         = 0x424F4C42, // The bytes "BLOB".
+	Store_Table_Page = 0x524F5453, // The bytes "STOR".
+	Count_Page       = 0x53544E43, // The bytes "CNTS".
+	Release_List     = 0x534C4552, // The bytes "RELS".
+	Count_Directory  = 0x52494443, // The bytes "CDIR".
+	Tree_Node        = 0x45455254, // The bytes "TREE".
+	Object_Node      = 0x424F4C42, // The bytes "BLOB".
 }
 // The first byte of the name field of a cell of a store of a named
 // principal: its name tag follows (src/md/features/store_encryption.md,
@@ -216,18 +216,18 @@ Store_Table_Page :: struct {
 // (`root_valid`). The service takes the valid root with the highest
 // generation. 4096 bytes. See [root block](term:root-block).
 Root :: struct {
-	format:           format_header.Header, // The row Store_Root of format_header.
-	reserved:         u32, // 0.
-	generation:       u64, // The count of commits of the disk: one more at each commit.
-	disk_blocks:      u64, // The blocks of the disk that the format uses: DISK_BLOCKS_MIN ..= DISK_BLOCKS_MAX, at most the blocks of the disk.
-	time:             u64, // The time since the format of the disk at this commit, in milliseconds.
-	date:             u64, // The date of this commit in seconds since 1970 (UTC). 0: not known.
+	format:      format_header.Header, // The row Store_Root of format_header.
+	reserved:    u32, // 0.
+	generation:  u64, // The count of commits of the disk: one more at each commit.
+	disk_blocks: u64, // The blocks of the disk that the format uses: DISK_BLOCKS_MIN ..= DISK_BLOCKS_MAX, at most the blocks of the disk.
+	time:        u64, // The time since the format of the disk at this commit, in milliseconds.
+	date:        u64, // The date of this commit in seconds since 1970 (UTC). 0: not known.
 	store_page_count: u64, // The pages of the store table: store_pages[:store_page_count] name a block each.
-	counts:           Pointer, // The top directory of the count tree. No block: the root names no count tree.
-	store_pages:      [STORE_PAGE_CAPACITY]Pointer, // The pages of the store table, in the order of the numbers of the stores.
-	counts_complete:  u64, // 1: the count tree holds the count of each block of the disk; 0: some leaves are still to write.
-	reserved_tail:    u64, // 0: the bytes that no page pointer fills.
-	check:            u64, // The hash of the bytes before it.
+	counts:      Pointer, // The top directory of the count tree. No block: the root names no count tree.
+	store_pages: [STORE_PAGE_CAPACITY]Pointer, // The pages of the store table, in the order of the numbers of the stores.
+	counts_complete: u64, // 1: the count tree holds the count of each block of the disk; 0: some leaves are still to write.
+	reserved_tail:   u64, // 0: the bytes that no page pointer fills.
+	check: u64, // The hash of the bytes before it.
 }
 #assert(size_of(Root) == BLOCK_SIZE)
 
@@ -280,16 +280,19 @@ release_list_valid :: proc "contextless" (list: ^Release_List) -> bool {
 	if list.next.block == 1 || list.next.block == 0 && list.next.check != 0 {
 		return false
 	}
+
 	for state in list.states[list.count:] {
 		if state != {} {
 			return false
 		}
 	}
+
 	for byte in list.padding {
 		if byte != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -316,9 +319,9 @@ Count_Page :: struct {
 
 // A child of a directory of the count tree. 24 bytes.
 Count_Child :: struct {
-	block:    u64, // 0: no page: each block under it has the count 0.
-	check:    u64, // The check of the page.
-	free:     u64, // The blocks of count 0 under it that the disk holds, past the two places of the root.
+	block: u64, // 0: no page: each block under it has the count 0.
+	check: u64, // The check of the page.
+	free:  u64, // The blocks of count 0 under it that the disk holds, past the two places of the root.
 }
 #assert(size_of(Count_Child) == 24)
 
@@ -337,9 +340,11 @@ Count_Directory :: struct {
 // COUNT_LEVEL_LIMIT gives the span of that limit.
 count_span :: proc "contextless" (level: int) -> u64 {
 	span := u64(COUNTS_OF_A_PAGE)
-	for _ in 0 ..< clamp(level, 0, COUNT_LEVEL_LIMIT) {
+
+	for _ in 0..<clamp(level, 0, COUNT_LEVEL_LIMIT) {
 		span *= COUNT_DIRECTORY_FANOUT
 	}
+
 	return span
 }
 
@@ -347,16 +352,18 @@ count_span :: proc "contextless" (level: int) -> u64 {
 // of a disk: the least level, at least 1, whose span holds each block.
 count_tree_levels :: proc "contextless" (disk_blocks: u64) -> int {
 	level := 1
+
 	for level < COUNT_LEVEL_LIMIT && count_span(level) < disk_blocks {
 		level += 1
 	}
+
 	return level
 }
 
 // count_tree_leaves gives the leaves of the count tree of a disk: one for
 // each 512 blocks, the last one in part.
 count_tree_leaves :: proc "contextless" (disk_blocks: u64) -> u64 {
-	return disk_blocks / COUNTS_OF_A_PAGE + (disk_blocks % COUNTS_OF_A_PAGE != 0 ? 1 : 0)
+	return disk_blocks / COUNTS_OF_A_PAGE + (disk_blocks % COUNTS_OF_A_PAGE != 0 ?1: 0)
 }
 
 // count_free_blocks gives the blocks of count 0 that a page of a level
@@ -368,7 +375,7 @@ count_free_blocks :: proc "contextless" (level: int, first: u64, disk_blocks: u6
 		end = disk_blocks
 	}
 	start := max(first, 2)
-	return end > start ? end - start : 0
+	return end > start ?end - start: 0
 }
 
 // Per-store policy flags persisted in Store_Block.flags.
@@ -384,17 +391,17 @@ store_flags_of_word :: proc "contextless" (word: u64) -> (flags: Store_Flags, ok
 	if word &~ STORE_FLAGS_KNOWN != 0 {
 		return {}, false
 	}
-	return transmute(Store_Flags)word, true
+	return transmute(Store_Flags) word, true
 }
 
 // The block of one store: the root of its tree, its removal queue, and the
 // counts that a commit needs with no walk.
 Store_Block :: struct {
-	tree:           Pointer, // The root node of the tree of the store. No block: the tree has no entry.
-	removals:       Pointer, // The root node of the removal queue: a tree whose entries are trees to free, named by the 8 bytes of next_removal at their remove, big-endian.
-	next_removal:   u64, // The number of the next remove: the name of the next entry of the removal queue.
-	objects:        u64, // The objects of the store, with those in the removal queue.
-	trees:          u64, // The trees inside the tree of the store, with those in the removal queue.
+	tree:         Pointer, // The root node of the tree of the store. No block: the tree has no entry.
+	removals:     Pointer, // The root node of the removal queue: a tree whose entries are trees to free, named by the 8 bytes of next_removal at their remove, big-endian.
+	next_removal: u64, // The number of the next remove: the name of the next entry of the removal queue.
+	objects:      u64, // The objects of the store, with those in the removal queue.
+	trees:        u64, // The trees inside the tree of the store, with those in the removal queue.
 	// The blocks of the current objects: each object node and each block of
 	// data of the block tree of each one, a block that two objects share
 	// counted two times. A hole costs nothing. With
@@ -406,15 +413,15 @@ Store_Block :: struct {
 	// The owner of a store of a named principal (src/md/features/store_encryption.md,
 	// "The keys"), each all zero for a store of principal 0. In clear: the
 	// open reads them with no key.
-	owner:            [OWNER_FIELD_SIZE]u8, // The principal identifier of the owner.
-	salt:             [OWNER_FIELD_SIZE]u8, // 32 random bytes of the store: its key comes from them.
-	key_check:        [OWNER_FIELD_SIZE]u8, // The key check of the key of the store: a wrong key opens nothing.
-	name_sealed:      [OWNER_FIELD_SIZE]u8, // The name of the store, encrypted under the key of the store.
+	owner:       [OWNER_FIELD_SIZE]u8, // The principal identifier of the owner.
+	salt:        [OWNER_FIELD_SIZE]u8, // 32 random bytes of the store: its key comes from them.
+	key_check:   [OWNER_FIELD_SIZE]u8, // The key check of the key of the store: a wrong key opens nothing.
+	name_sealed: [OWNER_FIELD_SIZE]u8, // The name of the store, encrypted under the key of the store.
 	store_generation: u64, // Root generation of this store's last commit (at least 1 for encrypted stores; 0 for clear stores).
-	mac:              [MAC_SIZE]u8, // 128-bit SIV tag over the store block for encrypted stores; zero for clear stores.
-	flags:            u64, // Store_Flags word, validated through store_flags_of_word.
-	reserved:         [3]u64, // 0.
-	padding:          [BLOCK_SIZE - 264]u8, // 0.
+	mac:      [MAC_SIZE]u8, // 128-bit SIV tag over the store block for encrypted stores; zero for clear stores.
+	flags:    u64, // Store_Flags word, validated through store_flags_of_word.
+	reserved: [3]u64, // 0.
+	padding:  [BLOCK_SIZE - 264]u8, // 0.
 }
 
 // Store_Owner is the owner fields of a store block, which a commit keeps.
@@ -436,8 +443,8 @@ store_owner_set :: proc "contextless" (block: ^Store_Block, owner: Store_Owner) 
 // What an entry of a tree names.
 Entry_Kind :: enum u64 {
 	None   = 0, // Not an entry: a leaf holds no such record.
-	Object  = 1, // An object: bytes, with versions.
-	Tree    = 2, // A tree: names of other entries.
+	Object = 1, // An object: bytes, with versions.
+	Tree   = 2, // A tree: names of other entries.
 	// States of objects that no entry or version names any more, too large
 	// to free in one commit: an entry of the removal queue only, which steps
 	// free a part at a time. pointer: the first Release_List of the states;
@@ -456,6 +463,7 @@ entry_kind_of_word :: proc "contextless" (word: u64) -> (kind: Entry_Kind, ok: b
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -544,8 +552,8 @@ Version_Index :: struct {
 	version_count:  u64, // The entries of all its leaves. Encrypted in owned stores.
 	retention_time: u64, // The time since the format of the last application of the retention rule to this object. Encrypted in owned stores.
 	reserved:       u64, // 0.
-	mac:            [MAC_SIZE]u8, // 128-bit SIV tag for encrypted stores; zero for clear stores.
-	leaves:         [VERSION_INDEX_CAPACITY]Pointer, // The oldest leaf first; leaf_count of them are used. No leaf is empty.
+	mac:    [MAC_SIZE]u8, // 128-bit SIV tag for encrypted stores; zero for clear stores.
+	leaves: [VERSION_INDEX_CAPACITY]Pointer, // The oldest leaf first; leaf_count of them are used. No leaf is empty.
 }
 
 // The value of a part of an object: the BLAKE3 chaining value of its bytes,
@@ -632,13 +640,15 @@ object_blocks :: proc "contextless" (size: u64) -> u64 {
 // Example: an object of 1 MiB (256 blocks) has the level 2: a node of
 // level 1 covers 64 blocks, a node of level 2 covers 4096.
 object_levels :: proc "contextless" (size: u64) -> int {
-	count := object_blocks(size)
-	levels := 0
+	count    := object_blocks(size)
+	levels   := 0
 	span: u64 = 1
+
 	for span < count && levels < OBJECT_LEVEL_LIMIT {
-		span *= OBJECT_FANOUT
+		span   *= OBJECT_FANOUT
 		levels += 1
 	}
+
 	return levels
 }
 
@@ -691,9 +701,11 @@ entry_name :: proc "contextless" (name: string) -> (key: Entry_Name) {
 // name_of gives the name of a key: its bytes before the first zero byte.
 name_of :: proc "contextless" (key: ^Entry_Name) -> string {
 	count := 0
+
 	for count < ENTRY_NAME_CAPACITY && key[count] != 0 {
 		count += 1
 	}
+
 	return string(key[:count])
 }
 
@@ -702,9 +714,10 @@ name_of :: proc "contextless" (key: ^Entry_Name) -> string {
 // removes. It is no name of an entry that a process makes: it has zero
 // bytes.
 removal_name :: proc "contextless" (number: u64) -> (key: Entry_Name) {
-	for index in 0 ..< 8 {
+	for index in 0..<8 {
 		key[index] = u8(number >> uint(56 - 8 * index))
 	}
+
 	return key
 }
 
@@ -729,17 +742,19 @@ name_refusal :: proc "contextless" (name: string) -> (refusal: Name_Refusal, off
 	if len(name) > ENTRY_NAME_CAPACITY {
 		return .Too_Long, 0, 0
 	}
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		if name[index] == 0 || name[index] == '/' {
 			return .Bad_Byte, index, name[index]
 		}
 	}
+
 	if name == "." || name == ".." {
 		return .Bad_Byte, 0, '.'
 	}
 	// A name is a text that a principal reads: UTF-8 with no control
 	// character (src/library/modus/contract/text_encoding).
-	if place, found := text_encoding.invalid_sequence_find(transmute([]u8)name); found {
+	if place, found := text_encoding.invalid_sequence_find(transmute([]u8) name); found {
 		return .Bad_Byte, place, name[place]
 	}
 	return .None, 0, 0

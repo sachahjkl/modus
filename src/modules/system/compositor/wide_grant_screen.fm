@@ -64,7 +64,7 @@ wide_grant_trusted_surface_open :: proc "contextless" () -> bool {
 // Over another trusted dialog it waits for that dialog to close.
 wide_grant_screen_show :: proc "contextless" (values: [7]u64) {
 	show := wide_grants.screen_show_of_values(values) or {
-		system.log_fact(.Info, Wide_Grant_Screen_Word_Refused{})
+		system.log_fact(.Info, Wide_Grant_Screen_Word_Refused {})
 		return
 	}
 	if powerbox_prompt.open || plan_difference_dialog.open {
@@ -91,14 +91,16 @@ wide_grant_screen_open_now :: proc "contextless" (show: wide_grants.Screen_Show)
 	window_switcher_cancel() // window_switcher.odin
 	windows: [wide_grants.SCREEN_WINDOWS_MOST]u64
 	count := 0
+
 	for position := order_count - 1; position >= 0 && count < len(windows); position -= 1 {
 		client := &clients[order[position]]
 		if !window_shown(client) || !client.created || client.local_input_only || client.window_serial == 0 {
 			continue
 		}
 		windows[count] = client.window_serial
-		count += 1
+		count         += 1
 	}
+
 	wide_grant_view.screen_open(&wide_grant_screen, show, windows[:count])
 	damage_whole_screen()
 }
@@ -108,11 +110,13 @@ client_of_window :: proc "contextless" (window_id: u64) -> ^Client {
 	if window_id == 0 {
 		return nil
 	}
+
 	for &client in clients {
 		if client.ring_memory != 0 && client.window_serial == window_id {
 			return &client
 		}
 	}
+
 	return nil
 }
 
@@ -134,8 +138,8 @@ wide_grant_screen_answer :: proc "contextless" (give: bool) {
 	answer := wide_grant_view.screen_answer(&wide_grant_screen, give) or {
 		return
 	}
-	if !system.send(&control.completions, ring.Record{kind = u32(display.Control.Wide_Grant_Screen_Answer), values = wide_grants.screen_answer_values(answer)}) {
-		system.log_fact(.Warning, Wide_Grant_Answer_Not_Sent{})
+	if !system.send(&control.completions, ring.Record { kind = u32(display.Control.Wide_Grant_Screen_Answer), values = wide_grants.screen_answer_values(answer) }) {
+		system.log_fact(.Warning, Wide_Grant_Answer_Not_Sent {})
 		return
 	}
 	wide_grant_view.display_answer_given(&wide_grant_display, answer)
@@ -151,7 +155,7 @@ wide_grant_mark_take :: proc "contextless" (values: [7]u64) {
 		wide_grant_counts_write()
 	}
 	started := wide_grant_view.display_mark_take(&wide_grant_display, &wide_grant_screen, values) or {
-		system.log_fact(.Info, Wide_Grant_Screen_Word_Refused{})
+		system.log_fact(.Info, Wide_Grant_Screen_Word_Refused {})
 		return
 	}
 	// A view that is open when the grant starts gets its record of the open
@@ -171,11 +175,11 @@ wide_grant_revoke_press :: proc "contextless" () -> bool {
 	}
 	grant := wide_grant_display.mark.grant_serial
 	wide_grant_counts_write()
-	if !system.send(&control.completions, ring.Record{kind = u32(display.Control.Wide_Grant_Revoke_Pressed), values = {0 = grant}}) {
-		system.log_fact(.Warning, Wide_Grant_Answer_Not_Sent{})
+	if !system.send(&control.completions, ring.Record { kind = u32(display.Control.Wide_Grant_Revoke_Pressed), values = { 0 = grant } }) {
+		system.log_fact(.Warning, Wide_Grant_Answer_Not_Sent {})
 		return true
 	}
-	system.log_fact(.Info, Wide_Grant_Revoke_Pressed{grant = grant})
+	system.log_fact(.Info, Wide_Grant_Revoke_Pressed {grant = grant})
 	wide_grant_display = {}
 	damage_whole_screen()
 	return true
@@ -236,16 +240,16 @@ wide_grant_mark_records :: proc "contextless" (table: ^interface.Draw_Table, end
 	}
 	text: [32]u8
 	if bar.is_column(bar_layout) {
-		x, y, item_start := bar.tray_item(bar_layout, end, bar.SIDE_INNER_WIDTH, WIDE_GRANT_MARK_COLUMN_HEIGHT)
-		wide_grant_mark_box = {x, y, bar.SIDE_INNER_WIDTH, WIDE_GRANT_MARK_COLUMN_HEIGHT}
+		x, y, item_start     := bar.tray_item(bar_layout, end, bar.SIDE_INNER_WIDTH, WIDE_GRANT_MARK_COLUMN_HEIGHT)
+		wide_grant_mark_box   = {x, y, bar.SIDE_INNER_WIDTH, WIDE_GRANT_MARK_COLUMN_HEIGHT}
 		wide_grant_mark_drawn = true
 		interface.draw_rectangle(table, x, y, bar.SIDE_INNER_WIDTH, WIDE_GRANT_MARK_COLUMN_HEIGHT, graphics.colors.stop_process)
 		interface.draw_text(table, x + 8, y + 4, "AGENT", graphics.COLOR_WHITE, interface.FONT_INTERFACE)
 		interface.draw_text(table, x + 8, y + 4 + WIDE_GRANT_MARK_LINE, minutes_text(text[:], "", wide_grant_display.mark.ends_at_ms), graphics.COLOR_WHITE, interface.FONT_INTERFACE)
 		return item_start, true
 	}
-	x, y, width, height := max(0, desktop_width / 2 - WIDE_GRANT_MARK_WIDTH / 2), desktop_bar_y() + 3, WIDE_GRANT_MARK_WIDTH, BAR_HEIGHT - 6
-	wide_grant_mark_box = {x, y, width, height}
+	x, y, width, height  := max(0, desktop_width / 2 - WIDE_GRANT_MARK_WIDTH / 2), desktop_bar_y() + 3, WIDE_GRANT_MARK_WIDTH, BAR_HEIGHT - 6
+	wide_grant_mark_box   = {x, y, width, height}
 	wide_grant_mark_drawn = true
 	interface.draw_rectangle(table, x, y, width, height, graphics.colors.stop_process)
 	interface.draw_text(table, x + 8, y + 4, minutes_text(text[:], "AGENT ", wide_grant_display.mark.ends_at_ms), graphics.COLOR_WHITE, interface.FONT_INTERFACE)
@@ -255,8 +259,8 @@ wide_grant_mark_records :: proc "contextless" (table: ^interface.Draw_Table, end
 @(private = "file")
 card_place :: proc "contextless" () -> (x, y, width, height: int) {
 	height = POWERBOX_TITLE_HEIGHT + 4 * WIDE_GRANT_SCREEN_LINE + 2 * POWERBOX_MARGIN + POWERBOX_BUTTON_HEIGHT
-	x = max(0, (desktop_width - WIDE_GRANT_SCREEN_WIDTH) / 2)
-	y = max(desktop_work_top() + 16, min((desktop_height - height) / 2, desktop_work_bottom() - height - 16))
+	x      = max(0, (desktop_width - WIDE_GRANT_SCREEN_WIDTH) / 2)
+	y      = max(desktop_work_top() + 16, min((desktop_height - height) / 2, desktop_work_bottom() - height - 16))
 	return x, y, WIDE_GRANT_SCREEN_WIDTH, height
 }
 
@@ -276,7 +280,7 @@ wide_grant_mark_pointer :: proc "contextless" (pressed: bool) -> bool {
 	if wide_grant_display.card_open {
 		if pressed {
 			revoke_x, revoke_y, revoke_width, revoke_height := revoke_place()
-			card_x, card_y, card_width, card_height := card_place()
+			card_x, card_y, card_width, card_height         := card_place()
 			if inside(pointer_x, pointer_y, revoke_x, revoke_y, revoke_width, revoke_height) {
 				_ = wide_grant_revoke_press()
 			} else if !inside(pointer_x, pointer_y, card_x, card_y, card_width, card_height) {
@@ -302,7 +306,8 @@ wide_grant_screen_pointer :: proc "contextless" (pressed: bool) -> bool {
 	}
 	if pressed {
 		x, y, width, _ := screen_place()
-		for line in 0 ..< wide_grant_view.screen_line_count(&wide_grant_screen) {
+
+		for line in 0..<wide_grant_view.screen_line_count(&wide_grant_screen) {
 			if inside(pointer_x, pointer_y, x, screen_line_y(y, line), width, WIDE_GRANT_SCREEN_LINE) {
 				wide_grant_screen.focus = line
 				wide_grant_view.screen_toggle(&wide_grant_screen, line)
@@ -316,8 +321,8 @@ wide_grant_screen_pointer :: proc "contextless" (pressed: bool) -> bool {
 @(private = "file")
 screen_place :: proc "contextless" () -> (x, y, width, height: int) {
 	height = POWERBOX_TITLE_HEIGHT + 2 * POWERBOX_MARGIN + (wide_grant_view.screen_line_count(&wide_grant_screen) + 2) * WIDE_GRANT_SCREEN_LINE + POWERBOX_BUTTON_HEIGHT
-	x = max(0, (desktop_width - WIDE_GRANT_SCREEN_WIDTH) / 2)
-	y = max(desktop_work_top() + 16, min((desktop_height - height) / 2, desktop_work_bottom() - height - 16))
+	x      = max(0, (desktop_width - WIDE_GRANT_SCREEN_WIDTH) / 2)
+	y      = max(desktop_work_top() + 16, min((desktop_height - height) / 2, desktop_work_bottom() - height - 16))
 	return x, y, WIDE_GRANT_SCREEN_WIDTH, height
 }
 
@@ -330,11 +335,12 @@ screen_line_y :: proc "contextless" (top: int, line: int) -> int {
 // the proof of a wide grant asks for a passphrase, no input of a viewer
 // reaches the desktop at all, and a viewer cannot resize the screen.
 local_input_window_shows :: proc "contextless" () -> bool {
-	for position in 0 ..< order_count {
+	for position in 0..<order_count {
 		if clients[order[position]].local_input_only {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -364,7 +370,7 @@ viewer_key_surface :: proc "contextless" () -> (surface: wide_grant_view.Surface
 // logical place (x, y), by the hit test of a press (window_position_at):
 // the surface of a window, never its frame, its title or its buttons.
 viewer_pointer_surface :: proc "contextless" (x, y: int) -> (surface: wide_grant_view.Surface, window_id: u64) {
-	in_bar := tiling_session_is_i3() ? tiling_i3bar_contains(x, y) : bar.inside_bar(bar_layout, x, y)
+	in_bar := tiling_session_is_i3() ?tiling_i3bar_contains(x, y): bar.inside_bar(bar_layout, x, y)
 	switch {
 	case trusted_dialog_open(), local_input_window_shows():
 		return .Trusted, 0
@@ -441,7 +447,7 @@ wide_grant_viewer_input_checked :: proc "contextless" (surface: wide_grant_view.
 		return true
 	case .Dropped_Counted:
 		if wide_grant_display.dropped_input == 1 {
-			system.log_fact(.Info, Wide_Grant_Viewer_Input_Refused{grant = wide_grant_display.mark.grant_serial})
+			system.log_fact(.Info, Wide_Grant_Viewer_Input_Refused {grant = wide_grant_display.mark.grant_serial})
 		}
 	case .Dropped:
 	}
@@ -497,14 +503,14 @@ wide_grant_counts_tick :: proc "contextless" (now_ms: u64) {
 // the screen while a grant holds. false: a view that opens must not open.
 wide_grant_view_record :: proc "contextless" (opens: bool, client_place: int) -> bool {
 	return wide_grant_record({
-		grant_serial  = wide_grant_display.active ? wide_grant_display.mark.grant_serial : 0,
-		principal_id  = wide_grant_display.mark.principal_id,
-		timestamp_ms  = system.time(),
-		producer_word = u64(wide_grants.Act_Producer.Trusted_Display),
-		act_kind_word = u64(wide_grants.Act_Kind.Frame_Read),
-		detail_word_0 = opens ? 1 : 0,
-		detail_word_1 = u64(client_place),
-	})
+			grant_serial  = wide_grant_display.active ?wide_grant_display.mark.grant_serial: 0,
+			principal_id  = wide_grant_display.mark.principal_id,
+			timestamp_ms  = system.time(),
+			producer_word = u64(wide_grants.Act_Producer.Trusted_Display),
+			act_kind_word = u64(wide_grants.Act_Kind.Frame_Read),
+			detail_word_0 = opens ?1: 0,
+			detail_word_1 = u64(client_place),
+		})
 }
 
 @(private = "file")
@@ -512,26 +518,30 @@ digits_write :: proc "contextless" (buffer: []u8, number: u64) -> int {
 	scratch: [20]u8
 	count := 0
 	value := number
+
 	for {
 		scratch[count] = u8('0' + value % 10)
-		count += 1
-		value /= 10
+		count         += 1
+		value         /= 10
 		if value == 0 || count == len(scratch) {
 			break
 		}
 	}
+
 	written := min(count, len(buffer))
-	for index in 0 ..< written {
+
+	for index in 0..<written {
 		buffer[index] = scratch[count - 1 - index]
 	}
+
 	return written
 }
 
 // minutes_text writes "<prefix><n> min" for the minutes left until ends_at.
 @(private = "file")
 minutes_text :: proc "contextless" (buffer: []u8, prefix: string, ends_at_ms: u64) -> string {
-	now := system.time()
-	left := ends_at_ms > now ? (ends_at_ms - now + 59_999) / 60_000 : 0
+	now   := system.time()
+	left  := ends_at_ms > now ? (ends_at_ms - now + 59_999) / 60_000: 0
 	count := copy(buffer, prefix)
 	count += digits_write(buffer[count:], left)
 	count += copy(buffer[count:], " min")
@@ -595,17 +605,20 @@ wide_grant_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	room := width - 2 * POWERBOX_MARGIN
 	head: [40]u8
 	head_count := copy(head[:], "An agent asks to act for you. Key ")
-	digits := "0123456789abcdef"
-	for index in 0 ..< 3 {
+	digits     := "0123456789abcdef"
+
+	for index in 0..<3 {
 		byte := u8(screen.show.client_key_head >> (8 * u64(index)))
 		if head_count + 2 <= len(head) {
-			head[head_count] = digits[byte >> 4]
+			head[head_count]     = digits[byte >> 4]
 			head[head_count + 1] = digits[byte & 0x0F]
 			head_count += 2
 		}
 	}
+
 	interface.draw_text(table, x + POWERBOX_MARGIN, y + 2 + POWERBOX_TITLE_HEIGHT + POWERBOX_MARGIN, interface.text_fit(table, interface.FONT_INTERFACE, string(head[:head_count]), room), graphics.colors.text_strong, interface.FONT_INTERFACE)
-	for line in 0 ..< wide_grant_view.screen_line_count(screen) {
+
+	for line in 0..<wide_grant_view.screen_line_count(screen) {
 		line_y := screen_line_y(y, line)
 		label: string
 		switch wide_grant_view.screen_line_kind(line) {
@@ -621,14 +634,15 @@ wide_grant_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		if line == screen.focus {
 			interface.draw_rectangle(table, x + 2, line_y, width - 4, WIDE_GRANT_SCREEN_LINE, graphics.colors.recess)
 		}
-		box := wide_grant_view.screen_line_on(screen, line) ? "[x] " : "[ ] "
-		color := wide_grant_view.screen_line_offered(screen, line) ? graphics.colors.text : graphics.colors.dim
+		box   := wide_grant_view.screen_line_on(screen, line) ?"[x] ": "[ ] "
+		color := wide_grant_view.screen_line_offered(screen, line) ?graphics.colors.text: graphics.colors.dim
 		interface.draw_text(table, x + POWERBOX_MARGIN, line_y + 4, box, color, interface.FONT_INTERFACE)
 		interface.draw_text(table, x + POWERBOX_MARGIN + 32, line_y + 4, interface.text_fit(table, interface.FONT_INTERFACE, label, room - 32), color, interface.FONT_INTERFACE)
 	}
+
 	button_y := y + height - POWERBOX_MARGIN - POWERBOX_BUTTON_HEIGHT
 	interface.draw_text(table, x + POWERBOX_MARGIN, button_y + (POWERBOX_BUTTON_HEIGHT - graphics.CELL_HEIGHT) / 2, "Space: change", graphics.colors.dim, interface.FONT_INTERFACE)
 	right := x + width - POWERBOX_MARGIN
-	right = powerbox_button_records(table, right, button_y, "Refuse", "Esc", false)
-	_ = powerbox_button_records(table, right - POWERBOX_BUTTON_GAP, button_y, "Give", "Enter", true)
+	right  = powerbox_button_records(table, right, button_y, "Refuse", "Esc", false)
+	_      = powerbox_button_records(table, right - POWERBOX_BUTTON_GAP, button_y, "Give", "Enter", true)
 }

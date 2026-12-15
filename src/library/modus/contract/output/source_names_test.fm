@@ -19,6 +19,7 @@ the_names_of_a_source_come_back_through_the_page :: proc(t: ^testing.T) {
 	testing.expect_value(t, output_length, 1)
 	testing.expect_value(t, string(names.source[:source_length]), long_name)
 	testing.expect_value(t, string(names.output[:output_length]), "l")
+
 	// The terms before the names are not touched.
 	for value in page[:SOURCE_NAMES_OFFSET] {
 		testing.expect_value(t, value, 0)
@@ -32,13 +33,16 @@ the_names_of_a_source_come_back_through_the_page :: proc(t: ^testing.T) {
 a_name_that_the_border_refuses_is_never_written :: proc(t: ^testing.T) {
 	page: [SOURCE_NAMES_PAGE_BYTES]u8
 	bad_names := string.["", "abcdefghijklmnopqrstuvwxyz012345", "a b", "a\x01", "caf\u00e9"]
+
 	for bad in bad_names {
 		testing.expect(t, !source_names_write(page[:], bad, "log"), "source %q")
 		testing.expect(t, !source_names_write(page[:], "server", bad), "output %q")
 	}
+
 	for value in page {
 		testing.expect_value(t, value, 0)
 	}
+
 	testing.expect(t, !source_names_write(page[:SOURCE_NAMES_PAGE_BYTES - 1], "server", "log"))
 	_, _, _, small_ok := source_names_of_page(page[:SOURCE_NAMES_PAGE_BYTES - 1])
 	testing.expect(t, !small_ok)
@@ -55,16 +59,20 @@ a_page_whose_names_the_border_refuses_gives_no_name :: proc(t: ^testing.T) {
 	good: [SOURCE_NAMES_PAGE_BYTES]u8
 	testing.expect(t, source_names_write(good[:], "server", "requests"))
 	damages := int.[SOURCE_NAMES_OFFSET + 10, SOURCE_NAMES_OFFSET + SOURCE_NAME_BYTES - 1, SOURCE_NAMES_OFFSET + SOURCE_NAME_BYTES + 20, SOURCE_NAMES_OFFSET + 2 * SOURCE_NAME_BYTES - 1]
+
 	for place in damages {
-		page := good
-		page[place] = 'x'
+		page        := good
+		page[place]  = 'x'
 		_, _, _, ok := source_names_of_page(page[:])
 		testing.expect(t, !ok, "a byte at %d after a name")
 	}
+
 	whole := good
-	for index in 0 ..< SOURCE_NAME_BYTES {
+
+	for index in 0..<SOURCE_NAME_BYTES {
 		whole[SOURCE_NAMES_OFFSET + index] = 'a'
 	}
+
 	_, _, _, whole_ok := source_names_of_page(whole[:])
 	testing.expect(t, !whole_ok)
 	control := good

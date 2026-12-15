@@ -23,7 +23,7 @@ LAYER_CONFIG_SIZE :: 24
 
 // Refusal status returned by wm_protocol codecs.
 Wm_Protocol_Status :: enum u8 {
-	Ok               = 0,
+	Ok = 0,
 	Invalid_Field    = 1,
 	Unknown_Kind     = 2,
 	Buffer_Too_Small = 3,
@@ -48,24 +48,24 @@ Decoration_Mode :: enum u8 {
 // Window actions valid for a tiling WM. Minimize and Maximize are deliberately
 // omitted so menus never advertise actions the WM cannot perform.
 Wm_Action :: enum u32 {
-	Close             = 0,
-	Toggle_Float      = 1,
+	Close        = 0,
+	Toggle_Float = 1,
 	Toggle_Fullscreen = 2,
 	Move_Workspace    = 3,
-	Split_H           = 4,
-	Split_V           = 5,
+	Split_H = 4,
+	Split_V = 5,
 }
 
 Wm_Action_Flags :: bit_set[Wm_Action; u32]
 
 WM_ACTION_FLAGS_KNOWN_MASK :: (u32(1) << u32(Wm_Action.Close)) |
-	(u32(1) << u32(Wm_Action.Toggle_Float)) |
-	(u32(1) << u32(Wm_Action.Toggle_Fullscreen)) |
-	(u32(1) << u32(Wm_Action.Move_Workspace)) |
-	(u32(1) << u32(Wm_Action.Split_H)) |
-	(u32(1) << u32(Wm_Action.Split_V))
+(u32(1) << u32(Wm_Action.Toggle_Float)) |
+(u32(1) << u32(Wm_Action.Toggle_Fullscreen)) |
+(u32(1) << u32(Wm_Action.Move_Workspace)) |
+(u32(1) << u32(Wm_Action.Split_H)) |
+(u32(1) << u32(Wm_Action.Split_V))
 
-WM_TILING_DEFAULT_ACTIONS :: Wm_Action_Flags{
+WM_TILING_DEFAULT_ACTIONS :: Wm_Action_Flags {
 	.Close,
 	.Toggle_Float,
 	.Toggle_Fullscreen,
@@ -76,11 +76,11 @@ WM_TILING_DEFAULT_ACTIONS :: Wm_Action_Flags{
 
 // Closed set of compositor -> WM events on modus.wm.v1.
 Surface_Event_Kind :: enum u32 {
-	None               = 0,
-	Surface_Mapped     = 1,
-	Surface_Unmapped   = 2,
-	Client_Request     = 3,
-	Hotkey             = 4,
+	None = 0,
+	Surface_Mapped   = 1,
+	Surface_Unmapped = 2,
+	Client_Request   = 3,
+	Hotkey = 4,
 	Pointer_Mod_Action = 5,
 }
 
@@ -108,9 +108,9 @@ Surface_Event :: struct {
 
 // Closed set of WM -> compositor atomic layout transaction commands.
 Layout_Tx_Op :: enum u32 {
-	None           = 0,
-	Begin_Tx       = 1,
-	Set_Geometry   = 2,
+	None         = 0,
+	Begin_Tx     = 1,
+	Set_Geometry = 2,
 	Set_Visibility = 3,
 	Set_Decoration = 4,
 	Set_Focus      = 5,
@@ -122,11 +122,11 @@ Layout_Tx_Command :: struct {
 	op:         Layout_Tx_Op,
 	tx_id:      u32,
 	surface_id: u64,
-	x:          i32,
-	y:          i32,
-	width:      u32,
-	height:     u32,
-	visible:    bool,
+	x:       i32,
+	y:       i32,
+	width:   u32,
+	height:  u32,
+	visible: bool,
 	decoration: Decoration_Mode,
 	workspace:  u8,
 	reserved:   u8,
@@ -161,9 +161,9 @@ Layer_Anchor_Edge :: enum u8 {
 Layer_Anchor :: bit_set[Layer_Anchor_Edge; u8]
 
 LAYER_ANCHOR_KNOWN_MASK :: (u8(1) << u8(Layer_Anchor_Edge.Top)) |
-	(u8(1) << u8(Layer_Anchor_Edge.Bottom)) |
-	(u8(1) << u8(Layer_Anchor_Edge.Left)) |
-	(u8(1) << u8(Layer_Anchor_Edge.Right))
+(u8(1) << u8(Layer_Anchor_Edge.Bottom)) |
+(u8(1) << u8(Layer_Anchor_Edge.Left)) |
+(u8(1) << u8(Layer_Anchor_Edge.Right))
 
 Layer_Level :: enum u8 {
 	Background = 0,
@@ -181,17 +181,17 @@ Layer_Keyboard_Interactivity :: enum u8 {
 // Fixed 24-byte layer-shell configuration record for shell bars, palettes,
 // context menus, notifications, and lock screens.
 Layer_Config :: struct {
-	anchor:           Layer_Anchor,
-	level:            Layer_Level,
+	anchor: Layer_Anchor,
+	level:  Layer_Level,
 	kb_interactivity: Layer_Keyboard_Interactivity,
 	reserved:         u8,
 	exclusive_zone:   i32,
-	width:            u32,
-	height:           u32,
-	margin_top:       i16,
-	margin_bottom:    i16,
-	margin_left:      i16,
-	margin_right:     i16,
+	width:         u32,
+	height:        u32,
+	margin_top:    i16,
+	margin_bottom: i16,
+	margin_left:   i16,
+	margin_right:  i16,
 }
 
 #assert(size_of(Layer_Config) == LAYER_CONFIG_SIZE)
@@ -245,7 +245,8 @@ layer_input_region_contains :: proc "contextless" (region: ^Layer_Input_Region, 
 	}
 	px := i64(local_x)
 	py := i64(local_y)
-	for i in 0 ..< limit {
+
+	for i in 0..<limit {
 		r := region.rects[i]
 		if r.width <= 0 || r.height <= 0 {
 			continue
@@ -256,6 +257,7 @@ layer_input_region_contains :: proc "contextless" (region: ^Layer_Input_Region, 
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -267,7 +269,7 @@ wm_modifier_from_word :: proc "contextless" (word: u8) -> (mod: Wm_Modifier, ok:
 
 wm_modifier_resolve :: proc "contextless" (mod: Wm_Modifier, in_vm: bool) -> Wm_Modifier {
 	if mod == .Auto {
-		return in_vm ? .Alt : .Super
+		return in_vm ? .Alt: .Super
 	}
 	return mod
 }
@@ -277,14 +279,14 @@ decoration_mode_from_word :: proc "contextless" (word: u8) -> (mode: Decoration_
 }
 
 wm_action_flags_to_word :: proc "contextless" (flags: Wm_Action_Flags) -> u32 {
-	return transmute(u32)flags & WM_ACTION_FLAGS_KNOWN_MASK
+	return transmute(u32) flags & WM_ACTION_FLAGS_KNOWN_MASK
 }
 
 wm_action_flags_from_word :: proc "contextless" (word: u32) -> (flags: Wm_Action_Flags, ok: bool) {
 	if word & ~WM_ACTION_FLAGS_KNOWN_MASK != 0 {
 		return {}, false
 	}
-	return transmute(Wm_Action_Flags)word, true
+	return transmute(Wm_Action_Flags) word, true
 }
 
 surface_event_kind_from_word :: proc "contextless" (word: u32) -> (kind: Surface_Event_Kind, ok: bool) {
@@ -304,14 +306,14 @@ layout_tx_op_from_word :: proc "contextless" (word: u32) -> (op: Layout_Tx_Op, o
 }
 
 layer_anchor_to_word :: proc "contextless" (anchor: Layer_Anchor) -> u8 {
-	return transmute(u8)anchor & LAYER_ANCHOR_KNOWN_MASK
+	return transmute(u8) anchor & LAYER_ANCHOR_KNOWN_MASK
 }
 
 layer_anchor_from_word :: proc "contextless" (word: u8) -> (anchor: Layer_Anchor, ok: bool) {
 	if word & ~LAYER_ANCHOR_KNOWN_MASK != 0 {
 		return {}, false
 	}
-	return transmute(Layer_Anchor)word, true
+	return transmute(Layer_Anchor) word, true
 }
 
 layer_level_from_word :: proc "contextless" (word: u8) -> (level: Layer_Level, ok: bool) {
@@ -377,7 +379,7 @@ layout_tx_command_encode :: proc "contextless" (cmd: ^Layout_Tx_Command, out: []
 	if cmd.reserved != 0 {
 		return 0, .Invalid_Field
 	}
-	if transmute(u32)cmd.flags & ~WM_ACTION_FLAGS_KNOWN_MASK != 0 {
+	if transmute(u32) cmd.flags & ~WM_ACTION_FLAGS_KNOWN_MASK != 0 {
 		return 0, .Invalid_Field
 	}
 	if len(out) < LAYOUT_TX_COMMAND_SIZE {
@@ -390,7 +392,7 @@ layout_tx_command_encode :: proc "contextless" (cmd: ^Layout_Tx_Command, out: []
 	byte_order.write_u32_little_endian(out, 20, u32(cmd.y))
 	byte_order.write_u32_little_endian(out, 24, cmd.width)
 	byte_order.write_u32_little_endian(out, 28, cmd.height)
-	out[32] = cmd.visible ? 1 : 0
+	out[32] = cmd.visible ?1: 0
 	out[33] = u8(cmd.decoration)
 	out[34] = cmd.workspace
 	out[35] = 0
@@ -421,11 +423,11 @@ layout_tx_command_decode :: proc "contextless" (data: []u8) -> (cmd: Layout_Tx_C
 		op         = op,
 		tx_id      = byte_order.read_u32_little_endian(data, 4),
 		surface_id = byte_order.read_u64_little_endian(data, 8),
-		x          = i32(byte_order.read_u32_little_endian(data, 16)),
-		y          = i32(byte_order.read_u32_little_endian(data, 20)),
-		width      = byte_order.read_u32_little_endian(data, 24),
-		height     = byte_order.read_u32_little_endian(data, 28),
-		visible    = data[32] == 1,
+		x       = i32(byte_order.read_u32_little_endian(data, 16)),
+		y       = i32(byte_order.read_u32_little_endian(data, 20)),
+		width   = byte_order.read_u32_little_endian(data, 24),
+		height  = byte_order.read_u32_little_endian(data, 28),
+		visible = data[32] == 1,
 		decoration = dec,
 		workspace  = data[34],
 		reserved   = 0,
@@ -440,7 +442,7 @@ layer_config_encode :: proc "contextless" (cfg: ^Layer_Config, out: []u8) -> (wr
 	if cfg.reserved != 0 {
 		return 0, .Invalid_Field
 	}
-	if transmute(u8)cfg.anchor & ~LAYER_ANCHOR_KNOWN_MASK != 0 {
+	if transmute(u8) cfg.anchor & ~LAYER_ANCHOR_KNOWN_MASK != 0 {
 		return 0, .Invalid_Field
 	}
 	if len(out) < LAYER_CONFIG_SIZE {
@@ -480,16 +482,16 @@ layer_config_decode :: proc "contextless" (data: []u8) -> (cfg: Layer_Config, st
 		return {}, .Invalid_Field
 	}
 	return Layer_Config {
-		anchor           = anchor,
-		level            = level,
+		anchor = anchor,
+		level  = level,
 		kb_interactivity = kb,
 		reserved         = 0,
 		exclusive_zone   = i32(byte_order.read_u32_little_endian(data, 4)),
-		width            = byte_order.read_u32_little_endian(data, 8),
-		height           = byte_order.read_u32_little_endian(data, 12),
-		margin_top       = i16(byte_order.read_u16_little_endian(data, 16)),
-		margin_bottom    = i16(byte_order.read_u16_little_endian(data, 18)),
-		margin_left      = i16(byte_order.read_u16_little_endian(data, 20)),
-		margin_right     = i16(byte_order.read_u16_little_endian(data, 22)),
+		width         = byte_order.read_u32_little_endian(data, 8),
+		height        = byte_order.read_u32_little_endian(data, 12),
+		margin_top    = i16(byte_order.read_u16_little_endian(data, 16)),
+		margin_bottom = i16(byte_order.read_u16_little_endian(data, 18)),
+		margin_left   = i16(byte_order.read_u16_little_endian(data, 20)),
+		margin_right  = i16(byte_order.read_u16_little_endian(data, 22)),
 	}, .Ok
 }

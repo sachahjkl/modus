@@ -9,9 +9,11 @@
 @(test)
 name_distance_counts_the_edits_up_to_the_bound :: proc(t: ^testing.T) {
 	long_buf: [NAME_DISTANCE_BYTES_MOST + 1]u8
-	for i in 0 ..< len(long_buf) {
+
+	for i in 0..<len(long_buf) {
 		long_buf[i] = 'a'
 	}
+
 	long := string(long_buf[:])
 	most := string(long_buf[:NAME_DISTANCE_BYTES_MOST])
 	testing.expect_value(t, name_distance("", "", 0), 0)
@@ -40,14 +42,17 @@ name_distance_counts_the_edits_up_to_the_bound :: proc(t: ^testing.T) {
 nearest_names_keep_the_nearest_within_the_bound :: proc(t: ^testing.T) {
 	// A name of 0 to 2 bytes gets no suggestion: one edit of it is any
 	// short name. 3 bytes is the first length with a bound of 1.
-	for wanted in ([]string{"", "x", "ab"}) {
+	for wanted in ([]string { "", "x", "ab" }) {
 		nearest := nearest_names_start(wanted)
 		testing.expect_value(t, nearest.bound, 0)
-		for name in ([]string{"", "a", "x", "xy", "ab", "abc", "y", "let"}) {
+
+		for name in ([]string { "", "a", "x", "xy", "ab", "abc", "y", "let" }) {
 			nearest_name_offer(&nearest, name)
 		}
+
 		testing.expect(t, len(nearest_names_found(&nearest)) == 0, "short wanted name should get no suggestion")
 	}
+
 	nearest := nearest_names_start("lte")
 	testing.expect_value(t, nearest.bound, 1)
 	nearest_name_offer(&nearest, "let")
@@ -55,9 +60,11 @@ nearest_names_keep_the_nearest_within_the_bound :: proc(t: ^testing.T) {
 
 	nearest = nearest_names_start("pages")
 	testing.expect_value(t, nearest.bound, 2)
-	for name in ([]string{"pages", "", "slot", "name", "resident", "mapped", "handles"}) {
+
+	for name in ([]string { "pages", "", "slot", "name", "resident", "mapped", "handles" }) {
 		nearest_name_offer(&nearest, name)
 	}
+
 	testing.expect_value(t, len(nearest_names_found(&nearest)), 0)
 
 	// A short name takes 1 edit, a name up to 8 bytes 2, a longer one 3.
@@ -66,9 +73,11 @@ nearest_names_keep_the_nearest_within_the_bound :: proc(t: ^testing.T) {
 	testing.expect_value(t, nearest_names_start("abcdefghi").bound, 3)
 
 	nearest = nearest_names_start("proceses")
-	for name in ([]string{"process", "processes", "processes", "proceses", "precesses", "procedure", "prices", "procs"}) {
+
+	for name in ([]string { "process", "processes", "processes", "proceses", "precesses", "procedure", "prices", "procs" }) {
 		nearest_name_offer(&nearest, name)
 	}
+
 	found := nearest_names_found(&nearest)
 	testing.expect_value(t, len(found), NEAREST_NAME_CAPACITY)
 	// Both are 1 edit away: the first offered comes first.
@@ -78,13 +87,16 @@ nearest_names_keep_the_nearest_within_the_bound :: proc(t: ^testing.T) {
 
 	// A nearer name offered last pushes the farthest out, and comes first.
 	nearest = nearest_names_start("monitor.proceses")
-	for name in ([]string{"monitor.prices", "monitor.procedures", "monitor.precise", "monitor.processes"}) {
+
+	for name in ([]string { "monitor.prices", "monitor.procedures", "monitor.precise", "monitor.processes" }) {
 		nearest_name_offer(&nearest, name)
 	}
+
 	found = nearest_names_found(&nearest)
 	testing.expect_value(t, found[0], "monitor.processes")
 	testing.expect_value(t, nearest.distances[0], 1)
-	for index in 1 ..< len(found) {
+
+	for index in 1..<len(found) {
 		testing.expect(t, nearest.distances[index - 1] <= nearest.distances[index])
 	}
 

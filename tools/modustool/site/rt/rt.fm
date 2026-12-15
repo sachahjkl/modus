@@ -28,7 +28,7 @@ site_alloc :: proc() -> Allocator {
 }
 
 arena_set :: proc(arena: ^memory.Arena) -> ^memory.Arena {
-	prev := site_arena
+	prev      := site_arena
 	site_arena = arena
 	return prev
 }
@@ -46,11 +46,11 @@ scratch_arena: memory.Arena
 scratch_enter :: proc() -> ^memory.Arena {
 	prev := site_arena
 	if len(scratch_slab) == 0 {
-		slab := os.memory_allocate(128 * 1024 * 1024) or { return prev }
-		scratch_slab = slab
+		slab         := os.memory_allocate(128 * 1024 * 1024) or { return prev }
+		scratch_slab  = slab
 		scratch_arena = memory.arena_make(slab)
 	}
-	memory.arena_reset(&scratch_arena, memory.Arena_Mark{used = 0})
+	memory.arena_reset(&scratch_arena, memory.Arena_Mark {used = 0})
 	site_arena = &scratch_arena
 	return prev
 }
@@ -75,12 +75,14 @@ alloc_slice :: proc($T: typeid, count: int) -> []T {
 	return s
 }
 
-clone_slice :: proc(src: []$T) -> []T {
+clone_slice :: proc(src: [] $T) -> []T {
 	if len(src) == 0 do return nil
 	dst := alloc_slice(T, len(src))
-	for i in 0 ..< len(src) {
+
+	for i in 0..<len(src) {
 		dst[i] = src[i]
 	}
+
 	return dst
 }
 
@@ -161,7 +163,7 @@ sb_str :: proc(b: ^strings.Builder) -> string {
 }
 
 sb_bytes :: proc(b: ^strings.Builder) -> []u8 {
-	return transmute([]u8)strings.to_string(b)
+	return transmute([]u8) strings.to_string(b)
 }
 
 sb_len :: proc(b: ^strings.Builder) -> int {
@@ -292,11 +294,13 @@ sb_write_int_pad :: proc(b: ^strings.Builder, v: int, width: int) {
 sb_write_uint_pad :: proc(b: ^strings.Builder, v: u64, width: int) {
 	tmp := sb_make()
 	sb_write_u64(&tmp, v)
-	s := sb_str(&tmp)
+	s   := sb_str(&tmp)
 	pad := width - len(s)
-	for _ in 0 ..< pad {
+
+	for _ in 0..<pad {
 		sb_write_byte(b, '0')
 	}
+
 	sb_write(b, s)
 }
 
@@ -313,56 +317,69 @@ fmt_uint_pad :: proc(v: u64, width: int) -> string {
 str_clone :: proc(text: string) -> string {
 	if len(text) == 0 do return ""
 	buf := alloc_bytes(len(text), 1)
-	for i in 0 ..< len(text) {
+
+	for i in 0..<len(text) {
 		buf[i] = text[i]
 	}
-	return transmute(string)buf
+
+	return transmute(string) buf
 }
 
 str_concat :: proc(parts: []string) -> string {
 	total := 0
+
 	for p in parts do total += len(p)
+
 	if total == 0 do return ""
 	buf := alloc_bytes(total, 1)
 	pos := 0
+
 	for p in parts {
-		for i in 0 ..< len(p) {
+		for i in 0..<len(p) {
 			buf[pos] = p[i]
-			pos += 1
+			pos     += 1
 		}
 	}
-	return transmute(string)buf
+
+	return transmute(string) buf
 }
 
 str_join :: proc(parts: []string, sep: string) -> string {
 	if len(parts) == 0 do return ""
 	if len(parts) == 1 do return parts[0]
 	total := len(sep) * (len(parts) - 1)
+
 	for p in parts do total += len(p)
+
 	if total == 0 do return ""
 	buf := alloc_bytes(total, 1)
 	pos := 0
+
 	for p, idx in parts {
 		if idx > 0 {
-			for j in 0 ..< len(sep) {
+			for j in 0..<len(sep) {
 				buf[pos] = sep[j]
-				pos += 1
+				pos     += 1
 			}
 		}
-		for j in 0 ..< len(p) {
+
+		for j in 0..<len(p) {
 			buf[pos] = p[j]
-			pos += 1
+			pos     += 1
 		}
 	}
-	return transmute(string)buf
+
+	return transmute(string) buf
 }
 
 str_repeat :: proc(text: string, count: int) -> string {
 	if count <= 0 || len(text) == 0 do return ""
 	b := sb_make_cap(len(text) * count)
-	for _ in 0 ..< count {
+
+	for _ in 0..<count {
 		sb_write(&b, text)
 	}
+
 	return sb_str(&b)
 }
 
@@ -401,21 +418,25 @@ str_last_index_byte :: proc(s: string, ch: u8) -> int {
 str_last_index :: proc(s, needle: string) -> int {
 	if len(needle) == 0 do return len(s)
 	if len(needle) > len(s) do return -1
+
 	for i := len(s) - len(needle); i >= 0; i -= 1 {
 		if s[i:i + len(needle)] == needle {
 			return i
 		}
 	}
+
 	return -1
 }
 
 str_index_any :: proc(s, chars: string) -> int {
-	for i in 0 ..< len(s) {
+	for i in 0..<len(s) {
 		c := s[i]
-		for j in 0 ..< len(chars) {
+
+		for j in 0..<len(chars) {
 			if c == chars[j] do return i
 		}
 	}
+
 	return -1
 }
 
@@ -426,13 +447,15 @@ str_contains_any :: proc(s, chars: string) -> bool {
 str_count :: proc(s, substr: string) -> int {
 	if len(substr) == 0 do return len(s) + 1
 	count := 0
-	pos := 0
+	pos   := 0
+
 	for pos + len(substr) <= len(s) {
 		idx := strings.index_string(s[pos:], substr)
 		if idx < 0 do break
 		count += 1
-		pos += idx + len(substr)
+		pos   += idx + len(substr)
 	}
+
 	return count
 }
 
@@ -442,49 +465,61 @@ str_trim_space :: proc(s: string) -> string {
 
 str_trim_left_space :: proc(s: string) -> string {
 	start := 0
+
 	for start < len(s) && strings.is_ascii_space(s[start]) {
 		start += 1
 	}
+
 	return s[start:]
 }
 
 str_trim_right_space :: proc(s: string) -> string {
 	end := len(s)
+
 	for end > 0 && strings.is_ascii_space(s[end - 1]) {
 		end -= 1
 	}
+
 	return s[:end]
 }
 
 str_trim_left :: proc(s, cutset: string) -> string {
 	start := 0
+
 	for start < len(s) {
 		found := false
-		for j in 0 ..< len(cutset) {
+
+		for j in 0..<len(cutset) {
 			if s[start] == cutset[j] {
 				found = true
 				break
 			}
 		}
+
 		if !found do break
 		start += 1
 	}
+
 	return s[start:]
 }
 
 str_trim_right :: proc(s, cutset: string) -> string {
 	end := len(s)
+
 	for end > 0 {
 		found := false
-		for j in 0 ..< len(cutset) {
+
+		for j in 0..<len(cutset) {
 			if s[end - 1] == cutset[j] {
 				found = true
 				break
 			}
 		}
+
 		if !found do break
 		end -= 1
 	}
+
 	return s[:end]
 }
 
@@ -508,10 +543,12 @@ str_equal_fold :: proc(a, b: string) -> bool {
 
 str_compare :: proc(a, b: string) -> int {
 	n := min(len(a), len(b))
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		if a[i] < b[i] do return -1
 		if a[i] > b[i] do return 1
 	}
+
 	if len(a) < len(b) do return -1
 	if len(a) > len(b) do return 1
 	return 0
@@ -523,8 +560,9 @@ str_less :: proc(a, b: string) -> bool {
 
 str_replace_all :: proc(s, old, new_str: string) -> string {
 	if len(old) == 0 || !strings.contains(s, old) do return s
-	b := sb_make_cap(len(s))
+	b   := sb_make_cap(len(s))
 	pos := 0
+
 	for pos < len(s) {
 		idx := strings.index_string(s[pos:], old)
 		if idx < 0 {
@@ -535,6 +573,7 @@ str_replace_all :: proc(s, old, new_str: string) -> string {
 		sb_write(&b, new_str)
 		pos += idx + len(old)
 	}
+
 	return sb_str(&b)
 }
 
@@ -549,6 +588,7 @@ str_split :: proc(s, sep: string) -> []string {
 		return arr_slice(&parts)
 	}
 	pos := 0
+
 	for {
 		idx := strings.index_string(s[pos:], sep)
 		if idx < 0 {
@@ -558,18 +598,20 @@ str_split :: proc(s, sep: string) -> []string {
 		arr_push(&parts, s[pos:pos + idx])
 		pos += idx + len(sep)
 	}
+
 	return arr_slice(&parts)
 }
 
 str_split_byte :: proc(s: string, sep: u8) -> []string {
-	sep_buf := [1]u8{sep}
-	parts := strings.split(s, transmute(string)(sep_buf[:]), site_alloc()) or { return nil }
+	sep_buf := [1]u8 {sep}
+	parts   := strings.split(s, transmute(string)(sep_buf[:]), site_alloc()) or { return nil }
 	return parts
 }
 
 str_split_lines :: proc(s: string) -> []string {
 	lines := arr_make(string)
 	start := 0
+
 	for i := 0; i < len(s); i += 1 {
 		if s[i] == '\n' {
 			end := i
@@ -578,6 +620,7 @@ str_split_lines :: proc(s: string) -> []string {
 			start = i + 1
 		}
 	}
+
 	if start <= len(s) {
 		end := len(s)
 		if end > start && s[end - 1] == '\r' do end -= 1
@@ -588,19 +631,24 @@ str_split_lines :: proc(s: string) -> []string {
 
 str_fields :: proc(s: string) -> []string {
 	out := arr_make(string)
-	i := 0
+	i   := 0
+
 	for i < len(s) {
 		for i < len(s) && strings.is_ascii_space(s[i]) {
 			i += 1
 		}
+
 		start := i
+
 		for i < len(s) && !strings.is_ascii_space(s[i]) {
 			i += 1
 		}
+
 		if i > start {
 			arr_push(&out, s[start:i])
 		}
 	}
+
 	return arr_slice(&out)
 }
 
@@ -657,7 +705,7 @@ read_file :: proc(p: string) -> ([]u8, bool) {
 
 read_text :: proc(p: string) -> (string, bool) {
 	bytes := os.read_entire_file(p, site_alloc()) or { return "", false }
-	return transmute(string)bytes, true
+	return transmute(string) bytes, true
 }
 
 write_file :: proc(p: string, data: []u8) -> bool {
@@ -669,7 +717,7 @@ write_file :: proc(p: string, data: []u8) -> bool {
 }
 
 write_text :: proc(p: string, text: string) -> bool {
-	return write_file(p, transmute([]u8)text)
+	return write_file(p, transmute([]u8) text)
 }
 
 make_dir_all :: proc(p: string) -> bool {
@@ -708,7 +756,9 @@ file_size :: proc(p: string) -> (i64, bool) {
 file_mtime_ns :: proc(p: string) -> (ns: i64, ok: bool) {
 	if len(p) == 0 || len(p) >= 2048 do return 0, false
 	cpath: [2048]u8
-	for i in 0 ..< len(p) do cpath[i] = p[i]
+
+	for i in 0..<len(p) do cpath[i] = p[i]
+
 	cpath[len(p)] = 0
 	st: linux.File_Status
 	rc := linux.file_status(&cpath[0], &st)
@@ -730,22 +780,22 @@ Utc_Date_Time :: struct {
 unix_sec_to_utc :: proc(unix_sec: i64) -> Utc_Date_Time {
 	secs := unix_sec
 	days := secs / 86400
-	rem := secs % 86400
+	rem  := secs % 86400
 	if rem < 0 {
-		rem += 86400
+		rem  += 86400
 		days -= 1
 	}
-	z := days + 719468
-	era := (z >= 0 ? z : z - 146096) / 146097
+	z   := days + 719468
+	era := (z >= 0 ?z: z - 146096) / 146097
 	doe := u64(z - era * 146097)
 	yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
-	y := i64(yoe) + era * 400
+	y   := i64(yoe) + era * 400
 	doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
-	mp := (5 * doy + 2) / 153
-	d := doy - (153 * mp + 2) / 5 + 1
-	m := i64(mp) + (mp < 10 ? i64(3) : i64(-9))
+	mp  := (5 * doy + 2) / 153
+	d   := doy - (153 * mp + 2) / 5 + 1
+	m   := i64(mp) + (mp < 10 ?i64(3): i64(-9))
 	if m <= 2 do y += 1
-	return Utc_Date_Time{
+	return Utc_Date_Time {
 		year   = int(y),
 		month  = int(m),
 		day    = int(d),
@@ -776,7 +826,7 @@ utc_now :: proc() -> Utc_Date_Time {
 // Formats a Unix nanosecond timestamp as "YYYY-MM-DD HH:MM UTC" or ISO-8601.
 utc_iso_string :: proc(ns: i64) -> string {
 	dt := unix_ns_to_utc(ns)
-	b := sb_make()
+	b  := sb_make()
 	sb_write_uint_pad(&b, u64(dt.year), 4)
 	sb_write_byte(&b, '-')
 	sb_write_uint_pad(&b, u64(dt.month), 2)
@@ -796,11 +846,13 @@ run_capture :: proc(executable: string, args: []string) -> (stdout_text: string,
 	cmd := alloc_slice(string, 1 + len(args))
 	if len(cmd) != 1 + len(args) do return "", -1, false
 	cmd[0] = executable
-	for i in 0 ..< len(args) {
+
+	for i in 0..<len(args) {
 		cmd[i + 1] = args[i]
 	}
-	res := os.process_run(os.Process_Desc{command = cmd}, site_alloc()) or { return "", -1, false }
-	return transmute(string)res.stdout_bytes, res.exit_code, true
+
+	res := os.process_run(os.Process_Desc { command = cmd }, site_alloc()) or { return "", -1, false }
+	return transmute(string) res.stdout_bytes, res.exit_code, true
 }
 
 out_str :: proc(text: string) {
@@ -821,7 +873,7 @@ png_decode :: proc(data: []u8) -> (img: image.Image, ok: bool) {
 }
 
 png_encode :: proc(width, height: int, rgba_pixels: []u8) -> (bytes: []u8, ok: bool) {
-	img := image.Image{width = width, height = height, pixels = rgba_pixels}
+	img := image.Image {width = width, height = height, pixels = rgba_pixels}
 	encoded, err := png.encode(img, site_alloc())
 	return encoded, err == .None
 }
@@ -845,12 +897,14 @@ blake3_hex :: proc(data: []u8) -> string {
 	digest := blake3.hash(data)
 	alphabet :: "0123456789abcdef"
 	buf := alloc_bytes(64, 1)
-	for i in 0 ..< 32 {
+
+	for i in 0..<32 {
 		b := digest[i]
 		buf[i * 2 + 0] = alphabet[b >> 4]
 		buf[i * 2 + 1] = alphabet[b & 0x0F]
 	}
-	return transmute(string)buf
+
+	return transmute(string) buf
 }
 
 // ============================================================================
@@ -866,6 +920,6 @@ utf8_decode :: proc(s: string) -> (r: u32, width: int) {
 }
 
 json_parse :: proc(source: string) -> (tape: json.Tape, ok: bool) {
-	t, err := json.tape_parse(source, json.Parse_Options{}, site_alloc())
+	t, err := json.tape_parse(source, json.Parse_Options {}, site_alloc())
 	return t, err.kind == .None
 }

@@ -21,7 +21,7 @@ op :: #import "modus:contract/operation"
 
 WAIT_LOCKS :: 64
 
-Wait_Lock :: struct #align (64) {
+Wait_Lock :: struct #align(64) {
 	lock: Lock,
 }
 
@@ -56,8 +56,8 @@ wait_entry :: #force_inline proc "contextless" (thread: ^Thread, n: u32) -> ^Wai
 
 // Wait_Register_Outcome: what wait_register did with one word.
 Wait_Register_Outcome :: enum u8 {
-	Held,      // The word holds the value: the thread can wait on it.
-	Changed,   // The word does not hold the value: the thread does not wait.
+	Held, // The word holds the value: the thread can wait on it.
+	Changed, // The word does not hold the value: the thread does not wait.
 	Duplicate, // The thread holds the word already in this entry: refused, and nothing changed.
 }
 
@@ -68,29 +68,30 @@ Wait_Register_Outcome :: enum u8 {
 // word (wait_capacity).
 wait_register :: proc "contextless" (thread: ^Thread, word: u64, value: u32) -> Wait_Register_Outcome {
 	entry := wait_entry(thread, thread.word_count)
-	lock := wait_lock(word)
+	lock  := wait_lock(word)
 	lock_take(lock, .Wait)
 	inserted, _ := word_table.insert(&wait_words, entry, word, thread_index(thread), intrinsics.atomic_load(&thread.wait_serial))
-	held := intrinsics.atomic_load(direct(word, u32)) == value
+	held        := intrinsics.atomic_load(direct(word, u32)) == value
 	lock_free(lock, .Wait)
 	if !inserted {
 		return .Duplicate
 	}
 	thread.word_count += 1
 	intrinsics.atomic_add(&processes[thread.process].waited_words, 1)
-	return held ? .Held : .Changed
+	return held ? .Held: .Changed
 }
 
 // wait_unregister removes all the entries of a thread. The thread does not
 // run on another processor: its processor calls this, or the thread ended.
 wait_unregister :: proc "contextless" (thread: ^Thread) {
-	for n in 0 ..< thread.word_count {
+	for n in 0..<thread.word_count {
 		entry := wait_entry(thread, n)
-		lock := wait_lock(entry.word)
+		lock  := wait_lock(entry.word)
 		lock_take(lock, .Wait)
 		word_table.remove(&wait_words, entry)
 		lock_free(lock, .Wait)
 	}
+
 	if thread.word_count != 0 {
 		intrinsics.atomic_sub(&processes[thread.process].waited_words, thread.word_count)
 	}
@@ -105,11 +106,13 @@ word_wake :: proc "contextless" (word: u64, count: u64) -> (woken: u64) {
 	lock := wait_lock(word)
 	lock_take(lock, .Wait)
 	first, _ := word_table.first_of_word(&wait_words, word)
+
 	for entry := first; entry != nil && woken < count; entry = entry.word_next {
 		if wait_entry_wake(&threads[entry.thread], entry.serial) {
 			woken += 1
 		}
 	}
+
 	lock_free(lock, .Wait)
 	return woken
 }
@@ -138,7 +141,8 @@ wait_room_set :: proc "contextless" (thread: ^Thread, process: ^Process, words: 
 			return 0, .Budget_Or_Capacity_Exhausted
 		}
 		names := direct(room, [op.WAIT_ROOM_PAGES_MOST]u64)
-		for page in 0 ..< pages - 1 {
+
+		for page in 0..<pages - 1 {
 			names[page] = frame_paid(&process.budget)
 			if names[page] == 0 {
 				wait_room_give_back(room, u32(pages), &process.budget)
@@ -147,7 +151,7 @@ wait_room_set :: proc "contextless" (thread: ^Thread, process: ^Process, words: 
 		}
 	}
 	wait_room_end(thread, process)
-	thread.wait_room = room
+	thread.wait_room       = room
 	thread.wait_room_pages = u32(pages)
 	// The library of the thread reads the room in its thread record. The
 	// record is memory of the process: a false value there harms only the
@@ -169,7 +173,7 @@ wait_room_end :: proc "contextless" (thread: ^Thread, process: ^Process) {
 		return
 	}
 	wait_room_give_back(thread.wait_room, thread.wait_room_pages, &process.budget)
-	thread.wait_room = 0
+	thread.wait_room       = 0
 	thread.wait_room_pages = 0
 }
 
@@ -182,12 +186,14 @@ wait_room_give_back :: proc "contextless" (room: u64, pages: u32, budget_field: 
 	names := direct(room, [op.WAIT_ROOM_PAGES_MOST]u64)
 	lock_take(&frame_lock, .Frame)
 	budget := budget_field^
-	for page in 0 ..< pages - 1 {
+
+	for page in 0..<pages - 1 {
 		if names[page] != 0 {
 			frames_free_held(names[page], 1)
 			budget_pages_give_back(budget, 1)
 		}
 	}
+
 	frames_free_held(room, 1)
 	budget_pages_give_back(budget, 1)
 	lock_free(&frame_lock, .Frame)
@@ -201,13 +207,13 @@ wait_entry_wake :: proc "contextless" (thread: ^Thread, serial: u32) -> bool {
 	counted, queued, preempts := false, false, false
 	switch {
 	case thread.wait_serial != serial:
-	// A leftover of a wait that ended.
+		// A leftover of a wait that ended.
 	case thread.state == .Waiting:
 		queued, preempts = thread_ready_held(thread)
 		counted = true
 	case thread.state == .Ready && !thread.woken:
 		thread.woken = true
-		counted = true
+		counted      = true
 	}
 	run_unlock(home)
 	if queued {
@@ -254,7 +260,7 @@ thread_words_wake :: proc "contextless" (thread: ^Thread) {
 // last wait leave the table.
 wait_begin :: proc "contextless" (thread: ^Thread) {
 	wait_unregister(thread)
-	thread.woken = false
+	thread.woken        = false
 	thread.word_changed = false
 }
 

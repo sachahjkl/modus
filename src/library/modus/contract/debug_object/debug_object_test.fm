@@ -30,7 +30,7 @@ object_of :: proc(procedures: []Procedure, files: []File, lines: []Line) -> []u8
 		files       = files,
 		lines       = lines,
 		types       = types[:],
-		strings     = transmute([]u8)string(STRINGS),
+		strings     = transmute([]u8) string(STRINGS),
 	}
 	bytes := alloc_bytes(int(encoded_size(parts)))
 	if !encode(parts, bytes) {
@@ -79,8 +79,9 @@ a_procedure_and_its_line_are_found_by_offset :: proc(t: ^testing.T) {
 
 @(test)
 an_offset_outside_each_procedure_has_no_name :: proc(t: ^testing.T) {
-	object := sample_object()
+	object  := sample_object()
 	offsets := u64.[0, 0x146F, 0x1488, 0x14CF, 0x1543, 0xFFFF_FFFF, 1 << 40]
+
 	for offset in offsets {
 		place := place_of(object, offset)
 		testing.expect(t, place.procedure == "" && place.file == "", "offset outside procedures has no procedure and no line")
@@ -111,11 +112,11 @@ with_bytes :: proc(source: []u8, offset: int, bytes: []u8) -> []u8 {
 
 @(test)
 a_hostile_object_is_refused :: proc(t: ^testing.T) {
-	object := sample_object()
+	object        := sample_object()
 	procedures_at := size_of(Header)
-	files_at := procedures_at + 2 * size_of(Procedure)
-	lines_at := files_at + 3 * size_of(File)
-	cases := Hostile_Case .[
+	files_at      := procedures_at + 2 * size_of(Procedure)
+	lines_at      := files_at + 3 * size_of(File)
+	cases := Hostile_Case.[
 		{object[:size_of(Header) - 1], .Too_Small},
 		{object[:len(object) - 1], .Size_Differs},
 		{object[:0], .Too_Small},
@@ -140,11 +141,13 @@ a_hostile_object_is_refused :: proc(t: ^testing.T) {
 		{changed_word(object, lines_at + size_of(Line) * 2 + 4, 7), .Line_File}, // A line with the file 0.
 		{changed_word(object, lines_at + size_of(Line) * 4 + 4, row_place(1, 0)), .Line_File}, // The last row with a file and the line 0.
 	]
+
 	for item in cases {
 		testing.expect_value(t, check(item.object), item.fault)
 		// A reader that did not check reads inside the object: no fault.
 		_ = place_of(item.object, 0x1478)
 	}
+
 	// The last row names a file, with a line: the line table has no end.
 	last := changed_word(object, lines_at + size_of(Line) * 4 + 4, row_place(1, 9))
 	testing.expect_value(t, check(last), Fault.Line_End)
@@ -155,7 +158,7 @@ an_empty_object_is_valid :: proc(t: ^testing.T) {
 	files: [1]File
 	object := object_of(nil, files[:], nil)
 	testing.expect_value(t, check(object), Fault.None)
-	testing.expect_value(t, place_of(object, 0x1000), Place{})
+	testing.expect_value(t, place_of(object, 0x1000), Place {})
 }
 
 // A name or a path with a byte that is not a visible character of ASCII
@@ -163,18 +166,18 @@ an_empty_object_is_valid :: proc(t: ^testing.T) {
 // carriage return or an escape sequence forges a line there.
 @(test)
 a_name_or_a_path_with_a_control_byte_is_refused :: proc(t: ^testing.T) {
-	object := sample_object()
+	object     := sample_object()
 	strings_at := size_of(Header) + 2 * size_of(Procedure) + 3 * size_of(File) + 5 * size_of(Line) + size_of(Type)
-	b_cr := [1]u8{'\r'}
-	b_esc := [1]u8{0x1B}
-	b_del := [1]u8{0x7F}
-	b_sp := [1]u8{' '}
-	b_utf8 := [1]u8{0xC3}
-	b_lf := [1]u8{'\n'}
-	b_bel := [1]u8{0x07}
-	b_dot1 := [3]u8{'.', '.', '/'}
-	b_dot2 := [6]u8{'.', '.', '/', '.', '.', '/'}
-	cases := Hostile_Case .[
+	b_cr       := [1]u8 {'\r'}
+	b_esc      := [1]u8 {0x1B}
+	b_del      := [1]u8 {0x7F}
+	b_sp       := [1]u8 {' '}
+	b_utf8     := [1]u8 {0xC3}
+	b_lf       := [1]u8 {'\n'}
+	b_bel      := [1]u8 {0x07}
+	b_dot1     := [3]u8 {'.', '.', '/'}
+	b_dot2     := [6]u8 {'.', '.', '/', '.', '.', '/'}
+	cases := Hostile_Case.[
 		{with_bytes(object, strings_at + 3, b_cr[:]), .Procedure_Name}, // "fau\rt::three"
 		{with_bytes(object, strings_at + 12, b_esc[:]), .Procedure_Name}, // An escape at the start of "entry".
 		{with_bytes(object, strings_at + 13, b_del[:]), .Procedure_Name},
@@ -185,9 +188,11 @@ a_name_or_a_path_with_a_control_byte_is_refused :: proc(t: ^testing.T) {
 		{with_bytes(object, strings_at + 17, b_dot1[:]), .File_Path}, // "../grams/fault/main.odin"
 		{with_bytes(object, strings_at + 17 + 9, b_dot2[:]), .File_Path}, // "programs/../../main.odin"
 	]
+
 	for item in cases {
 		testing.expect_value(t, check(item.object), item.fault)
 	}
+
 	// The visible characters of the real names stay valid.
 	testing.expect(t, name_bytes_valid("module::record:proc\"contextless\"(file:[]u8,T:$module::Slot)->(value:module::Slot,ok:bool)"))
 	testing.expect(t, name_bytes_valid("__$equal$$struct{file_path:string,line:i32}"))
@@ -201,13 +206,15 @@ a_name_or_a_path_with_a_control_byte_is_refused :: proc(t: ^testing.T) {
 @(test)
 the_debug_object_refuses_each_header_case :: proc(t: ^testing.T) {
 	good := sample_object()
+
 	for header_case in format_header.Header_Case {
 		changed := alloc_bytes(len(good))
 		copy(changed, good)
-		changed = format_header.header_case_write(changed, .Debug_Object, header_case)
+		changed  = format_header.header_case_write(changed, .Debug_Object, header_case)
 		refused := check(changed) != .None
 		testing.expect(t, refused, "header case must be refused")
 	}
+
 	testing.expect_value(t, check(good), Fault.None)
 }
 

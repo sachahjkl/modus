@@ -37,7 +37,7 @@ Set_Place :: struct {
 // untyped operands give an untyped set; a typed operand types the other.
 @(private)
 vm_flag_set :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (result: Value, ok: bool) {
-	place := Set_Place{chunk_id = chunk_id, node = node_idx}
+	place := Set_Place {chunk_id = chunk_id, node = node_idx}
 	left_operand, right_operand: Set_Operand
 	set_operand_read(eval, &left_operand, left, place) or_return
 	set_operand_read(eval, &right_operand, right, place) or_return
@@ -51,7 +51,7 @@ vm_flag_set :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_
 	if left_operand.typed && right_operand.typed && !module.enums_equal(left_operand.file, left_operand.enum_index, right_operand.file, right_operand.enum_index) {
 		return refuse(eval, {refusal = .Set_Enums_Differ, chunk_id = chunk_id, node = node_idx, file = left_operand.file, detail = left_operand.enum_index, other_file = right_operand.file, other_detail = right_operand.enum_index})
 	}
-	left_bits := set_operand_bits(eval, &left_operand, file, enum_index, place) or_return
+	left_bits  := set_operand_bits(eval, &left_operand, file, enum_index, place) or_return
 	right_bits := set_operand_bits(eval, &right_operand, file, enum_index, place) or_return
 	if common := left_bits & right_bits; common != 0 {
 		return refuse_member_twice_of_bits(eval, file, enum_index, common, place)
@@ -65,7 +65,7 @@ vm_flag_set :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_
 // another enum.
 @(private)
 flag_set_typed :: proc "contextless" (eval: ^Evaluation, value: Value, file: []u8, enum_index: u32, chunk_id: u16, node_idx: lex_parser.Node_Index, command: string, parameter: int) -> (result: Value, ok: bool) {
-	place := Set_Place{chunk_id = chunk_id, node = node_idx, command = command, parameter = parameter}
+	place := Set_Place {chunk_id = chunk_id, node = node_idx, command = command, parameter = parameter}
 	operand: Set_Operand
 	set_operand_read(eval, &operand, value, place) or_return
 	if operand.typed && !module.enums_equal(operand.file, operand.enum_index, file, enum_index) {
@@ -83,14 +83,15 @@ flag_set_write :: proc "contextless" (file: []u8, enum_index: u32, bits: u64, ou
 	written := 0
 	described, problem := module.enum_type(file, enum_index)
 	first := true
-	for bit in 0 ..= FLAG_SET_MEMBER_VALUE_MOST {
+
+	for bit in 0..=FLAG_SET_MEMBER_VALUE_MOST {
 		if bits & (u64(1) << uint(bit)) == 0 {
 			continue
 		}
 		if !first {
 			text_put(out, &written, " | ")
 		}
-		first = false
+		first        = false
 		name, found := "", false
 		if problem == .None {
 			name, found = module.enum_name_of_value(file, described, i64(bit))
@@ -104,18 +105,19 @@ flag_set_write :: proc "contextless" (file: []u8, enum_index: u32, bits: u64, ou
 		count := 0
 		if bit >= 10 {
 			digits[count] = u8('0' + bit / 10)
-			count += 1
+			count        += 1
 		}
 		digits[count] = u8('0' + bit % 10)
-		count += 1
+		count        += 1
 		text_put(out, &written, string(digits[:count]))
 	}
+
 	return written
 }
 
 @(private = "file")
 text_put :: proc "contextless" (out: []u8, written: ^int, text: string) {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		if written^ < len(out) {
 			out[written^] = text[index]
 		}
@@ -128,7 +130,7 @@ set_operand_read :: proc "contextless" (eval: ^Evaluation, operand: ^Set_Operand
 	switch value.kind {
 	case .Member:
 		operand.lone[0] = value
-		operand.names = operand.lone[:]
+		operand.names   = operand.lone[:]
 		return true
 	case .Flag_Set:
 		operand.names = flag_set_members_of(eval, value)
@@ -170,10 +172,11 @@ set_operand_bits :: proc "contextless" (eval: ^Evaluation, operand: ^Set_Operand
 	if operand.typed {
 		return operand.bits, true
 	}
+
 	for member in operand.names {
-		name := member_name_of(eval, member)
+		name         := member_name_of(eval, member)
 		value, found := enum_member_value(file, enum_index, name)
-		node := member_node(member, place)
+		node         := member_node(member, place)
 		if !found {
 			refuse(eval, {refusal = .Member_Unknown, chunk_id = place.chunk_id, node = node, command = place.command, parameter = place.parameter, field = name, file = file, detail = enum_index})
 			return 0, false
@@ -189,6 +192,7 @@ set_operand_bits :: proc "contextless" (eval: ^Evaluation, operand: ^Set_Operand
 		}
 		bits |= bit
 	}
+
 	return bits, true
 }
 
@@ -204,14 +208,15 @@ flag_set_merge :: proc "contextless" (eval: ^Evaluation, left, right: []Value, p
 		return refuse(eval, {refusal = .Lists_Full, chunk_id = place.chunk_id, node = place.node})
 	}
 	first := eval.list_item_count
-	out := eval.list_items[first:first + total]
+	out   := eval.list_items[first:first + total]
 	left_index, right_index, written := 0, 0, 0
+
 	for left_index < len(left) || right_index < len(right) {
 		take_left := right_index >= len(right)
 		if left_index < len(left) && right_index < len(right) {
-			left_name := member_name_of(eval, left[left_index])
+			left_name  := member_name_of(eval, left[left_index])
 			right_name := member_name_of(eval, right[right_index])
-			order := str_cmp(left_name, right_name)
+			order      := str_cmp(left_name, right_name)
 			if order == 0 {
 				return refuse(eval, {refusal = .Set_Member_Twice, chunk_id = place.chunk_id, node = member_node(right[right_index], place), field = right_name})
 			}
@@ -219,13 +224,14 @@ flag_set_merge :: proc "contextless" (eval: ^Evaluation, left, right: []Value, p
 		}
 		if take_left {
 			out[written] = left[left_index]
-			left_index += 1
+			left_index  += 1
 		} else {
 			out[written] = right[right_index]
 			right_index += 1
 		}
 		written += 1
 	}
+
 	eval.list_item_count += total
 	return {kind = .Flag_Set, data = u64(first), meta = u32(total)}, true
 }
@@ -233,9 +239,11 @@ flag_set_merge :: proc "contextless" (eval: ^Evaluation, left, right: []Value, p
 @(private = "file")
 refuse_member_twice_of_bits :: proc "contextless" (eval: ^Evaluation, file: []u8, enum_index: u32, common: u64, place: Set_Place) -> (Value, bool) {
 	lowest := 0
+
 	for common & (u64(1) << uint(lowest)) == 0 {
 		lowest += 1
 	}
+
 	name := ""
 	if described, problem := module.enum_type(file, enum_index); problem == .None {
 		name, _ = module.enum_name_of_value(file, described, i64(lowest))
@@ -245,7 +253,7 @@ refuse_member_twice_of_bits :: proc "contextless" (eval: ^Evaluation, file: []u8
 
 @(private = "file")
 enum_set_value :: proc "contextless" (eval: ^Evaluation, file: []u8, enum_index: u32, bits: u64, place: Set_Place) -> (Value, bool) {
-	value := host_to_value(eval, {kind = .Enum_Set, integer = i64(bits), file = file, detail = enum_index}) or {
+	value := host_to_value(eval, { kind = .Enum_Set, integer = i64(bits), file = file, detail = enum_index }) or {
 		return refuse(eval, {refusal = .Calls_Full, chunk_id = place.chunk_id, node = place.node})
 	}
 	return value, true

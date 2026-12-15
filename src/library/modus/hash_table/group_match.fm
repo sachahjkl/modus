@@ -44,6 +44,7 @@ group_match_tag_scalar :: proc "contextless" (controls: ^[GROUP_WIDTH]u8, tag: u
 			mask |= 1 << uint(lane)
 		}
 	}
+
 	return
 }
 
@@ -53,6 +54,7 @@ group_match_empty_scalar :: proc "contextless" (controls: ^[GROUP_WIDTH]u8) -> (
 			mask |= 1 << uint(lane)
 		}
 	}
+
 	return
 }
 
@@ -62,5 +64,6 @@ group_match_free_scalar :: proc "contextless" (controls: ^[GROUP_WIDTH]u8) -> (m
 			mask |= 1 << uint(lane)
 		}
 	}
+
 	return
 }

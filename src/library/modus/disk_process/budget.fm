@@ -20,7 +20,7 @@ op :: #import "modus:contract/operation"
 // - 32768 pages, 128 MiB: two disk processes of the largest budget, or
 //   four of half that, each with the two pictures of a window of the
 //   reference screen (4050 pages) and its working memory.
-PROCESSES_BUDGET :: op.Budget_Amounts{pages = 32768, processes = 8, threads = 16}
+PROCESSES_BUDGET :: op.Budget_Amounts {pages = 32768, processes = 8, threads = 16}
 
 // Plan value: the part of the free pages of the root service, past the
 // start-list reserves, that the budget of the disk processes takes at most:
@@ -55,7 +55,7 @@ SHARED_PROCESSOR_TIME :: 2_000_000
 // processes, the least largest budget of a process of the boot image, so one
 // disk process never takes all of it. A floor above one of these parts does
 // not start: no row of a disk process raises them.
-LARGEST_BUDGET :: op.Budget_Amounts{pages = PROCESSES_BUDGET.pages / 2, processes = 2, threads = 4}
+LARGEST_BUDGET :: op.Budget_Amounts {pages = PROCESSES_BUDGET.pages / 2, processes = 2, threads = 4}
 #assert(LARGEST_BUDGET.pages == module.LARGEST_BUDGET_LEAST_PAGES)
 
 // Plan value: the block limit of the private store of a disk process (16 MiB,

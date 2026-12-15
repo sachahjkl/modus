@@ -61,12 +61,12 @@ service_caller :: proc "contextless" () -> ^Connection {
 // its callers. `service_open` makes it; `service_wait` and `service_run`
 // serve it in a loop (the example above).
 Service :: struct {
-	file:        []u8, // The file of this process: the descriptions of its exports.
+	file:         []u8, // The file of this process: the descriptions of its exports.
 	names_memory: Handle, // The memory handle of the service ring (GRANT_SERVICE), kept for Handle_State checks.
-	names:       ring.Ring, // The service ring.
-	connections: [isolated.SERVICE_CONNECTION_CAPACITY]Connection, // The callers; a free place has no ring.
-	connected:   int, // The callers connected now.
-	calls:       u64, // The calls that this process executed.
+	names:        ring.Ring, // The service ring.
+	connections:  [isolated.SERVICE_CONNECTION_CAPACITY]Connection, // The callers; a free place has no ring.
+	connected:    int, // The callers connected now.
+	calls:        u64, // The calls that this process executed.
 	// disconnected, when set, runs at the end of each connection, before its
 	// handles close: the service ends what it keeps for that caller, so that
 	// a later connection whose ring has the same handle starts with nothing.
@@ -119,7 +119,7 @@ service_open :: proc "contextless" (ctx: ^Context) -> (service: Service, ok: boo
 		return {}, false
 	}
 	service.names_memory = memory
-	service.names = names
+	service.names        = names
 	return service, true
 }
 
@@ -137,6 +137,7 @@ service_wait :: proc "contextless" (wait: ^Wait, service: ^Service) {
 	if service.pending_close_count > 0 {
 		wait_room_for(wait, &service.names.completions, 2)
 	}
+
 	for &connection in service.connections {
 		if connection.calls.head != nil {
 			wait_records(wait, &connection.calls.commands)
@@ -159,8 +160,9 @@ service_pending_closes_flush :: proc "contextless" (service: ^Service) {
 	if service == nil || service.names.head == nil {
 		return
 	}
+
 	for service.pending_close_count > 0 {
-		cap := ring.capacity(&service.names.completions)
+		cap  := ring.capacity(&service.names.completions)
 		used := ring.count(&service.names.completions)
 		if cap <= used || cap - used < 2 {
 			break
@@ -168,9 +170,11 @@ service_pending_closes_flush :: proc "contextless" (service: ^Service) {
 		if !send(&service.names.completions, service.pending_closes[0]) {
 			break
 		}
+
 		for i := 1; i < service.pending_close_count; i += 1 {
 			service.pending_closes[i - 1] = service.pending_closes[i]
 		}
+
 		service.pending_close_count -= 1
 		service.pending_closes[service.pending_close_count] = {}
 	}
@@ -185,7 +189,8 @@ service_control_run :: proc "contextless" (service: ^Service) {
 		return
 	}
 	service_pending_closes_flush(service)
-	for _ in 0 ..< ring.CAPACITY {
+
+	for _ in 0..<ring.CAPACITY {
 		// The ring of the root service can carry the storage key of a
 		// principal: each record is erased in the ring as it is taken, and
 		// its copy here at the end of its turn.
@@ -205,7 +210,7 @@ service_control_run :: proc "contextless" (service: ^Service) {
 		case .None:
 			// service_command_of_record refuses None.
 		case .Connect:
-			if !connection_add(service, ring_memory, region_memory, name_unpack({command.values[2], command.values[3], command.values[4], command.values[5]}), command.values[6], command.tag) {
+			if !connection_add(service, ring_memory, region_memory, name_unpack({ command.values[2], command.values[3], command.values[4], command.values[5] }), command.values[6], command.tag) {
 				close(ring_memory)
 				close(region_memory)
 			}
@@ -225,7 +230,7 @@ service_control_run :: proc "contextless" (service: ^Service) {
 		case .Principal_Reclaim:
 			if service.principal_reclaim == nil {
 				log(.Warning, "service: the root service sent a principal reclaim command to a service that takes none: it is refused")
-				_ = send(&service.names.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Operation_Unsupported), tag = command.tag})
+				_ = send(&service.names.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Operation_Unsupported), tag = command.tag})
 				continue
 			}
 			service.principal_reclaim(service, command.tag, &command.values)
@@ -235,12 +240,14 @@ service_control_run :: proc "contextless" (service: ^Service) {
 				continue
 			}
 			matched := false
+
 			for &connection in service.connections {
 				if connection.calls.head != nil && connection.ring_memory == ring_memory && (command.tag == 0 || connection.serial == command.tag) {
 					matched = true
 					break
 				}
 			}
+
 			if matched {
 				service.tree_grant(service, ring_memory, &command.values)
 			}
@@ -265,7 +272,7 @@ service_control_run :: proc "contextless" (service: ^Service) {
 					memory_unmap(raw_data(connection.region))
 					close(connection.ring_memory)
 					close(connection.region_memory)
-					connection = {}
+					connection         = {}
 					service.connected -= 1
 				}
 			}
@@ -277,13 +284,13 @@ service_control_run :: proc "contextless" (service: ^Service) {
 // returns its completion record without pushing it to the client ring yet, so
 // a service doing group commit can hold completions until the batch is durable.
 connection_call_execute :: proc "contextless" (service: ^Service, connection: ^Connection, command: ring.Record) -> ring.Record {
-	previous := serving
+	previous     := serving
 	previous_tag := connection.call_tag
-	serving = connection
+	serving       = connection
 	connection.call_tag = command.tag
-	completion := export_serve(service.file, op.PROCESS_BASE, connection.region, connection.ring_memory, command, false)
+	completion         := export_serve(service.file, op.PROCESS_BASE, connection.region, connection.ring_memory, command, false)
 	connection.call_tag = previous_tag
-	serving = previous
+	serving        = previous
 	service.calls += 1
 	return completion
 }
@@ -296,9 +303,9 @@ service_connection_close :: proc "contextless" (service: ^Service, connection: ^
 	if service == nil || connection == nil || connection.calls.head == nil {
 		return
 	}
-	ring_memory := connection.ring_memory
+	ring_memory   := connection.ring_memory
 	region_memory := connection.region_memory
-	serial := connection.serial
+	serial        := connection.serial
 	if service.disconnected != nil {
 		service.disconnected(service, connection)
 	}
@@ -306,7 +313,7 @@ service_connection_close :: proc "contextless" (service: ^Service, connection: ^
 	memory_unmap(raw_data(connection.region))
 	close(ring_memory)
 	close(region_memory)
-	connection^ = {}
+	connection^        = {}
 	service.connected -= 1
 	if service.names.head != nil {
 		service_pending_closes_flush(service)
@@ -329,11 +336,13 @@ service_run :: proc "contextless" (service: ^Service) -> (calls: int) {
 		return 0
 	}
 	service_control_run(service)
+
 	for &connection in service.connections {
 		if connection.calls.head == nil {
 			continue
 		}
-		for _ in 0 ..< ring.CAPACITY {
+
+		for _ in 0..<ring.CAPACITY {
 			command := receive(&connection.calls.commands) or {
 				break
 			}
@@ -341,6 +350,7 @@ service_run :: proc "contextless" (service: ^Service) -> (calls: int) {
 			calls += 1
 		}
 	}
+
 	return calls
 }
 
@@ -381,13 +391,14 @@ connection_end :: proc "contextless" (connection: ^Connection) {
 // process made itself, as service_run does for the connections of the root
 // service. It gives the count of calls.
 connection_serve :: proc "contextless" (service: ^Service, connection: ^Connection) -> (calls: int) {
-	for _ in 0 ..< ring.CAPACITY {
+	for _ in 0..<ring.CAPACITY {
 		command := receive(&connection.calls.commands) or {
 			break
 		}
 		send(&connection.calls.completions, connection_call_execute(service, connection, command))
 		calls += 1
 	}
+
 	return calls
 }
 
@@ -427,6 +438,7 @@ connection_add :: proc "contextless" (service: ^Service, ring_memory, region_mem
 		send(&connection.calls.completions, isolated.ready_record())
 		return true
 	}
+
 	return false
 }
 
@@ -467,8 +479,8 @@ lent_handle_outcome :: proc "contextless" (absent: bool, wrong_kind: bool, right
 
 export_serve :: proc "contextless" (file: []u8, base: u64, region: []u8, ring_memory: Handle, command: ring.Record, memory_objects_allowed: bool) -> (completion: ring.Record) {
 	completion.tag = command.tag
-	head, _ := module.header(file)
-	function, described := module.function(file, command.kind)
+	head, _       := module.header(file)
+	function, described  := module.function(file, command.kind)
 	address, has_address := module.export_address(file, uintptr(base), command.kind)
 	if !described || !has_address || command.kind == head.entry_export {
 		return isolated.refusal_completion(command.tag, .Operation_Unsupported, errors.error_make(.Unsupported, .None, 0, i64(command.kind)))
@@ -489,16 +501,18 @@ export_serve :: proc "contextless" (file: []u8, base: u64, region: []u8, ring_me
 	came: [module.HANDLE_CAPACITY]bool
 	first_absent, first_unproven := -1, -1
 	held_rights: Rights
+
 	for item, index in lent {
 		_, rights, through := handle_state(Handle(item.handle), ring_memory)
-		came[index] = through
+		came[index]         = through
 		if first_absent < 0 && !through {
 			first_absent = index
 		}
-		if first_unproven < 0 && through && !(transmute(Rights)item.rights <= rights) {
+		if first_unproven < 0 && through && !(transmute(Rights) item.rights <= rights) {
 			first_unproven, held_rights = index, rights
 		}
 	}
+
 	// Close what the caller lent, after the call or in place of it.
 	defer for item, index in lent {
 		if came[index] {
@@ -532,7 +546,7 @@ export_serve :: proc "contextless" (file: []u8, base: u64, region: []u8, ring_me
 		return refused(&completion, .Argument_Refused, errors.error_make(.Handle_Kind, .Lent_Handles, i64(item.parameter + 1), i64(item.handle), i64(op.Object_Kind.Memory), i64(wrong_kind)))
 	case .Grant_Or_Right_Missing:
 		item := lent[first_unproven]
-		return refused(&completion, .Grant_Or_Right_Missing, errors.error_make(.Handle_Rights, .Lent_Handles, 0, i64(item.handle), i64(item.rights), i64(transmute(u32)held_rights)))
+		return refused(&completion, .Grant_Or_Right_Missing, errors.error_make(.Handle_Rights, .Lent_Handles, 0, i64(item.handle), i64(item.rights), i64(transmute(u32) held_rights)))
 	case .Succeeded, .Nothing_Has_That_Name, .Name_Already_Taken, .Callee_Busy, .Budget_Or_Capacity_Exhausted, .Wrong_State, .Another_Change_Came_First, .Operation_Unsupported, .Data_Damaged, .Callee_Unavailable, .Stopped_After_A_Partial_Change, .Callee_Stopped_During_The_Call, .Connection_Ended_During_The_Call, .Deadline_Passed_During_The_Call, .Answer_Unreadable:
 	}
 	// A table in a memory object (form iii): map it for the time of the
@@ -544,6 +558,7 @@ export_serve :: proc "contextless" (file: []u8, base: u64, region: []u8, ring_me
 			memory_unmap(address_of_mapping)
 		}
 	}
+
 	// Only the pages of the records, at the same address at each call.
 	for item, index in prepared.mappings[:prepared.mapping_count] {
 		memory := Handle(item.handle)
@@ -564,9 +579,9 @@ export_serve :: proc "contextless" (file: []u8, base: u64, region: []u8, ring_me
 			prepared.places[item.parameter].address = mapping_address // An empty table: nothing to reach.
 			continue
 		}
-		first := item.start / PAGE_SIZE
-		pages := (item.start + item.size + PAGE_SIZE - 1) / PAGE_SIZE - first
-		start, status := memory_map(memory, item.writable ? {.Write} : {}, 0, mapping_address, first, pages)
+		first         := item.start / PAGE_SIZE
+		pages         := (item.start + item.size + PAGE_SIZE - 1) / PAGE_SIZE - first
+		start, status := memory_map(memory, item.writable ? {.Write}: {}, 0, mapping_address, first, pages)
 		if status != .Succeeded {
 			// A lent object that does not map is a fault of the caller; a
 			// kernel that has no memory or no slot for the mapping is short
@@ -577,13 +592,14 @@ export_serve :: proc "contextless" (file: []u8, base: u64, region: []u8, ring_me
 		mapped[index] = start
 		prepared.places[item.parameter].address = u64(uintptr(start)) + item.start % PAGE_SIZE
 	}
+
 	floats: [CALL_FLOATS]u64
 	out: [CALL_RESULTS]u64
 	has_scalar_result := function.result == u8(module.Type.Integer) ||
-		function.result == u8(module.Type.Enum) ||
-		function.result == u8(module.Type.Enum_Set) ||
-		function.result == u8(module.Type.Text) ||
-		function.result == u8(module.Type.Table)
+	function.result == u8(module.Type.Enum) ||
+	function.result == u8(module.Type.Enum_Set) ||
+	function.result == u8(module.Type.Text) ||
+	function.result == u8(module.Type.Table)
 	if function.error_record != 0 && has_scalar_result {
 		// Formula's proc "c" passes a hidden sret pointer in arg0 (rdi) for
 		// multi-value returns `(Call_Outcome, i64)`, shifting all arguments by 1.
@@ -591,9 +607,11 @@ export_serve :: proc "contextless" (file: []u8, base: u64, region: []u8, ring_me
 		sret: [2]u64
 		shifted: [CALL_INTEGERS]u64
 		shifted[0] = u64(uintptr(&sret))
-		for i in 0 ..< CALL_INTEGERS - 1 {
+
+		for i in 0..<CALL_INTEGERS - 1 {
 			shifted[i + 1] = prepared.arguments[i]
 		}
+
 		export_call(address, &shifted, &floats, &out)
 		out[0] = sret[0]
 		out[1] = sret[1]
@@ -633,7 +651,7 @@ Lending :: struct {
 // does this; the receiver cannot refuse. If one handle fails, lend ends
 // the copies itself.
 lend :: proc "contextless" (file: []u8, function: module.Function, arguments: []isolated.Argument, ring_memory: Handle, lending: ^Lending) -> (status: call_outcome.Call_Outcome) {
-	function := function
+	function     := function
 	lending.count = 0
 	lend_one_handle :: proc "contextless" (ring_memory: Handle, handle: Handle, wanted: Rights, lending: ^Lending) -> (result: Handle, status: call_outcome.Call_Outcome) {
 		if handle == 0 {
@@ -646,7 +664,7 @@ lend :: proc "contextless" (file: []u8, function: module.Function, arguments: []
 		if kind == .None {
 			return 0, .Argument_Refused
 		}
-		if !(wanted + {.Give} <= held) {
+		if !(wanted + { .Give } <= held) {
 			return 0, .Grant_Or_Right_Missing
 		}
 		copy := give(0, handle, wanted + {.Give}) or_return
@@ -654,6 +672,7 @@ lend :: proc "contextless" (file: []u8, function: module.Function, arguments: []
 		lending.count += 1
 		return give(ring_memory, copy, wanted)
 	}
+
 	each: for word, index in function.parameters[:min(int(function.parameter_count), len(arguments))] {
 		type, type_ok := module.type_of_word(word)
 		if !type_ok {
@@ -669,7 +688,7 @@ lend :: proc "contextless" (file: []u8, function: module.Function, arguments: []
 			// No handle and no memory object: nothing to lend.
 		case .Handle:
 			result: Handle
-			result, status = lend_one_handle(ring_memory, Handle(arguments[index].integer), transmute(Rights)function.parameter_details[index], lending)
+			result, status = lend_one_handle(ring_memory, Handle(arguments[index].integer), transmute(Rights) function.parameter_details[index], lending)
 			if status != .Succeeded {
 				break each
 			}
@@ -697,19 +716,21 @@ lend :: proc "contextless" (file: []u8, function: module.Function, arguments: []
 				status = .Argument_Refused
 				break each
 			}
-			for number in 0 ..< described.field_count {
+
+			for number in 0..<described.field_count {
 				item, _ := module.field(file, described, number)
 				if item.type != u8(module.Type.Handle) {
 					continue
 				}
-				place := (^Handle)(&arguments[index].record[item.offset])
-				place^, status = lend_one_handle(ring_memory, place^, transmute(Rights)item.detail, lending)
+				place         := (^Handle)(&arguments[index].record[item.offset])
+				place^, status = lend_one_handle(ring_memory, place^, transmute(Rights) item.detail, lending)
 				if status != .Succeeded {
 					break each
 				}
 			}
 		}
 	}
+
 	if status != .Succeeded {
 		lend_end(lending)
 	}
@@ -722,5 +743,6 @@ lend_end :: proc "contextless" (lending: ^Lending) {
 		handle_revoke(copy)
 		close(copy)
 	}
+
 	lending.count = 0
 }

@@ -12,17 +12,17 @@ NICKNAME_CAPACITY :: 23
 
 // Why validate_nickname refused a nickname.
 Nickname_Refusal :: enum u8 {
-	None      = 0,
-	Empty     = 1,
-	Too_Long  = 2,
-	Bad_Byte  = 3,
-	Reserved  = 4,
+	None     = 0,
+	Empty    = 1,
+	Too_Long = 2,
+	Bad_Byte = 3,
+	Reserved = 4,
 }
 
 // Reserved names that a disk process cannot claim as its nickname because they
 // collide with system stores, grant tables, or privileged system parts.
 @(private = "file", rodata)
-reserved_disk_nicknames := string .[
+reserved_disk_nicknames := string.[
 	"module_files",
 	"grant_table",
 	"root",
@@ -49,17 +49,20 @@ validate_nickname :: proc "contextless" (name: string) -> Nickname_Refusal {
 	if len(name) > NICKNAME_CAPACITY {
 		return .Too_Long
 	}
-	for index in 0 ..< len(name) {
-		ch := name[index]
+
+	for index in 0..<len(name) {
+		ch      := name[index]
 		allowed := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_'
 		if !allowed {
 			return .Bad_Byte
 		}
 	}
+
 	for reserved in reserved_disk_nicknames {
 		if name == reserved {
 			return .Reserved
 		}
 	}
+
 	return .None
 }

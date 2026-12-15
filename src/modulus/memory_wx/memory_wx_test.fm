@@ -17,24 +17,24 @@ TEST_NX :: u64(1) << 63
 @(private = "file")
 wx_refusals_and_edges :: proc(t: ^testing.T) {
 	// Write conflicts with Execute.
-	c := Counts{write = 1}
+	c := Counts {write = 1}
 	testing.expect(t, !can_claim(c, .Execute))
 	testing.expect(t, !claim(&c, .Execute))
-	testing.expect_value(t, c, Counts{write = 1})
+	testing.expect_value(t, c, Counts {write = 1})
 
 	// Execute conflicts with Write and with Switching.
-	e := Counts{execute = 1}
+	e := Counts {execute = 1}
 	testing.expect(t, !can_claim(e, .Write))
 	testing.expect(t, !claim(&e, .Write))
 	testing.expect(t, !can_claim(e, .Switching))
 	testing.expect(t, !claim(&e, .Switching))
-	testing.expect_value(t, e, Counts{execute = 1})
+	testing.expect_value(t, e, Counts {execute = 1})
 
 	// Switching conflicts with Execute.
-	s := Counts{switching = 1}
+	s := Counts {switching = 1}
 	testing.expect(t, !can_claim(s, .Execute))
 	testing.expect(t, !claim(&s, .Execute))
-	testing.expect_value(t, s, Counts{switching = 1})
+	testing.expect_value(t, s, Counts {switching = 1})
 
 	// Release at zero refuses without underflow.
 	zero: Counts
@@ -42,16 +42,16 @@ wx_refusals_and_edges :: proc(t: ^testing.T) {
 	testing.expect(t, !release(&zero, .Execute))
 	testing.expect(t, !release(&zero, .Switching))
 	testing.expect(t, release(&zero, .Read_Only))
-	testing.expect_value(t, zero, Counts{})
+	testing.expect_value(t, zero, Counts {})
 
 	// Saturation at max(u32) refuses without wrapping.
-	sat_w := Counts{write = max(u32)}
+	sat_w := Counts {write = max(u32)}
 	testing.expect(t, !claim(&sat_w, .Write))
 	testing.expect_value(t, sat_w.write, max(u32))
-	sat_e := Counts{execute = max(u32)}
+	sat_e := Counts {execute = max(u32)}
 	testing.expect(t, !claim(&sat_e, .Execute))
 	testing.expect_value(t, sat_e.execute, max(u32))
-	sat_s := Counts{switching = max(u32)}
+	sat_s := Counts {switching = max(u32)}
 	testing.expect(t, !claim(&sat_s, .Switching))
 	testing.expect_value(t, sat_s.switching, max(u32))
 }
@@ -66,7 +66,7 @@ wx_coexistence_and_lifecycle :: proc(t: ^testing.T) {
 	testing.expect(t, claim(&c, .Write))
 	testing.expect(t, claim(&c, .Switching))
 	testing.expect(t, claim(&c, .Switching))
-	testing.expect_value(t, c, Counts{write = 1, switching = 2})
+	testing.expect_value(t, c, Counts {write = 1, switching = 2})
 	// Read_Only always coexists.
 	testing.expect(t, claim(&c, .Read_Only))
 	// Normal Execute is refused while either Write or Switching is active.
@@ -78,7 +78,7 @@ wx_coexistence_and_lifecycle :: proc(t: ^testing.T) {
 	testing.expect(t, release(&c, .Switching))
 	testing.expect(t, !claim(&c, .Execute))
 	testing.expect(t, release(&c, .Switching))
-	testing.expect_value(t, c, Counts{})
+	testing.expect_value(t, c, Counts {})
 
 	// Multiple processes can map Execute together; Write is blocked until all leave.
 	testing.expect(t, claim(&c, .Execute))
@@ -89,7 +89,7 @@ wx_coexistence_and_lifecycle :: proc(t: ^testing.T) {
 	testing.expect(t, release(&c, .Execute))
 	testing.expect(t, claim(&c, .Write))
 	testing.expect(t, release(&c, .Write))
-	testing.expect_value(t, c, Counts{})
+	testing.expect_value(t, c, Counts {})
 }
 
 // Bit classification matches normal mappings, No_Access mappings, and guest

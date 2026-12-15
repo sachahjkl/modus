@@ -12,7 +12,7 @@
 // navigation keys. Other lists on the same page must leave those keys alone.
 picker_list_draw :: proc "contextless" (frame: ^Frame, area: Area, state: ^List_View_State, count, active: int, row_at: List_View_Row_Proc, user: rawptr, style: List_View_Style, search: Element_Result, search_id: Element_Identity) -> int {
 	if search.changed {
-		state.scroll_px = 0
+		state.scroll_px     = 0
 		state.focused_index = 0
 	} else if !search.focused && active >= 0 {
 		state.focused_index = active
@@ -59,7 +59,7 @@ List_View_Style :: struct {
 	highlight_query:   string, // Case-insensitive substring highlighted in label, subtitle, and badge.
 }
 
-LIST_VIEW_STYLE_DEFAULT :: List_View_Style{row_height = LIST_VIEW_DEFAULT_ROW_HEIGHT, show_scrollbar = true, show_active_check = true, highlight_query = ""}
+LIST_VIEW_STYLE_DEFAULT :: List_View_Style {row_height = LIST_VIEW_DEFAULT_ROW_HEIGHT, show_scrollbar = true, show_active_check = true, highlight_query = ""}
 
 // list_view_find_match_ci finds the first case-insensitive ASCII substring
 // match of `query` in `text`, returning the byte span [start, end) and ok.
@@ -79,7 +79,7 @@ List_View_Row_Proc :: proc "contextless" (user: rawptr, index: int) -> List_View
 
 // list_view_row_height gives the row height of a style.
 list_view_row_height :: proc "contextless" (style: List_View_Style) -> int {
-	return style.row_height > 0 ? style.row_height : LIST_VIEW_DEFAULT_ROW_HEIGHT
+	return style.row_height > 0 ?style.row_height: LIST_VIEW_DEFAULT_ROW_HEIGHT
 }
 
 // list_view_content_height gives the height of all rows.
@@ -97,21 +97,21 @@ list_view_scroll_limit :: proc "contextless" (viewport_height, row_height, total
 // never looks at a row.
 list_view_visible_range :: proc "contextless" (state: ^List_View_State, viewport_height, row_height, total_count: int) -> (first, count: int) {
 	height := max(row_height, 1)
-	total := min(max(total_count, 0), LIST_VIEW_ROW_LIMIT)
+	total  := min(max(total_count, 0), LIST_VIEW_ROW_LIMIT)
 	state.scroll_px = clamp(state.scroll_px, 0, list_view_scroll_limit(viewport_height, height, total))
 	if total == 0 || viewport_height <= 0 {
 		return 0, 0
 	}
-	first = state.scroll_px / height
+	first   = state.scroll_px / height
 	offset := state.scroll_px - first * height
-	count = min((offset + viewport_height + height - 1) / height, total - first)
+	count   = min((offset + viewport_height + height - 1) / height, total - first)
 	return first, max(count, 0)
 }
 
 // list_view_scroll_to_row moves the scroll the least that shows a row whole.
 list_view_scroll_to_row :: proc "contextless" (state: ^List_View_State, index, viewport_height, row_height, total_count: int) {
 	height := max(row_height, 1)
-	top := index * height
+	top    := index * height
 	switch {
 	case top < state.scroll_px:
 		state.scroll_px = top
@@ -127,7 +127,7 @@ list_view_key_target :: proc "contextless" (index: int, code: u32, page_rows, to
 	if total_count <= 0 {
 		return 0
 	}
-	page := max(page_rows - 1, 1)
+	page   := max(page_rows - 1, 1)
 	target := index
 	switch code {
 	case display.KEY_UP:
@@ -153,7 +153,7 @@ list_view_thumb :: proc "contextless" (track, viewport, content, scroll: int) ->
 		return 0, track
 	}
 	length = clamp(track * viewport / content, min(LIST_VIEW_THUMB_MINIMUM, track), track)
-	room := track - length
+	room  := track - length
 	limit := content - viewport
 	return room * scroll / limit, length
 }
@@ -171,14 +171,14 @@ list_view_draw :: proc "contextless" (frame: ^Frame, area: Area, state: ^List_Vi
 		return
 	}
 	before_scroll, before_focus := state.scroll_px, state.focused_index
-	total := min(max(total_count, 0), LIST_VIEW_ROW_LIMIT)
-	height := list_view_row_height(style)
-	view := Area{area.x + 1, area.y + 1, area.width - 2, area.height - 2}
-	content := list_view_content_height(height, total)
-	overflow := content > view.height
-	bar := style.show_scrollbar && overflow
-	rows_width := bar ? view.width - LIST_VIEW_BAR_WIDTH : view.width
-	bar_area := Area{view.x + rows_width, view.y, bar ? LIST_VIEW_BAR_WIDTH : 0, view.height}
+	total      := min(max(total_count, 0), LIST_VIEW_ROW_LIMIT)
+	height     := list_view_row_height(style)
+	view       := Area {area.x + 1, area.y + 1, area.width - 2, area.height - 2}
+	content    := list_view_content_height(height, total)
+	overflow   := content > view.height
+	bar        := style.show_scrollbar && overflow
+	rows_width := bar ?view.width - LIST_VIEW_BAR_WIDTH: view.width
+	bar_area   := Area {view.x + rows_width, view.y, bar ?LIST_VIEW_BAR_WIDTH: 0, view.height}
 	state.focused_index = clamp(state.focused_index, 0, max(total - 1, 0))
 
 	inside := input.pointer_known && area_contains(view, input.pointer_x, input.pointer_y)
@@ -189,7 +189,7 @@ list_view_draw :: proc "contextless" (frame: ^Frame, area: Area, state: ^List_Vi
 	// The wheel: the list under the pointer takes the notches.
 	if inside && input.wheel != 0 {
 		state.scroll_px += clamp(input.wheel, -LIST_VIEW_ROW_LIMIT, LIST_VIEW_ROW_LIMIT) * height * SCROLL_WHEEL_LINES_PER_NOTCH
-		input.wheel = 0
+		input.wheel      = 0
 	}
 
 	// The thumb: a press on it begins a drag, a press on the track moves one page.
@@ -204,8 +204,8 @@ list_view_draw :: proc "contextless" (frame: ^Frame, area: Area, state: ^List_Vi
 			case along >= thumb_start + thumb_length:
 				state.scroll_px += view.height
 			case:
-				state.dragging_thumb = true
-				state.drag_anchor_y = input.press_y
+				state.dragging_thumb    = true
+				state.drag_anchor_y     = input.press_y
 				state.drag_start_scroll = state.scroll_px
 			}
 		}
@@ -226,8 +226,8 @@ list_view_draw :: proc "contextless" (frame: ^Frame, area: Area, state: ^List_Vi
 
 	// The pointer: hover, and a press on a row activates it.
 	state.hovered_index = -1
-	state.scroll_px = clamp(state.scroll_px, 0, limit)
-	rows_area := Area{view.x, view.y, rows_width, view.height}
+	state.scroll_px     = clamp(state.scroll_px, 0, limit)
+	rows_area := Area {view.x, view.y, rows_width, view.height}
 	if input.pointer_known && area_contains(rows_area, input.pointer_x, input.pointer_y) && !state.dragging_thumb {
 		hovered := (input.pointer_y - view.y + state.scroll_px) / height
 		if hovered < total {
@@ -238,14 +238,14 @@ list_view_draw :: proc "contextless" (frame: ^Frame, area: Area, state: ^List_Vi
 		pressed := (input.press_y - view.y + state.scroll_px) / height
 		if pressed < total {
 			state.focused_index = pressed
-			activated_index = pressed
+			activated_index     = pressed
 		}
 	}
 
 	// The keys, when the list holds the keyboard.
 	page_rows := view.height / height
 	if focused {
-		for index in 0 ..< input.key_count {
+		for index in 0..<input.key_count {
 			key := &input.keys[index]
 			if key.taken || key.modifiers & (display.MODIFIER_CONTROL | display.MODIFIER_ALT) != 0 {
 				continue
@@ -258,7 +258,7 @@ list_view_draw :: proc "contextless" (frame: ^Frame, area: Area, state: ^List_Vi
 			case display.KEY_ENTER, display.KEY_SPACE:
 				if total > 0 {
 					activated_index = state.focused_index
-					key.taken = true
+					key.taken       = true
 				}
 			}
 		}
@@ -269,20 +269,22 @@ list_view_draw :: proc "contextless" (frame: ^Frame, area: Area, state: ^List_Vi
 	draw_rectangle(table, area.x, area.y, area.width, area.height, graphics.colors.card_bottom)
 	draw_outline(table, area.x, area.y, area.width, area.height, 1, graphics.colors.edge)
 	draw_clip_push(table, view.x, view.y, view.width, view.height)
-	for offset in 0 ..< count {
+
+	for offset in 0..<count {
 		row_index := first + offset
-		row := row_at(user, row_index)
-		top := view.y + row_index * height - state.scroll_px
-		list_view_draw_row(table, Area{view.x, top, rows_width, height}, row, style, row_index == state.hovered_index)
+		row       := row_at(user, row_index)
+		top       := view.y + row_index * height - state.scroll_px
+		list_view_draw_row(table, Area {view.x, top, rows_width, height}, row, style, row_index == state.hovered_index)
 		if focused && row_index == state.focused_index {
-			draw_focus_ring(table, Area{view.x, top, rows_width, height})
+			draw_focus_ring(table, Area {view.x, top, rows_width, height})
 		}
 	}
+
 	draw_clip_pop(table)
 	if bar {
 		thumb_start, thumb_length := list_view_thumb(bar_area.height, view.height, content, state.scroll_px)
 		draw_rectangle(table, bar_area.x, bar_area.y, bar_area.width, bar_area.height, graphics.colors.track)
-		thumb_color := state.dragging_thumb ? graphics.colors.text : graphics.colors.dim
+		thumb_color := state.dragging_thumb ?graphics.colors.text: graphics.colors.dim
 		draw_rectangle(table, bar_area.x + 1, bar_area.y + thumb_start, bar_area.width - 2, thumb_length, thumb_color)
 	}
 	changed = state.scroll_px != before_scroll || state.focused_index != before_focus
@@ -301,11 +303,11 @@ list_view_draw_highlighted_text :: proc "contextless" (table: ^Draw_Table, x, y:
 	if !matched {
 		return draw_text(table, x, y, text, normal_color, font)
 	}
-	prefix_w := text_measured_width(table, font, text[:start])
+	prefix_w    := text_measured_width(table, font, text[:start])
 	match_end_w := text_measured_width(table, font, text[:end])
-	match_w := max(match_end_w - prefix_w, 0)
-	text_h := line_height(font)
-	theme := widget_theme_default()
+	match_w     := max(match_end_w - prefix_w, 0)
+	text_h      := line_height(font)
+	theme       := widget_theme_default()
 	if match_w > 0 {
 		draw_rectangle(table, x + prefix_w - 1, y, match_w + 2, text_h, theme.chosen)
 	}
@@ -329,8 +331,8 @@ list_view_draw_row :: proc "contextless" (table: ^Draw_Table, area: Area, row: L
 		draw_rectangle(table, area.x, area.y, area.width, area.height, graphics.colors.track)
 	}
 	text_y := area.y + (area.height - LINE) / 2
-	left := area.x + LIST_VIEW_PADDING
-	right := area.x + area.width - LIST_VIEW_PADDING
+	left   := area.x + LIST_VIEW_PADDING
+	right  := area.x + area.width - LIST_VIEW_PADDING
 	if style.show_active_check {
 		if row.active {
 			// A check mark: a short stroke down, a long stroke up.
@@ -344,14 +346,14 @@ list_view_draw_row :: proc "contextless" (table: ^Draw_Table, area: Area, row: L
 		pill := text_measured_width(table, FONT_CAPTION, row.badge) + 12
 		if pill < right - left {
 			pill_height := LINE
-			pill_y := area.y + (area.height - pill_height) / 2
+			pill_y      := area.y + (area.height - pill_height) / 2
 			draw_rectangle(table, right - pill, pill_y, pill, pill_height, graphics.colors.track)
 			draw_outline(table, right - pill, pill_y, pill, pill_height, 1, graphics.colors.edge)
 			list_view_draw_highlighted_text(table, right - pill + 6, text_top_on_baseline(table, FONT_INTERFACE, text_y, FONT_CAPTION), row.badge, style.highlight_query, graphics.colors.dim, FONT_CAPTION)
 			right -= pill + 8
 		}
 	}
-	label := text_fit(table, FONT_INTERFACE, row.label, max(right - left, 0))
+	label     := text_fit(table, FONT_INTERFACE, row.label, max(right - left, 0))
 	label_end := list_view_draw_highlighted_text(table, left, text_y, label, style.highlight_query, graphics.colors.text, FONT_INTERFACE)
 	if row.subtitle != "" {
 		room := right - label_end - 10

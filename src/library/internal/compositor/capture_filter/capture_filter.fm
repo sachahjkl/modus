@@ -24,18 +24,18 @@ rect_intersection :: proc "contextless" (a, b: Rect) -> (hit: Rect, ok: bool) {
 	if a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0 {
 		return {}, false
 	}
-	a_right := i64(a.x) + i64(a.width)
+	a_right  := i64(a.x) + i64(a.width)
 	a_bottom := i64(a.y) + i64(a.height)
-	b_right := i64(b.x) + i64(b.width)
+	b_right  := i64(b.x) + i64(b.width)
 	b_bottom := i64(b.y) + i64(b.height)
-	left := max(i64(a.x), i64(b.x))
-	top := max(i64(a.y), i64(b.y))
-	right := min(a_right, b_right)
-	bottom := min(a_bottom, b_bottom)
+	left     := max(i64(a.x), i64(b.x))
+	top      := max(i64(a.y), i64(b.y))
+	right    := min(a_right, b_right)
+	bottom   := min(a_bottom, b_bottom)
 	if right <= left || bottom <= top {
 		return {}, false
 	}
-	return Rect{
+	return Rect {
 		x      = int(left),
 		y      = int(top),
 		width  = int(right - left),
@@ -63,19 +63,23 @@ mask_excluded_regions :: proc "contextless" (
 		return -1
 	}
 	masked := 0
+
 	for region in excluded {
 		hit := rect_intersection(captured, region) or {
 			continue
 		}
-		masked += 1
+		masked  += 1
 		local_x := hit.x - captured.x
 		local_y := hit.y - captured.y
-		for row in 0 ..< hit.height {
+
+		for row in 0..<hit.height {
 			base := (local_y + row) * stride + local_x
-			for col in 0 ..< hit.width {
+
+			for col in 0..<hit.width {
 				pixels[base + col] = mask_pixel
 			}
 		}
 	}
+
 	return masked
 }

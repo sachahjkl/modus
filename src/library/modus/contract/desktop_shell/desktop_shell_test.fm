@@ -14,20 +14,23 @@ bar_positions_grouping_csd_and_system_tray :: proc(t: ^testing.T) {
 		_, bad_p := bar_position_of_word(word)
 		testing.expect(t, !bad_p)
 	}
+
 	// Each edge, the last member last.
-	expected := [4]Bar_Position{.Top, .Bottom, .Left, .Right}
+	expected := [4]Bar_Position {.Top, .Bottom, .Left, .Right}
+
 	for word, index in (u64.[1, 2, 3, 4]) {
 		position, position_ok := bar_position_of_word(word)
 		testing.expect(t, position_ok)
 		testing.expect_value(t, position, expected[index])
 	}
+
 	_, bad_d := window_decoration_of_word(99)
 	testing.expect(t, !bad_d)
 	_, bad_t := tray_icon_kind_of_word(99)
 	testing.expect(t, !bad_t)
 
 	// Two terminal windows (1 minimized, 1 focused) + 1 console -> 2 taskbar groups.
-	wins := [3]Window_Entry{
+	wins := [3]Window_Entry {
 		{window_id = 1, module_key = 0xAA, focused = false, minimized = true},
 		{window_id = 2, module_key = 0xAA, focused = true, minimized = false},
 		{window_id = 3, module_key = 0xBB, focused = false, minimized = false},

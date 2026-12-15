@@ -22,23 +22,23 @@ Wrong :: struct {
 // several limits of the root service give one status.
 @(log_fact = "log_follower: WRONG: {what} {status}; the error record: {error_kind} {error_unit} {error_operation} {error_argument} {error_value} {error_limit} {error_found}")
 Wrong_Refused :: struct {
-	status:          u64,
-	error_kind:      u64,
-	error_unit:      u64,
+	status:     u64,
+	error_kind: u64,
+	error_unit: u64,
 	error_operation: u64,
 	error_argument:  u64,
 	error_value:     u64,
 	error_limit:     u64,
 	error_found:     u64,
-	what:            value_kinds.Text_View,
+	what: value_kinds.Text_View,
 }
 
 // The kernel took fewer records of the flood than the test needs within
 // the hang bound.
 @(log_fact = "log_follower: WRONG: the kernel took fewer than {target} of {written} lines within the hang bound, in milliseconds: {bound_milliseconds}")
 Wrong_Flood_Not_Taken :: struct {
-	target:             u64,
-	written:            u64,
+	target:  u64,
+	written: u64,
 	bound_milliseconds: u64,
 }
 
@@ -68,11 +68,11 @@ Wrong_Gap :: struct {
 // counts.
 @(log_fact = "log_follower: WRONG: after the gap of {gap_count} records from the serial {gap_serial}: the kind word {kind_word}, the serial {serial} and the number {row_number}; the last row before the gap had the number {last_row_number}")
 Wrong_After_Gap :: struct {
-	gap_count:       u64,
-	gap_serial:      u64,
-	kind_word:       u64,
-	serial:          u64,
-	row_number:      i64,
+	gap_count:  u64,
+	gap_serial: u64,
+	kind_word:  u64,
+	serial:     u64,
+	row_number: i64,
 	last_row_number: i64,
 }
 
@@ -88,9 +88,9 @@ Gap_Read :: struct {
 // A row before the gap is not the next row.
 @(log_fact = "log_follower: WRONG: before the gap: the kind word {kind_word}, the serial {serial} and the number {row_number} after the serial {last_serial} and the number {last_row_number}")
 Wrong_Before_Gap :: struct {
-	kind_word:       u64,
-	serial:          u64,
-	row_number:      i64,
-	last_serial:     u64,
+	kind_word:   u64,
+	serial:      u64,
+	row_number:  i64,
+	last_serial: u64,
 	last_row_number: i64,
 }

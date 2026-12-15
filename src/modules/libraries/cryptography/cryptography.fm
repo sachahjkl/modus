@@ -212,9 +212,9 @@ ARGON2ID_TAG_LIMIT :: 64
 // cost go together to each export that derives.
 Argon2id_Cost :: struct {
 	memory_kibibytes: i64, // The KiB of the blocks: 8 for each lane at least.
-	passes:           i64, // 1 to 64.
-	lanes:            i64, // 1 to 16.
-	tag_bytes:        i64, // The bytes of the result: 4 to 64.
+	passes:    i64, // 1 to 64.
+	lanes:     i64, // 1 to 16.
+	tag_bytes: i64, // The bytes of the result: 4 to 64.
 }
 
 // Argon2id stays in the module: no host program calls it, and its cost
@@ -224,14 +224,14 @@ argon2id_run :: #force_no_inline proc "contextless" (password_text, salt_text: s
 	// The context of the code of the origin is all zero: it uses no
 	// allocator here, and a module has no thread-local state for the
 	// default random generator.
-	context = {}
-	password := transmute([]u8)password_text
-	salt := transmute([]u8)salt_text
+	context   = {}
+	password := transmute([]u8) password_text
+	salt     := transmute([]u8) salt_text
 	if len(password) > PASSWORD_LIMIT {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1, i64(len(password)), PASSWORD_LIMIT)
 	}
 	if len(salt) < SALT_LEAST {
-		return call_outcome.fail(error, .Argument_Refused, len(salt) == 0 ? .Empty : .Too_Small, .Bytes, 2, i64(len(salt)), SALT_LEAST)
+		return call_outcome.fail(error, .Argument_Refused, len(salt) == 0 ? .Empty: .Too_Small, .Bytes, 2, i64(len(salt)), SALT_LEAST)
 	}
 	if len(salt) > SALT_LIMIT {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2, i64(len(salt)), SALT_LIMIT)

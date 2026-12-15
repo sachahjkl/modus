@@ -16,8 +16,8 @@ the_cache_of_each_font_of_the_set :: proc(t: ^testing.T) {
 	words, script_words, missing := script_set_open(t, script_font_names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
-	testing.expect_value(t, missing, Outline_Fonts{})
-	testing.expect_value(t, layout_refused_fonts(), Outline_Fonts{})
+	testing.expect_value(t, missing, Outline_Fonts {})
+	testing.expect_value(t, layout_refused_fonts(), Outline_Fonts {})
 	tags := vector_font.Feature_Tag.[
 		{'l', 'a', 't', 'n'},
 		{'D', 'F', 'L', 'T'},
@@ -39,14 +39,16 @@ the_cache_of_each_font_of_the_set :: proc(t: ^testing.T) {
 		{'k', 'e', 'r', 'n'},
 		{'v', 'e', 'r', 't'},
 	]
+
 	for font in SCRIPT_FONTS {
 		file := &font_at(&state.font_set, font).file
 		testing.expect(t, file.layout_cache != nil, "script font must keep layout cache")
 		uncached := file^
 		uncached.layout_cache = nil
+
 		for script in tags {
 			for feature in features {
-				for place in ([2]vector_font.Table{file.gsub, file.gpos}) {
+				for place in ([2]vector_font.Table { file.gsub, file.gpos }) {
 					cached, walked: vector_font.Layout_Lookups
 					cached_problem := vector_font.layout_lookups(file, place, script, {'D', 'F', 'L', 'T'}, feature, &cached)
 					walked_problem := vector_font.layout_lookups(&uncached, place, script, {'D', 'F', 'L', 'T'}, feature, &walked)
@@ -64,22 +66,22 @@ the_cache_of_each_font_of_the_set :: proc(t: ^testing.T) {
 layout_cache_inline_capacity_moves_to_uncached_tier :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	words, script_words, missing := script_set_open(t, []string{"noto_sans_devanagari"})
+	words, script_words, missing := script_set_open(t, []string {"noto_sans_devanagari"})
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
 	testing.expect(t, .Noto_Sans_Devanagari not_in missing)
 	file := font_at(&state.font_set, .Noto_Sans_Devanagari).file
 	file.layout_cache = nil
 	// Set remaining pool entries to 1 (strictly less than Devanagari needs).
-	state.layout_entries_used = LAYOUT_CACHE_ENTRY_LIMIT - 1
-	state.layout_indices_used = 0
-	state.layout_uncached = {}
+	state.layout_entries_used    = LAYOUT_CACHE_ENTRY_LIMIT - 1
+	state.layout_indices_used    = 0
+	state.layout_uncached        = {}
 	state.layout_cache_overflows = 0
 	testing.expect(t, layout_cache_of(.Noto_Sans_Devanagari, &file))
 	testing.expect(t, file.layout_cache == nil)
 	testing.expect(t, .Noto_Sans_Devanagari in layout_uncached_fonts())
 	testing.expect_value(t, state.layout_cache_overflows, u64(1))
-	testing.expect_value(t, layout_refused_fonts(), Outline_Fonts{})
+	testing.expect_value(t, layout_refused_fonts(), Outline_Fonts {})
 	// Lookups still succeed via the uncached walk tier.
 	lookups: vector_font.Layout_Lookups
 	testing.expect_value(t, vector_font.layout_lookups(&file, file.gsub, {'d', 'e', 'v', '2'}, {'D', 'F', 'L', 'T'}, {'r', 'p', 'h', 'f'}, &lookups), vector_font.Font_Problem.None)

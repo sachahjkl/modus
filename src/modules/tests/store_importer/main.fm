@@ -42,7 +42,7 @@ GLYPH_MEMORY_PAGES :: 354
 // The glyph cache memory object allocated on the first frame before Ready.
 MODULE_START_OBJECTS :: system.Start_Object.[GLYPH_MEMORY_PAGES]
 // The tool counts the module, its load, its stacks, its glyph memory and its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = WIDTH, window_height = HEIGHT}
 // The title that the process asks for. The compositor does not take it.
 TITLE_ASKED :: "console"
 
@@ -52,12 +52,12 @@ window_memory: interface.Window_Memory(8, 256)
 // line, shows the result in its window, then reads the events of its
 // window until it is stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	result := triple(14)
 	if result == 42 {
-		system.log_fact(.Info, Triple_Checked{})
+		system.log_fact(.Info, Triple_Checked {})
 	} else {
-		system.log_fact(.Info, Wrong_Result{result = u64(result)})
+		system.log_fact(.Info, Wrong_Result {result = u64(result)})
 	}
 	window, ok := display.open(ctx, WIDTH, HEIGHT, TITLE_ASKED)
 	if !ok {
@@ -65,14 +65,16 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			system.sleep(system.WAIT_FOREVER)
 		}
 	}
+
 	for {
 		frame := interface.window_frame_start(&window_memory, &window)
-		x := interface.draw_text(frame.table, 16, 16, "triple(14) = ", graphics.colors.dim)
+		x     := interface.draw_text(frame.table, 16, 16, "triple(14) = ", graphics.colors.dim)
 		interface.draw_unsigned(frame.table, x, 16, u64(result), graphics.colors.text)
 		interface.window_frame_end(&window_memory.drawing, &frame, &window)
 		// The window is drawn again after each event, as a change of the
 		// settings changes the font; another event gives the same picture.
 		display.wait(&window)
+
 		for _ in interface.window_next_event(&window_memory.drawing, &window) {}
 	}
 }

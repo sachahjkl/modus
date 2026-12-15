@@ -27,7 +27,7 @@ SITE_ROOT_BUDGETS_FILE :: foundation.SYSTEM_MODULE_SOURCES + "root/budgets.fm"
 SITE_START_GRANT_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/start_grant/start_grant.fm"
 // The reader of the module.lex of each module folder.
 SITE_MODULES_FILE :: foundation.TOOL_SOURCE_FOLDER + "/site/foundation/module_description_reader.fm"
-SITE_CONSOLE_COMMAND_FILES :: [4]string{
+SITE_CONSOLE_COMMAND_FILES :: [4]string {
 	foundation.SYSTEM_MODULE_SOURCES + "console/commands.fm",
 	foundation.SYSTEM_MODULE_SOURCES + "console/debugger_commands.fm",
 	foundation.SYSTEM_MODULE_SOURCES + "console/tables.fm",
@@ -45,7 +45,7 @@ SITE_MODULES_FOLDER :: SITE_REFERENCE_FOLDER + "/modules"
 
 // The constants of the context that are its sizes, not roles: the table of
 // the roles leaves them out.
-SITE_CONTEXT_SIZES :: [2]string{"CONTEXT_HANDLES", "CONTEXT_VALUES"}
+SITE_CONTEXT_SIZES :: [2]string {"CONTEXT_HANDLES", "CONTEXT_VALUES"}
 
 // The description of a module, named before Site_Module: inside that
 // struct, its field build hides the package build.
@@ -75,7 +75,7 @@ Site_Reference :: struct {
 	start_grant_sets: []foundation.Start_Grant_Set_Row, // start_grant_sets of the root service: the whole start grant set of each process.
 	fixed_ranges:     []foundation.Enumeration_Member,
 	console_commands: []foundation.Console_Command_Entry,
-	modules:          []Site_Module,
+	modules: []Site_Module,
 	// The comment above each declaration that a page shows, or "": the
 	// text at the top of its page.
 	operations_about:   string,
@@ -185,7 +185,7 @@ site_line_address :: proc(site: ^Site, path: string, line: int) -> string {
 
 // site_folder_address gives the address of a folder of the repository.
 site_folder_address :: proc(site: ^Site, path: string) -> string {
-	at := site.commit != "" ? site.commit : "master"
+	at := site.commit != "" ?site.commit: "master"
 	return foundation.join(checks.REPOSITORY_ADDRESS, "/tree/", at, "/", path)
 }
 
@@ -193,35 +193,37 @@ site_folder_address :: proc(site: ^Site, path: string) -> string {
 // that lost its form stops the command, with the file and the line.
 site_reference_read :: proc(site: ^Site) -> bool {
 	reference := &site.reference
-	problems := rt.arr_make(string)
+	problems  := rt.arr_make(string)
 	note :: proc(problems: ^collections.Array(string), problem: string) {
 		if problem != "" {
 			rt.arr_push(problems, problem)
 		}
 	}
-	operation_text := foundation.read_text_file(SITE_OPERATION_FILE) or_return
+	operation_text    := foundation.read_text_file(SITE_OPERATION_FILE) or_return
 	call_outcome_text := foundation.read_text_file(SITE_CALL_OUTCOME_FILE) or_return
-	errors_text := foundation.read_text_file(SITE_ERRORS_FILE) or_return
-	fixed_text := foundation.read_text_file(SITE_FIXED_ADDRESSES_FILE) or_return
-	grants_text := foundation.read_text_file(foundation.SYSTEM_GRANTS_FILE) or_return
+	errors_text       := foundation.read_text_file(SITE_ERRORS_FILE) or_return
+	fixed_text        := foundation.read_text_file(SITE_FIXED_ADDRESSES_FILE) or_return
+	grants_text       := foundation.read_text_file(foundation.SYSTEM_GRANTS_FILE) or_return
 	start_grant_sets_text := foundation.read_text_file(foundation.ROOT_START_GRANT_SETS_FILE) or_return
-	start_grant_text := foundation.read_text_file(SITE_START_GRANT_FILE) or_return
+	start_grant_text      := foundation.read_text_file(SITE_START_GRANT_FILE) or_return
 	problem: string
 
 	members: []foundation.Enumeration_Member
 	members, problem = foundation.enumeration_read(operation_text, SITE_OPERATION_FILE, "Operation")
 	note(&problems, problem)
 	operations := rt.arr_make(foundation.Operation_Comment_Parts)
+
 	for member in members {
 		rt.arr_push(&operations, foundation.operation_comment_split(member))
 	}
-	reference.operations = rt.arr_slice(&operations)
+
+	reference.operations        = rt.arr_slice(&operations)
 	reference.statuses, problem = foundation.enumeration_read(call_outcome_text, SITE_CALL_OUTCOME_FILE, "Call_Outcome")
 	note(&problems, problem)
-	context_prefixes := [2]string{"CONTEXT_", "ROOT_"}
+	context_prefixes := [2]string {"CONTEXT_", "ROOT_"}
 	reference.context_roles, problem = foundation.constants_read(operation_text, SITE_OPERATION_FILE, "CONTEXT_HANDLES ::", context_prefixes[:])
 	note(&problems, problem)
-	grant_prefixes := [1]string{"GRANT_"}
+	grant_prefixes := [1]string {"GRANT_"}
 	reference.grant_roles, problem = foundation.constants_read(grants_text, foundation.SYSTEM_GRANTS_FILE, "", grant_prefixes[:])
 	note(&problems, problem)
 	reference.error_kinds, problem = foundation.enumeration_read(errors_text, SITE_ERRORS_FILE, "Kind")
@@ -246,7 +248,8 @@ site_reference_read :: proc(site: ^Site) -> bool {
 		// Machine images add processes outside the catalog of release modules.
 		builds := rt.arr_make(foundation.Module_Description)
 		rt.arr_push_slice(&builds, foundation.module_descriptions())
-		for probe in ([2]string{"formula_probe", "recipe_probe"}) {
+
+		for probe in ([2]string { "formula_probe", "recipe_probe" }) {
 			folder := foundation.join(foundation.TOOL_SOURCE_FOLDER, "/machine/", probe)
 			descriptions, issue := foundation.module_descriptions_of_folder(folder)
 			if issue.refusal != .None {
@@ -255,14 +258,16 @@ site_reference_read :: proc(site: ^Site) -> bool {
 			}
 			rt.arr_push_slice(&builds, descriptions)
 		}
+
 		for item in build.start_grant_sets_problems(reference.start_grant_sets, system_parts, rt.arr_slice(&builds), foundation.ROOT_START_GRANT_SETS_FILE) {
 			note(&problems, item)
 		}
 	}
 	reference.fixed_ranges, problem = foundation.enumeration_read(fixed_text, SITE_FIXED_ADDRESSES_FILE, "Fixed_Range")
 	note(&problems, problem)
-	commands := rt.arr_make(foundation.Console_Command_Entry)
+	commands      := rt.arr_make(foundation.Console_Command_Entry)
 	console_files := SITE_CONSOLE_COMMAND_FILES
+
 	for file in console_files {
 		text := foundation.read_text_file(file) or_return
 		found: []foundation.Console_Command_Entry
@@ -276,38 +281,42 @@ site_reference_read :: proc(site: ^Site) -> bool {
 			reference.console_tables_about = about
 		}
 	}
-	reference.console_commands = rt.arr_slice(&commands)
-	reference.operations_about = foundation.comment_above_declaration(operation_text, "Operation :: enum")
-	reference.statuses_about = foundation.comment_above_declaration(call_outcome_text, "Call_Outcome :: enum")
-	reference.error_kinds_about = foundation.comment_above_declaration(errors_text, "Kind :: enum")
-	reference.error_units_about = foundation.comment_above_declaration(errors_text, "Unit :: enum")
+
+	reference.console_commands   = rt.arr_slice(&commands)
+	reference.operations_about   = foundation.comment_above_declaration(operation_text, "Operation :: enum")
+	reference.statuses_about     = foundation.comment_above_declaration(call_outcome_text, "Call_Outcome :: enum")
+	reference.error_kinds_about  = foundation.comment_above_declaration(errors_text, "Kind :: enum")
+	reference.error_units_about  = foundation.comment_above_declaration(errors_text, "Unit :: enum")
 	reference.start_grants_about = foundation.comment_above_declaration(start_grant_text, "Grant :: enum")
-	reference.root_grants_about = foundation.comment_above_declaration(grants_text, "Root_Grant :: enum")
+	reference.root_grants_about  = foundation.comment_above_declaration(grants_text, "Root_Grant :: enum")
 	reference.fixed_ranges_about = foundation.comment_above_declaration(fixed_text, "Fixed_Range :: enum")
-	reference.context_about = foundation.comment_above_declaration(operation_text, "CONTEXT_HANDLES ::")
+	reference.context_about      = foundation.comment_above_declaration(operation_text, "CONTEXT_HANDLES ::")
 	reference.fixed_ranges_package_about = foundation.comment_above_declaration(fixed_text, "module fixed_addresses")
-	reference.context_values_about = foundation.comment_above_declaration(operation_text, "CONTEXT_VALUES ::")
+	reference.context_values_about       = foundation.comment_above_declaration(operation_text, "CONTEXT_VALUES ::")
 
 	// The modules: each module description, with the description that the
 	// build writes into the module, read from the same source.
 	described := rt.arr_make(foundation.Module_Description)
 	rt.arr_push_slice(&described, foundation.module_descriptions())
+
 	// The desktop can also contain modules built outside the system catalog.
 	for entry in site.boot_image {
 		if entry.resource do continue
 		known := false
+
 		for item in rt.arr_slice(&described) {
 			if item.name == entry.name {
 				known = true
 				break
 			}
 		}
+
 		if known do continue
 		if !foundation.is_odin_identifier(entry.name) {
 			rt.err_str("modustool: site: expected a module name in the desktop image\n")
 			return false
 		}
-		folder := foundation.join(foundation.TOOL_SOURCE_FOLDER, "/machine/", entry.name)
+		folder         := foundation.join(foundation.TOOL_SOURCE_FOLDER, "/machine/", entry.name)
 		outside, issue := foundation.module_descriptions_of_folder(folder)
 		if issue.refusal != .None || len(outside) != 1 || outside[0].name != entry.name {
 			rt.err_str(foundation.join("modustool: site: no description for desktop module ", entry.name, "\n"))
@@ -315,7 +324,9 @@ site_reference_read :: proc(site: ^Site) -> bool {
 		}
 		rt.arr_push(&described, outside[0])
 	}
+
 	modules := rt.arr_make(Site_Module)
+
 	for module_build in rt.arr_slice(&described) {
 		description: build.Source_Description
 		if module_build.target == .Hex0 {
@@ -323,17 +334,20 @@ site_reference_read :: proc(site: ^Site) -> bool {
 		} else {
 			description = build.describe_package(module_build.source) or_return
 		}
-		kind := module_build.form == .Process ? "entry" : "module"
-		rt.arr_push(&modules, Site_Module{build = module_build, kind = kind, page = site_module_page(module_build.name), description = description})
+		kind := module_build.form == .Process ?"entry": "module"
+		rt.arr_push(&modules, Site_Module {build = module_build, kind = kind, page = site_module_page(module_build.name), description = description})
 	}
-	modules_slice := rt.arr_slice(&modules)
+
+	modules_slice    := rt.arr_slice(&modules)
 	reference.modules = modules_slice
 	// The module graph needs each import to name a module of the build, and
 	// no cycle: the command stops before any page otherwise.
 	graph_inputs := rt.alloc_slice(Site_Graph_Input, len(modules_slice))
+
 	for item, index in modules_slice {
-		graph_inputs[index] = Site_Graph_Input{name = item.build.name, imports = item.build.imports}
+		graph_inputs[index] = Site_Graph_Input {name = item.build.name, imports = item.build.imports}
 	}
+
 	if _, graph_problem := site_graph_layout(graph_inputs, SITE_GRAPH_BAND_COLUMNS); graph_problem != "" {
 		rt.arr_push(&problems, foundation.join(SITE_MODULES_FILE, ": the module graph: ", graph_problem))
 	}
@@ -343,6 +357,7 @@ site_reference_read :: proc(site: ^Site) -> bool {
 		for item in problems_slice {
 			rt.err_str(foundation.join("modustool: site: ", item, "\n"))
 		}
+
 		return false
 	}
 	// The types: after the operations and the modules, which name them.
@@ -355,12 +370,14 @@ site_reference_read :: proc(site: ^Site) -> bool {
 // value: a link to its row in the table "What a process receives at its
 // start", with its name and no period.
 site_grant_set_items :: proc(site: ^Site, from_page: string, members: []string, with_icon: bool) -> []string {
-	grants_page := site_page_file(SITE_GRANTS_FOLDER)
-	page_link: string = from_page == grants_page ? "" : site_page_link(site, from_page, grants_page)
+	grants_page      := site_page_file(SITE_GRANTS_FOLDER)
+	page_link: string = from_page == grants_page ?"": site_page_link(site, from_page, grants_page)
 	items := rt.arr_make(string)
+
 	for member in members {
 		rt.arr_push(&items, site_value_link_html(.Grant, foundation.join(page_link, "#start-grant-", foundation.text_slug(member)), member, with_icon))
 	}
+
 	return rt.arr_slice(&items)
 }
 
@@ -392,14 +409,16 @@ site_code_link_add :: proc(links: ^collections.Map(string, string), ambiguous: ^
 // "<command>(...)" for a built-in command of the console. A name that two
 // tables have links nowhere.
 site_code_links_make :: proc(site: ^Site) {
-	links := rt.map_str_make(string)
+	links     := rt.map_str_make(string)
 	ambiguous := rt.map_str_make(bool)
 	ambiguous_keys := rt.arr_make(string)
+
 	for operation in site.reference.operations {
 		if operation.member.number != 0 {
 			site_code_link_add(&links, &ambiguous, &ambiguous_keys, operation.member.name, foundation.join(site_page_file(SITE_OPERATIONS_FOLDER), "#operation-", foundation.text_slug(operation.member.name)))
 		}
 	}
+
 	for status in site.reference.statuses {
 		// A status is not linked, but a name that is also a status is
 		// ambiguous: Bad_Address is a status and an error kind.
@@ -409,20 +428,25 @@ site_code_links_make :: proc(site: ^Site) {
 			rt.arr_push(&ambiguous_keys, status.name)
 		}
 	}
+
 	for kind in site.reference.error_kinds {
 		if kind.number != 0 {
 			site_code_link_add(&links, &ambiguous, &ambiguous_keys, kind.name, foundation.join(site_page_file(SITE_ERRORS_FOLDER), "#kind-", foundation.text_slug(kind.name)))
 		}
 	}
+
 	for item in site.reference.modules {
 		site_code_link_add(&links, &ambiguous, &ambiguous_keys, item.build.name, item.page)
 	}
+
 	for command in site.reference.console_commands {
 		site_code_link_add(&links, &ambiguous, &ambiguous_keys, foundation.join(command.name, "()"), foundation.join(site_page_file(SITE_CONSOLE_FOLDER), "#command-", foundation.text_slug(command.name)))
 	}
+
 	for name in rt.arr_slice(&ambiguous_keys) {
 		rt.map_str_remove(&links, name)
 	}
+
 	site.code_links = links
 }
 
@@ -456,25 +480,27 @@ site_type_text :: proc(description: build.Source_Description, type: module.Type,
 	case .Integer:
 		return "Integer"
 	case .Text:
-		return detail != 0 ? foundation.join("Text(", rt.fmt_u64(u64(detail)), ")") : "Text"
+		return detail != 0 ?foundation.join("Text(", rt.fmt_u64(u64(detail)), ")"): "Text"
 	case .Record:
 		return record_name
 	case .Handle:
-		rights := transmute(op.Rights)detail
+		rights := transmute(op.Rights) detail
 		if rights == {} {
 			return "Handle"
 		}
 		names := rt.arr_make(string)
+
 		for right in op.Right {
 			if right in rights {
 				rt.arr_push(&names, site_right_name(right))
 			}
 		}
+
 		return foundation.join("Handle(", rt.str_join(rt.arr_slice(&names), ", "), ")")
 	case .Table:
-		return parameter ? foundation.join("Table(", record_name, ", ", direction_name, ")") : foundation.join("Table(", record_name, ")")
+		return parameter ?foundation.join("Table(", record_name, ", ", direction_name, ")"): foundation.join("Table(", record_name, ")")
 	case .Bytes:
-		return parameter ? foundation.join("Bytes(", direction_name, ")") : "Bytes"
+		return parameter ?foundation.join("Bytes(", direction_name, ")"): "Bytes"
 	case .Enum:
 		return site_enum_name(description, detail)
 	case .Enum_Set:
@@ -499,6 +525,7 @@ site_export_signature :: proc(description: build.Source_Description, export: bui
 	builder := rt.sb_make()
 	rt.sb_write(&builder, export.name)
 	rt.sb_write_byte(&builder, '(')
+
 	for type, index in export.parameters {
 		if index > 0 {
 			rt.sb_write(&builder, ", ")
@@ -507,10 +534,11 @@ site_export_signature :: proc(description: build.Source_Description, export: bui
 			rt.sb_write(&builder, export.names[index])
 			rt.sb_write(&builder, ": ")
 		}
-		detail: u32 = index < len(export.details) ? export.details[index] : 0
-		direction: module.Direction = index < len(export.directions) ? export.directions[index] : .Read
+		detail: u32 = index < len(export.details) ?export.details[index]: 0
+		direction: module.Direction = index < len(export.directions) ?export.directions[index]: .Read
 		rt.sb_write(&builder, site_type_text(description, type, detail, direction, true))
 	}
+
 	rt.sb_write_byte(&builder, ')')
 	if export.result != .None {
 		rt.sb_write(&builder, " -> ")
@@ -523,8 +551,8 @@ site_export_signature :: proc(description: build.Source_Description, export: bui
 // form and the record as references to their cards: the same text, from
 // the same data.
 site_type_html :: proc(site: ^Site, module_name: string, description: build.Source_Description, type: module.Type, detail: u32, direction: module.Direction, parameter: bool) -> string {
-	b := rt.sb_make()
-	form_key := site_wire_form_key(type)
+	b         := rt.sb_make()
+	form_key  := site_wire_form_key(type)
 	form_name := site_module_type_name(type)
 	record_name := "Record"
 	if detail >= 1 && int(detail) <= len(description.records) {
@@ -583,6 +611,7 @@ site_export_signature_html :: proc(site: ^Site, module_name: string, description
 	builder := rt.sb_make()
 	site_code_span(&builder, .Name, export.name)
 	site_code_span(&builder, .Punctuation, "(")
+
 	for type, index in export.parameters {
 		if index > 0 {
 			site_code_span(&builder, .Punctuation, ",")
@@ -593,10 +622,11 @@ site_export_signature_html :: proc(site: ^Site, module_name: string, description
 			site_code_span(&builder, .Punctuation, ":")
 			rt.sb_write_byte(&builder, ' ')
 		}
-		detail: u32 = index < len(export.details) ? export.details[index] : 0
-		direction: module.Direction = index < len(export.directions) ? export.directions[index] : .Read
+		detail: u32 = index < len(export.details) ?export.details[index]: 0
+		direction: module.Direction = index < len(export.directions) ?export.directions[index]: .Read
 		rt.sb_write(&builder, site_type_html(site, module_name, description, type, detail, direction, true))
 	}
+
 	site_code_span(&builder, .Punctuation, ")")
 	if export.result != .None {
 		rt.sb_write_byte(&builder, ' ')
@@ -637,6 +667,7 @@ site_console_signature_html :: proc(site: ^Site, command: foundation.Console_Com
 	b := rt.sb_make()
 	site_code_span(&b, .Name, command.name)
 	site_code_span(&b, .Punctuation, "(")
+
 	for parameter, index in command.parameters {
 		if index > 0 {
 			site_code_span(&b, .Punctuation, ",")
@@ -653,6 +684,7 @@ site_console_signature_html :: proc(site: ^Site, command: foundation.Console_Com
 			site_code_span(&b, .Punctuation, "]")
 		}
 	}
+
 	site_code_span(&b, .Punctuation, ")")
 	if command.result != "None" {
 		rt.sb_write_byte(&b, ' ')
@@ -705,9 +737,10 @@ site_start_grant_set_terms_cell :: proc(b: ^strings.Builder, terms: string) {
 // The names are values of one kind (a status, a grant): the kind is in the
 // head of their column.
 site_enumeration_table :: proc(site: ^Site, b: ^strings.Builder, from_page: string, members: []foundation.Enumeration_Member, file, id_prefix, name: string, headers: [3]string, name_kind: value_kinds.Value_Kind) {
-	cols := [3]Site_Column{{headers[0], .Number}, {headers[1], .Name}, {headers[2], .Prose}}
-	vals := [3]value_kinds.Value_Kind{.None, name_kind, .None}
+	cols := [3]Site_Column {{headers[0], .Number}, {headers[1], .Name}, {headers[2], .Prose}}
+	vals := [3]value_kinds.Value_Kind {.None, name_kind, .None}
 	enumeration_table := site_table_start(b, name, cols[:], vals[:])
+
 	for member in members {
 		rt.sb_write(b, "<tr id=\"")
 		rt.sb_write(b, id_prefix)
@@ -722,6 +755,7 @@ site_enumeration_table :: proc(site: ^Site, b: ^strings.Builder, from_page: stri
 		site_comment_cell(site, b, from_page, member.comment)
 		rt.sb_write(b, "</tr>\n")
 	}
+
 	site_table_end(b, enumeration_table)
 }
 
@@ -730,31 +764,32 @@ site_enumeration_table :: proc(site: ^Site, b: ^strings.Builder, from_page: stri
 site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_Reference_Entry)) {
 	reference := &site.reference
 	add :: proc(site: ^Site, entries: ^collections.Array(Site_Reference_Entry), path, title, description, what, source: string, count: int, kind: value_kinds.Value_Kind, b: ^strings.Builder, sources: []string) {
-		site_page_add(site, Site_Page{
-			path        = path,
-			title       = title,
-			description = site_description_cut(description),
-			section     = .Reference,
-			crumbs      = site_crumbs(.Reference),
-			body        = rt.sb_str(b),
-			sources     = rt.clone_slice(sources),
-			layout      = .Documentation,
-		})
-		rt.arr_push(entries, Site_Reference_Entry{path = path, title = title, what = what, source = source, count = count, kind = kind})
+		site_page_add(site, Site_Page {
+				path        = path,
+				title       = title,
+				description = site_description_cut(description),
+				section     = .Reference,
+				crumbs      = site_crumbs(.Reference),
+				body        = rt.sb_str(b),
+				sources     = rt.clone_slice(sources),
+				layout      = .Documentation,
+			})
+		rt.arr_push(entries, Site_Reference_Entry {path = path, title = title, what = what, source = source, count = count, kind = kind})
 	}
 
 	// The kernel operations.
 	{
-		b := rt.sb_make()
+		b     := rt.sb_make()
 		count := len(reference.operations) - 1 // The member None is not an operation.
 		rt.sb_write(&b, "<h1>Kernel operations</h1>\n<p>What a process can ask the kernel: ")
 		rt.sb_write_int(&b, count)
 		rt.sb_write(&b, " operations. The parameters and the result of each are the words of the comment of the contract: \"(parameters) -&gt; result\", then its text; the contract has no other form of them.</p>\n")
 		site_about_paragraph(site, &b, site_page_file(SITE_OPERATIONS_FOLDER), reference.operations_about, SITE_OPERATION_FILE, "Operation")
 		rt.sb_write(&b, "<p>The table gives the number and the form of each operation; a name leads to the operation under the table, with its text, the statuses that its text names, and its line in the contract.</p>\n")
-		op_cols := [4]Site_Column{{"Number", .Number}, {"Operation", .Name}, {"Parameters", .Short}, {"Result", .Short}}
-		op_vals := [4]value_kinds.Value_Kind{.None, .Operation, .None, .None}
+		op_cols := [4]Site_Column {{"Number", .Number}, {"Operation", .Name}, {"Parameters", .Short}, {"Result", .Short}}
+		op_vals := [4]value_kinds.Value_Kind {.None, .Operation, .None, .None}
 		operations_table := site_table_start(&b, "Kernel operations", op_cols[:], op_vals[:])
+
 		for operation in reference.operations {
 			if operation.member.number == 0 {
 				continue // The member None is not an operation.
@@ -772,16 +807,20 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 			site_text_with_type_references(site, &b, operation.result, "operation")
 			rt.sb_write(&b, "</td></tr>\n")
 		}
+
 		site_table_end(&b, operations_table)
 		site_source_line(site, &b, SITE_OPERATION_FILE)
 		status_names := rt.arr_make(string)
+
 		for status in reference.statuses {
 			if status.number != 0 {
 				rt.arr_push(&status_names, status.name)
 			}
 		}
+
 		status_names_slice := rt.arr_slice(&status_names)
 		rt.sb_write(&b, "<h2 id=\"each-operation\">Each operation</h2>\n")
+
 		for operation in reference.operations {
 			if operation.member.number == 0 {
 				continue
@@ -797,32 +836,35 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 				}
 			}
 			facts := rt.arr_make(Site_Symbol_Fact)
-			rt.arr_push(&facts, Site_Symbol_Fact{label = "Number", kind = .Number, html = site_value_html(.Number, rt.fmt_int(operation.member.number))})
+			rt.arr_push(&facts, Site_Symbol_Fact {label = "Number", kind = .Number, html = site_value_html(.Number, rt.fmt_int(operation.member.number))})
 			if named := site_names_in_text(operation.member.comment, status_names_slice); len(named) > 0 {
 				refused := rt.arr_make(string)
+
 				for status in named {
 					rt.arr_push(&refused, site_value_link_html(.Status, foundation.join("#status-", foundation.text_slug(status)), status, false))
 				}
-				rt.arr_push(&facts, Site_Symbol_Fact{label = "Statuses that its text names", kind = .Status, html = site_value_list_html(rt.arr_slice(&refused))})
+
+				rt.arr_push(&facts, Site_Symbol_Fact {label = "Statuses that its text names", kind = .Status, html = site_value_list_html(rt.arr_slice(&refused))})
 			}
-			site_symbol_write(site, &b, Site_Symbol{
-				id             = foundation.join("operation-", foundation.text_slug(name)),
-				name           = name,
-				signature      = signature,
-				signature_html = site_operation_signature_html(site, operation),
-				description    = operation.text,
-				page           = site_page_file(SITE_OPERATIONS_FOLDER),
-				facts          = rt.arr_slice(&facts),
-				source         = SITE_OPERATION_FILE,
-				line           = operation.member.line,
-			})
+			site_symbol_write(site, &b, Site_Symbol {
+					id        = foundation.join("operation-", foundation.text_slug(name)),
+					name      = name,
+					signature = signature,
+					signature_html = site_operation_signature_html(site, operation),
+					description    = operation.text,
+					page   = site_page_file(SITE_OPERATIONS_FOLDER),
+					facts  = rt.arr_slice(&facts),
+					source = SITE_OPERATION_FILE,
+					line   = operation.member.line,
+				})
 		}
+
 		rt.sb_write(&b, "<h2 id=\"status\">The status of a completion</h2>\n")
 		site_about_paragraph(site, &b, site_page_file(SITE_OPERATIONS_FOLDER), reference.statuses_about, SITE_CALL_OUTCOME_FILE, "Call_Outcome")
-		status_headers := [3]string{"Number", "Outcome", "What the contract says"}
+		status_headers := [3]string {"Number", "Outcome", "What the contract says"}
 		site_enumeration_table(site, &b, site_page_file(SITE_OPERATIONS_FOLDER), reference.statuses, SITE_CALL_OUTCOME_FILE, "status", "Outcomes of a completion", status_headers, .Status)
 		site_source_line(site, &b, SITE_OPERATION_FILE)
-		op_sources := [1]string{SITE_OPERATION_FILE}
+		op_sources := [1]string {SITE_OPERATION_FILE}
 		add(site, entries, site_page_file(SITE_OPERATIONS_FOLDER), "Kernel operations", foundation.join("The ", rt.fmt_int(count), " kernel operations of ", SITE_SYSTEM_NAME, ", with their numbers, their parameters and their results, read from the contract."), "Each operation that a process asks the kernel, with its number, its parameters and its result; the status of a completion.", SITE_OPERATION_FILE, count, .Operation, &b, op_sources[:])
 	}
 
@@ -839,6 +881,7 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 		// own heading: no other process has them.
 		every_process := rt.arr_make(foundation.Source_Constant)
 		first_process := rt.arr_make(foundation.Source_Constant)
+
 		for role in reference.context_roles {
 			if rt.str_has_prefix(role.name, "ROOT_") {
 				rt.arr_push(&first_process, role)
@@ -846,12 +889,14 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 				rt.arr_push(&every_process, role)
 			}
 		}
-		groups := [3]Site_Context_Group{
+
+		groups := [3]Site_Context_Group {
 			{id = "every-process", title = "The roles that the system fixes for each process", file = SITE_OPERATION_FILE, roles = rt.arr_slice(&every_process)},
 			{id = "first-process", title = "The roles of the first process, the root service", file = SITE_OPERATION_FILE, roles = rt.arr_slice(&first_process)},
 			{id = "started-by-root", title = "The roles of a process that the root service starts", file = foundation.SYSTEM_GRANTS_FILE, roles = reference.grant_roles},
 		}
-		role_cols := [4]Site_Column{{"Constant", .Name}, {"Place", .Number}, {"Handle or value", .Short}, {"What the file says", .Prose}}
+		role_cols := [4]Site_Column {{"Constant", .Name}, {"Place", .Number}, {"Handle or value", .Short}, {"What the file says", .Prose}}
+
 		for group in groups {
 			rt.sb_write(&b, "<h2 id=\"")
 			rt.sb_write(&b, group.id)
@@ -862,18 +907,21 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 				site_about_paragraph(site, &b, site_page_file(SITE_CONTEXT_FOLDER), reference.context_values_about, SITE_OPERATION_FILE, "CONTEXT_VALUES")
 			}
 			roles_table := site_table_start(&b, group.title, role_cols[:])
+
 			for role in group.roles {
 				is_size := false
-				sizes := SITE_CONTEXT_SIZES
+				sizes   := SITE_CONTEXT_SIZES
+
 				for name in sizes {
 					if role.name == name {
 						is_size = true
 					}
 				}
+
 				if is_size || rt.str_has_suffix(role.name, "_COUNT") {
 					continue
 				}
-				what: string = rt.str_contains(role.name, "_VALUE_") ? "value" : "handle"
+				what: string = rt.str_contains(role.name, "_VALUE_") ?"value": "handle"
 				rt.sb_write(&b, "<tr id=\"role-")
 				rt.sb_write(&b, foundation.text_slug(role.name))
 				rt.sb_write(&b, "\" data-outline=\"")
@@ -884,15 +932,17 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 				rt.sb_write(&b, "<td>")
 				rt.sb_write_int(&b, role.value)
 				rt.sb_write(&b, "</td><td>")
-				site_value(&b, what == "value" ? value_kinds.Value_Kind.Value : value_kinds.Value_Kind.Handle, what, true)
+				site_value(&b, what == "value" ?value_kinds.Value_Kind.Value: value_kinds.Value_Kind.Handle, what, true)
 				rt.sb_write(&b, "</td>")
 				site_comment_cell(site, &b, site_page_file(SITE_CONTEXT_FOLDER), role.comment)
 				rt.sb_write(&b, "</tr>\n")
 			}
+
 			site_table_end(&b, roles_table)
 			site_source_line(site, &b, group.file)
 		}
-		ctx_sources := [2]string{SITE_OPERATION_FILE, foundation.SYSTEM_GRANTS_FILE}
+
+		ctx_sources := [2]string {SITE_OPERATION_FILE, foundation.SYSTEM_GRANTS_FILE}
 		add(site, entries, site_page_file(SITE_CONTEXT_FOLDER), "The context of a process", foundation.join("The roles of the ", rt.fmt_int(op.CONTEXT_HANDLES), " handles and ", rt.fmt_int(op.CONTEXT_VALUES), " values of the context, the record that each process of ", SITE_SYSTEM_NAME, " receives at its start."), "The place of each handle and each value in the context that a process receives.", SITE_OPERATION_FILE, len(reference.context_roles), .Handle, &b, ctx_sources[:])
 	}
 
@@ -905,13 +955,14 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 		rt.sb_write_int(&b, len(reference.error_units) - 1)
 		rt.sb_write(&b, " units.</p>\n<h2 id=\"kinds\">Kinds</h2>\n")
 		site_about_paragraph(site, &b, site_page_file(SITE_ERRORS_FOLDER), reference.error_kinds_about, SITE_ERRORS_FILE, "Kind")
-		kind_headers := [3]string{"Number", "Kind", "What value, limit and found hold"}
+		kind_headers := [3]string {"Number", "Kind", "What value, limit and found hold"}
 		site_enumeration_table(site, &b, site_page_file(SITE_ERRORS_FOLDER), reference.error_kinds, SITE_ERRORS_FILE, "kind", "Error kinds", kind_headers, .Status)
 		site_source_line(site, &b, SITE_ERRORS_FILE)
 		rt.sb_write(&b, "<h2 id=\"units\">Units</h2>\n")
 		site_about_paragraph(site, &b, site_page_file(SITE_ERRORS_FOLDER), reference.error_units_about, SITE_ERRORS_FILE, "Unit")
-		unit_cols := [4]Site_Column{{"Number", .Number}, {"Unit", .Name}, {"In a sentence", .Prose}, {"What the contract says", .Prose}}
+		unit_cols   := [4]Site_Column {{"Number", .Number}, {"Unit", .Name}, {"In a sentence", .Prose}, {"What the contract says", .Prose}}
 		units_table := site_table_start(&b, "Units", unit_cols[:])
+
 		for unit in reference.error_units {
 			rt.sb_write(&b, "<tr id=\"unit-")
 			rt.sb_write(&b, foundation.text_slug(unit.name))
@@ -926,9 +977,10 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 			site_comment_cell(site, &b, site_page_file(SITE_ERRORS_FOLDER), unit.comment)
 			rt.sb_write(&b, "</tr>\n")
 		}
+
 		site_table_end(&b, units_table)
 		site_source_line(site, &b, SITE_ERRORS_FILE)
-		err_sources := [1]string{SITE_ERRORS_FILE}
+		err_sources := [1]string {SITE_ERRORS_FILE}
 		add(site, entries, site_page_file(SITE_ERRORS_FOLDER), "Error kinds and units", foundation.join("The ", rt.fmt_int(len(reference.error_kinds) - 1), " kinds and ", rt.fmt_int(len(reference.error_units) - 1), " units of the error record of ", SITE_SYSTEM_NAME, ", with what each kind puts in its values."), "Each kind and each unit of the error record, with the meaning of its values.", SITE_ERRORS_FILE, len(reference.error_kinds) - 1 + len(reference.error_units) - 1, .Status, &b, err_sources[:])
 	}
 
@@ -937,14 +989,15 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 		b := rt.sb_make()
 		rt.sb_write(&b, "<h1>Grants of the root service</h1>\n<p>The root service starts the processes and gives each one only the handles of its start grant set.</p>\n<h2 id=\"at-start\">What a process receives at its start</h2>\n")
 		site_about_paragraph(site, &b, site_page_file(SITE_GRANTS_FOLDER), reference.start_grants_about, SITE_START_GRANT_FILE, "Grant")
-		start_grant_headers := [3]string{"Place", "Grant", "What the root service gives"}
+		start_grant_headers := [3]string {"Place", "Grant", "What the root service gives"}
 		site_enumeration_table(site, &b, site_page_file(SITE_GRANTS_FOLDER), reference.start_grants, SITE_START_GRANT_FILE, "start-grant", "What a process receives at its start", start_grant_headers, .Grant)
 		site_source_line(site, &b, SITE_START_GRANT_FILE)
 		rt.sb_write(&b, "<h2 id=\"recorded\">What the root service records and can revoke</h2>\n")
 		site_about_paragraph(site, &b, site_page_file(SITE_GRANTS_FOLDER), reference.root_grants_about, foundation.SYSTEM_GRANTS_FILE, "Root_Grant")
-		grant_cols := [4]Site_Column{{"Bit", .Number}, {"Grant", .Name}, {"Name in the console", .Name}, {"What it gives", .Prose}}
-		grant_vals := [4]value_kinds.Value_Kind{.None, .Grant, .Grant, .None}
+		grant_cols   := [4]Site_Column {{"Bit", .Number}, {"Grant", .Name}, {"Name in the console", .Name}, {"What it gives", .Prose}}
+		grant_vals   := [4]value_kinds.Value_Kind {.None, .Grant, .Grant, .None}
 		grants_table := site_table_start(&b, "Grants", grant_cols[:], grant_vals[:])
+
 		for grant in reference.root_grants {
 			rt.sb_write(&b, "<tr id=\"root-grant-")
 			rt.sb_write(&b, foundation.text_slug(grant.name))
@@ -959,15 +1012,17 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 			site_comment_cell(site, &b, site_page_file(SITE_GRANTS_FOLDER), grant.comment)
 			rt.sb_write(&b, "</tr>\n")
 		}
+
 		site_table_end(&b, grants_table)
 		site_source_line(site, &b, foundation.SYSTEM_GRANTS_FILE)
 		rt.sb_write(&b, "<h2 id=\"processes\">The grants of each process</h2>\n<p>One row for each process of the boot image: its start grants, each a link to its row in the first table of this page, and the other terms of its start grant set. A build stops when a process has no row.</p>\n")
 		// The processes and the grants are lists of names: they break
 		// between the names, so the column of the reasons keeps its room.
 		// The terms are code that breaks at its spaces.
-		proc_cols := [4]Site_Column{{"Process", .List}, {"Grants", .List}, {"Other terms", .Prose}, {"Why, as the root service says", .Prose}}
-		proc_vals := [4]value_kinds.Value_Kind{.Module, .Grant, .None, .None}
+		proc_cols       := [4]Site_Column {{"Process", .List}, {"Grants", .List}, {"Other terms", .Prose}, {"Why, as the root service says", .Prose}}
+		proc_vals       := [4]value_kinds.Value_Kind {.Module, .Grant, .None, .None}
 		processes_table := site_table_start(&b, "Grants of each process", proc_cols[:], proc_vals[:])
+
 		for item in reference.start_grant_sets {
 			// Each row is a link target, named by its process.
 			rt.sb_write(&b, "<tr id=\"processes-")
@@ -975,7 +1030,7 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 			rt.sb_write(&b, "\" data-outline=\"")
 			foundation.html_escape(&b, item.name)
 			rt.sb_write(&b, "\">")
-			proc_names := [1]string{item.name}
+			proc_names := [1]string {item.name}
 			site_process_names_cell(site, &b, proc_names[:])
 			rt.sb_write(&b, "<td>")
 			site_grant_set_write(site, &b, site_page_file(SITE_GRANTS_FOLDER), item.grants, false)
@@ -984,9 +1039,10 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 			site_comment_cell(site, &b, site_page_file(SITE_GRANTS_FOLDER), item.comment)
 			rt.sb_write(&b, "</tr>\n")
 		}
+
 		site_table_end(&b, processes_table)
 		site_source_line(site, &b, foundation.ROOT_START_GRANT_SETS_FILE)
-		grant_sources := [3]string{foundation.ROOT_START_GRANT_SETS_FILE, SITE_START_GRANT_FILE, foundation.SYSTEM_GRANTS_FILE}
+		grant_sources := [3]string {foundation.ROOT_START_GRANT_SETS_FILE, SITE_START_GRANT_FILE, foundation.SYSTEM_GRANTS_FILE}
 		add(site, entries, site_page_file(SITE_GRANTS_FOLDER), "Grants of the root service", foundation.join("The ", rt.fmt_int(len(reference.start_grants)), " grants that the root service of ", SITE_SYSTEM_NAME, " gives at the start of a process, the ", rt.fmt_int(len(reference.root_grants)), " that it records, and the start grant set of each process."), "What the root service gives each process at its start, and what it records and can revoke.", foundation.ROOT_START_GRANT_SETS_FILE, len(reference.start_grants) + len(reference.root_grants), .Grant, &b, grant_sources[:])
 	}
 
@@ -1001,9 +1057,10 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 		rt.sb_write_hex(&b, u64(fixed_addresses.SLOT), true, 1)
 		rt.sb_write(&b, "</code> bytes (1 TiB) from the start of the one before. The table gives the slot of each range, its address, and what is mapped there.</p>\n")
 		site_about_paragraph(site, &b, site_page_file(SITE_FIXED_RANGES_FOLDER), reference.fixed_ranges_about, SITE_FIXED_ADDRESSES_FILE, "Fixed_Range")
-		range_cols := [4]Site_Column{{"Slot", .Number}, {"Range", .Name}, {"Address", .Name}, {"What is mapped there", .Prose}}
-		range_vals := [4]value_kinds.Value_Kind{.None, .None, .Number, .None}
+		range_cols   := [4]Site_Column {{"Slot", .Number}, {"Range", .Name}, {"Address", .Name}, {"What is mapped there", .Prose}}
+		range_vals   := [4]value_kinds.Value_Kind {.None, .None, .Number, .None}
 		ranges_table := site_table_start(&b, "Fixed ranges", range_cols[:], range_vals[:])
+
 		for fixed_range in reference.fixed_ranges {
 			rt.sb_write(&b, "<tr id=\"range-")
 			rt.sb_write(&b, foundation.text_slug(fixed_range.name))
@@ -1028,9 +1085,10 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 			site_comment_cell(site, &b, site_page_file(SITE_FIXED_RANGES_FOLDER), fixed_range.comment)
 			rt.sb_write(&b, "</tr>\n")
 		}
+
 		site_table_end(&b, ranges_table)
 		site_source_line(site, &b, SITE_FIXED_ADDRESSES_FILE)
-		range_sources := [1]string{SITE_FIXED_ADDRESSES_FILE}
+		range_sources := [1]string {SITE_FIXED_ADDRESSES_FILE}
 		add(site, entries, site_page_file(SITE_FIXED_RANGES_FOLDER), "Fixed ranges", foundation.join("The ", rt.fmt_int(len(reference.fixed_ranges)), " fixed ranges of the addresses of a process of ", SITE_SYSTEM_NAME, ": the mappings that the system gives, each in its own slot."), "Each range of addresses that the system gives a process, with its address.", SITE_FIXED_ADDRESSES_FILE, len(reference.fixed_ranges), .Number, &b, range_sources[:])
 	}
 
@@ -1044,9 +1102,10 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 		rt.sb_write(&b, "\">modules</a>.</p>\n")
 		files := SITE_CONSOLE_COMMAND_FILES
 		site_about_paragraph(site, &b, site_page_file(SITE_CONSOLE_FOLDER), reference.console_about, files[0], "Command")
-		cmd_cols := [2]Site_Column{{"Command", .Name}, {"What it does", .Prose}}
-		cmd_vals := [2]value_kinds.Value_Kind{.Command, .None}
+		cmd_cols      := [2]Site_Column {{"Command", .Name}, {"What it does", .Prose}}
+		cmd_vals      := [2]value_kinds.Value_Kind {.Command, .None}
 		console_table := site_table_start(&b, "Commands of the console", cmd_cols[:], cmd_vals[:])
+
 		for command in reference.console_commands {
 			rt.sb_write(&b, "<tr><td class=\"code name\"><a href=\"#command-")
 			rt.sb_write(&b, foundation.text_slug(command.name))
@@ -1055,7 +1114,7 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 			rt.sb_write(&b, "</code></a></td>")
 			// A summary: the first sentence of the documentation, or the help;
 			// the symbol under the table shows the whole text with its references.
-			summary := command.documentation != "" ? site_first_sentence(command.documentation) : command.about
+			summary := command.documentation != "" ?site_first_sentence(command.documentation): command.about
 			// The first sentence keeps its code and its links: a name of a
 			// document in it stays a reference.
 			if command.documentation != "" {
@@ -1065,6 +1124,7 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 			}
 			rt.sb_write(&b, "</tr>\n")
 		}
+
 		site_table_end(&b, console_table)
 		site_source_line(site, &b, files[0], files[1], files[2], files[3])
 		if reference.console_tables_about != "" {
@@ -1072,35 +1132,39 @@ site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_
 			site_about_paragraph(site, &b, site_page_file(SITE_CONSOLE_FOLDER), reference.console_tables_about, files[2], "tables_start")
 		}
 		rt.sb_write(&b, "<h2 id=\"each-command\">Each command</h2>\n")
+
 		for command in reference.console_commands {
 			facts := rt.arr_make(Site_Symbol_Fact)
 			// The parameters in their order, as a list of values.
 			parameters := rt.arr_make(string)
+
 			for parameter in command.parameters {
 				rt.arr_push(&parameters, site_type_reference_html(site, foundation.join("wire.", parameter), parameter, true))
 			}
-			params_slice := rt.arr_slice(&parameters)
-			parameters_html := len(params_slice) == 0 ? site_value_html(.Type, "none") : site_value_list_html(params_slice)
-			rt.arr_push(&facts, Site_Symbol_Fact{label = "Parameters", kind = .Type, html = parameters_html})
-			rt.arr_push(&facts, Site_Symbol_Fact{label = "Result", kind = .Type, html = site_type_reference_html(site, foundation.join("wire.", command.result), command.result, true)})
+
+			params_slice    := rt.arr_slice(&parameters)
+			parameters_html := len(params_slice) == 0 ?site_value_html(.Type, "none"): site_value_list_html(params_slice)
+			rt.arr_push(&facts, Site_Symbol_Fact {label = "Parameters", kind = .Type, html = parameters_html})
+			rt.arr_push(&facts, Site_Symbol_Fact {label = "Result", kind = .Type, html = site_type_reference_html(site, foundation.join("wire.", command.result), command.result, true)})
 			// The help is the line of help(); the documentation, when the
 			// source has one, is the text of the symbol.
 			help_html := rt.sb_make()
 			foundation.html_escape(&help_html, command.about)
-			rt.arr_push(&facts, Site_Symbol_Fact{label = "What help() prints", kind = .None, html = rt.sb_str(&help_html)})
-			description := command.documentation != "" ? command.documentation : command.about
-			site_symbol_write(site, &b, Site_Symbol{
-				id             = foundation.join("command-", foundation.text_slug(command.name)),
-				name           = command.name,
-				signature      = foundation.console_signature(command),
-				signature_html = site_console_signature_html(site, command),
-				description    = description,
-				page           = site_page_file(SITE_CONSOLE_FOLDER),
-				facts          = rt.arr_slice(&facts),
-				source         = command.file,
-				line           = command.line,
-			})
+			rt.arr_push(&facts, Site_Symbol_Fact {label = "What help() prints", kind = .None, html = rt.sb_str(&help_html)})
+			description := command.documentation != "" ?command.documentation: command.about
+			site_symbol_write(site, &b, Site_Symbol {
+					id        = foundation.join("command-", foundation.text_slug(command.name)),
+					name      = command.name,
+					signature = foundation.console_signature(command),
+					signature_html = site_console_signature_html(site, command),
+					description    = description,
+					page   = site_page_file(SITE_CONSOLE_FOLDER),
+					facts  = rt.arr_slice(&facts),
+					source = command.file,
+					line   = command.line,
+				})
 		}
+
 		add(site, entries, site_page_file(SITE_CONSOLE_FOLDER), "Commands of the console", foundation.join("The ", rt.fmt_int(len(reference.console_commands)), " built-in commands of the console of ", SITE_SYSTEM_NAME, ", with their parameters, their results and their help."), "Each built-in command of the console, as help() prints it.", files[0], len(reference.console_commands), .Command, &b, files[:])
 	}
 

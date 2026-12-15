@@ -12,7 +12,7 @@ _rt :: #import "base:runtime"
 text_with :: proc(bytes: string) -> ^Text {
 	text := (^Text)(_rt.heap_alloc(size_of(Text)))
 	if len(bytes) > 0 {
-		problem := text_insert(text, transmute([]u8)bytes)
+		problem := text_insert(text, transmute([]u8) bytes)
 		assert(problem == .None)
 	}
 	return text
@@ -21,9 +21,11 @@ text_with :: proc(bytes: string) -> ^Text {
 @(private = "file")
 row_starts :: proc(layout: ^Layout, into: []i32) -> []i32 {
 	count := min(layout.row_count, len(into))
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		into[index] = layout.rows[index].start
 	}
+
 	return into[:count]
 }
 
@@ -36,24 +38,27 @@ edited_rows_match_a_fresh_layout_at_every_character_boundary :: proc(t: ^testing
 	fresh := (^Layout)(_rt.heap_alloc(size_of(Layout)))
 	defer _rt.heap_free(fresh)
 	source := "first\n1234\tA\nab cd éfg\txy longword\n\nend\n"
-	for wrap in ([2]Wrap{.Character, .Word}) {
-		for width in COLUMNS_LEAST ..= 10 {
-			for at in 0 ..= len(source) {
+
+	for wrap in ([2]Wrap { .Character, .Word }) {
+		for width in COLUMNS_LEAST..=10 {
+			for at in 0..=len(source) {
 				if at < len(source) && source[at] & 0xc0 == 0x80 do continue
+
 				for replacement in (string.["", "Z", "\n", "é\tab xyz"]) {
-					testing.expect_value(t, text_replace_whole(text, transmute([]u8)source), Edit_Problem.None)
+					testing.expect_value(t, text_replace_whole(text, transmute([]u8) source), Edit_Problem.None)
 					testing.expect_value(t, layout_compute(updated, text, width, wrap), Layout_Problem.None)
 					selection_set(text, at, at)
 					if replacement == "" {
 						_ = text_delete_after(text)
 					} else {
-						testing.expect_value(t, text_insert(text, transmute([]u8)replacement), Edit_Problem.None)
+						testing.expect_value(t, text_insert(text, transmute([]u8) replacement), Edit_Problem.None)
 					}
 					testing.expect_value(t, layout_compute(updated, text, width, wrap, at, text.after_count), Layout_Problem.None)
 					testing.expect_value(t, layout_compute(fresh, text, width, wrap), Layout_Problem.None)
 					testing.expect_value(t, updated.row_count, fresh.row_count)
 					testing.expect_value(t, updated.line_count, fresh.line_count)
-					for i in 0 ..< min(updated.row_count, fresh.row_count) {
+
+					for i in 0..<min(updated.row_count, fresh.row_count) {
 						testing.expect_value(t, layout_row(updated, i).start, fresh.rows[i].start)
 						testing.expect_value(t, layout_row(updated, i).line, fresh.rows[i].line)
 					}
@@ -71,11 +76,13 @@ a_width_out_of_range_and_an_unknown_wrap_are_refused_and_keep_the_rows :: proc(t
 	defer _rt.heap_free(layout)
 	testing.expect_value(t, layout_compute(layout, text, 9, .Word), Layout_Problem.None)
 	row_count_before, second_row_before := layout.row_count, layout.rows[1]
+
 	for columns in (int.[min(int), -1, 0, 1, COLUMNS_LEAST - 1, COLUMNS_LIMIT + 1, max(int)]) {
 		testing.expect_value(t, layout_compute(layout, text, columns, .Word), Layout_Problem.Columns_Out_Of_Range)
 		testing.expect_value(t, layout.row_count, row_count_before)
 		testing.expect_value(t, layout.columns, 9)
 	}
+
 	testing.expect_value(t, layout_compute(layout, text, 9, Wrap(2)), Layout_Problem.Wrap_Unknown)
 	testing.expect_value(t, layout_compute(layout, text, 9, Wrap(255)), Layout_Problem.Wrap_Unknown)
 	testing.expect_value(t, layout.row_count, row_count_before)
@@ -112,14 +119,14 @@ a_word_that_does_not_fit_goes_whole_to_the_next_row :: proc(t: ^testing.T) {
 	layout_compute(layout, text, 9, .Word)
 	starts: [8]i32
 	testing.expect_value(t, len(row_starts(layout, starts[:])), 2)
-	testing.expect_value(t, layout.rows[1], Row{start = 8, line = 0})
+	testing.expect_value(t, layout.rows[1], Row {start = 8, line = 0})
 	// The first row ends at its last space: the caret there is before
 	// the space, and the place after it is the first place of the next row.
 	testing.expect_value(t, row_end(layout, text, 0), 7)
 	testing.expect_value(t, row_of(layout, 8), 1)
 	// The same text wrapped by character cuts the word.
 	layout_compute(layout, text, 9, .Character)
-	testing.expect_value(t, layout.rows[1], Row{start = 9, line = 0})
+	testing.expect_value(t, layout.rows[1], Row {start = 9, line = 0})
 }
 
 @(test)
@@ -130,7 +137,7 @@ a_space_that_does_not_fit_starts_the_next_row :: proc(t: ^testing.T) {
 	defer _rt.heap_free(layout)
 	layout_compute(layout, text, 11, .Word)
 	testing.expect_value(t, layout.row_count, 2)
-	testing.expect_value(t, layout.rows[1], Row{start = 11, line = 0})
+	testing.expect_value(t, layout.rows[1], Row {start = 11, line = 0})
 }
 
 @(test)
@@ -158,10 +165,10 @@ a_word_after_a_tab_moves_and_the_lines_keep_their_numbers :: proc(t: ^testing.T)
 	// "second line here": "second" fills 6 cells, the space starts a row,
 	// then " line " and "here".
 	testing.expect_value(t, layout.line_count, 2)
-	testing.expect_value(t, layout.rows[0], Row{start = 0, line = 0})
-	testing.expect_value(t, layout.rows[1], Row{start = 4, line = 1})
-	testing.expect_value(t, layout.rows[2], Row{start = 10, line = 1})
-	testing.expect_value(t, layout.rows[3], Row{start = 16, line = 1})
+	testing.expect_value(t, layout.rows[0], Row {start = 0, line = 0})
+	testing.expect_value(t, layout.rows[1], Row {start = 4, line = 1})
+	testing.expect_value(t, layout.rows[2], Row {start = 10, line = 1})
+	testing.expect_value(t, layout.rows[3], Row {start = 16, line = 1})
 	testing.expect_value(t, layout.row_count, 4)
 	// Down from the first row of the second line keeps the goal column.
 	text.caret, text.anchor = 6, 6
@@ -176,14 +183,17 @@ the_rows_of_a_full_text_of_words_stay_in_their_capacity :: proc(t: ^testing.T) {
 	// The worst text for the rows: a space and a letter, again and again,
 	// at the least width.
 	pattern := " a"
+
 	for text_length(text) + len(pattern) <= TEXT_CAPACITY {
-		text_insert(text, transmute([]u8)pattern)
+		text_insert(text, transmute([]u8) pattern)
 	}
+
 	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
 	defer _rt.heap_free(layout)
 	testing.expect_value(t, layout_compute(layout, text, COLUMNS_LEAST, .Word), Layout_Problem.None)
 	testing.expect(t, layout.row_count <= ROW_CAPACITY)
-	for row in 1 ..< layout.row_count {
+
+	for row in 1..<layout.row_count {
 		testing.expect(t, layout.rows[row].start > layout.rows[row - 1].start)
 	}
 }
@@ -207,19 +217,22 @@ a_row_gap_survives_growth_and_edits_on_both_sides :: proc(t: ^testing.T) {
 	layout_init_buffer(updated, small[:], grow, &large)
 	testing.expect_value(t, layout_compute(updated, text, 5, .Word), Layout_Problem.None)
 	Edit :: struct { first, last: int, bytes: string }
-	for edit in (Edit.[{1, 1, "\n"}, {7, 7, "more words "}, {0, 4, "a"}, {3, 10, "\nx\n"}, {1, 1, "\t"}, {0, 0, "ä"}]) {
+
+	for edit in (Edit.[{ 1, 1, "\n" }, { 7, 7, "more words " }, { 0, 4, "a" }, { 3, 10, "\nx\n" }, { 1, 1, "\t" }, { 0, 0, "ä" }]) {
 		selection_set(text, edit.first, edit.last)
-		testing.expect_value(t, text_insert(text, transmute([]u8)edit.bytes), Edit_Problem.None)
+		testing.expect_value(t, text_insert(text, transmute([]u8) edit.bytes), Edit_Problem.None)
 		testing.expect_value(t, layout_compute(updated, text, 5, .Word, edit.first, text.after_count), Layout_Problem.None)
 		testing.expect_value(t, layout_compute(fresh, text, 5, .Word), Layout_Problem.None)
 		testing.expect_value(t, updated.row_count, fresh.row_count)
 		testing.expect_value(t, updated.line_count, fresh.line_count)
-		for i in 0 ..< min(updated.row_count, fresh.row_count) {
+
+		for i in 0..<min(updated.row_count, fresh.row_count) {
 			testing.expect_value(t, layout_row(updated, i).start, fresh.rows[i].start)
 			testing.expect_value(t, layout_row(updated, i).line, fresh.rows[i].line)
 			testing.expect_value(t, row_of(updated, int(fresh.rows[i].start)), i)
 		}
 	}
+
 	testing.expect_value(t, updated.tier_moves, u64(1))
 	testing.expect_value(t, layout_compute(updated, text, 8, .Word, 1, text.after_count), Layout_Problem.None)
 	testing.expect_value(t, updated.tail_count, 0)

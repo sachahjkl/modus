@@ -18,32 +18,37 @@ check_blocks :: proc(encode: Encode_Block) {
 	pixels: [32]u8
 	output: [17]u8
 	output[0] = 91
-	for channels in 1 ..= 2 {
-		for i in 0 ..< 16 {
-			pixels[i*channels] = u8((i%2)*255)
-			if channels == 2 do pixels[i*channels+1] = 255-pixels[i*channels]
+
+	for channels in 1..=2 {
+		for i in 0..<16 {
+			pixels[i * channels] = u8((i % 2) * 255)
+			if channels == 2 do pixels[i * channels + 1] = 255 - pixels[i * channels]
 		}
-		input := module.Table_Place{address = u64(uintptr(&pixels[0])), count = u64(16*channels-1), capacity = len(pixels)}
-		dst := module.Table_Place{address = u64(uintptr(&output[0])), count = 1, capacity = u64(8*channels)}
+
+		input  := module.Table_Place {address = u64(uintptr(&pixels[0])), count = u64(16 * channels - 1), capacity = len(pixels)}
+		dst    := module.Table_Place {address = u64(uintptr(&output[0])), count = 1, capacity = u64(8 * channels)}
 		before := output
 		error: errors.Error_Record
-		answer := encode(&input, &dst, &error)
-		expected := errors.Error_Record{kind = i64(errors.Kind.Bad_Value), unit = i64(errors.Unit.Bytes), operation = 1, argument = 1, value = i64(input.count), limit = 32}
+		answer   := encode(&input, &dst, &error)
+		expected := errors.Error_Record {kind = i64(errors.Kind.Bad_Value), unit = i64(errors.Unit.Bytes), operation = 1, argument = 1, value = i64(input.count), limit = 32}
 		if answer.outcome != .Argument_Refused || answer.value != 0 || error != expected || dst.count != 1 || output != before do fail("partial texture block")
 		input.count += 1
-		answer = encode(&input, &dst, &error)
-		expected = {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Bytes), operation = 1, argument = 2, value = i64(dst.capacity-1), limit = i64(8*channels)}
+		answer       = encode(&input, &dst, &error)
+		expected     = {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Bytes), operation = 1, argument = 2, value = i64(dst.capacity - 1), limit = i64(8 * channels)}
 		if answer.outcome != .Budget_Or_Capacity_Exhausted || answer.value != 0 || error != expected || dst.count != 1 || output != before do fail("short texture output")
 		dst.capacity += 1
-		answer = encode(&input, &dst, &error)
-		if answer.outcome != .Succeeded || answer.value != i64(8*channels) || dst.count != dst.capacity || output[0] != 91 do fail("append texture block")
-		for channel in 0 ..< channels {
-			data := output[1+8*channel:][:8]
+		answer        = encode(&input, &dst, &error)
+		if answer.outcome != .Succeeded || answer.value != i64(8 * channels) || dst.count != dst.capacity || output[0] != 91 do fail("append texture block")
+
+		for channel in 0..<channels {
+			data    := output[1 + 8 * channel:][:8]
 			indices := u64(0)
-			for byte, index in data[2:] do indices |= u64(byte) << u64(8*index)
-			for i in 0 ..< 16 {
-				index := (indices >> u64(3*i)) & 7
-				if index >= 2 || data[index] != pixels[i*channels+channel] do fail("texture endpoint")
+
+			for byte, index in data[2:] do indices |= u64(byte) << u64(8 * index)
+
+			for i in 0..<16 {
+				index := (indices >> u64(3 * i)) & 7
+				if index >= 2 || data[index] != pixels[i * channels + channel] do fail("texture endpoint")
 			}
 		}
 	}
@@ -55,10 +60,10 @@ compile_library :: proc(image, seed: []u8, name: string) -> []u8 {
 	entry := system.image_resource_find(image, name)
 	if entry == nil do fail("missing C sources")
 	system.log(.Info, "compiling ", name)
-	start := system.nanoseconds()
+	start       := system.nanoseconds()
 	file, issue := c_units.compile_package(&work, seed, image[entry.offset:][:entry.size])
 	if issue != "" do fail(issue)
-	system.log(.Info, "C workspace bytes ", u64(work.used), " compile and assemble us ", (system.nanoseconds()-start)/1000)
+	system.log(.Info, "C workspace bytes ", u64(work.used), " compile and assemble us ", (system.nanoseconds() - start) / 1000)
 	storage := os.memory_allocate(len(file)) or { fail("library bytes") }
 	copy(storage, file)
 	return storage[:len(file)]
@@ -74,12 +79,12 @@ check_native_library :: proc(image, seed, file: []u8, name: string) {
 	if library == .Stb_Image {
 		writer_file = compile_library(image, seed, "stb_image_write")
 	}
-	space := system.Module_Space{next = op.MODULE_BASE}
+	space := system.Module_Space {next = op.MODULE_BASE}
 	load: module.Load_Error
 	index := system.module_space_load(&space, file, &load) or { fail("library load", u64(load.stage)) }
-	base := uintptr(space.modules[index].base)
+	base  := uintptr(space.modules[index].base)
 	switch library {
-	case .Stb_Dxt: check_blocks(transmute(Encode_Block)library_export(file, base, "stb_dxt_encode"))
+	case .Stb_Dxt: check_blocks(transmute(Encode_Block) library_export(file, base, "stb_dxt_encode"))
 	case .Stb_Image_Write: check_images(library_export(file, base, "stb_image_write_encode"))
 	case .Stb_Image:
 		check_round_trip(&space, file, base, writer_file)
@@ -102,7 +107,7 @@ check_native_library :: proc(image, seed, file: []u8, name: string) {
 	system.log_text("native exports verified")
 }
 
-native_library :: proc(ctx: ^system.Context, image, seed: []u8) -> ! {
+native_library :: proc(ctx: ^system.Context, image, seed: []u8) -> !{
 	name := recipe_modules[0]
 	file := compile_library(image, seed, name)
 	check_native_library(image, seed, file, name)

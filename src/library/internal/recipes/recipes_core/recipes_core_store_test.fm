@@ -19,7 +19,7 @@ recipes_test_state_init :: proc(state: ^Recipes_State) -> ^pr.Memory_Private_Sto
 
 @(private = "file")
 store_test_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [3]u8{'s', 't', tag}
+	data := [3]u8 {'s', 't', tag}
 	return blake3.hash(data[:])
 }
 
@@ -27,8 +27,8 @@ store_test_hash :: proc(tag: u8) -> blake3.Hash {
 store_test_spec :: proc(spec: ^pr.Recipe_Spec) {
 	spec^ = {}
 	spec.builder_hash = pr.inputs_tree_builder_hash()
-	spec.output_kind = .Tree
-	spec.input_count = 2
+	spec.output_kind  = .Tree
+	spec.input_count  = 2
 	spec.inputs[0], _ = pr.recipe_input_make("src", .Tree, store_test_hash(1))
 	spec.inputs[1], _ = pr.recipe_input_make("lib", .Blob, store_test_hash(2))
 }
@@ -55,11 +55,13 @@ a_realisation_in_the_store_answers_a_build_after_a_start_with_no_rebuild :: proc
 	// A service that starts again has an empty memory and the same store: the
 	// build takes the realisation from the store and runs no builder.
 	state_init(state, pr.memory_private_store_port(store))
+
 	for mode in (pr.Build_Mode.[.Prefer_Cache, .Cache_Only]) {
 		again := build_registered(state, registry, recipe, mode)
 		testing.expect_value(t, again.outcome, pr.Recipe_Build_Outcome.From_Cache)
 		testing.expect(t, again.output_hash == first.output_hash, "the store gives the output of the build")
 	}
+
 	testing.expect_value(t, state.counters.local_builds, u64(0))
 	testing.expect_value(t, state.counters.cache_hits_store, u64(1))
 	testing.expect_value(t, state.counters.cache_hits_local, u64(2))
@@ -90,14 +92,17 @@ the_recipe_hash_is_deterministic_and_names_each_part :: proc(t: ^testing.T) {
 	// A changed input hash, input kind, builder or output kind gives another hash.
 	changes := (^[4]pr.Recipe_Spec)(_rt.heap_alloc(size_of([4]pr.Recipe_Spec)))
 	defer _rt.heap_free(changes)
-	for index in 0 ..< 4 {
+
+	for index in 0..<4 {
 		store_test_spec(&changes[index])
 	}
+
 	changes[0].inputs[0], _ = pr.recipe_input_make("src", .Tree, store_test_hash(9))
 	changes[1].inputs[1], _ = pr.recipe_input_make("lib", .Tree, store_test_hash(2))
 	changes[2].builder_hash = store_test_hash(7)
-	changes[3].output_kind = .Blob
-	for index in 0 ..< 4 {
+	changes[3].output_kind  = .Blob
+
+	for index in 0..<4 {
 		digest, changed_refusal := pr.recipe_hash(&changes[index])
 		testing.expect(t, changed_refusal == .None && digest != first, "change gives another hash")
 	}
@@ -117,10 +122,10 @@ a_damaged_realisation_in_the_store_is_refused_and_builds_nothing :: proc(t: ^tes
 	defer _rt.heap_free(spec)
 	store_test_spec(spec)
 	recipe, _ := register_recipe(registry, spec)
-	_ = build_registered(state, registry, recipe, .Prefer_Cache)
-	name := pr.realisation_object_name(recipe)
+	_       = build_registered(state, registry, recipe, .Prefer_Cache)
+	name   := pr.realisation_object_name(recipe)
 	object := pr.memory_private_store_find(store, pr.private_object_name_text(&name))
-	saved := object^
+	saved  := object^
 	testing.expect_value(t, saved.length, pr.REALISATION_OBJECT_HEAD_SIZE)
 	Damage_Case :: struct {
 		offset: int,
@@ -136,6 +141,7 @@ a_damaged_realisation_in_the_store_is_refused_and_builds_nothing :: proc(t: ^tes
 		{-1, pr.REALISATION_OBJECT_HEAD_SIZE - 1}, // Shorter than its head.
 		{-1, pr.REALISATION_OBJECT_HEAD_SIZE + 1}, // One byte more.
 	]
+
 	for damage in damages {
 		object^ = saved
 		if damage.offset >= 0 {
@@ -150,6 +156,7 @@ a_damaged_realisation_in_the_store_is_refused_and_builds_nothing :: proc(t: ^tes
 		_, found := query_provenance(state, recipe)
 		testing.expect(t, !found)
 	}
+
 	// The store whole again: the realisation reads.
 	object^ = saved
 	state_init(state, pr.memory_private_store_port(store))
@@ -171,11 +178,11 @@ an_absent_or_damaged_output_builds_again :: proc(t: ^testing.T) {
 	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(spec)
 	store_test_spec(spec)
-	recipe, _ := register_recipe(registry, spec)
-	first := build_registered(state, registry, recipe, .Prefer_Cache)
+	recipe, _   := register_recipe(registry, spec)
+	first       := build_registered(state, registry, recipe, .Prefer_Cache)
 	output_name := pr.blob_object_name(first.output_hash)
-	head_name := pr.realisation_object_name(recipe)
-	head := pr.memory_private_store_find(store, pr.private_object_name_text(&head_name))
+	head_name   := pr.realisation_object_name(recipe)
+	head        := pr.memory_private_store_find(store, pr.private_object_name_text(&head_name))
 	Damage :: enum {
 		Output_Removed,
 		Output_Byte,
@@ -184,6 +191,7 @@ an_absent_or_damaged_output_builds_again :: proc(t: ^testing.T) {
 		Head_Output_Hash,
 		Head_Count,
 	}
+
 	for damage in Damage {
 		output := pr.memory_private_store_find(store, pr.private_object_name_text(&output_name))
 		if !testing.expect(t, output != nil, "the output is in the store") {
@@ -246,9 +254,9 @@ a_store_that_refuses_the_realisation_records_nothing :: proc(t: ^testing.T) {
 
 @(test)
 a_corrupt_recipe_is_refused_before_any_build :: proc(t: ^testing.T) {
-	head := pr.Recipe_Head{output_kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Tree)}
+	head := pr.Recipe_Head {output_kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Tree)}
 	head.builder_hash = value_kinds.Hash_Field(pr.inputs_tree_builder_hash())
-	rows := [2]pr.Recipe_Input_Row{
+	rows := [2]pr.Recipe_Input_Row {
 		{kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Tree)},
 		{kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Tree)},
 	}
@@ -262,14 +270,14 @@ a_corrupt_recipe_is_refused_before_any_build :: proc(t: ^testing.T) {
 	testing.expect_value(t, duplicate, pr.Recipe_Refusal.Duplicate_Input)
 	copy(rows[1].name[:], "lib")
 	rows[1].hash = {}
-	zero, _ := pr.recipe_spec_of_parts(&head, rows[:], nil, spec)
+	zero, _     := pr.recipe_spec_of_parts(&head, rows[:], nil, spec)
 	testing.expect_value(t, zero, pr.Recipe_Refusal.Zero_Input_Hash)
 	rows[1].hash = value_kinds.Hash_Field(store_test_hash(2))
 	rows[1].kind = 3
-	kind, _ := pr.recipe_spec_of_parts(&head, rows[:], nil, spec)
+	kind, _     := pr.recipe_spec_of_parts(&head, rows[:], nil, spec)
 	testing.expect_value(t, kind, pr.Recipe_Refusal.Bad_Input_Kind)
 	rows[1].kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Tree)
-	no_builder := head
+	no_builder  := head
 	no_builder.builder_hash = {}
 	builder, _ := pr.recipe_spec_of_parts(&no_builder, rows[:], nil, spec)
 	testing.expect_value(t, builder, pr.Recipe_Refusal.Zero_Builder_Hash)

@@ -64,7 +64,7 @@ Plan_Entry_Kind :: enum u8 {
 	// `owner.field`, each a name of chosen values; value_kind_word says if
 	// it is a word (value_word) or a text (value_text); value_layer_word is
 	// the layer, Plan_Default or Locked.
-	Value        = 6,
+	Value = 6,
 }
 
 // The name of the one entry Script_Fonts of a plan.
@@ -88,23 +88,23 @@ Plan_Change_Kind :: enum u8 {
 
 // Closed set of refusal reasons for plan validation, diffing, apply, and rollback.
 Plan_Refusal :: enum u8 {
-	None                   = 0,
-	Empty_Plan             = 1,
-	Too_Many_Entries       = 2,
-	Bad_Entry_Kind         = 3,
-	Bad_Role               = 4,
-	Zero_Module_Hash       = 5,
-	Bad_Start_Grant        = 6,
-	Bad_Store_Rights       = 7,
-	Invalid_Name           = 8,
-	Duplicate_Entry        = 9,
-	Cyclic_Role_Chain      = 10,
-	Buffer_Too_Small       = 11,
-	Truncated              = 12,
-	Trailing_Bytes         = 13,
-	Bad_Header             = 14,
-	Zero_Plan_Hash         = 15,
-	Empty_History          = 16,
+	None       = 0,
+	Empty_Plan = 1,
+	Too_Many_Entries = 2,
+	Bad_Entry_Kind   = 3,
+	Bad_Role         = 4,
+	Zero_Module_Hash = 5,
+	Bad_Start_Grant  = 6,
+	Bad_Store_Rights = 7,
+	Invalid_Name     = 8,
+	Duplicate_Entry  = 9,
+	Cyclic_Role_Chain = 10,
+	Buffer_Too_Small  = 11,
+	Truncated         = 12,
+	Trailing_Bytes    = 13,
+	Bad_Header        = 14,
+	Zero_Plan_Hash    = 15,
+	Empty_History     = 16,
 	Unknown_Generation     = 17,
 	Already_At_Generation  = 18,
 	Stale_Current_Plan     = 19,
@@ -112,48 +112,48 @@ Plan_Refusal :: enum u8 {
 	Untrusted_Consent      = 21,
 	Principal_Mismatch     = 22,
 	Trusted_Path_Forbidden = 23,
-	History_Full           = 24,
-	No_Change              = 25, // The plan is the current plan: the trusted display has nothing to show.
-	Apply_Pending          = 26, // An apply or a rollback of the principal waits for the decision of the trusted display.
-	No_Pending_Apply       = 27, // No apply, or no rollback, of the principal waits under this ticket.
-	Refused_By_Principal   = 28, // The principal refused the difference on the trusted display.
-	Display_Refused        = 29, // The trusted display did not show the difference whole, so nobody accepted it.
-	Store_Failed           = 30, // The private store did not take a write: nothing was committed.
-	Store_Damaged          = 31, // A record of the private store does not decode or does not match its hash.
-	Roles_Refused          = 32, // The root service refused the roles of the plan of principal 0: nothing was committed.
-	No_Memory              = 33, // The budget of the service pays no more memory for the plan, its difference or its lists: nothing changed.
-	Machine_Only           = 34, // The entry names a part of the machine, which only the plan of principal 0 names.
-	Bad_Value              = 35, // A Value entry whose name is not `owner.field`, whose layer is not Plan_Default or Locked, or that carries a field of another kind.
-	Values_Refused         = 36, // The root service refused the values of the plan of principal 0: nothing was committed.
-	Values_Too_Large       = 37, // The values of one owner do not fit the page that the core gives it (plan_values.OWNER_BYTES_MOST): bad_index names the entry that passes it.
-	Value_Not_Described    = 38, // A Value entry that the description of its owner refuses (plan_value_description.entries_check): an owner or a field that it does not describe, a word out of its range or of no member, a text past its bound. bad_index names the entry.
+	History_Full     = 24,
+	No_Change        = 25, // The plan is the current plan: the trusted display has nothing to show.
+	Apply_Pending    = 26, // An apply or a rollback of the principal waits for the decision of the trusted display.
+	No_Pending_Apply = 27, // No apply, or no rollback, of the principal waits under this ticket.
+	Refused_By_Principal = 28, // The principal refused the difference on the trusted display.
+	Display_Refused      = 29, // The trusted display did not show the difference whole, so nobody accepted it.
+	Store_Failed         = 30, // The private store did not take a write: nothing was committed.
+	Store_Damaged        = 31, // A record of the private store does not decode or does not match its hash.
+	Roles_Refused        = 32, // The root service refused the roles of the plan of principal 0: nothing was committed.
+	No_Memory        = 33, // The budget of the service pays no more memory for the plan, its difference or its lists: nothing changed.
+	Machine_Only     = 34, // The entry names a part of the machine, which only the plan of principal 0 names.
+	Bad_Value        = 35, // A Value entry whose name is not `owner.field`, whose layer is not Plan_Default or Locked, or that carries a field of another kind.
+	Values_Refused   = 36, // The root service refused the values of the plan of principal 0: nothing was committed.
+	Values_Too_Large = 37, // The values of one owner do not fit the page that the core gives it (plan_values.OWNER_BYTES_MOST): bad_index names the entry that passes it.
+	Value_Not_Described = 38, // A Value entry that the description of its owner refuses (plan_value_description.entries_check): an owner or a field that it does not describe, a word out of its range or of no member, a text past its bound. bad_index names the entry.
 }
 
 // Closed set of completion statuses returned on the recipes and lexicons
 // service rings.
 Service_Ring_Status :: enum u32 {
-	Ok          = 0,
-	Refused     = 1,
+	Ok      = 0,
+	Refused = 1,
 	Bad_Command = 2,
 	Busy        = 3,
 }
 
 // One typed declaration entry inside a Plan_Spec.
 Plan_Entry :: struct {
-	kind_word:            u64,
-	name_bytes:           [MAX_ENTRY_NAME_BYTES]u8,
-	name_length:          u8,
-	role_word:            u64,
-	module_hash:          blake3.Hash,
+	kind_word:   u64,
+	name_bytes:  [MAX_ENTRY_NAME_BYTES]u8,
+	name_length: u8,
+	role_word:   u64,
+	module_hash: blake3.Hash,
 	interposed_over_hash: blake3.Hash,
-	recipe_hash:          blake3.Hash,
-	start_grants_mask:    u64,
-	store_rights_word:    u64,
-	value_word:           u64, // A Value of the kind Word: the word that the owner checks at the border of its field.
-	value_layer_word:     u64, // A Value: a chosen_values.Layer, Plan_Default or Locked.
-	value_kind_word:      u64, // A Value: a chosen_values.Entry_Kind, Word or Text; 0 for another kind of entry.
-	value_text:           [PLAN_VALUE_TEXT_BYTES]u8, // A Value of the kind Text: its bytes, zero after value_text_length.
-	value_text_length:    u16,
+	recipe_hash:       blake3.Hash,
+	start_grants_mask: u64,
+	store_rights_word: u64,
+	value_word:        u64, // A Value of the kind Word: the word that the owner checks at the border of its field.
+	value_layer_word:  u64, // A Value: a chosen_values.Layer, Plan_Default or Locked.
+	value_kind_word:   u64, // A Value: a chosen_values.Entry_Kind, Word or Text; 0 for another kind of entry.
+	value_text:        [PLAN_VALUE_TEXT_BYTES]u8, // A Value of the kind Text: its bytes, zero after value_text_length.
+	value_text_length: u16,
 }
 
 // Complete typed plan value produced by declaration evaluation and checked by
@@ -181,13 +181,13 @@ plan_bytes_for :: proc "contextless" (count: int) -> (bytes: int, ok: bool) {
 // plan_of_memory gives an empty plan of principal whose tables are memory:
 // as many entries as it holds. memory starts at a multiple of 8.
 plan_of_memory :: proc "contextless" (principal: u64, memory: []u8) -> (plan: Plan_Spec) {
-	capacity := min(len(memory) / (size_of(Plan_Entry) + size_of(u32)), int(PLAN_ENTRY_COUNT_LIMIT))
+	capacity      := min(len(memory) / (size_of(Plan_Entry) + size_of(u32)), int(PLAN_ENTRY_COUNT_LIMIT))
 	plan.principal = principal
 	if capacity == 0 {
 		return
 	}
 	plan.entries = ([^]Plan_Entry)(raw_data(memory))[:capacity]
-	plan.order = ([^]u32)(raw_data(memory[capacity * size_of(Plan_Entry):]))[:capacity]
+	plan.order   = ([^]u32)(raw_data(memory[capacity * size_of(Plan_Entry):]))[:capacity]
 	return
 }
 
@@ -205,61 +205,61 @@ plan_copy :: proc "contextless" (destination, source: ^Plan_Spec) -> bool {
 	}
 	copy(destination.entries[:count], source.entries[:count])
 	copy(destination.order[:count], source.order[:count])
-	destination.principal = source.principal
+	destination.principal   = source.principal
 	destination.entry_count = source.entry_count
 	return true
 }
 
 // One difference row between a current applied plan and a proposed plan.
 Plan_Diff_Item :: struct {
-	change:              Plan_Change_Kind,
-	entry_kind:          Plan_Entry_Kind,
-	role:                role_contract.Role,
-	name_bytes:          [MAX_ENTRY_NAME_BYTES]u8,
-	name_length:         u8,
-	old_module_hash:     blake3.Hash,
-	new_module_hash:     blake3.Hash,
-	added_grants_mask:   u64,
-	removed_grants_mask: u64,
-	old_store_rights:    Plan_Store_Rights,
-	new_store_rights:    Plan_Store_Rights,
-	old_value_word:       u64, // A Value: the word before, 0 for an added one.
-	old_value_layer_word: u64,
-	new_value_word:       u64, // A Value: the word after, 0 for a removed one.
-	new_value_layer_word: u64,
-	new_value_kind_word:  u64, // A Value: the kind after, Word or Text; 0 for a removed one.
-	new_value_text:       [PLAN_VALUE_TEXT_BYTES]u8, // A Value of the kind Text: the text after, which the trusted display shows.
+	change:      Plan_Change_Kind,
+	entry_kind:  Plan_Entry_Kind,
+	role:        role_contract.Role,
+	name_bytes:  [MAX_ENTRY_NAME_BYTES]u8,
+	name_length: u8,
+	old_module_hash:       blake3.Hash,
+	new_module_hash:       blake3.Hash,
+	added_grants_mask:     u64,
+	removed_grants_mask:   u64,
+	old_store_rights:      Plan_Store_Rights,
+	new_store_rights:      Plan_Store_Rights,
+	old_value_word:        u64, // A Value: the word before, 0 for an added one.
+	old_value_layer_word:  u64,
+	new_value_word:        u64, // A Value: the word after, 0 for a removed one.
+	new_value_layer_word:  u64,
+	new_value_kind_word:   u64, // A Value: the kind after, Word or Text; 0 for a removed one.
+	new_value_text:        [PLAN_VALUE_TEXT_BYTES]u8, // A Value of the kind Text: the text after, which the trusted display shows.
 	new_value_text_length: u16,
 }
 
 // Summary and itemized difference between two plans. Feeds directly into the
 // powerbox Show_Plan_Difference trusted display dialog.
 Plan_Difference :: struct {
-	current_plan_hash:    blake3.Hash,
-	proposed_plan_hash:   blake3.Hash,
-	added_roles:          u32,
-	removed_roles:        u32,
-	changed_roles:        u32,
-	added_modules:        u32,
-	removed_modules:      u32,
-	changed_modules:      u32,
-	added_stores:         u32,
-	removed_stores:       u32,
-	changed_stores:       u32,
-	added_values:         u32,
-	removed_values:       u32,
-	changed_values:       u32,
-	added_grants_count:   u32,
+	current_plan_hash:  blake3.Hash,
+	proposed_plan_hash: blake3.Hash,
+	added_roles:        u32,
+	removed_roles:      u32,
+	changed_roles:      u32,
+	added_modules:      u32,
+	removed_modules:    u32,
+	changed_modules:    u32,
+	added_stores:       u32,
+	removed_stores:     u32,
+	changed_stores:     u32,
+	added_values:       u32,
+	removed_values:     u32,
+	changed_values:     u32,
+	added_grants_count: u32,
 	removed_grants_count: u32,
 	any_grant_added:      bool,
-	has_changes:          bool,
-	change_count:         u32,
+	has_changes:  bool,
+	change_count: u32,
 	// Memory of the caller: plan_diff_compute needs one item for each entry
 	// of the two plans (plan_difference_changes_most).
-	changes:              []Plan_Diff_Item,
+	changes: []Plan_Diff_Item,
 	// The block that changes lies in when the plans core took it from its
 	// memory, which gives it back; nil when the caller gave the changes.
-	changes_memory:       []u8,
+	changes_memory: []u8,
 }
 
 // plan_difference_changes_most gives the most items of a difference of
@@ -278,11 +278,11 @@ plan_difference_changes_most :: proc "contextless" (current, proposed: ^Plan_Spe
 
 // One persisted generation record stored in a principal's applied_plans store.
 Applied_Plan_Record :: struct {
-	plan_hash:          blake3.Hash,
+	plan_hash: blake3.Hash,
 	previous_plan_hash: blake3.Hash,
 	generation:         u64,
 	timestamp_ms:       u64,
-	principal:          u64,
+	principal: u64,
 }
 
 // Single borders converting transport words into closed enum members.
@@ -302,7 +302,6 @@ plan_store_rights_of_word :: proc "contextless" (word: u64) -> (rights: Plan_Sto
 	}
 	return member, true
 }
-
 
 // Canonical byte encoder for hashing without dynamic allocation.
 @(private)
@@ -349,9 +348,11 @@ encoder_bytes :: proc "contextless" (encoder: ^Canonical_Encoder, data: []u8) {
 		encoder.overflow = true
 		return
 	}
-	for index in 0 ..< len(data) {
+
+	for index in 0..<len(data) {
 		encoder.buffer[encoder.position + index] = data[index]
 	}
+
 	encoder.position += len(data)
 }
 
@@ -361,18 +362,22 @@ encoder_raw_bytes :: proc "contextless" (encoder: ^Canonical_Encoder, data: []u8
 		encoder.overflow = true
 		return
 	}
-	for index in 0 ..< len(data) {
+
+	for index in 0..<len(data) {
 		encoder.buffer[encoder.position + index] = data[index]
 	}
+
 	encoder.position += len(data)
 }
 
 @(private)
 hash_is_zero :: proc "contextless" (value: blake3.Hash) -> bool {
 	accumulated: u8 = 0
+
 	for item in value {
 		accumulated |= item
 	}
+
 	return accumulated == 0
 }
 
@@ -381,22 +386,26 @@ bytes_equal :: proc "contextless" (first, second: []u8) -> bool {
 	if len(first) != len(second) {
 		return false
 	}
-	for index in 0 ..< len(first) {
+
+	for index in 0..<len(first) {
 		if first[index] != second[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
 @(private)
 compare_bytes :: proc "contextless" (first, second: []u8) -> int {
 	limit := min(len(first), len(second))
-	for index in 0 ..< limit {
+
+	for index in 0..<limit {
 		if first[index] != second[index] {
-			return first[index] < second[index] ? -1 : 1
+			return first[index] < second[index] ? - 1: 1
 		}
 	}
+
 	if len(first) < len(second) {
 		return -1
 	}
@@ -410,10 +419,12 @@ compare_bytes :: proc "contextless" (first, second: []u8) -> int {
 popcount_u64 :: proc "contextless" (value: u64) -> u32 {
 	remaining := value
 	count: u32 = 0
+
 	for remaining != 0 {
 		remaining &= remaining - 1
-		count += 1
+		count     += 1
 	}
+
 	return count
 }
 
@@ -427,19 +438,23 @@ entry_name_valid :: proc "contextless" (bytes: []u8, length: u8) -> bool {
 	if (size == 1 && active[0] == '.') || (size == 2 && active[0] == '.' && active[1] == '.') {
 		return false
 	}
+
 	for item in active {
 		if item == '/' || item == '\\' {
 			return false
 		}
 	}
+
 	if !text_encoding.identifier_valid(active) {
 		return false
 	}
+
 	for pad in bytes[size:] {
 		if pad != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -447,6 +462,7 @@ entry_name_valid :: proc "contextless" (bytes: []u8, length: u8) -> bool {
 // start_grant.Grant member other than System_Part, which no plan may grant.
 start_grants_mask_valid :: proc "contextless" (mask: u64) -> bool {
 	allowed: u64 = 0
+
 	for member in start_grant.Grant {
 		if member == .System_Part {
 			continue
@@ -456,6 +472,7 @@ start_grants_mask_valid :: proc "contextless" (mask: u64) -> bool {
 			allowed |= u64(1) << bit
 		}
 	}
+
 	return (mask & ~allowed) == 0
 }
 
@@ -467,17 +484,17 @@ plan_entry_make_role :: proc "contextless" (
 	interposed_over_hash: blake3.Hash = {},
 	start_grants_mask: u64 = 0,
 ) -> (entry: Plan_Entry, ok: bool) {
-	raw := transmute([]u8)name
+	raw := transmute([]u8) name
 	if len(raw) == 0 || len(raw) > MAX_ENTRY_NAME_BYTES {
 		return {}, false
 	}
 	copy(entry.name_bytes[:len(raw)], raw)
 	entry.name_length = u8(len(raw))
-	entry.kind_word = u64(Plan_Entry_Kind.Role_Holder)
-	entry.role_word = u64(role)
+	entry.kind_word   = u64(Plan_Entry_Kind.Role_Holder)
+	entry.role_word   = u64(role)
 	entry.module_hash = module_hash
 	entry.interposed_over_hash = interposed_over_hash
-	entry.start_grants_mask = start_grants_mask
+	entry.start_grants_mask    = start_grants_mask
 	return entry, true
 }
 
@@ -492,15 +509,15 @@ plan_entry_make_module :: proc "contextless" (
 	if kind != .Start_Module && kind != .Disk_Module {
 		return {}, false
 	}
-	raw := transmute([]u8)name
+	raw := transmute([]u8) name
 	if len(raw) == 0 || len(raw) > MAX_ENTRY_NAME_BYTES {
 		return {}, false
 	}
 	copy(entry.name_bytes[:len(raw)], raw)
-	entry.name_length = u8(len(raw))
-	entry.kind_word = u64(kind)
-	entry.module_hash = module_hash
-	entry.recipe_hash = recipe_hash
+	entry.name_length       = u8(len(raw))
+	entry.kind_word         = u64(kind)
+	entry.module_hash       = module_hash
+	entry.recipe_hash       = recipe_hash
 	entry.start_grants_mask = start_grants_mask
 	return entry, true
 }
@@ -512,7 +529,7 @@ plan_entry_make_script_fonts :: proc "contextless" (set_hash: blake3.Hash) -> (e
 		return {}, false
 	}
 	entry.name_length = u8(copy(entry.name_bytes[:], SCRIPT_FONTS_ENTRY_NAME))
-	entry.kind_word = u64(Plan_Entry_Kind.Script_Fonts)
+	entry.kind_word   = u64(Plan_Entry_Kind.Script_Fonts)
 	entry.module_hash = set_hash
 	return entry, true
 }
@@ -525,6 +542,7 @@ plan_script_fonts :: proc "contextless" (plan: ^Plan_Spec) -> (set_hash: blake3.
 			return entry.module_hash, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -533,13 +551,13 @@ plan_entry_make_store :: proc "contextless" (name: string, rights: Plan_Store_Ri
 	if rights == .None {
 		return {}, false
 	}
-	raw := transmute([]u8)name
+	raw := transmute([]u8) name
 	if len(raw) == 0 || len(raw) > MAX_ENTRY_NAME_BYTES {
 		return {}, false
 	}
 	copy(entry.name_bytes[:len(raw)], raw)
-	entry.name_length = u8(len(raw))
-	entry.kind_word = u64(Plan_Entry_Kind.Store_Grant)
+	entry.name_length       = u8(len(raw))
+	entry.kind_word         = u64(Plan_Entry_Kind.Store_Grant)
 	entry.store_rights_word = u64(rights)
 	return entry, true
 }
@@ -561,12 +579,14 @@ plan_value_parts :: proc "contextless" (entry: ^Plan_Entry) -> (owner: string, f
 		return "", "", false
 	}
 	name := string(entry.name_bytes[:entry.name_length])
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		if name[index] == '.' {
 			owner, field = name[:index], name[index + 1:]
 			return owner, field, chosen_values.name_valid(owner) && chosen_values.name_valid(field)
 		}
 	}
+
 	return "", "", false
 }
 
@@ -582,10 +602,10 @@ plan_entry_make_value :: proc "contextless" (owner, field: string, word: u64, la
 	copy(entry.name_bytes[:], owner)
 	entry.name_bytes[len(owner)] = '.'
 	copy(entry.name_bytes[len(owner) + 1:], field)
-	entry.name_length = u8(len(owner) + 1 + len(field))
-	entry.kind_word = u64(Plan_Entry_Kind.Value)
-	entry.value_kind_word = u64(chosen_values.Entry_Kind.Word)
-	entry.value_word = word
+	entry.name_length      = u8(len(owner) + 1 + len(field))
+	entry.kind_word        = u64(Plan_Entry_Kind.Value)
+	entry.value_kind_word  = u64(chosen_values.Entry_Kind.Word)
+	entry.value_word       = word
 	entry.value_layer_word = u64(layer)
 	return entry, true
 }
@@ -612,14 +632,16 @@ plan_entry_make_text_value :: proc "contextless" (owner, field: string, text: st
 // 127): the trusted display shows it whole, and a line feed separates the
 // items of its lists.
 plan_value_text_valid :: proc "contextless" (text: string) -> bool {
-	if len(text) > PLAN_VALUE_TEXT_BYTES || !text_encoding.text_valid(transmute([]u8)text) {
+	if len(text) > PLAN_VALUE_TEXT_BYTES || !text_encoding.text_valid(transmute([]u8) text) {
 		return false
 	}
-	for byte in transmute([]u8)text {
+
+	for byte in transmute([]u8) text {
 		if byte < 0x20 || byte == 0x7F {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -654,6 +676,7 @@ bytes_zero :: proc "contextless" (bytes: []u8) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -693,16 +716,18 @@ plan_validate :: proc "contextless" (plan: ^Plan_Spec) -> (refusal: Plan_Refusal
 	if int(plan.entry_count) > len(plan.order) {
 		return .Buffer_Too_Small, 0
 	}
-	count := plan.entry_count
+	count         := plan.entry_count
 	first_invalid := count
 	invalid_refusal := Plan_Refusal.None
-	for index in u32(0) ..< count {
+
+	for index in u32(0)..<count {
 		plan_entry_check(plan, &plan.entries[index]) or entry_refusal {
-			first_invalid = index
+			first_invalid   = index
 			invalid_refusal = entry_refusal
 			break
 		}
 	}
+
 	// The repeats among the entries before the first invalid one: an entry
 	// is checked whole before it is compared with the entries before it.
 	first_repeat := plan_first_repeat(plan, first_invalid)
@@ -832,6 +857,7 @@ plan_entry_check :: proc "contextless" (plan: ^Plan_Spec, entry: ^Plan_Entry) ->
 @(private = "file")
 plan_values_fit :: proc "contextless" (plan: ^Plan_Spec, count: u32) -> (refusal: Plan_Refusal, bad_index: u32) {
 	start := u32(0)
+
 	for start < count {
 		first := &plan.entries[plan.order[start]]
 		owner, _, parts_ok := plan_value_parts(first)
@@ -839,8 +865,9 @@ plan_values_fit :: proc "contextless" (plan: ^Plan_Spec, count: u32) -> (refusal
 			start += 1
 			continue
 		}
-		end := start
+		end   := start
 		bytes := 0
+
 		for end < count {
 			entry := &plan.entries[plan.order[end]]
 			entry_owner, _, entry_ok := plan_value_parts(entry)
@@ -848,8 +875,9 @@ plan_values_fit :: proc "contextless" (plan: ^Plan_Spec, count: u32) -> (refusal
 				break
 			}
 			bytes += chosen_values.ENTRY_SIZE + len(plan_value_text(entry))
-			end += 1
+			end   += 1
 		}
+
 		if bytes > plan_values.OWNER_BYTES_MOST {
 			// The group in the order of the entries, to name the entry at
 			// which the sum passes the bound. The order is not kept: the plan
@@ -857,8 +885,9 @@ plan_values_fit :: proc "contextless" (plan: ^Plan_Spec, count: u32) -> (refusal
 			group := plan.order[start:end]
 			plan_order_sort(plan, group, .Index)
 			running := 0
+
 			for place in group {
-				index := place & ~PLAN_ORDER_MARK
+				index   := place & ~PLAN_ORDER_MARK
 				running += chosen_values.ENTRY_SIZE + len(plan_value_text(&plan.entries[index]))
 				if running > plan_values.OWNER_BYTES_MOST {
 					return .Values_Too_Large, index
@@ -867,6 +896,7 @@ plan_values_fit :: proc "contextless" (plan: ^Plan_Spec, count: u32) -> (refusal
 		}
 		start = end
 	}
+
 	return .None, 0
 }
 
@@ -885,20 +915,20 @@ Plan_Order_Key :: enum u8 {
 
 @(private = "file")
 plan_order_fill :: proc "contextless" (plan: ^Plan_Spec, count: u32) {
-	for index in u32(0) ..< count {
+	for index in u32(0)..<count {
 		plan.order[index] = index
 	}
 }
 
 @(private = "file")
 plan_key_compare :: proc "contextless" (plan: ^Plan_Spec, key: Plan_Order_Key, left, right: u32) -> int {
-	first := &plan.entries[left & ~PLAN_ORDER_MARK]
+	first  := &plan.entries[left & ~PLAN_ORDER_MARK]
 	second := &plan.entries[right & ~PLAN_ORDER_MARK]
 	if first.kind_word != second.kind_word {
-		return first.kind_word < second.kind_word ? -1 : 1
+		return first.kind_word < second.kind_word ? - 1: 1
 	}
 	if first.role_word != second.role_word {
-		return first.role_word < second.role_word ? -1 : 1
+		return first.role_word < second.role_word ? - 1: 1
 	}
 	switch key {
 	case .Identity:
@@ -913,7 +943,7 @@ plan_key_compare :: proc "contextless" (plan: ^Plan_Spec, key: Plan_Order_Key, l
 	}
 	left_index, right_index := left & ~PLAN_ORDER_MARK, right & ~PLAN_ORDER_MARK
 	if left_index != right_index {
-		return left_index < right_index ? -1 : 1
+		return left_index < right_index ? - 1: 1
 	}
 	return 0
 }
@@ -924,6 +954,7 @@ plan_key_compare :: proc "contextless" (plan: ^Plan_Spec, key: Plan_Order_Key, l
 plan_order_sort :: proc "contextless" (plan: ^Plan_Spec, order: []u32, key: Plan_Order_Key) {
 	sift_down :: proc "contextless" (plan: ^Plan_Spec, order: []u32, key: Plan_Order_Key, start, end: int) {
 		root := start
+
 		for {
 			child := 2 * root + 1
 			if child >= end {
@@ -940,9 +971,11 @@ plan_order_sort :: proc "contextless" (plan: ^Plan_Spec, order: []u32, key: Plan
 		}
 	}
 	count := len(order)
+
 	for start := count / 2 - 1; start >= 0; start -= 1 {
 		sift_down(plan, order, key, start, count)
 	}
+
 	for end := count - 1; end > 0; end -= 1 {
 		order[0], order[end] = order[end], order[0]
 		sift_down(plan, order, key, 0, end)
@@ -956,31 +989,37 @@ plan_order_sort :: proc "contextless" (plan: ^Plan_Spec, order: []u32, key: Plan
 // holder.
 @(private = "file")
 plan_first_repeat :: proc "contextless" (plan: ^Plan_Spec, count: u32) -> (first: u32) {
-	first = plan.entry_count
+	first  = plan.entry_count
 	order := plan.order[:count]
 	plan_order_fill(plan, count)
 	plan_order_sort(plan, order, .Identity)
-	for position in 1 ..< max(len(order), 1) {
+
+	for position in 1..<max(len(order), 1) {
 		earlier, later := order[position - 1], order[position]
 		if plan_entries_same_identity(&plan.entries[earlier], &plan.entries[later]) {
 			first = min(first, later)
 		}
 	}
+
 	plan_order_fill(plan, count)
 	plan_order_sort(plan, order, .Module)
-	holder := u64(Plan_Entry_Kind.Role_Holder)
+	holder      := u64(Plan_Entry_Kind.Role_Holder)
 	group_start := 0
+
 	for group_start < len(order) {
 		group_entry := &plan.entries[order[group_start]]
-		group_end := group_start + 1
+		group_end   := group_start + 1
+
 		for group_end < len(order) && plan.entries[order[group_end]].kind_word == group_entry.kind_word && plan.entries[order[group_end]].role_word == group_entry.role_word {
 			group_end += 1
 		}
+
 		if group_entry.kind_word == holder && group_end - group_start > 1 {
 			role, _ := role_contract.role_from_word(group_entry.role_word)
 			if !role_contract.role_allows_multiple_holders(role) {
 				// Each holder after the first by index repeats it.
 				lowest, second := plan.entry_count, plan.entry_count
+
 				for index in order[group_start:group_end] {
 					if index < lowest {
 						lowest, second = index, lowest
@@ -988,9 +1027,10 @@ plan_first_repeat :: proc "contextless" (plan: ^Plan_Spec, count: u32) -> (first
 						second = index
 					}
 				}
+
 				first = min(first, second)
 			} else {
-				for position in group_start + 1 ..< group_end {
+				for position in group_start + 1..<group_end {
 					if plan.entries[order[position - 1]].module_hash == plan.entries[order[position]].module_hash {
 						first = min(first, order[position])
 					}
@@ -999,6 +1039,7 @@ plan_first_repeat :: proc "contextless" (plan: ^Plan_Spec, count: u32) -> (first
 		}
 		group_start = group_end
 	}
+
 	return first
 }
 
@@ -1018,6 +1059,7 @@ plan_holder_find :: proc "contextless" (plan: ^Plan_Spec, order: []u32, role_wor
 		return compare_bytes(entry.module_hash[:], module[:]) < 0
 	}
 	low, high := 0, len(order)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		if before(&plan.entries[order[middle] & ~PLAN_ORDER_MARK], holder, role_word, module_hash) {
@@ -1026,6 +1068,7 @@ plan_holder_find :: proc "contextless" (plan: ^Plan_Spec, order: []u32, role_wor
 			high = middle
 		}
 	}
+
 	if low == len(order) {
 		return 0, false
 	}
@@ -1044,13 +1087,15 @@ plan_chains_check :: proc "contextless" (plan: ^Plan_Spec) -> (refusal: Plan_Ref
 	plan_order_fill(plan, count)
 	plan_order_sort(plan, order, .Module)
 	holder := u64(Plan_Entry_Kind.Role_Holder)
-	for index in u32(0) ..< count {
+
+	for index in u32(0)..<count {
 		entry := &plan.entries[index]
 		if entry.kind_word != holder || hash_is_zero(entry.interposed_over_hash) {
 			continue
 		}
 		cursor := entry.interposed_over_hash
-		for hop in u32(0) ..< count {
+
+		for hop in u32(0)..<count {
 			if cursor == entry.module_hash {
 				return .Cyclic_Role_Chain, index
 			}
@@ -1067,8 +1112,10 @@ plan_chains_check :: proc "contextless" (plan: ^Plan_Spec) -> (refusal: Plan_Ref
 				return .Cyclic_Role_Chain, index
 			}
 		}
+
 		// The chain ends: each holder on it ends too.
 		mark := entry.module_hash
+
 		for {
 			position, found := plan_holder_find(plan, order, entry.role_word, mark)
 			if !found || order[position] & PLAN_ORDER_MARK != 0 {
@@ -1082,6 +1129,7 @@ plan_chains_check :: proc "contextless" (plan: ^Plan_Spec) -> (refusal: Plan_Ref
 			mark = next.interposed_over_hash
 		}
 	}
+
 	return .None, 0
 }
 
@@ -1098,8 +1146,9 @@ plan_identity_find :: proc "contextless" (plan: ^Plan_Spec, entry: ^Plan_Entry) 
 		}
 		return compare_bytes(candidate.name_bytes[:candidate.name_length], entry.name_bytes[:entry.name_length]) < 0
 	}
-	order := plan.order[:plan.entry_count]
+	order     := plan.order[:plan.entry_count]
 	low, high := 0, len(order)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		if before(&plan.entries[order[middle]], entry) {
@@ -1108,6 +1157,7 @@ plan_identity_find :: proc "contextless" (plan: ^Plan_Spec, entry: ^Plan_Entry) 
 			high = middle
 		}
 	}
+
 	if low < len(order) && plan_entries_same_identity(&plan.entries[order[low]], entry) {
 		return &plan.entries[order[low]]
 	}
@@ -1133,10 +1183,11 @@ plan_hash :: proc "contextless" (plan: ^Plan_Spec) -> (digest: blake3.Hash, refu
 	byte_order.write_u32_little_endian(head[:], 8, plan.entry_count)
 	digest = blake3.derive_key(PLAN_HASH_DOMAIN, head[:])
 	link: [blake3.HASH_SIZE + PLAN_ENTRY_CANONICAL_MOST]u8
-	for position in u32(0) ..< plan.entry_count {
+
+	for position in u32(0)..<plan.entry_count {
 		entry := &plan.entries[plan.order[position]]
 		copy(link[:blake3.HASH_SIZE], digest[:])
-		encoder := Canonical_Encoder{buffer = link[blake3.HASH_SIZE:]}
+		encoder := Canonical_Encoder {buffer = link[blake3.HASH_SIZE:]}
 		encoder_u64(&encoder, entry.kind_word)
 		encoder_bytes(&encoder, entry.name_bytes[:entry.name_length])
 		encoder_u64(&encoder, entry.role_word)
@@ -1154,6 +1205,7 @@ plan_hash :: proc "contextless" (plan: ^Plan_Spec) -> (digest: blake3.Hash, refu
 		}
 		digest = blake3.derive_key(PLAN_HASH_DOMAIN, link[:blake3.HASH_SIZE + encoder.position])
 	}
+
 	return digest, .None
 }
 
@@ -1205,10 +1257,10 @@ plan_diff_compute :: proc "contextless" (current: ^Plan_Spec, proposed: ^Plan_Sp
 
 	// Pass 1: find removed and changed entries from current.
 	if current != nil {
-		for cur_index in u32(0) ..< current.entry_count {
-			cur_entry := &current.entries[cur_index]
-			cur_kind, _ := plan_entry_kind_of_word(cur_entry.kind_word)
-			cur_role, _ := role_contract.role_from_word(cur_entry.role_word)
+		for cur_index in u32(0)..<current.entry_count {
+			cur_entry     := &current.entries[cur_index]
+			cur_kind, _   := plan_entry_kind_of_word(cur_entry.kind_word)
+			cur_role, _   := role_contract.role_from_word(cur_entry.role_word)
 			cur_rights, _ := plan_store_rights_of_word(cur_entry.store_rights_word)
 
 			matched := plan_identity_find(proposed, cur_entry)
@@ -1219,28 +1271,28 @@ plan_diff_compute :: proc "contextless" (current: ^Plan_Spec, proposed: ^Plan_Sp
 				switch cur_kind {
 				case .None:
 				case .Role_Holder:
-					out_diff.removed_roles += 1
+					out_diff.removed_roles        += 1
 					out_diff.removed_grants_count += 1
 				case .Start_Module, .Disk_Module:
 					out_diff.removed_modules += 1
 				case .Store_Grant:
-					out_diff.removed_stores += 1
+					out_diff.removed_stores       += 1
 					out_diff.removed_grants_count += 1
 				case .Script_Fonts:
-				// A change of the script font set grants nothing: its item
-				// says it, and no count holds it.
+					// A change of the script font set grants nothing: its item
+					// says it, and no count holds it.
 				case .Value:
 					out_diff.removed_values += 1
 				}
 				if item := reserve_diff_item(out_diff); item != nil {
-					item.change = .Removed
-					item.entry_kind = cur_kind
-					item.role = cur_role
-					item.name_bytes = cur_entry.name_bytes
+					item.change      = .Removed
+					item.entry_kind  = cur_kind
+					item.role        = cur_role
+					item.name_bytes  = cur_entry.name_bytes
 					item.name_length = cur_entry.name_length
-					item.old_module_hash = cur_entry.module_hash
+					item.old_module_hash     = cur_entry.module_hash
 					item.removed_grants_mask = removed_bits
-					item.old_store_rights = cur_rights
+					item.old_store_rights    = cur_rights
 					item.old_value_word, item.old_value_layer_word = cur_entry.value_word, cur_entry.value_layer_word
 				}
 				continue
@@ -1250,14 +1302,14 @@ plan_diff_compute :: proc "contextless" (current: ^Plan_Spec, proposed: ^Plan_Sp
 			module_changed := cur_entry.module_hash != matched.module_hash || cur_entry.interposed_over_hash != matched.interposed_over_hash
 			grants_changed := cur_entry.start_grants_mask != matched.start_grants_mask
 			rights_changed := cur_rights != prop_rights
-			value_changed := cur_entry.value_word != matched.value_word || cur_entry.value_layer_word != matched.value_layer_word || cur_entry.value_kind_word != matched.value_kind_word || plan_value_text(cur_entry) != plan_value_text(matched)
+			value_changed  := cur_entry.value_word != matched.value_word || cur_entry.value_layer_word != matched.value_layer_word || cur_entry.value_kind_word != matched.value_kind_word || plan_value_text(cur_entry) != plan_value_text(matched)
 			if !module_changed && !grants_changed && !rights_changed && !value_changed {
 				continue
 			}
 
-			added_bits := matched.start_grants_mask & ~cur_entry.start_grants_mask
+			added_bits   := matched.start_grants_mask & ~cur_entry.start_grants_mask
 			removed_bits := cur_entry.start_grants_mask & ~matched.start_grants_mask
-			out_diff.added_grants_count += popcount_u64(added_bits)
+			out_diff.added_grants_count   += popcount_u64(added_bits)
 			out_diff.removed_grants_count += popcount_u64(removed_bits)
 			if added_bits != 0 {
 				out_diff.any_grant_added = true
@@ -1269,7 +1321,7 @@ plan_diff_compute :: proc "contextless" (current: ^Plan_Spec, proposed: ^Plan_Sp
 				out_diff.changed_roles += 1
 				if module_changed {
 					out_diff.added_grants_count += 1
-					out_diff.any_grant_added = true
+					out_diff.any_grant_added     = true
 				}
 			case .Start_Module, .Disk_Module:
 				out_diff.changed_modules += 1
@@ -1282,7 +1334,7 @@ plan_diff_compute :: proc "contextless" (current: ^Plan_Spec, proposed: ^Plan_Sp
 				out_diff.changed_stores += 1
 				if cur_rights == .Read_Only && prop_rights == .Read_Write {
 					out_diff.added_grants_count += 1
-					out_diff.any_grant_added = true
+					out_diff.any_grant_added     = true
 				} else if cur_rights == .Read_Write && prop_rights == .Read_Only {
 					out_diff.removed_grants_count += 1
 				}
@@ -1295,17 +1347,17 @@ plan_diff_compute :: proc "contextless" (current: ^Plan_Spec, proposed: ^Plan_Sp
 			}
 
 			if item := reserve_diff_item(out_diff); item != nil {
-				item.change = .Changed
-				item.entry_kind = cur_kind
-				item.role = cur_role
-				item.name_bytes = cur_entry.name_bytes
+				item.change      = .Changed
+				item.entry_kind  = cur_kind
+				item.role        = cur_role
+				item.name_bytes  = cur_entry.name_bytes
 				item.name_length = cur_entry.name_length
-				item.old_module_hash = cur_entry.module_hash
-				item.new_module_hash = matched.module_hash
-				item.added_grants_mask = added_bits
+				item.old_module_hash     = cur_entry.module_hash
+				item.new_module_hash     = matched.module_hash
+				item.added_grants_mask   = added_bits
 				item.removed_grants_mask = removed_bits
-				item.old_store_rights = cur_rights
-				item.new_store_rights = prop_rights
+				item.old_store_rights    = cur_rights
+				item.new_store_rights    = prop_rights
 				item.old_value_word, item.old_value_layer_word = cur_entry.value_word, cur_entry.value_layer_word
 				item.new_value_word, item.new_value_layer_word = matched.value_word, matched.value_layer_word
 				item.new_value_kind_word, item.new_value_text, item.new_value_text_length = matched.value_kind_word, matched.value_text, matched.value_text_length
@@ -1314,16 +1366,16 @@ plan_diff_compute :: proc "contextless" (current: ^Plan_Spec, proposed: ^Plan_Sp
 	}
 
 	// Pass 2: find newly added entries in proposed.
-	for prop_index in u32(0) ..< proposed.entry_count {
+	for prop_index in u32(0)..<proposed.entry_count {
 		prop_entry := &proposed.entries[prop_index]
 		if current != nil && plan_identity_find(current, prop_entry) != nil {
 			continue
 		}
 
-		prop_kind, _ := plan_entry_kind_of_word(prop_entry.kind_word)
-		prop_role, _ := role_contract.role_from_word(prop_entry.role_word)
+		prop_kind, _   := plan_entry_kind_of_word(prop_entry.kind_word)
+		prop_role, _   := role_contract.role_from_word(prop_entry.role_word)
 		prop_rights, _ := plan_store_rights_of_word(prop_entry.store_rights_word)
-		added_bits := prop_entry.start_grants_mask
+		added_bits     := prop_entry.start_grants_mask
 		out_diff.added_grants_count += popcount_u64(added_bits)
 		if added_bits != 0 {
 			out_diff.any_grant_added = true
@@ -1332,30 +1384,30 @@ plan_diff_compute :: proc "contextless" (current: ^Plan_Spec, proposed: ^Plan_Sp
 		switch prop_kind {
 		case .None:
 		case .Role_Holder:
-			out_diff.added_roles += 1
+			out_diff.added_roles        += 1
 			out_diff.added_grants_count += 1
-			out_diff.any_grant_added = true
+			out_diff.any_grant_added     = true
 		case .Start_Module, .Disk_Module:
 			out_diff.added_modules += 1
 		case .Store_Grant:
-			out_diff.added_stores += 1
+			out_diff.added_stores       += 1
 			out_diff.added_grants_count += 1
-			out_diff.any_grant_added = true
+			out_diff.any_grant_added     = true
 		case .Script_Fonts:
 		case .Value:
-			out_diff.added_values += 1
+			out_diff.added_values   += 1
 			out_diff.any_grant_added = true
 		}
 
 		if item := reserve_diff_item(out_diff); item != nil {
-			item.change = .Added
-			item.entry_kind = prop_kind
-			item.role = prop_role
-			item.name_bytes = prop_entry.name_bytes
+			item.change      = .Added
+			item.entry_kind  = prop_kind
+			item.role        = prop_role
+			item.name_bytes  = prop_entry.name_bytes
 			item.name_length = prop_entry.name_length
-			item.new_module_hash = prop_entry.module_hash
+			item.new_module_hash   = prop_entry.module_hash
 			item.added_grants_mask = added_bits
-			item.new_store_rights = prop_rights
+			item.new_store_rights  = prop_rights
 			item.new_value_word, item.new_value_layer_word = prop_entry.value_word, prop_entry.value_layer_word
 			item.new_value_kind_word, item.new_value_text, item.new_value_text_length = prop_entry.value_kind_word, prop_entry.value_text, prop_entry.value_text_length
 		}
@@ -1381,7 +1433,7 @@ plan_difference_to_powerbox_batch :: proc "contextless" (
 	if request_serial == 0 || asker_process_slot == 0 || hash_is_zero(plans_module_hash) {
 		return {}, .Zero_Module_Hash
 	}
-	label_bytes := transmute([]u8)asker_label
+	label_bytes := transmute([]u8) asker_label
 	if len(label_bytes) == 0 || len(label_bytes) > powerbox.MAX_NAME_BYTES {
 		return {}, .Invalid_Name
 	}
@@ -1394,7 +1446,7 @@ plan_difference_to_powerbox_batch :: proc "contextless" (
 		asker_module_origin = u64(powerbox.Module_Origin.Boot_Image),
 		asker_module_hash   = plans_module_hash,
 		asker_label_length  = u8(len(label_bytes)),
-		item_count          = 1,
+		item_count = 1,
 	}
 	copy(batch.asker_label_bytes[:len(label_bytes)], label_bytes)
 	batch.items[0] = {
@@ -1425,8 +1477,9 @@ plan_rollback_check :: proc "contextless" (
 
 	// Validate history integrity: strictly positive, strictly increasing
 	// generations, non-zero plan hashes, and consistent principal.
-	principal := history[0].principal
+	principal     := history[0].principal
 	current_index := -1
+
 	for record, index in history {
 		if record.generation == 0 || hash_is_zero(record.plan_hash) {
 			return {}, .Zero_Plan_Hash
@@ -1441,6 +1494,7 @@ plan_rollback_check :: proc "contextless" (
 			current_index = index
 		}
 	}
+
 	if current_index < 0 {
 		return {}, .Unknown_Generation
 	}
@@ -1458,11 +1512,13 @@ plan_rollback_check :: proc "contextless" (
 	if target_generation == current_generation {
 		return {}, .Already_At_Generation
 	}
+
 	for record in history {
 		if record.generation == target_generation {
 			return record, .None
 		}
 	}
+
 	return {}, .Unknown_Generation
 }
 
@@ -1514,6 +1570,6 @@ decode_applied_plan_record :: proc "contextless" (input: []u8) -> (record: Appli
 		return {}, .Unknown_Generation
 	}
 	record.timestamp_ms = byte_order.read_u64_little_endian(input, 88)
-	record.principal = byte_order.read_u64_little_endian(input, 96)
+	record.principal    = byte_order.read_u64_little_endian(input, 96)
 	return record, .None
 }

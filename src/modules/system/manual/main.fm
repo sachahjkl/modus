@@ -109,7 +109,7 @@ LARGEST_WIDTH :: 2560
 LARGEST_HEIGHT :: 1440
 // The tool counts the module, its fixed layout tree, its stack and its window
 // at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
 
 // layout_refresh solves the layout tree for width x height using the element
 // tokens of the appearance in force and records last_boxes.
@@ -161,7 +161,7 @@ history: manual_navigation.History // The pages that the principal left: Backspa
 // navigation_leave keeps the page that the window shows in the history,
 // before a change of the page.
 navigation_leave :: proc "contextless" () {
-	index := page_kind == .Link_Page ? link_page_index : selected
+	index := page_kind == .Link_Page ?link_page_index: selected
 	manual_navigation.history_push(&history, {kind = page_kind, index = i32(index), first_line = i32(first_line)})
 }
 
@@ -169,10 +169,10 @@ navigation_leave :: proc "contextless" () {
 // writes it on the log.
 page_back :: proc "contextless" () {
 	place := manual_navigation.history_back(&history) or {
-		system.log_fact(.Info, No_Page_Before{})
+		system.log_fact(.Info, No_Page_Before {})
 		return
 	}
-	system.log_fact(.Info, Back_To_Page_Before{})
+	system.log_fact(.Info, Back_To_Page_Before {})
 	switch place.kind {
 	case .Module:
 		select(int(place.index))
@@ -210,7 +210,7 @@ file_of :: proc "contextless" (entry: ^info.Image_Entry) -> []u8 {
 		return nil
 	}
 	file := image[entry.offset:][:entry.size]
-	return module.validate(file) == .None ? file : nil
+	return module.validate(file) == .None ?file: nil
 }
 
 // The replacement table of the machine, that the root service writes.
@@ -239,6 +239,7 @@ find :: proc "contextless" (name: string) -> int {
 			return index
 		}
 	}
+
 	return -1
 }
 
@@ -246,11 +247,13 @@ find :: proc "contextless" (name: string) -> int {
 // description: each export but the entry.
 described_exports :: proc "contextless" (file: []u8) -> (count: int) {
 	head, _ := module.header(file)
-	for index in 1 ..< module.count(file, .Exports) {
+
+	for index in 1..<module.count(file, .Exports) {
 		if function, ok := module.function(file, index); ok && index != head.entry_export && function.name_count != 0 {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -260,12 +263,14 @@ write_signature :: proc "contextless" (writer: ^system.Writer, file: []u8, funct
 	function := function
 	system.write_part(writer, module.string_at(file, function.name_offset, function.name_count))
 	system.write_part(writer, "(")
+
 	for word, parameter in function.parameters[:min(int(function.parameter_count), module.PARAMETER_CAPACITY)] {
-		system.write_part(writer, parameter > 0 ? ", " : "")
+		system.write_part(writer, parameter > 0 ?", ": "")
 		system.write_part(writer, module.string_at(file, function.parameter_names[parameter], u32(function.parameter_name_counts[parameter])))
 		system.write_part(writer, ": ")
 		system.write_parameter_type_word(writer, file, word, function.parameter_details[parameter], function.parameter_directions[parameter])
 	}
+
 	system.write_part(writer, ")")
 	if function.result != u8(module.Type.None) {
 		system.write_part(writer, " -> ")
@@ -278,9 +283,11 @@ put_built :: proc "contextless" (indent: int, color: graphics.Color, parts: ..sy
 	writer := system.Writer {
 		buffer = built[built_count:],
 	}
+
 	for part in parts {
 		system.write_part(&writer, part)
 	}
+
 	built_count += writer.count
 	put(system.written(&writer), indent, color)
 }
@@ -321,23 +328,23 @@ page_build :: proc "contextless" () {
 	// Before the text: a link to a record looks first in the module of the
 	// page.
 	page_kind = .Module
-	entries := system.image_entries(image)
+	entries  := system.image_entries(image)
 	if selected < 0 || selected >= len(entries) {
 		return
 	}
 	entry := &entries[selected]
-	name := system.name_of(entry.name[:])
-	file := file_of(entry)
+	name  := system.name_of(entry.name[:])
+	file  := file_of(entry)
 	if file == nil {
 		heading_set(name, graphics.colors.failed)
 		put("This file is not a valid module.", 0, graphics.colors.text)
 		return
 	}
-	head, _ := module.header(file)
+	head, _     := module.header(file)
 	about, text := module.documentation(file)
-	exports := described_exports(file)
-	has_entry := head.entry_export != 0
-	imports := int(max(module.count(file, .Imports), 1)) - 1
+	exports     := described_exports(file)
+	has_entry   := head.entry_export != 0
+	imports     := int(max(module.count(file, .Imports), 1)) - 1
 
 	// The heading is the name of the module, in its color in the list.
 	heading_set(name, module_color(exports, has_entry))
@@ -345,12 +352,14 @@ page_build :: proc "contextless" () {
 	put("", 0, 0)
 	hash: [16]u8
 	digits := system.HEX_DIGITS
+
 	for b, index in entry.hash[:8] {
 		hash[2 * index], hash[2 * index + 1] = digits[b >> 4], digits[b & 0xF]
 	}
+
 	put_built(0, graphics.colors.dim, "file      ", entry.size, " bytes, hash ", string(hash[:]), "...")
 	put_built(0, graphics.colors.dim, "memory    ", head.memory_size >> 10, " KiB when loaded, ", u64(max(module.count(file, .Segments), 1) - 1), " segments, ", u64(imports), " imports")
-	put_built(0, graphics.colors.dim, "exports   ", u64(exports), has_entry ? ", and an entry" : ", and no entry")
+	put_built(0, graphics.colors.dim, "exports   ", u64(exports), has_entry ?", and an entry": ", and no entry")
 	put("", 0, 0)
 
 	put("HOW TO USE IT", 0, graphics.colors.dim)
@@ -368,27 +377,32 @@ page_build :: proc "contextless" () {
 
 	// The imports, and the replacement table of the machine: the module
 	// that a loader gives in place of an import, at this time.
-	replaced := system.replacements_read(replacement_table, &replacement_records)
+	replaced       := system.replacements_read(replacement_table, &replacement_records)
 	replaced_count := 0
+
 	for item in replaced {
 		if item.from == entry.hash || item.to == entry.hash {
 			replaced_count += 1
 		}
 	}
+
 	if imports > 0 || replaced_count > 0 {
 		put_built(0, graphics.colors.dim, "IMPORTS (", u64(imports), ")")
-		for number in 1 ..= u32(imports) {
+
+		for number in 1..=u32(imports) {
 			record, _ := module.record(file, .Imports, number, module.Import)
 			// A module, in the color of its value kind: the color of a
 			// process. A replacement is a fact of this machine: the color
 			// of the machine.
 			put_built(2, graphics.colors.process, module_text(record.hash))
+
 			for item in replaced {
 				if item.from == record.hash {
 					put_built(4, graphics.colors.machine, "on this machine a loader gives ", module_text(item.to), " in its place")
 				}
 			}
 		}
+
 		for item in replaced {
 			if item.from == entry.hash {
 				put_built(2, graphics.colors.machine, "on this machine ", module_text(item.to), " replaces this module in each import")
@@ -397,6 +411,7 @@ page_build :: proc "contextless" () {
 				put_built(2, graphics.colors.machine, "on this machine this module replaces ", module_text(item.from), " in each import")
 			}
 		}
+
 		put("", 0, 0)
 	}
 
@@ -408,7 +423,8 @@ page_build :: proc "contextless" () {
 	}
 	put("", 0, 0)
 	put_built(0, graphics.colors.dim, "EXPORTS (", u64(exports), ")")
-	for index in 1 ..< module.count(file, .Exports) {
+
+	for index in 1..<module.count(file, .Exports) {
 		function, ok := module.function(file, index)
 		if !ok || index == head.entry_export || function.name_count == 0 {
 			continue
@@ -427,13 +443,15 @@ page_build :: proc "contextless" () {
 		put_markdown(module.string_at(file, function.text_offset, function.text_count), 4, graphics.colors.text)
 		put("", 0, 0)
 	}
+
 	// The records that the exports use: the name, the size, and each field.
 	records := module.count(file, .Records)
 	if records <= 1 {
 		return
 	}
 	put_built(0, graphics.colors.dim, "RECORDS (", u64(records - 1), ")")
-	for index in 1 ..< records {
+
+	for index in 1..<records {
 		described := module.record_type(file, index) or {
 			continue
 		}
@@ -443,7 +461,8 @@ page_build :: proc "contextless" () {
 		// A record is a type: the accent of the value kind Type, the
 		// firmware violet.
 		put_built(0, graphics.colors.firmware, module.string_at(file, described.name_offset, described.name_count), "  ", u64(described.size), " bytes")
-		for number in 0 ..< described.field_count {
+
+		for number in 0..<described.field_count {
 			item, _ := module.field(file, described, number)
 			writer := system.Writer {
 				buffer = built[built_count:],
@@ -456,6 +475,7 @@ page_build :: proc "contextless" () {
 			built_count += writer.count
 			put(system.written(&writer), 4, graphics.colors.text)
 		}
+
 		put("", 0, 0)
 	}
 }
@@ -519,7 +539,7 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 }
 
 draw_records :: proc "contextless" (frame: ^interface.Frame, tokens: box_layout.Element_Tokens) {
-	table := frame.table
+	table     := frame.table
 	list_pane := last_boxes.list_pane
 	interface.draw_rectangle(table, list_pane.x, list_pane.y, list_pane.width, list_pane.height, tokens.surface_card)
 	entries := system.image_entries(image)
@@ -531,7 +551,7 @@ draw_records :: proc "contextless" (frame: ^interface.Frame, tokens: box_layout.
 	interface.draw_outline(table, field.x, field.y, field.width, field.height, 1, tokens.surface_track)
 	if filter_count > 0 {
 		shown := interface.text_fit(table, {}, string(filter[:filter_count]), field.width - 16 - CELL_WIDTH)
-		end := interface.draw_text(table, field.x + 8, field.y + 3, shown, tokens.text)
+		end   := interface.draw_text(table, field.x + 8, field.y + 3, shown, tokens.text)
 		interface.draw_rectangle(table, end, field.y + 3, 2, CELL_HEIGHT, tokens.text)
 	} else {
 		interface.draw_text(table, field.x + 8, field.y + 3, interface.text_fit(table, {}, "type to filter", field.width - 16), tokens.text_dim)
@@ -539,15 +559,16 @@ draw_records :: proc "contextless" (frame: ^interface.Frame, tokens: box_layout.
 	interface.draw_element_pop(table)
 	// The head of the column of the counts: the number at the right of a
 	// name is the count of its exports.
-	list_header := last_boxes.list_header
-	list_rows_area := last_boxes.list_rows
+	list_header       := last_boxes.list_header
+	list_rows_area    := last_boxes.list_rows
 	visible_list_rows := list_rows_visible()
 	interface.draw_text_right(table, list_pane.x + list_pane.width - 8, list_header.y, "exports", tokens.text_dim)
 	if list_item_count == 0 {
 		interface.draw_text(table, list_pane.x + 8, list_rows_area.y, "no module", tokens.text_dim)
 	}
 	first_row := list_first_row()
-	for place in 0 ..< list_item_count {
+
+	for place in 0..<list_item_count {
 		start, end := list_row[place], list_row[place + 1]
 		if start < first_row {
 			continue // A name whose first line is over the window: its row is not drawn in part.
@@ -555,21 +576,21 @@ draw_records :: proc "contextless" (frame: ^interface.Frame, tokens: box_layout.
 		if end > first_row + visible_list_rows {
 			break
 		}
-		y := list_rows_area.y + (start - first_row) * CELL_HEIGHT
+		y    := list_rows_area.y + (start - first_row) * CELL_HEIGHT
 		item := list_items[place]
 		if item.module < 0 {
 			// The heading of a group, dim, with a mark of the closed
 			// tests and the count of their modules.
 			heading: [48]u8
 			title := module_list.GROUP_TITLES[item.group]
-			text := title
+			text  := title
 			if item.group == .Tests {
-				text = item.closed_count > 0 ? system.format(heading[:], "+ ", title, " (", u64(item.closed_count), ")") : system.format(heading[:], "- ", title)
+				text = item.closed_count > 0 ?system.format(heading[:], "+ ", title, " (", u64(item.closed_count), ")"): system.format(heading[:], "- ", title)
 			}
 			interface.draw_text(table, list_pane.x + 8, y, text, tokens.text_dim)
 			continue
 		}
-		index := item.module
+		index   := item.module
 		exports := list_exports[index]
 		name_color, count_color := module_color(exports, list_has_entry[index]), tokens.text_dim
 		// The chosen row of a list: the chosen blue, its texts in white
@@ -591,9 +612,10 @@ draw_records :: proc "contextless" (frame: ^interface.Frame, tokens: box_layout.
 	if page_heading != "" && last_boxes.heading.height > 0 {
 		interface.draw_heading(frame, last_boxes.heading.x, last_boxes.heading.y, last_boxes.heading.width, page_heading, page_heading_color)
 	}
-	top := rows_top()
+	top        := rows_top()
 	shown_rows := view_rows()
-	row := -first_line - 1
+	row        := -first_line - 1
+
 	for &part, part_index in row_parts[:row_part_count] {
 		if .Row_Start in part.flags {
 			row += 1
@@ -634,14 +656,15 @@ draw_records :: proc "contextless" (frame: ^interface.Frame, tokens: box_layout.
 			interface.element_name(frame, {x, y, int(part.width), CELL_HEIGHT}, page_links[part.link - 1].label)
 		}
 	}
+
 	// The band of the action bar goes on under the place of the rows, at
 	// the right of the bar (draw: the bar draws its own part last).
 	status_box := last_boxes.row_status
 	interface.draw_rectangle(table, status_box.x, status_box.y, status_box.width, status_box.height, graphics.colors.card_bottom)
 	interface.draw_rectangle(table, status_box.x, status_box.y, status_box.width, 1, tokens.surface_track)
 	buffer: [64]u8
-	total := rows()
-	place := system.format(buffer[:], "rows ", u64(min(first_line + 1, total)), " to ", u64(min(first_line + view_rows(), total)), " of ", u64(total))
+	total      := rows()
+	place      := system.format(buffer[:], "rows ", u64(min(first_line + 1, total)), " to ", u64(min(first_line + view_rows(), total)), " of ", u64(total))
 	place_room := max(status_box.width - int(tokens.margin), 0)
 	interface.draw_text_right(table, status_box.x + status_box.width - int(tokens.margin), status_box.y + (status_box.height - CELL_HEIGHT) / 2, interface.text_fit(table, {}, place, place_room), tokens.text_dim)
 }
@@ -699,7 +722,7 @@ filter_character_valid :: proc "contextless" (character: rune) -> bool {
 filter_set :: proc "contextless" (count: int) {
 	filter_count = clamp(count, 0, len(filter))
 	list_items_build()
-	system.log_fact(.Info, List_Filtered{shown = u64(list_shown_modules())}, string(filter[:filter_count]))
+	system.log_fact(.Info, List_Filtered {shown = u64(list_shown_modules())}, string(filter[:filter_count]))
 }
 
 // list_shown_modules gives the count of the modules that the rows show.
@@ -707,6 +730,7 @@ list_shown_modules :: proc "contextless" () -> (count: int) {
 	for item in list_items[:list_item_count] {
 		count += int(item.module >= 0)
 	}
+
 	return count
 }
 
@@ -715,6 +739,7 @@ list_shown_modules :: proc "contextless" () -> (count: int) {
 list_items_build :: proc "contextless" () {
 	list_item_count = module_list.items_build(list_modules[:list_count], list_order[:list_count], string(filter[:filter_count]), tests_open, list_items[:])
 	line := 0
+
 	for item, place in list_items[:list_item_count] {
 		list_row[place] = line
 		if item.module < 0 {
@@ -723,6 +748,7 @@ list_items_build :: proc "contextless" () {
 		}
 		line += max(interface.text_wrapped_line_count(nil, {}, list_modules[item.module].name, list_name_room(list_exports[item.module])), 1)
 	}
+
 	list_row[list_item_count] = line
 }
 
@@ -758,22 +784,24 @@ list_name_room :: proc "contextless" (exports: int) -> int {
 // with more modules than the list holds is stated on the log with the two
 // counts: `show` and the keys still reach the page of each module.
 list_build :: proc "contextless" () {
-	entries := system.image_entries(image)
+	entries   := system.image_entries(image)
 	list_count = min(len(entries), LIST_ENTRY_CAPACITY)
-	for index in 0 ..< list_count {
-		entry := &entries[index]
-		file := file_of(entry)
+
+	for index in 0..<list_count {
+		entry   := &entries[index]
+		file    := file_of(entry)
 		head, _ := module.header(file)
 		// A file that the header refuses, or a category that names nothing,
 		// is in the group Other: the list never guesses a group.
 		category, subjects, _ := module.module_category_of(file)
-		list_modules[index] = {name = system.name_of(entry.name[:]), group = module_list.group_of(category), subjects = subjects}
+		list_modules[index]    = {name = system.name_of(entry.name[:]), group = module_list.group_of(category), subjects = subjects}
 		list_exports[index], list_has_entry[index] = described_exports(file), head.entry_export != 0
 	}
+
 	_ = module_list.order_build(list_modules[:list_count], list_order[:list_count])
 	list_items_build()
 	if list_count < len(entries) {
-		system.log_fact(.Info, List_Cut{shown = u64(list_count), modules = u64(len(entries))})
+		system.log_fact(.Info, List_Cut {shown = u64(list_count), modules = u64(len(entries))})
 	}
 }
 
@@ -782,27 +810,29 @@ list_build :: proc "contextless" () {
 // than the window. A selected module that the filter hides leaves the list
 // at its start.
 list_first_row :: proc "contextless" () -> int {
-	place := module_list.row_of_module(list_items[:list_item_count], selected)
-	selected_row := place >= 0 ? list_row[place] : 0
-	visible := list_rows_visible()
+	place        := module_list.row_of_module(list_items[:list_item_count], selected)
+	selected_row := place >= 0 ?list_row[place]: 0
+	visible      := list_rows_visible()
 	return clamp(selected_row - visible / 2, 0, max(list_row[list_item_count] - visible, 0))
 }
 
 // list_place_at gives the row of the list at a height of the window, or
 // -1: a row that the window does not show whole takes no press.
 list_place_at :: proc "contextless" (y: int) -> int {
-	top := last_boxes.list_rows.y > 0 ? last_boxes.list_rows.y : LIST_TOP
+	top := last_boxes.list_rows.y > 0 ?last_boxes.list_rows.y: LIST_TOP
 	if y < top {
 		return -1
 	}
-	visible := list_rows_visible()
+	visible   := list_rows_visible()
 	first_row := list_first_row()
-	row := first_row + (y - top) / CELL_HEIGHT
-	for place in 0 ..< list_item_count {
+	row       := first_row + (y - top) / CELL_HEIGHT
+
+	for place in 0..<list_item_count {
 		if row >= list_row[place] && row < list_row[place + 1] {
-			return list_row[place] >= first_row && list_row[place + 1] <= first_row + visible ? place : -1
+			return list_row[place] >= first_row && list_row[place + 1] <= first_row + visible ?place: -1
 		}
 	}
+
 	return -1
 }
 
@@ -822,9 +852,10 @@ scroll :: proc "contextless" (rows_moved: int) {
 // text_result writes a text in the buffer of a Text result, and gives the
 // count of bytes of the full text.
 text_result :: proc "contextless" (text: string, result: ^[]u8) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	for i in 0 ..< min(len(text), len(result)) {
+	for i in 0..<min(len(text), len(result)) {
 		result[i] = text[i]
 	}
+
 	return .Succeeded, i64(len(text))
 }
 
@@ -848,14 +879,14 @@ show :: proc "c" (name: ^string, error: ^errors.Error_Record) -> (outcome: call_
 // count of exports of the module of a module page.
 page_log :: proc "contextless" () -> int {
 	if page_kind == .Link_Page {
-		system.log_fact(.Info, Link_Page_Shown{rows = u64(rows())}, manual_pages.target_of(link_pages, link_page_index), manual_pages.title_of(link_pages, link_page_index))
+		system.log_fact(.Info, Link_Page_Shown {rows = u64(rows())}, manual_pages.target_of(link_pages, link_page_index), manual_pages.title_of(link_pages, link_page_index))
 		return 0
 	}
 	entries := system.image_entries(image)
-	file := file_of(&entries[selected])
+	file    := file_of(&entries[selected])
 	head, _ := module.header(file)
 	exports := described_exports(file)
-	system.log_fact(.Info, Module_Page_Shown{exports = u64(exports), rows = u64(rows()), entry_words = value_kinds.text_field(head.entry_export != 0 ? "a module with an entry" : "no entry", ENTRY_WORDS_FIELD_BYTES), module_name = module_field(entries[selected].name[:])})
+	system.log_fact(.Info, Module_Page_Shown {exports = u64(exports), rows = u64(rows()), entry_words = value_kinds.text_field(head.entry_export != 0 ?"a module with an entry": "no entry", ENTRY_WORDS_FIELD_BYTES), module_name = module_field(entries[selected].name[:])})
 	return exports
 }
 
@@ -889,10 +920,11 @@ signature :: proc "c" (name: ^string, export: i64, result: ^[]u8, error: ^errors
 	if index < 0 {
 		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Modules, 1)
 	}
-	file := file_of(&system.image_entries(image)[index])
+	file    := file_of(&system.image_entries(image)[index])
 	head, _ := module.header(file)
 	number: i64
-	for export_index in 1 ..< module.count(file, .Exports) {
+
+	for export_index in 1..<module.count(file, .Exports) {
 		function, ok := module.function(file, export_index)
 		if !ok || export_index == head.entry_export || function.name_count == 0 {
 			continue
@@ -907,6 +939,7 @@ signature :: proc "c" (name: ^string, export: i64, result: ^[]u8, error: ^errors
 			return text_result(system.written(&writer), result)
 		}
 	}
+
 	// The loop counted each described export: number is their count.
 	return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2, export, number)
 }
@@ -927,7 +960,7 @@ signature :: proc "c" (name: ^string, export: i64, result: ^[]u8, error: ^errors
 // loop and can change the page; a key moves the page or the list. The window is drawn again only after a change.
 // The process never stops by itself: the compositor or the console stops it.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	service, _ := system.service_open(ctx)
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "manual")
 	if !ok {
@@ -945,18 +978,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	link_pages_open(ctx)
 	information_start(ctx)
 	list_build()
-	entries := system.image_entries(image)
+	entries    := system.image_entries(image)
 	documented := 0
+
 	for &item in entries {
-		line, _ := module.documentation(file_of(&item))
+		line, _    := module.documentation(file_of(&item))
 		documented += int(line != "")
 	}
+
 	select(max(find("manual"), 0))
 	_, _ = layout_refresh(window.width, window.height)
-	system.log_fact(.Info, Window_Ready{modules = u64(len(entries)), documented = u64(documented)})
+	system.log_fact(.Info, Window_Ready {modules = u64(len(entries)), documented = u64(documented)})
 	markdown_check()
 	changed := true
 	pressed := false
+
 	for {
 		if changed && display.canvas_free(&window) {
 			draw(&window)
@@ -970,7 +1006,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// bar moved is drawn in the next turn, with no wait. A held arrow
 		// button of the scroll bar takes its next step at a time of the
 		// clock: the wait ends there at the latest.
-		deadline := changed && display.canvas_free(&window) ? system.time() : system.WAIT_FOREVER
+		deadline := changed && display.canvas_free(&window) ?system.time(): system.WAIT_FOREVER
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		system.service_wait(&wait, &service)
@@ -979,10 +1015,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			deadline = min(deadline, step_time)
 		}
 		system.wait_end(&wait, deadline)
-		changed |= step_due && system.time() >= step_time
-		changed |= system.service_run(&service) > 0
+		changed        |= step_due && system.time() >= step_time
+		changed        |= system.service_run(&service) > 0
 		resize_pending := false
 		resize_w, resize_h := 0, 0
+
 		for event in interface.window_next_event(&window_memory.drawing, &window, .Every_Event) {
 			switch event.kind {
 			case .Presentation:
@@ -995,20 +1032,20 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				focus_kept := focused_link
 				page_rebuild()
 				focused_link = clamp(focus_kept, 0, page_link_count)
-				changed = true
+				changed      = true
 			case .Resized:
-				resize_pending = true
+				resize_pending     = true
 				resize_w, resize_h = event.width, event.height
 			case .Surface_Answer:
 				interface.draw_whole_window_next(&window_memory.drawing)
-				_, _ = layout_refresh(window.width, window.height)
+				_, _    = layout_refresh(window.width, window.height)
 				changed = true
 			case .Key:
 				if !event.pressed {
 					continue
 				}
 				changed = true
-				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
+				press  := interface.Key_Press {code = event.code, character = event.character, modifiers = event.modifiers}
 				key_run(press)
 			case .Pointer:
 				// The scroll bar of the text takes the pointer from the input
@@ -1036,7 +1073,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 							// The heading of the tests opens or closes them.
 							tests_open = !tests_open
 							list_items_build()
-							system.log_fact(.Info, Tests_Group_Changed{shown = u64(list_shown_modules())})
+							system.log_fact(.Info, Tests_Group_Changed {shown = u64(list_shown_modules())})
 						}
 						changed = true
 					}
@@ -1052,6 +1089,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// next_event never gives None, and this window does nothing for the other events.
 			}
 		}
+
 		if resize_pending {
 			_ = display.surface_resize(&window, resize_w, resize_h)
 		}

@@ -20,16 +20,16 @@ Phase :: enum {
 FRAME_SIZE :: 4 + ssh.MAX_PACKET_LENGTH + ssh.POLY1305_TAG_SIZE
 
 Session :: struct {
-	phase: Phase,
-	protocol: Protocol,
-	host_seed: ^[32]u8,
+	phase:      Phase,
+	protocol:   Protocol,
+	host_seed:  ^[32]u8,
 	authorized: ^Permissions,
-	entropy: ^random.Generator,
+	entropy:    ^random.Generator,
 	session_id: [32]u8,
 	receive_key, send_key: [ssh.CHACHA20_POLY1305_KEY_SIZE]u8,
-	received, sent: u32,
-	discard_guess: bool,
-	banner: [ssh.MAX_BANNER_LENGTH]u8,
+	received, sent:        u32,
+	discard_guess:         bool,
+	banner:      [ssh.MAX_BANNER_LENGTH]u8,
 	banner_size: int,
 	client_proposal: [ssh.MAX_PACKET_LENGTH]u8,
 	server_proposal: [ssh.MAX_KEXINIT_SIZE]u8,
@@ -38,7 +38,7 @@ Session :: struct {
 	buffered, required: int,
 	payload: [ssh.MAX_PACKET_LENGTH]u8,
 	// The fixed status response and the exchange reply each fit in one frame budget.
-	output: [FRAME_SIZE]u8,
+	output:     [FRAME_SIZE]u8,
 	first, end: int,
 }
 
@@ -54,12 +54,12 @@ start :: proc "contextless" (s: ^Session, host_seed: ^[32]u8, authorized: ^Permi
 	if host_seed == nil || authorized == nil || entropy == nil || !entropy.seeded || random.seed_strength(entropy) < .Processor {
 		return false
 	}
-	s.host_seed = host_seed
+	s.host_seed  = host_seed
 	s.authorized = authorized
-	s.entropy = entropy
-	s.phase = .Banner
-	n, status := ssh.banner_write(s.output[:])
-	s.end = n
+	s.entropy    = entropy
+	s.phase      = .Banner
+	n, status   := ssh.banner_write(s.output[:])
+	s.end        = n
 	return status == .Ok
 }
 
@@ -101,7 +101,7 @@ emit_packet :: proc "contextless" (user: rawptr, payload: []u8) -> bool {
 		return false
 	}
 	s.sent += 1
-	s.end += n
+	s.end  += n
 	return true
 }
 
@@ -113,15 +113,15 @@ send_proposal :: proc "contextless" (s: ^Session) -> bool {
 	s.banner_size = len(banner)
 	cookie: [ssh.COOKIE_SIZE]u8
 	random.fill(s.entropy, cookie[:])
-	n, result := ssh.kexinit_build(cookie, s.server_proposal[:])
+	n, result    := ssh.kexinit_build(cookie, s.server_proposal[:])
 	s.server_size = n
-	s.phase = .Proposal
+	s.phase       = .Proposal
 	return result == .Ok && emit_packet(s, s.server_proposal[:n])
 }
 
 exchange :: proc "contextless" (s: ^Session, payload: []u8) -> bool {
 	decoder := ssh.decoder_init(payload[1:])
-	point := ssh.decode_ssh_bytes(&decoder) or { return false }
+	point   := ssh.decode_ssh_bytes(&decoder) or { return false }
 	if len(point) != ssh.X25519_KEY_SIZE || ssh.decoder_remaining(&decoder) != 0 {
 		return false
 	}
@@ -150,7 +150,7 @@ exchange :: proc "contextless" (s: ^Session, payload: []u8) -> bool {
 	key_blob: [PREFIX + ssh.ED25519_PUBLIC_KEY_SIZE]u8
 	_, key_status := ssh.encode_ssh_ed25519_public_key(host, key_blob[:])
 	if key_status != .Ok || ssh.compute_exchange_hash(
-		s.banner[:s.banner_size], transmute([]u8)string(ssh.CLIENT_BANNER),
+		s.banner[:s.banner_size], transmute([]u8) string(ssh.CLIENT_BANNER),
 		s.client_proposal[:s.client_size], s.server_proposal[:s.server_size],
 		key_blob[:], point, public[:], shared[:], &s.session_id,
 	) != .Ok {
@@ -165,19 +165,19 @@ exchange :: proc "contextless" (s: ^Session, payload: []u8) -> bool {
 	signature_blob: [PREFIX + ssh.ED25519_SIGNATURE_SIZE]u8
 	_, signature_status := ssh.encode_ssh_ed25519_signature(signature, signature_blob[:])
 	if signature_status != .Ok ||
-		ssh.derive_key(shared[:], &s.session_id, .Enc_Client_To_Server, &s.session_id, s.receive_key[:]) != .Ok ||
-		ssh.derive_key(shared[:], &s.session_id, .Enc_Server_To_Client, &s.session_id, s.send_key[:]) != .Ok {
+	ssh.derive_key(shared[:], &s.session_id, .Enc_Client_To_Server, &s.session_id, s.receive_key[:]) != .Ok ||
+	ssh.derive_key(shared[:], &s.session_id, .Enc_Server_To_Client, &s.session_id, s.send_key[:]) != .Ok {
 		return false
 	}
 	// The input frame is free once the decoder has copied the payload.
-	reply := ssh.encoder_init(s.frame[:])
-	new_keys := [1]u8{u8(ssh.Message_Type.Newkeys)}
-	s.phase = .New_Keys
+	reply    := ssh.encoder_init(s.frame[:])
+	new_keys := [1]u8 {u8(ssh.Message_Type.Newkeys)}
+	s.phase   = .New_Keys
 	return ssh.encode_byte(&reply, u8(ssh.Message_Type.Kex_Ecdh_Reply)) &&
-		ssh.encode_ssh_bytes(&reply, key_blob[:]) &&
-		ssh.encode_ssh_bytes(&reply, public[:]) &&
-		ssh.encode_ssh_bytes(&reply, signature_blob[:]) &&
-		emit_packet(s, ssh.encoder_bytes(&reply)) && emit_packet(s, new_keys[:])
+	ssh.encode_ssh_bytes(&reply, key_blob[:]) &&
+	ssh.encode_ssh_bytes(&reply, public[:]) &&
+	ssh.encode_ssh_bytes(&reply, signature_blob[:]) &&
+	emit_packet(s, ssh.encoder_bytes(&reply)) && emit_packet(s, new_keys[:])
 }
 
 receive_packet :: proc "contextless" (s: ^Session) -> bool {
@@ -195,7 +195,7 @@ receive_packet :: proc "contextless" (s: ^Session) -> bool {
 		return false
 	}
 	s.received += 1
-	payload := s.payload[:n]
+	payload    := s.payload[:n]
 	if s.discard_guess {
 		s.discard_guess = false
 		return true
@@ -203,7 +203,7 @@ receive_packet :: proc "contextless" (s: ^Session) -> bool {
 	// IGNORE takes a sequence number but never advances the exchange.
 	if payload[0] == u8(ssh.Message_Type.Ignore) {
 		decoder := ssh.decoder_init(payload[1:])
-		_ = ssh.decode_ssh_bytes(&decoder) or_return
+		_        = ssh.decode_ssh_bytes(&decoder) or_return
 		return ssh.decoder_remaining(&decoder) == 0
 	}
 	switch s.phase {
@@ -215,9 +215,9 @@ receive_packet :: proc "contextless" (s: ^Session) -> bool {
 			return false
 		}
 		copy(s.client_proposal[:], payload)
-		s.client_size = n
+		s.client_size   = n
 		s.discard_guess = discard
-		s.phase = .Exchange
+		s.phase         = .Exchange
 		return true
 	case .Exchange:
 		message, known := ssh.message_type_of_byte(payload[0])
@@ -244,10 +244,11 @@ feed :: proc "contextless" (s: ^Session, input: []u8) -> (consumed: int, ok: boo
 			destroy(s)
 		}
 	}
+
 	// Leave the next frame with the caller while a response is pending.
 	for consumed < len(input) && s.end == 0 && !s.protocol.done {
 		if s.phase == .Banner {
-			b := input[consumed]
+			b        := input[consumed]
 			consumed += 1
 			s.banner[s.banner_size] = b
 			s.banner_size += 1
@@ -265,7 +266,7 @@ feed :: proc "contextless" (s: ^Session, input: []u8) -> (consumed: int, ok: boo
 		}
 		take := min(s.required - s.buffered, len(input) - consumed)
 		copy(s.frame[s.buffered:s.required], input[consumed:consumed + take])
-		consumed += take
+		consumed   += take
 		s.buffered += take
 		if s.buffered < s.required {
 			break
@@ -291,5 +292,6 @@ feed :: proc "contextless" (s: ^Session, input: []u8) -> (consumed: int, ok: boo
 		}
 		s.buffered, s.required = 0, 0
 	}
+
 	return consumed, true
 }

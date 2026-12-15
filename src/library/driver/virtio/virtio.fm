@@ -124,9 +124,11 @@ queue_size_choose :: proc "contextless" (offered: u32) -> u32 {
 		return 0
 	}
 	size: u32 = 1
+
 	for size * 2 <= limit {
 		size *= 2
 	}
+
 	return size
 }
 
@@ -205,20 +207,21 @@ find :: proc "contextless" (ctx: ^system.Context, configuration: []u8) -> (devic
 				return 0, 0
 			}
 			mapped[bar] = uintptr(address)
-			sizes[bar] = pages * system.PAGE_SIZE
+			sizes[bar]  = pages * system.PAGE_SIZE
 		}
 		return mapped[bar], sizes[bar]
 	}
 	offset := u32(configuration[pci.OFFSET_CAPABILITIES]) &~ 3
-	for _ in 0 ..< 48 {
+
+	for _ in 0..<48 {
 		if offset < 0x40 || offset > pci.CONFIGURATION_SIZE - 20 {
 			break
 		}
 		if configuration[offset] == CAPABILITY_VIRTIO {
-			kind := configuration[offset + 3]
-			bar := configuration[offset + 4]
-			place := intrinsics.unaligned_load((^u32)(&configuration[offset + 8]))
-			length := intrinsics.unaligned_load((^u32)(&configuration[offset + 12]))
+			kind       := configuration[offset + 3]
+			bar        := configuration[offset + 4]
+			place      := intrinsics.unaligned_load((^u32)(&configuration[offset + 8]))
+			length     := intrinsics.unaligned_load((^u32)(&configuration[offset + 12]))
 			base, size := bar_address(ctx, &mapped, &sizes, bar)
 			if base != 0 && region_fits(u64(place), u64(length), size) {
 				switch kind {
@@ -227,17 +230,18 @@ find :: proc "contextless" (ctx: ^system.Context, configuration: []u8) -> (devic
 						device.common = base + uintptr(place)
 					}
 				case CAPABILITY_NOTIFY:
-					device.notify_base = base + uintptr(place)
+					device.notify_base   = base + uintptr(place)
 					device.notify_length = u64(length)
-					device.multiplier = intrinsics.unaligned_load((^u32)(&configuration[offset + 16]))
+					device.multiplier    = intrinsics.unaligned_load((^u32)(&configuration[offset + 16]))
 				case CAPABILITY_DEVICE:
-					device.device_config = base + uintptr(place)
+					device.device_config        = base + uintptr(place)
 					device.device_config_length = u64(length)
 				}
 			}
 		}
 		offset = u32(configuration[offset + 1]) &~ 3
 	}
+
 	return device, device.common != 0 && device.notify_base != 0 && device.device_config != 0
 }
 
@@ -271,23 +275,24 @@ register_extents :: proc "contextless" (configuration: []u8) -> (extents: [pci.B
 		extents[bar] = max(extents[bar], end)
 	}
 	offset := u32(configuration[pci.OFFSET_CAPABILITIES]) &~ 3
-	for _ in 0 ..< 48 {
+
+	for _ in 0..<48 {
 		if offset < 0x40 || offset > pci.CONFIGURATION_SIZE - 4 {
 			break
 		}
 		switch configuration[offset] {
 		case CAPABILITY_VIRTIO:
 			if offset <= pci.CONFIGURATION_SIZE - 16 && configuration[offset + 2] >= 16 {
-				kind := configuration[offset + 3]
-				bar := configuration[offset + 4]
-				place := u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 8])))
+				kind   := configuration[offset + 3]
+				bar    := configuration[offset + 4]
+				place  := u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 8])))
 				length := u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 12])))
 				switch kind {
 				case CAPABILITY_COMMON, CAPABILITY_NOTIFY, CAPABILITY_ISR, CAPABILITY_DEVICE:
 					extend(&extents, bar, place, length)
 				case CAPABILITY_SHARED_MEMORY:
 					if configuration[offset + 2] >= SHARED_MEMORY_CAPABILITY_LENGTH && offset <= pci.CONFIGURATION_SIZE - SHARED_MEMORY_CAPABILITY_LENGTH {
-						place |= u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 16]))) << 32
+						place  |= u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 16]))) << 32
 						length |= u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 20]))) << 32
 						extend(&extents, bar, place, length)
 					}
@@ -299,7 +304,7 @@ register_extents :: proc "contextless" (configuration: []u8) -> (extents: [pci.B
 				// control, minus one; each entry is 16 bytes, and each 64
 				// entries one word of 8 bytes of pending bits.
 				entries := u64(intrinsics.unaligned_load((^u16)(&configuration[offset + 2])) & 0x7FF) + 1
-				table := intrinsics.unaligned_load((^u32)(&configuration[offset + 4]))
+				table   := intrinsics.unaligned_load((^u32)(&configuration[offset + 4]))
 				pending := intrinsics.unaligned_load((^u32)(&configuration[offset + 8]))
 				extend(&extents, u8(table & 7), u64(table &~ 7), entries * 16)
 				extend(&extents, u8(pending & 7), u64(pending &~ 7), (entries + 63) / 64 * 8)
@@ -307,6 +312,7 @@ register_extents :: proc "contextless" (configuration: []u8) -> (extents: [pci.B
 		}
 		offset = u32(configuration[offset + 1]) &~ 3
 	}
+
 	return extents
 }
 
@@ -321,12 +327,13 @@ common_place :: proc "contextless" (configuration: []u8) -> (bar: u8, place: u32
 		return 0, 0, false
 	}
 	offset := u32(configuration[pci.OFFSET_CAPABILITIES]) &~ 3
-	for _ in 0 ..< 48 {
+
+	for _ in 0..<48 {
 		if offset < 0x40 || offset > pci.CONFIGURATION_SIZE - 20 {
 			break
 		}
 		if configuration[offset] == CAPABILITY_VIRTIO && configuration[offset + 3] == CAPABILITY_COMMON {
-			capability_bar := configuration[offset + 4]
+			capability_bar   := configuration[offset + 4]
 			capability_place := intrinsics.unaligned_load((^u32)(&configuration[offset + 8]))
 			length := intrinsics.unaligned_load((^u32)(&configuration[offset + 12]))
 			if capability_bar < pci.BAR_COUNT && length >= COMMON_CONFIG_SIZE {
@@ -335,6 +342,7 @@ common_place :: proc "contextless" (configuration: []u8) -> (bar: u8, place: u32
 		}
 		offset = u32(configuration[offset + 1]) &~ 3
 	}
+
 	return 0, 0, false
 }
 
@@ -347,26 +355,28 @@ shared_memory_place :: proc "contextless" (configuration: []u8, region_id: u8) -
 		return 0, 0, 0, false
 	}
 	offset := u32(configuration[pci.OFFSET_CAPABILITIES]) &~ 3
-	for _ in 0 ..< 48 {
+
+	for _ in 0..<48 {
 		if offset < 0x40 || offset > pci.CONFIGURATION_SIZE - 2 {
 			break
 		}
 		if configuration[offset] == CAPABILITY_VIRTIO &&
-			offset <= pci.CONFIGURATION_SIZE - SHARED_MEMORY_CAPABILITY_LENGTH &&
-			configuration[offset + 2] >= SHARED_MEMORY_CAPABILITY_LENGTH &&
-			configuration[offset + 3] == CAPABILITY_SHARED_MEMORY &&
-			configuration[offset + 5] == region_id {
-			cap_bar := configuration[offset + 4]
+		offset <= pci.CONFIGURATION_SIZE - SHARED_MEMORY_CAPABILITY_LENGTH &&
+		configuration[offset + 2] >= SHARED_MEMORY_CAPABILITY_LENGTH &&
+		configuration[offset + 3] == CAPABILITY_SHARED_MEMORY &&
+		configuration[offset + 5] == region_id {
+			cap_bar   := configuration[offset + 4]
 			cap_place := u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 8]))) |
-				(u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 16]))) << 32)
+			(u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 16]))) << 32)
 			cap_length := u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 12]))) |
-				(u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 20]))) << 32)
+			(u64(intrinsics.unaligned_load((^u32)(&configuration[offset + 20]))) << 32)
 			if cap_bar < pci.BAR_COUNT && cap_length > 0 && cap_place <= max(u64) - cap_length {
 				return cap_bar, cap_place, cap_length, true
 			}
 		}
 		offset = u32(configuration[offset + 1]) &~ 3
 	}
+
 	return 0, 0, 0, false
 }
 
@@ -398,12 +408,13 @@ RESET_READ_LIMIT :: 1_000_000
 // RESET_READ_LIMIT times. false: the device still has a status after the
 // last read.
 reset_done :: proc "contextless" (device: ^Device) -> bool {
-	for _ in 0 ..< RESET_READ_LIMIT {
+	for _ in 0..<RESET_READ_LIMIT {
 		if status_read(device) == 0 {
 			return true
 		}
 		intrinsics.cpu_relax()
 	}
+
 	return false
 }
 
@@ -470,15 +481,15 @@ queue_start :: proc "contextless" (device: ^Device, index: u16, base: uintptr, p
 	if load_16(device.common + COMMON_QUEUE_VECTOR) != vector {
 		return {}, .No_Vector
 	}
-	queue.notify = device.notify_base + uintptr(notify_place)
-	queue.descriptors = ([^]Descriptor)(base)
+	queue.notify       = device.notify_base + uintptr(notify_place)
+	queue.descriptors  = ([^]Descriptor)(base)
 	queue.driver_index = (^u16)(base + system.PAGE_SIZE + 2)
-	queue.driver_ring = ([^]u16)(base + system.PAGE_SIZE + 4)
+	queue.driver_ring  = ([^]u16)(base + system.PAGE_SIZE + 4)
 	queue.device_flags = (^u16)(base + 2 * system.PAGE_SIZE)
 	queue.device_index = (^u16)(base + 2 * system.PAGE_SIZE + 2)
-	queue.device_ring = ([^]Used)(base + 2 * system.PAGE_SIZE + 4)
-	queue.physical = physical
-	queue.index = index
+	queue.device_ring  = ([^]Used)(base + 2 * system.PAGE_SIZE + 4)
+	queue.physical     = physical
+	queue.index        = index
 	store_64(device.common + COMMON_QUEUE_DESCRIPTORS, physical)
 	store_64(device.common + COMMON_QUEUE_DRIVER, physical + system.PAGE_SIZE)
 	store_64(device.common + COMMON_QUEUE_DEVICE, physical + 2 * system.PAGE_SIZE)

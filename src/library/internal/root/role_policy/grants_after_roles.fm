@@ -15,11 +15,12 @@
 // room[n] free records. ring is the first such ring.
 grants_room_short :: proc "contextless" (changed: []u32, room: []u32) -> (short: bool, ring: int) {
 	for count, place in changed {
-		free := place < len(room) ? room[place] : 0
+		free := place < len(room) ?room[place]: 0
 		if count > free {
 			return true, place
 		}
 	}
+
 	return false, 0
 }
 
@@ -28,8 +29,9 @@ grants_room_short :: proc "contextless" (changed: []u32, room: []u32) -> (short:
 // replaced them.
 holder_overrides_restore :: proc "contextless" (names: ^Holder_Names, kept: ^Override_Names, saved: ^Override_Names) {
 	kept^ = saved^
+
 	for role in role_contract.Role {
 		length := kept.lengths[role]
-		names.overrides[role] = length == 0 ? "" : string(kept.bytes[role][:length])
+		names.overrides[role] = length == 0 ?"": string(kept.bytes[role][:length])
 	}
 }

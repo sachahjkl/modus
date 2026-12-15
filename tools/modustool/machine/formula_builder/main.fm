@@ -22,11 +22,11 @@ pr :: #import "modus:contract/plans_recipes"
 
 Job :: struct {
 	input, output: storage.Client,
-	catalog: Catalog,
+	catalog:       Catalog,
 	name: string,
 	release, done: bool,
-	arena: memory.Arena,
-	files: collections.Array(checker.Source_Override),
+	arena:         memory.Arena,
+	files:         collections.Array(checker.Source_Override),
 }
 
 room :: proc "contextless" (data: rawptr, size: int) -> ([]u8, bool) {
@@ -43,29 +43,31 @@ read_object :: proc(job: ^Job, hash: blake3.Hash) -> ([]u8, bool) {
 }
 
 read_sources :: proc(job: ^Job, hash: blake3.Hash, prefix: string) -> bool {
-	bytes := read_object(job, hash) or { return false }
+	bytes   := read_object(job, hash) or { return false }
 	checked := tree_hash.tree_hash(bytes) or { return false }
 	if checked != hash do return false
 	offset := int(tree_hash.HEADER_SIZE)
+
 	for offset < len(bytes) {
 		entry, next, ok := tree_hash.tree_entry_next(bytes, offset)
 		if !ok do return false
 		offset = next
-		name := tree_hash.tree_entry_name(&entry)
-		path := strings.concatenate([]string{prefix, name}, memory.arena_allocator(&job.arena)) or { return false }
+		name  := tree_hash.tree_entry_name(&entry)
+		path  := strings.concatenate([]string { prefix, name }, memory.arena_allocator(&job.arena)) or { return false }
 		switch entry.kind {
 		case .Part:
 			if !read_sources(job, entry.hash, prefix) do return false
 		case .Tree:
-			child := strings.concatenate([]string{path, "/"}, memory.arena_allocator(&job.arena)) or { return false }
+			child := strings.concatenate([]string { path, "/" }, memory.arena_allocator(&job.arena)) or { return false }
 			if !read_sources(job, entry.hash, child) do return false
 		case .Object:
 			if strings.has_suffix(name, "_test.fm") || strings.contains(name, "_test_") do continue
 			source := read_object(job, entry.hash) or { return false }
 			if blake3.hash(source) != entry.hash do return false
-			if collections.append(&job.files, checker.Source_Override{path = path, source = transmute(string)source}) != .None do return false
+			if collections.append(&job.files, checker.Source_Override { path = path, source = transmute(string) source }) != .None do return false
 		}
 	}
+
 	return true
 }
 
@@ -76,6 +78,7 @@ consume :: proc(data: rawptr, bytes: []u8, workspaces: []checker.Workspace_State
 	ws := &workspaces[0]
 	if ws.sub == nil || !ws.output.ok do return false
 	count, names := 0, 0
+
 	for sid in ws.output.proc_syms {
 		s := &ws.sub.symbols[sid]
 		if s.is_foreign || s.code_size == 0 do continue
@@ -83,22 +86,25 @@ consume :: proc(data: rawptr, bytes: []u8, workspaces: []checker.Workspace_State
 		count += 1
 		names += len(s.name)
 	}
-	size := size_of(debug_object.Header) + count * size_of(debug_object.Procedure) + size_of(debug_object.File) + size_of(debug_object.Type) + names
-	debug := memory.arena_allocate_bytes(&job.arena, size, 8) or { return false }
+
+	size   := size_of(debug_object.Header) + count * size_of(debug_object.Procedure) + size_of(debug_object.File) + size_of(debug_object.Type) + names
+	debug  := memory.arena_allocate_bytes(&job.arena, size, 8) or { return false }
 	header := (^debug_object.Header)(raw_data(debug))
 	header^ = {module_hash = blake3.hash(bytes), procedure_count = u32(count), file_count = 1, type_count = 1, string_size = u32(names)}
 	if !format_header.header_write(debug, .Debug_Object) do return false
 	procs := ([^]debug_object.Procedure)(raw_data(debug[size_of(debug_object.Header):]))[:count]
-	text := debug[size-names:]
+	text  := debug[size - names:]
 	index, cursor := 0, 0
+
 	for sid in ws.output.proc_syms {
 		s := &ws.sub.symbols[sid]
 		if s.is_foreign || s.code_size == 0 do continue
 		procs[index] = {start = u32(s.code_offset), size = u32(s.code_size), name_offset = u32(cursor), name_count = u16(len(s.name))}
-		copy(text[cursor:], transmute([]u8)s.name)
+		copy(text[cursor:], transmute([]u8) s.name)
 		cursor += len(s.name)
-		index += 1
+		index  += 1
 	}
+
 	if debug_object.check(debug) != .None do return false
 	if _, status := storage.write_whole(&job.output, storage.ROOT, "module", bytes); status != .Ok do return false
 	_, status := storage.write_whole(&job.output, storage.ROOT, "debug", debug)
@@ -109,7 +115,7 @@ compile :: proc(job: ^Job) -> bool {
 	// The builder has one call. Its source arena shares the compiler's page budget.
 	job.arena = os.arena_reserve(256 << 20) or { return false }
 	defer os.arena_release(job.arena)
-	alloc := memory.arena_allocator(&job.arena)
+	alloc    := memory.arena_allocator(&job.arena)
 	job.files = collections.array_make(checker.Source_Override, 0, alloc)
 	view :: "build/tool/work/src"
 	if !prepare(job, view) do return false
@@ -117,20 +123,20 @@ compile :: proc(job: ^Job) -> bool {
 	// Tree order is component order. The compiler compares complete paths.
 	less :: proc(a, b: checker.Source_Override) -> bool { return a.path < b.path }
 	sort.sort_slice(files, less)
-	root := strings.concatenate([]string{view, "/mod_build_", job.name, "_gen.fm"}, alloc) or { return false }
-	output := strings.concatenate([]string{job.name, ".module"}, alloc) or { return false }
+	root   := strings.concatenate([]string { view, "/mod_build_", job.name, "_gen.fm" }, alloc) or { return false }
+	output := strings.concatenate([]string { job.name, ".module" }, alloc) or { return false }
 	bindings := module_build.Binding.[
 		{"modus", view + "/library/modus"}, {"internal", view + "/library/internal"},
 		{"modulus", view + "/modulus"}, {"driver", view + "/library/driver"},
 		{"lex", view + "/library/lex"}, {"trame", "vendor/trame"}, {"vendor", "vendor/trame_vendor"},
 	]
-	request := module_build.Request{root = root, files = files, release = job.release, library = "vendor/std", collections = bindings[:], defines = job.catalog.defines, output_name = output}
+	request := module_build.Request {root = root, files = files, release = job.release, library = "vendor/std", collections = bindings[:], defines = job.catalog.defines, output_name = output}
 	return module_build.compile(&request, consume, rawptr(job)) > 0
 }
 
-worker :: proc "c" (parameter: rawptr) -> ! {
-	context = Context{}
-	job := (^Job)(parameter)
+worker :: proc "c" (parameter: rawptr) -> !{
+	context  = Context {}
+	job     := (^Job)(parameter)
 	job.done = compile(job)
 	system.thread_stop()
 }
@@ -139,7 +145,7 @@ worker :: proc "c" (parameter: rawptr) -> ! {
 build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments: ^system.Bytes_To_Read, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if inputs == nil || arguments == nil || arguments.bytes == nil || arguments.count > pr.MAX_RECIPE_ARG_BYTES do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2)
 	job: Job
-	job.catalog.rows = system.table_records(inputs)
+	job.catalog.rows      = system.table_records(inputs)
 	job.catalog.arguments = arguments.bytes[:arguments.count]
 	opened: bool
 	job.input, job.output, opened = storage.builder_stores_open(system.context_record())

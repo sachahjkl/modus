@@ -20,12 +20,12 @@
 #import "std:sys/linux"
 
 // Plan value: keep the original half-disk allowance for GPT and the store.
-INSTALL_STORE_AND_GPT_MIB  :: 384
-INSTALL_DEFAULT_ESP_MIB    :: 384
-INSTALL_MIN_ESP_MIB        :: 64
-INSTALL_MIN_DISK_MIB       :: 80
+INSTALL_STORE_AND_GPT_MIB :: 384
+INSTALL_DEFAULT_ESP_MIB :: 384
+INSTALL_MIN_ESP_MIB :: 64
+INSTALL_MIN_DISK_MIB :: 80
 INSTALL_MIN_BLOCK_DISK_MIB :: 448
-INSTALL_SECTORS_PER_MIB    :: u64(2048)
+INSTALL_SECTORS_PER_MIB :: u64(2048)
 INSTALL_STREAM_CHUNK_BYTES :: 4 * 1024 * 1024
 
 install_sizes :: proc(efi_bytes, image_bytes: int) -> (minimum_esp, default_disk: int) {
@@ -45,21 +45,21 @@ SYS_PWRITE64 :: uintptr(18)
 SYS_FSYNC :: uintptr(74)
 
 Install_Config :: struct {
-	out_path:          string,
-	size_mib:          int,
-	efi_path:          string,
-	boot_image_path:   string,
+	out_path:        string,
+	size_mib:        int,
+	efi_path:        string,
+	boot_image_path: string,
 	linux_rootfs_path: string,
 	yes_wipe_device:   bool,
 	// Rewrite only the ESP of an installed disk and keep the Modus Store
 	// partition byte for byte.
-	update_esp:        bool,
+	update_esp: bool,
 }
 
 Install_Result :: struct {
-	layout:          gpt_disk.Gpt_Layout,
-	disk_bytes:      u64,
-	efi_bytes:       int,
+	layout:     gpt_disk.Gpt_Layout,
+	disk_bytes: u64,
+	efi_bytes:  int,
 	boot_image_size: int,
 	linux_bytes:     int,
 	error_message:   string,
@@ -68,46 +68,52 @@ Install_Result :: struct {
 @(private = "file")
 pwrite_all :: proc "contextless" (fd: i32, data: []u8, offset: i64) -> bool {
 	written := 0
+
 	for written < len(data) {
 		n := i64(intrinsics.syscall(
-			SYS_PWRITE64,
-			uintptr(fd),
-			uintptr(&data[written]),
-			uintptr(len(data) - written),
-			uintptr(offset + i64(written)),
-		))
+				SYS_PWRITE64,
+				uintptr(fd),
+				uintptr(&data[written]),
+				uintptr(len(data) - written),
+				uintptr(offset + i64(written)),
+			))
 		if n == i64(linux.EINTR) do continue
 		if n <= 0 do return false
 		written += int(n)
 	}
+
 	return true
 }
 
 @(private = "file")
 pread_all :: proc "contextless" (fd: i32, buf: []u8, offset: i64) -> bool {
 	read_so_far := 0
+
 	for read_so_far < len(buf) {
 		n := i64(intrinsics.syscall(
-			SYS_PREAD64,
-			uintptr(fd),
-			uintptr(&buf[read_so_far]),
-			uintptr(len(buf) - read_so_far),
-			uintptr(offset + i64(read_so_far)),
-		))
+				SYS_PREAD64,
+				uintptr(fd),
+				uintptr(&buf[read_so_far]),
+				uintptr(len(buf) - read_so_far),
+				uintptr(offset + i64(read_so_far)),
+			))
 		if n == i64(linux.EINTR) do continue
 		if n <= 0 do return false
 		read_so_far += int(n)
 	}
+
 	return true
 }
 
 @(private = "file")
 is_ascii_digits :: proc "contextless" (s: string) -> bool {
 	if len(s) == 0 do return false
-	for i in 0 ..< len(s) {
+
+	for i in 0..<len(s) {
 		c := s[i]
 		if c < '0' || c > '9' do return false
 	}
+
 	return true
 }
 
@@ -117,10 +123,12 @@ is_same_device_or_partition :: proc "contextless" (mount_src: string, target_dev
 	if len(mount_src) == 0 || len(target_dev) == 0 do return false
 	if mount_src == target_dev do return true
 	if len(mount_src) <= len(target_dev) do return false
-	for i in 0 ..< len(target_dev) {
+
+	for i in 0..<len(target_dev) {
 		if mount_src[i] != target_dev[i] do return false
 	}
-	suffix := mount_src[len(target_dev):]
+
+	suffix    := mount_src[len(target_dev):]
 	last_char := target_dev[len(target_dev) - 1]
 	if last_char >= '0' && last_char <= '9' {
 		// Devices ending in a digit (nvme0n1, mmcblk0, loop0) use `p<digits>` for partitions.
@@ -135,11 +143,14 @@ is_same_device_or_partition :: proc "contextless" (mount_src: string, target_dev
 is_device_mounted_in_proc_mounts :: proc "contextless" (mounts_text: string, target_dev: string) -> bool {
 	if len(target_dev) == 0 do return false
 	i := 0
+
 	for i < len(mounts_text) {
 		line_start := i
+
 		for i < len(mounts_text) && mounts_text[i] != '\n' {
 			i += 1
 		}
+
 		line := mounts_text[line_start:i]
 		if i < len(mounts_text) && mounts_text[i] == '\n' {
 			i += 1
@@ -147,13 +158,16 @@ is_device_mounted_in_proc_mounts :: proc "contextless" (mounts_text: string, tar
 		if len(line) == 0 do continue
 		// First whitespace-delimited field is the mount source device.
 		src_end := 0
+
 		for src_end < len(line) && line[src_end] != ' ' && line[src_end] != '\t' {
 			src_end += 1
 		}
+
 		if src_end > 0 && is_same_device_or_partition(line[:src_end], target_dev) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -166,9 +180,10 @@ stream_copy_fd_to_fd :: proc(src_fd: i32, dst_fd: i32, dst_offset: i64, total_by
 	defer _ = os.memory_free(chunk_buf)
 
 	copied := u64(0)
+
 	for copied < total_bytes {
 		remaining := total_bytes - copied
-		n := int(remaining)
+		n         := int(remaining)
 		if remaining > u64(INSTALL_STREAM_CHUNK_BYTES) {
 			n = INSTALL_STREAM_CHUNK_BYTES
 		}
@@ -176,27 +191,28 @@ stream_copy_fd_to_fd :: proc(src_fd: i32, dst_fd: i32, dst_offset: i64, total_by
 		if !pwrite_all(dst_fd, chunk_buf[:n], dst_offset + i64(copied)) do return false
 		copied += u64(n)
 	}
+
 	return true
 }
 
 usb_desktop_image :: proc(arena: ^memory.Arena, path, volume: string) -> bool {
 	bytes := read_file_bytes(arena, volume) or { return false }
 	if len(bytes) == 0 || len(bytes) % gpt_disk.GPT_SECTOR_SIZE != 0 do return false
-	seed := blake3.hash(bytes)
+	seed    := blake3.hash(bytes)
 	sectors := u64(len(bytes) / gpt_disk.GPT_SECTOR_SIZE)
 	// The release layout reserves one MiB on each side of the volume.
 	total := 2 * gpt_disk.GPT_ALIGN_SECTORS + sectors
-	specs := [1]gpt_disk.Gpt_Partition_Spec{{
-		type_guid = gpt_disk.GUID_EFI_SYSTEM,
-		unique_guid = derive_install_guid("usb esp", seed),
-		sectors = sectors,
-		name = "MODUS_ESP",
-	}}
+	specs := [1]gpt_disk.Gpt_Partition_Spec {{
+			type_guid   = gpt_disk.GUID_EFI_SYSTEM,
+			unique_guid = derive_install_guid("usb esp", seed),
+			sectors     = sectors,
+			name        = "MODUS_ESP",
+		}}
 	layout := gpt_disk.gpt_plan_layout(total, derive_install_guid("usb disk", seed), specs[:]) or { return false }
-	disk := memory.arena_allocate_slice(arena, u8, int(total) * gpt_disk.GPT_SECTOR_SIZE) or { return false }
-	start := int(layout.partitions[0].first_lba) * gpt_disk.GPT_SECTOR_SIZE
-	end := len(disk) - int(gpt_disk.GPT_ALIGN_SECTORS) * gpt_disk.GPT_SECTOR_SIZE
-	tail := len(disk) - gpt_disk.GPT_TAIL_BYTES
+	disk   := memory.arena_allocate_slice(arena, u8, int(total) * gpt_disk.GPT_SECTOR_SIZE) or { return false }
+	start  := int(layout.partitions[0].first_lba) * gpt_disk.GPT_SECTOR_SIZE
+	end    := len(disk) - int(gpt_disk.GPT_ALIGN_SECTORS) * gpt_disk.GPT_SECTOR_SIZE
+	tail   := len(disk) - gpt_disk.GPT_TAIL_BYTES
 	if end - start != len(bytes) do return false
 	memory.bytes_zero(disk[:start])
 	memory.bytes_zero(disk[end:])
@@ -206,24 +222,29 @@ usb_desktop_image :: proc(arena: ^memory.Arena, path, volume: string) -> bool {
 	saved := read_file_bytes(arena, path) or { return false }
 	if len(saved) != len(disk) do return false
 	checked := gpt_disk.gpt_validate_regions(saved[:gpt_disk.GPT_HEAD_BYTES], saved[tail:], total) or { return false }
-	part := checked.partitions[0]
+	part    := checked.partitions[0]
 	if checked.partition_count != 1 || !gpt_disk.gpt_guid_equal(part.type_guid, gpt_disk.GUID_EFI_SYSTEM) ||
-	   part.first_lba != gpt_disk.GPT_ALIGN_SECTORS || part.last_lba + 1 != total - gpt_disk.GPT_ALIGN_SECTORS ||
-	   blake3.hash(saved[start:end]) != seed do return false
+	part.first_lba != gpt_disk.GPT_ALIGN_SECTORS || part.last_lba + 1 != total - gpt_disk.GPT_ALIGN_SECTORS ||
+	blake3.hash(saved[start:end]) != seed do return false
 	out_fmt(arena, "modustool: [PASS] {}: both GPT tables and one EFI partition, {} bytes\n", path, len(bytes))
 	return true
 }
 
 derive_install_guid :: proc "contextless" (label: string, seed: blake3.Digest) -> gpt_disk.Gpt_Guid {
 	input: [64]u8
-	lb := transmute([]u8)label
-	n := len(lb)
+	lb := transmute([]u8) label
+	n  := len(lb)
 	if n > 32 do n = 32
-	for i in 0 ..< n do input[i] = lb[i]
-	for i in 0 ..< 32 do input[32 + i] = seed[i]
+
+	for i in 0..<n do input[i] = lb[i]
+
+	for i in 0..<32 do input[32 + i] = seed[i]
+
 	digest := blake3.hash(input[:])
 	g: gpt_disk.Gpt_Guid
-	for i in 0 ..< 16 do g[i] = digest[i]
+
+	for i in 0..<16 do g[i] = digest[i]
+
 	// Mark as RFC 4122 version 4, variant 1 (also guarantees non-zero GUID).
 	g[7] = (g[7] & 0x0F) | 0x40
 	g[8] = (g[8] & 0x3F) | 0x80
@@ -232,20 +253,20 @@ derive_install_guid :: proc "contextless" (label: string, seed: blake3.Digest) -
 
 @(private = "file")
 write_esp_extent :: proc "contextless" (state: rawptr, offset: u64, data: []u8) -> bool {
-	fd := cast(^i32)state
+	fd := cast(^i32) state
 	return pwrite_all(fd^, data, i64(offset))
 }
 
 @(private = "file")
 esp_message :: proc "contextless" (problem: install_esp.Problem) -> string {
 	switch problem {
-	case .None:          return ""
-	case .Geometry:      return "The EFI partition cannot hold the installed FAT32 layout."
-	case .Payload:       return "The EFI program or boot image is empty or exceeds the FAT32 file size limit."
-	case .No_Space:      return "ESP partition is too small for BOOTX64.EFI and A/B boot images"
-	case .Scratch:       return "The FAT32 buffer cannot hold one sector."
-	case .No_Writer:     return "No writer is available for the EFI partition."
-	case .Directory:     return "Cannot encode the EFI partition directories."
+	case .None: return ""
+	case .Geometry: return "The EFI partition cannot hold the installed FAT32 layout."
+	case .Payload: return "The EFI program or boot image is empty or exceeds the FAT32 file size limit."
+	case .No_Space: return "ESP partition is too small for BOOTX64.EFI and A/B boot images"
+	case .Scratch: return "The FAT32 buffer cannot hold one sector."
+	case .No_Writer: return "No writer is available for the EFI partition."
+	case .Directory: return "Cannot encode the EFI partition directories."
 	case .Write_Refused: return "Cannot write the EFI partition."
 	}
 }
@@ -255,7 +276,9 @@ esp_message :: proc "contextless" (problem: install_esp.Problem) -> string {
 disk_write_at :: proc(path: string, offset: i64, data: []u8) -> bool {
 	cpath: [1024]u8
 	if len(path) >= len(cpath) do return false
-	for i in 0 ..< len(path) do cpath[i] = path[i]
+
+	for i in 0..<len(path) do cpath[i] = path[i]
+
 	fd_raw := linux.file_open(&cpath[0], linux.O_RDWR | linux.O_CLOEXEC, 0)
 	if fd_raw < 0 do return false
 	defer _ = linux.file_close(i32(fd_raw))
@@ -265,7 +288,9 @@ disk_write_at :: proc(path: string, offset: i64, data: []u8) -> bool {
 disk_read_at :: proc(path: string, offset: i64, data: []u8) -> bool {
 	cpath: [1024]u8
 	if len(path) >= len(cpath) do return false
-	for i in 0 ..< len(path) do cpath[i] = path[i]
+
+	for i in 0..<len(path) do cpath[i] = path[i]
+
 	fd_raw := linux.file_open(&cpath[0], linux.O_RDONLY | linux.O_CLOEXEC, 0)
 	if fd_raw < 0 do return false
 	defer _ = linux.file_close(i32(fd_raw))
@@ -330,8 +355,8 @@ install_update_esp :: proc(arena: ^memory.Arena, cfg: Install_Config, cpath: ^[1
 		return res, false
 	}
 	if layout.partition_count < 2 ||
-	   !gpt_disk.gpt_guid_equal(layout.partitions[0].type_guid, gpt_disk.GUID_EFI_SYSTEM) ||
-	   !gpt_disk.gpt_guid_equal(layout.partitions[1].type_guid, gpt_disk.GUID_MODUS_STORE) {
+	!gpt_disk.gpt_guid_equal(layout.partitions[0].type_guid, gpt_disk.GUID_EFI_SYSTEM) ||
+	!gpt_disk.gpt_guid_equal(layout.partitions[1].type_guid, gpt_disk.GUID_MODUS_STORE) {
 		res.error_message = "the disk has no MODUS_ESP partition followed by a MODUS_STORE partition"
 		return res, false
 	}
@@ -347,14 +372,14 @@ install_update_esp :: proc(arena: ^memory.Arena, cfg: Install_Config, cpath: ^[1
 
 	verify_esp_boot: [VOLUME_SECTOR]u8
 	if !pread_all(fd, verify_esp_boot[:], i64(layout.partitions[0].first_lba) * gpt_disk.GPT_SECTOR_SIZE) ||
-	   verify_esp_boot[510] != 0x55 || verify_esp_boot[511] != 0xAA {
+	verify_esp_boot[510] != 0x55 || verify_esp_boot[511] != 0xAA {
 		res.error_message = "read-back FAT32 ESP boot-sector signature verification failed"
 		return res, false
 	}
 
-	res.layout = layout
+	res.layout     = layout
 	res.disk_bytes = disk_bytes
-	res.efi_bytes = len(efi_bytes)
+	res.efi_bytes  = len(efi_bytes)
 	res.boot_image_size = len(boot_bytes)
 	return res, true
 }
@@ -369,7 +394,9 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 	}
 
 	cpath: [1024]u8
-	for i in 0 ..< len(cfg.out_path) do cpath[i] = cfg.out_path[i]
+
+	for i in 0..<len(cfg.out_path) do cpath[i] = cfg.out_path[i]
+
 	cpath[len(cfg.out_path)] = 0
 
 	target_st: linux.File_Status
@@ -417,7 +444,7 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 	}
 
 	// Open optional Linux rootfs for streaming copy (constant 4 MiB RAM).
-	has_linux := len(cfg.linux_rootfs_path) > 0
+	has_linux    := len(cfg.linux_rootfs_path) > 0
 	linux_fd: i32 = -1
 	defer if linux_fd >= 0 {
 		_ = linux.file_close(linux_fd)
@@ -429,7 +456,9 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 			return res, false
 		}
 		clinux: [1024]u8
-		for i in 0 ..< len(cfg.linux_rootfs_path) do clinux[i] = cfg.linux_rootfs_path[i]
+
+		for i in 0..<len(cfg.linux_rootfs_path) do clinux[i] = cfg.linux_rootfs_path[i]
+
 		clinux[len(cfg.linux_rootfs_path)] = 0
 		lfd_raw := linux.file_open(&clinux[0], linux.O_RDONLY | linux.O_CLOEXEC, 0)
 		if lfd_raw < 0 {
@@ -481,30 +510,30 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 			return res, false
 		}
 		total_sectors = blk_bytes / gpt_disk.GPT_SECTOR_SIZE
-		disk_bytes = total_sectors * gpt_disk.GPT_SECTOR_SIZE
+		disk_bytes    = total_sectors * gpt_disk.GPT_SECTOR_SIZE
 	} else {
 		if size_mib <= 0 do size_mib = default_disk + int((linux_size + (1 << 20) - 1) >> 20)
 		if size_mib < INSTALL_MIN_BLOCK_DISK_MIB do esp_mib = max(INSTALL_MIN_ESP_MIB, minimum_esp)
 		total_sectors = u64(size_mib) * INSTALL_SECTORS_PER_MIB
-		disk_bytes = total_sectors * gpt_disk.GPT_SECTOR_SIZE
+		disk_bytes    = total_sectors * gpt_disk.GPT_SECTOR_SIZE
 	}
 
 	esp_sectors := u64(esp_mib) * INSTALL_SECTORS_PER_MIB
 
-	seed_hash := blake3.hash(boot_bytes)
-	disk_guid := derive_install_guid("modus-disk-guid", seed_hash)
-	esp_guid := derive_install_guid("modus-part-esp", seed_hash)
+	seed_hash  := blake3.hash(boot_bytes)
+	disk_guid  := derive_install_guid("modus-disk-guid", seed_hash)
+	esp_guid   := derive_install_guid("modus-part-esp", seed_hash)
 	store_guid := derive_install_guid("modus-part-store", seed_hash)
 	linux_guid := derive_install_guid("modus-part-linux", seed_hash)
 
 	specs_buf: [3]gpt_disk.Gpt_Partition_Spec
-	specs_buf[0] = gpt_disk.Gpt_Partition_Spec{
+	specs_buf[0] = gpt_disk.Gpt_Partition_Spec {
 		type_guid   = gpt_disk.GUID_EFI_SYSTEM,
 		unique_guid = esp_guid,
 		sectors     = esp_sectors,
 		name        = "MODUS_ESP",
 	}
-	specs_buf[1] = gpt_disk.Gpt_Partition_Spec{
+	specs_buf[1] = gpt_disk.Gpt_Partition_Spec {
 		type_guid   = gpt_disk.GUID_MODUS_STORE,
 		unique_guid = store_guid,
 		sectors     = 0, // Claim all remaining space between ESP and optional Linux partition.
@@ -516,7 +545,7 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 		if linux_sectors < gpt_disk.GPT_ALIGN_SECTORS {
 			linux_sectors = gpt_disk.GPT_ALIGN_SECTORS
 		}
-		specs_buf[2] = gpt_disk.Gpt_Partition_Spec{
+		specs_buf[2] = gpt_disk.Gpt_Partition_Spec {
 			type_guid   = gpt_disk.GUID_LINUX_FILESYSTEM,
 			unique_guid = linux_guid,
 			sectors     = linux_sectors,
@@ -576,9 +605,9 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 	// 3. Zero-initialize the opening 64 KiB of Partition 2 (Modus Store) explicitly
 	//    so overwriting an existing disk leaves no stale superblock behind.
 	zero_block: [64 * 1024]u8
-	store_off := i64(layout.partitions[1].first_lba) * gpt_disk.GPT_SECTOR_SIZE
+	store_off   := i64(layout.partitions[1].first_lba) * gpt_disk.GPT_SECTOR_SIZE
 	store_bytes := (layout.partitions[1].last_lba - layout.partitions[1].first_lba + 1) * gpt_disk.GPT_SECTOR_SIZE
-	clear_len := len(zero_block)
+	clear_len   := len(zero_block)
 	if u64(clear_len) > store_bytes do clear_len = int(store_bytes)
 	if !pwrite_all(fd, zero_block[:clear_len], store_off) {
 		res.error_message = "failed to zero-initialize Modus Store partition"
@@ -619,40 +648,44 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 		return res, false
 	}
 
-	res.layout = verified
+	res.layout     = verified
 	res.disk_bytes = disk_bytes
-	res.efi_bytes = len(efi_bytes)
+	res.efi_bytes  = len(efi_bytes)
 	res.boot_image_size = len(boot_bytes)
-	res.linux_bytes = int(linux_size)
+	res.linux_bytes     = int(linux_size)
 	return res, true
 }
 
 @(private = "file")
 resolve_default_efi :: proc() -> string {
-	candidates := [4]string{
+	candidates := [4]string {
 		WORK_MACHINE_DIR + "/desktop/BOOTX64.EFI",
 		"build/BOOTX64.EFI",
 		WORK_BOOT_DIR + "/BOOTX64.EFI",
 		"build/boot/main/BOOTX64.EFI",
 	}
+
 	for c in candidates {
 		if is_regular_file(c) do return c
 	}
+
 	return ""
 }
 
 @(private = "file")
 resolve_default_boot_image :: proc() -> string {
-	candidates := [5]string{
+	candidates := [5]string {
 		WORK_MACHINE_DIR + "/desktop/boot_desktop.image",
 		WORK_MACHINE_DIR + "/desktop/boot.image",
 		"build/boot_desktop.image",
 		"build/boot.image",
 		WORK_BOOT_RUN_DIR + "/boot_signed.image",
 	}
+
 	for c in candidates {
 		if is_regular_file(c) do return c
 	}
+
 	return ""
 }
 
@@ -681,11 +714,11 @@ cmd_install :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_FAILURE
 	}
 
-	cfg := Install_Config{
-		out_path          = opts.out_path,
-		size_mib          = opts.size_mib,
-		efi_path          = efi_path,
-		boot_image_path   = boot_path,
+	cfg := Install_Config {
+		out_path        = opts.out_path,
+		size_mib        = opts.size_mib,
+		efi_path        = efi_path,
+		boot_image_path = boot_path,
 		linux_rootfs_path = opts.linux_rootfs_path,
 		yes_wipe_device   = opts.yes_wipe_device,
 		update_esp        = opts.update_esp,
@@ -718,11 +751,12 @@ cmd_install :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		res.layout.partition_count,
 		format_duration_ms(arena, elapsed),
 	)
-	for i in 0 ..< res.layout.partition_count {
-		p := res.layout.partitions[i]
+
+	for i in 0..<res.layout.partition_count {
+		p       := res.layout.partitions[i]
 		sectors := p.last_lba - p.first_lba + 1
-		mib := sectors / INSTALL_SECTORS_PER_MIB
-		label := "MODUS_ESP (FAT32)"
+		mib     := sectors / INSTALL_SECTORS_PER_MIB
+		label   := "MODUS_ESP (FAT32)"
 		if i == 1 do label = "MODUS_STORE (zero-init)"
 		if i == 2 do label = "MODUS_LINUX (ext4)"
 		out_fmt(
@@ -735,6 +769,7 @@ cmd_install :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			mib,
 		)
 	}
+
 	out_fmt(
 		arena,
 		"  ESP files: EFI/BOOT/BOOTX64.EFI ({} B), boot.image + boot_a.image + boot_b.image ({} B each), boot_slot.txt (A)\n",

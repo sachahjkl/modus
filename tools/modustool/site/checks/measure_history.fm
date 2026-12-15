@@ -107,11 +107,11 @@ measure_history_file_path :: proc(number: Release_Number) -> string {
 // measure_history_file_release gives the release that a file of the history names.
 measure_history_file_release :: proc(name: string) -> (number: Release_Number, ok: bool) {
 	if !rt.str_has_suffix(name, MEASURE_HISTORY_FILE_EXTENSION) {
-		return Release_Number{}, false
+		return Release_Number {}, false
 	}
 	stem := name[:len(name) - len(MEASURE_HISTORY_FILE_EXTENSION)]
 	parsed := release_number_parse(stem) or {
-		return Release_Number{}, false
+		return Release_Number {}, false
 	}
 	return parsed, release_number_text(parsed) == stem
 }
@@ -130,9 +130,10 @@ measure_history_newest_before :: proc(releases: []Measure_History_Release, numbe
 		}
 		if !found || release_number_less(newest.release, candidate.release) {
 			newest = candidate
-			found = true
+			found  = true
 		}
 	}
+
 	return newest, found
 }
 
@@ -140,12 +141,12 @@ measure_history_newest_before :: proc(releases: []Measure_History_Release, numbe
 measure_history_copy_decide :: proc(record_text: string, earlier: []Measure_History_Release, number: Release_Number) -> (decision: Measure_History_Copy_Decision, same_run_release: Release_Number, problem: string) {
 	record, parse_problem := measure_record_parse(record_text)
 	if parse_problem != "" {
-		return .Refused, Release_Number{}, parse_problem
+		return .Refused, Release_Number {}, parse_problem
 	}
 	if newest, found := measure_history_newest_before(earlier, number); found && measure_history_same_run(newest.record, record) {
 		return .Same_Run, newest.release, ""
 	}
-	return .Write, Release_Number{}, ""
+	return .Write, Release_Number {}, ""
 }
 
 @(private = "file")
@@ -162,6 +163,7 @@ measure_history_read :: proc(folder: string) -> (releases: []Measure_History_Rel
 		return nil, foundation.join(folder, ": cannot list the folder")
 	}
 	found := rt.arr_make(Measure_History_Release)
+
 	for entry in entries {
 		number, name_ok := measure_history_file_release(entry.name)
 		if !name_ok || entry.is_dir {
@@ -175,8 +177,9 @@ measure_history_read :: proc(folder: string) -> (releases: []Measure_History_Rel
 		if parse_problem != "" {
 			return nil, foundation.join(p, ": ", parse_problem)
 		}
-		rt.arr_push(&found, Measure_History_Release{release = number, path = p, text = data, record = record})
+		rt.arr_push(&found, Measure_History_Release {release = number, path = p, text = data, record = record})
 	}
+
 	result := rt.arr_slice(&found)
 	if len(result) > 1 {
 		sort.in_place_merge_sort(result, measure_history_release_less)
@@ -190,9 +193,10 @@ measure_history_value :: proc(series: Measure_History_Series, line: string) -> (
 	if place < 0 || series.before == "" {
 		return "", 0, false
 	}
-	rest := line[place + len(series.before):]
-	length := 0
+	rest      := line[place + len(series.before):]
+	length    := 0
 	has_point := false
+
 	for length < len(rest) {
 		character := rest[length]
 		if character >= '0' && character <= '9' {
@@ -201,11 +205,12 @@ measure_history_value :: proc(series: Measure_History_Series, line: string) -> (
 		}
 		if character == '.' && !has_point && length > 0 && length + 1 < len(rest) && rest[length + 1] >= '0' && rest[length + 1] <= '9' {
 			has_point = true
-			length += 1
+			length   += 1
 			continue
 		}
 		break
 	}
+
 	if length == 0 || !rt.str_has_prefix(rest[length:], series.after) {
 		return "", 0, false
 	}
@@ -218,6 +223,7 @@ measure_history_value :: proc(series: Measure_History_Series, line: string) -> (
 // measure_history_points gives one place for each release of the history.
 measure_history_points :: proc(series: Measure_History_Series, releases: []Measure_History_Release) -> (points: []Measure_History_Point, present_count: int) {
 	points = rt.alloc_slice(Measure_History_Point, len(releases))
+
 	for history_release, index in releases {
 		point := Measure_History_Point {
 			release = release_number_text(history_release.release),
@@ -226,24 +232,27 @@ measure_history_points :: proc(series: Measure_History_Series, releases: []Measu
 			host    = history_release.record.host,
 			missing = "the record has no line of this measure",
 		}
+
 		for number in history_release.record.numbers {
 			if number.sentence != series.sentence || !number.found {
 				continue
 			}
 			text, value, ok := measure_history_value(series, number.line)
 			if ok {
-				point.present = true
-				point.value = value
+				point.present    = true
+				point.value      = value
 				point.value_text = text
-				point.missing = ""
-				present_count += 1
+				point.missing    = ""
+				present_count   += 1
 			} else {
 				point.missing = "the line has no number in the words of this chart"
 			}
 			break
 		}
+
 		points[index] = point
 	}
+
 	return points, present_count
 }
 
@@ -285,11 +294,13 @@ measure_history_chart_svg :: proc(points: []Measure_History_Point, label: string
 	bottom :: MEASURE_HISTORY_CHART_HEIGHT - MEASURE_HISTORY_CHART_MARGIN
 	half :: MEASURE_HISTORY_POINT_SIZE / 2
 	most := 0.0
+
 	for point in points {
 		if point.present && point.value > most {
 			most = point.value
 		}
 	}
+
 	rt.sb_write(&b, "<svg class=\"measure-history-chart\" viewBox=\"0 0 ")
 	rt.sb_write_int(&b, MEASURE_HISTORY_CHART_WIDTH)
 	rt.sb_write_byte(&b, ' ')
@@ -313,6 +324,7 @@ measure_history_chart_svg :: proc(points: []Measure_History_Point, label: string
 	rt.sb_write(&b, "\"/>\n")
 
 	line_places := rt.arr_make(string)
+
 	for point, index in points {
 		if !point.present {
 			measure_history_line_write(&b, &line_places)
@@ -320,7 +332,9 @@ measure_history_chart_svg :: proc(points: []Measure_History_Point, label: string
 		}
 		rt.arr_push(&line_places, foundation.join(rt.fmt_int(measure_history_point_x(index, len(points))), ",", rt.fmt_int(measure_history_point_y(point.value, most))))
 	}
+
 	measure_history_line_write(&b, &line_places)
+
 	for point, index in points {
 		if !point.present {
 			continue
@@ -339,6 +353,7 @@ measure_history_chart_svg :: proc(points: []Measure_History_Point, label: string
 		foundation.html_escape(&b, point.value_text)
 		rt.sb_write(&b, "</title></rect>\n")
 	}
+
 	rt.sb_write(&b, "</svg>\n")
 	return rt.sb_str(&b)
 }
@@ -349,7 +364,8 @@ SITE_MEASURE_HISTORY_RULES :: "\n/* The charts of the measure history: a line an
 @(private = "file")
 sb_write_quoted :: proc(b: ^strings.Builder, text: string) {
 	rt.sb_write_byte(b, '"')
-	for i in 0 ..< len(text) {
+
+	for i in 0..<len(text) {
 		c := text[i]
 		switch c {
 		case '"':
@@ -366,6 +382,7 @@ sb_write_quoted :: proc(b: ^strings.Builder, text: string) {
 			rt.sb_write_byte(b, c)
 		}
 	}
+
 	rt.sb_write_byte(b, '"')
 }
 
@@ -374,7 +391,8 @@ record_text :: proc(file: []u8, described: module.Record, record: []u8) -> strin
 	builder := rt.sb_make()
 	rt.sb_write(&builder, module.string_at(file, described.name_offset, described.name_count))
 	rt.sb_write_byte(&builder, '{')
-	for number in 0 ..< int(described.field_count) {
+
+	for number in 0..<int(described.field_count) {
 		item, _ := module.field(file, described, u32(number))
 		if number > 0 {
 			rt.sb_write(&builder, ", ")
@@ -388,6 +406,7 @@ record_text :: proc(file: []u8, described: module.Record, record: []u8) -> strin
 			rt.sb_write(&builder, value)
 		}
 	}
+
 	rt.sb_write_byte(&builder, '}')
 	return rt.sb_str(&builder)
 }
@@ -396,20 +415,20 @@ record_text :: proc(file: []u8, described: module.Record, record: []u8) -> strin
 measure_history_release_example :: proc(release: Release_Number, time_text, commit, locks_line: string) -> Measure_History_Release {
 	numbers := rt.alloc_slice(Measure_Record_Number, 1)
 	if locks_line != "" {
-		numbers[0] = Measure_Record_Number{sentence = measure_history_series[0].sentence, found = true, log = TEST_OUTPUT_MEASURE, line_number = 99, matching_lines = 1, machine = "The machine of `modustool measure`", line = locks_line}
+		numbers[0] = Measure_Record_Number {sentence = measure_history_series[0].sentence, found = true, log = TEST_OUTPUT_MEASURE, line_number = 99, matching_lines = 1, machine = "The machine of `modustool measure`", line = locks_line}
 	} else {
-		numbers[0] = Measure_Record_Number{sentence = measure_history_series[0].sentence, absent = "build/test_output_measure.txt: no file"}
+		numbers[0] = Measure_Record_Number {sentence = measure_history_series[0].sentence, absent = "build/test_output_measure.txt: no file"}
 	}
 	record := Measure_Record {
-		time          = time_text,
-		release       = "0.91.0",
-		commit        = commit,
-		tree          = .Clean,
-		host          = "AMD Ryzen 7 5800X 8-Core Processor, 16 logical processors; QEMU with KVM",
+		time    = time_text,
+		release = "0.91.0",
+		commit  = commit,
+		tree    = .Clean,
+		host    = "AMD Ryzen 7 5800X 8-Core Processor, 16 logical processors; QEMU with KVM",
 		checks_passed = 1858,
 		numbers       = numbers,
 	}
-	return Measure_History_Release{release = release, path = measure_history_file_path(release), text = measure_record_format(record), record = record}
+	return Measure_History_Release {release = release, path = measure_history_file_path(release), text = measure_record_format(record), record = record}
 }
 
 // measure_history_locks_line_example gives a line of the lock measure.

@@ -8,14 +8,14 @@ _ft :: #import "std:testing"
 
 @(private = "file")
 bytes_of :: proc(text: string) -> []u8 {
-	return transmute([]u8)text
+	return transmute([]u8) text
 }
 
 // Each text here is valid: the first and the last character of each
 // length, the first character after the controls, and a text of several.
 @(test)
 valid_texts_pass :: proc(t: ^testing.T) {
-	texts := string .[
+	texts := string.[
 		"",
 		" ",
 		"~",
@@ -32,6 +32,7 @@ valid_texts_pass :: proc(t: ^testing.T) {
 		"\U0010ffff", // F4 8F BF BF: the last code point.
 		"éèçàù € 中",
 	]
+
 	for text in texts {
 		testing.expect(t, text_valid(bytes_of(text)), "the text %q must be valid")
 	}
@@ -46,7 +47,7 @@ hostile_texts_are_refused_at_their_first_invalid_sequence :: proc(t: ^testing.T)
 		text:  string,
 		place: int,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"\xc0\xaf", 0}, // An overlong "/".
 		{"\xc1\xbf", 0},
 		{"ab\xe0\x80\xaf", 2},
@@ -78,6 +79,7 @@ hostile_texts_are_refused_at_their_first_invalid_sequence :: proc(t: ^testing.T)
 		{"\xc2\x85", 0}, // U+0085, the next line of C1.
 		{"café\xc2\x9b", 5}, // U+009B, the CSI of C1.
 	]
+
 	for one in cases {
 		place, found := invalid_sequence_find(bytes_of(one.text))
 		testing.expect(t, found && place == one.place, "the text %q must have its invalid sequence at %d, not %d (found %v)")
@@ -132,7 +134,8 @@ a_cut_ends_after_a_whole_character :: proc(t: ^testing.T) {
 	testing.expect_value(t, complete_characters(bytes_of("\x80\x80\x80\x80")), 4)
 	// Each cut of a valid text is a valid text.
 	text := bytes_of("été €\U0001d11e!")
-	for limit in 0 ..= len(text) {
+
+	for limit in 0..=len(text) {
 		testing.expect(t, text_valid(text[:complete_characters(text[:limit])]), "the cut at %d must be valid")
 	}
 }
@@ -166,16 +169,20 @@ characters_are_counted :: proc(t: ^testing.T) {
 @(test)
 encode_is_the_reverse_of_decode :: proc(t: ^testing.T) {
 	buffer: [CHARACTER_BYTES_LIMIT]u8
-	for character in ([]rune{' ', 0xE9, 0xA0, 0x7FF, 0x800, 0xD7FF, 0xE000, 0xFFFD, 0x10000, 0x1D11E, 0x10FFFF}) {
+
+	for character in ([]rune { ' ', 0xE9, 0xA0, 0x7FF, 0x800, 0xD7FF, 0xE000, 0xFFFD, 0x10000, 0x1D11E, 0x10FFFF }) {
 		length := character_encode(character, buffer[:])
 		decoded, decoded_length, valid := character_decode(buffer[:length], 0)
 		testing.expect(t, length > 0 && decoded == character && decoded_length == length && valid, "the character %x must round trip")
 	}
+
 	testing.expect_value(t, character_encode(0xE9, buffer[:]), 2)
 	testing.expect_value(t, string(buffer[:2]), "é")
-	for refused in ([]rune{0, 0x0A, 0x1F, 0x7F, 0x80, 0x9F, 0xD800, 0xDFFF, 0x110000, -1}) {
+
+	for refused in ([]rune { 0, 0x0A, 0x1F, 0x7F, 0x80, 0x9F, 0xD800, 0xDFFF, 0x110000, -1 }) {
 		testing.expect(t, character_encode(refused, buffer[:]) == 0, "the code point %x must be refused")
 	}
+
 	testing.expect_value(t, character_encode(0x20AC, buffer[:2]), 0)
 }
 
@@ -187,20 +194,23 @@ encode_is_the_reverse_of_decode :: proc(t: ^testing.T) {
 @(test)
 a_display_text_with_a_hidden_character_or_no_visible_one_is_refused :: proc(t: ^testing.T) {
 	hidden := rune.[0x200B, 0x200F, 0x202A, 0x202E, 0x2066, 0x2069, 0x2028, 0x2029, 0xFEFF]
+
 	for character in hidden {
 		text: [16]u8
-		text[0] = '1'
-		length := 1 + character_encode(character, text[1:])
+		text[0]      = '1'
+		length      := 1 + character_encode(character, text[1:])
 		text[length] = '5'
 		testing.expect(t, !display_text_valid(text[:length + 1]), "U+%X in the middle is taken")
 		testing.expect(t, !display_text_valid(text[1:length]), "U+%X alone is taken")
 		testing.expect(t, character_hidden(character), "U+%X is not hidden")
 	}
-	for refused in ([]string{"", " ", "   ", "\u00a0", "\u2000\u200a", "\u3000", "\u202f \u205f", "\u1680", "1.\xff", "1\n5"}) {
-		testing.expect(t, !display_text_valid(transmute([]u8)refused), "%q is taken")
+
+	for refused in ([]string { "", " ", "   ", "\u00a0", "\u2000\u200a", "\u3000", "\u202f \u205f", "\u1680", "1.\xff", "1\n5" }) {
+		testing.expect(t, !display_text_valid(transmute([]u8) refused), "%q is taken")
 	}
-	for taken in ([]string{"1.75", "RGB", "a b", " US ", "А", "été", "\u200a1", "‐", "‧", "\u202f1", "⁥", "⁪", "﻾", "＀"}) {
-		testing.expect(t, display_text_valid(transmute([]u8)taken), "%q is refused")
+
+	for taken in ([]string { "1.75", "RGB", "a b", " US ", "А", "été", "\u200a1", "‐", "‧", "\u202f1", "⁥", "⁪", "﻾", "＀" }) {
+		testing.expect(t, display_text_valid(transmute([]u8) taken), "%q is refused")
 	}
 }
 

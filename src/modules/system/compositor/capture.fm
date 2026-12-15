@@ -44,11 +44,11 @@ REMOTE_KEY_CODE_LIMIT :: display.KEY_EXTENDED | 0xFF
 #assert(bar.VIEWER_CAPACITY == display.CAPTURE_VIEWER_CAPACITY)
 
 Capture_Face :: struct {
-	client:       int, // The client that holds the face, or -1.
-	memory:       system.Handle,
-	mapped:       rawptr,
-	header:       ^display.Capture_Header,
-	pictures:     [display.PICTURE_COUNT]graphics.Canvas,
+	client:   int, // The client that holds the face, or -1.
+	memory:   system.Handle,
+	mapped:   rawptr,
+	header:   ^display.Capture_Header,
+	pictures: [display.PICTURE_COUNT]graphics.Canvas,
 	// Where each picture differs from the frame: the rectangles that its
 	// next copy writes.
 	debts:        [display.PICTURE_COUNT]interface.Damage,
@@ -57,23 +57,23 @@ Capture_Face :: struct {
 	last_written: int,
 	serial:       u64,
 	// The viewers that the service named, for the mark of the bar.
-	viewer_count:            int,
-	viewer_input:            u64, // Bit n: viewer n has the input.
-	viewer_keys:             [display.CAPTURE_VIEWER_CAPACITY]u64,
+	viewer_count: int,
+	viewer_input: u64, // Bit n: viewer n has the input.
+	viewer_keys:  [display.CAPTURE_VIEWER_CAPACITY]u64,
 	// Protocol v2 per-viewer warp notifications and input echo counts.
 	pointer_warped_mask:     u32,
 	viewer_input_generation: [display.CAPTURE_VIEWER_CAPACITY]u64,
 	viewer_input_echo:       [display.CAPTURE_VIEWER_CAPACITY]u64,
 	// The counts of the log.
-	records:          u64, // The records Capture_Frame.
-	refused:          u64, // Commands of the two faces that this service refused.
-	remote_keys:      u64,
-	remote_pointers:  u64,
+	records:         u64, // The records Capture_Frame.
+	refused:         u64, // Commands of the two faces that this service refused.
+	remote_keys:     u64,
+	remote_pointers: u64,
 }
 
-capture := Capture_Face{client = -1, held = -1, last_written = 1}
+capture := Capture_Face {client = -1, held = -1, last_written = 1}
 capture_sessions: capture_session.Capture_Session_Table
-capture_viewer_popover := bar.Viewer_Popover{hovered_index = -1}
+capture_viewer_popover := bar.Viewer_Popover {hovered_index = -1}
 // Rendered place of the viewer mark in the bar, updated when capture_mark_records draws it.
 capture_mark_x, capture_mark_y, capture_mark_width, capture_mark_height: int
 capture_mark_drawn: bool
@@ -93,7 +93,8 @@ capture_layer_included :: proc "contextless" (level: wmp.Layer_Level) -> bool {
 // capture face. Invoked when the principal clicks the red `SHARING · Stop` pill.
 capture_sessions_revoke_all :: proc "contextless" () -> int {
 	revoked := 0
-	for i in 0 ..< capture_session.MAX_CAPTURE_SESSIONS {
+
+	for i in 0..<capture_session.MAX_CAPTURE_SESSIONS {
 		s := &capture_sessions.sessions[i]
 		if s.state == .Pending_Consent || s.state == .Active {
 			if capture_session.capture_revoke(&capture_sessions, s.id) {
@@ -101,6 +102,7 @@ capture_sessions_revoke_all :: proc "contextless" () -> int {
 			}
 		}
 	}
+
 	if capture.client >= 0 {
 		capture_end("principal stopped sharing")
 	} else if revoked > 0 {
@@ -137,13 +139,13 @@ capture_note_machine_pointer_move :: proc "contextless" () {
 // viewer slot once its Remote_Key or Remote_Pointer record is applied.
 @(private = "file")
 capture_record_viewer_input :: proc "contextless" (record: ring.Record) -> (viewer_slot: u64) {
-	viewer_slot = record.values[4]
+	viewer_slot   = record.values[4]
 	input_serial := record.values[5]
-	generation := record.values[6]
+	generation   := record.values[6]
 	if viewer_slot < display.CAPTURE_VIEWER_CAPACITY && generation != 0 {
 		if capture.viewer_input_generation[viewer_slot] != generation || input_serial >= capture.viewer_input_echo[viewer_slot] {
 			capture.viewer_input_generation[viewer_slot] = generation
-			capture.viewer_input_echo[viewer_slot] = input_serial
+			capture.viewer_input_echo[viewer_slot]       = input_serial
 		}
 	}
 	return viewer_slot
@@ -154,7 +156,7 @@ capture_record_viewer_input :: proc "contextless" (record: ring.Record) -> (view
 @(private = "file")
 capture_refuse :: proc "contextless" (client: ^Client, why: string) {
 	if capture.refused == 0 {
-		system.log_fact(.Warning, Capture_Command_Refused{capture_refusal = value_kinds.text_field(why, CAPTURE_REFUSAL_FIELD_BYTES)})
+		system.log_fact(.Warning, Capture_Command_Refused {capture_refusal = value_kinds.text_field(why, CAPTURE_REFUSAL_FIELD_BYTES)})
 	}
 	capture.refused += 1
 }
@@ -219,6 +221,7 @@ capture_command :: proc "contextless" (index: int, command: display.Command, rec
 		}
 		capture.viewer_count = count
 		capture.viewer_input = input
+
 		for &key, place in capture.viewer_keys {
 			switch {
 			case place >= count:
@@ -227,12 +230,13 @@ capture_command :: proc "contextless" (index: int, command: display.Command, rec
 				key = record.values[3 + place - first]
 			}
 		}
+
 		// The mark and its list change once, with the last part: a part
 		// before it names the keys of its viewers only.
 		if !last {
 			return
 		}
-		was_open := capture_viewer_popover.open
+		was_open  := capture_viewer_popover.open
 		old_count := capture_viewer_popover.count
 		if bar.viewer_popover_sync(&capture_viewer_popover, true, capture.viewer_count, capture.viewer_keys[:], capture.viewer_input) && (was_open || capture_viewer_popover.open) {
 			damage_capture_popover(max(old_count, capture_viewer_popover.count))
@@ -247,7 +251,7 @@ capture_command :: proc "contextless" (index: int, command: display.Command, rec
 		}
 		capture.remote_keys += 1
 		if capture.remote_keys == 1 {
-			system.log_fact(.Info, First_Viewer_Key{})
+			system.log_fact(.Info, First_Viewer_Key {})
 		}
 		_ = capture_record_viewer_input(record)
 		character := display.key_character_of(character_word)
@@ -303,7 +307,7 @@ capture_command :: proc "contextless" (index: int, command: display.Command, rec
 		if !wide_grant_viewer_input_checked(surface, target_window) {
 			return
 		}
-		if !wide_grant_input_allowed(target_window, buttons != 0 ? wide_grants.Input_Act.Press : wide_grants.Input_Act.Move) {
+		if !wide_grant_input_allowed(target_window, buttons != 0 ?wide_grants.Input_Act.Press: wide_grants.Input_Act.Move) {
 			return
 		}
 		wheel := int(clamp(i64(record.values[3]), -key_path.WHEEL_NOTCHES_LIMIT, key_path.WHEEL_NOTCHES_LIMIT))
@@ -315,7 +319,7 @@ capture_command :: proc "contextless" (index: int, command: display.Command, rec
 			// Other viewers saw a move they did not initiate; the sender
 			// knows its own move.
 			all_viewers := (u32(1) << display.CAPTURE_VIEWER_CAPACITY) - 1
-			sender_bit := viewer_slot < display.CAPTURE_VIEWER_CAPACITY ? (u32(1) << u32(viewer_slot)) : 0
+			sender_bit  := viewer_slot < display.CAPTURE_VIEWER_CAPACITY ? (u32(1) << u32(viewer_slot)): 0
 			capture.pointer_warped_mask |= all_viewers &~ sender_bit
 		}
 	}
@@ -341,7 +345,7 @@ capture_open :: proc "contextless" (index: int, record: ring.Record) {
 	defer system.close(budget)
 	width, height := record.values[1], record.values[2]
 	budget_pages: u64
-	if kind == .Budget && rights & {.Spend, .Read} == {.Spend, .Read} {
+	if kind == .Budget && rights & { .Spend, .Read } == { .Spend, .Read } {
 		if amounts, status := system.budget_read(budget); status == .Succeeded {
 			budget_pages = amounts.pages
 		}
@@ -385,20 +389,24 @@ capture_open :: proc "contextless" (index: int, record: ring.Record) {
 		// the bar.
 		capture.memory, capture.mapped, capture.held, capture.last_written = memory, address, -1, 1
 		capture.header = (^display.Capture_Header)(address)
-		pixels := ([^]graphics.Color)(rawptr(uintptr(address) + display.CAPTURE_HEADER_PAGES * system.PAGE_SIZE))
+		pixels        := ([^]graphics.Color)(rawptr(uintptr(address) + display.CAPTURE_HEADER_PAGES * system.PAGE_SIZE))
+
 		for &picture, place in capture.pictures {
 			picture = {pixels = pixels[place * screen.width * screen.height:], width = screen.width, height = screen.height, stride = screen.width}
 		}
+
 		// Each pixel of each picture is owed, and the first record has the
 		// whole screen.
-		whole := interface.Rectangle{0, 0, screen.width, screen.height}
+		whole := interface.Rectangle {0, 0, screen.width, screen.height}
+
 		for &debt in capture.debts {
 			interface.damage_add(&debt, whole)
 		}
+
 		interface.damage_add(&capture.changed, whole)
 		send(client, .Capture_Opened, {0 = u64(given)})
 		// The mark of the bar, and a frame that writes the first picture.
-		caller_id := client.window_serial != 0 ? client.window_serial : u64(index + 1)
+		caller_id := client.window_serial != 0 ?client.window_serial: u64(index + 1)
 		if !reopen {
 			if sid, req_ok := capture_session.capture_request(&capture_sessions, caller_id, .Output, 0, false); req_ok {
 				_ = capture_session.capture_approve(&capture_sessions, sid)
@@ -407,7 +415,7 @@ capture_open :: proc "contextless" (index: int, record: ring.Record) {
 		damage_bar()
 		// The client of a capture face has no window, so it has no title:
 		// the root service allows one process, and the line names none.
-		system.log_fact(.Info, Capture_Face_Opened{width = u64(screen.width), height = u64(screen.height)})
+		system.log_fact(.Info, Capture_Face_Opened {width = u64(screen.width), height = u64(screen.height)})
 		screen_of_memory_face_confirmed() // screen_of_memory.odin
 		return
 	}
@@ -431,8 +439,8 @@ capture_pictures_leave :: proc "contextless" () {
 	}
 	capture.memory, capture.mapped, capture.header = 0, nil, nil
 	capture.pictures = {}
-	capture.debts = {}
-	capture.changed = {}
+	capture.debts    = {}
+	capture.changed  = {}
 	capture.held, capture.last_written = -1, 1
 }
 
@@ -448,15 +456,15 @@ capture_end :: proc "contextless" (why: string) {
 	if capture.memory != 0 {
 		system.close(capture.memory)
 	}
-	system.log_fact(.Info, Capture_Face_Ended{pictures = capture.records, viewer_keys = capture.remote_keys, viewer_pointer_records = capture.remote_pointers, refused = capture.refused, capture_end = value_kinds.text_field(why, CAPTURE_END_FIELD_BYTES)})
-	was_open := capture_viewer_popover.open
+	system.log_fact(.Info, Capture_Face_Ended {pictures = capture.records, viewer_keys = capture.remote_keys, viewer_pointer_records = capture.remote_pointers, refused = capture.refused, capture_end = value_kinds.text_field(why, CAPTURE_END_FIELD_BYTES)})
+	was_open  := capture_viewer_popover.open
 	old_count := capture_viewer_popover.count
 	_ = bar.viewer_popover_sync(&capture_viewer_popover, false, 0, nil, 0)
 	capture_mark_drawn = false
-	ended_client := capture.client
+	ended_client      := capture.client
 	capture = {client = -1, held = -1, last_written = 1}
 	if ended_client >= 0 && ended_client < CLIENT_CAPACITY {
-		caller_id := clients[ended_client].window_serial != 0 ? clients[ended_client].window_serial : u64(ended_client + 1)
+		caller_id := clients[ended_client].window_serial != 0 ?clients[ended_client].window_serial: u64(ended_client + 1)
 		_ = capture_session.capture_revoke_all_for_caller(&capture_sessions, caller_id)
 	}
 	if was_open {
@@ -487,6 +495,7 @@ capture_before_frame :: proc "contextless" () {
 		return
 	}
 	debt := &capture.debts[1 - capture.last_written]
+
 	for rectangle in debt.rectangles[:debt.count] {
 		if rectangle.left < pointer_drawn.right && pointer_drawn.left < rectangle.right && rectangle.top < pointer_drawn.bottom && pointer_drawn.top < rectangle.bottom {
 			damage_rectangle_add(pointer_drawn.left, pointer_drawn.top, pointer_drawn.right - pointer_drawn.left, pointer_drawn.bottom - pointer_drawn.top)
@@ -505,33 +514,38 @@ capture_after_draw :: proc "contextless" (areas: []Rectangle) {
 	if capture.client < 0 || capture.mapped == nil {
 		return
 	}
+
 	for area in areas {
-		rectangle := interface.Rectangle{area.left, area.top, area.right, area.bottom}
+		rectangle := interface.Rectangle {area.left, area.top, area.right, area.bottom}
 		interface.damage_add(&capture.changed, rectangle)
+
 		for &debt in capture.debts {
 			interface.damage_add(&debt, rectangle)
 		}
 	}
+
 	if capture.held >= 0 || capture.changed.count == 0 {
 		return
 	}
 	written := 1 - capture.last_written
-	debt := &capture.debts[written]
+	debt    := &capture.debts[written]
 	// Collect outer rectangles of windows excluded from capture (every
 	// surface of `unlock`) and any layer surface disallowed by
 	// capture_session.capture_layer_allowed (.Overlay) so no pixel of them
 	// enters Screen_View or remote_display frames.
 	excluded: [CLIENT_CAPACITY + layer_layout.MAX_LAYER_SURFACES]capture_filter.Rect
 	excluded_count := 0
+
 	for &client in clients {
 		if client.ring_memory == 0 || !client.created || !window_shown(&client) || !client.exclude_from_capture {
 			continue
 		}
-		outer_w, outer_h := window_outer_size(&client)
+		outer_w, outer_h        := window_outer_size(&client)
 		excluded[excluded_count] = {x = client.x, y = client.y, width = outer_w, height = outer_h}
 		excluded_count += 1
 	}
-	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+
+	for i in 0..<layer_layout.MAX_LAYER_SURFACES {
 		s := &layer_surfaces[i]
 		if !s.entry.active || !s.entry.mapped {
 			continue
@@ -540,17 +554,19 @@ capture_after_draw :: proc "contextless" (areas: []Rectangle) {
 			continue
 		}
 		box := screen_rectangle_of(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height))
-		w := box.right - box.left
-		h := box.bottom - box.top
+		w   := box.right - box.left
+		h   := box.bottom - box.top
 		if w > 0 && h > 0 && excluded_count < len(excluded) {
 			excluded[excluded_count] = {x = box.left, y = box.top, width = w, height = h}
 			excluded_count += 1
 		}
 	}
-	picture := capture.pictures[written]
+
+	picture       := capture.pictures[written]
 	picture_total := picture.height * picture.stride
+
 	for rectangle in debt.rectangles[:debt.count] {
-		left, top := max(rectangle.left, 0), max(rectangle.top, 0)
+		left, top     := max(rectangle.left, 0), max(rectangle.top, 0)
 		right, bottom := min(rectangle.right, screen.width), min(rectangle.bottom, screen.height)
 		if right <= left || bottom <= top {
 			continue
@@ -568,44 +584,47 @@ capture_after_draw :: proc "contextless" (areas: []Rectangle) {
 			)
 		}
 	}
+
 	debt^ = {}
 	capture.serial += 1
-	header := &capture.header.pictures[written]
-	header.serial = capture.serial
-	header.count = u64(capture.changed.count)
+	header         := &capture.header.pictures[written]
+	header.serial   = capture.serial
+	header.count    = u64(capture.changed.count)
+
 	for rectangle, place in capture.changed.rectangles[:capture.changed.count] {
 		header.rectangles[place] = {u32(max(rectangle.left, 0)), u32(max(rectangle.top, 0)), u32(clamp(rectangle.right, 0, screen.width)), u32(clamp(rectangle.bottom, 0, screen.height))}
 	}
+
 	pointer_screen_x, pointer_screen_y := pointer_screen_place()
-	header.pointer_x, header.pointer_y = u32(clamp(pointer_screen_x, 0, screen.width - 1)), u32(clamp(pointer_screen_y, 0, screen.height - 1))
+	header.pointer_x, header.pointer_y  = u32(clamp(pointer_screen_x, 0, screen.width - 1)), u32(clamp(pointer_screen_y, 0, screen.height - 1))
 	header.pointer_left, header.pointer_top, header.pointer_right, header.pointer_bottom = 0, 0, 0, 0
 	if pointer_drawn_valid {
-		left, top := clamp(pointer_drawn.left, 0, screen.width), clamp(pointer_drawn.top, 0, screen.height)
+		left, top     := clamp(pointer_drawn.left, 0, screen.width), clamp(pointer_drawn.top, 0, screen.height)
 		right, bottom := clamp(pointer_drawn.right, 0, screen.width), clamp(pointer_drawn.bottom, 0, screen.height)
 		if left < right && top < bottom {
 			header.pointer_left, header.pointer_top, header.pointer_right, header.pointer_bottom = u32(left), u32(top), u32(right), u32(bottom)
 		}
 	}
 	header.pointer_shape = u32(pointer_shape)
-	header.pointer_form = u32(pointer_form)
+	header.pointer_form  = u32(pointer_form)
 	if pointer_theme != nil && pointer_chosen.picture.width >= 24 && pointer_chosen.picture.width <= 48 {
-		header.pointer_size = pointer_chosen.picture.width
+		header.pointer_size       = pointer_chosen.picture.width
 		header.pointer_hot_spot_x = min(pointer_chosen.picture.hot_spot_x, header.pointer_size - 1)
 		header.pointer_hot_spot_y = min(pointer_chosen.picture.hot_spot_y, header.pointer_size - 1)
 	} else {
-		header.pointer_size = 24
+		header.pointer_size       = 24
 		header.pointer_hot_spot_x = 0
 		header.pointer_hot_spot_y = 0
 	}
-	header.pointer_warped_mask = capture.pointer_warped_mask
-	capture.pointer_warped_mask = 0
+	header.pointer_warped_mask     = capture.pointer_warped_mask
+	capture.pointer_warped_mask    = 0
 	header.viewer_input_generation = capture.viewer_input_generation
-	header.viewer_input_echo = capture.viewer_input_echo
+	header.viewer_input_echo       = capture.viewer_input_echo
 	send(&clients[capture.client], .Capture_Frame, {0 = u64(written), 1 = header.count, 2 = header.serial})
-	capture.changed = {}
-	capture.held = written
+	capture.changed      = {}
+	capture.held         = written
 	capture.last_written = written
-	capture.records += 1
+	capture.records     += 1
 }
 
 // capture_mark_records appends the mark of a viewer to the bar while the
@@ -621,21 +640,24 @@ capture_mark_records :: proc "contextless" (table: ^interface.Draw_Table, end: i
 	}
 	room := bar.tray_room(bar_layout, end, bar.TRAY_PLATE_KEEP)
 	full: [96]u8
-	full_writer := system.Writer{buffer = full[:]}
-	system.write_part(&full_writer, capture.viewer_count > 1 ? "viewers: " : "viewer")
-	for place in 0 ..< capture.viewer_count {
-		system.write_part(&full_writer, place == 0 ? (capture.viewer_count > 1 ? "" : ": ") : ", ")
-		head := transmute([8]u8)capture.viewer_keys[place]
+	full_writer := system.Writer {buffer = full[:]}
+	system.write_part(&full_writer, capture.viewer_count > 1 ?"viewers: ": "viewer")
+
+	for place in 0..<capture.viewer_count {
+		system.write_part(&full_writer, place == 0 ? (capture.viewer_count > 1 ?"": ": "): ", ")
+		head := transmute([8]u8) capture.viewer_keys[place]
 		system.write_hex(&full_writer, u64(head[0]) << 24 | u64(head[1]) << 16 | u64(head[2]) << 8 | u64(head[3]), 8)
 		if capture.viewer_input >> u64(place) & 1 != 0 {
 			system.write_part(&full_writer, " input")
 		}
 	}
+
 	count: [24]u8
-	count_writer := system.Writer{buffer = count[:]}
+	count_writer := system.Writer {buffer = count[:]}
 	system.write_part(&count_writer, "viewers: ")
 	system.write_unsigned(&count_writer, u64(capture.viewer_count))
-	candidates := [2]string{system.written(&full_writer), system.written(&count_writer)}
+	candidates := [2]string {system.written(&full_writer), system.written(&count_writer)}
+
 	for text in candidates {
 		width := interface.text_measured_width(table, interface.FONT_INTERFACE, text) + 2 * bar.PADDING
 		if width > room {
@@ -648,9 +670,10 @@ capture_mark_records :: proc "contextless" (table: ^interface.Draw_Table, end: i
 			interface.draw_rectangle(table, x, y, width, bar.TRAY_HEIGHT, graphics.colors.chosen)
 		}
 		interface.draw_outline(table, x, y, width, bar.TRAY_HEIGHT, 2, graphics.colors.warning)
-		interface.draw_text(table, x + bar.PADDING, y + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, text, capture_viewer_popover.open ? graphics.COLOR_WHITE : graphics.colors.text, interface.FONT_INTERFACE)
+		interface.draw_text(table, x + bar.PADDING, y + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, text, capture_viewer_popover.open ?graphics.COLOR_WHITE: graphics.colors.text, interface.FONT_INTERFACE)
 		return item_start, true
 	}
+
 	// The square alone: it needs no room of its own, so the mark is always
 	// drawn.
 	x, y, item_start := bar.tray_item(bar_layout, end, CAPTURE_MARK_SQUARE, CAPTURE_MARK_SQUARE)
@@ -691,7 +714,7 @@ capture_popover_shift :: proc "contextless" (count: int) -> (shift_x, shift_y: i
 damage_capture_popover :: proc "contextless" (count: int) {
 	damage_bar()
 	x, y, width, height := bar.viewer_popover_rect(capture_mark_x, capture_mark_width, desktop_width, max(count, 1))
-	shift_x, shift_y := capture_popover_shift(max(count, 1))
+	shift_x, shift_y    := capture_popover_shift(max(count, 1))
 	damage_add(x + shift_x, y + shift_y, width, height)
 }
 
@@ -753,10 +776,10 @@ capture_popover_press :: proc "contextless" (x, y: int) -> bool {
 			if capture.client >= 0 && action.key_head != 0 {
 				send(&clients[capture.client], .Capture_Disconnect, {0 = action.key_head})
 				head_text: [8]u8
-				head_writer := system.Writer{buffer = head_text[:]}
-				head := transmute([8]u8)action.key_head
+				head_writer := system.Writer {buffer = head_text[:]}
+				head        := transmute([8]u8) action.key_head
 				system.write_hex(&head_writer, u64(head[0]) << 24 | u64(head[1]) << 16 | u64(head[2]) << 8 | u64(head[3]), 8)
-				system.log_fact(.Info, Viewer_Disconnect_Requested{viewer_key_head = value_kinds.text_field(system.written(&head_writer), 24)})
+				system.log_fact(.Info, Viewer_Disconnect_Requested {viewer_key_head = value_kinds.text_field(system.written(&head_writer), 24)})
 			}
 			return true
 		}
@@ -764,8 +787,8 @@ capture_popover_press :: proc "contextless" (x, y: int) -> bool {
 	if capture_mark_contains(x, y) {
 		tray_widget_close() // tray_widgets.odin: one card at a time.
 		if menu_open != .None {
-			menu_open = .None
-			menu_line = -1
+			menu_open   = .None
+			menu_line   = -1
 			menu_action = .None
 			damage_menu()
 		}
@@ -790,22 +813,23 @@ capture_popover_records :: proc "contextless" (frame: ^interface.Frame) {
 	pop_y += shift_y
 	count: interface.Text_Builder
 	interface.card(frame, {pop_x, pop_y, pop_w, pop_h}, "VIEWERS", "remote display", graphics.colors.warning, interface.number_text(&count, u64(capture_viewer_popover.count)))
-	for index in 0 ..< capture_viewer_popover.count {
-		row_x, row_y, _, _, row_ok := bar.viewer_popover_row_rect(capture_mark_x, capture_mark_width, desktop_width, capture_viewer_popover.count, index)
+
+	for index in 0..<capture_viewer_popover.count {
+		row_x, row_y, _, _, row_ok         := bar.viewer_popover_row_rect(capture_mark_x, capture_mark_width, desktop_width, capture_viewer_popover.count, index)
 		btn_x, btn_y, btn_w, btn_h, btn_ok := bar.viewer_popover_disconnect_rect(capture_mark_x, capture_mark_width, desktop_width, capture_viewer_popover.count, index)
 		if !row_ok || !btn_ok {
 			continue
 		}
-		row_x += shift_x
-		row_y += shift_y
-		btn_x += shift_x
-		btn_y += shift_y
+		row_x  += shift_x
+		row_y  += shift_y
+		btn_x  += shift_x
+		btn_y  += shift_y
 		viewer := capture_viewer_popover.viewers[index]
 		label_buf: [bar.VIEWER_LABEL_CAPACITY]u8
 		label := bar.viewer_key_label(viewer.key_head, viewer.has_input, label_buf[:])
 		interface.draw_text(table, row_x + bar.PADDING, row_y + 4, label, graphics.colors.text, interface.FONT_INTERFACE)
 		hovered := capture_viewer_popover.hovered_index == index
-		fill := hovered ? graphics.colors.stop_process_pointer_over : graphics.colors.stop_process
+		fill    := hovered ?graphics.colors.stop_process_pointer_over: graphics.colors.stop_process
 		interface.draw_rectangle(table, btn_x, btn_y, btn_w, btn_h, fill)
 		btn_text_w := interface.text_measured_width(table, interface.FONT_INTERFACE, bar.VIEWER_DISCONNECT_LABEL)
 		interface.draw_text(table, btn_x + max((btn_w - btn_text_w) / 2, 0), btn_y + (btn_h - graphics.CELL_HEIGHT) / 2, bar.VIEWER_DISCONNECT_LABEL, graphics.COLOR_WHITE, interface.FONT_INTERFACE)
@@ -817,7 +841,8 @@ capture_ascii_equal_ci :: proc "contextless" (a, b: string) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		ca := a[i]
 		cb := b[i]
 		if ca >= 'A' && ca <= 'Z' {
@@ -830,6 +855,7 @@ capture_ascii_equal_ci :: proc "contextless" (a, b: string) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -840,6 +866,7 @@ capture_point_excluded :: proc "contextless" (x, y: int, excluded: []capture_fil
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -848,7 +875,7 @@ capture_ppm_header :: proc "contextless" (w, h: int, buf: ^[32]u8) -> string {
 	if buf == nil || w <= 0 || h <= 0 {
 		return ""
 	}
-	writer := system.Writer{buffer = buf[:]}
+	writer := system.Writer {buffer = buf[:]}
 	system.write_part(&writer, "P6\n")
 	system.write_unsigned(&writer, u64(w))
 	system.write_part(&writer, " ")
@@ -874,7 +901,7 @@ capture_cursor_make :: proc "contextless" (cursor_x, cursor_y: int) -> Capture_C
 	}
 	if pointer_theme != nil && len(pointer_chosen.pixels) > 0 && pointer_chosen.picture.width > 0 && pointer_chosen.picture.height > 0 {
 		left := cursor_x - int(pointer_chosen.picture.hot_spot_x)
-		top := cursor_y - int(pointer_chosen.picture.hot_spot_y)
+		top  := cursor_y - int(pointer_chosen.picture.hot_spot_y)
 		return {
 			enabled = true,
 			left    = left,
@@ -904,13 +931,13 @@ capture_cursor_blend :: proc "contextless" (sx, sy: int, bg: graphics.Color, cur
 	cx := sx - cursor.left
 	cy := sy - cursor.top
 	if cursor.themed {
-		w := int(pointer_chosen.picture.width)
+		w   := int(pointer_chosen.picture.width)
 		idx := cy * w + cx
 		if idx < 0 || idx >= len(pointer_chosen.pixels) {
 			return bg
 		}
 		fg := pointer_chosen.pixels[idx]
-		a := u32((fg >> 24) & 0xFF)
+		a  := u32((fg >> 24) & 0xFF)
 		if a == 0 {
 			return bg
 		}
@@ -918,9 +945,9 @@ capture_cursor_blend :: proc "contextless" (sx, sy: int, bg: graphics.Color, cur
 			return fg
 		}
 		inv := 255 - a
-		r := min(u32(255), u32((fg >> 16) & 0xFF) + (u32((bg >> 16) & 0xFF) * inv + 127) / 255)
-		g := min(u32(255), u32((fg >> 8) & 0xFF) + (u32((bg >> 8) & 0xFF) * inv + 127) / 255)
-		b := min(u32(255), u32(fg & 0xFF) + (u32(bg & 0xFF) * inv + 127) / 255)
+		r   := min(u32(255), u32((fg >> 16) & 0xFF) + (u32((bg >> 16) & 0xFF) * inv + 127) / 255)
+		g   := min(u32(255), u32((fg >> 8) & 0xFF) + (u32((bg >> 8) & 0xFF) * inv + 127) / 255)
+		b   := min(u32(255), u32(fg & 0xFF) + (u32(bg & 0xFF) * inv + 127) / 255)
 		return graphics.Color((r << 16) | (g << 8) | b)
 	}
 	col := cx / POINTER_ARROW_SQUARE
@@ -946,19 +973,19 @@ capture_canvas_stream_ppm_chunk :: proc "contextless" (src: graphics.Canvas, off
 	w := src.width
 	h := src.height
 	hdr_buf: [32]u8
-	header := capture_ppm_header(w, h, &hdr_buf)
+	header  := capture_ppm_header(w, h, &hdr_buf)
 	hdr_len := len(header)
-	total := hdr_len + w * h * 3
+	total   := hdr_len + w * h * 3
 	if offset >= total || len(out) == 0 {
 		return 0, true
 	}
 
 	cur_off := offset
-	pos := 0
+	pos     := 0
 	if cur_off < hdr_len {
 		n := min(len(out), hdr_len - cur_off)
-		copy(out[:n], header[cur_off : cur_off + n])
-		pos = n
+		copy(out[:n], header[cur_off:cur_off + n])
+		pos      = n
 		cur_off += n
 	}
 
@@ -967,7 +994,7 @@ capture_canvas_stream_ppm_chunk :: proc "contextless" (src: graphics.Canvas, off
 		return pos, true
 	}
 
-	p := cur_off - hdr_len
+	p  := cur_off - hdr_len
 	px := p / 3
 	sy := px / w
 	sx := px % w
@@ -983,20 +1010,22 @@ capture_canvas_stream_ppm_chunk :: proc "contextless" (src: graphics.Canvas, off
 		if cursor.enabled {
 			color = capture_cursor_blend(sx, sy, color, cursor)
 		}
+
 		for ch < 3 && remaining > 0 {
 			if ch == 1 {
 				out[pos] = u8((color >> 8) & 0xFF)
 			} else {
 				out[pos] = u8(color & 0xFF)
 			}
-			pos += 1
-			ch += 1
+			pos       += 1
+			ch        += 1
 			remaining -= 1
 		}
+
 		if ch == 3 {
 			sx += 1
 			if sx == w {
-				sx = 0
+				sx  = 0
 				sy += 1
 			}
 		}
@@ -1004,19 +1033,19 @@ capture_canvas_stream_ppm_chunk :: proc "contextless" (src: graphics.Canvas, off
 
 	// Fast path: aligned full-pixel RGB triples, row by row.
 	for remaining >= 3 && sy < h {
-		row_base := sy * src.stride
-		row_pixels := min(w - sx, remaining / 3)
+		row_base       := sy * src.stride
+		row_pixels     := min(w - sx, remaining / 3)
 		row_has_cursor := cursor.enabled && sy >= cursor.top && sy < cursor.bottom
 		if !has_excluded && !row_has_cursor {
-			for i in 0 ..< row_pixels {
-				color := src.pixels[row_base + sx + i]
+			for i in 0..<row_pixels {
+				color       := src.pixels[row_base + sx + i]
 				out[pos + 0] = u8((color >> 16) & 0xFF)
 				out[pos + 1] = u8((color >> 8) & 0xFF)
 				out[pos + 2] = u8(color & 0xFF)
-				pos += 3
+				pos         += 3
 			}
 		} else {
-			for i in 0 ..< row_pixels {
+			for i in 0..<row_pixels {
 				px_x := sx + i
 				color: graphics.Color = 0
 				if !has_excluded || !capture_point_excluded(px_x, sy, excluded) {
@@ -1028,13 +1057,13 @@ capture_canvas_stream_ppm_chunk :: proc "contextless" (src: graphics.Canvas, off
 				out[pos + 0] = u8((color >> 16) & 0xFF)
 				out[pos + 1] = u8((color >> 8) & 0xFF)
 				out[pos + 2] = u8(color & 0xFF)
-				pos += 3
+				pos         += 3
 			}
 		}
-		sx += row_pixels
+		sx        += row_pixels
 		remaining -= row_pixels * 3
 		if sx == w {
-			sx = 0
+			sx  = 0
 			sy += 1
 		}
 	}
@@ -1048,12 +1077,12 @@ capture_canvas_stream_ppm_chunk :: proc "contextless" (src: graphics.Canvas, off
 		if cursor.enabled {
 			color = capture_cursor_blend(sx, sy, color, cursor)
 		}
-		out[pos] = u8((color >> 16) & 0xFF)
-		pos += 1
+		out[pos]   = u8((color >> 16) & 0xFF)
+		pos       += 1
 		remaining -= 1
 		if remaining > 0 {
 			out[pos] = u8((color >> 8) & 0xFF)
-			pos += 1
+			pos     += 1
 		}
 	}
 
@@ -1065,7 +1094,8 @@ capture_find_window_by_name :: proc "contextless" (target_window: string) -> (ta
 	if len(target_window) == 0 {
 		return 0, false
 	}
-	for i in 0 ..< CLIENT_CAPACITY {
+
+	for i in 0..<CLIENT_CAPACITY {
 		client := &clients[i]
 		if !client.created || client.exclude_from_capture {
 			continue
@@ -1073,10 +1103,11 @@ capture_find_window_by_name :: proc "contextless" (target_window: string) -> (ta
 		given := string(client.given_name[:client.given_name_length])
 		title := system.name_of(client.title[:])
 		if (len(given) > 0 && capture_ascii_equal_ci(given, target_window)) || (len(title) > 0 && capture_ascii_equal_ci(title, target_window)) {
-			id := client.window_serial != 0 ? client.window_serial : u64(i + 1)
+			id := client.window_serial != 0 ?client.window_serial: u64(i + 1)
 			return id, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -1098,20 +1129,22 @@ capture_session_read_ppm_chunk :: proc "contextless" (session_id: u64, offset: i
 		}
 		excluded: [CLIENT_CAPACITY + layer_layout.MAX_LAYER_SURFACES]capture_filter.Rect
 		excluded_count := 0
+
 		for &client in clients {
 			if client.ring_memory == 0 || !client.created || !window_shown(&client) || !client.exclude_from_capture {
 				continue
 			}
 			outer_w, outer_h := window_outer_size(&client)
 			box := screen_rectangle_of(client.x, client.y, outer_w, outer_h)
-			w := box.right - box.left
-			h := box.bottom - box.top
+			w   := box.right - box.left
+			h   := box.bottom - box.top
 			if w > 0 && h > 0 && excluded_count < len(excluded) {
 				excluded[excluded_count] = {x = box.left, y = box.top, width = w, height = h}
 				excluded_count += 1
 			}
 		}
-		for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+
+		for i in 0..<layer_layout.MAX_LAYER_SURFACES {
 			ls := &layer_surfaces[i]
 			if !ls.entry.active || !ls.entry.mapped {
 				continue
@@ -1120,31 +1153,33 @@ capture_session_read_ppm_chunk :: proc "contextless" (session_id: u64, offset: i
 				continue
 			}
 			box := screen_rectangle_of(int(ls.rect.x), int(ls.rect.y), int(ls.rect.width), int(ls.rect.height))
-			w := box.right - box.left
-			h := box.bottom - box.top
+			w   := box.right - box.left
+			h   := box.bottom - box.top
 			if w > 0 && h > 0 && excluded_count < len(excluded) {
 				excluded[excluded_count] = {x = box.left, y = box.top, width = w, height = h}
 				excluded_count += 1
 			}
 		}
+
 		ptr_x, ptr_y := pointer_screen_place()
-		cursor := capture_cursor_make(ptr_x, ptr_y)
-		written, ok = capture_canvas_stream_ppm_chunk(src, offset, out, excluded[:excluded_count], cursor)
+		cursor       := capture_cursor_make(ptr_x, ptr_y)
+		written, ok   = capture_canvas_stream_ppm_chunk(src, offset, out, excluded[:excluded_count], cursor)
 	case .Window:
 		if s.target_id == 0 {
 			return 0, false
 		}
-		for i in 0 ..< CLIENT_CAPACITY {
+
+		for i in 0..<CLIENT_CAPACITY {
 			client := &clients[i]
 			if !client.created || client.exclude_from_capture {
 				continue
 			}
-			id := client.window_serial != 0 ? client.window_serial : u64(i + 1)
+			id := client.window_serial != 0 ?client.window_serial: u64(i + 1)
 			if id == s.target_id {
 				_, _, content_x, content_y, _, _, _, _ := window_content_box(client)
 				ptr_x, ptr_y := pointer_screen_place()
-				rel_x := ptr_x - screen_pixel_of(content_x)
-				rel_y := ptr_y - screen_pixel_of(content_y)
+				rel_x        := ptr_x - screen_pixel_of(content_x)
+				rel_y        := ptr_y - screen_pixel_of(content_y)
 				cursor: Capture_Cursor
 				if rel_x >= 0 && rel_x < client.surface.width && rel_y >= 0 && rel_y < client.surface.height {
 					cursor = capture_cursor_make(rel_x, rel_y)

@@ -52,8 +52,8 @@ the_log_output_description_is_the_record_of_the_contract :: proc(t: ^testing.T) 
 	testing.expect(t, taken)
 	testing.expect_value(t, described.size, u32(size_of(Log_Output_Record)))
 	testing.expect_value(t, described.field_count, u32(7))
-	fields := log_output_test_fields()
-	declared := typed_file(LOG_OUTPUT_RECORD_NAME, fields[:])
+	fields        := log_output_test_fields()
+	declared      := typed_file(LOG_OUTPUT_RECORD_NAME, fields[:])
 	difference, _ := record_descriptions_compare(file, DESCRIPTION_RECORD_INDEX, declared, 1)
 	testing.expect(t, difference == .Equal, "the description of the contract differs from the declared record")
 	again: [DESCRIPTION_FILE_BYTES_MOST]u8
@@ -76,12 +76,12 @@ the_text_of_a_log_record_passes_its_border :: proc(t: ^testing.T) {
 	record.form = .Fact
 	_, fact_ok := log_output_text(&record)
 	testing.expect(t, !fact_ok)
-	record.form = .Text
+	record.form       = .Text
 	record.text_count = op.LOG_TEXT_CAPACITY + 1
-	_, past_ok := log_output_text(&record)
+	_, past_ok       := log_output_text(&record)
 	testing.expect(t, !past_ok)
 	record.text_count = max(u32)
-	_, largest_ok := log_output_text(&record)
+	_, largest_ok    := log_output_text(&record)
 	testing.expect(t, !largest_ok)
 	record.text_count = 2
 	record.body[LOG_OUTPUT_TEXT_OFFSET + 2] = 'x'
@@ -93,13 +93,15 @@ the_text_of_a_log_record_passes_its_border :: proc(t: ^testing.T) {
 	text, ok := log_output_text(&record)
 	testing.expect(t, ok && text == "ok")
 	record.text_count = 0
-	record.body = {}
-	empty, empty_ok := log_output_text(&record)
+	record.body       = {}
+	empty, empty_ok  := log_output_text(&record)
 	testing.expect(t, empty_ok && empty == "")
 	record.text_count = op.LOG_TEXT_CAPACITY
+
 	for &value in record.body[LOG_OUTPUT_TEXT_OFFSET:] {
 		value = 'a'
 	}
+
 	whole, whole_ok := log_output_text(&record)
 	testing.expect(t, whole_ok && len(whole) == op.LOG_TEXT_CAPACITY)
 }
@@ -110,20 +112,21 @@ the_text_of_a_log_record_passes_its_border :: proc(t: ^testing.T) {
 @(test)
 the_fact_of_a_log_record_passes_its_border :: proc(t: ^testing.T) {
 	body: [op.LOG_FACT_HEAD_BYTES + 8]u8
-	body[32] = 7 // The first byte of the key.
+	body[32]    = 7 // The first byte of the key.
 	good, made := log_output_fact_part(body[:], 0, .Info, 1)
 	testing.expect(t, made)
 	_, good_ok := log_output_fact(&good)
 	testing.expect(t, good_ok)
-	broken := (proc(record: ^Log_Output_Record) ).[
-		proc(record: ^Log_Output_Record) {record.form = .Text},
-		proc(record: ^Log_Output_Record) {record.text_count = 1},
-		proc(record: ^Log_Output_Record) {record.run_count = 1},
-		proc(record: ^Log_Output_Record) {(^op.Log_Fact)(&record.body[0]).value_count = op.LOG_FACT_VALUE_CAPACITY + 1},
-		proc(record: ^Log_Output_Record) {(^op.Log_Fact)(&record.body[0]).part_count = 0},
-		proc(record: ^Log_Output_Record) {(^op.Log_Fact)(&record.body[0]).part_count = u8(op.LOG_FACT_RECORDS_MOST + 1)},
-		proc(record: ^Log_Output_Record) {(^op.Log_Fact)(&record.body[0]).part = 1},
+	broken := (proc(record: ^Log_Output_Record)).[
+		proc(record: ^Log_Output_Record) { record.form = .Text },
+		proc(record: ^Log_Output_Record) { record.text_count = 1 },
+		proc(record: ^Log_Output_Record) { record.run_count = 1 },
+		proc(record: ^Log_Output_Record) { (^op.Log_Fact)(&record.body[0]).value_count = op.LOG_FACT_VALUE_CAPACITY + 1 },
+		proc(record: ^Log_Output_Record) { (^op.Log_Fact)(&record.body[0]).part_count = 0 },
+		proc(record: ^Log_Output_Record) { (^op.Log_Fact)(&record.body[0]).part_count = u8(op.LOG_FACT_RECORDS_MOST + 1) },
+		proc(record: ^Log_Output_Record) { (^op.Log_Fact)(&record.body[0]).part = 1 },
 	]
+
 	for change in broken {
 		record := good
 		change(&record)
@@ -139,13 +142,16 @@ the_fact_of_a_log_record_passes_its_border :: proc(t: ^testing.T) {
 a_text_of_log_is_cut_as_the_kernel_cuts_it :: proc(t: ^testing.T) {
 	// A start before the text and one past it.
 	text: [op.LOG_TEXT_CAPACITY + 1]u8
+
 	for &value in text {
 		value = 'a'
 	}
+
 	for start in (int.[-1, len(text) + 1]) {
 		record, next := log_output_text_part(text[:], nil, start, .Info, 0)
 		testing.expect(t, next == len(text) && record.text_count == 0, "invalid start gave a part")
 	}
+
 	// The empty text: one record of no byte.
 	empty_record, empty_next := log_output_text_part(nil, nil, 0, .Info, 0)
 	testing.expect(t, empty_next == 0 && empty_record.text_count == 0 && empty_record.more == 0 && empty_record.form == .Text)
@@ -159,17 +165,19 @@ a_text_of_log_is_cut_as_the_kernel_cuts_it :: proc(t: ^testing.T) {
 	testing.expect(t, second_next == len(text) && second.text_count == 1 && second.more == 0)
 	// A character of two bytes over the cut goes whole to the next part.
 	split: [op.LOG_TEXT_CAPACITY + 1]u8
+
 	for &value in split[:op.LOG_TEXT_CAPACITY - 1] {
 		value = 'a'
 	}
+
 	split[op.LOG_TEXT_CAPACITY - 1], split[op.LOG_TEXT_CAPACITY] = 0xC3, 0xA9
 	cut, cut_next := log_output_text_part(split[:], nil, 0, .Info, 0)
 	testing.expect(t, cut_next == op.LOG_TEXT_CAPACITY - 1 && cut.more == 1)
-	rest, rest_next := log_output_text_part(split[:], nil, cut_next, .Info, 0)
+	rest, rest_next    := log_output_text_part(split[:], nil, cut_next, .Info, 0)
 	rest_text, rest_ok := log_output_text(&rest)
 	testing.expect(t, rest_next == len(split) && rest_ok && rest_text == "é")
 	// A value run in the first part only.
-	runs := [1]value_kinds.Value_Run_In_Call{{start = 10, length = 3, kind = u8(value_kinds.Value_Kind.Number)}}
+	runs := [1]value_kinds.Value_Run_In_Call {{start = 10, length = 3, kind = u8(value_kinds.Value_Kind.Number)}}
 	with_run, run_next := log_output_text_part(text[:], runs[:], 0, .Info, 0)
 	testing.expect(t, with_run.run_count == 1)
 	after_run, _ := log_output_text_part(text[:], runs[:], run_next, .Info, 0)
@@ -190,20 +198,22 @@ a_fact_of_log_is_cut_as_the_kernel_cuts_it :: proc(t: ^testing.T) {
 	testing.expect(t, !long_ok)
 	one: [op.LOG_FACT_HEAD_BYTES + op.LOG_FACT_VALUE_CAPACITY]u8
 	one[0], one[32] = 0xAB, 9 // The first byte of the module hash and of the key.
+
 	for part in (int.[-1, 1]) {
 		_, part_ok := log_output_fact_part(one[:], part, .Info, 0)
 		testing.expect(t, !part_ok, "out-of-range part of a one-part fact was given")
 	}
-	record, ok := log_output_fact_part(one[:], 0, .Error, 3)
+
+	record, ok    := log_output_fact_part(one[:], 0, .Error, 3)
 	fact, fact_ok := log_output_fact(&record)
 	testing.expect(t, ok && fact_ok && record.more == 0 && record.level == .Error && record.time == 3)
 	testing.expect(t, fact.part == 0 && fact.part_count == 1 && fact.value_count == op.LOG_FACT_VALUE_CAPACITY && fact.module_hash[0] == 0xAB && fact.key == 9)
 	two: [op.LOG_FACT_HEAD_BYTES + op.LOG_FACT_VALUE_CAPACITY + 1]u8
 	copy(two[:], one[:])
-	two[len(two) - 1] = 0x5A
-	first, first_ok := log_output_fact_part(two[:], 0, .Info, 0)
+	two[len(two) - 1]  = 0x5A
+	first, first_ok   := log_output_fact_part(two[:], 0, .Info, 0)
 	second, second_ok := log_output_fact_part(two[:], 1, .Info, 0)
-	first_fact, _ := log_output_fact(&first)
+	first_fact, _     := log_output_fact(&first)
 	second_fact, second_fact_ok := log_output_fact(&second)
 	testing.expect(t, first_ok && second_ok && second_fact_ok && first.more == 1 && second.more == 0)
 	testing.expect(t, first_fact.part_count == 2 && second_fact.part == 1 && second_fact.value_count == 1 && second_fact.values[0] == 0x5A && second_fact.key == 9)
@@ -215,19 +225,20 @@ a_fact_of_log_is_cut_as_the_kernel_cuts_it :: proc(t: ^testing.T) {
 // the gap and says so, with a condition and without, at the edges.
 @(test)
 a_gap_of_lost_records_counts_to_its_largest :: proc(t: ^testing.T) {
-	waiting := Gap_State{count = 3, first = 40}
+	waiting := Gap_State {count = 3, first = 40}
 	unchanged, unchanged_step := gap_after_lost_records(waiting, 43, 0, false)
 	testing.expect(t, unchanged == waiting && unchanged_step == .Counted)
 	started, started_step := gap_after_lost_records({}, 50, 1, false)
-	testing.expect(t, started == Gap_State{count = 1, first = 50} && started_step == .Counted)
+	testing.expect(t, started == Gap_State {count = 1, first = 50} && started_step == .Counted)
 	grown, grown_step := gap_after_lost_records(waiting, 43, 5, false)
-	testing.expect(t, grown == Gap_State{count = 8, first = 40} && grown_step == .Counted)
+	testing.expect(t, grown == Gap_State {count = 8, first = 40} && grown_step == .Counted)
+
 	for filtered in (bool.[false, true]) {
 		most := gap_count_most(filtered)
 		full, full_step := gap_after_lost_records({}, 0, most, filtered)
 		testing.expect(t, full.count == most && full_step == .Counted, "largest count from no gap")
 		past, past_step := gap_after_lost_records({count = 1, first = 7}, 8, most, filtered)
-		testing.expect(t, past == Gap_State{count = 1, first = 7} && past_step == .Past_The_Count, "one past largest count")
+		testing.expect(t, past == Gap_State {count = 1, first = 7} && past_step == .Past_The_Count, "one past largest count")
 		// The serials after the gap wrap past the top of the 32 bits.
 		last, last_step := gap_after_lost_records({count = most - 1, first = 7}, 7 + (most - 1), 1, filtered)
 		testing.expect(t, last.count == most && last_step == .Counted, "last record of largest count")
@@ -242,17 +253,19 @@ a_gap_of_lost_records_counts_to_its_largest :: proc(t: ^testing.T) {
 // takes serials that move forward by any count.
 @(test)
 a_gap_of_lost_records_that_does_not_follow_its_gap :: proc(t: ^testing.T) {
-	waiting := Gap_State{count = 3, first = 40}
+	waiting := Gap_State {count = 3, first = 40}
+
 	for first in (u32.[42, 44, 39, 0, max(u32)]) {
 		after, step := gap_after_lost_records(waiting, first, 1, false)
 		testing.expect(t, after == waiting && step == .Not_Contiguous, "non-contiguous lost records not refused")
 	}
+
 	skipped, skipped_step := gap_after_lost_records(waiting, 45, 2, true)
-	testing.expect(t, skipped == Gap_State{count = 5, first = 40} && skipped_step == .Counted)
+	testing.expect(t, skipped == Gap_State {count = 5, first = 40} && skipped_step == .Counted)
 	// The gap at the top of the serials, and the lost records after the wrap.
-	top := Gap_State{count = 2, first = max(u32) - 1}
+	top := Gap_State {count = 2, first = max(u32) - 1}
 	wrapped, wrapped_step := gap_after_lost_records(top, 0, 1, false)
-	testing.expect(t, wrapped == Gap_State{count = 3, first = max(u32) - 1} && wrapped_step == .Counted)
+	testing.expect(t, wrapped == Gap_State {count = 3, first = max(u32) - 1} && wrapped_step == .Counted)
 }
 
 run_log_output_test :: proc() -> int {

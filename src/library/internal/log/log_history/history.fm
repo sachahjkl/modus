@@ -63,11 +63,11 @@ Entry_Form :: enum u8 {
 
 // One row of the window.
 Entry :: struct {
-	number:         u64, // The number of the first record of the row in the whole log.
-	time:           u64, // Microseconds since the start of the machine.
-	key:            u64, // The fact key of a Fact.
-	text_start:     u64, // The place of the text in the ring of bytes, from the first byte that the history ever placed.
-	own_number:     u32,
+	number:     u64, // The number of the first record of the row in the whole log.
+	time:       u64, // Microseconds since the start of the machine.
+	key:        u64, // The fact key of a Fact.
+	text_start: u64, // The place of the text in the ring of bytes, from the first byte that the history ever placed.
+	own_number: u32,
 	process_serial: u32,
 	process_place:  u32, // The place of the process in History.processes.
 	text_count:     u32,
@@ -77,9 +77,9 @@ Entry :: struct {
 	shown_from:     u16, // The bytes at the start of the text that repeat the process and ": ".
 	thread:         u8,
 	record_count:   u8,
-	level:          op.Log_Level,
-	form:           Entry_Form,
-	module_hash:    [32]u8, // The module of a Fact.
+	level:       op.Log_Level,
+	form:        Entry_Form,
+	module_hash: [32]u8, // The module of a Fact.
 }
 
 // What the take of a row gives to history_add.
@@ -91,8 +91,8 @@ Entry_Parts :: struct {
 	text:         []u8,
 	values:       []u8,
 	runs:         []Entry_Run,
-	key:          u64,
-	module_hash:  [32]u8,
+	key:         u64,
+	module_hash: [32]u8,
 }
 
 // A process that has a kept row, with the count of its kept rows. The
@@ -116,7 +116,7 @@ Level_Choice :: enum u8 {
 
 // The filter of the rows: a row is shown when it passes each condition.
 Filter :: struct {
-	level:          Level_Choice,
+	level: Level_Choice,
 	process_chosen: bool, // false: each process.
 	process:        u16,
 	serial:         u32,
@@ -143,26 +143,26 @@ View :: struct {
 // takes. An entry number counts each row that the history ever took, from
 // 0: the row n is entries[n % HISTORY_CAPACITY] while first <= n < end.
 History :: struct {
-	entries:         [HISTORY_CAPACITY]Entry,
-	first, end:      u64,
-	bytes:           [HISTORY_TEXT_BYTES]u8,
-	bytes_first:     u64, // The place of the first byte of the oldest row.
-	bytes_end:       u64, // The place after the last byte of the newest row.
-	level_rows:      [op.Log_Level]u64, // The kept rows of each level.
-	processes:       [PROCESS_PLACES]Process_Place,
-	places_used:     int, // The places of processes that a row ever took: past them, no place was used.
-	free_places:     [PROCESS_PLACES]u32,
-	free_count:      int,
+	entries:     [HISTORY_CAPACITY]Entry,
+	first, end:  u64,
+	bytes:       [HISTORY_TEXT_BYTES]u8,
+	bytes_first: u64, // The place of the first byte of the oldest row.
+	bytes_end:   u64, // The place after the last byte of the newest row.
+	level_rows:  [op.Log_Level]u64, // The kept rows of each level.
+	processes:   [PROCESS_PLACES]Process_Place,
+	places_used: int, // The places of processes that a row ever took: past them, no place was used.
+	free_places: [PROCESS_PLACES]u32,
+	free_count:  int,
 	// The places with a kept row, and the place that the filter names,
 	// sorted by name, then slot, then serial: the order of the list of the
 	// processes.
-	process_order:   [PROCESS_PLACES]u32,
-	process_count:   int,
+	process_order: [PROCESS_PLACES]u32,
+	process_count: int,
 	// The entry numbers of the rows that the filter takes, in their order:
 	// the row r of the view is matches[(matches_first + r) % HISTORY_CAPACITY].
-	matches:         [HISTORY_CAPACITY]u64,
-	matches_first:   u64,
-	matches_end:     u64,
+	matches:       [HISTORY_CAPACITY]u64,
+	matches_first: u64,
+	matches_end:   u64,
 }
 
 history_count :: proc "contextless" (history: ^History) -> int {
@@ -201,9 +201,11 @@ entry_process_name :: proc "contextless" (history: ^History, entry: ^Entry) -> s
 // name_of_bytes gives the text of a name that ends at its first zero byte.
 name_of_bytes :: proc "contextless" (bytes: []u8) -> string {
 	count := 0
+
 	for count < len(bytes) && bytes[count] != 0 {
 		count += 1
 	}
+
 	return string(bytes[:count])
 }
 
@@ -236,7 +238,7 @@ level_choice_takes :: proc "contextless" (choice: Level_Choice, level: op.Log_Le
 
 // ascii_lower gives a byte with an ASCII capital letter as its small letter.
 ascii_lower :: proc "contextless" (byte_value: u8) -> u8 {
-	return byte_value >= 'A' && byte_value <= 'Z' ? byte_value + ('a' - 'A') : byte_value
+	return byte_value >= 'A' && byte_value <= 'Z' ?byte_value + ('a' - 'A'): byte_value
 }
 
 // text_contains_without_case says if a text holds a part, with no
@@ -245,18 +247,22 @@ text_contains_without_case :: proc "contextless" (text, part: string) -> bool {
 	if len(part) > len(text) {
 		return false
 	}
-	for start in 0 ..= len(text) - len(part) {
+
+	for start in 0..=len(text) - len(part) {
 		same := true
-		for index in 0 ..< len(part) {
+
+		for index in 0..<len(part) {
 			if ascii_lower(text[start + index]) != ascii_lower(part[index]) {
 				same = false
 				break
 			}
 		}
+
 		if same {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -295,6 +301,7 @@ matches_at :: proc "contextless" (history: ^History, row: int) -> u64 {
 // last row gives matches_count.
 matches_row_of :: proc "contextless" (history: ^History, number: u64) -> (row: int, exact: bool) {
 	low, high := 0, matches_count(history)
+
 	for low < high {
 		middle := low + (high - low) / 2
 		if matches_at(history, middle) < number {
@@ -303,6 +310,7 @@ matches_row_of :: proc "contextless" (history: ^History, number: u64) -> (row: i
 			high = middle
 		}
 	}
+
 	return low, low < matches_count(history) && matches_at(history, low) == number
 }
 
@@ -310,7 +318,8 @@ matches_row_of :: proc "contextless" (history: ^History, number: u64) -> (row: i
 // for each change of the filter, never for a frame.
 matches_rebuild :: proc "contextless" (history: ^History, filter: ^Filter) {
 	history.matches_first, history.matches_end = 0, 0
-	for number in history.first ..< history.end {
+
+	for number in history.first..<history.end {
 		if entry_matches(history, history_entry(history, number), filter) {
 			history.matches[history.matches_end % HISTORY_CAPACITY] = number
 			history.matches_end += 1
@@ -339,13 +348,14 @@ process_order_less :: proc "contextless" (history: ^History, first, second: u32)
 // row always finds one.
 @(private = "file")
 process_place_of :: proc "contextless" (history: ^History, record: ^op.Log_Record) -> u32 {
-	for index in 0 ..< history.process_count {
-		place := history.process_order[index]
+	for index in 0..<history.process_count {
+		place   := history.process_order[index]
 		counted := &history.processes[place]
 		if counted.process == record.process && counted.serial == record.process_serial {
 			return place
 		}
 	}
+
 	place: u32
 	if history.free_count > 0 {
 		history.free_count -= 1
@@ -358,25 +368,28 @@ process_place_of :: proc "contextless" (history: ^History, record: ^op.Log_Recor
 	// The list stays sorted: the new place goes before the first place
 	// that it precedes.
 	at := 0
+
 	for at < history.process_count && !process_order_less(history, place, history.process_order[at]) {
 		at += 1
 	}
+
 	copy(history.process_order[at + 1:history.process_count + 1], history.process_order[at:history.process_count])
 	history.process_order[at] = place
-	history.process_count += 1
+	history.process_count    += 1
 	return place
 }
 
 // process_place_leave frees the place of a process whose last kept row left.
 @(private = "file")
 process_place_leave :: proc "contextless" (history: ^History, place: u32) {
-	for index in 0 ..< history.process_count {
+	for index in 0..<history.process_count {
 		if history.process_order[index] == place {
 			copy(history.process_order[index:history.process_count - 1], history.process_order[index + 1:history.process_count])
 			history.process_count -= 1
 			break
 		}
 	}
+
 	history.processes[place] = {}
 	history.free_places[history.free_count] = place
 	history.free_count += 1
@@ -394,7 +407,7 @@ filter_names_place :: proc "contextless" (filter: ^Filter, counted: ^Process_Pla
 // of the filter.
 history_process_release :: proc "contextless" (history: ^History, filter: ^Filter) {
 	for index := history.process_count - 1; index >= 0; index -= 1 {
-		place := history.process_order[index]
+		place   := history.process_order[index]
 		counted := &history.processes[place]
 		if counted.rows == 0 && !filter_names_place(filter, counted) {
 			process_place_leave(history, place)
@@ -412,9 +425,9 @@ history_leave_oldest :: proc "contextless" (history: ^History, filter: ^Filter, 
 		return
 	}
 	number := history.first
-	entry := history_entry(history, number)
+	entry  := history_entry(history, number)
 	history.level_rows[entry.level] -= 1
-	counted := &history.processes[entry.process_place]
+	counted      := &history.processes[entry.process_place]
 	counted.rows -= 1
 	if counted.rows == 0 && !filter_names_place(filter, counted) {
 		process_place_leave(history, entry.process_place)
@@ -425,8 +438,8 @@ history_leave_oldest :: proc "contextless" (history: ^History, filter: ^Filter, 
 	if view.has_chosen && view.chosen == number {
 		view.has_chosen = false
 	}
-	history.first += 1
-	history.bytes_first = history.first < history.end ? history_entry(history, history.first).text_start : history.bytes_end
+	history.first      += 1
+	history.bytes_first = history.first < history.end ?history_entry(history, history.first).text_start: history.bytes_end
 }
 
 // history_add keeps a new row. The oldest rows leave first when the
@@ -438,11 +451,13 @@ history_add :: proc "contextless" (history: ^History, parts: Entry_Parts, filter
 	if parts.head == nil || len(parts.text) > ENTRY_TEXT_BYTES_MOST || len(parts.values) > op.LOG_FACT_VALUES_MOST || len(parts.runs) > ENTRY_RUNS_MOST {
 		return false
 	}
+
 	for run in parts.runs {
 		if run.start > run.end || int(run.end) > len(parts.text) {
 			return false
 		}
 	}
+
 	size := u64(len(parts.text) + len(parts.values) + len(parts.runs) * size_of(Entry_Run))
 	// The bytes of one row are in one piece: a row that would cross the
 	// end of the ring starts at its start, and the bytes left at the end
@@ -451,31 +466,35 @@ history_add :: proc "contextless" (history: ^History, parts: Entry_Parts, filter
 	if offset := start % HISTORY_TEXT_BYTES; offset + size > HISTORY_TEXT_BYTES {
 		start += HISTORY_TEXT_BYTES - offset
 	}
+
 	for history.end - history.first >= HISTORY_CAPACITY || history.first < history.end && start + size - history.bytes_first > HISTORY_TEXT_BYTES {
 		history_leave_oldest(history, filter, view)
 	}
+
 	if history.first == history.end {
 		history.bytes_first = start
 	}
-	at := start % HISTORY_TEXT_BYTES
+	at      := start % HISTORY_TEXT_BYTES
 	written := u64(copy(history.bytes[at:], parts.text))
 	written += u64(copy(history.bytes[at + written:], parts.values))
-	runs := ([^]Entry_Run)(&history.bytes[at + written])
+	runs    := ([^]Entry_Run)(&history.bytes[at + written])
+
 	for run, index in parts.runs {
 		runs[index] = run
 	}
+
 	history.bytes_end = start + size
 	record := parts.head
-	place := process_place_of(history, record)
+	place  := process_place_of(history, record)
 	history.processes[place].rows += 1
 	number := history.end
-	entry := history_entry(history, number)
+	entry  := history_entry(history, number)
 	entry^ = {
-		number         = record.sequence,
-		time           = record.time,
-		key            = parts.key,
-		text_start     = start,
-		own_number     = record.own_number,
+		number     = record.sequence,
+		time       = record.time,
+		key        = parts.key,
+		text_start = start,
+		own_number = record.own_number,
 		process_serial = record.process_serial,
 		process_place  = place,
 		text_count     = u32(len(parts.text)),
@@ -484,12 +503,12 @@ history_add :: proc "contextless" (history: ^History, parts: Entry_Parts, filter
 		process        = record.process,
 		thread         = record.thread,
 		record_count   = u8(clamp(parts.record_count, 1, 255)),
-		level          = parts.level,
-		form           = parts.form,
-		module_hash    = parts.module_hash,
+		level       = parts.level,
+		form        = parts.form,
+		module_hash = parts.module_hash,
 	}
 	entry.shown_from = u16(repeated_start(name_of_bytes(record.name[:]), string(parts.text)))
-	history.end += 1
+	history.end     += 1
 	history.level_rows[parts.level] += 1
 	if entry_matches(history, entry, filter) {
 		history.matches[history.matches_end % HISTORY_CAPACITY] = number
@@ -523,7 +542,7 @@ view_first_row :: proc "contextless" (history: ^History, view: ^View, visible: i
 view_scrolled :: proc "contextless" (history: ^History, view: ^View, first_row, visible: int) {
 	count := matches_count(history)
 	if first_row + max(visible, 1) >= count {
-		view.follow = .Following
+		view.follow   = .Following
 		view.new_rows = 0
 		return
 	}
@@ -531,7 +550,7 @@ view_scrolled :: proc "contextless" (history: ^History, view: ^View, first_row, 
 		view.new_rows = 0
 	}
 	view.follow = .Paused
-	view.top = matches_at(history, max(first_row, 0))
+	view.top    = matches_at(history, max(first_row, 0))
 }
 
 // view_follow_toggle answers the button Follow: a paused view goes to the
@@ -544,7 +563,7 @@ view_follow_toggle :: proc "contextless" (history: ^History, view: ^View, first_
 	case .Following:
 		view.follow = .Paused
 		// A view of no row pauses before the next row that comes.
-		view.top = matches_count(history) == 0 ? history.end : matches_at(history, clamp(first_row, 0, matches_count(history) - 1))
+		view.top = matches_count(history) == 0 ?history.end: matches_at(history, clamp(first_row, 0, matches_count(history) - 1))
 	}
 }
 
@@ -555,7 +574,7 @@ view_chosen_row :: proc "contextless" (history: ^History, view: ^View) -> int {
 		return -1
 	}
 	row, exact := matches_row_of(history, view.chosen)
-	return exact ? row : -1
+	return exact ?row: -1
 }
 
 // view_choose chooses the row of the view at a place; a place out of the

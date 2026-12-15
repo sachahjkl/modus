@@ -11,13 +11,13 @@ _rt :: #import "base:runtime"
 // returns the computed root and pre-order outboard buffer.
 @(private = "file")
 build_outboard_with :: proc(t: ^testing.T, data: []u8, frame_bytes: u64) -> (root: blake3.Hash, outboard: []u8) {
-	object_size := u64(len(data))
-	count := frame_count_with(object_size, frame_bytes)
-	parent_total := count > 1 ? int(count - 1) : 0
+	object_size  := u64(len(data))
+	count        := frame_count_with(object_size, frame_bytes)
+	parent_total := count > 1 ?int(count - 1): 0
 	seen: []bool
 	if parent_total > 0 {
 		outboard_bytes := parent_total * OUTBOARD_ENTRY_SIZE
-		outboard = ([^]u8)(_rt.heap_alloc(outboard_bytes))[:outboard_bytes]
+		outboard        = ([^]u8)(_rt.heap_alloc(outboard_bytes))[:outboard_bytes]
 		memory.bytes_zero(outboard)
 		seen = ([^]bool)(_rt.heap_alloc(size_of(bool) * parent_total))[:parent_total]
 		memory.bytes_zero(([^]u8)(raw_data(seen))[:size_of(bool) * parent_total])
@@ -27,39 +27,45 @@ build_outboard_with :: proc(t: ^testing.T, data: []u8, frame_bytes: u64) -> (roo
 	}
 
 	builder := frame_tree_builder_start_with(object_size, frame_bytes)
-	for frame_index in u64(0) ..< count {
+
+	for frame_index in u64(0)..<count {
 		start := int(frame_index * frame_bytes)
 		length, len_ok := frame_length_with(object_size, frame_index, frame_bytes)
 		testing.expect(t, len_ok)
 		parents: [MAX_PROOF_DEPTH]Frame_Parent
 		parent_count, add_ok := frame_tree_builder_add(&builder, data[start:start + int(length)], &parents)
 		testing.expect(t, add_ok)
-		for p in 0 ..< parent_count {
+
+		for p in 0..<parent_count {
 			parent := parents[p]
 			testing.expect(t, parent.index < count - 1)
 			testing.expect(t, !seen[parent.index])
 			seen[parent.index] = true
 			entry := frame_parent_entry(parent)
-			pos := int(parent.index) * OUTBOARD_ENTRY_SIZE
+			pos   := int(parent.index) * OUTBOARD_ENTRY_SIZE
 			copy(outboard[pos:pos + OUTBOARD_ENTRY_SIZE], entry[:])
 		}
 	}
+
 	testing.expect(t, builder.finished)
+
 	for was_seen in seen {
 		testing.expect(t, was_seen)
 	}
+
 	return builder.root, outboard
 }
 
 @(private = "file")
 extract_proof :: proc(outboard: []u8, path: Frame_Path, dst: []u8) -> []u8 {
-	for level in 0 ..< path.depth {
+	for level in 0..<path.depth {
 		pos := int(path.parent_index[level]) * OUTBOARD_ENTRY_SIZE
 		entry: [OUTBOARD_ENTRY_SIZE]u8
 		copy(entry[:], outboard[pos:pos + OUTBOARD_ENTRY_SIZE])
 		sibling := frame_proof_entry(entry, path.in_left[level])
 		copy(dst[level * PROOF_ENTRY_SIZE:(level + 1) * PROOF_ENTRY_SIZE], sibling[:])
 	}
+
 	return dst[:path.depth * PROOF_ENTRY_SIZE]
 }
 
@@ -67,16 +73,20 @@ extract_proof :: proc(outboard: []u8, path: Frame_Path, dst: []u8) -> []u8 {
 frame_arithmetic_and_offset_alignment_edges :: proc(t: ^testing.T) {
 	// Unaligned offsets refused.
 	unaligned_offsets := u64.[1, 63, 64, 1024, FRAME_PAYLOAD_BYTES - 1, FRAME_PAYLOAD_BYTES + 1, max(u64)]
+
 	for bad in unaligned_offsets {
 		_, ok := object_offset_to_frame_index(bad)
 		testing.expect(t, !ok)
 	}
+
 	// Offset at or past MAX_OBJECT_BYTES refused.
 	over_offsets := u64.[MAX_OBJECT_BYTES, MAX_OBJECT_BYTES + FRAME_PAYLOAD_BYTES]
+
 	for bad in over_offsets {
 		_, ok := object_offset_to_frame_index(bad)
 		testing.expect(t, !ok)
 	}
+
 	// Valid aligned edges: 0, 1 frame, last valid frame.
 	idx0, ok0 := object_offset_to_frame_index(0)
 	testing.expect(t, ok0 && idx0 == 0)
@@ -142,9 +152,11 @@ frame_tree_builder_matches_blake3_for_every_size_and_shape :: proc(t: ^testing.T
 	max_size :: 105 * blake3.CHUNK_SIZE + 37
 	input := ([^]u8)(_rt.heap_alloc(max_size))[:max_size]
 	defer _rt.heap_free(raw_data(input))
+
 	for &b, i in input {
 		b = u8(i % 251)
 	}
+
 	sizes := int.[
 		0, 1, 2, 63, 64, 65, 1023, 1024, 1025,
 		2048, 2049, 3072, 3073, 4096, 4097, 5120, 5121,
@@ -152,22 +164,25 @@ frame_tree_builder_matches_blake3_for_every_size_and_shape :: proc(t: ^testing.T
 		100 * 1024, 102400, max_size,
 	]
 	proof_buf: [MAX_PROOF_DEPTH * PROOF_ENTRY_SIZE]u8
+
 	for size in sizes {
-		slice := input[:size]
+		slice         := input[:size]
 		expected_hash := blake3.hash(slice)
 		root, outboard := build_outboard_with(t, slice, blake3.CHUNK_SIZE)
 		testing.expect_value(t, root, expected_hash)
 
 		count := frame_count_with(u64(size), blake3.CHUNK_SIZE)
-		for frame_index in u64(0) ..< count {
-			start := int(frame_index * blake3.CHUNK_SIZE)
-			length, _ := frame_length_with(u64(size), frame_index, blake3.CHUNK_SIZE)
+
+		for frame_index in u64(0)..<count {
+			start         := int(frame_index * blake3.CHUNK_SIZE)
+			length, _     := frame_length_with(u64(size), frame_index, blake3.CHUNK_SIZE)
 			path, path_ok := object_frame_path(count, frame_index)
 			testing.expect(t, path_ok)
-			proof := extract_proof(outboard, path, proof_buf[:])
+			proof    := extract_proof(outboard, path, proof_buf[:])
 			decision := frame_verify_with(.Blob, expected_hash, u64(size), frame_index, proof, slice[start:start + int(length)], blake3.CHUNK_SIZE)
 			testing.expect_value(t, decision, Substitution_Decision.Trust_By_Hash)
 		}
+
 		if len(outboard) > 0 {
 			_rt.heap_free(raw_data(outboard))
 		}
@@ -180,9 +195,11 @@ frame_verification_refuses_tampering_short_proof_and_lying_size :: proc(t: ^test
 	size :: 7 * blake3.CHUNK_SIZE + 11
 	data := ([^]u8)(_rt.heap_alloc(size))[:size]
 	defer _rt.heap_free(raw_data(data))
+
 	for &b, i in data {
 		b = u8((i * 13 + 7) % 251)
 	}
+
 	root, outboard := build_outboard_with(t, data, blake3.CHUNK_SIZE)
 	defer if len(outboard) > 0 {
 		_rt.heap_free(raw_data(outboard))
@@ -193,12 +210,13 @@ frame_verification_refuses_tampering_short_proof_and_lying_size :: proc(t: ^test
 	proof_buf: [MAX_PROOF_DEPTH * PROOF_ENTRY_SIZE]u8
 
 	// 1. Corrupting any bit of a frame payload is refused with Refuse_Hash_Mismatch.
-	check_frames := [3]u64{0, 3, count - 1}
+	check_frames := [3]u64 {0, 3, count - 1}
+
 	for frame_index in check_frames {
-		start := int(frame_index * blake3.CHUNK_SIZE)
+		start     := int(frame_index * blake3.CHUNK_SIZE)
 		length, _ := frame_length_with(size, frame_index, blake3.CHUNK_SIZE)
-		path, _ := object_frame_path(count, frame_index)
-		proof := extract_proof(outboard, path, proof_buf[:])
+		path, _   := object_frame_path(count, frame_index)
+		proof     := extract_proof(outboard, path, proof_buf[:])
 
 		corrupt := ([^]u8)(_rt.heap_alloc(int(length)))[:int(length)]
 		copy(corrupt, data[start:start + int(length)])
@@ -220,8 +238,9 @@ frame_verification_refuses_tampering_short_proof_and_lying_size :: proc(t: ^test
 
 	// 2. Corrupting any bit of any proof level is refused with Refuse_Hash_Mismatch.
 	path3, _ := object_frame_path(count, 3)
-	proof3 := extract_proof(outboard, path3, proof_buf[:])
-	for level in 0 ..< path3.depth {
+	proof3   := extract_proof(outboard, path3, proof_buf[:])
+
+	for level in 0..<path3.depth {
 		proof3[level * PROOF_ENTRY_SIZE] ~= 0x01
 		testing.expect_value(
 			t,
@@ -257,9 +276,9 @@ frame_verification_refuses_tampering_short_proof_and_lying_size :: proc(t: ^test
 	)
 	//    - Claiming truncated size (6 * 1 KiB) for 8-frame root: last frame (frame 5) fails!
 	fake_size :: u64(6 * blake3.CHUNK_SIZE)
-	fake_path, _ := object_frame_path(6, 5)
+	fake_path, _   := object_frame_path(6, 5)
 	fake_proof_len := fake_path.depth * PROOF_ENTRY_SIZE
-	fake_proof := ([^]u8)(_rt.heap_alloc(fake_proof_len))[:fake_proof_len]
+	fake_proof     := ([^]u8)(_rt.heap_alloc(fake_proof_len))[:fake_proof_len]
 	defer _rt.heap_free(raw_data(fake_proof))
 	// Even with real sibling CVs from the 8-frame outboard, frame 5 cannot verify as the last frame of a 6-frame tree.
 	copy(fake_proof, proof3[:len(fake_proof)])
@@ -299,29 +318,34 @@ real_one_mib_frames_match_blake3_at_boundaries :: proc(t: ^testing.T) {
 	total :: 3 * FRAME_PAYLOAD_BYTES + 7
 	data := ([^]u8)(_rt.heap_alloc(total))[:total]
 	defer _rt.heap_free(raw_data(data))
+
 	for &b, i in data {
 		b = u8((i * 17 + 3) % 251)
 	}
+
 	proof_buf: [MAX_PROOF_DEPTH * PROOF_ENTRY_SIZE]u8
-	sizes := [4]int{0, FRAME_PAYLOAD_BYTES, FRAME_PAYLOAD_BYTES + 1, total}
+	sizes := [4]int {0, FRAME_PAYLOAD_BYTES, FRAME_PAYLOAD_BYTES + 1, total}
+
 	for size in sizes {
-		slice := data[:size]
+		slice    := data[:size]
 		expected := blake3.hash(slice)
 		root, outboard := build_outboard_with(t, slice, FRAME_PAYLOAD_BYTES)
 		testing.expect_value(t, root, expected)
 
 		count, c_ok := object_frame_count(u64(size))
 		testing.expect(t, c_ok)
-		for idx in u64(0) ..< count {
-			start := int(idx * FRAME_PAYLOAD_BYTES)
+
+		for idx in u64(0)..<count {
+			start        := int(idx * FRAME_PAYLOAD_BYTES)
 			length, l_ok := object_frame_length(u64(size), idx)
 			testing.expect(t, l_ok)
 			path, p_ok := object_frame_path(count, idx)
 			testing.expect(t, p_ok)
-			proof := extract_proof(outboard, path, proof_buf[:])
+			proof    := extract_proof(outboard, path, proof_buf[:])
 			decision := object_frame_verify(.Blob, expected, u64(size), idx, proof, slice[start:start + int(length)])
 			testing.expect_value(t, decision, Substitution_Decision.Trust_By_Hash)
 		}
+
 		if len(outboard) > 0 {
 			_rt.heap_free(raw_data(outboard))
 		}
@@ -332,22 +356,27 @@ real_one_mib_frames_match_blake3_at_boundaries :: proc(t: ^testing.T) {
 the_deepest_path_holds_in_one_answer :: proc(t: ^testing.T) {
 	// The largest count of frames, and one less: each path stays within
 	// MAX_PROOF_DEPTH levels and names parents of the tree only.
-	counts := [2]u64{MAX_FRAME_COUNT, MAX_FRAME_COUNT - 1}
+	counts := [2]u64 {MAX_FRAME_COUNT, MAX_FRAME_COUNT - 1}
+
 	for count in counts {
-		indices := [4]u64{0, 1, count / 2, count - 1}
+		indices := [4]u64 {0, 1, count / 2, count - 1}
+
 		for index in indices {
 			path, path_ok := object_frame_path(count, index)
 			testing.expect(t, path_ok)
 			testing.expect(t, path.depth >= 1 && path.depth <= MAX_PROOF_DEPTH)
 			testing.expect_value(t, path.parent_index[0], u64(0))
-			for level in 0 ..< path.depth {
+
+			for level in 0..<path.depth {
 				testing.expect(t, path.parent_index[level] < count - 1)
 			}
+
 			if count == MAX_FRAME_COUNT {
 				testing.expect_value(t, path.depth, MAX_PROOF_DEPTH)
 			}
 		}
 	}
+
 	// One past the largest count, and the frame past the end.
 	_, past_count := object_frame_path(MAX_FRAME_COUNT + 1, 0)
 	testing.expect(t, !past_count)
@@ -358,18 +387,20 @@ the_deepest_path_holds_in_one_answer :: proc(t: ^testing.T) {
 	// fits MAX_RESPONSE_BODY_BYTES, and a proof that the root does not
 	// accept is a mismatch, not a fault of the reader.
 	proof: [MAX_PROOF_DEPTH * PROOF_ENTRY_SIZE]u8
+
 	for &b, i in proof {
 		b = u8(i * 7 + 1)
 	}
+
 	frame := ([^]u8)(_rt.heap_alloc(FRAME_PAYLOAD_BYTES))[:FRAME_PAYLOAD_BYTES]
 	defer _rt.heap_free(raw_data(frame))
 	memory.bytes_zero(frame)
 	buf_len := FRAME_HEADER_SIZE + MAX_RESPONSE_BODY_BYTES
-	buffer := ([^]u8)(_rt.heap_alloc(buf_len))[:buf_len]
+	buffer  := ([^]u8)(_rt.heap_alloc(buf_len))[:buf_len]
 	defer _rt.heap_free(raw_data(buffer))
 	memory.bytes_zero(buffer)
 	last_offset := (MAX_FRAME_COUNT - 1) * FRAME_PAYLOAD_BYTES
-	answer := Cache_Response{
+	answer := Cache_Response {
 		request_kind = .Get_Object,
 		status       = .Ok,
 		object_kind  = .Blob,

@@ -28,9 +28,9 @@ op :: #import "modus:contract/operation"
 // system.arena_end(&arena)
 // ```
 Arena :: struct {
-	memory:            Handle, // The uncommitted object; 0 for an arena that a host test drives.
-	budget:            Handle, // The budget that pays the commits; 0: the budget of this process.
-	base:              [^]u8, // The first byte of the reserved range: it never moves.
+	memory: Handle, // The uncommitted object; 0 for an arena that a host test drives.
+	budget: Handle, // The budget that pays the commits; 0: the budget of this process.
+	base:   [^]u8, // The first byte of the reserved range: it never moves.
 	reserved_pages:    u64, // The pages of the object.
 	committed_pages:   u64, // The pages from the base that the budget pays.
 	used_bytes:        u64, // The end of the last push, from the base.
@@ -40,7 +40,7 @@ Arena :: struct {
 	// A commit takes only the pages that a push needs, never a step: an
 	// owner that keeps a part of its budget for other work then knows, from
 	// arena_push_commit_pages, each page that a push takes.
-	exact_commits:     bool,
+	exact_commits: bool,
 }
 
 // The procedure that commits or decommits one range of the pages of an
@@ -84,7 +84,7 @@ arena_create :: proc "contextless" (reserve_pages: u64, budget: Handle = 0, erro
 		close(memory)
 		return {}, status
 	}
-	arena = arena_of_reservation(([^]u8)(address), reserve_pages, arena_kernel_page_change)
+	arena        = arena_of_reservation(([^]u8)(address), reserve_pages, arena_kernel_page_change)
 	arena.memory = memory
 	arena.budget = budget
 	return arena, .Succeeded
@@ -207,9 +207,11 @@ arena_take :: proc "contextless" (arena: ^Arena, $T: typeid, count: int, error: 
 // these sizes in bytes, each aligned on at most 64 bytes.
 arena_take_pages :: proc "contextless" (sizes: []u64) -> u64 {
 	bytes: u64
+
 	for size in sizes {
 		bytes = (bytes + 63) & ~u64(63) + size
 	}
+
 	return max((bytes + PAGE_SIZE - 1) / PAGE_SIZE, 1)
 }
 
@@ -266,7 +268,7 @@ arena_extend_to :: proc "contextless" (arena: ^Arena, minimum_bytes: u64, error:
 // the records before stay where they are. false: the arena refused, and
 // the buffer is as it was. The caller gives it where a procedure of its
 // record type is wanted, and the compiler makes the form of that type.
-arena_grow :: proc "contextless" (data: rawptr, current: []$Record, minimum: int) -> (grown: []Record, ok: bool) {
+arena_grow :: proc "contextless" (data: rawptr, current: [] $Record, minimum: int) -> (grown: []Record, ok: bool) {
 	bytes, status := arena_extend_to((^Arena)(data), u64(max(minimum, 0) * size_of(Record)))
 	if status != .Succeeded {
 		return nil, false
@@ -288,8 +290,8 @@ arena_push_commit_pages :: proc "contextless" (arena: ^Arena, size: u64, alignme
 	if start > reserved_bytes || size > reserved_bytes - start {
 		return 0, false
 	}
-	end := start + size
-	needed := end / PAGE_SIZE + (end % PAGE_SIZE != 0 ? 1 : 0)
+	end    := start + size
+	needed := end / PAGE_SIZE + (end % PAGE_SIZE != 0 ?1: 0)
 	if needed <= arena.committed_pages {
 		return 0, true
 	}
@@ -327,14 +329,16 @@ arena_reset_to :: proc "contextless" (arena: ^Arena, mark: u64) {
 // and the status of the call comes back.
 arena_trim :: proc "contextless" (arena: ^Arena, keep_bytes: u64, error: ^errors.Error_Record = nil) -> call_outcome.Call_Outcome {
 	keep_pages := min((keep_bytes + PAGE_SIZE - 1) / PAGE_SIZE, arena.committed_pages)
-	status := call_outcome.Call_Outcome.Succeeded
+	status     := call_outcome.Call_Outcome.Succeeded
+
 	for arena.committed_pages > keep_pages {
 		part := min(arena.committed_pages - keep_pages, op.RANGE_TABLE_PAGE_LIMIT)
-		if status = arena.page_change(arena, {first = arena.committed_pages - part, page_count = part}, {.Decommit}, error); status != .Succeeded {
+		if status = arena.page_change(arena, { first = arena.committed_pages - part, page_count = part }, { .Decommit }, error); status != .Succeeded {
 			break
 		}
 		arena.committed_pages -= part
 	}
+
 	arena.used_bytes = min(arena.used_bytes, keep_bytes, arena.committed_pages * PAGE_SIZE)
 	// The growth starts again from its first step: the next use is new.
 	arena.growth_step_pages = ARENA_GROWTH_STEP_FIRST_PAGES
@@ -378,15 +382,15 @@ arena_end :: proc "contextless" (arena: ^Arena, error: ^errors.Error_Record = ni
 // retry was refused again at each push, and each push then paid two calls.
 @(private = "file")
 arena_grow :: proc "contextless" (arena: ^Arena, missing_pages: u64, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
-	step := arena.exact_commits ? missing_pages : min(max(missing_pages, arena.growth_step_pages), arena.reserved_pages - arena.committed_pages)
+	step := arena.exact_commits ?missing_pages: min(max(missing_pages, arena.growth_step_pages), arena.reserved_pages - arena.committed_pages)
 	// The record of the last refusal only: a step that the budget refused
 	// and a smaller commit that it paid is no failure.
 	refusal: errors.Error_Record
-	status := arena_commit_run(arena, step, &refusal)
+	status  := arena_commit_run(arena, step, &refusal)
 	retried := false
 	if status == .Budget_Or_Capacity_Exhausted && step > missing_pages {
 		retried = true
-		status = arena_commit_run(arena, missing_pages, &refusal)
+		status  = arena_commit_run(arena, missing_pages, &refusal)
 	}
 	if status != .Succeeded {
 		arena_refusal_write(error, refusal)
@@ -413,8 +417,9 @@ arena_grow :: proc "contextless" (arena: ^Arena, missing_pages: u64, error: ^err
 arena_commit_run :: proc "contextless" (arena: ^Arena, page_count: u64, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
 	first := arena.committed_pages
 	done: u64
+
 	for done < page_count {
-		part := min(page_count - done, op.RANGE_TABLE_PAGE_LIMIT)
+		part   := min(page_count - done, op.RANGE_TABLE_PAGE_LIMIT)
 		status := arena.page_change(arena, {first = first + done, page_count = part}, {}, error)
 		if status != .Succeeded {
 			// The calls before it each committed a whole part, so the undo
@@ -424,16 +429,18 @@ arena_commit_run :: proc "contextless" (arena: ^Arena, page_count: u64, error: ^
 				if back == 0 {
 					back = op.RANGE_TABLE_PAGE_LIMIT
 				}
-				if arena.page_change(arena, {first = first + done - back, page_count = back}, {.Decommit}, error) != .Succeeded {
+				if arena.page_change(arena, { first = first + done - back, page_count = back }, { .Decommit }, error) != .Succeeded {
 					arena.committed_pages = first + done
 					return .Wrong_State
 				}
 				done -= back
 			}
+
 			return status
 		}
 		done += part
 	}
+
 	arena.committed_pages = first + page_count
 	return .Succeeded
 }
@@ -442,7 +449,7 @@ arena_commit_run :: proc "contextless" (arena: ^Arena, page_count: u64, error: ^
 // one Memory_Commit of one range, paid by the budget of the arena.
 @(private = "file")
 arena_kernel_page_change :: proc "contextless" (arena: ^Arena, range: op.Page_Range, flags: op.Commit_Flags, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
-	ranges := [1]op.Page_Range{range}
+	ranges := [1]op.Page_Range {range}
 	if .Decommit in flags {
 		_, decommitted := memory_decommit(arena.memory, ranges[:], error)
 		return decommitted
@@ -463,7 +470,7 @@ arena_record :: proc "contextless" (kind: errors.Kind, argument: i64, value, lim
 
 @(private = "file")
 arena_record_value :: proc "contextless" (value: u64) -> i64 {
-	return value > u64(max(i64)) ? max(i64) : i64(value)
+	return value > u64(max(i64)) ?max(i64): i64(value)
 }
 
 @(private = "file")

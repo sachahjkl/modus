@@ -9,11 +9,11 @@ op :: #import "modus:contract/operation"
 @(test)
 compute_session_budget_refuses_starvation_and_keeps_machine_reserve :: proc(t: ^testing.T) {
 	machine := Session_Budget_Amounts {
-		pages          = 131_072,
-		processes      = 120,
-		threads        = 256,
-		processor      = 16_000_000,
-		log_records    = 256 * op.LOG_RECORDS_OF_A_PROCESS,
+		pages       = 131_072,
+		processes   = 120,
+		threads     = 256,
+		processor   = 16_000_000,
+		log_records = 256 * op.LOG_RECORDS_OF_A_PROCESS,
 	}
 	reserve := DEFAULT_MACHINE_RESERVE
 
@@ -22,7 +22,7 @@ compute_session_budget_refuses_starvation_and_keeps_machine_reserve :: proc(t: ^
 	testing.expect(t, !ok, "zero session slots must be refused")
 
 	// Machine available <= reserve on any single resource is refused.
-	too_small_pages := machine
+	too_small_pages      := machine
 	too_small_pages.pages = reserve.pages
 	_, ok = compute_session_budget(too_small_pages, reserve, 1)
 	testing.expect(t, !ok, "pages == reserve must be refused")
@@ -31,7 +31,6 @@ compute_session_budget_refuses_starvation_and_keeps_machine_reserve :: proc(t: ^
 	too_small_procs.processes = reserve.processes - 1
 	_, ok = compute_session_budget(too_small_procs, reserve, 1)
 	testing.expect(t, !ok, "processes < reserve must be refused")
-
 
 	// Too many slots leaving 0 per session on any resource is refused.
 	_, ok = compute_session_budget(machine, reserve, 1000)
@@ -57,7 +56,7 @@ compute_session_budget_refuses_starvation_and_keeps_machine_reserve :: proc(t: ^
 		small := machine
 		small.processor = cpus * 1_000_000
 		scaled_reserve := machine_reserve_for(small)
-		per, fit := compute_session_budget(small, scaled_reserve, 1)
+		per, fit       := compute_session_budget(small, scaled_reserve, 1)
 		testing.expect(t, fit, "1..4 CPU machine must open a bounded session budget")
 		testing.expect(t, scaled_reserve.processor > 0 && per.processor > 0)
 		testing.expect(t, per.processor + scaled_reserve.processor <= small.processor)
@@ -77,7 +76,6 @@ compute_session_budget_refuses_starvation_and_keeps_machine_reserve :: proc(t: ^
 	_, ok = compute_session_budget(starved, machine_reserve_for(starved), 1)
 	testing.expect(t, !ok, "1 unit available must still be refused")
 }
-
 
 run_session_budgets_test :: proc() -> int {
 	state: _ft.T

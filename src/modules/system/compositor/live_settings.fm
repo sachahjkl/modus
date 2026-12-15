@@ -21,7 +21,6 @@ live_audio_muted: bool
 // The label of the keyboard layout that the tray shows ("US", "FR").
 live_keyboard_label: string = "US"
 
-
 // live_settings_take applies a choice of the settings page. It draws again
 // only what a changed value touches.
 live_settings_take :: proc "contextless" (choice: settings.Choice) {
@@ -39,14 +38,14 @@ live_settings_take :: proc "contextless" (choice: settings.Choice) {
 		pointer_invalidate() // Damage old cursor rect and rebuild scaled cursor immediately.
 	}
 	contrast := choice.contrast_mode == .High
-	motion := choice.motion_mode == .Reduced
+	motion   := choice.motion_mode == .Reduced
 	if contrast != live_high_contrast || motion != live_reduced_motion {
 		live_high_contrast, live_reduced_motion = contrast, motion
 		pointer_invalidate()
 		damage_whole_screen()
 	}
 	volume := u32(choice.master_volume)
-	muted := choice.audio_muted == .On
+	muted  := choice.audio_muted == .On
 	if volume != live_audio_volume || muted != live_audio_muted {
 		live_audio_volume, live_audio_muted = volume, muted
 		damage_bar()

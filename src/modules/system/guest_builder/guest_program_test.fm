@@ -50,23 +50,23 @@ GUEST_PROGRAM_EXITS_MOST :: 100_000
 // checks: the test names the one that it waits for.
 @(private = "file")
 Guest_Program_Status :: enum u32 {
-	Built                 = 0,
-	No_Zero_Page          = 1,
-	Not_Long_Mode         = 2,
-	Page_Attribute_Table  = 3,
-	Memory_Type_Ranges    = 4,
-	Processor_Vendor      = 5,
-	Input_Device          = 6,
-	Output_Device         = 7,
-	Console_Device        = 8,
-	Input_Capacity        = 9,
+	Built         = 0,
+	No_Zero_Page  = 1,
+	Not_Long_Mode = 2,
+	Page_Attribute_Table = 3,
+	Memory_Type_Ranges   = 4,
+	Processor_Vendor     = 5,
+	Input_Device         = 6,
+	Output_Device        = 7,
+	Console_Device       = 8,
+	Input_Capacity       = 9,
 	Read_Only_Not_Refused = 10,
-	Input_Read            = 11,
-	Input_Not_A_Disk      = 12,
-	Input_File_Outside    = 13,
-	Output_Write          = 14,
-	Console_Write         = 15,
-	Clock_Not_Moving      = 16,
+	Input_Read         = 11,
+	Input_Not_A_Disk   = 12,
+	Input_File_Outside = 13,
+	Output_Write       = 14,
+	Console_Write      = 15,
+	Clock_Not_Moving   = 16,
 }
 
 // The places of the program in the memory of the guest: the queues of the
@@ -557,7 +557,7 @@ guest_program_elf :: proc(code: []u8) -> []u8 {
 	assert(total <= len(gp_elf_buf))
 	image := gp_elf_buf[:total]
 	memory.bytes_zero(image)
-	elf_magic := [7]u8{0x7F, 'E', 'L', 'F', 2, 1, 1}
+	elf_magic := [7]u8 {0x7F, 'E', 'L', 'F', 2, 1, 1}
 	copy(image, elf_magic[:])
 	byte_order.write_u16_little_endian(image, 16, 2) // An executable.
 	byte_order.write_u16_little_endian(image, 18, 0x3E) // x86-64.
@@ -587,16 +587,18 @@ guest_program_elf :: proc(code: []u8) -> []u8 {
 @(private = "file")
 software_guest_start :: proc(guest: ^Software_Guest, mem: guest_os.Guest_Memory, registers: op.Guest_Registers) {
 	tables := mem.bytes[guest_os.LINUX_PAGE_TABLES_ADDRESS:][:guest_os.LINUX_PAGE_TABLE_PAGES * 4096]
+
 	for offset := 0; offset < len(tables); offset += 8 {
 		entry := byte_order.read_u64_little_endian(tables, offset)
 		if entry & guest_os.PAGE_ENTRY_PRESENT != 0 {
 			byte_order.write_u64_little_endian(tables, offset, entry | sm.PAGE_USER)
 		}
 	}
+
 	// The directories of each GiB follow the top table and the two tables
 	// of the third level.
 	windows_directory := guest_os.LINUX_PAGE_TABLES_ADDRESS + 0x3000 + (guest_os.LINUX_VIRTIO_BASE >> 30) * 0x1000
-	windows_entry := windows_directory + (guest_os.LINUX_VIRTIO_BASE >> 21 & 0x1FF) * 8
+	windows_entry     := windows_directory + (guest_os.LINUX_VIRTIO_BASE >> 21 & 0x1FF) * 8
 	byte_order.write_u64_little_endian(mem.bytes, int(windows_entry), 0)
 	sm.processor_init(&guest.processor, registers.cr3, registers.rip, registers.rsp)
 	guest.memory = mem
@@ -609,14 +611,15 @@ software_guest_start :: proc(guest: ^Software_Guest, mem: guest_os.Guest_Memory,
 software_guest_run :: proc(guest: ^Software_Guest, registers: ^op.Guest_Registers) -> (exit: guest_os.Machine_Exit, ok: bool) {
 	processor := &guest.processor
 	processor.registers = {registers.rax, registers.rcx, registers.rdx, registers.rbx, registers.rsp, registers.rbp, registers.rsi, registers.rdi, registers.r8, registers.r9, registers.r10, registers.r11, registers.r12, registers.r13, registers.r14, registers.r15}
-	processor.rip = registers.rip
-	processor.rflags = registers.rflags
+	processor.rip       = registers.rip
+	processor.rflags    = registers.rflags
 	// The software processor runs cpuid and rdtsc itself, and a processor of
 	// a guest exits on them: the adapter looks at each instruction before
 	// its step. The program puts no prefix on them.
 	outcome := sm.Step_Outcome.Step_Budget_Exhausted
 	intercepted: guest_os.Machine_Exit
-	steps: for _ in 0 ..< SOFTWARE_STEPS_PER_RUN {
+
+	steps: for _ in 0..<SOFTWARE_STEPS_PER_RUN {
 		opcode: [2]u8
 		if guest_os.guest_instruction_fetch(guest.memory, registers^, processor.rip, opcode[:]) == 2 && opcode[0] == 0x0F {
 			if opcode[1] == 0xA2 {
@@ -633,12 +636,13 @@ software_guest_run :: proc(guest: ^Software_Guest, registers: ^op.Guest_Register
 			break
 		}
 	}
+
 	values := processor.registers
 	registers.rax, registers.rcx, registers.rdx, registers.rbx = values[0], values[1], values[2], values[3]
 	registers.rsp, registers.rbp, registers.rsi, registers.rdi = values[4], values[5], values[6], values[7]
-	registers.r8, registers.r9, registers.r10, registers.r11 = values[8], values[9], values[10], values[11]
+	registers.r8, registers.r9, registers.r10, registers.r11   = values[8], values[9], values[10], values[11]
 	registers.r12, registers.r13, registers.r14, registers.r15 = values[12], values[13], values[14], values[15]
-	registers.rip = processor.rip
+	registers.rip    = processor.rip
 	registers.rflags = processor.rflags
 	if intercepted.kind != .None {
 		return intercepted, true
@@ -674,12 +678,12 @@ software_guest_run :: proc(guest: ^Software_Guest, registers: ^op.Guest_Register
 @(private = "file")
 software_guest_intercept :: proc(guest: ^Software_Guest, registers: op.Guest_Registers) -> (exit: guest_os.Machine_Exit, ok: bool) {
 	bytes: [3]u8
-	count := guest_os.guest_instruction_fetch(guest.memory, registers, registers.rip, bytes[:])
-	at := 0
+	count      := guest_os.guest_instruction_fetch(guest.memory, registers, registers.rip, bytes[:])
+	at         := 0
 	operand_16 := false
 	if count > 0 && bytes[0] == 0x66 {
 		operand_16 = true
-		at = 1
+		at         = 1
 	}
 	if at >= count {
 		return {}, false
@@ -687,20 +691,20 @@ software_guest_intercept :: proc(guest: ^Software_Guest, registers: op.Guest_Reg
 	switch bytes[at] {
 	case 0xE4, 0xE5, 0xE6, 0xE7, 0xEC, 0xED, 0xEE, 0xEF:
 		opcode := bytes[at]
-		size := u64(1)
+		size   := u64(1)
 		if opcode & 1 != 0 {
-			size = operand_16 ? 2 : 4
+			size = operand_16 ?2: 4
 		}
-		port := registers.rdx & 0xFFFF
+		port   := registers.rdx & 0xFFFF
 		length := u64(at + 1)
 		if opcode < 0xEC {
 			if at + 1 >= count {
 				return {}, false
 			}
-			port = u64(bytes[at + 1])
+			port    = u64(bytes[at + 1])
 			length += 1
 		}
-		kind := opcode & 2 == 0 ? op.Guest_Exit_Kind.Port_Read : op.Guest_Exit_Kind.Port_Write
+		kind := opcode & 2 == 0 ?op.Guest_Exit_Kind.Port_Read: op.Guest_Exit_Kind.Port_Write
 		return {kind = kind, a = port, b = size, c = registers.rax & guest_os.size_mask(u8(size)), next = registers.rip + length}, true
 	case 0xF4:
 		return {kind = .Halt, next = registers.rip + u64(at) + 1}, true
@@ -712,7 +716,7 @@ software_guest_intercept :: proc(guest: ^Software_Guest, registers: op.Guest_Reg
 		case 0xA2:
 			return {kind = .Cpuid, next = registers.rip + 2}, true
 		case 0x32, 0x30:
-			return {kind = .Other, code = u64(guest_os.Other_Exit_Code.Model_Specific_Register), information = bytes[1] == 0x30 ? 1 : 0, next = registers.rip + 2}, true
+			return {kind = .Other, code = u64(guest_os.Other_Exit_Code.Model_Specific_Register), information = bytes[1] == 0x30 ?1: 0, next = registers.rip + 2}, true
 		case 0x09:
 			return {kind = .Other, code = u64(guest_os.Other_Exit_Code.Write_Back_Invalidate)}, true
 		}
@@ -725,9 +729,9 @@ software_guest_intercept :: proc(guest: ^Software_Guest, registers: op.Guest_Reg
 // ends on a whole sector, as a block device has whole sectors.
 @(private = "file")
 guest_program_input_disk :: proc(content: []u8) -> []u8 {
-	files := [1]contract.Disk_File_Input{{path = "result.img", content = content}}
+	files       := [1]contract.Disk_File_Input {{path = "result.img", content = content}}
 	required, _ := contract.disk_image_required_size(files[:])
-	disk_len := int((required + 511) &~ 511)
+	disk_len    := int((required + 511) &~ 511)
 	assert(disk_len <= len(gp_input_disk_buf))
 	disk := gp_input_disk_buf[:disk_len]
 	memory.bytes_zero(disk)
@@ -741,9 +745,9 @@ guest_program_input_disk :: proc(content: []u8) -> []u8 {
 guest_program_spec :: proc(code: []u8, output_bound: u64) -> (spec: contract.Guest_Build_Spec) {
 	kernel := guest_program_elf(code)
 	spec.kernel_hash = blake3.hash(kernel)
-	root_seed := [1]u8{2}
-	spec.root_image_hash = blake3.hash(root_seed[:])
-	spec.memory_pages = GUEST_PROGRAM_MEMORY_PAGES
+	root_seed       := [1]u8 {2}
+	spec.root_image_hash   = blake3.hash(root_seed[:])
+	spec.memory_pages      = GUEST_PROGRAM_MEMORY_PAGES
 	spec.output_size_bound = output_bound
 	contract.build_spec_set_command(&spec, "build")
 	return spec
@@ -756,16 +760,16 @@ guest_program_spec :: proc(code: []u8, output_bound: u64) -> (spec: contract.Gue
 @(private = "file")
 program_build_start :: proc(build: ^Guest_Program_Build, code: []u8, spec: ^contract.Guest_Build_Spec, archive: []u8, input_disk: []u8) -> contract.Guest_Builder_Refusal {
 	zero_struct(build)
-	kernel := guest_program_elf(code)
+	kernel  := guest_program_elf(code)
 	mem_len := int(spec.memory_pages * 4096)
 	assert(mem_len <= len(gp_guest_memory))
 	memory.bytes_zero(gp_guest_memory[:mem_len])
-	build.memory = gp_guest_memory[:mem_len]
+	build.memory     = gp_guest_memory[:mem_len]
 	build.input_disk = input_disk
-	out_len := int(spec.output_size_bound)
+	out_len         := int(spec.output_size_bound)
 	assert(out_len <= len(gp_output_disk_buf))
 	memory.bytes_zero(gp_output_disk_buf[:out_len])
-	build.output_disk = gp_output_disk_buf[:out_len]
+	build.output_disk      = gp_output_disk_buf[:out_len]
 	parsed, parse_refusal := guest_os.linux_image_parse(kernel, u64(len(build.memory)))
 	assert(parse_refusal == .None && parsed.kind == .Elf)
 	staged := guest_regions.initial_archive_stage(build.memory, parsed, u64(len(build.memory)), spec, raw_data(archive), u64(len(archive))) or archive_refusal {
@@ -773,7 +777,7 @@ program_build_start :: proc(build: ^Guest_Program_Build, code: []u8, spec: ^cont
 	}
 	assert(contract.runner_prepare(&build.runner, spec, nil, build.input_disk, build.output_disk) == .None)
 	assert(contract.runner_start(&build.runner) == .None)
-	mem := guest_os.Guest_Memory{build.memory}
+	mem := guest_os.Guest_Memory {build.memory}
 	guest_os.linux_machine_start(&build.machine, mem, build.input_disk, build.output_disk)
 	places := guest_os.linux_machine_places()
 	boot_refusal: guest_os.Linux_Boot_Refusal
@@ -789,13 +793,14 @@ program_build_start :: proc(build: ^Guest_Program_Build, code: []u8, spec: ^cont
 guest_program_build_start :: proc(build: ^Guest_Program_Build, input_disk: []u8, output_bound: u64, write_read_only_disk: bool) {
 	spec := guest_program_spec(GUEST_PROGRAM[:], output_bound)
 	assert(program_build_start(build, GUEST_PROGRAM[:], &spec, nil, input_disk) == .None)
-	build.memory[GUEST_PROGRAM_CONFIGURATION] = write_read_only_disk ? 1 : 0
+	build.memory[GUEST_PROGRAM_CONFIGURATION] = write_read_only_disk ?1: 0
 }
 
 // guest_program_build_run runs the loop of the builder until it ends.
 @(private = "file")
 guest_program_build_run :: proc(t: ^testing.T, build: ^Guest_Program_Build) {
 	reported := u64(0)
+
 	for build.exits < GUEST_PROGRAM_EXITS_MOST {
 		exit := software_guest_run(&build.software, &build.registers) or {
 			build.stopped = true
@@ -803,7 +808,7 @@ guest_program_build_run :: proc(t: ^testing.T, build: ^Guest_Program_Build) {
 			return
 		}
 		build.exits += 1
-		action := guest_regions.build_exit_handle(&build.runner, &build.machine, &build.registers, exit, &reported)
+		action      := guest_regions.build_exit_handle(&build.runner, &build.machine, &build.registers, exit, &reported)
 		testing.expect(t, build.registers.inject_kind == 0, "unexpected event injected into guest program")
 		switch action {
 		case .Run_Again:
@@ -811,6 +816,7 @@ guest_program_build_run :: proc(t: ^testing.T, build: ^Guest_Program_Build) {
 			return
 		}
 	}
+
 	testing.expect(t, false, "the guest program did not end within exit bound")
 }
 
@@ -818,9 +824,11 @@ guest_program_build_run :: proc(t: ^testing.T, build: ^Guest_Program_Build) {
 @(private = "file")
 fnv_1a_32 :: proc(bytes: []u8) -> u32 {
 	hash := u32(0x811C_9DC5)
+
 	for value in bytes {
 		hash = (hash ~ u32(value)) * 0x0100_0193
 	}
+
 	return hash
 }
 
@@ -828,7 +836,7 @@ fnv_1a_32 :: proc(bytes: []u8) -> u32 {
 // two files, which the builder extracts into its tree.
 @(private = "file")
 guest_program_output_image :: proc() -> []u8 {
-	files := [2]contract.Disk_File_Input{{path = "bin/hello", content = transmute([]u8)string("#!/bin/sh\necho built in a guest\n")}, {path = "share/doc/hello.txt", content = transmute([]u8)string("The output of a build in a guest of 64 bits.\n")}}
+	files       := [2]contract.Disk_File_Input {{path = "bin/hello", content = transmute([]u8) string("#!/bin/sh\necho built in a guest\n")}, {path = "share/doc/hello.txt", content = transmute([]u8) string("The output of a build in a guest of 64 bits.\n")}}
 	required, _ := contract.disk_image_required_size(files[:])
 	assert(int(required) <= len(gp_output_image_buf))
 	image := gp_output_image_buf[:int(required)]
@@ -868,24 +876,26 @@ guest_program_builds_from_input_to_output :: proc(t: ^testing.T) {
 	testing.expect_value(t, blake3.hash(build.output_disk), blake3.hash(expected_disk))
 	// Both consoles carry the line of the hash, which the host computes.
 	hash_text: [8]u8
-	hash := fnv_1a_32(image)
+	hash   := fnv_1a_32(image)
 	digits := "0123456789abcdef"
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		hash_text[index] = digits[hash >> u32(28 - index * 4) & 0xF]
 	}
+
 	line_buf: [32]u8
 	line_len := copy(line_buf[:], "fnv1a ")
 	line_len += copy(line_buf[line_len:], hash_text[:])
 	line_buf[line_len] = '\n'
 	line_len += 1
-	line := string(line_buf[:line_len])
+	line     := string(line_buf[:line_len])
 
 	expected_serial_buf: [64]u8
-	serial_len := copy(expected_serial_buf[:], "modus guest: long mode\n")
-	serial_len += copy(expected_serial_buf[serial_len:], line)
+	serial_len      := copy(expected_serial_buf[:], "modus guest: long mode\n")
+	serial_len      += copy(expected_serial_buf[serial_len:], line)
 	expected_serial := string(expected_serial_buf[:serial_len])
 
-	serial := string(build.machine.serial.capture[:build.machine.serial.captured])
+	serial  := string(build.machine.serial.capture[:build.machine.serial.captured])
 	console := string(build.machine.devices[.Console].console[:build.machine.devices[.Console].console_length])
 	testing.expect_value(t, serial, expected_serial)
 	testing.expect_value(t, console, line)
@@ -915,8 +925,9 @@ guest_program_sees_the_refused_write :: proc(t: ^testing.T) {
 	image := guest_program_output_image()
 	build := &gp_build_storage
 	guest_program_build_start(build, guest_program_input_disk(image), 64 * 1024, true)
-	input_hash := blake3.hash(build.input_disk)
+	input_hash  := blake3.hash(build.input_disk)
 	exit_status := max(u64)
+
 	run: for build.exits < GUEST_PROGRAM_EXITS_MOST {
 		exit, ok := software_guest_run(&build.software, &build.registers)
 		if !testing.expect(t, ok, "the guest program stopped") {
@@ -937,6 +948,7 @@ guest_program_sees_the_refused_write :: proc(t: ^testing.T) {
 			return
 		}
 	}
+
 	testing.expect_value(t, exit_status, u64(Guest_Program_Status.Built))
 	testing.expect_value(t, build.machine.devices[.Input_Disk].writes_refused, u64(1))
 	testing.expect_value(t, blake3.hash(build.input_disk), input_hash)
@@ -970,9 +982,11 @@ guest_program_write_to_inputs_refuses_the_build :: proc(t: ^testing.T) {
 @(private = "file")
 guest_program_output_refusals :: proc(t: ^testing.T) {
 	garbage: [700]u8
+
 	for &value, index in garbage {
 		value = u8(index * 31 + 7)
 	}
+
 	build := &gp_build_storage
 	zero_struct(&gp_extraction_storage)
 	extraction := &gp_extraction_storage
@@ -1014,19 +1028,24 @@ cpio_append_bytes :: proc(archive: ^Cpio_Buffer, data: []u8) {
 @(private = "file")
 cpio_newc_entry :: proc(archive: ^Cpio_Buffer, name: string, mode: u32, content: []u8) {
 	digits := "0123456789ABCDEF"
-	fields := [13]u32{1, mode, 0, 0, 1, 0, u32(len(content)), 0, 0, 0, 0, u32(len(name) + 1), 0}
-	cpio_append_bytes(archive, transmute([]u8)string("070701"))
+	fields := [13]u32 {1, mode, 0, 0, 1, 0, u32(len(content)), 0, 0, 0, 0, u32(len(name) + 1), 0}
+	cpio_append_bytes(archive, transmute([]u8) string("070701"))
+
 	for field in fields {
 		for shift := 28; shift >= 0; shift -= 4 {
 			cpio_append_byte(archive, digits[field >> u32(shift) & 0xF])
 		}
 	}
-	cpio_append_bytes(archive, transmute([]u8)name)
+
+	cpio_append_bytes(archive, transmute([]u8) name)
 	cpio_append_byte(archive, 0)
+
 	for archive.count % 4 != 0 {
 		cpio_append_byte(archive, 0)
 	}
+
 	cpio_append_bytes(archive, content)
+
 	for archive.count % 4 != 0 {
 		cpio_append_byte(archive, 0)
 	}
@@ -1037,7 +1056,7 @@ cpio_newc_entry :: proc(archive: ^Cpio_Buffer, name: string, mode: u32, content:
 @(private = "file")
 cpio_newc_archive :: proc(buf: ^Cpio_Buffer) -> []u8 {
 	buf^ = {}
-	cpio_newc_entry(buf, "init", 0o100755, transmute([]u8)string("#!/bin/sh\nexec /bin/build\n"))
+	cpio_newc_entry(buf, "init", 0o100755, transmute([]u8) string("#!/bin/sh\nexec /bin/build\n"))
 	cpio_newc_entry(buf, "TRAILER!!!", 0, nil)
 	return buf.bytes[:buf.count]
 }
@@ -1051,14 +1070,14 @@ cpio_newc_archive :: proc(buf: ^Cpio_Buffer) -> []u8 {
 guest_program_reads_its_initial_archive :: proc(t: ^testing.T) {
 	cpio_buf: Cpio_Buffer
 	archive := cpio_newc_archive(&cpio_buf)
-	spec := guest_program_spec(ARCHIVE_PROGRAM[:], 4096)
+	spec    := guest_program_spec(ARCHIVE_PROGRAM[:], 4096)
 	testing.expect_value(t, contract.build_spec_set_initial_archive(&spec, archive), contract.Guest_Builder_Refusal.None)
 	testing.expect_value(t, contract.validate_build_spec(&spec), contract.Guest_Builder_Refusal.None)
 	build := &gp_build_storage
 	testing.expect_value(t, program_build_start(build, ARCHIVE_PROGRAM[:], &spec, archive, nil), contract.Guest_Builder_Refusal.None)
-	page := build.memory[guest_os.LINUX_ZERO_PAGE_ADDRESS:][:guest_os.ZERO_PAGE_BYTES]
+	page    := build.memory[guest_os.LINUX_ZERO_PAGE_ADDRESS:][:guest_os.ZERO_PAGE_BYTES]
 	address := u64(byte_order.read_u32_little_endian(page, guest_os.SETUP_RAMDISK_ADDRESS)) | u64(byte_order.read_u32_little_endian(page, guest_os.ZERO_PAGE_EXTENDED_RAMDISK_ADDRESS)) << 32
-	size := u64(byte_order.read_u32_little_endian(page, guest_os.SETUP_RAMDISK_SIZE)) | u64(byte_order.read_u32_little_endian(page, guest_os.ZERO_PAGE_EXTENDED_RAMDISK_SIZE)) << 32
+	size    := u64(byte_order.read_u32_little_endian(page, guest_os.SETUP_RAMDISK_SIZE)) | u64(byte_order.read_u32_little_endian(page, guest_os.ZERO_PAGE_EXTENDED_RAMDISK_SIZE)) << 32
 	testing.expect_value(t, size, u64(len(archive)))
 	testing.expect(t, address % 4096 == 0 && address >= GUEST_PROGRAM_ADDRESS && address + size <= u64(len(build.memory)))
 	testing.expect_value(t, blake3.hash(build.memory[address:][:size]), spec.initial_archive_hash)
@@ -1079,6 +1098,7 @@ expect_no_archive_bytes :: proc(t: ^testing.T, build: ^Guest_Program_Build) {
 			return
 		}
 	}
+
 	testing.expect_value(t, build.runner.state, contract.Guest_Build_State(0))
 	testing.expect_value(t, build.exits, 0)
 }
@@ -1092,7 +1112,7 @@ expect_no_archive_bytes :: proc(t: ^testing.T, build: ^Guest_Program_Build) {
 guest_program_initial_archive_refusals :: proc(t: ^testing.T) {
 	cpio_buf: Cpio_Buffer
 	archive := cpio_newc_archive(&cpio_buf)
-	signed := guest_program_spec(ARCHIVE_PROGRAM[:], 4096)
+	signed  := guest_program_spec(ARCHIVE_PROGRAM[:], 4096)
 	assert(contract.build_spec_set_initial_archive(&signed, archive) == .None)
 
 	// A tampered byte: the hash of the copy is not the hash of the spec.
@@ -1101,32 +1121,34 @@ guest_program_initial_archive_refusals :: proc(t: ^testing.T) {
 		tampered := tampered_buf[:len(archive)]
 		copy(tampered, archive)
 		tampered[len(tampered) - 1] ~= 0x01
-		spec := signed
+		spec  := signed
 		build := &gp_build_storage
 		testing.expect_value(t, program_build_start(build, ARCHIVE_PROGRAM[:], &spec, tampered, nil), contract.Guest_Builder_Refusal.Initial_Archive_Mismatch)
 		expect_no_archive_bytes(t, build)
 	}
 	// One byte fewer and one byte more than the size of the spec.
-	counts := [3]int{len(archive) - 1, len(archive) + 1, 0}
+	counts := [3]int {len(archive) - 1, len(archive) + 1, 0}
+
 	for count in counts {
 		longer_buf: [1024]u8
 		longer := longer_buf[:len(archive) + 1]
 		copy(longer, archive)
-		spec := signed
+		spec  := signed
 		build := &gp_build_storage
 		testing.expect_value(t, program_build_start(build, ARCHIVE_PROGRAM[:], &spec, longer[:count], nil), contract.Guest_Builder_Refusal.Initial_Archive_Size_Invalid)
 		expect_no_archive_bytes(t, build)
 	}
+
 	// A count past the bound, whatever the spec says: refused before a copy.
 	{
-		spec := signed
+		spec  := signed
 		build := &gp_build_storage
 		zero_struct(build)
 		mem_len := int(spec.memory_pages * 4096)
 		memory.bytes_zero(gp_guest_memory[:mem_len])
 		build.memory = gp_guest_memory[:mem_len]
-		kernel := guest_program_elf(ARCHIVE_PROGRAM[:])
-		parsed, _ := guest_os.linux_image_parse(kernel, u64(len(build.memory)))
+		kernel      := guest_program_elf(ARCHIVE_PROGRAM[:])
+		parsed, _   := guest_os.linux_image_parse(kernel, u64(len(build.memory)))
 		staged, refusal := guest_regions.initial_archive_stage(build.memory, parsed, u64(len(build.memory)), &spec, raw_data(archive), contract.MAX_INITIAL_ARCHIVE_BYTES + 1)
 		testing.expect_value(t, refusal, contract.Guest_Builder_Refusal.Initial_Archive_Too_Large)
 		testing.expect(t, staged == nil)
@@ -1148,7 +1170,7 @@ guest_program_initial_archive_refusals :: proc(t: ^testing.T) {
 	}
 	// Bytes that the spec does not name, and a size with no hash.
 	{
-		spec := guest_program_spec(ARCHIVE_PROGRAM[:], 4096)
+		spec  := guest_program_spec(ARCHIVE_PROGRAM[:], 4096)
 		build := &gp_build_storage
 		testing.expect_value(t, program_build_start(build, ARCHIVE_PROGRAM[:], &spec, archive, nil), contract.Guest_Builder_Refusal.Initial_Archive_Size_Invalid)
 		expect_no_archive_bytes(t, build)
@@ -1160,7 +1182,7 @@ guest_program_initial_archive_refusals :: proc(t: ^testing.T) {
 	// No hash and no bytes: the boot names no archive, and the program sees
 	// none and exits with its status.
 	{
-		spec := guest_program_spec(ARCHIVE_PROGRAM[:], 4096)
+		spec  := guest_program_spec(ARCHIVE_PROGRAM[:], 4096)
 		build := &gp_build_storage
 		testing.expect_value(t, program_build_start(build, ARCHIVE_PROGRAM[:], &spec, nil, nil), contract.Guest_Builder_Refusal.None)
 		page := build.memory[guest_os.LINUX_ZERO_PAGE_ADDRESS:][:guest_os.ZERO_PAGE_BYTES]

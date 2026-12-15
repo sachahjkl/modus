@@ -87,12 +87,14 @@ utterance_queue_push :: proc "contextless" (queue: ^Utterance_Queue, priority: U
 	case .Queue:
 		if queue.count >= UTTERANCE_QUEUE_CAPACITY {
 			oldest := -1
-			for index in 1 ..< queue.count {
+
+			for index in 1..<queue.count {
 				if queue.entries[index].priority == .Queue {
 					oldest = index
 					break
 				}
 			}
+
 			if oldest < 0 {
 				queue.refused += 1
 				return 0, .Full
@@ -154,15 +156,15 @@ reader_utter_events_of_kind :: proc "contextless" (queue: ^Utterance_Queue, now:
 		}
 		node := &now.nodes[event.node_index]
 		text: [MAX_ANNOUNCEMENT_BYTES]u8
-		length := 0
+		length   := 0
 		priority := Utterance_Priority.Queue
 		if kind == .Focus_Changed {
 			if .Hidden in node.states {
 				continue
 			}
 			pressed, checked := toggle_words_of(node.role, node.toggle)
-			name := accessibility.semantic_node_name(now, node)
-			length = announce_element(node.role, node.states, pressed, checked, node.expanded, transmute([]u8)name, text[:])
+			name    := accessibility.semantic_node_name(now, node)
+			length   = announce_element(node.role, node.states, pressed, checked, node.expanded, transmute([]u8) name, text[:])
 			priority = .Interrupt
 		} else {
 			if .Protected in node.states {
@@ -172,13 +174,14 @@ reader_utter_events_of_kind :: proc "contextless" (queue: ^Utterance_Queue, now:
 			if len(said) == 0 {
 				said = accessibility.semantic_node_name(now, node)
 			}
-			length = copy(text[:], said)
-			priority = event.live == .Assertive ? .Interrupt : .Queue
+			length   = copy(text[:], said)
+			priority = event.live == .Assertive ? .Interrupt: .Queue
 		}
 		if _, refusal := utterance_queue_push(queue, priority, node.element, text[:length]); refusal != .None {
 			refused += 1
 		}
 	}
+
 	return refused
 }
 
@@ -208,8 +211,8 @@ magnifier_follow_box :: proc "contextless" (m: ^Magnifier_State, box: accessibil
 		return
 	}
 	_, _, view_width, view_height := magnifier_view(m)
-	x := box.right - box.left <= view_width ? box.left + (box.right - box.left) / 2 - view_width / 2 : box.left
-	y := box.bottom - box.top <= view_height ? box.top + (box.bottom - box.top) / 2 - view_height / 2 : box.top
+	x       := box.right - box.left <= view_width ?box.left + (box.right - box.left) / 2 - view_width / 2: box.left
+	y       := box.bottom - box.top <= view_height ?box.top + (box.bottom - box.top) / 2 - view_height / 2: box.top
 	m.view_x = clamp(x, 0, max(i32(0), m.screen_w - view_width))
 	m.view_y = clamp(y, 0, max(i32(0), m.screen_h - view_height))
 }
@@ -221,11 +224,13 @@ magnifier_follow_events :: proc "contextless" (m: ^Magnifier_State, now: ^access
 	if focus < 0 || int(focus) >= now.node_count {
 		return false
 	}
+
 	for &event in events {
 		if event.kind == .Focus_Changed || (event.kind == .Value_Changed && event.node_index == focus) {
 			magnifier_follow_box(m, now.nodes[focus].box)
 			return true
 		}
 	}
+
 	return false
 }

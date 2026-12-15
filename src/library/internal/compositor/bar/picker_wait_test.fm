@@ -21,13 +21,14 @@ picker_wait_bounds_every_waiting_stage_and_saturates :: proc(t: ^testing.T) {
 	// Each waiting stage clamps loop deadline, stays silent one ms before the
 	// bound, and returns its exact recovery action at and past the bound.
 	cases := (struct {
-		stage:  Picker_Stage,
-		action: Picker_Timeout_Action,
-	}).[
+			stage:  Picker_Stage,
+			action: Picker_Timeout_Action,
+		}).[
 		{.Opening, .Abandon_Open},
 		{.Paging, .Cancel_Page},
 		{.Picking, .Refuse_Pick},
 	]
+
 	for item in cases {
 		testing.expect(t, picker_stage_waits(item.stage))
 		testing.expect_value(t, picker_wait_deadline(item.stage, 2500, 9000), u64(2500))

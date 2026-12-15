@@ -54,34 +54,34 @@ Segment_Override :: enum u8 {
 
 // The memory operand of a decoded instruction: the parts of its address.
 Memory_Operand :: struct {
-	base:          General_Register,
-	has_base:      bool,
-	index:         General_Register,
-	has_index:     bool,
-	scale:         u8, // 1, 2, 4 or 8.
-	displacement:  i64,
-	rip_relative:  bool, // 64-bit code: the address after the instruction plus the displacement.
-	segment:       Segment_Override,
-	address_32:    bool, // The prefix 67: an address of 32 bits.
+	base:         General_Register,
+	has_base:     bool,
+	index:        General_Register,
+	has_index:    bool,
+	scale:        u8, // 1, 2, 4 or 8.
+	displacement: i64,
+	rip_relative: bool, // 64-bit code: the address after the instruction plus the displacement.
+	segment:      Segment_Override,
+	address_32:   bool, // The prefix 67: an address of 32 bits.
 }
 
 // One decoded access to a device.
 Device_Access :: struct {
-	direction:        Device_Access_Direction,
-	size:             u8, // The bytes of the access: 1, 2, 4 or 8.
-	register:         General_Register, // The register of the access; none for an immediate write.
-	high_byte:        bool, // The register is ah, ch, dh or bh: bits 8 to 15 of rax, rcx, rdx or rbx.
-	immediate:        bool, // A write of the immediate value, not of a register.
+	direction: Device_Access_Direction,
+	size:      u8, // The bytes of the access: 1, 2, 4 or 8.
+	register:  General_Register, // The register of the access; none for an immediate write.
+	high_byte: bool, // The register is ah, ch, dh or bh: bits 8 to 15 of rax, rcx, rdx or rbx.
+	immediate: bool, // A write of the immediate value, not of a register.
 	immediate_value:  u64,
 	destination_size: u8, // A read: the bytes of the register that it writes (movzx and movsx write more than they read).
 	sign_extend:      bool, // A read of movsx: the value fills the register with its sign bit.
-	length:           u8, // The bytes of the instruction.
-	operand:          Memory_Operand, // The parts of the address of the memory operand.
+	length:  u8, // The bytes of the instruction.
+	operand: Memory_Operand, // The parts of the address of the memory operand.
 }
 
 Instruction_Refusal :: enum u8 {
-	None             = 0,
-	Truncated        = 1, // The bytes end before the instruction.
+	None      = 0,
+	Truncated = 1, // The bytes end before the instruction.
 	Unknown_Opcode   = 2, // Not one of the decoded forms.
 	Register_Operand = 3, // The operand is a register, not memory: no access to a device.
 	Too_Long         = 4, // More than 15 bytes.
@@ -91,11 +91,12 @@ Instruction_Refusal :: enum u8 {
 // the code is 64-bit, where 40 to 4F are the REX prefix; else the code is
 // 32-bit, where they are other instructions.
 device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (access: Device_Access, refusal: Instruction_Refusal) {
-	at := 0
+	at         := 0
 	operand_16 := false
 	address_32 := false
-	segment := Segment_Override.None
-	rex: u8 = 0
+	segment    := Segment_Override.None
+	rex: u8     = 0
+
 	// The prefixes: the operand size, the address size (64-bit only), and the
 	// segments, which do not change the physical address that the kernel gave.
 	prefixes: for {
@@ -126,6 +127,7 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 			return {}, .Too_Long
 		}
 	}
+
 	if long_mode && bytes[at] & 0xF0 == 0x40 {
 		rex = bytes[at]
 		at += 1
@@ -133,19 +135,19 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 			return {}, .Truncated
 		}
 	}
-	rex_w := rex & 0x8 != 0
-	rex_r := rex & 0x4 != 0
-	rex_x := rex & 0x2 != 0
-	rex_b := rex & 0x1 != 0
-	wide_size := u8(rex_w ? 8 : operand_16 ? 2 : 4)
-	opcode := u16(bytes[at])
-	at += 1
+	rex_w     := rex & 0x8 != 0
+	rex_r     := rex & 0x4 != 0
+	rex_x     := rex & 0x2 != 0
+	rex_b     := rex & 0x1 != 0
+	wide_size := u8(rex_w ?8: operand_16 ?2: 4)
+	opcode    := u16(bytes[at])
+	at        += 1
 	if opcode == 0x0F {
 		if at >= len(bytes) {
 			return {}, .Truncated
 		}
 		opcode = 0x0F00 | u16(bytes[at])
-		at += 1
+		at    += 1
 	}
 	immediate_bytes := 0
 	switch opcode {
@@ -162,7 +164,7 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 		immediate_bytes = 1
 	case 0xC7:
 		access = {direction = .Write, size = wide_size, immediate = true}
-		immediate_bytes = operand_16 && !rex_w ? 2 : 4
+		immediate_bytes = operand_16 && !rex_w ?2: 4
 	case 0x0FB6:
 		access = {direction = .Read, size = 1, destination_size = wide_size}
 	case 0x0FB7:
@@ -178,8 +180,8 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 		return {}, .Truncated
 	}
 	modrm := bytes[at]
-	at += 1
-	mode := modrm >> 6
+	at    += 1
+	mode  := modrm >> 6
 	register_field := modrm >> 3 & 0x7
 	rm := modrm & 0x7
 	if mode == 3 {
@@ -188,7 +190,7 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 	if access.immediate && register_field != 0 {
 		return {}, .Unknown_Opcode // C6 and C7 with another extension are not mov.
 	}
-	operand := Memory_Operand{scale = 1, segment = segment, address_32 = address_32}
+	operand      := Memory_Operand {scale = 1, segment = segment, address_32 = address_32}
 	displacement := 0
 	if rm == 4 {
 		// A SIB byte; its base 5 with the mode 0 has a displacement of 32 bits.
@@ -196,9 +198,9 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 			return {}, .Truncated
 		}
 		sib := bytes[at]
-		at += 1
+		at  += 1
 		operand.scale = u8(1) << (sib >> 6)
-		index_number := sib >> 3 & 0x7 | (rex_x ? 8 : 0)
+		index_number := sib >> 3 & 0x7 | (rex_x ?8: 0)
 		// The index 4 with no REX.X is no index.
 		if index_number != 4 {
 			index_register := enum_word.member_of_word(General_Register, u64(index_number)) or {
@@ -209,16 +211,16 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 		if mode == 0 && sib & 0x7 == 5 {
 			displacement = 4
 		} else {
-			base_register := enum_word.member_of_word(General_Register, u64(sib & 0x7 | (rex_b ? 8 : 0))) or {
+			base_register := enum_word.member_of_word(General_Register, u64(sib & 0x7 | (rex_b ?8: 0))) or {
 				return {}, .Unknown_Opcode
 			}
 			operand.base, operand.has_base = base_register, true
 		}
 	} else if mode == 0 && rm == 5 {
-		displacement = 4 // rip-relative in 64-bit code, an absolute address in 32-bit code.
+		displacement         = 4 // rip-relative in 64-bit code, an absolute address in 32-bit code.
 		operand.rip_relative = long_mode
 	} else {
-		base_register := enum_word.member_of_word(General_Register, u64(rm | (rex_b ? 8 : 0))) or {
+		base_register := enum_word.member_of_word(General_Register, u64(rm | (rex_b ?8: 0))) or {
 			return {}, .Unknown_Opcode
 		}
 		operand.base, operand.has_base = base_register, true
@@ -244,9 +246,11 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 	}
 	if immediate_bytes > 0 {
 		value := u64(0)
-		for index in 0 ..< immediate_bytes {
+
+		for index in 0..<immediate_bytes {
 			value |= u64(bytes[at + index]) << (u64(index) * 8)
 		}
+
 		// A 32-bit immediate of a 64-bit write is sign-extended.
 		if immediate_bytes == 4 && access.size == 8 && value & 0x8000_0000 != 0 {
 			value |= 0xFFFF_FFFF_0000_0000
@@ -258,7 +262,7 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 		return {}, .Too_Long
 	}
 	if !access.immediate {
-		number := register_field | (rex_r ? 8 : 0)
+		number := register_field | (rex_r ?8: 0)
 		// Without REX, the bytes 4 to 7 of an operand of one byte are ah, ch,
 		// dh and bh; with REX, they are spl, bpl, sil and dil.
 		if access.size == 1 && access.destination_size <= 1 && rex == 0 && number >= 4 && number < 8 {
@@ -345,7 +349,7 @@ general_register_pointer :: proc "contextless" (registers: ^op.Guest_Registers, 
 
 // size_mask gives the mask of the low bytes of a value.
 size_mask :: proc "contextless" (size: u8) -> u64 {
-	return size >= 8 ? max(u64) : (u64(1) << (u64(size) * 8)) - 1
+	return size >= 8 ?max(u64): (u64(1) << (u64(size) * 8)) - 1
 }
 
 // device_access_value gives the value that a decoded write sends.
@@ -369,7 +373,7 @@ sign_extended :: proc "contextless" (value: u64, size: u8) -> u64 {
 	}
 	bits := u64(size) * 8
 	sign := u64(1) << (bits - 1)
-	low := value & size_mask(size)
+	low  := value & size_mask(size)
 	return (low ~ sign) - sign
 }
 
@@ -380,7 +384,7 @@ sign_extended :: proc "contextless" (value: u64, size: u8) -> u64 {
 device_access_complete :: proc "contextless" (registers: ^op.Guest_Registers, access: Device_Access, value: u64) {
 	if access.direction == .Read {
 		target := general_register_pointer(registers, access.register)
-		read := value & size_mask(access.size)
+		read   := value & size_mask(access.size)
 		if access.sign_extend {
 			read = sign_extended(read, access.size) & size_mask(access.destination_size)
 		}
@@ -392,7 +396,7 @@ device_access_complete :: proc "contextless" (registers: ^op.Guest_Registers, ac
 		case access.destination_size == 8:
 			target^ = read
 		case:
-			mask := size_mask(access.destination_size)
+			mask   := size_mask(access.destination_size)
 			target^ = target^ &~ mask | read
 		}
 	}

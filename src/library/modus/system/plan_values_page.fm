@@ -27,6 +27,7 @@ plan_values_of_process :: proc "contextless" (values: ^[op.CONTEXT_VALUES]u64, c
 	if !mapped || !plan_values.owner_page_sizes_valid(page, copy.bytes[:]) {
 		return {}, false
 	}
+
 	for {
 		sequence, copied, met := plan_values.owner_page_copy(page, copy.bytes[:])
 		if copied {
@@ -40,6 +41,7 @@ plan_values_of_process :: proc "contextless" (values: ^[op.CONTEXT_VALUES]u64, c
 			word_wait(plan_values.owner_page_sequence(page), met)
 		}
 	}
+
 	owner_values, found = plan_values.owner_page_read(copy.bytes[:])
 	if !found {
 		log(.Warning, "plan values: the page of the plan values of this process does not pass its border: the defaults of its contract hold")

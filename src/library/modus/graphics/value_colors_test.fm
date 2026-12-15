@@ -12,7 +12,7 @@ value_contrast_ratio :: proc(first, second: Color) -> f64 {
 	luminance :: proc(c: Color) -> f64 {
 		channel :: proc(value: u32) -> f64 {
 			part := f64(value) / 255.0
-			return part <= 0.03928 ? part / 12.92 : color.power_f64((part + 0.055) / 1.055, 2.4)
+			return part <= 0.03928 ?part / 12.92: color.power_f64((part + 0.055) / 1.055, 2.4)
 		}
 		value := u32(c)
 		return 0.2126 * channel((value >> 16) & 0xFF) + 0.7152 * channel((value >> 8) & 0xFF) + 0.0722 * channel(value & 0xFF)
@@ -30,10 +30,12 @@ value_contrast_ratio :: proc(first, second: Color) -> f64 {
 @(test)
 value_colors_keep_their_contrast :: proc(t: ^testing.T) {
 	for of in Appearance {
-		tokens := color_tokens_of(of)
+		tokens   := color_tokens_of(of)
 		surfaces := Color.[tokens.background, tokens.card_top, tokens.card_bottom]
+
 		for kind in value_kinds.Value_Kind {
 			c := value_kind_color(kind, of)
+
 			for surface in surfaces {
 				ratio := value_contrast_ratio(c, surface)
 				testing.expect(t, ratio >= TEXT_CONTRAST_LEAST, "value kind contrast below minimum")

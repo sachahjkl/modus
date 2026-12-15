@@ -1,9 +1,9 @@
 // Pure-Formula `modustool` CLI entry point (zero Odin, zero libc).
 #module main
 
-#collection modus  "../../src/library/modus"
+#collection modus "../../src/library/modus"
 #collection driver "../../src/library/driver"
-#collection lex    "../../src/library/lex"
+#collection lex "../../src/library/lex"
 #collection internal "../../src/library/internal"
 #collection sysmod "../../src/modules/system"
 
@@ -18,11 +18,11 @@ MAIN_ARENA_BYTES :: 1024 * 1024 * 1024
 
 run_site_command :: proc(arena: ^memory.Arena, opts: commands.Cli_Options) -> int {
 	slab, slab_ok := os.memory_allocate(4 * 1024 * 1024 * 1024)
-	use_arena := arena
+	use_arena     := arena
 	local_arena: memory.Arena
 	if slab_ok {
 		local_arena = memory.arena_make(slab)
-		use_arena = &local_arena
+		use_arena   = &local_arena
 	}
 	defer if slab_ok {
 		_ = os.memory_free(slab)
@@ -31,8 +31,8 @@ run_site_command :: proc(arena: ^memory.Arena, opts: commands.Cli_Options) -> in
 	prev := site_rt.arena_set(use_arena)
 	defer _ = site_rt.arena_set(prev)
 
-	target_dir := len(opts.out_dir) > 0 ? opts.out_dir : commands.SITE_DEFAULT_OUT
-	target_addr := len(opts.site_address) > 0 ? opts.site_address : site_pkg.SITE_ADDRESS
+	target_dir  := len(opts.out_dir) > 0 ?opts.out_dir: commands.SITE_DEFAULT_OUT
+	target_addr := len(opts.site_address) > 0 ?opts.site_address: site_pkg.SITE_ADDRESS
 	cmds := site_foundation.Command.[
 		{name = "help", about = "show the commands of modustool"},
 		{name = "version", about = "show modustool and system release version"},

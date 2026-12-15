@@ -33,10 +33,11 @@ roles_command :: proc "contextless" (step: rd.Plan_Roles_Step, argument: u64 = 0
 		return {}, false
 	}
 	tag := root_requests_tag_next()
-	if !system.send(&root_requests.ring.commands, ring.Record{kind = u32(root_ring.Root_Command.Plan_Roles), tag = tag, values = {0 = u64(step), 1 = argument}}) {
+	if !system.send(&root_requests.ring.commands, ring.Record { kind = u32(root_ring.Root_Command.Plan_Roles), tag = tag, values = { 0 = u64(step), 1 = argument } }) {
 		return {}, false
 	}
 	limit := system.time() + ROLES_ANSWER_BOUND_MILLISECONDS
+
 	for {
 		for record in system.receive(&root_requests.ring.completions) {
 			if record.tag == tag {
@@ -44,6 +45,7 @@ roles_command :: proc "contextless" (step: rd.Plan_Roles_Step, argument: u64 = 0
 			}
 			roles_late_completion_close(record)
 		}
+
 		wait := system.wait_begin()
 		system.wait_records(&wait, &root_requests.ring.completions)
 		if system.wait_end(&wait, limit) >= limit {
@@ -123,9 +125,9 @@ roles_port_bind :: proc "contextless" (state: ^plans_core.Plans_State) -> bool {
 	case .None, .No_Plan, .Applied:
 	case .Plan_Refused:
 		_, record, _ := plans_core.current_plan(state, plans_core.MACHINE_PRINCIPAL)
-		system.log_fact(.Warning, Plan_Roles_Image_Defaults{generation = record.generation, refusal_code = u64(state.roles_stored_refusal)})
+		system.log_fact(.Warning, Plan_Roles_Image_Defaults {generation = record.generation, refusal_code = u64(state.roles_stored_refusal)})
 	case .Store_Unread, .Core_Unread:
-		system.log_fact(.Warning, Plan_Roles_Unreconciled{generation = generation, refusal_code = u64(state.roles_refusal)})
+		system.log_fact(.Warning, Plan_Roles_Unreconciled {generation = generation, refusal_code = u64(state.roles_refusal)})
 	}
 	roles_loaded_tell(outcome, state.roles.generation)
 	return true
@@ -137,7 +139,7 @@ roles_port_bind :: proc "contextless" (state: ^plans_core.Plans_State) -> bool {
 @(private = "file")
 roles_loaded_tell :: proc "contextless" (outcome: rd.Plan_Roles_Load_Outcome, generation: u64) {
 	_, answered := roles_command(.Loaded, u64(outcome))
-	system.log_fact(.Info, Plan_Roles_Loaded{outcome_code = u64(outcome), generation = generation, answered = answered ? 1 : 0})
+	system.log_fact(.Info, Plan_Roles_Loaded {outcome_code = u64(outcome), generation = generation, answered = answered ?1: 0})
 }
 
 // Plan value: initial pause (50 ms) lets a busy service ring drain one pass
@@ -153,7 +155,7 @@ roles_busy_pause_attempt: u32
 // ring never wake early and burn retries in microseconds.
 @(private = "file")
 roles_pause :: proc "contextless" (user: rawptr) {
-	shift := min(roles_busy_pause_attempt, u32(10))
+	shift    := min(roles_busy_pause_attempt, u32(10))
 	pause_ms := min(ROLES_BUSY_INITIAL_PAUSE_MILLISECONDS << shift, system.ANSWER_BOUND_MILLISECONDS)
 	roles_busy_pause_attempt += 1
 	wait := system.wait_begin()
@@ -169,7 +171,7 @@ roles_busy_tell :: proc "contextless" (state: ^plans_core.Plans_State) {
 		return
 	}
 	state.roles_busy_resends = 0
-	system.log_fact(.Warning, Plan_Roles_Busy{resends = plans_core.ROLES_BUSY_RESEND_BOUND, pause = ROLES_BUSY_INITIAL_PAUSE_MILLISECONDS})
+	system.log_fact(.Warning, Plan_Roles_Busy {resends = plans_core.ROLES_BUSY_RESEND_BOUND, pause = ROLES_BUSY_INITIAL_PAUSE_MILLISECONDS})
 }
 
 // roles_compensation_tell writes the line of a compensation of the core that
@@ -179,7 +181,7 @@ roles_compensation_tell :: proc "contextless" (state: ^plans_core.Plans_State) {
 		return
 	}
 	state.roles_compensation_failed = false
-	system.log_fact(.Warning, Plan_Roles_Unreconciled{generation = state.roles.generation, refusal_code = u64(state.roles_refusal)})
+	system.log_fact(.Warning, Plan_Roles_Unreconciled {generation = state.roles.generation, refusal_code = u64(state.roles_refusal)})
 }
 
 // values_resend_tell writes the line of values that the core did not take,
@@ -193,7 +195,7 @@ values_resend_tell :: proc "contextless" (state: ^plans_core.Plans_State) {
 	if state.values_cause == .Refused {
 		cause = plan_values.SET_PROBLEM_NAMES[state.values_problem]
 	}
-	system.log_fact(.Warning, Plan_Values_Unreconciled{generation = state.values_unreconciled_generation, cause = value_kinds.text_field(cause, VALUES_CAUSE_FIELD_BYTES)})
+	system.log_fact(.Warning, Plan_Values_Unreconciled {generation = state.values_unreconciled_generation, cause = value_kinds.text_field(cause, VALUES_CAUSE_FIELD_BYTES)})
 }
 
 // roles_replace writes a set in the roles page and asks the core to take it.
@@ -204,7 +206,7 @@ roles_replace :: proc "contextless" (user: rawptr, set: ^rd.Plan_Roles_Set, step
 	}
 	intrinsics.mem_copy_non_overlapping(roles_page, set, size_of(rd.Plan_Roles_Set))
 	completion := roles_command(step) or {
-		system.log_fact(.Warning, Plan_Roles_Refused{generation = set.generation, refusal_code = u64(rd.Plan_Roles_Refusal.Stale_Serial)})
+		system.log_fact(.Warning, Plan_Roles_Refused {generation = set.generation, refusal_code = u64(rd.Plan_Roles_Refusal.Stale_Serial)})
 		return .Stale_Serial
 	}
 	if completion.kind == u32(call_outcome.Call_Outcome.Succeeded) {
@@ -221,6 +223,6 @@ roles_replace :: proc "contextless" (user: rawptr, set: ^rd.Plan_Roles_Set, step
 	if refusal != .Grants_Busy {
 		roles_busy_pause_attempt = 0
 	}
-	system.log_fact(.Warning, Plan_Roles_Refused{generation = set.generation, refusal_code = u64(refusal)})
+	system.log_fact(.Warning, Plan_Roles_Refused {generation = set.generation, refusal_code = u64(refusal)})
 	return refusal
 }

@@ -27,6 +27,7 @@ member_of_word :: proc "contextless" ($Enum: typeid, word: u64) -> (member: Enum
 			return candidate, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -56,10 +57,12 @@ member_of_argument :: proc "contextless" (argument: $Enum) -> (member: Enum, ok:
 set_of_argument :: proc "contextless" (argument: bit_set[$Enum; u64]) -> (set: bit_set[Enum; u64], ok: bool) where intrinsics.type_is_enum(Enum) {
 	// The compiler refuses a bit_set[Enum; u64] of a member value past 63.
 	known: u64
+
 	for candidate in Enum {
 		known |= u64(1) << u64(candidate)
 	}
-	if transmute(u64)argument & ~known != 0 {
+
+	if transmute(u64) argument & ~known != 0 {
 		return {}, false
 	}
 	return argument, true

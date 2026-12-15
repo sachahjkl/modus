@@ -36,8 +36,8 @@ staged_grant_spec: rd.Device_Grant_Spec
 staged_binding: dc.Device_Binding
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -74,7 +74,7 @@ status :: proc "c" (result: ^Devices_Status, error: ^errors.Error_Record) -> cal
 reply_bad_command :: proc "contextless" (command: ring.Record, kind: errors.Kind, arg: i64, value: i64, limit: i64 = 0) {
 	ring.push(
 		&service_ring.completions,
-		ring.Record{
+		ring.Record {
 			kind   = u32(rd.Devices_Ring_Status.Bad_Command),
 			tag    = command.tag,
 			values = errors.ring_fail(command.kind, kind, .Bytes, arg, value, limit),
@@ -102,10 +102,10 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		intrinsics.mem_copy_non_overlapping(&copied_identity, rawptr(&service_region_base[entry_offset]), size_of(rd.Device_Identity_Entry))
 		refusal := dc.register_identity(&service_state, copied_identity)
 		if refusal != .None {
-			system.log_fact(.Warning, Command_Refused{command_kind = u64(command.kind), refusal_code = u64(refusal)})
+			system.log_fact(.Warning, Command_Refused {command_kind = u64(command.kind), refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(rd.Devices_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(refusal), 0, 0, 0, 0, 0, 0},
@@ -115,7 +115,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		}
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(rd.Devices_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {service_state.counters.identity_count, 0, 0, 0, 0, 0, 0},
@@ -123,9 +123,9 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		)
 
 	case .Bind_Device:
-		disc_offset := command.values[0]
-		service_slot := u32(command.values[1])
-		out_offset := command.values[2]
+		disc_offset   := command.values[0]
+		service_slot  := u32(command.values[1])
+		out_offset    := command.values[2]
 		identity_word := command.values[3]
 		if !region_range_valid(disc_offset, size_of(rd.Pci_Discovered_Device)) || !region_range_valid(out_offset, size_of(rd.Device_Grant_Spec)) {
 			reply_bad_command(command, .Out_Of_Range, 1, i64(disc_offset), i64(service_region_bytes))
@@ -137,10 +137,10 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		intrinsics.mem_copy_non_overlapping(&copied_discovered, rawptr(&service_region_base[disc_offset]), size_of(rd.Pci_Discovered_Device))
 		spec, bind_ref, grant_ref := dc.bind_device(&service_state, &copied_discovered, service_slot, identity_word)
 		if bind_ref != .None {
-			system.log_fact(.Warning, Command_Refused{command_kind = u64(command.kind), refusal_code = u64(bind_ref)})
+			system.log_fact(.Warning, Command_Refused {command_kind = u64(command.kind), refusal_code = u64(bind_ref)})
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(rd.Devices_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(bind_ref), u64(grant_ref), 0, 0, 0, 0, 0},
@@ -150,16 +150,16 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		}
 		staged_grant_spec = spec
 		intrinsics.mem_copy_non_overlapping(rawptr(&service_region_base[out_offset]), &staged_grant_spec, size_of(rd.Device_Grant_Spec))
-		system.log_fact(.Info, Device_Bound{
-			role         = u64(spec.role),
-			bus          = u64(spec.location.bus),
-			device       = u64(spec.location.device),
-			function     = u64(spec.location.function),
-			service_slot = u64(service_slot),
-		})
+		system.log_fact(.Info, Device_Bound {
+				role     = u64(spec.role),
+				bus      = u64(spec.location.bus),
+				device   = u64(spec.location.device),
+				function = u64(spec.location.function),
+				service_slot = u64(service_slot),
+			})
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(rd.Devices_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {u64(spec.role), spec.granted_rights_word, 0, 0, 0, 0, 0},
@@ -167,11 +167,11 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		)
 
 	case .Release_Device:
-		loc := rd.Pci_Location{bus = u8(command.values[0]), device = u8(command.values[1]), function = u8(command.values[2])}
+		loc := rd.Pci_Location {bus = u8(command.values[0]), device = u8(command.values[1]), function = u8(command.values[2])}
 		if !dc.release_device(&service_state, loc) {
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(rd.Devices_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {0, 0, 0, 0, 0, 0, 0},
@@ -181,7 +181,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		}
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(rd.Devices_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {service_state.counters.active_bindings, 0, 0, 0, 0, 0, 0},
@@ -192,16 +192,17 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		// A word past 16 bits names no PCI identifier, and a word after the
 		// two identifiers is no part of the command.
 		for word, index in command.values {
-			limit := index < 2 ? u64(max(u16)) : 0
+			limit := index < 2 ?u64(max(u16)): 0
 			if word > limit {
 				reply_bad_command(command, .Out_Of_Range, i64(index) + 1, i64(word), i64(limit))
 				return
 			}
 		}
+
 		entry := dc.lookup_identity(&service_state, u16(command.values[0]), u16(command.values[1])) or refusal {
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(rd.Devices_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(refusal), 0, 0, 0, 0, 0, 0},
@@ -211,7 +212,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		}
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(rd.Devices_Ring_Status.Ok),
 				tag    = command.tag,
 				values = rd.device_identity_answer_values(entry),
@@ -219,7 +220,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		)
 
 	case .Query_Binding:
-		loc := rd.Pci_Location{bus = u8(command.values[0]), device = u8(command.values[1]), function = u8(command.values[2])}
+		loc        := rd.Pci_Location {bus = u8(command.values[0]), device = u8(command.values[1]), function = u8(command.values[2])}
 		out_offset := command.values[3]
 		if !region_range_valid(out_offset, size_of(dc.Device_Binding)) {
 			reply_bad_command(command, .Out_Of_Range, 4, i64(out_offset), i64(service_region_bytes))
@@ -228,7 +229,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		binding := dc.find_binding(&service_state, loc) or {
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(rd.Devices_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {0, 0, 0, 0, 0, 0, 0},
@@ -240,7 +241,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		intrinsics.mem_copy_non_overlapping(rawptr(&service_region_base[out_offset]), &staged_binding, size_of(dc.Device_Binding))
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(rd.Devices_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {u64(binding.grant_spec.role), u64(binding.service_slot), 0, 0, 0, 0, 0},
@@ -252,7 +253,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 // entry initializes the delegated devices service ring and serves PCI identity
 // registration, device binding, release, and query commands until stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	open_status: call_outcome.Call_Outcome
 	if service_ring, open_status = system.ring_open(ctx.handles[rd.DEVICES_RING_SLOT]); open_status != .Succeeded {
 		fail("no devices service ring")
@@ -267,24 +268,27 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if map_status != .Succeeded {
 			fail("cannot map the devices data region")
 		}
-		service_region_base = ([^]u8)(address)
+		service_region_base  = ([^]u8)(address)
 		service_region_bytes = pages * system.PAGE_SIZE
 	}
 
 	dc.state_init(&service_state)
-	system.log_fact(.Info, Service_Ready{identities = service_state.counters.identity_count})
+	system.log_fact(.Info, Service_Ready {identities = service_state.counters.identity_count})
 
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
-		wait := system.wait_begin()
+		wait     := system.wait_begin()
 		answered := false
+
 		for ring.count(&service_ring.completions) < ring.capacity(&service_ring.completions) {
 			command := system.receive(&service_ring.commands) or_break
 			handle_command(command)
 			answered = true
 		}
+
 		if answered {
 			system.wake_reader(&service_ring.completions)
 		}

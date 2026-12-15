@@ -28,7 +28,7 @@ LEXPKGS_SOURCE_VARIABLE :: "LEXPKGS_SOURCE"
 
 // The C files of the test module: the thin libc and the test programs.
 @(private)
-C_SOURCES_LIST :: [9]string{
+C_SOURCES_LIST :: [9]string {
 	"thin_libc/modus_thin_libc.c",
 	"thin_libc/modus_thin_libc_memory.c",
 	"thin_libc/modus_thin_libc_math.c",
@@ -43,7 +43,7 @@ C_SOURCES_LIST :: [9]string{
 // The flags of clang for each C file of an outside source, matching
 // tools/modustool/build/modules.odin (c_compile_flags).
 @(private)
-C_COMPILE_FLAGS :: [21]string{
+C_COMPILE_FLAGS :: [21]string {
 	"--target=x86_64-unknown-none-elf",
 	"-std=gnu11",
 	"-O2",
@@ -69,7 +69,7 @@ C_COMPILE_FLAGS :: [21]string{
 
 // The warning flags of the test module: every warning is an error.
 @(private)
-C_WARNING_FLAGS :: [5]string{
+C_WARNING_FLAGS :: [5]string {
 	"-Wall",
 	"-Wextra",
 	"-Werror",
@@ -78,7 +78,7 @@ C_WARNING_FLAGS :: [5]string{
 }
 
 @(private)
-C_INCLUDE_FOLDERS :: [3]string{
+C_INCLUDE_FOLDERS :: [3]string {
 	"thin_libc/include",
 	"thin_libc",
 	"programs",
@@ -87,7 +87,7 @@ C_INCLUDE_FOLDERS :: [3]string{
 // Instructions that reach the host or the privileged machine. int3 is allowed
 // only as trailing padding before the start of a function.
 @(private)
-C_HOST_INSTRUCTIONS :: [26]string{
+C_HOST_INSTRUCTIONS :: [26]string {
 	"syscall", "sysenter", "sysexit", "sysret", "int", "into",
 	"in", "out", "ins", "outs", "hlt", "cli", "sti", "cpuid",
 	"rdtsc", "rdtscp", "rdrand", "rdseed", "rdpid", "lgdt", "lidt",
@@ -103,14 +103,14 @@ C_Answer :: struct {
 #assert(size_of(C_Answer) == 16)
 
 Built_Module :: struct {
-	file:                   []u8,
-	problem:                string,
+	file:    []u8,
+	problem: string,
 	undefined_symbols:      string,
 	host_instruction_lines: []string,
 	headers_outside:        []string,
 	instruction_count:      int,
-	digest:                 blake3.Hash,
-	backing:                []u8,
+	digest:  blake3.Hash,
+	backing: []u8,
 }
 
 Loaded_Module :: struct {
@@ -172,15 +172,15 @@ print_line :: proc(text: string) {
 print_fail_msg :: proc(msg: string, loc := #caller_location) {
 	buf: [512]u8
 	arena := memory.arena_make(buf[:])
-	b := strings.builder_make(0, memory.arena_allocator(&arena))
-	_, _ = strings.builder_write_string(&b, "FAIL ")
-	_, _ = strings.builder_write_string(&b, loc.file)
-	_ = strings.builder_write_byte(&b, ':')
-	_, _ = strings.builder_write_i64(&b, i64(loc.line))
-	_, _ = strings.builder_write_string(&b, ": ")
-	_, _ = strings.builder_write_string(&b, msg)
-	_ = strings.builder_write_byte(&b, '\n')
-	_ = os.write_standard_error(strings.to_string(&b))
+	b     := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _   = strings.builder_write_string(&b, "FAIL ")
+	_, _   = strings.builder_write_string(&b, loc.file)
+	_      = strings.builder_write_byte(&b, ':')
+	_, _   = strings.builder_write_i64(&b, i64(loc.line))
+	_, _   = strings.builder_write_string(&b, ": ")
+	_, _   = strings.builder_write_string(&b, msg)
+	_      = strings.builder_write_byte(&b, '\n')
+	_      = os.write_standard_error(strings.to_string(&b))
 }
 
 expect_msg :: proc(t: ^testing.T, condition: bool, message: string, loc := #caller_location) -> bool {
@@ -201,57 +201,68 @@ bytes_all_of :: proc "contextless" (data: []u8, value: u8) -> bool {
 	for b in data {
 		if b != value do return false
 	}
+
 	return true
 }
 
 cstring_slice :: proc "contextless" (buf: []u8) -> string {
 	n := 0
+
 	for n < len(buf) && buf[n] != 0 {
 		n += 1
 	}
+
 	return string(buf[:n])
 }
 
 string_repeat :: proc(arena: ^memory.Arena, text: string, count: int) -> string {
 	if count <= 0 || len(text) == 0 do return ""
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = strings.reserve(&b, len(text) * count)
-	for _ in 0 ..< count {
+	_  = strings.reserve(&b, len(text) * count)
+
+	for _ in 0..<count {
 		_, _ = strings.builder_write_string(&b, text)
 	}
+
 	return strings.to_string(&b)
 }
 
 string_concat :: proc(arena: ^memory.Arena, parts: []string) -> string {
 	total := 0
+
 	for p in parts {
 		total += len(p)
 	}
+
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = strings.reserve(&b, total)
+	_  = strings.reserve(&b, total)
+
 	for p in parts {
 		_, _ = strings.builder_write_string(&b, p)
 	}
+
 	return strings.to_string(&b)
 }
 
 string_count_substring :: proc "contextless" (text: string, needle: string) -> int {
 	if len(needle) == 0 || len(needle) > len(text) do return 0
 	count := 0
-	pos := 0
+	pos   := 0
+
 	for pos <= len(text) - len(needle) {
 		rel := strings.index_string(text[pos:], needle)
 		if rel < 0 do break
 		count += 1
-		pos += rel + len(needle)
+		pos   += rel + len(needle)
 	}
+
 	return count
 }
 
 string_replace_once :: proc(arena: ^memory.Arena, text: string, old_str: string, new_str: string) -> (out: string, replaced: bool) {
 	idx := strings.index_string(text, old_str)
 	if idx < 0 do return text, false
-	b := strings.builder_make(0, memory.arena_allocator(arena))
+	b   := strings.builder_make(0, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&b, text[:idx])
 	_, _ = strings.builder_write_string(&b, new_str)
 	_, _ = strings.builder_write_string(&b, text[idx + len(old_str):])
@@ -260,9 +271,11 @@ string_replace_once :: proc(arena: ^memory.Arena, text: string, old_str: string,
 
 trim_right_slash :: proc "contextless" (path: string) -> string {
 	end := len(path)
+
 	for end > 0 && path[end - 1] == '/' {
 		end -= 1
 	}
+
 	return path[:end]
 }
 
@@ -272,9 +285,9 @@ le_read_u16 :: proc "contextless" (b: []u8, off: int) -> u16 {
 
 le_read_u32 :: proc "contextless" (b: []u8, off: int) -> u32 {
 	return u32(b[off]) |
-		(u32(b[off + 1]) << 8) |
-		(u32(b[off + 2]) << 16) |
-		(u32(b[off + 3]) << 24)
+	(u32(b[off + 1]) << 8) |
+	(u32(b[off + 2]) << 16) |
+	(u32(b[off + 3]) << 24)
 }
 
 le_read_u64 :: proc "contextless" (b: []u8, off: int) -> u64 {
@@ -317,7 +330,7 @@ le_append_u64 :: proc(b: ^strings.Builder, v: u64) {
 @(private = "file")
 sb_line :: proc(b: ^strings.Builder, text: string) {
 	_, _ = strings.builder_write_string(b, text)
-	_ = strings.builder_write_byte(b, '\n')
+	_    = strings.builder_write_byte(b, '\n')
 }
 
 @(private = "file")
@@ -334,10 +347,12 @@ c_header_begin :: proc(b: ^strings.Builder, guard: string, title: string, includ
 	_, _ = strings.builder_write_string(b, "#define ")
 	sb_line(b, guard)
 	sb_line(b, "")
+
 	for inc in includes {
 		_, _ = strings.builder_write_string(b, "#include ")
 		sb_line(b, inc)
 	}
+
 	sb_line(b, "")
 	sb_line(b, "#ifdef __cplusplus")
 	sb_line(b, "extern \"C\" {")
@@ -377,7 +392,7 @@ c_emit_offset_assert :: proc(b: ^strings.Builder, c_type: string, c_field: strin
 	_, _ = strings.builder_write_u64(b, u64(expected_offset))
 	_, _ = strings.builder_write_string(b, "U, \"")
 	_, _ = strings.builder_write_string(b, c_type)
-	_ = strings.builder_write_byte(b, '.')
+	_    = strings.builder_write_byte(b, '.')
 	_, _ = strings.builder_write_string(b, c_field)
 	sb_line(b, " offset must match contract\");")
 }
@@ -386,11 +401,11 @@ c_emit_offset_assert :: proc(b: ^strings.Builder, c_type: string, c_field: strin
 c_emit_define_u :: proc(b: ^strings.Builder, prefix: string, name: string, c_type: string, val: u64, suffix: string) {
 	_, _ = strings.builder_write_string(b, "#define ")
 	_, _ = strings.builder_write_string(b, prefix)
-	_ = strings.builder_write_byte(b, '_')
+	_    = strings.builder_write_byte(b, '_')
 	_, _ = strings.builder_write_string(b, name)
 	_, _ = strings.builder_write_string(b, " ((")
 	_, _ = strings.builder_write_string(b, c_type)
-	_ = strings.builder_write_byte(b, ')')
+	_    = strings.builder_write_byte(b, ')')
 	_, _ = strings.builder_write_u64(b, val)
 	_, _ = strings.builder_write_string(b, suffix)
 	sb_line(b, ")")
@@ -400,11 +415,11 @@ c_emit_define_u :: proc(b: ^strings.Builder, prefix: string, name: string, c_typ
 c_emit_define_i :: proc(b: ^strings.Builder, prefix: string, name: string, c_type: string, val: i64, suffix: string) {
 	_, _ = strings.builder_write_string(b, "#define ")
 	_, _ = strings.builder_write_string(b, prefix)
-	_ = strings.builder_write_byte(b, '_')
+	_    = strings.builder_write_byte(b, '_')
 	_, _ = strings.builder_write_string(b, name)
 	_, _ = strings.builder_write_string(b, " ((")
 	_, _ = strings.builder_write_string(b, c_type)
-	_ = strings.builder_write_byte(b, ')')
+	_    = strings.builder_write_byte(b, ')')
 	_, _ = strings.builder_write_i64(b, val)
 	_, _ = strings.builder_write_string(b, suffix)
 	sb_line(b, ")")
@@ -439,8 +454,8 @@ c_emit_u64_define :: proc(b: ^strings.Builder, name: string, val: u64) {
 
 @(private = "file")
 c_render_modus_types_h :: proc(arena: ^memory.Arena) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	incs := [3]string{"<stdbool.h>", "<stddef.h>", "<stdint.h>"}
+	b    := strings.builder_make(0, memory.arena_allocator(arena))
+	incs := [3]string {"<stdbool.h>", "<stddef.h>", "<stdint.h>"}
 	c_header_begin(&b, "MODUS_TYPES_H", "modus_types.h - Fundamental C11 contract types for modus", incs[:])
 
 	_, _ = strings.builder_write_string(&b, "#define MODUS_RELEASE_NUMBER \"")
@@ -466,12 +481,14 @@ c_render_modus_types_h :: proc(arena: ^memory.Arena) -> string {
 
 	sb_line(&b, "typedef uint8_t Modus_Value_Kind;")
 	c_emit_size_assert(&b, "Modus_Value_Kind", size_of(value_kinds.Value_Kind))
+
 	for m in value_kinds.Value_Kind {
 		raw := value_kinds.VALUE_KIND_NAMES[m]
 		if len(raw) == 0 do raw = "none"
 		upper, _ := strings.to_upper(raw, memory.arena_allocator(arena))
 		c_emit_define_u(&b, "MODUS_VALUE_KIND", upper, "Modus_Value_Kind", u64(m), "U")
 	}
+
 	sb_line(&b, "")
 
 	sb_line(&b, "typedef uint8_t Modus_Size_Unit;")
@@ -549,37 +566,43 @@ c_render_modus_types_h :: proc(arena: ^memory.Arena) -> string {
 
 @(private = "file")
 c_render_modus_call_outcome_h :: proc(arena: ^memory.Arena) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	incs := [1]string{"\"modus_types.h\""}
+	b    := strings.builder_make(0, memory.arena_allocator(arena))
+	incs := [1]string {"\"modus_types.h\""}
 	c_header_begin(&b, "MODUS_CALL_OUTCOME_H", "modus_call_outcome.h - The call outcome of an export that can fail", incs[:])
 
 	sb_line(&b, "typedef uint64_t Modus_Call_Outcome;")
 	c_emit_size_assert(&b, "Modus_Call_Outcome", size_of(call_outcome.Call_Outcome))
+
 	for m in call_outcome.Call_Outcome {
 		upper, _ := strings.to_upper(call_outcome.CALL_OUTCOME_NAMES[m], memory.arena_allocator(arena))
 		c_emit_define_u(&b, "MODUS_CALL_OUTCOME", upper, "Modus_Call_Outcome", u64(m), "ULL")
 	}
+
 	sb_line(&b, "")
 
 	sb_line(&b, "typedef uint8_t Modus_Effect_Group;")
 	c_emit_size_assert(&b, "Modus_Effect_Group", size_of(call_outcome.Effect_Group))
+
 	for g in call_outcome.Effect_Group {
 		upper, _ := strings.to_upper(call_outcome.EFFECT_GROUP_NAMES[g], memory.arena_allocator(arena))
 		c_emit_define_u(&b, "MODUS_EFFECT_GROUP", upper, "Modus_Effect_Group", u64(g), "U")
 	}
+
 	sb_line(&b, "")
 
 	sb_line(&b, "static inline Modus_Effect_Group modus_effect_group_of(Modus_Call_Outcome outcome) {")
 	sb_line(&b, "\tswitch (outcome) {")
+
 	for m in call_outcome.Call_Outcome {
 		oname, _ := strings.to_upper(call_outcome.CALL_OUTCOME_NAMES[m], memory.arena_allocator(arena))
 		gname, _ := strings.to_upper(call_outcome.EFFECT_GROUP_NAMES[call_outcome.EFFECT_GROUP_OF[m]], memory.arena_allocator(arena))
-		_, _ = strings.builder_write_string(&b, "\tcase MODUS_CALL_OUTCOME_")
-		_, _ = strings.builder_write_string(&b, oname)
-		_, _ = strings.builder_write_string(&b, ": return MODUS_EFFECT_GROUP_")
-		_, _ = strings.builder_write_string(&b, gname)
+		_, _      = strings.builder_write_string(&b, "\tcase MODUS_CALL_OUTCOME_")
+		_, _      = strings.builder_write_string(&b, oname)
+		_, _      = strings.builder_write_string(&b, ": return MODUS_EFFECT_GROUP_")
+		_, _      = strings.builder_write_string(&b, gname)
 		sb_line(&b, ";")
 	}
+
 	sb_line(&b, "\tdefault: return MODUS_EFFECT_GROUP_CHANGE_IN_DOUBT;")
 	sb_line(&b, "\t}")
 	sb_line(&b, "}")
@@ -607,24 +630,28 @@ c_render_modus_call_outcome_h :: proc(arena: ^memory.Arena) -> string {
 
 @(private = "file")
 c_render_modus_errors_h :: proc(arena: ^memory.Arena) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	incs := [1]string{"\"modus_types.h\""}
+	b    := strings.builder_make(0, memory.arena_allocator(arena))
+	incs := [1]string {"\"modus_types.h\""}
 	c_header_begin(&b, "MODUS_ERRORS_H", "modus_errors.h - Structured error record contract for modus", incs[:])
 
 	sb_line(&b, "typedef int64_t Modus_Error_Kind;")
 	c_emit_size_assert(&b, "Modus_Error_Kind", size_of(errors.Kind))
+
 	for m in errors.Kind {
 		upper, _ := strings.to_upper(errors.KIND_NAMES[m], memory.arena_allocator(arena))
 		c_emit_define_i(&b, "MODUS_ERROR_KIND", upper, "Modus_Error_Kind", i64(m), "LL")
 	}
+
 	sb_line(&b, "")
 
 	sb_line(&b, "typedef int64_t Modus_Error_Unit;")
 	c_emit_size_assert(&b, "Modus_Error_Unit", size_of(errors.Unit))
+
 	for m in errors.Unit {
 		upper, _ := strings.to_upper(errors.UNIT_MEMBER_NAMES[m], memory.arena_allocator(arena))
 		c_emit_define_i(&b, "MODUS_ERROR_UNIT", upper, "Modus_Error_Unit", i64(m), "LL")
 	}
+
 	sb_line(&b, "")
 
 	sb_line(&b, "typedef int64_t Modus_Error_End;")
@@ -686,12 +713,12 @@ c_render_modus_errors_h :: proc(arena: ^memory.Arena) -> string {
 
 @(private = "file")
 c_render_modus_module_h :: proc(arena: ^memory.Arena) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	incs := [1]string{"\"modus_types.h\""}
+	b    := strings.builder_make(0, memory.arena_allocator(arena))
+	incs := [1]string {"\"modus_types.h\""}
 	c_header_begin(&b, "MODUS_MODULE_H", "modus_module.h - Module binary format contract for modus", incs[:])
 
-	mfh := module.file_format_header()
-	magic_u64 := transmute(u64)mfh.magic
+	mfh       := module.file_format_header()
+	magic_u64 := transmute(u64) mfh.magic
 	c_emit_hex64_define(&b, "MODUS_MODULE_MAGIC", magic_u64)
 	c_emit_u32_define(&b, "MODUS_MODULE_VERSION", u64(mfh.version))
 	c_emit_u64_define(&b, "MODUS_MODULE_PAGE_SIZE", u64(module.PAGE_SIZE))
@@ -992,19 +1019,21 @@ generate_contract_headers :: proc(arena: ^memory.Arena, output_dir: string) -> s
 		name: string,
 		body: string,
 	}
-	files := [4]Header_File{
+	files := [4]Header_File {
 		{"modus_types.h", c_render_modus_types_h(arena)},
 		{"modus_call_outcome.h", c_render_modus_call_outcome_h(arena)},
 		{"modus_errors.h", c_render_modus_errors_h(arena)},
 		{"modus_module.h", c_render_modus_module_h(arena)},
 	}
+
 	for f in files {
-		parts := [3]string{output_dir, "/", f.name}
-		dest := string_concat(arena, parts[:])
-		if os.write_entire_file(dest, transmute([]u8)f.body) != .None {
+		parts := [3]string {output_dir, "/", f.name}
+		dest  := string_concat(arena, parts[:])
+		if os.write_entire_file(dest, transmute([]u8) f.body) != .None {
 			return "cannot write contract header"
 		}
 	}
+
 	return ""
 }
 
@@ -1015,11 +1044,11 @@ generate_contract_headers :: proc(arena: ^memory.Arena, output_dir: string) -> s
 
 @(private = "file")
 C_Header_Folders :: struct {
-	c_programs_dir:   string,
-	glue:             string,
+	c_programs_dir: string,
+	glue: string,
 	contract_headers: string,
 	manifest_text:    string,
-	problem:          string,
+	problem: string,
 }
 
 @(private = "file")
@@ -1045,10 +1074,10 @@ c_header_folders :: proc() -> C_Header_Folders {
 			header_folders_shared.problem = "cannot read current working directory"
 			return header_folders_shared
 		}
-		c_dir_parts := [2]string{trim_right_slash(cwd), "/src/outside/c_programs"}
+		c_dir_parts := [2]string {trim_right_slash(cwd), "/src/outside/c_programs"}
 		header_folders_shared.c_programs_dir = string_concat(&arena, c_dir_parts[:])
 
-		manifest_parts := [2]string{header_folders_shared.c_programs_dir, "/c_programs.manifest"}
+		manifest_parts := [2]string {header_folders_shared.c_programs_dir, "/c_programs.manifest"}
 		manifest_bytes := os.read_entire_file(string_concat(&arena, manifest_parts[:]), memory.arena_allocator(&arena)) or {
 			header_folders_shared.problem = "cannot read src/outside/c_programs/c_programs.manifest"
 			return header_folders_shared
@@ -1056,16 +1085,16 @@ c_header_folders :: proc() -> C_Header_Folders {
 		header_folders_shared.manifest_text = string(manifest_bytes)
 
 		lexpkgs, found := os.lookup_env(LEXPKGS_SOURCE_VARIABLE, memory.arena_allocator(&arena))
-		lexpkgs = trim_right_slash(lexpkgs)
+		lexpkgs         = trim_right_slash(lexpkgs)
 		if !found || len(lexpkgs) == 0 {
 			header_folders_shared.problem = "LEXPKGS_SOURCE is not set: run the test inside nix develop"
 			return header_folders_shared
 		}
-		glue_parts := [2]string{lexpkgs, "/glue"}
+		glue_parts := [2]string {lexpkgs, "/glue"}
 		header_folders_shared.glue = string_concat(&arena, glue_parts[:])
 
 		pid := linux.process_identifier()
-		hb := strings.builder_make(0, memory.arena_allocator(&arena))
+		hb  := strings.builder_make(0, memory.arena_allocator(&arena))
 		_, _ = strings.builder_write_string(&hb, "/tmp/c_programs_contract_headers_")
 		_, _ = strings.builder_write_i64(&hb, pid)
 		header_folders_shared.contract_headers = strings.to_string(&hb)
@@ -1084,6 +1113,7 @@ manifest_text_shared :: proc() -> string {
 parse_manifest_export_names :: proc(arena: ^memory.Arena, manifest_text: string) -> []string {
 	names := collections.array_make(string, 0, memory.arena_allocator(arena))
 	lines := strings.split(manifest_text, "\n", memory.arena_allocator(arena)) or { return nil }
+
 	for raw_line in lines {
 		line := strings.trim_space(raw_line)
 		if strings.has_prefix(line, "export ") {
@@ -1093,37 +1123,38 @@ parse_manifest_export_names :: proc(arena: ^memory.Arena, manifest_text: string)
 			}
 		}
 	}
+
 	return collections.to_slice(&names)
 }
 
 @(private = "file")
-ELF_PT_LOAD        :: u32(1)
+ELF_PT_LOAD :: u32(1)
 @(private = "file")
-ELF_PT_INTERP      :: u32(3)
+ELF_PT_INTERP :: u32(3)
 @(private = "file")
-ELF_PT_TLS         :: u32(7)
+ELF_PT_TLS :: u32(7)
 @(private = "file")
-ELF_PT_GNU_RELRO   :: u32(0x6474E552)
+ELF_PT_GNU_RELRO :: u32(0x6474E552)
 @(private = "file")
-ELF_PF_X           :: u32(1)
+ELF_PF_X :: u32(1)
 @(private = "file")
-ELF_PF_W           :: u32(2)
+ELF_PF_W :: u32(2)
 @(private = "file")
-ELF_PF_R           :: u32(4)
+ELF_PF_R :: u32(4)
 @(private = "file")
-ELF_SHT_PROGBITS   :: u32(1)
+ELF_SHT_PROGBITS :: u32(1)
 @(private = "file")
-ELF_SHT_SYMTAB     :: u32(2)
+ELF_SHT_SYMTAB :: u32(2)
 @(private = "file")
-ELF_SHT_RELA       :: u32(4)
+ELF_SHT_RELA :: u32(4)
 @(private = "file")
-ELF_SHT_DYNSYM     :: u32(11)
+ELF_SHT_DYNSYM :: u32(11)
 @(private = "file")
-ELF_SHF_ALLOC      :: u64(2)
+ELF_SHF_ALLOC :: u64(2)
 @(private = "file")
-ELF_R_X86_64_NONE     :: u32(0)
+ELF_R_X86_64_NONE :: u32(0)
 @(private = "file")
-ELF_R_X86_64_64       :: u32(1)
+ELF_R_X86_64_64 :: u32(1)
 @(private = "file")
 ELF_R_X86_64_GLOB_DAT :: u32(6)
 @(private = "file")
@@ -1149,9 +1180,11 @@ elf_cstr :: proc "contextless" (elf: []u8, str_off: u64, str_sz: u64, name_idx: 
 	limit := int(str_off + str_sz)
 	if limit > len(elf) do limit = len(elf)
 	end := start
+
 	for end < limit && elf[end] != 0 {
 		end += 1
 	}
+
 	return transmute(string)(elf[start:end])
 }
 
@@ -1161,18 +1194,18 @@ elf_shared_to_v9_module :: proc(arena: ^memory.Arena, elf: []u8, export_names: [
 	if elf[0] != 0x7F || elf[1] != 'E' || elf[2] != 'L' || elf[3] != 'F' || elf[4] != 2 || elf[5] != 1 {
 		return nil, "input is not a 64-bit little-endian ELF file"
 	}
-	e_type := le_read_u16(elf, 16)
+	e_type    := le_read_u16(elf, 16)
 	e_machine := le_read_u16(elf, 18)
 	if e_type != 3 || e_machine != 0x3E {
 		return nil, "input is not an x86-64 shared object (ET_DYN)"
 	}
-	e_phoff := le_read_u64(elf, 32)
-	e_shoff := le_read_u64(elf, 40)
+	e_phoff     := le_read_u64(elf, 32)
+	e_shoff     := le_read_u64(elf, 40)
 	e_phentsize := u64(le_read_u16(elf, 54))
-	e_phnum := u64(le_read_u16(elf, 56))
+	e_phnum     := u64(le_read_u16(elf, 56))
 	e_shentsize := u64(le_read_u16(elf, 58))
-	e_shnum := u64(le_read_u16(elf, 60))
-	e_shstrndx := u64(le_read_u16(elf, 62))
+	e_shnum     := u64(le_read_u16(elf, 60))
+	e_shstrndx  := u64(le_read_u16(elf, 62))
 
 	if e_phentsize < 56 || e_phoff + e_phnum * e_phentsize > u64(len(elf)) {
 		return nil, "ELF program headers out of bounds"
@@ -1186,125 +1219,132 @@ elf_shared_to_v9_module :: proc(arena: ^memory.Arena, elf: []u8, export_names: [
 
 	shstr_hdr := int(e_shoff + e_shstrndx * e_shentsize)
 	shstr_off := le_read_u64(elf, shstr_hdr + 24)
-	shstr_sz := le_read_u64(elf, shstr_hdr + 32)
+	shstr_sz  := le_read_u64(elf, shstr_hdr + 32)
 
-	has_relro := false
+	has_relro       := false
 	relro_start: u64 = 0
-	relro_end: u64 = 0
-	for i in u64(0) ..< e_phnum {
-		p := int(e_phoff + i * e_phentsize)
-		p_type := le_read_u32(elf, p + 0)
+	relro_end: u64   = 0
+
+	for i in u64(0)..<e_phnum {
+		p       := int(e_phoff + i * e_phentsize)
+		p_type  := le_read_u32(elf, p + 0)
 		p_vaddr := le_read_u64(elf, p + 16)
 		p_memsz := le_read_u64(elf, p + 40)
 		if p_type == ELF_PT_INTERP do return nil, "PT_INTERP forbidden in module"
 		if p_type == ELF_PT_TLS && p_memsz != 0 do return nil, "PT_TLS forbidden in module"
 		if p_type == ELF_PT_GNU_RELRO {
-			has_relro = true
+			has_relro   = true
 			relro_start = p_vaddr
-			relro_end = p_vaddr + p_memsz
+			relro_end   = p_vaddr + p_memsz
 		}
 	}
 
 	page_sz := u64(module.PAGE_SIZE)
-	segs := collections.array_make(module_file_writer.Segment_Part, 0, memory.arena_allocator(arena))
+	segs    := collections.array_make(module_file_writer.Segment_Part, 0, memory.arena_allocator(arena))
 	memory_size: u64 = 0
-	for i in u64(0) ..< e_phnum {
-		p := int(e_phoff + i * e_phentsize)
+
+	for i in u64(0)..<e_phnum {
+		p      := int(e_phoff + i * e_phentsize)
 		p_type := le_read_u32(elf, p + 0)
 		if p_type != ELF_PT_LOAD do continue
-		p_flags := le_read_u32(elf, p + 4)
+		p_flags  := le_read_u32(elf, p + 4)
 		p_offset := le_read_u64(elf, p + 8)
-		p_vaddr := le_read_u64(elf, p + 16)
+		p_vaddr  := le_read_u64(elf, p + 16)
 		p_filesz := le_read_u64(elf, p + 32)
-		p_memsz := le_read_u64(elf, p + 40)
+		p_memsz  := le_read_u64(elf, p + 40)
 		if p_memsz == 0 do continue
 		if p_filesz > p_memsz || p_offset + p_filesz > u64(len(elf)) {
 			return nil, "PT_LOAD segment out of bounds"
 		}
 		start := p_vaddr & ~(page_sz - 1)
-		end := align_up_u64(p_vaddr + p_memsz, page_sz)
+		end   := align_up_u64(p_vaddr + p_memsz, page_sz)
 		if start < memory_size do return nil, "overlapping PT_LOAD pages"
-		memory_size = end
+		memory_size   = end
 		seg_mem_size := end - start
 		buf := memory.arena_allocate_bytes(arena, int(seg_mem_size), 8) or { return nil, "arena exhausted allocating segment" }
 		flags: module_file_writer.Segment_Flags = {}
-		if (p_flags & ELF_PF_R) != 0 do flags |= {.Read}
-		if (p_flags & ELF_PF_W) != 0 do flags |= {.Write}
-		if (p_flags & ELF_PF_X) != 0 do flags |= {.Execute}
+		if (p_flags & ELF_PF_R) != 0 do flags |= { .Read }
+		if (p_flags & ELF_PF_W) != 0 do flags |= { .Write }
+		if (p_flags & ELF_PF_X) != 0 do flags |= { .Execute }
 		if has_relro && (.Write in flags) && p_vaddr >= relro_start && p_vaddr + p_memsz <= relro_end {
 			flags |= {.Read_Only_After_Load}
 		}
 		if (.Write in flags) && (.Execute in flags) {
 			return nil, "segment is both writable and executable"
 		}
-		_ = collections.append(&segs, module_file_writer.Segment_Part{
-			memory_offset = start,
-			memory_size   = seg_mem_size,
-			flags         = flags,
-			data          = buf,
-		})
+		_ = collections.append(&segs, module_file_writer.Segment_Part {
+				memory_offset = start,
+				memory_size   = seg_mem_size,
+				flags         = flags,
+				data = buf,
+			})
 	}
+
 	seg_slice := collections.to_slice(&segs)
 
 	// Copy allocated PROGBITS sections (skipping .eh_frame*) and locate .symtab and .dynsym.
-	has_symtab := false
-	symtab_off: u64 = 0
-	symtab_sz: u64 = 0
+	has_symtab      := false
+	symtab_off: u64  = 0
+	symtab_sz: u64   = 0
 	symtab_link: u32 = 0
-	has_dynsym := false
-	dynsym_off: u64 = 0
-	dynsym_sz: u64 = 0
+	has_dynsym      := false
+	dynsym_off: u64  = 0
+	dynsym_sz: u64   = 0
 
-	for i in u64(0) ..< e_shnum {
-		s := int(e_shoff + i * e_shentsize)
-		sh_name := le_read_u32(elf, s + 0)
-		sh_type := le_read_u32(elf, s + 4)
-		sh_flags := le_read_u64(elf, s + 8)
-		sh_addr := le_read_u64(elf, s + 16)
+	for i in u64(0)..<e_shnum {
+		s         := int(e_shoff + i * e_shentsize)
+		sh_name   := le_read_u32(elf, s + 0)
+		sh_type   := le_read_u32(elf, s + 4)
+		sh_flags  := le_read_u64(elf, s + 8)
+		sh_addr   := le_read_u64(elf, s + 16)
 		sh_offset := le_read_u64(elf, s + 24)
-		sh_size := le_read_u64(elf, s + 32)
-		sh_link := le_read_u32(elf, s + 40)
-		sname := elf_cstr(elf, shstr_off, shstr_sz, sh_name)
+		sh_size   := le_read_u64(elf, s + 32)
+		sh_link   := le_read_u32(elf, s + 40)
+		sname     := elf_cstr(elf, shstr_off, shstr_sz, sh_name)
 
 		if sh_type == ELF_SHT_SYMTAB {
-			has_symtab = true
-			symtab_off = sh_offset
-			symtab_sz = sh_size
+			has_symtab  = true
+			symtab_off  = sh_offset
+			symtab_sz   = sh_size
 			symtab_link = sh_link
 		} else if sh_type == ELF_SHT_DYNSYM {
 			has_dynsym = true
 			dynsym_off = sh_offset
-			dynsym_sz = sh_size
+			dynsym_sz  = sh_size
 		} else if sh_type == ELF_SHT_PROGBITS && (sh_flags & ELF_SHF_ALLOC) != 0 && sh_size > 0 {
 			if strings.has_prefix(sname, ".eh_frame") do continue
 			if sh_offset + sh_size > u64(len(elf)) do return nil, "PROGBITS section out of bounds"
+
 			for seg in seg_slice {
 				if sh_addr >= seg.memory_offset {
 					into := sh_addr - seg.memory_offset
 					if into <= u64(len(seg.data)) && sh_size <= u64(len(seg.data)) - into {
-						_ = memory.bytes_copy(seg.data[int(into) : int(into + sh_size)], elf[int(sh_offset) : int(sh_offset + sh_size)])
+						_ = memory.bytes_copy(seg.data[int(into):int(into + sh_size)], elf[int(sh_offset):int(sh_offset + sh_size)])
 					}
 				}
 			}
 		}
 	}
+
 	if !has_symtab || u64(symtab_link) >= e_shnum {
 		return nil, "ELF missing .symtab"
 	}
 	strtab_hdr := int(e_shoff + u64(symtab_link) * e_shentsize)
 	strtab_off := le_read_u64(elf, strtab_hdr + 24)
-	strtab_sz := le_read_u64(elf, strtab_hdr + 32)
-	sym_count := symtab_sz / 24
+	strtab_sz  := le_read_u64(elf, strtab_hdr + 32)
+	sym_count  := symtab_sz / 24
 
 	// Resolve every manifest export from .symtab.
 	exports_arr := collections.array_make(module_file_writer.Export_Part, 0, memory.arena_allocator(arena))
+
 	for exp_name in export_names {
 		found := false
 		code_offset: u64 = 0
-		for i in u64(0) ..< sym_count {
-			sym_pos := int(symtab_off + i * 24)
-			st_name := le_read_u32(elf, sym_pos + 0)
-			st_info := elf[sym_pos + 4]
+
+		for i in u64(0)..<sym_count {
+			sym_pos  := int(symtab_off + i * 24)
+			st_name  := le_read_u32(elf, sym_pos + 0)
+			st_info  := elf[sym_pos + 4]
 			st_shndx := le_read_u16(elf, sym_pos + 6)
 			st_value := le_read_u64(elf, sym_pos + 8)
 			if st_shndx == 0 || st_shndx >= 0xFF00 do continue
@@ -1312,44 +1352,47 @@ elf_shared_to_v9_module :: proc(arena: ^memory.Arena, elf: []u8, export_names: [
 			name := elf_cstr(elf, strtab_off, strtab_sz, st_name)
 			if name == exp_name {
 				code_offset = st_value
-				found = true
+				found       = true
 				break
 			}
 		}
+
 		if !found {
-			return nil, string_concat(arena, []string{"manifest export not found in linked ELF: ", exp_name})
+			return nil, string_concat(arena, []string {"manifest export not found in linked ELF: ", exp_name})
 		}
-		_ = collections.append(&exports_arr, module_file_writer.Export_Part{
-			name        = exp_name,
-			code_offset = code_offset,
-		})
+		_ = collections.append(&exports_arr, module_file_writer.Export_Part {
+				name        = exp_name,
+				code_offset = code_offset,
+			})
 	}
 
 	// Process allocated RELA sections into rebases and patch segment words.
-	dynsym_count := has_dynsym ? (dynsym_sz / 24) : 0
-	rebases_arr := collections.array_make(u64, 0, memory.arena_allocator(arena))
-	for i in u64(0) ..< e_shnum {
-		s := int(e_shoff + i * e_shentsize)
-		sh_type := le_read_u32(elf, s + 4)
-		sh_flags := le_read_u64(elf, s + 8)
+	dynsym_count := has_dynsym ? (dynsym_sz / 24): 0
+	rebases_arr  := collections.array_make(u64, 0, memory.arena_allocator(arena))
+
+	for i in u64(0)..<e_shnum {
+		s         := int(e_shoff + i * e_shentsize)
+		sh_type   := le_read_u32(elf, s + 4)
+		sh_flags  := le_read_u64(elf, s + 8)
 		sh_offset := le_read_u64(elf, s + 24)
-		sh_size := le_read_u64(elf, s + 32)
+		sh_size   := le_read_u64(elf, s + 32)
 		if sh_type != ELF_SHT_RELA || (sh_flags & ELF_SHF_ALLOC) == 0 do continue
 		rela_count := sh_size / 24
-		for r_idx in u64(0) ..< rela_count {
-			r_pos := int(sh_offset + r_idx * 24)
+
+		for r_idx in u64(0)..<rela_count {
+			r_pos    := int(sh_offset + r_idx * 24)
 			r_offset := le_read_u64(elf, r_pos + 0)
-			r_info := le_read_u64(elf, r_pos + 8)
+			r_info   := le_read_u64(elf, r_pos + 8)
 			r_addend := le_read_u64(elf, r_pos + 16)
-			r_type := u32(r_info & 0xFFFFFFFF)
-			r_sym := r_info >> 32
+			r_type   := u32(r_info & 0xFFFFFFFF)
+			r_sym    := r_info >> 32
 			if r_type == ELF_R_X86_64_NONE do continue
 			val: u64 = 0
 			if r_type == ELF_R_X86_64_RELATIVE {
 				val = r_addend
 			} else if r_type == ELF_R_X86_64_64 || r_type == ELF_R_X86_64_GLOB_DAT || r_type == ELF_R_X86_64_JMP_SLOT {
 				if !has_dynsym || r_sym >= dynsym_count do return nil, "RELA symbol index out of range"
-				sym_pos := int(dynsym_off + r_sym * 24)
+				sym_pos  := int(dynsym_off + r_sym * 24)
 				st_shndx := le_read_u16(elf, sym_pos + 6)
 				st_value := le_read_u64(elf, sym_pos + 8)
 				if st_shndx == 0 do return nil, "undefined symbol in linked ELF"
@@ -1359,6 +1402,7 @@ elf_shared_to_v9_module :: proc(arena: ^memory.Arena, elf: []u8, export_names: [
 				return nil, "unsupported relocation type in linked ELF"
 			}
 			patched := false
+
 			for seg in seg_slice {
 				if r_offset >= seg.memory_offset {
 					into := r_offset - seg.memory_offset
@@ -1369,14 +1413,16 @@ elf_shared_to_v9_module :: proc(arena: ^memory.Arena, elf: []u8, export_names: [
 					}
 				}
 			}
+
 			if !patched do return nil, "rebase target not in writable segment"
 			_ = collections.append(&rebases_arr, r_offset)
 		}
 	}
+
 	rebases := collections.to_slice(&rebases_arr)
 	sort.sort_slice(rebases, u64_less)
 
-	parts := module_file_writer.Module_Parts{
+	parts := module_file_writer.Module_Parts {
 		segments = seg_slice,
 		exports  = collections.to_slice(&exports_arr),
 		rebases  = rebases,
@@ -1419,15 +1465,15 @@ build_module_into :: proc() -> (built: Built_Module) {
 	}
 	defer free_test_arena(work_backing)
 
-	seq := c_build_folder_counter.add(1, .Acq_Rel)
-	pid := linux.process_identifier()
-	wb := strings.builder_make(0, memory.arena_allocator(&work_arena))
-	_, _ = strings.builder_write_string(&wb, "/tmp/c_module_c_programs_")
-	_, _ = strings.builder_write_i64(&wb, pid)
-	_ = strings.builder_write_byte(&wb, '_')
-	_, _ = strings.builder_write_i64(&wb, i64(seq))
+	seq  := c_build_folder_counter.add(1, .Acq_Rel)
+	pid  := linux.process_identifier()
+	wb   := strings.builder_make(0, memory.arena_allocator(&work_arena))
+	_, _  = strings.builder_write_string(&wb, "/tmp/c_module_c_programs_")
+	_, _  = strings.builder_write_i64(&wb, pid)
+	_     = strings.builder_write_byte(&wb, '_')
+	_, _  = strings.builder_write_i64(&wb, i64(seq))
 	work := strings.to_string(&wb)
-	_ = os.remove_all(work)
+	_     = os.remove_all(work)
 	if os.make_directory_all(work) != .None {
 		built.problem = "cannot create work folder"
 		return
@@ -1436,55 +1482,63 @@ build_module_into :: proc() -> (built: Built_Module) {
 
 	// Build common compile flags.
 	base_flags := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
+
 	for f in C_COMPILE_FLAGS {
 		_ = collections.append(&base_flags, f)
 	}
+
 	for f in C_WARNING_FLAGS {
 		_ = collections.append(&base_flags, f)
 	}
+
 	for inc in C_INCLUDE_FOLDERS {
 		_ = collections.append(&base_flags, "-I")
-		_ = collections.append(&base_flags, string_concat(&work_arena, []string{folders.c_programs_dir, "/", inc}))
+		_ = collections.append(&base_flags, string_concat(&work_arena, []string {folders.c_programs_dir, "/", inc}))
 	}
+
 	_ = collections.append(&base_flags, "-I")
 	_ = collections.append(&base_flags, folders.glue)
 	_ = collections.append(&base_flags, "-I")
 	_ = collections.append(&base_flags, folders.contract_headers)
 
-	objects := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
+	objects      := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
 	dependencies := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
 
 	run_in_dir :: proc(arena: ^memory.Arena, exe: string, args: []string, working_dir: string) -> (os.Process_Output, bool) {
-		cmd := memory.arena_allocate_slice(arena, string, 1 + len(args)) or { return os.Process_Output{}, false }
+		cmd   := memory.arena_allocate_slice(arena, string, 1 + len(args)) or { return os.Process_Output {}, false }
 		cmd[0] = exe
-		for i in 0 ..< len(args) {
+
+		for i in 0..<len(args) {
 			cmd[i + 1] = args[i]
 		}
-		out, err := os.process_run(os.Process_Desc{working_dir = working_dir, command = cmd}, memory.arena_allocator(arena))
+
+		out, err := os.process_run(os.Process_Desc {working_dir = working_dir, command = cmd}, memory.arena_allocator(arena))
 		return out, err == .None
 	}
 
 	for src, index in C_SOURCES_LIST {
-		ob := strings.builder_make(0, memory.arena_allocator(&work_arena))
-		_, _ = strings.builder_write_string(&ob, work)
-		_, _ = strings.builder_write_string(&ob, "/object_")
-		_, _ = strings.builder_write_i64(&ob, i64(index))
-		_, _ = strings.builder_write_string(&ob, ".o")
+		ob       := strings.builder_make(0, memory.arena_allocator(&work_arena))
+		_, _      = strings.builder_write_string(&ob, work)
+		_, _      = strings.builder_write_string(&ob, "/object_")
+		_, _      = strings.builder_write_i64(&ob, i64(index))
+		_, _      = strings.builder_write_string(&ob, ".o")
 		obj_path := strings.to_string(&ob)
 
-		db := strings.builder_make(0, memory.arena_allocator(&work_arena))
-		_, _ = strings.builder_write_string(&db, work)
-		_, _ = strings.builder_write_string(&db, "/object_")
-		_, _ = strings.builder_write_i64(&db, i64(index))
-		_, _ = strings.builder_write_string(&db, ".d")
+		db       := strings.builder_make(0, memory.arena_allocator(&work_arena))
+		_, _      = strings.builder_write_string(&db, work)
+		_, _      = strings.builder_write_string(&db, "/object_")
+		_, _      = strings.builder_write_i64(&db, i64(index))
+		_, _      = strings.builder_write_string(&db, ".d")
 		dep_path := strings.to_string(&db)
 
-		src_path := string_concat(&work_arena, []string{folders.c_programs_dir, "/", src})
+		src_path := string_concat(&work_arena, []string {folders.c_programs_dir, "/", src})
 
 		args := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
+
 		for f in collections.to_slice(&base_flags) {
 			_ = collections.append(&args, f)
 		}
+
 		_ = collections.append(&args, "-MD")
 		_ = collections.append(&args, "-MF")
 		_ = collections.append(&args, dep_path)
@@ -1495,7 +1549,7 @@ build_module_into :: proc() -> (built: Built_Module) {
 
 		res, run_ok := run_in_dir(&work_arena, "clang", collections.to_slice(&args), work)
 		if !run_ok || res.exit_code != 0 {
-			msg := string_concat(&result_arena, []string{"clang refused ", src, ":\n", string(res.stdout_bytes), string(res.stderr_bytes)})
+			msg := string_concat(&result_arena, []string {"clang refused ", src, ":\n", string(res.stdout_bytes), string(res.stderr_bytes)})
 			built.problem = msg
 			return
 		}
@@ -1504,8 +1558,9 @@ build_module_into :: proc() -> (built: Built_Module) {
 	}
 
 	// Verify .d dependency files contain only allowed header folders.
-	allowed_folders := [3]string{folders.c_programs_dir, folders.glue, folders.contract_headers}
-	outside := collections.array_make(string, 0, memory.arena_allocator(&result_arena))
+	allowed_folders := [3]string {folders.c_programs_dir, folders.glue, folders.contract_headers}
+	outside         := collections.array_make(string, 0, memory.arena_allocator(&result_arena))
+
 	for dep_path in collections.to_slice(&dependencies) {
 		dep_bytes := os.read_entire_file(dep_path, memory.arena_allocator(&work_arena)) or {
 			built.problem = "cannot read dependency file"
@@ -1513,37 +1568,45 @@ build_module_into :: proc() -> (built: Built_Module) {
 		}
 		// Replace "\\\n" with " " and split into whitespace-delimited fields.
 		cleaned := strings.builder_make(0, memory.arena_allocator(&work_arena))
-		i := 0
+		i       := 0
+
 		for i < len(dep_bytes) {
 			if dep_bytes[i] == '\\' && i + 1 < len(dep_bytes) && dep_bytes[i + 1] == '\n' {
-				_ = strings.builder_write_byte(&cleaned, ' ')
+				_  = strings.builder_write_byte(&cleaned, ' ')
 				i += 2
 			} else {
-				_ = strings.builder_write_byte(&cleaned, dep_bytes[i])
+				_  = strings.builder_write_byte(&cleaned, dep_bytes[i])
 				i += 1
 			}
 		}
-		joined := strings.to_string(&cleaned)
+
+		joined      := strings.to_string(&cleaned)
 		field_index := 0
-		pos := 0
+		pos         := 0
+
 		for pos < len(joined) {
 			for pos < len(joined) && strings.is_ascii_space(joined[pos]) {
 				pos += 1
 			}
+
 			if pos >= len(joined) do break
 			start := pos
+
 			for pos < len(joined) && !strings.is_ascii_space(joined[pos]) {
 				pos += 1
 			}
+
 			tok := joined[start:pos]
 			if field_index > 0 && len(tok) > 0 {
 				inside := false
+
 				for folder in allowed_folders {
 					if strings.has_prefix(tok, folder) {
 						inside = true
 						break
 					}
 				}
+
 				if !inside {
 					cloned, _ := memory.arena_clone_string(&result_arena, tok)
 					_ = collections.append(&outside, cloned)
@@ -1552,43 +1615,47 @@ build_module_into :: proc() -> (built: Built_Module) {
 			field_index += 1
 		}
 	}
+
 	built.headers_outside = collections.to_slice(&outside)
 
 	// Relocatable link: ld.lld -r -o combined.o objects...
-	combined := string_concat(&work_arena, []string{work, "/combined.o"})
-	r_args := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
-	_ = collections.append(&r_args, "-r")
-	_ = collections.append(&r_args, "-o")
-	_ = collections.append(&r_args, combined)
+	combined := string_concat(&work_arena, []string {work, "/combined.o"})
+	r_args   := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
+	_         = collections.append(&r_args, "-r")
+	_         = collections.append(&r_args, "-o")
+	_         = collections.append(&r_args, combined)
+
 	for o in collections.to_slice(&objects) {
 		_ = collections.append(&r_args, o)
 	}
+
 	r_res, r_ok := run_in_dir(&work_arena, "ld.lld", collections.to_slice(&r_args), work)
 	if !r_ok || r_res.exit_code != 0 {
-		built.problem = string_concat(&result_arena, []string{"ld.lld -r failed:\n", string(r_res.stdout_bytes), string(r_res.stderr_bytes)})
+		built.problem = string_concat(&result_arena, []string {"ld.lld -r failed:\n", string(r_res.stdout_bytes), string(r_res.stderr_bytes)})
 		return
 	}
 
 	// Check undefined symbols: llvm-nm -u combined.o
-	nm_args := [2]string{"-u", combined}
+	nm_args       := [2]string {"-u", combined}
 	nm_res, nm_ok := run_in_dir(&work_arena, "llvm-nm", nm_args[:], work)
 	if !nm_ok || nm_res.exit_code != 0 {
-		built.problem = string_concat(&result_arena, []string{"llvm-nm failed:\n", string(nm_res.stdout_bytes), string(nm_res.stderr_bytes)})
+		built.problem = string_concat(&result_arena, []string {"llvm-nm failed:\n", string(nm_res.stdout_bytes), string(nm_res.stderr_bytes)})
 		return
 	}
 	undef_trimmed := strings.trim_space(string(nm_res.stdout_bytes))
 	built.undefined_symbols, _ = memory.arena_clone_string(&result_arena, undef_trimmed)
 
 	// Disassemble and verify no host instructions (with int3 padding rule).
-	od_args := [3]string{"-d", "--no-show-raw-insn", combined}
+	od_args       := [3]string {"-d", "--no-show-raw-insn", combined}
 	od_res, od_ok := run_in_dir(&work_arena, "llvm-objdump", od_args[:], work)
 	if !od_ok || od_res.exit_code != 0 {
-		built.problem = string_concat(&result_arena, []string{"llvm-objdump failed:\n", string(od_res.stdout_bytes), string(od_res.stderr_bytes)})
+		built.problem = string_concat(&result_arena, []string {"llvm-objdump failed:\n", string(od_res.stdout_bytes), string(od_res.stderr_bytes)})
 		return
 	}
-	host_lines := collections.array_make(string, 0, memory.arena_allocator(&result_arena))
-	padding := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
+	host_lines      := collections.array_make(string, 0, memory.arena_allocator(&result_arena))
+	padding         := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
 	disasm_lines, _ := strings.split(string(od_res.stdout_bytes), "\n", memory.arena_allocator(&work_arena))
+
 	for raw_line in disasm_lines {
 		line := strings.trim_suffix(raw_line, "\r")
 		tab1 := strings.index_byte(line, '\t')
@@ -1597,9 +1664,9 @@ build_module_into :: proc() -> (built: Built_Module) {
 			continue
 		}
 		after_tab1 := line[tab1 + 1:]
-		tab2 := strings.index_byte(after_tab1, '\t')
-		mnemonic_part := tab2 >= 0 ? after_tab1[:tab2] : after_tab1
-		mnemonic := strings.trim_space(mnemonic_part)
+		tab2       := strings.index_byte(after_tab1, '\t')
+		mnemonic_part := tab2 >= 0 ?after_tab1[:tab2]: after_tab1
+		mnemonic      := strings.trim_space(mnemonic_part)
 		sp := strings.index_byte(mnemonic, ' ')
 		if sp >= 0 {
 			mnemonic = mnemonic[:sp]
@@ -1612,12 +1679,15 @@ build_module_into :: proc() -> (built: Built_Module) {
 			_ = collections.append(&padding, line)
 			continue
 		}
+
 		// An int3 followed by another instruction in the same function is not padding.
 		for p in collections.to_slice(&padding) {
 			cloned, _ := memory.arena_clone_string(&result_arena, p)
 			_ = collections.append(&host_lines, cloned)
 		}
+
 		collections.clear(&padding)
+
 		for host in C_HOST_INSTRUCTIONS {
 			matched := mnemonic == host
 			if !matched && len(mnemonic) == len(host) + 1 && strings.has_prefix(mnemonic, host) {
@@ -1632,6 +1702,7 @@ build_module_into :: proc() -> (built: Built_Module) {
 			}
 		}
 	}
+
 	built.host_instruction_lines = collections.to_slice(&host_lines)
 
 	// Parse manifest exports and link shared ELF with --gc-sections keeping exports.
@@ -1640,8 +1711,8 @@ build_module_into :: proc() -> (built: Built_Module) {
 		built.problem = "manifest has no exports"
 		return
 	}
-	linked_elf := string_concat(&work_arena, []string{work, "/linked.elf"})
-	sh_args := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
+	linked_elf := string_concat(&work_arena, []string {work, "/linked.elf"})
+	sh_args    := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
 	_ = collections.append(&sh_args, "-shared")
 	_ = collections.append(&sh_args, "-Bsymbolic")
 	_ = collections.append(&sh_args, "-z")
@@ -1652,17 +1723,19 @@ build_module_into :: proc() -> (built: Built_Module) {
 	_ = collections.append(&sh_args, "separate-loadable-segments")
 	_ = collections.append(&sh_args, "--build-id=none")
 	_ = collections.append(&sh_args, "--gc-sections")
+
 	for exp_name in export_names {
 		_ = collections.append(&sh_args, "-u")
 		_ = collections.append(&sh_args, exp_name)
 	}
+
 	_ = collections.append(&sh_args, "-o")
 	_ = collections.append(&sh_args, linked_elf)
 	_ = collections.append(&sh_args, combined)
 
 	sh_res, sh_ok := run_in_dir(&work_arena, "ld.lld", collections.to_slice(&sh_args), work)
 	if !sh_ok || sh_res.exit_code != 0 {
-		built.problem = string_concat(&result_arena, []string{"ld.lld -shared failed:\n", string(sh_res.stdout_bytes), string(sh_res.stderr_bytes)})
+		built.problem = string_concat(&result_arena, []string {"ld.lld -shared failed:\n", string(sh_res.stdout_bytes), string(sh_res.stderr_bytes)})
 		return
 	}
 
@@ -1676,7 +1749,7 @@ build_module_into :: proc() -> (built: Built_Module) {
 		built.problem = conv_problem
 		return
 	}
-	built.file = mod_bytes
+	built.file   = mod_bytes
 	built.digest = blake3.hash(mod_bytes)
 	return
 }
@@ -1718,7 +1791,7 @@ load_built_module :: proc(t: ^testing.T, built: ^Built_Module) -> (loaded: Loade
 	if !expect_val(t, module.validate(file), module.Error.None) {
 		return {}, false
 	}
-	head, _ := module.header(file)
+	head, _       := module.header(file)
 	mem, alloc_ok := linux.memory_allocate(int(head.memory_size))
 	if !expect_msg(t, alloc_ok, "the host gave no memory for the module") {
 		return {}, false
@@ -1728,14 +1801,16 @@ load_built_module :: proc(t: ^testing.T, built: ^Built_Module) -> (loaded: Loade
 		_ = linux.memory_free(mem)
 		return {}, false
 	}
-	for index in u32(1) ..< module.count(file, .Segments) {
+
+	for index in u32(1)..<module.count(file, .Segments) {
 		segment, _ := module.record(file, .Segments, index, module.Segment)
 		if .Execute in segment.flags {
-			seg_slice := mem[segment.memory_offset : segment.memory_offset + segment.memory_size]
+			seg_slice := mem[segment.memory_offset:segment.memory_offset + segment.memory_size]
 			_ = expect_msg(t, linux.memory_protect(seg_slice, linux.PROT_READ | linux.PROT_EXEC), "mprotect RX failed")
 		}
 	}
-	return Loaded_Module{file = file, memory = mem}, true
+
+	return Loaded_Module {file = file, memory = mem}, true
 }
 
 unload_module :: proc(loaded: Loaded_Module) {
@@ -1750,33 +1825,33 @@ call :: proc(loaded: Loaded_Module, name: string, arguments: ..u64) -> (answer: 
 	address, found := module.export_address(loaded.file, uintptr(raw_data(loaded.memory)), index)
 	assert(found)
 	code := rawptr(address)
-	e := &answer.error
-	a := arguments
+	e    := &answer.error
+	a    := arguments
 	result: C_Answer
 	switch len(arguments) {
 	case 1:
-		fn := transmute(proc "c" (_: u64, _: ^errors.Error_Record) -> C_Answer)code
+		fn    := transmute(proc "c" (_: u64, _: ^errors.Error_Record) -> C_Answer) code
 		result = fn(a[0], e)
 	case 2:
-		fn := transmute(proc "c" (_, _: u64, _: ^errors.Error_Record) -> C_Answer)code
+		fn    := transmute(proc "c" (_, _: u64, _: ^errors.Error_Record) -> C_Answer) code
 		result = fn(a[0], a[1], e)
 	case 3:
-		fn := transmute(proc "c" (_, _, _: u64, _: ^errors.Error_Record) -> C_Answer)code
+		fn    := transmute(proc "c" (_, _, _: u64, _: ^errors.Error_Record) -> C_Answer) code
 		result = fn(a[0], a[1], a[2], e)
 	case 4:
-		fn := transmute(proc "c" (_, _, _, _: u64, _: ^errors.Error_Record) -> C_Answer)code
+		fn    := transmute(proc "c" (_, _, _, _: u64, _: ^errors.Error_Record) -> C_Answer) code
 		result = fn(a[0], a[1], a[2], a[3], e)
 	case 5:
-		fn := transmute(proc "c" (_, _, _, _, _: u64, _: ^errors.Error_Record) -> C_Answer)code
+		fn    := transmute(proc "c" (_, _, _, _, _: u64, _: ^errors.Error_Record) -> C_Answer) code
 		result = fn(a[0], a[1], a[2], a[3], a[4], e)
 	case 8:
-		fn := transmute(proc "c" (_, _, _, _, _, _, _, _: u64, _: ^errors.Error_Record) -> C_Answer)code
+		fn    := transmute(proc "c" (_, _, _, _, _, _, _, _: u64, _: ^errors.Error_Record) -> C_Answer) code
 		result = fn(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], e)
 	case:
 		panic("no export of the module takes that many words")
 	}
 	answer.outcome = result.outcome
-	answer.value = result.value
+	answer.value   = result.value
 	return
 }
 
@@ -1789,7 +1864,7 @@ word_of :: proc "contextless" (pointer: rawptr) -> u64 {
 text_word :: proc(arena: ^memory.Arena, text: string) -> u64 {
 	place, ok := memory.arena_allocate(arena, Text_Place)
 	assert(ok)
-	place^ = Text_Place{address = word_of(raw_data(text)), count = u64(len(text))}
+	place^ = Text_Place {address = word_of(raw_data(text)), count = u64(len(text))}
 	return word_of(place)
 }
 
@@ -1797,15 +1872,15 @@ text_word :: proc(arena: ^memory.Arena, text: string) -> u64 {
 bytes_place :: proc(arena: ^memory.Arena, bytes: []u8, count := 0) -> ^module.Table_Place {
 	place, ok := memory.arena_allocate(arena, module.Table_Place)
 	assert(ok)
-	place^ = module.Table_Place{address = word_of(raw_data(bytes)), count = u64(count), capacity = u64(len(bytes))}
+	place^ = module.Table_Place {address = word_of(raw_data(bytes)), count = u64(count), capacity = u64(len(bytes))}
 	return place
 }
 
 // The place of a table of rows, with count rows in use.
-rows_place :: proc(arena: ^memory.Arena, rows: []$T, count := 0) -> ^module.Table_Place {
+rows_place :: proc(arena: ^memory.Arena, rows: [] $T, count := 0) -> ^module.Table_Place {
 	place, ok := memory.arena_allocate(arena, module.Table_Place)
 	assert(ok)
-	place^ = module.Table_Place{address = word_of(raw_data(rows)), count = u64(count), capacity = u64(len(rows))}
+	place^ = module.Table_Place {address = word_of(raw_data(rows)), count = u64(count), capacity = u64(len(rows))}
 	return place
 }
 
@@ -1818,7 +1893,7 @@ expect_refusal :: proc(t: ^testing.T, answer: Call_Answer, outcome: call_outcome
 
 expect_success :: proc(t: ^testing.T, answer: Call_Answer, location := #caller_location) -> bool {
 	ok := expect_msg(t, answer.outcome == .Succeeded, "the call failed", location)
-	ok &= expect_val(t, answer.error, errors.Error_Record{}, location)
+	ok &= expect_val(t, answer.error, errors.Error_Record {}, location)
 	return ok
 }
 
@@ -1826,11 +1901,11 @@ expect_success :: proc(t: ^testing.T, answer: Call_Answer, location := #caller_l
 // Host glibc / libm batched binary oracle (compiled once with clang -O2 -lm)
 // ============================================================================
 
-ORACLE_OP_FORMAT_DOUBLE     :: u8(1)
-ORACLE_OP_FORMAT_INT        :: u8(2)
-ORACLE_OP_STRTOD            :: u8(3)
-ORACLE_OP_STRTOLL_STRTOULL  :: u8(4)
-ORACLE_OP_MATH              :: u8(5)
+ORACLE_OP_FORMAT_DOUBLE :: u8(1)
+ORACLE_OP_FORMAT_INT :: u8(2)
+ORACLE_OP_STRTOD :: u8(3)
+ORACLE_OP_STRTOLL_STRTOULL :: u8(4)
+ORACLE_OP_MATH :: u8(5)
 
 @(private = "file")
 HOST_ORACLE_C_SOURCE :: `#include <errno.h>
@@ -1999,14 +2074,14 @@ host_oracle_ensure :: proc() -> (bin_path: string, ok: bool) {
 			return "", false
 		}
 		host_oracle_backing = backing
-		pid := linux.process_identifier()
-		sb := strings.builder_make(0, memory.arena_allocator(&arena))
-		_, _ = strings.builder_write_string(&sb, "/tmp/c_programs_host_oracle_")
-		_, _ = strings.builder_write_i64(&sb, pid)
-		prefix := strings.to_string(&sb)
-		src_path := string_concat(&arena, []string{prefix, ".c"})
-		bin := string_concat(&arena, []string{prefix, ".bin"})
-		if os.write_entire_file(src_path, transmute([]u8)string(HOST_ORACLE_C_SOURCE)) != .None {
+		pid      := linux.process_identifier()
+		sb       := strings.builder_make(0, memory.arena_allocator(&arena))
+		_, _      = strings.builder_write_string(&sb, "/tmp/c_programs_host_oracle_")
+		_, _      = strings.builder_write_i64(&sb, pid)
+		prefix   := strings.to_string(&sb)
+		src_path := string_concat(&arena, []string {prefix, ".c"})
+		bin      := string_concat(&arena, []string {prefix, ".bin"})
+		if os.write_entire_file(src_path, transmute([]u8) string(HOST_ORACLE_C_SOURCE)) != .None {
 			host_oracle_problem = "cannot write host oracle C source"
 			return "", false
 		}
@@ -2015,10 +2090,10 @@ host_oracle_ensure :: proc() -> (bin_path: string, ok: bool) {
 		if !has_cc || len(compiler) == 0 {
 			compiler = "cc"
 		}
-		cmd := [8]string{compiler, "-std=gnu11", "-O2", "-Wno-format-security", "-o", bin, src_path, "-lm"}
-		res, run_err := os.process_run(os.Process_Desc{command = cmd[:]}, memory.arena_allocator(&arena))
+		cmd := [8]string {compiler, "-std=gnu11", "-O2", "-Wno-format-security", "-o", bin, src_path, "-lm"}
+		res, run_err := os.process_run(os.Process_Desc {command = cmd[:]}, memory.arena_allocator(&arena))
 		if run_err != .None || res.exit_code != 0 {
-			host_oracle_problem = string_concat(&arena, []string{compiler, " failed on host oracle: ", string(res.stderr_bytes)})
+			host_oracle_problem = string_concat(&arena, []string {compiler, " failed on host oracle: ", string(res.stderr_bytes)})
 			return "", false
 		}
 		host_oracle_bin = bin
@@ -2031,24 +2106,24 @@ host_oracle_run :: proc(arena: ^memory.Arena, request: []u8) -> (response: []u8,
 		print_fail_msg(host_oracle_problem)
 		return nil, false
 	}
-	pid := linux.process_identifier()
-	seq := host_oracle_seq.add(1, .Acq_Rel)
-	pb := strings.builder_make(0, memory.arena_allocator(arena))
-	_, _ = strings.builder_write_string(&pb, "/tmp/c_programs_oracle_io_")
-	_, _ = strings.builder_write_i64(&pb, pid)
-	_ = strings.builder_write_byte(&pb, '_')
-	_, _ = strings.builder_write_i64(&pb, i64(seq))
-	prefix := strings.to_string(&pb)
-	in_path := string_concat(arena, []string{prefix, ".in"})
-	out_path := string_concat(arena, []string{prefix, ".out"})
+	pid      := linux.process_identifier()
+	seq      := host_oracle_seq.add(1, .Acq_Rel)
+	pb       := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _      = strings.builder_write_string(&pb, "/tmp/c_programs_oracle_io_")
+	_, _      = strings.builder_write_i64(&pb, pid)
+	_         = strings.builder_write_byte(&pb, '_')
+	_, _      = strings.builder_write_i64(&pb, i64(seq))
+	prefix   := strings.to_string(&pb)
+	in_path  := string_concat(arena, []string {prefix, ".in"})
+	out_path := string_concat(arena, []string {prefix, ".out"})
 	if os.write_entire_file(in_path, request) != .None {
 		return nil, false
 	}
 	defer _ = os.remove(in_path)
 	defer _ = os.remove(out_path)
 
-	cmd := [3]string{bin, in_path, out_path}
-	handle := os.process_start(os.Process_Desc{command = cmd[:]}) or { return nil, false }
+	cmd    := [3]string {bin, in_path, out_path}
+	handle := os.process_start(os.Process_Desc { command = cmd[:] }) or { return nil, false }
 	state, wait_err := os.process_wait(&handle)
 	_ = os.process_close(&handle)
 	if wait_err != .None || state.exit_code != 0 {

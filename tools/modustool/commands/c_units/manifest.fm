@@ -7,11 +7,13 @@ writer :: #import "std:binary/modus"
 manifest_number :: proc(word, prefix: string) -> (u32, bool) {
 	if !strings.has_prefix(word, prefix) || len(word) == len(prefix) do return 0, false
 	value: u64
+
 	for digit in word[len(prefix):] {
 		if digit < '0' || digit > '9' do return 0, false
 		value = value * 10 + u64(digit - '0')
 		if value > u64(max(u32)) do return 0, false
 	}
+
 	return u32(value), true
 }
 
@@ -19,6 +21,7 @@ manifest_record_number :: proc(parts: writer.Module_Parts, name: string) -> u32 
 	for record, index in parts.records {
 		if record.name == name do return u32(index + 1)
 	}
+
 	return 0
 }
 
@@ -54,7 +57,7 @@ manifest_parameter :: proc(parts: writer.Module_Parts, word: string) -> (writer.
 }
 
 manifest_export :: proc(arena: ^memory.Arena, parts: writer.Module_Parts, name: string, body: []string) -> (writer.Export_Part, bool) {
-	item := writer.Export_Part{name = name}
+	item := writer.Export_Part {name = name}
 	// The about line and the result are mandatory. Only the error record is optional.
 	if len(body) < 2 || !strings.has_prefix(body[0], "  about: ") do return {}, false
 	item.about = strings.trim_prefix(body[0], "  about: ")
@@ -67,26 +70,30 @@ manifest_export :: proc(arena: ^memory.Arena, parts: writer.Module_Parts, name: 
 	}
 	if body[end] != "  result: integer" do return {}, false
 	item.result = .Integer
-	count := end - 1
+	count      := end - 1
 	if count > writer.PARAMETER_CAPACITY do return {}, false
-	item.parameter_names = memory.arena_allocate_slice(arena, string, count) or { return {}, false }
-	item.parameters = memory.arena_allocate_slice(arena, writer.Type, count) or { return {}, false }
+	item.parameter_names   = memory.arena_allocate_slice(arena, string, count) or { return {}, false }
+	item.parameters        = memory.arena_allocate_slice(arena, writer.Type, count) or { return {}, false }
 	item.parameter_details = memory.arena_allocate_slice(arena, u32, count) or { return {}, false }
 	item.parameter_directions = memory.arena_allocate_slice(arena, writer.Direction, count) or { return {}, false }
+
 	for line, index in body[1:end] {
 		if !strings.has_prefix(line, "  param ") do return {}, false
 		key, word, found := strings.cut(strings.trim_prefix(line, "  param "), ": ")
 		if !found || !writer.is_name(key) do return {}, false
+
 		for previous in item.parameter_names[:index] {
 			if previous == key do return {}, false
 		}
+
 		kind, detail, direction, ok := manifest_parameter(parts, word)
 		if !ok do return {}, false
-		item.parameter_names[index] = key
-		item.parameters[index] = kind
+		item.parameter_names[index]   = key
+		item.parameters[index]        = kind
 		item.parameter_details[index] = detail
 		item.parameter_directions[index] = direction
 	}
+
 	return item, true
 }
 
@@ -95,17 +102,20 @@ manifest_record :: proc(arena: ^memory.Arena, name, size_word: string, body: []s
 	if size == 0 || len(body) == 0 do return {}, false
 	fields := memory.arena_allocate_slice(arena, writer.Field_Description, len(body)) or { return {}, false }
 	end: u64
+
 	for line, index in body {
 		if !strings.has_prefix(line, "  field ") do return {}, false
 		key, rest, found := strings.cut(strings.trim_prefix(line, "  field "), " ")
 		if !found || !writer.is_name(key) do return {}, false
+
 		for previous in fields[:index] {
 			if previous.name == key do return {}, false
 		}
+
 		offset_word, kind, separated := strings.cut(rest, " ")
 		if !separated do return {}, false
 		offset := manifest_number(offset_word, "offset=") or { return {}, false }
-		field := writer.Field_Description{name = key, offset = offset, type = .Integer}
+		field  := writer.Field_Description {name = key, offset = offset, type = .Integer}
 		switch kind {
 		case "type=i64": field.detail = 8
 		case "type=u8": field.detail, field.unsigned = 1, true
@@ -120,27 +130,32 @@ manifest_record :: proc(arena: ^memory.Arena, name, size_word: string, body: []s
 		}
 		// A zero integer detail denotes the default eight-byte integer.
 		if u64(offset) < end do return {}, false
-		end = u64(offset) + (field.detail == 0 ? 8 : u64(field.detail))
+		end = u64(offset) + (field.detail == 0 ?8: u64(field.detail))
 		if end > u64(size) do return {}, false
 		fields[index] = field
 	}
+
 	return {name = name, size = size, fields = fields}, true
 }
 
 manifest_enum :: proc(arena: ^memory.Arena, name: string, body: []string) -> (writer.Enum_Description, bool) {
 	if len(body) == 0 do return {}, false
 	members := memory.arena_allocate_slice(arena, writer.Member_Description, len(body)) or { return {}, false }
+
 	for line, index in body {
 		if !strings.has_prefix(line, "  member ") do return {}, false
 		key, word, found := strings.cut(strings.trim_prefix(line, "  member "), " = ")
 		if !found || !writer.enum_member_name_valid(key) do return {}, false
 		value := manifest_number(word, "") or { return {}, false }
 		if value > u32(max(u8)) do return {}, false
+
 		for previous in members[:index] {
 			if previous.name == key || previous.value == i64(value) do return {}, false
 		}
+
 		members[index] = {name = key, value = i64(value)}
 	}
+
 	return {name = name, size = 1, unsigned = true, members = members}, true
 }
 
@@ -151,52 +166,61 @@ manifest_parts :: proc(arena: ^memory.Arena, name, text: string) -> (writer.Modu
 	lines, err := strings.split(text, "\n", memory.arena_allocator(arena))
 	if err != .None || len(lines) < 3 do return {}, false
 	record_count, enum_count, export_count := 0, 0, 0
+
 	for line, index in lines {
 		lines[index] = strings.trim_right_space(line)
-		if len(lines[index]) > 0 && !writer.display_text_valid(transmute([]u8)lines[index]) do return {}, false
+		if len(lines[index]) > 0 && !writer.display_text_valid(transmute([]u8) lines[index]) do return {}, false
 		if strings.has_prefix(line, "record ") do record_count += 1
 		if strings.has_prefix(line, "enum ") do enum_count += 1
 		if strings.has_prefix(line, "export ") do export_count += 1
 	}
+
 	if !strings.has_prefix(lines[0], "module: ") || strings.trim_prefix(lines[0], "module: ") != name do return {}, false
 	if !strings.has_prefix(lines[1], "about: ") || lines[2] != "library: no" || export_count == 0 do return {}, false
-	parts := writer.Module_Parts{about = strings.trim_prefix(lines[1], "about: ")}
+	parts   := writer.Module_Parts {about = strings.trim_prefix(lines[1], "about: ")}
 	records := memory.arena_allocate_slice(arena, writer.Record_Description, record_count) or { return {}, false }
-	enums := memory.arena_allocate_slice(arena, writer.Enum_Description, enum_count) or { return {}, false }
+	enums   := memory.arena_allocate_slice(arena, writer.Enum_Description, enum_count) or { return {}, false }
 	exports := memory.arena_allocate_slice(arena, writer.Export_Part, export_count) or { return {}, false }
-	index := 3
+	index   := 3
+
 	for index < len(lines) {
-		line := lines[index]
+		line  := lines[index]
 		index += 1
 		if len(line) == 0 do continue
 		start := index
+
 		for index < len(lines) && strings.has_prefix(lines[index], "  ") do index += 1
+
 		body := lines[start:index]
 		kind, rest, found := strings.cut(line, " ")
 		if !found do return {}, false
 		key, attribute, has_attribute := strings.cut(rest, " ")
 		if !writer.is_name(key) || manifest_record_number(parts, key) != 0 do return {}, false
+
 		for item in parts.enums {
 			if item.name == key do return {}, false
 		}
+
 		for item in parts.exports {
 			if item.name == key do return {}, false
 		}
+
 		switch kind {
 		case "record":
 			records[len(parts.records)] = manifest_record(arena, key, attribute, body) or { return {}, false }
-			parts.records = records[:len(parts.records)+1]
+			parts.records = records[:len(parts.records) + 1]
 		case "enum":
 			if attribute != "u8" do return {}, false
 			enums[len(parts.enums)] = manifest_enum(arena, key, body) or { return {}, false }
-			parts.enums = enums[:len(parts.enums)+1]
+			parts.enums = enums[:len(parts.enums) + 1]
 		case "export":
 			if has_attribute do return {}, false
 			exports[len(parts.exports)] = manifest_export(arena, parts, key, body) or { return {}, false }
-			parts.exports = exports[:len(parts.exports)+1]
+			parts.exports = exports[:len(parts.exports) + 1]
 		case:
 			return {}, false
 		}
 	}
+
 	return parts, true
 }

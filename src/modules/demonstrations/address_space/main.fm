@@ -64,7 +64,7 @@ MODULE_START_OBJECTS :: system.Start_Object.[LARGE_OBJECT_PAGES]
 MODULE_START_BUDGETS :: system.Start_Budget.[CHILD_BUDGET_PAGES]
 // The tool counts the module, its six threads, its window at the largest
 // scale, the large-pages object and the child budget.
-MODULE_BUDGET :: system.Stated_Budget{processes = 2, threads = 6, window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {processes = 2, threads = 6, window_width = WIDTH, window_height = HEIGHT}
 
 WIDTH :: 960
 HEIGHT :: 640
@@ -90,7 +90,7 @@ process_generator: random.Generator // The seeds of the children (docs/RANDOMNES
 self_index: u64 // The slot of this process, for its report of mappings.
 
 // The results of the cases, for the log and the window.
-batch_sizes := [3]u64{1, 16, 256}
+batch_sizes := [3]u64 {1, 16, 256}
 arena_pages_per_second: [3]u64
 arena_entries_per_thousand_pages: [3]u64 // Kernel entries for 1000 pages committed and used.
 arena_map_microseconds: u64
@@ -146,6 +146,7 @@ mapping_at :: proc "contextless" (report: ^op.Process_Mapping_Report, address: u
 			return &mapping
 		}
 	}
+
 	return nil
 }
 
@@ -153,7 +154,8 @@ mapping_at :: proc "contextless" (report: ^op.Process_Mapping_Report, address: u
 find_self :: proc "contextless" () {
 	machine_report: op.System_Report
 	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&machine_report)), size_of(machine_report))
-	for index in u64(1) ..< machine_report.process_slots {
+
+	for index in u64(1)..<machine_report.process_slots {
 		report: op.Process_Report
 		if _, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), index, u64(uintptr(&report)), size_of(report)); status != .Succeeded {
 			continue
@@ -171,7 +173,7 @@ frame_list_boundaries :: proc "contextless" () {
 	before, _ := system.budget_read()
 	record: errors.Error_Record
 	_, refused := system.memory_create(op.MEMORY_PAGE_LIMIT + 1, flags = {.Uncommitted}, error = &record)
-	after, _ := system.budget_read()
+	after, _   := system.budget_read()
 	if refused != .Argument_Refused || record.kind != i64(errors.Kind.Too_Long) || record.limit != op.MEMORY_PAGE_LIMIT || before.pages != after.pages {
 		fail("the frame list limit did not refuse the extra page without charge")
 		return
@@ -190,17 +192,21 @@ frame_list_boundaries :: proc "contextless" () {
 	defer system.memory_unmap(address)
 	bytes := ([^]u8)(address)
 	ranges: [2 * op.MEMORY_INLINE_PAGES]op.Page_Range
+
 	for &span, index in ranges {
-		span.first = u64(index / 2) * op.MEMORY_PAGES_PER_TOP + u64(index % 2) * (op.MEMORY_PAGES_PER_TOP - 1)
+		span.first      = u64(index / 2) * op.MEMORY_PAGES_PER_TOP + u64(index % 2) * (op.MEMORY_PAGES_PER_TOP - 1)
 		span.page_count = 1
 	}
+
 	if _, commit := system.memory_commit(memory, ranges[:]); commit != .Succeeded {
 		fail("the frame list boundary pages could not be committed")
 		return
 	}
+
 	for span, index in ranges {
 		intrinsics.volatile_store(&bytes[span.first * system.PAGE_SIZE], u8(index + 1))
 	}
+
 	for span, index in ranges {
 		if intrinsics.volatile_load(&bytes[span.first * system.PAGE_SIZE]) != u8(index + 1) {
 			fail("two frame list entries refer to the same page")
@@ -211,7 +217,7 @@ frame_list_boundaries :: proc "contextless" () {
 
 // The arena: one range of 1 GiB, pages committed as it grows.
 arena :: proc "contextless" () {
-	before, _ := system.budget_read()
+	before, _      := system.budget_read()
 	memory, status := system.memory_create(GIGABYTE_PAGES, flags = {.Uncommitted})
 	if status != .Succeeded {
 		fail("the arena: no object")
@@ -221,7 +227,7 @@ arena :: proc "contextless" () {
 	after_create, _ := system.budget_read()
 	arena_list_pages = before.pages - after_create.pages
 	start := system.nanoseconds()
-	address, map_status := system.memory_map(memory)
+	address, map_status   := system.memory_map(memory)
 	arena_map_microseconds = (system.nanoseconds() - start) / 1000
 	if map_status != .Succeeded {
 		fail("the arena: no mapping")
@@ -230,28 +236,34 @@ arena :: proc "contextless" () {
 	defer system.memory_unmap(address)
 	bytes := ([^]u8)(address)
 	ranges: [256]op.Page_Range
+
 	for batch, row in batch_sizes {
-		first := u64(row) * ARENA_PAGES
+		first   := u64(row) * ARENA_PAGES
 		entries := system.kernel_entries()
-		start = system.nanoseconds()
+		start    = system.nanoseconds()
+
 		for page := first; page < first + ARENA_PAGES; page += batch {
-			for index in 0 ..< batch {
+			for index in 0..<batch {
 				ranges[index] = {first = page + index, page_count = 1}
 			}
+
 			if _, commit := system.memory_commit(memory, ranges[:batch]); commit != .Succeeded {
 				fail("the arena: a commit was refused")
 				return
 			}
-			for index in 0 ..< batch {
+
+			for index in 0..<batch {
 				intrinsics.volatile_store(&bytes[(page + index) * system.PAGE_SIZE], 1)
 			}
 		}
+
 		elapsed := max(system.nanoseconds() - start, 1)
 		arena_pages_per_second[row] = ARENA_PAGES * 1_000_000_000 / elapsed
 		arena_entries_per_thousand_pages[row] = (system.kernel_entries() - entries) * 1000 / ARENA_PAGES
 	}
+
 	// The pages return.
-	everything := [1]op.Page_Range{{first = 0, page_count = 3 * ARENA_PAGES}}
+	everything := [1]op.Page_Range {{first = 0, page_count = 3 * ARENA_PAGES}}
 	if returned, decommit := system.memory_decommit(memory, everything[:]); decommit != .Succeeded || returned != 3 * ARENA_PAGES {
 		fail("the arena: the decommit")
 	}
@@ -276,26 +288,32 @@ sparse :: proc "contextless" () {
 	pages: [SPARSE_PAGES]u64
 	random := u64(0x9E37_79B9_7F4A_7C15)
 	page: u64
+
 	for &chosen in pages {
 		random ~= random << 13
 		random ~= random >> 7
 		random ~= random << 17
-		page += 1 + random % 255
-		chosen = page
+		page   += 1 + random % 255
+		chosen  = page
 	}
+
 	ranges: [256]op.Page_Range
-	for part in 0 ..< SPARSE_PAGES / 256 {
-		for index in 0 ..< 256 {
+
+	for part in 0..<SPARSE_PAGES / 256 {
+		for index in 0..<256 {
 			ranges[index] = {first = pages[part * 256 + index], page_count = 1}
 		}
+
 		if _, commit := system.memory_commit(memory, ranges[:]); commit != .Succeeded {
 			fail("the sparse table: a commit was refused")
 			return
 		}
 	}
+
 	for chosen in pages {
 		words[chosen * 512] = chosen
 	}
+
 	report := own_mappings()
 	if mapping := mapping_at(report, u64(uintptr(address))); mapping != nil {
 		sparse_committed, sparse_present = mapping.committed, mapping.present
@@ -313,9 +331,10 @@ sparse :: proc "contextless" () {
 	// that a call of this kind makes.
 	returned: u64
 	decommit := call_outcome.Call_Outcome.Succeeded
-	for part in u64(0) ..< GIGABYTE_PAGES / op.RANGE_TABLE_PAGE_LIMIT {
-		quarter := [1]op.Page_Range{{first = part * op.RANGE_TABLE_PAGE_LIMIT, page_count = op.RANGE_TABLE_PAGE_LIMIT}}
-		start := system.nanoseconds()
+
+	for part in u64(0)..<GIGABYTE_PAGES / op.RANGE_TABLE_PAGE_LIMIT {
+		quarter := [1]op.Page_Range {{first = part * op.RANGE_TABLE_PAGE_LIMIT, page_count = op.RANGE_TABLE_PAGE_LIMIT}}
+		start   := system.nanoseconds()
 		changed, part_status := system.memory_decommit(memory, quarter[:])
 		decommit_microseconds = max(decommit_microseconds, (system.nanoseconds() - start) / 1000)
 		returned += changed
@@ -323,8 +342,9 @@ sparse :: proc "contextless" () {
 			decommit = part_status
 		}
 	}
+
 	record: errors.Error_Record
-	everything := [1]op.Page_Range{{first = 0, page_count = GIGABYTE_PAGES}}
+	everything  := [1]op.Page_Range {{first = 0, page_count = GIGABYTE_PAGES}}
 	_, too_many := system.memory_decommit(memory, everything[:], &record)
 	if too_many != .Argument_Refused || record.kind != i64(errors.Kind.Too_Long) {
 		fail("a decommit of more than the page limit of one call was not refused with its record")
@@ -335,7 +355,7 @@ sparse :: proc "contextless" () {
 		fail("the decommit: the budget did not get each page back")
 	}
 	// A page committed again is zero.
-	again := [1]op.Page_Range{{first = pages[7], page_count = 1}}
+	again := [1]op.Page_Range {{first = pages[7], page_count = 1}}
 	system.memory_commit(memory, again[:])
 	recommit_zero = words[pages[7] * 512] == 0
 	if !recommit_zero {
@@ -345,17 +365,19 @@ sparse :: proc "contextless" () {
 
 // Threads that run the process on other processors: they hold its page
 // table, so each protection change waits for them (the shoot-down).
-Runner :: struct #align (64) {
-	stop: u32,
+Runner :: struct #align(64) {
+	stop:  u32,
 	count: u64,
 }
 runners: [3]Runner
 
-run :: proc "c" (parameter: rawptr) -> ! {
+run :: proc "c" (parameter: rawptr) -> !{
 	runner := (^Runner)(parameter)
+
 	for intrinsics.atomic_load(&runner.stop) == 0 {
 		intrinsics.volatile_store(&runner.count, runner.count + 1)
 	}
+
 	system.thread_stop()
 }
 
@@ -373,45 +395,55 @@ protection :: proc "contextless" () {
 	}
 	defer system.memory_unmap(address)
 	bytes := ([^]u8)(address)
-	for page in 0 ..< PROTECT_PAGES {
+
+	for page in 0..<PROTECT_PAGES {
 		bytes[page * system.PAGE_SIZE] = 1
 	}
-	part := [1]op.Address_Range{{address = u64(uintptr(address)) + 64 * system.PAGE_SIZE, page_count = 64}}
+
+	part := [1]op.Address_Range {{address = u64(uintptr(address)) + 64 * system.PAGE_SIZE, page_count = 64}}
 	threads: [3]system.Thread
 	started := 0
-	for running, row in ([3]int{0, 1, 3}) {
+
+	for running, row in ([3]int { 0, 1, 3 }) {
 		for started < running {
-			runners[started] = {}
+			runners[started]    = {}
 			threads[started], _ = system.thread_start(run, &runners[started])
 			started += 1
 		}
+
 		system.sleep(system.time() + 20)
 		shootdown_least[row] = max(u64)
-		for _ in 0 ..< PROTECT_BATCHES {
+
+		for _ in 0..<PROTECT_BATCHES {
 			times: [PROTECT_CALLS]u64
+
 			for &time, call in times {
-				start := system.nanoseconds()
-				_, protect := system.memory_protect(part[:], call % 2 == 0 ? {} : {.Write})
-				time = system.nanoseconds() - start
+				start      := system.nanoseconds()
+				_, protect := system.memory_protect(part[:], call % 2 == 0 ? {}: {.Write})
+				time        = system.nanoseconds() - start
 				if protect != .Succeeded {
 					fail("the protection: a change was refused")
 					return
 				}
 			}
-			for at in 1 ..< len(times) {
+
+			for at in 1..<len(times) {
 				for back := at; back > 0 && times[back - 1] > times[back]; back -= 1 {
 					times[back - 1], times[back] = times[back], times[back - 1]
 				}
 			}
+
 			middle := times[PROTECT_CALLS / 2]
 			shootdown_least[row] = min(shootdown_least[row], middle)
-			shootdown_most[row] = max(shootdown_most[row], middle)
+			shootdown_most[row]  = max(shootdown_most[row], middle)
 		}
 	}
-	for index in 0 ..< started {
+
+	for index in 0..<started {
 		intrinsics.atomic_store(&runners[index].stop, 1)
 		system.thread_wait(threads[index])
 	}
+
 	report := own_mappings()
 	if mapping := mapping_at(report, u64(uintptr(address))); mapping == nil || .Protected not_in mapping.flags {
 		fail("the protection: the report does not say Protected")
@@ -420,19 +452,20 @@ protection :: proc "contextless" () {
 
 // The child: its stack is under a page with no access; it writes down
 // until it reaches it.
-child :: proc "contextless" () -> ! {
-	memory, _ := system.memory_create(GUARD_STACK_PAGES)
+child :: proc "contextless" () -> !{
+	memory, _  := system.memory_create(GUARD_STACK_PAGES)
 	address, _ := system.memory_map(memory, {.Write}, 0, GUARD_ADDRESS)
-	guard := [1]op.Address_Range{{address = GUARD_ADDRESS, page_count = 1}}
+	guard      := [1]op.Address_Range {{address = GUARD_ADDRESS, page_count = 1}}
 	system.memory_protect(guard[:], {.No_Access})
 	bytes := ([^]u8)(address)
-	for offset := u64(GUARD_STACK_PAGES * system.PAGE_SIZE) - 8; ; offset -= 8 {
+
+	for offset := u64(GUARD_STACK_PAGES * system.PAGE_SIZE) - 8;; offset -= 8 {
 		intrinsics.volatile_store(&bytes[offset], 1)
 	}
 }
 
 guard_page :: proc "contextless" (ctx: ^system.Context) {
-	image_size := ctx.values[system.GRANT_VALUE_IMAGE_SIZE]
+	image_size      := ctx.values[system.GRANT_VALUE_IMAGE_SIZE]
 	address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 	if status != .Succeeded {
 		fail("the guard page: no boot image")
@@ -442,12 +475,13 @@ guard_page :: proc "contextless" (ctx: ^system.Context) {
 	grants: [op.CONTEXT_HANDLES]system.Grant
 	values: [op.CONTEXT_VALUES]u64
 	values[VALUE_ROLE] = 1
-	process, start := system.process_start(system.image_find(image, "address_space"), "address_space child", grants, random.values_with_seed(&process_generator, values), {pages = 2048, processes = 1, threads = 1, processor = 100_000, log_records = 10}, source = {image = image})
+	process, start    := system.process_start(system.image_find(image, "address_space"), "address_space child", grants, random.values_with_seed(&process_generator, values), {pages = 2048, processes = 1, threads = 1, processor = 100_000, log_records = 10}, source = {image = image})
 	if start != .Succeeded {
 		fail("the guard page: the child did not start")
 		return
 	}
 	defer system.close(process)
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; system.time() < deadline; {
 		state, _, _ := system.process_state(process)
 		if state == .Stopped {
@@ -455,6 +489,7 @@ guard_page :: proc "contextless" (ctx: ^system.Context) {
 		}
 		system.sleep(system.time() + 10)
 	}
+
 	report := system.process_stop_report(process)
 	guard_address, guard_vector = report.address, u64(report.vector)
 	guard_right = guard_vector == 14 && guard_address >= GUARD_ADDRESS && guard_address < GUARD_ADDRESS + system.PAGE_SIZE
@@ -467,23 +502,25 @@ guard_page :: proc "contextless" (ctx: ^system.Context) {
 // from its elastic CONTEXT_BUDGET inside a container already filled by the
 // parent's Reclaimable cache. Must succeed on the first try via synchronous
 // kernel reclaim.
-child_reclaim_peer :: proc "contextless" (ctx: ^system.Context) -> ! {
-	sync_mem := ctx.handles[5]
+child_reclaim_peer :: proc "contextless" (ctx: ^system.Context) -> !{
+	sync_mem         := ctx.handles[5]
 	sync_ptr, map_st := system.memory_map(sync_mem, {.Write})
 	if map_st != .Succeeded {
 		system.stop(.Failed)
 	}
 	sync_word := (^u32)(sync_ptr)
+
 	for intrinsics.atomic_load(sync_word) == 0 {
 		system.word_wait(sync_word, 0)
 	}
+
 	arena_b, mem_st := system.memory_create(2048, flags = {.Uncommitted})
 	if mem_st != .Succeeded {
 		intrinsics.atomic_store(sync_word, 3)
 		system.word_wake(sync_word, 1)
 		system.stop(.Failed)
 	}
-	req := [1]op.Page_Range{{first = 0, page_count = 1900}}
+	req := [1]op.Page_Range {{first = 0, page_count = 1900}}
 	changed, c_st := system.memory_commit(arena_b, req[:])
 	system.close(arena_b)
 	if c_st == .Succeeded && changed == 1900 {
@@ -501,7 +538,7 @@ child_reclaim_peer :: proc "contextless" (ctx: ^system.Context) -> ! {
 // refused while reclaimable, then lets Process B commit 1900 pages in one
 // Memory_Commit call (succeeding on first try) and observes Discarded on Pin.
 reclaim_across_processes :: proc "contextless" (ctx: ^system.Context) {
-	image_size := ctx.values[system.GRANT_VALUE_IMAGE_SIZE]
+	image_size       := ctx.values[system.GRANT_VALUE_IMAGE_SIZE]
 	img_addr, img_st := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 	if img_st != .Succeeded {
 		fail("reclaim: no boot image")
@@ -570,15 +607,15 @@ reclaim_across_processes :: proc "contextless" (ctx: ^system.Context) {
 	}
 	defer system.memory_unmap(cache_ptr)
 
-	meta := op.memory_cost(1024) - 1024
+	meta       := op.memory_cost(1024) - 1024
 	fill_pages := (64 - meta) + (RECLAIM_CONTAINER - 2048 - 64)
-	full_range := [1]op.Page_Range{{first = 0, page_count = fill_pages}}
+	full_range := [1]op.Page_Range {{first = 0, page_count = fill_pages}}
 	committed, com_st := system.memory_commit(cache_a, full_range[:], cache_budget)
 	if com_st != .Succeeded || committed != fill_pages {
 		fail("reclaim: parent cache commit failed")
 		return
 	}
-	words := ([^]u64)(cache_ptr)
+	words   := ([^]u64)(cache_ptr)
 	words[0] = 0x1234_5678_9ABC_DEF0
 	words[(fill_pages - 1) * (system.PAGE_SIZE / size_of(u64))] = 0xFEDC_BA98_7654_3210
 	marked, mark_st := system.memory_reclaimable(cache_a, full_range[:])
@@ -595,6 +632,7 @@ reclaim_across_processes :: proc "contextless" (ctx: ^system.Context) {
 
 	intrinsics.atomic_store(sync_word, 1)
 	system.word_wake(sync_word, 1)
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; system.time() < deadline; {
 		state, _, _ := system.process_state(child_proc)
 		if state == .Stopped {
@@ -602,6 +640,7 @@ reclaim_across_processes :: proc "contextless" (ctx: ^system.Context) {
 		}
 		system.sleep(system.time() + 10)
 	}
+
 	if intrinsics.atomic_load(sync_word) != 2 {
 		fail("reclaim: peer process did not commit on first try")
 		return
@@ -619,12 +658,14 @@ reads :: proc "contextless" (base: [^]u64) -> u64 {
 	random := u64(0x2545_F491_4F6C_DD1D)
 	sum: u64
 	start := system.nanoseconds()
-	for _ in 0 ..< RANDOM_READS {
+
+	for _ in 0..<RANDOM_READS {
 		random ~= random << 13
 		random ~= random >> 7
 		random ~= random << 17
-		sum += intrinsics.volatile_load(&base[random % (LARGE_OBJECT_PAGES * 512)])
+		sum    += intrinsics.volatile_load(&base[random % (LARGE_OBJECT_PAGES * 512)])
 	}
+
 	elapsed := system.nanoseconds() - start
 	intrinsics.volatile_store(&base[0], sum)
 	return elapsed * 10 / RANDOM_READS // Tenths of a nanosecond.
@@ -647,7 +688,7 @@ large_pages :: proc "contextless" () {
 	defer system.memory_unmap(small)
 	report := own_mappings()
 	large_mapping, small_mapping := mapping_at(report, LARGE_ADDRESS), mapping_at(report, SMALL_ADDRESS)
-	expected_2m := u64(LARGE_OBJECT_PAGES / op.LARGE_PAGE_PAGES)
+	expected_2m      := u64(LARGE_OBJECT_PAGES / op.LARGE_PAGE_PAGES)
 	large_flags_right = large_mapping != nil && small_mapping != nil && .Large in large_mapping.flags && large_mapping.entries_2m == expected_2m && .Large not_in small_mapping.flags && small_mapping.entries_2m == 0 && small_mapping.entries_4k == LARGE_OBJECT_PAGES && large_mapping.present == LARGE_OBJECT_PAGES
 	if !large_flags_right {
 		fail("the large pages: the report")
@@ -659,7 +700,7 @@ large_pages :: proc "contextless" () {
 
 refusal :: proc "contextless" (item: ^Refusal, name: string, expected: call_outcome.Call_Outcome, status: call_outcome.Call_Outcome, record: errors.Error_Record) {
 	item.name, item.expected, item.status, item.record = name, expected, status, record
-	writer := system.Writer{buffer = item.sentence[:]}
+	writer := system.Writer {buffer = item.sentence[:]}
 	system.kernel_error_text(&writer, &item.record)
 	item.count = len(system.written(&writer))
 	if status != expected || record.kind == i64(errors.Kind.Refused) {
@@ -671,26 +712,26 @@ refuse :: proc "contextless" () {
 	record: errors.Error_Record
 	memory, _ := system.memory_create(64, flags = {.Uncommitted})
 	defer system.close(memory)
-	outside := [1]op.Page_Range{{first = 60, page_count = 10}}
+	outside   := [1]op.Page_Range {{first = 60, page_count = 10}}
 	_, status := system.memory_commit(memory, outside[:], error = &record)
 	refusal(&refusals[0], "a range outside the object", .Argument_Refused, status, record)
 	tight, _ := system.budget_create({pages = 256, limit_pages = 256})
 	defer system.close(tight)
 	big, _ := system.memory_create(1024, tight, flags = {.Uncommitted})
 	defer system.close(big)
-	record = {}
-	over := [1]op.Page_Range{{first = 0, page_count = 512}} // Under the page limit of one call, over the budget.
+	record    = {}
+	over     := [1]op.Page_Range {{first = 0, page_count = 512}} // Under the page limit of one call, over the budget.
 	_, status = system.memory_commit(big, over[:], tight, error = &record)
 	refusal(&refusals[1], "a commit over the budget", .Budget_Or_Capacity_Exhausted, status, record)
 	plain, _ := system.memory_create(4)
 	defer system.close(plain)
 	address, _ := system.memory_map(plain)
 	defer system.memory_unmap(address)
-	record = {}
-	both := [1]op.Address_Range{{address = u64(uintptr(address)), page_count = 4}}
+	record    = {}
+	both     := [1]op.Address_Range {{address = u64(uintptr(address)), page_count = 4}}
 	_, status = system.memory_protect(both[:], {.Write, .Execute}, &record)
 	refusal(&refusals[2], "write and execute", .Argument_Refused, status, record)
-	record = {}
+	record    = {}
 	_, status = system.memory_create(100, flags = {.Uncommitted, .Frames_Now}, error = &record)
 	refusal(&refusals[3], "uncommitted with frames now", .Argument_Refused, status, record)
 }
@@ -699,10 +740,10 @@ refuse :: proc "contextless" () {
 // kernel did something wrong once, and that must stay right. Each one logs
 // a line and sets its result.
 EDGE_CASES :: 17
-edge_case_names := [EDGE_CASES]string{"a small object with no frame keeps the sums of the frames", "an unmap ends the protection of parts: the object is mapped again", "large pages at an address that the kernel chooses", "a table that names one mapping whole and in part is refused", "a decommit wakes a thread that waits on a word of the page", "a word in the second 4 KiB of a large page is its own word", "an object with parts of their own protection is not mapped again", "a small uncommitted object costs a page", "a part cannot get more than its mapping", "a page that is not committed stops with its own stop cause", "a revocation of a large uncommitted mapping wakes its waiter", "an uncommitted object of 1 GiB ends with few pages walked", "a thread whose first instruction is not an address of a process is refused", "a map with a flag that the kernel does not know is refused", "the end of the last thread stops the process with its own stop cause and no stop outcome", "a process gets no Control over itself, and its stop through its own handle is refused", "a holder's stop with an outcome and a stop of itself with no outcome are refused, and nothing stops"}
+edge_case_names := [EDGE_CASES]string {"a small object with no frame keeps the sums of the frames", "an unmap ends the protection of parts: the object is mapped again", "large pages at an address that the kernel chooses", "a table that names one mapping whole and in part is refused", "a decommit wakes a thread that waits on a word of the page", "a word in the second 4 KiB of a large page is its own word", "an object with parts of their own protection is not mapped again", "a small uncommitted object costs a page", "a part cannot get more than its mapping", "a page that is not committed stops with its own stop cause", "a revocation of a large uncommitted mapping wakes its waiter", "an uncommitted object of 1 GiB ends with few pages walked", "a thread whose first instruction is not an address of a process is refused", "a map with a flag that the kernel does not know is refused", "the end of the last thread stops the process with its own stop cause and no stop outcome", "a process gets no Control over itself, and its stop through its own handle is refused", "a holder's stop with an outcome and a stop of itself with no outcome are refused, and nothing stops"}
 edge_case_results: [EDGE_CASES]bool
 
-Waiter :: struct #align (64) {
+Waiter :: struct #align(64) {
 	word:     ^u32,
 	value:    u32,
 	ended:    u32,
@@ -711,8 +752,8 @@ Waiter :: struct #align (64) {
 }
 waiter: Waiter
 
-wait_run :: proc "c" (parameter: rawptr) -> ! {
-	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+wait_run :: proc "c" (parameter: rawptr) -> !{
+	deadline       := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
 	waiter.deadline = deadline
 	system.word_wait(waiter.word, waiter.value, deadline)
 	waiter.woke_at = system.time()
@@ -723,8 +764,9 @@ wait_run :: proc "c" (parameter: rawptr) -> ! {
 // waiter_start starts a thread that waits on a word, and waits until it
 // waits (its state is Waiting). The bound only ends a hang.
 waiter_start :: proc "contextless" (word: ^u32) -> system.Thread {
-	waiter = {word = word, value = intrinsics.atomic_load(word)}
+	waiter     = {word = word, value = intrinsics.atomic_load(word)}
 	thread, _ := system.thread_start(wait_run, nil)
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; system.time() < deadline; {
 		results, _ := system.call(.Thread_State, u64(thread.handle))
 		if op.Process_State(results[0]) == .Waiting {
@@ -732,6 +774,7 @@ waiter_start :: proc "contextless" (word: ^u32) -> system.Thread {
 		}
 		system.sleep(system.time() + 1)
 	}
+
 	return thread
 }
 
@@ -740,17 +783,19 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 	// decommitted: the waiter must wake by the decommit, before its
 	// deadline.
 	{
-		memory, _ := system.memory_create(16, flags = {.Uncommitted})
+		memory, _  := system.memory_create(16, flags = {.Uncommitted})
 		address, _ := system.memory_map(memory)
-		ranges := [1]op.Page_Range{{first = 3, page_count = 1}}
+		ranges     := [1]op.Page_Range {{first = 3, page_count = 1}}
 		system.memory_commit(memory, ranges[:])
-		word := (^u32)(uintptr(address) + 3 * system.PAGE_SIZE + 64)
-		word^ = 7
+		word   := (^u32)(uintptr(address) + 3 * system.PAGE_SIZE + 64)
+		word^   = 7
 		thread := waiter_start(word)
 		system.memory_decommit(memory, ranges[:])
+
 		for intrinsics.atomic_load(&waiter.ended) == 0 {
 			system.sleep(system.time() + 1)
 		}
+
 		system.thread_wait(thread)
 		edge_case_results[4] = waiter.woke_at < waiter.deadline
 		system.memory_unmap(address)
@@ -760,15 +805,15 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 	// wake of the word at the same offset of the first 4 KiB wakes nobody,
 	// a wake of its own word wakes it.
 	{
-		memory, _ := system.memory_create(op.LARGE_PAGE_PAGES, flags = {.Frames_Now})
+		memory, _  := system.memory_create(op.LARGE_PAGE_PAGES, flags = {.Frames_Now})
 		address, _ := system.memory_map(memory, {.Write}, 0, LARGE_ADDRESS)
-		report := own_mappings()
-		mapping := mapping_at(report, LARGE_ADDRESS)
-		large := mapping != nil && .Large in mapping.flags && mapping.entries_2m == 1
-		first := (^u32)(uintptr(address) + 128)
-		second := (^u32)(uintptr(address) + system.PAGE_SIZE + 128)
-		thread := waiter_start(second)
-		wrong := system.word_wake(first)
+		report     := own_mappings()
+		mapping    := mapping_at(report, LARGE_ADDRESS)
+		large      := mapping != nil && .Large in mapping.flags && mapping.entries_2m == 1
+		first      := (^u32)(uintptr(address) + 128)
+		second     := (^u32)(uintptr(address) + system.PAGE_SIZE + 128)
+		thread     := waiter_start(second)
+		wrong      := system.word_wake(first)
 		intrinsics.atomic_add(second, 1)
 		woken := system.word_wake(second)
 		system.thread_wait(thread)
@@ -780,9 +825,9 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 	// mapped a second time while it has marks; after the part has the
 	// protection of its mapping again, it can.
 	{
-		memory, _ := system.memory_create(8)
+		memory, _  := system.memory_create(8)
 		address, _ := system.memory_map(memory)
-		part := [1]op.Address_Range{{address = u64(uintptr(address)) + system.PAGE_SIZE, page_count = 2}}
+		part       := [1]op.Address_Range {{address = u64(uintptr(address)) + system.PAGE_SIZE, page_count = 2}}
 		system.memory_protect(part[:], {.No_Access})
 		record: errors.Error_Record
 		second, refused := system.memory_map(memory, error = &record)
@@ -801,7 +846,7 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 	// A budget with no page cannot hold a slot of the table of memory
 	// objects with an uncommitted object of 4 pages.
 	{
-		empty, _ := system.budget_create({pages = 0})
+		empty, _       := system.budget_create({pages = 0})
 		memory, status := system.memory_create(4, empty, {.Uncommitted})
 		if status == .Succeeded {
 			system.close(memory)
@@ -812,10 +857,10 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 	// The whole mapping becomes read only; a part of it cannot become
 	// writable alone: refused, not a success that changes nothing.
 	{
-		memory, _ := system.memory_create(8)
+		memory, _  := system.memory_create(8)
 		address, _ := system.memory_map(memory)
-		whole := [1]op.Address_Range{{address = u64(uintptr(address)), page_count = 8}}
-		part := [1]op.Address_Range{{address = u64(uintptr(address)), page_count = 2}}
+		whole      := [1]op.Address_Range {{address = u64(uintptr(address)), page_count = 8}}
+		part       := [1]op.Address_Range {{address = u64(uintptr(address)), page_count = 2}}
 		system.memory_protect(whole[:], {})
 		record: errors.Error_Record
 		_, status := system.memory_protect(part[:], {.Write}, &record)
@@ -826,7 +871,7 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 	// A child touches a page of an uncommitted object that is not committed:
 	// it stops with the stop cause of a page that is not committed.
 	not_committed_cause, _ := child_stop_cause(ctx, 3)
-	edge_case_results[9] = not_committed_cause == .Not_Committed
+	edge_case_results[9]    = not_committed_cause == .Not_Committed
 	// A child whose one thread ends: the kernel stops it with the cause of
 	// the end of its last thread, never as a stop of itself.
 	last_thread_cause, last_thread_outcome := child_stop_cause(ctx, 5)
@@ -849,14 +894,14 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 	// A part of the only mapping gets No_Access, the mapping ends, and
 	// the object is mapped again.
 	{
-		memory, _ := system.memory_create(8)
+		memory, _  := system.memory_create(8)
 		address, _ := system.memory_map(memory)
-		part := [1]op.Address_Range{{address = u64(uintptr(address)), page_count = 2}}
+		part       := [1]op.Address_Range {{address = u64(uintptr(address)), page_count = 2}}
 		system.memory_protect(part[:], {.No_Access})
 		system.memory_unmap(address)
 		again, status := system.memory_map(memory)
 		if status == .Succeeded {
-			bytes := ([^]u8)(again)
+			bytes   := ([^]u8)(again)
 			bytes[0] = 1 // The page has no mark: no fault.
 			system.memory_unmap(again)
 		}
@@ -865,9 +910,9 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 	}
 	// An object of large pages at an address that the kernel chooses.
 	{
-		memory, _ := system.memory_create(op.LARGE_PAGE_PAGES, flags = {.Frames_Now})
+		memory, _       := system.memory_create(op.LARGE_PAGE_PAGES, flags = {.Frames_Now})
 		address, status := system.memory_map(memory)
-		report := own_mappings()
+		report  := own_mappings()
 		mapping := mapping_at(report, u64(uintptr(address)))
 		edge_case_results[2] = status == .Succeeded && mapping != nil && .Large in mapping.flags && mapping.entries_2m == 1
 		system.memory_unmap(address)
@@ -875,10 +920,10 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 	}
 	// One table: the whole mapping read only, and a part of it writable.
 	{
-		memory, _ := system.memory_create(8)
+		memory, _  := system.memory_create(8)
 		address, _ := system.memory_map(memory)
-		ranges := [2]op.Address_Range{{address = u64(uintptr(address)), page_count = 8}, {address = u64(uintptr(address)), page_count = 2}}
-		_, status := system.memory_protect(ranges[:], {.Write})
+		ranges     := [2]op.Address_Range {{address = u64(uintptr(address)), page_count = 8}, {address = u64(uintptr(address)), page_count = 2}}
+		_, status  := system.memory_protect(ranges[:], {.Write})
 		edge_case_results[3] = status == .Argument_Refused
 		system.memory_unmap(address)
 		system.close(memory)
@@ -888,10 +933,10 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 	{
 		// An address that is not canonical, then one in the half of the
 		// kernel: the kernel refuses each, and the machine goes on.
-		_, not_canonical := system.call_with_error(nil, .Thread_Create, u64(system.own_budget()), 0x0000_8000_0000_0000, op.USER_END, 0)
-		_, of_the_kernel := system.call_with_error(nil, .Thread_Create, u64(system.own_budget()), 0xFFFF_FFFF_8000_0000, op.USER_END, 0)
+		_, not_canonical      := system.call_with_error(nil, .Thread_Create, u64(system.own_budget()), 0x0000_8000_0000_0000, op.USER_END, 0)
+		_, of_the_kernel      := system.call_with_error(nil, .Thread_Create, u64(system.own_budget()), 0xFFFF_FFFF_8000_0000, op.USER_END, 0)
 		_, stack_past_the_end := system.call_with_error(nil, .Thread_Create, u64(system.own_budget()), op.USER_END - 4096, 0x0000_9000_0000_0000, 0)
-		edge_case_results[12] = not_canonical == .Argument_Refused && of_the_kernel == .Argument_Refused && stack_past_the_end == .Argument_Refused
+		edge_case_results[12]  = not_canonical == .Argument_Refused && of_the_kernel == .Argument_Refused && stack_past_the_end == .Argument_Refused
 	}
 	{
 		// A bit of the flags with no meaning, alone and beside a flag that
@@ -900,17 +945,18 @@ edge_cases :: proc "contextless" (ctx: ^system.Context) {
 		// The first bit past the last member: a fixed bit becomes a known
 		// flag when the enum grows, and the case would then test that flag.
 		first_unknown_bit := u64(1) << (u64(max(op.Map_Flag)) + 1)
-		memory, _ := system.memory_create(1)
+		memory, _         := system.memory_create(1)
 		alone_record, beside_record: errors.Error_Record
-		_, alone := system.call_with_error(&alone_record, .Memory_Map, u64(memory), 0, 0, first_unknown_bit, 0, 0)
-		_, beside := system.call_with_error(&beside_record, .Memory_Map, u64(memory), 0, 0, 1 << 63 | transmute(u64)op.Map_Flags{.Write}, 0, 0)
+		_, alone       := system.call_with_error(&alone_record, .Memory_Map, u64(memory), 0, 0, first_unknown_bit, 0, 0)
+		_, beside      := system.call_with_error(&beside_record, .Memory_Map, u64(memory), 0, 0, 1 << 63 | transmute(u64) op.Map_Flags {.Write}, 0, 0)
 		address, known := system.memory_map(memory, {.Write})
 		edge_case_results[13] = alone == .Argument_Refused && beside == .Argument_Refused && alone_record.kind == i64(errors.Kind.Bad_Flags) && alone_record.argument == 4 && beside_record.kind == i64(errors.Kind.Bad_Flags) && known == .Succeeded
 		system.memory_unmap(address)
 		system.close(memory)
 	}
+
 	for name, index in edge_case_names {
-		system.log_fact(.Info, Edge_Case{verdict = value_kinds.text_field(edge_case_results[index] ? "right" : "WRONG", 16), case_name = value_kinds.text_field(name, 104)})
+		system.log_fact(.Info, Edge_Case {verdict = value_kinds.text_field(edge_case_results[index] ?"right": "WRONG", 16), case_name = value_kinds.text_field(name, 104)})
 		if !edge_case_results[index] {
 			fail("an edge case")
 		}
@@ -935,17 +981,18 @@ Revocation_Board :: struct {
 }
 
 // child_waits_on_object is the child of the role 4.
-child_waits_on_object :: proc "contextless" (ctx: ^system.Context) -> ! {
+child_waits_on_object :: proc "contextless" (ctx: ^system.Context) -> !{
 	board_address, _ := system.memory_map(ctx.handles[GRANT_REVOCATION_BOARD])
-	board := (^Revocation_Board)(board_address)
+	board     := (^Revocation_Board)(board_address)
 	object, _ := system.memory_map(ctx.handles[GRANT_REVOCATION_OBJECT])
-	word := (^u32)(uintptr(object) + REVOCATION_WORD_PAGE * system.PAGE_SIZE)
-	value := intrinsics.atomic_load(word)
+	word      := (^u32)(uintptr(object) + REVOCATION_WORD_PAGE * system.PAGE_SIZE)
+	value     := intrinsics.atomic_load(word)
 	intrinsics.atomic_store(&board.ready, 1)
 	system.word_wake(&board.ready)
 	system.word_wait(word, value)
 	intrinsics.atomic_store(&board.woken, 1)
 	system.word_wake(&board.woken)
+
 	for {
 		system.sleep(system.time() + 1000)
 	}
@@ -957,7 +1004,7 @@ revocation_wakes_waiter :: proc "contextless" (ctx: ^system.Context) -> bool {
 		return false
 	}
 	defer system.close(object)
-	one := [1]op.Page_Range{{first = REVOCATION_WORD_PAGE, page_count = 1}}
+	one := [1]op.Page_Range {{first = REVOCATION_WORD_PAGE, page_count = 1}}
 	system.memory_commit(object, one[:])
 	board_memory, _ := system.memory_create(1)
 	defer system.close(board_memory)
@@ -971,17 +1018,19 @@ revocation_wakes_waiter :: proc "contextless" (ctx: ^system.Context) -> bool {
 	image := ([^]u8)(image_address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	grants: [op.CONTEXT_HANDLES]system.Grant
 	grants[GRANT_REVOCATION_OBJECT] = {object, {.Read, .Write}}
-	grants[GRANT_REVOCATION_BOARD] = {board_memory, {.Read, .Write}}
+	grants[GRANT_REVOCATION_BOARD]  = {board_memory, {.Read, .Write}}
 	values: [op.CONTEXT_VALUES]u64
 	values[VALUE_ROLE] = 4
-	process, start := system.process_start(system.image_find(image, "address_space"), "address_space waiter", grants, random.values_with_seed(&process_generator, values), {pages = 2048, processes = 1, threads = 1, processor = 100_000, log_records = 10}, source = {image = image})
+	process, start    := system.process_start(system.image_find(image, "address_space"), "address_space waiter", grants, random.values_with_seed(&process_generator, values), {pages = 2048, processes = 1, threads = 1, processor = 100_000, log_records = 10}, source = {image = image})
 	if start != .Succeeded {
 		return false
 	}
 	defer system.close(process)
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; intrinsics.atomic_load(&board.ready) == 0 && system.time() < deadline; {
 		system.word_wait(&board.ready, 0, system.time() + 100)
 	}
+
 	// The revocation must find the child in its wait: its one thread is
 	// not Ready.
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; system.time() < deadline; {
@@ -990,14 +1039,17 @@ revocation_wakes_waiter :: proc "contextless" (ctx: ^system.Context) -> bool {
 		}
 		system.sleep(system.time() + 1)
 	}
+
 	revoke_start := system.nanoseconds()
 	system.handle_revoke(object, process)
 	revoke_time := system.nanoseconds() - revoke_start
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; intrinsics.atomic_load(&board.woken) == 0 && system.time() < deadline; {
 		system.word_wait(&board.woken, 0, system.time() + 100)
 	}
+
 	woke := intrinsics.atomic_load(&board.woken) != 0
-	system.log_fact(.Info, Revocation_Of_Large_Mapping{revocation = value_kinds.Time_In_Microseconds(revoke_time / 1000), waiter = value_kinds.text_field(woke ? "woke" : "did not wake", 16)})
+	system.log_fact(.Info, Revocation_Of_Large_Mapping {revocation = value_kinds.Time_In_Microseconds(revoke_time / 1000), waiter = value_kinds.text_field(woke ?"woke": "did not wake", 16)})
 	system.process_stop(process)
 	return woke
 }
@@ -1007,12 +1059,12 @@ revocation_wakes_waiter :: proc "contextless" (ctx: ^system.Context) -> bool {
 // release gives the frames back and stops after the last frame. The time
 // is logged; the check is that each page returned to the budget.
 large_object_ends_quickly :: proc "contextless" () -> bool {
-	before, _ := system.budget_read()
+	before, _       := system.budget_read()
 	object, created := system.memory_create(GIGABYTE_PAGES, flags = {.Uncommitted})
 	if created != .Succeeded {
 		return false
 	}
-	first := [1]op.Page_Range{{first = 0, page_count = 4}}
+	first := [1]op.Page_Range {{first = 0, page_count = 4}}
 	system.memory_commit(object, first[:])
 	address, status := system.memory_map(object)
 	if status != .Succeeded {
@@ -1020,17 +1072,19 @@ large_object_ends_quickly :: proc "contextless" () -> bool {
 		return false
 	}
 	bytes := ([^]u8)(address)
-	for page in 0 ..< 4 {
+
+	for page in 0..<4 {
 		bytes[page * system.PAGE_SIZE] = 1
 	}
+
 	start := system.nanoseconds()
 	system.memory_unmap(address)
 	system.close(object)
-	ended := system.nanoseconds() - start
+	ended    := system.nanoseconds() - start
 	after, _ := system.budget_read()
 	// The 513 page tables of the mapping return with the unmap.
 	kept := before.pages - after.pages
-	system.log_fact(.Info, Large_Object_Ended{unmap_and_close = value_kinds.Time_In_Microseconds(ended / 1000), pages_kept = u64(kept)})
+	system.log_fact(.Info, Large_Object_Ended {unmap_and_close = value_kinds.Time_In_Microseconds(ended / 1000), pages_kept = u64(kept)})
 	return kept == 0
 }
 
@@ -1046,7 +1100,7 @@ child_stop_cause :: proc "contextless" (ctx: ^system.Context, role: u64) -> (cau
 	grants: [op.CONTEXT_HANDLES]system.Grant
 	values: [op.CONTEXT_VALUES]u64
 	values[VALUE_ROLE] = role
-	process, start := system.process_start(system.image_find(image, "address_space"), "address_space child", grants, random.values_with_seed(&process_generator, values), {pages = 2048, processes = 1, threads = 1, processor = 100_000, log_records = 10}, source = {image = image})
+	process, start    := system.process_start(system.image_find(image, "address_space"), "address_space child", grants, random.values_with_seed(&process_generator, values), {pages = 2048, processes = 1, threads = 1, processor = 100_000, log_records = 10}, source = {image = image})
 	if start != .Succeeded {
 		return .None, .None
 	}
@@ -1057,7 +1111,7 @@ child_stop_cause :: proc "contextless" (ctx: ^system.Context, role: u64) -> (cau
 
 // The child of the role 5: its one thread ends with Thread_Stop, and the
 // process stops with no stop of its own.
-child_last_thread :: proc "contextless" () -> ! {
+child_last_thread :: proc "contextless" () -> !{
 	system.thread_stop()
 }
 
@@ -1074,18 +1128,20 @@ Own_Handle_Board :: struct {
 // before it reads the outcome word. The child then writes the status and
 // stops itself with `Done`. Any other status, or a stop that went through,
 // is a fault that the parent sees.
-child_stop_by_own_handle :: proc "contextless" (ctx: ^system.Context) -> ! {
+child_stop_by_own_handle :: proc "contextless" (ctx: ^system.Context) -> !{
 	address, mapped := system.memory_map(ctx.handles[GRANT_REVOCATION_BOARD])
 	if mapped != .Succeeded {
-		system.log_fact(.Info, Own_Handle_Child_Board_Not_Mapped{map_status = mapped})
+		system.log_fact(.Info, Own_Handle_Child_Board_Not_Mapped {map_status = mapped})
 		system.stop(.Failed)
 	}
 	board := (^Own_Handle_Board)(address)
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; intrinsics.atomic_load(&board.given) == 0 && system.time() < deadline; {
 		system.word_wait(&board.given, 0, system.time() + 100)
 	}
+
 	if intrinsics.atomic_load(&board.given) == 0 {
-		system.log_fact(.Info, Own_Handle_Child_Without_Handle{})
+		system.log_fact(.Info, Own_Handle_Child_Without_Handle {})
 		system.stop(.Failed)
 	}
 	status := system.process_stop(system.Handle(intrinsics.volatile_load(&board.handle)))
@@ -1117,12 +1173,12 @@ own_handle_stop :: proc "contextless" (ctx: ^system.Context) -> (own_handle_righ
 	grants[GRANT_REVOCATION_BOARD] = {board_memory, {.Read, .Write}}
 	values: [op.CONTEXT_VALUES]u64
 	values[VALUE_ROLE] = 6
-	process, start := system.process_start(system.image_find(image, "address_space"), "address_space own handle", grants, random.values_with_seed(&process_generator, values), {pages = 2048, processes = 1, threads = 1, processor = 100_000, log_records = 10}, source = {image = image})
+	process, start    := system.process_start(system.image_find(image, "address_space"), "address_space own handle", grants, random.values_with_seed(&process_generator, values), {pages = 2048, processes = 1, threads = 1, processor = 100_000, log_records = 10}, source = {image = image})
 	if start != .Succeeded {
 		return false, false
 	}
 	defer system.close(process)
-	stop_words_right = stop_word_refusals(process)
+	stop_words_right   = stop_word_refusals(process)
 	own_handle, given := system.give(process, process, {.Read, .Control})
 	intrinsics.volatile_store(&board.handle, u64(own_handle))
 	intrinsics.atomic_store(&board.given, 1)
@@ -1131,11 +1187,11 @@ own_handle_stop :: proc "contextless" (ctx: ^system.Context) -> (own_handle_righ
 	refused := intrinsics.atomic_load(&board.status) == u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing) + 1
 	// The stop of itself is the one cause with an outcome: the sentence of
 	// another cause has no outcome, as the stop line of the root service.
-	stop_verdict: string = refused ? "was refused with Grant_Or_Right_Missing" : "was not refused with Grant_Or_Right_Missing"
+	stop_verdict: string = refused ?"was refused with Grant_Or_Right_Missing": "was not refused with Grant_Or_Right_Missing"
 	if cause == .Itself {
-		system.log_fact(.Info, Own_Handle_Child_Stopped{give_status = given, cause = cause, outcome = outcome, stop_verdict = value_kinds.text_field(stop_verdict, 48)})
+		system.log_fact(.Info, Own_Handle_Child_Stopped {give_status = given, cause = cause, outcome = outcome, stop_verdict = value_kinds.text_field(stop_verdict, 48)})
 	} else {
-		system.log_fact(.Info, Own_Handle_Child_Stopped_Without_Outcome{give_status = given, cause = cause, stop_verdict = value_kinds.text_field(stop_verdict, 44)})
+		system.log_fact(.Info, Own_Handle_Child_Stopped_Without_Outcome {give_status = given, cause = cause, stop_verdict = value_kinds.text_field(stop_verdict, 44)})
 	}
 	return given == .Succeeded && refused && outcome == .Done, stop_words_right
 }
@@ -1155,7 +1211,7 @@ stop_word_refusals :: proc "contextless" (child: system.Handle) -> bool {
 		word:   u64,
 		limit:  i64,
 	}
-	refused := Refused_Stop .[
+	refused := Refused_Stop.[
 		{u64(child), u64(op.Stop_Outcome.Done), 0},
 		{u64(child), u64(op.Stop_Outcome.Stopped_On_Request), 0},
 		{u64(child), u64(max(op.Stop_Outcome)) + 1, 0},
@@ -1169,31 +1225,33 @@ stop_word_refusals :: proc "contextless" (child: system.Handle) -> bool {
 		{0, max(u64), i64(max(op.Stop_Outcome))},
 	]
 	wrong := 0
+
 	for item in refused {
-		commands := [1]ring.Record{{kind = u32(op.Operation.Process_Stop), values = {0 = item.target, 1 = item.word}}}
+		commands := [1]ring.Record {{kind = u32(op.Operation.Process_Stop), values = {0 = item.target, 1 = item.word}}}
 		completions: [1]ring.Record
 		if _, status := system.commands_call(commands[:], completions[:]); status != .Succeeded {
-			system.log_fact(.Info, Stop_Command_Refused_By_Library{stop_word = item.word, call_status = call_outcome.Call_Outcome_Word(status)})
+			system.log_fact(.Info, Stop_Command_Refused_By_Library {stop_word = item.word, call_status = call_outcome.Call_Outcome_Word(status)})
 			wrong += 1
 			continue
 		}
-		record := transmute(errors.Error_Record)completions[0].values
+		record := transmute(errors.Error_Record) completions[0].values
 		if completions[0].kind != u32(call_outcome.Call_Outcome.Argument_Refused) || record.kind != i64(errors.Kind.Bad_Value) || record.argument != 2 || record.value != i64(item.word) || record.limit != item.limit {
-			system.log_fact(.Info, Stop_Word_Not_Refused{stop_word = item.word, status_word = call_outcome.Call_Outcome_Word(completions[0].kind), error_kind = errors.Kind_Word(record.kind), argument = record.argument, limit = record.limit, target = value_kinds.text_field(item.target == 0 ? "this process" : "a child", 16)})
+			system.log_fact(.Info, Stop_Word_Not_Refused {stop_word = item.word, status_word = call_outcome.Call_Outcome_Word(completions[0].kind), error_kind = errors.Kind_Word(record.kind), argument = record.argument, limit = record.limit, target = value_kinds.text_field(item.target == 0 ?"this process": "a child", 16)})
 			wrong += 1
 		}
 	}
+
 	state, _, _ := system.process_state(child)
 	if state == .Stopped {
-		system.log_fact(.Info, Refused_Stop_Stopped_Child{})
+		system.log_fact(.Info, Refused_Stop_Stopped_Child {})
 		wrong += 1
 	}
 	return wrong == 0
 }
 
 // The child of the role 3: it touches a page that is not committed.
-child_not_committed :: proc "contextless" () -> ! {
-	memory, _ := system.memory_create(16, flags = {.Uncommitted})
+child_not_committed :: proc "contextless" () -> !{
+	memory, _  := system.memory_create(16, flags = {.Uncommitted})
 	address, _ := system.memory_map(memory)
 	intrinsics.volatile_store(&([^]u8)(address)[5 * system.PAGE_SIZE], 1)
 	// The write must stop the child: past it, the case failed.
@@ -1216,9 +1274,9 @@ GRANT_DELEGATION_BUDGET :: 2 // The child budget, with Commit only.
 GRANT_DELEGATION_SPEND :: 3 // A second child budget with Spend: does a revocation end what B made with it?
 
 Delegation_Result :: struct {
-	status:   call_outcome.Call_Outcome,
-	record:   errors.Error_Record,
-	value:    u64,
+	status: call_outcome.Call_Outcome,
+	record: errors.Error_Record,
+	value:  u64,
 }
 
 Delegation_Board :: struct {
@@ -1245,48 +1303,49 @@ delegation_lines: [DELEGATION_CASES + 1][200]u8
 delegation_line_counts: [DELEGATION_CASES + 1]int
 
 // child_delegate is B: it runs case n when A writes n, and writes its result.
-child_delegate :: proc "contextless" (ctx: ^system.Context) -> ! {
+child_delegate :: proc "contextless" (ctx: ^system.Context) -> !{
 	address, _ := system.memory_map(ctx.handles[GRANT_DELEGATION_BOARD])
-	board := (^Delegation_Board)(address)
-	memory := ctx.handles[GRANT_DELEGATION_OBJECT]
-	budget := ctx.handles[GRANT_DELEGATION_BUDGET]
-	spend := ctx.handles[GRANT_DELEGATION_SPEND]
-	object, _ := system.memory_map(memory)
-	bytes := ([^]u8)(object)
+	board      := (^Delegation_Board)(address)
+	memory     := ctx.handles[GRANT_DELEGATION_OBJECT]
+	budget     := ctx.handles[GRANT_DELEGATION_BUDGET]
+	spend      := ctx.handles[GRANT_DELEGATION_SPEND]
+	object, _  := system.memory_map(memory)
+	bytes      := ([^]u8)(object)
 	made: system.Handle
 	seen: u32
+
 	for {
 		step := intrinsics.atomic_load(&board.step)
 		if step == seen {
 			system.word_wait(&board.step, step, system.time() + 1000)
 			continue
 		}
-		seen = step
+		seen    = step
 		result := &board.results[step]
 		switch step {
 		case 1:
-			first := [1]op.Page_Range{{first = 0, page_count = 32}}
+			first := [1]op.Page_Range {{first = 0, page_count = 32}}
 			if _, status := system.memory_commit(memory, first[:], budget); status == .Succeeded {
-				one := [1]op.Page_Range{{first = 32, page_count = 1}}
+				one := [1]op.Page_Range {{first = 32, page_count = 1}}
 				_, result.status = system.memory_commit(memory, one[:], budget, &result.record)
 			}
 		case 2:
-			ranges := [1]op.Page_Range{{first = 40, page_count = 1}}
+			ranges := [1]op.Page_Range {{first = 40, page_count = 1}}
 			_, result.status = system.call_with_error(&result.record, .Memory_Commit, u64(memory), 0, u64(uintptr(&ranges[0])), 1, 0)
 			bytes[5 * system.PAGE_SIZE] = 55
 			result.value = u64(bytes[5 * system.PAGE_SIZE])
 		case 3:
 			_, result.status = system.memory_create(1, budget, error = &result.record)
 		case 4:
-			ranges := [1]op.Page_Range{{first = 33, page_count = 1}}
+			ranges := [1]op.Page_Range {{first = 33, page_count = 1}}
 			_, result.status = system.memory_commit(memory, ranges[:], system.own_budget(), &result.record)
 		case 5:
-			ranges := [1]op.Page_Range{{first = 34, page_count = 1}}
+			ranges := [1]op.Page_Range {{first = 34, page_count = 1}}
 			_, result.status = system.memory_commit(memory, ranges[:], budget, &result.record)
 			// The object that B made with the Spend handle before the revocation.
 			result.value, _ = system.memory_size(made)
 		case 7:
-			ranges := [1]op.Page_Range{{first = 0, page_count = 32}}
+			ranges := [1]op.Page_Range {{first = 0, page_count = 32}}
 			_, result.status = system.memory_decommit(memory, ranges[:], &result.record)
 		case 9:
 			_, result.status = system.give(ctx.handles[GRANT_DELEGATION_BOARD], budget, {.Commit}, &result.record)
@@ -1301,18 +1360,22 @@ child_delegate :: proc "contextless" (ctx: ^system.Context) -> ! {
 delegation_run :: proc "contextless" (board: ^Delegation_Board, step: u32) -> ^Delegation_Result {
 	intrinsics.atomic_store(&board.step, step)
 	system.word_wake(&board.step)
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; intrinsics.atomic_load(&board.done) != step && system.time() < deadline; {
 		system.word_wait(&board.done, intrinsics.atomic_load(&board.done), system.time() + 100)
 	}
+
 	return &board.results[step]
 }
 
 delegation_note :: proc "contextless" (step: int, right: bool, result: ^Delegation_Result, parts: ..system.Part) {
 	delegation_right[step] = right
-	writer := system.Writer{buffer = delegation_lines[step][:]}
+	writer := system.Writer {buffer = delegation_lines[step][:]}
+
 	for part in parts {
 		system.write_part(&writer, part)
 	}
+
 	if result != nil && result.status != .Succeeded {
 		system.kernel_error_text(&writer, &result.record)
 	}
@@ -1326,7 +1389,7 @@ delegation_note :: proc "contextless" (step: int, right: bool, result: ^Delegati
 
 // delegation_verdict gives the verdict field of the fact of a step.
 delegation_verdict :: proc "contextless" (right: bool) -> [16]u8 {
-	return value_kinds.text_field(right ? "as expected" : "WRONG", 16)
+	return value_kinds.text_field(right ?"as expected": "WRONG", 16)
 }
 
 delegation :: proc "contextless" (ctx: ^system.Context) {
@@ -1336,20 +1399,20 @@ delegation :: proc "contextless" (ctx: ^system.Context) {
 		return
 	}
 	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
-	child_budget, _ := system.budget_create({pages = DELEGATION_BUDGET_PAGES})
-	spend_budget, _ := system.budget_create({pages = 8})
-	object, _ := system.memory_create(DELEGATION_OBJECT_PAGES, child_budget, {.Uncommitted})
-	board_memory, _ := system.memory_create(1)
+	child_budget, _  := system.budget_create({pages = DELEGATION_BUDGET_PAGES})
+	spend_budget, _  := system.budget_create({pages = 8})
+	object, _        := system.memory_create(DELEGATION_OBJECT_PAGES, child_budget, {.Uncommitted})
+	board_memory, _  := system.memory_create(1)
 	board_address, _ := system.memory_map(board_memory)
 	board := (^Delegation_Board)(board_address)
 	grants: [op.CONTEXT_HANDLES]system.Grant
-	grants[GRANT_DELEGATION_BOARD] = {board_memory, {.Read, .Write}}
+	grants[GRANT_DELEGATION_BOARD]  = {board_memory, {.Read, .Write}}
 	grants[GRANT_DELEGATION_OBJECT] = {object, {.Read, .Write}}
 	grants[GRANT_DELEGATION_BUDGET] = {child_budget, {.Commit}}
-	grants[GRANT_DELEGATION_SPEND] = {spend_budget, {.Spend}}
+	grants[GRANT_DELEGATION_SPEND]  = {spend_budget, {.Spend}}
 	values: [op.CONTEXT_VALUES]u64
 	values[VALUE_ROLE] = 2
-	process, start := system.process_start(system.image_find(image, "address_space"), "address_space delegate", grants, random.values_with_seed(&process_generator, values), {pages = 2048, processes = 1, threads = 1, processor = 100_000, log_records = 50}, source = {image = image})
+	process, start    := system.process_start(system.image_find(image, "address_space"), "address_space delegate", grants, random.values_with_seed(&process_generator, values), {pages = 2048, processes = 1, threads = 1, processor = 100_000, log_records = 50}, source = {image = image})
 	if start != .Succeeded {
 		fail("the delegation: B did not start")
 		return
@@ -1358,85 +1421,85 @@ delegation :: proc "contextless" (ctx: ^system.Context) {
 
 	// A record of 0 when the call of B succeeded: its kind is None.
 	record_of :: proc "contextless" (result: ^Delegation_Result) -> errors.Error_Record_Fact_Fields {
-		return errors.error_record_fact_fields(result.status != .Succeeded ? result.record : errors.Error_Record{})
+		return errors.error_record_fact_fields(result.status != .Succeeded ?result.record: errors.Error_Record {})
 	}
-	result := delegation_run(board, 1)
+	result     := delegation_run(board, 1)
 	step_right := result.status == .Budget_Or_Capacity_Exhausted && result.record.kind == i64(errors.Kind.Budget_Hidden)
 	delegation_note(1, step_right, result, "32 pages committed; the 33rd: ")
 	fields := record_of(result)
-	system.log_fact(.Info, Delegation_Commit_Past_Budget{kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
-	result = delegation_run(board, 2)
+	system.log_fact(.Info, Delegation_Commit_Past_Budget {kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
+	result     = delegation_run(board, 2)
 	step_right = result.status == .Argument_Refused && result.value == 55
 	delegation_note(2, step_right, result, "B wrote and read 55 in a committed page; a commit: ")
 	fields = record_of(result)
-	system.log_fact(.Info, Delegation_Commit_Without_Budget{kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
-	result = delegation_run(board, 3)
+	system.log_fact(.Info, Delegation_Commit_Without_Budget {kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
+	result     = delegation_run(board, 3)
 	step_right = result.status == .Grant_Or_Right_Missing
 	delegation_note(3, step_right, result, "")
 	fields = record_of(result)
-	system.log_fact(.Info, Delegation_Object_With_Commit_Only{kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
-	result = delegation_run(board, 4)
+	system.log_fact(.Info, Delegation_Object_With_Commit_Only {kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
+	result     = delegation_run(board, 4)
 	step_right = result.status == .Argument_Refused && result.record.kind == i64(errors.Kind.Not_Payer)
 	delegation_note(4, step_right, result, "")
 	fields = record_of(result)
-	system.log_fact(.Info, Delegation_Commit_With_Other_Payer{kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
-	result = delegation_run(board, 7)
+	system.log_fact(.Info, Delegation_Commit_With_Other_Payer {kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
+	result     = delegation_run(board, 7)
 	step_right = result.status == .Wrong_State && result.record.kind == i64(errors.Kind.Object_Shared)
 	delegation_note(7, step_right, result, "")
 	fields = record_of(result)
-	system.log_fact(.Info, Delegation_Decommit_Of_Shared_Object{kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
-	result = delegation_run(board, 9)
+	system.log_fact(.Info, Delegation_Decommit_Of_Shared_Object {kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
+	result     = delegation_run(board, 9)
 	step_right = result.status == .Grant_Or_Right_Missing
 	delegation_note(9, step_right, result, "")
 	fields = record_of(result)
-	system.log_fact(.Info, Delegation_Give_Without_Right{kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
+	system.log_fact(.Info, Delegation_Give_Without_Right {kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
 	result = delegation_run(board, 10)
-	made := result.status == .Succeeded
+	made  := result.status == .Succeeded
 	// 5: A revokes the two budget handles of B.
 	system.handle_revoke(child_budget, process)
 	system.handle_revoke(spend_budget, process)
-	held, _ := system.budget_read(child_budget)
-	result = delegation_run(board, 5)
+	held, _   := system.budget_read(child_budget)
+	result     = delegation_run(board, 5)
 	step_right = result.status == .Argument_Refused && result.record.kind == i64(errors.Kind.Handle_Ended) && held.pages == 0
 	delegation_note(5, step_right, result, "the 32 pages stay committed and paid (the child budget holds 0); a commit: ")
 	fields = record_of(result)
-	system.log_fact(.Info, Delegation_Commit_After_Revocation{kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
+	system.log_fact(.Info, Delegation_Commit_After_Revocation {kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, verdict = delegation_verdict(step_right)})
 	// 10: the object that B made with the Spend handle stays: a revocation
 	// ends the holdings that came from the handle (handles and mappings),
 	// not the objects that were made with it.
 	lives_on := made && result.value == 1
-	delegation_note(10, lives_on, nil, lives_on ? "the object of 1 page that B made with it lives on after the revocation, paid by the child budget, and A cannot end it: the narrow right Commit makes no object" : "the object did not stay")
+	delegation_note(10, lives_on, nil, lives_on ?"the object of 1 page that B made with it lives on after the revocation, paid by the child budget, and A cannot end it: the narrow right Commit makes no object": "the object did not stay")
 	if lives_on {
-		system.log_fact(.Info, Delegation_Object_Lives_On{verdict = delegation_verdict(lives_on)})
+		system.log_fact(.Info, Delegation_Object_Lives_On {verdict = delegation_verdict(lives_on)})
 	} else {
-		system.log_fact(.Info, Delegation_Object_Gone{verdict = delegation_verdict(lives_on)})
+		system.log_fact(.Info, Delegation_Object_Gone {verdict = delegation_verdict(lives_on)})
 	}
 	// 6: A revokes the object of B (B is unmapped), then decommits.
 	system.handle_revoke(object, process)
-	before, _ := system.budget_read(child_budget)
-	everything := [1]op.Page_Range{{first = 0, page_count = DELEGATION_OBJECT_PAGES}}
+	before, _  := system.budget_read(child_budget)
+	everything := [1]op.Page_Range {{first = 0, page_count = DELEGATION_OBJECT_PAGES}}
 	returned, decommit := system.memory_decommit(object, everything[:])
-	after, _ := system.budget_read(child_budget)
+	after, _  := system.budget_read(child_budget)
 	step_right = decommit == .Succeeded && returned == 32 && after.pages - before.pages == 32
-	delegation_note(6, step_right, nil, decommit == .Succeeded ? "32 pages back in the child budget; A held the object with no mapping" : "the decommit was refused")
+	delegation_note(6, step_right, nil, decommit == .Succeeded ?"32 pages back in the child budget; A held the object with no mapping": "the decommit was refused")
 	if decommit == .Succeeded {
-		system.log_fact(.Info, Delegation_Pages_Taken_Back{verdict = delegation_verdict(step_right)})
+		system.log_fact(.Info, Delegation_Pages_Taken_Back {verdict = delegation_verdict(step_right)})
 	} else {
-		system.log_fact(.Info, Delegation_Pages_Not_Taken_Back{verdict = delegation_verdict(step_right)})
+		system.log_fact(.Info, Delegation_Pages_Not_Taken_Back {verdict = delegation_verdict(step_right)})
 	}
 	// 8: A closes the child budget: the object moves to the budget of A,
 	// and a commit needs the budget of A now; the old handle names nothing.
 	system.close(child_budget)
 	record: errors.Error_Record
-	one := [1]op.Page_Range{{first = 0, page_count = 1}}
+	one    := [1]op.Page_Range {{first = 0, page_count = 1}}
 	_, old := system.memory_commit(object, one[:], child_budget, &record)
 	committed, now := system.memory_commit(object, one[:])
-	step_right = old == .Argument_Refused && now == .Succeeded && committed == 1
-	delegation_note(8, step_right, nil, now == .Succeeded ? "a commit with the budget of A: 1 page; with the old handle: refused" : "the commit with the budget of A was refused")
+	step_right      = old == .Argument_Refused && now == .Succeeded && committed == 1
+	delegation_note(8, step_right, nil, now == .Succeeded ?"a commit with the budget of A: 1 page; with the old handle: refused": "the commit with the budget of A was refused")
 	if now == .Succeeded {
-		system.log_fact(.Info, Delegation_Object_Moved{verdict = delegation_verdict(step_right)})
+		system.log_fact(.Info, Delegation_Object_Moved {verdict = delegation_verdict(step_right)})
 	} else {
-		system.log_fact(.Info, Delegation_Object_Not_Moved{verdict = delegation_verdict(step_right)})
+		system.log_fact(.Info, Delegation_Object_Not_Moved {verdict = delegation_verdict(step_right)})
 	}
 	system.close(object)
 	system.close(spend_budget)
@@ -1455,7 +1518,8 @@ reuse_pages_first, reuse_pages_last: u64
 addresses_reused :: proc "contextless" () {
 	memory, _ := system.memory_create(4)
 	defer system.close(memory)
-	for round in 0 ..< 100_000 {
+
+	for round in 0..<100_000 {
 		address, status := system.memory_map(memory)
 		if status != .Succeeded {
 			fail("the reuse of addresses: a map was refused")
@@ -1463,13 +1527,14 @@ addresses_reused :: proc "contextless" () {
 		}
 		system.memory_unmap(address)
 		if round == 0 {
-			first, _ := system.budget_read()
+			first, _         := system.budget_read()
 			reuse_pages_first = first.pages
 		}
 	}
-	last, _ := system.budget_read()
+
+	last, _         := system.budget_read()
 	reuse_pages_last = last.pages
-	reuse_right = reuse_pages_first == reuse_pages_last
+	reuse_right      = reuse_pages_first == reuse_pages_last
 	if !reuse_right {
 		fail("the reuse of addresses: the budget paid for more page tables")
 	}
@@ -1490,7 +1555,7 @@ SPREAD_COUNT :: 64
 NEIGHBOUR_ROUNDS :: 1000
 RESERVATION_PAGES :: 1024 // 4 MiB from an address on 2 MiB: two tables of the last level.
 
-Neighbour :: struct #align (64) {
+Neighbour :: struct #align(64) {
 	word:    ^u64,
 	stop:    u32,
 	wrong:   u32,
@@ -1501,7 +1566,7 @@ neighbour: Neighbour
 // neighbour_touch writes and reads a word of a page in the same table of the
 // last level as the pages that the other thread maps and unmaps. A fault
 // here stops this process: the line "ok" never comes.
-neighbour_touch :: proc "c" (parameter: rawptr) -> ! {
+neighbour_touch :: proc "c" (parameter: rawptr) -> !{
 	for intrinsics.atomic_load(&neighbour.stop) == 0 {
 		value := intrinsics.atomic_load(&neighbour.touches) + 1
 		intrinsics.volatile_store(neighbour.word, value)
@@ -1510,6 +1575,7 @@ neighbour_touch :: proc "c" (parameter: rawptr) -> ! {
 		}
 		intrinsics.atomic_store(&neighbour.touches, value)
 	}
+
 	system.thread_stop()
 }
 
@@ -1517,7 +1583,7 @@ neighbour_touch :: proc "c" (parameter: rawptr) -> ! {
 // its fact, and notes the fault of a case that did not hold. The caller
 // writes the fact first, so the line comes before the fault.
 page_tables_verdict :: proc "contextless" (right_case: bool) -> [16]u8 {
-	return value_kinds.text_field(right_case ? "as it must" : "WRONG", 16)
+	return value_kinds.text_field(right_case ?"as it must": "WRONG", 16)
 }
 
 page_tables_case_end :: proc "contextless" (right_case: bool) {
@@ -1534,7 +1600,8 @@ page_tables_return :: proc "contextless" () {
 		before, _ := system.budget_read()
 		least_paid, most_paid, kept: u64 = max(u64), 0, 0
 		mapped_all := true
-		for index in u64(0) ..< SPREAD_COUNT {
+
+		for index in u64(0)..<SPREAD_COUNT {
 			address, status := system.memory_map(memory, {.Write}, 0, SPREAD_ADDRESS + index * SPREAD_STRIDE)
 			if status != .Succeeded {
 				mapped_all = false
@@ -1543,62 +1610,65 @@ page_tables_return :: proc "contextless" () {
 			intrinsics.volatile_store((^u64)(address), index)
 			during, _ := system.budget_read()
 			least_paid = min(least_paid, before.pages - during.pages)
-			most_paid = max(most_paid, before.pages - during.pages)
+			most_paid  = max(most_paid, before.pages - during.pages)
 			system.memory_unmap(address)
 			after, _ := system.budget_read()
-			kept = max(kept, before.pages - after.pages)
+			kept      = max(kept, before.pages - after.pages)
 		}
+
 		system.close(memory)
 		right_case := mapped_all && least_paid == 3 && most_paid == 3 && kept == 0
-		system.log_fact(.Info, Page_Tables_Of_Spread_Mappings{mappings = u64(SPREAD_COUNT), least_paid = least_paid, most_paid = most_paid, pages_kept = kept, verdict = page_tables_verdict(right_case)})
+		system.log_fact(.Info, Page_Tables_Of_Spread_Mappings {mappings = u64(SPREAD_COUNT), least_paid = least_paid, most_paid = most_paid, pages_kept = kept, verdict = page_tables_verdict(right_case)})
 		page_tables_case_end(right_case)
 	}
 	// 2. A reservation of 4 MiB: its four tables stay through a commit and a
 	// decommit (the mapping still holds its range, so a fault never needs a
 	// table), and return with the unmap.
 	{
-		memory, _ := system.memory_create(RESERVATION_PAGES, flags = {.Uncommitted})
-		before, _ := system.budget_read()
+		memory, _       := system.memory_create(RESERVATION_PAGES, flags = {.Uncommitted})
+		before, _       := system.budget_read()
 		address, status := system.memory_map(memory, {.Write}, 0, SPREAD_ADDRESS)
-		mapped, _ := system.budget_read()
+		mapped, _       := system.budget_read()
 		returned: u64
 		decommitted := mapped
 		if status == .Succeeded {
-			some := [1]op.Page_Range{{first = 500, page_count = 16}}
+			some := [1]op.Page_Range {{first = 500, page_count = 16}}
 			system.memory_commit(memory, some[:])
 			bytes := ([^]u8)(address)
-			for page in u64(500) ..< 516 {
+
+			for page in u64(500)..<516 {
 				intrinsics.volatile_store(&bytes[page * system.PAGE_SIZE], 1)
 			}
-			returned, _ = system.memory_decommit(memory, some[:])
+
+			returned, _    = system.memory_decommit(memory, some[:])
 			decommitted, _ = system.budget_read()
 			system.memory_unmap(address)
 		}
 		after, _ := system.budget_read()
 		system.close(memory)
-		tables := before.pages - mapped.pages
+		tables     := before.pages - mapped.pages
 		right_case := status == .Succeeded && returned == 16 && tables == 4 && decommitted.pages == mapped.pages && after.pages == before.pages
-		system.log_fact(.Info, Page_Tables_Of_Reservation{reservation_pages = u64(RESERVATION_PAGES), table_pages = u64(tables), pages_kept = u64(before.pages - after.pages), budget_after_decommit = value_kinds.text_field(decommitted.pages == mapped.pages ? "the same" : "not the same", 16), verdict = page_tables_verdict(right_case)})
+		system.log_fact(.Info, Page_Tables_Of_Reservation {reservation_pages = u64(RESERVATION_PAGES), table_pages = u64(tables), pages_kept = u64(before.pages - after.pages), budget_after_decommit = value_kinds.text_field(decommitted.pages == mapped.pages ?"the same": "not the same", 16), verdict = page_tables_verdict(right_case)})
 		page_tables_case_end(right_case)
 	}
 	// 3. A large page: two upper tables and one parked demotion table, all three return.
 	{
 		memory, created := system.memory_create(op.LARGE_PAGE_PAGES, flags = {.Frames_Now})
-		before, _ := system.budget_read()
+		before, _       := system.budget_read()
 		address, status := system.memory_map(memory, {.Write}, 0, SPREAD_ADDRESS + 2 * SPREAD_STRIDE)
-		mapped, _ := system.budget_read()
-		report := own_mappings()
+		mapped, _       := system.budget_read()
+		report  := own_mappings()
 		mapping := mapping_at(report, SPREAD_ADDRESS + 2 * SPREAD_STRIDE)
-		large := mapping != nil && .Large in mapping.flags && mapping.entries_2m == 1
+		large   := mapping != nil && .Large in mapping.flags && mapping.entries_2m == 1
 		if status == .Succeeded {
 			intrinsics.volatile_store((^u64)(address), 1)
 			system.memory_unmap(address)
 		}
 		after, _ := system.budget_read()
 		system.close(memory)
-		tables := before.pages - mapped.pages
+		tables     := before.pages - mapped.pages
 		right_case := created == .Succeeded && status == .Succeeded && large && tables == 3 && after.pages == before.pages
-		system.log_fact(.Info, Page_Tables_Of_Large_Page{table_pages = u64(tables), pages_kept = u64(before.pages - after.pages), verdict = page_tables_verdict(right_case)})
+		system.log_fact(.Info, Page_Tables_Of_Large_Page {table_pages = u64(tables), pages_kept = u64(before.pages - after.pages), verdict = page_tables_verdict(right_case)})
 		page_tables_case_end(right_case)
 	}
 	// 4. Two threads: this one maps and unmaps a page in the table of the
@@ -1606,27 +1676,29 @@ page_tables_return :: proc "contextless" () {
 	// and a page at its own entry of three levels (three tables leave at each
 	// unmap, while the other thread runs on the same page table).
 	{
-		near, _ := system.memory_create(1)
-		far, _ := system.memory_create(1)
+		near, _    := system.memory_create(1)
+		far, _     := system.memory_create(1)
 		watched, _ := system.memory_create(1)
 		word_address, watched_status := system.memory_map(watched, {.Write}, 0, SPREAD_ADDRESS + 3 * SPREAD_STRIDE)
 		if watched_status != .Succeeded {
 			system.close(near)
 			system.close(far)
 			system.close(watched)
-			system.log_fact(.Info, Neighbour_Page_Not_Mapped{})
+			system.log_fact(.Info, Neighbour_Page_Not_Mapped {})
 			page_tables_case_end(false)
 			return
 		}
 		neighbour = {word = (^u64)(word_address)}
 		thread, thread_status := system.thread_start(neighbour_touch, nil)
+
 		// The other thread runs before the rounds start. The bound only ends
 		// a hang.
 		for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; intrinsics.atomic_load(&neighbour.touches) == 0 && system.time() < deadline; {
 			system.sleep(system.time() + 1)
 		}
+
 		touches_before := intrinsics.atomic_load(&neighbour.touches)
-		before, _ := system.budget_read()
+		before, _      := system.budget_read()
 		rounds_right: u64
 		rounds_wrong: u64
 		// The rounds go on after the count until the other thread ran
@@ -1634,23 +1706,25 @@ page_tables_return :: proc "contextless" () {
 		// time, and a processor can give the other thread no stint during
 		// a thousand rounds. The bound only ends a hang.
 		rounds_deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 		for round := u64(0); round < NEIGHBOUR_ROUNDS || (intrinsics.atomic_load(&neighbour.touches) == touches_before && system.time() < rounds_deadline); round += 1 {
 			near_address, near_status := system.memory_map(near, {.Write}, 0, SPREAD_ADDRESS + 3 * SPREAD_STRIDE + system.PAGE_SIZE)
-			far_address, far_status := system.memory_map(far, {.Write}, 0, SPREAD_ADDRESS + 4 * SPREAD_STRIDE)
+			far_address, far_status   := system.memory_map(far, {.Write}, 0, SPREAD_ADDRESS + 4 * SPREAD_STRIDE)
 			if near_status != .Succeeded || far_status != .Succeeded {
 				break
 			}
 			intrinsics.volatile_store((^u64)(near_address), round)
 			intrinsics.volatile_store((^u64)(far_address), round + 1)
 			if intrinsics.volatile_load((^u64)(near_address)) == round && intrinsics.volatile_load((^u64)(far_address)) == round + 1 {
-				rounds_right += round < NEIGHBOUR_ROUNDS ? 1 : 0
+				rounds_right += round < NEIGHBOUR_ROUNDS ?1: 0
 			} else {
 				rounds_wrong += 1
 			}
 			system.memory_unmap(near_address)
 			system.memory_unmap(far_address)
 		}
-		after, _ := system.budget_read()
+
+		after, _      := system.budget_read()
 		touches_after := intrinsics.atomic_load(&neighbour.touches)
 		intrinsics.atomic_store(&neighbour.stop, 1)
 		if thread_status == .Succeeded {
@@ -1661,9 +1735,9 @@ page_tables_return :: proc "contextless" () {
 		system.close(near)
 		system.close(far)
 		system.close(watched)
-		system.log_fact(.Info, Neighbour_Touches{touches = touches_after - touches_before})
+		system.log_fact(.Info, Neighbour_Touches {touches = touches_after - touches_before})
 		right_case := thread_status == .Succeeded && rounds_right == NEIGHBOUR_ROUNDS && rounds_wrong == 0 && touches_before != 0 && touches_after > touches_before && value_right && after.pages == before.pages
-		system.log_fact(.Info, Page_Tables_Beside_Neighbour{rounds = u64(NEIGHBOUR_ROUNDS), rounds_right = rounds_right, pages_kept = u64(before.pages - after.pages), neighbour_page = value_kinds.text_field(value_right ? "stayed right" : "changed", 16), verdict = page_tables_verdict(right_case)})
+		system.log_fact(.Info, Page_Tables_Beside_Neighbour {rounds = u64(NEIGHBOUR_ROUNDS), rounds_right = rounds_right, pages_kept = u64(before.pages - after.pages), neighbour_page = value_kinds.text_field(value_right ?"stayed right": "changed", 16), verdict = page_tables_verdict(right_case)})
 		page_tables_case_end(right_case)
 	}
 }
@@ -1678,59 +1752,67 @@ line :: proc "contextless" (frame: ^interface.Frame, column: ^interface.Column, 
 
 build :: proc "contextless" (frame: ^interface.Frame) {
 	interface.background(frame, {0, 0, WIDTH, HEIGHT})
-	left := interface.card(frame, {8, 8, WIDTH / 2 - 12, HEIGHT - 16}, "RESERVE AND COMMIT", "Memory_Commit", graphics.colors.memory)
+	left   := interface.card(frame, {8, 8, WIDTH / 2 - 12, HEIGHT - 16}, "RESERVE AND COMMIT", "Memory_Commit", graphics.colors.memory)
 	column := interface.column_of(left, 4)
 	line(frame, &column, "arena: addresses", "1 GiB, one mapping")
 	line(frame, &column, "  frame list paid", arena_list_pages, " pages")
 	line(frame, &column, "  mapped in", arena_map_microseconds, " us")
 	interface.cell_text(frame, interface.column_take(&column, 16), "  pages committed and used in one second,", graphics.colors.dim)
 	interface.cell_text(frame, interface.column_take(&column, 16), "  and kernel entries for 1000 pages:", graphics.colors.dim)
+
 	for batch, row in batch_sizes {
 		buffer: [48]u8
-		label := system.format(buffer[:], "  ", batch, batch == 1 ? " range" : " ranges", " / entry")
+		label := system.format(buffer[:], "  ", batch, batch == 1 ?" range": " ranges", " / entry")
 		line(frame, &column, label, arena_pages_per_second[row], " pages/s, ", arena_entries_per_thousand_pages[row], " entries")
 	}
+
 	interface.column_take(&column, 8)
 	line(frame, &column, "sparse: committed", sparse_committed, " of ", u64(GIGABYTE_PAGES), " pages")
 	line(frame, &column, "  with a frame", sparse_present, " pages")
 	line(frame, &column, "decommit: returned", decommit_returned, " of ", decommit_expected, " pages")
 	line(frame, &column, "  longest call", decommit_microseconds, " us")
-	line(frame, &column, "  committed again", recommit_zero ? "zero" : "not zero")
-	line(frame, &column, "map and unmap 100000", reuse_right ? "no page table more" : "page tables grew")
+	line(frame, &column, "  committed again", recommit_zero ?"zero": "not zero")
+	line(frame, &column, "map and unmap 100000", reuse_right ?"no page table more": "page tables grew")
 	interface.column_take(&column, 8)
 	interface.cell_text(frame, interface.column_take(&column, 16), "refusals, each with its error record", graphics.colors.dim)
+
 	for &item in refusals {
-		color: graphics.Color = item.status == item.expected ? graphics.colors.process : graphics.colors.failed
+		color: graphics.Color = item.status == item.expected ?graphics.colors.process: graphics.colors.failed
 		interface.cell_text(frame, interface.column_take(&column, 16), item.name, graphics.colors.text)
 		// Two lines, cut at a space.
 		first := min(item.count, 52)
+
 		for first < item.count && first > 0 && item.sentence[first] != ' ' {
 			first -= 1
 		}
+
 		interface.cell_text(frame, interface.column_take(&column, 16), string(item.sentence[:first]), color)
 		interface.cell_text(frame, interface.column_take(&column, 16), string(item.sentence[min(first + 1, item.count):min(item.count, first + 53)]), color)
 	}
+
 	right_card := interface.card(frame, {WIDTH / 2 + 4, 8, WIDTH / 2 - 12, HEIGHT - 16}, "PROTECT, GUARD, LARGE PAGES", "Memory_Protect", graphics.colors.kernel)
-	column = interface.column_of(right_card, 4)
+	column      = interface.column_of(right_card, 4)
 	interface.cell_text(frame, interface.column_take(&column, 16), "64 pages read only, then writable: the middle", graphics.colors.dim)
 	interface.cell_text(frame, interface.column_take(&column, 16), "of 40 calls, least and most of 5 batches:", graphics.colors.dim)
 	most := max(shootdown_most[0], shootdown_most[1], shootdown_most[2], 1)
-	for processors, row in ([3]u64{1, 2, 4}) {
+
+	for processors, row in ([3]u64 { 1, 2, 4 }) {
 		buffer: [48]u8
-		line(frame, &column, system.format(buffer[:], processors, processors == 1 ? " processor" : " processors"), shootdown_least[row] == max(u64) ? u64(0) : shootdown_least[row], " to ", shootdown_most[row], " ns")
+		line(frame, &column, system.format(buffer[:], processors, processors == 1 ?" processor": " processors"), shootdown_least[row] == max(u64) ?u64(0): shootdown_least[row], " to ", shootdown_most[row], " ns")
 		// The track, the spread from the least to the most, and the least.
 		area := interface.column_take(&column, 8)
 		interface.bar(frame, area, shootdown_most[row], most, graphics.shade(graphics.colors.kernel, 50))
-		least := shootdown_least[row] == max(u64) ? 0 : shootdown_least[row]
+		least := shootdown_least[row] == max(u64) ?0: shootdown_least[row]
 		interface.bar(frame, {area.x, area.y, int(least * u64(area.width) / most), area.height}, 1, 1, graphics.colors.kernel)
 	}
+
 	interface.column_take(&column, 8)
 	interface.cell_text(frame, interface.column_take(&column, 16), "a child writes down its stack into a guard page:", graphics.colors.dim)
 	if guard_right {
 		buffer: [48]u8
 		interface.cell_text(frame, interface.column_take(&column, 16), system.format(buffer[:], "stopped: page fault at ", system.Hex(guard_address)), graphics.colors.process)
 	} else {
-		interface.cell_text(frame, interface.column_take(&column, 16), done ? "not stopped in its guard page" : "not measured yet", done ? graphics.colors.failed : graphics.colors.dim)
+		interface.cell_text(frame, interface.column_take(&column, 16), done ?"not stopped in its guard page": "not measured yet", done ?graphics.colors.failed: graphics.colors.dim)
 	}
 	interface.column_take(&column, 8)
 	interface.cell_text(frame, interface.column_take(&column, 16), "one random read over 64 MiB:", graphics.colors.dim)
@@ -1744,23 +1826,29 @@ build :: proc "contextless" (frame: ^interface.Frame) {
 	interface.cell_text(frame, interface.column_take(&column, 16), "delegation: B commits for A with the right Commit", graphics.colors.dim)
 	cases_line: [64]u8
 	cases_right: u64
-	for step in 1 ..= DELEGATION_CASES {
-		cases_right += delegation_right[step] ? 1 : 0
+
+	for step in 1..=DELEGATION_CASES {
+		cases_right += delegation_right[step] ?1: 0
 	}
+
 	marks := interface.column_take(&column, 16)
-	for step in 1 ..= DELEGATION_CASES {
-		color: graphics.Color = delegation_line_counts[step] == 0 ? graphics.colors.track : delegation_right[step] ? graphics.colors.process : graphics.colors.failed
+
+	for step in 1..=DELEGATION_CASES {
+		color: graphics.Color = delegation_line_counts[step] == 0 ?graphics.colors.track: delegation_right[step] ?graphics.colors.process: graphics.colors.failed
 		interface.mark(frame, marks.x + (step - 1) * 16, marks.y + 4, 8, color)
 	}
+
 	interface.cell_text(frame, {marks.x + 168, marks.y, marks.width - 168, 16}, system.format(cases_line[:], cases_right, " of 10 as expected"), graphics.colors.text)
 	edge_count: u64
+
 	for result in edge_case_results {
-		edge_count += result ? 1 : 0
+		edge_count += result ?1: 0
 	}
+
 	line(frame, &column, "edge cases", edge_count, " of ", u64(EDGE_CASES), " right")
 	interface.column_take(&column, 8)
-	status_text := done ? (right ? "ok: each check holds" : problem) : "the cases run"
-	interface.cell_text(frame, interface.column_take(&column, 16), status_text, done ? (right ? graphics.colors.process : graphics.colors.failed) : graphics.colors.boot_program)
+	status_text := done ? (right ?"ok: each check holds": problem): "the cases run"
+	interface.cell_text(frame, interface.column_take(&column, 16), status_text, done ? (right ?graphics.colors.process: graphics.colors.failed): graphics.colors.boot_program)
 }
 
 frame_draw :: proc "contextless" (window: ^display.Window) {
@@ -1776,7 +1864,7 @@ frame_draw :: proc "contextless" (window: ^display.Window) {
 // stopped. When the context names the role of the child, it only writes
 // down its stack into the guard page, and the kernel stops it there.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	if ctx.values[VALUE_ROLE] == 1 {
 		child()
 	}
@@ -1810,42 +1898,45 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	frame_list_boundaries()
 	arena()
-	system.log_fact(.Info, Arena_Measured{frame_list_pages = arena_list_pages, map_time = arena_map_microseconds, pages_one_range = arena_pages_per_second[0], pages_16_ranges = arena_pages_per_second[1], pages_256_ranges = arena_pages_per_second[2], entries_one_range = arena_entries_per_thousand_pages[0], entries_16_ranges = arena_entries_per_thousand_pages[1], entries_256_ranges = arena_entries_per_thousand_pages[2]})
+	system.log_fact(.Info, Arena_Measured {frame_list_pages = arena_list_pages, map_time = arena_map_microseconds, pages_one_range = arena_pages_per_second[0], pages_16_ranges = arena_pages_per_second[1], pages_256_ranges = arena_pages_per_second[2], entries_one_range = arena_entries_per_thousand_pages[0], entries_16_ranges = arena_entries_per_thousand_pages[1], entries_256_ranges = arena_entries_per_thousand_pages[2]})
 	sparse()
-	system.log_fact(.Info, Sparse_Table_Measured{pages_committed = sparse_committed, object_pages = u64(GIGABYTE_PAGES), pages_present = sparse_present, pages_returned = u64(decommit_returned), decommit_time = value_kinds.Time_In_Microseconds(decommit_microseconds), committed_again_zero = u64(recommit_zero)})
+	system.log_fact(.Info, Sparse_Table_Measured {pages_committed = sparse_committed, object_pages = u64(GIGABYTE_PAGES), pages_present = sparse_present, pages_returned = u64(decommit_returned), decommit_time = value_kinds.Time_In_Microseconds(decommit_microseconds), committed_again_zero = u64(recommit_zero)})
 	protection()
-	system.log_fact(.Info, Protection_Measured{least_one_processor = shootdown_least[0], most_one_processor = shootdown_most[0], least_two_processors = shootdown_least[1], most_two_processors = shootdown_most[1], least_four_processors = shootdown_least[2], most_four_processors = shootdown_most[2]})
+	system.log_fact(.Info, Protection_Measured {least_one_processor = shootdown_least[0], most_one_processor = shootdown_most[0], least_two_processors = shootdown_least[1], most_two_processors = shootdown_most[1], least_four_processors = shootdown_least[2], most_four_processors = shootdown_most[2]})
 	guard_page(ctx)
-	system.log_fact(.Info, Guard_Page_Stop{vector = guard_vector, fault_address = value_kinds.Hexadecimal_Sixteen_Digits(guard_address), in_guard_page = u64(guard_right)})
+	system.log_fact(.Info, Guard_Page_Stop {vector = guard_vector, fault_address = value_kinds.Hexadecimal_Sixteen_Digits(guard_address), in_guard_page = u64(guard_right)})
 	large_pages()
 	// The measure keeps tenths of a nanosecond; the fact writes hundredths.
-	system.log_fact(.Info, Large_Pages_Measured{large_page_read = value_kinds.Hundredths(large_nanoseconds * 10), small_page_read = value_kinds.Hundredths(small_nanoseconds * 10), large_in_report = u64(large_flags_right)})
+	system.log_fact(.Info, Large_Pages_Measured {large_page_read = value_kinds.Hundredths(large_nanoseconds * 10), small_page_read = value_kinds.Hundredths(small_nanoseconds * 10), large_in_report = u64(large_flags_right)})
 	refuse()
 	edge_cases(ctx)
 	delegation(ctx)
 	reclaim_across_processes(ctx)
 	addresses_reused()
-	system.log_fact(.Info, Addresses_Reused{pages_after_last = reuse_pages_last, pages_after_first = reuse_pages_first})
+	system.log_fact(.Info, Addresses_Reused {pages_after_last = reuse_pages_last, pages_after_first = reuse_pages_first})
 	page_tables_return()
+
 	for &item in refusals {
 		fields := errors.error_record_fact_fields(item.record)
-		system.log_fact(.Info, Refusal_Recorded{kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, refusal_name = value_kinds.text_field(item.name, 32)})
+		system.log_fact(.Info, Refusal_Recorded {kind = fields.kind, unit = fields.unit, operation = fields.operation, argument = fields.argument, value = fields.value, limit = fields.limit, found = fields.found, refusal_name = value_kinds.text_field(item.name, 32)})
 	}
+
 	// Each page returned, except what this process still maps: the boot
 	// image, which each case that starts a child maps, and its page tables.
 	end_budget, _ := system.budget_read()
-	tables := start_budget.pages - end_budget.pages
+	tables        := start_budget.pages - end_budget.pages
 	if tables > 2048 {
 		fail("the budget did not get its pages back")
 	}
 	done = true
 	if right {
-		system.log_fact(.Info, Address_Space_Held{})
+		system.log_fact(.Info, Address_Space_Held {})
 	} else {
-		system.log_fact(.Info, Demonstration_Wrong{problem = value_kinds.text_field(problem, 96)})
+		system.log_fact(.Info, Demonstration_Wrong {problem = value_kinds.text_field(problem, 96)})
 	}
 	frame_draw(&window)
 	deadline := system.time()
+
 	for {
 		deadline += 500
 		display.wait(&window, deadline)

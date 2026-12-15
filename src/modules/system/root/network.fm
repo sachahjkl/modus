@@ -30,22 +30,23 @@ op :: #import "modus:contract/operation"
 
 QUIC_ECHO_PORT :: 4433 // The UDP port of quic_echo: the port of the examples of RFC 9000 implementations.
 
-
 // Each named Add has a distinct reply while its client is alive. Zero
 // belongs to commands that need no action on a refusal.
 endpoint_last_tag: u32
 
 endpoint_next_tag :: proc "contextless" () -> u32 {
 	for {
-		endpoint_last_tag = endpoint_last_tag == max(u32) ? 1 : endpoint_last_tag + 1
+		endpoint_last_tag = endpoint_last_tag == max(u32) ?1: endpoint_last_tag + 1
 		if endpoint_last_tag == wifi_address_tag do continue
 		taken := false
+
 		for &client in started {
 			if client.endpoint_add_tag == endpoint_last_tag {
 				taken = true
 				break
 			}
 		}
+
 		if !taken do return endpoint_last_tag
 	}
 }
@@ -57,8 +58,8 @@ name_grant_page :: proc "contextless" (grant: datagram.Name_Grant) -> (system.Ha
 	if created != .Succeeded do return 0, created
 	address, status := system.memory_map(memory, {.Write})
 	if status == .Succeeded {
-		page := (^datagram.Name_Grant)(address)
-		page^ = grant
+		page  := (^datagram.Name_Grant)(address)
+		page^  = grant
 		status = system.memory_unmap(address)
 	}
 	if status != .Succeeded {
@@ -119,18 +120,20 @@ network_refuse :: proc "contextless" (cause: string) {
 		return
 	}
 	network_refused = true
-	system.log_fact(.Warning, Network_Refused{network_cause = text_field(cause, 40)})
+	system.log_fact(.Warning, Network_Refused {network_cause = text_field(cause, 40)})
 }
 
 // network_service gives the network service that runs, or starts it. A
 // refusal writes its record in refusal, as a refusal of a Start.
 network_service :: proc "contextless" (refusal: ^[7]u64) -> (service: ^Started, outcome: call_outcome.Call_Outcome) {
 	kind := u32(root_ring.Root_Command.Start)
+
 	for &item in started {
 		if item.process != 0 && item.network.head != nil {
 			return &item, .Succeeded
 		}
 	}
+
 	if network_refused {
 		return nil, root_ring.refuse(refusal, .Callee_Unavailable, kind, .Device)
 	}
@@ -143,11 +146,13 @@ network_service :: proc "contextless" (refusal: ^[7]u64) -> (service: ^Started, 
 		}
 		return nil, outcome
 	}
+
 	for &item in started {
 		if item.process != 0 && item.network.head != nil {
 			return &item, .Succeeded
 		}
 	}
+
 	// The process started and has no control ring: its start grant set
 	// lacks the ring, a fault of the boot image.
 	return nil, root_ring.refuse(refusal, .Data_Damaged, kind, .Damaged, .Records)
@@ -166,23 +171,25 @@ network_send :: proc "contextless" (service: ^Started, record: ring.Record) -> b
 // caller can therefore contribute at most one handle to this list.
 Endpoint_Removal :: struct {
 	service: ^Started,
-	handle: system.Handle,
+	handle:  system.Handle,
 }
 
 endpoint_removals: [STARTED_CAPACITY + 1]Endpoint_Removal
 endpoint_removal_count: int
 
 endpoint_remove :: proc "contextless" (service: ^Started, handle: system.Handle) -> bool {
-	return network_send(service, ring.Record{kind = u32(datagram.Control.Endpoint_Remove), values = {0 = u64(handle)}})
+	return network_send(service, ring.Record {kind = u32(datagram.Control.Endpoint_Remove), values = {0 = u64(handle)}})
 }
 
 endpoint_removals_flush :: proc "contextless" (service: ^Started, stopped: bool) {
 	kept := 0
+
 	for removal in endpoint_removals[:endpoint_removal_count] {
 		if removal.service == service && (stopped || endpoint_remove(service, removal.handle)) do continue
 		endpoint_removals[kept] = removal
 		kept += 1
 	}
+
 	endpoint_removal_count = kept
 }
 
@@ -240,36 +247,39 @@ endpoint_open :: proc "contextless" (slot: ^Started, name: string, refusal: ^[7]
 	name_page: system.Handle
 	status: call_outcome.Call_Outcome
 	if named.length != 0 {
-		named.inspect = inspect
+		named.inspect     = inspect
 		name_page, status = name_grant_page(named)
 		if status != .Succeeded do return 0, 0, kernel_refused(refusal, kind, status)
 		control = .Endpoint_Add_Name
-		tag = endpoint_next_tag()
+		tag     = endpoint_next_tag()
 	} else {
-		grant := endpoint_of(name)
+		grant        := endpoint_of(name)
 		grant.inspect = inspect
-		value = datagram.grant_pack(grant)
+		value         = datagram.grant_pack(grant)
 	}
 	defer if name_page != 0 do system.close(name_page)
 	if ring_memory, status = system.memory_create(ring.pages(datagram.RING_CAPACITY)); status != .Succeeded {
 		return 0, 0, kernel_refused(refusal, kind, status)
 	}
-	region_flags := network_device_windows ? op.Memory_Flags{} : op.Memory_Flags{.Contiguous}
+	region_flags         := network_device_windows ?op.Memory_Flags {}: op.Memory_Flags {.Contiguous}
 	region_memory, status = system.memory_create(datagram.REGION_PAGES, 0, region_flags)
 	sources := system.Handle.[ring_memory, region_memory, name_page]
-	rights := system.Rights.[{.Read, .Write}, {.Read, .Write, .Give}, {.Read}]
+	rights  := system.Rights.[{.Read, .Write}, {.Read, .Write, .Give}, {.Read}]
 	given: [len(sources)]system.Handle
+
 	for source, index in sources {
 		if status != .Succeeded || source == 0 do break
 		given[index], status = give_through_service_ring(service.process, service.network_memory, source, rights[index], &service.network_ring_ready)
 	}
+
 	if name_page != 0 do value = u64(given[2])
 	packed := system.name_pack(name)
-	sent := status == .Succeeded && network_send(service, ring.Record{kind = u32(control), tag = tag, values = {0 = u64(given[0]), 1 = u64(given[1]), 2 = value, 3 = packed[0], 4 = packed[1], 5 = packed[2], 6 = packed[3]}})
+	sent   := status == .Succeeded && network_send(service, ring.Record {kind = u32(control), tag = tag, values = {0 = u64(given[0]), 1 = u64(given[1]), 2 = value, 3 = packed[0], 4 = packed[1], 5 = packed[2], 6 = packed[3]}})
 	if !sent {
 		for source, index in sources {
 			if given[index] != 0 do system.handle_revoke(source, service.process)
 		}
+
 		system.close(ring_memory)
 		if region_memory != 0 {
 			system.close(region_memory)
@@ -299,7 +309,7 @@ endpoint_close :: proc "contextless" (item: ^Started) {
 // each request that names a remote, and no datagram reaches the process.
 endpoint_revoke :: proc "contextless" (item: ^Started) -> (count: u64, ok: bool) {
 	if item.endpoint == 0 || item.network_service == nil || item.network_service.process == 0 do return 0, true
-	if !network_send(item.network_service, ring.Record{kind = u32(datagram.Control.Endpoint_Grant), values = {0 = u64(item.endpoint), 1 = 0}}) {
+	if !network_send(item.network_service, ring.Record { kind = u32(datagram.Control.Endpoint_Grant), values = { 0 = u64(item.endpoint), 1 = 0 } }) {
 		return 0, false
 	}
 	return 1, true
@@ -314,10 +324,12 @@ Wifi_Ssh_Not_Started :: struct {
 // service: a refused endpoint goes on the log.
 network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
 	address_ready := false
+
 	for &item in started {
 		if item.process == 0 || item.network.head == nil {
 			continue
 		}
+
 		for record in root_receive(&item.network.completions, "the network service") {
 			if item.network_outstanding == 0 do continue
 			item.network_outstanding -= 1
@@ -325,7 +337,7 @@ network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
 			if record.tag != 0 && record.tag == wifi_address_tag {
 				wifi_address_tag = 0
 				if wifi_status == .Address && outcome == .Succeeded && record.values[0] == 1 {
-					wifi_status = .Connected
+					wifi_status   = .Connected
 					address_ready = true
 				}
 				continue
@@ -336,7 +348,7 @@ network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
 					client.endpoint_add_tag = 0
 					if outcome != .Succeeded {
 						// The service already closed its copies on refusal.
-						client.network_service, client.endpoint = nil, 0
+						client.network_service, client.endpoint  = nil, 0
 						client.held_entry, client.endpoint_entry = 0, 0
 						started_process_stop(&client)
 					} else if client.endpoint_entry != 0 {
@@ -351,23 +363,26 @@ network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
 				system.log_fact(.Warning, Network_Control_Command_Refused(errors.error_record_fact_fields(error)))
 			}
 		}
+
 		endpoint_removals_flush(&item, false)
 		if wait != nil {
 			system.wait_records(wait, &item.network.completions)
 		}
 	}
+
 	// Starting a client can change the process table. Finish the scan first.
 	if address_ready && wifi_diskless() {
 		key := system.image_resource_find(image, "ssh_authorized")
 		if key != nil && key.size == 32 && system.image_entry_check(image, &image_checks, key) {
 			if outcome := start("ssh_server"); outcome != .Succeeded && outcome != .Name_Already_Taken {
-				system.log_fact(.Warning, Wifi_Ssh_Not_Started{outcome = outcome})
+				system.log_fact(.Warning, Wifi_Ssh_Not_Started {outcome = outcome})
 			}
 		}
 	}
 	// Drain replies before testing the deadline so a queued reply wins.
-	now := system.time()
+	now      := system.time()
 	deadline := u64(system.WAIT_FOREVER)
+
 	for &client in started {
 		if client.endpoint_add_tag == 0 do continue
 		if now >= client.endpoint_deadline {
@@ -378,6 +393,7 @@ network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
 			deadline = min(deadline, client.endpoint_deadline)
 		}
 	}
+
 	return deadline
 }
 
@@ -385,6 +401,7 @@ network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
 network_end :: proc "contextless" (item: ^Started) {
 	wifi_address_tag = 0
 	endpoint_removals_flush(item, true)
+
 	for &other in started {
 		if other.network_service == item {
 			if other.endpoint_add_tag != 0 {
@@ -395,6 +412,7 @@ network_end :: proc "contextless" (item: ^Started) {
 			other.network_service, other.endpoint = nil, 0
 		}
 	}
+
 	if disk_cache_caller.network_service == item {
 		disk_cache_caller.network_service, disk_cache_caller.endpoint = nil, 0
 	}

@@ -5,12 +5,11 @@
 #import "std:memory"
 #import "std:os"
 
-
 build_c_part :: proc(plan: ^Build) -> string {
 	files := c_inputs()
 	if len(files) == 0 do return ""
-	start := system.nanoseconds()
-	compiler := c_units.C_Compiler{&plan.space, c_compiler_file()}
+	start    := system.nanoseconds()
+	compiler := c_units.C_Compiler {&plan.space, c_compiler_file()}
 	// The scratch mapping ends before the next Formula build starts.
 	work := os.arena_reserve(1 << 30) or { return "cannot reserve the assembler workspace" }
 	defer os.arena_release(work)
@@ -20,8 +19,8 @@ build_c_part :: proc(plan: ^Build) -> string {
 		system.log_text(place)
 		return problem
 	}
-	plan.c_image = memory.arena_clone_bytes(&plan.arena, result.image) or { return "cannot keep the C image" }
-	words := ([^]u8)(raw_data(result.rebases))[:len(result.rebases)*size_of(u64)]
+	plan.c_image   = memory.arena_clone_bytes(&plan.arena, result.image) or { return "cannot keep the C image" }
+	words         := ([^]u8)(raw_data(result.rebases))[:len(result.rebases) * size_of(u64)]
 	plan.c_rebases = memory.arena_clone_bytes(&plan.arena, words) or { return "cannot keep the C rebases" }
 	system.log(.Info, "native C image bytes ", u64(len(plan.c_image)), " rebases ", u64(len(result.rebases)))
 	system.log(.Info, "time C units us ", (system.nanoseconds() - start) / 1000)

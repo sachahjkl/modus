@@ -37,7 +37,7 @@ frame_push :: proc(b: ^Frame_Builder, element: u32, role: accessibility.Element_
 	if len(name) > 0 {
 		name_first, name_count = frame_text(b, name)
 	}
-	push := draw_record.Draw_Element_Push{role = role, live = live, toggle = toggle, states = states, name_first = name_first, name_count = u16(name_count)}
+	push := draw_record.Draw_Element_Push {role = role, live = live, toggle = toggle, states = states, name_first = name_first, name_count = u16(name_count)}
 	b.records[b.record_count] = draw_record.record_of(push, element, draw_record.units_of_pixels(box[0]), draw_record.units_of_pixels(box[1]), draw_record.units_of_pixels(box[2]), draw_record.units_of_pixels(box[3]))
 	b.record_count += 1
 }
@@ -45,14 +45,14 @@ frame_push :: proc(b: ^Frame_Builder, element: u32, role: accessibility.Element_
 @(private = "file")
 frame_run :: proc(b: ^Frame_Builder, element: u32, text: string) {
 	first, count := frame_text(b, text)
-	run := draw_record.Draw_Text{first = first, count = count, color = draw_record.opaque(0x00FFFFFF), font = .Cells_8x16, weight = .Regular, size = 16 * draw_record.UNITS_PER_PIXEL}
+	run := draw_record.Draw_Text {first = first, count = count, color = draw_record.opaque(0x00FFFFFF), font = .Cells_8x16, weight = .Regular, size = 16 * draw_record.UNITS_PER_PIXEL}
 	b.records[b.record_count] = draw_record.record_of(run, element, 0, 0, draw_record.units_of_pixels(8 * max(len(text), 1)), draw_record.units_of_pixels(16))
 	b.record_count += 1
 }
 
 @(private = "file")
 frame_pop :: proc(b: ^Frame_Builder) {
-	b.records[b.record_count] = draw_record.record_of(draw_record.Draw_Element_Pop{}, 0, 0, 0, 0, 0)
+	b.records[b.record_count] = draw_record.record_of(draw_record.Draw_Element_Pop {}, 0, 0, 0, 0, 0)
 	b.record_count += 1
 }
 
@@ -63,7 +63,7 @@ frame_pop :: proc(b: ^Frame_Builder) {
 scripted_frame :: proc(b: ^Frame_Builder, tree: ^accessibility.Semantic_Tree, focus: u32, status, alert, secret: string) -> bool {
 	b^ = {}
 	focused :: proc(element, focus: u32) -> accessibility.Element_States {
-		return element == focus ? {.Focusable, .Focused} : {.Focusable}
+		return element == focus ? {.Focusable, .Focused}: {.Focusable}
 	}
 	frame_push(b, 1, .Button, {10, 10, 90, 34}, focused(1, focus), toggle = .True)
 	frame_run(b, 1, "Bold")
@@ -92,11 +92,13 @@ queue_texts :: proc(queue: ^Utterance_Queue, texts: []string) -> bool {
 	if queue.count != len(texts) {
 		return false
 	}
+
 	for &entry, index in queue.entries[:queue.count] {
 		if utterance_text(&entry) != texts[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -105,18 +107,21 @@ queue_texts :: proc(queue: ^Utterance_Queue, texts: []string) -> bool {
 // progress; a full queue replaces its oldest polite one, with a count.
 @(test)
 conformance_utterance_queue_orders_polite_and_assertive :: proc(t: ^testing.T) {
-	for word in u64(0) ..= 4 {
+	for word in u64(0)..=4 {
 		priority, ok := utterance_priority_of_word(word)
 		testing.expect(t, ok == (word == 1 || word == 2) && (!ok || u64(priority) == word), "priority word %d: %v %v")
 	}
+
 	_, largest_ok := utterance_priority_of_word(max(u64))
 	testing.expect(t, !largest_ok, "the largest word names no priority")
 
 	queue: Utterance_Queue
 	long: [MAX_ANNOUNCEMENT_BYTES + 1]u8
+
 	for &byte in long {
 		byte = 'a'
 	}
+
 	_, refusal := utterance_queue_push(&queue, .Queue, 1, nil)
 	testing.expect_value(t, refusal, Utterance_Refusal.Empty_Text)
 	_, refusal = utterance_queue_push(&queue, .Queue, 1, long[:])
@@ -126,10 +131,10 @@ conformance_utterance_queue_orders_polite_and_assertive :: proc(t: ^testing.T) {
 	testing.expect(t, utterance_queue_finish(&queue, queue.entries[0].serial), "the bound itself is said")
 	testing.expect(t, queue.count == 0 && queue.last_serial == 1, "refusals give no serial")
 
-	first, _ := utterance_queue_push(&queue, .Queue, 4, transmute([]u8)string("one"))
-	_, _ = utterance_queue_push(&queue, .Queue, 4, transmute([]u8)string("two"))
+	first, _ := utterance_queue_push(&queue, .Queue, 4, transmute([]u8) string("one"))
+	_, _      = utterance_queue_push(&queue, .Queue, 4, transmute([]u8) string("two"))
 	testing.expect(t, queue_texts(&queue, {"one", "two"}), "polite ones wait in order")
-	_, _ = utterance_queue_push(&queue, .Interrupt, 5, transmute([]u8)string("alarm"))
+	_, _ = utterance_queue_push(&queue, .Interrupt, 5, transmute([]u8) string("alarm"))
 	testing.expect(t, queue_texts(&queue, {"alarm", "two"}), "an assertive one stops the one in progress, the waiting one stays")
 	testing.expect_value(t, queue.cut, u32(1))
 
@@ -149,29 +154,33 @@ conformance_utterance_queue_orders_polite_and_assertive :: proc(t: ^testing.T) {
 	// Full: a new polite one replaces the oldest polite one that waits, never
 	// the one in progress, and counts it.
 	queue = {}
-	_, _ = utterance_queue_push(&queue, .Queue, 1, transmute([]u8)string("speaking"))
-	for index in 1 ..< UTTERANCE_QUEUE_CAPACITY {
-		text := [1]u8{u8('0' + index)}
+	_, _  = utterance_queue_push(&queue, .Queue, 1, transmute([]u8) string("speaking"))
+
+	for index in 1..<UTTERANCE_QUEUE_CAPACITY {
+		text      := [1]u8 {u8('0' + index)}
 		_, refusal = utterance_queue_push(&queue, .Queue, 1, text[:])
 		testing.expect_value(t, refusal, Utterance_Refusal.None)
 	}
-	_, refusal = utterance_queue_push(&queue, .Queue, 1, transmute([]u8)string("new"))
+
+	_, refusal = utterance_queue_push(&queue, .Queue, 1, transmute([]u8) string("new"))
 	testing.expect(t, refusal == .None && queue.replaced == 1, "a full queue replaces its oldest polite one")
 	testing.expect(t, queue_texts(&queue, {"speaking", "2", "3", "4", "5", "6", "7", "new"}), "the oldest waiting one went, not the one in progress")
 
 	// An interrupt into a full queue stops the head and never overflows.
-	_, refusal = utterance_queue_push(&queue, .Interrupt, 1, transmute([]u8)string("now"))
+	_, refusal = utterance_queue_push(&queue, .Interrupt, 1, transmute([]u8) string("now"))
 	testing.expect(t, refusal == .None && queue.count == UTTERANCE_QUEUE_CAPACITY, "an interrupt never overflows the queue")
 	testing.expect(t, queue_texts(&queue, {"now", "2", "3", "4", "5", "6", "7", "new"}), "the interrupt took the place of the one in progress")
 
 	// Full of interrupts that wait: a polite one is refused and counted.
 	queue = {count = UTTERANCE_QUEUE_CAPACITY, last_serial = UTTERANCE_QUEUE_CAPACITY}
+
 	for &entry, index in queue.entries {
-		entry = {serial = u64(index + 1), priority = .Interrupt, length = 1}
+		entry         = {serial = u64(index + 1), priority = .Interrupt, length = 1}
 		entry.text[0] = 'a'
 	}
-	before := queue
-	_, refusal = utterance_queue_push(&queue, .Queue, 1, transmute([]u8)string("late"))
+
+	before    := queue
+	_, refusal = utterance_queue_push(&queue, .Queue, 1, transmute([]u8) string("late"))
 	testing.expect(t, refusal == .Full && queue.refused == 1, "no polite one to replace: refused and counted")
 	testing.expect(t, queue.entries == before.entries && queue.count == before.count, "a refusal changes no utterance")
 }
@@ -222,15 +231,17 @@ conformance_reader_utters_focus_live_regions_and_no_secret :: proc(t: ^testing.T
 	_ = reader_utter_events(&queue, now, events[:written])
 	current, _ = utterance_queue_current(&queue)
 	testing.expect_value(t, utterance_text(current), "Passphrase, textbox, protected")
+
 	for &entry in queue.entries[:queue.count] {
 		text := utterance_text(&entry)
-		for index in 0 ..< max(0, len(text) - 1) {
+
+		for index in 0..<max(0, len(text) - 1) {
 			testing.expect(t, text[index:][:2] != "hu" && text[index:][:2] != "ab", "a secret was said: %q")
 		}
 	}
 
 	// An event whose node is not in the tree is said by nobody.
-	stray := [2]accessibility.Semantic_Event{{kind = .Focus_Changed, node_index = -1}, {kind = .Live_Announcement, node_index = 9999}}
+	stray := [2]accessibility.Semantic_Event {{kind = .Focus_Changed, node_index = -1}, {kind = .Live_Announcement, node_index = 9999}}
 	count := queue.count
 	testing.expect_value(t, reader_utter_events(&queue, now, stray[:]), 0)
 	testing.expect_value(t, queue.count, count)
@@ -253,6 +264,7 @@ conformance_magnifier_follows_the_focus_box :: proc(t: ^testing.T) {
 		magnifier: Magnifier_State
 		testing.expect(t, magnifier_init(&magnifier, 800, 600, factor), "magnifier")
 		testing.expect(t, scripted_frame(b, before, 1, "", "", "a"), "frame 1")
+
 		for focus in (u32.[2, 3, 1, 2]) {
 			testing.expect(t, scripted_frame(b, now, focus, "", "", "a"), "frame")
 			written, _ := accessibility.semantic_tree_diff(before, now, events[:])
@@ -261,12 +273,13 @@ conformance_magnifier_follows_the_focus_box :: proc(t: ^testing.T) {
 			x, y, width, height := magnifier_view(&magnifier)
 			// On each axis the view holds the box when it fits, else it
 			// starts at the first edge of the box, as far as the screen lets it.
-			holds_x := box.right - box.left <= width ? x <= box.left && x + width >= box.right : x == min(box.left, 800 - width)
-			holds_y := box.bottom - box.top <= height ? y <= box.top && y + height >= box.bottom : y == min(box.top, 600 - height)
+			holds_x := box.right - box.left <= width ?x <= box.left && x + width >= box.right: x == min(box.left, 800 - width)
+			holds_y := box.bottom - box.top <= height ?y <= box.top && y + height >= box.bottom: y == min(box.top, 600 - height)
 			testing.expect(t, holds_x && holds_y, "factor %d focus %d: view %d,%d %dx%d misses %v")
 			testing.expect(t, x >= 0 && y >= 0 && x + width <= 800 && y + height <= 600, "the view stays on the screen")
 			before^ = now^
 		}
+
 		// No focus event: the view stays.
 		x, y, _, _ := magnifier_view(&magnifier)
 		testing.expect(t, !magnifier_follow_events(&magnifier, now, nil), "no event: no move")

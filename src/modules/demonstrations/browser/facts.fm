@@ -17,7 +17,7 @@ PAGE_KIND_FIELD_BYTES :: 40
 
 // The bytes of the Text field of a problem of the kept record: the longest
 // of chosen_values.RECORD_PROBLEM_NAMES, and a zero byte.
-SETTINGS_PROBLEM_FIELD_BYTES :: size_of(Settings_Unreadable{}.problem)
+SETTINGS_PROBLEM_FIELD_BYTES :: size_of(Settings_Unreadable {} .problem)
 
 @(log_fact = "browser: no private store: the settings hold for this run only")
 Settings_Not_Kept :: struct {}

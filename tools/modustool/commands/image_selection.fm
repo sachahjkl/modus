@@ -11,9 +11,9 @@
 // The declaration tree omits source bytes. Its recipe hashes prove that the
 // entries resolve, but they must never identify the compiled files.
 boot_run_selection :: proc(arena: ^memory.Arena, tree: ^Search_Tree, release: bool, descriptions: []Module_Desc) -> ([]Boot_Image_File, bool) {
-	mode := "release_modules" if release else "modules"
+	mode    := "release_modules" if release else "modules"
 	program := fmt_arena(arena, "let catalog = declaration(here()).catalog, image = catalog.images.boot_run, modules = catalog.{} in [image.kernel, image.resources, map(image.modules, (name) => [name, field(modules, name).module])]", mode) or { return nil, false }
-	result := catalog_evaluate(arena, tree, program, "images.lex", false) or { return nil, false }
+	result  := catalog_evaluate(arena, tree, program, "images.lex", false) or { return nil, false }
 	_, reader, issue := declaration_eval.output_read_header(result)
 	if issue != .None do return nil, false
 	if !selection_list(&reader, 3) do return nil, false
@@ -23,32 +23,38 @@ boot_run_selection :: proc(arena: ^memory.Arena, tree: ^Search_Tree, release: bo
 }
 
 selection_modules :: proc(arena: ^memory.Arena, reader: ^declaration_eval.Output_Reader, descriptions: []Module_Desc) -> ([]Boot_Image_File, bool) {
-	tag := declaration_eval.output_read_tag(reader) or { return nil, false }
+	tag   := declaration_eval.output_read_tag(reader) or { return nil, false }
 	count := declaration_eval.output_read_u32(reader) or { return nil, false }
 	if tag != .List || count == 0 || int(count) > len(descriptions) do return nil, false
 	files := memory.arena_allocate_slice(arena, Boot_Image_File, int(count)) or { return nil, false }
+
 	for &file, index in files {
 		if !selection_list(reader, 2) do return nil, false
 		name := selection_text(reader)
 		if name == "" || (index == 0 && name != "root") do return nil, false
+
 		for previous in files[:index] {
 			if previous.name == name do return nil, false
 		}
+
 		eligible := false
+
 		for item in descriptions {
 			if item.name != name do continue
 			eligible = item.placement == "Boot_Images" && item.boot_image == "" && item.target == "Freestanding" && strings.has_prefix(item.source, "src/modules/")
 			break
 		}
+
 		if !eligible do return nil, false
 		if !selection_module_entry(reader) do return nil, false
 		file = {name = name}
 	}
+
 	return files, true
 }
 
 selection_list :: proc(reader: ^declaration_eval.Output_Reader, expected: u32) -> bool {
-	tag := declaration_eval.output_read_tag(reader) or { return false }
+	tag   := declaration_eval.output_read_tag(reader) or { return false }
 	count := declaration_eval.output_read_u32(reader) or { return false }
 	return tag == .List && count == expected
 }
@@ -62,6 +68,7 @@ selection_text :: proc(reader: ^declaration_eval.Output_Reader) -> string {
 
 boot_run_sign :: proc(arena: ^memory.Arena, kernel_path, directory: string, boot_mods: []Boot_Image_File) -> ([]u8, bool) {
 	kernel_bytes := read_file_bytes(arena, kernel_path) or { return nil, false }
+
 	for &file in boot_mods {
 		module_path := fmt_arena(arena, "{}/{}/{}.module", directory, file.name, file.name) or { return nil, false }
 		file.data = read_file_bytes(arena, module_path) or {
@@ -92,38 +99,41 @@ boot_run_files :: proc(arena: ^memory.Arena, release: bool) -> ([]Boot_Image_Fil
 
 image_filter :: proc(arena: ^memory.Arena, files: []Boot_Image_File) -> string {
 	filter := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for file, index in files {
 		if index != 0 do _ = sb_append_str(&filter, ",")
 		_ = sb_append_str(&filter, file.name)
 	}
+
 	return strings.to_string(&filter)
 }
 
 image_catalog :: proc(arena: ^memory.Arena) -> (Search_Tree, bool) {
-	source := Catalog_Source{arena = arena, declarations_only = true, objects = collections.array_make(modus_source.Object_Entry, 0, memory.arena_allocator(arena))}
+	source := Catalog_Source {arena = arena, declarations_only = true, objects = collections.array_make(modus_source.Object_Entry, 0, memory.arena_allocator(arena))}
 	tree: Search_Tree
-	tree.root = catalog_folder(&source, "") or { return {}, false }
-	catalog := catalog_encode(&source, tree.root) or { return {}, false }
+	tree.root  = catalog_folder(&source, "") or { return {}, false }
+	catalog   := catalog_encode(&source, tree.root) or { return {}, false }
 	tree.bytes = catalog.data
 	return tree, true
 }
 
 Image_Selection :: struct {
-	modules: []Boot_Image_File,
-	filter: string,
+	modules:   []Boot_Image_File,
+	filter:    string,
 	resources: []string,
 }
 
 selection_module_entry :: proc(reader: ^declaration_eval.Output_Reader) -> bool {
 	entry := declaration_eval.output_read_tag(reader) or { return false }
 	if entry != .Entry_Ref do return false
-	_ = declaration_eval.output_read_hash(reader) or { return false }
+	_       = declaration_eval.output_read_hash(reader) or { return false }
 	output := declaration_eval.output_read_string(reader) or { return false }
 	return output == "module"
 }
 
 image_has_module :: proc(files: []Boot_Image_File, name: string) -> bool {
 	for file in files do if file.name == name do return true
+
 	return false
 }
 
@@ -139,50 +149,60 @@ image_selection :: proc(arena: ^memory.Arena, release: bool, profile: Image_Prof
 	case .Browser_Desktop: name = "browser_desktop"
 	case .Browser_Console: name = "browser_console"
 	}
-	prefix := "release_" if release else ""
+	prefix    := "release_" if release else ""
 	available := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for file in base {
 		if !append_quoted_literal(&available, file.name) || !sb_append_byte(&available, ',') do return
 	}
+
 	program := fmt_arena(arena, "let catalog = declaration(here()).catalog, image = catalog.{}{} in [catalog.images.{}.kernel, image.kernel, image.builder, image.resources([{}]), image.modules]", prefix, name, name, strings.to_string(&available)) or_return
-	result := catalog_evaluate(arena, &tree, program, "images.lex", false) or_return
+	result  := catalog_evaluate(arena, &tree, program, "images.lex", false) or_return
 	_, reader, issue := declaration_eval.output_read_header(result)
 	if issue != .None || !selection_list(&reader, 5) do return
 	if selection_text(&reader) != "kernel" || !selection_module_entry(&reader) || selection_text(&reader) != builder do return
-	tag := declaration_eval.output_read_tag(&reader) or { return }
+	tag   := declaration_eval.output_read_tag(&reader) or { return }
 	count := declaration_eval.output_read_u32(&reader) or { return }
 	if tag != .List || count == 0 || int(count) > len(result) do return
 	selection.resources = memory.arena_allocate_slice(arena, string, int(count)) or_return
+
 	for &name, index in selection.resources {
 		name = selection_text(&reader)
-		if name == "" || (name == "image_tree") != (index == len(selection.resources)-1) do return
+		if name == "" || (name == "image_tree") != (index == len(selection.resources) - 1) do return
+
 		for earlier in selection.resources[:index] do if earlier == name do return
 	}
+
 	descriptions, problem := discover_all_modules(arena)
 	if problem != "" do return
 	selection.modules = selection_modules(arena, &reader, descriptions) or_return
 	if profile == .Browser_Desktop {
 		if !image_has_module(selection.modules, "compositor") || !image_has_module(selection.modules, "terminal") do return
+
 		for renderer in (string.["dom_terminal", "serial_terminal", "grid_terminal"]) {
 			if image_has_module(selection.modules, renderer) do return
 		}
 	}
 	if profile == .Browser_Console {
 		if !image_has_module(selection.modules, "console") || !image_has_module(selection.modules, "dom_terminal") do return
+
 		for excluded in (string.["compositor", "terminal", "drawing", "interface_module", "grid_terminal", "serial_terminal", "input"]) {
 			if image_has_module(selection.modules, excluded) do return
 		}
 	}
 	if profile == .Console {
 		if !image_has_module(selection.modules, "console") || !image_has_module(selection.modules, "serial_terminal") do return
+
 		// A screen must not redirect the serial console to another renderer.
 		for renderer in (string.["compositor", "grid_terminal", "dom_terminal", "terminal"]) {
 			if image_has_module(selection.modules, renderer) do return
 		}
 	}
+
 	// A test module can also import a missing base dependency.
 	for item in descriptions {
 		if !image_has_module(selection.modules, item.name) do continue
+
 		for dependency in item.imports {
 			if !image_has_module(selection.modules, dependency) {
 				err_fmt(arena, "modustool: images.lex omits {} imported by {}\n", dependency, item.name)
@@ -190,6 +210,7 @@ image_selection :: proc(arena: ^memory.Arena, release: bool, profile: Image_Prof
 			}
 		}
 	}
+
 	if reader.offset != len(result) do return
 	selection.filter = image_filter(arena, selection.modules)
 	return selection, len(selection.filter) > 0
@@ -198,22 +219,27 @@ image_selection :: proc(arena: ^memory.Arena, release: bool, profile: Image_Prof
 image_modules :: proc(arena: ^memory.Arena, selection: Image_Selection, mres: Modules_Build_Stats, allow_extra: bool) -> (collections.Array(Boot_Image_File), bool) {
 	// Keep the declared order. Test-only imports follow the base image.
 	bmods := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
+
 	for file in selection.modules {
 		if collections.append(&bmods, file) != .None do return {}, false
 	}
+
 	for item in mres.modules {
 		if image_has_module(selection.modules, item.name) do continue
 		if !allow_extra {
 			err_fmt(arena, "modustool: images.lex omits the import {}\n", item.name)
 			return {}, false
 		}
-		if collections.append(&bmods, Boot_Image_File{name = item.name}) != .None do return {}, false
+		if collections.append(&bmods, Boot_Image_File { name = item.name }) != .None do return {}, false
 	}
+
 	if len(collections.to_slice(&bmods)) != mres.built_count do return {}, false
+
 	for &file in collections.to_slice(&bmods) {
-		path := fmt_arena(arena, "{}/{}/{}.module", WORK_MODULES_DIR, file.name, file.name) or { return {}, false }
+		path     := fmt_arena(arena, "{}/{}/{}.module", WORK_MODULES_DIR, file.name, file.name) or { return {}, false }
 		file.data = read_file_bytes(arena, path) or { return {}, false }
 	}
+
 	return bmods, true
 }
 
@@ -221,6 +247,7 @@ console_resources :: proc(arena: ^memory.Arena, names: []string, start: []u8) ->
 	// Both startup paths use the same serial console. No public file is shipped.
 	if len(names) != 3 do return nil, false
 	files := memory.arena_allocate_slice(arena, Boot_Image_File, len(names)) or { return nil, false }
+
 	for name, index in names {
 		data := start
 		switch name {
@@ -230,5 +257,6 @@ console_resources :: proc(arena: ^memory.Arena, names: []string, start: []u8) ->
 		}
 		files[index] = {name = name, data = data}
 	}
+
 	return files, true
 }

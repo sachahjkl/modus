@@ -24,7 +24,7 @@ GLYPH_CACHE_PRIVATE_DEFAULT_PAGES :: u64(64)
 // Closed set of refusals returned when validating or summing module floor
 // components. Explicit values cross build/runtime borders.
 Module_Floor_Refusal :: enum u8 {
-	None            = 0,
+	None = 0,
 	Zero_Load_Pages = 1,
 	Overflow        = 2,
 	Exceeds_Limit   = 3,
@@ -35,8 +35,8 @@ Module_Floor_Refusal :: enum u8 {
 // work. Every component comes from a build-time or contract count rather than
 // a hand-guessed working-memory constant.
 Module_Floor_Components :: struct {
-	load_pages:               u64, // Module image, imports, threads, frame lists, and page tables (>= 1).
-	start_object_pages:       u64, // Declared MODULE_START_OBJECTS / PACKAGE_START_OBJECTS priced via op.memory_cost.
+	load_pages:         u64, // Module image, imports, threads, frame lists, and page tables (>= 1).
+	start_object_pages: u64, // Declared MODULE_START_OBJECTS / PACKAGE_START_OBJECTS priced via op.memory_cost.
 	own_text_glyph_pages:     u64, // Private glyph cache pages when this module compiles text_rendering to draw.
 	drawing_text_glyph_pages: u64, // Private glyph cache pages of the imported drawing module copy.
 	child_floor_pages:        u64, // Sum of floors of child modules started before ready() (and MODULE_START_BUDGETS).

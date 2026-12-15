@@ -56,8 +56,8 @@ buffer_physical: u64
 machine: system.Handle
 clients: ring.Ring
 
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -77,10 +77,10 @@ start :: proc "contextless" (queues: system.Handle) {
 	if queue_pages, queue_status := system.memory_size(queues); queue_status != .Succeeded || queue_pages < pci.QUEUE_PAGES {
 		fail("the memory of the queue is too small")
 	}
-	address, map_status := system.memory_map(queues, {.Write})
+	address, map_status       := system.memory_map(queues, {.Write})
 	physical, physical_status := system.memory_physical(machine, queues)
 	if map_status != .Succeeded || physical_status != .Succeeded {
-		system.log_fact(.Error, Queue_Not_Mapped{map_status = map_status, address_status = physical_status})
+		system.log_fact(.Error, Queue_Not_Mapped {map_status = map_status, address_status = physical_status})
 		fail("no physical address for the queue")
 	}
 	base := uintptr(address)
@@ -117,7 +117,7 @@ answer :: proc "contextless" (tag: u32, asked: u32, used: virtio.Used) {
 	copy(bytes[:given], buffer[:given])
 	intrinsics.mem_zero_volatile(rawptr(buffer), int(asked))
 	values := entropy_service.bytes_pack(bytes[:given])
-	ring.push(&clients.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded), tag = tag, values = values})
+	ring.push(&clients.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Succeeded), tag = tag, values = values})
 	intrinsics.mem_zero_volatile(&bytes, size_of(bytes))
 	intrinsics.mem_zero_volatile(&values, size_of(values))
 }
@@ -148,7 +148,7 @@ answer :: proc "contextless" (tag: u32, asked: u32, used: virtio.Used) {
 // the reason at the level error and stops with `Failed`. Else it never
 // returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	machine = ctx.handles[pci.GRANT_MACHINE]
 	status: call_outcome.Call_Outcome
 	if clients, status = system.ring_open(ctx.handles[entropy_service.SERVICE_RING]); status != .Succeeded {
@@ -163,7 +163,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("the device has no virtio registers in the memory that it received")
 	}
 	start(ctx.handles[pci.GRANT_QUEUES])
-	system.log_fact(.Info, Device_Ready{queue_size = u64(queue.size)})
+	system.log_fact(.Info, Device_Ready {queue_size = u64(queue.size)})
 
 	in_flight := false
 	in_flight_tag: u32
@@ -171,8 +171,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
-		wait := system.wait_begin() // An interrupt of the device is an event.
+		wait     := system.wait_begin() // An interrupt of the device is an event.
 		answered := false
 		// The used ring is read at each wake, with or without a read in
 		// flight: the device moves its index, and an entry that no read
@@ -187,31 +188,33 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			answered = true
 		} else if in_flight {
 			if virtio.status_read(&device) & virtio.STATUS_NEEDS_RESET != 0 {
-				ring.push(&clients.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Callee_Unavailable), tag = in_flight_tag, values = errors.ring_fail(u32(entropy_service.Command.Read), .Device, .None, 0, 0, 0, i64(virtio.status_read(&device)))})
+				ring.push(&clients.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Callee_Unavailable), tag = in_flight_tag, values = errors.ring_fail(u32(entropy_service.Command.Read), .Device, .None, 0, 0, 0, i64(virtio.status_read(&device)))})
 				system.wake_reader(&clients.completions)
 				fail("the device needs a reset")
 			}
 		}
+
 		// The completion queue keeps a place for the completion of each
 		// command that this loop takes.
 		for !in_flight && ring.count(&clients.completions) < ring.capacity(&clients.completions) {
 			command := system.receive(&clients.commands) or_break
-			count := command.values[0]
+			count   := command.values[0]
 			switch {
 			case entropy_service.Command(command.kind) != .Read:
-				ring.push(&clients.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Operation_Unsupported), tag = command.tag, values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind))})
+				ring.push(&clients.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Operation_Unsupported), tag = command.tag, values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind))})
 				answered = true
 			case count == 0:
-				ring.push(&clients.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Argument_Refused), tag = command.tag, values = errors.ring_fail(command.kind, .Too_Small, .Bytes, 1, 0, 1)})
+				ring.push(&clients.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Argument_Refused), tag = command.tag, values = errors.ring_fail(command.kind, .Too_Small, .Bytes, 1, 0, 1)})
 				answered = true
 			case count > entropy_service.READ_BYTES_LIMIT:
-				ring.push(&clients.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Argument_Refused), tag = command.tag, values = errors.ring_fail(command.kind, .Too_Long, .Bytes, 1, i64(min(count, 1 << 62)), entropy_service.READ_BYTES_LIMIT)})
+				ring.push(&clients.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Argument_Refused), tag = command.tag, values = errors.ring_fail(command.kind, .Too_Long, .Bytes, 1, i64(min(count, 1 << 62)), entropy_service.READ_BYTES_LIMIT)})
 				answered = true
 			case:
 				in_flight, in_flight_tag, in_flight_count = true, command.tag, u32(count)
 				submit(in_flight_count)
 			}
 		}
+
 		virtio.notify(&queue)
 		if answered {
 			system.wake_reader(&clients.completions)

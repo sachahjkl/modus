@@ -5,9 +5,9 @@
 //   - `machine`: CLI parsing for all new commands and `STARTLST` v6 / `IMGTREEF` v2 encoders.
 #module modustool_test
 
-#collection modus  "../../../src/library/modus"
+#collection modus "../../../src/library/modus"
 #collection driver "../../../src/library/driver"
-#collection lex    "../../../src/library/lex"
+#collection lex "../../../src/library/lex"
 #collection internal "../../../src/library/internal"
 #collection sysmod "../../../src/modules/system"
 
@@ -34,12 +34,12 @@ run_modustool_parity_suite :: proc(t: ^testing.T) {
 
 test_library_import_boundaries :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	mod_map := collections.map_make(string, string, 0, memory.arena_allocator(arena))
-	_ = collections.set(&mod_map, "storage", "src/modules/system/storage")
-	_ = collections.set(&mod_map, "calendar", "src/modules/libraries/calendar")
-	_ = collections.set(&mod_map, "notes", "src/modules/applications/notes")
+	_        = collections.set(&mod_map, "storage", "src/modules/system/storage")
+	_        = collections.set(&mod_map, "calendar", "src/modules/libraries/calendar")
+	_        = collections.set(&mod_map, "notes", "src/modules/applications/notes")
 
 	// Kernel: allows base:, modus:contract/*, modulus:*; refuses modus:system, std:os, ..
-	kf := commands.Library_Source_Form{kind = .Kernel}
+	kf := commands.Library_Source_Form {kind = .Kernel}
 	testing.expect(t, commands.library_import_is_allowed("base:intrinsics", kf))
 	testing.expect(t, commands.library_import_is_allowed("modus:contract/ring", kf))
 	testing.expect(t, commands.library_import_is_allowed("modulus:iommu", kf))
@@ -49,7 +49,7 @@ test_library_import_boundaries :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, !commands.library_import_is_allowed("modus:contract/../system", kf))
 
 	// Contract: allows base:, modus:contract/*, and freestanding std:binary/modus only.
-	cf := commands.Library_Source_Form{kind = .Contract}
+	cf := commands.Library_Source_Form {kind = .Contract}
 	testing.expect(t, commands.library_import_is_allowed("modus:contract/errors", cf))
 	testing.expect(t, commands.library_import_is_allowed("std:binary/modus", cf))
 	testing.expect(t, !commands.library_import_is_allowed("std:os", cf))
@@ -57,20 +57,20 @@ test_library_import_boundaries :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, !commands.library_import_is_allowed("lex:parser", cf))
 
 	// Application: allows modus:*, lex:*, internal:*; refuses driver:*, modulus:*.
-	af := commands.Library_Source_Form{kind = .Application}
+	af := commands.Library_Source_Form {kind = .Application}
 	testing.expect(t, commands.library_import_is_allowed("modus:interface", af))
 	testing.expect(t, commands.library_import_is_allowed("lex:value", af))
 	testing.expect(t, !commands.library_import_is_allowed("driver:virtio", af))
 	testing.expect(t, !commands.library_import_is_allowed("modulus:schedule", af))
 
 	// Lex: allows contract, lex:, and pure foundation modus packages only.
-	lf := commands.Library_Source_Form{kind = .Lex}
+	lf := commands.Library_Source_Form {kind = .Lex}
 	testing.expect(t, commands.library_import_is_allowed("modus:hash_table", lf))
 	testing.expect(t, commands.library_import_is_allowed("lex:syntax", lf))
 	testing.expect(t, !commands.library_import_is_allowed("modus:system", lf))
 
 	// Relative import escapes into src/modulus or another module folder.
-	sf := commands.Library_Source_Form{kind = .System, is_test = true}
+	sf := commands.Library_Source_Form {kind = .System, is_test = true}
 	testing.expect(t, commands.library_relative_reaches_kernel(arena, "src/modules/system/root/main_test.fm", "../../../modulus", sf))
 	testing.expect(t, commands.library_relative_reaches_other_module(arena, "tools/modustool/main.fm", "../../src/modules/system/root"))
 	testing.expect(t, !commands.library_relative_reaches_other_module(arena, "src/modules/system/root/a.fm", "./sub"))
@@ -78,7 +78,7 @@ test_library_import_boundaries :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// Internal ownership check.
 	testing.expect(t, commands.library_private_import_allowed(arena, "src/modules/system/storage/main.fm", "internal:storage/tree", sf, &mod_map))
 	testing.expect(t, !commands.library_private_import_allowed(arena, "src/modules/applications/notes/main.fm", "internal:storage/tree", af, &mod_map))
-	testing.expect(t, commands.library_private_import_allowed(arena, "src/modules/applications/notes/foo_test.fm", "internal:calendar/calc", commands.Library_Source_Form{kind = .Application, is_test = true}, &mod_map))
+	testing.expect(t, commands.library_private_import_allowed(arena, "src/modules/applications/notes/foo_test.fm", "internal:calendar/calc", commands.Library_Source_Form {kind = .Application, is_test = true}, &mod_map))
 
 	// Import extractor ignores comments, strings, and `#foreign`.
 	sample_src := `#module sample
@@ -180,18 +180,18 @@ test_sbom_helpers_and_cyclonedx :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	}
 
 	// CycloneDX JSON output round-trips cleanly via `formula:json` with deterministic serialNumber.
-	comps := [1]commands.Sbom_Component{{
-		reference = "source:formula",
-		comp_type = "application",
-		name      = "formula",
-		version   = "0.4.1",
-		purl      = "pkg:github/sachahjkl/formula@0.4.1",
-		license   = "MIT",
-		sha256    = hex,
-		sha256_of = "nix_output",
-	}}
-	deps := [1]string{"source:formula"}
-	doc := commands.Sbom_Document{
+	comps := [1]commands.Sbom_Component {{
+			reference = "source:formula",
+			comp_type = "application",
+			name      = "formula",
+			version   = "0.4.1",
+			purl      = "pkg:github/sachahjkl/formula@0.4.1",
+			license   = "MIT",
+			sha256    = hex,
+			sha256_of = "nix_output",
+		}}
+	deps := [1]string {"source:formula"}
+	doc := commands.Sbom_Document {
 		root = {
 			reference   = "modus",
 			comp_type   = "application",
@@ -209,19 +209,19 @@ test_sbom_helpers_and_cyclonedx :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, j1, j2)
 	testing.expect(t, strings.contains(j1, "\"bomFormat\":\"CycloneDX\""))
 	testing.expect(t, strings.contains(j1, "\"serialNumber\":\"urn:uuid:"))
-	_, perr := json.tape_parse(j1, json.Parse_Options{}, memory.arena_allocator(arena))
+	_, perr := json.tape_parse(j1, json.Parse_Options {}, memory.arena_allocator(arena))
 	testing.expect_value(t, perr.kind, .None)
 }
 
 test_sdk_debug_object_v2 :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	mod_hash := blake3.hash(transmute([]u8)string("sample-module-bytes"))
-	src_hash := blake3.hash(transmute([]u8)string("module sample\nentry :: proc() {}\n"))
+	mod_hash := blake3.hash(transmute([]u8) string("sample-module-bytes"))
+	src_hash := blake3.hash(transmute([]u8) string("module sample\nentry :: proc() {}\n"))
 
-	procs := [2]commands.Debug_Proc_Record{
+	procs := [2]commands.Debug_Proc_Record {
 		{start = 0x100, size = 32, name = "helper"},
 		{start = 0x040, size = 48, name = "entry"}, // deliberately unsorted to verify encoder sorts!
 	}
-	files := [1]commands.Debug_File_Record{
+	files := [1]commands.Debug_File_Record {
 		{rel_path = "main.fm", hash = src_hash},
 	}
 
@@ -234,12 +234,12 @@ test_sdk_debug_object_v2 :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, info.file_count, u32(2)) // file 0 sentinel + main.fm
 
 	// Wrong expected module hash must be refused.
-	wrong_hash := blake3.hash(transmute([]u8)string("other-module"))
-	_, herr := commands.validate_debug_object_v2(dbg, &wrong_hash)
+	wrong_hash := blake3.hash(transmute([]u8) string("other-module"))
+	_, herr    := commands.validate_debug_object_v2(dbg, &wrong_hash)
 	testing.expect(t, len(herr) > 0)
 
 	// Corrupted magic must be refused.
-	dbg[0] = 'X'
+	dbg[0]   = 'X'
 	_, merr := commands.validate_debug_object_v2(dbg, &mod_hash)
 	testing.expect(t, len(merr) > 0)
 }
@@ -250,12 +250,12 @@ test_cache_server_loopback_http :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	if td, tok := os.lookup_env("TMPDIR", memory.arena_allocator(arena)); tok && len(td) > 0 {
 		tmp_base = td
 	}
-	dir_b := strings.builder_make(0, memory.arena_allocator(arena))
-	_, _ = strings.builder_write_string(&dir_b, tmp_base)
-	_, _ = strings.builder_write_string(&dir_b, "/modustool_fm_cache_")
-	_, _ = strings.builder_write_hex(&dir_b, u64(os.monotonic_nanoseconds()), 16, false)
+	dir_b   := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _     = strings.builder_write_string(&dir_b, tmp_base)
+	_, _     = strings.builder_write_string(&dir_b, "/modustool_fm_cache_")
+	_, _     = strings.builder_write_hex(&dir_b, u64(os.monotonic_nanoseconds()), 16, false)
 	tmp_dir := strings.to_string(&dir_b)
-	_ = commands.remove_all(tmp_dir)
+	_        = commands.remove_all(tmp_dir)
 	defer _ = commands.remove_all(tmp_dir)
 
 	server: commands.Cache_Server_Handle
@@ -263,7 +263,7 @@ test_cache_server_loopback_http :: proc(t: ^testing.T, arena: ^memory.Arena) {
 		arena,
 		&server,
 		tmp_dir,
-		net.Socket_Address{address = net.IP4_LOOPBACK, port = 0},
+		net.Socket_Address {address = net.IP4_LOOPBACK, port = 0},
 		true,
 	)
 	testing.expect_value(t, serr, "")
@@ -273,7 +273,7 @@ test_cache_server_loopback_http :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 	testing.expect(t, server.bound_address.port > 0)
 
-	payload := transmute([]u8)string("MODUS_PURE_FORMULA_LEX_CACHE_OBJECT_PAYLOAD_V1")
+	payload      := transmute([]u8) string("MODUS_PURE_FORMULA_LEX_CACHE_OBJECT_PAYLOAD_V1")
 	key_hex, hok := commands.blake3_hex(arena, blake3.hash(payload))
 	testing.expect(t, hok)
 
@@ -287,8 +287,8 @@ test_cache_server_loopback_http :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, g0.status, http.Status.Not_Found)
 
 	// 2. Corrupt upload (wrong BLAKE3 hash for body) -> 400 Bad Request!
-	wrong_key, _ := commands.blake3_hex(arena, blake3.hash(transmute([]u8)string("DIFFERENT_DATA")))
-	p_bad := commands.cache_client_put(arena, server.bound_address, wrong_key, payload)
+	wrong_key, _ := commands.blake3_hex(arena, blake3.hash(transmute([]u8) string("DIFFERENT_DATA")))
+	p_bad        := commands.cache_client_put(arena, server.bound_address, wrong_key, payload)
 	testing.expect(t, p_bad.ok)
 	testing.expect_value(t, p_bad.status, http.Status.Bad_Request)
 
@@ -323,7 +323,7 @@ test_cache_server_loopback_http :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 	// 7. On-disk corruption detection: flip 1 byte on disk -> server refuses with 500!
 	disk_obj := path.join(server.objects_dir, key_hex, allocator = memory.arena_allocator(arena))
-	corrupt := transmute([]u8)string("XODUS_PURE_FORMULA_LEX_CACHE_OBJECT_PAYLOAD_V1")
+	corrupt  := transmute([]u8) string("XODUS_PURE_FORMULA_LEX_CACHE_OBJECT_PAYLOAD_V1")
 	testing.expect(t, os.write_entire_file(disk_obj, corrupt) == .None)
 	g_corrupt := commands.cache_client_get(arena, server.bound_address, key_hex)
 	testing.expect(t, g_corrupt.ok)
@@ -332,14 +332,14 @@ test_cache_server_loopback_http :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 test_machine_cli_and_encoders :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// New CLI commands & flags.
-	a_sbom := [3]string{"sbom", "--check", "--out=build/custom.cdx.json"}
+	a_sbom := [3]string {"sbom", "--check", "--out=build/custom.cdx.json"}
 	o_sbom := commands.parse_cli_args(arena, a_sbom[:])
 	testing.expect_value(t, o_sbom.command, .Sbom)
 	testing.expect(t, o_sbom.check_only)
 	testing.expect_value(t, o_sbom.out_path, "build/custom.cdx.json")
 	testing.expect_value(t, o_sbom.error_message, "")
 
-	a_mb := [4]string{"module-build", "src/modules/demonstrations/agenda", "--out=/tmp/agenda.module", "--system=."}
+	a_mb := [4]string {"module-build", "src/modules/demonstrations/agenda", "--out=/tmp/agenda.module", "--system=."}
 	o_mb := commands.parse_cli_args(arena, a_mb[:])
 	testing.expect_value(t, o_mb.command, .Module_Build)
 	testing.expect_value(t, o_mb.subcommand, "src/modules/demonstrations/agenda")
@@ -347,12 +347,12 @@ test_machine_cli_and_encoders :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, o_mb.system_path, ".")
 	testing.expect_value(t, o_mb.error_message, "")
 
-	a_sdk := [1]string{"sdk-check"}
+	a_sdk := [1]string {"sdk-check"}
 	o_sdk := commands.parse_cli_args(arena, a_sdk[:])
 	testing.expect_value(t, o_sdk.command, .Sdk_Check)
 	testing.expect_value(t, o_sdk.error_message, "")
 
-	a_cs := [4]string{"cache-server", "--listen=127.0.0.1:9999", "--dir=/tmp/c", "--max-requests=10"}
+	a_cs := [4]string {"cache-server", "--listen=127.0.0.1:9999", "--dir=/tmp/c", "--max-requests=10"}
 	o_cs := commands.parse_cli_args(arena, a_cs[:])
 	testing.expect_value(t, o_cs.command, .Cache_Server)
 	testing.expect_value(t, o_cs.listen_addr, "127.0.0.1:9999")
@@ -360,7 +360,7 @@ test_machine_cli_and_encoders :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, o_cs.max_requests, 10)
 	testing.expect_value(t, o_cs.error_message, "")
 
-	a_m := [3]string{"machine", "console", "--timeout=45"}
+	a_m := [3]string {"machine", "console", "--timeout=45"}
 	o_m := commands.parse_cli_args(arena, a_m[:])
 	testing.expect_value(t, o_m.command, .Machine)
 	testing.expect_value(t, o_m.subcommand, "console")
@@ -368,7 +368,7 @@ test_machine_cli_and_encoders :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, o_m.error_message, "")
 
 	// STARTLST v6 encoder check.
-	rows := [2]commands.Start_Row_Spec{
+	rows := [2]commands.Start_Row_Spec {
 		{name = "input", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
 		{name = "console", needs_screen = false, usable_needed = true},
 	}
@@ -399,27 +399,32 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	testing.expect_value(t, commands.read_u32_le(fo, 12), u32(5))
 	testing.expect_value(t, commands.read_u64_le(fo, 16), u64(len(fo)))
 
-	expected_fonts := [5]string{"b612", "b612_bold", "paper_mono", "paper_mono_semibold", "noto_sans"}
-	records_end := u64(commands.FONT_OUTLINES_HEADER_SIZE + 5 * commands.FONT_OUTLINES_RECORD_SIZE)
+	expected_fonts := [5]string {"b612", "b612_bold", "paper_mono", "paper_mono_semibold", "noto_sans"}
+	records_end    := u64(commands.FONT_OUTLINES_HEADER_SIZE + 5 * commands.FONT_OUTLINES_RECORD_SIZE)
+
 	for want_name, idx in expected_fonts {
-		rec_off := commands.FONT_OUTLINES_HEADER_SIZE + idx * commands.FONT_OUTLINES_RECORD_SIZE
+		rec_off  := commands.FONT_OUTLINES_HEADER_SIZE + idx * commands.FONT_OUTLINES_RECORD_SIZE
 		name_len := 0
+
 		for name_len < commands.FONT_OUTLINES_NAME_SIZE && fo[rec_off + name_len] != 0 {
 			name_len += 1
 		}
-		testing.expect_value(t, string(fo[rec_off : rec_off + name_len]), want_name)
-		f_off := commands.read_u64_le(fo, rec_off + 64)
+
+		testing.expect_value(t, string(fo[rec_off:rec_off + name_len]), want_name)
+		f_off  := commands.read_u64_le(fo, rec_off + 64)
 		f_size := commands.read_u64_le(fo, rec_off + 72)
 		testing.expect(t, f_off >= records_end && f_off % 8 == 0)
 		testing.expect(t, f_size > 0 && f_off + f_size <= u64(len(fo)))
-		got_hash := blake3.hash(fo[int(f_off) : int(f_off + f_size)])
+		got_hash   := blake3.hash(fo[int(f_off):int(f_off + f_size)])
 		hash_match := true
-		for h_i in 0 ..< 32 {
+
+		for h_i in 0..<32 {
 			if fo[rec_off + 32 + h_i] != got_hash[h_i] {
 				hash_match = false
 				break
 			}
 		}
+
 		testing.expect(t, hash_match)
 	}
 
@@ -453,7 +458,7 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	testing.expect_value(t, commands.read_u32_le(dp_bytes, 8), u32(2))
 	testing.expect_value(t, commands.read_u64_le(dp_bytes, 16), u64(0))
 	testing.expect_value(t, commands.read_u64_le(dp_bytes, 24), u64(1))
-	plan_source, read_plan := commands.read_file_bytes(arena, commands.DEFAULT_PLAN_FILE_PATH)
+	plan_source, read_plan   := commands.read_file_bytes(arena, commands.DEFAULT_PLAN_FILE_PATH)
 	plan_owners, parsed_plan := commands.parse_default_plan_lex(arena, string(plan_source))
 	testing.expect(t, read_plan && parsed_plan && len(plan_owners) > 0)
 	testing.expect_value(t, commands.read_u32_le(dp_bytes, 32), u32(len(plan_owners)))
@@ -486,28 +491,30 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 		`owners = [{owner = "source", network_host = "a.test", network_host = "b.test", network_port = 443}]`,
 		`owners = [{owner = "source", network_host = "a.test", network_port = 1, network_port = 443}]`,
 	]
+
 	for bad_endpoint in bad_endpoints {
 		_, accepted := commands.parse_default_plan_lex(arena, bad_endpoint)
 		testing.expect(t, !accepted)
 	}
+
 	owners, parsed := commands.parse_default_plan_lex(arena, `owners = [{owner = "source", network_redirect_hosts = ["assets.test","etc.test"], network_host = "a.test", budget_pages = 16, network_port = 443, trust_store = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]`)
 	testing.expect(t, parsed)
 	encoded_plan, encoded := commands.encode_plan_values_v2(arena, owners)
-	parts := [1]commands.Boot_Image_File{{name = "root", data = transmute([]u8)string("test root")}}
-	resources := [1]commands.Boot_Image_File{{name = commands.DEFAULT_PLAN_RESOURCE_NAME, data = encoded_plan}}
-	image, signed := commands.signed_boot_image_encode(arena, transmute([]u8)string("test kernel"), parts[:], resources[:], {})
+	parts         := [1]commands.Boot_Image_File {{name = "root", data = transmute([]u8) string("test root")}}
+	resources     := [1]commands.Boot_Image_File {{name = commands.DEFAULT_PLAN_RESOURCE_NAME, data = encoded_plan}}
+	image, signed := commands.signed_boot_image_encode(arena, transmute([]u8) string("test kernel"), parts[:], resources[:], {})
 	testing.expect(t, signed)
 	if !signed do return
 	entry := system.image_resource_find(image, plan_values.DEFAULT_IMAGE_PLAN_RESOURCE)
 	testing.expect(t, entry != nil)
 	if entry == nil do return
 	owner_values, found_owner := plan_values.owner_values_of(image[entry.offset:][:entry.size], "source")
-	host, found_host := chosen_values.find_text(owner_values.defaults, "network_host")
+	host, found_host        := chosen_values.find_text(owner_values.defaults, "network_host")
 	packed, found_redirects := chosen_values.find_text(owner_values.defaults, "network_redirect_hosts")
 	testing.expect(t, found_redirects && packed == "assets.test,etc.test")
 	if parsed {
 		owners[0].fields[0].text = "assets.test,A.TEST"
-		refused, accepted := commands.encode_plan_values_v2(arena, owners)
+		refused, accepted       := commands.encode_plan_values_v2(arena, owners)
 		testing.expect(t, !accepted && len(refused) == 0)
 	}
 	pin, found_pin := chosen_values.find_text(owner_values.defaults, "trust_store")
@@ -516,8 +523,8 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	testing.expect(t, encoded && found_owner && found_host && found_port && host == "a.test" && port == 443)
 
 	// 3. IMGTREEF v2 empty tree when only reserved boot records exist.
-	dummy_sl := [4]u8{1, 2, 3, 4}
-	reserved_only := [2]commands.Boot_Image_File{
+	dummy_sl := [4]u8 {1, 2, 3, 4}
+	reserved_only := [2]commands.Boot_Image_File {
 		{name = "start_list", data = dummy_sl[:]},
 		{name = "rescue_list", data = dummy_sl[:]},
 	}
@@ -530,8 +537,8 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	// 4. IMGTREEF v2 desktop tree with font_outlines -> fonts/font_outlines, sessions -> sessions,
 	//    and reserved default_plan_values excluded from the public image tree.
 	desk_res := collections.array_make(commands.Boot_Image_File, 0, memory.arena_allocator(arena))
-	_ = collections.append(&desk_res, commands.Boot_Image_File{name = "start_list", data = dummy_sl[:]})
-	_ = collections.append(&desk_res, commands.Boot_Image_File{name = "rescue_list", data = dummy_sl[:]})
+	_         = collections.append(&desk_res, commands.Boot_Image_File {name = "start_list", data = dummy_sl[:]})
+	_         = collections.append(&desk_res, commands.Boot_Image_File {name = "rescue_list", data = dummy_sl[:]})
 	testing.expect(t, commands.append_required_desktop_resources(arena, &desk_res))
 	desk_slice := collections.to_slice(&desk_res)
 	testing.expect_value(t, len(desk_slice), 6)
@@ -539,23 +546,23 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	testing.expect_value(t, desk_slice[3].name, "sessions")
 	testing.expect_value(t, desk_slice[4].name, "default_plan_values")
 	testing.expect_value(t, desk_slice[5].name, "trust_store")
-	pin := commands.mozilla_pin(arena) or { testing.expect(t, false); return }
+	pin   := commands.mozilla_pin(arena) or { testing.expect(t, false); return }
 	roots := desk_slice[5].data
 	testing.expect(t, commands.mozilla_matches(roots, pin))
-	row, has_row := plan_values.owner_values_of(desk_slice[4].data, "archive_source")
+	row, has_row       := plan_values.owner_values_of(desk_slice[4].data, "archive_source")
 	digest, has_digest := chosen_values.find_text(row.defaults, "download_trust")
-	text, formatted := commands.blake3_hex(arena, pin.roots)
+	text, formatted    := commands.blake3_hex(arena, pin.roots)
 	testing.expect(t, has_row && has_digest && formatted && digest == text)
 	testing.expect(t, !chosen_values.contains(row.defaults, "network_host"))
-	testing.expect(t, !commands.mozilla_matches(roots[:len(roots)-1], pin))
-	roots[len(roots)-1] ~= 1
+	testing.expect(t, !commands.mozilla_matches(roots[:len(roots) - 1], pin))
+	roots[len(roots) - 1] ~= 1
 	testing.expect(t, !commands.mozilla_matches(roots, pin))
-	roots[len(roots)-1] ~= 1
+	roots[len(roots) - 1] ~= 1
 
 	// Exercise the signed resource table separately from the public tree.
-	mark := memory.arena_mark(arena)
-	modules := [1]commands.Boot_Image_File{{name = "root", data = []u8{1}}}
-	image, signed := commands.signed_boot_image_encode(arena, []u8{2}, modules[:], desk_slice, {})
+	mark    := memory.arena_mark(arena)
+	modules := [1]commands.Boot_Image_File {{name = "root", data = []u8 {1}}}
+	image, signed := commands.signed_boot_image_encode(arena, []u8 {2}, modules[:], desk_slice, {})
 	testing.expect(t, signed)
 	if !signed do return
 	entry := system.image_resource_find(image, "trust_store")
@@ -613,11 +620,11 @@ MODULE_BUDGET :: system.Stated_Budget{threads = 99}
 }`,
 	]
 	empty, _ := module_program.scan_module_exports_and_records(arena, decoys[:], nil)
-	ignored := module_program.scan_module_floor_spec(arena, decoys[:], false)
+	ignored  := module_program.scan_module_floor_spec(arena, decoys[:], false)
 	testing.expect_value(t, len(empty), 0)
 	testing.expect_value(t, ignored.threads, u64(0))
 
-	nested := string.[`@(export) outer :: proc() { entry :: proc() -> int { return 1 } }`]
+	nested   := string.[`@(export) outer :: proc() { entry :: proc() -> int { return 1 } }`]
 	outer, _ := module_program.scan_module_exports_and_records(arena, nested[:], nil)
 	testing.expect_value(t, len(outer), 1)
 	if len(outer) != 1 do return
@@ -646,6 +653,7 @@ run :: proc "c" (
 }`,
 	]
 	compact := ""
+
 	for layout, index in layouts {
 		sources := string.[layout]
 		exports, records := module_program.scan_module_exports_and_records(arena, sources[:], nil)
@@ -683,7 +691,7 @@ test_floor_spec_scanner :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 @(private = "file")
 run_one_fm :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(^testing.T, ^memory.Arena)) {
-	mark := memory.arena_mark(arena)
+	mark   := memory.arena_mark(arena)
 	before := t.failed
 	fn(t, arena)
 	if t.failed != before {

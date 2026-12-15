@@ -56,7 +56,7 @@ LARGEST_HEIGHT :: 1440
 // two pictures of the resizable window at the largest scale. Post-ready glyph
 // caches, the second resize surface and notifier mappings draw from clock's
 // default plan budget row.
-MODULE_BUDGET :: system.Stated_Budget{processes = 1, threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {processes = 1, threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
 
 // The least size fits inside the logical screen at the largest scale, so the
 // tool cuts the window surface to the reference screen.
@@ -129,14 +129,15 @@ clock_window_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height
 	if tree == nil || width <= 0 || height <= 0 || width > layout.LENGTH_LIMIT || height > layout.LENGTH_LIMIT {
 		return {}, false
 	}
-	if layout.tree_begin(tree, i32(width), i32(height), {child_axis = .Y, padding = {.X = tokens.margin, .Y = tokens.margin}, gap = tokens.gap}) != .Done {
+	if layout.tree_begin(tree, i32(width), i32(height), { child_axis = .Y, padding = { .X = tokens.margin, .Y = tokens.margin }, gap = tokens.gap }) != .Done {
 		return {}, false
 	}
 	tab_boxes: [Section]layout.Box_Index
-	if _, st := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.px(BUTTON_HEIGHT)}, child_axis = .X, gap = tokens.gap}); st != .Done {
+	if _, st := layout.box_open(tree, { size = { .X = layout.fill(), .Y = layout.px(BUTTON_HEIGHT) }, child_axis = .X, gap = tokens.gap }); st != .Done {
 		return {}, false
 	}
 	tab_w := i32(min(TAB_WIDTH, max(TAB_WIDTH_LEAST, (width - 2 * int(tokens.margin) - 2 * int(tokens.gap)) / len(Section))))
+
 	for chosen in Section {
 		st: layout.Box_Status
 		tab_boxes[chosen], st = layout.box_add(tree, {size = {.X = layout.px(tab_w), .Y = layout.fill()}})
@@ -144,6 +145,7 @@ clock_window_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height
 			return {}, false
 		}
 	}
+
 	if layout.box_close(tree) != .Done {
 		return {}, false
 	}
@@ -151,7 +153,7 @@ clock_window_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height
 	if div_st != .Done {
 		return {}, false
 	}
-	if _, sp_st := layout.box_add(tree, {size = {.X = layout.px(0), .Y = layout.px(tokens.gap)}}); sp_st != .Done {
+	if _, sp_st := layout.box_add(tree, { size = { .X = layout.px(0), .Y = layout.px(tokens.gap) } }); sp_st != .Done {
 		return {}, false
 	}
 	content_box, content_st := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.fill()}})
@@ -161,9 +163,11 @@ clock_window_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height
 	if layout.solve(tree) != .Done {
 		return {}, false
 	}
+
 	for chosen in Section {
 		places.tabs[chosen] = area_of(tree, tab_boxes[chosen])
 	}
+
 	places.divider = area_of(tree, div_box)
 	places.content = area_of(tree, content_box)
 	return places, true
@@ -174,16 +178,16 @@ clock_section_layout :: proc "contextless" (tree: ^layout.Box_Tree, content: int
 	if tree == nil || content.width <= 0 || content.height <= 0 || content.width > layout.LENGTH_LIMIT || content.height > layout.LENGTH_LIMIT {
 		return {}, false
 	}
-	if layout.tree_begin(tree, i32(content.width), i32(content.height), {child_axis = .Y, gap = tokens.gap}) != .Done {
+	if layout.tree_begin(tree, i32(content.width), i32(content.height), { child_axis = .Y, gap = tokens.gap }) != .Done {
 		return {}, false
 	}
 	digits_box, s1 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(i32(max(digits_height, 1)))}})
-	date_box, s2 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(interface.LINE)}})
+	date_box, s2   := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(interface.LINE)}})
 	_, s3 := layout.box_add(tree, {size = {.X = layout.px(0), .Y = layout.px(tokens.margin)}})
 	cal_hdr_row, s4 := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.px(BUTTON_HEIGHT)}, child_axis = .X, gap = tokens.gap})
-	_, s5 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.fill()}})
+	_, s5        := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.fill()}})
 	cal_btns, s6 := layout.box_add(tree, {size = {.X = layout.px(i32(clamp(buttons_width, 0, content.width))), .Y = layout.fill()}})
-	s7 := layout.box_close(tree)
+	s7         := layout.box_close(tree)
 	cal_wk, s8 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(interface.TABLE_LINE)}})
 	cal_grid, s9 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.fill()}})
 	if s1 != .Done || s2 != .Done || s3 != .Done || s4 != .Done || s5 != .Done || s6 != .Done || s7 != .Done || s8 != .Done || s9 != .Done || layout.solve(tree) != .Done {
@@ -192,12 +196,12 @@ clock_section_layout :: proc "contextless" (tree: ^layout.Box_Tree, content: int
 	shift :: proc "contextless" (a: interface.Area, ox, oy: int) -> interface.Area {
 		return {a.x + ox, a.y + oy, a.width, a.height}
 	}
-	places.digits = shift(area_of(tree, digits_box), content.x, content.y)
-	places.date = shift(area_of(tree, date_box), content.x, content.y)
-	places.cal_header = shift(area_of(tree, cal_hdr_row), content.x, content.y)
-	places.cal_buttons = shift(area_of(tree, cal_btns), content.x, content.y)
+	places.digits       = shift(area_of(tree, digits_box), content.x, content.y)
+	places.date         = shift(area_of(tree, date_box), content.x, content.y)
+	places.cal_header   = shift(area_of(tree, cal_hdr_row), content.x, content.y)
+	places.cal_buttons  = shift(area_of(tree, cal_btns), content.x, content.y)
 	places.cal_weekdays = shift(area_of(tree, cal_wk), content.x, content.y)
-	places.cal_grid = shift(area_of(tree, cal_grid), content.x, content.y)
+	places.cal_grid     = shift(area_of(tree, cal_grid), content.x, content.y)
 	return places, true
 }
 
@@ -206,14 +210,14 @@ stopwatch_section_layout :: proc "contextless" (tree: ^layout.Box_Tree, content:
 	if tree == nil || content.width <= 0 || content.height <= 0 || content.width > layout.LENGTH_LIMIT || content.height > layout.LENGTH_LIMIT {
 		return {}, false
 	}
-	if layout.tree_begin(tree, i32(content.width), i32(content.height), {child_axis = .Y, cross_align = .Center, gap = tokens.margin}) != .Done {
+	if layout.tree_begin(tree, i32(content.width), i32(content.height), { child_axis = .Y, cross_align = .Center, gap = tokens.margin }) != .Done {
 		return {}, false
 	}
 	digits_box, s1 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(i32(max(digits_height, 1)))}})
-	btns_box, s2 := layout.box_add(tree, {size = {.X = layout.px(i32(clamp(buttons_width, 0, content.width))), .Y = layout.px(BUTTON_HEIGHT)}})
-	table_w := i32(min(content.width, 480))
-	_, s3 := layout.box_open(tree, {size = {.X = layout.px(table_w), .Y = layout.fill()}, child_axis = .Y})
-	hdr_box, s4 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(interface.TABLE_LINE)}})
+	btns_box, s2   := layout.box_add(tree, {size = {.X = layout.px(i32(clamp(buttons_width, 0, content.width))), .Y = layout.px(BUTTON_HEIGHT)}})
+	table_w        := i32(min(content.width, 480))
+	_, s3        := layout.box_open(tree, {size = {.X = layout.px(table_w), .Y = layout.fill()}, child_axis = .Y})
+	hdr_box, s4  := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(interface.TABLE_LINE)}})
 	rows_box, s5 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.fill()}})
 	s6 := layout.box_close(tree)
 	if s1 != .Done || s2 != .Done || s3 != .Done || s4 != .Done || s5 != .Done || s6 != .Done || layout.solve(tree) != .Done {
@@ -222,16 +226,16 @@ stopwatch_section_layout :: proc "contextless" (tree: ^layout.Box_Tree, content:
 	shift :: proc "contextless" (a: interface.Area, ox, oy: int) -> interface.Area {
 		return {a.x + ox, a.y + oy, a.width, a.height}
 	}
-	places.digits = shift(area_of(tree, digits_box), content.x, content.y)
-	places.buttons = shift(area_of(tree, btns_box), content.x, content.y)
+	places.digits       = shift(area_of(tree, digits_box), content.x, content.y)
+	places.buttons      = shift(area_of(tree, btns_box), content.x, content.y)
 	places.table_header = shift(area_of(tree, hdr_box), content.x, content.y)
-	places.table_rows = shift(area_of(tree, rows_box), content.x, content.y)
-	cols := [3]layout.Table_Column{
+	places.table_rows   = shift(area_of(tree, rows_box), content.x, content.y)
+	cols := [3]layout.Table_Column {
 		{width = 8 * graphics.CELL_WIDTH},
 		{weight = 1, least = 8 * graphics.CELL_WIDTH},
 		{weight = 1, least = 8 * graphics.CELL_WIDTH},
 	}
-	hdr_rect := layout.Rect{i32(places.table_header.x), i32(places.table_header.y), i32(places.table_header.width), i32(places.table_header.height)}
+	hdr_rect := layout.Rect {i32(places.table_header.x), i32(places.table_header.y), i32(places.table_header.width), i32(places.table_header.height)}
 	if layout.table_columns(cols[:], places.columns[:], hdr_rect, 0) != .Done {
 		return {}, false
 	}
@@ -244,18 +248,18 @@ timer_section_layout :: proc "contextless" (tree: ^layout.Box_Tree, content: int
 	if tree == nil || content.width <= 0 || content.height <= 0 || content.width > layout.LENGTH_LIMIT || content.height > layout.LENGTH_LIMIT {
 		return {}, false
 	}
-	if layout.tree_begin(tree, i32(content.width), i32(content.height), {child_axis = .Y, cross_align = .Center, gap = tokens.gap}) != .Done {
+	if layout.tree_begin(tree, i32(content.width), i32(content.height), { child_axis = .Y, cross_align = .Center, gap = tokens.gap }) != .Done {
 		return {}, false
 	}
 	digits_box, s1 := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(i32(max(digits_height, 1)))}})
-	bar_box, s2 := layout.box_add(tree, {size = {.X = layout.px(i32(min(content.width, 560))), .Y = layout.px(8)}})
+	bar_box, s2    := layout.box_add(tree, {size = {.X = layout.px(i32(min(content.width, 560))), .Y = layout.px(8)}})
 	ended_box: layout.Box_Index
 	s3 := layout.Box_Status.Done
 	if ended {
 		ended_box, s3 = layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(interface.LINE)}})
 	}
 	actions_box, s4 := layout.box_add(tree, {size = {.X = layout.px(i32(clamp(actions_width, 0, content.width))), .Y = layout.px(BUTTON_HEIGHT)}})
-	steps_box, s5 := layout.box_add(tree, {size = {.X = layout.px(i32(clamp(steps_width, 0, content.width))), .Y = layout.px(BUTTON_HEIGHT)}})
+	steps_box, s5   := layout.box_add(tree, {size = {.X = layout.px(i32(clamp(steps_width, 0, content.width))), .Y = layout.px(BUTTON_HEIGHT)}})
 	presets_box, s6 := layout.box_add(tree, {size = {.X = layout.px(i32(clamp(steps_width, 0, content.width))), .Y = layout.px(BUTTON_HEIGHT)}})
 	if s1 != .Done || s2 != .Done || s3 != .Done || s4 != .Done || s5 != .Done || s6 != .Done || layout.solve(tree) != .Done {
 		return {}, false
@@ -264,12 +268,12 @@ timer_section_layout :: proc "contextless" (tree: ^layout.Box_Tree, content: int
 		return {a.x + ox, a.y + oy, a.width, a.height}
 	}
 	places.digits = shift(area_of(tree, digits_box), content.x, content.y)
-	places.bar = shift(area_of(tree, bar_box), content.x, content.y)
+	places.bar    = shift(area_of(tree, bar_box), content.x, content.y)
 	if ended {
 		places.ended = shift(area_of(tree, ended_box), content.x, content.y)
 	}
 	places.actions = shift(area_of(tree, actions_box), content.x, content.y)
-	places.steps = shift(area_of(tree, steps_box), content.x, content.y)
+	places.steps   = shift(area_of(tree, steps_box), content.x, content.y)
 	places.presets = shift(area_of(tree, presets_box), content.x, content.y)
 	return places, true
 }
@@ -282,9 +286,9 @@ Section :: enum u8 {
 
 @(rodata)
 SECTION_NAMES := [Section]string {
-	.Clock     = "Clock",
+	.Clock = "Clock",
 	.Stopwatch = "Stopwatch",
-	.Timer     = "Timer",
+	.Timer = "Timer",
 }
 
 // The memory of the interface package for the window (docs/INTERFACE.md).
@@ -333,7 +337,7 @@ notifier_open :: proc "contextless" () -> (cause: string) {
 	if mapped != .Succeeded {
 		return "the boot image does not map"
 	}
-	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	image        := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	notifier.file = system.image_find(image, "compositor")
 	if notifier.file == nil {
 		return "the boot image has no module compositor"
@@ -366,7 +370,7 @@ notification_job :: proc "contextless" (parameter: rawptr) {
 	if !notifier.tried {
 		notifier.tried = true
 		if cause := notifier_open(); cause != "" {
-			system.log_fact(.Warning, Notification_Not_Connected{cause = value_kinds.text_field(cause, 80)})
+			system.log_fact(.Warning, Notification_Not_Connected {cause = value_kinds.text_field(cause, 80)})
 		}
 	}
 	if !notifier.connected {
@@ -374,14 +378,14 @@ notification_job :: proc "contextless" (parameter: rawptr) {
 	}
 	room: clock_model.Text_Room
 	title := "The timer ended"
-	body := clock_model.remaining_text(&room, notification_duration)
+	body  := clock_model.remaining_text(&room, notification_duration)
 	arguments: [2]isolated.Argument
-	arguments[0].text = transmute([]u8)title
-	arguments[1].text = transmute([]u8)body
+	arguments[0].text = transmute([]u8) title
+	arguments[1].text = transmute([]u8) body
 	error: errors.Error_Record
 	result, outcome := system.call_isolated(&notifier.connection, notifier.file, notifier.export, arguments[:], &error)
 	if outcome == .Succeeded {
-		system.log_fact(.Info, Notification_Posted{identifier = u64(result)})
+		system.log_fact(.Info, Notification_Posted {identifier = u64(result)})
 	} else {
 		system.log_fact(.Warning, Notification_Refused(errors.error_record_fact_fields(error)))
 	}
@@ -392,7 +396,7 @@ notification_job :: proc "contextless" (parameter: rawptr) {
 // its size wide, so the digits never move when one changes.
 digits_font :: proc "contextless" (width, height, cells: int) -> interface.Font {
 	size := clamp(min(2 * width / max(cells, 1), height), DIGITS_SIZE_LEAST, DIGITS_SIZE_LIMIT)
-	return interface.Font{size = u16(size * interface.TEXT_SIZE_UNITS)}
+	return interface.Font {size = u16(size * interface.TEXT_SIZE_UNITS)}
 }
 
 // text_centered draws a text in the middle of an area, across, at its top.
@@ -406,17 +410,19 @@ text_centered :: proc "contextless" (frame: ^interface.Frame, area: interface.Ar
 // principal activated, or -1.
 buttons_row :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, labels: []string, width: int) -> int {
 	activated := -1
-	x := area.x
+	x         := area.x
+
 	for label, index in labels {
 		if label == "" {
 			continue
 		}
-		box := interface.Area{x, area.y, width, BUTTON_HEIGHT}
+		box := interface.Area {x, area.y, width, BUTTON_HEIGHT}
 		if interface.button(frame, box, interface.identity(label), label).activated {
 			activated = index
 		}
 		x += width + GAP
 	}
+
 	return activated
 }
 
@@ -424,9 +430,11 @@ buttons_row :: proc "contextless" (frame: ^interface.Frame, area: interface.Area
 // empty, with their gaps.
 buttons_row_width :: proc "contextless" (labels: []string, width: int) -> int {
 	shown := 0
+
 	for label in labels {
-		shown += label != "" ? 1 : 0
+		shown += label != "" ?1: 0
 	}
+
 	return max(shown * width + (shown - 1) * GAP, 0)
 }
 
@@ -452,7 +460,7 @@ calendar_move :: proc "contextless" (today: calendar.Civil, step: int) {
 }
 
 @(rodata)
-WEEKDAY_HEADS := [7]string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
+WEEKDAY_HEADS := [7]string {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
 
 // calendar_draw draws the month: its title with its buttons, the heads of
 // the days, and a cell for each day; today is in the chosen blue.
@@ -469,8 +477,8 @@ calendar_draw :: #force_no_inline proc "contextless" (frame: ^interface.Frame, p
 	title: clock_model.Text_Room
 	interface.draw_text(frame.table, places.cal_header.x, places.cal_header.y + (BUTTON_HEIGHT - interface.LINE) / 2, clock_model.month_title_text(&title, year, month), clock_tokens.text, interface.FONT_INTERFACE_BOLD)
 	// The button today shows only away from the month of today.
-	labels := [3]string{"Previous", calendar_year == 0 ? "" : "Today", "Next"}
-	button_width := places.cal_header.width < 420 ? 64 : 88
+	labels       := [3]string {"Previous", calendar_year == 0 ?"": "Today", "Next"}
+	button_width := places.cal_header.width < 420 ?64: 88
 	switch buttons_row(frame, places.cal_buttons, labels[:], button_width) {
 	case 0:
 		calendar_move(today, -1)
@@ -479,19 +487,22 @@ calendar_draw :: #force_no_inline proc "contextless" (frame: ^interface.Frame, p
 	case 2:
 		calendar_move(today, 1)
 	}
-	cell_width := clamp(places.cal_grid.width / clock_model.WEEK_DAYS, 24, 128)
-	rows_shown := max(grid.row_count, 1)
-	cell_height := clamp(places.cal_grid.height / rows_shown, interface.TABLE_LINE, 112)
+	cell_width   := clamp(places.cal_grid.width / clock_model.WEEK_DAYS, 24, 128)
+	rows_shown   := max(grid.row_count, 1)
+	cell_height  := clamp(places.cal_grid.height / rows_shown, interface.TABLE_LINE, 112)
 	grid_total_w := cell_width * clock_model.WEEK_DAYS
 	grid_total_h := cell_height * rows_shown
-	left := places.cal_grid.x + max(0, (places.cal_grid.width - grid_total_w) / 2)
+	left         := places.cal_grid.x + max(0, (places.cal_grid.width - grid_total_w) / 2)
 	top := places.cal_grid.y + max(0, (places.cal_grid.height - grid_total_h) / 2)
+
 	for head, column in WEEKDAY_HEADS {
 		interface.cell_text(frame, {left + column * cell_width + 6, places.cal_weekdays.y, max(cell_width - 8, 0), interface.TABLE_LINE}, head, clock_tokens.text_dim)
 	}
+
 	is_today_month := year == today.year && month == today.month
-	for row_index in 0 ..< grid.row_count {
-		for column in 0 ..< clock_model.WEEK_DAYS {
+
+	for row_index in 0..<grid.row_count {
+		for column in 0..<clock_model.WEEK_DAYS {
 			day := clock_model.month_grid_day(grid, row_index, column) or {
 				continue
 			}
@@ -500,10 +511,10 @@ calendar_draw :: #force_no_inline proc "contextless" (frame: ^interface.Frame, p
 				continue
 			}
 			today_cell := is_today_month && day == today.day
-			interface.draw_rectangle(frame.table, x, y, max(cell_width - 2, 1), max(cell_height - 2, 1), today_cell ? clock_tokens.surface_chosen : clock_tokens.surface_track)
+			interface.draw_rectangle(frame.table, x, y, max(cell_width - 2, 1), max(cell_height - 2, 1), today_cell ?clock_tokens.surface_chosen: clock_tokens.surface_track)
 			number: clock_model.Text_Room
 			clock_model.text_put_digits(&number, u64(day), 1)
-			interface.draw_text(frame.table, x + 6, y + 4, clock_model.text_of(&number), today_cell ? clock_tokens.text_on_chosen : clock_tokens.text)
+			interface.draw_text(frame.table, x + 6, y + 4, clock_model.text_of(&number), today_cell ?clock_tokens.text_on_chosen: clock_tokens.text)
 		}
 	}
 }
@@ -514,10 +525,10 @@ clock_section :: proc "contextless" (frame: ^interface.Frame, area: interface.Ar
 		interface.cell_text(frame, {area.x, area.y, area.width, interface.LINE}, "The system has no date: the date page is absent or holds no date.", clock_tokens.text_dim)
 		return
 	}
-	today := clock_model.local_civil(milliseconds, zone)
-	font := digits_font(area.width, area.height / 4, 8)
-	labels := [3]string{"Previous", calendar_year == 0 ? "" : "Today", "Next"}
-	button_width := area.width < 420 ? 64 : 88
+	today        := clock_model.local_civil(milliseconds, zone)
+	font         := digits_font(area.width, area.height / 4, 8)
+	labels       := [3]string {"Previous", calendar_year == 0 ?"": "Today", "Next"}
+	button_width := area.width < 420 ?64: 88
 	places := clock_section_layout(&clock_layout_tree, area, interface.line_height(font), buttons_row_width(labels[:], button_width), clock_tokens) or {
 		return
 	}
@@ -534,9 +545,9 @@ stopwatch_section :: proc "contextless" (frame: ^interface.Frame, area: interfac
 	labels: [3]string
 	switch watch.state {
 	case .Running:
-		labels = {"Stop", watch.lap_count < clock_model.LAP_CAPACITY ? "Lap" : "", ""}
+		labels = {"Stop", watch.lap_count < clock_model.LAP_CAPACITY ?"Lap": "", ""}
 	case .Stopped:
-		labels = {"Start", "", watch.elapsed_of_runs > 0 || watch.lap_count > 0 ? "Reset" : ""}
+		labels = {"Start", "", watch.elapsed_of_runs > 0 || watch.lap_count > 0 ?"Reset": ""}
 	}
 	BUTTON_WIDTH :: 104
 	places := stopwatch_section_layout(&clock_layout_tree, area, interface.line_height(font), buttons_row_width(labels[:], BUTTON_WIDTH), clock_tokens) or {
@@ -555,22 +566,23 @@ stopwatch_section :: proc "contextless" (frame: ^interface.Frame, area: interfac
 	if watch.lap_count == 0 {
 		return
 	}
-	header_cells := [3]interface.Area{
+	header_cells := [3]interface.Area {
 		{int(places.columns[0].x), places.table_header.y, int(places.columns[0].width), interface.TABLE_LINE},
 		{int(places.columns[1].x), places.table_header.y, int(places.columns[1].width), interface.TABLE_LINE},
 		{int(places.columns[2].x), places.table_header.y, int(places.columns[2].width), interface.TABLE_LINE},
 	}
 	interface.table_header(frame, header_cells[:], {"Lap", "Lap time", "Total"}, {.Left, .Right, .Right})
-	y := places.table_rows.y
+	y    := places.table_rows.y
 	band := 0
+
 	for index := watch.lap_count - 1; index >= 0 && y + interface.TABLE_LINE <= places.table_rows.y + places.table_rows.height; index -= 1 {
 		own, total, ok := clock_model.stopwatch_lap_times(&watch, index)
 		if !ok {
 			continue
 		}
-		line := interface.Area{places.table_rows.x, y, places.table_rows.width, interface.TABLE_LINE}
+		line := interface.Area {places.table_rows.x, y, places.table_rows.width, interface.TABLE_LINE}
 		interface.table_band(frame, line, band)
-		cells := [3]interface.Area{
+		cells := [3]interface.Area {
 			{int(places.columns[0].x), y, int(places.columns[0].width), interface.TABLE_LINE},
 			{int(places.columns[1].x), y, int(places.columns[1].width), interface.TABLE_LINE},
 			{int(places.columns[2].x), y, int(places.columns[2].width), interface.TABLE_LINE},
@@ -580,7 +592,7 @@ stopwatch_section :: proc "contextless" (frame: ^interface.Frame, area: interfac
 		interface.cell_text(frame, cells[0], clock_model.text_of(&number), clock_tokens.text_dim)
 		interface.cell_text(frame, cells[1], clock_model.elapsed_text(&own_text, own), clock_tokens.text, .Right)
 		interface.cell_text(frame, cells[2], clock_model.elapsed_text(&total_text, total), clock_tokens.text, .Right)
-		y += interface.TABLE_LINE
+		y    += interface.TABLE_LINE
 		band += 1
 	}
 }
@@ -591,21 +603,21 @@ stopwatch_toggle_told :: proc "contextless" (now: u64) {
 	clock_model.stopwatch_toggle(&watch, now)
 	switch watch.state {
 	case .Running:
-		system.log_fact(.Info, Stopwatch_Started{})
+		system.log_fact(.Info, Stopwatch_Started {})
 	case .Stopped:
-		system.log_fact(.Info, Stopwatch_Stopped{elapsed_milliseconds = watch.elapsed_of_runs})
+		system.log_fact(.Info, Stopwatch_Stopped {elapsed_milliseconds = watch.elapsed_of_runs})
 	}
 }
 
 @(rodata)
-DURATION_STEPS := [4]i64{-60_000, -10_000, 10_000, 60_000}
+DURATION_STEPS := [4]i64 {-60_000, -10_000, 10_000, 60_000}
 @(rodata)
-DURATION_PRESETS := [4]u64{60_000, 300_000, 600_000, 1_500_000}
+DURATION_PRESETS := [4]u64 {60_000, 300_000, 600_000, 1_500_000}
 
 // timer_section draws the time left, the bar of the part left, the buttons,
 // and, for a ready timer, the steps and the presets of the duration.
 timer_section :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, now: u64) {
-	font := digits_font(area.width, area.height / 4, 8)
+	font  := digits_font(area.width, area.height / 4, 8)
 	ended := timer.state == .Ended
 	labels: [2]string
 	switch timer.state {
@@ -620,12 +632,12 @@ timer_section :: proc "contextless" (frame: ^interface.Frame, area: interface.Ar
 	}
 	BUTTON_WIDTH :: 104
 	STEP_WIDTH :: 80
-	step_labels := [4]string{"-1 min", "-10 s", "+10 s", "+1 min"}
+	step_labels := [4]string {"-1 min", "-10 s", "+10 s", "+1 min"}
 	places := timer_section_layout(&clock_layout_tree, area, interface.line_height(font), buttons_row_width(labels[:], BUTTON_WIDTH), buttons_row_width(step_labels[:], STEP_WIDTH), ended, clock_tokens) or {
 		return
 	}
 	room: clock_model.Text_Room
-	text_centered(frame, places.digits, clock_model.remaining_text(&room, clock_model.timer_remaining(&timer, now)), ended ? clock_tokens.warning : clock_tokens.text_strong, font)
+	text_centered(frame, places.digits, clock_model.remaining_text(&room, clock_model.timer_remaining(&timer, now)), ended ?clock_tokens.warning: clock_tokens.text_strong, font)
 	// The part of the duration that is left, as a rectangular bar.
 	interface.draw_rectangle(frame.table, places.bar.x, places.bar.y, places.bar.width, places.bar.height, clock_tokens.surface_track)
 	filled := int(u64(places.bar.width) * clock_model.timer_left_in_millionths(&timer, now) / 1_000_000)
@@ -647,7 +659,7 @@ timer_section :: proc "contextless" (frame: ^interface.Frame, area: interface.Ar
 	if chosen := buttons_row(frame, places.steps, step_labels[:], STEP_WIDTH); chosen >= 0 {
 		clock_model.timer_duration_change(&timer, DURATION_STEPS[chosen])
 	}
-	preset_labels := [4]string{"1 min", "5 min", "10 min", "25 min"}
+	preset_labels := [4]string {"1 min", "5 min", "10 min", "25 min"}
 	if chosen := buttons_row(frame, places.presets, preset_labels[:], STEP_WIDTH); chosen >= 0 {
 		clock_model.timer_duration_set(&timer, DURATION_PRESETS[chosen])
 	}
@@ -709,18 +721,19 @@ keys_run :: proc "contextless" (frame: ^interface.Frame, now: u64, today: calend
 draw :: proc "contextless" (window: ^display.Window, now: u64, milliseconds: i64, known: bool, zone: i64) {
 	frame := interface.window_frame_start(&window_memory, window)
 	clock_tokens, _ = layout.tokens_for(graphics.appearance, .Standard)
-	width, height := window.width, window.height
+	width, height  := window.width, window.height
 	interface.background(&frame, {0, 0, width, height})
 	places, layout_ok := clock_window_layout(&clock_layout_tree, width, height, clock_tokens)
 	if layout_ok {
 		for name, chosen in SECTION_NAMES {
-			toggle := chosen == section ? accessibility.Toggle_State.True : accessibility.Toggle_State.False
+			toggle := chosen == section ?accessibility.Toggle_State.True: accessibility.Toggle_State.False
 			if interface.button(&frame, places.tabs[chosen], interface.identity(name), name, chosen == section, toggle).activated {
 				section = chosen
 			}
 		}
+
 		interface.draw_rectangle(frame.table, places.divider.x, places.divider.y, places.divider.width, places.divider.height, clock_tokens.surface_track)
-		today := known ? clock_model.local_civil(milliseconds, zone) : calendar.Civil{}
+		today := known ?clock_model.local_civil(milliseconds, zone): calendar.Civil {}
 		switch section {
 		case .Clock:
 			clock_section(&frame, places.content, milliseconds, known, zone)
@@ -739,7 +752,7 @@ draw :: proc "contextless" (window: ^display.Window, now: u64, milliseconds: i64
 // RUNNING_FRAME_MILLISECONDS while a running stopwatch or timer is shown,
 // and the end of a running timer.
 next_wake :: proc "contextless" (now: u64, milliseconds: i64, known: bool) -> u64 {
-	wake := now + (known ? clock_model.milliseconds_to_next_second(milliseconds) : 1000)
+	wake := now + (known ?clock_model.milliseconds_to_next_second(milliseconds): 1000)
 	if section == .Stopwatch && watch.state == .Running {
 		wake = min(wake, now + RUNNING_FRAME_MILLISECONDS)
 	}
@@ -756,61 +769,62 @@ next_wake :: proc "contextless" (now: u64, milliseconds: i64, known: bool) -> u6
 // event and at each wake of next_wake. It never returns; with no window,
 // it stops with Failed.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	process_context = ctx
-	window, ok := display.open(ctx, WIDTH, HEIGHT, "clock")
+	window, ok     := display.open(ctx, WIDTH, HEIGHT, "clock")
 	if !ok {
 		system.stop(.Failed)
 	}
 	// The limits are constants of this process: a refusal is a fault of
 	// this source, which the line says. The ring holds the one record of
 	// the surface: a full ring is a fault of the compositor.
-	if problem, sent := display.resizable_set(&window, {least_width = LEAST_WIDTH, least_height = LEAST_HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT}); problem != .None {
-		system.log_fact(.Info, Window_Stays_Fixed{cause = value_kinds.text_field(display.SIZE_LIMITS_PROBLEM_SENTENCES[problem], 64)})
+	if problem, sent := display.resizable_set(&window, { least_width = LEAST_WIDTH, least_height = LEAST_HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT }); problem != .None {
+		system.log_fact(.Info, Window_Stays_Fixed {cause = value_kinds.text_field(display.SIZE_LIMITS_PROBLEM_SENTENCES[problem], 64)})
 	} else if !sent {
-		system.log_fact(.Info, Window_Stays_Fixed{cause = value_kinds.text_field("the command ring of the window is full", 64)})
+		system.log_fact(.Info, Window_Stays_Fixed {cause = value_kinds.text_field("the command ring of the window is full", 64)})
 	}
 	date_page = date.page_of(ctx)
-	timer = clock_model.timer_make()
+	timer     = clock_model.timer_make()
 	if interface.background_work_start(&work) != .Succeeded {
 		// No worker: the window shows the end of a timer, and no card.
 		notifier.tried = true
-		system.log_fact(.Warning, Notification_Not_Connected{cause = value_kinds.text_field("the worker thread of the window did not start", 80)})
+		system.log_fact(.Warning, Notification_Not_Connected {cause = value_kinds.text_field("the worker thread of the window did not start", 80)})
 	}
-	first := true
+	first        := true
 	no_date_told := false
+
 	for {
 		now := system.time()
 		milliseconds, known := date.milliseconds_now(date_page, now)
 		zone := date.zone_offset_seconds_read(date_page)
 		if !known && !no_date_told {
 			no_date_told = true
-			system.log_fact(.Info, No_Date{})
+			system.log_fact(.Info, No_Date {})
 		}
 		// The frame that sees the end ends the timer, also after a long
 		// sleep: the end is told once.
 		if clock_model.timer_step(&timer, now) {
-			system.log_fact(.Info, Timer_Ended{duration_seconds = timer.duration / 1000})
+			system.log_fact(.Info, Timer_Ended {duration_seconds = timer.duration / 1000})
 			// The duration of this end: a reset and a new duration before
 			// the job is asked do not change the text of its card.
 			notification_due = true
-			ended_duration = timer.duration
+			ended_duration   = timer.duration
 		}
 		// The job of an earlier end is taken first; an end waits for it.
 		interface.background_work_take(&work)
 		if notification_due && work.started && !interface.background_work_busy(&work) {
 			notification_duration = ended_duration
-			notification_due = !interface.background_work_ask(&work, notification_job, nil)
+			notification_due      = !interface.background_work_ask(&work, notification_job, nil)
 		}
 		draw(&window, now, milliseconds, known, zone)
 		if first {
 			first = false
-			system.log_fact(.Info, First_Frame_Drawn{})
+			system.log_fact(.Info, First_Frame_Drawn {})
 		}
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		ready := interface.background_work_wait(&wait, &work)
-		system.wait_end(&wait, ready ? now : next_wake(now, milliseconds, known))
+		system.wait_end(&wait, ready ?now: next_wake(now, milliseconds, known))
 		interface.window_events(&window_memory.drawing, &window)
 	}
 }

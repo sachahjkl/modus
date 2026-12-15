@@ -17,16 +17,16 @@ MESSAGE_CAPACITY :: 96 // The bytes of the sentence that says why a key or a fie
 // The form. It holds a copy of the entry and of the record that the
 // provider gave: the list of the panel can change while the form is open.
 Form :: struct {
-	active:           bool, // The panel has a form: it is in the state Arguments, or it asks or waits after it.
-	entry:            Entry, // The entry of the form.
-	given:            palette_table.Entry, // The record of the provider: the names and the kinds of the parameters.
-	generation:       u32, // The generation of the table that had the entry.
-	field_count:      int, // The fields: the parameters of the entry.
-	current:          int, // The field that has the caret.
-	fields:           [FIELD_CAPACITY]line_editor.Line, // The text of each field, and the caret in it.
-	candidates:       [palette_table.CANDIDATE_CAPACITY]palette_table.Candidate, // One page of what the provider gave for the current field: a checked copy.
-	candidate_count:  int, // The candidates of the page in use.
-	candidate_total:  int, // The candidates of the whole list that the provider matched.
+	active:      bool, // The panel has a form: it is in the state Arguments, or it asks or waits after it.
+	entry:       Entry, // The entry of the form.
+	given:       palette_table.Entry, // The record of the provider: the names and the kinds of the parameters.
+	generation:  u32, // The generation of the table that had the entry.
+	field_count: int, // The fields: the parameters of the entry.
+	current:     int, // The field that has the caret.
+	fields:      [FIELD_CAPACITY]line_editor.Line, // The text of each field, and the caret in it.
+	candidates:  [palette_table.CANDIDATE_CAPACITY]palette_table.Candidate, // One page of what the provider gave for the current field: a checked copy.
+	candidate_count:      int, // The candidates of the page in use.
+	candidate_total:      int, // The candidates of the whole list that the provider matched.
 	candidate_page_first: int, // The place of the page in that list.
 	// The place of the page that the last request asked: an answer that
 	// starts at another place is no answer to it.
@@ -34,18 +34,18 @@ Form :: struct {
 	// The page that the owner asked for comes after a move up past the
 	// first candidate of the page before: its last candidate is chosen.
 	candidate_choose_last: bool,
-	candidate_kind:   palette_table.Candidate_Kind, // What they are.
-	candidates_closed: bool, // The provider says that they are the only values of the parameter, not suggestions.
-	shown:            [palette_table.CANDIDATE_CAPACITY]u8, // The candidates that the text of the field matches, in their order.
-	shown_count:      int, // The shown candidates in use.
+	candidate_kind:        palette_table.Candidate_Kind, // What they are.
+	candidates_closed:     bool, // The provider says that they are the only values of the parameter, not suggestions.
+	shown:       [palette_table.CANDIDATE_CAPACITY]u8, // The candidates that the text of the field matches, in their order.
+	shown_count: int, // The shown candidates in use.
 	candidate_choice: int, // The chosen one, as an index in `shown`; NO_ROW with none.
 	candidate_first:  int, // The first shown candidate that the list area shows. The choice and the scroll bar move it.
 	// The owner asked the provider for the candidates of the current field,
 	// and no answer came yet. Tab then waits: it never goes to the next
 	// field while a candidate that it can take is on its way.
 	candidates_pending: bool,
-	message:          [MESSAGE_CAPACITY]u8, // Why the last key or a field was refused.
-	message_length:   int, // 0: no message.
+	message:        [MESSAGE_CAPACITY]u8, // Why the last key or a field was refused.
+	message_length: int, // 0: no message.
 }
 
 // form_can_open says if the panel has a field for each parameter of an
@@ -58,12 +58,14 @@ form_can_open :: proc "contextless" (given: ^palette_table.Entry) -> bool {
 	if given == nil || given.parameter_count == 0 {
 		return false
 	}
-	for index in 0 ..< min(int(given.parameter_count), FIELD_CAPACITY) {
+
+	for index in 0..<min(int(given.parameter_count), FIELD_CAPACITY) {
 		kind, kind_ok := palette_table.parameter_kind_of(given, index)
 		if !kind_ok || kind != .Integer && kind != .Text && kind != .Enum {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -82,24 +84,26 @@ form_open :: proc "contextless" (panel: ^Panel, entry: ^Entry) {
 	if !form_can_open(given) {
 		return
 	}
-	form := &panel.form
+	form       := &panel.form
 	form.active = true
-	form.entry = entry^
-	form.given = given^
-	form.generation = panel.list.snapshot.generation
+	form.entry  = entry^
+	form.given  = given^
+	form.generation  = panel.list.snapshot.generation
 	form.field_count = min(int(given.parameter_count), FIELD_CAPACITY)
-	form.current = 0
+	form.current     = 0
+
 	for &field in form.fields {
 		line_editor.line_clear(&field)
 	}
+
 	form_candidates_clear(form)
 	form.message_length = 0
-	panel.state = .Arguments
+	panel.state         = .Arguments
 }
 
 // form_close ends the form.
 form_close :: proc "contextless" (panel: ^Panel) {
-	panel.form.active = false
+	panel.form.active         = false
 	panel.form.message_length = 0
 	form_candidates_clear(&panel.form)
 }
@@ -150,8 +154,8 @@ form_field_edit :: proc "contextless" (panel: ^Panel, key: Key, character: rune)
 	if form.current < 0 || form.current >= form.field_count {
 		return false, false
 	}
-	field := &form.fields[form.current]
-	integer := field_is_integer(form, form.current)
+	field    := &form.fields[form.current]
+	integer  := field_is_integer(form, form.current)
 	edit_key := line_editor.Edit_Key.None
 	switch key {
 	case .Other, .Super, .Escape, .Enter, .Up, .Down, .Page_Up, .Page_Down, .Tab, .Shift_Tab, .Control_Enter, .Shift_Enter, .Copy, .Cut, .Paste:
@@ -187,7 +191,7 @@ form_field_edit :: proc "contextless" (panel: ^Panel, key: Key, character: rune)
 		net_count := field.count - (sel_end - sel_start)
 		if integer {
 			digit := character >= '0' && character <= '9'
-			sign := character == '-' && sel_start == 0 && (sel_end == field.count || field.bytes[sel_end] != '-')
+			sign  := character == '-' && sel_start == 0 && (sel_end == field.count || field.bytes[sel_end] != '-')
 			if !digit && !sign {
 				message_set(form, form.current, "an Integer takes digits, and one - at its start")
 				return true, false
@@ -207,7 +211,7 @@ form_field_edit :: proc "contextless" (panel: ^Panel, key: Key, character: rune)
 			}
 		}
 	}
-	had_message := form.message_length != 0
+	had_message        := form.message_length != 0
 	form.message_length = 0
 	if !line_editor.line_key(field, edit_key, character) {
 		return had_message, false
@@ -230,29 +234,32 @@ form_field_paste :: proc "contextless" (panel: ^Panel, text: string) -> (drawn: 
 	field := &form.fields[form.current]
 	sel_start, sel_end, _ := line_editor.line_selection_range(field)
 	net_count := field.count - (sel_end - sel_start)
-	limit := palette_table.ARGUMENT_TEXT_CAPACITY
+	limit     := palette_table.ARGUMENT_TEXT_CAPACITY
 	if field_is_integer(form, form.current) {
 		limit = INTEGER_FIELD_CAPACITY
-		for index in 0 ..< len(text) {
-			ch := text[index]
+
+		for index in 0..<len(text) {
+			ch    := text[index]
 			digit := ch >= '0' && ch <= '9'
-			sign := ch == '-' && index == 0 && sel_start == 0 && (sel_end == field.count || field.bytes[sel_end] != '-')
+			sign  := ch == '-' && index == 0 && sel_start == 0 && (sel_end == field.count || field.bytes[sel_end] != '-')
 			if !digit && !sign {
 				message_set(form, form.current, "an Integer takes digits, and one - at its start")
 				return true, false, false
 			}
 		}
+
 		if net_count + len(text) > INTEGER_FIELD_CAPACITY {
 			message_set(form, form.current, "an Integer has 19 digits at most")
 			return true, false, false
 		}
 	} else {
-		for index in 0 ..< len(text) {
+		for index in 0..<len(text) {
 			if text[index] == '"' {
 				message_set(form, form.current, "a text holds no quote")
 				return true, false, false
 			}
 		}
+
 		if net_count + len(text) > palette_table.ARGUMENT_TEXT_CAPACITY {
 			message_set(form, form.current, "a text of the palette has 1024 bytes at most; the console takes a longer one")
 			return true, false, false
@@ -275,7 +282,7 @@ form_field_move :: proc "contextless" (panel: ^Panel, step: int) -> bool {
 	if form.field_count < 2 {
 		return false
 	}
-	form.current = (form.current + step + form.field_count) % form.field_count
+	form.current        = (form.current + step + form.field_count) % form.field_count
 	form.message_length = 0
 	form_candidates_clear(form)
 	return true
@@ -283,15 +290,15 @@ form_field_move :: proc "contextless" (panel: ^Panel, step: int) -> bool {
 
 @(private)
 form_candidates_clear :: proc "contextless" (form: ^Form) {
-	form.candidates_pending = false
-	form.candidate_count = 0
-	form.candidate_total = 0
-	form.candidate_page_first = 0
+	form.candidates_pending    = false
+	form.candidate_count       = 0
+	form.candidate_total       = 0
+	form.candidate_page_first  = 0
 	form.candidate_choose_last = false
-	form.shown_count = 0
-	form.candidate_choice = NO_ROW
-	form.candidate_first = 0
-	form.candidate_kind = .None
+	form.shown_count       = 0
+	form.candidate_choice  = NO_ROW
+	form.candidate_first   = 0
+	form.candidate_kind    = .None
 	form.candidates_closed = false
 }
 
@@ -299,8 +306,8 @@ form_candidates_clear :: proc "contextless" (form: ^Form) {
 // what the field is. The field chooses; no command has a form of its own
 // (src/md/features/palette.md, "The form of an entry, from its descriptions").
 Field_Control :: enum u8 {
-	Text           = 0, // A free Text: the input types it.
-	Integer        = 1, // An Integer: the input types its digits.
+	Text    = 0, // A free Text: the input types it.
+	Integer = 1, // An Integer: the input types its digits.
 	Candidate_List = 2, // The list of the candidates under the band, with the icon of their kind: suggestions, or more than BUTTON_CAPACITY closed values.
 	Buttons        = 3, // A row of buttons: at most BUTTON_CAPACITY closed values.
 	Number_With_Unit = 4, // An Integer that counts a size or a time: the input types its digits, and the band shows the unit after them.
@@ -339,7 +346,7 @@ field_control :: proc "contextless" (form: ^Form, field: int) -> Field_Control {
 	if !field_is_integer(form, field) {
 		return .Text
 	}
-	return field_unit(form, field).kind != .None ? Field_Control.Number_With_Unit : Field_Control.Integer
+	return field_unit(form, field).kind != .None ?Field_Control.Number_With_Unit: Field_Control.Integer
 }
 
 // candidates_first gives the first shown candidate that the list area
@@ -391,7 +398,7 @@ form_caret_put :: proc "contextless" (panel: ^Panel, field: int, caret: int) -> 
 		form.current = field
 		form_candidates_clear(form)
 	}
-	form.message_length = 0
+	form.message_length      = 0
 	form.fields[field].caret = clamp(caret, 0, form.fields[field].count)
 	line_editor.line_selection_clear(&form.fields[field])
 	return field_changed
@@ -415,11 +422,11 @@ form_candidates_set :: proc "contextless" (form: ^Form, memory: []u8, count: u64
 	copied := palette_table.candidates_copy(memory, count, &form.candidates) or {
 		return
 	}
-	form.candidate_count = copied
-	form.candidate_total = int(total)
+	form.candidate_count      = copied
+	form.candidate_total      = int(total)
 	form.candidate_page_first = int(first)
-	form.candidate_kind = candidate_kind
-	form.candidates_closed = facts & palette_table.CANDIDATES_CLOSED != 0
+	form.candidate_kind       = candidate_kind
+	form.candidates_closed    = facts & palette_table.CANDIDATES_CLOSED != 0
 	form_candidates_filter(form)
 	if choose_last && form.shown_count > 0 {
 		form.candidate_choice = form.shown_count - 1
@@ -472,6 +479,7 @@ form_candidates_filter :: proc "contextless" (form: ^Form) {
 	}
 	form.shown_count = 0
 	typed := field_text(form, form.current)
+
 	for &candidate, index in form.candidates[:clamp(form.candidate_count, 0, palette_table.CANDIDATE_CAPACITY)] {
 		name := string(candidate.name[:min(int(candidate.length), palette_table.CANDIDATE_NAME_CAPACITY)])
 		if _, _, matched := line_editor.fuzzy_match(typed, name); matched {
@@ -479,12 +487,15 @@ form_candidates_filter :: proc "contextless" (form: ^Form) {
 			form.shown_count += 1
 		}
 	}
-	form.candidate_choice = form.shown_count > 0 ? 0 : NO_ROW
+
+	form.candidate_choice = form.shown_count > 0 ?0: NO_ROW
+
 	for shown, place in form.shown[:form.shown_count] {
 		if int(shown) == chosen_before {
 			form.candidate_choice = place
 		}
 	}
+
 	candidates_follow_choice(form)
 }
 
@@ -537,13 +548,14 @@ form_candidate_take :: proc "contextless" (form: ^Form) -> bool {
 // does not fit in 64 bits with a sign.
 integer_of :: proc "contextless" (text: string) -> (value: i64, ok: bool) {
 	negative := len(text) > 0 && text[0] == '-'
-	digits := negative ? text[1:] : text
+	digits   := negative ?text[1:]: text
 	if len(digits) == 0 {
 		return 0, false
 	}
-	limit := negative ? u64(1) << 63 : u64(max(i64))
+	limit := negative ?u64(1) << 63: u64(max(i64))
 	total: u64
-	for index in 0 ..< len(digits) {
+
+	for index in 0..<len(digits) {
 		if digits[index] < '0' || digits[index] > '9' {
 			return 0, false
 		}
@@ -553,6 +565,7 @@ integer_of :: proc "contextless" (text: string) -> (value: i64, ok: bool) {
 		}
 		total = total * 10 + digit
 	}
+
 	if negative {
 		return i64(-total), true
 	}
@@ -564,8 +577,9 @@ integer_of :: proc "contextless" (text: string) -> (value: i64, ok: bool) {
 // why: "grant: empty".
 form_check :: proc "contextless" (panel: ^Panel) -> bool {
 	form := &panel.form
-	for field in 0 ..< form.field_count {
-		text := field_text(form, field)
+
+	for field in 0..<form.field_count {
+		text     := field_text(form, field)
 		sentence := ""
 		if len(text) == 0 {
 			sentence = "empty"
@@ -583,6 +597,7 @@ form_check :: proc "contextless" (panel: ^Panel) -> bool {
 			return false
 		}
 	}
+
 	form.message_length = 0
 	return true
 }
@@ -633,6 +648,6 @@ form_submit :: proc "contextless" (panel: ^Panel, all: bool) -> (ready: bool, mo
 		return false, form_field_move(panel, 1)
 	}
 	before := form.current
-	ready = form_check(panel)
+	ready   = form_check(panel)
 	return ready, form.current != before
 }

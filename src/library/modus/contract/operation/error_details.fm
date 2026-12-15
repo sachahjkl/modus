@@ -60,7 +60,7 @@ argument_value_problem :: proc "contextless" (operation: Operation, index: int, 
 		return .None, 0
 	}
 	parameter := OPERATIONS[operation].parameters[index]
-	value := values[index]
+	value     := values[index]
 	switch parameter.form {
 	case .None, .Value, .Handle, .Handle_Or_Zero, .Address:
 		// The form refuses nothing in the value alone.
@@ -113,7 +113,7 @@ argument_is_read :: proc "contextless" (operation: Operation, index: int, values
 	case .Memory_Commit:
 		// A decommit gives pages back to the budget of the object: it reads
 		// no budget handle.
-		return index != 1 || transmute(Commit_Flags)values[4] & {.Decommit} == {}
+		return index != 1 || transmute(Commit_Flags) values[4] & {.Decommit} == {}
 	case .Thread_Control:
 		// The command decides what the thread argument names; with no
 		// command, the operation returns before it.
@@ -138,7 +138,7 @@ count_limit_holds :: proc "contextless" (operation: Operation, index: int, value
 	case .Memory_Create:
 		// A contiguous object has no frame list: its pages have no limit of
 		// the form, only what its budget pays.
-		flags := transmute(Memory_Flags)values[2]
+		flags := transmute(Memory_Flags) values[2]
 		return index != 1 || flags & {.Contiguous} == {}
 	}
 	return true

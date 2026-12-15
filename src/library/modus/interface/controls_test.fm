@@ -10,7 +10,8 @@
 @(private = "file")
 expect_all_records_valid :: proc(t: ^testing.T, table: ^Draw_Table) {
 	testing.expect(t, !table.full && !table.refused, "draw table must not overflow or refuse records")
-	for i in 0 ..< table.record_count {
+
+	for i in 0..<table.record_count {
 		_, prob := draw_record.read(table.records[i])
 		testing.expect_value(t, prob, draw_record.Problem.None)
 	}
@@ -20,7 +21,7 @@ expect_all_records_valid :: proc(t: ^testing.T, table: ^Draw_Table) {
 toggle_switch_draws_states_and_focus_outline :: proc(t: ^testing.T) {
 	records: [128]Draw_Record
 	text_buf: [4096]u8
-	table := Draw_Table{records = records[:], text = text_buf[:]}
+	table := Draw_Table {records = records[:], text = text_buf[:]}
 
 	// Off, unfocused.
 	draw_toggle_switch(&table, 10, 10, 38, 20, false, false, false)
@@ -53,7 +54,7 @@ segmented_control_hit_index_matches_bounds_and_fits_labels :: proc(t: ^testing.T
 	testing.expect_value(t, segmented_hit_index(x, y, w, h, 0, x + 5, y + 5), -1)
 	testing.expect_value(t, segmented_hit_index(x, y, 0, h, count, x, y + 5), -1)
 
-	for px in x ..< x + w {
+	for px in x..<x + w {
 		idx := segmented_hit_index(x, y, w, h, count, px, y + h / 2)
 		testing.expect(t, idx >= 0 && idx < count)
 		seg_x0 := x + (idx * w) / count
@@ -63,8 +64,8 @@ segmented_control_hit_index_matches_bounds_and_fits_labels :: proc(t: ^testing.T
 
 	records: [128]Draw_Record
 	text_buf: [8192]u8
-	table := Draw_Table{records = records[:], text = text_buf[:]}
-	labels := [3]string{"Dark", "Light", "Auto"}
+	table  := Draw_Table {records = records[:], text = text_buf[:]}
+	labels := [3]string {"Dark", "Light", "Auto"}
 
 	// Wide control fits all labels.
 	ok_wide := draw_segmented_control(&table, 10, 10, 240, 28, labels[:], 1, 2)
@@ -98,7 +99,8 @@ slider_value_mapping_clamps_and_draws_valid_records :: proc(t: ^testing.T) {
 
 	// Monotonicity across every pixel of the slider.
 	prev := slider_value_at_x(10, 120, 0, 100, 10)
-	for px in 10 ..= 130 {
+
+	for px in 10..=130 {
 		cur := slider_value_at_x(10, 120, 0, 100, px)
 		testing.expect(t, cur >= prev && cur >= 0 && cur <= 100, "slider_value_at_x must be monotonic and clamped")
 		prev = cur
@@ -107,7 +109,7 @@ slider_value_mapping_clamps_and_draws_valid_records :: proc(t: ^testing.T) {
 	// Drawing with in-range, out-of-range, and hovered states emits valid records.
 	records: [128]Draw_Record
 	text_buf: [4096]u8
-	table := Draw_Table{records = records[:], text = text_buf[:]}
+	table := Draw_Table {records = records[:], text = text_buf[:]}
 	draw_slider(&table, 10, 10, 160, 22, 50, 0, 100, false)
 	draw_slider(&table, 10, 40, 160, 22, -999, 0, 100, true)
 	draw_slider(&table, 10, 70, 160, 22, 999, 0, 100, false)
@@ -120,14 +122,15 @@ slider_value_mapping_clamps_and_draws_valid_records :: proc(t: ^testing.T) {
 section_card_draws_icon_title_and_subtitle :: proc(t: ^testing.T) {
 	records: [128]Draw_Record
 	text_buf: [16384]u8
-	table := Draw_Table{records = records[:], text = text_buf[:]}
+	table := Draw_Table {records = records[:], text = text_buf[:]}
 
 	draw_section_card(&table, 12, 12, 320, 160, lucide.SETTINGS, "Appearance", "Theme and text scale")
 	expect_all_records_valid(t, &table)
 
 	found_path := false
 	text_count := 0
-	for i in 0 ..< table.record_count {
+
+	for i in 0..<table.record_count {
 		prim, _ := draw_record.read(table.records[i])
 		if _, ok := prim.(draw_record.Draw_Path); ok {
 			found_path = true
@@ -136,6 +139,7 @@ section_card_draws_icon_title_and_subtitle :: proc(t: ^testing.T) {
 			text_count += 1
 		}
 	}
+
 	testing.expect(t, found_path, "section card with icon must emit a Lucide Draw_Path")
 	testing.expect_value(t, text_count, 2)
 
@@ -145,7 +149,8 @@ section_card_draws_icon_title_and_subtitle :: proc(t: ^testing.T) {
 	expect_all_records_valid(t, &table)
 	found_path = false
 	text_count = 0
-	for i in 0 ..< table.record_count {
+
+	for i in 0..<table.record_count {
 		prim, _ := draw_record.read(table.records[i])
 		if _, ok := prim.(draw_record.Draw_Path); ok {
 			found_path = true
@@ -154,6 +159,7 @@ section_card_draws_icon_title_and_subtitle :: proc(t: ^testing.T) {
 			text_count += 1
 		}
 	}
+
 	testing.expect(t, !found_path)
 	testing.expect_value(t, text_count, 1)
 }

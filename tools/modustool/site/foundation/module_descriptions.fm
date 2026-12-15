@@ -25,42 +25,42 @@ Menu_Presence :: enum u8 {
 
 module_category_name :: proc(c: mod.Module_Category) -> string {
 	switch c {
-	case .None:           return "None"
-	case .Application:    return "Application"
-	case .System_Tool:    return "System_Tool"
+	case .None: return "None"
+	case .Application: return "Application"
+	case .System_Tool: return "System_Tool"
 	case .Developer_Tool: return "Developer_Tool"
-	case .Service:        return "Service"
-	case .Library:        return "Library"
-	case .Demonstration:  return "Demonstration"
-	case .Test:           return "Test"
+	case .Service: return "Service"
+	case .Library: return "Library"
+	case .Demonstration: return "Demonstration"
+	case .Test: return "Test"
 	}
 	return "Unknown"
 }
 
 module_group_name :: proc(g: Module_Group) -> string {
 	switch g {
-	case .System:         return "System"
-	case .Applications:   return "Applications"
-	case .Libraries:      return "Libraries"
+	case .System: return "System"
+	case .Applications: return "Applications"
+	case .Libraries: return "Libraries"
 	case .Demonstrations: return "Demonstrations"
-	case .Tests:          return "Tests"
+	case .Tests: return "Tests"
 	}
 	return "Unknown"
 }
 
 @(private = "file")
 module_group_allowed_categories :: proc(group: Module_Group) -> (choices: []mod.Module_Category, text: string) {
-	system_choices := [3]mod.Module_Category{.Service, .System_Tool, .Developer_Tool}
-	app_choices := [1]mod.Module_Category{.Application}
-	lib_choices := [1]mod.Module_Category{.Library}
-	demo_choices := [1]mod.Module_Category{.Demonstration}
-	test_choices := [1]mod.Module_Category{.Test}
+	system_choices := [3]mod.Module_Category {.Service, .System_Tool, .Developer_Tool}
+	app_choices    := [1]mod.Module_Category {.Application}
+	lib_choices    := [1]mod.Module_Category {.Library}
+	demo_choices   := [1]mod.Module_Category {.Demonstration}
+	test_choices   := [1]mod.Module_Category {.Test}
 	switch group {
-	case .System:         return rt.clone_slice(system_choices[:]), "[Service, System_Tool, Developer_Tool]"
-	case .Applications:   return rt.clone_slice(app_choices[:]), "[Application]"
-	case .Libraries:      return rt.clone_slice(lib_choices[:]), "[Library]"
+	case .System: return rt.clone_slice(system_choices[:]), "[Service, System_Tool, Developer_Tool]"
+	case .Applications: return rt.clone_slice(app_choices[:]), "[Application]"
+	case .Libraries: return rt.clone_slice(lib_choices[:]), "[Library]"
 	case .Demonstrations: return rt.clone_slice(demo_choices[:]), "[Demonstration]"
-	case .Tests:          return rt.clone_slice(test_choices[:]), "[Test]"
+	case .Tests: return rt.clone_slice(test_choices[:]), "[Test]"
 	}
 	return nil, "[]"
 }
@@ -94,11 +94,13 @@ module_category_of_row :: proc(row: Module_Description) -> (category: mod.Module
 		}
 		return choices[0], ""
 	}
+
 	for choice in choices {
 		if choice == row.category {
 			return row.category, ""
 		}
 	}
+
 	return .None, join("the module ", row.name, " of the group ", module_group_name(group), " states the category ", module_category_name(row.category), ": a module of that group is one of ", choices_text)
 }
 
@@ -124,36 +126,42 @@ DOOMGENERIC :: Outside_Source {
 // outside_sources lists each outside source that a module description names, once.
 outside_sources :: proc() -> []Outside_Source {
 	sources := rt.arr_make(Outside_Source)
+
 	for build in module_descriptions() {
 		if build.outside_source.folder == "" {
 			continue
 		}
 		known := false
+
 		for earlier in rt.arr_slice(&sources) {
 			if earlier.folder == build.outside_source.folder {
 				known = true
 			}
 		}
+
 		if !known {
 			rt.arr_push(&sources, build.outside_source)
 		}
 	}
+
 	return rt.arr_slice(&sources)
 }
 
-KERNEL_EDGE_COUNTERS_MODULE  :: "kernel_edge_counters"
+KERNEL_EDGE_COUNTERS_MODULE :: "kernel_edge_counters"
 KERNEL_EDGE_COUNTERS_SETTING :: "KERNEL_EDGE_COUNTERS"
-KERNEL_EDGE_COUNTERS_DEFINE  :: KERNEL_EDGE_COUNTERS_SETTING + "=true"
+KERNEL_EDGE_COUNTERS_DEFINE :: KERNEL_EDGE_COUNTERS_SETTING + "=true"
 
 module_counts_kernel_edges :: proc(build: Module_Description) -> bool {
 	if build.form != .Kernel {
 		return false
 	}
+
 	for define in build.defines {
 		if define == KERNEL_EDGE_COUNTERS_DEFINE {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -192,26 +200,26 @@ module_import_path :: proc(name: string) -> string {
 	return join(module_import_folder, "/", name, ".module")
 }
 
-module_build_folder: string = MODULE_BUILD_FOLDER
+module_build_folder: string  = MODULE_BUILD_FOLDER
 module_import_folder: string = ""
 
-MODULE_BUILD_FOLDER   :: BUILD_FOLDER + "/modules"
+MODULE_BUILD_FOLDER :: BUILD_FOLDER + "/modules"
 SYSTEM_LIBRARY_FOLDER :: SOURCE_FOLDER_PUBLIC + "/system"
 
 BOOT_IMAGE_OPERATION_SEQUENCES :: BUILD_FOLDER + "/boot_operation_sequences.image"
-BOOT_IMAGE_SHORTAGE            :: BUILD_FOLDER + "/boot_shortage.image"
-BOOT_IMAGE_MISSING_CONSOLE     :: BUILD_FOLDER + "/boot_missing_console.image"
-BOOT_IMAGE_PLAN_AND_AUDIT      :: BUILD_FOLDER + "/boot_plan_and_audit.image"
+BOOT_IMAGE_SHORTAGE :: BUILD_FOLDER + "/boot_shortage.image"
+BOOT_IMAGE_MISSING_CONSOLE :: BUILD_FOLDER + "/boot_missing_console.image"
+BOOT_IMAGE_PLAN_AND_AUDIT :: BUILD_FOLDER + "/boot_plan_and_audit.image"
 
-OPERATION_FUZZING_MODULE         :: "operation_fuzzing"
-DISPLAY_HOLDER_MODULE            :: "compositor"
-START_POLICY_MODULE              :: "start_policy"
+OPERATION_FUZZING_MODULE :: "operation_fuzzing"
+DISPLAY_HOLDER_MODULE :: "compositor"
+START_POLICY_MODULE :: "start_policy"
 OPERATION_SEQUENCE_RUNNER_MODULE :: "operation_sequence_runner"
-DRAWING_MODULE                   :: "drawing"
-TEXT_RENDERING_MODULE            :: "text_rendering"
-WRITTEN_SHAPING_COMPILED_IN      :: "WRITTEN_SHAPING_COMPILED_IN=true"
-DRAWING_THROUGH_MODULE           :: "DRAWING_THROUGH_MODULE=true"
-DISK_MODULE_NAME                 :: "visitor"
-STORE_LIBRARY_MODULE             :: "store_library"
-STORE_IMPORTER_MODULE            :: "store_importer"
-DISK_START_POLICY_MODULE         :: "disk_start_policy"
+DRAWING_MODULE :: "drawing"
+TEXT_RENDERING_MODULE :: "text_rendering"
+WRITTEN_SHAPING_COMPILED_IN :: "WRITTEN_SHAPING_COMPILED_IN=true"
+DRAWING_THROUGH_MODULE :: "DRAWING_THROUGH_MODULE=true"
+DISK_MODULE_NAME :: "visitor"
+STORE_LIBRARY_MODULE :: "store_library"
+STORE_IMPORTER_MODULE :: "store_importer"
+DISK_START_POLICY_MODULE :: "disk_start_policy"

@@ -28,17 +28,17 @@ NOTIFICATION_MAX_VISIBLE :: 3
 
 // Closed set of actions offered by the desktop right-click context menu.
 Desktop_Context_Action :: enum u32 {
-	None        = 0,
-	New_Console = 1,
+	None         = 0,
+	New_Console  = 1,
 	Open_Monitor = 2,
-	Open_Clock  = 3,
-	Toggle_Mag  = 4,
-	Restore_All = 5,
-	Bar_Top     = 6,
-	Bar_Bottom  = 7,
-	Snap_Left   = 8,
-	Snap_Right  = 9,
-	Maximize    = 10,
+	Open_Clock   = 3,
+	Toggle_Mag   = 4,
+	Restore_All  = 5,
+	Bar_Top      = 6,
+	Bar_Bottom   = 7,
+	Snap_Left    = 8,
+	Snap_Right   = 9,
+	Maximize     = 10,
 	// The menu of a plate or titlebar: the acts on its window.
 	Window_Front      = 11,
 	Window_Minimize   = 12,
@@ -51,16 +51,16 @@ Desktop_Context_Action :: enum u32 {
 	Window_To_Workspace_Two   = 18,
 	Window_To_Workspace_Three = 19,
 	Window_To_Workspace_Four  = 20,
-	Bar_Left                  = 21,
-	Bar_Right                 = 22,
-	Open_Settings             = 23,
-	Open_Palette              = 24,
-	Window_Toggle_Floating    = 25,
-	Window_Toggle_Fullscreen  = 26,
-	Window_Zoom_Header        = 27,
-	Window_Zoom_In            = 28,
-	Window_Zoom_Out           = 29,
-	Window_Zoom_Reset         = 30,
+	Bar_Left      = 21,
+	Bar_Right     = 22,
+	Open_Settings = 23,
+	Open_Palette  = 24,
+	Window_Toggle_Floating   = 25,
+	Window_Toggle_Fullscreen = 26,
+	Window_Zoom_Header       = 27,
+	Window_Zoom_In    = 28,
+	Window_Zoom_Out   = 29,
+	Window_Zoom_Reset = 30,
 }
 
 // Persistent label buffer for the "Zoom: <N>%" context-menu header row.
@@ -69,17 +69,17 @@ desktop_zoom_menu_label: [24]u8
 // The entry of the menu of a title bar that moves its window to a workspace.
 @(rodata)
 workspace_move_actions := [bar.Workspace]Desktop_Context_Action {
-	.One   = .Window_To_Workspace_One,
-	.Two   = .Window_To_Workspace_Two,
+	.One = .Window_To_Workspace_One,
+	.Two = .Window_To_Workspace_Two,
 	.Three = .Window_To_Workspace_Three,
-	.Four  = .Window_To_Workspace_Four,
+	.Four = .Window_To_Workspace_Four,
 }
 @(rodata)
 workspace_move_labels := [bar.Workspace]string {
-	.One   = "Move to workspace 1",
-	.Two   = "Move to workspace 2",
+	.One = "Move to workspace 1",
+	.Two = "Move to workspace 2",
 	.Three = "Move to workspace 3",
-	.Four  = "Move to workspace 4",
+	.Four = "Move to workspace 4",
 }
 
 // The workspace that the screen shows (src/md/features/workspaces.md and
@@ -106,7 +106,7 @@ keyboard_menu_pending: ring.Record
 keyboard_menu_send :: proc "contextless" () {
 	if keyboard_menu_pending.kind == 0 do return
 	if keyboard_menu_pending.tag != settings.seat_generation_of(display.settings_page) ||
-	   system.send(&control.completions, keyboard_menu_pending) {
+	system.send(&control.completions, keyboard_menu_pending) {
 		keyboard_menu_pending = {}
 	}
 }
@@ -117,38 +117,42 @@ keyboard_menu_show :: proc "contextless" (first := -1) {
 	tray_widget_close()
 	taskbar_menu_window = -1
 	anchor := tiling_bar_hits.tray[.Keyboard]
-	work := tiling_work_rect()
+	work   := tiling_work_rect()
 	count :: len(keyboard_layout.layout_info)
 	#assert(count <= interface.CONTEXT_MENU_MAX_ITEMS)
 	margin :: interface.CONTEXT_MENU_SCREEN_MARGIN
 	frame :: interface.CONTEXT_MENU_COMPACT_HEAD + interface.CONTEXT_MENU_FOOT + 2 * margin
-	rows := max(2, (work.height - frame) / interface.CONTEXT_MENU_ROW_HEIGHT)
-	page_size := rows < count ? rows - 1 : count
-	active := int(live_keyboard_layout)
-	start := first < 0 ? active / page_size * page_size : first
+	rows      := max(2, (work.height - frame) / interface.CONTEXT_MENU_ROW_HEIGHT)
+	page_size := rows < count ?rows - 1: count
+	active    := int(live_keyboard_layout)
+	start     := first < 0 ?active / page_size * page_size: first
 	items: [count]interface.Context_Menu_Item
 	n := min(count - start, page_size)
-	for i in 0 ..< n {
-		index := start + i
-		layout := settings.Keyboard_Layout(index)
-		items[i] = {id = KEYBOARD_MENU_FIRST + u32(index), label = keyboard_layout.info_of(layout).label, shortcut = index == active ? "Active" : ""}
+
+	for i in 0..<n {
+		index   := start + i
+		layout  := settings.Keyboard_Layout(index)
+		items[i] = {id = KEYBOARD_MENU_FIRST + u32(index), label = keyboard_layout.info_of(layout).label, shortcut = index == active ?"Active": ""}
 	}
+
 	if page_size < count {
 		keyboard_menu_next = (start + n) % count
 		items[n] = {id = KEYBOARD_MENU_MORE, label = "More layouts"}
-		n += 1
+		n       += 1
 	}
 	menu := &desktop_context_menu
 	interface.context_menu_open_compact(menu, anchor.x, anchor.y, desktop_width, desktop_height, items[:n])
 	// Keep the card inside the work area on all four bar edges.
 	// Reserve the longest label and the active mark at the interface cell width.
 	width := menu.width
+
 	for item in items[:n] {
 		width = max(width, (len(item.label) + len("  Active")) * graphics.CELL_WIDTH + 2 * interface.CONTEXT_MENU_TEXT_X)
 	}
+
 	menu.width = min(work.width - 2 * margin, width)
-	menu.x = clamp(anchor.x + anchor.width - menu.width, work.x + margin, work.x + work.width - menu.width - margin)
-	menu.y = clamp(anchor.y, work.y + margin, max(work.y + margin, work.y + work.height - interface.context_menu_height(menu) - margin))
+	menu.x     = clamp(anchor.x + anchor.width - menu.width, work.x + margin, work.x + work.width - menu.width - margin)
+	menu.y     = clamp(anchor.y, work.y + margin, max(work.y + margin, work.y + work.height - interface.context_menu_height(menu) - margin))
 	if active >= start && active < start + page_size do menu.selected = active - start
 	desktop_context_menu_damage()
 }
@@ -198,19 +202,19 @@ desktop_work_area_of :: proc "contextless" () -> desktop_layout.Work_Area {
 // the control center: the order of the members, around the end.
 @(rodata)
 bar_edge_next := [bar.Edge]desktop_shell.Bar_Position {
-	.Top    = .Bottom,
+	.Top = .Bottom,
 	.Bottom = .Left,
-	.Left   = .Right,
-	.Right  = .Top,
+	.Left = .Right,
+	.Right = .Top,
 }
 
 // The word of each edge, as the tile of the control center shows it.
 @(rodata)
 bar_edge_names := [bar.Edge]string {
-	.Top    = "Top",
+	.Top = "Top",
 	.Bottom = "Bottom",
-	.Left   = "Left",
-	.Right  = "Right",
+	.Left = "Left",
+	.Right = "Right",
 }
 
 // bar_edge_of gives the edge that the compositor draws for a setting of the
@@ -247,7 +251,7 @@ desktop_bar_position_set :: proc "contextless" (position: desktop_shell.Bar_Posi
 			}
 			frame := window_frame_of(&client)
 			if client.maximized {
-				saved_frame := bar.Window_Frame{outer_width = client.saved_width + 2 * BORDER, border = BORDER, close_size = CLOSE_SIZE, title_height = TITLE_HEIGHT}
+				saved_frame := bar.Window_Frame {outer_width = client.saved_width + 2 * BORDER, border = BORDER, close_size = CLOSE_SIZE, title_height = TITLE_HEIGHT}
 				client.saved_x, client.saved_y = bar.window_place_after_bar_move(client.saved_x, client.saved_y, saved_frame, client.saved_height, before, work)
 			}
 			switch {
@@ -269,14 +273,14 @@ desktop_bar_position_set :: proc "contextless" (position: desktop_shell.Bar_Posi
 				}
 			case:
 				client.bar_refit_due = false
-				client.x, client.y = bar.window_place_after_bar_move(client.x, client.y, frame, client.height, before, work)
+				client.x, client.y   = bar.window_place_after_bar_move(client.x, client.y, frame, client.height, before, work)
 			}
 			if client.ring.head != nil {
 				work_area_send(&client) // main.odin
 			}
 		}
 	}
-	system.log_fact(.Info, Bar_Edge_Shown{edge = value_kinds.text_field(bar_edge_names[bar_layout.edge], BAR_EDGE_FIELD_BYTES)})
+	system.log_fact(.Info, Bar_Edge_Shown {edge = value_kinds.text_field(bar_edge_names[bar_layout.edge], BAR_EDGE_FIELD_BYTES)})
 	tiling_notify_work_area_changed()
 	damage_whole_screen()
 }
@@ -285,14 +289,14 @@ desktop_features_init :: proc "contextless" () {
 	desktop_bar_position = display_choices_in_force.bar_edge
 	bar_layout_update() // main.odin
 	notifications.queue_init(&desktop_notifications)
-	mag_w := i32(frame.width > 0 ? frame.width : desktop_width)
-	mag_h := i32(frame.height > 0 ? frame.height : desktop_height)
-	_ = screen_reader.magnifier_init(&desktop_magnifier, mag_w, mag_h, u16(display_choices_in_force.magnifier_eighths))
+	mag_w := i32(frame.width > 0 ?frame.width: desktop_width)
+	mag_h := i32(frame.height > 0 ?frame.height: desktop_height)
+	_      = screen_reader.magnifier_init(&desktop_magnifier, mag_w, mag_h, u16(display_choices_in_force.magnifier_eighths))
 	desktop_magnifier.enabled = false
 	desktop_notifications.do_not_disturb = display_choices_in_force.do_not_disturb == .On
 	desktop_tray = {}
 	desktop_shell.tray_set(&desktop_tray, .Locale, true, false, "US")
-	desktop_context_menu = {}
+	desktop_context_menu   = {}
 	desktop_features_ready = true
 	tiling_shell_init()
 }
@@ -323,8 +327,8 @@ desktop_features_resize :: proc "contextless" () {
 		return
 	}
 	bar_layout_update() // main.odin
-	desktop_magnifier.screen_w = i32(frame.width > 0 ? frame.width : desktop_width)
-	desktop_magnifier.screen_h = i32(frame.height > 0 ? frame.height : desktop_height)
+	desktop_magnifier.screen_w = i32(frame.width > 0 ?frame.width: desktop_width)
+	desktop_magnifier.screen_h = i32(frame.height > 0 ?frame.height: desktop_height)
 	if desktop_magnifier.enabled {
 		desktop_magnifier_focus_logical(pointer_x, pointer_y)
 	}
@@ -368,9 +372,9 @@ desktop_features_tick :: proc "contextless" (now_ms: u64) {
 }
 
 desktop_damage_notifications :: proc "contextless" () {
-	right := desktop_work_right()
-	x := max(0, right - NOTIFICATION_BANNER_WIDTH - NOTIFICATION_BANNER_MARGIN - 2)
-	h := NOTIFICATION_MAX_VISIBLE * (NOTIFICATION_BANNER_HEIGHT + NOTIFICATION_BANNER_GAP) + NOTIFICATION_BANNER_MARGIN * 2
+	right    := desktop_work_right()
+	x        := max(0, right - NOTIFICATION_BANNER_WIDTH - NOTIFICATION_BANNER_MARGIN - 2)
+	h        := NOTIFICATION_MAX_VISIBLE * (NOTIFICATION_BANNER_HEIGHT + NOTIFICATION_BANNER_GAP) + NOTIFICATION_BANNER_MARGIN * 2
 	work_top := desktop_work_top()
 	damage_add(x, work_top, right - x, min(h, max(0, desktop_work_bottom() - work_top)))
 }
@@ -383,6 +387,7 @@ desktop_notifications_visible_count :: proc "contextless" () -> int {
 		return 0
 	}
 	count := 0
+
 	for &item in desktop_notifications.items {
 		if item.active {
 			count += 1
@@ -391,6 +396,7 @@ desktop_notifications_visible_count :: proc "contextless" () -> int {
 			}
 		}
 	}
+
 	return count
 }
 
@@ -411,8 +417,8 @@ desktop_notifications_pointer_move :: proc "contextless" (x, y: int) {
 	)
 	active := slot >= 0
 	if active != notification_hovered_active || (active && (slot != notification_hovered_slot || on_dismiss != notification_hovered_dismiss)) {
-		notification_hovered_active = active
-		notification_hovered_slot = active ? slot : 0
+		notification_hovered_active  = active
+		notification_hovered_slot    = active ?slot: 0
 		notification_hovered_dismiss = active && on_dismiss
 		desktop_damage_notifications()
 	}
@@ -440,20 +446,22 @@ desktop_notifications_press :: proc "contextless" (x, y: int) -> bool {
 		return false
 	}
 	shown := 0
+
 	for &item in desktop_notifications.items {
 		if !item.active {
 			continue
 		}
 		if shown == slot {
 			_ = notifications.queue_dismiss(&desktop_notifications, item.id)
-			notification_hovered_active = false
-			notification_hovered_slot = 0
+			notification_hovered_active  = false
+			notification_hovered_slot    = 0
 			notification_hovered_dismiss = false
 			desktop_damage_notifications()
 			return true
 		}
 		shown += 1
 	}
+
 	return false
 }
 
@@ -465,6 +473,7 @@ desktop_notifications_records :: proc "contextless" (table: ^interface.Draw_Tabl
 		return
 	}
 	shown := 0
+
 	for &item in desktop_notifications.items {
 		if !item.active {
 			continue
@@ -481,7 +490,7 @@ desktop_notifications_records :: proc "contextless" (table: ^interface.Draw_Tabl
 			NOTIFICATION_BANNER_GAP,
 			shown,
 		)
-		x, y := box.x, box.y
+		x, y       := box.x, box.y
 		rail_color := graphics.colors.title
 		switch item.urgency {
 		case .Low:
@@ -500,7 +509,7 @@ desktop_notifications_records :: proc "contextless" (table: ^interface.Draw_Tabl
 		// Crisp 3px urgency accent rail (matching Kernel theme Control Panel / Notifications).
 		interface.draw_rectangle(table, x + 11, y + 12, NOTIFICATION_RAIL_WIDTH, box.height - 24, rail_color)
 
-		dismiss := bar.notification_banner_dismiss_button(box)
+		dismiss     := bar.notification_banner_dismiss_button(box)
 		dismiss_hot := notification_hovered_active && notification_hovered_slot == shown && notification_hovered_dismiss
 		if dismiss.width > 0 {
 			if dismiss_hot {
@@ -508,29 +517,29 @@ desktop_notifications_records :: proc "contextless" (table: ^interface.Draw_Tabl
 			} else if notification_hovered_active && notification_hovered_slot == shown {
 				interface.draw_rectangle(table, dismiss.x, dismiss.y, dismiss.width, dismiss.height, graphics.colors.track)
 			}
-			interface.draw_character(table, dismiss.x + (dismiss.width - graphics.CELL_WIDTH) / 2, dismiss.y + (dismiss.height - graphics.CELL_HEIGHT) / 2, 'x', dismiss_hot ? graphics.COLOR_WHITE : graphics.colors.dim)
+			interface.draw_character(table, dismiss.x + (dismiss.width - graphics.CELL_WIDTH) / 2, dismiss.y + (dismiss.height - graphics.CELL_HEIGHT) / 2, 'x', dismiss_hot ?graphics.COLOR_WHITE: graphics.colors.dim)
 		}
 
-		text_x := x + 24
-		text_right := dismiss.width > 0 ? dismiss.x - 6 : x + box.width - 12
-		text_room := max(0, text_right - text_x)
+		text_x     := x + 24
+		text_right := dismiss.width > 0 ?dismiss.x - 6: x + box.width - 12
+		text_room  := max(0, text_right - text_x)
 		// The label of a caller: its process name, in the dim color before
 		// the title (src/md/features/tray_widgets.md, "The export notify").
 		if item.label_len > 0 {
 			label_str := string(item.label[:min(int(item.label_len), notifications.MAX_LABEL_BYTES)])
 			label_fit := interface.text_fit(table, interface.FONT_INTERFACE, label_str, text_room / 2)
-			label_y := item.body_len > 0 ? y + 12 : y + (box.height - graphics.CELL_HEIGHT) / 2
-			after := interface.draw_text(table, text_x, label_y, label_fit, graphics.colors.dim, interface.FONT_INTERFACE)
-			text_room = max(0, text_right - (after + 8))
-			text_x = after + 8
+			label_y   := item.body_len > 0 ?y + 12: y + (box.height - graphics.CELL_HEIGHT) / 2
+			after     := interface.draw_text(table, text_x, label_y, label_fit, graphics.colors.dim, interface.FONT_INTERFACE)
+			text_room  = max(0, text_right - (after + 8))
+			text_x     = after + 8
 		}
 		title_str := string(item.title[:item.title_len])
 		title_fit := interface.text_fit(table, interface.FONT_INTERFACE, title_str, text_room)
 		if item.body_len > 0 {
 			interface.draw_text(table, text_x, y + 12, title_fit, graphics.colors.text_strong, interface.FONT_INTERFACE)
-			body_str := string(item.body[:item.body_len])
+			body_str  := string(item.body[:item.body_len])
 			body_room := max(0, x + box.width - 12 - (x + 24))
-			body_fit := interface.text_fit(table, interface.FONT_INTERFACE, body_str, body_room)
+			body_fit  := interface.text_fit(table, interface.FONT_INTERFACE, body_str, body_room)
 			interface.draw_text(table, x + 24, y + 34, body_fit, graphics.colors.dim, interface.FONT_INTERFACE)
 		} else {
 			interface.draw_text(table, text_x, y + (box.height - graphics.CELL_HEIGHT) / 2, title_fit, graphics.colors.text_strong, interface.FONT_INTERFACE)
@@ -546,7 +555,7 @@ desktop_launch_module :: proc "contextless" (name: string) {
 		return
 	}
 	packed := system.name_pack(name)
-	system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+	system.send(&control.completions, ring.Record {kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
 }
 
 // desktop_context_menu_open opens the filterable fuzzy right-click menu at (x, y).
@@ -564,17 +573,17 @@ desktop_context_menu_open :: proc "contextless" (x, y: int) {
 		use_alt := tiling_active_modifier() == .Alt
 		items: [10]interface.Context_Menu_Item
 		count := 0
-		items[count] = {id = u32(Desktop_Context_Action.New_Console), label = "Open console", shortcut = use_alt ? "Alt+Enter" : "Super+Enter"}; count += 1
-		items[count] = {id = u32(Desktop_Context_Action.Open_Palette), label = "Command palette", shortcut = use_alt ? "Alt+P" : "Super+P"}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.New_Console), label = "Open console", shortcut = use_alt ?"Alt+Enter": "Super+Enter"}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.Open_Palette), label = "Command palette", shortcut = use_alt ?"Alt+P": "Super+P"}; count += 1
 		items[count] = {id = u32(Desktop_Context_Action.Open_Monitor), label = "Open monitor"}; count += 1
 		items[count] = {id = u32(Desktop_Context_Action.Open_Clock), label = "Open clock"}; count += 1
 		items[count] = {id = u32(Desktop_Context_Action.Open_Settings), label = "Open settings"}; count += 1
 		if front_shown {
-			m := &tiling_controller_state.manager
+			m     := &tiling_controller_state.manager
 			is_fs := tiling_valid_workspace(desktop_workspace_index) && m.workspaces[desktop_workspace_index].fullscreen_window == front_index
-			items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Floating), label = "Toggle floating", shortcut = use_alt ? "Alt+Shift+Space" : "Super+Shift+Space", separator_before = true}; count += 1
-			items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Fullscreen), label = is_fs ? "Exit fullscreen" : "Fullscreen", shortcut = use_alt ? "Alt+F" : "Super+F"}; count += 1
-			items[count] = {id = u32(Desktop_Context_Action.Window_Close), label = "Close", shortcut = use_alt ? "Alt+Shift+Q" : "Super+Shift+Q", danger = true}; count += 1
+			items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Floating), label = "Toggle floating", shortcut = use_alt ?"Alt+Shift+Space": "Super+Shift+Space", separator_before = true}; count += 1
+			items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Fullscreen), label = is_fs ?"Exit fullscreen": "Fullscreen", shortcut = use_alt ?"Alt+F": "Super+F"}; count += 1
+			items[count] = {id = u32(Desktop_Context_Action.Window_Close), label = "Close", shortcut = use_alt ?"Alt+Shift+Q": "Super+Shift+Q", danger = true}; count += 1
 		}
 		items[count] = {id = u32(Desktop_Context_Action.Toggle_Mag), label = "Toggle magnifier", shortcut = "Ctrl+Shift+M", separator_before = true}; count += 1
 		interface.context_menu_open(&desktop_context_menu, max(x, desktop_work_left()), y, desktop_work_right(), desktop_work_bottom(), items[:count], "Desktop")
@@ -585,16 +594,16 @@ desktop_context_menu_open :: proc "contextless" (x, y: int) {
 	// with the same keys. The edge that the bar holds now is disabled.
 	edge := bar_layout.edge
 	// The entry of the toggle names what it does to the window in front.
-	front_maximized := front_shown && clients[front_index].maximized
+	front_maximized    := front_shown && clients[front_index].maximized
 	front_can_maximize := front_shown && (clients[front_index].resizable || clients[front_index].maximized)
-	items := [13]interface.Context_Menu_Item{
+	items := [13]interface.Context_Menu_Item {
 		{id = u32(Desktop_Context_Action.New_Console), label = "Open console"},
 		{id = u32(Desktop_Context_Action.Open_Monitor), label = "Open monitor"},
 		{id = u32(Desktop_Context_Action.Open_Clock), label = "Open clock"},
 		{id = u32(Desktop_Context_Action.Open_Settings), label = "Open settings"},
 		{id = u32(Desktop_Context_Action.Snap_Left), label = "Snap window left", shortcut = "Ctrl+Shift+Left"},
 		{id = u32(Desktop_Context_Action.Snap_Right), label = "Snap window right", shortcut = "Ctrl+Shift+Right"},
-		{id = u32(Desktop_Context_Action.Maximize), label = front_maximized ? "Restore window" : "Maximize window", shortcut = "Ctrl+Shift+Up", disabled = !front_can_maximize},
+		{id = u32(Desktop_Context_Action.Maximize), label = front_maximized ?"Restore window": "Maximize window", shortcut = "Ctrl+Shift+Up", disabled = !front_can_maximize},
 		{id = u32(Desktop_Context_Action.Toggle_Mag), label = "Toggle magnifier", shortcut = "Ctrl+Shift+M"},
 		{id = u32(Desktop_Context_Action.Restore_All), label = "Restore minimized"},
 		{id = u32(Desktop_Context_Action.Bar_Top), label = "Bar position top", disabled = edge == .Top},
@@ -612,7 +621,7 @@ desktop_context_menu_open :: proc "contextless" (x, y: int) {
 // filtering leaves no stale pixels.
 desktop_context_menu_damage :: proc "contextless" () {
 	height := interface.CONTEXT_MENU_TITLE_HEIGHT + interface.CONTEXT_MENU_HEADER_HEIGHT + max(1, desktop_context_menu.item_count) * (interface.CONTEXT_MENU_ROW_HEIGHT + interface.CONTEXT_MENU_SEPARATOR_HEIGHT + interface.CONTEXT_MENU_SECTION_HEIGHT) + interface.CONTEXT_MENU_FOOT + interface.CONTEXT_MENU_SHADOW_OFFSET
-	width := max(desktop_context_menu.width, interface.CONTEXT_MENU_WIDTH) + interface.CONTEXT_MENU_SHADOW_OFFSET
+	width  := max(desktop_context_menu.width, interface.CONTEXT_MENU_WIDTH) + interface.CONTEXT_MENU_SHADOW_OFFSET
 	damage_add(desktop_context_menu.x, desktop_context_menu.y, width, height)
 }
 
@@ -657,8 +666,8 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 	if act_id >= KEYBOARD_MENU_FIRST {
 		layout := enum_word.member_of_word(settings.Keyboard_Layout, u64(act_id - KEYBOARD_MENU_FIRST)) or { return }
 		keyboard_menu_pending = {
-			kind = u32(display.Control.Keyboard_Layout_Set),
-			tag = keyboard_menu_generation,
+			kind   = u32(display.Control.Keyboard_Layout_Set),
+			tag    = keyboard_menu_generation,
 			values = {0 = u64(layout), 1 = u64(settings.Keyboard_Layout_Source.Desktop)},
 		}
 		keyboard_menu_send()
@@ -691,6 +700,7 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 					c.minimized = false
 				}
 			}
+
 			pointer_lock_release(.Focus_Lost)
 			pointer_leaves_front()
 			workspace_order_apply()
@@ -712,7 +722,8 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 		case .Window_Front:
 			if index, window_there := taskbar_menu_window_take(); window_there {
 				clients[index].minimized = false
-				for position in 0 ..< order_count {
+
+				for position in 0..<order_count {
 					if order[position] == index {
 						raise(position)
 						break
@@ -783,34 +794,40 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 		case .Window_Maximize:
 			if index, window_there := taskbar_menu_window_take(); window_there {
 				clients[index].minimized = false
-				for position in 0 ..< order_count {
+
+				for position in 0..<order_count {
 					if order[position] == index {
 						raise(position)
 						break
 					}
 				}
+
 				_ = desktop_toggle_maximize(&clients[index])
 			}
 		case .Window_Snap_Left:
 			if index, window_there := taskbar_menu_window_take(); window_there {
 				clients[index].minimized = false
-				for position in 0 ..< order_count {
+
+				for position in 0..<order_count {
 					if order[position] == index {
 						raise(position)
 						break
 					}
 				}
+
 				_ = desktop_snap_window(&clients[index], .Left_Half)
 			}
 		case .Window_Snap_Right:
 			if index, window_there := taskbar_menu_window_take(); window_there {
 				clients[index].minimized = false
-				for position in 0 ..< order_count {
+
+				for position in 0..<order_count {
 					if order[position] == index {
 						raise(position)
 						break
 					}
 				}
+
 				_ = desktop_snap_window(&clients[index], .Right_Half)
 			}
 		case .Window_To_Workspace_One:
@@ -891,7 +908,7 @@ desktop_taskbar_preview_records :: proc "contextless" (table: ^interface.Draw_Ta
 	if group.count == 0 {
 		return
 	}
-	height := taskbar_preview_height(group.count)
+	height  := taskbar_preview_height(group.count)
 	left, y := taskbar_preview_corner(group.x, group.y, height)
 	taskbar_preview_area = {left, y, TASKBAR_PREVIEW_WIDTH, height}
 	interface.draw_vertical_gradient(table, left, y, TASKBAR_PREVIEW_WIDTH, height, graphics.colors.card_top, graphics.colors.card_bottom)
@@ -901,15 +918,16 @@ desktop_taskbar_preview_records :: proc "contextless" (table: ^interface.Draw_Ta
 	interface.draw_text(table, left + 8 + bar.ICON_SIZE + 6, y + 5, group.title, graphics.colors.text_strong, interface.FONT_INTERFACE)
 	interface.draw_rectangle(table, left + 1, y + TASKBAR_PREVIEW_TITLE - 1, TASKBAR_PREVIEW_WIDTH - 2, 1, graphics.colors.track)
 	row := 0
-	for position in 0 ..< opened_count {
+
+	for position in 0..<opened_count {
 		client := &clients[opened[position]]
 		if !window_listed(client) || system.name_of(client.title[:]) != group.name {
 			continue
 		}
-		line_y := y + TASKBAR_PREVIEW_TITLE + row * TASKBAR_PREVIEW_LINE
+		line_y   := y + TASKBAR_PREVIEW_TITLE + row * TASKBAR_PREVIEW_LINE
 		in_front := window_in_front(opened[position])
-		state := client.minimized ? "minimized" : (in_front ? (client.maximized ? "active, maximized" : "active") : (client.maximized ? "maximized" : "open"))
-		color := client.minimized ? graphics.colors.dim : (in_front ? graphics.colors.text_strong : graphics.colors.text)
+		state    := client.minimized ?"minimized": (in_front ? (client.maximized ?"active, maximized": "active"): (client.maximized ?"maximized": "open"))
+		color    := client.minimized ?graphics.colors.dim: (in_front ?graphics.colors.text_strong: graphics.colors.text)
 		if in_front {
 			interface.draw_rectangle(table, left + 10, line_y + 3, 2, TASKBAR_PREVIEW_LINE - 6, graphics.colors.title)
 		}
@@ -1001,11 +1019,13 @@ taskbar_group_first :: proc "contextless" (position: int) -> bool {
 		return false
 	}
 	name := system.name_of(client.title[:])
-	for earlier in 0 ..< position {
+
+	for earlier in 0..<position {
 		if window_listed(&clients[opened[earlier]]) && system.name_of(clients[opened[earlier]].title[:]) == name {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -1019,6 +1039,7 @@ taskbar_group_last_used :: proc "contextless" (name: string, minimized: bool) ->
 			return position
 		}
 	}
+
 	return -1
 }
 
@@ -1056,12 +1077,14 @@ front_window_shown :: proc "contextless" () -> (index: int, ok: bool) {
 // keys go to the window that is in front after it.
 window_minimize :: proc "contextless" (index: int) {
 	clients[index].minimized = true
-	for position in 0 ..< order_count {
+
+	for position in 0..<order_count {
 		if order[position] == index {
 			lower(position)
 			break
 		}
 	}
+
 	damage_whole_screen()
 }
 
@@ -1079,7 +1102,7 @@ desktop_taskbar_menu_open :: proc "contextless" (x, y: int) -> bool {
 	if position < 0 {
 		return false
 	}
-	name := system.name_of(clients[opened[position]].title[:])
+	name      := system.name_of(clients[opened[position]].title[:])
 	last_used := taskbar_group_last_used(name, false)
 	if last_used < 0 {
 		last_used = taskbar_group_last_used(name, true)
@@ -1093,18 +1116,18 @@ desktop_taskbar_menu_open :: proc "contextless" (x, y: int) -> bool {
 	client := &clients[taskbar_menu_window]
 	items: [4]interface.Context_Menu_Item
 	if tiling_window_is_tiled(taskbar_menu_window) {
-		m := &tiling_controller_state.manager
+		m     := &tiling_controller_state.manager
 		is_fs := tiling_valid_workspace(client.workspace_index) && m.workspaces[client.workspace_index].fullscreen_window == taskbar_menu_window
 		items = {
 			{id = u32(Desktop_Context_Action.Window_Front), label = "Bring to front", disabled = window_in_front(taskbar_menu_window)},
 			{id = u32(Desktop_Context_Action.Window_Toggle_Floating), label = "Toggle floating"},
-			{id = u32(Desktop_Context_Action.Window_Toggle_Fullscreen), label = is_fs ? "Exit fullscreen" : "Fullscreen"},
+			{id = u32(Desktop_Context_Action.Window_Toggle_Fullscreen), label = is_fs ?"Exit fullscreen": "Fullscreen"},
 			{id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true},
 		}
 	} else {
 		items = {
-			{id = u32(Desktop_Context_Action.Window_Front), label = client.minimized ? "Restore" : "Bring to front", disabled = window_in_front(taskbar_menu_window)},
-			{id = u32(Desktop_Context_Action.Window_Maximize), label = client.maximized ? "Restore size" : "Maximize", shortcut = "Ctrl+Shift+Up", disabled = !client.resizable && !client.maximized},
+			{id = u32(Desktop_Context_Action.Window_Front), label = client.minimized ?"Restore": "Bring to front", disabled = window_in_front(taskbar_menu_window)},
+			{id = u32(Desktop_Context_Action.Window_Maximize), label = client.maximized ?"Restore size": "Maximize", shortcut = "Ctrl+Shift+Up", disabled = !client.resizable && !client.maximized},
 			{id = u32(Desktop_Context_Action.Window_Minimize), label = "Minimize", disabled = client.minimized},
 			{id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true},
 		}
@@ -1129,41 +1152,43 @@ desktop_window_menu_open :: proc "contextless" (client_index, x, y: int) {
 	count := 0
 	if tiling_session_is_i3() || tiling_window_is_tiled(client_index) {
 		use_alt := tiling_active_modifier() == .Alt
-		m := &tiling_controller_state.manager
-		is_fs := tiling_valid_workspace(client.workspace_index) && m.workspaces[client.workspace_index].fullscreen_window == client_index
-		items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Floating), label = "Toggle floating", shortcut = use_alt ? "Alt+Shift+Space" : "Super+Shift+Space"}; count += 1
-		items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Fullscreen), label = is_fs ? "Exit fullscreen" : "Fullscreen", shortcut = use_alt ? "Alt+F" : "Super+F"}; count += 1
+		m       := &tiling_controller_state.manager
+		is_fs   := tiling_valid_workspace(client.workspace_index) && m.workspaces[client.workspace_index].fullscreen_window == client_index
+		items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Floating), label = "Toggle floating", shortcut = use_alt ?"Alt+Shift+Space": "Super+Shift+Space"}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Fullscreen), label = is_fs ?"Exit fullscreen": "Fullscreen", shortcut = use_alt ?"Alt+F": "Super+F"}; count += 1
 	} else {
-		items[count] = {id = u32(Desktop_Context_Action.Window_Maximize), label = client.maximized ? "Restore" : "Maximize", shortcut = "Ctrl+Shift+Up", disabled = !client.resizable && !client.maximized}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.Window_Maximize), label = client.maximized ?"Restore": "Maximize", shortcut = "Ctrl+Shift+Up", disabled = !client.resizable && !client.maximized}; count += 1
 		items[count] = {id = u32(Desktop_Context_Action.Window_Minimize), label = "Minimize"}; count += 1
 		items[count] = {id = u32(Desktop_Context_Action.Window_Snap_Left), label = "Snap left", shortcut = "Ctrl+Shift+Left", separator_before = true}; count += 1
 		items[count] = {id = u32(Desktop_Context_Action.Window_Snap_Right), label = "Snap right", shortcut = "Ctrl+Shift+Right"}; count += 1
 	}
 	// Structured Zoom section: "Zoom: <N>%" + Zoom in / Zoom out / Reset zoom (100%).
-	title := system.name_of(client.title[:])
+	title       := system.name_of(client.title[:])
 	eff_eighths := window_effective_eighths(client)
-	zoom_pct := window_zoom_percent_of_eighths(eff_eighths)
-	zoom_writer := system.Writer{buffer = desktop_zoom_menu_label[:]}
+	zoom_pct    := window_zoom_percent_of_eighths(eff_eighths)
+	zoom_writer := system.Writer {buffer = desktop_zoom_menu_label[:]}
 	system.write_part(&zoom_writer, "Zoom: ")
 	system.write_unsigned(&zoom_writer, u64(zoom_pct))
 	system.write_part(&zoom_writer, "%")
 	zoom_header := system.written(&zoom_writer)
-	zoom_delta := window_zoom_table_delta(&window_zoom_table, title)
+	zoom_delta  := window_zoom_table_delta(&window_zoom_table, title)
 	items[count] = {id = u32(Desktop_Context_Action.Window_Zoom_Header), label = zoom_header, disabled = true, separator_before = true}; count += 1
 	items[count] = {id = u32(Desktop_Context_Action.Window_Zoom_In), label = "Zoom in", shortcut = "Ctrl++", disabled = eff_eighths >= WINDOW_ZOOM_MAX_EIGHTHS}; count += 1
 	items[count] = {id = u32(Desktop_Context_Action.Window_Zoom_Out), label = "Zoom out", shortcut = "Ctrl+-", disabled = eff_eighths <= WINDOW_ZOOM_MIN_EIGHTHS}; count += 1
 	items[count] = {id = u32(Desktop_Context_Action.Window_Zoom_Reset), label = "Reset zoom (100%)", shortcut = "Ctrl+0", disabled = zoom_delta == 0}; count += 1
 	// The other workspaces, in their order.
 	ws_start := count
+
 	for workspace in bar.Workspace {
 		if workspace == client.workspace {
 			continue
 		}
 		items[count] = {id = u32(workspace_move_actions[workspace]), label = workspace_move_labels[workspace], separator_before = count == ws_start}
-		count += 1
+		count       += 1
 	}
+
 	items[count] = {id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true}
-	count += 1
+	count       += 1
 	interface.context_menu_open_compact(&desktop_context_menu, max(x, desktop_work_left()), max(y, desktop_work_top()), desktop_work_right(), desktop_work_bottom(), items[:count], system.name_of(client.title[:]))
 	damage_whole_screen()
 }
@@ -1179,7 +1204,7 @@ desktop_front_window_menu_open :: proc "contextless" () -> bool {
 	client := &clients[index]
 	win_x, _, _, content_y, _, _, _, _ := window_content_box(client)
 	desktop_window_menu_open(index, win_x, content_y)
-	system.log_fact(.Info, Window_Menu_Opened_By_Key{window = window_field(client.title[:])})
+	system.log_fact(.Info, Window_Menu_Opened_By_Key {window = window_field(client.title[:])})
 	return true
 }
 
@@ -1223,10 +1248,10 @@ tray_icon_of :: proc "contextless" (kind: desktop_shell.Tray_Icon_Kind) -> (icon
 // of its windows when there are several, and the accent of the group of the
 // window in front.
 desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_Table, end: int) {
-	tiling_bar_hits.tray = {}
+	tiling_bar_hits.tray    = {}
 	tiling_bar_hits.sharing = {}
-	taskbar_preview_area = {}
-	taskbar_preview_group = {}
+	taskbar_preview_area    = {}
+	taskbar_preview_group   = {}
 	if !desktop_features_ready {
 		taskbar_plates_right, taskbar_plate_count = 0, 0
 		return
@@ -1236,22 +1261,23 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 	// too wide for a column shows its icon alone, or its label cut to the
 	// column.
 	tray_end := end
+
 	for &entry in desktop_tray.entries {
 		if !entry.active {
 			continue
 		}
 		label := string(entry.label[:entry.len])
 		icon, has_icon := tray_icon_of(entry.kind)
-		room := bar.tray_room(bar_layout, tray_end, TASKBAR_TRAY_GAP)
-		content := label != "" ? interface.text_measured_width(table, interface.FONT_INTERFACE, label) : 0
+		room    := bar.tray_room(bar_layout, tray_end, TASKBAR_TRAY_GAP)
+		content := label != "" ?interface.text_measured_width(table, interface.FONT_INTERFACE, label): 0
 		if has_icon {
-			content += bar.ICON_SIZE + (label != "" ? 4 : 0)
+			content += bar.ICON_SIZE + (label != "" ?4: 0)
 		}
 		if content + 2 * bar.PADDING > room && bar.is_column(bar_layout) && room > 0 {
 			if has_icon {
 				label, content = "", bar.ICON_SIZE
 			} else {
-				label = interface.text_fit(table, interface.FONT_INTERFACE, label, room - 2 * bar.PADDING)
+				label   = interface.text_fit(table, interface.FONT_INTERFACE, label, room - 2 * bar.PADDING)
 				content = interface.text_measured_width(table, interface.FONT_INTERFACE, label)
 			}
 		}
@@ -1271,7 +1297,7 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 		}
 		content_x := pill_x + bar.PADDING
 		if has_icon {
-			bar.icon_records(table, content_x, pill_y + (bar.TRAY_HEIGHT - bar.ICON_SIZE) / 2, icon, foreground, entry.alert ? graphics.COLOR_WHITE : graphics.colors.title)
+			bar.icon_records(table, content_x, pill_y + (bar.TRAY_HEIGHT - bar.ICON_SIZE) / 2, icon, foreground, entry.alert ?graphics.COLOR_WHITE: graphics.colors.title)
 			content_x += bar.ICON_SIZE + 4
 		}
 		if label != "" {
@@ -1279,12 +1305,14 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 		}
 		tray_end = pill_start - TRAY_BADGE_GAP
 	}
+
 	taskbar_plates_right = tray_end - TASKBAR_TRAY_GAP
 	// 2. The plates of the groups of windows, in the order in which their
 	// first windows opened: the focus changes the look of a plate, never its
 	// place.
 	slot := 0
-	for position in 0 ..< opened_count {
+
+	for position in 0..<opened_count {
 		if !taskbar_group_first(position) {
 			continue
 		}
@@ -1292,12 +1320,13 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 		if bar.plate_end(bar_layout, slot) > taskbar_plates_right {
 			break
 		}
-		client := &clients[opened[position]]
-		name := system.name_of(client.title[:])
+		client     := &clients[opened[position]]
+		name       := system.name_of(client.title[:])
 		same_count := 0
-		any_focus := false
+		any_focus  := false
 		all_minimized := true
-		for other in position ..< opened_count {
+
+		for other in position..<opened_count {
 			other_client := &clients[opened[other]]
 			if !window_listed(other_client) || system.name_of(other_client.title[:]) != name {
 				continue
@@ -1310,13 +1339,14 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 				all_minimized = false
 			}
 		}
+
 		hovered := slot == bar.taskbar_preview_slot(&taskbar_preview_state) && menu_open == .None && tray_state.open == .None
 		// The plate in front is a step lighter than the bar: white text
 		// reads on the steel plate of the dark appearance and vanishes on
 		// the white plate of the light one, so the text is the strong text.
 		// The light blue of the accent vanishes there too.
-		foreground := any_focus ? graphics.colors.text_strong : (all_minimized ? graphics.colors.dim : graphics.colors.text)
-		focus_accent := graphics.appearance == .Dark ? graphics.shade(graphics.colors.title, 160) : graphics.colors.title
+		foreground   := any_focus ?graphics.colors.text_strong: (all_minimized ?graphics.colors.dim: graphics.colors.text)
+		focus_accent := graphics.appearance == .Dark ?graphics.shade(graphics.colors.title, 160): graphics.colors.title
 		if any_focus {
 			// The group of the window in front: a raised steel plate, a line
 			// of light under its top edge, and an accent of 2 pixels at its foot.
@@ -1326,18 +1356,18 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 			interface.draw_rectangle(table, x + 1, y + height - 3, width - 2, 2, graphics.colors.title)
 		} else if !all_minimized || hovered {
 			// An open group, or one under the pointer: a quiet plate.
-			top_color := hovered ? graphics.shade(graphics.colors.card_top, 120) : graphics.colors.card_top
-			bottom_color := hovered ? graphics.shade(graphics.colors.card_bottom, 110) : graphics.colors.card_bottom
+			top_color    := hovered ?graphics.shade(graphics.colors.card_top, 120): graphics.colors.card_top
+			bottom_color := hovered ?graphics.shade(graphics.colors.card_bottom, 110): graphics.colors.card_bottom
 			interface.draw_vertical_gradient(table, x, y, width, height, top_color, bottom_color)
 			interface.draw_outline(table, x, y, width, height, 1, graphics.colors.track)
 		} else {
 			// A group of minimized windows: no plate, a quiet line at its foot.
 			interface.draw_rectangle(table, x + 10, y + height - 2, width - 20, 1, graphics.colors.dim)
 		}
-		bar.icon_records(table, x + bar.PADDING, y + (height - bar.ICON_SIZE) / 2, client.icon, foreground, any_focus ? focus_accent : graphics.colors.title)
-		text_x := x + bar.PADDING + bar.ICON_SIZE + 6
-		count_room := same_count > 1 ? bar.PLATE_COUNT_ROOM : 0
-		fit := interface.text_fit(table, interface.FONT_INTERFACE, name, x + width - bar.PADDING - count_room - text_x)
+		bar.icon_records(table, x + bar.PADDING, y + (height - bar.ICON_SIZE) / 2, client.icon, foreground, any_focus ?focus_accent: graphics.colors.title)
+		text_x     := x + bar.PADDING + bar.ICON_SIZE + 6
+		count_room := same_count > 1 ?bar.PLATE_COUNT_ROOM: 0
+		fit        := interface.text_fit(table, interface.FONT_INTERFACE, name, x + width - bar.PADDING - count_room - text_x)
 		interface.draw_text(table, text_x, y + (height - graphics.CELL_HEIGHT) / 2, fit, foreground, interface.FONT_INTERFACE)
 		if same_count > 1 {
 			// A stack of windows: an edge at the right of the plate, and the count.
@@ -1352,6 +1382,7 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 		}
 		slot += 1
 	}
+
 	taskbar_plate_count = slot
 }
 
@@ -1370,7 +1401,8 @@ taskbar_slot_first_position :: proc "contextless" (wanted: int) -> int {
 		return -1
 	}
 	slot := 0
-	for position in 0 ..< opened_count {
+
+	for position in 0..<opened_count {
 		if !taskbar_group_first(position) {
 			continue
 		}
@@ -1379,6 +1411,7 @@ taskbar_slot_first_position :: proc "contextless" (wanted: int) -> int {
 		}
 		slot += 1
 	}
+
 	return -1
 }
 
@@ -1399,33 +1432,35 @@ desktop_taskbar_slot_activate :: proc "contextless" (wanted: int) -> bool {
 	windows: [CLIENT_CAPACITY]bar.Plate_Window
 	positions: [CLIENT_CAPACITY]int
 	count := 0
-	for position in 0 ..< order_count {
+
+	for position in 0..<order_count {
 		client := &clients[order[position]]
 		if !window_listed(client) {
 			continue
 		}
-		windows[count] = {name = system.name_of(client.title[:]), minimized = client.minimized}
+		windows[count]   = {name = system.name_of(client.title[:]), minimized = client.minimized}
 		positions[count] = position
 		count += 1
 	}
+
 	act, place, found := bar.plate_press(windows[:count], name)
 	if !found {
 		return false
 	}
 	position := positions[place]
-	index := order[position]
+	index    := order[position]
 	switch act {
 	case .Minimize:
 		window_minimize(index)
-		system.log_fact(.Info, Plate_Minimized{window = window_field(clients[index].title[:])})
+		system.log_fact(.Info, Plate_Minimized {window = window_field(clients[index].title[:])})
 	case .Raise:
 		if raise(position) {
-			system.log_fact(.Info, Plate_Raised{window = window_field(clients[index].title[:])})
+			system.log_fact(.Info, Plate_Raised {window = window_field(clients[index].title[:])})
 		}
 	case .Restore:
 		if raise(position) {
 			clients[index].minimized = false
-			system.log_fact(.Info, Plate_Restored{window = window_field(clients[index].title[:])})
+			system.log_fact(.Info, Plate_Restored {window = window_field(clients[index].title[:])})
 		}
 	}
 	damage_whole_screen()
@@ -1439,7 +1474,7 @@ desktop_context_menu_records :: proc "contextless" (table: ^interface.Draw_Table
 }
 
 desktop_magnifier_sample :: proc "contextless" (dst_x, dst_y: int) -> graphics.Color {
-	zoom := max(i32(12), i32(desktop_magnifier.zoom_eighths))
+	zoom  := max(i32(12), i32(desktop_magnifier.zoom_eighths))
 	src_x := clamp(int(desktop_magnifier.view_x) + (dst_x * 8) / int(zoom), 0, max(0, frame.width - 1))
 	src_y := clamp(int(desktop_magnifier.view_y) + (dst_y * 8) / int(zoom), 0, max(0, frame.height - 1))
 	color := frame.pixels[src_y * frame.stride + src_x]
@@ -1449,11 +1484,11 @@ desktop_magnifier_sample :: proc "contextless" (dst_x, dst_y: int) -> graphics.C
 	case .Inverted:
 		return (^graphics.Color)(&color)^ ~ 0x00FF_FFFF
 	case .High_Contrast:
-		r := (color >> 16) & 0xFF
-		g := (color >> 8) & 0xFF
-		b := color & 0xFF
+		r    := (color >> 16) & 0xFF
+		g    := (color >> 8) & 0xFF
+		b    := color & 0xFF
 		luma := (r * 3 + g * 6 + b) / 10
-		return luma >= 96 ? graphics.COLOR_WHITE : graphics.Color(0x0000_0000)
+		return luma >= 96 ?graphics.COLOR_WHITE: graphics.Color(0x0000_0000)
 	}
 	return color
 }
@@ -1489,7 +1524,7 @@ desktop_workspace_apply_index :: proc "contextless" (ws: int) {
 	windows_menu_rows_build() // start_menu.odin
 	palette_entries_refresh()
 	damage_whole_screen()
-	system.log_fact(.Info, Workspace_Shown{workspace = u64(ws + 1)})
+	system.log_fact(.Info, Workspace_Shown {workspace = u64(ws + 1)})
 }
 
 // desktop_workspace_show_index switches to workspace ws (0..8) through Layout_Controller.
@@ -1524,7 +1559,7 @@ workspace_refused_during_drag_index :: proc "contextless" (ws: int) -> bool {
 	if ws == desktop_workspace_index || (dragging < 0 && resizing < 0) {
 		return false
 	}
-	system.log_fact(.Info, Workspace_Refused_During_Drag{workspace = u64(ws + 1)})
+	system.log_fact(.Info, Workspace_Refused_During_Drag {workspace = u64(ws + 1)})
 	return true
 }
 
@@ -1540,20 +1575,23 @@ workspace_refused_during_drag :: proc "contextless" (workspace: bar.Workspace) -
 workspace_order_apply :: proc "contextless" () {
 	ordered: [CLIENT_CAPACITY]int
 	count := 0
-	for i in 0 ..< order_count {
+
+	for i in 0..<order_count {
 		idx := order[i]
 		if clients[idx].workspace_index != desktop_workspace_index {
 			ordered[count] = idx
-			count += 1
+			count         += 1
 		}
 	}
-	for i in 0 ..< order_count {
+
+	for i in 0..<order_count {
 		idx := order[i]
 		if clients[idx].workspace_index == desktop_workspace_index {
 			ordered[count] = idx
-			count += 1
+			count         += 1
 		}
 	}
+
 	copy(order[:order_count], ordered[:order_count])
 }
 
@@ -1571,9 +1609,9 @@ desktop_window_workspace_move_index :: proc "contextless" (index: int, ws: int) 
 	if ws < len(bar.Workspace) {
 		client.workspace = bar.Workspace(ws)
 	}
-	client.minimized = false
+	client.minimized     = false
 	client.tiling_hidden = false
-	system.log_fact(.Info, Window_Moved_To_Workspace{window = window_field(client.title[:]), workspace = u64(ws + 1)})
+	system.log_fact(.Info, Window_Moved_To_Workspace {window = window_field(client.title[:]), workspace = u64(ws + 1)})
 	cmds: Layout_Command_List
 	if tiling_controller_move_window(&tiling_controller_state, index, ws, &cmds) {
 		layout_commands_apply(&cmds)
@@ -1611,12 +1649,12 @@ desktop_snap_window :: proc "contextless" (client: ^Client, zone: desktop_layout
 	}
 	if client.maximized {
 		client.maximized = false
-		system.log_fact(.Info, Window_Restored{window = window_field(client.title[:])})
+		system.log_fact(.Info, Window_Restored {window = window_field(client.title[:])})
 		palette_entries_refresh()
 	}
-	client.snap_zone = zone
+	client.snap_zone        = zone
 	client.restore_size_due = false
-	client.bar_refit_due = false
+	client.bar_refit_due    = false
 	window_frame_take(client, x, y, outer_width, outer_height)
 	return true
 }
@@ -1665,17 +1703,17 @@ desktop_toggle_maximize :: proc "contextless" (client: ^Client) -> bool {
 		}
 		client.saved_x, client.saved_y = client.x, client.y
 		client.saved_width, client.saved_height = client.width, client.height
-		client.maximized = true
-		client.snap_zone = .Maximized
+		client.maximized        = true
+		client.snap_zone        = .Maximized
 		client.restore_size_due = false
-		client.bar_refit_due = false
-		system.log_fact(.Info, Window_Maximized{window = window_field(client.title[:])})
+		client.bar_refit_due    = false
+		system.log_fact(.Info, Window_Maximized {window = window_field(client.title[:])})
 		window_frame_take(client, x, y, outer_width, outer_height)
 	} else {
-		client.maximized = false
-		client.snap_zone = .Floating
+		client.maximized     = false
+		client.snap_zone     = .Floating
 		client.bar_refit_due = false
-		system.log_fact(.Info, Window_Restored{window = window_field(client.title[:])})
+		system.log_fact(.Info, Window_Restored {window = window_field(client.title[:])})
 		// A request that waits cannot be crossed: the window takes its
 		// place now, and asks for its size when the request ends.
 		client.restore_size_due = window_waits_for_answer(client)
@@ -1719,12 +1757,12 @@ desktop_restore_under_pointer :: proc "contextless" (client: ^Client) {
 	if !client.maximized || window_waits_for_answer(client) {
 		return
 	}
-	frame_width := client.decoration == .Client ? 0 : 2 * BORDER
-	drag_x = bar.restored_hold_x(drag_x, client.width + frame_width, client.saved_width + frame_width)
-	client.maximized = false
-	client.snap_zone = .Floating
+	frame_width := client.decoration == .Client ?0: 2 * BORDER
+	drag_x       = bar.restored_hold_x(drag_x, client.width + frame_width, client.saved_width + frame_width)
+	client.maximized     = false
+	client.snap_zone     = .Floating
 	client.bar_refit_due = false
-	system.log_fact(.Info, Window_Restored{window = window_field(client.title[:])})
+	system.log_fact(.Info, Window_Restored {window = window_field(client.title[:])})
 	window_place_and_size_take(client, pointer_x - drag_x, pointer_y - drag_y, client.saved_width, client.saved_height)
 	palette_entries_refresh()
 	damage_whole_screen()
@@ -1748,7 +1786,7 @@ desktop_toggle_minimize :: proc "contextless" (client: ^Client) {
 	}
 	if !client.minimized {
 		// A minimized window gives the keys to the window behind it.
-		for index in 0 ..< len(clients) {
+		for index in 0..<len(clients) {
 			if &clients[index] == client {
 				window_minimize(index)
 				return
@@ -1775,7 +1813,7 @@ desktop_magnifier_set :: proc "contextless" (zoom_eighths: u16, tx, ty: i32) -> 
 		return false
 	}
 	desktop_magnifier.zoom_eighths = zoom_eighths
-	desktop_magnifier.enabled = true
+	desktop_magnifier.enabled      = true
 	desktop_magnifier_focus_logical(int(tx), int(ty))
 	damage_whole_screen()
 	return true
@@ -1785,7 +1823,7 @@ desktop_magnifier_toggle :: proc "contextless" (tx, ty: i32) {
 	if !desktop_features_ready {
 		return
 	}
-	assistive_magnifying = false
+	assistive_magnifying      = false
 	desktop_magnifier.enabled = !desktop_magnifier.enabled
 	if desktop_magnifier.enabled {
 		desktop_magnifier_focus_logical(int(tx), int(ty))
@@ -1803,13 +1841,13 @@ desktop_magnifier_focus_logical :: proc "contextless" (lx, ly: int) {
 	}
 	desktop_magnifier.screen_w = i32(frame.width)
 	desktop_magnifier.screen_h = i32(frame.height)
-	zoom := max(i32(12), i32(desktop_magnifier.zoom_eighths))
+	zoom   := max(i32(12), i32(desktop_magnifier.zoom_eighths))
 	view_w := (desktop_magnifier.screen_w * 8) / zoom
 	view_h := (desktop_magnifier.screen_h * 8) / zoom
-	max_x := max(i32(0), desktop_magnifier.screen_w - view_w)
-	max_y := max(i32(0), desktop_magnifier.screen_h - view_h)
-	px := clamp(i32(screen_pixel_of(lx)), 0, max(i32(0), desktop_magnifier.screen_w - 1))
-	py := clamp(i32(screen_pixel_of(ly)), 0, max(i32(0), desktop_magnifier.screen_h - 1))
+	max_x  := max(i32(0), desktop_magnifier.screen_w - view_w)
+	max_y  := max(i32(0), desktop_magnifier.screen_h - view_h)
+	px     := clamp(i32(screen_pixel_of(lx)), 0, max(i32(0), desktop_magnifier.screen_w - 1))
+	py     := clamp(i32(screen_pixel_of(ly)), 0, max(i32(0), desktop_magnifier.screen_h - 1))
 	desktop_magnifier.view_x = clamp((px * max_x) / max(i32(1), desktop_magnifier.screen_w - 1), 0, max_x)
 	desktop_magnifier.view_y = clamp((py * max_y) / max(i32(1), desktop_magnifier.screen_h - 1), 0, max_y)
 }
@@ -1849,16 +1887,16 @@ MAGNIFIER_BUTTON_HEIGHT :: 22
 // desktop_magnifier_bar_layout gives the logical rectangles of the floating
 // magnifier control bar and its zoom-out, zoom-in, and off buttons.
 desktop_magnifier_bar_layout :: proc "contextless" () -> (bar_rect, minus_rect, plus_rect, off_rect: Rectangle) {
-	bx := max(desktop_work_left() + MAGNIFIER_BAR_MARGIN, (desktop_work_left() + desktop_work_right() - MAGNIFIER_BAR_WIDTH) / 2)
-	by := desktop_work_top() + MAGNIFIER_BAR_MARGIN
-	bar_rect = {bx, by, bx + MAGNIFIER_BAR_WIDTH, by + MAGNIFIER_BAR_HEIGHT}
-	btn_y := by + (MAGNIFIER_BAR_HEIGHT - MAGNIFIER_BUTTON_HEIGHT) / 2
-	off_x := bar_rect.right - MAGNIFIER_BAR_MARGIN - MAGNIFIER_OFF_BUTTON_WIDTH
-	plus_x := off_x - MAGNIFIER_BUTTON_GAP - MAGNIFIER_STEP_BUTTON_WIDTH
-	minus_x := plus_x - MAGNIFIER_BUTTON_GAP - MAGNIFIER_STEP_BUTTON_WIDTH
+	bx        := max(desktop_work_left() + MAGNIFIER_BAR_MARGIN, (desktop_work_left() + desktop_work_right() - MAGNIFIER_BAR_WIDTH) / 2)
+	by        := desktop_work_top() + MAGNIFIER_BAR_MARGIN
+	bar_rect   = {bx, by, bx + MAGNIFIER_BAR_WIDTH, by + MAGNIFIER_BAR_HEIGHT}
+	btn_y     := by + (MAGNIFIER_BAR_HEIGHT - MAGNIFIER_BUTTON_HEIGHT) / 2
+	off_x     := bar_rect.right - MAGNIFIER_BAR_MARGIN - MAGNIFIER_OFF_BUTTON_WIDTH
+	plus_x    := off_x - MAGNIFIER_BUTTON_GAP - MAGNIFIER_STEP_BUTTON_WIDTH
+	minus_x   := plus_x - MAGNIFIER_BUTTON_GAP - MAGNIFIER_STEP_BUTTON_WIDTH
 	minus_rect = {minus_x, btn_y, minus_x + MAGNIFIER_STEP_BUTTON_WIDTH, btn_y + MAGNIFIER_BUTTON_HEIGHT}
-	plus_rect = {plus_x, btn_y, plus_x + MAGNIFIER_STEP_BUTTON_WIDTH, btn_y + MAGNIFIER_BUTTON_HEIGHT}
-	off_rect = {off_x, btn_y, off_x + MAGNIFIER_OFF_BUTTON_WIDTH, btn_y + MAGNIFIER_BUTTON_HEIGHT}
+	plus_rect  = {plus_x, btn_y, plus_x + MAGNIFIER_STEP_BUTTON_WIDTH, btn_y + MAGNIFIER_BUTTON_HEIGHT}
+	off_rect   = {off_x, btn_y, off_x + MAGNIFIER_OFF_BUTTON_WIDTH, btn_y + MAGNIFIER_BUTTON_HEIGHT}
 	return
 }
 
@@ -1877,7 +1915,7 @@ desktop_magnifier_bar_records :: proc "contextless" (table: ^interface.Draw_Tabl
 
 	// Format zoom factor in eighths ("Magnifier 2x" or "Magnifier 1.5x").
 	label_buf: [24]u8
-	w := system.Writer{buffer = label_buf[:]}
+	w := system.Writer {buffer = label_buf[:]}
 	system.write_part(&w, "Magnifier ")
 	eighths := u64(max(u16(12), desktop_magnifier.zoom_eighths))
 	system.write_unsigned(&w, eighths / 8)
@@ -1897,12 +1935,12 @@ desktop_magnifier_bar_records :: proc "contextless" (table: ^interface.Draw_Tabl
 	interface.draw_text(table, bar_rect.left + 10, text_y, system.written(&w), graphics.colors.text_strong, interface.FONT_INTERFACE)
 
 	draw_btn :: proc "contextless" (table: ^interface.Draw_Table, r: Rectangle, label: string, accent: bool) {
-		rw := r.right - r.left
-		rh := r.bottom - r.top
+		rw      := r.right - r.left
+		rh      := r.bottom - r.top
 		hovered := pointer_x >= r.left && pointer_x < r.right && pointer_y >= r.top && pointer_y < r.bottom
-		bg := accent ? graphics.colors.title : (hovered ? graphics.colors.card_top : graphics.colors.background)
-		fg := accent ? graphics.COLOR_WHITE : graphics.colors.text_strong
-		border := accent ? graphics.colors.title : graphics.colors.track
+		bg      := accent ?graphics.colors.title: (hovered ?graphics.colors.card_top: graphics.colors.background)
+		fg      := accent ?graphics.COLOR_WHITE: graphics.colors.text_strong
+		border  := accent ?graphics.colors.title: graphics.colors.track
 		interface.draw_rectangle(table, r.left, r.top, rw, rh, bg)
 		interface.draw_outline(table, r.left, r.top, rw, rh, 1, border)
 		tw := interface.text_measured_width(table, interface.FONT_INTERFACE, label)

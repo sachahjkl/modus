@@ -65,11 +65,11 @@ READ_LOG_FACTS_BASE_SIZE :: 24 // module_len(1) + fact_len(1) + pad(2) + max_rec
 // Closed set of commands accepted by the Agent Bridge.
 // Zero means unset and is refused at the border.
 Bridge_Command_Kind :: enum u32 {
-	None           = 0,
-	Eval_Lex       = 1,
-	Read_Screen    = 2,
-	Send_Key       = 3,
-	Send_Pointer   = 4,
+	None         = 0,
+	Eval_Lex     = 1,
+	Read_Screen  = 2,
+	Send_Key     = 3,
+	Send_Pointer = 4,
 	Read_Log_Facts = 5,
 	Eval_Step      = 6,
 }
@@ -80,8 +80,8 @@ Bridge_Command_Kind :: enum u32 {
 // no outcome: only an ended request has one. Zero means unset and is
 // refused at the border.
 Bridge_Request_State :: enum u32 {
-	None                        = 0,
-	Ended                       = 1,
+	None  = 0,
+	Ended = 1,
 	Awaiting_Principal_Approval = 2,
 }
 
@@ -100,35 +100,35 @@ Bridge_Permissions :: bit_set[Bridge_Permission; u64]
 
 // Bit mask of all defined Bridge_Permission bits.
 BRIDGE_PERMISSION_KNOWN_MASK :: (u64(1) << u64(Bridge_Permission.Eval_Lex)) |
-	(u64(1) << u64(Bridge_Permission.Read_Screen)) |
-	(u64(1) << u64(Bridge_Permission.Send_Input)) |
-	(u64(1) << u64(Bridge_Permission.Read_Log_Facts)) |
-	(u64(1) << u64(Bridge_Permission.Eval_Step))
+(u64(1) << u64(Bridge_Permission.Read_Screen)) |
+(u64(1) << u64(Bridge_Permission.Send_Input)) |
+(u64(1) << u64(Bridge_Permission.Read_Log_Facts)) |
+(u64(1) << u64(Bridge_Permission.Eval_Step))
 
 // Closed set of refusal causes returned by bridge framing, payload checks,
 // and authorization rules.
 Bridge_Refusal :: enum u32 {
-	None                        = 0,
-	Bad_Header                  = 1,
-	Truncated                   = 2,
-	Trailing_Bytes              = 3,
-	Buffer_Too_Small            = 4,
-	Unknown_Command             = 5,
-	Unknown_State               = 6,
-	Invalid_Permissions         = 7,
-	Permission_Denied           = 8,
-	Client_Key_Missing          = 9,
-	Wide_Grant_Required         = 10,
-	Wide_Grant_Not_Active       = 11,
-	Wide_Grant_Expired          = 12,
-	Window_Not_In_Scope         = 13,
+	None       = 0,
+	Bad_Header = 1,
+	Truncated  = 2,
+	Trailing_Bytes        = 3,
+	Buffer_Too_Small      = 4,
+	Unknown_Command       = 5,
+	Unknown_State         = 6,
+	Invalid_Permissions   = 7,
+	Permission_Denied     = 8,
+	Client_Key_Missing    = 9,
+	Wide_Grant_Required   = 10,
+	Wide_Grant_Not_Active = 11,
+	Wide_Grant_Expired    = 12,
+	Window_Not_In_Scope   = 13,
 	Principal_Approval_Required = 14,
-	Invalid_Field               = 15,
-	Payload_Too_Large           = 16,
-	Act_Log_Required            = 17,
-	Invalid_Text                = 18,
-	Approval_Mismatch           = 19,
-	Approval_Already_Used       = 20,
+	Invalid_Field     = 15,
+	Payload_Too_Large = 16,
+	Act_Log_Required  = 17,
+	Invalid_Text      = 18,
+	Approval_Mismatch = 19,
+	Approval_Already_Used = 20,
 }
 
 // Closed set of picture encodings requested through Read_Screen.
@@ -156,11 +156,11 @@ Lex_Column_Kind :: enum u8 {
 
 @(rodata)
 LEX_COLUMN_KIND_NAMES := [Lex_Column_Kind]string {
-	.None        = "none",
-	.Text        = "text",
-	.Integer     = "integer",
-	.Size        = "size",
-	.Time        = "time",
+	.None = "none",
+	.Text = "text",
+	.Integer = "integer",
+	.Size = "size",
+	.Time = "time",
 	.Hexadecimal = "hexadecimal",
 }
 
@@ -177,6 +177,7 @@ lex_column_kind_of_name :: proc "contextless" (name: string) -> (kind: Lex_Colum
 			return candidate, true
 		}
 	}
+
 	return .None, false
 }
 
@@ -224,32 +225,32 @@ Lex_Value_Kind :: enum u8 {
 
 // Canonical decoded command frame.
 Bridge_Command_Frame :: struct {
-	command:          Bridge_Command_Kind,
-	request_id:       u64,
-	principal_id:     u64,
-	grant_serial:     u64,
+	command:      Bridge_Command_Kind,
+	request_id:   u64,
+	principal_id: u64,
+	grant_serial: u64,
 	target_window_id: u64,
 	client_key_hash:  blake3.Hash,
-	payload:          []u8,
+	payload: []u8,
 }
 
 // Canonical decoded response frame. The outcome is Succeeded for a request
 // that waits.
 Bridge_Response_Frame :: struct {
-	state:               Bridge_Request_State,
-	outcome:             call_outcome.Call_Outcome,
-	refusal:             Bridge_Refusal,
-	request_id:          u64,
+	state:      Bridge_Request_State,
+	outcome:    call_outcome.Call_Outcome,
+	refusal:    Bridge_Refusal,
+	request_id: u64,
 	act_sequence_number: u64,
 	act_record_hash:     blake3.Hash,
-	payload:             []u8,
+	payload: []u8,
 }
 
 // Typed payload for Read_Screen.
 Read_Screen_Payload :: struct {
-	format:          Screen_Picture_Format,
-	max_width:       u32,
-	max_height:      u32,
+	format:     Screen_Picture_Format,
+	max_width:  u32,
+	max_height: u32,
 	wait_settled_ms: u32,
 }
 
@@ -269,19 +270,19 @@ Read_Log_Facts_Payload :: struct {
 	module_filter_bytes:     [MAX_FILTER_NAME_BYTES]u8,
 	fact_name_filter_length: u8,
 	fact_name_filter_bytes:  [MAX_FILTER_NAME_BYTES]u8,
-	sequence_start:          u64,
-	sequence_end:            u64,
-	max_records:             u32,
+	sequence_start: u64,
+	sequence_end:   u64,
+	max_records:    u32,
 }
 
 // Principal-approved client key policy evaluated by bridge_authorize_command.
 Bridge_Client_Policy :: struct {
-	client_key_public:     [32]u8,
-	principal_id:          u64,
-	permissions_word:      u64,
-	remote_uses_word:      u64,
-	has_wide_grant:        bool,
-	wide_grant_serial:     u64,
+	client_key_public: [32]u8,
+	principal_id:      u64,
+	permissions_word:  u64,
+	remote_uses_word:  u64,
+	has_wide_grant:    bool,
+	wide_grant_serial: u64,
 	wide_grant_state_word: u64,
 	wide_grant_terms:      wide_grants.Wide_Grant_Terms,
 	wide_grant_created_ms: u64,
@@ -293,19 +294,19 @@ Bridge_Client_Policy :: struct {
 // call runs. It holds no flag of the caller about the sensitivity of the
 // command: the bridge classifies each command itself.
 Bridge_Authorization_Request :: struct {
-	command:           Bridge_Command_Kind,
-	now_ms:            u64,
-	target_window_id:  u64,
-	lex_line:          []u8,
+	command: Bridge_Command_Kind,
+	now_ms:  u64,
+	target_window_id: u64,
+	lex_line:         []u8,
 	pointer_has_click: bool,
 }
 
 // Closed set of the classes of an Eval_Lex line (lex_line_classify).
 // Zero means unset and is refused.
 Lex_Line_Class :: enum u8 {
-	None                        = 0,
-	Malformed                   = 1, // Not exactly one call with literal arguments: refused.
-	Read_Only                   = 2, // One call of an export of READ_ONLY_EXPORTS: runs at once.
+	None      = 0,
+	Malformed = 1, // Not exactly one call with literal arguments: refused.
+	Read_Only = 2, // One call of an export of READ_ONLY_EXPORTS: runs at once.
 	Requires_Principal_Approval = 3, // One call of any other export: waits for the principal.
 }
 
@@ -321,7 +322,7 @@ Read_Only_Export :: struct {
 // rolls back, attaches, sets, clears, asks a dialog or reads the act
 // records or the memory of another process.
 @(rodata)
-READ_ONLY_EXPORTS := Read_Only_Export .[
+READ_ONLY_EXPORTS := Read_Only_Export.[
 	{"log", "records"},
 	{"log", "process_records"},
 	{"log", "value_runs"},
@@ -358,71 +359,71 @@ READ_ONLY_EXPORTS := Read_Only_Export .[
 // (Ended with Succeeded), it waits for the principal, or the bridge refused
 // it (Ended with the outcome of its refusal).
 Bridge_Authorization_Decision :: struct {
-	state:             Bridge_Request_State,
-	outcome:           call_outcome.Call_Outcome,
-	refusal:           Bridge_Refusal,
+	state:   Bridge_Request_State,
+	outcome: call_outcome.Call_Outcome,
+	refusal: Bridge_Refusal,
 	required_act_kind: wide_grants.Act_Kind,
 }
 
 // Name tables for diagnostics and structured host JSON responses.
 @(rodata)
 BRIDGE_COMMAND_KIND_NAMES := [Bridge_Command_Kind]string {
-	.None           = "None",
-	.Eval_Lex       = "Eval_Lex",
-	.Read_Screen    = "Read_Screen",
-	.Send_Key       = "Send_Key",
-	.Send_Pointer   = "Send_Pointer",
+	.None = "None",
+	.Eval_Lex = "Eval_Lex",
+	.Read_Screen = "Read_Screen",
+	.Send_Key = "Send_Key",
+	.Send_Pointer = "Send_Pointer",
 	.Read_Log_Facts = "Read_Log_Facts",
-	.Eval_Step      = "Eval_Step",
+	.Eval_Step = "Eval_Step",
 }
 
 @(rodata)
 BRIDGE_REQUEST_STATE_NAMES := [Bridge_Request_State]string {
-	.None                        = "None",
-	.Ended                       = "Ended",
+	.None = "None",
+	.Ended = "Ended",
 	.Awaiting_Principal_Approval = "Awaiting_Principal_Approval",
 }
 
 @(rodata)
 BRIDGE_REFUSAL_NAMES := [Bridge_Refusal]string {
-	.None                        = "None",
-	.Bad_Header                  = "Bad_Header",
-	.Truncated                   = "Truncated",
-	.Trailing_Bytes              = "Trailing_Bytes",
-	.Buffer_Too_Small            = "Buffer_Too_Small",
-	.Unknown_Command             = "Unknown_Command",
-	.Unknown_State               = "Unknown_State",
-	.Invalid_Permissions         = "Invalid_Permissions",
-	.Permission_Denied           = "Permission_Denied",
-	.Client_Key_Missing          = "Client_Key_Missing",
-	.Wide_Grant_Required         = "Wide_Grant_Required",
-	.Wide_Grant_Not_Active       = "Wide_Grant_Not_Active",
-	.Wide_Grant_Expired          = "Wide_Grant_Expired",
-	.Window_Not_In_Scope         = "Window_Not_In_Scope",
+	.None = "None",
+	.Bad_Header = "Bad_Header",
+	.Truncated = "Truncated",
+	.Trailing_Bytes = "Trailing_Bytes",
+	.Buffer_Too_Small = "Buffer_Too_Small",
+	.Unknown_Command = "Unknown_Command",
+	.Unknown_State = "Unknown_State",
+	.Invalid_Permissions = "Invalid_Permissions",
+	.Permission_Denied = "Permission_Denied",
+	.Client_Key_Missing = "Client_Key_Missing",
+	.Wide_Grant_Required = "Wide_Grant_Required",
+	.Wide_Grant_Not_Active = "Wide_Grant_Not_Active",
+	.Wide_Grant_Expired = "Wide_Grant_Expired",
+	.Window_Not_In_Scope = "Window_Not_In_Scope",
 	.Principal_Approval_Required = "Principal_Approval_Required",
-	.Invalid_Field               = "Invalid_Field",
-	.Payload_Too_Large           = "Payload_Too_Large",
-	.Act_Log_Required            = "Act_Log_Required",
-	.Invalid_Text                = "Invalid_Text",
-	.Approval_Mismatch           = "Approval_Mismatch",
-	.Approval_Already_Used       = "Approval_Already_Used",
+	.Invalid_Field = "Invalid_Field",
+	.Payload_Too_Large = "Payload_Too_Large",
+	.Act_Log_Required = "Act_Log_Required",
+	.Invalid_Text = "Invalid_Text",
+	.Approval_Mismatch = "Approval_Mismatch",
+	.Approval_Already_Used = "Approval_Already_Used",
 }
 
 @(rodata)
 SCREEN_PICTURE_FORMAT_NAMES := [Screen_Picture_Format]string {
-	.None     = "None",
-	.Png      = "png",
+	.None = "None",
+	.Png = "png",
 	.Raw_Bgrx = "raw_bgrx",
 }
 
 @(rodata)
 LEX_VALUE_KIND_NAMES := [Lex_Value_Kind]string {
-	.None        = "none",
-	.Integer     = "integer",
-	.Text        = "text",
-	.Boolean     = "boolean",
-	.Table       = "table",
-	.Record      = "record",
+	.None = "none",
+	.Integer = "integer",
+	.Text = "text",
+	.Boolean = "boolean",
+	.Table = "table",
+	.Record = "record",
 	.Enum_Member = "enum",
 }
 
@@ -560,9 +561,11 @@ lex_value_kind_name :: proc "contextless" (kind: Lex_Value_Kind) -> string {
 @(private = "file")
 bytes_all_zero :: proc "contextless" (data: []u8) -> bool {
 	accumulated: u8 = 0
+
 	for item in data {
 		accumulated |= item
 	}
+
 	return accumulated == 0
 }
 
@@ -592,14 +595,18 @@ encode_command_frame :: proc "contextless" (frame: ^Bridge_Command_Frame, output
 	byte_order.write_u64_little_endian(output, 24, frame.principal_id)
 	byte_order.write_u64_little_endian(output, 32, frame.grant_serial)
 	byte_order.write_u64_little_endian(output, 40, frame.target_window_id)
-	for index in 0 ..< blake3.HASH_SIZE {
+
+	for index in 0..<blake3.HASH_SIZE {
 		output[48 + index] = frame.client_key_hash[index]
 	}
+
 	byte_order.write_u32_little_endian(output, 80, u32(len(frame.payload)))
 	byte_order.write_u32_little_endian(output, 84, 0)
-	for index in 0 ..< len(frame.payload) {
+
+	for index in 0..<len(frame.payload) {
 		output[COMMAND_HEADER_SIZE + index] = frame.payload[index]
 	}
+
 	return total, .None
 }
 
@@ -622,18 +629,20 @@ decode_command_frame :: proc "contextless" (input: []u8) -> (frame: Bridge_Comma
 	if request_id == 0 {
 		return {}, .Invalid_Field
 	}
-	principal_id := byte_order.read_u64_little_endian(input, 24)
-	grant_serial := byte_order.read_u64_little_endian(input, 32)
+	principal_id     := byte_order.read_u64_little_endian(input, 24)
+	grant_serial     := byte_order.read_u64_little_endian(input, 32)
 	target_window_id := byte_order.read_u64_little_endian(input, 40)
 	client_key_hash: blake3.Hash
-	for index in 0 ..< blake3.HASH_SIZE {
+
+	for index in 0..<blake3.HASH_SIZE {
 		client_key_hash[index] = input[48 + index]
 	}
+
 	if bytes_all_zero(client_key_hash[:]) {
 		return {}, .Client_Key_Missing
 	}
 	payload_length := byte_order.read_u32_little_endian(input, 80)
-	reserved := byte_order.read_u32_little_endian(input, 84)
+	reserved       := byte_order.read_u32_little_endian(input, 84)
 	if reserved != 0 {
 		return {}, .Bad_Header
 	}
@@ -648,13 +657,13 @@ decode_command_frame :: proc "contextless" (input: []u8) -> (frame: Bridge_Comma
 		return {}, .Trailing_Bytes
 	}
 	return Bridge_Command_Frame {
-		command          = command,
-		request_id       = request_id,
-		principal_id     = principal_id,
-		grant_serial     = grant_serial,
+		command      = command,
+		request_id   = request_id,
+		principal_id = principal_id,
+		grant_serial = grant_serial,
 		target_window_id = target_window_id,
 		client_key_hash  = client_key_hash,
-		payload          = input[COMMAND_HEADER_SIZE:],
+		payload = input[COMMAND_HEADER_SIZE:],
 	}, .None
 }
 
@@ -688,14 +697,18 @@ encode_response_frame :: proc "contextless" (frame: ^Bridge_Response_Frame, outp
 	byte_order.write_u32_little_endian(output, 16, u32(frame.refusal))
 	byte_order.write_u64_little_endian(output, 20, frame.request_id)
 	byte_order.write_u64_little_endian(output, 28, frame.act_sequence_number)
-	for index in 0 ..< blake3.HASH_SIZE {
+
+	for index in 0..<blake3.HASH_SIZE {
 		output[36 + index] = frame.act_record_hash[index]
 	}
+
 	byte_order.write_u32_little_endian(output, 68, u32(len(frame.payload)))
 	byte_order.write_u32_little_endian(output, 72, u32(frame.outcome))
-	for index in 0 ..< len(frame.payload) {
+
+	for index in 0..<len(frame.payload) {
 		output[RESPONSE_HEADER_SIZE + index] = frame.payload[index]
 	}
+
 	return total, .None
 }
 
@@ -722,9 +735,11 @@ decode_response_frame :: proc "contextless" (input: []u8) -> (frame: Bridge_Resp
 	}
 	act_sequence := byte_order.read_u64_little_endian(input, 28)
 	act_hash: blake3.Hash
-	for index in 0 ..< blake3.HASH_SIZE {
+
+	for index in 0..<blake3.HASH_SIZE {
 		act_hash[index] = input[36 + index]
 	}
+
 	payload_length := byte_order.read_u32_little_endian(input, 68)
 	// The outcome word crosses its border: a word that names no outcome, and
 	// an outcome of a request that waits, are refused.
@@ -746,13 +761,13 @@ decode_response_frame :: proc "contextless" (input: []u8) -> (frame: Bridge_Resp
 		return {}, .Trailing_Bytes
 	}
 	return Bridge_Response_Frame {
-		state               = state,
-		outcome             = outcome,
-		refusal             = decoded_refusal,
-		request_id          = request_id,
+		state      = state,
+		outcome    = outcome,
+		refusal    = decoded_refusal,
+		request_id = request_id,
 		act_sequence_number = act_sequence,
 		act_record_hash     = act_hash,
-		payload             = input[RESPONSE_HEADER_SIZE:],
+		payload = input[RESPONSE_HEADER_SIZE:],
 	}, .None
 }
 
@@ -815,9 +830,9 @@ decode_read_screen_payload :: proc "contextless" (input: []u8) -> (payload: Read
 		return {}, .Bad_Header
 	}
 	candidate := Read_Screen_Payload {
-		format          = format,
-		max_width       = byte_order.read_u32_little_endian(input, 4),
-		max_height      = byte_order.read_u32_little_endian(input, 8),
+		format     = format,
+		max_width  = byte_order.read_u32_little_endian(input, 4),
+		max_height = byte_order.read_u32_little_endian(input, 8),
 		wait_settled_ms = byte_order.read_u32_little_endian(input, 12),
 	}
 	validate_read_screen_payload(&candidate) or check {
@@ -942,11 +957,13 @@ optional_filter_name_valid :: proc "contextless" (bytes: []u8, length: u8) -> bo
 			return false
 		}
 	}
+
 	for pad in bytes[size:] {
 		if pad != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -985,13 +1002,17 @@ encode_read_log_facts_payload :: proc "contextless" (payload: ^Read_Log_Facts_Pa
 	byte_order.write_u64_little_endian(output, 8, payload.sequence_start)
 	byte_order.write_u64_little_endian(output, 16, payload.sequence_end)
 	position := READ_LOG_FACTS_BASE_SIZE
-	for index in 0 ..< int(payload.module_filter_length) {
+
+	for index in 0..<int(payload.module_filter_length) {
 		output[position + index] = payload.module_filter_bytes[index]
 	}
+
 	position += int(payload.module_filter_length)
-	for index in 0 ..< int(payload.fact_name_filter_length) {
+
+	for index in 0..<int(payload.fact_name_filter_length) {
 		output[position + index] = payload.fact_name_filter_bytes[index]
 	}
+
 	return total, .None
 }
 
@@ -1000,7 +1021,7 @@ decode_read_log_facts_payload :: proc "contextless" (input: []u8) -> (payload: R
 		return {}, .Truncated
 	}
 	module_len := input[0]
-	fact_len := input[1]
+	fact_len   := input[1]
 	if input[2] != 0 || input[3] != 0 {
 		return {}, .Bad_Header
 	}
@@ -1017,18 +1038,22 @@ decode_read_log_facts_payload :: proc "contextless" (input: []u8) -> (payload: R
 	candidate := Read_Log_Facts_Payload {
 		module_filter_length    = module_len,
 		fact_name_filter_length = fact_len,
-		max_records             = byte_order.read_u32_little_endian(input, 4),
-		sequence_start          = byte_order.read_u64_little_endian(input, 8),
-		sequence_end            = byte_order.read_u64_little_endian(input, 16),
+		max_records    = byte_order.read_u32_little_endian(input, 4),
+		sequence_start = byte_order.read_u64_little_endian(input, 8),
+		sequence_end   = byte_order.read_u64_little_endian(input, 16),
 	}
 	position := READ_LOG_FACTS_BASE_SIZE
-	for index in 0 ..< int(module_len) {
+
+	for index in 0..<int(module_len) {
 		candidate.module_filter_bytes[index] = input[position + index]
 	}
+
 	position += int(module_len)
-	for index in 0 ..< int(fact_len) {
+
+	for index in 0..<int(fact_len) {
 		candidate.fact_name_filter_bytes[index] = input[position + index]
 	}
+
 	validate_read_log_facts_payload(&candidate) or check {
 		return {}, check
 	}
@@ -1073,12 +1098,14 @@ bytes_equal_literal :: proc "contextless" (slice_bytes: []u8, literal: string) -
 	if len(slice_bytes) != len(literal) {
 		return false
 	}
-	raw := transmute([]u8)literal
-	for index in 0 ..< len(raw) {
+	raw := transmute([]u8) literal
+
+	for index in 0..<len(raw) {
 		if slice_bytes[index] != raw[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -1111,9 +1138,11 @@ parser_name :: proc "contextless" (parser: ^Lex_Call_Parser) -> (name: []u8, ok:
 		return nil, false
 	}
 	start := parser.position
+
 	for !parser_at_end(parser) && is_lex_name_byte(parser.line[parser.position]) {
 		parser.position += 1
 	}
+
 	return parser.line[start:parser.position], true
 }
 
@@ -1124,9 +1153,11 @@ parser_literal :: proc "contextless" (parser: ^Lex_Call_Parser) -> bool {
 	switch {
 	case ch == '"':
 		parser.position += 1
+
 		for !parser_at_end(parser) && parser.line[parser.position] != '"' {
 			parser.position += 1
 		}
+
 		if parser_at_end(parser) {
 			return false
 		}
@@ -1137,15 +1168,17 @@ parser_literal :: proc "contextless" (parser: ^Lex_Call_Parser) -> bool {
 			parser.position += 1
 		}
 		digits := 0
+
 		for !parser_at_end(parser) && parser.line[parser.position] >= '0' && parser.line[parser.position] <= '9' {
 			parser.position += 1
 			digits += 1
 		}
+
 		// A digit run that goes on with a letter is no integer of Lex.
 		return digits > 0 && !is_lex_name_byte(parser_peek(parser))
 	case ch == '.':
 		parser.position += 1
-		_, member_ok := parser_name(parser)
+		_, member_ok    := parser_name(parser)
 		return member_ok && parser_peek(parser) != '.'
 	case is_lex_name_start(ch):
 		word, _ := parser_name(parser)
@@ -1155,10 +1188,12 @@ parser_literal :: proc "contextless" (parser: ^Lex_Call_Parser) -> bool {
 		if bytes_equal_literal(word, "blake3") && parser_peek(parser) == ':' {
 			parser.position += 1
 			digits := 0
+
 			for !parser_at_end(parser) && is_lower_hex_digit(parser.line[parser.position]) {
 				parser.position += 1
 				digits += 1
 			}
+
 			return digits == 2 * blake3.HASH_SIZE && !is_lex_name_byte(parser_peek(parser))
 		}
 		// A bare name can name a command or an export: it is no literal.
@@ -1170,7 +1205,7 @@ parser_literal :: proc "contextless" (parser: ^Lex_Call_Parser) -> bool {
 // parser_comparison reads the operator of a named argument or of a condition.
 @(private = "file")
 parser_comparison :: proc "contextless" (parser: ^Lex_Call_Parser) -> bool {
-	first := parser_peek(parser)
+	first  := parser_peek(parser)
 	second := parser_peek(parser, 1)
 	switch first {
 	case '=':
@@ -1186,7 +1221,7 @@ parser_comparison :: proc "contextless" (parser: ^Lex_Call_Parser) -> bool {
 		parser.position += 2
 		return true
 	case '<', '>':
-		parser.position += second == '=' ? 2 : 1
+		parser.position += second == '=' ?2: 1
 		return true
 	}
 	return false
@@ -1198,7 +1233,7 @@ parser_comparison :: proc "contextless" (parser: ^Lex_Call_Parser) -> bool {
 parser_argument :: proc "contextless" (parser: ^Lex_Call_Parser) -> bool {
 	ch := parser_peek(parser)
 	if is_lex_name_start(ch) {
-		saved := parser.position
+		saved   := parser.position
 		word, _ := parser_name(parser)
 		is_literal_word := bytes_equal_literal(word, "true") || bytes_equal_literal(word, "false") || (bytes_equal_literal(word, "blake3") && parser_peek(parser) == ':')
 		if is_literal_word {
@@ -1225,7 +1260,8 @@ lex_line_single_call :: proc "contextless" (line: []u8) -> (service: []u8, expor
 			return nil, nil, false
 		}
 	}
-	parser := Lex_Call_Parser{line = line}
+
+	parser := Lex_Call_Parser {line = line}
 	parser_skip_spaces(&parser)
 	service = parser_name(&parser) or_return
 	if parser_peek(&parser) != '.' {
@@ -1280,6 +1316,7 @@ lex_export_is_read_only :: proc "contextless" (service: []u8, export: []u8) -> b
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -1421,7 +1458,7 @@ bridge_authorize_command :: proc "contextless" (
 		}
 		act_kind := wide_grants.Act_Kind.Key_Injected
 		if request.command == .Send_Pointer {
-			act_kind = request.pointer_has_click ? .Pointer_Clicked : .Pointer_Moved
+			act_kind = request.pointer_has_click ? .Pointer_Clicked: .Pointer_Moved
 		}
 		return {state = .Ended, outcome = .Succeeded, refusal = .None, required_act_kind = act_kind}
 
@@ -1439,9 +1476,9 @@ Approved_Act_Binding :: struct {
 	act_number:      u64,
 	principal_state: assistant_contract.Act_State,
 	service:         []u8,
-	export:          []u8,
-	line_hash:       blake3.Hash,
-	already_used:    bool,
+	export:       []u8,
+	line_hash:    blake3.Hash,
+	already_used: bool,
 }
 
 // classify_lex_sensitive_action maps a single-call Lex service.export to the
@@ -1486,11 +1523,13 @@ bytes_equal_slices :: proc "contextless" (a, b: []u8) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		if a[i] != b[i] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -1586,8 +1625,8 @@ bridge_authorize_approved_act :: proc "contextless" (
 	}
 	expected_line_hash := blake3.hash(lex_line)
 	if !bytes_equal_slices(binding.service, service) ||
-	   !bytes_equal_slices(binding.export, export) ||
-	   binding.line_hash != expected_line_hash {
+	!bytes_equal_slices(binding.export, export) ||
+	binding.line_hash != expected_line_hash {
 		return bridge_refused(.Approval_Mismatch)
 	}
 	return {state = .Ended, outcome = .Succeeded, refusal = .None, required_act_kind = .Call_Made}

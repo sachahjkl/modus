@@ -16,7 +16,7 @@ Vector :: struct {
 }
 
 @(private = "file")
-vectors := Vector .[
+vectors := Vector.[
 	{0, "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"},
 	{1, "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213"},
 	{2, "7b7015bb92cf0b318037702a6cdd81dee41224f734684c2c122cd6359cb1ee63"},
@@ -58,15 +58,18 @@ vectors := Vector .[
 official_vectors :: proc(t: ^testing.T) {
 	input := ([^]u8)(_rt.heap_alloc(102400))[:102400]
 	defer _rt.heap_free(raw_data(input))
+
 	for &b, i in input {
 		b = u8(i % 251)
 	}
+
 	hex_buf: [HASH_SIZE * 2]u8
+
 	for vector in vectors {
-		result := hash(input[:vector.size])
+		result       := hash(input[:vector.size])
 		written, err := encoding.hex_encode_into(hex_buf[:], result[:])
 		testing.expect(t, err == .None)
-		text := transmute(string)written
+		text := transmute(string) written
 		testing.expect(t, text == vector.hash, "official vector hash mismatch")
 		// Verify that root_words_with_key with INITIAL_VALUE and no domain
 		// flags reproduces every official plain BLAKE3 vector.
@@ -78,7 +81,7 @@ official_vectors :: proc(t: ^testing.T) {
 // The keyed vectors of the same official file: key is the 32 bytes of
 // "whats the Elvish word for friend".
 @(private = "file")
-keyed_vectors := Vector .[
+keyed_vectors := Vector.[
 	{0, "92b2b75604ed3c761f9d6f62392c8a9227ad0ea3f09573e783f1498a4ed60d26"},
 	{1, "6d7878dfff2f485635d39013278ae14f1454b8c0a3a2d34bc1ab38228a80c95b"},
 	{1023, "c951ecdf03288d0fcc96ee3413563d8a6d3589547f2c2fb36d9786470f1b9d6e"},
@@ -90,24 +93,30 @@ keyed_vectors := Vector .[
 official_keyed_vectors :: proc(t: ^testing.T) {
 	input := ([^]u8)(_rt.heap_alloc(3073))[:3073]
 	defer _rt.heap_free(raw_data(input))
+
 	for &b, i in input {
 		b = u8(i % 251)
 	}
+
 	key: Hash
 	key_text := "whats the Elvish word for friend"
-	for index in 0 ..< HASH_SIZE {
+
+	for index in 0..<HASH_SIZE {
 		key[index] = key_text[index]
 	}
+
 	hex_buf: [HASH_SIZE * 2]u8
+
 	for vector in keyed_vectors {
-		result := keyed_hash(key, input[:vector.size])
+		result       := keyed_hash(key, input[:vector.size])
 		written, err := encoding.hex_encode_into(hex_buf[:], result[:])
 		testing.expect(t, err == .None)
-		text := transmute(string)written
+		text := transmute(string) written
 		testing.expect(t, text == vector.hash, "official keyed vector hash mismatch")
 	}
+
 	// A different key gives a different tag for the same input.
-	other_key := key
+	other_key    := key
 	other_key[0] ~= 1
 	testing.expect(t, keyed_hash(other_key, input[:64]) != keyed_hash(key, input[:64]))
 	testing.expect(t, keyed_hash(key, input[:64]) != hash(input[:64]))
@@ -118,12 +127,14 @@ derive_key_domain_separation :: proc(t: ^testing.T) {
 	sizes := int.[0, 1, 63, 64, 65, 1024, 1025, 4096, 8193]
 	input := ([^]u8)(_rt.heap_alloc(8193))[:8193]
 	defer _rt.heap_free(raw_data(input))
+
 	for &b, i in input {
 		b = u8(i % 251)
 	}
+
 	for size in sizes {
-		slice := input[:size]
-		plain := hash(slice)
+		slice     := input[:size]
+		plain     := hash(slice)
 		derived_a := derive_key("modus tree v1", slice)
 		derived_b := derive_key("modus object v1", slice)
 		derived_a_again := derive_key("modus tree v1", slice)
@@ -131,13 +142,16 @@ derive_key_domain_separation :: proc(t: ^testing.T) {
 		testing.expect(t, derived_a != derived_b, "distinct contexts collided")
 		testing.expect_value(t, derived_a, derived_a_again)
 	}
+
 	// Multi-chunk context string (> 1024 bytes) works and differs from short context.
 	long_context := ([^]u8)(_rt.heap_alloc(2049))[:2049]
 	defer _rt.heap_free(raw_data(long_context))
+
 	for &b, i in long_context {
 		b = u8('a' + (i % 26))
 	}
-	long_derived := derive_key(string(long_context), input[:128])
+
+	long_derived  := derive_key(string(long_context), input[:128])
 	short_derived := derive_key("modus tree v1", input[:128])
 	testing.expect(t, long_derived != short_derived)
 	testing.expect(t, long_derived != hash(input[:128]))
@@ -147,12 +161,14 @@ derive_key_domain_separation :: proc(t: ^testing.T) {
 chaining_value_bytes_roundtrip_and_tree_root_match :: proc(t: ^testing.T) {
 	input := ([^]u8)(_rt.heap_alloc(8 * CHUNK_SIZE + 37))[:8 * CHUNK_SIZE + 37]
 	defer _rt.heap_free(raw_data(input))
+
 	for &b, i in input {
 		b = u8(i % 251)
 	}
-	left := subtree_chaining_value(input[:8 * CHUNK_SIZE], 0)
-	right := subtree_chaining_value(input[8 * CHUNK_SIZE:], 8)
-	left_bytes := chaining_value_bytes(left)
+
+	left        := subtree_chaining_value(input[:8 * CHUNK_SIZE], 0)
+	right       := subtree_chaining_value(input[8 * CHUNK_SIZE:], 8)
+	left_bytes  := chaining_value_bytes(left)
 	right_bytes := chaining_value_bytes(right)
 	testing.expect_value(t, chaining_value_of_bytes(left_bytes), left)
 	testing.expect_value(t, chaining_value_of_bytes(right_bytes), right)

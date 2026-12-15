@@ -40,6 +40,7 @@ workstation_bus_configure_pic_lines :: proc "contextless" (machine: ^guest_os.Li
 	if machine == nil {
 		return
 	}
+
 	for line in (u8.[WORKSTATION_BLK_IRQ, WORKSTATION_NET_IRQ, WORKSTATION_GPU_IRQ, WORKSTATION_KEYBOARD_IRQ, WORKSTATION_POINTER_IRQ]) {
 		if line < 8 {
 			machine.interrupts.primary.level |= 1 << line
@@ -62,30 +63,31 @@ workstation_bus_device_places :: proc "contextless" (
 			return count
 		}
 		out[count] = p
-		count += 1
+		count     += 1
 	}
+
 	if bus == nil {
 		return count
 	}
 	if bus.blk.attached && count < len(out) {
 		out[count] = {base = WORKSTATION_BLK_BASE, interrupt_line = WORKSTATION_BLK_IRQ}
-		count += 1
+		count     += 1
 	}
 	if bus.net.enabled && count < len(out) {
 		out[count] = {base = WORKSTATION_NET_BASE, interrupt_line = WORKSTATION_NET_IRQ}
-		count += 1
+		count     += 1
 	}
 	if bus.gpu.enabled && count < len(out) {
 		out[count] = {base = WORKSTATION_GPU_BASE, interrupt_line = WORKSTATION_GPU_IRQ}
-		count += 1
+		count     += 1
 	}
 	if bus.keyboard.transport.device_id != 0 && count < len(out) {
 		out[count] = {base = WORKSTATION_KEYBOARD_BASE, interrupt_line = WORKSTATION_KEYBOARD_IRQ}
-		count += 1
+		count     += 1
 	}
 	if bus.pointer.transport.device_id != 0 && count < len(out) {
 		out[count] = {base = WORKSTATION_POINTER_BASE, interrupt_line = WORKSTATION_POINTER_IRQ}
-		count += 1
+		count     += 1
 	}
 	return count
 }

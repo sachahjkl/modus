@@ -82,24 +82,24 @@ Palette_Command :: enum u8 {
 	New_Module    = 0,
 	Toggle_Focus  = 1,
 	Toggle_Source = 2,
-	Save          = 3,
-	Undo          = 4,
-	Redo          = 5,
-	Add_Proc      = 6,
-	Add_Struct    = 7,
-	Add_Enum      = 8,
-	Add_Const     = 9,
-	Add_Param     = 10,
-	Add_Field     = 11,
-	Pick_Stmt     = 12,
+	Save       = 3,
+	Undo       = 4,
+	Redo       = 5,
+	Add_Proc   = 6,
+	Add_Struct = 7,
+	Add_Enum   = 8,
+	Add_Const  = 9,
+	Add_Param  = 10,
+	Add_Field  = 11,
+	Pick_Stmt  = 12,
 }
 
 Picker_Item :: struct {
-	label:     [IDENT_LIMIT]u8,
-	label_len: u8,
-	badge:     Picker_Kind_Badge,
-	tag:       u8, // Stmt_Kind or Decl_Kind value when applicable.
-	detail:    [TYPE_LIMIT]u8, // Member type text, or "variant".
+	label:      [IDENT_LIMIT]u8,
+	label_len:  u8,
+	badge:      Picker_Kind_Badge,
+	tag:        u8, // Stmt_Kind or Decl_Kind value when applicable.
+	detail:     [TYPE_LIMIT]u8, // Member type text, or "variant".
 	detail_len: u8,
 }
 
@@ -134,15 +134,15 @@ Nav_Entry :: struct {
 
 // One projected token with precomputed syntax color class, owner decl, and column span.
 Projected_Token :: struct {
-	text:          [TOKEN_TEXT_LIMIT]u8,
-	text_len:      u8,
-	col_start:     u16,
-	col_end:       u16,
-	code_class:    graphics.Code_Class,
-	slot:          Focus_Slot,
-	slot_index:    u16, // Param/field/variant/stmt index inside its declaration.
-	decl_index:    u16, // Owning declaration index in Formula_Module.decls.
-	interactive:   bool,
+	text:        [TOKEN_TEXT_LIMIT]u8,
+	text_len:    u8,
+	col_start:   u16,
+	col_end:     u16,
+	code_class:  graphics.Code_Class,
+	slot:        Focus_Slot,
+	slot_index:  u16, // Param/field/variant/stmt index inside its declaration.
+	decl_index:  u16, // Owning declaration index in Formula_Module.decls.
+	interactive: bool,
 	diag_severity: Diag_Severity,
 }
 
@@ -167,29 +167,29 @@ Undo_History :: struct {
 
 // Complete state of the projected Formula AST editor. Keep in module static memory.
 Formula_Editor :: struct {
-	active_decl:           int,
-	whole_module_view:     bool,
-	decl_collapsed:        [MAX_DECLS]bool,
-	decl_first_line:       [MAX_DECLS]i16,
-	lines:                 [MAX_PROJECTED_LINES]Projected_Line,
-	line_count:            int,
-	tokens:                [MAX_PROJECTED_TOKENS]Projected_Token,
-	token_count:           int,
-	cursor_line:           int,
-	cursor_token:          int,
-	mode:                  Edit_Mode,
-	inline_slot:           Focus_Slot,
-	inline_index:          u16,
-	inline_buf:            [EXPR_LIMIT]u8,
-	inline_len:            int,
-	inline_cursor:          int,
+	active_decl:       int,
+	whole_module_view: bool,
+	decl_collapsed:    [MAX_DECLS]bool,
+	decl_first_line:   [MAX_DECLS]i16,
+	lines:        [MAX_PROJECTED_LINES]Projected_Line,
+	line_count:   int,
+	tokens:       [MAX_PROJECTED_TOKENS]Projected_Token,
+	token_count:  int,
+	cursor_line:  int,
+	cursor_token: int,
+	mode:         Edit_Mode,
+	inline_slot:  Focus_Slot,
+	inline_index: u16,
+	inline_buf:   [EXPR_LIMIT]u8,
+	inline_len:   int,
+	inline_cursor: int,
 	inline_replace_on_type: bool,
-	preset_index:           int,
-	serial:                int,
+	preset_index: int,
+	serial:       int,
 	// Searchable inline popover picker state (Type, Stmt, Decl).
-	picker_items:          [MAX_PICKER_ITEMS]Picker_Item,
-	picker_count:          int,
-	picker_filtered:       [MAX_PICKER_ITEMS]u16,
+	picker_items:    [MAX_PICKER_ITEMS]Picker_Item,
+	picker_count:    int,
+	picker_filtered: [MAX_PICKER_ITEMS]u16,
 	picker_filtered_count: int,
 	picker_selected:       int,
 	picker_filter:         [IDENT_LIMIT]u8,
@@ -197,12 +197,12 @@ Formula_Editor :: struct {
 	picker_insert_above:   bool,
 	picker_navigated:      bool,
 	// F12 / Ctrl+[ / Ctrl+] jump history.
-	nav_stack:             [NAV_STACK_CAPACITY]Nav_Entry,
-	nav_count:             int,
-	nav_cursor:            int,
+	nav_stack:  [NAV_STACK_CAPACITY]Nav_Entry,
+	nav_count:  int,
+	nav_cursor: int,
 	// Precomputed inline diagnostics (updated only in editor_project).
-	diagnostics:           [MAX_DIAGNOSTICS]Editor_Diagnostic,
-	diagnostic_count:      int,
+	diagnostics:      [MAX_DIAGNOSTICS]Editor_Diagnostic,
+	diagnostic_count: int,
 }
 
 token_text :: proc "contextless" (tok: ^Projected_Token) -> string {
@@ -275,34 +275,35 @@ is_type_slot :: proc "contextless" (slot: Focus_Slot) -> bool {
 history_reset :: proc "contextless" (hist: ^Undo_History, mod: ^Formula_Module, active_decl: int) {
 	written, err := formula_encode(mod, hist.blobs[0][:])
 	if err != .Ok {
-		hist.count = 0
+		hist.count  = 0
 		hist.cursor = -1
 		return
 	}
-	hist.lens[0] = written
+	hist.lens[0]  = written
 	hist.decls[0] = active_decl
-	hist.count = 1
-	hist.cursor = 0
+	hist.count    = 1
+	hist.cursor   = 0
 }
 
 history_push :: proc "contextless" (hist: ^Undo_History, mod: ^Formula_Module, active_decl: int) {
 	slot := hist.cursor + 1
 	if slot >= HISTORY_CAPACITY {
-		for i in 1 ..< HISTORY_CAPACITY {
+		for i in 1..<HISTORY_CAPACITY {
 			hist.blobs[i - 1] = hist.blobs[i]
-			hist.lens[i - 1] = hist.lens[i]
+			hist.lens[i - 1]  = hist.lens[i]
 			hist.decls[i - 1] = hist.decls[i]
 		}
+
 		slot = HISTORY_CAPACITY - 1
 	}
 	written, err := formula_encode(mod, hist.blobs[slot][:])
 	if err != .Ok {
 		return
 	}
-	hist.lens[slot] = written
+	hist.lens[slot]  = written
 	hist.decls[slot] = active_decl
-	hist.cursor = slot
-	hist.count = slot + 1
+	hist.cursor      = slot
+	hist.count       = slot + 1
 }
 
 history_can_undo :: proc "contextless" (hist: ^Undo_History) -> bool {
@@ -322,7 +323,7 @@ history_apply_slot :: proc "contextless" (hist: ^Undo_History, slot: int, mod: ^
 	}
 	hist.cursor = slot
 	keep_whole := ed.whole_module_view
-	target := int(mod.decl_count) == 0 ? -1 : clamp(hist.decls[slot], 0, int(mod.decl_count) - 1)
+	target     := int(mod.decl_count) == 0 ? - 1: clamp(hist.decls[slot], 0, int(mod.decl_count) - 1)
 	editor_init(ed, mod, target)
 	ed.whole_module_view = keep_whole
 	editor_project(ed, mod)
@@ -351,7 +352,7 @@ proj_line_begin :: proc "contextless" (ed: ^Formula_Editor, indent: u8, decl_idx
 		return false
 	}
 	line := &ed.lines[ed.line_count]
-	line^ = Projected_Line{
+	line^ = Projected_Line {
 		token_start    = u16(ed.token_count),
 		token_count    = 0,
 		indent         = indent,
@@ -376,21 +377,21 @@ proj_emit :: proc "contextless" (ed: ^Formula_Editor, decl_idx: int, text: strin
 		}
 	}
 	line := &ed.lines[ed.line_count - 1]
-	tok := &ed.tokens[ed.token_count]
-	tok^ = {}
-	n := min(len(shown), TOKEN_TEXT_LIMIT)
+	tok  := &ed.tokens[ed.token_count]
+	tok^  = {}
+	n    := min(len(shown), TOKEN_TEXT_LIMIT)
 	copy(tok.text[:n], shown[:n])
-	tok.text_len = u8(n)
-	tok.col_start = line.total_cols
-	tok.col_end = line.total_cols + u16(n)
-	tok.code_class = class
-	tok.slot = slot
-	tok.slot_index = slot_index
-	tok.decl_index = decl_idx >= 0 ? u16(decl_idx) : 0
+	tok.text_len    = u8(n)
+	tok.col_start   = line.total_cols
+	tok.col_end     = line.total_cols + u16(n)
+	tok.code_class  = class
+	tok.slot        = slot
+	tok.slot_index  = slot_index
+	tok.decl_index  = decl_idx >= 0 ?u16(decl_idx): 0
 	tok.interactive = interactive
 	line.total_cols = tok.col_end
 	line.token_count += 1
-	ed.token_count += 1
+	ed.token_count   += 1
 }
 
 @(private = "file")
@@ -406,7 +407,8 @@ project_one_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 			proj_emit(ed, d_idx, " :: ", .Punctuation, .Punctuation, false)
 			proj_emit(ed, d_idx, "proc", .Keyword, .Punctuation, false)
 			proj_emit(ed, d_idx, "(", .Punctuation, .Punctuation, false)
-			for i in 0 ..< int(d.param_count) {
+
+			for i in 0..<int(d.param_count) {
 				if i > 0 {
 					proj_emit(ed, d_idx, ", ", .Punctuation, .Punctuation, false)
 				}
@@ -414,10 +416,11 @@ project_one_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 				proj_emit(ed, d_idx, ": ", .Punctuation, .Punctuation, false)
 				proj_emit(ed, d_idx, member_type_str(&d.params[i]), .Type, .Param_Type, true, u16(i))
 			}
+
 			proj_emit(ed, d_idx, ")", .Punctuation, .Punctuation, false)
 			proj_emit(ed, d_idx, " -> ", .Punctuation, .Punctuation, false)
-			ret_str := d.return_type_len > 0 ? decl_return_type_str(d) : "void"
-			ret_class := d.return_type_len > 0 ? graphics.Code_Class.Type : graphics.Code_Class.Comment
+			ret_str   := d.return_type_len > 0 ?decl_return_type_str(d): "void"
+			ret_class := d.return_type_len > 0 ?graphics.Code_Class.Type: graphics.Code_Class.Comment
 			proj_emit(ed, d_idx, ret_str, ret_class, .Return_Type, true, 0)
 			if collapsed {
 				proj_emit(ed, d_idx, " { ... }", .Comment, .Punctuation, false)
@@ -430,8 +433,8 @@ project_one_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 				proj_emit(ed, d_idx, "// empty body: press [o] to insert a statement", .Comment, .Punctuation, false)
 			}
 		} else {
-			for i in 0 ..< int(d.stmt_count) {
-				s := &d.stmts[i]
+			for i in 0..<int(d.stmt_count) {
+				s   := &d.stmts[i]
 				idx := u16(i)
 				if !proj_line_begin(ed, 1, i16(d_idx)) {
 					break
@@ -440,13 +443,13 @@ project_one_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 				case .Return:
 					proj_emit(ed, d_idx, "return", .Keyword, .Stmt_Kind_Kw, true, idx)
 					proj_emit(ed, d_idx, " ", .None, .Punctuation, false)
-					expr := s.expr_len > 0 ? stmt_expr_str(s) : "(none)"
-					proj_emit(ed, d_idx, expr, s.expr_len > 0 ? .None : .Comment, .Stmt_Expr, true, idx)
+					expr := s.expr_len > 0 ?stmt_expr_str(s): "(none)"
+					proj_emit(ed, d_idx, expr, s.expr_len > 0 ? .None: .Comment, .Stmt_Expr, true, idx)
 				case .Var_Decl:
 					proj_emit(ed, d_idx, stmt_target_str(s), .None, .Stmt_Target, true, idx)
 					proj_emit(ed, d_idx, ": ", .Punctuation, .Punctuation, false)
-					tstr := s.type_len > 0 ? stmt_type_str(s) : "auto"
-					tcls := s.type_len > 0 ? graphics.Code_Class.Type : graphics.Code_Class.Comment
+					tstr := s.type_len > 0 ?stmt_type_str(s): "auto"
+					tcls := s.type_len > 0 ?graphics.Code_Class.Type: graphics.Code_Class.Comment
 					proj_emit(ed, d_idx, tstr, tcls, .Stmt_Type, true, idx)
 					proj_emit(ed, d_idx, " = ", .Punctuation, .Punctuation, false)
 					proj_emit(ed, d_idx, stmt_expr_str(s), .Literal, .Stmt_Expr, true, idx)
@@ -459,7 +462,7 @@ project_one_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 					proj_emit(ed, d_idx, " ", .None, .Punctuation, false)
 					proj_emit(ed, d_idx, stmt_expr_str(s), .None, .Stmt_Expr, true, idx)
 					proj_emit(ed, d_idx, " { ", .Punctuation, .Punctuation, false)
-					bstr := s.body_expr_len > 0 ? stmt_body_str(s) : "..."
+					bstr := s.body_expr_len > 0 ?stmt_body_str(s): "..."
 					proj_emit(ed, d_idx, bstr, .None, .Stmt_Body, true, idx)
 					proj_emit(ed, d_idx, " }", .Punctuation, .Punctuation, false)
 				case .For:
@@ -469,14 +472,14 @@ project_one_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 					proj_emit(ed, d_idx, " in ", .Keyword, .Punctuation, false)
 					proj_emit(ed, d_idx, stmt_expr_str(s), .None, .Stmt_Expr, true, idx)
 					proj_emit(ed, d_idx, " { ", .Punctuation, .Punctuation, false)
-					bstr := s.body_expr_len > 0 ? stmt_body_str(s) : "..."
+					bstr := s.body_expr_len > 0 ?stmt_body_str(s): "..."
 					proj_emit(ed, d_idx, bstr, .None, .Stmt_Body, true, idx)
 					proj_emit(ed, d_idx, " }", .Punctuation, .Punctuation, false)
 				case .Call:
 					proj_emit(ed, d_idx, stmt_target_str(s), .Name, .Stmt_Target, true, idx)
 					proj_emit(ed, d_idx, "(", .Punctuation, .Punctuation, false)
-					args := s.expr_len > 0 ? stmt_expr_str(s) : ""
-					proj_emit(ed, d_idx, len(args) > 0 ? args : "()", len(args) > 0 ? .None : .Comment, .Stmt_Expr, true, idx)
+					args := s.expr_len > 0 ?stmt_expr_str(s): ""
+					proj_emit(ed, d_idx, len(args) > 0 ?args: "()", len(args) > 0 ? .None: .Comment, .Stmt_Expr, true, idx)
 					proj_emit(ed, d_idx, ")", .Punctuation, .Punctuation, false)
 				case .Defer:
 					proj_emit(ed, d_idx, "defer", .Keyword, .Stmt_Kind_Kw, true, idx)
@@ -505,7 +508,7 @@ project_one_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 				proj_emit(ed, d_idx, "// no fields: press [f] to add a field", .Comment, .Punctuation, false)
 			}
 		} else {
-			for i in 0 ..< int(d.field_count) {
+			for i in 0..<int(d.field_count) {
 				if !proj_line_begin(ed, 1, i16(d_idx)) {
 					break
 				}
@@ -525,7 +528,7 @@ project_one_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 			proj_emit(ed, d_idx, " :: ", .Punctuation, .Punctuation, false)
 			proj_emit(ed, d_idx, "enum", .Keyword, .Punctuation, false)
 			proj_emit(ed, d_idx, " ", .None, .Punctuation, false)
-			btype := d.backing_type_len > 0 ? decl_backing_type_str(d) : "int"
+			btype := d.backing_type_len > 0 ?decl_backing_type_str(d): "int"
 			proj_emit(ed, d_idx, btype, .Type, .Enum_Backing_Type, true, 0)
 			if collapsed {
 				proj_emit(ed, d_idx, " { ... }", .Comment, .Punctuation, false)
@@ -533,16 +536,18 @@ project_one_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 			}
 			proj_emit(ed, d_idx, " {", .Punctuation, .Punctuation, false)
 		}
-		for i in 0 ..< int(d.variant_count) {
+
+		for i in 0..<int(d.variant_count) {
 			if !proj_line_begin(ed, 1, i16(d_idx)) {
 				break
 			}
 			proj_emit(ed, d_idx, member_name_str(&d.variants[i]), .None, .Variant_Name, true, u16(i))
 			proj_emit(ed, d_idx, " = ", .Punctuation, .Punctuation, false)
-			vstr := d.variants[i].type_len > 0 ? member_type_str(&d.variants[i]) : "auto"
+			vstr := d.variants[i].type_len > 0 ?member_type_str(&d.variants[i]): "auto"
 			proj_emit(ed, d_idx, vstr, .Literal, .Variant_Value, true, u16(i))
 			proj_emit(ed, d_idx, ",", .Punctuation, .Punctuation, false)
 		}
+
 		if proj_line_begin(ed, 0, i16(d_idx)) {
 			proj_emit(ed, d_idx, "}", .Punctuation, .Punctuation, false)
 		}
@@ -551,8 +556,8 @@ project_one_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 		if proj_line_begin(ed, 0, i16(d_idx), true) {
 			proj_emit(ed, d_idx, decl_name_str(d), .Name, .Decl_Name, true, 0)
 			proj_emit(ed, d_idx, " : ", .Punctuation, .Punctuation, false)
-			ctype := d.const_type_len > 0 ? decl_const_type_str(d) : "auto"
-			ccls := d.const_type_len > 0 ? graphics.Code_Class.Type : graphics.Code_Class.Comment
+			ctype := d.const_type_len > 0 ?decl_const_type_str(d): "auto"
+			ccls  := d.const_type_len > 0 ?graphics.Code_Class.Type: graphics.Code_Class.Comment
 			proj_emit(ed, d_idx, ctype, ccls, .Const_Type, true, 0)
 			proj_emit(ed, d_idx, " : ", .Punctuation, .Punctuation, false)
 			proj_emit(ed, d_idx, decl_const_value_str(d), .Literal, .Const_Value, true, 0)
@@ -561,19 +566,20 @@ project_one_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 }
 
 editor_project :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) {
-	prev_decl := ed.active_decl
-	prev_slot := Focus_Slot.Decl_Name
+	prev_decl  := ed.active_decl
+	prev_slot  := Focus_Slot.Decl_Name
 	prev_index := u16(0)
 	had_cursor := ed.cursor_token >= 0 && ed.cursor_token < ed.token_count
 	if had_cursor {
-		prev_decl = int(ed.tokens[ed.cursor_token].decl_index)
-		prev_slot = ed.tokens[ed.cursor_token].slot
+		prev_decl  = int(ed.tokens[ed.cursor_token].decl_index)
+		prev_slot  = ed.tokens[ed.cursor_token].slot
 		prev_index = ed.tokens[ed.cursor_token].slot_index
 	}
 
-	ed.line_count = 0
+	ed.line_count  = 0
 	ed.token_count = 0
-	for i in 0 ..< MAX_DECLS {
+
+	for i in 0..<MAX_DECLS {
 		ed.decl_first_line[i] = -1
 	}
 
@@ -581,14 +587,14 @@ editor_project :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module)
 		if proj_line_begin(ed, 0, -1, false) {
 			proj_emit(ed, -1, "// Empty module: press [a] to add a proc, struct, enum, or const.", .Comment, .Punctuation, false)
 		}
-		ed.cursor_line = 0
-		ed.cursor_token = -1
+		ed.cursor_line      = 0
+		ed.cursor_token     = -1
 		ed.diagnostic_count = 0
 		return
 	}
 
 	if ed.whole_module_view {
-		for d_idx in 0 ..< int(mod.decl_count) {
+		for d_idx in 0..<int(mod.decl_count) {
 			if d_idx > 0 {
 				_ = proj_line_begin(ed, 0, -1, false)
 			}
@@ -623,7 +629,7 @@ push_diagnostic :: proc "contextless" (ed: ^Formula_Editor, tok_idx: int, severi
 	if ed.diagnostic_count >= MAX_DIAGNOSTICS {
 		return
 	}
-	ed.diagnostics[ed.diagnostic_count] = Editor_Diagnostic{
+	ed.diagnostics[ed.diagnostic_count] = Editor_Diagnostic {
 		token_index = u16(tok_idx),
 		decl_index  = ed.tokens[tok_idx].decl_index,
 		severity    = severity,
@@ -634,7 +640,8 @@ push_diagnostic :: proc "contextless" (ed: ^Formula_Editor, tok_idx: int, severi
 
 editor_recompute_diagnostics :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) {
 	ed.diagnostic_count = 0
-	for i in 0 ..< ed.token_count {
+
+	for i in 0..<ed.token_count {
 		tok := &ed.tokens[i]
 		tok.diag_severity = .None
 		if !tok.interactive {
@@ -649,12 +656,14 @@ editor_recompute_diagnostics :: proc "contextless" (ed: ^Formula_Editor, mod: ^F
 		// 2. Duplicate declaration name.
 		if tok.slot == .Decl_Name {
 			d_idx := int(tok.decl_index)
-			for other in 0 ..< int(mod.decl_count) {
+
+			for other in 0..<int(mod.decl_count) {
 				if other != d_idx && decl_name_str(&mod.decls[other]) == txt {
 					push_diagnostic(ed, i, .Error, .Duplicate_Decl)
 					break
 				}
 			}
+
 			continue
 		}
 		// 3. Unknown type reference.
@@ -673,7 +682,8 @@ editor_diagnostic_at_token :: proc "contextless" (ed: ^Formula_Editor, tok_idx: 
 	if tok_idx < 0 || tok_idx >= ed.token_count {
 		return "", false
 	}
-	for i in 0 ..< ed.diagnostic_count {
+
+	for i in 0..<ed.diagnostic_count {
 		if int(ed.diagnostics[i].token_index) == tok_idx {
 			txt := token_text(&ed.tokens[tok_idx])
 			switch ed.diagnostics[i].kind {
@@ -686,6 +696,7 @@ editor_diagnostic_at_token :: proc "contextless" (ed: ^Formula_Editor, tok_idx: 
 			}
 		}
 	}
+
 	return "", false
 }
 
@@ -696,25 +707,28 @@ editor_focus_token :: proc "contextless" (ed: ^Formula_Editor, tok_idx: int) -> 
 		return false
 	}
 	ed.cursor_token = tok_idx
-	ed.active_decl = int(ed.tokens[tok_idx].decl_index)
-	for l in 0 ..< ed.line_count {
+	ed.active_decl  = int(ed.tokens[tok_idx].decl_index)
+
+	for l in 0..<ed.line_count {
 		start := int(ed.lines[l].token_start)
-		end := start + int(ed.lines[l].token_count)
+		end   := start + int(ed.lines[l].token_count)
 		if tok_idx >= start && tok_idx < end {
 			ed.cursor_line = l
 			return true
 		}
 	}
+
 	return true
 }
 
 editor_focus_decl_slot :: proc "contextless" (ed: ^Formula_Editor, decl_idx: int, slot: Focus_Slot, slot_index: u16) -> bool {
-	for i in 0 ..< ed.token_count {
+	for i in 0..<ed.token_count {
 		t := &ed.tokens[i]
 		if t.interactive && int(t.decl_index) == decl_idx && t.slot == slot && t.slot_index == slot_index {
 			return editor_focus_token(ed, i)
 		}
 	}
+
 	return false
 }
 
@@ -722,23 +736,26 @@ editor_focus_slot :: proc "contextless" (ed: ^Formula_Editor, slot: Focus_Slot, 
 	if editor_focus_decl_slot(ed, ed.active_decl, slot, slot_index) {
 		return true
 	}
-	for i in 0 ..< ed.token_count {
+
+	for i in 0..<ed.token_count {
 		if ed.tokens[i].interactive && ed.tokens[i].slot == slot && ed.tokens[i].slot_index == slot_index {
 			return editor_focus_token(ed, i)
 		}
 	}
+
 	return false
 }
 
 editor_focus_first_interactive :: proc "contextless" (ed: ^Formula_Editor) {
-	for i in 0 ..< ed.token_count {
+	for i in 0..<ed.token_count {
 		if ed.tokens[i].interactive {
 			_ = editor_focus_token(ed, i)
 			return
 		}
 	}
+
 	ed.cursor_token = -1
-	ed.cursor_line = 0
+	ed.cursor_line  = 0
 }
 
 editor_focused_token :: proc "contextless" (ed: ^Formula_Editor) -> ^Projected_Token {
@@ -750,10 +767,10 @@ editor_focused_token :: proc "contextless" (ed: ^Formula_Editor) -> ^Projected_T
 
 editor_init :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module, decl_idx: int = 0) {
 	prev_serial := ed.serial
-	ed^ = {}
+	ed^       = {}
 	ed.serial = max(prev_serial, 1)
 	ed.whole_module_view = true
-	ed.nav_cursor = -1
+	ed.nav_cursor        = -1
 	if mod.decl_count == 0 {
 		ed.active_decl = -1
 	} else {
@@ -798,7 +815,7 @@ editor_select_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Mod
 	if ed.mode == .Inline_Text {
 		_ = editor_commit_inline(ed, mod)
 	}
-	ed.mode = .Navigate
+	ed.mode        = .Navigate
 	ed.active_decl = decl_idx
 	if ed.whole_module_view {
 		if !editor_focus_decl_slot(ed, decl_idx, .Decl_Name, 0) {
@@ -839,22 +856,25 @@ editor_move_vertical :: proc "contextless" (ed: ^Formula_Editor, delta: int) {
 		cur_col = tok.col_start
 	}
 	line := ed.cursor_line + delta
+
 	for line >= 0 && line < ed.line_count {
-		l := &ed.lines[line]
-		start := int(l.token_start)
-		end := start + int(l.token_count)
-		best := -1
+		l         := &ed.lines[line]
+		start     := int(l.token_start)
+		end       := start + int(l.token_count)
+		best      := -1
 		best_dist := 1_000_000
-		for i in start ..< end {
+
+		for i in start..<end {
 			if !ed.tokens[i].interactive {
 				continue
 			}
 			dist := abs(int(ed.tokens[i].col_start) - int(cur_col))
 			if dist < best_dist {
 				best_dist = dist
-				best = i
+				best      = i
 			}
 		}
+
 		if best >= 0 {
 			_ = editor_focus_token(ed, best)
 			return
@@ -869,7 +889,7 @@ editor_jump_decl_header :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	if delta == 0 || mod.decl_count == 0 {
 		return false
 	}
-	step := delta < 0 ? -1 : 1
+	step := delta < 0 ? - 1: 1
 	if ed.mode == .Inline_Text {
 		_ = editor_commit_inline(ed, mod)
 	}
@@ -877,12 +897,14 @@ editor_jump_decl_header :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 
 	if ed.whole_module_view {
 		line := ed.cursor_line + step
+
 		for line >= 0 && line < ed.line_count {
 			l := &ed.lines[line]
 			if l.is_decl_header {
 				start := int(l.token_start)
-				end := start + int(l.token_count)
-				for i in start ..< end {
+				end   := start + int(l.token_count)
+
+				for i in start..<end {
 					if ed.tokens[i].interactive {
 						return editor_focus_token(ed, i)
 					}
@@ -890,14 +912,16 @@ editor_jump_decl_header :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 			}
 			line += step
 		}
+
 		return false
 	}
 
 	if step < 0 && ed.cursor_line > 0 && ed.line_count > 0 && ed.lines[0].is_decl_header {
-		l := &ed.lines[0]
+		l     := &ed.lines[0]
 		start := int(l.token_start)
-		end := start + int(l.token_count)
-		for i in start ..< end {
+		end   := start + int(l.token_count)
+
+		for i in start..<end {
 			if ed.tokens[i].interactive {
 				return editor_focus_token(ed, i)
 			}
@@ -915,10 +939,11 @@ editor_token_at :: proc "contextless" (ed: ^Formula_Editor, line: int, col: int)
 	if line < 0 || line >= ed.line_count {
 		return -1
 	}
-	l := &ed.lines[line]
+	l     := &ed.lines[line]
 	start := int(l.token_start)
-	end := start + int(l.token_count)
-	for i in start ..< end {
+	end   := start + int(l.token_count)
+
+	for i in start..<end {
 		t := &ed.tokens[i]
 		if !t.interactive {
 			continue
@@ -927,6 +952,7 @@ editor_token_at :: proc "contextless" (ed: ^Formula_Editor, line: int, col: int)
 			return i
 		}
 	}
+
 	return -1
 }
 
@@ -935,12 +961,13 @@ editor_nearest_token_at :: proc "contextless" (ed: ^Formula_Editor, line: int, c
 	if line < 0 || line >= ed.line_count {
 		return -1
 	}
-	l := &ed.lines[line]
-	start := int(l.token_start)
-	end := start + int(l.token_count)
-	best := -1
+	l         := &ed.lines[line]
+	start     := int(l.token_start)
+	end       := start + int(l.token_count)
+	best      := -1
 	best_dist := 1_000_000
-	for i in start ..< end {
+
+	for i in start..<end {
 		if !ed.tokens[i].interactive {
 			continue
 		}
@@ -948,12 +975,13 @@ editor_nearest_token_at :: proc "contextless" (ed: ^Formula_Editor, line: int, c
 		if col >= int(t.col_start) && col < int(t.col_end) {
 			return i
 		}
-		dist := col < int(t.col_start) ? int(t.col_start) - col : col - int(t.col_end)
+		dist := col < int(t.col_start) ?int(t.col_start) - col: col - int(t.col_end)
 		if dist < best_dist {
 			best_dist = dist
-			best = i
+			best      = i
 		}
 	}
+
 	return best
 }
 
@@ -964,13 +992,13 @@ editor_click_at :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module
 		_ = editor_commit_inline(ed, mod)
 	}
 	ed.mode = .Navigate
-	best := editor_nearest_token_at(ed, line, col)
+	best   := editor_nearest_token_at(ed, line, col)
 	if best < 0 {
 		return false
 	}
 	was_same := best == ed.cursor_token
-	_ = editor_focus_token(ed, best)
-	slot := ed.tokens[best].slot
+	_         = editor_focus_token(ed, best)
+	slot     := ed.tokens[best].slot
 	if is_type_slot(slot) {
 		_ = editor_begin_type_edit(ed, mod)
 	} else if was_same {
@@ -997,19 +1025,22 @@ picker_match_score :: proc "contextless" (query: string, label: string) -> (matc
 	// Exact match (case-insensitive) gets top priority.
 	if len(query) == len(label) {
 		exact := true
-		for i in 0 ..< len(query) {
+
+		for i in 0..<len(query) {
 			if ascii_lower_u8(query[i]) != ascii_lower_u8(label[i]) {
 				exact = false
 				break
 			}
 		}
+
 		if exact {
 			return true, 1000
 		}
 	}
 	// Subsequence match with prefix and consecutive bonuses.
-	qi := 0
+	qi   := 0
 	prev := -2
+
 	for i := 0; i < len(label) && qi < len(query); i += 1 {
 		if ascii_lower_u8(label[i]) == ascii_lower_u8(query[qi]) {
 			score += 10
@@ -1020,9 +1051,10 @@ picker_match_score :: proc "contextless" (query: string, label: string) -> (matc
 				score += 15
 			}
 			prev = i
-			qi += 1
+			qi  += 1
 		}
 	}
+
 	if qi != len(query) {
 		return false, 0
 	}
@@ -1037,36 +1069,40 @@ picker_push_item :: proc "contextless" (ed: ^Formula_Editor, label: string, badg
 	}
 	item := &ed.picker_items[ed.picker_count]
 	item^ = {}
-	n := min(len(label), IDENT_LIMIT)
+	n    := min(len(label), IDENT_LIMIT)
 	copy(item.label[:n], label[:n])
 	item.label_len = u8(n)
-	item.badge = badge
-	item.tag = tag
+	item.badge     = badge
+	item.tag       = tag
 	dn := min(len(detail), TYPE_LIMIT)
 	copy(item.detail[:dn], detail[:dn])
-	item.detail_len = u8(dn)
+	item.detail_len  = u8(dn)
 	ed.picker_count += 1
 }
 
 picker_refilter :: proc "contextless" (ed: ^Formula_Editor, query: string) {
 	ed.picker_filtered_count = 0
 	scores: [MAX_PICKER_ITEMS]int
-	for i in 0 ..< ed.picker_count {
-		lbl := picker_item_label(&ed.picker_items[i])
+
+	for i in 0..<ed.picker_count {
+		lbl    := picker_item_label(&ed.picker_items[i])
 		ok, sc := picker_match_score(query, lbl)
 		if !ok {
 			continue
 		}
 		pos := ed.picker_filtered_count
+
 		for pos > 0 && scores[pos - 1] < sc {
 			ed.picker_filtered[pos] = ed.picker_filtered[pos - 1]
 			scores[pos] = scores[pos - 1]
-			pos -= 1
+			pos        -= 1
 		}
+
 		ed.picker_filtered[pos] = u16(i)
 		scores[pos] = sc
 		ed.picker_filtered_count += 1
 	}
+
 	if ed.picker_filtered_count == 0 {
 		ed.picker_selected = 0
 	} else if ed.picker_selected >= ed.picker_filtered_count {
@@ -1075,13 +1111,14 @@ picker_refilter :: proc "contextless" (ed: ^Formula_Editor, query: string) {
 }
 
 editor_populate_type_picker :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module, initial: string) {
-	ed.picker_count = 0
-	ed.picker_filter = {}
+	ed.picker_count      = 0
+	ed.picker_filter     = {}
 	ed.picker_filter_len = 0
-	ed.picker_navigated = false
+	ed.picker_navigated  = false
 	ed.inline_replace_on_type = true
+
 	// Show module-defined struct and enum types first so they are immediately visible.
-	for i in 0 ..< int(mod.decl_count) {
+	for i in 0..<int(mod.decl_count) {
 		d := &mod.decls[i]
 		if d.kind == .Struct {
 			picker_push_item(ed, decl_name_str(d), .Struct, u8(i))
@@ -1089,12 +1126,15 @@ editor_populate_type_picker :: proc "contextless" (ed: ^Formula_Editor, mod: ^Fo
 			picker_push_item(ed, decl_name_str(d), .Enum, u8(i))
 		}
 	}
-	for i in 0 ..< BUILTIN_TYPE_COUNT {
+
+	for i in 0..<BUILTIN_TYPE_COUNT {
 		picker_push_item(ed, BUILTIN_TYPES[i], .Builtin, 0)
 	}
+
 	picker_refilter(ed, "")
 	ed.picker_selected = 0
-	for i in 0 ..< ed.picker_filtered_count {
+
+	for i in 0..<ed.picker_filtered_count {
 		if picker_item_label(&ed.picker_items[ed.picker_filtered[i]]) == initial {
 			ed.picker_selected = i
 			break
@@ -1106,7 +1146,7 @@ editor_picker_move :: proc "contextless" (ed: ^Formula_Editor, delta: int) {
 	if ed.picker_filtered_count <= 0 {
 		return
 	}
-	ed.picker_selected = (ed.picker_selected + delta + ed.picker_filtered_count) % ed.picker_filtered_count
+	ed.picker_selected  = (ed.picker_selected + delta + ed.picker_filtered_count) % ed.picker_filtered_count
 	ed.picker_navigated = true
 }
 
@@ -1124,11 +1164,11 @@ editor_type_picker_wrap :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	}
 	copy(base_buf[:len(prefix)], prefix)
 	copy(base_buf[len(prefix):len(prefix) + len(base)], base)
-	total := len(prefix) + len(base)
+	total        := len(prefix) + len(base)
 	ed.inline_buf = {}
 	copy(ed.inline_buf[:total], base_buf[:total])
-	ed.inline_len = total
-	ed.inline_cursor = total
+	ed.inline_len       = total
+	ed.inline_cursor    = total
 	ed.picker_navigated = false
 	picker_refilter(ed, editor_inline_text(ed))
 	editor_project(ed, mod)
@@ -1146,7 +1186,7 @@ editor_type_picker_confirm :: proc "contextless" (ed: ^Formula_Editor, mod: ^For
 			ed.inline_buf = {}
 			n := min(len(lbl), TYPE_LIMIT)
 			copy(ed.inline_buf[:n], lbl[:n])
-			ed.inline_len = n
+			ed.inline_len    = n
 			ed.inline_cursor = n
 		}
 	}
@@ -1163,13 +1203,13 @@ editor_open_stmt_picker :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	if ed.mode == .Inline_Text {
 		_ = editor_commit_inline(ed, mod)
 	}
-	ed.mode = .Pick_Add_Stmt
+	ed.mode         = .Pick_Add_Stmt
 	ed.picker_count = 0
-	ed.picker_filter = {}
-	ed.picker_filter_len = 0
-	ed.picker_selected = 0
+	ed.picker_filter       = {}
+	ed.picker_filter_len   = 0
+	ed.picker_selected     = 0
 	ed.picker_insert_above = insert_above
-	ed.picker_navigated = false
+	ed.picker_navigated    = false
 	picker_push_item(ed, "var", .Stmt, u8(Stmt_Kind.Var_Decl))
 	picker_push_item(ed, "assign", .Stmt, u8(Stmt_Kind.Assign))
 	picker_push_item(ed, "if", .Stmt, u8(Stmt_Kind.If))
@@ -1185,12 +1225,12 @@ editor_open_decl_picker :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	if ed.mode == .Inline_Text {
 		_ = editor_commit_inline(ed, mod)
 	}
-	ed.mode = .Pick_Add_Decl
+	ed.mode         = .Pick_Add_Decl
 	ed.picker_count = 0
-	ed.picker_filter = {}
+	ed.picker_filter     = {}
 	ed.picker_filter_len = 0
-	ed.picker_selected = 0
-	ed.picker_navigated = false
+	ed.picker_selected   = 0
+	ed.picker_navigated  = false
 	picker_push_item(ed, "proc", .Decl, u8(Decl_Kind.Proc))
 	picker_push_item(ed, "struct", .Decl, u8(Decl_Kind.Struct))
 	picker_push_item(ed, "enum", .Decl, u8(Decl_Kind.Enum))
@@ -1202,14 +1242,15 @@ editor_palette_begin :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_M
 	if ed.mode == .Inline_Text {
 		_ = editor_commit_inline(ed, mod)
 	}
-	ed.mode = .Palette
+	ed.mode         = .Palette
 	ed.picker_count = 0
-	ed.picker_filter = {}
+	ed.picker_filter     = {}
 	ed.picker_filter_len = 0
-	ed.picker_selected = 0
-	ed.picker_navigated = false
-	for i in 0 ..< int(mod.decl_count) {
-		d := &mod.decls[i]
+	ed.picker_selected   = 0
+	ed.picker_navigated  = false
+
+	for i in 0..<int(mod.decl_count) {
+		d     := &mod.decls[i]
 		badge := Picker_Kind_Badge.Proc
 		switch d.kind {
 		case .Proc:
@@ -1242,7 +1283,7 @@ editor_picker_type_char :: proc "contextless" (ed: ^Formula_Editor, ch: u8) -> b
 	}
 	ed.picker_filter[ed.picker_filter_len] = ch
 	ed.picker_filter_len += 1
-	ed.picker_selected = 0
+	ed.picker_selected    = 0
 	picker_refilter(ed, picker_filter_text(ed))
 	return true
 }
@@ -1307,13 +1348,16 @@ editor_resolve_target_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^For
 	}
 	// Scan identifiers inside expressions/bodies/const values for any module symbol.
 	i := 0
+
 	for i < len(txt) {
 		if (txt[i] >= 'a' && txt[i] <= 'z') || (txt[i] >= 'A' && txt[i] <= 'Z') || txt[i] == '_' {
 			start := i
-			i += 1
+			i     += 1
+
 			for i < len(txt) && is_ident_char_u8(txt[i]) {
 				i += 1
 			}
+
 			if idx, found := module_find_decl(mod, txt[start:i]); found {
 				return idx, true
 			}
@@ -1321,6 +1365,7 @@ editor_resolve_target_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^For
 			i += 1
 		}
 	}
+
 	return -1, false
 }
 
@@ -1328,18 +1373,19 @@ editor_resolve_target_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^For
 nav_push_entry :: proc "contextless" (ed: ^Formula_Editor, entry: Nav_Entry) {
 	slot := ed.nav_cursor + 1
 	if slot >= NAV_STACK_CAPACITY {
-		for i in 1 ..< NAV_STACK_CAPACITY {
+		for i in 1..<NAV_STACK_CAPACITY {
 			ed.nav_stack[i - 1] = ed.nav_stack[i]
 		}
+
 		slot = NAV_STACK_CAPACITY - 1
 	}
 	ed.nav_stack[slot] = entry
-	ed.nav_cursor = slot
-	ed.nav_count = slot + 1
+	ed.nav_cursor      = slot
+	ed.nav_count       = slot + 1
 }
 
 editor_goto_definition :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module, tok_idx: int = -1) -> bool {
-	idx := tok_idx >= 0 ? tok_idx : ed.cursor_token
+	idx := tok_idx >= 0 ?tok_idx: ed.cursor_token
 	target_decl := editor_resolve_target_decl(ed, mod, idx) or {
 		return false
 	}
@@ -1348,7 +1394,7 @@ editor_goto_definition :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula
 	if int(tok.decl_index) == target_decl && tok.slot == .Decl_Name {
 		return false
 	}
-	src_entry := Nav_Entry{
+	src_entry := Nav_Entry {
 		decl_index = tok.decl_index,
 		line       = u16(max(ed.cursor_line, 0)),
 		slot       = tok.slot,
@@ -1364,7 +1410,7 @@ editor_goto_definition :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula
 		ed.decl_collapsed[target_decl] = false
 	}
 	_ = editor_select_decl(ed, mod, target_decl)
-	dst_entry := Nav_Entry{
+	dst_entry := Nav_Entry {
 		decl_index = u16(target_decl),
 		line       = u16(max(ed.cursor_line, 0)),
 		slot       = .Decl_Name,
@@ -1383,7 +1429,7 @@ nav_apply_entry :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module
 	if ed.decl_collapsed[d_idx] {
 		ed.decl_collapsed[d_idx] = false
 	}
-	ed.mode = .Navigate
+	ed.mode        = .Navigate
 	ed.active_decl = d_idx
 	if !ed.whole_module_view {
 		editor_project(ed, mod)
@@ -1417,24 +1463,26 @@ editor_nav_forward :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Mod
 
 @(private = "file")
 begin_inline_slot :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module, slot: Focus_Slot, slot_index: u16, initial: string) -> bool {
-	ed.mode = .Inline_Text
-	ed.inline_slot = slot
+	ed.mode         = .Inline_Text
+	ed.inline_slot  = slot
 	ed.inline_index = slot_index
-	ed.inline_buf = {}
+	ed.inline_buf   = {}
 	// Clear '?' placeholder automatically so the user can type immediately.
-	start_text := initial == "?" ? "" : initial
+	start_text := initial == "?" ?"": initial
 	n := min(len(start_text), EXPR_LIMIT)
 	copy(ed.inline_buf[:n], start_text[:n])
-	ed.inline_len = n
+	ed.inline_len    = n
 	ed.inline_cursor = n
 	ed.inline_replace_on_type = false
 	ed.preset_index = 0
-	for i in 0 ..< TYPE_PRESET_COUNT {
+
+	for i in 0..<TYPE_PRESET_COUNT {
 		if TYPE_PRESETS[i] == initial {
 			ed.preset_index = i
 			break
 		}
 	}
+
 	if is_type_slot(slot) {
 		editor_populate_type_picker(ed, mod, initial)
 	} else {
@@ -1453,7 +1501,7 @@ editor_begin_rename :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Mo
 	if ed.active_decl < 0 || ed.active_decl >= int(mod.decl_count) {
 		return false
 	}
-	d := &mod.decls[ed.active_decl]
+	d   := &mod.decls[ed.active_decl]
 	tok := editor_focused_token(ed)
 	if tok == nil {
 		return begin_inline_slot(ed, mod, .Decl_Name, 0, decl_name_str(d))
@@ -1491,7 +1539,7 @@ editor_begin_type_edit :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula
 	if ed.active_decl < 0 || ed.active_decl >= int(mod.decl_count) {
 		return false
 	}
-	d := &mod.decls[ed.active_decl]
+	d   := &mod.decls[ed.active_decl]
 	tok := editor_focused_token(ed)
 	if tok == nil {
 		return false
@@ -1539,7 +1587,7 @@ editor_begin_inline_for_focused :: proc "contextless" (ed: ^Formula_Editor, mod:
 	if ed.active_decl < 0 || ed.active_decl >= int(mod.decl_count) {
 		return false
 	}
-	d := &mod.decls[ed.active_decl]
+	d   := &mod.decls[ed.active_decl]
 	tok := editor_focused_token(ed)
 	if tok == nil {
 		return false
@@ -1581,28 +1629,29 @@ inline_sync_type_filter :: proc "contextless" (ed: ^Formula_Editor) {
 	ed.picker_filter = {}
 	copy(ed.picker_filter[:fl], ed.inline_buf[:fl])
 	ed.picker_filter_len = fl
-	ed.picker_selected = 0
-	ed.picker_navigated = false
+	ed.picker_selected   = 0
+	ed.picker_navigated  = false
 	picker_refilter(ed, picker_filter_text(ed))
 }
 
 // inline_clear_for_replace drops the prefilled text so that the next edit replaces it.
 @(private = "file")
 inline_clear_for_replace :: proc "contextless" (ed: ^Formula_Editor) {
-	ed.inline_buf = {}
-	ed.inline_len = 0
+	ed.inline_buf    = {}
+	ed.inline_len    = 0
 	ed.inline_cursor = 0
 	ed.inline_replace_on_type = false
 }
 
 @(private = "file")
 expr_find_type_decl :: proc "contextless" (mod: ^Formula_Module, name: string) -> int {
-	for i in 0 ..< int(mod.decl_count) {
+	for i in 0..<int(mod.decl_count) {
 		d := &mod.decls[i]
 		if (d.kind == .Struct || d.kind == .Enum) && decl_name_str(d) == name {
 			return i
 		}
 	}
+
 	return -1
 }
 
@@ -1610,6 +1659,7 @@ expr_find_type_decl :: proc "contextless" (mod: ^Formula_Module, name: string) -
 @(private = "file")
 expr_strip_type :: proc "contextless" (t: string) -> string {
 	r := t
+
 	for len(r) > 0 {
 		if r[0] == '^' {
 			r = r[1:]
@@ -1619,6 +1669,7 @@ expr_strip_type :: proc "contextless" (t: string) -> string {
 			break
 		}
 	}
+
 	return r
 }
 
@@ -1633,17 +1684,20 @@ expr_base_type_text :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Mo
 	if d.kind != .Proc {
 		return ""
 	}
-	for i in 0 ..< int(d.param_count) {
+
+	for i in 0..<int(d.param_count) {
 		if member_name_str(&d.params[i]) == name {
 			return member_type_str(&d.params[i])
 		}
 	}
-	for i in 0 ..< int(d.stmt_count) {
+
+	for i in 0..<int(d.stmt_count) {
 		st := &d.stmts[i]
 		if st.kind == .Var_Decl && stmt_target_str(st) == name && st.type_len > 0 {
 			return stmt_type_str(st)
 		}
 	}
+
 	return ""
 }
 
@@ -1656,17 +1710,19 @@ editor_sync_expr_member_picker :: proc "contextless" (ed: ^Formula_Editor, mod: 
 	}
 	ed.picker_count = 0
 	ed.picker_filtered_count = 0
-	ed.picker_filter = {}
-	ed.picker_filter_len = 0
-	ed.picker_selected = 0
-	ed.picker_navigated = false
+	ed.picker_filter         = {}
+	ed.picker_filter_len     = 0
+	ed.picker_selected       = 0
+	ed.picker_navigated      = false
 
 	cur := clamp(ed.inline_cursor, 0, ed.inline_len)
 	buf := ed.inline_buf[:cur]
 	pos := cur
+
 	for pos > 0 && is_ident_char_u8(buf[pos - 1]) {
 		pos -= 1
 	}
+
 	filter := string(buf[pos:cur])
 	if pos == 0 || buf[pos - 1] != '.' {
 		return
@@ -1674,25 +1730,29 @@ editor_sync_expr_member_picker :: proc "contextless" (ed: ^Formula_Editor, mod: 
 	// Walk the chain "base.f1.f2" backwards from the dot.
 	segs: [8]string
 	seg_count := 0
-	end := pos - 1
+	end       := pos - 1
+
 	for {
 		start := end
+
 		for start > 0 && is_ident_char_u8(buf[start - 1]) {
 			start -= 1
 		}
+
 		if start == end || seg_count >= len(segs) {
 			return
 		}
 		segs[seg_count] = string(buf[start:end])
-		seg_count += 1
+		seg_count      += 1
 		if start > 0 && buf[start - 1] == '.' {
 			end = start - 1
 			continue
 		}
 		break
 	}
+
 	// segs holds the chain in reverse: base is segs[seg_count - 1].
-	base := segs[seg_count - 1]
+	base     := segs[seg_count - 1]
 	decl_idx := -1
 	if t := expr_base_type_text(ed, mod, base); len(t) > 0 {
 		decl_idx = expr_find_type_decl(mod, expr_strip_type(t))
@@ -1701,29 +1761,32 @@ editor_sync_expr_member_picker :: proc "contextless" (ed: ^Formula_Editor, mod: 
 			decl_idx = di
 		}
 	}
+
 	for k := seg_count - 2; k >= 0 && decl_idx >= 0; k -= 1 {
-		d := &mod.decls[decl_idx]
+		d       := &mod.decls[decl_idx]
 		decl_idx = -1
 		if d.kind != .Struct {
 			break
 		}
-		for f in 0 ..< int(d.field_count) {
+
+		for f in 0..<int(d.field_count) {
 			if member_name_str(&d.fields[f]) == segs[k] {
 				decl_idx = expr_find_type_decl(mod, expr_strip_type(member_type_str(&d.fields[f])))
 				break
 			}
 		}
 	}
+
 	if decl_idx < 0 {
 		return
 	}
 	d := &mod.decls[decl_idx]
 	if d.kind == .Struct {
-		for f in 0 ..< int(d.field_count) {
+		for f in 0..<int(d.field_count) {
 			picker_push_item(ed, member_name_str(&d.fields[f]), .Member, 0, member_type_str(&d.fields[f]))
 		}
 	} else if d.kind == .Enum {
-		for v in 0 ..< int(d.variant_count) {
+		for v in 0..<int(d.variant_count) {
 			picker_push_item(ed, member_name_str(&d.variants[v]), .Member, 0, "variant")
 		}
 	}
@@ -1747,12 +1810,14 @@ editor_expr_member_confirm :: proc "contextless" (ed: ^Formula_Editor, mod: ^For
 	if ed.picker_filtered_count <= 0 || ed.picker_selected >= ed.picker_filtered_count {
 		return false
 	}
-	lbl := picker_item_label(&ed.picker_items[ed.picker_filtered[ed.picker_selected]])
-	cur := clamp(ed.inline_cursor, 0, ed.inline_len)
+	lbl   := picker_item_label(&ed.picker_items[ed.picker_filtered[ed.picker_selected]])
+	cur   := clamp(ed.inline_cursor, 0, ed.inline_len)
 	start := cur
+
 	for start > 0 && is_ident_char_u8(ed.inline_buf[start - 1]) {
 		start -= 1
 	}
+
 	tail_len := ed.inline_len - cur
 	if start + len(lbl) + tail_len > EXPR_LIMIT {
 		return false
@@ -1762,14 +1827,16 @@ editor_expr_member_confirm :: proc "contextless" (ed: ^Formula_Editor, mod: ^For
 	copy(ed.inline_buf[start:start + len(lbl)], lbl)
 	copy(ed.inline_buf[start + len(lbl):start + len(lbl) + tail_len], tail[:tail_len])
 	new_len := start + len(lbl) + tail_len
-	for i in new_len ..< ed.inline_len {
+
+	for i in new_len..<ed.inline_len {
 		ed.inline_buf[i] = 0
 	}
-	ed.inline_len = new_len
+
+	ed.inline_len    = new_len
 	ed.inline_cursor = start + len(lbl)
-	ed.picker_count = 0
+	ed.picker_count  = 0
 	ed.picker_filtered_count = 0
-	ed.picker_filter_len = 0
+	ed.picker_filter_len     = 0
 	editor_project(ed, mod)
 	return true
 }
@@ -1779,7 +1846,7 @@ editor_inline_move_left :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 		return false
 	}
 	ed.inline_replace_on_type = false
-	ed.inline_cursor -= 1
+	ed.inline_cursor         -= 1
 	editor_sync_expr_member_picker(ed, mod)
 	return true
 }
@@ -1789,7 +1856,7 @@ editor_inline_move_right :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formu
 		return false
 	}
 	ed.inline_replace_on_type = false
-	ed.inline_cursor += 1
+	ed.inline_cursor         += 1
 	editor_sync_expr_member_picker(ed, mod)
 	return true
 }
@@ -1818,7 +1885,7 @@ editor_inline_type_char :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	if ed.mode != .Inline_Text || ch < 0x20 || ch > 0x7E {
 		return false
 	}
-	limit := is_type_slot(ed.inline_slot) ? TYPE_LIMIT : (ed.inline_slot == .Stmt_Expr || ed.inline_slot == .Stmt_Body || ed.inline_slot == .Const_Value ? EXPR_LIMIT : IDENT_LIMIT)
+	limit := is_type_slot(ed.inline_slot) ?TYPE_LIMIT: (ed.inline_slot == .Stmt_Expr || ed.inline_slot == .Stmt_Body || ed.inline_slot == .Const_Value ?EXPR_LIMIT: IDENT_LIMIT)
 	if ed.inline_len >= limit {
 		return false
 	}
@@ -1826,11 +1893,13 @@ editor_inline_type_char :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 		inline_clear_for_replace(ed)
 	}
 	ed.inline_cursor = clamp(ed.inline_cursor, 0, ed.inline_len)
+
 	for i := ed.inline_len; i > ed.inline_cursor; i -= 1 {
 		ed.inline_buf[i] = ed.inline_buf[i - 1]
 	}
+
 	ed.inline_buf[ed.inline_cursor] = ch
-	ed.inline_len += 1
+	ed.inline_len    += 1
 	ed.inline_cursor += 1
 	inline_sync_type_filter(ed)
 	editor_sync_expr_member_picker(ed, mod)
@@ -1853,9 +1922,11 @@ editor_inline_backspace :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	if ed.inline_cursor <= 0 {
 		return false
 	}
+
 	for i := ed.inline_cursor - 1; i < ed.inline_len - 1; i += 1 {
 		ed.inline_buf[i] = ed.inline_buf[i + 1]
 	}
+
 	ed.inline_len -= 1
 	ed.inline_buf[ed.inline_len] = 0
 	ed.inline_cursor -= 1
@@ -1880,9 +1951,11 @@ editor_inline_delete :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_M
 	if ed.inline_cursor >= ed.inline_len {
 		return false
 	}
+
 	for i := ed.inline_cursor; i < ed.inline_len - 1; i += 1 {
 		ed.inline_buf[i] = ed.inline_buf[i + 1]
 	}
+
 	ed.inline_len -= 1
 	ed.inline_buf[ed.inline_len] = 0
 	inline_sync_type_filter(ed)
@@ -1900,12 +1973,12 @@ editor_apply_type_preset :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formu
 	if preset_idx < 0 || preset_idx >= TYPE_PRESET_COUNT {
 		return false
 	}
-	preset := TYPE_PRESETS[preset_idx]
+	preset       := TYPE_PRESETS[preset_idx]
 	ed.inline_buf = {}
 	copy(ed.inline_buf[:len(preset)], preset)
-	ed.inline_len = len(preset)
+	ed.inline_len    = len(preset)
 	ed.inline_cursor = len(preset)
-	ed.preset_index = preset_idx
+	ed.preset_index  = preset_idx
 	return editor_commit_inline(ed, mod)
 }
 
@@ -1916,19 +1989,19 @@ editor_cycle_type_preset :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formu
 		return false
 	}
 	ed.preset_index = (ed.preset_index + 1) % TYPE_PRESET_COUNT
-	preset := TYPE_PRESETS[ed.preset_index]
-	ed.inline_buf = {}
+	preset         := TYPE_PRESETS[ed.preset_index]
+	ed.inline_buf   = {}
 	copy(ed.inline_buf[:len(preset)], preset)
-	ed.inline_len = len(preset)
+	ed.inline_len    = len(preset)
 	ed.inline_cursor = len(preset)
 	editor_project(ed, mod)
 	return true
 }
 
 editor_cancel_inline :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) {
-	ed.mode = .Navigate
+	ed.mode       = .Navigate
 	ed.inline_len = 0
-	ed.inline_cursor = 0
+	ed.inline_cursor     = 0
 	ed.picker_filter_len = 0
 	editor_project(ed, mod)
 }
@@ -1939,8 +2012,8 @@ editor_commit_inline :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_M
 		return false
 	}
 	text := editor_inline_text(ed)
-	idx := int(ed.inline_index)
-	ok := false
+	idx  := int(ed.inline_index)
+	ok   := false
 
 	switch ed.inline_slot {
 	case .Decl_Name:
@@ -1989,9 +2062,9 @@ editor_commit_inline :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_M
 	if !ok {
 		return false
 	}
-	ed.mode = .Navigate
+	ed.mode       = .Navigate
 	ed.inline_len = 0
-	ed.inline_cursor = 0
+	ed.inline_cursor     = 0
 	ed.picker_filter_len = 0
 	editor_project(ed, mod)
 	_ = editor_focus_decl_slot(ed, ed.active_decl, ed.inline_slot, ed.inline_index)
@@ -2013,13 +2086,15 @@ next_unique_decl_name :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_
 	case .Const:
 		prefix = "CONST_"
 	}
-	for _ in 0 ..< 256 {
-		cand := system.format(buf, prefix, u64(ed.serial))
+
+	for _ in 0..<256 {
+		cand      := system.format(buf, prefix, u64(ed.serial))
 		ed.serial += 1
 		if _, exists := module_find_decl(mod, cand); !exists {
 			return cand
 		}
 	}
+
 	return ""
 }
 
@@ -2037,8 +2112,8 @@ editor_add_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module
 		return false
 	}
 	ed.decl_collapsed[idx] = false
-	ed.active_decl = idx
-	ed.cursor_token = -1
+	ed.active_decl         = idx
+	ed.cursor_token        = -1
 	editor_project(ed, mod)
 	_ = editor_focus_decl_slot(ed, idx, .Decl_Name, 0)
 	return true
@@ -2053,6 +2128,7 @@ editor_add_param_to_active :: proc "contextless" (ed: ^Formula_Editor, mod: ^For
 		return false
 	}
 	buf: [24]u8
+
 	for attempt := 0; attempt < 64; attempt += 1 {
 		cand := system.format(buf[:], "arg_", u64(int(d.param_count) + attempt + 1))
 		if p_idx, ok := decl_add_param(mod, ed.active_decl, cand, "int"); ok {
@@ -2062,6 +2138,7 @@ editor_add_param_to_active :: proc "contextless" (ed: ^Formula_Editor, mod: ^For
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -2109,10 +2186,10 @@ editor_insert_stmt_relative :: proc "contextless" (ed: ^Formula_Editor, mod: ^Fo
 	if d.kind != .Proc {
 		return false
 	}
-	after_idx := insert_above ? -1 : int(d.stmt_count) - 1
+	after_idx := insert_above ? - 1: int(d.stmt_count) - 1
 	if tok := editor_focused_token(ed); tok != nil && int(tok.decl_index) == ed.active_decl {
 		if tok.slot == .Stmt_Kind_Kw || tok.slot == .Stmt_Target || tok.slot == .Stmt_Type || tok.slot == .Stmt_Expr || tok.slot == .Stmt_Body {
-			after_idx = insert_above ? int(tok.slot_index) - 1 : int(tok.slot_index)
+			after_idx = insert_above ?int(tok.slot_index) - 1: int(tok.slot_index)
 		}
 	}
 	s_idx := decl_insert_stmt(mod, ed.active_decl, after_idx, kind) or {
@@ -2146,9 +2223,11 @@ editor_delete_focused :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_
 		if !module_delete_decl(mod, del_idx) {
 			return false
 		}
-		for i in del_idx ..< MAX_DECLS - 1 {
+
+		for i in del_idx..<MAX_DECLS - 1 {
 			ed.decl_collapsed[i] = ed.decl_collapsed[i + 1]
 		}
+
 		ed.decl_collapsed[MAX_DECLS - 1] = false
 		if mod.decl_count == 0 {
 			ed.active_decl = -1
@@ -2206,7 +2285,7 @@ editor_move_focused :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Mo
 		return true
 	}
 
-	idx := int(tok.slot_index)
+	idx  := int(tok.slot_index)
 	slot := tok.slot
 	switch slot {
 	case .Param_Name, .Param_Type:
@@ -2251,9 +2330,9 @@ editor_format_breadcrumb :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formu
 	if ed.active_decl < 0 || ed.active_decl >= int(mod.decl_count) {
 		return system.format(buf, mname)
 	}
-	d := &mod.decls[ed.active_decl]
+	d     := &mod.decls[ed.active_decl]
 	dname := decl_name_str(d)
-	tok := editor_focused_token(ed)
+	tok   := editor_focused_token(ed)
 	if tok == nil {
 		return system.format(buf, mname, " > ", dname)
 	}
@@ -2309,7 +2388,7 @@ editor_key_hints :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 	if ed.active_decl < 0 || ed.active_decl >= int(mod.decl_count) {
 		return "[a] Add decl  [Ctrl+Z] Undo"
 	}
-	d := &mod.decls[ed.active_decl]
+	d   := &mod.decls[ed.active_decl]
 	tok := editor_focused_token(ed)
 	if tok == nil {
 		return "[a] Add decl  [d] Delete  [Ctrl+Z] Undo"

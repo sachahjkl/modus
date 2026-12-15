@@ -98,7 +98,7 @@
 // The tool counts the module, its stack, its window at the largest scale and
 // the QUIC connection/stream/buffer table in MODULE_START_OBJECTS. Mesh
 // tables (mesh.odin) grow after ready from the growth factor of the budget.
-MODULE_BUDGET :: system.Stated_Budget{window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = WIDTH, window_least_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = WIDTH, window_least_height = HEIGHT}
 // The QUIC connection, stream and call buffer table created before ready.
 MODULE_START_OBJECTS :: system.Start_Object.[TABLE_PAGES]
 
@@ -187,20 +187,20 @@ LOG_REFUSALS :: 16 // The refusals that this process writes on the log; it count
 LOG_LIMIT :: 50 // Lines of connections and of streams in one second at most: a host that opens many must not fill the log limit of the process.
 
 cryptography := quic.Cryptography {
-	seal_with_aes_128_gcm                = seal_with_aes_128_gcm,
-	open_with_aes_128_gcm                = open_with_aes_128_gcm,
-	seal_with_chacha20_poly1305          = seal_with_chacha20_poly1305,
-	open_with_chacha20_poly1305          = open_with_chacha20_poly1305,
-	hkdf_sha256_extract                  = hkdf_sha256_extract,
-	hkdf_sha256_expand                   = hkdf_sha256_expand,
+	seal_with_aes_128_gcm       = seal_with_aes_128_gcm,
+	open_with_aes_128_gcm       = open_with_aes_128_gcm,
+	seal_with_chacha20_poly1305 = seal_with_chacha20_poly1305,
+	open_with_chacha20_poly1305 = open_with_chacha20_poly1305,
+	hkdf_sha256_extract         = hkdf_sha256_extract,
+	hkdf_sha256_expand = hkdf_sha256_expand,
 	header_protection_mask_with_aes_128  = header_protection_mask_with_aes_128,
 	header_protection_mask_with_chacha20 = header_protection_mask_with_chacha20,
-	sha256                               = sha256,
-	hmac_sha256                          = hmac_sha256,
-	x25519                               = x25519,
-	ed25519_public_key                   = ed25519_public_key,
-	ed25519_sign                         = ed25519_sign,
-	ed25519_verify                       = ed25519_verify,
+	sha256      = sha256,
+	hmac_sha256 = hmac_sha256,
+	x25519      = x25519,
+	ed25519_public_key = ed25519_public_key,
+	ed25519_sign       = ed25519_sign,
+	ed25519_verify     = ed25519_verify,
 }
 
 process_generator: random.Generator
@@ -225,14 +225,14 @@ Call_Phase :: enum u8 {
 }
 
 Call :: struct {
-	phase:            Call_Phase,
-	identifier:       u64, // The stream.
-	generation:       u64, // The generation of the record: a stream of an earlier client of the place is another call.
-	received:         int, // The bytes of the request in the buffer.
-	answer_length:    int,
+	phase:         Call_Phase,
+	identifier:    u64, // The stream.
+	generation:    u64, // The generation of the record: a stream of an earlier client of the place is another call.
+	received:      int, // The bytes of the request in the buffer.
+	answer_length: int,
 	answer_written:   int, // The bytes of the answer that the stream took.
 	phase_started_at: u64, // Milliseconds of the machine: the start of the bound of the phase.
-	order:            u64, // The turn of a whole request.
+	order: u64, // The turn of a whole request.
 	// The connection to the service of the request is not ready yet: the
 	// call waits, and serve_next takes the next one, until a connection
 	// changes its state.
@@ -268,7 +268,7 @@ Record_Client :: struct {
 	// The key has no row of the client table: it is a paired machine, or
 	// the machine of an open pairing (machine_wire.peer_admits). Its streams
 	// carry mesh frames only, and no call acts for a principal.
-	mesh_only:  bool,
+	mesh_only: bool,
 	// The connection closed, and the offers of its machine that stalled
 	// between two pages gave their pages back (mesh_partner_connection_end).
 	exchanges_ended: bool,
@@ -284,25 +284,25 @@ Service_Connection_State :: remote.Service_Place_State
 // A connection to one service: the root service made it, for one row of
 // the client table.
 Service_Connection :: struct {
-	state:         Service_Connection_State,
+	state: Service_Connection_State,
 	disconnect_owed: bool, // Giving_Up and Refused: its Disconnect waits for room in the root ring.
-	connect_tag:   u32, // Connecting and Giving_Up: the tag of the Connect.
-	deadline:      u64, // Connecting, Readying and Giving_Up: the hang bound of the state.
-	refusal:       errors.Error_Record, // Refused and Giving_Up: why.
-	refused:       call_outcome.Call_Outcome, // Refused and Giving_Up: the outcome that the place of the refusal named.
-	name:          [32]u8,
-	row:           int, // The row of the client table that the connection is for.
-	serial:        u64, // The serial of that row: the grant that the connection carries.
-	principal:     u64, // The principal of that row: the root service gave it to the connection.
-	process:       system.Handle, // The service, with the right Read: its state.
-	ring_memory:   system.Handle,
+	connect_tag:     u32, // Connecting and Giving_Up: the tag of the Connect.
+	deadline:        u64, // Connecting, Readying and Giving_Up: the hang bound of the state.
+	refusal:         errors.Error_Record, // Refused and Giving_Up: why.
+	refused:         call_outcome.Call_Outcome, // Refused and Giving_Up: the outcome that the place of the refusal named.
+	name:        [32]u8,
+	row:         int, // The row of the client table that the connection is for.
+	serial:      u64, // The serial of that row: the grant that the connection carries.
+	principal:   u64, // The principal of that row: the root service gave it to the connection.
+	process:     system.Handle, // The service, with the right Read: its state.
+	ring_memory: system.Handle,
 	region_memory: system.Handle,
 	calls:         ring.Ring,
 	region:        []u8,
-	hash:          [32]u8, // The hash of the module file of the service.
-	tag:           u32,
-	count:         u64, // The calls through this connection.
-	last_used:     u64, // Milliseconds of the machine: when it became Ready, or its last call. Its idle bound starts here.
+	hash:      [32]u8, // The hash of the module file of the service.
+	tag:       u32,
+	count:     u64, // The calls through this connection.
+	last_used: u64, // Milliseconds of the machine: when it became Ready, or its last call. Its idle bound starts here.
 }
 
 // The connections to services that this process holds: one for each of
@@ -322,28 +322,28 @@ service_connections: [SERVICE_CONNECTION_CAPACITY]Service_Connection
 
 // The counts that the window shows.
 Counts :: struct {
-	requests:    u64, // The whole requests.
-	calls:       u64, // The isolated calls that ran.
-	failed:      u64, // The calls whose export gave a negative result with an error record.
-	refused:     u64, // The requests that this process refused with its error record.
-	too_large:   u64, // Streams reset with Too_Large.
-	timeouts:    u64, // Streams reset with Timeout.
-	cancelled:   u64, // Calls that the host gave up before their turn.
-	closed_held: u64, // Connections that this process closed for a stream that the host did not end.
-	bytes_in:    u64, // The bytes of whole requests.
-	bytes_out:   u64, // The bytes of answers.
+	requests:      u64, // The whole requests.
+	calls:         u64, // The isolated calls that ran.
+	failed:        u64, // The calls whose export gave a negative result with an error record.
+	refused:       u64, // The requests that this process refused with its error record.
+	too_large:     u64, // Streams reset with Too_Large.
+	timeouts:      u64, // Streams reset with Timeout.
+	cancelled:     u64, // Calls that the host gave up before their turn.
+	closed_held:   u64, // Connections that this process closed for a stream that the host did not end.
+	bytes_in:      u64, // The bytes of whole requests.
+	bytes_out:     u64, // The bytes of answers.
 	sends_refused: u64, // Sends that the network service refused.
-	keys_refused: u64, // Client keys that the handshake refused: no row, or a session that is locked.
-	revoked:     u64, // Connections that this process ended because the grant of their key ended.
+	keys_refused:  u64, // Client keys that the handshake refused: no row, or a session that is locked.
+	revoked:       u64, // Connections that this process ended because the grant of their key ended.
 }
 counts: Counts
 
 // The last calls, for the window.
 Recent :: struct {
-	service:      [32]u8,
-	export:       u32,
+	service:       [32]u8,
+	export:        u32,
 	relay_outcome: call_outcome.Call_Outcome, // Not Succeeded: this process refused the request, and no call ran.
-	outcome:      call_outcome.Call_Outcome,
+	outcome:       call_outcome.Call_Outcome,
 	text:         [96]u8, // A refusal: the sentence of its error record.
 	text_count:   int,
 	value:        i64,
@@ -360,13 +360,13 @@ export_service: system.Service
 requests: ring.Ring // To the root service.
 request_tag: u32
 draw_logged: bool
-log_budget := quic_server.Log_Budget{limit = LOG_LIMIT}
+log_budget := quic_server.Log_Budget {limit = LOG_LIMIT}
 
-fail :: proc "contextless" (text: string) -> ! {
+fail :: proc "contextless" (text: string) -> !{
 	// The copy of the private key for the outbound links does not outlive
 	// the service.
 	mesh_client_shutdown()
-	system.log_fact(.Info, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+	system.log_fact(.Info, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -402,14 +402,14 @@ end_reason :: proc "contextless" (connection: ^quic.Connection) -> string {
 // load of the host: the line gives it, and the verdict does not check it.
 // A test reads the verdict; the numbers are on the line.
 idle_end_log :: proc "contextless" (connection: ^quic.Connection, peer: quic.Remote) {
-	silence := (connection.ended_at - min(connection.last_activity, connection.ended_at)) / 1000
+	silence      := (connection.ended_at - min(connection.last_activity, connection.ended_at)) / 1000
 	idle_timeout := connection.idle_timeout / 1000
-	bound := quic.connection_idle_bound(connection) / 1000
-	after_bound := silence - min(silence, bound)
+	bound        := quic.connection_idle_bound(connection) / 1000
+	after_bound  := silence - min(silence, bound)
 	if silence >= idle_timeout {
-		system.log_fact(.Info, Idle_End_Held{silence = milliseconds_field(silence), idle_timeout = milliseconds_field(idle_timeout), bound = milliseconds_field(bound), after_bound = milliseconds_field(after_bound), peer = peer_field(peer)})
+		system.log_fact(.Info, Idle_End_Held {silence = milliseconds_field(silence), idle_timeout = milliseconds_field(idle_timeout), bound = milliseconds_field(bound), after_bound = milliseconds_field(after_bound), peer = peer_field(peer)})
 	} else {
-		system.log_fact(.Info, Idle_End_Not_Held{silence = milliseconds_field(silence), idle_timeout = milliseconds_field(idle_timeout), bound = milliseconds_field(bound), after_bound = milliseconds_field(after_bound), peer = peer_field(peer)})
+		system.log_fact(.Info, Idle_End_Not_Held {silence = milliseconds_field(silence), idle_timeout = milliseconds_field(idle_timeout), bound = milliseconds_field(bound), after_bound = milliseconds_field(after_bound), peer = peer_field(peer)})
 	}
 }
 
@@ -447,7 +447,7 @@ call_work :: proc "contextless" (connection: ^quic.Connection, peer: quic.Remote
 				quic.stream_reset(connection, call.identifier, u64(remote.Stream_Error.Cancelled))
 				call.phase = .Discarding
 				call.phase_started_at = now
-				counts.cancelled += 1
+				counts.cancelled     += 1
 				return
 			}
 			call.received += count
@@ -456,12 +456,12 @@ call_work :: proc "contextless" (connection: ^quic.Connection, peer: quic.Remote
 				stream_refuse(connection, call, .Too_Large, now)
 				counts.too_large += 1
 				if log_allowed() {
-					system.log_fact(.Info, Request_Too_Large{stream_identifier = call.identifier, request_limit = bytes_field(u64(remote.REQUEST_LIMIT)), peer = peer_field(peer)})
+					system.log_fact(.Info, Request_Too_Large {stream_identifier = call.identifier, request_limit = bytes_field(u64(remote.REQUEST_LIMIT)), peer = peer_field(peer)})
 				}
 				return
 			case .Complete:
-				call.phase = .Waiting
-				call.order = next_order
+				call.phase  = .Waiting
+				call.order  = next_order
 				next_order += 1
 				return
 			case .Waiting:
@@ -470,11 +470,12 @@ call_work :: proc "contextless" (connection: ^quic.Connection, peer: quic.Remote
 				break
 			}
 		}
+
 		if elapsed >= REQUEST_TIME_LIMIT {
 			stream_refuse(connection, call, .Timeout, now)
 			counts.timeouts += 1
 			if log_allowed() {
-				system.log_fact(.Info, Request_Timeout{stream_identifier = call.identifier, bound = milliseconds_field(REQUEST_TIME_LIMIT), bytes_received = bytes_field(u64(call.received)), elapsed = milliseconds_field(elapsed), peer = peer_field(peer)})
+				system.log_fact(.Info, Request_Timeout {stream_identifier = call.identifier, bound = milliseconds_field(REQUEST_TIME_LIMIT), bytes_received = bytes_field(u64(call.received)), elapsed = milliseconds_field(elapsed), peer = peer_field(peer)})
 			}
 		}
 	case .Answering:
@@ -483,7 +484,7 @@ call_work :: proc "contextless" (connection: ^quic.Connection, peer: quic.Remote
 			// direction: the answer will never go, and its bound need not run.
 			call.phase = .Discarding
 			call.phase_started_at = now
-			counts.cancelled += 1
+			counts.cancelled     += 1
 			return
 		}
 		if call.answer_written < call.answer_length {
@@ -493,7 +494,7 @@ call_work :: proc "contextless" (connection: ^quic.Connection, peer: quic.Remote
 			stream_refuse(connection, call, .Timeout, now)
 			counts.timeouts += 1
 			if log_allowed() {
-				system.log_fact(.Info, Answer_Timeout{stream_identifier = call.identifier, bound = milliseconds_field(ANSWER_TIME_LIMIT), bytes_written = u64(call.answer_written), answer_length = bytes_field(u64(call.answer_length)), elapsed = milliseconds_field(elapsed), peer = peer_field(peer)})
+				system.log_fact(.Info, Answer_Timeout {stream_identifier = call.identifier, bound = milliseconds_field(ANSWER_TIME_LIMIT), bytes_written = u64(call.answer_written), answer_length = bytes_field(u64(call.answer_length)), elapsed = milliseconds_field(elapsed), peer = peer_field(peer)})
 			}
 		}
 	case .Discarding:
@@ -504,12 +505,13 @@ call_work :: proc "contextless" (connection: ^quic.Connection, peer: quic.Remote
 				break
 			}
 		}
+
 		if elapsed >= RELEASE_TIME_LIMIT {
 			if connection.state == .Connected {
 				quic.connection_close(connection, u64(remote.Stream_Error.Timeout), now_microseconds())
 				counts.closed_held += 1
 				if log_allowed() {
-					system.log_fact(.Info, Stream_Not_Ended_After_Reset{stream_identifier = call.identifier, bound = milliseconds_field(RELEASE_TIME_LIMIT), elapsed = milliseconds_field(elapsed), peer = peer_field(peer)})
+					system.log_fact(.Info, Stream_Not_Ended_After_Reset {stream_identifier = call.identifier, bound = milliseconds_field(RELEASE_TIME_LIMIT), elapsed = milliseconds_field(elapsed), peer = peer_field(peer)})
 				}
 			}
 			// The connection ends by its closing state; the next bound is
@@ -528,7 +530,7 @@ client_key_allowed :: proc "contextless" (key: ^[32]u8) -> bool {
 	rows: [remote.CLIENT_CAPACITY]remote.Client
 	remote.client_table_read(client_table, &rows)
 	proven := key^
-	row := remote.client_find_holding(&rows, proven, .Calls)
+	row    := remote.client_find_holding(&rows, proven, .Calls)
 	if row >= 0 {
 		return true
 	}
@@ -538,13 +540,13 @@ client_key_allowed :: proc "contextless" (key: ^[32]u8) -> bool {
 	counts.keys_refused += 1
 	if log_allowed() {
 		client_key := key_field(proven)
-		any_row := remote.client_find_any(&rows, proven)
+		any_row    := remote.client_find_any(&rows, proven)
 		if any_row >= 0 && rows[any_row].session_locked == 0 {
-			system.log_fact(.Info, Client_Key_Refused_For_Display_Only{principal = rows[any_row].principal, client_key = client_key})
+			system.log_fact(.Info, Client_Key_Refused_For_Display_Only {principal = rows[any_row].principal, client_key = client_key})
 		} else if any_row >= 0 {
-			system.log_fact(.Info, Client_Key_Refused_Session_Locked{principal = rows[any_row].principal, client_key = client_key})
+			system.log_fact(.Info, Client_Key_Refused_Session_Locked {principal = rows[any_row].principal, client_key = client_key})
 		} else {
-			system.log_fact(.Info, Client_Key_Refused{client_key = client_key})
+			system.log_fact(.Info, Client_Key_Refused {client_key = client_key})
 		}
 	}
 	return false
@@ -560,7 +562,7 @@ client_bind :: proc "contextless" (connection: ^quic.Connection, client: ^Record
 		if machine_wire.peer_admits(&mesh, key, system.time()) {
 			client.bound, client.mesh_only, client.row, client.key = true, true, -1, key
 			if log_allowed() {
-				system.log_fact(.Info, Mesh_Peer_Proved{client_key_head = key_head_field(key), peer = peer_field(peer)})
+				system.log_fact(.Info, Mesh_Peer_Proved {client_key_head = key_head_field(key), peer = peer_field(peer)})
 			}
 			return
 		}
@@ -568,13 +570,13 @@ client_bind :: proc "contextless" (connection: ^quic.Connection, client: ^Record
 		quic.connection_close(connection, u64(remote.Stream_Error.Revoked), now_microseconds())
 		counts.revoked += 1
 		if log_allowed() {
-			system.log_fact(.Info, Client_Key_Grant_Ended_In_Handshake{client_key_head = key_head_field(key), peer = peer_field(peer)})
+			system.log_fact(.Info, Client_Key_Grant_Ended_In_Handshake {client_key_head = key_head_field(key), peer = peer_field(peer)})
 		}
 		return
 	}
 	client.bound, client.row, client.serial, client.principal, client.key = true, row, client_rows[row].serial, client_rows[row].principal, key
 	if log_allowed() {
-		system.log_fact(.Info, Client_Key_Proved{principal = client.principal, client_key_head = key_head_field(key), peer = peer_field(peer)})
+		system.log_fact(.Info, Client_Key_Proved {principal = client.principal, client_key_head = key_head_field(key), peer = peer_field(peer)})
 	}
 	second_connection_check(connection, client)
 }
@@ -588,15 +590,18 @@ client_bind :: proc "contextless" (connection: ^quic.Connection, client: ^Record
 second_connection_check :: proc "contextless" (connection: ^quic.Connection, client: ^Record_Client) {
 	other_keys: [CAPACITY][32]u8
 	other_count := 0
+
 	for &other in record_clients {
 		if &other != client && other.bound && !other.ended && !other.mesh_only {
 			other_keys[other_count] = other.key
 			other_count += 1
 		}
 	}
+
 	if !remote.second_connection_ends_grant(client_rows[client.row], client.key, other_keys[:other_count]) {
 		return
 	}
+
 	for &other, place in record_clients {
 		if (&other == client || (other.bound && !other.ended && !other.mesh_only && other.key == client.key)) {
 			other.bound = false
@@ -605,15 +610,16 @@ second_connection_check :: proc "contextless" (connection: ^quic.Connection, cli
 			counts.revoked += 1
 		}
 	}
-	key := transmute([4]u64)client.key
+
+	key         := transmute([4]u64) client.key
 	request_tag += 1
-	if !system.send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Wide_Grant_Second_Connection), tag = request_tag, values = {0 = key[0], 1 = key[1], 2 = key[2], 3 = key[3]}}) {
+	if !system.send(&requests.commands, ring.Record { kind = u32(root_ring.Root_Command.Wide_Grant_Second_Connection), tag = request_tag, values = { 0 = key[0], 1 = key[1], 2 = key[2], 3 = key[3] } }) {
 		// The root service did not take it: the connections ended anyway,
 		// and the next connection of the key finds the row as it is.
-		system.log_fact(.Warning, Second_Connection_Not_Told{client_key_head = key_head_field(client.key)})
+		system.log_fact(.Warning, Second_Connection_Not_Told {client_key_head = key_head_field(client.key)})
 		return
 	}
-	system.log_fact(.Info, Second_Connection_Ended_Grant{client_key_head = key_head_field(client.key)})
+	system.log_fact(.Info, Second_Connection_Ended_Grant {client_key_head = key_head_field(client.key)})
 }
 
 // client_grant_check ends the connection of a bound record whose grant
@@ -631,7 +637,7 @@ client_grant_check :: proc "contextless" (connection: ^quic.Connection, client: 
 		quic.connection_close(connection, u64(remote.Stream_Error.Revoked), now_microseconds())
 		counts.revoked += 1
 		if log_allowed() {
-			system.log_fact(.Info, Mesh_Peer_Ended{client_key_head = key_head_field(client.key), peer = peer_field(peer)})
+			system.log_fact(.Info, Mesh_Peer_Ended {client_key_head = key_head_field(client.key), peer = peer_field(peer)})
 		}
 		return
 	}
@@ -643,7 +649,7 @@ client_grant_check :: proc "contextless" (connection: ^quic.Connection, client: 
 	quic.connection_close(connection, u64(remote.Stream_Error.Revoked), now_microseconds())
 	counts.revoked += 1
 	if log_allowed() {
-		system.log_fact(.Info, Client_Key_Grant_Ended{principal = client.principal, client_key_head = key_head_field(client.key), peer = peer_field(peer)})
+		system.log_fact(.Info, Client_Key_Grant_Ended {principal = client.principal, client_key_head = key_head_field(client.key), peer = peer_field(peer)})
 	}
 }
 
@@ -656,10 +662,11 @@ client_grant_check :: proc "contextless" (connection: ^quic.Connection, client: 
 // its place and the place of the service: a client that left must not
 // keep them.
 service_connections_of_ended_grants :: proc "contextless" () {
-	ended := 0
+	ended  := 0
 	unused := 0
 	in_use := 0
-	now := system.time()
+	now    := system.time()
+
 	for &item in service_connections {
 		if item.state == .Refused {
 			if !remote.client_grant_holds(&client_rows, item.row, item.serial, .Calls) {
@@ -673,7 +680,7 @@ service_connections_of_ended_grants :: proc "contextless" () {
 			continue
 		}
 		grant_holds := remote.client_grant_holds(&client_rows, item.row, item.serial, .Calls)
-		idle := now - min(item.last_used, now)
+		idle        := now - min(item.last_used, now)
 		switch remote.service_connection_end_of(grant_holds, row_call_waits(item.row, item.serial), row_has_client(item.row, item.serial), idle) {
 		case .Keep:
 			in_use += 1
@@ -685,11 +692,12 @@ service_connections_of_ended_grants :: proc "contextless" () {
 			unused += 1
 		}
 	}
+
 	if ended > 0 && log_allowed() {
-		system.log_fact(.Info, Service_Connections_Ended{ended = u64(ended), in_use = u64(in_use), capacity = SERVICE_CONNECTION_CAPACITY})
+		system.log_fact(.Info, Service_Connections_Ended {ended = u64(ended), in_use = u64(in_use), capacity = SERVICE_CONNECTION_CAPACITY})
 	}
 	if unused > 0 && log_allowed() {
-		system.log_fact(.Info, Unused_Service_Connections_Ended{ended = u64(unused), in_use = u64(in_use), capacity = SERVICE_CONNECTION_CAPACITY})
+		system.log_fact(.Info, Unused_Service_Connections_Ended {ended = u64(unused), in_use = u64(in_use), capacity = SERVICE_CONNECTION_CAPACITY})
 	}
 }
 
@@ -702,6 +710,7 @@ row_has_client :: proc "contextless" (row: int, serial: u64) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -712,12 +721,13 @@ row_call_waits :: proc "contextless" (row: int, serial: u64) -> bool {
 		if call.phase != .Waiting {
 			continue
 		}
-		place := index / STREAMS_PER_CONNECTION
+		place  := index / STREAMS_PER_CONNECTION
 		client := &record_clients[place]
 		if records[place].in_use && client.bound && client.generation == records[place].generation && client.row == row && client.serial == serial {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -741,23 +751,25 @@ calls_work :: proc "contextless" () {
 	// An offer whose code ended admits no key: the connection of its
 	// machine ends below, in client_grant_check.
 	machine_wire.pairing_expire(&mesh, now)
+
 	for record, place in records {
 		place_calls := calls[place * STREAMS_PER_CONNECTION:][:STREAMS_PER_CONNECTION]
 		if !record.in_use {
 			for &call in place_calls {
 				call = {}
 			}
+
 			continue
 		}
 		record_log := &record_logs[place]
 		if record_log.generation != record.generation {
 			record_log^ = {generation = record.generation}
 			if log_allowed() {
-				system.log_fact(.Info, Connection_Arrived{peer = peer_field(record.remote)})
+				system.log_fact(.Info, Connection_Arrived {peer = peer_field(record.remote)})
 			}
 		}
 		connection := &quic_connections[place]
-		client := &record_clients[place]
+		client     := &record_clients[place]
 		if client.generation != record.generation {
 			client^ = {generation = record.generation}
 		}
@@ -769,6 +781,7 @@ calls_work :: proc "contextless" () {
 				client_grant_check(connection, client, record.remote)
 			}
 		}
+
 		// Each stream is read to its end, or to the reset of the host: a
 		// stream record is freed only when this process read that end
 		// (quic.stream_read), so a stream left unread would keep its record,
@@ -784,6 +797,7 @@ calls_work :: proc "contextless" () {
 			}
 			call_work(connection, record.remote, call, call_buffers[place * STREAMS_PER_CONNECTION + slot][:], now)
 		}
+
 		if connection.state == .Closed && !client.exchanges_ended {
 			client.exchanges_ended = true
 			mesh_partner_connection_end(client.key) // mesh.odin
@@ -797,9 +811,9 @@ calls_work :: proc "contextless" () {
 				bytes_in, bytes_out := value_kinds.Size_In_Bytes(connection.data_consumed_total), value_kinds.Size_In_Bytes(connection.data_sent_total)
 				reason := value_kinds.text_field(end_reason(connection), END_REASON_FIELD_BYTES)
 				if connection.close_is_application {
-					system.log_fact(.Info, Connection_Ended_By_Application{close_code = close_code, bytes_in = bytes_in, bytes_out = bytes_out, peer = peer_field(record.remote), end_reason = reason})
+					system.log_fact(.Info, Connection_Ended_By_Application {close_code = close_code, bytes_in = bytes_in, bytes_out = bytes_out, peer = peer_field(record.remote), end_reason = reason})
 				} else {
-					system.log_fact(.Info, Connection_Ended{close_code = close_code, bytes_in = bytes_in, bytes_out = bytes_out, peer = peer_field(record.remote), end_reason = reason})
+					system.log_fact(.Info, Connection_Ended {close_code = close_code, bytes_in = bytes_in, bytes_out = bytes_out, peer = peer_field(record.remote), end_reason = reason})
 				}
 				if connection.closed_by_idle_timeout {
 					idle_end_log(connection, record.remote)
@@ -813,6 +827,7 @@ calls_work :: proc "contextless" () {
 // machine, or max(u64).
 calls_deadline :: proc "contextless" () -> u64 {
 	deadline := max(u64)
+
 	for &call in calls {
 		bound: u64
 		switch call.phase {
@@ -827,10 +842,9 @@ calls_deadline :: proc "contextless" () -> u64 {
 		}
 		deadline = min(deadline, call.phase_started_at + bound)
 	}
+
 	return deadline
 }
-
-
 
 // call_bounds_pause moves the start of the bound of each call whose stream
 // moves (reading, answering, discarding) later by the time of an isolated
@@ -852,18 +866,20 @@ call_bounds_pause :: proc "contextless" (place_calls: []Call, paused: u64) {
 // milliseconds of the machine.
 serve_next :: proc "contextless" () -> (served: bool, duration: u64) {
 	chosen := -1
+
 	for &call, index in calls {
 		if call.phase == .Waiting && !call.service_pending && (chosen < 0 || call.order < calls[chosen].order) {
 			chosen = index
 		}
 	}
+
 	if chosen < 0 {
 		return false, 0
 	}
-	call := &calls[chosen]
-	place := chosen / STREAMS_PER_CONNECTION
+	call       := &calls[chosen]
+	place      := chosen / STREAMS_PER_CONNECTION
 	connection := &quic_connections[place]
-	stream := quic.stream_of(connection, call.identifier)
+	stream     := quic.stream_of(connection, call.identifier)
 	if stream == nil || !records[place].in_use || records[place].generation != call.generation {
 		call^ = {}
 		return true, 0
@@ -874,7 +890,7 @@ serve_next :: proc "contextless" () -> (served: bool, duration: u64) {
 		quic.stream_reset(connection, call.identifier, u64(remote.Stream_Error.Cancelled))
 		call.phase = .Discarding
 		call.phase_started_at = system.time()
-		counts.cancelled += 1
+		counts.cancelled     += 1
 		return true, 0
 	}
 	client := &record_clients[place]
@@ -893,10 +909,10 @@ serve_next :: proc "contextless" () -> (served: bool, duration: u64) {
 		call.service_pending = true
 		return true, 0
 	}
-	counts.requests += 1
-	counts.bytes_in += u64(call.received)
+	counts.requests   += 1
+	counts.bytes_in   += u64(call.received)
 	call.answer_length = length
-	call_ended_at := system.time()
+	call_ended_at     := system.time()
 	duration = call_ended_at - min(call_started_at, call_ended_at)
 	// The other calls: their streams did not move during the isolated call.
 	// This call is still waiting here, so it is not moved.
@@ -935,8 +951,8 @@ refuse :: proc "contextless" (buffer: []u8, outcome: call_outcome.Call_Outcome, 
 	error := error
 	// One sentence, for the log and for the window.
 	sentence: [256]u8
-	writer := system.Writer{buffer = sentence[:]}
-	field := ""
+	writer := system.Writer {buffer = sentence[:]}
+	field  := ""
 	if error.argument >= 1 && error.argument <= i64(len(field_names)) {
 		field = field_names[error.argument - 1]
 	}
@@ -948,8 +964,8 @@ refuse :: proc "contextless" (buffer: []u8, outcome: call_outcome.Call_Outcome, 
 			system.log_fact(.Info, Request_Refused(errors.error_record_fact_fields(error)))
 		}
 	}
-	answer := remote.Answer{relay_outcome = u32(outcome), error = error, hash = hash}
-	item := recent_add(service, 0, answer, 0, 0)
+	answer := remote.Answer {relay_outcome = u32(outcome), error = error, hash = hash}
+	item   := recent_add(service, 0, answer, 0, 0)
 	item.text_count = copy(item.text[:], system.written(&writer))
 	return answer_put(buffer, answer, nil)
 }
@@ -957,9 +973,9 @@ refuse :: proc "contextless" (buffer: []u8, outcome: call_outcome.Call_Outcome, 
 recent_add :: proc "contextless" (service: string, export: u32, answer: remote.Answer, bytes: u64, microseconds: u64) -> ^Recent {
 	item := &recent[recent_count % RECENT_CAPACITY]
 	// This process wrote both words: they name members.
-	relay, _ := call_outcome.outcome_of_word(u64(answer.relay_outcome))
+	relay, _   := call_outcome.outcome_of_word(u64(answer.relay_outcome))
 	outcome, _ := call_outcome.outcome_of_word(u64(answer.outcome))
-	item^ = {export = export, relay_outcome = relay, outcome = outcome, value = answer.value, error = answer.error.kind, bytes = bytes, microseconds = microseconds}
+	item^       = {export = export, relay_outcome = relay, outcome = outcome, value = answer.value, error = answer.error.kind, bytes = bytes, microseconds = microseconds}
 	copy(item.service[:len(item.service) - 1], service)
 	recent_count += 1
 	return item
@@ -973,6 +989,7 @@ recent_add :: proc "contextless" (service: string, export: u32, answer: remote.A
 // it.
 connection_find :: proc "contextless" (name: string, client: ^Record_Client) -> (connection: ^Service_Connection, refused: call_outcome.Call_Outcome, error: errors.Error_Record, pending: bool) {
 	free: ^Service_Connection
+
 	for &item in service_connections {
 		if item.state == .Free {
 			free = &item
@@ -992,14 +1009,15 @@ connection_find :: proc "contextless" (name: string, client: ^Record_Client) -> 
 			return nil, item.refused, item.refusal, false
 		}
 	}
+
 	// The table of the connections frees a place when a connection ends.
 	if free == nil {
 		return nil, .Callee_Busy, errors.error_make(.Full, .None, remote.FIELD_SERVICE, 0, SERVICE_CONNECTION_CAPACITY), false
 	}
-	packed := system.name_pack(name)
+	packed      := system.name_pack(name)
 	request_tag += 1
 	// values[4] names the row from 1, as the root service takes it.
-	if !system.send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Connect), tag = request_tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(client.row + 1), 5 = client.serial}}) {
+	if !system.send(&requests.commands, ring.Record { kind = u32(root_ring.Root_Command.Connect), tag = request_tag, values = { 0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(client.row + 1), 5 = client.serial } }) {
 		return nil, .Callee_Busy, errors.error_make(.Busy, .Requests, remote.FIELD_SERVICE), false
 	}
 	free^ = {
@@ -1028,25 +1046,25 @@ connection_answer :: proc "contextless" (connection: ^Service_Connection, record
 		connection.state, connection.refused, connection.refusal = .Refused, outcome, refusal
 		return
 	}
-	connection.process = system.Handle(record.values[0])
-	connection.ring_memory = system.Handle(record.values[1])
+	connection.process       = system.Handle(record.values[0])
+	connection.ring_memory   = system.Handle(record.values[1])
 	connection.region_memory = system.Handle(record.values[2])
-	connection.hash = transmute([32]u8)[4]u64{record.values[3], record.values[4], record.values[5], record.values[6]}
+	connection.hash = transmute([32]u8)[4]u64 {record.values[3], record.values[4], record.values[5], record.values[6]}
 	ring_status: call_outcome.Call_Outcome
 	connection.calls, ring_status = system.ring_open(connection.ring_memory, receive_handles = true)
-	address, map_status := system.memory_map(connection.region_memory)
+	address, map_status       := system.memory_map(connection.region_memory)
 	region_pages, size_status := system.memory_size(connection.region_memory)
 	if ring_status != .Succeeded || map_status != .Succeeded || size_status != .Succeeded {
 		if map_status == .Succeeded {
 			system.memory_unmap(address)
 		}
-		refused := ring_status != .Succeeded ? ring_status : map_status != .Succeeded ? map_status : size_status
+		refused := ring_status != .Succeeded ?ring_status: map_status != .Succeeded ?map_status: size_status
 		// Root returned Ok for Connect, so root holds the connection until told.
 		connection_refuse(connection, true, system.own_operation_outcome(refused), errors.error_make(.Refused, .None, remote.FIELD_SERVICE, 0, 0, i64(refused)))
 		return
 	}
-	connection.region = ([^]u8)(address)[:region_pages * system.PAGE_SIZE]
-	connection.state = .Readying
+	connection.region   = ([^]u8)(address)[:region_pages * system.PAGE_SIZE]
+	connection.state    = .Readying
 	connection.deadline = system.answer_deadline(now)
 }
 
@@ -1059,7 +1077,7 @@ connection_refuse :: proc "contextless" (connection: ^Service_Connection, tell: 
 	connection_end(connection, tell)
 	// A Disconnect that the root ring did not take stays owed in Refused.
 	state, owed := remote.service_place_after_refusal(connection.state)
-	connection^ = {state = state, disconnect_owed = owed, refused = refused, refusal = refusal, name = kept.name, row = kept.row, serial = kept.serial, principal = kept.principal}
+	connection^  = {state = state, disconnect_owed = owed, refused = refused, refusal = refusal, name = kept.name, row = kept.row, serial = kept.serial, principal = kept.principal}
 }
 
 // connections_progress moves each connection that waits: the answers of
@@ -1087,6 +1105,7 @@ connections_progress :: proc "contextless" (now: u64) -> (changed: bool) {
 			}
 		}
 	}
+
 	for &connection in service_connections {
 		switch connection.state {
 		case .Free, .Ready, .Refused, .Ending:
@@ -1105,7 +1124,7 @@ connections_progress :: proc "contextless" (now: u64) -> (changed: bool) {
 			}
 			if reading == .Ready {
 				connection_ready(&connection, now)
-				system.log_fact(.Info, Service_Connected{principal = connection.principal, service = value_kinds.module_name_field(remote.name_text(&connection.name))})
+				system.log_fact(.Info, Service_Connected {principal = connection.principal, service = value_kinds.module_name_field(remote.name_text(&connection.name))})
 			} else {
 				connection_refuse(&connection, true, .Callee_Unavailable, errors.error_make(.No_Answer, .Milliseconds, remote.FIELD_SERVICE, 0, system.ANSWER_BOUND_MILLISECONDS))
 			}
@@ -1118,6 +1137,7 @@ connections_progress :: proc "contextless" (now: u64) -> (changed: bool) {
 			}
 		}
 	}
+
 	if changed {
 		for &call in calls {
 			call.service_pending = false
@@ -1132,17 +1152,20 @@ connections_progress :: proc "contextless" (now: u64) -> (changed: bool) {
 @(private = "file")
 service_connections_reclaim_refused :: proc "contextless" () {
 	has_refused := false
+
 	for &item in service_connections {
 		if item.state == .Refused {
 			has_refused = true
 			break
 		}
 	}
+
 	if !has_refused {
 		return
 	}
 	waiting: [CALL_COUNT]remote.Service_Slot_Key
 	waiting_count := 0
+
 	for &call, index in calls {
 		if call.phase != .Waiting {
 			continue
@@ -1183,12 +1206,13 @@ service_connections_reclaim_refused :: proc "contextless" () {
 		}
 		waiting_count += 1
 	}
+
 	for &item in service_connections {
 		if item.state != .Refused {
 			continue
 		}
 		grant_holds := remote.client_grant_holds(&client_rows, item.row, item.serial, .Calls)
-		slot := remote.Service_Slot_Key{name = item.name, row = item.row, serial = item.serial}
+		slot        := remote.Service_Slot_Key {name = item.name, row = item.row, serial = item.serial}
 		if remote.refused_slot_reclaimable(slot, grant_holds, waiting[:waiting_count]) {
 			connection_forget(&item, item.disconnect_owed)
 		}
@@ -1198,8 +1222,9 @@ service_connections_reclaim_refused :: proc "contextless" () {
 // connections_wait adds to a wait what the connections that move wait for,
 // and gives the nearest hang bound of a state, or WAIT_FOREVER.
 connections_wait :: proc "contextless" (wait: ^system.Wait) -> (limit: u64) {
-	limit = system.WAIT_FOREVER
+	limit  = system.WAIT_FOREVER
 	asked := false
+
 	for &connection in service_connections {
 		switch connection.state {
 		case .Free, .Ready:
@@ -1223,6 +1248,7 @@ connections_wait :: proc "contextless" (wait: ^system.Wait) -> (limit: u64) {
 		}
 		limit = min(limit, connection.deadline)
 	}
+
 	if asked {
 		system.wait_records(wait, &requests.completions)
 	}
@@ -1232,14 +1258,14 @@ connections_wait :: proc "contextless" (wait: ^system.Wait) -> (limit: u64) {
 // disconnect_send asks the root service to end its side of a connection.
 // false: the root ring had no room, and the Disconnect is owed.
 disconnect_send :: proc "contextless" (connection: ^Service_Connection) -> bool {
-	packed := system.name_pack(remote.name_text(&connection.name))
+	packed      := system.name_pack(remote.name_text(&connection.name))
 	request_tag += 1
-	return system.send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Disconnect), tag = request_tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(connection.row + 1)}})
+	return system.send(&requests.commands, ring.Record {kind = u32(root_ring.Root_Command.Disconnect), tag = request_tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(connection.row + 1)}})
 }
 
 connection_ready :: proc "contextless" (connection: ^Service_Connection, now: u64) {
-	connection.state = .Ready
-	connection.last_used = now
+	connection.state        = .Ready
+	connection.last_used    = now
 	ready_rows[ready_count] = connection
 	ready_count += 1
 }
@@ -1248,7 +1274,7 @@ connection_ready :: proc "contextless" (connection: ^Service_Connection, now: u6
 // its row while its Disconnect is owed.
 connection_forget :: proc "contextless" (connection: ^Service_Connection, owed: bool) {
 	if connection.state == .Ready do ready_remove(connection)
-	name, row := connection.name, connection.row
+	name, row  := connection.name, connection.row
 	connection^ = {}
 	if owed {
 		connection.state, connection.name, connection.row = .Ending, name, row
@@ -1262,6 +1288,7 @@ disconnects_owed_work :: proc "contextless" () -> (sent: int) {
 		item := &service_connections[place]
 		return remote.service_place_owes_disconnect(item.state, item.disconnect_owed)
 	}
+
 	send :: proc "contextless" (place: int) -> bool {
 		item := &service_connections[place]
 		if !disconnect_send(item) {
@@ -1289,11 +1316,13 @@ connection_end :: proc "contextless" (connection: ^Service_Connection, tell: boo
 	if connection.region != nil {
 		system.memory_unmap(raw_data(connection.region))
 	}
-	for handle in ([3]system.Handle{connection.process, connection.ring_memory, connection.region_memory}) {
+
+	for handle in ([3]system.Handle { connection.process, connection.ring_memory, connection.region_memory }) {
 		if handle != 0 {
 			system.close(handle)
 		}
 	}
+
 	connection_forget(connection, owed)
 }
 
@@ -1310,15 +1339,17 @@ isolated_call_make :: proc "contextless" (connection: ^Service_Connection, reque
 		intrinsics.mem_zero(raw_data(connection.region[copied:]), len(connection.region) - copied)
 	}
 	connection.tag += 1
-	if !system.send(&connection.calls.commands, ring.Record{kind = request.export, tag = connection.tag, values = {0 = 0, 1 = u64(request.record_size)}}) {
+	if !system.send(&connection.calls.commands, ring.Record { kind = request.export, tag = connection.tag, values = { 0 = 0, 1 = u64(request.record_size) } }) {
 		return {}, .Callee_Busy, errors.error_make(.Full, .Records, 0, 0, i64(ring.capacity(&connection.calls.commands))), false
 	}
 	start := system.time()
 	limit := start + CALL_LIMIT
+
 	for {
 		// The stop of the service is an event of this thread.
 		wait := system.wait_begin()
-		for _ in 0 ..< ring.CAPACITY {
+
+		for _ in 0..<ring.CAPACITY {
 			record := system.receive(&connection.calls.completions) or {
 				break
 			}
@@ -1326,8 +1357,9 @@ isolated_call_make :: proc "contextless" (connection: ^Service_Connection, reque
 				return record, .Succeeded, {}, true
 			}
 		}
+
 		if state, stop_cause, stop_outcome := system.process_state(connection.process); state == .Stopped || state == .None {
-			system.log_fact(.Info, Service_Stopped_During_Call{service = value_kinds.module_name_field(remote.name_text(&connection.name))})
+			system.log_fact(.Info, Service_Stopped_During_Call {service = value_kinds.module_name_field(remote.name_text(&connection.name))})
 			connection_end(connection, false)
 			// The command left: the service can have run it.
 			return {}, .Callee_Stopped_During_The_Call, errors.error_make(.Callee_Stopped, .None, 0, i64(stop_cause), 0, i64(stop_outcome)), false
@@ -1337,7 +1369,7 @@ isolated_call_make :: proc "contextless" (connection: ^Service_Connection, reque
 			continue
 		}
 		if now := system.wait_end(&wait, limit); now >= limit {
-			system.log_fact(.Info, Service_Silent{bound = milliseconds_field(CALL_LIMIT), service = value_kinds.module_name_field(remote.name_text(&connection.name))})
+			system.log_fact(.Info, Service_Silent {bound = milliseconds_field(CALL_LIMIT), service = value_kinds.module_name_field(remote.name_text(&connection.name))})
 			connection_end(connection, true)
 			// The command left, and the service can still run it.
 			return {}, .Deadline_Passed_During_The_Call, errors.error_make(.No_Answer, .Milliseconds, 0, i64(now - start), CALL_LIMIT), false
@@ -1358,13 +1390,14 @@ wide_grant_ask_serve :: proc "contextless" (buffer: []u8, received: int, client:
 	if client.row < 0 || client.row >= remote.CLIENT_CAPACITY {
 		return refuse(buffer, .Grant_Or_Right_Missing, errors.error_make(.No_Grant, .Grants, 0, 0, 0), field_names = wide_grants.WIDE_GRANT_ASK_FIELD_NAMES[:])
 	}
-	key := transmute([4]u64)client.key
+	key         := transmute([4]u64) client.key
 	request_tag += 1
-	tag := request_tag
-	if !system.send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Wide_Grant_Agent_Ask), tag = tag, values = {0 = key[0], 1 = key[1], 2 = key[2], 3 = key[3], 4 = wide_grants.wide_authorities_to_word(authorities), 5 = duration_ms, 6 = u64(client.row + 1)}}) {
+	tag         := request_tag
+	if !system.send(&requests.commands, ring.Record { kind = u32(root_ring.Root_Command.Wide_Grant_Agent_Ask), tag = tag, values = { 0 = key[0], 1 = key[1], 2 = key[2], 3 = key[3], 4 = wide_grants.wide_authorities_to_word(authorities), 5 = duration_ms, 6 = u64(client.row + 1) } }) {
 		return refuse(buffer, .Callee_Busy, errors.error_make(.Busy, .Requests, 0, 0, 0), field_names = wide_grants.WIDE_GRANT_ASK_FIELD_NAMES[:])
 	}
 	limit := system.time() + REQUEST_TIME_LIMIT
+
 	for {
 		for record in system.receive(&requests.completions) {
 			if record.tag != tag {
@@ -1379,9 +1412,10 @@ wide_grant_ask_serve :: proc "contextless" (buffer: []u8, received: int, client:
 			if outcome != .Succeeded {
 				return refuse(buffer, outcome, call_outcome.record_explained(outcome, errors.completion_record(record.values)), field_names = wide_grants.WIDE_GRANT_ASK_FIELD_NAMES[:])
 			}
-			system.log_fact(.Info, Wide_Grant_Asked_By_Agent{principal = client.principal, client_key_head = key_head_field(client.key), flow = record.values[0]})
-			return answer_put(buffer, remote.Answer{relay_outcome = u32(call_outcome.Call_Outcome.Succeeded), outcome = u32(call_outcome.Call_Outcome.Succeeded), value = i64(min(record.values[0], u64(max(i64))))}, nil)
+			system.log_fact(.Info, Wide_Grant_Asked_By_Agent {principal = client.principal, client_key_head = key_head_field(client.key), flow = record.values[0]})
+			return answer_put(buffer, remote.Answer {relay_outcome = u32(call_outcome.Call_Outcome.Succeeded), outcome = u32(call_outcome.Call_Outcome.Succeeded), value = i64(min(record.values[0], u64(max(i64))))}, nil)
 		}
+
 		wait: system.Wait
 		system.wait_records(&wait, &requests.completions)
 		if system.wait_end(&wait, limit) >= limit {
@@ -1453,9 +1487,9 @@ serve :: proc "contextless" (buffer: []u8, received: int, client: ^Record_Client
 		}
 	}
 	completion, path_outcome, call_error, called := isolated_call_make(connection, request, arguments)
-	connection.count += 1
+	connection.count    += 1
 	connection.last_used = system.time()
-	counts.calls += 1
+	counts.calls        += 1
 	// The request ran: the relay outcome is Succeeded, and the outcome is
 	// the one of the call, from the service through its border, or from the
 	// path to the service.
@@ -1470,16 +1504,16 @@ serve :: proc "contextless" (buffer: []u8, received: int, client: ^Record_Client
 	answer.outcome = u32(outcome)
 	if outcome == .Succeeded {
 		answer.value = value
-		result = connection.region[request.result_start:][:remote.result_bytes(request, value)]
+		result       = connection.region[request.result_start:][:remote.result_bytes(request, value)]
 	} else {
-		answer.error = record
+		answer.error   = record
 		counts.failed += 1
 		// The bytes of a call that the export failed are its error details;
 		// an answer that the relay could not read carries none.
 		if called && request.details_end != 0 && outcome != .Answer_Unreadable {
 			details, details_count := remote.details_bytes(request, connection.region[:remote.REGION_SIZE])
 			answer.details = u32(min(details_count, u64(max(u32))))
-			result = details
+			result         = details
 		}
 	}
 	length := answer_put(buffer, answer, result)
@@ -1532,26 +1566,27 @@ key_make :: proc "contextless" (configuration: ^quic.Connection_Configuration) -
 // connection goes on. The loop waits for a datagram, an event of the
 // window, the next deadline of QUIC, or the bound of a call.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	if !random.generator_from_context(&process_generator, ctx) {
 		fail("no random seed in the context")
 	}
 	window, has_window := display.open(ctx, WIDTH, HEIGHT, "remote")
 	if has_window {
-		if problem, sent := display.resizable_set(&window, {least_width = WIDTH, least_height = HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT}); problem != .None {
-			system.log_fact(.Info, Window_Stays_Fixed{cause = value_kinds.text_field(display.SIZE_LIMITS_PROBLEM_SENTENCES[problem], 64)})
+		if problem, sent := display.resizable_set(&window, { least_width = WIDTH, least_height = HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT }); problem != .None {
+			system.log_fact(.Info, Window_Stays_Fixed {cause = value_kinds.text_field(display.SIZE_LIMITS_PROBLEM_SENTENCES[problem], 64)})
 		} else if !sent {
-			system.log_fact(.Info, Window_Stays_Fixed{cause = value_kinds.text_field("the command ring of the window is full", 64)})
+			system.log_fact(.Info, Window_Stays_Fixed {cause = value_kinds.text_field("the command ring of the window is full", 64)})
 		}
 	}
-	configuration := quic.Connection_Configuration{idle_timeout_milliseconds = IDLE_TIMEOUT_MILLISECONDS}
+	configuration    := quic.Connection_Configuration {idle_timeout_milliseconds = IDLE_TIMEOUT_MILLISECONDS}
 	configuration.tls = {role = .Server, least_seed_strength = .Processor}
 	configuration.tls.application_protocol_length = copy(configuration.tls.application_protocol[:], remote.APPLICATION_PROTOCOL)
 	if !key_make(&configuration) {
 		// A seed under the least strength is an error that the process
 		// shows: no key, and no endpoint.
 		weak_seed = true
-		system.log_fact(.Info, Seed_Weak{})
+		system.log_fact(.Info, Seed_Weak {})
+
 		for {
 			if has_window {
 				draw(&window)
@@ -1570,7 +1605,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("the public key of the service is not a machine identity")
 	}
 	key_text: [64]u8
-	system.log_fact(.Info, Public_Key_Made{public_key = value_kinds.text_field(quic_server.hex_text(key_text[:], public_key[:]), KEY_FIELD_BYTES)})
+	system.log_fact(.Info, Public_Key_Made {public_key = value_kinds.text_field(quic_server.hex_text(key_text[:], public_key[:]), KEY_FIELD_BYTES)})
 	switch quic_server.endpoint_open(&quic_endpoint, ctx, RECEIVE_PLACES, CAPACITY, remote.HOST_ADDRESS, true) {
 	case .None:
 	case .No_Ring:
@@ -1601,12 +1636,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	configuration.tls.client_key_check = client_key_allowed
 	// The connections, their streams and their buffers: one mapping.
 	memory, memory_status := system.memory_create(TABLE_PAGES)
-	table, table_status := system.memory_map(memory, {.Write})
+	table, table_status   := system.memory_map(memory, {.Write})
 	if memory_status != .Succeeded || table_status != .Succeeded {
 		fail("no memory for the table of connections")
 	}
 	quic_connections = ([^]quic.Connection)(table)[:CAPACITY]
-	streams = ([^]quic.Stream)(rawptr(uintptr(table) + CONNECTION_BYTES))[:CALL_COUNT]
+	streams      = ([^]quic.Stream)(rawptr(uintptr(table) + CONNECTION_BYTES))[:CALL_COUNT]
 	call_buffers = ([^][CALL_BUFFER_SIZE]u8)(rawptr(uintptr(table) + CONNECTION_BYTES + STREAM_BYTES))[:CALL_COUNT]
 	// Each client comes through the host: one address and one source range
 	// may hold each record, in the handshake too.
@@ -1622,24 +1657,25 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	quic.secret_erase(&configuration.tls.server_private_key, size_of(configuration.tls.server_private_key))
 	quic_server.endpoint_post_receives(&quic_endpoint)
 	quic_server.endpoint_wake(&quic_endpoint)
-	system.log_fact(.Info, Listening{listen_port = u64(listen_port), connection_capacity = u64(CAPACITY), calls_per_connection = u64(STREAMS_PER_CONNECTION)})
+	system.log_fact(.Info, Listening {listen_port = u64(listen_port), connection_capacity = u64(CAPACITY), calls_per_connection = u64(STREAMS_PER_CONNECTION)})
 
 	arrived: [RECEIVE_PLACES]ring.Record
 	drawn: u64
-	dirty := true
-	input_due := false
+	dirty         := true
+	input_due     := false
 	picture_waits := false // A picture waits until the compositor took the picture before it.
 	// After a slow isolated call: no call before this time, only datagrams.
 	exchange_until: u64
+
 	for {
-		wait := system.wait_begin()
+		wait  := system.wait_begin()
 		count := quic_server.completions_drain(&quic_endpoint, &server, records[:], arrived[:])
 		counts.sends_refused = quic_endpoint.sends_refused
 		// The datagrams of the outbound links go to their connections; the
 		// server sees the others.
-		count = mesh_client_receive(arrived[:count], now_microseconds())
+		count     = mesh_client_receive(arrived[:count], now_microseconds())
 		deadline := quic_server.exchange(&quic_endpoint, &server, records[:], arrived[:count], now_microseconds(), calls_work)
-		deadline = min(deadline, mesh_client_work(now_microseconds()))
+		deadline  = min(deadline, mesh_client_work(now_microseconds()))
 		quic_server.endpoint_wake(&quic_endpoint)
 		if count > 0 {
 			dirty = true
@@ -1676,15 +1712,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			picture_waits = due && !display.canvas_free(&window)
 			if due && !picture_waits {
 				input_due = false
-				start := system.nanoseconds()
+				start    := system.nanoseconds()
 				draw(&window)
 				drawn, dirty = now, false
 				// The time of one picture, one time, when the window has calls
 				// to show (docs/DESIGN.md, section 7).
 				if !draw_logged && counts.calls >= 1000 {
 					draw_logged = true
-					system.log_fact(.Info, Window_Drawn{picture_time = value_kinds.Time_In_Microseconds((system.nanoseconds() - start) / 1000)})
-					system.log_fact(.Info, Interface_Measured{records = u64(window_memory.drawing.now.record_count), damage_rectangles = u64(window_memory.drawing.damage.count), build_time = value_kinds.Time_In_Microseconds(window_memory.drawing.build_time / 1000), difference_time = value_kinds.Time_In_Microseconds(window_memory.drawing.difference_time / 1000), draw_time = value_kinds.Time_In_Microseconds(window_memory.drawing.draw_time / 1000)})
+					system.log_fact(.Info, Window_Drawn {picture_time = value_kinds.Time_In_Microseconds((system.nanoseconds() - start) / 1000)})
+					system.log_fact(.Info, Interface_Measured {records = u64(window_memory.drawing.now.record_count), damage_rectangles = u64(window_memory.drawing.damage.count), build_time = value_kinds.Time_In_Microseconds(window_memory.drawing.build_time / 1000), difference_time = value_kinds.Time_In_Microseconds(window_memory.drawing.difference_time / 1000), draw_time = value_kinds.Time_In_Microseconds(window_memory.drawing.draw_time / 1000)})
 				}
 			}
 		}
@@ -1704,7 +1740,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if system.wait_spin(&wait) {
 			continue
 		}
-		limit := dirty && has_window && !picture_waits ? drawn + 100 : system.WAIT_FOREVER
+		limit := dirty && has_window && !picture_waits ?drawn + 100: system.WAIT_FOREVER
 		if repeat, active := interface.window_scroll_bar_wake(&window_memory.drawing); has_window && !picture_waits && active {
 			limit = min(limit, repeat)
 		}

@@ -32,6 +32,7 @@ key_bytes_refuses_what_has_no_byte :: proc(t: ^testing.T) {
 		{character = 0x1F},
 		{character = -1},
 	]
+
 	for pressed in refused {
 		_, count := key_bytes(pressed)
 		testing.expect(t, count == 0, "refused key must send nothing")
@@ -91,16 +92,18 @@ time_conversions_at_their_edges :: proc(t: ^testing.T) {
 @(private = "file")
 guest_memory_follows_the_budget :: proc(t: ^testing.T) {
 	least := LEAST_GUEST_BUDGET_PAGES
+
 	for free in (u64.[0, 1, PROCESS_RESERVE_PAGES + 64, least - 1]) {
 		testing.expect(t, guest_memory_pages_of(free) == 0, "insufficient pages must give no guest")
 	}
+
 	testing.expect_value(t, guest_memory_pages_of(least), GUEST_MEMORY_PAGES_LEAST)
 	larger := guest_memory_pages_of(4 * least)
 	testing.expect(t, larger > GUEST_MEMORY_PAGES_LEAST && larger % 256 == 0, "a larger budget gives a larger guest in whole MiB")
 	testing.expect(t, larger + larger / 512 + 64 + PROCESS_RESERVE_PAGES <= 4 * least, "the guest and its table fit the budget")
 	testing.expect_value(t, guest_memory_pages_of(max(u64)), min(gb.MAX_GUEST_MEMORY_PAGES, op.MEMORY_PAGE_LIMIT))
 	// This process and its guest process; guest memory comes from the plan row, not the floor.
-	testing.expect_value(t, MODULE_BUDGET, system.Stated_Budget{processes = 2, threads = 1})
+	testing.expect_value(t, MODULE_BUDGET, system.Stated_Budget {processes = 2, threads = 1})
 }
 
 // The keys of moving in a line: Home, End and Delete send the sequences
@@ -108,9 +111,10 @@ guest_memory_follows_the_budget :: proc(t: ^testing.T) {
 @(private = "file")
 key_bytes_of_moving_in_a_line :: proc(t: ^testing.T) {
 	cases := (struct {
-		code:   u32,
-		wanted: string,
-	}).[{display.KEY_HOME, "\x1b[H"}, {display.KEY_END, "\x1b[F"}, {display.KEY_DELETE, "\x1b[3~"}]
+			code:   u32,
+			wanted: string,
+		}).[{display.KEY_HOME, "\x1b[H"}, {display.KEY_END, "\x1b[F"}, {display.KEY_DELETE, "\x1b[3~"}]
+
 	for each in cases {
 		bytes, count := key_bytes({code = each.code})
 		testing.expect_value(t, string(bytes[:count]), each.wanted)
@@ -155,7 +159,7 @@ scripted_take :: proc "contextless" (machine: ^guest_os.Linux_Machine, bytes: []
 	taken = min(len(bytes), scripted_room, len(scripted_received) - scripted_count)
 	copy(scripted_received[scripted_count:], bytes[:taken])
 	scripted_count += taken
-	scripted_room -= taken
+	scripted_room  -= taken
 	return taken
 }
 
@@ -180,18 +184,20 @@ pending_input_paces_a_paste :: proc(t: ^testing.T) {
 	// The edges of the queue: a full queue refuses one more byte, and a key
 	// of four bytes with three free refuses all four.
 	filler: [PENDING_INPUT_BYTES + 300]u8
+
 	for &value, index in filler {
 		value = u8('a' + index % 26)
 	}
+
 	testing.expect(t, !pending_push(waiting, test_too_long_buf[:]))
 	testing.expect_value(t, waiting.count, 0)
 	testing.expect(t, pending_push(waiting, filler[:PENDING_INPUT_BYTES - 3]))
-	del_key := [4]u8{0x1B, '[', '3', '~'}
+	del_key := [4]u8 {0x1B, '[', '3', '~'}
 	testing.expect(t, !pending_push(waiting, del_key[:]))
 	testing.expect_value(t, pending_room(waiting), 3)
 	testing.expect(t, pending_push(waiting, filler[PENDING_INPUT_BYTES - 3:PENDING_INPUT_BYTES]))
 	testing.expect_value(t, pending_room(waiting), 0)
-	one_byte := [1]u8{'x'}
+	one_byte := [1]u8 {'x'}
 	testing.expect(t, !pending_push(waiting, one_byte[:]))
 
 	// The virtio console of a guest whose driver is not ready takes nothing.
@@ -213,6 +219,7 @@ pending_input_paces_a_paste :: proc(t: ^testing.T) {
 		scripted_room = 1000
 		testing.expect(t, pending_feed(waiting, machine, scripted_take) > 0)
 	}
+
 	testing.expect_value(t, scripted_count, len(filler))
 	testing.expect(t, string(scripted_received[:scripted_count]) == string(filler[:]), "the bytes reach the guest in order")
 }
@@ -227,13 +234,13 @@ guest_smp_prepare_madt_and_vcpu_scheduling :: proc(t: ^testing.T) {
 	testing.expect_value(t, guest_vcpu_count_of(max(u64)), guest_os.GUEST_MAX_VCPUS)
 
 	memory.bytes_zero(test_guest_ram[:])
-	guest_ram := test_guest_ram[:]
-	mem := guest_os.Guest_Memory{guest_ram}
-	kernel_arr := [6]u8{'k', 'e', 'r', 'n', 'e', 'l'}
-	archive_arr := [7]u8{'a', 'r', 'c', 'h', 'i', 'v', 'e'}
-	kernel_bytes := kernel_arr[:]
+	guest_ram   := test_guest_ram[:]
+	mem         := guest_os.Guest_Memory {guest_ram}
+	kernel_arr  := [6]u8 {'k', 'e', 'r', 'n', 'e', 'l'}
+	archive_arr := [7]u8 {'a', 'r', 'c', 'h', 'i', 'v', 'e'}
+	kernel_bytes  := kernel_arr[:]
 	archive_bytes := archive_arr[:]
-	bsp_regs := op.Guest_Registers{rip = 0x100_0200, cr3 = 0x9000}
+	bsp_regs      := op.Guest_Registers {rip = 0x100_0200, cr3 = 0x9000}
 
 	test_smp_runtime = {}
 	rt := &test_smp_runtime
@@ -244,7 +251,7 @@ guest_smp_prepare_madt_and_vcpu_scheduling :: proc(t: ^testing.T) {
 	testing.expect_value(t, guest_smp_prepare(rt, mem, "/etc/vmlinuz", kernel_bytes, "initrd", archive_bytes, {}, 4, bsp_regs), guest_os.Guest_Smp_Image_Refusal.Ambient_Host_Path)
 	testing.expect_value(t, guest_smp_prepare(rt, mem, "kernel", kernel_bytes, "../initrd", archive_bytes, {}, 4, bsp_regs), guest_os.Guest_Smp_Image_Refusal.Ambient_Host_Path)
 	testing.expect_value(t, guest_smp_prepare(rt, mem, "kernel", kernel_bytes, "initrd", archive_bytes, {}, 0, bsp_regs), guest_os.Guest_Smp_Image_Refusal.Zero_Vcpus)
-	testing.expect_value(t, guest_smp_prepare(rt, guest_os.Guest_Memory{guest_ram[:0x8000]}, "kernel", kernel_bytes, "initrd", archive_bytes, {}, 4, bsp_regs), guest_os.Guest_Smp_Image_Refusal.Buffer_Too_Small)
+	testing.expect_value(t, guest_smp_prepare(rt, guest_os.Guest_Memory {guest_ram[:0x8000]}, "kernel", kernel_bytes, "initrd", archive_bytes, {}, 4, bsp_regs), guest_os.Guest_Smp_Image_Refusal.Buffer_Too_Small)
 	testing.expect(t, !rt.initialized)
 
 	// Valid 4-vCPU SMP setup builds checksummed ACPI MADT at LINUX_MADT_GUEST_ADDRESS.
@@ -280,22 +287,22 @@ guest_smp_prepare_madt_and_vcpu_scheduling :: proc(t: ^testing.T) {
 	testing.expect_value(t, rt.active_vcpu, u8(0))
 
 	// Round-robin selection alternates cleanly between BSP (0) and AP (1).
-	first, ok1 := guest_smp_select_next(rt)
+	first, ok1  := guest_smp_select_next(rt)
 	second, ok2 := guest_smp_select_next(rt)
-	third, ok3 := guest_smp_select_next(rt)
+	third, ok3  := guest_smp_select_next(rt)
 	testing.expect(t, ok1 && ok2 && ok3)
 	testing.expect_value(t, first, u8(1))
 	testing.expect_value(t, second, u8(0))
 	testing.expect_value(t, third, u8(1))
 
 	// Waiting and waking vCPUs; first_waiting finds AP 1 when BSP 0 is halted.
-	rt.vcpus[0].state = .Halted
-	rt.vcpus[1].state = .Waiting
+	rt.vcpus[0].state   = .Halted
+	rt.vcpus[1].state   = .Waiting
 	wait_idx, has_wait := guest_smp_first_waiting(rt)
 	testing.expect(t, has_wait && wait_idx == 1)
 
 	rt.vcpus[0].state = .Waiting
-	_, none_ready := guest_smp_select_next(rt)
+	_, none_ready    := guest_smp_select_next(rt)
 	testing.expect(t, !none_ready)
 	testing.expect(t, guest_smp_has_live_vcpu(rt))
 	testing.expect_value(t, guest_smp_wake_waiting(rt), u8(2))
@@ -310,23 +317,23 @@ guest_smp_prepare_madt_and_vcpu_scheduling :: proc(t: ^testing.T) {
 @(private = "file")
 vt_bridge_handles_tui_sgr_bracketed_paste_and_resize :: proc(t: ^testing.T) {
 	test_vt_bridge = {}
-	bridge := &test_vt_bridge
+	bridge        := &test_vt_bridge
 	testing.expect_value(t, vt_bridge_init(nil, 80, 24), ghostty_vt.Vt_Refusal.Nil_Input)
 	testing.expect_value(t, vt_bridge_init(bridge, 0, 24), ghostty_vt.Vt_Refusal.Invalid_Cols)
 	testing.expect_value(t, vt_bridge_init(bridge, 80, 24), ghostty_vt.Vt_Refusal.None)
 
 	// Feed a TUI sequence: alt-screen + truecolor SGR + bracketed paste on.
 	tui := "\x1b[?1049h\x1b[?2004h\x1b[38;2;10;200;50mHTOP\x1b[0m"
-	vt_bridge_feed(bridge, transmute([]u8)tui)
+	vt_bridge_feed(bridge, transmute([]u8) tui)
 	testing.expect(t, bridge.emu.using_alt_screen)
 	testing.expect(t, bridge.emu.bracketed_paste)
 	cell, ok := ghostty_vt.vt_cell_at(&bridge.emu, 0, 0)
 	testing.expect(t, ok && cell.codepoint == 'H')
-	testing.expect_value(t, cell.fg, ghostty_vt.Vt_Color{kind = .Truecolor_Rgb, r = 10, g = 200, b = 50})
+	testing.expect_value(t, cell.fg, ghostty_vt.Vt_Color {kind = .Truecolor_Rgb, r = 10, g = 200, b = 50})
 
 	// Bracketed paste pushes atomically into Pending_Input.
 	test_pending_input = {}
-	paste := [3]u8{'f', 'o', 'o'}
+	paste := [3]u8 {'f', 'o', 'o'}
 	testing.expect(t, vt_bridge_push_paste(bridge, &test_pending_input, paste[:]))
 	testing.expect_value(t, test_pending_input.count, len("\x1b[200~foo\x1b[201~"))
 
@@ -348,7 +355,7 @@ gui_surface_validates_framebuffer_and_damage_present :: proc(t: ^testing.T) {
 
 	surf: Linux_Gui_Surface
 	// 1280x720 BGRA8888 = 3,686,400 bytes per frame (900 pages); double-buffered = 7,372,800 bytes.
-	frame_bytes := u64(1280) * 4 * 720
+	frame_bytes  := u64(1280) * 4 * 720
 	double_bytes := frame_bytes * 2
 
 	// Refusal edges: nil, zero dims, oversized dims, bad stride, unaligned backing, too-small backing.
@@ -379,7 +386,7 @@ gui_surface_validates_framebuffer_and_damage_present :: proc(t: ^testing.T) {
 
 	dmg, gen, presented := gui_surface_present_commit(&surf)
 	testing.expect(t, presented && gen == 1)
-	testing.expect_value(t, dmg, Gui_Damage_Rect{x = 10, y = 20, width = 240, height = 120})
+	testing.expect_value(t, dmg, Gui_Damage_Rect {x = 10, y = 20, width = 240, height = 120})
 	testing.expect_value(t, surf.front_offset, frame_bytes)
 	testing.expect_value(t, surf.back_offset, u64(0))
 }
@@ -398,7 +405,7 @@ test_vq_set_desc :: proc(ram: []u8, desc_base: u64, idx: u16, addr: u64, length:
 @(private = "file")
 test_vq_push_avail :: proc(ram: []u8, avail_base: u64, qsize: u16, head: u16) {
 	avail_idx := byte_order.read_u16_little_endian(ram, int(avail_base) + 2)
-	slot := int(avail_idx % qsize)
+	slot      := int(avail_idx % qsize)
 	byte_order.write_u16_little_endian(ram, int(avail_base) + 4 + slot * 2, head)
 	byte_order.write_u16_little_endian(ram, int(avail_base) + 2, avail_idx + 1)
 }
@@ -426,7 +433,7 @@ virtio_blk_mmio_read_write_flush_and_bounds :: proc(t: ^testing.T) {
 	test_workstation_bus = {}
 	bus := &test_workstation_bus
 	ram := test_guest_ram[:]
-	mem := guest_os.Guest_Memory{ram}
+	mem := guest_os.Guest_Memory {ram}
 
 	virtio_blk_init(&bus.blk, test_blk_disk[:], false, "modus-rootfs")
 	v_id, claimed := workstation_bus_mmio_read(bus, WORKSTATION_BLK_BASE + u64(guest_os.Virtio_Register.Device_Identifier), 4)
@@ -445,9 +452,9 @@ virtio_blk_mmio_read_write_flush_and_bounds :: proc(t: ^testing.T) {
 	// 1. Write 1 sector (sector 2) with VIRTIO_BLK_T_OUT.
 	byte_order.write_u32_little_endian(ram, int(HDR) + 0, VIRTIO_BLK_T_OUT)
 	byte_order.write_u64_little_endian(ram, int(HDR) + 8, 2)
-	ram[DATA] = 0xDE
+	ram[DATA]       = 0xDE
 	ram[DATA + 511] = 0xAD
-	ram[STAT] = 0xFF
+	ram[STAT]       = 0xFF
 	test_vq_set_desc(ram, DESC, 0, HDR, 16, guest_os.VIRTIO_DESCRIPTOR_NEXT, 1)
 	test_vq_set_desc(ram, DESC, 1, DATA, 512, guest_os.VIRTIO_DESCRIPTOR_NEXT, 2)
 	test_vq_set_desc(ram, DESC, 2, STAT, 1, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
@@ -460,9 +467,9 @@ virtio_blk_mmio_read_write_flush_and_bounds :: proc(t: ^testing.T) {
 	// 2. Read sector 2 back with VIRTIO_BLK_T_IN.
 	byte_order.write_u32_little_endian(ram, int(HDR) + 0, VIRTIO_BLK_T_IN)
 	byte_order.write_u64_little_endian(ram, int(HDR) + 8, 2)
-	ram[DATA] = 0
+	ram[DATA]       = 0
 	ram[DATA + 511] = 0
-	ram[STAT] = 0xFF
+	ram[STAT]       = 0xFF
 	test_vq_set_desc(ram, DESC, 3, HDR, 16, guest_os.VIRTIO_DESCRIPTOR_NEXT, 4)
 	test_vq_set_desc(ram, DESC, 4, DATA, 512, guest_os.VIRTIO_DESCRIPTOR_WRITE | guest_os.VIRTIO_DESCRIPTOR_NEXT, 5)
 	test_vq_set_desc(ram, DESC, 5, STAT, 1, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
@@ -504,7 +511,7 @@ virtio_net_mmio_tx_rx_frames_and_headers :: proc(t: ^testing.T) {
 	test_workstation_bus = {}
 	bus := &test_workstation_bus
 	ram := test_guest_ram[:]
-	mem := guest_os.Guest_Memory{ram}
+	mem := guest_os.Guest_Memory {ram}
 
 	virtio_net_init(&bus.net)
 	dev_id, claimed := workstation_bus_mmio_read(bus, WORKSTATION_NET_BASE + u64(guest_os.Virtio_Register.Device_Identifier), 4)
@@ -526,7 +533,7 @@ virtio_net_mmio_tx_rx_frames_and_headers :: proc(t: ^testing.T) {
 	test_mmio_setup_queue(bus, mem, WORKSTATION_NET_BASE, VIRTIO_NET_QUEUE_TX, 16, TX_DESC, TX_AVAIL, TX_USED)
 
 	// Guest TX: 12-byte virtio_net_hdr_v1 + 14-byte Ethernet frame.
-	tx_eth := [14]u8{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x02, 0x4D, 0x4F, 0x44, 0x55, 0x53, 0x08, 0x06}
+	tx_eth := [14]u8 {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x02, 0x4D, 0x4F, 0x44, 0x55, 0x53, 0x08, 0x06}
 	copy(ram[TX_BUF + VIRTIO_NET_HDR_BYTES:], tx_eth[:])
 	test_vq_set_desc(ram, TX_DESC, 0, TX_BUF, u32(VIRTIO_NET_HDR_BYTES + len(tx_eth)), 0, 0)
 	test_vq_push_avail(ram, TX_AVAIL, 16, 0)
@@ -540,7 +547,7 @@ virtio_net_mmio_tx_rx_frames_and_headers :: proc(t: ^testing.T) {
 	// Host RX -> guest RX queue 0 buffer: prepends 12-byte zeroed virtio_net_hdr_v1.
 	test_vq_set_desc(ram, RX_DESC, 0, RX_BUF, 128, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
 	test_vq_push_avail(ram, RX_AVAIL, 16, 0)
-	rx_eth := [14]u8{0x02, 0x4D, 0x4F, 0x44, 0x55, 0x53, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x08, 0x00}
+	rx_eth := [14]u8 {0x02, 0x4D, 0x4F, 0x44, 0x55, 0x53, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x08, 0x00}
 	testing.expect(t, linux_net_rx_push(&bus.net, mem, rx_eth[:]))
 	used_len := byte_order.read_u32_little_endian(ram, int(RX_USED) + 8)
 	testing.expect_value(t, used_len, u32(VIRTIO_NET_HDR_BYTES + len(rx_eth)))
@@ -556,7 +563,7 @@ virtio_gpu_2d_lifecycle_and_gui_surface_pixels :: proc(t: ^testing.T) {
 	test_workstation_bus = {}
 	bus := &test_workstation_bus
 	ram := test_guest_ram[:]
-	mem := guest_os.Guest_Memory{ram}
+	mem := guest_os.Guest_Memory {ram}
 
 	// 8x8 BGRA8888 surface (256 bytes per frame -> 4096 aligned, 8192 double-buffered).
 	testing.expect_value(t, virtio_gpu_init(&bus.gpu, 8, 8, .Bgra_8888, test_gpu_surface_pixels[:]), Gui_Surface_Refusal.None)
@@ -625,8 +632,8 @@ virtio_gpu_2d_lifecycle_and_gui_surface_pixels :: proc(t: ^testing.T) {
 
 	// Paint RGBA pixel (R=0x11, G=0x22, B=0x33, A=0xFF) at (x=2, y=1) -> byte offset (1*8+2)*4 = 40 in BACKING_A,
 	// and (R=0xAA, G=0xBB, B=0xCC, A=0xFF) at (x=2, y=5) -> byte offset (5*8+2)*4 = 168 (offset 40 in BACKING_B).
-	copy(ram[BACKING_A + 40:BACKING_A + 44], []u8{0x11, 0x22, 0x33, 0xFF})
-	copy(ram[BACKING_B + 40:BACKING_B + 44], []u8{0xAA, 0xBB, 0xCC, 0xFF})
+	copy(ram[BACKING_A + 40:BACKING_A + 44], []u8 {0x11, 0x22, 0x33, 0xFF})
+	copy(ram[BACKING_B + 40:BACKING_B + 44], []u8 {0xAA, 0xBB, 0xCC, 0xFF})
 
 	// 4. SET_SCANOUT (scanout 0 -> resource 1).
 	memory.bytes_zero(ram[REQ:REQ + 64])
@@ -660,7 +667,7 @@ virtio_gpu_2d_lifecycle_and_gui_surface_pixels :: proc(t: ^testing.T) {
 
 	testing.expect_value(t, bus.gpu.surface.present_generation, u64(1))
 	testing.expect_value(t, bus.gpu.surface.frames_presented, u64(1))
-	testing.expect_value(t, bus.gpu.last_present_damage, Gui_Damage_Rect{x = 2, y = 1, width = 1, height = 5})
+	testing.expect_value(t, bus.gpu.last_present_damage, Gui_Damage_Rect {x = 2, y = 1, width = 1, height = 5})
 
 	// Verify exact converted BGRA pixels in the newly presented front buffer!
 	off1, ok1 := gui_surface_pixel_offset(&bus.gpu.surface, 2, 1, false)
@@ -685,7 +692,7 @@ Mock_Vt_Sink :: struct {
 
 @(private = "file")
 mock_vt_on_clear :: proc "contextless" (ctx: rawptr) {
-	sink := (^Mock_Vt_Sink)(ctx)
+	sink        := (^Mock_Vt_Sink)(ctx)
 	sink.clears += 1
 	sink.row_count = 0
 }
@@ -715,13 +722,13 @@ test_session: Linux_Runtime_Session
 @(private = "file")
 vt_bridge_renders_ansi_colors_cursor_alt_screen_and_resize :: proc(t: ^testing.T) {
 	test_vt_bridge = {}
-	bridge := &test_vt_bridge
+	bridge        := &test_vt_bridge
 	testing.expect_value(t, vt_bridge_init(bridge, 20, 6), ghostty_vt.Vt_Refusal.None)
 	testing.expect(t, vt_bridge_needs_render(bridge))
 
 	// Feed 256-color red (196 -> 0xFF0000), 24-bit RGB (0x10B4F0), bold, and cursor move.
 	seq := "\x1b[38;5;196mRED\x1b[38;2;16;180;240mRGB\x1b[0;1mBOLD\r\n\x1b[7mINV\x1b[0m"
-	vt_bridge_feed(bridge, transmute([]u8)string(seq))
+	vt_bridge_feed(bridge, transmute([]u8) string(seq))
 
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
@@ -747,14 +754,14 @@ vt_bridge_renders_ansi_colors_cursor_alt_screen_and_resize :: proc(t: ^testing.T
 
 	// Enter alt-screen (?1049h) -> full 6-row grid rendered cleanly; exit restores primary.
 	alt_on := "\x1b[?1049h\x1b[2;3HALT"
-	vt_bridge_feed(bridge, transmute([]u8)string(alt_on))
+	vt_bridge_feed(bridge, transmute([]u8) string(alt_on))
 	testing.expect(t, bridge.emu.using_alt_screen)
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
 	testing.expect_value(t, test_vt_sink.row_count, 6)
 	testing.expect_value(t, string(test_vt_sink.rows[1].text[2:5]), "ALT")
 
 	alt_off := "\x1b[?1049l"
-	vt_bridge_feed(bridge, transmute([]u8)string(alt_off))
+	vt_bridge_feed(bridge, transmute([]u8) string(alt_off))
 	testing.expect(t, !bridge.emu.using_alt_screen)
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
 	testing.expect_value(t, string(test_vt_sink.rows[0].text[:10]), "REDRGBBOLD")
@@ -777,7 +784,7 @@ gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu :: proc(t: ^testing.T
 	memory.bytes_zero(test_guest_ram[:])
 	memory.bytes_zero(test_gpu_surface_pixels[:])
 	ram := test_guest_ram[:]
-	mem := guest_os.Guest_Memory{ram}
+	mem := guest_os.Guest_Memory {ram}
 
 	testing.expect_value(t, virtio_gpu_init(&bus.gpu, 8, 8, .Bgra_8888, test_gpu_surface_pixels[:]), Gui_Surface_Refusal.None)
 
@@ -823,10 +830,10 @@ gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu :: proc(t: ^testing.T
 	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.SET_SCANOUT_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
 
 	// Paint a 2x2 damage rect at (x=3, y=2) with R=0xDE, G=0xAD, B=0xBE.
-	for dy in 0 ..< 2 {
-		for dx in 0 ..< 2 {
+	for dy in 0..<2 {
+		for dx in 0..<2 {
 			off := BACKING + u64((2 + dy) * 8 + (3 + dx)) * 4
-			copy(ram[off:off + 4], []u8{0xDE, 0xAD, 0xBE, 0xFF})
+			copy(ram[off:off + 4], []u8 {0xDE, 0xAD, 0xBE, 0xFF})
 		}
 	}
 
@@ -855,10 +862,12 @@ gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu :: proc(t: ^testing.T
 
 	// Fill mock compositor pixel buffer with sentinel color and blit ONLY the dirty rect.
 	SENTINEL :: graphics.Color(0x00123456)
+
 	for &px in test_mock_canvas_pixels {
 		px = SENTINEL
 	}
-	mock_canvas := graphics.Canvas{
+
+	mock_canvas := graphics.Canvas {
 		pixels = raw_data(test_mock_canvas_pixels[:]),
 		width  = 8,
 		height = 8,
@@ -866,12 +875,12 @@ gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu :: proc(t: ^testing.T
 	}
 	clamped, blitted, ok := gui_window_blit_damage(mock_canvas, &bus.gpu.surface, bus.gpu.surface_pixels, bus.gpu.last_present_damage)
 	testing.expect(t, ok)
-	testing.expect_value(t, clamped, Gui_Damage_Rect{x = 3, y = 2, width = 2, height = 2})
+	testing.expect_value(t, clamped, Gui_Damage_Rect {x = 3, y = 2, width = 2, height = 2})
 	testing.expect_value(t, blitted, u64(4))
 
 	// Inside damage rect: exact RGB 0x00DEADBE. Outside: untouched SENTINEL!
-	for y in 0 ..< 8 {
-		for x in 0 ..< 8 {
+	for y in 0..<8 {
+		for x in 0..<8 {
 			px := test_mock_canvas_pixels[y * 8 + x]
 			if x >= 3 && x < 5 && y >= 2 && y < 4 {
 				testing.expect_value(t, px, graphics.rgb(0xDE, 0xAD, 0xBE))
@@ -897,9 +906,10 @@ gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu :: proc(t: ^testing.T
 	testing.expect(t, pointer_axis(2, 1) == 0 && pointer_axis(10, 4) == POINTER_AXIS_MAX)
 
 	// Full queue refuses without corrupting existing events and counts dropped.
-	for _ in 0 ..< LINUX_GUI_INPUT_CAPACITY {
+	for _ in 0..<LINUX_GUI_INPUT_CAPACITY {
 		testing.expect(t, gui_input_push(&test_gui_window.input, {kind = .Key, code = 0x1E, pressed = true}))
 	}
+
 	testing.expect(t, !gui_input_push(&test_gui_window.input, {kind = .Key, code = 0x1F, pressed = true}))
 	testing.expect_value(t, test_gui_window.input.dropped, u64(1))
 }
@@ -911,43 +921,43 @@ desktop_entries_parser_catalog_and_field_code_stripping :: proc(t: ^testing.T) {
 	cat: Linux_Desktop_Catalog
 
 	chromium_desktop :=
-		"# Chromium browser\n" +
-		"[Desktop Entry]\n" +
-		"Type=Application\n" +
-		"Name=Chromium\n" +
-		"Comment=Access the Internet\n" +
-		"Exec=chromium --ozone-platform=wayland %U --flag=%%100 %F %i %c %k\n" +
-		"Terminal=false\n" +
-		"NoDisplay=false\n" +
-		"[Desktop Action new-window]\n" +
-		"Name=New Window\n" +
-		"Exec=chromium --new-window\n"
+	"# Chromium browser\n" +
+	"[Desktop Entry]\n" +
+	"Type=Application\n" +
+	"Name=Chromium\n" +
+	"Comment=Access the Internet\n" +
+	"Exec=chromium --ozone-platform=wayland %U --flag=%%100 %F %i %c %k\n" +
+	"Terminal=false\n" +
+	"NoDisplay=false\n" +
+	"[Desktop Action new-window]\n" +
+	"Name=New Window\n" +
+	"Exec=chromium --new-window\n"
 
 	htop_desktop :=
-		"[Desktop Entry]\n" +
-		"Type=Application\n" +
-		"Name=htop\n" +
-		"Comment=Interactive process viewer\n" +
-		"Exec=htop %f\n" +
-		"Terminal=true\n"
+	"[Desktop Entry]\n" +
+	"Type=Application\n" +
+	"Name=htop\n" +
+	"Comment=Interactive process viewer\n" +
+	"Exec=htop %f\n" +
+	"Terminal=true\n"
 
 	hidden_desktop :=
-		"[Desktop Entry]\n" +
-		"Type=Application\n" +
-		"Name=InternalHelper\n" +
-		"Exec=/usr/libexec/helper %u\n" +
-		"NoDisplay=true\n"
+	"[Desktop Entry]\n" +
+	"Type=Application\n" +
+	"Name=InternalHelper\n" +
+	"Exec=/usr/libexec/helper %u\n" +
+	"NoDisplay=true\n"
 
 	link_desktop :=
-		"[Desktop Entry]\n" +
-		"Type=Link\n" +
-		"Name=Docs\n" +
-		"Exec=xdg-open https://example.com\n"
+	"[Desktop Entry]\n" +
+	"Type=Link\n" +
+	"Name=Docs\n" +
+	"Exec=xdg-open https://example.com\n"
 
-	testing.expect(t, desktop_catalog_add(&cat, transmute([]u8)string(chromium_desktop)))
-	testing.expect(t, desktop_catalog_add(&cat, transmute([]u8)string(htop_desktop)))
-	testing.expect(t, !desktop_catalog_add(&cat, transmute([]u8)string(hidden_desktop)))
-	testing.expect(t, !desktop_catalog_add(&cat, transmute([]u8)string(link_desktop)))
+	testing.expect(t, desktop_catalog_add(&cat, transmute([]u8) string(chromium_desktop)))
+	testing.expect(t, desktop_catalog_add(&cat, transmute([]u8) string(htop_desktop)))
+	testing.expect(t, !desktop_catalog_add(&cat, transmute([]u8) string(hidden_desktop)))
+	testing.expect(t, !desktop_catalog_add(&cat, transmute([]u8) string(link_desktop)))
 	testing.expect_value(t, cat.count, 2)
 
 	chr, chr_ok := desktop_catalog_find(&cat, "chromium")
@@ -971,7 +981,7 @@ desktop_entries_parser_catalog_and_field_code_stripping :: proc(t: ^testing.T) {
 // WSL-style headless Background mode and on-demand terminal / app launching.
 @(private = "file")
 wsl_background_mode_and_on_demand_app_launch :: proc(t: ^testing.T) {
-	test_session = {}
+	test_session       = {}
 	test_pending_input = {}
 
 	linux_session_init(&test_session, false)
@@ -981,9 +991,9 @@ wsl_background_mode_and_on_demand_app_launch :: proc(t: ^testing.T) {
 	testing.expect(t, !test_session.gui_requested)
 
 	chromium := "[Desktop Entry]\nType=Application\nName=Chromium\nExec=chromium %U\nTerminal=false\n"
-	htop := "[Desktop Entry]\nType=Application\nName=htop\nExec=htop\nTerminal=true\n"
-	testing.expect(t, desktop_catalog_add(&test_session.catalog, transmute([]u8)string(chromium)))
-	testing.expect(t, desktop_catalog_add(&test_session.catalog, transmute([]u8)string(htop)))
+	htop     := "[Desktop Entry]\nType=Application\nName=htop\nExec=htop\nTerminal=true\n"
+	testing.expect(t, desktop_catalog_add(&test_session.catalog, transmute([]u8) string(chromium)))
+	testing.expect(t, desktop_catalog_add(&test_session.catalog, transmute([]u8) string(htop)))
 
 	// Launching GUI app from Background mode targets Linux_Gui_Window without forcing a terminal window.
 	target1, ok1 := linux_launch_app(&test_session, &test_pending_input, "Chromium")
@@ -1016,11 +1026,11 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 	// 1. Live COM1 kernel boot log streaming into ghostty_vt with bare LF + CRLF
 	//    and clean scrolling when boot lines exceed rows.
 	test_vt_bridge = {}
-	bridge := &test_vt_bridge
+	bridge        := &test_vt_bridge
 	testing.expect_value(t, vt_bridge_init(bridge, 24, 4), ghostty_vt.Vt_Refusal.None)
 
 	boot_chunk_1 := "[0.00] Linux 6.12\n[0.01] BIOS-e820\r\n[0.02] ACPI MADT\n"
-	vt_bridge_feed_boot(bridge, transmute([]u8)string(boot_chunk_1))
+	vt_bridge_feed_boot(bridge, transmute([]u8) string(boot_chunk_1))
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
 	testing.expect_value(t, test_vt_sink.row_count, 4)
@@ -1030,7 +1040,7 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 
 	// Additional boot lines exceed 4 rows -> scrolls cleanly inside ghostty_vt.
 	boot_chunk_2 := "[0.03] virtio_console\n[0.04] Run /init\n"
-	vt_bridge_feed_boot(bridge, transmute([]u8)string(boot_chunk_2))
+	vt_bridge_feed_boot(bridge, transmute([]u8) string(boot_chunk_2))
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
 	testing.expect_value(t, test_vt_sink.row_count, 4)
@@ -1043,7 +1053,7 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 	vt_bridge_handoff_to_shell(bridge)
 	testing.expect(t, bridge.emu.cursor_visible)
 	shell_prompt := "modus# "
-	vt_bridge_feed(bridge, transmute([]u8)string(shell_prompt))
+	vt_bridge_feed(bridge, transmute([]u8) string(shell_prompt))
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
 	testing.expect_value(t, test_vt_sink.row_count, 4)
@@ -1051,14 +1061,14 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 	testing.expect_value(t, string(test_vt_sink.rows[3].text[:7]), "modus# ")
 
 	// Interactive hvc0 input queues cleanly and echoed output scrolls smoothly.
-	test_pending_input = {}
+	test_pending_input      = {}
 	enter_bytes, enter_len := key_bytes({code = display.KEY_ENTER})
 	cmd := "uname"
-	testing.expect(t, pending_push(&test_pending_input, transmute([]u8)string(cmd)))
+	testing.expect(t, pending_push(&test_pending_input, transmute([]u8) string(cmd)))
 	testing.expect(t, pending_push(&test_pending_input, enter_bytes[:enter_len]))
 	testing.expect_value(t, string(test_pending_input.bytes[:test_pending_input.count]), "uname\r")
 	shell_reply := "uname\r\nLinux\r\nmodus# "
-	vt_bridge_feed(bridge, transmute([]u8)string(shell_reply))
+	vt_bridge_feed(bridge, transmute([]u8) string(shell_reply))
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
 	testing.expect_value(t, test_vt_sink.row_count, 4)
@@ -1069,9 +1079,9 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 	// Partial serial boot line without trailing newline advances cleanly on handoff.
 	testing.expect_value(t, vt_bridge_init(bridge, 24, 4), ghostty_vt.Vt_Refusal.None)
 	partial_boot := "[0.05] mounting root"
-	vt_bridge_feed_boot(bridge, transmute([]u8)string(partial_boot))
+	vt_bridge_feed_boot(bridge, transmute([]u8) string(partial_boot))
 	vt_bridge_handoff_to_shell(bridge)
-	vt_bridge_feed(bridge, transmute([]u8)string(shell_prompt))
+	vt_bridge_feed(bridge, transmute([]u8) string(shell_prompt))
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
 	testing.expect_value(t, test_vt_sink.row_count, 2)
@@ -1081,7 +1091,7 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 	// 2. Strict row/column clamping in vt_bridge when viewport is smaller than grid.
 	testing.expect_value(t, vt_bridge_init(bridge, 20, 6), ghostty_vt.Vt_Refusal.None)
 	lines := "0123456789ABCDEFGHIJ\r\nLINE1-WIDE-CONTENT!!\r\nLINE2-WIDE-CONTENT!!\r\nLINE3-OVERFLOW-ROW!!\r\nLINE4-OVERFLOW-ROW!!"
-	vt_bridge_feed_boot(bridge, transmute([]u8)string(lines))
+	vt_bridge_feed_boot(bridge, transmute([]u8) string(lines))
 	vt_bridge_set_viewport(bridge, 8, 3)
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
@@ -1092,7 +1102,7 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 
 	// Alt-screen is also strictly clamped to viewport rows and columns.
 	alt_seq := "\x1b[?1049h\x1b[1;1HABCDEFGHIJKLMNOPQRST\x1b[4;1HHIDDEN"
-	vt_bridge_feed(bridge, transmute([]u8)string(alt_seq))
+	vt_bridge_feed(bridge, transmute([]u8) string(alt_seq))
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
 	testing.expect_value(t, test_vt_sink.row_count, 3)
@@ -1113,8 +1123,9 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 	surface: Linux_Gui_Surface
 	memory.bytes_zero(test_gpu_surface_pixels[:])
 	testing.expect_value(t, gui_surface_init(&surface, 8, 8, 8 * 4, .Bgra_8888, u64(len(test_gpu_surface_pixels))), Gui_Surface_Refusal.None)
-	for y in u32(0) ..< 8 {
-		for x in u32(0) ..< 8 {
+
+	for y in u32(0)..<8 {
+		for x in u32(0)..<8 {
 			off, ok := gui_surface_pixel_offset(&surface, x, y, true)
 			testing.expect(t, ok)
 			test_gpu_surface_pixels[off + 0] = u8(0x10 + x)
@@ -1123,16 +1134,19 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 			test_gpu_surface_pixels[off + 3] = 0xFF
 		}
 	}
+
 	testing.expect_value(t, gui_surface_mark_damage(&surface, {x = 0, y = 0, width = 8, height = 8}), Gui_Surface_Refusal.None)
 	_, _, presented := gui_surface_present_commit(&surface)
 	testing.expect(t, presented)
 
 	// Blit 8x8 surface into a smaller 4x3 tile canvas (stride 8) -> clips cleanly to 4x3.
 	SENTINEL :: graphics.Color(0x00CAFE01)
+
 	for &px in test_mock_canvas_pixels {
 		px = SENTINEL
 	}
-	tile_canvas := graphics.Canvas{
+
+	tile_canvas := graphics.Canvas {
 		pixels = raw_data(test_mock_canvas_pixels[:]),
 		width  = 4,
 		height = 3,
@@ -1140,10 +1154,11 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 	}
 	clamped, blitted, ok := gui_window_blit_damage(tile_canvas, &surface, test_gpu_surface_pixels[:], {x = 0, y = 0, width = 8, height = 8})
 	testing.expect(t, ok)
-	testing.expect_value(t, clamped, Gui_Damage_Rect{x = 0, y = 0, width = 4, height = 3})
+	testing.expect_value(t, clamped, Gui_Damage_Rect {x = 0, y = 0, width = 4, height = 3})
 	testing.expect_value(t, blitted, u64(12))
-	for y in 0 ..< 8 {
-		for x in 0 ..< 8 {
+
+	for y in 0..<8 {
+		for x in 0..<8 {
 			px := test_mock_canvas_pixels[y * 8 + x]
 			if x < 4 && y < 3 {
 				testing.expect_value(t, px, graphics.rgb(0xAA, u32(0x20 + y), u32(0x10 + x)))
@@ -1184,7 +1199,7 @@ virtio_gpu_dynamic_scanout_resize_and_config_irq :: proc(t: ^testing.T) {
 	test_workstation_bus = {}
 	bus := &test_workstation_bus
 	ram := test_guest_ram[:]
-	mem := guest_os.Guest_Memory{ram}
+	mem := guest_os.Guest_Memory {ram}
 
 	// Start at 16x12 (768 B/frame -> 4096 aligned, 8192 double-buffered).
 	testing.expect_value(t, virtio_gpu_init(&bus.gpu, 16, 12, .Bgra_8888, test_gpu_surface_pixels[:]), Gui_Surface_Refusal.None)
@@ -1195,7 +1210,7 @@ virtio_gpu_dynamic_scanout_resize_and_config_irq :: proc(t: ^testing.T) {
 	test_gui_window.needs_full_redraw = false
 	testing.expect(t, !gui_window_should_present(&test_gui_window, &bus.gpu))
 	bus.gpu.surface.present_generation = 7
-	bus.gpu.surface.frames_presented = 7
+	bus.gpu.surface.frames_presented   = 7
 
 	DESC :: u64(0x1000)
 	AVAIL :: u64(0x2000)
@@ -1205,7 +1220,7 @@ virtio_gpu_dynamic_scanout_resize_and_config_irq :: proc(t: ^testing.T) {
 	test_mmio_setup_queue(bus, mem, WORKSTATION_GPU_BASE, vgpu.CONTROL_QUEUE_INDEX, 16, DESC, AVAIL, USED)
 
 	// Confirm clean initial state: no event, config_generation == 0, no IRQ.
-	ev0, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_READ, 4)
+	ev0, _  := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_READ, 4)
 	gen0, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Configuration_Generation), 4)
 	irq0, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Interrupt_Status), 4)
 	testing.expect_value(t, ev0, u32(0))
@@ -1226,7 +1241,7 @@ virtio_gpu_dynamic_scanout_resize_and_config_irq :: proc(t: ^testing.T) {
 	// so we verify pixel preservation across grow (16x12 -> 32x24) and shrink (32x24 -> 10x8).
 	marker_off0, marker_ok0 := gui_surface_pixel_offset(&bus.gpu.surface, 5, 4, false)
 	testing.expect(t, marker_ok0)
-	copy(test_gpu_surface_pixels[marker_off0:marker_off0 + 4], []u8{0x44, 0x55, 0x66, 0xFF})
+	copy(test_gpu_surface_pixels[marker_off0:marker_off0 + 4], []u8 {0x44, 0x55, 0x66, 0xFF})
 
 	// Dynamic resize to 32x24 (3072 B/frame -> fits in 4096 aligned backing):
 	// sets VIRTIO_GPU_EVENT_DISPLAY, increments config_generation, asserts config IRQ,
@@ -1242,7 +1257,7 @@ virtio_gpu_dynamic_scanout_resize_and_config_irq :: proc(t: ^testing.T) {
 	testing.expect_value(t, test_gpu_surface_pixels[marker_off1 + 1], u8(0x55))
 	testing.expect_value(t, test_gpu_surface_pixels[marker_off1 + 2], u8(0x66))
 
-	ev1, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_READ, 4)
+	ev1, _  := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_READ, 4)
 	gen1, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Configuration_Generation), 4)
 	irq1, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Interrupt_Status), 4)
 	testing.expect_value(t, ev1, vgpu.EVENT_DISPLAY)
@@ -1251,9 +1266,9 @@ virtio_gpu_dynamic_scanout_resize_and_config_irq :: proc(t: ^testing.T) {
 	testing.expect(t, mmio_transport_irq_pending(&bus.gpu.transport))
 
 	// Guest acknowledges config IRQ and clears VIRTIO_GPU_EVENT_DISPLAY.
-	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Interrupt_Acknowledge), guest_os.VIRTIO_INTERRUPT_CONFIGURATION)
-	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_CLEAR, vgpu.EVENT_DISPLAY)
-	ev2, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_READ, 4)
+	_        = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Interrupt_Acknowledge), guest_os.VIRTIO_INTERRUPT_CONFIGURATION)
+	_        = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_CLEAR, vgpu.EVENT_DISPLAY)
+	ev2, _  := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_READ, 4)
 	irq2, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Interrupt_Status), 4)
 	testing.expect_value(t, ev2, u32(0))
 	testing.expect_value(t, irq2, u32(0))
@@ -1317,21 +1332,21 @@ virtio_gpu_dynamic_scanout_resize_and_config_irq :: proc(t: ^testing.T) {
 
 @(private = "file")
 Mock_Venus_Bridge :: struct {
-	ctx_creates:        int,
-	ctx_destroys:       int,
-	last_ctx_id:        u32,
-	last_capset_id:     vgpu.Capset_Id,
-	last_ctx_name:      [vgpu.CTX_CREATE_NAME_BYTES]u8,
-	last_ctx_name_len:  int,
-	attaches:           int,
-	detaches:           int,
-	blob_creates:       int,
-	blob_destroys:      int,
-	last_blob_id:       u64,
-	last_blob_size:     u64,
-	maps:               int,
-	unmaps:             int,
-	submits:            int,
+	ctx_creates:       int,
+	ctx_destroys:      int,
+	last_ctx_id:       u32,
+	last_capset_id:    vgpu.Capset_Id,
+	last_ctx_name:     [vgpu.CTX_CREATE_NAME_BYTES]u8,
+	last_ctx_name_len: int,
+	attaches:       int,
+	detaches:       int,
+	blob_creates:   int,
+	blob_destroys:  int,
+	last_blob_id:   u64,
+	last_blob_size: u64,
+	maps:    int,
+	unmaps:  int,
+	submits: int,
 	last_submit_ctx:    u32,
 	last_submit_bytes:  [64]u8,
 	last_submit_len:    int,
@@ -1345,8 +1360,8 @@ test_venus_bridge: Mock_Venus_Bridge
 @(private = "file")
 mock_venus_ctx_create :: proc "contextless" (ud: rawptr, ctx_id: u32, capset_id: vgpu.Capset_Id, debug_name: []u8) -> bool {
 	b := (^Mock_Venus_Bridge)(ud)
-	b.ctx_creates += 1
-	b.last_ctx_id = ctx_id
+	b.ctx_creates   += 1
+	b.last_ctx_id    = ctx_id
 	b.last_capset_id = capset_id
 	n := min(len(debug_name), len(b.last_ctx_name))
 	copy(b.last_ctx_name[:n], debug_name[:n])
@@ -1358,7 +1373,7 @@ mock_venus_ctx_create :: proc "contextless" (ud: rawptr, ctx_id: u32, capset_id:
 mock_venus_ctx_destroy :: proc "contextless" (ud: rawptr, ctx_id: u32) {
 	b := (^Mock_Venus_Bridge)(ud)
 	b.ctx_destroys += 1
-	b.last_ctx_id = ctx_id
+	b.last_ctx_id   = ctx_id
 }
 
 @(private = "file")
@@ -1385,9 +1400,9 @@ mock_venus_blob_create :: proc "contextless" (
 	size: u64,
 ) -> bool {
 	b := (^Mock_Venus_Bridge)(ud)
-	b.blob_creates += 1
-	b.last_blob_id = blob_id
-	b.last_blob_size = size
+	b.blob_creates      += 1
+	b.last_blob_id       = blob_id
+	b.last_blob_size     = size
 	b.blob_pixels_res_id = resource_id
 	return true
 }
@@ -1400,20 +1415,20 @@ mock_venus_blob_destroy :: proc "contextless" (ud: rawptr, resource_id: u32) {
 
 @(private = "file")
 mock_venus_blob_map :: proc "contextless" (ud: rawptr, resource_id: u32, offset: u64) -> (vgpu.Map_Cache, bool) {
-	b := (^Mock_Venus_Bridge)(ud)
+	b      := (^Mock_Venus_Bridge)(ud)
 	b.maps += 1
 	return .Cached, true
 }
 
 @(private = "file")
 mock_venus_blob_unmap :: proc "contextless" (ud: rawptr, resource_id: u32) {
-	b := (^Mock_Venus_Bridge)(ud)
+	b        := (^Mock_Venus_Bridge)(ud)
 	b.unmaps += 1
 }
 
 @(private = "file")
 mock_venus_submit_3d :: proc "contextless" (ud: rawptr, ctx_id: u32, command_stream: []u8) -> bool {
-	b := (^Mock_Venus_Bridge)(ud)
+	b         := (^Mock_Venus_Bridge)(ud)
 	b.submits += 1
 	b.last_submit_ctx = ctx_id
 	n := min(len(command_stream), len(b.last_submit_bytes))
@@ -1439,10 +1454,10 @@ virtio_gpu_venus_handshake_scanout_blob_and_refusals :: proc(t: ^testing.T) {
 	memory.bytes_zero(test_guest_ram[:])
 	memory.bytes_zero(test_gpu_surface_pixels[:])
 	test_workstation_bus = {}
-	test_venus_bridge = {}
+	test_venus_bridge    = {}
 	bus := &test_workstation_bus
 	ram := test_guest_ram[:]
-	mem := guest_os.Guest_Memory{ram}
+	mem := guest_os.Guest_Memory {ram}
 
 	testing.expect_value(t, virtio_gpu_init(&bus.gpu, 8, 8, .Bgra_8888, test_gpu_surface_pixels[:]), Gui_Surface_Refusal.None)
 
@@ -1454,18 +1469,18 @@ virtio_gpu_venus_handshake_scanout_blob_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, feat0_2d, u32(0))
 
 	// Enable Venus mode with mock bridge ops.
-	ops := Linux_Venus_Bridge_Ops{
-		user_data           = &test_venus_bridge,
-		ctx_create          = mock_venus_ctx_create,
-		ctx_destroy         = mock_venus_ctx_destroy,
+	ops := Linux_Venus_Bridge_Ops {
+		user_data   = &test_venus_bridge,
+		ctx_create  = mock_venus_ctx_create,
+		ctx_destroy = mock_venus_ctx_destroy,
 		ctx_attach_resource = mock_venus_ctx_attach,
 		ctx_detach_resource = mock_venus_ctx_detach,
 		blob_create         = mock_venus_blob_create,
 		blob_destroy        = mock_venus_blob_destroy,
-		blob_map            = mock_venus_blob_map,
-		blob_unmap          = mock_venus_blob_unmap,
-		submit_3d           = mock_venus_submit_3d,
-		blob_pixels         = mock_venus_blob_pixels,
+		blob_map    = mock_venus_blob_map,
+		blob_unmap  = mock_venus_blob_unmap,
+		submit_3d   = mock_venus_submit_3d,
+		blob_pixels = mock_venus_blob_pixels,
 	}
 	testing.expect(t, virtio_gpu_enable_venus(&bus.gpu, ops))
 
@@ -1473,7 +1488,7 @@ virtio_gpu_venus_handshake_scanout_blob_and_refusals :: proc(t: ^testing.T) {
 	capsets_3d, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_NUM_CAPSETS, 4)
 	testing.expect_value(t, capsets_3d, u32(1))
 	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Device_Features_Select), 0)
-	feat0_3d, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Device_Features), 4)
+	feat0_3d, _    := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Device_Features), 4)
 	expected_feat0 := u32((1 << vgpu.FEATURE_RESOURCE_BLOB) | (1 << vgpu.FEATURE_CONTEXT_INIT))
 	testing.expect_value(t, feat0_3d, expected_feat0)
 
@@ -1490,8 +1505,8 @@ virtio_gpu_venus_handshake_scanout_blob_and_refusals :: proc(t: ^testing.T) {
 		test_vq_set_desc(ram, DESC, 1, RESP, resp_len, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
 		used_before := byte_order.read_u16_little_endian(ram, int(USED) + 2)
 		test_vq_push_avail(ram, AVAIL, 16, 0)
-		_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Queue_Notify), vgpu.CONTROL_QUEUE_INDEX)
-		slot := int(used_before % 16)
+		_        = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Queue_Notify), vgpu.CONTROL_QUEUE_INDEX)
+		slot    := int(used_before % 16)
 		used_len = byte_order.read_u32_little_endian(ram, int(USED) + 4 + slot * 8 + 4)
 		return byte_order.read_u32_little_endian(ram, int(RESP)), used_len
 	}
@@ -1559,8 +1574,8 @@ virtio_gpu_venus_handshake_scanout_blob_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, test_venus_bridge.maps, 1)
 
 	// 7. Submit_3D(ctx_id = 1, 16-byte Venus stream, fence_id = 42).
-	cmd_stream := [16]u8{0x01, 0x02, 0x03, 0x04, 0x10, 0x20, 0x30, 0x40, 0xAA, 0xBB, 0xCC, 0xDD, 0xDE, 0xAD, 0xBE, 0xEF}
-	w, prob = vgpu.submit_3d_encode(1, cmd_stream[:], ram[REQ:REQ + 128], 42)
+	cmd_stream := [16]u8 {0x01, 0x02, 0x03, 0x04, 0x10, 0x20, 0x30, 0x40, 0xAA, 0xBB, 0xCC, 0xDD, 0xDE, 0xAD, 0xBE, 0xEF}
+	w, prob     = vgpu.submit_3d_encode(1, cmd_stream[:], ram[REQ:REQ + 128], 42)
 	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
 	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
 	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Nodata))
@@ -1574,7 +1589,7 @@ virtio_gpu_venus_handshake_scanout_blob_and_refusals :: proc(t: ^testing.T) {
 
 	// 8. Set_Scanout_Blob(scanout 0 -> blob 10, BGRA8888, 8x8, stride 32) + Resource_Flush.
 	// Paint BGRA pixel (B=0x99, G=0x88, R=0x77, A=0xFF) at (x=3, y=2) in the host blob.
-	copy(test_venus_bridge.blob_pixels_buf[(2 * 8 + 3) * 4:][:4], []u8{0x99, 0x88, 0x77, 0xFF})
+	copy(test_venus_bridge.blob_pixels_buf[(2 * 8 + 3) * 4:][:4], []u8 {0x99, 0x88, 0x77, 0xFF})
 	w, prob = vgpu.set_scanout_blob_encode(0, 10, {0, 0, 8, 8}, 8, 8, .B8G8R8A8_Unorm, {32, 0, 0, 0}, {0, 0, 0, 0}, ram[REQ:REQ + 128], 17)
 	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
 	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
@@ -1674,12 +1689,13 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	test_workstation_bus = {}
 	bus := &test_workstation_bus
 	ram := test_scattered_ram[:]
-	mem := guest_os.Guest_Memory{ram}
+	mem := guest_os.Guest_Memory {ram}
 
 	// Build 64 scattered 4 KiB backing entries in permuted physical order
 	// (gcd(29, 64) == 1 -> bijection over 0..63).
 	entries: [PAGE_COUNT]Gpu_Backing_Entry
-	for i in 0 ..< PAGE_COUNT {
+
+	for i in 0..<PAGE_COUNT {
 		phys_page := (i * 29 + 17) % PAGE_COUNT
 		entries[i] = {
 			addr   = PAGE_POOL_BASE + u64(phys_page) * PAGE_SIZE,
@@ -1688,11 +1704,11 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	}
 
 	// Populate every logical pixel in its scattered physical page.
-	for y in u32(0) ..< HEIGHT {
-		for x in u32(0) ..< WIDTH {
+	for y in u32(0)..<HEIGHT {
+		for x in u32(0)..<WIDTH {
 			logical_off := (u64(y) * u64(WIDTH) + u64(x)) * 4
-			page_idx := int(logical_off / PAGE_SIZE)
-			in_page := logical_off % PAGE_SIZE
+			page_idx    := int(logical_off / PAGE_SIZE)
+			in_page     := logical_off % PAGE_SIZE
 			px := pixel_bytes(x, y)
 			copy(ram[entries[page_idx].addr + in_page:][:4], px[:])
 		}
@@ -1704,26 +1720,29 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	buf_ref: [4200]u8
 	cursor: Gpu_Backing_Cursor
 	ranges := ([2]u64).[
-		{100, 4100},          // Spans page 0 -> page 1.
-		{4200, 3992},         // Ends exactly at page 2 boundary (8192).
-		{8192, 4108},         // Starts at exact page 2 boundary, spans into page 3.
+		{100, 4100}, // Spans page 0 -> page 1.
+		{4200, 3992}, // Ends exactly at page 2 boundary (8192).
+		{8192, 4108}, // Starts at exact page 2 boundary, spans into page 3.
 		{TOTAL_BYTES - 4100, 4100}, // Spans page 62 -> end of page 63.
 	]
 	prev_entry := 0
+
 	for r in ranges {
 		off := r[0]
-		n := int(r[1])
+		n   := int(r[1])
 		testing.expect(t, gpu_read_backing_cursor(entries[:], TOTAL_BYTES, mem, off, buf_cursor[:n], &cursor))
 		testing.expect(t, gpu_read_backing_entries(entries[:], TOTAL_BYTES, mem, off, buf_ref[:n]))
 		testing.expect(t, cursor.entry_index >= prev_entry)
 		prev_entry = cursor.entry_index
-		for k in 0 ..< n {
+
+		for k in 0..<n {
 			if buf_cursor[k] != buf_ref[k] {
 				testing.expect_value(t, buf_cursor[k], buf_ref[k])
 				break
 			}
 		}
 	}
+
 	testing.expect_value(t, cursor.entry_index, PAGE_COUNT)
 	// Non-monotonic call rewinds cleanly and matches byte-for-byte.
 	testing.expect(t, gpu_read_backing_cursor(entries[:], TOTAL_BYTES, mem, 0, buf_cursor[:64], &cursor))
@@ -1766,11 +1785,13 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Resource_Attach_Backing))
 	byte_order.write_u32_little_endian(ram, int(REQ) + 24, 1)
 	byte_order.write_u32_little_endian(ram, int(REQ) + 28, PAGE_COUNT)
-	for i in 0 ..< PAGE_COUNT {
+
+	for i in 0..<PAGE_COUNT {
 		off := int(REQ) + vgpu.RESOURCE_ATTACH_BACKING_HEADER_SIZE + i * vgpu.MEM_ENTRY_SIZE
 		byte_order.write_u64_little_endian(ram, off, entries[i].addr)
 		byte_order.write_u32_little_endian(ram, off + 8, entries[i].length)
 	}
+
 	testing.expect_value(t, submit_gpu(bus, mem, ram, attach_len, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
 
 	// Set_Scanout 0 -> resource 1.
@@ -1784,6 +1805,7 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 
 	// Fill row_scratch with sentinel to prove the BGRA fast path never touches it.
 	SCRATCH_SENTINEL :: u8(0x5A)
+
 	for &b in bus.gpu.row_scratch {
 		b = SCRATCH_SENTINEL
 	}
@@ -1813,15 +1835,16 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.RESOURCE_FLUSH_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
 
 	partial_ok := true
-	for y in u32(0) ..< HEIGHT {
-		for x in u32(0) ..< WIDTH {
+
+	for y in u32(0)..<HEIGHT {
+		for x in u32(0)..<WIDTH {
 			off := gui_surface_pixel_offset(&bus.gpu.surface, x, y, false) or {
 				partial_ok = false
 				break
 			}
-			in_rect := x >= PX && x < PX + PW && y >= PY && y < PY + PH
-			expected := in_rect ? pixel_bytes(x, y) : [4]u8{0, 0, 0, 0}
-			got := [4]u8{
+			in_rect  := x >= PX && x < PX + PW && y >= PY && y < PY + PH
+			expected := in_rect ?pixel_bytes(x, y): [4]u8 {0, 0, 0, 0}
+			got := [4]u8 {
 				test_scattered_surface_pixels[off + 0],
 				test_scattered_surface_pixels[off + 1],
 				test_scattered_surface_pixels[off + 2],
@@ -1832,10 +1855,12 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 				break
 			}
 		}
+
 		if !partial_ok {
 			break
 		}
 	}
+
 	testing.expect(t, partial_ok, "partial rect scattered Transfer_To_Host_2D pixel mismatch")
 
 	// 2b. Full rect: (0, 0, 256, 256) covering all 64 scattered pages.
@@ -1855,14 +1880,15 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.RESOURCE_FLUSH_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
 
 	full_ok := true
-	for y in u32(0) ..< HEIGHT {
-		for x in u32(0) ..< WIDTH {
+
+	for y in u32(0)..<HEIGHT {
+		for x in u32(0)..<WIDTH {
 			off := gui_surface_pixel_offset(&bus.gpu.surface, x, y, false) or {
 				full_ok = false
 				break
 			}
 			expected := pixel_bytes(x, y)
-			got := [4]u8{
+			got := [4]u8 {
 				test_scattered_surface_pixels[off + 0],
 				test_scattered_surface_pixels[off + 1],
 				test_scattered_surface_pixels[off + 2],
@@ -1873,19 +1899,23 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 				break
 			}
 		}
+
 		if !full_ok {
 			break
 		}
 	}
+
 	testing.expect(t, full_ok, "full rect scattered Transfer_To_Host_2D pixel mismatch")
 
 	scratch_untouched := true
+
 	for b in bus.gpu.row_scratch[:WIDTH * 4] {
 		if b != SCRATCH_SENTINEL {
 			scratch_untouched = false
 			break
 		}
 	}
+
 	testing.expect(t, scratch_untouched, "BGRA8888 direct copy must not touch row_scratch")
 
 	// 3. Guest-backed Venus Set_Scanout_Blob + Resource_Flush with scattered
@@ -1895,12 +1925,14 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	BLOB_BYTES :: u64(BLOB_PAGES * PAGE_SIZE) // 64x64x4 = 16 KiB across 4 scattered pages
 	w, prob := vgpu.resource_create_blob_encode(0, 2, .Guest, {}, BLOB_PAGES, 0, BLOB_BYTES, ram[REQ:REQ + 64], 101)
 	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
-	for i in 0 ..< BLOB_PAGES {
+
+	for i in 0..<BLOB_PAGES {
 		off := int(REQ) + w + i * vgpu.MEM_ENTRY_SIZE
 		byte_order.write_u64_little_endian(ram, off, entries[i].addr)
 		byte_order.write_u32_little_endian(ram, off + 8, entries[i].length)
 		byte_order.write_u32_little_endian(ram, off + 12, 0)
 	}
+
 	testing.expect_value(t, submit_gpu(bus, mem, ram, u32(w + BLOB_PAGES * vgpu.MEM_ENTRY_SIZE), vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
 
 	memory.bytes_zero(test_scattered_surface_pixels[:])
@@ -1913,8 +1945,9 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	testing.expect_value(t, submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
 
 	venus_ok := true
-	for y in u32(9) ..< 9 + 48 {
-		for x in u32(5) ..< 5 + 50 {
+
+	for y in u32(9)..<9 + 48 {
+		for x in u32(5)..<5 + 50 {
 			off := gui_surface_pixel_offset(&bus.gpu.surface, x, y, false) or {
 				venus_ok = false
 				break
@@ -1922,8 +1955,8 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 			// Logical byte offset in the 4-page blob (stride 64*4 = 256) maps to
 			// pixel ((y*64 + x) % 256, (y*64 + x) / 256) of the 256x256 pattern.
 			linear_px := y * 64 + x
-			expected := pixel_bytes(linear_px % WIDTH, linear_px / WIDTH)
-			got := [4]u8{
+			expected  := pixel_bytes(linear_px % WIDTH, linear_px / WIDTH)
+			got := [4]u8 {
 				test_scattered_surface_pixels[off + 0],
 				test_scattered_surface_pixels[off + 1],
 				test_scattered_surface_pixels[off + 2],
@@ -1934,17 +1967,21 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 				break
 			}
 		}
+
 		if !venus_ok {
 			break
 		}
 	}
+
 	testing.expect(t, venus_ok, "guest-backed Venus scattered Set_Scanout_Blob pixel mismatch")
+
 	for b in bus.gpu.row_scratch[:WIDTH * 4] {
 		if b != SCRATCH_SENTINEL {
 			scratch_untouched = false
 			break
 		}
 	}
+
 	testing.expect(t, scratch_untouched, "Venus BGRX8888 direct copy must not touch row_scratch")
 }
 
@@ -1968,12 +2005,12 @@ vt_bridge_atomic_batch_commit_zero_blank_keystroke_frames :: proc(t: ^testing.T)
 
 	term_ring, ring_ok := ring.open(&test_vt_ring_mem[0], 5)
 	testing.expect(t, ring_ok, "ring.open for VT terminal test failed")
-	term := terminal.Terminal{
+	term := terminal.Terminal {
 		ring = term_ring,
 		text = test_vt_text_mem[:],
 	}
 
-	reader_pos := u64(0)
+	reader_pos   := u64(0)
 	blank_frames := 0
 	verify_frame :: proc(t: ^testing.T, term: ^terminal.Terminal, reader_pos: ^u64, blank_frames: ^int, expected_row0: string) {
 		queued := ring.count(&term.ring.commands)
@@ -1981,22 +2018,24 @@ vt_bridge_atomic_batch_commit_zero_blank_keystroke_frames :: proc(t: ^testing.T)
 
 		lines_seen := 0
 		row0_buf: [128]u8
-		row0_len := 0
+		row0_len  := 0
 		saw_clear := false
-		saw_edit := false
-		for idx in u32(0) ..< queued {
+		saw_edit  := false
+
+		for idx in u32(0)..<queued {
 			rec, ok := ring.pop(&term.ring.commands)
 			testing.expect(t, ok)
 			if idx == 0 {
-				saw_clear = rec.kind == u32(terminal.Kind.Clear)
+				saw_clear  = rec.kind == u32(terminal.Kind.Clear)
 				lines_seen = 0
-				row0_len = 0
+				row0_len   = 0
 			} else if idx == 1 {
 				saw_edit = rec.kind == u32(terminal.Kind.Edit) && rec.values[1] == terminal.NO_CURSOR
 			} else {
 				testing.expect_value(t, rec.kind, u32(terminal.Kind.Text))
 				n := int(rec.tag)
-				for b in 0 ..< n {
+
+				for b in 0..<n {
 					ch := term.text[int(reader_pos^ % u64(len(term.text)))]
 					reader_pos^ += 1
 					if lines_seen == 0 && row0_len < len(row0_buf) {
@@ -2004,12 +2043,14 @@ vt_bridge_atomic_batch_commit_zero_blank_keystroke_frames :: proc(t: ^testing.T)
 						row0_len += 1
 					}
 				}
-				style := transmute(terminal.Style)rec.values[0]
+
+				style := transmute(terminal.Style) rec.values[0]
 				if .End_Line in style.flags {
 					lines_seen += 1
 				}
 			}
 		}
+
 		testing.expect(t, saw_clear && saw_edit, "atomic batch must begin with Clear + Edit")
 		testing.expect(t, ring.empty(&term.ring.commands), "all records of atomic batch must be drained in one pass")
 		if lines_seen == 0 {
@@ -2020,7 +2061,7 @@ vt_bridge_atomic_batch_commit_zero_blank_keystroke_frames :: proc(t: ^testing.T)
 		testing.expect(t, len(got) >= len(expected_row0) && got[:len(expected_row0)] == expected_row0, "reconstructed row 0 mismatch")
 	}
 
-	vt_bridge_feed(bridge, transmute([]u8)string("root@modus:~# "))
+	vt_bridge_feed(bridge, transmute([]u8) string("root@modus:~# "))
 	testing.expect(t, vt_bridge_render_to_terminal(bridge, &term, false))
 	verify_frame(t, &term, &reader_pos, &blank_frames, "root@modus:~# ")
 
@@ -2030,14 +2071,16 @@ vt_bridge_atomic_batch_commit_zero_blank_keystroke_frames :: proc(t: ^testing.T)
 	prefix := "root@modus:~# "
 	copy(expected_buf[:len(prefix)], prefix)
 	expected_len := len(prefix)
-	for i in 0 ..< len(typed) {
-		ch := [1]u8{typed[i]}
+
+	for i in 0..<len(typed) {
+		ch := [1]u8 {typed[i]}
 		vt_bridge_feed(bridge, ch[:])
 		testing.expect(t, vt_bridge_render_to_terminal(bridge, &term, false))
 		expected_buf[expected_len] = typed[i]
 		expected_len += 1
 		verify_frame(t, &term, &reader_pos, &blank_frames, string(expected_buf[:expected_len]))
 	}
+
 	testing.expect_value(t, blank_frames, 0)
 	// No-op render when nothing changed emits zero records.
 	testing.expect(t, !vt_bridge_render_to_terminal(bridge, &term, false))
@@ -2063,25 +2106,26 @@ guest_net_virtio_net_bidirectional_pump_and_irq12 :: proc(t: ^testing.T) {
 	memory.bytes_zero(test_net_ring_mem[:])
 	memory.bytes_zero(test_net_dma_mem[:])
 	test_workstation_bus = {}
-	test_guest_net = {}
-	test_net_machine = {}
+	test_guest_net       = {}
+	test_net_machine     = {}
 
 	bus := &test_workstation_bus
 	net := &test_guest_net
 	ram := test_guest_ram[:]
-	mem := guest_os.Guest_Memory{ram}
+	mem := guest_os.Guest_Memory {ram}
 	guest_os.linux_machine_start(&test_net_machine, mem, nil, nil)
 	workstation_bus_configure_pic_lines(&test_net_machine)
 
 	frames_ring, ring_ok := ring.open(&test_net_ring_mem[0], 5)
 	testing.expect(t, ring_ok, "ring.open for frame test failed")
 
-	hw_mac := [6]u8{0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE}
+	hw_mac := [6]u8 {0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE}
 	testing.expect(t, guest_net_init_ring(net, frames_ring, test_net_dma_mem[:], hw_mac, true, 8, 8, false))
 	virtio_net_init(&bus.net, net.mac, net.link_up)
 
 	// Verify 8 initial Receive commands were posted to the frame service.
 	rx_posted_cmds := 0
+
 	for {
 		rec := ring.pop(&net.frames_ring.commands) or {
 			break
@@ -2091,6 +2135,7 @@ guest_net_virtio_net_bidirectional_pump_and_irq12 :: proc(t: ^testing.T) {
 		testing.expect_value(t, rec.values[1], u64(frame.PLACE_SIZE))
 		rx_posted_cmds += 1
 	}
+
 	testing.expect_value(t, rx_posted_cmds, 8)
 
 	// Set up virtio-net RX queue 0 and TX queue 1 in guest RAM.
@@ -2107,10 +2152,12 @@ guest_net_virtio_net_bidirectional_pump_and_irq12 :: proc(t: ^testing.T) {
 
 	// 1. Guest TX: send a 60-byte Ethernet ARP request through virtio-net TX queue 1.
 	tx_eth: [60]u8
-	for i in 0 ..< 6 {
-		tx_eth[i] = 0xFF
+
+	for i in 0..<6 {
+		tx_eth[i]     = 0xFF
 		tx_eth[6 + i] = hw_mac[i]
 	}
+
 	tx_eth[12] = 0x08
 	tx_eth[13] = 0x06
 	tx_eth[14] = 0xDE
@@ -2136,9 +2183,9 @@ guest_net_virtio_net_bidirectional_pump_and_irq12 :: proc(t: ^testing.T) {
 
 	// Simulate frame service completing the Send -> TX slot recycled.
 	testing.expect(t, ring.push(&net.frames_ring.completions, {
-		kind = u32(call_outcome.Call_Outcome.Succeeded),
-		tag  = send_rec.tag,
-	}))
+				kind = u32(call_outcome.Call_Outcome.Succeeded),
+				tag  = send_rec.tag,
+			}))
 	_, _ = guest_net_pump(net, &bus.net, mem, false)
 	testing.expect_value(t, net.tx_completions, u64(1))
 	testing.expect_value(t, net.free_tx_count, 8)
@@ -2155,20 +2202,22 @@ guest_net_virtio_net_bidirectional_pump_and_irq12 :: proc(t: ^testing.T) {
 
 	// Frame service writes a 60-byte Ethernet reply into RX slot 0 and pushes completion.
 	rx_eth: [60]u8
-	for i in 0 ..< 6 {
-		rx_eth[i] = hw_mac[i]
+
+	for i in 0..<6 {
+		rx_eth[i]     = hw_mac[i]
 		rx_eth[6 + i] = u8(0x10 + i)
 	}
+
 	rx_eth[12] = 0x08
 	rx_eth[13] = 0x00
 	rx_eth[14] = 0x45
 	rx_eth[59] = 0x5A
 	copy(test_net_dma_mem[0:len(rx_eth)], rx_eth[:])
 	testing.expect(t, ring.push(&net.frames_ring.completions, {
-		kind   = u32(call_outcome.Call_Outcome.Succeeded),
-		tag    = 0,
-		values = {0 = u64(len(rx_eth))},
-	}))
+				kind   = u32(call_outcome.Call_Outcome.Succeeded),
+				tag    = 0,
+				values = {0 = u64(len(rx_eth))},
+			}))
 
 	tx_sent, rx_deliv = guest_net_pump(net, &bus.net, mem, false)
 	workstation_bus_sync_irqs(bus, &test_net_machine)
@@ -2198,31 +2247,36 @@ guest_net_virtio_net_bidirectional_pump_and_irq12 :: proc(t: ^testing.T) {
 keyboard_split_report :: proc(t: ^testing.T) {
 	memory.bytes_zero(test_guest_ram[:])
 	test_workstation_bus = {}
-	bus := &test_workstation_bus
-	ram := test_guest_ram[:]
-	mem := guest_os.Guest_Memory{ram}
+	bus      := &test_workstation_bus
+	ram      := test_guest_ram[:]
+	mem      := guest_os.Guest_Memory {ram}
 	keyboard := &bus.keyboard
 	input_device_init(keyboard, .Keyboard)
 	config :: WORKSTATION_KEYBOARD_BASE + guest_os.VIRTIO_CONFIG_OFFSET
 	_ = workstation_bus_mmio_write(bus, mem, config, 0x11)
-	_ = workstation_bus_mmio_write(bus, mem, config+1, 0xff)
-	size, claimed := workstation_bus_mmio_read(bus, config+2, 1)
+	_ = workstation_bus_mmio_write(bus, mem, config + 1, 0xff)
+	size, claimed := workstation_bus_mmio_read(bus, config + 2, 1)
 	testing.expect(t, claimed && size == 0)
-	_ = workstation_bus_mmio_write(bus, mem, config+1, 1)
-	size, claimed = workstation_bus_mmio_read(bus, config+2, 1)
+	_ = workstation_bus_mmio_write(bus, mem, config + 1, 1)
+	size, claimed = workstation_bus_mmio_read(bus, config + 2, 1)
 	testing.expect(t, claimed && size == 14)
-	for index in u32(0) ..< size {
-		bits, ok := workstation_bus_mmio_read(bus, config+8+u64(index), 1)
+
+	for index in u32(0)..<size {
+		bits, ok := workstation_bus_mmio_read(bus, config + 8 + u64(index), 1)
 		testing.expect(t, ok)
-		for bit in u32(0) ..< 8 {
-			code := index*8 + bit
+
+		for bit in u32(0)..<8 {
+			code   := index * 8 + bit
 			mapped := false
-			for scan in u32(1) ..< 0x180 {
+
+			for scan in u32(1)..<0x180 {
 				if code != 0 && u32(keyboard_code(scan)) == code do mapped = true
 			}
+
 			testing.expect(t, (bits & (1 << bit) != 0) == mapped)
 		}
 	}
+
 	input: Linux_Gui_Input_Queue
 	_ = gui_input_push(&input, {kind = .Key, code = display.KEY_LEFT, pressed = true})
 	desc :: u64(0x1000)
@@ -2243,14 +2297,14 @@ keyboard_split_report :: proc(t: ^testing.T) {
 	test_vq_push_avail(ram, avail, 8, 0)
 	input_deliver(keyboard, mem, &input)
 	testing.expect(t, input.count == 0 && keyboard.next == 1)
-	testing.expect(t, ram[buf] == 1 && ram[buf+2] == 105 && ram[buf+4] == 1)
+	testing.expect(t, ram[buf] == 1 && ram[buf + 2] == 105 && ram[buf + 4] == 1)
 	test_vq_push_avail(ram, avail, 8, 0)
 	input_deliver(keyboard, mem, &input)
-	testing.expect(t, (keyboard.next == 0 || keyboard.next == keyboard.count) && ram[used+2] == 2 && ram[buf] == 0 && ram[buf+4] == 0)
+	testing.expect(t, (keyboard.next == 0 || keyboard.next == keyboard.count) && ram[used + 2] == 2 && ram[buf] == 0 && ram[buf + 4] == 0)
 	_ = gui_input_push(&input, {kind = .Key, code = display.KEY_LEFT})
 	test_vq_push_avail(ram, avail, 8, 0)
 	input_deliver(keyboard, mem, &input)
-	testing.expect(t, keyboard.next == 1 && ram[buf+2] == 105 && ram[buf+4] == 0)
+	testing.expect(t, keyboard.next == 1 && ram[buf + 2] == 105 && ram[buf + 4] == 0)
 	input_device_write(keyboard, u64(guest_os.Virtio_Register.Status), 0)
 	testing.expect(t, (keyboard.next == 0 || keyboard.next == keyboard.count) && !mmio_transport_irq_pending(&keyboard.transport))
 }
@@ -2258,23 +2312,25 @@ keyboard_split_report :: proc(t: ^testing.T) {
 pointer_split_report :: proc(t: ^testing.T) {
 	memory.bytes_zero(test_guest_ram[:])
 	test_workstation_bus = {}
-	bus := &test_workstation_bus
-	ram := test_guest_ram[:]
-	mem := guest_os.Guest_Memory{ram}
+	bus     := &test_workstation_bus
+	ram     := test_guest_ram[:]
+	mem     := guest_os.Guest_Memory {ram}
 	pointer := &bus.pointer
 	config :: WORKSTATION_POINTER_BASE + guest_os.VIRTIO_CONFIG_OFFSET
 	_, claimed := workstation_bus_mmio_read(bus, config, 1)
 	testing.expect(t, !claimed)
 	input_device_init(pointer, .Pointer)
-	_ = workstation_bus_mmio_write(bus, mem, config, 0x12)
-	_ = workstation_bus_mmio_write(bus, mem, config+1, 2)
-	size, _ := workstation_bus_mmio_read(bus, config+2, 1)
+	_        = workstation_bus_mmio_write(bus, mem, config, 0x12)
+	_        = workstation_bus_mmio_write(bus, mem, config + 1, 2)
+	size, _ := workstation_bus_mmio_read(bus, config + 2, 1)
 	testing.expect(t, size == 0)
-	for axis in u32(0) ..< 2 {
-		_ = workstation_bus_mmio_write(bus, mem, config+1, axis)
-		limit, ok := workstation_bus_mmio_read(bus, config+12, 4)
+
+	for axis in u32(0)..<2 {
+		_ = workstation_bus_mmio_write(bus, mem, config + 1, axis)
+		limit, ok := workstation_bus_mmio_read(bus, config + 12, 4)
 		testing.expect(t, ok && limit == POINTER_AXIS_MAX)
 	}
+
 	desc :: u64(0x1000)
 	avail :: u64(0x2000)
 	used :: u64(0x3000)
@@ -2291,17 +2347,19 @@ pointer_split_report :: proc(t: ^testing.T) {
 	memory.bytes_zero(ram)
 	test_mmio_setup_queue(bus, mem, WORKSTATION_POINTER_BASE, 0, 8, desc, avail, used)
 	test_vq_set_desc(ram, desc, 0, buf, 8, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+
 	// One descriptor per call forces a stop at every report boundary.
 	for expected in (([3]i32).[
-		{3, 0, 7}, {3, 1, 31}, {1, 0x110, 1}, {1, 0x111, 1}, {2, 8, -2}, {},
-		{3, 0, 20}, {3, 1, 40}, {1, 0x110, 0}, {1, 0x111, 0}, {},
-	]) {
+			{3, 0, 7}, {3, 1, 31}, {1, 0x110, 1}, {1, 0x111, 1}, {2, 8, -2}, {},
+			{3, 0, 20}, {3, 1, 40}, {1, 0x110, 0}, {1, 0x111, 0}, {},
+		]) {
 		test_vq_push_avail(ram, avail, 8, 0)
 		input_deliver(pointer, mem, &input)
 		testing.expect_value(t, i32(byte_order.read_u16_little_endian(ram, int(buf))), expected[0])
-		testing.expect_value(t, i32(byte_order.read_u16_little_endian(ram, int(buf)+2)), expected[1])
-		testing.expect_value(t, i32(byte_order.read_u32_little_endian(ram, int(buf)+4)), expected[2])
+		testing.expect_value(t, i32(byte_order.read_u16_little_endian(ram, int(buf) + 2)), expected[1])
+		testing.expect_value(t, i32(byte_order.read_u32_little_endian(ram, int(buf) + 4)), expected[2])
 	}
+
 	testing.expect(t, input.count == 0 && pointer.next == pointer.count && pointer.buttons == 0)
 	input_device_write(pointer, u64(guest_os.Virtio_Register.Status), 0)
 	testing.expect(t, pointer.kind == .Pointer && !mmio_transport_irq_pending(&pointer.transport))

@@ -18,11 +18,11 @@ HOLDER_NAME_BYTES :: 32
 // The bytes behind the overrides of Holder_Names: a name of the table is
 // a slice of these bytes, so a set replaces both together.
 Override_Names :: struct {
-	bytes:      [role_contract.Role][HOLDER_NAME_BYTES]u8,
-	lengths:    [role_contract.Role]u8,
+	bytes:   [role_contract.Role][HOLDER_NAME_BYTES]u8,
+	lengths: [role_contract.Role]u8,
 	// The count of the sets that replaced the overrides since the start:
 	// each set names the serial that it follows.
-	serial:     u64,
+	serial: u64,
 	// The generation of the plan of the set in force, 0 for the defaults of
 	// the image.
 	generation: u64,
@@ -54,9 +54,10 @@ holder_overrides_replace :: proc "contextless" (
 		return .Not_In_Image, 0
 	}
 	staged: Override_Names
+
 	for &override, place in set.overrides[:set.override_count] {
 		// The border checked the word: it names a role.
-		role, _ := role_contract.role_from_word(override.role_word)
+		role, _     := role_contract.role_from_word(override.role_word)
 		name, found := resolver.name_of_hash(resolver.user, override.module_hash)
 		if !found || len(name) == 0 || len(name) >= HOLDER_NAME_BYTES {
 			return .Not_In_Image, place
@@ -66,12 +67,15 @@ holder_overrides_replace :: proc "contextless" (
 		}
 		staged.lengths[role] = u8(copy(staged.bytes[role][:], name))
 	}
-	staged.serial = kept.serial + 1
+
+	staged.serial     = kept.serial + 1
 	staged.generation = set.generation
 	kept^ = staged
+
 	for role in role_contract.Role {
 		length := kept.lengths[role]
-		names.overrides[role] = length == 0 ? "" : string(kept.bytes[role][:length])
+		names.overrides[role] = length == 0 ?"": string(kept.bytes[role][:length])
 	}
+
 	return .None, 0
 }

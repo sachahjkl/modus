@@ -24,8 +24,8 @@ Principal_Registered :: struct {
 
 @(log_fact = "principals: session action {action} on principal {principal}, active sessions {active_sessions}")
 Session_Changed :: struct {
-	principal:       u64,
-	action:          u64,
+	principal: u64,
+	action:    u64,
 	active_sessions: u64,
 }
 

@@ -31,25 +31,25 @@ SITE_FILM_SOURCE_TYPE :: "type='" + SITE_FILM_TYPE + "; codecs=\"" + SITE_FILM_C
 
 // The class of the accent of a kind: the colored mark of its card.
 site_news_kind_classes := [checks.News_Kind]string {
-	.Shown    = "accent-process",
+	.Shown = "accent-process",
 	.Measured = "accent-memory",
-	.Decided  = "accent-kernel",
-	.Fixed    = "accent-machine",
+	.Decided = "accent-kernel",
+	.Fixed = "accent-machine",
 }
 
 // One entry as the site shows it.
 Site_News :: struct {
-	entry:          checks.News_Entry,
-	anchor:         string, // Its id on the page of the news.
-	body:           string, // The HTML of its text, rendered once for the page and the feed.
-	picture:        string, // Its path in the site, or "".
+	entry:   checks.News_Entry,
+	anchor:  string, // Its id on the page of the news.
+	body:    string, // The HTML of its text, rendered once for the page and the feed.
+	picture: string, // Its path in the site, or "".
 	picture_width:  int,
 	picture_height: int,
 	picture_alt:    string,
-	film:           string, // Its path in the site, or "". An entry with a film has a picture.
-	film_width:     int, // The width and the height of the pictures of the film, in pixels.
-	film_height:    int,
-	film_bytes:     int,
+	film:        string, // Its path in the site, or "". An entry with a film has a picture.
+	film_width:  int, // The width and the height of the pictures of the film, in pixels.
+	film_height: int,
+	film_bytes:  int,
 }
 
 // site_news_anchor gives the id of an entry on the page of the news: from its file
@@ -61,7 +61,7 @@ site_news_anchor :: proc(entry: checks.News_Entry) -> string {
 // site_news_read reads and checks the entries, before any page is written.
 site_news_read :: proc(site: ^Site) -> bool {
 	problems := rt.arr_make(string)
-	entries := checks.news_read(checks.NEWS_FOLDER, &problems)
+	entries  := checks.news_read(checks.NEWS_FOLDER, &problems)
 	checks.news_files_problems(entries, site.changelog, &problems)
 	if problems.count > 0 {
 		checks.problems_print(rt.arr_slice(&problems))
@@ -69,8 +69,9 @@ site_news_read :: proc(site: ^Site) -> bool {
 		return false
 	}
 	news := rt.arr_make(Site_News)
+
 	for entry in entries {
-		item := Site_News{entry = entry, anchor = site_news_anchor(entry)}
+		item := Site_News {entry = entry, anchor = site_news_anchor(entry)}
 		if entry.picture != checks.NEWS_NONE {
 			data := foundation.read_file(entry.picture) or_return
 			item.picture_width, item.picture_height, _ = foundation.png_size(data)
@@ -100,6 +101,7 @@ site_news_read :: proc(site: ^Site) -> bool {
 		}
 		rt.arr_push(&news, item)
 	}
+
 	site.news = rt.arr_slice(&news)
 	return true
 }
@@ -142,11 +144,13 @@ site_news_meta :: proc(site: ^Site, b: ^strings.Builder, from_page: string, entr
 	if entry.guide != checks.NEWS_NONE {
 		if page, is_page := rt.map_str_get(&site.documents, entry.guide); is_page {
 			title := entry.guide
+
 			for guide in rt.arr_slice(&site.guides) {
 				if guide.source == entry.guide {
 					title = guide.title
 				}
 			}
+
 			rt.sb_write(b, " - the guide <a href=\"")
 			rt.sb_write(b, site_page_link(site, from_page, page))
 			rt.sb_write(b, "\">")
@@ -194,7 +198,7 @@ site_news_film :: proc(b: ^strings.Builder, from_page: string, item: Site_News) 
 	if item.film == "" {
 		return
 	}
-	film_link := site_relative(from_page, item.film)
+	film_link    := site_relative(from_page, item.film)
 	picture_link := site_relative(from_page, item.picture)
 	rt.sb_write(b, "<figure class=\"news-film\"><video controls preload=\"metadata\" playsinline muted loop poster=\"")
 	rt.sb_write(b, picture_link)
@@ -251,7 +255,7 @@ site_news_add :: proc(site: ^Site) {
 		return
 	}
 	path := site_section_page(.News)
-	b := rt.sb_make()
+	b    := rt.sb_make()
 	rt.sb_write(&b, "<h1>News</h1>\n")
 	// The same entries as a feed: the subscribe menu names it, so the text
 	// does not.
@@ -269,12 +273,14 @@ site_news_add :: proc(site: ^Site) {
 	// One renderer for the page: the ids of the page stay unique, and each
 	// term of the glossary links once.
 	renderer := site_renderer_make(site, path, checks.NEWS_FOLDER + "/" + checks.NEWS_FOLDER_GUIDE)
-	sources := rt.arr_make(string)
+	sources  := rt.arr_make(string)
 	rt.arr_push(&sources, checks.NEWS_FOLDER + "/" + checks.NEWS_FOLDER_GUIDE)
+
 	// The anchors of the entries first: an id that the text makes cannot take one.
 	for item in site.news {
 		rt.map_str_set(&renderer.ids, item.anchor, true)
 	}
+
 	for &item in site.news {
 		entry := item.entry
 		renderer.source = foundation.join(checks.NEWS_FOLDER, "/", entry.file_name)
@@ -316,9 +322,10 @@ site_news_add :: proc(site: ^Site) {
 		rt.sb_write(&b, entry.file_name)
 		rt.sb_write(&b, "</code></a>.</p>\n</article>\n")
 	}
-	newest := site.news[0].entry
+
+	newest      := site.news[0].entry
 	description := rt.fmt3("What a reader can now see or use in {}, newest first: {} dated reports, the newest on {}.", SITE_SYSTEM_NAME, len(site.news), newest.date)
-	site_page_add(site, Site_Page{path = path, title = "News", description = site_description_cut(description), section = .News, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = rt.arr_slice(&sources)})
+	site_page_add(site, Site_Page {path = path, title = "News", description = site_description_cut(description), section = .News, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = rt.arr_slice(&sources)})
 }
 
 // site_news_home writes the newest entries on the home: the door to the
@@ -327,14 +334,15 @@ site_news_home :: proc(site: ^Site, b: ^strings.Builder) {
 	if len(site.news) == 0 {
 		return
 	}
-	home := site_section_page(.Home)
+	home      := site_section_page(.Home)
 	news_link := site_page_link(site, home, site_section_page(.News))
 	rt.sb_write(b, "<section aria-labelledby=\"news\">\n<h2 id=\"news\">News</h2>\n<div class=\"news-cards\">\n")
+
 	for item in site.news[:min(len(site.news), SITE_NEWS_HOME_COUNT)] {
 		entry := item.entry
 		// A card with no picture says so: its text then starts right
 		// under its line of the kind, in the row of the pictures.
-		without_picture: string = item.picture == "" ? " news-card-without-picture" : ""
+		without_picture: string = item.picture == "" ?" news-card-without-picture": ""
 		rt.sb_write(b, "<article class=\"card news-card ")
 		rt.sb_write(b, site_news_kind_classes[entry.kind])
 		rt.sb_write(b, without_picture)
@@ -355,6 +363,7 @@ site_news_home :: proc(site: ^Site, b: ^strings.Builder) {
 		site_inline(b, site_news_lead(entry))
 		rt.sb_write(b, "</p>\n</article>\n")
 	}
+
 	rt.sb_write(b, "</div>\n<p><a href=\"")
 	rt.sb_write(b, news_link)
 	rt.sb_write(b, "\">Every news entry</a> - <a href=\"")
@@ -366,11 +375,12 @@ site_news_home :: proc(site: ^Site, b: ^strings.Builder) {
 // releases, the entries that name it.
 site_news_of_release :: proc(site: ^Site, b: ^strings.Builder, from_page, release_number: string) {
 	count := 0
+
 	for item in site.news {
 		if item.entry.release != release_number {
 			continue
 		}
-		rt.sb_write(b, count == 0 ? "<p class=\"news-links\">News: " : ", ")
+		rt.sb_write(b, count == 0 ?"<p class=\"news-links\">News: ": ", ")
 		rt.sb_write(b, "<a href=\"")
 		rt.sb_write(b, site_page_link(site, from_page, site_section_page(.News)))
 		rt.sb_write_byte(b, '#')
@@ -380,6 +390,7 @@ site_news_of_release :: proc(site: ^Site, b: ^strings.Builder, from_page, releas
 		rt.sb_write(b, "</a>")
 		count += 1
 	}
+
 	if count > 0 {
 		rt.sb_write(b, "</p>\n")
 	}
@@ -447,6 +458,7 @@ site_news_feed :: proc(site: ^Site) -> string {
 	rt.sb_write(&b, "<icon>")
 	rt.sb_write(&b, site_feed_address(site, resources.SITE_PICTURE_FOLDER + "/" + resources.SITE_ICON_192))
 	rt.sb_write(&b, "</icon>\n")
+
 	for item in site.news {
 		entry := item.entry
 		rt.sb_write(&b, "<entry>\n<title>")
@@ -507,6 +519,7 @@ site_news_feed :: proc(site: ^Site) -> string {
 		site_xml_escape(&b, rt.sb_str(&html))
 		rt.sb_write(&b, "</content>\n</entry>\n")
 	}
+
 	rt.sb_write(&b, "</feed>\n")
 	return rt.sb_str(&b)
 }

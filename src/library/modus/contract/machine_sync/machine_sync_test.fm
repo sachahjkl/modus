@@ -12,13 +12,13 @@ merkle_sync_peer_authenticated_grant_replay_defense :: proc(t: ^testing.T) {
 	h1: [HASH_BYTES]u8; h1[0] = 1
 	h2: [HASH_BYTES]u8; h2[0] = 2
 	h3: [HASH_BYTES]u8; h3[0] = 3
-	local := [2][HASH_BYTES]u8{h1, h2}
-	remote := [2][HASH_BYTES]u8{h2, h3}
+	local  := [2][HASH_BYTES]u8 {h1, h2}
+	remote := [2][HASH_BYTES]u8 {h2, h3}
 	missing: [4][HASH_BYTES]u8
 	mn, next, more, status := store_missing_hashes(local[:], remote[:], 0, missing[:])
 	testing.expect(t, status == .Ok && mn == 1 && missing[0] == h3 && next == 2 && !more)
 	// A repeat in a list is refused, not dropped.
-	repeated := [3][HASH_BYTES]u8{h2, h3, h3}
+	repeated       := [3][HASH_BYTES]u8 {h2, h3, h3}
 	_, _, _, status = store_missing_hashes(local[:], repeated[:], 0, missing[:])
 	testing.expect_value(t, status, Missing_Hashes_Status.Refused_Not_Sorted)
 
@@ -26,7 +26,7 @@ merkle_sync_peer_authenticated_grant_replay_defense :: proc(t: ^testing.T) {
 	m_local: [32]u8; m_local[0] = 0x11
 	m_peer: [32]u8; m_peer[0] = 0x22
 	seen: Nonce_Replay_Set
-	g := Cross_Machine_Grant{
+	g := Cross_Machine_Grant {
 		issuer_machine = m_peer,
 		target_machine = m_local,
 		role_word      = u16(role_contract.Role.Storage),
@@ -53,9 +53,11 @@ object_store_keeps_an_object_of_pieces_only_whole :: proc(t: ^testing.T) {
 	store: Object_Store
 	testing.expect(t, object_store_init(&store, rows[:], bytes[:]))
 	object: [90]u8
-	for index in 0 ..< len(object) {
+
+	for index in 0..<len(object) {
 		object[index] = u8(index * 3)
 	}
+
 	hash := blake3.hash(object[:])
 
 	// An empty object is whole at its begin.
@@ -76,7 +78,7 @@ object_store_keeps_an_object_of_pieces_only_whole :: proc(t: ^testing.T) {
 	testing.expect_value(t, object_store_write(&store, hash, 0, object[:11]), Object_Store_Status.Refused_Malformed)
 
 	// A changed byte: the whole object is refused at its end.
-	changed := object
+	changed     := object
 	changed[45] ~= 1
 	testing.expect_value(t, object_store_begin(&store, .Blob, hash, len(object)), Object_Store_Status.Stored)
 	testing.expect_value(t, object_store_write(&store, hash, 0, changed[:30]), Object_Store_Status.Stored)
@@ -96,7 +98,7 @@ object_store_keeps_an_object_of_pieces_only_whole :: proc(t: ^testing.T) {
 	kept, _, found := object_store_lookup(&store, hash)
 	testing.expect(t, found && string(kept) == string(object[:]))
 	// The rows are full now.
-	other := [1]u8{7}
+	other := [1]u8 {7}
 	testing.expect_value(t, object_store_begin(&store, .Blob, blake3.hash(other[:]), 1), Object_Store_Status.Refused_Full)
 }
 
@@ -114,34 +116,43 @@ missing_hashes_page_over_lists_of_any_length :: proc(t: ^testing.T) {
 	REMOTE :: 300
 	remote: [REMOTE][HASH_BYTES]u8
 	local: [100][HASH_BYTES]u8
-	for index in 0 ..< REMOTE {
+
+	for index in 0..<REMOTE {
 		remote[index] = hash_of(index)
 	}
+
 	// The local machine holds each third hash.
-	for index in 0 ..< len(local) {
+	for index in 0..<len(local) {
 		local[index] = hash_of(index * 3)
 	}
+
 	page_sizes := int.[1, 64, REMOTE]
+
 	for page_size in page_sizes {
-		page := ([^][HASH_BYTES]u8)(_rt.heap_alloc(size_of([HASH_BYTES]u8) * page_size))[:page_size]
-		seen := 0
+		page   := ([^][HASH_BYTES]u8)(_rt.heap_alloc(size_of([HASH_BYTES]u8) * page_size))[:page_size]
+		seen   := 0
 		cursor := 0
+
 		for {
 			count, next, more, status := store_missing_hashes(local[:], remote[:], cursor, page)
 			testing.expect_value(t, status, Missing_Hashes_Status.Ok)
+
 			for hash in page[:count] {
 				index := int(hash[0]) << 8 | int(hash[1])
 				testing.expect(t, index % 3 != 0 || index >= 300, "the hash is held locally")
 				seen += 1
 			}
+
 			cursor = next
 			if !more {
 				break
 			}
 		}
+
 		testing.expect(t, seen == REMOTE - len(local), "missing count mismatch")
 		_rt.heap_free(raw_data(page))
 	}
+
 	// The end of the list, an empty list, and the refusals.
 	one: [1][HASH_BYTES]u8
 	count, next, more, status := store_missing_hashes(local[:], remote[:], REMOTE, one[:])

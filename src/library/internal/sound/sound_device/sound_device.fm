@@ -57,7 +57,7 @@ answer_of :: proc "contextless" (response: []u8, length: u32) -> (answer: Answer
 		return .Short, 0
 	}
 	code = u32_of(response, 0)
-	return code == ANSWER_OK ? .Ok : .Refused, code
+	return code == ANSWER_OK ? .Ok: .Refused, code
 }
 
 @(private = "file")
@@ -96,16 +96,18 @@ stream_of_answer :: proc "contextless" (response: []u8, length: u32, asked: u32)
 	if asked == 0 || written < ANSWER_CODE_BYTES + u64(asked) * PCM_INFO_BYTES {
 		return 0, .Short, code
 	}
-	for index in 0 ..< asked {
-		place := ANSWER_CODE_BYTES + int(index) * PCM_INFO_BYTES
+
+	for index in 0..<asked {
+		place   := ANSWER_CODE_BYTES + int(index) * PCM_INFO_BYTES
 		formats := u64_of(response, place + PCM_INFO_FORMATS)
-		rates := u64_of(response, place + PCM_INFO_RATES)
-		plays_the_format := formats & (1 << FORMAT_SIGNED_16) != 0 && rates & (1 << RATE_48000) != 0
+		rates   := u64_of(response, place + PCM_INFO_RATES)
+		plays_the_format   := formats & (1 << FORMAT_SIGNED_16) != 0 && rates & (1 << RATE_48000) != 0
 		holds_the_channels := response[place + PCM_INFO_CHANNELS_LEAST] <= timed_stream.CHANNELS && timed_stream.CHANNELS <= response[place + PCM_INFO_CHANNELS_MOST]
 		if response[place + PCM_INFO_DIRECTION] == DIRECTION_OUTPUT && plays_the_format && holds_the_channels {
 			return index, .Chosen, code
 		}
 	}
+
 	return 0, .None_Of_The_Format, code
 }
 
@@ -129,13 +131,14 @@ Periods :: struct {
 period_take :: proc "contextless" (periods: ^Periods) -> (slot: u32, first_frame: u64, ok: bool) {
 	for &candidate, index in periods.slots {
 		if !candidate.in_flight {
-			candidate = {in_flight = true, first_frame = periods.next_frame}
+			candidate   = {in_flight = true, first_frame = periods.next_frame}
 			first_frame = periods.next_frame
 			periods.next_frame += timed_stream.PERIOD_FRAMES
-			periods.in_flight += 1
+			periods.in_flight  += 1
 			return u32(index), first_frame, true
 		}
 	}
+
 	return 0, 0, false
 }
 
@@ -165,7 +168,7 @@ period_used :: proc "contextless" (periods: ^Periods, id: u32, status: u32) -> (
 		return 0, .Refused
 	}
 	periods.slots[slot].in_flight = false
-	periods.in_flight -= 1
+	periods.in_flight    -= 1
 	periods.oldest_frame += timed_stream.PERIOD_FRAMES
 	return periods.oldest_frame, .None
 }

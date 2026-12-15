@@ -21,9 +21,9 @@ WATCH_BACK_SHOWN_BYTES :: 8
 
 // Why history_find_last_write found no match. None: it found one.
 Watch_Back_Refusal :: enum u8 {
-	None            = 0,
-	Bad_Size        = 1, // The size is 0, or larger than WATCH_BACK_SIZE_LIMIT.
-	Bad_Address     = 2, // The address is 0, or the range passes USER_END or wraps.
+	None        = 0,
+	Bad_Size    = 1, // The size is 0, or larger than WATCH_BACK_SIZE_LIMIT.
+	Bad_Address = 2, // The address is 0, or the range passes USER_END or wraps.
 	Damaged_History = 3, // The header, a record, or the order of the input points is not valid.
 	No_Write        = 4, // No input before the point wrote a byte of the range.
 }
@@ -32,7 +32,7 @@ Watch_Back_Refusal :: enum u8 {
 Watch_Back_Match :: struct {
 	point_number:        u64, // The input point of the record that wrote.
 	history_byte_offset: u64, // The bytes of records before that record, as a checkpoint counts them.
-	kind:                History_Record_Kind, // Page_Delta or Kernel_Completion.
+	kind: History_Record_Kind, // Page_Delta or Kernel_Completion.
 	instruction_address: u64, // The instruction of the thread at the point.
 	stack_pointer:       u64, // The stack pointer of the thread at the point.
 	written_address:     u64, // The first byte of the watched range that the record wrote.
@@ -60,9 +60,9 @@ run_overlap :: proc "contextless" (run_start: u64, run: []u8, watch_start, watch
 		return {}, false
 	}
 	first := max(run_start, watch_start)
-	last := min(run_end, watch_end)
-	skip := first - run_start
-	return Run_Overlap{first = first, count = last - first, values = run[skip:skip + (last - first)]}, true
+	last  := min(run_end, watch_end)
+	skip  := first - run_start
+	return Run_Overlap {first = first, count = last - first, values = run[skip:skip + (last - first)]}, true
 }
 
 // match_take adds one overlapping run to the match of its record: the
@@ -71,8 +71,8 @@ run_overlap :: proc "contextless" (run_start: u64, run: []u8, watch_start, watch
 match_take :: proc "contextless" (match: ^Watch_Back_Match, overlap: Run_Overlap) {
 	if match.written_count == 0 || overlap.first < match.written_address {
 		match.written_address = overlap.first
-		match.shown_count = u32(min(overlap.count, WATCH_BACK_SHOWN_BYTES))
-		match.shown_bytes = {}
+		match.shown_count     = u32(min(overlap.count, WATCH_BACK_SHOWN_BYTES))
+		match.shown_bytes     = {}
 		copy(match.shown_bytes[:], overlap.values[:match.shown_count])
 	}
 	match.written_count += overlap.count
@@ -93,7 +93,8 @@ page_delta_runs_overlap :: proc "contextless" (payload: []u8, watch_start, watch
 		return false
 	}
 	cursor := size_of(Page_Delta_Header)
-	for _ in 0 ..< header.range_count {
+
+	for _ in 0..<header.range_count {
 		if len(payload) - cursor < size_of(Page_Delta_Range) {
 			return false
 		}
@@ -104,12 +105,13 @@ page_delta_runs_overlap :: proc "contextless" (payload: []u8, watch_start, watch
 		if u64(entry.offset) + u64(length) > HISTORY_PAGE_SIZE || len(payload) - cursor < length {
 			return false
 		}
-		run := payload[cursor:cursor + length]
+		run    := payload[cursor:cursor + length]
 		cursor += length
 		if overlap, overlaps := run_overlap(header.virtual_address + u64(entry.offset), run, watch_start, watch_end); overlaps {
 			match_take(match, overlap)
 		}
 	}
+
 	return true
 }
 
@@ -140,6 +142,7 @@ history_find_last_write :: proc "contextless" (history_bytes: []u8, address: u64
 	}
 	found := false
 	previous_point := u64(0)
+
 	for {
 		record_offset := reader.read_offset
 		record_header, kind, payload, has_more, ok := history_reader_next(&reader)
@@ -159,7 +162,7 @@ history_find_last_write :: proc "contextless" (history_bytes: []u8, address: u64
 		candidate := Watch_Back_Match {
 			point_number        = record_header.point_number,
 			history_byte_offset = record_offset,
-			kind                = kind,
+			kind = kind,
 			instruction_address = record_header.instruction_address,
 			stack_pointer       = record_header.stack_pointer,
 		}
@@ -185,6 +188,7 @@ history_find_last_write :: proc "contextless" (history_bytes: []u8, address: u64
 			found = true
 		}
 	}
+
 	if !found {
 		return {}, .No_Write
 	}
@@ -204,15 +208,15 @@ checkpoint_plan_for_target :: proc "contextless" (checkpoints: ^Checkpoint_Ring,
 	if checkpoints.head >= checkpoints.capacity || checkpoints.count > checkpoints.capacity {
 		return {status = .Invalid_Request}
 	}
-	target := Replay_Position{point_number = target_point}
+	target := Replay_Position {point_number = target_point}
 	chosen := checkpoint_ring_nearest_before(checkpoints, target) or {
 		return {status = .No_Prior_Checkpoint, target_position = target, replay_points_to_advance = target_point}
 	}
 	return Step_Back_Plan {
-		status                   = .Ok,
-		checkpoint               = chosen,
-		start_position           = chosen.position,
-		target_position          = target,
+		status         = .Ok,
+		checkpoint     = chosen,
+		start_position = chosen.position,
+		target_position = target,
 		replay_points_to_advance = target_point - chosen.position.point_number,
 		single_steps_after_point = 0,
 		history_start_offset     = chosen.history_byte_offset,

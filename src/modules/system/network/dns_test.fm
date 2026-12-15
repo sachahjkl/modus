@@ -14,15 +14,15 @@
 
 // Feed the service a reply through the same parser as a receive place.
 @(private = "file")
-dns_test_reply :: proc (question: network.Dns_Question, seconds: u8, now: u64, corrupt: bool = false) {
-	bytes := place_bytes(0)
-	data := bytes[network.IPV4_DATA + network.UDP_HEADER:]
+dns_test_reply :: proc(question: network.Dns_Question, seconds: u8, now: u64, corrupt: bool = false) {
+	bytes    := place_bytes(0)
+	data     := bytes[network.IPV4_DATA + network.UDP_HEADER:]
 	query, _ := network.dns_query(question, data)
 	data[2], data[3], data[7] = 0x81, 0x80, 1
 	record := u8.[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, seconds, 0, 4, 192, 0, 2, 1]
 	copy(data[len(query):], record[:])
 	length := network.udp_header_write(bytes[network.IPV4_DATA:], question.server, local_address, network.DNS_SERVER_PORT, question.local_port, len(query) + len(record))
-	total := network.ipv4_frame(bytes, hardware, {2, 3, 4, 5, 6, 7}, question.server, local_address, network.PROTOCOL_UDP, length, 1)
+	total  := network.ipv4_frame(bytes, hardware, {2, 3, 4, 5, 6, 7}, question.server, local_address, network.PROTOCOL_UDP, length, 1)
 	if corrupt do data[0] += 1
 	arrived(0, total, now)
 }
@@ -32,9 +32,10 @@ dns_test_send_pressure :: proc(t: ^testing.T) {
 	defer {
 		dns_cancel(0)
 		dns_cancel(1)
-		neighbors = {}
-		pending[0] = {}
+		neighbors       = {}
+		pending[0]      = {}
 		free_send_count = 0
+
 		for !ring.empty(&frames.commands) do ring.pop(&frames.commands)
 	}
 	wait: system.Wait
@@ -42,7 +43,9 @@ dns_test_send_pressure :: proc(t: ^testing.T) {
 	testing.expect(t, dns_step(0, &wait) == max(u64))
 	testing.expect(t, dns_step(ANSWER_TIME, &wait) == max(u64) && wait.count == 0)
 	send_place_free(1)
-	for _ in 0 ..< ring.capacity(&frames.commands) do ring.push(&frames.commands, {})
+
+	for _ in 0..<ring.capacity(&frames.commands) do ring.push(&frames.commands, {})
+
 	testing.expect(t, dns_step(2 * ANSWER_TIME, &wait) == max(u64))
 	testing.expect(t, free_send_count == 1 && wait.count == 1 && !wait.full)
 	ring.pop(&frames.commands)
@@ -54,14 +57,16 @@ dns_test_send_pressure :: proc(t: ^testing.T) {
 	testing.expect(t, dns_step(now + 1) == now + ANSWER_TIME && dns_requests[1].deadline == now + ANSWER_TIME)
 	dns_cancel(1)
 
-	remote := network.Hardware{2, 3, 4, 5, 6, 7}
-	size := network.arp_frame(place_bytes(0), network.ARP_REPLY, remote, dns_address, hardware, local_address)
+	remote := network.Hardware {2, 3, 4, 5, 6, 7}
+	size   := network.arp_frame(place_bytes(0), network.ARP_REPLY, remote, dns_address, hardware, local_address)
 	arrived(0, size, now + 2)
+
 	// Another answer in the same receive batch must not displace
 	// the oldest entry before the resolver can send.
-	for i in 1 ..< len(neighbors) {
+	for i in 1..<len(neighbors) {
 		neighbors[i] = {known = true, address = u32(i), time = now + 3}
 	}
+
 	pending[0] = {kind = .Resolve, address = gateway_address}
 	testing.expect(t, neighbor_answer(gateway_address, remote, now + 4))
 	_, known := neighbor_of(dns_address)
@@ -90,25 +95,28 @@ dns_test_name_command :: proc(t: ^testing.T) {
 	defer {
 		endpoint^ = {}
 		dns_cancel(0)
-		neighbors = {}
+		neighbors       = {}
 		free_send_count = 0
+
 		for !ring.empty(&frames.commands) do _, _ = ring.pop(&frames.commands)
 	}
 	output := &endpoint.datagram_ring.completions
-	open := ring.Record{kind = u32(datagram.Command.Open_Name), tag = 7, values = {TCP_PORT_FIRST}}
+	open   := ring.Record {kind = u32(datagram.Command.Open_Name), tag = 7, values = {TCP_PORT_FIRST}}
 	testing.expect(t, command(endpoint, 0, open, 1))
 	result, got := ring.pop(output)
 	testing.expect(t, got && result.kind == u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing))
-	host := &endpoint.named.grant
-	host.port = 443
-	host.length = u8(copy(host.host[:], transmute([]u8)"example.org"))
-	for port in ([4]u64{0, TCP_PORT_FIRST - 1, TCP_PORT_FIRST + datagram.PORT_BLOCK, max(u64)}) {
+	host       := &endpoint.named.grant
+	host.port   = 443
+	host.length = u8(copy(host.host[:], transmute([]u8) "example.org"))
+
+	for port in ([4]u64 { 0, TCP_PORT_FIRST - 1, TCP_PORT_FIRST + datagram.PORT_BLOCK, max(u64) }) {
 		bad := open
 		bad.values[0] = port
 		testing.expect(t, command(endpoint, 0, bad, 1))
 		result, got = ring.pop(output)
 		testing.expect(t, got && result.kind == u32(call_outcome.Call_Outcome.Argument_Refused) && result.values[3] == 1)
 	}
+
 	bad := open
 	bad.values[1] = 0xc0000201
 	testing.expect(t, command(endpoint, 0, bad, 1))
@@ -118,7 +126,7 @@ dns_test_name_command :: proc(t: ^testing.T) {
 	testing.expect(t, command(endpoint, 0, open, 1))
 	result, got = ring.pop(output)
 	testing.expect(t, got && result.kind == u32(call_outcome.Call_Outcome.Callee_Busy) && endpoint.in_flight == 1)
-	cancel := ring.Record{kind = u32(datagram.Command.Close_Name), tag = 8, values = {TCP_PORT_FIRST}}
+	cancel := ring.Record {kind = u32(datagram.Command.Close_Name), tag = 8, values = {TCP_PORT_FIRST}}
 	testing.expect(t, command(endpoint, 0, cancel, 1))
 	result, got = ring.pop(output)
 	testing.expect(t, got && result.tag == open.tag && result.kind == u32(call_outcome.Call_Outcome.Callee_Unavailable))
@@ -134,7 +142,7 @@ dns_test_name_command :: proc(t: ^testing.T) {
 	name_finish(endpoint, 0, 1)
 	result, got = ring.pop(output)
 	address :: 0xc0000201
-	testing.expect(t, got && result == ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded), tag = 7, values = {address, 443}})
+	testing.expect(t, got && result == ring.Record {kind = u32(call_outcome.Call_Outcome.Succeeded), tag = 7, values = {address, 443}})
 	testing.expect(t, endpoint.in_flight == 0 && !dns_admits(0, address, 1))
 	header: [NAME_HEADER_BYTES]u8
 	byte_order.write_u16_big_endian(header[:], 0, TCP_PORT_FIRST)
@@ -149,11 +157,13 @@ dns_test_name_command :: proc(t: ^testing.T) {
 	// Refusing a send while ARP is full must leave the SYN sequence free.
 	segment: [datagram.SEGMENT_LEAST]u8
 	copy(segment[:], header[:])
-	segment[7] = 23
+	segment[7]      = 23
 	endpoint.region = segment[:]
+
 	for &slot in pending do slot.kind = .Resolve
+
 	send_place_free(1)
-	send := ring.Record{kind = u32(datagram.Command.Send), tag = 9, values = {0, len(segment), address}}
+	send := ring.Record {kind = u32(datagram.Command.Send), tag = 9, values = {0, len(segment), address}}
 	testing.expect(t, command(endpoint, 0, send, 2))
 	result, got = ring.pop(output)
 	testing.expect(t, got && result.kind == u32(call_outcome.Call_Outcome.Callee_Busy))
@@ -184,17 +194,17 @@ run_dns_tests :: proc() -> int {
 	memory: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8
 	buffer: [2 * frame.PLACE_SIZE]u8
 	frames, _ = ring.open(&memory, ring.PAGE_COUNT)
-	region = buffer[:]
+	region    = buffer[:]
 	defer {
 		region = nil
 		frames = {}
 		free_send_count = 0
-		dhcp_generator = {}
-		dhcp = {}
-		neighbors = {}
+		dhcp_generator  = {}
+		dhcp         = {}
+		neighbors    = {}
 		dns_requests = {}
 	}
-	seed := [random.SEED_SIZE]u8{0 = 1}
+	seed := [random.SEED_SIZE]u8 {0 = 1}
 	testing.expect(&t, random.generator_seed(&dhcp_generator, &seed, .Processor))
 	hardware = {2, 1, 2, 3, 4, 5}
 	link_up, eth0_enabled, dhcp_in_use = true, true, true
@@ -212,26 +222,26 @@ run_dns_tests :: proc() -> int {
 	testing.expect(&t, dns_start(0, 2, "example.org", 0) == .Pending)
 	testing.expect(&t, dns_start(0, 3, "other.org", 0) == .Busy)
 	send_place_free(1)
-	first := dns_step(0)
+	first  := dns_step(0)
 	arp, _ := network.parse(place_bytes(1))
 	testing.expect(&t, arp.kind == .Arp && arp.target_address == dns_address)
 	send_place_free(1)
 	second := dns_step(first)
-	arp, _ = network.parse(place_bytes(1))
+	arp, _  = network.parse(place_bytes(1))
 	testing.expect(&t, arp.kind == .Arp && arp.target_address == gateway_address)
-	remote := network.Hardware{2, 3, 4, 5, 6, 7}
-	size := network.arp_frame(place_bytes(0), network.ARP_REPLY, remote, gateway_address, hardware, local_address)
+	remote := network.Hardware {2, 3, 4, 5, 6, 7}
+	size   := network.arp_frame(place_bytes(0), network.ARP_REPLY, remote, gateway_address, hardware, local_address)
 	arrived(0, size, first)
 	send_place_free(1)
 	_ = dns_step(first)
 	packet, _ := network.parse(place_bytes(1))
-	question := dns_requests[0].question
+	question  := dns_requests[0].question
 	testing.expect(&t, packet.kind == .Udp && packet.destination == remote && packet.destination_address == 0x08080808)
 	testing.expect(&t, packet.destination_port == 53 && packet.source_port == question.local_port)
 	payload, valid := network.udp_data_read(packet.data, local_address, question.server, .Verify)
 	testing.expect(&t, valid && len(payload) > 12 && question.host == "example.org")
 	if !valid || len(payload) <= 12 do return t.failed
-	wrong := question
+	wrong       := question
 	wrong.server = dns_address
 	dns_test_reply(wrong, 5, first)
 	dns_test_reply(question, 5, first, true)
@@ -244,15 +254,17 @@ run_dns_tests :: proc() -> int {
 	status, _, _ = dns_take(0, first)
 	testing.expect(&t, status == .Idle)
 
-	dhcp.lease.name_servers[0] = 0x08080808
+	dhcp.lease.name_servers[0]   = 0x08080808
 	dhcp.lease.name_server_count = 1
 	dhcp_output({event = .Renewed})
 	_ = network.neighbor_learn(&neighbors, gateway_address, remote, first, true, nil)
-	for index in 0 ..< 3 {
+
+	for index in 0..<3 {
 		send_place_free(1)
 		testing.expect(&t, dns_start(index, u32(index), "example.org", first) == .Pending)
 		_ = dns_step(first)
 	}
+
 	testing.expect(&t, dns_requests[0].question.local_port != dns_requests[1].question.local_port)
 	dns_test_reply(dns_requests[1].question, 2, first)
 	dns_test_reply(dns_requests[0].question, 1, first)

@@ -34,26 +34,26 @@ Font_Weight :: draw_record.Font_Weight
 // is the size of a Font.
 TEXT_SIZE_UNITS :: draw_record.UNITS_PER_PIXEL
 
-FONT_BOLD :: Font{weight = .Bold} // The font of the cells, bold.
+FONT_BOLD :: Font {weight = .Bold} // The font of the cells, bold.
 
 // The fonts of the text size tokens (docs/DESIGN.md, "5. Text"). A number
 // is a value: it is in the font of the cells.
-FONT_LARGE :: Font{size = graphics.TEXT_LARGE * TEXT_SIZE_UNITS} // The one number of a card.
-FONT_LARGEST :: Font{size = graphics.TEXT_LARGEST * TEXT_SIZE_UNITS} // The one number that a whole window or panel is about.
+FONT_LARGE :: Font {size = graphics.TEXT_LARGE * TEXT_SIZE_UNITS} // The one number of a card.
+FONT_LARGEST :: Font {size = graphics.TEXT_LARGEST * TEXT_SIZE_UNITS} // The one number that a whole window or panel is about.
 
 // The interface font: the names, the labels, the buttons, the lists; its
 // bold weight: the titles of the cards.
-FONT_INTERFACE :: Font{kind = .Interface}
-FONT_INTERFACE_BOLD :: Font{kind = .Interface, weight = .Bold}
+FONT_INTERFACE :: Font {kind = .Interface}
+FONT_INTERFACE_BOLD :: Font {kind = .Interface, weight = .Bold}
 
 // A caption: the caption of a card, a label under a value, the help line
 // under an element. FONT_CAPTION_CELLS is a value at the caption size: the
 // hash prefix after a nickname.
-FONT_CAPTION :: Font{kind = .Interface, size = graphics.TEXT_CAPTION * TEXT_SIZE_UNITS}
-FONT_CAPTION_CELLS :: Font{size = graphics.TEXT_CAPTION * TEXT_SIZE_UNITS}
+FONT_CAPTION :: Font {kind = .Interface, size = graphics.TEXT_CAPTION * TEXT_SIZE_UNITS}
+FONT_CAPTION_CELLS :: Font {size = graphics.TEXT_CAPTION * TEXT_SIZE_UNITS}
 
 // A heading: the title of a page.
-FONT_HEADING :: Font{kind = .Interface, size = graphics.TEXT_HEADING * TEXT_SIZE_UNITS}
+FONT_HEADING :: Font {kind = .Interface, size = graphics.TEXT_HEADING * TEXT_SIZE_UNITS}
 
 // The most bytes of one text in the interface font: the execution places
 // its glyphs on its stack. A longer text is drawn in the font of the cells.
@@ -151,7 +151,7 @@ interface_width_subpixels :: proc "contextless" (font: Font, text: string) -> i6
 	spacing := interface_spacing_of(font) or {
 		return 0
 	}
-	width, _ := text_rendering.text_width(&spacing, transmute([]u8)text)
+	width, _ := text_rendering.text_width(&spacing, transmute([]u8) text)
 	return width
 }
 
@@ -161,7 +161,7 @@ interface_width_subpixels :: proc "contextless" (font: Font, text: string) -> i6
 // (graphics.cell_advance): with Spleen under the body it is wider than the
 // cell of the size, and a box of the cell would cut the last glyph.
 text_width :: proc "contextless" (font: Font, text: string) -> int {
-	return text_encoding.character_count(transmute([]u8)text) * graphics.cell_advance(font_text_size(font))
+	return text_encoding.character_count(transmute([]u8) text) * graphics.cell_advance(font_text_size(font))
 }
 
 // text_measured_width gives the width of a text in pixels, in the font that the
@@ -179,20 +179,22 @@ text_measured_width :: proc "contextless" (table: ^Draw_Table, font: Font, text:
 // spacing of the font is found once (the rows of a list).
 texts_measure :: proc "contextless" (table: ^Draw_Table, font: Font, texts: []string, widths: []int) {
 	count := min(len(texts), len(widths))
-	used := font_in_use(table, font, 0)
+	used  := font_in_use(table, font, 0)
 	if used.kind != .Interface {
-		for index in 0 ..< count {
+		for index in 0..<count {
 			widths[index] = text_width(used, texts[index])
 		}
+
 		return
 	}
 	spacing, ok := interface_spacing_of(used)
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		if !ok || len(texts[index]) > INTERFACE_TEXT_LIMIT {
 			widths[index] = text_width({size = used.size}, texts[index])
 			continue
 		}
-		width, _ := text_rendering.text_width(&spacing, transmute([]u8)texts[index])
+		width, _     := text_rendering.text_width(&spacing, transmute([]u8) texts[index])
 		widths[index] = int((width + 63) / 64)
 	}
 }
@@ -216,6 +218,7 @@ text_fit :: proc "contextless" (table: ^Draw_Table, font: Font, text: string, ro
 		return text
 	}
 	low, high := 0, len(text) // text[:low] fits; text[:high] does not.
+
 	for high - low > 1 {
 		middle := low + (high - low) / 2
 		if text_measured_width(table, font, text[:middle]) <= room {
@@ -224,9 +227,10 @@ text_fit :: proc "contextless" (table: ^Draw_Table, font: Font, text: string, ro
 			high = middle
 		}
 	}
+
 	// The start ends after a whole character: a cut inside one would draw
 	// an invalid sequence.
-	return text[:text_encoding.complete_characters(transmute([]u8)text[:low])]
+	return text[:text_encoding.complete_characters(transmute([]u8) text[:low])]
 }
 
 // The rule of a text that is longer than its box (docs/INTERFACE.md, "The
@@ -244,17 +248,17 @@ text_fit :: proc "contextless" (table: ^Draw_Table, font: Font, text: string, ro
 // it in (font_in_use); a line longer than INTERFACE_TEXT_LIMIT is drawn in
 // the font of the cells, so it is measured in it.
 text_wrap_line :: proc "contextless" (table: ^Draw_Table, font: Font, text: string, room: int) -> (line: string, rest: string) {
-	used := font_in_use(table, font, 0)
-	cells := text_rendering.cell_spacing(graphics.cell_advance(font_text_size(used)))
+	used    := font_in_use(table, font, 0)
+	cells   := text_rendering.cell_spacing(graphics.cell_advance(font_text_size(used)))
 	spacing := cells
 	if used.kind == .Interface {
 		if interface_spacing, ok := interface_spacing_of(used); ok {
 			spacing = interface_spacing
 		}
 	}
-	bytes := transmute([]u8)text
+	bytes := transmute([]u8) text
 	room_subpixels := i64(room) * text_rendering.SUBPIXEL
-	end, start := text_rendering.line_break(&spacing, bytes, room_subpixels)
+	end, start     := text_rendering.line_break(&spacing, bytes, room_subpixels)
 	if used.kind == .Interface && end > INTERFACE_TEXT_LIMIT {
 		end, start = text_rendering.line_break(&cells, bytes, room_subpixels)
 	}
@@ -266,10 +270,12 @@ text_wrap_line :: proc "contextless" (table: ^Draw_Table, font: Font, text: stri
 // height of the box of the text is this count times line_height.
 text_wrapped_line_count :: proc "contextless" (table: ^Draw_Table, font: Font, text: string, room: int) -> (count: int) {
 	rest := text
+
 	for len(rest) > 0 {
 		_, rest = text_wrap_line(table, font, rest, room)
-		count += 1
+		count  += 1
 	}
+
 	return count
 }
 
@@ -280,12 +286,14 @@ text_wrapped_line_count :: proc "contextless" (table: ^Draw_Table, font: Font, t
 // places what follows under them.
 draw_text_wrapped :: proc "contextless" (table: ^Draw_Table, x, y, room: int, text: string, color: graphics.Color, font: Font = {}, element: u32 = 0) -> (count: int) {
 	rest := text
+
 	for len(rest) > 0 {
 		line: string
 		line, rest = text_wrap_line(table, font, rest, room)
 		draw_text(table, x, y + count * line_height(font), line, color, font, element)
 		count += 1
 	}
+
 	return count
 }
 
@@ -349,7 +357,7 @@ Text_Builder :: struct {
 text_put :: proc "contextless" (builder: ^Text_Builder, part: string) {
 	count := min(len(part), len(builder.bytes) - builder.count)
 	if count < len(part) {
-		count = text_encoding.complete_characters(transmute([]u8)part[:count])
+		count = text_encoding.complete_characters(transmute([]u8) part[:count])
 	}
 	copy(builder.bytes[builder.count:], part[:count])
 	builder.count += count
@@ -360,10 +368,12 @@ text_put_number :: proc "contextless" (builder: ^Text_Builder, value: u64, minim
 	digits: [20]u8
 	count := 0
 	least := min(minimum_digits, len(digits)) // A u64 has 20 digits at most.
+
 	for rest := value; rest != 0 || count < least; rest /= 10 {
 		digits[len(digits) - 1 - count] = u8('0' + rest % 10)
 		count += 1
 	}
+
 	text_put(builder, string(digits[len(digits) - count:]))
 }
 

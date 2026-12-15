@@ -17,13 +17,15 @@ last_index_string :: proc(text: string, needle: string) -> int {
 	if len(needle) > len(text) {
 		return -1
 	}
-	text_bytes := transmute([]u8)text
-	needle_bytes := transmute([]u8)needle
+	text_bytes   := transmute([]u8) text
+	needle_bytes := transmute([]u8) needle
+
 	for start := len(text_bytes) - len(needle_bytes); start >= 0; start -= 1 {
-		if memory.bytes_equal(text_bytes[start : start + len(needle_bytes)], needle_bytes) {
+		if memory.bytes_equal(text_bytes[start:start + len(needle_bytes)], needle_bytes) {
 			return start
 		}
 	}
+
 	return -1
 }
 
@@ -73,13 +75,13 @@ snapshot_validator_refuses_hostile_corruption :: proc(t: ^testing.T) {
 
 	// Build one valid baseline snapshot to mutate per adversarial case.
 	base_strings := "bad syntax"
-	diags := [1]Diagnostic_Row{{start_offset = 0, end_offset = 3, line = 1, column = 1, severity_word = u32(Analysis_Diagnostic_Severity.Error), message_offset = 0, message_bytes = u32(len(base_strings))}}
-	tokens := [1]Semantic_Token_Row{{start_offset = 0, length = 3, kind_word = u32(Semantic_Token_Kind.Keyword)}}
-	tables := Snapshot_Tables{
+	diags        := [1]Diagnostic_Row {{start_offset = 0, end_offset = 3, line = 1, column = 1, severity_word = u32(Analysis_Diagnostic_Severity.Error), message_offset = 0, message_bytes = u32(len(base_strings))}}
+	tokens       := [1]Semantic_Token_Row {{start_offset = 0, length = 3, kind_word = u32(Semantic_Token_Kind.Keyword)}}
+	tables := Snapshot_Tables {
 		document_generation = 9,
 		diagnostics         = diags[:],
-		tokens              = tokens[:],
-		strings             = transmute([]u8)base_strings,
+		tokens  = tokens[:],
+		strings = transmute([]u8) base_strings,
 	}
 
 	// Undersized output buffer refuses cleanly.
@@ -93,15 +95,15 @@ snapshot_validator_refuses_hostile_corruption :: proc(t: ^testing.T) {
 	testing.expect(t, written > SNAPSHOT_HEADER_SIZE)
 
 	// 1. A byte of the 12 zero bytes, the first and the last.
-	corrupt := buf
+	corrupt   := buf
 	corrupt[0] = 'X'
-	_, ref = snapshot_validate(corrupt[:written])
+	_, ref     = snapshot_validate(corrupt[:written])
 	testing.expect_value(t, ref, Analysis_Refusal.Reserved_Not_Zero)
 
 	// 2. The last of them.
-	corrupt = buf
+	corrupt     = buf
 	corrupt[11] = 0xFF
-	_, ref = snapshot_validate(corrupt[:written])
+	_, ref      = snapshot_validate(corrupt[:written])
 	testing.expect_value(t, ref, Analysis_Refusal.Reserved_Not_Zero)
 
 	// 3. Total bytes larger than slice.
@@ -111,7 +113,7 @@ snapshot_validator_refuses_hostile_corruption :: proc(t: ^testing.T) {
 	testing.expect_value(t, ref, Analysis_Refusal.Bad_Size)
 
 	// 4. Overlapping sections: point tokens_offset onto diagnostics_offset.
-	corrupt = buf
+	corrupt         = buf
 	hdr, valid_ref := snapshot_validate(buf[:written])
 	testing.expect_value(t, valid_ref, Analysis_Refusal.None)
 	byte_order.write_u32_little_endian(corrupt[:], 32, hdr.diagnostics_offset)
@@ -212,9 +214,10 @@ in
 	scratch := ([^]u8)(_rt.heap_alloc(64 * 1024))[:64 * 1024]
 	defer _rt.heap_free(raw_data(scratch))
 	arena := memory.arena_make(scratch)
-	b := strings.builder_make(0, memory.arena_allocator(&arena))
-	{ _, werr := strings.builder_write_string(&b, "let x = 1 in ["); testing.expect(t, werr == .None) }
-	for i in 0 ..< LEX_ANALYZE_DEFINITIONS_LIMIT + 2 {
+	b     := strings.builder_make(0, memory.arena_allocator(&arena))
+	{_, werr := strings.builder_write_string(&b, "let x = 1 in ["); testing.expect(t, werr == .None)}
+
+	for i in 0..<LEX_ANALYZE_DEFINITIONS_LIMIT + 2 {
 		if i > 0 {
 			_, werr := strings.builder_write_string(&b, ", ")
 			testing.expect(t, werr == .None)
@@ -222,7 +225,8 @@ in
 		_, werr := strings.builder_write_string(&b, "x")
 		testing.expect(t, werr == .None)
 	}
-	{ _, werr := strings.builder_write_string(&b, "]"); testing.expect(t, werr == .None) }
+
+	{_, werr := strings.builder_write_string(&b, "]"); testing.expect(t, werr == .None)}
 	_, overflow_ref := lex_analyze_into_snapshot(ws, strings.to_string(&b), 14, out)
 	testing.expect_value(t, overflow_ref, Analysis_Refusal.Capacity_Exceeded)
 }

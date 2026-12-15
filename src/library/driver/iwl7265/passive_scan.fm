@@ -25,28 +25,33 @@ passive_request :: proc "contextless" (buffer: []u8, channels: []u16, sku: u16, 
 	// Each RX chain field holds three antenna bits.
 	antennas := u16((phy >> 20) & 15)
 	if len(buffer) < PASSIVE_REQUEST_BYTES || len(channels) == 0 || len(channels) > SCAN_CHANNEL_SLOTS ||
-	   sku == 0xffff || antennas == 0 || antennas > 7 do return nil, false
+	sku == 0xffff || antennas == 0 || antennas > 7 do return nil, false
 
 	// Snapshot before clearing the output. The caller can reuse its storage.
 	selected: [SCAN_CHANNEL_SLOTS]u16
+
 	for channel, index in channels {
 		if !radio_channel_allowed(channel, sku) do return nil, false
+
 		for previous in selected[:index] {
 			if previous == channel do return nil, false
 		}
+
 		selected[index] = channel
 	}
 
 	// Leave both transmit commands, all SSIDs and the probe template empty.
 	payload = buffer[:PASSIVE_REQUEST_BYTES]
+
 	for &value in payload do value = 0
+
 	payload[4] = u8(len(channels))
 	// Use the MVM dwell defaults. Passive dwell spans a 100 TU beacon interval.
 	payload[5] = 10
 	payload[6] = 110
 	payload[7] = 44
 	payload[8] = 90
-	chains := 1 | (antennas << 1) | (antennas << 4) | (antennas << 7)
+	chains    := 1 | (antennas << 1) | (antennas << 4) | (antennas << 7)
 	byte_order.write_u16_little_endian(payload, 10, chains)
 	byte_order.write_u32_little_endian(payload, 12, 3) // Pass all results and force passive reception.
 	if selected[0] <= 14 do payload[24] = 1
@@ -57,6 +62,7 @@ passive_request :: proc "contextless" (buffer: []u8, channels: []u16, sku: u16, 
 	byte_order.write_u32_little_endian(payload, 740, 1)
 	payload[750] = 1
 	payload[751] = 1
+
 	for channel, index in selected[:len(channels)] {
 		offset := SCAN_CHANNEL_OFFSET + index * SCAN_CHANNEL_BYTES
 		// Include this channel in the partial scan with an empty SSID bitmap.
@@ -64,5 +70,6 @@ passive_request :: proc "contextless" (buffer: []u8, channels: []u16, sku: u16, 
 		byte_order.write_u16_little_endian(payload, offset + 4, channel)
 		byte_order.write_u16_little_endian(payload, offset + 6, 1)
 	}
+
 	return payload, true
 }

@@ -21,13 +21,13 @@ venus_cache_map_flags_select_write_combining_and_refuse_none :: proc() -> int {
 	if ok || flags != {} do return 1
 
 	flags, ok = venus_map_flags_for_cache(.Write_Combined)
-	if !ok || flags != (op.Map_Flags{.Write, .Write_Combining}) do return 2
+	if !ok || flags != (op.Map_Flags { .Write, .Write_Combining }) do return 2
 
 	flags, ok = venus_map_flags_for_cache(.Uncached)
-	if !ok || flags != (op.Map_Flags{.Write}) do return 3
+	if !ok || flags != (op.Map_Flags { .Write }) do return 3
 
 	flags, ok = venus_map_flags_for_cache(.Cached)
-	if !ok || flags != (op.Map_Flags{.Write}) do return 4
+	if !ok || flags != (op.Map_Flags { .Write }) do return 4
 	return 0
 }
 
@@ -92,8 +92,8 @@ venus_runtime_ring_init_client_submit_notify_and_reply_exchange :: proc() -> int
 	venus_vulkan.ring_reader_set_status(&reader, {.Alive})
 	svc_cmd_buf: [256]u8
 	svc_enc := venus_vulkan.encoder_init(svc_cmd_buf[:])
-	if venus_vulkan.encode_queue_wait_idle(&svc_enc, 1, {.Generate_Reply}) != .None do return 25
-	svc_cmd := venus_vulkan.encoder_bytes(&svc_enc)
+	if venus_vulkan.encode_queue_wait_idle(&svc_enc, 1, { .Generate_Reply }) != .None do return 25
+	svc_cmd    := venus_vulkan.encoder_bytes(&svc_enc)
 	reply_size := venus_vulkan.result_reply_bytes(.Queue_Wait_Idle)
 	staging: [512]u8
 	sub, svc_notify_len, sub_prob := venus_runtime_submit_with_reply(&rt, svc_cmd, reply_size, staging[:], notify_cmd[:])
@@ -111,7 +111,7 @@ venus_runtime_ring_init_client_submit_notify_and_reply_exchange :: proc() -> int
 
 	got_reply, got_ready, got_prob := venus_runtime_poll_reply(&rt, &sub, reply_copy[:])
 	if got_prob != .None || !got_ready do return 30
-	reply_dec := venus_vulkan.decoder_init(got_reply)
+	reply_dec         := venus_vulkan.decoder_init(got_reply)
 	vk_res, rdec_prob := venus_vulkan.decode_result_reply(&reply_dec, .Queue_Wait_Idle)
 	if rdec_prob != .None || vk_res != .Success do return 31
 
@@ -181,7 +181,7 @@ venus_shm_window_and_corrupt_ring_fail_closed :: proc() -> int {
 	if res != .Refused_Ring_Fatal || prob != .Ring_Head_Invalid || !rt.fatal do return 57
 
 	venus_test_blob = {}
-	_, init_prob = venus_runtime_init(&rt, blob, 3, .Write_Combined, VENUS_RING_BUFFER_BYTES, create_cmd[:])
+	_, init_prob    = venus_runtime_init(&rt, blob, 3, .Write_Combined, VENUS_RING_BUFFER_BYTES, create_cmd[:])
 	if init_prob != .None do return 58
 	reader := venus_vulkan.ring_reader_init(blob[:venus_vulkan.ring_shared_bytes(VENUS_RING_BUFFER_BYTES, 0)], VENUS_RING_BUFFER_BYTES) or { return 59 }
 	venus_vulkan.ring_reader_set_status(&reader, {.Idle, .Alive})
@@ -196,26 +196,26 @@ gpu_passthrough_bar_msix_and_iommu_domain_validation :: proc() -> int {
 	if _, ok := gpu_vendor_of_word(0xDEAD); ok do return 70
 	if _, ok := passthrough_refusal_of_word(99); ok do return 71
 
-	ecam := pci_topology.Ecam_Region{
+	ecam := pci_topology.Ecam_Region {
 		base_physical_address = 0xE000_0000,
-		start_bus             = 0,
-		end_bus               = 15,
+		start_bus = 0,
+		end_bus   = 15,
 	}
-	nv_id := Pci_Gpu_Identity{
-		segment       = 0,
-		bus           = 1,
-		device        = 0,
-		function      = 0,
-		vendor_id     = u16(Gpu_Vendor.Nvidia),
-		device_id     = 0x2684,
-		class_code    = PCI_CLASS_DISPLAY_CONTROLLER,
+	nv_id := Pci_Gpu_Identity {
+		segment    = 0,
+		bus        = 1,
+		device     = 0,
+		function   = 0,
+		vendor_id  = u16(Gpu_Vendor.Nvidia),
+		device_id  = 0x2684,
+		class_code = PCI_CLASS_DISPLAY_CONTROLLER,
 		subclass_code = 0x00,
 	}
 
 	dev: Gpu_Passthrough_Device
 	// Probe refusal edges.
 	if passthrough_probe(nil, ecam, nv_id) != .Nil_Input do return 72
-	bad_addr := nv_id
+	bad_addr       := nv_id
 	bad_addr.device = 32
 	if passthrough_probe(&dev, ecam, bad_addr) != .Bad_Pci_Address do return 73
 	bad_class := nv_id
@@ -224,7 +224,7 @@ gpu_passthrough_bar_msix_and_iommu_domain_validation :: proc() -> int {
 	bad_vendor := nv_id
 	bad_vendor.vendor_id = 0x1234
 	if passthrough_probe(&dev, ecam, bad_vendor) != .Unsupported_Vendor do return 75
-	bad_bus := nv_id
+	bad_bus    := nv_id
 	bad_bus.bus = 32
 	if passthrough_probe(&dev, ecam, bad_bus) != .Ecam_Refused do return 76
 
@@ -249,9 +249,9 @@ gpu_passthrough_bar_msix_and_iommu_domain_validation :: proc() -> int {
 
 	f0, ok0 := passthrough_bar_map_flags(dev.bars[0])
 	f1, ok1 := passthrough_bar_map_flags(dev.bars[1])
-	_, ok2 := passthrough_bar_map_flags(dev.bars[2])
-	if !ok0 || f0 != (op.Map_Flags{.Write}) do return 89
-	if !ok1 || f1 != (op.Map_Flags{.Write, .Write_Combining}) do return 90
+	_, ok2  := passthrough_bar_map_flags(dev.bars[2])
+	if !ok0 || f0 != (op.Map_Flags { .Write }) do return 89
+	if !ok1 || f1 != (op.Map_Flags { .Write, .Write_Combining }) do return 90
 	if ok2 do return 91
 
 	// MSI-X refusal edges: 0 vectors, unused BAR, unaligned offset, table/PBA overlap.
@@ -267,8 +267,8 @@ gpu_passthrough_bar_msix_and_iommu_domain_validation :: proc() -> int {
 	// Reserve [0x4000_0000, 0x4010_0000) as an IVMD range covering this GPU's BDF.
 	if !pci_topology.amd_iommu_add_ivmd(&iommu, 0x4000_0000, 0x4010_0000, dev.bdf, dev.bdf, true) do return 97
 
-	vecs := [2]u8{48, 49}
-	bad_vecs := [1]u8{16} // Vector < 32 refused.
+	vecs     := [2]u8 {48, 49}
+	bad_vecs := [1]u8 {16} // Vector < 32 refused.
 	// Refusals: domain 0, unaligned guest RAM, IVMD collision, bad IRQ vector.
 	if passthrough_attach_iommu_domain(&dev, &iommu, 0, 0x1000_0000, 0x1000_0000, vecs[:], 0) != .Bad_State do return 98
 	if passthrough_attach_iommu_domain(&dev, &iommu, 7, 0x1000_0001, 0x1000_0000, vecs[:], 0) != .Bad_Guest_Ram_Range do return 99

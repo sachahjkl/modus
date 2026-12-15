@@ -26,7 +26,7 @@ op :: #import "modus:contract/operation"
 // The tool counts the module, its load and its thread; no software backbuffer
 // is allocated because pixels blit directly to screen, and client surfaces are
 // paid by each client's budget.
-MODULE_BUDGET :: system.Stated_Budget{processes = 1, threads = 1}
+MODULE_BUDGET :: system.Stated_Budget {processes = 1, threads = 1}
 
 // Context slots passed by root display_holder_start.
 GRANT_FRAMEBUFFER :: 0
@@ -51,11 +51,11 @@ WAIT_WORDS :: 2 + 2 + 2 * (1 + isolated.SERVICE_CONNECTION_CAPACITY) + 2 * CLIEN
 #assert(WAIT_WORDS <= op.WORD_WAIT_MOST)
 
 Pointer :: struct {
-	x:            i64,
-	y:            i64,
-	buttons:      i64,
-	moves:        i64,
-	keys:         i64,
+	x:       i64,
+	y:       i64,
+	buttons: i64,
+	moves:   i64,
+	keys:    i64,
 	keys_waiting: i64,
 	keys_refused: i64,
 	menu:         [16]u8,
@@ -65,32 +65,32 @@ Pointer :: struct {
 }
 
 Window :: struct {
-	title:                [32]u8,
-	x:                    i64,
-	y:                    i64,
-	width:                i64,
-	height:               i64,
-	order:                i64,
-	focus:                i64,
-	keyboard:             i64,
-	presents:             i64,
-	waits:                i64,
-	events_sent:          i64,
-	events_unread:        i64,
-	events_waiting:       i64,
-	keys_refused:         i64,
-	frames:               i64,
+	title:    [32]u8,
+	x:        i64,
+	y:        i64,
+	width:    i64,
+	height:   i64,
+	order:    i64,
+	focus:    i64,
+	keyboard: i64,
+	presents: i64,
+	waits:    i64,
+	events_sent:    i64,
+	events_unread:  i64,
+	events_waiting: i64,
+	keys_refused:   i64,
+	frames:         i64,
 	pictures_drawn_again: i64,
 	presents_refused:     i64,
-	due:                  i64,
+	due: i64,
 }
 
 Screen :: struct {
-	frames:                   i64,
-	presents:                 i64,
-	damage:                   i64,
-	desktop:                  i64,
-	page_flips:               i64,
+	frames:     i64,
+	presents:   i64,
+	damage:     i64,
+	desktop:    i64,
+	page_flips: i64,
 	frames_on_the_shown_page: i64,
 }
 
@@ -101,25 +101,25 @@ Setting_State :: struct {
 }
 
 Client :: struct {
-	ring_memory:          system.Handle,
-	ring:                 ring.Ring,
-	created:              bool,
-	released:             bool,
-	pictures:             [^]graphics.Color,
-	pictures_memory:      system.Handle,
-	surface:              graphics.Canvas,
-	surface_serial:       u64,
-	surface_scale:        scale_factor.Scale,
-	shown:                int,
-	width, height:        int,
-	title:                system.Name,
-	presents:             u64,
-	frames:               u64,
-	events_sent:          u64,
+	ring_memory: system.Handle,
+	ring:        ring.Ring,
+	created:     bool,
+	released:    bool,
+	pictures:    [^]graphics.Color,
+	pictures_memory: system.Handle,
+	surface:         graphics.Canvas,
+	surface_serial:  u64,
+	surface_scale:   scale_factor.Scale,
+	shown:         int,
+	width, height: int,
+	title:         system.Name,
+	presents:      u64,
+	frames:        u64,
+	events_sent:   u64,
 	pictures_drawn_again: u64,
 	presents_refused:     u64,
 	commands_refused:     u64,
-	picture_due:          bool,
+	picture_due: bool,
 }
 
 screen: graphics.Canvas
@@ -184,30 +184,32 @@ windows :: proc "c" (result: ^[]Window, error: ^errors.Error_Record) -> (outcome
 	if !acts_for_principal() {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
-	for position in 0 ..< order_count {
+
+	for position in 0..<order_count {
 		row := order_count - 1 - position
 		if row >= len(result^) {
 			continue
 		}
 		client := &clients[order[position]]
 		result[row] = {
-			x                    = 0,
-			y                    = 0,
-			width                = i64(client.width),
-			height               = i64(client.height),
-			order                = i64(row),
-			focus                = row == 0 ? 1 : 0,
-			keyboard             = row == 0 ? 1 : 0,
-			presents             = i64(client.presents),
-			events_sent          = i64(client.events_sent),
-			events_unread        = i64(ring.count(&client.ring.completions)),
-			frames               = i64(client.frames),
+			x        = 0,
+			y        = 0,
+			width    = i64(client.width),
+			height   = i64(client.height),
+			order    = i64(row),
+			focus    = row == 0 ?1: 0,
+			keyboard = row == 0 ?1: 0,
+			presents = i64(client.presents),
+			events_sent   = i64(client.events_sent),
+			events_unread = i64(ring.count(&client.ring.completions)),
+			frames        = i64(client.frames),
 			pictures_drawn_again = i64(client.pictures_drawn_again),
 			presents_refused     = i64(client.presents_refused),
-			due                  = client.picture_due ? 1 : 0,
+			due = client.picture_due ?1: 0,
 		}
 		copy(result[row].title[:len(result[row].title) - 1], system.name_of(client.title[:]))
 	}
+
 	return .Succeeded, i64(order_count)
 }
 
@@ -219,8 +221,8 @@ screen_state :: proc "c" (result: ^[]Screen, error: ^errors.Error_Record) -> (ou
 	}
 	if len(result^) > 0 {
 		result[0] = {
-			frames                   = i64(total_frames),
-			presents                 = i64(total_presents),
+			frames   = i64(total_frames),
+			presents = i64(total_presents),
 			frames_on_the_shown_page = i64(frames_on_shown_page),
 		}
 	}
@@ -258,9 +260,10 @@ display_set_export :: proc "c" (
 	case .Nothing_Given:
 		return call_outcome.fail(error, .Argument_Refused, .Absent, .None, 0)
 	case .Bad_Value:
-		words := [5]i64{i64(bar_edge), i64(do_not_disturb), notification_show_milliseconds, magnifier_eighths, consent_arm_milliseconds}
+		words := [5]i64 {i64(bar_edge), i64(do_not_disturb), notification_show_milliseconds, magnifier_eighths, consent_arm_milliseconds}
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, i64(argument), words[argument - 1])
 	}
+
 	for change in changes[:count] {
 		switch change.name {
 		case "bar_edge":
@@ -269,19 +272,20 @@ display_set_export :: proc "c" (
 				choices.layers[.Bar_Edge] = .Chosen
 			}
 		case "do_not_disturb":
-			choices.do_not_disturb = change.value == u64(display_choices.Do_Not_Disturb.On) ? .On : .Off
+			choices.do_not_disturb = change.value == u64(display_choices.Do_Not_Disturb.On) ? .On: .Off
 			choices.layers[.Do_Not_Disturb] = .Chosen
 		case "notification_show_milliseconds":
-			choices.notification_show_milliseconds = change.value
+			choices.notification_show_milliseconds  = change.value
 			choices.layers[.Notification_Show_Time] = .Chosen
 		case "magnifier_eighths":
-			choices.magnifier_eighths = change.value
+			choices.magnifier_eighths         = change.value
 			choices.layers[.Magnifier_Factor] = .Chosen
 		case "consent_arm_milliseconds":
-			choices.consent_arm_milliseconds = change.value
+			choices.consent_arm_milliseconds  = change.value
 			choices.layers[.Consent_Arm_Time] = .Chosen
 		}
 	}
+
 	return .Succeeded, 1
 }
 
@@ -346,6 +350,7 @@ settings_state_export :: proc "c" (result: ^[]Setting_State, error: ^errors.Erro
 	if !acts_for_principal() {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
+
 	for setting in display_choices.Setting {
 		row := int(setting)
 		if row < len(result^) {
@@ -356,6 +361,7 @@ settings_state_export :: proc "c" (result: ^[]Setting_State, error: ^errors.Erro
 			}
 		}
 	}
+
 	return .Succeeded, i64(len(display_choices.Setting))
 }
 
@@ -364,7 +370,7 @@ send_event :: proc "contextless" (client: ^Client, kind: display.Event_Kind, val
 	if client.ring.head == nil {
 		return
 	}
-	if system.send(&client.ring.completions, ring.Record{kind = u32(kind), values = values}) {
+	if system.send(&client.ring.completions, ring.Record { kind = u32(kind), values = values }) {
 		client.events_sent += 1
 	}
 }
@@ -377,9 +383,9 @@ surface_memory_end :: proc "contextless" (client: ^Client) {
 	if client.pictures_memory != 0 {
 		system.close(client.pictures_memory)
 	}
-	client.pictures = nil
+	client.pictures        = nil
 	client.pictures_memory = 0
-	client.surface = {}
+	client.surface         = {}
 }
 
 @(private = "file")
@@ -414,9 +420,11 @@ screen_clear :: proc "contextless" () {
 	if red_first {
 		color = color >> 16 & 0xFF | color & 0xFF00 | (color & 0xFF) << 16
 	}
-	for row in 0 ..< screen.height {
+
+	for row in 0..<screen.height {
 		base := row * screen.stride
-		for col in 0 ..< screen.width {
+
+		for col in 0..<screen.width {
 			screen.pixels[base + col] = color
 		}
 	}
@@ -427,12 +435,14 @@ blit_client :: proc "contextless" (client: ^Client) {
 	if screen_of_memory || screen.pixels == nil || client.surface.pixels == nil {
 		return
 	}
-	copy_width := min(client.surface.width, screen.width)
+	copy_width  := min(client.surface.width, screen.width)
 	copy_height := min(client.surface.height, screen.height)
-	for row in 0 ..< copy_height {
+
+	for row in 0..<copy_height {
 		src_base := row * client.surface.stride
 		dst_base := row * screen.stride
-		for col in 0 ..< copy_width {
+
+		for col in 0..<copy_width {
 			color := client.surface.pixels[src_base + col]
 			if red_first {
 				color = color >> 16 & 0xFF | color & 0xFF00 | (color & 0xFF) << 16
@@ -440,12 +450,14 @@ blit_client :: proc "contextless" (client: ^Client) {
 			screen.pixels[dst_base + col] = color
 		}
 	}
+
 	frames_on_shown_page += 1
 }
 
 @(private = "file")
 client_add :: proc "contextless" (record: ring.Record) {
 	memory := system.Handle(record.values[0])
+
 	for &client in clients {
 		if client.ring_memory != 0 {
 			continue
@@ -457,6 +469,7 @@ client_add :: proc "contextless" (record: ring.Record) {
 		client = {ring_memory = memory, ring = opened}
 		return
 	}
+
 	system.close(memory)
 }
 
@@ -467,15 +480,17 @@ client_remove :: proc "contextless" (memory: system.Handle) {
 			continue
 		}
 		if client.created {
-			system.log_fact(.Info, Window_Removed{window = window_field(client.title[:])})
+			system.log_fact(.Info, Window_Removed {window = window_field(client.title[:])})
 		}
-		for pos in 0 ..< order_count {
+
+		for pos in 0..<order_count {
 			if order[pos] == index {
 				copy(order[pos:order_count - 1], order[pos + 1:order_count])
 				order_count -= 1
 				break
 			}
 		}
+
 		surface_memory_end(&client)
 		system.ring_close(&client.ring)
 		system.close(client.ring_memory)
@@ -512,14 +527,14 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	defer system.close(budget)
 
 	surface_scale, scale_problem := scale_factor.scale_of_word(record.values[0] >> display.SURFACE_CREATE_SCALE_SHIFT)
-	logical_w, logical_h := record.values[1], record.values[2]
+	logical_w, logical_h         := record.values[1], record.values[2]
 	if scale_problem != .None || logical_w == 0 || logical_h == 0 || logical_w > display.SURFACE_LIMIT || logical_h > display.SURFACE_LIMIT {
 		refuse(client)
 		return
 	}
 	screen_w, screen_h := display.surface_size_of(int(logical_w), int(logical_h), surface_scale)
-	needed_budget := display.surface_budget_pages(u64(screen_w), u64(screen_h))
-	if kind != .Budget || rights & {.Spend, .Read} != {.Spend, .Read} || needed_budget == 0 {
+	needed_budget      := display.surface_budget_pages(u64(screen_w), u64(screen_h))
+	if kind != .Budget || rights & { .Spend, .Read } != { .Spend, .Read } || needed_budget == 0 {
 		refuse(client)
 		return
 	}
@@ -534,22 +549,22 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 		return
 	}
 	send_event(client, .Surface_Answer, {0 = u64(display.Surface_Answer_Kind.Create_Taken), 1 = 1, 2 = u64(given)})
-	client.created = true
-	client.released = false
-	client.pictures = pictures
+	client.created         = true
+	client.released        = false
+	client.pictures        = pictures
 	client.pictures_memory = memory
-	client.surface = {pixels = pictures, width = screen_w, height = screen_h, stride = screen_w}
-	client.surface_serial = 1
-	client.surface_scale = surface_scale
-	client.width = int(logical_w)
-	client.height = int(logical_h)
-	client.title = system.name_unpack({record.values[3], record.values[4], record.values[5], record.values[6]})
+	client.surface         = {pixels = pictures, width = screen_w, height = screen_h, stride = screen_w}
+	client.surface_serial  = 1
+	client.surface_scale   = surface_scale
+	client.width       = int(logical_w)
+	client.height      = int(logical_h)
+	client.title       = system.name_unpack({record.values[3], record.values[4], record.values[5], record.values[6]})
 	order[order_count] = index
-	order_count += 1
+	order_count       += 1
 	send_event(client, .Presentation, {0 = 1, 1 = u64(PANEL_SCALE), 2 = 0, 3 = presentation_words[0], 4 = presentation_words[1], 5 = presentation_words[2], 6 = presentation_words[3]})
 	// Full screen with zero bar height so clients see 1920x1080 on the reference screen.
 	send_event(client, .Work_Area, {0 = u64(max(screen.width, 1)), 1 = u64(max(screen.height, 1))})
-	system.log_fact(.Info, Surface_Made{width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})
+	system.log_fact(.Info, Surface_Made {width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})
 }
 
 @(private = "file")
@@ -578,8 +593,8 @@ surface_rescale :: proc "contextless" (client: ^Client, record: ring.Record) {
 	defer system.close(budget)
 	offered_scale, scale_problem := scale_factor.scale_of_word(record.values[3])
 	screen_w, screen_h := record.values[1], record.values[2]
-	needed_budget := display.surface_budget_pages(screen_w, screen_h)
-	if !client.created || !client.released || serial != client.surface_serial + 1 || scale_problem != .None || offered_scale != PANEL_SCALE || needed_budget == 0 || kind != .Budget || rights & {.Spend, .Read} != {.Spend, .Read} {
+	needed_budget      := display.surface_budget_pages(screen_w, screen_h)
+	if !client.created || !client.released || serial != client.surface_serial + 1 || scale_problem != .None || offered_scale != PANEL_SCALE || needed_budget == 0 || kind != .Budget || rights & { .Spend, .Read } != { .Spend, .Read } {
 		refuse(client, serial)
 		return
 	}
@@ -593,12 +608,12 @@ surface_rescale :: proc "contextless" (client: ^Client, record: ring.Record) {
 		refuse(client, serial)
 		return
 	}
-	client.pictures = pictures
+	client.pictures        = pictures
 	client.pictures_memory = memory
-	client.surface = {pixels = pictures, width = int(screen_w), height = int(screen_h), stride = int(screen_w)}
-	client.surface_serial = serial
-	client.surface_scale = offered_scale
-	client.released = false
+	client.surface         = {pixels = pictures, width = int(screen_w), height = int(screen_h), stride = int(screen_w)}
+	client.surface_serial  = serial
+	client.surface_scale   = offered_scale
+	client.released        = false
 	send_event(client, .Surface_Answer, {0 = u64(display.Surface_Answer_Kind.Rescale_Taken), 1 = serial, 2 = u64(given)})
 }
 
@@ -618,20 +633,20 @@ cycle_focus :: proc "contextless" () {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	width := int(ctx.values[VALUE_WIDTH])
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	width  := int(ctx.values[VALUE_WIDTH])
 	height := int(ctx.values[VALUE_HEIGHT])
 	fb_addr, fb_status := system.memory_map(ctx.handles[GRANT_FRAMEBUFFER])
 	input_status, control_status: call_outcome.Call_Outcome
-	input, input_status = system.ring_open(ctx.handles[GRANT_INPUT])
+	input, input_status     = system.ring_open(ctx.handles[GRANT_INPUT])
 	control, control_status = system.ring_open(ctx.handles[GRANT_CONTROL])
 	form := screen_presence.screen_form(fb_status, ctx.values[VALUE_WIDTH], ctx.values[VALUE_HEIGHT])
 	if form == .None {
-		system.log_fact(.Error, No_Framebuffer{})
+		system.log_fact(.Error, No_Framebuffer {})
 		system.stop(.Failed)
 	}
 	if input_status != .Succeeded || control_status != .Succeeded {
-		system.log_fact(.Error, No_Input_Or_Control_Ring{})
+		system.log_fact(.Error, No_Input_Or_Control_Ring {})
 		system.stop(.Failed)
 	}
 	screen_of_memory = form == .Memory
@@ -643,35 +658,38 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	red_first = ctx.values[VALUE_FORMAT] == FORMAT_RED_FIRST
 	pointer_x, pointer_y = width / 2, height / 2
 
-	default_choice := settings.choice_default()
+	default_choice      := settings.choice_default()
 	default_choice.scale = PANEL_SCALE
-	presentation_words = settings.presentation_words_of(default_choice)
+	presentation_words   = settings.presentation_words_of(default_choice)
 
 	copied := ctx^
 	copied.values[system.GRANT_VALUE_FILE_ADDRESS] = ctx.values[VALUE_FILE_ADDRESS]
-	copied.values[system.GRANT_VALUE_FILE_SIZE] = ctx.values[VALUE_FILE_SIZE]
+	copied.values[system.GRANT_VALUE_FILE_SIZE]    = ctx.values[VALUE_FILE_SIZE]
 	service, _ = system.service_open(&copied)
 
 	screen_clear()
 	system.ready()
-	system.log_fact(.Info, Panel_Ready{width = u64(width), height = u64(height)})
+	system.log_fact(.Info, Panel_Ready {width = u64(width), height = u64(height)})
 
 	wait_set = system.wait_set_of(wait_words[:], wait_parts[:])
+
 	for {
 		wait := system.wait_of_set(&wait_set)
 		system.wait_records(&wait, &control.commands)
 		system.wait_records(&wait, &input.commands)
 		system.service_wait(&wait, &service)
+
 		for &client in clients {
 			if client.ring.head != nil {
 				system.wait_records(&wait, &client.ring.commands)
 			}
 		}
+
 		_ = system.wait_end(&wait, system.WAIT_FOREVER)
 
 		for record in system.receive(&control.commands) {
 			kind := display.control_of_ring_word(record.kind) or {
-				system.log_fact(.Info, Control_Word_Refused{word = u64(record.kind)})
+				system.log_fact(.Info, Control_Word_Refused {word = u64(record.kind)})
 				continue
 			}
 			switch kind {
@@ -685,16 +703,16 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 		for record in system.receive(&input.commands) {
 			kind := display.input_of_ring_word(record.kind) or {
-				system.log_fact(.Info, Input_Word_Refused{word = u64(record.kind)})
+				system.log_fact(.Info, Input_Word_Refused {word = u64(record.kind)})
 				continue
 			}
 			switch kind {
 			case .None:
 			case .Key:
 				key_records += 1
-				code := u32(record.values[0])
-				pressed := record.values[2] != 0
-				modifiers := u32(record.values[3])
+				code        := u32(record.values[0])
+				pressed     := record.values[2] != 0
+				modifiers   := u32(record.values[3])
 				if pressed && code == display.KEY_TAB && (modifiers & display.MODIFIER_ALT) != 0 {
 					cycle_focus()
 					continue
@@ -705,9 +723,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 			case .Pointer:
 				pointer_moves += 1
-				pointer_x = clamp(pointer_x + int(i64(record.values[0])), 0, max(screen.width - 1, 0))
-				pointer_y = clamp(pointer_y + int(i64(record.values[1])), 0, max(screen.height - 1, 0))
-				buttons = u32(record.values[2])
+				pointer_x      = clamp(pointer_x + int(i64(record.values[0])), 0, max(screen.width - 1, 0))
+				pointer_y      = clamp(pointer_y + int(i64(record.values[1])), 0, max(screen.height - 1, 0))
+				buttons        = u32(record.values[2])
 				if order_count > 0 {
 					front := &clients[order[order_count - 1]]
 					send_event(front, .Pointer, {0 = u64(i64(pointer_x)), 1 = u64(i64(pointer_y)), 2 = u64(buttons), 3 = record.values[3]})
@@ -731,12 +749,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				continue
 			}
 			taken := false
-			for _ in 0 ..< system.records_of_turn(&client.ring.commands) {
+
+			for _ in 0..<system.records_of_turn(&client.ring.commands) {
 				record := system.receive(&client.ring.commands) or_break
-				taken = true
+				taken   = true
 				command := display.command_of_ring_word(record.kind) or {
 					if client.commands_refused == 0 {
-						system.log_fact(.Info, Window_Word_Refused{word = u64(record.kind)})
+						system.log_fact(.Info, Window_Word_Refused {word = u64(record.kind)})
 					}
 					client.commands_refused += 1
 					continue
@@ -748,7 +767,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				case .Present:
 					client.picture_due = false
 					picture := record.values[0]
-					serial := record.values[display.PRESENT_SURFACE_SERIAL]
+					serial  := record.values[display.PRESENT_SURFACE_SERIAL]
 					if !client.created || client.released || client.pictures == nil || picture >= display.PICTURE_COUNT || serial != client.surface_serial {
 						client.presents_refused += 1
 						continue
@@ -759,12 +778,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					client.shown = int(picture)
 					client.surface.pixels = client.pictures[client.shown * client.surface.width * client.surface.height:]
 					if client.presents == 0 {
-						system.log_fact(.Info, Window_Shown{window = window_field(client.title[:])})
+						system.log_fact(.Info, Window_Shown {window = window_field(client.title[:])})
 					}
 					client.presents += 1
-					total_presents += 1
-					client.frames += 1
-					total_frames += 1
+					total_presents  += 1
+					client.frames   += 1
+					total_frames    += 1
 					if order_count > 0 && order[order_count - 1] == index {
 						blit_client(&client)
 					}
@@ -783,6 +802,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				case .Pointer_Shape, .Act_Names, .Resizable, .Resize_Declined, .Copy, .Copy_Declined, .Paste_Taken, .Capture_Size_Ask, .Capture_Open, .Capture_Taken, .Capture_Close, .Capture_Viewers, .Remote_Key, .Remote_Pointer, .Surface_Declined, .Screen_Size_Set, .Pointer_Lock, .Close_Ready, .Close_Not_Kept, .Clipboard_Mode, .Clipboard_Request, .Layer_Configure, .Layer_Set_Input_Region, .Layer_Set_Mapped, .Window_Hints:
 				}
 			}
+
 			if taken && client.ring.head != nil {
 				system.wake_writer(&client.ring.commands)
 			}

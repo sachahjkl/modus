@@ -9,7 +9,7 @@ pr :: #import "modus:contract/plans_recipes"
 // A bounded store makes exhaustion deterministic in host tests.
 Test_Registry :: struct {
 	registry: Recipe_Registry,
-	slots: [16]Registered_Recipe,
+	slots:    [16]Registered_Recipe,
 }
 
 test_registry_make :: proc() -> ^Recipe_Registry {
@@ -20,7 +20,7 @@ test_registry_make :: proc() -> ^Recipe_Registry {
 
 @(private = "file")
 registry_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [3]u8{'r', 'g', tag}
+	data := [3]u8 {'r', 'g', tag}
 	return blake3.hash(data[:])
 }
 
@@ -29,8 +29,8 @@ registry_hash :: proc(tag: u8) -> blake3.Hash {
 inputs_tree_spec :: proc(spec: ^pr.Recipe_Spec, builder: blake3.Hash) {
 	spec^ = {}
 	spec.builder_hash = builder
-	spec.output_kind = .Tree
-	spec.input_count = 2
+	spec.output_kind  = .Tree
+	spec.input_count  = 2
 	spec.inputs[0], _ = pr.recipe_input_make("src", .Tree, registry_hash(1))
 	spec.inputs[1], _ = pr.recipe_input_make("lib", .Blob, registry_hash(2))
 }
@@ -88,7 +88,7 @@ a_build_refuses_unknown_recipes_misses_and_foreign_builders :: proc(t: ^testing.
 	defer _rt.heap_free(sandboxed_spec)
 	inputs_tree_spec(sandboxed_spec, registry_hash(8))
 	recipe, _ := register_recipe(registry, sandboxed_spec)
-	miss := build_registered(state, registry, recipe, .Cache_Only)
+	miss      := build_registered(state, registry, recipe, .Cache_Only)
 	testing.expect_value(t, miss.refusal, pr.Recipe_Refusal.Cache_Miss)
 	sandboxed := build_registered(state, registry, recipe, .Prefer_Cache)
 	testing.expect_value(t, sandboxed.refusal, pr.Recipe_Refusal.Builder_Needs_Sandbox)
@@ -109,11 +109,13 @@ a_full_registry_refuses_and_keeps_its_recipes :: proc(t: ^testing.T) {
 	defer _rt.heap_free(registry)
 	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(spec)
-	for index in 0 ..< len(registry.recipes) {
+
+	for index in 0..<len(registry.recipes) {
 		inputs_tree_spec(spec, registry_hash(u8(index + 10)))
 		_, refusal := register_recipe(registry, spec)
 		testing.expect_value(t, refusal, pr.Recipe_Refusal.None)
 	}
+
 	inputs_tree_spec(spec, registry_hash(200))
 	_, refusal := register_recipe(registry, spec)
 	testing.expect_value(t, refusal, pr.Recipe_Refusal.Recipe_Limit_Reached)
@@ -130,9 +132,11 @@ the_history_keeps_the_newest_builds :: proc(t: ^testing.T) {
 	defer _rt.heap_free(registry)
 	store := recipes_test_state_init(state)
 	defer _rt.heap_free(store)
-	for _ in 0 ..< MAX_BUILD_HISTORY + 3 {
+
+	for _ in 0..<MAX_BUILD_HISTORY + 3 {
 		build_registered(state, registry, registry_hash(1), .Prefer_Cache)
 	}
+
 	rows: [MAX_BUILD_HISTORY]pr.Recipe_Build_Row
 	testing.expect_value(t, history_rows(registry, rows[:]), MAX_BUILD_HISTORY)
 	testing.expect_value(t, history_rows(registry, rows[:1]), MAX_BUILD_HISTORY)

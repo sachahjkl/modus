@@ -10,24 +10,28 @@ _rt :: #import "base:runtime"
 
 @(private = "file")
 read_text :: proc(text: string) -> (Request, bool) {
-	return request_read(transmute([]u8)text)
+	return request_read(transmute([]u8) text)
 }
 
 @(private = "file")
 repeat_text :: proc(arena: ^memory.Arena, piece: string, count: int) -> string {
 	builder := strings.builder_make(0, memory.arena_allocator(arena))
-	for _ in 0 ..< count {
+
+	for _ in 0..<count {
 		_, _ = strings.builder_write_string(&builder, piece)
 	}
+
 	return strings.to_string(&builder)
 }
 
 @(private = "file")
 concat_text :: proc(arena: ^memory.Arena, parts: []string) -> string {
 	builder := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for part in parts {
 		_, _ = strings.builder_write_string(&builder, part)
 	}
+
 	return strings.to_string(&builder)
 }
 
@@ -60,7 +64,7 @@ request_problems :: proc(t: ^testing.T) {
 		problem: Request_Problem,
 		status:  int,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"GET / HTTP/1.1\r\n\r\n", .Missing_Host, 400},
 		{"GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n", .Repeated_Host, 400},
 		{"GET /  HTTP/1.1\r\nHost: a\r\n\r\n", .Bad_Request_Line, 400},
@@ -83,11 +87,13 @@ request_problems :: proc(t: ^testing.T) {
 		{"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 9999999999999999999999\r\n\r\n", .Content_Length_Too_Large, 413},
 		{"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n", .Transfer_Coding, 501},
 	]
+
 	for item in cases {
 		request, complete := read_text(item.text)
 		testing.expect(t, complete && request.problem == item.problem, "request problem matches case")
 		testing.expect(t, request_problem_status(request.problem) == item.status, "request problem status matches case")
 	}
+
 	// Two equal Content-Length fields are one value.
 	request, _ := read_text("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n")
 	testing.expect_value(t, request.problem, Request_Problem.None)
@@ -101,25 +107,25 @@ request_bounds :: proc(t: ^testing.T) {
 	scratch := memory.arena_make(scratch_bytes)
 
 	// A target of 1024 bytes passes; 1025 is 414.
-	target := repeat_text(&scratch, "a", REQUEST_TARGET_LIMIT - 1)
-	parts_ok := [3]string{"GET /", target, " HTTP/1.1\r\nHost: a\r\n\r\n"}
+	target     := repeat_text(&scratch, "a", REQUEST_TARGET_LIMIT - 1)
+	parts_ok   := [3]string {"GET /", target, " HTTP/1.1\r\nHost: a\r\n\r\n"}
 	request, _ := read_text(concat_text(&scratch, parts_ok[:]))
 	testing.expect_value(t, request.problem, Request_Problem.None)
 	testing.expect_value(t, request.target_length, REQUEST_TARGET_LIMIT)
-	parts_long := [3]string{"GET /a", target, " HTTP/1.1\r\nHost: a\r\n\r\n"}
-	request, _ = read_text(concat_text(&scratch, parts_long[:]))
+	parts_long := [3]string {"GET /a", target, " HTTP/1.1\r\nHost: a\r\n\r\n"}
+	request, _  = read_text(concat_text(&scratch, parts_long[:]))
 	testing.expect_value(t, request.problem, Request_Problem.Target_Too_Long)
 	// 64 fields pass; 65 is 431.
-	fields := repeat_text(&scratch, "X-A: b\r\n", REQUEST_FIELD_LIMIT - 1)
-	fields_ok := [3]string{"GET / HTTP/1.1\r\nHost: a\r\n", fields, "\r\n"}
+	fields    := repeat_text(&scratch, "X-A: b\r\n", REQUEST_FIELD_LIMIT - 1)
+	fields_ok := [3]string {"GET / HTTP/1.1\r\nHost: a\r\n", fields, "\r\n"}
 	request, _ = read_text(concat_text(&scratch, fields_ok[:]))
 	testing.expect_value(t, request.problem, Request_Problem.None)
-	fields_too_many := [3]string{"GET / HTTP/1.1\r\nHost: a\r\n", fields, "X-B: c\r\n\r\n"}
-	request, _ = read_text(concat_text(&scratch, fields_too_many[:]))
+	fields_too_many := [3]string {"GET / HTTP/1.1\r\nHost: a\r\n", fields, "X-B: c\r\n\r\n"}
+	request, _       = read_text(concat_text(&scratch, fields_too_many[:]))
 	testing.expect_value(t, request.problem, Request_Problem.Too_Many_Fields)
 	// A head of 8192 bytes with no end: 431, not a wait for more.
-	long_parts := [2]string{"GET / HTTP/1.1\r\nX-Long: ", repeat_text(&scratch, "z", REQUEST_HEAD_LIMIT)}
-	long := concat_text(&scratch, long_parts[:])
+	long_parts := [2]string {"GET / HTTP/1.1\r\nX-Long: ", repeat_text(&scratch, "z", REQUEST_HEAD_LIMIT)}
+	long       := concat_text(&scratch, long_parts[:])
 	request_long, complete := read_text(long)
 	testing.expect(t, complete)
 	testing.expect_value(t, request_long.problem, Request_Problem.Head_Too_Large)
@@ -140,12 +146,15 @@ request_with_random_damage :: proc(t: ^testing.T) {
 	base := "POST /sink HTTP/1.1\r\nHost: 10.0.2.15\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\nbody"
 	bytes: [256]u8
 	gen := random.random_from_seed(1)
-	for _ in 0 ..< 50_000 {
-		count := copy(bytes[:], base)
+
+	for _ in 0..<50_000 {
+		count     := copy(bytes[:], base)
 		mutations := 1 + int(random.next_bounded_u64(&gen, 6))
-		for _ in 0 ..< mutations {
+
+		for _ in 0..<mutations {
 			bytes[int(random.next_bounded_u64(&gen, u64(count)))] = u8(random.next_bounded_u64(&gen, 256))
 		}
+
 		length := int(random.next_bounded_u64(&gen, u64(count + 1)))
 		request, complete := request_read(bytes[:length])
 		if complete && request.problem != .Head_Too_Large {
@@ -173,17 +182,19 @@ request_forms_that_a_server_must_accept :: proc(t: ^testing.T) {
 		text:   string,
 		target: string,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"GET http://10.0.2.15/index.html?a=b HTTP/1.1\r\nHost: 10.0.2.15\r\n\r\n", "/index.html?a=b"},
 		{"GET HTTP://10.0.2.15 HTTP/1.1\r\nHost: 10.0.2.15\r\n\r\n", "/"},
 		{"GET https://a:8080/b HTTP/1.1\r\nHost: a\r\n\r\n", "/b"},
 		{"GET http://a?x HTTP/1.1\r\nHost: a\r\n\r\n", "/?x"},
 	]
+
 	for item in cases {
 		request, complete := read_text(item.text)
 		testing.expect(t, complete && request.problem == .None, "accepted request form has no problem")
 		testing.expect(t, request_target(&request) == item.target, "accepted request form normalizes target")
 	}
+
 	request, _ := read_text("GET / HTTP/1.2\r\nHost: a\r\n\r\n")
 	testing.expect_value(t, request.problem, Request_Problem.None)
 	testing.expect_value(t, request.minor_version, u8(1))
@@ -201,12 +212,14 @@ request_forms_that_a_server_must_accept :: proc(t: ^testing.T) {
 // stopped: a head that comes one byte at a time costs each byte once.
 @(test)
 head_end_from_where_the_scan_stopped :: proc(t: ^testing.T) {
-	text := transmute([]u8)string("GET / HTTP/1.1\r\nHost: a\r\n\r\nbody")
-	for length in 0 ..= len(text) {
-		for start in 0 ..= length {
+	text := transmute([]u8) string("GET / HTTP/1.1\r\nHost: a\r\n\r\nbody")
+
+	for length in 0..=len(text) {
+		for start in 0..=length {
 			testing.expect(t, head_end_from(text[:length], start) == head_end(text[:length]) || head_end(text[:length]) - 4 < max(start - 3, 0), "head_end_from matches head_end")
 		}
 	}
+
 	testing.expect_value(t, head_end_from(text, len("GET / HTTP/1.1\r\nHost: a\r\n\r")), head_end(text))
 }
 
@@ -223,15 +236,19 @@ page_index_entries :: proc(t: ^testing.T) {
 	put(index[:], 1, "<script>")
 	put(index[:], 2, "pages.index")
 	put(index[:], 3, "hello.html")
+
 	for &byte in index[4 * PAGE_INDEX_ENTRY_SIZE:][:PAGE_INDEX_ENTRY_SIZE] {
 		byte = 'a'
 	}
+
 	name, ok := page_index_entry(index[:], 0)
 	testing.expect(t, ok && name == "hello.html")
-	for place in 1 ..= 4 {
+
+	for place in 1..=4 {
 		_, ok = page_index_entry(index[:], place)
 		testing.expect(t, !ok, "invalid page index entry refused")
 	}
+
 	name, ok = page_index_entry(index[:], 5)
 	testing.expect(t, ok && name == "")
 	_, ok = page_index_entry(index[:], 6)

@@ -30,7 +30,8 @@ SITE_GUIDE_CONSOLE_BYTE_LIMIT :: 4096
 @(private = "file")
 site_guide_console_strip_comment :: proc(line: string) -> string {
 	in_string := false
-	escaped := false
+	escaped   := false
+
 	for i := 0; i < len(line); i += 1 {
 		c := line[i]
 		if in_string {
@@ -51,6 +52,7 @@ site_guide_console_strip_comment :: proc(line: string) -> string {
 			return rt.str_trim_space(line[:i])
 		}
 	}
+
 	return rt.str_trim_space(line)
 }
 
@@ -67,12 +69,13 @@ site_guide_console_line_is_single_command :: proc(line: string) -> bool {
 	// Multi-line declarative blocks and bare `let` headers are file forms, not
 	// single console lines.
 	if trimmed == "let" || trimmed == "{" || trimmed == "}" ||
-	   rt.str_has_prefix(trimmed, "plan {") || rt.str_has_prefix(trimmed, "lexicon {") || rt.str_has_prefix(trimmed, "recipe {") {
+	rt.str_has_prefix(trimmed, "plan {") || rt.str_has_prefix(trimmed, "lexicon {") || rt.str_has_prefix(trimmed, "recipe {") {
 		return false
 	}
 	in_string := false
-	escaped := false
+	escaped   := false
 	parens, brackets, braces := 0, 0, 0
+
 	for i := 0; i < len(trimmed); i += 1 {
 		c := trimmed[i]
 		if in_string {
@@ -127,6 +130,7 @@ site_guide_console_line_is_single_command :: proc(line: string) -> bool {
 			}
 		}
 	}
+
 	return !in_string && parens == 0 && brackets == 0 && braces == 0
 }
 
@@ -138,8 +142,8 @@ site_guide_console_lines :: proc(source: string) -> []string {
 	if rt.str_trim_space(source) == "" {
 		return nil
 	}
-	raw_lines := foundation.lines_of_text(source)
-	out := rt.arr_make(string)
+	raw_lines   := foundation.lines_of_text(source)
+	out         := rt.arr_make(string)
 	total_bytes := 0
 
 	if site_code_lex_is_transcript(source) {
@@ -157,6 +161,7 @@ site_guide_console_lines :: proc(source: string) -> []string {
 			rt.arr_push(&out, cmd)
 			total_bytes += len(cmd) + 1
 		}
+
 		return rt.arr_slice(&out)
 	}
 
@@ -177,6 +182,7 @@ site_guide_console_lines :: proc(source: string) -> []string {
 		rt.arr_push(&out, cmd)
 		total_bytes += len(cmd) + 1
 	}
+
 	return rt.arr_slice(&out)
 }
 
@@ -185,7 +191,7 @@ site_guide_console_lines :: proc(source: string) -> []string {
 // `&#9;`) so the attribute stays single-line and decodes losslessly in DOM
 // dataset reads.
 site_guide_console_escape_attr :: proc(b: ^strings.Builder, text: string) {
-	for i in 0 ..< len(text) {
+	for i in 0..<len(text) {
 		switch text[i] {
 		case '&':
 			rt.sb_write(b, "&amp;")
@@ -219,8 +225,8 @@ site_guide_console_widget_write :: proc(renderer: ^Site_Renderer, b: ^strings.Bu
 		return
 	}
 	renderer.has_guide_console = true
-	joined := rt.str_join(lines, "\n")
-	root := site_relative(renderer.page, "")
+	joined       := rt.str_join(lines, "\n")
+	root         := site_relative(renderer.page, "")
 	console_href := site_page_link(renderer.site, renderer.page, build.BROWSER_MACHINE_CONSOLE_PAGE_FILE)
 
 	rt.sb_write(b, "<div class=\"guide-console\" data-console-lines=\"")

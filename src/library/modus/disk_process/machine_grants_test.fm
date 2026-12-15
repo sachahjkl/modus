@@ -9,6 +9,7 @@ machine_id_of :: proc(seed: u8) -> (id: [MACHINE_GRANT_IDENTIFIER_SIZE]u8) {
 	for &b, index in id {
 		b = seed ~ u8(index + 1)
 	}
+
 	if id == {} {
 		id[0] = 1
 	}
@@ -20,6 +21,7 @@ machine_key_of :: proc(seed: u8) -> (key: [KEY_SIZE]u8) {
 	for &b, index in key {
 		b = seed + u8(index)
 	}
+
 	return key
 }
 
@@ -30,14 +32,17 @@ machine_scope_border_refuses_bad_words :: proc(t: ^testing.T) {
 		_, ok := machine_scopes_from_word(bad)
 		testing.expect(t, !ok, "machine_scopes_from_word accepted a bad word")
 	}
-	for expected in (Machine_Scopes.[{.Principals}, {.System}, {.Principals, .System}]) {
+
+	for expected in (Machine_Scopes.[{ .Principals }, { .System }, { .Principals, .System }]) {
 		got, ok := machine_scopes_from_word(machine_scopes_to_word(expected))
 		testing.expect(t, ok && got == expected)
 	}
+
 	for bad in (u64.[2, 255, max(u64)]) {
 		_, ok := machine_scope_of_word(bad)
 		testing.expect(t, !ok, "machine_scope_of_word accepted a bad word")
 	}
+
 	for expected in Machine_Scope {
 		got, ok := machine_scope_of_word(u64(expected))
 		testing.expect(t, ok && got == expected)
@@ -51,7 +56,7 @@ machine_scope_border_refuses_bad_words :: proc(t: ^testing.T) {
 machine_grants_enforce_invariants_and_last_system_holder :: proc(t: ^testing.T) {
 	table: Grant_Table
 	alice := machine_id_of(1)
-	bob := machine_id_of(2)
+	bob   := machine_id_of(2)
 	carol := machine_id_of(3)
 
 	// Zero identifier and empty scopes are refused without changing the table.
@@ -111,9 +116,10 @@ machine_grants_enforce_invariants_and_last_system_holder :: proc(t: ^testing.T) 
 
 	// Capacity edge: fill all MACHINE_GRANT_CAPACITY rows; one past capacity
 	// refuses with Full without changing state.
-	for i in 0 ..< MACHINE_GRANT_CAPACITY {
+	for i in 0..<MACHINE_GRANT_CAPACITY {
 		testing.expect_value(t, table_machine_grant_set(&table, machine_id_of(u8(10 + i)), {.Principals}), Table_Problem.None)
 	}
+
 	full_before := table
 	testing.expect_value(t, table_machine_grant_set(&table, carol, {.System}), Table_Problem.Full)
 	testing.expect(t, table == full_before)
@@ -125,9 +131,9 @@ machine_grants_enforce_invariants_and_last_system_holder :: proc(t: ^testing.T) 
 @(test)
 machine_grants_persist_under_machine_tag_and_refuse_named_tables :: proc(t: ^testing.T) {
 	table: Grant_Table
-	key := machine_key_of(19)
+	key   := machine_key_of(19)
 	alice := machine_id_of(1)
-	bob := machine_id_of(2)
+	bob   := machine_id_of(2)
 
 	testing.expect_value(t, table_machine_grant_bootstrap_first_principal(&table, alice), Table_Problem.None)
 	testing.expect_value(t, table_machine_grant_set(&table, bob, {.Principals}), Table_Problem.None)
@@ -151,9 +157,11 @@ machine_grants_persist_under_machine_tag_and_refuse_named_tables :: proc(t: ^tes
 	// non-zero reserved pad byte, and trailing non-zero byte past count.
 	{
 		zero := bytes
+
 		for &b in zero[TABLE_OFFSET_MACHINE_GRANTS:][:MACHINE_GRANT_IDENTIFIER_SIZE] {
 			b = 0
 		}
+
 		table_tag_put(&key, &zero)
 		_, p := table_decode(zero[:], &key)
 		testing.expect_value(t, p, Table_File_Problem.Bad_Machine_Grants)

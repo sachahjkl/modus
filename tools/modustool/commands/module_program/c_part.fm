@@ -5,9 +5,9 @@
 #import "std:strings"
 writer :: #import "std:binary/modus"
 
-SEG_FLAG_READ                 :: u32(1 << 0)
-SEG_FLAG_WRITE                :: u32(1 << 1)
-SEG_FLAG_EXECUTE              :: u32(1 << 2)
+SEG_FLAG_READ :: u32(1 << 0)
+SEG_FLAG_WRITE :: u32(1 << 1)
+SEG_FLAG_EXECUTE :: u32(1 << 2)
 SEG_FLAG_READ_ONLY_AFTER_LOAD :: u32(1 << 3)
 
 // One segment of the C part. start is a multiple of the page size and offset
@@ -40,17 +40,21 @@ C_Part :: struct {
 
 keep_c_part :: proc(arena: ^memory.Arena, image: []u8, rebases: []u64, segments: []writer.Segment_Part, entries: []string, offsets: []u64) -> (C_Part, string) {
 	part: C_Part
-	part.image = memory.arena_clone_bytes(arena, image) or { return {}, "cannot keep the C image" }
+	part.image   = memory.arena_clone_bytes(arena, image) or { return {}, "cannot keep the C image" }
 	part.rebases = memory.arena_allocate_slice(arena, u64, len(rebases)) or { return {}, "cannot keep the C rebases" }
 	copy(part.rebases, rebases)
 	part.segments = memory.arena_allocate_slice(arena, C_Part_Segment, len(segments)) or { return {}, "cannot keep the C segments" }
+
 	for seg, index in segments {
 		flags := SEG_FLAG_READ | SEG_FLAG_EXECUTE if .Execute in seg.flags else SEG_FLAG_READ | SEG_FLAG_WRITE
 		part.segments[index] = {seg.memory_offset, seg.memory_size, seg.memory_offset + u64(len(seg.data)), flags}
 		part.span = seg.memory_offset + seg.memory_size
 	}
+
 	part.symbols = memory.arena_allocate_slice(arena, C_Part_Symbol, len(entries)) or { return {}, "cannot keep the C symbols" }
-	for name, index in entries do part.symbols[index] = {name, offsets[index]}
+
+	for name, index in entries do part.symbols[index] = { name, offsets[index] }
+
 	return part, ""
 }
 
@@ -75,11 +79,11 @@ segment_flags_literal :: proc(flags: u32) -> string {
 // themselves. The first piece also points each C entry at the image.
 c_part_build_fm :: proc(arena: ^memory.Arena, part: C_Part, work: string) -> (load: string, segments: string) {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&b, "\tc_base := cursor\n\tc_image_file := #load(\"../outside/")
-	_ = sb_append_str(&b, work)
-	_ = sb_append_str(&b, "/c_part.image\")\n\tc_rebase_file := #load(\"../outside/")
-	_ = sb_append_str(&b, work)
-	_ = sb_append_str(&b, "/c_part.rebases\")\n")
+	_  = sb_append_str(&b, "\tc_base := cursor\n\tc_image_file := #load(\"../outside/")
+	_  = sb_append_str(&b, work)
+	_  = sb_append_str(&b, "/c_part.image\")\n\tc_rebase_file := #load(\"../outside/")
+	_  = sb_append_str(&b, work)
+	_  = sb_append_str(&b, "/c_part.rebases\")\n")
 	_ = sb_append_str(&b, `	c_image := compiler.bytes_new(len(c_image_file))
 	copy(c_image, c_image_file)
 	c_rebase_count := len(c_rebase_file) / 8
@@ -98,12 +102,14 @@ c_part_build_fm :: proc(arena: ^memory.Arena, part: C_Part, work: string) -> (lo
 	rebases = all_rebases
 `)
 	_, _ = format.write(&b, "\tcursor += u64({})\n", part.span)
-	_ = sb_append_str(&b, "\tc_patched := 0\n\tfor p_idx in 0 ..< compiler.procedure_count(w) {\n\t\tif compiler.procedure_size(w, p_idx) != 6 do continue\n\t\tc_target := u64(0)\n\t\tc_found := false\n\t\tc_name := compiler.procedure_name(w, p_idx)\n")
+	_    = sb_append_str(&b, "\tc_patched := 0\n\tfor p_idx in 0 ..< compiler.procedure_count(w) {\n\t\tif compiler.procedure_size(w, p_idx) != 6 do continue\n\t\tc_target := u64(0)\n\t\tc_found := false\n\t\tc_name := compiler.procedure_name(w, p_idx)\n")
+
 	for symbol in part.symbols {
-		_ = sb_append_str(&b, "\t\tif c_name == ")
-		_ = append_quoted_literal(&b, symbol.name)
+		_    = sb_append_str(&b, "\t\tif c_name == ")
+		_    = append_quoted_literal(&b, symbol.name)
 		_, _ = format.write(&b, " {{\n\t\t\tc_target = c_base + u64({})\n\t\t\tc_found = true\n\t\t}}\n", symbol.offset)
 	}
+
 	_ = sb_append_str(&b, `		if !c_found do continue
 		place := compiler.procedure_start(w, p_idx)
 		assert(place >= 0 && place + 5 <= rodata)
@@ -120,10 +126,12 @@ c_part_build_fm :: proc(arena: ^memory.Arena, part: C_Part, work: string) -> (lo
 	load = strings.to_string(&b)
 
 	s := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for seg in part.segments {
 		_, _ = format.write(&s, "\tsegments[seg_count] = writer.Segment_Part{{memory_offset = c_base + u64({}), memory_size = u64({}), flags = ", seg.start, seg.size)
-		_ = sb_append_str(&s, segment_flags_literal(seg.flags))
+		_    = sb_append_str(&s, segment_flags_literal(seg.flags))
 		_, _ = format.write(&s, ", data = c_image[{}:{}]}}\n\tseg_count += 1\n", seg.start, seg.data_end)
 	}
+
 	return load, strings.to_string(&s)
 }

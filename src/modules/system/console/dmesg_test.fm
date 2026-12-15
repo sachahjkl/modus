@@ -7,8 +7,8 @@ op :: #import "modus:contract/operation"
 @(private = "file")
 dmesg_reset_line :: proc() {
 	scratch_count = 0
-	table_used = 0
-	failed = false
+	table_used    = 0
+	failed        = false
 	failure_reset()
 }
 
@@ -32,10 +32,10 @@ dmesg_formats_boot_log_report_as_typed_table :: proc(t: ^testing.T) {
 	testing.expect_value(t, tbl.rows, 5)
 
 	section_f, ok_section := table_field(tbl, "section")
-	key_f, ok_key := table_field(tbl, "key")
-	status_f, ok_status := table_field(tbl, "status")
-	value_f, ok_value := table_field(tbl, "value")
-	time_f, ok_time := table_field(tbl, "time_us")
+	key_f, ok_key         := table_field(tbl, "key")
+	status_f, ok_status   := table_field(tbl, "status")
+	value_f, ok_value     := table_field(tbl, "value")
+	time_f, ok_time       := table_field(tbl, "time_us")
 	testing.expect(t, ok_section && ok_key && ok_status && ok_value && ok_time, "all five dmesg columns must exist")
 
 	Expected_Row :: struct {
@@ -45,13 +45,14 @@ dmesg_formats_boot_log_report_as_typed_table :: proc(t: ^testing.T) {
 		value:   string,
 		time_us: i64,
 	}
-	expected := Expected_Row .[
+	expected := Expected_Row.[
 		{"header", "modus", "ok", "0.1 (x86-64)", 0},
 		{"hardware", "cpus", "ok", "4", 1420},
 		{"isolation", "svm", "off", "disabled in BIOS", 2850},
 		{"isolation", "irq-remap", "warn", "unit did not turn remapping on", 3910},
 		{"notice", "", "err", "boot warning", 4100},
 	]
+
 	for want, idx in expected {
 		row := table_row(tbl, val, idx)
 		testing.expect_value(t, module.field_text(row, section_f), want.section)
@@ -68,10 +69,10 @@ dmesg_clamps_corrupt_count_and_unknown_enum_bytes :: proc(t: ^testing.T) {
 
 	report: op.Boot_Log_Report
 	report.count = op.BOOT_LOG_ENTRY_CAPACITY + 17
-	report.entries[0].section = 99
-	report.entries[0].status = 88
-	report.entries[0].key_len = 200
-	report.entries[0].value_len = 200
+	report.entries[0].section      = 99
+	report.entries[0].status       = 88
+	report.entries[0].key_len      = 200
+	report.entries[0].value_len    = 200
 	report.entries[0].timestamp_us = 777
 
 	val := dmesg_table_from_report(&report)
@@ -81,8 +82,8 @@ dmesg_clamps_corrupt_count_and_unknown_enum_bytes :: proc(t: ^testing.T) {
 	testing.expect_value(t, tbl.rows, op.BOOT_LOG_ENTRY_CAPACITY)
 
 	section_f, _ := table_field(tbl, "section")
-	status_f, _ := table_field(tbl, "status")
-	time_f, _ := table_field(tbl, "time_us")
+	status_f, _  := table_field(tbl, "status")
+	time_f, _    := table_field(tbl, "time_us")
 	r0 := table_row(tbl, val, 0)
 	testing.expect_value(t, module.field_text(r0, section_f), "unknown")
 	testing.expect_value(t, module.field_text(r0, status_f), "unknown")

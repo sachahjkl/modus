@@ -43,7 +43,7 @@ HELP_PLANS_APPLY :: "plans.apply(\"evening\", plan { locks = { settings = { appe
 HELP_PLANS_ROLLBACK :: "plans.rollback() opens the trusted display consent dialog to restore the previous plan generation, waits for your decision, and returns the generation row. Pass a generation number such as plans.rollback(2) to select a specific generation."
 
 @(rodata)
-HELP_TOPICS := Help_Topic .[
+HELP_TOPICS := Help_Topic.[
 	{"let", HELP_LET},
 	{"in", HELP_LET},
 	{"with", HELP_WITH},
@@ -88,19 +88,24 @@ help_topic :: proc "contextless" (topic: string) -> Value {
 		return fail("help: no command has the name ", topic, "; help() gives the commands")
 	}
 	guide := ""
+
 	for &item in HELP_TOPICS {
 		if item.name == topic {
 			guide = item.guide
 		}
 	}
+
 	if found == nil && guide == "" {
 		nearest := console_language.nearest_names_start(topic)
+
 		for &item in HELP_TOPICS {
 			console_language.nearest_name_offer(&nearest, item.name)
 		}
+
 		for &command in commands[:command_count] {
 			console_language.nearest_name_offer(&nearest, command.name)
 		}
+
 		if nearest.count == 0 {
 			return fail("describe: no command and no word of Lex has the name ", topic, "; help() gives the commands")
 		}
@@ -115,7 +120,7 @@ help_topic :: proc "contextless" (topic: string) -> Value {
 		system.write_part(&writer, found.about)
 	}
 	if guide != "" {
-		system.write_part(&writer, found != nil ? "\n" : "")
+		system.write_part(&writer, found != nil ?"\n": "")
 		system.write_part(&writer, guide)
 	}
 	text := system.written(&writer)

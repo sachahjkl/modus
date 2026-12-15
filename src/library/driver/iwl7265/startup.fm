@@ -15,53 +15,53 @@ DMA_END :: 1 << 36
 
 dma_valid :: proc "contextless" (dma: driver_harness.Dma_Memory) -> bool {
 	return driver_harness.dma_memory_valid(dma) && dma.size == DMA_PAGES * system.PAGE_SIZE &&
-	       dma.phys + dma.size <= DMA_END && dma.virt % system.PAGE_SIZE == 0
+	dma.phys + dma.size <= DMA_END && dma.virt % system.PAGE_SIZE == 0
 }
 BAR_BYTES :: 8192 // The 7265 exposes one 8 KiB register aperture.
 
 Init_Refusal :: enum u32 {
-	None = 0,
+	None        = 0,
 	Bad_Mapping = 1,
-	Power = 2,
-	Receive = 3,
-	Transfer = 4,
-	Alive_Timeout = 5,
-	Alive_Refused = 6,
-	Configuration = 7,
-	Command = 8,
+	Power       = 2,
+	Receive     = 3,
+	Transfer    = 4,
+	Alive_Timeout   = 5,
+	Alive_Refused   = 6,
+	Configuration   = 7,
+	Command         = 8,
 	Command_Timeout = 9,
-	Calibration = 10,
-	Radio_Disabled = 11,
-	Scan = 12,
+	Calibration     = 10,
+	Radio_Disabled  = 11,
+	Scan         = 12,
 	Results_Full = 13,
-	Authentication = 14,
-	Transmit = 15,
-	Association = 16,
-	Key_Exchange = 17,
+	Authentication   = 14,
+	Transmit         = 15,
+	Association      = 16,
+	Key_Exchange     = 17,
 	Key_Installation = 18,
 	Stop = 19,
 	Transfer_Timeout = 20,
-	Device_Error = 21,
+	Device_Error     = 21,
 	Init_Hardware_Nvm_Timeout = 22,
 	Init_Software_Nvm_Timeout = 23,
-	Init_Antennas_Timeout = 24,
-	Init_Phy_Reply_Timeout = 25,
-	Init_Calibration_Timeout = 26,
+	Init_Antennas_Timeout     = 24,
+	Init_Phy_Reply_Timeout    = 25,
+	Init_Calibration_Timeout  = 26,
 }
 
 @(private)
 run_stage :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, dma: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections, stage: Firmware_Stage, session: ^Radio_Session) -> (refusal: Init_Refusal) {
 	if !dma_valid(dma) || io.user == nil ||
-	   io.read_32 == nil || io.write_32 == nil || clock.now == nil || clock.yield_cpu == nil do return .Bad_Mapping
+	io.read_32 == nil || io.write_32 == nil || clock.now == nil || clock.yield_cpu == nil do return .Bad_Mapping
 	rx_bytes :: RECEIVE_PAGES * system.PAGE_SIZE
-	rx := driver_harness.Dma_Memory{virt = dma.virt, phys = dma.phys, size = rx_bytes}
+	rx := driver_harness.Dma_Memory {virt = dma.virt, phys = dma.phys, size = rx_bytes}
 	tx_bytes :: COMMAND_PAGES * system.PAGE_SIZE
-	tx := driver_harness.Dma_Memory{virt = dma.virt + rx_bytes, phys = dma.phys + rx_bytes, size = tx_bytes}
+	tx := driver_harness.Dma_Memory {virt = dma.virt + rx_bytes, phys = dma.phys + rx_bytes, size = tx_bytes}
 	management_bytes :: MANAGEMENT_PAGES * system.PAGE_SIZE
-	session.management = Management_Queue{dma = {virt = tx.virt + tx_bytes, phys = tx.phys + tx_bytes, size = management_bytes}}
+	session.management     = Management_Queue {dma = {virt = tx.virt + tx_bytes, phys = tx.phys + tx_bytes, size = management_bytes}}
 	session.firmware_stage = stage
-	staging := driver_harness.Dma_Memory{virt = tx.virt + tx_bytes + management_bytes, phys = tx.phys + tx_bytes + management_bytes, size = system.PAGE_SIZE}
-	power := power_on(io, clock)
+	staging := driver_harness.Dma_Memory {virt = tx.virt + tx_bytes + management_bytes, phys = tx.phys + tx_bytes + management_bytes, size = system.PAGE_SIZE}
+	power   := power_on(io, clock)
 	if power == .Ownership_Timeout || power == .Device_Removed do return .Power
 	refusal = .Power
 	if power == .None {
@@ -102,6 +102,7 @@ transfer_and_wait :: proc "contextless" (io: driver_harness.Register_IO, clock: 
 
 	// Use the two-second MVM firmware startup bound (iwlwifi/mvm/fw.c).
 	start := clock.now(clock.user)
+
 	for {
 		result := receive_alive(rx, stage)
 		if result == .None do return .None

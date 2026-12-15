@@ -44,7 +44,7 @@ REGISTRATION_ENABLE :: u64(1)
 // The record that KVM fills for one processor. The guest zeroes it before
 // it writes its address. `steal` counts nanoseconds; the time in which the
 // processor waited idle is not in it.
-Record :: struct #align (64) {
+Record :: struct #align(64) {
 	steal:     u64,
 	version:   u32, // A sequence counter: odd while the host writes the record.
 	flags:     u32, // Always 0.
@@ -69,7 +69,7 @@ NANOSECONDS_PER_SECOND :: u64(1_000_000_000)
 
 // Why the machine has no steal time.
 Absence :: enum u8 {
-	None                 = 0, // The machine offers steal time.
+	None = 0, // The machine offers steal time.
 	No_Hypervisor        = 1,
 	No_Kvm_Leaves        = 2,
 	No_Kvm_Features_Leaf = 3,
@@ -78,11 +78,11 @@ Absence :: enum u8 {
 
 @(rodata)
 ABSENCE_TEXTS := [Absence]string {
-	.None                 = "",
-	.No_Hypervisor        = "no hypervisor",
-	.No_Kvm_Leaves        = "no KVM CPUID leaves",
+	.None = "",
+	.No_Hypervisor = "no hypervisor",
+	.No_Kvm_Leaves = "no KVM CPUID leaves",
 	.No_Kvm_Features_Leaf = "missing KVM features leaf",
-	.No_Steal_Feature     = "KVM steal-time feature absent",
+	.No_Steal_Feature = "KVM steal-time feature absent",
 }
 
 // What the kernel read of CPUID: the hypervisor bit, whether a base of the
@@ -92,9 +92,9 @@ ABSENCE_TEXTS := [Absence]string {
 Identification :: struct {
 	hypervisor_present: bool,
 	kvm_leaves_found:   bool,
-	kvm_base:           u32,
-	kvm_highest_leaf:   u32,
-	kvm_features:       u32,
+	kvm_base:         u32,
+	kvm_highest_leaf: u32,
+	kvm_features:     u32,
 }
 
 // is_kvm_signature says if the three registers of a base of the leaves of
@@ -165,7 +165,7 @@ Record_Load :: #type proc "contextless" (source: rawptr, field: Record_Field) ->
 // the counter is 0. It is inlined, so the kernel, which gives a constant
 // load procedure, makes direct loads and no indirect call.
 read_steal :: #force_inline proc "contextless" (source: rawptr, load: Record_Load) -> (steal: u64, whole: bool) {
-	for _ in 0 ..< READ_ATTEMPT_LIMIT {
+	for _ in 0..<READ_ATTEMPT_LIMIT {
 		version_before := u32(load(source, .Version))
 		steal = load(source, .Steal)
 		version_after := u32(load(source, .Version))
@@ -173,6 +173,7 @@ read_steal :: #force_inline proc "contextless" (source: rawptr, load: Record_Loa
 			return steal, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -185,7 +186,7 @@ cycles_of_nanoseconds :: proc "contextless" (nanoseconds: u64, cycle_frequency: 
 		return 0
 	}
 	seconds := nanoseconds / NANOSECONDS_PER_SECOND
-	rest := nanoseconds % NANOSECONDS_PER_SECOND
+	rest    := nanoseconds % NANOSECONDS_PER_SECOND
 	if seconds > max(u64) / cycle_frequency {
 		return max(u64)
 	}

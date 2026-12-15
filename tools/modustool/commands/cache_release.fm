@@ -13,16 +13,18 @@ module :: #import "modus:contract/module"
 pr :: #import "modus:contract/plans_recipes"
 
 Release_Module :: struct {
-	name: string,
+	name:   string,
 	digest: [32]u8,
-	files: [4]Cache_File,
+	files:  [4]Cache_File,
 }
 
 // Compare independent checkouts before signing. Each pair has fixed width.
 release_catalog_hash :: proc(arena: ^memory.Arena, items: []Release_Module) -> (string, bool) {
 	pairs := memory.arena_allocate_slice(arena, [2][32]u8, len(items)) or { return "", false }
-	for &item, index in items do pairs[index] = {item.digest, item.files[3].hash}
-	return blake3_hex(arena, blake3.hash(([^]u8)(raw_data(pairs))[:len(pairs)*size_of(pairs[0])]))
+
+	for &item, index in items do pairs[index] = { item.digest, item.files[3].hash }
+
+	return blake3_hex(arena, blake3.hash(([^]u8)(raw_data(pairs))[:len(pairs) * size_of(pairs[0])]))
 }
 
 release_recipe :: proc(arena: ^memory.Arena, tree: ^Search_Tree, item: ^Release_Module) -> bool {
@@ -32,15 +34,15 @@ release_recipe :: proc(arena: ^memory.Arena, tree: ^Search_Tree, item: ^Release_
 		path = fmt_arena(arena, "release_modules.{}", item.name) or { return false }
 	}
 	program := fmt_arena(arena, "declaration(here()).catalog.{}", path) or { return false }
-	bytes := memory.arena_allocate_bytes(arena, pr.MAX_RECIPE_OBJECT_BYTES, 8) or { return false }
-	mark := memory.arena_mark(arena)
+	bytes   := memory.arena_allocate_bytes(arena, pr.MAX_RECIPE_OBJECT_BYTES, 8) or { return false }
+	mark    := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 	result := catalog_evaluate(arena, tree, program, path, false) or { return false }
 	names: pr.Entry_Name_Table
-	spec := pr.Recipe_Spec{entry_names = &names}
+	spec       := pr.Recipe_Spec {entry_names = &names}
 	item.digest = pr.recipe_spec_of_output(result, &spec) or { return false }
 	if (spec.builder_hash != pr.module_builder_hash() && spec.builder_hash != pr.release_module_builder_hash()) || spec.output_kind != .Tree do return false
-	size := pr.recipe_object_encode(&spec, bytes) or { return false }
+	size         := pr.recipe_object_encode(&spec, bytes) or { return false }
 	item.files[0] = {.Blob, blake3.hash(bytes[:size]), bytes[:size]}
 	return true
 }
@@ -50,49 +52,53 @@ release_symbols :: proc(arena: ^memory.Arena, path: string, hash: [32]u8) -> ([]
 	rows := parse_procs_txt(arena, text)
 	if len(rows) == 0 do return nil, false
 	size := 0
+
 	for row in rows {
 		if len(row.name) > int(max(u16)) do return nil, false
 		size += len(row.name)
 	}
-	names := memory.arena_allocate_bytes(arena, size) or { return nil, false }
+
+	names      := memory.arena_allocate_bytes(arena, size) or { return nil, false }
 	procedures := memory.arena_allocate_slice(arena, debug_object.Procedure, len(rows)) or { return nil, false }
-	cursor := 0
+	cursor     := 0
+
 	for row, index in rows {
 		procedures[index] = {start = row.start, size = row.size, name_offset = u32(cursor), name_count = u16(len(row.name))}
-		cursor += copy(names[cursor:], transmute([]u8)row.name)
+		cursor += copy(names[cursor:], transmute([]u8) row.name)
 	}
-	parts := debug_object.Encode_Parts{module_hash = hash, procedures = procedures, strings = names, files = []debug_object.File{{}}, types = []debug_object.Type{{}}}
+
+	parts := debug_object.Encode_Parts {module_hash = hash, procedures = procedures, strings = names, files = []debug_object.File {{}}, types = []debug_object.Type {{}}}
 	bytes := memory.arena_allocate_bytes(arena, int(debug_object.encoded_size(parts)), 8) or { return nil, false }
 	if !debug_object.encode(parts, bytes) || debug_object.check(bytes) != .None || !debug_object.describes_module(bytes, hash) do return nil, false
 	return bytes, true
 }
 
 release_output :: proc(arena: ^memory.Arena, item: ^Release_Module, kernel: string, builder: Boot_Image_File) -> string {
-	name := item.name
+	name   := item.name
 	folder := fmt_arena(arena, "{}/{}", WORK_MODULES_DIR, name) or { return "cannot name module folder" }
 	code: []u8
 	if name == builder.name {
 		folder = WORK_ROOT + "/outside_build/formula_builder/out"
-		code = builder.data
+		code   = builder.data
 	} else {
 		path := fmt_arena(arena, "{}/{}.module", folder, name) or { return "cannot name module" }
 		if name == "kernel" {
 			folder = WORK_KERNEL_DIR + "/objects"
-			path = kernel
+			path   = kernel
 		}
 		code = read_file_bytes(arena, path) or { return "cannot read release module" }
 	}
 	if module.validate(code) != .None do return "damaged release module"
-	hash := blake3.hash(code)
-	path := fmt_arena(arena, "{}/{}.procs.txt", folder, name) or { return "cannot name procedure table" }
-	debug := release_symbols(arena, path, hash) or { return "cannot encode release symbols" }
+	hash         := blake3.hash(code)
+	path         := fmt_arena(arena, "{}/{}.procs.txt", folder, name) or { return "cannot name procedure table" }
+	debug        := release_symbols(arena, path, hash) or { return "cannot encode release symbols" }
 	item.files[1] = {.Blob, hash, code}
 	item.files[2] = {.Blob, blake3.hash(debug), debug}
 	entries: [2]tree_hash.Tree_Entry
 	entries[0] = tree_hash.tree_entry_make(.Object, "debug", item.files[2].hash) or { return "cannot name debug object" }
 	entries[1] = tree_hash.tree_entry_make(.Object, "module", hash) or { return "cannot name module object" }
-	tree := memory.arena_allocate_bytes(arena, tree_hash.tree_encoded_size(entries[:])) or { return "cannot allocate tree" }
-	_ = tree_hash.tree_encode(entries[:], tree) or { return "cannot encode module tree" }
+	tree      := memory.arena_allocate_bytes(arena, tree_hash.tree_encoded_size(entries[:])) or { return "cannot allocate tree" }
+	_     = tree_hash.tree_encode(entries[:], tree) or { return "cannot encode module tree" }
 	root := tree_hash.tree_hash(tree) or { return "cannot hash module tree" }
 	item.files[3] = {.Tree, root, tree}
 	return ""
@@ -105,46 +111,53 @@ cache_release_modules :: proc(arena: ^memory.Arena, opts: Cli_Options, address: 
 	pack: Installed_Pack
 	if save {
 		retained = os.arena_reserve(memory.arena_remaining(arena)) or { return "cannot reserve the installed module pack" }
-		pack = installed_pack(&retained)
+		pack     = installed_pack(&retained)
 	}
 	defer if save do os.arena_release(retained)
 	tc := discover_toolchain(arena)
 	if !prepare_source_view(arena, opts.clean) do return "cannot prepare sources"
-	names := cache_module_names(arena, true) or { return "cannot select the release modules" }
-	items := memory.arena_allocate_slice(arena, Release_Module, len(names)+1) or { return "cannot allocate release catalog" }
+	names  := cache_module_names(arena, true) or { return "cannot select the release modules" }
+	items  := memory.arena_allocate_slice(arena, Release_Module, len(names) + 1) or { return "cannot allocate release catalog" }
 	source := catalog_source(arena, tc) or { return "cannot read release catalog" }
 	header := modus_source.header_read(source.data) or { return "cannot read source root" }
-	tree := Search_Tree{root = header.source_tree_root, bytes = source.data}
+	tree   := Search_Tree {root = header.source_tree_root, bytes = source.data}
 	filter := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for &item, index in items {
 		item.name = names[index] if index < len(names) else "formula_builder"
 		if !release_recipe(arena, &tree, &item) {
 			err_fmt(arena, "modustool: cannot resolve {}\n", item.name)
 			return "cannot evaluate release recipe"
 		}
+
 		for previous in items[:index] do if previous.digest == item.digest do return "duplicate release recipe"
+
 		if item.name == "kernel" || item.name == "formula_builder" do continue
 		if filter.length > 0 do _ = sb_append_byte(&filter, ',')
 		if !sb_append_str(&filter, item.name) do return "cannot select modules"
 	}
+
 	out_fmt(arena, "modustool: {} release recipes\n", len(items))
 	if opts.subcommand != "verify" {
 		kernel := build_kernel_formula(arena, tc, true, procedures = true)
 		if !kernel.ok do return "cannot build release kernel"
 		modules := build_modules_formula(arena, tc, true, opts.jobs, strings.to_string(&filter), true, procedures = true)
-		if !modules.ok || len(modules.modules) != len(names)-1 do return "incomplete release build"
+		if !modules.ok || len(modules.modules) != len(names) - 1 do return "incomplete release build"
 		builder := build_formula_builder(arena, tc, WORK_MACHINE_DIR + "/recipes", true) or { return "cannot build Formula builder" }
+
 		for &item in items {
 			if reason := release_output(arena, &item, kernel.module_path, builder); reason != "" {
 				err_fmt(arena, "modustool: {}\n", item.name)
 				return reason
 			}
 		}
+
 		catalog := release_catalog_hash(arena, items) or { return "cannot hash release catalog" }
 		out_fmt(arena, "modustool: [PASS] {} release modules and debug objects, catalog {}\n", len(items), catalog)
 		if opts.subcommand == "build" do return ""
 	}
 	reused := 0
+
 	for &item in items {
 		mark := memory.arena_mark(arena)
 		out_fmt(arena, "modustool: {}\n", item.name)
@@ -155,11 +168,12 @@ cache_release_modules :: proc(arena: ^memory.Arena, opts: Cli_Options, address: 
 		}
 		memory.arena_reset(arena, mark)
 	}
+
 	if save {
 		file := installed_encode(&pack, tree.root) or { return "cannot encode installed modules" }
 		if os.write_entire_file(opts.out_path, file.data) != .None do return "cannot write installed modules"
 	}
-	if key != nil do out_fmt(arena, "modustool: {} signatures reused, {} new signatures\n", reused, len(items)-reused)
-	out_fmt(arena, "modustool: [PASS] {} signed release recipes, {} objects verified\n", len(items), 4*len(items))
+	if key != nil do out_fmt(arena, "modustool: {} signatures reused, {} new signatures\n", reused, len(items) - reused)
+	out_fmt(arena, "modustool: [PASS] {} signed release recipes, {} objects verified\n", len(items), 4 * len(items))
 	return ""
 }

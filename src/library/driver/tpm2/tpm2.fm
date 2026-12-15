@@ -160,7 +160,7 @@ AUTHORIZATION_VALUE_SIZE :: 32
 // sealed_object_attributes gives the attributes of a sealed object with an
 // authorization value, or with none.
 sealed_object_attributes :: proc "contextless" (authorized: bool) -> u32 {
-	return authorized ? AUTHORIZED_SEALED_OBJECT_ATTRIBUTES : SEALED_OBJECT_ATTRIBUTES
+	return authorized ?AUTHORIZED_SEALED_OBJECT_ATTRIBUTES: SEALED_OBJECT_ATTRIBUTES
 }
 
 // The session attribute continueSession: the session stays after the
@@ -177,7 +177,7 @@ NONCE_SIZE :: 16
 // The PCRs of the policy: PCR 7 (the state of Secure Boot) and PCR 11 (the
 // measure of the system description), as the bit map of the SHA-256 bank:
 // bit n of byte n / 8 is PCR n.
-PCR_SELECTION :: [3]u8{0x80, 0x08, 0x00}
+PCR_SELECTION :: [3]u8 {0x80, 0x08, 0x00}
 PCR_SET :: u32(1 << 7 | 1 << 11) // The same PCRs, as one number: bit n is PCR n.
 
 // The register of the start policy: PCR 12, which the seal never selects,
@@ -185,7 +185,7 @@ PCR_SET :: u32(1 << 7 | 1 << 11) // The same PCRs, as one number: bit n is PCR n
 // (src/md/features/start_policy.md, "The measure of the start policy").
 START_POLICY_PCR :: u32(12)
 // PCR 12 in the bit map of the SHA-256 bank: bit 4 of byte 1.
-START_POLICY_PCR_SELECTION :: [3]u8{0x00, 0x10, 0x00}
+START_POLICY_PCR_SELECTION :: [3]u8 {0x00, 0x10, 0x00}
 #assert(PCR_SET & (1 << START_POLICY_PCR) == 0)
 
 // The largest areas of a sealed object that the record of a key keeps, with
@@ -283,7 +283,7 @@ put_bytes :: proc "contextless" (command_writer: ^Command_Writer, bytes: []u8) {
 
 @(private)
 put_u8 :: proc "contextless" (command_writer: ^Command_Writer, value: u8) {
-	bytes := [1]u8{value}
+	bytes := [1]u8 {value}
 	put_bytes(command_writer, bytes[:])
 }
 
@@ -637,7 +637,7 @@ take_bytes :: proc "contextless" (reader: ^Answer_Reader, count: int) -> []u8 {
 		reader.failed = true
 		return nil
 	}
-	taken := reader.bytes[reader.place:][:count]
+	taken        := reader.bytes[reader.place:][:count]
 	reader.place += count
 	return taken
 }
@@ -666,7 +666,7 @@ take_u32 :: proc "contextless" (reader: ^Answer_Reader) -> u32 {
 take_sized :: proc "contextless" (reader: ^Answer_Reader) -> (whole: []u8, data: []u8) {
 	start := reader.place
 	count := int(take_u16(reader))
-	data = take_bytes(reader, count)
+	data   = take_bytes(reader, count)
 	if reader.failed {
 		return nil, nil
 	}
@@ -686,9 +686,9 @@ Answer_Problem :: enum u8 {
 // takes the handles, then calls parameters_begin.
 answer_begin :: proc "contextless" (answer: []u8) -> (reader: Answer_Reader, code: u32, problem: Answer_Problem) {
 	reader.bytes = answer
-	tag := take_u16(&reader)
-	size := take_u32(&reader)
-	code = take_u32(&reader)
+	tag         := take_u16(&reader)
+	size        := take_u32(&reader)
+	code         = take_u32(&reader)
 	if reader.failed || int(size) != len(answer) || tag != TAG_NO_SESSIONS && tag != TAG_SESSIONS {
 		return reader, code, .Malformed
 	}
@@ -764,17 +764,17 @@ create_answer :: proc "contextless" (answer: []u8) -> (created: Created_Object, 
 	// The parameters end where their size says; the area of the sessions
 	// follows them, and is no parameter.
 	parameters_size := int(take_u32(&reader))
-	parameters_end := reader.place + parameters_size
+	parameters_end  := reader.place + parameters_size
 	if reader.failed || parameters_size > len(reader.bytes) - reader.place {
 		return {}, code, .Malformed
 	}
-	created.private_area, _ = take_sized(&reader)
-	created.public_area, _ = take_sized(&reader)
+	created.private_area, _  = take_sized(&reader)
+	created.public_area, _   = take_sized(&reader)
 	created.creation_data, _ = take_sized(&reader)
 	_, _ = take_sized(&reader) // The creation hash: the service computes it again from the creation data.
 	ticket_start := reader.place
-	_ = take_u16(&reader)
-	_ = take_u32(&reader)
+	_    = take_u16(&reader)
+	_    = take_u32(&reader)
 	_, _ = take_sized(&reader)
 	if reader.failed || reader.place != parameters_end {
 		return {}, code, .Malformed
@@ -794,12 +794,14 @@ create_answer :: proc "contextless" (answer: []u8) -> (created: Created_Object, 
 sha256_of :: proc "contextless" (parts: ..[]u8) -> (digest: [DIGEST_SIZE]u8) {
 	// The hash allocates nothing; the empty context only satisfies the
 	// calling convention of the package.
-	context = Context{}
+	context = Context {}
 	hash: sha2.Context_256
 	sha2.init_256(&hash)
+
 	for part in parts {
 		sha2.update(&hash, part)
 	}
+
 	sha2.final(&hash, digest[:])
 	return digest
 }
@@ -822,7 +824,7 @@ policy_pcr_digest :: proc "contextless" (pcr_digest: ^[DIGEST_SIZE]u8) -> [DIGES
 	code: [4]u8
 	byte_order.write_u32_big_endian(code[:], 0, COMMAND_POLICY_PCR)
 	selection_bytes: [10]u8
-	command_writer := Command_Writer{buffer = selection_bytes[:]}
+	command_writer := Command_Writer {buffer = selection_bytes[:]}
 	put_pcr_selection(&command_writer)
 	return sha256_of(empty[:], code[:], selection_bytes[:command_writer.count], pcr_digest^[:])
 }
@@ -854,18 +856,18 @@ creation_data_pcr_digest :: proc "contextless" (creation_data: []u8) -> (digest:
 	if !area_fits(creation_data, CREATION_DATA_LIMIT) {
 		return {}, false
 	}
-	reader := Answer_Reader{bytes = creation_data, place = 2}
-	count := take_u32(&reader)
-	bank := take_u16(&reader)
-	selection := PCR_SELECTION
+	reader      := Answer_Reader {bytes = creation_data, place = 2}
+	count       := take_u32(&reader)
+	bank        := take_u16(&reader)
+	selection   := PCR_SELECTION
 	select_size := take_bytes(&reader, 1)
 	if reader.failed || count != 1 || bank != ALGORITHM_SHA256 || select_size[0] != u8(len(selection)) {
 		return {}, false
 	}
-	selected := take_bytes(&reader, len(selection))
+	selected      := take_bytes(&reader, len(selection))
 	_, pcr_digest := take_sized(&reader)
-	_ = take_bytes(&reader, 1) // The locality.
-	_ = take_u16(&reader) // The hash of the name of the parent.
+	_    = take_bytes(&reader, 1) // The locality.
+	_    = take_u16(&reader) // The hash of the name of the parent.
 	_, _ = take_sized(&reader) // The name of the parent.
 	_, _ = take_sized(&reader) // The qualified name of the parent.
 	_, _ = take_sized(&reader) // The outside information.
@@ -883,10 +885,10 @@ ticket_fits :: proc "contextless" (ticket: []u8) -> bool {
 	if len(ticket) > CREATION_TICKET_LIMIT {
 		return false
 	}
-	reader := Answer_Reader{bytes = ticket}
-	tag := take_u16(&reader)
-	_ = take_u32(&reader)
-	_, _ = take_sized(&reader)
+	reader := Answer_Reader {bytes = ticket}
+	tag    := take_u16(&reader)
+	_       = take_u32(&reader)
+	_, _    = take_sized(&reader)
 	return !reader.failed && tag == TAG_CREATION && reader.place == len(ticket)
 }
 
@@ -903,12 +905,12 @@ sealed_public_check :: proc "contextless" (public_area: []u8, policy: ^[DIGEST_S
 	if !area_fits(public_area, PUBLIC_AREA_LIMIT) {
 		return false
 	}
-	reader := Answer_Reader{bytes = public_area, place = 2}
-	kind := take_u16(&reader)
-	name_hash := take_u16(&reader)
+	reader     := Answer_Reader {bytes = public_area, place = 2}
+	kind       := take_u16(&reader)
+	name_hash  := take_u16(&reader)
 	attributes := take_u32(&reader)
 	_, object_policy := take_sized(&reader)
-	scheme := take_u16(&reader)
+	scheme    := take_u16(&reader)
 	_, unique := take_sized(&reader)
 	if reader.failed || reader.place != len(public_area) {
 		return false
@@ -953,16 +955,16 @@ pcr_read_answer :: proc "contextless" (answer: []u8) -> (value: [DIGEST_SIZE]u8,
 		return {}, code, problem
 	}
 	_ = take_u32(&reader) // The update counter of the PCRs.
-	selection := START_POLICY_PCR_SELECTION
+	selection       := START_POLICY_PCR_SELECTION
 	selection_count := take_u32(&reader)
-	bank := take_u16(&reader)
+	bank        := take_u16(&reader)
 	select_size := take_bytes(&reader, 1)
 	if reader.failed || selection_count != 1 || bank != ALGORITHM_SHA256 || select_size[0] != u8(len(selection)) {
 		return {}, code, .Malformed
 	}
-	selected := take_bytes(&reader, len(selection))
+	selected     := take_bytes(&reader, len(selection))
 	digest_count := take_u32(&reader)
-	_, data := take_sized(&reader)
+	_, data      := take_sized(&reader)
 	if reader.failed || string(selected) != string(selection[:]) || digest_count != 1 || len(data) != DIGEST_SIZE || reader.place != len(answer) {
 		return {}, code, .Malformed
 	}
@@ -996,6 +998,7 @@ properties_answer :: proc "contextless" (answer: []u8, first: u32, values: []u32
 	for &value in values {
 		value = 0
 	}
+
 	reader: Answer_Reader
 	reader, code, problem = answer_begin(answer)
 	if problem != .None {
@@ -1003,27 +1006,31 @@ properties_answer :: proc "contextless" (answer: []u8, first: u32, values: []u32
 	}
 	// The command has no session, so the answer has none: no size of the
 	// parameters comes before them.
-	more_data := take_bytes(&reader, 1)
+	more_data  := take_bytes(&reader, 1)
 	capability := take_u32(&reader)
-	count := take_u32(&reader)
+	count      := take_u32(&reader)
 	if reader.failed || answer[0] != u8(TAG_NO_SESSIONS >> 8) || answer[1] != u8(TAG_NO_SESSIONS & 0xFF) || more_data[0] > 1 || capability != CAPABILITY_TPM_PROPERTIES || u64(count) != u64(len(values)) {
 		return code, .Malformed
 	}
-	for index in 0 ..< len(values) {
+
+	for index in 0..<len(values) {
 		property := take_u32(&reader)
-		value := take_u32(&reader)
+		value    := take_u32(&reader)
 		if reader.failed || property != first + u32(index) {
 			for &item in values {
 				item = 0
 			}
+
 			return code, .Malformed
 		}
 		values[index] = value
 	}
+
 	if reader.place != len(answer) {
 		for &item in values {
 			item = 0
 		}
+
 		return code, .Malformed
 	}
 	return code, .None
@@ -1067,7 +1074,7 @@ RESPONSE_NV_AUTHORIZATION :: u32(0x149)
 
 // The public area of an index, as TPM2_NV_ReadPublic gives it.
 Nv_Public :: struct {
-	index:          u32, // The handle of the index.
+	index: u32, // The handle of the index.
 	name_algorithm: u16, // The hash of its name and of its policy.
 	attributes:     u32, // TPMA_NV.
 	policy:         [NV_POLICY_LIMIT]u8, // policy_size bytes of it are the policy.
@@ -1166,15 +1173,15 @@ nv_public_answer :: proc "contextless" (answer: []u8) -> (public: Nv_Public, cod
 	// The command has no session, so the answer has none: no size of the
 	// parameters comes before them.
 	_, area := take_sized(&reader)
-	_, _ = take_sized(&reader) // The name.
+	_, _     = take_sized(&reader) // The name.
 	if reader.failed || reader.place != len(answer) || answer[0] != u8(TAG_NO_SESSIONS >> 8) || answer[1] != u8(TAG_NO_SESSIONS & 0xFF) {
 		return {}, code, .Malformed
 	}
-	area_reader := Answer_Reader{bytes = area}
+	area_reader := Answer_Reader {bytes = area}
 	public.index = take_u32(&area_reader)
 	public.name_algorithm = take_u16(&area_reader)
-	public.attributes = take_u32(&area_reader)
-	_, policy := take_sized(&area_reader)
+	public.attributes     = take_u32(&area_reader)
+	_, policy       := take_sized(&area_reader)
 	public.data_size = take_u16(&area_reader)
 	if area_reader.failed || area_reader.place != len(area) || len(policy) > NV_POLICY_LIMIT {
 		return {}, code, .Malformed
@@ -1211,9 +1218,11 @@ nv_read_answer :: proc "contextless" (answer: []u8) -> (bits: u64, code: u32, pr
 	if reader.failed || len(data) != FLOOR_DATA_SIZE {
 		return 0, code, .Malformed
 	}
+
 	for value in data {
 		bits = bits << 8 | u64(value)
 	}
+
 	return bits, code, .None
 }
 
@@ -1300,11 +1309,13 @@ floor_step_of :: proc "contextless" (state: info.Floor_State) -> Floor_Step {
 // place of its highest set bit plus one; 0 with no bit set.
 floor_of_bits :: proc "contextless" (bits: u64) -> u64 {
 	floor: u64
-	for place in u64(0) ..< 64 {
+
+	for place in u64(0)..<64 {
 		if bits & (u64(1) << place) != 0 {
 			floor = place + 1
 		}
 	}
+
 	return floor
 }
 

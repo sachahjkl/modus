@@ -30,25 +30,25 @@ split_pane :: proc "contextless" (rect: Rect, axis: Axis, ratio: i32, divider_th
 	if rect.width < 0 || rect.height < 0 || rect.width > LENGTH_LIMIT || rect.height > LENGTH_LIMIT {
 		return {}, .Length_Refused
 	}
-	length := axis == .X ? rect.width : rect.height
+	length := axis == .X ?rect.width: rect.height
 	if divider_thickness < 0 || divider_thickness > length {
 		return {}, .Length_Refused
 	}
-	room := length - divider_thickness
+	room         := length - divider_thickness
 	first_length := i32(i64(room) * i64(split_ratio_clamp(ratio)) / RATIO_WHOLE)
-	pane := Split_Pane{first = rect, divider = rect, second = rect}
+	pane         := Split_Pane {first = rect, divider = rect, second = rect}
 	if axis == .X {
-		pane.first.width = first_length
-		pane.divider.x = rect.x + first_length
+		pane.first.width   = first_length
+		pane.divider.x     = rect.x + first_length
 		pane.divider.width = divider_thickness
-		pane.second.x = pane.divider.x + divider_thickness
-		pane.second.width = room - first_length
+		pane.second.x      = pane.divider.x + divider_thickness
+		pane.second.width  = room - first_length
 	} else {
-		pane.first.height = first_length
-		pane.divider.y = rect.y + first_length
+		pane.first.height   = first_length
+		pane.divider.y      = rect.y + first_length
 		pane.divider.height = divider_thickness
-		pane.second.y = pane.divider.y + divider_thickness
-		pane.second.height = room - first_length
+		pane.second.y       = pane.divider.y + divider_thickness
+		pane.second.height  = room - first_length
 	}
 	return pane, .Done
 }
@@ -92,6 +92,7 @@ table_columns :: proc "contextless" (columns: []Table_Column, places: []Table_Co
 		return .Length_Refused
 	}
 	fixed, weights: i64
+
 	for column in columns {
 		if column.width < 0 || column.width > LENGTH_LIMIT || column.least < 0 || column.least > LENGTH_LIMIT || column.weight < 0 || column.weight > RATIO_WHOLE {
 			return .Length_Refused
@@ -102,16 +103,18 @@ table_columns :: proc "contextless" (columns: []Table_Column, places: []Table_Co
 			weights += i64(column.weight)
 		}
 	}
+
 	rest := max(i64(rect.width) - fixed, 0)
-	x := i64(rect.x)
+	x    := i64(rect.x)
 	running, given_before: i64
+
 	for column, index in columns {
 		width := i64(column.width)
 		if column.weight > 0 {
 			// The running sum gives the flexible columns all of the room, with no pixel lost to a rounding.
-			running += i64(column.weight)
+			running       += i64(column.weight)
 			given_to_here := rest * running / weights
-			width = max(given_to_here - given_before, i64(column.least))
+			width        = max(given_to_here - given_before, i64(column.least))
 			given_before = given_to_here
 		}
 		right := x + width
@@ -122,6 +125,7 @@ table_columns :: proc "contextless" (columns: []Table_Column, places: []Table_Co
 		}
 		x = right
 	}
+
 	return .Done
 }
 

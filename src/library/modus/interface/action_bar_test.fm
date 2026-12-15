@@ -41,6 +41,7 @@ test_items :: proc() -> [5]Action_Bar_Item {
 expected_width :: proc(item: Action_Bar_Item) -> int {
 	CHARACTER :: 8
 	width := 2 * ACTION_BAR_ITEM_MARGIN + ACTION_BAR_NAME_GAP + len(item.name) * CHARACTER
+
 	for face, index in item.faces {
 		if face == "" {
 			break
@@ -58,6 +59,7 @@ expected_width :: proc(item: Action_Bar_Item) -> int {
 		}
 		width += max(inner + 2 * ACTION_BAR_KEYCAP_PADDING, ACTION_BAR_KEYCAP_LEAST_WIDTH)
 	}
+
 	return width
 }
 
@@ -71,9 +73,11 @@ action_bar_measures_each_item :: proc(t: ^testing.T) {
 	memory: Bar_Memory
 	table := bar_table_of(&memory)
 	items := test_items()
+
 	for &item in items {
 		testing.expect_value(t, action_bar_item_width(&table, &item), expected_width(item))
 	}
+
 	page := action_bar_item("up", 0, "Page Up")
 	testing.expect_value(t, action_bar_item_width(&table, &page), expected_width(page))
 	testing.expect_value(t, action_bar_more_width(&table, 3), expected_more_width("3"))
@@ -82,17 +86,18 @@ action_bar_measures_each_item :: proc(t: ^testing.T) {
 @(test)
 action_bar_items_that_fit_stay_in_one_row :: proc(t: ^testing.T) {
 	memory: Bar_Memory
-	table := bar_table_of(&memory)
-	items := test_items()
-	area := Area{10, 200, 1000, ACTION_BAR_ROW_HEIGHT}
+	table  := bar_table_of(&memory)
+	items  := test_items()
+	area   := Area {10, 200, 1000, ACTION_BAR_ROW_HEIGHT}
 	layout := action_bar_layout(&table, area, items[:])
 	testing.expect_value(t, layout.listed_count, 0)
 	testing.expect_value(t, layout.more_box.width, 0)
 	testing.expect_value(t, layout.rows, 1)
 	x := area.x
+
 	for item, index in items {
 		testing.expect(t, layout.in_row[index])
-		testing.expect_value(t, layout.boxes[index], Area{x, area.y, expected_width(item), ACTION_BAR_ROW_HEIGHT})
+		testing.expect_value(t, layout.boxes[index], Area {x, area.y, expected_width(item), ACTION_BAR_ROW_HEIGHT})
 		x += expected_width(item) + ACTION_BAR_DIVIDER_WIDTH
 	}
 }
@@ -101,16 +106,18 @@ action_bar_items_that_fit_stay_in_one_row :: proc(t: ^testing.T) {
 // button: the room that they take.
 @(private = "file")
 row_room :: proc(items: []Action_Bar_Item, layout: ^Action_Bar_Layout, more_width: int) -> int {
-	used := 0
+	used  := 0
 	shown := 0
+
 	for item, index in items {
 		if layout.in_row[index] {
-			used += expected_width(item)
+			used  += expected_width(item)
 			shown += 1
 		}
 	}
+
 	if more_width > 0 {
-		used += more_width
+		used  += more_width
 		shown += 1
 	}
 	return used + max(shown - 1, 0) * ACTION_BAR_DIVIDER_WIDTH
@@ -120,9 +127,11 @@ row_room :: proc(items: []Action_Bar_Item, layout: ^Action_Bar_Layout, more_widt
 @(private = "file")
 whole_row_room :: proc(items: []Action_Bar_Item) -> int {
 	whole: Action_Bar_Layout
-	for index in 0 ..< len(items) {
+
+	for index in 0..<len(items) {
 		whole.in_row[index] = true
 	}
+
 	return row_room(items, &whole, 0)
 }
 
@@ -131,7 +140,8 @@ action_bar_overflow_at_several_widths :: proc(t: ^testing.T) {
 	memory: Bar_Memory
 	table := bar_table_of(&memory)
 	items := test_items()
-	all := whole_row_room(items[:])
+	all   := whole_row_room(items[:])
+
 	// From the width that holds all of them down to a bar with room for
 	// the button alone: at each width the row and the button fit in the
 	// bar, and the list holds the rest in the order of the caller.
@@ -144,19 +154,21 @@ action_bar_overflow_at_several_widths :: proc(t: ^testing.T) {
 		testing.expect(t, layout.listed_count > 0, "the items do not fit")
 		count_text: [4]u8
 		count_text[0] = u8('0' + layout.listed_count)
-		more := expected_more_width(string(count_text[:1]))
+		more         := expected_more_width(string(count_text[:1]))
 		testing.expect_value(t, layout.more_box.width, more)
 		testing.expect(t, row_room(items[:], &layout, more) <= width, "the row passes the bar")
 		testing.expect_value(t, layout.more_box.x + layout.more_box.width, row_room(items[:], &layout, more))
 		// The listed items, in the order of the caller, are the ones out
 		// of the row.
 		listed := 0
-		for index in 0 ..< len(items) {
+
+		for index in 0..<len(items) {
 			if !layout.in_row[index] {
 				testing.expect_value(t, layout.listed[listed], index)
 				listed += 1
 			}
 		}
+
 		testing.expect_value(t, listed, layout.listed_count)
 	}
 }
@@ -169,31 +181,35 @@ action_bar_takes_out_the_lowest_priority_first :: proc(t: ^testing.T) {
 	// The priorities: 5, 1, 3, 1, 4. Of the two items of priority 1 the
 	// later one leaves first (index 3), then index 1, then index 2 (3),
 	// then index 4 (4).
-	order := [4]int{3, 1, 2, 4}
-	all := whole_row_room(items[:])
+	order  := [4]int {3, 1, 2, 4}
+	all    := whole_row_room(items[:])
 	before := 0
+
 	for width := all - 1; width >= 0; width -= 1 {
 		layout := action_bar_layout(&table, {0, 0, width, ACTION_BAR_ROW_HEIGHT}, items[:])
 		if layout.listed_count == before {
 			continue
 		}
 		testing.expect(t, layout.listed_count > before, "a narrower bar lists fewer items")
+
 		for out in order[:min(layout.listed_count, len(order))] {
 			testing.expect(t, !layout.in_row[out], "the item should not be in the row")
 		}
+
 		before = layout.listed_count
 	}
+
 	testing.expect_value(t, before, len(items))
 }
 
 @(test)
 action_bar_right_alignment_ends_at_the_edge :: proc(t: ^testing.T) {
 	memory: Bar_Memory
-	table := bar_table_of(&memory)
-	items := test_items()
-	area := Area{40, 0, 1000, ACTION_BAR_ROW_HEIGHT}
+	table  := bar_table_of(&memory)
+	items  := test_items()
+	area   := Area {40, 0, 1000, ACTION_BAR_ROW_HEIGHT}
 	layout := action_bar_layout(&table, area, items[:], {alignment = .Right})
-	last := layout.boxes[len(items) - 1]
+	last   := layout.boxes[len(items) - 1]
 	testing.expect_value(t, last.x + last.width, area.x + area.width)
 	testing.expect_value(t, layout.boxes[0].x, area.x + area.width - row_room(items[:], &layout, 0))
 }
@@ -201,27 +217,29 @@ action_bar_right_alignment_ends_at_the_edge :: proc(t: ^testing.T) {
 @(test)
 action_bar_wrap_takes_two_rows_in_order :: proc(t: ^testing.T) {
 	memory: Bar_Memory
-	table := bar_table_of(&memory)
-	items := test_items()
-	all := whole_row_room(items[:])
-	width := all * 2 / 3
+	table  := bar_table_of(&memory)
+	items  := test_items()
+	all    := whole_row_room(items[:])
+	width  := all * 2 / 3
 	layout := action_bar_layout(&table, {0, 100, width, 2 * ACTION_BAR_ROW_HEIGHT}, items[:], {overflow = .Wrap})
 	testing.expect_value(t, layout.listed_count, 0)
 	testing.expect_value(t, layout.rows, 2)
+
 	// The order: the items of the second row come after those of the first.
-	for index in 1 ..< len(items) {
+	for index in 1..<len(items) {
 		before, now := layout.boxes[index - 1], layout.boxes[index]
 		testing.expect(t, now.y > before.y || now.y == before.y && now.x > before.x)
 	}
+
 	testing.expect_value(t, layout.boxes[len(items) - 1].y, 100 + ACTION_BAR_ROW_HEIGHT)
 }
 
 @(test)
 action_bar_list_opens_upward_at_the_right_edge :: proc(t: ^testing.T) {
 	memory: Bar_Memory
-	table := bar_table_of(&memory)
-	items := test_items()
-	area := Area{0, 400, 300, ACTION_BAR_ROW_HEIGHT}
+	table  := bar_table_of(&memory)
+	items  := test_items()
+	area   := Area {0, 400, 300, ACTION_BAR_ROW_HEIGHT}
 	layout := action_bar_layout(&table, area, items[:])
 	testing.expect(t, layout.listed_count >= 2)
 	list, shown := action_bar_list_place(&table, area, items[:], &layout, 0)
@@ -229,16 +247,18 @@ action_bar_list_opens_upward_at_the_right_edge :: proc(t: ^testing.T) {
 	testing.expect_value(t, list.x + list.width, area.x + area.width)
 	testing.expect_value(t, list.y + list.height, area.y)
 	widest := 0
+
 	for index in layout.listed[:layout.listed_count] {
 		widest = max(widest, expected_width(items[index]))
 	}
+
 	testing.expect_value(t, list.width, widest + 2 * ACTION_BAR_LIST_BORDER)
 	testing.expect_value(t, list.height, 2 * ACTION_BAR_LIST_BORDER + shown * ACTION_BAR_ROW_HEIGHT + (shown - 1) * ACTION_BAR_DIVIDER_WIDTH)
 	// The last row touches the border over the bar.
 	last := action_bar_list_row(list, shown - 1)
 	testing.expect_value(t, last.y + last.height + ACTION_BAR_LIST_BORDER, area.y)
 	// A room of two rows above the bar holds two rows; the rest are not shown.
-	two := 2 * ACTION_BAR_LIST_BORDER + 2 * ACTION_BAR_ROW_HEIGHT + ACTION_BAR_DIVIDER_WIDTH
+	two        := 2 * ACTION_BAR_LIST_BORDER + 2 * ACTION_BAR_ROW_HEIGHT + ACTION_BAR_DIVIDER_WIDTH
 	list, shown = action_bar_list_place(&table, area, items[:], &layout, area.y - two)
 	testing.expect_value(t, shown, 2)
 	testing.expect_value(t, list.y, area.y - two)
@@ -268,6 +288,7 @@ action_bar_key_of_reads_the_faces :: proc(t: ^testing.T) {
 		{action_bar_item("four faces", 0, "Shift", "Ctrl", "Tab", "Enter"), {code = KEY_TAB, character = '\t', modifiers = display.MODIFIER_SHIFT | display.MODIFIER_CONTROL}, true},
 		{{}, {}, false},
 	]
+
 	for &each in cases {
 		press, ok := action_bar_key_of(&each.item)
 		testing.expect_value(t, ok, each.ok)
@@ -278,7 +299,7 @@ action_bar_key_of_reads_the_faces :: proc(t: ^testing.T) {
 // One frame of a bar of 300 pixels at the bottom of a window of 300 by
 // 400, whose input gets one pointer event and the keys given.
 @(private = "file")
-BAR_AREA :: Area{0, 376, 300, ACTION_BAR_ROW_HEIGHT}
+BAR_AREA :: Area {0, 376, 300, ACTION_BAR_ROW_HEIGHT}
 
 @(private = "file")
 bar_frame :: proc(table: ^Draw_Table, state: ^Interface_State, input: ^Input, bar: ^Action_Bar_State, items: []Action_Bar_Item) -> Action_Bar_Result {
@@ -292,7 +313,7 @@ bar_frame :: proc(table: ^Draw_Table, state: ^Interface_State, input: ^Input, ba
 
 @(private = "file")
 pointer_to :: proc(input: ^Input, area: Area, held: bool) {
-	input_add(input, {kind = .Pointer, x = area.x + area.width / 2, y = area.y + area.height / 2, buttons = held ? display.BUTTON_LEFT : 0})
+	input_add(input, {kind = .Pointer, x = area.x + area.width / 2, y = area.y + area.height / 2, buttons = held ?display.BUTTON_LEFT: 0})
 }
 
 @(test)
@@ -312,7 +333,7 @@ action_bar_press_on_an_item_gives_its_key :: proc(t: ^testing.T) {
 	pointer_to(&input, layout.boxes[0], false)
 	result = bar_frame(&table, &state, &input, &bar, items[:])
 	testing.expect(t, result.ran)
-	testing.expect_value(t, result.run, Key_Press{code = display.KEY_UP})
+	testing.expect_value(t, result.run, Key_Press {code = display.KEY_UP})
 }
 
 @(test)
@@ -357,7 +378,7 @@ action_bar_list_by_pointer_and_by_keys :: proc(t: ^testing.T) {
 
 	// Enter runs the chosen row and closes the list.
 	key_add(&input, display.KEY_ENTER)
-	result := bar_frame(&table, &state, &input, &bar, items[:])
+	result      := bar_frame(&table, &state, &input, &bar, items[:])
 	expected, _ := action_bar_key_of(&items[layout.listed[layout.listed_count - 2]])
 	testing.expect(t, result.ran)
 	testing.expect_value(t, result.run, expected)
@@ -370,7 +391,7 @@ action_bar_list_by_pointer_and_by_keys :: proc(t: ^testing.T) {
 	testing.expect(t, outcome.taken && !outcome.ran && !bar.open)
 	// Another key closes it and stays for the process.
 	bar.open = true
-	outcome = action_bar_key(&bar, {character = 'x'})
+	outcome  = action_bar_key(&bar, {character = 'x'})
 	testing.expect(t, !outcome.taken && !bar.open)
 	// With the list closed, no key is taken.
 	outcome = action_bar_key(&bar, {code = display.KEY_UP})
@@ -383,7 +404,7 @@ action_bar_list_by_pointer_and_by_keys :: proc(t: ^testing.T) {
 	pointer_to(&input, row, true)
 	bar_frame(&table, &state, &input, &bar, items[:])
 	pointer_to(&input, row, false)
-	result = bar_frame(&table, &state, &input, &bar, items[:])
+	result      = bar_frame(&table, &state, &input, &bar, items[:])
 	expected, _ = action_bar_key_of(&items[layout.listed[0]])
 	testing.expect(t, result.ran)
 	testing.expect_value(t, result.run, expected)
@@ -416,6 +437,7 @@ action_bar_names_its_items :: proc(t: ^testing.T) {
 	action_bar_input_take(&frame, &bar)
 	action_bar(&frame, BAR_AREA, items[:], &bar)
 	layout := action_bar_layout(&table, BAR_AREA, items[:])
+
 	for item, index in items {
 		place := element_places_find(&frame.element_places, item.name)
 		testing.expect_value(t, place != nil, layout.in_row[index])
@@ -423,6 +445,7 @@ action_bar_names_its_items :: proc(t: ^testing.T) {
 			testing.expect_value(t, place.area, layout.boxes[index])
 		}
 	}
+
 	more := element_places_find(&frame.element_places, ACTION_BAR_MORE_NAME)
 	testing.expect(t, more != nil && more.area == layout.more_box)
 	frame_end(&frame)

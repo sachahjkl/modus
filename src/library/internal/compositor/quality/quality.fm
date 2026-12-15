@@ -22,13 +22,13 @@ Profile_Reason :: enum {
 @(rodata)
 profile_sentences := [Quality_Profile]string {
 	.Processor = "the processor profile",
-	.Gpu       = "the GPU profile",
+	.Gpu = "the GPU profile",
 }
 
 @(rodata)
 reason_sentences := [Profile_Reason]string {
 	.No_Gpu_Device = "the system drives no GPU device",
-	.Gpu_Device    = "the system drives a GPU device",
+	.Gpu_Device = "the system drives a GPU device",
 }
 
 // profile_of chooses the profile at the start: the GPU profile only with a
@@ -54,7 +54,7 @@ Samples :: struct {
 // samples_add keeps one time; the oldest goes when the table is full.
 samples_add :: proc "contextless" (samples: ^Samples, value: u64) {
 	samples.values[samples.next] = value
-	samples.next = (samples.next + 1) % SAMPLE_CAPACITY
+	samples.next  = (samples.next + 1) % SAMPLE_CAPACITY
 	samples.count = min(samples.count + 1, SAMPLE_CAPACITY)
 }
 
@@ -71,15 +71,19 @@ samples_least_and_median :: proc "contextless" (samples: ^Samples) -> (least, me
 		return 0, 0, 0
 	}
 	sorted: [SAMPLE_CAPACITY]u64
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		value := samples.values[index]
 		place := index
+
 		for place > 0 && sorted[place - 1] > value {
 			sorted[place] = sorted[place - 1]
-			place -= 1
+			place        -= 1
 		}
+
 		sorted[place] = value
 	}
+
 	return sorted[0], sorted[count / 2], count
 }
 
@@ -117,6 +121,7 @@ Key_Table :: struct {
 @(private)
 key_place :: proc "contextless" (table: ^Key_Table) -> (place: int, lost: bool) {
 	oldest_sent, oldest_shown := -1, -1
+
 	for key, index in table.keys {
 		switch key.state {
 		case .Free:
@@ -131,6 +136,7 @@ key_place :: proc "contextless" (table: ^Key_Table) -> (place: int, lost: bool) 
 			}
 		}
 	}
+
 	if oldest_sent >= 0 {
 		return oldest_sent, true
 	}
@@ -167,12 +173,14 @@ key_shown :: proc "contextless" (table: ^Key_Table, window: int, serial: u64, se
 		table.refused += 1
 		return 0
 	}
+
 	for &key in table.keys {
 		if key.state == .Sent && key.window == window && key.serial <= serial {
 			key.state = .Shown
-			tied += 1
+			tied     += 1
 		}
 	}
+
 	return tied
 }
 
@@ -189,6 +197,7 @@ keys_flipped :: proc "contextless" (table: ^Key_Table, flipped_at: u64, samples:
 		}
 		key.state = .Free
 	}
+
 	return measured
 }
 
@@ -217,9 +226,9 @@ frame_span_start :: proc "contextless" (turn_read_at, draw_started: u64) -> u64 
 // order: the root service sends the start, the compositor flips the first
 // frame. The line comes when both are known, once.
 Window_Start :: struct {
-	started_at:      u64, // When the root service called system.process_start; 0: not known.
-	first_flip_at:   u64, // The flip of the first frame that drew a picture of the window; 0: not yet.
-	done:            bool, // The span was given, or can never be.
+	started_at:    u64, // When the root service called system.process_start; 0: not known.
+	first_flip_at: u64, // The flip of the first frame that drew a picture of the window; 0: not yet.
+	done: bool, // The span was given, or can never be.
 }
 
 // window_start_started takes the time of the start. A time of 0, after
@@ -230,7 +239,7 @@ window_start_started :: proc "contextless" (start: ^Window_Start, started_at, no
 		return false, 0, false
 	}
 	start.started_at = started_at
-	span, ready = window_start_span(start)
+	span, ready      = window_start_span(start)
 	return true, span, ready
 }
 
@@ -266,10 +275,12 @@ window_of_handle :: proc "contextless" (handles: []u64, handle: u64) -> (window:
 	if handle == 0 {
 		return -1, false
 	}
+
 	for value, index in handles {
 		if value == handle {
 			return index, true
 		}
 	}
+
 	return -1, false
 }

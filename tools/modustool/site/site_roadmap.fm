@@ -18,16 +18,16 @@ SITE_ROADMAP_FOLDER :: "roadmap"
 // what comes later has no accent: the dim color (SITE_ROADMAP_RULES); what
 // may be done one day is not decided either, and has the same dim color.
 site_roadmap_section_classes := [checks.Roadmap_Section]string {
-	.Now   = "accent-process",
-	.Next  = "accent-kernel",
+	.Now = "accent-process",
+	.Next = "accent-kernel",
 	.Later = "roadmap-later",
 	.Maybe = "roadmap-later",
 }
 
 // What a section holds, in a few words under its heading.
 site_roadmap_section_words := [checks.Roadmap_Section]string {
-	.Now   = "In work.",
-	.Next  = "Decided. It comes after the work of now.",
+	.Now = "In work.",
+	.Next = "Decided. It comes after the work of now.",
 	.Later = "Wanted. It has no order.",
 	.Maybe = "Each entry says the ways open, and what each one waits for.",
 }
@@ -70,13 +70,13 @@ site_roadmap_entry_id :: proc(entry: checks.Roadmap_Entry) -> string {
 // site_roadmap_entry_words gives the count of entries in words: "1 entry",
 // "5 entries".
 site_roadmap_entry_words :: proc(count: int) -> string {
-	return count == 1 ? "1 entry" : rt.fmt1("{} entries", count)
+	return count == 1 ?"1 entry": rt.fmt1("{} entries", count)
 }
 
 // site_roadmap_read reads and checks ROADMAP.md, before any page is
 // written: a fault of its form stops the command with its line.
 site_roadmap_read :: proc(site: ^Site) -> bool {
-	problems := rt.arr_make(string)
+	problems         := rt.arr_make(string)
 	roadmap, read_ok := checks.roadmap_read(&problems)
 	if !read_ok || problems.count > 0 {
 		checks.problems_print(rt.arr_slice(&problems))
@@ -91,9 +91,9 @@ site_roadmap_read :: proc(site: ^Site) -> bool {
 // count, the line of what it holds, and its cards. The cards of the section
 // Maybe go in a grid of their own, because that section is not a column.
 site_roadmap_section_write :: proc(site: ^Site, b: ^strings.Builder, renderer: ^Site_Renderer, section: checks.Roadmap_Section) {
-	roadmap := site.roadmap
+	roadmap    := site.roadmap
 	section_id := site_roadmap_section_id(section)
-	count := checks.roadmap_section_count(roadmap, section)
+	count      := checks.roadmap_section_count(roadmap, section)
 	rt.sb_write(b, "<section class=\"roadmap-column\" aria-labelledby=\"")
 	rt.sb_write(b, section_id)
 	rt.sb_write(b, "\">\n<h2 id=\"")
@@ -111,6 +111,7 @@ site_roadmap_section_write :: proc(site: ^Site, b: ^strings.Builder, renderer: ^
 	if section == .Maybe && count > 0 {
 		rt.sb_write(b, "<div class=\"roadmap-maybe-cards\">\n")
 	}
+
 	for entry in roadmap.entries {
 		if entry.section != section {
 			continue
@@ -132,6 +133,7 @@ site_roadmap_section_write :: proc(site: ^Site, b: ^strings.Builder, renderer: ^
 		}
 		rt.sb_write(b, "</article>\n")
 	}
+
 	if section == .Maybe && count > 0 {
 		rt.sb_write(b, "</div>\n")
 	}
@@ -142,9 +144,9 @@ site_roadmap_section_write :: proc(site: ^Site, b: ^strings.Builder, renderer: ^
 // the planned work, each a column of cards, then the section Maybe under
 // them.
 site_roadmap_add :: proc(site: ^Site) {
-	path := site_section_page(.Roadmap)
+	path    := site_section_page(.Roadmap)
 	roadmap := site.roadmap
-	b := rt.sb_make()
+	b       := rt.sb_make()
 	rt.sb_write(&b, "<h1>Roadmap</h1>\n<p>The planned work of ")
 	rt.sb_write(&b, SITE_SYSTEM_NAME)
 	rt.sb_write(&b, ": ")
@@ -159,20 +161,25 @@ site_roadmap_add :: proc(site: ^Site) {
 	// One renderer for the page: the ids of the page stay unique, and each
 	// term of the glossary links once.
 	renderer := site_renderer_make(site, path, checks.ROADMAP_FILE)
+
 	// The ids of the sections and of the entries first: an id that the
 	// text makes cannot take one.
 	for section in checks.Roadmap_Section {
 		rt.map_str_set(&renderer.ids, site_roadmap_section_id(section), true)
 	}
+
 	for entry in roadmap.entries {
 		rt.map_str_set(&renderer.ids, site_roadmap_entry_id(entry), true)
 	}
+
 	rt.sb_write(&b, "<div class=\"roadmap-columns\">\n")
+
 	for section in checks.Roadmap_Section {
 		if section != .Maybe {
 			site_roadmap_section_write(site, &b, &renderer, section)
 		}
 	}
+
 	rt.sb_write(&b, "</div>\n")
 	site_roadmap_section_write(site, &b, &renderer, .Maybe)
 	desc_b := rt.sb_make()
@@ -188,7 +195,7 @@ site_roadmap_add :: proc(site: ^Site) {
 	rt.sb_write_int(&desc_b, checks.roadmap_section_count(roadmap, .Maybe))
 	rt.sb_write(&desc_b, " that may come, each with what it gives a user.")
 	description := rt.sb_str(&desc_b)
-	site_page_add(site, Site_Page{path = path, title = "Roadmap", description = site_description_cut(description), section = .Roadmap, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = site_sources(checks.ROADMAP_FILE)})
+	site_page_add(site, Site_Page {path = path, title = "Roadmap", description = site_description_cut(description), section = .Roadmap, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = site_sources(checks.ROADMAP_FILE)})
 }
 
 // site_roadmap_link_line writes one line that leads to the page of the
@@ -211,6 +218,7 @@ site_roadmap_link_line :: proc(site: ^Site, b: ^strings.Builder, from_page: stri
 // the search: a reader finds a planned work by its summary.
 site_roadmap_search_add :: proc(site: ^Site, entries: ^collections.Array(Site_Search_Entry)) {
 	page := site_section_page(.Roadmap)
+
 	for entry in site.roadmap.entries {
 		site_search_add(entries, entry.summary, page, site_roadmap_entry_id(entry), .Roadmap_Entry, foundation.join(checks.roadmap_section_names[entry.section], ": ", entry.text))
 	}

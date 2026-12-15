@@ -44,7 +44,7 @@ mapped_script_fonts_bytes :: proc "contextless" () -> []u8 {
 
 Font_Mappings :: struct {
 	outlines: storage.Mapped_Object,
-	scripts: storage.Mapped_Object,
+	scripts:  storage.Mapped_Object,
 }
 
 // A storage worker can prepare this result without touching the renderer.
@@ -62,8 +62,8 @@ font_mappings_read :: proc "contextless" (client: ^storage.Client) -> (fonts: Fo
 // Only the drawing thread publishes these slices to the drawing module.
 font_mappings_install :: proc "contextless" (fonts: Font_Mappings) {
 	mapped_font_outlines = fonts.outlines
-	mapped_script_fonts = fonts.scripts
-	mapped_fonts_ready = true
+	mapped_script_fonts  = fonts.scripts
+	mapped_fonts_ready   = true
 }
 
 fonts_map_from_storage :: proc "contextless" (client: ^storage.Client) {
@@ -141,7 +141,7 @@ script_coverage_tell :: proc "contextless" (caller: string) {
 			continue
 		}
 		interface_drawn, total := text_rendering.coverage(.Interface, script)
-		cells_drawn, _ := text_rendering.coverage(.Cells, script)
+		cells_drawn, _         := text_rendering.coverage(.Cells, script)
 		if interface_drawn == total && cells_drawn == total {
 			system.log(.Info, caller, ": the script ", text_rendering.script_name(script), ": the chain of the interface draws ", u64(interface_drawn), " of its ", u64(total), " characters, the chain of the cells ", u64(cells_drawn))
 		} else {
@@ -196,7 +196,7 @@ text_memory_reserve :: proc "contextless" () -> bool {
 		return false
 	}
 	text_memory_tried = true
-	memory, status := system.memory_create(TEXT_MEMORY_PAGES)
+	memory, status   := system.memory_create(TEXT_MEMORY_PAGES)
 	if status != .Succeeded {
 		text_memory_status = status
 		return false

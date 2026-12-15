@@ -39,7 +39,7 @@ FACT_BUDGET_LOG_RECORDS :: 4
 FACT_BUDGET_NAME :: "log_reader fact budget"
 // The child pays the copy of the module, its stack and its own log ring
 // from the pages that the storm child gave back.
-FACT_BUDGET_AMOUNTS :: system.Budget_Amounts{pages = CHILD_PAGES, processes = 1, threads = 1, processor = 200_000, log_records = FACT_BUDGET_LOG_RECORDS}
+FACT_BUDGET_AMOUNTS :: system.Budget_Amounts {pages = CHILD_PAGES, processes = 1, threads = 1, processor = 200_000, log_records = FACT_BUDGET_LOG_RECORDS}
 // The fact that the child gives to Log: its values are zero, and its
 // length gives its count of records.
 budget_fact: op.Log_Fact_Call
@@ -55,9 +55,11 @@ long_fact_byte :: proc "contextless" (place: int) -> u8 {
 // them back. It gives the reason of the first check that fails, or "".
 long_facts_check :: proc "contextless" (connection: ^system.Call_Connection, file: []u8, records_export: u32, fact_records_export: u32) -> string {
 	long_fact = {key = LONG_FACT_KEY}
+
 	for &byte_value, place in long_fact.values {
 		byte_value = long_fact_byte(place)
 	}
+
 	// The kernel writes the count, the part and the count of the parts of
 	// each record, over the bytes that this process gives there.
 	long_fact.value_count, long_fact.part, long_fact.part_count = max(u16), FACT_BODY_RESERVED_BYTE, FACT_BODY_RESERVED_BYTE
@@ -66,41 +68,47 @@ long_facts_check :: proc "contextless" (connection: ^system.Call_Connection, fil
 	first := own_record_count(connection, file, records_export) or {
 		return "log.records did not give the count of the own records"
 	}
-	log := u64(system.context_record().handles[op.CONTEXT_LOG])
-	totals := [2]int{SHORT_LONG_FACT_VALUES, op.LOG_FACT_VALUES_MOST}
+	log    := u64(system.context_record().handles[op.CONTEXT_LOG])
+	totals := [2]int {SHORT_LONG_FACT_VALUES, op.LOG_FACT_VALUES_MOST}
 	expected_rows := 0
+
 	for total in totals {
 		if _, status := system.call(.Log, log, u64(uintptr(&long_fact)), u64(op.LOG_FACT_HEAD_BYTES + total), u64(op.Log_Level.Info), 0, u64(op.Log_Record_Form.Fact)); status != .Succeeded {
 			return "the operation Log refused a fact of several records that it takes"
 		}
 		expected_rows += op.log_fact_part_count(total)
 	}
-	arguments := [1]isolated.Argument{{integer = u64(first)}}
+
+	arguments      := [1]isolated.Argument {{integer = u64(first)}}
 	count, outcome := system.call_isolated(connection, file, fact_records_export, arguments[:], nil, false, bytes_of(fact_rows[:]))
 	if outcome != .Succeeded {
 		return "the call of log.fact_records did not come back"
 	}
 	if count != i64(expected_rows) {
-		system.log_fact(.Error, Wrong_Fact_Count{facts = count})
+		system.log_fact(.Error, Wrong_Fact_Count {facts = count})
 		return "log.fact_records gave another count of records of the facts of several records"
 	}
 	zero_hash: [32]u8
 	long_fact_join = {}
-	fact_index := 0
-	next_part := 0
+	fact_index    := 0
+	next_part     := 0
+
 	for &row, index in fact_rows[:expected_rows] {
-		total := totals[fact_index]
-		part_count := op.log_fact_part_count(total)
+		total       := totals[fact_index]
+		part_count  := op.log_fact_part_count(total)
 		value_count := min(op.LOG_FACT_VALUE_CAPACITY, total - next_part * op.LOG_FACT_VALUE_CAPACITY)
-		last := next_part == part_count - 1
-		if row.form != .Fact || row.key != LONG_FACT_KEY || row.module_hash != zero_hash || int(row.part) != next_part || int(row.part_count) != part_count || row.value_count != i64(value_count) || row.continues != (last ? 0 : 1) {
+		last        := next_part == part_count - 1
+		if row.form != .Fact || row.key != LONG_FACT_KEY || row.module_hash != zero_hash || int(row.part) != next_part || int(row.part_count) != part_count || row.value_count != i64(value_count) || row.continues != (last ?0: 1) {
 			first_values: u64
-			for place in 0 ..< 8 {
+
+			for place in 0..<8 {
 				first_values |= u64(row.values[place]) << (8 * u64(place))
 			}
-			system.log_fact(.Error, Wrong_Fact_Row{index = u64(index), form = op.Log_Record_Form_Word(row.form), continues = row.continues, part = u64(row.part), part_count = u64(row.part_count), key = value_kinds.Hexadecimal_Sixteen_Digits(row.key), value_count = row.value_count, first_values = value_kinds.Hexadecimal_Sixteen_Digits(first_values), last_value = u64(row.values[len(row.values) - 1])})
+
+			system.log_fact(.Error, Wrong_Fact_Row {index = u64(index), form = op.Log_Record_Form_Word(row.form), continues = row.continues, part = u64(row.part), part_count = u64(row.part_count), key = value_kinds.Hexadecimal_Sixteen_Digits(row.key), value_count = row.value_count, first_values = value_kinds.Hexadecimal_Sixteen_Digits(first_values), last_value = u64(row.values[len(row.values) - 1])})
 			return "a record of a fact of several records has another part, count or value count"
 		}
+
 		for byte_value, place in row.values {
 			expected: u8 = 0
 			if place < value_count {
@@ -110,6 +118,7 @@ long_facts_check :: proc "contextless" (connection: ^system.Call_Connection, fil
 				return "a record of a fact of several records holds other bytes, or no zeros past them"
 			}
 		}
+
 		// One numbering, the own records of this process: the writer is 0,
 		// as for each reader of log.fact_records.
 		whole, fault := op.log_fact_join_take(&long_fact_join, {number = u64(row.number), module_hash = row.module_hash, key = row.key, part = int(row.part), part_count = int(row.part_count), values = row.values[:value_count]})
@@ -124,9 +133,10 @@ long_facts_check :: proc "contextless" (connection: ^system.Call_Connection, fil
 			return "a fact of several records joins to other bytes than the bytes given"
 		}
 		fact_index += 1
-		next_part = 0
+		next_part   = 0
 	}
-	system.log_fact(.Info, Long_Facts_Read_Back{short_bytes = u64(SHORT_LONG_FACT_VALUES), short_records = u64(op.log_fact_part_count(SHORT_LONG_FACT_VALUES)), long_bytes = u64(op.LOG_FACT_VALUES_MOST), long_records = u64(op.log_fact_part_count(op.LOG_FACT_VALUES_MOST))})
+
+	system.log_fact(.Info, Long_Facts_Read_Back {short_bytes = u64(SHORT_LONG_FACT_VALUES), short_records = u64(op.log_fact_part_count(SHORT_LONG_FACT_VALUES)), long_bytes = u64(op.LOG_FACT_VALUES_MOST), long_records = u64(op.log_fact_part_count(op.LOG_FACT_VALUES_MOST))})
 	return ""
 }
 
@@ -148,36 +158,37 @@ fact_budget_check :: proc "contextless" (ctx: ^system.Context, image: []u8, conn
 	values[VALUE_CHILD_RUN] = u64(Child_Run.Fact_Budget)
 	child, status := system.process_start(module_file, FACT_BUDGET_NAME, grants, random.values_with_seed(&process_generator, values), FACT_BUDGET_AMOUNTS, nil, nil, {image = image})
 	if status != .Succeeded {
-		system.log_fact(.Info, Wrong_Child_Not_Started{status = status, child = value_kinds.module_name_field(FACT_BUDGET_NAME)})
+		system.log_fact(.Info, Wrong_Child_Not_Started {status = status, child = value_kinds.module_name_field(FACT_BUDGET_NAME)})
 		return "the child of the log limit did not start"
 	}
 	defer system.close(child)
 	cause, outcome, stopped := system.process_stop_wait(child, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
 	if !stopped {
-		system.log_fact(.Info, Wrong_Child_Not_Stopped{child = value_kinds.module_name_field(FACT_BUDGET_NAME)})
+		system.log_fact(.Info, Wrong_Child_Not_Stopped {child = value_kinds.module_name_field(FACT_BUDGET_NAME)})
 		return "the child of the log limit did not stop"
 	}
 	if outcome != .Done {
 		if cause == .Itself {
-			system.log_fact(.Info, Wrong_Child_Stopped{cause = cause, outcome = outcome, child = value_kinds.module_name_field(FACT_BUDGET_NAME)})
+			system.log_fact(.Info, Wrong_Child_Stopped {cause = cause, outcome = outcome, child = value_kinds.module_name_field(FACT_BUDGET_NAME)})
 		} else {
-			system.log_fact(.Info, Wrong_Child_Stopped_Without_Outcome{cause = cause, child = value_kinds.module_name_field(FACT_BUDGET_NAME)})
+			system.log_fact(.Info, Wrong_Child_Stopped_Without_Outcome {cause = cause, child = value_kinds.module_name_field(FACT_BUDGET_NAME)})
 		}
 		return "the child of the log limit saw a fact that was not refused whole"
 	}
-	arguments := [2]isolated.Argument{{integer = u64(child)}, {integer = 0}}
+	arguments := [2]isolated.Argument {{integer = u64(child)}, {integer = 0}}
 	count, records_outcome := system.call_isolated(connection, file, process_records_export, arguments[:], nil, false, bytes_of(record_rows[:]))
 	if records_outcome != .Succeeded {
-		system.log_fact(.Info, Wrong_Child_Records_Call{outcome = call_outcome_word(records_outcome), child = value_kinds.module_name_field(FACT_BUDGET_NAME)})
+		system.log_fact(.Info, Wrong_Child_Records_Call {outcome = call_outcome_word(records_outcome), child = value_kinds.module_name_field(FACT_BUDGET_NAME)})
 		return "the call of log.process_records for the child of the log limit did not come back"
 	}
 	given := min(max(int(count), 0), ROWS)
 	if given == 0 || record_rows[0].lost != 0 {
 		return "the child of the log limit has no record, or lost records"
 	}
-	group := 0
+	group  := 0
 	groups := 0
-	pairs := 0
+	pairs  := 0
+
 	for &row in record_rows[:given] {
 		if row.form != .Fact {
 			return "the child of the log limit has a record that is not a fact"
@@ -195,12 +206,13 @@ fact_budget_check :: proc "contextless" (ctx: ^system.Context, image: []u8, conn
 			pairs += 1
 		}
 		groups += 1
-		group = 0
+		group   = 0
 	}
+
 	if group != 0 || pairs == 0 {
 		return "the records of the child of the log limit end inside a fact, or lack a fact"
 	}
-	system.log_fact(.Info, Fact_Budget_Checked{log_limit = FACT_BUDGET_LOG_RECORDS, most_records = u64(op.LOG_FACT_RECORDS_MOST), past_limit_records = FACT_BUDGET_LOG_RECORDS + 1})
+	system.log_fact(.Info, Fact_Budget_Checked {log_limit = FACT_BUDGET_LOG_RECORDS, most_records = u64(op.LOG_FACT_RECORDS_MOST), past_limit_records = FACT_BUDGET_LOG_RECORDS + 1})
 	return ""
 }
 
@@ -230,10 +242,10 @@ budget_fact_refused_whole :: proc "contextless" (log: u64, value_bytes: int) -> 
 // the next second; the hang bound only ends a hang. It stops with Done
 // when each status and each count of refused records held, else Failed.
 // Its parent reads its records.
-fact_budget_run :: proc "contextless" (ctx: ^system.Context) -> ! {
-	log := u64(ctx.handles[op.CONTEXT_LOG])
+fact_budget_run :: proc "contextless" (ctx: ^system.Context) -> !{
+	log        := u64(ctx.handles[op.CONTEXT_LOG])
 	budget_fact = {key = BUDGET_FACT_KEY}
-	record := op.LOG_FACT_VALUE_CAPACITY
+	record     := op.LOG_FACT_VALUE_CAPACITY
 	if !budget_fact_refused_whole(log, op.LOG_FACT_VALUES_MOST) || !budget_fact_refused_whole(log, FACT_BUDGET_LOG_RECORDS * record + 1) {
 		system.stop(.Failed)
 	}
@@ -242,10 +254,11 @@ fact_budget_run :: proc "contextless" (ctx: ^system.Context) -> ! {
 		system.stop(.Failed)
 	}
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for system.time() < deadline {
 		next_second()
 		second := system.time() / MILLISECONDS_OF_A_SECOND
-		taken := budget_fact_write(log, record + 1)
+		taken  := budget_fact_write(log, record + 1)
 		_, refused_before := system.budget_used()
 		left := budget_fact_write(log, 2 * record + 1)
 		_, refused_after := system.budget_used()
@@ -257,5 +270,6 @@ fact_budget_run :: proc "contextless" (ctx: ^system.Context) -> ! {
 		}
 		system.stop(.Done)
 	}
+
 	system.stop(.Failed)
 }

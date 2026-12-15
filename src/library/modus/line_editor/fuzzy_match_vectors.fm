@@ -32,7 +32,7 @@ CONTROL_MARK :: 0x80
 // 'A' to 'Z' lowered, each control byte as CONTROL_MARK.
 @(private)
 block_lowered :: #force_inline proc "contextless" (block: Block) -> Block {
-	upper := intrinsics.simd_bit_and(intrinsics.simd_lanes_ge(block, Block('A')), intrinsics.simd_lanes_le(block, Block('Z')))
+	upper   := intrinsics.simd_bit_and(intrinsics.simd_lanes_ge(block, Block('A')), intrinsics.simd_lanes_le(block, Block('Z')))
 	control := intrinsics.simd_bit_or(intrinsics.simd_lanes_lt(block, Block(0x20)), intrinsics.simd_lanes_eq(block, Block(0x7F)))
 	lowered := intrinsics.simd_bit_or(block, intrinsics.simd_bit_and(upper, Block(0x20)))
 	return intrinsics.simd_bit_or(intrinsics.simd_bit_and(lowered, intrinsics.simd_bit_xor(control, Block(0xFF))), intrinsics.simd_bit_and(control, Block(CONTROL_MARK)))
@@ -45,15 +45,16 @@ fuzzy_match_vectors :: proc "contextless" (query: string, name: string) -> (scor
 	if len(query) == 0 {
 		return 0, {}, true
 	}
-	length := min(len(name), NAME_SCAN_LIMIT)
+	length      := min(len(name), NAME_SCAN_LIMIT)
 	block_count := (length + BLOCK_SIZE - 1) / BLOCK_SIZE
-	name_bytes := raw_data(name)
+	name_bytes  := raw_data(name)
 
 	// The blocks of the name, lowered. A block that the name does not fill
 	// is copied into zeros: no load reads past the slice of the caller.
 	blocks: [BLOCK_CAPACITY]Block = ---
 	any_high: Block
-	for index in 0 ..< block_count {
+
+	for index in 0..<block_count {
 		start := index * BLOCK_SIZE
 		block: Block
 		if start + BLOCK_SIZE <= length {
@@ -61,32 +62,36 @@ fuzzy_match_vectors :: proc "contextless" (query: string, name: string) -> (scor
 		} else {
 			tail: [BLOCK_SIZE]u8
 			intrinsics.mem_copy_non_overlapping(&tail, &name_bytes[start], length - start)
-			block = transmute(Block)tail
+			block = transmute(Block) tail
 		}
-		any_high = intrinsics.simd_bit_or(any_high, block)
+		any_high      = intrinsics.simd_bit_or(any_high, block)
 		blocks[index] = block_lowered(block)
 	}
+
 	if intrinsics.simd_extract_msbs(any_high) != {} {
 		return fuzzy_match_scalar(query, name)
 	}
+
 	// A byte of the query past ASCII: the scalar form decides. An invalid
 	// byte of the query is the replacement character, which a control
 	// byte of the name equals.
-	for index in 0 ..< len(query) {
+	for index in 0..<len(query) {
 		if query[index] >= 0x80 {
 			return fuzzy_match_scalar(query, name)
 		}
 	}
-	inside: u128 = length == NAME_SCAN_LIMIT ? max(u128) : (u128(1) << uint(length)) - 1
+
+	inside: u128 = length == NAME_SCAN_LIMIT ?max(u128): (u128(1) << uint(length)) - 1
 
 	// The mask of each query character, and the pass forward: the lowest
 	// place of each character after the place before. A character that
 	// the name lacks there ends the match.
 	masks: [QUERY_LIMIT]u128 = ---
 	query_count := len(query)
-	floor := 0
-	end := 0
-	for number in 0 ..< query_count {
+	floor       := 0
+	end         := 0
+
+	for number in 0..<query_count {
 		wanted := query[number]
 		if wanted >= 'A' && wanted <= 'Z' {
 			wanted += 'a' - 'A'
@@ -95,11 +100,13 @@ fuzzy_match_vectors :: proc "contextless" (query: string, name: string) -> (scor
 		}
 		wanted_block := Block(wanted)
 		mask: u128
-		for index in 0 ..< block_count {
-			bits := transmute(u16)intrinsics.simd_extract_msbs(intrinsics.simd_lanes_eq(blocks[index], wanted_block))
+
+		for index in 0..<block_count {
+			bits := transmute(u16) intrinsics.simd_extract_msbs(intrinsics.simd_lanes_eq(blocks[index], wanted_block))
 			mask |= u128(bits) << uint(index * BLOCK_SIZE)
 		}
-		mask &= inside
+
+		mask         &= inside
 		masks[number] = mask
 		// A shift by the width of the word is not defined: the last place
 		// of the name leaves no place after it.
@@ -110,7 +117,7 @@ fuzzy_match_vectors :: proc "contextless" (query: string, name: string) -> (scor
 		if after == 0 {
 			return 0, {}, false
 		}
-		end = int(intrinsics.count_trailing_zeros(after))
+		end   = int(intrinsics.count_trailing_zeros(after))
 		floor = end + 1
 	}
 
@@ -118,19 +125,20 @@ fuzzy_match_vectors :: proc "contextless" (query: string, name: string) -> (scor
 	// place after it, so the latest start of the window that ends at end.
 	positions: [QUERY_LIMIT]int = ---
 	ceiling := end
+
 	for number := query_count - 1; number >= 0; number -= 1 {
-		at_or_below := ceiling >= NAME_SCAN_LIMIT - 1 ? max(u128) : (u128(1) << uint(ceiling + 1)) - 1
+		at_or_below := ceiling >= NAME_SCAN_LIMIT - 1 ?max(u128): (u128(1) << uint(ceiling + 1)) - 1
 		// The pass forward found each character in order, so a place is
 		// always there.
-		position := NAME_SCAN_LIMIT - 1 - int(intrinsics.count_leading_zeros(masks[number] & at_or_below))
+		position         := NAME_SCAN_LIMIT - 1 - int(intrinsics.count_leading_zeros(masks[number] & at_or_below))
 		positions[number] = position
 		ceiling = position - 1
 	}
 
-	for number in 0 ..< query_count {
+	for number in 0..<query_count {
 		position := positions[number]
-		places += {position}
-		score += SCORE_MATCH
+		places   += {position}
+		score    += SCORE_MATCH
 		if position == 0 {
 			score += SCORE_START
 		} else if before := name[position - 1]; before == '.' || before == '_' {
@@ -145,5 +153,6 @@ fuzzy_match_vectors :: proc "contextless" (query: string, name: string) -> (scor
 			}
 		}
 	}
+
 	return score, places, true
 }

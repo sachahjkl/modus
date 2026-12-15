@@ -4,17 +4,17 @@
 #import "modus:contract/guest_os"
 #import "modus:display"
 
-Input_Device_Kind :: enum {Keyboard, Pointer}
+Input_Device_Kind :: enum { Keyboard, Pointer }
 
 Linux_Input_Device :: struct {
 	transport: Mmio_Transport,
-	kind: Input_Device_Kind,
+	kind:      Input_Device_Kind,
 	selector, subselector: u8,
 	chain: [MMIO_CHAIN_MAX_BUFFERS]Mmio_Chain_Buffer,
 	// Two axes, two button changes, one wheel and SYN_REPORT at most.
-	report: [6][8]u8,
+	report:      [6][8]u8,
 	next, count: int,
-	buttons: u32,
+	buttons:     u32,
 }
 
 input_device_init :: proc "contextless" (device: ^Linux_Input_Device, kind: Input_Device_Kind) {
@@ -55,7 +55,7 @@ input_config :: proc "contextless" (device: ^Linux_Input_Device, offset: u64) ->
 	if offset == 1 do return device.subselector
 	if offset != 2 && offset < 8 do return 0
 	// VirtIO input config payloads start after the eight-byte header.
-	index := offset - 8 if offset >= 8 else u64(0)
+	index   := offset - 8 if offset >= 8 else u64(0)
 	pointer := device.kind == .Pointer
 	switch device.selector {
 	case 1: // ID_NAME
@@ -63,14 +63,14 @@ input_config :: proc "contextless" (device: ^Linux_Input_Device, offset: u64) ->
 		if offset == 2 do return u8(len(name))
 		if index < u64(len(name)) do return name[index]
 	case 3: // ID_DEVIDS
-		ids := [8]u8{6, 0, 0xf4, 0x1a, 18, 0, 1, 0}
+		ids := [8]u8 {6, 0, 0xf4, 0x1a, 18, 0, 1, 0}
 		if pointer do ids[4] = 19
 		if offset == 2 do return u8(len(ids))
 		if index < len(ids) do return ids[index]
 	case 0x11: // EV_BITS
 		if !pointer {
 			if device.subselector != 1 do return 0
-			bits := [14]u8{0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xcf, 1, 0xd7, 0xff}
+			bits := [14]u8 {0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xcf, 1, 0xd7, 0xff}
 			if offset == 2 do return u8(len(bits))
 			if index < len(bits) do return bits[index]
 			return 0
@@ -89,7 +89,7 @@ input_config :: proc "contextless" (device: ^Linux_Input_Device, offset: u64) ->
 	case 0x12: // ABS_INFO: five little-endian words, only maximum is nonzero.
 		if !pointer || device.subselector > 1 do return 0
 		if offset == 2 do return 20
-		if index >= 4 && index < 8 do return u8(u32(POINTER_AXIS_MAX) >> (8 * (index-4)))
+		if index >= 4 && index < 8 do return u8(u32(POINTER_AXIS_MAX) >> (8 * (index - 4)))
 	}
 	return 0
 }
@@ -98,9 +98,11 @@ input_device_read :: proc "contextless" (device: ^Linux_Input_Device, offset: u6
 	if offset < guest_os.VIRTIO_CONFIG_OFFSET {
 		return mmio_transport_read(&device.transport, guest_os.VIRTIO_FEATURE_VERSION_1, offset)
 	}
-	for i in u64(0) ..< min(u64(size), u64(4)) {
+
+	for i in u64(0)..<min(u64(size), u64(4)) {
 		value |= u32(input_config(device, offset - guest_os.VIRTIO_CONFIG_OFFSET + i)) << (i * 8)
 	}
+
 	return value
 }
 
@@ -136,11 +138,13 @@ input_report_prepare :: proc "contextless" (device: ^Linux_Input_Device, event: 
 		if event.kind != .Pointer do return false
 		input_report_add(device, 3, 0, event.x)
 		input_report_add(device, 3, 1, event.y)
-		for mask, index in ([2]u32{display.BUTTON_LEFT, display.BUTTON_RIGHT}) {
+
+		for mask, index in ([2]u32 { display.BUTTON_LEFT, display.BUTTON_RIGHT }) {
 			if (device.buttons ~ event.buttons) & mask != 0 {
 				input_report_add(device, 1, 0x110 + u16(index), 1 if event.buttons & mask != 0 else 0)
 			}
 		}
+
 		if event.wheel != 0 do input_report_add(device, 2, 8, -event.wheel)
 	}
 	input_report_add(device, 0, 0, 0)
@@ -151,6 +155,7 @@ input_deliver :: proc "contextless" (device: ^Linux_Input_Device, memory: guest_
 	t := &device.transport
 	if !mmio_transport_driver_ok(t) do return
 	q := &t.queues[0]
+
 	for device.next < device.count || input.count > 0 {
 		if device.next == device.count {
 			if !input_report_prepare(device, input.events[input.head]) {
@@ -174,7 +179,7 @@ input_deliver :: proc "contextless" (device: ^Linux_Input_Device, memory: guest_
 		if !mmio_vq_push_used(t, q, memory, head, len(event)) do return
 		// Once the first descriptor is published the report owns the rest.
 		if device.next == 0 {
-			consumed, _ := gui_input_pop(input)
+			consumed, _   := gui_input_pop(input)
 			device.buttons = consumed.buttons
 		}
 		device.next += 1

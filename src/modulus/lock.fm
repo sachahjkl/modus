@@ -40,8 +40,8 @@ lock_take :: proc "contextless" (lock: ^Lock, kind: op.Lock_Kind) {
 	#if TEST_BUILD_CHECKS_LOCK_ORDER {
 		lock_order_check(cpu, kind)
 	}
-	ticket := intrinsics.atomic_add(&lock.next, 1)
-	count := &cpu.lock_counts[int(kind)]
+	ticket      := intrinsics.atomic_add(&lock.next, 1)
+	count       := &cpu.lock_counts[int(kind)]
 	count.takes += 1
 	if intrinsics.atomic_load(&lock.serving) != ticket {
 		count.waits += 1
@@ -50,6 +50,7 @@ lock_take :: proc "contextless" (lock: ^Lock, kind: op.Lock_Kind) {
 		// the hang reach the serial port even when the processors that
 		// tick are the ones that hang. The drain takes no lock.
 		drain_after := cycles_now() + cycle_frequency / 1000 * LOCK_WAIT_BEFORE_DRAIN_MILLISECONDS
+
 		for intrinsics.atomic_load(&lock.serving) != ticket {
 			sync_acknowledge(cpu)
 			if cycle_frequency != 0 && cycles_now() >= drain_after {
@@ -86,13 +87,14 @@ lock_order_check :: proc "contextless" (cpu: ^Processor, kind: op.Lock_Kind) {
 			lock_order_broken(kind, other)
 		}
 	}
+
 	if cpu.held[kind] != 0 && kind != .Run && !(kind == .Process && cpu.held[.Control] != 0) {
 		lock_order_broken(kind, kind)
 	}
 }
 
 @(private = "file")
-lock_order_broken :: proc "contextless" (taken, held: op.Lock_Kind) -> ! {
+lock_order_broken :: proc "contextless" (taken, held: op.Lock_Kind) -> !{
 	fault_report_begin()
 	log("kernel: the lock order is broken: a lock ", op.LOCK_KIND_NAMES[taken], " was taken while a lock ", op.LOCK_KIND_NAMES[held], " is held")
 	machine_stop(.Invariant_Broken)
@@ -106,6 +108,7 @@ lock_counts_sum :: proc "contextless" () -> (sum: [op.LOCK_KIND_CAPACITY]op.Lock
 			count.waits += intrinsics.volatile_load(&cpu.lock_counts[kind].waits)
 		}
 	}
+
 	return sum
 }
 
@@ -132,6 +135,7 @@ control_free :: proc "contextless" () {
 			process_stop(index, .Handles_Closed, .None)
 		}
 	}
+
 	lock_free(&control_lock, .Control)
 }
 

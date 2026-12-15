@@ -54,7 +54,7 @@ Stored_Field_Kind :: enum u8 {
 // Why a stored type description was refused during validation, encoding, or
 // decoding.
 Description_Error :: enum u8 {
-	None                    = 0,
+	None = 0,
 	Invalid_Type_Name       = 1,
 	Invalid_Record_Size     = 2,
 	Invalid_Field_Count     = 3,
@@ -70,8 +70,8 @@ Description_Error :: enum u8 {
 	Duplicate_Enum_Member   = 13,
 	Enum_Value_Out_Of_Range = 14,
 	Buffer_Too_Small        = 15,
-	Truncated               = 16,
-	Trailing_Bytes          = 17,
+	Truncated      = 16,
+	Trailing_Bytes = 17,
 }
 
 // One named member of an Enum field in a stored type description.
@@ -83,12 +83,12 @@ Stored_Enum_Member :: struct {
 
 // One field in a stored type description.
 Stored_Field_Description :: struct {
-	name:              [MAX_NAME_LENGTH]u8,
-	name_length:       u8,
-	field_type:        Stored_Field_Type,
-	field_kind:        Stored_Field_Kind,
-	offset:            u32,
-	size:              u32,
+	name:        [MAX_NAME_LENGTH]u8,
+	name_length: u8,
+	field_type:  Stored_Field_Type,
+	field_kind:  Stored_Field_Kind,
+	offset:      u32,
+	size:        u32,
 	first_enum_member: u16, // Index into Stored_Type_Description.enum_members for Enum fields; 0 otherwise.
 	enum_member_count: u16, // Member count for Enum fields (>= 1); 0 otherwise.
 }
@@ -96,13 +96,13 @@ Stored_Field_Description :: struct {
 // Complete self-contained description of one stored record type, with no
 // documentation text and no stored hash.
 Stored_Type_Description :: struct {
-	name:              [MAX_NAME_LENGTH]u8,
-	name_length:       u8,
-	record_size:       u32,
-	field_count:       u16,
+	name:        [MAX_NAME_LENGTH]u8,
+	name_length: u8,
+	record_size: u32,
+	field_count: u16,
 	enum_member_count: u16,
-	fields:            [MAX_FIELDS_PER_TYPE]Stored_Field_Description,
-	enum_members:      [MAX_ENUM_MEMBERS_PER_TYPE]Stored_Enum_Member,
+	fields:       [MAX_FIELDS_PER_TYPE]Stored_Field_Description,
+	enum_members: [MAX_ENUM_MEMBERS_PER_TYPE]Stored_Enum_Member,
 }
 
 // stored_field_type_of_word converts a wire byte to a Stored_Field_Type at the
@@ -125,7 +125,7 @@ stored_field_kind_of_word :: proc "contextless" (word: u8) -> (field_kind: Store
 // fixed record byte size.
 stored_type_init :: proc "contextless" (description: ^Stored_Type_Description, name: string, record_size: u32) -> bool {
 	description^ = {}
-	if len(name) == 0 || len(name) > MAX_NAME_LENGTH || !text_encoding.identifier_valid(transmute([]u8)name) {
+	if len(name) == 0 || len(name) > MAX_NAME_LENGTH || !text_encoding.identifier_valid(transmute([]u8) name) {
 		return false
 	}
 	if record_size == 0 || record_size > MAX_RECORD_SIZE {
@@ -152,17 +152,17 @@ stored_type_add_field :: proc "contextless" (
 	if int(description.field_count) >= MAX_FIELDS_PER_TYPE {
 		return false
 	}
-	if len(name) == 0 || len(name) > MAX_NAME_LENGTH || !text_encoding.identifier_valid(transmute([]u8)name) {
+	if len(name) == 0 || len(name) > MAX_NAME_LENGTH || !text_encoding.identifier_valid(transmute([]u8) name) {
 		return false
 	}
 	field := &description.fields[description.field_count]
 	field^ = {}
 	copy(field.name[:], name)
 	field.name_length = u8(len(name))
-	field.field_type = field_type
-	field.field_kind = field_kind
-	field.offset = offset
-	field.size = size
+	field.field_type  = field_type
+	field.field_kind  = field_kind
+	field.offset      = offset
+	field.size        = size
 	description.field_count += 1
 	return true
 }
@@ -179,39 +179,41 @@ stored_type_add_enum_field :: proc "contextless" (
 	if int(description.field_count) >= MAX_FIELDS_PER_TYPE {
 		return false
 	}
-	if len(name) == 0 || len(name) > MAX_NAME_LENGTH || !text_encoding.identifier_valid(transmute([]u8)name) {
+	if len(name) == 0 || len(name) > MAX_NAME_LENGTH || !text_encoding.identifier_valid(transmute([]u8) name) {
 		return false
 	}
 	if len(members) == 0 || int(description.enum_member_count) + len(members) > MAX_ENUM_MEMBERS_PER_TYPE {
 		return false
 	}
 	first_member := description.enum_member_count
+
 	for member in members {
 		description.enum_members[description.enum_member_count] = member
 		description.enum_member_count += 1
 	}
+
 	field := &description.fields[description.field_count]
 	field^ = {}
 	copy(field.name[:], name)
 	field.name_length = u8(len(name))
-	field.field_type = .Enum
-	field.field_kind = .Plain
-	field.offset = offset
-	field.size = size
-	field.first_enum_member = first_member
-	field.enum_member_count = u16(len(members))
+	field.field_type  = .Enum
+	field.field_kind  = .Plain
+	field.offset      = offset
+	field.size        = size
+	field.first_enum_member  = first_member
+	field.enum_member_count  = u16(len(members))
 	description.field_count += 1
 	return true
 }
 
 // stored_enum_member_build constructs a Stored_Enum_Member from a name and value.
 stored_enum_member_build :: proc "contextless" (name: string, value: u64) -> (member: Stored_Enum_Member, ok: bool) {
-	if len(name) == 0 || len(name) > MAX_NAME_LENGTH || !text_encoding.identifier_valid(transmute([]u8)name) {
+	if len(name) == 0 || len(name) > MAX_NAME_LENGTH || !text_encoding.identifier_valid(transmute([]u8) name) {
 		return {}, false
 	}
 	copy(member.name[:], name)
 	member.name_length = u8(len(name))
-	member.value = value
+	member.value       = value
 	return member, true
 }
 
@@ -257,11 +259,13 @@ fixed_name_valid :: proc "contextless" (storage: ^[MAX_NAME_LENGTH]u8, length: u
 	if length == 0 || int(length) > MAX_NAME_LENGTH {
 		return false
 	}
+
 	for byte_value in storage[length:] {
 		if byte_value != 0 {
 			return false
 		}
 	}
+
 	return text_encoding.identifier_valid(storage[:length])
 }
 
@@ -292,8 +296,9 @@ enum_value_fits_backing_size :: proc "contextless" (size: u32, value: u64) -> bo
 // among integer and enum fields, at least 1.
 description_alignment :: proc "contextless" (description: ^Stored_Type_Description) -> u32 {
 	alignment := u32(1)
-	count := min(int(description.field_count), MAX_FIELDS_PER_TYPE)
-	for index in 0 ..< count {
+	count     := min(int(description.field_count), MAX_FIELDS_PER_TYPE)
+
+	for index in 0..<count {
 		field := &description.fields[index]
 		switch field.field_type {
 		case .Unsigned_Int, .Signed_Int, .Enum:
@@ -303,6 +308,7 @@ description_alignment :: proc "contextless" (description: ^Stored_Type_Descripti
 		case .None, .Text, .Bytes, .Hash:
 		}
 	}
+
 	return alignment
 }
 
@@ -322,17 +328,18 @@ description_validate :: proc "contextless" (description: ^Stored_Type_Descriptio
 		return .Invalid_Enum_Members
 	}
 
-	previous_end := u32(0)
+	previous_end         := u32(0)
 	expected_enum_cursor := u16(0)
-	max_alignment := u32(1)
+	max_alignment        := u32(1)
 
-	for index in 0 ..< int(description.field_count) {
+	for index in 0..<int(description.field_count) {
 		field := &description.fields[index]
 		if !fixed_name_valid(&field.name, field.name_length) {
 			return .Invalid_Field_Name
 		}
 		field_name := stored_field_name(field)
-		for earlier in 0 ..< index {
+
+		for earlier in 0..<index {
 			if stored_field_name(&description.fields[earlier]) == field_name {
 				return .Duplicate_Field_Name
 			}
@@ -400,7 +407,8 @@ description_validate :: proc "contextless" (description: ^Stored_Type_Descriptio
 			if u32(field.first_enum_member) + u32(field.enum_member_count) > u32(description.enum_member_count) {
 				return .Invalid_Enum_Members
 			}
-			for member_offset in 0 ..< int(field.enum_member_count) {
+
+			for member_offset in 0..<int(field.enum_member_count) {
 				member := &description.enum_members[int(field.first_enum_member) + member_offset]
 				if !fixed_name_valid(&member.name, member.name_length) {
 					return .Invalid_Enum_Members
@@ -409,13 +417,15 @@ description_validate :: proc "contextless" (description: ^Stored_Type_Descriptio
 					return .Enum_Value_Out_Of_Range
 				}
 				member_name := stored_enum_member_name(member)
-				for earlier_offset in 0 ..< member_offset {
+
+				for earlier_offset in 0..<member_offset {
 					earlier_member := &description.enum_members[int(field.first_enum_member) + earlier_offset]
 					if stored_enum_member_name(earlier_member) == member_name || earlier_member.value == member.value {
 						return .Duplicate_Enum_Member
 					}
 				}
 			}
+
 			expected_enum_cursor += field.enum_member_count
 		}
 
@@ -449,18 +459,20 @@ description_encoded_size :: proc "contextless" (description: ^Stored_Type_Descri
 	}
 	// Type header: u16 name_len + name + u32 record_size + u16 field_count.
 	total := 2 + int(description.name_length) + 4 + 2
-	for index in 0 ..< int(description.field_count) {
+
+	for index in 0..<int(description.field_count) {
 		field := &description.fields[index]
 		// Field: u16 name_len + name + u32 offset + u32 size + u8 type + u8 kind + u16 member_count.
 		total += 2 + int(field.name_length) + 4 + 4 + 1 + 1 + 2
 		if field.field_type == .Enum {
-			for member_offset in 0 ..< int(field.enum_member_count) {
+			for member_offset in 0..<int(field.enum_member_count) {
 				member := &description.enum_members[int(field.first_enum_member) + member_offset]
 				// Member: u16 name_len + name + u64 value.
 				total += 2 + int(member.name_length) + 8
 			}
 		}
 	}
+
 	return total, .None
 }
 
@@ -484,7 +496,7 @@ description_encode :: proc "contextless" (description: ^Stored_Type_Description,
 	byte_order.write_u16_little_endian(out_buffer, cursor, description.field_count)
 	cursor += 2
 
-	for index in 0 ..< int(description.field_count) {
+	for index in 0..<int(description.field_count) {
 		field := &description.fields[index]
 		byte_order.write_u16_little_endian(out_buffer, cursor, u16(field.name_length))
 		cursor += 2
@@ -502,7 +514,7 @@ description_encode :: proc "contextless" (description: ^Stored_Type_Description,
 		cursor += 2
 
 		if field.field_type == .Enum {
-			for member_offset in 0 ..< int(field.enum_member_count) {
+			for member_offset in 0..<int(field.enum_member_count) {
 				member := &description.enum_members[int(field.first_enum_member) + member_offset]
 				byte_order.write_u16_little_endian(out_buffer, cursor, u16(member.name_length))
 				cursor += 2
@@ -545,16 +557,16 @@ description_decode :: proc "contextless" (
 	cursor += type_name_length
 
 	out_description.record_size = byte_order.read_u32_little_endian(bytes, cursor)
-	cursor += 4
+	cursor      += 4
 	field_count := int(byte_order.read_u16_little_endian(bytes, cursor))
-	cursor += 2
+	cursor      += 2
 	if field_count == 0 || field_count > MAX_FIELDS_PER_TYPE {
 		out_description^ = {}
 		return 0, .Invalid_Field_Count
 	}
 	out_description.field_count = u16(field_count)
 
-	for index in 0 ..< field_count {
+	for index in 0..<field_count {
 		if len(bytes) - cursor < 2 {
 			out_description^ = {}
 			return 0, .Truncated
@@ -576,9 +588,9 @@ description_decode :: proc "contextless" (
 		cursor += field_name_length
 
 		field.offset = byte_order.read_u32_little_endian(bytes, cursor)
-		cursor += 4
-		field.size = byte_order.read_u32_little_endian(bytes, cursor)
-		cursor += 4
+		cursor      += 4
+		field.size   = byte_order.read_u32_little_endian(bytes, cursor)
+		cursor      += 4
 
 		decoded_type, type_ok := stored_field_type_of_word(bytes[cursor])
 		cursor += 1
@@ -597,7 +609,7 @@ description_decode :: proc "contextless" (
 		field.field_kind = decoded_kind
 
 		member_count := int(byte_order.read_u16_little_endian(bytes, cursor))
-		cursor += 2
+		cursor       += 2
 
 		if decoded_type != .Enum {
 			if member_count != 0 {
@@ -614,7 +626,7 @@ description_decode :: proc "contextless" (
 		field.first_enum_member = out_description.enum_member_count
 		field.enum_member_count = u16(member_count)
 
-		for _ in 0 ..< member_count {
+		for _ in 0..<member_count {
 			if len(bytes) - cursor < 2 {
 				out_description^ = {}
 				return 0, .Truncated
@@ -632,9 +644,9 @@ description_decode :: proc "contextless" (
 			member := &out_description.enum_members[out_description.enum_member_count]
 			copy(member.name[:member_name_length], bytes[cursor:][:member_name_length])
 			member.name_length = u8(member_name_length)
-			cursor += member_name_length
+			cursor      += member_name_length
 			member.value = byte_order.read_u64_little_endian(bytes, cursor)
-			cursor += 8
+			cursor      += 8
 			out_description.enum_member_count += 1
 		}
 	}

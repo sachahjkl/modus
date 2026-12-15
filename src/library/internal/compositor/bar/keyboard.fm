@@ -29,7 +29,7 @@ Arrow :: enum u8 {
 
 // arrow_step gives the move of an arrow key, in logical pixels.
 arrow_step :: proc "contextless" (arrow: Arrow, fine: bool) -> (step_x, step_y: int) {
-	step := fine ? KEYBOARD_FINE_STEP : KEYBOARD_STEP
+	step := fine ?KEYBOARD_FINE_STEP: KEYBOARD_STEP
 	switch arrow {
 	case .Left:
 		return -step, 0
@@ -60,7 +60,7 @@ keyboard_move_place :: proc "contextless" (x, y: int, arrow: Arrow, fine: bool, 
 // screen. The size given is the size of now, which sizes must hold.
 keyboard_resize_size :: proc "contextless" (x, y, width, height: int, arrow: Arrow, fine: bool, sizes: Size_Range, frame_width, frame_height, screen_width, screen_height: int) -> (resized_width, resized_height: int) {
 	step_x, step_y := arrow_step(arrow, fine)
-	start := Resize_Start{edges = {.Right, .Bottom}, x = x, y = y, width = width, height = height}
+	start := Resize_Start {edges = {.Right, .Bottom}, x = x, y = y, width = width, height = height}
 	_, _, resized_width, resized_height = resize_drag(start, step_x, step_y, sizes, frame_width, frame_height, screen_width, screen_height)
 	return
 }
@@ -127,7 +127,7 @@ bar_item_of_tray_widget :: proc "contextless" (widget: Tray_Widget) -> Bar_Item_
 // of the tray that does nothing is no item: the focus never stops on a
 // thing that no key acts on.
 bar_item_count :: proc "contextless" (plate_count: int, viewer_mark: bool) -> int {
-	return 2 + max(plate_count, 0) + (viewer_mark ? 1 : 0) + TRAY_ITEM_COUNT
+	return 2 + max(plate_count, 0) + (viewer_mark ?1: 0) + TRAY_ITEM_COUNT
 }
 
 // bar_item_place gives the place of an item in the order of the keys, or
@@ -151,11 +151,11 @@ bar_item_place :: proc "contextless" (item: Bar_Item, plate_count: int, viewer_m
 		}
 		return 2 + max(plate_count, 0)
 	case .Control_Center:
-		return 2 + max(plate_count, 0) + (viewer_mark ? 1 : 0)
+		return 2 + max(plate_count, 0) + (viewer_mark ?1: 0)
 	case .Notifications:
-		return 3 + max(plate_count, 0) + (viewer_mark ? 1 : 0)
+		return 3 + max(plate_count, 0) + (viewer_mark ?1: 0)
 	case .Clock:
-		return 4 + max(plate_count, 0) + (viewer_mark ? 1 : 0)
+		return 4 + max(plate_count, 0) + (viewer_mark ?1: 0)
 	}
 	return -1
 }
@@ -197,9 +197,9 @@ bar_item_step :: proc "contextless" (item: Bar_Item, plate_count: int, viewer_ma
 	count := bar_item_count(plate_count, viewer_mark)
 	place := bar_item_place(item, plate_count, viewer_mark)
 	if place < 0 {
-		return bar_item_at(forward ? 0 : count - 1, plate_count, viewer_mark)
+		return bar_item_at(forward ?0: count - 1, plate_count, viewer_mark)
 	}
-	step := forward ? 1 : count - 1
+	step := forward ?1: count - 1
 	return bar_item_at((place + step) % count, plate_count, viewer_mark)
 }
 
@@ -209,7 +209,7 @@ START_MENU_KEY_LINES :: len(names) + ACTION_COUNT
 
 // The quick actions in the order of their lines, from the top.
 @(rodata)
-start_actions_in_order := [ACTION_COUNT]Start_Action{.Demonstrations, .Bar_Edge, .Magnifier}
+start_actions_in_order := [ACTION_COUNT]Start_Action {.Demonstrations, .Bar_Edge, .Magnifier}
 
 // start_menu_step gives the chosen line or quick action of the start menu
 // after Down (forward) or Up, around the ends: line is a name, or -1 with
@@ -224,15 +224,17 @@ start_menu_step :: proc "contextless" (layout: Layout, line: int, action: Start_
 	if line >= 0 && line < shown {
 		place = line
 	}
+
 	for ordered, index in start_actions_in_order {
 		if action != .None && ordered == action {
 			place = shown + index
 		}
 	}
+
 	if place < 0 {
-		place = forward ? 0 : lines - 1
+		place = forward ?0: lines - 1
 	} else {
-		place = (place + (forward ? 1 : lines - 1)) % lines
+		place = (place + (forward ?1: lines - 1)) % lines
 	}
 	if place < shown {
 		return place, .None
@@ -249,7 +251,7 @@ windows_menu_step :: proc "contextless" (line, count: int, forward: bool) -> int
 		return -1
 	}
 	if line < 0 || line >= count {
-		return forward ? 0 : count - 1
+		return forward ?0: count - 1
 	}
-	return (line + (forward ? 1 : count - 1)) % count
+	return (line + (forward ?1: count - 1)) % count
 }

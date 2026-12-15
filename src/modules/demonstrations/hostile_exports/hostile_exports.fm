@@ -48,7 +48,7 @@ bytes_of :: proc "contextless" (memory: system.Handle, flags: op.Map_Flags, argu
 			// own arguments.
 			error^ = refusal
 			error.operation = 0
-			error.argument = refusal.argument == MEMORY_MAP_ARGUMENT_MEMORY ? argument : 0
+			error.argument  = refusal.argument == MEMORY_MAP_ARGUMENT_MEMORY ?argument: 0
 			if refusal.kind == i64(errors.Kind.None) {
 				error^ = errors.error_make(.Refused, .Kernel_Status, found = i64(status))
 			}
@@ -62,15 +62,17 @@ bytes_of :: proc "contextless" (memory: system.Handle, flags: op.Map_Flags, argu
 
 // total adds the bytes of a memory object.
 @(private)
-total :: proc "contextless" (memory: system.Lent({.Read}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+total :: proc "contextless" (memory: system.Lent({ .Read }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	bytes, status := bytes_of(memory.handle, {}, 1, error)
 	if status != .Succeeded {
 		return status, 0
 	}
 	sum: i64
+
 	for b in bytes {
 		sum += i64(b)
 	}
+
 	system.memory_unmap(raw_data(bytes))
 	return .Succeeded, sum
 }
@@ -82,7 +84,7 @@ held: system.Handle
 // The result is the sum of the bytes of the object, read during the call. When the kernel refuses the map, the
 // result is the outcome of the refusal with the error record of the kernel for the argument memory.
 @(export, link_name = "keep")
-keep :: proc "c" (memory: system.Lent({.Read}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+keep :: proc "c" (memory: system.Lent({ .Read }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	held = memory.handle
 	return total(memory, error)
 }
@@ -106,7 +108,7 @@ view: []u8
 // When the kernel refuses the map, the result is the outcome of the refusal with the error record of the kernel
 // for the argument memory.
 @(export, link_name = "hold")
-hold :: proc "c" (memory: system.Lent({.Read}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+hold :: proc "c" (memory: system.Lent({ .Read }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	bytes, status := bytes_of(memory.handle, {}, 1, error)
 	if status != .Succeeded {
 		return status, 0
@@ -145,9 +147,10 @@ Reading :: struct {
 // it.
 @(export, link_name = "append_past_capacity")
 append_past_capacity :: proc "c" (readings: ^system.Table_To_Append(Reading)) -> i64 {
-	for number in readings.capacity ..< readings.capacity + 4 {
+	for number in readings.capacity..<readings.capacity + 4 {
 		readings.records[number] = {sensor = -1, time = -1, value = -1, minimum = -1, maximum = -1}
 	}
+
 	readings.count = readings.capacity + 4
 	return 4
 }
@@ -176,7 +179,7 @@ mode_set :: proc "c" (mode: Mode, error: ^errors.Error_Record) -> (outcome: call
 	// The caller wrote the register: a word that names no member is
 	// refused, never read as a mode.
 	member := enum_word.member_of_argument(mode) or {
-		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, i64(transmute(u32)mode))
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, i64(transmute(u32) mode))
 	}
 	return .Succeeded, i64(member)
 }
@@ -187,6 +190,6 @@ mode_set :: proc "c" (mode: Mode, error: ^errors.Error_Record) -> (outcome: call
 // there would hold the console for good.
 @(export, link_name = "mode")
 mode_get :: proc "c" () -> Mode {
-	system.log_fact(.Info, Getter_Ran{})
+	system.log_fact(.Info, Getter_Ran {})
 	return .Slow
 }

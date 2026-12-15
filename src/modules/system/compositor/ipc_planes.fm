@@ -16,7 +16,7 @@ bus :: #import "modus:contract/session_bus"
 wmp :: #import "modus:contract/wm_protocol"
 #import "modus:system"
 
-IPC_PLANES_GRANT_WM_RING  :: 6
+IPC_PLANES_GRANT_WM_RING :: 6
 IPC_PLANES_GRANT_BUS_RING :: 13
 IPC_PLANES_WM_TITLE_PACK_MAX :: 48
 
@@ -32,7 +32,7 @@ ipc_planes_bus_open: bool
 // ipc_planes_init opens the compositor's 4-plane IPC rings from ctx when
 // granted by root. Safe to call when running without wm/session_bus (returns false).
 ipc_planes_init :: proc "contextless" (ctx: ^system.Context) -> bool {
-	ipc_planes_wm_open = false
+	ipc_planes_wm_open  = false
 	ipc_planes_bus_open = false
 	if ctx == nil {
 		return false
@@ -91,9 +91,11 @@ ipc_planes_publish_surface_event :: proc "contextless" (ev: wmp.Surface_Event) -
 		kind = u32(local.kind),
 		tag  = local.serial,
 	}
-	for i in 0 ..< 5 {
+
+	for i in 0..<5 {
 		rec.values[i] = byte_order.read_u64_little_endian(raw[:], i * 8)
 	}
+
 	return system.send(&ipc_planes_wm_ring.commands, rec)
 }
 
@@ -104,21 +106,25 @@ ipc_planes_poll_wm_commands :: proc "contextless" (out: []wmp.Layout_Tx_Command)
 		return 0
 	}
 	count := 0
+
 	for count < len(out) {
 		rec := system.receive(&ipc_planes_wm_ring.completions) or {
 			break
 		}
 		raw: [wmp.LAYOUT_TX_COMMAND_SIZE]u8
-		for i in 0 ..< 5 {
+
+		for i in 0..<5 {
 			byte_order.write_u64_little_endian(raw[:], i * 8, rec.values[i])
 		}
+
 		cmd, st := wmp.layout_tx_command_decode(raw[:])
 		if st != .Ok {
 			continue
 		}
 		out[count] = cmd
-		count += 1
+		count     += 1
 	}
+
 	return count
 }
 
@@ -136,22 +142,25 @@ ipc_planes_publish_wm_state :: proc "contextless" (snap: ^bus.Wm_State_Snapshot)
 		title_len = text_encoding.complete_characters(snap.focused_title[:title_len])
 	}
 	packed_meta := u64(snap.active_workspace) |
-		(u64(snap.mode) << 8) |
-		(u64(snap.occupied_mask) << 16) |
-		((snap.modifier_is_alt ? u64(1) : u64(0)) << 32) |
-		(u64(title_len) << 40)
+	(u64(snap.mode) << 8) |
+	(u64(snap.occupied_mask) << 16) |
+	((snap.modifier_is_alt ?u64(1): u64(0)) << 32) |
+	(u64(title_len) << 40)
 	rec := ring.Record {
 		kind = u32(bus.Bus_Command.Publish),
 		tag  = u32(bus.Topic_Id.Wm_State),
 	}
 	rec.values[0] = packed_meta
 	title_buf: [IPC_PLANES_WM_TITLE_PACK_MAX]u8
-	for i in 0 ..< title_len {
+
+	for i in 0..<title_len {
 		title_buf[i] = snap.focused_title[i]
 	}
-	for i in 0 ..< 6 {
+
+	for i in 0..<6 {
 		rec.values[1 + i] = byte_order.read_u64_little_endian(title_buf[:], i * 8)
 	}
+
 	return system.send(&ipc_planes_bus_ring.commands, rec)
 }
 
@@ -162,12 +171,14 @@ ipc_planes_poll_bus_events :: proc "contextless" (out: []ring.Record) -> int {
 		return 0
 	}
 	count := 0
+
 	for count < len(out) {
 		rec := system.receive(&ipc_planes_bus_ring.completions) or {
 			break
 		}
 		out[count] = rec
-		count += 1
+		count     += 1
 	}
+
 	return count
 }

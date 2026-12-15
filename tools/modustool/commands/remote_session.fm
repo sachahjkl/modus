@@ -10,19 +10,19 @@ cmd_remote_session :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 	// This suite needs the same freestanding collections as the library tests.
 	cases := Test_Case.[{
-		file_path = "tools/modustool/commands/remote_session/check.fm",
-		dir_path = "tools/modustool/commands/remote_session",
-		entry_proc = "run_remote_session",
-		mode = .Formula_Run,
-		domain = .Library,
-	}]
+			file_path  = "tools/modustool/commands/remote_session/check.fm",
+			dir_path   = "tools/modustool/commands/remote_session",
+			entry_proc = "run_remote_session",
+			mode       = .Formula_Run,
+			domain     = .Library,
+		}]
 	return run_test_cases(arena, opts, cases[:])
 }
 
 remote_session_viewer :: proc(arena: ^memory.Arena, opts: Cli_Options, sess: ^Qemu_Session = nil) -> int {
 	args := opts.positional
 	if len(args) != 4 || args[0] != "viewer" || len(args[1]) == 0 || args[1][0] != '/' ||
-	   !cache_serve_endpoint_valid(args[2]) || len(args[3]) != 64 || len(opts.out_dir) == 0 {
+	!cache_serve_endpoint_valid(args[2]) || len(args[3]) != 64 || len(opts.out_dir) == 0 {
 		err_str("Usage: modustool remote-session viewer /path/to/modus-viewer host:port machine-public-key --out=new-directory\n")
 		return EXIT_USAGE
 	}
@@ -35,24 +35,25 @@ remote_session_viewer :: proc(arena: ^memory.Arena, opts: Cli_Options, sess: ^Qe
 		return EXIT_FAILURE
 	}
 	// A stale picture must never count as a frame from this run.
-	if os.make_directory(opts.out_dir, {.Read_User, .Write_User, .Execute_User}) != .None {
+	if os.make_directory(opts.out_dir, { .Read_User, .Write_User, .Execute_User }) != .None {
 		err_fmt(arena, "Cannot create {}. Choose a new directory under an existing directory.\n", opts.out_dir)
 		return EXIT_FAILURE
 	}
-	key := fmt_arena(arena, "-machine-key:{}", args[3]) or { return EXIT_FAILURE }
+	key   := fmt_arena(arena, "-machine-key:{}", args[3]) or { return EXIT_FAILURE }
 	names := string.["first.png", "reconnect.png"]
+
 	for name, index in names {
 		endpoint := args[2]
 		if sess != nil && index != 0 {
 			if !dns_peer_new_relay(sess.dns_peer) do return EXIT_FAILURE
 			endpoint = fmt_arena(arena, "127.0.0.1:{}", sess.dns_peer.relay_port) or { return EXIT_FAILURE }
 		}
-		address := fmt_arena(arena, "-address:{}", endpoint) or { return EXIT_FAILURE }
-		path := join_path(arena, opts.out_dir, name) or { return EXIT_FAILURE }
+		address    := fmt_arena(arena, "-address:{}", endpoint) or { return EXIT_FAILURE }
+		path       := join_path(arena, opts.out_dir, name) or { return EXIT_FAILURE }
 		screenshot := fmt_arena(arena, "-screenshot:{}", path) or { return EXIT_FAILURE }
-		control := sess != nil && opts.subcommand == "viewer_control" && index == 0
-		command := string.[args[1], "-headless", address, key, screenshot, "-input", "-check-control"]
-		count := len(command) if control else len(command) - 2
+		control    := sess != nil && opts.subcommand == "viewer_control" && index == 0
+		command    := string.[args[1], "-headless", address, key, screenshot, "-input", "-check-control"]
+		count      := len(command) if control else len(command) - 2
 		if !machine_wait_viewer(arena, sess, command[:count]) {
 			err_fmt(arena, "The viewer did not finish the session for {}.\n", path)
 			return EXIT_FAILURE
@@ -73,7 +74,7 @@ remote_session_viewer :: proc(arena: ^memory.Arena, opts: Cli_Options, sess: ^Qe
 		}
 		out_fmt(arena, "Viewer picture: {} ({} x {})\n", path, picture.width, picture.height)
 		if sess != nil && opts.subcommand == "viewer_control" {
-			width := 1280 if control else 1024
+			width  := 1280 if control else 1024
 			height := 720 if control else 600
 			if picture.width != width || picture.height != height {
 				err_fmt(arena, "Expected a viewer picture of {} x {}.\n", width, height)
@@ -81,5 +82,6 @@ remote_session_viewer :: proc(arena: ^memory.Arena, opts: Cli_Options, sess: ^Qe
 			}
 		}
 	}
+
 	return EXIT_OK
 }

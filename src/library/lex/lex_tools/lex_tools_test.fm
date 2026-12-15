@@ -11,12 +11,14 @@
 @(private = "file")
 lt_join_lines :: proc(arena: ^memory.Arena, lines: []string) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
+
 	for line, i in lines {
 		if i > 0 {
 			_ = strings.builder_write_byte(&b, '\n')
 		}
 		_, _ = strings.builder_write_string(&b, line)
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -42,6 +44,7 @@ has_lint_kind :: proc(diags: []Lint_Diagnostic, kind: Lint_Kind) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -129,76 +132,76 @@ format_multiline_declarations_and_comments :: proc(t: ^testing.T) {
 
 	// Nested lexicon declaration with leading and inline comments.
 	input := lt_join_lines(&arena, {
-		"// Header comment   ",
-		"lexicon{",
-		"source=here(),// current tree   ",
-		"",
-		"",
-		"inputs={",
-		"modus=catalog,",
-		"},",
-		"outputs={",
-		"default=recipe(catalog.odin_builder,{target=\"tools\",src=here()}),",
-		"},",
-		"}",
-	})
+			"// Header comment   ",
+			"lexicon{",
+			"source=here(),// current tree   ",
+			"",
+			"",
+			"inputs={",
+			"modus=catalog,",
+			"},",
+			"outputs={",
+			"default=recipe(catalog.odin_builder,{target=\"tools\",src=here()}),",
+			"},",
+			"}",
+		})
 
 	expected := lt_join_lines(&arena, {
-		"// Header comment",
-		"lexicon {",
-		"  source = here(), // current tree",
-		"",
-		"  inputs = {",
-		"    modus = catalog,",
-		"  },",
-		"  outputs = {",
-		"    default = recipe(catalog.odin_builder, { target = \"tools\", src = here() }),",
-		"  },",
-		"}",
-		"",
-	})
+			"// Header comment",
+			"lexicon {",
+			"  source = here(), // current tree",
+			"",
+			"  inputs = {",
+			"    modus = catalog,",
+			"  },",
+			"  outputs = {",
+			"    default = recipe(catalog.odin_builder, { target = \"tools\", src = here() }),",
+			"  },",
+			"}",
+			"",
+		})
 
 	format_expect(t, input, expected)
 
 	// Match expression with nested record patterns and guards.
 	match_in := lt_join_lines(&arena, {
-		"match cfg{",
-		"cfg_all@{mode=.Verify,net={port=p},...} if p>1024=>p,",
-		"_=>8080,",
-		"}",
-	})
+			"match cfg{",
+			"cfg_all@{mode=.Verify,net={port=p},...} if p>1024=>p,",
+			"_=>8080,",
+			"}",
+		})
 
 	match_out := lt_join_lines(&arena, {
-		"match cfg {",
-		"  cfg_all @ { mode = .Verify, net = { port = p }, ... } if p > 1024 => p,",
-		"  _ => 8080,",
-		"}",
-		"",
-	})
+			"match cfg {",
+			"  cfg_all @ { mode = .Verify, net = { port = p }, ... } if p > 1024 => p,",
+			"  _ => 8080,",
+			"}",
+			"",
+		})
 
 	format_expect(t, match_in, match_out)
 
 	// Multi-line let bindings and continuation pipes.
 	let_in := lt_join_lines(&arena, {
-		"let",
-		"a=1,",
-		"b=2",
-		"in",
-		"a",
-		"|>add(b)",
-		"|>double",
-	})
+			"let",
+			"a=1,",
+			"b=2",
+			"in",
+			"a",
+			"|>add(b)",
+			"|>double",
+		})
 
 	let_out := lt_join_lines(&arena, {
-		"let",
-		"  a = 1,",
-		"  b = 2",
-		"in",
-		"a",
-		"  |> add(b)",
-		"  |> double",
-		"",
-	})
+			"let",
+			"  a = 1,",
+			"  b = 2",
+			"in",
+			"a",
+			"  |> add(b)",
+			"  |> double",
+			"",
+		})
 
 	format_expect(t, let_in, let_out)
 
@@ -231,11 +234,12 @@ format_idempotent_across_guide_snippets :: proc(t: ^testing.T) {
 		"let f = (a, b) => a + b in f(19, 23)",
 	]
 	blocks_checked := 0
+
 	for src in builtin_snippets {
-		mark := memory.arena_mark(&arena)
-		buf_len := max(len(src) * 4 + 256, 4096)
-		out1, _ := memory.arena_allocate_bytes(&arena, buf_len)
-		out2, _ := memory.arena_allocate_bytes(&arena, buf_len)
+		mark     := memory.arena_mark(&arena)
+		buf_len  := max(len(src) * 4 + 256, 4096)
+		out1, _  := memory.arena_allocate_bytes(&arena, buf_len)
+		out2, _  := memory.arena_allocate_bytes(&arena, buf_len)
 		n1, err1 := lex_format(src, out1)
 		testing.expect_value(t, err1, Format_Error.None)
 		if err1 == .None {
@@ -258,9 +262,10 @@ format_idempotent_across_guide_snippets :: proc(t: ^testing.T) {
 		text := string(data)
 
 		in_lex := false
-		block := strings.builder_make(0, memory.arena_allocator(&arena))
+		block  := strings.builder_make(0, memory.arena_allocator(&arena))
 
 		rest := text
+
 		for len(rest) > 0 {
 			line: string
 			found_nl: bool
@@ -269,7 +274,7 @@ format_idempotent_across_guide_snippets :: proc(t: ^testing.T) {
 				line = rest
 				rest = ""
 			}
-			line = strings.trim_suffix(line, "\r")
+			line     = strings.trim_suffix(line, "\r")
 			trimmed := strings.trim_space(line)
 			if !in_lex {
 				if trimmed == "```lex" {
@@ -280,13 +285,13 @@ format_idempotent_across_guide_snippets :: proc(t: ^testing.T) {
 			}
 			if trimmed == "```" {
 				in_lex = false
-				src := strings.to_string(&block)
+				src   := strings.to_string(&block)
 				// Skip interactive console transcripts (lines prefixed with `> `).
 				if strings.has_prefix(strings.trim_space(src), "> ") {
 					continue
 				}
-				fmt_mark := memory.arena_mark(&arena)
-				buf_len := max(len(src) * 4 + 256, 4096)
+				fmt_mark  := memory.arena_mark(&arena)
+				buf_len   := max(len(src) * 4 + 256, 4096)
 				out1, ok1 := memory.arena_allocate_bytes(&arena, buf_len)
 				out2, ok2 := memory.arena_allocate_bytes(&arena, buf_len)
 				if ok1 && ok2 {
@@ -302,10 +307,12 @@ format_idempotent_across_guide_snippets :: proc(t: ^testing.T) {
 				continue
 			}
 			_, _ = strings.builder_write_string(&block, line)
-			_ = strings.builder_write_byte(&block, '\n')
+			_    = strings.builder_write_byte(&block, '\n')
 		}
+
 		memory.arena_reset(&arena, file_mark)
 	}
+
 	testing.expect(t, blocks_checked > 0)
 }
 
@@ -328,6 +335,7 @@ lint_clean_inputs_report_zero_diagnostics :: proc(t: ^testing.T) {
 	]
 
 	diags: [32]Lint_Diagnostic
+
 	for src in clean_cases {
 		count, truncated := lex_lint(src, diags[:])
 		testing.expect_value(t, truncated, false)
@@ -445,25 +453,27 @@ lint_truncation_and_storage_tier :: proc(t: ^testing.T) {
 	defer _ = os.memory_free(mem_bytes)
 	arena := memory.arena_make(mem_bytes)
 
-	b := strings.builder_make(0, memory.arena_allocator(&arena))
+	b   := strings.builder_make(0, memory.arena_allocator(&arena))
 	_, _ = strings.builder_write_string(&b, "[\n")
-	for i in 0 ..< 600 {
+
+	for i in 0..<600 {
 		if i > 0 {
 			_, _ = strings.builder_write_string(&b, ", ")
 		}
 		_, _ = strings.builder_write_string(&b, "1")
 	}
-	_, _ = strings.builder_write_string(&b, "\n]")
+
+	_, _     = strings.builder_write_string(&b, "\n]")
 	big_src := strings.to_string(&b)
 
-	node_cap := 2048
-	nodes, _ := memory.arena_allocate_slice(&arena, lex_parser.Ast_Node, node_cap)
-	extra, _ := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, node_cap)
+	node_cap   := 2048
+	nodes, _   := memory.arena_allocate_slice(&arena, lex_parser.Ast_Node, node_cap)
+	extra, _   := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, node_cap)
 	scratch, _ := memory.arena_allocate_slice(&arena, lex_parser.Node_Index, node_cap)
-	ints, _ := memory.arena_allocate_slice(&arena, i64, 64)
+	ints, _    := memory.arena_allocate_slice(&arena, i64, 64)
 
-	storage := lex_parser.Tree_Storage{
-		nodes            = nodes,
+	storage := lex_parser.Tree_Storage {
+		nodes = nodes,
 		extra_children   = extra,
 		scratch_children = scratch,
 		int_consts       = ints,

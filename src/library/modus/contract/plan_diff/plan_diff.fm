@@ -24,7 +24,7 @@ PLAN_GRANT_CAPACITY :: 256
 // Closed set of outcomes returned by plan grant set construction and diffing.
 // Values cross process borders explicitly.
 Plan_Diff_Refusal :: enum u8 {
-	None             = 0,
+	None = 0,
 	Duplicate_Entry  = 1,
 	Capacity_Full    = 2,
 	Output_Too_Small = 3,
@@ -95,12 +95,12 @@ Plan_Grant_Set :: struct {
 
 // One deterministic grant difference row for the trusted display.
 Plan_Grant_Change :: struct {
-	change:        Grant_Change_Kind,
-	kind:          Plan_Grant_Kind,
-	holder:        [PLAN_HOLDER_NAME_BYTES]u8,
-	holder_len:    u16,
-	target:        [PLAN_TARGET_NAME_BYTES]u8,
-	target_len:    u16,
+	change:     Grant_Change_Kind,
+	kind:       Plan_Grant_Kind,
+	holder:     [PLAN_HOLDER_NAME_BYTES]u8,
+	holder_len: u16,
+	target:     [PLAN_TARGET_NAME_BYTES]u8,
+	target_len: u16,
 	before_rights: Grant_Right_Set,
 	after_rights:  Grant_Right_Set,
 	before_hash:   blake3.Hash,
@@ -125,7 +125,7 @@ grant_right_set_of_word :: proc "contextless" (word: u64) -> (rights: Grant_Righ
 	if (word & ~u64(VALID_RIGHTS_MASK)) != 0 {
 		return {}, false
 	}
-	return transmute(Grant_Right_Set)u16(word), true
+	return transmute(Grant_Right_Set) u16(word), true
 }
 
 // plan_grant_entry_holder returns the holder name slice of `entry`.
@@ -186,7 +186,7 @@ plan_grant_entry_make :: proc "contextless" (
 	if !name_bytes_clean(holder) || !name_bytes_clean(target) {
 		return {}, .Bad_Control_Byte
 	}
-	raw_rights := transmute(u16)rights
+	raw_rights := transmute(u16) rights
 	if (raw_rights & ~VALID_RIGHTS_MASK) != 0 {
 		return {}, .Bad_Rights_Mask
 	}
@@ -194,7 +194,7 @@ plan_grant_entry_make :: proc "contextless" (
 		return {}, .Empty_Rights
 	}
 
-	out := Plan_Grant_Entry{
+	out := Plan_Grant_Entry {
 		kind        = kind,
 		holder_len  = u16(len(holder)),
 		target_len  = u16(len(target)),
@@ -227,10 +227,10 @@ plan_grant_entry_validate :: proc "contextless" (entry: ^Plan_Grant_Entry) -> Pl
 		return .Name_Too_Long
 	}
 	if !name_bytes_clean(string(entry.holder[:entry.holder_len])) ||
-	   !name_bytes_clean(string(entry.target[:entry.target_len])) {
+	!name_bytes_clean(string(entry.target[:entry.target_len])) {
 		return .Bad_Control_Byte
 	}
-	raw_rights := transmute(u16)entry.rights
+	raw_rights := transmute(u16) entry.rights
 	if (raw_rights & ~VALID_RIGHTS_MASK) != 0 {
 		return .Bad_Rights_Mask
 	}
@@ -253,11 +253,13 @@ plan_grant_set_add :: proc "contextless" (set: ^Plan_Grant_Set, entry: Plan_Gran
 	if int(set.count) > PLAN_GRANT_CAPACITY {
 		return .Capacity_Full
 	}
-	for i in 0 ..< int(set.count) {
+
+	for i in 0..<int(set.count) {
 		if entry_key_compare(&set.entries[i], &local_entry) == 0 {
 			return .Duplicate_Entry
 		}
 	}
+
 	if int(set.count) >= PLAN_GRANT_CAPACITY {
 		return .Capacity_Full
 	}
@@ -275,18 +277,21 @@ plan_grant_set_validate :: proc "contextless" (set: ^Plan_Grant_Set) -> Plan_Dif
 		return .Capacity_Full
 	}
 	n := int(set.count)
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		plan_grant_entry_validate(&set.entries[i]) or err {
 			return err
 		}
 	}
-	for i in 0 ..< n {
-		for j in i + 1 ..< n {
+
+	for i in 0..<n {
+		for j in i + 1..<n {
 			if entry_key_compare(&set.entries[i], &set.entries[j]) == 0 {
 				return .Duplicate_Entry
 			}
 		}
 	}
+
 	return .None
 }
 
@@ -314,18 +319,19 @@ plan_diff_compute :: proc "contextless" (
 
 	// Pass 1: count changes before writing so Output_Too_Small never mutates out_changes.
 	needed := 0
-	ci := 0
-	ti := 0
+	ci     := 0
+	ti     := 0
+
 	for ci < cur_n && ti < tgt_n {
-		ce := &current.entries[cur_order[ci]]
-		te := &target.entries[tgt_order[ti]]
+		ce  := &current.entries[cur_order[ci]]
+		te  := &target.entries[tgt_order[ti]]
 		cmp := entry_key_compare(ce, te)
 		if cmp < 0 {
 			needed += 1
-			ci += 1
+			ci     += 1
 		} else if cmp > 0 {
 			needed += 1
-			ti += 1
+			ti     += 1
 		} else {
 			if classify_entry_transition(ce, te) != .Unchanged {
 				needed += 1
@@ -334,6 +340,7 @@ plan_diff_compute :: proc "contextless" (
 			ti += 1
 		}
 	}
+
 	needed += (cur_n - ci) + (tgt_n - ti)
 
 	if needed > len(out_changes) {
@@ -342,20 +349,21 @@ plan_diff_compute :: proc "contextless" (
 
 	// Pass 2: emit deterministic change records in canonical key order.
 	written := 0
-	ci = 0
-	ti = 0
+	ci       = 0
+	ti       = 0
+
 	for ci < cur_n && ti < tgt_n {
-		ce := &current.entries[cur_order[ci]]
-		te := &target.entries[tgt_order[ti]]
+		ce  := &current.entries[cur_order[ci]]
+		te  := &target.entries[tgt_order[ti]]
 		cmp := entry_key_compare(ce, te)
 		if cmp < 0 {
 			out_changes[written] = make_removed_change(ce)
 			written += 1
-			ci += 1
+			ci      += 1
 		} else if cmp > 0 {
 			out_changes[written] = make_added_change(te)
 			written += 1
-			ti += 1
+			ti      += 1
 		} else {
 			kind := classify_entry_transition(ce, te)
 			if kind != .Unchanged {
@@ -366,16 +374,19 @@ plan_diff_compute :: proc "contextless" (
 			ti += 1
 		}
 	}
+
 	for ci < cur_n {
 		out_changes[written] = make_removed_change(&current.entries[cur_order[ci]])
 		written += 1
-		ci += 1
+		ci      += 1
 	}
+
 	for ti < tgt_n {
 		out_changes[written] = make_added_change(&target.entries[tgt_order[ti]])
 		written += 1
-		ti += 1
+		ti      += 1
 	}
+
 	return written, .None
 }
 
@@ -390,6 +401,7 @@ plan_diff_requires_trusted_consent :: proc "contextless" (changes: []Plan_Grant_
 		case .Removed, .Narrowed, .Unchanged:
 		}
 	}
+
 	return false
 }
 
@@ -397,19 +409,21 @@ plan_diff_requires_trusted_consent :: proc "contextless" (changes: []Plan_Grant_
 
 @(private = "file")
 name_bytes_clean :: proc "contextless" (s: string) -> bool {
-	for i in 0 ..< len(s) {
+	for i in 0..<len(s) {
 		b := s[i]
 		if b < 0x20 || b == 0x7F {
 			return false
 		}
 	}
+
 	return true
 }
 
 @(private = "file")
 bytes_compare :: proc "contextless" (a, b: []u8) -> int {
 	limit := min(len(a), len(b))
-	for i in 0 ..< limit {
+
+	for i in 0..<limit {
 		if a[i] < b[i] {
 			return -1
 		}
@@ -417,6 +431,7 @@ bytes_compare :: proc "contextless" (a, b: []u8) -> int {
 			return 1
 		}
 	}
+
 	if len(a) < len(b) {
 		return -1
 	}
@@ -443,25 +458,28 @@ entry_key_compare :: proc "contextless" (a, b: ^Plan_Grant_Entry) -> int {
 
 @(private = "file")
 sort_entry_indices :: proc "contextless" (set: ^Plan_Grant_Set, order: []u16) {
-	for i in 0 ..< len(order) {
+	for i in 0..<len(order) {
 		order[i] = u16(i)
 	}
+
 	for i := 1; i < len(order); i += 1 {
 		key_idx := order[i]
-		j := i - 1
+		j       := i - 1
+
 		for j >= 0 && entry_key_compare(&set.entries[order[j]], &set.entries[key_idx]) > 0 {
 			order[j + 1] = order[j]
 			j -= 1
 		}
+
 		order[j + 1] = key_idx
 	}
 }
 
 @(private = "file")
 classify_entry_transition :: proc "contextless" (before, after: ^Plan_Grant_Entry) -> Grant_Change_Kind {
-	added_rights := after.rights - before.rights
+	added_rights   := after.rights - before.rights
 	removed_rights := before.rights - after.rights
-	hash_changed := before.module_hash != after.module_hash
+	hash_changed   := before.module_hash != after.module_hash
 	// Any new right or changed module hash widens authority and must ask consent.
 	if added_rights != {} || hash_changed {
 		return .Widened
@@ -489,12 +507,12 @@ make_added_change :: proc "contextless" (entry: ^Plan_Grant_Entry) -> Plan_Grant
 @(private = "file")
 make_removed_change :: proc "contextless" (entry: ^Plan_Grant_Entry) -> Plan_Grant_Change {
 	return {
-		change        = .Removed,
-		kind          = entry.kind,
-		holder        = entry.holder,
-		holder_len    = entry.holder_len,
-		target        = entry.target,
-		target_len    = entry.target_len,
+		change     = .Removed,
+		kind       = entry.kind,
+		holder     = entry.holder,
+		holder_len = entry.holder_len,
+		target     = entry.target,
+		target_len = entry.target_len,
 		before_rights = entry.rights,
 		before_hash   = entry.module_hash,
 	}
@@ -503,12 +521,12 @@ make_removed_change :: proc "contextless" (entry: ^Plan_Grant_Entry) -> Plan_Gra
 @(private = "file")
 make_modified_change :: proc "contextless" (kind: Grant_Change_Kind, before, after: ^Plan_Grant_Entry) -> Plan_Grant_Change {
 	return {
-		change        = kind,
-		kind          = after.kind,
-		holder        = after.holder,
-		holder_len    = after.holder_len,
-		target        = after.target,
-		target_len    = after.target_len,
+		change     = kind,
+		kind       = after.kind,
+		holder     = after.holder,
+		holder_len = after.holder_len,
+		target     = after.target,
+		target_len = after.target_len,
 		before_rights = before.rights,
 		after_rights  = after.rights,
 		before_hash   = before.module_hash,

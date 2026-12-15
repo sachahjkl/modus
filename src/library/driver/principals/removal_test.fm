@@ -13,7 +13,7 @@ _ft :: #import "std:testing"
 // Hostile bytes, wrong transitions, and same-run slot reuse are refused.
 @(test)
 removal_record_codec_and_transitions_refuse_bad_inputs :: proc(t: ^testing.T) {
-	id := Principal_Identifier{0 = 0xAA, 31 = 0x55}
+	id := Principal_Identifier {0 = 0xAA, 31 = 0x55}
 	buf: [REMOVAL_RECORD_SIZE]u8
 
 	// Encode refusals: slot 0, unknown step, zero identifier.
@@ -22,7 +22,7 @@ removal_record_codec_and_transitions_refuse_bad_inputs :: proc(t: ^testing.T) {
 	testing.expect_value(t, removal_record_encode({slot = 1, step = Removal_Step(99), identifier = id}, &buf), Removal_Problem.Bad_Step)
 	testing.expect_value(t, removal_record_encode({slot = 1, step = .Marked}, &buf), Removal_Problem.Zero_Identifier)
 
-	valid := Removal_Record{slot = 1, step = .Marked, pin_generation = 4, identifier = id}
+	valid := Removal_Record {slot = 1, step = .Marked, pin_generation = 4, identifier = id}
 	testing.expect_value(t, removal_record_encode(valid, &buf), Removal_Problem.None)
 	decoded, prob := removal_record_decode(buf[:])
 	testing.expect_value(t, prob, Removal_Problem.None)
@@ -31,8 +31,8 @@ removal_record_codec_and_transitions_refuse_bad_inputs :: proc(t: ^testing.T) {
 	// Decode refusals: short/long slice, bad magic, bad format, slot 0, bad step, non-zero reserved, zero id.
 	_, prob = removal_record_decode(buf[:REMOVAL_RECORD_SIZE - 1])
 	testing.expect_value(t, prob, Removal_Problem.Wrong_Size)
-	bad := buf
-	bad[0] = 'X'
+	bad    := buf
+	bad[0]  = 'X'
 	_, prob = removal_record_decode(bad[:])
 	testing.expect_value(t, prob, Removal_Problem.Wrong_Magic)
 	bad = buf
@@ -52,9 +52,11 @@ removal_record_codec_and_transitions_refuse_bad_inputs :: proc(t: ^testing.T) {
 	_, prob = removal_record_decode(bad[:])
 	testing.expect_value(t, prob, Removal_Problem.Reserved_Set)
 	bad = buf
-	for i in 0 ..< PRINCIPAL_IDENTIFIER_SIZE {
+
+	for i in 0..<PRINCIPAL_IDENTIFIER_SIZE {
 		bad[REMOVAL_OFFSET_IDENTIFIER + i] = 0
 	}
+
 	_, prob = removal_record_decode(bad[:])
 	testing.expect_value(t, prob, Removal_Problem.Zero_Identifier)
 
@@ -90,10 +92,10 @@ removal_record_codec_and_transitions_refuse_bad_inputs :: proc(t: ^testing.T) {
 // from Free(g) to Active(B, g+1).
 @(test)
 create_remove_crash_resume_and_recreate_cycle :: proc(t: ^testing.T) {
-	id_a := Principal_Identifier{0 = 0x11, 31 = 0xAA}
-	id_b := Principal_Identifier{0 = 0x22, 31 = 0xBB}
-	file_a := transmute([]u8)string("PRINCIPT principal A sealed file")
-	file_b := transmute([]u8)string("PRINCIPT principal B sealed file")
+	id_a   := Principal_Identifier {0 = 0x11, 31 = 0xAA}
+	id_b   := Principal_Identifier {0 = 0x22, 31 = 0xBB}
+	file_a := transmute([]u8) string("PRINCIPT principal A sealed file")
+	file_b := transmute([]u8) string("PRINCIPT principal B sealed file")
 
 	// 1. Create principal A: Absent -> Active(A, g=1).
 	pin_a, pin_ref := tpm_attestation.principal_file_pin_settle({}, 1, tpm_attestation.Identifier(id_a), file_a)
@@ -102,36 +104,37 @@ create_remove_crash_resume_and_recreate_cycle :: proc(t: ^testing.T) {
 	testing.expect_value(t, pin_a.generation, u64(1))
 
 	// 2. Crash and resume at every step of durable removal.
-	for crash_after in 0 ..< 5 {
+	for crash_after in 0..<5 {
 		// Simulate disk state + TPM pin for this crash point.
 		stores_present := true
-		file_present := true
-		stores_marked := false
-		tpm_pin := pin_a
+		file_present   := true
+		stores_marked  := false
+		tpm_pin        := pin_a
 		marker_present := true
 		marker_bytes: [REMOVAL_RECORD_SIZE]u8
-		rec := Removal_Record{slot = 1, step = .Marked, pin_generation = tpm_pin.generation, identifier = id_a}
+		rec := Removal_Record {slot = 1, step = .Marked, pin_generation = tpm_pin.generation, identifier = id_a}
 		testing.expect_value(t, removal_record_encode(rec, &marker_bytes), Removal_Problem.None)
 
 		// Run up to crash_after steps, then simulate reboot & resume from disk marker.
 		steps_run := 0
+
 		for marker_present {
 			loaded, dec_prob := removal_record_decode(marker_bytes[:])
 			testing.expect_value(t, dec_prob, Removal_Problem.None)
 			action := removal_next_action(loaded, true)
 			switch action {
 			case .Erase_Keys:
-				stores_present = false
+				stores_present  = false
 				next, adv_prob := removal_step_advance(loaded, .Keys_Erased)
 				testing.expect_value(t, adv_prob, Removal_Problem.None)
 				testing.expect_value(t, removal_record_encode(next, &marker_bytes), Removal_Problem.None)
 			case .Delete_File:
-				file_present = false
+				file_present    = false
 				next, adv_prob := removal_step_advance(loaded, .File_Deleted)
 				testing.expect_value(t, adv_prob, Removal_Problem.None)
 				testing.expect_value(t, removal_record_encode(next, &marker_bytes), Removal_Problem.None)
 			case .Mark_Stores:
-				stores_marked = true
+				stores_marked   = true
 				next, adv_prob := removal_step_advance(loaded, .Stores_Marked)
 				testing.expect_value(t, adv_prob, Removal_Problem.None)
 				testing.expect_value(t, removal_record_encode(next, &marker_bytes), Removal_Problem.None)
@@ -158,7 +161,7 @@ create_remove_crash_resume_and_recreate_cycle :: proc(t: ^testing.T) {
 		testing.expect(t, !stores_present && !file_present && stores_marked && !marker_present)
 		testing.expect_value(t, tpm_pin.state, tpm_attestation.Principal_Pin_State.Free)
 		testing.expect_value(t, tpm_pin.generation, u64(2))
-		testing.expect_value(t, tpm_pin.identifier, tpm_attestation.Identifier{})
+		testing.expect_value(t, tpm_pin.identifier, tpm_attestation.Identifier {})
 	}
 
 	// 3. Same-run slot reuse is refused after removal.
@@ -206,6 +209,7 @@ removal_by_grant_rules_and_multi_slot_file_names :: proc(t: ^testing.T) {
 		testing.expect_value(t, removal_by_grant_allowed(bad, 2, true, true, false, 1, true), Removal_By_Grant_Refusal.Actor_Not_Named)
 		testing.expect_value(t, removal_by_grant_allowed(1, bad, true, true, false, 1, true), Removal_By_Grant_Refusal.Target_Not_Named)
 	}
+
 	// Missing Principals scope.
 	testing.expect_value(t, removal_by_grant_allowed(1, 2, false, true, false, 1, true), Removal_By_Grant_Refusal.Missing_Grant)
 	// Absent target.
@@ -265,7 +269,8 @@ bootstrap_gating_slot_packing_and_self_removal_invariants :: proc(t: ^testing.T)
 	// alongside both short and maximum-length (23-byte) names, and refuses slots >= capacity.
 	full_name := "abcdefghijklmnopqrstuvw" // 23 bytes == NAME_LIMIT.
 	testing.expect_value(t, len(full_name), NAME_LIMIT)
-	for slot in u64(0) ..< PRINCIPAL_CAPACITY {
+
+	for slot in u64(0)..<PRINCIPAL_CAPACITY {
 		packed := record_name_and_slot_pack(full_name, slot)
 		out_name, out_len, out_slot, ok := record_name_and_slot_unpack(packed)
 		testing.expect(t, ok)
@@ -273,13 +278,14 @@ bootstrap_gating_slot_packing_and_self_removal_invariants :: proc(t: ^testing.T)
 		testing.expect_value(t, out_len, NAME_LIMIT)
 		testing.expect_value(t, string(out_name[:out_len]), full_name)
 	}
-	bad_raw := record_name_and_slot_pack("bob", 2)
-	bad_bytes := transmute([24]u8)bad_raw
-	bad_bytes[NAME_LIMIT] = u8(PRINCIPAL_CAPACITY)
-	_, _, bad_slot, bad_ok := record_name_and_slot_unpack(transmute([3]u64)bad_bytes)
+
+	bad_raw   := record_name_and_slot_pack("bob", 2)
+	bad_bytes := transmute([24]u8) bad_raw
+	bad_bytes[NAME_LIMIT]   = u8(PRINCIPAL_CAPACITY)
+	_, _, bad_slot, bad_ok := record_name_and_slot_unpack(transmute([3]u64) bad_bytes)
 	testing.expect(t, !bad_ok && bad_slot == PRINCIPAL_CAPACITY)
-	bad_bytes[NAME_LIMIT] = 255
-	_, _, max_slot, max_ok := record_name_and_slot_unpack(transmute([3]u64)bad_bytes)
+	bad_bytes[NAME_LIMIT]   = 255
+	_, _, max_slot, max_ok := record_name_and_slot_unpack(transmute([3]u64) bad_bytes)
 	testing.expect(t, !max_ok && max_slot == 255)
 
 	// Self-removal enforces the last-System-holder invariant identically to grant removal.
@@ -290,9 +296,9 @@ bootstrap_gating_slot_packing_and_self_removal_invariants :: proc(t: ^testing.T)
 	testing.expect(t, self_removal_allowed(true, 1, false), "allowed when caller is the last named principal")
 
 	// A target with pin_generation == 0 skips Free_Pin and clears marker directly.
-	no_pin_rec := Removal_Record{slot = 2, step = .Stores_Marked, pin_generation = 0, identifier = {0 = 1}}
+	no_pin_rec := Removal_Record {slot = 2, step = .Stores_Marked, pin_generation = 0, identifier = {0 = 1}}
 	testing.expect_value(t, removal_next_action(no_pin_rec, no_pin_rec.pin_generation != 0), Removal_Action.Clear_Marker)
-	with_pin_rec := Removal_Record{slot = 2, step = .Stores_Marked, pin_generation = 3, identifier = {0 = 1}}
+	with_pin_rec := Removal_Record {slot = 2, step = .Stores_Marked, pin_generation = 3, identifier = {0 = 1}}
 	testing.expect_value(t, removal_next_action(with_pin_rec, with_pin_rec.pin_generation != 0), Removal_Action.Free_Pin)
 }
 

@@ -6,17 +6,17 @@
 
 @(private = "file")
 slice_test_disk_guid :: proc() -> Gpt_Guid {
-	return gpt_guid_make(0x11223344, 0x5566, 0x7788, [8]u8{0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01})
+	return gpt_guid_make(0x11223344, 0x5566, 0x7788, [8]u8 {0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01})
 }
 
 @(private = "file")
 slice_test_part_guid :: proc(id: u8) -> Gpt_Guid {
-	return gpt_guid_make(0xA0B0C0D0, 0x1234, 0x5678, [8]u8{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, id})
+	return gpt_guid_make(0xA0B0C0D0, 0x1234, 0x5678, [8]u8 {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, id})
 }
 
 @(test)
 partition_window_find_matches_and_misses :: proc(t: ^testing.T) {
-	specs := [2]Gpt_Partition_Spec{
+	specs := [2]Gpt_Partition_Spec {
 		{
 			type_guid   = GUID_EFI_SYSTEM,
 			unique_guid = slice_test_part_guid(1),
@@ -60,7 +60,7 @@ partition_window_find_matches_and_misses :: proc(t: ^testing.T) {
 
 @(test)
 partition_window_translate_inactive_passthrough :: proc(t: ^testing.T) {
-	win := Partition_Window{first_lba = 4096, sector_count = 100, active = false}
+	win := Partition_Window {first_lba = 4096, sector_count = 100, active = false}
 
 	abs0, ok0 := partition_window_translate(win, 0, 8)
 	testing.expect(t, ok0)
@@ -77,7 +77,7 @@ partition_window_translate_inactive_passthrough :: proc(t: ^testing.T) {
 
 @(test)
 partition_window_translate_boundaries_and_out_of_bounds :: proc(t: ^testing.T) {
-	win := Partition_Window{first_lba = 4096, sector_count = 100, active = true}
+	win := Partition_Window {first_lba = 4096, sector_count = 100, active = true}
 
 	// Valid boundary translations.
 	abs_start, ok_start := partition_window_translate(win, 0, 1)
@@ -112,14 +112,14 @@ partition_window_translate_boundaries_and_out_of_bounds :: proc(t: ^testing.T) {
 	_, ok_too_wide := partition_window_translate(win, 0, 101)
 	testing.expect(t, !ok_too_wide)
 
-	empty_win := Partition_Window{first_lba = 4096, sector_count = 0, active = true}
+	empty_win   := Partition_Window {first_lba = 4096, sector_count = 0, active = true}
 	_, ok_empty := partition_window_translate(empty_win, 0, 1)
 	testing.expect(t, !ok_empty)
 }
 
 @(test)
 partition_window_translate_u64_overflow :: proc(t: ^testing.T) {
-	win := Partition_Window{first_lba = 4096, sector_count = 100, active = true}
+	win := Partition_Window {first_lba = 4096, sector_count = 100, active = true}
 
 	_, ok_rel_max := partition_window_translate(win, max(u64), 1)
 	testing.expect(t, !ok_rel_max)
@@ -131,7 +131,7 @@ partition_window_translate_u64_overflow :: proc(t: ^testing.T) {
 	testing.expect(t, !ok_sum_wrap)
 
 	// Window whose first_lba is near max(u64).
-	high_win := Partition_Window{first_lba = max(u64) - 5, sector_count = 10, active = true}
+	high_win := Partition_Window {first_lba = max(u64) - 5, sector_count = 10, active = true}
 
 	_, ok_first_wrap := partition_window_translate(high_win, 6, 1)
 	testing.expect(t, !ok_first_wrap)

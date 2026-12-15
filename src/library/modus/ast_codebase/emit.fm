@@ -24,7 +24,7 @@ ew_put :: proc "contextless" (w: ^Emit_Writer, text: string) {
 
 @(private = "file")
 ew_indent :: proc "contextless" (w: ^Emit_Writer, level: int) {
-	for _ in 0 ..< level {
+	for _ in 0..<level {
 		ew_put(w, "    ")
 	}
 }
@@ -39,21 +39,25 @@ ew_i64 :: proc "contextless" (w: ^Emit_Writer, value: i64) {
 		return
 	}
 	neg := value < 0
-	mag := neg ? u64(-(value + 1)) + 1 : u64(value)
+	mag := neg ?u64(-(value + 1)) + 1: u64(value)
 	tmp: [24]u8
 	tlen := 0
+
 	for mag > 0 && tlen < len(tmp) {
 		tmp[tlen] = u8('0' + (mag % 10))
-		mag /= 10
-		tlen += 1
+		mag      /= 10
+		tlen     += 1
 	}
+
 	if neg {
 		ew_put(w, "-")
 	}
 	out_buf: [24]u8
-	for i in 0 ..< tlen {
+
+	for i in 0..<tlen {
 		out_buf[i] = tmp[tlen - 1 - i]
 	}
+
 	ew_put(w, string(out_buf[:tlen]))
 }
 
@@ -75,14 +79,16 @@ c_type_text :: proc "contextless" (kind: Type_Kind) -> string {
 @(private = "file")
 emit_c_escaped_text :: proc "contextless" (w: ^Emit_Writer, text: string) {
 	ew_put(w, "\"")
-	for i in 0 ..< len(text) {
+
+	for i in 0..<len(text) {
 		ch := text[i]
 		if ch == '"' || ch == '\\' {
 			ew_put(w, "\\")
 		}
-		one := [1]u8{ch}
+		one := [1]u8 {ch}
 		ew_put(w, string(one[:]))
 	}
+
 	ew_put(w, "\"")
 }
 
@@ -113,7 +119,7 @@ emit_c_expr :: proc "contextless" (w: ^Emit_Writer, cb: ^Codebase, id: Node_Id, 
 	case .Int_Lit:
 		ew_i64(w, node.int_value)
 	case .Bool_Lit:
-		ew_put(w, node.bool_value ? "1" : "0")
+		ew_put(w, node.bool_value ?"1": "0")
 	case .Text_Lit:
 		emit_c_escaped_text(w, node_name(node))
 	case .Var:
@@ -136,12 +142,14 @@ emit_c_expr :: proc "contextless" (w: ^Emit_Writer, cb: ^Codebase, id: Node_Id, 
 	case .Call:
 		emit_c_expr(w, cb, node.child_a, depth + 1)
 		ew_put(w, "(")
-		for i in 0 ..< int(node.list_count) {
+
+		for i in 0..<int(node.list_count) {
 			if i > 0 {
 				ew_put(w, ", ")
 			}
 			emit_c_expr(w, cb, cb.list_items[int(node.list_start) + i], depth + 1)
 		}
+
 		ew_put(w, ")")
 	case .If_Expr:
 		ew_put(w, "(")
@@ -167,7 +175,7 @@ emit_c_stmt :: proc "contextless" (w: ^Emit_Writer, cb: ^Codebase, id: Node_Id, 
 	}
 	switch node.kind {
 	case .Block:
-		for i in 0 ..< int(node.list_count) {
+		for i in 0..<int(node.list_count) {
 			emit_c_stmt(w, cb, cb.list_items[int(node.list_start) + i], indent, depth + 1)
 		}
 	case .Let_Stmt:
@@ -219,7 +227,7 @@ emit_c_signature :: proc "contextless" (w: ^Emit_Writer, cb: ^Codebase, def_inde
 	if def.param_count == 0 {
 		ew_put(w, "void")
 	} else {
-		for p in 0 ..< int(def.param_count) {
+		for p in 0..<int(def.param_count) {
 			if p > 0 {
 				ew_put(w, ", ")
 			}
@@ -239,26 +247,30 @@ ast_emit_c :: proc "contextless" (cb: ^Codebase, out: []u8) -> (written: int, ok
 	if len(out) == 0 {
 		return 0, false
 	}
-	w := Emit_Writer{buf = out}
+	w := Emit_Writer {buf = out}
 	active_defs := 0
-	for d in 0 ..< int(cb.def_count) {
+
+	for d in 0..<int(cb.def_count) {
 		if cb.defs[d].active {
 			active_defs += 1
 		}
 	}
+
 	// Forward declarations when there are multiple definitions.
 	if active_defs > 1 {
-		for d in 0 ..< int(cb.def_count) {
+		for d in 0..<int(cb.def_count) {
 			if !cb.defs[d].active {
 				continue
 			}
 			emit_c_signature(&w, cb, d)
 			ew_put(&w, ";\n")
 		}
+
 		ew_put(&w, "\n")
 	}
 	emitted := 0
-	for d in 0 ..< int(cb.def_count) {
+
+	for d in 0..<int(cb.def_count) {
 		if !cb.defs[d].active {
 			continue
 		}
@@ -271,6 +283,7 @@ ast_emit_c :: proc "contextless" (cb: ^Codebase, out: []u8) -> (written: int, ok
 		ew_put(&w, "}\n")
 		emitted += 1
 	}
+
 	if w.overflow {
 		return 0, false
 	}
@@ -293,7 +306,7 @@ emit_lex_expr :: proc "contextless" (w: ^Emit_Writer, cb: ^Codebase, id: Node_Id
 	case .Int_Lit:
 		ew_i64(w, node.int_value)
 	case .Bool_Lit:
-		ew_put(w, node.bool_value ? "true" : "false")
+		ew_put(w, node.bool_value ?"true": "false")
 	case .Text_Lit:
 		emit_c_escaped_text(w, node_name(node))
 	case .Var:
@@ -316,12 +329,14 @@ emit_lex_expr :: proc "contextless" (w: ^Emit_Writer, cb: ^Codebase, id: Node_Id
 	case .Call:
 		emit_lex_expr(w, cb, node.child_a, depth + 1)
 		ew_put(w, "(")
-		for i in 0 ..< int(node.list_count) {
+
+		for i in 0..<int(node.list_count) {
 			if i > 0 {
 				ew_put(w, ", ")
 			}
 			emit_lex_expr(w, cb, cb.list_items[int(node.list_start) + i], depth + 1)
 		}
+
 		ew_put(w, ")")
 	case .If_Expr:
 		ew_put(w, "if ")
@@ -341,11 +356,13 @@ emit_lex_expr :: proc "contextless" (w: ^Emit_Writer, cb: ^Codebase, id: Node_Id
 		emit_lex_expr(w, cb, node.child_a, depth + 1)
 	case .Block:
 		ew_put(w, "{\n")
-		for i in 0 ..< int(node.list_count) {
+
+		for i in 0..<int(node.list_count) {
 			ew_indent(w, 1)
 			emit_lex_expr(w, cb, cb.list_items[int(node.list_start) + i], depth + 1)
 			ew_put(w, "\n")
 		}
+
 		ew_put(w, "}")
 	}
 }
@@ -355,7 +372,7 @@ ast_emit_lex :: proc "contextless" (cb: ^Codebase, def_index: int, out: []u8) ->
 	if def_index < 0 || def_index >= int(cb.def_count) || !cb.defs[def_index].active || len(out) == 0 {
 		return 0, false
 	}
-	w := Emit_Writer{buf = out}
+	w   := Emit_Writer {buf = out}
 	def := &cb.defs[def_index]
 	ew_put(&w, "fn ")
 	name := codebase_def_display_name(cb, def_index)
@@ -367,7 +384,8 @@ ast_emit_lex :: proc "contextless" (cb: ^Codebase, def_index: int, out: []u8) ->
 		ew_put(&w, hash_hex_prefix(def.hash, hex[:], 8))
 	}
 	ew_put(&w, "(")
-	for p in 0 ..< int(def.param_count) {
+
+	for p in 0..<int(def.param_count) {
 		if p > 0 {
 			ew_put(&w, ", ")
 		}
@@ -375,6 +393,7 @@ ast_emit_lex :: proc "contextless" (cb: ^Codebase, def_index: int, out: []u8) ->
 		ew_put(&w, ": ")
 		ew_put(&w, type_kind_name(def.params[p].type))
 	}
+
 	ew_put(&w, ") -> ")
 	ew_put(&w, type_kind_name(def.return_type))
 	ew_put(&w, " ")

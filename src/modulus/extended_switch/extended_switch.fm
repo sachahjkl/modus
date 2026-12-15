@@ -47,7 +47,7 @@ processor_tag :: #force_inline proc "contextless" (processor_index: u32) -> u32 
 // processor can match stale register state against it.
 thread_initialize :: #force_inline proc "contextless" (thread: ^Thread_State) {
 	thread.extended_generation += 1
-	thread.last_extended_cpu = NO_PROCESSOR
+	thread.last_extended_cpu    = NO_PROCESSOR
 }
 
 // thread_mark_modified invalidates any processor's cached extended state for a
@@ -55,7 +55,7 @@ thread_initialize :: #force_inline proc "contextless" (thread: ^Thread_State) {
 // writes or thread teardown).
 thread_mark_modified :: #force_inline proc "contextless" (thread: ^Thread_State) {
 	thread.extended_generation += 1
-	thread.last_extended_cpu = NO_PROCESSOR
+	thread.last_extended_cpu    = NO_PROCESSOR
 }
 
 // processor_invalidate forgets whichever thread's extended state lived in a
@@ -79,9 +79,9 @@ record_save :: #force_inline proc "contextless" (
 		thread.last_extended_cpu = NO_PROCESSOR
 		return
 	}
-	cache.last_extended_thread_index = thread_index
+	cache.last_extended_thread_index  = thread_index
 	cache.last_extended_thread_serial = thread_serial
-	cache.last_extended_generation = thread.extended_generation
+	cache.last_extended_generation    = thread.extended_generation
 	thread.last_extended_cpu = tag
 }
 

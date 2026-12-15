@@ -10,11 +10,13 @@ enc_test_keys :: proc() -> store_encryption.Store_Keys {
 	storage: store_encryption.Key
 	id: [32]u8
 	salt: store_encryption.Salt
-	for i in 0 ..< 32 {
+
+	for i in 0..<32 {
 		storage[i] = u8(i + 1)
-		id[i] = u8(i + 33)
-		salt[i] = u8(i + 65)
+		id[i]      = u8(i + 33)
+		salt[i]    = u8(i + 65)
 	}
+
 	keys, _ := store_encryption.store_keys_of(storage, id, salt)
 	return keys
 }
@@ -24,7 +26,7 @@ seal_node :: proc(keys: ^store_encryption.Store_Keys, src: ^Test_Disk, dst: ^Tes
 	node := src.blocks[ptr.block]
 	head := header(&node)
 	if head.level > 0 {
-		for idx in 0 ..< int(head.count) {
+		for idx in 0..<int(head.count) {
 			child_ptr := child_at(&node, TREE_SHAPE, idx)
 			child_ptr^ = seal_node(keys, src, dst, child_ptr^)
 		}
@@ -48,12 +50,14 @@ keyless_walk_of_encrypted_tree_accepts_sealed_nodes_and_refuses_bad_structure ::
 	defer _rt.heap_free(pool)
 
 	// Build a multi-leaf tree (20 entries -> 1 branch + multiple leaves).
-	work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
-	for i in u64(0) ..< 20 {
-		key := name_of_number(i + 100)
+	work := Work {pool = pool, source = &disk.source, shape = TREE_SHAPE}
+
+	for i in u64(0)..<20 {
+		key   := name_of_number(i + 100)
 		entry := entry_of_number(i + 100)
 		put(&work, key[:], ([^]u8)(&entry)[:size_of(entry)], false)
 	}
+
 	clear_root := finish(&work, &disk.writer)
 	testing.expect_value(t, pool.failure, Failure.None)
 
@@ -66,14 +70,14 @@ keyless_walk_of_encrypted_tree_accepts_sealed_nodes_and_refuses_bad_structure ::
 	clear_walk := (^Walk)(_rt.heap_alloc(size_of(Walk)))
 	defer _rt.heap_free(clear_walk)
 	clear_walk.source = &enc_disk.source
-	clear_walk.shape = TREE_SHAPE
+	clear_walk.shape  = TREE_SHAPE
 	testing.expect_value(t, walk_tree(clear_walk, enc_root), Failure.Damaged)
 
 	// Encrypted keyless walk (encrypted = true) succeeds and visits all 20 records.
 	enc_walk := (^Walk)(_rt.heap_alloc(size_of(Walk)))
 	defer _rt.heap_free(enc_walk)
-	enc_walk.source = &enc_disk.source
-	enc_walk.shape = TREE_SHAPE
+	enc_walk.source    = &enc_disk.source
+	enc_walk.shape     = TREE_SHAPE
 	enc_walk.encrypted = true
 	testing.expect_value(t, walk_tree(enc_walk, enc_root), Failure.None)
 	testing.expect_value(t, enc_walk.records, u64(20))

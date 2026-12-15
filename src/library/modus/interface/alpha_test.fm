@@ -55,9 +55,11 @@ alpha_canvas_of :: proc(pixels: []graphics.Color) -> graphics.Canvas {
 @(private = "file")
 alpha_colors_equal :: proc(a, b: []graphics.Color) -> bool {
 	if len(a) != len(b) do return false
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		if a[i] != b[i] do return false
 	}
+
 	return true
 }
 
@@ -72,15 +74,15 @@ alpha_background :: proc(pixels: []graphics.Color) {
 // The rectangles of a damage that cut the canvas into parts, across each
 // record of the tests.
 @(private = "file")
-ALPHA_PARTS :: [5]Rectangle{{0, 0, 9, ALPHA_HEIGHT}, {9, 0, 40, 13}, {9, 13, 40, ALPHA_HEIGHT}, {40, 0, 41, ALPHA_HEIGHT}, {41, 0, ALPHA_WIDTH, ALPHA_HEIGHT}}
+ALPHA_PARTS :: [5]Rectangle {{0, 0, 9, ALPHA_HEIGHT}, {9, 0, 40, 13}, {9, 13, 40, ALPHA_HEIGHT}, {40, 0, 41, ALPHA_HEIGHT}, {41, 0, ALPHA_WIDTH, ALPHA_HEIGHT}}
 
 // pattern_reference paints the cells of the grid of points in a box, cut to
 // the canvas, pixel by pixel from the definition of the pattern: a cell of
 // POINT_SIZE at POINT_STEP / 2 + n * POINT_STEP of the surface.
 @(private = "file")
 pattern_reference :: proc(canvas: graphics.Canvas, box: Rectangle, color: graphics.Color) {
-	for y in max(box.top, 0) ..< min(box.bottom, canvas.height) {
-		for x in max(box.left, 0) ..< min(box.right, canvas.width) {
+	for y in max(box.top, 0)..<min(box.bottom, canvas.height) {
+		for x in max(box.left, 0)..<min(box.right, canvas.width) {
 			in_x := ((x - graphics.POINT_STEP / 2) % graphics.POINT_STEP + graphics.POINT_STEP) % graphics.POINT_STEP < graphics.POINT_SIZE
 			in_y := ((y - graphics.POINT_STEP / 2) % graphics.POINT_STEP + graphics.POINT_STEP) % graphics.POINT_STEP < graphics.POINT_SIZE
 			if in_x && in_y {
@@ -99,7 +101,7 @@ pattern_reference :: proc(canvas: graphics.Canvas, box: Rectangle, color: graphi
 // of a damage.
 @(test)
 opaque_records_keep_their_pixels :: proc(t: ^testing.T) {
-	_ = blend_table()
+	_       = blend_table()
 	memory := (^Alpha_Tables)(_rt.heap_alloc(size_of(Alpha_Tables)))
 	defer _rt.heap_free(memory)
 	table := alpha_table_of(memory)
@@ -108,8 +110,8 @@ opaque_records_keep_their_pixels :: proc(t: ^testing.T) {
 	draw_horizontal_gradient(&table, -10, 14, 75, 9, 0x00FF0000, 0x000000FF)
 	draw_point_grid(&table, 2, 24, 80, 30)
 	draw_line(&table, 66, 42, 3, 42, 3, 0x0000FF80)
-	drawn := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
-	parts := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
+	drawn    := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
+	parts    := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
 	expected := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
 	defer _rt.heap_free(raw_data(drawn))
 	defer _rt.heap_free(raw_data(parts))
@@ -122,23 +124,28 @@ opaque_records_keep_their_pixels :: proc(t: ^testing.T) {
 	execute_in_rectangles(&table, alpha_canvas_of(parts), rectangles[:])
 	canvas := alpha_canvas_of(expected)
 	graphics.fill(canvas, -5, -3, 20, 12, 0x00ABCDEF)
-	for row in 0 ..< 30 {
+
+	for row in 0..<30 {
 		graphics.fill(canvas, 50, 30 + row, 40, 1, graphics.mix(0x00102030, 0x00F0E0D0, u32(row * 255 / 29)))
 	}
+
 	// A gradient across is the mix of its column, at the level of the 1/255
 	// steps, as a gradient down mixes its line.
 	columns: [75]graphics.Color
+
 	for &color, column in columns {
 		color = graphics.mix(0x00FF0000, 0x000000FF, u32(column * 255 / (len(columns) - 1)))
 	}
-	for row in 14 ..< 23 {
-		for column in 0 ..< len(columns) {
+
+	for row in 14..<23 {
+		for column in 0..<len(columns) {
 			x := column - 10
 			if x >= 0 && x < ALPHA_WIDTH {
 				expected[row * ALPHA_WIDTH + x] = columns[column]
 			}
 		}
 	}
+
 	pattern_reference(canvas, {2, 24, 82, 54}, graphics.colors.point)
 	start_x, start_y, end_x, end_y := line_ends_in_order(66, 42, 3, 42)
 	graphics.line(canvas, start_x, start_y, end_x, end_y, 3, 0x0000FF80)
@@ -154,15 +161,17 @@ opaque_records_keep_their_pixels :: proc(t: ^testing.T) {
 @(test)
 translucent_records_blend_by_the_rule_in_each_cut :: proc(t: ^testing.T) {
 	square_root := blend_table()
-	memory := (^Alpha_Tables)(_rt.heap_alloc(size_of(Alpha_Tables)))
+	memory      := (^Alpha_Tables)(_rt.heap_alloc(size_of(Alpha_Tables)))
 	defer _rt.heap_free(memory)
 	alpha_picture: [6 * 5]graphics.Color
+
 	for &pixel, index in alpha_picture {
-		alphas := [5]u32{0, 1, 128, 254, 255}
-		pixel = alphas[index % len(alphas)] << 24 | u32(index) * 0x00071F3B & 0x00FFFFFF
+		alphas := [5]u32 {0, 1, 128, 254, 255}
+		pixel   = alphas[index % len(alphas)] << 24 | u32(index) * 0x00071F3B & 0x00FFFFFF
 	}
-	pictures := [1][]graphics.Color{alpha_picture[:]}
-	table := alpha_table_of(memory)
+
+	pictures := [1][]graphics.Color {alpha_picture[:]}
+	table    := alpha_table_of(memory)
 	table.picture_memories = pictures[:]
 	PANEL :: 0x00204060
 	SHADOW :: 0x00000000
@@ -170,15 +179,17 @@ translucent_records_blend_by_the_rule_in_each_cut :: proc(t: ^testing.T) {
 	draw_rectangle_with_alpha(&table, 4, 2, 50, 20, draw_record.with_alpha(SHADOW, 96))
 	draw_vertical_gradient_with_alpha(&table, 30, -4, 30, 40, draw_record.opaque(0x00FF8000), draw_record.Draw_Color(0x00FF8000))
 	draw_horizontal_gradient_with_alpha(&table, -6, 30, 80, 10, draw_record.Draw_Color(0x0000FF00), draw_record.with_alpha(0x0000FF00, 200))
-	record_append(&table, placed_record(draw_record.Draw_Rectangle{color = draw_record.with_alpha(0x00FFFFFF, 50), repetition = POINT_GRID_PATTERN}, 0, 0, 0, ALPHA_WIDTH, ALPHA_HEIGHT))
+	record_append(&table, placed_record(draw_record.Draw_Rectangle {color = draw_record.with_alpha(0x00FFFFFF, 50), repetition = POINT_GRID_PATTERN}, 0, 0, 0, ALPHA_WIDTH, ALPHA_HEIGHT))
 	draw_picture_with_alpha(&table, 60, 38, {pixels = raw_data(alpha_picture[:]), width = 6, height = 5, stride = 6}, 1)
 	testing.expect_value(t, table.record_count, 6)
+
 	for record in table.records[:table.record_count] {
 		testing.expect(t, record_view(record).read, "the border refuses a translucent record")
 	}
+
 	testing.expect_value(t, record_view(table.records[5]).format, Picture_Format.Straight_Alpha)
-	drawn := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
-	parts := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
+	drawn    := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
+	parts    := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
 	expected := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
 	defer _rt.heap_free(raw_data(drawn))
 	defer _rt.heap_free(raw_data(parts))
@@ -192,16 +203,21 @@ translucent_records_blend_by_the_rule_in_each_cut :: proc(t: ^testing.T) {
 	canvas := alpha_canvas_of(expected)
 	graphics.fill(canvas, 10, 5, 40, 30, PANEL)
 	graphics.blend_fill(canvas, 4, 2, 50, 20, 96 << 24 | SHADOW, square_root)
-	for row in 0 ..< 40 {
+
+	for row in 0..<40 {
 		graphics.blend_fill(canvas, 30, -4 + row, 30, 1, graphics.mix_with_alpha(0xFFFF8000, 0x00FF8000, u32(row * 255 / 39)), square_root)
 	}
+
 	columns: [80]u32
+
 	for &color, column in columns {
 		color = graphics.mix_with_alpha(0x0000FF00, 0xC800FF00, u32(column * 255 / (len(columns) - 1)))
 	}
+
 	graphics.blend_copy(canvas, -6, 30, {pixels = raw_data(columns[:]), width = len(columns), height = 10, stride = 0}, square_root)
-	for y in 0 ..< ALPHA_HEIGHT {
-		for x in 0 ..< ALPHA_WIDTH {
+
+	for y in 0..<ALPHA_HEIGHT {
+		for x in 0..<ALPHA_WIDTH {
 			in_x := ((x - graphics.POINT_STEP / 2) % graphics.POINT_STEP + graphics.POINT_STEP) % graphics.POINT_STEP < graphics.POINT_SIZE
 			in_y := ((y - graphics.POINT_STEP / 2) % graphics.POINT_STEP + graphics.POINT_STEP) % graphics.POINT_STEP < graphics.POINT_SIZE
 			if in_x && in_y {
@@ -209,6 +225,7 @@ translucent_records_blend_by_the_rule_in_each_cut :: proc(t: ^testing.T) {
 			}
 		}
 	}
+
 	graphics.blend_copy(canvas, 60, 38, {pixels = raw_data(alpha_picture[:]), width = 6, height = 5, stride = 6}, square_root)
 	testing.expect(t, alpha_colors_equal(drawn, expected), "the translucent records draw other pixels than the blends")
 	testing.expect(t, alpha_colors_equal(parts, expected), "the translucent records in parts draw other pixels than the blends")
@@ -225,17 +242,17 @@ translucent_records_blend_by_the_rule_in_each_cut :: proc(t: ^testing.T) {
 a_translucent_rectangle_that_moves_damages_its_two_boxes :: proc(t: ^testing.T) {
 	_ = blend_table()
 	before_memory := (^Alpha_Tables)(_rt.heap_alloc(size_of(Alpha_Tables)))
-	now_memory := (^Alpha_Tables)(_rt.heap_alloc(size_of(Alpha_Tables)))
+	now_memory    := (^Alpha_Tables)(_rt.heap_alloc(size_of(Alpha_Tables)))
 	defer _rt.heap_free(before_memory)
 	defer _rt.heap_free(now_memory)
 	before := alpha_table_of(before_memory)
-	now := alpha_table_of(now_memory)
+	now    := alpha_table_of(now_memory)
 	draw_rectangle(&before, 0, 0, ALPHA_WIDTH, 10, 0x00808080)
 	draw_rectangle(&now, 0, 0, ALPHA_WIDTH, 10, 0x00808080)
 	draw_rectangle_with_alpha(&before, 5, 4, 20, 20, draw_record.with_alpha(0x00FF0000, 128))
 	draw_rectangle_with_alpha(&now, 30, 6, 20, 20, draw_record.with_alpha(0x00FF0000, 128))
 	surface := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
-	whole := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
+	whole   := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (ALPHA_WIDTH * ALPHA_HEIGHT)))[:ALPHA_WIDTH * ALPHA_HEIGHT]
 	defer _rt.heap_free(raw_data(surface))
 	defer _rt.heap_free(raw_data(whole))
 	graphics.clear(alpha_canvas_of(surface), graphics.colors.background)
@@ -257,11 +274,11 @@ a_translucent_rectangle_that_moves_damages_its_two_boxes :: proc(t: ^testing.T) 
 @(test)
 a_color_that_draws_nothing_has_one_form :: proc(t: ^testing.T) {
 	before_memory := (^Alpha_Tables)(_rt.heap_alloc(size_of(Alpha_Tables)))
-	now_memory := (^Alpha_Tables)(_rt.heap_alloc(size_of(Alpha_Tables)))
+	now_memory    := (^Alpha_Tables)(_rt.heap_alloc(size_of(Alpha_Tables)))
 	defer _rt.heap_free(before_memory)
 	defer _rt.heap_free(now_memory)
 	before := alpha_table_of(before_memory)
-	now := alpha_table_of(now_memory)
+	now    := alpha_table_of(now_memory)
 	draw_rectangle_with_alpha(&before, 1, 1, 8, 8, draw_record.Draw_Color(0x00FF0000))
 	draw_rectangle_with_alpha(&now, 1, 1, 8, 8, draw_record.with_alpha(0x000000FF, 0))
 	draw_vertical_gradient_with_alpha(&before, 1, 10, 8, 8, draw_record.Draw_Color(0x00123456), draw_record.Draw_Color(0x00654321))
@@ -269,16 +286,18 @@ a_color_that_draws_nothing_has_one_form :: proc(t: ^testing.T) {
 	draw_horizontal_gradient_with_alpha(&before, 1, 20, 8, 8, draw_record.Draw_Color(0x00FFFFFF), draw_record.Draw_Color(1))
 	draw_horizontal_gradient_with_alpha(&now, 1, 20, 8, 8, 0, 0)
 	testing.expect_value(t, before.record_count, 3)
-	for index in 0 ..< before.record_count {
+
+	for index in 0..<before.record_count {
 		testing.expect(t, before.records[index] == now.records[index], "two colors that draw nothing have other bytes")
 		testing.expect(t, record_view(before.records[index]).read, "the border refuses the record of the writer")
 		testing.expect(t, records_equal(&before, before.records[index], &now, now.records[index]), "the difference finds a change")
 	}
+
 	damage: Damage
 	damage_by_difference(&before, &now, &damage)
 	testing.expect_value(t, damage.count, 0)
 	// Written by hand in another form, the border refuses it.
-	by_hand := draw_record.record_of(draw_record.Draw_Rectangle{color = draw_record.Draw_Color(0x00FF0000)}, 0, 0, 0, draw_record.units_of_pixels(8), draw_record.units_of_pixels(8))
+	by_hand := draw_record.record_of(draw_record.Draw_Rectangle {color = draw_record.Draw_Color(0x00FF0000)}, 0, 0, 0, draw_record.units_of_pixels(8), draw_record.units_of_pixels(8))
 	testing.expect(t, !record_view(by_hand).read, "the border reads a color of alpha 0 that is not 0")
 	// A fade keeps the channels of its end of alpha 0.
 	fade_memory := (^Alpha_Tables)(_rt.heap_alloc(size_of(Alpha_Tables)))

@@ -56,20 +56,20 @@ Process_Font_Places :: struct {
 // and asks the module for its outlines. Flat integers: a record of an
 // export holds no struct.
 Held_Font :: struct {
-	font:              u16, // An Outline_Font of SCRIPT_FONTS.
-	standing:          Held_Standing,
-	own_monospace:     u8, // 1: Font_Measures.monospace of its own measures.
-	stated_monospace:  u8, // 1: Font_Measures.monospace of its stated measures.
-	reserved:          u8,
-	reserved_wide:     u16,
-	glyph_count:       u32,
-	own_advance:       i32,
-	own_x_height:      i32,
-	own_cap_height:    i32,
-	own_top:           i32,
-	own_bottom:        i32,
-	stated_advance:    i32,
-	stated_x_height:   i32,
+	font:     u16, // An Outline_Font of SCRIPT_FONTS.
+	standing: Held_Standing,
+	own_monospace:    u8, // 1: Font_Measures.monospace of its own measures.
+	stated_monospace: u8, // 1: Font_Measures.monospace of its stated measures.
+	reserved:         u8,
+	reserved_wide:    u16,
+	glyph_count:      u32,
+	own_advance:      i32,
+	own_x_height:     i32,
+	own_cap_height:   i32,
+	own_top:         i32,
+	own_bottom:      i32,
+	stated_advance:  i32,
+	stated_x_height: i32,
 	stated_cap_height: i32,
 	stated_top:        i32,
 	stated_bottom:     i32,
@@ -99,12 +99,12 @@ Contour_End :: struct {
 // Cell_Cluster: a cluster of a grid of cells (Cluster), as the module
 // reads it for the fast part; its marks are the records of a second table.
 Cell_Cluster :: struct {
-	base:          u32, // A code point.
-	base_valid:    u8, // 1: base is a character; 0: an invalid sequence.
-	dotted:        u8, // 1: the marks had no base; base is the dotted circle.
-	reserved:      u16,
-	start:         u32,
-	end:           u32,
+	base:       u32, // A code point.
+	base_valid: u8, // 1: base is a character; 0: an invalid sequence.
+	dotted:     u8, // 1: the marks had no base; base is the dotted circle.
+	reserved:   u16,
+	start:      u32,
+	end:        u32,
 	sara_am_taken: i32, // The byte of the SARA AM after it whose NIKHAHIT it took; -1: none.
 	mark_count:    u32,
 }
@@ -119,7 +119,7 @@ Cell_Mark :: struct {
 // module gives it to the fast part of its caller.
 held_font_of :: proc "contextless" (font: Outline_Font) -> (held: Held_Font) {
 	held.font = u16(font)
-	opened := font_at(&state.font_set, font)
+	opened   := font_at(&state.font_set, font)
 	switch {
 	case opened.opened:
 		held.standing = .Open
@@ -130,8 +130,8 @@ held_font_of :: proc "contextless" (font: Outline_Font) -> (held: Held_Font) {
 		held.standing = .Missing
 		return held
 	}
-	held.glyph_count = u32(opened.file.glyph_count)
-	held.own_monospace = u8(opened.own.monospace)
+	held.glyph_count      = u32(opened.file.glyph_count)
+	held.own_monospace    = u8(opened.own.monospace)
 	held.stated_monospace = u8(opened.stated.monospace)
 	held.own_advance, held.own_x_height, held.own_cap_height, held.own_top, held.own_bottom = i32(opened.own.advance), i32(opened.own.x_height), i32(opened.own.cap_height), i32(opened.own.top), i32(opened.own.bottom)
 	held.stated_advance, held.stated_x_height, held.stated_cap_height, held.stated_top, held.stated_bottom = i32(opened.stated.advance), i32(opened.stated.x_height), i32(opened.stated.cap_height), i32(opened.stated.top), i32(opened.stated.bottom)
@@ -163,7 +163,7 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 	}
 	slot^ = {held = true, opened = true}
 	slot.file.glyph_count = int(held.glyph_count)
-	slot.own = {advance = int(held.own_advance), x_height = int(held.own_x_height), cap_height = int(held.own_cap_height), top = int(held.own_top), bottom = int(held.own_bottom), monospace = held.own_monospace != 0}
+	slot.own    = {advance = int(held.own_advance), x_height = int(held.own_x_height), cap_height = int(held.own_cap_height), top = int(held.own_top), bottom = int(held.own_bottom), monospace = held.own_monospace != 0}
 	slot.stated = {advance = int(held.stated_advance), x_height = int(held.stated_x_height), cap_height = int(held.stated_cap_height), top = int(held.stated_top), bottom = int(held.stated_bottom), monospace = held.stated_monospace != 0}
 	return {}
 }
@@ -212,17 +212,19 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 	// the fonts of the set that are missing or refused.
 	@(private)
 	held_fonts_open :: proc "contextless" (boot_bytes, scripts_bytes: []u8) -> (missing: Outline_Fonts, called: bool) {
-		boot_arg := system.Bytes_To_Read{bytes = raw_data(boot_bytes), count = u64(len(boot_bytes)), capacity = u64(len(boot_bytes))}
-		scripts_arg := system.Bytes_To_Read{bytes = raw_data(scripts_bytes), count = u64(len(scripts_bytes)), capacity = u64(len(scripts_bytes))}
+		boot_arg    := system.Bytes_To_Read {bytes = raw_data(boot_bytes), count = u64(len(boot_bytes)), capacity = u64(len(boot_bytes))}
+		scripts_arg := system.Bytes_To_Read {bytes = raw_data(scripts_bytes), count = u64(len(scripts_bytes)), capacity = u64(len(scripts_bytes))}
 		records: [len(Outline_Font)]Held_Font
-		table := system.Table_To_Append(Held_Font){records = &records[0], capacity = len(records)}
+		table := system.Table_To_Append(Held_Font) {records = &records[0], capacity = len(records)}
 		error: errors.Error_Record
 		if opened, _ := module_process_fonts_open(&boot_arg, &scripts_arg, &table, &error); opened != .Succeeded {
 			return SCRIPT_FONTS, false
 		}
+
 		for held in records[:min(int(table.count), len(records))] {
 			missing += held_font_take(held)
 		}
+
 		return missing, true
 	}
 
@@ -231,7 +233,7 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 	@(private)
 	held_fonts_places :: proc "contextless" () -> (boot_bytes, scripts_bytes: []u8, ok: bool) {
 		records: [1]Process_Font_Places
-		table := system.Table_To_Append(Process_Font_Places){records = &records[0], capacity = 1}
+		table := system.Table_To_Append(Process_Font_Places) {records = &records[0], capacity = 1}
 		error: errors.Error_Record
 		if outcome, count := module_process_fonts_places(&table, &error); outcome != .Succeeded || count < 1 || table.count < 1 {
 			return nil, nil, false
@@ -271,7 +273,7 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 			width, called = module_width(spacing, text)
 			return 0, width, called
 		}
-		table := system.Table_To_Append(Placed_Glyph){records = raw_data(placed), capacity = u64(len(placed))}
+		table         := system.Table_To_Append(Placed_Glyph) {records = raw_data(placed), capacity = u64(len(placed))}
 		shaped, total := module_line_shape(i64(spacing.face), i64(spacing.size), &bytes, &table, &error)
 		if shaped != .Succeeded || total < 0 {
 			return 0, 0, false
@@ -281,6 +283,7 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 			for glyph in placed[:count] {
 				width += i64(glyph.advance)
 			}
+
 			return count, width, true
 		}
 		width, called = module_width(spacing, text)
@@ -291,9 +294,9 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 	// of the whole text, whose width the export writes.
 	@(private)
 	module_width :: proc "contextless" (spacing: ^Spacing, text: []u8) -> (width: i64, called: bool) {
-		bytes := text_to_read(text)
-		ranges := [1]Text_Range{{start = 0, count = u32(len(text))}}
-		table := system.Table_To_Change(Text_Range){records = &ranges[0], count = 1, capacity = 1}
+		bytes  := text_to_read(text)
+		ranges := [1]Text_Range {{start = 0, count = u32(len(text))}}
+		table  := system.Table_To_Change(Text_Range) {records = &ranges[0], count = 1, capacity = 1}
 		error: errors.Error_Record
 		if measured, ranges_measured := module_line_widths(i64(spacing.face), i64(spacing.size), &bytes, &table, &error); measured != .Succeeded || ranges_measured != 1 {
 			return 0, false
@@ -335,22 +338,24 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 	// module holds into an outline of the caller.
 	@(private)
 	held_glyph_outline :: proc "contextless" (face: Face, font: Outline_Font, glyph_index: int, outline: ^vector_font.Outline) -> bool {
-		points := system.Table_To_Append(Outline_Word){records = ([^]Outline_Word)(raw_data(outline.points)), capacity = u64(len(outline.points))}
-		contours := system.Table_To_Append(Contour_End){records = ([^]Contour_End)(raw_data(outline.contour_ends)), capacity = u64(len(outline.contour_ends))}
+		points   := system.Table_To_Append(Outline_Word) {records = ([^]Outline_Word)(raw_data(outline.points)), capacity = u64(len(outline.points))}
+		contours := system.Table_To_Append(Contour_End) {records = ([^]Contour_End)(raw_data(outline.contour_ends)), capacity = u64(len(outline.contour_ends))}
 		error: errors.Error_Record
 		read_outline, advance := module_glyph_outline(i64(face), i64(font), i64(glyph_index), &points, &contours, &error)
 		if read_outline != .Succeeded || advance < 0 || points.count > u64(len(outline.points)) || contours.count > u64(len(outline.contour_ends)) {
 			return false
 		}
-		outline.point_count = int(points.count)
+		outline.point_count   = int(points.count)
 		outline.contour_count = int(contours.count)
-		outline.advance = int(advance)
+		outline.advance       = int(advance)
+
 		// Each contour ends inside the points: the rasterizer reads by them.
 		for end in outline.contour_ends[:outline.contour_count] {
 			if end < 0 || end > outline.point_count {
 				return false
 			}
 		}
+
 		return true
 	}
 
@@ -361,8 +366,8 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 		bytes := text_to_read(text)
 		head: [1]Cell_Cluster
 		marks: [CLUSTER_MARK_LIMIT]Cell_Mark
-		head_table := system.Table_To_Append(Cell_Cluster){records = &head[0], capacity = 1}
-		mark_table := system.Table_To_Append(Cell_Mark){records = &marks[0], capacity = len(marks)}
+		head_table := system.Table_To_Append(Cell_Cluster) {records = &head[0], capacity = 1}
+		mark_table := system.Table_To_Append(Cell_Mark) {records = &marks[0], capacity = len(marks)}
 		error: errors.Error_Record
 		cluster_outcome, read := module_cell_cluster_read(i64(face), &bytes, i64(place), i64(sara_am_taken), &head_table, &mark_table, &error)
 		if cluster_outcome != .Succeeded || read < 0 {
@@ -376,10 +381,12 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 			return {}, false, false
 		}
 		cluster = {base = rune(found.base), base_valid = found.base_valid != 0, dotted = found.dotted != 0, mark_count = int(found.mark_count), start = int(found.start), end = int(found.end), sara_am_taken = int(found.sara_am_taken)}
+
 		for mark, index in marks[:found.mark_count] {
-			cluster.marks[index] = rune(mark.character)
+			cluster.marks[index]       = rune(mark.character)
 			cluster.mark_places[index] = mark.place
 		}
+
 		return cluster, true, true
 	}
 }
@@ -387,11 +394,13 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 // cell_cluster_of writes a cluster as the records of a grid of cells: the
 // module gives them to the fast part of its caller.
 cell_cluster_of :: proc "contextless" (cluster: ^Cluster, marks: []Cell_Mark) -> (head: Cell_Cluster, mark_count: int) {
-	head = {base = u32(cluster.base), base_valid = u8(cluster.base_valid), dotted = u8(cluster.dotted), start = u32(cluster.start), end = u32(cluster.end), sara_am_taken = i32(cluster.sara_am_taken)}
+	head       = {base = u32(cluster.base), base_valid = u8(cluster.base_valid), dotted = u8(cluster.dotted), start = u32(cluster.start), end = u32(cluster.end), sara_am_taken = i32(cluster.sara_am_taken)}
 	mark_count = min(cluster.mark_count, len(marks), CLUSTER_MARK_LIMIT)
-	for index in 0 ..< mark_count {
+
+	for index in 0..<mark_count {
 		marks[index] = {character = u32(cluster.marks[index]), place = cluster.mark_places[index]}
 	}
+
 	head.mark_count = u32(mark_count)
 	return head, mark_count
 }

@@ -26,17 +26,17 @@ TEST_PEER_MEMORY_ARENA_BYTES :: (
 )
 
 test_peer_memory_from_arena :: proc(arena: ^memory.Arena) -> Peer_Memory {
-	object_rows, ok1 := memory.arena_allocate_slice(arena, machine_sync.Stored_Object, TEST_OBJECT_ROWS)
-	object_bytes, ok2 := memory.arena_allocate_bytes(arena, TEST_OBJECT_BYTES, 8)
-	stores, ok3 := memory.arena_allocate_slice(arena, Exchanged_Store, TEST_STORES)
+	object_rows, ok1   := memory.arena_allocate_slice(arena, machine_sync.Stored_Object, TEST_OBJECT_ROWS)
+	object_bytes, ok2  := memory.arena_allocate_bytes(arena, TEST_OBJECT_BYTES, 8)
+	stores, ok3        := memory.arena_allocate_slice(arena, Exchanged_Store, TEST_STORES)
 	store_entries, ok4 := memory.arena_allocate_slice(arena, Store_Entry, TEST_STORES * STORE_VERSIONS_OF_A_STORE * TEST_STORE_ENTRIES)
 	store_conflicts, ok5 := memory.arena_allocate_slice(arena, Store_Conflict, TEST_STORES * STORE_VERSIONS_OF_A_STORE * TEST_STORE_CONFLICTS)
 	assert(ok1 && ok2 && ok3 && ok4 && ok5)
 	return Peer_Memory {
-		object_rows     = object_rows,
-		object_bytes    = object_bytes,
-		stores          = stores,
-		store_entries   = store_entries,
+		object_rows   = object_rows,
+		object_bytes  = object_bytes,
+		stores        = stores,
+		store_entries = store_entries,
 		store_conflicts = store_conflicts,
 	}
 }
@@ -46,7 +46,7 @@ test_peer_memory :: proc() -> (mem: Peer_Memory, backing: []u8) {
 	backing, alloc_ok = os.memory_allocate(TEST_PEER_MEMORY_ARENA_BYTES)
 	assert(alloc_ok)
 	arena := memory.arena_make(backing)
-	mem = test_peer_memory_from_arena(&arena)
+	mem    = test_peer_memory_from_arena(&arena)
 	return mem, backing
 }
 
@@ -63,12 +63,14 @@ Test_Store_State :: struct {
 }
 
 test_store_state :: proc(store: ^Exchanged_Store) -> (state: Test_Store_State) {
-	versions := [5]^Store_Version{&store.current, &store.common, &store.offered, &store.previous_common, &store.last_reply}
+	versions := [5]^Store_Version {&store.current, &store.common, &store.offered, &store.previous_common, &store.last_reply}
+
 	for version, index in versions {
 		state.versions[index] = {u64(version.count), u64(version.conflict_count)}
-		state.hashes[index] = store_version_hash(version)
+		state.hashes[index]   = store_version_hash(version)
 	}
-	state.flags = {store.in_use, store.has_offer, store.has_last_exchange}
+
+	state.flags  = {store.in_use, store.has_offer, store.has_last_exchange}
 	state.cursor = store.offer_cursor
 	return state
 }

@@ -21,27 +21,32 @@ written_file_check :: proc "contextless" (parts: writer.Module_Parts, file: []u8
 	validate(file) or error {
 		return {refusal = .Written_File_Not_Valid, value = u64(error)}
 	}
-	for index in 0 ..< len(parts.exports) {
+
+	for index in 0..<len(parts.exports) {
 		if _, ok := function(file, u32(index + 1)); !ok {
 			return {refusal = .Written_File_Not_Valid, table = .Functions, index = u64(index)}
 		}
 	}
-	for index in 0 ..< len(parts.records) {
+
+	for index in 0..<len(parts.records) {
 		if _, ok := record_type(file, u32(index + 1)); !ok {
 			return {refusal = .Record_Not_Valid, table = .Records, index = u64(index)}
 		}
 	}
-	for index in 0 ..< len(parts.facts) {
+
+	for index in 0..<len(parts.facts) {
 		if _, _, ok := fact(file, u32(index + 1)); !ok {
 			return {refusal = .Fact_Not_Valid, table = .Facts, index = u64(index), value = parts.facts[index].key}
 		}
 	}
-	for index in 0 ..< len(parts.enums) {
+
+	for index in 0..<len(parts.enums) {
 		if _, problem := enum_type(file, u32(index + 1)); problem != .None {
 			return {refusal = .Enum_Not_Valid, table = .Enums, index = u64(index), value = u64(problem)}
 		}
 	}
-	for index in 0 ..< len(parts.exports) {
+
+	for index in 0..<len(parts.exports) {
 		fn, _ := function(file, u32(index + 1))
 		if _, problem := function_enums_check(file, fn); problem != .None {
 			return {refusal = .Enum_Not_Valid, table = .Functions, index = u64(index), value = u64(problem)}
@@ -50,6 +55,7 @@ written_file_check :: proc "contextless" (parts: writer.Module_Parts, file: []u8
 			return {refusal = .Need_Not_Valid, table = .Functions, index = u64(index), value = u64(parameter)}
 		}
 	}
+
 	if row, problem := parameter_settings_check(file); problem != .None {
 		return {refusal = .Parameter_Setting_Not_Valid, table = .Parameter_Settings, index = u64(row) - 1, value = u64(problem)}
 	}

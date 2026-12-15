@@ -13,25 +13,25 @@ _rt :: #import "base:runtime"
 
 @(private = "file")
 TARGET :: Draw_Table_Venus_Target {
-	objects             = {
-		command_buffer      = 100,
-		queue               = 200,
-		fence               = 300,
-		pipeline_layout     = 400,
-		render_pass_base    = 1000,
-		framebuffer_base    = 2000,
-		buffer_base         = 3000,
-		image_base          = 4000,
-		pipeline_base       = 5000,
+	objects = {
+		command_buffer = 100,
+		queue = 200,
+		fence = 300,
+		pipeline_layout  = 400,
+		render_pass_base = 1000,
+		framebuffer_base = 2000,
+		buffer_base      = 3000,
+		image_base       = 4000,
+		pipeline_base    = 5000,
 		descriptor_set_base = 6000,
 	},
-	surface_width       = 64,
-	surface_height      = 48,
-	format              = .R8G8B8A8_Unorm,
+	surface_width  = 64,
+	surface_height = 48,
+	format         = .R8G8B8A8_Unorm,
 	vertex_buffer_bytes = 32768,
 	index_buffer_bytes  = 8192,
-	load_op             = .Clear,
-	clear_color         = {r_bits = 0x3F00_0000, a_bits = 0x3F80_0000},
+	load_op     = .Clear,
+	clear_color = {r_bits = 0x3F00_0000, a_bits = 0x3F80_0000},
 }
 
 @(private = "file")
@@ -41,7 +41,7 @@ pixels :: proc(value: int) -> i32 {
 
 @(private = "file")
 rectangle :: proc(color: u32, left, top, right, bottom: int) -> draw_record.Draw_Record {
-	return draw_record.record_of(draw_record.Draw_Rectangle{color = draw_record.Draw_Color(color)}, 0, pixels(left), pixels(top), pixels(right), pixels(bottom))
+	return draw_record.record_of(draw_record.Draw_Rectangle {color = draw_record.Draw_Color(color)}, 0, pixels(left), pixels(top), pixels(right), pixels(bottom))
 }
 
 @(private = "file")
@@ -55,7 +55,8 @@ put_point :: proc(text: []u8, offset: int, command: draw_record.Path_Command, x,
 @(private = "file")
 decode_all :: proc(t: ^testing.T, bytes: []u8, commands: []Decoded_Command, loc := #caller_location) -> int {
 	decoder := decoder_init(bytes)
-	count := 0
+	count   := 0
+
 	for decoder.cursor < len(bytes) {
 		command, problem := command_decode_next(&decoder)
 		testing.expect_value(t, problem, Venus_Problem.None, loc = loc)
@@ -66,13 +67,15 @@ decode_all :: proc(t: ^testing.T, bytes: []u8, commands: []Decoded_Command, loc 
 		commands[count] = command
 		count += 1
 	}
+
 	return count
 }
 
 @(private = "file")
 expect_types :: proc(t: ^testing.T, commands: []Decoded_Command, want: []Command_Type, loc := #caller_location) {
 	testing.expect_value(t, len(commands), len(want), loc = loc)
-	for index in 0 ..< min(len(commands), len(want)) {
+
+	for index in 0..<min(len(commands), len(want)) {
 		testing.expect_value(t, commands[index].command_type, want[index], loc = loc)
 	}
 }
@@ -108,14 +111,14 @@ empty_draw_table_becomes_a_clear_and_a_readback :: proc(t: ^testing.T) {
 	count := decode_all(t, destination[:result.written], commands[:])
 	testing.expect_value(t, u32(count), result.venus_command_count)
 	expect_types(t, commands[:count], {
-		.Begin_Command_Buffer, .Cmd_Pipeline_Barrier, .Cmd_Set_Viewport, .Cmd_Push_Constants, .Cmd_Begin_Render_Pass,
-		.Cmd_End_Render_Pass, .Cmd_Pipeline_Barrier, .Cmd_Copy_Image_To_Buffer, .Cmd_Pipeline_Barrier,
-		.End_Command_Buffer, .Queue_Submit,
-	})
+			.Begin_Command_Buffer, .Cmd_Pipeline_Barrier, .Cmd_Set_Viewport, .Cmd_Push_Constants, .Cmd_Begin_Render_Pass,
+			.Cmd_End_Render_Pass, .Cmd_Pipeline_Barrier, .Cmd_Copy_Image_To_Buffer, .Cmd_Pipeline_Barrier,
+			.End_Command_Buffer, .Queue_Submit,
+		})
 	// The clear drops the old contents: UNDEFINED to COLOR_ATTACHMENT_OPTIMAL,
 	// with no memory barrier, from the top of the pipe.
 	first := commands[1]
-	testing.expect_value(t, first.values[0], u64(transmute(u32)Pipeline_Stages{.Top_Of_Pipe}))
+	testing.expect_value(t, first.values[0], u64(transmute(u32) Pipeline_Stages {.Top_Of_Pipe}))
 	testing.expect_value(t, first.values[4], u64(Image_Layout.Undefined))
 	testing.expect_value(t, first.values[5], u64(Image_Layout.Color_Attachment_Optimal))
 	testing.expect_value(t, first.objects[1], Object_Id(4001))
@@ -136,8 +139,8 @@ empty_draw_table_becomes_a_clear_and_a_readback :: proc(t: ^testing.T) {
 	testing.expect_value(t, commands[7].values[2], u64(64))
 	testing.expect_value(t, commands[7].values[11], u64(64))
 	testing.expect_value(t, commands[7].values[12], u64(48))
-	testing.expect_value(t, commands[8].values[1], u64(transmute(u32)Pipeline_Stages{.Host}))
-	testing.expect_value(t, commands[8].values[3], u64(transmute(u32)Access_Flags{.Host_Read}))
+	testing.expect_value(t, commands[8].values[1], u64(transmute(u32) Pipeline_Stages {.Host}))
+	testing.expect_value(t, commands[8].values[3], u64(transmute(u32) Access_Flags {.Host_Read}))
 	testing.expect_value(t, commands[10].objects[0], Object_Id(200))
 	testing.expect_value(t, commands[10].objects[2], Object_Id(300))
 }
@@ -150,31 +153,31 @@ draw_table_becomes_the_exact_venus_frame :: proc(t: ^testing.T) {
 	text: [128]u8
 	copy(text[:], "modus")
 	path_first := 16
-	offset := put_point(text[:], path_first, .Move, 4, 4)
-	offset = put_point(text[:], offset, .Line, 20, 4)
-	offset = put_point(text[:], offset, .Line, 12, 20)
-	offset = put_point(text[:], offset, .Close, 0, 0)
-	records := draw_record.Draw_Record .[
+	offset     := put_point(text[:], path_first, .Move, 4, 4)
+	offset      = put_point(text[:], offset, .Line, 20, 4)
+	offset      = put_point(text[:], offset, .Line, 12, 20)
+	offset      = put_point(text[:], offset, .Close, 0, 0)
+	records := draw_record.Draw_Record.[
 		rectangle(0xFF20_4080, 0, 0, 64, 48),
 		rectangle(0x8000_FF00, 4, 4, 30, 30),
-		draw_record.record_of(draw_record.Draw_Clip_Push{}, 0, pixels(8), pixels(8), pixels(40), pixels(40)),
+		draw_record.record_of(draw_record.Draw_Clip_Push {}, 0, pixels(8), pixels(8), pixels(40), pixels(40)),
 		draw_record.record_of(draw_record.Draw_Gradient {
-			start_x = pixels(8), start_y = pixels(8), end_x = pixels(8), end_y = pixels(40),
-			start_color = draw_record.opaque(0xFF0000), end_color = draw_record.opaque(0x0000FF),
-		}, 0, pixels(8), pixels(8), pixels(40), pixels(40)),
-		draw_record.record_of(draw_record.Draw_Clip_Push{}, 0, pixels(16), pixels(16), pixels(24), pixels(24)),
+				start_x = pixels(8), start_y = pixels(8), end_x = pixels(8), end_y = pixels(40),
+				start_color = draw_record.opaque(0xFF0000), end_color = draw_record.opaque(0x0000FF),
+			}, 0, pixels(8), pixels(8), pixels(40), pixels(40)),
+		draw_record.record_of(draw_record.Draw_Clip_Push {}, 0, pixels(16), pixels(16), pixels(24), pixels(24)),
 		rectangle(0xFFFF_FFFF, 0, 0, 64, 48),
-		draw_record.record_of(draw_record.Draw_Clip_Pop{}, 0, 0, 0, 0, 0),
-		draw_record.record_of(draw_record.Draw_Clip_Pop{}, 0, 0, 0, 0, 0),
+		draw_record.record_of(draw_record.Draw_Clip_Pop {}, 0, 0, 0, 0, 0),
+		draw_record.record_of(draw_record.Draw_Clip_Pop {}, 0, 0, 0, 0, 0),
 		draw_record.record_of(draw_record.Draw_Text {
-			first = 0, count = 5, color = draw_record.opaque(0xFFFFFF),
-			origin_x = pixels(2), font = .Cells_8x16, weight = .Regular, size = u16(pixels(16)),
-		}, 0, pixels(2), pixels(30), pixels(42), pixels(46)),
-		draw_record.record_of(draw_record.Draw_Picture{memory = 0, format = .Opaque, first = 0, stride = 16, generation = 1}, 0, pixels(44), pixels(4), pixels(60), pixels(20)),
+				first = 0, count = 5, color = draw_record.opaque(0xFFFFFF),
+				origin_x = pixels(2), font = .Cells_8x16, weight = .Regular, size = u16(pixels(16)),
+			}, 0, pixels(2), pixels(30), pixels(42), pixels(46)),
+		draw_record.record_of(draw_record.Draw_Picture {memory = 0, format = .Opaque, first = 0, stride = 16, generation = 1}, 0, pixels(44), pixels(4), pixels(60), pixels(20)),
 		draw_record.record_of(draw_record.Draw_Path {
-			first = u32(path_first), count = u32(offset - path_first),
-			stroke_color = draw_record.opaque(0xFFFFFF), stroke_width = u32(pixels(2)),
-		}, 0, pixels(0), pixels(0), pixels(24), pixels(24)),
+				first = u32(path_first), count = u32(offset - path_first),
+				stroke_color = draw_record.opaque(0xFFFFFF), stroke_width = u32(pixels(2)),
+			}, 0, pixels(0), pixels(0), pixels(24), pixels(24)),
 	]
 	scratch: [65536]u8
 	destination: [32768]u8
@@ -191,11 +194,11 @@ draw_table_becomes_the_exact_venus_frame :: proc(t: ^testing.T) {
 	commands: [64]Decoded_Command
 	count := decode_all(t, destination[:result.written], commands[:])
 	testing.expect_value(t, u32(count), result.venus_command_count)
-	prologue := Command_Type .[
+	prologue := Command_Type.[
 		.Begin_Command_Buffer, .Cmd_Update_Buffer, .Cmd_Update_Buffer, .Cmd_Pipeline_Barrier, .Cmd_Set_Viewport,
 		.Cmd_Push_Constants, .Cmd_Begin_Render_Pass, .Cmd_Bind_Pipeline, .Cmd_Bind_Vertex_Buffers, .Cmd_Bind_Index_Buffer,
 	]
-	epilogue := Command_Type .[
+	epilogue := Command_Type.[
 		.Cmd_End_Render_Pass, .Cmd_Pipeline_Barrier, .Cmd_Copy_Image_To_Buffer, .Cmd_Pipeline_Barrier, .End_Command_Buffer, .Queue_Submit,
 	]
 	testing.expect(t, count > len(prologue) + len(epilogue))
@@ -204,8 +207,9 @@ draw_table_becomes_the_exact_venus_frame :: proc(t: ^testing.T) {
 
 	// The middle is scissors and draws only; each clip is one scissor.
 	scissors := 0
-	drawn_indices: u64 = 0
+	drawn_indices: u64  = 0
 	inner_scissor_seen := false
+
 	for command in commands[len(prologue):count - len(epilogue)] {
 		#partial switch command.command_type {
 		case .Cmd_Set_Scissor:
@@ -219,6 +223,7 @@ draw_table_becomes_the_exact_venus_frame :: proc(t: ^testing.T) {
 			testing.expect(t, false, "a %v inside the render pass")
 		}
 	}
+
 	testing.expect_value(t, u32(scissors), translation.scissor_change_count)
 	testing.expect(t, scissors >= 3, "the surface, the outer clip and the inner clip each have a scissor")
 	testing.expect(t, inner_scissor_seen, "the inner clip intersects the outer clip: 16, 16, 8, 8")
@@ -232,34 +237,34 @@ draw_table_becomes_the_exact_venus_frame :: proc(t: ^testing.T) {
 	// vkBeginCommandBuffer is 48 bytes; the data of vkCmdUpdateBuffer starts
 	// 48 bytes after its own start.
 	vertex_data := destination[48 + 48:][:translation.vertex_bytes_used]
-	first_x := transmute(f32)byte_order.read_u32_little_endian(vertex_data, 0)
-	first_alpha := transmute(f32)byte_order.read_u32_little_endian(vertex_data, 20)
+	first_x     := transmute(f32) byte_order.read_u32_little_endian(vertex_data, 0)
+	first_alpha := transmute(f32) byte_order.read_u32_little_endian(vertex_data, 20)
 	testing.expect_value(t, first_x, f32(0))
 	testing.expect_value(t, first_alpha, f32(1))
-	second_alpha := transmute(f32)byte_order.read_u32_little_endian(vertex_data, 4 * 32 + 20)
+	second_alpha := transmute(f32) byte_order.read_u32_little_endian(vertex_data, 4 * 32 + 20)
 	testing.expect(t, second_alpha > 0.5 && second_alpha < 0.51, "the alpha rectangle keeps its alpha")
 	// The uploads are visible to the vertex input in the first barrier.
 	barrier := commands[3]
-	testing.expect_value(t, barrier.values[0], u64(transmute(u32)Pipeline_Stages{.Transfer}))
-	testing.expect_value(t, barrier.values[1], u64(transmute(u32)Pipeline_Stages{.Vertex_Input, .Color_Attachment_Output}))
-	testing.expect_value(t, barrier.values[2], u64(transmute(u32)Access_Flags{.Transfer_Write}))
+	testing.expect_value(t, barrier.values[0], u64(transmute(u32) Pipeline_Stages {.Transfer}))
+	testing.expect_value(t, barrier.values[1], u64(transmute(u32) Pipeline_Stages {.Vertex_Input, .Color_Attachment_Output}))
+	testing.expect_value(t, barrier.values[2], u64(transmute(u32) Access_Flags {.Transfer_Write}))
 	testing.expect_value(t, barrier.values[6], u64(Image_Layout.Undefined))
 	testing.expect_value(t, barrier.values[7], u64(Image_Layout.Color_Attachment_Optimal))
 	testing.expect_value(t, commands[7].objects[1], Object_Id(5001))
 
 	// A frame that keeps the last contents leaves TRANSFER_SRC_OPTIMAL.
-	kept := TARGET
+	kept        := TARGET
 	kept.load_op = .Load
 	result, draw_problem, problem = draw_table_to_venus(records[:], text[:], kept, scratch[:], destination[:])
 	testing.expect_value(t, problem, Venus_Problem.None)
 	count = decode_all(t, destination[:result.written], commands[:])
 	testing.expect_value(t, commands[3].values[6], u64(Image_Layout.Transfer_Source_Optimal))
-	testing.expect_value(t, commands[3].values[4], u64(transmute(u32)Access_Flags{.Transfer_Read}))
+	testing.expect_value(t, commands[3].values[4], u64(transmute(u32) Access_Flags {.Transfer_Read}))
 }
 
 @(test)
 draw_table_translation_refusals_leave_the_destination_untouched :: proc(t: ^testing.T) {
-	records := [1]draw_record.Draw_Record{rectangle(0xFFFF_0000, 0, 0, 32, 32)}
+	records := [1]draw_record.Draw_Record {rectangle(0xFFFF_0000, 0, 0, 32, 32)}
 	scratch: [16384]u8
 	destination: [8192]u8
 	fill(destination[:], 0xAA)
@@ -287,14 +292,14 @@ draw_table_translation_refusals_leave_the_destination_untouched :: proc(t: ^test
 	target = TARGET
 	target.surface_height = MAX_IMAGE_DIMENSION + 1
 	refuse(t, records[:], target, scratch[:], destination[:], .Dimension_Too_Large)
-	target = TARGET
+	target        = TARGET
 	target.format = .Undefined
 	refuse(t, records[:], target, scratch[:], destination[:], .Unknown_Enum_Word)
 	target.format = .B8G8R8A8_Srgb
 	refuse(t, records[:], target, scratch[:], destination[:], .Unknown_Enum_Word)
 	target.format = Format(999)
 	refuse(t, records[:], target, scratch[:], destination[:], .Unknown_Enum_Word)
-	target = TARGET
+	target         = TARGET
 	target.load_op = .None
 	refuse(t, records[:], target, scratch[:], destination[:], .Unknown_Enum_Word)
 	target.load_op = webgpu_subset.Load_Op(77)
@@ -310,14 +315,14 @@ draw_table_translation_refusals_leave_the_destination_untouched :: proc(t: ^test
 	refuse(t, records[:], target, scratch[:], destination[:], .Object_Id_Overflow)
 
 	// A table that the border of the draw table refuses.
-	unbalanced := [1]draw_record.Draw_Record{draw_record.record_of(draw_record.Draw_Clip_Push{}, 0, 0, 0, pixels(8), pixels(8))}
+	unbalanced := [1]draw_record.Draw_Record {draw_record.record_of(draw_record.Draw_Clip_Push {}, 0, 0, 0, pixels(8), pixels(8))}
 	refuse(t, unbalanced[:], TARGET, scratch[:], destination[:], .Draw_Table_Refused, .Unbalanced_Clips_Or_Elements)
-	damaged := records
+	damaged        := records
 	damaged[0].kind = 200
 	refuse(t, damaged[:], TARGET, scratch[:], destination[:], .Draw_Table_Refused, .Invalid_Draw_Record)
 	target = TARGET
 	target.has_damage_rect = true
-	target.damage_rect = {x = 60, y = 0, width = 8, height = 8}
+	target.damage_rect     = {x = 60, y = 0, width = 8, height = 8}
 	refuse(t, records[:], target, scratch[:], destination[:], .Draw_Table_Refused, .Damage_Rect_Out_Of_Bounds)
 	// A scratch too small for the vertices, or for the commands, of the table.
 	refuse(t, records[:], TARGET, nil, destination[:], .Draw_Table_Refused, .Vertex_Buffer_Overflow)
@@ -350,12 +355,14 @@ draw_table_translation_refusals_leave_the_destination_untouched :: proc(t: ^test
 oversized_draw_table_is_refused :: proc(t: ^testing.T) {
 	RECTANGLES :: 600
 	records: [RECTANGLES]draw_record.Draw_Record
+
 	for &record, index in records {
 		record = rectangle(0xFF00_0000 | u32(index), index % 60, index / 60, index % 60 + 2, index / 60 + 2)
 	}
+
 	target := TARGET
 	target.vertex_buffer_bytes = 1 << 20
-	target.index_buffer_bytes = 1 << 20
+	target.index_buffer_bytes  = 1 << 20
 	scratch := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(1 << 18)))[:int(1 << 18)]
 	defer _rt.heap_free(raw_data(scratch))
 	destination := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(1 << 18)))[:int(1 << 18)]
@@ -375,23 +382,25 @@ oversized_draw_table_is_refused :: proc(t: ^testing.T) {
 
 @(test)
 draw_table_objects_are_created_in_order :: proc(t: ^testing.T) {
-	words := [6]u32{SPIRV_MAGIC, 0x0001_0300, 0, 4, 0, (1 << 16) | 17}
+	words := [6]u32 {SPIRV_MAGIC, 0x0001_0300, 0, 4, 0, (1 << 16) | 17}
 	code: [24]u8
+
 	for word, index in words {
 		byte_order.write_u32_little_endian(code[:], index * 4, word)
 	}
+
 	setup := Draw_Table_Venus_Setup {
-		device                   = 3,
-		image_memory             = 7001,
-		image_memory_bytes       = 64 * 48 * 4,
-		image_view               = 7002,
+		device       = 3,
+		image_memory = 7001,
+		image_memory_bytes = 64 * 48 * 4,
+		image_view         = 7002,
 		device_local_memory_type = 1,
-		buffer_memories          = {7003, 7004, 7005},
+		buffer_memories = {7003, 7004, 7005},
 		host_visible_memory_type = 2,
-		vertex_shader            = 90,
-		fragment_shader          = 91,
-		vertex_shader_code       = code[:],
-		fragment_shader_code     = code[:],
+		vertex_shader        = 90,
+		fragment_shader      = 91,
+		vertex_shader_code   = code[:],
+		fragment_shader_code = code[:],
 	}
 	storage: [4096]u8
 	encoder := encoder_init(storage[:])
@@ -399,11 +408,11 @@ draw_table_objects_are_created_in_order :: proc(t: ^testing.T) {
 	commands: [32]Decoded_Command
 	count := decode_all(t, encoder_bytes(&encoder), commands[:])
 	expect_types(t, commands[:count], {
-		.Create_Image, .Allocate_Memory, .Bind_Image_Memory, .Create_Image_View, .Create_Render_Pass, .Create_Framebuffer,
-		.Create_Shader_Module, .Create_Shader_Module, .Create_Pipeline_Layout, .Create_Graphics_Pipelines,
-		.Create_Buffer, .Allocate_Memory, .Bind_Buffer_Memory, .Create_Buffer, .Allocate_Memory, .Bind_Buffer_Memory,
-		.Create_Buffer, .Allocate_Memory, .Bind_Buffer_Memory,
-	})
+			.Create_Image, .Allocate_Memory, .Bind_Image_Memory, .Create_Image_View, .Create_Render_Pass, .Create_Framebuffer,
+			.Create_Shader_Module, .Create_Shader_Module, .Create_Pipeline_Layout, .Create_Graphics_Pipelines,
+			.Create_Buffer, .Allocate_Memory, .Bind_Buffer_Memory, .Create_Buffer, .Allocate_Memory, .Bind_Buffer_Memory,
+			.Create_Buffer, .Allocate_Memory, .Bind_Buffer_Memory,
+		})
 	// Each object has the id that the frame names.
 	testing.expect_value(t, commands[0].objects[1], Object_Id(4001))
 	testing.expect_value(t, commands[4].objects[1], Object_Id(1001))
@@ -418,18 +427,18 @@ draw_table_objects_are_created_in_order :: proc(t: ^testing.T) {
 	// starts from COLOR_ATTACHMENT_OPTIMAL and loads.
 	testing.expect_value(t, commands[4].values[2], u64(Attachment_Load_Op.Clear))
 	testing.expect_value(t, commands[4].values[6], u64(Image_Layout.Undefined))
-	kept := TARGET
+	kept        := TARGET
 	kept.load_op = .Load
-	encoder = encoder_init(storage[:])
+	encoder      = encoder_init(storage[:])
 	testing.expect_value(t, encode_draw_table_venus_objects(&encoder, kept, setup), Venus_Problem.None)
 	count = decode_all(t, encoder_bytes(&encoder), commands[:])
 	testing.expect_value(t, commands[4].values[2], u64(Attachment_Load_Op.Load))
 	testing.expect_value(t, commands[4].values[6], u64(Image_Layout.Color_Attachment_Optimal))
 
 	// A refusal of a late object keeps no byte of the earlier ones.
-	encoder = encoder_init(storage[:])
-	bad := setup
-	bad_code := code
+	encoder     = encoder_init(storage[:])
+	bad        := setup
+	bad_code   := code
 	bad_code[0] = 0
 	bad.fragment_shader_code = bad_code[:]
 	testing.expect_value(t, encode_draw_table_venus_objects(&encoder, TARGET, bad), Venus_Problem.Shader_Code_Invalid)
@@ -442,7 +451,7 @@ draw_table_objects_are_created_in_order :: proc(t: ^testing.T) {
 	bad = setup
 	bad.image_memory_bytes = 64 * 48 * 4 - 1
 	testing.expect_value(t, encode_draw_table_venus_objects(&encoder, TARGET, bad), Venus_Problem.Gpu_Buffer_Too_Small)
-	bad = setup
+	bad        = setup
 	bad.device = 0
 	testing.expect_value(t, encode_draw_table_venus_objects(&encoder, TARGET, bad), Venus_Problem.Zero_Object_Id)
 	short := encoder_init(storage[:512])

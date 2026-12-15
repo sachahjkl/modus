@@ -81,13 +81,14 @@ session_table_open :: proc "contextless" (ctx: ^system.Context) {
 // the last one or the first one whose row can still come. It gives the
 // time at which a waiting record settles, or WAIT_FOREVER.
 principals_settle :: proc "contextless" () -> (deadline: u64) {
-	written := intrinsics.atomic_load(&reader_head.written)
-	next, lost := op.log_first_kept(settled_next, written)
+	written     := intrinsics.atomic_load(&reader_head.written)
+	next, lost  := op.log_first_kept(settled_next, written)
 	settle_lost += lost
 	if lost != 0 {
 		scope_rules.root_fact_reset(&root_fact)
 	}
-	for ; next < written; next += 1 {
+
+	for; next < written; next += 1 {
 		record := record_copy(next) or {
 			settle_lost += 1
 			scope_rules.root_fact_reset(&root_fact)
@@ -111,6 +112,7 @@ principals_settle :: proc "contextless" () -> (deadline: u64) {
 			scope_counts[principal] += 1
 		}
 	}
+
 	settled_next = next
 	return system.WAIT_FOREVER
 }
@@ -125,7 +127,7 @@ record_settle :: proc "contextless" (record: ^op.Log_Record) -> (principal: u64,
 		return root_record_principal(record)
 	}
 	now := u64(system.time()) * 1000
-	age := now > record.time ? now - record.time : 0
+	age := now > record.time ?now - record.time: 0
 	return log_scope.settle_decision(session_table, u64(record.process), u64(record.process_serial), age)
 }
 
@@ -138,7 +140,7 @@ root_record_principal :: proc "contextless" (record: ^op.Log_Record) -> (princip
 		return scope_rules.root_fact_step(&root_fact, false, 0, 0, 0, principals.MACHINE)
 	}
 	fact := op.log_record_fact(record)
-	first_principal := fact.part == 0 ? fact_principal_field(fact) : principals.MACHINE
+	first_principal := fact.part == 0 ?fact_principal_field(fact): principals.MACHINE
 	return scope_rules.root_fact_step(&root_fact, true, fact.key, fact.part, fact.part_count, first_principal)
 }
 
@@ -156,7 +158,8 @@ fact_principal_field :: proc "contextless" (fact: ^op.Log_Fact) -> u64 {
 	if !found {
 		return principals.MACHINE
 	}
-	for number in u32(0) ..< description.field_count {
+
+	for number in u32(0)..<description.field_count {
 		field, field_ok := module.field(file, description, number)
 		if !field_ok || module.string_at(file, field.name_offset, field.name_count) != "principal" {
 			continue
@@ -170,6 +173,7 @@ fact_principal_field :: proc "contextless" (fact: ^op.Log_Fact) -> u64 {
 		}
 		return value
 	}
+
 	return principals.MACHINE
 }
 
@@ -186,12 +190,12 @@ record_settled :: proc "contextless" (number: u64) -> (place: Record_Principal, 
 // and the number that the reader sees (the scope number for a reader of a
 // principal).
 Scope_Walk :: struct {
-	scope:    log_scope.Scope,
-	after:    u64,
-	next:     u64,
-	end:      u64,
-	lost:     u64, // The records of the scope from after on that the ring no longer keeps.
-	first:    bool,
+	scope: log_scope.Scope,
+	after: u64,
+	next:  u64,
+	end:   u64,
+	lost:  u64, // The records of the scope from after on that the ring no longer keeps.
+	first: bool,
 }
 
 // scope_walk_begin starts a walk. A reader of a principal walks the
@@ -200,22 +204,22 @@ scope_walk_begin :: proc "contextless" (scope: log_scope.Scope, after: i64) -> (
 	walk.scope = scope
 	walk.after = u64(max(after, 0))
 	walk.first = true
-	written := intrinsics.atomic_load(&reader_head.written)
+	written   := intrinsics.atomic_load(&reader_head.written)
 	if scope.kind == .Whole_Log {
 		walk.next, walk.lost = op.log_first_kept(walk.after, written)
 		walk.end = written
 		return
 	}
 	walk.next, _ = op.log_first_kept(0, written)
-	walk.end = settled_next
+	walk.end     = settled_next
 	return
 }
 
 // scope_walk_next gives the next record of the walk, or ok false at its
 // end.
 scope_walk_next :: proc "contextless" (walk: ^Scope_Walk) -> (record: op.Log_Record, row_number: u64, ok: bool) {
-	for ; walk.next < walk.end; walk.next += 1 {
-		number := walk.next
+	for; walk.next < walk.end; walk.next += 1 {
+		number        := walk.next
 		copied, whole := record_copy(number)
 		if walk.scope.kind == .Whole_Log {
 			if !whole {
@@ -231,17 +235,18 @@ scope_walk_next :: proc "contextless" (walk: ^Scope_Walk) -> (record: op.Log_Rec
 		}
 		if walk.first {
 			walk.first = false
-			walk.lost = place.scope_number - walk.after
+			walk.lost  = place.scope_number - walk.after
 		}
 		walk.next += 1
 		return copied, place.scope_number, true
 	}
+
 	// A reader whose records from after on are all gone learns that they
 	// are gone, as many as its own count says.
 	if walk.first && walk.scope.kind == .Principal_Records && walk.scope.principal < principals.PRINCIPAL_CAPACITY {
 		walk.first = false
-		count := scope_counts[walk.scope.principal]
-		walk.lost = count > walk.after ? count - walk.after : 0
+		count     := scope_counts[walk.scope.principal]
+		walk.lost  = count > walk.after ?count - walk.after: 0
 	}
 	return {}, 0, false
 }

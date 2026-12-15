@@ -21,7 +21,7 @@ builder_append_bytes :: proc(b: ^Test_Builder, text: string) -> (first, count: u
 		return 0, 0
 	}
 	first = u32(b.byte_count)
-	copy(b.bytes[b.byte_count:], transmute([]u8)text)
+	copy(b.bytes[b.byte_count:], transmute([]u8) text)
 	b.byte_count += len(text)
 	return first, u32(len(text))
 }
@@ -31,10 +31,10 @@ builder_append_details :: proc(b: ^Test_Builder, details: []Element_Detail_Recor
 	if len(details) == 0 {
 		return 0, 0
 	}
-	aligned := (b.byte_count + 3) &~ int(3)
+	aligned     := (b.byte_count + 3) &~ int(3)
 	b.byte_count = aligned
-	first = u32(aligned)
-	size := len(details) * ELEMENT_DETAIL_RECORD_SIZE
+	first        = u32(aligned)
+	size        := len(details) * ELEMENT_DETAIL_RECORD_SIZE
 	intrinsics.mem_copy(&b.bytes[aligned], raw_data(details), size)
 	b.byte_count += size
 	return first, u16(len(details))
@@ -58,7 +58,7 @@ builder_push :: proc(
 ) {
 	nf, nc := builder_append_bytes(b, name)
 	df, dc := builder_append_details(b, details)
-	push := draw_record.Draw_Element_Push{
+	push := draw_record.Draw_Element_Push {
 		role         = role,
 		live         = live,
 		toggle       = toggle,
@@ -82,14 +82,14 @@ builder_push :: proc(
 
 @(private = "package")
 builder_pop :: proc(b: ^Test_Builder, element: u32 = 0) {
-	b.records[b.record_count] = draw_record.record_of(draw_record.Draw_Element_Pop{}, element, 0, 0, 0, 0)
+	b.records[b.record_count] = draw_record.record_of(draw_record.Draw_Element_Pop {}, element, 0, 0, 0, 0)
 	b.record_count += 1
 }
 
 @(private = "package")
 builder_clip_push :: proc(b: ^Test_Builder, left, top, right, bottom: int, element: u32 = 0) {
 	b.records[b.record_count] = draw_record.record_of(
-		draw_record.Draw_Clip_Push{},
+		draw_record.Draw_Clip_Push {},
 		element,
 		draw_record.units_of_pixels(left),
 		draw_record.units_of_pixels(top),
@@ -101,14 +101,14 @@ builder_clip_push :: proc(b: ^Test_Builder, left, top, right, bottom: int, eleme
 
 @(private = "package")
 builder_clip_pop :: proc(b: ^Test_Builder, element: u32 = 0) {
-	b.records[b.record_count] = draw_record.record_of(draw_record.Draw_Clip_Pop{}, element, 0, 0, 0, 0)
+	b.records[b.record_count] = draw_record.record_of(draw_record.Draw_Clip_Pop {}, element, 0, 0, 0, 0)
 	b.record_count += 1
 }
 
 @(private = "package")
 builder_text :: proc(b: ^Test_Builder, text: string, element: u32 = 0, x := 0, y := 0) {
 	first, count := builder_append_bytes(b, text)
-	primitive := draw_record.Draw_Text{
+	primitive := draw_record.Draw_Text {
 		first    = first,
 		count    = count,
 		color    = draw_record.opaque(0x00FFFFFF),
@@ -131,7 +131,7 @@ builder_text :: proc(b: ^Test_Builder, text: string, element: u32 = 0, x := 0, y
 @(private = "file")
 builder_rect :: proc(b: ^Test_Builder, element: u32 = 0, left := 0, top := 0, right := 20, bottom := 20) {
 	b.records[b.record_count] = draw_record.record_of(
-		draw_record.Draw_Rectangle{color = draw_record.opaque(0x00102030)},
+		draw_record.Draw_Rectangle {color = draw_record.opaque(0x00102030)},
 		element,
 		draw_record.units_of_pixels(left),
 		draw_record.units_of_pixels(top),
@@ -145,7 +145,7 @@ builder_rect :: proc(b: ^Test_Builder, element: u32 = 0, left := 0, top := 0, ri
 @(test)
 border_converters_refuse_unknown_words_and_bits :: proc(t: ^testing.T) {
 	// Element_Action: 0..=max valid, past max refused.
-	for word in 0 ..= 255 {
+	for word in 0..=255 {
 		action, ok := element_action_of_word(u8(word))
 		if word <= int(max(Element_Action)) {
 			testing.expect(t, ok && u8(action) == u8(word), "valid action refused")
@@ -155,24 +155,28 @@ border_converters_refuse_unknown_words_and_bits :: proc(t: ^testing.T) {
 	}
 
 	// Element_Actions: every bit past max(Element_Action) refused.
-	for bit in u64(max(Element_Action)) + 1 ..< 64 {
-		bad := u64(1) << bit
+	for bit in u64(max(Element_Action)) + 1..<64 {
+		bad   := u64(1) << bit
 		_, ok := element_actions_of_word(bad)
 		testing.expect(t, !ok, "unknown action bit accepted")
 		_, ok = element_actions_of_word(ELEMENT_ACTIONS_VALID_MASK | bad)
 		testing.expect(t, !ok, "valid actions with unknown bit accepted")
 	}
+
 	_, all_actions_ok := element_actions_of_word(ELEMENT_ACTIONS_VALID_MASK)
 	testing.expect(t, all_actions_ok, "all valid actions refused")
 
 	// Element_Detail_Kind: 0 and max+1 and max(u32) refused; 1..=max valid.
 	_, zero_detail_ok := element_detail_kind_of_word(0)
 	testing.expect(t, !zero_detail_ok, "detail kind 0 must be refused")
-	for word in u32(1) ..= u32(max(Element_Detail_Kind)) {
+
+	for word in u32(1)..=u32(max(Element_Detail_Kind)) {
 		kind, ok := element_detail_kind_of_word(word)
 		testing.expect(t, ok && u32(kind) == word, "valid detail kind refused")
 	}
+
 	bad_detail_kinds := u32.[u32(max(Element_Detail_Kind)) + 1, 255, 65535, max(u32)]
+
 	for bad in bad_detail_kinds {
 		_, ok := element_detail_kind_of_word(bad)
 		testing.expect(t, !ok, "unknown detail kind accepted")
@@ -180,31 +184,42 @@ border_converters_refuse_unknown_words_and_bits :: proc(t: ^testing.T) {
 
 	// Sub-enums: past max and max(u64) refused.
 	bad_orientations := u64.[u64(max(Element_Orientation)) + 1, max(u64)]
+
 	for bad in bad_orientations {
 		_, ok := element_orientation_of_word(bad)
 		testing.expect(t, !ok, "unknown orientation accepted")
 	}
+
 	bad_sorts := u64.[u64(max(Element_Sort)) + 1, max(u64)]
+
 	for bad in bad_sorts {
 		_, ok := element_sort_of_word(bad)
 		testing.expect(t, !ok, "unknown sort accepted")
 	}
+
 	bad_currents := u64.[u64(max(Element_Current)) + 1, max(u64)]
+
 	for bad in bad_currents {
 		_, ok := element_current_of_word(bad)
 		testing.expect(t, !ok, "unknown current accepted")
 	}
+
 	bad_popups := u64.[u64(max(Element_Popup)) + 1, max(u64)]
+
 	for bad in bad_popups {
 		_, ok := element_popup_of_word(bad)
 		testing.expect(t, !ok, "unknown popup accepted")
 	}
+
 	bad_auto_completes := u64.[u64(max(Element_Auto_Complete)) + 1, max(u64)]
+
 	for bad in bad_auto_completes {
 		_, ok := element_auto_complete_of_word(bad)
 		testing.expect(t, !ok, "unknown auto_complete accepted")
 	}
+
 	bad_relevants := u64.[ELEMENT_RELEVANT_VALID_MASK + 1, 1 << 8, max(u64)]
+
 	for bad in bad_relevants {
 		_, ok := element_relevant_of_word(bad)
 		testing.expect(t, !ok, "unknown relevant bit accepted")
@@ -223,7 +238,7 @@ element_detail_read_refuses_hostile_records :: proc(t: ^testing.T) {
 	testing.expect_value(t, r, Semantic_Tree_Refusal.Detail_Invalid)
 
 	// Non-zero reserved word is refused.
-	bad_reserved := detail_unsigned_record(.Level, 2)
+	bad_reserved         := detail_unsigned_record(.Level, 2)
 	bad_reserved.reserved = 1
 	_, r = element_detail_read(bad_reserved, valid_bytes[:])
 	testing.expect_value(t, r, Semantic_Tree_Refusal.Detail_Invalid)
@@ -301,9 +316,11 @@ semantic_tree_extract_refuses_every_fault :: proc(t: ^testing.T) {
 
 	// 4. Depth past ELEMENT_DEPTH_LIMIT.
 	b^ = {}
-	for i in 0 ..= ELEMENT_DEPTH_LIMIT {
+
+	for i in 0..=ELEMENT_DEPTH_LIMIT {
 		builder_push(b, u32(i + 1), .Group)
 	}
+
 	refusal, idx = semantic_tree_extract(b.records[:b.record_count], b.bytes[:b.byte_count], tree)
 	testing.expect_value(t, refusal, Semantic_Tree_Refusal.Push_Past_Depth_Limit)
 	testing.expect_value(t, idx, ELEMENT_DEPTH_LIMIT)
@@ -336,7 +353,7 @@ semantic_tree_extract_refuses_every_fault :: proc(t: ^testing.T) {
 
 	// 8. Name range out of bounds.
 	b^ = {}
-	b.records[0] = draw_record.record_of(draw_record.Draw_Element_Push{role = .Button, name_first = 0, name_count = 10}, 10, 0, 0, draw_record.units_of_pixels(20), draw_record.units_of_pixels(20))
+	b.records[0]   = draw_record.record_of(draw_record.Draw_Element_Push {role = .Button, name_first = 0, name_count = 10}, 10, 0, 0, draw_record.units_of_pixels(20), draw_record.units_of_pixels(20))
 	b.record_count = 1
 	builder_pop(b)
 	refusal, idx = semantic_tree_extract(b.records[:b.record_count], b.bytes[:0], tree)
@@ -346,8 +363,8 @@ semantic_tree_extract_refuses_every_fault :: proc(t: ^testing.T) {
 	// 9. Name with invalid UTF-8 bytes.
 	b^ = {}
 	b.bytes[0], b.bytes[1] = 0xFF, 0xFE
-	b.byte_count = 2
-	b.records[0] = draw_record.record_of(draw_record.Draw_Element_Push{role = .Button, name_first = 0, name_count = 2}, 10, 0, 0, draw_record.units_of_pixels(20), draw_record.units_of_pixels(20))
+	b.byte_count   = 2
+	b.records[0]   = draw_record.record_of(draw_record.Draw_Element_Push {role = .Button, name_first = 0, name_count = 2}, 10, 0, 0, draw_record.units_of_pixels(20), draw_record.units_of_pixels(20))
 	b.record_count = 1
 	builder_pop(b)
 	refusal, idx = semantic_tree_extract(b.records[:b.record_count], b.bytes[:b.byte_count], tree)
@@ -356,7 +373,7 @@ semantic_tree_extract_refuses_every_fault :: proc(t: ^testing.T) {
 
 	// 10. Detail range out of bounds.
 	b^ = {}
-	b.records[0] = draw_record.record_of(draw_record.Draw_Element_Push{role = .Button, detail_first = 0, detail_count = 1}, 10, 0, 0, draw_record.units_of_pixels(20), draw_record.units_of_pixels(20))
+	b.records[0]   = draw_record.record_of(draw_record.Draw_Element_Push {role = .Button, detail_first = 0, detail_count = 1}, 10, 0, 0, draw_record.units_of_pixels(20), draw_record.units_of_pixels(20))
 	b.record_count = 1
 	builder_pop(b)
 	refusal, idx = semantic_tree_extract(b.records[:b.record_count], b.bytes[:8], tree)
@@ -378,8 +395,8 @@ semantic_tree_audit_catches_every_accessibility_fault :: proc(t: ^testing.T) {
 	findings: [32]Audit_Finding
 
 	// 1. Focusable button with empty name + clickable button with no keyboard action.
-	b^ = {}
-	d_press := [1]Element_Detail_Record{detail_actions_record({.Press, .Focus})}
+	b^       = {}
+	d_press := [1]Element_Detail_Record {detail_actions_record({.Press, .Focus})}
 	builder_push(b, 1, .Button, states = {.Focusable}, details = d_press[:])
 	builder_pop(b)
 	// Clickable button with no actions and not focusable.
@@ -396,7 +413,7 @@ semantic_tree_audit_catches_every_accessibility_fault :: proc(t: ^testing.T) {
 	// 2. Unresolved relation + Protected field that attempted to publish a value + duplicate identity.
 	b^ = {}
 	secret_first, secret_count := builder_append_bytes(b, "my-secret")
-	bad_details := [3]Element_Detail_Record{
+	bad_details := [3]Element_Detail_Record {
 		detail_actions_record({.Focus, .Insert_Text}),
 		detail_range_record(.Value_Text, secret_first, secret_count),
 		detail_relation_record(.Labelled_By, 9999),
@@ -414,6 +431,7 @@ semantic_tree_audit_catches_every_accessibility_fault :: proc(t: ^testing.T) {
 	testing.expect_value(t, semantic_node_value_text(tree, &tree.nodes[0]), "")
 	testing.expect(t, .Insert_Text not_in tree.nodes[0].actions, "protected field must strip Insert_Text")
 	has_unresolved, has_protected, has_dup := false, false, false
+
 	for f in findings[:written] {
 		#partial switch f.problem {
 		case .Unresolved_Relation:
@@ -424,15 +442,18 @@ semantic_tree_audit_catches_every_accessibility_fault :: proc(t: ^testing.T) {
 			has_dup = true
 		}
 	}
+
 	testing.expect(t, has_unresolved && has_protected && has_dup, "audit must report unresolved relation, protected leak, and duplicate identity")
 
 	// 3. Focus count past SEMANTIC_FOCUS_LIMIT (64).
-	b^ = {}
-	act_focus := [1]Element_Detail_Record{detail_actions_record({.Press, .Focus})}
-	for i in 0 ..= SEMANTIC_FOCUS_LIMIT {
+	b^         = {}
+	act_focus := [1]Element_Detail_Record {detail_actions_record({.Press, .Focus})}
+
+	for i in 0..=SEMANTIC_FOCUS_LIMIT {
 		builder_push(b, u32(i + 1), .Button, states = {.Focusable}, name = "btn", details = act_focus[:])
 		builder_pop(b)
 	}
+
 	written, total = semantic_tree_audit(b.records[:b.record_count], b.bytes[:b.byte_count], tree, findings[:])
 	testing.expect_value(t, total, 1)
 	testing.expect_value(t, findings[0].problem, Audit_Problem.Focus_Count_Past_Limit)
@@ -456,7 +477,7 @@ semantic_tree_extract_resolves_names_relations_and_clips :: proc(t: ^testing.T) 
 	builder_pop(b)
 
 	val_first, val_count := builder_append_bytes(b, "alice")
-	tb_details := [4]Element_Detail_Record{
+	tb_details := [4]Element_Detail_Record {
 		detail_relation_record(.Labelled_By, 1),
 		detail_range_record(.Value_Text, val_first, val_count),
 		detail_unsigned_record(.Caret, 5),
@@ -465,7 +486,7 @@ semantic_tree_extract_resolves_names_relations_and_clips :: proc(t: ^testing.T) 
 	builder_push(b, 2, .Text_Box, left = 0, top = 24, right = 200, bottom = 48, states = {.Focusable, .Focused}, details = tb_details[:])
 	builder_pop(b)
 
-	btn_details := [1]Element_Detail_Record{detail_actions_record({.Press, .Focus})}
+	btn_details := [1]Element_Detail_Record {detail_actions_record({.Press, .Focus})}
 	builder_push(b, 3, .Button, left = 0, top = 56, right = 80, bottom = 80, states = {.Focusable}, toggle = .True, details = btn_details[:])
 	builder_text(b, "Save", 3)
 	builder_pop(b)
@@ -502,8 +523,8 @@ semantic_tree_extract_resolves_names_relations_and_clips :: proc(t: ^testing.T) 
 semantic_tree_diff_emits_every_event_kind :: proc(t: ^testing.T) {
 	before := (^Semantic_Tree)(_rt.heap_alloc(size_of(Semantic_Tree)))
 	before^ = {}
-	now := (^Semantic_Tree)(_rt.heap_alloc(size_of(Semantic_Tree)))
-	now^ = {}
+	now    := (^Semantic_Tree)(_rt.heap_alloc(size_of(Semantic_Tree)))
+	now^    = {}
 	defer _rt.heap_free(before)
 	defer _rt.heap_free(now)
 	b := (^Test_Builder)(_rt.heap_alloc(size_of(Test_Builder)))
@@ -512,8 +533,8 @@ semantic_tree_diff_emits_every_event_kind :: proc(t: ^testing.T) {
 
 	// Build frame 1.
 	val1_f, val1_c := builder_append_bytes(b, "abc")
-	tb1 := [2]Element_Detail_Record{detail_range_record(.Value_Text, val1_f, val1_c), detail_actions_record({.Focus, .Insert_Text})}
-	act_btn := [1]Element_Detail_Record{detail_actions_record({.Press, .Focus})}
+	tb1     := [2]Element_Detail_Record {detail_range_record(.Value_Text, val1_f, val1_c), detail_actions_record({.Focus, .Insert_Text})}
+	act_btn := [1]Element_Detail_Record {detail_actions_record({.Press, .Focus})}
 	builder_push(b, 1, .Button, states = {.Focusable, .Focused}, toggle = .False, name = "Play", details = act_btn[:])
 	builder_pop(b)
 	builder_push(b, 2, .Text_Box, states = {.Focusable}, name = "Filter", details = tb1[:])
@@ -535,7 +556,7 @@ semantic_tree_diff_emits_every_event_kind :: proc(t: ^testing.T) {
 	// Build frame 2: button renamed & toggled & unfocused, textbox focused & value changed, status live text changed, element 4 removed, element 5 added (Alert).
 	b^ = {}
 	val2_f, val2_c := builder_append_bytes(b, "abcd")
-	tb2 := [2]Element_Detail_Record{detail_range_record(.Value_Text, val2_f, val2_c), detail_actions_record({.Focus, .Insert_Text})}
+	tb2 := [2]Element_Detail_Record {detail_range_record(.Value_Text, val2_f, val2_c), detail_actions_record({.Focus, .Insert_Text})}
 	builder_push(b, 1, .Button, states = {.Focusable}, toggle = .True, name = "Pause", details = act_btn[:])
 	builder_pop(b)
 	builder_push(b, 2, .Text_Box, states = {.Focusable, .Focused}, name = "Filter", details = tb2[:])
@@ -553,9 +574,10 @@ semantic_tree_diff_emits_every_event_kind :: proc(t: ^testing.T) {
 	testing.expect(t, written == total && total > 0, "diff must report events")
 
 	seen: [Semantic_Event_Kind]int
-	saw_focus_1_to_2 := false
-	saw_polite_status := false
+	saw_focus_1_to_2    := false
+	saw_polite_status   := false
 	saw_assertive_alert := false
+
 	for ev in events[:written] {
 		seen[ev.kind] += 1
 		if ev.kind == .Focus_Changed && ev.previous == 1 && ev.element == 2 {
@@ -568,6 +590,7 @@ semantic_tree_diff_emits_every_event_kind :: proc(t: ^testing.T) {
 			saw_assertive_alert = true
 		}
 	}
+
 	testing.expect(t, seen[.Focus_Changed] == 1 && saw_focus_1_to_2, "expected Focus_Changed from 1 to 2")
 	testing.expect(t, seen[.Name_Changed] == 1, "expected Name_Changed on button 1")
 	testing.expect(t, seen[.State_Changed] == 2, "expected State_Changed on button 1 and textbox 2")
@@ -590,6 +613,7 @@ semantic_tree_edges_and_protected_diff_secrecy :: proc(t: ^testing.T) {
 	for role in Element_Role {
 		name := ELEMENT_ROLE_NAMES[role]
 		testing.expect(t, len(name) > 0, "role has empty WAI-ARIA name")
+
 		for other in Element_Role {
 			if other != role {
 				testing.expect(t, ELEMENT_ROLE_NAMES[other] != name, "duplicate role name")
@@ -607,7 +631,7 @@ semantic_tree_edges_and_protected_diff_secrecy :: proc(t: ^testing.T) {
 	// Signed negative range values + Described_By resolution.
 	builder_push(b, 1, .Note, name = "Temperature range")
 	builder_pop(b)
-	meter_details := [4]Element_Detail_Record{
+	meter_details := [4]Element_Detail_Record {
 		detail_integer_record(.Value_Minimum, -40),
 		detail_integer_record(.Value_Now, -12),
 		detail_integer_record(.Value_Maximum, 100),
@@ -625,12 +649,12 @@ semantic_tree_edges_and_protected_diff_secrecy :: proc(t: ^testing.T) {
 	// Protected field never emits Value_Changed or Live_Announcement across frames.
 	before := (^Semantic_Tree)(_rt.heap_alloc(size_of(Semantic_Tree)))
 	before^ = {}
-	now := (^Semantic_Tree)(_rt.heap_alloc(size_of(Semantic_Tree)))
-	now^ = {}
+	now    := (^Semantic_Tree)(_rt.heap_alloc(size_of(Semantic_Tree)))
+	now^    = {}
 	defer _rt.heap_free(before)
 	defer _rt.heap_free(now)
-	b^ = {}
-	act_prot := [1]Element_Detail_Record{detail_actions_record({.Focus, .Press})}
+	b^        = {}
+	act_prot := [1]Element_Detail_Record {detail_actions_record({.Focus, .Press})}
 	builder_push(b, 50, .Text_Box, states = {.Focusable, .Protected}, live = .Polite, name = "Passphrase", details = act_prot[:])
 	builder_text(b, "a", 50)
 	builder_pop(b)
@@ -650,12 +674,14 @@ semantic_tree_edges_and_protected_diff_secrecy :: proc(t: ^testing.T) {
 
 	// Node capacity exceeded: SEMANTIC_TREE_NODE_CAPACITY + 1 pushes must be refused cleanly.
 	many_len := 2 * (SEMANTIC_TREE_NODE_CAPACITY + 1)
-	many := ([^]draw_record.Draw_Record)(_rt.heap_alloc(size_of(draw_record.Draw_Record) * many_len))[:many_len]
+	many     := ([^]draw_record.Draw_Record)(_rt.heap_alloc(size_of(draw_record.Draw_Record) * many_len))[:many_len]
 	defer _rt.heap_free(raw_data(many))
-	for i in 0 ..= SEMANTIC_TREE_NODE_CAPACITY {
-		many[2 * i] = draw_record.record_of(draw_record.Draw_Element_Push{role = .Group}, u32(i + 1), 0, 0, draw_record.units_of_pixels(10), draw_record.units_of_pixels(10))
-		many[2 * i + 1] = draw_record.record_of(draw_record.Draw_Element_Pop{}, 0, 0, 0, 0, 0)
+
+	for i in 0..=SEMANTIC_TREE_NODE_CAPACITY {
+		many[2 * i]     = draw_record.record_of(draw_record.Draw_Element_Push {role = .Group}, u32(i + 1), 0, 0, draw_record.units_of_pixels(10), draw_record.units_of_pixels(10))
+		many[2 * i + 1] = draw_record.record_of(draw_record.Draw_Element_Pop {}, 0, 0, 0, 0, 0)
 	}
+
 	cap_refusal, idx := semantic_tree_extract(many, nil, tree)
 	testing.expect_value(t, cap_refusal, Semantic_Tree_Refusal.Node_Capacity_Exceeded)
 	testing.expect_value(t, idx, 2 * SEMANTIC_TREE_NODE_CAPACITY)

@@ -83,9 +83,9 @@ FEATURE_FLUSH :: 9 // The device has a cache for writes, and the request Flush.
 // A request of the device: a header that the device reads, the data, and a
 // status byte that the device writes.
 Request_Type :: enum u32 {
-	Read = 0,
-	Write = 1,
-	Flush = 4,
+	Read   = 0,
+	Write  = 1,
+	Flush  = 4,
 	Get_Id = 8,
 }
 SECTOR_SIZE :: 512
@@ -108,9 +108,9 @@ GPT_SCRATCH_SECTORS :: u64(system.PAGE_SIZE / SECTOR_SIZE)
 
 // A request in flight: one place, with three descriptors.
 Slot :: struct {
-	tag:    u32,
-	blocks: u64,
-	busy:   bool,
+	tag:     u32,
+	blocks:  u64,
+	busy:    bool,
 	command: block.Command, // For the error record of a refusal of the device.
 }
 
@@ -150,8 +150,8 @@ requests_done: u64
 blocks_moved: u64
 interrupts: u64
 
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -159,7 +159,7 @@ fail :: proc "contextless" (text: string) -> ! {
 // Refuse a torn capacity instead of combining words from different sizes.
 capacity_sectors :: proc "contextless" () -> u64 {
 	generation :: 0x15
-	before := virtio.load_8(device.common + generation)
+	before  := virtio.load_8(device.common + generation)
 	sectors := u64(virtio.load_32(device.device_config)) | u64(virtio.load_32(device.device_config + 4)) << 32
 	if before != virtio.load_8(device.common + generation) do return 0
 	return sectors
@@ -188,7 +188,7 @@ start :: proc "contextless" (queues: system.Handle) {
 	if queue_pages, queue_status := system.memory_size(queues); queue_status != .Succeeded || queue_pages < pci.QUEUE_PAGES {
 		fail("the memory of the queue is too small")
 	}
-	address, map_status := system.memory_map(queues, {.Write})
+	address, map_status       := system.memory_map(queues, {.Write})
 	physical, physical_status := system.memory_physical(machine, queues)
 	if map_status != .Succeeded || physical_status != .Succeeded {
 		fail("no physical address for the queue")
@@ -205,17 +205,18 @@ start :: proc "contextless" (queues: system.Handle) {
 	case .Bad_Notify:
 		fail("the notify register of the queue is outside the registers of the device")
 	}
-	headers = ([^]Header)(base + PAGE_REQUESTS * system.PAGE_SIZE)
+	headers  = ([^]Header)(base + PAGE_REQUESTS * system.PAGE_SIZE)
 	statuses = ([^]u8)(base + PAGE_REQUESTS * system.PAGE_SIZE + STATUS_PLACE)
 	virtio.ready(&device)
 
 	// Each place of a request has its three descriptors: the header, the
 	// data, the status.
-	requests := physical + PAGE_REQUESTS * system.PAGE_SIZE
+	requests  := physical + PAGE_REQUESTS * system.PAGE_SIZE
 	slot_count = min(queue.size / 3, SLOT_CAPACITY)
-	for slot in 0 ..< slot_count {
+
+	for slot in 0..<slot_count {
 		first := slot * 3
-		queue.descriptors[first] = {address = requests + u64(slot) * size_of(Header), length = size_of(Header), flags = virtio.DESCRIPTOR_NEXT, next = u16(first + 1)}
+		queue.descriptors[first]     = {address = requests + u64(slot) * size_of(Header), length = size_of(Header), flags = virtio.DESCRIPTOR_NEXT, next = u16(first + 1)}
 		queue.descriptors[first + 2] = {address = requests + STATUS_PLACE + u64(slot), length = 1, flags = virtio.DESCRIPTOR_DEVICE_WRITES}
 	}
 
@@ -237,13 +238,14 @@ virtio_read_sectors_sync :: proc "contextless" (
 	if slot_count == 0 || sector_count == 0 || u64(len(dest)) < sector_count * SECTOR_SIZE {
 		return false
 	}
-	lba := start_lba
-	remaining := sector_count
+	lba        := start_lba
+	remaining  := sector_count
 	done_bytes := 0
+
 	for remaining > 0 {
-		chunk := min(remaining, GPT_SCRATCH_SECTORS)
+		chunk       := min(remaining, GPT_SCRATCH_SECTORS)
 		chunk_bytes := int(chunk * SECTOR_SIZE)
-		headers[0] = {kind = .Read, sector = lba}
+		headers[0]   = {kind = .Read, sector = lba}
 		queue.descriptors[0].next = 1
 		queue.descriptors[1] = {
 			address = scratch_phys,
@@ -255,10 +257,12 @@ virtio_read_sectors_sync :: proc "contextless" (
 		virtio.give(&queue, 0)
 		virtio.notify(&queue)
 
-		deadline := system.answer_deadline(system.time())
+		deadline  := system.answer_deadline(system.time())
 		completed := false
+
 		for !completed {
 			wait := system.wait_begin()
+
 			for used in virtio.used(&queue) {
 				if used.id == 0 {
 					if used.length != u32(chunk_bytes) + 1 do return false
@@ -266,6 +270,7 @@ virtio_read_sectors_sync :: proc "contextless" (
 					break
 				}
 			}
+
 			if completed {
 				break
 			}
@@ -277,14 +282,16 @@ virtio_read_sectors_sync :: proc "contextless" (
 			}
 			system.wait_end(&wait, deadline)
 		}
+
 		if statuses[0] != 0 {
 			return false
 		}
 		intrinsics.mem_copy_non_overlapping(&dest[done_bytes], scratch_virt, chunk_bytes)
-		lba += chunk
-		remaining -= chunk
+		lba        += chunk
+		remaining  -= chunk
 		done_bytes += chunk_bytes
 	}
+
 	return true
 }
 
@@ -310,11 +317,11 @@ probe_virtio_gpt :: proc "contextless" (total_sectors: u64, scratch_virt: [^]u8,
 		return
 	}
 	partition_window = win
-	disk_blocks = win.sector_count / SECTORS_PER_BLOCK
+	disk_blocks      = win.sector_count / SECTORS_PER_BLOCK
 }
 
 complete :: proc "contextless" (tag: u32, outcome: call_outcome.Call_Outcome, values: [7]u64 = {}) {
-	ring.push(&clients.completions, ring.Record{kind = u32(outcome), tag = tag, values = values})
+	ring.push(&clients.completions, ring.Record {kind = u32(outcome), tag = tag, values = values})
 }
 
 // room says if the completion queue keeps a place for one more completion,
@@ -328,9 +335,9 @@ detach :: proc "contextless" () -> (call_outcome.Call_Outcome, [7]u64) {
 		return .Callee_Busy, errors.ring_fail(u32(block.Command.Detach), .Busy, .Requests, 0, i64(in_flight), 0)
 	}
 	if region_memory != 0 do system.close(region_memory)
-	region_memory = 0
+	region_memory   = 0
 	region_physical = 0
-	region_size = 0
+	region_size     = 0
 	return .Succeeded, {}
 }
 
@@ -360,9 +367,9 @@ attach :: proc "contextless" (handle: system.Handle) -> (call_outcome.Call_Outco
 	if region_memory != 0 {
 		system.close(region_memory)
 	}
-	region_memory = handle
+	region_memory   = handle
 	region_physical = physical
-	region_size = pages * system.PAGE_SIZE
+	region_size     = pages * system.PAGE_SIZE
 	return .Succeeded, {}
 }
 
@@ -419,44 +426,46 @@ submit :: proc "contextless" (command: ring.Record, kind: block.Command) -> (end
 		}
 	}
 	slot: u32 = SLOT_CAPACITY
-	for candidate in 0 ..< slot_count {
+
+	for candidate in 0..<slot_count {
 		if !slots[candidate].busy {
 			slot = candidate
 			break
 		}
 	}
+
 	if slot == SLOT_CAPACITY {
 		return .Succeeded, .Full, {}
 	}
-	head := slot * 3
+	head        := slot * 3
 	descriptors := queue.descriptors
 	switch kind {
 	case .Read, .Write:
-		headers[slot] = {kind = kind == .Read ? Request_Type.Read : Request_Type.Write, sector = abs_sector}
+		headers[slot] = {kind = kind == .Read ?Request_Type.Read: Request_Type.Write, sector = abs_sector}
 		descriptors[head].next = u16(head + 1)
-		descriptors[head + 1] = {address = region_physical + offset, length = u32(count * block.BLOCK_SIZE), flags = virtio.DESCRIPTOR_NEXT | (kind == .Read ? virtio.DESCRIPTOR_DEVICE_WRITES : 0), next = u16(head + 2)}
+		descriptors[head + 1]  = {address = region_physical + offset, length = u32(count * block.BLOCK_SIZE), flags = virtio.DESCRIPTOR_NEXT | (kind == .Read ?virtio.DESCRIPTOR_DEVICE_WRITES: 0), next = u16(head + 2)}
 	case .Flush:
 		headers[slot] = {kind = .Flush}
 		descriptors[head].next = u16(head + 2)
 		count = 0
 	case .Info:
 		identifiers[slot] = {}
-		headers[slot] = {kind = .Get_Id}
+		headers[slot]     = {kind = .Get_Id}
 		descriptors[head].next = u16(head + 1)
 		descriptors[head + 1] = {
 			address = identifiers_physical + u64(slot) * size_of(block.Device_Identifier),
-			length = size_of(block.Device_Identifier),
-			flags = virtio.DESCRIPTOR_NEXT | virtio.DESCRIPTOR_DEVICE_WRITES,
-			next = u16(head + 2),
+			length  = size_of(block.Device_Identifier),
+			flags   = virtio.DESCRIPTOR_NEXT | virtio.DESCRIPTOR_DEVICE_WRITES,
+			next    = u16(head + 2),
 		}
 		count = 0
 	case .None, .Attach, .Detach, .Statistics:
 		return .Operation_Unsupported, .Done, errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind))
 	}
-	statuses[slot] = 0xFF
-	slots[slot] = {tag = command.tag, blocks = count, busy = true, command = kind}
+	statuses[slot]  = 0xFF
+	slots[slot]     = {tag = command.tag, blocks = count, busy = true, command = kind}
 	deadlines[slot] = system.answer_deadline(system.time())
-	in_flight += 1
+	in_flight      += 1
 	virtio.give(&queue, u16(head))
 	return .Succeeded, .Sent, {}
 }
@@ -491,7 +500,7 @@ harvest :: proc "contextless" () -> (count: int) {
 				values = block.target_info(disk_blocks, REQUEST_BLOCKS_LIMIT, has_flush, whole, read_only, identifiers[slot])
 				if required_target != {} {
 					target_ready = !read_only && has_flush && whole && disk_blocks > 0 &&
-					               block.target_words(identifiers[slot]) == required_target
+					block.target_words(identifiers[slot]) == required_target
 				}
 			}
 		case 2:
@@ -502,13 +511,14 @@ harvest :: proc "contextless" () -> (count: int) {
 			values = errors.ring_fail(u32(slots[slot].command), .Device, .None, 0, 0, 0, i64(statuses[slot]))
 		}
 		complete(slots[slot].tag, status, values)
-		requests_done += 1
-		blocks_moved += slots[slot].blocks
-		slots[slot] = {}
+		requests_done  += 1
+		blocks_moved   += slots[slot].blocks
+		slots[slot]     = {}
 		deadlines[slot] = 0
-		in_flight -= 1
+		in_flight      -= 1
 		count += 1
 	}
+
 	return count
 }
 
@@ -526,8 +536,8 @@ Device_Stop :: enum {
 // given back to the device: the device can still write the data region of
 // a request that it did not answer, so the service stops and the root
 // service turns the bus master off (src/md/features/missing_hardware.md).
-stop_with_each_request_failed :: proc "contextless" (cause: Device_Stop) -> ! {
-	for slot in 0 ..< slot_count {
+stop_with_each_request_failed :: proc "contextless" (cause: Device_Stop) -> !{
+	for slot in 0..<slot_count {
 		if !slots[slot].busy {
 			continue
 		}
@@ -535,12 +545,13 @@ stop_with_each_request_failed :: proc "contextless" (cause: Device_Stop) -> ! {
 		// (room), so no completion is lost.
 		complete(slots[slot].tag, block.device_failure_outcome(slots[slot].command), block.no_answer_values(slots[slot].command))
 	}
+
 	system.wake_reader(&clients.completions)
 	switch cause {
 	case .No_Answer:
-		system.log_fact(.Error, Device_Silent{bound = value_kinds.Time_In_Milliseconds(system.ANSWER_BOUND_MILLISECONDS), in_flight = u64(in_flight)})
+		system.log_fact(.Error, Device_Silent {bound = value_kinds.Time_In_Milliseconds(system.ANSWER_BOUND_MILLISECONDS), in_flight = u64(in_flight)})
 	case .Needs_Reset:
-		system.log_fact(.Error, Device_Needs_Reset{in_flight = u64(in_flight)})
+		system.log_fact(.Error, Device_Needs_Reset {in_flight = u64(in_flight)})
 	}
 	system.stop(.Failed)
 }
@@ -578,9 +589,9 @@ stop_with_each_request_failed :: proc "contextless" (cause: Device_Stop) -> ! {
 // `No_Answer` of the device, the line says the cause, and
 // the service stops with `Failed`. Else it never returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	machine = ctx.handles[pci.GRANT_MACHINE]
-	interrupt = ctx.handles[pci.GRANT_INTERRUPT]
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	machine     = ctx.handles[pci.GRANT_MACHINE]
+	interrupt   = ctx.handles[pci.GRANT_INTERRUPT]
 	ring_memory = ctx.handles[block.SERVICE_RING]
 	status: call_outcome.Call_Outcome
 	if clients, status = system.ring_open(ring_memory, receive_handles = true); status != .Succeeded {
@@ -591,7 +602,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("no configuration of the device")
 	}
 	configuration := ([^]u8)(configuration_address)[:pci.CONFIGURATION_SIZE]
-	for index in 0 ..< len(required_target) do required_target[index] = ctx.values[block.TARGET_VALUE + index]
+
+	for index in 0..<len(required_target) do required_target[index] = ctx.values[block.TARGET_VALUE + index]
+
 	target_ready = required_target == {}
 	if !target_ready && pci_is_nvme_controller(configuration) do fail("the installation target must be a VirtIO disk")
 	if pci_is_nvme_controller(configuration) {
@@ -605,9 +618,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// A device with a Flush and a device without one are two sentences: each
 	// one is a fact type.
 	if has_flush {
-		system.log_fact(.Info, Ready_With_Flush{disk_size = value_kinds.Size_In_Blocks(disk_blocks), queue_size = u64(queue.size), requests_in_flight = u64(slot_count)})
+		system.log_fact(.Info, Ready_With_Flush {disk_size = value_kinds.Size_In_Blocks(disk_blocks), queue_size = u64(queue.size), requests_in_flight = u64(slot_count)})
 	} else {
-		system.log_fact(.Info, Ready_Without_Flush{disk_size = value_kinds.Size_In_Blocks(disk_blocks), queue_size = u64(queue.size), requests_in_flight = u64(slot_count)})
+		system.log_fact(.Info, Ready_Without_Flush {disk_size = value_kinds.Size_In_Blocks(disk_blocks), queue_size = u64(queue.size), requests_in_flight = u64(slot_count)})
 	}
 
 	waiting: ring.Record
@@ -615,8 +628,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
-		wait := system.wait_begin() // An interrupt of the device is an event.
+		wait    := system.wait_begin() // An interrupt of the device is an event.
 		changed := harvest()
 		// A wake with requests in flight and no completion: the deadline,
 		// a new command, or a device that serves no more. The register is
@@ -629,6 +643,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if system.time() >= system.answer_deadline_earliest(deadlines[:slot_count]) {
 			stop_with_each_request_failed(.No_Answer)
 		}
+
 		for room() {
 			command: ring.Record
 			if has_waiting {
@@ -656,7 +671,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			case .Statistics:
 				results, _ := system.call(.Interrupt_Read, u64(interrupt))
 				interrupts += results[0]
-				values = {0 = requests_done, 1 = blocks_moved, 2 = system.kernel_entries(), 3 = interrupts}
+				values      = {0 = requests_done, 1 = blocks_moved, 2 = system.kernel_entries(), 3 = interrupts}
 			case .Read, .Write, .Flush, .Info:
 				if kind == .Info && command.values[0] != u64(block.Info_Request.Target) {
 					if command.values[0] == u64(block.Info_Request.Capacity) {
@@ -682,6 +697,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			complete(command.tag, result, values)
 			changed += 1
 		}
+
 		virtio.notify(&queue)
 		if changed != 0 {
 			system.wake_reader(&clients.completions)

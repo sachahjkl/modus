@@ -10,14 +10,15 @@ pr :: #import "modus:contract/plans_recipes"
 // before trusting a child name. The service serialises store changes.
 @(private)
 archive_verify :: proc "contextless" (state: ^Recipes_State, hash: blake3.Hash, tree: bool) -> (length: u64, refusal: pr.Recipe_Refusal) {
-	name := pr.blob_object_name(hash)
-	text := pr.private_object_name_text(&name)
+	name   := pr.blob_object_name(hash)
+	text   := pr.private_object_name_text(&name)
 	hasher := blake3.hasher_make()
 	if tree do hasher = blake3.hasher_make_derive_key(tree_hash.TREE_HASH_DOMAIN)
+
 	for {
 		bytes, status := pr.private_store_read_range(&state.store, text, length, state.store_piece[:])
 		switch status {
-		case .Absent: return 0, length == 0 ? .Input_Absent : .Store_Damaged
+		case .Absent: return 0, length == 0 ? .Input_Absent: .Store_Damaged
 		case .Failed: return 0, .Store_Failed
 		case .Too_Large: return 0, .Store_Damaged
 		case .Ok:
@@ -27,6 +28,7 @@ archive_verify :: proc "contextless" (state: ^Recipes_State, hash: blake3.Hash, 
 		if tree && length > tree_hash.MAX_ENCODED_TREE_BYTES do return 0, .Store_Damaged
 		blake3.hasher_update(&hasher, bytes)
 	}
+
 	if blake3.hasher_finish(&hasher) != hash do return 0, .Store_Damaged
 	return length, .None
 }
@@ -35,8 +37,8 @@ archive_verify :: proc "contextless" (state: ^Recipes_State, hash: blake3.Hash, 
 Archive_Cursor :: struct {
 	hash: blake3.Hash,
 	length, offset: int,
-	remaining: int,
-	parts: bool,
+	remaining:      int,
+	parts:    bool,
 	previous: [tree_hash.ENTRY_NAME_CAPACITY]u8,
 	previous_length: int,
 }
@@ -47,15 +49,17 @@ Archive_Cursor :: struct {
 archive_window :: proc "contextless" (state: ^Recipes_State, cursor: ^Archive_Cursor) -> ([]u8, pr.Recipe_Refusal) {
 	name := pr.blob_object_name(cursor.hash)
 	// tree_entry_next expects an offset past the header in each window.
-	start := max(0, cursor.offset - tree_hash.HEADER_SIZE)
+	start  := max(0, cursor.offset - tree_hash.HEADER_SIZE)
 	window := state.cache_staging[:min(len(state.cache_staging), cursor.length - start)]
 	filled := 0
+
 	for filled < min(len(window), tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST) {
 		bytes, status := pr.private_store_read_range(&state.store, pr.private_object_name_text(&name), u64(start + filled), window[filled:])
 		if status == .Failed do return nil, .Store_Failed
 		if status != .Ok || len(bytes) == 0 do return nil, .Store_Damaged
 		filled += len(bytes)
 	}
+
 	return window[:filled], .None
 }
 
@@ -75,13 +79,14 @@ source_cached :: proc "contextless" (state: ^Recipes_State, expected: source_arc
 	// Use the idle build buffer for the path, not the service stack.
 	base := uintptr(&state.build_staging[0])
 	alignment :: uintptr(align_of(Archive_Cursor))
-	aligned := (base + alignment - 1) &~ (alignment - 1)
+	aligned  := (base + alignment - 1) &~ (alignment - 1)
 	capacity := (len(state.build_staging) - int(aligned - base)) / size_of(Archive_Cursor)
 	if capacity < 1 do return false, .Input_Too_Large
-	stack := ([^]Archive_Cursor)(aligned)[:capacity]
+	stack   := ([^]Archive_Cursor)(aligned)[:capacity]
 	stack[0] = {hash = expected.tree}
-	depth := 1
+	depth   := 1
 	window: []u8
+
 	for depth > 0 {
 		cursor := &stack[depth - 1]
 		if cursor.offset == 0 {
@@ -89,12 +94,12 @@ source_cached :: proc "contextless" (state: ^Recipes_State, expected: source_arc
 			if check == .Input_Absent do return false, .None
 			if check != .None do return false, check
 			if length < tree_hash.HEADER_SIZE do return false, .Store_Damaged
-			cursor.length = int(length)
+			cursor.length   = int(length)
 			window, refusal = archive_window(state, cursor)
 			if refusal != .None do return false, refusal
 			if !format_header.accepted(format_header.header_read(window, .Content_Tree)) do return false, .Store_Damaged
 			cursor.remaining = tree_hash.tree_entry_count(window)
-			cursor.parts = tree_hash.tree_holds_parts(window)
+			cursor.parts     = tree_hash.tree_holds_parts(window)
 			if cursor.remaining > tree_hash.MAX_TREE_ENTRIES || (cursor.parts && cursor.remaining > tree_hash.PART_FANOUT) do return false, .Store_Damaged
 			cursor.offset = tree_hash.HEADER_SIZE
 		}
@@ -113,8 +118,8 @@ source_cached :: proc "contextless" (state: ^Recipes_State, expected: source_arc
 		name := entry.name[:entry.name_length]
 		if tree_hash.compare_name_bytes(cursor.previous[:cursor.previous_length], name) >= 0 do return false, .Store_Damaged
 		cursor.previous_length = copy(cursor.previous[:], name)
-		cursor.remaining -= 1
-		cursor.offset += next - tree_hash.HEADER_SIZE
+		cursor.remaining      -= 1
+		cursor.offset         += next - tree_hash.HEADER_SIZE
 		window = window[next - tree_hash.HEADER_SIZE:]
 		switch entry.kind {
 		case .Object:
@@ -124,8 +129,9 @@ source_cached :: proc "contextless" (state: ^Recipes_State, expected: source_arc
 		case .Tree, .Part:
 			if depth >= len(stack) do return false, .Input_Too_Large
 			stack[depth] = {hash = entry.hash}
-			depth += 1
+			depth       += 1
 		}
 	}
+
 	return true, .None
 }

@@ -31,50 +31,50 @@ REGION_OVERRIDE_BYTES :: 6 // The value of `rg`: a region of 2 letters and a suf
 // sizes of the text fields are numbers, not the constants above: the tool
 // reads a Text field of a record as [N]u8 with a number N.
 Locale :: struct {
-	language:           [8]u8, // 2 or 3 letters, or 5 to 8; zeros: the root locale, `und`.
-	script:             [4]u8, // `Latn`, or zeros.
-	region:             [4]u8, // `CA` or `419`, or zeros.
-	variant_first:      [8]u8, // The first variant in the order of their bytes, or zeros.
-	variant_second:     [8]u8, // The second variant, after the first, or zeros.
-	calendar:           Calendar, // The keyword `ca`.
-	numbering_system:   Numbering_System, // The keyword `nu`.
-	first_day:          First_Day, // The keyword `fw`.
-	hour_cycle:         Hour_Cycle, // The keyword `hc`.
+	language:       [8]u8, // 2 or 3 letters, or 5 to 8; zeros: the root locale, `und`.
+	script:         [4]u8, // `Latn`, or zeros.
+	region:         [4]u8, // `CA` or `419`, or zeros.
+	variant_first:  [8]u8, // The first variant in the order of their bytes, or zeros.
+	variant_second: [8]u8, // The second variant, after the first, or zeros.
+	calendar:       Calendar, // The keyword `ca`.
+	numbering_system: Numbering_System, // The keyword `nu`.
+	first_day:        First_Day, // The keyword `fw`.
+	hour_cycle:       Hour_Cycle, // The keyword `hc`.
 	measurement_system: Measurement_System, // The keyword `ms`.
-	collation:          Collation, // The keyword `co`.
-	region_override:    [6]u8, // The keyword `rg`, or zeros.
-	reserved:           u32, // 0.
+	collation:       Collation, // The keyword `co`.
+	region_override: [6]u8, // The keyword `rg`, or zeros.
+	reserved:        u32, // 0.
 }
 #assert(size_of(Locale) == 48)
-#assert(size_of(Locale{}.language) == LANGUAGE_BYTES && size_of(Locale{}.script) == SCRIPT_BYTES && size_of(Locale{}.region) == REGION_BYTES)
-#assert(size_of(Locale{}.variant_first) == VARIANT_BYTES && size_of(Locale{}.variant_second) == VARIANT_BYTES && size_of(Locale{}.region_override) == REGION_OVERRIDE_BYTES)
+#assert(size_of(Locale {} .language) == LANGUAGE_BYTES && size_of(Locale {} .script) == SCRIPT_BYTES && size_of(Locale {} .region) == REGION_BYTES)
+#assert(size_of(Locale {} .variant_first) == VARIANT_BYTES && size_of(Locale {} .variant_second) == VARIANT_BYTES && size_of(Locale {} .region_override) == REGION_OVERRIDE_BYTES)
 
 // Why tag_read refuses a text, or locale_valid a record.
 Locale_Problem :: enum u8 {
-	None                  = 0, // The text or the record names a locale.
-	Empty                 = 1, // The text has no byte.
-	Too_Long              = 2, // The text has more than LOCALE_TEXT_CAPACITY bytes.
-	Not_Ascii             = 3, // A byte that is no ASCII letter, no digit and no '-'.
-	Empty_Subtag          = 4, // A '-' at the start, at the end, or after another '-'.
-	Long_Subtag           = 5, // A subtag of more than SUBTAG_CAPACITY characters.
-	Malformed             = 6, // The subtags keep no form of RFC 5646, section 2.1, or of UTS #35 part 1.
-	Extended_Language     = 7, // An extended language subtag: `zh-yue`.
-	Private_Use           = 8, // A private use: `en-x-twain`.
-	Extension_Not_U       = 9, // An extension other than `u`: `en-t-ja`.
-	Third_Variant         = 10, // More than two variants.
-	Duplicate_Variant     = 11, // One variant twice.
-	Attribute             = 12, // An attribute of the extension `u`: `en-u-foo-ca-roc`.
-	Unknown_Keyword       = 13, // A key of `u` that the record has no field for: `en-u-tz-usnyc`.
+	None         = 0, // The text or the record names a locale.
+	Empty        = 1, // The text has no byte.
+	Too_Long     = 2, // The text has more than LOCALE_TEXT_CAPACITY bytes.
+	Not_Ascii    = 3, // A byte that is no ASCII letter, no digit and no '-'.
+	Empty_Subtag = 4, // A '-' at the start, at the end, or after another '-'.
+	Long_Subtag  = 5, // A subtag of more than SUBTAG_CAPACITY characters.
+	Malformed    = 6, // The subtags keep no form of RFC 5646, section 2.1, or of UTS #35 part 1.
+	Extended_Language = 7, // An extended language subtag: `zh-yue`.
+	Private_Use       = 8, // A private use: `en-x-twain`.
+	Extension_Not_U   = 9, // An extension other than `u`: `en-t-ja`.
+	Third_Variant     = 10, // More than two variants.
+	Duplicate_Variant = 11, // One variant twice.
+	Attribute         = 12, // An attribute of the extension `u`: `en-u-foo-ca-roc`.
+	Unknown_Keyword   = 13, // A key of `u` that the record has no field for: `en-u-tz-usnyc`.
 	Keyword_Without_Value = 14, // A key of `u` with no value: `en-u-ca`.
 	Duplicate_Keyword     = 15, // One key of `u` twice.
 	Unknown_Value         = 16, // A value that names no member of the enum of its key: `en-u-ca-julian`.
 	Bad_Region_Override   = 17, // A value of `rg` that is not 2 letters and 1 to 4 letters or digits.
-	Bad_Language          = 18, // A record: its language is not 2, 3 or 5 to 8 lower case letters and zeros, or is a deprecated language.
-	Bad_Script            = 19, // A record: its script is not a capital and 3 lower case letters, or zeros.
-	Bad_Region            = 20, // A record: its region is not 2 capitals or 3 digits, then zeros.
-	Bad_Variant           = 21, // A record: a variant of a wrong form, a second variant with no first, or two variants out of order.
-	Bad_Keyword_Word      = 22, // A record: a byte of a keyword that names no member of its enum.
-	Reserved_Not_Zero     = 23, // A record: its reserved bytes are not zero.
+	Bad_Language      = 18, // A record: its language is not 2, 3 or 5 to 8 lower case letters and zeros, or is a deprecated language.
+	Bad_Script        = 19, // A record: its script is not a capital and 3 lower case letters, or zeros.
+	Bad_Region        = 20, // A record: its region is not 2 capitals or 3 digits, then zeros.
+	Bad_Variant       = 21, // A record: a variant of a wrong form, a second variant with no first, or two variants out of order.
+	Bad_Keyword_Word  = 22, // A record: a byte of a keyword that names no member of its enum.
+	Reserved_Not_Zero = 23, // A record: its reserved bytes are not zero.
 }
 
 // The keys of the extension `u` that the record holds, in the order of
@@ -143,21 +143,22 @@ upper_letter :: proc "contextless" (character: u8) -> bool {
 
 @(private)
 lower_of :: proc "contextless" (character: u8) -> u8 {
-	return upper_letter(character) ? character + ('a' - 'A') : character
+	return upper_letter(character) ?character + ('a' - 'A'): character
 }
 
 @(private)
 upper_of :: proc "contextless" (character: u8) -> u8 {
-	return lower_letter(character) ? character - ('a' - 'A') : character
+	return lower_letter(character) ?character - ('a' - 'A'): character
 }
 
 // field_text gives the text of a field: its bytes before the first zero.
 field_text :: proc "contextless" (field: []u8) -> string {
-	for index in 0 ..< len(field) {
+	for index in 0..<len(field) {
 		if field[index] == 0 {
 			return string(field[:index])
 		}
 	}
+
 	return string(field)
 }
 
@@ -165,18 +166,19 @@ field_text :: proc "contextless" (field: []u8) -> string {
 // record holds no byte of unknown value.
 @(private)
 field_tail_zero :: proc "contextless" (field: []u8) -> bool {
-	for index in len(field_text(field)) ..< len(field) {
+	for index in len(field_text(field))..<len(field) {
 		if field[index] != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
 @(private)
 field_put :: proc "contextless" (field: []u8, text: string) {
-	for index in 0 ..< len(field) {
-		field[index] = index < len(text) ? text[index] : 0
+	for index in 0..<len(field) {
+		field[index] = index < len(text) ?text[index]: 0
 	}
 }
 
@@ -188,6 +190,7 @@ member_named :: proc "contextless" ($Enum: typeid, value: string, word_of: proc 
 			return member, true
 		}
 	}
+
 	absent: Enum
 	return absent, false
 }
@@ -199,11 +202,13 @@ variant_form :: proc "contextless" (subtag: string) -> bool {
 	if len(subtag) < 4 || len(subtag) > VARIANT_BYTES || len(subtag) == 4 && !digit(subtag[0]) {
 		return false
 	}
-	for index in 0 ..< len(subtag) {
+
+	for index in 0..<len(subtag) {
 		if !lower_letter(subtag[index]) && !digit(subtag[index]) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -214,11 +219,13 @@ region_override_form :: proc "contextless" (value: string) -> bool {
 	if len(value) < 3 || len(value) > REGION_OVERRIDE_BYTES || !lower_letter(value[0]) || !lower_letter(value[1]) {
 		return false
 	}
-	for index in 2 ..< len(value) {
+
+	for index in 2..<len(value) {
 		if !lower_letter(value[index]) && !digit(value[index]) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -244,7 +251,7 @@ keyword_set :: proc "contextless" (locale: ^Locale, value: ^Keyword_Value) -> Lo
 		return .Keyword_Without_Value
 	}
 	text := string(value.bytes[:value.count])
-	ok := false
+	ok   := false
 	switch value.keyword {
 	case .Calendar:
 		locale.calendar, ok = member_named(Calendar, text, calendar_word)
@@ -265,7 +272,7 @@ keyword_set :: proc "contextless" (locale: ^Locale, value: ^Keyword_Value) -> Lo
 		field_put(locale.region_override[:], text)
 		ok = true
 	}
-	return ok ? .None : .Unknown_Value
+	return ok ? .None: .Unknown_Value
 }
 
 // tag_read reads the text of a language tag into its record, in any case:
@@ -279,24 +286,29 @@ tag_read :: proc "contextless" (text: string) -> (locale: Locale, problem: Local
 	case len(text) > LOCALE_TEXT_CAPACITY:
 		return {}, .Too_Long, LOCALE_TEXT_CAPACITY
 	}
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		character := text[index]
 		if !letter(character) && !digit(character) && character != '-' {
 			return {}, .Not_Ascii, index
 		}
 	}
-	part := Part.Language
-	first := true
+
+	part         := Part.Language
+	first        := true
 	in_extension := false // After `-u-`: the subtags are keys and values.
 	variant_count := 0
 	keywords_seen: bit_set[Keyword]
 	value: Keyword_Value
 	start := 0
+
 	for start <= len(text) {
 		end := start
+
 		for end < len(text) && text[end] != '-' {
 			end += 1
 		}
+
 		if end == start {
 			return {}, .Empty_Subtag, start
 		}
@@ -304,9 +316,11 @@ tag_read :: proc "contextless" (text: string) -> (locale: Locale, problem: Local
 			return {}, .Long_Subtag, start
 		}
 		lowered: [SUBTAG_CAPACITY]u8
-		for index in start ..< end {
+
+		for index in start..<end {
 			lowered[index - start] = lower_of(text[index])
 		}
+
 		subtag := string(lowered[:end - start])
 		switch {
 		case first:
@@ -344,11 +358,13 @@ tag_read :: proc "contextless" (text: string) -> (locale: Locale, problem: Local
 				}
 				keyword: Keyword
 				known := false
+
 				for each in Keyword {
 					if keyword_key(each) == subtag {
 						keyword, known = each, true
 					}
 				}
+
 				if !known {
 					return {}, .Unknown_Keyword, start
 				}
@@ -377,7 +393,7 @@ tag_read :: proc "contextless" (text: string) -> (locale: Locale, problem: Local
 				return {}, .Private_Use, start
 			case "u":
 				in_extension = true
-				part = .Extension
+				part         = .Extension
 			case:
 				return {}, .Extension_Not_U, start
 			}
@@ -388,7 +404,8 @@ tag_read :: proc "contextless" (text: string) -> (locale: Locale, problem: Local
 			locale.script = {upper_of(subtag[0]), subtag[1], subtag[2], subtag[3]}
 		case part < .Region && (len(subtag) == 2 && all_letters(subtag) || len(subtag) == 3 && all_digits(subtag)):
 			part = .Region
-			for index in 0 ..< len(subtag) {
+
+			for index in 0..<len(subtag) {
 				locale.region[index] = upper_of(subtag[index])
 			}
 		case part <= .Variant && variant_form(subtag):
@@ -413,6 +430,7 @@ tag_read :: proc "contextless" (text: string) -> (locale: Locale, problem: Local
 		}
 		start = end + 1
 	}
+
 	if in_extension {
 		// `en-u`: a singleton with no keyword after it.
 		if keywords_seen == {} {
@@ -433,24 +451,28 @@ tag_read :: proc "contextless" (text: string) -> (locale: Locale, problem: Local
 // record of a settings page, of a kept record, of a table argument. It
 // says why the record names no locale in its canonical form, or None.
 locale_valid :: proc "contextless" (locale: Locale) -> Locale_Problem {
-	record := locale
-	text_fields := ([]u8).[record.language[:], record.script[:], record.region[:], record.variant_first[:], record.variant_second[:], record.region_override[:]]
+	record        := locale
+	text_fields   := ([]u8).[record.language[:], record.script[:], record.region[:], record.variant_first[:], record.variant_second[:], record.region_override[:]]
 	text_problems := Locale_Problem.[.Bad_Language, .Bad_Script, .Bad_Region, .Bad_Variant, .Bad_Variant, .Bad_Region_Override]
+
 	for field, index in text_fields {
 		if !field_tail_zero(field) {
 			return text_problems[index]
 		}
 	}
+
 	language := field_text(record.language[:])
 	if len(language) != 0 {
 		if len(language) < 2 || len(language) == 4 {
 			return .Bad_Language
 		}
-		for index in 0 ..< len(language) {
+
+		for index in 0..<len(language) {
 			if !lower_letter(language[index]) {
 				return .Bad_Language
 			}
 		}
+
 		if _, deprecated := language_preferred(language); deprecated || language == "und" {
 			return .Bad_Language
 		}
@@ -482,12 +504,12 @@ locale_valid :: proc "contextless" (locale: Locale) -> Locale_Problem {
 	}
 	// A byte of the record can hold any value: each keyword goes through
 	// the border of its enum.
-	_, calendar_ok := enum_word.member_of_word(Calendar, u64(transmute(u8)record.calendar))
-	_, numbering_ok := enum_word.member_of_word(Numbering_System, u64(transmute(u8)record.numbering_system))
-	_, first_day_ok := enum_word.member_of_word(First_Day, u64(transmute(u8)record.first_day))
-	_, hour_cycle_ok := enum_word.member_of_word(Hour_Cycle, u64(transmute(u8)record.hour_cycle))
-	_, measurement_ok := enum_word.member_of_word(Measurement_System, u64(transmute(u8)record.measurement_system))
-	_, collation_ok := enum_word.member_of_word(Collation, u64(transmute(u8)record.collation))
+	_, calendar_ok    := enum_word.member_of_word(Calendar, u64(transmute(u8) record.calendar))
+	_, numbering_ok   := enum_word.member_of_word(Numbering_System, u64(transmute(u8) record.numbering_system))
+	_, first_day_ok   := enum_word.member_of_word(First_Day, u64(transmute(u8) record.first_day))
+	_, hour_cycle_ok  := enum_word.member_of_word(Hour_Cycle, u64(transmute(u8) record.hour_cycle))
+	_, measurement_ok := enum_word.member_of_word(Measurement_System, u64(transmute(u8) record.measurement_system))
+	_, collation_ok   := enum_word.member_of_word(Collation, u64(transmute(u8) record.collation))
 	if !calendar_ok || !numbering_ok || !first_day_ok || !hour_cycle_ok || !measurement_ok || !collation_ok {
 		return .Bad_Keyword_Word
 	}
@@ -538,17 +560,19 @@ tag_write :: proc "contextless" (locale: Locale, buffer: []u8) -> (text: string,
 	if locale_valid(locale) != .None {
 		return "", false
 	}
-	record := locale
-	writer := Text_Writer{buffer = buffer, fits = true}
+	record   := locale
+	writer   := Text_Writer {buffer = buffer, fits = true}
 	language := field_text(record.language[:])
-	text_put(&writer, language == "" ? "und" : language)
+	text_put(&writer, language == "" ?"und": language)
 	subtags := string.[field_text(record.script[:]), field_text(record.region[:]), field_text(record.variant_first[:]), field_text(record.variant_second[:])]
+
 	for subtag in subtags {
 		if subtag != "" {
 			text_put(&writer, "-")
 			text_put(&writer, subtag)
 		}
 	}
+
 	started := false
 	keyword_put(&writer, .Calendar, calendar_word(record.calendar), &started)
 	keyword_put(&writer, .Collation, collation_word(record.collation), &started)

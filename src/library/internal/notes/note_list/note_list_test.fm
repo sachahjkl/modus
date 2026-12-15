@@ -6,35 +6,39 @@ _rt :: #import "base:runtime"
 
 @(test)
 a_title_is_the_first_line_cut_after_a_whole_character :: proc(t: ^testing.T) {
-	title, count := title_of(transmute([]u8)string("first line\nsecond"))
+	title, count := title_of(transmute([]u8) string("first line\nsecond"))
 	testing.expect_value(t, string(title[:count]), "first line")
 	_, count = title_of(nil)
 	testing.expect_value(t, count, 0)
-	_, count = title_of(transmute([]u8)string("\nsecond"))
+	_, count = title_of(transmute([]u8) string("\nsecond"))
 	testing.expect_value(t, count, 0)
-	title, count = title_of(transmute([]u8)string("a\tb"))
+	title, count = title_of(transmute([]u8) string("a\tb"))
 	testing.expect_value(t, string(title[:count]), "a b")
 	// TITLE_BYTES - 1 bytes, then a character of two bytes: it does not
 	// fit, and the title ends before it.
 	long_buf: [TITLE_BYTES + 1]u8
-	for i in 0 ..< TITLE_BYTES - 1 {
+
+	for i in 0..<TITLE_BYTES - 1 {
 		long_buf[i] = 'x'
 	}
+
 	copy(long_buf[TITLE_BYTES - 1:], "é")
 	title, count = title_of(long_buf[:TITLE_BYTES - 1 + len("é")])
 	testing.expect_value(t, count, TITLE_BYTES - 1)
 	exact_buf: [TITLE_BYTES + 5]u8
-	for i in 0 ..< len(exact_buf) {
+
+	for i in 0..<len(exact_buf) {
 		exact_buf[i] = 'y'
 	}
+
 	_, count = title_of(exact_buf[:])
 	testing.expect_value(t, count, TITLE_BYTES)
 	// The first bytes of an object can end inside a character, or hold a
 	// byte that is not text: the title stops before it.
-	cut := u8.['a', 'b', 0xC3]
+	cut         := u8.['a', 'b', 0xC3]
 	title, count = title_of(cut[:])
 	testing.expect_value(t, string(title[:count]), "ab")
-	control := u8.['a', 0x01, 'b']
+	control     := u8.['a', 0x01, 'b']
 	title, count = title_of(control[:])
 	testing.expect_value(t, string(title[:count]), "a")
 	invalid := u8.[0xFF, 'a']
@@ -51,6 +55,7 @@ only_a_name_of_the_prefix_and_six_digits_has_a_serial :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect_value(t, serial, u64(SERIAL_LIMIT))
 	refused := string.["", "note_", "note_000000", "note_00001", "note_0000001", "note_00000a", "Note_000001", "copy", "note_-00001", "note_ 00001"]
+
 	for name in refused {
 		_, ok = serial_of_name(name)
 		testing.expect(t, !ok, "the name has no serial")
@@ -66,6 +71,7 @@ a_serial_past_its_limit_or_zero_has_no_name :: proc(t: ^testing.T) {
 	count, ok = name_of_serial(SERIAL_LIMIT, &buffer)
 	testing.expect(t, ok)
 	testing.expect_value(t, string(buffer[:count]), "note_999999")
+
 	for serial in (u64.[0, SERIAL_LIMIT + 1, max(u64)]) {
 		_, ok = name_of_serial(serial, &buffer)
 		testing.expect(t, !ok, "the serial has no name")
@@ -79,9 +85,11 @@ the_list_refuses_a_bad_name_a_full_list_and_a_place_out_of_it :: proc(t: ^testin
 	list^ = {}
 	list_reset(list)
 	over_buf: [NAME_BYTES + 1]u8
-	for i in 0 ..< len(over_buf) {
+
+	for i in 0..<len(over_buf) {
 		over_buf[i] = 'n'
 	}
+
 	_, problem := list_add_stored(list, "", nil, 1)
 	testing.expect_value(t, problem, List_Problem.Name_Invalid)
 	_, problem = list_add_stored(list, string(over_buf[:]), nil, 1)
@@ -90,20 +98,24 @@ the_list_refuses_a_bad_name_a_full_list_and_a_place_out_of_it :: proc(t: ^testin
 	// A name of NAME_BYTES bytes is taken.
 	_, problem = list_add_stored(list, string(over_buf[:NAME_BYTES]), nil, 1)
 	testing.expect_value(t, problem, List_Problem.None)
+
 	for list.count < NOTE_CAPACITY {
 		_, problem = list_add_new(list)
 		testing.expect_value(t, problem, List_Problem.None)
 	}
+
 	_, problem = list_add_new(list)
 	testing.expect_value(t, problem, List_Problem.Full)
 	_, problem = list_add_stored(list, "copy", nil, 2)
 	testing.expect_value(t, problem, List_Problem.Full)
 	testing.expect_value(t, list.count, NOTE_CAPACITY)
+
 	for index in (int.[-1, NOTE_CAPACITY, max(int), min(int)]) {
 		_, problem = list_remove(list, index)
 		testing.expect_value(t, problem, List_Problem.No_Place)
 		testing.expect_value(t, note_name_take(list, index), List_Problem.No_Place)
 	}
+
 	testing.expect_value(t, list.count, NOTE_CAPACITY)
 }
 
@@ -113,9 +125,9 @@ a_new_note_takes_the_serial_after_the_largest_of_the_store :: proc(t: ^testing.T
 	defer _rt.heap_free(list)
 	list^ = {}
 	list_reset(list)
-	list_add_stored(list, "copy", transmute([]u8)string("a copy"), 7)
-	list_add_stored(list, "note_000009", transmute([]u8)string("nine"), 9)
-	list_add_stored(list, "note_000003", transmute([]u8)string("three"), 3)
+	list_add_stored(list, "copy", transmute([]u8) string("a copy"), 7)
+	list_add_stored(list, "note_000009", transmute([]u8) string("nine"), 9)
+	list_add_stored(list, "note_000003", transmute([]u8) string("three"), 3)
 	index, _ := list_add_new(list)
 	testing.expect_value(t, note_name_take(list, index), List_Problem.None)
 	testing.expect_value(t, note_name(&list.notes[index]), "note_000010")
@@ -148,9 +160,9 @@ a_removal_shows_the_next_note_or_the_one_before_the_last :: proc(t: ^testing.T) 
 	defer _rt.heap_free(list)
 	list^ = {}
 	list_reset(list)
-	list_add_stored(list, "note_000001", transmute([]u8)string("one"), 1)
-	list_add_stored(list, "note_000002", transmute([]u8)string("two"), 2)
-	list_add_stored(list, "note_000003", transmute([]u8)string("three"), 3)
+	list_add_stored(list, "note_000001", transmute([]u8) string("one"), 1)
+	list_add_stored(list, "note_000002", transmute([]u8) string("two"), 2)
+	list_add_stored(list, "note_000003", transmute([]u8) string("three"), 3)
 	shown, problem := list_remove(list, 1)
 	testing.expect_value(t, problem, List_Problem.None)
 	testing.expect_value(t, shown, 1)
@@ -193,11 +205,13 @@ a_change_is_due_at_most_5_seconds_after_the_first_change :: proc(t: ^testing.T) 
 	wait: Change_Wait
 	now := u64(1000)
 	change_wait_mark(&wait, now)
+
 	for now < 1000 + LONGEST_WAIT_MILLISECONDS - 500 {
 		now += 500
 		change_wait_mark(&wait, now)
 		testing.expect(t, !change_wait_due(&wait, now), "no pause, and under 5 s")
 	}
+
 	testing.expect_value(t, wait.first_change, u64(1000))
 	testing.expect(t, !change_wait_due(&wait, 1000 + LONGEST_WAIT_MILLISECONDS - 1))
 	testing.expect(t, change_wait_due(&wait, 1000 + LONGEST_WAIT_MILLISECONDS))
@@ -220,17 +234,19 @@ write_refused_is_tracked_per_note :: proc(t: ^testing.T) {
 	defer _rt.heap_free(list)
 	list^ = {}
 	list_reset(list)
+
 	// Edges: empty list, empty name, unknown name, out-of-range indices.
 	for bad in (int.[-1, 0, 1, NOTE_CAPACITY, max(int), min(int)]) {
 		testing.expect(t, !note_is_write_refused(list, bad))
 	}
+
 	index, found := note_write_done(list, "", false, 0)
 	testing.expect(t, !found && index == -1)
 	index, found = note_write_done(list, "note_000001", false, 0)
 	testing.expect(t, !found && index == -1)
 
-	first, _ := list_add_stored(list, "note_000001", transmute([]u8)string("one"), 10)
-	second, _ := list_add_stored(list, "note_000002", transmute([]u8)string("two"), 20)
+	first, _  := list_add_stored(list, "note_000001", transmute([]u8) string("one"), 10)
+	second, _ := list_add_stored(list, "note_000002", transmute([]u8) string("two"), 20)
 	testing.expect(t, !note_is_write_refused(list, first))
 	testing.expect(t, !note_is_write_refused(list, second))
 
@@ -291,10 +307,12 @@ note_grow_notes :: proc "contextless" (user_data: rawptr, current: []Note, minim
 note_list_255_byte_titles_and_overflow_tier :: proc(t: ^testing.T) {
 	testing.expect_value(t, TITLE_BYTES, 255)
 	long_255_buf: [255]u8
-	for i in 0 ..< 255 {
+
+	for i in 0..<255 {
 		long_255_buf[i] = 'a'
 	}
-	long_255 := string(long_255_buf[:])
+
+	long_255     := string(long_255_buf[:])
 	title, count := title_of(long_255_buf[:])
 	testing.expect_value(t, count, 255)
 	testing.expect_value(t, string(title[:count]), long_255)
@@ -306,15 +324,16 @@ note_list_255_byte_titles_and_overflow_tier :: proc(t: ^testing.T) {
 	backing_arr := (^[600]Note)(_rt.heap_alloc(size_of([600]Note)))
 	defer _rt.heap_free(backing_arr)
 	backing_arr^ = {}
-	ctx := Note_Grow_Ctx{backing = backing_arr[:], limit = 600}
+	ctx         := Note_Grow_Ctx {backing = backing_arr[:], limit = 600}
 	list_init_overflow(list, nil, note_grow_notes, &ctx)
 
 	// Fill inline tier: zero overflow moves.
-	for i in 0 ..< NOTE_CAPACITY {
+	for i in 0..<NOTE_CAPACITY {
 		_, prob := list_add_new(list)
 		testing.expect_value(t, prob, List_Problem.None)
 		testing.expect_value(t, note_name_take(list, i), List_Problem.None)
 	}
+
 	testing.expect(t, !list_on_overflow(list))
 	testing.expect_value(t, list.overflow_moves, u64(0))
 
@@ -333,6 +352,7 @@ note_list_255_byte_titles_and_overflow_tier :: proc(t: ^testing.T) {
 		_, p := list_add_new(list)
 		testing.expect_value(t, p, List_Problem.None)
 	}
+
 	testing.expect(t, list.overflow_moves >= 2)
 	_, full_prob := list_add_new(list)
 	testing.expect_value(t, full_prob, List_Problem.Full)
@@ -345,7 +365,7 @@ note_list_255_byte_titles_and_overflow_tier :: proc(t: ^testing.T) {
 	dst_backing_arr := (^[600]Note)(_rt.heap_alloc(size_of([600]Note)))
 	defer _rt.heap_free(dst_backing_arr)
 	dst_backing_arr^ = {}
-	dst_ctx := Note_Grow_Ctx{backing = dst_backing_arr[:], limit = 600}
+	dst_ctx         := Note_Grow_Ctx {backing = dst_backing_arr[:], limit = 600}
 	list_init_overflow(dst, nil, note_grow_notes, &dst_ctx)
 	testing.expect_value(t, list_copy_from(dst, list), List_Problem.None)
 	testing.expect_value(t, dst.count, 600)
@@ -356,7 +376,7 @@ note_list_255_byte_titles_and_overflow_tier :: proc(t: ^testing.T) {
 	defer _rt.heap_free(unbacked)
 	unbacked^ = {}
 	list_reset(unbacked)
-	_, _ = list_add_stored(unbacked, "keep", transmute([]u8)string("kept"), 1)
+	_, _ = list_add_stored(unbacked, "keep", transmute([]u8) string("kept"), 1)
 	testing.expect_value(t, list_copy_from(unbacked, list), List_Problem.Full)
 	testing.expect_value(t, unbacked.count, 1)
 	testing.expect_value(t, note_name(note_at(unbacked, 0)), "keep")

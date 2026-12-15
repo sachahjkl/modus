@@ -33,10 +33,10 @@ init_impl :: proc(ctx: ^Context_Impl, key: []byte, impl: Implementation) {
 
 	switch impl {
 	case .Portable:
-		ctx^ = ct64.Context{}
+		ctx^ = ct64.Context {}
 		ct64.init(&ctx.(ct64.Context), key)
 	case .Hardware:
-		ctx^ = Context_Impl_Hardware{}
+		ctx^ = Context_Impl_Hardware {}
 		init_impl_hw(&ctx.(Context_Impl_Hardware), key)
 	}
 }

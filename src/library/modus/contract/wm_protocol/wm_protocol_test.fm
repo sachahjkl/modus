@@ -12,6 +12,7 @@ test_wm_protocol_enums_and_action_flags :: proc(t: ^testing.T) {
 		parsed, ok := wm_modifier_from_word(u8(m))
 		testing.expect(t, ok && parsed == m)
 	}
+
 	_, bad_mod := wm_modifier_from_word(3)
 	testing.expect(t, !bad_mod)
 	testing.expect_value(t, wm_modifier_resolve(.Auto, true), Wm_Modifier.Alt)
@@ -24,6 +25,7 @@ test_wm_protocol_enums_and_action_flags :: proc(t: ^testing.T) {
 		parsed, ok := decoration_mode_from_word(u8(d))
 		testing.expect(t, ok && parsed == d)
 	}
+
 	_, bad_dec := decoration_mode_from_word(3)
 	testing.expect(t, !bad_dec)
 
@@ -71,11 +73,11 @@ test_surface_event_and_layout_tx_codecs :: proc(t: ^testing.T) {
 		op         = .Set_Geometry,
 		tx_id      = 12,
 		surface_id = 77,
-		x          = 6,
-		y          = 34,
-		width      = 950,
-		height     = 1040,
-		visible    = true,
+		x       = 6,
+		y       = 34,
+		width   = 950,
+		height  = 1040,
+		visible = true,
 		decoration = .Client,
 		workspace  = 2,
 		flags      = WM_TILING_DEFAULT_ACTIONS,
@@ -89,30 +91,30 @@ test_surface_event_and_layout_tx_codecs :: proc(t: ^testing.T) {
 	testing.expect_value(t, cdec, cmd)
 
 	// Non-zero reserved byte or invalid bool refused.
-	bad_cmd := cbuf
+	bad_cmd    := cbuf
 	bad_cmd[35] = 1
-	_, cres := layout_tx_command_decode(bad_cmd[:LAYOUT_TX_COMMAND_SIZE])
+	_, cres    := layout_tx_command_decode(bad_cmd[:LAYOUT_TX_COMMAND_SIZE])
 	testing.expect_value(t, cres, Wm_Protocol_Status.Invalid_Field)
 
-	bad_cmd = cbuf
+	bad_cmd     = cbuf
 	bad_cmd[32] = 2
-	_, cbool := layout_tx_command_decode(bad_cmd[:LAYOUT_TX_COMMAND_SIZE])
+	_, cbool   := layout_tx_command_decode(bad_cmd[:LAYOUT_TX_COMMAND_SIZE])
 	testing.expect_value(t, cbool, Wm_Protocol_Status.Invalid_Field)
 }
 
 @(test)
 test_layer_config_codec :: proc(t: ^testing.T) {
 	cfg := Layer_Config {
-		anchor           = {.Top, .Left, .Right},
-		level            = .Top,
+		anchor = {.Top, .Left, .Right},
+		level  = .Top,
 		kb_interactivity = .On_Demand,
 		exclusive_zone   = 28,
-		width            = 1920,
-		height           = 28,
-		margin_top       = 0,
-		margin_bottom    = 4,
-		margin_left      = 6,
-		margin_right     = 6,
+		width         = 1920,
+		height        = 28,
+		margin_top    = 0,
+		margin_bottom = 4,
+		margin_left   = 6,
+		margin_right  = 6,
 	}
 	buf: [LAYER_CONFIG_SIZE + 2]u8
 	n, st := layer_config_encode(&cfg, buf[:])
@@ -123,17 +125,17 @@ test_layer_config_codec :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec, cfg)
 
 	// Unknown anchor bit, invalid level, non-zero reserved refused.
-	bad := buf
+	bad   := buf
 	bad[0] = 0x10
 	_, ba := layer_config_decode(bad[:LAYER_CONFIG_SIZE])
 	testing.expect_value(t, ba, Wm_Protocol_Status.Invalid_Field)
 
-	bad = buf
+	bad    = buf
 	bad[1] = 9
 	_, bl := layer_config_decode(bad[:LAYER_CONFIG_SIZE])
 	testing.expect_value(t, bl, Wm_Protocol_Status.Invalid_Field)
 
-	bad = buf
+	bad    = buf
 	bad[3] = 1
 	_, br := layer_config_decode(bad[:LAYER_CONFIG_SIZE])
 	testing.expect_value(t, br, Wm_Protocol_Status.Invalid_Field)
@@ -173,7 +175,7 @@ wm {
     { app = "settings", floating = true, width = 860, height = 640 },
   ],
 }`
-	cfg, err := wm_config_from_lex(transmute([]u8)sample, true)
+	cfg, err := wm_config_from_lex(transmute([]u8) sample, true)
 	testing.expect_value(t, err, Wm_Config_Error.None)
 	testing.expect_value(t, cfg.modifier, Wm_Modifier.Super)
 	testing.expect_value(t, cfg.workspaces, u8(6))
@@ -190,11 +192,11 @@ wm {
 	testing.expect(t, sr_ok && sr.floating && sr.width == 860 && sr.height == 640)
 
 	// Refusals: out-of-range workspaces, invalid modifier, malformed syntax.
-	_, bad_ws := wm_config_from_lex(transmute([]u8)string("wm { workspaces = 12 }"), true)
+	_, bad_ws := wm_config_from_lex(transmute([]u8) string("wm { workspaces = 12 }"), true)
 	testing.expect_value(t, bad_ws, Wm_Config_Error.Out_Of_Range)
-	_, bad_mod := wm_config_from_lex(transmute([]u8)string(`wm { modifier = "ctrl" }`), true)
+	_, bad_mod := wm_config_from_lex(transmute([]u8) string(`wm { modifier = "ctrl" }`), true)
 	testing.expect_value(t, bad_mod, Wm_Config_Error.Invalid_Value)
-	_, bad_syn := wm_config_from_lex(transmute([]u8)string("wm { workspaces = 4"), true)
+	_, bad_syn := wm_config_from_lex(transmute([]u8) string("wm { workspaces = 4"), true)
 	testing.expect_value(t, bad_syn, Wm_Config_Error.Invalid_Syntax)
 }
 
@@ -210,8 +212,8 @@ test_layer_input_region_contains :: proc(t: ^testing.T) {
 	region := Layer_Input_Region {
 		count = 2,
 		rects = {
-			0 = Layer_Rect{x = 0, y = 0, width = 336, height = 84},
-			1 = Layer_Rect{x = 0, y = 96, width = 336, height = 64},
+			0 = Layer_Rect {x = 0, y = 0, width = 336, height = 84},
+			1 = Layer_Rect {x = 0, y = 96, width = 336, height = 64},
 		},
 	}
 	testing.expect(t, layer_input_region_contains(&region, 0, 0))
@@ -229,8 +231,8 @@ test_layer_input_region_contains :: proc(t: ^testing.T) {
 	degen := Layer_Input_Region {
 		count = 2,
 		rects = {
-			0 = Layer_Rect{x = 0, y = 0, width = 0, height = 50},
-			1 = Layer_Rect{x = 0, y = 0, width = 50, height = -10},
+			0 = Layer_Rect {x = 0, y = 0, width = 0, height = 50},
+			1 = Layer_Rect {x = 0, y = 0, width = 50, height = -10},
 		},
 	}
 	testing.expect(t, !layer_input_region_contains(&degen, 5, 5))
@@ -239,7 +241,7 @@ test_layer_input_region_contains :: proc(t: ^testing.T) {
 	clamped := Layer_Input_Region {
 		count = 255,
 		rects = {
-			LAYER_INPUT_RECT_LIMIT - 1 = Layer_Rect{x = 10, y = 20, width = 30, height = 40},
+			LAYER_INPUT_RECT_LIMIT - 1 = Layer_Rect {x = 10, y = 20, width = 30, height = 40},
 		},
 	}
 	testing.expect(t, layer_input_region_contains(&clamped, 10, 20))

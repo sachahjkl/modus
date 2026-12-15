@@ -42,7 +42,7 @@ root_requests_open :: proc "contextless" () -> bool {
 	if status != .Succeeded {
 		return false
 	}
-	root_requests.ring = requests
+	root_requests.ring   = requests
 	root_requests.opened = true
 	return true
 }
@@ -50,7 +50,7 @@ root_requests_open :: proc "contextless" () -> bool {
 // root_requests_tag_next gives the tag of the next command on the ring to
 // the root service.
 root_requests_tag_next :: proc "contextless" () -> u32 {
-	root_requests.next_tag = root_requests.next_tag == max(u32) ? 1 : root_requests.next_tag + 1
+	root_requests.next_tag = root_requests.next_tag == max(u32) ?1: root_requests.next_tag + 1
 	return root_requests.next_tag
 }
 
@@ -82,6 +82,7 @@ plans_image :: proc "contextless" () -> description.Image {
 	of_name :: proc "contextless" (user: rawptr, name: string) -> []u8 {
 		return system.image_find(display_image, name)
 	}
+
 	of_hash :: proc "contextless" (user: rawptr, hash: blake3.Hash) -> []u8 {
 		entry := system.image_entry_of(display_image, hash)
 		if entry == nil {

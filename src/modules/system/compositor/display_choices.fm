@@ -45,7 +45,7 @@ display_choices_open :: proc "contextless" (ctx: ^system.Context, role_store: st
 	// of the store.
 	display_plan, _ = system.plan_values_of_process(&ctx.values, &display_plan_copy)
 	if !kept_choices.kept_open(&display_kept, role_store, role_store_open, display_choices.KEPT_OBJECT_NAME) {
-		system.log_fact(.Warning, Display_Choices_No_Store{})
+		system.log_fact(.Warning, Display_Choices_No_Store {})
 	}
 	display_choices_apply(display_choices.choices_of_record({}, display_plan))
 }
@@ -71,7 +71,7 @@ display_choices_step :: proc "contextless" () {
 	case .Not_Read:
 		system.log_fact(.Warning, Display_Choices_Not_Read(errors.error_record_fact_fields(step.error)))
 	case .Unreadable:
-		system.log_fact(.Warning, Display_Choices_Unreadable{problem = value_kinds.text_field(chosen_values.RECORD_PROBLEM_NAMES[step.problem], PROBLEM_NAME_FIELD_BYTES)})
+		system.log_fact(.Warning, Display_Choices_Unreadable {problem = value_kinds.text_field(chosen_values.RECORD_PROBLEM_NAMES[step.problem], PROBLEM_NAME_FIELD_BYTES)})
 	case .Not_Kept:
 		system.log_fact(.Warning, Display_Choices_Not_Kept(errors.error_record_fact_fields(step.error)))
 	}
@@ -109,6 +109,7 @@ display_choices_change :: proc "contextless" (changes: []chosen_values.Change) -
 			return .No_Room
 		}
 	}
+
 	result := kept_choices.kept_change(&display_kept, changes)
 	if result == .Taken {
 		display_choices_apply(display_choices.choices_of_record(kept_choices.kept_record(&display_kept), display_plan))
@@ -124,7 +125,7 @@ display_choice_choose :: proc "contextless" (setting: display_choices.Setting, w
 	if !display_choices.word_valid(setting, word) || display_choices.setting_locked(display_plan, setting) {
 		return
 	}
-	changes := [1]chosen_values.Change{{name = display_choices.SETTING_NAMES[setting], kind = .Choose, value = word}}
+	changes := [1]chosen_values.Change {{name = display_choices.SETTING_NAMES[setting], kind = .Choose, value = word}}
 	if kept_choices.kept_change_for_this_run(&display_kept, changes[:]) == .Taken {
 		display_choices_apply(display_choices.choices_of_record(kept_choices.kept_record(&display_kept), display_plan))
 	}
@@ -142,6 +143,7 @@ display_setting_of_name :: proc "contextless" (name: string) -> (display_choices
 			return setting, true
 		}
 	}
+
 	return .Bar_Edge, false
 }
 
@@ -177,4 +179,4 @@ Display_Choices_Unreadable :: struct {
 @(log_fact = "compositor: the role store did not keep a choice, which holds for this run only: kind {kind}, unit {unit}, operation {operation}, argument {argument}, value {value}, limit {limit}, found {found}")
 Display_Choices_Not_Kept :: distinct errors.Error_Record_Fact_Fields
 
-PROBLEM_NAME_FIELD_BYTES :: size_of(Display_Choices_Unreadable{}.problem)
+PROBLEM_NAME_FIELD_BYTES :: size_of(Display_Choices_Unreadable {} .problem)

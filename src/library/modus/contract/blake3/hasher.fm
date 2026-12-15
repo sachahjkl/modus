@@ -29,15 +29,15 @@ HASHER_STACK_CAPACITY :: 54
 // not a hasher: make one with hasher_make, hasher_make_derive_key or
 // hasher_make_keyed.
 Hasher :: struct {
-	key:               [8]u32,
-	domain_flags:      Flags,
-	chunk_value:       [8]u32, // The chaining value of the chunk so far.
-	chunk_counter:     u64,
-	block:             [BLOCK_SIZE]u8,
-	block_length:      int,
+	key: [8]u32,
+	domain_flags:  Flags,
+	chunk_value:   [8]u32, // The chaining value of the chunk so far.
+	chunk_counter: u64,
+	block:         [BLOCK_SIZE]u8,
+	block_length:  int,
 	blocks_compressed: int, // The whole blocks of the chunk that were compressed.
-	stack:             [HASHER_STACK_CAPACITY][8]u32,
-	stack_length:      int,
+	stack:        [HASHER_STACK_CAPACITY][8]u32,
+	stack_length: int,
 }
 
 // hasher_make gives a hasher of the plain hash: the hash of its input is
@@ -48,7 +48,7 @@ hasher_make :: proc "contextless" () -> Hasher {
 
 // hasher_make_derive_key gives a hasher of derive_key(context_string, input).
 hasher_make_derive_key :: proc "contextless" (context_string: string) -> Hasher {
-	context_key := root_words_with_key(transmute([]u8)context_string, INITIAL_VALUE, {.Derive_Key_Context})
+	context_key := root_words_with_key(transmute([]u8) context_string, INITIAL_VALUE, {.Derive_Key_Context})
 	return hasher_with_key(context_key, {.Derive_Key_Material})
 }
 
@@ -56,9 +56,11 @@ hasher_make_derive_key :: proc "contextless" (context_string: string) -> Hasher 
 hasher_make_keyed :: proc "contextless" (key: Hash) -> Hasher {
 	k := key
 	key_words: [8]u32
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		key_words[index] = load_u32_le(&k[0], index * 4)
 	}
+
 	return hasher_with_key(key_words, {.Keyed_Hash})
 }
 
@@ -70,15 +72,16 @@ hasher_with_key :: proc "contextless" (key: [8]u32, domain_flags: Flags) -> Hash
 // hasher_update adds the bytes of input after the bytes that came before.
 hasher_update :: proc "contextless" (hasher: ^Hasher, input: []u8) #no_bounds_check {
 	rest := input
+
 	for len(rest) > 0 {
 		// A whole chunk is closed only when a byte follows it: the last
 		// chunk of the input is the root when it is the only one.
 		if hasher_chunk_length(hasher) == CHUNK_SIZE {
 			value := hasher_chunk_compress(hasher, {})
 			hasher_chunk_value_add(hasher, value)
-			hasher.chunk_counter += 1
-			hasher.chunk_value = hasher.key
-			hasher.block_length = 0
+			hasher.chunk_counter    += 1
+			hasher.chunk_value       = hasher.key
+			hasher.block_length      = 0
 			hasher.blocks_compressed = 0
 		}
 		// Fast path: compress whole 1 KiB chunks directly from input without
@@ -97,7 +100,7 @@ hasher_update :: proc "contextless" (hasher: ^Hasher, input: []u8) #no_bounds_ch
 		if hasher.block_length == BLOCK_SIZE {
 			compress_cv_ptr(&hasher.chunk_value, &hasher.block[0], hasher.chunk_counter, BLOCK_SIZE, hasher_block_flags(hasher))
 			hasher.blocks_compressed += 1
-			hasher.block_length = 0
+			hasher.block_length       = 0
 		}
 		// Fast path: compress whole 64-byte blocks inside the current chunk
 		// directly from input while leaving at least one byte or the final
@@ -124,9 +127,11 @@ hasher_finish :: proc "contextless" (hasher: ^Hasher) -> Hash {
 		return words_to_hash(hasher_chunk_compress(hasher, {.Root}))
 	}
 	value := hasher_chunk_compress(hasher, {})
+
 	for index := hasher.stack_length - 1; index > 0; index -= 1 {
 		value = compress_cv(hasher.key, parent_block(hasher.stack[index], value), 0, BLOCK_SIZE, hasher.domain_flags + {.Parent})
 	}
+
 	return words_to_hash(compress_cv(hasher.key, parent_block(hasher.stack[0], value), 0, BLOCK_SIZE, hasher.domain_flags + {.Parent, .Root}))
 }
 
@@ -137,7 +142,7 @@ hasher_chunk_length :: #force_inline proc "contextless" (hasher: ^Hasher) -> int
 
 @(private)
 hasher_block_flags :: #force_inline proc "contextless" (hasher: ^Hasher) -> Flags {
-	return hasher.blocks_compressed == 0 ? hasher.domain_flags + {.Chunk_Start} : hasher.domain_flags
+	return hasher.blocks_compressed == 0 ?hasher.domain_flags + {.Chunk_Start}: hasher.domain_flags
 }
 
 // hasher_chunk_compress compresses the last block of the chunk, with the
@@ -165,11 +170,13 @@ hasher_chunk_compress :: proc "contextless" (hasher: ^Hasher, last_flags: Flags)
 hasher_chunk_value_add :: proc "contextless" (hasher: ^Hasher, chunk_value: [8]u32) {
 	value := chunk_value
 	total := hasher.chunk_counter + 1
+
 	for total & 1 == 0 {
 		hasher.stack_length -= 1
-		value = compress_cv(hasher.key, parent_block(hasher.stack[hasher.stack_length], value), 0, BLOCK_SIZE, hasher.domain_flags + {.Parent})
+		value   = compress_cv(hasher.key, parent_block(hasher.stack[hasher.stack_length], value), 0, BLOCK_SIZE, hasher.domain_flags + {.Parent})
 		total >>= 1
 	}
+
 	hasher.stack[hasher.stack_length] = value
 	hasher.stack_length += 1
 }

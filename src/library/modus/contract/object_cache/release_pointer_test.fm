@@ -9,9 +9,10 @@
 
 @(private = "file")
 pointer_key :: proc() -> (seed: ed25519.Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {
-	for index in 0 ..< len(seed) {
+	for index in 0..<len(seed) {
 		seed[index] = u8(index * 3 + 1)
 	}
+
 	public_bytes = ed25519.public_key(seed)
 	return seed, public_bytes
 }
@@ -19,7 +20,7 @@ pointer_key :: proc() -> (seed: ed25519.Seed, public_bytes: [PUBLIC_KEY_SIZE]u8)
 @(private = "file")
 pointer_signed :: proc(name: string, number: u64) -> Release_Pointer {
 	seed, public_bytes := pointer_key()
-	pointer, refusal := release_pointer_make(public_bytes, name, number, blake3.hash(transmute([]u8)string("release tree")))
+	pointer, refusal   := release_pointer_make(public_bytes, name, number, blake3.hash(transmute([]u8) string("release tree")))
 	assert(refusal == .None)
 	signing_bytes, ok := release_pointer_signing_bytes(&pointer)
 	assert(ok)
@@ -32,11 +33,13 @@ pointer_signed :: proc(name: string, number: u64) -> Release_Pointer {
 @(test)
 release_pointer_refuses_each_bad_field :: proc(t: ^testing.T) {
 	_, public_bytes := pointer_key()
-	tree := blake3.hash(transmute([]u8)string("tree"))
+	tree := blake3.hash(transmute([]u8) string("tree"))
 	long_name: [RELEASE_POINTER_NAME_CAPACITY + 1]u8
+
 	for &character in long_name {
 		character = 'a'
 	}
+
 	Bad_Case :: struct {
 		name:   string,
 		number: u64,
@@ -54,10 +57,12 @@ release_pointer_refuses_each_bad_field :: proc(t: ^testing.T) {
 		{"release", 0, tree, .Zero_Number},
 		{"release", 1, {}, .Zero_Hash},
 	]
+
 	for item in cases {
 		_, refusal := release_pointer_make(public_bytes, item.name, item.number, item.tree)
 		testing.expect(t, refusal == item.want, "release pointer refusal mismatch")
 	}
+
 	_, zero_key := release_pointer_make({}, "release", 1, tree)
 	testing.expect_value(t, zero_key, Wire_Refusal.Zero_Hash)
 	// The edges that pass: a name of 1 byte, of 64 bytes, the largest number.
@@ -84,30 +89,32 @@ release_pointer_decoder_refuses_damaged_records :: proc(t: ^testing.T) {
 	_, trailing := decode_release_pointer(long[:])
 	testing.expect_value(t, trailing, Wire_Refusal.Trailing_Bytes)
 
-	damaged := encoded
-	damaged[33] = 1
+	damaged     := encoded
+	damaged[33]  = 1
 	_, reserved := decode_release_pointer(damaged[:])
 	testing.expect_value(t, reserved, Wire_Refusal.Reserved_Nonzero)
-	damaged = encoded
-	damaged[32] = 0
+	damaged        = encoded
+	damaged[32]    = 0
 	_, empty_name := decode_release_pointer(damaged[:])
 	testing.expect_value(t, empty_name, Wire_Refusal.Bad_Name)
-	damaged = encoded
-	damaged[32] = RELEASE_POINTER_NAME_CAPACITY + 1
+	damaged       = encoded
+	damaged[32]   = RELEASE_POINTER_NAME_CAPACITY + 1
 	_, long_name := decode_release_pointer(damaged[:])
 	testing.expect_value(t, long_name, Wire_Refusal.Bad_Name)
-	damaged = encoded
+	damaged         = encoded
 	damaged[40 + 7] = 'x' // A byte after the name of 7 bytes.
-	_, padding := decode_release_pointer(damaged[:])
+	_, padding     := decode_release_pointer(damaged[:])
 	testing.expect_value(t, padding, Wire_Refusal.Bad_Name)
 	damaged = encoded
 	byte_order.write_u64_little_endian(damaged[:], 104, 0)
 	_, zero_number := decode_release_pointer(damaged[:])
 	testing.expect_value(t, zero_number, Wire_Refusal.Zero_Number)
 	damaged = encoded
-	for index in 112 ..< 144 {
+
+	for index in 112..<144 {
 		damaged[index] = 0
 	}
+
 	_, zero_tree := decode_release_pointer(damaged[:])
 	testing.expect_value(t, zero_tree, Wire_Refusal.Zero_Hash)
 
@@ -122,7 +129,7 @@ release_pointer_decoder_refuses_damaged_records :: proc(t: ^testing.T) {
 @(test)
 release_pointer_signature_binds_each_field :: proc(t: ^testing.T) {
 	_, public_bytes := pointer_key()
-	pointer := pointer_signed("release", 97000)
+	pointer         := pointer_signed("release", 97000)
 	verify :: proc(pointer: ^Release_Pointer, public_bytes: [PUBLIC_KEY_SIZE]u8) -> bool {
 		signing_bytes := release_pointer_signing_bytes(pointer) or {
 			return false
@@ -130,10 +137,10 @@ release_pointer_signature_binds_each_field :: proc(t: ^testing.T) {
 		return ed25519.verify(public_bytes, signing_bytes[:], pointer.signature)
 	}
 	testing.expect(t, verify(&pointer, public_bytes))
-	changed := pointer
+	changed        := pointer
 	changed.number += 1
 	testing.expect(t, !verify(&changed, public_bytes))
-	changed = pointer
+	changed         = pointer
 	changed.name[0] = 'R'
 	testing.expect(t, !verify(&changed, public_bytes))
 	changed = pointer
@@ -151,7 +158,7 @@ release_pointer_signature_binds_each_field :: proc(t: ^testing.T) {
 release_pointer_requests_round_trip :: proc(t: ^testing.T) {
 	pointer := pointer_signed("release", 97000)
 
-	put := Cache_Request{kind = .Put_Release_Pointer, release_pointer = pointer}
+	put := Cache_Request {kind = .Put_Release_Pointer, release_pointer = pointer}
 	put_frame: [FRAME_HEADER_SIZE + RELEASE_POINTER_WIRE_SIZE]u8
 	put_written, put_refusal := encode_request(&put, put_frame[:])
 	testing.expect_value(t, put_refusal, Wire_Refusal.None)
@@ -160,10 +167,10 @@ release_pointer_requests_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, put_decode_refusal, Wire_Refusal.None)
 	testing.expect(t, put_decoded.release_pointer == pointer)
 
-	get := Cache_Request{kind = .Get_Release_Pointer}
+	get := Cache_Request {kind = .Get_Release_Pointer}
 	get.release_pointer.publisher_public_key = pointer.publisher_public_key
 	get.release_pointer.name_length = pointer.name_length
-	get.release_pointer.name = pointer.name
+	get.release_pointer.name        = pointer.name
 	get_frame: [FRAME_HEADER_SIZE + GET_RELEASE_POINTER_BODY_SIZE]u8
 	_, get_refusal := encode_request(&get, get_frame[:])
 	testing.expect_value(t, get_refusal, Wire_Refusal.None)
@@ -195,7 +202,7 @@ release_pointer_requests_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, zero_refusal, Wire_Refusal.Zero_Number)
 	testing.expect_value(t, written, 0)
 
-	answer := Cache_Response{request_kind = .Get_Release_Pointer, status = .Ok, release_pointer = pointer}
+	answer := Cache_Response {request_kind = .Get_Release_Pointer, status = .Ok, release_pointer = pointer}
 	answer_frame: [FRAME_HEADER_SIZE + RELEASE_POINTER_WIRE_SIZE]u8
 	_, answer_refusal := encode_response(&answer, answer_frame[:])
 	testing.expect_value(t, answer_refusal, Wire_Refusal.None)
@@ -203,7 +210,7 @@ release_pointer_requests_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, answer_decode_refusal, Wire_Refusal.None)
 	testing.expect(t, answer_decoded.release_pointer == pointer)
 	// A Put answer with a body is refused.
-	put_answer := Cache_Response{request_kind = .Put_Release_Pointer, status = .Ok}
+	put_answer := Cache_Response {request_kind = .Put_Release_Pointer, status = .Ok}
 	put_answer_frame: [FRAME_HEADER_SIZE + 1]u8
 	_, _ = encode_response(&put_answer, put_answer_frame[:])
 	byte_order.write_u32_little_endian(put_answer_frame[:], 16, 1)

@@ -29,12 +29,12 @@ Console_Escape :: enum u8 {
 }
 
 Console_Line :: struct {
-	text:            [CONSOLE_LINE_BYTES]u8,
-	length:          int, // The bytes of text.
-	cursor:          int, // The place of the next byte, from 0 to length.
-	columns:         int, // Active line wrap width (1 ..= CONSOLE_LINE_BYTES); 0 means CONSOLE_LINE_BYTES.
-	escape:          Console_Escape,
-	number:          int, // The number of the sequence that is read, at most CONSOLE_SEQUENCE_NUMBER_MOST.
+	text:    [CONSOLE_LINE_BYTES]u8,
+	length:  int, // The bytes of text.
+	cursor:  int, // The place of the next byte, from 0 to length.
+	columns: int, // Active line wrap width (1 ..= CONSOLE_LINE_BYTES); 0 means CONSOLE_LINE_BYTES.
+	escape:  Console_Escape,
+	number:  int, // The number of the sequence that is read, at most CONSOLE_SEQUENCE_NUMBER_MOST.
 }
 
 // What one byte did to the line.
@@ -99,11 +99,13 @@ console_line_put :: proc "contextless" (line: ^Console_Line, value: u8) -> Conso
 		return .Changed
 	case '\t':
 		next := (line.cursor / CONSOLE_TAB_STOP + 1) * CONSOLE_TAB_STOP
+
 		for line.cursor < next {
 			if console_line_write(line, ' ') == .Ended {
 				return .Ended
 			}
 		}
+
 		return .Changed
 	case ESCAPE:
 		line.escape = .Escape
@@ -112,7 +114,7 @@ console_line_put :: proc "contextless" (line: ^Console_Line, value: u8) -> Conso
 	if value < 0x20 || value == 0x7F {
 		return .None
 	}
-	return console_line_write(line, value < 0x80 ? value : '?')
+	return console_line_write(line, value < 0x80 ?value: '?')
 }
 
 // console_line_write writes one printable byte at the cursor. A line that
@@ -127,8 +129,8 @@ console_line_write :: proc "contextless" (line: ^Console_Line, value: u8) -> Con
 	}
 	line.text[line.cursor] = value
 	line.cursor += 1
-	line.length = max(line.length, line.cursor)
-	return line.cursor >= limit ? .Ended : .Changed
+	line.length  = max(line.length, line.cursor)
+	return line.cursor >= limit ? .Ended: .Changed
 }
 
 // console_sequence_put reads one byte of a sequence ESC [ <number> <final>.
@@ -145,7 +147,7 @@ console_sequence_put :: proc "contextless" (line: ^Console_Line, value: u8) -> C
 		return .None
 	}
 	line.escape = .None
-	count := max(line.number, 1)
+	count      := max(line.number, 1)
 	switch value {
 	case 'K':
 		// 0 (or no number): erase from the cursor to the end of the line.
@@ -154,9 +156,10 @@ console_sequence_put :: proc "contextless" (line: ^Console_Line, value: u8) -> C
 		if line.number == 0 {
 			line.length = line.cursor
 		} else {
-			for place in 0 ..< line.cursor {
+			for place in 0..<line.cursor {
 				line.text[place] = ' '
 			}
+
 			if line.number == 2 {
 				line.length = line.cursor
 			}

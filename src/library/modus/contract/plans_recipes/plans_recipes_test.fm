@@ -21,29 +21,33 @@ alloc_zeroed :: proc($T: typeid) -> ^T {
 
 @(private = "file")
 make_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [4]u8{'t', 'e', 's', tag}
+	data := [4]u8 {'t', 'e', 's', tag}
 	return blake3.hash(data[:])
 }
 
 @(private = "file")
 make_key :: proc(tag: u8) -> [object_cache.PUBLIC_KEY_SIZE]u8 {
 	key: [object_cache.PUBLIC_KEY_SIZE]u8
-	for index in 0 ..< len(key) {
+
+	for index in 0..<len(key) {
 		key[index] = tag ~ u8(index + 1)
 	}
+
 	return key
 }
 
 @(private = "file")
 mock_sign :: proc(public_key: [object_cache.PUBLIC_KEY_SIZE]u8, message: []u8) -> [object_cache.SIGNATURE_SIZE]u8 {
 	sig: [object_cache.SIGNATURE_SIZE]u8
-	first := blake3.derive_key("test-sig-1", message)
+	first    := blake3.derive_key("test-sig-1", message)
 	key_copy := public_key
-	second := blake3.derive_key("test-sig-2", key_copy[:])
-	for index in 0 ..< 32 {
-		sig[index] = first[index] ~ second[index]
+	second   := blake3.derive_key("test-sig-2", key_copy[:])
+
+	for index in 0..<32 {
+		sig[index]      = first[index] ~ second[index]
 		sig[32 + index] = first[31 - index] ~ second[index]
 	}
+
 	return sig
 }
 
@@ -54,11 +58,12 @@ mock_verify :: proc "contextless" (
 	signature: [object_cache.SIGNATURE_SIZE]u8,
 	user_data: rawptr,
 ) -> bool {
-	_ = user_data
-	first := blake3.derive_key("test-sig-1", message)
+	_         = user_data
+	first    := blake3.derive_key("test-sig-1", message)
 	key_copy := public_key
-	second := blake3.derive_key("test-sig-2", key_copy[:])
-	for index in 0 ..< 32 {
+	second   := blake3.derive_key("test-sig-2", key_copy[:])
+
+	for index in 0..<32 {
 		if signature[index] != (first[index] ~ second[index]) {
 			return false
 		}
@@ -66,6 +71,7 @@ mock_verify :: proc "contextless" (
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -75,7 +81,7 @@ test_plan_validation_refusals_and_cycles :: proc(t: ^testing.T) {
 	refusal, _ := plan_validate(nil)
 	testing.expect_value(t, refusal, Plan_Refusal.Empty_Plan)
 
-	empty := test_plan(0, 0)
+	empty     := test_plan(0, 0)
 	refusal, _ = plan_validate(&empty)
 	testing.expect_value(t, refusal, Plan_Refusal.Empty_Plan)
 
@@ -83,14 +89,16 @@ test_plan_validation_refusals_and_cycles :: proc(t: ^testing.T) {
 	// field, and an order shorter than the count.
 	too_many := test_plan(0, 1, 1)
 	too_many.entries[0], _ = plan_entry_make_module(.Disk_Module, "app", make_hash(1))
-	for count in ([2]u32{2, max(u32)}) {
+
+	for count in ([2]u32 { 2, max(u32) }) {
 		too_many.entry_count = count
 		refusal, _ = plan_validate(&too_many)
 		testing.expect_value(t, refusal, Plan_Refusal.Too_Many_Entries)
 	}
+
 	too_many.entry_count = 1
-	short_order := too_many
-	short_order.order = nil
+	short_order         := too_many
+	short_order.order    = nil
 	refusal, _ = plan_validate(&short_order)
 	testing.expect_value(t, refusal, Plan_Refusal.Buffer_Too_Small)
 	refusal, _ = plan_validate(&too_many)
@@ -108,7 +116,7 @@ test_plan_validation_refusals_and_cycles :: proc(t: ^testing.T) {
 
 	// Invalid names (empty, path traversal, non-zero tail padding).
 	bad_name := test_plan(0, 1)
-	e, _ := plan_entry_make_module(.Disk_Module, "app", make_hash(1))
+	e, _     := plan_entry_make_module(.Disk_Module, "app", make_hash(1))
 	bad_name.entries[0] = e
 	bad_name.entries[0].name_length = 0
 	refusal, _ = plan_validate(&bad_name)
@@ -117,7 +125,7 @@ test_plan_validation_refusals_and_cycles :: proc(t: ^testing.T) {
 	bad_name.entries[0] = e
 	bad_name.entries[0].name_bytes[0] = '.'
 	bad_name.entries[0].name_bytes[1] = '.'
-	bad_name.entries[0].name_length = 2
+	bad_name.entries[0].name_length   = 2
 	refusal, _ = plan_validate(&bad_name)
 	testing.expect_value(t, refusal, Plan_Refusal.Invalid_Name)
 
@@ -184,7 +192,7 @@ test_plan_validation_refusals_and_cycles :: proc(t: ^testing.T) {
 @(test)
 test_plan_hash_order_independent_and_diff_grants :: proc(t: ^testing.T) {
 	store_grant_bit := u64(1) << u64(start_grant.Grant.Store)
-	net_grant_bit := u64(1) << u64(start_grant.Grant.Network)
+	net_grant_bit   := u64(1) << u64(start_grant.Grant.Network)
 
 	plan_a := test_plan(0, 3)
 	plan_a.entries[0], _ = plan_entry_make_module(.Disk_Module, "editor", make_hash(1), store_grant_bit)
@@ -197,7 +205,7 @@ test_plan_hash_order_independent_and_diff_grants :: proc(t: ^testing.T) {
 	plan_a_rev.entries[1] = plan_a.entries[1]
 	plan_a_rev.entries[2] = plan_a.entries[0]
 
-	hash_a, ref_a := plan_hash(&plan_a)
+	hash_a, ref_a     := plan_hash(&plan_a)
 	hash_rev, ref_rev := plan_hash(&plan_a_rev)
 	testing.expect_value(t, ref_a, Plan_Refusal.None)
 	testing.expect_value(t, ref_rev, Plan_Refusal.None)
@@ -208,7 +216,7 @@ test_plan_hash_order_independent_and_diff_grants :: proc(t: ^testing.T) {
 
 	// Diff against identical plan has no changes and no added grants.
 	diff_same := test_difference()
-	ref_same := plan_diff_compute(&plan_a, &plan_a_rev, &diff_same)
+	ref_same  := plan_diff_compute(&plan_a, &plan_a_rev, &diff_same)
 	testing.expect_value(t, ref_same, Plan_Refusal.None)
 	testing.expect(t, !diff_same.has_changes, "identical plans have no diff")
 	testing.expect(t, !diff_same.any_grant_added, "identical plans add no grant")
@@ -217,7 +225,7 @@ test_plan_hash_order_independent_and_diff_grants :: proc(t: ^testing.T) {
 	plan_narrow := test_plan_copy(&plan_a)
 	plan_narrow.entries[0].start_grants_mask = 0
 	diff_narrow := test_difference()
-	ref_narrow := plan_diff_compute(&plan_a, &plan_narrow, &diff_narrow)
+	ref_narrow  := plan_diff_compute(&plan_a, &plan_narrow, &diff_narrow)
 	testing.expect_value(t, ref_narrow, Plan_Refusal.None)
 	testing.expect(t, diff_narrow.has_changes, "removing grant is a change")
 	testing.expect(t, !diff_narrow.any_grant_added, "removing grant adds no grant")
@@ -227,7 +235,7 @@ test_plan_hash_order_independent_and_diff_grants :: proc(t: ^testing.T) {
 	plan_wide := test_plan_copy(&plan_a)
 	plan_wide.entries[0].start_grants_mask = store_grant_bit | net_grant_bit
 	diff_wide := test_difference()
-	ref_wide := plan_diff_compute(&plan_a, &plan_wide, &diff_wide)
+	ref_wide  := plan_diff_compute(&plan_a, &plan_wide, &diff_wide)
 	testing.expect_value(t, ref_wide, Plan_Refusal.None)
 	testing.expect(t, diff_wide.any_grant_added, "adding Network grant must set any_grant_added")
 	testing.expect_value(t, diff_wide.added_grants_count, u32(1))
@@ -236,14 +244,14 @@ test_plan_hash_order_independent_and_diff_grants :: proc(t: ^testing.T) {
 	plan_rw := test_plan_copy(&plan_a)
 	plan_rw.entries[1].store_rights_word = u64(Plan_Store_Rights.Read_Write)
 	diff_rw := test_difference()
-	ref_rw := plan_diff_compute(&plan_a, &plan_rw, &diff_rw)
+	ref_rw  := plan_diff_compute(&plan_a, &plan_rw, &diff_rw)
 	testing.expect_value(t, ref_rw, Plan_Refusal.None)
 	testing.expect(t, diff_rw.any_grant_added, "widening store rights must set any_grant_added")
 	testing.expect_value(t, diff_rw.changed_stores, u32(1))
 
 	// Narrowing store rights Read_Write -> Read_Only does NOT set any_grant_added.
 	diff_ro := test_difference()
-	ref_ro := plan_diff_compute(&plan_rw, &plan_a, &diff_ro)
+	ref_ro  := plan_diff_compute(&plan_rw, &plan_a, &diff_ro)
 	testing.expect_value(t, ref_ro, Plan_Refusal.None)
 	testing.expect(t, diff_ro.has_changes, "narrowing store rights is a change")
 	testing.expect(t, !diff_ro.any_grant_added, "narrowing store rights adds no grant")
@@ -263,34 +271,34 @@ test_applied_plan_wire_and_rollback :: proc(t: ^testing.T) {
 	testing.expect_value(t, empty_ref, Plan_Refusal.Empty_History)
 
 	rec1 := Applied_Plan_Record {
-		plan_hash          = make_hash(1),
+		plan_hash = make_hash(1),
 		previous_plan_hash = {},
 		generation         = 1,
 		timestamp_ms       = 1000,
-		principal          = 0,
+		principal = 0,
 	}
 	rec2 := Applied_Plan_Record {
-		plan_hash          = make_hash(2),
+		plan_hash = make_hash(2),
 		previous_plan_hash = rec1.plan_hash,
 		generation         = 2,
 		timestamp_ms       = 2000,
-		principal          = 0,
+		principal = 0,
 	}
 	rec3 := Applied_Plan_Record {
-		plan_hash          = make_hash(3),
+		plan_hash = make_hash(3),
 		previous_plan_hash = rec2.plan_hash,
 		generation         = 3,
 		timestamp_ms       = 3000,
-		principal          = 0,
+		principal = 0,
 	}
 
 	// Rollback from generation 1 with no target refused (no earlier generation).
-	one := [1]Applied_Plan_Record{rec1}
+	one        := [1]Applied_Plan_Record {rec1}
 	_, ref_one := plan_rollback_check(one[:], 1)
 	testing.expect_value(t, ref_one, Plan_Refusal.Empty_History)
 
 	// Rollback from generation 3 selects generation 2.
-	history := [3]Applied_Plan_Record{rec1, rec2, rec3}
+	history      := [3]Applied_Plan_Record {rec1, rec2, rec3}
 	sel, ref_sel := plan_rollback_check(history[:], 3)
 	testing.expect_value(t, ref_sel, Plan_Refusal.None)
 	testing.expect_value(t, sel.generation, u64(2))
@@ -309,7 +317,7 @@ test_applied_plan_wire_and_rollback :: proc(t: ^testing.T) {
 	// Wire encode/decode round-trip and adversarial corruption checks.
 	wire: [APPLIED_PLAN_WIRE_SIZE]u8
 	small: [APPLIED_PLAN_WIRE_SIZE - 1]u8
-	small[0] = 0xAA
+	small[0]      = 0xAA
 	_, small_ref := encode_applied_plan_record(&rec2, small[:])
 	testing.expect_value(t, small_ref, Plan_Refusal.Buffer_Too_Small)
 	testing.expect_value(t, small[0], u8(0xAA))
@@ -322,12 +330,14 @@ test_applied_plan_wire_and_rollback :: proc(t: ^testing.T) {
 	// Each case of the format header: the version 0, one before, one after,
 	// the largest u32, another magic and 11 bytes are refused.
 	changed_buf: [APPLIED_PLAN_WIRE_SIZE]u8
+
 	for header_case in format_header.Header_Case {
 		copy(changed_buf[:], wire[:])
-		changed := format_header.header_case_write(changed_buf[:], .Applied_Plan, header_case)
+		changed         := format_header.header_case_write(changed_buf[:], .Applied_Plan, header_case)
 		_, case_refusal := decode_applied_plan_record(changed)
 		testing.expect(t, case_refusal != .None, "Applied_Plan bad header case was taken")
 	}
+
 	testing.expect_value(t, dec_ref, Plan_Refusal.None)
 	testing.expect_value(t, decoded, rec2)
 
@@ -340,12 +350,12 @@ test_applied_plan_wire_and_rollback :: proc(t: ^testing.T) {
 	_, trail_ref := decode_applied_plan_record(extra[:])
 	testing.expect_value(t, trail_ref, Plan_Refusal.Trailing_Bytes)
 
-	bad_magic := wire
-	bad_magic[0] = 'X'
+	bad_magic    := wire
+	bad_magic[0]  = 'X'
 	_, magic_ref := decode_applied_plan_record(bad_magic[:])
 	testing.expect_value(t, magic_ref, Plan_Refusal.Bad_Header)
 
-	bad_res := wire
+	bad_res    := wire
 	bad_res[12] = 1
 	_, res_ref := decode_applied_plan_record(bad_res[:])
 	testing.expect_value(t, res_ref, Plan_Refusal.Bad_Header)
@@ -360,21 +370,21 @@ test_recipe_hash_stability_and_tampered_cache_refusal :: proc(t: ^testing.T) {
 	testing.expect_value(t, ref_b, Recipe_Refusal.None)
 	testing.expect_value(t, ref_c, Recipe_Refusal.None)
 
-	spec1 := alloc_zeroed(Recipe_Spec)
-	spec2 := alloc_zeroed(Recipe_Spec)
-	spec3 := alloc_zeroed(Recipe_Spec)
+	spec1    := alloc_zeroed(Recipe_Spec)
+	spec2    := alloc_zeroed(Recipe_Spec)
+	spec3    := alloc_zeroed(Recipe_Spec)
 	dup_spec := alloc_zeroed(Recipe_Spec)
 	defer _rt.heap_free(spec1)
 	defer _rt.heap_free(spec2)
 	defer _rt.heap_free(spec3)
 	defer _rt.heap_free(dup_spec)
 
-	spec1.builder_hash = make_hash(1)
-	spec1.output_kind = .Tree
-	spec1.source_date_unix = 1700000000
+	spec1.builder_hash       = make_hash(1)
+	spec1.output_kind        = .Tree
+	spec1.source_date_unix   = 1700000000
 	spec1.output_block_limit = 512
-	spec1.input_count = 3
-	spec1.arguments_length = 5
+	spec1.input_count        = 3
+	spec1.arguments_length   = 5
 	spec1.inputs[0] = in_a
 	spec1.inputs[1] = in_b
 	spec1.inputs[2] = in_c
@@ -402,11 +412,11 @@ test_recipe_hash_stability_and_tampered_cache_refusal :: proc(t: ^testing.T) {
 	// Duplicate inputs refused.
 	dup_spec^ = spec1^
 	dup_spec.inputs[2] = in_a
-	_, dup_ref := recipe_hash(dup_spec)
+	_, dup_ref        := recipe_hash(dup_spec)
 	testing.expect_value(t, dup_ref, Recipe_Refusal.Duplicate_Input)
 
 	// Sandbox preparation enforces zero network, read-only inputs, empty out, seed == recipe_hash.
-	sandbox := alloc_zeroed(Builder_Sandbox_Spec)
+	sandbox     := alloc_zeroed(Builder_Sandbox_Spec)
 	tampered_sb := alloc_zeroed(Builder_Sandbox_Spec)
 	defer _rt.heap_free(sandbox)
 	defer _rt.heap_free(tampered_sb)
@@ -423,17 +433,17 @@ test_recipe_hash_stability_and_tampered_cache_refusal :: proc(t: ^testing.T) {
 	// Build a valid canonical tree payload and signed realisation.
 	tree_entry, te_ref := tree_hash.tree_entry_make(.Object, "kernel.module", make_hash(50))
 	testing.expect_value(t, te_ref, tree_hash.Tree_Refusal.None)
-	tree_entries := [1]tree_hash.Tree_Entry{tree_entry}
+	tree_entries := [1]tree_hash.Tree_Entry {tree_entry}
 	tree_buf: [tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST]u8
 	tree_written, enc_ref := tree_hash.tree_encode(tree_entries[:], tree_buf[:])
 	testing.expect_value(t, enc_ref, tree_hash.Tree_Refusal.None)
 	out_hash, out_ref := recipe_hash_output(.Tree, tree_buf[:tree_written])
 	testing.expect_value(t, out_ref, Recipe_Refusal.None)
 
-	trusted_key := make_key(7)
+	trusted_key   := make_key(7)
 	untrusted_key := make_key(8)
-	trusted_list := [1][object_cache.PUBLIC_KEY_SIZE]u8{trusted_key}
-	policy := object_cache.Substitution_Policy{mode = .Prefer_Cache, trusted_signers = trusted_list[:]}
+	trusted_list  := [1][object_cache.PUBLIC_KEY_SIZE]u8 {trusted_key}
+	policy        := object_cache.Substitution_Policy {mode = .Prefer_Cache, trusted_signers = trusted_list[:]}
 
 	realisation := object_cache.Realisation_Record {
 		recipe_hash       = h1,
@@ -467,12 +477,12 @@ test_recipe_hash_stability_and_tampered_cache_refusal :: proc(t: ^testing.T) {
 	untrusted_real.signer_public_key = untrusted_key
 	usign_bytes, _ := object_cache.realisation_signing_bytes(&untrusted_real)
 	untrusted_real.signature = mock_sign(untrusted_key, usign_bytes[:])
-	_, untrusted_ref := recipe_verify_cache_realisation(spec1, policy, &untrusted_real, tree_buf[:tree_written], mock_verify)
+	_, untrusted_ref        := recipe_verify_cache_realisation(spec1, policy, &untrusted_real, tree_buf[:tree_written], mock_verify)
 	testing.expect_value(t, untrusted_ref, Recipe_Refusal.Untrusted_Realisation)
 
 	// Build_Only policy refuses any cache realisation.
-	build_only_policy := object_cache.Substitution_Policy{mode = .Build_Only, trusted_signers = trusted_list[:]}
-	_, bo_ref := recipe_verify_cache_realisation(spec1, build_only_policy, &realisation, tree_buf[:tree_written], mock_verify)
+	build_only_policy := object_cache.Substitution_Policy {mode = .Build_Only, trusted_signers = trusted_list[:]}
+	_, bo_ref         := recipe_verify_cache_realisation(spec1, build_only_policy, &realisation, tree_buf[:tree_written], mock_verify)
 	testing.expect_value(t, bo_ref, Recipe_Refusal.Untrusted_Realisation)
 }
 
@@ -518,7 +528,7 @@ test_source_resolver_and_lexicon_development_contracts :: proc(t: ^testing.T) {
 	// Lexicon development spec validation: undeclared store and rights escalation refused.
 	caller_store_ro, _ := lexicon_development_store_make("kernel_src", .Read_Only)
 	caller_store_rw, _ := lexicon_development_store_make("scratch", .Read_Write)
-	caller_stores := [2]Lexicon_Development_Store{caller_store_ro, caller_store_rw}
+	caller_stores      := [2]Lexicon_Development_Store {caller_store_ro, caller_store_rw}
 
 	spec := Lexicon_Development_Spec {
 		lexicon_tree_hash = make_hash(40),
@@ -527,7 +537,7 @@ test_source_resolver_and_lexicon_development_contracts :: proc(t: ^testing.T) {
 		store_count       = 1,
 	}
 	spec.modules[0], _ = lexicon_development_module_make("odin", make_hash(41))
-	spec.stores[0], _ = lexicon_development_store_make("kernel_src", .Read_Only)
+	spec.stores[0], _  = lexicon_development_store_make("kernel_src", .Read_Only)
 
 	ref, _ := lexicon_development_spec_validate(&spec, caller_stores[:])
 	testing.expect_value(t, ref, Lexicon_Refusal.None)
@@ -554,7 +564,7 @@ test_lexicon_development_spec_edges_hash_and_grant_diff :: proc(t: ^testing.T) {
 	ref, _ := lexicon_development_spec_validate_structure(nil)
 	testing.expect_value(t, ref, Lexicon_Refusal.Zero_Hash)
 
-	empty_development := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(60), principal = 1}
+	empty_development := Lexicon_Development_Spec {lexicon_tree_hash = make_hash(60), principal = 1}
 	ref, _ = lexicon_development_spec_validate_structure(&empty_development)
 	testing.expect_value(t, ref, Lexicon_Refusal.Empty_Development)
 
@@ -570,7 +580,7 @@ test_lexicon_development_spec_edges_hash_and_grant_diff :: proc(t: ^testing.T) {
 	testing.expect_value(t, ref, Lexicon_Refusal.Too_Many_Stores)
 
 	// Duplicate module names refused.
-	dup_mods := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(61), principal = 1, module_count = 2}
+	dup_mods := Lexicon_Development_Spec {lexicon_tree_hash = make_hash(61), principal = 1, module_count = 2}
 	dup_mods.modules[0], _ = lexicon_development_module_make("odin", make_hash(62))
 	dup_mods.modules[1], _ = lexicon_development_module_make("odin", make_hash(63))
 	bad_idx: u32
@@ -579,7 +589,7 @@ test_lexicon_development_spec_edges_hash_and_grant_diff :: proc(t: ^testing.T) {
 	testing.expect_value(t, bad_idx, u32(1))
 
 	// Duplicate store names refused.
-	dup_stores := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(61), principal = 1, store_count = 2}
+	dup_stores := Lexicon_Development_Spec {lexicon_tree_hash = make_hash(61), principal = 1, store_count = 2}
 	dup_stores.stores[0], _ = lexicon_development_store_make("kernel", .Read_Only)
 	dup_stores.stores[1], _ = lexicon_development_store_make("kernel", .Read_Write)
 	ref, bad_idx = lexicon_development_spec_validate_structure(&dup_stores)
@@ -588,7 +598,7 @@ test_lexicon_development_spec_edges_hash_and_grant_diff :: proc(t: ^testing.T) {
 
 	// Unknown store rights words (0, 3, max(u64)) refused.
 	for bad_word in (u64.[0, 3, max(u64)]) {
-		bad_rights := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(61), principal = 1, store_count = 1}
+		bad_rights := Lexicon_Development_Spec {lexicon_tree_hash = make_hash(61), principal = 1, store_count = 1}
 		bad_rights.stores[0], _ = lexicon_development_store_make("kernel", .Read_Only)
 		bad_rights.stores[0].rights_word = bad_word
 		ref, _ = lexicon_development_spec_validate_structure(&bad_rights)
@@ -596,17 +606,17 @@ test_lexicon_development_spec_edges_hash_and_grant_diff :: proc(t: ^testing.T) {
 	}
 
 	// Canonical hash is order-independent over modules and stores.
-	spec_a := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(64), principal = 2, module_count = 2, store_count = 2}
+	spec_a := Lexicon_Development_Spec {lexicon_tree_hash = make_hash(64), principal = 2, module_count = 2, store_count = 2}
 	spec_a.modules[0], _ = lexicon_development_module_make("odin", make_hash(65))
 	spec_a.modules[1], _ = lexicon_development_module_make("nasm", make_hash(66))
-	spec_a.stores[0], _ = lexicon_development_store_make("kernel", .Read_Write)
-	spec_a.stores[1], _ = lexicon_development_store_make("docs", .Read_Only)
+	spec_a.stores[0], _  = lexicon_development_store_make("kernel", .Read_Write)
+	spec_a.stores[1], _  = lexicon_development_store_make("docs", .Read_Only)
 
-	spec_b := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(64), principal = 2, module_count = 2, store_count = 2}
+	spec_b := Lexicon_Development_Spec {lexicon_tree_hash = make_hash(64), principal = 2, module_count = 2, store_count = 2}
 	spec_b.modules[0] = spec_a.modules[1]
 	spec_b.modules[1] = spec_a.modules[0]
-	spec_b.stores[0] = spec_a.stores[1]
-	spec_b.stores[1] = spec_a.stores[0]
+	spec_b.stores[0]  = spec_a.stores[1]
+	spec_b.stores[1]  = spec_a.stores[0]
 
 	hash_a, href_a := lexicon_development_spec_hash(&spec_a)
 	hash_b, href_b := lexicon_development_spec_hash(&spec_b)
@@ -615,8 +625,8 @@ test_lexicon_development_spec_edges_hash_and_grant_diff :: proc(t: ^testing.T) {
 	testing.expect_value(t, hash_a, hash_b)
 
 	// Grant diff: covered session needs no consent; missing module or widened store requires consent.
-	session_mods := [2]Lexicon_Development_Module{spec_a.modules[0], spec_a.modules[1]}
-	session_stores := [2]Lexicon_Development_Store{spec_a.stores[0], spec_a.stores[1]}
+	session_mods   := [2]Lexicon_Development_Module {spec_a.modules[0], spec_a.modules[1]}
+	session_stores := [2]Lexicon_Development_Store {spec_a.stores[0], spec_a.stores[1]}
 	diff_cov, dref := lexicon_development_grant_diff(&spec_a, session_stores[:], session_mods[:])
 	testing.expect_value(t, dref, Lexicon_Refusal.None)
 	testing.expect(t, !diff_cov.needs_consent, "already covered grants need no consent")
@@ -624,9 +634,9 @@ test_lexicon_development_spec_edges_hash_and_grant_diff :: proc(t: ^testing.T) {
 	testing.expect_value(t, diff_cov.added_store_count, u32(0))
 
 	// Missing second module and read-only store instead of read-write triggers consent.
-	partial_mods := [1]Lexicon_Development_Module{spec_a.modules[0]}
-	partial_store, _ := lexicon_development_store_make("kernel", .Read_Only)
-	partial_stores := [1]Lexicon_Development_Store{partial_store}
+	partial_mods       := [1]Lexicon_Development_Module {spec_a.modules[0]}
+	partial_store, _   := lexicon_development_store_make("kernel", .Read_Only)
+	partial_stores     := [1]Lexicon_Development_Store {partial_store}
 	diff_add, dref_add := lexicon_development_grant_diff(&spec_a, partial_stores[:], partial_mods[:])
 	testing.expect_value(t, dref_add, Lexicon_Refusal.None)
 	testing.expect(t, diff_add.needs_consent, "extra module and widened/missing stores must require consent")
@@ -637,12 +647,12 @@ test_lexicon_development_spec_edges_hash_and_grant_diff :: proc(t: ^testing.T) {
 	_, decl_ref := lexicon_development_spec_from_declaration(nil, 0)
 	testing.expect_value(t, decl_ref, Lexicon_Refusal.Unknown_Lexicon)
 
-	empty_decl := Lexicon_Declaration{lexicon_tree_hash = make_hash(67), has_development_field = true}
+	empty_decl := Lexicon_Declaration {lexicon_tree_hash = make_hash(67), has_development_field = true}
 	_, decl_ref = lexicon_development_spec_from_declaration(&empty_decl, 0)
 	testing.expect_value(t, decl_ref, Lexicon_Refusal.Empty_Development)
 
 	// Omitting the development field falls back to output builders + source store (Read_Write).
-	fallback_decl := Lexicon_Declaration{lexicon_tree_hash = make_hash(68), has_development_field = false, builder_module_count = 1, has_source_store = true}
+	fallback_decl := Lexicon_Declaration {lexicon_tree_hash = make_hash(68), has_development_field = false, builder_module_count = 1, has_source_store = true}
 	fallback_decl.builder_modules[0], _ = lexicon_development_module_make("odin", make_hash(69))
 	copy(fallback_decl.source_store_bytes[:], "kernel")
 	fallback_decl.source_store_length = u8(len("kernel"))
@@ -668,24 +678,28 @@ plan_validate_of_a_plan_of_a_thousand_entries :: proc(t: ^testing.T) {
 		return hash
 	}
 	chain := test_plan(0, COUNT, COUNT)
-	for index in 0 ..< COUNT {
-		name := [3]u8{'h', 'a' + u8(index % 26), 'a' + u8(index / 26 % 26)}
-		full := [4]u8{name[0], name[1], name[2], 'a' + u8(index / 676)}
+
+	for index in 0..<COUNT {
+		name := [3]u8 {'h', 'a' + u8(index % 26), 'a' + u8(index / 26 % 26)}
+		full := [4]u8 {name[0], name[1], name[2], 'a' + u8(index / 676)}
 		over: blake3.Hash
 		if index > 0 {
 			over = holder_hash(index - 1)
 		}
 		chain.entries[index], _ = plan_entry_make_role(string(full[:]), .Assistive, holder_hash(index), over)
 	}
+
 	refusal, bad_index := plan_validate(&chain)
 	testing.expect_value(t, refusal, Plan_Refusal.None)
 	forward, _ := plan_hash(&chain)
 
 	// The same entries in the reverse order give the same hash.
 	reversed := test_plan(0, COUNT, COUNT)
-	for index in 0 ..< COUNT {
+
+	for index in 0..<COUNT {
 		reversed.entries[index] = chain.entries[COUNT - 1 - index]
 	}
+
 	backward, _ := plan_hash(&reversed)
 	testing.expect_value(t, backward, forward)
 
@@ -731,7 +745,7 @@ plan_validate_of_a_plan_of_a_thousand_entries :: proc(t: ^testing.T) {
 	// memory for both plans, and refused with one item of memory too few.
 	one := test_plan(0, 1, 1)
 	one.entries[0] = chain.entries[0]
-	difference := test_difference(COUNT + 1)
+	difference    := test_difference(COUNT + 1)
 	testing.expect_value(t, plan_diff_compute(&chain, &one, &difference), Plan_Refusal.None)
 	testing.expect_value(t, difference.removed_roles, u32(COUNT - 1))
 	short := test_difference(COUNT)
@@ -752,7 +766,7 @@ the_script_font_set_of_a_plan :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	plan := test_plan(0, 1)
 	plan.entries[0] = entry
-	refusal, _ := plan_validate(&plan)
+	refusal, _     := plan_validate(&plan)
 	testing.expect_value(t, refusal, Plan_Refusal.None)
 	named, found := plan_script_fonts(&plan)
 	testing.expect(t, found && named == make_hash(1))
@@ -760,23 +774,25 @@ the_script_font_set_of_a_plan :: proc(t: ^testing.T) {
 		change:  proc(plan: ^Plan_Spec),
 		refusal: Plan_Refusal,
 	}
-	cases := Broken .[
-		{proc(plan: ^Plan_Spec) {plan.principal = 1}, .Machine_Only},
-		{proc(plan: ^Plan_Spec) {plan.entries[1] = plan.entries[0]; plan.entries[1].module_hash = make_hash(2); plan.entry_count = 2}, .Duplicate_Entry},
-		{proc(plan: ^Plan_Spec) {plan.entries[0].name_length = u8(copy(plan.entries[0].name_bytes[:], "fonts"))}, .Invalid_Name},
-		{proc(plan: ^Plan_Spec) {plan.entries[0].module_hash = {}}, .Zero_Module_Hash},
-		{proc(plan: ^Plan_Spec) {plan.entries[0].role_word = 1}, .Bad_Role},
-		{proc(plan: ^Plan_Spec) {plan.entries[0].interposed_over_hash = make_hash(3)}, .Bad_Entry_Kind},
-		{proc(plan: ^Plan_Spec) {plan.entries[0].start_grants_mask = 1}, .Bad_Start_Grant},
-		{proc(plan: ^Plan_Spec) {plan.entries[0].store_rights_word = 1}, .Bad_Store_Rights},
-		{proc(plan: ^Plan_Spec) {plan.entries[0].kind_word = u64(max(Plan_Entry_Kind)) + 1}, .Bad_Entry_Kind},
+	cases := Broken.[
+		{ proc(plan: ^Plan_Spec) { plan.principal = 1 }, .Machine_Only },
+		{ proc(plan: ^Plan_Spec) { plan.entries[1] = plan.entries[0]; plan.entries[1].module_hash = make_hash(2); plan.entry_count = 2 }, .Duplicate_Entry },
+		{ proc(plan: ^Plan_Spec) { plan.entries[0].name_length = u8(copy(plan.entries[0].name_bytes[:], "fonts")) }, .Invalid_Name },
+		{ proc(plan: ^Plan_Spec) { plan.entries[0].module_hash = {} }, .Zero_Module_Hash },
+		{ proc(plan: ^Plan_Spec) { plan.entries[0].role_word = 1 }, .Bad_Role },
+		{ proc(plan: ^Plan_Spec) { plan.entries[0].interposed_over_hash = make_hash(3) }, .Bad_Entry_Kind },
+		{ proc(plan: ^Plan_Spec) { plan.entries[0].start_grants_mask = 1 }, .Bad_Start_Grant },
+		{ proc(plan: ^Plan_Spec) { plan.entries[0].store_rights_word = 1 }, .Bad_Store_Rights },
+		{ proc(plan: ^Plan_Spec) { plan.entries[0].kind_word = u64(max(Plan_Entry_Kind)) + 1 }, .Bad_Entry_Kind },
 	]
+
 	for broken in cases {
 		changed := test_plan_copy(&plan)
 		broken.change(&changed)
 		found_refusal, _ := plan_validate(&changed)
 		testing.expect(t, found_refusal == broken.refusal, "script fonts border refusal mismatch")
 	}
+
 	other := test_plan_copy(&plan)
 	other.entries[0].module_hash = make_hash(2)
 	difference := test_difference()

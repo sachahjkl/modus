@@ -33,26 +33,26 @@ CANONICAL_DOMAIN_TAG :: "MODUS_ROLE_CONTRACT_V1"
 // The closed list of system roles. Explicit contract values cross rings and
 // plans; zero means no role and is refused at the border.
 Role :: enum u64 {
-	None           = 0,
-	Display        = 1,
-	Input          = 2,
-	Console        = 3,
-	Assistive      = 4,
-	Speech         = 5,
-	Terminal       = 6,
-	Start_Policy   = 7,
-	Storage        = 8,
-	Network        = 9,
-	Block_Device   = 10,
+	None         = 0,
+	Display      = 1,
+	Input        = 2,
+	Console      = 3,
+	Assistive    = 4,
+	Speech       = 5,
+	Terminal     = 6,
+	Start_Policy = 7,
+	Storage      = 8,
+	Network      = 9,
+	Block_Device = 10,
 	Network_Device = 11,
 	Sound_Device   = 12,
 	Entropy_Device = 13,
-	Tpm            = 14,
+	Tpm = 14,
 	Remote_Display = 15,
-	Plans          = 16,
-	Lexicons       = 17,
-	Recipes        = 18,
-	Powerbox       = 19,
+	Plans    = 16,
+	Lexicons = 17,
+	Recipes  = 18,
+	Powerbox = 19,
 	Disk_Processes = 20,
 	Principals     = 21,
 	Devices        = 22,
@@ -78,24 +78,24 @@ Trust_Path_Class :: enum u8 {
 
 // The kind of interface face that a role contract requires from its holder.
 Face_Kind :: enum u8 {
-	None          = 0,
-	Exports       = 1,
-	Ring          = 2,
+	None    = 0,
+	Exports = 1,
+	Ring    = 2,
 	Record_Stream = 3,
 }
 
 // The fixed properties of one role.
 Role_Properties :: struct {
-	scope:                   Role_Scope,
-	trust_path:              Trust_Path_Class,
+	scope:      Role_Scope,
+	trust_path: Trust_Path_Class,
 	allows_multiple_holders: bool,
-	name:                    string,
+	name: string,
 }
 
 // Why canonical encoding or contract conformance checking refused a contract
 // or a candidate module.
 Contract_Check_Refusal :: enum u8 {
-	None                  = 0,
+	None = 0,
 	Malformed_Contract    = 1,
 	Unknown_Face_Kind     = 2,
 	Malformed_Module      = 3,
@@ -119,16 +119,16 @@ Required_Parameter :: struct {
 	// An Integer setter parameter: the range that the file of the holder
 	// gives in its table Parameter_Settings, from the constants of the
 	// contract (src/md/features/module_settings.md).
-	has_range:   bool,
-	least:       i64,
-	most:        i64,
+	has_range: bool,
+	least:     i64,
+	most:      i64,
 }
 
 // One required export of an Exports face in a role contract.
 Required_Export :: struct {
-	name:               string,
-	parameters:         []Required_Parameter,
-	result:             module.Type,
+	name:       string,
+	parameters: []Required_Parameter,
+	result:     module.Type,
 	result_record_name: string,
 	has_error_record:   bool,
 	error_record_name:  string,
@@ -136,7 +136,7 @@ Required_Export :: struct {
 
 // One required shared-memory ring face in a role contract.
 Required_Ring_Face :: struct {
-	name:             string,
+	name: string,
 	command_count:    u32,
 	event_count:      u32,
 	carries_handles:  bool,
@@ -153,10 +153,10 @@ Required_Record_Stream :: struct {
 
 // One face required by a role contract.
 Required_Face :: struct {
-	kind:          Face_Kind,
-	name:          string,
-	exports:       []Required_Export,
-	ring_face:     Required_Ring_Face,
+	kind:      Face_Kind,
+	name:      string,
+	exports:   []Required_Export,
+	ring_face: Required_Ring_Face,
 	record_stream: Required_Record_Stream,
 }
 
@@ -232,30 +232,30 @@ face_kind_from_word :: proc "contextless" (word: u64) -> (kind: Face_Kind, ok: b
 // empty name: the role has no default holder.
 @(rodata)
 DEFAULT_HOLDER_NAMES := [Role]string {
-	.None           = "",
-	.Display        = "compositor",
-	.Input          = "input",
-	.Console        = "console",
-	.Assistive      = "",
-	.Speech         = "",
-	.Terminal       = "terminal",
-	.Start_Policy   = "start_policy",
-	.Storage        = "storage",
-	.Network        = "network",
-	.Block_Device   = "block",
+	.None = "",
+	.Display = "compositor",
+	.Input = "input",
+	.Console = "console",
+	.Assistive = "",
+	.Speech = "",
+	.Terminal = "terminal",
+	.Start_Policy = "start_policy",
+	.Storage = "storage",
+	.Network = "network",
+	.Block_Device = "block",
 	.Network_Device = "frame",
-	.Sound_Device   = "sound",
+	.Sound_Device = "sound",
 	.Entropy_Device = "entropy",
-	.Tpm            = "tpm",
+	.Tpm = "tpm",
 	.Remote_Display = "remote_display",
-	.Plans          = "plans",
-	.Lexicons       = "lexicons",
-	.Recipes        = "recipes",
-	.Powerbox       = "powerbox",
+	.Plans = "plans",
+	.Lexicons = "lexicons",
+	.Recipes = "recipes",
+	.Powerbox = "powerbox",
 	.Disk_Processes = "disk_processes",
-	.Principals     = "principals",
-	.Devices        = "devices",
-	.Settings       = "settings",
+	.Principals = "principals",
+	.Devices = "devices",
+	.Settings = "settings",
 }
 
 // role_of_name gives the role whose canonical name is name: "display".
@@ -265,6 +265,7 @@ role_of_name :: proc "contextless" (name: string) -> (role: Role, found: bool) {
 			return member, true
 		}
 	}
+
 	return .None, false
 }
 
@@ -396,9 +397,11 @@ writer_bytes :: proc "contextless" (canonical_writer: ^Canonical_Writer, text: s
 		canonical_writer.overflow = true
 		return
 	}
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		canonical_writer.buffer[canonical_writer.position + index] = text[index]
 	}
+
 	canonical_writer.position += len(text)
 }
 
@@ -410,7 +413,7 @@ canonical_encode :: proc "contextless" (contract: Role_Contract, buffer: []u8) -
 	if !role_ok || contract.version == 0 || len(contract.faces) == 0 {
 		return 0, .Malformed_Contract
 	}
-	writer := Canonical_Writer{buffer = buffer}
+	writer := Canonical_Writer {buffer = buffer}
 	writer_bytes(&writer, CANONICAL_DOMAIN_TAG)
 	writer_u64(&writer, u64(role))
 	writer_u32(&writer, contract.version)
@@ -423,11 +426,13 @@ canonical_encode :: proc "contextless" (contract: Role_Contract, buffer: []u8) -
 		if len(face.name) == 0 {
 			return 0, .Malformed_Contract
 		}
+
 		for earlier in contract.faces[:face_index] {
 			if earlier.name == face.name {
 				return 0, .Malformed_Contract
 			}
 		}
+
 		writer_byte(&writer, u8(kind))
 		writer_bytes(&writer, face.name)
 		switch kind {
@@ -438,31 +443,37 @@ canonical_encode :: proc "contextless" (contract: Role_Contract, buffer: []u8) -
 				return 0, .Malformed_Contract
 			}
 			writer_u32(&writer, u32(len(face.exports)))
+
 			for required_export, export_index in face.exports {
 				if len(required_export.name) == 0 || len(required_export.parameters) > module.PARAMETER_CAPACITY {
 					return 0, .Malformed_Contract
 				}
+
 				for earlier_export in face.exports[:export_index] {
 					if earlier_export.name == required_export.name {
 						return 0, .Malformed_Contract
 					}
 				}
+
 				result_type := module.type_of_word(u8(required_export.result)) or {
 					return 0, .Malformed_Contract
 				}
 				words := len(required_export.parameters)
+
 				for parameter in required_export.parameters {
-					words += parameter.optional ? 1 : 0
+					words += parameter.optional ?1: 0
 				}
+
 				if len(required_export.parameters) > module.PARAMETER_CAPACITY || module.call_argument_count(words, u8(result_type), required_export.has_error_record) > module.CALL_WORD_CAPACITY {
 					return 0, .Malformed_Contract
 				}
 				writer_bytes(&writer, required_export.name)
 				writer_byte(&writer, u8(result_type))
 				writer_bytes(&writer, required_export.result_record_name)
-				writer_byte(&writer, required_export.has_error_record ? 1 : 0)
+				writer_byte(&writer, required_export.has_error_record ?1: 0)
 				writer_bytes(&writer, required_export.error_record_name)
 				writer_u32(&writer, u32(len(required_export.parameters)))
+
 				for parameter in required_export.parameters {
 					parameter_type, parameter_type_ok := module.type_of_word(u8(parameter.type))
 					direction, direction_ok := enum_word.member_of_word(module.Direction, u64(parameter.direction))
@@ -476,10 +487,10 @@ canonical_encode :: proc "contextless" (contract: Role_Contract, buffer: []u8) -
 					writer_byte(&writer, u8(direction))
 					writer_u32(&writer, parameter.detail)
 					writer_bytes(&writer, parameter.record_name)
-					writer_byte(&writer, parameter.optional ? 1 : 0)
-					writer_byte(&writer, parameter.has_range ? 1 : 0)
-					writer_u64(&writer, cast(u64)parameter.least)
-					writer_u64(&writer, cast(u64)parameter.most)
+					writer_byte(&writer, parameter.optional ?1: 0)
+					writer_byte(&writer, parameter.has_range ?1: 0)
+					writer_u64(&writer, cast(u64) parameter.least)
+					writer_u64(&writer, cast(u64) parameter.most)
 				}
 			}
 		case .Ring:
@@ -493,7 +504,7 @@ canonical_encode :: proc "contextless" (contract: Role_Contract, buffer: []u8) -
 			writer_bytes(&writer, ring_face.name)
 			writer_u32(&writer, ring_face.command_count)
 			writer_u32(&writer, ring_face.event_count)
-			writer_byte(&writer, ring_face.carries_handles ? 1 : 0)
+			writer_byte(&writer, ring_face.carries_handles ?1: 0)
 			writer_u32(&writer, ring_face.handle_rights)
 			writer_u32(&writer, ring_face.protocol_version)
 		case .Record_Stream:
@@ -502,10 +513,11 @@ canonical_encode :: proc "contextless" (contract: Role_Contract, buffer: []u8) -
 				return 0, .Malformed_Contract
 			}
 			writer_bytes(&writer, stream.name)
-			writer_byte(&writer, stream.is_input ? 1 : 0)
+			writer_byte(&writer, stream.is_input ?1: 0)
 			writer_bytes(&writer, stream.record_name)
 		}
 	}
+
 	if writer.overflow {
 		return 0, .Malformed_Contract
 	}
@@ -534,7 +546,8 @@ check_export_signature :: proc "contextless" (module_bytes: []u8, required: Requ
 	if int(described.parameter_count) != len(required.parameters) {
 		return .Wrong_Signature, .Parameter_Count, 0
 	}
-	for index in 0 ..< len(required.parameters) {
+
+	for index in 0..<len(required.parameters) {
 		expected := required.parameters[index]
 		found_type := module.function_parameter_type(described, index) or {
 			return .Malformed_Module, .None, u32(index + 1)
@@ -578,6 +591,7 @@ check_export_signature :: proc "contextless" (module_bytes: []u8, required: Requ
 			return .Wrong_Signature, .Parameter_Detail, u32(index + 1)
 		}
 	}
+
 	found_result := module.function_result_type(described) or {
 		return .Malformed_Module, .None, 0
 	}
@@ -614,14 +628,15 @@ check_ring_face :: proc "contextless" (declared_rings: []Required_Ring_Face, req
 			continue
 		}
 		if candidate.command_count != required.command_count ||
-			candidate.event_count != required.event_count ||
-			candidate.carries_handles != required.carries_handles ||
-			candidate.handle_rights != required.handle_rights ||
-			candidate.protocol_version != required.protocol_version {
+		candidate.event_count != required.event_count ||
+		candidate.carries_handles != required.carries_handles ||
+		candidate.handle_rights != required.handle_rights ||
+		candidate.protocol_version != required.protocol_version {
 			return .Ring_Face_Mismatch
 		}
 		return .None
 	}
+
 	return .Missing_Ring_Face
 }
 
@@ -629,7 +644,8 @@ check_ring_face :: proc "contextless" (declared_rings: []Required_Ring_Face, req
 check_record_stream_face :: proc "contextless" (module_bytes: []u8, required: Required_Record_Stream) -> Contract_Check_Refusal {
 	if required.is_input {
 		total := module.count(module_bytes, .Record_Inputs)
-		for index in u32(1) ..< total {
+
+		for index in u32(1)..<total {
 			row, _, description, _, ok := module.record_input(module_bytes, index)
 			if !ok {
 				return .Malformed_Module
@@ -638,7 +654,7 @@ check_record_stream_face :: proc "contextless" (module_bytes: []u8, required: Re
 				continue
 			}
 			if len(required.record_name) == 0 {
-				return row.record == 0 ? .None : .Wrong_Record_Stream
+				return row.record == 0 ? .None: .Wrong_Record_Stream
 			}
 			if row.record == 0 {
 				return .Wrong_Record_Stream
@@ -648,10 +664,12 @@ check_record_stream_face :: proc "contextless" (module_bytes: []u8, required: Re
 			}
 			return .None
 		}
+
 		return .Missing_Record_Stream
 	}
 	total := module.count(module_bytes, .Record_Outputs)
-	for index in u32(1) ..< total {
+
+	for index in u32(1)..<total {
 		row, _, description, ok := module.record_output(module_bytes, index)
 		if !ok {
 			return .Malformed_Module
@@ -660,7 +678,7 @@ check_record_stream_face :: proc "contextless" (module_bytes: []u8, required: Re
 			continue
 		}
 		if len(required.record_name) == 0 {
-			return row.record == 0 ? .None : .Wrong_Record_Stream
+			return row.record == 0 ? .None: .Wrong_Record_Stream
 		}
 		if row.record == 0 {
 			return .Wrong_Record_Stream
@@ -670,6 +688,7 @@ check_record_stream_face :: proc "contextless" (module_bytes: []u8, required: Re
 		}
 		return .None
 	}
+
 	return .Missing_Record_Stream
 }
 
@@ -695,12 +714,14 @@ module_fills_contract :: proc "contextless" (module_bytes: []u8, declaration: Mo
 		return {refusal = .Undeclared_Contract, expected_hash = expected_hash}
 	}
 	hash_declared := false
+
 	for declared_hash in declaration.contract_hashes {
-		if declared_hash != (Contract_Hash{}) && declared_hash == expected_hash {
+		if declared_hash != (Contract_Hash {}) && declared_hash == expected_hash {
 			hash_declared = true
 			break
 		}
 	}
+
 	if !hash_declared {
 		return {refusal = .Hash_Mismatch, expected_hash = expected_hash}
 	}
@@ -736,5 +757,6 @@ module_fills_contract :: proc "contextless" (module_bytes: []u8, declaration: Mo
 			}
 		}
 	}
+
 	return {refusal = .None, expected_hash = expected_hash}
 }

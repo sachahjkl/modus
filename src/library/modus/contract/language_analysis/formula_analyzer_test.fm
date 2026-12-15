@@ -16,35 +16,39 @@ formula_last_index :: proc(text: string, needle: string) -> int {
 	if len(needle) > len(text) {
 		return -1
 	}
-	text_bytes := transmute([]u8)text
-	needle_bytes := transmute([]u8)needle
+	text_bytes   := transmute([]u8) text
+	needle_bytes := transmute([]u8) needle
+
 	for start := len(text_bytes) - len(needle_bytes); start >= 0; start -= 1 {
-		if memory.bytes_equal(text_bytes[start : start + len(needle_bytes)], needle_bytes) {
+		if memory.bytes_equal(text_bytes[start:start + len(needle_bytes)], needle_bytes) {
 			return start
 		}
 	}
+
 	return -1
 }
 
 @(private = "file")
 find_token_at :: proc(bytes: []u8, hdr: Analysis_Snapshot_Header, offset: u32) -> (row: Semantic_Token_Row, found: bool) {
-	for idx in u32(0) ..< hdr.tokens_count {
+	for idx in u32(0)..<hdr.tokens_count {
 		tok := snapshot_token_at(bytes, hdr, idx)
 		if tok.start_offset == offset {
 			return tok, true
 		}
 	}
+
 	return {}, false
 }
 
 @(private = "file")
 find_completion :: proc(bytes: []u8, hdr: Analysis_Snapshot_Header, label: string) -> (row: Completion_Row, detail: string, found: bool) {
-	for idx in u32(0) ..< hdr.completions_count {
+	for idx in u32(0)..<hdr.completions_count {
 		c := snapshot_completion_at(bytes, hdr, idx)
 		if snapshot_string_at(bytes, hdr, c.label_offset, c.label_bytes) == label {
 			return c, snapshot_string_at(bytes, hdr, c.detail_offset, c.detail_bytes), true
 		}
 	}
+
 	return {}, "", false
 }
 
@@ -90,7 +94,7 @@ compute_sum :: proc(items: []u8, limit: u64) -> u64 {
 	defer _rt.heap_free(raw_data(out))
 	memory.bytes_zero(out)
 
-	written, ref := formula_analyze_into_snapshot(transmute([]u8)source, 42, out)
+	written, ref := formula_analyze_into_snapshot(transmute([]u8) source, 42, out)
 	testing.expect_value(t, ref, Analysis_Refusal.None)
 	testing.expect(t, written > SNAPSHOT_HEADER_SIZE)
 
@@ -219,7 +223,7 @@ foo :: proc() -> u64 {
 	defer _rt.heap_free(raw_data(out))
 	memory.bytes_zero(out)
 
-	written, ref := formula_analyze_into_snapshot(transmute([]u8)broken, 7, out)
+	written, ref := formula_analyze_into_snapshot(transmute([]u8) broken, 7, out)
 	testing.expect_value(t, ref, Analysis_Refusal.None)
 
 	hdr, val_ref := snapshot_validate(out[:written])
@@ -227,10 +231,11 @@ foo :: proc() -> u64 {
 	testing.expect(t, hdr.diagnostics_count >= 3)
 
 	saw_hole_warning := false
-	saw_delim_error := false
-	saw_dup_error := false
-	for idx in u32(0) ..< hdr.diagnostics_count {
-		d := snapshot_diagnostic_at(out[:written], hdr, idx)
+	saw_delim_error  := false
+	saw_dup_error    := false
+
+	for idx in u32(0)..<hdr.diagnostics_count {
+		d   := snapshot_diagnostic_at(out[:written], hdr, idx)
 		sev := Analysis_Diagnostic_Severity(d.severity_word)
 		msg := snapshot_string_at(out[:written], hdr, d.message_offset, d.message_bytes)
 		if sev == .Warning && strings.contains(msg, "hole") {
@@ -243,6 +248,7 @@ foo :: proc() -> u64 {
 			saw_dup_error = true
 		}
 	}
+
 	testing.expect(t, saw_hole_warning, "must emit Warning diagnostic for unfilled '?' hole")
 	testing.expect(t, saw_delim_error, "must emit Error diagnostic for unbalanced delimiter")
 	testing.expect(t, saw_dup_error, "must emit Error diagnostic for duplicate top-level declaration")
@@ -252,16 +258,17 @@ foo :: proc() -> u64 {
 formula_analyzer_refuses_small_buffer_and_capacity_overflow :: proc(t: ^testing.T) {
 	small_src := "x :: 1\n"
 	tiny_out: [SNAPSHOT_HEADER_SIZE]u8
-	_, small_ref := formula_analyze_into_snapshot(transmute([]u8)small_src, 1, tiny_out[:])
+	_, small_ref := formula_analyze_into_snapshot(transmute([]u8) small_src, 1, tiny_out[:])
 	testing.expect_value(t, small_ref, Analysis_Refusal.Buffer_Too_Small)
 
 	// Exceeding FORMULA_ANALYZE_TOKENS_LIMIT returns Capacity_Exceeded cleanly.
 	scratch := ([^]u8)(_rt.heap_alloc(64 * 1024))[:64 * 1024]
 	defer _rt.heap_free(raw_data(scratch))
 	arena := memory.arena_make(scratch)
-	b := strings.builder_make(0, memory.arena_allocator(&arena))
-	{ _, werr := strings.builder_write_string(&b, "f :: proc() -> int { return "); testing.expect(t, werr == .None) }
-	for i in 0 ..< FORMULA_ANALYZE_TOKENS_LIMIT {
+	b     := strings.builder_make(0, memory.arena_allocator(&arena))
+	{_, werr := strings.builder_write_string(&b, "f :: proc() -> int { return "); testing.expect(t, werr == .None)}
+
+	for i in 0..<FORMULA_ANALYZE_TOKENS_LIMIT {
 		if i > 0 {
 			_, werr := strings.builder_write_string(&b, " + ")
 			testing.expect(t, werr == .None)
@@ -269,12 +276,13 @@ formula_analyzer_refuses_small_buffer_and_capacity_overflow :: proc(t: ^testing.
 		_, werr := strings.builder_write_string(&b, "1")
 		testing.expect(t, werr == .None)
 	}
-	{ _, werr := strings.builder_write_string(&b, " }"); testing.expect(t, werr == .None) }
+
+	{_, werr := strings.builder_write_string(&b, " }"); testing.expect(t, werr == .None)}
 
 	out := ([^]u8)(_rt.heap_alloc(64 * 1024))[:64 * 1024]
 	defer _rt.heap_free(raw_data(out))
-	overflow_src := strings.to_string(&b)
-	_, overflow_ref := formula_analyze_into_snapshot(transmute([]u8)overflow_src, 2, out)
+	overflow_src    := strings.to_string(&b)
+	_, overflow_ref := formula_analyze_into_snapshot(transmute([]u8) overflow_src, 2, out)
 	testing.expect_value(t, overflow_ref, Analysis_Refusal.Capacity_Exceeded)
 }
 
@@ -303,7 +311,7 @@ second :: proc(x: i32) -> i32 {
 	return x
 }
 `
-	w_scoped, ref_scoped := formula_analyze_into_snapshot(transmute([]u8)scoped, 100, out)
+	w_scoped, ref_scoped := formula_analyze_into_snapshot(transmute([]u8) scoped, 100, out)
 	testing.expect_value(t, ref_scoped, Analysis_Refusal.None)
 	hdr_scoped, val_scoped := snapshot_validate(out[:w_scoped])
 	testing.expect_value(t, val_scoped, Analysis_Refusal.None)
@@ -320,8 +328,8 @@ second :: proc(x: i32) -> i32 {
 	)
 
 	// `x` in `second` resolves to `second`'s parameter `x: i32`, not `first`'s `x`.
-	second_param_x := strings.index_string(scoped, "x: i32")
-	second_use_x := formula_last_index(scoped, "x")
+	second_param_x  := strings.index_string(scoped, "x: i32")
+	second_use_x    := formula_last_index(scoped, "x")
 	def_x, def_x_ok := snapshot_definition_for_offset(out[:w_scoped], hdr_scoped, u32(second_use_x))
 	testing.expect(t, def_x_ok, "must resolve x in second")
 	testing.expect_value(t, def_x.target_start, u32(second_param_x))

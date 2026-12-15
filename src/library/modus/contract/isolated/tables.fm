@@ -43,11 +43,11 @@ Table_Field :: struct {
 Table_Argument :: struct {
 	// The memory of the caller: capacity records (bytes for Bytes). For a
 	// Read or Change table, the first count records are the table.
-	records:      []u8,
-	count:        u64, // In records. After tables_return: the count that the callee gave, for an Append table.
+	records:       []u8,
+	count:         u64, // In records. After tables_return: the count that the callee gave, for an Append table.
 	memory_handle: u64, // Not 0: the records are in this memory object, as the receiver names it (system.lend writes it), from memory_start.
-	memory_start: u64, // With `memory_handle`: the offset of the records in the object.
-	region_start: u64, // Written by encode: the offset of the copy in the call region.
+	memory_start:  u64, // With `memory_handle`: the offset of the records in the object.
+	region_start:  u64, // Written by encode: the offset of the copy in the call region.
 }
 
 // A memory object of a table argument that the receiver maps for the time
@@ -70,7 +70,7 @@ is_table_or_bytes :: proc "contextless" (word: u8) -> bool {
 // direction: Read, or Read and Write. The rights are the direction: a
 // callee gets no right to write a table that it only reads.
 direction_rights :: proc "contextless" (direction: module.Direction) -> op.Rights {
-	return direction == .Read ? {.Read} : {.Read, .Write}
+	return direction == .Read ? {.Read}: {.Read, .Write}
 }
 
 // table_record gives the size and the alignment of one record of a Table
@@ -95,12 +95,14 @@ table_record :: proc "contextless" (file: []u8, word: u8, detail: u32) -> (size,
 // enumeration, and Read for each parameter that is not a Table or Bytes.
 directions_valid :: proc "contextless" (function: module.Function) -> bool {
 	function := function
+
 	for word, index in function.parameters[:min(int(function.parameter_count), module.PARAMETER_CAPACITY)] {
 		direction, direction_ok := module.direction_of_word(function.parameter_directions[index])
 		if !direction_ok || direction != .Read && !is_table_or_bytes(word) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -109,7 +111,7 @@ directions_valid :: proc "contextless" (function: module.Function) -> bool {
 // It gives the offset after the copy.
 @(private)
 table_encode :: proc "contextless" (file: []u8, word: u8, detail: u32, direction: module.Direction, argument: ^Table_Argument, region: []u8, field: u64, next: u64) -> (after: u64, ok: bool) {
-	size, _ := table_record(file, word, detail) or_return
+	size, _  := table_record(file, word, detail) or_return
 	capacity := u64(len(argument.records)) / size
 	// An Append count can be over the capacity: earlier calls did not fit
 	// (docs/MODULE_CONTRACT.md, "Did not fit, across calls"). A Read or
@@ -122,11 +124,11 @@ table_encode :: proc "contextless" (file: []u8, word: u8, detail: u32, direction
 		if argument.memory_handle >> 32 != 0 {
 			return 0, false
 		}
-		store(region, field, Table_Field{start = argument.memory_start, count = argument.count, capacity = capacity, memory_handle = argument.memory_handle})
+		store(region, field, Table_Field {start = argument.memory_start, count = argument.count, capacity = capacity, memory_handle = argument.memory_handle})
 		return next, true
 	}
 	start := (next + 7) &~ 7
-	records_in_region := direction == .Append ? capacity - min(argument.count, capacity) : argument.count
+	records_in_region := direction == .Append ?capacity - min(argument.count, capacity): argument.count
 	if start > u64(len(region)) || records_in_region > (u64(len(region)) - start) / size {
 		return 0, false
 	}
@@ -134,7 +136,7 @@ table_encode :: proc "contextless" (file: []u8, word: u8, detail: u32, direction
 		intrinsics.mem_copy_non_overlapping(raw_data(region[start:]), raw_data(argument.records), int(records_in_region * size))
 	}
 	argument.region_start = start
-	store(region, field, Table_Field{start = start, count = argument.count, capacity = capacity})
+	store(region, field, Table_Field {start = start, count = argument.count, capacity = capacity})
 	return start + records_in_region * size, true
 }
 
@@ -165,11 +167,13 @@ region_range_add :: proc "contextless" (ranges: ^Region_Ranges, item: Region_Ran
 	if item.start == item.end {
 		return true
 	}
+
 	for other in ranges.ranges[:ranges.count] {
 		if (item.written || other.written) && item.start < other.end && other.start < item.end {
 			return refuse(refusal, .Overlap, .Region, item.argument, item.start, item.end - item.start)
 		}
 	}
+
 	if ranges.count == len(ranges.ranges) {
 		// No call reaches it: each parameter adds at most one range.
 		return refuse(refusal, .Too_Long, .Region, item.argument, 0, REGION_RANGE_CAPACITY)
@@ -224,9 +228,9 @@ table_decode :: proc "contextless" (file: []u8, word: u8, detail: u32, direction
 	if field.count > TABLE_SPAN / size || field.capacity > TABLE_SPAN / size {
 		return refuse(refusal, .Too_Long, .Region, argument, bytes_reached(0, max(field.count, field.capacity), size), TABLE_SPAN / size * size)
 	}
-	reachable_records := direction == .Append ? field.capacity : field.count
+	reachable_records := direction == .Append ?field.capacity: field.count
 	place := &call.places[index]
-	place^ = {count = field.count, capacity = direction == .Append ? field.capacity : field.count}
+	place^ = {count = field.count, capacity = direction == .Append ?field.capacity: field.count}
 	if field.memory_handle != 0 {
 		if field.memory_handle >> 32 != 0 {
 			return refuse(refusal, .Handle_Absent, .Lent_Handles, argument, field.memory_handle, 0)
@@ -245,13 +249,13 @@ table_decode :: proc "contextless" (file: []u8, word: u8, detail: u32, direction
 		}
 		call.mappings[call.mapping_count] = {parameter = index, handle = u32(field.memory_handle), start = field.start, size = reachable_records * size, writable = direction != .Read}
 		call.mapping_count += 1
-		if !lent_handle_add(call, field.memory_handle, transmute(u32)direction_rights(direction)) {
+		if !lent_handle_add(call, field.memory_handle, transmute(u32) direction_rights(direction)) {
 			return refuse(refusal, .Too_Long, .Lent_Handles, argument, 0, len(call.lent))
 		}
 	} else {
 		// The region holds the records 0 ..< count of a Read or Change
 		// table, and the records count ..< capacity of an Append table.
-		records_in_region := direction == .Append ? field.capacity - min(field.count, field.capacity) : field.count
+		records_in_region := direction == .Append ?field.capacity - min(field.count, field.capacity): field.count
 		if field.start % 8 != 0 {
 			return refuse(refusal, .Bad_Value, .Region, argument, field.start, 0)
 		}
@@ -280,6 +284,7 @@ table_decode :: proc "contextless" (file: []u8, word: u8, detail: u32, direction
 // returned.
 counts_store :: proc "contextless" (function: module.Function, call: ^Call, region: []u8) {
 	function := function
+
 	for word, index in function.parameters[:function.parameter_count] {
 		if is_table_or_bytes(word) && function.parameter_directions[index] == u8(module.Direction.Append) {
 			offset := call.count_offsets[index]
@@ -292,7 +297,7 @@ counts_store :: proc "contextless" (function: module.Function, call: ^Call, regi
 
 // Return_Problem: what tables_return found wrong in the answer of the callee.
 Return_Problem :: enum u32 {
-	None            = 0, // The answer is good: the records are copied.
+	None = 0, // The answer is good: the records are copied.
 	Count_Smaller   = 1, // An Append table: the callee gave a count smaller than the count on entry.
 	Bad_Region      = 2, // The argument record is not in the call region.
 	Bad_Description = 3, // The record of a table parameter has no valid description.
@@ -330,8 +335,10 @@ error_details_return :: proc "contextless" (file: []u8, function: module.Functio
 tables_return_of :: proc "contextless" (file: []u8, function: module.Function, arguments: []Argument, region: []u8, offset: u64, only_parameter: int) -> (problem: Return_Problem, parameter: int) {
 	function := function
 	count_given_by_callee: [module.PARAMETER_CAPACITY]u64
-	for pass in 0 ..< 2 {
+
+	for pass in 0..<2 {
 		field := offset
+
 		for word, index in function.parameters[:min(int(function.parameter_count), len(arguments))] {
 			if module.parameter_optional(function, index) {
 				field += 8
@@ -341,7 +348,7 @@ tables_return_of :: proc "contextless" (file: []u8, function: module.Function, a
 			if !is_table_or_bytes(word) || !direction_ok || direction == .Read || (only_parameter != 0 && index + 1 != only_parameter) {
 				continue
 			}
-			argument := &arguments[index].table
+			argument    := &arguments[index].table
 			size, _, ok := table_record(file, word, function.parameter_details[index])
 			if !ok {
 				return .Bad_Description, index + 1
@@ -377,6 +384,7 @@ tables_return_of :: proc "contextless" (file: []u8, function: module.Function, a
 			argument.count = count_given_by_callee[index]
 		}
 	}
+
 	return .None, 0
 }
 
@@ -393,7 +401,8 @@ Missing_Room :: struct {
 // arguments before it. Call it when encode refused, to say why.
 room_missing :: proc "contextless" (file: []u8, function: module.Function, arguments: []Argument, region_size: u64) -> (missing: Missing_Room) {
 	function := function
-	next := record_size(function) or_else 0
+	next     := record_size(function) or_else 0
+
 	for word, index in function.parameters[:min(int(function.parameter_count), len(arguments))] {
 		// A byte that names no type: encode refused it already, and no table
 		// after it is measured.
@@ -424,14 +433,15 @@ room_missing :: proc "contextless" (file: []u8, function: module.Function, argum
 				continue
 			}
 			capacity := u64(len(argument.records)) / size
-			records_in_region := direction == .Append ? capacity - min(argument.count, capacity) : argument.count
-			next = (next + 7) &~ 7
-			free := next < region_size ? region_size - next : 0
+			records_in_region := direction == .Append ?capacity - min(argument.count, capacity): argument.count
+			next  = (next + 7) &~ 7
+			free := next < region_size ?region_size - next: 0
 			if records_in_region > free / size {
 				return {parameter = index + 1, needed = records_in_region * size, free = free}
 			}
 			next += records_in_region * size
 		}
 	}
+
 	return {}
 }

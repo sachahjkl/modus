@@ -142,7 +142,7 @@ MODULE_START_OBJECTS :: system.Start_Object.[GPU_SCANOUT_PAGES, GLYPH_CACHE_PAGE
 // draw from the growth factor of the budget. A screen whose frame and
 // background the budget cannot pay is named on one line, and the compositor
 // stops (entry).
-MODULE_BUDGET :: system.Stated_Budget{threads = 4, screen_pictures = 2}
+MODULE_BUDGET :: system.Stated_Budget {threads = 4, screen_pictures = 2}
 // The request on the machine of the machine tests, whose screen is the
 // reference screen, stays under the largest budget of that machine so its
 // size on a test machine is twice its floor.
@@ -207,27 +207,27 @@ Client :: struct {
 	// by its handle and this generation, so a stop of a closed client never
 	// reaches the next client that takes the same handle number.
 	generation: u32,
-	ring:        ring.Ring,
+	ring:       ring.Ring,
 	// The close of the window (window_close.odin, bar.Window_Close), and the
 	// event Close_Asked that the full ring of the window did not take yet:
 	// it goes first when the ring has room, and is never dropped
 	// (window_events.odin).
-	close:           bar.Window_Close,
+	close: bar.Window_Close,
 	close_event_due: bool,
 	// The window exists: the process created its surface. It keeps its
 	// frame, its place and its line in the menu while a rescale released
 	// its surface (src/md/features/window_resize.md, "The rescale").
-	created:     bool,
-	surface:     graphics.Canvas, // pixels is nil before Surface_Create, and while the surface is released.
-	pictures:    [^]graphics.Color, // The memory of the surface: two pictures. surface is one of them. nil with surface.pixels.
+	created:  bool,
+	surface:  graphics.Canvas, // pixels is nil before Surface_Create, and while the surface is released.
+	pictures: [^]graphics.Color, // The memory of the surface: two pictures. surface is one of them. nil with surface.pixels.
 	// The handle of the memory object of the surface, which this process made
 	// with the budget that the window gave: it is the origin of the copy of
 	// the window, so the compositor can revoke that copy and the window
 	// cannot revoke this mapping. 0 with pictures nil.
 	pictures_memory: system.Handle,
-	surface_serial: u64, // The surface serial of the surface shown, or of the one released.
-	surface_scale: scale_factor.Scale, // The scale at which the process made the surface shown.
-	released:    bool, // The process let its surface go: the compositor draws the frame with the background.
+	surface_serial:  u64, // The surface serial of the surface shown, or of the one released.
+	surface_scale:   scale_factor.Scale, // The scale at which the process made the surface shown.
+	released:        bool, // The process let its surface go: the compositor draws the frame with the background.
 	// The window declined this scale with Surface_Declined: its budget does
 	// not pay a surface at it. It counts among the windows that declined
 	// the scale while that scale is in force and it is released.
@@ -242,36 +242,36 @@ Client :: struct {
 	// A fit that grows the window waits for its surface at the new scale
 	// (bar.fit_order): window_fit_after_scale takes it.
 	fit_after_scale: bool,
-	answer_due:  bar.Answer_Slot, // A Surface_Answer that the full ring of the window did not take (window_events.odin).
-	shown:       int, // The picture that surface is: the one that the last Present named.
+	answer_due:      bar.Answer_Slot, // A Surface_Answer that the full ring of the window did not take (window_events.odin).
+	shown: int, // The picture that surface is: the one that the last Present named.
 	// The proof that the window shows whole frames: the frames that read a
 	// picture of the window, and the Present records that named the
 	// picture that the compositor already read. A process that draws in
 	// the picture on the screen has no other complete picture to name.
-	frames:      u64,
+	frames: u64,
 	pictures_drawn_again: u64,
-	presents_refused: u64, // The Present records whose picture number names no picture of the surface.
-	commands_refused: u64, // The records whose kind names no command, or None: the first one writes a line.
-	x, y:        int, // The corner of the frame of the window, in logical pixels of the desktop.
+	presents_refused:     u64, // The Present records whose picture number names no picture of the surface.
+	commands_refused:     u64, // The records whose kind names no command, or None: the first one writes a line.
+	x, y: int, // The corner of the frame of the window, in logical pixels of the desktop.
 	width, height: int, // The size of the window in logical pixels of the desktop: its surface is these pixels at the scale (scale.odin).
-	title:       system.Name,
-	icon:        bar.Icon, // The icon of the title: found once, when the window takes its title.
+	title:         system.Name,
+	icon: bar.Icon, // The icon of the title: found once, when the window takes its title.
 	// A disk process: the root service gave its nickname and the first
 	// bytes of the hash of its file in Client_Add. The window has the
 	// nickname as its title, and the menu of the windows shows the hash
 	// prefix beside it.
-	from_disk:   bool,
-	nickname:    system.Name,
-	hash_prefix: [process_page.HASH_PREFIX_DIGITS]u8,
+	from_disk:     bool,
+	nickname:      system.Name,
+	hash_prefix:   [process_page.HASH_PREFIX_DIGITS]u8,
 	pointer_shape: pointer_pictures.Pointer_Shape, // The shape that the process asked for over its surface (pointer_picture.odin).
-	pointer_over: bool, // The last pointer event of the process was over its surface, or with a button down: the process gets one event more when the pointer leaves.
-	presents:    u64, // The Present records that the process sent since it created its surface.
+	pointer_over:  bool, // The last pointer event of the process was over its surface, or with a button down: the process gets one event more when the pointer leaves.
+	presents:      u64, // The Present records that the process sent since it created its surface.
 	present_waits: bool, // A Present changed a part of the screen, and no frame drew it yet.
 	picture_due:   bool, // The process said that a change waits for its next picture (display.Command.Picture_Due), and no Present came after.
 	// The act names of the window, as the last checked record Act_Names
 	// gave them: the palette offers to go there (palette.odin). They go with
 	// the window: client_remove clears the slot.
-	act_names:   palette.Act_Name_Set,
+	act_names: palette.Act_Name_Set,
 	act_name_sets_logged: int, // The sets that the log named: the first ACT_NAME_SETS_LOGGED only.
 	// A resizable window (src/md/features/window_resize.md): the limits of
 	// the last Resizable that the border took. With none, the window is
@@ -285,11 +285,11 @@ Client :: struct {
 	// the surface of the window. It keeps the logical size and the scale
 	// that the compositor checked, so that Present computes nothing again.
 	resize_pictures: [^]graphics.Color,
-	resize_memory: system.Handle, // The handle of the object of resize_pictures, as pictures_memory.
+	resize_memory:   system.Handle, // The handle of the object of resize_pictures, as pictures_memory.
 	resize_width, resize_height: int, // Pixels of the screen.
 	resize_logical_width, resize_logical_height: int,
-	resize_scale: scale_factor.Scale,
-	resize_serial: u64,
+	resize_scale:         scale_factor.Scale,
+	resize_serial:        u64,
 	resize_pending_edges: bar.Resize_Edges, // The edges that the drag of resize_pictures held: the opposite ones stay in place when the window takes it.
 	// The request of the last drag: the compositor sent Resized with this
 	// size, and no answer came yet. The one Surface_Resize that it takes
@@ -306,7 +306,7 @@ Client :: struct {
 	resize_asked_wanted_width, resize_asked_wanted_height: int,
 	// The clamps that ended with no new surface, in a row: the compositor
 	// asks a clamp again at most CLAMP_ASKS_MOST times (window_resize.odin).
-	clamp_asks: int,
+	clamp_asks:   int,
 	resize_edges: bar.Resize_Edges, // The edges that the drag of the request held.
 	live_resize:  bar.Live_Resize_Drag, // Coalesced 1-in-flight live resize state during and right after an edge drag.
 	// The size of the surface that the window opened with, or that the
@@ -319,10 +319,10 @@ Client :: struct {
 	// start, from Client_Started and from its first flip; its first picture
 	// waits for the flip that shows it; and the newest key serial that it
 	// got, past which a Present names no key of it.
-	start:           quality.Window_Start,
-	start_due:       bool,
-	key_serial_sent: u64,
-	clipboard: clipboard_rules.Window_State, // What waits for an answer of the process to a key of the clipboard (clipboard.odin).
+	start:     quality.Window_Start,
+	start_due: bool,
+	key_serial_sent:   u64,
+	clipboard:         clipboard_rules.Window_State, // What waits for an answer of the process to a key of the clipboard (clipboard.odin).
 	clipboard_refused: u64, // The Copy, Copy_Declined and Paste_Taken records that the compositor refused.
 	// The process holds the start grant Screen_Capture, as its Client_Add
 	// says: the compositor takes the commands of the capture face and of
@@ -330,49 +330,49 @@ Client :: struct {
 	capture_allowed: bool,
 	// The window takes the keys and the pointer of the input service only,
 	// as its Client_Add says: every window of `unlock`.
-	local_input_only:     bool,
+	local_input_only: bool,
 	// The window is masked out of every screen capture (`remote_display` and
 	// `Screen_View`), as its Client_Add says: every window of `unlock`.
 	exclude_from_capture: bool,
 	// The process holds explicit CLIENT_LAYER_SHELL privilege from Client_Add.
-	layer_allowed:        bool,
+	layer_allowed: bool,
 	// True once the client has configured a Layer-Shell surface (modus.layer.v1).
-	is_layer_surface:     bool,
+	is_layer_surface: bool,
 	// The id of the window in the bound of a wide grant: never given to
 	// another window in this run (wide_grant_screen.odin, window_serial_next).
-	window_serial:     u64,
+	window_serial: u64,
 	// The name that the root service gave the process in Client_Add: the
 	// name of its module, or the nickname of a disk process. The screen of
 	// a wide grant names a window by it, never by a title that the process
 	// chose.
 	given_name:        [process_page.NICKNAME_LIMIT]u8,
 	given_name_length: int,
-	minimized:       bool,
+	minimized:         bool,
 	// The workspace of the window: the screen shows it only while its
 	// workspace is shown (src/md/features/workspaces.md and
 	// src/md/features/tiling_window_manager.md).
 	workspace:        bar.Workspace,
 	workspace_index:  int,
 	tiling_hidden:    bool,
-	tiling_refit_due:        bool,
-	tiling_decline_retries:  int,
-	clipboard_mode:          display.Clipboard_Key_Mode,
-	window_hints:            display.Window_Hints,
-	last_pointer_input_ms:   u64,
-	resize_pending_place:    bool,
-	resize_pending_x:        int,
-	resize_pending_y:        int,
-	tiling_rect:      Tiling_Rect,
-	maximized:       bool,
+	tiling_refit_due: bool,
+	tiling_decline_retries: int,
+	clipboard_mode:         display.Clipboard_Key_Mode,
+	window_hints: display.Window_Hints,
+	last_pointer_input_ms: u64,
+	resize_pending_place:  bool,
+	resize_pending_x:      int,
+	resize_pending_y:      int,
+	tiling_rect: Tiling_Rect,
+	maximized:   bool,
 	// Explicit snap zone of the window (cleared on drag, resize, or unmaximize)
 	// so cell-quantized windows keep their zone across bar moves.
-	snap_zone:       desktop_layout.Snap_Zone,
+	snap_zone: desktop_layout.Snap_Zone,
 	// The place and the size of a maximized window before its maximize: the
 	// second toggle gives them back.
 	saved_x, saved_y: int,
 	saved_width, saved_height: int,
 	// Saved floating geometry before entering fullscreen via Mod+F or Mod+Double-Click.
-	fs_saved_valid:  bool,
+	fs_saved_valid:         bool,
 	fs_saved_x, fs_saved_y: int,
 	fs_saved_width, fs_saved_height: int,
 	// Saved floating outer geometry across layout mode transitions and float toggles.
@@ -383,8 +383,8 @@ Client :: struct {
 	restore_size_due: bool,
 	// A bar move came while a request of a maximized or snapped window waited
 	// for its answer: the window refits to the new work area when it ends.
-	bar_refit_due:    bool,
-	decoration:      desktop_shell.Window_Decoration,
+	bar_refit_due: bool,
+	decoration:    desktop_shell.Window_Decoration,
 }
 
 // A rectangle of the screen. right and bottom are not in the rectangle.
@@ -503,9 +503,9 @@ session_reset :: proc "contextless" () {
 	window_switcher_cancel()
 	tiling_shell_reset()
 	palette_close("")
-	palette_panel.recents = {}
+	palette_panel.recents      = {}
 	palette_panel.recent_count = 0
-	palette_panel.frecency = {}
+	palette_panel.frecency     = {}
 	palette_entries_refresh()
 	damage_whole_screen()
 }
@@ -521,11 +521,12 @@ damage_whole_screen :: proc "contextless" () {
 // rectangle joins the first one. false: the rectangle is not on the screen,
 // and nothing waits for a frame.
 damage_rectangle_add :: proc "contextless" (x, y, width, height: int) -> bool {
-	area := Rectangle{max(x, 0), max(y, 0), min(x + width, screen.width), min(y + height, screen.height)}
+	area := Rectangle {max(x, 0), max(y, 0), min(x + width, screen.width), min(y + height, screen.height)}
 	if area.left >= area.right || area.top >= area.bottom {
 		return false
 	}
 	index := 0
+
 	for index < damage_count {
 		other := damage[index]
 		apart := area.left > other.right || other.left > area.right || area.top > other.bottom || other.top > area.bottom
@@ -536,10 +537,11 @@ damage_rectangle_add :: proc "contextless" (x, y, width, height: int) -> bool {
 		area = {min(area.left, other.left), min(area.top, other.top), max(area.right, other.right), max(area.bottom, other.bottom)}
 		damage_count -= 1
 		damage[index] = damage[damage_count]
-		index = 0 // The larger rectangle can touch one that it did not touch before.
+		index         = 0 // The larger rectangle can touch one that it did not touch before.
 	}
+
 	damage[damage_count] = area
-	damage_count += 1
+	damage_count        += 1
 	return true
 }
 
@@ -608,30 +610,34 @@ bar_measure :: proc "contextless" () {
 	font := display.interface_font_of()
 	saved_layout, saved_menu := bar_layout, menu_open
 	menu_open = .Start
-	fonts := [2]^display.Interface_Font{nil, font}
-	least := [2]u64{max(u64), max(u64)}
+	fonts    := [2]^display.Interface_Font {nil, font}
+	least    := [2]u64 {max(u64), max(u64)}
 	measured := 0
+
 	for measured_font in fonts {
 		if measured == 1 && (font == nil || graphics.text_state.font != .Vector) {
 			break
 		}
-		bar_layout = bar.layout_of(measured_font != nil ? text_rendering.Face.Interface : text_rendering.Face.None)
+		bar_layout = bar.layout_of(measured_font != nil ?text_rendering.Face.Interface: text_rendering.Face.None)
 		_, menu_top, _, menu_height := bar.menu(bar_layout)
-		areas := [1]Rectangle{{0, 0, frame.width, screen_pixel_of(max(BAR_HEIGHT, menu_top + menu_height))}}
-		for _ in 0 ..< ROUNDS {
+		areas := [1]Rectangle {{0, 0, frame.width, screen_pixel_of(max(BAR_HEIGHT, menu_top + menu_height))}}
+
+		for _ in 0..<ROUNDS {
 			start := system.nanoseconds()
 			screen_build(0, measured_font)
 			screen_draw(areas[:])
 			least[measured] = min(least[measured], system.nanoseconds() - start)
 		}
+
 		measured += 1
 	}
+
 	bar_layout, menu_open = saved_layout, saved_menu
 	if measured < 2 {
-		system.log_fact(.Info, Bar_Measured_Without_Interface_Font{cells_font_time = value_kinds.Nanoseconds_As_Microseconds(least[0])})
+		system.log_fact(.Info, Bar_Measured_Without_Interface_Font {cells_font_time = value_kinds.Nanoseconds_As_Microseconds(least[0])})
 		return
 	}
-	system.log_fact(.Info, Bar_Measured{cells_font_time = value_kinds.Nanoseconds_As_Microseconds(least[0]), interface_font_time = value_kinds.Nanoseconds_As_Microseconds(least[1])})
+	system.log_fact(.Info, Bar_Measured {cells_font_time = value_kinds.Nanoseconds_As_Microseconds(least[0]), interface_font_time = value_kinds.Nanoseconds_As_Microseconds(least[1])})
 }
 
 // bar_layout_update measures the bar in the font that draws it now, and
@@ -641,7 +647,7 @@ bar_measure :: proc "contextless" () {
 bar_layout_update :: proc "contextless" () {
 	font := display.interface_font_of()
 	in_interface_font := font != nil && graphics.text_state.font == .Vector
-	layout := bar.placed(bar.layout_of(in_interface_font ? text_rendering.Face.Interface : text_rendering.Face.None), bar_edge_of(desktop_bar_position), desktop_width, desktop_height)
+	layout := bar.placed(bar.layout_of(in_interface_font ?text_rendering.Face.Interface: text_rendering.Face.None), bar_edge_of(desktop_bar_position), desktop_width, desktop_height)
 	if tiling_session_is_i3() {
 		// The tray of the i3 bar is a bottom bar: see tiling_i3_tray_layout.
 		layout = tiling_i3_tray_layout(layout, desktop_width, desktop_height)
@@ -663,9 +669,9 @@ bar_layout_update :: proc "contextless" () {
 		return
 	}
 	if in_interface_font {
-		system.log_fact(.Info, Bar_In_Interface_Font{name_width = u64(layout.longest_name_width)})
+		system.log_fact(.Info, Bar_In_Interface_Font {name_width = u64(layout.longest_name_width)})
 	} else {
-		system.log_fact(.Info, Bar_In_Cell_Font{})
+		system.log_fact(.Info, Bar_In_Cell_Font {})
 	}
 }
 
@@ -673,6 +679,7 @@ bar_layout_update :: proc "contextless" () {
 // -1. The menu lists the windows of the shown workspace.
 window_of_line :: proc "contextless" (line: int) -> int {
 	count := 0
+
 	for &client, index in clients {
 		if !window_listed(&client) {
 			continue
@@ -682,6 +689,7 @@ window_of_line :: proc "contextless" (line: int) -> int {
 		}
 		count += 1
 	}
+
 	return -1
 }
 
@@ -690,24 +698,28 @@ window_of_line :: proc "contextless" (line: int) -> int {
 // the window 1 of 3".
 windows_log :: proc "contextless" () {
 	windows: u64 = 0
+
 	for &client in clients {
 		if window_listed(&client) {
 			windows += 1
 		}
 	}
+
 	place: u64 = 0
+
 	for &client in clients {
 		if !window_listed(&client) {
 			continue
 		}
 		place += 1
-		system.log_fact(.Info, Window_Listed{place = place, windows = windows, window = window_field(client.title[:])})
+		system.log_fact(.Info, Window_Listed {place = place, windows = windows, window = window_field(client.title[:])})
 	}
+
 	// The line of a disk process shows the hash prefix that the root
 	// service gave, faded beside its nickname.
 	for &client in clients {
 		if window_listed(&client) && client.from_disk {
-			system.log_fact(.Info, Disk_Process_In_Menu{hash_prefix = value_kinds.text_field(string(client.hash_prefix[:]), HASH_PREFIX_FIELD_BYTES), window = window_field(client.title[:])})
+			system.log_fact(.Info, Disk_Process_In_Menu {hash_prefix = value_kinds.text_field(string(client.hash_prefix[:]), HASH_PREFIX_FIELD_BYTES), window = window_field(client.title[:])})
 		}
 	}
 }
@@ -736,17 +748,19 @@ bar_zone_logged: i64
 bar_clock_records :: proc "contextless" (table: ^interface.Draw_Table, now: u64, width: int) {
 	seconds := now / 1000
 	date_x, date_y, time_x, time_y := bar.clock_lines(bar_layout, width)
-	clock_text, clock_separator := tray_clock_plate_records(table) // tray_widgets.odin: the clock opens the calendar.
+	clock_text, clock_separator    := tray_clock_plate_records(table) // tray_widgets.odin: the clock opens the calendar.
 	if milliseconds, known := date.milliseconds_now(date_page, now); known {
 		zone := date.zone_offset_seconds_read(date_page)
 		date_text: [24]u8
 		shown := calendar.iso_text(date_text[:], milliseconds / 1000 + zone)
 		space := len(shown)
-		for character, index in transmute([]u8)shown {
+
+		for character, index in transmute([]u8) shown {
 			if character == ' ' {
 				space = index
 			}
 		}
+
 		interface.draw_text(table, date_x, date_y, shown[:space], clock_text)
 		if space < len(shown) {
 			interface.draw_text(table, time_x, time_y, shown[space + 1:], clock_text)
@@ -754,14 +768,14 @@ bar_clock_records :: proc "contextless" (table: ^interface.Draw_Table, now: u64,
 		if zone != bar_zone_logged {
 			bar_zone_logged = zone
 			zone_buffer: [settings.ZONE_TEXT_SIZE]u8
-			system.log_fact(.Info, Bar_Local_Time{date = value_kinds.Time_In_Seconds(milliseconds / 1000), local_time = value_kinds.text_field(shown, LOCAL_TIME_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], i32(zone / 60)), ZONE_FIELD_BYTES)})
+			system.log_fact(.Info, Bar_Local_Time {date = value_kinds.Time_In_Seconds(milliseconds / 1000), local_time = value_kinds.text_field(shown, LOCAL_TIME_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], i32(zone / 60)), ZONE_FIELD_BYTES)})
 		}
 	} else {
 		x := time_x
-		x = interface.draw_unsigned(table, x, time_y, seconds / 3600, clock_text, 2)
-		x = interface.draw_text(table, x, time_y, ":", clock_separator)
-		x = interface.draw_unsigned(table, x, time_y, seconds / 60 % 60, clock_text, 2)
-		x = interface.draw_text(table, x, time_y, ":", clock_separator)
+		x  = interface.draw_unsigned(table, x, time_y, seconds / 3600, clock_text, 2)
+		x  = interface.draw_text(table, x, time_y, ":", clock_separator)
+		x  = interface.draw_unsigned(table, x, time_y, seconds / 60 % 60, clock_text, 2)
+		x  = interface.draw_text(table, x, time_y, ":", clock_separator)
 		interface.draw_unsigned(table, x, time_y, seconds % 60, clock_text, 2)
 	}
 }
@@ -807,7 +821,7 @@ damage_bar :: proc "contextless" () {
 canvas_create_with_handle :: proc "contextless" (width, height: int) -> (canvas: graphics.Canvas, handle: system.Handle) {
 	made, memory, ok := canvas_try_create(width, height)
 	if !ok {
-		system.log_fact(.Info, No_Memory{})
+		system.log_fact(.Info, No_Memory {})
 		system.stop(.Failed)
 	}
 	return made, memory
@@ -849,27 +863,27 @@ canvas_free :: proc "contextless" (canvas: graphics.Canvas, handle: system.Handl
 // say the mode of the screen with room for two pages. It writes one line
 // that says which form holds.
 screen_pages_open :: proc "contextless" (ctx: ^system.Context) {
-	screen_pages[0] = screen
+	screen_pages[0]   = screen
 	screen_page_count = 1
-	page_pixels := screen.stride * screen.height
-	registers := ctx.handles[GRANT_DISPLAY_REGISTERS]
+	page_pixels      := screen.stride * screen.height
+	registers        := ctx.handles[GRANT_DISPLAY_REGISTERS]
 	// A refused handle has no pages: the screen keeps one page.
 	framebuffer_pages, _ := system.memory_size(ctx.handles[GRANT_FRAMEBUFFER])
 	if registers != 0 && framebuffer_pages * system.PAGE_SIZE >= u64(bochs_display.PAGE_COUNT * page_pixels * size_of(graphics.Color)) {
 		if address, status := system.memory_map(registers); status == .Succeeded {
 			display_registers = rawptr(uintptr(address) + bochs_display.DISPLAY_REGISTERS_OFFSET)
 			if bochs_display.screen_pages(display_registers, u64(screen.width), u64(screen.height), u64(screen.stride)) == bochs_display.PAGE_COUNT {
-				screen_pages[1] = {pixels = screen.pixels[page_pixels:], width = screen.width, height = screen.height, stride = screen.stride}
+				screen_pages[1]   = {pixels = screen.pixels[page_pixels:], width = screen.width, height = screen.height, stride = screen.stride}
 				screen_page_count = bochs_display.PAGE_COUNT
 			}
 		}
 	}
 	if screen_page_count == bochs_display.PAGE_COUNT {
-		system.log_fact(.Info, Two_Screen_Pages{})
+		system.log_fact(.Info, Two_Screen_Pages {})
 	} else {
 		display_registers = nil
 		browser_resize_open(framebuffer_pages)
-		system.log_fact(.Info, One_Screen_Page{})
+		system.log_fact(.Info, One_Screen_Page {})
 	}
 }
 
@@ -916,9 +930,9 @@ screen_pages_open :: proc "contextless" (ctx: ^system.Context) {
 // memory of its frame, it writes `compositor: no memory` and stops. Else it
 // never returns.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	width := int(ctx.values[VALUE_WIDTH])
-	height := int(ctx.values[VALUE_HEIGHT])
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	width    := int(ctx.values[VALUE_WIDTH])
+	height   := int(ctx.values[VALUE_HEIGHT])
 	date_page = date.page_of(ctx)
 	// Map pointer themes and startup fonts from the granted read-only trees
 	// before handing the storage connection to the display choices worker.
@@ -930,7 +944,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	display_choices_open(ctx, role_store, role_store_open) // display_choices.odin: the role store; its read waits for the first frame.
 	address, status := system.memory_map(ctx.handles[GRANT_FRAMEBUFFER])
 	input_status, control_status: call_outcome.Call_Outcome
-	input, input_status = system.ring_open(ctx.handles[GRANT_INPUT])
+	input, input_status     = system.ring_open(ctx.handles[GRANT_INPUT])
 	control, control_status = system.ring_open(ctx.handles[GRANT_CONTROL])
 	// Map the wiring ring with Receive_Handles before wide-grant act wirings arrive.
 	system.wiring_ring_open()
@@ -941,12 +955,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// a size, the frame is a screen of memory (screen_of_memory.odin).
 	form := screen_presence.screen_form(status, ctx.values[VALUE_WIDTH], ctx.values[VALUE_HEIGHT])
 	if form == .None {
-		system.log_fact(.Info, No_Framebuffer{})
+		system.log_fact(.Info, No_Framebuffer {})
 		system.stop(.Failed)
 	}
 	screen_of_memory = form == .Memory
 	if input_status != .Succeeded || control_status != .Succeeded {
-		system.log_fact(.Info, No_Input_Or_Control_Ring{})
+		system.log_fact(.Info, No_Input_Or_Control_Ring {})
 		system.stop(.Failed)
 	}
 	if screen_of_memory {
@@ -967,9 +981,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// scanout allocates after them and falls back to framebuffer pages when
 	// budget headroom is tight (such as a larger screen mode during boot).
 	mandatory_pages, _, startup_ok := bar.compositor_startup_pages_needed(width, height)
-	budget_left, budget_status := system.budget_read()
+	budget_left, budget_status     := system.budget_read()
 	if !startup_ok || budget_status != .Succeeded || budget_left.pages < mandatory_pages {
-		system.log_fact(.Info, Screen_Past_Budget{width = u64(width), height = u64(height), needed_pages = mandatory_pages, budget_pages = u64(budget_left.pages)})
+		system.log_fact(.Info, Screen_Past_Budget {width = u64(width), height = u64(height), needed_pages = mandatory_pages, budget_pages = u64(budget_left.pages)})
 		system.stop(.Failed)
 	}
 	frame, frame_memory_handle = canvas_create_with_handle(width, height)
@@ -978,7 +992,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		gpu_scanout_open(ctx, width, height) // gpu_scanout.odin
 	}
 	if screen_of_memory {
-		system.log_fact(.Info, Screen_Of_Memory_Started{width = u64(width), height = u64(height)})
+		system.log_fact(.Info, Screen_Of_Memory_Started {width = u64(width), height = u64(height)})
 	}
 	// The layout at the default scale until the settings page is read
 	// below: a page that the root service created holds it. The first take
@@ -993,7 +1007,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	pointer_theme_open() // pointer_picture.odin
 	damage_whole_screen()
 	full_measure = true
-	system.log_fact(.Info, Compositor_Ready{width = u64(width), height = u64(height)})
+	system.log_fact(.Info, Compositor_Ready {width = u64(width), height = u64(height)})
 	quality_profile_log() // quality_measures.odin
 	service_start(ctx) // exports.odin
 	// The text of the desktop: the settings of the principal and the font
@@ -1034,23 +1048,26 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		live_settings_take(first_choice) // live_settings.fm		tiling_modifier_set(first_choice.tiling_modifier)
 		// The first presentation record of each window: a compositor that
 		// starts after the boot pass names the settings in force.
-		presentation_told = settings.presentation_words_of(first_choice)
+		presentation_told   = settings.presentation_words_of(first_choice)
 		settings_count_told = u64(first_choice.change_count)
 	}
 
 	shown_second: u64
 	compositor_wait_set = system.wait_set_of(compositor_wait_words[:], compositor_wait_parts[:])
+
 	for {
 		wait := system.wait_of_set(&compositor_wait_set)
 		system.wait_records(&wait, &control.commands)
 		if keyboard_menu_pending.kind != 0 do system.wait_room(&wait, &control.completions)
 		system.wait_records(&wait, &input.commands)
 		system.service_wait(&wait, &service)
+
 		for &client in clients {
 			if client.ring.head != nil {
 				system.wait_records(&wait, &client.ring.commands)
 			}
 		}
+
 		powerbox_picker_step(system.time()) // powerbox_picker.odin
 		plan_difference_memory_step() // powerbox_dialog.odin
 		plan_difference_reading_wait(&wait) // powerbox_dialog.odin
@@ -1058,8 +1075,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// Pace frames by display readiness (src/md/infrastructure/whole_frame.md):
 		// draw immediately when damaged unless a VirtIO-GPU scanout present or resize attach is in flight.
 		draw_ready := damage_count > 0 && !gpu_scanout_busy()
-		deadline := draw_ready ? u64(0) : next_second_of_bar(system.time())
-		deadline = powerbox_picker_wait(&wait, deadline) // powerbox_picker.odin
+		deadline   := draw_ready ?u64(0): next_second_of_bar(system.time())
+		deadline    = powerbox_picker_wait(&wait, deadline) // powerbox_picker.odin
 		if wake := pointer_wake(); wake != 0 {
 			deadline = min(deadline, wake) // An animated pointer shape shows.
 		}
@@ -1093,19 +1110,20 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			// in force, and the desktop keeps it (desktop_scale_take).
 			if choice, read_ok := settings.read(display.settings_page); choice.change_count != settings_seen || choice.appearance_in_force != settings_told.appearance_in_force {
 				settings_seen = choice.change_count
-				choice.scale = bar.scale_after_read(scale, choice.scale, read_ok)
+				choice.scale  = bar.scale_after_read(scale, choice.scale, read_ok)
 				if !settings_told_once || settings.values_differ(choice, settings_told) {
-					settings_told = choice
+					settings_told      = choice
 					settings_told_once = true
 					settings_changed(choice)
 				}
 			}
 		}
 		screen_releases_owed_send() // screen_of_memory.odin
+
 		for record in system.receive(&control.commands) {
 			quality_record_read()
 			kind := display.control_of_ring_word(record.kind) or {
-				system.log_fact(.Info, Control_Word_Refused{word = u64(record.kind)})
+				system.log_fact(.Info, Control_Word_Refused {word = u64(record.kind)})
 				continue
 			}
 			switch kind {
@@ -1132,21 +1150,23 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			case .Memory_Pressure:
 				if record.values[0] == u64(op.Memory_Pressure_Level.Critical) {
 					title := "Memory low"
-					body := "Application memory is nearly full. Close unused windows."
+					body  := "Application memory is nearly full. Close unused windows."
 					label := "root"
-					_, _ = desktop_notification_post(notifications.source_of_caller_name(label), .Critical, system.time(), transmute([]u8)title, transmute([]u8)body, transmute([]u8)label, notifications.CARDS_PER_SOURCE_LIMIT)
+					_, _   = desktop_notification_post(notifications.source_of_caller_name(label), .Critical, system.time(), transmute([]u8) title, transmute([]u8) body, transmute([]u8) label, notifications.CARDS_PER_SOURCE_LIMIT)
 				}
 			case .None, .Start, .Stop, .Appearance_Next, .Screen_Budget_Release, .Wide_Grant_Screen_Answer, .Wide_Grant_Revoke_Pressed, .Keyboard_Layout_Set:
 				// The border refused None above. The others go from the
 				// compositor to the root service, never to the compositor.
-				system.log_fact(.Info, Control_Command_Not_Taken{word = u64(record.kind)})
+				system.log_fact(.Info, Control_Command_Not_Taken {word = u64(record.kind)})
 			}
 		}
+
 		window_events_pass() // The records that wait go before the new ones.
+
 		for record in system.receive(&input.commands) {
 			quality_record_read()
 			kind := display.input_of_ring_word(record.kind) or {
-				system.log_fact(.Info, Input_Word_Refused{word = u64(record.kind)})
+				system.log_fact(.Info, Input_Word_Refused {word = u64(record.kind)})
 				continue
 			}
 			switch kind {
@@ -1203,6 +1223,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				pointer_input(kind, record)
 			}
 		}
+
 		for &client, index in clients {
 			if client.ring.head == nil {
 				continue
@@ -1212,11 +1233,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			// loop reads them must not keep this loop from the frame, the
 			// input and the other windows. The records that come during
 			// the turn end the next wait at once.
-			taken := false
+			taken        := false
 			took_present := false
-			for _ in 0 ..< system.records_of_turn(&client.ring.commands) {
+
+			for _ in 0..<system.records_of_turn(&client.ring.commands) {
 				record := system.receive(&client.ring.commands) or_break
-				taken = true
+				taken   = true
 				quality_record_read()
 				// A process writes the word: a word of no command, and None,
 				// are counted, and the first one of a window writes a line,
@@ -1224,7 +1246,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// compositor.
 				command := display.command_of_ring_word(record.kind) or {
 					if client.commands_refused == 0 {
-						system.log_fact(.Info, Window_Word_Refused{word = u64(record.kind)})
+						system.log_fact(.Info, Window_Word_Refused {word = u64(record.kind)})
 					}
 					client.commands_refused += 1
 					continue
@@ -1250,12 +1272,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						// window keeps the last picture that was named,
 						// and shows none before a first one.
 						picture := record.values[0]
-						serial := record.values[display.PRESENT_SURFACE_SERIAL]
+						serial  := record.values[display.PRESENT_SURFACE_SERIAL]
 						// The first Present of the serial of the pending
 						// surface names a picture of it: the window takes
 						// it now, and the old surface ends.
 						resized := client.resize_pictures != nil && serial == client.resize_serial
-						shown := client.surface.pixels != nil && serial == client.surface_serial
+						shown   := client.surface.pixels != nil && serial == client.surface_serial
 						if picture >= display.PICTURE_COUNT || !(resized || shown) {
 							client.presents_refused += 1
 							continue
@@ -1277,7 +1299,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						// that menu waits for this line, not for the line of
 						// the surface, which comes before any picture.
 						if client.presents == 0 {
-							system.log_fact(.Info, Window_Shown{window = window_field(client.title[:])})
+							system.log_fact(.Info, Window_Shown {window = window_field(client.title[:])})
 						}
 						// The first picture of a new surface: each pixel
 						// of it changed too.
@@ -1288,12 +1310,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						// Width 0: from (left, top) to the end of the surface.
 						changed_width, changed_height := client.surface.width - left, client.surface.height - top
 						if record.values[3] != 0 && !whole {
-							changed_width = int(min(record.values[3], u64(client.surface.width - left)))
+							changed_width  = int(min(record.values[3], u64(client.surface.width - left)))
 							changed_height = int(min(record.values[4], u64(client.surface.height - top)))
 						}
 						quality_present(index, &client, client.presents == 0, record.values[display.PRESENT_KEY_SERIAL])
 						client.presents += 1
-						presents += 1
+						presents        += 1
 						// The rectangle is in pixels of the surface: the
 						// pixels of the screen from the corner of the
 						// surface, inside the part that the surface covers.
@@ -1311,8 +1333,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 								}
 							}
 						} else if window_shown(&client) {
-							box := surface_screen_box(&client)
-							changed := bar.Screen_Box{max(box.left + left, box.left), max(box.top + top, box.top), min(box.left + left + changed_width, box.right), min(box.top + top + changed_height, box.bottom)}
+							box     := surface_screen_box(&client)
+							changed := bar.Screen_Box {max(box.left + left, box.left), max(box.top + top, box.top), min(box.left + left + changed_width, box.right), min(box.top + top + changed_height, box.bottom)}
 							if changed.left < changed.right && changed.top < changed.bottom && damage_rectangle_add(changed.left, changed.top, changed.right - changed.left, changed.bottom - changed.top) {
 								client.present_waits = true
 							}
@@ -1362,12 +1384,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						if display.window_hints_is_floating(hints) {
 							tiling_client_apply_floating(&client)
 							if hints.preferred_width > 0 && hints.preferred_height > 0 {
-								client.tiling_rect.width = int(hints.preferred_width)
+								client.tiling_rect.width  = int(hints.preferred_width)
 								client.tiling_rect.height = int(hints.preferred_height)
 							}
 							tiling_floating_clamp_client(&client, .Center_On_Parent in hints.flags)
 							if .Modal in hints.flags || .Keep_Above in hints.flags {
-								for pos in 0 ..< order_count {
+								for pos in 0..<order_count {
 									if order[pos] == index {
 										_ = raise(pos)
 										break
@@ -1381,6 +1403,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					}
 				}
 			}
+
 			// The process can wait until this loop took its last picture
 			// (display.canvas_wait): it draws the next one in the picture
 			// that this loop read until now. No frame is drawn between
@@ -1392,6 +1415,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				system.wake_writer(&client.ring.commands)
 			}
 		}
+
 		window_close_turn(system.time()) // After the records of the windows: an answer of this turn goes before its bound.
 		windows_at_scale_check() // After the records of the windows: the line of a change of the scale.
 		palette_turn() // A list of the ranking thread, an answer of the palette provider.
@@ -1406,7 +1430,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		pointer_update(now) // After each change of what is under the pointer.
 		// Redraw the full card when another trusted surface hides or reveals it.
 		if close_prompt_visible() != close_prompt.drawn {
-			close_prompt.key = 0
+			close_prompt.key     = 0
 			close_prompt.pressed = false
 			damage_whole_screen()
 		}
@@ -1425,7 +1449,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			browser_resize_ack_after_frame()
 			frames += 1
 			if frames == 1 {
-				system.log_fact(.Info, First_Frame{})
+				system.log_fact(.Info, First_Frame {})
 				// The choices of the principal, after the first frame: the
 				// screen never waits for a store (display_choices.odin).
 				display_choices_load()
@@ -1464,8 +1488,8 @@ settings_changed :: proc "contextless" (choice: settings.Choice) {
 	// (src/md/features/window_resize.md, "The rescale"). The loop gives the
 	// scale in force in the choice of a refused page.
 	rescaled := desktop_scale_take(choice, true)
-	settings_count_told = u64(choice.change_count)
-	presentation_told = settings.presentation_words_of(choice)
+	settings_count_told   = u64(choice.change_count)
+	presentation_told     = settings.presentation_words_of(choice)
 	windows_declined_told = windows_declined_count() // scale.odin
 	// A new appearance: the background and the mark of the bar are pixels
 	// that the compositor keeps, so it draws them again; each record of the
@@ -1487,6 +1511,7 @@ settings_changed :: proc "contextless" (choice: settings.Choice) {
 	pointer_theme_choose(choice.pointer_theme) // pointer_picture.odin
 	pointer_form_choose(pointer_form_in_force(choice))
 	told := 0
+
 	for &client in clients {
 		if client.ring.head != nil {
 			// The scale and the edge of the bar change the work area.
@@ -1505,12 +1530,13 @@ settings_changed :: proc "contextless" (choice: settings.Choice) {
 			told += 1
 		}
 	}
+
 	damage_whole_screen()
 	palette_refresh() // An open panel is measured again in the new font.
 	// The template names the eight core presentation settings in settings.Setting.
 	#assert(len(settings.Setting) >= 8, "the template of Settings_Changed names the core settings")
 	zone_buffer: [settings.ZONE_TEXT_SIZE]u8
-	system.log_fact(.Info, Settings_Changed{windows = u64(told), font = setting_value_field(choice, .Font), subpixel_order = setting_value_field(choice, .Subpixel_Order), pointer_theme = setting_value_field(choice, .Pointer_Theme), grid_fit = setting_value_field(choice, .Grid_Fit), keyboard_layout = setting_value_field(choice, .Keyboard_Layout), appearance = setting_value_field(choice, .Appearance), scale = setting_value_field(choice, .Scale), tiling_modifier = setting_value_field(choice, .Tiling_Modifier), in_force = value_kinds.text_field(settings.appearance_in_force_names[choice.appearance_in_force], SETTING_VALUE_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], choice.zone_offset_minutes), ZONE_FIELD_BYTES)})
+	system.log_fact(.Info, Settings_Changed {windows = u64(told), font = setting_value_field(choice, .Font), subpixel_order = setting_value_field(choice, .Subpixel_Order), pointer_theme = setting_value_field(choice, .Pointer_Theme), grid_fit = setting_value_field(choice, .Grid_Fit), keyboard_layout = setting_value_field(choice, .Keyboard_Layout), appearance = setting_value_field(choice, .Appearance), scale = setting_value_field(choice, .Scale), tiling_modifier = setting_value_field(choice, .Tiling_Modifier), in_force = value_kinds.text_field(settings.appearance_in_force_names[choice.appearance_in_force], SETTING_VALUE_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], choice.zone_offset_minutes), ZONE_FIELD_BYTES)})
 }
 
 // The change count of the last choice that the windows were told: the
@@ -1546,6 +1572,7 @@ send :: proc "contextless" (client: ^Client, kind: display.Event_Kind, values: [
 // the process sends.
 client_add :: proc "contextless" (record: ring.Record) {
 	memory := system.Handle(record.values[0])
+
 	for &client in clients {
 		if client.ring_memory != 0 {
 			continue
@@ -1557,10 +1584,10 @@ client_add :: proc "contextless" (record: ring.Record) {
 		client = {ring_memory = memory, ring = opened, generation = record.tag}
 		client.capture_allowed = record.values[display.CLIENT_ADD_CAPTURE] == display.CLIENT_CAPTURE
 		client_flags := record.values[display.CLIENT_ADD_LOCAL_INPUT_ONLY]
-		client.local_input_only = client_flags & display.CLIENT_LOCAL_INPUT_ONLY != 0
+		client.local_input_only     = client_flags & display.CLIENT_LOCAL_INPUT_ONLY != 0
 		client.exclude_from_capture = client_flags & display.CLIENT_EXCLUDE_FROM_CAPTURE != 0
-		client.layer_allowed = client_flags & display.CLIENT_LAYER_SHELL != 0
-		client.window_serial = window_serial_next() // wide_grant_screen.odin
+		client.layer_allowed        = client_flags & display.CLIENT_LAYER_SHELL != 0
+		client.window_serial        = window_serial_next() // wide_grant_screen.odin
 		nickname := process_page.nickname_of({record.values[1], record.values[2], record.values[3]})
 		client.given_name_length = copy(client.given_name[:], process_page.nickname_text(&nickname))
 		// Value 4 is the head of the hash of the file of a disk process: a
@@ -1573,6 +1600,7 @@ client_add :: proc "contextless" (record: ring.Record) {
 		}
 		return
 	}
+
 	system.close(memory)
 }
 
@@ -1583,10 +1611,10 @@ client_remove :: proc "contextless" (memory: system.Handle) {
 		}
 		window_leave(index)
 		if client.commands_refused != 0 {
-			system.log_fact(.Info, Window_Closed_After_Refused_Commands{window = window_field(client.title[:]), refused = client.commands_refused})
+			system.log_fact(.Info, Window_Closed_After_Refused_Commands {window = window_field(client.title[:]), refused = client.commands_refused})
 		}
 		if client.close.answers_refused != 0 {
-			system.log_fact(.Info, Window_Closed_After_Refused_Close_Answers{window = window_field(client.title[:]), refused = client.close.answers_refused})
+			system.log_fact(.Info, Window_Closed_After_Refused_Close_Answers {window = window_field(client.title[:]), refused = client.close.answers_refused})
 		}
 		clipboard_client_remove(index) // clipboard.odin
 		layer_client_remove(index) // layer_shell.fm
@@ -1616,20 +1644,22 @@ window_leave :: proc "contextless" (index: int) {
 	// is never given again, so no later window takes its place there.
 	wide_grant_window_closed(client) // wide_grant_screen.odin
 	{
-		for position in 0 ..< order_count {
+		for position in 0..<order_count {
 			if order[position] == index {
 				copy(order[position:order_count - 1], order[position + 1:order_count]) // The last place has no next one.
 				order_count -= 1
 				break
 			}
 		}
-		for position in 0 ..< opened_count {
+
+		for position in 0..<opened_count {
 			if opened[position] == index {
 				copy(opened[position:opened_count - 1], opened[position + 1:opened_count])
 				opened_count -= 1
 				break
 			}
 		}
+
 		// A new window can take this place of the table: a press on its
 		// title is no second press of the window that left.
 		if title_double_press.window == index {
@@ -1688,16 +1718,16 @@ window_unmade :: proc "contextless" (index: int) {
 	client := &clients[index]
 	layer_client_remove(index)
 	kept := Client {
-		ring_memory      = client.ring_memory,
-		ring             = client.ring,
-		generation       = client.generation,
-		window_serial    = window_serial_next(),
-		given_name       = client.given_name,
+		ring_memory = client.ring_memory,
+		ring        = client.ring,
+		generation  = client.generation,
+		window_serial     = window_serial_next(),
+		given_name        = client.given_name,
 		given_name_length = client.given_name_length,
-		local_input_only = client.local_input_only,
+		local_input_only  = client.local_input_only,
 		exclude_from_capture = client.exclude_from_capture,
-		capture_allowed  = client.capture_allowed,
-		layer_allowed    = client.layer_allowed,
+		capture_allowed      = client.capture_allowed,
+		layer_allowed        = client.layer_allowed,
 		from_disk        = client.from_disk,
 		nickname         = client.nickname,
 		hash_prefix      = client.hash_prefix,
@@ -1769,9 +1799,9 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	client.created = true
 	// A window opens on the workspace that the screen shows
 	// (src/md/features/workspaces.md and src/md/features/tiling_window_manager.md).
-	client.workspace = desktop_workspace_shown
-	client.workspace_index = desktop_workspace_index
-	client.tiling_hidden = false
+	client.workspace        = desktop_workspace_shown
+	client.workspace_index  = desktop_workspace_index
+	client.tiling_hidden    = false
 	client.tiling_refit_due = false
 	client.tiling_decline_retries = 0
 	desktop_window_opened(index) // desktop_features.odin
@@ -1783,8 +1813,8 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	// A disk process could title its window as a process of the system: its
 	// window has the nickname that the root service gave. Unpack before the
 	// first Presentation so persisted per-app zoom applies immediately.
-	client.title = client.from_disk ? client.nickname : system.name_unpack({record.values[3], record.values[4], record.values[5], record.values[6]})
-	client.icon = bar.icon_of(system.name_of(client.title[:]))
+	client.title = client.from_disk ?client.nickname: system.name_unpack({record.values[3], record.values[4], record.values[5], record.values[6]})
+	client.icon  = bar.icon_of(system.name_of(client.title[:]))
 	// The first presentation record of the window, always: the window
 	// draws with it, and a process that read another scale than the scale
 	// in force rescales to the scale that it names. Until then its surface
@@ -1795,7 +1825,7 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	if is_unlock {
 		// Render the unlock login manager as a centered borderless card over
 		// the full-screen dark backdrop.
-		client.decoration = .Client
+		client.decoration  = .Client
 		client.x, client.y = unlock_card_origin(client)
 	} else {
 		// A free place of the work area, or a cascade place that covers no title
@@ -1815,17 +1845,17 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	pointer_lock_release(.Focus_Lost)
 	pointer_leaves_front()
 	damage_focus()
-	order[order_count] = index
-	order_count += 1
+	order[order_count]   = index
+	order_count         += 1
 	opened[opened_count] = index
-	opened_count += 1
+	opened_count        += 1
 	if is_unlock {
 		if client.local_input_only && client.exclude_from_capture do unlock_keyboard = client
 		damage_whole_screen()
 	} else {
 		damage_window(client)
 	}
-	system.log_fact(.Info, Surface_Made{window = window_field(client.title[:]), width = u64(client.width), height = u64(client.height), x = u64(client.x), y = u64(client.y)})
+	system.log_fact(.Info, Surface_Made {window = window_field(client.title[:]), width = u64(client.width), height = u64(client.height), x = u64(client.x), y = u64(client.y)})
 	// The take of the window, by the display contract: the window writes
 	// the fact of the contract when it reads it.
 	work_area_send(client)
@@ -1875,14 +1905,15 @@ lower :: proc "contextless" (position: int) {
 // the window stays where it is, because its workspace cannot be shown now.
 raise :: proc "contextless" (position: int) -> bool {
 	index := order[position]
-	at := position
+	at    := position
 	// A window of another workspace shows its workspace first, which moves
 	// the places of the order (src/md/features/workspaces.md).
 	if clients[index].workspace_index != desktop_workspace_index {
 		if !desktop_workspace_show_index(clients[index].workspace_index) {
 			return false
 		}
-		for place in 0 ..< order_count {
+
+		for place in 0..<order_count {
 			if order[place] == index {
 				at = place
 				break
@@ -1926,13 +1957,13 @@ pointer_input :: proc "contextless" (kind: display.Input, record: ring.Record) {
 		}
 		target_x, target_y: u32
 		if width_word > 1 {
-			scaled_x := virtio_input.scale_axis_coordinate(i32(x_word), {0, i32(width_word - 1)}, u32(desktop_width)) or {
+			scaled_x := virtio_input.scale_axis_coordinate(i32(x_word), { 0, i32(width_word - 1) }, u32(desktop_width)) or {
 				return
 			}
 			target_x = scaled_x
 		}
 		if height_word > 1 {
-			scaled_y := virtio_input.scale_axis_coordinate(i32(y_word), {0, i32(height_word - 1)}, u32(desktop_height)) or {
+			scaled_y := virtio_input.scale_axis_coordinate(i32(y_word), { 0, i32(height_word - 1) }, u32(desktop_height)) or {
 				return
 			}
 			target_y = scaled_y
@@ -1953,8 +1984,8 @@ pointer_input :: proc "contextless" (kind: display.Input, record: ring.Record) {
 pointer_moved_absolute :: proc "contextless" (target_x, target_y: int, new_buttons: u32, wheel: int) {
 	clamped_x := clamp(target_x, 0, desktop_width - 1)
 	clamped_y := clamp(target_y, 0, desktop_height - 1)
-	delta_x := clamped_x - pointer_x
-	delta_y := clamped_y - pointer_y
+	delta_x   := clamped_x - pointer_x
+	delta_y   := clamped_y - pointer_y
 	if pointer_lock_is_active() {
 		pointer_x, pointer_y = clamped_x, clamped_y
 		pointer_lock_deliver_delta(delta_x, delta_y, new_buttons, wheel)
@@ -1983,24 +2014,24 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	// The close button under the pointer is brighter: draw again the
 	// button that the pointer leaves and the one that it reaches.
 	if close_after := close_button_under_pointer(); close_after != close_before {
-		for client in ([2]^Client{close_before, close_after}) {
+		for client in ([2]^Client { close_before, close_after }) {
 			if client != nil {
 				damage_add(client.x + client.width + BORDER - CLOSE_SIZE, client.y, CLOSE_SIZE, TITLE_HEIGHT)
 			}
 		}
 	}
-	pressed := new_buttons & display.BUTTON_LEFT != 0 && buttons & display.BUTTON_LEFT == 0
+	pressed  := new_buttons & display.BUTTON_LEFT != 0 && buttons & display.BUTTON_LEFT == 0
 	released := new_buttons & display.BUTTON_LEFT == 0 && buttons & display.BUTTON_LEFT != 0
-	held := buttons != 0 || new_buttons != 0
+	held     := buttons != 0 || new_buttons != 0
 	right_pressed := new_buttons & display.BUTTON_RIGHT != 0 && buttons & display.BUTTON_RIGHT == 0
-	buttons = new_buttons
+	buttons        = new_buttons
 	// The place of each press is a fact that only the compositor has: the
 	// input service joins the moves that find its ring full, and the edges
 	// of the screen cut the joined move where they would not cut each move
 	// alone. A test that moves the pointer with no other way to read it
 	// learns from this line where the press landed.
 	if pressed {
-		system.log_fact(.Info, Left_Button_Pressed{x = u64(pointer_x), y = u64(pointer_y)})
+		system.log_fact(.Info, Left_Button_Pressed {x = u64(pointer_x), y = u64(pointer_y)})
 	}
 	if close_prompt_pointer(pressed, released) {
 		return
@@ -2037,7 +2068,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 				}
 				desktop_restore_under_pointer(&clients[dragging]) // desktop_features.odin
 			} else if !bar.press_still(drag_press_x, drag_press_y, pointer_x, pointer_y) {
-				clients[dragging].snap_zone = .Floating
+				clients[dragging].snap_zone     = .Floating
 				clients[dragging].bar_refit_due = false
 			}
 			damage_window(&clients[dragging])
@@ -2060,8 +2091,8 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			if !tiling_window_is_tiled(dragging) {
 				tiling_save_float_rect(client)
 			}
-			system.log_fact(.Info, Window_Moved{x = u64(max(client.x, 0)), y = u64(client.y), window = window_field(client.title[:])})
-			system.log_fact(.Info, Window_Move_Measured{frames = move_frames, time_per_frame = value_kinds.Time_In_Microseconds(move_time / max(move_frames, 1) / 1000), longest_frame = value_kinds.Time_In_Microseconds(move_longest / 1000), window = window_field(client.title[:])})
+			system.log_fact(.Info, Window_Moved {x = u64(max(client.x, 0)), y = u64(client.y), window = window_field(client.title[:])})
+			system.log_fact(.Info, Window_Move_Measured {frames = move_frames, time_per_frame = value_kinds.Time_In_Microseconds(move_time / max(move_frames, 1) / 1000), longest_frame = value_kinds.Time_In_Microseconds(move_longest / 1000), window = window_field(client.title[:])})
 			move_frames, move_time, move_longest = 0, 0, 0
 			dragging = -1
 			damage_whole_screen()
@@ -2129,7 +2160,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			_, _, on_window_surface = surface_point(&clients[order[position]], pointer_x, pointer_y)
 		}
 		overlay_open := menu_open != .None || tray_state.open != .None || capture_viewer_popover.open
-		in_bar := i3_session ? tiling_i3bar_contains(pointer_x, pointer_y) : bar.inside_bar(bar_layout, pointer_x, pointer_y)
+		in_bar       := i3_session ?tiling_i3bar_contains(pointer_x, pointer_y): bar.inside_bar(bar_layout, pointer_x, pointer_y)
 		if i3_session && !overlay_open && !in_bar && tiling_chrome_press(pointer_x, pointer_y, open_menu = true) {
 			return
 		}
@@ -2177,7 +2208,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		if menu_open == .Windows {
 			over, on_revoke = bar.windows_menu_point(bar_layout, windows_menu_rows[:windows_menu_row_count], pointer_x, pointer_y)
 		}
-		action := menu_open == .Start ? bar.action_at(bar_layout, pointer_x, pointer_y) : bar.Start_Action.None
+		action := menu_open == .Start ?bar.action_at(bar_layout, pointer_x, pointer_y): bar.Start_Action.None
 		if over != menu_line || action != menu_action || on_revoke != menu_on_revoke {
 			menu_line, menu_action, menu_on_revoke = over, action, on_revoke
 			damage_menu()
@@ -2186,7 +2217,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	if pressed {
 		// Only two presses on a title bar make a double press: each other
 		// press forgets the first one, and a press on a title takes it back.
-		last_title_press := title_double_press
+		last_title_press  := title_double_press
 		title_double_press = {}
 		keyboard_pointer_pressed() // keyboard_desktop.odin
 		if capture_popover_press(pointer_x, pointer_y) {
@@ -2275,7 +2306,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		}
 		if position := window_position_at(pointer_x, pointer_y); position >= 0 {
 			client := &clients[order[position]]
-			csd := client.decoration == .Client
+			csd    := client.decoration == .Client
 			client_index := order[position]
 			raise(position)
 			if !csd && !tiling_window_is_tiled(client_index) {
@@ -2287,7 +2318,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 							return
 						}
 					}
-					dragging = client_index
+					dragging       = client_index
 					drag_x, drag_y = pointer_x - client.x, pointer_y - client.y
 					drag_press_x, drag_press_y = pointer_x, pointer_y
 					return
@@ -2324,7 +2355,7 @@ window_pointer_input :: proc "contextless" (client: ^Client, held: bool, wheel_t
 		// The notches go only with a pointer over the surface: not
 		// while a held button sends the pointer from outside it, and
 		// not in the event that says that the pointer left.
-		notches := on_surface ? wheel_to_client : 0
+		notches := on_surface ?wheel_to_client: 0
 		if on_surface && buttons != 0 {
 			client.last_pointer_input_ms = system.time()
 		}
@@ -2349,7 +2380,7 @@ title_button_at :: proc "contextless" (client: ^Client, px, py: int) -> bar.Titl
 		return .None
 	}
 	outer_width, _ := window_outer_size(client)
-	buttons := bar.title_buttons_layout(client.x, outer_width, BORDER, CLOSE_SIZE, TITLE_CTRL_PITCH, TITLE_CTRL_MIN_LEFT, TITLE_TEXT_X, client.resizable, client.maximized)
+	buttons        := bar.title_buttons_layout(client.x, outer_width, BORDER, CLOSE_SIZE, TITLE_CTRL_PITCH, TITLE_CTRL_MIN_LEFT, TITLE_TEXT_X, client.resizable, client.maximized)
 	return bar.title_button_hit(buttons, client.y, TITLE_HEIGHT, CLOSE_SIZE, TITLE_CTRL_PITCH, px, py)
 }
 
@@ -2358,7 +2389,7 @@ window_title_height_of :: proc "contextless" (client: ^Client) -> int {
 	if client == nil || client.decoration == .Client {
 		return 0
 	}
-	tiled := tiling_window_is_tiled_client(client)
+	tiled      := tiling_window_is_tiled_client(client)
 	i3_session := tiling_session_is_i3()
 	if tiled && i3_session && tiling_workspace_has_headers(client.workspace_index) {
 		return 0
@@ -2377,19 +2408,19 @@ window_content_box :: proc "contextless" (client: ^Client) -> (win_x, win_y, con
 	if client == nil {
 		return
 	}
-	border = client.decoration == .Client ? 0 : BORDER
+	border  = client.decoration == .Client ?0: BORDER
 	title_h = window_title_height_of(client)
 	if tiling_window_is_tiled_client(client) && client.tiling_rect.width > 0 && client.tiling_rect.height > 0 {
-		win_x = client.tiling_rect.x
-		win_y = client.tiling_rect.y
+		win_x     = client.tiling_rect.x
+		win_y     = client.tiling_rect.y
 		content_x = win_x + border
 		content_y = win_y + title_h
 		content_w = max(0, client.tiling_rect.width - 2 * border)
 		content_h = max(0, client.tiling_rect.height - title_h - border)
 		return
 	}
-	win_x = client.x
-	win_y = client.y
+	win_x     = client.x
+	win_y     = client.y
 	content_x = win_x + border
 	content_y = win_y + title_h
 	content_w = max(0, client.width)
@@ -2411,7 +2442,7 @@ is_unlock_client :: proc "contextless" (client: ^Client) -> bool {
 }
 
 raise_client :: proc "contextless" (index: int) {
-	for pos in 0 ..< order_count {
+	for pos in 0..<order_count {
 		if order[pos] == index {
 			_ = raise(pos)
 			return
@@ -2422,12 +2453,13 @@ raise_client :: proc "contextless" (index: int) {
 // unlock_window_active reports whether the modal unlock Login Manager window
 // is currently open and visible.
 unlock_window_active :: proc "contextless" () -> bool {
-	for position in 0 ..< order_count {
+	for position in 0..<order_count {
 		client := &clients[order[position]]
 		if window_shown(client) && is_unlock_client(client) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -2435,7 +2467,7 @@ unlock_window_active :: proc "contextless" () -> bool {
 // alone for a window that draws its own frame.
 window_outer_size :: proc "contextless" (client: ^Client) -> (width, height: int) {
 	cw, ch := client.width, client.height
-	eff := client.surface_scale
+	eff    := client.surface_scale
 	if eff != 0 && eff != scale && scale != 0 {
 		cw = max(1, int(scale_factor.logical_pixel_of_screen_pixel(i32(scale_factor.screen_pixel_of_logical_pixel(i32(cw), eff)), scale)))
 		ch = max(1, int(scale_factor.logical_pixel_of_screen_pixel(i32(scale_factor.screen_pixel_of_logical_pixel(i32(ch), eff)), scale)))
@@ -2460,6 +2492,7 @@ window_position_at :: proc "contextless" (x, y: int) -> int {
 			return position
 		}
 	}
+
 	return -1
 }
 
@@ -2467,24 +2500,24 @@ window_position_at :: proc "contextless" (x, y: int) -> int {
 // says if it is on the surface: the place that the process receives.
 surface_point :: proc "contextless" (client: ^Client, x, y: int) -> (surface_x, surface_y: int, on_surface: bool) {
 	_, _, content_x, content_y, content_w, content_h, _, _ := window_content_box(client)
-	local_x := x - content_x
-	local_y := y - content_y
-	hit_w := min(client.width, content_w)
-	hit_h := min(client.height, content_h)
-	on_surface = inside(local_x, local_y, 0, 0, hit_w, hit_h)
+	local_x     := x - content_x
+	local_y     := y - content_y
+	hit_w       := min(client.width, content_w)
+	hit_h       := min(client.height, content_h)
+	on_surface   = inside(local_x, local_y, 0, 0, hit_w, hit_h)
 	eff_eighths := window_effective_eighths(client)
 	if eff_eighths != u32(scale) && eff_eighths >= WINDOW_ZOOM_MIN_EIGHTHS {
 		dx_screen := screen_pixel_of(x) - screen_pixel_of(content_x)
 		dy_screen := screen_pixel_of(y) - screen_pixel_of(content_y)
-		surface_x = (dx_screen * int(scale_factor.EIGHTHS_OF_ONE)) / int(eff_eighths)
-		surface_y = (dy_screen * int(scale_factor.EIGHTHS_OF_ONE)) / int(eff_eighths)
+		surface_x  = (dx_screen * int(scale_factor.EIGHTHS_OF_ONE)) / int(eff_eighths)
+		surface_y  = (dy_screen * int(scale_factor.EIGHTHS_OF_ONE)) / int(eff_eighths)
 		return surface_x, surface_y, on_surface
 	}
 	if client.surface_scale != scale && client.surface_scale >= .Eight_Eighths {
 		dx_screen := screen_pixel_of(x) - screen_pixel_of(content_x)
 		dy_screen := screen_pixel_of(y) - screen_pixel_of(content_y)
-		surface_x = int(scale_factor.logical_pixel_of_screen_pixel(i32(dx_screen), client.surface_scale))
-		surface_y = int(scale_factor.logical_pixel_of_screen_pixel(i32(dy_screen), client.surface_scale))
+		surface_x  = int(scale_factor.logical_pixel_of_screen_pixel(i32(dx_screen), client.surface_scale))
+		surface_y  = int(scale_factor.logical_pixel_of_screen_pixel(i32(dy_screen), client.surface_scale))
 		return surface_x, surface_y, on_surface
 	}
 	return local_x, local_y, on_surface
@@ -2518,12 +2551,14 @@ draw :: proc "contextless" (now: u64) {
 	browser_resize_note_damage(damage[:damage_count])
 	// The frame is on the screen: the copy and the page flip are done.
 	quality_frame_flipped() // quality_measures.odin
+
 	// The windows that this frame read a picture of.
 	for &client in clients {
 		if client.surface.pixels == nil || client.presents == 0 {
 			continue
 		}
 		box := surface_screen_box(&client)
+
 		for area in damage[:damage_count] {
 			if area.left < box.right && box.left < area.right && area.top < box.bottom && box.top < area.bottom {
 				client.frames += 1
@@ -2531,30 +2566,33 @@ draw :: proc "contextless" (now: u64) {
 			}
 		}
 	}
+
 	damage_count = 0
 	// The screen shows each change that the compositor received.
 	desktop_change_waits = false
+
 	for &client in clients {
 		client.present_waits = false
 	}
+
 	spent := system.nanoseconds() - start
 	if palette_is_open() {
 		palette_frames += 1
-		palette_time += spent
+		palette_time   += spent
 		palette_frame_drawn() // The screen shows the chosen entry: Enter runs it.
 	}
 	if dragging >= 0 {
 		move_frames += 1
-		move_time += spent
+		move_time   += spent
 		move_longest = max(move_longest, spent)
 	}
 	pointer_frame_end()
 	pointer_motion_frame_end(system.nanoseconds()) // pointer_picture.odin
 	if full_measure {
 		full_measure = false
-		system.log_fact(.Info, Full_Frame_Measured{width = u64(screen.width), height = u64(screen.height), windows = u64(order_count), elapsed = value_kinds.Time_In_Microseconds(spent / 1000)})
+		system.log_fact(.Info, Full_Frame_Measured {width = u64(screen.width), height = u64(screen.height), windows = u64(order_count), elapsed = value_kinds.Time_In_Microseconds(spent / 1000)})
 		if !gpu_attached && !screen_of_memory && screen_page_count == 1 {
-			system.log_fact(.Info, Visible_Copy_Measured{elapsed = value_kinds.Time_In_Microseconds(visible_copy_time / 1000)})
+			system.log_fact(.Info, Visible_Copy_Measured {elapsed = value_kinds.Time_In_Microseconds(visible_copy_time / 1000)})
 		}
 	}
 }
@@ -2612,6 +2650,7 @@ draw_areas :: proc "contextless" (areas: []Rectangle) {
 		canvas := graphics.view(frame, area.left, area.top, area.right - area.left, area.bottom - area.top)
 		pointer_draw(canvas, -area.left, -area.top) // pointer_picture.odin
 	}
+
 	if gpu_attached {
 		gpu_scanout_put(areas) // gpu_scanout.odin
 	} else {
@@ -2636,6 +2675,7 @@ screen_put :: proc "contextless" (areas: []Rectangle) {
 		for area in areas {
 			screen_copy(screen_pages[0], area, red_first)
 		}
+
 		intrinsics.atomic_thread_fence(.Seq_Cst)
 		if full_measure do visible_copy_time = system.nanoseconds() - start
 		frames_on_the_shown_page += 1
@@ -2643,18 +2683,22 @@ screen_put :: proc "contextless" (areas: []Rectangle) {
 	}
 	hidden := 1 - screen_page_shown
 	changed, copied, owed_by_the_shown_page: interface.Damage
+
 	for area in areas {
 		interface.damage_add(&changed, {area.left, area.top, area.right, area.bottom})
 	}
+
 	interface.damage_of_picture(&screen_page_debts, hidden, &changed, {0, 0, screen.width, screen.height}, &copied, &owed_by_the_shown_page)
+
 	for rectangle in copied.rectangles[:copied.count] {
 		screen_copy(screen_pages[hidden], {rectangle.left, rectangle.top, rectangle.right, rectangle.bottom}, red_first)
 	}
+
 	if !bochs_display.page_show(display_registers, hidden, screen.height) {
 		// The device kept another offset: it shows no page that this
 		// service knows. The page 0 then takes each frame, as with no
 		// device, from this whole frame on.
-		system.log_fact(.Info, Page_Flip_Refused{screen_page = u64(hidden)})
+		system.log_fact(.Info, Page_Flip_Refused {screen_page = u64(hidden)})
 		bochs_display.page_show(display_registers, 0, screen.height)
 		screen_page_count, screen_page_shown = 1, 0
 		if full_measure do start = system.nanoseconds()
@@ -2664,7 +2708,7 @@ screen_put :: proc "contextless" (areas: []Rectangle) {
 		frames_on_the_shown_page += 1
 		return
 	}
-	page_flips += 1
+	page_flips       += 1
 	screen_page_shown = hidden
 	interface.picture_debts_after(&screen_page_debts, hidden, &changed, true)
 }
@@ -2674,11 +2718,11 @@ screen_put :: proc "contextless" (areas: []Rectangle) {
 // whose red byte comes first.
 screen_copy :: proc "contextless" (page: graphics.Canvas, area: Rectangle, swap_red_and_blue: bool) {
 	width, height := area.right - area.left, area.bottom - area.top
-	canvas := graphics.view(frame, area.left, area.top, width, height)
-	target := graphics.view(page, area.left, area.top, width, height)
+	canvas        := graphics.view(frame, area.left, area.top, width, height)
+	target        := graphics.view(page, area.left, area.top, width, height)
 	if desktop_magnifier.enabled {
-		for y in 0 ..< height {
-			for column in 0 ..< width {
+		for y in 0..<height {
+			for column in 0..<width {
 				color := desktop_magnifier_sample(area.left + column, area.top + y)
 				if swap_red_and_blue {
 					color = color >> 16 & 0xFF | color & 0xFF00 | (color & 0xFF) << 16
@@ -2686,14 +2730,16 @@ screen_copy :: proc "contextless" (page: graphics.Canvas, area: Rectangle, swap_
 				target.pixels[y * target.stride + column] = color
 			}
 		}
+
 		return
 	}
 	if !swap_red_and_blue {
 		graphics.copy(target, 0, 0, canvas)
 		return
 	}
-	for y in 0 ..< height {
-		for column in 0 ..< width {
+
+	for y in 0..<height {
+		for column in 0..<width {
 			color := canvas.pixels[y * canvas.stride + column]
 			target.pixels[y * target.stride + column] = color >> 16 & 0xFF | color & 0xFF00 | (color & 0xFF) << 16
 		}
@@ -2710,6 +2756,7 @@ rectangles_of_areas :: proc "contextless" (areas: []Rectangle, rectangles: []int
 		rectangles[count] = {area.left, area.top, area.right, area.bottom}
 		count += 1
 	}
+
 	return count
 }
 
@@ -2720,8 +2767,8 @@ rectangles_of_areas :: proc "contextless" (areas: []Rectangle, rectangles: []int
 // (one measure run, docs/INTERFACE.md, section 12).
 frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Client, x, y, content_w, content_h, title_h: int, focus, pointer_over: bool, tiled, focused_inactive, outline_title: bool) {
 	outer_width := content_w + 2 * BORDER
-	start := graphics.Color(focus ? graphics.colors.title : graphics.colors.title_quiet)
-	end := graphics.Color(focus ? graphics.colors.title_end : graphics.colors.title_quiet_end)
+	start       := graphics.Color(focus ?graphics.colors.title: graphics.colors.title_quiet)
+	end         := graphics.Color(focus ?graphics.colors.title_end: graphics.colors.title_quiet_end)
 	// The title and the borders reach one logical pixel under the surface
 	// (bar.frame_parts, whose host test checks the seam at each scale): the
 	// surface is copied at the pixel of the screen of its own corner, which
@@ -2729,21 +2776,21 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 	// background shows between the frame and the surface.
 	parts := bar.frame_parts(x, y, content_w, content_h, BORDER, title_h)
 	title_part, bottom_part, left_part, right_part := parts[0], parts[1], parts[2], parts[3]
-	title_text_color := focus ? graphics.COLOR_WHITE : graphics.colors.dim
+	title_text_color := focus ?graphics.COLOR_WHITE: graphics.colors.dim
 	if tiled || tiling_session_is_i3() {
 		// Pure i3 chrome: 2 px border + sleek 22 px buttonless title strip, zero min/max/close buttons
 		// (applies coherently to both tiled and floating windows inside an i3 session).
 		// focused: #285577 fill / #4c7899 border / #ffffff text;
 		// focused-inactive: #5f676a fill / #333333 border / #ffffff text;
 		// unfocused: #222222 fill / #333333 border / #888888 text.
-		theme := tiling_theme_colors()
-		title_border := focus ? theme.focused_border : (focused_inactive ? theme.inactive_border : theme.unfocused_border)
-		border_col := title_border
+		theme        := tiling_theme_colors()
+		title_border := focus ?theme.focused_border: (focused_inactive ?theme.inactive_border: theme.unfocused_border)
+		border_col   := title_border
 		if live_high_contrast {
-			border_col = focus ? graphics.colors.text_strong : graphics.colors.dim
+			border_col = focus ?graphics.colors.text_strong: graphics.colors.dim
 		}
 		if title_h > 0 {
-			fill_col := focus ? theme.focused_bg : (focused_inactive ? theme.inactive_bg : theme.unfocused_bg)
+			fill_col := focus ?theme.focused_bg: (focused_inactive ?theme.inactive_bg: theme.unfocused_bg)
 			interface.draw_rectangle(table, title_part.left, title_part.top, title_part.right - title_part.left, title_part.bottom - title_part.top, fill_col)
 		}
 		interface.draw_rectangle(table, bottom_part.left, bottom_part.top, bottom_part.right - bottom_part.left, bottom_part.bottom - bottom_part.top, border_col)
@@ -2759,8 +2806,8 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 		} else {
 			interface.draw_rectangle(table, x, y, outer_width, TILING_BORDER_WIDTH, border_col)
 		}
-		title_text_color = focus ? theme.focused_text : (focused_inactive ? theme.inactive_text : theme.unfocused_text)
-		title_room := max(0, outer_width - 2 * TILING_BORDER_WIDTH - 12)
+		title_text_color = focus ?theme.focused_text: (focused_inactive ?theme.inactive_text: theme.unfocused_text)
+		title_room      := max(0, outer_width - 2 * TILING_BORDER_WIDTH - 12)
 		title := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(client.title[:]), title_room)
 		interface.draw_text(table, x + TILING_BORDER_WIDTH + 6, y + max(0, (title_h - graphics.CELL_HEIGHT) / 2), title, title_text_color, interface.FONT_INTERFACE)
 		return
@@ -2773,18 +2820,18 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 	// The icon of the module, then the title: a name, cut in its font to
 	// the room before visible titlebar controls. Fixed windows hide Maximize.
 	icon_color := title_text_color
-	bar.icon_records(table, x + TITLE_ICON_X, y + (TITLE_HEIGHT - bar.ICON_SIZE) / 2, client.icon, icon_color, focus ? graphics.shade(graphics.colors.title, 170) : graphics.colors.dim)
+	bar.icon_records(table, x + TITLE_ICON_X, y + (TITLE_HEIGHT - bar.ICON_SIZE) / 2, client.icon, icon_color, focus ?graphics.shade(graphics.colors.title, 170): graphics.colors.dim)
 	buttons := bar.title_buttons_layout(x, outer_width, BORDER, CLOSE_SIZE, TITLE_CTRL_PITCH, TITLE_CTRL_MIN_LEFT, TITLE_TEXT_X, client.resizable, client.maximized)
-	title := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(client.title[:]), buttons.title_room)
+	title   := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(client.title[:]), buttons.title_room)
 	interface.draw_text(table, x + TITLE_TEXT_X, y + 4, title, title_text_color, interface.FONT_INTERFACE)
-	base := graphics.Color(graphics.colors.stop_process_quiet)
+	base        := graphics.Color(graphics.colors.stop_process_quiet)
 	cross_color := graphics.Color(graphics.colors.stop_process_quiet_mark)
 	if focus || pointer_over {
-		base = pointer_over ? graphics.colors.stop_process_pointer_over : graphics.colors.stop_process
+		base        = pointer_over ?graphics.colors.stop_process_pointer_over: graphics.colors.stop_process
 		cross_color = graphics.COLOR_WHITE
 	}
-	close_x := buttons.close_x
-	ctrl_mark := focus ? graphics.COLOR_WHITE : graphics.colors.dim
+	close_x   := buttons.close_x
+	ctrl_mark := focus ?graphics.COLOR_WHITE: graphics.colors.dim
 	// Minimize button: flush on the title gradient (Kernel theme), crisp 1px bar, subtle hover highlight.
 	if buttons.has_minimize {
 		if inside(pointer_x, pointer_y, buttons.minimize_x, y, TITLE_CTRL_PITCH, TITLE_HEIGHT) {
@@ -2828,15 +2875,17 @@ title_measure :: proc "contextless" () {
 	ROUNDS :: 64
 	width := min(screen.width, len(title_row))
 	times: [3]u64
-	for form in 0 ..< 3 {
+
+	for form in 0..<3 {
 		start := system.nanoseconds()
-		for _ in 0 ..< ROUNDS {
+
+		for _ in 0..<ROUNDS {
 			switch form {
 			case 0:
 				graphics.fill(frame, 0, 0, width, TITLE_HEIGHT, graphics.colors.title)
 			case 1:
-				for line in 0 ..< TITLE_HEIGHT {
-					for column in 0 ..< width {
+				for line in 0..<TITLE_HEIGHT {
+					for column in 0..<width {
 						frame.pixels[line * frame.stride + column] = graphics.mix(graphics.colors.title, graphics.colors.title_end, u32(column * 255 / (width - 1)))
 					}
 				}
@@ -2845,17 +2894,19 @@ title_measure :: proc "contextless" () {
 				graphics.copy(frame, 0, 0, {pixels = raw_data(title_row[:]), width = width, height = TITLE_HEIGHT})
 			}
 		}
+
 		times[form] = (system.nanoseconds() - start) / ROUNDS
 	}
-	system.log_fact(.Info, Title_Bar_Measured{width = u64(width), one_color_time = value_kinds.Nanoseconds_As_Microseconds(times[0]), mix_time = value_kinds.Nanoseconds_As_Microseconds(times[1]), row_copy_time = value_kinds.Nanoseconds_As_Microseconds(times[2])})
+
+	system.log_fact(.Info, Title_Bar_Measured {width = u64(width), one_color_time = value_kinds.Nanoseconds_As_Microseconds(times[0]), mix_time = value_kinds.Nanoseconds_As_Microseconds(times[1]), row_copy_time = value_kinds.Nanoseconds_As_Microseconds(times[2])})
 }
 
 // close_button_under_pointer gives the client whose close button is under
 // the pointer, or nil: the button of the window in front at that place.
 close_button_under_pointer :: proc "contextless" () -> ^Client {
 	for position := order_count - 1; position >= 0; position -= 1 {
-		index := order[position]
-		client := &clients[index]
+		index       := order[position]
+		client      := &clients[index]
 		outer_width := client.width + 2 * BORDER
 		if !inside(pointer_x, pointer_y, client.x, client.y, outer_width, client.height + TITLE_HEIGHT + BORDER) {
 			continue
@@ -2868,6 +2919,7 @@ close_button_under_pointer :: proc "contextless" () -> ^Client {
 		}
 		return nil
 	}
+
 	return nil
 }
 
@@ -2883,8 +2935,8 @@ memory_measure :: proc "contextless" () {
 	// the processor. It stays this size, smaller than a frame of the
 	// reference screen, so that its line keeps one series over the releases.
 	SIZES :: int.[8, 64, 512, 4096, 65536, 3 << 20 - 128]
-	to := ([^]u8)(frame.pixels)
-	from := ([^]u8)(background.pixels)
+	to    := ([^]u8)(frame.pixels)
+	from  := ([^]u8)(background.pixels)
 	limit := min(frame.width * frame.height, background.width * background.height) * size_of(graphics.Color)
 	intrinsics.mem_zero(to, limit) // The first use of each page, before the measure.
 	Form :: enum {
@@ -2896,13 +2948,15 @@ memory_measure :: proc "contextless" () {
 		Fill_Unaligned,
 	}
 	tenths: [Form][len(SIZES)]u64 // Tenths of a nanosecond for one call.
+
 	for form in Form {
 		for size, index in SIZES {
-			offset := form == .Copy_Unaligned || form == .Loop_Unaligned || form == .Fill_Unaligned ? 3 : 0
-			count := min(size, limit - 128)
+			offset := form == .Copy_Unaligned || form == .Loop_Unaligned || form == .Fill_Unaligned ?3: 0
+			count  := min(size, limit - 128)
 			rounds := clamp(64 << 20 / max(count, 64), 8, 100_000)
-			start := system.nanoseconds()
-			for _ in 0 ..< rounds {
+			start  := system.nanoseconds()
+
+			for _ in 0..<rounds {
 				switch form {
 				case .Copy, .Copy_Unaligned:
 					intrinsics.mem_copy_non_overlapping(&to[offset], &from[64 + offset], count)
@@ -2912,34 +2966,40 @@ memory_measure :: proc "contextless" () {
 					intrinsics.mem_zero(&to[offset], count) // A call of memset with 0.
 				}
 			}
+
 			tenths[form][index] = (system.nanoseconds() - start) * 10 / u64(rounds)
 		}
 	}
+
 	// One fact for each form: the times of the six sizes, in the order of
 	// SIZES, which the template of each form names.
 	#assert(len(SIZES) == 6, "the templates of the copy measures name the six sizes")
+
 	for form in Form {
 		times: [len(SIZES)]value_kinds.Tenths
+
 		for value, index in tenths[form] {
 			times[index] = value_kinds.Tenths(value)
 		}
+
 		switch form {
 		case .Copy:
-			system.log_fact(.Info, Copy_Aligned_Measured{time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
+			system.log_fact(.Info, Copy_Aligned_Measured {time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
 		case .Copy_Unaligned:
-			system.log_fact(.Info, Copy_Unaligned_Measured{time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
+			system.log_fact(.Info, Copy_Unaligned_Measured {time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
 		case .Loop:
-			system.log_fact(.Info, Loop_Aligned_Measured{time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
+			system.log_fact(.Info, Loop_Aligned_Measured {time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
 		case .Loop_Unaligned:
-			system.log_fact(.Info, Loop_Unaligned_Measured{time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
+			system.log_fact(.Info, Loop_Unaligned_Measured {time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
 		case .Fill:
-			system.log_fact(.Info, Fill_Aligned_Measured{time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
+			system.log_fact(.Info, Fill_Aligned_Measured {time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
 		case .Fill_Unaligned:
-			system.log_fact(.Info, Fill_Unaligned_Measured{time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
+			system.log_fact(.Info, Fill_Unaligned_Measured {time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
 		}
 	}
+
 	erms, fsrm := processor_copy_features_read()
-	system.log_fact(.Info, Processor_Copy_Features{erms = value_kinds.text_field(erms ? "yes" : "no", YES_NO_FIELD_BYTES), fsrm = value_kinds.text_field(fsrm ? "yes" : "no", YES_NO_FIELD_BYTES)})
+	system.log_fact(.Info, Processor_Copy_Features {erms = value_kinds.text_field(erms ?"yes": "no", YES_NO_FIELD_BYTES), fsrm = value_kinds.text_field(fsrm ?"yes": "no", YES_NO_FIELD_BYTES)})
 }
 
 // loop_copy copies count bytes 16 at a time, with no call of memcpy: the
@@ -2949,10 +3009,12 @@ memory_measure :: proc "contextless" () {
 loop_copy :: proc "contextless" (to, from: [^]u8, count: int) {
 	Block :: #simd[16]u8
 	index := 0
-	for ; index + 16 <= count; index += 16 {
-		intrinsics.volatile_store((^[16]u8)(&to[index]), transmute([16]u8)intrinsics.unaligned_load((^Block)(&from[index])))
+
+	for; index + 16 <= count; index += 16 {
+		intrinsics.volatile_store((^[16]u8)(&to[index]), transmute([16]u8) intrinsics.unaligned_load((^Block)(&from[index])))
 	}
-	for ; index < count; index += 1 {
+
+	for; index < count; index += 1 {
 		to[index] = from[index]
 	}
 }
@@ -2965,7 +3027,7 @@ loop_copy :: proc "contextless" (to, from: [^]u8, count: int) {
 // lines, and each window an icon in its title bar.
 screen_records: [2048]interface.Draw_Record
 screen_text: [16384]u8
-screen_table := interface.Draw_Table{}
+screen_table := interface.Draw_Table {}
 
 // A part of the screen table: the records of one window, or of the bar and
 // its menus, and the one picture memory that their Picture record names as
@@ -2979,18 +3041,18 @@ Screen_Part :: struct {
 	// pixels of the screen: the outer rectangle of a window. A damage
 	// rectangle that it does not meet needs no call. The part of the bar
 	// holds the menus, and has no bound.
-	bounds:         Rectangle,
-	bounded:        bool,
+	bounds:  Rectangle,
+	bounded: bool,
 	// The records are logical pixels of the desktop, drawn at the scale:
 	// the frames, the bar, the menus. The part of a surface is not: its one
 	// Picture record is the pixels of the surface at their place on the
 	// screen, copied as they are.
-	scaled:         bool,
+	scaled: bool,
 	// When scaled_blit is true, screen_draw blits scaled_src into scaled_dst
 	// clipped to each damage rectangle (for 50%..400% zoom and blink-free holds).
-	scaled_blit:    bool,
-	scaled_src:     graphics.Canvas,
-	scaled_dst:     Rectangle,
+	scaled_blit: bool,
+	scaled_src:  graphics.Canvas,
+	scaled_dst:  Rectangle,
 }
 
 // The parts of the screen: one for tiling headers, up to three for each
@@ -3053,12 +3115,12 @@ bar_background_records :: proc "contextless" (table: ^interface.Draw_Table, layo
 // the plate start at the corner of the screen as the picture sees it.
 bar_mark_build :: proc "contextless" () {
 	for look in Start_Button_Look {
-		picture := graphics.Canvas{pixels = raw_data(bar_mark_pixels[look][:]), width = bar.MARK_SIZE, height = bar.MARK_SIZE, stride = bar.MARK_SIZE}
+		picture := graphics.Canvas {pixels = raw_data(bar_mark_pixels[look][:]), width = bar.MARK_SIZE, height = bar.MARK_SIZE, stride = bar.MARK_SIZE}
 		bar_mark_pictures[look] = picture
 		records: [16]interface.Draw_Record
-		table := interface.Draw_Table{records = records[:]}
+		table := interface.Draw_Table {records = records[:]}
 		start_button_records(&table, bar.START_BUTTON_X - bar.MARK_X, bar.PLATE_Y - bar.MARK_Y, look)
-		whole_picture := [1]interface.Rectangle{{0, 0, bar.MARK_SIZE, bar.MARK_SIZE}}
+		whole_picture := [1]interface.Rectangle {{0, 0, bar.MARK_SIZE, bar.MARK_SIZE}}
 		screen_draw_part(&table, 0, table.record_count, nil, picture, whole_picture[:])
 		// The mark of the button is a small icon, one pixel for a cell: the
 		// cells variant. On the light plate it has the colors of the light
@@ -3091,7 +3153,7 @@ screen_draw_part :: proc "contextless" (table: ^interface.Draw_Table, first, cou
 		return
 	}
 	screen_refusal_logged = true
-	system.log_fact(.Warning, Screen_Draw_Refused{error_kind = u64(max(refused.kind, 0)), error_argument = u64(max(refused.argument, 0))})
+	system.log_fact(.Warning, Screen_Draw_Refused {error_kind = u64(max(refused.kind, 0)), error_argument = u64(max(refused.argument, 0))})
 }
 
 // screen_draw draws the parts of the screen table into the frame, from the
@@ -3103,6 +3165,7 @@ screen_draw :: proc "contextless" (areas: []Rectangle) {
 	for part in screen_parts[:screen_part_count] {
 		rectangles: [DAMAGE_CAPACITY]interface.Rectangle
 		count := 0
+
 		for area in areas {
 			if count == len(rectangles) {
 				break
@@ -3113,11 +3176,13 @@ screen_draw :: proc "contextless" (areas: []Rectangle) {
 			rectangles[count] = {area.left, area.top, area.right, area.bottom}
 			count += 1
 		}
+
 		if count > 0 {
 			if part.scaled_blit {
 				for r in rectangles[:count] {
 					window_zoom_blit_scaled(frame, part.scaled_dst, part.scaled_src, {r.left, r.top, r.right, r.bottom})
 				}
+
 				continue
 			}
 			screen_table.scale = nil
@@ -3140,11 +3205,11 @@ screen_part_end :: proc "contextless" (first: int, picture_memory: []graphics.Co
 // has, for this record only, the list of its one picture memory.
 @(private = "file")
 screen_picture_append :: proc "contextless" (x, y: int, picture: graphics.Canvas, memory: []graphics.Color, generation: u32) {
-	screen_picture_memory[0] = memory
+	screen_picture_memory[0]      = memory
 	screen_table.picture_memories = screen_picture_memory[:]
 	interface.draw_picture(&screen_table, x, y, picture, generation)
 	screen_table.picture_memories = nil
-	screen_picture_memory[0] = nil
+	screen_picture_memory[0]      = nil
 }
 
 screen_tiling_headers_append :: proc "contextless" (table: ^interface.Draw_Table) {
@@ -3162,13 +3227,13 @@ screen_tiling_headers_append :: proc "contextless" (table: ^interface.Draw_Table
 screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface_Font) {
 	// A memory of a window that closed is never named again: a new
 	// mapping can have its address.
-	screen_parts = {}
+	screen_parts      = {}
 	screen_part_count = 0
-	screen_table = {records = screen_records[:], text = screen_text[:], interface_font = interface_font}
-	table := &screen_table
+	screen_table      = {records = screen_records[:], text = screen_text[:], interface_font = interface_font}
+	table         := &screen_table
 	pointer_close := close_button_under_pointer()
 	unlock_active := unlock_window_active()
-	i3_session := tiling_session_is_i3()
+	i3_session    := tiling_session_is_i3()
 	if unlock_active {
 		tiling_tab_count = 0
 		// Full-screen dark Login Manager backdrop behind the centered unlock card.
@@ -3178,9 +3243,10 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	} else if i3_session {
 		screen_tiling_headers_append(table)
 	}
-	for position in 0 ..< order_count {
+
+	for position in 0..<order_count {
 		win_idx := order[position]
-		client := &clients[win_idx]
+		client  := &clients[win_idx]
 		if !window_shown(client) || client.is_layer_surface {
 			continue
 		}
@@ -3188,7 +3254,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 		if unlock_active && !is_unlock {
 			continue
 		}
-		focus := position == order_count - 1
+		focus    := position == order_count - 1
 		is_tiled := tiling_window_is_tiled(win_idx)
 		is_focused_inactive := is_tiled && !focus && tiling_window_is_focused_inactive(win_idx)
 		win_x, win_y, content_x, content_y, content_w, content_h, border, title_h := window_content_box(client)
@@ -3196,12 +3262,12 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 		// Clamp logical content fill to the screen work area in i3 mode (and
 		// always to the screen bounds) so no window ever spills outside its
 		// tile or over the bottom i3bar.
-		bounds := (tiling_session_is_i3() && !is_unlock) ? tiling_i3_work_rect(desktop_width, desktop_height) : Tiling_Rect{0, 0, desktop_width, desktop_height}
-		fill := tiling_rect_clamp_to_work({content_x, content_y, content_w, content_h}, bounds)
+		bounds := (tiling_session_is_i3() && !is_unlock) ?tiling_i3_work_rect(desktop_width, desktop_height): Tiling_Rect {0, 0, desktop_width, desktop_height}
+		fill   := tiling_rect_clamp_to_work({content_x, content_y, content_w, content_h}, bounds)
 
-		first := table.record_count
+		first         := table.record_count
 		outer_clamped := tiling_rect_clamp_to_work({win_x, win_y, content_w + 2 * border, content_h + title_h + border}, bounds)
-		outer := screen_rectangle_of(outer_clamped.x, outer_clamped.y, outer_clamped.width, outer_clamped.height)
+		outer         := screen_rectangle_of(outer_clamped.x, outer_clamped.y, outer_clamped.width, outer_clamped.height)
 		// Always fill the window's content box with the dark background color
 		// before blitting client.surface so resizing or smaller surfaces never
 		// leave visual garbage or transparent holes.
@@ -3209,25 +3275,25 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			interface.draw_rectangle(table, fill.x, fill.y, fill.width, fill.height, graphics.colors.background)
 		}
 		if client.decoration != .Client {
-			manager := &tiling_controller_state.manager
-			fullscreen := manager.workspaces[manager.active_workspace].fullscreen_window == win_idx
+			manager       := &tiling_controller_state.manager
+			fullscreen    := manager.workspaces[manager.active_workspace].fullscreen_window == win_idx
 			outline_title := tiling_session_is_i3() && !fullscreen && !is_unlock && !client.local_input_only && !client.exclude_from_capture
 			frame_records(table, client, win_x, win_y, content_w, content_h, title_h, focus, client == pointer_close, is_tiled, is_focused_inactive, outline_title)
 		}
 		screen_part_end(first, nil, outer, true, true)
 		eff_eighths := window_effective_eighths(client)
 		hold_canvas, has_hold := window_zoom_hold_canvas(win_idx)
-		has_live_surface := client.presents > 0 && client.surface.pixels != nil && !client_hides_stale_tiled_surface(client, is_tiled)
-		has_held_surface := !has_live_surface && client.released && has_hold && !client_hides_stale_tiled_surface(client, is_tiled)
+		has_live_surface      := client.presents > 0 && client.surface.pixels != nil && !client_hides_stale_tiled_surface(client, is_tiled)
+		has_held_surface      := !has_live_surface && client.released && has_hold && !client_hides_stale_tiled_surface(client, is_tiled)
 		if !has_live_surface && !has_held_surface {
 			continue
 		}
-		box := surface_screen_box(client)
+		box    := surface_screen_box(client)
 		blit_w := box.right - box.left
 		blit_h := box.bottom - box.top
 		if has_held_surface {
 			if blit_w > 0 && blit_h > 0 && screen_part_count < len(screen_parts) {
-				dst_rect := Rectangle{box.left, box.top, box.right, box.bottom}
+				dst_rect := Rectangle {box.left, box.top, box.right, box.bottom}
 				screen_parts[screen_part_count] = {
 					bounds      = dst_rect,
 					bounded     = true,
@@ -3241,19 +3307,19 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			// Scaled compositor presentation for 50%..88%, 213%..400%, or while
 			// waiting for a client to commit its rescaled frame (blink-free).
 			if blit_w > 0 && blit_h > 0 && screen_part_count < len(screen_parts) {
-				dst_rect := Rectangle{box.left, box.top, box.right, box.bottom}
+				dst_rect := Rectangle {box.left, box.top, box.right, box.bottom}
 				src_view := client.surface
 				if eff_eighths > u32(client.surface_scale) {
 					// Zoomed in (>200%): crop source top-left so content magnifies cleanly inside the slot.
-					crop_w := max(1, (client.surface.width * int(client.surface_scale)) / int(eff_eighths))
-					crop_h := max(1, (client.surface.height * int(client.surface_scale)) / int(eff_eighths))
-					src_view.width = min(client.surface.width, crop_w)
+					crop_w         := max(1, (client.surface.width * int(client.surface_scale)) / int(eff_eighths))
+					crop_h         := max(1, (client.surface.height * int(client.surface_scale)) / int(eff_eighths))
+					src_view.width  = min(client.surface.width, crop_w)
 					src_view.height = min(client.surface.height, crop_h)
 				} else if eff_eighths < u32(client.surface_scale) {
 					// Zoomed out (<100%): shrink destination rect proportionally within the window slot.
 					scaled_w := max(1, min(blit_w, (client.surface.width * int(eff_eighths)) / int(client.surface_scale)))
 					scaled_h := max(1, min(blit_h, (client.surface.height * int(eff_eighths)) / int(client.surface_scale)))
-					dst_rect = {box.left, box.top, box.left + scaled_w, box.top + scaled_h}
+					dst_rect  = {box.left, box.top, box.left + scaled_w, box.top + scaled_h}
 				}
 				screen_parts[screen_part_count] = {
 					bounds      = dst_rect,
@@ -3268,7 +3334,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			// Blit client.surface 1:1 (never stretched), strictly cropped to the
 			// assigned tile content box AND the screen work area.
 			surface_first := table.record_count
-			memory := client.surface.pixels[:client.surface.stride * client.surface.height]
+			memory        := client.surface.pixels[:client.surface.stride * client.surface.height]
 			origin_x, origin_y := screen_pixel_of(content_x), screen_pixel_of(content_y)
 			src_x := max(0, box.left - origin_x)
 			src_y := max(0, box.top - origin_y)
@@ -3276,7 +3342,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 				blit_w = min(blit_w, client.surface.width - src_x)
 				blit_h = min(blit_h, client.surface.height - src_y)
 				if blit_w > 0 && blit_h > 0 {
-					view := client.surface
+					view       := client.surface
 					view.pixels = client.surface.pixels[src_y * client.surface.stride + src_x:]
 					view.width, view.height = blit_w, blit_h
 					screen_picture_append(box.left, box.top, view, memory, 0)
@@ -3285,17 +3351,18 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			}
 		}
 		if client.resizable && client.decoration != .Client && !is_tiled {
-			grip_first := table.record_count
+			grip_first  := table.record_count
 			outer_width := content_w + 2 * BORDER
-			gx := win_x + outer_width - BORDER - bar.GRIP_SIZE
-			gy := win_y + title_h + content_h - bar.GRIP_SIZE
-			grip_col := focus ? graphics.colors.text : graphics.colors.dim
+			gx       := win_x + outer_width - BORDER - bar.GRIP_SIZE
+			gy       := win_y + title_h + content_h - bar.GRIP_SIZE
+			grip_col := focus ?graphics.colors.text: graphics.colors.dim
 			interface.draw_rectangle(table, gx + 7, gy + 1, 2, 8, grip_col)
 			interface.draw_rectangle(table, gx + 1, gy + 7, 8, 2, grip_col)
 			interface.draw_rectangle(table, gx + 4, gy + 4, 3, 3, grip_col)
 			screen_part_end(grip_first, nil, screen_rectangle_of(gx, gy, bar.GRIP_SIZE, bar.GRIP_SIZE), true, true)
 		}
 	}
+
 	// Guide outline during live resize: shown only while the window's shown
 	// size lags behind the live drag target (slow client or declined size),
 	// disappearing as soon as the window catches up even if screen clamping
@@ -3306,7 +3373,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	if resizing >= 0 {
 		resizing_client := &clients[resizing]
 		if resizing_client.live_resize.target_width != resizing_client.width || resizing_client.live_resize.target_height != resizing_client.height {
-			first := table.record_count
+			first   := table.record_count
 			outline := resize_outline
 			interface.draw_outline(table, outline.left, outline.top, outline.right - outline.left, outline.bottom - outline.top, RESIZE_OUTLINE_THICKNESS, graphics.colors.title)
 			screen_part_end(first, nil, screen_rectangle_of(outline.left, outline.top, outline.right - outline.left, outline.bottom - outline.top), true, true)
@@ -3323,8 +3390,8 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	// In i3 session mode, draw ONLY the authentic bottom 24 px #000000 i3bar
 	// (zero Modus Desktop top bar, Start Menu bird, taskbar buttons, or tray).
 	// While the full-screen unlock Login Manager is active, hide the desktop bar.
-	bar_first := table.record_count
-	card_frame := interface.Frame{table = table}
+	bar_first  := table.record_count
+	card_frame := interface.Frame {table = table}
 	if unlock_active {
 		// Nothing to draw for the desktop bar on the Login Manager screen.
 	} else if i3_session {
@@ -3394,7 +3461,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 		screen_part_end(bar_first, bar_mark_pixels[look][:], {}, false, true)
 	}
 	if table.full {
-		system.log_fact(.Warning, Screen_Draw_Table_Full{})
+		system.log_fact(.Warning, Screen_Draw_Table_Full {})
 	}
 }
 
@@ -3418,8 +3485,9 @@ shown_boxes: [CLIENT_CAPACITY]bar.Box
 // workspace, does not show.
 shown_window_boxes :: proc "contextless" (except: int) -> []bar.Box {
 	count := 0
-	for position in 0 ..< opened_count {
-		other := opened[position]
+
+	for position in 0..<opened_count {
+		other  := opened[position]
 		client := &clients[other]
 		if other == except || !client.created || !window_shown(client) || count >= len(shown_boxes) {
 			continue
@@ -3428,6 +3496,7 @@ shown_window_boxes :: proc "contextless" (except: int) -> []bar.Box {
 		shown_boxes[count] = {client.x, client.y, frame.outer_width, client.height + frame.title_height + frame.border}
 		count += 1
 	}
+
 	return shown_boxes[:count]
 }
 

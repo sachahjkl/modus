@@ -50,20 +50,20 @@ Site_Code_Class_Description :: struct {
 // and in the console. Each color is at least SITE_VALUE_CONTRAST_LEAST on
 // the background of a block of code (the track color) in both forms.
 site_code_classes := [Site_Code_Class]Site_Code_Class_Description {
-	.None        = {},
-	.Keyword     = {name = "k", title = "Keyword", class = .Keyword},
-	.Type        = {name = "t", title = "Type", class = .Type},
-	.Literal     = {name = "l", title = "Literal, constant or member", class = .Literal},
-	.Name        = {name = "n", title = "Name at its declaration", class = .Name},
-	.Directive   = {name = "d", title = "Directive or attribute", class = .Directive},
-	.Comment     = {name = "c", title = "Comment", class = .Comment},
+	.None = {},
+	.Keyword = {name = "k", title = "Keyword", class = .Keyword},
+	.Type = {name = "t", title = "Type", class = .Type},
+	.Literal = {name = "l", title = "Literal, constant or member", class = .Literal},
+	.Name = {name = "n", title = "Name at its declaration", class = .Name},
+	.Directive = {name = "d", title = "Directive or attribute", class = .Directive},
+	.Comment = {name = "c", title = "Comment", class = .Comment},
 	.Punctuation = {name = "p", title = "Operator and punctuation", class = .Punctuation},
-	.Reference   = {},
+	.Reference = {},
 }
 
 // site_code_color gives the color of a class in one form.
 site_code_color :: proc(class: Site_Code_Class, light: bool) -> graphics.Color {
-	return graphics.code_class_color(site_code_classes[class].class, light ? graphics.Appearance.Light : graphics.Appearance.Dark)
+	return graphics.code_class_color(site_code_classes[class].class, light ?graphics.Appearance.Light: graphics.Appearance.Dark)
 }
 
 // site_code_rules gives the rules of the style sheet for the classes of the
@@ -71,6 +71,7 @@ site_code_color :: proc(class: Site_Code_Class, light: bool) -> graphics.Color {
 // color of a type.
 site_code_rules :: proc(light: bool) -> string {
 	b := rt.sb_make()
+
 	for class in Site_Code_Class {
 		if site_code_classes[class].name == "" {
 			continue
@@ -81,6 +82,7 @@ site_code_rules :: proc(light: bool) -> string {
 		rt.sb_write(&b, site_color(site_code_color(class, light)))
 		rt.sb_write(&b, "; }\n")
 	}
+
 	rt.sb_write(&b, "pre .type-reference { color: ")
 	rt.sb_write(&b, site_color(site_code_color(.Type, light)))
 	rt.sb_write(&b, "; }\n")
@@ -111,23 +113,25 @@ site_code_token_text :: proc(source: string, token: build.Odin_Token) -> string 
 
 // site_code_token_before gives the token before an index with no comment
 // between, or -1.
-site_code_token_before :: proc(tokens: []$Token, index: int) -> int {
+site_code_token_before :: proc(tokens: [] $Token, index: int) -> int {
 	for other := index - 1; other >= 0; other -= 1 {
 		if tokens[other].kind != .Comment {
 			return other
 		}
 	}
+
 	return -1
 }
 
 // site_code_token_after gives the token after an index with no comment
 // between, or -1.
-site_code_token_after :: proc(tokens: []$Token, index: int) -> int {
+site_code_token_after :: proc(tokens: [] $Token, index: int) -> int {
 	for other := index + 1; other < len(tokens); other += 1 {
 		if tokens[other].kind != .Comment {
 			return other
 		}
 	}
+
 	return -1
 }
 
@@ -139,7 +143,7 @@ site_code_in_type_place :: proc(source: string, tokens: []build.Odin_Token, inde
 	if previous < 0 {
 		return false
 	}
-	prev_tok := tokens[previous]
+	prev_tok  := tokens[previous]
 	prev_text := site_code_token_text(source, prev_tok)
 	switch prev_text {
 	case ".":
@@ -171,25 +175,29 @@ site_code_in_type_place :: proc(source: string, tokens: []build.Odin_Token, inde
 //   an operator or punctuation: Punctuation; any other name: no class.
 // A name with a capital elsewhere is not guessed to be a type.
 site_code_odin_classes :: proc(site: ^Site, source: string, tokens: []build.Odin_Token, package_name: string) -> (classes: []Site_Code_Class, keys: []string) {
-	classes = rt.alloc_slice(Site_Code_Class, len(tokens))
-	keys = rt.alloc_slice(string, len(tokens))
+	classes     = rt.alloc_slice(Site_Code_Class, len(tokens))
+	keys        = rt.alloc_slice(string, len(tokens))
 	documented := rt.map_str_make(bool)
-	packages := SITE_TYPE_PACKAGES
+	packages   := SITE_TYPE_PACKAGES
+
 	for folder in packages {
 		rt.map_str_set(&documented, folder[rt.str_last_index_byte(folder, '/') + 1:], true)
 	}
-	built_in := rt.map_str_make(bool)
+
+	built_in       := rt.map_str_make(bool)
 	built_in_names := build.ODIN_BUILT_IN_TYPES
+
 	for name in built_in_names {
 		rt.map_str_set(&built_in, name, true)
 	}
-	braces := rt.arr_make(bool) // For each open brace: is it the body of an enum.
-	enum_pending := false
+
+	braces         := rt.arr_make(bool) // For each open brace: is it the body of an enum.
+	enum_pending   := false
 	directive_next := false
 	attribute_open := false
 
 	for token, index in tokens {
-		kind := token.kind
+		kind     := token.kind
 		tok_text := site_code_token_text(source, token)
 		switch {
 		case kind == .Comment:
@@ -228,17 +236,17 @@ site_code_odin_classes :: proc(site: ^Site, source: string, tokens: []build.Odin
 				}
 			}
 		case kind == .Ident:
-			name := tok_text
-			previous := site_code_token_before(tokens, index)
-			next := site_code_token_after(tokens, index)
-			prev_text := previous >= 0 ? site_code_token_text(source, tokens[previous]) : ""
-			next_text := next >= 0 ? site_code_token_text(source, tokens[next]) : ""
-			declares := next >= 0 && (next_text == "::" || (next_text == ":" && next + 1 < len(tokens) && site_code_token_text(source, tokens[next + 1]) == ":" && tokens[next].end == tokens[next + 1].start))
+			name         := tok_text
+			previous     := site_code_token_before(tokens, index)
+			next         := site_code_token_after(tokens, index)
+			prev_text    := previous >= 0 ?site_code_token_text(source, tokens[previous]): ""
+			next_text    := next >= 0 ?site_code_token_text(source, tokens[next]): ""
+			declares     := next >= 0 && (next_text == "::" || (next_text == ":" && next + 1 < len(tokens) && site_code_token_text(source, tokens[next + 1]) == ":" && tokens[next].end == tokens[next + 1].start))
 			after_period := previous >= 0 && tokens[previous].kind == .Punct && prev_text == "."
-			qualifier := after_period ? site_code_token_before(tokens, previous) : -1
-			qualified := qualifier >= 0 && tokens[qualifier].kind == .Ident
+			qualifier    := after_period ?site_code_token_before(tokens, previous): -1
+			qualified    := qualifier >= 0 && tokens[qualifier].kind == .Ident
 			braces_slice := rt.arr_slice(&braces)
-			in_enum := len(braces_slice) > 0 && braces_slice[len(braces_slice) - 1] && previous >= 0 && tokens[previous].kind == .Punct && (prev_text == "{" || prev_text == ",")
+			in_enum      := len(braces_slice) > 0 && braces_slice[len(braces_slice) - 1] && previous >= 0 && tokens[previous].kind == .Punct && (prev_text == "{" || prev_text == ",")
 			switch {
 			case directive_next || attribute_open:
 				classes[index] = .Directive
@@ -251,7 +259,7 @@ site_code_odin_classes :: proc(site: ^Site, source: string, tokens: []build.Odin
 				key := foundation.join(site_code_token_text(source, tokens[qualifier]), ".", name)
 				if _, found := site_type_index(site, key); found {
 					classes[index] = .Reference
-					keys[index] = key
+					keys[index]    = key
 				} else if build.name_is_constant(name) {
 					classes[index] = .Literal
 				} else if build.name_is_capital(name) && site_code_in_type_place(source, tokens, index) {
@@ -260,7 +268,7 @@ site_code_odin_classes :: proc(site: ^Site, source: string, tokens: []build.Odin
 			case after_period && !qualified:
 				// ".Member": a period with no name before it.
 				previous_value := site_code_token_before(tokens, previous)
-				prev_val_text := previous_value >= 0 ? site_code_token_text(source, tokens[previous_value]) : ""
+				prev_val_text  := previous_value >= 0 ?site_code_token_text(source, tokens[previous_value]): ""
 				if previous_value < 0 || (prev_val_text != ")" && prev_val_text != "]" && prev_val_text != "^" && prev_val_text != "}") {
 					classes[index] = .Literal
 				}
@@ -270,7 +278,7 @@ site_code_odin_classes :: proc(site: ^Site, source: string, tokens: []build.Odin
 				key := foundation.join(package_name, ".", name)
 				if _, found := site_type_index(site, key); found {
 					classes[index] = .Reference
-					keys[index] = key
+					keys[index]    = key
 				} else if build.name_is_constant(name) {
 					classes[index] = .Literal
 				} else if site_code_in_type_place(source, tokens, index) {
@@ -303,6 +311,7 @@ site_code_odin_classes :: proc(site: ^Site, source: string, tokens: []build.Odin
 		}
 		directive_next = false
 	}
+
 	return classes, keys
 }
 
@@ -310,8 +319,8 @@ site_code_odin_classes :: proc(site: ^Site, source: string, tokens: []build.Odin
 // declarations: the page that holds it and the folders that the text
 // around it names (docs/SITE.md, "The declarations of the sources").
 Site_Code_Links :: struct {
-	site:            ^Site,
-	from_page:       string,
+	site:      ^Site,
+	from_page: string,
 	context_folders: []string,
 }
 
@@ -327,7 +336,7 @@ site_code_link_place :: proc(links: ^Site_Code_Links, source: string, tokens: []
 	if len(name) < SITE_DECLARATION_SHORTEST_NAME_IN_CODE || build.is_odin_word(name) {
 		return -1
 	}
-	span := build.Declaration_Span{name = name}
+	span     := build.Declaration_Span {name = name}
 	previous := site_code_token_before(tokens, index)
 	if previous >= 0 && tokens[previous].kind == .Punct && site_code_token_text(source, tokens[previous]) == "." {
 		qualifier := site_code_token_before(tokens, previous)
@@ -339,10 +348,10 @@ site_code_link_place :: proc(links: ^Site_Code_Links, source: string, tokens: []
 			return -1
 		}
 	}
-	next := site_code_token_after(tokens, index)
+	next       := site_code_token_after(tokens, index)
 	span.called = next >= 0 && tokens[next].kind == .Punct && site_code_token_text(source, tokens[next]) == "("
 	place, resolution := build.declaration_resolve(&links.site.declarations, span, links.context_folders)
-	return resolution == .Linked ? place : -1
+	return resolution == .Linked ?place: -1
 }
 
 // site_code_odin writes a text of Formula/Odin with the class of each token, and
@@ -357,7 +366,7 @@ site_code_odin :: proc(site: ^Site, b: ^strings.Builder, source, package_name: s
 		return false
 	}
 	classes, keys := site_code_odin_classes(site, source, tokens, package_name)
-	position := 0
+	position      := 0
 	open := Site_Code_Class.None // The class of the span that is open.
 	close_span :: proc(b: ^strings.Builder, open: ^Site_Code_Class) {
 		if open^ != .None {
@@ -365,8 +374,9 @@ site_code_odin :: proc(site: ^Site, b: ^strings.Builder, source, package_name: s
 			open^ = .None
 		}
 	}
+
 	for token, index in tokens {
-		gap := source[position:token.start]
+		gap   := source[position:token.start]
 		class := classes[index]
 		// Two tokens of one class with only spaces between share one span:
 		// the pages stay smaller.
@@ -402,6 +412,7 @@ site_code_odin :: proc(site: ^Site, b: ^strings.Builder, source, package_name: s
 		}
 		position = token.end
 	}
+
 	close_span(b, &open)
 	foundation.html_escape(b, source[position:])
 	return true
@@ -528,21 +539,24 @@ site_lex_is_single_equal :: proc(source: string, tokens: []Site_Lex_Token, index
 // emitting comments explicitly and splitting dotted names into name segments
 // and '.' punctuation tokens while keeping every byte span exact.
 site_code_lex_tokens :: proc(source: string) -> []Site_Lex_Token {
-	tokens := rt.arr_make(Site_Lex_Token)
+	tokens   := rt.arr_make(Site_Lex_Token)
 	position := 0
+
 	for position < len(source) {
 		tok := console_language.token_next(source, position, true)
 		// Emit any "// ..." line comments inside source[position:tok.start].
 		gap_pos := position
+
 		for gap_pos < tok.start {
 			if console_language.comment_starts(source, gap_pos) {
 				cend := console_language.comment_end(source, gap_pos)
-				rt.arr_push(&tokens, Site_Lex_Token{kind = .Comment, start = gap_pos, end = cend})
+				rt.arr_push(&tokens, Site_Lex_Token {kind = .Comment, start = gap_pos, end = cend})
 				gap_pos = cend
 			} else {
 				gap_pos += 1
 			}
 		}
+
 		if tok.kind == .None {
 			break
 		}
@@ -553,29 +567,31 @@ site_code_lex_tokens :: proc(source: string) -> []Site_Lex_Token {
 			// Split dotted names ("settings.set", "values.display.font") into
 			// segments and '.' tokens so calls and field paths highlight cleanly.
 			seg_start := tok.start
+
 			for i := tok.start; i < tok.end; i += 1 {
 				if source[i] == '.' {
 					if i > seg_start {
-						rt.arr_push(&tokens, Site_Lex_Token{kind = .Name, start = seg_start, end = i})
+						rt.arr_push(&tokens, Site_Lex_Token {kind = .Name, start = seg_start, end = i})
 					}
-					rt.arr_push(&tokens, Site_Lex_Token{kind = .Operator, start = i, end = i + 1})
+					rt.arr_push(&tokens, Site_Lex_Token {kind = .Operator, start = i, end = i + 1})
 					seg_start = i + 1
 				}
 			}
+
 			if seg_start < tok.end {
-				rt.arr_push(&tokens, Site_Lex_Token{kind = .Name, start = seg_start, end = tok.end})
+				rt.arr_push(&tokens, Site_Lex_Token {kind = .Name, start = seg_start, end = tok.end})
 			}
 		case .Number:
-			rt.arr_push(&tokens, Site_Lex_Token{kind = .Number, start = tok.start, end = tok.end})
+			rt.arr_push(&tokens, Site_Lex_Token {kind = .Number, start = tok.start, end = tok.end})
 		case .Text, .Text_Unfinished:
-			rt.arr_push(&tokens, Site_Lex_Token{kind = .Text, start = tok.start, end = tok.end})
+			rt.arr_push(&tokens, Site_Lex_Token {kind = .Text, start = tok.start, end = tok.end})
 		case .Hash:
-			rt.arr_push(&tokens, Site_Lex_Token{kind = .Hash, start = tok.start, end = tok.end})
+			rt.arr_push(&tokens, Site_Lex_Token {kind = .Hash, start = tok.start, end = tok.end})
 		case .Member:
 			// ".field" glued directly after ')', ']', '}', or a Name is postfix
 			// field selection, not a standalone enum member literal.
 			is_field_select := false
-			toks_slice := rt.arr_slice(&tokens)
+			toks_slice      := rt.arr_slice(&tokens)
 			if len(toks_slice) > 0 {
 				prev := toks_slice[len(toks_slice) - 1]
 				if prev.end == tok.start {
@@ -588,29 +604,31 @@ site_code_lex_tokens :: proc(source: string) -> []Site_Lex_Token {
 				}
 			}
 			if is_field_select {
-				rt.arr_push(&tokens, Site_Lex_Token{kind = .Operator, start = tok.start, end = tok.start + 1})
+				rt.arr_push(&tokens, Site_Lex_Token {kind = .Operator, start = tok.start, end = tok.start + 1})
 				if tok.start + 1 < tok.end {
-					rt.arr_push(&tokens, Site_Lex_Token{kind = .Name, start = tok.start + 1, end = tok.end})
+					rt.arr_push(&tokens, Site_Lex_Token {kind = .Name, start = tok.start + 1, end = tok.end})
 				}
 			} else {
-				rt.arr_push(&tokens, Site_Lex_Token{kind = .Member, start = tok.start, end = tok.end})
+				rt.arr_push(&tokens, Site_Lex_Token {kind = .Member, start = tok.start, end = tok.end})
 			}
 		case .Operator, .Arrow, .Pipe, .Bar, .Function_Arrow:
-			rt.arr_push(&tokens, Site_Lex_Token{kind = .Operator, start = tok.start, end = tok.end})
+			rt.arr_push(&tokens, Site_Lex_Token {kind = .Operator, start = tok.start, end = tok.end})
 		case .Unknown:
-			rt.arr_push(&tokens, Site_Lex_Token{kind = .Unknown, start = tok.start, end = tok.end})
+			rt.arr_push(&tokens, Site_Lex_Token {kind = .Unknown, start = tok.start, end = tok.end})
 		}
 		if tok.end <= position {
 			break
 		}
 		position = tok.end
 	}
+
 	return rt.arr_slice(&tokens)
 }
 
 // site_code_lex_classes assigns each Lex token a Site_Code_Class.
 site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Site_Code_Class {
 	classes := rt.alloc_slice(Site_Code_Class, len(tokens))
+
 	for tok, index in tokens {
 		switch tok.kind {
 		case .Comment:
@@ -622,13 +640,13 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 		case .Unknown:
 			classes[index] = .None
 		case .Name:
-			name := source[tok.start:tok.end]
-			prev := site_code_token_before(tokens, index)
-			next := site_code_token_after(tokens, index)
-			after_dot := prev >= 0 && site_lex_is_dot(source, tokens[prev])
-			before_dot := next >= 0 && site_lex_is_dot(source, tokens[next])
+			name         := source[tok.start:tok.end]
+			prev         := site_code_token_before(tokens, index)
+			next         := site_code_token_after(tokens, index)
+			after_dot    := prev >= 0 && site_lex_is_dot(source, tokens[prev])
+			before_dot   := next >= 0 && site_lex_is_dot(source, tokens[next])
 			before_paren := next >= 0 && tokens[next].kind == .Operator && source[tokens[next].start:tokens[next].end] == "("
-			before_eq := site_lex_is_single_equal(source, tokens, next)
+			before_eq    := site_lex_is_single_equal(source, tokens, next)
 
 			// 1. Placeholder / wildcard '_' -> quiet punctuation.
 			if name == "_" {
@@ -686,6 +704,7 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 			// 9. Bare piped command stage (`|> f` or `|> s.sum_values`).
 			if !before_dot {
 				chain_head := index
+
 				for {
 					p := site_code_token_before(tokens, chain_head)
 					if p < 0 || !site_lex_is_dot(source, tokens[p]) {
@@ -697,6 +716,7 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 					}
 					chain_head = q
 				}
+
 				before_chain := site_code_token_before(tokens, chain_head)
 				if before_chain >= 0 && tokens[before_chain].kind == .Operator && source[tokens[before_chain].start:tokens[before_chain].end] == "|>" {
 					classes[index] = .Name
@@ -706,6 +726,7 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 			// 10. Binding name, record field key, or named argument before '='.
 			if before_eq {
 				chain_head := index
+
 				for {
 					p := site_code_token_before(tokens, chain_head)
 					if p < 0 || !site_lex_is_dot(source, tokens[p]) {
@@ -717,7 +738,8 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 					}
 					chain_head = q
 				}
-				lhs_prev := site_code_token_before(tokens, chain_head)
+
+				lhs_prev   := site_code_token_before(tokens, chain_head)
 				is_binding := lhs_prev < 0
 				if !is_binding {
 					if rt.str_index_byte(source[tokens[lhs_prev].end:tokens[chain_head].start], '\n') >= 0 {
@@ -725,7 +747,7 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 					} else if tokens[lhs_prev].kind == .Name && source[tokens[lhs_prev].start:tokens[lhs_prev].end] == "let" {
 						is_binding = true
 					} else if tokens[lhs_prev].kind == .Operator {
-						op := source[tokens[lhs_prev].start:tokens[lhs_prev].end]
+						op        := source[tokens[lhs_prev].start:tokens[lhs_prev].end]
 						is_binding = op == "{" || op == "(" || op == ","
 					}
 				}
@@ -740,29 +762,31 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 				continue
 			}
 			if prev >= 0 && tokens[prev].kind == .Name && source[tokens[prev].start:tokens[prev].end] == "for" &&
-			   next >= 0 && tokens[next].kind == .Name && source[tokens[next].start:tokens[next].end] == "in" {
+			next >= 0 && tokens[next].kind == .Name && source[tokens[next].start:tokens[next].end] == "in" {
 				classes[index] = .Name
 				continue
 			}
 		}
 	}
+
 	return classes
 }
 
 @(private = "file")
 site_code_lex_fragment :: proc(b: ^strings.Builder, source: string) {
-	tokens := site_code_lex_tokens(source)
-	classes := site_code_lex_classes(source, tokens)
+	tokens   := site_code_lex_tokens(source)
+	classes  := site_code_lex_classes(source, tokens)
 	position := 0
-	open := Site_Code_Class.None
+	open     := Site_Code_Class.None
 	close_span :: proc(b: ^strings.Builder, open: ^Site_Code_Class) {
 		if open^ != .None {
 			rt.sb_write(b, "</span>")
 			open^ = .None
 		}
 	}
+
 	for tok, index in tokens {
-		gap := source[position:tok.start]
+		gap   := source[position:tok.start]
 		class := classes[index]
 		if open != .None && (class != open || rt.str_trim_space(gap) != "") {
 			close_span(b, &open)
@@ -785,15 +809,17 @@ site_code_lex_fragment :: proc(b: ^strings.Builder, source: string) {
 		}
 		position = tok.end
 	}
+
 	close_span(b, &open)
 	foundation.html_escape(b, source[position:])
 }
 
 site_code_lex_is_transcript :: proc(source: string) -> bool {
 	rest := source
+
 	for len(rest) > 0 {
-		nl := rt.str_index_byte(rest, '\n')
-		line := nl < 0 ? rest : rest[:nl]
+		nl   := rt.str_index_byte(rest, '\n')
+		line := nl < 0 ?rest: rest[:nl]
 		if rt.str_trim_space(line) != "" {
 			return rt.str_has_prefix(line, "> ")
 		}
@@ -802,6 +828,7 @@ site_code_lex_is_transcript :: proc(source: string) -> bool {
 		}
 		rest = rest[nl + 1:]
 	}
+
 	return false
 }
 
@@ -814,9 +841,10 @@ site_code_lex :: proc(b: ^strings.Builder, source: string) -> bool {
 		return true
 	}
 	rest := source
+
 	for len(rest) > 0 {
-		nl := rt.str_index_byte(rest, '\n')
-		line := nl < 0 ? rest : rest[:nl]
+		nl   := rt.str_index_byte(rest, '\n')
+		line := nl < 0 ?rest: rest[:nl]
 		if rt.str_has_prefix(line, "> ") {
 			site_code_span(b, .Punctuation, ">")
 			rt.sb_write_byte(b, ' ')
@@ -830,6 +858,7 @@ site_code_lex :: proc(b: ^strings.Builder, source: string) -> bool {
 		rt.sb_write_byte(b, '\n')
 		rest = rest[nl + 1:]
 	}
+
 	return true
 }
 

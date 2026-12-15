@@ -12,8 +12,8 @@ op :: #import "modus:contract/operation"
 // follow the slots.
 @(private = "file")
 the_sizes_stay_between_the_least_and_the_most :: proc(t: ^testing.T) {
-	least := Table_Sizes{op.PROCESS_SLOTS_LEAST, op.PROCESS_SLOTS_LEAST * THREADS_OF_A_PROCESS_SLOT, op.PROCESS_SLOTS_LEAST * REGIONS_OF_A_PROCESS_SLOT}
-	most := Table_Sizes{op.PROCESS_SLOTS_MOST, THREADS_MOST, REGIONS_MOST}
+	least := Table_Sizes {op.PROCESS_SLOTS_LEAST, op.PROCESS_SLOTS_LEAST * THREADS_OF_A_PROCESS_SLOT, op.PROCESS_SLOTS_LEAST * REGIONS_OF_A_PROCESS_SLOT}
+	most  := Table_Sizes {op.PROCESS_SLOTS_MOST, THREADS_MOST, REGIONS_MOST}
 	testing.expect_value(t, sizes_of_memory(0), least)
 	testing.expect_value(t, sizes_of_memory(1), least)
 	testing.expect_value(t, sizes_of_memory(op.PROCESS_SLOTS_LEAST * PAGES_OF_A_PROCESS_SLOT), least)
@@ -29,9 +29,10 @@ the_sizes_stay_between_the_least_and_the_most :: proc(t: ^testing.T) {
 @(private = "file")
 the_sizes_of_the_known_machines :: proc(t: ^testing.T) {
 	testing.expect_value(t, sizes_of_memory(60_000).process_slots, u32(64))
-	testing.expect_value(t, sizes_of_memory(252_000), Table_Sizes{256, 1024, 16384})
+	testing.expect_value(t, sizes_of_memory(252_000), Table_Sizes {256, 1024, 16384})
 	testing.expect_value(t, sizes_of_memory(262_144).process_slots, u32(256))
 	testing.expect_value(t, sizes_of_memory(1_000_000).process_slots, u32(1024))
+
 	// Each count is a multiple of the step, so a set of slots is whole words.
 	for pages in (u64.[0, 70_000, 131_071, 252_000, 600_001]) {
 		testing.expect_value(t, sizes_of_memory(pages).process_slots % PROCESS_SLOTS_STEP, u32(0))

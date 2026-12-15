@@ -53,7 +53,7 @@ Display :: struct {
 items_text: [REVOKED_ITEMS * ITEM_BYTES]u8
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	display := display_connect(ctx)
 	uncommitted_case(&display)
 	revoked_case(&display)
@@ -71,7 +71,7 @@ uncommitted_case :: proc "contextless" (display: ^Display) {
 	given := give(display, memory)
 	result, call, error := ask(display, given, 10, 0)
 	if call != .Argument_Refused || result != 0 || error.kind != i64(errors.Kind.Bad_Value) {
-		system.log_fact(.Error, Wrong_Answer{status = u64(call), result = result, error_kind = error.kind})
+		system.log_fact(.Error, Wrong_Answer {status = u64(call), result = result, error_kind = error.kind})
 		system.stop(.Failed)
 	}
 	// The display closed its copy at the refusal: no holding is left to end.
@@ -79,7 +79,7 @@ uncommitted_case :: proc "contextless" (display: ^Display) {
 		wrong("the display kept the refused object; the holdings that the revocation ended", ended)
 	}
 	serving_check(display)
-	system.log_fact(.Info, Uncommitted_Refused{})
+	system.log_fact(.Info, Uncommitted_Refused {})
 }
 
 // revoked_case gives a good object and revokes it after the call.
@@ -87,19 +87,23 @@ uncommitted_case :: proc "contextless" (display: ^Display) {
 revoked_case :: proc "contextless" (display: ^Display) {
 	// The items that commas separate: "item0000,item0001,...,item3999".
 	added_bytes := 0
-	for index in 0 ..< REVOKED_ITEMS {
+
+	for index in 0..<REVOKED_ITEMS {
 		if index > 0 {
 			items_text[added_bytes] = ','
 			added_bytes += 1
 		}
 		added_bytes += copy(items_text[added_bytes:], "item")
-		number := index
+		number      := index
+
 		for place := added_bytes + 3; place >= added_bytes; place -= 1 {
 			items_text[place] = u8('0' + number % 10)
 			number /= 10
 		}
+
 		added_bytes += 4
 	}
+
 	added := items_text[:added_bytes]
 	pages := (u64(added_bytes) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	memory, status := system.memory_create(pages)
@@ -116,15 +120,16 @@ revoked_case :: proc "contextless" (display: ^Display) {
 	given := give(display, memory)
 	result, call, error := ask(display, given, added_bytes, 0)
 	if call != .Succeeded || result <= 0 {
-		system.log_fact(.Error, Wrong_Answer{status = u64(call), result = result, error_kind = error.kind})
+		system.log_fact(.Error, Wrong_Answer {status = u64(call), result = result, error_kind = error.kind})
 		system.stop(.Failed)
 	}
 	// The worker of the display reads now: its copy of the object ends.
 	_, _ = system.handle_revoke(memory)
-	system.log_fact(.Info, Revoked_After_The_Call{serial = u64(result)})
+	system.log_fact(.Info, Revoked_After_The_Call {serial = u64(result)})
 	// The dialog ends unread (unknown), or the principal refuses the lines
 	// that the worker read first: the scenario presses Escape.
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for {
 		decision := poll(display, result)
 		if decision == DECISION_ACCEPTED {
@@ -132,7 +137,7 @@ revoked_case :: proc "contextless" (display: ^Display) {
 		}
 		if decision != DECISION_PENDING {
 			serving_check(display)
-			system.log_fact(.Info, Revoked_Display_Serves{decision = u64(decision)})
+			system.log_fact(.Info, Revoked_Display_Serves {decision = u64(decision)})
 			return
 		}
 		if system.time() >= deadline {
@@ -156,19 +161,19 @@ give :: proc "contextless" (display: ^Display, memory: system.Handle) -> system.
 
 @(private = "file")
 ask :: proc "contextless" (display: ^Display, given: system.Handle, added_bytes, removed_bytes: int) -> (result: i64, status: call_outcome.Call_Outcome, error: errors.Error_Record) {
-	name := "difference_hostile"
-	arguments := [4]isolated.Argument{{text = transmute([]u8)name}, {integer = u64(given)}, {integer = u64(added_bytes)}, {integer = u64(removed_bytes)}}
+	name      := "difference_hostile"
+	arguments := [4]isolated.Argument {{text = transmute([]u8) name}, {integer = u64(given)}, {integer = u64(added_bytes)}, {integer = u64(removed_bytes)}}
 	result, status = system.call_isolated(&display.connection, display.file, display.ask, arguments[:], &error)
 	return
 }
 
 @(private = "file")
 poll :: proc "contextless" (display: ^Display, serial: i64) -> i64 {
-	arguments := [1]isolated.Argument{{integer = u64(serial)}}
+	arguments := [1]isolated.Argument {{integer = u64(serial)}}
 	error: errors.Error_Record
 	result, status := system.call_isolated(&display.connection, display.file, display.poll, arguments[:], &error)
 	if status != .Succeeded || result < 0 {
-		system.log_fact(.Error, Wrong_Answer{status = u64(status), result = result, error_kind = error.kind})
+		system.log_fact(.Error, Wrong_Answer {status = u64(status), result = result, error_kind = error.kind})
 		system.stop(.Failed)
 	}
 	return result
@@ -183,12 +188,12 @@ serving_check :: proc "contextless" (display: ^Display) {
 
 @(private = "file")
 display_connect :: proc "contextless" (ctx: ^system.Context) -> (display: Display) {
-	requests_memory := ctx.handles[system.GRANT_ROOT]
+	requests_memory       := ctx.handles[system.GRANT_ROOT]
 	requests, ring_status := system.ring_open(requests_memory, receive_handles = true)
 	if ring_status != .Succeeded {
 		wrong("no root ring; the status", u64(ring_status))
 	}
-	image_handle := ctx.handles[system.GRANT_IMAGE]
+	image_handle        := ctx.handles[system.GRANT_IMAGE]
 	address, map_status := system.memory_map(image_handle, {})
 	if image_handle == 0 || map_status != .Succeeded {
 		wrong("the boot image does not map; the status word", u64(map_status))
@@ -207,7 +212,7 @@ display_connect :: proc "contextless" (ctx: ^system.Context) -> (display: Displa
 	if blake3.hash(display.file) != display.connection.module_hash {
 		wrong("the file of the holder of Display has not its hash", 0)
 	}
-	display.ask = module.export_find(display.file, "plan_diff_ask")
+	display.ask  = module.export_find(display.file, "plan_diff_ask")
 	display.poll = module.export_find(display.file, "plan_diff_poll")
 	if display.ask == 0 || display.poll == 0 {
 		wrong("the holder of Display has no export plan_diff_ask or plan_diff_poll", 0)
@@ -216,7 +221,7 @@ display_connect :: proc "contextless" (ctx: ^system.Context) -> (display: Displa
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }

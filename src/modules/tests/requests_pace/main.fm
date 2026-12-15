@@ -70,16 +70,16 @@ hang_deadline :: proc "contextless" () -> u64 {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
 // wrong_refused stops as wrong does, and writes the seven words of the
 // error record of the completion too.
 @(private = "file")
-wrong_refused :: proc "contextless" (text: string, status: call_outcome.Call_Outcome, answer: [7]u64) -> ! {
-	system.log_fact(.Error, Wrong_Refused{status = u64(status), error_kind = answer[0], error_unit = answer[1], error_operation = answer[2], error_argument = answer[3], error_value = answer[4], error_limit = answer[5], error_found = answer[6]}, text)
+wrong_refused :: proc "contextless" (text: string, status: call_outcome.Call_Outcome, answer: [7]u64) -> !{
+	system.log_fact(.Error, Wrong_Refused {status = u64(status), error_kind = answer[0], error_unit = answer[1], error_operation = answer[2], error_argument = answer[3], error_value = answer[4], error_limit = answer[5], error_found = answer[6]}, text)
 	system.stop(.Failed)
 }
 
@@ -87,12 +87,13 @@ wrong_refused :: proc "contextless" (text: string, status: call_outcome.Call_Out
 // completion, within the hang bound.
 @(private = "file")
 root_call :: proc "contextless" (command: root_ring.Root_Command, values: [7]u64) -> (outcome: call_outcome.Call_Outcome, answer: [7]u64) {
-	tag := next_tag
+	tag      := next_tag
 	next_tag += 1
-	if !system.send(&requests.commands, ring.Record{kind = u32(command), tag = tag, values = values}) {
+	if !system.send(&requests.commands, ring.Record { kind = u32(command), tag = tag, values = values }) {
 		wrong("the root ring is full", 0)
 	}
 	deadline := hang_deadline()
+
 	for {
 		wait := system.wait_begin()
 		if record, received := system.receive(&requests.completions); received {
@@ -118,7 +119,7 @@ root_call :: proc "contextless" (command: root_ring.Root_Command, values: [7]u64
 @(private = "file")
 start_listed :: proc "contextless" (name: string, listed: bool) -> (call_outcome.Call_Outcome, [7]u64) {
 	packed := system.name_pack(name)
-	list := listed ? root_ring.Start_Wiring_List.In_The_List_Page : root_ring.Start_Wiring_List.None
+	list   := listed ?root_ring.Start_Wiring_List.In_The_List_Page: root_ring.Start_Wiring_List.None
 	return root_call(.Start, {packed[0], packed[1], packed[2], packed[3], u64(list), u64(root_ring.Start_Answer.Process_Handle), 0})
 }
 
@@ -148,14 +149,17 @@ list_page_take :: proc "contextless" () {
 @(private = "file")
 stopped_wait :: proc "contextless" (processes: []system.Handle) {
 	deadline := hang_deadline()
+
 	for {
 		wait := system.wait_begin()
-		all := true
+		all  := true
+
 		for process in processes {
 			if state, _, _ := system.process_state(process); state != .Stopped {
 				all = false
 			}
 		}
+
 		if all {
 			return
 		}
@@ -174,8 +178,8 @@ requests_row :: proc "contextless" (reader_end: output.Wiring_End, reader_handle
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	requests_memory = ctx.handles[system.GRANT_ROOT]
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	requests_memory      = ctx.handles[system.GRANT_ROOT]
 	opened, ring_status := system.ring_open(requests_memory, receive_handles = true)
 	if ring_status != .Succeeded {
 		wrong("no root ring; the status", u64(ring_status))
@@ -197,10 +201,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		requests_row(.Started, 1, READER_GAPPED, .Never_Holds_Writer, PACE_RING_CAPACITY),
 		requests_row(.Asker, 0, 0, .Writer_Chooses, 0),
 	}
+
 	for &value in list_page {
 		value = 0
 	}
-	handles := [1]u32{u32(lent)}
+
+	handles := [1]u32 {u32(lent)}
 	if !output.wiring_list_write(list_page, rows[:], handles[:]) {
 		wrong("the list does not fit the list page; rows:", u64(len(rows)))
 	}
@@ -210,7 +216,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	server := system.Handle(answer[0])
 	number := u32(answer[1])
-	system.log_fact(.Info, Server_Runs{ring_capacity = PACE_RING_CAPACITY})
+	system.log_fact(.Info, Server_Runs {ring_capacity = PACE_RING_CAPACITY})
 
 	// The fast reader: each record of the test, in order, with no gap.
 	record: Access_Record
@@ -218,13 +224,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if read_status != .Ok || item.kind != .Joined || item.serial != 0 {
 		wrong("the first compartment of the fast reader is not the joined record of 0; the status word", u64(read_status))
 	}
-	for serial in u32(0) ..< PACE_REQUESTS {
+
+	for serial in u32(0)..<PACE_REQUESTS {
 		item, read_status = system.asker_read(number, &record, hang_deadline())
 		if read_status != .Ok || item.kind != .Record || item.serial != serial {
-			system.log_fact(.Error, Wrong_Fast_Record{wanted_serial = u64(serial), status_word = u64(read_status), kind_word = u64(item.kind), serial = u64(item.serial)})
+			system.log_fact(.Error, Wrong_Fast_Record {wanted_serial = u64(serial), status_word = u64(read_status), kind_word = u64(item.kind), serial = u64(item.serial)})
 			system.stop(.Failed)
 		}
 	}
+
 	// The counts that the server published at its last write, before that
 	// record: each record before it was taken, and the slow reader held the
 	// server once in each of its two phases.
@@ -233,7 +241,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		wrong("the ring of the fast reader gives no counts", 0)
 	}
 	if counts.written != PACE_REQUESTS - 1 || counts.discarded != 0 || counts.refused != 0 || counts.held != HOLDS_OF_THE_TEST {
-		system.log_fact(.Error, Wrong_Counts{written = counts.written, discarded = counts.discarded, refused = counts.refused, held = counts.held, wanted_written = PACE_REQUESTS - 1, wanted_held = HOLDS_OF_THE_TEST})
+		system.log_fact(.Error, Wrong_Counts {written = counts.written, discarded = counts.discarded, refused = counts.refused, held = counts.held, wanted_written = PACE_REQUESTS - 1, wanted_held = HOLDS_OF_THE_TEST})
 		system.stop(.Failed)
 	}
 
@@ -242,16 +250,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// leaves, so a stop by this process could cut that answer. The slow
 	// reader then reads the end word of each of its rings after the records
 	// that they hold, and stops.
-	system.log_fact(.Info, Fast_Reader_Read{records = PACE_REQUESTS})
-	processes := [2]system.Handle{server, reader}
+	system.log_fact(.Info, Fast_Reader_Read {records = PACE_REQUESTS})
+	processes := [2]system.Handle {server, reader}
 	stopped_wait(processes[:])
+
 	for process in processes {
 		system.close(process)
 	}
-	system.log_fact(.Info, Fast_Reader_Checked{records = PACE_REQUESTS, held = counts.held})
+
+	system.log_fact(.Info, Fast_Reader_Checked {records = PACE_REQUESTS, held = counts.held})
 	system.stop(.Done)
 }
 
 // Wiring budget for the pacing rings and list page; the tool counts the
 // module, its load and its thread.
-MODULE_BUDGET :: system.Stated_Budget{wiring_pages = 512}
+MODULE_BUDGET :: system.Stated_Budget {wiring_pages = 512}

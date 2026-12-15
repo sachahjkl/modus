@@ -38,20 +38,20 @@ ATTESTATION_SIGNING_BYTES_SIZE :: len(ATTESTATION_DOMAIN) + ATTESTATION_UNSIGNED
 
 // Closed set of refusal reasons for attestation encoding, decoding, and verification.
 Attestation_Refusal :: enum u8 {
-	None                  = 0,
-	Bad_Wire_Length       = 1,
-	Bad_Magic             = 2,
-	Unsupported_Version   = 3,
-	Nonzero_Reserved      = 4,
-	Zero_Boot_Hash        = 5,
-	Zero_Pcr_Digest       = 6,
-	Zero_Roles_Digest     = 7,
-	Zero_Nonce            = 8,
-	Zero_Signer_Key       = 9,
-	Zero_Signature        = 10,
-	Nonce_Mismatch        = 11,
-	Boot_Hash_Mismatch    = 12,
-	Plan_Hash_Mismatch    = 13,
+	None = 0,
+	Bad_Wire_Length = 1,
+	Bad_Magic       = 2,
+	Unsupported_Version = 3,
+	Nonzero_Reserved    = 4,
+	Zero_Boot_Hash      = 5,
+	Zero_Pcr_Digest     = 6,
+	Zero_Roles_Digest   = 7,
+	Zero_Nonce         = 8,
+	Zero_Signer_Key    = 9,
+	Zero_Signature     = 10,
+	Nonce_Mismatch     = 11,
+	Boot_Hash_Mismatch = 12,
+	Plan_Hash_Mismatch = 13,
 	Roles_Digest_Mismatch = 14,
 	Missing_Verifier      = 15,
 	Bad_Signature         = 16,
@@ -67,14 +67,14 @@ attestation_refusal_from_word :: proc "contextless" (word: u64) -> (refusal: Att
 // Remote TPM attestation payload covering boot state, PCR digest, active plan,
 // active role holders, and fresh verifier nonce.
 Attestation_Payload :: struct {
-	version:               u32,
+	version: u32,
 	boot_description_hash: blake3.Hash,
-	pcr_digest:            blake3.Hash,
-	active_plan_hash:      blake3.Hash,
-	roles_digest:          blake3.Hash,
-	nonce:                 [ATTESTATION_NONCE_SIZE]u8,
-	signer_public_key:     [ATTESTATION_PUBLIC_KEY_SIZE]u8,
-	signature:             [ATTESTATION_SIGNATURE_SIZE]u8,
+	pcr_digest:       blake3.Hash,
+	active_plan_hash: blake3.Hash,
+	roles_digest:     blake3.Hash,
+	nonce: [ATTESTATION_NONCE_SIZE]u8,
+	signer_public_key: [ATTESTATION_PUBLIC_KEY_SIZE]u8,
+	signature:         [ATTESTATION_SIGNATURE_SIZE]u8,
 }
 
 // Callback supplied by callers to verify an Ed25519 signature without coupling
@@ -191,10 +191,10 @@ attestation_decode :: proc "contextless" (wire: []u8) -> (payload: Attestation_P
 	case .Other_Version:
 		return {}, .Unsupported_Version
 	}
-	version := format_header.identity(.Attestation_Quote).version
-	offset := format_header.HEADER_SIZE
+	version  := format_header.identity(.Attestation_Quote).version
+	offset   := format_header.HEADER_SIZE
 	reserved := byte_order.read_u32_little_endian(wire, offset)
-	offset += 4
+	offset   += 4
 	if reserved != 0 {
 		return {}, .Nonzero_Reserved
 	}

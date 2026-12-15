@@ -35,7 +35,7 @@ browser_resize_header_check :: proc "contextless" (header: format_header.Header)
 // Browser_Resize_Page. Values cross the shared control page, so they are
 // explicit; browser_keyboard_layout_hint_of_word is their single border.
 Browser_Keyboard_Layout_Hint :: enum u32 {
-	None          = 0,
+	None = 0,
 	United_States = 1,
 	French        = 2,
 }
@@ -47,22 +47,22 @@ browser_keyboard_layout_hint_of_word :: proc "contextless" (word: u32) -> (hint:
 }
 
 Browser_Resize_Page :: struct {
-	format:               format_header.Header, // 0:  The row Browser_Resize of format_header.
-	max_width:            u32, // 12: Maximum pixel width backed by the framebuffer.
-	max_height:           u32, // 16: Maximum pixel height backed by the framebuffer.
-	req_width:            u32, // 20: Requested viewport width from the browser host.
-	req_height:           u32, // 24: Requested viewport height from the browser host.
-	req_seq:              u32, // 28: Monotonic sequence incremented by the browser host.
-	ack_width:            u32, // 32: Active compositor width after full redraw.
-	ack_height:           u32, // 36: Active compositor height after full redraw.
-	ack_seq:              u32, // 40: Sequence written with .Release after screen.pixels is painted.
-	frame_seq:            u32, // 44: Monotonic frame counter written with .Release after every draw().
-	dirty_x:              u32, // 48: Left X of the bounding box painted in this frame.
-	dirty_y:              u32, // 52: Top Y of the bounding box painted in this frame.
-	dirty_w:              u32, // 56: Width of the bounding box painted in this frame.
-	dirty_h:              u32, // 60: Height of the bounding box painted in this frame.
-	desktop_width:        u32, // 64: Active compositor logical desktop width (for 1:1 pointer mapping).
-	desktop_height:       u32, // 68: Active compositor logical desktop height (for 1:1 pointer mapping).
+	format:         format_header.Header, // 0:  The row Browser_Resize of format_header.
+	max_width:      u32, // 12: Maximum pixel width backed by the framebuffer.
+	max_height:     u32, // 16: Maximum pixel height backed by the framebuffer.
+	req_width:      u32, // 20: Requested viewport width from the browser host.
+	req_height:     u32, // 24: Requested viewport height from the browser host.
+	req_seq:        u32, // 28: Monotonic sequence incremented by the browser host.
+	ack_width:      u32, // 32: Active compositor width after full redraw.
+	ack_height:     u32, // 36: Active compositor height after full redraw.
+	ack_seq:        u32, // 40: Sequence written with .Release after screen.pixels is painted.
+	frame_seq:      u32, // 44: Monotonic frame counter written with .Release after every draw().
+	dirty_x:        u32, // 48: Left X of the bounding box painted in this frame.
+	dirty_y:        u32, // 52: Top Y of the bounding box painted in this frame.
+	dirty_w:        u32, // 56: Width of the bounding box painted in this frame.
+	dirty_h:        u32, // 60: Height of the bounding box painted in this frame.
+	desktop_width:  u32, // 64: Active compositor logical desktop width (for 1:1 pointer mapping).
+	desktop_height: u32, // 68: Active compositor logical desktop height (for 1:1 pointer mapping).
 	keyboard_layout_hint: u32, // 72: Browser_Keyboard_Layout_Hint word written by the browser host.
 	keyboard_layout_seq:  u32, // 76: Monotonic sequence written with .Release when keyboard_layout_hint updates.
 }

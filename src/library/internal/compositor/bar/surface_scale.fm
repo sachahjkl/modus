@@ -34,7 +34,7 @@ surface_screen_side_limit :: proc "contextless" (screen_width, screen_height: in
 // does not take its default, since each window holds a surface of the
 // scale in force.
 scale_after_read :: proc "contextless" (in_force, read: scale_factor.Scale, read_ok: bool) -> scale_factor.Scale {
-	return read_ok ? read : in_force
+	return read_ok ?read: in_force
 }
 
 // What the compositor knows when a window creates its surface: the words of
@@ -43,11 +43,11 @@ Surface_Create_Facts :: struct {
 	// The window gives a budget, and the compositor makes the surface with
 	// it (src/md/features/window_resize.md, "The compositor makes each
 	// surface").
-	is_budget:     bool, // The handle names a budget.
-	can_spend:     bool, // The handle has Spend and Read: the compositor reads what the budget pays, and makes the surface with it.
-	budget_pages:  u64, // The pages that the budget can pay. 0 when the kernel refused to read them.
-	scale_word:    u64, // The bits of the first word above its handle.
-	width, height: u64, // The logical size: the words of the record.
+	is_budget:         bool, // The handle names a budget.
+	can_spend:         bool, // The handle has Spend and Read: the compositor reads what the budget pays, and makes the surface with it.
+	budget_pages:      u64, // The pages that the budget can pay. 0 when the kernel refused to read them.
+	scale_word:        u64, // The bits of the first word above its handle.
+	width, height:     u64, // The logical size: the words of the record.
 	screen_side_limit: u64, // surface_screen_side_limit of the screen in force.
 }
 
@@ -79,7 +79,7 @@ surface_create_refusal :: proc "contextless" (facts: Surface_Create_Facts) -> (r
 	if problem != .None {
 		return .No_Scale, {}, 0, 0
 	}
-	screen_width = u64(scale_factor.screen_pixel_of_logical_pixel(i32(facts.width), scale))
+	screen_width  = u64(scale_factor.screen_pixel_of_logical_pixel(i32(facts.width), scale))
 	screen_height = u64(scale_factor.screen_pixel_of_logical_pixel(i32(facts.height), scale))
 	if screen_width > facts.screen_side_limit || screen_height > facts.screen_side_limit {
 		return .Past_Screen, {}, 0, 0
@@ -94,7 +94,7 @@ surface_create_refusal :: proc "contextless" (facts: Surface_Create_Facts) -> (r
 // scale: the words of the record Surface_Rescale, the facts of the handle,
 // and the state of the window and of the compositor.
 Surface_Rescale_Facts :: struct {
-	gift:          bool, // The handle is a gift of this process through its ring.
+	gift: bool, // The handle is a gift of this process through its ring.
 	// The window gives a budget, and the compositor makes the surface with
 	// it (src/md/features/window_resize.md, "The compositor makes each
 	// surface").
@@ -109,7 +109,7 @@ Surface_Rescale_Facts :: struct {
 	pending:       bool, // A surface of a resize or of a rescale waits for its Present.
 	asked:         bool, // A request of the principal waits for its answer.
 	released_serial: u64, // The serial of the surface that the window released.
-	scale:         scale_factor.Scale, // The scale of the compositor.
+	scale: scale_factor.Scale, // The scale of the compositor.
 	window_width, window_height: int, // The logical size of the window.
 	screen_side_limit: u64, // surface_screen_side_limit of the screen in force.
 }
@@ -190,13 +190,13 @@ Surface_Rescale_Refusal :: enum {
 // The facts of a Surface_Declined: the window could not pay its surface at
 // the scale of the compositor, after its release.
 Surface_Declined_Facts :: struct {
-	scale_word:      u64,
-	serial:          u64,
-	created:         bool, // The window made its surface with Surface_Create.
-	released:        bool, // The compositor shows no surface of the window.
-	pending:         bool, // A surface of a resize or of a rescale waits for its Present.
+	scale_word: u64,
+	serial:     u64,
+	created:    bool, // The window made its surface with Surface_Create.
+	released:   bool, // The compositor shows no surface of the window.
+	pending:    bool, // A surface of a resize or of a rescale waits for its Present.
 	released_serial: u64, // The serial of the surface that the window released.
-	scale:           scale_factor.Scale, // The scale of the compositor.
+	scale: scale_factor.Scale, // The scale of the compositor.
 }
 
 // The rule that a Surface_Declined breaks. None: the compositor counts the
@@ -271,7 +271,7 @@ surface_rescale_refusal :: proc "contextless" (facts: Surface_Rescale_Facts) -> 
 	if facts.window_width <= 0 || facts.window_height <= 0 || facts.window_width > WINDOW_LOGICAL_LIMIT || facts.window_height > WINDOW_LOGICAL_LIMIT {
 		return .Other_Size
 	}
-	wanted_width := u64(scale_factor.screen_pixel_of_logical_pixel(i32(facts.window_width), scale))
+	wanted_width  := u64(scale_factor.screen_pixel_of_logical_pixel(i32(facts.window_width), scale))
 	wanted_height := u64(scale_factor.screen_pixel_of_logical_pixel(i32(facts.window_height), scale))
 	if facts.width != wanted_width || facts.height != wanted_height {
 		return .Other_Size
@@ -298,7 +298,7 @@ Screen_Box :: struct {
 // surface rounds on its own, and no pixel of the background shows between
 // the frame and the surface.
 frame_parts :: proc "contextless" (x, y, width, height, border, title_height: int) -> [4]Screen_Box {
-	outer_width := width + 2 * border
+	outer_width  := width + 2 * border
 	outer_height := height + title_height + border
 	return {
 		{x, y, x + outer_width, y + title_height + 1},

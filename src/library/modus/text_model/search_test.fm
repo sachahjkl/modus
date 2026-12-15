@@ -12,7 +12,7 @@ _rt :: #import "base:runtime"
 make_text :: proc(bytes: string) -> ^Text {
 	text := (^Text)(_rt.heap_alloc(size_of(Text)))
 	if len(bytes) > 0 {
-		problem := text_insert(text, transmute([]u8)bytes)
+		problem := text_insert(text, transmute([]u8) bytes)
 		assert(problem == .None)
 	}
 	return text
@@ -108,7 +108,7 @@ select_all_and_multiline_copy_cut_paste_work_across_gap_and_positions :: proc(t:
 
 	// Paste at start, middle, and end.
 	selection_set(text, 0, 0)
-	testing.expect_value(t, text_insert(text, transmute([]u8)string("A\n")), Edit_Problem.None)
+	testing.expect_value(t, text_insert(text, transmute([]u8) string("A\n")), Edit_Problem.None)
 	testing.expect_value(t, as_string(text), "A\nfirst\nthird")
 
 	selection_set(text, 7, 7) // After "A\nfirst"
@@ -116,13 +116,13 @@ select_all_and_multiline_copy_cut_paste_work_across_gap_and_positions :: proc(t:
 	testing.expect_value(t, as_string(text), "A\nfirst\nX\tsécond\nthird")
 
 	selection_set(text, text_length(text), text_length(text))
-	testing.expect_value(t, text_insert(text, transmute([]u8)string("\nZ")), Edit_Problem.None)
+	testing.expect_value(t, text_insert(text, transmute([]u8) string("\nZ")), Edit_Problem.None)
 	testing.expect_value(t, as_string(text), "A\nfirst\nX\tsécond\nthird\nZ")
 
 	// Select all and replace with a single paste.
 	text_select_all(text)
 	testing.expect_value(t, selection_count(text), text_length(text))
-	testing.expect_value(t, text_insert(text, transmute([]u8)string("line1\nline2")), Edit_Problem.None)
+	testing.expect_value(t, text_insert(text, transmute([]u8) string("line1\nline2")), Edit_Problem.None)
 	testing.expect_value(t, as_string(text), "line1\nline2")
 }
 
@@ -132,23 +132,25 @@ paste_exceeding_capacity_is_refused_with_buffer_and_selection_unchanged :: proc(
 	defer _rt.heap_free(text)
 	chunk := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(TEXT_CAPACITY - 4)))[:int(TEXT_CAPACITY - 4)]
 	defer _rt.heap_free(raw_data(chunk))
+
 	for &value in chunk {
 		value = 'a'
 	}
+
 	testing.expect_value(t, text_insert(text, chunk), Edit_Problem.None)
 	// 4 bytes free; pasting 5 bytes is refused whole.
 	selection_set(text, 10, 10)
-	testing.expect_value(t, text_insert(text, transmute([]u8)string("12\n45")), Edit_Problem.Too_Long)
+	testing.expect_value(t, text_insert(text, transmute([]u8) string("12\n45")), Edit_Problem.Too_Long)
 	testing.expect_value(t, text_length(text), TEXT_CAPACITY - 4)
 	testing.expect_value(t, text.caret, 10)
 	// Selection of 2 bytes frees 6 bytes total: pasting 7 bytes still refused and keeps selection!
 	selection_set(text, 10, 12)
-	testing.expect_value(t, text_insert(text, transmute([]u8)string("123\n567")), Edit_Problem.Too_Long)
+	testing.expect_value(t, text_insert(text, transmute([]u8) string("123\n567")), Edit_Problem.Too_Long)
 	testing.expect_value(t, text_length(text), TEXT_CAPACITY - 4)
 	testing.expect_value(t, text.anchor, 10)
 	testing.expect_value(t, text.caret, 12)
 	// Pasting exactly 6 bytes fits at exact TEXT_CAPACITY bound.
-	testing.expect_value(t, text_insert(text, transmute([]u8)string("123\n56")), Edit_Problem.None)
+	testing.expect_value(t, text_insert(text, transmute([]u8) string("123\n56")), Edit_Problem.None)
 	testing.expect_value(t, text_length(text), TEXT_CAPACITY)
 }
 
@@ -167,8 +169,8 @@ undo_walk_stays_coherent_across_cut_and_paste_commits :: proc(t: ^testing.T) {
 	// Undo from gen 2 -> gen 1.
 	step, walk_problem := walk_back(&walk, {1, 2})
 	testing.expect_value(t, walk_problem, Walk_Problem.None)
-	testing.expect_value(t, step, Walk_Step{from = 2, to = 1})
-	testing.expect_value(t, text_replace_whole(text, transmute([]u8)string("alpha\nbeta\ngamma")), Edit_Problem.None)
+	testing.expect_value(t, step, Walk_Step {from = 2, to = 1})
+	testing.expect_value(t, text_replace_whole(text, transmute([]u8) string("alpha\nbeta\ngamma")), Edit_Problem.None)
 	walk_went_back(&walk, step)
 	testing.expect_value(t, as_string(text), "alpha\nbeta\ngamma")
 	// Paste at end -> new commit invalidates redo stack.
@@ -195,17 +197,19 @@ search_refuses_invalid_and_oversized_queries_and_handles_empty_and_not_found :: 
 
 	// Invalid queries are refused and change nothing.
 	refused := string.["\n", "\t", "\r", "\x00", "\x1b", "\xff", "a\n"]
+
 	for bad in refused {
-		testing.expect_value(t, search_query_insert(search, text, transmute([]u8)bad), Edit_Problem.Not_Text)
+		testing.expect_value(t, search_query_insert(search, text, transmute([]u8) bad), Edit_Problem.Not_Text)
 		testing.expect_value(t, search.query_count, 0)
 	}
+
 	testing.expect_value(t, search_query_insert(search, text, nil), Edit_Problem.Empty)
 	testing.expect_value(t, search_query_insert_character(search, text, '\n'), Edit_Problem.Not_Text)
 	testing.expect_value(t, search_query_insert_character(search, text, '\t'), Edit_Problem.Not_Text)
 
 	// Query longer than buffer: valid query, 0 matches, caret stays put.
 	caret_before := text.caret
-	testing.expect_value(t, search_query_set(search, text, transmute([]u8)string("hello world and much longer")), Edit_Problem.None)
+	testing.expect_value(t, search_query_set(search, text, transmute([]u8) string("hello world and much longer")), Edit_Problem.None)
 	testing.expect_value(t, search.match_count, 0)
 	testing.expect_value(t, search.active_match, -1)
 	testing.expect_value(t, text.caret, caret_before)
@@ -213,15 +217,17 @@ search_refuses_invalid_and_oversized_queries_and_handles_empty_and_not_found :: 
 	testing.expect(t, !search_previous(search, text))
 
 	// Query not found.
-	testing.expect_value(t, search_query_set(search, text, transmute([]u8)string("xyz")), Edit_Problem.None)
+	testing.expect_value(t, search_query_set(search, text, transmute([]u8) string("xyz")), Edit_Problem.None)
 	testing.expect_value(t, search.match_count, 0)
 	testing.expect_value(t, search.active_match, -1)
 
 	// Exact SEARCH_QUERY_CAPACITY and one past bound.
 	exact: [SEARCH_QUERY_CAPACITY + 1]u8
+
 	for &value in exact {
 		value = 'q'
 	}
+
 	testing.expect_value(t, search_query_set(search, text, exact[:SEARCH_QUERY_CAPACITY]), Edit_Problem.None)
 	testing.expect_value(t, search.query_count, SEARCH_QUERY_CAPACITY)
 	testing.expect_value(t, search_query_insert_character(search, text, 'z'), Edit_Problem.Too_Long)
@@ -257,7 +263,7 @@ search_finds_single_and_multiple_matches_wraps_and_handles_utf8 :: proc(t: ^test
 
 	// Multi-byte UTF-8 query ("été") across lines: 2 matches.
 	// With origin at euro_pos (> 0), search_query_set starts at match 1 (byte 26).
-	testing.expect_value(t, search_query_set(search, text, transmute([]u8)string("été")), Edit_Problem.None)
+	testing.expect_value(t, search_query_set(search, text, transmute([]u8) string("été")), Edit_Problem.None)
 	testing.expect_value(t, search.match_count, 2)
 	testing.expect_value(t, search.active_match, 1)
 	testing.expect_value(t, int(search.matches[0]), 0)
@@ -306,9 +312,9 @@ search_finds_single_and_multiple_matches_wraps_and_handles_utf8 :: proc(t: ^test
 	testing.expect_value(t, search.active_match, 1)
 
 	// Binary search helper search_first_match_overlapping.
-	first_pos := int(search.matches[0])
+	first_pos  := int(search.matches[0])
 	second_pos := int(search.matches[1])
-	third_pos := int(search.matches[2])
+	third_pos  := int(search.matches[2])
 	testing.expect_value(t, search_first_match_overlapping(search, 0), 0)
 	testing.expect_value(t, search_first_match_overlapping(search, first_pos + 2), 0)
 	testing.expect_value(t, search_first_match_overlapping(search, first_pos + 3), 1)
@@ -319,7 +325,7 @@ search_finds_single_and_multiple_matches_wraps_and_handles_utf8 :: proc(t: ^test
 	search_close(search)
 	testing.expect(t, !search.active)
 	testing.expect_value(t, text.caret, second_pos)
-	testing.expect_value(t, text_insert(text, transmute([]u8)string("Z")), Edit_Problem.None)
+	testing.expect_value(t, text_insert(text, transmute([]u8) string("Z")), Edit_Problem.None)
 	search_recompute(search, text, 0, false)
 	// "Zfoo" still contains "foo" shifted by 1 byte -> 3 matches still!
 	testing.expect_value(t, search.match_count, 3)
@@ -327,7 +333,7 @@ search_finds_single_and_multiple_matches_wraps_and_handles_utf8 :: proc(t: ^test
 
 	// Query caret movement and Backspace / Delete on UTF-8 query.
 	search_open(search, text)
-	testing.expect_value(t, search_query_set(search, text, transmute([]u8)string("aé€")), Edit_Problem.None)
+	testing.expect_value(t, search_query_set(search, text, transmute([]u8) string("aé€")), Edit_Problem.None)
 	testing.expect_value(t, search.query_caret, 6)
 	search_query_move(search, .Left)
 	testing.expect_value(t, search.query_caret, 3) // Before '€'.

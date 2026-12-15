@@ -71,18 +71,18 @@ Linux_Image_Kind :: enum u8 {
 }
 
 Linux_Boot_Refusal :: enum u8 {
-	None                  = 0,
-	Truncated             = 1, // The image ends inside a header or a segment.
-	Unknown_Format        = 2, // Neither a bzImage nor an ELF64 executable for x86-64.
-	Old_Protocol          = 3, // A boot protocol older than 2.12.
-	Not_Sixty_Four_Bit    = 4, // The image has no 64-bit entry.
-	Not_Loaded_High       = 5, // The protected-mode kernel does not load at 1 MiB or above.
-	Bad_Alignment         = 6, // The alignment of the kernel is not a power of two, or its place does not keep it.
-	Bad_Segment           = 7, // A segment of the ELF file overlaps another, lies below 1 MiB, or is bigger in the file than in memory.
-	Entry_Outside         = 8, // The entry is in no loaded byte.
-	Memory_Too_Small      = 9, // The kernel, its working space or the memory map does not fit the memory.
-	Command_Line_Too_Long = 10, // Past the size that the kernel reads, or past LINUX_COMMAND_LINE_BYTES_MOST.
-	Command_Line_Not_Text = 11, // Not valid text, or a byte 0 or a control byte inside.
+	None      = 0,
+	Truncated = 1, // The image ends inside a header or a segment.
+	Unknown_Format     = 2, // Neither a bzImage nor an ELF64 executable for x86-64.
+	Old_Protocol       = 3, // A boot protocol older than 2.12.
+	Not_Sixty_Four_Bit = 4, // The image has no 64-bit entry.
+	Not_Loaded_High    = 5, // The protected-mode kernel does not load at 1 MiB or above.
+	Bad_Alignment      = 6, // The alignment of the kernel is not a power of two, or its place does not keep it.
+	Bad_Segment        = 7, // A segment of the ELF file overlaps another, lies below 1 MiB, or is bigger in the file than in memory.
+	Entry_Outside      = 8, // The entry is in no loaded byte.
+	Memory_Too_Small   = 9, // The kernel, its working space or the memory map does not fit the memory.
+	Command_Line_Too_Long     = 10, // Past the size that the kernel reads, or past LINUX_COMMAND_LINE_BYTES_MOST.
+	Command_Line_Not_Text     = 11, // Not valid text, or a byte 0 or a control byte inside.
 	Initial_Archive_Too_Large = 12, // The initial archive does not fit between the kernel and its highest address.
 }
 
@@ -95,17 +95,17 @@ Linux_Elf_Segment :: struct {
 
 // What the boot needs of an image, checked.
 Linux_Image :: struct {
-	kind:                 Linux_Image_Kind,
-	protocol_version:     u16,
-	setup_bytes:          u64, // A bzImage: the setup part, which the process does not run.
-	setup_header_end:     u64, // A bzImage: the end of its setup header, which goes into the zero page.
-	load_address:         u64, // The lowest physical address of the kernel.
-	load_end:             u64, // The end of the memory that the kernel uses while it starts.
-	entry_address:        u64,
-	command_line_bytes_most: u64,
+	kind: Linux_Image_Kind,
+	protocol_version: u16,
+	setup_bytes:      u64, // A bzImage: the setup part, which the process does not run.
+	setup_header_end: u64, // A bzImage: the end of its setup header, which goes into the zero page.
+	load_address:     u64, // The lowest physical address of the kernel.
+	load_end:         u64, // The end of the memory that the kernel uses while it starts.
+	entry_address:    u64,
+	command_line_bytes_most:      u64,
 	initial_archive_address_most: u64, // The highest byte that an initial archive may hold.
-	segments:             [LINUX_ELF_SEGMENTS_MOST]Linux_Elf_Segment,
-	segment_count:        int,
+	segments:      [LINUX_ELF_SEGMENTS_MOST]Linux_Elf_Segment,
+	segment_count: int,
 }
 
 // linux_image_parse checks an image of a kernel against the memory of the
@@ -155,7 +155,7 @@ linux_image_parse :: proc "contextless" (image: []u8, memory_bytes: u64) -> (par
 		return {}, .Bad_Alignment
 	}
 	preferred := byte_order.read_u64_little_endian(image, SETUP_PREFERRED_ADDRESS)
-	parsed.load_address = preferred >= LINUX_LOW_MEMORY_END ? preferred : LINUX_KERNEL_ADDRESS
+	parsed.load_address = preferred >= LINUX_LOW_MEMORY_END ?preferred: LINUX_KERNEL_ADDRESS
 	if parsed.load_address & (alignment - 1) != 0 {
 		if image[SETUP_RELOCATABLE] == 0 {
 			return {}, .Bad_Alignment
@@ -174,12 +174,12 @@ linux_image_parse :: proc "contextless" (image: []u8, memory_bytes: u64) -> (par
 	if parsed.load_address > memory_bytes || working > memory_bytes - parsed.load_address {
 		return {}, .Memory_Too_Small
 	}
-	parsed.load_end = parsed.load_address + working
+	parsed.load_end      = parsed.load_address + working
 	parsed.entry_address = parsed.load_address + LINUX_ENTRY_64_OFFSET
 	if LINUX_ENTRY_64_OFFSET >= payload {
 		return {}, .Entry_Outside
 	}
-	parsed.command_line_bytes_most = min(u64(byte_order.read_u32_little_endian(image, SETUP_COMMAND_LINE_SIZE)), LINUX_COMMAND_LINE_BYTES_MOST - 1)
+	parsed.command_line_bytes_most      = min(u64(byte_order.read_u32_little_endian(image, SETUP_COMMAND_LINE_SIZE)), LINUX_COMMAND_LINE_BYTES_MOST - 1)
 	parsed.initial_archive_address_most = u64(byte_order.read_u32_little_endian(image, SETUP_INITIAL_ARCHIVE_ADDRESS_MOST))
 	if byte_order.read_u16_little_endian(image, SETUP_EXTENDED_LOAD_FLAGS) & LINUX_EXTENDED_INITIAL_ARCHIVE_ABOVE_4G != 0 {
 		parsed.initial_archive_address_most = max(u64)
@@ -203,10 +203,10 @@ linux_elf_parse :: proc "contextless" (image: []u8, memory_bytes: u64) -> (parse
 	}
 	parsed.kind = .Elf
 	parsed.protocol_version = 0x020F
-	entry := byte_order.read_u64_little_endian(image, 0x18)
-	table := byte_order.read_u64_little_endian(image, 0x20)
+	entry       := byte_order.read_u64_little_endian(image, 0x18)
+	table       := byte_order.read_u64_little_endian(image, 0x20)
 	entry_bytes := byte_order.read_u16_little_endian(image, 0x36)
-	count := u64(byte_order.read_u16_little_endian(image, 0x38))
+	count       := u64(byte_order.read_u16_little_endian(image, 0x38))
 	if entry_bytes != ELF_PROGRAM_HEADER_BYTES {
 		return {}, .Unknown_Format
 	}
@@ -214,7 +214,8 @@ linux_elf_parse :: proc "contextless" (image: []u8, memory_bytes: u64) -> (parse
 		return {}, .Truncated
 	}
 	lowest, highest := max(u64), u64(0)
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		at := int(table + index * ELF_PROGRAM_HEADER_BYTES)
 		if byte_order.read_u32_little_endian(image, at) != ELF_LOAD {
 			continue
@@ -238,30 +239,35 @@ linux_elf_parse :: proc "contextless" (image: []u8, memory_bytes: u64) -> (parse
 			return {}, .Memory_Too_Small
 		}
 		end := segment.physical_address + segment.memory_bytes
+
 		for earlier in parsed.segments[:parsed.segment_count] {
 			if segment.physical_address < earlier.physical_address + earlier.memory_bytes && earlier.physical_address < end {
 				return {}, .Bad_Segment
 			}
 		}
+
 		parsed.segments[parsed.segment_count] = segment
 		parsed.segment_count += 1
-		lowest = min(lowest, segment.physical_address)
+		lowest  = min(lowest, segment.physical_address)
 		highest = max(highest, end)
 	}
+
 	if parsed.segment_count == 0 {
 		return {}, .Bad_Segment
 	}
 	inside := false
+
 	for segment in parsed.segments[:parsed.segment_count] {
 		if entry >= segment.physical_address && entry - segment.physical_address < segment.file_bytes {
 			inside = true
 		}
 	}
+
 	if !inside {
 		return {}, .Entry_Outside
 	}
-	parsed.load_address = lowest
-	parsed.load_end = highest
+	parsed.load_address  = lowest
+	parsed.load_end      = highest
 	parsed.entry_address = entry
 	parsed.command_line_bytes_most = LINUX_COMMAND_LINE_BYTES_MOST - 1
 	// A vmlinux starts at startup_64 and reads the extended fields of the
@@ -280,16 +286,18 @@ linux_image_load :: proc "contextless" (memory: Guest_Memory, image: []u8, parse
 			return .Memory_Too_Small
 		}
 		copied := copy(target, image[parsed.setup_bytes:])
+
 		for &value in target[copied:] {
 			value = 0
 		}
 	case .Elf:
-		for index in 0 ..< parsed.segment_count {
+		for index in 0..<parsed.segment_count {
 			segment := parsed.segments[index]
 			target := guest_memory_range(memory, segment.physical_address, segment.memory_bytes) or {
 				return .Memory_Too_Small
 			}
 			copy(target, image[segment.file_offset:][:segment.file_bytes])
+
 			for &value in target[segment.file_bytes:] {
 				value = 0
 			}
@@ -300,7 +308,7 @@ linux_image_load :: proc "contextless" (memory: Guest_Memory, image: []u8, parse
 
 // The flat descriptors of the protocol: a code segment of 64 bits at 0x10
 // and a data segment at 0x18.
-LINUX_DESCRIPTORS :: [4]u64{0, 0, 0x00AF_9B00_0000_FFFF, 0x00CF_9300_0000_FFFF}
+LINUX_DESCRIPTORS :: [4]u64 {0, 0, 0x00AF_9B00_0000_FFFF, 0x00CF_9300_0000_FFFF}
 
 // linux_page_tables_write writes the page table of the start: the first
 // LINUX_IDENTITY_GIBIBYTES GiB at their own address, and the first 2 GiB
@@ -308,27 +316,34 @@ LINUX_DESCRIPTORS :: [4]u64{0, 0, 0x00AF_9B00_0000_FFFF, 0x00CF_9300_0000_FFFF}
 linux_page_tables_write :: proc "contextless" (memory: Guest_Memory, base: u64) -> (top: u64, ok: bool) {
 	PRESENT_WRITE :: PAGE_ENTRY_PRESENT | PAGE_ENTRY_WRITE
 	tables := guest_memory_range(memory, base, LINUX_PAGE_TABLE_PAGES * 4096) or_return
+
 	for &value in tables {
 		value = 0
 	}
-	top_table := base
-	low_third := base + 0x1000
-	high_third := base + 0x2000
+
+	top_table   := base
+	low_third   := base + 0x1000
+	high_third  := base + 0x2000
 	directories := base + 0x3000
 	byte_order.write_u64_little_endian(tables, 0, low_third | PRESENT_WRITE)
 	byte_order.write_u64_little_endian(tables, int(LINUX_HIGHER_HALF >> 39 & 0x1FF) * 8, high_third | PRESENT_WRITE)
-	for gibibyte in 0 ..< u64(LINUX_IDENTITY_GIBIBYTES) {
+
+	for gibibyte in 0..<u64(LINUX_IDENTITY_GIBIBYTES) {
 		directory := directories + gibibyte * 0x1000
 		byte_order.write_u64_little_endian(tables, int(0x1000 + gibibyte * 8), directory | PRESENT_WRITE)
-		for entry in 0 ..< u64(512) {
+
+		for entry in 0..<u64(512) {
 			physical := gibibyte << 30 | entry << 21
 			byte_order.write_u64_little_endian(tables, int(directory - base + entry * 8), physical | PRESENT_WRITE | PAGE_ENTRY_LARGE)
 		}
 	}
+
 	higher_index := LINUX_HIGHER_HALF >> 30 & 0x1FF
-	for gibibyte in 0 ..< u64(2) {
+
+	for gibibyte in 0..<u64(2) {
 		byte_order.write_u64_little_endian(tables, int(0x2000 + (higher_index + gibibyte) * 8), (directories + gibibyte * 0x1000) | PRESENT_WRITE)
 	}
+
 	return top_table, true
 }
 
@@ -352,19 +367,23 @@ linux_command_line_write :: proc "contextless" (out: []u8, devices: []Machine_De
 	if !text_encoding.text_valid(command) {
 		return 0, .Command_Line_Not_Text
 	}
+
 	for value in command {
 		if value < 0x20 || value == 0x7F {
 			return 0, .Command_Line_Not_Text
 		}
 	}
-	writer := Text_Writer{out = out}
+
+	writer := Text_Writer {out = out}
 	text_write(&writer, LINUX_COMMAND_LINE_START)
+
 	for device in devices {
 		text_write(&writer, " virtio_mmio.device=4K@0x")
 		text_write_hex(&writer, device.base)
 		text_write(&writer, ":")
 		text_write_decimal(&writer, u64(device.interrupt_line))
 	}
+
 	if len(command) > 0 {
 		text_write(&writer, " -- ")
 		text_write(&writer, string(command))
@@ -382,7 +401,7 @@ Text_Writer :: struct {
 }
 
 text_write :: proc "contextless" (target: ^Text_Writer, text: string) {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		if target.count >= len(target.out) {
 			target.overflow = true
 			return
@@ -396,20 +415,24 @@ text_write_hex :: proc "contextless" (writer: ^Text_Writer, value: u64) {
 	hex_digits := "0123456789abcdef"
 	digits: [16]u8
 	count := 0
+
 	for remaining := value; count == 0 || remaining != 0; remaining >>= 4 {
 		digits[15 - count] = hex_digits[remaining & 0xF]
 		count += 1
 	}
+
 	text_write(writer, string(digits[16 - count:]))
 }
 
 text_write_decimal :: proc "contextless" (writer: ^Text_Writer, value: u64) {
 	digits: [20]u8
 	count := 0
+
 	for remaining := value; count == 0 || remaining != 0; remaining /= 10 {
 		digits[19 - count] = u8('0' + remaining % 10)
 		count += 1
 	}
+
 	text_write(writer, string(digits[20 - count:]))
 }
 
@@ -444,9 +467,11 @@ linux_zero_page_write :: proc "contextless" (page: []u8, image: []u8, parsed: Li
 	if len(page) < ZERO_PAGE_BYTES || len(memory_map) > ZERO_PAGE_MEMORY_MAP_ENTRIES_MOST {
 		return .Memory_Too_Small
 	}
+
 	for &value in page[:ZERO_PAGE_BYTES] {
 		value = 0
 	}
+
 	switch parsed.kind {
 	case .Compressed:
 		copy(page[SETUP_SECTORS:parsed.setup_header_end], image[SETUP_SECTORS:parsed.setup_header_end])
@@ -456,18 +481,20 @@ linux_zero_page_write :: proc "contextless" (page: []u8, image: []u8, parsed: Li
 		byte_order.write_u16_little_endian(page, SETUP_VERSION, parsed.protocol_version)
 	}
 	page[SETUP_LOADER_TYPE] = LINUX_LOADER_UNDEFINED
-	page[SETUP_LOAD_FLAGS] = LINUX_LOADED_HIGH
+	page[SETUP_LOAD_FLAGS]  = LINUX_LOADED_HIGH
 	byte_order.write_u32_little_endian(page, SETUP_RAMDISK_ADDRESS, 0)
 	byte_order.write_u32_little_endian(page, SETUP_RAMDISK_SIZE, 0)
 	byte_order.write_u32_little_endian(page, SETUP_COMMAND_LINE_ADDRESS, u32(command_line_address))
 	byte_order.write_u32_little_endian(page, ZERO_PAGE_EXTENDED_COMMAND_LINE, u32(command_line_address >> 32))
 	page[ZERO_PAGE_MEMORY_MAP_COUNT] = u8(len(memory_map))
+
 	for entry, index in memory_map {
 		at := ZERO_PAGE_MEMORY_MAP + index * size_of(E820_Entry)
 		byte_order.write_u64_little_endian(page, at, entry.addr)
 		byte_order.write_u64_little_endian(page, at + 8, entry.size)
 		byte_order.write_u32_little_endian(page, at + 16, entry.type)
 	}
+
 	return .None
 }
 
@@ -494,21 +521,25 @@ linux_boot_prepare :: proc "contextless" (memory: Guest_Memory, image: []u8, par
 		return {}, load_refusal
 	}
 	descriptors := LINUX_DESCRIPTORS
+
 	for descriptor, index in descriptors {
 		_ = guest_memory_write_u64(memory, LINUX_DESCRIPTOR_TABLE_ADDRESS + u64(index) * 8, descriptor)
 	}
+
 	top := linux_page_tables_write(memory, LINUX_PAGE_TABLES_ADDRESS) or {
 		return {}, .Memory_Too_Small
 	}
 	line_bytes, _ := guest_memory_range(memory, LINUX_COMMAND_LINE_ADDRESS, LINUX_COMMAND_LINE_BYTES_MOST)
+
 	for &value in line_bytes {
 		value = 0
 	}
+
 	if _, line_refusal := linux_command_line_write(line_bytes[:LINUX_COMMAND_LINE_BYTES_MOST - 1], devices, command, parsed.command_line_bytes_most); line_refusal != .None {
 		return {}, line_refusal
 	}
 	memory_map: [E820_MAX_ENTRIES]E820_Entry
-	map_count := build_linux_e820({ram_bytes = memory_bytes, vcpu_count = 1}, memory_map[:]) or {
+	map_count := build_linux_e820({ ram_bytes = memory_bytes, vcpu_count = 1 }, memory_map[:]) or {
 		return {}, .Memory_Too_Small
 	}
 	page, _ := guest_memory_range(memory, LINUX_ZERO_PAGE_ADDRESS, ZERO_PAGE_BYTES)
@@ -525,15 +556,15 @@ linux_boot_prepare :: proc "contextless" (memory: Guest_Memory, image: []u8, par
 		byte_order.write_u32_little_endian(page, ZERO_PAGE_EXTENDED_RAMDISK_SIZE, u32(u64(len(initial_archive)) >> 32))
 	}
 	registers = {
-		rip           = parsed.entry_address,
-		rsi           = LINUX_ZERO_PAGE_ADDRESS,
-		rsp           = LINUX_STACK_TOP,
-		rflags        = 0x2,
-		cr0           = op.GUEST_CONTROL_0_PROTECTION | op.GUEST_CONTROL_0_EXTENSION_TYPE | u64(1) << 5 | op.GUEST_CONTROL_0_PAGING, // PE, ET, NE, PG.
-		cr3           = top,
-		cr4           = op.GUEST_CONTROL_4_PHYSICAL_ADDRESS_EXTENSION,
-		efer          = op.GUEST_EFER_LONG_MODE_ENABLE | op.GUEST_EFER_LONG_MODE_ACTIVE,
-		mode_load     = u8(op.Guest_Mode_Load.Long_64),
+		rip       = parsed.entry_address,
+		rsi       = LINUX_ZERO_PAGE_ADDRESS,
+		rsp       = LINUX_STACK_TOP,
+		rflags    = 0x2,
+		cr0       = op.GUEST_CONTROL_0_PROTECTION | op.GUEST_CONTROL_0_EXTENSION_TYPE | u64(1) << 5 | op.GUEST_CONTROL_0_PAGING, // PE, ET, NE, PG.
+		cr3       = top,
+		cr4       = op.GUEST_CONTROL_4_PHYSICAL_ADDRESS_EXTENSION,
+		efer      = op.GUEST_EFER_LONG_MODE_ENABLE | op.GUEST_EFER_LONG_MODE_ACTIVE,
+		mode_load = u8(op.Guest_Mode_Load.Long_64),
 		code_selector = LINUX_CODE_SELECTOR,
 		data_selector = LINUX_DATA_SELECTOR,
 	}

@@ -68,23 +68,23 @@ browser_ipi_mask_of_word :: proc "contextless" (word: u64) -> (mask: Browser_Ipi
 	if (word & ~u64(BROWSER_IPI_VALID_BITS)) != 0 {
 		return {}, false
 	}
-	return transmute(Browser_Ipi_Mask)u32(word), true
+	return transmute(Browser_Ipi_Mask) u32(word), true
 }
 
 // Closed set of refusals returned by Browser_Smp_Table operations.
 Browser_Smp_Refusal :: enum u8 {
-	None                          = 0,
-	Nil_Table                     = 1,
-	Invalid_Cpu_Count             = 2,
-	Cpu_Out_Of_Range              = 3,
-	Invalid_Cpu_Transition        = 4,
-	Cpu_Not_Ready                 = 5,
-	Empty_Ipi_Mask                = 6,
-	Unknown_Ipi_Bit               = 7,
-	Shootdown_Already_Active      = 8,
-	No_Active_Shootdown           = 9,
-	Generation_Mismatch           = 10,
-	Already_Acknowledged          = 11,
+	None      = 0,
+	Nil_Table = 1,
+	Invalid_Cpu_Count      = 2,
+	Cpu_Out_Of_Range       = 3,
+	Invalid_Cpu_Transition = 4,
+	Cpu_Not_Ready   = 5,
+	Empty_Ipi_Mask  = 6,
+	Unknown_Ipi_Bit = 7,
+	Shootdown_Already_Active = 8,
+	No_Active_Shootdown      = 9,
+	Generation_Mismatch      = 10,
+	Already_Acknowledged     = 11,
 	Shootdown_Generation_Overflow = 12,
 }
 
@@ -94,30 +94,30 @@ browser_smp_refusal_of_word :: proc "contextless" (word: u64) -> (refusal: Brows
 
 // Per-CPU coordination slot in shared memory.
 Browser_Cpu_Slot :: struct {
-	state:               Browser_Cpu_State,
-	ipi_pending:         Browser_Ipi_Mask,
-	wake_word:           u32, // Monotonic wait/notify word for memory.atomic.wait32.
+	state:       Browser_Cpu_State,
+	ipi_pending: Browser_Ipi_Mask,
+	wake_word:   u32, // Monotonic wait/notify word for memory.atomic.wait32.
 	last_tlb_generation: u64,
 	ipi_received_count:  u64,
 }
 
 // Active or last completed cross-worker TLB shootdown state.
 Browser_Tlb_Shootdown :: struct {
-	active:                 bool,
-	generation:             u64,
-	initiator_cpu:          u8,
-	target_mask:            u32,
-	ack_mask:               u32,
-	target_cr3:             u64,
+	active:        bool,
+	generation:    u64,
+	initiator_cpu: u8,
+	target_mask:   u32,
+	ack_mask:      u32,
+	target_cr3:    u64,
 	target_virtual_address: u64,
 }
 
 // SharedArrayBuffer worker CPU coordination table.
 Browser_Smp_Table :: struct {
-	cpu_count:                 u8,
+	cpu_count: u8,
 	data_segments_initialized: bool,
-	slots:                     [MAX_BROWSER_CPUS]Browser_Cpu_Slot,
-	shootdown:                 Browser_Tlb_Shootdown,
+	slots:     [MAX_BROWSER_CPUS]Browser_Cpu_Slot,
+	shootdown: Browser_Tlb_Shootdown,
 }
 
 // browser_smp_init configures `table` for `cpu_count` worker CPUs (1..MAX_BROWSER_CPUS).
@@ -131,7 +131,7 @@ browser_smp_init :: proc "contextless" (table: ^Browser_Smp_Table, cpu_count: u8
 		return .Invalid_Cpu_Count
 	}
 	table^ = {}
-	table.cpu_count = cpu_count
+	table.cpu_count      = cpu_count
 	table.slots[0].state = .Online
 	return .None
 }
@@ -199,7 +199,7 @@ browser_smp_transition_cpu :: proc "contextless" (
 		slot.ipi_pending -= {.Tlb_Shootdown}
 		if table.shootdown.active && (table.shootdown.target_mask & bit) != 0 {
 			table.shootdown.ack_mask |= bit
-			slot.last_tlb_generation = table.shootdown.generation
+			slot.last_tlb_generation  = table.shootdown.generation
 			if table.shootdown.ack_mask == table.shootdown.target_mask {
 				table.shootdown.active = false
 			}
@@ -225,7 +225,7 @@ browser_smp_send_ipi :: proc "contextless" (
 	if from_cpu >= table.cpu_count || target_cpu >= table.cpu_count {
 		return .Cpu_Out_Of_Range
 	}
-	raw_bits := transmute(u32)mask
+	raw_bits := transmute(u32) mask
 	if (raw_bits & ~BROWSER_IPI_VALID_BITS) != 0 {
 		return .Unknown_Ipi_Bit
 	}
@@ -241,7 +241,7 @@ browser_smp_send_ipi :: proc "contextless" (
 	}
 	target := &table.slots[target_cpu]
 	target.ipi_pending |= mask
-	target.wake_word += 1
+	target.wake_word   += 1
 	target.ipi_received_count += 1
 	return .None
 }
@@ -303,7 +303,8 @@ browser_smp_begin_tlb_shootdown :: proc "contextless" (
 	}
 
 	target_mask := u32(0)
-	for i in u8(0) ..< table.cpu_count {
+
+	for i in u8(0)..<table.cpu_count {
 		if i == initiator_cpu {
 			continue
 		}
@@ -314,12 +315,12 @@ browser_smp_begin_tlb_shootdown :: proc "contextless" (
 	}
 
 	next_gen := table.shootdown.generation + 1
-	table.shootdown.generation = next_gen
+	table.shootdown.generation    = next_gen
 	table.shootdown.initiator_cpu = initiator_cpu
-	table.shootdown.target_mask = target_mask
-	table.shootdown.ack_mask = 0
-	table.shootdown.target_cr3 = target_cr3
-	table.shootdown.target_virtual_address = target_virtual_address
+	table.shootdown.target_mask   = target_mask
+	table.shootdown.ack_mask      = 0
+	table.shootdown.target_cr3    = target_cr3
+	table.shootdown.target_virtual_address         = target_virtual_address
 	table.slots[initiator_cpu].last_tlb_generation = next_gen
 
 	if target_mask == 0 {
@@ -328,13 +329,15 @@ browser_smp_begin_tlb_shootdown :: proc "contextless" (
 	}
 
 	table.shootdown.active = true
-	for i in u8(0) ..< table.cpu_count {
+
+	for i in u8(0)..<table.cpu_count {
 		if (target_mask & (u32(1) << i)) != 0 {
 			table.slots[i].ipi_pending |= {.Tlb_Shootdown}
-			table.slots[i].wake_word += 1
+			table.slots[i].wake_word   += 1
 			table.slots[i].ipi_received_count += 1
 		}
 	}
+
 	return next_gen, .None
 }
 
@@ -371,7 +374,7 @@ browser_smp_ack_tlb_shootdown :: proc "contextless" (
 
 	table.shootdown.ack_mask |= bit
 	table.slots[cpu_id].last_tlb_generation = generation
-	table.slots[cpu_id].ipi_pending -= {.Tlb_Shootdown}
+	table.slots[cpu_id].ipi_pending        -= {.Tlb_Shootdown}
 	if table.shootdown.ack_mask == table.shootdown.target_mask {
 		table.shootdown.active = false
 		return true, .None
@@ -416,8 +419,8 @@ image_read_decision_of_word :: proc "contextless" (word: u64) -> (decision: Imag
 
 // Closed set of refusals returned by Checked_Image_File_Gate operations.
 Image_Gate_Refusal :: enum u8 {
-	None                     = 0,
-	Nil_Gate                 = 1,
+	None     = 0,
+	Nil_Gate = 1,
 	File_Count_Out_Of_Range  = 2,
 	File_Index_Out_Of_Range  = 3,
 	Zero_Expected_Hash       = 4,
@@ -425,8 +428,8 @@ Image_Gate_Refusal :: enum u8 {
 	Invalid_Holder_Id        = 6,
 	Waiter_Queue_Full        = 7,
 	Invalid_State_Transition = 8,
-	Hash_Mismatch            = 9,
-	Output_Too_Small         = 10,
+	Hash_Mismatch    = 9,
+	Output_Too_Small = 10,
 }
 
 image_gate_refusal_of_word :: proc "contextless" (word: u64) -> (refusal: Image_Gate_Refusal, ok: bool) {
@@ -454,18 +457,22 @@ Checked_Image_File_Gate :: struct {
 @(private = "file")
 hash_is_all_zero :: proc "contextless" (h: blake3.Hash) -> bool {
 	acc := u8(0)
+
 	for b in h {
 		acc |= b
 	}
+
 	return acc == 0
 }
 
 @(private = "file")
 hashes_equal_constant_time :: proc "contextless" (a, b: blake3.Hash) -> bool {
 	diff := u8(0)
-	for i in 0 ..< blake3.HASH_SIZE {
+
+	for i in 0..<blake3.HASH_SIZE {
 		diff |= a[i] ~ b[i]
 	}
+
 	return diff == 0
 }
 
@@ -486,7 +493,8 @@ checked_image_gate_init :: proc "contextless" (
 	if len(expected_sizes) != len(expected_hashes) {
 		return .File_Count_Out_Of_Range
 	}
-	for i in 0 ..< len(expected_hashes) {
+
+	for i in 0..<len(expected_hashes) {
 		if hash_is_all_zero(expected_hashes[i]) {
 			return .Zero_Expected_Hash
 		}
@@ -497,13 +505,15 @@ checked_image_gate_init :: proc "contextless" (
 
 	gate^ = {}
 	gate.file_count = u16(len(expected_hashes))
-	for i in 0 ..< len(expected_hashes) {
-		gate.entries[i] = Checked_Image_File_Entry{
+
+	for i in 0..<len(expected_hashes) {
+		gate.entries[i] = Checked_Image_File_Entry {
 			expected_hash = expected_hashes[i],
 			expected_size = expected_sizes[i],
 			state         = .Unchecked,
 		}
 	}
+
 	return .None
 }
 
@@ -533,11 +543,12 @@ checked_image_gate_request_read :: proc "contextless" (
 		entry.denied_reads += 1
 		return .Deny_Failed, false, .None
 	case .Unchecked, .Hashing:
-		for i in 0 ..< int(entry.waiter_count) {
+		for i in 0..<int(entry.waiter_count) {
 			if entry.waiters[i] == holder_id {
 				return .Wait, entry.state == .Unchecked, .None
 			}
 		}
+
 		if int(entry.waiter_count) >= CHECKED_IMAGE_MAX_WAITERS_PER_FILE {
 			return .Deny_Failed, false, .Waiter_Queue_Full
 		}
@@ -597,13 +608,14 @@ checked_image_gate_finish_hashing :: proc "contextless" (
 	}
 
 	actual_hash := blake3.hash(file_bytes)
-	matches := u64(len(file_bytes)) == entry.expected_size &&
-		hashes_equal_constant_time(actual_hash, entry.expected_hash)
+	matches     := u64(len(file_bytes)) == entry.expected_size &&
+	hashes_equal_constant_time(actual_hash, entry.expected_hash)
 
-	for i in 0 ..< count {
+	for i in 0..<count {
 		woken_holders_out[i] = entry.waiters[i]
-		entry.waiters[i] = 0
+		entry.waiters[i]     = 0
 	}
+
 	entry.waiter_count = 0
 
 	if matches {
@@ -635,12 +647,14 @@ checked_image_gate_refuse_file :: proc "contextless" (
 	if len(woken_holders_out) < count {
 		return 0, .Output_Too_Small
 	}
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		woken_holders_out[i] = entry.waiters[i]
-		entry.waiters[i] = 0
+		entry.waiters[i]     = 0
 	}
+
 	entry.waiter_count = 0
-	entry.state = .Refused
+	entry.state        = .Refused
 	return count, .None
 }
 
@@ -661,10 +675,12 @@ checked_image_gate_all_verified :: proc "contextless" (gate: ^Checked_Image_File
 	if gate == nil || gate.file_count == 0 || gate.file_count > CHECKED_IMAGE_MAX_FILES {
 		return false
 	}
-	for i in u16(0) ..< gate.file_count {
+
+	for i in u16(0)..<gate.file_count {
 		if gate.entries[i].state != .Verified {
 			return false
 		}
 	}
+
 	return true
 }

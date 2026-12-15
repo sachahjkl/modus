@@ -38,8 +38,8 @@ interface_widgets_produce_valid_zero_audit_semantic_tree :: proc(t: ^testing.T) 
 	typed_count := copy(typed[:], "hello")
 	secret: [32]u8
 	secret_count := copy(secret[:], "s3cr3t")
-	names := string.["alpha", "beta", "gamma", "delta"]
-	choice := 1
+	names        := string.["alpha", "beta", "gamma", "delta"]
+	choice       := 1
 	rows := List_Row.[
 		{kind = .Heading, name = "Section"},
 		{kind = .Entry, name = "item one", detail = "ready"},
@@ -62,7 +62,7 @@ interface_widgets_produce_valid_zero_audit_semantic_tree :: proc(t: ^testing.T) 
 	bar_with_value(&frame, {8, 250, 220, TABLE_LINE}, 120, 42, 100, graphics.colors.process)
 	col := column_of({8, 280, 320, 80})
 	_, _ = case_lines(&frame, &col, 0, "ping", "ok", 140, graphics.colors.dim, graphics.colors.process)
-	_ = action_bar(&frame, {0, 380, 480, ACTION_BAR_ROW_HEIGHT}, actions[:], &bar_state)
+	_    = action_bar(&frame, {0, 380, 480, ACTION_BAR_ROW_HEIGHT}, actions[:], &bar_state)
 	frame_end(&frame)
 
 	testing.expect(t, !table.refused && !table.full, "frame table must not be refused or full")
@@ -73,9 +73,11 @@ interface_widgets_produce_valid_zero_audit_semantic_tree :: proc(t: ^testing.T) 
 	defer _rt.heap_free(tree)
 	findings: [32]accessibility.Audit_Finding
 	written, total := accessibility.semantic_tree_audit(table.records[:table.record_count], table.text[:table.text_count], tree, findings[:])
+
 	for _ in findings[:written] {
 		testing.expect(t, false, "unexpected audit finding")
 	}
+
 	testing.expect_value(t, total, 0)
 	testing.expect(t, tree.node_count >= 15, "expected semantic nodes for all drawn widgets")
 
@@ -141,8 +143,8 @@ interface_widgets_produce_valid_zero_audit_semantic_tree :: proc(t: ^testing.T) 
 interface_widget_interactions_emit_semantic_diff_events :: proc(t: ^testing.T) {
 	process_drawing_begin()
 	defer process_drawing_end()
-	mem_a := (^Semantic_Test_Memory)(_rt.heap_alloc(size_of(Semantic_Test_Memory)))
-	mem_b := (^Semantic_Test_Memory)(_rt.heap_alloc(size_of(Semantic_Test_Memory)))
+	mem_a  := (^Semantic_Test_Memory)(_rt.heap_alloc(size_of(Semantic_Test_Memory)))
+	mem_b  := (^Semantic_Test_Memory)(_rt.heap_alloc(size_of(Semantic_Test_Memory)))
 	tree_a := (^accessibility.Semantic_Tree)(_rt.heap_alloc(size_of(accessibility.Semantic_Tree)))
 	tree_b := (^accessibility.Semantic_Tree)(_rt.heap_alloc(size_of(accessibility.Semantic_Tree)))
 	defer _rt.heap_free(mem_a)
@@ -156,18 +158,18 @@ interface_widget_interactions_emit_semantic_diff_events :: proc(t: ^testing.T) {
 	typed_count := copy(typed[:], "go")
 	secret: [32]u8
 	secret_count := copy(secret[:], "pw")
-	names := string.["one", "two", "three"]
-	choice := 0
-	toggled := false
+	names        := string.["one", "two", "three"]
+	choice       := 0
+	toggled      := false
 	scroll_first := 0
 
 	draw_scene :: proc(table: ^Draw_Table, state: ^Interface_State, input: ^Input, toggled: bool, typed: []u8, typed_count: ^int, secret: []u8, secret_count: ^int, names: []string, choice: ^int, scroll_first: int) {
 		frame := frame_begin(table, state, input)
-		_ = button(&frame, {8, 8, 100, 24}, identity("toggle"), "Toggle", toggled)
-		_ = text_input(&frame, {8, 40, 160, 24}, identity("edit"), typed, typed_count, "query", "Query")
-		_ = text_input(&frame, {8, 72, 160, 24}, identity("secret"), secret, secret_count, "secret", "Secret", true)
-		_ = list_with_choice(&frame, {8, 104, 160, 72}, identity("choices"), names, choice, {name = "Choices"})
-		_ = scroll_bar(&frame, {180, 104, SCROLL_BAR_THICKNESS, 120}, identity("scroll"), .Vertical, {total = 50, visible = 10, first = scroll_first}, {}, "content")
+		_      = button(&frame, {8, 8, 100, 24}, identity("toggle"), "Toggle", toggled)
+		_      = text_input(&frame, {8, 40, 160, 24}, identity("edit"), typed, typed_count, "query", "Query")
+		_      = text_input(&frame, {8, 72, 160, 24}, identity("secret"), secret, secret_count, "secret", "Secret", true)
+		_      = list_with_choice(&frame, {8, 104, 160, 72}, identity("choices"), names, choice, {name = "Choices"})
+		_      = scroll_bar(&frame, {180, 104, SCROLL_BAR_THICKNESS, 120}, identity("scroll"), .Vertical, {total = 50, visible = 10, first = scroll_first}, {}, "content")
 		frame_end(&frame)
 		input_clear(input)
 	}
@@ -181,11 +183,11 @@ interface_widget_interactions_emit_semantic_diff_events :: proc(t: ^testing.T) {
 	// Frame 2: focus edit field, type '!', toggle button, move list choice, scroll bar, and mutate protected secret.
 	state.focus = identity("edit")
 	input_add(&input, {kind = .Key, pressed = true, character = '!'})
-	toggled = true
-	choice = 2
+	toggled      = true
+	choice       = 2
 	scroll_first = 12
 	secret[secret_count] = '9'
-	secret_count += 1
+	secret_count        += 1
 
 	table_b := semantic_table_of(mem_b)
 	draw_scene(&table_b, &state, &input, toggled, typed[:], &typed_count, secret[:], &secret_count, names[:], &choice, scroll_first)
@@ -196,12 +198,13 @@ interface_widget_interactions_emit_semantic_diff_events :: proc(t: ^testing.T) {
 	written, total := accessibility.semantic_tree_diff(tree_a, tree_b, events[:])
 	testing.expect(t, written == total && total > 0, "expected diff events across state changes")
 
-	saw_focus := false
-	saw_toggle := false
-	saw_edit_value := false
+	saw_focus        := false
+	saw_toggle       := false
+	saw_edit_value   := false
 	saw_scroll_value := false
 	saw_option_selected := false
-	saw_secret_value := false
+	saw_secret_value    := false
+
 	for ev in events[:written] {
 		if ev.kind == .Focus_Changed && ev.element == u32(identity("edit")) {
 			saw_focus = true
@@ -222,6 +225,7 @@ interface_widget_interactions_emit_semantic_diff_events :: proc(t: ^testing.T) {
 			saw_secret_value = true
 		}
 	}
+
 	testing.expect(t, saw_focus, "expected Focus_Changed on edit field")
 	testing.expect(t, saw_toggle, "expected State_Changed toggle on button")
 	testing.expect(t, saw_edit_value, "expected Value_Changed on edit field")
@@ -253,13 +257,17 @@ element_push_writer_enforces_order_and_bounds :: proc(t: ^testing.T) {
 
 	// 2. Depth past ELEMENT_DEPTH_LIMIT sets refused and still produces a balanced table.
 	frame = frame_begin(&table, &state, &input)
-	for i in 0 ..= draw_record.ELEMENT_DEPTH_LIMIT {
+
+	for i in 0..=draw_record.ELEMENT_DEPTH_LIMIT {
 		draw_element_push(frame.table, {0, 0, 50, 20}, u32(i + 1), .Group)
 	}
+
 	draw_rectangle(frame.table, 0, 0, 10, 10, graphics.colors.track, 999)
-	for _ in 0 ..= draw_record.ELEMENT_DEPTH_LIMIT {
+
+	for _ in 0..=draw_record.ELEMENT_DEPTH_LIMIT {
 		draw_element_pop(frame.table)
 	}
+
 	frame_end(&frame)
 	testing.expect(t, table.refused, "depth past ELEMENT_DEPTH_LIMIT must set refused")
 	problem, _ = draw_record.table_order_check(table.records[:table.record_count])

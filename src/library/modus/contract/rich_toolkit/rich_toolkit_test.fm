@@ -17,8 +17,8 @@ outside_module_transitive_imports_and_gui_toolkit_style :: proc(t: ^testing.T) {
 
 	g: Import_Graph
 	testing.expect_value(t, graph_add(&g, h_dep, nil), Resolve_Refusal.None)
-	testing.expect_value(t, graph_add(&g, h_gt, [][32]u8{h_dep}), Resolve_Refusal.None)
-	testing.expect_value(t, graph_add(&g, h_app, [][32]u8{h_gt}), Resolve_Refusal.None)
+	testing.expect_value(t, graph_add(&g, h_gt, [][32]u8 {h_dep}), Resolve_Refusal.None)
+	testing.expect_value(t, graph_add(&g, h_app, [][32]u8 {h_gt}), Resolve_Refusal.None)
 
 	order: [8]int
 	n, r := graph_resolve_order(&g, h_app, order[:])
@@ -31,7 +31,7 @@ outside_module_transitive_imports_and_gui_toolkit_style :: proc(t: ^testing.T) {
 
 	// Cycle refused.
 	g.modules[0].import_count = 1
-	g.modules[0].imports[0] = h_app
+	g.modules[0].imports[0]   = h_app
 	_, rc := graph_resolve_order(&g, h_app, order[:])
 	testing.expect_value(t, rc, Resolve_Refusal.Cycle_Detected)
 }

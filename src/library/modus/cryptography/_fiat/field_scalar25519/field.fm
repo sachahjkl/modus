@@ -41,9 +41,9 @@ fe_from_bytes :: proc "contextless" (
 	// Check that tmp is in the the range [0, ELL).
 	if !unsafe_assume_canonical {
 		_, borrow := bits.sub_u64(ELL[0] - 1, tmp[0], 0)
-		_, borrow = bits.sub_u64(ELL[1], tmp[1], borrow)
-		_, borrow = bits.sub_u64(ELL[2], tmp[2], borrow)
-		_, borrow = bits.sub_u64(ELL[3], tmp[3], borrow)
+		_, borrow  = bits.sub_u64(ELL[1], tmp[1], borrow)
+		_, borrow  = bits.sub_u64(ELL[2], tmp[2], borrow)
+		_, borrow  = bits.sub_u64(ELL[3], tmp[3], borrow)
 		if borrow != 0 {
 			return false
 		}
@@ -62,7 +62,7 @@ fe_from_bytes_rfc8032 :: proc "contextless" (
 	copy(tmp[:], arg1[:])
 
 	// Apply "clamping" as in RFC 8032.
-	tmp[0] &= 248
+	tmp[0]  &= 248
 	tmp[31] &= 127
 	tmp[31] |= 64 // Sets the 254th bit, so the encoding is non-canonical.
 
@@ -138,10 +138,10 @@ fe_zero :: proc "contextless" (out1: ^Montgomery_Domain_Field_Element) {
 }
 
 fe_set :: proc "contextless" (out1, arg1: ^Montgomery_Domain_Field_Element) {
-	x1 := arg1[0]
-	x2 := arg1[1]
-	x3 := arg1[2]
-	x4 := arg1[3]
+	x1     := arg1[0]
+	x2     := arg1[1]
+	x3     := arg1[2]
+	x4     := arg1[3]
 	out1[0] = x1
 	out1[1] = x2
 	out1[2] = x3

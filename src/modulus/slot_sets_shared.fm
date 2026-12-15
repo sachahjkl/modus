@@ -34,5 +34,6 @@ slot_set_copy_shared :: proc "contextless" (set: ^slot_set.Slot_Set($N)) -> (cop
 	for &word, index in set.words {
 		copied.words[index] = intrinsics.atomic_load(&word)
 	}
+
 	return
 }

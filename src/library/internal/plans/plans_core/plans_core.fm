@@ -54,32 +54,32 @@ ROLLBACK_DISPLAY_NAME :: "rollback of the plan"
 // the trusted display: the plan that the principal sees, and the current
 // plan that its difference read. One dialog at a time for each principal.
 Pending_Apply :: struct {
-	active:             bool,
-	step:               Pending_Step,
+	active: bool,
+	step:   Pending_Step,
 	display_serial:     u64,
 	expected_plan_hash: blake3.Hash,
 	proposed_plan_hash: blake3.Hash,
 	// Apply: the plan that the principal saw, in plan_memory, a block of
 	// the memory of the core.
-	plan:               pr.Plan_Spec,
-	plan_memory:        []u8,
+	plan:        pr.Plan_Spec,
+	plan_memory: []u8,
 	// Rollback: the generation that the principal saw.
-	target_generation:  u64,
+	target_generation: u64,
 }
 
 // Per-principal authoritative applied plan table.
 Principal_Plans_State :: struct {
-	active:             bool,
-	principal:          u64,
+	active:    bool,
+	principal: u64,
 	current_generation: u64,
 	highest_generation: u64,
 	history_count:      u32,
-	history:            [MAX_HISTORY_PER_PRINCIPAL]pr.Applied_Plan_Record,
+	history: [MAX_HISTORY_PER_PRINCIPAL]pr.Applied_Plan_Record,
 	// The plan of each generation, each in its block of the memory of the
 	// core: a plan has any count of entries.
-	plans:              [MAX_HISTORY_PER_PRINCIPAL]pr.Plan_Spec,
-	plan_memory:        [MAX_HISTORY_PER_PRINCIPAL][]u8,
-	pending:            Pending_Apply,
+	plans:       [MAX_HISTORY_PER_PRINCIPAL]pr.Plan_Spec,
+	plan_memory: [MAX_HISTORY_PER_PRINCIPAL][]u8,
+	pending:     Pending_Apply,
 }
 
 // The memory of the core: a block of bytes for each plan that it keeps,
@@ -108,19 +108,19 @@ Plans_Counters :: struct {
 // takes it whole. A port with no procedure gives no role: an apply of a plan
 // of principal 0 with a role is then refused with Roles_Refused.
 Roles_Port :: struct {
-	user:         rawptr,
-	replace:      proc "contextless" (user: rawptr, set: ^rd.Plan_Roles_Set, step: rd.Plan_Roles_Step) -> (refusal: rd.Plan_Roles_Refusal),
+	user:    rawptr,
+	replace: proc "contextless" (user: rawptr, set: ^rd.Plan_Roles_Set, step: rd.Plan_Roles_Step) -> (refusal: rd.Plan_Roles_Refusal),
 	// read gives the serial and the generation of the set in force in the
 	// core (the step Page). ok is false with no answer.
-	read:         proc "contextless" (user: rawptr) -> (serial, generation: u64, ok: bool),
+	read: proc "contextless" (user: rawptr) -> (serial, generation: u64, ok: bool),
 	// pause waits a short time before a set that a full service ring
 	// refused (Grants_Busy) is sent again, so the services read their rings
 	// meanwhile. nil: no wait, as in a host test.
-	pause:        proc "contextless" (user: rawptr),
+	pause: proc "contextless" (user: rawptr),
 	// The serial and the generation of the set in force in the core, as
 	// this service last knew them.
-	serial:       u64,
-	generation:   u64,
+	serial:     u64,
+	generation: u64,
 	// The core and the store name one generation. false: a set had no
 	// answer, came late, or a compensation failed, or the service started:
 	// the next set reads the core first and gives it the generation of the
@@ -163,61 +163,63 @@ late_page_take :: proc "contextless" (late: ^Late_Page_Tags, tag: u32) -> bool {
 	if tag == 0 {
 		return false
 	}
+
 	for &kept in late.tags {
 		if kept == tag {
 			kept = 0
 			return true
 		}
 	}
+
 	return false
 }
 
 // Complete fixed-capacity state of the plans service engine.
 Plans_State :: struct {
-	initialized:          bool,
+	initialized: bool,
 	trusted_display_slot: u32,
-	store:                pr.Private_Store_Port,
-	roles:                Roles_Port,
-	values:               Values_Port,
+	store:  pr.Private_Store_Port,
+	roles:  Roles_Port,
+	values: Values_Port,
 	// The refusal of the core for the last set of values that it refused,
 	// and the cause of the last send that it did not take.
-	values_problem:       plan_values.Set_Problem,
-	values_cause:         Values_Cause,
+	values_problem: plan_values.Set_Problem,
+	values_cause:   Values_Cause,
 	// A send again of the values of the generation in force, or a commit,
 	// failed since the service last read this: the core may hold the values
 	// of another generation. The log names it, with that generation.
-	values_unreconciled:            bool,
+	values_unreconciled: bool,
 	values_unreconciled_generation: u64,
 	// The set that the values port sends: too large for the stack.
-	values_set:           [plan_values.SET_SIZE]u8,
+	values_set: [plan_values.SET_SIZE]u8,
 	// The refusal of the core for the last set that it refused: the log
 	// names it.
-	roles_refusal:        rd.Plan_Roles_Refusal,
+	roles_refusal: rd.Plan_Roles_Refusal,
 	// A compensation of the core failed since the service last read this:
 	// the log names it, and the next set reconciles first.
 	roles_compensation_failed: bool,
 	// The sends again of the last set that a full service ring refused:
 	// ROLES_BUSY_RESEND_BOUND with the refusal Grants_Busy is a set that
 	// the bound refused, which the service logs.
-	roles_busy_resends:   u32,
+	roles_busy_resends: u32,
 	// The refusal of the core for the roles of the current generation of
 	// principal 0 in the store, when it names their content: the boot image
 	// cannot hold them, and the core holds the roles of the image. None
 	// when the core holds the roles of the store.
-	roles_stored_refusal:      rd.Plan_Roles_Refusal,
+	roles_stored_refusal: rd.Plan_Roles_Refusal,
 	// The tags of the commands Page that had no answer: a late completion
 	// of one of them holds a handle of the roles page, which the service
 	// closes.
-	roles_late_pages:          Late_Page_Tags,
+	roles_late_pages: Late_Page_Tags,
 	// The set that the roles port sends: too large for the stack of a
 	// service.
-	roles_set:            rd.Plan_Roles_Set,
-	principals:           [MAX_PRINCIPALS]Principal_Plans_State,
-	counters:             Plans_Counters,
-	memory:               Memory_Port,
+	roles_set:  rd.Plan_Roles_Set,
+	principals: [MAX_PRINCIPALS]Principal_Plans_State,
+	counters:   Plans_Counters,
+	memory:     Memory_Port,
 	// The bytes of a current object. A generation object has the size of
 	// its plan, in a block of the memory.
-	current_bytes:        [pr.PLAN_CURRENT_WIRE_SIZE]u8,
+	current_bytes: [pr.PLAN_CURRENT_WIRE_SIZE]u8,
 }
 
 // The port of the trusted display: it shows the difference of a plan and
@@ -235,10 +237,10 @@ Trusted_Display_Port :: struct {
 // a list of items that commas separate. Both lie in memory, a block of the
 // core of the size of the difference, which the next lists use again.
 Plan_Display_Lists :: struct {
-	added:          []u8,
-	added_length:   int,
-	added_count:    int,
-	removed:        []u8,
+	added:        []u8,
+	added_length: int,
+	added_count:  int,
+	removed:      []u8,
 	removed_length: int,
 	removed_count:  int,
 	memory:         []u8,
@@ -255,7 +257,7 @@ state_init :: proc "contextless" (state: ^Plans_State, trusted_display_slot: u32
 	state^ = {}
 	state.initialized = true
 	state.trusted_display_slot = trusted_display_slot
-	state.store = store
+	state.store  = store
 	state.memory = memory
 }
 
@@ -328,7 +330,7 @@ difference_room :: proc "contextless" (state: ^Plans_State, difference: ^pr.Plan
 	}
 	memory_give(state, difference.changes_memory)
 	difference.changes_memory = memory
-	difference.changes = ([^]pr.Plan_Diff_Item)(raw_data(memory))[:most]
+	difference.changes        = ([^]pr.Plan_Diff_Item)(raw_data(memory))[:most]
 	return true
 }
 
@@ -364,6 +366,7 @@ entry_release :: proc "contextless" (state: ^Plans_State, entry: ^Principal_Plan
 	for memory in entry.plan_memory {
 		memory_give(state, memory)
 	}
+
 	memory_give(state, entry.pending.plan_memory)
 	entry^ = {}
 }
@@ -426,7 +429,7 @@ roles_reconcile :: proc "contextless" (state: ^Plans_State) -> pr.Plan_Refusal {
 		}
 	}
 	state.roles_stored_refusal = stored_refusal
-	state.roles.synchronized = true
+	state.roles.synchronized   = true
 	return .None
 }
 
@@ -478,6 +481,7 @@ roles_send :: proc "contextless" (state: ^Plans_State, plan: ^pr.Plan_Spec, gene
 	// sent again, after a pause, at most ROLES_BUSY_RESEND_BOUND times.
 	refusal := state.roles.replace(state.roles.user, &state.roles_set, step)
 	state.roles_busy_resends = 0
+
 	for refusal == .Grants_Busy && state.roles_busy_resends < ROLES_BUSY_RESEND_BOUND {
 		if state.roles.pause != nil {
 			state.roles.pause(state.roles.user)
@@ -485,6 +489,7 @@ roles_send :: proc "contextless" (state: ^Plans_State, plan: ^pr.Plan_Spec, gene
 		state.roles_busy_resends += 1
 		refusal = state.roles.replace(state.roles.user, &state.roles_set, step)
 	}
+
 	state.roles_refusal = refusal
 	if refusal != .None {
 		if refusal == .Stale_Serial {
@@ -492,7 +497,7 @@ roles_send :: proc "contextless" (state: ^Plans_State, plan: ^pr.Plan_Spec, gene
 		}
 		return .Roles_Refused
 	}
-	state.roles.serial += 1
+	state.roles.serial    += 1
 	state.roles.generation = generation
 	// The core holds the roles of a generation of the store again; a
 	// reconciliation that falls back to the image writes its refusal after.
@@ -512,7 +517,7 @@ roles_compensate :: proc "contextless" (state: ^Plans_State, principal: u64, ent
 	previous_plan, previous_record, _ := entry_current_plan(entry)
 	_ = values_resend(state, principal, previous_plan, previous_record.generation)
 	if roles_give(state, principal, previous_plan, previous_record.generation, .Rollback) != .None {
-		state.roles.synchronized = false
+		state.roles.synchronized        = false
 		state.roles_compensation_failed = true
 	}
 }
@@ -534,19 +539,22 @@ plan_roles_set_of :: proc "contextless" (plan: ^pr.Plan_Spec, generation, serial
 	}
 	count := plan.entry_count
 	named: [role_contract.Role]bool
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		entry := &plan.entries[index]
 		if entry.kind_word != u64(pr.Plan_Entry_Kind.Role_Holder) {
 			continue
 		}
 		interposed := false
-		for other_index in 0 ..< count {
+
+		for other_index in 0..<count {
 			other := &plan.entries[other_index]
 			if other_index != index && other.kind_word == entry.kind_word && other.role_word == entry.role_word && other.interposed_over_hash == entry.module_hash {
 				interposed = true
 				break
 			}
 		}
+
 		if interposed {
 			continue
 		}
@@ -558,6 +566,7 @@ plan_roles_set_of :: proc "contextless" (plan: ^pr.Plan_Spec, generation, serial
 		set.overrides[set.override_count] = {role_word = entry.role_word, module_hash = entry.module_hash}
 		set.override_count += 1
 	}
+
 	return true
 }
 
@@ -604,6 +613,7 @@ find_principal :: proc "contextless" (state: ^Plans_State, principal: u64) -> ^P
 			return &entry
 		}
 	}
+
 	return nil
 }
 
@@ -616,16 +626,18 @@ principal_entry :: proc "contextless" (state: ^Plans_State, principal: u64) -> (
 	if existing := find_principal(state, principal); existing != nil {
 		return existing, .None
 	}
+
 	for &candidate in state.principals {
 		if !candidate.active {
 			entry = &candidate
 			break
 		}
 	}
+
 	if entry == nil {
 		return nil, .History_Full
 	}
-	current_name := pr.plan_object_name(principal, 0, true)
+	current_name  := pr.plan_object_name(principal, 0, true)
 	bytes, status := pr.private_store_read(&state.store, pr.private_object_name_text(&current_name), state.current_bytes[:])
 	switch status {
 	case .Ok:
@@ -644,7 +656,8 @@ principal_entry :: proc "contextless" (state: ^Plans_State, principal: u64) -> (
 		return nil, .Store_Damaged
 	}
 	entry^ = {principal = principal}
-	for generation in u64(1) ..= current.highest_generation {
+
+	for generation in u64(1)..=current.highest_generation {
 		index := entry.history_count
 		record := generation_load(state, principal, generation, &entry.plans[index], &entry.plan_memory[index]) or load_refusal {
 			entry_release(state, entry)
@@ -653,6 +666,7 @@ principal_entry :: proc "contextless" (state: ^Plans_State, principal: u64) -> (
 		entry.history[index] = record
 		entry.history_count += 1
 	}
+
 	current_record := entry.history[current.current_generation - 1]
 	if current_record.plan_hash != current.current_plan_hash {
 		entry_release(state, entry)
@@ -683,7 +697,7 @@ generation_load :: proc "contextless" (state: ^Plans_State, principal, generatio
 	}
 	object := memory_take(state, int(size))
 	if object == nil {
-		return {}, size == 0 ? .Store_Damaged : .No_Memory
+		return {}, size == 0 ? .Store_Damaged: .No_Memory
 	}
 	defer memory_give(state, object)
 	bytes, status := pr.private_store_read(&state.store, pr.private_object_name_text(&name), object[:size])
@@ -706,7 +720,7 @@ generation_load :: proc "contextless" (state: ^Plans_State, principal, generatio
 		memory_give(state, memory)
 		return {}, .Store_Damaged
 	}
-	plan^ = taken
+	plan^        = taken
 	plan_memory^ = memory
 	return record, .None
 }
@@ -716,11 +730,13 @@ find_generation_index :: proc "contextless" (entry: ^Principal_Plans_State, gene
 	if entry == nil || generation == 0 {
 		return -1
 	}
-	for index in u32(0) ..< entry.history_count {
+
+	for index in u32(0)..<entry.history_count {
 		if entry.history[index].generation == generation {
 			return int(index)
 		}
 	}
+
 	return -1
 }
 
@@ -788,11 +804,11 @@ commit_generation :: proc "contextless" (state: ^Plans_State, entry: ^Principal_
 	}
 	next_generation := entry.highest_generation + 1
 	record = pr.Applied_Plan_Record {
-		plan_hash          = difference.proposed_plan_hash,
+		plan_hash = difference.proposed_plan_hash,
 		previous_plan_hash = difference.current_plan_hash,
 		generation         = next_generation,
 		timestamp_ms       = now_ms,
-		principal          = plan.principal,
+		principal = plan.principal,
 	}
 	// The copy that the history keeps, and the bytes of its object: taken
 	// before any write, so a budget that pays no more changes nothing.
@@ -817,7 +833,7 @@ commit_generation :: proc "contextless" (state: ^Plans_State, entry: ^Principal_
 		return {}, .Store_Failed
 	}
 	current := pr.Plan_Current_Record {
-		principal          = plan.principal,
+		principal = plan.principal,
 		current_generation = next_generation,
 		highest_generation = next_generation,
 		current_plan_hash  = record.plan_hash,
@@ -841,13 +857,13 @@ commit_generation :: proc "contextless" (state: ^Plans_State, entry: ^Principal_
 	// The store committed: the values of the generation hold now.
 	values_commit(state, plan.principal, next_generation)
 	slot_index := entry.history_count
-	entry.plans[slot_index] = kept
+	entry.plans[slot_index]       = kept
 	entry.plan_memory[slot_index] = kept_memory
 	kept_by_history = true
 	entry.history[slot_index] = record
-	entry.history_count += 1
-	entry.highest_generation = next_generation
-	entry.current_generation = next_generation
+	entry.history_count      += 1
+	entry.highest_generation  = next_generation
+	entry.current_generation  = next_generation
 	state.counters.total_applies += 1
 	return record, .None
 }
@@ -943,14 +959,16 @@ decimal_put :: proc "contextless" (text: []u8, length: int, word: u64) -> int {
 	digits: [20]u8
 	place := len(digits)
 	value := word
+
 	for {
-		place -= 1
+		place        -= 1
 		digits[place] = u8('0' + value % 10)
-		value /= 10
+		value        /= 10
 		if value == 0 {
 			break
 		}
 	}
+
 	return text_put(text, length, string(digits[place:]))
 }
 
@@ -966,7 +984,7 @@ display_lists_of_difference :: proc "contextless" (state: ^Plans_State, differen
 	// Each side has room for each item: an item goes to one side, and the
 	// side is not known before its item.
 	side_bytes := int(difference.change_count) * DISPLAY_LIST_ITEM_MOST
-	memory := lists.memory
+	memory     := lists.memory
 	if len(memory) < 2 * side_bytes {
 		taken := memory_take(state, 2 * side_bytes)
 		if taken == nil && side_bytes > 0 {
@@ -978,13 +996,14 @@ display_lists_of_difference :: proc "contextless" (state: ^Plans_State, differen
 	}
 	lists^ = {memory = memory}
 	if side_bytes > 0 {
-		lists.added = memory[:side_bytes]
+		lists.added   = memory[:side_bytes]
 		lists.removed = memory[side_bytes:][:side_bytes]
 	}
-	for index in 0 ..< int(difference.change_count) {
+
+	for index in 0..<int(difference.change_count) {
 		item := &difference.changes[index]
 		text: [pr.PLAN_DISPLAY_ITEM_BYTES + 1]u8 // One more byte: an item past the bound is refused, not cut.
-		length := 0
+		length    := 0
 		kind_text := ""
 		switch item.entry_kind {
 		case .None:
@@ -998,13 +1017,13 @@ display_lists_of_difference :: proc "contextless" (state: ^Plans_State, differen
 		case .Store_Grant:
 			kind_text = "store "
 		case .Script_Fonts:
-		// Its one name, script_fonts, says what it is: a kind before it
-		// would say it twice.
+			// Its one name, script_fonts, says what it is: a kind before it
+			// would say it twice.
 		case .Value:
 			// A lock and a default read apart: a lock holds over the choice
 			// of the principal.
-			layer_word := item.change == .Removed ? item.old_value_layer_word : item.new_value_layer_word
-			kind_text = layer_word == u64(chosen_values.Layer.Locked) ? "lock " : "value "
+			layer_word := item.change == .Removed ?item.old_value_layer_word: item.new_value_layer_word
+			kind_text   = layer_word == u64(chosen_values.Layer.Locked) ?"lock ": "value "
 		}
 		length = text_put(text[:], length, kind_text)
 		length = text_put(text[:], length, string(item.name_bytes[:item.name_length]))
@@ -1026,7 +1045,7 @@ display_lists_of_difference :: proc "contextless" (state: ^Plans_State, differen
 			return .Bad_Entry_Kind
 		case .Added:
 			if item.entry_kind == .Store_Grant {
-				length = text_put(text[:], length, item.new_store_rights == .Read_Write ? " read write" : " read")
+				length = text_put(text[:], length, item.new_store_rights == .Read_Write ?" read write": " read")
 			}
 		case .Removed:
 			addition = false
@@ -1035,9 +1054,9 @@ display_lists_of_difference :: proc "contextless" (state: ^Plans_State, differen
 			// each change of one is on the side of the additions.
 			widens := item.added_grants_mask != 0 || item.old_module_hash != item.new_module_hash || (item.old_store_rights == .Read_Only && item.new_store_rights == .Read_Write) || item.entry_kind == .Value
 			if item.entry_kind == .Store_Grant {
-				length = text_put(text[:], length, item.new_store_rights == .Read_Write ? " read write" : " read")
+				length = text_put(text[:], length, item.new_store_rights == .Read_Write ?" read write": " read")
 			} else if item.entry_kind != .Value {
-				length = text_put(text[:], length, widens ? " changed" : " narrowed")
+				length = text_put(text[:], length, widens ?" changed": " narrowed")
 			}
 			addition = widens
 		}
@@ -1058,6 +1077,7 @@ display_lists_of_difference :: proc "contextless" (state: ^Plans_State, differen
 			lists.removed_count += 1
 		}
 	}
+
 	return .None
 }
 
@@ -1065,11 +1085,12 @@ display_lists_of_difference :: proc "contextless" (state: ^Plans_State, differen
 // after the whole text: a caller compares it with the bound.
 @(private = "file")
 text_put :: proc "contextless" (buffer: []u8, offset: int, text: string) -> int {
-	for index in 0 ..< len(text) {
+	for index in 0..<len(text) {
 		if offset + index < len(buffer) {
 			buffer[offset + index] = text[index]
 		}
 	}
+
 	return offset + len(text)
 }
 
@@ -1147,13 +1168,13 @@ apply_request :: proc "contextless" (
 	}
 	state.counters.total_diffs += 1
 	entry.pending = {
-		active             = true,
-		step               = .Apply,
+		active = true,
+		step   = .Apply,
 		display_serial     = serial,
 		expected_plan_hash = out_diff.current_plan_hash,
 		proposed_plan_hash = out_diff.proposed_plan_hash,
-		plan               = kept,
-		plan_memory        = kept_memory,
+		plan        = kept,
+		plan_memory = kept_memory,
 	}
 	return serial, .None
 }
@@ -1338,8 +1359,8 @@ rollback_request :: proc "contextless" (
 	}
 	state.counters.total_diffs += 1
 	entry.pending = {
-		active             = true,
-		step               = .Rollback,
+		active = true,
+		step   = .Rollback,
 		display_serial     = serial,
 		expected_plan_hash = out_diff.current_plan_hash,
 		proposed_plan_hash = selected.plan_hash,
@@ -1417,7 +1438,7 @@ rollback_commit :: proc "contextless" (
 		return {}, refusal
 	}
 	current := pr.Plan_Current_Record {
-		principal          = principal,
+		principal = principal,
 		current_generation = selected.generation,
 		highest_generation = entry.highest_generation,
 		current_plan_hash  = selected.plan_hash,
@@ -1443,7 +1464,7 @@ rollback_commit :: proc "contextless" (
 		return {}, .Store_Failed
 	}
 	values_commit(state, principal, selected.generation)
-	entry.current_generation = selected.generation
+	entry.current_generation        = selected.generation
 	state.counters.total_rollbacks += 1
 	return selected, .None
 }
@@ -1484,9 +1505,11 @@ history_snapshot :: proc "contextless" (
 		return 0, 0, entry_refusal
 	}
 	limit := min(int(entry.history_count), len(out))
-	for index in 0 ..< limit {
+
+	for index in 0..<limit {
 		out[index] = entry.history[index]
 	}
+
 	return limit, entry.current_generation, .None
 }
 

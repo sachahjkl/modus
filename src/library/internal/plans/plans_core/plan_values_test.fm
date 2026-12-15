@@ -61,7 +61,7 @@ the_values_of_a_plan_become_one_set :: proc(t: ^testing.T) {
 values_with_no_port_or_a_refusal_are_refused :: proc(t: ^testing.T) {
 	state := test_plans_state_new()
 	defer test_plans_state_free(state)
-	plan := test_plan(0, 0)
+	plan     := test_plan(0, 0)
 	entry, _ := pr.plan_entry_make_value("display", "bar_edge", 2, .Plan_Default)
 	plan.entries[0], plan.entry_count = entry, 1
 	testing.expect_value(t, values_give(state, MACHINE_PRINCIPAL, &plan, 1, .Apply), pr.Plan_Refusal.Values_Refused)
@@ -70,6 +70,7 @@ values_with_no_port_or_a_refusal_are_refused :: proc(t: ^testing.T) {
 	refuse :: proc "contextless" (user: rawptr, set: []u8, step: rd.Plan_Roles_Step) -> (problem: plan_values.Set_Problem, answered: bool) {
 		return .Bad_Record, true
 	}
+
 	silent :: proc "contextless" (user: rawptr, set: []u8, step: rd.Plan_Roles_Step) -> (problem: plan_values.Set_Problem, answered: bool) {
 		return .None, false
 	}
@@ -89,27 +90,30 @@ values_with_no_port_or_a_refusal_are_refused :: proc(t: ^testing.T) {
 a_refused_send_again_of_the_values_marks_the_state :: proc(t: ^testing.T) {
 	state := test_plans_state_new()
 	defer test_plans_state_free(state)
-	plan := test_plan(0, 0)
+	plan     := test_plan(0, 0)
 	entry, _ := pr.plan_entry_make_value("display", "bar_edge", 2, .Plan_Default)
 	plan.entries[0], plan.entry_count = entry, 1
 	take :: proc "contextless" (user: rawptr, set: []u8, step: rd.Plan_Roles_Step) -> (problem: plan_values.Set_Problem, answered: bool) {
 		resend_sends += 1
 		return .None, true
 	}
+
 	refuse_rollback :: proc "contextless" (user: rawptr, set: []u8, step: rd.Plan_Roles_Step) -> (problem: plan_values.Set_Problem, answered: bool) {
 		resend_sends += 1
-		return step == .Rollback ? .Bad_Record : .None, true
+		return step == .Rollback ? .Bad_Record: .None, true
 	}
+
 	silent :: proc "contextless" (user: rawptr, set: []u8, step: rd.Plan_Roles_Step) -> (problem: plan_values.Set_Problem, answered: bool) {
 		resend_sends += 1
 		return .None, false
 	}
+
 	pause :: proc "contextless" (user: rawptr) {
 		resend_pauses += 1
 	}
 	state.roles.pause = pause
-	state.values = {replace = take}
-	resend_sends = 0
+	state.values      = {replace = take}
+	resend_sends      = 0
 	testing.expect(t, values_resend(state, MACHINE_PRINCIPAL, &plan, 3))
 	testing.expect(t, !state.values_unreconciled && resend_sends == 1)
 	state.values = {replace = refuse_rollback}
@@ -167,8 +171,8 @@ any_word :: proc "contextless" (word: u64) -> bool {
 // texts, 32 of 256 bytes for one owner, fits the set.
 @(test)
 a_text_of_the_plan_reaches_its_owner :: proc(t: ^testing.T) {
-	plan := test_plan(0, 0)
-	home, _ := pr.plan_entry_make_text_value("browser", "home", "http://example.org/a,b", .Plan_Default)
+	plan        := test_plan(0, 0)
+	home, _     := pr.plan_entry_make_text_value("browser", "home", "http://example.org/a,b", .Plan_Default)
 	interval, _ := pr.plan_entry_make_value("monitor", "sample_interval", 1000, .Locked)
 	plan.entries[0], plan.entries[1], plan.entry_count = home, interval, 2
 	out: [plan_values.SET_SIZE]u8
@@ -187,31 +191,35 @@ a_text_of_the_plan_reaches_its_owner :: proc(t: ^testing.T) {
 	testing.expect(t, text_found && text == "http://example.org/a,b" && layer == .Plan_Default)
 	_, word_found := chosen_values.find(read.defaults, "home")
 	testing.expect(t, !word_found)
-	monitor, _ := plan_values.owner_values_of(out[:], "monitor")
+	monitor, _    := plan_values.owner_values_of(out[:], "monitor")
 	word, word_ok := chosen_values.find(monitor.locks, "sample_interval")
 	testing.expect(t, word_ok && word == 1000)
 	// 32 texts of 256 bytes for one owner.
 	TEXTS :: 32
 	full := test_plan(0, 0, TEXTS)
 	long: [pr.PLAN_VALUE_TEXT_BYTES]u8
+
 	for &b in long {
 		b = 'a'
 	}
+
 	field: [3]u8 = {'f', 'a', 'a'}
-	for index in 0 ..< TEXTS {
-		field[1], field[2] = 'a' + u8(index / 26), 'a' + u8(index % 26)
+
+	for index in 0..<TEXTS {
+		field[1], field[2]     = 'a' + u8(index / 26), 'a' + u8(index % 26)
 		full.entries[index], _ = pr.plan_entry_make_text_value("browser", string(field[:]), string(long[:]), .Plan_Default)
 	}
+
 	// 32 texts of 256 bytes do not fit the page of one owner: the border of
 	// the plan refuses them at the entry that passes the page, and the core
 	// would refuse the set; the entries that fit pass.
 	full.entry_count = TEXTS
-	refusal, bad := pr.plan_validate(&full)
+	refusal, bad    := pr.plan_validate(&full)
 	testing.expect_value(t, refusal, pr.Plan_Refusal.Values_Too_Large)
 	per_entry := chosen_values.ENTRY_SIZE + pr.PLAN_VALUE_TEXT_BYTES
 	testing.expect_value(t, int(bad), plan_values.OWNER_BYTES_MOST / per_entry)
 	full.entry_count = bad
-	fitting, _ := pr.plan_validate(&full)
+	fitting, _      := pr.plan_validate(&full)
 	testing.expect_value(t, fitting, pr.Plan_Refusal.None)
 	fitting_written, fitting_ok := plan_values_set_of(&full, 3, out[:])
 	testing.expect(t, fitting_ok && fitting_written > 0)

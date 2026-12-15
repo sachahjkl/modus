@@ -15,38 +15,38 @@
 
 // Lifecycle state of one tracked client call across holder restarts.
 Client_Call_State :: enum u32 {
-	None                  = 0,
-	In_Flight             = 1,
+	None      = 0,
+	In_Flight = 1,
 	Waiting_For_Reconnect = 2,
 	Ready_To_Resend       = 3,
-	Completed             = 4,
-	Failed                = 5,
+	Completed = 4,
+	Failed    = 5,
 }
 
 // Action the client library must take after observing a connection page state
 // or receiving a completion.
 Client_Retry_Decision :: enum u32 {
-	None                           = 0,
-	Continue_Waiting               = 1,
-	Complete_With_Answer           = 2,
-	Resend_To_New_Holder           = 3,
+	None = 0,
+	Continue_Waiting     = 1,
+	Complete_With_Answer = 2,
+	Resend_To_New_Holder = 3,
 	Return_Holder_Stopped_In_Flight = 4,
-	Return_Connection_Closed       = 5,
-	Refuse_Invalid_Input           = 6,
+	Return_Connection_Closed        = 5,
+	Refuse_Invalid_Input = 6,
 }
 
 // Pure per-call retry tracker owned by the client library.
 Client_Call_Tracker :: struct {
-	replay_rule:            Call_Replay_Rule,
-	request_serial:         u64,
+	replay_rule:    Call_Replay_Rule,
+	request_serial: u64,
 	sent_holder_generation: u64,
-	retries_used:           u32,
-	state:                  Client_Call_State,
-	completed_result_word:  u64,
+	retries_used: u32,
+	state:        Client_Call_State,
+	completed_result_word: u64,
 	// The outcome that the client library gives its caller for a call that
 	// the tracker ended with no answer (the state Failed): a call that left
 	// and lost its holder or its connection is in doubt.
-	ended_outcome:          call_outcome.Call_Outcome,
+	ended_outcome: call_outcome.Call_Outcome,
 }
 
 // client_call_ended_outcome gives the call outcome that the client library
@@ -93,13 +93,13 @@ client_call_begin :: proc "contextless" (
 	if valid_rule == .Serial_Tracked && request_serial == 0 {
 		return {}, false
 	}
-	return Client_Call_Tracker{
-		replay_rule            = valid_rule,
-		request_serial         = request_serial,
+	return Client_Call_Tracker {
+		replay_rule    = valid_rule,
+		request_serial = request_serial,
 		sent_holder_generation = snapshot.holder_generation,
-		retries_used           = 0,
-		state                  = .In_Flight,
-		completed_result_word  = 0,
+		retries_used = 0,
+		state        = .In_Flight,
+		completed_result_word = 0,
 	}, true
 }
 

@@ -32,9 +32,10 @@ expect_same_forms :: proc(t: ^testing.T, query, name: string, label: string) -> 
 // `ends` at its end.
 @(private = "file")
 name_of_length :: proc(buffer: []u8, length: int, ends: string) -> string {
-	for index in 0 ..< length {
+	for index in 0..<length {
 		buffer[index] = 'x'
 	}
+
 	copy(buffer[max(length - len(ends), 0):length], ends)
 	return string(buffer[:length])
 }
@@ -60,10 +61,12 @@ vector_form_at_the_edges :: proc(t: ^testing.T) {
 	expect_match(t, "a", "a", true, "one byte")
 	expect_match(t, "A", "a", true, "one byte in upper case")
 	expect_match(t, "b", "a", false, "one byte that differs")
+
 	for length in (int.[15, 16, 17, 31, 32, 33]) {
 		expect_match(t, "xq", name_of_length(buffer[:], length, "q"), true, "a name at a block border, match at last byte")
 		expect_match(t, "qx", name_of_length(buffer[:], length, "q"), false, "a name at a block border, no match at last byte")
 	}
+
 	// The bound of the scan: byte 127 is read, byte 128 is not.
 	expect_match(t, "q", name_of_length(buffer[:], NAME_SCAN_LIMIT - 1, "q"), true, "the match at byte 126")
 	expect_match(t, "q", name_of_length(buffer[:], NAME_SCAN_LIMIT, "q"), true, "the match at byte 127, the last that the match reads")
@@ -71,9 +74,11 @@ vector_form_at_the_edges :: proc(t: ^testing.T) {
 	expect_match(t, "xxxq", name_of_length(buffer[:], NAME_SCAN_LIMIT, "q"), true, "a window at the end of the bound")
 	// The query bound: 64 bytes match, 65 bytes match nothing.
 	query: [QUERY_LIMIT + 1]u8
+
 	for &value in query {
 		value = 'x'
 	}
+
 	expect_match(t, string(query[:QUERY_LIMIT]), name_of_length(buffer[:], NAME_SCAN_LIMIT, ""), true, "a query of 64 bytes")
 	expect_match(t, string(query[:]), name_of_length(buffer[:], NAME_SCAN_LIMIT, ""), false, "a query of 65 bytes")
 	// The neighbours of the letters: '@' and '[' are no letter, and '`'
@@ -137,16 +142,18 @@ FUZZ_CASES :: 200_000
 // passes run; the lengths reach past each bound.
 @(test)
 vector_form_gives_the_result_of_the_scalar_form :: proc(t: ^testing.T) {
-	generator := Generator{FUZZ_SEED}
+	generator := Generator {FUZZ_SEED}
 	name_bytes: [NAME_SCAN_LIMIT + 32]u8
 	query_bytes: [QUERY_LIMIT + 8]u8
 	matched_cases := 0
-	for _ in 0 ..< FUZZ_CASES {
+
+	for _ in 0..<FUZZ_CASES {
 		// Mostly ASCII names, where the vector form runs; one in eight
 		// takes a piece past ASCII.
-		pieces := generator_below(&generator, 8) == 0 ? len(FUZZ_PIECES) : len(FUZZ_PIECES) - 6
+		pieces        := generator_below(&generator, 8) == 0 ?len(FUZZ_PIECES): len(FUZZ_PIECES) - 6
 		target_length := generator_below(&generator, len(name_bytes) + 1)
-		name_length := 0
+		name_length   := 0
+
 		for name_length < target_length {
 			piece := FUZZ_PIECES[generator_below(&generator, pieces)]
 			if name_length + len(piece) > target_length {
@@ -155,11 +162,13 @@ vector_form_gives_the_result_of_the_scalar_form :: proc(t: ^testing.T) {
 			copy(name_bytes[name_length:], piece)
 			name_length += len(piece)
 		}
-		name := string(name_bytes[:name_length])
+
+		name         := string(name_bytes[:name_length])
 		query_length := 0
 		if generator_below(&generator, 4) == 0 {
 			// A random query.
 			target := generator_below(&generator, len(query_bytes) + 1)
+
 			for query_length < target {
 				piece := FUZZ_PIECES[generator_below(&generator, pieces)]
 				if query_length + len(piece) > target {
@@ -171,7 +180,7 @@ vector_form_gives_the_result_of_the_scalar_form :: proc(t: ^testing.T) {
 		} else {
 			// Bytes of the name in their order, the case of a letter
 			// changed now and then.
-			for index in 0 ..< name_length {
+			for index in 0..<name_length {
 				if query_length < len(query_bytes) && generator_below(&generator, 6) == 0 {
 					value := name_bytes[index]
 					if value >= 'a' && value <= 'z' && generator_below(&generator, 2) == 0 {
@@ -190,6 +199,7 @@ vector_form_gives_the_result_of_the_scalar_form :: proc(t: ^testing.T) {
 			matched_cases += 1
 		}
 	}
+
 	testing.expect(t, matched_cases > 0, "random fuzz cases must produce matches")
 }
 
@@ -207,11 +217,12 @@ FOLDER_WORDS := string.["src", "library", "support", "contract", "private", "mod
 // file paths (`src/library/modus/line_editor/word_word.odin`).
 @(private = "file")
 realistic_names :: proc(arena: ^memory.Arena, count: int, bytes: ^strings.Builder, names: ^collections.Array(string)) {
-	generator := Generator{0x2545_F491_4F6C_DD1D}
+	generator := Generator {0x2545_F491_4F6C_DD1D}
 	strings.clear(bytes)
 	collections.clear(names)
 	ends := collections.array_make(int, 0, memory.arena_allocator(arena))
-	for number in 0 ..< count {
+
+	for number in 0..<count {
 		switch number % 3 {
 		case 0:
 			_, _ = strings.builder_write_string(bytes, SERVICE_WORDS[generator_below(&generator, len(SERVICE_WORDS))])
@@ -226,21 +237,24 @@ realistic_names :: proc(arena: ^memory.Arena, count: int, bytes: ^strings.Builde
 			_, _ = strings.builder_write_string(bytes, "_")
 			_, _ = strings.builder_write_string(bytes, SERVICE_WORDS[generator_below(&generator, len(SERVICE_WORDS))])
 		case 2:
-			for _ in 0 ..< 2 + generator_below(&generator, 4) {
+			for _ in 0..<2 + generator_below(&generator, 4) {
 				_, _ = strings.builder_write_string(bytes, FOLDER_WORDS[generator_below(&generator, len(FOLDER_WORDS))])
 				_, _ = strings.builder_write_string(bytes, "/")
 			}
+
 			_, _ = strings.builder_write_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
 			_, _ = strings.builder_write_string(bytes, "_")
 			_, _ = strings.builder_write_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
-			_, _ = strings.builder_write_string(bytes, generator_below(&generator, 2) == 0 ? ".odin" : ".md")
+			_, _ = strings.builder_write_string(bytes, generator_below(&generator, 2) == 0 ?".odin": ".md")
 		}
 		_ = collections.append(&ends, bytes.length)
 	}
-	raw := transmute([]u8)strings.to_string(bytes)
+
+	raw   := transmute([]u8) strings.to_string(bytes)
 	start := 0
+
 	for end in collections.to_slice(&ends) {
-		_ = collections.append(names, string(raw[start:end]))
+		_     = collections.append(names, string(raw[start:end]))
 		start = end
 	}
 }
@@ -257,35 +271,41 @@ fuzzy_match_speed_of_each_form :: proc(t: ^testing.T) {
 	ARENA_BYTES :: 32 * 1024 * 1024
 	backing := ([^]u8)(_rt.heap_alloc(ARENA_BYTES))[:ARENA_BYTES]
 	defer _rt.heap_free(raw_data(backing))
-	arena := memory.arena_make(backing)
+	arena   := memory.arena_make(backing)
 	QUERIES := string.["mcnt", "stwr", "srclinedit", "zqj"]
 	MATCHES_PER_MEASURE :: 300_000
+
 	for count in (int.[100, 10_000, 100_000]) {
 		memory.arena_clear(&arena)
 		bytes := strings.builder_make(0, memory.arena_allocator(&arena))
 		names := collections.array_make(string, 0, memory.arena_allocator(&arena))
 		realistic_names(&arena, count, &bytes, &names)
 		name_slice := collections.to_slice(&names)
+
 		for query in QUERIES {
 			rounds := max(1, MATCHES_PER_MEASURE / count)
 			scalar_matched, vector_matched := 0, 0
 			started := os.monotonic_nanoseconds()
-			for _ in 0 ..< rounds {
+
+			for _ in 0..<rounds {
 				for name in name_slice {
 					if _, _, matched := fuzzy_match_scalar(query, name); matched {
 						scalar_matched += 1
 					}
 				}
 			}
+
 			scalar_ns := os.monotonic_nanoseconds() - started
-			started = os.monotonic_nanoseconds()
-			for _ in 0 ..< rounds {
+			started    = os.monotonic_nanoseconds()
+
+			for _ in 0..<rounds {
 				for name in name_slice {
 					if _, _, matched := fuzzy_match_vectors(query, name); matched {
 						vector_matched += 1
 					}
 				}
 			}
+
 			vector_ns := os.monotonic_nanoseconds() - started
 			testing.expect(t, scalar_matched == vector_matched, "scalar and vector forms matched different counts")
 			per_second :: proc(total_names: int, spent_ns: i64) -> f64 {

@@ -14,6 +14,7 @@ rows_hash_of :: proc(first: u8) -> (hash: [HASH_SIZE]u8) {
 	for &byte, index in hash {
 		byte = first + u8(index)
 	}
+
 	return
 }
 
@@ -22,6 +23,7 @@ rows_key_of :: proc(first: u8) -> (key: [CLIENT_KEY_SIZE]u8) {
 	for &byte, index in key {
 		byte = first ~ u8(index + 1)
 	}
+
 	return
 }
 
@@ -34,24 +36,27 @@ a_table_out_of_its_bounds_gives_no_set_of_rows :: proc(t: ^testing.T) {
 	request: rd.Disk_Rows_Set_Request
 	testing.expect(t, !disk_rows_set_request_of_table(nil, 0, 1, &request))
 	bad_counts := (struct {
-		rows: int,
-		keys: int,
-	}).[{-1, 0}, {ROW_CAPACITY + 1, 0}, {0, -1}, {0, CLIENT_KEY_CAPACITY + 1}, {max(int), 0}]
+			rows: int,
+			keys: int,
+		}).[{-1, 0}, {ROW_CAPACITY + 1, 0}, {0, -1}, {0, CLIENT_KEY_CAPACITY + 1}, {max(int), 0}]
+
 	for counts in bad_counts {
 		table: Grant_Table
 		table.count = counts.rows
 		table.client_key_count = counts.keys
-		request.generation = 7
+		request.generation     = 7
 		testing.expect(t, !disk_rows_set_request_of_table(&table, 0, 1, &request))
-		testing.expect(t, request == rd.Disk_Rows_Set_Request{})
+		testing.expect(t, request == rd.Disk_Rows_Set_Request {})
 	}
+
 	for length in (int.[0, -1, NAME_LIMIT + 1]) {
 		table: Grant_Table
 		testing.expect_value(t, table_allow(&table, "store_one", rows_hash_of(1), .Store), Table_Problem.None)
 		table.rows[0].nickname_length = length
 		testing.expect(t, !disk_rows_set_request_of_table(&table, 0, 1, &request), "a nickname of %d bytes is sent")
-		testing.expect(t, request == rd.Disk_Rows_Set_Request{})
+		testing.expect(t, request == rd.Disk_Rows_Set_Request {})
 	}
+
 	named: Grant_Table
 	testing.expect_value(t, table_allow(&named, "policy", rows_hash_of(2), .Store), Table_Problem.None)
 	named.rows[0].grants = {.Start_Policy}
@@ -93,13 +98,16 @@ the_rows_of_a_table_become_one_set_that_passes_the_border :: proc(t: ^testing.T)
 
 	// The capacity of the rows and of the keys of one table fits one set.
 	full: Grant_Table
-	for index in 0 ..< ROW_CAPACITY {
+
+	for index in 0..<ROW_CAPACITY {
 		name := u8.['r', 'o', 'w', 'a' + u8(index)]
 		testing.expect_value(t, table_allow(&full, string(name[:]), rows_hash_of(u8(index + 1)), .Store), Table_Problem.None)
 	}
-	for index in 0 ..< CLIENT_KEY_CAPACITY {
+
+	for index in 0..<CLIENT_KEY_CAPACITY {
 		testing.expect_value(t, table_client_key_add(&full, rows_key_of(u8(index + 1))), Table_Problem.None)
 	}
+
 	testing.expect(t, disk_rows_set_request_of_table(&full, 1, 1, &request))
 	testing.expect_value(t, request.row_count, u32(ROW_CAPACITY + CLIENT_KEY_CAPACITY))
 }

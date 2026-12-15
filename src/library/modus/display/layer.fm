@@ -32,11 +32,12 @@ layer_config_to_values :: proc "contextless" (cfg: wm_protocol.Layer_Config) -> 
 
 // Decodes and validates the [7]u64 payload of Command.Layer_Configure.
 layer_config_of_values :: proc "contextless" (values: [7]u64) -> (cfg: wm_protocol.Layer_Config, ok: bool) {
-	for i in 3 ..< len(values) {
+	for i in 3..<len(values) {
 		if values[i] != 0 {
 			return {}, false
 		}
 	}
+
 	buf: [wm_protocol.LAYER_CONFIG_SIZE]u8
 	byte_order.write_u64_little_endian(buf[:], 0, values[0])
 	byte_order.write_u64_little_endian(buf[:], 8, values[1])
@@ -58,21 +59,25 @@ layer_input_region_parts :: proc "contextless" (
 		return 0, false
 	}
 	total := int(region.count)
+
 	for first := 0; first == 0 || first < total; first += LAYER_INPUT_RECTS_PER_PART {
 		rec := ring.Record {
 			kind = u32(Command.Layer_Set_Input_Region),
 		}
 		rec.values[0] = (u64(first) << 32) | u64(total)
 		end := min(first + LAYER_INPUT_RECTS_PER_PART, total)
-		for idx in first ..< end {
-			r := region.rects[idx]
+
+		for idx in first..<end {
+			r    := region.rects[idx]
 			slot := idx - first
 			rec.values[1 + slot * 2] = (u64(u32(r.y)) << 32) | u64(u32(r.x))
 			rec.values[2 + slot * 2] = (u64(u32(r.height)) << 32) | u64(u32(r.width))
 		}
+
 		out_parts[part_count] = rec
 		part_count += 1
 	}
+
 	return part_count, true
 }
 
@@ -99,9 +104,10 @@ layer_input_region_part_of_values :: proc "contextless" (
 		return 0, 0, {}, 0, false, false
 	}
 	total_count = int(total_u32)
-	first = int(first_u32)
-	part_len = min(LAYER_INPUT_RECTS_PER_PART, total_count - first)
-	for slot in 0 ..< LAYER_INPUT_RECTS_PER_PART {
+	first       = int(first_u32)
+	part_len    = min(LAYER_INPUT_RECTS_PER_PART, total_count - first)
+
+	for slot in 0..<LAYER_INPUT_RECTS_PER_PART {
 		w0 := values[1 + slot * 2]
 		w1 := values[2 + slot * 2]
 		if slot < part_len {
@@ -115,6 +121,7 @@ layer_input_region_part_of_values :: proc "contextless" (
 			return 0, 0, {}, 0, false, false
 		}
 	}
+
 	last = first + LAYER_INPUT_RECTS_PER_PART >= total_count
 	return total_count, first, rects, part_len, last, true
 }
@@ -124,11 +131,13 @@ layer_mapped_of_values :: proc "contextless" (values: [7]u64) -> (mapped: bool, 
 	if values[0] > 1 {
 		return false, false
 	}
-	for i in 1 ..< len(values) {
+
+	for i in 1..<len(values) {
 		if values[i] != 0 {
 			return false, false
 		}
 	}
+
 	return values[0] == 1, true
 }
 
@@ -141,7 +150,7 @@ layer_configure :: proc "contextless" (window: ^Window, cfg: wm_protocol.Layer_C
 	values := layer_config_to_values(cfg) or {
 		return false
 	}
-	return system.send(&window.ring.commands, ring.Record{kind = u32(Command.Layer_Configure), values = values})
+	return system.send(&window.ring.commands, ring.Record {kind = u32(Command.Layer_Configure), values = values})
 }
 
 // Sets the local-space pointer hit-test region of a layer surface.
@@ -159,11 +168,13 @@ layer_set_input_region :: proc "contextless" (window: ^Window, region: wm_protoc
 	if free_slots < u32(part_count) {
 		return false
 	}
-	for i in 0 ..< part_count {
+
+	for i in 0..<part_count {
 		if !system.send(&window.ring.commands, parts[i]) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -172,5 +183,5 @@ layer_set_mapped :: proc "contextless" (window: ^Window, mapped: bool) -> bool {
 	if window == nil || window.ring.head == nil {
 		return false
 	}
-	return system.send(&window.ring.commands, ring.Record{kind = u32(Command.Layer_Set_Mapped), values = {0 = mapped ? u64(1) : u64(0)}})
+	return system.send(&window.ring.commands, ring.Record {kind = u32(Command.Layer_Set_Mapped), values = {0 = mapped ?u64(1): u64(0)}})
 }

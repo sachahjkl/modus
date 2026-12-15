@@ -70,7 +70,7 @@ process_find :: proc "contextless" (name: ^string, error: ^errors.Error_Record) 
 		outcome, _ = call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Processes, 1)
 		return 0, 0, outcome
 	}
-	count := copy(copied[:], name^)
+	count       := copy(copied[:], name^)
 	slot, serial = slot_of(string(copied[:count]))
 	if slot == 0 {
 		outcome, _ = call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Processes, 1)
@@ -124,7 +124,8 @@ mappings :: proc "c" (process: ^string, result: ^[]Mapping, error: ^errors.Error
 	}
 	system.start_modules_read(start_modules, slot, serial, &call_modules)
 	modules := call_modules.modules[:call_modules.count]
-	count := int(min(call_mappings.count, op.MAPPING_REPORT_CAPACITY))
+	count   := int(min(call_mappings.count, op.MAPPING_REPORT_CAPACITY))
+
 	for &item, number in call_mappings.mappings[:count] {
 		if number >= len(result^) {
 			break
@@ -138,16 +139,17 @@ mappings :: proc "c" (process: ^string, result: ^[]Mapping, error: ^errors.Error
 			}
 		}
 		copy(row.kind[:], addresses.KIND_NAMES[addresses.kind_of(item, modules)])
-		row.rights = {'r', .Write in item.flags ? 'w' : '-', .Execute in item.flags ? 'x' : '-', 0}
+		row.rights = {'r', .Write in item.flags ?'w': '-', .Execute in item.flags ?'x': '-', 0}
 	}
+
 	return .Succeeded, i64(count)
 }
 
 @(rodata)
 thread_states := [op.Process_State]string {
-	.None    = "",
+	.None = "",
 	.Created = "created",
-	.Ready   = "ready",
+	.Ready = "ready",
 	.Waiting = "waiting",
 	.Stopped = "stopped",
 }
@@ -189,6 +191,7 @@ threads :: proc "c" (process: ^string, result: ^[]Thread, error: ^errors.Error_R
 		return outcome, 0
 	}
 	count := int(min(call_threads.count, op.THREAD_REPORT_CAPACITY))
+
 	for &item, number in call_threads.threads[:count] {
 		if number >= len(result^) {
 			break
@@ -203,12 +206,13 @@ threads :: proc "c" (process: ^string, result: ^[]Thread, error: ^errors.Error_R
 			lag       = item.lag,
 			time      = i64(item.run_time),
 			words     = i64(item.words),
-			deadline  = item.deadline == op.WAIT_FOREVER || item.deadline == 0 ? -1 : i64(item.deadline),
+			deadline  = item.deadline == op.WAIT_FOREVER || item.deadline == 0 ? - 1: i64(item.deadline),
 		}
 		if item.state <= max(op.Process_State) {
 			copy(result[number].state[:], thread_states[item.state])
 		}
 	}
+
 	return .Succeeded, i64(count)
 }
 
@@ -243,6 +247,7 @@ modules :: proc "c" (process: ^string, result: ^[]Module, error: ^errors.Error_R
 		return found, 0
 	}
 	system.start_modules_read(start_modules, slot, serial, &call_modules)
+
 	for &record, index in call_modules.modules[:call_modules.count] {
 		if index >= len(result^) do break
 		row := &result[index]
@@ -253,5 +258,6 @@ modules :: proc "c" (process: ^string, result: ^[]Module, error: ^errors.Error_R
 		disk_process.hash_write(&row.hash, record.hash)
 		copy(row.writer[:], "starter")
 	}
+
 	return .Succeeded, i64(call_modules.count)
 }

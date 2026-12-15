@@ -102,22 +102,22 @@ Insert_Result :: enum u8 {
 // (which may evict only Same_Principal) from global private ceiling or table
 // pressure (which may evict Any_Private once principal quota fits).
 Private_Admit_Need :: enum u8 {
-	Ready                = 0,
+	Ready = 0,
 	Need_Principal_Pages = 1,
 	Need_Global_Or_Slot  = 2,
-	Impossible           = 3,
+	Impossible = 3,
 }
 
 // Closed set of outcomes from selecting a non-crashing eviction candidate.
 Evict_Result :: enum u8 {
-	Found            = 0,
-	None_Eligible    = 1,
+	Found         = 0,
+	None_Eligible = 1,
 	Invalid_Argument = 2,
 }
 
 // Closed set of outcomes from durable pin mutations.
 Pin_Result :: enum u8 {
-	Ok               = 0,
+	Ok = 0,
 	Quota_Exceeded   = 1,
 	Table_Full       = 2,
 	Count_Limit      = 3,
@@ -143,14 +143,14 @@ default_cache_config :: proc "contextless" () -> Cache_Config {
 
 // One cached read-only memory object tracked by storage.
 Cache_Entry :: struct {
-	occupied:       bool,
-	class:          Cache_Class,
-	principal_id:   u64, // Always 0 for Public_System.
-	store_index:    u32, // Always 0 for Public_System.
-	memory_handle:  u64, // Kernel handle retained by storage.
-	byte_size:      u64, // Exact object byte length.
-	pages:          u64, // Kernel pages charged to the entry's budget.
-	hash:           blake3.Hash,
+	occupied:      bool,
+	class:         Cache_Class,
+	principal_id:  u64, // Always 0 for Public_System.
+	store_index:   u32, // Always 0 for Public_System.
+	memory_handle: u64, // Kernel handle retained by storage.
+	byte_size:     u64, // Exact object byte length.
+	pages:         u64, // Kernel pages charged to the entry's budget.
+	hash: blake3.Hash,
 	last_used_tick: u64, // Monotonic counter for deterministic LRU selection.
 }
 
@@ -163,7 +163,7 @@ Evicted_Entry :: struct {
 	memory_handle: u64,
 	byte_size:     u64,
 	pages:         u64,
-	hash:          blake3.Hash,
+	hash: blake3.Hash,
 }
 
 // Callback queried during eviction to read kernel Handle_State.holdings without
@@ -172,9 +172,9 @@ Holdings_Query :: #type proc "contextless" (memory_handle: u64, user_data: rawpt
 
 // Split read-only mapped-object cache with zero heap allocation.
 Cache :: struct {
-	config:             Cache_Config,
-	tick:               u64,
-	public_count:       int,
+	config:       Cache_Config,
+	tick:         u64,
+	public_count: int,
 	public_pages_used:  u64,
 	private_count:      int,
 	private_pages_used: u64,
@@ -203,7 +203,7 @@ Pin_Info :: struct {
 Pin_Table :: struct {
 	principal_pin_quota: u32,
 	entry_count:         int,
-	entries:             [PIN_CAPACITY]Pin_Entry,
+	entries: [PIN_CAPACITY]Pin_Entry,
 }
 
 // pages_for_bytes computes the kernel page count required to back an object of
@@ -253,11 +253,13 @@ principal_private_pages_used :: proc "contextless" (cache: ^Cache, principal_id:
 		return 0
 	}
 	total: u64 = 0
+
 	for &entry in cache.private_entries {
 		if entry.occupied && entry.principal_id == principal_id {
 			total += entry.pages
 		}
 	}
+
 	return total
 }
 
@@ -285,12 +287,14 @@ lookup_public :: proc "contextless" (cache: ^Cache, hash: blake3.Hash) -> (entry
 	if cache == nil {
 		return nil, -1, false
 	}
+
 	for &candidate, index in cache.public_entries {
 		if candidate.occupied && candidate.hash == hash {
 			candidate.last_used_tick = next_tick(cache)
 			return &candidate, index, true
 		}
 	}
+
 	return nil, -1, false
 }
 
@@ -301,12 +305,14 @@ lookup_private :: proc "contextless" (cache: ^Cache, principal_id: u64, store_in
 	if cache == nil {
 		return nil, -1, false
 	}
+
 	for &candidate, index in cache.private_entries {
 		if candidate.occupied && candidate.principal_id == principal_id && candidate.store_index == store_index && candidate.hash == hash {
 			candidate.last_used_tick = next_tick(cache)
 			return &candidate, index, true
 		}
 	}
+
 	return nil, -1, false
 }
 
@@ -327,6 +333,7 @@ insert_public :: proc "contextless" (
 		return -1, .Invalid_Argument
 	}
 	free_slot := -1
+
 	for &candidate, index in cache.public_entries {
 		if candidate.occupied {
 			if candidate.hash == hash {
@@ -337,6 +344,7 @@ insert_public :: proc "contextless" (
 			free_slot = index
 		}
 	}
+
 	if free_slot < 0 {
 		return -1, .Table_Full
 	}
@@ -344,17 +352,17 @@ insert_public :: proc "contextless" (
 		return -1, .Quota_Exceeded
 	}
 	cache.public_entries[free_slot] = {
-		occupied       = true,
-		class          = .Public_System,
-		principal_id   = 0,
-		store_index    = 0,
-		memory_handle  = memory_handle,
-		byte_size      = byte_size,
-		pages          = pages,
-		hash           = hash,
+		occupied      = true,
+		class         = .Public_System,
+		principal_id  = 0,
+		store_index   = 0,
+		memory_handle = memory_handle,
+		byte_size     = byte_size,
+		pages         = pages,
+		hash = hash,
 		last_used_tick = next_tick(cache),
 	}
-	cache.public_count += 1
+	cache.public_count      += 1
 	cache.public_pages_used += pages
 	return free_slot, .Inserted
 }
@@ -380,6 +388,7 @@ insert_private :: proc "contextless" (
 	}
 	free_slot := -1
 	principal_used: u64 = 0
+
 	for &candidate, index in cache.private_entries {
 		if candidate.occupied {
 			if candidate.principal_id == principal_id {
@@ -393,6 +402,7 @@ insert_private :: proc "contextless" (
 			free_slot = index
 		}
 	}
+
 	if free_slot < 0 {
 		return -1, .Table_Full
 	}
@@ -403,17 +413,17 @@ insert_private :: proc "contextless" (
 		return -1, .Quota_Exceeded
 	}
 	cache.private_entries[free_slot] = {
-		occupied       = true,
-		class          = .Private_Principal,
-		principal_id   = principal_id,
-		store_index    = store_index,
-		memory_handle  = memory_handle,
-		byte_size      = byte_size,
-		pages          = pages,
-		hash           = hash,
+		occupied      = true,
+		class         = .Private_Principal,
+		principal_id  = principal_id,
+		store_index   = store_index,
+		memory_handle = memory_handle,
+		byte_size     = byte_size,
+		pages         = pages,
+		hash = hash,
 		last_used_tick = next_tick(cache),
 	}
-	cache.private_count += 1
+	cache.private_count      += 1
 	cache.private_pages_used += pages
 	return free_slot, .Inserted
 }
@@ -436,7 +446,7 @@ evict_candidate :: proc "contextless" (
 		return {}, .Invalid_Argument
 	}
 
-	best_index := -1
+	best_index    := -1
 	best_tick: u64 = max(u64)
 
 	for &entry, index in cache.private_entries {
@@ -456,9 +466,10 @@ evict_candidate :: proc "contextless" (
 		}
 		if best_index < 0 || entry.last_used_tick < best_tick {
 			best_index = index
-			best_tick = entry.last_used_tick
+			best_tick  = entry.last_used_tick
 		}
 	}
+
 	if best_index < 0 {
 		return {}, .None_Eligible
 	}
@@ -471,7 +482,7 @@ evict_candidate :: proc "contextless" (
 		memory_handle = chosen.memory_handle,
 		byte_size     = chosen.byte_size,
 		pages         = chosen.pages,
-		hash          = chosen.hash,
+		hash = chosen.hash,
 	}, .Found
 }
 
@@ -494,9 +505,9 @@ remove_private_slot :: proc "contextless" (cache: ^Cache, slot_index: int) -> (r
 		memory_handle = entry.memory_handle,
 		byte_size     = entry.byte_size,
 		pages         = entry.pages,
-		hash          = entry.hash,
+		hash = entry.hash,
 	}
-	cache.private_count -= 1
+	cache.private_count      -= 1
 	cache.private_pages_used -= entry.pages
 	intrinsics.mem_zero_volatile(entry, size_of(Cache_Entry))
 	return removed, true
@@ -521,9 +532,9 @@ remove_public_slot :: proc "contextless" (cache: ^Cache, slot_index: int) -> (re
 		memory_handle = entry.memory_handle,
 		byte_size     = entry.byte_size,
 		pages         = entry.pages,
-		hash          = entry.hash,
+		hash = entry.hash,
 	}
-	cache.public_count -= 1
+	cache.public_count      -= 1
 	cache.public_pages_used -= entry.pages
 	intrinsics.mem_zero_volatile(entry, size_of(Cache_Entry))
 	return removed, true
@@ -540,6 +551,7 @@ reclaim_principal :: proc "contextless" (cache: ^Cache, principal_id: u64, out: 
 	if cache == nil {
 		return 0, 0
 	}
+
 	for &entry, index in cache.private_entries {
 		if !entry.occupied || entry.principal_id != principal_id {
 			continue
@@ -553,16 +565,17 @@ reclaim_principal :: proc "contextless" (cache: ^Cache, principal_id: u64, out: 
 				memory_handle = entry.memory_handle,
 				byte_size     = entry.byte_size,
 				pages         = entry.pages,
-				hash          = entry.hash,
+				hash = entry.hash,
 			}
 			written += 1
-			cache.private_count -= 1
+			cache.private_count      -= 1
 			cache.private_pages_used -= entry.pages
 			intrinsics.mem_zero_volatile(&entry, size_of(Cache_Entry))
 		} else {
 			remaining += 1
 		}
 	}
+
 	return written, remaining
 }
 
@@ -572,6 +585,7 @@ reclaim_store :: proc "contextless" (cache: ^Cache, store_index: u32, out: []Evi
 	if cache == nil {
 		return 0, 0
 	}
+
 	for &entry, index in cache.private_entries {
 		if !entry.occupied || entry.store_index != store_index {
 			continue
@@ -585,16 +599,17 @@ reclaim_store :: proc "contextless" (cache: ^Cache, store_index: u32, out: []Evi
 				memory_handle = entry.memory_handle,
 				byte_size     = entry.byte_size,
 				pages         = entry.pages,
-				hash          = entry.hash,
+				hash = entry.hash,
 			}
 			written += 1
-			cache.private_count -= 1
+			cache.private_count      -= 1
 			cache.private_pages_used -= entry.pages
 			intrinsics.mem_zero_volatile(&entry, size_of(Cache_Entry))
 		} else {
 			remaining += 1
 		}
 	}
+
 	return written, remaining
 }
 
@@ -609,11 +624,13 @@ principal_pin_count :: proc "contextless" (table: ^Pin_Table, principal_id: u64)
 		return 0
 	}
 	count: u32 = 0
+
 	for &entry in table.entries {
 		if entry.occupied && entry.principal_id == principal_id {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -624,8 +641,9 @@ pin_add :: proc "contextless" (table: ^Pin_Table, principal_id: u64, store_index
 	if table == nil {
 		return 0, .Invalid_Argument
 	}
-	free_slot := -1
+	free_slot         := -1
 	owned_entries: u32 = 0
+
 	for &entry, index in table.entries {
 		if entry.occupied {
 			if entry.principal_id == principal_id {
@@ -642,6 +660,7 @@ pin_add :: proc "contextless" (table: ^Pin_Table, principal_id: u64, store_index
 			free_slot = index
 		}
 	}
+
 	if owned_entries >= table.principal_pin_quota {
 		return 0, .Quota_Exceeded
 	}
@@ -665,6 +684,7 @@ pin_remove :: proc "contextless" (table: ^Pin_Table, principal_id: u64, store_in
 	if table == nil {
 		return 0, .Invalid_Argument
 	}
+
 	for &entry in table.entries {
 		if entry.occupied && entry.principal_id == principal_id && entry.store_index == store_index && entry.hash == hash {
 			if entry.pin_count <= 1 {
@@ -676,6 +696,7 @@ pin_remove :: proc "contextless" (table: ^Pin_Table, principal_id: u64, store_in
 			return entry.pin_count, .Ok
 		}
 	}
+
 	return 0, .Not_Found
 }
 
@@ -686,11 +707,13 @@ is_pinned :: proc "contextless" (table: ^Pin_Table, store_index: u32, hash: blak
 	if table == nil {
 		return false
 	}
+
 	for &entry in table.entries {
 		if entry.occupied && entry.store_index == store_index && entry.hash == hash && entry.pin_count > 0 {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -700,11 +723,13 @@ pin_count_of :: proc "contextless" (table: ^Pin_Table, principal_id: u64, store_
 	if table == nil {
 		return 0
 	}
+
 	for &entry in table.entries {
 		if entry.occupied && entry.principal_id == principal_id && entry.store_index == store_index && entry.hash == hash {
 			return entry.pin_count
 		}
 	}
+
 	return 0
 }
 
@@ -714,14 +739,16 @@ reclaim_principal_pins :: proc "contextless" (table: ^Pin_Table, principal_id: u
 	if table == nil {
 		return 0, 0
 	}
+
 	for &entry in table.entries {
 		if entry.occupied && entry.principal_id == principal_id {
 			removed_entries += 1
-			removed_pins += u64(entry.pin_count)
+			removed_pins    += u64(entry.pin_count)
 			intrinsics.mem_zero_volatile(&entry, size_of(Pin_Entry))
 			table.entry_count -= 1
 		}
 	}
+
 	return removed_entries, removed_pins
 }
 
@@ -739,6 +766,7 @@ pins_list_scoped :: proc "contextless" (
 	if table == nil {
 		return 0, 0
 	}
+
 	for &entry in table.entries {
 		if !entry.occupied || entry.principal_id != principal_id {
 			continue
@@ -757,6 +785,7 @@ pins_list_scoped :: proc "contextless" (
 		}
 		total += 1
 	}
+
 	return written, total
 }
 
@@ -772,6 +801,7 @@ pins_list :: proc "contextless" (
 	if table == nil {
 		return 0, 0
 	}
+
 	for &entry in table.entries {
 		if !entry.occupied {
 			continue
@@ -790,5 +820,6 @@ pins_list :: proc "contextless" (
 		}
 		total += 1
 	}
+
 	return written, total
 }

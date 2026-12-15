@@ -101,7 +101,7 @@ Read_State :: struct {
 	// The wiring has a condition (Reader_Filter.By_Writer): the writer
 	// leaves out the records that fail it, so a serial moves forward by any
 	// count below SERIAL_FORWARD_MOST.
-	filtered:    bool,
+	filtered: bool,
 }
 
 // How far a serial of a ring with a condition moves forward at most: half
@@ -133,9 +133,9 @@ Taken_Compartment :: struct {
 // word, the number of a field from 1, or the count of the fields + 1 for
 // the bytes after the last field.
 Compartment_Fault :: enum u8 {
-	None             = 0, // The compartment is taken.
-	Wrong_Size       = 1, // The copy is not of the size of a compartment of the description.
-	Unknown_Kind     = 2, // The kind of the compartment word names no Compartment_Kind.
+	None         = 0, // The compartment is taken.
+	Wrong_Size   = 1, // The copy is not of the size of a compartment of the description.
+	Unknown_Kind = 2, // The kind of the compartment word names no Compartment_Kind.
 	Not_Joined_First = 3, // The first compartment of the ring is not a joined record.
 	Joined_Again     = 4, // A joined record after the first compartment.
 	Wrong_Serial     = 5, // The serial is not the next serial.
@@ -198,7 +198,7 @@ record_of_compartment :: proc "contextless" (state: ^Read_State, compartment: []
 	// The first byte that the kind names no more: past it, each byte of
 	// the compartment is 0.
 	named_end := COMPARTMENT_WORD_SIZE
-	next := word.serial
+	next      := word.serial
 	switch kind {
 	case .Joined:
 	case .Gap:
@@ -210,7 +210,7 @@ record_of_compartment :: proc "contextless" (state: ^Read_State, compartment: []
 			return {}, .Gap_Past_Window, errors.error_make(.Out_Of_Range, .Records, 0, i64(count), i64(gap_count_most(state.filtered)), 0)
 		}
 		taken.gap_count = count
-		named_end = GAP_COUNT_OFFSET + size_of(u32)
+		named_end       = GAP_COUNT_OFFSET + size_of(u32)
 		next = word.serial + count
 	case .End:
 		intrinsics.mem_copy_non_overlapping(&taken.error, &compartment[END_ERROR_OFFSET], size_of(errors.Error_Record))
@@ -222,17 +222,19 @@ record_of_compartment :: proc "contextless" (state: ^Read_State, compartment: []
 			return {}, field_fault, field_refusal
 		}
 		taken.record = record
-		named_end = COMPARTMENT_WORD_SIZE + int(description.size)
-		next = word.serial + 1
+		named_end    = COMPARTMENT_WORD_SIZE + int(description.size)
+		next         = word.serial + 1
 	}
-	for index in named_end ..< len(compartment) {
+
+	for index in named_end..<len(compartment) {
 		if compartment[index] != 0 {
-			part := kind == .Record ? i64(description.field_count) + 1 : 0
+			part := kind == .Record ?i64(description.field_count) + 1: 0
 			return {}, .Unnamed_Byte, errors.error_make(.Bad_Value, .Bytes, 0, i64(index), i64(named_end), part)
 		}
 	}
-	state.joined = true
-	state.ended = kind == .End
+
+	state.joined      = true
+	state.ended       = kind == .End
 	state.next_serial = next
 	return taken, .None, {}
 }
@@ -240,7 +242,7 @@ record_of_compartment :: proc "contextless" (state: ^Read_State, compartment: []
 // record_fields_check checks the Text and Status fields of a record.
 @(private = "file")
 record_fields_check :: proc "contextless" (record: []u8, file: []u8, description: module.Record) -> (fault: Compartment_Fault, refusal: errors.Error_Record) {
-	for number in 0 ..< description.field_count {
+	for number in 0..<description.field_count {
 		part := i64(number) + 1
 		item := module.field(file, description, number) or {
 			return .Bad_Field, errors.error_make(.Bad_Value, .None, 0, 0, 0, part)
@@ -253,11 +255,12 @@ record_fields_check :: proc "contextless" (record: []u8, file: []u8, description
 		switch type {
 		case .Text:
 			bytes := module.field_text(record, item)
-			if at, found := text_encoding.invalid_sequence_find(transmute([]u8)bytes); found {
+			if at, found := text_encoding.invalid_sequence_find(transmute([]u8) bytes); found {
 				return .Bad_Text, errors.error_make(.Bad_Byte, .None, 0, i64(at), i64(item.detail), part)
 			}
+
 			// Past the text, zero bytes to the end of the field.
-			for index in u32(len(bytes)) ..< item.detail {
+			for index in u32(len(bytes))..<item.detail {
 				if record[item.offset + index] != 0 {
 					return .Bad_Text, errors.error_make(.Bad_Byte, .None, 0, i64(index), i64(item.detail), part)
 				}
@@ -275,6 +278,7 @@ record_fields_check :: proc "contextless" (record: []u8, file: []u8, description
 			return .Bad_Field, errors.error_make(.Bad_Value, .None, 0, i64(item.type), 0, part)
 		}
 	}
+
 	return .None, {}
 }
 
@@ -296,9 +300,11 @@ gap_compartment :: proc "contextless" (compartment: []u8, first_serial: u32, cou
 	if !compartment_word_write(compartment, .Gap, first_serial) {
 		return false
 	}
-	for index in 0 ..< size_of(u32) {
+
+	for index in 0..<size_of(u32) {
 		compartment[GAP_COUNT_OFFSET + index] = u8(count >> (8 * uint(index)))
 	}
+
 	return true
 }
 
@@ -336,7 +342,7 @@ compartment_word_write :: proc "contextless" (compartment: []u8, kind: Compartme
 		return false
 	}
 	intrinsics.mem_zero(raw_data(compartment), len(compartment))
-	word := Compartment_Word{kind = u32(kind), serial = serial}
+	word := Compartment_Word {kind = u32(kind), serial = serial}
 	intrinsics.mem_copy_non_overlapping(raw_data(compartment), &word, COMPARTMENT_WORD_SIZE)
 	return true
 }
@@ -346,7 +352,7 @@ compartment_word_write :: proc "contextless" (compartment: []u8, kind: Compartme
 // closed its end, so each queue keeps one writer. The values cross the
 // border of the ring.
 End_Word :: enum u32 {
-	None           = 0, // The stream did not end by a stop.
+	None = 0, // The stream did not end by a stop.
 	Writer_Stopped = 1, // The writer stopped with no end record: the stop cause and the stop outcome follow.
 	Reader_Stopped = 2, // The reader stopped.
 	Asker_Stopped  = 3, // The asker of the wiring stopped: its budget paid the ring.
@@ -355,19 +361,19 @@ End_Word :: enum u32 {
 	// The other side closed its end (output.Wiring_Answer.Closed); the side that reads the word did not.
 	// A writer that ended its stream, or that gave up past its deadline; a reader after the end record or
 	// after a compartment that it refused. It carries no stop: the process of that side runs.
-	Side_Closed    = 6,
+	Side_Closed = 6,
 }
 
 // The name of each end word, for a line and a sentence.
 @(rodata)
 end_word_names := [End_Word]string {
-	.None           = "None",
+	.None = "None",
 	.Writer_Stopped = "Writer_Stopped",
 	.Reader_Stopped = "Reader_Stopped",
-	.Asker_Stopped  = "Asker_Stopped",
-	.Revoked        = "Revoked",
-	.Refused        = "Refused",
-	.Side_Closed    = "Side_Closed",
+	.Asker_Stopped = "Asker_Stopped",
+	.Revoked = "Revoked",
+	.Refused = "Refused",
+	.Side_Closed = "Side_Closed",
 }
 
 // What a call of the library on a record output or a record input gives
@@ -390,8 +396,8 @@ Stream_Status :: enum u32 {
 // page of the ring, which both sides write, either side could forge the
 // end of the other.
 End_Words :: struct {
-	end:          u32, // The word of an End_Word. The root service writes it last; a side waits on it with its queue.
-	stop_cause:   u32, // Writer_Stopped: the word of the stop cause of the writer. 0 for each other end.
+	end:        u32, // The word of an End_Word. The root service writes it last; a side waits on it with its queue.
+	stop_cause: u32, // Writer_Stopped: the word of the stop cause of the writer. 0 for each other end.
 	stop_outcome: u32, // Writer_Stopped: the word of the stop outcome of the writer. 0 for each other end.
 	reserved:     [13]u32, // 0.
 }
@@ -415,12 +421,14 @@ end_words_write :: proc "contextless" (words: ^End_Words, end: End_Word, stop_ca
 // it only when its queue is empty: each record that the writer published
 // before its stop comes first.
 end_words_read :: proc "contextless" (words: ^End_Words) -> (copy_of_words: End_Words) {
-	copy_of_words.end = intrinsics.atomic_load_explicit(&words.end, .Acquire)
+	copy_of_words.end        = intrinsics.atomic_load_explicit(&words.end, .Acquire)
 	copy_of_words.stop_cause = intrinsics.atomic_load_explicit(&words.stop_cause, .Relaxed)
 	copy_of_words.stop_outcome = intrinsics.atomic_load_explicit(&words.stop_outcome, .Relaxed)
-	for index in 0 ..< len(words.reserved) {
+
+	for index in 0..<len(words.reserved) {
 		copy_of_words.reserved[index] = intrinsics.atomic_load_explicit(&words.reserved[index], .Relaxed)
 	}
+
 	return copy_of_words
 }
 
@@ -433,7 +441,7 @@ end_words_read :: proc "contextless" (words: ^End_Words) -> (copy_of_words: End_
 // takes, and a reserved word that is not 0.
 end_of_words :: proc "contextless" (words: End_Words) -> (end: End_Word, stop_cause: op.Stop_Cause, stop_outcome: op.Stop_Outcome, ok: bool) {
 	member, known := enum_word.member_of_word(End_Word, u64(words.end))
-	if !known || (words.reserved != [13]u32{}) {
+	if !known || (words.reserved != [13]u32 {}) {
 		return {}, {}, {}, false
 	}
 	if member != .Writer_Stopped {
@@ -475,7 +483,7 @@ completion_of_record :: proc "contextless" (record: ring.Record) -> (kind: Compl
 	member := enum_word.member_of_word(Completion_Kind, u64(record.kind)) or {
 		return {}, 0, {}, false
 	}
-	if member == .End_Taken && (record.values != [7]u64{}) {
+	if member == .End_Taken && (record.values != [7]u64 {}) {
 		return {}, 0, {}, false
 	}
 	return member, record.tag, errors.completion_record(record.values), true

@@ -74,19 +74,19 @@ Process :: struct {
 // What the display shows: the reports of the kernel, the boot image and the
 // state of the start. The zero value is valid.
 Data :: struct {
-	boot:            op.Boot_Report, // The boot record.
-	machine:         op.System_Report, // The memory and the counts.
-	processors:      [PROCESSOR_ROWS]op.Processor_Report, // The first processors.
-	processes:        [PROCESS_ROWS]Process, // By slot.
-	process_count:   int, // The entries of `processes` in use.
-	process_total:   int, // All the processes: processes has the first ones.
-	image:           []u8, // The boot image.
-	processor_name:  [48]u8, // The name that the processor gives of itself.
-	message:         string, // What the machine does now.
-	failed_name:     string, // The file that failed the check of its hash: the card of the boot image names it.
-	state:           State,
-	step:            Step, // The step that the machine does now.
-	red_first:       bool, // The pixels of the canvas have red in the low byte.
+	boot:       op.Boot_Report, // The boot record.
+	machine:    op.System_Report, // The memory and the counts.
+	processors: [PROCESSOR_ROWS]op.Processor_Report, // The first processors.
+	processes:  [PROCESS_ROWS]Process, // By slot.
+	process_count: int, // The entries of `processes` in use.
+	process_total: int, // All the processes: processes has the first ones.
+	image:         []u8, // The boot image.
+	processor_name: [48]u8, // The name that the processor gives of itself.
+	message:        string, // What the machine does now.
+	failed_name:    string, // The file that failed the check of its hash: the card of the boot image names it.
+	state:     State,
+	step:      Step, // The step that the machine does now.
+	red_first: bool, // The pixels of the canvas have red in the low byte.
 }
 
 LINE :: graphics.LINE_HEIGHT // One line of text.
@@ -115,7 +115,7 @@ Area :: struct {
 }
 
 @(private)
-WHOLE :: Area{0, 0, WIDTH, HEIGHT}
+WHOLE :: Area {0, 0, WIDTH, HEIGHT}
 
 // The kind of a box that a draw records for the host test.
 Box_Kind :: enum u8 {
@@ -126,7 +126,7 @@ Box_Kind :: enum u8 {
 // One box that a draw drew, in screen pixels from the top left of the
 // panel, with the area that held it.
 Drawn_Box :: struct {
-	kind:                     Box_Kind,
+	kind: Box_Kind,
 	left, top, right, bottom: int,
 	area_left, area_top:      int,
 	area_right, area_bottom:  int,
@@ -183,7 +183,7 @@ box_record :: proc "contextless" (kind: Box_Kind, area: Area, left, top, right, 
 // graphics.view needs a rectangle inside it.
 @(private)
 view_cut :: proc "contextless" (canvas: graphics.Canvas, x, y, width, height: int) -> graphics.Canvas {
-	left, top := clamp(x, 0, canvas.width), clamp(y, 0, canvas.height)
+	left, top     := clamp(x, 0, canvas.width), clamp(y, 0, canvas.height)
 	right, bottom := clamp(x + width, left, canvas.width), clamp(y + height, top, canvas.height)
 	return graphics.view(canvas, left, top, right - left, bottom - top)
 }
@@ -193,14 +193,14 @@ view_cut :: proc "contextless" (canvas: graphics.Canvas, x, y, width, height: in
 @(private)
 area_canvas :: proc "contextless" (area: Area) -> (canvas: graphics.Canvas, left, top: int) {
 	left, top = to_screen(area.x), to_screen(area.y)
-	canvas = view_cut(panel, left, top, to_screen(area.x + area.width) - left, to_screen(area.y + area.height) - top)
+	canvas    = view_cut(panel, left, top, to_screen(area.x + area.width) - left, to_screen(area.y + area.height) - top)
 	return
 }
 
 // tone gives a color in the order of the channels of the canvas.
 @(private)
 tone :: #force_inline proc "contextless" (color: graphics.Color) -> graphics.Color {
-	return red_first ? color >> 16 & 0xFF | color & 0xFF00 | color << 16 & 0xFF0000 : color
+	return red_first ?color >> 16 & 0xFF | color & 0xFF00 | color << 16 & 0xFF0000: color
 }
 
 // fill paints a rectangle of an area in a color, in the order of the canvas.
@@ -222,7 +222,8 @@ block :: proc "contextless" (area: Area, x, y, width, height: int, top_color, bo
 	x1, y1 := to_screen(area.x + x + width), to_screen(area.y + y + height)
 	box_record(.Element, area, x0, y0, x1, y1)
 	rows := y1 - y0
-	for row in 0 ..< rows {
+
+	for row in 0..<rows {
 		graphics.fill(canvas, x0 - left, y0 - top + row, x1 - x0, 1, tone(graphics.mix(top_color, bottom_color, u32(row * 255 / max(rows - 1, 1)))))
 	}
 }
@@ -235,7 +236,7 @@ Text :: struct {
 
 // put adds a text.
 put :: proc "contextless" (text: ^Text, part: string) {
-	for index in 0 ..< len(part) {
+	for index in 0..<len(part) {
 		if text.count < len(text.bytes) {
 			text.bytes[text.count] = part[index]
 			text.count += 1
@@ -249,7 +250,7 @@ put_name :: proc "contextless" (text: ^Text, name: []u8) {
 		if character == 0 {
 			break
 		}
-		put(text, string([]u8{character}))
+		put(text, string([]u8 {character}))
 	}
 }
 
@@ -257,10 +258,12 @@ put_name :: proc "contextless" (text: ^Text, name: []u8) {
 put_number :: proc "contextless" (text: ^Text, value: u64, minimum_digits := 1) {
 	digits: [20]u8
 	count := 0
+
 	for rest := value; rest != 0 || count < minimum_digits; rest /= 10 {
 		digits[count] = '0' + u8(rest % 10)
-		count += 1
+		count        += 1
 	}
+
 	for count > 0 {
 		count -= 1
 		put(text, string(digits[count:][:1]))
@@ -270,6 +273,7 @@ put_number :: proc "contextless" (text: ^Text, value: u64, minimum_digits := 1) 
 // put_hex adds the low `digits` hexadecimal digits of a number.
 put_hex :: proc "contextless" (text: ^Text, value: u64, digits: int) {
 	characters := "0123456789abcdef"
+
 	for index := digits - 1; index >= 0; index -= 1 {
 		put(text, characters[value >> (uint(index) * 4) & 15:][:1])
 	}
@@ -316,7 +320,7 @@ put_size :: proc "contextless" (text: ^Text, bytes: u64) {
 // show draws a text and empties it. It gives the logical x after the text.
 @(private)
 show :: proc "contextless" (area: Area, x, y: int, text: ^Text, color: graphics.Color) -> int {
-	after := write(area, x, y, string(text.bytes[:text.count]), color)
+	after     := write(area, x, y, string(text.bytes[:text.count]), color)
 	text.count = 0
 	return after
 }
@@ -391,7 +395,7 @@ card :: proc "contextless" (x, y, width, height: int, title, caption: string, ac
 	block(WHOLE, x + 1, y + 1, width - 2, height - 2, graphics.DARK_CARD_TOP, graphics.DARK_CARD_BOTTOM)
 	block(WHOLE, x + CARD_MARGIN, y + 12, 4, 16, graphics.shade(accent, 130), accent)
 	title_left := x + CARD_MARGIN + 12
-	right := x + width - CARD_MARGIN
+	right      := x + width - CARD_MARGIN
 	if reserved > 0 {
 		right -= reserved + 16
 	}
@@ -413,12 +417,14 @@ fact :: proc "contextless" (area: Area, y: int, name: string, value: ^Text, colo
 		return 1
 	}
 	rest := string(value.bytes[:value.count])
+
 	for len(rest) > 0 {
 		line: string
 		line, rest = interface.text_wrap_line(nil, {}, rest, area.width - FACT_VALUE)
 		write(area, FACT_VALUE, y + lines * LINE, line, color)
 		lines += 1
 	}
+
 	value.count = 0
 	return lines
 }
@@ -430,7 +436,7 @@ FACT_VALUE :: 120 // The x of the value of a fact, in its card.
 // shades, so that two stages that touch do not have one color.
 @(private)
 stage_color :: proc "contextless" (name: []u8, index: int) -> graphics.Color {
-	shades := [4]u32{118, 92, 136, 76}
+	shades := [4]u32 {118, 92, 136, 76}
 	switch name[0] {
 	case 'f':
 		return graphics.DARK_FIRMWARE
@@ -443,16 +449,16 @@ stage_color :: proc "contextless" (name: []u8, index: int) -> graphics.Color {
 // The words of each step, for the message of the display.
 @(private, rodata)
 step_names := [Step]string {
-	.Firmware      = "the firmware",
-	.Boot_Image    = "the boot image",
+	.Firmware = "the firmware",
+	.Boot_Image = "the boot image",
 	.Kernel_Module = "the kernel module",
-	.Memory_Map    = "the memory map",
-	.Kernel        = "the kernel",
-	.Processors    = "the processors",
-	.Root          = "the root service",
-	.Input         = "the input service",
-	.Compositor    = "the compositor",
-	.Desktop       = "the desktop",
+	.Memory_Map = "the memory map",
+	.Kernel = "the kernel",
+	.Processors = "the processors",
+	.Root = "the root service",
+	.Input = "the input service",
+	.Compositor = "the compositor",
+	.Desktop = "the desktop",
 }
 
 // The card of the boot image (docs/DESIGN.md, section 12): the size
@@ -475,7 +481,7 @@ image_layout: image_card.Layout
 // The name of each kind of file of the boot image.
 @(private, rodata)
 image_kind_names := [image_card.File_Kind]string {
-	.Entry    = "entry",
+	.Entry = "entry",
 	.No_Entry = "no entry",
 	.Resource = "resources",
 }
@@ -483,7 +489,7 @@ image_kind_names := [image_card.File_Kind]string {
 // The color of each kind of file of the boot image.
 @(private, rodata)
 image_kind_colors := [image_card.File_Kind]graphics.Color {
-	.Entry    = graphics.DARK_PROCESS,
+	.Entry = graphics.DARK_PROCESS,
 	.No_Entry = graphics.DARK_NO_ENTRY,
 	.Resource = graphics.DARK_RESOURCE,
 }
@@ -493,13 +499,14 @@ image_kind_colors := [image_card.File_Kind]graphics.Color {
 // the screen is smaller.
 @(private)
 draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths: int) {
-	red_first = data.red_first
-	panel = canvas
+	red_first     = data.red_first
+	panel         = canvas
 	scale_eighths = eighths
 	text: Text
 	boot := &data.boot
 	HEADER :: 72
 	fill(WHOLE, 0, HEADER, WIDTH, HEIGHT - HEADER, graphics.DARK_BACKGROUND)
+
 	// A grid of points under the cards.
 	for y := HEADER + 12; y < HEIGHT; y += 24 {
 		for x := 12; x < WIDTH; x += 24 {
@@ -508,13 +515,15 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 	}
 
 	// The head: the name of the system, what the machine does now, the time.
-	for column in 0 ..< WIDTH {
+	for column in 0..<WIDTH {
 		level := u32(column * 255 / WIDTH)
-		top := graphics.mix(0x24509A, 0x0C1830, level)
+		top   := graphics.mix(0x24509A, 0x0C1830, level)
+
 		for row := 0; row < HEADER; row += 8 {
 			fill(WHOLE, column, row, 1, 8, graphics.mix(top, graphics.shade(top, 62), u32(row * 255 / HEADER)))
 		}
 	}
+
 	// The mark of the system where the name of the system was: the heron
 	// in a box of 48 by 48 (cells of 2 pixels at scale 1, the height of the
 	// large text that was there), and the name of the mark (cells of 3
@@ -527,20 +536,20 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 		MARK_TOP :: 12
 		MARK_SIDE :: 48
 		NAME_GAP :: 12
-		mark_cell := max(2 * scale_eighths / SCALE_ONE, 1)
-		name_cell := max(3 * scale_eighths / SCALE_ONE, 1)
-		channel_order := mark.Channel_Order.Red_In_Low_Byte if red_first else mark.Channel_Order.Red_In_High_Byte
+		mark_cell         := max(2 * scale_eighths / SCALE_ONE, 1)
+		name_cell         := max(3 * scale_eighths / SCALE_ONE, 1)
+		channel_order     := mark.Channel_Order.Red_In_Low_Byte if red_first else mark.Channel_Order.Red_In_High_Byte
 		box_left, box_top := to_screen(MARK_LEFT), to_screen(MARK_TOP)
-		box_side := to_screen(MARK_TOP + MARK_SIDE) - box_top
+		box_side   := to_screen(MARK_TOP + MARK_SIDE) - box_top
 		heron_side := mark.mark_size(mark_cell)
 		heron_left := box_left + (box_side - heron_side) / 2
-		heron_top := box_top + (box_side - heron_side) / 2
+		heron_top  := box_top + (box_side - heron_side) / 2
 		// A cell of more than one pixel: the smooth variant.
 		mark.mark_draw(panel, .Modus_Heron, heron_left, heron_top, mark_cell, .Smooth, false, channel_order)
 		box_record(.Element, WHOLE, heron_left, heron_top, heron_left + heron_side, heron_top + heron_side)
 		name_width, name_height := mark.name_size(.Modus_Heron, name_cell)
 		name_left := to_screen(MARK_LEFT + MARK_SIDE + NAME_GAP)
-		name_top := heron_top + heron_side - name_height
+		name_top  := heron_top + heron_side - name_height
 		mark.name_draw(panel, .Modus_Heron, name_left, name_top, name_cell, false, channel_order)
 		box_record(.Element, WHOLE, name_left, name_top, name_left + name_width, name_top + name_height)
 	}
@@ -564,11 +573,12 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 		PATH_X :: 208
 		PATH_Y :: 26
 		PATH_STEP :: 52
-		now := data.state == .Ready ? len(Step) : int(data.step)
-		for step in 0 ..< len(Step) {
+		now := data.state == .Ready ?len(Step): int(data.step)
+
+		for step in 0..<len(Step) {
 			x := PATH_X + step * PATH_STEP
 			if step != 0 {
-				fill(WHOLE, x - PATH_STEP + 8, PATH_Y - 1, PATH_STEP - 16, 2, step <= now ? graphics.shade(graphics.DARK_PROCESS, 80) : 0x33507C)
+				fill(WHOLE, x - PATH_STEP + 8, PATH_Y - 1, PATH_STEP - 16, 2, step <= now ?graphics.shade(graphics.DARK_PROCESS, 80): 0x33507C)
 			}
 			switch {
 			case step < now:
@@ -582,12 +592,13 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 				block(WHOLE, x - 3, PATH_Y - 3, 6, 6, 0x162C54, 0x162C54)
 			}
 		}
+
 		put_number(&text, u64(min(now + 1, len(Step))))
 		put(&text, "/")
 		put_number(&text, len(Step))
-		after_count := show(WHOLE, PATH_X - 8, 44, &text, 0x9CB8E0)
+		after_count   := show(WHOLE, PATH_X - 8, 44, &text, 0x9CB8E0)
 		message_after := write(WHOLE, after_count + 12, 44, data.message, graphics.shade(state_color, 135))
-		message_fits = message_after + 12 <= since_left
+		message_fits   = message_after + 12 <= since_left
 	}
 	if boot.time != 0 {
 		put_duration(&text, boot.time)
@@ -599,6 +610,7 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 			show_right(WHOLE, SINCE_RIGHT, 46, &text, 0x9CB8E0)
 		}
 	}
+
 	// A line of the color of the state, that fades to the right.
 	for column := 0; column < WIDTH; column += 4 {
 		fill(WHOLE, column, HEADER, 4, 2, graphics.mix(state_color, graphics.DARK_BACKGROUND, u32(column * 255 / WIDTH)))
@@ -607,22 +619,26 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 	// The stages, on one line of time. The line starts with the boot
 	// program: the firmware before it takes most of the time.
 	{
-		origin := boot.stage_count > 1 ? boot.stages[1].start : 0
-		last := origin
+		origin := boot.stage_count > 1 ?boot.stages[1].start: 0
+		last   := origin
+
 		for stage in boot.stages[:boot.stage_count] {
 			last = max(last, stage.start + stage.duration)
 		}
+
 		// The processes of the start: the ones that started in the second
 		// after the kernel.
 		kernel_end := last
+
 		for process in data.processes[:data.process_count] {
 			if process.report.start_time <= kernel_end + 1_000_000 {
 				last = max(last, process.report.start_time)
 			}
 		}
+
 		span := max(last - origin, 1)
 		place :: proc "contextless" (time, origin, span: u64, width: int) -> int {
-			return time <= origin ? 0 : int(min(time - origin, span) * u64(width) / span)
+			return time <= origin ?0: int(min(time - origin, span) * u64(width) / span)
 		}
 		// The time from the boot program to the last process, in large
 		// digits in the title row of the card: the card keeps their room.
@@ -641,18 +657,21 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 		TUBE_Y :: 14
 		TUBE_HEIGHT :: 40
 		FIRMWARE_WIDTH :: 72
-		track_x := FIRMWARE_WIDTH + 8
+		track_x     := FIRMWARE_WIDTH + 8
 		track_width := area.width - track_x
-		inner := track_width - 8
+		inner       := track_width - 8
 		block(area, 0, TUBE_Y, FIRMWARE_WIDTH, TUBE_HEIGHT, graphics.shade(graphics.DARK_FIRMWARE, 46), graphics.shade(graphics.DARK_FIRMWARE, 30))
+
 		for line := 8; line < FIRMWARE_WIDTH - 8; line += 8 {
-			for step in 0 ..< TUBE_HEIGHT - 16 {
+			for step in 0..<TUBE_HEIGHT - 16 {
 				fill(area, line + step / 4, TUBE_Y + 8 + step, 2, 1, graphics.shade(graphics.DARK_FIRMWARE, 78))
 			}
 		}
+
 		block(area, track_x, TUBE_Y, track_width, TUBE_HEIGHT, graphics.DARK_TRACK, graphics.shade(graphics.DARK_TRACK, 80))
 		if boot.stage_count == 0 {
 			write(area, track_x + 16, TUBE_Y + 12, "The kernel does not run yet: it measures the stages.", graphics.DARK_DIM)
+
 			// Until the stages have a time, the steps of the start, as a list.
 			for name, step in step_names {
 				x := int(step) / 5 * (area.width / 2)
@@ -666,19 +685,20 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 					block(area, x, y + 3, 10, 10, graphics.shade(state_color, 140), state_color)
 					block(area, x + 3, y + 6, 4, 4, graphics.DARK_CARD_BOTTOM, graphics.DARK_CARD_BOTTOM)
 					write(area, x + 18, y, name, graphics.shade(state_color, 135))
-					write(area, x + 200, y, data.state == .Failed ? "failed" : "now", graphics.shade(state_color, 135))
+					write(area, x + 200, y, data.state == .Failed ?"failed": "now", graphics.shade(state_color, 135))
 				case:
 					block(area, x, y + 3, 10, 10, graphics.DARK_TRACK, graphics.DARK_TRACK)
 					write(area, x + 18, y, name, graphics.DARK_DIM)
 				}
 			}
 		}
+
 		for &stage, index in boot.stages[:boot.stage_count] {
 			if index == 0 {
 				continue
 			}
 			color := stage_color(stage.name[:], index)
-			left := place(stage.start, origin, span, inner)
+			left  := place(stage.start, origin, span, inner)
 			right := place(stage.start + stage.duration, origin, span, inner)
 			width := max(right - left - 1, 2)
 			block(area, track_x + 4 + left, TUBE_Y + 4, width, TUBE_HEIGHT - 8, graphics.shade(color, 125), graphics.shade(color, 78))
@@ -688,28 +708,33 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 			}
 			text.count = 0
 		}
+
 		// Each process of the start: a mark on the line of time, at its creation.
 		marks := 0
+
 		for &process in data.processes[:data.process_count] {
 			if process.report.start_time > kernel_end + 1_000_000 {
 				continue
 			}
-			x := track_x + 4 + min(place(process.report.start_time, origin, span, inner), inner - 2)
+			x     := track_x + 4 + min(place(process.report.start_time, origin, span, inner), inner - 2)
 			color := graphics.shade(graphics.DARK_PROCESS, u32(130 - 14 * (marks & 3)))
 			fill(area, x, TUBE_Y - 4, 2, TUBE_HEIGHT + 8, color)
 			block(area, x - 3, TUBE_Y - 12, 8, 8, color, color)
 			marks += 1
 		}
+
 		// The scale of time, under the tube.
 		if boot.stage_count != 0 {
 			steps := u64.[100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000, 2_000_000, 5_000_000]
-			step := steps[len(steps) - 1]
+			step  := steps[len(steps) - 1]
+
 			for candidate in steps {
 				if span / candidate <= 9 {
 					step = candidate
 					break
 				}
 			}
+
 			for time := u64(0); time <= span; time += step {
 				x := track_x + 4 + int(time * u64(inner) / span)
 				fill(area, x, TUBE_Y + TUBE_HEIGHT + 4, 1, 5, graphics.DARK_DIM)
@@ -723,6 +748,7 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 					text.count = 0
 				}
 			}
+
 			write(area, 0, TUBE_Y + TUBE_HEIGHT + 10, "firmware", graphics.DARK_DIM)
 		}
 
@@ -731,13 +757,14 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 		NAMES_Y :: 92
 		NAME_ROWS :: 6
 		column_width := area.width / 2
-		entry := 0
+		entry        := 0
+
 		for &stage, index in boot.stages[:boot.stage_count] {
 			if entry >= 2 * NAME_ROWS {
 				break
 			}
-			x := entry / NAME_ROWS * column_width
-			y := NAMES_Y + entry % NAME_ROWS * LINE
+			x     := entry / NAME_ROWS * column_width
+			y     := NAMES_Y + entry % NAME_ROWS * LINE
 			color := stage_color(stage.name[:], index)
 			block(area, x, y + 3, 10, 10, graphics.shade(color, 125), graphics.shade(color, 78))
 			put_name(&text, stage.name[:])
@@ -746,7 +773,9 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 			show_right(area, x + column_width - 24, y, &text, color)
 			entry += 1
 		}
+
 		marks = 0
+
 		for &process in data.processes[:data.process_count] {
 			if process.report.start_time > kernel_end + 1_000_000 {
 				continue
@@ -778,34 +807,39 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 		area := card(MARGIN, MIDDLE_Y, LEFT_WIDTH, MIDDLE_HEIGHT, "MEMORY", "Boot_Report.ranges, System_Report", graphics.DARK_MEMORY)
 		top: u64
 		totals: [3]u64
+
 		for range in boot.ranges[:boot.range_count] {
 			if range.kind != u64(info.Memory_Kind.Reserved) {
 				top = max(top, range.start + range.page_count * info.PAGE_SIZE)
 			}
 		}
-		colors := [3]graphics.Color{graphics.DARK_NOT_USABLE, graphics.DARK_MEMORY, graphics.DARK_BOOT_PROGRAM}
+
+		colors := [3]graphics.Color {graphics.DARK_NOT_USABLE, graphics.DARK_MEMORY, graphics.DARK_BOOT_PROGRAM}
 		BAND :: 26
 		block(area, 0, 0, area.width, BAND, graphics.DARK_TRACK, graphics.shade(graphics.DARK_TRACK, 80))
 		inner := area.width - 8
+
 		for range in boot.ranges[:boot.range_count] {
 			if range.start >= top || range.kind > 2 {
 				continue
 			}
 			totals[range.kind] += range.page_count * info.PAGE_SIZE
-			left := int(range.start * u64(inner) / top)
+			left  := int(range.start * u64(inner) / top)
 			right := int(min(range.start + range.page_count * info.PAGE_SIZE, top) * u64(inner) / top)
 			color := colors[range.kind]
 			block(area, 4 + left, 4, max(right - left, 1), BAND - 8, graphics.shade(color, 120), graphics.shade(color, 78))
 		}
+
 		write(area, 0, BAND + 4, "address 0", graphics.DARK_DIM)
 		put_hex(&text, top, 12)
 		show_right(area, area.width, BAND + 4, &text, graphics.DARK_DIM)
-		names := [3]string{"not usable", "free", "boot program"}
-		x := 0
+		names := [3]string {"not usable", "free", "boot program"}
+		x     := 0
 		if boot.range_count == 0 {
 			write(area, 0, BAND + 28, "ranges: not known yet", graphics.DARK_DIM)
 		}
-		for kind in ([3]int{1, 2, 0}) {
+
+		for kind in ([3]int { 1, 2, 0 }) {
 			if boot.range_count == 0 {
 				break
 			}
@@ -815,6 +849,7 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 			put_size(&text, totals[kind])
 			x = show(area, x + 16, BAND + 28, &text, graphics.DARK_TEXT) + 20
 		}
+
 		// Now: the page frames of the kernel.
 		y := BAND + 52
 		block(area, 0, y, area.width, 8, graphics.DARK_TRACK, graphics.DARK_TRACK)
@@ -857,6 +892,7 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 			write(area, FACT_VALUE, 2, "not known yet", graphics.DARK_DIM)
 		}
 		SQUARES :: 10
+
 		for processor, index in data.processors[:min(data.machine.processors, PROCESSOR_ROWS)] {
 			x := FACT_VALUE + index * 23
 			if index >= SQUARES {
@@ -869,6 +905,7 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 			put_number(&text, processor.apic_id)
 			show(area, x + 10 - text.count * CELL / 2, 2, &text, graphics.DARK_BACKGROUND)
 		}
+
 		// The six facts, each under the lines of the fact before it. The
 		// name that a processor gives of itself has up to 47 characters,
 		// and the box of a value 29: the card has the height of one fact
@@ -886,7 +923,7 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 			put_number(&text, boot.framebuffer_width)
 			put(&text, "x")
 			put_number(&text, boot.framebuffer_height)
-			put(&text, boot.framebuffer_format == u64(info.Pixel_Format.Red_Green_Blue_X) ? " red first" : " blue first")
+			put(&text, boot.framebuffer_format == u64(info.Pixel_Format.Red_Green_Blue_X) ?" red first": " blue first")
 		}
 		fact_y += LINE * fact(area, fact_y, "framebuffer", &text)
 		put_name(&text, data.processor_name[:])
@@ -949,9 +986,11 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 			show_right(WHOLE, WIDTH - MARGIN - CARD_MARGIN, BOTTOM_Y + 13, &total_text, graphics.DARK_TEXT)
 		}
 		most: u64 = 1
+
 		for &process in data.processes[:data.process_count] {
 			most = max(most, process.report.mapped_pages)
 		}
+
 		for &process, index in data.processes[:data.process_count] {
 			if (index + 1) * LINE > area.height {
 				break
@@ -961,7 +1000,7 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 			show_right(area, 16, y, &text, graphics.DARK_DIM)
 			put_name(&text, process.report.name[:])
 			text.count = min(text.count, 12)
-			show(area, 28, y, &text, process.report.state == .Stopped ? graphics.DARK_FAILED : graphics.DARK_TEXT)
+			show(area, 28, y, &text, process.report.state == .Stopped ?graphics.DARK_FAILED: graphics.DARK_TEXT)
 			put_number(&text, process.report.thread_count)
 			show_right(area, 150, y, &text, graphics.DARK_TEXT)
 			// The pages of the process, as a bar against the largest process.
@@ -978,6 +1017,7 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 // put_hex_bytes adds two hexadecimal digits for each byte.
 put_hex_bytes :: proc "contextless" (text: ^Text, bytes: []u8) {
 	characters := "0123456789abcdef"
+
 	for value in bytes {
 		put(text, characters[value >> 4:][:1])
 		put(text, characters[value & 15:][:1])
@@ -992,22 +1032,25 @@ put_hex_bytes :: proc "contextless" (text: ^Text, bytes: []u8) {
 image_card_draw :: proc "contextless" (area: Area, layout: ^image_card.Layout) {
 	text: Text
 	block(area, 0, 0, area.width, IMAGE_STRIP_HEIGHT, graphics.DARK_TRACK, graphics.DARK_TRACK)
+
 	for &file, index in layout.files[:layout.file_count] {
 		if file.strip_width == 0 {
 			continue
 		}
-		color := file.failed ? graphics.DARK_FAILED : image_kind_colors[file.kind]
-		top := u32((index & 1) == 0 ? 120 : 96)
+		color := file.failed ?graphics.DARK_FAILED: image_kind_colors[file.kind]
+		top   := u32((index & 1) == 0 ?120: 96)
 		block(area, file.strip_x, 0, file.strip_width, IMAGE_STRIP_HEIGHT, graphics.shade(color, top), graphics.shade(color, top - 42))
 	}
+
 	names_width := area.width - IMAGE_NAMES_X
+
 	for kind in image_card.File_Kind {
 		summary := &layout.kinds[kind]
 		if summary.row_count == 0 {
 			continue
 		}
 		color := image_kind_colors[kind]
-		y := IMAGE_ROWS_Y + summary.first_row * IMAGE_ROW_PITCH
+		y     := IMAGE_ROWS_Y + summary.first_row * IMAGE_ROW_PITCH
 		block(area, 0, y + 3, 10, 10, graphics.shade(color, 125), graphics.shade(color, 78))
 		write_name(area, 16, y, image_kind_names[kind], IMAGE_LABEL_ROOM, graphics.DARK_DIM)
 		put_number(&text, u64(summary.count))
@@ -1022,12 +1065,13 @@ image_card_draw :: proc "contextless" (area: Area, layout: ^image_card.Layout) {
 			show(area, IMAGE_NAMES_X + summary.more_x, IMAGE_ROWS_Y + summary.more_row * IMAGE_ROW_PITCH, &text, graphics.DARK_DIM)
 		}
 	}
+
 	for &tile in layout.tiles[:layout.tile_count] {
-		file := &layout.files[tile.file]
-		color := file.failed ? graphics.DARK_FAILED : image_kind_colors[file.kind]
-		x := IMAGE_NAMES_X + tile.x
-		y := IMAGE_ROWS_Y + tile.row * IMAGE_ROW_PITCH
-		block(area, x, y, tile.width, LINE, graphics.shade(color, u32(file.failed ? 70 : 46)), graphics.shade(color, u32(file.failed ? 48 : 30)))
+		file  := &layout.files[tile.file]
+		color := file.failed ?graphics.DARK_FAILED: image_kind_colors[file.kind]
+		x     := IMAGE_NAMES_X + tile.x
+		y     := IMAGE_ROWS_Y + tile.row * IMAGE_ROW_PITCH
+		block(area, x, y, tile.width, LINE, graphics.shade(color, u32(file.failed ?70: 46)), graphics.shade(color, u32(file.failed ?48: 30)))
 		write(area, x + image_card.TILE_PADDING, y, file.name, graphics.shade(color, 175))
 	}
 }
@@ -1038,11 +1082,11 @@ image_card_draw :: proc "contextless" (area: Area, layout: ^image_card.Layout) {
 @(private)
 check_line :: proc "contextless" (area: Area, y: int, data: ^Data) {
 	text: Text
-	x := write_name(area, 0, y, "check", FACT_VALUE - 8, graphics.DARK_DIM)
-	x = max(x + 8, 56)
+	x     := write_name(area, 0, y, "check", FACT_VALUE - 8, graphics.DARK_DIM)
+	x      = max(x + 8, 56)
 	trust := &data.boot.trust
-	verifier, verifier_ok := info.verifier_of_word(trust.verifier)
-	key_kind, key_kind_ok := info.signing_key_kind_of_word(trust.key_kind)
+	verifier, verifier_ok     := info.verifier_of_word(trust.verifier)
+	key_kind, key_kind_ok     := info.signing_key_kind_of_word(trust.key_kind)
 	file_check, file_check_ok := info.file_check_of_word(trust.file_check)
 	switch {
 	case len(data.failed_name) != 0:
@@ -1071,7 +1115,7 @@ trust_part :: proc "contextless" (area: Area, x, y: int, text: ^Text, color: gra
 	if !last {
 		put(text, ",")
 	}
-	return show(area, x, y, text, color) + (last ? 0 : CELL)
+	return show(area, x, y, text, color) + (last ?0: CELL)
 }
 
 // trust_line draws the trust record in one line (docs/TRUSTED_BOOT.md,
@@ -1084,8 +1128,8 @@ trust_part :: proc "contextless" (area: Area, x, y: int, text: ^Text, color: gra
 trust_line :: proc "contextless" (area: Area, y: int, data: ^Data) {
 	trust := &data.boot.trust
 	text: Text
-	x := write_name(area, 0, y, "trust", FACT_VALUE - 8, graphics.DARK_DIM)
-	x = max(x + 8, 56)
+	x     := write_name(area, 0, y, "trust", FACT_VALUE - 8, graphics.DARK_DIM)
+	x      = max(x + 8, 56)
 	color := graphics.Color(graphics.DARK_DIM)
 	key_kind, key_kind_ok := info.signing_key_kind_of_word(trust.key_kind)
 	if !key_kind_ok {
@@ -1104,7 +1148,7 @@ trust_line :: proc "contextless" (area: Area, y: int, data: ^Data) {
 			color = graphics.DARK_TEXT
 		}
 	}
-	x = trust_part(area, x, y, &text, color, false)
+	x     = trust_part(area, x, y, &text, color, false)
 	color = graphics.DARK_DIM
 	verifier, verifier_ok := info.verifier_of_word(trust.verifier)
 	if !verifier_ok {
@@ -1127,7 +1171,7 @@ trust_line :: proc "contextless" (area: Area, y: int, data: ^Data) {
 			color = graphics.DARK_PROCESS
 		}
 	}
-	x = trust_part(area, x, y, &text, color, false)
+	x     = trust_part(area, x, y, &text, color, false)
 	color = graphics.DARK_DIM
 	measure, measure_ok := info.measure_state_of_word(trust.measure)
 	if !measure_ok {
@@ -1165,8 +1209,8 @@ draw_screen :: proc "contextless" (screen_canvas: graphics.Canvas, data: ^Data) 
 	place := display_place(screen_canvas.width, screen_canvas.height) or {
 		return
 	}
-	red_first = data.red_first
-	background := tone(graphics.DARK_BACKGROUND)
+	red_first      = data.red_first
+	background    := tone(graphics.DARK_BACKGROUND)
 	right, bottom := place.x + place.width, place.y + place.height
 	graphics.fill(screen_canvas, 0, 0, screen_canvas.width, place.y, background)
 	graphics.fill(screen_canvas, 0, bottom, screen_canvas.width, screen_canvas.height - bottom, background)

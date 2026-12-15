@@ -53,12 +53,12 @@ next_between :: proc(generator: ^Generator, low, high: f32) -> f32 {
 // Load_Op.Load then blends over it and tests against it).
 @(private = "file")
 Form_Scene :: struct {
-	registry:            Resource_Registry,
-	buffers:             [][]u8,
-	shaders:             []Software_Shader_Mode,
+	registry: Resource_Registry,
+	buffers:  [][]u8,
+	shaders:  []Software_Shader_Mode,
 	bind_group_uniforms: []u32,
-	stream:              Gpu_Command_Stream,
-	start_seed:          u64,
+	stream:     Gpu_Command_Stream,
+	start_seed: u64,
 }
 
 // The outputs of one run of a scene in one form.
@@ -72,8 +72,9 @@ Form_Run :: struct {
 
 @(private = "file")
 form_run :: proc(scene: Form_Scene, form: Rasterizer_Form) -> (run: Form_Run) {
-	generator := Generator{state = scene.start_seed | 1}
+	generator   := Generator {state = scene.start_seed | 1}
 	total_bytes := len(scene.registry.textures) * size_of(Software_Texture_Memory) + 256
+
 	for desc in scene.registry.textures {
 		pixel_count := int(desc.width) * int(desc.height)
 		if desc.format == .Depth24_Plus {
@@ -82,19 +83,22 @@ form_run :: proc(scene: Form_Scene, form: Rasterizer_Form) -> (run: Form_Run) {
 			total_bytes += pixel_count * int(texture_format_bytes_per_pixel(desc.format)) + 64
 		}
 	}
+
 	backing, alloc_ok := os.memory_allocate(total_bytes)
 	assert(alloc_ok)
 	run.backing = backing
-	arena := memory.arena_make(backing)
+	arena      := memory.arena_make(backing)
 	tex_ok: bool
 	run.textures, tex_ok = memory.arena_allocate_slice(&arena, Software_Texture_Memory, len(scene.registry.textures))
 	assert(tex_ok)
+
 	for desc, i in scene.registry.textures {
 		pixel_count := int(desc.width) * int(desc.height)
 		if desc.format == .Depth24_Plus {
 			depth_vals, d_ok := memory.arena_allocate_slice(&arena, u32, pixel_count)
 			assert(d_ok)
 			run.textures[i].depth_values = depth_vals
+
 			for &value in run.textures[i].depth_values {
 				value = u32(next_word(&generator)) & DEPTH24_MAX
 			}
@@ -102,18 +106,20 @@ form_run :: proc(scene: Form_Scene, form: Rasterizer_Form) -> (run: Form_Run) {
 			color_vals, c_ok := memory.arena_allocate_slice(&arena, u8, pixel_count * int(texture_format_bytes_per_pixel(desc.format)))
 			assert(c_ok)
 			run.textures[i].color_bytes = color_vals
+
 			for &value in run.textures[i].color_bytes {
 				value = u8(next_word(&generator))
 			}
 		}
 	}
-	run.summary, run.refusal = software_3d_execute_in_form(scene.stream, Software_Device{
-		resources           = scene.registry,
-		buffers             = scene.buffers,
-		textures            = run.textures,
-		pipeline_shaders    = scene.shaders,
-		bind_group_uniforms = scene.bind_group_uniforms,
-	}, form)
+
+	run.summary, run.refusal = software_3d_execute_in_form(scene.stream, Software_Device {
+			resources = scene.registry,
+			buffers   = scene.buffers,
+			textures  = run.textures,
+			pipeline_shaders    = scene.shaders,
+			bind_group_uniforms = scene.bind_group_uniforms,
+		}, form)
 	return run
 }
 
@@ -137,36 +143,41 @@ expect_forms_give_the_same_bytes :: proc(t: ^testing.T, scene: Form_Scene, label
 	testing.expect(t, scalar.refusal == .None, label, loc = loc)
 	testing.expect(t, vector.refusal == scalar.refusal, label, loc = loc)
 	testing.expect(t, vector.summary == scalar.summary, label, loc = loc)
-	for i in 0 ..< len(scalar.textures) {
+
+	for i in 0..<len(scalar.textures) {
 		scalar_color := scalar.textures[i].color_bytes
 		vector_color := vector.textures[i].color_bytes
-		for j in 0 ..< len(scalar_color) {
+
+		for j in 0..<len(scalar_color) {
 			if scalar_color[j] != vector_color[j] {
 				testing.expect(t, false, label, loc = loc)
 				break
 			}
 		}
+
 		scalar_depth := scalar.textures[i].depth_values
 		vector_depth := vector.textures[i].depth_values
-		for j in 0 ..< len(scalar_depth) {
+
+		for j in 0..<len(scalar_depth) {
 			if scalar_depth[j] != vector_depth[j] {
 				testing.expect(t, false, label, loc = loc)
 				break
 			}
 		}
 	}
+
 	return scalar.summary
 }
 
 @(private = "file")
 vertex_2d_write :: proc(destination: []u8, index: int, x, y, r, g, b, a: f32) {
 	offset := index * int(VERTEX_2D_STRIDE)
-	byte_order.write_u32_little_endian(destination, offset + 0, transmute(u32)x)
-	byte_order.write_u32_little_endian(destination, offset + 4, transmute(u32)y)
-	byte_order.write_u32_little_endian(destination, offset + 8, transmute(u32)r)
-	byte_order.write_u32_little_endian(destination, offset + 12, transmute(u32)g)
-	byte_order.write_u32_little_endian(destination, offset + 16, transmute(u32)b)
-	byte_order.write_u32_little_endian(destination, offset + 20, transmute(u32)a)
+	byte_order.write_u32_little_endian(destination, offset + 0, transmute(u32) x)
+	byte_order.write_u32_little_endian(destination, offset + 4, transmute(u32) y)
+	byte_order.write_u32_little_endian(destination, offset + 8, transmute(u32) r)
+	byte_order.write_u32_little_endian(destination, offset + 12, transmute(u32) g)
+	byte_order.write_u32_little_endian(destination, offset + 16, transmute(u32) b)
+	byte_order.write_u32_little_endian(destination, offset + 20, transmute(u32) a)
 	byte_order.write_u32_little_endian(destination, offset + 24, 0)
 	byte_order.write_u32_little_endian(destination, offset + 28, 0)
 }
@@ -176,11 +187,11 @@ vertex_2d_write :: proc(destination: []u8, index: int, x, y, r, g, b, a: f32) {
 matrix_4x4_rotation_y :: proc(angle_turns: f32) -> Matrix_4x4 {
 	c := f32(math.cosine(math.Turns(f64(angle_turns))))
 	s := f32(math.sine(math.Turns(f64(angle_turns))))
-	return Matrix_4x4{
+	return Matrix_4x4 {
 		c, 0, -s, 0,
-		0, 1, 0,  0,
-		s, 0, c,  0,
-		0, 0, 0,  1,
+		0, 1, 0, 0,
+		s, 0, c, 0,
+		0, 0, 0, 1,
 	}
 }
 
@@ -188,23 +199,23 @@ matrix_4x4_rotation_y :: proc(angle_turns: f32) -> Matrix_4x4 {
 matrix_4x4_rotation_x :: proc(angle_turns: f32) -> Matrix_4x4 {
 	c := f32(math.cosine(math.Turns(f64(angle_turns))))
 	s := f32(math.sine(math.Turns(f64(angle_turns))))
-	return Matrix_4x4{
-		1, 0,  0, 0,
-		0, c,  s, 0,
+	return Matrix_4x4 {
+		1, 0, 0, 0,
+		0, c, s, 0,
 		0, -s, c, 0,
-		0, 0,  0, 1,
+		0, 0, 0, 1,
 	}
 }
 
 // The eight corners of a cube of side 2 and the 36 indices of its 12 triangles.
 @(private = "file")
-CUBE_CORNERS :: [8][3]f32{
+CUBE_CORNERS :: [8][3]f32 {
 	{-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1},
 	{-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1},
 }
 
 @(private = "file")
-CUBE_INDICES :: [36]u16{
+CUBE_INDICES :: [36]u16 {
 	0, 2, 1, 0, 3, 2, // back
 	4, 5, 6, 4, 6, 7, // front
 	0, 1, 5, 0, 5, 4, // bottom
@@ -219,21 +230,25 @@ CUBE_INDICES :: [36]u16{
 cube_scene_check :: proc(t: ^testing.T, width, height: u32, format: Texture_Format, angle_turns: f32, load_op: Load_Op, seed: u64) -> (pixels_shaded: u64) {
 	vertex_bytes: [8 * size_of(Vertex_3D)]u8
 	corners := CUBE_CORNERS
+
 	for corner, i in corners {
-		_ = vertex_3d_encode(Vertex_3D{
-			x = corner[0], y = corner[1], z = corner[2],
-			r = 0.5 + 0.5 * corner[0], g = 0.5 + 0.5 * corner[1], b = 0.5 + 0.5 * corner[2], a = 1.0,
-		}, vertex_bytes[:], i * size_of(Vertex_3D))
+		_ = vertex_3d_encode(Vertex_3D {
+				x = corner[0], y = corner[1], z = corner[2],
+				r = 0.5 + 0.5 * corner[0], g = 0.5 + 0.5 * corner[1], b = 0.5 + 0.5 * corner[2], a = 1.0,
+			}, vertex_bytes[:], i * size_of(Vertex_3D))
 	}
+
 	index_bytes: [36 * 2]u8
 	indices := CUBE_INDICES
+
 	for index, i in indices {
 		byte_order.write_u16_little_endian(index_bytes[:], i * 2, index)
 	}
-	model := matrix_4x4_multiply(matrix_4x4_rotation_y(angle_turns), matrix_4x4_rotation_x(angle_turns * 0.37 + 0.05))
-	view := matrix_4x4_translate(0.1, -0.05, -4.0)
+
+	model      := matrix_4x4_multiply(matrix_4x4_rotation_y(angle_turns), matrix_4x4_rotation_x(angle_turns * 0.37 + 0.05))
+	view       := matrix_4x4_translate(0.1, -0.05, -4.0)
 	projection := matrix_4x4_perspective_zero_to_one(1.7, f32(width) / f32(height), 0.5, 20.0)
-	mvp := matrix_4x4_multiply(projection, matrix_4x4_multiply(view, model))
+	mvp        := matrix_4x4_multiply(projection, matrix_4x4_multiply(view, model))
 	uniform_bytes: [MATRIX_4X4_BYTES]u8
 	_ = matrix_4x4_encode(mvp, uniform_bytes[:], 0)
 
@@ -251,25 +266,25 @@ cube_scene_check :: proc(t: ^testing.T, width, height: u32, format: Texture_Form
 	]
 	command_bytes: [COMMAND_RECORD_SIZE * 8]u8
 	encoder := encoder_init(command_bytes[:])
-	_ = encode_begin_render_pass(&encoder, 1, 2, load_op, .Store, Clear_Color{r_bits = transmute(u32)f32(0.1), a_bits = transmute(u32)f32(1.0)})
-	_ = encode_set_pipeline(&encoder, 1)
-	_ = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
-	_ = encode_set_index_buffer(&encoder, 2, .Uint16, 0, u64(len(index_bytes)))
-	_ = encode_set_bind_group(&encoder, 0, 1)
-	_ = encode_draw_indexed(&encoder, 36, 1, 0, 0, 0)
-	_ = encode_end_render_pass(&encoder)
+	_        = encode_begin_render_pass(&encoder, 1, 2, load_op, .Store, Clear_Color {r_bits = transmute(u32) f32(0.1), a_bits = transmute(u32) f32(1.0)})
+	_        = encode_set_pipeline(&encoder, 1)
+	_        = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
+	_        = encode_set_index_buffer(&encoder, 2, .Uint16, 0, u64(len(index_bytes)))
+	_        = encode_set_bind_group(&encoder, 0, 1)
+	_        = encode_draw_indexed(&encoder, 36, 1, 0, 0, 0)
+	_        = encode_end_render_pass(&encoder)
 
-	backing := ([]u8).[vertex_bytes[:], index_bytes[:], uniform_bytes[:]]
-	shaders := Software_Shader_Mode.[.Vertex_Color_3D]
+	backing  := ([]u8).[vertex_bytes[:], index_bytes[:], uniform_bytes[:]]
+	shaders  := Software_Shader_Mode.[.Vertex_Color_3D]
 	uniforms := u32.[3]
-	summary := expect_forms_give_the_same_bytes(t, Form_Scene{
-		registry            = Resource_Registry{buffers = buffers[:], textures = textures[:], pipelines = pipelines[:], bind_group_count = 1},
-		buffers             = backing[:],
-		shaders             = shaders[:],
-		bind_group_uniforms = uniforms[:],
-		stream              = encoder_finish(&encoder),
-		start_seed          = seed,
-	}, "cube scene mismatch")
+	summary := expect_forms_give_the_same_bytes(t, Form_Scene {
+			registry = Resource_Registry {buffers = buffers[:], textures = textures[:], pipelines = pipelines[:], bind_group_count = 1},
+			buffers  = backing[:],
+			shaders  = shaders[:],
+			bind_group_uniforms = uniforms[:],
+			stream     = encoder_finish(&encoder),
+			start_seed = seed,
+		}, "cube scene mismatch")
 	return summary.pixels_shaded
 }
 
@@ -278,18 +293,20 @@ cube_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 	ANGLES :: f32.[0.0, 0.0625, 0.125, 0.2, 0.33, 0.5, 0.71, 0.9]
 	seed := u64(0x9E37_79B9_7F4A_7C15)
 	total_shaded: u64 = 0
+
 	for width in FORM_TEST_WIDTHS {
 		for height in (u32.[1, 37]) {
 			for format in FORM_TEST_COLOR_FORMATS {
 				for angle in ANGLES {
 					for load_op in (Load_Op.[.Clear, .Load]) {
-						seed += 1
+						seed         += 1
 						total_shaded += cube_scene_check(t, width, height, format, angle, load_op, seed)
 					}
 				}
 			}
 		}
 	}
+
 	// A comparison of two empty pictures proves nothing.
 	testing.expect(t, total_shaded > 10_000, "the cubes must shade pixels")
 }
@@ -300,28 +317,31 @@ cube_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 @(test)
 blended_triangle_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 	TRIANGLES :: 6
-	generator := Generator{state = 0x2545_F491_4F6C_DD1D}
+	generator        := Generator {state = 0x2545_F491_4F6C_DD1D}
 	total_shaded: u64 = 0
+
 	for width in FORM_TEST_WIDTHS {
 		for format in FORM_TEST_COLOR_FORMATS {
 			for with_depth in (bool.[false, true]) {
-				for round in 0 ..< 4 {
+				for round in 0..<4 {
 					vertex_bytes: [TRIANGLES * 3 * size_of(Vertex_3D)]u8
-					for i in 0 ..< TRIANGLES * 3 {
+
+					for i in 0..<TRIANGLES * 3 {
 						// One vertex in 16 goes behind the eye: its triangle is refused whole.
 						behind := next_word(&generator) % 16 == 0
-						_ = vertex_3d_encode(Vertex_3D{
-							x = next_between(&generator, -2.5, 2.5),
-							y = next_between(&generator, -2.5, 2.5),
-							z = behind ? 1.0 : next_between(&generator, -6.0, -1.2),
-							r = next_unit(&generator),
-							g = next_unit(&generator),
-							b = next_unit(&generator),
-							a = next_between(&generator, -0.1, 1.1),
-						}, vertex_bytes[:], i * size_of(Vertex_3D))
+						_ = vertex_3d_encode(Vertex_3D {
+								x = next_between(&generator, -2.5, 2.5),
+								y = next_between(&generator, -2.5, 2.5),
+								z = behind ?1.0: next_between(&generator, -6.0, -1.2),
+								r = next_unit(&generator),
+								g = next_unit(&generator),
+								b = next_unit(&generator),
+								a = next_between(&generator, -0.1, 1.1),
+							}, vertex_bytes[:], i * size_of(Vertex_3D))
 					}
+
 					height := u32(9 + round * 11)
-					mvp := matrix_4x4_perspective_zero_to_one(1.2, f32(width) / f32(height), 1.0, 10.0)
+					mvp    := matrix_4x4_perspective_zero_to_one(1.2, f32(width) / f32(height), 1.0, 10.0)
 					uniform_bytes: [MATRIX_4X4_BYTES]u8
 					_ = matrix_4x4_encode(mvp, uniform_bytes[:], 0)
 
@@ -338,29 +358,30 @@ blended_triangle_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 					]
 					command_bytes: [COMMAND_RECORD_SIZE * 8]u8
 					encoder := encoder_init(command_bytes[:])
-					_ = encode_begin_render_pass(&encoder, 1, with_depth ? 2 : 0, .Load, .Store)
-					_ = encode_set_pipeline(&encoder, 1)
-					_ = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
-					_ = encode_set_bind_group(&encoder, 0, 1)
-					_ = encode_draw(&encoder, TRIANGLES * 3, 1, 0, 0)
-					_ = encode_end_render_pass(&encoder)
+					_        = encode_begin_render_pass(&encoder, 1, with_depth ?2: 0, .Load, .Store)
+					_        = encode_set_pipeline(&encoder, 1)
+					_        = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
+					_        = encode_set_bind_group(&encoder, 0, 1)
+					_        = encode_draw(&encoder, TRIANGLES * 3, 1, 0, 0)
+					_        = encode_end_render_pass(&encoder)
 
-					backing := ([]u8).[vertex_bytes[:], uniform_bytes[:]]
-					shaders := Software_Shader_Mode.[.Vertex_Color_3D]
+					backing  := ([]u8).[vertex_bytes[:], uniform_bytes[:]]
+					shaders  := Software_Shader_Mode.[.Vertex_Color_3D]
 					uniforms := u32.[2]
-					summary := expect_forms_give_the_same_bytes(t, Form_Scene{
-						registry            = Resource_Registry{buffers = buffers[:], textures = textures[:], pipelines = pipelines[:], bind_group_count = 1},
-						buffers             = backing[:],
-						shaders             = shaders[:],
-						bind_group_uniforms = uniforms[:],
-						stream              = encoder_finish(&encoder),
-						start_seed          = next_word(&generator),
-					}, "blended triangles mismatch")
+					summary := expect_forms_give_the_same_bytes(t, Form_Scene {
+							registry = Resource_Registry {buffers = buffers[:], textures = textures[:], pipelines = pipelines[:], bind_group_count = 1},
+							buffers  = backing[:],
+							shaders  = shaders[:],
+							bind_group_uniforms = uniforms[:],
+							stream     = encoder_finish(&encoder),
+							start_seed = next_word(&generator),
+						}, "blended triangles mismatch")
 					total_shaded += summary.pixels_shaded
 				}
 			}
 		}
 	}
+
 	testing.expect(t, total_shaded > 1_000, "the blended triangles must shade pixels")
 }
 
@@ -373,11 +394,13 @@ blended_triangle_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 @(test)
 shared_edge_forms_shade_each_pixel_once :: proc(t: ^testing.T) {
 	GRID :: 4
-	generator := Generator{state = 0xD1B5_4A32_D192_ED03}
+	generator := Generator {state = 0xD1B5_4A32_D192_ED03}
+
 	for width in FORM_TEST_WIDTHS {
 		for format in FORM_TEST_COLOR_FORMATS {
 			height := width
-			for shape in 0 ..< 3 {
+
+			for shape in 0..<3 {
 				vertex_bytes: [GRID * GRID * 6 * size_of(Vertex_2D)]u8
 				vertex_count := 0
 				triangle :: proc(destination: []u8, count: ^int, generator: ^Generator, points: [3][2]f32) {
@@ -385,6 +408,7 @@ shared_edge_forms_shade_each_pixel_once :: proc(t: ^testing.T) {
 					r := 0.2 + 0.8 * next_unit(generator)
 					g := next_unit(generator)
 					b := next_unit(generator)
+
 					for point in points {
 						vertex_2d_write(destination, count^, point[0], point[1], r, g, b, 1.0)
 						count^ += 1
@@ -395,9 +419,10 @@ shared_edge_forms_shade_each_pixel_once :: proc(t: ^testing.T) {
 				switch shape {
 				case 0:
 					// A fan around a pixel center, its diagonals through pixel centers.
-					center := [2]f32{f32(width / 2) + 0.5, f32(height / 2) + 0.5}
-					corners := [4][2]f32{{0, 0}, {w, 0}, {w, h}, {0, h}}
-					for i in 0 ..< 4 {
+					center  := [2]f32 {f32(width / 2) + 0.5, f32(height / 2) + 0.5}
+					corners := [4][2]f32 {{0, 0}, {w, 0}, {w, h}, {0, h}}
+
+					for i in 0..<4 {
 						triangle(vertex_bytes[:], &vertex_count, &generator, {center, corners[i], corners[(i + 1) % 4]})
 					}
 				case 1:
@@ -407,8 +432,9 @@ shared_edge_forms_shade_each_pixel_once :: proc(t: ^testing.T) {
 				case 2:
 					// A grid whose inner points move by up to a third of a cell, and some fall on pixel centers.
 					points: [GRID + 1][GRID + 1][2]f32
-					for row in 0 ..= GRID {
-						for column in 0 ..= GRID {
+
+					for row in 0..=GRID {
+						for column in 0..=GRID {
 							x := w * f32(column) / GRID
 							y := h * f32(row) / GRID
 							if row > 0 && row < GRID && column > 0 && column < GRID {
@@ -427,8 +453,9 @@ shared_edge_forms_shade_each_pixel_once :: proc(t: ^testing.T) {
 							points[row][column] = {x, y}
 						}
 					}
-					for row in 0 ..< GRID {
-						for column in 0 ..< GRID {
+
+					for row in 0..<GRID {
+						for column in 0..<GRID {
 							a := points[row][column]
 							b := points[row][column + 1]
 							c := points[row + 1][column + 1]
@@ -439,24 +466,24 @@ shared_edge_forms_shade_each_pixel_once :: proc(t: ^testing.T) {
 					}
 				}
 
-				buffers := Buffer_Desc.[{size = u64(len(vertex_bytes)), usage = {.Vertex}}]
+				buffers  := Buffer_Desc.[{size = u64(len(vertex_bytes)), usage = {.Vertex}}]
 				textures := Texture_Desc.[{width = width, height = height, format = format, usage = {.Render_Attachment}}]
 				pipelines := Pipeline_Desc.[
 					{topology = .Triangle_List, color_format = format, src_blend = .One, dst_blend = .Zero, vertex_stride = VERTEX_2D_STRIDE},
 				]
 				command_bytes: [COMMAND_RECORD_SIZE * 8]u8
 				encoder := encoder_init(command_bytes[:])
-				_ = encode_begin_render_pass(&encoder, 1, 0, .Clear, .Store)
-				_ = encode_set_pipeline(&encoder, 1)
-				_ = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
-				_ = encode_draw(&encoder, u32(vertex_count), 1, 0, 0)
-				_ = encode_end_render_pass(&encoder)
-				stream := encoder_finish(&encoder)
+				_        = encode_begin_render_pass(&encoder, 1, 0, .Clear, .Store)
+				_        = encode_set_pipeline(&encoder, 1)
+				_        = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
+				_        = encode_draw(&encoder, u32(vertex_count), 1, 0, 0)
+				_        = encode_end_render_pass(&encoder)
+				stream  := encoder_finish(&encoder)
 
 				backing := ([]u8).[vertex_bytes[:]]
 				shaders := Software_Shader_Mode.[.Solid_Color_2D]
-				scene := Form_Scene{
-					registry   = Resource_Registry{buffers = buffers[:], textures = textures[:], pipelines = pipelines[:]},
+				scene := Form_Scene {
+					registry   = Resource_Registry {buffers = buffers[:], textures = textures[:], pipelines = pipelines[:]},
 					buffers    = backing[:],
 					shaders    = shaders[:],
 					stream     = stream,
@@ -469,9 +496,10 @@ shared_edge_forms_shade_each_pixel_once :: proc(t: ^testing.T) {
 				run := form_run(scene, RASTERIZER_FORM_OF_TARGET)
 				defer form_run_delete(run)
 				bytes_per_pixel := int(texture_format_bytes_per_pixel(format))
-				red_place := format == .BGRA8_Unorm ? 2 : 0
+				red_place       := format == .BGRA8_Unorm ?2: 0
 				color := run.textures[0].color_bytes
-				for pixel in 0 ..< int(width * height) {
+
+				for pixel in 0..<int(width * height) {
 					if color[pixel * bytes_per_pixel + red_place] == 0 {
 						testing.expect(t, false, "pixel is not shaded")
 						break
@@ -489,21 +517,25 @@ shared_edge_forms_shade_each_pixel_once :: proc(t: ^testing.T) {
 @(test)
 edge_case_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 	TRIANGLES :: 24
-	generator := Generator{state = 0x94D0_49BB_1331_11EB}
+	generator        := Generator {state = 0x94D0_49BB_1331_11EB}
 	total_shaded: u64 = 0
+
 	for width in FORM_TEST_WIDTHS {
 		for format in FORM_TEST_COLOR_FORMATS {
-			for round in 0 ..< 6 {
+			for round in 0..<6 {
 				height := u32(1 + round * 7)
-				w := f32(width)
-				h := f32(height)
+				w      := f32(width)
+				h      := f32(height)
 				vertex_bytes: [TRIANGLES * 3 * size_of(Vertex_2D)]u8
-				for triangle in 0 ..< TRIANGLES {
+
+				for triangle in 0..<TRIANGLES {
 					kind := next_word(&generator) % 8
 					points: [3][2]f32
+
 					for &point in points {
 						point = {next_between(&generator, -w, 2 * w), next_between(&generator, -h, 2 * h)}
 					}
+
 					switch kind {
 					case 0:
 						// A repeated vertex.
@@ -517,8 +549,8 @@ edge_case_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 						points[2] = {points[0][0], points[0][1] + next_between(&generator, 1e-4, 4e-3)}
 					case 3:
 						// A tiny triangle around a pixel center.
-						cx := f32(next_word(&generator) % u64(width)) + 0.5
-						cy := f32(next_word(&generator) % u64(height)) + 0.5
+						cx    := f32(next_word(&generator) % u64(width)) + 0.5
+						cy    := f32(next_word(&generator) % u64(height)) + 0.5
 						points = {{cx - 0.3, cy - 0.2}, {cx + 0.4, cy}, {cx, cy + 0.5}}
 					case 4:
 						// Huge places: the box clips to the scissor.
@@ -532,17 +564,18 @@ edge_case_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 					case:
 					}
 					a := next_between(&generator, 0.3, 1.0)
+
 					for point, i in points {
 						vertex_2d_write(vertex_bytes[:], triangle * 3 + i, point[0], point[1], next_unit(&generator), next_unit(&generator), next_unit(&generator), a)
 					}
 				}
 
-				scissor_x := u32(next_word(&generator) % u64(width))
-				scissor_y := u32(next_word(&generator) % u64(height))
-				scissor_width := 1 + u32(next_word(&generator) % u64(width - scissor_x))
+				scissor_x      := u32(next_word(&generator) % u64(width))
+				scissor_y      := u32(next_word(&generator) % u64(height))
+				scissor_width  := 1 + u32(next_word(&generator) % u64(width - scissor_x))
 				scissor_height := 1 + u32(next_word(&generator) % u64(height - scissor_y))
 
-				buffers := Buffer_Desc.[{size = u64(len(vertex_bytes)), usage = {.Vertex}}]
+				buffers  := Buffer_Desc.[{size = u64(len(vertex_bytes)), usage = {.Vertex}}]
 				textures := Texture_Desc.[{width = width, height = height, format = format, usage = {.Render_Attachment}}]
 				pipelines := Pipeline_Desc.[
 					{topology = .Triangle_List, color_format = format, src_blend = .Src_Alpha, dst_blend = .One_Minus_Src_Alpha, vertex_stride = VERTEX_2D_STRIDE},
@@ -550,29 +583,30 @@ edge_case_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 				]
 				command_bytes: [COMMAND_RECORD_SIZE * 12]u8
 				encoder := encoder_init(command_bytes[:])
-				_ = encode_begin_render_pass(&encoder, 1, 0, .Load, .Store)
-				_ = encode_set_pipeline(&encoder, 1)
-				_ = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
-				_ = encode_draw(&encoder, TRIANGLES * 3 / 2, 1, 0, 0)
-				_ = encode_set_scissor_rect(&encoder, scissor_x, scissor_y, scissor_width, scissor_height)
-				_ = encode_draw(&encoder, TRIANGLES * 3 / 2, 1, TRIANGLES * 3 / 2, 0)
-				_ = encode_set_pipeline(&encoder, 2)
-				_ = encode_draw(&encoder, 12, 1, 3, 0)
-				_ = encode_end_render_pass(&encoder)
+				_        = encode_begin_render_pass(&encoder, 1, 0, .Load, .Store)
+				_        = encode_set_pipeline(&encoder, 1)
+				_        = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
+				_        = encode_draw(&encoder, TRIANGLES * 3 / 2, 1, 0, 0)
+				_        = encode_set_scissor_rect(&encoder, scissor_x, scissor_y, scissor_width, scissor_height)
+				_        = encode_draw(&encoder, TRIANGLES * 3 / 2, 1, TRIANGLES * 3 / 2, 0)
+				_        = encode_set_pipeline(&encoder, 2)
+				_        = encode_draw(&encoder, 12, 1, 3, 0)
+				_        = encode_end_render_pass(&encoder)
 
 				backing := ([]u8).[vertex_bytes[:]]
 				shaders := Software_Shader_Mode.[.Solid_Color_2D, .Solid_Color_2D]
-				summary := expect_forms_give_the_same_bytes(t, Form_Scene{
-					registry   = Resource_Registry{buffers = buffers[:], textures = textures[:], pipelines = pipelines[:]},
-					buffers    = backing[:],
-					shaders    = shaders[:],
-					stream     = encoder_finish(&encoder),
-					start_seed = next_word(&generator),
-				}, "edge cases mismatch")
+				summary := expect_forms_give_the_same_bytes(t, Form_Scene {
+						registry   = Resource_Registry {buffers = buffers[:], textures = textures[:], pipelines = pipelines[:]},
+						buffers    = backing[:],
+						shaders    = shaders[:],
+						stream     = encoder_finish(&encoder),
+						start_seed = next_word(&generator),
+					}, "edge cases mismatch")
 				total_shaded += summary.pixels_shaded
 			}
 		}
 	}
+
 	testing.expect(t, total_shaded > 1_000, "the edge cases must shade pixels")
 }
 
@@ -598,32 +632,38 @@ cube_speed_of_each_form :: proc(t: ^testing.T) {
 	for format in FORM_TEST_COLOR_FORMATS {
 		shaded: [Rasterizer_Form]u64
 		spent: [Rasterizer_Form]i64
+
 		for form in Rasterizer_Form {
 			best := max(i64)
-			for _ in 0 ..< 5 {
-				started := os.monotonic_nanoseconds()
+
+			for _ in 0..<5 {
+				started     := os.monotonic_nanoseconds()
 				shaded[form] = 0
-				for frame in 0 ..< FRAMES {
+
+				for frame in 0..<FRAMES {
 					shaded[form] += cube_frame_shaded(WIDTH, HEIGHT, format, f32(frame) / FRAMES, form, color_buf, depth_buf)
 				}
+
 				elapsed := os.monotonic_nanoseconds() - started
 				if elapsed < best {
 					best = elapsed
 				}
 			}
+
 			spent[form] = best
 		}
+
 		testing.expect_value(t, shaded[.Scalar], shaded[.Vector])
 		line_buf: [256]u8
 		line_arena := memory.arena_make(line_buf[:])
-		b := strings.builder_make(0, memory.arena_allocator(&line_arena))
+		b   := strings.builder_make(0, memory.arena_allocator(&line_arena))
 		_, _ = strings.builder_write_string(&b, "webgpu_subset: 640x480 shaded=")
 		_, _ = strings.builder_write_u64(&b, shaded[.Scalar] / FRAMES)
 		_, _ = strings.builder_write_string(&b, " scalar_ns=")
 		_, _ = strings.builder_write_i64(&b, spent[.Scalar] / FRAMES)
 		_, _ = strings.builder_write_string(&b, " vector_ns=")
 		_, _ = strings.builder_write_i64(&b, spent[.Vector] / FRAMES)
-		_ = strings.builder_write_byte(&b, '\n')
+		_    = strings.builder_write_byte(&b, '\n')
 		os.write_standard_output(strings.to_string(&b))
 	}
 }
@@ -633,19 +673,23 @@ cube_speed_of_each_form :: proc(t: ^testing.T) {
 cube_frame_shaded :: proc(width, height: u32, format: Texture_Format, angle_turns: f32, form: Rasterizer_Form, color: []u8, depth: []u32) -> u64 {
 	vertex_bytes: [8 * size_of(Vertex_3D)]u8
 	corners := CUBE_CORNERS
+
 	for corner, i in corners {
-		_ = vertex_3d_encode(Vertex_3D{
-			x = corner[0], y = corner[1], z = corner[2],
-			r = 0.5 + 0.5 * corner[0], g = 0.5 + 0.5 * corner[1], b = 0.5 + 0.5 * corner[2], a = 1.0,
-		}, vertex_bytes[:], i * size_of(Vertex_3D))
+		_ = vertex_3d_encode(Vertex_3D {
+				x = corner[0], y = corner[1], z = corner[2],
+				r = 0.5 + 0.5 * corner[0], g = 0.5 + 0.5 * corner[1], b = 0.5 + 0.5 * corner[2], a = 1.0,
+			}, vertex_bytes[:], i * size_of(Vertex_3D))
 	}
+
 	index_bytes: [36 * 2]u8
 	indices := CUBE_INDICES
+
 	for index, i in indices {
 		byte_order.write_u16_little_endian(index_bytes[:], i * 2, index)
 	}
+
 	model := matrix_4x4_multiply(matrix_4x4_rotation_y(angle_turns), matrix_4x4_rotation_x(angle_turns * 0.37 + 0.05))
-	mvp := matrix_4x4_multiply(matrix_4x4_perspective_zero_to_one(1.7, f32(width) / f32(height), 0.5, 20.0), matrix_4x4_multiply(matrix_4x4_translate(0, 0, -3.2), model))
+	mvp   := matrix_4x4_multiply(matrix_4x4_perspective_zero_to_one(1.7, f32(width) / f32(height), 0.5, 20.0), matrix_4x4_multiply(matrix_4x4_translate(0, 0, -3.2), model))
 	uniform_bytes: [MATRIX_4X4_BYTES]u8
 	_ = matrix_4x4_encode(mvp, uniform_bytes[:], 0)
 	buffers := Buffer_Desc.[
@@ -662,27 +706,27 @@ cube_frame_shaded :: proc(width, height: u32, format: Texture_Format, angle_turn
 	]
 	command_bytes: [COMMAND_RECORD_SIZE * 8]u8
 	encoder := encoder_init(command_bytes[:])
-	_ = encode_begin_render_pass(&encoder, 1, 2, .Clear, .Store)
-	_ = encode_set_pipeline(&encoder, 1)
-	_ = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
-	_ = encode_set_index_buffer(&encoder, 2, .Uint16, 0, u64(len(index_bytes)))
-	_ = encode_set_bind_group(&encoder, 0, 1)
-	_ = encode_draw_indexed(&encoder, 36, 1, 0, 0, 0)
-	_ = encode_end_render_pass(&encoder)
+	_        = encode_begin_render_pass(&encoder, 1, 2, .Clear, .Store)
+	_        = encode_set_pipeline(&encoder, 1)
+	_        = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
+	_        = encode_set_index_buffer(&encoder, 2, .Uint16, 0, u64(len(index_bytes)))
+	_        = encode_set_bind_group(&encoder, 0, 1)
+	_        = encode_draw_indexed(&encoder, 36, 1, 0, 0, 0)
+	_        = encode_end_render_pass(&encoder)
 	backing := ([]u8).[vertex_bytes[:], index_bytes[:], uniform_bytes[:]]
 	tex_mem := Software_Texture_Memory.[
 		{color_bytes = color[:int(width * height * texture_format_bytes_per_pixel(format))]},
 		{depth_values = depth[:int(width * height)]},
 	]
-	shaders := Software_Shader_Mode.[.Vertex_Color_3D]
+	shaders  := Software_Shader_Mode.[.Vertex_Color_3D]
 	uniforms := u32.[3]
-	summary, _ := software_3d_execute_in_form(encoder_finish(&encoder), Software_Device{
-		resources           = Resource_Registry{buffers = buffers[:], textures = textures[:], pipelines = pipelines[:], bind_group_count = 1},
-		buffers             = backing[:],
-		textures            = tex_mem[:],
-		pipeline_shaders    = shaders[:],
-		bind_group_uniforms = uniforms[:],
-	}, form)
+	summary, _ := software_3d_execute_in_form(encoder_finish(&encoder), Software_Device {
+			resources = Resource_Registry {buffers = buffers[:], textures = textures[:], pipelines = pipelines[:], bind_group_count = 1},
+			buffers   = backing[:],
+			textures  = tex_mem[:],
+			pipeline_shaders    = shaders[:],
+			bind_group_uniforms = uniforms[:],
+		}, form)
 	return summary.pixels_shaded
 }
 
@@ -691,10 +735,10 @@ cube_frame_shaded :: proc(width, height: u32, format: Texture_Format, angle_turn
 // forms must produce bit-identical color bytes, depth values, and counts.
 @(test)
 lit_mesh_forms_give_the_same_bytes :: proc(t: ^testing.T) {
-	FACE_NORMALS :: [6][3]f32{
+	FACE_NORMALS :: [6][3]f32 {
 		{0, 0, -1}, {0, 0, 1}, {0, -1, 0}, {0, 1, 0}, {-1, 0, 0}, {1, 0, 0},
 	}
-	FACE_QUADS :: [6][4]u16{
+	FACE_QUADS :: [6][4]u16 {
 		{0, 3, 2, 1}, // back
 		{4, 5, 6, 7}, // front
 		{0, 1, 5, 4}, // bottom
@@ -706,21 +750,25 @@ lit_mesh_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 	index_bytes: [36 * 2]u8
 	corners := CUBE_CORNERS
 	normals := FACE_NORMALS
-	quads := FACE_QUADS
-	for face in 0 ..< 6 {
-		n := normals[face]
-		q := quads[face]
+	quads   := FACE_QUADS
+
+	for face in 0..<6 {
+		n      := normals[face]
+		q      := quads[face]
 		base_v := u16(face * 4)
-		for k in 0 ..< 4 {
+
+		for k in 0..<4 {
 			c := corners[q[k]]
-			_ = vertex_lit_3d_encode(Vertex_Lit_3D{
-				x = c[0], y = c[1], z = c[2],
-				nx = n[0], ny = n[1], nz = n[2],
-				r = 0.75, g = 0.25 + 0.1 * f32(face), b = 0.15, a = 1.0,
-			}, vertex_bytes[:], int(base_v + u16(k)) * size_of(Vertex_Lit_3D))
+			_ = vertex_lit_3d_encode(Vertex_Lit_3D {
+					x = c[0], y = c[1], z = c[2],
+					nx = n[0], ny = n[1], nz = n[2],
+					r = 0.75, g = 0.25 + 0.1 * f32(face), b = 0.15, a = 1.0,
+				}, vertex_bytes[:], int(base_v + u16(k)) * size_of(Vertex_Lit_3D))
 		}
-		base_i := face * 6
-		face_idx := [6]u16{base_v + 0, base_v + 1, base_v + 2, base_v + 0, base_v + 2, base_v + 3}
+
+		base_i   := face * 6
+		face_idx := [6]u16 {base_v + 0, base_v + 1, base_v + 2, base_v + 0, base_v + 2, base_v + 3}
+
 		for idx, k in face_idx {
 			byte_order.write_u16_little_endian(index_bytes[:], (base_i + k) * 2, idx)
 		}
@@ -729,17 +777,18 @@ lit_mesh_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 	ANGLES :: f64.[0.0, 0.08, 0.21, 0.45, 0.77]
 	seed := u64(0x632B_E59B_D9B4_E019)
 	total_shaded: u64 = 0
+
 	for width in FORM_TEST_WIDTHS {
 		for height in (u32.[1, 31]) {
 			for format in FORM_TEST_COLOR_FORMATS {
 				for angle in ANGLES {
 					for load_op in (Load_Op.[.Clear, .Load]) {
-						seed += 1
+						seed      += 1
 						model_rot := matrix_4x4_multiply(matrix_4x4_rotate_y(angle), matrix_4x4_rotate_x(angle * 0.4 + 0.06))
-						view := matrix_4x4_translate(0.05, -0.05, -4.0)
+						view      := matrix_4x4_translate(0.05, -0.05, -4.0)
 						proj, proj_ok := matrix_4x4_perspective_turns(0.18, f32(width) / f32(height), 0.5, 20.0)
 						testing.expect(t, proj_ok)
-						uniform := Lit_Uniform_3D{
+						uniform := Lit_Uniform_3D {
 							mvp       = matrix_4x4_multiply(proj, matrix_4x4_multiply(view, model_rot)),
 							model_rot = model_rot,
 							light_dir = {5.0, 5.0, 10.0, 0.22},
@@ -761,31 +810,32 @@ lit_mesh_forms_give_the_same_bytes :: proc(t: ^testing.T) {
 						]
 						command_bytes: [COMMAND_RECORD_SIZE * 8]u8
 						encoder := encoder_init(command_bytes[:])
-						_ = encode_begin_render_pass(&encoder, 1, 2, load_op, .Store, Clear_Color{a_bits = transmute(u32)f32(1.0)})
-						_ = encode_set_pipeline(&encoder, 1)
-						_ = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
-						_ = encode_set_index_buffer(&encoder, 2, .Uint16, 0, u64(len(index_bytes)))
-						_ = encode_set_bind_group(&encoder, 0, 1)
-						_ = encode_draw_indexed(&encoder, 36, 1, 0, 0, 0)
-						_ = encode_end_render_pass(&encoder)
+						_        = encode_begin_render_pass(&encoder, 1, 2, load_op, .Store, Clear_Color {a_bits = transmute(u32) f32(1.0)})
+						_        = encode_set_pipeline(&encoder, 1)
+						_        = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
+						_        = encode_set_index_buffer(&encoder, 2, .Uint16, 0, u64(len(index_bytes)))
+						_        = encode_set_bind_group(&encoder, 0, 1)
+						_        = encode_draw_indexed(&encoder, 36, 1, 0, 0, 0)
+						_        = encode_end_render_pass(&encoder)
 
-						backing := ([]u8).[vertex_bytes[:], index_bytes[:], uniform_bytes[:]]
-						shaders := Software_Shader_Mode.[.Lit_Mesh_3D]
+						backing  := ([]u8).[vertex_bytes[:], index_bytes[:], uniform_bytes[:]]
+						shaders  := Software_Shader_Mode.[.Lit_Mesh_3D]
 						uniforms := u32.[3]
-						summary := expect_forms_give_the_same_bytes(t, Form_Scene{
-							registry            = Resource_Registry{buffers = buffers[:], textures = textures[:], pipelines = pipelines[:], bind_group_count = 1},
-							buffers             = backing[:],
-							shaders             = shaders[:],
-							bind_group_uniforms = uniforms[:],
-							stream              = encoder_finish(&encoder),
-							start_seed          = seed,
-						}, "lit cube mismatch")
+						summary := expect_forms_give_the_same_bytes(t, Form_Scene {
+								registry = Resource_Registry {buffers = buffers[:], textures = textures[:], pipelines = pipelines[:], bind_group_count = 1},
+								buffers  = backing[:],
+								shaders  = shaders[:],
+								bind_group_uniforms = uniforms[:],
+								stream     = encoder_finish(&encoder),
+								start_seed = seed,
+							}, "lit cube mismatch")
 						total_shaded += summary.pixels_shaded
 					}
 				}
 			}
 		}
 	}
+
 	testing.expect(t, total_shaded > 10_000, "the lit cubes must shade pixels")
 }
 

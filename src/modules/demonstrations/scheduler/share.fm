@@ -55,9 +55,9 @@ Tracked_Thread :: struct {
 	virtual:        u64, // Its virtual time at the last round.
 	run_time:       u64, // Its run time at the last round.
 	written:        u32, // The weight that the policy wrote last. 0: the policy never wrote this thread.
-	limit:          u32, // The weight limit that the policy wrote last.
+	limit: u32, // The weight limit that the policy wrote last.
 	new_thread_limit: u32, // The new-thread weight limit that the policy wrote last.
-	asked:          u32, // The most that the policy gives the thread: the weight that its process asked.
+	asked: u32, // The most that the policy gives the thread: the weight that its process asked.
 }
 
 // new_thread_part gives the new-thread weight limit of each thread of a
@@ -69,26 +69,26 @@ new_thread_part :: proc "contextless" (process_weight: u32) -> u32 {
 
 // One process of a round: a row of the window.
 Process_Row :: struct {
-	name:                [32]u8,
-	threads:             u32, // Its threads that live.
-	counted:             u32, // Its threads that count.
-	weight:              u32, // The process weight.
+	name:    [32]u8,
+	threads: u32, // Its threads that live.
+	counted: u32, // Its threads that count.
+	weight:  u32, // The process weight.
 	thread_weight_least: u32, // The least and the most weight of its threads, as the round left them.
 	thread_weight_most:  u32,
-	ran:                 u64, // Milliseconds of processor time since the round before.
-	writes:              u64, // The writes of a schedule of this round for its threads.
+	ran:    u64, // Milliseconds of processor time since the round before.
+	writes: u64, // The writes of a schedule of this round for its threads.
 }
 
 // What one round saw and did.
 Policy_Round :: struct {
-	rows:       [PROCESS_SLOT_LIMIT]Process_Row, // The processes with the most processor time first.
-	count:      int,
-	number:     u64, // The rounds since the start of the process.
-	on:         bool, // The round wrote weights.
-	elapsed:    u64, // Milliseconds since the round before.
-	threads:    u64, // The threads of all the processes.
-	writes:     u64, // The writes of a schedule of this round.
-	duration:   u64, // Nanoseconds of this round.
+	rows:     [PROCESS_SLOT_LIMIT]Process_Row, // The processes with the most processor time first.
+	count:    int,
+	number:   u64, // The rounds since the start of the process.
+	on:       bool, // The round wrote weights.
+	elapsed:  u64, // Milliseconds since the round before.
+	threads:  u64, // The threads of all the processes.
+	writes:   u64, // The writes of a schedule of this round.
+	duration: u64, // Nanoseconds of this round.
 }
 
 // The process weight that the principal gave to the processes with a name.
@@ -163,7 +163,7 @@ tracked_of :: proc "contextless" (machine_number: u64) -> (thread: ^Tracked_Thre
 // the thread can have, which is what a thread created with the weight 0
 // gets: it asked for no smaller part.
 asked_of :: proc "contextless" (schedule: op.Thread_Schedule) -> u32 {
-	return schedule.weight < schedule.weight_limit ? schedule.weight : op.WEIGHT_FULL
+	return schedule.weight < schedule.weight_limit ?schedule.weight: op.WEIGHT_FULL
 }
 
 // setting_weight gives the process weight of a name in a table of settings.
@@ -173,6 +173,7 @@ setting_weight :: proc "contextless" (table: ^[SETTING_CAPACITY]Process_Setting,
 			return setting.weight
 		}
 	}
+
 	return op.WEIGHT_FULL
 }
 
@@ -203,8 +204,8 @@ thread_weight_write :: proc "contextless" (thread: ^Tracked_Thread, part, new_th
 		switch {
 		case status == .Succeeded:
 			round_now.writes += 1
-			policy_writes += 1
-			policy_raises += u64(wanted > schedule.weight)
+			policy_writes    += 1
+			policy_raises    += u64(wanted > schedule.weight)
 		case status == .Wrong_State || status == .Nothing_Has_That_Name:
 			return 0 // It ended between the read and the write.
 		case:
@@ -235,14 +236,15 @@ thread_weight_write :: proc "contextless" (thread: ^Tracked_Thread, part, new_th
 // nothing.
 policy_round :: proc "contextless" (on: bool) {
 	start := system.nanoseconds()
-	now := system.time()
+	now   := system.time()
 	system.lock(&policy_lock)
 	settings_of_round = settings
 	system.unlock(&policy_lock)
-	rounds_done += 1
-	round_now = {number = rounds_done, on = on, elapsed = max(now - round_time_before, 1)}
+	rounds_done      += 1
+	round_now         = {number = rounds_done, on = on, elapsed = max(now - round_time_before, 1)}
 	round_time_before = now
-	for slot in u64(1) ..< min(system_report().process_slots, PROCESS_SLOT_LIMIT) {
+
+	for slot in u64(1)..<min(system_report().process_slots, PROCESS_SLOT_LIMIT) {
 		report, status := process_report(slot)
 		if status != .Succeeded || !process_lives(report.state) {
 			slots_before[slot] = {}
@@ -260,18 +262,19 @@ policy_round :: proc "contextless" (on: bool) {
 		count := policy_threads_of(slot, report.process_serial)
 		counted_now: [op.THREAD_REPORT_CAPACITY]bool
 		records: [op.THREAD_REPORT_CAPACITY]^Tracked_Thread
-		row := Process_Row{name = report.name, weight = process_weight}
-		for index in 0 ..< count {
+		row := Process_Row {name = report.name, weight = process_weight}
+
+		for index in 0..<count {
 			item := &policy_table.threads[index]
 			if !process_lives(item.state) {
 				continue
 			}
-			row.threads += 1
+			row.threads         += 1
 			thread, first_sight := tracked_of(item.machine_number)
 			if thread == nil {
 				continue
 			}
-			records[index] = thread
+			records[index]     = thread
 			counted_now[index] = first_sight || item.state == .Ready || item.processor != 0 || item.queued != 0 || item.run_time != thread.run_time || item.virtual != thread.virtual
 			thread.run_time, thread.virtual = item.run_time, item.virtual
 			row.counted += u32(counted_now[index])
@@ -281,23 +284,25 @@ policy_round :: proc "contextless" (on: bool) {
 				thread.asked = item.weight
 			}
 		}
+
 		if row.threads == 0 {
 			slots_before[slot] = {}
 			continue
 		}
 		part_counted := max(row.weight / max(row.counted, 1), 1)
-		part_other := max(row.weight / row.threads, 1)
-		part_new := new_thread_part(row.weight)
+		part_other   := max(row.weight / row.threads, 1)
+		part_new     := new_thread_part(row.weight)
 		row.thread_weight_least = op.WEIGHT_FULL
 		writes_before := round_now.writes
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			thread := records[index]
 			if thread == nil {
 				continue
 			}
 			weight := policy_table.threads[index].weight
 			if on {
-				part := counted_now[index] ? part_counted : part_other
+				part := counted_now[index] ?part_counted: part_other
 				// The report gives the weight; only the policy writes a
 				// limit, so its own record gives the limit.
 				if thread.written == 0 || weight != min(part, thread.asked) || thread.limit != part || thread.new_thread_limit != min(part_new, part) {
@@ -307,8 +312,9 @@ policy_round :: proc "contextless" (on: bool) {
 				}
 			}
 			row.thread_weight_least = min(row.thread_weight_least, weight)
-			row.thread_weight_most = max(row.thread_weight_most, weight)
+			row.thread_weight_most  = max(row.thread_weight_most, weight)
 		}
+
 		row.writes = round_now.writes - writes_before
 		if slots_before[slot].serial == report.process_serial {
 			row.ran = report.run_time - slots_before[slot].run_time
@@ -318,13 +324,16 @@ policy_round :: proc "contextless" (on: bool) {
 		// The processes with the most processor time first: the window shows
 		// the first rows when it has less room than processes.
 		at := round_now.count
+
 		for at > 0 && round_now.rows[at - 1].ran < row.ran {
 			round_now.rows[at] = round_now.rows[at - 1]
 			at -= 1
 		}
+
 		round_now.rows[at] = row
-		round_now.count += 1
+		round_now.count   += 1
 	}
+
 	round_now.duration = system.nanoseconds() - start
 	round_durations[(rounds_done - 1) % ROUND_DURATIONS] = round_now.duration
 	system.lock(&policy_lock)
@@ -358,9 +367,9 @@ process_limit_write :: proc "contextless" (slot, serial: u64, limit: u32) {
 	case status == .Succeeded:
 		written^ = {serial = serial, limit = limit}
 		round_now.writes += 1
-		policy_writes += 1
+		policy_writes    += 1
 	case status == .Wrong_State || status == .Nothing_Has_That_Name:
-	// The process ended since its report.
+		// The process ended since its report.
 	case:
 		policy_refused += 1
 	}
@@ -379,9 +388,10 @@ process_limit_write :: proc "contextless" (slot, serial: u64, limit: u32) {
 POLICY_GIVE_BACK_PASSES :: 4
 
 policy_weights_give_back :: proc "contextless" () -> bool {
-	for _ in 0 ..< POLICY_GIVE_BACK_PASSES {
+	for _ in 0..<POLICY_GIVE_BACK_PASSES {
 		written, refused: u64
-		for slot in u64(1) ..< min(system_report().process_slots, PROCESS_SLOT_LIMIT) {
+
+		for slot in u64(1)..<min(system_report().process_slots, PROCESS_SLOT_LIMIT) {
 			report, status := process_report(slot)
 			if status != .Succeeded || !process_lives(report.state) {
 				continue
@@ -390,16 +400,17 @@ policy_weights_give_back :: proc "contextless" () -> bool {
 			// creates after it has the full value of its process.
 			if process_schedule, process_status := system.process_schedule_read(machine, slot, report.process_serial); process_status == .Succeeded && process_schedule.new_thread_weight_limit != op.WEIGHT_FULL {
 				switch system.process_schedule_write(machine, slot, report.process_serial, {}) {
-				case .Succeeded:
+					case .Succeeded:
 					written += 1
-				case .Wrong_State, .Nothing_Has_That_Name:
-				// The process ended.
-				case .Argument_Refused, .Grant_Or_Right_Missing, .Name_Already_Taken, .Another_Change_Came_First, .Operation_Unsupported, .Budget_Or_Capacity_Exhausted, .Callee_Busy, .Callee_Unavailable, .Data_Damaged, .Stopped_After_A_Partial_Change, .Callee_Stopped_During_The_Call, .Connection_Ended_During_The_Call, .Deadline_Passed_During_The_Call, .Answer_Unreadable:
+					case .Wrong_State, .Nothing_Has_That_Name:
+					// The process ended.
+					case .Argument_Refused, .Grant_Or_Right_Missing, .Name_Already_Taken, .Another_Change_Came_First, .Operation_Unsupported, .Budget_Or_Capacity_Exhausted, .Callee_Busy, .Callee_Unavailable, .Data_Damaged, .Stopped_After_A_Partial_Change, .Callee_Stopped_During_The_Call, .Connection_Ended_During_The_Call, .Deadline_Passed_During_The_Call, .Answer_Unreadable:
 					refused += 1
 				}
 			}
 			count := policy_threads_of(slot, report.process_serial)
-			for index in 0 ..< count {
+
+			for index in 0..<count {
 				item := &policy_table.threads[index]
 				if !process_lives(item.state) {
 					continue
@@ -410,18 +421,19 @@ policy_weights_give_back :: proc "contextless" () -> bool {
 				}
 				asked := asked_of(schedule)
 				if thread, first_sight := tracked_of(item.machine_number); thread != nil && !first_sight && thread.written != 0 {
-					asked = schedule.weight < thread.written ? schedule.weight : thread.asked
+					asked = schedule.weight < thread.written ?schedule.weight: thread.asked
 				}
-				switch system.thread_schedule_write(machine, item.machine_number, {weight = asked, request = schedule.request, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}) {
-				case .Succeeded:
+				switch system.thread_schedule_write(machine, item.machine_number, { weight = asked, request = schedule.request, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL }) {
+					case .Succeeded:
 					written += 1
-				case .Wrong_State, .Nothing_Has_That_Name:
-				// The thread ended.
-				case .Argument_Refused, .Grant_Or_Right_Missing, .Name_Already_Taken, .Another_Change_Came_First, .Operation_Unsupported, .Budget_Or_Capacity_Exhausted, .Callee_Busy, .Callee_Unavailable, .Data_Damaged, .Stopped_After_A_Partial_Change, .Callee_Stopped_During_The_Call, .Connection_Ended_During_The_Call, .Deadline_Passed_During_The_Call, .Answer_Unreadable:
+					case .Wrong_State, .Nothing_Has_That_Name:
+					// The thread ended.
+					case .Argument_Refused, .Grant_Or_Right_Missing, .Name_Already_Taken, .Another_Change_Came_First, .Operation_Unsupported, .Budget_Or_Capacity_Exhausted, .Callee_Busy, .Callee_Unavailable, .Data_Damaged, .Stopped_After_A_Partial_Change, .Callee_Stopped_During_The_Call, .Connection_Ended_During_The_Call, .Deadline_Passed_During_The_Call, .Answer_Unreadable:
 					refused += 1
 				}
 			}
 		}
+
 		if refused != 0 {
 			return false
 		}
@@ -431,6 +443,7 @@ policy_weights_give_back :: proc "contextless" () -> bool {
 			return true
 		}
 	}
+
 	tracked = {}
 	process_limits_written = {}
 	return false
@@ -440,16 +453,17 @@ policy_weights_give_back :: proc "contextless" () -> bool {
 // clock of the system. It waits on the word of the command, so a command
 // of the principal starts a round at once. When the policy goes off, each
 // thread gets its weight back before the next round.
-policy_run :: proc "c" (parameter: rawptr) -> ! {
+policy_run :: proc "c" (parameter: rawptr) -> !{
 	was_on := false
+
 	for {
 		on := intrinsics.atomic_load(&policy_wanted) != 0
 		if was_on && !on {
 			policy_weights_give_back()
-			system.log_fact(.Info, Share_Policy_Off{})
+			system.log_fact(.Info, Share_Policy_Off {})
 		}
 		if on && !was_on {
-			system.log_fact(.Info, Share_Policy_On{period = value_kinds.Time_In_Milliseconds(POLICY_PERIOD)})
+			system.log_fact(.Info, Share_Policy_On {period = value_kinds.Time_In_Milliseconds(POLICY_PERIOD)})
 		}
 		policy_round(on)
 		was_on = on
@@ -526,6 +540,7 @@ share :: proc "c" (name: ^string, weight: i64, error: ^errors.Error_Record) -> (
 	system.lock(&policy_lock)
 	defer system.unlock(&policy_lock)
 	found, free: ^Process_Setting
+
 	for &setting in settings {
 		switch {
 		case setting.length == 0:
@@ -536,6 +551,7 @@ share :: proc "c" (name: ^string, weight: i64, error: ^errors.Error_Record) -> (
 			found = &setting
 		}
 	}
+
 	before := i64(op.WEIGHT_FULL)
 	if found != nil {
 		before = i64(found.weight)
@@ -550,9 +566,11 @@ share :: proc "c" (name: ^string, weight: i64, error: ^errors.Error_Record) -> (
 		found.weight = u32(weight)
 	case free != nil:
 		free.length = len(name)
-		for index in 0 ..< len(name) {
+
+		for index in 0..<len(name) {
 			free.name[index] = name[index]
 		}
+
 		free.weight = u32(weight)
 	case:
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .None, 1, 0, SETTING_CAPACITY)
@@ -600,9 +618,9 @@ SHARE_VALUE_ROLE :: 5
 SHARE_ROLE_TAG :: u64(0x5348_4152_0000_0000) // "SHAR"
 
 @(rodata)
-share_thread_counts := [SHARE_PROCESS_COUNT]u64{1, 2, 4, 8}
+share_thread_counts := [SHARE_PROCESS_COUNT]u64 {1, 2, 4, 8}
 @(rodata)
-share_process_names := [SHARE_PROCESS_COUNT]string{"spinner_1", "spinner_2", "spinner_4", "spinner_8"}
+share_process_names := [SHARE_PROCESS_COUNT]string {"spinner_1", "spinner_2", "spinner_4", "spinner_8"}
 
 // share_role_threads gives the count of the threads of a process of the
 // case from the value of its context. 0: the process is not one of them.
@@ -616,8 +634,9 @@ share_role_threads :: proc "contextless" (value: u64) -> u64 {
 
 share_spin_count: [op.THREAD_REPORT_CAPACITY]Spinner
 
-share_spin :: proc "c" (parameter: rawptr) -> ! {
+share_spin :: proc "c" (parameter: rawptr) -> !{
 	spinner := (^Spinner)(parameter)
+
 	for {
 		intrinsics.volatile_store(&spinner.count, intrinsics.volatile_load(&spinner.count) + 1)
 	}
@@ -625,12 +644,13 @@ share_spin :: proc "c" (parameter: rawptr) -> ! {
 
 // share_process_run is the whole of a process of the case: threads that
 // compute until the process that started it stops it.
-share_process_run :: proc "contextless" (threads: u64) -> ! {
-	for index in 1 ..< threads {
+share_process_run :: proc "contextless" (threads: u64) -> !{
+	for index in 1..<threads {
 		// A thread that does not start is one spinner less: the case reads
 		// the count of the ready threads, and says so.
 		_, _ = system.thread_start(share_spin, &share_spin_count[index])
 	}
+
 	share_spin(&share_spin_count[0])
 }
 
@@ -645,11 +665,13 @@ SHORT_THREADS_ROLE :: u64(0x5348_4F52_0000_0001) // "SHOR"
 SHORT_THREADS_ALIVE :: 6
 SHORT_THREAD_ITERATIONS :: 200_000
 
-short_thread_run :: proc "c" (parameter: rawptr) -> ! {
+short_thread_run :: proc "c" (parameter: rawptr) -> !{
 	spinner := (^Spinner)(parameter)
-	for _ in 0 ..< SHORT_THREAD_ITERATIONS {
+
+	for _ in 0..<SHORT_THREAD_ITERATIONS {
 		intrinsics.volatile_store(&spinner.count, intrinsics.volatile_load(&spinner.count) + 1)
 	}
+
 	system.thread_stop()
 }
 
@@ -658,8 +680,9 @@ short_thread_run :: proc "c" (parameter: rawptr) -> ! {
 // the next one in its place, until the process that started it stops it.
 // A creation that fails, for a slot of a thread that its budget has not
 // got back yet, is tried again at the next turn of the loop.
-short_threads_run :: proc "contextless" () -> ! {
+short_threads_run :: proc "contextless" () -> !{
 	threads: [SHORT_THREADS_ALIVE]system.Thread
+
 	for {
 		for &thread, index in threads {
 			if thread.handle != 0 {
@@ -677,8 +700,9 @@ short_threads_run :: proc "contextless" () -> ! {
 // Computed bound: pages of this module and the library modules it imports,
 // read from the boot image headers so the child budget tracks module growth.
 share_process_module_pages :: proc "contextless" () -> u64 {
-	names := [3]string{"scheduler", "drawing", "text_rendering"}
+	names := [3]string {"scheduler", "drawing", "text_rendering"}
 	pages: u64
+
 	for name in names {
 		if file := system.image_find(image, name); len(file) != 0 {
 			if head, err := module.header(file); err == .None {
@@ -686,6 +710,7 @@ share_process_module_pages :: proc "contextless" () -> u64 {
 			}
 		}
 	}
+
 	return max(pages, 512)
 }
 
@@ -703,9 +728,9 @@ SHARE_PROCESS_TABLE_PAGES :: 64
 // together for no more than this process holds. It has no handle of this
 // process and writes no log record.
 share_process_amounts :: proc "contextless" (threads: u64) -> system.Budget_Amounts {
-	processors := min(threads, u64(system.thread_record().processors))
+	processors         := min(threads, u64(system.thread_record().processors))
 	first_thread_pages := u64(op.STACK_PAGES + 1 + (op.THREAD_AREA_PAGES - 1))
-	other_threads := max(threads, 1) - 1
+	other_threads      := max(threads, 1) - 1
 	other_thread_pages := other_threads * u64(system.THREAD_STACK_PAGES + (op.THREAD_AREA_PAGES - 1))
 	pages := share_process_module_pages() + first_thread_pages + SHARE_PROCESS_TABLE_PAGES + other_thread_pages
 	return {pages = pages, processes = 1, threads = threads, processor = processors * 1_000_000, log_records = 0}
@@ -739,6 +764,7 @@ Case_Process :: struct {
 // not become ready.
 case_processes_start :: proc "contextless" (processes: []Share_Process, described: []Case_Process) -> bool {
 	file := system.image_find(image, "scheduler")
+
 	for &started, index in processes {
 		grants: [op.CONTEXT_HANDLES]system.Grant
 		values: [op.CONTEXT_VALUES]u64
@@ -749,40 +775,49 @@ case_processes_start :: proc "contextless" (processes: []Share_Process, describe
 		started.process, status = system.process_start(file, described[index].name, grants, random.values_with_seed(&process_generator, values), amounts, nil, nil, {image = image}, &error)
 		if status != .Succeeded {
 			own, _ := system.budget_read()
-			system.log_fact(.Info, Share_Process_Not_Started{status = call_outcome.Call_Outcome_Word(status), given_pages = own.pages, given_processes = own.processes, given_threads = own.threads, asked_pages = amounts.pages, asked_threads = amounts.threads, process_name = value_kinds.text_field(described[index].name, PROCESS_NAME_FIELD_BYTES)})
+			system.log_fact(.Info, Share_Process_Not_Started {status = call_outcome.Call_Outcome_Word(status), given_pages = own.pages, given_processes = own.processes, given_threads = own.threads, asked_pages = amounts.pages, asked_threads = amounts.threads, process_name = value_kinds.text_field(described[index].name, PROCESS_NAME_FIELD_BYTES)})
 			share_load_error_log(&error)
 			return false
 		}
 	}
+
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for &started, index in processes {
 		for started.slot == 0 && system.time() < deadline {
-			for slot in u64(1) ..< min(system_report().process_slots, PROCESS_SLOT_LIMIT) {
+			for slot in u64(1)..<min(system_report().process_slots, PROCESS_SLOT_LIMIT) {
 				report, status := process_report(slot)
 				if status == .Succeeded && process_lives(report.state) && system.name_of(report.name[:]) == described[index].name {
 					started.slot, started.serial = slot, report.process_serial
 				}
 			}
+
 			if started.slot == 0 {
 				system.sleep(system.time() + 1)
 			}
 		}
+
 		ready := false
+
 		for started.slot != 0 && !ready && system.time() < deadline {
 			count := policy_threads_of(started.slot, started.serial)
 			ready_count: u64
+
 			for &item in policy_table.threads[:count] {
 				ready_count += u64(item.state == .Ready)
 			}
+
 			ready = ready_count >= described[index].ready_least
 			if !ready {
 				system.sleep(system.time() + 1)
 			}
 		}
+
 		if !ready {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -790,10 +825,12 @@ case_processes_start :: proc "contextless" (processes: []Share_Process, describe
 // one runs when each of its threads is ready.
 share_processes_start :: proc "contextless" () -> bool {
 	described: [SHARE_PROCESS_COUNT]Case_Process
+
 	for &process, index in described {
 		threads := share_thread_counts[index]
-		process = {name = share_process_names[index], role = SHARE_ROLE_TAG | threads, amounts = share_process_amounts(threads), ready_least = threads}
+		process  = {name = share_process_names[index], role = SHARE_ROLE_TAG | threads, amounts = share_process_amounts(threads), ready_least = threads}
 	}
+
 	return case_processes_start(share_processes[:], described[:])
 }
 
@@ -810,10 +847,10 @@ case_processes_stop :: proc "contextless" (processes: []Share_Process) {
 // What the schedules of the threads of one process are, read through the
 // machine handle.
 Process_Weights :: struct {
-	threads:    u64, // The threads that live.
-	sum:        u64, // The sum of their weights.
-	least:      u32,
-	most:       u32,
+	threads:     u64, // The threads that live.
+	sum:         u64, // The sum of their weights.
+	least:       u32,
+	most:        u32,
 	limit_least: u32, // The least and the most of their weight limits.
 	limit_most:  u32,
 	new_thread_limit_least: u32, // The least and the most of their new-thread weight limits.
@@ -823,7 +860,8 @@ Process_Weights :: struct {
 process_weights :: proc "contextless" (slot, serial: u64) -> (weights: Process_Weights) {
 	weights.least, weights.limit_least, weights.new_thread_limit_least = op.WEIGHT_FULL, op.WEIGHT_FULL, op.WEIGHT_FULL
 	count := policy_threads_of(slot, serial)
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		item := &policy_table.threads[index]
 		if !process_lives(item.state) {
 			continue
@@ -833,12 +871,13 @@ process_weights :: proc "contextless" (slot, serial: u64) -> (weights: Process_W
 			continue
 		}
 		weights.threads += 1
-		weights.sum += u64(schedule.weight)
+		weights.sum     += u64(schedule.weight)
 		weights.least, weights.most = min(weights.least, schedule.weight), max(weights.most, schedule.weight)
 		weights.limit_least, weights.limit_most = min(weights.limit_least, schedule.weight_limit), max(weights.limit_most, schedule.weight_limit)
 		weights.new_thread_limit_least = min(weights.new_thread_limit_least, schedule.new_thread_weight_limit)
-		weights.new_thread_limit_most = max(weights.new_thread_limit_most, schedule.new_thread_weight_limit)
+		weights.new_thread_limit_most  = max(weights.new_thread_limit_most, schedule.new_thread_weight_limit)
 	}
+
 	return weights
 }
 
@@ -872,32 +911,37 @@ interval_processor_ticks: [share_order.PROCESSOR_CAPACITY]u64
 // not of the process.
 case_processes_interval :: proc "contextless" (processes: []Share_Process, on: bool) -> (parts: [SHARE_PROCESS_COUNT]u64, normalized: [SHARE_PROCESS_COUNT]u64, each_ran: bool) {
 	base: [SHARE_PROCESS_COUNT]u64
-	processor_count := int(min(u64(system.thread_record().processors), u64(share_order.PROCESSOR_CAPACITY)))
-	interval_thread_ticks = {}
-	interval_process_on_cpu = {}
-	interval_busy_base = {}
+	processor_count         := int(min(u64(system.thread_record().processors), u64(share_order.PROCESSOR_CAPACITY)))
+	interval_thread_ticks    = {}
+	interval_process_on_cpu  = {}
+	interval_busy_base       = {}
 	interval_processor_ticks = {}
-	for cpu in 0 ..< processor_count {
+
+	for cpu in 0..<processor_count {
 		interval_busy_base[cpu] = processor_report(u64(cpu)).busy_time
 	}
+
 	for &started, index in processes {
 		report, status := process_report(started.slot)
 		if status != .Succeeded || report.process_serial != started.serial {
 			return parts, normalized, false
 		}
 		base[index] = report.run_time
-		count := policy_threads_of(started.slot, started.serial)
-		for thread_index in 0 ..< count {
-			item := &policy_table.threads[thread_index]
+		count      := policy_threads_of(started.slot, started.serial)
+
+		for thread_index in 0..<count {
+			item  := &policy_table.threads[thread_index]
 			place := item.machine_number & 0xFFFF_FFFF
 			if place < THREAD_PLACE_LIMIT {
 				interval_thread_ticks[place] = {machine_number = item.machine_number, run_time = item.run_time}
 			}
 		}
 	}
-	start := system.time()
+
+	start      := system.time()
 	next_round := start + POLICY_PERIOD
-	measured := system.measure_run()
+	measured   := system.measure_run()
+
 	for deadline := start + system.TEST_HANG_BOUND_MILLISECONDS; system.time() < deadline; {
 		system.sleep(system.time() + SHARE_POLL_TIME)
 		if system.time() >= next_round {
@@ -905,16 +949,18 @@ case_processes_interval :: proc "contextless" (processes: []Share_Process, on: b
 			next_round = system.time() + POLICY_PERIOD
 		}
 		each_ran = true
+
 		for &started, index in processes {
 			report, status := process_report(started.slot)
 			if status != .Succeeded || report.process_serial != started.serial {
 				return parts, normalized, false
 			}
 			parts[index] = report.run_time - base[index]
-			each_ran &&= parts[index] >= SHARE_TICKS_CHECKED
-			count := policy_threads_of(started.slot, started.serial)
-			for thread_index in 0 ..< count {
-				item := &policy_table.threads[thread_index]
+			each_ran   &&= parts[index] >= SHARE_TICKS_CHECKED
+			count       := policy_threads_of(started.slot, started.serial)
+
+			for thread_index in 0..<count {
+				item  := &policy_table.threads[thread_index]
 				place := item.machine_number & 0xFFFF_FFFF
 				if place >= THREAD_PLACE_LIMIT {
 					continue
@@ -930,19 +976,21 @@ case_processes_interval :: proc "contextless" (processes: []Share_Process, on: b
 				}
 				interval_thread_ticks[place] = {machine_number = item.machine_number, run_time = item.run_time}
 				if delta > 0 {
-					cpu := int(item.processor != 0 ? item.processor - 1 : item.home)
+					cpu := int(item.processor != 0 ?item.processor - 1: item.home)
 					if cpu >= 0 && cpu < processor_count {
 						interval_process_on_cpu[index][cpu] += delta
 					}
 				}
 			}
 		}
-		for cpu in 0 ..< processor_count {
+
+		for cpu in 0..<processor_count {
 			busy_now := processor_report(u64(cpu)).busy_time
 			if busy_now >= interval_busy_base[cpu] {
 				interval_processor_ticks[cpu] = busy_now - interval_busy_base[cpu]
 			}
 		}
+
 		each_ran &&= share_order.processors_ran_enough(interval_process_on_cpu, interval_processor_ticks, processor_count, SHARE_TICKS_CHECKED)
 		if measured {
 			each_ran &&= system.time() - start >= SHARE_PROCESSES_TIME
@@ -951,6 +999,7 @@ case_processes_interval :: proc "contextless" (processes: []Share_Process, on: b
 			break
 		}
 	}
+
 	normalized = share_order.normalized_process_shares(interval_process_on_cpu, interval_processor_ticks, processor_count)
 	return parts, normalized, each_ran
 }
@@ -973,12 +1022,15 @@ SHARE_THREADS_MORE :: 7
 // hundredths of a percent.
 shares_of :: proc "contextless" (parts: [SHARE_PROCESS_COUNT]u64) -> (shares: [SHARE_PROCESS_COUNT]value_kinds.Hundredths) {
 	total: u64
+
 	for part in parts {
 		total += part
 	}
+
 	for part, index in parts {
 		shares[index] = value_kinds.Hundredths(share_hundredths(part, total))
 	}
+
 	return shares
 }
 
@@ -998,12 +1050,12 @@ shares_of :: proc "contextless" (parts: [SHARE_PROCESS_COUNT]u64) -> (shares: [S
 // weights.
 share_case :: proc "contextless" () -> bool {
 	if image == nil || self_slot == 0 {
-		system.log_fact(.Info, Share_Policy_Without_Image{})
+		system.log_fact(.Info, Share_Policy_Without_Image {})
 		return false
 	}
 	defer case_processes_stop(share_processes[:])
 	if !share_processes_start() {
-		system.log_fact(.Info, Share_Policy_Without_Processes{})
+		system.log_fact(.Info, Share_Policy_Without_Processes {})
 		return false
 	}
 
@@ -1020,6 +1072,7 @@ share_case :: proc "contextless" () -> bool {
 	// did not start, end or block, so no weight changed. The other processes
 	// of the machine can change between two rounds.
 	steady := true
+
 	for &row in round_now.rows[:round_now.count] {
 		for name in share_process_names {
 			if system.name_of(row.name[:]) == name {
@@ -1027,9 +1080,11 @@ share_case :: proc "contextless" () -> bool {
 			}
 		}
 	}
+
 	weights: [SHARE_PROCESS_COUNT]Process_Weights
 	weights_right := true
-	new_part := new_thread_part(op.WEIGHT_FULL)
+	new_part      := new_thread_part(op.WEIGHT_FULL)
+
 	for &started, index in share_processes {
 		weights[index] = process_weights(started.slot, started.serial)
 		part := u32(op.WEIGHT_FULL / share_thread_counts[index])
@@ -1037,7 +1092,8 @@ share_case :: proc "contextless" () -> bool {
 		weights_right &&= weights[index].limit_least == part && weights[index].limit_most == part && weights[index].sum <= op.WEIGHT_FULL
 		weights_right &&= weights[index].new_thread_limit_least == new_part && weights[index].new_thread_limit_most == new_part
 	}
-	system.log_fact(.Info, Share_Policy_Rounds{one_thread_weight = u64(weights[0].most), two_threads_weight = u64(weights[1].most), four_threads_weight = u64(weights[2].most), eight_threads_weight = u64(weights[3].most), new_thread_limit = u64(weights[3].new_thread_limit_most), one_thread_sum = weights[0].sum, two_threads_sum = weights[1].sum, four_threads_sum = weights[2].sum, eight_threads_sum = weights[3].sum, steady = u64(steady), verdict = verdict_field(weights_right && steady)})
+
+	system.log_fact(.Info, Share_Policy_Rounds {one_thread_weight = u64(weights[0].most), two_threads_weight = u64(weights[1].most), four_threads_weight = u64(weights[2].most), eight_threads_weight = u64(weights[3].most), new_thread_limit = u64(weights[3].new_thread_limit_most), one_thread_sum = weights[0].sum, two_threads_sum = weights[1].sum, four_threads_sum = weights[2].sum, eight_threads_sum = weights[3].sum, steady = u64(steady), verdict = verdict_field(weights_right && steady)})
 	with, with_normalized, with_ran := case_processes_interval(share_processes[:], true)
 
 	// A process that asks less keeps it, and a process that starts threads
@@ -1048,34 +1104,36 @@ share_case :: proc "contextless" () -> bool {
 	own: Process_Weights
 	if kept_right {
 		policy_round(true)
-		asked, _ = system.thread_schedule_read(machine, numbers[0])
+		asked, _      = system.thread_schedule_read(machine, numbers[0])
 		lower_status := system.thread_schedule_write(spinner_threads[0].handle, 0, {weight = SHARE_WEIGHT_LOWERED})
 		policy_round(true)
-		lowered, _ = system.thread_schedule_read(machine, numbers[0])
-		kept_right = lower_status == .Succeeded && asked.weight == SHARE_WEIGHT_ASKED && lowered.weight == SHARE_WEIGHT_LOWERED
+		lowered, _   = system.thread_schedule_read(machine, numbers[0])
+		kept_right   = lower_status == .Succeeded && asked.weight == SHARE_WEIGHT_ASKED && lowered.weight == SHARE_WEIGHT_LOWERED
 		kept_right &&= spinners_start(1, SHARE_THREADS_MORE, full_weight) && spinner_machine_numbers(1, SHARE_THREADS_MORE, &numbers)
 		policy_round(true)
-		own = process_weights(self_slot, self_serial)
+		own   = process_weights(self_slot, self_serial)
 		part := u32(op.WEIGHT_FULL / (SHARE_THREADS_MORE + 2))
 		kept_right &&= own.threads == SHARE_THREADS_MORE + 2 && own.least == SHARE_WEIGHT_LOWERED && own.most == part
 		kept_right &&= own.sum == u64(part) * (SHARE_THREADS_MORE + 1) + SHARE_WEIGHT_LOWERED && own.sum <= op.WEIGHT_FULL
 	}
-	system.log_fact(.Info, Own_Threads_Weights{asked_weight = u64(SHARE_WEIGHT_ASKED), weight = u64(asked.weight), lowered_weight = u64(lowered.weight), lowered_to = u64(SHARE_WEIGHT_LOWERED), more_threads = u64(SHARE_THREADS_MORE), threads = own.threads, least = u64(own.least), most = u64(own.most), sum = own.sum, verdict = verdict_field(kept_right)})
+	system.log_fact(.Info, Own_Threads_Weights {asked_weight = u64(SHARE_WEIGHT_ASKED), weight = u64(asked.weight), lowered_weight = u64(lowered.weight), lowered_to = u64(SHARE_WEIGHT_LOWERED), more_threads = u64(SHARE_THREADS_MORE), threads = own.threads, least = u64(own.least), most = u64(own.most), sum = own.sum, verdict = verdict_field(kept_right)})
 
 	// The policy goes off: each thread has the weight that its process
 	// asked, and the full weight limit.
-	given_back := policy_weights_give_back()
+	given_back       := policy_weights_give_back()
 	lowered_after, _ := system.thread_schedule_read(machine, numbers[0])
-	first_after, _ := system.thread_schedule_read(machine, self_machine_number)
-	back_right := given_back && policy_refused == 0
-	back_right &&= lowered_after.weight == SHARE_WEIGHT_LOWERED && lowered_after.weight_limit == op.WEIGHT_FULL && lowered_after.new_thread_weight_limit == op.WEIGHT_FULL
-	back_right &&= first_after.weight == op.WEIGHT_FULL && first_after.weight_limit == op.WEIGHT_FULL && first_after.new_thread_weight_limit == op.WEIGHT_FULL
+	first_after, _   := system.thread_schedule_read(machine, self_machine_number)
+	back_right       := given_back && policy_refused == 0
+	back_right      &&= lowered_after.weight == SHARE_WEIGHT_LOWERED && lowered_after.weight_limit == op.WEIGHT_FULL && lowered_after.new_thread_weight_limit == op.WEIGHT_FULL
+	back_right      &&= first_after.weight == op.WEIGHT_FULL && first_after.weight_limit == op.WEIGHT_FULL && first_after.new_thread_weight_limit == op.WEIGHT_FULL
+
 	for &started, index in share_processes {
-		after := process_weights(started.slot, started.serial)
+		after       := process_weights(started.slot, started.serial)
 		back_right &&= after.threads == share_thread_counts[index] && after.least == op.WEIGHT_FULL && after.limit_least == op.WEIGHT_FULL && after.new_thread_limit_least == op.WEIGHT_FULL
 	}
+
 	spinners_stop(0, SHARE_THREADS_MORE + 1)
-	system.log_fact(.Info, Share_Policy_Off_Weights{lowered_weight = u64(lowered_after.weight), none_refused = u64(policy_refused == 0), verdict = verdict_field(back_right)})
+	system.log_fact(.Info, Share_Policy_Off_Weights {lowered_weight = u64(lowered_after.weight), none_refused = u64(policy_refused == 0), verdict = verdict_field(back_right)})
 
 	// The order: the part of the process with 8 threads against the process
 	// with 1, with the policy and without it, normalized by the busy ticks of
@@ -1083,20 +1141,22 @@ share_case :: proc "contextless" () -> bool {
 	// not skew the ratio.
 	last :: SHARE_PROCESS_COUNT - 1
 	order_right := without_ran && with_ran && share_order.ratio_decreased(without_normalized[0], without_normalized[last], with_normalized[0], with_normalized[last])
-	system.log_fact(.Info, Share_Policy_Orders_Parts{verdict = verdict_field(order_right)})
+	system.log_fact(.Info, Share_Policy_Orders_Parts {verdict = verdict_field(order_right)})
 
 	without_shares := shares_of(without)
-	with_shares := shares_of(with)
-	system.log_fact(.Info, Process_Shares_Measured{without_one = without_shares[0], without_two = without_shares[1], without_four = without_shares[2], without_eight = without_shares[3], with_one = with_shares[0], with_two = with_shares[1], with_four = with_shares[2], with_eight = with_shares[3], without_ratio = without[last] * 100 / max(without[0], 1), with_ratio = with[last] * 100 / max(with[0], 1)})
+	with_shares    := shares_of(with)
+	system.log_fact(.Info, Process_Shares_Measured {without_one = without_shares[0], without_two = without_shares[1], without_four = without_shares[2], without_eight = without_shares[3], with_one = with_shares[0], with_two = with_shares[1], with_four = with_shares[2], with_eight = with_shares[3], without_ratio = without[last] * 100 / max(without[0], 1), with_ratio = with[last] * 100 / max(with[0], 1)})
 
 	sorted := round_durations
 	rounds := int(min(rounds_done, ROUND_DURATIONS))
-	for at in 1 ..< rounds {
+
+	for at in 1..<rounds {
 		for back := at; back > 0 && sorted[back - 1] > sorted[back]; back -= 1 {
 			sorted[back - 1], sorted[back] = sorted[back], sorted[back - 1]
 		}
 	}
-	system.log_fact(.Info, Share_Policy_Round_Measured{processes = u64(round_now.count), threads = round_now.threads, middle = value_kinds.Time_In_Nanoseconds(sorted[rounds / 2]), rounds = u64(rounds), writes = policy_writes, raises = policy_raises, period = value_kinds.Time_In_Milliseconds(POLICY_PERIOD)})
+
+	system.log_fact(.Info, Share_Policy_Round_Measured {processes = u64(round_now.count), threads = round_now.threads, middle = value_kinds.Time_In_Nanoseconds(sorted[rounds / 2]), rounds = u64(rounds), writes = policy_writes, raises = policy_raises, period = value_kinds.Time_In_Milliseconds(POLICY_PERIOD)})
 	return weights_right && steady && kept_right && back_right && order_right
 }
 
@@ -1112,9 +1172,9 @@ SHORT_THREADS_CHECKED :: 24
 
 // What the case read of the threads that no round saw.
 Unseen_Threads :: struct {
-	checked:   u64, // The distinct threads read.
-	wrong:     u64, // The reads of a schedule that was not the new-thread weight limit of the process in each value.
-	sum_most:  u64, // The most that the weights of the threads of one read summed to.
+	checked:  u64, // The distinct threads read.
+	wrong:    u64, // The reads of a schedule that was not the new-thread weight limit of the process in each value.
+	sum_most: u64, // The most that the weights of the threads of one read summed to.
 }
 
 // unseen_threads_check reads, through the machine handle, the schedules of
@@ -1129,11 +1189,13 @@ unseen_threads_check :: proc "contextless" (process: Share_Process, new_part: u3
 	// takes has a new serial, so it counts again.
 	read_before: [THREAD_PLACE_LIMIT]u64
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for unseen.checked < SHORT_THREADS_CHECKED && system.time() < deadline {
 		count := policy_threads_of(process.slot, process.serial)
 		sum: u64
-		for index in 0 ..< count {
-			item := &policy_table.threads[index]
+
+		for index in 0..<count {
+			item  := &policy_table.threads[index]
 			place := item.machine_number & 0xFFFF_FFFF
 			if !process_lives(item.state) || place >= THREAD_PLACE_LIMIT || tracked[place].machine_number == item.machine_number {
 				continue
@@ -1145,18 +1207,20 @@ unseen_threads_check :: proc "contextless" (process: Share_Process, new_part: u3
 			}
 			if read_before[place] != item.machine_number {
 				read_before[place] = item.machine_number
-				unseen.checked += 1
+				unseen.checked    += 1
 			}
 			sum += u64(schedule.weight)
 			if schedule.weight != new_part || schedule.weight_limit != new_part || schedule.new_thread_weight_limit != new_part {
 				unseen.wrong += 1
 			}
 		}
+
 		unseen.sum_most = max(unseen.sum_most, sum)
 		if unseen.checked < SHORT_THREADS_CHECKED {
 			system.sleep(system.time() + SHARE_POLL_TIME)
 		}
 	}
+
 	return unseen
 }
 
@@ -1185,7 +1249,7 @@ unseen_threads_check :: proc "contextless" (process: Share_Process, new_part: u3
 // threads.
 short_threads_case :: proc "contextless" () -> bool {
 	if image == nil || self_slot == 0 {
-		system.log_fact(.Info, Short_Threads_Without_Image{})
+		system.log_fact(.Info, Short_Threads_Without_Image {})
 		return false
 	}
 	described := [SHORT_CASE_PROCESS_COUNT]Case_Process {
@@ -1196,13 +1260,15 @@ short_threads_case :: proc "contextless" () -> bool {
 	}
 	// The processes of the case before it gave their budgets back: the wait
 	// is for that state, and the time only ends a hang.
-	started_described := [1]Case_Process{{name = "started_under_policy", role = SHARE_ROLE_TAG | 1, amounts = share_process_amounts(1), ready_least = 1}}
+	started_described := [1]Case_Process {{name = "started_under_policy", role = SHARE_ROLE_TAG | 1, amounts = share_process_amounts(1), ready_least = 1}}
 	needed := started_described[0].amounts
+
 	for &process in described {
-		needed.pages += process.amounts.pages
-		needed.threads += process.amounts.threads
+		needed.pages     += process.amounts.pages
+		needed.threads   += process.amounts.threads
 		needed.processor += process.amounts.processor
 	}
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; system.time() < deadline; {
 		own, _ := system.budget_read()
 		if own.pages >= needed.pages && own.threads >= needed.threads && own.processor >= needed.processor {
@@ -1210,10 +1276,11 @@ short_threads_case :: proc "contextless" () -> bool {
 		}
 		system.sleep(system.time() + 1)
 	}
+
 	defer case_processes_stop(short_case_processes[:])
 	defer case_processes_stop(started_under_policy[:])
 	if !case_processes_start(short_case_processes[:], described[:]) {
-		system.log_fact(.Info, Short_Threads_Without_Processes{})
+		system.log_fact(.Info, Short_Threads_Without_Processes {})
 		return false
 	}
 
@@ -1224,10 +1291,10 @@ short_threads_case :: proc "contextless" () -> bool {
 	// One round: the gap of the first round is closed by the write of the
 	// value of the process before the report.
 	policy_round(true)
-	new_part := new_thread_part(op.WEIGHT_FULL)
-	unseen := unseen_threads_check(short_case_processes[0], new_part)
+	new_part     := new_thread_part(op.WEIGHT_FULL)
+	unseen       := unseen_threads_check(short_case_processes[0], new_part)
 	unseen_right := unseen.checked >= SHORT_THREADS_CHECKED && unseen.wrong == 0 && unseen.sum_most < op.WEIGHT_FULL
-	system.log_fact(.Info, Short_Threads_Unseen{alive = u64(SHORT_THREADS_ALIVE), checked = min(unseen.checked, SHORT_THREADS_CHECKED), new_part = u64(new_part), each_right = u64(unseen.wrong == 0), sum_under = u64(unseen.sum_most < op.WEIGHT_FULL), verdict = verdict_field(unseen_right)})
+	system.log_fact(.Info, Short_Threads_Unseen {alive = u64(SHORT_THREADS_ALIVE), checked = min(unseen.checked, SHORT_THREADS_CHECKED), new_part = u64(new_part), each_right = u64(unseen.wrong == 0), sum_under = u64(unseen.sum_most < op.WEIGHT_FULL), verdict = verdict_field(unseen_right)})
 
 	// The value of the process alone. The round gave the first thread of
 	// this process the small value too, so a creation by it holds by the
@@ -1252,17 +1319,17 @@ short_threads_case :: proc "contextless" () -> bool {
 	_, between_status := system.thread_start(brief, nil, weight = u64(new_part) + 1, error = &error)
 	// A thread with the weight 0 gets the value of the process as its
 	// weight and as its two limits.
-	limited_child = {read = .Wrong_State, raise = .Succeeded}
+	limited_child        = {read = .Wrong_State, raise = .Succeeded}
 	child, child_status := system.thread_start(limited_child_run, nil)
 	if child_status == .Succeeded {
 		system.thread_wait(child)
 	}
 	child_schedule := limited_child.schedule
-	child_right := child_status == .Succeeded && limited_child.read == .Succeeded && child_schedule.weight == new_part && child_schedule.weight_limit == new_part && child_schedule.new_thread_weight_limit == new_part
-	refused_right := first_open && own_process_status == .Succeeded && own_process.new_thread_weight_limit == new_part
-	error_right := error.kind == i64(errors.Kind.Refused) && error.unit == i64(errors.Unit.Kernel_Status) && error.operation == i64(op.Operation.Thread_Create) && error.found == i64(call_outcome.Call_Outcome.Argument_Refused)
+	child_right    := child_status == .Succeeded && limited_child.read == .Succeeded && child_schedule.weight == new_part && child_schedule.weight_limit == new_part && child_schedule.new_thread_weight_limit == new_part
+	refused_right  := first_open && own_process_status == .Succeeded && own_process.new_thread_weight_limit == new_part
+	error_right    := error.kind == i64(errors.Kind.Refused) && error.unit == i64(errors.Unit.Kernel_Status) && error.operation == i64(op.Operation.Thread_Create) && error.found == i64(call_outcome.Call_Outcome.Argument_Refused)
 	refused_right &&= between_status == .Argument_Refused && error_right && child_right
-	system.log_fact(.Info, Own_New_Thread_Limit{above = u64(new_part) + 1, first_open = u64(first_open), process_limit = u64(own_process.new_thread_weight_limit), heavier_weight = u64(new_part) + 1, between_status = call_outcome.Call_Outcome_Word(between_status), error_limit = u64(error.limit), child_weight = u64(child_schedule.weight), child_limit = u64(child_schedule.weight_limit), child_new_thread_limit = u64(child_schedule.new_thread_weight_limit), verdict = verdict_field(refused_right)})
+	system.log_fact(.Info, Own_New_Thread_Limit {above = u64(new_part) + 1, first_open = u64(first_open), process_limit = u64(own_process.new_thread_weight_limit), heavier_weight = u64(new_part) + 1, between_status = call_outcome.Call_Outcome_Word(between_status), error_limit = u64(error.limit), child_weight = u64(child_schedule.weight), child_limit = u64(child_schedule.weight_limit), child_new_thread_limit = u64(child_schedule.new_thread_weight_limit), verdict = verdict_field(refused_right)})
 
 	// A process that this process starts under the policy, from the first
 	// thread whose own value is above the small value: its first thread
@@ -1272,13 +1339,13 @@ short_threads_case :: proc "contextless" () -> bool {
 	started_weights: Process_Weights
 	if started_right {
 		started_weights = process_weights(started_under_policy[0].slot, started_under_policy[0].serial)
-		started_right = started_weights.threads == 1 && started_weights.most == new_part && started_weights.limit_most == new_part && started_weights.new_thread_limit_most == new_part
+		started_right   = started_weights.threads == 1 && started_weights.most == new_part && started_weights.limit_most == new_part && started_weights.new_thread_limit_most == new_part
 	}
 	case_processes_stop(started_under_policy[:])
-	system.log_fact(.Info, Started_Process_Weights{above = u64(new_part) + 1, weight = u64(started_weights.most), limit = u64(started_weights.limit_most), thread_limit = u64(started_weights.new_thread_limit_most), verdict = verdict_field(started_right && first_open)})
+	system.log_fact(.Info, Started_Process_Weights {above = u64(new_part) + 1, weight = u64(started_weights.most), limit = u64(started_weights.limit_most), thread_limit = u64(started_weights.new_thread_limit_most), verdict = verdict_field(started_right && first_open)})
 	with, _, with_ran := case_processes_interval(short_case_processes[:], true)
 	if !policy_weights_give_back() {
-		system.log_fact(.Info, Full_Limits_Not_Given_Back{})
+		system.log_fact(.Info, Full_Limits_Not_Given_Back {})
 		return false
 	}
 
@@ -1286,6 +1353,6 @@ short_threads_case :: proc "contextless" () -> bool {
 	// weight orders the share only between threads of one queue, and the
 	// balance places the threads, so no order of the two intervals follows
 	// from the weights.
-	system.log_fact(.Info, Short_Threads_Parts{without_policy = without[0] * 100 / max(without[1], 1), with_policy = with[0] * 100 / max(with[1], 1), without_ended = u64(without_ran), with_ended = u64(with_ran)})
+	system.log_fact(.Info, Short_Threads_Parts {without_policy = without[0] * 100 / max(without[1], 1), with_policy = with[0] * 100 / max(with[1], 1), without_ended = u64(without_ran), with_ended = u64(with_ran)})
 	return unseen_right && refused_right && started_right && first_open
 }

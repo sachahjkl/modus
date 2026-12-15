@@ -24,15 +24,15 @@ Wrong :: struct {
 // several limits of the root service give one status.
 @(log_fact = "output_wiring: WRONG: {what} {status}; the error record: {error_kind} {error_unit} {error_operation} {error_argument} {error_value} {error_limit} {error_found}")
 Wrong_Refused :: struct {
-	status:          u64,
-	error_kind:      u64,
-	error_unit:      u64,
+	status:     u64,
+	error_kind: u64,
+	error_unit: u64,
 	error_operation: u64,
 	error_argument:  u64,
 	error_value:     u64,
 	error_limit:     u64,
 	error_found:     u64,
-	what:            value_kinds.Text_View,
+	what: value_kinds.Text_View,
 }
 
 // A refusal of the test came with another outcome or error record than
@@ -114,10 +114,10 @@ Wrong_Log_Text :: struct {
 	record_serial: u64,
 	form_word:     u64,
 	level_word:    u64,
-	more:          u64,
-	runs:          u64,
-	text:          value_kinds.Text_View,
-	wanted_text:   value_kinds.Text_View,
+	more:        u64,
+	runs:        u64,
+	text:        value_kinds.Text_View,
+	wanted_text: value_kinds.Text_View,
 }
 
 // A record of the log of log_flood is not the next one.
@@ -135,17 +135,17 @@ Wrong_Flood_Fact :: struct {
 	record_serial: u64,
 	form_word:     u64,
 	level_word:    u64,
-	part:          u64,
-	part_count:    u64,
-	value_count:   u64,
+	part:        u64,
+	part_count:  u64,
+	value_count: u64,
 }
 
 // The ring of the log of log_flood was not full with log_flood waiting.
 @(log_fact = "output_wiring: WRONG: the ring of the log of log_flood was not full with log_flood waiting on it: the end {end_word}, {held_compartments} compartments of {capacity}")
 Wrong_Log_Ring_Not_Full :: struct {
-	end_word:          u64,
+	end_word: u64,
 	held_compartments: u64,
-	capacity:          u64,
+	capacity: u64,
 }
 
 // log_flood did not stop itself with Done after the end of its reader.

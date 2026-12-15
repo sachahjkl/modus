@@ -50,8 +50,8 @@ hang_deadline :: proc "contextless" () -> u64 {
 }
 
 @(private = "file")
-wrong :: proc "contextless" (text: string, value: u64) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, text)
+wrong :: proc "contextless" (text: string, value: u64) -> !{
+	system.log_fact(.Error, Wrong {value = value}, text)
 	system.stop(.Failed)
 }
 
@@ -64,6 +64,7 @@ command_wait :: proc "contextless" () -> ring.Record {
 	// of work"); a later call says nothing.
 	system.ready()
 	deadline := hang_deadline()
+
 	for {
 		wait := system.wait_begin()
 		if record, received := system.receive(&wiring.commands); received {
@@ -93,19 +94,19 @@ answer :: proc "contextless" (record: ring.Record) {
 @(private = "file")
 probe_write :: proc "contextless" (command: ring.Record) {
 	memory := system.Handle(command.values[output.WIRING_VALUE_RING])
-	pages, size_status := system.memory_size(memory)
+	pages, size_status  := system.memory_size(memory)
 	address, map_status := system.memory_map(memory)
 	if size_status != .Succeeded || map_status != .Succeeded {
 		wrong("the output ring does not map; the status", u64(map_status))
 	}
-	size := output.compartment_size(size_of(Probe))
+	size       := output.compartment_size(size_of(Probe))
 	opened, ok := ring.compartment_open(address, pages, size)
 	if !ok {
 		wrong("the output ring is no ring of compartments of the probe; its pages", pages)
 	}
 	buffer: [output.COMPARTMENT_SIZE_MOST]u8
 	compartment := buffer[:size]
-	probe := Probe{serial = 0, mark = 0x5052_4F42_0000_0000}
+	probe       := Probe {serial = 0, mark = 0x5052_4F42_0000_0000}
 	if !output.joined_compartment(compartment, 0) || !ring.compartment_push(&opened.commands, compartment) {
 		wrong("the joined record does not fit the output ring", 0)
 	}
@@ -116,7 +117,7 @@ probe_write :: proc "contextless" (command: ring.Record) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	opened, status := system.ring_open(ctx.handles[op.CONTEXT_WIRING_RING], receive_handles = true)
 	if status != .Succeeded {
 		wrong("no wiring ring; the status", u64(status))
@@ -140,11 +141,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// this side and kept the wiring for the asker.
 	probe_write(second)
 	answer(output.wiring_closed_completion(second.tag))
-	system.log_fact(.Info, Ends_Written{})
+	system.log_fact(.Info, Ends_Written {})
 	deadline := hang_deadline()
+
 	for system.time() < deadline {
 		wait := system.wait_begin()
 		system.wait_end(&wait, deadline)
 	}
+
 	wrong("the asker did not stop this process within the hang bound, in milliseconds:", system.TEST_HANG_BOUND_MILLISECONDS)
 }

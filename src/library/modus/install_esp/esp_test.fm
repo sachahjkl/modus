@@ -8,31 +8,33 @@
 
 @(private = "file")
 compact_partition :: proc() -> gpt_disk.Gpt_Partition {
-	return gpt_disk.Gpt_Partition{
+	return gpt_disk.Gpt_Partition {
 		type_guid = gpt_disk.GUID_EFI_SYSTEM,
 		first_lba = 4096,
-		last_lba = 4096 + 131072 - 1,
+		last_lba  = 4096 + 131072 - 1,
 	}
 }
 
 @(private = "file")
 Capture :: struct {
-	calls: int,
+	calls:  int,
 	refuse: int,
-	limit: int,
-	bytes: []u8,
+	limit:  int,
+	bytes:  []u8,
 }
 
 @(private = "file")
 capture :: proc "contextless" (state: rawptr, offset: u64, data: []u8) -> bool {
-	result := cast(^Capture)state
+	result       := cast(^Capture) state
 	result.calls += 1
 	if result.calls == result.refuse do return false
 	if offset < 4096 * 512 || offset % 512 != 0 || len(data) == 0 ||
-	   len(data) > result.limit || len(data) % 512 != 0 do return false
+	len(data) > result.limit || len(data) % 512 != 0 do return false
 	start := offset - 4096 * 512
 	if start + u64(len(data)) > u64(len(result.bytes)) do return false
-	for i in 0 ..< len(data) do result.bytes[int(start) + i] = data[i]
+
+	for i in 0..<len(data) do result.bytes[int(start) + i] = data[i]
+
 	return true
 }
 
@@ -41,23 +43,27 @@ refusals_precede_output :: proc(t: ^testing.T) {
 	part := compact_partition()
 	scratch: [512]u8
 	scratch[0] = 0xAD
-	file := [1]u8{1}
+	file      := [1]u8 {1}
 	result: Capture
-	for last in ([5]u64{0, 4095, 4096 + 66598 - 1, 4096 + 0xFFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF}) {
-		wrong := part
+
+	for last in ([5]u64 { 0, 4095, 4096 + 66598 - 1, 4096 + 0xFFFF_FFFF, 0xFFFF_FFFF_FFFF_FFFF }) {
+		wrong         := part
 		wrong.last_lba = last
 		testing.expect_value(t, write(wrong, file[:], file[:], scratch[:], &result, capture), Problem.Geometry)
 	}
+
 	// 32 reserved sectors, two 521-sector tables and 65,525 clusters.
-	small := part
+	small         := part
 	small.last_lba = small.first_lba + 66599 - 1
 	testing.expect_value(t, preflight(small, 1, 1, 512), Problem.None)
-	for first in ([3]u64{0, 2049, 0x1_0000_0000}) {
+
+	for first in ([3]u64 { 0, 2049, 0x1_0000_0000 }) {
 		wrong := part
 		wrong.first_lba = first
-		wrong.last_lba = first + 131072 - 1
+		wrong.last_lba  = first + 131072 - 1
 		testing.expect_value(t, write(wrong, file[:], file[:], scratch[:], &result, capture), Problem.Geometry)
 	}
+
 	wrong := part
 	wrong.type_guid = gpt_disk.GUID_MODUS_STORE
 	testing.expect_value(t, write(wrong, file[:], file[:], scratch[:], &result, capture), Problem.Geometry)
@@ -87,45 +93,56 @@ fat_crosses_sector_and_payload_ends :: proc(t: ^testing.T) {
 	efi: [124 * 512]u8
 	efi[len(efi) - 1] = 0xAC
 	image: [513]u8
-	image[0] = 0xBC
+	image[0]   = 0xBC
 	image[512] = 0xDE
 	scratch: [4097]u8
-	for i in 0 ..< len(scratch) do scratch[i] = 0xAD
+
+	for i in 0..<len(scratch) do scratch[i] = 0xAD
+
 	// Refuse a header, each FAT, a directory, EFI, each image and the slot.
-	for stop in ([9]int{1, 5, 1030, 2055, 2058, 2182, 2184, 2186, 2188}) {
-		result := Capture{refuse = stop, limit = 512, bytes = captured[:]}
+	for stop in ([9]int { 1, 5, 1030, 2055, 2058, 2182, 2184, 2186, 2188 }) {
+		result := Capture {refuse = stop, limit = 512, bytes = captured[:]}
 		testing.expect_value(t, write(part, efi[:], image[:], scratch[:512], &result, capture), Problem.Write_Refused)
 		testing.expect_value(t, result.calls, stop)
 	}
-	for size in ([2]int{512, 4097}) {
-		for i in 0 ..< len(captured) do captured[i] = 0xAD
-		result := Capture{limit = size, bytes = captured[:]}
+
+	for size in ([2]int { 512, 4097 }) {
+		for i in 0..<len(captured) do captured[i] = 0xAD
+
+		result := Capture {limit = size, bytes = captured[:]}
 		testing.expect_value(t, write(part, efi[:], image[:], scratch[:size], &result, capture), Problem.None)
 		testing.expect_value(t, byte_order.read_u32_little_endian(captured[:], 28), u32(4096))
 		testing.expect_value(t, byte_order.read_u32_little_endian(captured[:], 36), u32(1025))
-		for i in 0 ..< 1024 {
+
+		for i in 0..<1024 {
 			testing.expect_value(t, captured[i], captured[6 * 512 + i])
 		}
-		for sector in ([2]int{32, 1057}) {
+
+		for sector in ([2]int { 32, 1057 }) {
 			fat := captured[sector * 512:(sector + 1025) * 512]
 			testing.expect_value(t, byte_order.read_u32_little_endian(fat, 127 * 4), u32(128))
 			testing.expect_value(t, byte_order.read_u32_little_endian(fat, 128 * 4), u32(0x0FFF_FFFF))
-			for cluster in ([3]int{129, 131, 133}) {
+
+			for cluster in ([3]int { 129, 131, 133 }) {
 				testing.expect_value(t, byte_order.read_u32_little_endian(fat, cluster * 4), u32(cluster + 1))
 				testing.expect_value(t, byte_order.read_u32_little_endian(fat, (cluster + 1) * 4), u32(0x0FFF_FFFF))
 			}
+
 			testing.expect_value(t, byte_order.read_u32_little_endian(fat, 135 * 4), u32(0x0FFF_FFFF))
 			testing.expect_value(t, byte_order.read_u32_little_endian(fat, 136 * 4), u32(0))
 			testing.expect_value(t, fat[len(fat) - 1], u8(0))
 		}
+
 		data := captured[2082 * 512:]
 		testing.expect_value(t, byte_order.read_u32_little_endian(data, 64 + 28), u32(513))
 		testing.expect_value(t, data[127 * 512 - 1], u8(0xAC))
-		for sector in ([3]int{127, 129, 131}) {
+
+		for sector in ([3]int { 127, 129, 131 }) {
 			testing.expect_value(t, data[sector * 512], u8(0xBC))
 			testing.expect_value(t, data[sector * 512 + 512], u8(0xDE))
 			testing.expect_value(t, data[sector * 512 + 513], u8(0))
 		}
+
 		testing.expect_value(t, data[133 * 512], u8('A'))
 		testing.expect_value(t, data[133 * 512 + 1], u8('\n'))
 		testing.expect_value(t, data[133 * 512 + 2], u8(0))
@@ -134,10 +151,11 @@ fat_crosses_sector_and_payload_ends :: proc(t: ^testing.T) {
 
 @(test)
 aligned_sizes_follow_the_payload :: proc(t: ^testing.T) {
-	for size in ([2]u64{1, 400 * 1024 * 1024}) {
+	for size in ([2]u64 { 1, 400 * 1024 * 1024 }) {
 		least, most := aligned_sizes(size, size)
-		part := compact_partition()
-		for value in ([4]u64{least - 1, least, most, most + 1}) {
+		part        := compact_partition()
+
+		for value in ([4]u64 { least - 1, least, most, most + 1 }) {
 			part.last_lba = part.first_lba + value * 2048 - 1
 			ok := preflight(part, size, size, 512) == .None
 			testing.expect(t, ok == (value == least || value == most))

@@ -50,13 +50,15 @@ erase_data :: proc(disk: ^Test_Disk, text: string) -> (pointer: format.Pointer, 
 @(private = "file")
 image_with :: proc(image: []u8, base: []u8, writes: []Erase_Write, count: int, torn: int = -1) {
 	copy(image, base)
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		w := &writes[i]
-		copy(image[w.number * BLOCK_SIZE : (w.number + 1) * BLOCK_SIZE], w.bytes[:])
+		copy(image[w.number * BLOCK_SIZE:(w.number + 1) * BLOCK_SIZE], w.bytes[:])
 	}
+
 	if torn >= 0 {
 		w := &writes[torn]
-		copy(image[w.number * BLOCK_SIZE : w.number * BLOCK_SIZE + BLOCK_SIZE / 2], w.bytes[:BLOCK_SIZE / 2])
+		copy(image[w.number * BLOCK_SIZE:w.number * BLOCK_SIZE + BLOCK_SIZE / 2], w.bytes[:BLOCK_SIZE / 2])
 	}
 }
 
@@ -68,80 +70,84 @@ the_erase_of_versions_through_a_loss_of_power :: proc(t: ^testing.T) {
 	// The state before the erase: "a" with two versions, the newer one on
 	// the block of "b".
 	first_version, first_size := erase_data(&disk, "the first version of a, a secret")
-	shared, shared_size := erase_data(&disk, "the bytes of b")
-	current, current_size := erase_data(&disk, "the current version of a")
+	shared, shared_size       := erase_data(&disk, "the bytes of b")
+	current, current_size     := erase_data(&disk, "the current version of a")
 	leaf: format.Version_Leaf
-	leaf.count = 2
+	leaf.count      = 2
 	leaf.entries[0] = {generation = 3, size = first_size, root = first_version}
 	leaf.entries[1] = {generation = 4, size = shared_size, root = shared}
-	leaf_pointer := disk_put(&disk, &leaf)
+	leaf_pointer   := disk_put(&disk, &leaf)
 	index: format.Version_Index
-	index.leaf_count = 1
+	index.leaf_count    = 1
 	index.version_count = 2
-	index.leaves[0] = leaf_pointer
-	index_pointer := disk_put(&disk, &index)
-	entry_a := format.Entry{kind = u64(format.Entry_Kind.Object), size = current_size, generation = 5, pointer = current, versions = index_pointer}
-	entry_b := format.Entry{kind = u64(format.Entry_Kind.Object), size = shared_size, generation = 4, pointer = shared}
-	before_entries := [2]Named_Entry{{"a", entry_a}, {"b", entry_b}}
-	tree_before := disk_leaf(&disk, before_entries[:])
-	store_before := format.Store_Block{tree = tree_before, objects = 2, current_blocks = 2, node_blocks = 1}
+	index.leaves[0]     = leaf_pointer
+	index_pointer      := disk_put(&disk, &index)
+	entry_a        := format.Entry {kind = u64(format.Entry_Kind.Object), size = current_size, generation = 5, pointer = current, versions = index_pointer}
+	entry_b        := format.Entry {kind = u64(format.Entry_Kind.Object), size = shared_size, generation = 4, pointer = shared}
+	before_entries := [2]Named_Entry {{"a", entry_a}, {"b", entry_b}}
+	tree_before    := disk_leaf(&disk, before_entries[:])
+	store_before   := format.Store_Block {tree = tree_before, objects = 2, current_blocks = 2, node_blocks = 1}
 	store_before_pointer := disk_put(&disk, &store_before)
 	// The store block, the leaf of the tree, the index, the leaf of the
 	// versions, and three blocks of data.
-	c_before := [1]format.Store_Entry{store_s(store_before_pointer, 7)}
+	c_before    := [1]format.Store_Entry {store_s(store_before_pointer, 7)}
 	page_before := disk_page(&disk, c_before[:])
 	erase_root_into(disk.bytes[:BLOCK_SIZE], ERASE_DISK_BLOCKS, ERASE_BEFORE_GENERATION, page_before)
 
 	// The commit of the end: a new leaf of the tree, whose entry "a" names
 	// no version index, and a new store block. Each goes to a free block.
-	first_pending := disk.next
-	entry_a_after := entry_a
+	first_pending         := disk.next
+	entry_a_after         := entry_a
 	entry_a_after.versions = {}
-	after_entries := [2]Named_Entry{{"a", entry_a_after}, {"b", entry_b}}
-	tree_after := disk_leaf(&disk, after_entries[:])
-	store_after := format.Store_Block{tree = tree_after, objects = 2, current_blocks = 2, node_blocks = 1}
+	after_entries         := [2]Named_Entry {{"a", entry_a_after}, {"b", entry_b}}
+	tree_after  := disk_leaf(&disk, after_entries[:])
+	store_after := format.Store_Block {tree = tree_after, objects = 2, current_blocks = 2, node_blocks = 1}
 	store_after_pointer := disk_put(&disk, &store_after)
 	// The page of the store table again: the cell names the new store block.
-	c_after := [1]format.Store_Entry{store_s(store_after_pointer, 4)}
+	c_after    := [1]format.Store_Entry {store_s(store_after_pointer, 4)}
 	page_after := disk_page(&disk, c_after[:])
-	writes := (^[16]Erase_Write)(_rt.heap_alloc(size_of([16]Erase_Write)))
+	writes     := (^[16]Erase_Write)(_rt.heap_alloc(size_of([16]Erase_Write)))
 	defer _rt.heap_free(writes)
 	write_count := 0
-	for number in first_pending ..< disk.next {
+
+	for number in first_pending..<disk.next {
 		writes[write_count].number = number
-		copy(writes[write_count].bytes[:], disk.bytes[number * BLOCK_SIZE : (number + 1) * BLOCK_SIZE])
+		copy(writes[write_count].bytes[:], disk.bytes[number * BLOCK_SIZE:(number + 1) * BLOCK_SIZE])
 		write_count += 1
+
 		// The base image is the disk before the erase: these blocks are free
 		// in it.
-		for &byte in disk.bytes[number * BLOCK_SIZE : (number + 1) * BLOCK_SIZE] {
+		for &byte in disk.bytes[number * BLOCK_SIZE:(number + 1) * BLOCK_SIZE] {
 			byte = 0
 		}
 	}
+
 	// The root of the commit, in the other place; then the same root with
 	// the next generation, over the root before.
 	root_of_end := write_count
 	writes[write_count].number = 1
 	erase_root_into(writes[write_count].bytes[:], ERASE_DISK_BLOCKS, ERASE_BEFORE_GENERATION + 1, page_after)
 	write_count += 1
-	root_again := write_count
+	root_again  := write_count
 	writes[write_count].number = 0
 	erase_root_into(writes[write_count].bytes[:], ERASE_DISK_BLOCKS, ERASE_BEFORE_GENERATION + 2, page_after)
 	write_count += 1
 	// The zeros: each block that the commit freed. The block of "b" is not
 	// one of them: "b" still names it. The page before holds names and
 	// counts of stores, no byte of an object: the erase leaves it.
-	freed := [5]u64{store_before_pointer.block, tree_before.block, index_pointer.block, leaf_pointer.block, first_version.block}
+	freed      := [5]u64 {store_before_pointer.block, tree_before.block, index_pointer.block, leaf_pointer.block, first_version.block}
 	first_zero := write_count
+
 	for number in freed {
-		writes[write_count] = Erase_Write{number = number}
-		write_count += 1
+		writes[write_count] = Erase_Write {number = number}
+		write_count        += 1
 	}
 
-	base := disk.bytes
+	base  := disk.bytes
 	image := ([^]u8)(_rt.heap_alloc(len(base)))[:len(base)]
 	defer _rt.heap_free(raw_data(image))
-	image_disk := Test_Disk{reader = {read = test_read}, bytes = image}
-	state := test_state_make()
+	image_disk := Test_Disk {reader = {read = test_read}, bytes = image}
+	state      := test_state_make()
 	defer test_state_free(state)
 
 	// check opens one image: it opens, with no wrong block, and with the two
@@ -152,12 +158,12 @@ the_erase_of_versions_through_a_loss_of_power :: proc(t: ^testing.T) {
 		testing.expect(t, result.wrong == 0 && result.damaged_versions == 0 && result.damaged_objects == 0, what)
 		testing.expect(t, result.objects == 2, what)
 		before := result.generation == ERASE_BEFORE_GENERATION
-		testing.expect(t, before ? result.versions == 2 : result.versions == 0, what)
+		testing.expect(t, before ?result.versions == 2: result.versions == 0, what)
 		return result
 	}
 
 	// Each prefix of the writes: a loss of power after each write.
-	for count in 0 ..= write_count {
+	for count in 0..=write_count {
 		image_with(image, base, writes[:write_count], count)
 		result := check(t, state, &image_disk, "a loss of power after a write of the erase")
 		if count <= root_of_end {
@@ -168,15 +174,18 @@ the_erase_of_versions_through_a_loss_of_power :: proc(t: ^testing.T) {
 			// possibly reused for the new count tree), while shared keeps count 1.
 			testing.expect_value(t, result.generation, u64(ERASE_BEFORE_GENERATION + 1))
 			_ = test_offline_repair(t, state, &image_disk, &result)
+
 			for number in freed {
 				owner := block_owner(state, number)
 				testing.expect(t, owner == 0 || owner == COUNT_TREE_OWNER, "freed block still owned by a store")
 			}
+
 			testing.expect_value(t, block_count(state, shared.block), u32(1))
 		} else {
 			testing.expect_value(t, result.generation, u64(ERASE_BEFORE_GENERATION + 2))
 		}
 	}
+
 	// The write of each root cut in its middle: the open takes the root in
 	// the other place.
 	image_with(image, base, writes[:write_count], root_of_end, root_of_end)
@@ -185,21 +194,25 @@ the_erase_of_versions_through_a_loss_of_power :: proc(t: ^testing.T) {
 	image_with(image, base, writes[:write_count], root_again, root_again)
 	result = check(t, state, &image_disk, "the second root cut")
 	testing.expect_value(t, result.generation, u64(ERASE_BEFORE_GENERATION + 1))
+
 	// Each write of zeros alone after the two roots: the writes after the
 	// last Flush can reach the disk in any subset.
-	for zero in first_zero ..< write_count {
+	for zero in first_zero..<write_count {
 		image_with(image, base, writes[:write_count], first_zero)
-		copy(image[writes[zero].number * BLOCK_SIZE : (writes[zero].number + 1) * BLOCK_SIZE], writes[zero].bytes[:])
+		copy(image[writes[zero].number * BLOCK_SIZE:(writes[zero].number + 1) * BLOCK_SIZE], writes[zero].bytes[:])
 		check(t, state, &image_disk, "one write of zeros alone")
 	}
+
 	// A disk that dropped the write of the second root and kept the zeros:
 	// the place of that root still holds the root before the erase, which
 	// names blocks of zeros. The open takes the newer root of the end, which
 	// names none.
 	image_with(image, base, writes[:write_count], root_again)
-	for zero in first_zero ..< write_count {
-		copy(image[writes[zero].number * BLOCK_SIZE : (writes[zero].number + 1) * BLOCK_SIZE], writes[zero].bytes[:])
+
+	for zero in first_zero..<write_count {
+		copy(image[writes[zero].number * BLOCK_SIZE:(writes[zero].number + 1) * BLOCK_SIZE], writes[zero].bytes[:])
 	}
+
 	result = check(t, state, &image_disk, "the second root dropped")
 	testing.expect_value(t, result.generation, u64(ERASE_BEFORE_GENERATION + 1))
 
@@ -208,10 +221,12 @@ the_erase_of_versions_through_a_loss_of_power :: proc(t: ^testing.T) {
 	image_with(image, base, writes[:write_count], write_count)
 	result = check(t, state, &image_disk, "the whole erase")
 	testing.expect_value(t, result.versions, u64(0))
+
 	for number in freed {
-		testing.expect(t, block_tree.is_zero(image[number * BLOCK_SIZE : (number + 1) * BLOCK_SIZE]), "freed block must hold zeros")
+		testing.expect(t, block_tree.is_zero(image[number * BLOCK_SIZE:(number + 1) * BLOCK_SIZE]), "freed block must hold zeros")
 	}
-	testing.expect(t, string(image[shared.block * BLOCK_SIZE : shared.block * BLOCK_SIZE + shared_size]) == "the bytes of b")
+
+	testing.expect(t, string(image[shared.block * BLOCK_SIZE:shared.block * BLOCK_SIZE + shared_size]) == "the bytes of b")
 	_ = test_offline_repair(t, state, &image_disk, &result)
 	testing.expect(t, used(state, shared.block))
 	testing.expect(t, used(state, current.block))

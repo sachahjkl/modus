@@ -21,12 +21,12 @@ SEARCH_OWNERS :: LEXICON_EVALUATION_BYTES_MOST / 6
 // a loaded lexicon never invalidates a borrowed string during a search.
 Search_Cache :: struct {
 	ready: bool,
-	key: blake3.Hash,
+	key:   blake3.Hash,
 	evaluation, scratch: [LEXICON_EVALUATION_BYTES_MOST]u8,
 	outputs: [SEARCH_OUTPUTS]lexicon_search.Search_Output,
-	owners: [SEARCH_OWNERS]pr.Search_Fields,
-	paths: [SEARCH_OUTPUTS * declaration_eval.OUTPUT_DEPTH_LIMIT * (lexicon_metadata.OUTPUT_NAME_BYTES_MOST + 1)]u8,
-	index: lexicon_search.Search_Index,
+	owners:  [SEARCH_OWNERS]pr.Search_Fields,
+	paths:   [SEARCH_OUTPUTS * declaration_eval.OUTPUT_DEPTH_LIMIT * (lexicon_metadata.OUTPUT_NAME_BYTES_MOST + 1)]u8,
+	index:   lexicon_search.Search_Index,
 	matches: [SEARCH_OUTPUTS]lexicon_search.Match,
 }
 
@@ -47,7 +47,9 @@ search_prepare :: proc "contextless" (cache: ^Search_Cache, evaluation: []u8) ->
 // Both fields have room for a complete UTF-8 scalar.
 take_text :: proc "contextless" (field: []u8, text: string) -> string {
 	n := min(len(field), len(text))
+
 	for n > 0 && n < len(text) && text[n] & 0xc0 == 0x80 do n -= 1
+
 	copy(field[:n], text[:n])
 	return text[n:]
 }
@@ -76,26 +78,29 @@ search :: proc "c" (lexicon_name, words: ^string, offset_presence: module.Presen
 		return lexicon_refusal_fail(error, .Buffer_Too_Small, 1)
 	}
 	written, skipped := 0, i64(0)
+
 	for hit, rank in cache.matches[:count] {
-		fields := &hit.output.fields
+		fields      := &hit.output.fields
 		path, about := hit.output.path, fields.about
 		subjects: [len(module.Subject)]string
 		subject_count := 0
+
 		for subject in module.Subject {
 			if subject in fields.subjects {
 				subjects[subject_count] = lexicon_metadata.subject_lower_name(subject)
 				subject_count += 1
 			}
 		}
-		for part := 0; ; part += 1 {
+
+		for part := 0;; part += 1 {
 			keyword := ""
 			if part < len(fields.keywords) do keyword = fields.keywords[part]
 			if part > 0 && len(path) == 0 && len(about) == 0 && part >= subject_count && keyword == "" do break
 			if written == len(result^) do break
 			row: pr.Lexicon_Search_Row
 			row.rank, row.part = u32(rank + 1), u32(part + 1)
-			row.deprecated = hit.deprecated
-			path = take_text(row.path[:], path)
+			row.deprecated     = hit.deprecated
+			path  = take_text(row.path[:], path)
 			about = take_text(row.about[:], about)
 			if part < subject_count do copy(row.subject[:], subjects[part])
 			copy(row.keyword[:], keyword)
@@ -104,10 +109,12 @@ search :: proc "c" (lexicon_name, words: ^string, offset_presence: module.Presen
 				continue
 			}
 			result[written] = row
-			written += 1
+			written        += 1
 		}
+
 		if written == len(result^) do break
 	}
+
 	system.log(.Info, "Search outputs ", u64(cache.index.count), " ns ", system.nanoseconds() - start)
 	return .Succeeded, i64(written)
 }

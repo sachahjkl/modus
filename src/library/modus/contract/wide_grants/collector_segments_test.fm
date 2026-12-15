@@ -28,25 +28,25 @@ failing_store_read :: proc "contextless" (user: rawptr, name: string, into: []u8
 		return 0, .Failed
 	}
 	writes_allowed := failing.memory.writes_allowed
-	memory_port := pr.memory_private_store_port(&failing.memory)
+	memory_port    := pr.memory_private_store_port(&failing.memory)
 	failing.memory.writes_allowed = writes_allowed
 	return memory_port.read(memory_port.user, name, into)
 }
 
 @(private = "file")
 failing_store_write :: proc "contextless" (user: rawptr, name: string, data: []u8) -> pr.Private_Store_Status {
-	failing := (^Failing_Store)(user)
+	failing        := (^Failing_Store)(user)
 	writes_allowed := failing.memory.writes_allowed
-	memory_port := pr.memory_private_store_port(&failing.memory)
+	memory_port    := pr.memory_private_store_port(&failing.memory)
 	failing.memory.writes_allowed = writes_allowed
 	return memory_port.write(memory_port.user, name, data)
 }
 
 @(private = "file")
 failing_store_remove :: proc "contextless" (user: rawptr, name: string) -> pr.Private_Store_Status {
-	failing := (^Failing_Store)(user)
+	failing        := (^Failing_Store)(user)
 	writes_allowed := failing.memory.writes_allowed
-	memory_port := pr.memory_private_store_port(&failing.memory)
+	memory_port    := pr.memory_private_store_port(&failing.memory)
 	failing.memory.writes_allowed = writes_allowed
 	return memory_port.remove(memory_port.user, name)
 }
@@ -64,7 +64,7 @@ terms_audit :: proc(bound: i64, forwarding := Space_Forwarding.Keeps, record_siz
 
 @(private = "file")
 name_bytes :: proc(value: string) -> []u8 {
-	return transmute([]u8)value
+	return transmute([]u8) value
 }
 
 // record_bytes gives the record of a serial: each byte differs from one
@@ -74,6 +74,7 @@ record_bytes :: proc(serial: u64) -> (record: [8]u8) {
 	for &value, index in record {
 		value = u8(serial * 8 + u64(index) + 1)
 	}
+
 	return record
 }
 
@@ -110,11 +111,12 @@ restart :: proc(fixture: ^Fixture, principal := PRINCIPAL, identifier := TEST_CO
 
 @(private = "file")
 append_records :: proc(t: ^testing.T, store: ^Space_Store, space_number: u32, first, count: u64, location := #caller_location) {
-	for serial in first ..< first + count {
-		record := record_bytes(serial)
+	for serial in first..<first + count {
+		record        := record_bytes(serial)
 		kept, refusal := record_append(store, space_number, record[:], 1000 + serial)
 		testing.expect_value(t, refusal, Space_Refusal.None, location)
 		testing.expect_value(t, kept, serial, location)
+
 		// A Paired reader takes each forwarded record at once.
 		for store.forward_count > 0 {
 			forward_done(store)
@@ -151,8 +153,9 @@ expect_space_whole :: proc(t: ^testing.T, store: ^Space_Store, space_number: u32
 	testing.expect_value(t, refusal, Space_Refusal.None, location)
 	testing.expect_value(t, u64(read), count, location)
 	link: blake3.Hash
-	for index in 0 ..< int(count) {
-		serial := u64(index)
+
+	for index in 0..<int(count) {
+		serial   := u64(index)
 		expected := record_bytes(serial)
 		testing.expect_value(t, heads[index].serial, i64(serial), location)
 		testing.expect_value(t, heads[index].time_ms, i64(1000 + serial), location)
@@ -160,6 +163,7 @@ expect_space_whole :: proc(t: ^testing.T, store: ^Space_Store, space_number: u32
 		link = space_record_hash(link, serial, 1000 + serial, expected[:])
 		testing.expect(t, blake3.Hash(heads[index].chain_hash) == link, "a link changed", loc = location)
 	}
+
 	testing.expect(t, space.last_hash == link, "the last link changed", loc = location)
 	verified, failing_serial := space_verify(store, space_number)
 	testing.expect_value(t, verified, Space_Refusal.None, location)
@@ -182,11 +186,13 @@ the_first_record_reads_back_after_four_thousand :: proc(t: ^testing.T) {
 	links := ([^]blake3.Hash)(_rt.heap_alloc(size_of(blake3.Hash) * 4000))[:4000]
 	defer _rt.heap_free(raw_data(links))
 	link: blake3.Hash
-	for serial in u64(0) ..< 4000 {
+
+	for serial in u64(0)..<4000 {
 		record := record_bytes(serial)
-		link = space_record_hash(link, serial, 1000 + serial, record[:])
+		link    = space_record_hash(link, serial, 1000 + serial, record[:])
 		links[serial] = link
 	}
+
 	reader := reader_of(PRINCIPAL, "console")
 	heads: [SPACE_RECORDS_MOST]Kept_Record_Head
 	bytes: [SPACE_RECORDS_MOST * 8]u8
@@ -194,8 +200,9 @@ the_first_record_reads_back_after_four_thousand :: proc(t: ^testing.T) {
 		count, refusal := records_read(store, space_number, after, limit, reader, heads, bytes)
 		testing.expect_value(t, refusal, Space_Refusal.None)
 		testing.expect_value(t, count, limit)
-		for index in 0 ..< count {
-			serial := u64(after + 1) + u64(index)
+
+		for index in 0..<count {
+			serial   := u64(after + 1) + u64(index)
 			expected := record_bytes(serial)
 			testing.expect_value(t, heads[index].serial, i64(serial))
 			testing.expect_value(t, heads[index].time_ms, i64(1000 + serial))
@@ -242,7 +249,7 @@ a_lost_or_older_slot_map_refuses_the_start :: proc(t: ^testing.T) {
 	append_records(t, &fixture.store, space_number, 0, SPACE_SEGMENT_RECORDS + 3)
 	map_name: [SEGMENT_OBJECT_NAME_BYTES]u8
 	map_object := pr.memory_private_store_find(&fixture.failing.memory, slot_map_object_name(&map_name, space_number))
-	older := map_object^
+	older      := map_object^
 	append_records(t, &fixture.store, space_number, SPACE_SEGMENT_RECORDS + 3, SPACE_SEGMENT_RECORDS)
 	newer := map_object^
 
@@ -286,6 +293,7 @@ a_lost_or_older_slot_map_refuses_the_start :: proc(t: ^testing.T) {
 a_closed_audit_space_ends_after_its_retention :: proc(t: ^testing.T) {
 	RETENTION :: i64(10_000)
 	CLOSED_AT :: i64(1_000_000)
+
 	for stopped in (bool.[false, true]) {
 		fixture := new_fixture()
 		defer free_fixture(fixture)
@@ -313,6 +321,7 @@ a_closed_audit_space_ends_after_its_retention :: proc(t: ^testing.T) {
 		testing.expect_value(t, fixture.store.spaces[old - 1].closed_at_ms, CLOSED_AT)
 		due, dated_due, at_once, _ := space_closed_next_due(&fixture.store, RETENTION)
 		testing.expect(t, dated_due && !at_once && due == CLOSED_AT + RETENTION, "the end of the retention is due")
+
 		// A date that goes back, and one millisecond before the end: kept.
 		for date in (i64.[CLOSED_AT - 1, 1, CLOSED_AT + RETENTION - 1]) {
 			removed, _ = space_closed_pass(&fixture.store, date, true, RETENTION)
@@ -320,6 +329,7 @@ a_closed_audit_space_ends_after_its_retention :: proc(t: ^testing.T) {
 			count, read := records_read(&fixture.store, old, -1, 1, &reader, heads[:], bytes[:])
 			testing.expect(t, read == .None && count == 1, "a kept closed space reads")
 		}
+
 		map_name: [SEGMENT_OBJECT_NAME_BYTES]u8
 		if stopped {
 			// The store takes the write of Removing and the remove of one
@@ -342,9 +352,11 @@ a_closed_audit_space_ends_after_its_retention :: proc(t: ^testing.T) {
 		removed, refusal = space_closed_pass(&fixture.store, CLOSED_AT + RETENTION, true, RETENTION)
 		testing.expect_value(t, refusal, Space_Refusal.None)
 		testing.expect_value(t, removed, 1)
-		for segment in u64(0) ..< 3 {
+
+		for segment in u64(0)..<3 {
 			testing.expect(t, object_of(fixture, old, u32(segment)) == nil, "a segment of the removed space stays")
 		}
+
 		testing.expect(t, pr.memory_private_store_find(&fixture.failing.memory, slot_map_object_name(&map_name, old)) == nil, "the map of the removed space stays")
 		check_removed :: proc(t: ^testing.T, store: ^Space_Store, old: u32, reader: ^Space_Reader) {
 			heads: [SPACE_RECORDS_MOST]Kept_Record_Head
@@ -355,7 +367,7 @@ a_closed_audit_space_ends_after_its_retention :: proc(t: ^testing.T) {
 			testing.expect_value(t, stats, Space_Refusal.Space_Removed)
 			verified, _ := space_verify(store, old)
 			testing.expect_value(t, verified, Space_Refusal.Space_Removed)
-			record := record_bytes(1)
+			record      := record_bytes(1)
 			_, appended := record_append(store, old, record[:], 1)
 			testing.expect_value(t, appended, Space_Refusal.Space_Removed)
 		}
@@ -400,9 +412,11 @@ a_removed_rotated_space_leaves_no_slot :: proc(t: ^testing.T) {
 	removed, refusal = space_closed_pass(&fixture.store, 1000, true, 0)
 	testing.expect_value(t, refusal, Space_Refusal.None)
 	testing.expect_value(t, removed, 1)
-	for slot in u32(0) ..< SPACE_SEGMENT_SLOTS {
+
+	for slot in u32(0)..<SPACE_SEGMENT_SLOTS {
 		testing.expect(t, object_of(fixture, old, slot) == nil, "slot of removed place still holds segment")
 	}
+
 	// A new space in the place, then a restart.
 	taken, taken_refusal := space_open(&fixture.store, name_bytes("other"), name_bytes("orders"), terms_audit(SPACE_AUDIT_BOUND_MOST))
 	testing.expect_value(t, taken_refusal, Space_Refusal.None)
@@ -425,7 +439,7 @@ a_retention_of_zero_ends_at_the_close :: proc(t: ^testing.T) {
 		restart(fixture)
 		old, _ := space_open(&fixture.store, name_bytes("server"), name_bytes("orders"), terms_audit(64))
 		append_records(t, &fixture.store, old, 0, 1)
-		_, _ = space_open(&fixture.store, name_bytes("server"), name_bytes("orders"), terms_audit(64, .Keeps, 16))
+		_, _        = space_open(&fixture.store, name_bytes("server"), name_bytes("orders"), terms_audit(64, .Keeps, 16))
 		removed, _ := space_closed_pass(&fixture.store, 500, true, retention)
 		testing.expect_value(t, removed, 0)
 		removed, _ = space_closed_pass(&fixture.store, 499, true, retention)
@@ -451,26 +465,28 @@ a_row_of_the_index_with_a_bad_state_refuses_the_start :: proc(t: ^testing.T) {
 	rewrite :: proc(index: ^pr.Memory_Private_Object, at: int, word: u64) {
 		row := index.bytes[SPACE_INDEX_HEAD_BYTES:][:SPACE_INDEX_ROW_BYTES]
 		byte_order.write_u64_little_endian(row, at, word)
-		hash_at := index.length - blake3.HASH_SIZE
+		hash_at    := index.length - blake3.HASH_SIZE
 		index_hash := blake3.derive_key(SPACE_INDEX_HASH_DOMAIN, index.bytes[:hash_at])
 		copy(index.bytes[hash_at:][:blake3.HASH_SIZE], index_hash[:])
 	}
 	cases := (struct {
-		at:   int,
-		word: u64,
-	} ).[
+			at:   int,
+			word: u64,
+		}).[
 		{SPACE_INDEX_ROW_STATE_AT, 0},
 		{SPACE_INDEX_ROW_STATE_AT, 5},
 		{SPACE_INDEX_ROW_STATE_AT, max(u64)},
 		{SPACE_INDEX_ROW_NEXT_SERIAL_AT, 1},
 		{SPACE_INDEX_ROW_LAST_LINK_AT, 1},
 	]
+
 	for item in cases {
 		index^ = saved
 		rewrite(index, item.at, item.word)
 		restart(fixture)
 		testing.expect(t, space_store_ready(&fixture.store) == .Store_Damaged, "bad index row state was accepted")
 	}
+
 	// A closed row whose next serial passes its bound.
 	index^ = saved
 	rewrite(index, SPACE_INDEX_ROW_STATE_AT, u64(Space_Index_State.Closed))
@@ -502,7 +518,7 @@ a_changed_old_segment_read_across_the_join_is_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, other_number, space_number)
 	append_records(t, &fixture.store, space_number, 0, 4000)
 	// The other chain differs at its first record only.
-	changed := [8]u8{0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE}
+	changed    := [8]u8 {0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE}
 	_, refusal := record_append(&other.store, other_number, changed[:], 1000)
 	testing.expect_value(t, refusal, Space_Refusal.None)
 	append_records(t, &other.store, other_number, 1, 3999)
@@ -516,10 +532,12 @@ a_changed_old_segment_read_across_the_join_is_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, read_refusal, Space_Refusal.None)
 	testing.expect_value(t, count, 4)
 	name_place: [SEGMENT_OBJECT_NAME_BYTES]u8
-	for segment in u64(0) ..< ring_first / SPACE_SEGMENT_RECORDS {
+
+	for segment in u64(0)..<ring_first / SPACE_SEGMENT_RECORDS {
 		name := segment_object_name(&name_place, space_number, segment)
 		pr.memory_private_store_find(&fixture.failing.memory, name)^ = pr.memory_private_store_find(&other.failing.memory, name)^
 	}
+
 	// A read that ends in a segment before the one of the join reads the
 	// rewritten chain: nothing in it alone is wrong. A read checks each
 	// segment that it opens to its end, so a read in the segment of the
@@ -552,6 +570,7 @@ segment_object_names_are_exact :: proc(t: ^testing.T) {
 @(test)
 records_survive_a_restart_at_each_segment_boundary :: proc(t: ^testing.T) {
 	counts := u64.[0, 1, SPACE_SEGMENT_RECORDS - 1, SPACE_SEGMENT_RECORDS, SPACE_SEGMENT_RECORDS + 1, 2 * SPACE_SEGMENT_RECORDS, SPACE_RECORDS_MOST - 1, SPACE_RECORDS_MOST]
+
 	for count in counts {
 		fixture := new_fixture()
 		defer free_fixture(fixture)
@@ -564,9 +583,11 @@ records_survive_a_restart_at_each_segment_boundary :: proc(t: ^testing.T) {
 		// One write for each record, and one of the slot map for each segment
 		// that starts.
 		testing.expect_value(t, u64(fixture.failing.memory.writes - writes_before), count + u64(segments))
-		for segment in u32(0) ..= TEST_SEGMENTS {
+
+		for segment in u32(0)..=TEST_SEGMENTS {
 			testing.expect(t, (object_of(fixture, space_number, segment) != nil) == (segment < segments), "segment presence mismatch")
 		}
+
 		before := fixture.store.spaces[space_number - 1]
 
 		restart(fixture)
@@ -581,11 +602,13 @@ records_survive_a_restart_at_each_segment_boundary :: proc(t: ^testing.T) {
 		closed := u32(count / SPACE_SEGMENT_RECORDS)
 		saved: [TEST_SEGMENTS][SEGMENT_BYTES_MOST]u8
 		saved_length: [TEST_SEGMENTS]int
-		for segment in 0 ..< closed {
+
+		for segment in 0..<closed {
 			object := object_of(fixture, space_number, segment)
 			saved_length[segment] = object.length
 			copy(saved[segment][:], object.bytes[:object.length])
 		}
+
 		record := record_bytes(count)
 		serial, refusal := record_append(&fixture.store, space_number, record[:], 1000 + count)
 		if count == SPACE_RECORDS_MOST {
@@ -595,11 +618,13 @@ records_survive_a_restart_at_each_segment_boundary :: proc(t: ^testing.T) {
 			testing.expect_value(t, refusal, Space_Refusal.None)
 			testing.expect_value(t, serial, count)
 		}
-		for segment in 0 ..< closed {
+
+		for segment in 0..<closed {
 			object := object_of(fixture, space_number, segment)
 			testing.expect_value(t, object.length, saved_length[segment])
 			testing.expect(t, string(object.bytes[:object.length]) == string(saved[segment][:saved_length[segment]]), "closed segment was modified")
 		}
+
 		expected_count := min(count + 1, SPACE_RECORDS_MOST)
 		restart(fixture)
 		expect_space_whole(t, &fixture.store, space_number, expected_count)
@@ -614,14 +639,14 @@ a_restart_keeps_each_space_and_its_isolation :: proc(t: ^testing.T) {
 	fixture := new_fixture()
 	defer free_fixture(fixture)
 	restart(fixture)
-	keep_terms := Space_Terms{kind_word = i64(Collector_Space_Kind.Keep), bound_records = 4, forwarding_word = i64(Space_Forwarding.Keeps), record_size = 8}
+	keep_terms         := Space_Terms {kind_word = i64(Collector_Space_Kind.Keep), bound_records = 4, forwarding_word = i64(Space_Forwarding.Keeps), record_size = 8}
 	keep, keep_refusal := space_open(&fixture.store, name_bytes("noisy"), name_bytes("log"), keep_terms)
 	testing.expect_value(t, keep_refusal, Space_Refusal.None)
 	writes_before := fixture.failing.memory.writes
 	append_records(t, &fixture.store, keep, 0, 6)
 	testing.expect_value(t, fixture.failing.memory.writes, writes_before)
 	server, _ := space_open(&fixture.store, name_bytes("server"), name_bytes("orders"), terms_audit(40, .Forward))
-	shop, _ := space_open(&fixture.store, name_bytes("shop"), name_bytes("log"), terms_audit(20, .Keeps, 8))
+	shop, _   := space_open(&fixture.store, name_bytes("shop"), name_bytes("log"), terms_audit(20, .Keeps, 8))
 	append_records(t, &fixture.store, server, 0, 33)
 	append_records(t, &fixture.store, shop, 0, 5)
 
@@ -651,7 +676,7 @@ a_restart_keeps_each_space_and_its_isolation :: proc(t: ^testing.T) {
 	listed, _ := space_rows(&fixture.store, &source, rows[:])
 	testing.expect_value(t, listed, 1)
 	testing.expect_value(t, rows[0].space, i64(shop))
-	stranger := reader_of(PRINCIPAL + 1, "console")
+	stranger   := reader_of(PRINCIPAL + 1, "console")
 	_, strange := records_read(&fixture.store, shop, -1, 4, &stranger, heads[:], bytes[:])
 	testing.expect_value(t, strange, Space_Refusal.Not_Principal)
 	testing.expect(t, heads == {} && bytes == {}, "a refused reader received a record")
@@ -660,7 +685,7 @@ a_restart_keeps_each_space_and_its_isolation :: proc(t: ^testing.T) {
 	append_records(t, &fixture.store, server, 33, 7)
 	restart(fixture)
 	expect_space_whole(t, &fixture.store, server, 40)
-	record := record_bytes(40)
+	record  := record_bytes(40)
 	_, full := record_append(&fixture.store, server, record[:], 1)
 	testing.expect_value(t, full, Space_Refusal.Space_Full)
 }
@@ -681,7 +706,7 @@ expect_damaged :: proc(t: ^testing.T, fixture: ^Fixture, what: string, principal
 	bytes: [8]u8
 	_, read := records_read(&fixture.store, 1, -1, 1, &reader, heads[:], bytes[:])
 	testing.expect_value(t, read, Space_Refusal.Store_Damaged, location)
-	record := record_bytes(0)
+	record      := record_bytes(0)
 	_, appended := record_append(&fixture.store, 1, record[:], 1)
 	testing.expect_value(t, appended, Space_Refusal.Store_Damaged, location)
 	_, opened := space_open(&fixture.store, name_bytes("other"), name_bytes("log"), terms_audit(4))
@@ -696,7 +721,7 @@ expect_damaged :: proc(t: ^testing.T, fixture: ^Fixture, what: string, principal
 damaged_fixture :: proc(t: ^testing.T) -> ^Fixture {
 	fixture := new_fixture()
 	restart(fixture)
-	first, _ := space_open(&fixture.store, name_bytes("server"), name_bytes("orders"), terms_audit(SPACE_RECORDS_MOST))
+	first, _  := space_open(&fixture.store, name_bytes("server"), name_bytes("orders"), terms_audit(SPACE_RECORDS_MOST))
 	second, _ := space_open(&fixture.store, name_bytes("shop"), name_bytes("log"), terms_audit(8))
 	append_records(t, &fixture.store, first, 0, 2 * SPACE_SEGMENT_RECORDS + 8)
 	append_records(t, &fixture.store, second, 0, 3)
@@ -713,14 +738,16 @@ one_flipped_bit_in_any_stored_byte_refuses_the_restart :: proc(t: ^testing.T) {
 	fixture := damaged_fixture(t)
 	defer free_fixture(fixture)
 	objects := 0
+
 	for &object in fixture.failing.memory.objects {
 		if !object.used {
 			continue
 		}
 		objects += 1
-		name := string(object.name[:object.name_length])
-		for byte_index in 0 ..< object.length {
-			for bit in u8(0) ..< 8 {
+		name    := string(object.name[:object.name_length])
+
+		for byte_index in 0..<object.length {
+			for bit in u8(0)..<8 {
 				object.bytes[byte_index] ~= 1 << bit
 				// A changed bit of the version of the index can name an
 				// older version: the restart is refused by its format.
@@ -739,6 +766,7 @@ one_flipped_bit_in_any_stored_byte_refuses_the_restart :: proc(t: ^testing.T) {
 			}
 		}
 	}
+
 	// The index, three segments of the first space, one of the second, and
 	// the slot map of each space.
 	testing.expect_value(t, objects, 7)
@@ -757,13 +785,13 @@ a_moved_missing_or_older_object_refuses_the_restart :: proc(t: ^testing.T) {
 	defer free_fixture(fixture)
 
 	// A middle segment removed.
-	middle := object_of(fixture, 1, 1)
+	middle     := object_of(fixture, 1, 1)
 	middle.used = false
 	expect_damaged(t, fixture, "a removed middle segment")
 	middle.used = true
 
 	// A segment cut by one byte, or one byte longer.
-	last := object_of(fixture, 1, 2)
+	last        := object_of(fixture, 1, 2)
 	last.length -= 1
 	expect_damaged(t, fixture, "a cut segment")
 	last.length += 2
@@ -772,12 +800,12 @@ a_moved_missing_or_older_object_refuses_the_restart :: proc(t: ^testing.T) {
 
 	// A segment one past the bound of its object.
 	saved_length := last.length
-	last.length = pr.MEMORY_PRIVATE_STORE_OBJECT_BYTES
+	last.length   = pr.MEMORY_PRIVATE_STORE_OBJECT_BYTES
 	expect_damaged(t, fixture, "a segment past the largest segment")
 	last.length = saved_length
 
 	// The index removed, with its segments still there.
-	index := pr.memory_private_store_find(&fixture.failing.memory, SPACE_INDEX_OBJECT_NAME)
+	index     := pr.memory_private_store_find(&fixture.failing.memory, SPACE_INDEX_OBJECT_NAME)
 	index.used = false
 	expect_damaged(t, fixture, "a removed index")
 	index.used = true
@@ -785,7 +813,7 @@ a_moved_missing_or_older_object_refuses_the_restart :: proc(t: ^testing.T) {
 	// Another principal reads the store: another identifier, also in the
 	// same slot. With no identifier, a named principal gets no store: the
 	// restart reads nothing and keeps no space.
-	other_identifier := TEST_COLLECTOR_IDENTIFIER
+	other_identifier     := TEST_COLLECTOR_IDENTIFIER
 	other_identifier[31] ~= 1
 	expect_damaged(t, fixture, "another principal", PRINCIPAL + 1, other_identifier)
 	expect_damaged(t, fixture, "another principal in the same slot", PRINCIPAL, other_identifier)
@@ -795,7 +823,7 @@ a_moved_missing_or_older_object_refuses_the_restart :: proc(t: ^testing.T) {
 
 	// The index of an older release names its principal by its slot: it is
 	// refused as such, not as damage.
-	older_index := pr.memory_private_store_find(&fixture.failing.memory, SPACE_INDEX_OBJECT_NAME)
+	older_index   := pr.memory_private_store_find(&fixture.failing.memory, SPACE_INDEX_OBJECT_NAME)
 	saved_version := older_index.bytes[format_header.VERSION_OFFSET]
 	older_index.bytes[format_header.VERSION_OFFSET] = u8(format_header.identity(.Collector_Space_Index).version - 1)
 	restart(fixture)
@@ -806,7 +834,7 @@ a_moved_missing_or_older_object_refuses_the_restart :: proc(t: ^testing.T) {
 	// The segment of one space under the name of another space: its head
 	// names its own space and terms.
 	second := object_of(fixture, 2, 0)
-	first := object_of(fixture, 1, 0)
+	first  := object_of(fixture, 1, 0)
 	saved: pr.Memory_Private_Object = first^
 	first.length = second.length
 	copy(first.bytes[:], second.bytes[:second.length])
@@ -814,10 +842,10 @@ a_moved_missing_or_older_object_refuses_the_restart :: proc(t: ^testing.T) {
 	first^ = saved
 
 	// Two segments swapped in place.
-	other := object_of(fixture, 1, 1)
+	other       := object_of(fixture, 1, 1)
 	first_bytes := first.bytes
-	first.bytes = other.bytes
-	other.bytes = first_bytes
+	first.bytes  = other.bytes
+	other.bytes  = first_bytes
 	expect_damaged(t, fixture, "two swapped segments")
 	other.bytes = first.bytes
 	first.bytes = first_bytes
@@ -840,7 +868,7 @@ a_moved_missing_or_older_object_refuses_the_restart :: proc(t: ^testing.T) {
 	// refuses the start.
 	map_name: [SEGMENT_OBJECT_NAME_BYTES]u8
 	map_object := pr.memory_private_store_find(&fixture.failing.memory, slot_map_object_name(&map_name, 1))
-	saved_map := map_object^
+	saved_map  := map_object^
 	testing.expect_value(t, pr.private_store_write(&port, slot_map_object_name(&map_name, 3), map_object.bytes[:map_object.length]), pr.Private_Store_Status.Ok)
 	expect_damaged(t, fixture, "a slot map that no index names")
 	pr.memory_private_store_find(&fixture.failing.memory, slot_map_object_name(&map_name, 3)).used = false
@@ -903,28 +931,34 @@ a_refused_write_keeps_and_forwards_nothing :: proc(t: ^testing.T) {
 
 	space_number, opened := space_open(&fixture.store, name_bytes("server"), name_bytes("orders"), terms_audit(SPACE_RECORDS_MOST, .Forward))
 	testing.expect_value(t, opened, Space_Refusal.None)
+
 	for refused_serial in (u64.[0, 5, SPACE_SEGMENT_RECORDS]) {
 		count := space_of(&fixture.store, space_number).count
 		append_records(t, &fixture.store, space_number, u64(count), refused_serial - u64(count))
+
 		for fixture.store.forward_count > 0 {
 			forward_done(&fixture.store)
 		}
+
 		snapshot := fixture.store.spaces[space_number - 1]
 		stored: [TEST_SEGMENTS + 1]pr.Memory_Private_Object
-		for segment in u32(0) ..= TEST_SEGMENTS {
+
+		for segment in u32(0)..=TEST_SEGMENTS {
 			if object := object_of(fixture, space_number, segment); object != nil {
 				stored[segment] = object^
 			}
 		}
+
 		fixture.failing.memory.writes_allowed = fixture.failing.memory.writes
-		record := record_bytes(refused_serial)
+		record     := record_bytes(refused_serial)
 		_, refusal := record_append(&fixture.store, space_number, record[:], 1)
 		testing.expect_value(t, refusal, Space_Refusal.Store_Failed)
 		testing.expect(t, fixture.store.spaces[space_number - 1] == snapshot, "a refused write changed the space")
 		testing.expect_value(t, fixture.store.forward_count, u32(0))
 		_, empty := forward_peek(&fixture.store)
 		testing.expect_value(t, empty, Space_Refusal.Forward_Empty)
-		for segment in u32(0) ..= TEST_SEGMENTS {
+
+		for segment in u32(0)..=TEST_SEGMENTS {
 			object := object_of(fixture, space_number, segment)
 			if stored[segment].used {
 				testing.expect(t, object != nil && object^ == stored[segment], "a refused write changed a stored segment")
@@ -932,6 +966,7 @@ a_refused_write_keeps_and_forwards_nothing :: proc(t: ^testing.T) {
 				testing.expect(t, object == nil, "a refused write made a segment")
 			}
 		}
+
 		fixture.failing.memory.writes_allowed = -1
 		kept, accepted := record_append(&fixture.store, space_number, record[:], 1000 + refused_serial)
 		testing.expect_value(t, accepted, Space_Refusal.None)
@@ -941,6 +976,7 @@ a_refused_write_keeps_and_forwards_nothing :: proc(t: ^testing.T) {
 		testing.expect_value(t, item.serial, refused_serial)
 		forward_done(&fixture.store)
 	}
+
 	restart(fixture)
 	expect_space_whole(t, &fixture.store, space_number, SPACE_SEGMENT_RECORDS + 1)
 }
@@ -956,7 +992,7 @@ a_failed_read_refuses_until_the_store_answers :: proc(t: ^testing.T) {
 	testing.expect_value(t, space_store_ready(&fixture.store), Space_Refusal.Store_Failed)
 	testing.expect_value(t, fixture.store.load_state, Space_Load_State.Not_Loaded)
 	testing.expect_value(t, space_count(&fixture.store), 0)
-	record := record_bytes(0)
+	record      := record_bytes(0)
 	_, appended := record_append(&fixture.store, 1, record[:], 1)
 	testing.expect_value(t, appended, Space_Refusal.Store_Failed)
 	_, opened := space_open(&fixture.store, name_bytes("other"), name_bytes("log"), terms_audit(4))
@@ -980,7 +1016,7 @@ space_verify_finds_a_segment_changed_after_the_start :: proc(t: ^testing.T) {
 	fixture := damaged_fixture(t)
 	defer free_fixture(fixture)
 	space_number := u32(1)
-	verified, _ := space_verify(&fixture.store, space_number)
+	verified, _  := space_verify(&fixture.store, space_number)
 	testing.expect_value(t, verified, Space_Refusal.None)
 
 	middle := object_of(fixture, space_number, 1)
@@ -990,7 +1026,7 @@ space_verify_finds_a_segment_changed_after_the_start :: proc(t: ^testing.T) {
 	testing.expect_value(t, failing_serial, u64(SPACE_SEGMENT_RECORDS))
 	middle.bytes[SEGMENT_HEAD_BYTES + SEGMENT_RECORD_HEAD_BYTES] ~= 1
 
-	last := object_of(fixture, space_number, 2)
+	last     := object_of(fixture, space_number, 2)
 	last.used = false
 	broken, failing_serial = space_verify(&fixture.store, space_number)
 	testing.expect_value(t, broken, Space_Refusal.Chain_Broken)
@@ -1013,6 +1049,7 @@ space_verify_finds_a_segment_changed_after_the_start :: proc(t: ^testing.T) {
 each_header_case_in_a_stored_object_refuses_the_restart :: proc(t: ^testing.T) {
 	fixture := damaged_fixture(t)
 	defer free_fixture(fixture)
+
 	for &object in fixture.failing.memory.objects {
 		if !object.used {
 			continue
@@ -1036,8 +1073,9 @@ each_header_case_in_a_stored_object_refuses_the_restart :: proc(t: ^testing.T) {
 		saved_length := object.length
 		saved: [format_header.HEADER_SIZE]u8
 		copy(saved[:], object.bytes[:format_header.HEADER_SIZE])
+
 		for header_case in format_header.Header_Case {
-			changed := format_header.header_case_write(object.bytes[:object.length], format, header_case)
+			changed      := format_header.header_case_write(object.bytes[:object.length], format, header_case)
 			object.length = len(changed)
 			restart(fixture)
 			testing.expect(t, space_store_ready(&fixture.store) != .None, "header_case was accepted on restart")
@@ -1045,6 +1083,7 @@ each_header_case_in_a_stored_object_refuses_the_restart :: proc(t: ^testing.T) {
 			copy(object.bytes[:format_header.HEADER_SIZE], saved[:])
 		}
 	}
+
 	restart(fixture)
 	testing.expect_value(t, space_store_ready(&fixture.store), Space_Refusal.None)
 }

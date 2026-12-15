@@ -41,18 +41,20 @@ plan_memory_port :: proc "contextless" () -> (port: plans_core.Memory_Port, ok: 
 @(private = "file")
 plan_block_size :: proc "contextless" (bytes: int) -> (size: int, list: int, ok: bool) {
 	size = PLAN_BLOCK_LEAST
-	for place in 0 ..< PLAN_BLOCK_SIZES {
+
+	for place in 0..<PLAN_BLOCK_SIZES {
 		if bytes <= size {
 			return size, place, true
 		}
 		size *= 2
 	}
+
 	return 0, 0, false
 }
 
 @(private = "file")
 plan_block_take :: proc "contextless" (user: rawptr, bytes: int) -> []u8 {
-	blocks := (^Plan_Blocks)(user)
+	blocks         := (^Plan_Blocks)(user)
 	size, list, ok := plan_block_size(bytes)
 	if !ok || bytes <= 0 {
 		return nil
@@ -70,7 +72,7 @@ plan_block_take :: proc "contextless" (user: rawptr, bytes: int) -> []u8 {
 
 @(private = "file")
 plan_block_give :: proc "contextless" (user: rawptr, memory: []u8) {
-	blocks := (^Plan_Blocks)(user)
+	blocks         := (^Plan_Blocks)(user)
 	size, list, ok := plan_block_size(len(memory))
 	// A block comes back whole, with the size that take gave.
 	if !ok || size != len(memory) {

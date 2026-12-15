@@ -54,9 +54,11 @@ call_with_error_details :: proc "contextless" (error: ^errors.Error_Record, deta
 	command := ring.Record {
 		kind = u32(operation),
 	}
+
 	for value, index in values {
 		command.values[index] = value
 	}
+
 	if details != nil {
 		command.kind |= op.COMMAND_NAMES_ERROR_DETAILS
 		command.values[op.ERROR_DETAILS_VALUE] = u64(uintptr(details))

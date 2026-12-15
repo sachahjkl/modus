@@ -18,9 +18,9 @@ Kept :: struct {
 	store:       storage.Client,
 	work:        interface.Background_Work,
 	// The result of the job, which the worker writes.
-	found:       bool,
-	status:      storage_status.Status,
-	error:       errors.Error_Record,
+	found:  bool,
+	status: storage_status.Status,
+	error:  errors.Error_Record,
 }
 
 // The end of one step of the loop.
@@ -77,7 +77,7 @@ kept_step :: proc "contextless" (kept: ^Kept) -> (step: Step) {
 	switch kept.keeper.job {
 	case .None:
 	case .Read:
-		step.fault = keeper_read_ended(&kept.keeper, kept.keeper.job_length, kept.found, stored)
+		step.fault   = keeper_read_ended(&kept.keeper, kept.keeper.job_length, kept.found, stored)
 		step.changed = true
 		step.problem = kept.keeper.problem
 	case .Write:
@@ -120,7 +120,7 @@ kept_ask :: proc "contextless" (kept: ^Kept) {
 // kept_job runs on the worker: one call of the store.
 @(private = "file")
 kept_job :: proc "contextless" (parameter: rawptr) {
-	kept := (^Kept)(parameter)
+	kept      := (^Kept)(parameter)
 	kept.error = {}
 	switch kept.keeper.job {
 	case .Read:

@@ -28,45 +28,50 @@ editable_module :: proc(t: ^testing.T) {
 	// Match the catalog probe's evaluator pools. Reserve scratch space for
 	// the repository directory index and the encoded declaration trees.
 	pools := lex_evaluator.declaration_pools_of_scale(2)
-	size := lex_evaluator.declaration_workspace_bytes(pools)
+	size  := lex_evaluator.declaration_workspace_bytes(pools)
 	arena := os.arena_reserve(size + (256 << 20)) or { testing.expect(t, false, "reserve catalog workspace"); return }
 	defer os.arena_release(arena)
-	alloc := memory.arena_allocator(&arena)
-	source := commands.Catalog_Source{arena = &arena, declarations_only = true, objects = collections.array_make(modus_source.Object_Entry, 0, alloc)}
+	alloc  := memory.arena_allocator(&arena)
+	source := commands.Catalog_Source {arena = &arena, declarations_only = true, objects = collections.array_make(modus_source.Object_Entry, 0, alloc)}
 	tree: commands.Search_Tree
-	tree.root = commands.catalog_folder(&source, "") or { testing.expect(t, false, "read recipe trees"); return }
-	file := commands.catalog_encode(&source, tree.root) or { testing.expect(t, false, "encode catalog"); return }
+	tree.root  = commands.catalog_folder(&source, "") or { testing.expect(t, false, "read recipe trees"); return }
+	file      := commands.catalog_encode(&source, tree.root) or { testing.expect(t, false, "encode catalog"); return }
 	tree.bytes = file.data
+
 	for name in (string.["kernel", "formula_builder"]) {
 		mark := memory.arena_mark(&arena)
 		defer memory.arena_reset(&arena, mark)
-		item := commands.Release_Module{name = name}
+		item := commands.Release_Module {name = name}
 		if !testing.expect(t, commands.release_recipe(&arena, &tree, &item), "resolve a host release recipe") do return
 		entries: pr.Entry_Name_Table
-		recipe := pr.Recipe_Spec{entry_names = &entries}
+		recipe := pr.Recipe_Spec {entry_names = &entries}
 		digest := pr.recipe_object_decode(item.files[0].bytes, &recipe) or { testing.expect(t, false, "decode host recipe"); return }
 		testing.expect(t, digest == item.digest && recipe.builder_hash == pr.release_module_builder_hash(), "keep the release builder distinct from the isolated compiler")
 	}
+
 	{
 		mark := memory.arena_mark(&arena)
 		defer memory.arena_reset(&arena, mark)
 		descriptions, issue := commands.discover_all_modules(&arena)
 		if !testing.expect(t, issue == "", "read image placements") do return
-		for release in ([2]bool{false, true}) {
+
+		for release in ([2]bool { false, true }) {
 			before := memory.arena_mark(&arena)
 			defer memory.arena_reset(&arena, before)
 			files, selected := commands.boot_run_selection(&arena, &tree, release, descriptions)
 			if !testing.expect(t, selected && len(files) == 2, "resolve boot-run entries") do return
 			testing.expect(t, files[0].name == "root" && files[1].name == "math", "keep declaration order")
 		}
+
 		for &item in descriptions {
 			if item.name == "math" do item.placement = "Data_Disk"
 		}
+
 		_, accepted := commands.boot_run_selection(&arena, &tree, false, descriptions)
 		testing.expect(t, !accepted, "refuse a module placed on the data disk")
 	}
-	config := lex_evaluator.Declaration_Config{has_here = true, here_hash = tree.root, loader = {data = &tree, load_object = commands.search_object, load_path = commands.search_path}}
-	ws := memory.arena_allocate(&arena, lex_evaluator.Declaration_Workspace) or { testing.expect(t, false, "allocate evaluator"); return }
+	config  := lex_evaluator.Declaration_Config {has_here = true, here_hash = tree.root, loader = {data = &tree, load_object = commands.search_object, load_path = commands.search_path}}
+	ws      := memory.arena_allocate(&arena, lex_evaluator.Declaration_Workspace) or { testing.expect(t, false, "allocate evaluator"); return }
 	storage := memory.arena_allocate_bytes(&arena, size, 64) or { testing.expect(t, false, "allocate pools"); return }
 	if !testing.expect(t, lex_evaluator.declaration_workspace_carve(ws, storage, pools), "prepare evaluator") do return
 	program :: `let
@@ -83,6 +88,7 @@ editable_module :: proc(t: ^testing.T) {
 	spec: pr.Recipe_Spec
 	before: [32]u8
 	agenda: [32]u8
+
 	for field in (string.["absent", "before", "after", "original"]) {
 		length := lex_evaluator.declaration_evaluate_to_buffer(ws, program, field, config, evaluation[:]) or { testing.expect(t, false, "evaluate Formula recipe"); return }
 		header, reader, issue := declaration_eval.output_read_header(evaluation[:length])
@@ -104,11 +110,13 @@ editable_module :: proc(t: ^testing.T) {
 		if field == "before" do before = hash
 		if field == "after" do testing.expect(t, hash != before, "an edit changes the recipe identity")
 	}
-	first := [1]u8{1}
-	second := [1]u8{2}
-	modules := [2]commands.Boot_Image_File{{name = "math", data = first[:]}, {name = "agenda", data = second[:]}}
+
+	first   := [1]u8 {1}
+	second  := [1]u8 {2}
+	modules := [2]commands.Boot_Image_File {{name = "math", data = first[:]}, {name = "agenda", data = second[:]}}
 	rows: [2]modus_source.Realisation_Entry
 	if !testing.expect(t, commands.catalog_realisations(&arena, &tree, modules[:], false, rows[:]), "resolve both module entries") do return
+
 	for item in rows {
 		if item.recipe_hash == agenda {
 			testing.expect(t, item.module_hash == blake3.hash(second[:]), "keep the file paired with its recipe after sorting")
@@ -116,9 +124,12 @@ editable_module :: proc(t: ^testing.T) {
 			testing.expect(t, item.module_hash == blake3.hash(first[:]), "keep the other file separate")
 		}
 	}
+
 	testing.expect(t, rows[0].recipe_hash == agenda || rows[1].recipe_hash == agenda, "match the recipe of the catalog")
 	if !testing.expect(t, commands.catalog_realisations(&arena, &tree, modules[:], true, rows[:]), "read release entries") do return
+
 	for item in rows do testing.expect(t, item.recipe_hash != agenda, "a release cannot substitute the debug recipe")
+
 	modules[0].name = "absent"
 	testing.expect(t, !commands.catalog_realisations(&arena, &tree, modules[:], false, rows[:]), "refuse an absent module")
 }

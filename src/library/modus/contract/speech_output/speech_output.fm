@@ -47,21 +47,21 @@ Speech_Toggle_State :: enum u8 {
 
 // Explicit refusal reasons returned by speech queue and formatter borders.
 Speech_Refusal :: enum u8 {
-	None              = 0,
-	Nil_Queue         = 1,
-	Speech_Disabled   = 2,
-	Invalid_Priority  = 3,
-	Empty_Text        = 4,
-	Text_Too_Long     = 5,
-	Invalid_Text      = 6,
-	Rate_Out_Of_Range = 7,
+	None      = 0,
+	Nil_Queue = 1,
+	Speech_Disabled    = 2,
+	Invalid_Priority   = 3,
+	Empty_Text         = 4,
+	Text_Too_Long      = 5,
+	Invalid_Text       = 6,
+	Rate_Out_Of_Range  = 7,
 	Pitch_Out_Of_Range = 8,
-	Queue_Empty       = 9,
-	Buffer_Too_Small  = 10,
-	Invalid_Role      = 11,
-	Invalid_States    = 12,
-	Invalid_Toggle    = 13,
-	Invalid_Expanded  = 14,
+	Queue_Empty        = 9,
+	Buffer_Too_Small   = 10,
+	Invalid_Role       = 11,
+	Invalid_States     = 12,
+	Invalid_Toggle     = 13,
+	Invalid_Expanded   = 14,
 }
 
 // Border converters from transport words to closed enums.
@@ -99,22 +99,23 @@ speech_utterance_text :: proc "contextless" (utterance: ^Speech_Utterance) -> st
 // Bounded announcement ring with Super+Alt+S toggle state, voice bounds, and
 // explicit replacement and interruption counters.
 Speech_Queue :: struct {
-	toggle_state:              Speech_Toggle_State,
-	rate_percent:              u16,
-	pitch_percent:             u16,
-	mixer_gain_q16:            u32, // Fixed-point Q16 gain for sound_mixer integration.
-	ring:                      [SPEECH_QUEUE_CAPACITY]Speech_Utterance,
-	head:                      u32,
-	count:                     u32,
-	next_serial:               u64,
-	replaced_polite_count:     u64, // Count of oldest Polite utterances replaced when full.
+	toggle_state:   Speech_Toggle_State,
+	rate_percent:   u16,
+	pitch_percent:  u16,
+	mixer_gain_q16: u32, // Fixed-point Q16 gain for sound_mixer integration.
+	ring:        [SPEECH_QUEUE_CAPACITY]Speech_Utterance,
+	head:        u32,
+	count:       u32,
+	next_serial: u64,
+	replaced_polite_count:      u64, // Count of oldest Polite utterances replaced when full.
 	flushed_by_assertive_count: u64, // Count of pending Polite utterances flushed by Assertive.
-	assertive_interrupt_count: u64, // Total Assertive utterances enqueued.
+	assertive_interrupt_count:  u64, // Total Assertive utterances enqueued.
 }
 
 @(private = "file")
 text_has_visible_byte :: proc "contextless" (bytes: []u8) -> bool {
 	index := 0
+
 	for index < len(bytes) {
 		b := bytes[index]
 		if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0x0B || b == 0x0C {
@@ -127,6 +128,7 @@ text_has_visible_byte :: proc "contextless" (bytes: []u8) -> bool {
 		}
 		return true
 	}
+
 	return false
 }
 
@@ -137,7 +139,7 @@ speech_queue_init :: proc "contextless" (queue: ^Speech_Queue, enabled: bool = f
 		return
 	}
 	queue^ = {
-		toggle_state   = enabled ? .Enabled : .Disabled,
+		toggle_state   = enabled ? .Enabled: .Disabled,
 		rate_percent   = SPEECH_RATE_DEFAULT,
 		pitch_percent  = SPEECH_PITCH_DEFAULT,
 		mixer_gain_q16 = sound_mixer.GAIN_UNITY,
@@ -153,8 +155,8 @@ speech_queue_toggle :: proc "contextless" (queue: ^Speech_Queue) -> Speech_Toggl
 	}
 	if queue.toggle_state == .Enabled {
 		queue.toggle_state = .Disabled
-		queue.head = 0
-		queue.count = 0
+		queue.head         = 0
+		queue.count        = 0
 		return .Disabled
 	}
 	queue.toggle_state = .Enabled
@@ -185,7 +187,7 @@ speech_queue_set_voice_parameters :: proc "contextless" (queue: ^Speech_Queue, r
 	if pitch_percent < SPEECH_PITCH_MIN || pitch_percent > SPEECH_PITCH_MAX {
 		return .Pitch_Out_Of_Range
 	}
-	queue.rate_percent = rate_percent
+	queue.rate_percent  = rate_percent
 	queue.pitch_percent = pitch_percent
 	return .None
 }
@@ -200,14 +202,16 @@ ring_compact_remove_at :: proc "contextless" (queue: ^Speech_Queue, remove_offse
 	if remove_offset >= queue.count {
 		return
 	}
+
 	for i := remove_offset; i + 1 < queue.count; i += 1 {
 		dst := ring_slot_at(queue, i)
 		src := ring_slot_at(queue, i + 1)
 		queue.ring[dst] = queue.ring[src]
 	}
+
 	tail := ring_slot_at(queue, queue.count - 1)
 	queue.ring[tail] = {}
-	queue.count -= 1
+	queue.count     -= 1
 	if queue.count == 0 {
 		queue.head = 0
 	}
@@ -243,7 +247,7 @@ speech_queue_enqueue :: proc "contextless" (queue: ^Speech_Queue, priority: Spee
 	if len(text) > SPEECH_UTTERANCE_TEXT_LIMIT {
 		return 0, .Text_Too_Long
 	}
-	raw_bytes := transmute([]u8)text
+	raw_bytes := transmute([]u8) text
 	if !text_encoding.text_valid(raw_bytes) {
 		return 0, .Invalid_Text
 	}
@@ -260,6 +264,7 @@ speech_queue_enqueue :: proc "contextless" (queue: ^Speech_Queue, priority: Spee
 		queue.assertive_interrupt_count += 1
 		// Flush all pending Polite utterances while preserving earlier Assertive items in FIFO order.
 		i := u32(0)
+
 		for i < queue.count {
 			slot := ring_slot_at(queue, i)
 			if queue.ring[slot].priority == .Polite {
@@ -269,6 +274,7 @@ speech_queue_enqueue :: proc "contextless" (queue: ^Speech_Queue, priority: Spee
 				i += 1
 			}
 		}
+
 		// If still full (all Assertive), replace the oldest entry so the newest alert is never lost.
 		if queue.count >= SPEECH_QUEUE_CAPACITY {
 			ring_compact_remove_at(queue, 0)
@@ -279,7 +285,8 @@ speech_queue_enqueue :: proc "contextless" (queue: ^Speech_Queue, priority: Spee
 			// Replace the oldest Polite utterance; if all slots are Assertive,
 			// count this polite utterance as replaced without displacing Assertive alerts.
 			found_polite := false
-			for i in u32(0) ..< queue.count {
+
+			for i in u32(0)..<queue.count {
 				slot := ring_slot_at(queue, i)
 				if queue.ring[slot].priority == .Polite {
 					ring_compact_remove_at(queue, i)
@@ -288,6 +295,7 @@ speech_queue_enqueue :: proc "contextless" (queue: ^Speech_Queue, priority: Spee
 					break
 				}
 			}
+
 			if !found_polite {
 				queue.replaced_polite_count += 1
 				return 0, .None
@@ -295,11 +303,11 @@ speech_queue_enqueue :: proc "contextless" (queue: ^Speech_Queue, priority: Spee
 		}
 	}
 
-	assigned_serial := queue.next_serial
+	assigned_serial   := queue.next_serial
 	queue.next_serial += 1
 
 	insert_slot := ring_slot_at(queue, queue.count)
-	entry := &queue.ring[insert_slot]
+	entry       := &queue.ring[insert_slot]
 	entry^ = {
 		serial        = assigned_serial,
 		priority      = checked_priority,
@@ -320,7 +328,7 @@ speech_queue_dequeue :: proc "contextless" (queue: ^Speech_Queue) -> (utterance:
 	}
 	utterance = queue.ring[queue.head]
 	queue.ring[queue.head] = {}
-	queue.head = (queue.head + 1) % SPEECH_QUEUE_CAPACITY
+	queue.head   = (queue.head + 1) % SPEECH_QUEUE_CAPACITY
 	queue.count -= 1
 	if queue.count == 0 {
 		queue.head = 0
@@ -366,12 +374,12 @@ append_spoken_part :: proc "contextless" (out_buffer: []u8, cursor: ^int, part: 
 	if len(part) == 0 {
 		return true
 	}
-	sep := cursor^ > 0 ? 2 : 0
+	sep := cursor^ > 0 ?2: 0
 	if cursor^ + sep + len(part) > len(out_buffer) {
 		return false
 	}
 	if sep == 2 {
-		out_buffer[cursor^] = ','
+		out_buffer[cursor^]     = ','
 		out_buffer[cursor^ + 1] = ' '
 		cursor^ += 2
 	}
@@ -407,7 +415,7 @@ speech_utterance_for_element :: proc "contextless" (
 	checked_role := accessibility.element_role_of_word(u8(role)) or {
 		return 0, .Invalid_Role
 	}
-	checked_states := accessibility.element_states_of_word(transmute(u32)states) or {
+	checked_states := accessibility.element_states_of_word(transmute(u32) states) or {
 		return 0, .Invalid_States
 	}
 	checked_toggle := accessibility.toggle_state_of_word(u8(toggle)) or {
@@ -416,14 +424,14 @@ speech_utterance_for_element :: proc "contextless" (
 	checked_expanded := accessibility.expanded_state_of_word(u8(expanded)) or {
 		return 0, .Invalid_Expanded
 	}
-	if len(name) > 0 && !text_encoding.text_valid(transmute([]u8)name) {
+	if len(name) > 0 && !text_encoding.text_valid(transmute([]u8) name) {
 		return 0, .Invalid_Text
 	}
 
 	temp: [SPEECH_UTTERANCE_TEXT_LIMIT]u8
 	cursor := 0
 
-	if len(name) > 0 && text_has_visible_byte(transmute([]u8)name) {
+	if len(name) > 0 && text_has_visible_byte(transmute([]u8) name) {
 		if !append_spoken_part(temp[:], &cursor, name) {
 			return 0, .Text_Too_Long
 		}
@@ -443,12 +451,12 @@ speech_utterance_for_element :: proc "contextless" (
 		switch checked_toggle {
 		case .None:
 		case .True:
-			word := role_uses_checked_wording(checked_role) ? "checked" : "pressed"
+			word := role_uses_checked_wording(checked_role) ?"checked": "pressed"
 			if !append_spoken_part(temp[:], &cursor, word) {
 				return 0, .Text_Too_Long
 			}
 		case .False:
-			word := role_uses_checked_wording(checked_role) ? "not checked" : "not pressed"
+			word := role_uses_checked_wording(checked_role) ?"not checked": "not pressed"
 			if !append_spoken_part(temp[:], &cursor, word) {
 				return 0, .Text_Too_Long
 			}

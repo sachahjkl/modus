@@ -81,7 +81,8 @@ connection_datagram_receive :: proc "contextless" (connection: ^Connection, rece
 		return false
 	}
 	processed := false
-	start := 0
+	start     := 0
+
 	for start < len(datagram) {
 		header: Packet_Header
 		if !header_read(datagram, start, CONNECTION_ID_SIZE, &header, error) {
@@ -95,7 +96,7 @@ connection_datagram_receive :: proc "contextless" (connection: ^Connection, rece
 			if connection_id_is_ours(connection, &header) {
 				connection.close_datagrams_received += 1
 				if connection.close_datagrams_received >= connection.close_next_answer {
-					connection.close_to_send = true
+					connection.close_to_send     = true
 					connection.close_next_answer = saturating_multiply(connection.close_next_answer, 2)
 				}
 				processed = true
@@ -113,6 +114,7 @@ connection_datagram_receive :: proc "contextless" (connection: ^Connection, rece
 			break
 		}
 	}
+
 	if processed {
 		connection.bytes_received += u64(len(datagram))
 	}
@@ -275,7 +277,7 @@ packet_receive :: proc "contextless" (connection: ^Connection, datagram: []u8, h
 	if role == .Client && header.type == .Initial && !connection.peer_connection_id_known {
 		// The client sends to the identifier that the server chose (RFC
 		// 9000, section 7.2).
-		connection.peer_connection_id = source
+		connection.peer_connection_id       = source
 		connection.peer_connection_id_known = true
 	}
 	payload := datagram[opened.payload_offset:][:opened.payload_length]
@@ -304,7 +306,7 @@ packet_receive :: proc "contextless" (connection: ^Connection, datagram: []u8, h
 		range_set_insert(&space.received, number, number + 1)
 	}
 	if !space.has_received || number > space.largest_received {
-		space.has_received = true
+		space.has_received     = true
 		space.largest_received = number
 		space.largest_received_time = now
 	}
@@ -358,7 +360,7 @@ client_retry_receive :: proc "contextless" (connection: ^Connection, datagram: [
 		return fail_at(error, .State, 1, header.start, 0, int(header.type))
 	}
 	original := connection.original_destination_connection_id
-	source := header.source_connection_id
+	source   := header.source_connection_id
 	if source == original || header.token_length > RETRY_TOKEN_LIMIT {
 		return fail_at(error, .Bad_Value, 1, header.start)
 	}
@@ -368,8 +370,8 @@ client_retry_receive :: proc "contextless" (connection: ^Connection, datagram: [
 	connection.retried = true
 	connection.retry_first_destination_connection_id = original
 	connection.retry_source_connection_id = source
-	connection.retry_token_length = copy(connection.retry_token[:], datagram[header.token_offset:][:header.token_length])
-	connection.peer_connection_id = source
+	connection.retry_token_length         = copy(connection.retry_token[:], datagram[header.token_offset:][:header.token_length])
+	connection.peer_connection_id         = source
 	connection.original_destination_connection_id = source
 	if !connection_initial_keys_install(connection, error) {
 		connection_fail(connection, u64(Transport_Error.Internal_Error), 0, now)
@@ -379,17 +381,19 @@ client_retry_receive :: proc "contextless" (connection: ^Connection, datagram: [
 	// will be: they leave the flight, and the ClientHello goes again from
 	// its first byte.
 	space := &connection.spaces[.Initial]
+
 	for &packet in space.sent {
 		if packet.in_use {
 			sent_packet_remove(connection, space, &packet)
 		}
 	}
-	space.loss_time = 0
-	space.crypto.send_next = 0
+
+	space.loss_time         = 0
+	space.crypto.send_next  = 0
 	space.crypto.send_again = {}
 	space.crypto.send_acknowledged = {}
 	connection.probe_timeout_count = 0
-	connection.last_activity = now
+	connection.last_activity       = now
 	return true
 }
 
@@ -411,13 +415,13 @@ client_retry_receive :: proc "contextless" (connection: ^Connection, datagram: [
 @(private)
 server_first_initial :: proc "contextless" (connection: ^Connection, header: ^Packet_Header, client_keys, server_keys: ^Packet_Keys, now: u64, error: ^errors.Error_Record) -> bool {
 	connection.original_destination_connection_id = header.destination_connection_id
-	connection.peer_connection_id = header.source_connection_id
+	connection.peer_connection_id       = header.source_connection_id
 	connection.peer_connection_id_known = true
 	space := &connection.spaces[.Initial]
 	space.send_keys, space.receive_keys = server_keys^, client_keys^
 	space.keys_installed = true
 	connection.handshake_deadline = saturating_add(now, HANDSHAKE_TIME_LIMIT)
-	connection.last_activity = now
+	connection.last_activity      = now
 	if !connection_tls_start(connection, error) {
 		connection_tls_progress(connection, now)
 		return false
@@ -508,10 +512,11 @@ frames_process :: proc "contextless" (connection: ^Connection, level: Encryption
 		// RFC 9000, section 12.4: a packet with no frame.
 		return false, connection_fail(connection, u64(Transport_Error.Protocol_Violation), 0, now)
 	}
-	reader := Frame_Reader{bytes = payload}
+	reader := Frame_Reader {bytes = payload}
+
 	for reader.position < len(payload) {
 		type_start := reader.position
-		type := frame_read_integer(&reader)
+		type       := frame_read_integer(&reader)
 		if reader.failed {
 			return false, connection_fail(connection, u64(Transport_Error.Frame_Encoding_Error), 0, now)
 		}
@@ -536,6 +541,7 @@ frames_process :: proc "contextless" (connection: ^Connection, level: Encryption
 			return ack_eliciting, false
 		}
 	}
+
 	return ack_eliciting, true
 }
 
@@ -602,8 +608,8 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 	case FRAME_ACK, FRAME_ACK_WITH_ECN:
 		return ack_frame_process(connection, level, type, reader, now)
 	case FRAME_RESET_STREAM:
-		stream_id := frame_read_integer(reader)
-		code := frame_read_integer(reader)
+		stream_id  := frame_read_integer(reader)
+		code       := frame_read_integer(reader)
 		final_size := frame_read_integer(reader)
 		if reader.failed {
 			return encoding_error(connection, type, now)
@@ -616,7 +622,7 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 		}
 	case FRAME_STOP_SENDING:
 		stream_id := frame_read_integer(reader)
-		code := frame_read_integer(reader)
+		code      := frame_read_integer(reader)
 		if reader.failed {
 			return encoding_error(connection, type, now)
 		}
@@ -629,7 +635,7 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 	case FRAME_CRYPTO:
 		offset := frame_read_integer(reader)
 		length := frame_read_integer(reader)
-		data := frame_read_bytes(reader, length)
+		data   := frame_read_bytes(reader, length)
 		if reader.failed || offset > VARIABLE_LENGTH_INTEGER_LARGEST - length {
 			return encoding_error(connection, type, now)
 		}
@@ -643,8 +649,8 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 		if role == .Server {
 			return connection_fail(connection, u64(Transport_Error.Protocol_Violation), type, now)
 		}
-	// A client keeps no token: it never connects again with one.
-	case FRAME_STREAM ..= FRAME_STREAM + 0x07:
+		// A client keeps no token: it never connects again with one.
+	case FRAME_STREAM..=FRAME_STREAM + 0x07:
 		stream_id := frame_read_integer(reader)
 		offset: u64
 		if type & FRAME_STREAM_FLAG_OFFSET != 0 {
@@ -678,7 +684,7 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 		connection.peer_max_data = max(connection.peer_max_data, maximum)
 	case FRAME_MAX_STREAM_DATA:
 		stream_id := frame_read_integer(reader)
-		maximum := frame_read_integer(reader)
+		maximum   := frame_read_integer(reader)
 		if reader.failed {
 			return encoding_error(connection, type, now)
 		}
@@ -717,9 +723,9 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 	case FRAME_NEW_CONNECTION_ID:
 		// Read for its form, and not used: this layer keeps the one
 		// identifier of the peer from the handshake (no migration).
-		sequence := frame_read_integer(reader)
+		sequence        := frame_read_integer(reader)
 		retire_prior_to := frame_read_integer(reader)
-		length_bytes := frame_read_bytes(reader, 1)
+		length_bytes    := frame_read_bytes(reader, 1)
 		if reader.failed {
 			return encoding_error(connection, type, now)
 		}
@@ -759,7 +765,7 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 		}
 		copy(connection.path_responses[connection.path_response_count][:], data)
 		connection.path_response_count += 1
-		connection.pending_controls += {.Path_Response}
+		connection.pending_controls    += {.Path_Response}
 	case FRAME_PATH_RESPONSE:
 		// This side sends no PATH_CHALLENGE: the response is read and
 		// dropped.
@@ -774,7 +780,7 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 			frame_type = frame_read_integer(reader)
 		}
 		reason_length := frame_read_integer(reader)
-		reason := frame_read_bytes(reader, reason_length)
+		reason        := frame_read_bytes(reader, reason_length)
 		if reader.failed {
 			return encoding_error(connection, type, now)
 		}
@@ -814,8 +820,8 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 // It gives false when the frame closed the connection.
 @(private)
 ack_frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_Level, type: u64, reader: ^Frame_Reader, now: u64) -> bool {
-	largest := frame_read_integer(reader)
-	ack_delay := frame_read_integer(reader)
+	largest     := frame_read_integer(reader)
+	ack_delay   := frame_read_integer(reader)
 	range_count := frame_read_integer(reader)
 	first_range := frame_read_integer(reader)
 	if reader.failed || first_range > largest {
@@ -823,12 +829,13 @@ ack_frame_process :: proc "contextless" (connection: ^Connection, level: Encrypt
 	}
 	ranges: [ACK_RANGES_READ_LIMIT]Acknowledged_Range
 	ranges[0] = {largest - first_range, largest}
-	count := 1
+	count    := 1
 	smallest := largest - first_range
+
 	// Each range reads 2 bytes at least, so a count larger than the packet
 	// ends with a failed read.
 	for index: u64 = 0; index < range_count; index += 1 {
-		gap := frame_read_integer(reader)
+		gap    := frame_read_integer(reader)
 		length := frame_read_integer(reader)
 		if reader.failed || gap + 2 > smallest {
 			return connection_fail(connection, u64(Transport_Error.Frame_Encoding_Error), type, now)
@@ -840,13 +847,15 @@ ack_frame_process :: proc "contextless" (connection: ^Connection, level: Encrypt
 		smallest = range_largest - length
 		if count < ACK_RANGES_READ_LIMIT {
 			ranges[count] = {smallest, range_largest}
-			count += 1
+			count        += 1
 		}
 	}
+
 	if type == FRAME_ACK_WITH_ECN {
-		for _ in 0 ..< 3 {
+		for _ in 0..<3 {
 			frame_read_integer(reader)
 		}
+
 		if reader.failed {
 			return connection_fail(connection, u64(Transport_Error.Frame_Encoding_Error), type, now)
 		}
@@ -884,7 +893,7 @@ crypto_frame_receive :: proc "contextless" (connection: ^Connection, level: Encr
 		return connection_fail(connection, u64(Transport_Error.Crypto_Buffer_Exceeded), FRAME_CRYPTO, now)
 	}
 	crypto := &connection.spaces[level].crypto
-	from := max(offset, crypto.delivered)
+	from   := max(offset, crypto.delivered)
 	if from < end {
 		if !range_set_insert(&crypto.received, from, end) {
 			// No place to note the data: it is dropped, and its packet is

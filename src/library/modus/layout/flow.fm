@@ -39,28 +39,32 @@ flow_wrap :: proc "contextless" (
 		return 0, 0, .Places_Too_Few
 	}
 	if rect.width < 0 || rect.height < 0 || rect.width > LENGTH_LIMIT || rect.height > LENGTH_LIMIT ||
-	   gap_x < 0 || gap_x > LENGTH_LIMIT || gap_y < 0 || gap_y > LENGTH_LIMIT {
+	gap_x < 0 || gap_x > LENGTH_LIMIT || gap_y < 0 || gap_y > LENGTH_LIMIT {
 		return 0, 0, .Length_Refused
 	}
+
 	for item in items {
 		if item.width < 0 || item.height < 0 || item.width > LENGTH_LIMIT || item.height > LENGTH_LIMIT {
 			return 0, 0, .Length_Refused
 		}
 	}
+
 	if len(items) == 0 {
 		return 0, 0, .Done
 	}
 
 	line_idx: i32 = 0
-	y: i64 = i64(rect.y)
+	y: i64        = i64(rect.y)
 	i := 0
+
 	for i < len(items) {
-		row_start := i
-		row_width: i64 = 0
+		row_start      := i
+		row_width: i64  = 0
 		row_height: i32 = 0
+
 		for i < len(items) {
-			w := i64(items[i].width)
-			next_w := i == row_start ? w : row_width + i64(gap_x) + w
+			w      := i64(items[i].width)
+			next_w := i == row_start ?w: row_width + i64(gap_x) + w
 			if i > row_start && next_w > i64(rect.width) {
 				break
 			}
@@ -70,7 +74,8 @@ flow_wrap :: proc "contextless" (
 			}
 			i += 1
 		}
-		extra := max(i64(rect.width) - row_width, 0)
+
+		extra   := max(i64(rect.width) - row_width, 0)
 		start_x := i64(rect.x)
 		switch align {
 		case .Start:
@@ -80,8 +85,9 @@ flow_wrap :: proc "contextless" (
 			start_x += extra
 		}
 		x := start_x
-		for j in row_start ..< i {
-			item := items[j]
+
+		for j in row_start..<i {
+			item   := items[j]
 			item_y := y + i64(row_height - item.height) / 2
 			places[j] = {
 				x      = i32(x),
@@ -92,11 +98,13 @@ flow_wrap :: proc "contextless" (
 			}
 			x += i64(item.width) + i64(gap_x)
 		}
+
 		y += i64(row_height)
 		if i < len(items) {
 			y += i64(gap_y)
 		}
 		line_idx += 1
 	}
+
 	return i32(y - i64(rect.y)), line_idx, .Done
 }

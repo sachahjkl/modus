@@ -9,7 +9,7 @@ _ft :: #import "std:testing"
 rd :: #import "modus:contract/root_delegation"
 
 @(private = "file")
-READ_FACTS :: Plan_At_Start_Facts{data_disk = true, plans_module = true, storage_module = true}
+READ_FACTS :: Plan_At_Start_Facts {data_disk = true, plans_module = true, storage_module = true}
 
 // Each reason to skip ends the read at once, with no deadline, and the
 // rescue comes first: a rescue on a machine with no disk names the rescue.
@@ -19,7 +19,7 @@ plan_at_start_skips_a_machine_that_cannot_hold_a_plan :: proc(t: ^testing.T) {
 		facts: Plan_At_Start_Facts,
 		skip:  Plan_At_Start_Skip,
 	}
-	cases := Case .[
+	cases := Case.[
 		{{rescue = true}, .Rescue},
 		{{rescue = true, data_disk = true, plans_module = true, storage_module = true}, .Rescue},
 		{{}, .No_Data_Disk},
@@ -27,6 +27,7 @@ plan_at_start_skips_a_machine_that_cannot_hold_a_plan :: proc(t: ^testing.T) {
 		{{data_disk = true, storage_module = true}, .No_Plans_Module},
 		{{data_disk = true, plans_module = true}, .No_Storage_Module},
 	]
+
 	for item in cases {
 		read: Plan_At_Start
 		skip, begun := plan_at_start_begin(&read, item.facts, 100, 60_000)
@@ -52,7 +53,7 @@ plan_at_start_begins_once :: proc(t: ^testing.T) {
 	testing.expect_value(t, skip, Plan_At_Start_Skip.None)
 	testing.expect_value(t, read.stage, Plan_At_Start_Stage.Waiting)
 	testing.expect_value(t, read.deadline, u64(15))
-	kept := read
+	kept     := read
 	_, again := plan_at_start_begin(&read, READ_FACTS, 1000, 5)
 	testing.expect(t, !again)
 	testing.expect_value(t, read, kept)
@@ -79,7 +80,7 @@ plan_at_start_takes_one_loaded :: proc(t: ^testing.T) {
 	// A Loaded before any begin is not taken either.
 	before: Plan_At_Start
 	testing.expect(t, !plan_at_start_loaded(&before, .Applied))
-	testing.expect_value(t, before, Plan_At_Start{})
+	testing.expect_value(t, before, Plan_At_Start {})
 }
 
 // The wait ends at the deadline, not one millisecond before; a holder that
@@ -128,7 +129,7 @@ plan_at_start_abandon_ends_a_wait_only :: proc(t: ^testing.T) {
 
 @(private = "file")
 boot_hash :: proc(tag: u8) -> (hash: blake3.Hash) {
-	hash[0] = tag
+	hash[0]  = tag
 	hash[31] = tag ~ 0x5A
 	return hash
 }
@@ -160,15 +161,15 @@ boot_fills :: proc "contextless" (user: rawptr, role: role_contract.Role, module
 // fills the contract, is refused and the defaults hold.
 @(test)
 plan_at_start_the_stored_display_holder_holds_before_the_start_policy :: proc(t: ^testing.T) {
-	override := rd.Plan_Role_Override{role_word = u64(role_contract.Role.Display), module_hash = boot_hash(1)}
-	set := rd.Plan_Roles_Set{generation = 3, override_count = 1}
+	override := rd.Plan_Role_Override {role_word = u64(role_contract.Role.Display), module_hash = boot_hash(1)}
+	set      := rd.Plan_Roles_Set {generation = 3, override_count = 1}
 	set.overrides[0] = override
 
 	names: Holder_Names
 	names.defaults[.Display] = "compositor"
 	kept: Override_Names
-	image := Boot_Image{hash = boot_hash(1), name = "other_compositor"}
-	resolver := Holder_Resolver{user = &image, name_of_hash = boot_name_of_hash, fills = boot_fills}
+	image      := Boot_Image {hash = boot_hash(1), name = "other_compositor"}
+	resolver   := Holder_Resolver {user = &image, name_of_hash = boot_name_of_hash, fills = boot_fills}
 	refusal, _ := holder_overrides_replace(&names, &kept, &set, .Rollback, resolver)
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.None)
 	testing.expect_value(t, holder_name(&names, .Display), "other_compositor")
@@ -180,26 +181,26 @@ plan_at_start_the_stored_display_holder_holds_before_the_start_policy :: proc(t:
 	newer_names: Holder_Names
 	newer_names.defaults[.Display] = "compositor"
 	newer_kept: Override_Names
-	newer_image := Boot_Image{hash = boot_hash(2), name = "other_compositor"}
-	newer := Holder_Resolver{user = &newer_image, name_of_hash = boot_name_of_hash, fills = boot_fills}
-	refusal, _ = holder_overrides_replace(&newer_names, &newer_kept, &set, .Rollback, newer)
+	newer_image := Boot_Image {hash = boot_hash(2), name = "other_compositor"}
+	newer       := Holder_Resolver {user = &newer_image, name_of_hash = boot_name_of_hash, fills = boot_fills}
+	refusal, _   = holder_overrides_replace(&newer_names, &newer_kept, &set, .Rollback, newer)
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.Not_In_Image)
 	testing.expect_value(t, holder_name(&newer_names, .Display), "compositor")
-	testing.expect_value(t, newer_kept, Override_Names{})
+	testing.expect_value(t, newer_kept, Override_Names {})
 
 	// The module is there and no longer fills the contract of Display.
-	old_image := Boot_Image{hash = boot_hash(1), name = "old_compositor"}
-	old := Holder_Resolver{user = &old_image, name_of_hash = boot_name_of_hash, fills = boot_fills}
+	old_image := Boot_Image {hash = boot_hash(1), name = "old_compositor"}
+	old       := Holder_Resolver {user = &old_image, name_of_hash = boot_name_of_hash, fills = boot_fills}
 	refusal, _ = holder_overrides_replace(&newer_names, &newer_kept, &set, .Rollback, old)
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.Contract_Not_Filled)
 	testing.expect_value(t, holder_name(&newer_names, .Display), "compositor")
-	testing.expect_value(t, newer_kept, Override_Names{})
+	testing.expect_value(t, newer_kept, Override_Names {})
 
 	// After the fallback the next apply, with a module of the new image,
 	// is taken at the serial of the defaults.
-	next := rd.Plan_Roles_Set{generation = 4, override_count = 1}
+	next := rd.Plan_Roles_Set {generation = 4, override_count = 1}
 	next.overrides[0] = {role_word = u64(role_contract.Role.Display), module_hash = boot_hash(2)}
-	refusal, _ = holder_overrides_replace(&newer_names, &newer_kept, &next, .Apply, newer)
+	refusal, _        = holder_overrides_replace(&newer_names, &newer_kept, &next, .Apply, newer)
 	testing.expect_value(t, refusal, rd.Plan_Roles_Refusal.None)
 	testing.expect_value(t, holder_name(&newer_names, .Display), "other_compositor")
 }

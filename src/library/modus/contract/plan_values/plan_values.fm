@@ -68,10 +68,10 @@ OWNER_PAGE_SEQUENCE_OFFSET :: 16
 
 // Why a set is refused. A refusal changes no value of the core.
 Set_Problem :: enum u8 {
-	None              = 0,
-	Too_Short         = 1, // Fewer bytes than a header, or a block past the bytes.
-	Bad_Magic         = 2,
-	Not_Machine       = 3, // The set is not of principal 0: the values of the machine come from its plan only.
+	None        = 0,
+	Too_Short   = 1, // Fewer bytes than a header, or a block past the bytes.
+	Bad_Magic   = 2,
+	Not_Machine = 3, // The set is not of principal 0: the values of the machine come from its plan only.
 	Zero_Generation   = 4,
 	Too_Many_Owners   = 5, // The count of the owners is past OWNER_CAPACITY.
 	Bad_Owner         = 6, // An owner name that is not a name (chosen_values.name_valid), or bytes after its first zero.
@@ -87,20 +87,20 @@ Set_Problem :: enum u8 {
 // The name of each problem, for a line of the log.
 @(rodata)
 SET_PROBLEM_NAMES := [Set_Problem]string {
-	.None              = "none",
-	.Too_Short         = "too short",
-	.Bad_Magic         = "another format",
-	.Not_Machine       = "not of principal 0",
-	.Zero_Generation   = "no generation",
-	.Too_Many_Owners   = "too many owners",
-	.Bad_Owner         = "an owner not valid",
-	.Owner_Twice       = "an owner twice",
-	.Bad_Record        = "a record not valid",
-	.Default_And_Lock  = "a default and a lock",
+	.None = "none",
+	.Too_Short = "too short",
+	.Bad_Magic = "another format",
+	.Not_Machine = "not of principal 0",
+	.Zero_Generation = "no generation",
+	.Too_Many_Owners = "too many owners",
+	.Bad_Owner = "an owner not valid",
+	.Owner_Twice = "an owner twice",
+	.Bad_Record = "a record not valid",
+	.Default_And_Lock = "a default and a lock",
 	.Reserved_Not_Zero = "reserved bytes",
-	.Owner_Too_Large   = "an owner past its page",
-	.Too_Large         = "too large",
-	.Bad_Version       = "another version",
+	.Owner_Too_Large = "an owner past its page",
+	.Too_Large = "too large",
+	.Bad_Version = "another version",
 }
 
 // The values of one owner in a checked set or page: two records of chosen
@@ -120,15 +120,17 @@ Set_Head :: struct {
 @(private)
 word_at :: proc "contextless" (bytes: []u8, at: int) -> u64 {
 	value: u64
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		value |= u64(bytes[at + index]) << u64(index * 8)
 	}
+
 	return value
 }
 
 @(private)
 word_put :: proc "contextless" (bytes: []u8, at: int, value: u64) {
-	for index in 0 ..< 8 {
+	for index in 0..<8 {
 		bytes[at + index] = u8(value >> u64(index * 8))
 	}
 }
@@ -138,14 +140,17 @@ word_put :: proc "contextless" (bytes: []u8, at: int, value: u64) {
 @(private)
 name_of_field :: proc "contextless" (field: []u8) -> (name: string, ok: bool) {
 	length := 0
+
 	for length < len(field) && field[length] != 0 {
 		length += 1
 	}
+
 	for byte in field[length:] {
 		if byte != 0 {
 			return "", false
 		}
 	}
+
 	return string(field[:length]), true
 }
 
@@ -166,11 +171,13 @@ records_read :: proc "contextless" (defaults_bytes, locks_bytes: []u8) -> (value
 	if values.locks, record_problem = chosen_values.read_record(locks_bytes); record_problem != .None {
 		return {}, .Bad_Record
 	}
-	for index in 0 ..< values.locks.count {
+
+	for index in 0..<values.locks.count {
 		if chosen_values.contains(values.defaults, chosen_values.entry_name(values.locks, index)) {
 			return {}, .Default_And_Lock
 		}
 	}
+
 	return values, .None
 }
 
@@ -191,7 +198,7 @@ set_walk :: proc "contextless" (bytes: []u8, owner: string) -> (head: Set_Head, 
 	case .Other_Version:
 		return {}, {}, false, .Bad_Version
 	}
-	head = {principal = word_at(bytes, SET_PRINCIPAL_OFFSET), generation = word_at(bytes, SET_GENERATION_OFFSET)}
+	head        = {principal = word_at(bytes, SET_PRINCIPAL_OFFSET), generation = word_at(bytes, SET_GENERATION_OFFSET)}
 	count_word := word_at(bytes, SET_COUNT_OFFSET)
 	if word_at(bytes, format_header.VERSION_OFFSET) >> 32 != 0 || count_word >> 32 != 0 {
 		return {}, {}, false, .Reserved_Not_Zero
@@ -207,7 +214,8 @@ set_walk :: proc "contextless" (bytes: []u8, owner: string) -> (head: Set_Head, 
 	head.owner_count = int(count_word)
 	names: [OWNER_CAPACITY]string
 	at := SET_HEADER_SIZE
-	for index in 0 ..< head.owner_count {
+
+	for index in 0..<head.owner_count {
 		if len(bytes) - at < OWNER_HEAD_SIZE {
 			return {}, {}, false, .Too_Short
 		}
@@ -215,13 +223,15 @@ set_walk :: proc "contextless" (bytes: []u8, owner: string) -> (head: Set_Head, 
 		if !name_ok || !chosen_values.name_valid(name) {
 			return {}, {}, false, .Bad_Owner
 		}
+
 		for other in names[:index] {
 			if other == name {
 				return {}, {}, false, .Owner_Twice
 			}
 		}
+
 		names[index] = name
-		lengths := word_at(bytes, at + chosen_values.NAME_SIZE)
+		lengths     := word_at(bytes, at + chosen_values.NAME_SIZE)
 		defaults_length, locks_length := int(lengths & 0xFFFF_FFFF), int(lengths >> 32)
 		start := at + OWNER_HEAD_SIZE
 		if defaults_length > len(bytes) - start || locks_length > len(bytes) - start - defaults_length {
@@ -241,11 +251,13 @@ set_walk :: proc "contextless" (bytes: []u8, owner: string) -> (head: Set_Head, 
 			at = len(bytes)
 		}
 	}
+
 	for byte in bytes[at:] {
 		if byte != 0 {
 			return {}, {}, false, .Reserved_Not_Zero
 		}
 	}
+
 	return head, values, found, .None
 }
 
@@ -291,6 +303,7 @@ set_write :: proc "contextless" (out: []u8, principal, generation: u64, blocks: 
 	for &byte in out {
 		byte = 0
 	}
+
 	if len(out) < SET_HEADER_SIZE {
 		return 0
 	}
@@ -299,6 +312,7 @@ set_write :: proc "contextless" (out: []u8, principal, generation: u64, blocks: 
 	word_put(out, SET_GENERATION_OFFSET, generation)
 	word_put(out, SET_COUNT_OFFSET, u64(len(blocks)))
 	at := SET_HEADER_SIZE
+
 	for block in blocks {
 		need := OWNER_HEAD_SIZE + len(block.defaults) + len(block.locks)
 		if len(block.owner) > chosen_values.NAME_SIZE || need > len(out) - at {
@@ -310,6 +324,7 @@ set_write :: proc "contextless" (out: []u8, principal, generation: u64, blocks: 
 		copy(out[at + OWNER_HEAD_SIZE + len(block.defaults):], block.locks)
 		at = min(align8(at + need), len(out))
 	}
+
 	return at
 }
 
@@ -324,17 +339,18 @@ owner_page_write :: proc "contextless" (page: []u8, values: Owner_Values) -> (ok
 			byte = 0
 		}
 	}
+
 	// An empty record is written as a header: the page always holds two
 	// records.
 	defaults_length := max(chosen_values.record_size(values.defaults), chosen_values.HEADER_SIZE)
-	locks_length := max(chosen_values.record_size(values.locks), chosen_values.HEADER_SIZE)
+	locks_length    := max(chosen_values.record_size(values.locks), chosen_values.HEADER_SIZE)
 	if len(page) < OWNER_PAGE_HEADER_SIZE || defaults_length + locks_length > len(page) - OWNER_PAGE_HEADER_SIZE {
 		return false
 	}
 	word_put(page, 0, u64(Owner_Page_State.Written))
 	word_put(page, 8, u64(defaults_length) | u64(locks_length) << 32)
 	defaults_written, defaults_problem := chosen_values.write_record(values.defaults, nil, page[OWNER_PAGE_HEADER_SIZE:][:defaults_length])
-	locks_written, locks_problem := chosen_values.write_record(values.locks, nil, page[OWNER_PAGE_HEADER_SIZE + defaults_length:][:locks_length])
+	locks_written, locks_problem       := chosen_values.write_record(values.locks, nil, page[OWNER_PAGE_HEADER_SIZE + defaults_length:][:locks_length])
 	return defaults_problem == .None && locks_problem == .None && defaults_written == defaults_length && locks_written == locks_length
 }
 
@@ -374,11 +390,13 @@ value_in_force :: proc "contextless" (name: string, chosen: chosen_values.Record
 		record: chosen_values.Record,
 		layer:  chosen_values.Layer,
 	}
-	for source in ([3]Source{{plan.locks, .Locked}, {chosen, .Chosen}, {plan.defaults, .Plan_Default}}) {
+
+	for source in ([3]Source { { plan.locks, .Locked }, { chosen, .Chosen }, { plan.defaults, .Plan_Default } }) {
 		if value, value_found := chosen_values.find(source.record, name); value_found && border(value) {
 			return value, source.layer, true
 		}
 	}
+
 	return 0, .Contract_Default, false
 }
 
@@ -390,11 +408,13 @@ text_in_force :: proc "contextless" (name: string, chosen: chosen_values.Record,
 		record: chosen_values.Record,
 		layer:  chosen_values.Layer,
 	}
-	for source in ([3]Source{{plan.locks, .Locked}, {chosen, .Chosen}, {plan.defaults, .Plan_Default}}) {
+
+	for source in ([3]Source { { plan.locks, .Locked }, { chosen, .Chosen }, { plan.defaults, .Plan_Default } }) {
 		if value, value_found := chosen_values.find_text(source.record, name); value_found && border(value) {
 			return value, source.layer, true
 		}
 	}
+
 	return "", .Contract_Default, false
 }
 
@@ -431,7 +451,7 @@ owner_page_sequence_load :: proc "contextless" (page: []u8) -> u32 {
 // do not fit the page: the page then holds no value, with an even sequence.
 owner_page_publish :: proc "contextless" (page: []u8, values: Owner_Values) -> (ok: bool) {
 	sequence := owner_page_sequence(page)
-	before := intrinsics.atomic_load_explicit(sequence, .Relaxed)
+	before   := intrinsics.atomic_load_explicit(sequence, .Relaxed)
 	intrinsics.atomic_store_explicit(sequence, before | 1, .Relaxed)
 	intrinsics.atomic_thread_fence(.Release)
 	ok = owner_page_write(page, values)
@@ -453,7 +473,7 @@ owner_page_copy :: proc "contextless" (page: []u8, out: []u8) -> (sequence: u32,
 	if !owner_page_sizes_valid(page, out) {
 		return 0, false, 0
 	}
-	word := owner_page_sequence(page)
+	word  := owner_page_sequence(page)
 	first := intrinsics.atomic_load_explicit(word, .Acquire)
 	if first & 1 != 0 {
 		return 0, false, first

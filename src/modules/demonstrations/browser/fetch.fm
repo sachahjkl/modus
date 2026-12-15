@@ -36,19 +36,19 @@ Fetch_Problem :: enum u8 {
 
 @(rodata)
 FETCH_PROBLEM_SENTENCES := [Fetch_Problem]string {
-	.None                      = "",
-	.Scheme_Not_Fetched        = "a page of the browser comes from no network",
-	.Request_Refused           = "the address holds a byte that a request cannot carry",
-	.Response_Incomplete       = "the answer ends before its end",
-	.Response_Malformed        = "the answer is not HTTP/1.1 that the browser reads",
-	.Body_Too_Large            = "the page is longer than the memory that the browser holds for it",
-	.Status_Refused            = "the server answered with an error",
+	.None = "",
+	.Scheme_Not_Fetched = "a page of the browser comes from no network",
+	.Request_Refused = "the address holds a byte that a request cannot carry",
+	.Response_Incomplete = "the answer ends before its end",
+	.Response_Malformed = "the answer is not HTTP/1.1 that the browser reads",
+	.Body_Too_Large = "the page is longer than the memory that the browser holds for it",
+	.Status_Refused = "the server answered with an error",
 	.Redirect_Without_Location = "a redirect names no address",
 	.Redirect_Location_Refused = "a redirect names an address that the browser refuses",
-	.Redirect_Scheme_Refused   = "a redirect leaves HTTPS, or names a page of the system",
-	.Too_Many_Redirects        = "more than 5 redirects",
-	.Content_Type_Refused      = "the answer is not HTML",
-	.Charset_Refused           = "the page is not UTF-8",
+	.Redirect_Scheme_Refused = "a redirect leaves HTTPS, or names a page of the system",
+	.Too_Many_Redirects = "more than 5 redirects",
+	.Content_Type_Refused = "the answer is not HTML",
+	.Charset_Refused = "the page is not UTF-8",
 }
 
 // What an answer gives.
@@ -61,17 +61,17 @@ Fetch_Outcome :: enum u8 {
 COOKIE_TEXT_CAPACITY :: 128
 
 Fetch_Result :: struct {
-	outcome:        Fetch_Outcome,
-	problem:        Fetch_Problem,
-	status:         u16,
+	outcome: Fetch_Outcome,
+	problem: Fetch_Problem,
+	status:  u16,
 	// Document: the body, as UTF-8 with each broken sequence replaced.
-	body_count:     int,
-	replaced:       int,
+	body_count: int,
+	replaced:   int,
 	// Redirect: the next address.
-	next:           Address,
+	next: Address,
 	// The first Set-Cookie of the answer, as name=value.
-	cookie:         [COOKIE_TEXT_CAPACITY]u8,
-	cookie_count:   int,
+	cookie:       [COOKIE_TEXT_CAPACITY]u8,
+	cookie_count: int,
 }
 
 // The head of an answer: its headers are large, so it lives in the memory
@@ -101,16 +101,16 @@ fetch_request_write :: proc "contextless" (address: ^Address, cookie_header: str
 	case .Http, .Https:
 	}
 	host_buffer: [HOST_CAPACITY + 8]u8
-	host := Source_Writer{bytes = host_buffer[:]}
+	host := Source_Writer {bytes = host_buffer[:]}
 	put(&host, address_host(address))
 	if address.port != SCHEME_PORTS[address.scheme] {
 		put(&host, ":")
 		put_number(&host, u64(address.port))
 	}
 	target_buffer: [PATH_CAPACITY + QUERY_CAPACITY + 2]u8
-	target := Source_Writer{bytes = target_buffer[:]}
+	target := Source_Writer {bytes = target_buffer[:]}
 	request_target_write(&target, address)
-	headers := [3]http_client.Http_Header_Input{{"Accept", "text/html"}, {"Connection", "close"}, {"Cookie", cookie_header}}
+	headers      := [3]http_client.Http_Header_Input {{"Accept", "text/html"}, {"Connection", "close"}, {"Cookie", cookie_header}}
 	header_count := 3 if len(cookie_header) > 0 else 2
 	scratch: [REQUEST_CAPACITY]u8
 	written, refusal := http_client.encode_request(.Get, writer_text(&host), writer_text(&target), headers[:header_count], nil, scratch[:])
@@ -123,28 +123,35 @@ fetch_request_write :: proc "contextless" (address: ^Address, cookie_header: str
 // content_type_check reads Content-Type: text/html, with no charset or
 // the charset utf-8, in any case, quoted or not.
 content_type_check :: proc "contextless" (value: []u8) -> Fetch_Problem {
-	text := string(value)
+	text      := string(value)
 	media_end := 0
+
 	for media_end < len(text) && text[media_end] != ';' {
 		media_end += 1
 	}
+
 	media := text_trim(text[:media_end])
 	if !text_equal_ignoring_case(media, "text/html") {
 		return .Content_Type_Refused
 	}
 	rest := text[media_end:]
+
 	for len(rest) > 0 {
 		rest = rest[1:]
 		end := 0
+
 		for end < len(rest) && rest[end] != ';' {
 			end += 1
 		}
+
 		parameter := text_trim(rest[:end])
-		rest = rest[end:]
-		equal := 0
+		rest       = rest[end:]
+		equal     := 0
+
 		for equal < len(parameter) && parameter[equal] != '=' {
 			equal += 1
 		}
+
 		if equal >= len(parameter) || !text_equal_ignoring_case(text_trim(parameter[:equal]), "charset") {
 			continue
 		}
@@ -156,17 +163,21 @@ content_type_check :: proc "contextless" (value: []u8) -> Fetch_Problem {
 			return .Charset_Refused
 		}
 	}
+
 	return .None
 }
 
 text_trim :: proc "contextless" (text: string) -> string {
 	rest := text
+
 	for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
 		rest = rest[1:]
 	}
+
 	for len(rest) > 0 && (rest[len(rest) - 1] == ' ' || rest[len(rest) - 1] == '\t') {
 		rest = rest[:len(rest) - 1]
 	}
+
 	return rest
 }
 
@@ -174,11 +185,13 @@ text_equal_ignoring_case :: proc "contextless" (text, other: string) -> bool {
 	if len(text) != len(other) {
 		return false
 	}
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		if lower(text[index]) != lower(other[index]) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -194,7 +207,7 @@ is_redirect_status :: proc "contextless" (status: u16) -> bool {
 // fixed size, and the caller gives memory of an arena of its budget.
 fetch_response_read :: proc "contextless" (base: ^Address, raw: []u8, redirects_followed: int, body_scratch, body_output: []u8) -> (result: Fetch_Result) {
 	body_limit := min(len(body_scratch), len(body_output))
-	head := &fetch_response_head
+	head       := &fetch_response_head
 	fetch_problem_of_refusal(http_client.parse_response_head(raw, head)) or problem {
 		result.problem = problem
 		return
@@ -217,7 +230,7 @@ fetch_response_read :: proc "contextless" (base: ^Address, raw: []u8, redirects_
 			return
 		}
 		resolved_buffer: [ADDRESS_CAPACITY + 8]u8
-		resolved := Source_Writer{bytes = resolved_buffer[:]}
+		resolved := Source_Writer {bytes = resolved_buffer[:]}
 		address_resolve(&resolved, base, string(location))
 		next, problem := address_parse(writer_text(&resolved))
 		if problem != .None || resolved.full {
@@ -229,7 +242,7 @@ fetch_response_read :: proc "contextless" (base: ^Address, raw: []u8, redirects_
 			return
 		}
 		result.outcome = .Redirect
-		result.next = next
+		result.next    = next
 		return
 	}
 	if head.status_code < 200 || head.status_code > 299 {
@@ -252,9 +265,11 @@ fetch_response_read :: proc "contextless" (base: ^Address, raw: []u8, redirects_
 	result.body_count, result.replaced = utf8_replace_invalid(body_scratch[:body_count], body_output)
 	if cookie, has_cookie := http_client.response_header_get(head, "set-cookie"); has_cookie {
 		end := 0
+
 		for end < len(cookie) && cookie[end] != ';' {
 			end += 1
 		}
+
 		result.cookie_count = copy(result.cookie[:], cookie[:end])
 	}
 	result.outcome = .Document
@@ -272,9 +287,9 @@ fetch_problem_of_refusal :: proc "contextless" (refusal: http_client.Http_Parse_
 	case .Buffer_Too_Small, .Body_Too_Large:
 		return .Body_Too_Large
 	case .Invalid_Method, .Invalid_Target, .Invalid_Host, .Header_Injection, .Invalid_Status_Line, .Unsupported_Version,
-	     .Invalid_Status_Code, .Malformed_Header, .Header_Too_Large, .Too_Many_Headers, .Smuggling_Cl_And_Te,
-	     .Conflicting_Content_Length, .Invalid_Content_Length, .Unsupported_Transfer_Encoding, .Invalid_Chunk_Size,
-	     .Chunk_Missing_Crlf, .Forbidden_H2_Frame, .Malformed_Frame, .Invalid_Scheme, .Content_Length_Mismatch:
+		.Invalid_Status_Code, .Malformed_Header, .Header_Too_Large, .Too_Many_Headers, .Smuggling_Cl_And_Te,
+		.Conflicting_Content_Length, .Invalid_Content_Length, .Unsupported_Transfer_Encoding, .Invalid_Chunk_Size,
+		.Chunk_Missing_Crlf, .Forbidden_H2_Frame, .Malformed_Frame, .Invalid_Scheme, .Content_Length_Mismatch:
 		return .Response_Malformed
 	}
 	return .Response_Malformed
@@ -287,11 +302,12 @@ fetch_problem_of_refusal :: proc "contextless" (refusal: http_client.Http_Parse_
 utf8_replace_invalid :: proc "contextless" (source: []u8, output: []u8) -> (count: int, replaced: int) {
 	REPLACEMENT :: "\xEF\xBF\xBD"
 	index := 0
+
 	for index < len(source) {
-		lead := source[index]
-		size := 0
+		lead      := source[index]
+		size      := 0
 		least: u32 = 0
-		code: u32 = 0
+		code: u32  = 0
 		switch {
 		case lead < 0x80:
 			size, code = 1, u32(lead)
@@ -303,6 +319,7 @@ utf8_replace_invalid :: proc "contextless" (source: []u8, output: []u8) -> (coun
 			size, least, code = 4, 0x10000, u32(lead & 0x07)
 		}
 		valid := size > 0 && index + size <= len(source)
+
 		for part := 1; valid && part < size; part += 1 {
 			continuation := source[index + part]
 			if continuation & 0xC0 != 0x80 {
@@ -311,6 +328,7 @@ utf8_replace_invalid :: proc "contextless" (source: []u8, output: []u8) -> (coun
 			}
 			code = code << 6 | u32(continuation & 0x3F)
 		}
+
 		if valid && size > 1 && (code < least || code > 0x10FFFF || code >= 0xD800 && code <= 0xDFFF) {
 			valid = false
 		}
@@ -318,9 +336,9 @@ utf8_replace_invalid :: proc "contextless" (source: []u8, output: []u8) -> (coun
 			if count + len(REPLACEMENT) > len(output) {
 				return
 			}
-			count += copy(output[count:], REPLACEMENT)
+			count    += copy(output[count:], REPLACEMENT)
 			replaced += 1
-			index += 1
+			index    += 1
 			continue
 		}
 		if count + size > len(output) {
@@ -329,5 +347,6 @@ utf8_replace_invalid :: proc "contextless" (source: []u8, output: []u8) -> (coun
 		count += copy(output[count:], source[index:index + size])
 		index += size
 	}
+
 	return
 }

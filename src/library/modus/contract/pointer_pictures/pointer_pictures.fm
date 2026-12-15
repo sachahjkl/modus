@@ -56,19 +56,19 @@ RESOURCE_PREFERENCE := string.[RESOURCE_OF_THE_OWNER, RESOURCE_OF_THE_SYSTEM]
 // The pointer shapes of the system. Zero is the arrow: a zero record asks
 // for the default. A new shape is a new number at the end.
 Pointer_Shape :: enum u32 {
-	Arrow                        = 0, // The default: point at a thing.
-	Text                         = 1, // Over a text that the input can choose or edit.
-	Pointing_Hand                = 2, // Over a link or a button.
-	Move                         = 3, // Over a thing that moves when dragged.
-	Grab                         = 4, // Over a thing that the input can take.
-	Grabbing                     = 5, // While the input holds a thing.
-	Wait                         = 6, // The process cannot take input now.
-	Busy_With_Arrow              = 7, // The process works, and takes input.
-	Forbidden                    = 8, // The action under the pointer is not allowed.
-	Help                         = 9, // Over a thing that has help.
-	Crosshair                    = 10, // A precise place: a picker of pixels.
-	Resize_Left_Right            = 11, // Over a border that resizes left and right.
-	Resize_Up_Down               = 12, // Over a border that resizes up and down.
+	Arrow = 0, // The default: point at a thing.
+	Text  = 1, // Over a text that the input can choose or edit.
+	Pointing_Hand = 2, // Over a link or a button.
+	Move     = 3, // Over a thing that moves when dragged.
+	Grab     = 4, // Over a thing that the input can take.
+	Grabbing = 5, // While the input holds a thing.
+	Wait     = 6, // The process cannot take input now.
+	Busy_With_Arrow = 7, // The process works, and takes input.
+	Forbidden       = 8, // The action under the pointer is not allowed.
+	Help      = 9, // Over a thing that has help.
+	Crosshair = 10, // A precise place: a picker of pixels.
+	Resize_Left_Right = 11, // Over a border that resizes left and right.
+	Resize_Up_Down    = 12, // Over a border that resizes up and down.
 	Resize_Top_Left_Bottom_Right = 13, // Over a corner that resizes on that diagonal.
 	Resize_Top_Right_Bottom_Left = 14, // Over a corner that resizes on that diagonal.
 }
@@ -77,19 +77,19 @@ Pointer_Shape :: enum u32 {
 // export write it.
 @(rodata)
 SHAPE_NAMES := [Pointer_Shape]string {
-	.Arrow                        = "arrow",
-	.Text                         = "text",
-	.Pointing_Hand                = "pointing_hand",
-	.Move                         = "move",
-	.Grab                         = "grab",
-	.Grabbing                     = "grabbing",
-	.Wait                         = "wait",
-	.Busy_With_Arrow              = "busy_with_arrow",
-	.Forbidden                    = "forbidden",
-	.Help                         = "help",
-	.Crosshair                    = "crosshair",
-	.Resize_Left_Right            = "resize_left_right",
-	.Resize_Up_Down               = "resize_up_down",
+	.Arrow = "arrow",
+	.Text = "text",
+	.Pointing_Hand = "pointing_hand",
+	.Move = "move",
+	.Grab = "grab",
+	.Grabbing = "grabbing",
+	.Wait = "wait",
+	.Busy_With_Arrow = "busy_with_arrow",
+	.Forbidden = "forbidden",
+	.Help = "help",
+	.Crosshair = "crosshair",
+	.Resize_Left_Right = "resize_left_right",
+	.Resize_Up_Down = "resize_up_down",
 	.Resize_Top_Left_Bottom_Right = "resize_top_left_bottom_right",
 	.Resize_Top_Right_Bottom_Left = "resize_top_right_bottom_left",
 }
@@ -101,6 +101,7 @@ shape_of_name :: proc "contextless" (name: string) -> (shape: Pointer_Shape, fou
 			return value, true
 		}
 	}
+
 	return .Arrow, false
 }
 
@@ -108,7 +109,7 @@ shape_of_name :: proc "contextless" (name: string) -> (shape: Pointer_Shape, fou
 // the enum.
 shape_name :: proc "contextless" (number: u32) -> string {
 	shape, known := enum_word.member_of_word(Pointer_Shape, u64(number))
-	return known ? SHAPE_NAMES[shape] : ""
+	return known ?SHAPE_NAMES[shape]: ""
 }
 
 // The first 512 bytes of a pointer theme file.
@@ -136,11 +137,11 @@ Shape_Entry :: struct {
 
 // One picture: one frame of one shape at one nominal size.
 Picture_Entry :: struct {
-	nominal_size:       u32, // The size that the theme names: 24, 32, 48.
-	width:              u32, // Pixels, at most PICTURE_SIDE_LIMIT.
-	height:             u32, // Pixels, at most PICTURE_SIDE_LIMIT.
-	hot_spot_x:         u32, // The pixel that points, from the left: below width.
-	hot_spot_y:         u32, // The pixel that points, from the top: below height.
+	nominal_size: u32, // The size that the theme names: 24, 32, 48.
+	width:        u32, // Pixels, at most PICTURE_SIDE_LIMIT.
+	height:       u32, // Pixels, at most PICTURE_SIDE_LIMIT.
+	hot_spot_x:   u32, // The pixel that points, from the left: below width.
+	hot_spot_y:   u32, // The pixel that points, from the top: below height.
 	delay_milliseconds: u32, // To the next frame. 0 for a shape with one frame.
 	pixel_offset:       u64, // From pixel_offset of the header.
 }
@@ -240,6 +241,7 @@ problem_of :: proc "contextless" (kind: Problem_Kind, part: Part, field: Field, 
 @(private)
 text_check :: proc "contextless" (bytes: []u8, field: Field, may_be_empty: bool) -> Problem {
 	end := len(bytes)
+
 	for byte, index in bytes {
 		if byte == 0 {
 			end = index
@@ -249,11 +251,13 @@ text_check :: proc "contextless" (bytes: []u8, field: Field, may_be_empty: bool)
 			return problem_of(.Wrong_Text, .Header, field, u64(index), u64(byte), 126)
 		}
 	}
-	for index in end ..< len(bytes) {
+
+	for index in end..<len(bytes) {
 		if bytes[index] != 0 {
 			return problem_of(.Wrong_Text, .Header, field, u64(index), u64(bytes[index]), 0)
 		}
 	}
+
 	if end == 0 && !may_be_empty {
 		return problem_of(.Empty_Text, .Header, field, 0, 0, 1)
 	}
@@ -269,12 +273,12 @@ validate :: proc "contextless" (file: []u8) -> Problem {
 	if uintptr(raw_data(file)) % 8 != 0 {
 		return problem_of(.Not_Aligned, .File, .Address, 0, u64(uintptr(raw_data(file)) % 8), 0)
 	}
-	head := (^Header)(raw_data(file))^ // A copy: the checks and the reads after them see one value.
+	head    := (^Header)(raw_data(file))^ // A copy: the checks and the reads after them see one value.
 	reading := format_header.header_check(head.format, .Pointer_Pictures)
 	switch reading.refusal {
 	case .Accepted:
 	case .Truncated, .Other_Magic:
-		return problem_of(.Wrong_Magic, .Header, .Magic, 0, transmute(u64)reading.found_magic, transmute(u64)format_header.header_of(.Pointer_Pictures).magic)
+		return problem_of(.Wrong_Magic, .Header, .Magic, 0, transmute(u64) reading.found_magic, transmute(u64) format_header.header_of(.Pointer_Pictures).magic)
 	case .Other_Version:
 		return problem_of(.Wrong_Version, .Header, .Version, 0, u64(reading.found_version), u64(format_header.identity(.Pointer_Pictures).version))
 	}
@@ -320,15 +324,16 @@ validate :: proc "contextless" (file: []u8) -> Problem {
 		return problem
 	}
 
-	shapes := ([^]Shape_Entry)(raw_data(file[HEADER_SIZE:]))[:shape_entry_count]
+	shapes   := ([^]Shape_Entry)(raw_data(file[HEADER_SIZE:]))[:shape_entry_count]
 	pictures := ([^]Picture_Entry)(raw_data(file[HEADER_SIZE + int(shape_entry_count) * SHAPE_ENTRY_SIZE:]))[:head.picture_count]
-	pixels := ([^]u32)(raw_data(file[head.pixel_offset:]))[:head.pixel_size / 4]
+	pixels   := ([^]u32)(raw_data(file[head.pixel_offset:]))[:head.pixel_size / 4]
 	// Each form is a run of shape_count entries: the numbers increase in a
 	// run, and each run has the arrow.
 	has_arrow := false
-	for index in 0 ..< len(shapes) {
+
+	for index in 0..<len(shapes) {
 		entry := shapes[index]
-		at := u64(index)
+		at    := u64(index)
 		first_of_form := index % int(head.shape_count) == 0
 		if first_of_form && index > 0 {
 			if !has_arrow {
@@ -359,45 +364,50 @@ validate :: proc "contextless" (file: []u8) -> Problem {
 		if u64(entry.first_picture) > u64(head.picture_count) || count > u64(head.picture_count) - u64(entry.first_picture) {
 			return problem_of(.Out_Of_Range, .Shapes, .First_Picture, at, u64(entry.first_picture), u64(head.picture_count) - min(count, u64(head.picture_count)))
 		}
+
 		// The sizes increase, and the frames of one size have its size.
-		for size in 0 ..< entry.size_count {
+		for size in 0..<entry.size_count {
 			first := pictures[entry.first_picture + size * entry.frame_count]
 			if size > 0 && first.nominal_size <= pictures[entry.first_picture + (size - 1) * entry.frame_count].nominal_size {
 				return problem_of(.Sizes_Not_Increasing, .Pictures, .Nominal_Size, u64(entry.first_picture + size * entry.frame_count), u64(first.nominal_size), u64(pictures[entry.first_picture + (size - 1) * entry.frame_count].nominal_size) + 1)
 			}
-			for frame in 1 ..< entry.frame_count {
+
+			for frame in 1..<entry.frame_count {
 				number := entry.first_picture + size * entry.frame_count + frame
 				if pictures[number].nominal_size != first.nominal_size {
 					return problem_of(.Frames_Differ, .Pictures, .Nominal_Size, u64(number), u64(pictures[number].nominal_size), u64(first.nominal_size))
 				}
 			}
-			for frame in 0 ..< entry.frame_count {
+
+			for frame in 0..<entry.frame_count {
 				number := entry.first_picture + size * entry.frame_count + frame
-				delay := pictures[number].delay_milliseconds
+				delay  := pictures[number].delay_milliseconds
 				if entry.frame_count == 1 && delay != 0 {
 					return problem_of(.Wrong_Delay, .Pictures, .Delay, u64(number), u64(delay), 0)
 				}
 				if entry.frame_count > 1 && (delay == 0 || delay > DELAY_LIMIT) {
-					return problem_of(.Wrong_Delay, .Pictures, .Delay, u64(number), u64(delay), delay == 0 ? 1 : DELAY_LIMIT)
+					return problem_of(.Wrong_Delay, .Pictures, .Delay, u64(number), u64(delay), delay == 0 ?1: DELAY_LIMIT)
 				}
 			}
 		}
 	}
+
 	if !has_arrow {
 		last_form := u64(len(shapes) - int(head.shape_count))
 		return problem_of(.No_Arrow, .Shapes, .Shape, last_form, u64(shapes[last_form].shape), 0)
 	}
-	for index in 0 ..< len(pictures) {
+
+	for index in 0..<len(pictures) {
 		picture := pictures[index]
-		at := u64(index)
+		at      := u64(index)
 		if picture.nominal_size == 0 || picture.nominal_size > PICTURE_SIDE_LIMIT {
-			return problem_of(picture.nominal_size == 0 ? .Zero : .Too_Many, .Pictures, .Nominal_Size, at, u64(picture.nominal_size), PICTURE_SIDE_LIMIT)
+			return problem_of(picture.nominal_size == 0 ? .Zero: .Too_Many, .Pictures, .Nominal_Size, at, u64(picture.nominal_size), PICTURE_SIDE_LIMIT)
 		}
 		if picture.width == 0 || picture.width > PICTURE_SIDE_LIMIT {
-			return problem_of(picture.width == 0 ? .Zero : .Too_Many, .Pictures, .Width, at, u64(picture.width), PICTURE_SIDE_LIMIT)
+			return problem_of(picture.width == 0 ? .Zero: .Too_Many, .Pictures, .Width, at, u64(picture.width), PICTURE_SIDE_LIMIT)
 		}
 		if picture.height == 0 || picture.height > PICTURE_SIDE_LIMIT {
-			return problem_of(picture.height == 0 ? .Zero : .Too_Many, .Pictures, .Height, at, u64(picture.height), PICTURE_SIDE_LIMIT)
+			return problem_of(picture.height == 0 ? .Zero: .Too_Many, .Pictures, .Height, at, u64(picture.height), PICTURE_SIDE_LIMIT)
 		}
 		if picture.hot_spot_x >= picture.width {
 			return problem_of(.Hot_Spot_Outside, .Pictures, .Hot_Spot_X, at, u64(picture.hot_spot_x), u64(picture.width) - 1)
@@ -416,6 +426,7 @@ validate :: proc "contextless" (file: []u8) -> Problem {
 			return problem_of(.Out_Of_Range, .Pictures, .Picture_Pixels, at, picture.pixel_offset, head.pixel_size - min(bytes, head.pixel_size))
 		}
 	}
+
 	// Each pixel of the area, once: a channel above its alpha would make the
 	// blend pass 255. The pictures cover the area, or share parts of it.
 	for value, index in pixels {
@@ -424,6 +435,7 @@ validate :: proc "contextless" (file: []u8) -> Problem {
 			return problem_of(.Not_Premultiplied, .Pixels, .Pixel, u64(index), u64(value), u64(alpha))
 		}
 	}
+
 	return {}
 }
 
@@ -436,12 +448,12 @@ header :: proc "contextless" (file: []u8) -> ^Header {
 // form_of gives the form that a theme has for the form asked: a theme with
 // one form gives it for both.
 form_of :: proc "contextless" (file: []u8, form: Pointer_Form) -> Pointer_Form {
-	return u32(form) < header(file).form_count ? form : .Dark
+	return u32(form) < header(file).form_count ?form: .Dark
 }
 
 // shape_entries gives the shape entries of one form.
 shape_entries :: proc "contextless" (file: []u8, form: Pointer_Form) -> []Shape_Entry {
-	head := header(file)
+	head  := header(file)
 	first := int(form_of(file, form)) * int(head.shape_count)
 	return ([^]Shape_Entry)(raw_data(file[HEADER_SIZE + first * SHAPE_ENTRY_SIZE:]))[:head.shape_count]
 }
@@ -463,6 +475,7 @@ text_of :: proc "contextless" (bytes: []u8) -> string {
 			return string(bytes[:index])
 		}
 	}
+
 	return string(bytes)
 }
 
@@ -473,6 +486,7 @@ shape_entry_of :: proc "contextless" (file: []u8, form: Pointer_Form, shape: Poi
 			return candidate, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -493,37 +507,43 @@ Chosen :: struct {
 choose :: proc "contextless" (file: []u8, form: Pointer_Form, shape: Pointer_Shape, nominal_size: u32, time_milliseconds: u64) -> Chosen {
 	chosen: Chosen
 	entry, found := shape_entry_of(file, form, shape)
-	chosen.shape = shape
+	chosen.shape  = shape
 	if !found {
-		entry, _ = shape_entry_of(file, form, .Arrow)
+		entry, _     = shape_entry_of(file, form, .Arrow)
 		chosen.shape = .Arrow
 	}
 	pictures := picture_entries(file)
-	size := entry.size_count - 1
-	for candidate in 0 ..< entry.size_count {
+	size     := entry.size_count - 1
+
+	for candidate in 0..<entry.size_count {
 		if pictures[entry.first_picture + candidate * entry.frame_count].nominal_size >= nominal_size {
 			size = candidate
 			break
 		}
 	}
-	first := entry.first_picture + size * entry.frame_count
+
+	first     := entry.first_picture + size * entry.frame_count
 	frame: u32 = 0
 	if entry.frame_count > 1 {
 		period: u64 = 0
-		for index in 0 ..< entry.frame_count {
+
+		for index in 0..<entry.frame_count {
 			period += u64(pictures[first + index].delay_milliseconds)
 		}
+
 		place := time_milliseconds % period
 		start := time_milliseconds - place // The time when this period started.
+
 		for place >= u64(pictures[first + frame].delay_milliseconds) {
 			place -= u64(pictures[first + frame].delay_milliseconds)
 			start += u64(pictures[first + frame].delay_milliseconds)
 			frame += 1
 		}
+
 		chosen.next_frame = start + u64(pictures[first + frame].delay_milliseconds)
 	}
 	chosen.picture = pictures[first + frame]
-	chosen.pixels = pixels_of(file, chosen.picture)
+	chosen.pixels  = pixels_of(file, chosen.picture)
 	return chosen
 }
 
@@ -532,66 +552,66 @@ choose :: proc "contextless" (file: []u8, form: Pointer_Form, shape: Pointer_Sha
 // PART_NAMES, FIELD_NAMES and KIND_SENTENCES give the words of a sentence.
 @(rodata)
 PART_MEMBER_NAMES := [Part]string {
-	.None     = "None",
-	.File     = "File",
-	.Header   = "Header",
-	.Shapes   = "Shapes",
+	.None = "None",
+	.File = "File",
+	.Header = "Header",
+	.Shapes = "Shapes",
 	.Pictures = "Pictures",
-	.Pixels   = "Pixels",
+	.Pixels = "Pixels",
 }
 
 @(rodata)
 FIELD_MEMBER_NAMES := [Field]string {
-	.None           = "None",
-	.Size           = "Size",
-	.Address        = "Address",
-	.Magic          = "Magic",
-	.Version        = "Version",
-	.File_Size      = "File_Size",
-	.Shape_Count    = "Shape_Count",
-	.Picture_Count  = "Picture_Count",
-	.Pixel_Offset   = "Pixel_Offset",
-	.Pixel_Size     = "Pixel_Size",
-	.Theme_Name     = "Theme_Name",
-	.License        = "License",
-	.Attribution    = "Attribution",
-	.Shape          = "Shape",
-	.First_Picture  = "First_Picture",
-	.Size_Count     = "Size_Count",
-	.Frame_Count    = "Frame_Count",
-	.Nominal_Size   = "Nominal_Size",
-	.Width          = "Width",
-	.Height         = "Height",
-	.Hot_Spot_X     = "Hot_Spot_X",
-	.Hot_Spot_Y     = "Hot_Spot_Y",
-	.Delay          = "Delay",
+	.None = "None",
+	.Size = "Size",
+	.Address = "Address",
+	.Magic = "Magic",
+	.Version = "Version",
+	.File_Size = "File_Size",
+	.Shape_Count = "Shape_Count",
+	.Picture_Count = "Picture_Count",
+	.Pixel_Offset = "Pixel_Offset",
+	.Pixel_Size = "Pixel_Size",
+	.Theme_Name = "Theme_Name",
+	.License = "License",
+	.Attribution = "Attribution",
+	.Shape = "Shape",
+	.First_Picture = "First_Picture",
+	.Size_Count = "Size_Count",
+	.Frame_Count = "Frame_Count",
+	.Nominal_Size = "Nominal_Size",
+	.Width = "Width",
+	.Height = "Height",
+	.Hot_Spot_X = "Hot_Spot_X",
+	.Hot_Spot_Y = "Hot_Spot_Y",
+	.Delay = "Delay",
 	.Picture_Pixels = "Picture_Pixels",
-	.Pixel          = "Pixel",
-	.Form_Count     = "Form_Count",
+	.Pixel = "Pixel",
+	.Form_Count = "Form_Count",
 }
 
 @(rodata)
 PROBLEM_KIND_NAMES := [Problem_Kind]string {
-	.None                 = "None",
-	.Too_Short            = "Too_Short",
-	.Not_Aligned          = "Not_Aligned",
-	.Wrong_Magic          = "Wrong_Magic",
-	.Wrong_Version        = "Wrong_Version",
-	.Wrong_Size           = "Wrong_Size",
-	.Too_Many             = "Too_Many",
-	.Wrong_Offset         = "Wrong_Offset",
-	.Wrong_Text           = "Wrong_Text",
-	.Empty_Text           = "Empty_Text",
-	.Out_Of_Order         = "Out_Of_Order",
-	.Unknown_Shape        = "Unknown_Shape",
-	.No_Arrow             = "No_Arrow",
-	.Out_Of_Range         = "Out_Of_Range",
-	.Zero                 = "Zero",
-	.Hot_Spot_Outside     = "Hot_Spot_Outside",
+	.None = "None",
+	.Too_Short = "Too_Short",
+	.Not_Aligned = "Not_Aligned",
+	.Wrong_Magic = "Wrong_Magic",
+	.Wrong_Version = "Wrong_Version",
+	.Wrong_Size = "Wrong_Size",
+	.Too_Many = "Too_Many",
+	.Wrong_Offset = "Wrong_Offset",
+	.Wrong_Text = "Wrong_Text",
+	.Empty_Text = "Empty_Text",
+	.Out_Of_Order = "Out_Of_Order",
+	.Unknown_Shape = "Unknown_Shape",
+	.No_Arrow = "No_Arrow",
+	.Out_Of_Range = "Out_Of_Range",
+	.Zero = "Zero",
+	.Hot_Spot_Outside = "Hot_Spot_Outside",
 	.Sizes_Not_Increasing = "Sizes_Not_Increasing",
-	.Frames_Differ        = "Frames_Differ",
-	.Wrong_Delay          = "Wrong_Delay",
-	.Not_Premultiplied    = "Not_Premultiplied",
+	.Frames_Differ = "Frames_Differ",
+	.Wrong_Delay = "Wrong_Delay",
+	.Not_Premultiplied = "Not_Premultiplied",
 }
 
 // The words of Part, Field and Problem_Kind in 8 bytes, for a record that
@@ -604,66 +624,66 @@ Problem_Kind_Word :: distinct u64
 
 @(rodata)
 PART_NAMES := [Part]string {
-	.None     = "",
-	.File     = "the file",
-	.Header   = "the header",
-	.Shapes   = "the shape table",
+	.None = "",
+	.File = "the file",
+	.Header = "the header",
+	.Shapes = "the shape table",
 	.Pictures = "the picture table",
-	.Pixels   = "the pixels",
+	.Pixels = "the pixels",
 }
 
 @(rodata)
 FIELD_NAMES := [Field]string {
-	.None           = "",
-	.Size           = "size",
-	.Address        = "address",
-	.Magic          = "magic",
-	.Version        = "version",
-	.File_Size      = "file_size",
-	.Shape_Count    = "shape_count",
-	.Picture_Count  = "picture_count",
-	.Pixel_Offset   = "pixel_offset",
-	.Pixel_Size     = "pixel_size",
-	.Theme_Name     = "theme_name",
-	.License        = "license",
-	.Attribution    = "attribution",
-	.Shape          = "shape",
-	.First_Picture  = "first_picture",
-	.Size_Count     = "size_count",
-	.Frame_Count    = "frame_count",
-	.Nominal_Size   = "nominal_size",
-	.Width          = "width",
-	.Height         = "height",
-	.Hot_Spot_X     = "hot_spot_x",
-	.Hot_Spot_Y     = "hot_spot_y",
-	.Delay          = "delay_milliseconds",
+	.None = "",
+	.Size = "size",
+	.Address = "address",
+	.Magic = "magic",
+	.Version = "version",
+	.File_Size = "file_size",
+	.Shape_Count = "shape_count",
+	.Picture_Count = "picture_count",
+	.Pixel_Offset = "pixel_offset",
+	.Pixel_Size = "pixel_size",
+	.Theme_Name = "theme_name",
+	.License = "license",
+	.Attribution = "attribution",
+	.Shape = "shape",
+	.First_Picture = "first_picture",
+	.Size_Count = "size_count",
+	.Frame_Count = "frame_count",
+	.Nominal_Size = "nominal_size",
+	.Width = "width",
+	.Height = "height",
+	.Hot_Spot_X = "hot_spot_x",
+	.Hot_Spot_Y = "hot_spot_y",
+	.Delay = "delay_milliseconds",
 	.Picture_Pixels = "pixel_offset of the picture",
-	.Pixel          = "pixel",
-	.Form_Count     = "form_count",
+	.Pixel = "pixel",
+	.Form_Count = "form_count",
 }
 
 @(rodata)
 KIND_SENTENCES := [Problem_Kind]string {
-	.None                 = "no problem",
-	.Too_Short            = "is shorter than the header",
-	.Not_Aligned          = "is not aligned",
-	.Wrong_Magic          = "is not the magic \"POINTERS\"",
-	.Wrong_Version        = "is not the version of this reader",
-	.Wrong_Size           = "is not the size of the file",
-	.Too_Many             = "is above its limit",
-	.Wrong_Offset         = "is not the first multiple of 64 after the tables",
-	.Wrong_Text           = "has a byte that is not ASCII 32 to 126 before its zero bytes",
-	.Empty_Text           = "is empty",
-	.Out_Of_Order         = "does not increase from the entry before",
-	.Unknown_Shape        = "is not a pointer shape of the system",
-	.No_Arrow             = "has no arrow, the shape that a reader shows by default",
-	.Out_Of_Range         = "passes the end of its table or area",
-	.Zero                 = "is 0",
-	.Hot_Spot_Outside     = "is not a pixel of the picture",
+	.None = "no problem",
+	.Too_Short = "is shorter than the header",
+	.Not_Aligned = "is not aligned",
+	.Wrong_Magic = "is not the magic \"POINTERS\"",
+	.Wrong_Version = "is not the version of this reader",
+	.Wrong_Size = "is not the size of the file",
+	.Too_Many = "is above its limit",
+	.Wrong_Offset = "is not the first multiple of 64 after the tables",
+	.Wrong_Text = "has a byte that is not ASCII 32 to 126 before its zero bytes",
+	.Empty_Text = "is empty",
+	.Out_Of_Order = "does not increase from the entry before",
+	.Unknown_Shape = "is not a pointer shape of the system",
+	.No_Arrow = "has no arrow, the shape that a reader shows by default",
+	.Out_Of_Range = "passes the end of its table or area",
+	.Zero = "is 0",
+	.Hot_Spot_Outside = "is not a pixel of the picture",
 	.Sizes_Not_Increasing = "is not larger than the size before it",
-	.Frames_Differ        = "differs from the first frame of its size",
-	.Wrong_Delay          = "is not a delay of this picture",
-	.Not_Premultiplied    = "has a channel above its alpha",
+	.Frames_Differ = "differs from the first frame of its size",
+	.Wrong_Delay = "is not a delay of this picture",
+	.Not_Premultiplied = "has a channel above its alpha",
 }
 
 // sentence writes a problem as one line for a reader, for example
@@ -672,17 +692,19 @@ KIND_SENTENCES := [Problem_Kind]string {
 sentence :: proc "contextless" (problem: Problem, buffer: []u8) -> string {
 	count := 0
 	write :: proc "contextless" (buffer: []u8, count: ^int, text: string) {
-		for index in 0 ..< len(text) {
+		for index in 0..<len(text) {
 			if count^ < len(buffer) {
 				buffer[count^] = text[index]
-				count^ += 1
+				count^        += 1
 			}
 		}
 	}
+
 	number :: proc "contextless" (buffer: []u8, count: ^int, value: u64) {
 		digits: [20]u8
 		used := 0
 		rest := value
+
 		for {
 			digits[len(digits) - 1 - used] = u8('0' + rest % 10)
 			used += 1
@@ -691,6 +713,7 @@ sentence :: proc "contextless" (problem: Problem, buffer: []u8) -> string {
 				break
 			}
 		}
+
 		write(buffer, count, string(digits[len(digits) - used:]))
 	}
 	if problem.kind == .None {
@@ -699,7 +722,7 @@ sentence :: proc "contextless" (problem: Problem, buffer: []u8) -> string {
 	}
 	write(buffer, &count, PART_NAMES[problem.part])
 	if problem.part == .Shapes || problem.part == .Pictures || problem.part == .Pixels {
-		write(buffer, &count, problem.part == .Pixels ? ", pixel " : ", entry ")
+		write(buffer, &count, problem.part == .Pixels ?", pixel ": ", entry ")
 		number(buffer, &count, problem.index)
 	}
 	write(buffer, &count, ": ")

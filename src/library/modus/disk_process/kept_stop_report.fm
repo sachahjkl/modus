@@ -66,12 +66,13 @@ stop_report_hide :: proc "contextless" (report: ^op.Stop_Report) {
 		report.hidden_value_count += 1
 	}
 	if report.instruction != 0 && !in_module(module, report.instruction) {
-		report.instruction = 0
+		report.instruction         = 0
 		report.hidden_value_count += 1
 	}
 	if report.frame_count > op.STOP_FRAME_CAPACITY {
 		report.frame_count = op.STOP_FRAME_CAPACITY
 	}
+
 	for &frame in report.frames[:report.frame_count] {
 		if frame.base == 0 || frame.address < frame.base {
 			if frame.address != 0 {
@@ -80,6 +81,7 @@ stop_report_hide :: proc "contextless" (report: ^op.Stop_Report) {
 			frame = {}
 		}
 	}
+
 	for &frame in report.frames[report.frame_count:] {
 		frame = {}
 	}
@@ -97,6 +99,7 @@ kept_stop_report_keep :: proc "contextless" (table: ^Kept_Stop_Reports, principa
 		// The oldest place of this principal, and how many it holds.
 		held := 0
 		oldest_held: ^Kept_Stop_Report_Place
+
 		for &candidate in table.places {
 			if candidate.sequence != 0 && candidate.principal == principal {
 				held += 1
@@ -105,6 +108,7 @@ kept_stop_report_keep :: proc "contextless" (table: ^Kept_Stop_Reports, principa
 				}
 			}
 		}
+
 		if held >= KEPT_STOP_REPORTS_OF_ONE_PRINCIPAL {
 			place = oldest_held
 		}
@@ -148,5 +152,6 @@ kept_stop_report_place :: proc "contextless" (table: ^Kept_Stop_Reports, princip
 			return &place
 		}
 	}
+
 	return nil
 }

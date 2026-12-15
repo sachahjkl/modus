@@ -15,7 +15,7 @@ Known :: struct {
 // February in 2024, the year 2038 of 32 bits, 2100 (no leap year: 100 and
 // not 400), a date before 1970, and the example of RFC 9110.
 @(rodata)
-known_dates := Known .[
+known_dates := Known.[
 	{0, {1970, 1, 1, 0, 0, 0, .Thursday}},
 	{951782400, {2000, 2, 29, 0, 0, 0, .Tuesday}},
 	{951868800, {2000, 3, 1, 0, 0, 0, .Wednesday}},
@@ -49,12 +49,13 @@ leap_years :: proc(t: ^testing.T) {
 @(test)
 each_day_follows :: proc(t: ^testing.T) {
 	first := days_from_civil(1900, 1, 1)
-	last := days_from_civil(2500, 12, 31)
+	last  := days_from_civil(2500, 12, 31)
 	year, month, day := civil_from_days(first)
-	for days in first ..< last {
+
+	for days in first..<last {
 		day += 1
 		if day > days_in_month(year, month) {
-			day = 1
+			day    = 1
 			month += 1
 			if month > 12 {
 				month = 1
@@ -81,11 +82,11 @@ texts :: proc(t: ^testing.T) {
 // A clock in decimal mode and 24 hours, as QEMU gives it.
 @(test)
 a_reading_of_the_clock :: proc(t: ^testing.T) {
-	reading := Clock_Reading{second = 0x20, minute = 0x13, hour = 0x15, day = 0x11, month = 0x11, year = 0x26}
+	reading        := Clock_Reading {second = 0x20, minute = 0x13, hour = 0x15, day = 0x11, month = 0x11, year = 0x26}
 	seconds, valid := clock_seconds(reading, CLOCK_STATUS_24_HOURS)
 	testing.expect(t, valid)
 	testing.expect_value(t, seconds, i64(1794410000)) // 2026-11-11 15:13:20.
-	binary := Clock_Reading{second = 20, minute = 13, hour = 15, day = 11, month = 11, year = 26}
+	binary        := Clock_Reading {second = 20, minute = 13, hour = 15, day = 11, month = 11, year = 26}
 	seconds, valid = clock_seconds(binary, CLOCK_STATUS_24_HOURS | CLOCK_STATUS_BINARY)
 	testing.expect(t, valid && seconds == 1794410000)
 }
@@ -94,8 +95,9 @@ a_reading_of_the_clock :: proc(t: ^testing.T) {
 // year of 3 digits, a month 13, the day 30 of February, an hour 24.
 @(test)
 readings_that_are_refused :: proc(t: ^testing.T) {
-	good := Clock_Reading{second = 0x20, minute = 0x13, hour = 0x15, day = 0x11, month = 0x11, year = 0x26}
-	for change in 0 ..< 6 {
+	good := Clock_Reading {second = 0x20, minute = 0x13, hour = 0x15, day = 0x11, month = 0x11, year = 0x26}
+
+	for change in 0..<6 {
 		reading := good
 		switch change {
 		case 0:
@@ -114,9 +116,10 @@ readings_that_are_refused :: proc(t: ^testing.T) {
 		_, valid := clock_seconds(reading, CLOCK_STATUS_24_HOURS)
 		testing.expect(t, !valid, "the change %d gave a valid date")
 	}
-	binary := good
+
+	binary     := good
 	binary.year = 100
-	_, valid := clock_seconds(binary, CLOCK_STATUS_24_HOURS | CLOCK_STATUS_BINARY)
+	_, valid   := clock_seconds(binary, CLOCK_STATUS_24_HOURS | CLOCK_STATUS_BINARY)
 	testing.expect(t, !valid)
 }
 
@@ -124,16 +127,17 @@ readings_that_are_refused :: proc(t: ^testing.T) {
 // afternoon is 15; 0 and 13 are not hours.
 @(test)
 twelve_hours :: proc(t: ^testing.T) {
-	base := Clock_Reading{second = 0, minute = 0, day = 0x01, month = 0x01, year = 0x30}
+	base     := Clock_Reading {second = 0, minute = 0, day = 0x01, month = 0x01, year = 0x30}
 	midnight := seconds_of({year = 2030, month = 1, day = 1})
 	cases := (struct {
-		hour:  u8,
-		valid: bool,
-		value: i64,
-	}).[{0x12, true, 0}, {0x92, true, 12}, {0x83, true, 15}, {0x01, true, 1}, {0x00, false, 0}, {0x13, false, 0}, {0x93, false, 0}]
+			hour:  u8,
+			valid: bool,
+			value: i64,
+		}).[{0x12, true, 0}, {0x92, true, 12}, {0x83, true, 15}, {0x01, true, 1}, {0x00, false, 0}, {0x13, false, 0}, {0x93, false, 0}]
+
 	for item in cases {
-		reading := base
-		reading.hour = item.hour
+		reading        := base
+		reading.hour    = item.hour
 		seconds, valid := clock_seconds(reading, 0)
 		testing.expect(t, valid == item.valid, "the hour byte %x")
 		if item.valid {
@@ -146,18 +150,18 @@ twelve_hours :: proc(t: ^testing.T) {
 // date (an empty battery starts the clock again at 2000).
 @(test)
 the_window_of_the_year :: proc(t: ^testing.T) {
-	reading := Clock_Reading{second = 0, minute = 0, hour = 0, day = 0x01, month = 0x01, year = 0x00}
+	reading  := Clock_Reading {second = 0, minute = 0, hour = 0, day = 0x01, month = 0x01, year = 0x00}
 	_, valid := clock_seconds(reading, CLOCK_STATUS_24_HOURS)
 	testing.expect(t, !valid)
 	reading.year = 0x19
-	_, valid = clock_seconds(reading, CLOCK_STATUS_24_HOURS)
+	_, valid     = clock_seconds(reading, CLOCK_STATUS_24_HOURS)
 	testing.expect(t, !valid)
 	reading.year = 0x20
 	seconds: i64
 	seconds, valid = clock_seconds(reading, CLOCK_STATUS_24_HOURS)
 	testing.expect(t, valid)
 	testing.expect_value(t, civil(seconds).year, i64(2020))
-	reading.year = 0x99
+	reading.year   = 0x99
 	seconds, valid = clock_seconds(reading, CLOCK_STATUS_24_HOURS)
 	testing.expect(t, valid)
 	testing.expect_value(t, civil(seconds).year, i64(2099))

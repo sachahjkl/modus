@@ -6,8 +6,8 @@
 #import "modus:system"
 
 Firmware :: struct {
-	api: u32,
-	image: iwl_firmware.Image,
+	api:     u32,
+	image:   iwl_firmware.Image,
 	mapping: rawptr,
 }
 
@@ -29,11 +29,11 @@ close_firmware :: proc "contextless" (firmware: ^Firmware) {
 
 open_firmware :: proc "contextless" (ctx: ^system.Context) -> (firmware: Firmware, refusal: Start_Refusal) {
 	config := ctx.handles[pci.GRANT_CONFIGURATION]
-	bar := ctx.handles[pci.GRANT_BAR]
+	bar    := ctx.handles[pci.GRANT_BAR]
 	bundle := ctx.handles[pci.GRANT_FIRMWARE]
 	if config == 0 || bar == 0 || bundle == 0 do return {}, .Missing_Grant
 	if ctx.values[pci.VALUE_FIRMWARE_COUNT] != len(iwl_firmware.IMAGE_BYTES) ||
-	   ctx.values[pci.VALUE_FIRMWARE_BYTES] != iwl_firmware.BUNDLE_BYTES do return {}, .Wrong_Bundle
+	ctx.values[pci.VALUE_FIRMWARE_BYTES] != iwl_firmware.BUNDLE_BYTES do return {}, .Wrong_Bundle
 
 	// Limit the read-only register view to the page containing CSR_HW_REV.
 	configuration, status := system.memory_map(config, {}, page_count = 1)

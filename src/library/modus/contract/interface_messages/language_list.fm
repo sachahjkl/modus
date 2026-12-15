@@ -15,8 +15,8 @@ LANGUAGE_TAG_CAPACITY :: language_tag.TAG_CAPACITY
 
 // Closed set of outcomes from building or validating a Language_List.
 Language_List_Status :: enum u32 {
-	Ok                 = 0,
-	Empty_List         = 1,
+	Ok         = 0,
+	Empty_List = 1,
 	Too_Many_Languages = 2,
 	Invalid_Tag        = 3,
 	Non_Canonical_Tag  = 4,
@@ -56,6 +56,7 @@ language_list_build :: proc "contextless" (tags: []string) -> (list: Language_Li
 	if len(tags) > LANGUAGE_LIST_CAPACITY {
 		return {}, .Too_Many_Languages, LANGUAGE_LIST_CAPACITY
 	}
+
 	for tag, index in tags {
 		problem := language_tag.canonical_check(tag)
 		switch problem {
@@ -65,17 +66,22 @@ language_list_build :: proc "contextless" (tags: []string) -> (list: Language_Li
 		case .Empty, .Too_Long, .Not_Ascii, .Empty_Subtag, .Long_Subtag, .Malformed:
 			return {}, .Invalid_Tag, index
 		}
-		for earlier in 0 ..< index {
+
+		for earlier in 0..<index {
 			if tags[earlier] == tag {
 				return {}, .Duplicate_Tag, index
 			}
 		}
-		raw := transmute([]u8)tag
-		for byte_index in 0 ..< len(raw) {
+
+		raw := transmute([]u8) tag
+
+		for byte_index in 0..<len(raw) {
 			list.entries[index].bytes[byte_index] = raw[byte_index]
 		}
+
 		list.entries[index].length = u8(len(raw))
 	}
+
 	list.count = u8(len(tags))
 	return list, .Ok, 0
 }
@@ -91,18 +97,21 @@ language_list_validate :: proc "contextless" (list: ^Language_List) -> (status: 
 		return .Too_Many_Languages, LANGUAGE_LIST_CAPACITY
 	}
 	count := int(list.count)
-	for index in 0 ..< count {
-		entry := &list.entries[index]
+
+	for index in 0..<count {
+		entry  := &list.entries[index]
 		length := int(entry.length)
 		if length == 0 || length > LANGUAGE_TAG_CAPACITY {
 			return .Invalid_Tag, index
 		}
-		for padding_index in length ..< LANGUAGE_TAG_CAPACITY {
+
+		for padding_index in length..<LANGUAGE_TAG_CAPACITY {
 			if entry.bytes[padding_index] != 0 {
 				return .Invalid_Tag, index
 			}
 		}
-		tag := string(entry.bytes[:length])
+
+		tag     := string(entry.bytes[:length])
 		problem := language_tag.canonical_check(tag)
 		switch problem {
 		case .None:
@@ -111,14 +120,16 @@ language_list_validate :: proc "contextless" (list: ^Language_List) -> (status: 
 		case .Empty, .Too_Long, .Not_Ascii, .Empty_Subtag, .Long_Subtag, .Malformed:
 			return .Invalid_Tag, index
 		}
-		for earlier in 0 ..< index {
+
+		for earlier in 0..<index {
 			earlier_entry := &list.entries[earlier]
-			earlier_tag := string(earlier_entry.bytes[:earlier_entry.length])
+			earlier_tag   := string(earlier_entry.bytes[:earlier_entry.length])
 			if earlier_tag == tag {
 				return .Duplicate_Tag, index
 			}
 		}
 	}
+
 	return .Ok, 0
 }
 
@@ -145,10 +156,12 @@ language_list_resolve :: proc "contextless" (list: ^Language_List, available_tag
 		return -1, "", false
 	}
 	count := int(list.count)
-	for list_index in 0 ..< count {
+
+	for list_index in 0..<count {
 		candidate := language_list_tag(list, list_index) or {
 			continue
 		}
+
 		for {
 			for available, available_index in available_tags {
 				if language_tag.canonical_check(available) != .None {
@@ -158,12 +171,14 @@ language_list_resolve :: proc "contextless" (list: ^Language_List, available_tag
 					return available_index, available, true
 				}
 			}
+
 			shorter := language_tag.lookup_shorter(candidate) or {
 				break
 			}
 			candidate = shorter
 		}
 	}
+
 	return -1, "", false
 }
 
@@ -207,11 +222,12 @@ plural_category_name :: proc "contextless" (category: Plural_Category) -> string
 
 // primary_language_subtag returns the first subtag of a BCP 47 tag.
 primary_language_subtag :: proc "contextless" (locale_tag: string) -> string {
-	for index in 0 ..< len(locale_tag) {
+	for index in 0..<len(locale_tag) {
 		if locale_tag[index] == '-' {
 			return locale_tag[:index]
 		}
 	}
+
 	return locale_tag
 }
 
@@ -219,8 +235,9 @@ primary_language_subtag :: proc "contextless" (locale_tag: string) -> string {
 // canonical BCP 47 tag, or "" when no region subtag is present.
 @(private = "file")
 region_subtag_of_locale :: proc "contextless" (locale_tag: string) -> string {
-	start := 0
+	start        := 0
 	subtag_index := 0
+
 	for index := 0; index <= len(locale_tag); index += 1 {
 		if index < len(locale_tag) && locale_tag[index] != '-' {
 			continue
@@ -239,8 +256,9 @@ region_subtag_of_locale :: proc "contextless" (locale_tag: string) -> string {
 			}
 		}
 		subtag_index += 1
-		start = index + 1
+		start         = index + 1
 	}
+
 	return ""
 }
 
@@ -262,8 +280,8 @@ plural_category_for_unsigned :: proc "contextless" (locale_tag: string, value: u
 		return .Other
 	}
 	language := primary_language_subtag(locale_tag)
-	mod10 := value % 10
-	mod100 := value % 100
+	mod10    := value % 10
+	mod100   := value % 100
 
 	switch language {
 	case "en", "de", "nl", "sv", "da", "no", "nb", "nn", "fi", "et", "el", "hu", "tr", "bg":

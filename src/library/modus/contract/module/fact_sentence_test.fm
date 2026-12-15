@@ -42,7 +42,7 @@ sentence_file :: proc(arena: ^memory.Arena) -> []u8 {
 	_ = collections.append(&strings_table, 0)
 	put :: proc(table: ^collections.Array(u8), text: string) -> (offset, count: u32) {
 		offset = u32(table.count)
-		append_bytes(table, transmute([]u8)text)
+		append_bytes(table, transmute([]u8) text)
 		return offset, u32(len(text))
 	}
 	records: [2]Record
@@ -70,14 +70,17 @@ sentence_file :: proc(arena: ^memory.Arena) -> []u8 {
 	facts[2].template_offset, facts[2].template_count = put(&strings_table, "b {block} and {other}")
 
 	file := collections.array_make(u8, 0, memory.arena_allocator(arena))
-	for _ in 0 ..< size_of(Header) + TABLE_COUNT * size_of(Table_Entry) {
+
+	for _ in 0..<size_of(Header) + TABLE_COUNT * size_of(Table_Entry) {
 		_ = collections.append(&file, 0)
 	}
+
 	directory: [TABLE_COUNT]Table_Entry
 	add :: proc(file: ^collections.Array(u8), directory: ^[TABLE_COUNT]Table_Entry, kind: Table_Kind, bytes: []u8, count, record_size: u32) {
 		for file.count % 8 != 0 {
 			_ = collections.append(file, 0)
 		}
+
 		directory[kind] = {offset = u64(file.count), count = count, record_size = record_size}
 		append_bytes(file, bytes)
 	}
@@ -121,7 +124,7 @@ a_fact_that_cannot_be_written_is_refused :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	file := sentence_file(&arena)
+	file   := sentence_file(&arena)
 	values := sentence_values()
 	sentence: [FACT_SENTENCE_BYTES_MOST]u8
 	runs: [FACT_SENTENCE_RUNS_MOST]value_kinds.Value_Run_In_Call
@@ -130,7 +133,7 @@ a_fact_that_cannot_be_written_is_refused :: proc(t: ^testing.T) {
 		count:   int,
 		refusal: Fact_Render_Refusal,
 	}
-	refused := Refused .[
+	refused := Refused.[
 		{0, SENTENCE_RECORD_SIZE, .No_Fact_Type},
 		{SENTENCE_KEY + 2, SENTENCE_RECORD_SIZE, .No_Fact_Type},
 		{max(u64), SENTENCE_RECORD_SIZE, .No_Fact_Type},
@@ -147,29 +150,35 @@ a_fact_that_cannot_be_written_is_refused :: proc(t: ^testing.T) {
 		for &value in sentence {
 			value = MARK
 		}
+
 		for &run in runs {
 			run = {start = 0x5A5A, length = 0x5A5A, kind = MARK, reserved = MARK}
 		}
 	}
+
 	unchanged :: proc(sentence: []u8, runs: []value_kinds.Value_Run_In_Call) -> bool {
 		for value in sentence {
 			if value != MARK {
 				return false
 			}
 		}
+
 		for run in runs {
-			if run != (value_kinds.Value_Run_In_Call{start = 0x5A5A, length = 0x5A5A, kind = MARK, reserved = MARK}) {
+			if run != (value_kinds.Value_Run_In_Call { start = 0x5A5A, length = 0x5A5A, kind = MARK, reserved = MARK }) {
 				return false
 			}
 		}
+
 		return true
 	}
+
 	for item in refused {
 		marked(sentence[:], runs[:])
 		count, run_count, refusal := fact_sentence_write(file, item.key, longer[:item.count], sentence[:], runs[:])
 		testing.expect(t, refusal == item.refusal && count == 0 && run_count == 0, "unexpected fact render refusal")
 		testing.expect(t, unchanged(sentence[:], runs[:]), "refusal mutated caller buffers")
 	}
+
 	whole, _, whole_refusal := fact_sentence_write(file, SENTENCE_KEY, values[:], sentence[:], runs[:])
 	testing.expect_value(t, whole_refusal, Fact_Render_Refusal.None)
 	marked(sentence[:], runs[:])
@@ -193,9 +202,9 @@ the_edges_of_a_value_are_written_whole :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	file := sentence_file(&arena)
+	file   := sentence_file(&arena)
 	values := sentence_values()
-	values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7] = 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
+	values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7]       = 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
 	values[8], values[9], values[10], values[11], values[12], values[13], values[14], values[15] = 0, 0, 0, 0, 0, 0, 0, 0x80
 	values[24] = u8(max(op.Log_Level)) + 1
 	values[25] = 0x80 // -128
@@ -222,7 +231,7 @@ a_fact_is_written_with_its_values :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	file := sentence_file(&arena)
+	file   := sentence_file(&arena)
 	values := sentence_values()
 	sentence: [FACT_SENTENCE_BYTES_MOST]u8
 	runs: [FACT_SENTENCE_RUNS_MOST]value_kinds.Value_Run_In_Call
@@ -236,10 +245,12 @@ a_fact_is_written_with_its_values :: proc(t: ^testing.T) {
 	}
 	expected := Expected.[{"12", .Number}, {"1500 ms", .Time}, {"dead0001", .Version}, {"0x0000231a", .Number}, {"Warning", .Status}, {"-5", .Number}, {"storage", .Module}]
 	testing.expect_value(t, run_count, len(expected))
+
 	for item, index in expected[:min(run_count, len(expected))] {
 		run := runs[index]
 		testing.expect(t, text[run.start:][:run.length] == item.value && run.kind == u8(item.kind), "value run mismatch")
 	}
+
 	no_room, no_runs, no_room_refusal := fact_sentence_write(file, SENTENCE_KEY, values[:], sentence[:], nil)
 	testing.expect(t, no_room_refusal == .None && no_runs == 0 && no_room == count)
 }

@@ -9,11 +9,11 @@ op :: #import "modus:contract/operation"
 @(private = "file")
 test_requirements :: proc() -> Work_Budget_Requirements {
 	return {
-		stack_pages                    = WORK_THREAD_DEFAULT_STACK_PAGES, // 16 -> memory_cost 17
-		scratch_pages                  = 8,                               // 8 -> memory_cost 9
-		ring_pages                     = DEFAULT_RING_AND_REGION_PAGES,   // 19
+		stack_pages   = WORK_THREAD_DEFAULT_STACK_PAGES, // 16 -> memory_cost 17
+		scratch_pages = 8, // 8 -> memory_cost 9
+		ring_pages    = DEFAULT_RING_AND_REGION_PAGES, // 19
 		minimum_processor_microseconds = 50_000,
-		maximum_pages                  = 512,
+		maximum_pages = 512,
 	}
 }
 
@@ -21,10 +21,12 @@ test_requirements :: proc() -> Work_Budget_Requirements {
 enum_word_borders_refuse_unknown_values :: proc(t: ^testing.T) {
 	// Unknown Work_Account_State words: 0, one past the bound, and max(u64).
 	bad_state_words := u64.[0, 6, 7, 100, max(u64)]
+
 	for bad_word in bad_state_words {
 		_, ok := work_account_state_from_word(bad_word)
 		testing.expect(t, !ok, "unknown state word must be refused")
 	}
+
 	for state in Work_Account_State {
 		decoded, ok := work_account_state_from_word(u64(state))
 		testing.expect(t, ok, "known state word must decode")
@@ -33,10 +35,12 @@ enum_word_borders_refuse_unknown_values :: proc(t: ^testing.T) {
 
 	// Unknown Work_Budget_Refusal words: one past the bound and max(u64).
 	bad_refusal_words := u64.[10, 11, 255, max(u64)]
+
 	for bad_word in bad_refusal_words {
 		_, ok := work_budget_refusal_from_word(bad_word)
 		testing.expect(t, !ok, "unknown refusal word must be refused")
 	}
+
 	for refusal in Work_Budget_Refusal {
 		decoded, ok := work_budget_refusal_from_word(u64(refusal))
 		testing.expect(t, ok, "known refusal word must decode")
@@ -46,11 +50,12 @@ enum_word_borders_refuse_unknown_values :: proc(t: ^testing.T) {
 	// Every refusal maps to a valid error record; None maps to zero.
 	none_record := work_budget_refusal_to_error_record(.None)
 	testing.expect_value(t, none_record.kind, i64(errors.Kind.None))
+
 	for refusal in Work_Budget_Refusal {
 		if refusal == .None {
 			continue
 		}
-		record := work_budget_refusal_to_error_record(refusal, 1, 2, 3, 4)
+		record     := work_budget_refusal_to_error_record(refusal, 1, 2, 3, 4)
 		_, kind_ok := errors.kind_of_word(record.kind)
 		_, unit_ok := errors.unit_of_word(record.unit)
 		testing.expect(t, kind_ok && record.kind != i64(errors.Kind.None), "refusal must produce a known non-None error kind")
@@ -72,7 +77,7 @@ requirements_and_child_amounts_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, min_pages, u64(48))
 
 	// Refused malformed requirements: edges 0, bound+1, max(u64).
-	bad_cases := Work_Budget_Requirements .[
+	bad_cases := Work_Budget_Requirements.[
 		{stack_pages = 0, scratch_pages = 4, ring_pages = 19, minimum_processor_microseconds = 10_000},
 		{stack_pages = MAX_WORK_BUDGET_PAGES + 1, scratch_pages = 0, ring_pages = 0, minimum_processor_microseconds = 10_000},
 		{stack_pages = max(u64), scratch_pages = 0, ring_pages = 0, minimum_processor_microseconds = 10_000},
@@ -84,6 +89,7 @@ requirements_and_child_amounts_edges :: proc(t: ^testing.T) {
 		{stack_pages = 16, scratch_pages = 8, ring_pages = 19, minimum_processor_microseconds = 10_000, maximum_pages = min_pages - 1},
 		{stack_pages = 16, scratch_pages = 8, ring_pages = 19, minimum_processor_microseconds = 10_000, maximum_pages = MAX_WORK_BUDGET_PAGES + 1},
 	]
+
 	for bad in bad_cases {
 		testing.expect(t, !work_budget_requirements_valid(bad), "malformed requirements must be refused")
 		_, ok := work_budget_child_amounts(bad)
@@ -114,7 +120,7 @@ requirements_and_child_amounts_edges :: proc(t: ^testing.T) {
 work_budget_check_refuses_all_edge_violations :: proc(t: ^testing.T) {
 	req := test_requirements()
 	min_pages, _ := work_budget_minimum_pages(req)
-	min_time := req.minimum_processor_microseconds
+	min_time     := req.minimum_processor_microseconds
 
 	// Missing Spend right is always refused first.
 	testing.expect_value(t, work_budget_check(req, min_pages, min_time, 1, false), Work_Budget_Refusal.Missing_Spend_Right)
@@ -151,21 +157,22 @@ work_budget_check_refuses_all_edge_violations :: proc(t: ^testing.T) {
 @(test)
 accounting_snapshot_border_validation :: proc(t: ^testing.T) {
 	valid_active := Accounting_Snapshot {
-		connection_identifier        = 7,
-		state                        = .Active,
-		pages_limit                  = 128,
-		pages_charged                = 48,
-		pages_peak                   = 64,
+		connection_identifier = 7,
+		state         = .Active,
+		pages_limit   = 128,
+		pages_charged = 48,
+		pages_peak    = 64,
 		processor_limit_microseconds = 50_000,
 		processor_nanoseconds        = 1_200_000,
 		step_debt_nanoseconds        = 40_000,
-		requests_served              = 12,
-		exhaustion_count             = 0,
+		requests_served  = 12,
+		exhaustion_count = 0,
 	}
 	raw := accounting_snapshot_encode(valid_active)
 
 	// Unknown state words: 0, one past bound, max(u64).
 	bad_states := u64.[0, 6, max(u64)]
+
 	for bad_state in bad_states {
 		corrupted := raw
 		corrupted.state_word = bad_state
@@ -175,10 +182,11 @@ accounting_snapshot_border_validation :: proc(t: ^testing.T) {
 
 	// Wrong version words.
 	bad_versions := u64.[0, 2, max(u64)]
+
 	for bad_version in bad_versions {
-		corrupted := raw
+		corrupted        := raw
 		corrupted.version = bad_version
-		_, refusal := accounting_snapshot_decode(corrupted)
+		_, refusal       := accounting_snapshot_decode(corrupted)
 		testing.expect_value(t, refusal, Work_Budget_Refusal.Invalid_State)
 	}
 
@@ -191,7 +199,7 @@ accounting_snapshot_border_validation :: proc(t: ^testing.T) {
 	// Charged exceeds limit.
 	over_charged := raw
 	over_charged.pages_charged = over_charged.pages_limit + 1
-	over_charged.pages_peak = over_charged.pages_charged
+	over_charged.pages_peak    = over_charged.pages_charged
 	_, refusal = accounting_snapshot_decode(over_charged)
 	testing.expect_value(t, refusal, Work_Budget_Refusal.Invalid_State)
 
@@ -225,16 +233,17 @@ accounting_snapshot_border_validation :: proc(t: ^testing.T) {
 
 	// Exhausted with zero exhaustion_count refused.
 	bad_exhausted := raw
-	bad_exhausted.state_word = u64(Work_Account_State.Exhausted)
+	bad_exhausted.state_word       = u64(Work_Account_State.Exhausted)
 	bad_exhausted.exhaustion_count = 0
 	_, refusal = accounting_snapshot_decode(bad_exhausted)
 	testing.expect_value(t, refusal, Work_Budget_Refusal.Invalid_State)
 
 	// Revoked or Closed with non-zero charged pages refused.
 	ended_states := Work_Account_State.[.Revoked, .Closed]
+
 	for ended_state in ended_states {
 		leaked := raw
-		leaked.state_word = u64(ended_state)
+		leaked.state_word    = u64(ended_state)
 		leaked.pages_charged = 1
 		_, refusal = accounting_snapshot_decode(leaked)
 		testing.expect_value(t, refusal, Work_Budget_Refusal.Invalid_State)
@@ -245,17 +254,17 @@ accounting_snapshot_border_validation :: proc(t: ^testing.T) {
 	testing.expect_value(t, ok_refusal, Work_Budget_Refusal.None)
 	testing.expect_value(t, decoded, valid_active)
 
-	exhausted_ok := valid_active
+	exhausted_ok      := valid_active
 	exhausted_ok.state = .Exhausted
 	exhausted_ok.exhaustion_count = 1
 	decoded, ok_refusal = accounting_snapshot_decode(accounting_snapshot_encode(exhausted_ok))
 	testing.expect_value(t, ok_refusal, Work_Budget_Refusal.None)
 	testing.expect_value(t, decoded, exhausted_ok)
 
-	revoked_ok := valid_active
+	revoked_ok      := valid_active
 	revoked_ok.state = .Revoked
 	revoked_ok.pages_charged = 0
-	decoded, ok_refusal = accounting_snapshot_decode(accounting_snapshot_encode(revoked_ok))
+	decoded, ok_refusal      = accounting_snapshot_decode(accounting_snapshot_encode(revoked_ok))
 	testing.expect_value(t, ok_refusal, Work_Budget_Refusal.None)
 	testing.expect_value(t, decoded, revoked_ok)
 }
@@ -264,7 +273,7 @@ accounting_snapshot_border_validation :: proc(t: ^testing.T) {
 table_refuses_service_own_budget_and_double_open_and_capacity :: proc(t: ^testing.T) {
 	req := test_requirements()
 	min_pages, _ := work_budget_minimum_pages(req)
-	min_time := req.minimum_processor_microseconds
+	min_time     := req.minimum_processor_microseconds
 	SERVICE_BUDGET :: op.Handle(0x1001)
 
 	// Uninitialized table refuses operations.
@@ -287,10 +296,11 @@ table_refuses_service_own_budget_and_double_open_and_capacity :: proc(t: ^testin
 	testing.expect_value(t, table_occupied_count(&table), 0)
 
 	// Fill table to exact capacity MAX_ACCOUNTED_CONNECTIONS.
-	for i in 1 ..= MAX_ACCOUNTED_CONNECTIONS {
+	for i in 1..=MAX_ACCOUNTED_CONNECTIONS {
 		refusal := connection_open(&table, u64(i), op.Handle(100 + i), min_pages, min_time, 1, true, op.Handle(200 + i))
 		testing.expect_value(t, refusal, Work_Budget_Refusal.None)
 	}
+
 	testing.expect_value(t, table_occupied_count(&table), MAX_ACCOUNTED_CONNECTIONS)
 	testing.expect_value(t, table_active_count(&table), MAX_ACCOUNTED_CONNECTIONS)
 
@@ -323,7 +333,7 @@ table_refuses_service_own_budget_and_double_open_and_capacity :: proc(t: ^testin
 exhaustion_isolates_one_client_while_siblings_keep_running :: proc(t: ^testing.T) {
 	req := test_requirements()
 	min_pages, _ := work_budget_minimum_pages(req) // 48; base = 39 -> 9 pages spare
-	min_time := req.minimum_processor_microseconds
+	min_time     := req.minimum_processor_microseconds
 
 	table, init_refusal := table_init(req, op.Handle(1))
 	testing.expect_value(t, init_refusal, Work_Budget_Refusal.None)
@@ -390,12 +400,12 @@ exhaustion_isolates_one_client_while_siblings_keep_running :: proc(t: ^testing.T
 revoke_mid_call_reclaims_slot_and_rejects_stale_operations :: proc(t: ^testing.T) {
 	req := test_requirements()
 	min_pages, _ := work_budget_minimum_pages(req)
-	min_time := req.minimum_processor_microseconds
+	min_time     := req.minimum_processor_microseconds
 
 	table, _ := table_init(req, op.Handle(1))
 
 	// Fill table so reclaiming a revoked slot is proven under full capacity.
-	for i in 1 ..= MAX_ACCOUNTED_CONNECTIONS {
+	for i in 1..=MAX_ACCOUNTED_CONNECTIONS {
 		testing.expect_value(t, connection_open(&table, u64(i), op.Handle(10 + i), min_pages + 16, min_time, 1, true, op.Handle(100 + i)), Work_Budget_Refusal.None)
 	}
 
@@ -436,7 +446,7 @@ revoke_mid_call_reclaims_slot_and_rejects_stale_operations :: proc(t: ^testing.T
 shared_step_selection_and_overflow_refusal :: proc(t: ^testing.T) {
 	req := test_requirements()
 	min_pages, _ := work_budget_minimum_pages(req)
-	min_time := req.minimum_processor_microseconds
+	min_time     := req.minimum_processor_microseconds
 
 	table, _ := table_init(req, op.Handle(1))
 	testing.expect_value(t, connection_open(&table, 1, op.Handle(11), min_pages, min_time, 1, true, op.Handle(101)), Work_Budget_Refusal.None)
@@ -449,7 +459,7 @@ shared_step_selection_and_overflow_refusal :: proc(t: ^testing.T) {
 	testing.expect_value(t, connection_complete_request(&table, 2, 50_000, 10_000), Work_Budget_Refusal.None)
 
 	// Connection 2 has less step debt, so it is chosen first.
-	waiting := u64.[1, 2]
+	waiting     := u64.[1, 2]
 	next_id, ok := connection_next_shared_step(&table, waiting[:])
 	testing.expect(t, ok, "a waiting active connection must be chosen")
 	testing.expect_value(t, next_id, u64(2))
@@ -462,7 +472,7 @@ shared_step_selection_and_overflow_refusal :: proc(t: ^testing.T) {
 	// Exhausting connection 2 excludes it from shared step selection.
 	testing.expect_value(t, connection_mark_exhausted(&table, 2), Work_Budget_Refusal.None)
 	waiting_all := u64.[999, 2, 1, 3]
-	next_id, ok = connection_next_shared_step(&table, waiting_all[:])
+	next_id, ok  = connection_next_shared_step(&table, waiting_all[:])
 	testing.expect(t, ok, "active connection 3 must be chosen when connection 2 is exhausted")
 	testing.expect_value(t, next_id, u64(3))
 
@@ -477,16 +487,16 @@ shared_step_selection_and_overflow_refusal :: proc(t: ^testing.T) {
 @(private = "file")
 test_snapshot_record :: proc() -> Accounting_Snapshot_Record {
 	return {
-		version                      = u64(ACCOUNTING_SNAPSHOT_VERSION),
-		connection_identifier        = 7,
-		state_word                   = u64(Work_Account_State.Active),
-		pages_limit                  = 100,
-		pages_charged                = 40,
-		pages_peak                   = 60,
+		version = u64(ACCOUNTING_SNAPSHOT_VERSION),
+		connection_identifier = 7,
+		state_word    = u64(Work_Account_State.Active),
+		pages_limit   = 100,
+		pages_charged = 40,
+		pages_peak    = 60,
 		processor_limit_microseconds = 50_000,
 		processor_nanoseconds        = 2_500_999,
 		step_debt_nanoseconds        = 1_000,
-		requests_served              = 3,
+		requests_served = 3,
 	}
 }
 
@@ -543,7 +553,7 @@ work_row_border_refuses_each_damaged_snapshot_record :: proc(t: ^testing.T) {
 			record.connection_identifier = 0
 		case .Limit_Past_Bound:
 			record.pages_limit = MAX_WORK_BUDGET_PAGES + 1
-			record.pages_peak = MAX_WORK_BUDGET_PAGES + 1
+			record.pages_peak  = MAX_WORK_BUDGET_PAGES + 1
 		case .Charged_Over_Limit:
 			record.pages_charged = record.pages_limit + 1
 		case .Peak_Under_Charged:
@@ -563,7 +573,7 @@ work_row_border_refuses_each_damaged_snapshot_record :: proc(t: ^testing.T) {
 		}
 		row, refusal := work_row_of_snapshot_record(record)
 		testing.expect_value(t, refusal, Work_Budget_Refusal.Invalid_State)
-		testing.expect(t, row == Work_Row{}, "damaged snapshot must yield empty row")
+		testing.expect(t, row == Work_Row {}, "damaged snapshot must yield empty row")
 		testing.expect(t, !row.accounted, "damaged snapshot must yield unaccounted row")
 	}
 }
@@ -582,7 +592,7 @@ work_row_of_a_valid_snapshot_record :: proc(t: ^testing.T) {
 
 	// A closed connection with no page charged is a valid last row.
 	closed := test_snapshot_record()
-	closed.state_word = u64(Work_Account_State.Closed)
+	closed.state_word    = u64(Work_Account_State.Closed)
 	closed.pages_charged = 0
 	closed_row, closed_refusal := work_row_of_snapshot_record(closed)
 	testing.expect_value(t, closed_refusal, Work_Budget_Refusal.None)
@@ -607,24 +617,28 @@ work_row_of_a_valid_snapshot_record :: proc(t: ^testing.T) {
 each_state_has_its_own_word_and_unaccounted_is_none_of_them :: proc(t: ^testing.T) {
 	seen: [16]string
 	seen_count := 0
+
 	for state in Work_Account_State {
 		text := work_account_state_text(state)
 		testing.expect(t, text != "", "state must have a word")
 		testing.expect(t, text != "unaccounted", "state must not use the unaccounted word")
-		for i in 0 ..< seen_count {
+
+		for i in 0..<seen_count {
 			testing.expect(t, seen[i] != text, "two states must not share a word")
 		}
+
 		seen[seen_count] = text
-		seen_count += 1
+		seen_count      += 1
 	}
+
 	unaccounted := work_row_unaccounted()
 	testing.expect(t, !unaccounted.accounted, "an unaccounted row is not accounted")
 	testing.expect_value(t, work_row_state_text(unaccounted), "unaccounted")
-	testing.expect(t, unaccounted == Work_Row{}, "an unaccounted row holds no number")
+	testing.expect(t, unaccounted == Work_Row {}, "an unaccounted row holds no number")
 	// A word that names no state gives no word, never the word of a state.
-	testing.expect_value(t, work_account_state_text(transmute(Work_Account_State)u64(0)), "")
-	testing.expect_value(t, work_account_state_text(transmute(Work_Account_State)max(u64)), "")
-	testing.expect_value(t, work_row_state_text(Work_Row{accounted = true}), "")
+	testing.expect_value(t, work_account_state_text(transmute(Work_Account_State) u64(0)), "")
+	testing.expect_value(t, work_account_state_text(transmute(Work_Account_State) max(u64)), "")
+	testing.expect_value(t, work_row_state_text(Work_Row {accounted = true}), "")
 }
 
 run_work_budget_test :: proc() -> int {

@@ -3,7 +3,7 @@
 #import "modus:network"
 
 @(private)
-ROUTER_HARDWARE :: network.Hardware{2,0,0,0,0,3}
+ROUTER_HARDWARE :: network.Hardware {2, 0, 0, 0, 0, 3}
 @(private)
 ROUTER_ADDRESS :: 0xc0000201
 @(private)
@@ -13,7 +13,7 @@ arp_reply :: proc "contextless" (request, response: []u8, station: [6]u8) -> int
 	packet, problem := network.parse(request)
 	if problem.kind != .None || packet.kind != .Arp || packet.operation != network.ARP_REQUEST do return 0
 	if packet.source != station || packet.destination != network.BROADCAST do return 0
-	if packet.sender_hardware != station || packet.target_hardware != (network.Hardware{}) do return 0
+	if packet.sender_hardware != station || packet.target_hardware != (network.Hardware {}) do return 0
 	if packet.sender_address != LEASE_ADDRESS || packet.target_address != ROUTER_ADDRESS do return 0
 	return network.arp_frame(response, network.ARP_REPLY, ROUTER_HARDWARE, ROUTER_ADDRESS, station, LEASE_ADDRESS)
 }

@@ -52,7 +52,7 @@ Background_Work :: struct {
 // background_state gives the state of the work. The word is written only
 // with members, so a word that names no member is a fault of this file.
 background_state :: proc "contextless" (work: ^Background_Work) -> Background_State {
-	word := intrinsics.atomic_load_explicit(&work.state, .Acquire)
+	word         := intrinsics.atomic_load_explicit(&work.state, .Acquire)
 	state, known := enum_word.member_of_word(Background_State, u64(word))
 	if !known {
 		system.log(.Error, "interface: the state word of a background work is ", u64(word), ", which names no member")
@@ -124,8 +124,9 @@ background_work_wait :: proc "contextless" (wait: ^system.Wait, work: ^Backgroun
 }
 
 @(private = "file")
-background_worker :: proc "c" (parameter: rawptr) -> ! {
+background_worker :: proc "c" (parameter: rawptr) -> !{
 	work := (^Background_Work)(parameter)
+
 	for {
 		seen := system.event_count(&work.asked)
 		if !background_work_step(work) {

@@ -31,8 +31,8 @@ Log_Memory :: struct {
 // processes that wrote them.
 @(log_fact = "log: ok, {records} records, {gone_before_start} gone before its start, {lost} lost since, {processes} processes")
 Window_Ready :: struct {
-	records:           u64,
+	records: u64,
 	gone_before_start: u64,
-	lost:              u64,
-	processes:         u64,
+	lost:      u64,
+	processes: u64,
 }

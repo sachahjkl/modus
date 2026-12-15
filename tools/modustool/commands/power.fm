@@ -10,12 +10,12 @@ POWER_WRITES :: POWER_FOLDER + "/writes.log"
 
 Power_Run :: struct {
 	before, after: []u8,
-	first, end: i64,
-	expected: int,
+	first, end:    i64,
+	expected:      int,
 }
 
 power_boundary :: proc() -> (size: i64, ok: bool) {
-	file := os.open(POWER_WRITES, {.Read}) or { return 0, false }
+	file := os.open(POWER_WRITES, { .Read }) or { return 0, false }
 	defer _ = os.close(file)
 	size = os.file_size(file) or { return 0, false }
 	return size, true
@@ -34,30 +34,31 @@ power_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> b
 	log := read_file_bytes(arena, POWER_WRITES) or { return false }
 	out_fmt(arena, "modustool: commit log bytes {}..{} of {}\n", run.first, run.end, len(log))
 	if run.first < POWER_SECTOR || run.first >= run.end || run.end > i64(len(log)) || run.first % POWER_SECTOR != 0 ||
-	   read_u64_le(log, 0) != 0x6a736677736872 || read_u64_le(log, 8) != 1 || read_u32_le(log, 24) != POWER_SECTOR do return false
+	read_u64_le(log, 0) != 0x6a736677736872 || read_u64_le(log, 8) != 1 || read_u32_le(log, 24) != POWER_SECTOR do return false
 	if len(run.before) != len(run.after) || len(run.before) < 2 * store.BLOCK_SIZE do return false
 	run.expected = 1
 	steps, writes, flushes := 0, 0, 0
-	offset := int(run.first)
+	offset  := int(run.first)
 	flushed := false
+
 	for offset < int(run.end) {
 		if int(run.end) - offset < POWER_SECTOR do return false
-		sector := read_u64_le(log, offset)
+		sector  := read_u64_le(log, offset)
 		sectors := read_u64_le(log, offset + 8)
-		flags := read_u64_le(log, offset + 16)
-		offset += POWER_SECTOR
+		flags   := read_u64_le(log, offset + 16)
+		offset  += POWER_SECTOR
 		out_fmt(arena, "modustool: sector {} count {} flags {}\n", sector, sectors, flags)
 		place, size, stride := 0, 0, store.BLOCK_SIZE
 		root := false
 		if flags == 1 && sectors == 0 {
 			flushes += 1
-			flushed = true
+			flushed  = true
 		} else {
 			capacity := u64(len(run.before) / POWER_SECTOR)
 			if flags != 0 || sectors == 0 || sector >= capacity || sectors > capacity - sector ||
-			   sectors > u64((int(run.end) - offset) / POWER_SECTOR) || run.expected == 2 do return false
+			sectors > u64((int(run.end) - offset) / POWER_SECTOR) || run.expected == 2 do return false
 			place = int(sector) * POWER_SECTOR
-			size = int(sectors) * POWER_SECTOR
+			size  = int(sectors) * POWER_SECTOR
 			if place % store.BLOCK_SIZE != 0 || size % store.BLOCK_SIZE != 0 do return false
 			root = place < 2 * store.BLOCK_SIZE
 			if root {
@@ -67,6 +68,7 @@ power_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> b
 			flushed = false
 			writes += 1
 		}
+
 		// A flush has no payload but is itself a restart boundary.
 		for done := 0; done < max(size, 1); done += stride {
 			if size != 0 {
@@ -82,7 +84,8 @@ power_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> b
 			out_fmt(arena, "modustool: [PASS] restart {}: note a, count {} in all three blocks\n", steps, run.expected)
 		}
 	}
-	if run.expected != 2 || !flushed || transmute(string)run.before != transmute(string)run.after do return false
+
+	if run.expected != 2 || !flushed || transmute(string) run.before != transmute(string) run.after do return false
 	out_fmt(arena, "modustool: [PASS] {} writes, {} flushes, final disk matches the recorded commit\n", writes, flushes)
 	return true
 }

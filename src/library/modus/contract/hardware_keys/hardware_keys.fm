@@ -44,16 +44,16 @@ HARDWARE_KEY_SIGNING_LIMIT :: len(HARDWARE_KEY_DOMAIN) + HARDWARE_KEY_HEADER_SIZ
 
 // Closed set of supported hardware security key protocols.
 Hardware_Key_Protocol :: enum u8 {
-	None              = 0,
-	Ctap2_Fido2       = 1,
+	None        = 0,
+	Ctap2_Fido2 = 1,
 	Smartcard_Piv     = 2,
 	Smartcard_OpenPGP = 3,
 }
 
 // Closed set of authorized purposes for a hardware key assertion.
 Hardware_Key_Purpose :: enum u8 {
-	None               = 0,
-	Unlock             = 1,
+	None   = 0,
+	Unlock = 1,
 	Approve_Wide_Grant = 2,
 	Sign_Realisation   = 3,
 	Browser_WebAuthn   = 4,
@@ -66,37 +66,37 @@ Hardware_Key_Flag :: enum u8 {
 }
 
 // Bit set of assertion flags reported by the hardware token.
-Hardware_Key_Flags :: bit_set[Hardware_Key_Flag;u8]
+Hardware_Key_Flags :: bit_set[Hardware_Key_Flag; u8]
 
 // Mask of every defined Hardware_Key_Flag bit; unknown bits are refused at the border.
-ALL_HARDWARE_KEY_FLAGS :: Hardware_Key_Flags{.User_Present, .User_Verified}
+ALL_HARDWARE_KEY_FLAGS :: Hardware_Key_Flags {.User_Present, .User_Verified}
 
 // Closed set of refusal reasons for hardware key encoding, decoding, and verification.
 Hardware_Key_Refusal :: enum u8 {
-	None                      = 0,
-	Bad_Wire_Length           = 1,
-	Bad_Magic                 = 2,
-	Unsupported_Version       = 3,
-	Nonzero_Reserved          = 4,
-	Unknown_Protocol          = 5,
-	Unknown_Purpose           = 6,
-	Unknown_Flags             = 7,
-	Zero_Challenge            = 8,
-	Empty_Scope               = 9,
-	Scope_Too_Long            = 10,
-	Bad_Scope_Byte            = 11,
-	Zero_Public_Key           = 12,
-	Zero_Signature            = 13,
-	Protocol_Mismatch         = 14,
-	Purpose_Mismatch          = 15,
-	Scope_Mismatch            = 16,
-	Challenge_Mismatch        = 17,
+	None = 0,
+	Bad_Wire_Length = 1,
+	Bad_Magic       = 2,
+	Unsupported_Version = 3,
+	Nonzero_Reserved    = 4,
+	Unknown_Protocol    = 5,
+	Unknown_Purpose     = 6,
+	Unknown_Flags       = 7,
+	Zero_Challenge      = 8,
+	Empty_Scope         = 9,
+	Scope_Too_Long      = 10,
+	Bad_Scope_Byte      = 11,
+	Zero_Public_Key     = 12,
+	Zero_Signature      = 13,
+	Protocol_Mismatch   = 14,
+	Purpose_Mismatch    = 15,
+	Scope_Mismatch      = 16,
+	Challenge_Mismatch  = 17,
 	User_Presence_Missing     = 18,
 	User_Verification_Missing = 19,
 	Sign_Count_Rollback       = 20,
-	Key_Mismatch              = 21,
-	Missing_Verifier          = 22,
-	Bad_Signature             = 23,
+	Key_Mismatch     = 21,
+	Missing_Verifier = 22,
+	Bad_Signature    = 23,
 }
 
 // hardware_key_protocol_from_word converts a transport word into a
@@ -121,18 +121,18 @@ hardware_key_purpose_from_word :: proc "contextless" (word: u64) -> (purpose: Ha
 
 // hardware_key_flags_to_word returns the canonical u8 wire mask of flags.
 hardware_key_flags_to_word :: proc "contextless" (flags: Hardware_Key_Flags) -> u8 {
-	return transmute(u8)flags
+	return transmute(u8) flags
 }
 
 // hardware_key_flags_from_word converts a wire byte into Hardware_Key_Flags,
 // refusing any bit outside ALL_HARDWARE_KEY_FLAGS.
 hardware_key_flags_from_word :: proc "contextless" (word: u8) -> (flags: Hardware_Key_Flags, ok: bool) {
 	all_flags := ALL_HARDWARE_KEY_FLAGS
-	allowed := transmute(u8)all_flags
+	allowed   := transmute(u8) all_flags
 	if (word & ~allowed) != 0 {
 		return {}, false
 	}
-	return transmute(Hardware_Key_Flags)word, true
+	return transmute(Hardware_Key_Flags) word, true
 }
 
 // hardware_key_refusal_from_word converts a transport word into a
@@ -143,10 +143,10 @@ hardware_key_refusal_from_word :: proc "contextless" (word: u64) -> (refusal: Ha
 
 // Challenge issued to the isolated hardware-key device service.
 Hardware_Key_Challenge :: struct {
-	protocol:                  Hardware_Key_Protocol,
-	purpose:                   Hardware_Key_Purpose,
-	challenge:                 [HARDWARE_KEY_CHALLENGE_SIZE]u8,
-	scope:                     string,
+	protocol:  Hardware_Key_Protocol,
+	purpose:   Hardware_Key_Purpose,
+	challenge: [HARDWARE_KEY_CHALLENGE_SIZE]u8,
+	scope:     string,
 	require_user_presence:     bool,
 	require_user_verification: bool,
 }
@@ -177,9 +177,11 @@ Hardware_Key_Verify_Proc :: #type proc "contextless" (
 @(private = "file")
 is_zero_bytes :: proc "contextless" (bytes: []u8) -> bool {
 	acc: u8 = 0
+
 	for b in bytes {
 		acc |= b
 	}
+
 	return acc == 0
 }
 
@@ -190,9 +192,11 @@ constant_time_equal :: proc "contextless" (left, right: []u8) -> bool {
 		return false
 	}
 	diff: u8 = 0
-	for index in 0 ..< len(left) {
+
+	for index in 0..<len(left) {
 		diff |= left[index] ~ right[index]
 	}
+
 	return diff == 0
 }
 
@@ -206,11 +210,13 @@ scope_bytes_check :: proc "contextless" (scope: []u8) -> Hardware_Key_Refusal {
 	if len(scope) > HARDWARE_KEY_SCOPE_LIMIT {
 		return .Scope_Too_Long
 	}
+
 	for b in scope {
 		if b < 0x21 || b > 0x7E {
 			return .Bad_Scope_Byte
 		}
 	}
+
 	return .None
 }
 
@@ -219,7 +225,7 @@ hardware_key_assertion_scope_set :: proc "contextless" (assertion: ^Hardware_Key
 	if assertion == nil {
 		return .Bad_Wire_Length
 	}
-	bytes := transmute([]u8)scope
+	bytes := transmute([]u8) scope
 	scope_bytes_check(bytes) or check {
 		return check
 	}
@@ -280,12 +286,12 @@ assertion_unsigned_check :: proc "contextless" (assertion: ^Hardware_Key_Asserti
 @(private = "file")
 assertion_write_unsigned :: proc "contextless" (assertion: ^Hardware_Key_Assertion, dst: []u8) -> int {
 	format_header.header_write(dst, .Hardware_Key_Record)
-	offset := format_header.HEADER_SIZE
-	dst[offset] = u8(assertion.protocol)
+	offset         := format_header.HEADER_SIZE
+	dst[offset]     = u8(assertion.protocol)
 	dst[offset + 1] = u8(assertion.purpose)
 	dst[offset + 2] = hardware_key_flags_to_word(assertion.flags)
 	dst[offset + 3] = 0
-	offset += 4
+	offset         += 4
 	byte_order.write_u32_little_endian(dst, offset, assertion.sign_count)
 	offset += 4
 	copy(dst[offset:][:HARDWARE_KEY_CHALLENGE_SIZE], assertion.challenge[:])
@@ -293,7 +299,7 @@ assertion_write_unsigned :: proc "contextless" (assertion: ^Hardware_Key_Asserti
 	copy(dst[offset:][:HARDWARE_KEY_PUBLIC_KEY_SIZE], assertion.public_key[:])
 	offset += HARDWARE_KEY_PUBLIC_KEY_SIZE
 	byte_order.write_u32_little_endian(dst, offset, assertion.scope_length)
-	offset += 4
+	offset    += 4
 	scope_len := int(assertion.scope_length)
 	copy(dst[offset:][:scope_len], assertion.scope_bytes[:scope_len])
 	offset += scope_len
@@ -358,7 +364,7 @@ hardware_key_assertion_decode :: proc "contextless" (
 		return {}, .Unsupported_Version
 	}
 	version := format_header.identity(.Hardware_Key_Record).version
-	offset := format_header.HEADER_SIZE
+	offset  := format_header.HEADER_SIZE
 	protocol := hardware_key_protocol_from_word(u64(wire[offset])) or {
 		return {}, .Unknown_Protocol
 	}
@@ -374,18 +380,18 @@ hardware_key_assertion_decode :: proc "contextless" (
 	offset += 4
 
 	decoded: Hardware_Key_Assertion
-	decoded.version = version
-	decoded.protocol = protocol
-	decoded.purpose = purpose
-	decoded.flags = flags
+	decoded.version    = version
+	decoded.protocol   = protocol
+	decoded.purpose    = purpose
+	decoded.flags      = flags
 	decoded.sign_count = byte_order.read_u32_little_endian(wire, offset)
 	offset += 4
 	copy(decoded.challenge[:], wire[offset:][:HARDWARE_KEY_CHALLENGE_SIZE])
 	offset += HARDWARE_KEY_CHALLENGE_SIZE
 	copy(decoded.public_key[:], wire[offset:][:HARDWARE_KEY_PUBLIC_KEY_SIZE])
-	offset += HARDWARE_KEY_PUBLIC_KEY_SIZE
+	offset       += HARDWARE_KEY_PUBLIC_KEY_SIZE
 	scope_length := byte_order.read_u32_little_endian(wire, offset)
-	offset += 4
+	offset       += 4
 	if scope_length == 0 {
 		return {}, .Empty_Scope
 	}
@@ -437,7 +443,7 @@ hardware_key_assertion_verify :: proc "contextless" (
 	if is_zero_bytes(exp_challenge[:]) {
 		return .Zero_Challenge
 	}
-	exp_scope := transmute([]u8)challenge.scope
+	exp_scope := transmute([]u8) challenge.scope
 	scope_bytes_check(exp_scope) or scope_check {
 		return scope_check
 	}

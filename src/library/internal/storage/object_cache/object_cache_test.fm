@@ -8,7 +8,7 @@ _ft :: #import "std:testing"
 
 @(private = "file")
 test_hash :: proc(tag: u8, salt: u8 = 0) -> blake3.Hash {
-	buf := [2]u8{tag, salt}
+	buf := [2]u8 {tag, salt}
 	return blake3.hash(buf[:])
 }
 
@@ -22,27 +22,30 @@ Mock_Holdings :: struct {
 
 @(private = "file")
 mock_holdings_set :: proc(m: ^Mock_Holdings, handle: u64, count: u64, ok: bool = true) {
-	for i in 0 ..< m.len {
+	for i in 0..<m.len {
 		if m.handles[i] == handle {
 			m.counts[i] = count
-			m.oks[i] = ok
+			m.oks[i]    = ok
 			return
 		}
 	}
+
 	m.handles[m.len] = handle
-	m.counts[m.len] = count
-	m.oks[m.len] = ok
+	m.counts[m.len]  = count
+	m.oks[m.len]     = ok
 	m.len += 1
 }
 
 @(private = "file")
 mock_holdings_query :: proc "contextless" (memory_handle: u64, user_data: rawptr) -> (holdings: u64, ok: bool) {
 	m := (^Mock_Holdings)(user_data)
-	for i in 0 ..< m.len {
+
+	for i in 0..<m.len {
 		if m.handles[i] == memory_handle {
 			return m.counts[i], m.oks[i]
 		}
 	}
+
 	return 0, false
 }
 
@@ -193,22 +196,23 @@ cross_principal_and_cross_store_isolation :: proc(t: ^testing.T) {
 public_entries_immune_to_private_pressure :: proc(t: ^testing.T) {
 	cache: Cache
 	cache_init(&cache, {
-		machine_budget_pages    = 4,
-		global_private_pages    = 1024,
-		principal_private_pages = 1024,
-	})
+			machine_budget_pages    = 4,
+			global_private_pages    = 1024,
+			principal_private_pages = 1024,
+		})
 
 	// Insert one public system object with holdings == 1 (idle).
-	pub_h := test_hash(7)
+	pub_h      := test_hash(7)
 	_, pub_res := insert_public(&cache, pub_h, 50, 4096, 2)
 	testing.expect_value(t, pub_res, Insert_Result.Inserted)
 
 	// Exhaust ALL PRIVATE_CACHE_CAPACITY slots with private entries.
-	for i in 0 ..< PRIVATE_CACHE_CAPACITY {
-		h := test_hash(u8(i & 0xFF), u8(i >> 8))
+	for i in 0..<PRIVATE_CACHE_CAPACITY {
+		h      := test_hash(u8(i & 0xFF), u8(i >> 8))
 		_, res := insert_private(&cache, 1, 1, h, u64(1000 + i), 100, 1)
 		testing.expect_value(t, res, Insert_Result.Inserted)
 	}
+
 	// Next private insert fails with Table_Full.
 	_, full_res := insert_private(&cache, 1, 1, test_hash(250, 99), 9999, 100, 1)
 	testing.expect_value(t, full_res, Insert_Result.Table_Full)
@@ -243,15 +247,15 @@ public_entries_immune_to_private_pressure :: proc(t: ^testing.T) {
 non_crashing_eviction_skips_active_readers :: proc(t: ^testing.T) {
 	cache: Cache
 	cache_init(&cache, {
-		machine_budget_pages    = 10,
-		global_private_pages    = 6,
-		principal_private_pages = 4,
-	})
+			machine_budget_pages    = 10,
+			global_private_pages    = 6,
+			principal_private_pages = 4,
+		})
 
-	h1 := test_hash(1)
-	h2 := test_hash(2)
-	h3 := test_hash(3)
-	h4 := test_hash(4)
+	h1   := test_hash(1)
+	h2   := test_hash(2)
+	h3   := test_hash(3)
+	h4   := test_hash(4)
 	p2_h := test_hash(5)
 
 	_, r1 := insert_private(&cache, 1, 1, h1, 101, 4096, 2) // tick 1 (oldest)
@@ -327,27 +331,32 @@ reclaim_principal_purges_active_entries_and_isolates_others :: proc(t: ^testing.
 	testing.expect_value(t, r_p2, Insert_Result.Inserted)
 
 	// Principal 1 has 5 entries across two stores (simulate active readers).
-	for i in 0 ..< 5 {
+	for i in 0..<5 {
 		_, r := insert_private(&cache, 1, u32(10 + (i % 2)), test_hash(u8(10 + i)), u64(100 + i), 4096, 2)
 		testing.expect_value(t, r, Insert_Result.Inserted)
 	}
+
 	testing.expect_value(t, principal_private_pages_used(&cache, 1), u64(10))
 
 	// Drain in bounded chunks of 2 to verify multi-pass draining drops nothing.
 	buf: [2]Evicted_Entry
 	total_reclaimed := 0
+
 	for {
 		written, remaining := reclaim_principal(&cache, 1, buf[:])
-		total_reclaimed += written
-		for i in 0 ..< written {
+		total_reclaimed    += written
+
+		for i in 0..<written {
 			testing.expect_value(t, buf[i].principal_id, u64(1))
 			testing.expect_value(t, buf[i].class, Cache_Class.Private_Principal)
 		}
+
 		if remaining == 0 {
 			break
 		}
 		testing.expect_value(t, written, 2)
 	}
+
 	testing.expect_value(t, total_reclaimed, 5)
 	testing.expect_value(t, principal_private_pages_used(&cache, 1), u64(0))
 	testing.expect_value(t, cache.private_count, 2) // p0 + p2 remain
@@ -421,10 +430,11 @@ durable_pin_accounting_and_gc_protection :: proc(t: ^testing.T) {
 	testing.expect(t, !is_pinned(&pins, 7, h1))
 
 	// Count saturation up to PIN_COUNT_LIMIT refuses further increments cleanly.
-	for step in 1 ..= PIN_COUNT_LIMIT {
+	for step in 1..=PIN_COUNT_LIMIT {
 		c, r := pin_add(&pins, 2, 9, h3)
 		testing.expect(t, r == .Ok && c == step)
 	}
+
 	c_sat, r_sat := pin_add(&pins, 2, 9, h3)
 	testing.expect(t, r_sat == .Count_Limit && c_sat == PIN_COUNT_LIMIT)
 
@@ -474,7 +484,8 @@ pins_list_scoped_isolates_principals_and_stores :: proc(t: ^testing.T) {
 	w0, t0 := pins_list_scoped(&pins, 0, false, 0, out[:])
 	testing.expect_value(t, w0, 2)
 	testing.expect_value(t, t0, 2)
-	for i in 0 ..< w0 {
+
+	for i in 0..<w0 {
 		testing.expect_value(t, out[i].principal_id, u64(0))
 	}
 
@@ -507,10 +518,10 @@ pins_list_scoped_isolates_principals_and_stores :: proc(t: ^testing.T) {
 private_admit_need_isolates_principal_quota :: proc(t: ^testing.T) {
 	cache: Cache
 	cache_init(&cache, {
-		machine_budget_pages    = 8,
-		global_private_pages    = 6,
-		principal_private_pages = 4,
-	})
+			machine_budget_pages    = 8,
+			global_private_pages    = 6,
+			principal_private_pages = 4,
+		})
 
 	// Adversarial edges: nil cache, zero pages, pages exceeding principal or global cap.
 	testing.expect_value(t, private_admit_need(nil, 1, 1), Private_Admit_Need.Impossible)
@@ -541,14 +552,16 @@ private_admit_need_isolates_principal_quota :: proc(t: ^testing.T) {
 	// returns Need_Global_Or_Slot.
 	slot_cache: Cache
 	cache_init(&slot_cache, {
-		machine_budget_pages    = 8,
-		global_private_pages    = u64(PRIVATE_CACHE_CAPACITY) + 100,
-		principal_private_pages = u64(PRIVATE_CACHE_CAPACITY) + 100,
-	})
-	for i in 0 ..< PRIVATE_CACHE_CAPACITY {
+			machine_budget_pages    = 8,
+			global_private_pages    = u64(PRIVATE_CACHE_CAPACITY) + 100,
+			principal_private_pages = u64(PRIVATE_CACHE_CAPACITY) + 100,
+		})
+
+	for i in 0..<PRIVATE_CACHE_CAPACITY {
 		_, r := insert_private(&slot_cache, 2, 2, test_hash(u8(i & 0xFF), u8(i >> 8)), u64(2000 + i), 100, 1)
 		testing.expect_value(t, r, Insert_Result.Inserted)
 	}
+
 	testing.expect_value(t, private_admit_need(&slot_cache, 1, 1), Private_Admit_Need.Need_Global_Or_Slot)
 }
 

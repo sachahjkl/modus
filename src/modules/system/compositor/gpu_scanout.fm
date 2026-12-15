@@ -60,7 +60,7 @@ gpu_pending_height: u32
 
 @(private = "file")
 gpu_next_tag :: proc "contextless" () -> u32 {
-	tag := gpu_tag
+	tag     := gpu_tag
 	gpu_tag += 1
 	if gpu_tag == 0 {
 		gpu_tag = 1
@@ -90,10 +90,11 @@ gpu_process_state :: proc "contextless" () -> op.Process_State {
 @(private = "file")
 gpu_call_at_start :: proc "contextless" (cmd: virtio_gpu.Service_Command, values: [7]u64 = {}) -> (reply: ring.Record, ok: bool) {
 	tag := gpu_next_tag()
-	if !system.send(&gpu_ring.commands, ring.Record{kind = u32(cmd), tag = tag, values = values}) {
+	if !system.send(&gpu_ring.commands, ring.Record { kind = u32(cmd), tag = tag, values = values }) {
 		return {}, false
 	}
 	deadline := system.answer_deadline(system.time())
+
 	for {
 		wait := system.wait_begin()
 		// State before ring: a service that answered then stopped is read with its answer.
@@ -126,59 +127,59 @@ gpu_scanout_open :: proc "contextless" (ctx: ^system.Context, width, height: int
 		return
 	}
 	gpu_ring_memory = handle
-	gpu_process = ctx.handles[GRANT_GPU_PROCESS]
-	gpu_ring = opened
-	reply, ok := gpu_call_at_start(.Display_Info)
+	gpu_process     = ctx.handles[GRANT_GPU_PROCESS]
+	gpu_ring        = opened
+	reply, ok      := gpu_call_at_start(.Display_Info)
 	if !ok {
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(reply.kind)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(reply.kind)})
 		return
 	}
 	gpu_present = true
-	gpu_width = u32(reply.values[0])
-	gpu_height = u32(reply.values[1])
+	gpu_width   = u32(reply.values[0])
+	gpu_height  = u32(reply.values[1])
 	if venus, venus_ok := gpu_call_at_start(.Venus_Info); venus_ok {
-		gpu_venus_available = venus.values[0] != 0
+		gpu_venus_available   = venus.values[0] != 0
 		gpu_venus_max_version = u32(venus.values[1])
 	}
 	if width <= 0 || height <= 0 {
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(virtio_gpu.Service_Status.Bad_Command)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(virtio_gpu.Service_Status.Bad_Command)})
 		return
 	}
-	bytes, bytes_ok := virtio_gpu.framebuffer_bytes_with_list(u32(width), u32(height))
+	bytes, bytes_ok        := virtio_gpu.framebuffer_bytes_with_list(u32(width), u32(height))
 	list_offset, offset_ok := virtio_gpu.present_list_offset(u32(width), u32(height))
 	if !bytes_ok || !offset_ok {
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(virtio_gpu.Service_Status.Out_Of_Range)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(virtio_gpu.Service_Status.Out_Of_Range)})
 		return
 	}
 	// Contiguous: the device reads the pixels through one backing entry.
 	memory, create_status := system.memory_create((bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE, 0, {.Contiguous})
 	if create_status != .Succeeded {
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(create_status)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(create_status)})
 		return
 	}
 	address, map_status := system.memory_map(memory, {.Write})
 	if map_status != .Succeeded {
 		system.close(memory)
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(map_status)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(map_status)})
 		return
 	}
 	lent, lend_status := system.give(gpu_ring_memory, memory, {.Read})
 	system.close(memory) // The mapping and the handle of the service keep it.
 	if lend_status != .Succeeded {
 		system.memory_unmap(address)
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(lend_status)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(lend_status)})
 		return
 	}
 	attached, attached_ok := gpu_call_at_start(.Attach_Framebuffer, {0 = u64(lent), 1 = u64(width), 2 = u64(height), 3 = u64(virtio_gpu.Pixel_Format.B8G8R8X8_Unorm)})
 	if !attached_ok {
 		system.memory_unmap(address)
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(attached.kind)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(attached.kind)})
 		return
 	}
-	gpu_screen = {pixels = ([^]graphics.Color)(address), width = width, height = height, stride = width}
+	gpu_screen      = {pixels = ([^]graphics.Color)(address), width = width, height = height, stride = width}
 	gpu_screen_list = ([^]u8)(uintptr(address) + uintptr(list_offset))[:virtio_gpu.PRESENT_LIST_PAGE_BYTES]
-	gpu_attached = true
-	system.log_fact(.Info, Screen_Is_Gpu_Scanout{width = u64(width), height = u64(height), resource_id = attached.values[0]})
+	gpu_attached    = true
+	system.log_fact(.Info, Screen_Is_Gpu_Scanout {width = u64(width), height = u64(height), resource_id = attached.values[0]})
 }
 
 // gpu_scanout_put puts the damage of a frame on the screen: at once when no
@@ -187,6 +188,7 @@ gpu_scanout_put :: proc "contextless" (areas: []Rectangle) {
 	for area in areas {
 		interface.damage_add(&gpu_waiting, {area.left, area.top, area.right, area.bottom})
 	}
+
 	if gpu_in_flight || gpu_attach_in_flight {
 		gpu_frames_merged += 1
 		return
@@ -204,11 +206,12 @@ gpu_present_send :: proc "contextless" (in_draw: bool) {
 		return
 	}
 	rectangles: [virtio_gpu.PRESENT_RECTANGLE_CAPACITY]virtio_gpu.Rect
-	count := 0
-	max_width := min(gpu_screen.width, frame.width)
+	count      := 0
+	max_width  := min(gpu_screen.width, frame.width)
 	max_height := min(gpu_screen.height, frame.height)
+
 	for rectangle in gpu_waiting.rectangles[:gpu_waiting.count] {
-		left, top := max(rectangle.left, 0), max(rectangle.top, 0)
+		left, top     := max(rectangle.left, 0), max(rectangle.top, 0)
 		right, bottom := min(rectangle.right, max_width), min(rectangle.bottom, max_height)
 		if right <= left || bottom <= top {
 			continue
@@ -217,6 +220,7 @@ gpu_present_send :: proc "contextless" (in_draw: bool) {
 		rectangles[count] = {x = u32(left), y = u32(top), width = u32(right - left), height = u32(bottom - top)}
 		count += 1
 	}
+
 	gpu_waiting = {}
 	if count == 0 {
 		return
@@ -226,14 +230,14 @@ gpu_present_send :: proc "contextless" (in_draw: bool) {
 		return
 	}
 	tag := gpu_next_tag()
-	if !system.send(&gpu_ring.commands, ring.Record{kind = u32(virtio_gpu.Service_Command.Present_Frame), tag = tag, values = {0 = u64(count)}}) {
+	if !system.send(&gpu_ring.commands, ring.Record { kind = u32(virtio_gpu.Service_Command.Present_Frame), tag = tag, values = { 0 = u64(count) } }) {
 		// The ring of a service that never takes its records: the screen
 		// pages take the frames.
 		gpu_scanout_end(u64(virtio_gpu.Service_Status.Device_Error), in_draw)
 		return
 	}
-	gpu_in_flight = true
-	gpu_in_flight_tag = tag
+	gpu_in_flight       = true
+	gpu_in_flight_tag   = tag
 	gpu_in_flight_since = system.time()
 }
 
@@ -249,7 +253,7 @@ gpu_scanout_resize_request :: proc "contextless" (new_w, new_h: u32) {
 		return
 	}
 	gpu_pending_resize = true
-	gpu_pending_width = new_w
+	gpu_pending_width  = new_w
 	gpu_pending_height = new_h
 }
 
@@ -261,50 +265,50 @@ gpu_scanout_resize_start :: proc "contextless" (now: u64) {
 		return
 	}
 	gpu_pending_resize = false
-	width := int(gpu_pending_width)
+	width  := int(gpu_pending_width)
 	height := int(gpu_pending_height)
 	if width == gpu_screen.width && height == gpu_screen.height {
 		return
 	}
-	bytes, bytes_ok := virtio_gpu.framebuffer_bytes_with_list(u32(width), u32(height))
+	bytes, bytes_ok        := virtio_gpu.framebuffer_bytes_with_list(u32(width), u32(height))
 	list_offset, offset_ok := virtio_gpu.present_list_offset(u32(width), u32(height))
 	if !bytes_ok || !offset_ok {
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(virtio_gpu.Service_Status.Out_Of_Range)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(virtio_gpu.Service_Status.Out_Of_Range)})
 		return
 	}
 	memory, create_status := system.memory_create((bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE, 0, {.Contiguous})
 	if create_status != .Succeeded {
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(create_status)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(create_status)})
 		return
 	}
 	address, map_status := system.memory_map(memory, {.Write})
 	if map_status != .Succeeded {
 		system.close(memory)
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(map_status)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(map_status)})
 		return
 	}
 	lent, lend_status := system.give(gpu_ring_memory, memory, {.Read})
 	system.close(memory)
 	if lend_status != .Succeeded {
 		system.memory_unmap(address)
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(lend_status)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(lend_status)})
 		return
 	}
 	tag := gpu_next_tag()
-	if !system.send(&gpu_ring.commands, ring.Record{
-		kind   = u32(virtio_gpu.Service_Command.Attach_Framebuffer),
-		tag    = tag,
-		values = {0 = u64(lent), 1 = u64(width), 2 = u64(height), 3 = u64(virtio_gpu.Pixel_Format.B8G8R8X8_Unorm)},
-	}) {
+	if !system.send(&gpu_ring.commands, ring.Record {
+			kind   = u32(virtio_gpu.Service_Command.Attach_Framebuffer),
+			tag    = tag,
+			values = {0 = u64(lent), 1 = u64(width), 2 = u64(height), 3 = u64(virtio_gpu.Pixel_Format.B8G8R8X8_Unorm)},
+		}) {
 		system.memory_unmap(address)
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(virtio_gpu.Service_Status.Device_Error)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(virtio_gpu.Service_Status.Device_Error)})
 		return
 	}
 	gpu_attach_in_flight = true
-	gpu_attach_tag = tag
-	gpu_attach_since = now
-	gpu_attach_screen = {pixels = ([^]graphics.Color)(address), width = width, height = height, stride = width}
-	gpu_attach_list = ([^]u8)(uintptr(address) + uintptr(list_offset))[:virtio_gpu.PRESENT_LIST_PAGE_BYTES]
+	gpu_attach_tag       = tag
+	gpu_attach_since     = now
+	gpu_attach_screen    = {pixels = ([^]graphics.Color)(address), width = width, height = height, stride = width}
+	gpu_attach_list      = ([^]u8)(uintptr(address) + uintptr(list_offset))[:virtio_gpu.PRESENT_LIST_PAGE_BYTES]
 }
 
 // gpu_scanout_resize_finish swaps in the newly bound scanout backing,
@@ -318,24 +322,24 @@ gpu_scanout_resize_finish :: proc "contextless" (resource_id: u64) {
 	if gpu_screen.pixels != nil {
 		system.memory_unmap(gpu_screen.pixels)
 	}
-	gpu_screen = gpu_attach_screen
-	gpu_screen_list = gpu_attach_list
+	gpu_screen        = gpu_attach_screen
+	gpu_screen_list   = gpu_attach_list
 	gpu_attach_screen = {}
-	gpu_attach_list = nil
-	gpu_width = u32(new_w)
-	gpu_height = u32(new_h)
-	gpu_waiting = {}
+	gpu_attach_list   = nil
+	gpu_width         = u32(new_w)
+	gpu_height        = u32(new_h)
+	gpu_waiting       = {}
 
 	new_frame, new_frame_memory, frame_made := canvas_try_create(new_w, new_h)
 	if !frame_made {
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(virtio_gpu.Service_Status.Out_Of_Range)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(virtio_gpu.Service_Status.Out_Of_Range)})
 		damage_whole_screen()
 		return
 	}
 	new_background, new_background_memory, background_made := canvas_try_create(new_w, new_h)
 	if !background_made {
 		canvas_free(new_frame, new_frame_memory)
-		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(virtio_gpu.Service_Status.Out_Of_Range)})
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(virtio_gpu.Service_Status.Out_Of_Range)})
 		damage_whole_screen()
 		return
 	}
@@ -344,7 +348,7 @@ gpu_scanout_resize_finish :: proc "contextless" (resource_id: u64) {
 	canvas_free(background, background_memory_handle)
 	frame, frame_memory_handle = new_frame, new_frame_memory
 	background, background_memory_handle = new_background, new_background_memory
-	screen.width = new_w
+	screen.width  = new_w
 	screen.height = new_h
 	desktop_size_follow_screen(true)
 	background_build()
@@ -353,6 +357,7 @@ gpu_scanout_resize_finish :: proc "contextless" (resource_id: u64) {
 	pointer_drawn_valid = false
 	pointer_update(0)
 	tiling_notify_work_area_changed()
+
 	for &client in clients {
 		if client.ring.head == nil || !client.created {
 			continue
@@ -360,9 +365,10 @@ gpu_scanout_resize_finish :: proc "contextless" (resource_id: u64) {
 		work_area_send(&client)
 		window_fit_now(&client)
 	}
+
 	damage_whole_screen()
 	palette_refresh()
-	system.log_fact(.Info, Screen_Is_Gpu_Scanout{width = u64(new_w), height = u64(new_h), resource_id = resource_id})
+	system.log_fact(.Info, Screen_Is_Gpu_Scanout {width = u64(new_w), height = u64(new_h), resource_id = resource_id})
 }
 
 // gpu_scanout_poll drains completions and Display_Changed events from
@@ -376,6 +382,7 @@ gpu_scanout_poll :: proc "contextless" (now: u64) {
 	// Read state before draining completions so a service that answered then
 	// stopped still delivers its answer.
 	state := gpu_process_state()
+
 	for record in system.receive(&gpu_ring.completions) {
 		if new_w, new_h, _, is_display_changed := virtio_gpu.display_changed_record_decode(record.kind, record.tag, record.values); is_display_changed {
 			gpu_scanout_resize_request(new_w, new_h)
@@ -388,8 +395,8 @@ gpu_scanout_poll :: proc "contextless" (now: u64) {
 					system.memory_unmap(gpu_attach_screen.pixels)
 				}
 				gpu_attach_screen = {}
-				gpu_attach_list = nil
-				system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(record.kind)})
+				gpu_attach_list   = nil
+				system.log_fact(.Info, Gpu_Scanout_Not_Taken {status = u64(record.kind)})
 				continue
 			}
 			gpu_scanout_resize_finish(record.values[0])
@@ -405,6 +412,7 @@ gpu_scanout_poll :: proc "contextless" (now: u64) {
 		}
 		gpu_presents = record.values[0]
 	}
+
 	if gpu_in_flight && system.answer_wait_of(now, system.answer_deadline(gpu_in_flight_since), state) != .Waits {
 		gpu_scanout_end(u64(virtio_gpu.Service_Status.Device_Error), false)
 		return
@@ -452,20 +460,20 @@ gpu_scanout_wait :: proc "contextless" (wait: ^system.Wait, deadline: u64) -> u6
 // damage; outside draw_areas, damage_whole_screen schedules a full redraw.
 @(private = "file")
 gpu_scanout_end :: proc "contextless" (status: u64, in_draw: bool) {
-	system.log_fact(.Info, Gpu_Present_Refused{status = status, presents = gpu_presents})
-	gpu_attached = false
-	gpu_in_flight = false
+	system.log_fact(.Info, Gpu_Present_Refused {status = status, presents = gpu_presents})
+	gpu_attached         = false
+	gpu_in_flight        = false
 	gpu_attach_in_flight = false
-	gpu_pending_resize = false
+	gpu_pending_resize   = false
 	gpu_waiting = {}
 	if gpu_attach_screen.pixels != nil {
 		system.memory_unmap(gpu_attach_screen.pixels)
 		gpu_attach_screen = {}
-		gpu_attach_list = nil
+		gpu_attach_list   = nil
 	}
 	if gpu_screen.pixels != nil {
 		system.memory_unmap(gpu_screen.pixels)
-		gpu_screen = {}
+		gpu_screen      = {}
 		gpu_screen_list = nil
 	}
 	system.ring_close(&gpu_ring)
@@ -478,9 +486,9 @@ gpu_scanout_end :: proc "contextless" (status: u64, in_draw: bool) {
 		gpu_process = 0
 	}
 	if in_draw {
-		fallback_w := screen_pages[0].width > 0 ? min(screen.width, screen_pages[0].width) : screen.width
-		fallback_h := screen_pages[0].height > 0 ? min(screen.height, screen_pages[0].height) : screen.height
-		whole := [1]Rectangle{{0, 0, fallback_w, fallback_h}}
+		fallback_w := screen_pages[0].width > 0 ?min(screen.width, screen_pages[0].width): screen.width
+		fallback_h := screen_pages[0].height > 0 ?min(screen.height, screen_pages[0].height): screen.height
+		whole      := [1]Rectangle {{0, 0, fallback_w, fallback_h}}
 		screen_put(whole[:])
 	} else {
 		damage_whole_screen()

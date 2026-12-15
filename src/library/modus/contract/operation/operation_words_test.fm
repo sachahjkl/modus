@@ -20,10 +20,12 @@ Enumeration_With_A_Hole :: enum u64 {
 @(test)
 a_word_of_no_member_is_refused :: proc(t: ^testing.T) {
 	words := u64.[u64(Enumeration_With_A_Hole.First) - 1, u64(Enumeration_With_A_Hole.First) + 1, u64(Enumeration_With_A_Hole.Third) + 1, max(u64)]
+
 	for word in words {
 		_, ok := enum_word.member_of_word(Enumeration_With_A_Hole, word)
 		testing.expect(t, !ok, "a word of no member is refused")
 	}
+
 	_, operation_ok := enum_word.member_of_word(Operation, u64(max(Operation)) + 1)
 	testing.expect(t, !operation_ok)
 	_, device_ok := enum_word.member_of_word(Device_Kind, u64(max(Device_Kind)) + 1)
@@ -61,16 +63,19 @@ each_member_reads_back_from_its_word :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, read, member)
 	}
+
 	for member in Log_Level {
 		read, ok := enum_word.member_of_word(Log_Level, u64(member))
 		testing.expect(t, ok)
 		testing.expect_value(t, read, member)
 	}
+
 	for member in Fault_Handler_Action {
 		read, ok := enum_word.member_of_word(Fault_Handler_Action, u64(member))
 		testing.expect(t, ok)
 		testing.expect_value(t, read, member)
 	}
+
 	for member in Device_Kind {
 		read, ok := enum_word.member_of_word(Device_Kind, u64(member))
 		testing.expect(t, ok)

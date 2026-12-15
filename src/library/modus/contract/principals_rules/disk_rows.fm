@@ -39,10 +39,10 @@ DISK_ROWS_DIGEST_BUFFER_SIZE :: 57 + DISK_GRANT_ROW_CAPACITY * (4 + DISK_NICKNAM
 
 // Closed set of start policy selections owned by principal 0.
 Start_Policy_Kind :: enum u8 {
-	None               = 0,
+	None = 0,
 	Boot_Image_Default = 1, // Default start policy of the signed boot image.
 	Chosen_Disk_Module = 2, // Disk module selected by principal 0 (requires non-zero module hash).
-	Rescue             = 3, // Rescue start policy of the signed boot image.
+	Rescue = 3, // Rescue start policy of the signed boot image.
 }
 
 // Closed set of grant classes that a Disk_Grant_Row can carry.
@@ -51,10 +51,10 @@ Disk_Grant_Flag :: enum u8 {
 }
 
 // Bit set of disk grant classes carried in a Disk_Grant_Row.
-Disk_Grant_Flags :: bit_set[Disk_Grant_Flag;u64]
+Disk_Grant_Flags :: bit_set[Disk_Grant_Flag; u64]
 
 // Mask of every allowed Disk_Grant_Flag bit; unknown bits are refused at the border.
-ALL_DISK_GRANT_FLAGS :: Disk_Grant_Flags{.Store}
+ALL_DISK_GRANT_FLAGS :: Disk_Grant_Flags {.Store}
 
 // Closed set of authorized uses of a remote client public key.
 Client_Use_Flag :: enum u8 {
@@ -64,31 +64,31 @@ Client_Use_Flag :: enum u8 {
 }
 
 // Bit set of authorized uses carried in a Remote_Client_Row.
-Client_Use_Flags :: bit_set[Client_Use_Flag;u64]
+Client_Use_Flags :: bit_set[Client_Use_Flag; u64]
 
 // Mask of every allowed Client_Use_Flag bit; unknown bits are refused at the border.
-ALL_CLIENT_USE_FLAGS :: Client_Use_Flags{.Calls, .View, .Input}
+ALL_CLIENT_USE_FLAGS :: Client_Use_Flags {.Calls, .View, .Input}
 
 // Closed set of refusal reasons for Disk_Rows_Set validation and canonicalization.
 Principals_Rules_Refusal :: enum u8 {
-	None                                  = 0,
-	Bad_Principal                         = 1,
-	Unknown_Start_Policy_Kind             = 2,
-	Zero_Start_Policy_Hash                = 3,
+	None = 0,
+	Bad_Principal = 1,
+	Unknown_Start_Policy_Kind = 2,
+	Zero_Start_Policy_Hash    = 3,
 	Nonzero_Start_Policy_Hash_For_Default = 4,
 	Start_Policy_Not_Principal_Zero       = 5,
-	Too_Many_Disk_Grants                  = 6,
-	Too_Many_Remote_Clients               = 7,
-	Empty_Nickname                        = 8,
-	Nickname_Too_Long                     = 9,
-	Bad_Nickname_Byte                     = 10,
-	Zero_Module_Hash                      = 11,
-	Unknown_Disk_Grant_Bits               = 12,
-	Duplicate_Disk_Grant_Nickname         = 13,
-	Zero_Client_Key                       = 14,
-	Empty_Client_Uses                     = 15,
-	Unknown_Client_Use_Bits               = 16,
-	Duplicate_Remote_Client_Key           = 17,
+	Too_Many_Disk_Grants    = 6,
+	Too_Many_Remote_Clients = 7,
+	Empty_Nickname    = 8,
+	Nickname_Too_Long = 9,
+	Bad_Nickname_Byte = 10,
+	Zero_Module_Hash  = 11,
+	Unknown_Disk_Grant_Bits       = 12,
+	Duplicate_Disk_Grant_Nickname = 13,
+	Zero_Client_Key         = 14,
+	Empty_Client_Uses       = 15,
+	Unknown_Client_Use_Bits = 16,
+	Duplicate_Remote_Client_Key = 17,
 }
 
 // start_policy_kind_from_word converts a transport word into a Start_Policy_Kind
@@ -109,34 +109,34 @@ principals_rules_refusal_from_word :: proc "contextless" (word: u64) -> (refusal
 
 // disk_grant_flags_to_word returns the canonical u64 transport word of grants.
 disk_grant_flags_to_word :: proc "contextless" (grants: Disk_Grant_Flags) -> u64 {
-	return transmute(u64)grants
+	return transmute(u64) grants
 }
 
 // disk_grant_flags_from_word converts a transport word into Disk_Grant_Flags,
 // refusing any bit outside ALL_DISK_GRANT_FLAGS.
 disk_grant_flags_from_word :: proc "contextless" (word: u64) -> (grants: Disk_Grant_Flags, ok: bool) {
 	all_grants := ALL_DISK_GRANT_FLAGS
-	allowed := transmute(u64)all_grants
+	allowed    := transmute(u64) all_grants
 	if (word & ~allowed) != 0 {
 		return {}, false
 	}
-	return transmute(Disk_Grant_Flags)word, true
+	return transmute(Disk_Grant_Flags) word, true
 }
 
 // client_use_flags_to_word returns the canonical u64 transport word of uses.
 client_use_flags_to_word :: proc "contextless" (uses: Client_Use_Flags) -> u64 {
-	return transmute(u64)uses
+	return transmute(u64) uses
 }
 
 // client_use_flags_from_word converts a transport word into Client_Use_Flags,
 // refusing any bit outside ALL_CLIENT_USE_FLAGS.
 client_use_flags_from_word :: proc "contextless" (word: u64) -> (uses: Client_Use_Flags, ok: bool) {
 	all_uses := ALL_CLIENT_USE_FLAGS
-	allowed := transmute(u64)all_uses
+	allowed  := transmute(u64) all_uses
 	if (word & ~allowed) != 0 {
 		return {}, false
 	}
-	return transmute(Client_Use_Flags)word, true
+	return transmute(Client_Use_Flags) word, true
 }
 
 // One disk-process grant row owned by `principals` and sent to `root`.
@@ -144,28 +144,28 @@ Disk_Grant_Row :: struct {
 	nickname:        [DISK_NICKNAME_LIMIT]u8,
 	nickname_length: u32,
 	module_hash:     blake3.Hash,
-	grants:          Disk_Grant_Flags,
-	store_blocks:    u64,
+	grants:       Disk_Grant_Flags,
+	store_blocks: u64,
 }
 
 // One remote client public key row owned by `principals` and sent to `root`.
 Remote_Client_Row :: struct {
-	public_key:     [CLIENT_KEY_SIZE]u8,
-	uses:           Client_Use_Flags,
-	serial:         u64,
+	public_key: [CLIENT_KEY_SIZE]u8,
+	uses:       Client_Use_Flags,
+	serial:     u64,
 	session_locked: bool,
 }
 
 // Complete snapshot of one principal's disk grants, remote client keys, and
 // start policy selection validated before delivery to the root service core.
 Disk_Rows_Set :: struct {
-	principal:           u64,
-	generation:          u64,
-	start_policy_kind:   Start_Policy_Kind,
-	start_policy_hash:   blake3.Hash,
-	disk_grants:         [DISK_GRANT_ROW_CAPACITY]Disk_Grant_Row,
-	disk_grant_count:    u32,
-	remote_clients:      [REMOTE_CLIENT_ROW_CAPACITY]Remote_Client_Row,
+	principal:         u64,
+	generation:        u64,
+	start_policy_kind: Start_Policy_Kind,
+	start_policy_hash: blake3.Hash,
+	disk_grants:       [DISK_GRANT_ROW_CAPACITY]Disk_Grant_Row,
+	disk_grant_count:  u32,
+	remote_clients:    [REMOTE_CLIENT_ROW_CAPACITY]Remote_Client_Row,
 	remote_client_count: u32,
 }
 
@@ -173,9 +173,11 @@ Disk_Rows_Set :: struct {
 @(private = "file")
 is_zero_bytes :: proc "contextless" (bytes: []u8) -> bool {
 	acc: u8 = 0
+
 	for b in bytes {
 		acc |= b
 	}
+
 	return acc == 0
 }
 
@@ -183,13 +185,15 @@ is_zero_bytes :: proc "contextless" (bytes: []u8) -> bool {
 @(private = "file")
 compare_bytes :: proc "contextless" (left, right: []u8) -> int {
 	limit := min(len(left), len(right))
-	for index in 0 ..< limit {
+
+	for index in 0..<limit {
 		if left[index] != right[index] {
-			return left[index] < right[index] ? -1 : 1
+			return left[index] < right[index] ? - 1: 1
 		}
 	}
+
 	if len(left) != len(right) {
-		return len(left) < len(right) ? -1 : 1
+		return len(left) < len(right) ? - 1: 1
 	}
 	return 0
 }
@@ -204,6 +208,7 @@ nickname_check :: proc "contextless" (bytes: []u8) -> Principals_Rules_Refusal {
 	if len(bytes) > DISK_NICKNAME_LIMIT {
 		return .Nickname_Too_Long
 	}
+
 	for b in bytes {
 		is_lower := b >= 'a' && b <= 'z'
 		is_digit := b >= '0' && b <= '9'
@@ -212,6 +217,7 @@ nickname_check :: proc "contextless" (bytes: []u8) -> Principals_Rules_Refusal {
 			return .Bad_Nickname_Byte
 		}
 	}
+
 	return .None
 }
 
@@ -222,7 +228,7 @@ disk_grant_row_make :: proc "contextless" (
 	grants: Disk_Grant_Flags,
 	store_blocks: u64,
 ) -> (row: Disk_Grant_Row, refusal: Principals_Rules_Refusal) {
-	bytes := transmute([]u8)nickname
+	bytes := transmute([]u8) nickname
 	nickname_check(bytes) or check {
 		return {}, check
 	}
@@ -236,8 +242,8 @@ disk_grant_row_make :: proc "contextless" (
 	built: Disk_Grant_Row
 	copy(built.nickname[:len(bytes)], bytes)
 	built.nickname_length = u32(len(bytes))
-	built.module_hash = module_hash
-	built.grants = grants
+	built.module_hash     = module_hash
+	built.grants       = grants
 	built.store_blocks = store_blocks
 	return built, .None
 }
@@ -287,7 +293,8 @@ disk_rows_set_validate :: proc "contextless" (rows: ^Disk_Rows_Set) -> Principal
 	}
 
 	grant_count := int(rows.disk_grant_count)
-	for index in 0 ..< grant_count {
+
+	for index in 0..<grant_count {
 		item := rows.disk_grants[index]
 		if item.nickname_length == 0 {
 			return .Empty_Nickname
@@ -304,7 +311,8 @@ disk_rows_set_validate :: proc "contextless" (rows: ^Disk_Rows_Set) -> Principal
 		if _, ok := disk_grant_flags_from_word(disk_grant_flags_to_word(item.grants)); !ok {
 			return .Unknown_Disk_Grant_Bits
 		}
-		for prev in 0 ..< index {
+
+		for prev in 0..<index {
 			other := rows.disk_grants[prev]
 			if compare_bytes(item.nickname[:item.nickname_length], other.nickname[:other.nickname_length]) == 0 {
 				return .Duplicate_Disk_Grant_Nickname
@@ -313,7 +321,8 @@ disk_rows_set_validate :: proc "contextless" (rows: ^Disk_Rows_Set) -> Principal
 	}
 
 	client_count := int(rows.remote_client_count)
-	for index in 0 ..< client_count {
+
+	for index in 0..<client_count {
 		client := rows.remote_clients[index]
 		if is_zero_bytes(client.public_key[:]) {
 			return .Zero_Client_Key
@@ -324,13 +333,15 @@ disk_rows_set_validate :: proc "contextless" (rows: ^Disk_Rows_Set) -> Principal
 		if client.uses == {} {
 			return .Empty_Client_Uses
 		}
-		for prev in 0 ..< index {
+
+		for prev in 0..<index {
 			other := rows.remote_clients[prev]
 			if compare_bytes(client.public_key[:], other.public_key[:]) == 0 {
 				return .Duplicate_Remote_Client_Key
 			}
 		}
 	}
+
 	return .None
 }
 
@@ -344,48 +355,57 @@ disk_rows_set_canonicalize :: proc "contextless" (
 		return {}, check
 	}
 	out: Disk_Rows_Set
-	out.principal = input.principal
-	out.generation = input.generation
+	out.principal         = input.principal
+	out.generation        = input.generation
 	out.start_policy_kind = input.start_policy_kind
 	out.start_policy_hash = input.start_policy_hash
-	out.disk_grant_count = input.disk_grant_count
+	out.disk_grant_count  = input.disk_grant_count
 	out.remote_client_count = input.remote_client_count
 
 	grant_count := int(input.disk_grant_count)
-	for index in 0 ..< grant_count {
+
+	for index in 0..<grant_count {
 		row := input.disk_grants[index]
 		// Zero trailing nickname bytes past nickname_length for canonical equality.
 		clean: Disk_Grant_Row
 		clean.nickname_length = row.nickname_length
 		copy(clean.nickname[:row.nickname_length], row.nickname[:row.nickname_length])
-		clean.module_hash = row.module_hash
-		clean.grants = row.grants
+		clean.module_hash  = row.module_hash
+		clean.grants       = row.grants
 		clean.store_blocks = row.store_blocks
 		out.disk_grants[index] = clean
 	}
+
 	for i := 1; i < grant_count; i += 1 {
 		key := out.disk_grants[i]
-		j := i - 1
+		j   := i - 1
+
 		for j >= 0 && compare_bytes(out.disk_grants[j].nickname[:out.disk_grants[j].nickname_length], key.nickname[:key.nickname_length]) > 0 {
 			out.disk_grants[j + 1] = out.disk_grants[j]
 			j -= 1
 		}
+
 		out.disk_grants[j + 1] = key
 	}
 
 	client_count := int(input.remote_client_count)
-	for index in 0 ..< client_count {
+
+	for index in 0..<client_count {
 		out.remote_clients[index] = input.remote_clients[index]
 	}
+
 	for i := 1; i < client_count; i += 1 {
 		key := out.remote_clients[i]
-		j := i - 1
+		j   := i - 1
+
 		for j >= 0 && compare_bytes(out.remote_clients[j].public_key[:], key.public_key[:]) > 0 {
 			out.remote_clients[j + 1] = out.remote_clients[j]
 			j -= 1
 		}
+
 		out.remote_clients[j + 1] = key
 	}
+
 	return out, .None
 }
 
@@ -402,14 +422,15 @@ disk_rows_set_digest :: proc "contextless" (
 	byte_order.write_u64_little_endian(buffer[:], offset, canonical.principal)
 	offset += 8
 	byte_order.write_u64_little_endian(buffer[:], offset, canonical.generation)
-	offset += 8
+	offset        += 8
 	buffer[offset] = u8(canonical.start_policy_kind)
-	offset += 1
+	offset        += 1
 	copy(buffer[offset:][:blake3.HASH_SIZE], canonical.start_policy_hash[:])
 	offset += blake3.HASH_SIZE
 	byte_order.write_u32_little_endian(buffer[:], offset, canonical.disk_grant_count)
 	offset += 4
-	for index in 0 ..< int(canonical.disk_grant_count) {
+
+	for index in 0..<int(canonical.disk_grant_count) {
 		item := canonical.disk_grants[index]
 		byte_order.write_u32_little_endian(buffer[:], offset, item.nickname_length)
 		offset += 4
@@ -422,18 +443,21 @@ disk_rows_set_digest :: proc "contextless" (
 		byte_order.write_u64_little_endian(buffer[:], offset, item.store_blocks)
 		offset += 8
 	}
+
 	byte_order.write_u32_little_endian(buffer[:], offset, canonical.remote_client_count)
 	offset += 4
-	for index in 0 ..< int(canonical.remote_client_count) {
+
+	for index in 0..<int(canonical.remote_client_count) {
 		client := canonical.remote_clients[index]
 		copy(buffer[offset:][:CLIENT_KEY_SIZE], client.public_key[:])
 		offset += CLIENT_KEY_SIZE
 		byte_order.write_u64_little_endian(buffer[:], offset, client_use_flags_to_word(client.uses))
 		offset += 8
 		byte_order.write_u64_little_endian(buffer[:], offset, client.serial)
-		offset += 8
-		buffer[offset] = client.session_locked ? 1 : 0
-		offset += 1
+		offset        += 8
+		buffer[offset] = client.session_locked ?1: 0
+		offset        += 1
 	}
+
 	return blake3.derive_key(DISK_ROWS_DIGEST_DOMAIN, buffer[:offset]), .None
 }

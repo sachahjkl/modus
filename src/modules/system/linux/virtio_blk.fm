@@ -41,24 +41,24 @@ Mmio_Chain_Buffer :: struct {
 }
 
 Mmio_Virtqueue :: struct {
-	size:           u32,
-	ready:          bool,
-	descriptors:    u64,
-	driver_ring:    u64,
-	device_ring:    u64,
+	size:        u32,
+	ready:       bool,
+	descriptors: u64,
+	driver_ring: u64,
+	device_ring: u64,
 	last_available: u16,
 	used_index:     u16,
 }
 
 Mmio_Transport :: struct {
-	device_id:                u32,
-	status:                   u32,
-	device_features_select:   u32,
-	driver_features_select:   u32,
-	driver_features:          u64,
-	queue_select:             u32,
-	queues:                   [2]Mmio_Virtqueue,
-	queue_count:              u32,
+	device_id: u32,
+	status:    u32,
+	device_features_select: u32,
+	driver_features_select: u32,
+	driver_features:        u64,
+	queue_select: u32,
+	queues:       [2]Mmio_Virtqueue,
+	queue_count:  u32,
 	interrupt_status:         u32,
 	configuration_generation: u32,
 	malformed_chains:         u64,
@@ -129,10 +129,10 @@ mmio_transport_read :: proc "contextless" (t: ^Mmio_Transport, features: u64, of
 		}
 		return 0
 	case u64(guest_os.Virtio_Register.Queue_Size_Most):
-		return t.queue_select < t.queue_count ? MMIO_VQ_MAX_SIZE : 0
+		return t.queue_select < t.queue_count ?MMIO_VQ_MAX_SIZE: 0
 	case u64(guest_os.Virtio_Register.Queue_Ready):
 		if t.queue_select < t.queue_count {
-			return t.queues[t.queue_select].ready ? 1 : 0
+			return t.queues[t.queue_select].ready ?1: 0
 		}
 		return 0
 	case u64(guest_os.Virtio_Register.Interrupt_Status):
@@ -184,7 +184,7 @@ mmio_transport_write :: proc "contextless" (t: ^Mmio_Transport, features: u64, o
 		}
 	case u64(guest_os.Virtio_Register.Queue_Ready):
 		if t.queue_select < t.queue_count {
-			q := &t.queues[t.queue_select]
+			q      := &t.queues[t.queue_select]
 			q.ready = value == 1 && q.size > 0 && q.descriptors != 0 && q.driver_ring != 0 && q.device_ring != 0
 		}
 	case u64(guest_os.Virtio_Register.Queue_Notify):
@@ -235,24 +235,25 @@ mmio_vq_pop_chain :: proc "contextless" (
 		return 0, 0, false, false
 	}
 	ring_slot := u64(q.last_available % u16(q.size))
-	head = byte_order.read_u16_little_endian(avail, int(4 + ring_slot * 2))
+	head       = byte_order.read_u16_little_endian(avail, int(4 + ring_slot * 2))
 	q.last_available += 1
 
 	desc_table := guest_os.guest_memory_range(memory, q.descriptors, u64(q.size) * 16) or {
 		return 0, 0, false, true
 	}
 
-	cur := head
+	cur   := head
 	limit := min(int(q.size), len(out))
+
 	for step := 0; step < limit; step += 1 {
 		if u32(cur) >= q.size {
 			return 0, 0, false, true
 		}
-		off := int(cur) * 16
-		addr := byte_order.read_u64_little_endian(desc_table, off)
+		off    := int(cur) * 16
+		addr   := byte_order.read_u64_little_endian(desc_table, off)
 		length := byte_order.read_u32_little_endian(desc_table, off + 8)
-		flags := byte_order.read_u16_little_endian(desc_table, off + 12)
-		next := byte_order.read_u16_little_endian(desc_table, off + 14)
+		flags  := byte_order.read_u16_little_endian(desc_table, off + 12)
+		next   := byte_order.read_u16_little_endian(desc_table, off + 14)
 
 		if (flags & guest_os.VIRTIO_DESCRIPTOR_INDIRECT) != 0 {
 			return 0, 0, false, true
@@ -273,6 +274,7 @@ mmio_vq_pop_chain :: proc "contextless" (
 		}
 		cur = next
 	}
+
 	return 0, 0, false, true // Cycle or chain longer than queue.
 }
 
@@ -310,6 +312,7 @@ mmio_chain_transfer :: proc "contextless" (
 	write_to_guest: bool,
 ) -> (transferred: int) {
 	pos := u64(0)
+
 	for entry in chain {
 		if entry.writable != write_to_guest || entry.length == 0 {
 			continue
@@ -319,10 +322,10 @@ mmio_chain_transfer :: proc "contextless" (
 			pos += entry_len
 			continue
 		}
-		start_in_entry := skip > pos ? skip - pos : 0
+		start_in_entry := skip > pos ?skip - pos: 0
 		avail := entry_len - start_in_entry
-		need := u64(len(buf) - transferred)
-		take := min(avail, need)
+		need  := u64(len(buf) - transferred)
+		take  := min(avail, need)
 		if take > 0 {
 			guest_slice := guest_os.guest_memory_range(memory, entry.address + start_in_entry, take) or {
 				return transferred
@@ -339,6 +342,7 @@ mmio_chain_transfer :: proc "contextless" (
 			break
 		}
 	}
+
 	return transferred
 }
 
@@ -372,6 +376,7 @@ mmio_chain_totals :: proc "contextless" (chain: []Mmio_Chain_Buffer) -> (readabl
 			readable += u64(buf.length)
 		}
 	}
+
 	return
 }
 
@@ -390,18 +395,18 @@ Virtio_Blk_Backend :: struct {
 }
 
 Linux_Virtio_Blk :: struct {
-	attached:        bool,
-	transport:       Mmio_Transport,
-	disk:            []u8,
-	backend:         Virtio_Blk_Backend,
-	read_only:       bool,
-	identifier:      [VIRTIO_BLK_ID_BYTES]u8,
-	requests:        u64,
-	flushes:         u64,
-	writes_refused:  u64,
-	oob_refused:     u64,
-	chain:           [MMIO_CHAIN_MAX_BUFFERS]Mmio_Chain_Buffer,
-	io_buf:          [VIRTIO_BLK_IO_CHUNK_BYTES]u8,
+	attached:   bool,
+	transport:  Mmio_Transport,
+	disk:       []u8,
+	backend:    Virtio_Blk_Backend,
+	read_only:  bool,
+	identifier: [VIRTIO_BLK_ID_BYTES]u8,
+	requests:   u64,
+	flushes:    u64,
+	writes_refused: u64,
+	oob_refused:    u64,
+	chain:  [MMIO_CHAIN_MAX_BUFFERS]Mmio_Chain_Buffer,
+	io_buf: [VIRTIO_BLK_IO_CHUNK_BYTES]u8,
 }
 
 // virtio_blk_init attaches a read-only or read-write backing disk slice.
@@ -411,8 +416,8 @@ virtio_blk_init :: proc "contextless" (dev: ^Linux_Virtio_Blk, disk: []u8, read_
 	}
 	dev^ = {}
 	mmio_transport_init(&dev.transport, VIRTIO_ID_BLOCK, 1)
-	dev.attached = len(disk) >= int(VIRTIO_BLK_SECTOR_BYTES)
-	dev.disk = disk
+	dev.attached  = len(disk) >= int(VIRTIO_BLK_SECTOR_BYTES)
+	dev.disk      = disk
 	dev.read_only = read_only
 	copy(dev.identifier[:], id)
 }
@@ -425,8 +430,8 @@ virtio_blk_init_backend :: proc "contextless" (dev: ^Linux_Virtio_Blk, backend: 
 	}
 	dev^ = {}
 	mmio_transport_init(&dev.transport, VIRTIO_ID_BLOCK, 1)
-	dev.attached = backend.read_bytes != nil && backend.size_bytes >= VIRTIO_BLK_SECTOR_BYTES
-	dev.backend = backend
+	dev.attached  = backend.read_bytes != nil && backend.size_bytes >= VIRTIO_BLK_SECTOR_BYTES
+	dev.backend   = backend
 	dev.read_only = read_only
 	copy(dev.identifier[:], id)
 }
@@ -474,9 +479,10 @@ blk_sector_range_valid :: proc "contextless" (cap, sector, data_len: u64) -> boo
 
 @(private = "file")
 virtio_blk_serve_queue :: proc "contextless" (dev: ^Linux_Virtio_Blk, memory: guest_os.Guest_Memory) {
-	q := &dev.transport.queues[0]
+	q   := &dev.transport.queues[0]
 	cap := virtio_blk_capacity_sectors(dev)
-	for _ in u32(0) ..< MMIO_VQ_MAX_SIZE {
+
+	for _ in u32(0)..<MMIO_VQ_MAX_SIZE {
 		head, count, found, malformed := mmio_vq_pop_chain(q, memory, dev.chain[:])
 		if malformed {
 			mmio_transport_fail(&dev.transport)
@@ -492,12 +498,12 @@ virtio_blk_serve_queue :: proc "contextless" (dev: ^Linux_Virtio_Blk, memory: gu
 			return
 		}
 		hdr: [VIRTIO_BLK_HEADER_BYTES]u8
-		_ = mmio_chain_read_bytes(memory, chain, 0, hdr[:])
+		_         = mmio_chain_read_bytes(memory, chain, 0, hdr[:])
 		req_type := byte_order.read_u32_little_endian(hdr[:], 0)
-		sector := byte_order.read_u64_little_endian(hdr[:], 8)
+		sector   := byte_order.read_u64_little_endian(hdr[:], 8)
 
-		status := VIRTIO_BLK_S_UNSUPP
-		used_written := u32(1)
+		status        := VIRTIO_BLK_S_UNSUPP
+		used_written  := u32(1)
 		status_offset := writable - 1
 
 		switch req_type {
@@ -508,8 +514,9 @@ virtio_blk_serve_queue :: proc "contextless" (dev: ^Linux_Virtio_Blk, memory: gu
 				status = VIRTIO_BLK_S_IOERR
 			} else if dev.backend.read_bytes != nil {
 				byte_off := sector * VIRTIO_BLK_SECTOR_BYTES
-				done := u64(0)
-				io_ok := true
+				done     := u64(0)
+				io_ok    := true
+
 				for done < data_len {
 					chunk := min(data_len - done, u64(VIRTIO_BLK_IO_CHUNK_BYTES))
 					if !dev.backend.read_bytes(dev.backend.user, byte_off + done, dev.io_buf[:chunk]) {
@@ -523,17 +530,18 @@ virtio_blk_serve_queue :: proc "contextless" (dev: ^Linux_Virtio_Blk, memory: gu
 					}
 					done += chunk
 				}
+
 				if io_ok {
-					status = VIRTIO_BLK_S_OK
+					status       = VIRTIO_BLK_S_OK
 					used_written = u32(data_len + 1)
 				} else {
 					status = VIRTIO_BLK_S_IOERR
 				}
 			} else {
 				byte_off := sector * VIRTIO_BLK_SECTOR_BYTES
-				w := mmio_chain_write_bytes(memory, chain, 0, dev.disk[byte_off:byte_off + data_len])
+				w        := mmio_chain_write_bytes(memory, chain, 0, dev.disk[byte_off:byte_off + data_len])
 				if u64(w) == data_len {
-					status = VIRTIO_BLK_S_OK
+					status       = VIRTIO_BLK_S_OK
 					used_written = u32(data_len + 1)
 				} else {
 					status = VIRTIO_BLK_S_IOERR
@@ -550,22 +558,24 @@ virtio_blk_serve_queue :: proc "contextless" (dev: ^Linux_Virtio_Blk, memory: gu
 				status = VIRTIO_BLK_S_IOERR
 			} else if dev.backend.write_bytes != nil {
 				byte_off := sector * VIRTIO_BLK_SECTOR_BYTES
-				done := u64(0)
-				io_ok := true
+				done     := u64(0)
+				io_ok    := true
+
 				for done < data_len {
 					chunk := min(data_len - done, u64(VIRTIO_BLK_IO_CHUNK_BYTES))
-					r := mmio_chain_read_bytes(memory, chain, VIRTIO_BLK_HEADER_BYTES + done, dev.io_buf[:chunk])
+					r     := mmio_chain_read_bytes(memory, chain, VIRTIO_BLK_HEADER_BYTES + done, dev.io_buf[:chunk])
 					if u64(r) != chunk || !dev.backend.write_bytes(dev.backend.user, byte_off + done, dev.io_buf[:chunk]) {
 						io_ok = false
 						break
 					}
 					done += chunk
 				}
-				status = io_ok ? VIRTIO_BLK_S_OK : VIRTIO_BLK_S_IOERR
+
+				status = io_ok ?VIRTIO_BLK_S_OK: VIRTIO_BLK_S_IOERR
 			} else {
 				byte_off := sector * VIRTIO_BLK_SECTOR_BYTES
-				r := mmio_chain_read_bytes(memory, chain, VIRTIO_BLK_HEADER_BYTES, dev.disk[byte_off:byte_off + data_len])
-				status = u64(r) == data_len ? VIRTIO_BLK_S_OK : VIRTIO_BLK_S_IOERR
+				r        := mmio_chain_read_bytes(memory, chain, VIRTIO_BLK_HEADER_BYTES, dev.disk[byte_off:byte_off + data_len])
+				status    = u64(r) == data_len ?VIRTIO_BLK_S_OK: VIRTIO_BLK_S_IOERR
 			}
 
 		case VIRTIO_BLK_T_FLUSH:
@@ -578,12 +588,12 @@ virtio_blk_serve_queue :: proc "contextless" (dev: ^Linux_Virtio_Blk, memory: gu
 
 		case VIRTIO_BLK_T_GET_ID:
 			data_len := min(writable - 1, u64(VIRTIO_BLK_ID_BYTES))
-			_ = mmio_chain_write_bytes(memory, chain, 0, dev.identifier[:data_len])
-			status = VIRTIO_BLK_S_OK
+			_         = mmio_chain_write_bytes(memory, chain, 0, dev.identifier[:data_len])
+			status    = VIRTIO_BLK_S_OK
 			used_written = u32(data_len + 1)
 		}
 
-		status_byte := [1]u8{status}
+		status_byte := [1]u8 {status}
 		_ = mmio_chain_write_bytes(memory, chain, status_offset, status_byte[:])
 		dev.requests += 1
 		if !mmio_vq_push_used(&dev.transport, q, memory, head, used_written) {

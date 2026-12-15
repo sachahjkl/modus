@@ -10,7 +10,7 @@ description :: #import "modus:contract/system_description"
 // against the actual bytes and the signed identities in the same order.
 signed_image_matches :: proc(key: ed25519.Public_Key, image: []u8, kernel: []u8, modules, resources: []Boot_Image_File) -> bool {
 	module_entries, resource_entries, valid := info.image_tables(image)
-	if !valid || len(module_entries) != len(modules) || len(resource_entries) != len(resources)+2 do return false
+	if !valid || len(module_entries) != len(modules) || len(resource_entries) != len(resources) + 2 do return false
 	desc, signature, found := description.trust_resources(image)
 	if !found || description.kernel_check(desc, kernel).fault != .None do return false
 	message := description.signed_message(desc)
@@ -20,32 +20,39 @@ signed_image_matches :: proc(key: ed25519.Public_Key, image: []u8, kernel: []u8,
 	if !ed25519.verify(key, message[:], encoded) do return false
 	if description.image_check_without_bytes(desc, image).fault != .None do return false
 
-	cursor := encoding.HEADER_SIZE + (len(module_entries)+len(resource_entries))*encoding.ENTRY_SIZE
+	cursor := encoding.HEADER_SIZE + (len(module_entries) + len(resource_entries)) * encoding.ENTRY_SIZE
+
 	for &entry, index in module_entries {
 		if !desktop_entry_matches(image, &entry, modules[index], &cursor) do return false
 	}
+
 	for &entry, index in resource_entries[:len(resources)] {
 		if !desktop_entry_matches(image, &entry, resources[index], &cursor) do return false
 	}
+
 	// The description cannot list its own hash or the hash of its signature.
-	if !desktop_entry_matches(image, &resource_entries[len(resources)], {description.RESOURCE_DESCRIPTION, desc}, &cursor) do return false
-	if !desktop_entry_matches(image, &resource_entries[len(resources)+1], {description.RESOURCE_SIGNATURE, signature}, &cursor) do return false
+	if !desktop_entry_matches(image, &resource_entries[len(resources)], { description.RESOURCE_DESCRIPTION, desc }, &cursor) do return false
+	if !desktop_entry_matches(image, &resource_entries[len(resources) + 1], { description.RESOURCE_SIGNATURE, signature }, &cursor) do return false
 	return cursor == len(image)
 }
 
 @(private = "file")
 desktop_entry_matches :: proc(image: []u8, entry: ^info.Image_Entry, file: Boot_Image_File, cursor: ^int) -> bool {
 	if description.name_of(&entry.name) != file.name do return false
+
 	for byte in entry.name[len(file.name):] {
 		if byte != 0 do return false
 	}
-	data := info.image_entry_bytes(image, entry) or { return false }
+
+	data   := info.image_entry_bytes(image, entry) or { return false }
 	offset := int(entry.offset)
-	if offset < cursor^ || offset-cursor^ >= encoding.PAGE_SIZE || offset % encoding.PAGE_SIZE != 0 do return false
+	if offset < cursor^ || offset - cursor^ >= encoding.PAGE_SIZE || offset % encoding.PAGE_SIZE != 0 do return false
+
 	for byte in image[cursor^:offset] {
 		if byte != 0 do return false
 	}
-	if transmute(string)data != transmute(string)file.data || blake3.hash(data) != entry.hash do return false
+
+	if transmute(string) data != transmute(string) file.data || blake3.hash(data) != entry.hash do return false
 	cursor^ = offset + len(data)
 	return true
 }

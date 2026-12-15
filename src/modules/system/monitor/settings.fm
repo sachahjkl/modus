@@ -53,10 +53,10 @@ sample_interval_of_record :: proc "contextless" (record: chosen_values.Record, p
 
 // Why a call of set is refused before it reads the plan and the store.
 Set_Refusal :: enum u8 {
-	None                = 0,
+	None = 0,
 	Presence_Not_Member = 1, // The Presence word is neither Absent nor Given.
-	Absent              = 2, // The call gives no setting.
-	Out_Of_Range        = 3, // The period is out of SAMPLE_INTERVAL_LEAST to SAMPLE_INTERVAL_MOST.
+	Absent       = 2, // The call gives no setting.
+	Out_Of_Range = 3, // The period is out of SAMPLE_INTERVAL_LEAST to SAMPLE_INTERVAL_MOST.
 }
 
 // sample_interval_of_arguments is the border of the arguments of set: the
@@ -77,10 +77,10 @@ sample_interval_of_arguments :: proc "contextless" (presence: module.Presence, v
 // settings_open reads the plan values and opens the store, with no call to
 // the storage service.
 settings_open :: proc "contextless" (ctx: ^system.Context) {
-	monitor_plan, _ = system.plan_values_of_process(&ctx.values, &monitor_plan_copy)
+	monitor_plan, _    = system.plan_values_of_process(&ctx.values, &monitor_plan_copy)
 	store, store_open := storage.open(ctx)
 	if !kept_choices.kept_open(&monitor_kept, store, store_open, KEPT_OBJECT_NAME) {
-		system.log_fact(.Info, Settings_Not_Kept{})
+		system.log_fact(.Info, Settings_Not_Kept {})
 	}
 	sample_interval_in_force, sample_interval_layer = sample_interval_of_record({}, monitor_plan)
 }
@@ -93,7 +93,7 @@ settings_step :: proc "contextless" () {
 	case .Not_Read:
 		system.log_fact(.Warning, Settings_Not_Read(errors.error_record_fact_fields(step.error)))
 	case .Unreadable:
-		system.log_fact(.Warning, Settings_Unreadable{problem = value_kinds.text_field(chosen_values.RECORD_PROBLEM_NAMES[step.problem], SETTINGS_PROBLEM_FIELD_BYTES)})
+		system.log_fact(.Warning, Settings_Unreadable {problem = value_kinds.text_field(chosen_values.RECORD_PROBLEM_NAMES[step.problem], SETTINGS_PROBLEM_FIELD_BYTES)})
 	case .Not_Kept:
 		system.log_fact(.Warning, Settings_Write_Refused(errors.error_record_fact_fields(step.error)))
 	}
@@ -136,7 +136,7 @@ set_export :: proc "c" (sample_interval_presence: module.Presence, sample_interv
 	if plan_values.locked(monitor_plan, SAMPLE_INTERVAL_NAME, sample_interval_border) {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Plan_Lock, 1)
 	}
-	changes := [1]chosen_values.Change{{name = SAMPLE_INTERVAL_NAME, kind = .Choose, value = interval}}
+	changes := [1]chosen_values.Change {{name = SAMPLE_INTERVAL_NAME, kind = .Choose, value = interval}}
 	return settings_change(changes[:], error, 1, sample_interval)
 }
 
@@ -160,7 +160,7 @@ reset_export :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome
 	if plan_values.locked(monitor_plan, SAMPLE_INTERVAL_NAME, sample_interval_border) {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Plan_Lock, 0)
 	}
-	changes := [1]chosen_values.Change{{name = SAMPLE_INTERVAL_NAME, kind = .Reset}}
+	changes := [1]chosen_values.Change {{name = SAMPLE_INTERVAL_NAME, kind = .Reset}}
 	return settings_change(changes[:], error, 0, 0)
 }
 

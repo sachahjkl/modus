@@ -92,7 +92,7 @@ LARGEST_HEIGHT :: 1440
 #assert(LEAST_WIDTH > PANE_WIDTH + DIVIDER_WIDTH + 2 * TEXT_PADDING + interface.SCROLL_BAR_THICKNESS + (text_model.COLUMNS_LEAST + 1) * graphics.CELL_WIDTH)
 #assert(LEAST_HEIGHT >= PANE_HEADING_HEIGHT + 4 * PANE_ROW_HEIGHT + STATUS_HEIGHT + interface.ACTION_BAR_ROW_HEIGHT)
 // The tool counts the module, its load, its stacks and 2 threads, its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
 // The bytes of one display row as the frame draws it: each cell is one
 // character of at most 4 bytes, or a space of a tab.
 ROW_BUFFER_SIZE :: 4 * text_model.COLUMNS_LIMIT
@@ -107,45 +107,45 @@ TITLE_READ_BYTES :: TITLE_BYTES + 4
 
 // The problem that the status band shows.
 Window_Problem :: enum u8 {
-	None      = 0,
-	No_Store  = 1, // No store: the notes live until the process stops.
-	Not_Kept  = 2, // The store refused a commit or gave no answer: the changes after it are not kept.
-	Full      = 3, // The budget cannot hold one more byte of the note: a key or a paste that adds one is refused.
-	Too_Long  = 4, // A note of the store is longer than a text: it is not shown.
-	List_Full = 5, // The list holds NOTE_CAPACITY notes: no new note.
-	Selection = 6, // The selection is longer than the buffer of a copy.
-	Busy      = 7, // The queue of the store thread is full: the act did not start.
+	None       = 0,
+	No_Store   = 1, // No store: the notes live until the process stops.
+	Not_Kept   = 2, // The store refused a commit or gave no answer: the changes after it are not kept.
+	Full       = 3, // The budget cannot hold one more byte of the note: a key or a paste that adds one is refused.
+	Too_Long   = 4, // A note of the store is longer than a text: it is not shown.
+	List_Full  = 5, // The list holds NOTE_CAPACITY notes: no new note.
+	Selection  = 6, // The selection is longer than the buffer of a copy.
+	Busy       = 7, // The queue of the store thread is full: the act did not start.
 	Unreadable = 8, // The note shown could not be read whole: it is shown empty, and never written.
 	Version_Unreadable = 9, // The version chosen could not be read: it is not restored.
 }
 
 @(rodata)
 window_problem_texts := [Window_Problem]string {
-	.None               = "",
-	.No_Store           = "No store: the notes are not kept.",
-	.Not_Kept           = "The store refused the note: the changes are not kept.",
-	.Full               = "The note is full: a key that adds a byte is refused.",
-	.Too_Long           = "The note in the store is too long to show: it is not written over.",
-	.List_Full          = "The list is full: delete a note to make a new one.",
-	.Selection          = "The selection is longer than a note can be.",
-	.Busy               = "The store is busy: the act did not start. Try again.",
-	.Unreadable         = "The note cannot be read: it is not shown and not written over.",
+	.None = "",
+	.No_Store = "No store: the notes are not kept.",
+	.Not_Kept = "The store refused the note: the changes are not kept.",
+	.Full = "The note is full: a key that adds a byte is refused.",
+	.Too_Long = "The note in the store is too long to show: it is not written over.",
+	.List_Full = "The list is full: delete a note to make a new one.",
+	.Selection = "The selection is longer than a note can be.",
+	.Busy = "The store is busy: the act did not start. Try again.",
+	.Unreadable = "The note cannot be read: it is not shown and not written over.",
 	.Version_Unreadable = "This version cannot be read: it cannot be restored.",
 }
 
 // Closed set of actions in the notes right-click menu and Ctrl+K palette.
 Notes_Menu_Action :: enum u32 {
-	None          = 0,
-	New_Note      = 1,
-	Select_All    = 2,
-	Versions      = 3,
+	None       = 0,
+	New_Note   = 1,
+	Select_All = 2,
+	Versions   = 3,
 	Previous_Note = 4,
 	Next_Note     = 5,
 	Delete_Note   = 6,
 	Open_Palette  = 7,
-	Copy          = 8,
-	Cut           = 9,
-	Paste         = 10,
+	Copy  = 8,
+	Cut   = 9,
+	Paste = 10,
 }
 
 notes_ctx_menu: interface.Context_Menu_State
@@ -154,8 +154,8 @@ notes_palette: interface.Command_Palette_State
 notes_ctx_menu_open :: proc "contextless" (x, y, w, h: int) {
 	interface.command_palette_close(&notes_palette)
 	in_notes := session.mode == .Notes
-	has_sel := in_notes && text_model.selection_count(text) > 0
-	items := [10]interface.Context_Menu_Item{
+	has_sel  := in_notes && text_model.selection_count(text) > 0
+	items := [10]interface.Context_Menu_Item {
 		{id = u32(Notes_Menu_Action.Copy), label = "Copy", shortcut = "Ctrl+C", disabled = !has_sel},
 		{id = u32(Notes_Menu_Action.Cut), label = "Cut", shortcut = "Ctrl+X", disabled = !has_sel},
 		{id = u32(Notes_Menu_Action.Paste), label = "Paste", shortcut = "Ctrl+V", disabled = !in_notes},
@@ -173,7 +173,7 @@ notes_ctx_menu_open :: proc "contextless" (x, y, w, h: int) {
 notes_palette_open :: proc "contextless" (h: int) {
 	interface.context_menu_close(&notes_ctx_menu)
 	in_notes := session.mode == .Notes
-	items := [6]interface.Command_Palette_Item{
+	items := [6]interface.Command_Palette_Item {
 		{id = u32(Notes_Menu_Action.New_Note), label = "New note", category = "Notes", shortcut = "Ctrl+N", disabled = !in_notes},
 		{id = u32(Notes_Menu_Action.Versions), label = "Show note versions", category = "History", shortcut = "Ctrl+H", disabled = !in_notes},
 		{id = u32(Notes_Menu_Action.Previous_Note), label = "Previous note", category = "Navigate", shortcut = "Ctrl+PgUp", disabled = !in_notes},
@@ -222,13 +222,13 @@ shown: int = -1 // The note of the text pane: an index of notes.
 // The store thread and the window exchange pointers, never inline buffers.
 initial_text, initial_preview, initial_spare_text: text_model.Text
 initial_layout, initial_preview_layout, initial_spare_layout: text_model.Layout
-text := &initial_text
+text    := &initial_text
 preview := &initial_preview
-layout := &initial_layout
+layout  := &initial_layout
 hidden_layout := &initial_preview_layout
 note_top_row: int
 note_scrolled: bool
-spare_text := &initial_spare_text
+spare_text   := &initial_spare_text
 spare_layout := &initial_spare_layout
 spare_replaced: int
 spare_text_arena, spare_rows_arena: system.Arena
@@ -298,7 +298,7 @@ note_list_arena_grow :: proc "contextless" (user_data: rawptr, current: []note_l
 	if arena == nil || minimum_notes <= 0 {
 		return nil, false
 	}
-	target := max(minimum_notes, len(current) * 2, note_list.NOTE_CAPACITY * 2)
+	target        := max(minimum_notes, len(current) * 2, note_list.NOTE_CAPACITY * 2)
 	bytes, status := system.arena_extend_to(arena, u64(target) * u64(size_of(note_list.Note)))
 	if status != .Succeeded {
 		bytes, status = system.arena_extend_to(arena, u64(minimum_notes) * u64(size_of(note_list.Note)))
@@ -311,7 +311,7 @@ note_list_arena_grow :: proc "contextless" (user_data: rawptr, current: []note_l
 		return nil, false
 	}
 	if intrinsics.atomic_exchange(&note_list_overflow_logged, 1) == 0 {
-		system.log_fact(.Info, Note_List_Overflow{capacity = u64(count)})
+		system.log_fact(.Info, Note_List_Overflow {capacity = u64(count)})
 	}
 	return ([^]note_list.Note)(raw_data(bytes))[:count], true
 }
@@ -320,22 +320,22 @@ note_list_arena_grow :: proc "contextless" (user_data: rawptr, current: []note_l
 // lists and the store thread. A reservation that the budget refuses leaves its
 // zero arena, which refuses each growth: the models then keep their inline tiers.
 arenas_start :: proc "contextless" () {
-	text_arena, _ = system.arena_create(TEXT_RESERVE_PAGES)
-	preview_arena, _ = system.arena_create(TEXT_RESERVE_PAGES)
-	rows_arena, _ = system.arena_create(ROWS_RESERVE_PAGES)
+	text_arena, _         = system.arena_create(TEXT_RESERVE_PAGES)
+	preview_arena, _      = system.arena_create(TEXT_RESERVE_PAGES)
+	rows_arena, _         = system.arena_create(ROWS_RESERVE_PAGES)
 	preview_rows_arena, _ = system.arena_create(ROWS_RESERVE_PAGES)
 	text_model.layout_init_buffer(hidden_layout, nil, system.arena_grow, &preview_rows_arena)
 	spare_text_arena, _ = system.arena_create(TEXT_RESERVE_PAGES)
 	spare_rows_arena, _ = system.arena_create(ROWS_RESERVE_PAGES)
 	text_model.text_init_buffer(spare_text, nil, system.arena_grow, &spare_text_arena)
 	text_model.layout_init_buffer(spare_layout, nil, system.arena_grow, &spare_rows_arena)
-	transfer_arena, _ = system.arena_create(TRANSFER_RESERVE_PAGES)
-	read_arena, _ = system.arena_create(STORE_RESERVE_PAGES)
-	changes.arena, _ = system.arena_create(STORE_RESERVE_PAGES)
-	handoff.arena, _ = system.arena_create(STORE_RESERVE_PAGES)
-	image.arena, _ = system.arena_create(STORE_RESERVE_PAGES)
+	transfer_arena, _     = system.arena_create(TRANSFER_RESERVE_PAGES)
+	read_arena, _         = system.arena_create(STORE_RESERVE_PAGES)
+	changes.arena, _      = system.arena_create(STORE_RESERVE_PAGES)
+	handoff.arena, _      = system.arena_create(STORE_RESERVE_PAGES)
+	image.arena, _        = system.arena_create(STORE_RESERVE_PAGES)
 	wrap_handoff.arena, _ = system.arena_create(STORE_RESERVE_PAGES)
-	notes_arena, _ = system.arena_create(NOTES_LIST_RESERVE_PAGES)
+	notes_arena, _        = system.arena_create(NOTES_LIST_RESERVE_PAGES)
 	store_listed_arena, _ = system.arena_create(NOTES_LIST_RESERVE_PAGES)
 	text_model.text_init_buffer(text, nil, system.arena_grow, &text_arena)
 	text_model.text_init_buffer(preview, nil, system.arena_grow, &preview_arena)
@@ -385,7 +385,7 @@ request_of_note :: proc "contextless" (kind: store_work.Request_Kind, note: ^not
 		return 0, false
 	}
 	request_serial += 1
-	request.serial = request_serial
+	request.serial  = request_serial
 	if !request_put(request) {
 		return 0, false
 	}
@@ -408,7 +408,7 @@ shown_note_problem :: proc "contextless" () -> Window_Problem {
 // shown_text gives the text that the text pane shows: the version chosen
 // in the pane of the versions, or the note.
 shown_text :: proc "contextless" () -> ^text_model.Text {
-	return session.mode == .Versions ? preview : text
+	return session.mode == .Versions ?preview: text
 }
 
 // columns_of_width gives the cells of a row of the text in a window of a
@@ -421,8 +421,8 @@ columns_of_width :: proc "contextless" (window_width: int) -> int {
 
 Response_Sample :: struct {
 	enabled: bool,
-	start, input, layout: u64,
-	bytes, first_row: int,
+	start, input, layout:  u64,
+	bytes, first_row:      int,
 	typed, wheel, resized: bool,
 }
 
@@ -465,23 +465,23 @@ wrap_request :: proc "contextless" () {
 		return
 	}
 	if wrap_state.requested_columns != 0 do return
-	request := store_work.Request{kind = .Wrap, columns = columns, caret = shown_text().caret}
+	request := store_work.Request {kind = .Wrap, columns = columns, caret = shown_text().caret}
 	if session.mode == .Versions {
 		request.wrap_source = .Preview
 	} else if changes.change.before + changes.change.after > 0 {
-		request.wrap_source = .Changes
+		request.wrap_source   = .Changes
 		changes, wrap_handoff = wrap_handoff, changes
 	}
 	if !request_put(&request) {
 		if request.wrap_source == .Changes do changes, wrap_handoff = wrap_handoff, changes
 		return
 	}
-	if request.wrap_source == .Changes do changes.change = {retry_image = session.keeping}
+	if request.wrap_source == .Changes do changes.change = { retry_image = session.keeping }
 	wrap_state = {requested_columns = columns}
 }
 
 wrap_take :: proc "contextless" (result: ^store_work.Result) {
-	stale := wrap_state.stale || wrap_state.requested_columns != columns
+	stale     := wrap_state.stale || wrap_state.requested_columns != columns
 	wrap_state = {}
 	if stale || closing do return
 	if result.status != .Done {
@@ -530,9 +530,11 @@ title_refresh :: proc "contextless" () {
 	}
 	first: [TITLE_READ_BYTES]u8
 	count := min(text_model.text_length(text), len(first))
-	for place in 0 ..< count {
+
+	for place in 0..<count {
 		first[place] = text_model.byte_at(text, place)
 	}
+
 	note_list.title_set(note, first[:count])
 }
 
@@ -568,14 +570,14 @@ commit :: proc "contextless" () -> bool {
 		problem_shown = .Busy
 		return false
 	}
-	changes.change = {}
-	retry_paused = false
+	changes.change      = {}
+	retry_paused        = false
 	change_wait.waiting = false
 	if problem_shown == .Busy do problem_shown = .None
 	return true
 }
 
-Navigation :: enum {None, Show, New, Versions, Delete}
+Navigation :: enum { None, Show, New, Versions, Delete }
 pending_navigation: Navigation
 pending_index: int
 retry_paused: bool
@@ -606,7 +608,7 @@ navigation_resume :: proc "contextless" () {
 close_requested :: proc "contextless" () {
 	closing = true
 	pending_navigation = .None
-	retry_paused = false
+	retry_paused       = false
 }
 
 close_update :: proc "contextless" (window: ^display.Window) {
@@ -624,7 +626,7 @@ save_due :: proc "contextless" (now: u64) -> bool {
 // change_end records a change of the text: it waits for the pause.
 change_end :: proc "contextless" (unchanged: int) {
 	pending_navigation = .None
-	retry_paused = false
+	retry_paused       = false
 	save_edit(changes, text, unchanged)
 	note_list.change_wait_mark(&change_wait, system.time())
 	if problem_shown == .Full || problem_shown == .Selection || problem_shown == .Busy {
@@ -637,7 +639,7 @@ change_end :: proc "contextless" (unchanged: int) {
 // The read hold protects the exchanged objects until result_apply returns.
 prepared_take :: proc "contextless" (target: ^^text_model.Text) {
 	wrap_invalidate()
-	target^, spare_text = spare_text, target^
+	target^, spare_text  = spare_text, target^
 	layout, spare_layout = spare_layout, layout
 	scroll_to_caret()
 }
@@ -656,7 +658,7 @@ room_for :: proc "contextless" (needed: int) -> bool {
 // before the act started.
 note_load_ask :: proc "contextless" () {
 	changes.change = {}
-	_, _ = text_model.text_load(text, nil)
+	_, _  = text_model.text_load(text, nil)
 	note := note_list.note_at(&notes, shown)
 	if note == nil || note.name_count == 0 || !session.keeping {
 		note_session.note_shown_new(&session)
@@ -685,7 +687,7 @@ note_show :: proc "contextless" (index: int) {
 	if !commit_before_navigation(note_session.show_room(&session, change_wait.waiting, target.name_count > 0), .Show, index) {
 		return
 	}
-	wanted := index
+	wanted  := index
 	current := note_list.note_at(&notes, shown)
 	if current != nil && current.name_count == 0 && text_model.text_length(text) == 0 {
 		note_list.list_remove(&notes, shown)
@@ -693,12 +695,12 @@ note_show :: proc "contextless" (index: int) {
 			wanted -= 1
 		}
 	}
-	shown = wanted
-	top_row = 0
+	shown         = wanted
+	top_row       = 0
 	problem_shown = shown_note_problem()
 	note_load_ask()
 	layout_refresh()
-	system.log_fact(.Info, Note_Shown{title = title_field(shown_title())})
+	system.log_fact(.Info, Note_Shown {title = title_field(shown_title())})
 }
 
 // note_new makes an empty note at the end of the list and shows it.
@@ -718,11 +720,11 @@ note_new :: proc "contextless" () {
 	shown = index
 	note_session.note_shown_new(&session)
 	changes.change = {}
-	problem_shown = shown_note_problem()
-	_, _ = text_model.text_load(text, nil)
+	problem_shown  = shown_note_problem()
+	_, _    = text_model.text_load(text, nil)
 	top_row = 0
 	layout_refresh()
-	system.log_fact(.Info, Note_Created{notes = u64(notes.count)})
+	system.log_fact(.Info, Note_Created {notes = u64(notes.count)})
 }
 
 // note_delete removes the note shown from the list, and asks the store
@@ -738,8 +740,8 @@ note_delete :: proc "contextless" () {
 	if note == nil {
 		return
 	}
-	next := shown + 1 < notes.count ? shown + 1 : shown - 1
-	next_note := note_list.note_at(&notes, next)
+	next        := shown + 1 < notes.count ?shown + 1: shown - 1
+	next_note   := note_list.note_at(&notes, next)
 	next_stored := next_note != nil && next_note.name_count > 0
 	deleted_stored := note.name_count > 0
 	if !room_for(note_session.delete_room(&session, deleted_stored, next_stored)) {
@@ -753,12 +755,12 @@ note_delete :: proc "contextless" () {
 	}
 	title_buffer: [TITLE_BYTES]u8
 	title := string(title_buffer[:copy(title_buffer[:], note_list.note_title(note))])
-	pending_navigation = .None
-	retry_paused = false
+	pending_navigation  = .None
+	retry_paused        = false
 	change_wait.waiting = false
 	after, _ := note_list.list_remove(&notes, shown)
-	shown = -1
-	system.log_fact(.Info, Note_Deleted{notes = u64(notes.count), title = title_field(title)})
+	shown     = -1
+	system.log_fact(.Info, Note_Deleted {notes = u64(notes.count), title = title_field(title)})
 	if after < 0 {
 		note_new()
 		return
@@ -773,7 +775,7 @@ versions_open :: proc "contextless" () {
 	if shown < 0 || session.loading || session.locked || !session.keeping {
 		return
 	}
-	commit_room := change_wait.waiting && note_session.commit_allowed(&session) ? 1 : 0
+	commit_room := change_wait.waiting && note_session.commit_allowed(&session) ?1: 0
 	if !commit_before_navigation(commit_room + 1, .Versions) {
 		return
 	}
@@ -802,7 +804,7 @@ version_choose :: proc "contextless" (index: int) -> bool {
 	if problem_shown == .Version_Unreadable {
 		problem_shown = shown_note_problem()
 	}
-	_, _ = text_model.text_load(preview, nil)
+	_, _    = text_model.text_load(preview, nil)
 	top_row = 0
 	layout_refresh()
 	return true
@@ -872,7 +874,7 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 		note_session.listed_now(&session, result.status)
 		if result.status == .No_Store {
 			problem_shown = .No_Store
-			system.log_fact(.Info, No_Store{})
+			system.log_fact(.Info, No_Store {})
 			note_new()
 			return
 		}
@@ -887,13 +889,13 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 		newest := note_list.list_newest(&notes)
 		if newest < 0 {
 			if session.keeping {
-				system.log_fact(.Info, New_Store{})
+				system.log_fact(.Info, New_Store {})
 			}
 			note_new()
 			return
 		}
 		note_show(newest)
-		system.log_fact(.Info, Notes_Restored{notes = u64(notes.count), title = title_field(shown_title())})
+		system.log_fact(.Info, Notes_Restored {notes = u64(notes.count), title = title_field(shown_title())})
 	case .Load:
 		switch note_session.load_done(&session, result.status) {
 		case .Text:
@@ -902,25 +904,25 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 			replaced := spare_replaced
 			title_refresh()
 			if replaced > 0 {
-				system.log_fact(.Info, Note_Cleaned{replaced = u64(replaced), title = title_field(shown_title())})
+				system.log_fact(.Info, Note_Cleaned {replaced = u64(replaced), title = title_field(shown_title())})
 			}
 			return
 		case .Empty:
-		// The versions of a damaged object are in the store still: the next
-		// change writes a new text, and the damaged one stays a version.
+			// The versions of a damaged object are in the store still: the next
+			// change writes a new text, and the damaged one stays a version.
 		case .Unreadable:
 			// A note that cannot be read whole is never written: it stays
 			// locked until another note is shown.
 			problem_shown = .Unreadable
 			if result.status == .Too_Long {
 				problem_shown = .Too_Long
-				system.log_fact(.Info, Note_Too_Long{bytes = i64(result.byte_count), limit = STORE_RESERVE_PAGES * system.PAGE_SIZE})
+				system.log_fact(.Info, Note_Too_Long {bytes = i64(result.byte_count), limit = STORE_RESERVE_PAGES * system.PAGE_SIZE})
 			}
 		}
 		layout_refresh()
 	case .Write:
 		kept := result.status == .Done
-		_, _ = note_list.note_write_done(&notes, name, kept, result.generation)
+		_, _  = note_list.note_write_done(&notes, name, kept, result.generation)
 		if response.enabled && kept && !change_wait.waiting {
 			if current := note_list.note_at(&notes, shown); current != nil && note_list.note_name(current) == name {
 				system.log(.Info, "Response saved ", u64(text_model.text_length(text)))
@@ -930,9 +932,9 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 			pending_navigation = .None
 			if current := note_list.note_at(&notes, shown); current != nil && note_list.note_name(current) == name {
 				// Later edits already refer to the image the worker retained.
-				if !change_wait.waiting do changes.change = {retry_image = true}
+				if !change_wait.waiting do changes.change = { retry_image = true }
 				change_wait.waiting = true
-				retry_paused = true
+				retry_paused        = true
 			}
 			problem_shown = .Not_Kept
 			return
@@ -942,13 +944,13 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 		}
 		navigation_resume()
 	case .Versions:
-		count := result.status == .Done ? min(result.byte_count / size_of(storage.Version), VERSION_ROWS_CAPACITY) : 0
+		count := result.status == .Done ?min(result.byte_count / size_of(storage.Version), VERSION_ROWS_CAPACITY): 0
 		if !note_session.versions_done(&session, result.status, count) {
 			return
 		}
 		copy(([^]u8)(&version_rows)[:count * size_of(storage.Version)], read_memory()[:count * size_of(storage.Version)])
 		version_count = count
-		note_top_row = top_row
+		note_top_row  = top_row
 		layout, hidden_layout = hidden_layout, layout
 		if !version_choose(version_count - 1) {
 			note_session.versions_closed(&session)
@@ -972,8 +974,8 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 		if response.enabled do system.log(.Info, "Response preview ", u64(layout.byte_count), " lines ", u64(layout.line_count))
 		row := &version_rows[version_chosen]
 		date_buffer: [DATE_FIELD_BYTES]u8
-		date := row.date != 0 ? calendar.iso_text(date_buffer[:], row.date) : "no date"
-		system.log_fact(.Info, Version_Shown{version = u64(version_count - version_chosen), versions = u64(version_count), generation = row.generation, date = value_kinds.text_field(date, DATE_FIELD_BYTES), title = title_field(text_title(preview))})
+		date := row.date != 0 ?calendar.iso_text(date_buffer[:], row.date): "no date"
+		system.log_fact(.Info, Version_Shown {version = u64(version_count - version_chosen), versions = u64(version_count), generation = row.generation, date = value_kinds.text_field(date, DATE_FIELD_BYTES), title = title_field(text_title(preview))})
 	case .Restore:
 		if !note_session.restore_done(&session, result.status) {
 			problem_shown = .Not_Kept
@@ -981,13 +983,13 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 		}
 		layout, hidden_layout = hidden_layout, layout
 		if restored_note := note_list.note_at(&notes, shown); restored_note != nil {
-			restored_note.generation = result.generation
+			restored_note.generation    = result.generation
 			restored_note.write_refused = false
 		}
 		if problem_shown == .Version_Unreadable || problem_shown == .Not_Kept {
 			problem_shown = shown_note_problem()
 		}
-		system.log_fact(.Info, Version_Restored{generation = restore_generation, commit = result.generation, title = title_field(text_title(preview))})
+		system.log_fact(.Info, Version_Restored {generation = restore_generation, commit = result.generation, title = title_field(text_title(preview))})
 		top_row = 0
 		change_wait.waiting = false
 		// The note is what the store made current: the window loads it,
@@ -1006,11 +1008,13 @@ text_title_buffer: [TITLE_BYTES]u8
 text_title :: proc "contextless" (source: ^text_model.Text) -> string {
 	first: [TITLE_READ_BYTES]u8
 	count := min(text_model.text_length(source), len(first))
-	for place in 0 ..< count {
+
+	for place in 0..<count {
 		first[place] = text_model.byte_at(source, place)
 	}
+
 	title, title_count := note_list.title_of(first[:count])
-	text_title_buffer = title
+	text_title_buffer   = title
 	return string(text_title_buffer[:title_count])
 }
 
@@ -1028,7 +1032,7 @@ insert_typed :: proc "contextless" (character: rune) {
 	case .Too_Long:
 		problem_shown = .Full
 	case .Empty, .Not_Text:
-	// A key with no character of a text: a control key with no action.
+		// A key with no character of a text: a control key with no action.
 	}
 }
 
@@ -1042,7 +1046,7 @@ move :: proc "contextless" (motion: text_model.Motion, extend: bool) {
 // works (internal:notes/note_session).
 key_run :: proc "contextless" (press: interface.Key_Press) {
 	control := press.modifiers & display.MODIFIER_CONTROL != 0
-	shift := press.modifiers & display.MODIFIER_SHIFT != 0
+	shift   := press.modifiers & display.MODIFIER_SHIFT != 0
 	switch session.mode {
 	case .Delete:
 		switch press.code {
@@ -1066,7 +1070,7 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 		case display.KEY_ESCAPE:
 			versions_close()
 		case display.KEY_PAGE_UP, display.KEY_PAGE_DOWN:
-			move(press.code == display.KEY_PAGE_UP ? .Page_Up : .Page_Down, false)
+			move(press.code == display.KEY_PAGE_UP ? .Page_Up: .Page_Down, false)
 		}
 		return
 	case .Notes:
@@ -1111,7 +1115,7 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 		case 'd', 'D':
 			if shown >= 0 && note_session.delete_asked(&session) {
 				pending_navigation = .None
-				system.log_fact(.Info, Delete_Asked{title = title_field(shown_title())})
+				system.log_fact(.Info, Delete_Asked {title = title_field(shown_title())})
 			}
 		case 'h', 'H':
 			if list_keys {
@@ -1227,9 +1231,9 @@ paste_event :: proc "contextless" (window: ^display.Window, event: display.Event
 }
 
 place_of_pointer :: proc "contextless" (x, y: int) -> int {
-	row_in_window := y < text_top ? -1 : (y - text_top) / graphics.CELL_HEIGHT
-	row := clamp(top_row + row_in_window, 0, layout.row_count - 1)
-	column := x < text_left ? 0 : (x - text_left + graphics.CELL_WIDTH / 2) / graphics.CELL_WIDTH
+	row_in_window := y < text_top ? - 1: (y - text_top) / graphics.CELL_HEIGHT
+	row    := clamp(top_row + row_in_window, 0, layout.row_count - 1)
+	column := x < text_left ?0: (x - text_left + graphics.CELL_WIDTH / 2) / graphics.CELL_WIDTH
 	return text_model.place_at_column(layout, shown_text(), row, column)
 }
 
@@ -1240,7 +1244,7 @@ inside :: proc "contextless" (area: interface.Area, x, y: int) -> bool {
 // pointer_event: a press on a row of the pane shows its note or its
 // version; a press in the text places the caret, and a drag selects.
 pointer_event :: proc "contextless" (event: display.Event) {
-	left := event.buttons & display.BUTTON_LEFT != 0
+	left    := event.buttons & display.BUTTON_LEFT != 0
 	pressed := left && pointer_buttons_before & display.BUTTON_LEFT == 0
 	pointer_buttons_before = event.buttons
 	switch {
@@ -1269,22 +1273,23 @@ pointer_event :: proc "contextless" (event: display.Event) {
 
 // row_draw draws the text of one display row, and the selection under it.
 row_draw :: proc "contextless" (table: ^interface.Draw_Table, source: ^text_model.Text, row: int, y: int, first, last: int) {
-	start := int(text_model.layout_row(layout, row).start)
-	end := text_model.row_bytes_end(layout, source, row)
+	start    := int(text_model.layout_row(layout, row).start)
+	end      := text_model.row_bytes_end(layout, source, row)
 	from, to := max(first, start), min(last, end)
 	if from < to {
-		left := text_left + text_model.column_of(layout, source, row, from) * graphics.CELL_WIDTH
+		left  := text_left + text_model.column_of(layout, source, row, from) * graphics.CELL_WIDTH
 		right := text_left + text_model.column_of(layout, source, row, to) * graphics.CELL_WIDTH
 		interface.draw_rectangle(table, left, y, right - left, graphics.CELL_HEIGHT, tokens.surface_chosen)
 	}
 	buffer: [ROW_BUFFER_SIZE]u8
 	count, column, run_column := 0, 0, 0
 	run_selected := false
-	place := start
+	place        := start
+
 	for place < end && count + 4 <= len(buffer) {
 		selected := place >= first && place < last
 		if selected != run_selected && count > 0 {
-			interface.draw_text(table, text_left + run_column * graphics.CELL_WIDTH, y, string(buffer[:count]), run_selected ? tokens.text_on_chosen : tokens.text)
+			interface.draw_text(table, text_left + run_column * graphics.CELL_WIDTH, y, string(buffer[:count]), run_selected ?tokens.text_on_chosen: tokens.text)
 			count = 0
 		}
 		if count == 0 {
@@ -1293,24 +1298,29 @@ row_draw :: proc "contextless" (table: ^interface.Draw_Table, source: ^text_mode
 		value := text_model.byte_at(source, place)
 		if value == text_model.TAB {
 			width := text_model.TAB_WIDTH - column % text_model.TAB_WIDTH
-			for _ in 0 ..< width {
+
+			for _ in 0..<width {
 				buffer[count] = ' '
-				count += 1
+				count        += 1
 			}
+
 			column += width
-			place += 1
+			place  += 1
 		} else {
 			length := text_model.character_length(source, place)
-			for offset in 0 ..< length {
+
+			for offset in 0..<length {
 				buffer[count] = text_model.byte_at(source, place + offset)
-				count += 1
+				count        += 1
 			}
+
 			column += 1
-			place += length
+			place  += length
 		}
 	}
+
 	if count > 0 {
-		interface.draw_text(table, text_left + run_column * graphics.CELL_WIDTH, y, string(buffer[:count]), run_selected ? tokens.text_on_chosen : tokens.text)
+		interface.draw_text(table, text_left + run_column * graphics.CELL_WIDTH, y, string(buffer[:count]), run_selected ?tokens.text_on_chosen: tokens.text)
 	}
 }
 
@@ -1330,17 +1340,17 @@ area_of :: proc "contextless" (index: box_layout.Box_Index) -> interface.Area {
 // layout_build makes the layout tree of the window at its size: the pane,
 // a divider and the text over the status band and the action bar.
 layout_build :: proc "contextless" (window: ^display.Window, table: ^interface.Draw_Table, right_words: string) -> (boxes: Window_Boxes) {
-	width := i32(clamp(window.width, 0, box_layout.LENGTH_LIMIT))
+	width  := i32(clamp(window.width, 0, box_layout.LENGTH_LIMIT))
 	height := i32(clamp(window.height, 0, box_layout.LENGTH_LIMIT))
-	_ = box_layout.tree_begin(&box_tree, width, height, {label = "notes", child_axis = .Y})
-	_, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .X, overflow = {.X = .Clip, .Y = .Clip}})
-	boxes.pane, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(PANE_WIDTH), .Y = box_layout.fill()}})
-	boxes.divider, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(DIVIDER_WIDTH), .Y = box_layout.fill()}})
-	boxes.text_area, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}})
+	_       = box_layout.tree_begin(&box_tree, width, height, {label = "notes", child_axis = .Y})
+	_, _    = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .X, overflow = {.X = .Clip, .Y = .Clip}})
+	boxes.pane, _       = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(PANE_WIDTH), .Y = box_layout.fill()}})
+	boxes.divider, _    = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(DIVIDER_WIDTH), .Y = box_layout.fill()}})
+	boxes.text_area, _  = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}})
 	boxes.scroll_bar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(interface.SCROLL_BAR_THICKNESS), .Y = box_layout.fill()}})
 	_ = box_layout.box_close(&box_tree)
-	right_width := i32(interface.text_measured_width(table, {}, right_words))
-	boxes.status, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(STATUS_HEIGHT)}, child_axis = .X, cross_align = .Center, padding = {.X = tokens.gap, .Y = 0}, gap = 2 * tokens.gap})
+	right_width         := i32(interface.text_measured_width(table, {}, right_words))
+	boxes.status, _      = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(STATUS_HEIGHT)}, child_axis = .X, cross_align = .Center, padding = {.X = tokens.gap, .Y = 0}, gap = 2 * tokens.gap})
 	boxes.status_left, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(graphics.CELL_HEIGHT)}})
 	boxes.status_right, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.text_size(), .Y = box_layout.px(graphics.CELL_HEIGHT)}, text_width = right_width})
 	_ = box_layout.box_close(&box_tree)
@@ -1354,14 +1364,14 @@ pane_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.A
 	interface.draw_rectangle(table, area.x, area.y, area.width, area.height, tokens.surface_card)
 	interface.draw_clip_push(table, area.x, area.y, area.width, area.height)
 	defer interface.draw_clip_pop(table)
-	left := area.x + PANE_PADDING
-	room := area.width - 2 * PANE_PADDING
-	heading := session.mode == .Versions ? "VERSIONS" : "NOTES"
+	left    := area.x + PANE_PADDING
+	room    := area.width - 2 * PANE_PADDING
+	heading := session.mode == .Versions ?"VERSIONS": "NOTES"
 	interface.draw_text(table, left, area.y + (PANE_HEADING_HEIGHT - graphics.CELL_HEIGHT) / 2, heading, tokens.text_dim, interface.FONT_INTERFACE_BOLD)
 	pane_rows_area = {area.x, area.y + PANE_HEADING_HEIGHT, area.width, max(area.height - PANE_HEADING_HEIGHT, 0)}
-	row_room := max(pane_rows_area.height / PANE_ROW_HEIGHT, 1)
-	total := session.mode == .Versions ? version_count : notes.count
-	chosen := session.mode == .Versions ? version_count - 1 - version_chosen : shown
+	row_room      := max(pane_rows_area.height / PANE_ROW_HEIGHT, 1)
+	total         := session.mode == .Versions ?version_count: notes.count
+	chosen        := session.mode == .Versions ?version_count - 1 - version_chosen: shown
 	// The row chosen stays in view: the first row moves only when it leaves.
 	if chosen < pane_first_row {
 		pane_first_row = max(chosen, 0)
@@ -1370,25 +1380,26 @@ pane_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.A
 		pane_first_row = chosen - row_room + 1
 	}
 	pane_first_row = clamp(pane_first_row, 0, max(total - row_room, 0))
-	for row in pane_first_row ..< min(total, pane_first_row + row_room) {
-		y := pane_rows_area.y + (row - pane_first_row) * PANE_ROW_HEIGHT
+
+	for row in pane_first_row..<min(total, pane_first_row + row_room) {
+		y         := pane_rows_area.y + (row - pane_first_row) * PANE_ROW_HEIGHT
 		is_chosen := row == chosen
 		if is_chosen {
 			interface.draw_rectangle(table, area.x, y, area.width, PANE_ROW_HEIGHT, tokens.surface_chosen)
 		}
 		text_y := y + (PANE_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2
-		color := is_chosen ? tokens.text_on_chosen : tokens.text
+		color  := is_chosen ?tokens.text_on_chosen: tokens.text
 		label: string
 		label_buffer: [48]u8
 		if session.mode == .Versions {
 			version := &version_rows[version_count - 1 - row]
-			label = version.date != 0 ? calendar.iso_text(label_buffer[:], version.date) : system.format(label_buffer[:], "generation ", version.generation)
+			label    = version.date != 0 ?calendar.iso_text(label_buffer[:], version.date): system.format(label_buffer[:], "generation ", version.generation)
 		} else {
 			row_note := note_list.note_at(&notes, row)
-			label = row_note != nil ? note_list.note_title(row_note) : ""
+			label     = row_note != nil ?note_list.note_title(row_note): ""
 			if label == "" {
 				label = "empty note"
-				color = is_chosen ? tokens.text_on_chosen : tokens.text_dim
+				color = is_chosen ?tokens.text_on_chosen: tokens.text_dim
 			}
 		}
 		interface.draw_text(table, left, text_y, interface.text_fit(table, {}, label, room), color)
@@ -1396,10 +1407,10 @@ pane_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.A
 }
 
 draw :: proc "contextless" (window: ^display.Window) {
-	frame := interface.window_frame_start(&window_memory, window)
-	table := frame.table
-	tokens, _ = box_layout.tokens_for(graphics.appearance, .Standard)
-	source := shown_text()
+	frame     := interface.window_frame_start(&window_memory, window)
+	table     := frame.table
+	tokens, _  = box_layout.tokens_for(graphics.appearance, .Standard)
+	source    := shown_text()
 	caret_row := text_model.row_of(layout, source.caret)
 	right_buffer: [96]u8
 	right_words := ""
@@ -1429,22 +1440,24 @@ draw :: proc "contextless" (window: ^display.Window) {
 	interface.draw_rectangle(table, divider.x, divider.y, divider.width, divider.height, tokens.divider)
 
 	text_area := area_of(boxes.text_area)
-	text_view = text_area
+	text_view  = text_area
 	text_left, text_top = text_area.x + TEXT_PADDING, text_area.y + TEXT_PADDING
 	rows_now := max((text_area.height - 2 * TEXT_PADDING) / graphics.CELL_HEIGHT, 1)
 	if rows_now != visible_rows {
 		visible_rows = rows_now
 		if session.mode != .Versions && !note_scrolled do scroll_to_caret()
 	}
-	top_row = clamp(top_row, 0, max(layout.row_count - visible_rows, 0))
+	top_row   = clamp(top_row, 0, max(layout.row_count - visible_rows, 0))
 	scrolled := interface.scroll_bar(&frame, area_of(boxes.scroll_bar), interface.identity("notes scroll bar"), .Vertical, {total = layout.row_count, visible = visible_rows, first = top_row}, {}, "", text_area)
 	if scrolled.changed do scroll_to_row(scrolled.first)
 	interface.draw_clip_push(table, text_area.x, text_area.y, text_area.width, text_area.height)
 	first, last := text_model.selection(source)
-	end_row := min(top_row + visible_rows, layout.row_count)
-	for row in top_row ..< end_row {
+	end_row     := min(top_row + visible_rows, layout.row_count)
+
+	for row in top_row..<end_row {
 		row_draw(table, source, row, text_top + (row - top_row) * graphics.CELL_HEIGHT, first, last)
 	}
+
 	if session.mode != .Versions && caret_row >= top_row && caret_row < end_row {
 		caret_column := text_model.column_of(layout, source, caret_row, source.caret)
 		interface.draw_rectangle(table, text_left + caret_column * graphics.CELL_WIDTH, text_top + (caret_row - top_row) * graphics.CELL_HEIGHT, CARET_WIDTH, graphics.CELL_HEIGHT, tokens.text_strong)
@@ -1455,7 +1468,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 	interface.draw_rectangle(table, status.x, status.y, status.width, status.height, tokens.surface_card)
 	interface.draw_rectangle(table, status.x, status.y, status.width, 1, tokens.divider)
 	status_left := area_of(boxes.status_left)
-	left_words := window_problem_texts[problem_shown]
+	left_words  := window_problem_texts[problem_shown]
 	if left_words == "" && wrap_state.refused_columns == columns {
 		left_words = "Not enough memory to fit the text to this width."
 	}
@@ -1497,14 +1510,14 @@ draw :: proc "contextless" (window: ^display.Window) {
 // nothing. Then one loop waits for the events of the window, or for the
 // end of the pause of a change that waits, and draws after each turn.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "notes")
 	if !ok {
 		system.stop(.Failed)
 	}
 	// The limits are constants of this process: a refusal is a fault of
 	// this source, and the window then keeps its size.
-	_, _ = display.resizable_set(&window, {least_width = LEAST_WIDTH, least_height = LEAST_HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT})
+	_, _    = display.resizable_set(&window, {least_width = LEAST_WIDTH, least_height = LEAST_HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT})
 	columns = columns_of_width(window.width)
 	// Before the store thread starts: it reads and writes the memory of the
 	// notes in the arenas.
@@ -1517,14 +1530,16 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if _, status := system.thread_start(store_thread_entry, ctx, STORE_THREAD_STACK_PAGES); status != .Succeeded {
 		system.stop(.Failed)
 	}
-	list_request := store_work.Request{kind = .List, serial = 1}
+	list_request  := store_work.Request {kind = .List, serial = 1}
 	request_serial = 1
 	request_put(&list_request)
 	first_picture := true
+
 	for {
 		// The count of the event before the results: a result put after
 		// the last take ends the wait below.
 		results_seen := system.event_count(&results_event)
+
 		for result_take(&window_result) {
 			result_apply(&window_result)
 			// The window took the bytes of the result, or dropped it: the
@@ -1534,6 +1549,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				system.event_wake(&read_released_event)
 			}
 		}
+
 		// At a close, the change is due as soon as no Write runs: a Write in
 		// flight wakes this loop with its result.
 		if save_due(system.time()) {
@@ -1546,14 +1562,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		response_report()
 		if first_picture {
 			first_picture = false
-			system.log_fact(.Info, First_Picture_Presented{})
+			system.log_fact(.Info, First_Picture_Presented {})
 		}
 		close_update(&window)
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		system.wait_event(&wait, &results_event, results_seen)
 		deadline, has_deadline := note_list.change_wait_deadline(&change_wait)
-		wait_until := has_deadline && !retry_paused && !write_gate.in_flight ? deadline : system.WAIT_FOREVER
+		wait_until := has_deadline && !retry_paused && !write_gate.in_flight ?deadline: system.WAIT_FOREVER
 		if repeat_at := window_memory.drawing.state.scroll_bar_repeat_at; repeat_at != 0 {
 			wait_until = min(wait_until, repeat_at)
 		}
@@ -1561,6 +1577,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if response.enabled {
 			response = {enabled = true, start = system.nanoseconds(), bytes = text_model.text_length(text), first_row = top_row}
 		}
+
 		for event in display.next_event(&window) {
 			switch event.kind {
 			case .Pointer:
@@ -1569,12 +1586,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// layout, which the window scrolls when it does not fit.
 				// An event over a bar with no drag of the text is the bar's.
 				place, in_layout, _ := interface.window_scroll_event(&window_memory.drawing, &window, event, .Every_Event)
-				left_pressed := (event.buttons & display.BUTTON_LEFT != 0) && (pointer_buttons_before & display.BUTTON_LEFT == 0)
-				right_pressed := (event.buttons & display.BUTTON_RIGHT != 0) && (pointer_buttons_before & display.BUTTON_RIGHT == 0)
+				left_pressed        := (event.buttons & display.BUTTON_LEFT != 0) && (pointer_buttons_before & display.BUTTON_LEFT == 0)
+				right_pressed       := (event.buttons & display.BUTTON_RIGHT != 0) && (pointer_buttons_before & display.BUTTON_RIGHT == 0)
 				if in_layout && right_pressed {
 					notes_ctx_menu_open(place.x, place.y, window.width, window.height)
 					window_memory.drawing.input.pressed = false
-					window_memory.drawing.input.wheel -= event.wheel
+					window_memory.drawing.input.wheel  -= event.wheel
 					pointer_buttons_before = event.buttons
 					continue
 				}
@@ -1584,7 +1601,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						notes_menu_action_run(&window, res.triggered_id, window.height)
 					}
 					window_memory.drawing.input.pressed = false
-					window_memory.drawing.input.wheel -= event.wheel
+					window_memory.drawing.input.wheel  -= event.wheel
 					pointer_buttons_before = event.buttons
 					continue
 				}
@@ -1594,7 +1611,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						notes_menu_action_run(&window, res.triggered_id, window.height)
 					}
 					window_memory.drawing.input.pressed = false
-					window_memory.drawing.input.wheel -= event.wheel
+					window_memory.drawing.input.wheel  -= event.wheel
 					pointer_buttons_before = event.buttons
 					continue
 				}
@@ -1639,7 +1656,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						continue
 					}
 				}
-				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
+				press := interface.Key_Press {code = event.code, character = event.character, modifiers = event.modifiers}
 				key_run(press)
 			case .Copy_Asked:
 				copy_event(&window, event.copy_action)
@@ -1658,9 +1675,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			case .Close_Asked:
 				close_requested()
 			case .None, .Go_To, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed:
-			// next_event never gives None, and this window does nothing for the other events.
+				// next_event never gives None, and this window does nothing for the other events.
 			}
 		}
+
 		if response.enabled && response.start != 0 {
 			response.input = system.nanoseconds() - response.start - response.layout
 		}

@@ -36,11 +36,11 @@ probes_give_up :: proc(t: ^testing.T) {
 	defer link_free(link)
 	link.transfer = {total = 120_000, reading = false}
 	connect(&link.sides[0].table, ADDRESS_B, PORT_B, link.now)
-	link_run(link, 3_000_000, proc(link: ^Link) -> bool {return false}, transfer_work)
+	link_run(link, 3_000_000, proc(link: ^Link) -> bool { return false }, transfer_work)
 	a := &link.sides[0].connections[0]
 	testing.expect_value(t, a.send_window, u32(0))
 	link.block = true
-	ok := link_run(link, 1_000_000_000, proc(link: ^Link) -> bool {return .Timed_Out in link.sides[0].seen})
+	ok        := link_run(link, 1_000_000_000, proc(link: ^Link) -> bool { return .Timed_Out in link.sides[0].seen })
 	testing.expect(t, ok)
 }
 
@@ -58,7 +58,7 @@ syn_received_ends_soon :: proc(t: ^testing.T) {
 	b := &link.sides[1].connections[0]
 	testing.expect_value(t, b.state, State.Syn_Received)
 	start := link.now
-	ok := link_run(link, 300_000_000, proc(link: ^Link) -> bool {return .Timed_Out in link.sides[1].seen})
+	ok    := link_run(link, 300_000_000, proc(link: ^Link) -> bool { return .Timed_Out in link.sides[1].seen })
 	testing.expect(t, ok)
 	testing.expect(t, link.now - start < 20_000_000, "the passive record ended soon")
 }
@@ -87,16 +87,18 @@ answers_are_limited :: proc(t: ^testing.T) {
 	if !established(t, link) {
 		return
 	}
-	a := &link.sides[0].connections[0]
-	b := &link.sides[1].connections[0]
+	a      := &link.sides[0].connections[0]
+	b      := &link.sides[1].connections[0]
 	before := link.sides[1].sent_out
+
 	// One segment each 500 us, for 100 ms: each one comes in its own step.
-	for index in 0 ..< 100 {
+	for index in 0..<100 {
 		inject(link, {source_port = a.local_port, destination_port = PORT_B, sequence = b.receive_next + 1000 + u32(index), flags = {.Rst}})
 		wait(link, 500)
 		inject(link, {source_port = a.local_port, destination_port = PORT_B, sequence = b.receive_next + 500_000, flags = {.Ack}, acknowledgment = b.send_next})
 		wait(link, 500)
 	}
+
 	testing.expect(t, link.sides[1].sent_out - before <= ANSWER_LIMIT, "answers to 200 segments are bounded by ANSWER_LIMIT")
 	testing.expect_value(t, b.state, State.Established)
 }
@@ -114,7 +116,7 @@ recover_after_a_timeout :: proc(t: ^testing.T) {
 	write(&link.sides[0].table, 0, zeros[:])
 	wait(link, 200)
 	link.block = true
-	link_run(link, 5_000_000, proc(link: ^Link) -> bool {return link.sides[0].connections[0].timeouts > 0})
+	link_run(link, 5_000_000, proc(link: ^Link) -> bool { return link.sides[0].connections[0].timeouts > 0 })
 	a := &link.sides[0].connections[0]
 	testing.expect_value(t, a.recover, a.send_most)
 }
@@ -147,8 +149,8 @@ syn_acknowledged_once :: proc(t: ^testing.T) {
 	zeros: [100]u8
 	write(&link.sides[0].table, 0, zeros[:])
 	a.send_unacknowledged = a.initial_send
-	a.send_next = a.initial_send
-	a.send_most = a.initial_send
+	a.send_next    = a.initial_send
+	a.send_most    = a.initial_send
 	b.receive_next = a.initial_send
 	b.receive_edge = b.receive_next + 16_000
 	wait(link, 50_000)
@@ -168,7 +170,7 @@ second_fin :: proc(t: ^testing.T) {
 	a := &link.sides[0].connections[0]
 	b := &link.sides[1].connections[0]
 	close(&link.sides[0].table, 0)
-	link_run(link, 1_000_000, proc(link: ^Link) -> bool {return link.sides[1].connections[0].state == .Close_Wait})
+	link_run(link, 1_000_000, proc(link: ^Link) -> bool { return link.sides[1].connections[0].state == .Close_Wait })
 	next := b.receive_next
 	inject(link, {source_port = a.local_port, destination_port = PORT_B, sequence = next, acknowledgment = b.send_next, flags = {.Fin, .Ack}, window = 8192})
 	wait(link, 1000)
@@ -186,7 +188,7 @@ fin_wait_2_ends :: proc(t: ^testing.T) {
 		return
 	}
 	close(&link.sides[0].table, 0) // B never closes.
-	ok := link_run(link, 120_000_000, proc(link: ^Link) -> bool {return available(&link.sides[0].connections[0])})
+	ok := link_run(link, 120_000_000, proc(link: ^Link) -> bool { return available(&link.sides[0].connections[0]) })
 	testing.expect(t, ok)
 	testing.expect(t, link.now < FIN_WAIT_2 + 2_000_000)
 }
@@ -197,16 +199,20 @@ remote_limit :: proc(t: ^testing.T) {
 	link := link_make(30)
 	defer link_free(link)
 	link.sides[1].table.remote_limit = 2
-	for _ in 0 ..< 3 {
+
+	for _ in 0..<3 {
 		connect(&link.sides[0].table, ADDRESS_B, PORT_B, link.now)
 	}
+
 	wait(link, 100_000)
 	open := 0
+
 	for &item in link.sides[0].connections[:3] {
 		if item.state == .Established {
 			open += 1
 		}
 	}
+
 	testing.expect_value(t, open, 2)
 	testing.expect(t, .Refused in link.sides[0].seen_by[2])
 }
@@ -218,19 +224,21 @@ remote_limit :: proc(t: ^testing.T) {
 syn_to_a_full_table :: proc(t: ^testing.T) {
 	link := link_make(31)
 	defer link_free(link)
-	for _ in 0 ..< CAPACITY {
+
+	for _ in 0..<CAPACITY {
 		connect(&link.sides[0].table, ADDRESS_B, PORT_B, link.now)
 	}
+
 	wait(link, 100_000)
 	inject(link, {source_port = 42000, destination_port = PORT_B, sequence = 9000, flags = {.Syn}, window = 8192})
 	wait(link, 1000)
 	testing.expect_value(t, link.sides[1].table.refused_syns, u64(1))
 	// B closes connection 1 first, then A: B is in TIME-WAIT.
 	close(&link.sides[1].table, 1)
-	link_run(link, 1_000_000, proc(link: ^Link) -> bool {return link.sides[0].connections[1].state == .Close_Wait})
+	link_run(link, 1_000_000, proc(link: ^Link) -> bool { return link.sides[0].connections[1].state == .Close_Wait })
 	close(&link.sides[0].table, 1)
-	link_run(link, 1_000_000, proc(link: ^Link) -> bool {return link.sides[1].connections[1].state == .Time_Wait})
-	old_port := link.sides[1].connections[1].remote_port
+	link_run(link, 1_000_000, proc(link: ^Link) -> bool { return link.sides[1].connections[1].state == .Time_Wait })
+	old_port  := link.sides[1].connections[1].remote_port
 	link.block = true // A must not answer the SYN, ACK with a RST.
 	inject(link, {source_port = 42001, destination_port = PORT_B, sequence = 9000, flags = {.Syn}, window = 8192})
 	wait(link, 100)
@@ -252,8 +260,8 @@ simultaneous_open :: proc(t: ^testing.T) {
 	connect(&link.sides[0].table, ADDRESS_B, 6000, link.now)
 	connect(&link.sides[1].table, ADDRESS_A, 5000, link.now)
 	ok := link_run(link, 5_000_000, proc(link: ^Link) -> bool {
-		return link.sides[0].connections[0].state == .Established && link.sides[1].connections[0].state == .Established
-	})
+			return link.sides[0].connections[0].state == .Established && link.sides[1].connections[0].state == .Established
+		})
 	testing.expect(t, ok)
 	testing.expect(t, .Opened in link.sides[0].seen && .Opened in link.sides[1].seen)
 }
@@ -267,20 +275,24 @@ ranges_full :: proc(t: ^testing.T) {
 	if !established(t, link) {
 		return
 	}
-	a := &link.sides[0].connections[0]
-	b := &link.sides[1].connections[0]
+	a     := &link.sides[0].connections[0]
+	b     := &link.sides[1].connections[0]
 	first := b.receive_next
 	data: [2000]u8
+
 	for &byte, index in data {
 		byte = u8(index * 13)
 	}
+
 	segment :: proc(link: ^Link, port: u16, first: u32, ack: u32, data: []u8, from, to: int) {
 		inject(link, {source_port = port, destination_port = PORT_B, sequence = first + u32(from), acknowledgment = ack, flags = {.Ack}, window = 8192}, data[from:to])
 	}
+
 	// Ranges at 100, 200, ... 900: nine, one more than RANGE_CAPACITY.
-	for index in 1 ..= 9 {
+	for index in 1..=9 {
 		segment(link, a.local_port, first, b.send_next, data[:], index * 100, index * 100 + 50)
 	}
+
 	wait(link, 1000)
 	testing.expect_value(t, b.range_count, RANGE_CAPACITY)
 	// One segment that covers the ranges from 150 to 650.
@@ -303,10 +315,10 @@ changes_at_the_wrap :: proc(t: ^testing.T) {
 	link := link_make(34)
 	defer link_free(link)
 	link.loss, link.reorder, link.duplicate = 50, 50, 50
-	link.sides[0].table.has_initial = true
-	link.sides[0].table.initial = 0xFFFF_0000 // 64 KiB before the wrap.
+	link.sides[0].table.has_initial         = true
+	link.sides[0].table.initial     = 0xFFFF_0000 // 64 KiB before the wrap.
 	link.sides[1].table.has_initial = true
-	link.sides[1].table.initial = 0xFFFF_FFF0
+	link.sides[1].table.initial     = 0xFFFF_FFF0
 	transfer_run(t, link, 300_000)
 	testing.expect(t, link.sides[0].connections[0].retransmissions > 0)
 }
@@ -338,8 +350,8 @@ old_ack_does_not_move_the_window :: proc(t: ^testing.T) {
 	zeros: [3000]u8
 	write(&link.sides[1].table, 0, zeros[:])
 	wait(link, 100_000)
-	a := &link.sides[0].connections[0]
-	b := &link.sides[1].connections[0]
+	a      := &link.sides[0].connections[0]
+	b      := &link.sides[1].connections[0]
 	window := b.send_window
 	inject(link, {source_port = a.local_port, destination_port = PORT_B, sequence = b.receive_next + 1, acknowledgment = b.send_unacknowledged - 1000, flags = {.Ack}, window = 7})
 	wait(link, 1000)
@@ -352,11 +364,11 @@ options_that_break_a_rule :: proc(t: ^testing.T) {
 	segment[12] = 6 << 4
 	segment[20] = 2 // An option of length 0.
 	segment[21] = 0
-	_, ok := header_read(segment[:24])
+	_, ok      := header_read(segment[:24])
 	testing.expect(t, !ok)
 	segment[20] = 8 // An option of length 10 in a header of 24 bytes.
 	segment[21] = 10
-	_, ok = header_read(segment[:24])
+	_, ok       = header_read(segment[:24])
 	testing.expect(t, !ok)
 }
 
@@ -365,7 +377,7 @@ options_that_break_a_rule :: proc(t: ^testing.T) {
 @(private = "file")
 inject_damaged :: proc(link: ^Link, header: Header, data: []u8, changed_byte: int) {
 	offset := header_size(header)
-	flying := Flying{at = link.now, to = 1, from = ADDRESS_A, length = offset + len(data)}
+	flying := Flying {at = link.now, to = 1, from = ADDRESS_A, length = offset + len(data)}
 	copy(flying.bytes[offset:], data)
 	header_write(flying.bytes[:], ADDRESS_A, ADDRESS_B, header, flying.length)
 	flying.bytes[changed_byte] ~= 0x04
@@ -385,15 +397,17 @@ wrong_checksum_is_dropped_and_counted :: proc(t: ^testing.T) {
 		return
 	}
 	wait(link, 100_000) // The delayed ACKs of the handshake are done.
-	a := &link.sides[0].connections[0]
-	b := &link.sides[1].connections[0]
+	a     := &link.sides[0].connections[0]
+	b     := &link.sides[1].connections[0]
 	table := &link.sides[1].table
 	data: [100]u8
+
 	for &byte, index in data {
 		byte = u8(index * 3)
 	}
-	header := Header{source_port = a.local_port, destination_port = PORT_B, sequence = b.receive_next, acknowledgment = b.send_next, flags = {.Ack, .Psh}, window = 8192}
-	untouched := b^
+
+	header      := Header {source_port = a.local_port, destination_port = PORT_B, sequence = b.receive_next, acknowledgment = b.send_next, flags = {.Ack, .Psh}, window = 8192}
+	untouched   := b^
 	sent_before := link.sides[1].sent_out
 	// One bit of the data, then one bit of the sequence number, then a RST
 	// at the exact sequence with one bit of its window changed.
@@ -425,12 +439,12 @@ checksum_holds_the_two_addresses :: proc(t: ^testing.T) {
 	defer link_free(link)
 	link.block = true // A must not answer the SYN, ACK of the last case with a RST.
 	// A SYN to the listen port, written for another destination address.
-	flying := Flying{at = link.now, to = 1, from = ADDRESS_A, length = HEADER}
+	flying := Flying {at = link.now, to = 1, from = ADDRESS_A, length = HEADER}
 	header_write(flying.bytes[:], ADDRESS_A, ADDRESS_B + 1, {source_port = 41003, destination_port = PORT_B, sequence = 9000, flags = {.Syn}, window = 8192}, HEADER)
 	link_push_flying(link, flying)
 	// The same SYN, written from another source address than the one that
 	// the link names.
-	flying = Flying{at = link.now, to = 1, from = ADDRESS_A, length = HEADER}
+	flying = Flying {at = link.now, to = 1, from = ADDRESS_A, length = HEADER}
 	header_write(flying.bytes[:], ADDRESS_A + 1, ADDRESS_B, {source_port = 41003, destination_port = PORT_B, sequence = 9000, flags = {.Syn}, window = 8192}, HEADER)
 	link_push_flying(link, flying)
 	wait(link, 1000)
@@ -451,7 +465,7 @@ checksum_holds_the_two_addresses :: proc(t: ^testing.T) {
 short_segment_is_dropped :: proc(t: ^testing.T) {
 	link := link_make(42)
 	defer link_free(link)
-	flying := Flying{at = link.now, to = 1, from = ADDRESS_A, length = 12}
+	flying := Flying {at = link.now, to = 1, from = ADDRESS_A, length = 12}
 	link_push_flying(link, flying)
 	wait(link, 1000)
 	testing.expect_value(t, link.sides[1].table.bad_checksums, u64(1))
@@ -473,12 +487,12 @@ dropped_segment_of_a_live_connection_names_its_connection :: proc(t: ^testing.T)
 		return
 	}
 	wait(link, 100_000) // The delayed ACKs of the handshake are done.
-	a := &link.sides[0].connections[0]
-	b := &link.sides[1].connections[0]
-	table := &link.sides[1].table
-	header := Header{source_port = a.local_port, destination_port = PORT_B, sequence = b.receive_next, acknowledgment = b.send_next, flags = {.Ack}, window = 8192, mss = 1460}
+	a      := &link.sides[0].connections[0]
+	b      := &link.sides[1].connections[0]
+	table  := &link.sides[1].table
+	header := Header {source_port = a.local_port, destination_port = PORT_B, sequence = b.receive_next, acknowledgment = b.send_next, flags = {.Ack}, window = 8192, mss = 1460}
 	// An option of length 0, with the checksum of these bytes.
-	malformed := Flying{at = link.now, to = 1, from = ADDRESS_A, length = HEADER_MSS}
+	malformed := Flying {at = link.now, to = 1, from = ADDRESS_A, length = HEADER_MSS}
 	header_write(malformed.bytes[:], ADDRESS_A, ADDRESS_B, header, HEADER_MSS)
 	malformed.bytes[21] = 0
 	byte_order.write_u16_big_endian(malformed.bytes[:], 16, checksum(ADDRESS_A, ADDRESS_B, malformed.bytes[:HEADER_MSS]))
@@ -489,7 +503,7 @@ dropped_segment_of_a_live_connection_names_its_connection :: proc(t: ^testing.T)
 	damaged := malformed
 	damaged.bytes[16] ~= 0x40
 	testing.expect(t, !checksum_valid(ADDRESS_A, ADDRESS_B, damaged.bytes[:HEADER_MSS]))
-	untouched := b^
+	untouched   := b^
 	sent_before := link.sides[1].sent_out
 	link_push_flying(link, damaged)
 	link_push_flying(link, malformed)
@@ -510,10 +524,12 @@ dropped_segment_of_a_live_connection_names_its_connection :: proc(t: ^testing.T)
 	testing.expect_value(t, connection_of_segment(table, {remote_address = ADDRESS_A, segment = damaged.bytes[:3]}), -1)
 	// The connection goes on.
 	data: [100]u8
+
 	for &byte, index in data {
 		byte = u8(index * 5)
 	}
-	header.mss = 0
+
+	header.mss   = 0
 	header.flags = {.Ack, .Psh}
 	inject(link, header, data[:])
 	wait(link, 100_000)

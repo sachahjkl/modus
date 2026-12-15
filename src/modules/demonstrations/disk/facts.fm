@@ -17,8 +17,8 @@
 // A run of a measure run: the blocks in one second.
 @(log_fact = "disk: {direction}, {request_blocks} {block_word} in each request, {depth} in flight: {blocks_in_second} blocks in one second, kernel entries for 100 requests: {own_entries} of this process, {service_entries} of the block service, {request_errors} errors")
 Run_Measured :: struct {
-	request_blocks:   u64,
-	depth:            u64,
+	request_blocks: u64,
+	depth: u64,
 	blocks_in_second: u64,
 	own_entries:      u64,
 	service_entries:  u64,
@@ -30,10 +30,10 @@ Run_Measured :: struct {
 // A run of a check, outside a measure run.
 @(log_fact = "disk: {direction}, {request_blocks} {block_word} in each request, {depth} in flight: {requests} requests, kernel entries for 100 requests: {own_entries} of this process, {service_entries} of the block service, {request_errors} errors")
 Run_Checked :: struct {
-	request_blocks:  u64,
-	depth:           u64,
-	requests:        u64,
-	own_entries:     u64,
+	request_blocks: u64,
+	depth:       u64,
+	requests:    u64,
+	own_entries: u64,
 	service_entries: u64,
 	request_errors:  u64,
 	direction:       [8]u8,

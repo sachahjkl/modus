@@ -26,6 +26,7 @@ stage_test_seed :: proc(t: ^testing.T, arena: ^memory.Arena) -> (file: []u8, ok:
 	out_len := 0
 	comment, have_high := false, false
 	high: u8
+
 	for character in text {
 		if comment {
 			comment = character != '\n'
@@ -36,31 +37,32 @@ stage_test_seed :: proc(t: ^testing.T, arena: ^memory.Arena) -> (file: []u8, ok:
 		case '#', ';':
 			comment = true
 			continue
-		case '0' ..= '9':
+		case '0'..='9':
 			digit = character - '0'
-		case 'A' ..= 'F':
+		case 'A'..='F':
 			digit = character - 'A' + 10
-		case 'a' ..= 'f':
+		case 'a'..='f':
 			digit = character - 'a' + 10
 		case:
 			continue
 		}
 		if have_high {
 			bytes[out_len] = (high << 4) | digit
-			out_len += 1
+			out_len       += 1
 		}
-		high = digit
+		high      = digit
 		have_high = !have_high
 	}
+
 	return bytes[:out_len], true
 }
 
 @(private = "file")
 stage_test_sandbox :: proc(sandbox: ^Builder_Sandbox_Spec) {
 	sandbox^ = {}
-	sandbox.builder_hash = stage_builder_hash()
-	sandbox.output_kind = .Blob
-	sandbox.inputs_read_only = true
+	sandbox.builder_hash       = stage_builder_hash()
+	sandbox.output_kind        = .Blob
+	sandbox.inputs_read_only   = true
 	sandbox.output_store_empty = true
 	stage_test_input(sandbox, "source", .Blob)
 	stage_test_input(sandbox, STAGE_INPUT_NAME, .Blob)
@@ -71,8 +73,8 @@ stage_test_input :: proc(sandbox: ^Builder_Sandbox_Spec, name: string, kind: obj
 	input := &sandbox.inputs[sandbox.input_count]
 	copy(input.name_bytes[:], name)
 	input.name_length = u8(len(name))
-	input.kind = kind
-	input.hash = blake3.hash(transmute([]u8)name)
+	input.kind        = kind
+	input.hash        = blake3.hash(transmute([]u8) name)
 	sandbox.input_count += 1
 }
 
@@ -117,6 +119,7 @@ stage_inputs_check_refuses_each_wrong_recipe :: proc(t: ^testing.T) {
 	sandbox.output_kind = .Tree
 	_, refusal = stage_inputs_check(sandbox)
 	testing.expect_value(t, refusal, Recipe_Refusal.Bad_Output_Kind)
+
 	for word in (u8.[0, 3, 255]) {
 		stage_test_sandbox(sandbox)
 		(^u8)(&sandbox.output_kind)^ = word
@@ -131,9 +134,9 @@ stage_inputs_check_refuses_each_wrong_recipe :: proc(t: ^testing.T) {
 
 	// No input stage, and an input stage that is a tree.
 	sandbox^ = {}
-	sandbox.builder_hash = stage_builder_hash()
-	sandbox.output_kind = .Blob
-	sandbox.inputs_read_only = true
+	sandbox.builder_hash       = stage_builder_hash()
+	sandbox.output_kind        = .Blob
+	sandbox.inputs_read_only   = true
 	sandbox.output_store_empty = true
 	_, refusal = stage_inputs_check(sandbox)
 	testing.expect_value(t, refusal, Recipe_Refusal.Not_A_Stage)
@@ -157,9 +160,9 @@ stage_inputs_check_refuses_each_wrong_recipe :: proc(t: ^testing.T) {
 	// A stage with no text, then the recipe of the form: the index of the
 	// input stage.
 	sandbox^ = {}
-	sandbox.builder_hash = stage_builder_hash()
-	sandbox.output_kind = .Blob
-	sandbox.inputs_read_only = true
+	sandbox.builder_hash       = stage_builder_hash()
+	sandbox.output_kind        = .Blob
+	sandbox.inputs_read_only   = true
 	sandbox.output_store_empty = true
 	stage_test_input(sandbox, STAGE_INPUT_NAME, .Blob)
 	stage, refusal = stage_inputs_check(sandbox)
@@ -189,13 +192,13 @@ stage_export_refuses_each_other_form :: proc(t: ^testing.T) {
 	testing.expect(t, !is_stage_of(seed[:47]), "a part of a header is a stage")
 
 	functions := mod.table(seed, .Functions)
-	record := functions.offset + u64(functions.record_size)
+	record    := functions.offset + u64(functions.record_size)
 	Change :: struct {
 		offset: u64,
 		value:  u8,
 		why:    string,
 	}
-	changes := Change .[
+	changes := Change.[
 		{0, 'X', "another magic"},
 		{u64(offset_of(mod.Header, entry_export)), 1, "an entry"},
 		{record + u64(offset_of(mod.Function, parameter_count)), 2, "two parameters"},
@@ -212,13 +215,15 @@ stage_export_refuses_each_other_form :: proc(t: ^testing.T) {
 	]
 	damaged := ([^]u8)(_rt.heap_alloc(len(seed)))[:len(seed)]
 	defer _rt.heap_free(raw_data(damaged))
+
 	for change in changes {
 		copy(damaged, seed)
 		damaged[change.offset] = change.value
 		testing.expect(t, !is_stage_of(damaged), change.why)
 	}
+
 	// Two exports, read from the count of the table Exports.
-	exports := mod.table(seed, .Exports)
+	exports   := mod.table(seed, .Exports)
 	directory := u64(size_of(mod.Header)) + u64(mod.Table_Kind.Exports) * size_of(mod.Table_Entry)
 	copy(damaged, seed)
 	damaged[directory + u64(offset_of(mod.Table_Entry, count))] = 3

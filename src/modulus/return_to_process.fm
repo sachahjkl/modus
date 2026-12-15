@@ -44,9 +44,9 @@ Return_Refusal :: enum u8 {
 
 @(rodata)
 return_refusal_sentences := [Return_Refusal]string {
-	.None                     = "",
-	.Instruction_Address      = "the instruction address is not an address of a process: ",
-	.Stack_Address            = "the stack address is not canonical: ",
+	.None = "",
+	.Instruction_Address = "the instruction address is not an address of a process: ",
+	.Stack_Address = "the stack address is not canonical: ",
 	.Refused_By_The_Processor = "the processor refused the return, with the instruction address ",
 }
 
@@ -88,8 +88,8 @@ address_canonical :: proc "contextless" (address: u64) -> bool {
 // - rip is below USER_END: canonical, and in the half of a process.
 // - rsp is canonical.
 return_frame_prepare :: proc "contextless" (frame: ^Frame) -> (refusal: Return_Refusal, value: u64) {
-	frame.cs = SELECTOR_USER_CODE
-	frame.ss = SELECTOR_USER_DATA
+	frame.cs     = SELECTOR_USER_CODE
+	frame.ss     = SELECTOR_USER_DATA
 	frame.rflags = frame.rflags & RETURN_FLAGS_OF_A_PROCESS | USER_FLAGS
 	#if !TEST_BUILD_SKIPS_THE_INSTRUCTION_ADDRESS_CHECK {
 		if frame.rip >= USER_END {
@@ -111,12 +111,12 @@ process_return_refused :: proc "contextless" (thread: ^Thread, refusal: Return_R
 	control_take()
 	defer control_free()
 	process := &processes[index]
-	taken := process_lock(index)
-	first := process.state != .Stopped && process.state != .None
+	taken   := process_lock(index)
+	first   := process.state != .Stopped && process.state != .None
 	if first {
 		process.stop = {cause = u32(op.Stop_Cause.Cannot_Return), vector = u32(vector), instruction = thread.frame.rip, address = value}
 	}
-	log_with_level(.Warning, "kernel: process ", Module_Name{process_name(process)}, " stopped: the kernel cannot return to its thread: ", return_refusal_sentences[refusal], Hex(value))
+	log_with_level(.Warning, "kernel: process ", Module_Name {process_name(process)}, " stopped: the kernel cannot return to its thread: ", return_refusal_sentences[refusal], Hex(value))
 	process_unlock(index, taken)
 	process_stop(index, .Cannot_Return, .None)
 }
@@ -127,7 +127,7 @@ process_return_refused :: proc "contextless" (thread: ^Thread, refusal: Return_R
 // the kernel stack of this processor, below the copy of the frame of the
 // thread that resume made (processor.asm, resume). The thread is the
 // current thread of this processor: resume returns only to it.
-return_refused_by_the_processor :: proc "contextless" (frame: ^Frame) -> ! {
+return_refused_by_the_processor :: proc "contextless" (frame: ^Frame) -> !{
 	cpu := processor_self()
 	sync_acknowledge(cpu)
 	thread := &threads[cpu.current]
@@ -139,13 +139,13 @@ return_refused_by_the_processor :: proc "contextless" (frame: ^Frame) -> ! {
 // stack of this processor. After a refused return, the frames on the stack
 // are dead: run and resume never return. So a chain of refusals in a row
 // uses the stack of one schedule and one run, whatever its length.
-schedule_on_a_fresh_stack :: proc "contextless" (cpu: ^Processor) -> ! {
+schedule_on_a_fresh_stack :: proc "contextless" (cpu: ^Processor) -> !{
 	#if KERNEL_EDGE_COUNTERS {
 		edge_counting_set(false)
 	}
 	stack_switch(cpu.stack_top, rawptr(schedule_from_the_top))
 }
 
-schedule_from_the_top :: proc "c" () -> ! {
+schedule_from_the_top :: proc "c" () -> !{
 	schedule()
 }

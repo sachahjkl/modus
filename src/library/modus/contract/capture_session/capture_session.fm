@@ -17,20 +17,20 @@ Capture_Target_Kind :: enum u8 {
 }
 
 Capture_Session_State :: enum u8 {
-	Free            = 0,
+	Free = 0,
 	Pending_Consent = 1,
-	Active          = 2,
-	Revoked         = 3,
+	Active  = 2,
+	Revoked = 3,
 }
 
 Capture_Session :: struct {
-	id:               u64,
-	caller_id:        u64,
-	target_kind:      Capture_Target_Kind,
-	target_id:        u64,
-	include_audio:    bool,
-	audio_link_id:    u32,
-	state:            Capture_Session_State,
+	id:        u64,
+	caller_id: u64,
+	target_kind:   Capture_Target_Kind,
+	target_id:     u64,
+	include_audio: bool,
+	audio_link_id: u32,
+	state:         Capture_Session_State,
 	frames_delivered: u64,
 }
 
@@ -63,7 +63,8 @@ capture_request :: proc "contextless" (
 		return 0, false
 	}
 	slot := -1
-	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+
+	for i in 0..<MAX_CAPTURE_SESSIONS {
 		if table.sessions[i].state == .Free {
 			slot = i
 			break
@@ -72,6 +73,7 @@ capture_request :: proc "contextless" (
 			slot = i
 		}
 	}
+
 	if slot < 0 {
 		return 0, false
 	}
@@ -81,13 +83,13 @@ capture_request :: proc "contextless" (
 	}
 	id := table.next_id
 	table.sessions[slot] = Capture_Session {
-		id               = id,
-		caller_id        = caller_id,
-		target_kind      = target_kind,
-		target_id        = target_id,
-		include_audio    = include_audio,
-		audio_link_id    = 0,
-		state            = .Pending_Consent,
+		id        = id,
+		caller_id = caller_id,
+		target_kind   = target_kind,
+		target_id     = target_id,
+		include_audio = include_audio,
+		audio_link_id = 0,
+		state         = .Pending_Consent,
 		frames_delivered = 0,
 	}
 	return id, true
@@ -103,14 +105,16 @@ capture_approve :: proc "contextless" (
 	if table == nil || session_id == 0 {
 		return false
 	}
-	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+
+	for i in 0..<MAX_CAPTURE_SESSIONS {
 		s := &table.sessions[i]
 		if s.id == session_id && s.state == .Pending_Consent {
-			s.state = .Active
-			s.audio_link_id = s.include_audio ? audio_link_id : 0
+			s.state         = .Active
+			s.audio_link_id = s.include_audio ?audio_link_id: 0
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -119,14 +123,16 @@ capture_revoke :: proc "contextless" (table: ^Capture_Session_Table, session_id:
 	if table == nil || session_id == 0 {
 		return false
 	}
-	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+
+	for i in 0..<MAX_CAPTURE_SESSIONS {
 		s := &table.sessions[i]
 		if s.id == session_id && (s.state == .Pending_Consent || s.state == .Active) {
-			s.state = .Revoked
+			s.state         = .Revoked
 			s.audio_link_id = 0
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -137,14 +143,16 @@ capture_revoke_all_for_caller :: proc "contextless" (table: ^Capture_Session_Tab
 		return 0
 	}
 	revoked := 0
-	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+
+	for i in 0..<MAX_CAPTURE_SESSIONS {
 		s := &table.sessions[i]
 		if s.caller_id == caller_id && (s.state == .Pending_Consent || s.state == .Active) {
-			s.state = .Revoked
+			s.state         = .Revoked
 			s.audio_link_id = 0
-			revoked += 1
+			revoked        += 1
 		}
 	}
+
 	return revoked
 }
 
@@ -154,11 +162,13 @@ capture_active_count :: proc "contextless" (table: ^Capture_Session_Table) -> in
 		return 0
 	}
 	count := 0
-	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+
+	for i in 0..<MAX_CAPTURE_SESSIONS {
 		if table.sessions[i].state == .Active {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -184,12 +194,14 @@ capture_find :: proc "contextless" (table: ^Capture_Session_Table, session_id: u
 	if table == nil || session_id == 0 {
 		return nil, false
 	}
-	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+
+	for i in 0..<MAX_CAPTURE_SESSIONS {
 		s := &table.sessions[i]
 		if s.state != .Free && s.id == session_id {
 			return s, true
 		}
 	}
+
 	return nil, false
 }
 

@@ -102,7 +102,7 @@ Expected_Row :: struct {
 	layer: datagram.Layer,
 }
 @(rodata)
-expected_machine_rows := Expected_Row .[
+expected_machine_rows := Expected_Row.[
 	{.Too_Short, .Ethernet},
 	{.Unsupported, .Ethernet},
 	{.Bad_Checksum, .Ipv4},
@@ -136,8 +136,7 @@ HEIGHT :: 700
 #assert(HEIGHT == MEASURES_Y + 3 * LINE + graphics.LINE_HEIGHT + 8)
 #assert(HEIGHT <= 712) // The window bound of 768 lines, less the bar and the title of the window.
 // The tool counts the module, its load, its stacks and its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
-
+MODULE_BUDGET :: system.Stated_Budget {window_width = WIDTH, window_height = HEIGHT}
 
 Case :: struct {
 	text:   string,
@@ -168,10 +167,10 @@ inspect: bool // The grant has the right Inspect: the facts of the machine.
 // note keeps the answer of a case for the window. The case writes its own
 // log fact, with the values of its answer as fields.
 note :: proc "contextless" (text: string, right: bool, parts: ..system.Part) {
-	item := &cases[case_count]
-	item.text = text
-	item.right = right
-	item.count = len(system.format(item.answer[:], ..parts))
+	item       := &cases[case_count]
+	item.text   = text
+	item.right  = right
+	item.count  = len(system.format(item.answer[:], ..parts))
 	case_count += 1
 }
 
@@ -186,7 +185,8 @@ request :: proc "contextless" (command: datagram.Command, tag: u32, values: [7]u
 // request_word sends one record with the word of its kind as it is: the
 // cases of the words that name no command send it.
 request_word :: proc "contextless" (word: u32, tag: u32, values: [7]u64 = {}) {
-	record := ring.Record{kind = word, tag = tag, values = values}
+	record := ring.Record {kind = word, tag = tag, values = values}
+
 	for !system.send(&datagrams.commands, record) {
 		wait: system.Wait
 		system.wait_room(&wait, &datagrams.commands)
@@ -223,6 +223,7 @@ call_word :: proc "contextless" (word: u32, values: [7]u64 = {}) -> (record: rin
 	next_tag += 1
 	request_word(word, next_tag, values)
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for {
 		record = answer(deadline) or_return
 		if record.tag == next_tag {
@@ -249,7 +250,7 @@ data_of :: proc "contextless" (place: int) -> []u8 {
 // whose count bytes of data are at data_of(place), and gives the bytes of
 // the whole datagram: the count of its Send. 0: the data is too large.
 datagram_write :: proc "contextless" (place: int, count: int, port: u16 = ECHO_PORT, source_port: u16 = 0) -> int {
-	return network.udp_header_write(place_of(place), local_address, GATEWAY, source_port != 0 ? source_port : local_port, port, count)
+	return network.udp_header_write(place_of(place), local_address, GATEWAY, source_port != 0 ?source_port: local_port, port, count)
 }
 
 // send sends count bytes of data that are at data_of(place).
@@ -258,24 +259,26 @@ send :: proc "contextless" (place: int, count: int) {
 }
 
 address_text :: proc "contextless" (buffer: []u8, address: u32) -> string {
-	writer := system.Writer{buffer = buffer}
+	writer := system.Writer {buffer = buffer}
 	network.address_write(&writer, address)
 	return system.written(&writer)
 }
 
 hardware_text :: proc "contextless" (buffer: []u8, value: u64) -> string {
-	writer := system.Writer{buffer = buffer}
+	writer := system.Writer {buffer = buffer}
 	address: network.Hardware
+
 	for &byte, index in address {
 		byte = u8(value >> (8 * uint(index)))
 	}
+
 	network.hardware_write(&writer, address)
 	return system.written(&writer)
 }
 
 hundredths :: proc "contextless" (buffer: []u8, value: u64) -> string {
 	tenths := value % 100
-	return system.format(buffer, value / 100, ".", tenths < 10 ? "0" : "", tenths)
+	return system.format(buffer, value / 100, ".", tenths < 10 ?"0": "", tenths)
 }
 
 // datagram_wait waits for the answer of one datagram: the Receive of a
@@ -289,8 +292,8 @@ datagram_wait :: proc "contextless" (deadline: u64) -> (place: int, data: []u8, 
 		if record.tag >= SEND_TAG || record.kind != u32(call_outcome.Call_Outcome.Succeeded) {
 			continue
 		}
-		place = int(record.tag)
-		whole := place_of(place)[:min(record.values[1], PLACE_SIZE)]
+		place         = int(record.tag)
+		whole        := place_of(place)[:min(record.values[1], PLACE_SIZE)]
 		found, right := network.udp_data_read(whole, u32(record.values[2]), local_address, .Verify)
 		if right {
 			return place, found, record.values[2], record.values[3], true
@@ -315,8 +318,8 @@ cases_run :: proc "contextless" () {
 	inspect = grant.inspect
 	local_address, local_port = u32(info.values[0]), u16(info.values[1])
 	link_right := link && grant_known && info.values[0] == LOCAL && info.values[3] == 24 && info.values[5] == 1 && grant.address == GATEWAY && grant.port == ECHO_PORT && !grant.tcp
-	note("the link and the address", link_right, address_text(text[:], u32(info.values[0])), "/24, the link is ", info.values[5] == 1 ? "up, " : "down, ", hardware_text(other[:], info.values[4]))
-	system.log_fact(.Info, Link_And_Address{address = value_kinds.text_field(address_text(text[:], u32(info.values[0])), ADDRESS_FIELD_BYTES), link = value_kinds.text_field(info.values[5] == 1 ? "up" : "down", LINK_FIELD_BYTES), hardware = value_kinds.text_field(hardware_text(other[:], info.values[4]), HARDWARE_FIELD_BYTES), wrong_mark = wrong_mark_field(link_right)})
+	note("the link and the address", link_right, address_text(text[:], u32(info.values[0])), "/24, the link is ", info.values[5] == 1 ?"up, ": "down, ", hardware_text(other[:], info.values[4]))
+	system.log_fact(.Info, Link_And_Address {address = value_kinds.text_field(address_text(text[:], u32(info.values[0])), ADDRESS_FIELD_BYTES), link = value_kinds.text_field(info.values[5] == 1 ?"up": "down", LINK_FIELD_BYTES), hardware = value_kinds.text_field(hardware_text(other[:], info.values[4]), HARDWARE_FIELD_BYTES), wrong_mark = wrong_mark_field(link_right)})
 
 	// 2. The hardware address of the gateway (ARP).
 	start := system.cycles()
@@ -324,29 +327,30 @@ cases_run :: proc "contextless" () {
 	took := microseconds(system.cycles() - start)
 	resolved_right := has_resolved && resolved.kind == u32(call_outcome.Call_Outcome.Succeeded) && resolved.values[0] != 0 && resolved.values[1] == GATEWAY
 	note("ARP: who has 10.0.2.2", resolved_right, "the gateway answered ", hardware_text(text[:], resolved.values[0]), " in ", took, " us")
-	system.log_fact(.Info, Gateway_Resolved{took = value_kinds.Time_In_Microseconds(took), hardware = value_kinds.text_field(hardware_text(text[:], resolved.values[0]), HARDWARE_FIELD_BYTES), wrong_mark = wrong_mark_field(resolved_right)})
+	system.log_fact(.Info, Gateway_Resolved {took = value_kinds.Time_In_Microseconds(took), hardware = value_kinds.text_field(hardware_text(text[:], resolved.values[0]), HARDWARE_FIELD_BYTES), wrong_mark = wrong_mark_field(resolved_right)})
 
 	// 3. An echo of the gateway (ICMP).
 	start = system.cycles()
 	echo, has_echo := call(.Echo, {0 = GATEWAY, 1 = 1, 2 = 56})
-	took = microseconds(system.cycles() - start)
+	took        = microseconds(system.cycles() - start)
 	echo_right := has_echo && echo.kind == u32(call_outcome.Call_Outcome.Succeeded) && echo.values[0] == 1 && echo.values[1] == 56
 	note("ICMP echo to 10.0.2.2, 56 bytes", echo_right, "the echo reply came in ", took, " us, time to live ", echo.values[2])
-	system.log_fact(.Info, Gateway_Echoed{took = value_kinds.Time_In_Microseconds(took), time_to_live = echo.values[2], wrong_mark = wrong_mark_field(echo_right)})
+	system.log_fact(.Info, Gateway_Echoed {took = value_kinds.Time_In_Microseconds(took), time_to_live = echo.values[2], wrong_mark = wrong_mark_field(echo_right)})
 
 	// 4. A datagram to the echo server, and its answer.
-	for place in 0 ..< RECEIVE_COUNT {
+	for place in 0..<RECEIVE_COUNT {
 		post(place)
 	}
+
 	MESSAGE :: "the first datagram of the network service"
 	copy(data_of(SEND_FIRST), MESSAGE)
 	start = system.cycles()
 	send(SEND_FIRST, len(MESSAGE))
 	place, data, remote, port, has_answer := datagram_wait(system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
-	took = microseconds(system.cycles() - start)
+	took  = microseconds(system.cycles() - start)
 	same := has_answer && string(data) == MESSAGE && remote == GATEWAY && port == ECHO_PORT
 	note("UDP to 10.0.2.2 port 7, 41 bytes", same, "the same 41 bytes came back from ", address_text(text[:], u32(remote)), " port ", port, " in ", took, " us")
-	system.log_fact(.Info, Echo_Server_Answered{remote_port = port, took = value_kinds.Time_In_Microseconds(took), remote = value_kinds.text_field(address_text(text[:], u32(remote)), ADDRESS_FIELD_BYTES), wrong_mark = wrong_mark_field(same)})
+	system.log_fact(.Info, Echo_Server_Answered {remote_port = port, took = value_kinds.Time_In_Microseconds(took), remote = value_kinds.text_field(address_text(text[:], u32(remote)), ADDRESS_FIELD_BYTES), wrong_mark = wrong_mark_field(same)})
 	if has_answer {
 		post(place)
 	}
@@ -358,8 +362,8 @@ cases_run :: proc "contextless" () {
 	// its sentence.
 	sentence: [240]u8
 	refused, has_refused := call(.Send, {0 = (SEND_FIRST + 1) * PLACE_SIZE, 1 = u64(datagram_write(SEND_FIRST + 1, 11, OTHER_PORT)), 2 = GATEWAY})
-	refusal_writer := system.Writer{buffer = sentence[:]}
-	error := network.completion_error_text(&refusal_writer, refused)
+	refusal_writer       := system.Writer {buffer = sentence[:]}
+	error      := network.completion_error_text(&refusal_writer, refused)
 	port_right := has_refused && refused.kind == u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing) && errors.Kind(error.kind) == .No_Grant && error.argument == 3 && error.value == errors.endpoint_pack(GATEWAY, OTHER_PORT) && error.limit == errors.endpoint_pack(GATEWAY, ECHO_PORT)
 	note("UDP to 10.0.2.2 port 9", port_right, "refused: ", system.written(&refusal_writer))
 	if port_right {
@@ -370,7 +374,7 @@ cases_run :: proc "contextless" () {
 
 	// 6. An echo of another address.
 	refused, has_refused = call(.Echo, {0 = 0x0A000203, 1 = 2, 2 = 8})
-	refusal_writer = {buffer = sentence[:]}
+	refusal_writer       = {buffer = sentence[:]}
 	error = network.completion_error_text(&refusal_writer, refused)
 	address_right := has_refused && refused.kind == u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing) && errors.Kind(error.kind) == .No_Grant && error.value == errors.endpoint_pack(0x0A000203, 0)
 	note("ICMP echo to 10.0.2.3", address_right, "refused: ", system.written(&refusal_writer))
@@ -382,8 +386,8 @@ cases_run :: proc "contextless" () {
 
 	// 7. A datagram larger than one frame.
 	refused, has_refused = call(.Send, {0 = 0, 1 = 2000, 2 = GATEWAY})
-	refusal_writer = {buffer = sentence[:]}
-	error = network.completion_error_text(&refusal_writer, refused)
+	refusal_writer       = {buffer = sentence[:]}
+	error        = network.completion_error_text(&refusal_writer, refused)
 	large_right := has_refused && refused.kind == u32(call_outcome.Call_Outcome.Argument_Refused) && errors.Kind(error.kind) == .Too_Long && error.value == 2000 && error.limit == datagram.DATAGRAM_LIMIT
 	note("UDP of 2000 bytes", large_right, "refused, no fragment: ", system.written(&refusal_writer))
 	if large_right {
@@ -398,10 +402,10 @@ cases_run :: proc "contextless" () {
 	// from the local port of its endpoint only.
 	copy(data_of(SEND_FIRST + 2), "a forged source port")
 	refused, has_refused = call(.Send, {0 = (SEND_FIRST + 2) * PLACE_SIZE, 1 = u64(datagram_write(SEND_FIRST + 2, 20, ECHO_PORT, FORGED_SOURCE_PORT)), 2 = GATEWAY})
-	error = errors.completion_record(refused.values)
+	error         = errors.completion_record(refused.values)
 	source_right := has_refused && refused.kind == u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing) && errors.Kind(error.kind) == .No_Grant && error.found == FORGED_SOURCE_PORT && error.limit == errors.endpoint_pack(GATEWAY, ECHO_PORT)
 	note("UDP from the source port 1234", source_right, "refused: the source port ", u64(error.found), " of the header is not the local port of this endpoint, ", u64(local_port))
-	system.log_fact(.Info, Source_Port_Refused{found_port = u64(error.found), local_port = u64(local_port), wrong_mark = wrong_mark_field(source_right)})
+	system.log_fact(.Info, Source_Port_Refused {found_port = u64(error.found), local_port = u64(local_port), wrong_mark = wrong_mark_field(source_right)})
 
 	// A datagram whose length field is not its count of bytes: the field
 	// says one byte more than the Send gives. The network service reads the
@@ -411,28 +415,28 @@ cases_run :: proc "contextless" () {
 	whole_count := datagram_write(SEND_FIRST + 3, 20)
 	byte_order.write_u16_big_endian(place_of(SEND_FIRST + 3), 4, u16(whole_count + 1))
 	refused, has_refused = call(.Send, {0 = (SEND_FIRST + 3) * PLACE_SIZE, 1 = u64(whole_count), 2 = GATEWAY})
-	error = errors.completion_record(refused.values)
+	error         = errors.completion_record(refused.values)
 	length_right := has_refused && refused.kind == u32(call_outcome.Call_Outcome.Argument_Refused) && errors.Kind(error.kind) == .Bad_Value && error.argument == 2 && error.value == i64(whole_count + 1) && error.limit == i64(whole_count) && whole_count == network.UDP_HEADER + 20
 	note("UDP with a wrong length field", length_right, "refused: the length field of the header says ", u64(error.value), " bytes, the Send has ", u64(error.limit))
-	system.log_fact(.Info, Length_Field_Refused{field_bytes = u64(error.value), send_bytes = u64(error.limit), wrong_mark = wrong_mark_field(length_right)})
+	system.log_fact(.Info, Length_Field_Refused {field_bytes = u64(error.value), send_bytes = u64(error.limit), wrong_mark = wrong_mark_field(length_right)})
 
 	// A datagram shorter than the UDP header: it has no ports to check.
 	refused, has_refused = call(.Send, {0 = (SEND_FIRST + 3) * PLACE_SIZE, 1 = network.UDP_HEADER - 1, 2 = GATEWAY})
-	error = errors.completion_record(refused.values)
+	error        = errors.completion_record(refused.values)
 	short_right := has_refused && refused.kind == u32(call_outcome.Call_Outcome.Argument_Refused) && errors.Kind(error.kind) == .Too_Small && error.argument == 2 && error.value == network.UDP_HEADER - 1 && error.limit == datagram.DATAGRAM_LEAST
 	note("UDP of 7 bytes", short_right, "refused: the Send has ", u64(error.value), " bytes, a datagram has ", u64(error.limit), " bytes at least, its header")
-	system.log_fact(.Info, Short_Datagram_Refused{send_bytes = u64(error.value), least_bytes = u64(error.limit), wrong_mark = wrong_mark_field(short_right)})
+	system.log_fact(.Info, Short_Datagram_Refused {send_bytes = u64(error.value), least_bytes = u64(error.limit), wrong_mark = wrong_mark_field(short_right)})
 
 	// 9. The datagram of the peer with a wrong checksum. The peer sent it
 	// before its first answer, so case 4 saw it first: the network service
 	// gave it to this endpoint (the port and the remote are the ones of the
 	// grant), and datagram_wait dropped it.
 	checksum_right := wrong_checksums == 1 && malformed_datagrams == 0
-	note("UDP from 10.0.2.2 port 7 with a wrong checksum", checksum_right, "dropped by this process: ", wrong_checksums, wrong_checksums == 1 ? " datagram" : " datagrams", "; the network service gave it to the endpoint of its port")
+	note("UDP from 10.0.2.2 port 7 with a wrong checksum", checksum_right, "dropped by this process: ", wrong_checksums, wrong_checksums == 1 ?" datagram": " datagrams", "; the network service gave it to the endpoint of its port")
 	if wrong_checksums == 1 {
-		system.log_fact(.Info, Wrong_Checksum_Dropped{datagrams = wrong_checksums, wrong_mark = wrong_mark_field(checksum_right)})
+		system.log_fact(.Info, Wrong_Checksum_Dropped {datagrams = wrong_checksums, wrong_mark = wrong_mark_field(checksum_right)})
 	} else {
-		system.log_fact(.Info, Wrong_Checksums_Dropped{datagrams = wrong_checksums, wrong_mark = wrong_mark_field(checksum_right)})
+		system.log_fact(.Info, Wrong_Checksums_Dropped {datagrams = wrong_checksums, wrong_mark = wrong_mark_field(checksum_right)})
 	}
 
 	// 10 and 11. The frames that the network service refused. The peer sent
@@ -445,9 +449,10 @@ cases_run :: proc "contextless" () {
 	own_rows, own_right, machine_rows, machine_found: int
 	machine_total: u64
 	own_from: u64
+
 	for row in rows {
 		buffer: [128]u8
-		writer := system.Writer{buffer = buffer[:]}
+		writer := system.Writer {buffer = buffer[:]}
 		network.problem_write(&writer, row.last)
 		switch row.scope {
 		case .Endpoint:
@@ -455,50 +460,53 @@ cases_run :: proc "contextless" () {
 			// Its own row names the port of its own grant, and nothing else.
 			if row.last.kind == .Not_Granted && row.last.layer == .Udp && row.last.limit == ECHO_PORT {
 				own_right += 1
-				own_from = u64(row.last.value)
+				own_from   = u64(row.last.value)
 			}
-			system.log_fact(.Info, Refused_For_Endpoint{count = row.count, problem = value_kinds.text_field(system.written(&writer), PROBLEM_FIELD_BYTES)})
+			system.log_fact(.Info, Refused_For_Endpoint {count = row.count, problem = value_kinds.text_field(system.written(&writer), PROBLEM_FIELD_BYTES)})
 		case .Machine:
-			machine_rows += 1
+			machine_rows  += 1
 			machine_total += row.count
+
 			for wanted in expected_machine_rows {
 				if row.last.kind == wanted.kind && row.last.layer == wanted.layer {
 					machine_found += 1
 				}
 			}
-			system.log_fact(.Info, Refused_For_Machine{count = row.count, problem = value_kinds.text_field(system.written(&writer), PROBLEM_FIELD_BYTES)})
+
+			system.log_fact(.Info, Refused_For_Machine {count = row.count, problem = value_kinds.text_field(system.written(&writer), PROBLEM_FIELD_BYTES)})
 		case:
 			machine_rows += 1000 // A scope that the contract does not have.
 		}
 	}
+
 	row_right := has_problems && own_rows == 1 && own_right == 1 && own_from == OTHER_PORT
 	note("UDP from 10.0.2.2 port 9 to this endpoint", row_right, "refused: from port ", own_from, "; a row of this endpoint")
-	system.log_fact(.Info, Endpoint_Row_Found{from_port = own_from, wrong_mark = wrong_mark_field(row_right)})
+	system.log_fact(.Info, Endpoint_Row_Found {from_port = own_from, wrong_mark = wrong_mark_field(row_right)})
 	if inspect {
 		rows_right := has_problems && machine_found == len(expected_machine_rows) && machine_rows == len(expected_machine_rows)
 		note("malformed frames from the wire", rows_right, machine_total, " refused in ", u64(machine_rows), " kinds, ", u64(machine_found), " of ", u64(len(expected_machine_rows)), " expected; no fault")
-		system.log_fact(.Info, Machine_Rows_Found{refused = machine_total, kinds = u64(machine_rows), found = u64(machine_found), expected = u64(len(expected_machine_rows)), wrong_mark = wrong_mark_field(rows_right)})
+		system.log_fact(.Info, Machine_Rows_Found {refused = machine_total, kinds = u64(machine_rows), found = u64(machine_found), expected = u64(len(expected_machine_rows)), wrong_mark = wrong_mark_field(rows_right)})
 	} else {
 		rows_right := has_problems && machine_rows == 0
 		note("malformed frames from the wire", rows_right, "not shown: the grant has no right Inspect")
-		system.log_fact(.Info, Machine_Rows_Not_Shown{wrong_mark = wrong_mark_field(rows_right)})
+		system.log_fact(.Info, Machine_Rows_Not_Shown {wrong_mark = wrong_mark_field(rows_right)})
 	}
 
 	// 12. The echo requests of the gateway, that the network service answered.
 	statistics, has_statistics := call(.Statistics)
 	if inspect {
-		requests := statistics.values[5]
+		requests       := statistics.values[5]
 		requests_right := has_statistics && requests >= 1
-		note("ICMP echo from 10.0.2.2 to this machine", requests_right, "the network service answered ", requests, requests == 1 ? " request" : " requests")
+		note("ICMP echo from 10.0.2.2 to this machine", requests_right, "the network service answered ", requests, requests == 1 ?" request": " requests")
 		if requests == 1 {
-			system.log_fact(.Info, Echo_Request_Answered{requests = requests, wrong_mark = wrong_mark_field(requests_right)})
+			system.log_fact(.Info, Echo_Request_Answered {requests = requests, wrong_mark = wrong_mark_field(requests_right)})
 		} else {
-			system.log_fact(.Info, Echo_Requests_Answered{requests = requests, wrong_mark = wrong_mark_field(requests_right)})
+			system.log_fact(.Info, Echo_Requests_Answered {requests = requests, wrong_mark = wrong_mark_field(requests_right)})
 		}
 	} else {
 		requests_right := has_statistics && statistics.values[5] == 0
 		note("ICMP echo from 10.0.2.2 to this machine", requests_right, "not shown: the grant has no right Inspect")
-		system.log_fact(.Info, Echo_Requests_Not_Shown{wrong_mark = wrong_mark_field(requests_right)})
+		system.log_fact(.Info, Echo_Requests_Not_Shown {wrong_mark = wrong_mark_field(requests_right)})
 	}
 }
 
@@ -508,7 +516,7 @@ cases_run :: proc "contextless" () {
 // gives the same words (datagram.command_of_ring_word); this case shows
 // that the service answers what its border decided.
 @(rodata)
-refused_command_words := [3]u32{u32(datagram.Command.None), u32(max(datagram.Command)) + 1, max(u32)}
+refused_command_words := [3]u32 {u32(datagram.Command.None), u32(max(datagram.Command)) + 1, max(u32)}
 
 // command_words_check sends each refused word on the datagram ring, checks
 // that the completion is Bad_Command with the record Unsupported of the
@@ -522,11 +530,11 @@ command_words_check :: proc "contextless" () {
 		after, has_after := call(.Info)
 		right := has_refused && refused.kind == u32(call_outcome.Call_Outcome.Operation_Unsupported) && error.kind == i64(errors.Kind.Unsupported) && error.unit == i64(errors.Unit.None) && error.operation == i64(word) && error.argument == 0 && error.value == i64(word) && has_after && after.kind == u32(call_outcome.Call_Outcome.Succeeded) && after.values[1] == u64(local_port)
 		if right {
-			system.log_fact(.Info, Command_Word_Refused{word = u64(word)})
+			system.log_fact(.Info, Command_Word_Refused {word = u64(word)})
 		} else if has_refused {
-			system.log_fact(.Info, Command_Word_Wrong{word = u64(word), status = u64(refused.kind), error_kind = errors.Kind_Word(error.kind), operation = u64(max(error.operation, 0)), next_status = u64(after.kind)})
+			system.log_fact(.Info, Command_Word_Wrong {word = u64(word), status = u64(refused.kind), error_kind = errors.Kind_Word(error.kind), operation = u64(max(error.operation, 0)), next_status = u64(after.kind)})
 		} else {
-			system.log_fact(.Info, Command_Word_Unanswered{word = u64(word), status = u64(refused.kind), error_kind = errors.Kind_Word(error.kind), operation = u64(max(error.operation, 0)), next_status = u64(after.kind)})
+			system.log_fact(.Info, Command_Word_Unanswered {word = u64(word), status = u64(refused.kind), error_kind = errors.Kind_Word(error.kind), operation = u64(max(error.operation, 0)), next_status = u64(after.kind)})
 		}
 	}
 }
@@ -534,46 +542,53 @@ command_words_check :: proc "contextless" () {
 // measure_round_trips sends one datagram at a time and waits for its answer.
 measure_round_trips :: proc "contextless" () {
 	times: [ROUND_TRIPS]u64
-	for index in 0 ..< ROUND_TRIPS {
+
+	for index in 0..<ROUND_TRIPS {
 		start := system.cycles()
 		send(SEND_FIRST, DATA_BYTES)
 		place, _, _, _, ok := datagram_wait(system.time() + 1000)
-		times[index] = system.cycles() - start
+		times[index]        = system.cycles() - start
 		if !ok {
 			times[index] = max(u64)
 			continue
 		}
 		post(place)
 	}
+
 	// The least and the middle: a sort by insertion of 1000 numbers.
-	for index in 1 ..< ROUND_TRIPS {
+	for index in 1..<ROUND_TRIPS {
 		value := times[index]
 		place := index
+
 		for place > 0 && times[place - 1] > value {
 			times[place] = times[place - 1]
-			place -= 1
+			place       -= 1
 		}
+
 		times[place] = value
 	}
-	round_least = microseconds(times[0])
+
+	round_least  = microseconds(times[0])
 	round_middle = microseconds(times[ROUND_TRIPS / 2])
-	system.log_fact(.Info, Round_Trip_Measured{datagram_size = value_kinds.Size_In_Bytes(DATA_BYTES), least = value_kinds.Time_In_Microseconds(round_least), middle = value_kinds.Time_In_Microseconds(round_middle), trips = u64(ROUND_TRIPS)})
+	system.log_fact(.Info, Round_Trip_Measured {datagram_size = value_kinds.Size_In_Bytes(DATA_BYTES), least = value_kinds.Time_In_Microseconds(round_least), middle = value_kinds.Time_In_Microseconds(round_middle), trips = u64(ROUND_TRIPS)})
 }
 
 // measure_refusals measures a request that the network service refuses
 // (a Send of 2000 bytes: Too_Large), from the command to its completion.
 measure_refusals :: proc "contextless" () {
 	REFUSALS :: 2000
-	start := system.cycles()
+	start   := system.cycles()
 	refused := 0
-	for _ in 0 ..< REFUSALS {
+
+	for _ in 0..<REFUSALS {
 		record, ok := call(.Send, {0 = 0, 1 = 2000, 2 = GATEWAY})
 		if ok && record.kind == u32(call_outcome.Call_Outcome.Argument_Refused) {
 			refused += 1
 		}
 	}
+
 	nanoseconds := microseconds(system.cycles() - start) * 1000 / REFUSALS
-	system.log_fact(.Info, Refusal_Measured{request = value_kinds.Time_In_Nanoseconds(nanoseconds), refused = u64(refused), requests = u64(REFUSALS)})
+	system.log_fact(.Info, Refusal_Measured {request = value_kinds.Time_In_Nanoseconds(nanoseconds), refused = u64(refused), requests = u64(REFUSALS)})
 }
 
 // measure_checksum measures what this process writes for each datagram
@@ -582,24 +597,29 @@ measure_refusals :: proc "contextless" () {
 measure_checksum :: proc "contextless" () {
 	ROUNDS :: 20_000
 	start := system.cycles()
-	for _ in 0 ..< ROUNDS {
+
+	for _ in 0..<ROUNDS {
 		datagram_write(SEND_FIRST, datagram.DATA_LIMIT)
 	}
+
 	nanoseconds := microseconds(system.cycles() - start) * 1000 / ROUNDS
-	system.log_fact(.Info, Checksum_Measured{datagram_size = value_kinds.Size_In_Bytes(datagram.DATA_LIMIT), header_and_checksum = value_kinds.Time_In_Nanoseconds(nanoseconds)})
+	system.log_fact(.Info, Checksum_Measured {datagram_size = value_kinds.Size_In_Bytes(datagram.DATA_LIMIT), header_and_checksum = value_kinds.Time_In_Nanoseconds(nanoseconds)})
 }
 
 // measure_burst keeps BURST_IN_FLIGHT datagrams in flight for one second:
 // each answer sends the next datagram.
 measure_burst :: proc "contextless" () {
 	before, _ := call(.Statistics)
-	entries := system.kernel_entries()
+	entries   := system.kernel_entries()
 	sent, received: u64
-	for index in 0 ..< BURST_IN_FLIGHT {
+
+	for index in 0..<BURST_IN_FLIGHT {
 		send(SEND_FIRST + index, DATA_BYTES)
 		sent += 1
 	}
+
 	start := system.time()
+
 	for system.time() - start < BURST_TIME {
 		place, _, _, _, ok := datagram_wait(system.time() + 1000)
 		if !ok {
@@ -612,7 +632,9 @@ measure_burst :: proc "contextless" () {
 			sent += 1
 		}
 	}
+
 	elapsed := max(system.time() - start, 1)
+
 	for received < sent {
 		place, _, _, _, ok := datagram_wait(system.time() + 300)
 		if !ok {
@@ -621,15 +643,16 @@ measure_burst :: proc "contextless" () {
 		received += 1
 		post(place)
 	}
-	process := system.kernel_entries() - entries
-	after, _ := call(.Statistics)
-	burst_rate = received * 1000 / elapsed
-	burst_lost = sent - received
+
+	process        := system.kernel_entries() - entries
+	after, _       := call(.Statistics)
+	burst_rate      = received * 1000 / elapsed
+	burst_lost      = sent - received
 	entries_process = process * 100 / max(received, 1)
 	entries_network = (after.values[2] - before.values[2]) * 100 / max(received, 1)
-	entries_frame = (after.values[3] - before.values[3]) * 100 / max(received, 1)
-	system.log_fact(.Info, Burst_Measured{in_flight = u64(BURST_IN_FLIGHT), rate = burst_rate, lost = burst_lost})
-	system.log_fact(.Info, Burst_Entries_Measured{this_process = value_kinds.Hundredths(entries_process), network_service = value_kinds.Hundredths(entries_network), frame_service = value_kinds.Hundredths(entries_frame)})
+	entries_frame   = (after.values[3] - before.values[3]) * 100 / max(received, 1)
+	system.log_fact(.Info, Burst_Measured {in_flight = u64(BURST_IN_FLIGHT), rate = burst_rate, lost = burst_lost})
+	system.log_fact(.Info, Burst_Entries_Measured {this_process = value_kinds.Hundredths(entries_process), network_service = value_kinds.Hundredths(entries_network), frame_service = value_kinds.Hundredths(entries_frame)})
 }
 
 draw :: proc "contextless" (window: ^display.Window) {
@@ -640,18 +663,20 @@ draw :: proc "contextless" (window: ^display.Window) {
 	interface.draw_text(table, LEFT + ANSWER_X, 16 + LINE + 4, "the network answers", graphics.colors.dim)
 	// The cases: each answer whole, on the lines that it needs. Then one
 	// line for the count of the cases with no room.
-	column := interface.column_of({LEFT, 16 + 2 * LINE, WIDTH - 2 * LEFT, CASES_HEIGHT})
+	column    := interface.column_of({LEFT, 16 + 2 * LINE, WIDTH - 2 * LEFT, CASES_HEIGHT})
 	not_shown := 0
+
 	for &item, index in cases[:case_count] {
 		answer_buffer: [280]u8
 		answer := string(item.answer[:item.count])
 		if !item.right {
 			answer = system.format(answer_buffer[:], answer, "  not expected")
 		}
-		if _, drawn := interface.case_lines(&frame, &column, index, item.text, answer, ANSWER_X, graphics.colors.dim, item.right ? graphics.colors.process : graphics.colors.failed, LINE); !drawn {
+		if _, drawn := interface.case_lines(&frame, &column, index, item.text, answer, ANSWER_X, graphics.colors.dim, item.right ?graphics.colors.process: graphics.colors.failed, LINE); !drawn {
 			not_shown += 1
 		}
 	}
+
 	interface.cases_rest_line(&frame, {LEFT, 16 + 2 * LINE + CASES_HEIGHT, WIDTH - 2 * LEFT, LINE}, not_shown, "the log has a line \"net: \" for each")
 	measures_column := interface.column_of({LEFT, MEASURES_Y, WIDTH - 2 * LEFT, HEIGHT - MEASURES_Y})
 	Measure :: struct {
@@ -672,12 +697,14 @@ draw :: proc "contextless" (window: ^display.Window) {
 	} else {
 		measures[0] = {"measures", "not known yet"}
 	}
+
 	for item in measures {
 		if item.name == "" {
 			continue
 		}
-		interface.case_lines(&frame, &measures_column, 1, item.name, item.value, ANSWER_X, graphics.colors.dim, measured ? graphics.colors.text : graphics.colors.dim, LINE)
+		interface.case_lines(&frame, &measures_column, 1, item.name, item.value, ANSWER_X, graphics.colors.dim, measured ?graphics.colors.text: graphics.colors.dim, LINE)
 	}
+
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
 }
 
@@ -692,7 +719,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 // three measures, and writes "net: the measures are done". The process
 // then waits for keys for ever: each key runs `after_key`.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "net")
 	if !ok {
 		system.stop(.Failed)
@@ -700,18 +727,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	boot: op.Boot_Report
 	system.call(.Inspect, u64(ctx.handles[system.GRANT_MACHINE]), u64(op.Inspect_Kind.Boot), 0, u64(uintptr(&boot)), size_of(boot))
 	cycle_frequency = boot.cycle_frequency
-	ring_memory := ctx.handles[datagram.GRANT_RING]
+	ring_memory    := ctx.handles[datagram.GRANT_RING]
 	status: call_outcome.Call_Outcome
 	if datagrams, status = system.ring_open(ring_memory); status != .Succeeded {
-		system.log_fact(.Info, No_Endpoint{})
+		system.log_fact(.Info, No_Endpoint {})
 		system.stop(.Refused)
 	}
 	// The datagram region: the root service made it, with the ring.
-	region_memory := ctx.handles[datagram.GRANT_REGION]
+	region_memory       := ctx.handles[datagram.GRANT_REGION]
 	address, map_status := system.memory_map(region_memory, {.Write})
 	region_pages, size_status := system.memory_size(region_memory)
 	if map_status != .Succeeded || size_status != .Succeeded || region_pages < REGION_PAGES {
-		system.log_fact(.Info, No_Datagram_Region{})
+		system.log_fact(.Info, No_Datagram_Region {})
 		system.stop(.Failed)
 	}
 	region = ([^]u8)(address)
@@ -720,25 +747,29 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	command_words_check()
 	draw(&window)
 	wrong := 0
+
 	for item in cases[:case_count] {
 		if !item.right {
 			wrong += 1
 		}
 	}
+
 	if wrong == 0 {
-		system.log_fact(.Info, Cases_Passed{cases = u64(case_count)})
+		system.log_fact(.Info, Cases_Passed {cases = u64(case_count)})
 	} else {
-		system.log_fact(.Info, Cases_Wrong{wrong = u64(wrong), cases = u64(case_count)})
+		system.log_fact(.Info, Cases_Wrong {wrong = u64(wrong), cases = u64(case_count)})
 	}
 	measure_checksum()
 	measure_round_trips()
 	measure_refusals()
 	measure_burst()
 	measured = true
-	system.log_fact(.Info, Measures_Done{})
+	system.log_fact(.Info, Measures_Done {})
+
 	for {
 		draw(&window)
 		display.wait(&window)
+
 		for event in interface.window_next_event(&window_memory.drawing, &window) {
 			if event.kind == .Key && event.pressed {
 				after_key()
@@ -752,17 +783,17 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 after_key :: proc "contextless" () {
 	copy(data_of(SEND_FIRST), "after a key")
 	sent, has_sent := call(.Send, {0 = SEND_FIRST * PLACE_SIZE, 1 = u64(datagram_write(SEND_FIRST, 11)), 2 = GATEWAY})
-	item := &cases[CASE_CAPACITY - 1]
+	item     := &cases[CASE_CAPACITY - 1]
 	item.text = "UDP to 10.0.2.2 port 7, after a key"
 	switch {
 	case !has_sent:
 		item.count = len(system.format(item.answer[:], "no answer of the network service"))
 		item.right = false
-		system.log_fact(.Info, Key_Datagram_Unanswered{})
+		system.log_fact(.Info, Key_Datagram_Unanswered {})
 	case sent.kind == u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing) && errors.completion_record(sent.values).limit == 0:
-		writer := system.Writer{buffer = item.answer[:]}
+		writer := system.Writer {buffer = item.answer[:]}
 		system.write_part(&writer, "refused, the endpoint has no grant now: ")
-		error := network.completion_error_text(&writer, sent)
+		error     := network.completion_error_text(&writer, sent)
 		item.count = len(system.written(&writer))
 		item.right = true
 		system.log_fact(.Info, Key_Datagram_Refused(errors.error_record_fact_fields(error)))
@@ -771,17 +802,17 @@ after_key :: proc "contextless" () {
 		if ok {
 			post(place)
 		}
-		item.count = len(system.format(item.answer[:], ok ? "sent, and " : "sent, and no ", "answer"))
+		item.count = len(system.format(item.answer[:], ok ?"sent, and ": "sent, and no ", "answer"))
 		item.right = ok && len(data) == 11
 		if ok {
-			system.log_fact(.Info, Key_Datagram_Answered{})
+			system.log_fact(.Info, Key_Datagram_Answered {})
 		} else {
-			system.log_fact(.Info, Key_Datagram_Sent_Without_Answer{})
+			system.log_fact(.Info, Key_Datagram_Sent_Without_Answer {})
 		}
 	case:
-		writer := system.Writer{buffer = item.answer[:]}
+		writer := system.Writer {buffer = item.answer[:]}
 		system.write_part(&writer, "refused: ")
-		error := network.completion_error_text(&writer, sent)
+		error     := network.completion_error_text(&writer, sent)
 		item.count = len(system.written(&writer))
 		item.right = false
 		system.log_fact(.Info, Key_Datagram_Refused_Otherwise(errors.error_record_fact_fields(error)))

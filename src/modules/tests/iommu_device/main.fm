@@ -97,19 +97,19 @@ header: ^Header
 status: ^u8
 requests: u64 // The physical address of the page of the request.
 
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Failed{cause = cause_field(text)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Failed {cause = cause_field(text)})
 	system.stop(.Failed)
 }
 
 // request gives the device one request for the test block: the header, a
 // buffer of one block at a physical address, and the status byte.
 request :: proc "contextless" (kind: Request_Kind, buffer: u64) {
-	header^ = {kind = u32(kind), sector = TEST_BLOCK * (block.BLOCK_SIZE / SECTOR_SIZE)}
-	status^ = 0xFF
-	descriptors := queue.descriptors
+	header^        = {kind = u32(kind), sector = TEST_BLOCK * (block.BLOCK_SIZE / SECTOR_SIZE)}
+	status^        = 0xFF
+	descriptors   := queue.descriptors
 	descriptors[0] = {address = requests, length = size_of(Header), flags = virtio.DESCRIPTOR_NEXT, next = 1}
-	descriptors[1] = {address = buffer, length = block.BLOCK_SIZE, flags = virtio.DESCRIPTOR_NEXT | (kind == .Read ? virtio.DESCRIPTOR_DEVICE_WRITES : 0), next = 2}
+	descriptors[1] = {address = buffer, length = block.BLOCK_SIZE, flags = virtio.DESCRIPTOR_NEXT | (kind == .Read ?virtio.DESCRIPTOR_DEVICE_WRITES: 0), next = 2}
 	descriptors[2] = {address = requests + STATUS_PLACE, length = 1, flags = virtio.DESCRIPTOR_DEVICE_WRITES}
 	virtio.give(&queue, 0)
 	virtio.notify(&queue)
@@ -128,6 +128,7 @@ Outcome :: enum {
 // interrupt, so each wakes this thread. The hang bound only ends a hang.
 request_end :: proc "contextless" () -> Outcome {
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for {
 		wait := system.wait_begin()
 		if _, used := virtio.used(&queue); used {
@@ -154,26 +155,29 @@ CONFIG_CAPACITY_LOW :: 0
 // of the tool. The hang bound only ends a hang.
 capacity_changed :: proc "contextless" (before: u32) -> bool {
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for system.time() < deadline {
 		if virtio.load_32(device.device_config + CONFIG_CAPACITY_LOW) != before {
 			return true
 		}
 	}
+
 	return false
 }
 
 // page_holds says if each byte of one page is value.
 page_holds :: proc "contextless" (bytes: [^]u8, value: u8) -> bool {
-	for index in 0 ..< block.BLOCK_SIZE {
+	for index in 0..<block.BLOCK_SIZE {
 		if bytes[index] != value {
 			return false
 		}
 	}
+
 	return true
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	machine := ctx.handles[pci.GRANT_MACHINE]
 	clients, ring_status := system.ring_open(ctx.handles[block.SERVICE_RING], receive_handles = true)
 	if ring_status != .Succeeded {
@@ -194,9 +198,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// needs a reset wakes the wait of request_end.
 	virtio.store_16(device.common + virtio.COMMON_CONFIG_VECTOR, 0)
 	queues := ctx.handles[pci.GRANT_QUEUES]
-	queue_address, map_status := system.memory_map(queues, {.Write})
+	queue_address, map_status       := system.memory_map(queues, {.Write})
 	queue_physical, physical_status := system.memory_physical(machine, queues)
-	queue_pages, queue_status := system.memory_size(queues)
+	queue_pages, queue_status       := system.memory_size(queues)
 	if map_status != .Succeeded || physical_status != .Succeeded || queue_status != .Succeeded || queue_pages < pci.QUEUE_PAGES {
 		fail("no memory for the queue")
 	}
@@ -204,8 +208,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if queue, queue_error = virtio.queue_start(&device, 0, uintptr(queue_address), queue_physical, 3, 0); queue_error != .None {
 		fail("the queue of the device did not start")
 	}
-	header = (^Header)(uintptr(queue_address) + PAGE_REQUESTS * system.PAGE_SIZE)
-	status = (^u8)(uintptr(queue_address) + PAGE_REQUESTS * system.PAGE_SIZE + STATUS_PLACE)
+	header   = (^Header)(uintptr(queue_address) + PAGE_REQUESTS * system.PAGE_SIZE)
+	status   = (^u8)(uintptr(queue_address) + PAGE_REQUESTS * system.PAGE_SIZE + STATUS_PLACE)
 	requests = queue_physical + PAGE_REQUESTS * system.PAGE_SIZE
 	virtio.ready(&device)
 
@@ -215,16 +219,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if data_status != .Succeeded {
 		fail("no memory for the data")
 	}
-	data_address, data_map_status := system.memory_map(data, {.Write})
+	data_address, data_map_status       := system.memory_map(data, {.Write})
 	data_physical, data_physical_status := system.memory_physical(machine, data)
 	if data_map_status != .Succeeded || data_physical_status != .Succeeded {
 		fail("no address for the data")
 	}
 	bytes := ([^]u8)(data_address)
-	for index in 0 ..< block.BLOCK_SIZE {
+
+	for index in 0..<block.BLOCK_SIZE {
 		bytes[index] = PATTERN_WRITTEN
 		bytes[block.BLOCK_SIZE + index] = 0
 	}
+
 	request(.Write, data_physical)
 	written := request_end()
 	request(.Read, data_physical + block.BLOCK_SIZE)
@@ -232,7 +238,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if written != .Used || read != .Used || status^ != 0 || !page_holds(([^]u8)(uintptr(data_address) + block.BLOCK_SIZE), PATTERN_WRITTEN) {
 		fail("a block written from a declared page and read into another declared page did not arrive")
 	}
-	system.log_fact(.Info, Block_Arrived{})
+	system.log_fact(.Info, Block_Arrived {})
 	// The message interrupt of each request: through its entry, which names
 	// this device. Each interrupt wakes the wait; the hang bound only ends a
 	// hang.
@@ -242,8 +248,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
-		wait := system.wait_begin()
+		wait       := system.wait_begin()
 		counted, _ := system.call(.Interrupt_Read, u64(interrupt))
 		interrupts += counted[0]
 		if interrupts != 0 || system.time() >= deadline {
@@ -251,16 +258,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		system.wait_end(&wait, deadline)
 	}
+
 	if interrupts == 0 {
 		fail("the device ended its requests, and no message interrupt arrived before the hang bound")
 	}
-	system.log_fact(.Info, Interrupt_Arrived{})
+	system.log_fact(.Info, Interrupt_Arrived {})
 
 	// 2. Messages that no entry gives this device: a read of a block of
 	// zeros into the interrupt addresses, so each message has the value 0.
-	for index in 0 ..< block.BLOCK_SIZE {
+	for index in 0..<block.BLOCK_SIZE {
 		bytes[index] = 0
 	}
+
 	request(.Write, data_physical)
 	zeroed := request_end()
 	request(.Read, FORGED_MESSAGE_ADDRESS)
@@ -268,7 +277,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if zeroed != .Used || forged != .Used {
 		fail("a read into the interrupt addresses: the device did not give the request back")
 	}
-	system.log_fact(.Info, Interrupt_Addresses_Refused{})
+	system.log_fact(.Info, Interrupt_Addresses_Refused {})
 
 	// 3. A page that this service declares, then no longer holds: it closes
 	// its handle and keeps its mapping, so it can still read the page. The
@@ -277,15 +286,17 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if page_status != .Succeeded {
 		fail("no memory for the page that is not declared")
 	}
-	page_address, page_map_status := system.memory_map(page, {.Write})
+	page_address, page_map_status       := system.memory_map(page, {.Write})
 	page_physical, page_physical_status := system.memory_physical(machine, page)
 	if page_map_status != .Succeeded || page_physical_status != .Succeeded {
 		fail("no address for the page that is not declared")
 	}
 	page_bytes := ([^]u8)(page_address)
-	for index in 0 ..< block.BLOCK_SIZE {
+
+	for index in 0..<block.BLOCK_SIZE {
 		page_bytes[index] = PATTERN_KEPT
 	}
+
 	system.close(page)
 
 	// 4. The address of that page in a descriptor of a read.
@@ -296,13 +307,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	kept := page_holds(page_bytes, PATTERN_KEPT)
 	switch {
 	case !kept:
-		system.log_fact(.Info, Undeclared_Page_Written{})
+		system.log_fact(.Info, Undeclared_Page_Written {})
 	case outcome == .Needs_Reset:
-		system.log_fact(.Info, Undeclared_Read_Needs_Reset{})
+		system.log_fact(.Info, Undeclared_Read_Needs_Reset {})
 	case outcome == .Used:
-		system.log_fact(.Info, Undeclared_Read_Given_Back{device_status = u64(status^)})
+		system.log_fact(.Info, Undeclared_Read_Given_Back {device_status = u64(status^)})
 	case:
-		system.log_fact(.Info, Undeclared_Read_Silent{})
+		system.log_fact(.Info, Undeclared_Read_Silent {})
 	}
 
 	// 6. Behind a conventional bridge only: the devices there share one
@@ -331,13 +342,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			fail("without the registers of the other device behind the conventional bridge, a declaration was not refused")
 		}
 		system.close(refused)
-		system.log_fact(.Info, Declaration_Refused_Behind_Bridge{})
+		system.log_fact(.Info, Declaration_Refused_Behind_Bridge {})
 		// The domain ended: a read into the second page of the data, which
 		// this service declared in step 1 and still holds, does not arrive.
 		second_page := ([^]u8)(uintptr(data_address) + block.BLOCK_SIZE)
-		for index in 0 ..< block.BLOCK_SIZE {
+
+		for index in 0..<block.BLOCK_SIZE {
 			second_page[index] = PATTERN_KEPT
 		}
+
 		// The end of the domain cleared the interrupt entries of the group
 		// and waited for each unit: no interrupt counted from now on came
 		// through them. The count before is read and dropped.
@@ -351,7 +364,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// again (src/md/infrastructure/iommu.md, "The proof"). The disk
 		// has no ioevent file here, so QEMU took or refused the request
 		// before the notify returned, and before this line.
-		system.log_fact(.Info, Read_After_Domain_End{})
+		system.log_fact(.Info, Read_After_Domain_End {})
 		if !capacity_changed(capacity_before) {
 			fail("after the end of its domain, the device did not get a new size before the hang bound")
 		}
@@ -366,24 +379,26 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if after_end[0] != 0 {
 			fail("after the end of its domain, the device sent an interrupt that arrived")
 		}
-		system.log_fact(.Info, Domain_Ended{})
+		system.log_fact(.Info, Domain_Ended {})
 	}
 
 	// Then it answers its client: the machine goes on.
 	for {
-		wait := system.wait_begin()
+		wait    := system.wait_begin()
 		changed := false
+
 		for {
 			command := system.receive(&clients.commands) or {
 				break
 			}
-			completion := ring.Record{kind = u32(call_outcome.Call_Outcome.Operation_Unsupported), tag = command.tag, values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind))}
+			completion := ring.Record {kind = u32(call_outcome.Call_Outcome.Operation_Unsupported), tag = command.tag, values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind))}
 			if block.Command(command.kind) == .Info {
 				completion = {kind = u32(call_outcome.Call_Outcome.Succeeded), tag = command.tag}
 			}
 			ring.push(&clients.completions, completion)
 			changed = true
 		}
+
 		if changed {
 			system.wake_reader(&clients.completions)
 		}

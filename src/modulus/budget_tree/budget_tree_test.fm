@@ -40,11 +40,12 @@ day_one_breaking_scenario :: proc(t: ^testing.T) {
 
 	// A commits repeatedly past reserved all the way to apps.limit - B.reserved = 750.
 	// Succeeding elastic commits never stall or latch cooldown.
-	for _ in 0 ..< 15 {
+	for _ in 0..<15 {
 		testing.expect_value(t, spend(nodes[:], A, 50, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
 		testing.expect_value(t, nodes[A].elastic_cooldown_until_ms, u64(0))
 		testing.expect_value(t, nodes[A].elastic_refusals, u64(0))
 	}
+
 	testing.expect_value(t, nodes[A].own, u64(750))
 	testing.expect_value(t, nodes[APPS].charge, u64(800))
 
@@ -272,10 +273,10 @@ update_bounds_raises_lowers_and_enforces_constraints :: proc(t: ^testing.T) {
 
 @(private = "file")
 next_rand :: proc(state: ^u64) -> u64 {
-	x := state^
-	x ~= x << 13
-	x ~= x >> 7
-	x ~= x << 17
+	x     := state^
+	x     ~= x << 13
+	x     ~= x >> 7
+	x     ~= x << 17
 	state^ = x
 	return x
 }
@@ -287,16 +288,18 @@ randomized_stress_preserves_every_invariant :: proc(t: ^testing.T) {
 	TOTAL :: u64(4096)
 	init_root(nodes[:], ROOT, TOTAL)
 
-	rng: u64 = 0x9E37_79B9_7F4A_7C15
+	rng: u64    = 0x9E37_79B9_7F4A_7C15
 	now_ms: u64 = 100
-	for _ in 0 ..< 10_000 {
+
+	for _ in 0..<10_000 {
 		now_ms += next_rand(&rng) % 250
 		action := next_rand(&rng) % 12
 		switch {
 		case action < 3:
 			live_list: [32]u32
-			live_count := 0
+			live_count    := 0
 			free_slot: u32 = 0
+
 			for i := u32(1); i < u32(len(nodes)); i += 1 {
 				if nodes[i].live {
 					live_list[live_count] = i
@@ -305,10 +308,11 @@ randomized_stress_preserves_every_invariant :: proc(t: ^testing.T) {
 					free_slot = i
 				}
 			}
+
 			if free_slot != 0 && live_count > 0 {
-				parent := live_list[next_rand(&rng) % u64(live_count)]
-				p_limit := nodes[parent].limit
-				reserved := p_limit == 0 ? 0 : next_rand(&rng) % (min(p_limit, u64(512)) + 1)
+				parent   := live_list[next_rand(&rng) % u64(live_count)]
+				p_limit  := nodes[parent].limit
+				reserved := p_limit == 0 ?0: next_rand(&rng) % (min(p_limit, u64(512)) + 1)
 				limit_arg: u64
 				if next_rand(&rng) % 2 == 0 {
 					limit_arg = 0
@@ -321,7 +325,7 @@ randomized_stress_preserves_every_invariant :: proc(t: ^testing.T) {
 			idx := u32(1 + next_rand(&rng) % u64(len(nodes) - 1))
 			if nodes[idx].live {
 				amount := next_rand(&rng) % 300
-				_ = spend(nodes[:], idx, amount, now_ms, ELASTIC_REFUSAL_COOLDOWN_MS)
+				_       = spend(nodes[:], idx, amount, now_ms, ELASTIC_REFUSAL_COOLDOWN_MS)
 			}
 		case action < 9:
 			idx := u32(1 + next_rand(&rng) % u64(len(nodes) - 1))
@@ -333,9 +337,9 @@ randomized_stress_preserves_every_invariant :: proc(t: ^testing.T) {
 			idx := u32(2 + next_rand(&rng) % u64(len(nodes) - 2))
 			if nodes[idx].live {
 				p_limit := nodes[nodes[idx].parent].limit
-				new_res := p_limit == 0 ? 0 : next_rand(&rng) % (min(p_limit, u64(512)) + 1)
-				new_lim := p_limit == 0 ? 0 : next_rand(&rng) % (p_limit + 1)
-				_ = update_bounds(nodes[:], idx, new_res, new_lim, now_ms, ELASTIC_REFUSAL_COOLDOWN_MS)
+				new_res := p_limit == 0 ?0: next_rand(&rng) % (min(p_limit, u64(512)) + 1)
+				new_lim := p_limit == 0 ?0: next_rand(&rng) % (p_limit + 1)
+				_        = update_bounds(nodes[:], idx, new_res, new_lim, now_ms, ELASTIC_REFUSAL_COOLDOWN_MS)
 			}
 		case:
 			idx := u32(2 + next_rand(&rng) % u64(len(nodes) - 2))
@@ -441,17 +445,19 @@ lhs_mutates_budget_pages :: proc(lhs: string) -> bool {
 	}
 	// Check for identifier token `budget_page_nodes` on the LHS.
 	needle :: "budget_page_nodes"
-	bytes := transmute([]u8)lhs
-	n := len(needle)
+	bytes := transmute([]u8) lhs
+	n     := len(needle)
+
 	for i := 0; i + n <= len(bytes); i += 1 {
-		if lhs[i : i + n] == needle {
+		if lhs[i:i + n] == needle {
 			before_ok := i == 0 || !is_ident_char(bytes[i - 1])
-			after_ok := i + n == len(bytes) || !is_ident_char(bytes[i + n])
+			after_ok  := i + n == len(bytes) || !is_ident_char(bytes[i + n])
 			if before_ok && after_ok {
 				return true
 			}
 		}
 	}
+
 	return false
 }
 
@@ -459,21 +465,25 @@ lhs_mutates_budget_pages :: proc(lhs: string) -> bool {
 // or `.amounts.pages` (ignoring comments, string literals, `==`, `!=`, `<=`, `>=`, `:=`).
 @(private = "file")
 count_budget_page_assignments :: proc(source: string) -> int {
-	bytes := transmute([]u8)source
-	count := 0
+	bytes      := transmute([]u8) source
+	count      := 0
 	line_start := 0
 	in_block_comment := 0
-	in_raw_string := false
+	in_raw_string    := false
+
 	for line_start < len(bytes) {
 		line_end := line_start
+
 		for line_end < len(bytes) && bytes[line_end] != '\n' {
 			line_end += 1
 		}
+
 		// Find an assignment operator on this line outside comments/strings.
-		in_str := false
-		in_chr := false
+		in_str    := false
+		in_chr    := false
 		assign_at := -1
-		i := line_start
+		i         := line_start
+
 		for i < line_end {
 			c := bytes[i]
 			if in_raw_string {
@@ -521,12 +531,12 @@ count_budget_page_assignments :: proc(source: string) -> int {
 			}
 			if c == '"' {
 				in_str = true
-				i += 1
+				i     += 1
 				continue
 			}
 			if c == '\'' {
 				in_chr = true
-				i += 1
+				i     += 1
 				continue
 			}
 			if c == '`' {
@@ -535,8 +545,8 @@ count_budget_page_assignments :: proc(source: string) -> int {
 				continue
 			}
 			if c == '=' {
-				prev := i > line_start ? bytes[i - 1] : u8(0)
-				next := i + 1 < line_end ? bytes[i + 1] : u8(0)
+				prev := i > line_start ?bytes[i - 1]: u8(0)
+				next := i + 1 < line_end ?bytes[i + 1]: u8(0)
 				// Exclude `==`, `!=`, `<=`, `>=`, `:=`, `=>`.
 				if next != '=' && next != '>' && prev != '=' && prev != '!' && prev != '<' && prev != '>' && prev != ':' {
 					assign_at = i
@@ -545,6 +555,7 @@ count_budget_page_assignments :: proc(source: string) -> int {
 			}
 			i += 1
 		}
+
 		if assign_at > line_start {
 			lhs := source[line_start:assign_at]
 			if lhs_mutates_budget_pages(lhs) {
@@ -553,6 +564,7 @@ count_budget_page_assignments :: proc(source: string) -> int {
 		}
 		line_start = line_end + 1
 	}
+
 	return count
 }
 
@@ -577,24 +589,26 @@ the_kernel_changes_budget_pages_at_this_package_alone :: proc(t: ^testing.T) {
 	if list_err != .None do return
 
 	fm_checked := 0
+
 	for entry in entries {
 		if entry.is_dir || !strings.has_suffix(entry.name, ".fm") {
 			continue
 		}
-		mark := memory.arena_mark(&arena)
+		mark      := memory.arena_mark(&arena)
 		full_path := strings.builder_make(0, memory.arena_allocator(&arena))
-		_, _ = strings.builder_write_string(&full_path, folder)
-		_ = strings.builder_write_byte(&full_path, '/')
+		_, _       = strings.builder_write_string(&full_path, folder)
+		_    = strings.builder_write_byte(&full_path, '/')
 		_, _ = strings.builder_write_string(&full_path, entry.name)
 		bytes, read_err := os.read_entire_file(strings.to_string(&full_path), memory.arena_allocator(&arena))
 		testing.expect(t, read_err == .None, "kernel source file is readable")
 		if read_err == .None {
 			fm_checked += 1
-			hits := count_budget_page_assignments(transmute(string)bytes)
+			hits       := count_budget_page_assignments(transmute(string) bytes)
 			testing.expect_value(t, hits, 0)
 		}
 		memory.arena_reset(&arena, mark)
 	}
+
 	testing.expect(t, fm_checked > 0, "expected kernel .fm files in src/modulus")
 }
 

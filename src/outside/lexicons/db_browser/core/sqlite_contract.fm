@@ -38,11 +38,11 @@ value_kind_of_word :: proc "contextless" (word: u8) -> (kind: Value_Kind, ok: bo
 }
 
 Open_Options :: struct {
-	fresh:          u8,
-	read_only:      u8,
-	reserved:       [2]u8,
-	page_size:      u32,
-	random_seed:    u64,
+	fresh:       u8,
+	read_only:   u8,
+	reserved:    [2]u8,
+	page_size:   u32,
+	random_seed: u64,
 	database_bytes: u64,
 	heap_bytes:     u32,
 	reserved_2:     u32,
@@ -60,9 +60,9 @@ Session_Info :: struct {
 	database_bytes: u64,
 	dirty_pages:    u64,
 	page_size:      u32,
-	open:           u8,
-	read_only:      u8,
-	reserved:       [2]u8,
+	open:      u8,
+	read_only: u8,
+	reserved:  [2]u8,
 }
 #assert(size_of(Session_Info) == 32)
 #assert(offset_of(Session_Info, version_number) == 0)
@@ -78,7 +78,7 @@ Column_Row :: struct {
 	name_length:    u8,
 	name_truncated: u8,
 	reserved:       u8,
-	name:           [SQLITE_COLUMN_NAME_BYTES]u8,
+	name: [SQLITE_COLUMN_NAME_BYTES]u8,
 }
 #assert(size_of(Column_Row) == 72)
 #assert(offset_of(Column_Row, column_index) == 0)

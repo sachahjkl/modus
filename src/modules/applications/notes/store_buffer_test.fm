@@ -15,19 +15,19 @@ _rt :: #import "base:runtime"
 @(test)
 notes_inline_store_buffers_save_and_reload_without_arenas :: proc(t: ^testing.T) {
 	// Reset arenas to zero to simulate budget-refused arena_create.
-	read_arena = {}
-	transfer_arena = {}
+	read_arena       = {}
+	transfer_arena   = {}
 	read_uses_inline = false
 	read_inline_used = 0
-	read_hold = {}
+	read_hold        = {}
 
 	payload := "First line title\nSecond line body with UTF-8: café"
 	loaded: text_model.Text
-	_, ok := text_model.text_load(&loaded, transmute([]u8)payload)
+	_, ok := text_model.text_load(&loaded, transmute([]u8) payload)
 	testing.expect(t, ok && save_reserve(handoff, len(payload)))
 	handoff.change = {}
 	save_edit(handoff, &loaded, 0)
-	stored := save_snapshot()
+	stored     := save_snapshot()
 	stored_len := len(stored)
 	testing.expect_value(t, string(stored[:stored_len]), payload)
 
@@ -57,26 +57,27 @@ notes_inline_store_buffers_save_and_reload_without_arenas :: proc(t: ^testing.T)
 
 @(test)
 notes_pending_edit_stays_with_its_note :: proc(t: ^testing.T) {
-	notes = {}
-	session = {listed = true, keeping = true}
-	shown = 0
-	payload := "last edit"
-	_, loaded := text_model.text_load(text, transmute([]u8)payload)
+	notes      = {}
+	session    = {listed = true, keeping = true}
+	shown      = 0
+	payload   := "last edit"
+	_, loaded := text_model.text_load(text, transmute([]u8) payload)
 	testing.expect(t, loaded)
-	_, _ = note_list.list_add_new(&notes)
-	_, _ = note_list.list_add_new(&notes)
+	_, _        = note_list.list_add_new(&notes)
+	_, _        = note_list.list_add_new(&notes)
 	change_wait = {waiting = true}
-	write_gate = {in_flight = true}
+	write_gate  = {in_flight = true}
 	defer {
-		notes = {}
-		session = {}
-		shown = -1
-		text^ = {}
-		change_wait = {}
-		write_gate = {}
+		notes         = {}
+		session       = {}
+		shown         = -1
+		text^         = {}
+		change_wait   = {}
+		write_gate    = {}
 		problem_shown = .None
 	}
-	for action in 0 ..< 3 {
+
+	for action in 0..<3 {
 		problem_shown = .None
 		switch action {
 		case 0: note_show(1)
@@ -89,6 +90,7 @@ notes_pending_edit_stays_with_its_note :: proc(t: ^testing.T) {
 		testing.expect(t, change_wait.waiting && write_gate.in_flight && !session.versions_asked)
 		testing.expect(t, requests.count == 0 && note_list.note_at(&notes, shown).name_count == 0)
 	}
+
 	change_wait.waiting = false
 	testing.expect(t, !commit_before_navigation(0, .New) && write_gate.in_flight)
 	pending_navigation = .None
@@ -96,24 +98,26 @@ notes_pending_edit_stays_with_its_note :: proc(t: ^testing.T) {
 
 @(test)
 notes_prepared_load_ownership :: proc(t: ^testing.T) {
-	columns = 32
+	columns      = 32
 	visible_rows = 8
 	text_model.layout_init_buffer(layout, nil)
 	text_model.layout_init_buffer(spare_layout, nil)
 	before_text, before_layout := text, layout
-	ready_text, ready_layout := spare_text, spare_layout
+	ready_text, ready_layout   := spare_text, spare_layout
 	session = {listed = true, keeping = true, loading = true, load_serial = 2}
-	first := store_work.Result{kind = .Load, serial = 1, status = .Done}
-	prepare_read(&first, transmute([]u8)"old", columns)
+	first  := store_work.Result {kind = .Load, serial = 1, status = .Done}
+	prepare_read(&first, transmute([]u8) "old", columns)
 	result_apply(&first)
 	testing.expect(t, session.loading && text == before_text && layout == before_layout)
 	too_large: [text_model.TEXT_CAPACITY + 1]u8
+
 	for &byte in too_large do byte = 'a'
-	refused := store_work.Result{kind = .Load, serial = 2, status = .Done}
+
+	refused := store_work.Result {kind = .Load, serial = 2, status = .Done}
 	prepare_read(&refused, too_large[:], columns)
 	testing.expect(t, refused.status == .Too_Long && !refused.holds_read)
-	last := store_work.Result{kind = .Load, serial = 2, status = .Done}
-	prepare_read(&last, transmute([]u8)"one\ntwo", columns)
+	last := store_work.Result {kind = .Load, serial = 2, status = .Done}
+	prepare_read(&last, transmute([]u8) "one\ntwo", columns)
 	testing.expect(t, last.holds_read && last.status == .Done)
 	result_apply(&last)
 	testing.expect(t, !session.loading && text == ready_text && layout == ready_layout)
@@ -127,15 +131,15 @@ notes_prepared_load_ownership :: proc(t: ^testing.T) {
 @(test)
 notes_snapshot_keeps_both_sides_when_growing :: proc(t: ^testing.T) {
 	buffer: Save_Buffer
-	prior := handoff
+	prior       := handoff
 	prior_image := image
-	handoff = &buffer
+	handoff      = &buffer
 	defer {
 		handoff = prior
-		image = prior_image
+		image   = prior_image
 	}
 	source: text_model.Text
-	_, loaded := text_model.text_load(&source, transmute([]u8)"abcde")
+	_, loaded := text_model.text_load(&source, transmute([]u8) "abcde")
 	testing.expect(t, loaded && save_load(&source))
 	testing.expect(t, save_reserve(handoff, text_model.TEXT_CAPACITY))
 	text_model.selection_set(&source, 4, 4)
@@ -149,8 +153,8 @@ notes_snapshot_keeps_both_sides_when_growing :: proc(t: ^testing.T) {
 	backing: [2 * text_model.TEXT_CAPACITY]u8
 	handoff.arena = {base = raw_data(backing[:]), used_bytes = u64(len(backing))}
 	testing.expect(t, save_reserve(handoff, text_model.TEXT_CAPACITY + 1))
-	preview_result := store_work.Result{kind = .Version, status = .Done}
-	prepare_read(&preview_result, transmute([]u8)"preview", 32)
+	preview_result := store_work.Result {kind = .Version, status = .Done}
+	prepare_read(&preview_result, transmute([]u8) "preview", 32)
 	testing.expect_value(t, string(save_snapshot()), "aXbcdYe")
 }
 
@@ -158,30 +162,30 @@ notes_snapshot_keeps_both_sides_when_growing :: proc(t: ^testing.T) {
 notes_snapshot_preserves_edits_across_writes :: proc(t: ^testing.T) {
 	notes = {}
 	note_list.list_reset(&notes)
-	_, _ = note_list.list_add_new(&notes)
+	_, _    = note_list.list_add_new(&notes)
 	session = {listed = true, keeping = true}
-	shown = 0
+	shown   = 0
 	changes.change = {}
 	defer {
-		notes = {}
-		session = {}
-		shown = -1
-		text^ = {}
-		change_wait = {}
-		write_gate = {}
-		requests = {}
+		notes         = {}
+		session       = {}
+		shown         = -1
+		text^         = {}
+		change_wait   = {}
+		write_gate    = {}
+		requests      = {}
 		problem_shown = .None
 		changes.change = {}
 	}
-	_, loaded := text_model.text_load(text, transmute([]u8)"0123456789")
+	_, loaded := text_model.text_load(text, transmute([]u8) "0123456789")
 	testing.expect(t, loaded && save_load(text))
 	testing.expect(t, edit_room(1))
 	text_model.selection_set(text, 4, 6)
 	testing.expect(t, text_model.text_insert_character(text, 'X') == .None)
 	save_edit(changes, text, 4)
-	change_wait = {waiting = true}
+	change_wait    = {waiting = true}
 	requests.count = store_work.QUEUE_CAPACITY
-	original := changes
+	original      := changes
 	testing.expect(t, !commit() && changes == original && change_wait.waiting && !write_gate.in_flight)
 	requests.count = 0
 	testing.expect(t, commit() && handoff == original && write_gate.in_flight && !change_wait.waiting)
@@ -199,7 +203,7 @@ notes_snapshot_preserves_edits_across_writes :: proc(t: ^testing.T) {
 	testing.expect(t, !commit_before_navigation(1, .New) && change_wait.waiting)
 	testing.expect_value(t, string(save_snapshot()), "0123X6789")
 	// A refused write still supplies the image for the following edit.
-	refused := store_work.Result{kind = .Write, status = .Refused}
+	refused := store_work.Result {kind = .Write, status = .Refused}
 	refused.name, refused.name_count = requests.items[0].name, requests.items[0].name_count
 	result_apply(&refused)
 	testing.expect(t, change_wait.waiting && !write_gate.in_flight)
@@ -218,26 +222,26 @@ notes_snapshot_preserves_edits_across_writes :: proc(t: ^testing.T) {
 notes_navigation_and_close_wait_for_success :: proc(t: ^testing.T) {
 	notes = {}
 	note_list.list_reset(&notes)
-	_, _ = note_list.list_add_new(&notes)
-	_, _ = note_list.list_add_new(&notes)
+	_, _    = note_list.list_add_new(&notes)
+	_, _    = note_list.list_add_new(&notes)
 	session = {listed = true, keeping = true}
-	shown = 0
+	shown   = 0
 	changes.change = {}
 	defer {
-		notes = {}
-		session = {}
-		shown = -1
-		text^ = {}
-		change_wait = {}
-		write_gate = {}
-		requests = {}
+		notes         = {}
+		session       = {}
+		shown         = -1
+		text^         = {}
+		change_wait   = {}
+		write_gate    = {}
+		requests      = {}
 		problem_shown = .None
 		changes.change = {}
-		closing = false
-		retry_paused = false
+		closing        = false
+		retry_paused   = false
 		pending_navigation = .None
 	}
-	_, loaded := text_model.text_load(text, transmute([]u8)"draft")
+	_, loaded := text_model.text_load(text, transmute([]u8) "draft")
 	testing.expect(t, loaded && save_reserve(changes, 5))
 	text_model.selection_set(text, 5, 5)
 	save_edit(changes, text, 0)
@@ -248,7 +252,7 @@ notes_navigation_and_close_wait_for_success :: proc(t: ^testing.T) {
 	note_delete()
 	testing.expect(t, shown == 0 && notes.count == 2 && requests.count == 1 && pending_navigation == .Delete)
 	testing.expect_value(t, string(save_snapshot()), "draft")
-	refused := store_work.Result{kind = .Write, status = .Refused}
+	refused := store_work.Result {kind = .Write, status = .Refused}
 	refused.name, refused.name_count = requests.items[0].name, requests.items[0].name_count
 	requests = {}
 	result_apply(&refused)
@@ -260,7 +264,7 @@ notes_navigation_and_close_wait_for_success :: proc(t: ^testing.T) {
 	testing.expect(t, save_due(0) && commit())
 	testing.expect_value(t, string(save_snapshot()), "draft")
 	requests = {}
-	memory := _rt.heap_alloc(int(ring.PAGE_COUNT * ring.PAGE_SIZE))
+	memory  := _rt.heap_alloc(int(ring.PAGE_COUNT * ring.PAGE_SIZE))
 	defer _rt.heap_free(memory)
 	window: display.Window
 	window.ring, loaded = ring.open(memory, ring.PAGE_COUNT)
@@ -272,7 +276,7 @@ notes_navigation_and_close_wait_for_success :: proc(t: ^testing.T) {
 	close_update(&window)
 	close_update(&window)
 	answer, received := ring.pop(&window.ring.commands)
-	testing.expect(t, received && answer == ring.Record{kind = u32(display.Command.Close_Not_Kept), tag = 17})
+	testing.expect(t, received && answer == ring.Record {kind = u32(display.Command.Close_Not_Kept), tag = 17})
 	testing.expect_value(t, ring.count(&window.ring.commands), 0)
 	testing.expect(t, !closing && change_wait.waiting && retry_paused && !save_due(max(u64)))
 	testing.expect_value(t, string(text_model.text_bytes(text)), "draft")
@@ -280,8 +284,8 @@ notes_navigation_and_close_wait_for_success :: proc(t: ^testing.T) {
 	note_show(1)
 	testing.expect(t, shown == 0 && write_gate.in_flight)
 	testing.expect_value(t, string(save_snapshot()), "draft")
-	requests = {}
-	accepted := refused
+	requests        = {}
+	accepted       := refused
 	accepted.status = .Done
 	testing.expect(t, edit_room(1))
 	text_model.selection_set(text, 5, 5)
@@ -302,31 +306,31 @@ notes_navigation_and_close_wait_for_success :: proc(t: ^testing.T) {
 @(test)
 notes_width_during_load_edit_and_close :: proc(t: ^testing.T) {
 	requests = {}
-	notes = {}
+	notes    = {}
 	note_list.list_reset(&notes)
-	_, _ = note_list.list_add_new(&notes)
-	shown = 0
+	_, _    = note_list.list_add_new(&notes)
+	shown   = 0
 	session = {listed = true, keeping = true, loading = true, load_serial = 1}
 	changes.change = {}
-	change_wait = {}
-	write_gate = {}
-	closing = false
-	wrap_state = {}
-	visible_rows = 8
-	columns = 8
+	change_wait    = {}
+	write_gate     = {}
+	closing        = false
+	wrap_state     = {}
+	visible_rows   = 8
+	columns        = 8
 	defer {
 		requests = {}
-		session = {}
-		shown = -1
-		notes = {}
+		session  = {}
+		shown    = -1
+		notes    = {}
 		changes.change = {}
-		change_wait = {}
-		write_gate = {}
-		closing = false
-		wrap_state = {}
+		change_wait    = {}
+		write_gate     = {}
+		closing        = false
+		wrap_state     = {}
 	}
-	load := store_work.Result{kind = .Load, serial = 1}
-	prepare_read(&load, transmute([]u8)"abcdefghijklmno\nb\nc\nd\ne\nf", 32)
+	load := store_work.Result {kind = .Load, serial = 1}
+	prepare_read(&load, transmute([]u8) "abcdefghijklmno\nb\nc\nd\ne\nf", 32)
 	result_apply(&load)
 	original := layout
 	wrap_request()
@@ -340,7 +344,7 @@ notes_width_during_load_edit_and_close :: proc(t: ^testing.T) {
 
 	text_model.selection_set(text, 1, 2)
 	insert_typed('X')
-	wait := change_wait
+	wait   := change_wait
 	before := changes
 	requests.count = store_work.QUEUE_CAPACITY
 	wrap_request()
@@ -384,20 +388,20 @@ notes_width_during_load_edit_and_close :: proc(t: ^testing.T) {
 
 @(test)
 notes_width_during_preview_and_escape :: proc(t: ^testing.T) {
-	session = {listed = true, keeping = true, mode = .Versions, version_ready = true}
-	requests = {}
-	wrap_state = {}
+	session        = {listed = true, keeping = true, mode = .Versions, version_ready = true}
+	requests       = {}
+	wrap_state     = {}
 	changes.change = {}
-	closing = false
-	visible_rows = 8
-	columns = 8
-	_, loaded := text_model.text_load(text, transmute([]u8)"abcdefghijklmnop")
+	closing        = false
+	visible_rows   = 8
+	columns        = 8
+	_, loaded     := text_model.text_load(text, transmute([]u8) "abcdefghijklmnop")
 	testing.expect(t, loaded && save_load(text))
 	testing.expect(t, text_model.layout_compute(hidden_layout, text, 32, .Word) == .None)
-	note_rows := hidden_layout
-	version := store_work.Result{kind = .Version}
+	note_rows   := hidden_layout
+	version     := store_work.Result {kind = .Version}
 	visible_rows = 2
-	prepare_read(&version, transmute([]u8)"abcdefghijklmno\nb\nc\nd\ne", 32)
+	prepare_read(&version, transmute([]u8) "abcdefghijklmno\nb\nc\nd\ne", 32)
 	prepared_take(&preview)
 	wrap_request()
 	testing.expect(t, store_work.queue_pop(&requests, &store_request))

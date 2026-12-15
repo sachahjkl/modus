@@ -12,7 +12,7 @@ _ft :: #import "std:testing"
 interface_frame_handles_independent_per_view_zoom_shortcuts :: proc(t: ^testing.T) {
 	records: [16]Draw_Record
 	text: [128]u8
-	table := Draw_Table{records = records[:], text = text[:]}
+	table := Draw_Table {records = records[:], text = text[:]}
 	state_a: Interface_State
 	state_b: Interface_State
 	input: Input
@@ -20,7 +20,7 @@ interface_frame_handles_independent_per_view_zoom_shortcuts :: proc(t: ^testing.
 	testing.expect_value(t, view_zoom_current(&state_a), scale_factor.View_Zoom.One)
 	testing.expect_value(t, view_zoom_current(&state_b), scale_factor.View_Zoom.One)
 
-	input.keys[0] = {character = '+', modifiers = display.MODIFIER_CONTROL}
+	input.keys[0]   = {character = '+', modifiers = display.MODIFIER_CONTROL}
 	input.key_count = 1
 	_ = frame_begin(&table, &state_a, &input)
 	testing.expect(t, input.keys[0].taken)
@@ -28,14 +28,14 @@ interface_frame_handles_independent_per_view_zoom_shortcuts :: proc(t: ^testing.
 	testing.expect_value(t, view_zoom_current(&state_b), scale_factor.View_Zoom.One)
 
 	input_clear(&input)
-	input.keys[0] = {character = '0', modifiers = display.MODIFIER_CONTROL}
+	input.keys[0]   = {character = '0', modifiers = display.MODIFIER_CONTROL}
 	input.key_count = 1
 	_ = frame_begin(&table, &state_a, &input)
 	testing.expect(t, input.keys[0].taken)
 	testing.expect_value(t, view_zoom_current(&state_a), scale_factor.View_Zoom.One)
 
 	input_clear(&input)
-	input.keys[0] = {character = '+', modifiers = 0}
+	input.keys[0]   = {character = '+', modifiers = 0}
 	input.key_count = 1
 	_ = frame_begin(&table, &state_a, &input)
 	testing.expect(t, !input.keys[0].taken)

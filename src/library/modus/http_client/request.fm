@@ -37,11 +37,11 @@ git_post :: proc "contextless" (space: []u8, previous: Request, body: []u8) -> (
 }
 
 Request :: struct {
-	host: string,
-	target: string,
-	method: Method,
-	git_v2: bool,
-	body: []u8,
+	host:      string,
+	target:    string,
+	method:    Method,
+	git_v2:    bool,
+	body:      []u8,
 	redirects: uint,
 }
 
@@ -60,11 +60,13 @@ Problem :: enum u8 {
 
 @(private)
 granted_host :: proc "contextless" (host: string, hosts: []string) -> (string, Problem) {
-	if !powerbox.host_name_valid(transmute([]u8)host) do return "", .Address
+	if !powerbox.host_name_valid(transmute([]u8) host) do return "", .Address
 	if _, err := address.parse_ip4(host); err == .None do return "", .Address
+
 	for granted in hosts {
 		if strings.ascii_equal_fold(host, granted) do return granted, .None
 	}
+
 	return "", .Host_Not_Granted
 }
 
@@ -80,7 +82,7 @@ request_make :: proc "contextless" (storage: []u8, hosts: []string, url: string,
 	if method != .Get && method != .Post do return {}, .Method
 	if method == .Get && len(body) != 0 do return {}, .Body
 	if !ascii.has_prefix_fold(url, "https://") do return {}, .Address
-	return resolve(storage, hosts, Request{method = method, body = body}, url)
+	return resolve(storage, hosts, Request {method = method, body = body}, url)
 }
 
 @(private)
@@ -92,23 +94,25 @@ redirect_policy :: proc "contextless" (status: http.Status) -> (supported, use_g
 redirect :: proc "contextless" (storage: []u8, hosts: []string, previous: Request, response: http.Response, limit: uint = DEFAULT_REDIRECT_LIMIT) -> (Request, Problem) {
 	host, problem := request_check(previous, hosts)
 	if problem != .None do return {}, problem
-	next := previous
+	next     := previous
 	next.host = host
 	supported, use_get := redirect_policy(response.status)
 	if !supported do return {}, .Status
 	if use_get {
 		next.method = .Get
-		next.body = nil
+		next.body   = nil
 	}
 	if next.redirects >= limit do return {}, .Redirect_Limit
 	location := ""
-	found := false
+	found    := false
+
 	for header in response.headers {
 		if !strings.ascii_equal_fold(header.name, "Location") do continue
 		if found do return {}, .Location
-		found = true
+		found    = true
 		location = header.value
 	}
+
 	if !found do return {}, .Location
 	next.redirects += 1
 	return resolve(storage, hosts, next, location)
@@ -120,7 +124,7 @@ resolve :: proc "contextless" (storage: []u8, hosts: []string, request: Request,
 	text, fragment, _ := strings.cut_byte(reference, '#')
 	if !text_encoding.uri_component_valid(text) || !text_encoding.uri_component_valid(fragment) do return {}, .Address
 	path, query, has_query := strings.cut_byte(text, '?')
-	prefix := ""
+	prefix      := ""
 	first, _, _ := strings.cut_byte(path, '/')
 	if strings.has_prefix(path, "//") || strings.index_byte(first, ':') >= 0 {
 		// Formula parses absolute URLs. Supply the inherited scheme for //host.
@@ -131,8 +135,8 @@ resolve :: proc "contextless" (storage: []u8, hosts: []string, request: Request,
 			name, _, slash := strings.cut_byte(path[2:], '/')
 			size := len(scheme) + 2 + len(name)
 			if size > len(authority) do return {}, .Address
-			_ = memory.bytes_copy(authority[:], transmute([]u8)scheme)
-			_ = memory.bytes_copy(authority[len(scheme):], transmute([]u8)path[:2 + len(name)])
+			_        = memory.bytes_copy(authority[:], transmute([]u8) scheme)
+			_        = memory.bytes_copy(authority[len(scheme):], transmute([]u8) path[:2 + len(name)])
 			absolute = string(authority[:size])
 			if slash {
 				path = path[2 + len(name):]
@@ -160,13 +164,13 @@ resolve :: proc "contextless" (storage: []u8, hosts: []string, request: Request,
 	required := uint(len(prefix)) + uint(len(path)) + uint(len(query))
 	if has_query do required += 1
 	if required > uint(len(storage)) do return {}, .Space
-	count := memory.bytes_copy(storage, transmute([]u8)prefix)
-	count += memory.bytes_copy(storage[count:], transmute([]u8)path)
-	count = remove_dot_segments(storage[:count])
+	count := memory.bytes_copy(storage, transmute([]u8) prefix)
+	count += memory.bytes_copy(storage[count:], transmute([]u8) path)
+	count  = remove_dot_segments(storage[:count])
 	if has_query {
 		storage[count] = '?'
-		count += 1
-		count += memory.bytes_copy(storage[count:], transmute([]u8)query)
+		count         += 1
+		count         += memory.bytes_copy(storage[count:], transmute([]u8) query)
 	}
 	next.target = string(storage[:count])
 	return next, .None
@@ -176,9 +180,12 @@ resolve :: proc "contextless" (storage: []u8, hosts: []string, request: Request,
 @(private)
 remove_dot_segments :: proc "contextless" (path: []u8) -> int {
 	written := 0
+
 	for start := 0; start < len(path); {
 		end := start + 1
+
 		for end < len(path) && path[end] != '/' do end += 1
+
 		segment := string(path[start + 1:end])
 		if segment == "." || segment == ".." {
 			if segment == ".." {
@@ -189,16 +196,17 @@ remove_dot_segments :: proc "contextless" (path: []u8) -> int {
 			}
 			if end == len(path) {
 				path[written] = '/'
-				written += 1
+				written      += 1
 			}
 		} else {
-			for index in start ..< end {
+			for index in start..<end {
 				path[written] = path[index]
-				written += 1
+				written      += 1
 			}
 		}
 		start = end
 	}
+
 	return written
 }
 
@@ -213,11 +221,13 @@ git_media_type :: proc "contextless" (method: Method) -> string {
 git_response_valid :: proc "contextless" (request: Request, response: http.Response) -> bool {
 	if !request.git_v2 || response.status != .Ok do return false
 	found := false
+
 	for field in response.headers {
 		if !strings.ascii_equal_fold(field.name, "Content-Type") do continue
 		if found || !strings.ascii_equal_fold(field.value, git_media_type(request.method)) do return false
 		found = true
 	}
+
 	return found
 }
 
@@ -255,14 +265,16 @@ request_format :: proc "contextless" (destination: []u8, hosts: []string, reques
 	if request.method == .Post {
 		method = .Post
 		if request.git_v2 do count += 1
-		length, _ := strconv.format_int(digits[:], len(request.body))
+		length, _     := strconv.format_int(digits[:], len(request.body))
 		headers[count] = {"Content-Length", length}
-		count += 1
+		count         += 1
 	}
 	fields := headers[:count]
 	// The serializer can leave a partial message on short output.
 	size := uint(len(http.method_name(method)) + len("  HTTP/1.1\r\n\r\n")) + uint(len(request.target)) + uint(len(request.body))
+
 	for field in fields do size += uint(len(field.name) + len(": \r\n") + len(field.value))
+
 	if size > uint(max(int)) do return nil, 0, .Space
 	if !write do return nil, int(size), .None
 	if size > uint(len(destination)) do return nil, 0, .Space

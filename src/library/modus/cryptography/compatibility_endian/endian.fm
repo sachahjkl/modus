@@ -13,24 +13,31 @@
 unchecked_get_u32le :: #force_inline proc "contextless" (b: []byte) -> u32 {
 	return intrinsics.unaligned_load((^u32)(raw_data(b)))
 }
+
 unchecked_get_u64le :: #force_inline proc "contextless" (b: []byte) -> u64 {
 	return intrinsics.unaligned_load((^u64)(raw_data(b)))
 }
+
 unchecked_get_u32be :: #force_inline proc "contextless" (b: []byte) -> u32 {
 	return intrinsics.byte_swap(intrinsics.unaligned_load((^u32)(raw_data(b))))
 }
+
 unchecked_get_u64be :: #force_inline proc "contextless" (b: []byte) -> u64 {
 	return intrinsics.byte_swap(intrinsics.unaligned_load((^u64)(raw_data(b))))
 }
+
 unchecked_put_u32le :: #force_inline proc "contextless" (b: []byte, v: u32) {
 	intrinsics.unaligned_store((^u32)(raw_data(b)), v)
 }
+
 unchecked_put_u64le :: #force_inline proc "contextless" (b: []byte, v: u64) {
 	intrinsics.unaligned_store((^u64)(raw_data(b)), v)
 }
+
 unchecked_put_u32be :: #force_inline proc "contextless" (b: []byte, v: u32) {
 	intrinsics.unaligned_store((^u32)(raw_data(b)), intrinsics.byte_swap(v))
 }
+
 unchecked_put_u64be :: #force_inline proc "contextless" (b: []byte, v: u64) {
 	intrinsics.unaligned_store((^u64)(raw_data(b)), intrinsics.byte_swap(v))
 }

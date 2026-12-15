@@ -72,8 +72,8 @@ REMOTE_CACHE_SEND_SLOT_WAIT_MS :: system.ANSWER_BOUND_MILLISECONDS
 REMOTE_CACHE_PRINCIPALS_MOST :: recipes_core.PUT_PRINCIPALS_MOST
 
 Principal_Cache_Config :: struct {
-	used:             bool,
-	has_cache:        bool,
+	used:      bool,
+	has_cache: bool,
 	has_publisher:    bool,
 	principal:        u64,
 	server_key:       [object_cache.PUBLIC_KEY_SIZE]u8,
@@ -83,32 +83,32 @@ Principal_Cache_Config :: struct {
 }
 
 Pending_Recv_Completion :: struct {
-	place:          int,
-	length:         u64,
+	place:  int,
+	length: u64,
 	remote_address: u32,
 }
 
 Remote_Cache_State :: struct {
-	generator_ready:   bool,
-	net_ready:         bool,
-	datagrams:         ring.Ring,
-	region:            [^]u8,
-	region_bytes:      u64,
-	local_address:     u32,
-	local_port:        u16,
-	remote_address:    u32,
-	remote_port:       u16,
-	send_next:         int,
-	send_in_use:       [REMOTE_CACHE_SEND_SLOTS]bool,
-	pending_recv:      [REMOTE_CACHE_RECV_SLOTS]Pending_Recv_Completion,
+	generator_ready: bool,
+	net_ready:       bool,
+	datagrams:       ring.Ring,
+	region:         [^]u8,
+	region_bytes:   u64,
+	local_address:  u32,
+	local_port:     u16,
+	remote_address: u32,
+	remote_port:    u16,
+	send_next:      int,
+	send_in_use:    [REMOTE_CACHE_SEND_SLOTS]bool,
+	pending_recv:   [REMOTE_CACHE_RECV_SLOTS]Pending_Recv_Completion,
 	pending_recv_head: int,
 	pending_recv_tail: int,
 	pending_recv_len:  int,
 	generator:         random.Generator,
 	cryptography:      quic.Cryptography,
-	client:            recipes_core.Cache_Quic_Client,
-	fetch_ctx:         recipes_core.Cache_Quic_Fetch_Context,
-	configs:           [REMOTE_CACHE_PRINCIPALS_MOST]Principal_Cache_Config,
+	client:    recipes_core.Cache_Quic_Client,
+	fetch_ctx: recipes_core.Cache_Quic_Fetch_Context,
+	configs:   [REMOTE_CACHE_PRINCIPALS_MOST]Principal_Cache_Config,
 }
 
 // Package-level BSS state so the ~5.5 MiB QUIC client never lives on the stack.
@@ -121,7 +121,8 @@ remote_cache_place :: proc "contextless" (place: int) -> []u8 {
 
 @(private = "file")
 remote_cache_ring_send_cmd :: proc "contextless" (command: datagram.Command, tag: u32, values: [7]u64 = {}) -> bool {
-	record := ring.Record{kind = u32(command), tag = tag, values = values}
+	record := ring.Record {kind = u32(command), tag = tag, values = values}
+
 	for attempt := 0; attempt < 16; attempt += 1 {
 		if system.send(&remote_cache.datagrams.commands, record) {
 			return true
@@ -130,6 +131,7 @@ remote_cache_ring_send_cmd :: proc "contextless" (command: datagram.Command, tag
 		system.wait_room(&wait, &remote_cache.datagrams.commands)
 		_ = system.wait_end(&wait, system.time() + 10)
 	}
+
 	return false
 }
 
@@ -157,8 +159,8 @@ remote_cache_note_completion :: proc "contextless" (record: ring.Record) {
 		return
 	}
 	remote_cache.pending_recv[remote_cache.pending_recv_tail] = {
-		place          = place,
-		length         = record.values[1],
+		place  = place,
+		length = record.values[1],
 		remote_address = u32(record.values[2]),
 	}
 	remote_cache.pending_recv_tail = (remote_cache.pending_recv_tail + 1) % len(remote_cache.pending_recv)
@@ -167,7 +169,7 @@ remote_cache_note_completion :: proc "contextless" (record: ring.Record) {
 
 @(private = "file")
 remote_cache_drain_completions :: proc "contextless" () {
-	for _ in 0 ..< ring.CAPACITY {
+	for _ in 0..<ring.CAPACITY {
 		record := system.receive(&remote_cache.datagrams.completions) or {
 			break
 		}
@@ -178,16 +180,19 @@ remote_cache_drain_completions :: proc "contextless" () {
 @(private = "file")
 remote_cache_acquire_send_slot :: proc "contextless" () -> (slot_idx: int, ok: bool) {
 	deadline := system.time() + REMOTE_CACHE_SEND_SLOT_WAIT_MS
+
 	for {
 		remote_cache_drain_completions()
-		for step in 0 ..< REMOTE_CACHE_SEND_SLOTS {
+
+		for step in 0..<REMOTE_CACHE_SEND_SLOTS {
 			idx := (remote_cache.send_next + step) % REMOTE_CACHE_SEND_SLOTS
 			if !remote_cache.send_in_use[idx] {
-				remote_cache.send_next = (idx + 1) % REMOTE_CACHE_SEND_SLOTS
+				remote_cache.send_next        = (idx + 1) % REMOTE_CACHE_SEND_SLOTS
 				remote_cache.send_in_use[idx] = true
 				return idx, true
 			}
 		}
+
 		if system.time() >= deadline {
 			return 0, false
 		}
@@ -214,7 +219,7 @@ remote_cache_transport_send :: proc "contextless" (bytes: []u8, _: rawptr) -> bo
 		return false
 	}
 	place := REMOTE_CACHE_SEND_FIRST + slot_idx
-	slot := remote_cache_place(place)
+	slot  := remote_cache_place(place)
 	copy(slot[network.UDP_HEADER:], bytes)
 	whole := network.udp_header_write(
 		slot,
@@ -228,7 +233,7 @@ remote_cache_transport_send :: proc "contextless" (bytes: []u8, _: rawptr) -> bo
 		remote_cache.send_in_use[slot_idx] = false
 		return false
 	}
-	if !remote_cache_ring_send_cmd(.Send, REMOTE_CACHE_SEND_TAG + u32(slot_idx), {0 = u64(place * REMOTE_CACHE_PLACE_SIZE), 1 = u64(whole), 2 = u64(remote_cache.remote_address)}) {
+	if !remote_cache_ring_send_cmd(.Send, REMOTE_CACHE_SEND_TAG + u32(slot_idx), { 0 = u64(place * REMOTE_CACHE_PLACE_SIZE), 1 = u64(whole), 2 = u64(remote_cache.remote_address) }) {
 		remote_cache.send_in_use[slot_idx] = false
 		return false
 	}
@@ -241,8 +246,10 @@ remote_cache_transport_recv :: proc "contextless" (buffer: []u8, deadline_us: u6
 		return 0, false
 	}
 	deadline_ms := (deadline_us + 999) / 1000
+
 	for {
 		remote_cache_drain_completions()
+
 		for remote_cache.pending_recv_len > 0 {
 			item := remote_cache.pending_recv[remote_cache.pending_recv_head]
 			remote_cache.pending_recv_head = (remote_cache.pending_recv_head + 1) % len(remote_cache.pending_recv)
@@ -256,6 +263,7 @@ remote_cache_transport_recv :: proc "contextless" (buffer: []u8, deadline_us: u6
 			}
 			remote_cache_post_receive(item.place)
 		}
+
 		if system.time() >= deadline_ms {
 			return 0, false
 		}
@@ -303,8 +311,8 @@ remote_cache_ed25519_verify :: proc "contextless" (
 	signature: [object_cache.SIGNATURE_SIZE]u8,
 	_: rawptr,
 ) -> bool {
-	pub := public_key
-	sig := signature
+	pub     := public_key
+	sig     := signature
 	pub_str := string(pub[:])
 	msg_str := string(message)
 	sig_str := string(sig[:])
@@ -322,10 +330,10 @@ remote_cache_ed25519_sign :: proc "contextless" (
 	if out_signature == nil || user == nil {
 		return false
 	}
-	seed := (^[32]u8)(user)
+	seed       := (^[32]u8)(user)
 	secret_str := string(seed[:])
-	msg_str := string(message)
-	sig_slice := out_signature[:]
+	msg_str    := string(message)
+	sig_slice  := out_signature[:]
 	err: errors.Error_Record
 	outcome, written := ed25519_sign(&secret_str, &msg_str, &sig_slice, &err)
 	return outcome == .Succeeded && written == object_cache.SIGNATURE_SIZE
@@ -337,7 +345,7 @@ remote_cache_derive_public :: proc "contextless" (seed: ^[32]u8) -> (pub: [objec
 		return {}, false
 	}
 	secret_str := string(seed[:])
-	pub_slice := pub[:]
+	pub_slice  := pub[:]
 	err: errors.Error_Record
 	outcome, written := ed25519_public_key(&secret_str, &pub_slice, &err)
 	if outcome != .Succeeded || written != object_cache.PUBLIC_KEY_SIZE || object_cache.hash_is_zero(pub) {
@@ -349,8 +357,9 @@ remote_cache_derive_public :: proc "contextless" (seed: ^[32]u8) -> (pub: [objec
 @(private = "file")
 remote_cache_hex_write :: proc "contextless" (dst: ^[64]u8, bytes: [32]u8) {
 	hex := "0123456789abcdef"
+
 	for value, index in bytes {
-		dst[2 * index] = hex[value >> 4]
+		dst[2 * index]     = hex[value >> 4]
 		dst[2 * index + 1] = hex[value & 0x0f]
 	}
 }
@@ -380,10 +389,10 @@ remote_cache_load_publisher_from_store :: proc "contextless" (principal: u64, cf
 	pub := remote_cache_derive_public(&seed_buf) or {
 		return false
 	}
-	cfg.used = true
+	cfg.used      = true
 	cfg.principal = principal
-	cfg.has_publisher = true
-	cfg.publisher_seed = seed_buf
+	cfg.has_publisher    = true
+	cfg.publisher_seed   = seed_buf
 	cfg.publisher_public = pub
 	return true
 }
@@ -426,14 +435,17 @@ remote_cache_config_find :: proc "contextless" (principal: u64, create: bool) ->
 			return &cfg
 		}
 	}
+
 	if !create {
 		return nil
 	}
+
 	for &cfg in remote_cache.configs {
 		if !cfg.used {
 			return &cfg
 		}
 	}
+
 	return nil
 }
 
@@ -447,7 +459,7 @@ remote_cache_prepare_for_principal :: proc "contextless" (
 	signer_slot: ^[1][object_cache.PUBLIC_KEY_SIZE]u8,
 ) -> (policy: object_cache.Substitution_Policy) {
 	service_state.remote_cache_fetch = nil
-	service_state.remote_cache_user = nil
+	service_state.remote_cache_user  = nil
 	if !remote_cache.net_ready {
 		return {}
 	}
@@ -459,11 +471,11 @@ remote_cache_prepare_for_principal :: proc "contextless" (
 		return {}
 	}
 	remote_cache.fetch_ctx = {
-		client           = &remote_cache.client,
+		client = &remote_cache.client,
 		verify_signature = remote_cache_ed25519_verify,
 	}
 	service_state.remote_cache_fetch = recipes_core.cache_quic_fetch_realisation
-	service_state.remote_cache_user = &remote_cache.fetch_ctx
+	service_state.remote_cache_user  = &remote_cache.fetch_ctx
 	signer_slot[0] = cfg.signer_key
 	return {trusted_signers = signer_slot[:]}
 }
@@ -471,33 +483,33 @@ remote_cache_prepare_for_principal :: proc "contextless" (
 @(private)
 remote_cache_clear_active :: proc "contextless" () {
 	service_state.remote_cache_fetch = nil
-	service_state.remote_cache_user = nil
+	service_state.remote_cache_user  = nil
 }
 
 // remote_cache_bind opens the scoped UDP datagram endpoint granted to recipes
 // when present in ctx and prepares the QUIC cryptography table and PRNG.
 remote_cache_bind :: proc "contextless" (ctx: ^system.Context) {
 	remote_cache.cryptography = {
-		seal_with_aes_128_gcm                = seal_with_aes_128_gcm,
-		open_with_aes_128_gcm                = open_with_aes_128_gcm,
-		seal_with_chacha20_poly1305          = seal_with_chacha20_poly1305,
-		open_with_chacha20_poly1305          = open_with_chacha20_poly1305,
-		hkdf_sha256_extract                  = hkdf_sha256_extract,
-		hkdf_sha256_expand                   = hkdf_sha256_expand,
+		seal_with_aes_128_gcm       = seal_with_aes_128_gcm,
+		open_with_aes_128_gcm       = open_with_aes_128_gcm,
+		seal_with_chacha20_poly1305 = seal_with_chacha20_poly1305,
+		open_with_chacha20_poly1305 = open_with_chacha20_poly1305,
+		hkdf_sha256_extract         = hkdf_sha256_extract,
+		hkdf_sha256_expand = hkdf_sha256_expand,
 		header_protection_mask_with_aes_128  = header_protection_mask_with_aes_128,
 		header_protection_mask_with_chacha20 = header_protection_mask_with_chacha20,
-		sha256                               = sha256,
-		hmac_sha256                          = hmac_sha256,
-		x25519                               = x25519,
-		ed25519_public_key                   = ed25519_public_key,
-		ed25519_sign                         = ed25519_sign,
-		ed25519_verify                       = ed25519_verify,
+		sha256      = sha256,
+		hmac_sha256 = hmac_sha256,
+		x25519      = x25519,
+		ed25519_public_key = ed25519_public_key,
+		ed25519_sign       = ed25519_sign,
+		ed25519_verify     = ed25519_verify,
 	}
 	if !random.generator_from_context(&remote_cache.generator, ctx) {
 		return
 	}
 	remote_cache.generator_ready = true
-	ring_handle := ctx.handles[datagram.GRANT_RING]
+	ring_handle   := ctx.handles[datagram.GRANT_RING]
 	region_handle := ctx.handles[datagram.GRANT_REGION]
 	if ring_handle == 0 || region_handle == 0 {
 		return
@@ -514,19 +526,20 @@ remote_cache_bind :: proc "contextless" (ctx: ^system.Context) {
 	if map_status != .Succeeded {
 		return
 	}
-	remote_cache.datagrams = opened_ring
-	remote_cache.region = ([^]u8)(addr)
+	remote_cache.datagrams    = opened_ring
+	remote_cache.region       = ([^]u8)(addr)
 	remote_cache.region_bytes = pages * system.PAGE_SIZE
 
 	if !remote_cache_ring_send_cmd(.Info, REMOTE_CACHE_INFO_TAG) {
 		return
 	}
 	deadline := system.time() + REMOTE_CACHE_INFO_WAIT_MS
-	info_ok := false
+	info_ok  := false
 	info: ring.Record
+
 	for system.time() < deadline {
 		if rec, got := system.receive(&remote_cache.datagrams.completions); got && rec.tag == REMOTE_CACHE_INFO_TAG {
-			info = rec
+			info    = rec
 			info_ok = rec.kind == u32(call_outcome.Call_Outcome.Succeeded)
 			break
 		}
@@ -534,6 +547,7 @@ remote_cache_bind :: proc "contextless" (ctx: ^system.Context) {
 		system.wait_records(&wait, &remote_cache.datagrams.completions)
 		_ = system.wait_end(&wait, deadline)
 	}
+
 	if !info_ok {
 		return
 	}
@@ -541,13 +555,15 @@ remote_cache_bind :: proc "contextless" (ctx: ^system.Context) {
 	if !grant_ok || grant.tcp || grant.listen || grant.address == 0 || grant.port == 0 {
 		return
 	}
-	remote_cache.local_address = u32(info.values[0])
-	remote_cache.local_port = u16(info.values[1])
+	remote_cache.local_address  = u32(info.values[0])
+	remote_cache.local_port     = u16(info.values[1])
 	remote_cache.remote_address = grant.address
-	remote_cache.remote_port = grant.port
-	for place in 0 ..< REMOTE_CACHE_RECV_SLOTS {
+	remote_cache.remote_port    = grant.port
+
+	for place in 0..<REMOTE_CACHE_RECV_SLOTS {
 		remote_cache_post_receive(place)
 	}
+
 	remote_cache.net_ready = true
 }
 
@@ -603,16 +619,16 @@ configure_cache :: proc "c" (
 	}
 
 	principal := caller_principal()
-	cfg := remote_cache_config_find(principal, true)
+	cfg       := remote_cache_config_find(principal, true)
 	if cfg == nil {
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Objects, 0, REMOTE_CACHE_PRINCIPALS_MOST, REMOTE_CACHE_PRINCIPALS_MOST)
 	}
-	cfg.used = true
-	cfg.has_cache = true
-	cfg.principal = principal
+	cfg.used       = true
+	cfg.has_cache  = true
+	cfg.principal  = principal
 	cfg.server_key = server_key
 	cfg.signer_key = signer_key
-	system.log_fact(.Info, Remote_Cache_Configured{port = u64(remote_cache.remote_port), server_key = value_kinds.Hash_Field(server_key)})
+	system.log_fact(.Info, Remote_Cache_Configured {port = u64(remote_cache.remote_port), server_key = value_kinds.Hash_Field(server_key)})
 	return .Succeeded, 1
 }
 
@@ -634,7 +650,7 @@ publisher_key :: proc "c" (
 		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, 1, i64(len(result^)), 64)
 	}
 	principal := caller_principal()
-	cfg := remote_cache_config_find(principal, true)
+	cfg       := remote_cache_config_find(principal, true)
 	if cfg == nil {
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Objects, 0, REMOTE_CACHE_PRINCIPALS_MOST, REMOTE_CACHE_PRINCIPALS_MOST)
 	}
@@ -654,10 +670,10 @@ publisher_key :: proc "c" (
 			if !remote_cache_persist_publisher_to_store(principal, &seed) {
 				return call_outcome.fail(error, .Callee_Unavailable, .Refused, .Store)
 			}
-			cfg.used = true
+			cfg.used      = true
 			cfg.principal = principal
-			cfg.has_publisher = true
-			cfg.publisher_seed = seed
+			cfg.has_publisher    = true
+			cfg.publisher_seed   = seed
 			cfg.publisher_public = pub
 		}
 	}
@@ -709,17 +725,17 @@ configure_publisher :: proc "c" (
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1)
 	}
 	principal := caller_principal()
-	cfg := remote_cache_config_find(principal, true)
+	cfg       := remote_cache_config_find(principal, true)
 	if cfg == nil {
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Objects, 0, REMOTE_CACHE_PRINCIPALS_MOST, REMOTE_CACHE_PRINCIPALS_MOST)
 	}
 	if !remote_cache_persist_publisher_to_store(principal, &seed) {
 		return call_outcome.fail(error, .Callee_Unavailable, .Refused, .Store)
 	}
-	cfg.used = true
+	cfg.used      = true
 	cfg.principal = principal
-	cfg.has_publisher = true
-	cfg.publisher_seed = seed
+	cfg.has_publisher    = true
+	cfg.publisher_seed   = seed
 	cfg.publisher_public = pub
 
 	digits: [64]u8
@@ -768,7 +784,7 @@ publish :: proc "c" (
 	}
 
 	principal := caller_principal()
-	cfg := remote_cache_config_find(principal, false)
+	cfg       := remote_cache_config_find(principal, false)
 	if cfg == nil || !cfg.has_cache {
 		return call_outcome.fail(error, .Wrong_State, .State, .Requests)
 	}
@@ -790,20 +806,20 @@ publish :: proc "c" (
 		&cfg.publisher_seed,
 	)
 	if pub_refusal != .None || client_err != .None || server_status != .Ok {
-		refusal := pub_refusal != .None ? pub_refusal : pr.Recipe_Refusal.Malformed_Output
+		refusal := pub_refusal != .None ?pub_refusal: pr.Recipe_Refusal.Malformed_Output
 		if error != nil {
 			error^ = recipes_core.recipe_refusal_record(refusal, 1, 0)
 		}
 		return recipes_core.recipe_refusal_outcome(refusal), 0
 	}
 
-	system.log_fact(.Info, Remote_Cache_Published{
-		recipe_hash      = value_kinds.Hash_Field(stats.recipe_hash),
-		output_hash      = value_kinds.Hash_Field(stats.output_hash),
-		objects_uploaded = stats.objects_uploaded,
-		objects_skipped  = stats.objects_skipped,
-		bytes_uploaded   = stats.bytes_uploaded,
-	})
+	system.log_fact(.Info, Remote_Cache_Published {
+			recipe_hash      = value_kinds.Hash_Field(stats.recipe_hash),
+			output_hash      = value_kinds.Hash_Field(stats.output_hash),
+			objects_uploaded = stats.objects_uploaded,
+			objects_skipped  = stats.objects_skipped,
+			bytes_uploaded   = stats.bytes_uploaded,
+		})
 	result[0] = {
 		recipe_hash       = value_kinds.Hash_Field(stats.recipe_hash),
 		output_hash       = value_kinds.Hash_Field(stats.output_hash),

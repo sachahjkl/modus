@@ -15,7 +15,9 @@ a_word_that_names_no_mark_is_refused :: proc(t: ^testing.T) {
 		found_mark, found := mark_of_name(name)
 		testing.expect(t, found && found_mark == which, "the name %s gives %v, found %v")
 	}
+
 	refused := string.["", "heron", "lexpkgs", "Modus_Heron", "MODUS_HERON", "modus_heron ", " lexpkgs_crates", "lexpkgs_crate", "lexpkgs_crates\x00", "lexpkgs_heron_with_crates"]
+
 	for word in refused {
 		_, found := mark_of_name(word)
 		testing.expect(t, !found, "the word %q names a mark")
@@ -29,22 +31,27 @@ a_word_that_names_no_mark_is_refused :: proc(t: ^testing.T) {
 @(test)
 every_mark_draws_in_every_variant :: proc(t: ^testing.T) {
 	for which in Mark {
-		rows := mark_rows(which)
+		rows   := mark_rows(which)
 		filled := 0
+
 		for row in rows {
-			for index in 0 ..< len(row) {
+			for index in 0..<len(row) {
 				if row[index] != '.' {
 					filled += 1
 				}
 			}
 		}
+
 		testing.expect(t, filled > 0, "the mark %s has no cell")
+
 		for variant in Variant {
 			cell_sizes := int.[1, 2, 7]
+
 			for cell_size in cell_sizes {
 				covered_count := 0
-				for y in 0 ..< mark_size(cell_size) {
-					for x in 0 ..< mark_size(cell_size) {
+
+				for y in 0..<mark_size(cell_size) {
+					for x in 0..<mark_size(cell_size) {
 						_, covered := mark_pixel(which, cell_size, x, y, variant, false)
 						_, covered_on_light := mark_pixel(which, cell_size, x, y, variant, true)
 						if covered != covered_on_light {
@@ -56,9 +63,11 @@ every_mark_draws_in_every_variant :: proc(t: ^testing.T) {
 						}
 					}
 				}
+
 				expected := filled * cell_size * cell_size if variant_is_drawn(variant, cell_size) else 0
 				testing.expect(t, covered_count == expected, "%s, %v at %d: %d pixels covered, not %d")
 			}
+
 			_, covered := mark_pixel(which, 0, 0, 0, variant, false)
 			testing.expect(t, !covered)
 			_, covered = mark_pixel(which, CELL_SIZE_LIMIT + 1, 0, 0, variant, false)
@@ -68,6 +77,7 @@ every_mark_draws_in_every_variant :: proc(t: ^testing.T) {
 			_, covered = mark_pixel(which, 1, -1, 0, variant, false)
 			testing.expect(t, !covered)
 		}
+
 		_, found := mark_cell_part(which, MARK_GRID_SIZE, 0)
 		testing.expect(t, !found)
 		_, found = mark_cell_part(which, 0, -1)
@@ -80,9 +90,10 @@ every_mark_draws_in_every_variant :: proc(t: ^testing.T) {
 @(test)
 the_heron_with_a_crate_keeps_the_heron :: proc(t: ^testing.T) {
 	added := 0
-	for row in 0 ..< MARK_GRID_SIZE {
-		for column in 0 ..< MARK_GRID_SIZE {
-			heron_letter := heron_rows[row][column]
+
+	for row in 0..<MARK_GRID_SIZE {
+		for column in 0..<MARK_GRID_SIZE {
+			heron_letter      := heron_rows[row][column]
 			with_crate_letter := lexpkgs_heron_with_crate_rows[row][column]
 			if heron_letter != '.' {
 				testing.expect(t, with_crate_letter == heron_letter, "the cell %d, %d of the heron is %c with the crate")
@@ -93,11 +104,13 @@ the_heron_with_a_crate_keeps_the_heron :: proc(t: ^testing.T) {
 			}
 		}
 	}
+
 	testing.expect(t, added > 0)
-	for y in 0 ..< mark_size(4) {
-		for x in 0 ..< mark_size(4) {
+
+	for y in 0..<mark_size(4) {
+		for x in 0..<mark_size(4) {
 			heron_color, heron_covered := mark_pixel(.Modus_Heron, 4, x, y, .Smooth, true)
-			with_crate_color, _ := mark_pixel(.Lexpkgs_Heron_With_Crate, 4, x, y, .Smooth, true)
+			with_crate_color, _        := mark_pixel(.Lexpkgs_Heron_With_Crate, 4, x, y, .Smooth, true)
 			if heron_covered && heron_color != with_crate_color {
 				testing.expect(t, false, "the pixel %d, %d of the heron is 0x%06X, with the crate 0x%06X")
 				return
@@ -114,6 +127,7 @@ the_heron_with_a_crate_keeps_the_heron :: proc(t: ^testing.T) {
 @(test)
 the_name_of_lexpkgs :: proc(t: ^testing.T) {
 	lexpkgs_marks := Mark.[.Lexpkgs_Crates, .Lexpkgs_Heron_With_Crate]
+
 	for which in lexpkgs_marks {
 		width, height := name_size(which, 10)
 		testing.expect_value(t, width, 430)
@@ -144,20 +158,26 @@ the_name_of_lexpkgs :: proc(t: ^testing.T) {
 		color, covered = name_pixel(which, 1, 0, 0, true) // The stem of the l.
 		testing.expect(t, covered && color == BACKGROUND_DARK)
 	}
+
 	// The heron keeps its name of 7 rows.
 	width, height := name_size(.Modus_Heron, 10)
 	testing.expect(t, width == 330 && height == 70)
 	columns := 0
+
 	for letter, index in lexpkgs_name_letters {
 		letter_width := len(letter[0])
 		testing.expect(t, letter_width >= 1 && letter_width <= NAME_LETTER_COLUMNS, "the letter %d is %d columns wide")
+
 		for row in letter {
 			testing.expect(t, len(row) == letter_width, "a row of the letter %d is %d columns wide, its first %d")
 		}
+
 		columns += letter_width
 	}
+
 	columns += (LEXPKGS_NAME_LETTER_COUNT - 1) * NAME_GAP_COLUMNS
 	testing.expect_value(t, columns, LEXPKGS_NAME_COLUMNS)
+
 	// The letters of "modus" are all of the widest width, as its font needs.
 	for letter in modus_name_letters {
 		for row in letter {

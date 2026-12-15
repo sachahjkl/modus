@@ -25,7 +25,7 @@ areas_apart :: proc(first, second: interface.Area) -> bool {
 
 @(private = "file")
 terminal_layout_refuses_bad_sizes :: proc() -> int {
-	bad_cases := [6][4]int{
+	bad_cases := [6][4]int {
 		{0, 400, 80, 24},
 		{640, 0, 80, 24},
 		{-1, 400, 80, 24},
@@ -33,30 +33,35 @@ terminal_layout_refuses_bad_sizes :: proc() -> int {
 		{640, 400, 80, 0},
 		{layout.LENGTH_LIMIT + 1, 400, 80, 24},
 	}
+
 	for bad in bad_cases {
 		places, ok := terminal_window_layout(&terminal_test_tree, bad[0], bad[1], bad[2], bad[3], false)
 		if ok || places != {} do return 1
 	}
+
 	return 0
 }
 
 @(private = "file")
 terminal_layout_non_overlap_across_grid_bounds_modes_and_scales :: proc() -> int {
-	grids := [3][2]int{
+	grids := [3][2]int {
 		{grid_resize.TERMINAL_WINDOW_BOUNDS.min_columns, grid_resize.TERMINAL_WINDOW_BOUNDS.min_rows},
 		{80, 24},
 		{COLUMNS_LIMIT, ROWS_LIMIT},
 	}
+
 	for appearance in graphics.Appearance {
 		_, tok_ok := layout.tokens_for(appearance, .Standard)
 		if !tok_ok do return 10
-		for measure_mode in ([2]bool{false, true}) {
+
+		for measure_mode in ([2]bool { false, true }) {
 			chrome_w := TEXT_X + SCROLL_GAP + SCROLL_WIDTH
-			chrome_h := (measure_mode ? HEAD_HEIGHT + 24 : MARGIN) + 8 + CELL_HEIGHT + 6
+			chrome_h := (measure_mode ?HEAD_HEIGHT + 24: MARGIN) + 8 + CELL_HEIGHT + 6
+
 			for g in grids {
-				w := chrome_w + g[0] * CELL_WIDTH
-				h := chrome_h + g[1] * CELL_HEIGHT
-				window := interface.Area{0, 0, w, h}
+				w      := chrome_w + g[0] * CELL_WIDTH
+				h      := chrome_h + g[1] * CELL_HEIGHT
+				window := interface.Area {0, 0, w, h}
 				places := terminal_window_layout(&terminal_test_tree, w, h, g[0], g[1], measure_mode) or { return 11 }
 
 				if !area_inside(places.text_view, window) do return 12
@@ -68,11 +73,11 @@ terminal_layout_non_overlap_across_grid_bounds_modes_and_scales :: proc() -> int
 				if !areas_apart(places.text_view, places.scroll_bar) do return 17
 				if !areas_apart(places.text_view, places.bottom_bar) do return 18
 				if !areas_apart(places.scroll_bar, places.bottom_bar) do return 19
-				expected_scroll_top := measure_mode ? HEAD_HEIGHT - 6 : 0
-				expected_scroll_end := measure_mode ? places.status_bar.y : places.bottom_bar.y
+				expected_scroll_top := measure_mode ?HEAD_HEIGHT - 6: 0
+				expected_scroll_end := measure_mode ?places.status_bar.y: places.bottom_bar.y
 				if places.scroll_bar.y != expected_scroll_top do return 20
 				if places.scroll_bar.y + places.scroll_bar.height != expected_scroll_end do return 21
-				if places.text_view.y != (measure_mode ? HEAD_HEIGHT : MARGIN) do return 22
+				if places.text_view.y != (measure_mode ?HEAD_HEIGHT: MARGIN) do return 22
 
 				if measure_mode {
 					if !area_inside(places.head, window) do return 23
@@ -93,6 +98,7 @@ terminal_layout_non_overlap_across_grid_bounds_modes_and_scales :: proc() -> int
 			}
 		}
 	}
+
 	return 0
 }
 
@@ -100,7 +106,7 @@ terminal_layout_non_overlap_across_grid_bounds_modes_and_scales :: proc() -> int
 terminal_apply_surface_size_updates_grid_and_chrome :: proc() -> int {
 	measure = false
 	columns = 80
-	rows = 24
+	rows    = 24
 	cw, ch := chrome_size()
 	layout_for_size(cw + columns * CELL_WIDTH, ch + rows * CELL_HEIGHT)
 	_ = grid_resize.grid_init(&grid, ([^]Cell)(&view.cells[0][0])[:ROWS_LIMIT * COLUMNS_LIMIT], COLUMNS_LIMIT, columns, rows, grid_resize.TERMINAL_WINDOW_BOUNDS)
@@ -109,7 +115,7 @@ terminal_apply_surface_size_updates_grid_and_chrome :: proc() -> int {
 	if terminal_apply_surface_size(0, 400) do return 40
 	if terminal_apply_surface_size(old_width, old_height) do return 41
 
-	new_width := old_width - 80
+	new_width  := old_width - 80
 	new_height := old_height + 120
 	if !terminal_apply_surface_size(new_width, new_height) do return 42
 	if width != new_width || height != new_height do return 43
@@ -132,20 +138,24 @@ terminal_apply_surface_size_updates_grid_and_chrome :: proc() -> int {
 terminal_mouse_selection_maps_pixels_and_extracts_utf8 :: proc() -> int {
 	measure = false
 	columns = 40
-	rows = 10
+	rows    = 10
 	cw, ch := chrome_size()
 	layout_for_size(cw + columns * CELL_WIDTH, ch + rows * CELL_HEIGHT)
-	view = {}
+	view   = {}
 	line0 := "modus terminal"
+
 	for r, idx in line0 {
 		view.cells[0][idx].character = r
 	}
+
 	line1 := "copy paste ok"
+
 	for r, idx in line1 {
 		view.cells[1][idx].character = r
 	}
+
 	term_selection = {}
-	c0, in0 := terminal_pixel_to_cell(TEXT_X + 6 * CELL_WIDTH + 2, text_y + 2)
+	c0, in0       := terminal_pixel_to_cell(TEXT_X + 6 * CELL_WIDTH + 2, text_y + 2)
 	if !in0 || c0.col != 6 || c0.row != 0 do return 60
 	c1, in1 := terminal_pixel_to_cell(TEXT_X + 3 * CELL_WIDTH + 2, text_y + CELL_HEIGHT + 2)
 	if !in1 || c1.col != 3 || c1.row != 1 do return 61

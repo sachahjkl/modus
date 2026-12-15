@@ -63,7 +63,7 @@ keyboard_desktop_key :: proc "contextless" (code: u32, character: rune, pressed:
 	if palette_is_open() {
 		return false
 	}
-	shift := modifiers & display.MODIFIER_SHIFT != 0
+	shift         := modifiers & display.MODIFIER_SHIFT != 0
 	control_shift := u32(display.MODIFIER_CONTROL | display.MODIFIER_SHIFT)
 	if keyboard_window_mode != .None {
 		keyboard_window_key(code, shift)
@@ -85,7 +85,7 @@ keyboard_desktop_key :: proc "contextless" (code: u32, character: rune, pressed:
 	if bar_focus.kind == .None && menu_open != .None {
 		// A menu that the pointer opened takes the keys too: the focus
 		// goes to its button.
-		bar_focus_take(menu_open == .Start ? bar.Bar_Item{kind = .Start} : bar.Bar_Item{kind = .Windows})
+		bar_focus_take(menu_open == .Start ?bar.Bar_Item {kind = .Start}: bar.Bar_Item {kind = .Windows})
 	}
 	if bar_focus.kind == .None && tray_state.open != .None {
 		// A card of the tray that the pointer opened takes the keys too.
@@ -119,13 +119,13 @@ keyboard_window_begin :: proc "contextless" (mode: bar.Keyboard_Window_Mode) {
 	if mode == .None || order_count == 0 || dragging >= 0 || resizing >= 0 {
 		return
 	}
-	index := order[order_count - 1]
+	index  := order[order_count - 1]
 	client := &clients[index]
 	if !client.created || !window_shown(client) {
 		return
 	}
 	if mode == .Resize && (!client.resizable || client.resize_asked || client.resize_pictures != nil || client.released) {
-		system.log_fact(.Info, Keyboard_Resize_Refused{window = window_field(client.title[:])})
+		system.log_fact(.Info, Keyboard_Resize_Refused {window = window_field(client.title[:])})
 		return
 	}
 	if bar_focus.kind != .None {
@@ -138,9 +138,9 @@ keyboard_window_begin :: proc "contextless" (mode: bar.Keyboard_Window_Mode) {
 	switch mode {
 	case .None:
 	case .Move:
-		system.log_fact(.Info, Keyboard_Move_Started{window = window_field(client.title[:])})
+		system.log_fact(.Info, Keyboard_Move_Started {window = window_field(client.title[:])})
 	case .Resize:
-		system.log_fact(.Info, Keyboard_Resize_Started{window = window_field(client.title[:])})
+		system.log_fact(.Info, Keyboard_Resize_Started {window = window_field(client.title[:])})
 	}
 }
 
@@ -199,19 +199,19 @@ keyboard_window_end :: proc "contextless" (keep: bool) {
 		damage_window(client)
 		client.x, client.y = keyboard_window_start.x, keyboard_window_start.y
 		damage_window(client)
-		system.log_fact(.Info, Keyboard_Window_Kept{window = window_field(client.title[:])})
+		system.log_fact(.Info, Keyboard_Window_Kept {window = window_field(client.title[:])})
 		return
 	}
 	switch mode {
 	case .None:
 	case .Move:
-		client.snap_zone = .Floating
+		client.snap_zone     = .Floating
 		client.bar_refit_due = false
-		system.log_fact(.Info, Window_Moved{x = u64(max(client.x, 0)), y = u64(client.y), window = window_field(client.title[:])})
+		system.log_fact(.Info, Window_Moved {x = u64(max(client.x, 0)), y = u64(client.y), window = window_field(client.title[:])})
 	case .Resize:
 		// One request at a time, superseding any queued post-drag live target.
 		bar.live_resize_cancel(&client.live_resize)
-		if window_size_ask(client, keyboard_resize_width, keyboard_resize_height, {.Right, .Bottom}) { // window_resize.odin
+		if window_size_ask(client, keyboard_resize_width, keyboard_resize_height, { .Right, .Bottom }) { // window_resize.odin
 			window_unmaximize_on_resize(client)
 		}
 	}
@@ -231,7 +231,7 @@ keyboard_window_gone :: proc "contextless" (index: int) {
 // outlines: the window where it is in the mode Move, the frame of the size
 // that Enter asks in the mode Resize.
 keyboard_window_frame :: proc "contextless" () -> Rectangle {
-	client := &clients[keyboard_window]
+	client        := &clients[keyboard_window]
 	width, height := client.width, client.height
 	if keyboard_window_mode == .Resize {
 		width, height = keyboard_resize_width, keyboard_resize_height
@@ -276,7 +276,7 @@ keyboard_window_damage :: proc "contextless" () {
 		return
 	}
 	frame := keyboard_window_frame()
-	ring := interface.focus_ring_area({frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top})
+	ring  := interface.focus_ring_area({frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top})
 	damage_add(ring.x, ring.y, ring.width, ring.height)
 	mark := keyboard_mark_box_drawn
 	if mark.width > 0 {
@@ -298,19 +298,19 @@ keyboard_window_records :: proc "contextless" (table: ^interface.Draw_Table) -> 
 	if keyboard_window_mode == .None {
 		return {}, false
 	}
-	frame := keyboard_window_frame()
-	frame_area := interface.Area{frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top}
+	frame      := keyboard_window_frame()
+	frame_area := interface.Area {frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top}
 	interface.draw_focus_ring(table, frame_area)
 	ring := interface.focus_ring_area(frame_area)
 	x, y, width, height := ring.x, ring.y, ring.width, ring.height
 	words_builder: interface.Text_Builder
 	words := keyboard_mark_words(&words_builder)
-	mark := keyboard_mark_box(table, words)
+	mark  := keyboard_mark_box(table, words)
 	keyboard_mark_box_drawn = mark
 	interface.draw_rectangle(table, mark.x, mark.y, mark.width, mark.height, graphics.colors.recess)
 	interface.draw_outline(table, mark.x, mark.y, mark.width, mark.height, 1, graphics.colors.text_strong)
 	interface.draw_text(table, mark.x + bar.PADDING, mark.y + (mark.height - graphics.CELL_HEIGHT) / 2, words, graphics.colors.text_strong, interface.FONT_INTERFACE)
-	left, top := min(x, mark.x), min(y, mark.y)
+	left, top     := min(x, mark.x), min(y, mark.y)
 	right, bottom := max(x + width, mark.x + mark.width), max(y + height, mark.y + mark.height)
 	return screen_rectangle_of(left, top, right - left, bottom - top), true
 }
@@ -324,7 +324,7 @@ bar_viewer_mark_shown :: proc "contextless" () -> bool {
 // bar_focus_take gives the focus of the keys to an item of the bar.
 bar_focus_take :: proc "contextless" (item: bar.Bar_Item) {
 	if bar_focus.kind == .None {
-		system.log_fact(.Info, Bar_Focus_Taken{})
+		system.log_fact(.Info, Bar_Focus_Taken {})
 	}
 	bar_focus = item
 	damage_bar()
@@ -339,7 +339,7 @@ bar_focus_leave :: proc "contextless" () {
 	bar_focus = {}
 	damage_bar()
 	damage_menu()
-	system.log_fact(.Info, Bar_Focus_Left{})
+	system.log_fact(.Info, Bar_Focus_Left {})
 }
 
 // bar_key takes a key while the bar has the focus. Left and Right (and Tab,
@@ -397,7 +397,7 @@ bar_menu_step :: proc "contextless" (forward: bool) {
 	case .Start:
 		menu_line, menu_action = bar.start_menu_step(bar_layout, menu_line, menu_action, forward)
 	case .Windows:
-		menu_line = bar.windows_menu_step(menu_line, windows_menu_row_count, forward)
+		menu_line      = bar.windows_menu_step(menu_line, windows_menu_row_count, forward)
 		menu_on_revoke = false
 	}
 	damage_menu()
@@ -418,7 +418,7 @@ bar_item_act :: proc "contextless" () {
 		}
 		bar_focus = {}
 		damage_bar()
-		system.log_fact(.Info, Bar_Focus_Left{})
+		system.log_fact(.Info, Bar_Focus_Left {})
 		return
 	}
 	switch bar_focus.kind {

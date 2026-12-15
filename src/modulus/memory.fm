@@ -48,11 +48,13 @@ physical_of :: #force_inline proc "contextless" (pointer: rawptr) -> u64 {
 memory_start :: proc "contextless" (boot: ^info.Boot_Info) {
 	ranges := info.physical_slice(boot.memory_ranges, boot.memory_range_count, info.Memory_Range)
 	top: u64
+
 	for range in ranges {
 		if kind, ok := info.memory_kind_of_word(range.kind); ok && kind == .Free {
 			top = max(top, range.start + range.page_count * PAGE_SIZE)
 		}
 	}
+
 	// A pointer of the kernel for WebAssembly has 32 bits, and the direct map
 	// is the linear memory from offset 0: a frame past 4 GiB has no pointer.
 	#if size_of(uintptr) < size_of(u64) {
@@ -62,6 +64,7 @@ memory_start :: proc "contextless" (boot: ^info.Boot_Info) {
 		}
 	}
 	frame_count = top / PAGE_SIZE
+
 	// The usable memory of the map, whole: the rule of the sizes of the
 	// tables is written in it (table_sizes.sizes_of_memory), not in the
 	// free frames that are left after the kernel and the table of frames.
@@ -70,29 +73,35 @@ memory_start :: proc "contextless" (boot: ^info.Boot_Info) {
 			usable_pages += range.page_count
 		}
 	}
-	words := (frame_count + 63) / 64
+
+	words        := (frame_count + 63) / 64
 	bitmap_pages := (words * 8 + PAGE_SIZE - 1) / PAGE_SIZE
 	bitmap_address: u64
+
 	for range in ranges {
 		if kind, ok := info.memory_kind_of_word(range.kind); ok && kind == .Free && range.page_count >= bitmap_pages && range.start >= 1 << 20 {
 			bitmap_address = range.start
 			break
 		}
 	}
+
 	if bitmap_address == 0 {
 		log("kernel: no memory for the page frame table")
 		machine_stop(.Start_Failed)
 	}
 	frame_bits = ([^]u64)(direct(bitmap_address, u64))[:words]
+
 	for &word in frame_bits {
 		word = max(u64)
 	}
+
 	for range in ranges {
 		if kind, ok := info.memory_kind_of_word(range.kind); !ok || kind != .Free {
 			continue
 		}
-		for page in 0 ..< range.page_count {
-			address := range.start + page * PAGE_SIZE
+
+		for page in 0..<range.page_count {
+			address       := range.start + page * PAGE_SIZE
 			inside_bitmap := address >= bitmap_address && address < bitmap_address + bitmap_pages * PAGE_SIZE
 			if address >= 1 << 20 && !inside_bitmap {
 				frame_bits[address / PAGE_SIZE / 64] &~= 1 << (address / PAGE_SIZE % 64)
@@ -104,9 +113,11 @@ memory_start :: proc "contextless" (boot: ^info.Boot_Info) {
 	// The kernel keeps the upper half of the page table of the boot program:
 	// the direct map and the kernel itself. The lower half belongs to processes.
 	kernel_table = frames_allocate(1)
-	for i in 256 ..< 512 {
+
+	for i in 256..<512 {
 		direct(kernel_table, [512]u64)[i] = direct(boot.page_table, [512]u64)[i]
 	}
+
 	control_register_3_write(kernel_table)
 	paging_start(boot)
 	log_start()
@@ -141,9 +152,11 @@ frames_take :: proc "contextless" (count: u64) -> u64 {
 	if count == 0 || count > free_frames {
 		return 0
 	}
-	for pass in 0 ..< 2 {
-		start := pass == 0 ? frame_hint : 0
+
+	for pass in 0..<2 {
+		start := pass == 0 ?frame_hint: 0
 		run: u64
+
 		for frame := start; frame < frame_count; frame += 1 {
 			if frame % 64 == 0 && run == 0 && frame_bits[frame / 64] == max(u64) {
 				frame += 63
@@ -156,9 +169,11 @@ frames_take :: proc "contextless" (count: u64) -> u64 {
 			run += 1
 			if run == count {
 				first := frame + 1 - count
-				for f in first ..= frame {
+
+				for f in first..=frame {
 					frame_bits[f / 64] |= 1 << (f % 64)
 				}
+
 				free_frames -= count
 				frame_runs.on_frames_taken(&frame_runs_table, first, count)
 				frame_hint = frame + 1
@@ -166,6 +181,7 @@ frames_take :: proc "contextless" (count: u64) -> u64 {
 			}
 		}
 	}
+
 	return 0
 }
 
@@ -179,9 +195,11 @@ frames_free :: proc "contextless" (address: u64, count: u64) {
 // frames_free_held gives frames back. The caller holds the frame lock.
 frames_free_held :: proc "contextless" (address: u64, count: u64) {
 	first := address / PAGE_SIZE
-	for f in first ..< first + count {
+
+	for f in first..<first + count {
 		frame_bits[f / 64] &~= 1 << (f % 64)
 	}
+
 	free_frames += count
 	frame_runs.on_frames_freed(&frame_runs_table, first, count)
 	frame_hint = min(frame_hint, first)
@@ -286,7 +304,7 @@ frame_reserved_take :: proc "contextless" () -> u64 {
 	lock_take(&cache.lock, .Cache)
 	if cache.count != 0 {
 		cache.count -= 1
-		frame := cache.frames[cache.count]
+		frame       := cache.frames[cache.count]
 		cache.taken += 1
 		lock_free(&cache.lock, .Cache)
 		return frame
@@ -328,10 +346,11 @@ cache_refill_held :: proc "contextless" (cache: ^Frame_Cache) {
 		}
 	}
 	lock_take(&cache.lock, .Cache)
-	cache.refills += 1
+	cache.refills  += 1
 	reserved_pages -= cache.taken
-	cache.taken = 0
-	taken_before := cache.count
+	cache.taken     = 0
+	taken_before   := cache.count
+
 	for cache.count < FRAME_CACHE_BATCH {
 		frame := frames_take(1)
 		if frame == 0 {
@@ -340,6 +359,7 @@ cache_refill_held :: proc "contextless" (cache: ^Frame_Cache) {
 		cache.frames[cache.count] = frame
 		cache.count += 1
 	}
+
 	if cache.count != taken_before {
 		cache.batches_taken += 1
 	}
@@ -351,10 +371,11 @@ cache_refill_held :: proc "contextless" (cache: ^Frame_Cache) {
 // cache lock of the stack.
 cache_put_held :: proc "contextless" (cache: ^Frame_Cache, frame: u64) {
 	if cache.count == FRAME_CACHE_CAPACITY {
-		for _ in 0 ..< FRAME_CACHE_BATCH {
+		for _ in 0..<FRAME_CACHE_BATCH {
 			cache.count -= 1
 			frames_free_held(cache.frames[cache.count], 1)
 		}
+
 		cache.batches_given += 1
 	}
 	cache.frames[cache.count] = frame
@@ -371,14 +392,17 @@ caches_drain :: proc "contextless" () {
 		if cache.count != 0 {
 			cache.drains += 1
 		}
+
 		for frame in cache.frames[:cache.count] {
 			frames_free_held(frame, 1)
 		}
-		cache.count = 0
+
+		cache.count     = 0
 		reserved_pages -= cache.taken
-		cache.taken = 0
+		cache.taken     = 0
 		lock_free(&cache.lock, .Cache)
 	}
+
 	#if TEST_BUILD_CHECKS_FRAME_SUMS {
 		frames_check()
 	}
@@ -389,13 +413,15 @@ caches_drain :: proc "contextless" () {
 // so the sums are exact (see above).
 frames_counted :: proc "contextless" () -> (free: u64, reserved: u64) {
 	free, reserved = free_frames, reserved_pages
+
 	for cpu in processors[:processor_count] {
 		cache := &cpu.frame_cache
 		lock_take(&cache.lock, .Cache)
-		free += u64(cache.count)
+		free     += u64(cache.count)
 		reserved -= cache.taken
 		lock_free(&cache.lock, .Cache)
 	}
+
 	#if TEST_BUILD_CHECKS_FRAME_SUMS {
 		frames_check()
 	}
@@ -407,23 +433,29 @@ frames_counted :: proc "contextless" () -> (free: u64, reserved: u64) {
 // the invariant above holds. The caller holds the frame lock.
 frames_check :: proc "contextless" () {
 	free_bits: u64
+
 	for word in frame_bits {
 		free_bits += 64 - u64(intrinsics.count_ones(word))
 	}
+
 	stacked, taken: u64
 	marked := true
+
 	for cpu in processors[:processor_count] {
 		cache := &cpu.frame_cache
 		lock_take(&cache.lock, .Cache)
 		stacked += u64(cache.count)
-		taken += cache.taken
+		taken   += cache.taken
+
 		for frame in cache.frames[:cache.count] {
 			marked &&= frame_used(frame / PAGE_SIZE)
 		}
+
 		lock_free(&cache.lock, .Cache)
 	}
+
 	free_budget_pages := machine_total_pages - budget_page_nodes[ROOT_BUDGET].sub_used
-	tree_ok := budget_tree.check_invariants(budget_page_nodes[:], ROOT_BUDGET, machine_total_pages)
+	tree_ok    := budget_tree.check_invariants(budget_page_nodes[:], ROOT_BUDGET, machine_total_pages)
 	reclaim_ok := len(reclaim_links) == 0 || reclaim_queue.check_invariants(&reclaim_lru, reclaim_links)
 	if free_bits != free_frames || !marked || !tree_ok || !reclaim_ok || free_frames + stacked != free_budget_pages + reserved_pages - taken {
 		fault_report_begin()
@@ -437,6 +469,7 @@ frames_check :: proc "contextless" () {
 // missing. It makes no table.
 page_entry_with_size :: proc "contextless" (table: u64, address: u64) -> (entry: ^u64, size: word_table.Entry_Size) {
 	current := table
+
 	for level := uint(3); level >= 1; level -= 1 {
 		e := &direct(current, [512]u64)[address >> (12 + 9 * level) & 511]
 		if e^ & PAGE_PRESENT == 0 {
@@ -450,6 +483,7 @@ page_entry_with_size :: proc "contextless" (table: u64, address: u64) -> (entry:
 		}
 		current = e^ & PAGE_ADDRESS
 	}
+
 	return &direct(current, [512]u64)[address >> 12 & 511], .Size_4K
 }
 
@@ -476,6 +510,7 @@ page_directory_pointer_entry :: proc "contextless" (table: u64, address: u64) ->
 // above it is missing or maps a 1 GiB page. It makes no table.
 page_directory_entry :: proc "contextless" (table: u64, address: u64) -> ^u64 {
 	current := table
+
 	for level := uint(3); level >= 2; level -= 1 {
 		entry := &direct(current, [512]u64)[address >> (12 + 9 * level) & 511]
 		if entry^ & PAGE_PRESENT == 0 || (level == 2 && entry^ & PAGE_LARGE != 0) {
@@ -483,6 +518,7 @@ page_directory_entry :: proc "contextless" (table: u64, address: u64) -> ^u64 {
 		}
 		current = entry^ & PAGE_ADDRESS
 	}
+
 	return &direct(current, [512]u64)[address >> 21 & 511]
 }
 
@@ -542,6 +578,7 @@ Freed_Tables :: struct {
 tables_hold :: proc "contextless" (table: u64, address: u64, lowest_level: uint, count: u64, budget: ^u32, freed: ^Freed_Tables) -> ^u64 {
 	current := table
 	holder: ^u64 // The entry that names current; nil for the top table.
+
 	for level := uint(3); level >= lowest_level; level -= 1 {
 		entry := &direct(current, [512]u64)[address >> (12 + 9 * level) & 511]
 		if entry^ & PAGE_LARGE != 0 {
@@ -563,9 +600,10 @@ tables_hold :: proc "contextless" (table: u64, address: u64, lowest_level: uint,
 				intrinsics.atomic_add(holder, TABLE_HELD_ONE)
 			}
 		}
-		holder = entry
+		holder  = entry
 		current = entry^ & PAGE_ADDRESS
 	}
+
 	intrinsics.atomic_add(holder, count * TABLE_HELD_ONE)
 	return &direct(current, [512]u64)[address >> (12 + 9 * (lowest_level - 1)) & 511]
 }
@@ -595,19 +633,22 @@ page_entry_hold :: proc "contextless" (table: u64, address: u64, count: u64, bud
 page_entries_release :: proc "contextless" (table: u64, address: u64, holder_level: uint, count: u64, freed: ^Freed_Tables) {
 	holders: [4]^u64
 	current := table
+
 	for level := uint(3); level >= holder_level; level -= 1 {
 		entry := &direct(current, [512]u64)[address >> (12 + 9 * level) & 511]
 		if entry^ & PAGE_PRESENT == 0 || entry^ & PAGE_LARGE != 0 {
 			page_table_count_broken("a held entry has no table")
 		}
 		holders[level] = entry
-		current = entry^ & PAGE_ADDRESS
+		current        = entry^ & PAGE_ADDRESS
 	}
+
 	released := count
+
 	for level := holder_level; level <= 3; level += 1 {
 		holder := holders[level]
 		before := intrinsics.atomic_sub(holder, released * TABLE_HELD_ONE)
-		held := table_held_count(before)
+		held   := table_held_count(before)
 		if held < released {
 			page_table_count_broken("a table releases more entries than it holds")
 		}
@@ -632,7 +673,7 @@ freed_tables_add :: proc "contextless" (freed: ^Freed_Tables, table: u64) {
 		}
 	}
 	direct(table, [512]u64)[0] = freed.first
-	freed.first = table
+	freed.first  = table
 	freed.count += 1
 }
 
@@ -661,11 +702,13 @@ page_tables_free :: proc "contextless" (table: u64, budget: ^u32, freed: ^Freed_
 		control_register_3_write(table)
 	}
 	lock_take(&frame_lock, .Frame)
+
 	for page := freed.first; page != 0; {
 		next := direct(page, [512]u64)[0]
 		frames_free_held(page, 1)
 		page = next
 	}
+
 	budget_pages_give_back(budget^, freed.count)
 	lock_free(&frame_lock, .Frame)
 	freed^ = {}
@@ -674,7 +717,7 @@ page_tables_free :: proc "contextless" (table: u64, budget: ^u32, freed: ^Freed_
 // page_table_count_broken stops the machine: a count of held entries is not
 // what the page table holds. Only the kernel writes the counts, so this is
 // a mistake of the kernel.
-page_table_count_broken :: proc "contextless" (what: string) -> ! {
+page_table_count_broken :: proc "contextless" (what: string) -> !{
 	fault_report_begin()
 	log("kernel: the page tables of a process do not keep their counts: ", what)
 	machine_stop(.Invariant_Broken)
@@ -723,7 +766,7 @@ TIME_PAGE_TABLES :: info.PAGE_TABLE_LEVELS - 1
 address_space_create :: proc "contextless" (budget: ^u32) -> u64 {
 	table := frame_paid(budget)
 	if table != 0 {
-		for i in 256 ..< 512 {
+		for i in 256..<512 {
 			direct(table, [512]u64)[i] = direct(kernel_table, [512]u64)[i]
 		}
 	}
@@ -742,6 +785,7 @@ address_space_free :: proc "contextless" (table: u64, budget: ^u32) {
 			page_table_count_broken("a table outlived the mappings of its process")
 		}
 	}
+
 	lock_take(&frame_lock, .Frame)
 	frames_free_held(table, 1)
 	budget_pages_give_back(budget^, 1)
@@ -759,6 +803,7 @@ user_range :: proc "contextless" (process: ^Process, address: u64, size: u64, wr
 		return false
 	}
 	end := address + size
+
 	for page := address &~ (PAGE_SIZE - 1); page < end; {
 		entry, entry_size := page_entry_with_size(process.table, page)
 		if (entry == nil || entry^ & PAGE_PRESENT == 0) && page_give(process, page, write, false) {
@@ -775,12 +820,13 @@ user_range :: proc "contextless" (process: ^Process, address: u64, size: u64, wr
 			page += PAGE_SIZE
 		case .Size_2M:
 			next := (page &~ u64(LARGE_PAGE_SIZE - 1)) + LARGE_PAGE_SIZE
-			page = min(next, end)
+			page  = min(next, end)
 		case .Size_1G:
 			next := (page &~ u64(word_table.GIANT_PAGE_SIZE - 1)) + word_table.GIANT_PAGE_SIZE
-			page = min(next, end)
+			page  = min(next, end)
 		}
 	}
+
 	return true
 }
 
@@ -791,7 +837,7 @@ user_range :: proc "contextless" (process: ^Process, address: u64, size: u64, wr
 // over a range that another handle maps with no cache, two rules for the
 // same frames are undefined for the processor (src/md/infrastructure/whole_frame.md).
 display_memory_range :: proc "contextless" (start: u64, page_count: u64) -> bool {
-	framebuffer := boot_record.framebuffer
+	framebuffer       := boot_record.framebuffer
 	format, format_ok := info.pixel_format_of_word(framebuffer.format)
 	return format_ok && format != .None && framebuffer.address >= start && framebuffer.address - start < page_count * PAGE_SIZE
 }
@@ -803,6 +849,7 @@ device_range :: proc "contextless" (start: u64, page_count: u64) -> bool {
 		return false
 	}
 	end := start + page_count * PAGE_SIZE
+
 	for range in info.physical_slice(boot_record.memory_ranges, boot_record.memory_range_count, info.Memory_Range) {
 		if kind, ok := info.memory_kind_of_word(range.kind); ok && kind == .Reserved {
 			continue
@@ -812,5 +859,6 @@ device_range :: proc "contextless" (start: u64, page_count: u64) -> bool {
 			return false
 		}
 	}
+
 	return true
 }

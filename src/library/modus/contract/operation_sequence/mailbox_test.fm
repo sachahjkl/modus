@@ -29,9 +29,11 @@ the_objects_of_the_runner_do_not_meet :: proc(t: ^testing.T) {
 	testing.expect(t, RUNNER_SEQUENCE_ADDRESS >= fixed_addresses.OWN_CHOICE_START, "the copy of the sequence is in the band")
 	testing.expect(t, RUNNER_SEQUENCE_ADDRESS + SEQUENCE_OBJECT_PAGES * operation.PAGE_SIZE <= RUNNER_RESULTS_ADDRESS, "the copy of the sequence meets the results")
 	testing.expect(t, RUNNER_RESULTS_ADDRESS + RESULTS_OBJECT_PAGES * operation.PAGE_SIZE <= RUNNER_AREAS_ADDRESS, "the results meet the first area")
-	for area in 0 ..< AREAS_MOST - 1 {
+
+	for area in 0..<AREAS_MOST - 1 {
 		testing.expect(t, area_address(area) + (AREA_PAGES_MOST + 1) * operation.PAGE_SIZE <= area_address(area + 1), "an area and its page with no access meet the next area")
 	}
+
 	testing.expect(t, area_address(AREAS_MOST - 1) + AREA_ROOM <= operation.USER_END, "the last area passes the end of the addresses of a process")
 }
 
@@ -51,12 +53,14 @@ the_pattern_of_a_table_is_no_error_record :: proc(t: ^testing.T) {
 // offset.
 @(test)
 each_source_gives_its_word :: proc(t: ^testing.T) {
-	start := Start_Words{budget = 11, log = 12, machine = 0}
-	for area in 0 ..< AREAS_MOST {
+	start := Start_Words {budget = 11, log = 12, machine = 0}
+
+	for area in 0..<AREAS_MOST {
 		start.areas[area] = u64(20 + area)
 	}
+
 	start.entries[.Wait_On_Word] = 0x1000
-	start.entries[.Return] = 0x2000
+	start.entries[.Return]       = 0x2000
 	start.entries[.Read_Address_Zero] = 0x3000
 	results: Runner_Results
 	results.results[3].values[ARGUMENTS - 1] = 500
@@ -66,7 +70,7 @@ each_source_gives_its_word :: proc(t: ^testing.T) {
 	testing.expect_value(t, argument_word({source = .Machine}, &start, &results), 0)
 	testing.expect_value(t, argument_word({source = .Area_Handle, area = AREAS_MOST - 1}, &start, &results), u64(20 + AREAS_MOST - 1))
 	largest := u64(AREA_PAGES_MOST + 1) * operation.PAGE_SIZE - 1
-	last := argument_word({source = .Area_Address, area = 2, offset = largest}, &start, &results)
+	last    := argument_word({source = .Area_Address, area = 2, offset = largest}, &start, &results)
 	testing.expect_value(t, last, area_address(2) + largest)
 	testing.expect(t, last < area_address(3), "the largest offset of an area reaches the next area")
 	testing.expect_value(t, argument_word({source = .Thread_Entry, entry = .Read_Address_Zero}, &start, &results), 0x3000)

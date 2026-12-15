@@ -40,8 +40,8 @@ Restart_Strategy :: enum u32 {
 // Lifecycle state of a surviving role connection on its connection page. Zero
 // means unwritten memory and is refused at the border.
 Connection_State :: enum u32 {
-	None           = 0,
-	Connected      = 1,
+	None      = 0,
+	Connected = 1,
 	Holder_Stopped = 2,
 	Reconnecting   = 3,
 	Closed         = 4,
@@ -50,7 +50,7 @@ Connection_State :: enum u32 {
 // Replay rule declared for a call when the holder stops while the call is in
 // flight. Zero means unset and is refused at the border.
 Call_Replay_Rule :: enum u32 {
-	None           = 0,
+	None = 0,
 	Not_Idempotent = 1,
 	Idempotent     = 2,
 	Serial_Tracked = 3,
@@ -59,7 +59,7 @@ Call_Replay_Rule :: enum u32 {
 // Decision produced by the supervision tree when a child stops. Zero means
 // unset and is refused at the border.
 Escalation_Action :: enum u32 {
-	None               = 0,
+	None = 0,
 	Restart_Child      = 1,
 	Restart_Group      = 2,
 	Escalate_To_Parent = 3,

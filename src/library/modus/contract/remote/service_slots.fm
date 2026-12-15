@@ -74,13 +74,15 @@ refused_slot_reclaimable :: proc "contextless" (slot: Service_Slot_Key, grant_ho
 	if !grant_holds {
 		return true
 	}
-	slot := slot
+	slot      := slot
 	slot_name := name_text(&slot.name)
+
 	for &call in waiting {
 		if call.row == slot.row && call.serial == slot.serial && name_text(&call.name) == slot_name {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -92,7 +94,7 @@ refused_slot_reclaimable :: proc "contextless" (slot: Service_Slot_Key, grant_ho
 // the ring took it (the place then owes nothing). sent: the Disconnect
 // records that went in this pass.
 disconnects_owed_send :: proc "contextless" (count: int, owes: proc "contextless" (place: int) -> bool, send: proc "contextless" (place: int) -> bool) -> (sent: int) {
-	for place in 0 ..< count {
+	for place in 0..<count {
 		if !owes(place) {
 			continue
 		}
@@ -101,6 +103,7 @@ disconnects_owed_send :: proc "contextless" (count: int, owes: proc "contextless
 		}
 		sent += 1
 	}
+
 	return
 }
 
@@ -117,7 +120,7 @@ Service_Place_State :: enum u8 {
 	Giving_Up  = 5, // Connect had no answer within the hang bound: Disconnect is sent, and a late answer of Connect has its handles closed.
 	// The connection ended, and its Disconnect waits for room in the root
 	// ring: the place stays taken until the root service frees its side.
-	Ending     = 6,
+	Ending = 6,
 }
 
 // service_place_owes_disconnect says if a place owes the root service a

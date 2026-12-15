@@ -34,7 +34,7 @@ fresh_bytes_create :: proc "contextless" () {
 		address, status = system.memory_map(fresh_bytes_memory)
 	}
 	if status != .Succeeded {
-		system.log_fact(.Warning, Fresh_Bytes_Pages_Failed{status = status})
+		system.log_fact(.Warning, Fresh_Bytes_Pages_Failed {status = status})
 		if fresh_bytes_memory != 0 {
 			system.close(fresh_bytes_memory)
 		}
@@ -92,6 +92,7 @@ fresh_bytes_write_all :: proc "contextless" () -> (processes: u64) {
 	if fresh_bytes_memory == 0 {
 		return 0
 	}
+
 	for given, index in fresh_bytes_given {
 		if !given || started[index].process == 0 {
 			continue
@@ -102,5 +103,6 @@ fresh_bytes_write_all :: proc "contextless" () -> (processes: u64) {
 		intrinsics.mem_zero_volatile(&bytes, size_of(bytes))
 		processes += 1
 	}
+
 	return processes
 }

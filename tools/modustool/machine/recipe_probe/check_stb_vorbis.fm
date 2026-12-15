@@ -11,11 +11,11 @@ Vorbis_Info :: struct { channels, sample_rate: u32, frames: u64, frames_known: u
 Decode_Vorbis :: #type proc "c" (stream, samples, info, arena: ^module.Table_Place, error: ^errors.Error_Record) -> Vorbis_Answer
 
 check_stb_vorbis :: proc(file: []u8, base: uintptr, fixture: []u8) {
-	decode := transmute(Decode_Vorbis)library_export(file, base, "stb_vorbis_decode")
+	decode := transmute(Decode_Vorbis) library_export(file, base, "stb_vorbis_decode")
 	if len(fixture) == 0 do fail("missing Vorbis stream")
-	stream := module.Table_Place{address = u64(uintptr(&fixture[0])), count = u64(len(fixture)), capacity = u64(len(fixture))}
+	stream := module.Table_Place {address = u64(uintptr(&fixture[0])), count = u64(len(fixture)), capacity = u64(len(fixture))}
 	// The identification header and final Ogg page of freedesktop bell.oga give the layout.
-	reference := Vorbis_Info{channels = 2, sample_rate = 44100, frames = 6151, frames_known = 1}
+	reference := Vorbis_Info {channels = 2, sample_rate = 44100, frames = 6151, frames_known = 1}
 	sample_bytes :: 6151 * 2 * size_of(i16)
 	// Use the package test budget for the decoder and separate pages for its output.
 	arena_bytes :: 4 << 20
@@ -23,28 +23,30 @@ check_stb_vorbis :: proc(file: []u8, base: uintptr, fixture: []u8) {
 	defer system.close(handle)
 	address := system.memory_map(handle) or { fail("map Vorbis memory") }
 	defer system.memory_unmap(address)
-	output := ([^]u8)(address)[arena_bytes:arena_bytes+sample_bytes]
+	output   := ([^]u8)(address)[arena_bytes:arena_bytes + sample_bytes]
 	output[0] = 91
-	samples := module.Table_Place{address = u64(uintptr(&output[0])), capacity = 1}
+	samples  := module.Table_Place {address = u64(uintptr(&output[0])), capacity = 1}
 	row: Vorbis_Info
-	info := module.Table_Place{address = u64(uintptr(&row)), capacity = 1}
+	info := module.Table_Place {address = u64(uintptr(&row)), capacity = 1}
 	arena: module.Table_Place
 	error: errors.Error_Record
-	answer := decode(&stream, &samples, &info, &arena, &error)
-	expected := errors.Error_Record{kind = i64(errors.Kind.Full), unit = i64(errors.Unit.Bytes), operation = 2, argument = 4}
+	answer   := decode(&stream, &samples, &info, &arena, &error)
+	expected := errors.Error_Record {kind = i64(errors.Kind.Full), unit = i64(errors.Unit.Bytes), operation = 2, argument = 4}
 	if answer.outcome != .Budget_Or_Capacity_Exhausted || answer.value != 0 || error != expected || samples.count != 0 || output[0] != 91 || info.count != 0 || row != {} do fail("empty Vorbis arena")
 
-	arena = {address = u64(uintptr(address)), count = arena_bytes, capacity = arena_bytes}
-	answer = decode(&stream, &samples, &info, &arena, &error)
+	arena    = {address = u64(uintptr(address)), count = arena_bytes, capacity = arena_bytes}
+	answer   = decode(&stream, &samples, &info, &arena, &error)
 	expected = {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Bytes), operation = 2, argument = 2, value = 1, limit = sample_bytes}
 	if answer.outcome != .Budget_Or_Capacity_Exhausted || answer.value != 0 || error != expected || samples.count != 0 || output[0] != 91 || info.count != 0 || row != {} do fail("short Vorbis output")
 
 	samples.capacity = sample_bytes
-	output[0] = 0
+	output[0]        = 0
 	answer = decode(&stream, &samples, &info, &arena, &error)
 	if answer.outcome != .Succeeded || answer.value != sample_bytes || samples.count != sample_bytes || info.count != 1 || row != reference do fail("Vorbis bell frames")
+
 	for byte in output {
 		if byte != 0 do return
 	}
+
 	fail("silent Vorbis bell")
 }

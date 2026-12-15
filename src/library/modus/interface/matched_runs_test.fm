@@ -15,6 +15,7 @@ matched_runs_count_characters_not_bytes :: proc(t: ^testing.T) {
 		for place in places {
 			set |= u128(1) << uint(place)
 		}
+
 		return
 	}
 	Case :: struct {
@@ -24,17 +25,19 @@ matched_runs_count_characters_not_bytes :: proc(t: ^testing.T) {
 	}
 	// 130 bytes: the places name the first 128.
 	long_buf: [130]u8
+
 	for &b in long_buf {
 		b = 'a'
 	}
-	long := string(long_buf[:])
-	r_cafe := Match_Run.[{3, 5}]
-	r_euro := Match_Run.[{2, 5}]
-	r_ee := Match_Run.[{0, 4}]
-	r_exe := Match_Run.[{0, 2}, {3, 5}]
+
+	long    := string(long_buf[:])
+	r_cafe  := Match_Run.[{3, 5}]
+	r_euro  := Match_Run.[{2, 5}]
+	r_ee    := Match_Run.[{0, 4}]
+	r_exe   := Match_Run.[{0, 2}, {3, 5}]
 	r_scale := Match_Run.[{22, 26}]
-	r_mon := Match_Run.[{0, 1}, {8, 9}, {10, 13}]
-	r_long := Match_Run.[{127, 128}]
+	r_mon   := Match_Run.[{0, 1}, {8, 9}, {10, 13}]
+	r_long  := Match_Run.[{127, 128}]
 	cases := Case.[
 		// No match: no bit, a bit inside é (its second byte), a bit past the
 		// name, a name past 128 bytes with no bit.
@@ -53,29 +56,36 @@ matched_runs_count_characters_not_bytes :: proc(t: ^testing.T) {
 		{"monitor.count", bit(0, 8, 10, 11, 12), r_mon[:]},
 		{long, bit(127), r_long[:]},
 	]
+
 	for item in cases {
-		runs := matched_runs(item.name, item.places)
+		runs  := matched_runs(item.name, item.places)
 		count := 0
+
 		for run in runs {
 			if run.end <= run.start {
 				break
 			}
 			count += 1
 		}
+
 		if !testing.expect(t, count == len(item.runs), item.name) {
 			continue
 		}
+
 		for run, index in item.runs {
 			testing.expect(t, runs[index] == run, item.name)
 		}
 	}
+
 	// The most runs: each other byte of 128, 64 runs, all kept.
 	every_other: u128
+
 	for place := 0; place < 128; place += 2 {
 		every_other |= u128(1) << uint(place)
 	}
+
 	runs := matched_runs(long, every_other)
-	testing.expect_value(t, runs[MATCH_RUN_CAPACITY - 1], Match_Run{126, 127})
+	testing.expect_value(t, runs[MATCH_RUN_CAPACITY - 1], Match_Run {126, 127})
 }
 
 run_matched_runs_test :: proc() -> int {

@@ -9,13 +9,13 @@ net :: #import "std:net/address"
 #import "std:net/socket"
 
 Dns_Peer :: struct {
-	wire: socket.Udp_Socket,
+	wire:  socket.Udp_Socket,
 	relay: socket.Udp_Socket,
 	relay_port, viewer_port: u16,
-	guest_hardware: network.Hardware,
+	guest_hardware:        network.Hardware,
 	peer_port, guest_port: u16,
 	questions, all_questions: int,
-	server: tcp.Table,
+	server:     tcp.Table,
 	connection: [1]tcp.Connection,
 	// The handshake carries no application data.
 	buffers: [2]u8,
@@ -30,14 +30,14 @@ DNS_PEER_SERVER :: u32(0x0A00_0203)
 DNS_PEER_GUEST :: u32(0x0A00_020F)
 DNS_PEER_SOURCE :: u32(0x0A00_0264)
 DNS_PEER_ASSET :: u32(0x0A00_0265)
-DNS_PEER_HARDWARE :: network.Hardware{2, 0, 0, 0, 2, 2}
+DNS_PEER_HARDWARE :: network.Hardware {2, 0, 0, 0, 2, 2}
 DNS_PEER_FRAME :: network.ETHERNET_HEADER + network.MTU
 DNS_PEER_DATA :: network.IPV4_DATA + network.UDP_HEADER
 
 dns_peer_open :: proc(peer: ^Dns_Peer) -> bool {
 	if peer.wire.handle.open do return false
-	loopback := net.Socket_Address{address = net.IP4_LOOPBACK}
-	wire := socket.udp_bind(loopback) or { return false }
+	loopback := net.Socket_Address {address = net.IP4_LOOPBACK}
+	wire     := socket.udp_bind(loopback) or { return false }
 	defer if !peer.wire.handle.open do socket.udp_close(&wire)
 	local := socket.udp_local_address(wire) or { return false }
 	if !dns_peer_nonblocking(wire) do return false
@@ -47,7 +47,7 @@ dns_peer_open :: proc(peer: ^Dns_Peer) -> bool {
 
 dns_peer_new_relay :: proc(peer: ^Dns_Peer) -> bool {
 	if !peer.wire.handle.open do return false
-	relay := socket.udp_bind({address = net.IP4_LOOPBACK, port = 0}) or { return false }
+	relay := socket.udp_bind({ address = net.IP4_LOOPBACK, port = 0 }) or { return false }
 	defer if peer.relay.handle.raw != relay.handle.raw || !peer.relay.handle.open do socket.udp_close(&relay)
 	local := socket.udp_local_address(relay) or { return false }
 	if local.port == 0 || !dns_peer_nonblocking(relay) do return false
@@ -61,8 +61,8 @@ dns_peer_close :: proc(peer: ^Dns_Peer) {
 	if peer.relay.handle.open do socket.udp_close(&peer.relay)
 	socket.udp_close(&peer.wire)
 	if peer.https != nil {
-		memory := peer.https.memory
-		peer.https = nil
+		memory     := peer.https.memory
+		peer.https  = nil
 		peer.server = {}
 		_ = os.memory_free(memory)
 	}
@@ -84,12 +84,12 @@ dns_peer_viewer_step :: proc(peer: ^Dns_Peer) -> bool {
 	if err == .Would_Block || err == .Timed_Out do return true
 	if err != .None do return false
 	if length == 0 || length > DNS_PEER_FRAME - DNS_PEER_DATA || peer.guest_port == 0 do return true
-	if sender.port == 0 || !net.socket_address_equal(sender, {address = net.IP4_LOOPBACK, port = sender.port}) do return true
+	if sender.port == 0 || !net.socket_address_equal(sender, { address = net.IP4_LOOPBACK, port = sender.port }) do return true
 	if peer.viewer_port != 0 && sender.port != peer.viewer_port do return true
 	empty: network.Hardware
 	if peer.guest_hardware == empty do return true
 	payload := network.udp_header_write(frame[network.IPV4_DATA:], DNS_PEER_ROUTER, DNS_PEER_GUEST, sender.port, 7101, length)
-	size := network.ipv4_frame(frame[:], peer.guest_hardware, DNS_PEER_HARDWARE, DNS_PEER_ROUTER, DNS_PEER_GUEST, network.PROTOCOL_UDP, payload, 0)
+	size    := network.ipv4_frame(frame[:], peer.guest_hardware, DNS_PEER_HARDWARE, DNS_PEER_ROUTER, DNS_PEER_GUEST, network.PROTOCOL_UDP, payload, 0)
 	if size == 0 do return false
 	sent, problem := socket.udp_send_to(peer.wire, frame[:size], {address = net.IP4_LOOPBACK, port = peer.guest_port})
 	if problem != .None || sent != size do return false
@@ -105,8 +105,8 @@ dns_peer_step :: proc(peer: ^Dns_Peer) -> bool {
 	if idle {
 		if peer.guest_port == 0 || dns_peer_timeout_ms(peer, 1) != 0 do return true
 	} else if err != .None do return false
-	port := peer.guest_port if peer.guest_port != 0 else sender.port
-	guest := net.Socket_Address{address = net.IP4_LOOPBACK, port = port}
+	port  := peer.guest_port if peer.guest_port != 0 else sender.port
+	guest := net.Socket_Address {address = net.IP4_LOOPBACK, port = port}
 	output: [DNS_PEER_FRAME]u8
 	count: int
 	if idle {
@@ -116,8 +116,8 @@ dns_peer_step :: proc(peer: ^Dns_Peer) -> bool {
 		if peer.relay.handle.open && peer.viewer_port != 0 {
 			packet, problem := network.parse(input[:length])
 			if problem.kind == .None && packet.kind == .Udp && packet.source == peer.guest_hardware &&
-			   packet.destination == DNS_PEER_HARDWARE && packet.source_address == DNS_PEER_GUEST &&
-			   packet.destination_address == DNS_PEER_ROUTER && packet.source_port == 7101 && packet.destination_port == peer.viewer_port {
+			packet.destination == DNS_PEER_HARDWARE && packet.source_address == DNS_PEER_GUEST &&
+			packet.destination_address == DNS_PEER_ROUTER && packet.source_port == 7101 && packet.destination_port == peer.viewer_port {
 				data := network.udp_data_read(packet.data, DNS_PEER_GUEST, DNS_PEER_ROUTER, .Verify) or { return true }
 				sent, send_error := socket.udp_send_to(peer.relay, data, {address = net.IP4_LOOPBACK, port = peer.viewer_port})
 				return send_error == .None && sent == len(data)
@@ -125,14 +125,16 @@ dns_peer_step :: proc(peer: ^Dns_Peer) -> bool {
 		}
 		count = dns_peer_reply(peer, input[:length], output[:])
 	}
+
 	// A standalone ACK can precede the TLS flight.
 	for count != 0 {
-		peer.guest_port = port
+		peer.guest_port   = port
 		sent, send_error := socket.udp_send_to(peer.wire, output[:count], guest)
 		if send_error != .None || sent != count do return false
 		if peer.https == nil do break
 		count = dns_peer_tcp(peer, nil, peer.https.hardware, output[:])
 	}
+
 	return true
 }
 
@@ -151,15 +153,15 @@ dns_peer_reply :: proc(peer: ^Dns_Peer, frame, reply: []u8) -> int {
 			if tcp.table_init(&peer.server, peer.connection[:], peer.buffers[:], 1, 1, DNS_PEER_SOURCE, {}).kind != 0 do return 0
 			peer.server.listen_port = 443
 		}
-		input := [1]tcp.Incoming{{remote_address = DNS_PEER_GUEST, segment = packet.data}}
+		input := [1]tcp.Incoming {{remote_address = DNS_PEER_GUEST, segment = packet.data}}
 		return dns_peer_tcp(peer, input[:], packet.source, reply)
 	}
 	if packet.kind != .Udp do return 0
 	request := network.udp_data_read(packet.data, packet.source_address, packet.destination_address, .Verify) or { return 0 }
-	data := reply[DNS_PEER_DATA:]
+	data    := reply[DNS_PEER_DATA:]
 	length: int
-	source := DNS_PEER_SERVER
-	target := packet.source_address
+	source   := DNS_PEER_SERVER
+	target   := packet.source_address
 	hardware := packet.source
 	if packet.destination_port == 67 && packet.source_port == 68 && target == 0 && packet.destination_address == max(u32) {
 		length = dns_peer_lease(request, packet.source, data)
@@ -188,16 +190,16 @@ dns_peer_reply :: proc(peer: ^Dns_Peer, frame, reply: []u8) -> int {
 
 @(private)
 dns_peer_tcp :: proc(peer: ^Dns_Peer, input: []tcp.Incoming, hardware: network.Hardware, reply: []u8) -> int {
-	places := [1]u32{0}
+	places := [1]u32 {0}
 	segments: [1]tcp.Outgoing
 	events: [1]tcp.Event
-	output := tcp.Output{memory = reply[network.IPV4_DATA:], place_size = network.MTU - network.IPV4_HEADER, places = places[:], segments = segments[:]}
-	now := u64(os.monotonic_nanoseconds() / 1000)
+	output := tcp.Output {memory = reply[network.IPV4_DATA:], place_size = network.MTU - network.IPV4_HEADER, places = places[:], segments = segments[:]}
+	now    := u64(os.monotonic_nanoseconds() / 1000)
 	deadline, count := tcp.step(&peer.server, input, now, &output, events[:])
 	if count == 1 && .Accepted in events[0].kinds {
 		peer.questions_at_accept = peer.questions
 		if peer.https != nil {
-			peer.server.listen_port = 0
+			peer.server.listen_port  = 0
 			peer.https_accept_count += 1
 			peer.https_served, peer.https_closed = false, false
 			if !dns_peer_tls_start(peer.https, peer.https_accept_count) {
@@ -216,7 +218,7 @@ dns_peer_tcp :: proc(peer: ^Dns_Peer, input: []tcp.Incoming, hardware: network.H
 		peer.https.deadline = deadline
 		if len(input) != 0 do peer.https.hardware = hardware
 		if !peer.https_closed && peer.https.close_received && peer.connection[0].state == .Time_Wait {
-			peer.https_closed = true
+			peer.https_closed        = true
 			peer.https_closed_count += 1
 			if peer.https.scenario == .Redirect && peer.https_closed_count == 1 do peer.server.listen_port = 443
 			if peer.https_closed_count < peer.https.git_exchanges do peer.server.listen_port = 443
@@ -246,15 +248,17 @@ dns_peer_lease :: proc(request: []u8, hardware: network.Hardware, data: []u8) ->
 	if request[242] == 3 {
 		selection := u8.[50, 4, 10, 0, 2, 15, 54, 4, 10, 0, 2, 2]
 		if len(request) < at + len(selection) || !bytes.equal(request[at:at + len(selection)], selection[:]) do return 0
-		at += len(selection)
+		at        += len(selection)
 		options[2] = 5 // Acknowledge only this lease.
 	} else if request[242] != 1 {
 		return 0
 	}
 	parameters := u8.[55, 7, 1, 3, 6, 51, 54, 58, 59, 255]
 	if len(request) < at + len(parameters) || !bytes.equal(request[at:at + len(parameters)], parameters[:]) do return 0
+
 	// Pad to the BOOTP minimum message size.
 	for &value in data[:300] do value = 0
+
 	data[0], data[1], data[2] = 2, 1, 6
 	copy(data[4:8], request[4:8])
 	data[10] = 0x80
@@ -269,7 +273,7 @@ dns_peer_lease :: proc(request: []u8, hardware: network.Hardware, data: []u8) ->
 dns_peer_answer :: proc(request, data: []u8, host: string = "source.test", address: u32 = DNS_PEER_SOURCE, ttl: u32 = 0) -> int {
 	if len(request) < net.DNS_HEADER_SIZE do return 0
 	transaction := byte_order.read_u16_big_endian(request, 0)
-	query := net.dns_encode_query(data, transaction, host) or { return 0 }
+	query       := net.dns_encode_query(data, transaction, host) or { return 0 }
 	if !bytes.equal(query, request) do return 0
 	// RFC 1035: authoritative answer, owner points to the question,
 	// IN A with the selected TTL and four bytes of address.

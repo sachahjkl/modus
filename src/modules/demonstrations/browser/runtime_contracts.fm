@@ -23,20 +23,20 @@ current_style_tokens: rich_toolkit.Modus_Style_Tokens
 
 // Plan value: one pending WebAuthn challenge slot per isolated origin slot.
 Webauthn_Pending_Challenge :: struct {
-	active:                    bool,
-	has_pending:               bool,
-	process_id:                u64,
-	origin:                    origin_browser.Web_Origin,
-	nonce:                     [hardware_keys.HARDWARE_KEY_CHALLENGE_SIZE]u8,
+	active:      bool,
+	has_pending: bool,
+	process_id:  u64,
+	origin:      origin_browser.Web_Origin,
+	nonce:       [hardware_keys.HARDWARE_KEY_CHALLENGE_SIZE]u8,
 	require_user_verification: bool,
-	last_sign_count:           u32,
+	last_sign_count: u32,
 }
 
 webauthn_challenges: [origin_browser.ORIGIN_PROCESS_CAPACITY]Webauthn_Pending_Challenge
 
 // Light appearance counterpart to rich_toolkit.MODUS_GUI_TOOLKIT_DARK keeping
 // rectangular forms and matching unit spacing (docs/DESIGN.md).
-MODUS_GUI_TOOLKIT_LIGHT :: rich_toolkit.Modus_Style_Tokens{
+MODUS_GUI_TOOLKIT_LIGHT :: rich_toolkit.Modus_Style_Tokens {
 	background_rgba   = 0xF5F7FAFF,
 	surface_rgba      = 0xFFFFFFFF,
 	border_rgba       = 0xCFD6E0FF,
@@ -85,7 +85,7 @@ document_origin_to_web_origin :: proc "contextless" (origin: ^html_css.Document_
 		return {}, false
 	}
 	url_buf: [origin_browser.ORIGIN_HOST_MAX_BYTES + 24]u8
-	writer := Source_Writer{bytes = url_buf[:]}
+	writer := Source_Writer {bytes = url_buf[:]}
 	put(&writer, scheme_prefix)
 	put(&writer, string(origin.host[:origin.host_len]))
 	if origin.port != 0 {
@@ -117,11 +117,13 @@ browser_origin_release_slot :: proc "contextless" (process_id: u64) {
 	if process_id == 0 {
 		return
 	}
+
 	for &entry in webauthn_challenges {
 		if entry.active && entry.process_id == process_id {
 			entry = {}
 		}
 	}
+
 	_ = origin_browser.origin_table_release(&origin_process_table, process_id)
 }
 
@@ -174,7 +176,7 @@ browser_webauthn_origin_scope :: proc "contextless" (
 	if !is_web || web_origin.scheme != .Https {
 		return "", .Scope_Mismatch
 	}
-	writer := Source_Writer{bytes = out[:]}
+	writer := Source_Writer {bytes = out[:]}
 	put(&writer, "https://")
 	put(&writer, origin_browser.origin_host(&web_origin))
 	put(&writer, ":")
@@ -202,9 +204,11 @@ browser_webauthn_challenge_issue :: proc "contextless" (
 		return {}, .Scope_Mismatch
 	}
 	acc: u8
+
 	for b in nonce {
 		acc |= b
 	}
+
 	if acc == 0 {
 		return {}, .Zero_Challenge
 	}
@@ -212,12 +216,14 @@ browser_webauthn_challenge_issue :: proc "contextless" (
 		return {}, scope_ref
 	}
 	slot: ^Webauthn_Pending_Challenge
+
 	for &entry in webauthn_challenges {
 		if entry.active && entry.process_id == process_id {
 			slot = &entry
 			break
 		}
 	}
+
 	if slot == nil {
 		for &entry in webauthn_challenges {
 			if !entry.active {
@@ -229,17 +235,17 @@ browser_webauthn_challenge_issue :: proc "contextless" (
 	if slot == nil {
 		return {}, .Bad_Wire_Length
 	}
-	slot.active = true
+	slot.active      = true
 	slot.has_pending = true
-	slot.process_id = process_id
-	slot.origin = web_origin
-	slot.nonce = nonce
+	slot.process_id  = process_id
+	slot.origin      = web_origin
+	slot.nonce       = nonce
 	slot.require_user_verification = require_user_verification
-	return hardware_keys.Hardware_Key_Challenge{
-		protocol                  = .Ctap2_Fido2,
-		purpose                   = .Browser_WebAuthn,
-		challenge                 = nonce,
-		scope                     = scope,
+	return hardware_keys.Hardware_Key_Challenge {
+		protocol  = .Ctap2_Fido2,
+		purpose   = .Browser_WebAuthn,
+		challenge = nonce,
+		scope     = scope,
 		require_user_presence     = true,
 		require_user_verification = require_user_verification,
 	}, .None
@@ -265,12 +271,14 @@ browser_webauthn_verify_assertion :: proc "contextless" (
 		return last_sign_count, .Scope_Mismatch
 	}
 	slot: ^Webauthn_Pending_Challenge
+
 	for &entry in webauthn_challenges {
 		if entry.active && entry.process_id == process_id {
 			slot = &entry
 			break
 		}
 	}
+
 	if slot == nil || !slot.has_pending {
 		return last_sign_count, .Zero_Challenge
 	}
@@ -279,10 +287,10 @@ browser_webauthn_verify_assertion :: proc "contextless" (
 	}
 
 	// Consume single-use challenge before decoding or verifying the assertion.
-	pending_nonce := slot.nonce
-	require_uv := slot.require_user_verification
+	pending_nonce   := slot.nonce
+	require_uv      := slot.require_user_verification
 	slot.has_pending = false
-	slot.nonce = {}
+	slot.nonce       = {}
 
 	scope_buf: [hardware_keys.HARDWARE_KEY_SCOPE_LIMIT]u8
 	scope := browser_webauthn_origin_scope(origin, &scope_buf) or scope_ref {
@@ -292,11 +300,11 @@ browser_webauthn_verify_assertion :: proc "contextless" (
 		return last_sign_count, dec_ref
 	}
 	effective_last := max(last_sign_count, slot.last_sign_count)
-	challenge := hardware_keys.Hardware_Key_Challenge{
-		protocol                  = .Ctap2_Fido2,
-		purpose                   = .Browser_WebAuthn,
-		challenge                 = pending_nonce,
-		scope                     = scope,
+	challenge := hardware_keys.Hardware_Key_Challenge {
+		protocol  = .Ctap2_Fido2,
+		purpose   = .Browser_WebAuthn,
+		challenge = pending_nonce,
+		scope     = scope,
 		require_user_presence     = true,
 		require_user_verification = require_uv,
 	}

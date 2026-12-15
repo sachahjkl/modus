@@ -153,17 +153,17 @@ Guest_Disk_Role :: enum u8 {
 // Closed set of refusals returned by spec validation, disk image verification,
 // and sandbox execution.
 Guest_Builder_Refusal :: enum u8 {
-	None                     = 0,
-	Zero_Kernel_Hash         = 1,
-	Zero_Root_Image_Hash     = 2,
-	Empty_Command            = 3,
-	Command_Too_Long         = 4,
-	Invalid_Command_Text     = 5,
-	Too_Many_Inputs          = 6,
-	Duplicate_Input_Mount    = 7,
-	Invalid_Mount_Path       = 8,
-	Network_Forbidden        = 9,
-	Real_Clock_Forbidden     = 10,
+	None = 0,
+	Zero_Kernel_Hash      = 1,
+	Zero_Root_Image_Hash  = 2,
+	Empty_Command         = 3,
+	Command_Too_Long      = 4,
+	Invalid_Command_Text  = 5,
+	Too_Many_Inputs       = 6,
+	Duplicate_Input_Mount = 7,
+	Invalid_Mount_Path    = 8,
+	Network_Forbidden     = 9,
+	Real_Clock_Forbidden  = 10,
 	Writable_Input_Forbidden = 11,
 	Memory_Too_Small         = 12,
 	Memory_Past_Bound        = 13,
@@ -175,7 +175,7 @@ Guest_Builder_Refusal :: enum u8 {
 	Initial_Archive_Size_Invalid = 19, // A size with no hash, a hash with no size, or bytes whose count is not the size.
 	Initial_Archive_Mismatch     = 20, // The bytes do not have the hash of the spec.
 	Time_Bound_Past_Most         = 21, // time_bound_seconds is past MAX_BUILD_TIME_BOUND_SECONDS.
-	Cancelled                    = 22, // The caller that started the build cancelled it: the run ended at the next exit.
+	Cancelled = 22, // The caller that started the build cancelled it: the run ended at the next exit.
 }
 
 // Closed set of block device operations dispatched by the sandbox controller.
@@ -187,14 +187,14 @@ Guest_Block_Operation :: enum u8 {
 
 // Closed set of virtio-blk style status responses returned to the guest.
 Guest_Block_Status :: enum u8 {
-	Ok          = 0,
-	Io_Error    = 1,
+	Ok       = 0,
+	Io_Error = 1,
 	Unsupported = 2,
 }
 
 // Closed set of sandbox violations recorded during a guest build run.
 Sandbox_Violation_Kind :: enum u8 {
-	None                   = 0,
+	None = 0,
 	Read_Only_Disk_Write   = 1,
 	Network_Access_Attempt = 2,
 	Output_Size_Exceeded   = 3,
@@ -202,8 +202,8 @@ Sandbox_Violation_Kind :: enum u8 {
 
 // Closed set of deterministic I/O ports handled by the guest builder VMM.
 Guest_Io_Port :: enum u16 {
-	Rtc_Index            = 0x0070,
-	Rtc_Data             = 0x0071,
+	Rtc_Index = 0x0070,
+	Rtc_Data  = 0x0071,
 	Debug_Console_Data   = 0x03F8,
 	Debug_Console_Status = 0x03FD,
 	Frozen_Clock_Low     = 0x0500,
@@ -243,24 +243,24 @@ Guest_Input_Mount :: struct {
 // Contains no handles, pointers, or slices so it crosses module borders and
 // hashes deterministically.
 Guest_Build_Spec :: struct {
-	kernel_hash:           blake3.Hash,
-	root_image_hash:       blake3.Hash,
-	frozen_epoch_seconds:  u64,
-	memory_pages:          u64,
-	output_size_bound:     u64,
-	max_guest_exits:       u64,
-	time_bound_seconds:    u32, // The time of the system that the build may take; 0: DEFAULT_BUILD_TIME_BOUND_SECONDS.
-	allow_network:         bool,
-	allow_real_clock:      bool,
+	kernel_hash:     blake3.Hash,
+	root_image_hash: blake3.Hash,
+	frozen_epoch_seconds: u64,
+	memory_pages:         u64,
+	output_size_bound:    u64,
+	max_guest_exits:      u64,
+	time_bound_seconds:   u32, // The time of the system that the build may take; 0: DEFAULT_BUILD_TIME_BOUND_SECONDS.
+	allow_network:        bool,
+	allow_real_clock:     bool,
 	allow_writable_inputs: bool,
 	reserved_flag:         u8,
-	input_count:           u32,
-	inputs:                [MAX_INPUT_MOUNTS]Guest_Input_Mount,
-	command_length:        u32,
-	reserved_command:      u32,
-	command:               [MAX_COMMAND_BYTES]u8,
-	initial_archive_hash:  blake3.Hash, // All zero: the build has no initial archive.
-	initial_archive_size:  u64,
+	input_count:    u32,
+	inputs:         [MAX_INPUT_MOUNTS]Guest_Input_Mount,
+	command_length: u32,
+	reserved_command: u32,
+	command: [MAX_COMMAND_BYTES]u8,
+	initial_archive_hash: blake3.Hash, // All zero: the build has no initial archive.
+	initial_archive_size: u64,
 }
 
 // Border conversions: every raw transport word becomes its enum member here
@@ -297,6 +297,7 @@ hash_is_zero :: proc "contextless" (hash: blake3.Hash) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -304,11 +305,13 @@ hash_is_zero :: proc "contextless" (hash: blake3.Hash) -> bool {
 // -1 if left < right, 0 if equal, 1 if left > right.
 compare_path_bytes :: proc "contextless" (left, right: []u8) -> int {
 	limit := min(len(left), len(right))
-	for index in 0 ..< limit {
+
+	for index in 0..<limit {
 		if left[index] != right[index] {
-			return left[index] < right[index] ? -1 : 1
+			return left[index] < right[index] ? - 1: 1
 		}
 	}
+
 	if len(left) < len(right) {
 		return -1
 	}
@@ -325,22 +328,26 @@ paths_conflict_as_file_and_directory :: proc "contextless" (left, right: []u8) -
 		if right[len(left)] != '/' {
 			return false
 		}
-		for index in 0 ..< len(left) {
+
+		for index in 0..<len(left) {
 			if left[index] != right[index] {
 				return false
 			}
 		}
+
 		return true
 	}
 	if len(right) < len(left) {
 		if left[len(right)] != '/' {
 			return false
 		}
-		for index in 0 ..< len(right) {
+
+		for index in 0..<len(right) {
 			if right[index] != left[index] {
 				return false
 			}
 		}
+
 		return true
 	}
 	return false
@@ -366,7 +373,8 @@ validate_relative_path :: proc "contextless" (path_bytes: []u8, limit := MAX_MOU
 		return false
 	}
 	segment_start := 0
-	depth := 0
+	depth         := 0
+
 	for index := 0; index <= len(path_bytes); index += 1 {
 		at_end := index == len(path_bytes)
 		if !at_end && path_bytes[index] == '\\' {
@@ -384,6 +392,7 @@ validate_relative_path :: proc "contextless" (path_bytes: []u8, limit := MAX_MOU
 			segment_start = index + 1
 		}
 	}
+
 	return depth > 0
 }
 
@@ -393,7 +402,7 @@ build_spec_set_command :: proc "contextless" (spec: ^Guest_Build_Spec, command_t
 	if spec == nil {
 		return .Invalid_Command_Text
 	}
-	command_bytes := transmute([]u8)command_text
+	command_bytes := transmute([]u8) command_text
 	if len(command_bytes) == 0 {
 		return .Empty_Command
 	}
@@ -405,7 +414,7 @@ build_spec_set_command :: proc "contextless" (spec: ^Guest_Build_Spec, command_t
 	}
 	spec.command = {}
 	copy(spec.command[:], command_bytes)
-	spec.command_length = u32(len(command_bytes))
+	spec.command_length   = u32(len(command_bytes))
 	spec.reserved_command = 0
 	return .None
 }
@@ -419,23 +428,25 @@ build_spec_add_input :: proc "contextless" (spec: ^Guest_Build_Spec, mount_path:
 	if spec.input_count >= MAX_INPUT_MOUNTS {
 		return .Too_Many_Inputs
 	}
-	path_bytes := transmute([]u8)mount_path
+	path_bytes := transmute([]u8) mount_path
 	if !validate_relative_path(path_bytes) {
 		return .Invalid_Mount_Path
 	}
 	if hash_is_zero(input_tree_hash) {
 		return .Malformed_Disk_Image
 	}
-	for index in 0 ..< int(spec.input_count) {
+
+	for index in 0..<int(spec.input_count) {
 		existing_length := min(int(spec.inputs[index].path_length), MAX_MOUNT_PATH_BYTES)
-		existing_path := spec.inputs[index].path[:existing_length]
+		existing_path   := spec.inputs[index].path[:existing_length]
 		if compare_path_bytes(existing_path, path_bytes) == 0 || paths_conflict_as_file_and_directory(existing_path, path_bytes) {
 			return .Duplicate_Input_Mount
 		}
 	}
+
 	slot := &spec.inputs[spec.input_count]
 	slot^ = {}
-	slot.tree_hash = input_tree_hash
+	slot.tree_hash   = input_tree_hash
 	slot.path_length = u16(len(path_bytes))
 	copy(slot.path[:], path_bytes)
 	spec.input_count += 1
@@ -464,7 +475,7 @@ initial_archive_check :: proc "contextless" (spec: ^Guest_Build_Spec, archive: [
 		return .Initial_Archive_Size_Invalid
 	}
 	if hash_is_zero(spec.initial_archive_hash) {
-		return len(archive) == 0 && spec.initial_archive_size == 0 ? .None : .Initial_Archive_Size_Invalid
+		return len(archive) == 0 && spec.initial_archive_size == 0 ? .None: .Initial_Archive_Size_Invalid
 	}
 	if u64(len(archive)) > MAX_INITIAL_ARCHIVE_BYTES {
 		return .Initial_Archive_Too_Large
@@ -538,16 +549,19 @@ validate_build_spec :: proc "contextless" (spec: ^Guest_Build_Spec) -> Guest_Bui
 	if !text_encoding.text_valid(spec.command[:command_length]) {
 		return .Invalid_Command_Text
 	}
+
 	for pad in spec.command[command_length:MAX_COMMAND_BYTES] {
 		if pad != 0 {
 			return .Invalid_Command_Text
 		}
 	}
+
 	if spec.input_count > MAX_INPUT_MOUNTS {
 		return .Too_Many_Inputs
 	}
 	input_count := int(spec.input_count)
-	for index in 0 ..< input_count {
+
+	for index in 0..<input_count {
 		mount := &spec.inputs[index]
 		if mount.reserved != 0 {
 			return .Invalid_Mount_Path
@@ -563,31 +577,36 @@ validate_build_spec :: proc "contextless" (spec: ^Guest_Build_Spec) -> Guest_Bui
 		if !validate_relative_path(path_slice) {
 			return .Invalid_Mount_Path
 		}
+
 		for pad in mount.path[path_length:MAX_MOUNT_PATH_BYTES] {
 			if pad != 0 {
 				return .Invalid_Mount_Path
 			}
 		}
-		for earlier in 0 ..< index {
+
+		for earlier in 0..<index {
 			earlier_length := int(spec.inputs[earlier].path_length)
-			earlier_path := spec.inputs[earlier].path[:earlier_length]
+			earlier_path   := spec.inputs[earlier].path[:earlier_length]
 			if compare_path_bytes(earlier_path, path_slice) == 0 || paths_conflict_as_file_and_directory(earlier_path, path_slice) {
 				return .Duplicate_Input_Mount
 			}
 		}
 	}
+
 	// Unused input slots must be zero so canonical hashing has no hidden bytes.
-	for index in input_count ..< MAX_INPUT_MOUNTS {
+	for index in input_count..<MAX_INPUT_MOUNTS {
 		mount := &spec.inputs[index]
 		if mount.path_length != 0 || mount.reserved != 0 || !hash_is_zero(mount.tree_hash) {
 			return .Invalid_Mount_Path
 		}
+
 		for value in mount.path {
 			if value != 0 {
 				return .Invalid_Mount_Path
 			}
 		}
 	}
+
 	return .None
 }
 
@@ -609,13 +628,14 @@ encode_build_spec :: proc "contextless" (spec: ^Guest_Build_Spec, output_buffer:
 	byte_order.write_u64_little_endian(output_buffer, 88, spec.memory_pages)
 	byte_order.write_u64_little_endian(output_buffer, 96, spec.output_size_bound)
 	byte_order.write_u64_little_endian(output_buffer, 104, spec.max_guest_exits)
-	output_buffer[112] = spec.allow_network ? 1 : 0
-	output_buffer[113] = spec.allow_real_clock ? 1 : 0
-	output_buffer[114] = spec.allow_writable_inputs ? 1 : 0
+	output_buffer[112] = spec.allow_network ?1: 0
+	output_buffer[113] = spec.allow_real_clock ?1: 0
+	output_buffer[114] = spec.allow_writable_inputs ?1: 0
 	output_buffer[115] = 0
 	byte_order.write_u32_little_endian(output_buffer, 116, spec.input_count)
 	offset := SPEC_WIRE_HEADER_SIZE
-	for index in u32(0) ..< spec.input_count {
+
+	for index in u32(0)..<spec.input_count {
 		mount := &spec.inputs[index]
 		copy(output_buffer[offset:offset + blake3.HASH_SIZE], mount.tree_hash[:])
 		byte_order.write_u16_little_endian(output_buffer, offset + 32, mount.path_length)
@@ -623,6 +643,7 @@ encode_build_spec :: proc "contextless" (spec: ^Guest_Build_Spec, output_buffer:
 		copy(output_buffer[offset + 36:offset + INPUT_MOUNT_WIRE_SIZE], mount.path[:])
 		offset += INPUT_MOUNT_WIRE_SIZE
 	}
+
 	byte_order.write_u32_little_endian(output_buffer, offset, spec.command_length)
 	byte_order.write_u32_little_endian(output_buffer, offset + 4, 0)
 	copy(output_buffer[offset + 8:offset + 8 + MAX_COMMAND_BYTES], spec.command[:])
@@ -662,25 +683,27 @@ decode_build_spec :: proc "contextless" (wire_bytes: []u8) -> (spec: Guest_Build
 	copy(decoded.kernel_hash[:], wire_bytes[16:48])
 	copy(decoded.root_image_hash[:], wire_bytes[48:80])
 	decoded.frozen_epoch_seconds = byte_order.read_u64_little_endian(wire_bytes, 80)
-	decoded.memory_pages = byte_order.read_u64_little_endian(wire_bytes, 88)
-	decoded.output_size_bound = byte_order.read_u64_little_endian(wire_bytes, 96)
-	decoded.max_guest_exits = byte_order.read_u64_little_endian(wire_bytes, 104)
-	decoded.time_bound_seconds = byte_order.read_u32_little_endian(wire_bytes, 12)
-	decoded.allow_network = wire_bytes[112] != 0
-	decoded.allow_real_clock = wire_bytes[113] != 0
+	decoded.memory_pages         = byte_order.read_u64_little_endian(wire_bytes, 88)
+	decoded.output_size_bound    = byte_order.read_u64_little_endian(wire_bytes, 96)
+	decoded.max_guest_exits      = byte_order.read_u64_little_endian(wire_bytes, 104)
+	decoded.time_bound_seconds   = byte_order.read_u32_little_endian(wire_bytes, 12)
+	decoded.allow_network        = wire_bytes[112] != 0
+	decoded.allow_real_clock     = wire_bytes[113] != 0
 	decoded.allow_writable_inputs = wire_bytes[114] != 0
-	decoded.reserved_flag = wire_bytes[115]
+	decoded.reserved_flag         = wire_bytes[115]
 	decoded.input_count = input_count
 	offset := SPEC_WIRE_HEADER_SIZE
-	for index in u32(0) ..< input_count {
+
+	for index in u32(0)..<input_count {
 		mount := &decoded.inputs[index]
 		copy(mount.tree_hash[:], wire_bytes[offset:offset + blake3.HASH_SIZE])
 		mount.path_length = byte_order.read_u16_little_endian(wire_bytes, offset + 32)
-		mount.reserved = byte_order.read_u16_little_endian(wire_bytes, offset + 34)
+		mount.reserved    = byte_order.read_u16_little_endian(wire_bytes, offset + 34)
 		copy(mount.path[:], wire_bytes[offset + 36:offset + INPUT_MOUNT_WIRE_SIZE])
 		offset += INPUT_MOUNT_WIRE_SIZE
 	}
-	decoded.command_length = byte_order.read_u32_little_endian(wire_bytes, offset)
+
+	decoded.command_length   = byte_order.read_u32_little_endian(wire_bytes, offset)
 	decoded.reserved_command = byte_order.read_u32_little_endian(wire_bytes, offset + 4)
 	copy(decoded.command[:], wire_bytes[offset + 8:offset + 8 + MAX_COMMAND_BYTES])
 	archive_offset := offset + 8 + MAX_COMMAND_BYTES

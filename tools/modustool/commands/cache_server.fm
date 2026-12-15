@@ -28,7 +28,7 @@ net :: #import "std:net/address"
 #import "std:threads"
 
 CACHE_DEFAULT_LISTEN :: "127.0.0.1:8080"
-CACHE_DEFAULT_DIR    :: "build/cache_store"
+CACHE_DEFAULT_DIR :: "build/cache_store"
 CACHE_MAX_BODY_BYTES :: 32 * 1024 * 1024 // 32 MiB max single object
 CACHE_IO_BUFFER_SIZE :: CACHE_MAX_BODY_BYTES + 16 * 1024
 
@@ -50,16 +50,18 @@ Cache_Http_Response :: struct {
 	status:         http.Status,
 	content_length: int,
 	blake3_header:  string,
-	body:           []u8,
-	ok:             bool,
+	body: []u8,
+	ok:   bool,
 }
 
 @(private = "file")
 is_valid_blake3_hex :: proc "contextless" (s: string) -> bool {
 	if len(s) != 64 do return false
-	for ch in transmute([]u8)s {
+
+	for ch in transmute([]u8) s {
 		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) do return false
 	}
+
 	return true
 }
 
@@ -83,6 +85,7 @@ read_full_http_request :: proc(
 	headers_storage: []http.Header,
 ) -> (req: http.Request, ok: bool) {
 	received := 0
+
 	for received < len(buf) {
 		n, rerr := socket.tcp_read(stream, buf[received:])
 		if rerr == .Closed {
@@ -92,11 +95,12 @@ read_full_http_request :: proc(
 		}
 		if rerr != .None do return {}, false
 		if n <= 0 do break
-		received += n
+		received     += n
 		parsed, perr := http.parse_request(buf[:received], headers_storage)
 		if perr == .None do return parsed, true
 		if perr != .Incomplete do return {}, false
 	}
+
 	return {}, false
 }
 
@@ -128,10 +132,12 @@ send_http_reply :: proc(
 @(private = "file")
 count_stored_objects :: proc(arena: ^memory.Arena, objects_dir: string) -> int {
 	entries := list_dir(arena, objects_dir) or { return 0 }
-	count := 0
+	count   := 0
+
 	for e in entries {
 		if !e.is_dir && is_valid_blake3_hex(e.name) do count += 1
 	}
+
 	return count
 }
 
@@ -140,43 +146,43 @@ handle_cache_connection :: proc(server: ^Cache_Server_Handle, stream: socket.Tcp
 	_ = socket.tcp_set_timeout(stream, 5000 * temporal.Millisecond)
 	headers_buf: [64]http.Header
 	req := read_full_http_request(stream, io_buf, headers_buf[:]) or {
-		h := [1]http.Header{{name = "Connection", value = "close"}}
-		send_http_reply(stream, req_arena, .Bad_Request, h[:], transmute([]u8)string("malformed HTTP request\n"))
+		h := [1]http.Header {{name = "Connection", value = "close"}}
+		send_http_reply(stream, req_arena, .Bad_Request, h[:], transmute([]u8) string("malformed HTTP request\n"))
 		return
 	}
 
 	// Route 1: GET /health
 	if req.target == "/health" {
 		if req.method != .Get {
-			h := [1]http.Header{{name = "Connection", value = "close"}}
+			h := [1]http.Header {{name = "Connection", value = "close"}}
 			send_http_reply(stream, req_arena, .Method_Not_Allowed, h[:], nil)
 			return
 		}
-		cnt := count_stored_objects(req_arena, server.objects_dir)
+		cnt         := count_stored_objects(req_arena, server.objects_dir)
 		body_txt, _ := fmt_arena(req_arena, "{{\"status\":\"ok\",\"objects\":{}}}\n", cnt)
-		h := [2]http.Header{
+		h := [2]http.Header {
 			{name = "Content-Type", value = "application/json"},
 			{name = "Connection", value = "close"},
 		}
-		send_http_reply(stream, req_arena, .Ok, h[:], transmute([]u8)body_txt)
+		send_http_reply(stream, req_arena, .Ok, h[:], transmute([]u8) body_txt)
 		return
 	}
 
 	// Route 2: /objects/<blake3>
 	hash_hex, is_obj, valid_hash := extract_object_hash(req.target)
 	if !is_obj {
-		h := [1]http.Header{{name = "Connection", value = "close"}}
-		send_http_reply(stream, req_arena, .Not_Found, h[:], transmute([]u8)string("not found\n"))
+		h := [1]http.Header {{name = "Connection", value = "close"}}
+		send_http_reply(stream, req_arena, .Not_Found, h[:], transmute([]u8) string("not found\n"))
 		return
 	}
 	if !valid_hash {
-		h := [1]http.Header{{name = "Connection", value = "close"}}
-		send_http_reply(stream, req_arena, .Bad_Request, h[:], transmute([]u8)string("invalid BLAKE3 hex key (expected 64 lowercase hex chars)\n"))
+		h := [1]http.Header {{name = "Connection", value = "close"}}
+		send_http_reply(stream, req_arena, .Bad_Request, h[:], transmute([]u8) string("invalid BLAKE3 hex key (expected 64 lowercase hex chars)\n"))
 		return
 	}
 
 	obj_path := join_path(req_arena, server.objects_dir, hash_hex) or {
-		h := [1]http.Header{{name = "Connection", value = "close"}}
+		h := [1]http.Header {{name = "Connection", value = "close"}}
 		send_http_reply(stream, req_arena, .Internal_Server_Error, h[:], nil)
 		return
 	}
@@ -184,18 +190,18 @@ handle_cache_connection :: proc(server: ^Cache_Server_Handle, stream: socket.Tcp
 	switch req.method {
 	case .Put:
 		if len(req.body) > CACHE_MAX_BODY_BYTES {
-			h := [1]http.Header{{name = "Connection", value = "close"}}
-			send_http_reply(stream, req_arena, .Content_Too_Large, h[:], transmute([]u8)string("object exceeds 32 MiB limit\n"))
+			h := [1]http.Header {{name = "Connection", value = "close"}}
+			send_http_reply(stream, req_arena, .Content_Too_Large, h[:], transmute([]u8) string("object exceeds 32 MiB limit\n"))
 			return
 		}
 		actual_hex, hok := blake3_hex(req_arena, blake3.hash(req.body))
 		if !hok || actual_hex != hash_hex {
-			h := [1]http.Header{{name = "Connection", value = "close"}}
-			send_http_reply(stream, req_arena, .Bad_Request, h[:], transmute([]u8)string("BLAKE3 content hash mismatch\n"))
+			h := [1]http.Header {{name = "Connection", value = "close"}}
+			send_http_reply(stream, req_arena, .Bad_Request, h[:], transmute([]u8) string("BLAKE3 content hash mismatch\n"))
 			return
 		}
 		if is_regular_file(obj_path) {
-			h := [2]http.Header{
+			h := [2]http.Header {
 				{name = "X-Modus-Blake3", value = hash_hex},
 				{name = "Connection", value = "close"},
 			}
@@ -205,17 +211,17 @@ handle_cache_connection :: proc(server: ^Cache_Server_Handle, stream: socket.Tcp
 		seq := server.temp_seq.add(1, .Acq_Rel)
 		tmp_path, tok := fmt_arena(req_arena, "{}/{}.{}.tmp", server.tmp_dir, hash_hex, seq)
 		if !tok || os.write_entire_file(tmp_path, req.body) != .None {
-			h := [1]http.Header{{name = "Connection", value = "close"}}
-			send_http_reply(stream, req_arena, .Internal_Server_Error, h[:], transmute([]u8)string("failed writing temp object\n"))
+			h := [1]http.Header {{name = "Connection", value = "close"}}
+			send_http_reply(stream, req_arena, .Internal_Server_Error, h[:], transmute([]u8) string("failed writing temp object\n"))
 			return
 		}
 		if os.rename(tmp_path, obj_path) != .None {
-			_ = os.remove(tmp_path)
-			h := [1]http.Header{{name = "Connection", value = "close"}}
-			send_http_reply(stream, req_arena, .Internal_Server_Error, h[:], transmute([]u8)string("failed atomic rename commit\n"))
+			_  = os.remove(tmp_path)
+			h := [1]http.Header {{name = "Connection", value = "close"}}
+			send_http_reply(stream, req_arena, .Internal_Server_Error, h[:], transmute([]u8) string("failed atomic rename commit\n"))
 			return
 		}
-		h := [2]http.Header{
+		h := [2]http.Header {
 			{name = "X-Modus-Blake3", value = hash_hex},
 			{name = "Connection", value = "close"},
 		}
@@ -223,24 +229,24 @@ handle_cache_connection :: proc(server: ^Cache_Server_Handle, stream: socket.Tcp
 
 	case .Get, .Head:
 		if !is_regular_file(obj_path) {
-			h := [1]http.Header{{name = "Connection", value = "close"}}
+			h := [1]http.Header {{name = "Connection", value = "close"}}
 			send_http_reply(stream, req_arena, .Not_Found, h[:], nil, req.method == .Head)
 			return
 		}
 		data := read_file_bytes(req_arena, obj_path) or {
-			h := [1]http.Header{{name = "Connection", value = "close"}}
+			h := [1]http.Header {{name = "Connection", value = "close"}}
 			send_http_reply(stream, req_arena, .Internal_Server_Error, h[:], nil, req.method == .Head)
 			return
 		}
 		// Re-verify on-disk BLAKE3 integrity before serving.
 		disk_hex, hok := blake3_hex(req_arena, blake3.hash(data))
 		if !hok || disk_hex != hash_hex {
-			h := [1]http.Header{{name = "Connection", value = "close"}}
-			send_http_reply(stream, req_arena, .Internal_Server_Error, h[:], transmute([]u8)string("stored object failed BLAKE3 integrity check\n"), req.method == .Head)
+			h := [1]http.Header {{name = "Connection", value = "close"}}
+			send_http_reply(stream, req_arena, .Internal_Server_Error, h[:], transmute([]u8) string("stored object failed BLAKE3 integrity check\n"), req.method == .Head)
 			return
 		}
 		len_str, _ := fmt_arena(req_arena, "{}", len(data))
-		h := [4]http.Header{
+		h := [4]http.Header {
 			{name = "Content-Type", value = "application/octet-stream"},
 			{name = "Content-Length", value = len_str},
 			{name = "X-Modus-Blake3", value = hash_hex},
@@ -249,7 +255,7 @@ handle_cache_connection :: proc(server: ^Cache_Server_Handle, stream: socket.Tcp
 		send_http_reply(stream, req_arena, .Ok, h[:], data, req.method == .Head)
 
 	case:
-		h := [1]http.Header{{name = "Connection", value = "close"}}
+		h := [1]http.Header {{name = "Connection", value = "close"}}
 		send_http_reply(stream, req_arena, .Method_Not_Allowed, h[:], nil)
 	}
 }
@@ -319,7 +325,7 @@ cache_server_start :: proc(
 		return false, "cannot query bound socket address"
 	}
 
-	handle^ = Cache_Server_Handle{
+	handle^ = Cache_Server_Handle {
 		listener      = listener,
 		bound_address = actual_addr,
 		storage_dir   = storage_dir,
@@ -333,7 +339,7 @@ cache_server_start :: proc(
 			socket.listener_close(&handle.listener)
 			return false, "cannot spawn cache server background thread"
 		}
-		handle.thread = th
+		handle.thread         = th
 		handle.thread_running = true
 	}
 	return true, ""
@@ -367,24 +373,26 @@ cache_client_exchange :: proc(
 	_ = socket.tcp_set_timeout(stream, 5000 * temporal.Millisecond)
 
 	req_buf := memory.arena_allocate_bytes(arena, len(body) + 4096, 8) or { return res }
-	req_hdrs := [2]http.Header{
+	req_hdrs := [2]http.Header {
 		{name = "Host", value = "127.0.0.1"},
 		{name = "Connection", value = "close"},
 	}
 	wire := http.write_request(req_buf, method, target, req_hdrs[:], body) or { return res }
 	if socket.tcp_write_all(stream, wire) != .None do return res
 
-	resp_cap := CACHE_MAX_BODY_BYTES + 16 * 1024
+	resp_cap  := CACHE_MAX_BODY_BYTES + 16 * 1024
 	resp_slab := os.memory_allocate(resp_cap) or { return res }
 	defer _ = os.memory_free(resp_slab)
 
 	received := 0
+
 	for received < len(resp_slab) {
 		n, rerr := socket.tcp_read(stream, resp_slab[received:])
 		if rerr == .Closed || n <= 0 do break
 		if rerr != .None do return res
 		received += n
 	}
+
 	if received == 0 do return res
 
 	hdr_storage: [64]http.Header
@@ -394,27 +402,30 @@ cache_client_exchange :: proc(
 		// For HEAD, `Content-Length` declares the full body length even though
 		// zero body bytes are transmitted over the wire. Parse status line & headers directly.
 		end_idx := -1
+
 		for i := 0; i + 4 <= received; i += 1 {
 			if resp_slab[i] == '\r' && resp_slab[i + 1] == '\n' && resp_slab[i + 2] == '\r' && resp_slab[i + 3] == '\n' {
 				end_idx = i
 				break
 			}
 		}
+
 		if end_idx < 0 do return res
-		head_text := transmute(string)resp_slab[:end_idx]
+		head_text  := transmute(string) resp_slab[:end_idx]
 		lines, lok := split_by_byte(arena, head_text, '\n')
 		if !lok || len(lines) == 0 do return res
 		status_line := trim_right_bytes(lines[0], "\r")
-		sp1 := strings.index_byte(status_line, ' ')
+		sp1         := strings.index_byte(status_line, ' ')
 		if sp1 <= 0 || sp1 + 4 > len(status_line) do return res
-		code_v := strconv.parse_i64(status_line[sp1 + 1 : sp1 + 4], 10) or { return res }
+		code_v    := strconv.parse_i64(status_line[sp1 + 1:sp1 + 4], 10) or { return res }
 		res.status = http.Status(u16(code_v))
-		for li in 1 ..< len(lines) {
-			hl := trim_right_bytes(lines[li], "\r")
+
+		for li in 1..<len(lines) {
+			hl  := trim_right_bytes(lines[li], "\r")
 			col := strings.index_byte(hl, ':')
 			if col <= 0 do continue
 			hname := strings.trim_space(hl[:col])
-			hval := strings.trim_space(hl[col + 1:])
+			hval  := strings.trim_space(hl[col + 1:])
 			if strings.ascii_equal_fold(hname, "Content-Length") {
 				if cl, cl_ok := strconv.parse_i64(hval, 10); cl_ok && cl >= 0 {
 					res.content_length = int(cl)
@@ -423,20 +434,21 @@ cache_client_exchange :: proc(
 				res.blake3_header, _ = memory.arena_clone_string(arena, hval)
 			}
 		}
+
 		res.ok = true
 		return res
 	}
 
 	parsed, perr = http.parse_response(resp_slab[:received], hdr_storage[:])
 	if perr != .None do return res
-	res.status = parsed.status
+	res.status         = parsed.status
 	res.content_length = len(parsed.body)
 	if b3, found := http.header_get(parsed.headers, "X-Modus-Blake3"); found {
 		res.blake3_header, _ = memory.arena_clone_string(arena, b3)
 	}
 	if len(parsed.body) > 0 {
-		copied := memory.arena_allocate_bytes(arena, len(parsed.body), 8) or { return res }
-		_ = memory.bytes_copy(copied, parsed.body)
+		copied  := memory.arena_allocate_bytes(arena, len(parsed.body), 8) or { return res }
+		_        = memory.bytes_copy(copied, parsed.body)
 		res.body = copied
 	}
 	res.ok = true
@@ -445,15 +457,15 @@ cache_client_exchange :: proc(
 
 cache_client_put :: proc(arena: ^memory.Arena, addr: net.Socket_Address, key_hex: string, data: []u8) -> Cache_Http_Response {
 	tb := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&tb, "/objects/")
-	_ = sb_append_str(&tb, key_hex)
+	_   = sb_append_str(&tb, "/objects/")
+	_   = sb_append_str(&tb, key_hex)
 	return cache_client_exchange(arena, addr, .Put, strings.to_string(&tb), data)
 }
 
 cache_client_get :: proc(arena: ^memory.Arena, addr: net.Socket_Address, key_hex: string) -> Cache_Http_Response {
-	tb := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&tb, "/objects/")
-	_ = sb_append_str(&tb, key_hex)
+	tb   := strings.builder_make(0, memory.arena_allocator(arena))
+	_     = sb_append_str(&tb, "/objects/")
+	_     = sb_append_str(&tb, key_hex)
 	resp := cache_client_exchange(arena, addr, .Get, strings.to_string(&tb), nil)
 	if resp.ok && resp.status == .Ok {
 		// Verify BLAKE3 integrity on the client side as well!
@@ -467,8 +479,8 @@ cache_client_get :: proc(arena: ^memory.Arena, addr: net.Socket_Address, key_hex
 
 cache_client_head :: proc(arena: ^memory.Arena, addr: net.Socket_Address, key_hex: string) -> Cache_Http_Response {
 	tb := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&tb, "/objects/")
-	_ = sb_append_str(&tb, key_hex)
+	_   = sb_append_str(&tb, "/objects/")
+	_   = sb_append_str(&tb, key_hex)
 	return cache_client_exchange(arena, addr, .Head, strings.to_string(&tb), nil)
 }
 
@@ -478,7 +490,7 @@ cache_client_head :: proc(arena: ^memory.Arena, addr: net.Socket_Address, key_he
 
 cmd_cache_server :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	listen_str := opts.listen_addr if len(opts.listen_addr) > 0 else CACHE_DEFAULT_LISTEN
-	dir_str := opts.cache_dir if len(opts.cache_dir) > 0 else CACHE_DEFAULT_DIR
+	dir_str    := opts.cache_dir if len(opts.cache_dir) > 0 else CACHE_DEFAULT_DIR
 
 	addr := net.parse_socket_address(listen_str) or {
 		err_fmt(arena, "modustool: cache-server: invalid `--listen` address `{}` (expected host:port)\n", listen_str)

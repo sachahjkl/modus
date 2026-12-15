@@ -31,20 +31,20 @@ allocate_test_buffers :: proc(key_count: int) -> (buffers: Test_Buffers, layout:
 		return {}, {}, false
 	}
 	array_len := int(layout.array_length)
-	rev_len := max(key_count, 1)
-	total := array_len * (1 + 1 + 8 + 4) + rev_len * (8 + 1) + 4096
+	rev_len   := max(key_count, 1)
+	total     := array_len * (1 + 1 + 8 + 4) + rev_len * (8 + 1) + 4096
 	backing := os.memory_allocate(total) or {
 		return {}, {}, false
 	}
 	arena := memory.arena_make(backing)
 	ok_fp, ok_t2c, ok_t2h, ok_al, ok_ro, ok_rh: bool
 	buffers.backing = backing
-	buffers.fingerprints, ok_fp = memory.arena_allocate_slice(&arena, u8, array_len)
-	buffers.t2count, ok_t2c = memory.arena_allocate_slice(&arena, u8, array_len)
-	buffers.t2hash, ok_t2h = memory.arena_allocate_slice(&arena, u64, array_len)
-	buffers.alone, ok_al = memory.arena_allocate_slice(&arena, u32, array_len)
+	buffers.fingerprints, ok_fp  = memory.arena_allocate_slice(&arena, u8, array_len)
+	buffers.t2count, ok_t2c      = memory.arena_allocate_slice(&arena, u8, array_len)
+	buffers.t2hash, ok_t2h       = memory.arena_allocate_slice(&arena, u64, array_len)
+	buffers.alone, ok_al         = memory.arena_allocate_slice(&arena, u32, array_len)
 	buffers.reverse_order, ok_ro = memory.arena_allocate_slice(&arena, u64, rev_len)
-	buffers.reverse_h, ok_rh = memory.arena_allocate_slice(&arena, u8, rev_len)
+	buffers.reverse_h, ok_rh     = memory.arena_allocate_slice(&arena, u8, rev_len)
 	if !(ok_fp && ok_t2c && ok_t2h && ok_al && ok_ro && ok_rh) {
 		os.memory_free(backing)
 		return {}, {}, false
@@ -63,11 +63,11 @@ destroy_test_buffers :: proc(buffers: ^Test_Buffers) {
 @(private = "file")
 scratch_of :: proc(buffers: ^Test_Buffers) -> Build_Scratch {
 	return Build_Scratch {
-		t2count = buffers.t2count,
-		t2hash = buffers.t2hash,
-		alone = buffers.alone,
+		t2count       = buffers.t2count,
+		t2hash        = buffers.t2hash,
+		alone         = buffers.alone,
 		reverse_order = buffers.reverse_order,
-		reverse_h = buffers.reverse_h,
+		reverse_h     = buffers.reverse_h,
 	}
 }
 
@@ -76,11 +76,13 @@ slices_equal_u64 :: proc(a: []u64, b: []u64) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for index in 0 ..< len(a) {
+
+	for index in 0..<len(a) {
 		if a[index] != b[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -99,9 +101,11 @@ empty_and_small_to_large_sets_zero_false_negatives :: proc(t: ^testing.T) {
 		filter, refusal := filter_build(nil, buffers.fingerprints, scratch_of(&buffers))
 		testing.expect_value(t, refusal, Refusal.None)
 		testing.expect_value(t, filter.key_count, u32(0))
-		for probe in u64(0) ..< 1000 {
+
+		for probe in u64(0)..<1000 {
 			testing.expect(t, !contains(&filter, probe))
 		}
+
 		testing.expect(t, !contains(&filter, max(u64)))
 
 		wire_size, size_ref := filter_encoded_size(&filter)
@@ -117,7 +121,8 @@ empty_and_small_to_large_sets_zero_false_negatives :: proc(t: ^testing.T) {
 		decoded, dec_ref := filter_decode(wire[:written])
 		testing.expect_value(t, dec_ref, Refusal.None)
 		testing.expect_value(t, decoded.key_count, u32(0))
-		for probe in u64(0) ..< 256 {
+
+		for probe in u64(0)..<256 {
 			testing.expect(t, !contains(&decoded, probe))
 		}
 	}
@@ -125,18 +130,21 @@ empty_and_small_to_large_sets_zero_false_negatives :: proc(t: ^testing.T) {
 	// Sizes 1, 2, 3, 10, 100, 1000, 10000: 100% inserted keys must be found,
 	// wire roundtrip preserves every query, and false positive rate stays near 1/256.
 	sizes := int.[1, 2, 3, 10, 100, 1_000, 10_000]
+
 	for count in sizes {
 		keys_backing, keys_alloc_ok := os.memory_allocate(count * size_of(u64))
 		testing.expect(t, keys_alloc_ok)
 		defer os.memory_free(keys_backing)
-		keys_arena := memory.arena_make(keys_backing)
+		keys_arena    := memory.arena_make(keys_backing)
 		keys, keys_ok := memory.arena_allocate_slice(&keys_arena, u64, count)
 		testing.expect(t, keys_ok)
 
 		state := u64(0x517C_C1B7_2722_0A95) + u64(count)
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			keys[index] = splitmix64_next(&state)
 		}
+
 		if count >= 2 {
 			// Include extreme boundary key values 0 and max(u64).
 			keys[0] = 0
@@ -168,6 +176,7 @@ empty_and_small_to_large_sets_zero_false_negatives :: proc(t: ^testing.T) {
 
 		decoded, dec_ref := filter_decode(wire[:written])
 		testing.expect_value(t, dec_ref, Refusal.None)
+
 		for key in keys {
 			testing.expect(t, contains(&decoded, key))
 		}
@@ -175,13 +184,15 @@ empty_and_small_to_large_sets_zero_false_negatives :: proc(t: ^testing.T) {
 		if count == 10_000 {
 			// Measure false positive rate over 50,000 absent keys (expected ~195 / 50000 = 0.39%).
 			false_positives := 0
-			probe_state := u64(0xD6E8_FEB8_6659_FD93)
-			for _ in 0 ..< 50_000 {
+			probe_state     := u64(0xD6E8_FEB8_6659_FD93)
+
+			for _ in 0..<50_000 {
 				probe := splitmix64_next(&probe_state)
 				if contains(&decoded, probe) {
 					false_positives += 1
 				}
 			}
+
 			// Must be well within statistical range of 1/256 (~0.39%): < 1.0%.
 			testing.expect(t, false_positives < 500, "unexpectedly high false positives")
 		}
@@ -193,9 +204,11 @@ duplicate_keys_and_blake3_keys_handled_without_mutating_input :: proc(t: ^testin
 	// 1. All keys identical (200 copies of one key).
 	{
 		keys: [200]u64
+
 		for &k in keys {
 			k = 0xDEAD_BEEF_CAFE_BABE
 		}
+
 		buffers, _, ok := allocate_test_buffers(len(keys))
 		testing.expect(t, ok)
 		defer destroy_test_buffers(&buffers)
@@ -210,15 +223,17 @@ duplicate_keys_and_blake3_keys_handled_without_mutating_input :: proc(t: ^testin
 	{
 		keys: [1000]u64
 		original: [1000]u64
-		for index in 0 ..< 1000 {
+
+		for index in 0..<1000 {
 			// 250 distinct objects, each repeated 4 times in scrambled order.
 			id := u32((index * 73) % 250)
 			payload: [8]u8
 			byte_order.write_u32_little_endian(payload[:], 0, id)
 			byte_order.write_u32_little_endian(payload[:], 4, id ~ 0xA5A5_5A5A)
-			digest := blake3.hash(payload[:])
+			digest     := blake3.hash(payload[:])
 			keys[index] = key_from_blake3_hash(digest)
 		}
+
 		copy(original[:], keys[:])
 
 		buffers, _, ok := allocate_test_buffers(len(keys))
@@ -229,6 +244,7 @@ duplicate_keys_and_blake3_keys_handled_without_mutating_input :: proc(t: ^testin
 		testing.expect_value(t, refusal, Refusal.None)
 		testing.expect_value(t, filter.key_count, u32(250))
 		testing.expect(t, slices_equal_u64(keys[:], original[:]))
+
 		for key in original {
 			testing.expect(t, contains(&filter, key))
 		}
@@ -243,7 +259,7 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 	_, r_over := layout_for_key_count(int(MAXIMUM_KEYS) + 1)
 	testing.expect_value(t, r_over, Refusal.Too_Many_Keys)
 
-	keys := [4]u64{10, 20, 30, 40}
+	keys := [4]u64 {10, 20, 30, 40}
 	buffers, layout, ok := allocate_test_buffers(len(keys))
 	testing.expect(t, ok)
 	defer destroy_test_buffers(&buffers)
@@ -254,20 +270,20 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, r_fp, Refusal.Buffer_Too_Small)
 
 	// Each scratch slice 1 element short -> Scratch_Too_Small.
-	s := scratch_of(&buffers)
+	s     := scratch_of(&buffers)
 	s_t2c := s
 	s_t2c.t2count = s.t2count[:array_len - 1]
-	_, r1 := filter_build(keys[:], buffers.fingerprints, s_t2c)
+	_, r1        := filter_build(keys[:], buffers.fingerprints, s_t2c)
 	testing.expect_value(t, r1, Refusal.Scratch_Too_Small)
 
-	s_t2h := s
+	s_t2h       := s
 	s_t2h.t2hash = s.t2hash[:array_len - 1]
-	_, r2 := filter_build(keys[:], buffers.fingerprints, s_t2h)
+	_, r2       := filter_build(keys[:], buffers.fingerprints, s_t2h)
 	testing.expect_value(t, r2, Refusal.Scratch_Too_Small)
 
-	s_al := s
+	s_al      := s
 	s_al.alone = s.alone[:array_len - 1]
-	_, r3 := filter_build(keys[:], buffers.fingerprints, s_al)
+	_, r3     := filter_build(keys[:], buffers.fingerprints, s_al)
 	testing.expect_value(t, r3, Refusal.Scratch_Too_Small)
 
 	s_ro := s
@@ -277,13 +293,13 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 
 	s_rh := s
 	s_rh.reverse_h = s.reverse_h[:len(keys) - 1]
-	_, r5 := filter_build(keys[:], buffers.fingerprints, s_rh)
+	_, r5         := filter_build(keys[:], buffers.fingerprints, s_rh)
 	testing.expect_value(t, r5, Refusal.Scratch_Too_Small)
 
 	// Valid filter for wire refusal mutations.
 	valid, valid_ref := filter_build(keys[:], buffers.fingerprints, s)
 	testing.expect_value(t, valid_ref, Refusal.None)
-	wire_size, _ := filter_encoded_size(&valid)
+	wire_size, _        := filter_encoded_size(&valid)
 	arena_mem, arena_ok := os.memory_allocate(64 * 1024)
 	testing.expect(t, arena_ok)
 	defer os.memory_free(arena_mem)
@@ -298,9 +314,11 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 	// Encode into 1-byte-short buffer must leave sentinel untouched.
 	small, sm_ok := memory.arena_allocate_bytes(&arena, wire_size - 1, 8)
 	testing.expect(t, sm_ok)
+
 	for &b in small {
 		b = 0x77
 	}
+
 	w_small, r_small := filter_encode(&valid, small)
 	testing.expect_value(t, w_small, 0)
 	testing.expect_value(t, r_small, Refusal.Buffer_Too_Small)
@@ -314,7 +332,7 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 
 	// Trailing garbage.
 	wire[wire_size] = 0x00
-	_, r_trail_1 := filter_decode(wire[:wire_size + 1])
+	_, r_trail_1   := filter_decode(wire[:wire_size + 1])
 	testing.expect_value(t, r_trail_1, Refusal.Trailing_Bytes)
 	_, r_trail_4 := filter_decode(wire[:wire_size + 4])
 	testing.expect_value(t, r_trail_4, Refusal.Trailing_Bytes)
@@ -324,12 +342,13 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 	testing.expect(t, bm_ok)
 	copy(bad_magic, wire[:wire_size])
 	bad_magic[7] = '2'
-	_, r_magic := filter_decode(bad_magic)
+	_, r_magic  := filter_decode(bad_magic)
 	testing.expect_value(t, r_magic, Refusal.Bad_Header)
 
 	// Another version: 0, the version before, the next one, the largest u32.
 	expected_version := format_header.identity(.Binary_Fuse_Filter).version
-	for version in ([]u32{0, expected_version - 1, expected_version + 1, max(u32)}) {
+
+	for version in ([]u32 { 0, expected_version - 1, expected_version + 1, max(u32) }) {
 		bad_version, bv_ok := memory.arena_allocate_bytes(&arena, wire_size, 8)
 		testing.expect(t, bv_ok)
 		copy(bad_version, wire[:wire_size])
@@ -337,6 +356,7 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 		_, r_version := filter_decode(bad_version)
 		testing.expect_value(t, r_version, Refusal.Other_Version)
 	}
+
 	_, r_short := filter_decode(wire[:format_header.HEADER_SIZE - 1])
 	testing.expect_value(t, r_short, Refusal.Truncated)
 
@@ -387,16 +407,18 @@ measure_xor_filter_latency_and_density :: proc(t: ^testing.T) {
 		alloc_mem, alloc_ok := os.memory_allocate((count + PROBES) * size_of(u64) + 4096)
 		testing.expect(t, alloc_ok)
 		defer os.memory_free(alloc_mem)
-		arena := memory.arena_make(alloc_mem)
+		arena         := memory.arena_make(alloc_mem)
 		keys, keys_ok := memory.arena_allocate_slice(&arena, u64, count)
 		absent, absent_ok := memory.arena_allocate_slice(&arena, u64, PROBES)
 		testing.expect(t, keys_ok && absent_ok)
 
 		state := u64(0x9E37_79B9_7F4A_7C15) + u64(count)
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			keys[index] = splitmix64_next(&state)
 		}
-		for index in 0 ..< PROBES {
+
+		for index in 0..<PROBES {
 			absent[index] = splitmix64_next(&state)
 		}
 
@@ -404,20 +426,23 @@ measure_xor_filter_latency_and_density :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		defer destroy_test_buffers(&buffers)
 
-		build_start := os.monotonic_nanoseconds()
+		build_start     := os.monotonic_nanoseconds()
 		filter, refusal := filter_build(keys, buffers.fingerprints, scratch_of(&buffers))
-		build_ns := os.monotonic_nanoseconds() - build_start
+		build_ns        := os.monotonic_nanoseconds() - build_start
 		testing.expect_value(t, refusal, Refusal.None)
 
 		best_hit_ns := max(i64)
-		for _ in 0 ..< ROUNDS {
-			hits := 0
+
+		for _ in 0..<ROUNDS {
+			hits  := 0
 			start := os.monotonic_nanoseconds()
-			for index in 0 ..< PROBES {
+
+			for index in 0..<PROBES {
 				if contains(&filter, keys[index % count]) {
 					hits += 1
 				}
 			}
+
 			elapsed := os.monotonic_nanoseconds() - start
 			if elapsed < best_hit_ns {
 				best_hit_ns = elapsed
@@ -425,16 +450,19 @@ measure_xor_filter_latency_and_density :: proc(t: ^testing.T) {
 			testing.expect_value(t, hits, PROBES)
 		}
 
-		best_miss_ns := max(i64)
+		best_miss_ns    := max(i64)
 		false_positives := 0
-		for _ in 0 ..< ROUNDS {
-			fp := 0
+
+		for _ in 0..<ROUNDS {
+			fp    := 0
 			start := os.monotonic_nanoseconds()
+
 			for key in absent {
 				if contains(&filter, key) {
 					fp += 1
 				}
 			}
+
 			elapsed := os.monotonic_nanoseconds() - start
 			if elapsed < best_miss_ns {
 				best_miss_ns = elapsed
@@ -444,7 +472,7 @@ measure_xor_filter_latency_and_density :: proc(t: ^testing.T) {
 
 		line_buf: [256]u8
 		line_arena := memory.arena_make(line_buf[:])
-		b := strings.builder_make(0, memory.arena_allocator(&line_arena))
+		b   := strings.builder_make(0, memory.arena_allocator(&line_arena))
 		_, _ = strings.builder_write_string(&b, "xor_filter: ")
 		_, _ = strings.builder_write_i64(&b, i64(count))
 		_, _ = strings.builder_write_string(&b, " keys -> ")
@@ -457,7 +485,7 @@ measure_xor_filter_latency_and_density :: proc(t: ^testing.T) {
 		_, _ = strings.builder_write_i64(&b, best_miss_ns)
 		_, _ = strings.builder_write_string(&b, ", fp=")
 		_, _ = strings.builder_write_i64(&b, i64(false_positives))
-		_ = strings.builder_write_byte(&b, '\n')
+		_    = strings.builder_write_byte(&b, '\n')
 		os.write_standard_output(strings.to_string(&b))
 	}
 }
@@ -474,11 +502,12 @@ the_set_filter_refuses_each_header_case :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal, Refusal.None)
 	size, _ := filter_encoded_size(&filter)
 	backing: [4096]u8
-	arena := memory.arena_make(backing[:])
+	arena      := memory.arena_make(backing[:])
 	good, g_ok := memory.arena_allocate_bytes(&arena, size, 8)
 	testing.expect(t, g_ok)
 	written, _ := filter_encode(&filter, good)
-	good = good[:written]
+	good        = good[:written]
+
 	for header_case in format_header.Header_Case {
 		changed, ch_ok := memory.arena_allocate_bytes(&arena, len(good), 8)
 		testing.expect(t, ch_ok)
@@ -488,6 +517,7 @@ the_set_filter_refuses_each_header_case :: proc(t: ^testing.T) {
 		refused := decode_refusal != .None
 		testing.expect(t, refused, "Binary_Fuse_Filter header case was taken")
 	}
+
 	_, good_refusal := filter_decode(good)
 	testing.expect_value(t, good_refusal, Refusal.None)
 }

@@ -42,7 +42,7 @@
 // system.send(&root.commands, {kind = u32(root_ring.Root_Command.Start), tag = 1, values = {name[0], name[1], name[2], name[3], 0, 0, 0}})
 // ```
 Root_Command :: enum u32 {
-	None       = 0, // Refused with `Unsupported`, as a word that names no command (command_of_word).
+	None = 0, // Refused with `Unsupported`, as a word that names no command (command_of_word).
 	// Start the module of the boot image with this name. A module of the
 	// system (root, input, compositor, terminal, block, frame) is refused
 	// with `Reserved`; a name with no module with `Absent`.
@@ -65,12 +65,12 @@ Root_Command :: enum u32 {
 	// the sender, in the order of the rows. values[6] is, from a
 	// start policy for the holder of Display on a machine with no screen, the
 	// size of a screen of memory (screen_of_memory_word), else 0.
-	Start      = 1,
+	Start = 1,
 	// Stop the process with this name. The compositor and the terminal are
 	// refused with `Reserved`; a name that runs no process with `Absent`.
 	// From the start policy: only a process that it asked for, else
 	// `Absent`.
-	Stop       = 2,
+	Stop = 2,
 	// Connect makes a connection to a service that runs. The completion has
 	// three handles of the caller: values[0] the process (right Read: its
 	// state), values[1] the call ring, values[2] the call region. values[3..7]
@@ -92,12 +92,12 @@ Root_Command :: enum u32 {
 	// the number of the principal whose session the process belongs to (0:
 	// the machine), and values[3..6] the name of that principal, 31 bytes at
 	// most, zero bytes after it (docs/PRINCIPALS.md).
-	Grants     = 5,
+	Grants = 5,
 	// Revoke ends one grant of the process with this name: values[4] is the
 	// Root_Grant. The kernel ends each handle and each mapping that came
 	// from the grant, in that process and in the processes that it gave them
 	// to. values[0] of the completion is their count.
-	Revoke     = 6,
+	Revoke = 6,
 	// Replace sets the replacement of the module with this name, in the
 	// replacement table of the machine: values[4] is the number, from 1, of
 	// the entry of the boot image of the module that replaces it. 0 removes
@@ -105,7 +105,7 @@ Root_Command :: enum u32 {
 	// not have the grant Replace, and refuses a chain: a module that replaces is not
 	// replaced. The completion has Bad_State for a chain, No_Slot for a
 	// full table.
-	Replace    = 7,
+	Replace = 7,
 	// Connect_History makes the connection of the caller to the store of
 	// its line history in the storage service (docs/CONSOLE.md, section 6).
 	// The name of the command is "storage". It is a second connection to
@@ -650,7 +650,7 @@ Root_Command :: enum u32 {
 	// The answer gives Read on the process and Read and Write on its startup ring.
 	Start_Development_Console = 49,
 	// Unlock reads the public selector or supplies the session PMK.
-	Wifi_Profile = 50,
+	Wifi_Profile    = 50,
 	Download_Origin = 51,
 }
 
@@ -666,11 +666,13 @@ development_console_border :: proc "contextless" (values: [7]u64) -> (outcome: c
 	if values[0] == 0 || values[0] > u64(max(u32)) {
 		return .Argument_Refused, word_refusal(.Start_Development_Console, 1, values[0], u64(max(u32)))
 	}
-	for index in 1 ..< len(values) {
+
+	for index in 1..<len(values) {
 		if values[index] != 0 {
 			return .Argument_Refused, word_refusal(.Start_Development_Console, i64(index + 1), values[index], 0)
 		}
 	}
+
 	return .Succeeded, {}
 }
 
@@ -696,11 +698,13 @@ device_grant_words_of_values :: proc "contextless" (values: [7]u64) -> (action: 
 	if values[1] == 0 {
 		return .Register, 0, 2, false
 	}
-	for place in 2 ..< len(values) {
+
+	for place in 2..<len(values) {
 		if values[place] != 0 {
 			return .Register, 0, i64(place) + 1, false
 		}
 	}
+
 	return parsed, values[1], 0, true
 }
 
@@ -720,11 +724,13 @@ grants_read_words_of_values :: proc "contextless" (values: [7]u64) -> (kind: Gra
 	if parsed == .Wide_Grant && values[1] != 0 {
 		return .Process, 0, 2, false
 	}
-	for place in 2 ..< len(values) {
+
+	for place in 2..<len(values) {
 		if values[place] != 0 {
 			return .Process, 0, i64(place) + 1, false
 		}
 	}
+
 	return parsed, values[1], 0, true
 }
 
@@ -737,7 +743,7 @@ Disk_Grant_Row_Persistence :: enum u8 {
 
 // Durability of the principal's disk grant table returned by Grants_Read.
 Disk_Grant_Lasting :: enum u8 {
-	Until_Stop                 = 0,
+	Until_Stop = 0,
 	Kept_By_Machine_Passphrase = 1,
 	Kept_By_Passphrase         = 2,
 }
@@ -745,7 +751,7 @@ Disk_Grant_Lasting :: enum u8 {
 // disk_grant_meta_pack packs persistence, global forget default, and table
 // durability into values[5] of a Grants_Read(.Disk_Grant) completion.
 disk_grant_meta_pack :: proc "contextless" (persistence: Disk_Grant_Row_Persistence, forget_by_default: bool, lasting: Disk_Grant_Lasting) -> u64 {
-	return u64(persistence) | (u64(forget_by_default ? 1 : 0) << 8) | (u64(lasting) << 16)
+	return u64(persistence) | (u64(forget_by_default ?1: 0) << 8) | (u64(lasting) << 16)
 }
 
 // disk_grant_meta_unpack is the border for values[5] of Grants_Read(.Disk_Grant):
@@ -775,7 +781,7 @@ screen_budget_step_of_word :: proc "contextless" (word: u64) -> (step: Screen_Bu
 
 // The words of a Screen_Budget that passed its border.
 Screen_Budget_Words :: struct {
-	step:          Screen_Budget_Step,
+	step: Screen_Budget_Step,
 	width, height: u64, // Grow: the size, which the decision checks against its bounds.
 	growth:        u64, // Release: the number of a growth, never 0.
 }
@@ -791,20 +797,22 @@ screen_budget_words_of_values :: proc "contextless" (values: [7]u64) -> (words: 
 	first_free: int
 	switch step {
 	case .Grow:
-		words = {step = step, width = values[1], height = values[2]}
+		words      = {step = step, width = values[1], height = values[2]}
 		first_free = 3
 	case .Release:
 		if values[1] == 0 {
 			return {}, 2, false
 		}
-		words = {step = step, growth = values[1]}
+		words      = {step = step, growth = values[1]}
 		first_free = 2
 	}
-	for place in first_free ..< len(values) {
+
+	for place in first_free..<len(values) {
 		if values[place] != 0 {
 			return {}, place + 1, false
 		}
 	}
+
 	return words, 0, true
 }
 
@@ -865,11 +873,12 @@ debug_start_border :: proc "contextless" (values: [7]u64) -> (step: Debug_Start_
 // argument (1 for values[0..3], 3 for values[6]), and the root service
 // runs nothing.
 debuggable_border :: proc "contextless" (values: [7]u64) -> (place: u64, outcome: call_outcome.Call_Outcome, refusal: [7]u64) {
-	for index in 0 ..< 4 {
+	for index in 0..<4 {
 		if word := values[index]; word != 0 {
 			return 0, .Argument_Refused, word_refusal(.Debuggable, 1, word, 0)
 		}
 	}
+
 	if values[6] != 0 {
 		return 0, .Argument_Refused, word_refusal(.Debuggable, 3, values[6], 0)
 	}
@@ -895,7 +904,7 @@ wire_step_of_word :: proc "contextless" (word: u64) -> (step: Wire_Step, ok: boo
 
 // values[4] of a Start: where its wiring list is.
 Start_Wiring_List :: enum u64 {
-	None             = 0, // The start wires nothing.
+	None = 0, // The start wires nothing.
 	In_The_List_Page = 1, // The list page of the sender holds the wiring list of the child.
 }
 
@@ -1060,64 +1069,64 @@ Root_Command_Sender :: enum u8 {
 // compile until its row says who sends it.
 @(rodata)
 ROOT_COMMAND_SENDERS := [Root_Command]Root_Command_Sender {
-	.None                   = .Nobody,
-	.Start                  = .Root_Ring_Or_Start_Policy,
-	.Stop                   = .Root_Ring_Or_Start_Policy,
-	.Connect                = .Root_Ring_Or_Connect,
-	.Disconnect             = .Each_Ring,
-	.Grants                 = .Root_Ring_Or_Grants_Manage,
-	.Revoke                 = .Root_Ring_Or_Grants_Manage,
-	.Replace                = .Root_Ring,
-	.Connect_History        = .Root_Ring,
-	.Principal_Create       = .Root_Ring,
-	.Principal_Lock         = .Root_Ring,
-	.Principals             = .Root_Ring,
-	.Principal_Record       = .Principals,
-	.Principal_Unlock       = .Principals,
-	.Principal_Identifier   = .Principals,
-	.Principal_Storage_Key  = .Principals,
-	.Debug                  = .Debugger,
-	.Palette_Provide        = .Root_Ring,
-	.Start_From_Disk        = .Root_Ring,
-	.Disk_Grant             = .Root_Ring_Or_Grants_Manage,
-	.Nickname_Move          = .Root_Ring,
-	.Machine_Passphrase     = .Root_Ring,
-	.Machine_Key            = .Principals,
-	.Wifi_Profile           = .Principals,
-	.Download_Origin        = .Root_Ring,
+	.None = .Nobody,
+	.Start = .Root_Ring_Or_Start_Policy,
+	.Stop = .Root_Ring_Or_Start_Policy,
+	.Connect = .Root_Ring_Or_Connect,
+	.Disconnect = .Each_Ring,
+	.Grants = .Root_Ring_Or_Grants_Manage,
+	.Revoke = .Root_Ring_Or_Grants_Manage,
+	.Replace = .Root_Ring,
+	.Connect_History = .Root_Ring,
+	.Principal_Create = .Root_Ring,
+	.Principal_Lock = .Root_Ring,
+	.Principals = .Root_Ring,
+	.Principal_Record = .Principals,
+	.Principal_Unlock = .Principals,
+	.Principal_Identifier = .Principals,
+	.Principal_Storage_Key = .Principals,
+	.Debug = .Debugger,
+	.Palette_Provide = .Root_Ring,
+	.Start_From_Disk = .Root_Ring,
+	.Disk_Grant = .Root_Ring_Or_Grants_Manage,
+	.Nickname_Move = .Root_Ring,
+	.Machine_Passphrase = .Root_Ring,
+	.Machine_Key = .Principals,
+	.Wifi_Profile = .Principals,
+	.Download_Origin = .Root_Ring,
 	.Disk_Grant_Persistence = .Root_Ring,
-	.Debug_Store            = .Debugger,
-	.Machine_Seal           = .Root_Ring,
-	.Principal_Change       = .Root_Ring,
-	.Principal_Change_End   = .Principals,
-	.Remote_Client          = .Root_Ring,
-	.Machine_Usable         = .Start_Policy,
-	.Start_Policy_Choice    = .Root_Ring,
-	.Wire                   = .Root_Ring_Or_Start_Policy,
-	.Start_Edit             = .Root_Ring_Or_Open_Editor,
-	.Debug_Start            = .Debugger,
-	.Plan_Roles             = .Plans,
-	.Screen_Budget          = .Screen_Capture,
-	.Wide_Grant_Ask         = .Root_Ring,
-	.Wide_Grant_Proof       = .Principals,
-	.Wide_Grant_End         = .Root_Ring_Or_Grants_Manage,
-	.Wide_Grant_Agent_Ask   = .Remote_Clients,
+	.Debug_Store = .Debugger,
+	.Machine_Seal = .Root_Ring,
+	.Principal_Change = .Root_Ring,
+	.Principal_Change_End = .Principals,
+	.Remote_Client = .Root_Ring,
+	.Machine_Usable = .Start_Policy,
+	.Start_Policy_Choice = .Root_Ring,
+	.Wire = .Root_Ring_Or_Start_Policy,
+	.Start_Edit = .Root_Ring_Or_Open_Editor,
+	.Debug_Start = .Debugger,
+	.Plan_Roles = .Plans,
+	.Screen_Budget = .Screen_Capture,
+	.Wide_Grant_Ask = .Root_Ring,
+	.Wide_Grant_Proof = .Principals,
+	.Wide_Grant_End = .Root_Ring_Or_Grants_Manage,
+	.Wide_Grant_Agent_Ask = .Remote_Clients,
 	.Wide_Grant_Second_Connection = .Remote_Clients,
-	.Plan_Values            = .Plans,
-	.Ready                  = .Nobody,
-	.Grants_Read            = .Root_Ring_Or_Grants_Manage,
+	.Plan_Values = .Plans,
+	.Ready = .Nobody,
+	.Grants_Read = .Root_Ring_Or_Grants_Manage,
 	.Principal_Stores_Reclaim = .Principals,
 	.Principal_Remove_By_Grant = .Root_Ring,
-	.Debuggable             = .Debugger,
-	.Row_Stop_Asker         = .Start_Policy,
-	.Device_Grant           = .Root_Ring_Or_Grants_Manage,
+	.Debuggable = .Debugger,
+	.Row_Stop_Asker = .Start_Policy,
+	.Device_Grant = .Root_Ring_Or_Grants_Manage,
 	.Start_Development_Console = .Lexicons,
 }
 
 // The start grants that give a process a root ring. A process with none of
 // them has no root ring, so it sends no command: a disk process, whose
 // grants a command gives, and which no command gives one of these.
-ROOT_RING_GRANTS :: bit_set[start_grant.Grant]{.Root_Ring, .Connect, .Principals, .Debugger, .Start_Policy, .Plans, .Screen_Capture, .Grants_Manage, .Open_Editor}
+ROOT_RING_GRANTS :: bit_set[start_grant.Grant] {.Root_Ring, .Connect, .Principals, .Debugger, .Start_Policy, .Plans, .Screen_Capture, .Grants_Manage, .Open_Editor}
 
 // root_ring_given says if a process with these start grants receives a
 // root ring at its start.
@@ -1172,7 +1181,7 @@ start_grant_set_handles :: proc "contextless" (start_grant_set: bit_set[start_gr
 	if root_ring_given(start_grant_set) {
 		handles += {.Root_Ring}
 	}
-	if start_grant_set & {.Inspect, .Stop, .Schedule, .Counters} != {} {
+	if start_grant_set & { .Inspect, .Stop, .Schedule, .Counters } != {} {
 		handles += {.Machine}
 	}
 	if .Image in start_grant_set {
@@ -1184,7 +1193,7 @@ start_grant_set_handles :: proc "contextless" (start_grant_set: bit_set[start_gr
 	if .Serve in start_grant_set {
 		handles += {.Service_Ring}
 	}
-	if start_grant_set & {.Data_Disk, .Scratch_Disk, .Network_Device, .Sound_Device} != {} {
+	if start_grant_set & { .Data_Disk, .Scratch_Disk, .Network_Device, .Sound_Device } != {} {
 		handles += {.Device_Ring, .Device_Service}
 	}
 	if .Network_Device in start_grant_set {
@@ -1313,37 +1322,37 @@ sender_refusal :: proc "contextless" (command: Root_Command) -> [7]u64 {
 // (internal:root/replacement_rules decides the reason), and a reader reads
 // it back with replace_refusal_of_record, never by the place of a field.
 Replace_Refusal :: enum u8 {
-	No_Grant             = 0, // The sender lacks the start grant Replace: the record of the sender.
+	No_Grant = 0, // The sender lacks the start grant Replace: the record of the sender.
 	Entry_Past_The_Image = 1, // by past the entries: Bad_Value of argument 2, value by (at most 2^62), limit the count of the entries, unit None.
 	Replaces_Itself      = 2, // The entry by is the module of the name: Bad_Value of argument 2, value by, unit Modules.
-	No_Module            = 3, // No module of the boot image has the name: Absent of argument 1, unit Modules.
-	No_Signed_Row        = 4, // No signed row names the pair, or the image has no list: Absent of argument 2, unit Records, value by.
-	Chain                = 5, // A record of the table would chain to this one: State of argument 2, unit Records, value by.
-	Row_Not_Authentic    = 6, // The row of the pair does not verify: Damaged of argument 2, unit Records, value by, found 0.
-	List_Not_Valid       = 7, // The list breaks its format: Damaged of argument 2, unit Records, value by, found the List_Problem (1 or more).
-	Table_Full           = 8, // The replacement table has no room: Full, unit Records, limit its capacity.
+	No_Module     = 3, // No module of the boot image has the name: Absent of argument 1, unit Modules.
+	No_Signed_Row = 4, // No signed row names the pair, or the image has no list: Absent of argument 2, unit Records, value by.
+	Chain         = 5, // A record of the table would chain to this one: State of argument 2, unit Records, value by.
+	Row_Not_Authentic = 6, // The row of the pair does not verify: Damaged of argument 2, unit Records, value by, found 0.
+	List_Not_Valid    = 7, // The list breaks its format: Damaged of argument 2, unit Records, value by, found the List_Problem (1 or more).
+	Table_Full        = 8, // The replacement table has no room: Full, unit Records, limit its capacity.
 }
 
 // The outcome of each refusal of a Replace.
 @(rodata)
 REPLACE_REFUSAL_OUTCOMES := [Replace_Refusal]call_outcome.Call_Outcome {
-	.No_Grant             = .Grant_Or_Right_Missing,
+	.No_Grant = .Grant_Or_Right_Missing,
 	.Entry_Past_The_Image = .Argument_Refused,
-	.Replaces_Itself      = .Argument_Refused,
-	.No_Module            = .Nothing_Has_That_Name,
-	.No_Signed_Row        = .Nothing_Has_That_Name,
-	.Chain                = .Wrong_State,
-	.Row_Not_Authentic    = .Data_Damaged,
-	.List_Not_Valid       = .Data_Damaged,
-	.Table_Full           = .Budget_Or_Capacity_Exhausted,
+	.Replaces_Itself = .Argument_Refused,
+	.No_Module = .Nothing_Has_That_Name,
+	.No_Signed_Row = .Nothing_Has_That_Name,
+	.Chain = .Wrong_State,
+	.Row_Not_Authentic = .Data_Damaged,
+	.List_Not_Valid = .Data_Damaged,
+	.Table_Full = .Budget_Or_Capacity_Exhausted,
 }
 
 // replace_refusal_record writes the outcome and the record of one refusal
 // of a Replace, with the fields that Replace_Refusal names. problem is read
 // for List_Not_Valid only, and capacity for Table_Full only.
 replace_refusal_record :: proc "contextless" (refusal: Replace_Refusal, by: u64, entry_count: u64, problem: replacement_list.List_Problem, capacity: i64) -> (outcome: call_outcome.Call_Outcome, values: [7]u64) {
-	kind := u32(Root_Command.Replace)
-	outcome = REPLACE_REFUSAL_OUTCOMES[refusal]
+	kind     := u32(Root_Command.Replace)
+	outcome   = REPLACE_REFUSAL_OUTCOMES[refusal]
 	by_value := i64(min(by, 1 << 62))
 	switch refusal {
 	case .No_Grant:
@@ -1444,10 +1453,10 @@ READY_ANSWER_BOUND_MILLISECONDS :: 60_000
 
 // What the starter does with the ready ring of a process at one pass.
 Ready_Ring_Step :: enum u8 {
-	Wait,              // No record yet, and nothing changed: the ring stays.
-	Ready,             // The record Ready: read the peak, answer, close the ring.
-	Refused_Record,    // Another record: one line, answer, close the ring.
-	Counters_Refused,  // Counters that say more records than the ring holds: one line, close the ring.
+	Wait, // No record yet, and nothing changed: the ring stays.
+	Ready, // The record Ready: read the peak, answer, close the ring.
+	Refused_Record, // Another record: one line, answer, close the ring.
+	Counters_Refused, // Counters that say more records than the ring holds: one line, close the ring.
 	Write_With_No_Record, // The count of the writer changed and no record can be read: one line, close the ring.
 }
 
@@ -1470,7 +1479,7 @@ ready_ring_step :: proc "contextless" (queue: ^ring.Queue) -> (record: ring.Reco
 ready_ring_step_from_write :: proc "contextless" (queue: ^ring.Queue, write_before: u32) -> (record: ring.Record, step: Ready_Ring_Step) {
 	popped: bool
 	if record, popped = ring.pop(queue); popped {
-		return record, ready_record_refused(record) ? .Refused_Record : .Ready
+		return record, ready_record_refused(record) ? .Refused_Record: .Ready
 	}
 	return {}, ready_ring_step_after_pop(queue, write_before)
 }
@@ -1495,11 +1504,13 @@ ready_record_refused :: proc "contextless" (record: ring.Record) -> bool {
 	if record.kind != u32(Root_Command.Ready) {
 		return true
 	}
+
 	for value in record.values {
 		if value != 0 {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -1509,7 +1520,6 @@ ready_record_refused :: proc "contextless" (record: ring.Record) -> bool {
 word_refusal :: proc "contextless" (command: Root_Command, argument: i64, word: u64, largest: u64) -> [7]u64 {
 	return errors.ring_fail(u32(command), .Bad_Value, .None, argument, i64(min(word, 1 << 62)), i64(largest))
 }
-
 
 // The report of a Machine_Key command, read from its record: the state in
 // values[4], and for .Awaited the form in values[5]. form is read only
@@ -1552,57 +1562,57 @@ Principal_State :: enum u64 {
 // error record of a completion that failed.
 @(rodata)
 root_command_names := [Root_Command]string {
-	.None                   = "None",
-	.Start                  = "Start",
-	.Stop                   = "Stop",
-	.Connect                = "Connect",
-	.Disconnect             = "Disconnect",
-	.Grants                 = "Grants",
-	.Revoke                 = "Revoke",
-	.Replace                = "Replace",
-	.Connect_History        = "Connect_History",
-	.Principal_Create       = "Principal_Create",
-	.Principal_Lock         = "Principal_Lock",
-	.Principals             = "Principals",
-	.Principal_Record       = "Principal_Record",
-	.Principal_Unlock       = "Principal_Unlock",
-	.Principal_Identifier   = "Principal_Identifier",
-	.Principal_Storage_Key  = "Principal_Storage_Key",
-	.Debug                  = "Debug",
-	.Palette_Provide        = "Palette_Provide",
-	.Start_From_Disk        = "Start_From_Disk",
-	.Disk_Grant             = "Disk_Grant",
-	.Nickname_Move          = "Nickname_Move",
-	.Machine_Passphrase     = "Machine_Passphrase",
-	.Machine_Key            = "Machine_Key",
-	.Wifi_Profile           = "Wifi_Profile",
-	.Download_Origin        = "Download_Origin",
+	.None = "None",
+	.Start = "Start",
+	.Stop = "Stop",
+	.Connect = "Connect",
+	.Disconnect = "Disconnect",
+	.Grants = "Grants",
+	.Revoke = "Revoke",
+	.Replace = "Replace",
+	.Connect_History = "Connect_History",
+	.Principal_Create = "Principal_Create",
+	.Principal_Lock = "Principal_Lock",
+	.Principals = "Principals",
+	.Principal_Record = "Principal_Record",
+	.Principal_Unlock = "Principal_Unlock",
+	.Principal_Identifier = "Principal_Identifier",
+	.Principal_Storage_Key = "Principal_Storage_Key",
+	.Debug = "Debug",
+	.Palette_Provide = "Palette_Provide",
+	.Start_From_Disk = "Start_From_Disk",
+	.Disk_Grant = "Disk_Grant",
+	.Nickname_Move = "Nickname_Move",
+	.Machine_Passphrase = "Machine_Passphrase",
+	.Machine_Key = "Machine_Key",
+	.Wifi_Profile = "Wifi_Profile",
+	.Download_Origin = "Download_Origin",
 	.Disk_Grant_Persistence = "Disk_Grant_Persistence",
-	.Debug_Store            = "Debug_Store",
-	.Machine_Seal           = "Machine_Seal",
-	.Principal_Change       = "Principal_Change",
-	.Principal_Change_End   = "Principal_Change_End",
-	.Remote_Client          = "Remote_Client",
-	.Machine_Usable         = "Machine_Usable",
-	.Start_Policy_Choice    = "Start_Policy_Choice",
-	.Wire                   = "Wire",
-	.Start_Edit             = "Start_Edit",
-	.Debug_Start            = "Debug_Start",
-	.Plan_Roles             = "Plan_Roles",
-	.Screen_Budget          = "Screen_Budget",
-	.Wide_Grant_Ask         = "Wide_Grant_Ask",
-	.Wide_Grant_Proof       = "Wide_Grant_Proof",
-	.Wide_Grant_End         = "Wide_Grant_End",
-	.Wide_Grant_Agent_Ask   = "Wide_Grant_Agent_Ask",
+	.Debug_Store = "Debug_Store",
+	.Machine_Seal = "Machine_Seal",
+	.Principal_Change = "Principal_Change",
+	.Principal_Change_End = "Principal_Change_End",
+	.Remote_Client = "Remote_Client",
+	.Machine_Usable = "Machine_Usable",
+	.Start_Policy_Choice = "Start_Policy_Choice",
+	.Wire = "Wire",
+	.Start_Edit = "Start_Edit",
+	.Debug_Start = "Debug_Start",
+	.Plan_Roles = "Plan_Roles",
+	.Screen_Budget = "Screen_Budget",
+	.Wide_Grant_Ask = "Wide_Grant_Ask",
+	.Wide_Grant_Proof = "Wide_Grant_Proof",
+	.Wide_Grant_End = "Wide_Grant_End",
+	.Wide_Grant_Agent_Ask = "Wide_Grant_Agent_Ask",
 	.Wide_Grant_Second_Connection = "Wide_Grant_Second_Connection",
-	.Plan_Values            = "Plan_Values",
-	.Ready                  = "Ready",
-	.Grants_Read            = "Grants_Read",
+	.Plan_Values = "Plan_Values",
+	.Ready = "Ready",
+	.Grants_Read = "Grants_Read",
 	.Principal_Stores_Reclaim = "Principal_Stores_Reclaim",
 	.Principal_Remove_By_Grant = "Principal_Remove_By_Grant",
-	.Debuggable             = "Debuggable",
-	.Row_Stop_Asker         = "Row_Stop_Asker",
-	.Device_Grant           = "Device_Grant",
+	.Debuggable = "Debuggable",
+	.Row_Stop_Asker = "Row_Stop_Asker",
+	.Device_Grant = "Device_Grant",
 	.Start_Development_Console = "Start_Development_Console",
 }
 
@@ -1610,57 +1620,57 @@ root_command_names := [Root_Command]string {
 // of values[0..4], or what the command carries in its place.
 @(rodata)
 root_first_argument_names := [Root_Command]string {
-	.None                   = "",
-	.Start                  = "name",
-	.Stop                   = "name",
-	.Connect                = "name",
-	.Disconnect             = "name",
-	.Grants                 = "name",
-	.Revoke                 = "name",
-	.Replace                = "name",
-	.Connect_History        = "name",
-	.Principal_Create       = "name",
-	.Principal_Lock         = "name",
-	.Principals             = "name",
-	.Principal_Record       = "name",
-	.Principal_Unlock       = "name",
-	.Principal_Identifier   = "identifier",
-	.Principal_Storage_Key  = "key",
-	.Debug                  = "name",
-	.Palette_Provide        = "name",
-	.Start_From_Disk        = "name",
-	.Disk_Grant             = "name",
-	.Nickname_Move          = "name",
-	.Machine_Passphrase     = "name",
-	.Machine_Key            = "name",
-	.Wifi_Profile           = "profile",
-	.Download_Origin        = "connection",
+	.None = "",
+	.Start = "name",
+	.Stop = "name",
+	.Connect = "name",
+	.Disconnect = "name",
+	.Grants = "name",
+	.Revoke = "name",
+	.Replace = "name",
+	.Connect_History = "name",
+	.Principal_Create = "name",
+	.Principal_Lock = "name",
+	.Principals = "name",
+	.Principal_Record = "name",
+	.Principal_Unlock = "name",
+	.Principal_Identifier = "identifier",
+	.Principal_Storage_Key = "key",
+	.Debug = "name",
+	.Palette_Provide = "name",
+	.Start_From_Disk = "name",
+	.Disk_Grant = "name",
+	.Nickname_Move = "name",
+	.Machine_Passphrase = "name",
+	.Machine_Key = "name",
+	.Wifi_Profile = "profile",
+	.Download_Origin = "connection",
 	.Disk_Grant_Persistence = "name",
-	.Debug_Store            = "name",
-	.Machine_Seal           = "name",
-	.Principal_Change       = "name",
-	.Principal_Change_End   = "name",
-	.Remote_Client          = "key",
-	.Machine_Usable         = "name",
-	.Start_Policy_Choice    = "nickname",
-	.Wire                   = "step",
-	.Start_Edit             = "store",
-	.Debug_Start            = "name",
-	.Plan_Roles             = "override",
-	.Screen_Budget          = "step",
-	.Wide_Grant_Ask         = "key",
-	.Wide_Grant_Proof       = "name",
-	.Wide_Grant_End         = "key",
-	.Wide_Grant_Agent_Ask   = "key",
+	.Debug_Store = "name",
+	.Machine_Seal = "name",
+	.Principal_Change = "name",
+	.Principal_Change_End = "name",
+	.Remote_Client = "key",
+	.Machine_Usable = "name",
+	.Start_Policy_Choice = "nickname",
+	.Wire = "step",
+	.Start_Edit = "store",
+	.Debug_Start = "name",
+	.Plan_Roles = "override",
+	.Screen_Budget = "step",
+	.Wide_Grant_Ask = "key",
+	.Wide_Grant_Proof = "name",
+	.Wide_Grant_End = "key",
+	.Wide_Grant_Agent_Ask = "key",
 	.Wide_Grant_Second_Connection = "key",
-	.Plan_Values            = "step",
-	.Ready                  = "values",
-	.Grants_Read            = "kind",
+	.Plan_Values = "step",
+	.Ready = "values",
+	.Grants_Read = "kind",
 	.Principal_Stores_Reclaim = "identifier",
 	.Principal_Remove_By_Grant = "principal",
-	.Debuggable             = "name",
-	.Row_Stop_Asker         = "reserved",
-	.Device_Grant           = "action",
+	.Debuggable = "name",
+	.Row_Stop_Asker = "reserved",
+	.Device_Grant = "action",
 	.Start_Development_Console = "console",
 }
 
@@ -1669,57 +1679,57 @@ root_first_argument_names := [Root_Command]string {
 // has no such argument.
 @(rodata)
 root_second_argument_names := [Root_Command]string {
-	.None                   = "",
-	.Start                  = "",
-	.Stop                   = "",
-	.Connect                = "",
-	.Disconnect             = "",
-	.Grants                 = "",
-	.Revoke                 = "grant",
-	.Replace                = "by",
-	.Connect_History        = "",
-	.Principal_Create       = "",
-	.Principal_Lock         = "",
-	.Principals             = "number",
-	.Principal_Record       = "",
-	.Principal_Unlock       = "number",
-	.Principal_Identifier   = "",
-	.Principal_Storage_Key  = "",
-	.Debug                  = "",
-	.Palette_Provide        = "",
-	.Start_From_Disk        = "hash",
-	.Disk_Grant             = "grant",
-	.Nickname_Move          = "hash",
-	.Machine_Passphrase     = "",
-	.Machine_Key            = "",
-	.Wifi_Profile           = "",
-	.Download_Origin        = "call",
+	.None = "",
+	.Start = "",
+	.Stop = "",
+	.Connect = "",
+	.Disconnect = "",
+	.Grants = "",
+	.Revoke = "grant",
+	.Replace = "by",
+	.Connect_History = "",
+	.Principal_Create = "",
+	.Principal_Lock = "",
+	.Principals = "number",
+	.Principal_Record = "",
+	.Principal_Unlock = "number",
+	.Principal_Identifier = "",
+	.Principal_Storage_Key = "",
+	.Debug = "",
+	.Palette_Provide = "",
+	.Start_From_Disk = "hash",
+	.Disk_Grant = "grant",
+	.Nickname_Move = "hash",
+	.Machine_Passphrase = "",
+	.Machine_Key = "",
+	.Wifi_Profile = "",
+	.Download_Origin = "call",
 	.Disk_Grant_Persistence = "setting",
-	.Debug_Store            = "",
-	.Machine_Seal           = "",
-	.Principal_Change       = "change",
-	.Principal_Change_End   = "",
-	.Remote_Client          = "action",
-	.Machine_Usable         = "",
-	.Start_Policy_Choice    = "hash",
-	.Wire                   = "",
-	.Start_Edit             = "name",
-	.Debug_Start            = "",
-	.Plan_Roles             = "",
-	.Screen_Budget          = "",
-	.Wide_Grant_Ask         = "scopes",
-	.Wide_Grant_Proof       = "principal",
-	.Wide_Grant_End         = "",
-	.Wide_Grant_Agent_Ask   = "scopes",
+	.Debug_Store = "",
+	.Machine_Seal = "",
+	.Principal_Change = "change",
+	.Principal_Change_End = "",
+	.Remote_Client = "action",
+	.Machine_Usable = "",
+	.Start_Policy_Choice = "hash",
+	.Wire = "",
+	.Start_Edit = "name",
+	.Debug_Start = "",
+	.Plan_Roles = "",
+	.Screen_Budget = "",
+	.Wide_Grant_Ask = "scopes",
+	.Wide_Grant_Proof = "principal",
+	.Wide_Grant_End = "",
+	.Wide_Grant_Agent_Ask = "scopes",
 	.Wide_Grant_Second_Connection = "",
-	.Plan_Values            = "",
-	.Ready                  = "",
-	.Grants_Read            = "index",
+	.Plan_Values = "",
+	.Ready = "",
+	.Grants_Read = "index",
 	.Principal_Stores_Reclaim = "slot",
 	.Principal_Remove_By_Grant = "target",
-	.Debuggable             = "",
-	.Row_Stop_Asker         = "process",
-	.Device_Grant           = "serial",
+	.Debuggable = "",
+	.Row_Stop_Asker = "process",
+	.Device_Grant = "serial",
 	.Start_Development_Console = "",
 }
 
@@ -1738,7 +1748,7 @@ command_of_record :: proc "contextless" (command: i64) -> (read: Root_Command, o
 // from an error record.
 root_command_name :: proc "contextless" (command: i64) -> string {
 	read, ok := command_of_record(command)
-	return ok ? root_command_names[read] : "an unknown command"
+	return ok ?root_command_names[read]: "an unknown command"
 }
 
 // root_argument_name gives the name of an argument of a command of the root

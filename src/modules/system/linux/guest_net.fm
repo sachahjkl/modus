@@ -31,25 +31,25 @@ GUEST_NET_TAG_ATTACH :: u32(0xFFFF_0001)
 GUEST_NET_TAG_INFO :: u32(0xFFFF_0002)
 
 Linux_Guest_Net :: struct {
-	opened:             bool,
-	link_up:            bool,
-	mac:                [6]u8,
-	frames_ring:        ring.Ring,
-	service:            system.Handle,
-	dma_handle:         system.Handle,
-	dma_bytes:          []u8,
-	max_frame:          u64,
-	max_rx_in_flight:   int,
-	max_tx_in_flight:   int,
-	rx_posted:          [GUEST_NET_RX_PLACES]bool,
-	tx_in_flight:       [GUEST_NET_TX_PLACES]bool,
-	free_tx:            [GUEST_NET_TX_PLACES]int,
-	free_tx_count:      int,
-	tx_pumped:          u64,
-	tx_completions:     u64,
+	opened:      bool,
+	link_up:     bool,
+	mac:         [6]u8,
+	frames_ring: ring.Ring,
+	service:     system.Handle,
+	dma_handle:  system.Handle,
+	dma_bytes:   []u8,
+	max_frame:   u64,
+	max_rx_in_flight: int,
+	max_tx_in_flight: int,
+	rx_posted:        [GUEST_NET_RX_PLACES]bool,
+	tx_in_flight:     [GUEST_NET_TX_PLACES]bool,
+	free_tx:        [GUEST_NET_TX_PLACES]int,
+	free_tx_count:  int,
+	tx_pumped:      u64,
+	tx_completions: u64,
 	tx_dropped_invalid: u64,
-	rx_pumped:          u64,
-	rx_errors:          u64,
+	rx_pumped: u64,
+	rx_errors: u64,
 }
 
 @(private = "file")
@@ -62,13 +62,16 @@ guest_net_call :: proc "contextless" (net: ^Linux_Guest_Net, command: frame.Comm
 	if net == nil {
 		return {}, false
 	}
-	req := ring.Record{kind = u32(command), tag = tag, values = values}
+	req := ring.Record {kind = u32(command), tag = tag, values = values}
+
 	for !system.send(&net.frames_ring.commands, req) {
 		wait := system.wait_begin()
 		system.wait_room(&wait, &net.frames_ring.commands)
 		system.wait_end(&wait)
 	}
+
 	deadline := system.time() + system.ANSWER_BOUND_MILLISECONDS
+
 	for system.time() < deadline {
 		if ans, got := system.receive(&net.frames_ring.completions); got {
 			if ans.tag == tag {
@@ -82,6 +85,7 @@ guest_net_call :: proc "contextless" (net: ^Linux_Guest_Net, command: frame.Comm
 			system.wait_end(&wait, deadline)
 		}
 	}
+
 	return {}, false
 }
 
@@ -102,37 +106,40 @@ guest_net_init_ring :: proc "contextless" (
 		return false
 	}
 	saved_service := net.service
-	saved_dma := net.dma_handle
-	net^ = {}
-	net.opened = true
+	saved_dma     := net.dma_handle
+	net^        = {}
+	net.opened  = true
 	net.link_up = link_up
-	net.mac = mac
+	net.mac     = mac
 	net.frames_ring = frames_ring
-	net.service = saved_service
-	net.dma_handle = saved_dma
-	net.dma_bytes = dma_bytes[:GUEST_NET_REGION_BYTES]
-	net.max_frame = frame.FRAME_LIMIT
+	net.service     = saved_service
+	net.dma_handle  = saved_dma
+	net.dma_bytes   = dma_bytes[:GUEST_NET_REGION_BYTES]
+	net.max_frame   = frame.FRAME_LIMIT
 	net.max_rx_in_flight = clamp(max_rx, 1, GUEST_NET_RX_PLACES)
 	net.max_tx_in_flight = clamp(max_tx, 1, GUEST_NET_TX_PLACES)
 
-	for i in 0 ..< net.max_tx_in_flight {
+	for i in 0..<net.max_tx_in_flight {
 		net.free_tx[i] = GUEST_NET_RX_PLACES + i
 	}
+
 	net.free_tx_count = net.max_tx_in_flight
 
 	posted := false
-	for place in 0 ..< net.max_rx_in_flight {
+
+	for place in 0..<net.max_rx_in_flight {
 		if ring.push(&net.frames_ring.commands, {
-			kind   = u32(frame.Command.Receive),
-			tag    = u32(place),
-			values = {0 = u64(place * frame.PLACE_SIZE), 1 = frame.PLACE_SIZE},
-		}) {
+				kind   = u32(frame.Command.Receive),
+				tag    = u32(place),
+				values = {0 = u64(place * frame.PLACE_SIZE), 1 = frame.PLACE_SIZE},
+			}) {
 			net.rx_posted[place] = true
 			posted = true
 		} else {
 			break
 		}
 	}
+
 	if posted && wake {
 		system.wake_reader(&net.frames_ring.commands)
 	}
@@ -147,11 +154,11 @@ guest_net_open :: proc "contextless" (net: ^Linux_Guest_Net, ctx: ^system.Contex
 	if net == nil || ctx == nil {
 		return false
 	}
-	net^ = {}
+	net^         = {}
 	ring_handle := ctx.handles[system.GRANT_NETWORK_CONTROL]
 	service_handle := ctx.handles[system.GRANT_DATAGRAM_REGION]
 	if ring_handle == 0 && !has_terminal && !has_guest_disk {
-		ring_handle = ctx.handles[frame.GRANT_RING]
+		ring_handle    = ctx.handles[frame.GRANT_RING]
 		service_handle = ctx.handles[frame.GRANT_SERVICE]
 	}
 	if ring_handle == 0 {
@@ -171,24 +178,26 @@ guest_net_open :: proc "contextless" (net: ^Linux_Guest_Net, ctx: ^system.Contex
 		return false
 	}
 	net.frames_ring = frames_ring
-	net.service = service_handle
-	net.dma_handle = dma_handle
-	net.dma_bytes = ([^]u8)(dma_addr)[:GUEST_NET_REGION_BYTES]
+	net.service     = service_handle
+	net.dma_handle  = dma_handle
+	net.dma_bytes   = ([^]u8)(dma_addr)[:GUEST_NET_REGION_BYTES]
 
 	// Lend the contiguous frame region to the frame service through the ring.
 	attach_handle: system.Handle
 	give_status := call_outcome.Call_Outcome.Argument_Refused
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; give_status != .Succeeded && system.time() < deadline; {
-		if attach_handle, give_status = system.give(ring_handle, dma_handle, {.Read, .Write}); give_status != .Succeeded {
+		if attach_handle, give_status = system.give(ring_handle, dma_handle, { .Read, .Write }); give_status != .Succeeded {
 			system.sleep(system.time() + 1)
 		}
 	}
+
 	if give_status != .Succeeded {
 		system.close(dma_handle)
 		net^ = {}
 		return false
 	}
-	if _, attach_ok := guest_net_call(net, .Attach, GUEST_NET_TAG_ATTACH, {0 = u64(attach_handle)}); !attach_ok {
+	if _, attach_ok := guest_net_call(net, .Attach, GUEST_NET_TAG_ATTACH, { 0 = u64(attach_handle) }); !attach_ok {
 		system.close(dma_handle)
 		net^ = {}
 		return false
@@ -198,10 +207,10 @@ guest_net_open :: proc "contextless" (net: ^Linux_Guest_Net, ctx: ^system.Contex
 		net^ = {}
 		return false
 	}
-	mac := frame.hardware(info.values[0])
+	mac     := frame.hardware(info.values[0])
 	link_up := info.values[1] != 0
-	max_rx := info.values[3] > 0 ? int(min(info.values[3], u64(GUEST_NET_RX_PLACES))) : GUEST_NET_RX_PLACES
-	max_tx := info.values[4] > 0 ? int(min(info.values[4], u64(GUEST_NET_TX_PLACES))) : GUEST_NET_TX_PLACES
+	max_rx  := info.values[3] > 0 ?int(min(info.values[3], u64(GUEST_NET_RX_PLACES))): GUEST_NET_RX_PLACES
+	max_tx  := info.values[4] > 0 ?int(min(info.values[4], u64(GUEST_NET_TX_PLACES))): GUEST_NET_TX_PLACES
 	return guest_net_init_ring(net, frames_ring, net.dma_bytes, mac, link_up, max_rx, max_tx, true)
 }
 
@@ -237,7 +246,7 @@ guest_net_pump :: proc "contextless" (
 					src := guest_net_place_bytes(net, place)[:frame_len]
 					if linux_net_rx_push(dev, memory, src) {
 						net.rx_pumped += 1
-						rx_delivered += 1
+						rx_delivered  += 1
 					}
 				} else {
 					net.rx_errors += 1
@@ -248,26 +257,26 @@ guest_net_pump :: proc "contextless" (
 		} else if rec.tag >= u32(GUEST_NET_RX_PLACES) && rec.tag < u32(GUEST_NET_RX_PLACES + net.max_tx_in_flight) {
 			tx_idx := int(rec.tag) - GUEST_NET_RX_PLACES
 			if net.tx_in_flight[tx_idx] {
-				net.tx_in_flight[tx_idx] = false
+				net.tx_in_flight[tx_idx]       = false
 				net.free_tx[net.free_tx_count] = int(rec.tag)
-				net.free_tx_count += 1
+				net.free_tx_count  += 1
 				net.tx_completions += 1
 			}
 		}
 	}
 
 	// 2. Re-post any unposted RX slots.
-	for place in 0 ..< net.max_rx_in_flight {
+	for place in 0..<net.max_rx_in_flight {
 		if net.rx_posted[place] {
 			continue
 		}
 		if ring.push(&net.frames_ring.commands, {
-			kind   = u32(frame.Command.Receive),
-			tag    = u32(place),
-			values = {0 = u64(place * frame.PLACE_SIZE), 1 = frame.PLACE_SIZE},
-		}) {
+				kind   = u32(frame.Command.Receive),
+				tag    = u32(place),
+				values = {0 = u64(place * frame.PLACE_SIZE), 1 = frame.PLACE_SIZE},
+			}) {
 			net.rx_posted[place] = true
-			commands_pushed = true
+			commands_pushed      = true
 		} else {
 			break
 		}
@@ -276,7 +285,7 @@ guest_net_pump :: proc "contextless" (
 	// 3. Drain guest TX frames into frame.Command.Send.
 	for net.free_tx_count > 0 && !ring.full(&net.frames_ring.commands) {
 		place := net.free_tx[net.free_tx_count - 1]
-		dst := guest_net_place_bytes(net, place)
+		dst   := guest_net_place_bytes(net, place)
 		frame_len := linux_net_tx_pop(dev, dst[:NET_FRAME_MAX_BYTES]) or {
 			break
 		}
@@ -285,14 +294,14 @@ guest_net_pump :: proc "contextless" (
 			continue
 		}
 		if ring.push(&net.frames_ring.commands, {
-			kind   = u32(frame.Command.Send),
-			tag    = u32(place),
-			values = {0 = u64(place * frame.PLACE_SIZE), 1 = u64(frame_len)},
-		}) {
+				kind   = u32(frame.Command.Send),
+				tag    = u32(place),
+				values = {0 = u64(place * frame.PLACE_SIZE), 1 = u64(frame_len)},
+			}) {
 			net.free_tx_count -= 1
 			net.tx_in_flight[place - GUEST_NET_RX_PLACES] = true
-			net.tx_pumped += 1
-			tx_sent += 1
+			net.tx_pumped  += 1
+			tx_sent        += 1
 			commands_pushed = true
 		} else {
 			break

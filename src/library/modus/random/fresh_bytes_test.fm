@@ -15,6 +15,7 @@ seed_of :: proc(first: u8) -> (seed: [SEED_SIZE]u8) {
 	for &b, index in seed {
 		b = first + u8(index)
 	}
+
 	return
 }
 
@@ -23,6 +24,7 @@ page_bytes_of :: proc(first: u8) -> (bytes: [fresh_bytes.BYTES]u8) {
 	for &b, index in bytes {
 		b = first + u8(index * 3)
 	}
+
 	return
 }
 
@@ -82,7 +84,7 @@ a_key_draw_mixes_at_once :: proc(t: ^testing.T) {
 	fresh_bytes_attach(&generator, page)
 	drawn: [10]u8
 	fill(&generator, drawn[:])
-	bytes := page_bytes_of(40)
+	bytes     := page_bytes_of(40)
 	page_copy := bytes
 	fresh_bytes.write(page, &bytes)
 	key_before := generator.key
@@ -97,7 +99,7 @@ a_key_draw_mixes_at_once :: proc(t: ^testing.T) {
 	cipher: chacha20.Context
 	chacha20.init(&cipher, mixed_key[:], nonce[:])
 	chacha20.keystream_bytes(&cipher, block[:])
-	testing.expect(t, transmute(string)key[:] == transmute(string)block[SEED_SIZE:][:len(key)])
+	testing.expect(t, transmute(string) key[:] == transmute(string) block[SEED_SIZE:][:len(key)])
 	testing.expect_value(t, generator.available, BUFFER_SIZE - len(key))
 }
 
@@ -136,7 +138,7 @@ a_child_seed_mixes_at_once :: proc(t: ^testing.T) {
 	fill(&generator, drawn[:])
 	bytes := page_bytes_of(60)
 	fresh_bytes.write(page, &bytes)
-	_ = seed_for_a_child(&generator)
+	_         = seed_for_a_child(&generator)
 	mixes, _ := fresh_bytes_mixes(&generator)
 	testing.expect_value(t, mixes, u64(1))
 }
@@ -154,7 +156,7 @@ a_change_in_progress_is_not_mixed :: proc(t: ^testing.T) {
 	bytes := page_bytes_of(90)
 	fresh_bytes.write(page, &bytes)
 	page.change_count += 1
-	key_before := generator.key
+	key_before        := generator.key
 	key: [32]u8
 	error: errors.Error_Record
 	testing.expect(t, fill_for_a_key(&generator, key[:], .Weak, &error))
@@ -166,7 +168,7 @@ a_change_in_progress_is_not_mixed :: proc(t: ^testing.T) {
 	cipher: chacha20.Context
 	chacha20.init(&cipher, key_before[:], nonce[:])
 	chacha20.keystream_bytes(&cipher, block[:])
-	testing.expect(t, transmute(string)key[:] == transmute(string)block[SEED_SIZE:][:len(key)])
+	testing.expect(t, transmute(string) key[:] == transmute(string) block[SEED_SIZE:][:len(key)])
 	page.change_count += 1
 	testing.expect(t, fill_for_a_key(&generator, key[:], .Weak, &error))
 	mixes, _ = fresh_bytes_mixes(&generator)
@@ -196,15 +198,19 @@ the_stream_depends_on_the_fresh_bytes :: proc(t: ^testing.T) {
 @(test)
 the_page_of_the_context_is_attached :: proc(t: ^testing.T) {
 	ctx: op.Context
-	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
+
+	for index in 0..<op.CONTEXT_VALUE_SEED_COUNT {
 		ctx.values[op.CONTEXT_VALUE_SEED + index] = u64(index + 1)
 	}
+
 	generator: Generator
 	testing.expect(t, generator_from_context(&generator, &ctx))
 	testing.expect(t, generator.fresh_page == nil)
-	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
+
+	for index in 0..<op.CONTEXT_VALUE_SEED_COUNT {
 		ctx.values[op.CONTEXT_VALUE_SEED + index] = u64(index + 1)
 	}
+
 	fixed_addresses.range_mapped_add(&ctx.values, .Fresh_Bytes_Page)
 	testing.expect(t, generator_from_context(&generator, &ctx))
 	testing.expect(t, uintptr(generator.fresh_page) == uintptr(fresh_bytes.PAGE_ADDRESS))

@@ -13,13 +13,13 @@ NAME_HEADER_BYTES :: 14
 Name_Phase :: enum { Free, Reserved, Opening, Connected }
 
 Name_Connection :: struct {
-	phase: Name_Phase,
-	address: u32,
+	phase:    Name_Phase,
+	address:  u32,
 	sequence: u32,
 }
 
 Name_Endpoint :: struct {
-	grant: datagram.Name_Grant,
+	grant:       datagram.Name_Grant,
 	connections: [datagram.PORT_BLOCK]Name_Connection,
 	resolving_port: u16,
 }
@@ -28,7 +28,7 @@ name_grant_read :: proc "contextless" (word: u64) -> (grant: datagram.Name_Grant
 	handle := system.Handle(word)
 	if handle == 0 || u64(handle) != word do return {}, false
 	kind, rights, through := system.handle_state(handle, control_memory)
-	if !through || kind != .Memory || rights != (system.Rights{.Read}) do return {}, false
+	if !through || kind != .Memory || rights != (system.Rights { .Read }) do return {}, false
 	defer system.close(handle)
 	pages, status := system.memory_size(handle)
 	if status != .Succeeded || pages != 1 do return {}, false
@@ -48,8 +48,8 @@ name_admit :: proc "contextless" (endpoint: ^Endpoint, local: u16, address: u32,
 
 name_command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Record, open: bool, now: u64) {
 	tag, kind := record.tag, record.kind
-	word := record.values[0]
-	named := &endpoint.named
+	word      := record.values[0]
+	named     := &endpoint.named
 	if named.grant.length == 0 {
 		complete(endpoint, tag, .Grant_Or_Right_Missing, not_granted(kind, 1, 0, 0, 0))
 		return
@@ -58,13 +58,15 @@ name_command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: rin
 		complete(endpoint, tag, .Argument_Refused, errors.ring_fail(kind, .Bad_Value, .None, 1, i64(word)))
 		return
 	}
+
 	for value, field in record.values {
 		if field != 0 && !(open && field == 1) && value != 0 {
 			complete(endpoint, tag, .Argument_Refused, errors.ring_fail(kind, .Bad_Value, .None, i64(field + 1), i64(value)))
 			return
 		}
 	}
-	local := u16(word)
+
+	local      := u16(word)
 	connection := &named.connections[local - endpoint.local_port]
 	if !open {
 		if named.resolving_port == local {
@@ -107,7 +109,7 @@ name_command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: rin
 		return
 	}
 	named.resolving_port = local
-	endpoint.in_flight += 1
+	endpoint.in_flight  += 1
 }
 
 name_finish :: proc "contextless" (endpoint: ^Endpoint, index: int, now: u64) {
@@ -137,10 +139,10 @@ name_send_allowed :: proc "contextless" (connection: ^Name_Connection, address: 
 // Commit only after the send has a place, including a pending ARP request.
 name_send_accepted :: proc "contextless" (endpoint: ^Endpoint, header: []u8) {
 	if !endpoint.by_name do return
-	local := byte_order.read_u16_big_endian(header, 0)
+	local      := byte_order.read_u16_big_endian(header, 0)
 	connection := &endpoint.named.connections[local - endpoint.local_port]
 	if header[13] & TCP_SYN != 0 {
-		connection.phase = .Opening
+		connection.phase    = .Opening
 		connection.sequence = byte_order.read_u32_big_endian(header, 4)
 	} else {
 		connection.phase = .Connected

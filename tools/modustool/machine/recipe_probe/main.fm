@@ -23,7 +23,7 @@ connection: system.Call_Connection
 service: []u8
 spec: pr.Recipe_Spec
 
-fail :: proc "contextless" (message: string, detail: u64 = 0) -> ! {
+fail :: proc "contextless" (message: string, detail: u64 = 0) -> !{
 	system.log(.Error, message, " ", detail)
 	system.log_text("recipe_probe: failed")
 	system.stop(.Failed)
@@ -43,10 +43,10 @@ call :: proc "contextless" (name: string, args: []isolated.Argument, result: []u
 }
 
 load_catalog_sample :: proc(source: string) {
-	config := lex_evaluator.Declaration_Config{has_here = true, here_hash = blake3.hash(catalog)}
+	config := lex_evaluator.Declaration_Config {has_here = true, here_hash = blake3.hash(catalog)}
 	length := lex_evaluator.declaration_evaluate_to_buffer(&workspace, source, "", config, evaluation[:]) or { fail("evaluate sample lexicon") }
-	args := [3]isolated.Argument{
-		{text = transmute([]u8)string("sample")},
+	args := [3]isolated.Argument {
+		{text = transmute([]u8) string("sample")},
 		{table = {records = evaluation[:length], count = u64(length)}},
 		{},
 	}
@@ -56,7 +56,7 @@ load_catalog_sample :: proc(source: string) {
 search_row: pr.Lexicon_Search_Row
 
 check_search :: proc(words, expected: string) {
-	args := [3]isolated.Argument{{text = transmute([]u8)string("sample")}, {text = transmute([]u8)words}, {}}
+	args  := [3]isolated.Argument {{text = transmute([]u8) string("sample")}, {text = transmute([]u8) words}, {}}
 	count := call("search", args[:], ([^]u8)(&search_row)[:size_of(search_row)])
 	if len(expected) == 0 {
 		if count != 0 do fail("stale search result")
@@ -75,7 +75,7 @@ check_lexicon :: proc() {
 	check_search("bitmap", "viewer.image")
 	check_search("BITMAP", "viewer.image")
 	if search_row.rank != 1 || search_row.part != 1 || system.name_of(search_row.keyword[:]) != "bitmap" || system.name_of(search_row.about[:]) != "Draws pictures with a palette and displays each of the selected colours in the preview next to " do fail("first search part")
-	args := [3]isolated.Argument{{text = transmute([]u8)string("sample")}, {text = transmute([]u8)string("bitmap")}, {presence = .Given, integer = max(u64)}}
+	args := [3]isolated.Argument {{text = transmute([]u8) string("sample")}, {text = transmute([]u8) string("bitmap")}, {presence = .Given, integer = max(u64)}}
 	rows := ([^]u8)(&search_row)[:size_of(search_row)]
 	error: errors.Error_Record
 	_, outcome := system.call_isolated(&connection, service, module.export_find(service, "search"), args[:], &error, false, rows)
@@ -104,7 +104,7 @@ catalog_object :: proc "contextless" (_: rawptr, kind: tree_hash.Tree_Entry_Kind
 }
 
 catalog_path :: proc "contextless" (_: rawptr, path: string) -> (string, bool) {
-	header := modus_source.header_read(catalog) or { return "", false }
+	header        := modus_source.header_read(catalog) or { return "", false }
 	source, entry := lex_evaluator.tree_file_read({load_object = catalog_object}, header.source_tree_root, path)
 	return source, entry.lookup == .Found
 }
@@ -112,8 +112,8 @@ catalog_path :: proc "contextless" (_: rawptr, path: string) -> (string, bool) {
 Catalog_Case :: enum { Original, Wrong_Compiler, Wrong_Outside_Source, Child, Bad_Define }
 
 catalog_recipe :: proc(path: string, variant: Catalog_Case = .Original) -> pr.Recipe_Reference {
-	header := modus_source.header_read(catalog) or { fail("catalog header") }
-	config := lex_evaluator.Declaration_Config{has_here = true, here_hash = header.source_tree_root, loader = {load_path = catalog_path, load_object = catalog_object}}
+	header    := modus_source.header_read(catalog) or { fail("catalog header") }
+	config    := lex_evaluator.Declaration_Config {has_here = true, here_hash = header.source_tree_root, loader = {load_path = catalog_path, load_object = catalog_object}}
 	source, _ := lex_evaluator.tree_file_read(config.loader, config.here_hash, "lexicon.lex")
 	if len(source) == 0 do fail("lexicon.lex")
 	if variant == .Child || variant == .Bad_Define {
@@ -127,17 +127,17 @@ catalog_recipe :: proc(path: string, variant: Catalog_Case = .Original) -> pr.Re
 		if variant == .Bad_Define {
 			replacement = `let description = { name = item.description.name, form = .Callable, defines = { BAD = [true] } } in`
 		}
-		room := os.arena_reserve(len(source) + len(replacement)) or { fail("reserve catalog fixture") }
+		room    := os.arena_reserve(len(source) + len(replacement)) or { fail("reserve catalog fixture") }
 		changed := strings.replace_all(source, "let description = item.description in", replacement, memory.arena_allocator(&room)) or { fail("catalog fixture") }
 		if changed == source do fail("missing description binding")
 		source = changed
 	}
 	if variant == .Wrong_Compiler || variant == .Wrong_Outside_Source {
 		// Use a real tree with the wrong identity. The closure walk must succeed.
-		room := os.arena_reserve(len(source)) or { fail("reserve changed catalog") }
-		input := "vendor/formula_compiler" if variant == .Wrong_Compiler else `src/outside/" + name`
+		room        := os.arena_reserve(len(source)) or { fail("reserve changed catalog") }
+		input       := "vendor/formula_compiler" if variant == .Wrong_Compiler else `src/outside/" + name`
 		replacement := "src/runtime" if variant == .Wrong_Compiler else `src/runtime"`
-		changed := strings.replace_all(source, input, replacement, memory.arena_allocator(&room)) or { fail("change compiler tree") }
+		changed     := strings.replace_all(source, input, replacement, memory.arena_allocator(&room)) or { fail("change compiler tree") }
 		if changed == source do fail("missing compiler input")
 		source = changed
 	}
@@ -154,14 +154,15 @@ register_source :: proc(source, path: string, config: lex_evaluator.Declaration_
 	}
 	spec.entry_names = &names
 	hash := pr.recipe_spec_of_output(evaluation[:length], &spec) or refusal { fail("catalog spec", u64(refusal)) }
-	args := [1]isolated.Argument{{table = {records = evaluation[:length], count = u64(length)}}}
+	args := [1]isolated.Argument {{table = {records = evaluation[:length], count = u64(length)}}}
 	reference: pr.Recipe_Reference
 	if call("register_evaluation", args[:], ([^]u8)(&reference)[:size_of(reference)]) != 1 || blake3.Hash(reference.recipe_hash) != hash do fail("catalog hash")
 	system.log_text(path)
 	return reference
 }
+
 lookup :: proc(reference: ^pr.Recipe_Reference, expected: blake3.Hash = {}, signer: []u8 = nil) {
-	args := [1]isolated.Argument{{record = ([^]u8)(reference)[:size_of(pr.Recipe_Reference)]}}
+	args := [1]isolated.Argument {{record = ([^]u8)(reference)[:size_of(pr.Recipe_Reference)]}}
 	row: pr.Realisation_Row
 	count := call("cache_lookup", args[:], ([^]u8)(&row)[:size_of(row)])
 	if object_cache.hash_is_zero(expected) {
@@ -174,7 +175,7 @@ lookup :: proc(reference: ^pr.Recipe_Reference, expected: blake3.Hash = {}, sign
 }
 
 build :: proc(reference: ^pr.Recipe_Reference, mode: pr.Build_Mode, expected: pr.Recipe_Refusal) -> pr.Recipe_Build_Row {
-	args := [2]isolated.Argument{{record = ([^]u8)(reference)[:size_of(pr.Recipe_Reference)]}, {integer = u64(mode)}}
+	args := [2]isolated.Argument {{record = ([^]u8)(reference)[:size_of(pr.Recipe_Reference)]}, {integer = u64(mode)}}
 	row: pr.Recipe_Build_Row
 	error: errors.Error_Record
 	count, outcome := system.call_isolated(&connection, service, module.export_find(service, "build"), args[:], &error, false, ([^]u8)(&row)[:size_of(row)], deadline = system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
@@ -190,13 +191,14 @@ build :: proc(reference: ^pr.Recipe_Reference, mode: pr.Build_Mode, expected: pr
 }
 
 check_output :: proc(output: blake3.Hash, name: string, reference: []u8, out: ^Export = nil, library_name: string = "", image: []u8 = nil, digest: ^blake3.Hash = nil) {
-	key := pr.blob_object_name(output)
-	text := pr.private_object_name_text(&key)
+	key   := pr.blob_object_name(output)
+	text  := pr.private_object_name_text(&key)
 	pages := u64(1)
-	for attempt in 0 ..< 2 {
+
+	for attempt in 0..<2 {
 		handle := system.memory_create(pages) or { fail("create output") }
 		defer system.close(handle)
-		args := [3]isolated.Argument{{table = {records = transmute([]u8)text, count = u64(len(text))}}, {text = transmute([]u8)name}, {integer = u64(handle)}}
+		args := [3]isolated.Argument {{table = {records = transmute([]u8) text, count = u64(len(text))}}, {text = transmute([]u8) name}, {integer = u64(handle)}}
 		error: errors.Error_Record
 		size, outcome := system.call_isolated(&connection, service, module.export_find(service, "read_output"), args[:], &error)
 		if outcome != .Succeeded {
@@ -224,29 +226,30 @@ check_output :: proc(output: blake3.Hash, name: string, reference: []u8, out: ^E
 		system.log(.Info, name, " bytes ", size)
 		return
 	}
+
 	fail("output unavailable")
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	context = Context{}
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	context = Context {}
 	system.log_text("recipe_probe: starting")
-	ring := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true) or { fail("root ring") }
-	address := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}) or { fail("image") }
-	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	ring      := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true) or { fail("root ring") }
+	address   := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}) or { fail("image") }
+	image     := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	connection = system.service_connection(&ring, 1, "lexicons") or status { fail("connect lexicons", u64(status)) }
-	service = system.image_find(image, "lexicons")
+	service    = system.image_find(image, "lexicons")
 	system.ready()
 	// The catalog has one syntax tree for each module description.
 	pools := lex_evaluator.declaration_pools_of_scale(2)
-	room := os.arena_reserve(lex_evaluator.declaration_workspace_bytes(pools)) or { fail("reserve Lex workspace") }
+	room  := os.arena_reserve(lex_evaluator.declaration_workspace_bytes(pools)) or { fail("reserve Lex workspace") }
 	if !lex_evaluator.declaration_workspace_carve(&workspace, room.buffer, pools) do fail("Lex workspace")
 	libraries := system.image_resource_find(image, "library_catalog")
-	seed := system.image_resource_find(image, "compiler_seed")
+	seed      := system.image_resource_find(image, "compiler_seed")
 	if libraries != nil || seed != nil {
 		system.call_connection_end(&connection)
 		connection = system.service_connection(&ring, 2, "recipes") or status { fail("connect recipes", u64(status)) }
-		service = system.image_find(image, "recipes")
+		service    = system.image_find(image, "recipes")
 		if libraries == nil do native_library(ctx, image, image[seed.offset:][:seed.size])
 		build_libraries(ctx, image, string(image[libraries.offset:][:libraries.size]))
 	}
@@ -256,20 +259,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	check_lexicon()
 	system.call_connection_end(&connection)
 	connection = system.service_connection(&ring, 2, "recipes") or status { fail("connect recipes", u64(status)) }
-	service = system.image_find(image, "recipes")
+	service    = system.image_find(image, "recipes")
 	if key := system.image_resource_find(image, "installed_signer"); key != nil {
 		if !build_release || len(system.image_find(image, "formula_builder")) != 0 do fail("offline image")
 		signer := image[key.offset:][:key.size]
 		if len(signer) != 32 do fail("signer size")
 		resource := system.image_resource_find(image, "installed_modules")
 		if resource == nil do fail("missing signed records")
-		pack := image[resource.offset:][:resource.size]
+		pack  := image[resource.offset:][:resource.size]
 		paths := os.arena_reserve(system.PAGE_SIZE) or { fail("recipe path") }
+
 		for name in recipe_modules {
 			mark := memory.arena_mark(&paths)
 			defer memory.arena_reset(&paths, mark)
-			path := strings.concatenate({"outputs.catalog.release_modules.", name}, memory.arena_allocator(&paths)) or { fail("installed path") }
-			recipe := catalog_recipe(path)
+			path      := strings.concatenate({ "outputs.catalog.release_modules.", name }, memory.arena_allocator(&paths)) or { fail("installed path") }
+			recipe    := catalog_recipe(path)
 			reference := system.image_find(image, name)
 			if name == "kernel" {
 				entry := system.image_resource_find(image, "kernel.module")
@@ -277,11 +281,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				reference = image[entry.offset:][:entry.size]
 			}
 			if len(reference) == 0 do fail("missing installed file")
-			first := build(&recipe, .Cache_Only, .None)
+			first  := build(&recipe, .Cache_Only, .None)
 			digest := modus_source.find_realisation(pack, blake3.Hash(recipe.recipe_hash)) or { fail("missing signed recipe") }
-			wire := modus_source.find_object(pack, .Blob, digest) or { fail("missing signed record") }
+			wire   := modus_source.find_object(pack, .Blob, digest) or { fail("missing signed record") }
 			record := object_cache.decode_realisation_record(wire) or { fail("signed record") }
-			root := record.output_hash
+			root   := record.output_hash
 			if root != blake3.Hash(first.output_hash) do fail("wrong signed tree")
 			if first.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.From_Cache) do fail("installed cache miss")
 			lookup(&recipe, root, signer)
@@ -291,38 +295,41 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if again.output_hash != first.output_hash || again.outcome != first.outcome do fail("different installed tree")
 			system.log(.Info, "signed hit ", name)
 		}
+
 		other := catalog_recipe("outputs.catalog.modules.agenda")
-		_ = build(&other, .Cache_Only, .Cache_Miss)
+		_      = build(&other, .Cache_Only, .Cache_Miss)
 		lookup(&other)
 		system.log_text("verified catalog")
 		system.stop(.Done)
 	}
-	nss := catalog_recipe("outputs.catalog.release_modules.nss_builder" if build_release else "outputs.catalog.modules.nss_builder")
+	nss   := catalog_recipe("outputs.catalog.release_modules.nss_builder" if build_release else "outputs.catalog.modules.nss_builder")
 	roots := catalog_recipe("outputs.catalog.release_trust_store" if build_release else "outputs.catalog.trust_store")
-	empty := [1 + size_of(u32)]u8{u8(lex.Value_Tag.Record)}
+	empty := [1 + size_of(u32)]u8 {u8(lex.Value_Tag.Record)}
 	if spec.arguments_length != len(empty) || spec.output_kind != .Tree do fail("trust store recipe shape")
+
 	for byte, index in empty {
 		if spec.arguments[index] != byte do fail("trust store arguments")
 	}
+
 	entry, named := pr.entry_name_text(spec.entry_names, spec.builder_entry)
 	if !named || entry != "module" || spec.builder_source != .Output_Entry || spec.builder_hash != blake3.Hash(nss.recipe_hash) do fail("trust store builder")
 	if spec.input_count != 1 || spec.inputs[0].kind != .Tree || spec.inputs[0].source != .Object ||
-	   string(spec.inputs[0].name_bytes[:spec.inputs[0].name_length]) != "source" do fail("trust store source")
-	pin := catalog_path(nil, "src/library/modus/trust_store/mozilla.lex") or { fail("NSS pin") }
+	string(spec.inputs[0].name_bytes[:spec.inputs[0].name_length]) != "source" do fail("trust store source")
+	pin  := catalog_path(nil, "src/library/modus/trust_store/mozilla.lex") or { fail("NSS pin") }
 	size := lex_evaluator.declaration_evaluate_to_buffer(&workspace, pin, "bytes", {}, evaluation[:]) or { fail("evaluate NSS pin") }
 	result, pin_reader, pin_issue := lex.output_read_header(evaluation[:size])
 	if pin_issue != .None || result.status != .Ok do fail("NSS pin result")
-	tag := lex.output_read_tag(&pin_reader) or { fail("NSS pin tag") }
+	tag    := lex.output_read_tag(&pin_reader) or { fail("NSS pin tag") }
 	digest := lex.output_read_hash(&pin_reader) or { fail("NSS bytes") }
 	expected_tree := tree_hash.file_tree(digest) or { fail("NSS file tree") }
 	if tag != .Hash || expected_tree != spec.inputs[0].hash do fail("NSS tree identity")
 	lookup(&roots)
 	wrong := catalog_recipe("outputs.catalog.release_modules.calendar" if build_release else "outputs.catalog.modules.calendar", .Wrong_Compiler)
-	_ = build(&wrong, .Prefer_Cache, .Builder_Failed)
+	_      = build(&wrong, .Prefer_Cache, .Builder_Failed)
 	lookup(&wrong)
 	system.log_text("refused a different compiler tree")
 	outside := catalog_recipe("outputs.catalog.release_modules.c_compiler" if build_release else "outputs.catalog.modules.c_compiler", .Wrong_Outside_Source)
-	_ = build(&outside, .Prefer_Cache, .Builder_Failed)
+	_        = build(&outside, .Prefer_Cache, .Builder_Failed)
 	lookup(&outside)
 	system.log_text("refused a source tree without the C compiler seed")
 	agenda := catalog_recipe("outputs.catalog.release_modules.agenda" if build_release else "outputs.catalog.modules.agenda")
@@ -331,21 +338,22 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	lookup(&agenda)
 	system.log_text("agenda refused without calendar")
 	math_path := "outputs.catalog.release_modules.math" if build_release else "outputs.catalog.modules.math"
-	bad := catalog_recipe(math_path, .Bad_Define)
+	bad       := catalog_recipe(math_path, .Bad_Define)
 	_ = build(&bad, .Prefer_Cache, .Builder_Failed)
 	lookup(&bad)
 	parent := catalog_recipe(math_path, .Child)
-	_ = build(&parent, .Prefer_Cache, .Input_Absent)
+	_       = build(&parent, .Prefer_Cache, .Input_Absent)
 	lookup(&parent)
 	// The recipes machine attaches the standard 16 MiB scratch disk.
 	disk := os.memory_allocate(16 << 20) or { fail("recipe disk") }
-	out := Export{disk = disk}
+	out  := Export {disk = disk}
 	calendar: pr.Recipe_Reference
 	paths := os.arena_reserve(system.PAGE_SIZE) or { fail("recipe paths") }
+
 	for name in recipe_modules {
 		reference := system.image_find(image, name)
 		if len(reference) == 0 do fail("missing reference")
-		path := strings.concatenate({"outputs.catalog.", "release_modules." if build_release else "modules.", name}, memory.arena_allocator(&paths)) or { fail("catalog path") }
+		path   := strings.concatenate({ "outputs.catalog.", "release_modules." if build_release else "modules.", name }, memory.arena_allocator(&paths)) or { fail("catalog path") }
 		recipe := catalog_recipe(path)
 		if name == "calendar" do calendar = recipe
 		if name == "math" {
@@ -359,10 +367,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if name == "agenda" {
 			if agenda.recipe_hash != recipe.recipe_hash do fail("agenda changed after building calendar")
 			matched := false
+
 			for &input in spec.inputs[:spec.input_count] {
 				if string(input.name_bytes[:input.name_length]) != "import_calendar" do continue
 				matched = input.source == .Output_Entry && input.hash == blake3.Hash(calendar.recipe_hash) && pr.recipe_input_entry_name(&names, &input) == "module"
 			}
+
 			if !matched do fail("calendar entry")
 			imported := module.record(reference, .Imports, 1, module.Import) or { fail("missing calendar import") }
 			if imported.hash != blake3.hash(system.image_find(image, "calendar")) || module.count(reference, .Import_Slots) < 2 do fail("calendar binding")
@@ -382,8 +392,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if again.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.From_Cache) || first.output_hash != again.output_hash do fail("cache hit")
 		system.log(.Info, "cache-only hit ", name)
 	}
+
 	other := catalog_recipe("outputs.catalog.modules.agenda" if build_release else "outputs.catalog.release_modules.agenda")
-	_ = build(&other, .Cache_Only, .Cache_Miss)
+	_      = build(&other, .Cache_Only, .Cache_Miss)
 	lookup(&other)
 	if reason := volume_transfer.write(ctx.handles[block.GRANT_RING], disk); len(reason) > 0 do fail(reason)
 	system.log_text("verified catalog")

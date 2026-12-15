@@ -23,7 +23,7 @@ test_spacing :: proc(t: ^testing.T) -> (spacing: Spacing, words: []u8) {
 	fonts := repository_fonts()
 	missing: Outline_Fonts
 	missing, words = outlines_open(t, fonts[:])
-	testing.expect_value(t, missing, Outline_Fonts{})
+	testing.expect_value(t, missing, Outline_Fonts {})
 	ok: bool
 	spacing, ok = spacing_of(.Interface, TEXT_SIZE_OF_SCALE_ONE)
 	testing.expect(t, ok)
@@ -50,17 +50,19 @@ the_width_is_the_sum_of_the_placed_glyphs :: proc(t: ^testing.T) {
 	testing.expect_value(t, spacing.size, TEXT_SIZE_OF_SCALE_ONE)
 	text := "To Live: AVATAR, Wave 1234 - the quick brown fox jumps over the lazy dog."
 	placed: [128]Placed_Glyph
-	count, width, ok := shape(&spacing, transmute([]u8)text, placed[:])
+	count, width, ok := shape(&spacing, transmute([]u8) text, placed[:])
 	testing.expect(t, ok)
 	testing.expect_value(t, count, len(text))
 	sum: i64
+
 	for glyph_placed, index in placed[:count] {
 		testing.expect_value(t, i64(glyph_placed.x), sum)
 		testing.expect_value(t, glyph_placed.cluster, u32(index)) // One byte for each character of ASCII.
 		sum += i64(glyph_placed.advance)
 	}
+
 	testing.expect_value(t, width, sum)
-	measured, measured_ok := text_width(&spacing, transmute([]u8)text)
+	measured, measured_ok := text_width(&spacing, transmute([]u8) text)
 	testing.expect(t, measured_ok && measured == sum)
 }
 
@@ -78,20 +80,20 @@ a_pair_changes_the_advance_by_the_value_of_the_file :: proc(t: ^testing.T) {
 	spacing, words := test_spacing(t)
 	defer test_slab_free(words)
 	placed: [2]Placed_Glyph
-	_, _, _ = shape(&spacing, transmute([]u8)string("To"), placed[:])
+	_, _, _ = shape(&spacing, transmute([]u8) string("To"), placed[:])
 	testing.expect_value(t, placed[0].advance, advance_at('T') - 43)
 	testing.expect_value(t, advance_at('T'), i32(512)) // 1200 units.
 	testing.expect_value(t, placed[0].advance, i32(469))
 	testing.expect_value(t, placed[1].x, placed[0].advance)
-	_, _, _ = shape(&spacing, transmute([]u8)string("AV"), placed[:])
+	_, _, _ = shape(&spacing, transmute([]u8) string("AV"), placed[:])
 	testing.expect_value(t, placed[0].advance, advance_at('A'))
 	testing.expect_value(t, placed[0].advance, i32(555)) // 1300 units.
 	// The last glyph of a text has no pair after it.
-	_, _, _ = shape(&spacing, transmute([]u8)string("T"), placed[:1])
+	_, _, _ = shape(&spacing, transmute([]u8) string("T"), placed[:1])
 	testing.expect_value(t, placed[0].advance, i32(512))
 	without := spacing
 	without.without_pairs = true
-	_, _, _ = shape(&without, transmute([]u8)string("To"), placed[:])
+	_, _, _ = shape(&without, transmute([]u8) string("To"), placed[:])
 	testing.expect_value(t, placed[0].advance, i32(512))
 }
 
@@ -115,7 +117,7 @@ grid_length :: proc(units, scale, units_per_cell: int) -> i32 {
 the_measure_of_the_font_file_is_the_measure_of_the_grid :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	state = {}
+	state     = {}
 	_, words := test_spacing(t)
 	defer test_slab_free(words)
 	Weight :: struct {
@@ -123,7 +125,7 @@ the_measure_of_the_font_file_is_the_measure_of_the_grid :: proc(t: ^testing.T) {
 		bytes: []u8,
 		name:  string,
 	}
-	weights := [2]Weight{{.Interface, b612_regular, "b612"}, {.Interface_Bold, b612_bold, "b612_bold"}}
+	weights := [2]Weight {{.Interface, b612_regular, "b612"}, {.Interface_Bold, b612_bold, "b612_bold"}}
 	render_slab, ok_render := os.memory_allocate(size_of(vector_font.Render_Memory))
 	testing.expect(t, ok_render)
 	if !ok_render {
@@ -131,6 +133,7 @@ the_measure_of_the_font_file_is_the_measure_of_the_grid :: proc(t: ^testing.T) {
 	}
 	defer test_slab_free(render_slab)
 	render := (^vector_font.Render_Memory)(raw_data(render_slab))
+
 	for weight in weights {
 		file, problem := vector_font.font_open(weight.bytes)
 		testing.expect_value(t, problem, vector_font.Font_Problem.None)
@@ -142,33 +145,38 @@ the_measure_of_the_font_file_is_the_measure_of_the_grid :: proc(t: ^testing.T) {
 		testing.expect_value(t, stated.advance, 1200) // The units of one cell: docs/FONTS.md, section 12.2.
 		table, table_problem := vector_font.pair_table_open(&file)
 		testing.expect_value(t, table_problem, vector_font.Font_Problem.None)
-		for scale in 1 ..= 3 {
+
+		for scale in 1..=3 {
 			spacing, ok := spacing_of(weight.face, size_of_scale(scale))
 			testing.expect(t, ok)
 			advances: [CHARACTER_COUNT]i32
-			for index in 0 ..< CHARACTER_COUNT {
-				character, _ := font_characters.character_of_index(index)
+
+			for index in 0..<CHARACTER_COUNT {
+				character, _   := font_characters.character_of_index(index)
 				advances[index] = grid_length(vector_font.character_advance(&file, character), scale, stated.advance)
-				value, found := advance(weight.face, character, size_of_scale(scale))
+				value, found   := advance(weight.face, character, size_of_scale(scale))
 				testing.expect(t, found && value == advances[index], "grid advance mismatch")
 			}
+
 			pair_count := 0
-			for left in 0 ..< CHARACTER_COUNT {
-				for right in 0 ..< CHARACTER_COUNT {
-					left_character, _ := font_characters.character_of_index(left)
+
+			for left in 0..<CHARACTER_COUNT {
+				for right in 0..<CHARACTER_COUNT {
+					left_character, _  := font_characters.character_of_index(left)
 					right_character, _ := font_characters.character_of_index(right)
 					text: [2 * text_encoding.CHARACTER_BYTES_LIMIT]u8
 					length := text_encoding.character_encode(left_character, text[:])
 					length += text_encoding.character_encode(right_character, text[length:])
 					placed: [2]Placed_Glyph
-					_, _, _ = shape(&spacing, text[:length], placed[:])
+					_, _, _     = shape(&spacing, text[:length], placed[:])
 					adjustment := placed[0].advance - advances[left]
-					units := vector_font.character_pair_adjustment(&file, &table, left_character, right_character)
-					expected := grid_length(units, scale, stated.advance)
+					units      := vector_font.character_pair_adjustment(&file, &table, left_character, right_character)
+					expected   := grid_length(units, scale, stated.advance)
 					pair_count += int(units != 0)
 					testing.expect(t, adjustment == expected, "grid pair adjustment mismatch")
 				}
 			}
+
 			testing.expect(t, pair_count > 0, "font file must have kerning pairs")
 		}
 	}
@@ -186,16 +194,18 @@ an_empty_text_and_a_character_outside_the_cache :: proc(t: ^testing.T) {
 	defer test_slab_free(words)
 	count, width, ok := shape(&spacing, nil, nil)
 	testing.expect(t, ok && count == 0 && width == 0)
-	outside := [3]u8{'\n', 200, 127}
+	outside := [3]u8 {'\n', 200, 127}
 	placed: [4]Placed_Glyph
 	count, width, ok = shape(&spacing, outside[:], placed[:])
 	testing.expect(t, ok && count == 3)
 	zero := advance_at('0')
+
 	for glyph_placed, index in placed[:3] {
 		testing.expect_value(t, glyph_placed.glyph, REPLACEMENT_GLYPH)
 		testing.expect_value(t, glyph_placed.advance, zero)
 		testing.expect_value(t, glyph_placed.cluster, u32(index))
 	}
+
 	testing.expect_value(t, width, 3 * i64(zero))
 	// The first Armenian letter (Ա, U+0531) is outside the cache and no
 	// font has it: two bytes and one replacement glyph, so the glyph after
@@ -215,14 +225,14 @@ an_empty_text_and_a_character_outside_the_cache :: proc(t: ^testing.T) {
 	testing.expect_value(t, placed[0].advance, advance_at('T')) // No pair with the replacement glyph.
 	testing.expect_value(t, width, 2 * i64(advance_at('T')) + i64(zero))
 	// "é" is in the cache: two bytes and its own glyph.
-	e_acute, _ := font_characters.character_index('é')
-	count, _, ok = shape(&spacing, transmute([]u8)string("TéT"), placed[:])
+	e_acute, _  := font_characters.character_index('é')
+	count, _, ok = shape(&spacing, transmute([]u8) string("TéT"), placed[:])
 	testing.expect(t, ok && count == 3)
 	testing.expect_value(t, placed[1].glyph, u32(e_acute))
 	testing.expect_value(t, placed[1].cluster, u32(1))
 	testing.expect_value(t, placed[2].cluster, u32(3))
 	// "€", an added character, is in the cache: three bytes.
-	count, _, ok = shape(&spacing, transmute([]u8)string("5 €"), placed[:])
+	count, _, ok = shape(&spacing, transmute([]u8) string("5 €"), placed[:])
 	testing.expect(t, ok && count == 3)
 	testing.expect_value(t, placed[2].glyph, u32(font_characters.ADDED_FIRST_INDEX))
 	testing.expect_value(t, placed[2].cluster, u32(2))
@@ -235,9 +245,9 @@ an_empty_text_and_a_character_outside_the_cache :: proc(t: ^testing.T) {
 	}
 	defer test_slab_free(long)
 	placed[0] = {}
-	_, _, ok = shape(&spacing, long[:TEXT_LIMIT + 1], placed[:])
+	_, _, ok  = shape(&spacing, long[:TEXT_LIMIT + 1], placed[:])
 	testing.expect(t, !ok)
-	testing.expect_value(t, placed[0], Placed_Glyph{})
+	testing.expect_value(t, placed[0], Placed_Glyph {})
 }
 
 // With a face, a character past the glyph cache that a font of the chain
@@ -259,11 +269,13 @@ a_fallback_glyph_has_the_advance_of_its_font :: proc(t: ^testing.T) {
 	text := "AΩB\xffԱא─"
 	zero := advance_at('0')
 	placed: [8]Placed_Glyph
-	count, width, shaped := shape(&spacing, transmute([]u8)text, placed[:])
+	count, width, shaped := shape(&spacing, transmute([]u8) text, placed[:])
 	testing.expect(t, shaped && count == 7)
+
 	for index in (int.[3, 4, 5]) {
 		testing.expect(t, placed[index].glyph == REPLACEMENT_GLYPH && placed[index].advance == zero, "uncovered glyph must be replacement with advance of 0")
 	}
+
 	omega_advance, found := advance(.Interface, OMEGA, TEXT_SIZE_OF_SCALE_ONE)
 	testing.expect(t, found && omega_advance > 0)
 	testing.expect_value(t, placed[1].glyph, FALLBACK_GLYPH_FIRST + u32(OMEGA))
@@ -271,25 +283,27 @@ a_fallback_glyph_has_the_advance_of_its_font :: proc(t: ^testing.T) {
 	testing.expect_value(t, placed[2].x, placed[1].x + omega_advance)
 	testing.expect_value(t, placed[0].advance, advance_at('A'))
 	testing.expect_value(t, placed[6].glyph, FALLBACK_GLYPH_FIRST + 0x2500) // From Paper Mono, the second font.
+
 	// Draws in the private glyph cache change no advance.
 	for character in (rune.[OMEGA, 0x2500]) {
 		_, _, _ = glyph(.Interface, character, TEXT_SIZE_OF_SCALE_ONE, 0)
 	}
-	_, again, _ := shape(&spacing, transmute([]u8)text, placed[:])
+
+	_, again, _ := shape(&spacing, transmute([]u8) text, placed[:])
 	testing.expect_value(t, again, width)
 	// A code point past Unicode, encoded in four bytes, is an invalid
 	// sequence.
-	past := [4]u8{0xF4, 0x90, 0x80, 0x80}
+	past   := [4]u8 {0xF4, 0x90, 0x80, 0x80}
 	_, _, _ = shape(&spacing, past[:], placed[:1])
 	testing.expect_value(t, placed[0].glyph, REPLACEMENT_GLYPH)
 	// At the size of scale 3, the advance of that size.
 	spacing.size = size_of_scale(3)
-	_, _, _ = shape(&spacing, transmute([]u8)string("Ω"), placed[:1])
-	large, _ := advance(.Interface, OMEGA, size_of_scale(3))
+	_, _, _      = shape(&spacing, transmute([]u8) string("Ω"), placed[:1])
+	large, _    := advance(.Interface, OMEGA, size_of_scale(3))
 	testing.expect_value(t, placed[0].advance, large)
 	// A spacing with no face: the replacement glyph, with no advance.
 	spacing.face = .None
-	_, _, _ = shape(&spacing, transmute([]u8)string("Ω"), placed[:1])
+	_, _, _      = shape(&spacing, transmute([]u8) string("Ω"), placed[:1])
 	testing.expect_value(t, placed[0].glyph, REPLACEMENT_GLYPH)
 	testing.expect_value(t, placed[0].advance, i32(0))
 }
@@ -304,24 +318,28 @@ a_fallback_glyph_has_the_advance_of_its_font :: proc(t: ^testing.T) {
 a_spacing_is_refused_out_of_its_range :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	state = {}
+	state      = {}
 	_, closed := spacing_of(.Interface, TEXT_SIZE_OF_SCALE_ONE)
 	testing.expect(t, !closed)
 	_, words := test_spacing(t)
 	defer test_slab_free(words)
 	_, none := spacing_of(.None, TEXT_SIZE_OF_SCALE_ONE)
 	testing.expect(t, !none)
+
 	for size in (int.[0, 1, TEXT_SIZE_MINIMUM - 1, TEXT_SIZE_LIMIT + 1, max(int), -1, min(int)]) {
 		_, ok := spacing_of(.Interface, size)
 		testing.expect(t, !ok, "out-of-range size must be refused")
 	}
+
 	for size in (int.[TEXT_SIZE_MINIMUM, TEXT_SIZE_LIMIT]) {
 		_, ok := spacing_of(.Interface, size)
 		testing.expect(t, ok, "edge size must be accepted")
 	}
+
 	for width in (int.[0, -1, min(int)]) {
 		testing.expect_value(t, cell_spacing(width).cell_advance, i32(SUBPIXEL))
 	}
+
 	testing.expect_value(t, cell_spacing(max(int)).cell_advance, i32(CELL_ADVANCE_LIMIT))
 	testing.expect_value(t, cell_spacing(CELL_ADVANCE_LIMIT / SUBPIXEL + 1).cell_advance, i32(CELL_ADVANCE_LIMIT))
 	testing.expect_value(t, cell_spacing(8).cell_advance, i32(8 * SUBPIXEL))
@@ -343,29 +361,36 @@ the_bounds_of_the_shaper_at_each_size :: proc(t: ^testing.T) {
 		return
 	}
 	defer test_slab_free(work_slab)
-	arena := memory.arena_make(work_slab)
+	arena   := memory.arena_make(work_slab)
 	long, _ := memory.arena_allocate_slice(&arena, u8, TEXT_LIMIT)
+
 	for &value, index in long {
-		value = index % 2 == 0 ? 'W' : 'T'
+		value = index % 2 == 0 ?'W': 'T'
 	}
+
 	placed, _ := memory.arena_allocate_slice(&arena, Placed_Glyph, TEXT_LIMIT)
+
 	for size in (int.[TEXT_SIZE_MINIMUM, TEXT_SIZE_OF_SCALE_ONE, TEXT_SIZE_LIMIT]) {
 		for face in (Face.[.Interface, .Interface_Bold, .Cells, .Cells_Bold]) {
 			spacing, ok := spacing_of(face, size)
 			testing.expect(t, ok)
-			for index in 0 ..< CHARACTER_COUNT {
+
+			for index in 0..<CHARACTER_COUNT {
 				character, _ := font_characters.character_of_index(index)
-				value, _ := advance(face, character, size)
+				value, _     := advance(face, character, size)
 				testing.expect(t, value >= 0 && i64(value) <= advance_limit_of_size(size), "character advance out of bounds")
 			}
+
 			count, width, shaped := shape(&spacing, long, placed)
 			testing.expect(t, shaped && count == TEXT_LIMIT)
 			sum: i64
+
 			for glyph_placed in placed {
 				testing.expect_value(t, i64(glyph_placed.x), sum)
 				testing.expect(t, i64(glyph_placed.advance) >= -pair_limit_of_size(size) && i64(glyph_placed.advance) <= advance_limit_of_size(size) + pair_limit_of_size(size))
 				sum += i64(glyph_placed.advance)
 			}
+
 			testing.expect(t, width == sum && sum < 1 << 31)
 		}
 	}
@@ -380,7 +405,7 @@ ten_thousand_texts_in_one_call :: proc(t: ^testing.T) {
 	spacing, words := test_spacing(t)
 	defer test_slab_free(words)
 	COUNT :: 10_000
-	sample_words := string.["File", "Edit", "View", "To", "AVATAR", "Wave", "Settings", "", "Lily", "0123456789", "Ty", "LT"]
+	sample_words       := string.["File", "Edit", "View", "To", "AVATAR", "Wave", "Settings", "", "Lily", "0123456789", "Ty", "LT"]
 	work_slab, ok_work := os.memory_allocate(2 * 1024 * 1024)
 	testing.expect(t, ok_work)
 	if !ok_work {
@@ -389,26 +414,32 @@ ten_thousand_texts_in_one_call :: proc(t: ^testing.T) {
 	defer test_slab_free(work_slab)
 	arena := memory.arena_make(work_slab)
 	bytes := collections.array_make(u8, 0, memory.arena_allocator(&arena))
-	_ = collections.reserve(&bytes, 128 * 1024)
+	_      = collections.reserve(&bytes, 128 * 1024)
 	ranges, _ := memory.arena_allocate_slice(&arena, Text_Range, COUNT)
-	for index in 0 ..< COUNT {
-		word := sample_words[index % len(sample_words)]
+
+	for index in 0..<COUNT {
+		word         := sample_words[index % len(sample_words)]
 		ranges[index] = {start = u32(bytes.count), count = u32(len(word) + index % 3)}
-		for b in transmute([]u8)word {
+
+		for b in transmute([]u8) word {
 			_ = collections.append(&bytes, b)
 		}
-		for _ in 0 ..< index % 3 {
+
+		for _ in 0..<index % 3 {
 			_ = collections.append(&bytes, 'a' + u8(index % 26))
 		}
 	}
+
 	byte_slice := collections.to_slice(&bytes)
 	problem, measured, _ := measure_ranges(&spacing, byte_slice, ranges)
 	testing.expect_value(t, problem, Range_Problem.None)
 	testing.expect_value(t, measured, COUNT)
+
 	for range in ranges {
 		width, _ := text_width(&spacing, byte_slice[range.start:][:range.count])
 		testing.expect_value(t, range.width, width)
 	}
+
 	// A range past the text stops the measure at its index.
 	ranges[7] = {start = u32(len(byte_slice)) - 1, count = 2}
 	stopped, index, end := measure_ranges(&spacing, byte_slice, ranges)
@@ -432,14 +463,16 @@ a_range_past_the_limit_of_a_text :: proc(t: ^testing.T) {
 	}
 	defer test_slab_free(bytes_slab)
 	bytes := bytes_slab[:TEXT_LIMIT + 1]
+
 	for &value in bytes {
 		value = 'a'
 	}
-	ranges := [3]Text_Range{{start = 0, count = 1}, {start = 0, count = TEXT_LIMIT + 1, width = 7}, {start = 0, count = 1, width = 7}}
+
+	ranges := [3]Text_Range {{start = 0, count = 1}, {start = 0, count = TEXT_LIMIT + 1, width = 7}, {start = 0, count = 1, width = 7}}
 	stopped, index, end := measure_ranges(&spacing, bytes, ranges[:])
 	testing.expect(t, stopped == .Too_Long && index == 1 && end == TEXT_LIMIT + 1)
 	testing.expect(t, ranges[0].width > 0 && ranges[1].width == 7 && ranges[2].width == 7)
-	at_limit := [1]Text_Range{{start = 1, count = TEXT_LIMIT}}
+	at_limit := [1]Text_Range {{start = 1, count = TEXT_LIMIT}}
 	problem, measured, _ := measure_ranges(&spacing, bytes, at_limit[:])
 	width, _ := text_width(&spacing, bytes[1:])
 	testing.expect(t, problem == .None && measured == 1 && at_limit[0].width == width)
@@ -453,13 +486,15 @@ a_range_past_the_limit_of_a_text :: proc(t: ^testing.T) {
 the_fit_of_a_text_is_whole_characters :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	state = {}
+	state    = {}
 	spacing := cell_spacing(8)
-	text := transmute([]u8)string("aé€b")
-	cell := i64(8 * SUBPIXEL)
+	text    := transmute([]u8) string("aé€b")
+	cell    := i64(8 * SUBPIXEL)
+
 	for room in (i64.[min(i64), -1, 0, cell - 1]) {
 		testing.expect(t, text_fit(&spacing, text, room) == 0, "room below first advance must fit 0 bytes")
 	}
+
 	long_slab, ok_long := os.memory_allocate(TEXT_LIMIT + 1)
 	testing.expect(t, ok_long)
 	if !ok_long {
@@ -471,7 +506,8 @@ the_fit_of_a_text_is_whole_characters :: proc(t: ^testing.T) {
 		room:  i64,
 		bytes: int,
 	}
-	for fit in (Fit.[{cell, 1}, {2 * cell - 1, 1}, {2 * cell, 3}, {3 * cell - 1, 3}, {3 * cell, 6}, {4 * cell, len(text)}, {max(i64), len(text)}]) {
+
+	for fit in (Fit.[{ cell, 1 }, { 2 * cell - 1, 1 }, { 2 * cell, 3 }, { 3 * cell - 1, 3 }, { 3 * cell, 6 }, { 4 * cell, len(text) }, { max(i64), len(text) }]) {
 		testing.expect(t, text_fit(&spacing, text, fit.room) == fit.bytes, "text_fit byte boundary mismatch")
 	}
 }
@@ -487,12 +523,12 @@ the_fit_of_a_text_is_whole_characters :: proc(t: ^testing.T) {
 the_breaks_of_the_lines :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	state = {}
-	spacing := cell_spacing(8)
-	cell := i64(8 * SUBPIXEL)
+	state      = {}
+	spacing   := cell_spacing(8)
+	cell      := i64(8 * SUBPIXEL)
 	end, rest := line_break(&spacing, nil, cell)
 	testing.expect(t, end == 0 && rest == 0)
-	euro := transmute([]u8)string("€€")
+	euro     := transmute([]u8) string("€€")
 	end, rest = line_break(&spacing, euro, 0)
 	testing.expect(t, end == 3 && rest == 3) // One whole character of three bytes.
 	end, rest = line_break(&spacing, euro, -1)
@@ -502,7 +538,7 @@ the_breaks_of_the_lines :: proc(t: ^testing.T) {
 		room:        i64,
 		line, after: string,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"one two three", 9 * cell, "one two", "three"},
 		{"one two three", 8 * cell, "one two", "three"},
 		{"one two three", 3 * cell, "one", "two three"},
@@ -511,8 +547,9 @@ the_breaks_of_the_lines :: proc(t: ^testing.T) {
 		{"abcdefgh", 3 * cell, "abc", "defgh"},
 		{"one two", 100 * cell, "one two", ""},
 	]
+
 	for each in cases {
-		text := transmute([]u8)each.text
+		text     := transmute([]u8) each.text
 		end, rest = line_break(&spacing, text, each.room)
 		testing.expect(t, string(text[:end]) == each.line && string(text[rest:]) == each.after, "line_break split mismatch")
 	}

@@ -34,10 +34,10 @@ Module_Define :: module_program.Module_Define
 #import "std:path"
 #import "std:strings"
 
-WORK_ROOT        :: "build/tool/work"
-WORK_SRC_VIEW    :: WORK_ROOT + "/src"
-WORK_BOOT_DIR    :: WORK_ROOT + "/boot"
-WORK_KERNEL_DIR  :: WORK_ROOT + "/kernel"
+WORK_ROOT :: "build/tool/work"
+WORK_SRC_VIEW :: WORK_ROOT + "/src"
+WORK_BOOT_DIR :: WORK_ROOT + "/boot"
+WORK_KERNEL_DIR :: WORK_ROOT + "/kernel"
 WORK_MODULES_DIR :: WORK_ROOT + "/modules"
 
 // ============================================================================
@@ -633,26 +633,30 @@ build :: proc() {
 `
 
 module_texts :: proc(arena: ^memory.Arena, folder: string) -> []string {
-	texts := collections.array_make(string, 0, memory.arena_allocator(arena))
+	texts   := collections.array_make(string, 0, memory.arena_allocator(arena))
 	entries := list_dir(arena, folder) or { return nil }
+
 	for entry in entries {
 		if entry.is_dir || !is_non_test_fm(entry.name) do continue
 		file := join_path(arena, folder, entry.name) or { return nil }
 		text := read_text_file(arena, file) or { return nil }
-		_ = collections.append(&texts, text)
+		_     = collections.append(&texts, text)
 	}
+
 	return collections.to_slice(&texts)
 }
 
 scan_module_exports_and_records :: proc(arena: ^memory.Arena, folder: string, sdk: string = "src/library/modus") -> ([]Discovered_Export, []Discovered_Record) {
 	texts := module_texts(arena, folder)
 	shared: []string
+
 	for text in texts {
 		if !strings.contains(text, "modus:contract/plans_recipes") do continue
-		path := join_path(arena, sdk, "contract/plans_recipes") or { return nil, nil }
+		path  := join_path(arena, sdk, "contract/plans_recipes") or { return nil, nil }
 		shared = module_texts(arena, path)
 		break
 	}
+
 	return module_program.scan_module_exports_and_records(arena, texts, shared)
 }
 
@@ -684,9 +688,10 @@ link_source_view_walk :: proc(
 	total_links: ^int,
 	created_links: ^int,
 ) -> bool {
-	entries := list_dir(arena, src_dir) or { return true }
-	has_fm := false
+	entries    := list_dir(arena, src_dir) or { return true }
+	has_fm     := false
 	has_assets := false
+
 	for entry in entries {
 		if entry.is_dir || strings.has_prefix(entry.name, ".") do continue
 		if is_non_test_fm(entry.name) {
@@ -695,6 +700,7 @@ link_source_view_walk :: proc(
 			has_assets = true
 		}
 	}
+
 	now_pkg := inside_pkg || has_fm
 	if has_fm || has_assets {
 		if os.make_directory_all(dst_dir) != .None do return false
@@ -704,24 +710,27 @@ link_source_view_walk :: proc(
 				if ex.is_dir || !strings.has_suffix(ex.name, ".fm") do continue
 				if strings.has_prefix(ex.name, "modus_") || strings.has_prefix(ex.name, "mod_build_") do continue
 				still_there := false
+
 				for se in entries {
 					if !se.is_dir && se.name == ex.name && is_non_test_fm(se.name) {
 						still_there = true
 						break
 					}
 				}
+
 				if !still_there {
 					p, _ := join_path(arena, dst_dir, ex.name)
-					_ = os.remove(p)
+					_     = os.remove(p)
 				}
 			}
 		}
+
 		for entry in entries {
 			if entry.is_dir || strings.has_prefix(entry.name, ".") do continue
 			want := is_non_test_fm(entry.name) || (inside_pkg && is_native_asset(entry.name))
 			if !want do continue
-			rel_src, _ := join_path(arena, src_dir, entry.name)
-			abs_src, _ := join_path(arena, cwd, rel_src)
+			rel_src, _  := join_path(arena, src_dir, entry.name)
+			abs_src, _  := join_path(arena, cwd, rel_src)
 			dst_file, _ := join_path(arena, dst_dir, entry.name)
 			if !os.exists(dst_file) {
 				if !make_symlink(abs_src, dst_file) do return false
@@ -730,6 +739,7 @@ link_source_view_walk :: proc(
 			total_links^ += 1
 		}
 	}
+
 	for entry in entries {
 		if !entry.is_dir || strings.has_prefix(entry.name, ".") do continue
 		if src_dir == "src" && (entry.name == "md" || entry.name == "outside") do continue
@@ -737,6 +747,7 @@ link_source_view_walk :: proc(
 		next_dst, _ := join_path(arena, dst_dir, entry.name)
 		if !link_source_view_walk(arena, cwd, next_src, next_dst, now_pkg, total_links, created_links) do return false
 	}
+
 	return true
 }
 
@@ -766,7 +777,7 @@ prepare_source_view :: proc(arena: ^memory.Arena, clean: bool) -> bool {
 		err_str("modustool: cannot create source view\n")
 		return false
 	}
-	total_links := 0
+	total_links   := 0
 	created_links := 0
 	if !link_source_view_walk(arena, cwd, "src", WORK_SRC_VIEW, false, &total_links, &created_links) {
 		err_str("modustool: failed creating non-test symlink view over src/\n")
@@ -788,16 +799,16 @@ prepare_source_view :: proc(arena: ^memory.Arena, clean: bool) -> bool {
 // ============================================================================
 
 Kernel_Build_Stats :: struct {
-	ok:               bool,
-	module_path:      string,
-	module_bytes:     int,
-	formula_ns:       i64,
-	link_ns:          i64,
-	simd_check_ns:    i64,
-	total_ns:         i64,
-	insns_scanned:    int,
-	insns_refused:    int,
-	blake3_prefix:    string,
+	ok: bool,
+	module_path:   string,
+	module_bytes:  int,
+	formula_ns:    i64,
+	link_ns:       i64,
+	simd_check_ns: i64,
+	total_ns:      i64,
+	insns_scanned: int,
+	insns_refused: int,
+	blake3_prefix: string,
 }
 
 build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, work_dir_override: string = "", procedures := false) -> Kernel_Build_Stats {
@@ -809,7 +820,7 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 		return stats
 	}
 
-	kern_dir := work_dir_override if len(work_dir_override) > 0 else WORK_KERNEL_DIR
+	kern_dir   := work_dir_override if len(work_dir_override) > 0 else WORK_KERNEL_DIR
 	obj_dir, _ := join_path(arena, kern_dir, "objects")
 	_ = remove_all(obj_dir)
 	if os.make_directory_all(obj_dir) != .None {
@@ -827,7 +838,7 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 
 	// 1. Compile `src/modulus` with Formula (`--no-simd`).
 	t_fm := os.monotonic_nanoseconds()
-	cmd := collections.array_make(string, 0, memory.arena_allocator(arena))
+	cmd  := collections.array_make(string, 0, memory.arena_allocator(arena))
 	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, kernel_build_file)
 	if procedures {
 		_ = collections.append(&cmd, "--define")
@@ -845,17 +856,17 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "KERNEL_EDGE_COUNTERS=false")
 	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, obj_dir)
 
-	fres, fran := run_capture(arena, tc.formula_bin, collections.to_slice(&cmd))
+	fres, fran      := run_capture(arena, tc.formula_bin, collections.to_slice(&cmd))
 	stats.formula_ns = os.monotonic_nanoseconds() - t_fm
 	if !fran || fres.exit_code != 0 {
 		err_str("modustool: Formula kernel compile failed:\n")
-		if len(fres.stderr_bytes) > 0 do err_str(transmute(string)fres.stderr_bytes)
-		if len(fres.stdout_bytes) > 0 do err_str(transmute(string)fres.stdout_bytes)
+		if len(fres.stderr_bytes) > 0 do err_str(transmute(string) fres.stderr_bytes)
+		if len(fres.stdout_bytes) > 0 do err_str(transmute(string) fres.stdout_bytes)
 		return stats
 	}
 
-	t_link := os.monotonic_nanoseconds()
-	source := read_text_file(arena, "src/modulus/processor.asm") or { return stats }
+	t_link      := os.monotonic_nanoseconds()
+	source      := read_text_file(arena, "src/modulus/processor.asm") or { return stats }
 	code, issue := assembler.assemble(source, memory.arena_allocator(arena))
 	if len(issue) > 0 {
 		err_fmt(arena, "modustool: cannot assemble processor.asm: {}\n", issue)
@@ -864,20 +875,21 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	proc_obj := join_path(arena, obj_dir, "processor.asm.o") or { return stats }
 	if os.write_entire_file(proc_obj, code) != .None do return stats
 	kern_obj := join_path(arena, obj_dir, "kernel_formula.o") or { return stats }
-	kernel := read_file_bytes(arena, kern_obj) or { return stats }
+	kernel   := read_file_bytes(arena, kern_obj) or { return stats }
 	inspection: [2][]u8
-	mod_bytes, reason := linker.link([][]u8{kernel, code}, "entry", memory.arena_allocator(arena), inspection[:])
-	stats.link_ns = os.monotonic_nanoseconds() - t_link
+	mod_bytes, reason := linker.link([][]u8 {kernel, code}, "entry", memory.arena_allocator(arena), inspection[:])
+	stats.link_ns      = os.monotonic_nanoseconds() - t_link
 	if len(reason) > 0 {
 		err_fmt(arena, "modustool: cannot link the kernel: {}\n", reason)
 		return stats
 	}
 
 	// 4. Disassemble and prove 0 forbidden x87/MMX/SSE/AVX/AMX/opmask instructions.
-	t_simd := os.monotonic_nanoseconds()
+	t_simd    := os.monotonic_nanoseconds()
 	simd_mark := memory.arena_mark(arena)
-	names := string.["kernel.check", "processor.check"]
+	names     := string.["kernel.check", "processor.check"]
 	paths: [len(names)]string
+
 	for name, index in names {
 		paths[index] = join_path(arena, kern_dir, name) or { return stats }
 		if os.write_entire_file(paths[index], inspection[index]) != .None {
@@ -885,14 +897,15 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 			return stats
 		}
 	}
-	od_args := [5]string{"-d", "--no-show-raw-insn", "--x86-asm-syntax=att", paths[0], paths[1]}
+
+	od_args    := [5]string {"-d", "--no-show-raw-insn", "--x86-asm-syntax=att", paths[0], paths[1]}
 	ores, oran := run_capture(arena, tc.objdump_bin, od_args[:])
 	if !oran || ores.exit_code != 0 {
 		memory.arena_reset(arena, simd_mark)
 		err_str("modustool: cannot disassemble the kernel objects\n")
 		return stats
 	}
-	vc := vector_check_listing(arena, transmute(string)ores.stdout_bytes)
+	vc := vector_check_listing(arena, transmute(string) ores.stdout_bytes)
 	stats.simd_check_ns = os.monotonic_nanoseconds() - t_simd
 	stats.insns_scanned = vc.instructions
 	stats.insns_refused = len(vc.refused)
@@ -900,11 +913,14 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 		for p in vc.problems {
 			err_fmt(arena, "  SIMD check problem: {}\n", p)
 		}
+
 		limit := len(vc.refused)
 		if limit > 20 do limit = 20
-		for i in 0 ..< limit {
+
+		for i in 0..<limit {
 			err_fmt(arena, "  FORBIDDEN vector insn in {}: {}\n", vc.refused[i].procedure, vc.refused[i].instruction)
 		}
+
 		memory.arena_reset(arena, simd_mark)
 		err_str("modustool: kernel failed 0-SIMD/x87 verification\n")
 		return stats
@@ -921,9 +937,9 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 		return stats
 	}
 	stats.total_ns = os.monotonic_nanoseconds() - t_total
-	stats.ok = true
-	stats.module_path = out_path
-	stats.module_bytes = len(mod_bytes)
+	stats.ok       = true
+	stats.module_path   = out_path
+	stats.module_bytes  = len(mod_bytes)
 	stats.blake3_prefix = blake3_short_hex(arena, mod_bytes)
 
 	out_fmt(arena, "modustool: [PASS] kernel.module: {} bytes ({} segs, {} rebases, {} insns scanned, 0 forbidden SIMD, blake3={}) in {} [formula {}, assembly+link {}, simd-check {}]\n", len(mod_bytes), int(hdr_info.segment_count), int(hdr_info.rebase_count), vc.instructions, stats.blake3_prefix, format_duration_ms(arena, stats.total_ns), format_duration_ms(arena, stats.formula_ns), format_duration_ms(arena, stats.link_ns), format_duration_ms(arena, stats.simd_check_ns))
@@ -954,48 +970,54 @@ ensure_boot_system_key :: proc(arena: ^memory.Arena, key_path: string) -> bool {
 	trimmed := strings.trim_space(pub_hex)
 	if len(trimmed) != 64 do return false
 	buf: [40]u8
-	for i in 0 ..< 32 {
-		b := parse_hex_byte(trimmed[i * 2], trimmed[i * 2 + 1]) or { return false }
+
+	for i in 0..<32 {
+		b     := parse_hex_byte(trimmed[i * 2], trimmed[i * 2 + 1]) or { return false }
 		buf[i] = b
 	}
+
 	// Key number 1 (little-endian u64) matching `resources/keys/key_numbers`.
 	write_u64_le(buf[:], 32, 1)
 	return os.write_entire_file(key_path, buf[:]) == .None
 }
 
 Boot_Build_Stats :: struct {
-	ok:            bool,
-	efi_path:      string,
-	efi_bytes:     int,
-	total_ns:      i64,
+	ok:        bool,
+	efi_path:  string,
+	efi_bytes: int,
+	total_ns:  i64,
 	blake3_prefix: string,
 }
 
 // Keep only one page of the original image, even for the native bootstrap.
 // A matching prefix can also occur in another resource of the EFI program.
 efi_contains_image :: proc(efi: []u8, path: string) -> (matches, read_ok: bool) {
-	file := os.open(path, {.Read}) or { return false, false }
+	file := os.open(path, { .Read }) or { return false, false }
 	defer _ = os.close(file)
 	size := os.file_size(file) or { return false, false }
 	if size <= 0 || size > i64(len(efi)) do return false, true
 	length := int(size)
 	page: [MODULE_PAGE_SIZE]u8
 	first := min(len(page), length)
+
 	for start := 0; start <= len(efi) - length; {
 		if !file_read_exact(file, 0, page[:first]) do return false, false
 		index := bytes.index(efi[start:len(efi) - length + first], page[:first])
 		if index < 0 do break
-		start += index
+		start  += index
 		offset := first
+
 		for offset < length {
 			count := min(len(page), length - offset)
 			if !file_read_exact(file, offset, page[:count]) do return false, false
 			if !bytes.equal(page[:count], efi[start + offset:][:count]) do break
 			offset += count
 		}
+
 		if offset == length do return true, true
 		start += 1
 	}
+
 	return false, true
 }
 
@@ -1070,23 +1092,23 @@ build_boot_formula :: proc(
 	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "SELF_TEST=0")
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "KERNEL_MODULE=")
-		_ = sb_append_str(&b, to_root)
-		_ = sb_append_str(&b, kpath)
+		_  = sb_append_str(&b, "KERNEL_MODULE=")
+		_  = sb_append_str(&b, to_root)
+		_  = sb_append_str(&b, kpath)
 		_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, strings.to_string(&b))
 	}
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "BOOT_IMAGE=")
-		_ = sb_append_str(&b, to_root)
-		_ = sb_append_str(&b, bimg_path)
+		_  = sb_append_str(&b, "BOOT_IMAGE=")
+		_  = sb_append_str(&b, to_root)
+		_  = sb_append_str(&b, bimg_path)
 		_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, strings.to_string(&b))
 	}
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "SYSTEM_KEY=")
-		_ = sb_append_str(&b, to_root)
-		_ = sb_append_str(&b, sys_key_path)
+		_  = sb_append_str(&b, "SYSTEM_KEY=")
+		_  = sb_append_str(&b, to_root)
+		_  = sb_append_str(&b, sys_key_path)
 		_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, strings.to_string(&b))
 	}
 	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, boot_out_dir)
@@ -1101,8 +1123,8 @@ build_boot_formula :: proc(
 	res, ran := run_capture(arena, tc.formula_bin, collections.to_slice(&cmd))
 	if !ran || res.exit_code != 0 {
 		err_str("modustool: Formula boot compile failed:\n")
-		if len(res.stderr_bytes) > 0 do err_str(transmute(string)res.stderr_bytes)
-		if len(res.stdout_bytes) > 0 do err_str(transmute(string)res.stdout_bytes)
+		if len(res.stderr_bytes) > 0 do err_str(transmute(string) res.stderr_bytes)
+		if len(res.stdout_bytes) > 0 do err_str(transmute(string) res.stdout_bytes)
 		return stats
 	}
 
@@ -1135,13 +1157,13 @@ build_boot_formula :: proc(
 		err_str("modustool: the EFI program does not contain the requested boot image\n")
 		return stats
 	}
-	efi_len := len(efi_bytes)
+	efi_len    := len(efi_bytes)
 	efi_digest := blake3.hash(efi_bytes)
 	memory.arena_reset(arena, efi_mark)
 
-	stats.total_ns = os.monotonic_nanoseconds() - t0
-	stats.ok = true
-	stats.efi_path = efi_path
+	stats.total_ns  = os.monotonic_nanoseconds() - t0
+	stats.ok        = true
+	stats.efi_path  = efi_path
 	stats.efi_bytes = efi_len
 	if full_hex, hok := blake3_hex(arena, efi_digest); hok && len(full_hex) >= 16 {
 		stats.blake3_prefix = full_hex[:16]
@@ -1160,9 +1182,11 @@ build_boot_formula :: proc(
 @(private)
 module_has_asm_files :: proc(arena: ^memory.Arena, folder: string) -> bool {
 	entries := list_dir(arena, folder) or { return false }
+
 	for e in entries {
 		if !e.is_dir && strings.has_suffix(e.name, ".asm") do return true
 	}
+
 	return false
 }
 
@@ -1176,13 +1200,14 @@ scan_module_exports :: proc(arena: ^memory.Arena, folder: string) -> []Discovere
 
 @(private)
 module_has_root_ring_grant :: proc(arena: ^memory.Arena, mod_name: string) -> bool {
-	text := read_text_file(arena, "src/modules/system/root/start_grant_sets.fm") or { return false }
-	lines := split_by_byte(arena, text, '\n') or { return false }
+	text     := read_text_file(arena, "src/modules/system/root/start_grant_sets.fm") or { return false }
+	lines    := split_by_byte(arena, text, '\n') or { return false }
 	needle_b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&needle_b, "name = \"")
-	_ = sb_append_str(&needle_b, mod_name)
-	_ = sb_append_byte(&needle_b, '"')
-	needle := strings.to_string(&needle_b)
+	_         = sb_append_str(&needle_b, "name = \"")
+	_         = sb_append_str(&needle_b, mod_name)
+	_         = sb_append_byte(&needle_b, '"')
+	needle   := strings.to_string(&needle_b)
+
 	for line in lines {
 		code := strip_line_comment(line)
 		if !strings.contains(code, needle) do continue
@@ -1190,25 +1215,28 @@ module_has_root_ring_grant :: proc(arena: ^memory.Arena, mod_name: string) -> bo
 			return true
 		}
 	}
+
 	return false
 }
 
 @(private)
 read_module_cost_info :: proc(arena: ^memory.Arena, file: []u8) -> (cost: Module_Cost_Info, ok: bool) {
-	info := validate_v9_module(file) or { return {}, false }
+	info      := validate_v9_module(file) or { return {}, false }
 	cost.pages = info.memory_size / MODULE_PAGE_SIZE
 	if info.table_count <= TABLE_SEGMENTS do return cost, true
 	entry_pos := int(u64(info.header_size) + u64(TABLE_SEGMENTS) * u64(MODULE_TABLE_ENTRY_SZ))
-	seg_off := read_u64_le(file, entry_pos + 0)
-	seg_cnt := read_u32_le(file, entry_pos + 8)
-	seg_rsz := read_u32_le(file, entry_pos + 12)
+	seg_off   := read_u64_le(file, entry_pos + 0)
+	seg_cnt   := read_u32_le(file, entry_pos + 8)
+	seg_rsz   := read_u32_le(file, entry_pos + 12)
 	if seg_cnt <= 1 || seg_rsz < 36 do return cost, true
 	segs := collections.array_make(u64, 0, memory.arena_allocator(arena))
-	for i in u32(1) ..< seg_cnt {
-		pos := int(seg_off + u64(i) * u64(seg_rsz))
+
+	for i in u32(1)..<seg_cnt {
+		pos  := int(seg_off + u64(i) * u64(seg_rsz))
 		m_sz := read_u64_le(file, pos + 24)
-		_ = collections.append(&segs, m_sz / MODULE_PAGE_SIZE)
+		_     = collections.append(&segs, m_sz / MODULE_PAGE_SIZE)
 	}
+
 	cost.segment_pages = collections.to_slice(&segs)
 	return cost, true
 }
@@ -1222,52 +1250,61 @@ collect_transitive_import_costs :: proc(
 	name_to_idx: ^collections.Map(string, int),
 ) -> []Module_Cost_Info {
 	names := collections.array_make(string, 0, memory.arena_allocator(arena))
+
 	for imp in desc.imports {
 		if imp != desc.name do _ = collections.append(&names, imp)
 	}
+
 	for walked := 0; walked < names.count; walked += 1 {
 		cur_name := collections.to_slice(&names)[walked]
 		if idx, found := collections.get(name_to_idx, cur_name); found {
 			for inner in all_results[idx].desc.imports {
 				if inner == desc.name do continue
 				seen := false
+
 				for existing in collections.to_slice(&names) {
 					if existing == inner {
 						seen = true
 						break
 					}
 				}
+
 				if !seen do _ = collections.append(&names, inner)
 			}
 		}
 	}
+
 	costs := collections.array_make(Module_Cost_Info, 0, memory.arena_allocator(arena))
+
 	for name in collections.to_slice(&names) {
 		mb := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&mb, modules_out)
-		_ = sb_append_byte(&mb, '/')
-		_ = sb_append_str(&mb, name)
-		_ = sb_append_byte(&mb, '/')
-		_ = sb_append_str(&mb, name)
-		_ = sb_append_str(&mb, ".module")
+		_   = sb_append_str(&mb, modules_out)
+		_   = sb_append_byte(&mb, '/')
+		_   = sb_append_str(&mb, name)
+		_   = sb_append_byte(&mb, '/')
+		_   = sb_append_str(&mb, name)
+		_   = sb_append_str(&mb, ".module")
 		if bytes, rok := read_file_bytes(arena, strings.to_string(&mb)); rok {
 			if c, cok := read_module_cost_info(arena, bytes); cok {
 				_ = collections.append(&costs, c)
 			}
 		}
 	}
+
 	return collections.to_slice(&costs)
 }
 
 FORMULA_STAMP_HEADER :: "formula build stamp, form 1"
-FORMULA_STAMP_FILE   :: ".formula_build_stamp"
+FORMULA_STAMP_FILE :: ".formula_build_stamp"
 
 @(private)
 str_greater :: proc "contextless" (a: string, b: string) -> bool {
 	limit := len(a) if len(a) < len(b) else len(b)
-	for i in 0 ..< limit {
+
+	for i in 0..<limit {
 		if a[i] != b[i] do return a[i] > b[i]
 	}
+
 	return len(a) > len(b)
 }
 
@@ -1275,11 +1312,13 @@ str_greater :: proc "contextless" (a: string, b: string) -> bool {
 sort_strings :: proc(values: []string) {
 	for i := 1; i < len(values); i += 1 {
 		key := values[i]
-		j := i - 1
+		j   := i - 1
+
 		for j >= 0 && str_greater(values[j], key) {
 			values[j + 1] = values[j]
 			j -= 1
 		}
+
 		values[j + 1] = key
 	}
 }
@@ -1295,21 +1334,24 @@ stamp_append_field :: proc(b: ^strings.Builder, label: string, value: string) {
 @(private)
 hash_dir_files_into :: proc(arena: ^memory.Arena, b: ^strings.Builder, dir_path: string, prefix: string, recursive: bool) {
 	entries := list_dir(arena, dir_path) or { return }
-	names := collections.array_make(string, 0, memory.arena_allocator(arena))
+	names   := collections.array_make(string, 0, memory.arena_allocator(arena))
+
 	for e in entries {
 		if strings.has_prefix(e.name, ".") do continue
 		_ = collections.append(&names, e.name)
 	}
+
 	name_slice := collections.to_slice(&names)
 	sort_strings(name_slice)
+
 	for name in name_slice {
 		full, _ := join_path(arena, dir_path, name)
-		rel := name
+		rel     := name
 		if len(prefix) > 0 {
 			rb := strings.builder_make(0, memory.arena_allocator(arena))
-			_ = sb_append_str(&rb, prefix)
-			_ = sb_append_byte(&rb, '/')
-			_ = sb_append_str(&rb, name)
+			_   = sb_append_str(&rb, prefix)
+			_   = sb_append_byte(&rb, '/')
+			_   = sb_append_str(&rb, name)
 			rel = strings.to_string(&rb)
 		}
 		if os.is_dir(full) {
@@ -1318,7 +1360,7 @@ hash_dir_files_into :: proc(arena: ^memory.Arena, b: ^strings.Builder, dir_path:
 			}
 			continue
 		}
-		mark := memory.arena_mark(arena)
+		mark       := memory.arena_mark(arena)
 		bytes, rok := read_file_bytes(arena, full)
 		digest: blake3.Digest
 		if rok {
@@ -1328,15 +1370,17 @@ hash_dir_files_into :: proc(arena: ^memory.Arena, b: ^strings.Builder, dir_path:
 		if rok {
 			alphabet := "0123456789abcdef"
 			hex_buf: [64]u8
-			for i in 0 ..< 32 {
+
+			for i in 0..<32 {
 				v := digest[i]
 				hex_buf[i * 2 + 0] = alphabet[v >> 4]
 				hex_buf[i * 2 + 1] = alphabet[v & 0x0F]
 			}
+
 			_ = sb_append_str(b, "file ")
 			_ = sb_append_str(b, rel)
 			_ = sb_append_byte(b, ' ')
-			_ = sb_append_str(b, transmute(string)hex_buf[:])
+			_ = sb_append_str(b, transmute(string) hex_buf[:])
 			_ = sb_append_byte(b, '\n')
 		}
 	}
@@ -1344,12 +1388,12 @@ hash_dir_files_into :: proc(arena: ^memory.Arena, b: ^strings.Builder, dir_path:
 
 @(private)
 compute_toolchain_fingerprint :: proc(arena: ^memory.Arena, tc: Toolchain) -> string {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	ver_args := [1]string{"--version"}
+	b        := strings.builder_make(0, memory.arena_allocator(arena))
+	ver_args := [1]string {"--version"}
 	vres, vran := run_capture(arena, tc.formula_bin, ver_args[:])
 	if vran && vres.exit_code == 0 {
-		vtxt := transmute(string)vres.stdout_bytes
-		if len(vtxt) == 0 do vtxt = transmute(string)vres.stderr_bytes
+		vtxt := transmute(string) vres.stdout_bytes
+		if len(vtxt) == 0 do vtxt = transmute(string) vres.stderr_bytes
 		stamp_append_field(&b, "version", strings.trim_space(vtxt))
 	} else {
 		stamp_append_field(&b, "version", "unknown")
@@ -1363,10 +1407,10 @@ compute_toolchain_fingerprint :: proc(arena: ^memory.Arena, tc: Toolchain) -> st
 	if len(std_lib_dir) > 0 && os.is_dir(std_lib_dir) {
 		lib_b := strings.builder_make(0, memory.arena_allocator(arena))
 		hash_dir_files_into(arena, &lib_b, std_lib_dir, "", true)
-		lib_hex, hok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&lib_b)))
+		lib_hex, hok := blake3_hex(arena, blake3.hash(transmute([]u8) strings.to_string(&lib_b)))
 		if hok do stamp_append_field(&b, "formula_lib_blake3", lib_hex)
 	}
-	fp_hex := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b))) or { return "" }
+	fp_hex := blake3_hex(arena, blake3.hash(transmute([]u8) strings.to_string(&b))) or { return "" }
 	return fp_hex
 }
 
@@ -1378,20 +1422,20 @@ compute_library_tree_hash :: proc(arena: ^memory.Arena) -> string {
 	if os.is_dir("vendor/trame") {
 		hash_dir_files_into(arena, &b, "vendor/trame", "vendor/trame", true)
 	}
-	hex := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b))) or { return "" }
+	hex := blake3_hex(arena, blake3.hash(transmute([]u8) strings.to_string(&b))) or { return "" }
 	return hex
 }
 
 format_formula_stamp :: proc(arena: ^memory.Arena, key_hex: string, output_hex: string, output_path: string) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&b, FORMULA_STAMP_HEADER)
-	_ = sb_append_str(&b, "\nkey ")
-	_ = sb_append_str(&b, key_hex)
-	_ = sb_append_str(&b, "\noutput ")
-	_ = sb_append_str(&b, output_hex)
-	_ = sb_append_byte(&b, ' ')
-	_ = sb_append_str(&b, output_path)
-	_ = sb_append_byte(&b, '\n')
+	_  = sb_append_str(&b, FORMULA_STAMP_HEADER)
+	_  = sb_append_str(&b, "\nkey ")
+	_  = sb_append_str(&b, key_hex)
+	_  = sb_append_str(&b, "\noutput ")
+	_  = sb_append_str(&b, output_hex)
+	_  = sb_append_byte(&b, ' ')
+	_  = sb_append_str(&b, output_path)
+	_  = sb_append_byte(&b, '\n')
 	return strings.to_string(&b)
 }
 
@@ -1401,7 +1445,8 @@ parse_formula_stamp :: proc(arena: ^memory.Arena, text: string) -> (key_hex: str
 	if strings.trim_space(lines[0]) != FORMULA_STAMP_HEADER do return "", "", "", false
 	got_key := false
 	got_out := false
-	for i in 1 ..< len(lines) {
+
+	for i in 1..<len(lines) {
 		line := strings.trim_space(lines[i])
 		if len(line) == 0 do continue
 		if strings.has_prefix(line, "key ") {
@@ -1411,15 +1456,16 @@ parse_formula_stamp :: proc(arena: ^memory.Arena, text: string) -> (key_hex: str
 			got_key = true
 		} else if strings.has_prefix(line, "output ") {
 			rest := line[7:]
-			sp := strings.index_byte(rest, ' ')
+			sp   := strings.index_byte(rest, ' ')
 			if sp != 64 || sp + 1 >= len(rest) || got_out do return "", "", "", false
-			output_hex = rest[:sp]
+			output_hex  = rest[:sp]
 			output_path = rest[sp + 1:]
-			got_out = true
+			got_out     = true
 		} else {
 			return "", "", "", false
 		}
 	}
+
 	if !got_key || !got_out do return "", "", "", false
 	return key_hex, output_hex, output_path, true
 }
@@ -1442,11 +1488,13 @@ compute_module_stamp_key :: proc(
 	stamp_append_field(&b, "release", "1" if release else "0")
 	stamp_append_field(&b, "name", desc.name)
 	stamp_append_field(&b, "source", desc.source)
+
 	for def in desc.defines {
 		stamp_append_field(&b, "def_k", def.key)
 		stamp_append_field(&b, "def_v", def.value)
 	}
-	if bf_hex, hok := blake3_hex(arena, blake3.hash(transmute([]u8)build_fm_src)); hok {
+
+	if bf_hex, hok := blake3_hex(arena, blake3.hash(transmute([]u8) build_fm_src)); hok {
 		stamp_append_field(&b, "build_fm", bf_hex)
 	}
 	// Hash module's repository folder (includes native `.fm` sources and `module.lex`).
@@ -1455,16 +1503,16 @@ compute_module_stamp_key :: proc(
 	if src_dir != desc.source {
 		hash_dir_files_into(arena, &b, src_dir, "work", false)
 	}
-	key_hex := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b))) or { return "" }
+	key_hex := blake3_hex(arena, blake3.hash(transmute([]u8) strings.to_string(&b))) or { return "" }
 	return key_hex
 }
 
 @(private)
 Module_Level_Job_Context :: struct {
-	tc:            Toolchain,
-	release:       bool,
-	clean:         bool,
-	procedures:    bool,
+	tc:         Toolchain,
+	release:    bool,
+	clean:      bool,
+	procedures: bool,
 	modules_out:   string,
 	toolchain_fp:  string,
 	lib_tree_hash: string,
@@ -1478,14 +1526,14 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	ctx := (^Module_Level_Job_Context)(raw_ctx)
 	if ctx == nil do return
 	mod_idx := ctx.level_indices[task_index]
-	res := &ctx.all_results[mod_idx]
-	desc := res.desc
+	res     := &ctx.all_results[mod_idx]
+	desc    := res.desc
 
-	t0 := os.monotonic_nanoseconds()
+	t0      := os.monotonic_nanoseconds()
 	rel_src := strings.trim_prefix(desc.source, "src/")
 	view_dir, _ := join_path(worker_arena, WORK_SRC_VIEW, rel_src)
 	if !os.is_dir(view_dir) {
-		res.ok = false
+		res.ok         = false
 		res.error_text = "source view folder missing"
 		res.compile_ns = os.monotonic_nanoseconds() - t0
 		return
@@ -1493,10 +1541,11 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 
 	// Resolve already-built imports from earlier levels.
 	deps := collections.array_make(^Module_Compile_Result, 0, memory.arena_allocator(worker_arena))
+
 	for imp_name in desc.imports {
 		dep_idx, found := collections.get(ctx.name_to_idx, imp_name)
 		if !found || !ctx.all_results[dep_idx].ok {
-			res.ok = false
+			res.ok         = false
 			res.error_text = "imported dependency was not built"
 			res.compile_ns = os.monotonic_nanoseconds() - t0
 			return
@@ -1504,12 +1553,12 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		_ = collections.append(&deps, &ctx.all_results[dep_idx])
 	}
 
-	floor_spec := scan_module_floor_spec(worker_arena, view_dir, desc.name)
+	floor_spec   := scan_module_floor_spec(worker_arena, view_dir, desc.name)
 	import_costs := collect_transitive_import_costs(worker_arena, desc, ctx.modules_out, ctx.all_results, ctx.name_to_idx)
 
 	// The C part of an outside source is built first: its image is a file that
 	// the build file loads, and its hash is a part of the stamp key.
-	c_load := ""
+	c_load     := ""
 	c_segments := ""
 	c_segment_count := 0
 	c_key := ""
@@ -1517,21 +1566,21 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		c_part, built_key, c_err := outside_c_part_build(worker_arena, ctx.tc, desc.outside_source, ctx.clean)
 		if len(c_err) > 0 {
 			err_fmt(worker_arena, "modustool: module {}: {}\n", desc.name, c_err)
-			res.ok = false
+			res.ok         = false
 			res.error_text = "C part of the outside source failed"
 			res.compile_ns = os.monotonic_nanoseconds() - t0
 			return
 		}
 		c_key = built_key
 		c_load, c_segments = module_program.c_part_build_fm(worker_arena, c_part, desc.outside_source)
-		c_segment_count = len(c_part.segments)
+		c_segment_count    = len(c_part.segments)
 	}
 	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.to_slice(&deps), floor_spec, import_costs, res.records, c_load, c_segments, c_segment_count)
 	if ctx.procedures do build_fm_src = with_procedure_table(worker_arena, build_fm_src, desc.name)
 
 	out_dir, _ := join_path(worker_arena, ctx.modules_out, desc.name)
 	if os.make_directory_all(out_dir) != .None {
-		res.ok = false
+		res.ok         = false
 		res.error_text = "cannot create module output dir"
 		res.compile_ns = os.monotonic_nanoseconds() - t0
 		return
@@ -1545,7 +1594,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	mod_file_path := strings.to_string(&mod_file_builder)
 
 	stamp_path, _ := join_path(worker_arena, out_dir, FORMULA_STAMP_FILE)
-	stamp_key := compute_module_stamp_key(worker_arena, desc, view_dir, build_fm_src, ctx.release, ctx.toolchain_fp, ctx.lib_tree_hash, c_key)
+	stamp_key     := compute_module_stamp_key(worker_arena, desc, view_dir, build_fm_src, ctx.release, ctx.toolchain_fp, ctx.lib_tree_hash, c_key)
 
 	bfile_builder := strings.builder_make(0, memory.arena_allocator(worker_arena))
 	_ = sb_append_str(&bfile_builder, WORK_SRC_VIEW)
@@ -1556,7 +1605,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	// The native comparison consumes the exact build program even on a cache hit.
 	previous, found_build := read_text_file(worker_arena, build_fm_path)
 	if (!found_build || previous != build_fm_src) && !write_text_file(build_fm_path, build_fm_src) {
-		res.ok = false
+		res.ok         = false
 		res.error_text = "cannot write module build.fm"
 		res.compile_ns = os.monotonic_nanoseconds() - t0
 		return
@@ -1572,11 +1621,11 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 					if cached_hex, hok := blake3_hex(worker_arena, cached_hash); hok && cached_hex == s_out_hex {
 						_, verr := validate_v9_module(cached_bytes)
 						if verr == .None {
-							res.ok = true
+							res.ok      = true
 							res.skipped = true
 							res.module_bytes = len(cached_bytes)
-							res.hash = cached_hash
-							res.compile_ns = os.monotonic_nanoseconds() - t0
+							res.hash         = cached_hash
+							res.compile_ns   = os.monotonic_nanoseconds() - t0
 							return
 						}
 					}
@@ -1602,14 +1651,16 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	if os.is_dir("vendor/trame_vendor") {
 		_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "vendor=vendor/trame_vendor")
 	}
+
 	for def in desc.defines {
 		db := strings.builder_make(0, memory.arena_allocator(worker_arena))
-		_ = sb_append_str(&db, def.key)
-		_ = sb_append_byte(&db, '=')
-		_ = sb_append_str(&db, def.value)
-		_ = collections.append(&cmd, "--define")
-		_ = collections.append(&cmd, strings.to_string(&db))
+		_   = sb_append_str(&db, def.key)
+		_   = sb_append_byte(&db, '=')
+		_   = sb_append_str(&db, def.value)
+		_   = collections.append(&cmd, "--define")
+		_   = collections.append(&cmd, strings.to_string(&db))
 	}
+
 	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, out_dir)
 	if ctx.procedures {
 		_ = collections.append(&cmd, "--define")
@@ -1628,14 +1679,14 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	}
 
 	mod_bytes := read_file_bytes(worker_arena, mod_file_path) or {
-		res.ok = false
+		res.ok         = false
 		res.error_text = "cannot read emitted .module file"
 		res.compile_ns = os.monotonic_nanoseconds() - t0
 		return
 	}
 	_, verr := validate_v9_module(mod_bytes)
 	if verr != .None {
-		res.ok = false
+		res.ok         = false
 		res.error_text = "emitted .module failed v9 validation"
 		res.compile_ns = os.monotonic_nanoseconds() - t0
 		return
@@ -1651,13 +1702,13 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 
 	res.ok = true
 	res.module_bytes = len(mod_bytes)
-	res.hash = out_hash
-	res.compile_ns = os.monotonic_nanoseconds() - t0
+	res.hash         = out_hash
+	res.compile_ns   = os.monotonic_nanoseconds() - t0
 }
 
 Modules_Build_Stats :: struct {
-	modules:        []Module_Desc,
-	ok:             bool,
+	modules: []Module_Desc,
+	ok:      bool,
 	built_count:    int,
 	compiled_count: int,
 	kept_count:     int,
@@ -1693,6 +1744,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 	has_filter := len(filter_csv) > 0
 	if has_filter {
 		parts, _ := split_by_byte(arena, filter_csv, ',')
+
 		for p in parts {
 			tp := strings.trim_space(p)
 			if len(tp) > 0 do _ = collections.set(&filter_map, tp, true)
@@ -1701,6 +1753,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 
 	// Select eligible freestanding pure-Formula/translated modules under `src/modules/`.
 	selected := collections.array_make(Module_Desc, 0, memory.arena_allocator(arena))
+
 	for m in all_mods {
 		if !strings.has_prefix(m.source, "src/modules/") do continue
 		if m.target != "Freestanding" || m.form == "Kernel" do continue
@@ -1711,18 +1764,25 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 		}
 		_ = collections.append(&selected, m)
 	}
+
 	sel_slice := collections.to_slice(&selected)
 
 	// If filter omitted a dependency of a selected module, pull in transitive dependencies.
 	if has_filter {
 		all_by_name := collections.map_make(string, Module_Desc, 0, memory.arena_allocator(arena))
+
 		for m in all_mods do _ = collections.set(&all_by_name, m.name, m)
+
 		added := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
+
 		for m in sel_slice do _ = collections.set(&added, m.name, true)
+
 		cursor := 0
+
 		for cursor < selected.count {
-			cur := selected.data[cursor]
+			cur    := selected.data[cursor]
 			cursor += 1
+
 			for imp in cur.imports {
 				if _, already := collections.get(&added, imp); already do continue
 				if dep, exists := collections.get(&all_by_name, imp); exists {
@@ -1731,56 +1791,70 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 				}
 			}
 		}
+
 		sel_slice = collections.to_slice(&selected)
 	}
 
 	// Drop modules whose imports aren't in `sel_slice` (e.g. depend on C/asm modules).
 	eligible_map := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
+
 	for m in sel_slice do _ = collections.set(&eligible_map, m.name, true)
+
 	for {
 		removed := false
+
 		for m in sel_slice {
 			if _, active := collections.get(&eligible_map, m.name); !active do continue
+
 			for imp in m.imports {
 				if _, ok := collections.get(&eligible_map, imp); !ok {
-					_ = collections.remove(&eligible_map, m.name)
+					_       = collections.remove(&eligible_map, m.name)
 					removed = true
 					break
 				}
 			}
 		}
+
 		if !removed do break
 	}
 
 	final_mods := collections.array_make(Module_Desc, 0, memory.arena_allocator(arena))
+
 	for m in sel_slice {
 		if _, ok := collections.get(&eligible_map, m.name); ok {
 			_ = collections.append(&final_mods, m)
 		}
 	}
+
 	final_slice := collections.to_slice(&final_mods)
 
 	// Compute topological levels over final_slice (ignoring children for compilation order).
 	name_to_idx := collections.map_make(string, int, 0, memory.arena_allocator(arena))
-	for i in 0 ..< len(final_slice) {
+
+	for i in 0..<len(final_slice) {
 		_ = collections.set(&name_to_idx, final_slice[i].name, i)
 	}
-	levels := memory.arena_allocate_slice(arena, int, len(final_slice)) or { return stats }
+
+	levels    := memory.arena_allocate_slice(arena, int, len(final_slice)) or { return stats }
 	max_level := 0
-	for _ in 0 ..< len(final_slice) {
+
+	for _ in 0..<len(final_slice) {
 		changed := false
-		for i in 0 ..< len(final_slice) {
+
+		for i in 0..<len(final_slice) {
 			for imp in final_slice[i].imports {
 				if dep_idx, found := collections.get(&name_to_idx, imp); found {
 					if levels[dep_idx] + 1 > levels[i] {
 						levels[i] = levels[dep_idx] + 1
-						changed = true
+						changed   = true
 					}
 				}
 			}
 		}
+
 		if !changed do break
 	}
+
 	for l in levels {
 		if l > max_level do max_level = l
 	}
@@ -1788,12 +1862,13 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 	// Pre-allocate results and pre-scan exports directly from native `src/modules/`.
 	results := memory.arena_allocate_slice(arena, Module_Compile_Result, len(final_slice)) or { return stats }
 	native_direct_count := len(final_slice)
-	for i in 0 ..< len(final_slice) {
+
+	for i in 0..<len(final_slice) {
 		results[i].desc = final_slice[i]
 		results[i].exports, results[i].records = scan_module_exports_and_records(arena, final_slice[i].source)
 	}
 
-	toolchain_fp := compute_toolchain_fingerprint(arena, tc)
+	toolchain_fp  := compute_toolchain_fingerprint(arena, tc)
 	lib_tree_hash := compute_library_tree_hash(arena)
 
 	workers := jobs
@@ -1801,21 +1876,23 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 	stats.workers_used = workers
 
 	// Compile level by level using the `formula:threads` parallel worker pool.
-	for lvl in 0 ..= max_level {
+	for lvl in 0..=max_level {
 		lvl_idxs := collections.array_make(int, 0, memory.arena_allocator(arena))
-		for i in 0 ..< len(final_slice) {
+
+		for i in 0..<len(final_slice) {
 			if levels[i] == lvl {
 				_ = collections.append(&lvl_idxs, i)
 			}
 		}
+
 		idx_slice := collections.to_slice(&lvl_idxs)
 		if len(idx_slice) == 0 do continue
 
-		job_ctx := Module_Level_Job_Context{
-			tc            = tc,
-			release       = release,
-			clean         = clean,
-			procedures    = procedures,
+		job_ctx := Module_Level_Job_Context {
+			tc         = tc,
+			release    = release,
+			clean      = clean,
+			procedures = procedures,
 			modules_out   = modules_out,
 			toolchain_fp  = toolchain_fp,
 			lib_tree_hash = lib_tree_hash,
@@ -1827,6 +1904,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 	}
 
 	stats.wall_ns = os.monotonic_nanoseconds() - t_wall
+
 	for r in results {
 		stats.cpu_sum_ns += r.compile_ns
 		if r.ok {
@@ -1841,25 +1919,29 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 			stats.failed_count += 1
 		}
 	}
-	stats.ok = stats.built_count > 0 && stats.failed_count == 0
+
+	stats.ok      = stats.built_count > 0 && stats.failed_count == 0
 	stats.modules = final_slice
 
 	// Print a compact summary and sample of built modules with BLAKE3 hashes.
 	shown := 0
+
 	for r in results {
 		if r.ok && (verbose || shown < 10) {
-			hex, _ := blake3_hex(arena, r.hash)
+			hex, _    := blake3_hex(arena, r.hash)
 			short_hex := hex[:16] if len(hex) >= 16 else hex
-			tag := "cached" if r.skipped else "built "
+			tag       := "cached" if r.skipped else "built "
 			out_fmt(arena, "  module {:<24} {:>8} B  blake3={}  [{}] ({})\n", r.desc.name, r.module_bytes, short_hex, tag, format_duration_ms(arena, r.compile_ns))
 			shown += 1
 		}
 	}
+
 	if stats.built_count > shown {
 		out_fmt(arena, "  ... and {} more validated v9 modules\n", stats.built_count - shown)
 	}
 	if stats.failed_count > 0 {
 		shown_fail := 0
+
 		for r in results {
 			if !r.ok && shown_fail < 15 {
 				err_fmt(arena, "  FAIL module {}: {}\n", r.desc.name, r.error_text)
@@ -1903,7 +1985,7 @@ cmd_modules :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	t_all := os.monotonic_nanoseconds()
-	tc := discover_toolchain(arena)
+	tc    := discover_toolchain(arena)
 	if opts.subcommand == "desktop" {
 		if !opts.release || opts.module_filter != "" || len(opts.positional) != 1 {
 			err_str("modustool: use build desktop --release without a module filter\n")
@@ -1928,7 +2010,7 @@ cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, filter, opts.clean)
 	if !mres.ok do return EXIT_FAILURE
 
-	signed_img := boot_run_sign(arena, kres.module_path, WORK_MODULES_DIR, boot_mods) or { return EXIT_FAILURE }
+	signed_img      := boot_run_sign(arena, kres.module_path, WORK_MODULES_DIR, boot_mods) or { return EXIT_FAILURE }
 	boot_image_path := "build/boot.image"
 	if os.write_entire_file(boot_image_path, signed_img) != .None do return EXIT_FAILURE
 	out_fmt(arena, "modustool: [BOOT-IMG] build/boot.image: {} bytes (Ed25519+BLAKE3, blake3={})\n", len(signed_img), blake3_short_hex(arena, signed_img))
@@ -1938,7 +2020,7 @@ cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 	// Assemble standalone UEFI FAT32 `build/boot_volume.img` from compiled BOOTX64.EFI.
 	if efi_bytes, eok := read_file_bytes(arena, bres.efi_path); eok {
-		vfiles := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
+		vfiles  := [1]Volume_File {{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 		vlayout := volume_layout_of(vfiles[:])
 		if vslab, vok := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024); vok {
 			defer _ = os.memory_free(vslab)

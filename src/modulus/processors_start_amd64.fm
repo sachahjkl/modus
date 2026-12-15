@@ -46,11 +46,13 @@ processors_start :: proc "contextless" (boot: ^info.Boot_Info) {
 	// The start code runs at a fixed page of the first MiB. The kernel
 	// keeps the first MiB out of the page frames that it gives.
 	page_free := false
+
 	for range in info.physical_slice(boot.memory_ranges, boot.memory_range_count, info.Memory_Range) {
 		if kind, ok := info.memory_kind_of_word(range.kind); ok && kind == .Free && range.start <= AP_BASE && AP_BASE + PAGE_SIZE <= range.start + range.page_count * PAGE_SIZE {
 			page_free = true
 		}
 	}
+
 	// A processor starts with 32-bit addresses. Its first page table maps
 	// the low addresses to the same physical addresses.
 	table := frames_allocate(1)
@@ -66,18 +68,19 @@ processors_start :: proc "contextless" (boot: ^info.Boot_Info) {
 	direct(table, [512]u64)[0] = direct(table, [512]u64)[DIRECT_MAP_INDEX] &~ PAGE_NO_EXECUTE
 
 	code_size := int(uintptr(&ap_start_end) - uintptr(&ap_start_begin))
-	code := ([^]u8)(direct(AP_BASE, u8))
+	code      := ([^]u8)(direct(AP_BASE, u8))
 	intrinsics.mem_copy_non_overlapping(code, &ap_start_begin, code_size)
-	parameters := (^Ap_Parameters)(&code[code_size - size_of(Ap_Parameters)])
+	parameters      := (^Ap_Parameters)(&code[code_size - size_of(Ap_Parameters)])
 	parameters.table = u32(table)
-	parameters.cr0 = u32(control_register_0_read())
+	parameters.cr0   = u32(control_register_0_read())
 	// Not the bit "long mode is active": the processor sets it. Not SVM: a
 	// processor turns it on in its setup, after it checked that it has it.
-	parameters.efer = u32(model_specific_register_read(0xC000_0080) &~ (1 << 10 | EFER_SECURE_VIRTUAL_MACHINE))
+	parameters.efer  = u32(model_specific_register_read(0xC000_0080) &~ (1 << 10 | EFER_SECURE_VIRTUAL_MACHINE))
 	parameters.entry = u64(uintptr(rawptr(processor_entry)))
-	first_cr4 = control_register_4_read()
+	first_cr4        = control_register_4_read()
 
 	self := apic_id()
+
 	for id in ids[:count] {
 		if id == self || processor_count == PROCESSOR_CAPACITY {
 			continue
@@ -86,7 +89,7 @@ processors_start :: proc "contextless" (boot: ^info.Boot_Info) {
 		if cpu == nil {
 			break
 		}
-		parameters.stack = cpu.stack_top
+		parameters.stack     = cpu.stack_top
 		parameters.parameter = u64(uintptr(cpu))
 		before := intrinsics.atomic_load(&started_count)
 		// The waits use the cycle counter: the 8254 can be absent, and the
@@ -103,12 +106,14 @@ processors_start :: proc "contextless" (boot: ^info.Boot_Info) {
 		}
 		cycles_wait(10_000)
 		started := false
-		start: for _ in 0 ..< 2 {
+
+		start: for _ in 0..<2 {
 			// The result does not decide: a start that the controller sent
 			// late can still start the processor, and started_count, then
 			// the reset below, decide.
 			apic_send(id, 0x4600 | AP_BASE >> 12) // Start at the page.
-			for _ in 0 ..< 100 {
+
+			for _ in 0..<100 {
 				cycles_wait(1_000)
 				if intrinsics.atomic_load(&started_count) != before {
 					started = true
@@ -116,6 +121,7 @@ processors_start :: proc "contextless" (boot: ^info.Boot_Info) {
 				}
 			}
 		}
+
 		if started && intrinsics.atomic_load(&cpu.extended_state_refused) {
 			log("kernel: the processor ", u64(id), " cannot save the extended state that the first processor saves, or takes other bits of MXCSR: it stays stopped")
 			started = false
@@ -148,11 +154,12 @@ processors_start :: proc "contextless" (boot: ^info.Boot_Info) {
 		processors[processor_count] = cpu
 		processor_count += 1
 	}
+
 	frames_free(table, 1)
 }
 
 // processor_entry is where each other processor arrives from the start code.
-processor_entry :: proc "c" (cpu: ^Processor) -> ! {
+processor_entry :: proc "c" (cpu: ^Processor) -> !{
 	control_register_3_write(kernel_table)
 	// Not OSXSAVE: a processor with no xsave faults on it. The setup of the
 	// extended state sets it when this processor can save what the first
@@ -168,6 +175,7 @@ processor_entry :: proc "c" (cpu: ^Processor) -> ! {
 	processor_setup(cpu)
 	timer_start()
 	intrinsics.atomic_add(&started_count, 1)
+
 	// A processor that the first processor did not see in time is reset,
 	// and its processor record is freed: the host must never get the
 	// address of a steal-time record in it. So the registration waits for
@@ -175,6 +183,7 @@ processor_entry :: proc "c" (cpu: ^Processor) -> ! {
 	for !intrinsics.atomic_load(&cpu.start_accepted) {
 		intrinsics.cpu_relax()
 	}
+
 	stolen_time_processor_setup(cpu)
 	schedule()
 }

@@ -10,12 +10,12 @@ op :: #import "modus:contract/operation"
 
 Frame_Regions :: struct {
 	provider: ^iwl7265.Frame_Provider,
-	memory: system.Handle,
+	memory:   system.Handle,
 }
 
 regions_start :: proc "contextless" (regions: ^Frame_Regions, provider: ^iwl7265.Frame_Provider, session: ^iwl7265.Radio_Session, frames: ^ring.Ring, memory: system.Handle) -> bool {
 	if regions == nil || regions.provider != nil || memory == 0 do return false
-	if !iwl7265.start_mapped_provider(provider, session, frames, {user = regions, open = region_open, close = region_close}) do return false
+	if !iwl7265.start_mapped_provider(provider, session, frames, { user = regions, open = region_open, close = region_close }) do return false
 	regions^ = {provider = provider, memory = memory}
 	return true
 }
@@ -27,7 +27,7 @@ regions_stop :: proc "contextless" (regions: ^Frame_Regions) {
 
 region_open :: proc "contextless" (user: rawptr, command: frame.Command, word: u64) -> (iwl7265.Frame_Mapping, call_outcome.Call_Outcome, [7]u64) {
 	regions := (^Frame_Regions)(user)
-	handle := system.Handle(word)
+	handle  := system.Handle(word)
 	if u64(handle) != word do return {}, .Argument_Refused, errors.ring_fail(u32(command), .Handle_Absent, .Lent_Handles, 1, i64(word))
 	kind, rights, through := system.handle_state(handle, regions.memory)
 	// A number alone never authorizes closing one of the driver's handles.
@@ -37,15 +37,15 @@ region_open :: proc "contextless" (user: rawptr, command: frame.Command, word: u
 		if !keep do system.close(handle)
 	}
 	if kind != .Memory do return {}, .Argument_Refused, errors.ring_fail(u32(command), .Handle_Kind, .None, 1, i64(word), i64(op.Object_Kind.Memory), i64(kind))
-	needed := system.Rights{.Read}
+	needed := system.Rights {.Read}
 	flags: op.Map_Flags
 	if command == .Attach {
 		needed = {.Read, .Write}
-		flags = {.Write}
+		flags  = {.Write}
 	} else if .Write in rights {
-		return {}, .Argument_Refused, errors.ring_fail(u32(command), .Bad_Flags, .None, 1, i64(word), i64(transmute(u32)needed), i64(transmute(u32)rights))
+		return {}, .Argument_Refused, errors.ring_fail(u32(command), .Bad_Flags, .None, 1, i64(word), i64(transmute(u32) needed), i64(transmute(u32) rights))
 	}
-	if !(needed <= rights) do return {}, .Grant_Or_Right_Missing, errors.ring_fail(u32(command), .Handle_Rights, .None, 1, i64(word), i64(transmute(u32)needed), i64(transmute(u32)rights))
+	if !(needed <= rights) do return {}, .Grant_Or_Right_Missing, errors.ring_fail(u32(command), .Handle_Rights, .None, 1, i64(word), i64(transmute(u32) needed), i64(transmute(u32) rights))
 	pages, status := system.memory_size(handle)
 	if status != .Succeeded || pages == 0 || pages > u64(max(int)) / system.PAGE_SIZE {
 		return {}, .Argument_Refused, errors.ring_fail(u32(command), .Refused, .None, 1, i64(word), 0, i64(status))

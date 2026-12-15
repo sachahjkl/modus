@@ -21,11 +21,11 @@ DEVICE_GRANT_ENCODED_SIZE :: 192
 
 // Format property: closed bit flags packed into a Device_Grant record.
 Device_Grant_Flag :: enum u8 {
-	Match_Class              = 0,
-	Match_Revision           = 1,
-	Pin_Location             = 2,
+	Match_Class    = 0,
+	Match_Revision = 1,
+	Pin_Location   = 2,
 	Allow_Shared_Iommu_Group = 3,
-	From_Disk                = 4,
+	From_Disk = 4,
 }
 Device_Grant_Flags :: bit_set[Device_Grant_Flag; u8]
 
@@ -40,26 +40,26 @@ DEVICE_GRANT_FLAGS_KNOWN_MASK :: u8(
 // Closed set of refusals returned by Device_Grant validation, matching,
 // IOMMU gating, and firmware blob verification.
 Principal_Device_Grant_Refusal :: enum u8 {
-	None                      = 0,
-	Zero_Serial               = 1,
-	Invalid_Pci_Id            = 2,
-	Unknown_Device_Class      = 3,
-	Invalid_Pci_Location      = 4,
+	None        = 0,
+	Zero_Serial = 1,
+	Invalid_Pci_Id       = 2,
+	Unknown_Device_Class = 3,
+	Invalid_Pci_Location = 4,
 	Nonzero_Unpinned_Location = 5,
-	Zero_Module_Hash          = 6,
-	Too_Many_Firmware_Blobs   = 7,
-	Zero_Firmware_Hash        = 8,
-	Trailing_Firmware_Hash    = 9,
-	Invalid_Iommu_Group_Flag  = 10,
-	Duplicate_Grant           = 11,
-	Table_Full                = 12,
-	Not_Found                 = 13,
-	No_Iommu_Coverage         = 14,
-	Firmware_Empty            = 15,
-	Firmware_Hash_Mismatch    = 16,
-	Unknown_Flags             = 17,
-	Buffer_Too_Small          = 18,
-	Malformed_Bundle          = 19,
+	Zero_Module_Hash         = 6,
+	Too_Many_Firmware_Blobs  = 7,
+	Zero_Firmware_Hash       = 8,
+	Trailing_Firmware_Hash   = 9,
+	Invalid_Iommu_Group_Flag = 10,
+	Duplicate_Grant   = 11,
+	Table_Full        = 12,
+	Not_Found         = 13,
+	No_Iommu_Coverage = 14,
+	Firmware_Empty    = 15,
+	Firmware_Hash_Mismatch = 16,
+	Unknown_Flags    = 17,
+	Buffer_Too_Small = 18,
+	Malformed_Bundle = 19,
 }
 
 // PCI identity match criteria for one principal Device_Grant: required PCI
@@ -81,15 +81,15 @@ Pci_Identity_Match :: struct {
 // BLAKE3 hash (from module_files or a lexicon) and optional read-only firmware
 // blob BLAKE3 hashes.
 Device_Grant :: struct {
-	serial:                   u64,
-	identity:                 Pci_Identity_Match,
-	role:                     Device_Class_Role,
-	module_hash:              blake3.Hash,
-	firmware_hashes:          [FIRMWARE_BLOB_CAPACITY]blake3.Hash,
-	firmware_count:           u8,
+	serial:      u64,
+	identity:    Pci_Identity_Match,
+	role:        Device_Class_Role,
+	module_hash: blake3.Hash,
+	firmware_hashes: [FIRMWARE_BLOB_CAPACITY]blake3.Hash,
+	firmware_count:  u8,
 	allow_shared_iommu_group: bool,
-	iommu_group_id:           u32,
-	from_disk:                bool,
+	iommu_group_id: u32,
+	from_disk:      bool,
 }
 
 // Fixed-capacity table of revocable principal Device_Grant bindings.
@@ -123,9 +123,11 @@ FIRMWARE_BUNDLE_HEADER_BYTES :: size_of(Firmware_Bundle_Header)
 @(private = "file")
 hashes_equal_constant_time :: proc "contextless" (a, b: blake3.Hash) -> bool {
 	diff: u8
-	for i in 0 ..< blake3.HASH_SIZE {
+
+	for i in 0..<blake3.HASH_SIZE {
 		diff |= a[i] ~ b[i]
 	}
+
 	return diff == 0
 }
 
@@ -160,16 +162,19 @@ device_grant_validate :: proc "contextless" (grant: ^Device_Grant, require_seria
 	if grant.firmware_count > FIRMWARE_BLOB_CAPACITY {
 		return .Too_Many_Firmware_Blobs
 	}
-	for idx in 0 ..< int(grant.firmware_count) {
+
+	for idx in 0..<int(grant.firmware_count) {
 		if grant.firmware_hashes[idx] == {} {
 			return .Zero_Firmware_Hash
 		}
 	}
-	for idx in int(grant.firmware_count) ..< FIRMWARE_BLOB_CAPACITY {
+
+	for idx in int(grant.firmware_count)..<FIRMWARE_BLOB_CAPACITY {
 		if grant.firmware_hashes[idx] != {} {
 			return .Trailing_Firmware_Hash
 		}
 	}
+
 	if grant.allow_shared_iommu_group {
 		if grant.iommu_group_id == 0 {
 			return .Invalid_Iommu_Group_Flag
@@ -267,13 +272,16 @@ firmware_bundle_build :: proc "contextless" (
 	if len(dst) < FIRMWARE_BUNDLE_HEADER_BYTES {
 		return 0, .Buffer_Too_Small
 	}
-	for idx in 0 ..< len(dst) {
+
+	for idx in 0..<len(dst) {
 		dst[idx] = 0
 	}
+
 	header: Firmware_Bundle_Header
 	header.blob_count = u32(len(blobs))
 	cursor := u64(FIRMWARE_BUNDLE_HEADER_BYTES)
-	for idx in 0 ..< len(blobs) {
+
+	for idx in 0..<len(blobs) {
 		ref := firmware_blob_verify(blobs[idx], expected_hashes[idx])
 		if ref != .None {
 			return 0, ref
@@ -290,8 +298,9 @@ firmware_bundle_build :: proc "contextless" (
 		}
 		cursor += blob_len
 	}
+
 	header.total_bytes = cursor
-	header_bytes := transmute([FIRMWARE_BUNDLE_HEADER_BYTES]u8)header
+	header_bytes      := transmute([FIRMWARE_BUNDLE_HEADER_BYTES]u8) header
 	copy(dst[:FIRMWARE_BUNDLE_HEADER_BYTES], header_bytes[:])
 	return cursor, .None
 }
@@ -311,11 +320,12 @@ firmware_bundle_verify :: proc "contextless" (
 	}
 	header_raw: [FIRMWARE_BUNDLE_HEADER_BYTES]u8
 	copy(header_raw[:], bundle[:FIRMWARE_BUNDLE_HEADER_BYTES])
-	header = transmute(Firmware_Bundle_Header)header_raw
+	header = transmute(Firmware_Bundle_Header) header_raw
 	if header.reserved != 0 || int(header.blob_count) != len(expected_hashes) || header.total_bytes < u64(FIRMWARE_BUNDLE_HEADER_BYTES) || header.total_bytes > u64(len(bundle)) {
 		return {}, .Malformed_Bundle
 	}
-	for idx in 0 ..< int(header.blob_count) {
+
+	for idx in 0..<int(header.blob_count) {
 		entry := header.entries[idx]
 		if entry.byte_offset < u64(FIRMWARE_BUNDLE_HEADER_BYTES) || entry.byte_length == 0 || entry.byte_length > header.total_bytes || entry.byte_offset > header.total_bytes - entry.byte_length {
 			return {}, .Malformed_Bundle
@@ -328,12 +338,14 @@ firmware_bundle_verify :: proc "contextless" (
 			return {}, ref
 		}
 	}
-	for idx in int(header.blob_count) ..< FIRMWARE_BLOB_CAPACITY {
+
+	for idx in int(header.blob_count)..<FIRMWARE_BLOB_CAPACITY {
 		entry := header.entries[idx]
 		if entry.hash != {} || entry.byte_offset != 0 || entry.byte_length != 0 {
 			return {}, .Malformed_Bundle
 		}
 	}
+
 	return header, .None
 }
 
@@ -370,7 +382,8 @@ device_grant_table_add :: proc "contextless" (table: ^Device_Grant_Table, grant:
 	device_grant_validate(&candidate, true) or ref {
 		return 0, ref
 	}
-	for idx in u32(0) ..< table.count {
+
+	for idx in u32(0)..<table.count {
 		existing := table.grants[idx]
 		if existing.serial == candidate.serial {
 			return 0, .Duplicate_Grant
@@ -379,6 +392,7 @@ device_grant_table_add :: proc "contextless" (table: ^Device_Grant_Table, grant:
 			return 0, .Duplicate_Grant
 		}
 	}
+
 	if table.count >= DEVICE_GRANT_CAPACITY {
 		return 0, .Table_Full
 	}
@@ -408,11 +422,13 @@ device_grant_table_shared_group_count :: proc "contextless" (table: ^Device_Gran
 		return 0
 	}
 	matched := u32(0)
-	for idx in u32(0) ..< table.count {
+
+	for idx in u32(0)..<table.count {
 		if device_grant_allows_shared_group(&table.grants[idx], iommu_group_id) {
 			matched += 1
 		}
 	}
+
 	return matched
 }
 
@@ -425,7 +441,8 @@ device_grant_table_revoke_group :: proc "contextless" (table: ^Device_Grant_Tabl
 		return 0
 	}
 	write_idx := u32(0)
-	for read_idx in u32(0) ..< table.count {
+
+	for read_idx in u32(0)..<table.count {
 		entry := table.grants[read_idx]
 		if entry.allow_shared_iommu_group && entry.iommu_group_id == iommu_group_id {
 			removed_count += 1
@@ -434,9 +451,11 @@ device_grant_table_revoke_group :: proc "contextless" (table: ^Device_Grant_Tabl
 		table.grants[write_idx] = entry
 		write_idx += 1
 	}
-	for idx in write_idx ..< table.count {
+
+	for idx in write_idx..<table.count {
 		table.grants[idx] = {}
 	}
+
 	table.count = write_idx
 	return removed_count
 }
@@ -448,17 +467,21 @@ device_grant_table_revoke :: proc "contextless" (table: ^Device_Grant_Table, ser
 	if table == nil || serial == 0 || table.count > DEVICE_GRANT_CAPACITY {
 		return {}, false
 	}
-	for idx in u32(0) ..< table.count {
+
+	for idx in u32(0)..<table.count {
 		if table.grants[idx].serial == serial {
 			removed = table.grants[idx]
+
 			for shift := idx + 1; shift < table.count; shift += 1 {
 				table.grants[shift - 1] = table.grants[shift]
 			}
+
 			table.grants[table.count - 1] = {}
 			table.count -= 1
 			return removed, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -468,11 +491,13 @@ device_grant_table_find_serial :: proc "contextless" (table: ^Device_Grant_Table
 	if table == nil || serial == 0 || table.count > DEVICE_GRANT_CAPACITY {
 		return nil, false
 	}
-	for idx in u32(0) ..< table.count {
+
+	for idx in u32(0)..<table.count {
 		if table.grants[idx].serial == serial {
 			return &table.grants[idx], true
 		}
 	}
+
 	return nil, false
 }
 
@@ -490,7 +515,8 @@ device_grant_table_find_matching :: proc "contextless" (
 		return nil, false
 	}
 	unpinned: ^Device_Grant
-	for idx in u32(0) ..< table.count {
+
+	for idx in u32(0)..<table.count {
 		candidate := &table.grants[idx]
 		if !device_grant_matches_pci(candidate, vendor_id, device_id, class_code, subclass, revision, location) {
 			continue
@@ -502,6 +528,7 @@ device_grant_table_find_matching :: proc "contextless" (
 			unpinned = candidate
 		}
 	}
+
 	if unpinned != nil {
 		return unpinned, true
 	}
@@ -526,7 +553,7 @@ device_grant_flags_pack :: proc "contextless" (grant: ^Device_Grant) -> u8 {
 	if grant.from_disk {
 		flags += {.From_Disk}
 	}
-	return transmute(u8)flags
+	return transmute(u8) flags
 }
 
 // device_grant_encode writes a validated Device_Grant into a 192-byte fixed
@@ -539,9 +566,11 @@ device_grant_encode :: proc "contextless" (grant: ^Device_Grant, out: []u8) -> P
 	device_grant_validate(grant, true) or ref {
 		return ref
 	}
-	for idx in 0 ..< DEVICE_GRANT_ENCODED_SIZE {
+
+	for idx in 0..<DEVICE_GRANT_ENCODED_SIZE {
 		out[idx] = 0
 	}
+
 	byte_order.write_u64_little_endian(out, 0, grant.serial)
 	byte_order.write_u16_little_endian(out, 8, grant.identity.pci_vendor_id)
 	byte_order.write_u16_little_endian(out, 10, grant.identity.pci_device_id)
@@ -557,10 +586,12 @@ device_grant_encode :: proc "contextless" (grant: ^Device_Grant, out: []u8) -> P
 	byte_order.write_u32_little_endian(out, 24, grant.iommu_group_id)
 	// Bytes 28..31 stay zero (reserved).
 	copy(out[32:64], grant.module_hash[:])
-	for idx in 0 ..< FIRMWARE_BLOB_CAPACITY {
+
+	for idx in 0..<FIRMWARE_BLOB_CAPACITY {
 		base := 64 + idx * blake3.HASH_SIZE
 		copy(out[base:base + blake3.HASH_SIZE], grant.firmware_hashes[idx][:])
 	}
+
 	return .None
 }
 
@@ -579,7 +610,7 @@ device_grant_decode :: proc "contextless" (raw: []u8) -> (grant: Device_Grant, r
 	if (flags_byte &~ DEVICE_GRANT_FLAGS_KNOWN_MASK) != 0 {
 		return {}, .Unknown_Flags
 	}
-	flags := transmute(Device_Grant_Flags)flags_byte
+	flags := transmute(Device_Grant_Flags) flags_byte
 	role := device_class_role_from_word(u64(byte_order.read_u32_little_endian(raw, 20))) or {
 		return {}, .Unknown_Device_Class
 	}
@@ -596,17 +627,19 @@ device_grant_decode :: proc "contextless" (raw: []u8) -> (grant: Device_Grant, r
 			pin_location   = .Pin_Location in flags,
 			location       = {bus = raw[16], device = raw[17], function = raw[18]},
 		},
-		role                     = role,
-		firmware_count           = raw[19],
+		role = role,
+		firmware_count = raw[19],
 		allow_shared_iommu_group = .Allow_Shared_Iommu_Group in flags,
-		iommu_group_id           = byte_order.read_u32_little_endian(raw, 24),
-		from_disk                = .From_Disk in flags,
+		iommu_group_id = byte_order.read_u32_little_endian(raw, 24),
+		from_disk      = .From_Disk in flags,
 	}
 	copy(grant.module_hash[:], raw[32:64])
-	for idx in 0 ..< FIRMWARE_BLOB_CAPACITY {
+
+	for idx in 0..<FIRMWARE_BLOB_CAPACITY {
 		base := 64 + idx * blake3.HASH_SIZE
 		copy(grant.firmware_hashes[idx][:], raw[base:base + blake3.HASH_SIZE])
 	}
+
 	device_grant_validate(&grant, true) or ref {
 		return {}, ref
 	}

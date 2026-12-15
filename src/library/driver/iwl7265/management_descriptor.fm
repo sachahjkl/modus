@@ -15,46 +15,48 @@ management_descriptor :: proc "contextless" (dma: driver_harness.Dma_Memory, tab
 	// The scheduler stores the station in the high four bits.
 	if station_id > 15 || tx_mask == 0 || tx_mask > 7 do return false
 	if !driver_harness.dma_memory_valid(dma) || dma.virt % 4096 != 0 ||
-	   dma.size != MANAGEMENT_PAGES * 4096 || dma.phys + dma.size > DMA_END ||
-	   len(table) != (256 + 64) * 2 || len(frame) < 30 || frame[22] & 15 != 0 do return false
+	dma.size != MANAGEMENT_PAGES * 4096 || dma.phys + dma.size > DMA_END ||
+	len(table) != (256 + 64) * 2 || len(frame) < 30 || frame[22] & 15 != 0 do return false
 	if pairwise == nil && (len(frame) > KEY_HEADER + 99 + 22 ||
-	   frame[1] != u8(1 if frame[0] == 8 else 0)) do return false
+		frame[1] != u8(1 if frame[0] == 8 else 0)) do return false
 
 	// Neither the byte counts nor the source frame can share the DMA
 	// destination. Reject overlap before clearing a command or descriptor.
-	end := dma.virt + uintptr(dma.size)
+	end    := dma.virt + uintptr(dma.size)
 	counts := uintptr(&table[0])
 	source := uintptr(&frame[0])
 	if counts < end && counts + uintptr(len(table)) > dma.virt ||
-	   source < end && source + uintptr(len(frame)) > dma.virt do return false
+	source < end && source + uintptr(len(frame)) > dma.virt do return false
 
 	timeout: u16
 	switch {
 	case pairwise != nil:
 		// IEEE 802.11 limits the MSDU after the MAC and CCMP headers to 2304 bytes.
 		if len(frame) <= 32 || len(frame) > 32 + 2304 || frame[0] != 8 || frame[1] != 0x41 ||
-		   frame[26] != 0 || frame[27] != 0x20 ||
-		   frame[24] | frame[25] | frame[28] | frame[29] | frame[30] | frame[31] == 0 do return false
+		frame[26] != 0 || frame[27] != 0x20 ||
+		frame[24] | frame[25] | frame[28] | frame[29] | frame[30] | frame[31] == 0 do return false
 		key := uintptr(pairwise)
 		if key < end && key + 16 > dma.virt || key < counts + 640 && key + 16 > counts do return false
 	case frame[0] == 8:
 		// Only non-QoS EAPOL-Key responses use this queue before authorization.
 		if len(frame) != KEY_HEADER + 99 && len(frame) != KEY_HEADER + 121 do return false
-		for value, i in ([]u8{0xaa,0xaa,3,0,0,0,0x88,0x8e,2,3,0}) {
-			if frame[24+i] != value do return false
+
+		for value, i in ([]u8 { 0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e, 2, 3, 0 }) {
+			if frame[24 + i] != value do return false
 		}
+
 		if int(frame[35]) != len(frame) - KEY_HEADER - 4 || frame[36] != 2 do return false
 	case frame[0] == 0xb0:
 		// Only the first open-system transaction comes from the client.
 		if len(frame) != 30 || byte_order.read_u16_little_endian(frame, 24) != 0 ||
-		   byte_order.read_u16_little_endian(frame, 26) != 1 ||
-		   byte_order.read_u16_little_endian(frame, 28) != 0 do return false
+		byte_order.read_u16_little_endian(frame, 26) != 1 ||
+		byte_order.read_u16_little_endian(frame, 28) != 0 do return false
 		timeout = 2
 	case frame[0] == 0:
 		// The client sends a named SSID and eight supported rates.
 		name_length := int(frame[29])
 		if name_length < 1 || name_length > 32 || len(frame) < 40 + name_length ||
-		   frame[28] != 0 || frame[30 + name_length] != 1 || frame[31 + name_length] != 8 do return false
+		frame[28] != 0 || frame[30 + name_length] != 1 || frame[31 + name_length] != 8 do return false
 		extra := frame[40 + name_length:]
 		if frame[24] == 0x11 {
 			if !wpa2.matches_wpa2(extra) do return false
@@ -67,8 +69,10 @@ management_descriptor :: proc "contextless" (dma: driver_harness.Dma_Memory, tab
 	// Linux v6.12 fw/api/tx.h: the four-byte command header precedes
 	// iwl_tx_cmd. The firmware writes its retry counts into scratch.
 	address := dma.phys + MANAGEMENT_BODY
-	body := ([^]u8)(dma.virt + MANAGEMENT_BODY)[:60 + len(frame)]
+	body    := ([^]u8)(dma.virt + MANAGEMENT_BODY)[:60 + len(frame)]
+
 	for &value in body[:60] do value = 0
+
 	body[0] = 0x1c
 	body[2] = index
 	body[3] = 5
@@ -95,9 +99,12 @@ management_descriptor :: proc "contextless" (dma: driver_harness.Dma_Memory, tab
 	// pcie/tx.c splits the writable prefix, the rest of the command
 	// with the MAC header, and the frame payload into three buffers.
 	descriptor := ([^]u8)(dma.virt + uintptr(index) * 128)[:128]
+
 	for &value in descriptor do value = 0
+
 	descriptor[3] = 3
-	lengths := int.[20, 64, len(frame) - 24]
+	lengths      := int.[20, 64, len(frame) - 24]
+
 	for length, slot in lengths {
 		offset := 4 + slot * 6
 		byte_order.write_u32_little_endian(descriptor, offset, u32(address))
@@ -108,7 +115,7 @@ management_descriptor :: proc "contextless" (dma: driver_harness.Dma_Memory, tab
 	// The scheduler counts words including FCS and delimiter. Its
 	// 64-entry window reads past the ring end without wrapping.
 	// Only the scheduler counts the eight-byte MIC added by the radio.
-	mic := 8 if pairwise != nil else 0
+	mic   := 8 if pairwise != nil else 0
 	entry := (u16(station_id) << 12) | u16((len(frame) + mic + 8 + 3) / 4)
 	byte_order.write_u16_little_endian(table, int(index) * 2, entry)
 	if index < 64 do byte_order.write_u16_little_endian(table, (256 + int(index)) * 2, entry)

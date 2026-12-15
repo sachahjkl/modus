@@ -16,22 +16,26 @@ _ft :: #import "std:testing"
 @(test)
 a_word_that_names_no_outcome_is_answer_unreadable :: proc(t: ^testing.T) {
 	refused := u64.[u64(max(Call_Outcome)) + 1, 17, 18, 1 << 32, 1 << 32 | 2, max(u64) - 1, max(u64), u64(max(u32))]
+
 	for word in refused {
 		outcome, record := outcome_of_word(word)
 		testing.expect(t, outcome == .Answer_Unreadable, "the word %d names no outcome, and it gives %v")
 		testing.expect_value(t, record.kind, i64(errors.Kind.Bad_Value))
 		testing.expect_value(t, record.unit, i64(errors.Unit.None))
-		testing.expect_value(t, cast(u64)record.value, word)
+		testing.expect_value(t, cast(u64) record.value, word)
 		testing.expect_value(t, record.limit, i64(max(Call_Outcome)))
 		testing.expect_value(t, record.found, 0)
 	}
+
 	count := 0
-	for word in u64(0) ..= u64(max(Call_Outcome)) {
+
+	for word in u64(0)..=u64(max(Call_Outcome)) {
 		outcome, record := outcome_of_word(word)
 		testing.expect_value(t, u64(outcome), word)
-		testing.expect_value(t, record, errors.Error_Record{})
+		testing.expect_value(t, record, errors.Error_Record {})
 		count += 1
 	}
+
 	testing.expect_value(t, count, 17)
 }
 
@@ -41,29 +45,31 @@ a_word_that_names_no_outcome_is_answer_unreadable :: proc(t: ^testing.T) {
 @(test)
 the_values_of_the_members_never_move :: proc(t: ^testing.T) {
 	values := [Call_Outcome]u64 {
-		.Succeeded                        = 0,
-		.Argument_Refused                 = 1,
-		.Nothing_Has_That_Name            = 2,
-		.Name_Already_Taken               = 3,
-		.Grant_Or_Right_Missing           = 4,
-		.Callee_Busy                      = 5,
-		.Budget_Or_Capacity_Exhausted     = 6,
-		.Wrong_State                      = 7,
-		.Another_Change_Came_First        = 8,
-		.Operation_Unsupported            = 9,
-		.Data_Damaged                     = 10,
-		.Callee_Unavailable               = 11,
-		.Stopped_After_A_Partial_Change   = 12,
-		.Callee_Stopped_During_The_Call   = 13,
+		.Succeeded = 0,
+		.Argument_Refused = 1,
+		.Nothing_Has_That_Name = 2,
+		.Name_Already_Taken = 3,
+		.Grant_Or_Right_Missing = 4,
+		.Callee_Busy = 5,
+		.Budget_Or_Capacity_Exhausted = 6,
+		.Wrong_State = 7,
+		.Another_Change_Came_First = 8,
+		.Operation_Unsupported = 9,
+		.Data_Damaged = 10,
+		.Callee_Unavailable = 11,
+		.Stopped_After_A_Partial_Change = 12,
+		.Callee_Stopped_During_The_Call = 13,
 		.Connection_Ended_During_The_Call = 14,
-		.Deadline_Passed_During_The_Call  = 15,
-		.Answer_Unreadable                = 16,
+		.Deadline_Passed_During_The_Call = 15,
+		.Answer_Unreadable = 16,
 	}
+
 	for member in Call_Outcome {
 		testing.expect(t, u64(member) == values[member], "%v has the value %d, and the contract gives %d")
 		// A completion has a kind of 32 bits: each member fits it.
 		testing.expect(t, u64(member) < 1 << 32)
 	}
+
 	testing.expect_value(t, u8(Effect_Group.Whole_Work_Done), 0)
 	testing.expect_value(t, u8(Effect_Group.Change_In_Doubt), 3)
 }
@@ -84,7 +90,7 @@ each_member_has_a_group_and_a_parent :: proc(t: ^testing.T) {
 		case .Partial_Change_Stated:
 			testing.expect_value(t, member, Call_Outcome.Stopped_After_A_Partial_Change)
 		case .Change_In_Doubt:
-			testing.expect(t, member in bit_set[Call_Outcome; u64]{.Callee_Stopped_During_The_Call, .Connection_Ended_During_The_Call, .Deadline_Passed_During_The_Call, .Answer_Unreadable}, "%v is in Change_In_Doubt, and that group keeps its members for ever")
+			testing.expect(t, member in bit_set[Call_Outcome; u64] {.Callee_Stopped_During_The_Call, .Connection_Ended_During_The_Call, .Deadline_Passed_During_The_Call, .Answer_Unreadable}, "%v is in Change_In_Doubt, and that group keeps its members for ever")
 		case .Nothing_Changed:
 		}
 		parent := PARENT_OF[member]
@@ -98,6 +104,7 @@ each_member_has_a_group_and_a_parent :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, CALL_OUTCOME_NAMES[member] != "")
 	}
+
 	for group in Effect_Group {
 		testing.expect(t, EFFECT_GROUP_NAMES[group] != "")
 	}
@@ -110,14 +117,17 @@ each_member_has_a_group_and_a_parent :: proc(t: ^testing.T) {
 each_kind_explains_an_outcome :: proc(t: ^testing.T) {
 	for kind in errors.Kind {
 		explained := 0
+
 		for member in Call_Outcome {
 			explained += int(kind in KINDS_OF[member])
 		}
+
 		testing.expect(t, explained > 0, "the kind %v explains no outcome")
 	}
+
 	for member in Call_Outcome {
 		if member == .Succeeded {
-			testing.expect_value(t, KINDS_OF[member], bit_set[errors.Kind; u64]{.None})
+			testing.expect_value(t, KINDS_OF[member], bit_set[errors.Kind; u64] {.None})
 			continue
 		}
 		testing.expect(t, .Refused in KINDS_OF[member], "Refused does not explain %v")
@@ -132,17 +142,21 @@ each_kind_explains_an_outcome :: proc(t: ^testing.T) {
 @(test)
 the_tests_of_a_callee_run_in_their_order :: proc(t: ^testing.T) {
 	testing.expect_value(t, first_outcome({}), Call_Outcome.Succeeded)
-	everything := bit_set[Callee_Test; u16]{}
+	everything := bit_set[Callee_Test; u16] {}
+
 	for test in Callee_Test {
 		everything += {test}
 	}
+
 	testing.expect_value(t, first_outcome(everything), Call_Outcome.Stopped_After_A_Partial_Change)
 	testing.expect_value(t, first_outcome({.Name_Names_Nothing, .Grant_Or_Right_Absent}), Call_Outcome.Grant_Or_Right_Missing)
 	testing.expect_value(t, first_outcome({.Argument_Breaks_A_Rule, .Grant_Or_Right_Absent}), Call_Outcome.Argument_Refused)
 	testing.expect_value(t, first_outcome({.Own_Capacity_Exhausted, .Changed_State_Then_Stopped}), Call_Outcome.Stopped_After_A_Partial_Change)
+
 	for earlier in Callee_Test {
 		testing.expect_value(t, first_outcome({earlier}), OUTCOME_OF_CALLEE_TEST[earlier])
 		testing.expect(t, effect_group_of(OUTCOME_OF_CALLEE_TEST[earlier]) != .Whole_Work_Done)
+
 		for later in Callee_Test {
 			if u8(later) <= u8(earlier) {
 				continue
@@ -150,6 +164,7 @@ the_tests_of_a_callee_run_in_their_order :: proc(t: ^testing.T) {
 			testing.expect(t, first_outcome({earlier, later}) == OUTCOME_OF_CALLEE_TEST[earlier], "the tests %v and %v hold, and the outcome is not the one of the first")
 		}
 	}
+
 	// No callee test gives a member of the path.
 	for test in Callee_Test {
 		group := effect_group_of(OUTCOME_OF_CALLEE_TEST[test])
@@ -172,10 +187,11 @@ the_tests_of_a_border_run_in_their_order :: proc(t: ^testing.T) {
 	testing.expect_value(t, outcome, Call_Outcome.Connection_Ended_During_The_Call)
 	outcome, _ = first_path_outcome({.Connection_Ended_Before_It_Left, .Deadline_Passed_After_It_Left})
 	testing.expect_value(t, outcome, Call_Outcome.Callee_Unavailable)
+
 	for test in Path_Test {
-		group := effect_group_of(OUTCOME_OF_PATH_TEST[test])
+		group  := effect_group_of(OUTCOME_OF_PATH_TEST[test])
 		before := test == .Callee_Stopped_Before_It_Read || test == .Connection_Ended_Before_It_Left
-		testing.expect(t, before ? group == .Nothing_Changed : group == .Change_In_Doubt, "the test %v gives the group %v")
+		testing.expect(t, before ?group == .Nothing_Changed: group == .Change_In_Doubt, "the test %v gives the group %v")
 	}
 }
 
@@ -196,19 +212,21 @@ a_change_then_a_refusal_is_a_partial_change :: proc(t: ^testing.T) {
 		}
 		return 0
 	}
+
 	for received in Call_Outcome {
-		for changed_before in ([2]bool{false, true}) {
+		for changed_before in ([2]bool { false, true }) {
 			given := outcome_passed_on(received, changed_before)
 			testing.expect(t, strength(effect_group_of(given)) <= strength(effect_group_of(received)), "%v passed on as %v promises more")
 			switch effect_group_of(received) {
 			case .Nothing_Changed:
-				expected := changed_before ? Call_Outcome.Stopped_After_A_Partial_Change : received
+				expected := changed_before ?Call_Outcome.Stopped_After_A_Partial_Change: received
 				testing.expect(t, given == expected, "%v after a change %v gives %v")
 			case .Whole_Work_Done, .Partial_Change_Stated, .Change_In_Doubt:
 				testing.expect_value(t, given, received)
 			}
 		}
 	}
+
 	testing.expect_value(t, outcome_passed_on(.Budget_Or_Capacity_Exhausted, true), Call_Outcome.Stopped_After_A_Partial_Change)
 	testing.expect_value(t, outcome_passed_on(.Deadline_Passed_During_The_Call, true), Call_Outcome.Deadline_Passed_During_The_Call)
 }
@@ -243,6 +261,7 @@ fail_gives_the_outcome_and_the_value_0 :: proc(t: ^testing.T) {
 		}
 		return 7, .Succeeded
 	}
+
 	outer :: proc "contextless" (fails: bool, error: ^errors.Error_Record) -> (value: i64, outcome: Call_Outcome) {
 		inner_value := inner(fails, error) or_return
 		return inner_value * 3, .Succeeded
@@ -265,22 +284,25 @@ fail_gives_the_outcome_and_the_value_0 :: proc(t: ^testing.T) {
 // record whatever its values hold.
 @(test)
 the_border_of_a_completion_reads_its_outcome :: proc(t: ^testing.T) {
-	for word in ([]u32{u32(max(Call_Outcome)) + 1, max(u32)}) {
+	for word in ([]u32 { u32(max(Call_Outcome)) + 1, max(u32) }) {
 		outcome, record := completion_outcome(word, {0 = 5})
 		testing.expect(t, outcome == .Answer_Unreadable && record.kind == i64(errors.Kind.Bad_Value), "the word %d gives %v")
 	}
+
 	bad_records := errors.Error_Record.[{}, {kind = i64(max(errors.Kind)) + 1}, {kind = -1}, {kind = i64(errors.Kind.Device), unit = i64(max(errors.Unit)) + 1}]
+
 	for bad in bad_records {
 		outcome, record := completion_outcome(u32(Call_Outcome.Callee_Unavailable), errors.completion_values(bad))
 		testing.expect(t, outcome == .Answer_Unreadable && record.kind == i64(errors.Kind.Malformed), "the record %v gives %v")
 	}
+
 	device := errors.error_make(.Device, .None, 0, 4)
 	outcome, record := completion_outcome(u32(Call_Outcome.Callee_Unavailable), errors.completion_values(device))
 	testing.expect_value(t, outcome, Call_Outcome.Callee_Unavailable)
 	testing.expect_value(t, record, device)
 	outcome, record = completion_outcome(0, {1, 2, 3, 4, 5, 6, 7})
 	testing.expect_value(t, outcome, Call_Outcome.Succeeded)
-	testing.expect_value(t, record, errors.Error_Record{})
+	testing.expect_value(t, record, errors.Error_Record {})
 }
 
 // A record whose kind its outcome does not explain goes out with the kind
@@ -288,11 +310,11 @@ the_border_of_a_completion_reads_its_outcome :: proc(t: ^testing.T) {
 // record that the outcome explains goes out as it is.
 @(test)
 a_record_is_explained_by_its_outcome :: proc(t: ^testing.T) {
-	device := errors.error_make(.Device, .Bytes, 1, 2, 3, 4)
+	device    := errors.error_make(.Device, .Bytes, 1, 2, 3, 4)
 	explained := record_explained(.Argument_Refused, device)
 	testing.expect_value(t, explained.kind, i64(errors.Kind.Refused))
 	testing.expect(t, explained.unit == device.unit && explained.argument == 1 && explained.value == 2 && explained.limit == 3 && explained.found == 4)
-	unknown := device
+	unknown     := device
 	unknown.kind = i64(max(errors.Kind)) + 1
 	testing.expect_value(t, record_explained(.Callee_Unavailable, unknown).kind, i64(errors.Kind.Refused))
 	testing.expect_value(t, record_explained(.Callee_Unavailable, device), device)

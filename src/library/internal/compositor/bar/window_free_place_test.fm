@@ -4,7 +4,7 @@
 #import "std:testing"
 
 @(private = "file")
-FREE_PLACE_WORK :: Box{0, HEIGHT, 1536, 832}
+FREE_PLACE_WORK :: Box {0, HEIGHT, 1536, 832}
 
 @(private = "file")
 FREE_PLACE_TITLE :: 30
@@ -12,12 +12,13 @@ FREE_PLACE_TITLE :: 30
 @(private = "file")
 free_place_covers :: proc(place: Box, shown: []Box) -> bool {
 	for box in shown {
-		width := min(place.x + place.width, box.x + box.width) - max(place.x, box.x)
+		width  := min(place.x + place.width, box.x + box.width) - max(place.x, box.x)
 		height := min(place.y + place.height, box.y + box.height) - max(place.y, box.y)
 		if width > 0 && height > 0 {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -34,8 +35,8 @@ a_new_window_at_the_edges_of_the_work_area :: proc(t: ^testing.T) {
 	testing.expect(t, !found)
 	_, _, found = new_window_free_place(FREE_PLACE_WORK, nil, 100, 0, FREE_PLACE_TITLE)
 	testing.expect(t, !found)
-	whole_width := FREE_PLACE_WORK.width - 2 * PLACE_GAP
-	whole_height := FREE_PLACE_WORK.height - 2 * PLACE_GAP
+	whole_width       := FREE_PLACE_WORK.width - 2 * PLACE_GAP
+	whole_height      := FREE_PLACE_WORK.height - 2 * PLACE_GAP
 	x, y, whole_found := new_window_free_place(FREE_PLACE_WORK, nil, whole_width, whole_height, FREE_PLACE_TITLE)
 	testing.expect(t, whole_found)
 	testing.expect_value(t, x, FREE_PLACE_WORK.x + PLACE_GAP)
@@ -56,36 +57,40 @@ a_new_window_at_the_edges_of_the_work_area :: proc(t: ^testing.T) {
 @(test)
 a_new_window_in_a_full_work_area_covers_no_title :: proc(t: ^testing.T) {
 	// One window that fills the work area but a band at its top for titles.
-	full := []Box{{0, FREE_PLACE_WORK.y + 200, FREE_PLACE_WORK.width, FREE_PLACE_WORK.height - 200}}
+	full        := []Box {{0, FREE_PLACE_WORK.y + 200, FREE_PLACE_WORK.width, FREE_PLACE_WORK.height - 200}}
 	x, y, found := new_window_free_place(FREE_PLACE_WORK, full, 400, 300, FREE_PLACE_TITLE)
 	testing.expect(t, found)
-	place := Box{x, y, 400, 300}
+	place := Box {x, y, 400, 300}
 	testing.expect(t, free_place_inside_work(place))
-	title := Box{full[0].x, full[0].y, full[0].width, FREE_PLACE_TITLE}
-	testing.expect(t, !free_place_covers(place, []Box{title}))
+	title := Box {full[0].x, full[0].y, full[0].width, FREE_PLACE_TITLE}
+	testing.expect(t, !free_place_covers(place, []Box {title}))
 	// A cascade of eight windows whose titles cover each cascade place.
 	cascade: [CASCADE_COUNT + 2]Box
 	cascade[0] = {0, FREE_PLACE_WORK.y, FREE_PLACE_WORK.width, FREE_PLACE_WORK.height}
-	for step in 0 ..< CASCADE_COUNT {
+
+	for step in 0..<CASCADE_COUNT {
 		cascade[step + 1] = {FREE_PLACE_WORK.x + CASCADE_X + step * CASCADE_STEP_X, FREE_PLACE_WORK.y + CASCADE_Y - HEIGHT + step * CASCADE_STEP_Y, 400, 300}
 	}
+
 	x, y, found = new_window_free_place(FREE_PLACE_WORK, cascade[:CASCADE_COUNT + 1], 400, 300, FREE_PLACE_TITLE)
 	testing.expect(t, found)
 	testing.expect(t, free_place_inside_work({x, y, 400, 300}))
 	// The arrangement of the main machine test: a large window that fits
 	// nowhere free covers no title when a place under the titles exists,
 	// and covers the least title when none does.
-	desk := []Box{{8, 40, 803, 486}, {24, 408, 482, 352}, {568, 40, 522, 672}, {520, 408, 482, 352}, {232, 144, 322, 232}}
+	desk       := []Box {{8, 40, 803, 486}, {24, 408, 482, 352}, {568, 40, 522, 672}, {520, 408, 482, 352}, {232, 144, 322, 232}}
 	x, y, found = new_window_free_place(FREE_PLACE_WORK, desk, 978, 742, FREE_PLACE_TITLE)
 	testing.expect(t, found)
-	big := Box{x, y, 978, 742}
+	big := Box {x, y, 978, 742}
 	testing.expect(t, free_place_inside_work(big))
-	monitor_title := Box{568, 40, 522, FREE_PLACE_TITLE}
-	testing.expect(t, !free_place_covers(big, []Box{monitor_title}), "covers the title of the window at 568,40")
+	monitor_title := Box {568, 40, 522, FREE_PLACE_TITLE}
+	testing.expect(t, !free_place_covers(big, []Box {monitor_title}), "covers the title of the window at 568,40")
 	many: [100]Box
-	for index in 0 ..< len(many) {
+
+	for index in 0..<len(many) {
 		many[index] = {index * 15, FREE_PLACE_WORK.y, 10, 10}
 	}
+
 	_, _, found = new_window_free_place(FREE_PLACE_WORK, many[:], 100, 100, FREE_PLACE_TITLE)
 	testing.expect(t, found)
 }
@@ -99,24 +104,26 @@ a_new_window_in_a_full_work_area_covers_no_title :: proc(t: ^testing.T) {
 a_new_window_covers_no_shown_window_when_there_is_room :: proc(t: ^testing.T) {
 	shown: [8]Box
 	shown_count := 0
-	sizes := ([2]int).[{560, 420}, {520, 640}, {480, 320}]
+	sizes       := ([2]int).[{560, 420}, {520, 640}, {480, 320}]
+
 	for size in sizes {
 		x, y, found := new_window_free_place(FREE_PLACE_WORK, shown[:shown_count], size[0], size[1], FREE_PLACE_TITLE)
 		testing.expect(t, found)
-		place := Box{x, y, size[0], size[1]}
+		place := Box {x, y, size[0], size[1]}
 		testing.expect(t, !free_place_covers(place, shown[:shown_count]), "new window covers a shown window")
 		testing.expect(t, free_place_inside_work(place))
 		shown[shown_count] = place
-		shown_count += 1
+		shown_count       += 1
 	}
+
 	// A bar at the bottom: the work area starts at 0.
-	bottom_work := Box{0, 0, 1536, 832}
+	bottom_work := Box {0, 0, 1536, 832}
 	x, y, found := new_window_free_place(bottom_work, nil, 560, 420, FREE_PLACE_TITLE)
 	testing.expect(t, found)
 	testing.expect_value(t, x, PLACE_GAP)
 	testing.expect_value(t, y, PLACE_GAP)
 	// A wide window on the left: the new one goes under it, where it fits.
-	wide := []Box{{PLACE_GAP, FREE_PLACE_WORK.y + PLACE_GAP, 1200, 300}}
+	wide       := []Box {{PLACE_GAP, FREE_PLACE_WORK.y + PLACE_GAP, 1200, 300}}
 	x, y, found = new_window_free_place(FREE_PLACE_WORK, wide, 600, 300, FREE_PLACE_TITLE)
 	testing.expect(t, found)
 	testing.expect(t, !free_place_covers({x, y, 600, 300}, wide))

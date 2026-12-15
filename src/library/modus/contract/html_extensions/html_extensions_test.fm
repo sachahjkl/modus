@@ -40,37 +40,37 @@ doctype_quirks_classification :: proc(t: ^testing.T) {
 
 	// Legacy public and system IDs -> Quirks.
 	testing.expect_value(t, doctype_classify_quirks({
-		name          = "html",
-		public_id     = "-//W3C//DTD HTML 4.0 Transitional//EN",
-		has_public_id = true,
-	}), Html_Quirks_Mode.Quirks)
+				name      = "html",
+				public_id = "-//W3C//DTD HTML 4.0 Transitional//EN",
+				has_public_id = true,
+			}), Html_Quirks_Mode.Quirks)
 	testing.expect_value(t, doctype_classify_quirks({
-		name          = "html",
-		system_id     = "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd",
-		has_system_id = true,
-	}), Html_Quirks_Mode.Quirks)
+				name      = "html",
+				system_id = "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd",
+				has_system_id = true,
+			}), Html_Quirks_Mode.Quirks)
 
 	// HTML 4.01 Transitional without system ID -> Quirks; with system ID -> Limited_Quirks.
 	testing.expect_value(t, doctype_classify_quirks({
-		name          = "html",
-		public_id     = "-//W3C//DTD HTML 4.01 Transitional//EN",
-		has_public_id = true,
-		has_system_id = false,
-	}), Html_Quirks_Mode.Quirks)
+				name      = "html",
+				public_id = "-//W3C//DTD HTML 4.01 Transitional//EN",
+				has_public_id = true,
+				has_system_id = false,
+			}), Html_Quirks_Mode.Quirks)
 	testing.expect_value(t, doctype_classify_quirks({
-		name          = "html",
-		public_id     = "-//W3C//DTD HTML 4.01 Transitional//EN",
-		has_public_id = true,
-		system_id     = "http://www.w3.org/TR/html4/loose.dtd",
-		has_system_id = true,
-	}), Html_Quirks_Mode.Limited_Quirks)
+				name      = "html",
+				public_id = "-//W3C//DTD HTML 4.01 Transitional//EN",
+				has_public_id = true,
+				system_id     = "http://www.w3.org/TR/html4/loose.dtd",
+				has_system_id = true,
+			}), Html_Quirks_Mode.Limited_Quirks)
 
 	// XHTML 1.0 Transitional -> Limited_Quirks.
 	testing.expect_value(t, doctype_classify_quirks({
-		name          = "html",
-		public_id     = "-//W3C//DTD XHTML 1.0 Transitional//EN",
-		has_public_id = true,
-	}), Html_Quirks_Mode.Limited_Quirks)
+				name      = "html",
+				public_id = "-//W3C//DTD XHTML 1.0 Transitional//EN",
+				has_public_id = true,
+			}), Html_Quirks_Mode.Limited_Quirks)
 }
 
 @(test)
@@ -99,15 +99,18 @@ insertion_mode_transitions_and_bounds :: proc(t: ^testing.T) {
 	testing.expect_value(t, html_mode_enter_select(&fs), Html_Extension_Refusal.Bad_Mode)
 
 	// <template> nesting up to capacity + overflow refusal + clean pop back.
-	for _ in 0 ..< TEMPLATE_MODE_STACK_CAPACITY {
+	for _ in 0..<TEMPLATE_MODE_STACK_CAPACITY {
 		testing.expect_value(t, html_mode_enter_template(&s), Html_Extension_Refusal.None)
 		testing.expect_value(t, html_mode_is_inert(&s), true)
 	}
+
 	testing.expect_value(t, html_mode_enter_template(&s), Html_Extension_Refusal.Stack_Overflow)
 	testing.expect_value(t, s.template_depth, u16(TEMPLATE_MODE_STACK_CAPACITY))
-	for _ in 0 ..< TEMPLATE_MODE_STACK_CAPACITY {
+
+	for _ in 0..<TEMPLATE_MODE_STACK_CAPACITY {
 		testing.expect_value(t, html_mode_leave_template(&s), Html_Extension_Refusal.None)
 	}
+
 	testing.expect_value(t, html_mode_is_inert(&s), false)
 	testing.expect_value(t, s.mode, Html_Insertion_Mode.In_Body)
 	testing.expect_value(t, html_mode_leave_template(&s), Html_Extension_Refusal.Stack_Underflow)
@@ -170,7 +173,7 @@ script_data_escaped_and_double_escaped :: proc(t: ^testing.T) {
 	testing.expect_value(t, body2[aend:], "after")
 
 	// Truncated script inside escaped comment returns Script_Unterminated.
-	body3 := "<!-- <script>var s = '</script>'"
+	body3        := "<!-- <script>var s = '</script>'"
 	_, _, st, ref = script_data_scan_end(body3)
 	testing.expect_value(t, ref, Html_Extension_Refusal.Script_Unterminated)
 	testing.expect_value(t, st, Script_Data_State.Escaped)
@@ -179,7 +182,7 @@ script_data_escaped_and_double_escaped :: proc(t: ^testing.T) {
 @(test)
 named_entities_sorted_and_decoded :: proc(t: ^testing.T) {
 	// Verify table is strictly sorted so binary search can never miss an entry.
-	for i in 1 ..< len(NAMED_ENTITIES) {
+	for i in 1..<len(NAMED_ENTITIES) {
 		testing.expect(t, NAMED_ENTITIES[i - 1].name < NAMED_ENTITIES[i].name)
 	}
 
@@ -189,7 +192,7 @@ named_entities_sorted_and_decoded :: proc(t: ^testing.T) {
 		buf[0] = '&'
 		copy(buf[1:], e.name)
 		buf[1 + len(e.name)] = ';'
-		r1, r2, ref := decode_named_entity(string(buf[:len(e.name) + 2]))
+		r1, r2, ref         := decode_named_entity(string(buf[:len(e.name) + 2]))
 		testing.expect_value(t, ref, Html_Extension_Refusal.None)
 		testing.expect_value(t, r1, e.codepoint)
 		testing.expect_value(t, r2, e.second_codepoint)
@@ -206,7 +209,7 @@ named_entities_sorted_and_decoded :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(utf8_buf[:n]), "—")
 
 	// Undersized output buffer refuses without mutating caller buffer.
-	tiny := [2]u8{0xAA, 0xBB}
+	tiny  := [2]u8 {0xAA, 0xBB}
 	n, ref = decode_entity_to_utf8("&euro;", tiny[:])
 	testing.expect_value(t, ref, Html_Extension_Refusal.Buffer_Too_Small)
 	testing.expect_value(t, n, 0)

@@ -46,20 +46,20 @@ SEARCH_CAPACITY :: 64 // The bytes of a search of the history.
 PROCESS_NAME_CAPACITY :: 64
 
 Completion :: struct {
-	mode:           List_Mode,
-	escaped:        bool, // Escape closed the list: the next character opens it again.
-	list_changed:   bool, // The terminal does not show the list of this record yet.
-	place:          line_editor.Completion_Context, // Names: where the caret was when the list was made.
-	names:          Candidate_Table,
-	ranked:         [line_editor.RANKED_CAPACITY]line_editor.Ranked,
-	ranked_count:   int,
-	matched_count:  int, // All the names that matched, kept in ranked or not.
-	chosen:         int, // In ranked.
-	first_shown:    int, // The first row of ranked that the terminal shows.
-	search:         [SEARCH_CAPACITY]u8,
-	search_count:   int,
-	process_names:  [PROCESS_NAME_CAPACITY]system.Name, // The processes that run, for a list in quotes.
-	process_count:  int,
+	mode:         List_Mode,
+	escaped:      bool, // Escape closed the list: the next character opens it again.
+	list_changed: bool, // The terminal does not show the list of this record yet.
+	place:        line_editor.Completion_Context, // Names: where the caret was when the list was made.
+	names:        Candidate_Table,
+	ranked:       [line_editor.RANKED_CAPACITY]line_editor.Ranked,
+	ranked_count: int,
+	matched_count: int, // All the names that matched, kept in ranked or not.
+	chosen:        int, // In ranked.
+	first_shown:   int, // The first row of ranked that the terminal shows.
+	search:        [SEARCH_CAPACITY]u8,
+	search_count:  int,
+	process_names: [PROCESS_NAME_CAPACITY]system.Name, // The processes that run, for a list in quotes.
+	process_count: int,
 	// The names of the processes are kept for one quote: where it starts,
 	// and the count of the lines that ran when they were read.
 	processes_kept:  bool,
@@ -68,7 +68,7 @@ Completion :: struct {
 	// The measure of the cost of one key: the longest ranking so far, and
 	// the count of rankings.
 	longest_ranking: u64, // Nanoseconds.
-	rankings:       u64,
+	rankings:        u64,
 	// What the terminal shows under the line now, to send only a change.
 	hint_shown:      [2 * terminal.RUN_LIMIT]u8, // The long form, then the short form.
 	hint_count:      int,
@@ -78,14 +78,14 @@ Completion :: struct {
 	// file and the index of the enum, for the display text at the right of
 	// each member. members_file nil: the members are those of a status
 	// field, whose number is the word of their contract enum.
-	members_file:    []u8,
-	members_enum:    u32,
+	members_file: []u8,
+	members_enum: u32,
 	// The description of the table of a stage `facts(...)`, whose fields
 	// the list offers in a condition after it.
-	description:     [DESCRIPTION_SIZE]u8,
+	description: [DESCRIPTION_SIZE]u8,
 	// 1-based index into lexicon_completions when completing outputs of a
 	// lexicon after `owner.`; 0 for any other completion list.
-	member_lexicon:  int,
+	member_lexicon: int,
 }
 
 completion: Completion
@@ -111,12 +111,14 @@ lexicon_completion_register :: proc "contextless" (owner: string, evaluation: []
 		return false
 	}
 	slot: ^Lexicon_Completion_Entry
+
 	for &entry in lexicon_completions {
 		if entry.active && string(entry.name_bytes[:entry.name_length]) == owner {
 			slot = &entry
 			break
 		}
 	}
+
 	if slot == nil {
 		for &entry in lexicon_completions {
 			if !entry.active {
@@ -135,9 +137,11 @@ lexicon_completion_register :: proc "contextless" (owner: string, evaluation: []
 	slot^ = {active = true, output_count = min(count, LEXICON_COMPLETION_OUTPUTS)}
 	copy(slot.name_bytes[:], owner)
 	slot.name_length = u8(len(owner))
-	for index in 0 ..< slot.output_count {
+
+	for index in 0..<slot.output_count {
 		slot.outputs[index] = outputs_buf[index]
 	}
+
 	return true
 }
 
@@ -172,7 +176,7 @@ edit_key_of :: proc "contextless" (pressed: Key) -> line_editor.Edit_Key {
 	case display.KEY_DELETE:
 		return .Delete
 	}
-	return line_editor.printable(pressed.character) ? .Character : .None
+	return line_editor.printable(pressed.character) ? .Character: .None
 }
 
 // completion_key gives a key to the list that is open, and Control-R and
@@ -180,8 +184,8 @@ edit_key_of :: proc "contextless" (pressed: Key) -> line_editor.Edit_Key {
 // for the line.
 completion_key :: proc "contextless" (pressed: Key) -> (taken: bool) {
 	control := pressed.modifiers & display.MODIFIER_CONTROL != 0
-	older := control && pressed.character == 'r'
-	newer := control && pressed.character == 's'
+	older   := control && pressed.character == 'r'
+	newer   := control && pressed.character == 's'
 	switch completion.mode {
 	case .Closed:
 		if older && !development_console {
@@ -238,7 +242,7 @@ completion_key :: proc "contextless" (pressed: Key) -> (taken: bool) {
 		// A machine test takes the picture of the search after this line:
 		// the list that the terminal shows then has the search and its choice.
 		if completion.mode == .History {
-			system.log_fact(.Info, History_Search_Chose{row = u64(completion.chosen + 1), rows = u64(completion.ranked_count), search = value_kinds.text_field(string(completion.search[:completion.search_count]), SEARCH_FIELD_BYTES)})
+			system.log_fact(.Info, History_Search_Chose {row = u64(completion.chosen + 1), rows = u64(completion.ranked_count), search = value_kinds.text_field(string(completion.search[:completion.search_count]), SEARCH_FIELD_BYTES)})
 		}
 		// While the search is open, each key is for the search.
 		return true
@@ -276,16 +280,16 @@ completion_tab :: proc "contextless" () {
 	buffer: [terminal.RUN_LIMIT]u8
 	runs: [code_runs.CODE_RUN_LIMIT]code_runs.Code_Run
 	_, _, run_count := candidate_row_runs(&buffer, candidate^, runs[:])
-	system.log_fact(.Info, Completion_List_Opened{matched_names = u64(completion.matched_count), names = u64(completion.names.count), longest_ranking = value_kinds.Time_In_Microseconds(completion.longest_ranking / 1000), rankings = completion.rankings, code_runs = u64(run_count)}, completion.place.query, candidate.name)
+	system.log_fact(.Info, Completion_List_Opened {matched_names = u64(completion.matched_count), names = u64(completion.names.count), longest_ranking = value_kinds.Time_In_Microseconds(completion.longest_ranking / 1000), rankings = completion.rankings, code_runs = u64(run_count)}, completion.place.query, candidate.name)
 }
 
 completion_close :: proc "contextless" () {
 	if completion.mode != .Closed {
 		completion.list_changed = true
 	}
-	completion.mode = .Closed
+	completion.mode         = .Closed
 	completion.ranked_count = 0
-	completion.escaped = false
+	completion.escaped      = false
 }
 
 // list_move moves the choice; the rows shown follow it.
@@ -317,8 +321,8 @@ completion_view_move :: proc "contextless" (first: int) {
 	if first_shown == completion.first_shown {
 		return
 	}
-	completion.first_shown = first_shown
-	completion.chosen = clamp(completion.chosen, first_shown, first_shown + terminal.LIST_ROWS - 1)
+	completion.first_shown  = first_shown
+	completion.chosen       = clamp(completion.chosen, first_shown, first_shown + terminal.LIST_ROWS - 1)
 	completion.list_changed = true
 }
 
@@ -340,7 +344,7 @@ command_kind :: proc "contextless" (item: ^Command) -> line_editor.Candidate_Kin
 	if item.run != nil {
 		return .Command
 	}
-	return item.record != 0 ? .Record : .Export
+	return item.record != 0 ? .Record: .Export
 }
 
 // names_of_a_call fills a table of candidates when the caret is in an
@@ -351,7 +355,7 @@ command_kind :: proc "contextless" (item: ^Command) -> line_editor.Candidate_Kin
 // The first thread calls it, with the edit line that it owns.
 names_of_a_call :: proc "contextless" (table: ^Candidate_Table, place: line_editor.Completion_Context, text: string, caret: int) -> bool {
 	table.count, table.dropped = 0, 0
-	name, parameter, found := console_language.call_parameter_at_caret(text, caret)
+	name, parameter, found    := console_language.call_parameter_at_caret(text, caret)
 	if !found {
 		return false
 	}
@@ -360,7 +364,7 @@ names_of_a_call :: proc "contextless" (table: ^Candidate_Table, place: line_edit
 		return false
 	}
 	call_start := int(uintptr(raw_data(name)) - uintptr(raw_data(text)))
-	piped := console_language.pipe_before(text, call_start)
+	piped      := console_language.pipe_before(text, call_start)
 	// Each name after the first of a list of field names is the same
 	// parameter.
 	if item.parameter_count > 0 && parameter >= item.parameter_count && item.parameter_forms[item.parameter_count - 1] == .Field_Names {
@@ -378,6 +382,7 @@ names_of_a_call :: proc "contextless" (table: ^Candidate_Table, place: line_edit
 			for known, index in fact_names[:fact_name_count] {
 				candidate_add(table, known, .Fact_Type, index)
 			}
+
 			return true
 		case .Member:
 			for known, index in fact_names[:fact_name_count] {
@@ -386,6 +391,7 @@ names_of_a_call :: proc "contextless" (table: ^Candidate_Table, place: line_edit
 					candidate_add(table, type_name, .Fact_Type, index)
 				}
 			}
+
 			return true
 		case .None, .Quoted:
 		}
@@ -403,12 +409,14 @@ names_of_a_call :: proc "contextless" (table: ^Candidate_Table, place: line_edit
 		described := module.record_type(file, detail) or {
 			return false
 		}
-		for number in 0 ..< described.field_count {
+
+		for number in 0..<described.field_count {
 			field_item, field_ok := module.field(file, described, number)
 			if field_ok {
 				candidate_add(table, module.string_at(file, field_item.name_offset, field_item.name_count), .Field, int(number))
 			}
 		}
+
 		return true
 	case .Condition:
 		if place.place != .Name || !piped {
@@ -427,14 +435,17 @@ names_of_a_call :: proc "contextless" (table: ^Candidate_Table, place: line_edit
 		before := completion_token_before(text, place.word_start)
 		if before.kind == .Operator && (text[before.start] == '=' || text[before.start] == '<' || text[before.start] == '>') {
 			field_token := before
+
 			for field_token.kind == .Operator && field_token.start > 0 {
 				field_token = completion_token_before(text, field_token.start)
 			}
+
 			if field_token.kind != .Name {
 				return true
 			}
 			field_name := text[field_token.start:field_token.end]
-			for number in 0 ..< described.field_count {
+
+			for number in 0..<described.field_count {
 				field_item, field_ok := module.field(file, described, number)
 				if !field_ok || module.string_at(file, field_item.name_offset, field_item.name_count) != field_name {
 					continue
@@ -443,22 +454,26 @@ names_of_a_call :: proc "contextless" (table: ^Candidate_Table, place: line_edit
 				if kind, _ := module.field_kind(field_item); kind != .Status || !which_ok {
 					return true
 				}
-				for word in 0 ..< module.contract_enum_member_count(which) {
+
+				for word in 0..<module.contract_enum_member_count(which) {
 					if member, named := module.contract_enum_member_name(which, word); named {
 						candidate_add(table, member, .Member, int(which))
 					}
 				}
 			}
+
 			return true
 		}
+
 		// Before the operator: the fields. The number of a field is its
 		// place in the record, for what the list says of it.
-		for number in 0 ..< described.field_count {
+		for number in 0..<described.field_count {
 			field_item, field_ok := module.field(file, described, number)
 			if field_ok {
 				candidate_add(table, module.string_at(file, field_item.name_offset, field_item.name_count), .Field, int(number))
 			}
 		}
+
 		return true
 	}
 	return false
@@ -475,13 +490,17 @@ groups_at :: console_language.groups_at
 // spaces: the name of a call before its '('.
 name_before :: proc "contextless" (text: string, place: int) -> (name: string, start: int) {
 	end := clamp(place, 0, len(text))
+
 	for end > 0 && text[end - 1] == ' ' {
 		end -= 1
 	}
+
 	start = end
+
 	for start > 0 && (console_language.name_first(text[start - 1]) || console_language.digit(text[start - 1]) || text[start - 1] == '.') {
 		start -= 1
 	}
+
 	return text[start:end], start
 }
 
@@ -506,7 +525,7 @@ names_of_a_record_literal :: proc "contextless" (table: ^Candidate_Table, place:
 	if !found || depth < 2 || groups[depth - 1].opener != .Brace || groups[depth - 2].opener != .Parenthesis {
 		return false
 	}
-	literal, call := groups[depth - 1], groups[depth - 2]
+	literal, call    := groups[depth - 1], groups[depth - 2]
 	name, name_start := name_before(text, call.start)
 	item := completion_command(name)
 	if item == nil || item.run != nil || item.record != 0 {
@@ -514,11 +533,12 @@ names_of_a_record_literal :: proc "contextless" (table: ^Candidate_Table, place:
 	}
 	// The parameter: by the name before "= {", or by the place of the
 	// argument, after the value on the left of a "|>".
-	parameter := call.commas + (console_language.pipe_before(text, name_start) ? 1 : 0)
-	equal := completion_token_before(text, literal.start)
+	parameter := call.commas + (console_language.pipe_before(text, name_start) ?1: 0)
+	equal     := completion_token_before(text, literal.start)
 	if equal.kind == .Operator && text[equal.start] == '=' {
 		argument_name, _ := name_before(text, equal.start)
-		parameter = -1
+		parameter         = -1
+
 		for parameter_name, index in item.parameter_names[:clamp(item.parameter_count, 0, ARGUMENT_CAPACITY)] {
 			if parameter_name != "" && parameter_name == argument_name {
 				parameter = index
@@ -533,12 +553,14 @@ names_of_a_record_literal :: proc "contextless" (table: ^Candidate_Table, place:
 	described := module.record_type(file, detail) or {
 		return false
 	}
-	for number in 0 ..< described.field_count {
+
+	for number in 0..<described.field_count {
 		field_item, field_ok := module.field(file, described, number)
 		if field_ok {
 			candidate_add(table, module.string_at(file, field_item.name_offset, field_item.name_count), .Field, int(number))
 		}
 	}
+
 	return true
 }
 
@@ -555,10 +577,11 @@ parameter_names_add :: proc "contextless" (table: ^Candidate_Table, place: line_
 		return
 	}
 	name, _ := name_before(text, groups[depth - 1].start)
-	item := completion_command(name)
+	item    := completion_command(name)
 	if item == nil {
 		return
 	}
+
 	for parameter_name, index in item.parameter_names[:clamp(item.parameter_count, 0, ARGUMENT_CAPACITY)] {
 		if item.parameter_forms[index] == .Expression {
 			candidate_add(table, parameter_name, .Field, index)
@@ -580,6 +603,7 @@ bindings_add :: proc "contextless" (table: ^Candidate_Table, place: line_editor.
 	}
 	tokens: [BINDING_CAPACITY]console_language.Token
 	count := console_language.parameters_at(text, place.word_start, tokens[:])
+
 	for token, index in tokens[:count] {
 		if token.end - token.start > BINDING_NAME_SIZE {
 			continue
@@ -592,10 +616,12 @@ bindings_add :: proc "contextless" (table: ^Candidate_Table, place: line_editor.
 // completion_token_before gives the token that ends at or before a byte
 // place: the last token of text[:place].
 completion_token_before :: proc "contextless" (text: string, place: int) -> console_language.Token {
-	last := console_language.Token{}
+	last := console_language.Token {}
+
 	for token := console_language.token_next(text, 0); token.kind != .None && token.end <= place; token = console_language.token_next(text, token.end) {
 		last = token
 	}
+
 	return last
 }
 
@@ -614,7 +640,8 @@ completion_pipe_left :: proc "contextless" (text: string, start_asked: int) -> (
 	if completion_tree.refusal.refusal != .None {
 		return lex_parser.NO_NODE, false
 	}
-	for i in 0 ..< completion_tree.node_count {
+
+	for i in 0..<completion_tree.node_count {
 		n := &completion_tree.nodes[i]
 		if n.kind == .Pipe {
 			left, right := lex_parser.node_binary_children(&completion_tree, lex_parser.Node_Index(i))
@@ -623,6 +650,7 @@ completion_pipe_left :: proc "contextless" (text: string, start_asked: int) -> (
 			}
 		}
 	}
+
 	return lex_parser.NO_NODE, false
 }
 
@@ -651,22 +679,27 @@ names_collect :: proc "contextless" (table: ^Candidate_Table, place: line_editor
 		for &item, index in commands[:command_count] {
 			candidate_add(table, item.name, command_kind(&item), index)
 		}
+
 		// The name of the evaluation, which no command of the table has: its
 		// number is past them.
 		candidate_add(table, lex_evaluator.MAP_NAME, .Command, command_count)
 		entries := system.image_entries(image)
+
 		for index in completion_image_indices() {
 			name := system.name_of(entries[index].name[:])
 			if !service_connected(name) do candidate_add(table, name, .Service, int(index))
 		}
+
 		for &sandbox, index in sandboxes {
 			if sandbox.service && !sandbox.quiet {
 				candidate_add(table, sandbox.name, .Service, index)
 			}
 		}
+
 		for &variable, index in variables {
 			candidate_add(table, string(variable.name[:clamp(variable.name_count, 0, VARIABLE_NAME_SIZE)]), .Variable, index)
 		}
+
 		// The processes that the console started with a record output: the
 		// owners of typed names.
 		for &owner, index in stream_owners {
@@ -679,32 +712,37 @@ names_collect :: proc "contextless" (table: ^Candidate_Table, place: line_editor
 		owner := place.owner
 		if file := completion_image_file(owner); len(file) != 0 {
 			head, _ := module.header(file)
-			for index in 1 ..< module.count(file, .Exports) {
+
+			for index in 1..<module.count(file, .Exports) {
 				function := module.function(file, index) or_continue
 				if index == head.entry_export || !callable_by_console(file, function) do continue
 				name := module.string_at(file, function.name_offset, function.name_count)
 				candidate_add(table, name, .Export, COMMAND_CAPACITY + int(index))
 			}
 		}
+
 		for &item, index in commands[:command_count] {
 			if len(item.name) > len(owner) + 1 && item.name[:len(owner)] == owner && item.name[len(owner)] == '.' {
 				candidate_add(table, item.name[len(owner) + 1:], command_kind(&item), index)
 			}
 		}
+
 		// The record outputs of a process that the console started or of a
 		// service that it connected: the typed names "owner.output".
 		if found, found_ok := stream_owner_find(owner, false); found_ok {
-			for row in 1 ..= console_stream.record_output_count(found.file) {
+			for row in 1..=console_stream.record_output_count(found.file) {
 				if value, _, _, ok := module.record_output(found.file, row); ok && value.record != 0 {
 					candidate_add(table, module.string_at(found.file, value.name_offset, value.name_count), .Stream, int(row))
 				}
 			}
-			for row in 1 ..= console_stream.record_input_count(found.file) {
+
+			for row in 1..=console_stream.record_input_count(found.file) {
 				if value, _, _, _, ok := module.record_input(found.file, row); ok && value.record != 0 {
 					candidate_add(table, module.string_at(found.file, value.name_offset, value.name_count), .Stream, int(row))
 				}
 			}
 		}
+
 		// Described outputs of a loaded or inspected lexicon: show each output
 		// name beside its about sentence.
 		for &entry, lex_index in lexicon_completions {
@@ -712,9 +750,11 @@ names_collect :: proc "contextless" (table: ^Candidate_Table, place: line_editor
 				if table == &completion.names {
 					completion.member_lexicon = lex_index + 1
 				}
-				for out_index in 0 ..< entry.output_count {
+
+				for out_index in 0..<entry.output_count {
 					candidate_add(table, lexicon_metadata.output_summary_name(&entry.outputs[out_index]), .Field, out_index)
 				}
+
 				break
 			}
 		}
@@ -729,6 +769,7 @@ names_collect :: proc "contextless" (table: ^Candidate_Table, place: line_editor
 			}
 		case "connect", "stop", "grants", "revoke":
 			processes_collect(place.word_start)
+
 			for &name, index in completion.process_names[:completion.process_count] {
 				candidate_add(table, system.name_of(name[:]), .Process, index)
 			}
@@ -736,9 +777,11 @@ names_collect :: proc "contextless" (table: ^Candidate_Table, place: line_editor
 			for &item, index in commands[:command_count] {
 				candidate_add(table, item.name, .Command, index)
 			}
+
 			if development_console {
 				return
 			}
+
 			for &topic, index in HELP_TOPICS {
 				if command_find(topic.name) == nil {
 					candidate_add(table, topic.name, .Command, command_count + index)
@@ -769,9 +812,11 @@ processes_collect :: proc "contextless" (quote_place: int) {
 				completion.process_count += 1
 			}
 		}
+
 		return
 	}
-	for slot in 1 ..< report.process_slots {
+
+	for slot in 1..<report.process_slots {
 		if completion.process_count == PROCESS_NAME_CAPACITY {
 			break
 		}
@@ -800,14 +845,17 @@ completion_member_names: [CANDIDATE_CAPACITY * (module.ENUM_MEMBER_NAME_CAPACITY
 // Enum_Set parameter, less those already in the set. It gives the place of
 // the completion, and false for another place.
 members_of_an_argument :: proc "contextless" (table: ^Candidate_Table, text: string, caret_asked: int, by_tab: bool) -> (place: line_editor.Completion_Context, is_member: bool) {
-	caret := clamp(caret_asked, 0, len(text))
+	caret      := clamp(caret_asked, 0, len(text))
 	start, end := caret, caret
+
 	for start > 0 && line_editor.name_character(text[start - 1]) {
 		start -= 1
 	}
+
 	for end < len(text) && line_editor.name_character(text[end]) {
 		end += 1
 	}
+
 	has_dot := start > 0 && text[start - 1] == '.'
 	// A "." after a name is a part of that name: owner.export.
 	if has_dot && start > 1 && (line_editor.name_character(text[start - 2]) || text[start - 2] == '.') {
@@ -816,12 +864,13 @@ members_of_an_argument :: proc "contextless" (table: ^Candidate_Table, text: str
 	if !has_dot && (start != caret || !by_tab) {
 		return {}, false
 	}
-	argument_place := has_dot ? start - 1 : start
-	before := completion_token_before(text, argument_place)
+	argument_place := has_dot ?start - 1: start
+	before         := completion_token_before(text, argument_place)
 	// After a "|": the members before it are in the set, and the argument
 	// starts at the first of them (src/md/features/flag_sets.md).
 	taken: [module.ENUM_MEMBER_CAPACITY]string
 	taken_count := 0
+
 	for before.kind == .Bar {
 		member := completion_token_before(text, before.start)
 		if member.kind != .Member {
@@ -829,11 +878,12 @@ members_of_an_argument :: proc "contextless" (table: ^Candidate_Table, text: str
 		}
 		if taken_count < len(taken) {
 			taken[taken_count] = text[member.start + 1:member.end]
-			taken_count += 1
+			taken_count       += 1
 		}
 		argument_place = member.start
-		before = completion_token_before(text, member.start)
+		before         = completion_token_before(text, member.start)
 	}
+
 	if before.kind != .Operator || (text[before.start] != '(' && text[before.start] != ',' && text[before.start] != '=') {
 		return {}, false
 	}
@@ -847,10 +897,11 @@ members_of_an_argument :: proc "contextless" (table: ^Candidate_Table, text: str
 	if item == nil || item.run != nil || item.record != 0 {
 		return {}, false
 	}
-	parameter := groups[depth - 1].commas + (console_language.pipe_before(text, name_start) ? 1 : 0)
+	parameter := groups[depth - 1].commas + (console_language.pipe_before(text, name_start) ?1: 0)
 	if text[before.start] == '=' {
 		argument_name, _ := name_before(text, before.start)
-		parameter = -1
+		parameter         = -1
+
 		for parameter_name, index in item.parameter_names[:clamp(item.parameter_count, 0, ARGUMENT_CAPACITY)] {
 			if parameter_name != "" && parameter_name == argument_name {
 				parameter = index
@@ -872,14 +923,17 @@ members_of_an_argument :: proc "contextless" (table: ^Candidate_Table, text: str
 		completion.members_file, completion.members_enum = item.file, enum_index
 	}
 	used := 0
-	each_member: for number in 0 ..< described.member_count {
-		member, _ := module.enum_member(item.file, described, number)
+
+	each_member: for number in 0..<described.member_count {
+		member, _   := module.enum_member(item.file, described, number)
 		member_name := module.string_at(item.file, member.name_offset, member.name_count)
+
 		for taken_name in taken[:taken_count] {
 			if taken_name == member_name {
 				continue each_member
 			}
 		}
+
 		if has_dot {
 			candidate_add(table, member_name, .Member, int(number))
 			continue
@@ -893,6 +947,7 @@ members_of_an_argument :: proc "contextless" (table: ^Candidate_Table, text: str
 		candidate_add(table, string(completion_member_names[used:][:1 + len(member_name)]), .Member, int(number))
 		used += 1 + len(member_name)
 	}
+
 	place = {place = .Name, query = text[start:caret], word_start = start, replace_start = start, replace_end = end}
 	return place, true
 }
@@ -941,8 +996,8 @@ names_rank :: proc "contextless" (by_tab: bool) {
 		// A name with a dot whose owner is no service: the whole name is
 		// the query, against all the names.
 		if place.place == .Member && completion.names.count == 0 {
-			place.place = .Name
-			place.query = text[place.word_start:line.caret]
+			place.place         = .Name
+			place.query         = text[place.word_start:line.caret]
 			place.replace_start = place.word_start
 			names_collect(&completion.names, place)
 		}
@@ -952,13 +1007,13 @@ names_rank :: proc "contextless" (by_tab: bool) {
 	}
 	completion.ranked_count, completion.matched_count = line_editor.rank_candidates(place.query, completion.names.items[:completion.names.count], completion.ranked[:])
 	ranking_measured(started)
-	completion.place = place
+	completion.place    = place
 	only_name_is_typed := completion.ranked_count == 1 && completion.names.items[completion.ranked[0].candidate].name == place.query
 	if completion.ranked_count == 0 || only_name_is_typed && !by_tab {
 		completion_close()
 		return
 	}
-	completion.mode = .Names
+	completion.mode    = .Names
 	completion.escaped = false
 	completion.chosen, completion.first_shown = 0, 0
 	completion.list_changed = true
@@ -979,6 +1034,7 @@ pipe_completion_filter :: proc "contextless" (table: ^Candidate_Table, text: str
 	}
 	left, knowledge := pipe_left_at(text, word_start)
 	kept := 0
+
 	for item in table.items[:table.count] {
 		takes := false
 		switch item.kind {
@@ -989,7 +1045,7 @@ pipe_completion_filter :: proc "contextless" (table: ^Candidate_Table, text: str
 			if item.kind == .Export && item.number >= COMMAND_CAPACITY {
 				file := completion_image_file(owner)
 				takes = len(file) != 0 && export_command_make(&completion_signature, file, item.number - COMMAND_CAPACITY) &&
-				        pipe_stage_takes(&completion_signature, left, knowledge)
+				pipe_stage_takes(&completion_signature, left, knowledge)
 			}
 		case .Service, .Module, .Process, .Variable, .History_Line, .Fact_Type, .Field, .Member, .Stream, .Binding:
 			// No call: "|>" refuses it.
@@ -999,6 +1055,7 @@ pipe_completion_filter :: proc "contextless" (table: ^Candidate_Table, text: str
 			kept += 1
 		}
 	}
+
 	table.count = kept
 }
 
@@ -1014,7 +1071,7 @@ pipe_left_at :: proc "contextless" (text: string, word_start: int) -> (value: Va
 ranking_measured :: proc "contextless" (started: u64) {
 	took := system.nanoseconds() - started
 	completion.longest_ranking = max(completion.longest_ranking, took)
-	completion.rankings += 1
+	completion.rankings       += 1
 }
 
 // callable_kind says if a name of this kind is called: a chosen one gets
@@ -1033,7 +1090,7 @@ list_take :: proc "contextless" () -> (changed: bool) {
 		return false
 	}
 	candidate := completion.names.items[completion.ranked[completion.chosen].candidate]
-	place := completion.place
+	place     := completion.place
 	completion_close()
 	buffer: [line_editor.LINE_CAPACITY]u8
 	writer := system.Writer {
@@ -1046,30 +1103,30 @@ list_take :: proc "contextless" () -> (changed: bool) {
 	if place.place != .Quoted && callable_kind(candidate.kind) && !place.call_follows {
 		system.write_part(&writer, "(")
 	}
-	text := line_editor.line_text(&line)
+	text  := line_editor.line_text(&line)
 	start := clamp(place.replace_start, 0, len(text))
-	end := clamp(place.replace_end, start, len(text))
+	end   := clamp(place.replace_end, start, len(text))
 	if system.written(&writer) == text[start:end] {
 		return false
 	}
 	if !line_editor.line_replace(&line, start, end, system.written(&writer)) {
 		return false
 	}
-	system.log_fact(.Info, Completion_Gave_Line{}, line_editor.line_text(&line))
+	system.log_fact(.Info, Completion_Gave_Line {}, line_editor.line_text(&line))
 	return true
 }
 
 // ---- The search of the history.
 
 history_search_open :: proc "contextless" () {
-	completion.mode = .History
+	completion.mode         = .History
 	completion.search_count = 0
 	history_rank()
 }
 
 history_rank :: proc "contextless" () {
 	started := system.nanoseconds()
-	completion.names.count = line_editor.history_candidates(&history, completion.names.items[:])
+	completion.names.count   = line_editor.history_candidates(&history, completion.names.items[:])
 	completion.names.dropped = 0
 	completion.ranked_count, completion.matched_count = line_editor.rank_candidates(string(completion.search[:completion.search_count]), completion.names.items[:completion.names.count], completion.ranked[:], skip_equal_names = true)
 	ranking_measured(started)
@@ -1083,7 +1140,7 @@ history_take :: proc "contextless" () {
 	if completion.ranked_count > 0 {
 		line_editor.line_set(&line, completion.names.items[completion.ranked[completion.chosen].candidate].name)
 		history_place = 0
-		system.log_fact(.Info, History_Search_Gave_Line{}, line_editor.line_text(&line))
+		system.log_fact(.Info, History_Search_Gave_Line {}, line_editor.line_text(&line))
 	}
 	completion_close()
 }
@@ -1098,6 +1155,7 @@ signature_write :: proc "contextless" (writer: ^system.Writer, item: ^Command, m
 		system.write_part(writer, item.name)
 	}
 	system.write_part(writer, "(")
+
 	for kind, index in item.parameters[:clamp(item.parameter_count, 0, ARGUMENT_CAPACITY)] {
 		if index > 0 {
 			system.write_part(writer, ", ")
@@ -1137,6 +1195,7 @@ signature_write :: proc "contextless" (writer: ^system.Writer, item: ^Command, m
 			marked_end = writer.count
 		}
 	}
+
 	system.write_part(writer, ")")
 	if item.result != .None {
 		system.write_part(writer, " -> ")
@@ -1157,11 +1216,13 @@ owner_name :: proc "contextless" (item: ^Command) -> string {
 	if item.sandbox >= 1 && item.sandbox <= SANDBOX_CAPACITY {
 		return sandboxes[item.sandbox - 1].name
 	}
+
 	for &module_loaded in loaded[:loaded_count] {
 		if raw_data(module_loaded.file) == raw_data(item.file) {
 			return module_loaded.name
 		}
 	}
+
 	return "a module"
 }
 
@@ -1282,9 +1343,9 @@ completion_show :: proc "contextless" () {
 	if string(both[:both_count]) == string(completion.hint_shown[:completion.hint_count]) && long.count == completion.hint_long_count && marked == completion.hint_marked {
 		return
 	}
-	completion.hint_count = copy(completion.hint_shown[:], both[:both_count])
+	completion.hint_count      = copy(completion.hint_shown[:], both[:both_count])
 	completion.hint_long_count = long.count
-	completion.hint_marked = marked
+	completion.hint_marked     = marked
 	terminal.hint(&output, {system.written(&long), marked[.Long][0], marked[.Long][1] - marked[.Long][0]}, {system.written(&short), marked[.Short][0], marked[.Short][1] - marked[.Short][0]}, {tone = u8(terminal.Tone.Dim)})
 }
 
@@ -1292,19 +1353,19 @@ completion_show :: proc "contextless" () {
 // for each kind of candidate.
 @(rodata)
 list_icon_of_candidate := [line_editor.Candidate_Kind]terminal.List_Icon {
-	.Command      = .Command,
-	.Export       = .Export,
-	.Record       = .Record,
-	.Service      = .Service,
-	.Module       = .Module,
-	.Process      = .Process,
-	.Variable     = .Variable,
+	.Command = .Command,
+	.Export = .Export,
+	.Record = .Record,
+	.Service = .Service,
+	.Module = .Module,
+	.Process = .Process,
+	.Variable = .Variable,
 	.History_Line = .History_Line,
-	.Fact_Type    = .Record, // A fact type is a record type.
-	.Field        = .None,
-	.Member       = .None,
-	.Stream       = .Variable, // A value of the line, as a variable is.
-	.Binding      = .Variable, // A value of the line, as a variable is.
+	.Fact_Type = .Record, // A fact type is a record type.
+	.Field = .None,
+	.Member = .None,
+	.Stream = .Variable, // A value of the line, as a variable is.
+	.Binding = .Variable, // A value of the line, as a variable is.
 }
 
 list_send :: proc "contextless" () {
@@ -1313,16 +1374,18 @@ list_send :: proc "contextless" () {
 		return
 	}
 	shown := min(completion.ranked_count - completion.first_shown, terminal.LIST_ROWS)
-	for row in 0 ..< shown {
-		item := completion.ranked[completion.first_shown + row]
+
+	for row in 0..<shown {
+		item      := completion.ranked[completion.first_shown + row]
 		candidate := completion.names.items[item.candidate]
 		buffer: [terminal.RUN_LIMIT]u8
 		runs: [code_runs.CODE_RUN_LIMIT]code_runs.Code_Run
 		text, name_length, run_count := candidate_row_runs(&buffer, candidate, runs[:])
 		// The runs go first: the List_Row that follows takes them.
 		terminal.code_runs_send(&output, .List_Row, row, runs[:run_count])
-		terminal.list_row(&output, row, text[:name_length], text[name_length:], transmute([2]u64)item.places, list_icon_of_candidate[candidate.kind])
+		terminal.list_row(&output, row, text[:name_length], text[name_length:], transmute([2]u64) item.places, list_icon_of_candidate[candidate.kind])
 	}
+
 	anchor := len(PROMPT)
 	if completion.mode == .Names {
 		anchor += completion.place.replace_start
@@ -1338,7 +1401,7 @@ hint_write :: proc "contextless" (long, short: ^system.Writer) -> (marked: [term
 	switch completion.mode {
 	case .Names:
 		system.write_part(long, u64(completion.matched_count))
-		system.write_part(long, completion.matched_count == 1 ? string(" name matches") : string(" names match"))
+		system.write_part(long, completion.matched_count == 1 ?string(" name matches"): string(" names match"))
 		if completion.matched_count > completion.ranked_count {
 			system.write_part(long, ", the best ")
 			system.write_part(long, u64(completion.ranked_count))
@@ -1349,7 +1412,7 @@ hint_write :: proc "contextless" (long, short: ^system.Writer) -> (marked: [term
 		}
 		system.write_part(long, ". Up, Down: choose. Tab, Enter: take. Escape: close")
 		system.write_part(short, u64(completion.matched_count))
-		system.write_part(short, completion.names.dropped > 0 ? string(" names and more. Tab: take. Esc: close") : string(" names. Tab: take. Esc: close"))
+		system.write_part(short, completion.names.dropped > 0 ?string(" names and more. Tab: take. Esc: close"): string(" names. Tab: take. Esc: close"))
 	case .History:
 		system.write_part(long, "search the history: ")
 		marked[.Long][0] = long.count
@@ -1374,7 +1437,7 @@ hint_write :: proc "contextless" (long, short: ^system.Writer) -> (marked: [term
 			if item.parameter_count > 0 && parameter >= item.parameter_count && item.parameter_forms[item.parameter_count - 1] == .Field_Names {
 				parameter = item.parameter_count - 1
 			}
-			start, end := signature_write(long, item, parameter, true)
+			start, end   := signature_write(long, item, parameter, true)
 			marked[.Long] = {start, end}
 		}
 	}

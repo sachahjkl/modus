@@ -19,7 +19,7 @@ Wrong_Call :: struct {
 	error_argument: i64,
 	error_value:    i64,
 	error_found:    i64,
-	what:           value_kinds.Text_View,
+	what: value_kinds.Text_View,
 }
 
 @(log_fact = "display_role_planner: the difference of the plan {plan} shows on the trusted display, ticket {ticket}")

@@ -21,7 +21,7 @@
 #import "modus:system"
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	client, opened := storage.open_of_handles(
 		ctx.handles[storage.GRANT_RING],
 		ctx.handles[storage.GRANT_REGION],
@@ -29,20 +29,20 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		ctx.values[storage.VALUE_FILE_SIZE],
 	)
 	if !opened {
-		system.log_fact(.Error, Not_Mapped{})
+		system.log_fact(.Error, Not_Mapped {})
 		system.stop(.Failed)
 	}
 	mapped, _, status, _ := storage.map_object(&client, font_outlines.SCRIPT_FONTS_OBJECT_PATH)
 	storage.close(&client)
 	if status != .Ok || len(mapped.bytes) == 0 {
-		system.log_fact(.Error, Not_Mapped{})
+		system.log_fact(.Error, Not_Mapped {})
 		system.stop(.Failed)
 	}
 	address := u64(uintptr(raw_data(mapped.bytes)))
-	place := (^u8)(uintptr(address))
-	system.log_fact(.Info, Writes{address = value_kinds.Hexadecimal_Sixteen_Digits(address)})
+	place   := (^u8)(uintptr(address))
+	system.log_fact(.Info, Writes {address = value_kinds.Hexadecimal_Sixteen_Digits(address)})
 	value := intrinsics.volatile_load(place)
 	intrinsics.volatile_store(place, value)
-	system.log_fact(.Error, Write_Did_Not_Stop{})
+	system.log_fact(.Error, Write_Did_Not_Stop {})
 	system.stop(.Failed)
 }

@@ -20,9 +20,9 @@ vt_arena_bytes :: proc "c" (cols: i64, rows: i64, scrollback: i64, error: ^error
 	if scrollback < 0 || u64(scrollback) > ghostty_vt.MAX_SCROLLBACK_BYTES {
 		return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, 3, scrollback, i64(ghostty_vt.MAX_SCROLLBACK_BYTES))
 	}
-	opts := ghostty_vt.Terminal_Options{
-		cols                 = u16(cols),
-		rows                 = u16(rows),
+	opts := ghostty_vt.Terminal_Options {
+		cols = u16(cols),
+		rows = u16(rows),
 		max_scrollback_bytes = u64(scrollback),
 	}
 	required := ghostty_vt.vt_required_arena_bytes(opts) or {
@@ -44,18 +44,20 @@ vt_emulator_smoke :: proc "c" (cols: i64, rows: i64, error: ^errors.Error_Record
 	}
 	backing: [96 * 1024]u8
 	emu: ghostty_vt.Vt_Emulator
-	opts := ghostty_vt.Terminal_Options{
-		cols                 = u16(cols),
-		rows                 = u16(rows),
+	opts := ghostty_vt.Terminal_Options {
+		cols = u16(cols),
+		rows = u16(rows),
 		max_scrollback_bytes = u64(cols) * u64(size_of(ghostty_vt.Vt_Cell)) * 8,
 	}
 	if ghostty_vt.vt_init(&emu, opts, backing[:]) != .None {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
 	}
 	sample := "\x1b[38;2;255;128;0mHi\x1b[0m\r\n"
-	for _ in 0 ..< int(rows) + 2 {
-		ghostty_vt.vt_feed_bytes(&emu, transmute([]u8)sample)
+
+	for _ in 0..<int(rows) + 2 {
+		ghostty_vt.vt_feed_bytes(&emu, transmute([]u8) sample)
 	}
+
 	return .Succeeded, i64(emu.scrollback_count)
 }
 
@@ -73,7 +75,7 @@ vt_allocator_smoke :: proc "c" (request_bytes: i64, error: ^errors.Error_Record)
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
 	}
 	alloc := ghostty_vt.fixed_arena_allocator(&arena)
-	ptr := alloc.alloc(alloc.ctx, uint(request_bytes), 3, 0)
+	ptr   := alloc.alloc(alloc.ctx, uint(request_bytes), 3, 0)
 	if ptr == nil {
 		return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, 1)
 	}

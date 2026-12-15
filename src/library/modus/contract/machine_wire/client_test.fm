@@ -17,9 +17,10 @@
 
 @(private = "file")
 client_key_pair :: proc(seed_byte: u8) -> (private_key: ed25519.Seed, public_key: [32]u8) {
-	for index in 0 ..< len(private_key) {
+	for index in 0..<len(private_key) {
 		private_key[index] = seed_byte + u8(index * 11 + 3)
 	}
+
 	public_key = ed25519.public_key(private_key)
 	return private_key, public_key
 }
@@ -39,15 +40,17 @@ Client_Machine :: struct {
 
 @(private = "file")
 client_random :: proc "contextless" (bytes: []u8, user_data: rawptr) -> bool {
-	machine := (^Client_Machine)(user_data)
+	machine         := (^Client_Machine)(user_data)
 	machine.counter += 1
 	input: [9]u8
 	input[0] = machine.seed
 	byte_order.write_u64_little_endian(input[:], 1, machine.counter)
 	derived := blake3.derive_key("modus machine wire client test random", input[:])
-	for index in 0 ..< len(bytes) {
+
+	for index in 0..<len(bytes) {
 		bytes[index] = derived[index % 32]
 	}
+
 	return true
 }
 
@@ -57,9 +60,10 @@ client_random :: proc "contextless" (bytes: []u8, user_data: rawptr) -> bool {
 client_role_holder :: proc "contextless" (role: role_contract.Role, export: u32, arguments: []u8, result: []u8, _: rawptr) -> (value: i64, result_count: int, outcome: call_outcome.Call_Outcome) {
 	switch export {
 	case 1:
-		for index in 0 ..< len(arguments) {
+		for index in 0..<len(arguments) {
 			result[index] = arguments[len(arguments) - 1 - index]
 		}
+
 		return i64(len(arguments)), len(arguments), .Succeeded
 	case 2:
 		return -1, 0, .Argument_Refused
@@ -71,13 +75,13 @@ client_role_holder :: proc "contextless" (role: role_contract.Role, export: u32,
 client_machine_make :: proc(seed: u8) -> ^Client_Machine {
 	backing, alloc_ok := os.memory_allocate(size_of(Client_Machine) + TEST_PEER_MEMORY_ARENA_BYTES + 4096)
 	assert(alloc_ok)
-	arena := memory.arena_make(backing)
+	arena         := memory.arena_make(backing)
 	machine, m_ok := memory.arena_allocate(&arena, Client_Machine)
 	assert(m_ok)
 	machine.backing = backing
-	machine.seed = seed
-	_, public_key := client_key_pair(seed)
-	ok := peer_init(&machine.peer, public_key, Peer_Services{signature_verify = client_verify, fill_random = client_random, role_holder = client_role_holder, user_data = machine}, test_peer_memory_from_arena(&arena))
+	machine.seed    = seed
+	_, public_key  := client_key_pair(seed)
+	ok := peer_init(&machine.peer, public_key, Peer_Services {signature_verify = client_verify, fill_random = client_random, role_holder = client_role_holder, user_data = machine}, test_peer_memory_from_arena(&arena))
 	assert(ok)
 	return machine
 }
@@ -102,27 +106,27 @@ client_identity :: proc(machine: ^Client_Machine) -> [32]u8 {
 // bound that passes, a changed bit of the answer, a hostile key.
 @(private = "file")
 Client_Network :: struct {
-	client:          ^Client_Machine,
-	machines:        [4]^Client_Machine,
-	count:           int,
-	now_ms:          u64,
-	down:            bool,
-	lose_answer:     bool,
+	client:      ^Client_Machine,
+	machines:    [4]^Client_Machine,
+	count:       int,
+	now_ms:      u64,
+	down:        bool,
+	lose_answer: bool,
 	lose_answer_at:  int, // Not 0: the answer of the served request of this count is lost.
 	time_out:        bool,
 	flip_last_bit:   bool,
 	other_call:      bool, // A role reply comes back with the identifier of another call.
 	proved_override: [32]u8,
-	served:          int,
-	output:          [FRAME_LIMIT]u8,
-	backing:         []u8,
+	served:  int,
+	output:  [FRAME_LIMIT]u8,
+	backing: []u8,
 }
 
 @(private = "file")
 client_network_make :: proc() -> ^Client_Network {
 	backing, ok := os.memory_allocate(size_of(Client_Network) + 64)
 	assert(ok)
-	arena := memory.arena_make(backing)
+	arena         := memory.arena_make(backing)
 	network, n_ok := memory.arena_allocate(&arena, Client_Network)
 	assert(n_ok)
 	network.backing = backing
@@ -143,6 +147,7 @@ network_find :: proc "contextless" (network: ^Client_Network, identity: [32]u8) 
 			return machine
 		}
 	}
+
 	return nil
 }
 
@@ -169,9 +174,9 @@ network_round_trip :: proc "contextless" (pinned: [32]u8, request: []u8, answer_
 	serve_context := Serve_Context {
 		peer_identity   = client,
 		channel_binding = channel_binding_of_identities(pinned, client),
-		now_ms          = network.now_ms,
+		now_ms = network.now_ms,
 	}
-	answer := serve(&machine.peer, &serve_context, request, network.output[:])
+	answer         := serve(&machine.peer, &serve_context, request, network.output[:])
 	network.served += 1
 	if network.lose_answer || (network.lose_answer_at != 0 && network.served == network.lose_answer_at) {
 		return 0, .Link_Broken
@@ -192,7 +197,7 @@ network_round_trip :: proc "contextless" (pinned: [32]u8, request: []u8, answer_
 
 @(private = "file")
 network_transport :: proc(network: ^Client_Network) -> Mesh_Transport {
-	return Mesh_Transport{connect = network_connect, round_trip = network_round_trip, user_data = network}
+	return Mesh_Transport {connect = network_connect, round_trip = network_round_trip, user_data = network}
 }
 
 @(private = "file")
@@ -206,7 +211,7 @@ Client_Buffers :: struct {
 client_buffers_make :: proc() -> ^Client_Buffers {
 	backing, ok := os.memory_allocate(size_of(Client_Buffers) + 64)
 	assert(ok)
-	arena := memory.arena_make(backing)
+	arena         := memory.arena_make(backing)
 	buffers, b_ok := memory.arena_allocate(&arena, Client_Buffers)
 	assert(b_ok)
 	buffers.backing = backing
@@ -224,17 +229,17 @@ client_buffers_free :: proc(buffers: ^Client_Buffers) {
 // the joiner: a link of purpose Pairing and the two pairing frames.
 @(private = "file")
 join_by_link :: proc(t: ^testing.T, offerer, joiner: ^Client_Machine, network: ^Client_Network, buffers: ^Client_Buffers, location := #caller_location) -> bool {
-	random_bytes := [8]u8{offerer.seed, joiner.seed, u8(network.now_ms), 4, 5, 6, 7, 8}
+	random_bytes       := [8]u8 {offerer.seed, joiner.seed, u8(network.now_ms), 4, 5, 6, 7, 8}
 	code, offer_status := machine_mesh.pairing_offer(&offerer.peer.pairing, client_identity(offerer), random_bytes, network.now_ms)
 	testing.expect_value(t, offer_status, machine_mesh.Pairing_Status.Ok, loc = location)
 	offerer.peer.pairing_uses = {.Calls}
-	joiner.peer.pairing_uses = {.Calls}
+	joiner.peer.pairing_uses  = {.Calls}
 	testing.expect_value(t, machine_mesh.pairing_join(&joiner.peer.pairing, client_identity(joiner), code[:], network.now_ms), machine_mesh.Pairing_Status.Ok, loc = location)
 	transport := network_transport(network)
 	link: Mesh_Link
 	testing.expect_value(t, mesh_connect(&link, &joiner.peer, &transport, client_identity(offerer), .Pairing, network.now_ms, 1_000), Mesh_Client_Status.Ok, loc = location)
 	// A pairing link carries no other request.
-	testing.expect_value(t, mesh_fetch_object(&joiner.peer, &link, &transport, .Blob, blake3.hash([]u8{1}), network.now_ms, 1_000, buffers.request[:], buffers.answer[:]).exchange.status, Mesh_Client_Status.Refused_Bad_Request, loc = location)
+	testing.expect_value(t, mesh_fetch_object(&joiner.peer, &link, &transport, .Blob, blake3.hash([]u8 {1}), network.now_ms, 1_000, buffers.request[:], buffers.answer[:]).exchange.status, Mesh_Client_Status.Refused_Bad_Request, loc = location)
 	joined := mesh_pair_join(&joiner.peer, &link, &transport, network.now_ms, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, joined.pairing, machine_mesh.Pairing_Status.Ok, loc = location)
 	return joined.pairing == .Ok
@@ -244,8 +249,8 @@ join_by_link :: proc(t: ^testing.T, offerer, joiner: ^Client_Machine, network: ^
 
 @(test)
 client_link_refuses_each_wrong_key_and_phase :: proc(t: ^testing.T) {
-	laptop := client_machine_make(0x41)
-	home := client_machine_make(0x51)
+	laptop   := client_machine_make(0x41)
+	home     := client_machine_make(0x51)
 	stranger := client_machine_make(0x61)
 	defer client_machine_free(laptop, home, stranger)
 	network := client_network_make()
@@ -254,7 +259,7 @@ client_link_refuses_each_wrong_key_and_phase :: proc(t: ^testing.T) {
 	network.now_ms = 10_000
 	network.machines[0], network.machines[1] = home, stranger
 	network.count = 2
-	buffers := client_buffers_make()
+	buffers      := client_buffers_make()
 	defer client_buffers_free(buffers)
 	transport := network_transport(network)
 
@@ -267,7 +272,7 @@ client_link_refuses_each_wrong_key_and_phase :: proc(t: ^testing.T) {
 	testing.expect_value(t, link.state, Mesh_Link_State.Idle)
 
 	// A request before any link never leaves.
-	request := object_request_write(buffers.request[:], .Blob, blake3.hash([]u8{7}))
+	request         := object_request_write(buffers.request[:], .Blob, blake3.hash([]u8 {7}))
 	_, begin_status := mesh_request_begin(&link, request, 10_000, 1_000)
 	testing.expect_value(t, begin_status, Mesh_Client_Status.Refused_Bad_Phase)
 
@@ -284,7 +289,7 @@ client_link_refuses_each_wrong_key_and_phase :: proc(t: ^testing.T) {
 	served := network.served
 	testing.expect_value(t, mesh_connect(&link, &laptop.peer, &transport, client_identity(home), .Paired, 10_000, 1_000), Mesh_Client_Status.Refused_Identity_Mismatch)
 	testing.expect_value(t, link.state, Mesh_Link_State.Broken)
-	fetch := mesh_fetch_object(&laptop.peer, &link, &transport, .Blob, blake3.hash([]u8{7}), 10_000, 1_000, buffers.request[:], buffers.answer[:])
+	fetch := mesh_fetch_object(&laptop.peer, &link, &transport, .Blob, blake3.hash([]u8 {7}), 10_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, fetch.exchange.outcome, call_outcome.Call_Outcome.Callee_Unavailable)
 	testing.expect_value(t, network.served, served)
 
@@ -301,11 +306,11 @@ client_link_refuses_each_wrong_key_and_phase :: proc(t: ^testing.T) {
 	// A paired link carries no pairing frame, and no answer message.
 	element: [FRAME_HEADER_SIZE + PAIRING_ELEMENT_SIZE]u8
 	element_body, _ := frame_begin(element[:], .Pairing_Element, PAIRING_ELEMENT_SIZE)
-	_, begin_status = mesh_request_begin(&link, frame_bytes(element[:], element_body), 10_000, 1_000)
+	_, begin_status  = mesh_request_begin(&link, frame_bytes(element[:], element_body), 10_000, 1_000)
 	testing.expect_value(t, begin_status, Mesh_Client_Status.Refused_Bad_Request)
 	response: [FRAME_HEADER_SIZE]u8
 	response_body, _ := frame_begin(response[:], .Object_Response, 0)
-	_, begin_status = mesh_request_begin(&link, frame_bytes(response[:], response_body), 10_000, 1_000)
+	_, begin_status   = mesh_request_begin(&link, frame_bytes(response[:], response_body), 10_000, 1_000)
 	testing.expect_value(t, begin_status, Mesh_Client_Status.Refused_Bad_Request)
 	_, begin_status = mesh_request_begin(&link, request[:FRAME_HEADER_SIZE - 1], 10_000, 1_000)
 	testing.expect_value(t, begin_status, Mesh_Client_Status.Refused_Bad_Request)
@@ -319,25 +324,25 @@ client_link_refuses_each_wrong_key_and_phase :: proc(t: ^testing.T) {
 @(test)
 client_fetches_objects_and_keeps_only_bytes_of_the_hash :: proc(t: ^testing.T) {
 	laptop := client_machine_make(0x42)
-	home := client_machine_make(0x52)
+	home   := client_machine_make(0x52)
 	defer client_machine_free(laptop, home)
 	network := client_network_make()
 	defer client_network_free(network)
-	network.client = laptop
-	network.now_ms = 20_000
+	network.client      = laptop
+	network.now_ms      = 20_000
 	network.machines[0] = home
-	network.count = 1
+	network.count       = 1
 	buffers := client_buffers_make()
 	defer client_buffers_free(buffers)
 	transport := network_transport(network)
 	testing.expect(t, join_by_link(t, home, laptop, network, buffers))
 	// Both machines hold the row of the other.
-	_, home_has := machine_mesh.paired_machine_find(&home.peer.paired, client_identity(laptop))
+	_, home_has   := machine_mesh.paired_machine_find(&home.peer.paired, client_identity(laptop))
 	_, laptop_has := machine_mesh.paired_machine_find(&laptop.peer.paired, client_identity(home))
 	testing.expect(t, home_has && laptop_has)
 
-	first := transmute([]u8)string("the first object")
-	second := transmute([]u8)string("the second object")
+	first  := transmute([]u8) string("the first object")
+	second := transmute([]u8) string("the second object")
 	testing.expect_value(t, object_publish(&home.peer, .Blob, blake3.hash(first), first), machine_sync.Object_Store_Status.Stored)
 	testing.expect_value(t, object_publish(&home.peer, .Blob, blake3.hash(second), second), machine_sync.Object_Store_Status.Stored)
 
@@ -366,7 +371,7 @@ client_fetches_objects_and_keeps_only_bytes_of_the_hash :: proc(t: ^testing.T) {
 	// An object of another kind, and an object that the machine does not hold.
 	fetch = mesh_fetch_object(&laptop.peer, &link, &transport, .Tree, blake3.hash(second), 20_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, fetch.exchange.reason, Refusal_Reason.Object_Absent)
-	fetch = mesh_fetch_object(&laptop.peer, &link, &transport, .Blob, blake3.hash([]u8{9}), 20_000, 1_000, buffers.request[:], buffers.answer[:])
+	fetch = mesh_fetch_object(&laptop.peer, &link, &transport, .Blob, blake3.hash([]u8 {9}), 20_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, fetch.exchange.outcome, call_outcome.Call_Outcome.Nothing_Has_That_Name)
 
 	// The answer is lost after the request ran: the outcome is in doubt,
@@ -378,7 +383,7 @@ client_fetches_objects_and_keeps_only_bytes_of_the_hash :: proc(t: ^testing.T) {
 	testing.expect_value(t, link.state, Mesh_Link_State.Broken)
 	network.lose_answer = false
 	served := network.served
-	fetch = mesh_fetch_object(&laptop.peer, &link, &transport, .Blob, blake3.hash(second), 20_000, 1_000, buffers.request[:], buffers.answer[:])
+	fetch   = mesh_fetch_object(&laptop.peer, &link, &transport, .Blob, blake3.hash(second), 20_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, fetch.exchange.outcome, call_outcome.Call_Outcome.Callee_Unavailable)
 	testing.expect_value(t, network.served, served)
 
@@ -394,14 +399,14 @@ client_fetches_objects_and_keeps_only_bytes_of_the_hash :: proc(t: ^testing.T) {
 @(test)
 client_role_calls_end_answered_refused_or_unknown :: proc(t: ^testing.T) {
 	laptop := client_machine_make(0x43)
-	home := client_machine_make(0x53)
+	home   := client_machine_make(0x53)
 	defer client_machine_free(laptop, home)
 	network := client_network_make()
 	defer client_network_free(network)
-	network.client = laptop
-	network.now_ms = 30_000
+	network.client      = laptop
+	network.now_ms      = 30_000
 	network.machines[0] = home
-	network.count = 1
+	network.count       = 1
 	buffers := client_buffers_make()
 	defer client_buffers_free(buffers)
 	transport := network_transport(network)
@@ -410,7 +415,7 @@ client_role_calls_end_answered_refused_or_unknown :: proc(t: ^testing.T) {
 	link: Mesh_Link
 	testing.expect_value(t, mesh_connect(&link, &laptop.peer, &transport, client_identity(home), .Paired, 30_000, 1_000), Mesh_Client_Status.Ok)
 
-	call := mesh_call_role(&link, &transport, .Storage, 1, {}, transmute([]u8)string("abc"), 30_000, 1_000, buffers.request[:], buffers.answer[:])
+	call := mesh_call_role(&link, &transport, .Storage, 1, {}, transmute([]u8) string("abc"), 30_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, call.exchange.outcome, call_outcome.Call_Outcome.Succeeded)
 	testing.expect(t, string(call.reply.result) == "cba" && call.reply.value == 3)
 
@@ -429,13 +434,13 @@ client_role_calls_end_answered_refused_or_unknown :: proc(t: ^testing.T) {
 	// A reply that names another call than the call in flight: unreadable,
 	// never taken as the answer of this call. The holder ran it.
 	network.other_call = true
-	call = mesh_call_role(&link, &transport, .Storage, 1, {}, transmute([]u8)string("abc"), 30_000, 1_000, buffers.request[:], buffers.answer[:])
+	call = mesh_call_role(&link, &transport, .Storage, 1, {}, transmute([]u8) string("abc"), 30_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, call.exchange.outcome, call_outcome.Call_Outcome.Answer_Unreadable)
 	testing.expect_value(t, call.exchange.reason, Refusal_Reason.Malformed)
 	testing.expect(t, call.reply.result == nil)
 	testing.expect_value(t, mesh_link_in_flight(&link), 0)
 	network.other_call = false
-	call = mesh_call_role(&link, &transport, .Storage, 1, {}, transmute([]u8)string("de"), 30_000, 1_000, buffers.request[:], buffers.answer[:])
+	call = mesh_call_role(&link, &transport, .Storage, 1, {}, transmute([]u8) string("de"), 30_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect(t, call.exchange.outcome == .Succeeded && string(call.reply.result) == "ed")
 	// The bound passes: in doubt, and the link stays up.
 	network.time_out = true
@@ -462,14 +467,14 @@ client_role_calls_end_answered_refused_or_unknown :: proc(t: ^testing.T) {
 @(test)
 client_session_ends_requests_on_break_bound_and_bad_answer :: proc(t: ^testing.T) {
 	laptop := client_machine_make(0x44)
-	home := client_machine_make(0x54)
+	home   := client_machine_make(0x54)
 	defer client_machine_free(laptop, home)
 	network := client_network_make()
 	defer client_network_free(network)
-	network.client = laptop
-	network.now_ms = 40_000
+	network.client      = laptop
+	network.now_ms      = 40_000
 	network.machines[0] = home
-	network.count = 1
+	network.count       = 1
 	buffers := client_buffers_make()
 	defer client_buffers_free(buffers)
 	testing.expect(t, join_by_link(t, home, laptop, network, buffers))
@@ -485,13 +490,15 @@ client_session_ends_requests_on_break_bound_and_bad_answer :: proc(t: ^testing.T
 
 	testing.expect_value(t, mesh_link_open(&link, &laptop.peer, client_identity(home), .Paired, 40_000, 500), Mesh_Client_Status.Ok)
 	testing.expect_value(t, mesh_link_established(&link, client_identity(home)), Mesh_Client_Status.Ok)
-	request := object_request_write(buffers.request[:], .Blob, blake3.hash([]u8{1}))
+	request := object_request_write(buffers.request[:], .Blob, blake3.hash([]u8 {1}))
 	identifiers: [MESH_REQUESTS_AT_ONCE]u64
-	for index in 0 ..< MESH_REQUESTS_AT_ONCE {
+
+	for index in 0..<MESH_REQUESTS_AT_ONCE {
 		status: Mesh_Client_Status
 		identifiers[index], status = mesh_request_begin(&link, request, 40_000, 100 + u64(index) * 100)
 		testing.expect_value(t, status, Mesh_Client_Status.Ok)
 	}
+
 	_, full := mesh_request_begin(&link, request, 40_000, 100)
 	testing.expect_value(t, full, Mesh_Client_Status.Refused_Full)
 	_, bad_bound := mesh_request_begin(&link, request, 40_000, 0)
@@ -505,7 +512,7 @@ client_session_ends_requests_on_break_bound_and_bad_answer :: proc(t: ^testing.T
 	testing.expect(t, ended[0].identifier == identifiers[0] && ended[0].outcome == .Deadline_Passed_During_The_Call)
 
 	// A malformed answer, an answer of another message, a malformed refusal.
-	_, outcome, _, _, found := mesh_answer_accept(&link, identifiers[1], []u8{1, 2, 3})
+	_, outcome, _, _, found := mesh_answer_accept(&link, identifiers[1], []u8 {1, 2, 3})
 	testing.expect(t, found && outcome == .Answer_Unreadable)
 	wrong: [FRAME_HEADER_SIZE]u8
 	wrong_body, _ := frame_begin(wrong[:], .Role_Reply, 0)
@@ -529,7 +536,7 @@ client_session_ends_requests_on_break_bound_and_bad_answer :: proc(t: ^testing.T
 	testing.expect(t, found && outcome == .Grant_Or_Right_Missing && reason == .Not_Paired)
 
 	// The break ends each request in flight with Connection_Ended_During_The_Call.
-	first, _ := mesh_request_begin(&link, request, 40_000, 100)
+	first, _  := mesh_request_begin(&link, request, 40_000, 100)
 	second, _ := mesh_request_begin(&link, request, 40_000, 100)
 	ended, ended_count = mesh_link_broken(&link)
 	testing.expect_value(t, ended_count, 2)
@@ -542,24 +549,24 @@ client_session_ends_requests_on_break_bound_and_bad_answer :: proc(t: ^testing.T
 @(test)
 client_syncs_a_store_and_repeats_a_lost_offer :: proc(t: ^testing.T) {
 	laptop := client_machine_make(0x45)
-	home := client_machine_make(0x55)
+	home   := client_machine_make(0x55)
 	defer client_machine_free(laptop, home)
 	network := client_network_make()
 	defer client_network_free(network)
-	network.client = laptop
-	network.now_ms = 50_000
+	network.client      = laptop
+	network.now_ms      = 50_000
 	network.machines[0] = home
-	network.count = 1
+	network.count       = 1
 	buffers := client_buffers_make()
 	defer client_buffers_free(buffers)
 	transport := network_transport(network)
 	testing.expect(t, join_by_link(t, home, laptop, network, buffers))
-	store_identifier := blake3.hash(transmute([]u8)string("notes"))
+	store_identifier := blake3.hash(transmute([]u8) string("notes"))
 	laptop_store, laptop_status := store_exchange_add(&laptop.peer.stores, store_identifier, client_identity(home))
-	home_store, home_status := store_exchange_add(&home.peer.stores, store_identifier, client_identity(laptop))
+	home_store, home_status     := store_exchange_add(&home.peer.stores, store_identifier, client_identity(laptop))
 	testing.expect(t, laptop_status == .Ok && home_status == .Ok)
-	object := blake3.hash(transmute([]u8)string("a page"))
-	content := blake3.hash(transmute([]u8)string("its text"))
+	object  := blake3.hash(transmute([]u8) string("a page"))
+	content := blake3.hash(transmute([]u8) string("its text"))
 	testing.expect_value(t, store_write(laptop_store, object, content), Store_Status.Ok)
 
 	link: Mesh_Link
@@ -583,21 +590,22 @@ client_syncs_a_store_and_repeats_a_lost_offer :: proc(t: ^testing.T) {
 	testing.expect(t, store_version_hash(&laptop_store.common) == store_version_hash(&home_store.common))
 
 	// A store that is not exchanged, and a link to another partner.
-	sync = mesh_sync_store(&laptop.peer, &link, &transport, blake3.hash([]u8{1}), 50_000, 1_000, buffers.request[:], buffers.answer[:])
+	sync = mesh_sync_store(&laptop.peer, &link, &transport, blake3.hash([]u8 {1}), 50_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, sync.store, Store_Status.Refused_Unknown_Store)
-	other := Mesh_Link{state = .Up, purpose = .Paired, pinned_identity = client_identity(laptop)}
-	sync = mesh_sync_store(&laptop.peer, &other, &transport, store_identifier, 50_000, 1_000, buffers.request[:], buffers.answer[:])
+	other := Mesh_Link {state = .Up, purpose = .Paired, pinned_identity = client_identity(laptop)}
+	sync   = mesh_sync_store(&laptop.peer, &other, &transport, store_identifier, 50_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, sync.store, Store_Status.Refused_Not_Partner)
 
 	// 300 notes: a version of several pages. The link breaks after the
 	// first page was taken: the sync is not done, and the laptop takes no
 	// merge from a reply that is not whole; the next sync ends it, and both
 	// sides hold one common version.
-	for index in 0 ..< 300 {
-		name := [3]u8{'n', u8(index), u8(index >> 8)}
+	for index in 0..<300 {
+		name := [3]u8 {'n', u8(index), u8(index >> 8)}
 		testing.expect_value(t, store_write(laptop_store, blake3.hash(name[:]), content), Store_Status.Ok)
 	}
-	common_before := store_version_hash(&laptop_store.common)
+
+	common_before         := store_version_hash(&laptop_store.common)
 	network.lose_answer_at = network.served + 2
 	sync = mesh_sync_store(&laptop.peer, &link, &transport, store_identifier, 50_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, sync.store, Store_Status.Stopped_Between_Pages)
@@ -614,11 +622,11 @@ client_syncs_a_store_and_repeats_a_lost_offer :: proc(t: ^testing.T) {
 @(test)
 client_pairing_link_refuses_an_ended_code :: proc(t: ^testing.T) {
 	laptop := client_machine_make(0x47)
-	home := client_machine_make(0x57)
+	home   := client_machine_make(0x57)
 	defer client_machine_free(laptop, home)
-	started: u64 = 70_000
-	random_bytes := [8]u8{1, 3, 5, 7, 9, 11, 13, 15}
-	code, _ := machine_mesh.pairing_offer(&home.peer.pairing, client_identity(home), random_bytes, started)
+	started: u64  = 70_000
+	random_bytes := [8]u8 {1, 3, 5, 7, 9, 11, 13, 15}
+	code, _      := machine_mesh.pairing_offer(&home.peer.pairing, client_identity(home), random_bytes, started)
 	testing.expect_value(t, machine_mesh.pairing_join(&laptop.peer.pairing, client_identity(laptop), code[:], started), machine_mesh.Pairing_Status.Ok)
 	link: Mesh_Link
 	// The edges: the last millisecond of the code, its end, a clock before
@@ -634,20 +642,20 @@ client_pairing_link_refuses_an_ended_code :: proc(t: ^testing.T) {
 @(test)
 client_pairing_link_breaks_and_spends_the_code :: proc(t: ^testing.T) {
 	laptop := client_machine_make(0x46)
-	home := client_machine_make(0x56)
+	home   := client_machine_make(0x56)
 	defer client_machine_free(laptop, home)
 	network := client_network_make()
 	defer client_network_free(network)
-	network.client = laptop
-	network.now_ms = 60_000
+	network.client      = laptop
+	network.now_ms      = 60_000
 	network.machines[0] = home
-	network.count = 1
+	network.count       = 1
 	buffers := client_buffers_make()
 	defer client_buffers_free(buffers)
-	transport := network_transport(network)
-	random_bytes := [8]u8{9, 8, 7, 6, 5, 4, 3, 2}
-	code, _ := machine_mesh.pairing_offer(&home.peer.pairing, client_identity(home), random_bytes, 60_000)
-	home.peer.pairing_uses = {.Calls}
+	transport    := network_transport(network)
+	random_bytes := [8]u8 {9, 8, 7, 6, 5, 4, 3, 2}
+	code, _      := machine_mesh.pairing_offer(&home.peer.pairing, client_identity(home), random_bytes, 60_000)
+	home.peer.pairing_uses   = {.Calls}
 	laptop.peer.pairing_uses = {.Calls}
 	testing.expect_value(t, machine_mesh.pairing_join(&laptop.peer.pairing, client_identity(laptop), code[:], 60_000), machine_mesh.Pairing_Status.Ok)
 	link: Mesh_Link
@@ -665,7 +673,7 @@ client_pairing_link_breaks_and_spends_the_code :: proc(t: ^testing.T) {
 	testing.expect_value(t, machine_mesh.pairing_join(&laptop.peer.pairing, client_identity(laptop), code[:], 60_000), machine_mesh.Pairing_Status.Ok)
 	testing.expect_value(t, mesh_connect(&link, &laptop.peer, &transport, client_identity(home), .Pairing, 60_000, 1_000), Mesh_Client_Status.Ok)
 	served := network.served
-	joined = mesh_pair_join(&laptop.peer, &link, &transport, 60_000, 1_000, buffers.request[:], buffers.answer[:])
+	joined  = mesh_pair_join(&laptop.peer, &link, &transport, 60_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, joined.pairing, machine_mesh.Pairing_Status.Refused_Code_Spent)
 	testing.expect_value(t, network.served, served)
 }
@@ -678,13 +686,14 @@ client_pairing_link_breaks_and_spends_the_code :: proc(t: ^testing.T) {
 the_ends_of_a_request_name_their_outcome :: proc(t: ^testing.T) {
 	for reason in Refusal_Reason {
 		outcome := mesh_refusal_outcome(reason)
-		group := call_outcome.effect_group_of(outcome)
+		group   := call_outcome.effect_group_of(outcome)
 		if reason == .Role_Holder_Fault {
 			testing.expect_value(t, outcome, call_outcome.Call_Outcome.Callee_Stopped_During_The_Call)
 		} else {
 			testing.expect_value(t, group, call_outcome.Effect_Group.Nothing_Changed)
 		}
 	}
+
 	for status in Mesh_Client_Status {
 		outcome := mesh_status_outcome(status)
 		if status == .Ok {
@@ -699,26 +708,26 @@ the_ends_of_a_request_name_their_outcome :: proc(t: ^testing.T) {
 
 @(test)
 client_relay_deposit_and_collect_enforce_route_ends_and_bounds :: proc(t: ^testing.T) {
-	sender := client_machine_make(0x61)
+	sender   := client_machine_make(0x61)
 	receiver := client_machine_make(0x62)
-	relay := client_machine_make(0x63)
+	relay    := client_machine_make(0x63)
 	defer client_machine_free(sender, receiver, relay)
 	buffers := client_buffers_make()
 	defer client_buffers_free(buffers)
 
-	sender_network := client_network_make()
+	sender_network   := client_network_make()
 	receiver_network := client_network_make()
 	defer client_network_free(sender_network)
 	defer client_network_free(receiver_network)
-	sender_network.client = sender
-	sender_network.now_ms = 80_000
-	sender_network.machines[0] = relay
-	sender_network.count = 1
-	receiver_network.client = receiver
-	receiver_network.now_ms = 80_000
+	sender_network.client        = sender
+	sender_network.now_ms        = 80_000
+	sender_network.machines[0]   = relay
+	sender_network.count         = 1
+	receiver_network.client      = receiver
+	receiver_network.now_ms      = 80_000
 	receiver_network.machines[0] = relay
-	receiver_network.count = 1
-	sender_transport := network_transport(sender_network)
+	receiver_network.count       = 1
+	sender_transport   := network_transport(sender_network)
 	receiver_transport := network_transport(receiver_network)
 
 	testing.expect(t, join_by_link(t, relay, sender, sender_network, buffers))
@@ -726,8 +735,8 @@ client_relay_deposit_and_collect_enforce_route_ends_and_bounds :: proc(t: ^testi
 	testing.expect(t, machine_grant_set(&relay.peer, client_identity(sender), {.Relay}, {}))
 	testing.expect(t, machine_grant_set(&relay.peer, client_identity(receiver), {.Relay}, {}))
 
-	shared_key := blake3.hash(transmute([]u8)string("sender-receiver relay key"))
-	token := relay_directional_routing_token(shared_key, client_identity(sender), client_identity(receiver), 1)
+	shared_key    := blake3.hash(transmute([]u8) string("sender-receiver relay key"))
+	token         := relay_directional_routing_token(shared_key, client_identity(sender), client_identity(receiver), 1)
 	reverse_token := relay_directional_routing_token(shared_key, client_identity(receiver), client_identity(sender), 1)
 	testing.expect(t, token != reverse_token, "opposite directions in the same epoch must yield distinct routing tokens")
 	key_fwd := relay_directional_key(shared_key, client_identity(sender), client_identity(receiver))
@@ -761,9 +770,11 @@ client_relay_deposit_and_collect_enforce_route_ends_and_bounds :: proc(t: ^testi
 	// refused as unknown token; bound receiver collects the exact sealed
 	// bytes.
 	sealed: [RELAY_SEALED_MINIMUM + 8]u8
+
 	for &value, index in sealed {
 		value = u8(0xA0 + index)
 	}
+
 	deposit := mesh_relay_deposit(&sender_link, &sender_transport, token, sealed[:], 80_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, deposit.exchange.outcome, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, deposit.relay, Relay_Status.Ok)
@@ -776,12 +787,13 @@ client_relay_deposit_and_collect_enforce_route_ends_and_bounds :: proc(t: ^testi
 	testing.expect_value(t, collected.relay, Relay_Status.Ok)
 	testing.expect_value(t, collected.envelope.token, token)
 	testing.expect(t, len(collected.envelope.sealed) == len(sealed))
+
 	for value, index in sealed {
 		testing.expect_value(t, collected.envelope.sealed[index], value)
 	}
 
 	// A broken link refuses both deposit and collect before sending.
-	_, _ = mesh_link_broken(&receiver_link)
+	_, _    = mesh_link_broken(&receiver_link)
 	broken := mesh_relay_collect(&receiver_link, &receiver_transport, token, 80_000, 1_000, buffers.request[:], buffers.answer[:])
 	testing.expect_value(t, broken.exchange.status, Mesh_Client_Status.Unreachable)
 }

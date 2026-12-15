@@ -52,7 +52,7 @@ TABLE_LIMIT :: u64(1) << 40
 // which ends before the shaping.
 @(private)
 Call_Fonts :: struct {
-	set:  text_rendering.Font_Set,
+	set: text_rendering.Font_Set,
 	// The room of the set: a call opens the fonts of the boot image only,
 	// so a script font takes none of the stack of a call.
 	room: [text_rendering.BOOT_FONT_COUNT]text_rendering.Font,
@@ -135,7 +135,7 @@ call_spacing :: #force_no_inline proc "contextless" (fonts: ^Call_Fonts, outline
 		return {}, false
 	}
 	fonts.set.room = fonts.room[:]
-	outline := text_rendering.measure_outline_of(&measure)
+	outline       := text_rendering.measure_outline_of(&measure)
 	// Only the fonts that the chains of the face name: each open reads the
 	// outlines of 94 characters for its measures.
 	_ = text_rendering.fonts_open(&fonts.set, &resource, &outline, text_rendering.fonts_of_face(face))
@@ -196,7 +196,7 @@ measure_texts :: proc "c" (outlines: ^system.Bytes_To_Read, face: i64, size: i64
 	problem, index, end := text_rendering.measure_ranges(&spacing, text.bytes[:text_count], ranges.records[:range_count])
 	// The ranges before the refused one have their width in the table of
 	// the caller: a change that happened is never hidden behind a refusal.
-	refused := index > 0 ? call_outcome.Call_Outcome.Stopped_After_A_Partial_Change : .Argument_Refused
+	refused := index > 0 ?call_outcome.Call_Outcome.Stopped_After_A_Partial_Change: .Argument_Refused
 	switch problem {
 	case .Past_The_Text:
 		return call_outcome.fail(error, refused, .Out_Of_Range, .Bytes, 5, i64(end), i64(text_count), i64(index + 1))
@@ -228,15 +228,16 @@ break_text :: proc "c" (outlines: ^system.Bytes_To_Read, face: i64, size: i64, t
 	bytes := text.bytes[:text_count]
 	start := 0
 	found: u64
+
 	for start < len(bytes) {
-		rest := bytes[start:]
+		rest      := bytes[start:]
 		end, next := text_rendering.line_break(&spacing, rest, room)
 		// The rest is always shorter than the text: a break of no byte
 		// would never end the loop.
 		if next <= 0 || next > len(rest) {
 			next = len(rest)
 		}
-		end = clamp(end, 0, len(rest))
+		end       = clamp(end, 0, len(rest))
 		width, _ := text_rendering.text_width(&spacing, rest[:end])
 		if line_count + found < capacity {
 			lines.records[line_count + found] = {start = u32(start), count = u32(end), width = width}
@@ -244,6 +245,7 @@ break_text :: proc "c" (outlines: ^system.Bytes_To_Read, face: i64, size: i64, t
 		found += 1
 		start += next
 	}
+
 	lines.count = line_count + found
 	return .Succeeded, i64(lines.count)
 }

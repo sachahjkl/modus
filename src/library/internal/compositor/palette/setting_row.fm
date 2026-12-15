@@ -63,18 +63,20 @@ value_chosen :: proc "contextless" (panel: ^Panel, entry: ^Entry) -> int {
 	if panel.value_row_length > 0 && string(panel.value_row[:min(panel.value_row_length, NAME_CAPACITY)]) == entry_name(entry) {
 		return clamp(panel.value_choice, 0, int(entry.value_count) - 1)
 	}
-	for value in 0 ..< int(entry.value_count) {
+
+	for value in 0..<int(entry.value_count) {
 		if value_in_use(panel, entry, value) {
 			return value
 		}
 	}
+
 	return 0
 }
 
 // value_set chooses one value of a setting row.
 value_set :: proc "contextless" (panel: ^Panel, entry: ^Entry, value: int) {
 	panel.value_row_length = copy(panel.value_row[:], entry_name(entry))
-	panel.value_choice = clamp(value, 0, max(int(entry.value_count) - 1, 0))
+	panel.value_choice     = clamp(value, 0, max(int(entry.value_count) - 1, 0))
 }
 
 // value_move moves the chosen value of the chosen setting row: step 1 the
@@ -118,7 +120,7 @@ Value_Buttons :: struct {
 // drawn: the count of those values takes its place, when it fits.
 value_buttons_layout :: proc "contextless" (table: ^interface.Draw_Table, list: ^List, entry: ^Entry, row: interface.Area, right_text: string) -> (buttons: Value_Buttons) {
 	name_room := row.width - interface.LIST_ROW_NAME_X - interface.LIST_ROW_RIGHT_MARGIN
-	right := row.x + row.width - interface.LIST_ROW_RIGHT_MARGIN
+	right     := row.x + row.width - interface.LIST_ROW_RIGHT_MARGIN
 	if right_text != "" {
 		// list_of_rows draws the words only when they leave 16 pixels.
 		right_width := interface.text_measured_width(table, interface.FONT_INTERFACE, right_text)
@@ -127,9 +129,10 @@ value_buttons_layout :: proc "contextless" (table: ^interface.Draw_Table, list: 
 		}
 	}
 	name_width := interface.text_measured_width(table, interface.FONT_INTERFACE, entry_name(entry))
-	x := row.x + interface.LIST_ROW_NAME_X + name_width + graphics.MARGIN
+	x     := row.x + interface.LIST_ROW_NAME_X + name_width + graphics.MARGIN
 	count := min(int(entry.value_count), BUTTON_CAPACITY)
-	for value in 0 ..< count {
+
+	for value in 0..<count {
 		width := interface.text_measured_width(table, interface.FONT_INTERFACE, value_name(list, entry, value)) + 2 * VALUE_BUTTON_PADDING
 		if x + width > right {
 			// The count of the values left, in words that fit: "+2".
@@ -143,9 +146,10 @@ value_buttons_layout :: proc "contextless" (table: ^interface.Draw_Table, list: 
 			break
 		}
 		buttons.areas[value] = {x, row.y + VALUE_BUTTON_TOP, width, VALUE_BUTTON_HEIGHT}
-		buttons.count += 1
+		buttons.count       += 1
 		x += width + VALUE_BUTTON_GAP
 	}
+
 	return buttons
 }
 
@@ -154,15 +158,16 @@ value_buttons_layout :: proc "contextless" (table: ^interface.Draw_Table, list: 
 // sets is filled. The line under a name says the value in use: a form, so
 // the fact does not stand on a color alone.
 value_buttons_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel, entry: ^Entry, row: interface.Area, right_text: string, chosen: bool) {
-	table := frame.table
+	table   := frame.table
 	buttons := value_buttons_layout(table, panel.list, entry, row, right_text)
-	choice := value_chosen(panel, entry)
-	for value in 0 ..< buttons.count {
-		area := buttons.areas[value]
+	choice  := value_chosen(panel, entry)
+
+	for value in 0..<buttons.count {
+		area   := buttons.areas[value]
 		filled := chosen && value == choice
-		fill := filled ? graphics.Color(graphics.COLOR_WHITE) : graphics.Color(graphics.colors.track)
+		fill   := filled ?graphics.Color(graphics.COLOR_WHITE): graphics.Color(graphics.colors.track)
 		in_use := value_in_use(panel, entry, value)
-		color := graphics.Color(graphics.colors.text)
+		color  := graphics.Color(graphics.colors.text)
 		switch {
 		case filled:
 			color = graphics.COLOR_INK
@@ -170,18 +175,19 @@ value_buttons_draw :: proc "contextless" (frame: ^interface.Frame, panel: ^Panel
 			color = graphics.colors.text_strong
 		}
 		interface.draw_rectangle(table, area.x, area.y, area.width, area.height, fill)
-		name := value_name(panel.list, entry, value)
+		name   := value_name(panel.list, entry, value)
 		text_x := area.x + VALUE_BUTTON_PADDING
-		after := interface.draw_text(table, text_x, row.y + VALUE_TEXT_TOP, name, color, interface.FONT_INTERFACE)
+		after  := interface.draw_text(table, text_x, row.y + VALUE_TEXT_TOP, name, color, interface.FONT_INTERFACE)
 		if in_use {
 			interface.draw_rectangle(table, text_x, row.y + VALUE_MARK_TOP, after - text_x, 2, color)
 		}
 	}
+
 	if buttons.rest.width > 0 {
 		rest: interface.Text_Builder
 		interface.text_put(&rest, "+")
 		interface.text_put_number(&rest, u64(int(entry.value_count) - buttons.count))
-		interface.draw_text(table, buttons.rest.x, row.y + VALUE_TEXT_TOP, interface.text_of(&rest), chosen ? graphics.Color(graphics.COLOR_WHITE) : graphics.Color(graphics.colors.dim), interface.FONT_INTERFACE)
+		interface.draw_text(table, buttons.rest.x, row.y + VALUE_TEXT_TOP, interface.text_of(&rest), chosen ?graphics.Color(graphics.COLOR_WHITE): graphics.Color(graphics.colors.dim), interface.FONT_INTERFACE)
 	}
 }
 
@@ -212,10 +218,12 @@ value_at :: proc "contextless" (panel: ^Panel, table: ^interface.Draw_Table, pan
 		return NO_ROW, NO_ROW
 	}
 	buttons := value_buttons_layout(table, panel.list, entry, row_area(panel, panel_x, panel_y, row), entry_words(entry))
+
 	for area, index in buttons.areas[:buttons.count] {
 		if interface.area_contains(area, x, y) {
 			return row, index
 		}
 	}
+
 	return NO_ROW, NO_ROW
 }

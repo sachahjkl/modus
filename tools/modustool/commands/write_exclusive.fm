@@ -5,10 +5,10 @@
 
 // The caller removes a partial file only if this call created it.
 write_exclusive :: proc(path: string, reader: io.Reader, mode: os.Permissions, created: ^string) -> bool {
-	output := os.open(path, {.Write, .Create, .Excl}, mode) or { return false }
-	created^ = path
-	writer := os.file_to_writer(&output)
+	output   := os.open(path, { .Write, .Create, .Excl }, mode) or { return false }
+	created^  = path
+	writer   := os.file_to_writer(&output)
 	_, issue := io.copy(writer, reader)
-	closed := os.close(output)
+	closed   := os.close(output)
 	return issue == .None && closed == .None
 }

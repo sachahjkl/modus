@@ -7,10 +7,10 @@
 write_frame :: proc "contextless" (frame, message: []u8, output: Output, local, next_hop: [6]u8, address: u32, identification: u16) -> int {
 	start :: network.IPV4_DATA + network.UDP_HEADER
 	if !output.send || output.length <= 0 || output.length > len(message) ||
-	   output.length > MESSAGE_CAPACITY || len(frame) < start + output.length do return 0
-	source := output.from_address ? address : 0
-	destination := output.broadcast ? 0xFFFF_FFFF : output.destination
-	target := output.broadcast ? network.BROADCAST : next_hop
+	output.length > MESSAGE_CAPACITY || len(frame) < start + output.length do return 0
+	source      := output.from_address ?address: 0
+	destination := output.broadcast ?0xFFFF_FFFF: output.destination
+	target      := output.broadcast ?network.BROADCAST: next_hop
 	copy(frame[start:], message[:output.length])
 	length := network.udp_header_write(frame[network.IPV4_DATA:], source, destination, CLIENT_PORT, SERVER_PORT, output.length)
 	if length == 0 do return 0

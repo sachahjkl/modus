@@ -9,11 +9,11 @@ _rt :: #import "base:runtime"
 
 @(test)
 profile_refuses_missing_identity_and_keys :: proc(t: ^testing.T) {
-	s := Radio_Session{state = .Ready}
-	s.radio.sku = 3
+	s := Radio_Session {state = .Ready}
+	s.radio.sku  = 3
 	s.config.phy = 0x330018
 	name: [33]u8
-	address := [6]u8{2,0,0,0,0,1}
+	address := [6]u8 {2, 0, 0, 0, 0, 1}
 	keys: Wpa2_Input
 	keys.nonce[0] = 1
 	testing.expect(t, associate_profile(&s, name[:1], address, 36, nil) == .Configuration)
@@ -32,11 +32,11 @@ profile_refuses_missing_identity_and_keys :: proc(t: ^testing.T) {
 
 @(test)
 profile_keeps_only_one_unambiguous_peer :: proc(t: ^testing.T) {
-	profile := Network{channel = 36, length = 2}
+	profile := Network {channel = 36, length = 2}
 	profile.bssid[0], profile.ssid[1] = 2, 'a'
 	channels := u16.[36]
 	results: [1]Network
-	scan := Discovery{channels = channels[:], results = results[:], profile = &profile}
+	scan := Discovery {channels = channels[:], results = results[:], profile = &profile}
 	phy: [68]u8
 	phy[22] = 40
 	_, wrong_channel := discovery_packet(&scan, 0xc0, phy[:])
@@ -50,32 +50,36 @@ profile_keeps_only_one_unambiguous_peer :: proc(t: ^testing.T) {
 	frame[37], frame[39] = 2, 'a'
 	rsn := wpa2.wpa2_element()
 	copy(frame[40:], rsn[:])
-	for i in 1 ..< 256 {
-		frame[21] = u8(i)
+
+	for i in 1..<256 {
+		frame[21]    = u8(i)
 		scan.channel = 36
-		_, issue := discovery_packet(&scan, 0xc1, body[:])
+		_, issue    := discovery_packet(&scan, 0xc1, body[:])
 		testing.expect(t, issue == .None && scan.count == 0)
 	}
+
 	frame[21] = 0
 	frame[34], frame[40] = 1, 7
-	scan.channel = 36
-	_, unprotected := discovery_packet(&scan, 0xc1, body[:])
+	scan.channel         = 36
+	_, unprotected      := discovery_packet(&scan, 0xc1, body[:])
 	testing.expect(t, unprotected == .Scan && scan.count == 0)
 	frame[34], frame[40] = 0x11, 48
-	for index in ([]int{39, 34, 42, 32}) {
+
+	for index in ([]int { 39, 34, 42, 32 }) {
 		scan.channel = 36
 		_, accepted := discovery_packet(&scan, 0xc1, body[:])
 		testing.expect(t, accepted == .None && scan.count == 1)
 		frame[index] ~= 1
-		scan.channel = 36
-		_, conflict := discovery_packet(&scan, 0xc1, body[:])
+		scan.channel  = 36
+		_, conflict  := discovery_packet(&scan, 0xc1, body[:])
 		testing.expect(t, conflict == .Scan && scan.count == 1)
 		frame[index] ~= 1
 	}
+
 	scan.channel = 36
 	_, repeated := discovery_packet(&scan, 0xc1, body[:])
 	testing.expect(t, repeated == .None && scan.count == 1 && results[0].wpa2 &&
-	               results[0].ssid == profile.ssid && results[0].bssid == profile.bssid)
+		results[0].ssid == profile.ssid && results[0].bssid == profile.bssid)
 }
 
 run_discovery_test :: proc() -> int {

@@ -10,10 +10,10 @@ host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:ui"
 
-WINDOW_LARGEST_WIDTH  :: 2560
+WINDOW_LARGEST_WIDTH :: 2560
 WINDOW_LARGEST_HEIGHT :: 1440
 
-MODULE_BUDGET :: system.Stated_Budget{
+MODULE_BUDGET :: system.Stated_Budget {
 	threads       = 8,
 	window_width  = WINDOW_LARGEST_WIDTH,
 	window_height = WINDOW_LARGEST_HEIGHT,
@@ -33,10 +33,10 @@ Demo_App :: struct {
 }
 
 build_ui :: proc(h: ^host.Host, size: host.Vec2) {
-	_ = size
+	_    = size
 	app := (^Demo_App)(h.user)
 	app.frames += 1
-	em := ui.font_size()
+	em         := ui.font_size()
 
 	ui.spacer(ui.px(em * 0.9))
 	ui.next({width = ui.fill()})
@@ -53,17 +53,17 @@ build_ui :: proc(h: ^host.Host, size: host.Vec2) {
 			previous_tab := app.active_tab
 			ui.next({width = ui.fill()})
 			if ui.row() {
-				if ui.button("tab_0", "Controls", o = {intent = app.active_tab == 0 ? .Primary : .Neutral}).clicked { app.active_tab = 0 }
+				if ui.button("tab_0", "Controls", o = { intent = app.active_tab == 0 ? .Primary: .Neutral }).clicked { app.active_tab = 0 }
 				ui.spacer(ui.px(em * 0.4))
-				if ui.button("tab_1", "Progress", o = {intent = app.active_tab == 1 ? .Primary : .Neutral}).clicked { app.active_tab = 1 }
+				if ui.button("tab_1", "Progress", o = { intent = app.active_tab == 1 ? .Primary: .Neutral }).clicked { app.active_tab = 1 }
 				ui.spacer(ui.px(em * 0.4))
-				if ui.button("tab_2", "System", o = {intent = app.active_tab == 2 ? .Primary : .Neutral}).clicked { app.active_tab = 2 }
+				if ui.button("tab_2", "System", o = { intent = app.active_tab == 2 ? .Primary: .Neutral }).clicked { app.active_tab = 2 }
 			}
 
 			ui.spacer(ui.px(em * 0.8))
 
 			if app.active_tab != previous_tab {
-				system.log_fact(.Info, Tab_Selected{number = u64(app.active_tab + 1)})
+				system.log_fact(.Info, Tab_Selected {number = u64(app.active_tab + 1)})
 			}
 			switch app.active_tab {
 			case 0:
@@ -78,11 +78,11 @@ build_ui :: proc(h: ^host.Host, size: host.Vec2) {
 
 				ui.next({width = ui.fill()})
 				if ui.row() {
-					if ui.button("inc_btn", fmt.temp("Clicked {} times", app.clicks), o = {intent = .Primary}).clicked {
+					if ui.button("inc_btn", fmt.temp("Clicked {} times", app.clicks), o = { intent = .Primary }).clicked {
 						app.clicks += 1
 					}
 					ui.spacer(ui.px(em * 0.5))
-					if ui.button("reset_btn", "Reset", o = {intent = .Neutral}).clicked {
+					if ui.button("reset_btn", "Reset", o = { intent = .Neutral }).clicked {
 						app.clicks = 0
 					}
 				}
@@ -135,10 +135,10 @@ run_trame_demo :: proc(ctx: ^system.Context) {
 		system.log(.Error, "trame_demo: alloc failed")
 		system.stop(.Failed)
 	}
-	app.enable_aa = true
+	app.enable_aa  = true
 	app.slider_val = 0.65
 
-	if !host.host_open(&app.main, &app.shared, {title = "Trame on Modus", size = {840, 520}}, build_ui, app) {
+	if !host.host_open(&app.main, &app.shared, { title = "Trame on Modus", size = { 840, 520 } }, build_ui, app) {
 		system.log(.Error, "trame_demo: host_open failed")
 		system.stop(.Failed)
 	}
@@ -146,25 +146,27 @@ run_trame_demo :: proc(ctx: ^system.Context) {
 	platform.show_window(app.main.win)
 
 	host.host_frame(&app.main)
+
 	for !platform.is_closed(app.main.win) {
 		host.hosts_wait({&app.main})
 		host.host_frame(&app.main)
 		if direction := ui.tab_direction(&app.main.state); direction != 0 {
-			system.log_fact(.Info, Focus_Moved{direction = i64(direction)})
+			system.log_fact(.Info, Focus_Moved {direction = i64(direction)})
 		}
 	}
+
 	host.host_close(&app.main)
 	system.stop(.Done)
 }
 
 @(export)
 entry :: proc "c" (ctx: ^system.Context) {
-	base_ctx := Context{
+	base_ctx := Context {
 		allocator        = os.heap_allocator(),
 		assertion_failed = modus_assert_fail,
 	}
 	push_context base_ctx {
-		full_ctx := Context{
+		full_ctx := Context {
 			allocator        = os.heap_allocator(),
 			temp_allocator   = os.temp_allocator(),
 			assertion_failed = modus_assert_fail,

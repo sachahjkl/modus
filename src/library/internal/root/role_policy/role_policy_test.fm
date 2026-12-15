@@ -10,20 +10,20 @@ module_file_writer :: #import "std:binary/modus"
 @(private = "file")
 make_hash :: proc(tag: u8) -> role_contract.Contract_Hash {
 	h: role_contract.Contract_Hash
-	h[0] = tag
+	h[0]  = tag
 	h[31] = tag ~ 0x5A
 	return h
 }
 
 @(private = "file")
 build_display_module :: proc(t: ^testing.T, arena: ^memory.Arena) -> []u8 {
-	code := [16]u8{0 = 0xC3}
+	code := [16]u8 {0 = 0xC3}
 	segments := [1]module_file_writer.Segment_Part {
 		{memory_offset = 0, memory_size = module.PAGE_SIZE, flags = {.Read, .Execute}, data = code[:]},
 	}
 	display_parts: role_contract.Display_Module_Parts
 	role_contract.display_module_parts_write(&display_parts)
-	parts := module_file_writer.Module_Parts{segments = segments[:], exports = display_parts.exports[:], records = display_parts.records[:], enums = display_parts.enums[:], parameter_settings = display_parts.set_ranges[:]}
+	parts      := module_file_writer.Module_Parts {segments = segments[:], exports = display_parts.exports[:], records = display_parts.records[:], enums = display_parts.enums[:], parameter_settings = display_parts.set_ranges[:]}
 	needed, sr := module_file_writer.file_size_needed(parts)
 	testing.expect_value(t, sr.refusal, module_file_writer.Refusal.None)
 	buf, alloc_ok := memory.arena_allocate_bytes(arena, int(needed), 8)
@@ -37,20 +37,20 @@ build_display_module :: proc(t: ^testing.T, arena: ^memory.Arena) -> []u8 {
 build_simple_role_contract_and_module :: proc(t: ^testing.T, arena: ^memory.Arena, role: role_contract.Role, export_name: string) -> (role_contract.Role_Contract, []u8, role_contract.Contract_Hash) {
 	req_exports, req_ok := memory.arena_allocate_slice(arena, role_contract.Required_Export, 1)
 	assert(req_ok)
-	req_exports[0] = {name = export_name, result = .Integer}
+	req_exports[0]   = {name = export_name, result = .Integer}
 	faces, faces_ok := memory.arena_allocate_slice(arena, role_contract.Required_Face, 1)
 	assert(faces_ok)
-	faces[0] = {kind = .Exports, name = "primary_exports", exports = req_exports}
-	contract := role_contract.Role_Contract{role = role, version = 1, faces = faces}
+	faces[0]    = {kind = .Exports, name = "primary_exports", exports = req_exports}
+	contract   := role_contract.Role_Contract {role = role, version = 1, faces = faces}
 	digest, ok := role_contract.contract_hash(contract)
 	testing.expect(t, ok)
 
-	code := [16]u8{0 = 0xC3}
+	code := [16]u8 {0 = 0xC3}
 	segments := [1]module_file_writer.Segment_Part {
 		{memory_offset = 0, memory_size = module.PAGE_SIZE, flags = {.Read, .Execute}, data = code[:]},
 	}
-	exports := [1]module_file_writer.Export_Part{{name = export_name, code_offset = 0, result = .Integer}}
-	parts := module_file_writer.Module_Parts{segments = segments[:], exports = exports[:]}
+	exports    := [1]module_file_writer.Export_Part {{name = export_name, code_offset = 0, result = .Integer}}
+	parts      := module_file_writer.Module_Parts {segments = segments[:], exports = exports[:]}
 	needed, sr := module_file_writer.file_size_needed(parts)
 	testing.expect_value(t, sr.refusal, module_file_writer.Refusal.None)
 	buf, buf_ok := memory.arena_allocate_bytes(arena, int(needed), 8)
@@ -66,6 +66,7 @@ origin_and_scope_borders_refuse_invalid_values :: proc(t: ^testing.T) {
 		origin, ok := holder_origin_from_word(bad)
 		testing.expect(t, !ok && origin == .None, "origin word must be refused")
 	}
+
 	for valid in (Holder_Origin.[.Boot_Image, .Disk_Module]) {
 		origin, ok := holder_origin_from_word(u64(valid))
 		testing.expect(t, ok && origin == valid)
@@ -93,32 +94,32 @@ bind_holder_enforces_trusted_path_rescue_and_contract_verification :: proc(t: ^t
 	backing: [64 * 1024]u8
 	arena := memory.arena_make(backing[:])
 	registry: Role_Registry
-	display_mod := build_display_module(t, &arena)
+	display_mod  := build_display_module(t, &arena)
 	display_hash := role_contract.display_contract_hash()
-	hashes := [1]role_contract.Contract_Hash{display_hash}
-	decl := role_contract.Module_Role_Declaration{
+	hashes       := [1]role_contract.Contract_Hash {display_hash}
+	decl := role_contract.Module_Role_Declaration {
 		contract_hashes = hashes[:],
 		ring_faces      = role_contract.display_ring_faces(),
 	}
 
 	base := Bind_Request {
-		role                = .Display,
-		scope               = {.Machine, 0},
-		module_hash         = make_hash(0x11),
-		origin              = .Disk_Module,
+		role        = .Display,
+		scope       = {.Machine, 0},
+		module_hash = make_hash(0x11),
+		origin      = .Disk_Module,
 		chosen_by_principal = role_contract.MACHINE_PRINCIPAL,
 		process_slot        = 1,
 		module_bytes        = display_mod,
 		declaration         = decl,
-		contract            = role_contract.display_contract(),
+		contract = role_contract.display_contract(),
 	}
 
 	// Refusals leave the registry completely empty.
-	bad_role := base
+	bad_role     := base
 	bad_role.role = role_contract.Role(99)
 	testing.expect_value(t, bind_holder(&registry, bad_role).refusal, Bind_Refusal.Unknown_Role)
 
-	bad_origin := base
+	bad_origin       := base
 	bad_origin.origin = .None
 	testing.expect_value(t, bind_holder(&registry, bad_origin).refusal, Bind_Refusal.Invalid_Origin)
 
@@ -130,11 +131,11 @@ bind_holder_enforces_trusted_path_rescue_and_contract_verification :: proc(t: ^t
 	zero_hash.module_hash = {}
 	testing.expect_value(t, bind_holder(&registry, zero_hash).refusal, Bind_Refusal.Zero_Module_Hash)
 
-	bad_scope := base
+	bad_scope      := base
 	bad_scope.scope = {.Machine, 1}
 	testing.expect_value(t, bind_holder(&registry, bad_scope).refusal, Bind_Refusal.Scope_Mismatch)
 
-	mismatch_role := base
+	mismatch_role     := base
 	mismatch_role.role = .Input
 	testing.expect_value(t, bind_holder(&registry, mismatch_role).refusal, Bind_Refusal.Role_Contract_Mismatch)
 
@@ -151,9 +152,9 @@ bind_holder_enforces_trusted_path_rescue_and_contract_verification :: proc(t: ^t
 	registry.rescue_mode = false
 
 	// Failed contract check (tampered hash) refuses and does not bind.
-	tampered := display_hash
-	tampered[0] ~= 0xFF
-	tampered_hashes := [1]role_contract.Contract_Hash{tampered}
+	tampered         := display_hash
+	tampered[0]      ~= 0xFF
+	tampered_hashes  := [1]role_contract.Contract_Hash {tampered}
 	bad_contract_req := base
 	bad_contract_req.declaration.contract_hashes = tampered_hashes[:]
 	bad_res := bind_holder(&registry, bad_contract_req)
@@ -175,7 +176,7 @@ bind_holder_enforces_trusted_path_rescue_and_contract_verification :: proc(t: ^t
 	// Second Display holder in Machine scope is refused.
 	second := base
 	second.process_slot = 2
-	second.module_hash = make_hash(0x22)
+	second.module_hash  = make_hash(0x22)
 	testing.expect_value(t, bind_holder(&registry, second).refusal, Bind_Refusal.Role_Already_Held)
 
 	// Unbinding slot 1 frees the role for slot 2.
@@ -192,26 +193,26 @@ scoped_single_holder_and_assistive_multi_holder_rules :: proc(t: ^testing.T) {
 	// Session-scoped Console: distinct sessions can each hold one Console,
 	// same session refuses a second holder.
 	console_contract, console_mod, console_hash := build_simple_role_contract_and_module(t, &arena, .Console, "run_line")
-	console_hashes := [1]role_contract.Contract_Hash{console_hash}
-	console_decl := role_contract.Module_Role_Declaration{contract_hashes = console_hashes[:]}
+	console_hashes := [1]role_contract.Contract_Hash {console_hash}
+	console_decl   := role_contract.Module_Role_Declaration {contract_hashes = console_hashes[:]}
 
 	session0 := Bind_Request {
-		role                = .Console,
-		scope               = {.Session, 0},
-		module_hash         = make_hash(0x31),
-		origin              = .Boot_Image,
+		role        = .Console,
+		scope       = {.Session, 0},
+		module_hash = make_hash(0x31),
+		origin      = .Boot_Image,
 		chosen_by_principal = 0,
 		process_slot        = 10,
 		module_bytes        = console_mod,
 		declaration         = console_decl,
-		contract            = console_contract,
+		contract = console_contract,
 	}
-	session1 := session0
+	session1      := session0
 	session1.scope = {.Session, 1}
 	session1.process_slot = 11
 
 	// Named principal cannot choose a Disk_Module for Console (trusted path).
-	disk_console := session1
+	disk_console       := session1
 	disk_console.origin = .Disk_Module
 	disk_console.chosen_by_principal = 1
 	testing.expect_value(t, bind_holder(&registry, disk_console).refusal, Bind_Refusal.Trusted_Path_Requires_Principal_Zero)
@@ -225,35 +226,35 @@ scoped_single_holder_and_assistive_multi_holder_rules :: proc(t: ^testing.T) {
 
 	// Assistive allows up to ASSISTIVE_HOLDER_LIMIT distinct holders in Machine scope.
 	assist_contract, assist_mod, assist_hash := build_simple_role_contract_and_module(t, &arena, .Assistive, "read_tree")
-	assist_hashes := [1]role_contract.Contract_Hash{assist_hash}
-	assist_decl := role_contract.Module_Role_Declaration{contract_hashes = assist_hashes[:]}
+	assist_hashes := [1]role_contract.Contract_Hash {assist_hash}
+	assist_decl   := role_contract.Module_Role_Declaration {contract_hashes = assist_hashes[:]}
 
-	for i in u32(1) ..= u32(ASSISTIVE_HOLDER_LIMIT) {
+	for i in u32(1)..=u32(ASSISTIVE_HOLDER_LIMIT) {
 		req := Bind_Request {
-			role                = .Assistive,
-			scope               = {.Machine, 0},
-			module_hash         = make_hash(u8(0x40 + i)),
-			origin              = .Disk_Module,
+			role        = .Assistive,
+			scope       = {.Machine, 0},
+			module_hash = make_hash(u8(0x40 + i)),
+			origin      = .Disk_Module,
 			chosen_by_principal = role_contract.MACHINE_PRINCIPAL,
 			process_slot        = 20 + i,
 			module_bytes        = assist_mod,
 			declaration         = assist_decl,
-			contract            = assist_contract,
+			contract = assist_contract,
 		}
 		testing.expect_value(t, bind_holder(&registry, req).refusal, Bind_Refusal.None)
 	}
 
 	// Duplicate process slot is refused.
 	dup_assist := Bind_Request {
-		role                = .Assistive,
-		scope               = {.Machine, 0},
-		module_hash         = make_hash(0x50),
-		origin              = .Boot_Image,
+		role        = .Assistive,
+		scope       = {.Machine, 0},
+		module_hash = make_hash(0x50),
+		origin      = .Boot_Image,
 		chosen_by_principal = 0,
 		process_slot        = 21,
 		module_bytes        = assist_mod,
 		declaration         = assist_decl,
-		contract            = assist_contract,
+		contract = assist_contract,
 	}
 	testing.expect_value(t, bind_holder(&registry, dup_assist).refusal, Bind_Refusal.Duplicate_Holder)
 
@@ -284,14 +285,14 @@ local_service_resolution_is_caller_scoped_and_never_global :: proc(t: ^testing.T
 	testing.expect_value(t, local_service_bind(&registry, 2, "manual", hash_b), Local_Service_Refusal.None)
 
 	// Undeclared dependency gets No_Grant even when bound (no global discovery).
-	callable_empty := [1]string{""}
-	_, refusal := local_service_resolve(&registry, 1, "manual", callable_empty[:])
+	callable_empty := [1]string {""}
+	_, refusal     := local_service_resolve(&registry, 1, "manual", callable_empty[:])
 	testing.expect_value(t, refusal, Local_Service_Refusal.No_Grant)
 
 	// Caller 3 declares "manual", but plan bound no hash for caller 3: must NOT
 	// fall back to caller 1 or caller 2's binding!
-	callable_manual := [1]string{"manual"}
-	_, refusal = local_service_resolve(&registry, 3, "manual", callable_manual[:])
+	callable_manual := [1]string {"manual"}
+	_, refusal       = local_service_resolve(&registry, 3, "manual", callable_manual[:])
 	testing.expect_value(t, refusal, Local_Service_Refusal.Unbound_Local_Name)
 
 	// Caller 1 and caller 2 each resolve their own plan-bound hash.
@@ -317,7 +318,7 @@ local_service_resolution_is_caller_scoped_and_never_global :: proc(t: ^testing.T
 @(private = "file")
 image_holder_names :: proc() -> (names: Holder_Names) {
 	names.defaults[.Display] = "compositor"
-	names.defaults[.Input] = "input"
+	names.defaults[.Input]   = "input"
 	names.defaults[.Storage] = "storage"
 	names.defaults[.Console] = "console"
 	return names
@@ -333,8 +334,8 @@ image_holder_names :: proc() -> (names: Holder_Names) {
 @(test)
 a_second_display_holder_takes_the_routing_of_the_role :: proc(t: ^testing.T) {
 	backing: [64 * 1024]u8
-	arena := memory.arena_make(backing[:])
-	names := image_holder_names()
+	arena       := memory.arena_make(backing[:])
+	names       := image_holder_names()
 	_, empty_ok := target_resolve(&names, "")
 	testing.expect(t, !empty_ok, "the empty name resolves")
 	testing.expect_value(t, holder_name(&names, .None), "")
@@ -342,6 +343,7 @@ a_second_display_holder_takes_the_routing_of_the_role :: proc(t: ^testing.T) {
 	_, assistive_ok := target_resolve(&names, "assistive")
 	testing.expect(t, !assistive_ok, "a role with no holder falls through to a module of its name")
 	testing.expect_value(t, role_of_module(&names, ""), role_contract.Role.None)
+
 	for text in (string.["compositor", "Display", "display ", "displays"]) {
 		testing.expect(t, role_of_name(text) == .None, "unexpected text names a role")
 	}
@@ -353,7 +355,7 @@ a_second_display_holder_takes_the_routing_of_the_role :: proc(t: ^testing.T) {
 
 	// The plan gives the role to panel_display: each answer follows.
 	names.overrides[.Display] = "panel_display"
-	resolved, resolved_ok = target_resolve(&names, "display")
+	resolved, resolved_ok     = target_resolve(&names, "display")
 	testing.expect(t, resolved_ok)
 	testing.expect_value(t, resolved, "panel_display")
 	testing.expect_value(t, holder_name(&names, .Display), "panel_display")
@@ -380,17 +382,17 @@ a_second_display_holder_takes_the_routing_of_the_role :: proc(t: ^testing.T) {
 	// the same descriptions, and the registry binds it.
 	registry: Role_Registry
 	display_hash := role_contract.display_contract_hash()
-	hashes := [1]role_contract.Contract_Hash{display_hash}
+	hashes       := [1]role_contract.Contract_Hash {display_hash}
 	request := Bind_Request {
-		role                = .Display,
-		scope               = {.Machine, 0},
-		module_hash         = make_hash(0x33),
-		origin              = .Boot_Image,
+		role        = .Display,
+		scope       = {.Machine, 0},
+		module_hash = make_hash(0x33),
+		origin      = .Boot_Image,
 		chosen_by_principal = role_contract.MACHINE_PRINCIPAL,
 		process_slot        = 3,
 		module_bytes        = build_display_module(t, &arena),
 		declaration         = {contract_hashes = hashes[:], ring_faces = role_contract.display_ring_faces()},
-		contract            = role_contract.display_contract(),
+		contract = role_contract.display_contract(),
 	}
 	testing.expect_value(t, bind_holder(&registry, request).refusal, Bind_Refusal.None)
 	holder, found := holder_find(&registry, .Display, {.Machine, 0})
@@ -402,7 +404,7 @@ a_second_display_holder_takes_the_routing_of_the_role :: proc(t: ^testing.T) {
 @(test)
 recipe_source_follows_active_holder :: proc(t: ^testing.T) {
 	names := image_holder_names()
-	names.defaults[.Recipes] = "recipes"
+	names.defaults[.Recipes]  = "recipes"
 	names.overrides[.Recipes] = "other_recipes"
 	testing.expect(t, !is_holder(&names, "recipes", .Recipes))
 	testing.expect(t, is_holder(&names, "other_recipes", .Recipes))

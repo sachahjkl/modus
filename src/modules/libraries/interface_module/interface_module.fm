@@ -145,7 +145,7 @@ interface_font_resolve :: proc "contextless" (places_fn: proc "contextless" () -
 					next = .Given
 				}
 				intrinsics.atomic_store_explicit(&module_interface_font_state, next, .Release)
-				return next == .Given ? &module_interface_font : nil
+				return next == .Given ? & module_interface_font: nil
 			}
 		}
 	}
@@ -214,8 +214,8 @@ element_frame_append_to_caller :: proc "contextless" (element: ^Element_Frame, d
 		}
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .Bytes, 0, 0, ELEMENT_TEXT_CAPACITY)
 	}
-	text_base := text != nil ? text.count : 0
-	pad := u64(0)
+	text_base := text != nil ?text.count: 0
+	pad       := u64(0)
 	if text != nil {
 		// Align the appended byte block to 4 bytes when any Element_Push carries
 		// 16-byte detail records so detail_first stays a multiple of 4.
@@ -232,6 +232,7 @@ element_frame_append_to_caller :: proc "contextless" (element: ^Element_Frame, d
 	if shifted_base + u64(element.table.text_count) > u64(max(u32)) {
 		return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, ARGUMENT_TEXT, value_of_size(shifted_base + u64(element.table.text_count)), i64(max(u32)))
 	}
+
 	for record in element.records[:element.table.record_count] {
 		// The element frame wrote each record: the border reads it, and a
 		// record that names a range of the text table names it again after
@@ -248,6 +249,7 @@ element_frame_append_to_caller :: proc "contextless" (element: ^Element_Frame, d
 				if moved.detail_count > 0 {
 					if u64(moved.detail_first) + u64(moved.detail_count) * accessibility.ELEMENT_DETAIL_RECORD_SIZE <= u64(element.table.text_count) {
 						details := ([^]accessibility.Element_Detail_Record)(&element.text[moved.detail_first])[:moved.detail_count]
+
 						for &d in details {
 							if dk, dk_ok := accessibility.element_detail_kind_of_word(d.kind); dk_ok && accessibility.element_detail_kind_is_text_range(dk) && d.value_high > 0 {
 								d.value_low += u32(shifted_base)
@@ -261,6 +263,7 @@ element_frame_append_to_caller :: proc "contextless" (element: ^Element_Frame, d
 		}
 		system.table_append(drawn, placed)
 	}
+
 	if text != nil {
 		if pad > 0 {
 			zeros: [4]u8
@@ -296,7 +299,7 @@ draw_card :: proc "c" (drawn: ^system.Table_To_Append(draw_record.Draw_Record), 
 	}
 	if area.count == 1 {
 		// One copy of the record: the rule of an export (docs/MODULE_CONTRACT.md).
-		content := interface.card(&element.frame, area_of(intrinsics.volatile_load(&area.records[0])), title^, caption^, graphics.Color(accent))
+		content        := interface.card(&element.frame, area_of(intrinsics.volatile_load(&area.records[0])), title^, caption^, graphics.Color(accent))
 		area.records[0] = {i64(content.x), i64(content.y), i64(content.width), i64(content.height)}
 	}
 	return element_frame_append_to_caller(&element, drawn, text, error)
@@ -309,7 +312,7 @@ draw_cell_text :: proc "c" (drawn: ^system.Table_To_Append(draw_record.Draw_Reco
 	if begun := element_frame_begin(&element, drawn, text, error); begun != .Succeeded {
 		return begun, 0
 	}
-	interface.cell_text(&element.frame, area_of(cell^), words^, graphics.Color(color), right != 0 ? .Right : .Left)
+	interface.cell_text(&element.frame, area_of(cell^), words^, graphics.Color(color), right != 0 ? .Right: .Left)
 	return element_frame_append_to_caller(&element, drawn, text, error)
 }
 

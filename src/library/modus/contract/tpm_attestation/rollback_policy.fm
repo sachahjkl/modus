@@ -22,19 +22,19 @@ POLICY_APPROVAL_DOMAIN :: "MODUS_POLICY_AUTHORIZE_V1"
 
 // Closed set of refusals for anti-rollback counters and policy authorization.
 Rollback_Refusal :: enum u8 {
-	None                       = 0,
-	Not_Initialized            = 1,
-	Zero_Publisher_Key         = 2,
-	Counter_Zero               = 3,
-	Counter_Replay             = 4,
-	Counter_Rollback           = 5,
-	Key_Number_Out_Of_Range    = 6,
-	Key_Number_Below_Floor     = 7,
+	None = 0,
+	Not_Initialized    = 1,
+	Zero_Publisher_Key = 2,
+	Counter_Zero       = 3,
+	Counter_Replay     = 4,
+	Counter_Rollback   = 5,
+	Key_Number_Out_Of_Range     = 6,
+	Key_Number_Below_Floor      = 7,
 	Policy_Version_Out_Of_Range = 8,
-	Policy_Version_Below_Floor = 9,
-	Zero_Policy_Digest         = 10,
-	Missing_Verifier           = 11,
-	Signature_Invalid          = 12,
+	Policy_Version_Below_Floor  = 9,
+	Zero_Policy_Digest = 10,
+	Missing_Verifier   = 11,
+	Signature_Invalid  = 12,
 }
 
 // Signed publisher statement authorizing an approved policy digest for a
@@ -56,12 +56,12 @@ Policy_Signature_Verify_Proc :: #type proc "contextless" (
 
 // Monotonic anti-rollback floor and TPM2_PolicyAuthorize state.
 Rollback_Floor_State :: struct {
-	initialized:              bool,
+	initialized: bool,
 	last_grant_table_counter: u64,
-	key_floor:                u32,
-	version_floor:            u32,
-	publisher_key_digest:     Digest,
-	active_policy_digest:     Digest,
+	key_floor:     u32,
+	version_floor: u32,
+	publisher_key_digest: Digest,
+	active_policy_digest: Digest,
 }
 
 // rollback_floor_init initializes the anti-rollback floor state.
@@ -85,12 +85,12 @@ rollback_floor_init :: proc "contextless" (
 		return .Policy_Version_Out_Of_Range
 	}
 	state^ = Rollback_Floor_State {
-		initialized              = true,
+		initialized = true,
 		last_grant_table_counter = initial_counter,
-		key_floor                = initial_key_floor,
-		version_floor            = initial_version_floor,
-		publisher_key_digest     = key,
-		active_policy_digest     = {},
+		key_floor     = initial_key_floor,
+		version_floor = initial_version_floor,
+		publisher_key_digest = key,
+		active_policy_digest = {},
 	}
 	return .None
 }
@@ -149,11 +149,11 @@ compute_policy_authorize_digest :: proc "contextless" (
 // the publisher key to approve a policy statement at (key_number, policy_version).
 compute_policy_approval_hash :: proc "contextless" (statement: Approved_Policy_Statement) -> Digest {
 	approved := statement.approved_policy
-	ref := statement.policy_ref
-	domain := POLICY_APPROVAL_DOMAIN
+	ref      := statement.policy_ref
+	domain   := POLICY_APPROVAL_DOMAIN
 	ctx: Sha256_State
 	sha256_init(&ctx)
-	sha256_update(&ctx, transmute([]u8)domain)
+	sha256_update(&ctx, transmute([]u8) domain)
 	sha256_update_u32_be(&ctx, statement.key_number)
 	sha256_update_u32_be(&ctx, statement.policy_version)
 	sha256_update(&ctx, approved[:])
@@ -211,7 +211,7 @@ rollback_floor_verify_policy_authorize :: proc "contextless" (
 	digest := compute_policy_authorize_digest(state.publisher_key_digest, statement.policy_ref)
 	if statement.key_number > state.key_floor {
 		// Each new key starts its own version floor.
-		state.key_floor = statement.key_number
+		state.key_floor     = statement.key_number
 		state.version_floor = statement.policy_version
 	} else if statement.policy_version > state.version_floor {
 		state.version_floor = statement.policy_version

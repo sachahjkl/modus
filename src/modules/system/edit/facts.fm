@@ -153,7 +153,7 @@ Selection_Made :: struct {
 Too_Many_Versions :: struct {
 	versions:        i64,
 	listed_versions: u64,
-	action:          [8]u8,
+	action: [8]u8,
 }
 
 // The budget of the editor cannot hold a version that the store made
@@ -167,10 +167,10 @@ Version_Too_Long :: struct {
 // An undo or a redo made a version the current text.
 @(log_fact = "edit: {action}: the text has {length}, the caret at byte {caret}, the version of generation {generation}{replaced_words}")
 Version_Restored :: struct {
-	length:         value_kinds.Size_In_Bytes,
-	caret:          u64,
-	generation:     i64,
-	action:         [8]u8,
+	length:     value_kinds.Size_In_Bytes,
+	caret:      u64,
+	generation: i64,
+	action:     [8]u8,
 	replaced_words: [40]u8,
 }
 

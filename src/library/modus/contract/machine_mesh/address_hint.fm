@@ -61,22 +61,22 @@ Address_Hint_Config :: struct {
 // Parsed or built local address hint datagram.
 Address_Hint_Datagram :: struct {
 	address_family: Address_Family,
-	port:           u16,
-	address:        [ADDRESS_HINT_ADDRESS_SIZE]u8,
-	nonce:          [ADDRESS_HINT_NONCE_SIZE]u8,
-	tag:            [ADDRESS_HINT_TAG_SIZE]u8,
+	port:    u16,
+	address: [ADDRESS_HINT_ADDRESS_SIZE]u8,
+	nonce:   [ADDRESS_HINT_NONCE_SIZE]u8,
+	tag:     [ADDRESS_HINT_TAG_SIZE]u8,
 }
 
 // Closed outcome of building, encoding, decoding, or verifying an address hint.
 Address_Hint_Status :: enum u8 {
-	Ok                 = 1,
-	Refused_Disabled   = 2,
-	Refused_Zero_Key   = 3,
-	Refused_Bad_Family = 4,
-	Refused_Bad_Port   = 5,
+	Ok = 1,
+	Refused_Disabled    = 2,
+	Refused_Zero_Key    = 3,
+	Refused_Bad_Family  = 4,
+	Refused_Bad_Port    = 5,
 	Refused_Bad_Address = 6,
-	Refused_Zero_Nonce = 7,
-	Refused_Bad_Tag    = 8,
+	Refused_Zero_Nonce  = 7,
+	Refused_Bad_Tag     = 8,
 	Refused_Buffer_Too_Small = 9,
 	Refused_Malformed_Wire   = 10,
 }
@@ -84,7 +84,7 @@ Address_Hint_Status :: enum u8 {
 // default_address_hint_config returns the default configuration with local
 // address hints disabled.
 default_address_hint_config :: proc "contextless" () -> Address_Hint_Config {
-	return Address_Hint_Config{enabled = false}
+	return Address_Hint_Config {enabled = false}
 }
 
 // address_family_of_word is the single border converting a transport byte into
@@ -139,8 +139,8 @@ compute_address_hint_tag :: proc "contextless" (
 	nonce: [ADDRESS_HINT_NONCE_SIZE]u8,
 ) -> [ADDRESS_HINT_TAG_SIZE]u8 {
 	tag_input: [ADDRESS_HINT_TAG_INPUT_SIZE]u8
-	key_copy := hint_key
-	addr_copy := address
+	key_copy   := hint_key
+	addr_copy  := address
 	nonce_copy := nonce
 	copy(tag_input[0:32], key_copy[:])
 	tag_input[32] = u8(format_header.identity(.Address_Hint).version)
@@ -175,10 +175,10 @@ address_hint_build :: proc "contextless" (
 		return {}, field_status
 	}
 	datagram.address_family = checked_family
-	datagram.port = port
+	datagram.port    = port
 	datagram.address = address
-	datagram.nonce = nonce
-	datagram.tag = compute_address_hint_tag(hint_key, checked_family, port, address, nonce)
+	datagram.nonce   = nonce
+	datagram.tag     = compute_address_hint_tag(hint_key, checked_family, port, address, nonce)
 	return datagram, .Ok
 }
 
@@ -273,9 +273,9 @@ address_hint_decode :: proc "contextless" (input: []u8) -> (datagram: Address_Hi
 		return {}, field_status
 	}
 	datagram.address_family = checked_family
-	datagram.port = port
+	datagram.port    = port
 	datagram.address = address
-	datagram.nonce = nonce
+	datagram.nonce   = nonce
 	copy(datagram.tag[:], input[48:80])
 	return datagram, .Ok
 }

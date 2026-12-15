@@ -7,7 +7,7 @@ foundation :: #import "../foundation"
 
 // The words that start a label of a place in a document: "section 8",
 // "sections 4 and 5", "property <n>".
-POINTER_LABEL_WORDS :: [4]string{"sections ", "section ", "property ", "item "}
+POINTER_LABEL_WORDS :: [4]string {"sections ", "section ", "property ", "item "}
 
 // A pointer of a text to a document of docs/.
 Document_Pointer :: struct {
@@ -40,9 +40,11 @@ document_path_end :: proc(text: string, start: int) -> (end: int, found: bool) {
 		end += len("glossary/")
 	}
 	name_start := end
+
 	for end < len(text) && ((text[end] >= 'A' && text[end] <= 'Z') || (in_glossary && text[end] >= 'a' && text[end] <= 'z') || (text[end] >= '0' && text[end] <= '9') || text[end] == '_') {
 		end += 1
 	}
+
 	if end == name_start || !rt.str_has_prefix(text[end:], ".md") {
 		return 0, false
 	}
@@ -63,16 +65,18 @@ intent_path_end :: proc(text: string, start: int) -> (end: int, found: bool) {
 			return 0, false
 		}
 	}
-	end = start + len(INTENT_PREFIX)
+	end         = start + len(INTENT_PREFIX)
 	name_start := end
+
 	for end < len(text) {
 		character := text[end]
-		is_name := (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character == '_'
+		is_name   := (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character == '_'
 		if !is_name && !(character == '/' && end > name_start && text[end - 1] != '/') {
 			break
 		}
 		end += 1
 	}
+
 	if end == name_start || text[end - 1] == '/' || !rt.str_has_prefix(text[end:], ".md") {
 		return 0, false
 	}
@@ -88,11 +92,11 @@ intent_path_end :: proc(text: string, start: int) -> (end: int, found: bool) {
 document_path_start :: proc(text: string, position: int) -> (start: int, prefix_length: int) {
 	start = -1
 	if found := rt.str_index(text[position:], "docs/"); found >= 0 {
-		start = position + found
+		start         = position + found
 		prefix_length = len("docs/")
 	}
 	if found := rt.str_index(text[position:], INTENT_PREFIX); found >= 0 && (start < 0 || position + found < start) {
-		start = position + found
+		start         = position + found
 		prefix_length = len(INTENT_PREFIX)
 	}
 	return start, prefix_length
@@ -100,8 +104,9 @@ document_path_start :: proc(text: string, position: int) -> (start: int, prefix_
 
 // enclosing_parenthesis gives the parenthesis around an index of a text.
 enclosing_parenthesis :: proc(text: string, at: int) -> (open: int, close: int) {
-	open = -1
+	open   = -1
 	depth := 0
+
 	for index := at - 1; index >= 0 && open < 0; index -= 1 {
 		if text[index] == ')' {
 			depth += 1
@@ -113,12 +118,14 @@ enclosing_parenthesis :: proc(text: string, at: int) -> (open: int, close: int) 
 			}
 		}
 	}
+
 	if open < 0 {
 		return -1, -1
 	}
 	close = len(text)
 	depth = 0
-	for index in at ..< len(text) {
+
+	for index in at..<len(text) {
 		if text[index] == '(' {
 			depth += 1
 		} else if text[index] == ')' {
@@ -129,17 +136,19 @@ enclosing_parenthesis :: proc(text: string, at: int) -> (open: int, close: int) 
 			depth -= 1
 		}
 	}
+
 	return open, close
 }
 
 // parenthesis_part gives the bounds of the part of a parenthesis that
 // holds the bytes from at to after.
 parenthesis_part :: proc(text: string, open, close, at, after: int) -> (start: int, end: int) {
-	start = open + 1
-	end = close
+	start   = open + 1
+	end     = close
 	quoted := false
-	depth := 0
-	for index in open + 1 ..< close {
+	depth  := 0
+
+	for index in open + 1..<close {
 		character := text[index]
 		if character == '"' {
 			quoted = !quoted
@@ -156,15 +165,17 @@ parenthesis_part :: proc(text: string, open, close, at, after: int) -> (start: i
 			}
 		}
 	}
+
 	return start, end
 }
 
 // parts_outside_quotes splits a text at each ", " that is not inside quotes.
 parts_outside_quotes :: proc(text: string) -> []string {
-	parts := rt.arr_make(string)
+	parts  := rt.arr_make(string)
 	quoted := false
-	start := 0
-	for index in 0 ..< len(text) {
+	start  := 0
+
+	for index in 0..<len(text) {
 		if text[index] == '"' {
 			quoted = !quoted
 		} else if !quoted && text[index] == ',' && index + 1 < len(text) && text[index + 1] == ' ' {
@@ -172,6 +183,7 @@ parts_outside_quotes :: proc(text: string) -> []string {
 			start = index + 2
 		}
 	}
+
 	rt.arr_push(&parts, rt.str_trim_space(text[start:]))
 	return rt.arr_slice(&parts)
 }
@@ -190,24 +202,30 @@ label_token_end :: proc(text: string, at: int, capital_required: bool) -> (end: 
 		return 0, false
 	}
 	digits_start := index
+
 	for index < len(text) && decimal_digit(text[index]) {
 		index += 1
 	}
+
 	if index == digits_start {
 		return 0, false
 	}
 	if index < len(text) && text[index] >= 'a' && text[index] <= 'z' {
 		index += 1
 	}
+
 	for index + 1 < len(text) && text[index] == '.' && decimal_digit(text[index + 1]) {
 		index += 1
+
 		for index < len(text) && decimal_digit(text[index]) {
 			index += 1
 		}
+
 		if index < len(text) && text[index] >= 'a' && text[index] <= 'z' {
 			index += 1
 		}
 	}
+
 	if index < len(text) && foundation.is_word_byte(text[index]) {
 		return 0, false
 	}
@@ -227,6 +245,7 @@ pointer_label_end :: proc(text: string, at: int) -> (end: int, found: bool) {
 		return at + 1 + closing + 1, true
 	}
 	words := POINTER_LABEL_WORDS
+
 	for word in words {
 		if !rt.str_has_prefix(text[at:], word) {
 			continue
@@ -243,13 +262,15 @@ pointer_label_end :: proc(text: string, at: int) -> (end: int, found: bool) {
 		}
 		return end, found
 	}
+
 	return label_token_end(text, at, true)
 }
 
 // pointer_labels reads the labels after a path in running text.
 pointer_labels :: proc(text: string, at: int) -> (labels: []string, end: int) {
 	list := rt.arr_make(string)
-	end = at
+	end   = at
+
 	for end < len(text) {
 		separator := 0
 		if rt.str_has_prefix(text[end:], ", ") {
@@ -265,18 +286,19 @@ pointer_labels :: proc(text: string, at: int) -> (labels: []string, end: int) {
 		rt.arr_push(&list, text[end + separator:label_end])
 		end = label_end
 	}
+
 	return rt.arr_slice(&list), end
 }
 
 // document_pointer_at reads the pointer whose path is at path_start.
 document_pointer_at :: proc(text: string, path_start, path_end: int) -> Document_Pointer {
-	pointer := Document_Pointer{start = path_start, end = path_end, path = text[path_start:path_end]}
+	pointer := Document_Pointer {start = path_start, end = path_end, path = text[path_start:path_end]}
 	if open, close := enclosing_parenthesis(text, path_start); open >= 0 {
 		part_start, part_end := parenthesis_part(text, open, close, path_start, path_end)
-		before := text[part_start:path_start]
-		after := text[path_end:part_end]
+		before      := text[part_start:path_start]
+		after       := text[path_end:part_end]
 		labels_text := ""
-		labelled := true
+		labelled    := true
 		if rt.str_has_prefix(after, ", ") {
 			labels_text = after[2:]
 		} else if rt.str_has_prefix(after, " section") {
@@ -301,10 +323,10 @@ document_pointer_at :: proc(text: string, path_start, path_end: int) -> Document
 					}
 				}
 			}
-			pointer.labels = rt.arr_slice(&aside_labels)
+			pointer.labels   = rt.arr_slice(&aside_labels)
 			pointer.detached = true
-			pointer.start = part_start + kept
-			pointer.end = part_end
+			pointer.start    = part_start + kept
+			pointer.end      = part_end
 			if kept == 0 {
 				if part_start == open + 1 && part_end == close {
 					pointer.start = open
@@ -325,9 +347,9 @@ document_pointer_at :: proc(text: string, path_start, path_end: int) -> Document
 		see := text[path_start - 4:path_start]
 		if see == "see " || see == "See " {
 			see_labels, see_end := pointer_labels(text, path_end)
-			pointer.labels = see_labels
-			pointer.detached = true
-			pointer.start = path_start - 4
+			pointer.labels       = see_labels
+			pointer.detached     = true
+			pointer.start        = path_start - 4
 			pointer.end = see_end
 			if pointer.start >= 2 && (text[pointer.start - 2:pointer.start] == ", " || text[pointer.start - 2:pointer.start] == "; ") {
 				pointer.start -= 2
@@ -340,10 +362,10 @@ document_pointer_at :: proc(text: string, path_start, path_end: int) -> Document
 	labels_start := path_end
 	if path_start > 0 && text[path_start - 1] == '`' && path_end < len(text) && text[path_end] == '`' {
 		pointer.start = path_start - 1
-		labels_start = path_end + 1
+		labels_start  = path_end + 1
 	}
 	word_labels, word_end := pointer_labels(text, labels_start)
-	pointer.labels = word_labels
+	pointer.labels         = word_labels
 	pointer.end = word_end
 	return pointer
 }
@@ -353,6 +375,7 @@ document_pointer_at :: proc(text: string, path_start, path_end: int) -> Document
 document_pointers :: proc(text: string) -> []Document_Pointer {
 	pointers := rt.arr_make(Document_Pointer)
 	position := 0
+
 	for position < len(text) {
 		path_start, prefix_length := document_path_start(text, position)
 		if path_start < 0 {
@@ -370,6 +393,7 @@ document_pointers :: proc(text: string) -> []Document_Pointer {
 		rt.arr_push(&pointers, pointer)
 		position = max(path_end, pointer.end)
 	}
+
 	return rt.arr_slice(&pointers)
 }
 
@@ -379,7 +403,7 @@ document_pointers :: proc(text: string) -> []Document_Pointer {
 
 FIXED_ADDRESSES_FOLDER :: foundation.SOURCE_FOLDER_CONTRACT + "/fixed_addresses"
 FIXED_ADDRESSES_IMPORT :: "\"" + foundation.CONTRACT_IMPORT_START + "fixed_addresses\""
-FIXED_ADDRESSES_CHECKED_FOLDERS :: [6]string{
+FIXED_ADDRESSES_CHECKED_FOLDERS :: [6]string {
 	foundation.SOURCE_FOLDER_KERNEL,
 	foundation.SOURCE_FOLDER_PUBLIC,
 	foundation.SOURCE_FOLDER_DRIVER,
@@ -387,7 +411,7 @@ FIXED_ADDRESSES_CHECKED_FOLDERS :: [6]string{
 	foundation.SOURCE_FOLDER_INTERNAL,
 	foundation.SOURCE_FOLDER_MODULES,
 }
-FIXED_ADDRESSES_PRIVATE_NAMES :: [2]string{"BAND_START", "SLOT"}
+FIXED_ADDRESSES_PRIVATE_NAMES :: [2]string {"BAND_START", "SLOT"}
 
 // ============================================================================
 // Film document (WebM / EBML) reader (from film_document_check.odin)
@@ -426,11 +450,13 @@ ebml_number :: proc(data: []u8, length_limit: int, keeps_marker: bool) -> (value
 		return 0, 0, false
 	}
 	marker := u8(0x80)
-	length = 1
+	length  = 1
+
 	for (data[0] & marker) == 0 {
 		marker >>= 1
-		length += 1
+		length  += 1
 	}
+
 	if length > length_limit || length > len(data) {
 		return 0, 0, false
 	}
@@ -438,9 +464,11 @@ ebml_number :: proc(data: []u8, length_limit: int, keeps_marker: bool) -> (value
 	if !keeps_marker {
 		value &= u64(marker - 1)
 	}
-	for index in 1 ..< length {
+
+	for index in 1..<length {
 		value = (value << 8) | u64(data[index])
 	}
+
 	return value, length, true
 }
 
@@ -454,7 +482,7 @@ ebml_element_next :: proc(data: []u8) -> (identifier: u64, content: []u8, rest: 
 	if !size_ok {
 		return 0, nil, nil, false
 	}
-	after_head := data[identifier_length + size_length:]
+	after_head     := data[identifier_length + size_length:]
 	size_not_known := (u64(1) << u64(7 * size_length)) - 1
 	if size == size_not_known {
 		return identifier_value, after_head, nil, true
@@ -468,6 +496,7 @@ ebml_element_next :: proc(data: []u8) -> (identifier: u64, content: []u8, rest: 
 @(private = "file")
 ebml_element_find :: proc(data: []u8, identifier: u64) -> (content: []u8, rest: []u8, found: bool) {
 	remaining := data
+
 	for len(remaining) > 0 {
 		element_identifier, element_content, element_rest, element_ok := ebml_element_next(remaining)
 		if !element_ok {
@@ -478,6 +507,7 @@ ebml_element_find :: proc(data: []u8, identifier: u64) -> (content: []u8, rest: 
 		}
 		remaining = element_rest
 	}
+
 	return nil, nil, false
 }
 
@@ -487,9 +517,11 @@ ebml_unsigned :: proc(content: []u8) -> (value: int, ok: bool) {
 		return 0, false
 	}
 	wide: u64 = 0
+
 	for part in content {
 		wide = (wide << 8) | u64(part)
 	}
+
 	if wide > u64(0x7FFFFFFF) {
 		return 0, false
 	}
@@ -503,7 +535,7 @@ film_document_is_webm :: proc(data: []u8) -> bool {
 		return false
 	}
 	document_type, _, has_document_type := ebml_element_find(header, EBML_DOCUMENT_TYPE)
-	return has_document_type && transmute(string)document_type == WEBM_DOCUMENT_TYPE_NAME
+	return has_document_type && transmute(string) document_type == WEBM_DOCUMENT_TYPE_NAME
 }
 
 // film_document_picture_size reads the width and the height of the
@@ -522,6 +554,7 @@ film_document_picture_size :: proc(data: []u8) -> (width, height: int, ok: bool)
 		return 0, 0, false
 	}
 	entries := tracks
+
 	for {
 		entry, after_entry, has_entry := ebml_element_find(entries, WEBM_TRACK_ENTRY)
 		if !has_entry {
@@ -532,17 +565,18 @@ film_document_picture_size :: proc(data: []u8) -> (width, height: int, ok: bool)
 		if !has_video {
 			continue
 		}
-		width_content, _, has_width := ebml_element_find(video, WEBM_PIXEL_WIDTH)
+		width_content, _, has_width   := ebml_element_find(video, WEBM_PIXEL_WIDTH)
 		height_content, _, has_height := ebml_element_find(video, WEBM_PIXEL_HEIGHT)
 		if !has_width || !has_height {
 			continue
 		}
-		track_width, width_ok := ebml_unsigned(width_content)
+		track_width, width_ok   := ebml_unsigned(width_content)
 		track_height, height_ok := ebml_unsigned(height_content)
 		if width_ok && height_ok && track_width > 0 && track_height > 0 {
 			return track_width, track_height, true
 		}
 	}
+
 	return 0, 0, false
 }
 
@@ -571,5 +605,6 @@ line_after :: proc(content, start: string) -> string {
 			return rt.str_trim_space(line[len(start):])
 		}
 	}
+
 	return ""
 }

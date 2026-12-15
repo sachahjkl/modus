@@ -58,16 +58,16 @@ File_Store :: struct {
 // the bytes written so far, the bytes of the last commit, the hash of the
 // bytes written, and the error record of the call that the store refused.
 File_Stream :: struct {
-	store:          ^File_Store,
-	nickname:       string,
-	staging:        [disk_process.STAGING_NAME_LIMIT]u8,
+	store:    ^File_Store,
+	nickname: string,
+	staging:  [disk_process.STAGING_NAME_LIMIT]u8,
 	staging_length: int,
 	hasher:         blake3.Hasher,
 	written:        int,
 	committed:      int,
-	open:           bool, // The staging object can hold pending changes or bytes: an end or an abandon must close it.
-	pending_kept:   bool, // The drop of an abandon was refused: the pending changes stay on this connection until the next write of the nickname drops them.
-	store_error:    errors.Error_Record, // The record of the refused call, for a status Failed.
+	open:         bool, // The staging object can hold pending changes or bytes: an end or an abandon must close it.
+	pending_kept: bool, // The drop of an abandon was refused: the pending changes stay on this connection until the next write of the nickname drops them.
+	store_error:  errors.Error_Record, // The record of the refused call, for a status Failed.
 }
 
 // file_stream_begin starts the write of a file of a nickname. It drops
@@ -96,8 +96,9 @@ file_stream_staging :: proc "contextless" (stream: ^File_Stream) -> string {
 // store abandons the write, and gives its status; store_error then has
 // the record of a status Failed.
 file_stream_piece :: proc "contextless" (stream: ^File_Stream, bytes: []u8) -> storage_status.Status {
-	store := stream.store
+	store   := stream.store
 	staging := file_stream_staging(stream)
+
 	for at := 0; at < len(bytes); at += WRITE_PIECE {
 		part := bytes[at:min(at + WRITE_PIECE, len(bytes))]
 		if status := store.write_range(store.user, staging, u64(stream.written), part, &stream.store_error); status != .Ok {
@@ -114,6 +115,7 @@ file_stream_piece :: proc "contextless" (stream: ^File_Stream, bytes: []u8) -> s
 			stream.committed = stream.written
 		}
 	}
+
 	return .Ok
 }
 
@@ -123,7 +125,7 @@ file_stream_piece :: proc "contextless" (stream: ^File_Stream, bytes: []u8) -> s
 // gives the hash of the bytes written. A refusal abandons the write, as
 // file_stream_piece does.
 file_stream_end :: proc "contextless" (stream: ^File_Stream) -> (hash: blake3.Hash, status: storage_status.Status) {
-	store := stream.store
+	store   := stream.store
 	staging := file_stream_staging(stream)
 	if status = store.set_size(store.user, staging, u64(stream.written), &stream.store_error); status != .Ok {
 		file_stream_abandon(stream)
@@ -158,8 +160,8 @@ file_stream_abandon :: proc "contextless" (stream: ^File_Stream) {
 		return
 	}
 	stream.open = false
-	store := stream.store
-	staging := file_stream_staging(stream)
+	store      := stream.store
+	staging    := file_stream_staging(stream)
 	ignored: errors.Error_Record
 	if store.drop_pending(store.user, staging, &ignored) != .Ok {
 		stream.pending_kept = true

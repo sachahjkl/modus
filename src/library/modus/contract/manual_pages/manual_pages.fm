@@ -112,11 +112,12 @@ has_prefix :: proc "contextless" (text, prefix: string) -> bool {
 // the first comes before the second, 0 when they are the same, positive
 // after. The tool sorts the pages with the same rule.
 bytes_compare :: proc "contextless" (first, second: string) -> int {
-	for index in 0 ..< min(len(first), len(second)) {
+	for index in 0..<min(len(first), len(second)) {
 		if first[index] != second[index] {
 			return int(first[index]) - int(second[index])
 		}
 	}
+
 	return len(first) - len(second)
 }
 
@@ -127,11 +128,11 @@ entry_at :: proc "contextless" (file: []u8, index: int) -> Page_Entry {
 	at := HEADER_SIZE + index * PAGE_ENTRY_SIZE
 	return {
 		target_offset = byte_order.read_u32_little_endian(file, at),
-		target_size = byte_order.read_u32_little_endian(file, at + 4),
-		title_offset = byte_order.read_u32_little_endian(file, at + 8),
-		title_size = byte_order.read_u32_little_endian(file, at + 12),
-		text_offset = byte_order.read_u32_little_endian(file, at + 16),
-		text_size = byte_order.read_u32_little_endian(file, at + 20),
+		target_size   = byte_order.read_u32_little_endian(file, at + 4),
+		title_offset  = byte_order.read_u32_little_endian(file, at + 8),
+		title_size    = byte_order.read_u32_little_endian(file, at + 12),
+		text_offset   = byte_order.read_u32_little_endian(file, at + 16),
+		text_size     = byte_order.read_u32_little_endian(file, at + 20),
 	}
 }
 
@@ -146,7 +147,8 @@ range_inside :: proc "contextless" (offset, count: u32, size: int) -> bool {
 // end the lines, and no other control character is allowed.
 markdown_valid :: proc "contextless" (bytes: []u8) -> bool {
 	start := 0
-	for index in 0 ..= len(bytes) {
+
+	for index in 0..=len(bytes) {
 		if index == len(bytes) || bytes[index] == '\n' {
 			if !text_encoding.text_valid(bytes[start:index]) {
 				return false
@@ -154,6 +156,7 @@ markdown_valid :: proc "contextless" (bytes: []u8) -> bool {
 			start = index + 1
 		}
 	}
+
 	return true
 }
 
@@ -170,9 +173,9 @@ validate :: proc "contextless" (file: []u8) -> (pages: Pages, problem: Problem) 
 	case .Other_Version:
 		return {}, .Version
 	}
-	count := byte_order.read_u32_little_endian(file, 12)
+	count       := byte_order.read_u32_little_endian(file, 12)
 	text_offset := byte_order.read_u32_little_endian(file, 16)
-	text_size := byte_order.read_u32_little_endian(file, 20)
+	text_size   := byte_order.read_u32_little_endian(file, 20)
 	if count > PAGE_COUNT_LIMIT || byte_order.read_u32_little_endian(file, 24) != 0 || byte_order.read_u32_little_endian(file, 28) != 0 {
 		return {}, .Count
 	}
@@ -181,7 +184,8 @@ validate :: proc "contextless" (file: []u8) -> (pages: Pages, problem: Problem) 
 	}
 	text := file[text_offset:]
 	previous: string
-	for index in 0 ..< int(count) {
+
+	for index in 0..<int(count) {
 		entry := entry_at(file, index)
 		if entry.target_size == 0 || entry.target_size > TARGET_SIZE_LIMIT || entry.title_size == 0 || entry.title_size > TITLE_SIZE_LIMIT {
 			return {}, .Size
@@ -190,7 +194,7 @@ validate :: proc "contextless" (file: []u8) -> (pages: Pages, problem: Problem) 
 			return {}, .Range
 		}
 		target := text[entry.target_offset:][:entry.target_size]
-		title := text[entry.title_offset:][:entry.title_size]
+		title  := text[entry.title_offset:][:entry.title_size]
 		if !text_encoding.text_valid(target) || !text_encoding.text_valid(title) || !markdown_valid(text[entry.text_offset:][:entry.text_size]) {
 			return {}, .Not_Text
 		}
@@ -199,6 +203,7 @@ validate :: proc "contextless" (file: []u8) -> (pages: Pages, problem: Problem) 
 		}
 		previous = string(target)
 	}
+
 	return {file = file, count = int(count), text = text}, .None
 }
 
@@ -233,9 +238,10 @@ text_of :: proc "contextless" (pages: Pages, index: int) -> string {
 // of the targets.
 find :: proc "contextless" (pages: Pages, target: string) -> (index: int, found: bool) {
 	low, high := 0, pages.count
+
 	for low < high {
 		middle := low + (high - low) / 2
-		order := bytes_compare(target_of(pages, middle), target)
+		order  := bytes_compare(target_of(pages, middle), target)
 		switch {
 		case order == 0:
 			return middle, true
@@ -245,6 +251,7 @@ find :: proc "contextless" (pages: Pages, target: string) -> (index: int, found:
 			high = middle
 		}
 	}
+
 	return -1, false
 }
 
@@ -256,9 +263,11 @@ Page_Source :: struct {
 // encoded_size gives the bytes of the file of these pages.
 encoded_size :: proc "contextless" (sources: []Page_Source) -> int {
 	size := HEADER_SIZE + len(sources) * PAGE_ENTRY_SIZE
+
 	for source in sources {
 		size += len(source.target) + len(source.title) + len(source.text)
 	}
+
 	return size
 }
 
@@ -282,8 +291,9 @@ encode :: proc "contextless" (sources: []Page_Source, buffer: []u8) -> bool {
 	byte_order.write_u32_little_endian(file, 20, u32(size - text_offset))
 	byte_order.write_u32_little_endian(file, 24, 0)
 	byte_order.write_u32_little_endian(file, 28, 0)
-	at := 0
+	at   := 0
 	text := file[text_offset:]
+
 	for source, index in sources {
 		entry := HEADER_SIZE + index * PAGE_ENTRY_SIZE
 		byte_order.write_u32_little_endian(file, entry, u32(at))
@@ -296,6 +306,7 @@ encode :: proc "contextless" (sources: []Page_Source, buffer: []u8) -> bool {
 		byte_order.write_u32_little_endian(file, entry + 20, u32(len(source.text)))
 		at += copy(text[at:], source.text)
 	}
+
 	_, problem := validate(file)
 	if problem != .None {
 		file[0] = 0 // A reader refuses the magic.

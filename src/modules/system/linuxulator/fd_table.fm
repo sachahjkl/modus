@@ -147,30 +147,31 @@ Socket_Pool :: struct {
 }
 
 fd_table_init :: proc "contextless" (table: ^Fd_Table) {
-	for i in 0 ..< FD_TABLE_CAPACITY {
-		table.slots[i] = Fd_Closed{}
-		table.cloexec[i] = false
+	for i in 0..<FD_TABLE_CAPACITY {
+		table.slots[i]    = Fd_Closed {}
+		table.cloexec[i]  = false
 		table.nonblock[i] = false
 	}
-	table.slots[0] = Fd_Std_In{}
-	table.slots[1] = Fd_Std_Out{}
-	table.slots[2] = Fd_Std_Err{}
+
+	table.slots[0] = Fd_Std_In {}
+	table.slots[1] = Fd_Std_Out {}
+	table.slots[2] = Fd_Std_Err {}
 }
 
 pipe_pool_init :: proc "contextless" (pool: ^Pipe_Pool) {
-	for i in 0 ..< PIPE_POOL_CAPACITY {
+	for i in 0..<PIPE_POOL_CAPACITY {
 		pool.pipes[i] = {}
 	}
 }
 
 epoll_pool_init :: proc "contextless" (pool: ^Epoll_Pool) {
-	for i in 0 ..< EPOLL_POOL_CAPACITY {
+	for i in 0..<EPOLL_POOL_CAPACITY {
 		pool.instances[i] = {}
 	}
 }
 
 socket_pool_init :: proc "contextless" (pool: ^Socket_Pool) {
-	for i in 0 ..< SOCKET_POOL_CAPACITY {
+	for i in 0..<SOCKET_POOL_CAPACITY {
 		pool.sockets[i] = {}
 	}
 }
@@ -197,14 +198,16 @@ fd_alloc_from :: proc "contextless" (
 	if start < 0 {
 		start = 0
 	}
+
 	for i := start; i < FD_TABLE_CAPACITY; i += 1 {
 		if fd_is_closed(table.slots[i]) {
-			table.slots[i] = slot
-			table.cloexec[i] = cloexec
+			table.slots[i]    = slot
+			table.cloexec[i]  = cloexec
 			table.nonblock[i] = nonblock
 			return i64(i), true
 		}
 	}
+
 	return -1, false
 }
 
@@ -318,7 +321,7 @@ fd_release_resources :: proc "contextless" (
 			}
 			if cp.refcount == 0 && cp.in_use {
 				sid := cp.session_id
-				cp^ = {}
+				cp^  = {}
 				if capture != nil && capture.stop != nil && sid > 0 {
 					capture.stop(capture.user_data, sid)
 				}
@@ -345,8 +348,8 @@ fd_close_full :: proc "contextless" (
 		return false
 	}
 	fd_release_resources(pipes, epolls, sockets, portals, capture, slot)
-	table.slots[int(fd)] = Fd_Closed{}
-	table.cloexec[int(fd)] = false
+	table.slots[int(fd)]    = Fd_Closed {}
+	table.cloexec[int(fd)]  = false
 	table.nonblock[int(fd)] = false
 	return true
 }
@@ -363,7 +366,7 @@ fd_close_cloexec :: proc "contextless" (
 	portals: ^Capture_Portal_Pool = nil,
 	capture: ^Capture_Portal_Ops = nil,
 ) {
-	for i in 0 ..< FD_TABLE_CAPACITY {
+	for i in 0..<FD_TABLE_CAPACITY {
 		if !fd_is_closed(table.slots[i]) && table.cloexec[i] {
 			_ = fd_close_full(table, pipes, epolls, sockets, i64(i), portals, capture)
 		}
@@ -384,7 +387,7 @@ fd_dup_full :: proc "contextless" (
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	copied := src^
-	nb := table.nonblock[int(old_fd)]
+	nb     := table.nonblock[int(old_fd)]
 	new_fd := fd_alloc_from(table, min_fd, copied, cloexec, nb) or {
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
@@ -421,12 +424,12 @@ fd_dup3_full :: proc "contextless" (
 		return new_fd
 	}
 	copied := src^
-	nb := table.nonblock[int(old_fd)]
+	nb     := table.nonblock[int(old_fd)]
 	if !fd_is_closed(table.slots[int(new_fd)]) {
 		_ = fd_close_full(table, pipes, epolls, sockets, new_fd, portals, capture)
 	}
-	table.slots[int(new_fd)] = copied
-	table.cloexec[int(new_fd)] = cloexec
+	table.slots[int(new_fd)]    = copied
+	table.cloexec[int(new_fd)]  = cloexec
 	table.nonblock[int(new_fd)] = nb
 	fd_retain_resources(pipes, epolls, sockets, portals, copied)
 	return new_fd
@@ -437,9 +440,9 @@ fd_dup2 :: proc "contextless" (table: ^Fd_Table, pool: ^Pipe_Pool, old_fd: i64, 
 }
 
 pipe_alloc :: proc "contextless" (pool: ^Pipe_Pool) -> (index: u16, ok: bool) {
-	for i in 0 ..< PIPE_POOL_CAPACITY {
+	for i in 0..<PIPE_POOL_CAPACITY {
 		if !pool.pipes[i].in_use {
-			pool.pipes[i] = Pipe_Buffer{
+			pool.pipes[i] = Pipe_Buffer {
 				in_use  = true,
 				readers = 1,
 				writers = 1,
@@ -447,6 +450,7 @@ pipe_alloc :: proc "contextless" (pool: ^Pipe_Pool) -> (index: u16, ok: bool) {
 			return u16(i), true
 		}
 	}
+
 	return 0, false
 }
 
@@ -459,14 +463,16 @@ pipe_write_bytes :: proc "contextless" (pool: ^Pipe_Pool, index: u16, data: []u8
 		return 0, true
 	}
 	room := PIPE_BUFFER_CAPACITY - int(p.count)
-	n := len(data)
+	n    := len(data)
 	if n > room {
 		n = room
 	}
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		p.data[int(p.write_i)] = data[i]
 		p.write_i = (p.write_i + 1) % PIPE_BUFFER_CAPACITY
 	}
+
 	p.count += u32(n)
 	return n, false
 }
@@ -480,24 +486,27 @@ pipe_read_bytes :: proc "contextless" (pool: ^Pipe_Pool, index: u16, out: []u8) 
 	if n > int(p.count) {
 		n = int(p.count)
 	}
-	for i in 0 ..< n {
-		out[i] = p.data[int(p.read_i)]
+
+	for i in 0..<n {
+		out[i]   = p.data[int(p.read_i)]
 		p.read_i = (p.read_i + 1) % PIPE_BUFFER_CAPACITY
 	}
+
 	p.count -= u32(n)
 	return n
 }
 
 epoll_alloc :: proc "contextless" (pool: ^Epoll_Pool) -> (index: u16, ok: bool) {
-	for i in 0 ..< EPOLL_POOL_CAPACITY {
+	for i in 0..<EPOLL_POOL_CAPACITY {
 		if !pool.instances[i].in_use {
-			pool.instances[i] = Epoll_Instance{
+			pool.instances[i] = Epoll_Instance {
 				in_use   = true,
 				refcount = 1,
 			}
 			return u16(i), true
 		}
 	}
+
 	return 0, false
 }
 
@@ -507,9 +516,9 @@ socket_alloc :: proc "contextless" (
 	sock_type: u32,
 	protocol: u32,
 ) -> (index: u16, ok: bool) {
-	for i in 0 ..< SOCKET_POOL_CAPACITY {
+	for i in 0..<SOCKET_POOL_CAPACITY {
 		if !pool.sockets[i].in_use {
-			pool.sockets[i] = Socket_Slot{
+			pool.sockets[i] = Socket_Slot {
 				in_use     = true,
 				refcount   = 1,
 				domain     = domain,
@@ -520,6 +529,7 @@ socket_alloc :: proc "contextless" (
 			return u16(i), true
 		}
 	}
+
 	return 0, false
 }
 
@@ -527,16 +537,18 @@ socket_write_rx :: proc "contextless" (pool: ^Socket_Pool, index: u16, data: []u
 	if int(index) >= SOCKET_POOL_CAPACITY || !pool.sockets[int(index)].in_use {
 		return 0
 	}
-	sk := &pool.sockets[int(index)]
+	sk   := &pool.sockets[int(index)]
 	room := SOCKET_BUFFER_CAPACITY - int(sk.rx_count)
-	n := len(data)
+	n    := len(data)
 	if n > room {
 		n = room
 	}
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		sk.rx_data[int(sk.rx_write_i)] = data[i]
 		sk.rx_write_i = (sk.rx_write_i + 1) % SOCKET_BUFFER_CAPACITY
 	}
+
 	sk.rx_count += u32(n)
 	return n
 }
@@ -546,14 +558,16 @@ socket_read_rx :: proc "contextless" (pool: ^Socket_Pool, index: u16, out: []u8)
 		return 0
 	}
 	sk := &pool.sockets[int(index)]
-	n := len(out)
+	n  := len(out)
 	if n > int(sk.rx_count) {
 		n = int(sk.rx_count)
 	}
-	for i in 0 ..< n {
-		out[i] = sk.rx_data[int(sk.rx_read_i)]
+
+	for i in 0..<n {
+		out[i]       = sk.rx_data[int(sk.rx_read_i)]
 		sk.rx_read_i = (sk.rx_read_i + 1) % SOCKET_BUFFER_CAPACITY
 	}
+
 	sk.rx_count -= u32(n)
 	return n
 }

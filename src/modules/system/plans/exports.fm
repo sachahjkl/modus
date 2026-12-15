@@ -78,7 +78,7 @@ plan_refusal_fail :: proc "contextless" (error: ^errors.Error_Record, refusal: p
 	case .Stale_Current_Plan:
 		return call_outcome.fail(error, .Another_Change_Came_First, .State, .Versions, 2, 0, 0, found)
 	case .Consent_Required, .Untrusted_Consent, .Refused_By_Principal:
-		kind := refusal == .Refused_By_Principal ? errors.Kind.Refused : .No_Grant
+		kind := refusal == .Refused_By_Principal ?errors.Kind.Refused: .No_Grant
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, kind, .Display, 0, 0, 0, found)
 	case .History_Full:
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .Versions, 0, plans_core.MAX_HISTORY_PER_PRINCIPAL, plans_core.MAX_HISTORY_PER_PRINCIPAL, found)
@@ -133,7 +133,7 @@ plan_of_table :: proc "contextless" (rows: ^system.Table_To_Read(pr.Plan_Entry_R
 	}
 	if int(count) > len(export_plan.entries) {
 		bytes, _ := pr.plan_bytes_for(int(count))
-		memory := service_state.memory.take(service_state.memory.user, bytes)
+		memory   := service_state.memory.take(service_state.memory.user, bytes)
 		if memory == nil {
 			failure, _ = plan_refusal_fail(error, .No_Memory)
 			return failure, false
@@ -142,25 +142,27 @@ plan_of_table :: proc "contextless" (rows: ^system.Table_To_Read(pr.Plan_Entry_R
 			service_state.memory.give(service_state.memory.user, export_plan_memory)
 		}
 		export_plan_memory = memory
-		export_plan = pr.plan_of_memory(principal, memory)
+		export_plan        = pr.plan_of_memory(principal, memory)
 	}
 	// Each row is read once out of the call region, into the plan: a row
 	// is a new entry, or the next part of the text of the entry before.
 	pr.plan_clear(&export_plan)
 	export_plan.principal = principal
-	for index in 0 ..< int(count) {
+
+	for index in 0..<int(count) {
 		row := intrinsics.volatile_load(&rows.records[index])
 		pr.plan_row_add(&export_plan, &row) or row_refusal {
 			pr.plan_clear(&export_plan)
-			system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(row_refusal)})
+			system.log_fact(.Warning, Plan_Command_Refused {principal = principal, refusal_code = u64(row_refusal)})
 			failure, _ = plan_refusal_fail(error, row_refusal, u32(index))
 			return failure, false
 		}
 	}
+
 	refusal, bad_index := pr.plan_validate(&export_plan)
 	if refusal != .None {
 		pr.plan_clear(&export_plan)
-		system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Plan_Command_Refused {principal = principal, refusal_code = u64(refusal)})
 		failure, _ = plan_refusal_fail(error, refusal, bad_index)
 		return failure, false
 	}
@@ -168,7 +170,7 @@ plan_of_table :: proc "contextless" (rows: ^system.Table_To_Read(pr.Plan_Entry_R
 	// types a plan that a principal writes: a table of rows that a program
 	// writes holds no word that its owner would refuse at its start.
 	if described, index := description.entries_check(plans_image(), &export_plan); described.problem != .None {
-		system.log_fact(.Warning, Plan_Value_Not_Described{principal = principal, entry = u64(index), problem = u64(described.problem)})
+		system.log_fact(.Warning, Plan_Value_Not_Described {principal = principal, entry = u64(index), problem = u64(described.problem)})
 		failure, _ = plan_refusal_fail(error, .Value_Not_Described, index)
 		return failure, false
 	}
@@ -198,18 +200,20 @@ difference :: proc "c" (rows: ^system.Table_To_Read(pr.Plan_Entry_Row), summary:
 		return plan_failure, 0
 	}
 	plans_core.compute_difference(&service_state, &export_plan, &export_difference) or refusal {
-		system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Plan_Command_Refused {principal = principal, refusal_code = u64(refusal)})
 		return plan_refusal_fail(error, refusal)
 	}
 	if summary != nil {
 		system.table_append(summary, pr.plan_difference_summary_of(&export_difference))
 	}
 	count := int(export_difference.change_count)
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		if index < len(result^) {
 			result[index] = pr.plan_diff_row_of_item(&export_difference.changes[index])
 		}
 	}
+
 	return .Succeeded, i64(count)
 }
 
@@ -244,7 +248,7 @@ apply :: proc "c" (plan_name: ^string, rows: ^system.Table_To_Read(pr.Plan_Entry
 	}
 	name := intrinsics.volatile_load(plan_name)
 	if len(name) == 0 || len(name) > pr.PLAN_DISPLAY_NAME_BYTES {
-		return call_outcome.fail(error, .Argument_Refused, len(name) == 0 ? .Empty : .Too_Long, .Bytes, 1, i64(len(name)), pr.PLAN_DISPLAY_NAME_BYTES, i64(pr.Plan_Refusal.Invalid_Name))
+		return call_outcome.fail(error, .Argument_Refused, len(name) == 0 ? .Empty: .Too_Long, .Bytes, 1, i64(len(name)), pr.PLAN_DISPLAY_NAME_BYTES, i64(pr.Plan_Refusal.Invalid_Name))
 	}
 	intrinsics.mem_copy_non_overlapping(&copied_plan_name[0], raw_data(name), len(name))
 	if expected == nil {
@@ -255,10 +259,10 @@ apply :: proc "c" (plan_name: ^string, rows: ^system.Table_To_Read(pr.Plan_Entry
 		return plan_failure, 0
 	}
 	ticket := plans_core.apply_request(&service_state, &service_display, string(copied_plan_name[:len(name)]), &export_plan, blake3.Hash(copied_expected.current_plan_hash), &export_difference, &export_lists) or refusal {
-		system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Plan_Command_Refused {principal = principal, refusal_code = u64(refusal)})
 		return plan_refusal_fail(error, refusal)
 	}
-	system.log_fact(.Info, Plan_Difference_Asked{ticket = ticket, principal = principal})
+	system.log_fact(.Info, Plan_Difference_Asked {ticket = ticket, principal = principal})
 	return .Succeeded, i64(min(ticket, u64(max(i64))))
 }
 
@@ -288,13 +292,13 @@ apply_poll :: proc "c" (ticket: i64, result: ^[]pr.Plan_Generation_Row, error: ^
 	values_resend_tell(&service_state)
 	roles_busy_tell(&service_state)
 	if refusal != .None {
-		system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Plan_Command_Refused {principal = principal, refusal_code = u64(refusal)})
 		return plan_refusal_fail(error, refusal)
 	}
 	if !finished {
 		return .Succeeded, 0
 	}
-	system.log_fact(.Info, Plan_Applied{generation = record.generation, principal = principal})
+	system.log_fact(.Info, Plan_Applied {generation = record.generation, principal = principal})
 	if len(result^) > 0 {
 		result[0] = pr.plan_generation_row_of(&record, record.generation)
 	}
@@ -321,10 +325,10 @@ rollback :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome.Cal
 		return failure, 0
 	}
 	ticket := plans_core.rollback_request(&service_state, &service_display, principal, &export_difference, &export_lists) or refusal {
-		system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Plan_Command_Refused {principal = principal, refusal_code = u64(refusal)})
 		return plan_refusal_fail(error, refusal)
 	}
-	system.log_fact(.Info, Plan_Rollback_Asked{ticket = ticket, principal = principal})
+	system.log_fact(.Info, Plan_Rollback_Asked {ticket = ticket, principal = principal})
 	return .Succeeded, i64(min(ticket, u64(max(i64))))
 }
 
@@ -346,10 +350,10 @@ rollback_to :: proc "c" (generation: i64, error: ^errors.Error_Record) -> (outco
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Versions, 1, generation, max(i64), i64(pr.Plan_Refusal.Unknown_Generation))
 	}
 	ticket := plans_core.rollback_request(&service_state, &service_display, principal, &export_difference, &export_lists, u64(generation), true) or refusal {
-		system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Plan_Command_Refused {principal = principal, refusal_code = u64(refusal)})
 		return plan_refusal_fail(error, refusal)
 	}
-	system.log_fact(.Info, Plan_Rollback_Asked{ticket = ticket, principal = principal})
+	system.log_fact(.Info, Plan_Rollback_Asked {ticket = ticket, principal = principal})
 	return .Succeeded, i64(min(ticket, u64(max(i64))))
 }
 
@@ -381,13 +385,13 @@ rollback_poll :: proc "c" (ticket: i64, result: ^[]pr.Plan_Generation_Row, error
 	values_resend_tell(&service_state)
 	roles_busy_tell(&service_state)
 	if refusal != .None {
-		system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Plan_Command_Refused {principal = principal, refusal_code = u64(refusal)})
 		return plan_refusal_fail(error, refusal)
 	}
 	if !finished {
 		return .Succeeded, 0
 	}
-	system.log_fact(.Info, Plan_Rolled_Back{generation = selected.generation, principal = principal})
+	system.log_fact(.Info, Plan_Rolled_Back {generation = selected.generation, principal = principal})
 	if len(result^) > 0 {
 		result[0] = pr.plan_generation_row_of(&selected, selected.generation)
 	}
@@ -409,10 +413,12 @@ generations :: proc "c" (result: ^[]pr.Plan_Generation_Row, error: ^errors.Error
 	if refusal != .None {
 		return plan_refusal_fail(error, refusal)
 	}
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		if index < len(result^) {
 			result[index] = pr.plan_generation_row_of(&export_history[index], current)
 		}
 	}
+
 	return .Succeeded, i64(count)
 }

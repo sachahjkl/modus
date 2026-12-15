@@ -42,7 +42,7 @@ Site_Control :: struct {
 	wide_only: bool, // A control only from 720 pixels: under it, it is a line of the site menu.
 }
 
-site_controls := Site_Control .[
+site_controls := Site_Control.[
 	{name = "a button of a section of the bar", selector = ".bar-sections a", form = .Button, current = ".bar-sections a[aria-current=\"page\"]"},
 	{name = "the button of the project menu", selector = ".project-menu-button", form = .Button, current = ".project-menu-current > .project-menu-button", wide_only = true},
 	{name = "a line of the panel of the project menu", selector = ".bar-sections .project-menu-panel a", form = .Menu_Line, current = ".bar-sections .project-menu-panel a[aria-current=\"page\"]", wide_only = true},
@@ -78,9 +78,9 @@ Site_Control_Colors :: struct {
 // the dark page it keeps the text color, as on the desktop.
 site_control_colors :: proc(light: bool) -> Site_Control_Colors {
 	return Site_Control_Colors {
-		hover = graphics.shade(graphics.DARK_TITLE, 60),
-		hover_text = light ? graphics.COLOR_WHITE : site_dark_colors().text,
-		active = graphics.DARK_CHOSEN,
+		hover       = graphics.shade(graphics.DARK_TITLE, 60),
+		hover_text  = light ?graphics.COLOR_WHITE: site_dark_colors().text,
+		active      = graphics.DARK_CHOSEN,
 		active_text = graphics.COLOR_WHITE,
 	}
 }
@@ -109,8 +109,8 @@ a:active { background: var(--track); }
 
 // site_control_state_rules writes the rules of the states of one control.
 site_control_state_rules :: proc(builder: ^strings.Builder, control: Site_Control) {
-	indent: string = control.wide_only ? "  " : ""
-	selector := control.selector
+	indent: string = control.wide_only ?"  ": ""
+	selector      := control.selector
 	if control.wide_only {
 		rt.sb_write(builder, "@media (min-width: 720px) {\n")
 	}
@@ -154,9 +154,11 @@ site_control_rules :: proc() -> string {
 	builder := rt.sb_make()
 	rt.sb_write(&builder, "\n/* The states of a control: the pointer over it, the focus, a press. */\n")
 	controls := site_controls
+
 	for control in controls {
 		site_control_state_rules(&builder, control)
 	}
+
 	rt.sb_write(&builder, SITE_CONTROL_SHARED_RULES)
 	return rt.sb_str(&builder)
 }
@@ -164,5 +166,5 @@ site_control_rules :: proc() -> string {
 // site_control_rest_selector gives the selector of the rule of the look at
 // rest of a control.
 site_control_rest_selector :: proc(control: Site_Control) -> string {
-	return control.rest != "" ? control.rest : control.selector
+	return control.rest != "" ?control.rest: control.selector
 }

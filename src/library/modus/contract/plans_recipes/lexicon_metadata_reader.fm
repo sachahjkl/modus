@@ -16,9 +16,9 @@ module :: #import "modus:contract/module"
 Metadata_Path_Kind :: enum u8 {
 	Documentation = 1,
 	Changelog     = 2,
-	Mark          = 3,
-	Screenshot    = 4,
-	License_Ref   = 5,
+	Mark        = 3,
+	Screenshot  = 4,
+	License_Ref = 5,
 }
 
 @(private)
@@ -27,7 +27,7 @@ detail_set :: proc "contextless" (detail: ^Lexicon_Refusal_Detail, mr: lexicon_m
 		return
 	}
 	detail^ = {metadata_refusal = mr}
-	n := min(len(field), len(detail.field_bytes))
+	n      := min(len(field), len(detail.field_bytes))
 	copy(detail.field_bytes[:n], field[:n])
 	detail.field_length = u8(n)
 }
@@ -64,7 +64,8 @@ read_subjects_value :: proc "contextless" (reader: ^declaration_eval.Output_Read
 			return {}, .Bad_Evaluation
 		}
 		out: module.Subjects
-		for _ in 0 ..< count {
+
+		for _ in 0..<count {
 			name := declaration_eval.output_read_string(reader) or {
 				return {}, .Bad_Evaluation
 			}
@@ -74,6 +75,7 @@ read_subjects_value :: proc "contextless" (reader: ^declaration_eval.Output_Read
 			}
 			out += {member}
 		}
+
 		return out, .None
 	case .Integer, .Integer_Unit, .Boolean, .Text, .Hash, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Record, .Plan, .Lexicon, .Tree_Ref, .Declaration_Ref, .Entry_Ref, .Described:
 		detail_set(detail, .Field_Type, field_name)
@@ -99,7 +101,8 @@ read_keywords_list :: proc "contextless" (reader: ^declaration_eval.Output_Reade
 		return 0, .Metadata_Refused
 	}
 	seen: [lexicon_metadata.KEYWORDS_MOST]string
-	for index in 0 ..< int(n) {
+
+	for index in 0..<int(n) {
 		word := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "keywords")
 			return 0, .Metadata_Refused
@@ -108,12 +111,14 @@ read_keywords_list :: proc "contextless" (reader: ^declaration_eval.Output_Reade
 			detail_set(detail, mr, "keywords")
 			return 0, .Metadata_Refused
 		}
+
 		for earlier in seen[:index] {
 			if earlier == word {
 				detail_set(detail, .Keyword_Twice, "keywords")
 				return 0, .Metadata_Refused
 			}
 		}
+
 		seen[index] = word
 		if search != nil {
 			search.keywords[index] = word
@@ -123,6 +128,7 @@ read_keywords_list :: proc "contextless" (reader: ^declaration_eval.Output_Reade
 			out_entries[index].length = u8(len(word))
 		}
 	}
+
 	return int(n), .None
 }
 
@@ -147,7 +153,8 @@ read_screenshots_list :: proc "contextless" (
 		detail_set(detail, .Too_Many_Items, "screenshots")
 		return .Metadata_Refused
 	}
-	for _ in 0 ..< n {
+
+	for _ in 0..<n {
 		item_tag, item_refusal := declaration_eval.output_read_tag(reader)
 		if item_refusal != .None || item_tag != .Record {
 			detail_set(detail, .Field_Type, "screenshots")
@@ -156,10 +163,11 @@ read_screenshots_list :: proc "contextless" (
 		fcount := declaration_eval.output_read_u32(reader) or {
 			return .Bad_Evaluation
 		}
-		has_path := false
+		has_path    := false
 		has_caption := false
-		path_value := ""
-		for _ in 0 ..< fcount {
+		path_value  := ""
+
+		for _ in 0..<fcount {
 			fname := declaration_eval.output_read_string(reader) or {
 				return .Bad_Evaluation
 			}
@@ -174,7 +182,7 @@ read_screenshots_list :: proc "contextless" (
 					return .Metadata_Refused
 				}
 				path_value = val
-				has_path = true
+				has_path   = true
 			case "caption":
 				val := read_text_field(reader) or {
 					detail_set(detail, .Field_Type, "screenshots")
@@ -190,6 +198,7 @@ read_screenshots_list :: proc "contextless" (
 				return .Metadata_Refused
 			}
 		}
+
 		if !has_path || !has_caption {
 			detail_set(detail, .Field_Type, "screenshots")
 			return .Metadata_Refused
@@ -198,6 +207,7 @@ read_screenshots_list :: proc "contextless" (
 			_ = on_path(path_data, .Screenshot, path_value)
 		}
 	}
+
 	return .None
 }
 
@@ -214,7 +224,8 @@ read_lexicon_deprecated :: proc "contextless" (reader: ^declaration_eval.Output_
 		return .Bad_Evaluation
 	}
 	has_reason := false
-	for _ in 0 ..< fcount {
+
+	for _ in 0..<fcount {
 		fname := declaration_eval.output_read_string(reader) or {
 			return .Bad_Evaluation
 		}
@@ -251,6 +262,7 @@ read_lexicon_deprecated :: proc "contextless" (reader: ^declaration_eval.Output_
 			return .Metadata_Refused
 		}
 	}
+
 	if !has_reason {
 		detail_set(detail, .Deprecated_Reason_Empty, "deprecated")
 		return .Metadata_Refused
@@ -274,7 +286,8 @@ read_output_deprecated :: proc "contextless" (reader: ^declaration_eval.Output_R
 		return .Bad_Evaluation
 	}
 	has_reason := false
-	for _ in 0 ..< fcount {
+
+	for _ in 0..<fcount {
 		fname := declaration_eval.output_read_string(reader) or {
 			return .Bad_Evaluation
 		}
@@ -294,7 +307,7 @@ read_output_deprecated :: proc "contextless" (reader: ^declaration_eval.Output_R
 				detail_set(detail, .Field_Type, "deprecated")
 				return .Metadata_Refused
 			}
-			if !lex_field_name_valid(transmute([]u8)val) {
+			if !lex_field_name_valid(transmute([]u8) val) {
 				detail_set(detail, .Deprecated_Replaced_By_Invalid, "deprecated")
 				return .Metadata_Refused
 			}
@@ -303,6 +316,7 @@ read_output_deprecated :: proc "contextless" (reader: ^declaration_eval.Output_R
 			return .Metadata_Refused
 		}
 	}
+
 	if !has_reason {
 		detail_set(detail, .Deprecated_Reason_Empty, "deprecated")
 		return .Metadata_Refused
@@ -331,7 +345,8 @@ read_vulnerabilities_list :: proc "contextless" (
 		return 0, false, .Metadata_Refused
 	}
 	seen: [lexicon_metadata.VULNERABILITIES_MOST]string
-	for index in 0 ..< int(n) {
+
+	for index in 0..<int(n) {
 		item_tag, item_ref := declaration_eval.output_read_tag(reader)
 		if item_ref != .None || item_tag != .Record {
 			detail_set(detail, .Field_Type, "vulnerabilities")
@@ -342,10 +357,11 @@ read_vulnerabilities_list :: proc "contextless" (
 		}
 		id_val := ""
 		state_val: lexicon_metadata.Vulnerability_State
-		has_id := false
+		has_id    := false
 		has_state := false
-		note_val := ""
-		for _ in 0 ..< fcount {
+		note_val  := ""
+
+		for _ in 0..<fcount {
 			fname := declaration_eval.output_read_string(reader) or {
 				return 0, false, .Bad_Evaluation
 			}
@@ -391,6 +407,7 @@ read_vulnerabilities_list :: proc "contextless" (
 				return 0, false, .Metadata_Refused
 			}
 		}
+
 		if !has_id || !has_state {
 			detail_set(detail, .Field_Type, "vulnerabilities")
 			return 0, false, .Metadata_Refused
@@ -399,12 +416,14 @@ read_vulnerabilities_list :: proc "contextless" (
 			detail_set(detail, .Vulnerability_Not_Affected_No_Note, "vulnerabilities")
 			return 0, false, .Metadata_Refused
 		}
+
 		for earlier in seen[:index] {
 			if earlier == id_val {
 				detail_set(detail, .Vulnerability_Id_Twice, "vulnerabilities")
 				return 0, false, .Metadata_Refused
 			}
 		}
+
 		seen[index] = id_val
 		if state_val == .Affected {
 			has_affected = true
@@ -413,20 +432,21 @@ read_vulnerabilities_list :: proc "contextless" (
 			stmt: lexicon_metadata.Vulnerability_Statement
 			copy(stmt.id_bytes[:], id_val)
 			stmt.id_length = u8(len(id_val))
-			stmt.state = state_val
+			stmt.state     = state_val
 			copy(stmt.note_bytes[:], note_val)
 			stmt.note_length = u16(len(note_val))
 			out_vulns[index] = stmt
 		}
 	}
+
 	return int(n), has_affected, .None
 }
 
 // Strings borrow the canonical evaluation. Only dotted paths need new bytes.
 Search_Fields :: struct {
-	about: string,
-	subjects: module.Subjects,
-	keywords: [lexicon_metadata.KEYWORDS_MOST]string,
+	about:      string,
+	subjects:   module.Subjects,
+	keywords:   [lexicon_metadata.KEYWORDS_MOST]string,
 	deprecated: bool,
 }
 
@@ -623,11 +643,12 @@ output_description_record_read :: proc "contextless" (
 	has_about := false
 	if summary != nil {
 		summary^ = {}
-		n := min(len(output_name), len(summary.name_bytes))
+		n       := min(len(output_name), len(summary.name_bytes))
 		copy(summary.name_bytes[:n], output_name[:n])
 		summary.name_length = u8(n)
 	}
-	for _ in 0 ..< fcount {
+
+	for _ in 0..<fcount {
 		fname := declaration_eval.output_read_string(reader) or {
 			return 0, .Bad_Evaluation
 		}
@@ -671,11 +692,11 @@ output_description_record_read :: proc "contextless" (
 					data: rawptr,
 					cb:   proc "contextless" (data: rawptr, kind: Metadata_Path_Kind, path: string) -> bool,
 				}
-				v := Visit{data = path_data, cb = on_path}
+				v := Visit {data = path_data, cb = on_path}
 				lexicon_metadata.spdx_validate_with_refs(val, &v, proc "contextless" (d: rawptr, ref_name: string) -> bool {
-					vp := (^Visit)(d)
-					return vp.cb(vp.data, .License_Ref, ref_name)
-				}) or mr {
+						vp := (^Visit)(d)
+						return vp.cb(vp.data, .License_Ref, ref_name)
+					}) or mr {
 					detail_set(detail, mr, "license")
 					return 0, .Metadata_Refused
 				}
@@ -766,6 +787,7 @@ output_description_record_read :: proc "contextless" (
 			return 0, .Metadata_Refused
 		}
 	}
+
 	if !has_about {
 		detail_set(detail, .Output_Without_About, output_name)
 		return 0, .Output_Without_About
@@ -787,7 +809,8 @@ lexicon_outputs_validate :: proc "contextless" (reader: ^declaration_eval.Output
 	count := declaration_eval.output_read_u32(reader) or {
 		return .Bad_Evaluation
 	}
-	for _ in 0 ..< count {
+
+	for _ in 0..<count {
 		out_name := declaration_eval.output_read_string(reader) or {
 			return .Bad_Evaluation
 		}
@@ -805,6 +828,7 @@ lexicon_outputs_validate :: proc "contextless" (reader: ^declaration_eval.Output
 			return ref
 		}
 	}
+
 	return .None
 }
 
@@ -824,7 +848,8 @@ lexicon_outputs_metadata_read :: proc "contextless" (evaluation: []u8, out: []le
 	fcount := declaration_eval.output_read_u32(&reader) or {
 		return 0, .Bad_Evaluation
 	}
-	for _ in 0 ..< fcount {
+
+	for _ in 0..<fcount {
 		fname := declaration_eval.output_read_string(&reader) or {
 			return 0, .Bad_Evaluation
 		}
@@ -841,7 +866,8 @@ lexicon_outputs_metadata_read :: proc "contextless" (evaluation: []u8, out: []le
 		ocount := declaration_eval.output_read_u32(&reader) or {
 			return 0, .Bad_Evaluation
 		}
-		for index in 0 ..< int(ocount) {
+
+		for index in 0..<int(ocount) {
 			oname := declaration_eval.output_read_string(&reader) or {
 				return 0, .Bad_Evaluation
 			}
@@ -854,13 +880,15 @@ lexicon_outputs_metadata_read :: proc "contextless" (evaluation: []u8, out: []le
 			if declaration_eval.output_skip_value(&reader, 3) != .None {
 				return 0, .Bad_Evaluation
 			}
-			slot: ^lexicon_metadata.Output_Summary = index < len(out) ? &out[index] : nil
+			slot: ^lexicon_metadata.Output_Summary = index < len(out) ? & out[index]: nil
 			if _, dref := output_description_record_read(&reader, oname, slot, nil, nil); dref != .None {
 				return 0, dref
 			}
 		}
+
 		return int(ocount), .None
 	}
+
 	return 0, .None
 }
 
@@ -885,7 +913,8 @@ lexicon_output_description_read :: proc "contextless" (
 	fcount := declaration_eval.output_read_u32(&reader) or {
 		return 0, false, .Bad_Evaluation
 	}
-	for _ in 0 ..< fcount {
+
+	for _ in 0..<fcount {
 		fname := declaration_eval.output_read_string(&reader) or {
 			return 0, false, .Bad_Evaluation
 		}
@@ -902,7 +931,8 @@ lexicon_output_description_read :: proc "contextless" (
 		ocount := declaration_eval.output_read_u32(&reader) or {
 			return 0, false, .Bad_Evaluation
 		}
-		for _ in 0 ..< ocount {
+
+		for _ in 0..<ocount {
 			oname := declaration_eval.output_read_string(&reader) or {
 				return 0, false, .Bad_Evaluation
 			}
@@ -924,18 +954,20 @@ lexicon_output_description_read :: proc "contextless" (
 			vc, dref := output_description_record_read(&reader, oname, summary, out_vulns, nil)
 			return vc, true, dref
 		}
+
 		return 0, false, .None
 	}
+
 	return 0, false, .None
 }
 
 Git_Source :: struct {
-	address: [lexicon_pins.ADDRESS_BYTES_MOST]u8,
+	address:        [lexicon_pins.ADDRESS_BYTES_MOST]u8,
 	address_length: int,
 	reference_kind: lexicon_pins.Git_Reference_Kind,
-	reference: [lexicon_pins.REFERENCE_BYTES_MOST]u8,
+	reference:      [lexicon_pins.REFERENCE_BYTES_MOST]u8,
 	reference_length: int,
-	provenance: lexicon_metadata.Source_Provenance,
+	provenance:       lexicon_metadata.Source_Provenance,
 }
 
 git_address :: proc "contextless" (source: ^Git_Source) -> string {
@@ -959,7 +991,7 @@ skip_source_overrides :: proc "contextless" (reader: ^declaration_eval.Output_Re
 	if !source_key(reader, "overrides") do return false
 	start := reader.offset
 	return declaration_eval.output_skip_value(reader, 4) == .None &&
-	       reader.bytes[start] == u8(declaration_eval.Value_Tag.Record)
+	reader.bytes[start] == u8(declaration_eval.Value_Tag.Record)
 }
 
 // A path can prevent a download without making a branch pin editable.
@@ -968,11 +1000,13 @@ tree_change_check :: proc "contextless" (declaration: ^Lexicon_Declaration, eval
 	if refusal == .Pin_Not_Found do return .None
 	if refusal != .None do return refusal
 	fields := declaration_eval.output_read_u32(&reader) or { return .Bad_Evaluation }
-	for _ in 0 ..< fields {
+
+	for _ in 0..<fields {
 		key := declaration_eval.output_read_string(&reader) or { return .Bad_Evaluation }
 		if key == "branch" || key == "tag" do return .Pins_Refused
 		if declaration_eval.output_skip_value(&reader, 4) != .None do return .Bad_Evaluation
 	}
+
 	return .None
 }
 
@@ -981,7 +1015,7 @@ lexicon_git_source :: proc "contextless" (declaration: ^Lexicon_Declaration, eva
 	fields := declaration_eval.output_read_u32(&reader) or { return {}, .Bad_Evaluation }
 	if fields != 4 && fields != 5 do return {}, .Pins_Refused
 	// Canonical order puts branch before kind and tag after repository.
-	first := declaration_eval.output_read_string(&reader) or { return {}, .Bad_Evaluation }
+	first  := declaration_eval.output_read_string(&reader) or { return {}, .Bad_Evaluation }
 	direct := first == "address"
 	if direct {
 		address := read_text_field(&reader) or { return {}, .Pins_Refused }
@@ -1026,10 +1060,11 @@ lexicon_git_source :: proc "contextless" (declaration: ^Lexicon_Declaration, eva
 input_source_reader :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> (source: declaration_eval.Output_Reader, refusal: Lexicon_Refusal) {
 	if !lexicon_pins.name_valid(input_name) do return {}, .Invalid_Pin_Name
 	if declaration.inputs_offset == 0 do return {}, .Pin_Not_Found
-	reader := declaration_eval.Output_Reader{bytes = evaluation, offset = declaration.inputs_offset}
+	reader := declaration_eval.Output_Reader {bytes = evaluation, offset = declaration.inputs_offset}
 	if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Record do return {}, .Pins_Refused
 	count := declaration_eval.output_read_u32(&reader) or { return {}, .Bad_Evaluation }
-	for _ in 0 ..< count {
+
+	for _ in 0..<count {
 		name := declaration_eval.output_read_string(&reader) or { return {}, .Bad_Evaluation }
 		if name != input_name {
 			if declaration_eval.output_skip_value(&reader, 3) != .None do return {}, .Bad_Evaluation
@@ -1040,14 +1075,15 @@ input_source_reader :: proc "contextless" (declaration: ^Lexicon_Declaration, ev
 		if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Record do return {}, .Pins_Refused
 		return reader, .None
 	}
+
 	return {}, .Pin_Not_Found
 }
 
 // The declaration and evaluation belong to the same loaded object. The
 // address borrows the evaluation, not the caller's load buffer.
 lexicon_archive_source :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> (address: string, provenance: lexicon_metadata.Source_Provenance, refusal: Lexicon_Refusal) {
-	reader := input_source_reader(declaration, evaluation, input_name) or_return
-	fields := declaration_eval.output_read_u32(&reader) or { return "", {}, .Bad_Evaluation }
+	reader  := input_source_reader(declaration, evaluation, input_name) or_return
+	fields  := declaration_eval.output_read_u32(&reader) or { return "", {}, .Bad_Evaluation }
 	release := fields == 6 || fields == 7
 	if !release && fields != 3 && fields != 4 do return "", {}, .Pins_Refused
 	if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "address" do return "", {}, .Pins_Refused
@@ -1063,7 +1099,7 @@ lexicon_archive_source :: proc "contextless" (declaration: ^Lexicon_Declaration,
 	if (fields == 4 || fields == 7) && !skip_source_overrides(&reader) do return "", {}, .Pins_Refused
 	if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "provenance" do return "", {}, .Pins_Refused
 	if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Member do return "", {}, .Pins_Refused
-	member := declaration_eval.output_read_string(&reader) or { return "", {}, .Bad_Evaluation }
+	member       := declaration_eval.output_read_string(&reader) or { return "", {}, .Bad_Evaluation }
 	value, known := lexicon_metadata.source_provenance_of_member(member)
 	if !known do return "", {}, .Pins_Refused
 	if release {
@@ -1094,7 +1130,8 @@ lexicon_inputs_sources_read :: proc "contextless" (evaluation: []u8, out: []Lexi
 	fcount := declaration_eval.output_read_u32(&reader) or {
 		return 0, .Bad_Evaluation
 	}
-	for _ in 0 ..< fcount {
+
+	for _ in 0..<fcount {
 		fname := declaration_eval.output_read_string(&reader) or {
 			return 0, .Bad_Evaluation
 		}
@@ -1111,7 +1148,8 @@ lexicon_inputs_sources_read :: proc "contextless" (evaluation: []u8, out: []Lexi
 		icount := declaration_eval.output_read_u32(&reader) or {
 			return 0, .Bad_Evaluation
 		}
-		for index in 0 ..< int(icount) {
+
+		for index in 0..<int(icount) {
 			iname := declaration_eval.output_read_string(&reader) or {
 				return 0, .Bad_Evaluation
 			}
@@ -1119,7 +1157,7 @@ lexicon_inputs_sources_read :: proc "contextless" (evaluation: []u8, out: []Lexi
 			n := min(len(iname), len(item.name_bytes))
 			copy(item.name_bytes[:n], iname[:n])
 			item.name_length = u8(n)
-			item.provenance = .Source
+			item.provenance  = .Source
 
 			vstart := reader.offset
 			vtag := declaration_eval.output_read_tag(&reader) or {
@@ -1129,7 +1167,8 @@ lexicon_inputs_sources_read :: proc "contextless" (evaluation: []u8, out: []Lexi
 				sfcount := declaration_eval.output_read_u32(&reader) or {
 					return 0, .Bad_Evaluation
 				}
-				for _ in 0 ..< sfcount {
+
+				for _ in 0..<sfcount {
 					sfname := declaration_eval.output_read_string(&reader) or {
 						return 0, .Bad_Evaluation
 					}
@@ -1171,8 +1210,10 @@ lexicon_inputs_sources_read :: proc "contextless" (evaluation: []u8, out: []Lexi
 				out[index] = item
 			}
 		}
+
 		return int(icount), .None
 	}
+
 	return 0, .None
 }
 
@@ -1202,8 +1243,9 @@ lexicon_metadata_paths_visit :: proc "contextless" (
 		data: rawptr,
 		cb:   proc "contextless" (data: rawptr, kind: Metadata_Path_Kind, path: string) -> bool,
 	}
-	rv := Ref_Visit{data = data, cb = visit}
-	for _ in 0 ..< fcount {
+	rv := Ref_Visit {data = data, cb = visit}
+
+	for _ in 0..<fcount {
 		fname := declaration_eval.output_read_string(&reader) or {
 			return .Bad_Evaluation
 		}
@@ -1239,15 +1281,15 @@ lexicon_metadata_paths_visit :: proc "contextless" (
 					inner:   ^Ref_Visit,
 					stopped: ^bool,
 				}
-				rs := Ref_Stop{inner = &rv, stopped = &stopped}
+				rs := Ref_Stop {inner = &rv, stopped = &stopped}
 				_ = lexicon_metadata.spdx_validate_with_refs(val, &rs, proc "contextless" (d: rawptr, ref_name: string) -> bool {
-					s := (^Ref_Stop)(d)
-					if !s.inner.cb(s.inner.data, .License_Ref, ref_name) {
-						s.stopped^ = true
-						return false
-					}
-					return true
-				})
+						s := (^Ref_Stop)(d)
+						if !s.inner.cb(s.inner.data, .License_Ref, ref_name) {
+							s.stopped^ = true
+							return false
+						}
+						return true
+					})
 				if stopped {
 					return .Path_Absent
 				}
@@ -1266,7 +1308,8 @@ lexicon_metadata_paths_visit :: proc "contextless" (
 			ocount := declaration_eval.output_read_u32(&reader) or {
 				return .Bad_Evaluation
 			}
-			for _ in 0 ..< ocount {
+
+			for _ in 0..<ocount {
 				oname := declaration_eval.output_read_string(&reader) or {
 					return .Bad_Evaluation
 				}
@@ -1287,5 +1330,6 @@ lexicon_metadata_paths_visit :: proc "contextless" (
 			}
 		}
 	}
+
 	return .None
 }

@@ -38,20 +38,20 @@ wm {
   ],
 }
 `
-	testing.expect_value(t, wm_load_config(&vm_wm, transmute([]u8)lex_src), wmp.Wm_Config_Error.None)
+	testing.expect_value(t, wm_load_config(&vm_wm, transmute([]u8) lex_src), wmp.Wm_Config_Error.None)
 	testing.expect_value(t, wm_resolved_modifier(&vm_wm), wmp.Wm_Modifier.Alt)
 	testing.expect_value(t, vm_wm.config.gaps_inner, u16(10))
 	testing.expect_value(t, vm_wm.config.gaps_outer, u16(12))
 	testing.expect_value(t, vm_wm.config.rule_count, u8(2))
 
 	// Same wm.lex on bare metal resolves modifier = "auto" to Super.
-	testing.expect_value(t, wm_load_config(&bare_wm, transmute([]u8)lex_src), wmp.Wm_Config_Error.None)
+	testing.expect_value(t, wm_load_config(&bare_wm, transmute([]u8) lex_src), wmp.Wm_Config_Error.None)
 	testing.expect_value(t, wm_resolved_modifier(&bare_wm), wmp.Wm_Modifier.Super)
 	testing.expect(t, !bare_wm.last_snapshot.modifier_is_alt)
 
 	// Malformed wm.lex is rejected without corrupting existing config.
 	bad_lex := `wm { workspaces = 99 }`
-	testing.expect_value(t, wm_load_config(&vm_wm, transmute([]u8)bad_lex), wmp.Wm_Config_Error.Out_Of_Range)
+	testing.expect_value(t, wm_load_config(&vm_wm, transmute([]u8) bad_lex), wmp.Wm_Config_Error.Out_Of_Range)
 	testing.expect_value(t, vm_wm.config.workspaces, u8(9))
 }
 
@@ -74,7 +74,7 @@ wm {
   ],
 }
 `
-	testing.expect_value(t, wm_load_config(&w, transmute([]u8)lex_src), wmp.Wm_Config_Error.None)
+	testing.expect_value(t, wm_load_config(&w, transmute([]u8) lex_src), wmp.Wm_Config_Error.None)
 
 	// Map first tiled window: fills usable area (1000 - 40 = 960, 600 - 40 = 560).
 	testing.expect(t, wm_map_surface(&w, 101, "terminal", "shell 1"))
@@ -88,7 +88,7 @@ wm {
 
 	// Map second tiled window: splits horizontally with 10px inner gap -> (960 - 10) / 2 = 475 each.
 	testing.expect(t, wm_map_surface(&w, 102, "editor", "main.fm"))
-	s1 = wm_find_surface(&w, 101)
+	s1  = wm_find_surface(&w, 101)
 	s2 := wm_find_surface(&w, 102)
 	testing.expect(t, s1 != nil && s2 != nil)
 	testing.expect_value(t, s1.x, i32(20))
@@ -104,7 +104,8 @@ wm {
 	testing.expect_value(t, cmds[len(cmds) - 1].op, wmp.Layout_Tx_Op.Commit_Tx)
 	testing.expect_value(t, cmds[0].tx_id, cmds[len(cmds) - 1].tx_id)
 	wire: [wmp.LAYOUT_TX_COMMAND_SIZE]u8
-	for i in 0 ..< len(cmds) {
+
+	for i in 0..<len(cmds) {
 		cmd := cmds[i]
 		written, enc_st := wmp.layout_tx_command_encode(&cmd, wire[:])
 		testing.expect(t, enc_st == .Ok && written == wmp.LAYOUT_TX_COMMAND_SIZE)
@@ -113,7 +114,7 @@ wm {
 	}
 
 	// Switch to vertical split via Hotkey event -> (560 - 10) / 2 = 275 each.
-	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{kind = .Hotkey, binding_id = u32(Wm_Hotkey_Id.Split_V)}))
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event {kind = .Hotkey, binding_id = u32(Wm_Hotkey_Id.Split_V)}))
 	s1 = wm_find_surface(&w, 101)
 	s2 = wm_find_surface(&w, 102)
 	testing.expect_value(t, s1.width, u32(960))
@@ -131,7 +132,7 @@ wm {
 	testing.expect_value(t, w.workspaces[0].focused_surface, u64(200))
 
 	// Unmap chromium via Surface_Unmapped event -> focus restores to 102.
-	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{kind = .Surface_Unmapped, surface_id = 200}))
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event {kind = .Surface_Unmapped, surface_id = 200}))
 	testing.expect(t, wm_find_surface(&w, 200) == nil)
 	testing.expect_value(t, w.workspaces[0].focused_surface, u64(102))
 
@@ -164,14 +165,14 @@ test_workspaces_action_flags_and_state_snapshots :: proc(t: ^testing.T) {
 	testing.expect(t, .Move_Workspace in flags)
 	testing.expect(t, .Split_H in flags)
 	testing.expect(t, .Split_V in flags)
-	testing.expect_value(t, wm_actions_for_surface(&w, 999), wmp.Wm_Action_Flags{})
+	testing.expect_value(t, wm_actions_for_surface(&w, 999), wmp.Wm_Action_Flags {})
 
 	// Move focused surface (20) to workspace 8 via Hotkey event.
-	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{
-		kind       = .Hotkey,
-		binding_id = u32(Wm_Hotkey_Id.Move_Workspace),
-		arg0       = 8,
-	}))
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event {
+				kind       = .Hotkey,
+				binding_id = u32(Wm_Hotkey_Id.Move_Workspace),
+				arg0       = 8,
+			}))
 	s20 := wm_find_surface(&w, 20)
 	testing.expect(t, s20 != nil && s20.workspace == 8)
 	// Workspace 0 focus falls back to 10; occupied mask has bits 0 and 8 set.
@@ -184,11 +185,11 @@ test_workspaces_action_flags_and_state_snapshots :: proc(t: ^testing.T) {
 
 	// Switch to workspace 8 via Hotkey event -> snapshot updates to 1-based workspace 9.
 	snaps_before := w.snapshots_published
-	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{
-		kind       = .Hotkey,
-		binding_id = u32(Wm_Hotkey_Id.Switch_Workspace),
-		arg0       = 8,
-	}))
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event {
+				kind       = .Hotkey,
+				binding_id = u32(Wm_Hotkey_Id.Switch_Workspace),
+				arg0       = 8,
+			}))
 	testing.expect_value(t, w.active_workspace, u8(8))
 	testing.expect(t, w.snapshots_published > snaps_before)
 
@@ -204,6 +205,7 @@ test_workspaces_action_flags_and_state_snapshots :: proc(t: ^testing.T) {
 	// Verify visibility commands hide workspace 0 surface (10) and show workspace 8 surface (20).
 	saw_hide_10 := false
 	saw_show_20 := false
+
 	for cmd in wm_tx_commands(&w) {
 		if cmd.op == .Set_Visibility && cmd.surface_id == 10 && !cmd.visible {
 			saw_hide_10 = true
@@ -212,28 +214,29 @@ test_workspaces_action_flags_and_state_snapshots :: proc(t: ^testing.T) {
 			saw_show_20 = true
 		}
 	}
+
 	testing.expect(t, saw_hide_10 && saw_show_20)
 
 	// Pointer_Mod_Action promotes surface 20 to floating and moves it by (+30, +40).
 	orig_x := wm_find_surface(&w, 20).x
 	orig_y := wm_find_surface(&w, 20).y
-	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{
-		kind       = .Pointer_Mod_Action,
-		surface_id = 20,
-		arg0       = 30,
-		arg1       = 40,
-		arg2       = u32(Wm_Pointer_Action.Move),
-	}))
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event {
+				kind       = .Pointer_Mod_Action,
+				surface_id = 20,
+				arg0       = 30,
+				arg1       = 40,
+				arg2       = u32(Wm_Pointer_Action.Move),
+			}))
 	s20 = wm_find_surface(&w, 20)
 	testing.expect(t, s20.floating)
 	testing.expect_value(t, s20.x, orig_x + 30)
 	testing.expect_value(t, s20.y, orig_y + 40)
 
 	// Cycle layout mode to Floating and confirm snapshot mode updates.
-	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{
-		kind       = .Hotkey,
-		binding_id = u32(Wm_Hotkey_Id.Cycle_Mode),
-	}))
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event {
+				kind       = .Hotkey,
+				binding_id = u32(Wm_Hotkey_Id.Cycle_Mode),
+			}))
 	testing.expect_value(t, w.last_snapshot.mode, bus.Wm_Layout_Mode.Floating)
 }
 
@@ -252,7 +255,7 @@ test_live_settings_window_gap_and_focus_policy :: proc(t: ^testing.T) {
 	settings.page_defaults_write(&page)
 	choice, ok := settings.read(&page)
 	testing.expect(t, ok)
-	choice.window_gap = 8
+	choice.window_gap   = 8
 	choice.focus_policy = .Click
 	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
 
@@ -271,16 +274,16 @@ test_live_settings_window_gap_and_focus_policy :: proc(t: ^testing.T) {
 
 	// Under Click policy, pointer hover over surface 10 does not steal focus from 20.
 	testing.expect_value(t, w.workspaces[0].focused_surface, u64(20))
-	testing.expect(t, !wm_handle_event(&w, wmp.Surface_Event{
-		kind       = .Pointer_Mod_Action,
-		surface_id = 10,
-		arg2       = u32(Wm_Pointer_Action.Hover),
-	}))
+	testing.expect(t, !wm_handle_event(&w, wmp.Surface_Event {
+				kind       = .Pointer_Mod_Action,
+				surface_id = 10,
+				arg2       = u32(Wm_Pointer_Action.Hover),
+			}))
 	testing.expect_value(t, w.workspaces[0].focused_surface, u64(20))
 
 	// Switch to Follow_Pointer and 12px gap on the live settings page.
 	choice.focus_policy = .Follow_Pointer
-	choice.window_gap = 12
+	choice.window_gap   = 12
 	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
 	testing.expect(t, wm_sync_settings(&w, &page))
 	testing.expect(t, w.config.focus_follows_mouse)
@@ -294,11 +297,11 @@ test_live_settings_window_gap_and_focus_policy :: proc(t: ^testing.T) {
 	testing.expect_value(t, s2.width, u32(482))
 
 	// Pointer hover over surface 10 now focuses surface 10 and updates snapshot.
-	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{
-		kind       = .Pointer_Mod_Action,
-		surface_id = 10,
-		arg2       = u32(Wm_Pointer_Action.Hover),
-	}))
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event {
+				kind       = .Pointer_Mod_Action,
+				surface_id = 10,
+				arg2       = u32(Wm_Pointer_Action.Hover),
+			}))
 	testing.expect_value(t, w.workspaces[0].focused_surface, u64(10))
 	testing.expect(t, bus.wm_state_snapshot_title(&w.last_snapshot) == "left")
 }

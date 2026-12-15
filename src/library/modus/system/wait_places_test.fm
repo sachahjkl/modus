@@ -20,9 +20,11 @@ a_word_past_the_places_is_refused_and_never_ends_the_wait_at_once :: proc(t: ^te
 	word, flag: u32
 	wait: Wait
 	testing.expect_value(t, wait_room_left(&wait), WAIT_INLINE_WORDS)
-	for _ in 0 ..< WAIT_INLINE_WORDS - 1 {
+
+	for _ in 0..<WAIT_INLINE_WORDS - 1 {
 		testing.expect(t, wait_word(&wait, &word, 0))
 	}
+
 	// One place left: a word with a flag needs two.
 	testing.expect(t, !wait_word(&wait, &word, 0, &flag))
 	testing.expect(t, wait.refused && !wait.full)
@@ -48,12 +50,14 @@ a_wait_set_holds_the_words_of_its_room :: proc(t: ^testing.T) {
 	set := wait_set_of(words, parts)
 	word, flag: u32
 	wait: Wait
-	wait.set = &set
+	wait.set  = &set
 	wait.room = WORDS // The room of the thread: a host test has no kernel.
 	testing.expect_value(t, wait_room_left(&wait), WORDS)
-	for index in 0 ..< WORDS / 2 {
+
+	for index in 0..<WORDS / 2 {
 		testing.expect(t, wait_word(&wait, &word, u32(index), &flag))
 	}
+
 	testing.expect_value(t, wait_room_left(&wait), 0)
 	testing.expect(t, !wait_word(&wait, &word, 0))
 	testing.expect(t, wait.refused)
@@ -75,10 +79,12 @@ a_wait_set_with_no_room_refuses_past_the_inline_words :: proc(t: ^testing.T) {
 	set := wait_set_of(words[:], parts[:])
 	word: u32
 	// The room of the thread is the inline words: the kernel refused more.
-	wait := Wait{set = &set, room = WAIT_INLINE_WORDS}
-	for _ in 0 ..< WAIT_INLINE_WORDS {
+	wait := Wait {set = &set, room = WAIT_INLINE_WORDS}
+
+	for _ in 0..<WAIT_INLINE_WORDS {
 		testing.expect(t, wait_word(&wait, &word, 0))
 	}
+
 	testing.expect(t, !wait_word(&wait, &word, 0))
 	testing.expect(t, wait.refused)
 	testing.expect_value(t, wait.count, WAIT_INLINE_WORDS)
@@ -90,10 +96,10 @@ a_wait_set_with_no_room_refuses_past_the_inline_words :: proc(t: ^testing.T) {
 a_wait_set_holds_the_room_of_its_thread :: proc(t: ^testing.T) {
 	words: [100]op.Word
 	parts: [100]Wait_Part
-	set := wait_set_of(words[:], parts[:])
-	large := Wait{set = &set, room = 4096}
+	set   := wait_set_of(words[:], parts[:])
+	large := Wait {set = &set, room = 4096}
 	testing.expect_value(t, wait_room_left(&large), 100)
-	empty := Wait{set = &set, room = 0}
+	empty := Wait {set = &set, room = 0}
 	testing.expect_value(t, wait_room_left(&empty), 0)
 	word: u32
 	testing.expect(t, !wait_word(&empty, &word, 0))
@@ -128,24 +134,27 @@ a_wait_on_the_stack_is_small :: proc(t: ^testing.T) {
 @(test)
 reader_wait_set_fits_all_rings_and_fixed_words :: proc(t: ^testing.T) {
 	word, flag: u32
+
 	for rings in (int.[1, 2, 20, 30]) {
 		total := output.reader_wait_words(rings)
 		words := ([^]op.Word)(_rt.heap_alloc(size_of(op.Word) * int(total)))[:int(total)]
 		parts := ([^]Wait_Part)(_rt.heap_alloc(size_of(Wait_Part) * int(total)))[:int(total)]
 		defer _rt.heap_free(raw_data(words))
 		defer _rt.heap_free(raw_data(parts))
-		set := wait_set_of(words, parts)
-		wait := Wait{set = &set, room = max(total, WAIT_INLINE_WORDS)}
+		set  := wait_set_of(words, parts)
+		wait := Wait {set = &set, room = max(total, WAIT_INLINE_WORDS)}
 		// Fixed words: event (1), wiring ring + flag (2), wake word (1), closed + flag (2).
 		testing.expect(t, wait_word(&wait, &word, 0))
 		testing.expect(t, wait_word(&wait, &word, 0, &flag))
 		testing.expect(t, wait_word(&wait, &word, 0))
 		testing.expect(t, wait_word(&wait, &word, 0, &flag))
-		for _ in 0 ..< rings {
+
+		for _ in 0..<rings {
 			testing.expect(t, wait_room_left(&wait) >= output.READER_WAIT_WORDS_OF_A_RING)
 			testing.expect(t, wait_word(&wait, &word, 0, &flag))
 			testing.expect(t, wait_word(&wait, &word, 0))
 		}
+
 		testing.expect_value(t, wait_room_left(&wait), 0)
 		testing.expect(t, !wait.refused)
 	}

@@ -76,7 +76,7 @@ LARGEST_WIDTH :: 2560
 LARGEST_HEIGHT :: 1440
 // The tool counts the module, the stacks and the window at the largest
 // scale; glyph memory, worker stack and mapping page tables fit inside the floor.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
 LINE :: 20
 // The room between the edge of the window and the cards, and between two
 // cards: the gap token, so the cards line up with the other windows.
@@ -117,8 +117,8 @@ GAUGE_HIGHLIGHT_ALPHA :: 70
 ZEBRA_ALPHA :: 150
 
 // The title of a card, and the one number of a metric card.
-FONT_CARD_TITLE :: interface.Font{kind = .Interface, size = graphics.TEXT_CAPTION * interface.TEXT_SIZE_UNITS, weight = .Bold}
-FONT_METRIC :: interface.Font{size = graphics.TEXT_LARGE * interface.TEXT_SIZE_UNITS, weight = .Bold}
+FONT_CARD_TITLE :: interface.Font {kind = .Interface, size = graphics.TEXT_CAPTION * interface.TEXT_SIZE_UNITS, weight = .Bold}
+FONT_METRIC :: interface.Font {size = graphics.TEXT_LARGE * interface.TEXT_SIZE_UNITS, weight = .Bold}
 
 // The metric cards at the top, from the left.
 Metric :: enum u8 {
@@ -153,9 +153,9 @@ metric_line_height :: proc "contextless" (line: Metric_Line) -> i32 {
 
 @(rodata)
 metric_titles := [Metric]string {
-	.Memory    = "MEMORY",
+	.Memory = "MEMORY",
 	.Processor = "PROCESSOR",
-	.Kernel    = "KERNEL",
+	.Kernel = "KERNEL",
 }
 
 // The four live telemetry graphs in a 2x2 grid: CPU Utilization (with
@@ -188,10 +188,10 @@ SEARCH_BOX_MIN_WIDTH :: 96
 
 // The columns of the table of the processes, from the left.
 Process_Column :: enum u8 {
-	Pid           = 0, // The kernel process slot (PID).
-	Name          = 1, // The name, or the nickname of a disk process with its hash prefix under it.
-	State         = 2, // Live state pill (run, wait, stop, new).
-	Resident      = 3, // The resident pages of the process: its mapped pages that have a page frame.
+	Pid      = 0, // The kernel process slot (PID).
+	Name     = 1, // The name, or the nickname of a disk process with its hash prefix under it.
+	State    = 2, // Live state pill (run, wait, stop, new).
+	Resident = 3, // The resident pages of the process: its mapped pages that have a page frame.
 	Processor_Bar = 4, // The bar of its share of the processor: the column that takes the room left.
 	Share         = 5, // The share, in percent.
 }
@@ -265,62 +265,74 @@ monitor_layout :: proc "contextless" (width, height: int, tokens: layout.Element
 	if width <= 0 || height <= 0 || width > layout.LENGTH_LIMIT || height > layout.LENGTH_LIMIT {
 		return {}, false
 	}
-	if layout.tree_begin(tree, i32(width), i32(height), {child_axis = .Y, padding = {.X = EDGE, .Y = EDGE}, gap = EDGE}) != .Done {
+	if layout.tree_begin(tree, i32(width), i32(height), { child_axis = .Y, padding = { .X = EDGE, .Y = EDGE }, gap = EDGE }) != .Done {
 		return {}, false
 	}
-	builder := Layout_Builder{tree = tree}
-	_ = builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(max(TAB_BAR_HEIGHT - EDGE, 0))}})
+	builder := Layout_Builder {tree = tree}
+	_        = builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(max(TAB_BAR_HEIGHT - EDGE, 0))}})
 	builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .X, gap = EDGE})
 	metric_cards: [Metric]layout.Box_Index
 	metric_lines: [Metric][Metric_Line]layout.Box_Index
+
 	for metric in Metric {
 		metric_cards[metric] = builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .Y, padding = {.X = CARD_INSET, .Y = METRIC_PADDING}, gap = METRIC_LINE_GAP})
+
 		for line in Metric_Line {
 			metric_lines[metric][line] = builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(metric_line_height(line))}})
 		}
+
 		builder_close(&builder)
 	}
+
 	builder_close(&builder)
 	builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .Y, gap = EDGE})
 	graph_cards, graph_headers, graph_subbars, graph_places: [Graph]layout.Box_Index
-	graph_rows := [2][2]Graph{
+	graph_rows := [2][2]Graph {
 		{.Processor_Time, .Memory},
 		{.Interrupts, .Kernel_Entries},
 	}
+
 	for row_graphs in graph_rows {
 		builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .X, gap = EDGE})
+
 		for graph in row_graphs {
-			graph_cards[graph] = builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .Y, padding = {.X = CARD_INSET, .Y = GRAPH_CARD_PADDING}, gap = 2})
+			graph_cards[graph]   = builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .Y, padding = {.X = CARD_INSET, .Y = GRAPH_CARD_PADDING}, gap = 2})
 			graph_headers[graph] = builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(GRAPH_HEADER_HEIGHT)}})
 			graph_subbars[graph] = builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(GRAPH_SUBBAR_HEIGHT)}})
-			graph_places[graph] = builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(GRAPH_HEIGHT)}})
+			graph_places[graph]  = builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(GRAPH_HEIGHT)}})
 			builder_close(&builder)
 		}
+
 		builder_close(&builder)
 	}
+
 	builder_close(&builder)
 	table_card := builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.fill()}, child_axis = .Y, padding = {.X = CARD_INSET, .Y = TABLE_CARD_PADDING}})
-	title := builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(TABLE_TITLE_HEIGHT)}})
-	header := builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(LINE)}})
-	rows := builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.fill()}})
+	title      := builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(TABLE_TITLE_HEIGHT)}})
+	header     := builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(LINE)}})
+	rows       := builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.fill()}})
 	builder_close(&builder)
 	if builder.status != .Done || layout.solve(tree) != .Done {
 		return {}, false
 	}
+
 	for metric in Metric {
 		result.metric_cards[metric] = area_of(tree, metric_cards[metric])
+
 		for line in Metric_Line {
 			result.metric_lines[metric][line] = area_of(tree, metric_lines[metric][line])
 		}
 	}
+
 	for graph in Graph {
-		result.graph_cards[graph] = area_of(tree, graph_cards[graph])
+		result.graph_cards[graph]   = area_of(tree, graph_cards[graph])
 		result.graph_headers[graph] = area_of(tree, graph_headers[graph])
 		result.graph_subbars[graph] = area_of(tree, graph_subbars[graph])
 		place := area_of(tree, graph_places[graph])
 		result.graph_boxes[graph] = {left = place.x, top = place.y, width = place.width, height = place.height}
 	}
-	result.table_card = area_of(tree, table_card)
+
+	result.table_card  = area_of(tree, table_card)
 	result.table_title = area_of(tree, title)
 	search_w := clamp(result.table_title.width / 3, SEARCH_BOX_MIN_WIDTH, SEARCH_BOX_MAX_WIDTH)
 	if result.table_title.width >= search_w + 110 {
@@ -332,13 +344,13 @@ monitor_layout :: proc "contextless" (width, height: int, tokens: layout.Element
 		}
 	}
 	result.table_header = area_of(tree, header)
-	result.table_rows = area_of(tree, rows)
+	result.table_rows   = area_of(tree, rows)
 	// Keep all six columns crisp at narrow (520px) and wide (1920px) widths.
-	rows_w := result.table_rows.width
-	pid_w := i32(rows_w < 520 ? 28 : PID_COLUMN)
-	state_w := i32(rows_w < 520 ? 44 : STATE_COLUMN)
-	res_w := max(i32(RESIDENT_NUMBER_ROOM), i32(interface.text_width(interface.FONT_CAPTION, RESIDENT_TITLE)) + tokens.gap)
-	name_w := i32(NAME_ROOM) + tokens.gap
+	rows_w  := result.table_rows.width
+	pid_w   := i32(rows_w < 520 ?28: PID_COLUMN)
+	state_w := i32(rows_w < 520 ?44: STATE_COLUMN)
+	res_w   := max(i32(RESIDENT_NUMBER_ROOM), i32(interface.text_width(interface.FONT_CAPTION, RESIDENT_TITLE)) + tokens.gap)
+	name_w  := i32(NAME_ROOM) + tokens.gap
 	if rows_w < 560 {
 		avail := i32(rows_w) - pid_w - state_w - res_w - i32(SHARE_COLUMN) - i32(BAR_LEAST) - tokens.gap
 		if avail < name_w && avail >= 80 {
@@ -346,17 +358,17 @@ monitor_layout :: proc "contextless" (width, height: int, tokens: layout.Element
 		}
 	}
 	columns := [Process_Column]layout.Table_Column {
-		.Pid           = {width = pid_w},
-		.Name          = {width = name_w},
-		.State         = {width = state_w},
-		.Resident      = {width = res_w},
+		.Pid = {width = pid_w},
+		.Name = {width = name_w},
+		.State = {width = state_w},
+		.Resident = {width = res_w},
 		.Processor_Bar = {weight = 1, least = BAR_LEAST + tokens.gap},
-		.Share         = {width = SHARE_COLUMN},
+		.Share = {width = SHARE_COLUMN},
 	}
 	// The columns in the order of their enum, as the slices that
 	// table_columns takes.
-	column_count := len(Process_Column)
-	column_list := ([^]layout.Table_Column)(&columns)[:column_count]
+	column_count  := len(Process_Column)
+	column_list   := ([^]layout.Table_Column)(&columns)[:column_count]
 	column_places := ([^]layout.Table_Column_Place)(&result.columns)[:column_count]
 	if layout.table_columns(column_list, column_places, layout.box_of(tree, rows).rect, 0) != .Done {
 		return {}, false
@@ -376,8 +388,8 @@ GRAPH_AREA_ALPHA :: 64
 @(rodata)
 graph_titles := [Graph]string {
 	.Processor_Time = "CPU UTILIZATION",
-	.Memory         = "MEMORY BREAKDOWN",
-	.Interrupts     = "INTERRUPTS/s",
+	.Memory = "MEMORY BREAKDOWN",
+	.Interrupts = "INTERRUPTS/s",
 	.Kernel_Entries = "KERNEL ENTRIES/s",
 }
 
@@ -438,9 +450,11 @@ graph_push :: proc "contextless" (graph: Graph, value, fixed_top: u64) {
 		return
 	}
 	peak: u64
-	for index in 0 ..< history.count {
+
+	for index in 0..<history.count {
 		peak = max(peak, sample_history.value_at(history, index))
 	}
+
 	graph_peaks[graph] = peak
 }
 
@@ -488,20 +502,22 @@ gauge_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.
 	// The product of a value and a width must not wrap: a value and its
 	// maximum lose their low bits together until the maximum fits in 32
 	// bits, and a width is under 2^20 pixels.
-	most := max(maximum, 1)
+	most  := max(maximum, 1)
 	shown := min(value, most)
+
 	for most >= 1 << 32 {
 		shown, most = shown >> 1, most >> 1
 	}
+
 	width := clamp(area.width, 0, 1 << 20)
-	full := int(shown * u64(width) / most)
+	full  := int(shown * u64(width) / most)
 	color := graphics.intensity_color(graphics.intensity_of(shown * 100 / most), concept, graphics.colors)
 	if full > 0 {
 		interface.draw_rectangle(table, area.x, area.y, full, area.height, color)
 		interface.draw_rectangle_with_alpha(table, area.x, area.y, full, 1, draw_record.with_alpha(graphics.COLOR_WHITE, GAUGE_HIGHLIGHT_ALPHA))
 	}
 	if segmented {
-		for segment in 1 ..< GAUGE_SEGMENTS {
+		for segment in 1..<GAUGE_SEGMENTS {
 			interface.draw_rectangle(table, area.x + width * segment / GAUGE_SEGMENTS, area.y, 1, area.height, tokens.surface_card)
 		}
 	}
@@ -524,8 +540,8 @@ SECOND_DETAIL_FORMS :: 3
 
 // The texts of one metric card for one frame.
 Metric_Texts :: struct {
-	value:          interface.Text_Builder,
-	detail:         interface.Text_Builder,
+	value:  interface.Text_Builder,
+	detail: interface.Text_Builder,
 	second_details: [SECOND_DETAIL_FORMS]interface.Text_Builder,
 }
 
@@ -538,9 +554,11 @@ metric_card_draw :: proc "contextless" (table: ^interface.Draw_Table, metric: Me
 	text_choice_draw(table, lines[.Value], {interface.text_of(&texts.value)}, tokens.text_strong, FONT_METRIC)
 	text_choice_draw(table, lines[.Detail], {interface.text_of(&texts.detail)}, tokens.text, interface.FONT_CAPTION)
 	forms: [SECOND_DETAIL_FORMS]string
+
 	for &form, index in forms {
 		form = interface.text_of(&texts.second_details[index])
 	}
+
 	text_choice_draw(table, lines[.Second_Detail], forms[:], tokens.text_dim, interface.FONT_CAPTION)
 	gauge_draw(table, lines[.Gauge], gauge_value, gauge_maximum, color, tokens, true)
 }
@@ -555,11 +573,12 @@ graph_subbar_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Gr
 	latest, has_latest := live_ring_latest(&live_ring)
 	switch graph {
 	case .Processor_Time:
-		cores := int(clamp(has_latest ? latest.core_count : 1, 1, MAX_CORES))
-		gap := 3
+		cores      := int(clamp(has_latest ?latest.core_count: 1, 1, MAX_CORES))
+		gap        := 3
 		total_gaps := (cores - 1) * gap
-		bar_w := max((area.width - total_gaps) / cores, 4)
-		for core in 0 ..< cores {
+		bar_w      := max((area.width - total_gaps) / cores, 4)
+
+		for core in 0..<cores {
 			x := area.x + core * (bar_w + gap)
 			if x + bar_w > area.x + area.width {
 				break
@@ -573,7 +592,7 @@ graph_subbar_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Gr
 		bar_y := area.y + 1
 		interface.draw_rectangle(table, area.x, bar_y, area.width, bar_h, tokens.surface_track)
 		if has_latest && latest.memory_total_pages > 0 {
-			total := latest.memory_total_pages
+			total      := latest.memory_total_pages
 			used_width := int(min(latest.memory_used_pages, total) * u64(area.width) / total)
 			if used_width > 0 {
 				interface.draw_rectangle(table, area.x, bar_y, used_width, bar_h, graphics.colors.memory)
@@ -584,8 +603,8 @@ graph_subbar_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Gr
 			gauge_draw(table, area, latest.interrupt_rate, max(graph_peaks[graph], 1), graphics.colors.memory, tokens, false)
 		}
 	case .Kernel_Entries:
-		bar_h := max(area.height - 2, 4)
-		bar_y := area.y + 1
+		bar_h    := max(area.height - 2, 4)
+		bar_y    := area.y + 1
 		frame_ms := (last_frame_time_us + 999) / 1000
 		gauge_draw(table, {area.x, bar_y, area.width, bar_h}, min(frame_ms, 33), 33, graphics.colors.kernel, tokens, false)
 	}
@@ -597,12 +616,12 @@ graph_subbar_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Gr
 // plot: the recess, a line at each quarter, the area under its curve, and its
 // curve.
 graph_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Graph, header: interface.Area, subbar: interface.Area, tokens: layout.Element_Tokens) {
-	history := &graphs[graph]
-	box := history.box
-	color := graph_color(graph)
-	text_y := header.y + (GRAPH_HEADER_HEIGHT - graphics.LINE_HEIGHT) / 2
+	history   := &graphs[graph]
+	box       := history.box
+	color     := graph_color(graph)
+	text_y    := header.y + (GRAPH_HEADER_HEIGHT - graphics.LINE_HEIGHT) / 2
 	caption_y := interface.text_top_on_baseline(table, interface.FONT_BOLD, text_y, interface.FONT_CAPTION)
-	left_end := interface.draw_text(table, header.x, caption_y, graph_titles[graph], color, FONT_CARD_TITLE)
+	left_end  := interface.draw_text(table, header.x, caption_y, graph_titles[graph], color, FONT_CARD_TITLE)
 	scale: interface.Text_Builder
 	switch graph {
 	case .Memory:
@@ -619,7 +638,7 @@ graph_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Graph, he
 		interface.text_put(&scale, "ms")
 	}
 	scale_text := interface.text_of(&scale)
-	scale_x := left_end + graphics.GAP
+	scale_x    := left_end + graphics.GAP
 	if len(scale_text) > 0 && scale_x + interface.text_measured_width(table, interface.FONT_CAPTION, scale_text) <= header.x + header.width {
 		left_end = interface.draw_text(table, scale_x, caption_y, scale_text, tokens.text_dim, interface.FONT_CAPTION)
 	}
@@ -628,15 +647,15 @@ graph_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Graph, he
 	if history.count > 0 {
 		now: interface.Text_Builder
 		value_text_of(&now, graph, sample_history.value_at(history, history.count - 1))
-		now_text := interface.text_of(&now)
-		right := header.x + header.width
+		now_text  := interface.text_of(&now)
+		right     := header.x + header.width
 		now_width := interface.text_measured_width(table, interface.FONT_BOLD, now_text)
 		if right - now_width >= left_end + graphics.GAP {
 			interface.draw_text_right(table, right, text_y, now_text, color, interface.FONT_BOLD)
 			peak: interface.Text_Builder
 			interface.text_put(&peak, "pk ")
 			value_text_of(&peak, graph, graph_peaks[graph])
-			peak_text := interface.text_of(&peak)
+			peak_text  := interface.text_of(&peak)
 			peak_right := right - now_width - graphics.GAP
 			if peak_right - interface.text_measured_width(table, interface.FONT_CAPTION, peak_text) >= left_end + graphics.GAP {
 				interface.draw_text_right(table, peak_right, caption_y, peak_text, tokens.text_dim, interface.FONT_CAPTION)
@@ -645,9 +664,11 @@ graph_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Graph, he
 	}
 	graph_subbar_draw(table, graph, subbar, tokens)
 	interface.draw_rectangle(table, box.left, box.top, box.width, box.height, tokens.surface_recess)
-	for part in 1 ..< GRAPH_GRID_PARTS {
+
+	for part in 1..<GRAPH_GRID_PARTS {
 		interface.draw_rectangle_with_alpha(table, box.left + 1, box.top + box.height * part / GRAPH_GRID_PARTS, box.width - 2, 1, draw_record.with_alpha(tokens.divider, GRAPH_GRID_ALPHA))
 	}
+
 	if history.area_count > 0 {
 		interface.draw_path(table, history.area[:history.area_count], draw_record.with_alpha(color, GRAPH_AREA_ALPHA), 0, 0)
 	}
@@ -665,77 +686,77 @@ state_pill_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y, max_w
 	case .None:
 		return
 	case .Created:
-		label = "new"
+		label  = "new"
 		accent = graphics.colors.kernel
 	case .Ready:
-		label = "run"
+		label  = "run"
 		accent = graphics.colors.process
 	case .Waiting:
-		label = "wait"
+		label  = "wait"
 		accent = tokens.text_dim
 	case .Stopped:
-		label = "stop"
+		label  = "stop"
 		accent = graphics.colors.warning
 	}
 	pill_w := min(max_w - 6, 40)
 	if pill_w < 20 {
 		return
 	}
-	pill_h := 14
-	pill_y := y + (LINE - pill_h) / 2
-	bg_alpha: u8 = state == .Waiting ? 48 : 72
+	pill_h      := 14
+	pill_y      := y + (LINE - pill_h) / 2
+	bg_alpha: u8 = state == .Waiting ?48: 72
 	interface.draw_rectangle_with_alpha(table, x, pill_y, pill_w, pill_h, draw_record.with_alpha(accent, bg_alpha))
 	interface.draw_outline(table, x, pill_y, pill_w, pill_h, 1, accent)
 	tw := interface.text_measured_width(table, interface.FONT_CAPTION, label)
 	tx := x + max((pill_w - tw) / 2, 2)
 	ty := pill_y + (pill_h - graphics.TEXT_CAPTION) / 2
-	fg := state == .Waiting ? tokens.text_dim : tokens.text_strong
+	fg := state == .Waiting ?tokens.text_dim: tokens.text_strong
 	interface.draw_text(table, tx, ty, label, fg, interface.FONT_CAPTION)
 }
 
 // table_chrome_draw draws the title of the table card, the interactive search
 // box, and the band of the titles of its columns.
 table_chrome_draw :: proc "contextless" (table: ^interface.Draw_Table, tokens: layout.Element_Tokens) {
-	title := places.table_title
-	title_y := title.y + (TABLE_TITLE_HEIGHT - graphics.TEXT_CAPTION) / 2
+	title    := places.table_title
+	title_y  := title.y + (TABLE_TITLE_HEIGHT - graphics.TEXT_CAPTION) / 2
 	left_end := interface.draw_text(table, title.x, title_y, "PROCESSES", graphics.colors.process, FONT_CARD_TITLE)
-	vis := process_table_visible_count(&process_table)
+	vis      := process_table_visible_count(&process_table)
 	count_text: interface.Text_Builder
 	interface.text_put_number(&count_text, u64(vis))
 	if process_table.search_len > 0 {
 		interface.text_put(&count_text, " / ")
 		interface.text_put_number(&count_text, u64(process_table.count))
 	}
-	cnt_str := interface.text_of(&count_text)
-	cnt_x := left_end + graphics.GAP
+	cnt_str    := interface.text_of(&count_text)
+	cnt_x      := left_end + graphics.GAP
 	search_box := places.table_search
-	cnt_limit := search_box.width > 0 ? search_box.x - graphics.GAP : title.x + title.width
+	cnt_limit  := search_box.width > 0 ?search_box.x - graphics.GAP: title.x + title.width
 	if cnt_x + interface.text_measured_width(table, interface.FONT_CAPTION, cnt_str) <= cnt_limit {
 		interface.draw_text(table, cnt_x, title_y, cnt_str, tokens.text_dim, interface.FONT_CAPTION)
 	}
 	if search_box.width > 0 {
 		interface.draw_rectangle(table, search_box.x, search_box.y, search_box.width, search_box.height, tokens.surface_recess)
-		outline_color := process_table.search_focused ? graphics.colors.process : tokens.surface_track
+		outline_color := process_table.search_focused ?graphics.colors.process: tokens.surface_track
 		interface.draw_outline(table, search_box.x, search_box.y, search_box.width, search_box.height, 1, outline_color)
-		q := process_table_search_text(&process_table)
+		q      := process_table_search_text(&process_table)
 		text_y := search_box.y + (search_box.height - graphics.TEXT_CAPTION) / 2
 		if len(q) > 0 {
 			interface.draw_text(table, search_box.x + 6, text_y, q, tokens.text_strong, interface.FONT_CAPTION)
 		} else {
-			placeholder := process_table.search_focused ? "type to filter..." : "/ filter..."
+			placeholder := process_table.search_focused ?"type to filter...": "/ filter..."
 			interface.draw_text(table, search_box.x + 6, text_y, placeholder, tokens.text_dim, interface.FONT_CAPTION)
 		}
 	}
 
-	card := places.table_card
+	card   := places.table_card
 	header := places.table_header
 	interface.draw_rectangle(table, card.x + CARD_RAIL, header.y, card.width - CARD_RAIL - 1, header.height, tokens.surface_recess)
 	columns := &places.columns
-	y := header.y + (LINE - graphics.TEXT_CAPTION) / 2
-	gap := int(tokens.gap)
-	arrow := process_table.sort_direction == .Descending ? " v" : " ^"
+	y       := header.y + (LINE - graphics.TEXT_CAPTION) / 2
+	gap     := int(tokens.gap)
+	arrow   := process_table.sort_direction == .Descending ?" v": " ^"
 
-	pid_color := process_table.sort_column == .Pid ? tokens.text_strong : tokens.text_dim
+	pid_color := process_table.sort_column == .Pid ?tokens.text_strong: tokens.text_dim
 	pid_hdr: interface.Text_Builder
 	interface.text_put(&pid_hdr, "pid")
 	if process_table.sort_column == .Pid {
@@ -743,7 +764,7 @@ table_chrome_draw :: proc "contextless" (table: ^interface.Draw_Table, tokens: l
 	}
 	interface.draw_text(table, int(columns[.Pid].x), y, interface.text_of(&pid_hdr), pid_color, interface.FONT_CAPTION)
 
-	name_color := process_table.sort_column == .Name ? tokens.text_strong : tokens.text_dim
+	name_color := process_table.sort_column == .Name ?tokens.text_strong: tokens.text_dim
 	name_hdr: interface.Text_Builder
 	interface.text_put(&name_hdr, "process")
 	if process_table.sort_column == .Name {
@@ -753,7 +774,7 @@ table_chrome_draw :: proc "contextless" (table: ^interface.Draw_Table, tokens: l
 
 	interface.draw_text(table, int(columns[.State].x), y, "state", tokens.text_dim, interface.FONT_CAPTION)
 
-	mem_color := process_table.sort_column == .Memory ? tokens.text_strong : tokens.text_dim
+	mem_color := process_table.sort_column == .Memory ?tokens.text_strong: tokens.text_dim
 	mem_hdr: interface.Text_Builder
 	interface.text_put(&mem_hdr, RESIDENT_TITLE)
 	if process_table.sort_column == .Memory {
@@ -761,7 +782,7 @@ table_chrome_draw :: proc "contextless" (table: ^interface.Draw_Table, tokens: l
 	}
 	interface.draw_text_right(table, int(columns[.Resident].x + columns[.Resident].width) - gap, y, interface.text_of(&mem_hdr), mem_color, interface.FONT_CAPTION)
 
-	cpu_color := process_table.sort_column == .Cpu ? tokens.text_strong : tokens.text_dim
+	cpu_color := process_table.sort_column == .Cpu ?tokens.text_strong: tokens.text_dim
 	interface.draw_text(table, int(columns[.Processor_Bar].x), y, "processor", cpu_color, interface.FONT_CAPTION)
 	cpu_hdr: interface.Text_Builder
 	interface.text_put(&cpu_hdr, "share")
@@ -816,8 +837,8 @@ disk_process_log :: proc "contextless" (slot: u64, process_serial: u64, nickname
 	logged_disk_process[slot] = process_serial + 1
 	prefix: [process_page.HASH_PREFIX_DIGITS]u8
 	process_page.hash_prefix_write(&prefix, row.hash[0])
-	hash := transmute([process_page.HASH_SIZE]u8)row.hash
-	system.log_fact(.Info, Disk_Process_Shown{file_hash = value_kinds.Hash_Field(hash), hash_prefix = value_kinds.text_field(string(prefix[:]), HASH_PREFIX_FIELD_BYTES), nickname = value_kinds.text_field(nickname, NICKNAME_FIELD_BYTES)})
+	hash := transmute([process_page.HASH_SIZE]u8) row.hash
+	system.log_fact(.Info, Disk_Process_Shown {file_hash = value_kinds.Hash_Field(hash), hash_prefix = value_kinds.text_field(string(prefix[:]), HASH_PREFIX_FIELD_BYTES), nickname = value_kinds.text_field(nickname, NICKNAME_FIELD_BYTES)})
 }
 
 // The processor time of the last sample, in percent of every processor:
@@ -844,36 +865,39 @@ pointer_left_down: bool
 // 60-sample live ring, the graph sample histories, and the sorted process table.
 sample_collect :: proc "contextless" () {
 	report: op.System_Report
-	_, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
+	_, status      := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
 	last_inspect_ok = status == .Succeeded
 	if !last_inspect_ok {
 		if !lost_inspect {
-			system.log_fact(.Info, No_Inspect_Grant{})
+			system.log_fact(.Info, No_Inspect_Grant {})
 			lost_inspect = true
 		}
 		return
 	}
 	if report.time <= previous_time || report.processors == 0 || report.processors > len(processor_counters) do return
 	busy, changes: [op.PLACEMENT_PROCESSOR_CAPACITY]u64
-	for core in 0 ..< report.processors {
+
+	for core in 0..<report.processors {
 		processor: op.Processor_Report
 		_, read := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), core, u64(uintptr(&processor)), size_of(processor))
 		if read != .Succeeded do return
 		busy[core] = processor.busy_time
 	}
+
 	count := report.processors
 	run_time_total, complete := processor_deltas(processor_counters[:count], busy[:count], changes[:count])
 	if !complete do return
 	processor_counters = busy
-	last_report = report
-	elapsed := report.time - previous_time
+	last_report        = report
+	elapsed      := report.time - previous_time
 	previous_time = report.time
-	used := report.page_count - report.free_pages
+	used         := report.page_count - report.free_pages
 
 	process_table_reset(&process_table)
 	process_count, handle_count: u64
 	core_count := min(report.processors, MAX_CORES)
-	for slot in 1 ..< min(report.process_slots, u64(len(previous_run_time))) {
+
+	for slot in 1..<min(report.process_slots, u64(len(previous_run_time))) {
 		process: op.Process_Report
 		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process))
 		if process.state == .None {
@@ -881,20 +905,19 @@ sample_collect :: proc "contextless" () {
 			continue
 		}
 		process_count += 1
-		handle_count += process.handle_count
+		handle_count  += process.handle_count
 
 		run_time := process.run_time - min(previous_run_time[slot], process.run_time)
 
 		share := min(run_time * 100 / elapsed, 100)
 		previous_run_time[slot] = process.run_time
 
-
 		row_entry := Process_Row {
-			slot               = slot,
-			process_serial     = process.process_serial,
-			parent_slot        = process.parent_slot,
-			parent_serial      = process.parent_serial,
-			state              = process.state,
+			slot = slot,
+			process_serial = process.process_serial,
+			parent_slot    = process.parent_slot,
+			parent_serial  = process.parent_serial,
+			state = process.state,
 			resident_pages     = process.present_pages,
 			mapped_pages       = process.mapped_pages,
 			budget_pages       = process.budget.pages,
@@ -904,17 +927,17 @@ sample_collect :: proc "contextless" () {
 			handles_peak       = process.handles_peak,
 			mapping_count      = process.mapping_count,
 			mappings_peak      = process.mappings_peak,
-			entries            = process.entries,
-			run_time_ms        = process.run_time,
-			start_time_us      = process.start_time,
-			cpu_share          = share,
-			threads            = process.thread_count,
+			entries       = process.entries,
+			run_time_ms   = process.run_time,
+			start_time_us = process.start_time,
+			cpu_share     = share,
+			threads       = process.thread_count,
 		}
 		process_history_push(&process_histories, slot, process.process_serial, share)
 		name := system.name_of(process.name[:])
 		if disk_row, from_disk := process_page.row_find(disk_processes, slot, process.process_serial); from_disk {
 			nickname := process_page.nickname_of(disk_row.nickname)
-			name = process_page.nickname_text(&nickname)
+			name      = process_page.nickname_text(&nickname)
 			disk_process_log(slot, process.process_serial, name, disk_row)
 			row_entry.from_disk = true
 			process_page.hash_prefix_write(&row_entry.disk_hash_prefix, disk_row.hash[0])
@@ -922,6 +945,7 @@ sample_collect :: proc "contextless" () {
 		row_entry.name_len = copy(row_entry.name[:], name)
 		process_table_add(&process_table, row_entry)
 	}
+
 	grants_poll_step()
 	grants_apply_to_rows()
 	process_table_sort(&process_table)
@@ -932,15 +956,15 @@ sample_collect :: proc "contextless" () {
 		session_sample_requested = false
 	}
 
-	entries := report.entries - min(previous_entries, report.entries)
+	entries         := report.entries - min(previous_entries, report.entries)
 	previous_entries = report.entries
-	faults := report.first_use_faults - min(previous_faults, report.first_use_faults)
+	faults         := report.first_use_faults - min(previous_faults, report.first_use_faults)
 	previous_faults = report.first_use_faults
 	irqs := report.interrupts - min(previous_interrupts, report.interrupts)
 	previous_interrupts = report.interrupts
 
 	interrupt_rate, _ := sample_history.rate_per_second(irqs, elapsed)
-	fault_rate, _ := sample_history.rate_per_second(faults, elapsed)
+	fault_rate, _     := sample_history.rate_per_second(faults, elapsed)
 
 	sample := live_sample_from_kernel(
 		used,
@@ -954,12 +978,13 @@ sample_collect :: proc "contextless" () {
 		report.time,
 	)
 	sample.core_count = core_count
-	for core in 0 ..< core_count {
+
+	for core in 0..<core_count {
 		sample.core_percent[core], _ = sample_history.processor_time_percent(changes[core], elapsed, 1)
 	}
 
-	sample.free_pages = report.free_pages
-	sample.frame_time_us = last_frame_time_us
+	sample.free_pages     = report.free_pages
+	sample.frame_time_us  = last_frame_time_us
 	sample.interrupt_rate = interrupt_rate
 	sample.first_use_rate = fault_rate
 	live_ring_push(&live_ring, sample)
@@ -979,9 +1004,9 @@ sample_collect :: proc "contextless" () {
 // last_report, and sorted process_table.
 monitor_draw :: proc "contextless" (window: ^display.Window) {
 	draw_start := system.time()
-	frame := interface.window_frame_start(&window_memory, window)
-	table := frame.table
-	tokens, _ := layout.tokens_for(graphics.appearance, .Standard)
+	frame      := interface.window_frame_start(&window_memory, window)
+	table      := frame.table
+	tokens, _  := layout.tokens_for(graphics.appearance, .Standard)
 	tab_bar_draw(table, window.width, tokens)
 	switch active_tab {
 	case .Processes:
@@ -990,7 +1015,7 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 		details_modal_draw(table, window.width, window.height, tokens)
 		frame_left_clicked, frame_right_clicked, frame_wheel_delta = false, false, 0
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
-		draw_elapsed_ms := system.time() - min(draw_start, system.time())
+		draw_elapsed_ms   := system.time() - min(draw_start, system.time())
 		last_frame_time_us = draw_elapsed_ms * 1000
 		pictures += 1
 		return
@@ -1001,11 +1026,11 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		if !resources_logged && last_inspect_ok {
 			if latest, ok := live_ring_latest(&live_ring); ok {
-				system.log_fact(.Info, Processor_Samples{measured = last_report.processors, displayed = latest.core_count})
+				system.log_fact(.Info, Processor_Samples {measured = last_report.processors, displayed = latest.core_count})
 				resources_logged = true
 			}
 		}
-		draw_elapsed_ms := system.time() - min(draw_start, system.time())
+		draw_elapsed_ms   := system.time() - min(draw_start, system.time())
 		last_frame_time_us = draw_elapsed_ms * 1000
 		pictures += 1
 		return
@@ -1015,7 +1040,7 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 		details_modal_draw(table, window.width, window.height, tokens)
 		frame_left_clicked, frame_right_clicked, frame_wheel_delta = false, false, 0
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
-		draw_elapsed_ms := system.time() - min(draw_start, system.time())
+		draw_elapsed_ms   := system.time() - min(draw_start, system.time())
 		last_frame_time_us = draw_elapsed_ms * 1000
 		pictures += 1
 		return
@@ -1026,10 +1051,10 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 		frame_left_clicked, frame_right_clicked, frame_wheel_delta = false, false, 0
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		if !grants_logged && grant_rows_ready() {
-			system.log_fact(.Info, Grant_Rows_Shown{})
+			system.log_fact(.Info, Grant_Rows_Shown {})
 			grants_logged = true
 		}
-		draw_elapsed_ms := system.time() - min(draw_start, system.time())
+		draw_elapsed_ms   := system.time() - min(draw_start, system.time())
 		last_frame_time_us = draw_elapsed_ms * 1000
 		pictures += 1
 		return
@@ -1039,19 +1064,23 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 	if laid_out, laid_out_ok := monitor_layout(window.width, window.height, tokens); laid_out_ok {
 		places = laid_out
 	}
+
 	for graph in Graph {
 		if !graphs[graph].started {
 			sample_history.sample_history_start(&graphs[graph], graph_scale(graph), places.graph_boxes[graph])
 		}
 		sample_history.sample_history_box_set(&graphs[graph], places.graph_boxes[graph])
 	}
+
 	// The surfaces first: each text, gauge and row lies over its card.
 	for metric in Metric {
 		card_draw(table, places.metric_cards[metric], metric_color(metric))
 	}
+
 	for graph in Graph {
 		card_draw(table, places.graph_cards[graph], graph_color(graph))
 	}
+
 	card_draw(table, places.table_card, graphics.colors.process)
 	table_chrome_draw(table, tokens)
 	if !last_inspect_ok {
@@ -1059,29 +1088,30 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 		interface.draw_text(table, rows.x, rows.y + 2, "no grant to inspect the machine", tokens.text)
 	} else {
 		report := &last_report
-		used := report.page_count - report.free_pages
+		used   := report.page_count - report.free_pages
 
-		columns := &places.columns
-		name_room := max(int(columns[.Name].width) - int(tokens.gap), 1)
-		bar_width := max(int(columns[.Processor_Bar].width) - int(tokens.gap), 0)
-		card := places.table_card
-		band_x := card.x + CARD_RAIL
+		columns    := &places.columns
+		name_room  := max(int(columns[.Name].width) - int(tokens.gap), 1)
+		bar_width  := max(int(columns[.Processor_Bar].width) - int(tokens.gap), 0)
+		card       := places.table_card
+		band_x     := card.x + CARD_RAIL
 		band_width := card.width - CARD_RAIL - 1
-		rows := places.table_rows
+		rows       := places.table_rows
 		y := rows.y
 
 		text_line := interface.line_height({})
-		query := process_table_search_text(&process_table)
+		query     := process_table_search_text(&process_table)
 		hidden: u64
 		shown: int
-		for idx in 0 ..< process_table.count {
+
+		for idx in 0..<process_table.count {
 			row := &process_table.rows[idx]
 			if !process_row_matches_search(row, query) {
 				continue
 			}
-			name := process_row_name(row)
-			lines := max(interface.text_wrapped_line_count(table, {}, name, name_room), 1)
-			row_height := LINE + (lines - 1) * text_line + (row.from_disk ? interface.line_height(interface.FONT_CAPTION_CELLS) : 0)
+			name       := process_row_name(row)
+			lines      := max(interface.text_wrapped_line_count(table, {}, name, name_room), 1)
+			row_height := LINE + (lines - 1) * text_line + (row.from_disk ?interface.line_height(interface.FONT_CAPTION_CELLS): 0)
 			if y + row_height > rows.y + rows.height - LINE {
 				hidden += 1
 				continue
@@ -1093,11 +1123,11 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 				proc_hits.rows[proc_hits.row_count] = {rect = {band_x, y, band_width, row_height}, row_index = idx}
 				proc_hits.row_count += 1
 			}
-			shown += 1
+			shown  += 1
 			text_y := y + (LINE - graphics.LINE_HEIGHT) / 2
 			pid_text: interface.Text_Builder
 			interface.draw_text(table, int(columns[.Pid].x), text_y, interface.number_text(&pid_text, row.slot), tokens.text_dim)
-			name_x := int(columns[.Name].x)
+			name_x     := int(columns[.Name].x)
 			name_lines := interface.draw_text_wrapped(table, name_x, text_y, name_room, name, tokens.text)
 			if row.from_disk {
 				interface.draw_text(table, name_x, text_y + name_lines * text_line, string(row.disk_hash_prefix[:]), tokens.text_dim, interface.FONT_CAPTION_CELLS)
@@ -1112,6 +1142,7 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 			interface.draw_text_right(table, int(columns[.Share].x + columns[.Share].width), text_y, interface.text_of(&share_text), tokens.text)
 			y += row_height
 		}
+
 		if hidden > 0 {
 			x := interface.draw_unsigned(table, rows.x, y + 2, hidden, tokens.text)
 			interface.draw_text(table, x, y + 2, " more processes: monitor.processes() gives them", tokens.text_dim)
@@ -1143,6 +1174,7 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 		// and the waits of its locks of all kinds.
 		takes, waits, most: u64
 		most_kind: op.Lock_Kind
+
 		for kind in op.Lock_Kind {
 			count := report.locks[kind]
 			takes += count.takes
@@ -1151,11 +1183,13 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 				most, most_kind = count.waits, kind
 			}
 		}
+
 		kernel_texts: Metric_Texts
 		compact: [sample_history.COMPACT_TEXT_SIZE]u8
 		interface.text_put(&kernel_texts.value, sample_history.compact_number_text(&compact, report.entries))
 		interface.text_put(&kernel_texts.detail, sample_history.compact_number_text(&compact, report.interrupts))
 		interface.text_put(&kernel_texts.detail, " interrupts")
+
 		for &form, index in kernel_texts.second_details {
 			if index == SECOND_DETAIL_FORMS - 1 {
 				interface.text_put_number(&form, waits)
@@ -1171,7 +1205,9 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 				interface.text_put(&form, op.LOCK_KIND_NAMES[most_kind])
 			}
 		}
+
 		metric_card_draw(table, .Kernel, &kernel_texts, waits, takes, tokens)
+
 		for graph in Graph {
 			graph_draw(table, graph, places.graph_headers[graph], places.graph_subbars[graph], tokens)
 		}
@@ -1180,7 +1216,7 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 	details_modal_draw(table, window.width, window.height, tokens)
 	frame_left_clicked, frame_right_clicked, frame_wheel_delta = false, false, 0
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
-	draw_elapsed_ms := system.time() - min(draw_start, system.time())
+	draw_elapsed_ms   := system.time() - min(draw_start, system.time())
 	last_frame_time_us = draw_elapsed_ms * 1000
 	pictures += 1
 }
@@ -1190,12 +1226,12 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 // search box, and hotkeys.
 monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 	if event.kind == .Pointer {
-		pointer_x = event.x
-		pointer_y = event.y
-		left_now := event.buttons & display.BUTTON_LEFT != 0
-		right_now := event.buttons & display.BUTTON_RIGHT != 0
-		left_pressed := left_now && !pointer_left_down
-		right_pressed := right_now && !pointer_right_down
+		pointer_x         = event.x
+		pointer_y         = event.y
+		left_now         := event.buttons & display.BUTTON_LEFT != 0
+		right_now        := event.buttons & display.BUTTON_RIGHT != 0
+		left_pressed     := left_now && !pointer_left_down
+		right_pressed    := right_now && !pointer_right_down
 		pointer_left_down = left_now
 		pointer_right_down = right_now
 
@@ -1208,28 +1244,30 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 		if details_modal.open {
 			if left_pressed {
 				if event.x >= details_modal.close_btn.x && event.x < details_modal.close_btn.x + details_modal.close_btn.width &&
-				   event.y >= details_modal.close_btn.y && event.y < details_modal.close_btn.y + details_modal.close_btn.height {
+				event.y >= details_modal.close_btn.y && event.y < details_modal.close_btn.y + details_modal.close_btn.height {
 					details_modal.open = false
 					return true
 				}
-				for s in 0 ..< 3 {
+
+				for s in 0..<3 {
 					r := details_modal.tab_btns[s]
 					if event.x >= r.x && event.x < r.x + r.width && event.y >= r.y && event.y < r.y + r.height {
 						details_modal.tab = Details_Tab(s)
 						return true
 					}
 				}
+
 				if details_modal.parent_link.width > 0 && event.x >= details_modal.parent_link.x && event.x < details_modal.parent_link.x + details_modal.parent_link.width &&
-				   event.y >= details_modal.parent_link.y && event.y < details_modal.parent_link.y + details_modal.parent_link.height {
-					details_modal.slot = details_modal.parent_slot
+				event.y >= details_modal.parent_link.y && event.y < details_modal.parent_link.y + details_modal.parent_link.height {
+					details_modal.slot   = details_modal.parent_slot
 					details_modal.serial = details_modal.parent_ser
-					process_table.selected_slot = details_modal.parent_slot
+					process_table.selected_slot   = details_modal.parent_slot
 					process_table.selected_serial = details_modal.parent_ser
 					return true
 				}
 				// Click outside modal dismisses it.
 				if !(event.x >= details_modal.card_rect.x && event.x < details_modal.card_rect.x + details_modal.card_rect.width &&
-				     event.y >= details_modal.card_rect.y && event.y < details_modal.card_rect.y + details_modal.card_rect.height) {
+					event.y >= details_modal.card_rect.y && event.y < details_modal.card_rect.y + details_modal.card_rect.height) {
 					details_modal.open = false
 					return true
 				}
@@ -1240,30 +1278,31 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 
 		if right_pressed {
 			if active_tab == .Overview {
-				for i in 0 ..< proc_hits.row_count {
+				for i in 0..<proc_hits.row_count {
 					r := proc_hits.rows[i].rect
 					if event.x >= r.x && event.x < r.x + r.width && event.y >= r.y && event.y < r.y + r.height {
 						row := &process_table.rows[proc_hits.rows[i].row_index]
-						process_table.selected_slot = row.slot
+						process_table.selected_slot   = row.slot
 						process_table.selected_serial = row.process_serial
 						ctx_menu = {open = true, x = event.x, y = event.y, slot = row.slot, serial = row.process_serial}
 						return true
 					}
 				}
+
 				if ctx_menu.open {
 					ctx_menu.open = false
 					return true
 				}
 				return false
 			}
-			ctx_menu.open = false
+			ctx_menu.open       = false
 			frame_right_clicked = true
 			return true
 		}
 
 		if left_pressed {
 			if ctx_menu.open {
-				for i in 0 ..< ctx_menu.item_count {
+				for i in 0..<ctx_menu.item_count {
 					it := ctx_menu.items[i]
 					if !it.disabled && event.x >= it.rect.x && event.x < it.rect.x + it.rect.width && event.y >= it.rect.y && event.y < it.rect.y + it.rect.height {
 						ctx_menu.open = false
@@ -1276,9 +1315,9 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 								details_modal = {open = true, slot = row.slot, serial = row.process_serial, tab = .General}
 							case .Inspect:
 								active_tab = .Processes
-								process_table.selected_slot = row.slot
+								process_table.selected_slot   = row.slot
 								process_table.selected_serial = row.process_serial
-								process_table.inspector_open = true
+								process_table.inspector_open  = true
 							case .Copy_Pid_Name:
 								toast_show("Copied PID & name")
 							case .Filter_Subtree:
@@ -1298,12 +1337,13 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 						return true
 					}
 				}
+
 				ctx_menu.open = false
 				return true
 			}
 
 			// 5-tab bar clicks.
-			for idx in 0 ..< 5 {
+			for idx in 0..<5 {
 				r := tab_bar_hits.tabs[idx]
 				if event.x >= r.x && event.x < r.x + r.width && event.y >= r.y && event.y < r.y + r.height {
 					active_tab = Monitor_Tab(idx)
@@ -1351,25 +1391,26 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 					return true
 				}
 				if proc_hits.parent_link.width > 0 && event.x >= proc_hits.parent_link.x && event.x < proc_hits.parent_link.x + proc_hits.parent_link.width && event.y >= proc_hits.parent_link.y && event.y < proc_hits.parent_link.y + proc_hits.parent_link.height {
-					process_table.selected_slot = proc_hits.parent_slot
+					process_table.selected_slot   = proc_hits.parent_slot
 					process_table.selected_serial = proc_hits.parent_serial
 					return true
 				}
 			}
 
 			if active_tab == .Overview {
-				for i in 0 ..< proc_hits.row_count {
+				for i in 0..<proc_hits.row_count {
 					hit := proc_hits.rows[i]
 					if event.x >= hit.rect.x && event.x < hit.rect.x + hit.rect.width && event.y >= hit.rect.y && event.y < hit.rect.y + hit.rect.height {
 						row := &process_table.rows[hit.row_index]
-						process_table.selected_slot = row.slot
+						process_table.selected_slot   = row.slot
 						process_table.selected_serial = row.process_serial
-						process_table.inspector_open = true
+						process_table.inspector_open  = true
 						active_tab = .Processes
 						process_table.search_focused = false
 						return true
 					}
 				}
+
 				if search_box_hit(&places, event.x, event.y) {
 					process_table.search_focused = true
 					return true
@@ -1489,7 +1530,7 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 			return true
 		case 't', 'T':
 			active_tab = .Processes
-			process_table.view_mode = process_table.view_mode == .Flat ? .Tree : .Flat
+			process_table.view_mode = process_table.view_mode == .Flat ? .Tree: .Flat
 			process_table_rebuild_view(&process_table)
 			return true
 		case '/':
@@ -1525,43 +1566,47 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 // reactive graphs and sortable process table, and runs service calls and UI
 // events between samples.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "monitor")
 	if !ok {
 		system.stop(.Failed)
 	}
 	_, _ = display.resizable_set(&window, {least_width = LEAST_WIDTH, least_height = LEAST_HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT})
 	start_tokens, _ := layout.tokens_for(graphics.appearance, .Standard)
-	places, _ = monitor_layout(window.width, window.height, start_tokens)
+	places, _        = monitor_layout(window.width, window.height, start_tokens)
+
 	for graph in Graph {
 		sample_history.sample_history_start(&graphs[graph], graph_scale(graph), places.graph_boxes[graph])
 	}
+
 	machine = ctx.handles[system.GRANT_MACHINE]
 	if rr := ctx.handles[system.GRANT_ROOT]; rr != 0 {
 		if opened, rr_status := system.ring_open(rr); rr_status == .Succeeded {
-			monitor_root_ring = opened
+			monitor_root_ring      = opened
 			monitor_root_ring_open = true
 		}
 	}
 	tables_take()
 	disk_processes = process_page.page_of(ctx)
-	service, _ = system.service_open(ctx)
+	service, _     = system.service_open(ctx)
 	settings_open(ctx) // settings.fm: its read waits for the first picture.
 	logged := false
+
 	for {
 		sample_collect()
 		monitor_draw(&window)
 		if !logged {
-			system.log_fact(.Info, Window_Ready{})
+			system.log_fact(.Info, Window_Ready {})
 			logged = true
 			kept_choices.kept_load(&monitor_kept)
 		}
-		resize_pending := false
+		resize_pending     := false
 		resize_w, resize_h := 0, 0
-		redraw_now := false
+		redraw_now         := false
+
 		for event in interface.window_next_event(&window_memory.drawing, &window) {
 			if event.kind == .Resized {
-				resize_pending = true
+				resize_pending     = true
 				resize_w, resize_h = event.width, event.height
 				continue
 			}
@@ -1574,6 +1619,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				redraw_now = true
 			}
 		}
+
 		if resize_pending {
 			_ = display.surface_resize(&window, resize_w, resize_h)
 		}
@@ -1583,20 +1629,22 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// Service calls and interactive sort/scroll events run while waiting
 		// for the next 500 ms sample tick.
 		next := system.time() + sample_interval_in_force
+
 		for {
 			wait: system.Wait
 			display.wait_events(&wait, &window)
 			system.service_wait(&wait, &service)
 			ready := kept_choices.kept_wait(&monitor_kept, &wait)
-			now := system.wait_end(&wait, ready ? system.time() : next)
+			now   := system.wait_end(&wait, ready ?system.time(): next)
 			system.service_run(&service)
 			settings_step()
-			redraw := false
+			redraw         := false
 			pending_resize := false
 			pending_w, pending_h := 0, 0
+
 			for event in interface.window_next_event(&window_memory.drawing, &window) {
 				if event.kind == .Resized {
-					pending_resize = true
+					pending_resize       = true
 					pending_w, pending_h = event.width, event.height
 					continue
 				}
@@ -1609,6 +1657,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					redraw = true
 				}
 			}
+
 			if pending_resize {
 				_ = display.surface_resize(&window, pending_w, pending_h)
 			}

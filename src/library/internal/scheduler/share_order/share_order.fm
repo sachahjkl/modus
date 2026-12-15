@@ -37,13 +37,15 @@ scale_part_u64 :: proc "contextless" (part, total, scale: u64) -> u64 {
 	}
 	// Shift both operands right until part * scale fits in u64. Because
 	// part < total and part > max(u64) / scale, total stays non-zero.
-	scaled_part := part
+	scaled_part  := part
 	scaled_total := total
-	limit := max(u64) / scale
+	limit        := max(u64) / scale
+
 	for scaled_part > limit {
-		scaled_part >>= 1
+		scaled_part  >>= 1
 		scaled_total >>= 1
 	}
+
 	if scaled_total == 0 {
 		return scale
 	}
@@ -61,19 +63,24 @@ normalized_process_shares :: proc "contextless" (
 	processor_count: int,
 ) -> (shares: [PROCESS_CAPACITY]u64) {
 	count := min(max(processor_count, 0), PROCESSOR_CAPACITY)
-	for cpu in 0 ..< count {
+
+	for cpu in 0..<count {
 		attributed_sum: u64
-		for process in 0 ..< PROCESS_CAPACITY {
+
+		for process in 0..<PROCESS_CAPACITY {
 			attributed_sum = saturating_add_u64(attributed_sum, process_on_cpu[process][cpu])
 		}
+
 		denom := max(processor_ticks[cpu], attributed_sum)
 		if denom == 0 {
 			continue
 		}
-		for process in 0 ..< PROCESS_CAPACITY {
+
+		for process in 0..<PROCESS_CAPACITY {
 			shares[process] = saturating_add_u64(shares[process], scale_part_u64(process_on_cpu[process][cpu], denom, SHARE_SCALE))
 		}
 	}
+
 	return shares
 }
 
@@ -94,14 +101,17 @@ processors_ran_enough :: proc "contextless" (
 		return false
 	}
 	active_processors := 0
-	for cpu in 0 ..< count {
+
+	for cpu in 0..<count {
 		ran_here := false
-		for process in 0 ..< PROCESS_CAPACITY {
+
+		for process in 0..<PROCESS_CAPACITY {
 			if process_on_cpu[process][cpu] > 0 {
 				ran_here = true
 				break
 			}
 		}
+
 		if !ran_here {
 			continue
 		}
@@ -110,6 +120,7 @@ processors_ran_enough :: proc "contextless" (
 			return false
 		}
 	}
+
 	return active_processors > 0
 }
 

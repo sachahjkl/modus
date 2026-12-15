@@ -13,13 +13,13 @@ contract :: #import "modus:contract/guest_builder"
 
 // The counts of the builds of this process and the end of the last one.
 Guest_Builder_Status :: struct {
-	builds:                i64,
-	succeeded:             i64,
-	refused:               i64,
-	failed:                i64,
-	timed_out:             i64,
-	last_state:            i64,
-	last_refusal:          i64,
+	builds:       i64,
+	succeeded:    i64,
+	refused:      i64,
+	failed:       i64,
+	timed_out:    i64,
+	last_state:   i64,
+	last_refusal: i64,
 	last_tree_bytes:       i64,
 	last_output_tree_hash: value_kinds.Hash_Field,
 }
@@ -44,8 +44,8 @@ builds_count :: proc "contextless" (state: contract.Guest_Build_State, refusal: 
 		// it counts as failed, as no output came of it.
 		build_counts.failed += 1
 	}
-	build_counts.last_state = i64(state)
-	build_counts.last_refusal = i64(refusal)
+	build_counts.last_state      = i64(state)
+	build_counts.last_refusal    = i64(refusal)
 	build_counts.last_tree_bytes = i64(sandbox_runner.output_tree_bytes_written)
 	build_counts.last_output_tree_hash = value_kinds.Hash_Field(sandbox_runner.output_tree_hash)
 }

@@ -23,29 +23,35 @@ Test_Point :: struct {
 @(private = "file")
 test_font_of :: proc(t: ^testing.T, glyphs: [][][]Test_Point) -> (font: vector_font.Font_File, slab: []u8) {
 	put_u16 :: proc(bytes: []u8, at: int, value: int) {
-		bytes[at] = u8(value >> 8)
+		bytes[at]     = u8(value >> 8)
 		bytes[at + 1] = u8(value)
 	}
+
 	put_u32 :: proc(bytes: []u8, at: int, value: int) {
 		put_u16(bytes, at, value >> 16)
 		put_u16(bytes, at + 2, value & 0xFFFF)
 	}
+
 	size_of_glyph :: proc(contours: [][]Test_Point) -> int {
 		points := 0
+
 		for contour in contours {
 			points += len(contour)
 		}
+
 		// The header, the ends of the contours, the length of the
 		// instructions, a flag and two steps of 16 bits for each point.
 		return 10 + 2 * len(contours) + 2 + 5 * points
 	}
-	hmtx := 0
-	loca := 4
-	glyf := loca + 4 * (len(glyphs) + 1)
+	hmtx  := 0
+	loca  := 4
+	glyf  := loca + 4 * (len(glyphs) + 1)
 	total := 0
+
 	for contours in glyphs {
 		total += size_of_glyph(contours)
 	}
+
 	ok_alloc: bool
 	slab, ok_alloc = os.memory_allocate(glyf + total)
 	testing.expect(t, ok_alloc)
@@ -55,49 +61,57 @@ test_font_of :: proc(t: ^testing.T, glyphs: [][][]Test_Point) -> (font: vector_f
 	bytes := slab[:glyf + total]
 	put_u16(bytes, hmtx, 1000)
 	at := 0
+
 	for contours, glyph_idx in glyphs {
 		put_u32(bytes, loca + 4 * glyph_idx, at)
 		data := bytes[glyf + at:]
 		put_u16(data, 0, len(contours))
 		place, last := 10, -1
+
 		for contour in contours {
 			last += len(contour)
 			put_u16(data, place, last)
 			place += 2
 		}
+
 		put_u16(data, place, 0) // No instruction.
 		place += 2
+
 		for contour in contours {
 			for _ in contour {
 				data[place] = 0x01 // On the curve; each step of 16 bits.
-				place += 1
+				place      += 1
 			}
 		}
-		for axis in 0 ..< 2 {
+
+		for axis in 0..<2 {
 			previous: i32
+
 			for contour in contours {
 				for point in contour {
-					value := axis == 0 ? point.x : point.y
-					step := int(value - previous)
+					value := axis == 0 ?point.x: point.y
+					step  := int(value - previous)
 					testing.expect(t, step >= -32768 && step <= 32767)
 					put_u16(data, place, step & 0xFFFF)
-					place += 2
+					place   += 2
 					previous = value
 				}
 			}
 		}
+
 		at += size_of_glyph(contours)
 	}
+
 	put_u32(bytes, loca + 4 * len(glyphs), at)
 	font = {
-		bytes              = bytes,
-		units_per_em       = 1000,
-		glyph_count        = len(glyphs),
-		long_offsets       = true,
+		bytes        = bytes,
+		units_per_em = 1000,
+		glyph_count  = len(glyphs),
+		long_offsets = true,
 		horizontal_metrics = 1,
-		hmtx               = {hmtx, 4},
-		loca               = {loca, 4 * (len(glyphs) + 1)},
-		glyf               = {glyf, len(bytes) - glyf},
+		hmtx = {hmtx, 4},
+		loca = {loca, 4 * (len(glyphs) + 1)},
+		glyf = {glyf, len(bytes) - glyf},
 	}
 	return font, slab
 }
@@ -117,12 +131,15 @@ rectangle :: proc(arena: ^memory.Arena, left, bottom, right, top: i32) -> []Test
 far_contour :: proc(arena: ^memory.Arena, direction: i32) -> []Test_Point {
 	STEPS :: 511
 	contour, _ := memory.arena_allocate_slice(arena, Test_Point, 2 * STEPS + 1)
-	for index in 0 ..= STEPS {
+
+	for index in 0..=STEPS {
 		contour[index] = {direction * 32767 * i32(index), 0}
 	}
-	for index in 1 ..= STEPS {
+
+	for index in 1..=STEPS {
 		contour[STEPS + index] = {direction * 32767 * i32(STEPS - index), 10}
 	}
+
 	return contour
 }
 
@@ -146,7 +163,7 @@ Test_Glyph :: enum {
 
 @(private = "file")
 test_font_open :: proc(t: ^testing.T) -> (font: vector_font.Font_File, font_slab: []u8, words: []u8) {
-	fonts := repository_fonts()
+	fonts   := repository_fonts()
 	_, words = outlines_open(t, fonts[:])
 	scratch_slab, ok_scratch := os.memory_allocate(256 * 1024)
 	testing.expect(t, ok_scratch)
@@ -160,29 +177,34 @@ test_font_open :: proc(t: ^testing.T) -> (font: vector_font.Font_File, font_slab
 	glyphs[.Columns_512][0] = rectangle(&arena, 0, 0, 1523, 3)
 	glyphs[.Columns_513], _ = memory.arena_allocate_slice(&arena, []Test_Point, 1)
 	glyphs[.Columns_513][0] = rectangle(&arena, 0, 0, 1526, 3)
-	glyphs[.Far_Right], _ = memory.arena_allocate_slice(&arena, []Test_Point, 1)
-	glyphs[.Far_Right][0] = far_contour(&arena, 1)
-	glyphs[.Far_Left], _ = memory.arena_allocate_slice(&arena, []Test_Point, 1)
-	glyphs[.Far_Left][0] = far_contour(&arena, -1)
-	for kind in ([2]Test_Glyph{.Contours_128, .Contours_129}) {
-		count := kind == .Contours_128 ? CONTOUR_LIMIT : CONTOUR_LIMIT + 1
+	glyphs[.Far_Right], _   = memory.arena_allocate_slice(&arena, []Test_Point, 1)
+	glyphs[.Far_Right][0]   = far_contour(&arena, 1)
+	glyphs[.Far_Left], _    = memory.arena_allocate_slice(&arena, []Test_Point, 1)
+	glyphs[.Far_Left][0]    = far_contour(&arena, -1)
+
+	for kind in ([2]Test_Glyph { .Contours_128, .Contours_129 }) {
+		count := kind == .Contours_128 ?CONTOUR_LIMIT: CONTOUR_LIMIT + 1
 		glyphs[kind], _ = memory.arena_allocate_slice(&arena, []Test_Point, count)
+
 		for &contour, index in glyphs[kind] {
 			contour, _ = memory.arena_allocate_slice(&arena, Test_Point, 2)
 			contour[0], contour[1] = {i32(index), 0}, {i32(index), 100}
 		}
 	}
+
 	glyphs[.Past_The_Line], _ = memory.arena_allocate_slice(&arena, []Test_Point, 1)
 	// 16 000 units each side of the baseline: hundreds of rows past the
 	// line at each size of the test, with each step inside 16 bits.
 	glyphs[.Past_The_Line][0] = rectangle(&arena, -3000, -16000, 100, 16000)
 	list: [len(Test_Glyph)][][]Test_Point
+
 	for contours, kind in glyphs {
 		list[int(kind)] = contours
 	}
+
 	font, font_slab = test_font_of(t, list[:])
-	slot, _ := font_slot(state_set(), .B612)
-	slot.file = font
+	slot, _        := font_slot(state_set(), .B612)
+	slot.file       = font
 	return font, font_slab, words
 }
 
@@ -223,11 +245,12 @@ a_work_row_past_its_bound_is_refused :: proc(t: ^testing.T) {
 	entry, _, source := private_glyph(.Interface, .B612, int(Test_Glyph.Columns_512), TEXT_SIZE_OF_SCALE_ONE, 0)
 	testing.expect_value(t, source, Glyph_Source.Private_Cache)
 	testing.expect(t, int(entry.width) <= WORK_COLUMN_LIMIT && entry.row_count > 0)
-	for kind in ([3]Test_Glyph{.Columns_513, .Far_Right, .Far_Left}) {
-		for size in ([2]int{TEXT_SIZE_OF_SCALE_ONE, TEXT_SIZE_LIMIT}) {
+
+	for kind in ([3]Test_Glyph { .Columns_513, .Far_Right, .Far_Left }) {
+		for size in ([2]int { TEXT_SIZE_OF_SCALE_ONE, TEXT_SIZE_LIMIT }) {
 			_, refused := raster_begin(.Interface, .B612, int(kind), size, 0)
 			testing.expect(t, refused == .Refused, "hostile work row must be Refused")
-			before := cache_picture()
+			before        := cache_picture()
 			refused_count := counts().refused
 			_, glyph_words, glyph_source := private_glyph(.Interface, .B612, int(kind), size, 0)
 			testing.expect(t, glyph_source == .Missing && glyph_words == nil, "refused hostile glyph must return Missing")
@@ -251,7 +274,7 @@ the_contours_of_an_outline_at_their_bound :: proc(t: ^testing.T) {
 	defer test_slab_free(font_slab)
 	_, problem := glyph_raster(.Interface, .B612, int(Test_Glyph.Contours_128), TEXT_SIZE_OF_SCALE_ONE, 0)
 	testing.expect_value(t, problem, Raster_Problem.None)
-	before := cache_picture()
+	before    := cache_picture()
 	_, problem = glyph_raster(.Interface, .B612, int(Test_Glyph.Contours_129), TEXT_SIZE_OF_SCALE_ONE, 0)
 	testing.expect_value(t, problem, Raster_Problem.Refused)
 	_, _, source := private_glyph(.Interface, .B612, int(Test_Glyph.Contours_129), TEXT_SIZE_OF_SCALE_ONE, 0)
@@ -269,10 +292,12 @@ the_bands_stay_inside_the_line :: proc(t: ^testing.T) {
 	_, font_slab, words := test_font_open(t)
 	defer test_slab_free(words)
 	defer test_slab_free(font_slab)
-	for size in ([3]int{TEXT_SIZE_MINIMUM, TEXT_SIZE_OF_SCALE_ONE, 3 * TEXT_SIZE_OF_SCALE_ONE}) {
+
+	for size in ([3]int { TEXT_SIZE_MINIMUM, TEXT_SIZE_OF_SCALE_ONE, 3 * TEXT_SIZE_OF_SCALE_ONE }) {
 		job, problem := raster_begin(.Interface, .B612, int(Test_Glyph.Past_The_Line), size, 0)
 		testing.expect_value(t, problem, Raster_Problem.None)
 		testing.expect(t, job.row_first == 0 && job.row_end == line_rows(size), "job rows must cover line_rows")
+
 		for {
 			first, rows, _ := band_next(&job)
 			if rows == 0 {
@@ -280,6 +305,7 @@ the_bands_stay_inside_the_line :: proc(t: ^testing.T) {
 			}
 			testing.expect(t, first >= 0 && first + rows <= line_rows(size), "band rows must stay inside line")
 		}
+
 		testing.expect(t, !job.failed)
 		box, raster_problem := glyph_raster(.Interface, .B612, int(Test_Glyph.Past_The_Line), size, 0)
 		testing.expect_value(t, raster_problem, Raster_Problem.None)
@@ -295,18 +321,20 @@ the_bands_stay_inside_the_line :: proc(t: ^testing.T) {
 // of WORK_COLUMN_LIMIT columns fits, one more does not.
 @(test)
 the_edges_of_a_place_and_of_a_work_row :: proc(t: ^testing.T) {
-	for place in ([4]i64{0, PLACE_LIMIT, -PLACE_LIMIT, 1}) {
+	for place in ([4]i64 { 0, PLACE_LIMIT, -PLACE_LIMIT, 1 }) {
 		testing.expect(t, place_within(place), "place must be within bound")
 	}
-	for place in ([4]i64{PLACE_LIMIT + 1, -PLACE_LIMIT - 1, max(i64), min(i64)}) {
+
+	for place in ([4]i64 { PLACE_LIMIT + 1, -PLACE_LIMIT - 1, max(i64), min(i64) }) {
 		testing.expect(t, !place_within(place), "place must be past bound")
 	}
+
 	Row :: struct {
 		low_x, high_x: i64,
-		fits:          bool,
+		fits: bool,
 	}
 	THIRD :: i64(SUBUNITS)
-	rows := Row .[
+	rows := Row.[
 		// 512 and 513 columns from the origin.
 		{0, 1523 * THIRD, true},
 		{0, 1526 * THIRD, false},
@@ -320,6 +348,7 @@ the_edges_of_a_place_and_of_a_work_row :: proc(t: ^testing.T) {
 		{PLACE_LIMIT - THIRD, PLACE_LIMIT, false},
 		{-PLACE_LIMIT, -PLACE_LIMIT + THIRD, false},
 	]
+
 	for row in rows {
 		columns, origin_column, fits := work_columns(row.low_x, row.high_x, 0)
 		testing.expect(t, fits == row.fits, "work_columns fits mismatch")
@@ -338,7 +367,7 @@ the_edges_of_a_place_and_of_a_work_row :: proc(t: ^testing.T) {
 a_glyph_index_past_16_bits_has_no_key :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	fonts := repository_fonts()
+	fonts    := repository_fonts()
 	_, words := outlines_open(t, fonts[:])
 	defer test_slab_free(words)
 	frame_begin()
@@ -347,11 +376,13 @@ a_glyph_index_past_16_bits_has_no_key :: proc(t: ^testing.T) {
 	testing.expect_value(t, counts().refused, u64(1))
 	testing.expect(t, entry_find(test_cache(), key_of(.Interface, .B612, GLYPH_INDEX_LIMIT, TEXT_SIZE_OF_SCALE_ONE, 0)) >= 0)
 	used := test_cache().entries_used
-	for index in ([3]int{GLYPH_INDEX_LIMIT + 1, -1, max(int)}) {
+
+	for index in ([3]int { GLYPH_INDEX_LIMIT + 1, -1, max(int) }) {
 		_, _, refused := private_glyph(.Interface, .B612, index, TEXT_SIZE_OF_SCALE_ONE, 0)
 		testing.expect(t, refused == .Missing, "out-of-16-bit glyph index must return Missing")
 	}
-	testing.expect_value(t, counts(), Private_Counts{refused = 1})
+
+	testing.expect_value(t, counts(), Private_Counts {refused = 1})
 	testing.expect_value(t, test_cache().entries_used, used)
 }
 
@@ -362,7 +393,7 @@ a_glyph_index_past_16_bits_has_no_key :: proc(t: ^testing.T) {
 the_small_band_gives_the_words_of_the_glyph_memory :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	fonts := repository_fonts()
+	fonts    := repository_fonts()
 	_, words := outlines_open(t, fonts[:])
 	defer test_slab_free(words)
 	OMEGA :: rune(0x03A9)
@@ -383,6 +414,7 @@ the_small_band_gives_the_words_of_the_glyph_memory :: proc(t: ^testing.T) {
 	}
 	defer test_slab_free(rows_slab)
 	rows := ([^]u32)(raw_data(rows_slab))[:job.columns * LINE_ROW_LIMIT]
+
 	for {
 		first, count, band_words := band_next(&job)
 		if count == 0 {
@@ -391,24 +423,27 @@ the_small_band_gives_the_words_of_the_glyph_memory :: proc(t: ^testing.T) {
 		testing.expect_value(t, count, 1)
 		dst := ([^]u8)(&rows[first * job.columns])[:job.columns * size_of(u32)]
 		src := ([^]u8)(&band_words[0])[:job.columns * size_of(u32)]
-		_ = memory.bytes_copy(dst, src)
+		_    = memory.bytes_copy(dst, src)
 	}
+
 	testing.expect(t, !job.failed)
 	memory_reset_for_test()
 	testing.expect(t, !memory_wanted())
-	font, index := font_glyph_of(.Interface, OMEGA)
+	font, index  := font_glyph_of(.Interface, OMEGA)
 	box, problem := glyph_raster(.Interface, font, index, 3 * TEXT_SIZE_OF_SCALE_ONE, 1)
 	testing.expect_value(t, problem, Raster_Problem.None)
 	testing.expect_value(t, box.stride, job.columns)
 	box_column := box.left + job.origin_column
-	differ := 0
-	for row in 0 ..< box.row_count {
-		whole := test_words()[box.first_word + row * box.stride:][:box.width]
+	differ     := 0
+
+	for row in 0..<box.row_count {
+		whole  := test_words()[box.first_word + row * box.stride:][:box.width]
 		banded := rows[(box.first_row + row) * job.columns + box_column:][:box.width]
 		if memory.bytes_compare(([^]u8)(raw_data(whole))[:box.width * size_of(u32)], ([^]u8)(raw_data(banded))[:box.width * size_of(u32)]) != 0 {
 			differ += 1
 		}
 	}
+
 	testing.expect(t, differ == 0 && box.row_count > 0, "small band rows must match whole glyph raster")
 }
 

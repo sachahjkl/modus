@@ -43,26 +43,26 @@ Step_Outcome :: enum u8 {
 // service engine or an in-memory host test disk.
 Ops :: struct {
 	// read_block reads a 4096-byte block and verifies Pointer.check == store.check(on_disk).
-	read_block:      proc "contextless" (ops: ^Ops, pointer: format.Pointer, into: ^Block) -> Read,
+	read_block: proc "contextless" (ops: ^Ops, pointer: format.Pointer, into: ^Block) -> Read,
 	// write_block allocates a free block, registers its write, increments its refcount, and returns its Pointer.
-	write_block:     proc "contextless" (ops: ^Ops, bytes: ^Block) -> (pointer: format.Pointer, ok: bool),
+	write_block: proc "contextless" (ops: ^Ops, bytes: ^Block) -> (pointer: format.Pointer, ok: bool),
 	// count_after returns the block's reference count after pending deltas in this commit.
-	count_after:     proc "contextless" (ops: ^Ops, number: u64) -> i64,
+	count_after: proc "contextless" (ops: ^Ops, number: u64) -> i64,
 	// drop decrements a block's reference count by 1 in this commit.
-	drop:            proc "contextless" (ops: ^Ops, number: u64),
+	drop: proc "contextless" (ops: ^Ops, number: u64),
 	// wrong_block reports whether `number` is already marked wrong or damaged_under.
-	wrong_block:     proc "contextless" (ops: ^Ops, number: u64) -> bool,
+	wrong_block: proc "contextless" (ops: ^Ops, number: u64) -> bool,
 	// mark_wrong records a newly discovered wrong block.
-	mark_wrong:      proc "contextless" (ops: ^Ops, number: u64),
+	mark_wrong: proc "contextless" (ops: ^Ops, number: u64),
 	// note_damaged records that a corrupt subtree was pruned and a count recount is needed.
-	note_damaged:    proc "contextless" (ops: ^Ops, damaged_nodes: u64, damaged_blocks: u64),
+	note_damaged: proc "contextless" (ops: ^Ops, damaged_nodes: u64, damaged_blocks: u64),
 	// enqueue_release queues a large object state into a clear Release_List for subsequent step commits.
 	enqueue_release: proc "contextless" (ops: ^Ops, root: format.Pointer, size: u64) -> bool,
 	// release_step runs storage_release.step over a Release_List using keyless encrypted-layout node reads.
-	release_step:    proc "contextless" (ops: ^Ops, list: ^format.Release_List) -> (empty: bool, device: bool),
+	release_step: proc "contextless" (ops: ^Ops, list: ^format.Release_List) -> (empty: bool, device: bool),
 	// direct_blocks_limit overrides RECLAIM_DIRECT_BLOCKS_LIMIT when > 0 (for testing large-state deferral).
 	direct_blocks_limit: int,
-	data:            rawptr,
+	data: rawptr,
 }
 
 // Small caller-owned workspace for one reclaim step (~6 KiB, never placed on a
@@ -75,14 +75,14 @@ Tree_Path :: struct {
 Work :: struct {
 	// Format bound: slot 0 holds sb.removals when step_tree_stack runs from
 	// step_removals, plus root + NESTING_LIMIT nested levels (1 + 1 + 16 = 18).
-	paths:          [format.NESTING_LIMIT + 2]Tree_Path,
-	nesting:        int,
-	node_buf:       Block,
-	parent_buf:     Block,
-	ver_index:      format.Version_Index,
-	ver_leaf:       format.Version_Leaf,
-	release_list:   format.Release_List,
-	obj_nodes:      [format.OBJECT_LEVEL_LIMIT + 1]format.Object_Node,
+	paths:        [format.NESTING_LIMIT + 2]Tree_Path,
+	nesting:      int,
+	node_buf:     Block,
+	parent_buf:   Block,
+	ver_index:    format.Version_Index,
+	ver_leaf:     format.Version_Leaf,
+	release_list: format.Release_List,
+	obj_nodes:    [format.OBJECT_LEVEL_LIMIT + 1]format.Object_Node,
 	versions_freed: u64,
 	entries_popped: int,
 	direct_budget:  int,
@@ -93,11 +93,11 @@ Work :: struct {
 // fields (name tag, owner identifier, salt, key check, sealed name, store
 // generation, and MAC) while preserving structural roots and counts intact.
 scrub_store_cell_and_block :: proc "contextless" (cell: ^format.Store_Entry, sb: ^format.Store_Block) {
-	cell.name = {}
-	cell.name[0] = format.RECLAIMING_CELL_MARK
-	sb.owner = {}
-	sb.salt = {}
-	sb.key_check = {}
+	cell.name      = {}
+	cell.name[0]   = format.RECLAIMING_CELL_MARK
+	sb.owner       = {}
+	sb.salt        = {}
+	sb.key_check   = {}
 	sb.name_sealed = {}
 	sb.store_generation = 0
 	sb.mac = {}
@@ -109,8 +109,8 @@ scrub_store_cell_and_block :: proc "contextless" (cell: ^format.Store_Entry, sb:
 step :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format.Store_Block, entry_limit := RECLAIM_STEP_ENTRIES) -> Step_Outcome {
 	work.versions_freed = 0
 	work.entries_popped = 0
-	work.direct_budget = ops.direct_blocks_limit > 0 ? ops.direct_blocks_limit : RECLAIM_DIRECT_BLOCKS_LIMIT
-	limit := entry_limit > 0 ? entry_limit : RECLAIM_STEP_ENTRIES
+	work.direct_budget  = ops.direct_blocks_limit > 0 ?ops.direct_blocks_limit: RECLAIM_DIRECT_BLOCKS_LIMIT
+	limit := entry_limit > 0 ?entry_limit: RECLAIM_STEP_ENTRIES
 
 	if sb.removals.block != 0 {
 		return step_removals(ops, work, sb, limit)
@@ -136,16 +136,18 @@ leaf_pop_front :: proc "contextless" (node: ^Block) -> (empty: bool) {
 	if head.count <= 1 {
 		return true
 	}
-	stride := format.ENTRY_NAME_STORAGE + size_of(format.Entry)
+	stride    := format.ENTRY_NAME_STORAGE + size_of(format.Entry)
 	remaining := int(head.count) - 1
 	copy(node[format.TREE_HEADER_SIZE:][:remaining * stride], node[format.TREE_HEADER_SIZE + stride:][:remaining * stride])
 	// Zero the vacated trailing record so clear nodes stay canonical.
 	tail := node[format.TREE_HEADER_SIZE + remaining * stride:][:stride]
+
 	for &b in tail {
 		b = 0
 	}
+
 	head.count -= 1
-	head.mac = {}
+	head.mac    = {}
 	return false
 }
 
@@ -161,21 +163,23 @@ branch_pop_front :: proc "contextless" (node: ^Block) -> (empty: bool) {
 	if head.count <= 1 {
 		return true
 	}
-	stride := format.ENTRY_NAME_STORAGE + size_of(format.Pointer)
+	stride    := format.ENTRY_NAME_STORAGE + size_of(format.Pointer)
 	remaining := int(head.count) - 1
 	copy(node[format.TREE_HEADER_SIZE:][:remaining * stride], node[format.TREE_HEADER_SIZE + stride:][:remaining * stride])
 	tail := node[format.TREE_HEADER_SIZE + remaining * stride:][:stride]
+
 	for &b in tail {
 		b = 0
 	}
+
 	head.count -= 1
-	head.mac = {}
+	head.mac    = {}
 	return false
 }
 
 @(private = "file")
 node_blocks_sub :: proc "contextless" (sb: ^format.Store_Block, n: u64) {
-	sb.node_blocks = sb.node_blocks > n ? sb.node_blocks - n : 0
+	sb.node_blocks = sb.node_blocks > n ?sb.node_blocks - n: 0
 }
 
 @(private = "file")
@@ -209,12 +213,13 @@ read_tree_node :: proc "contextless" (ops: ^Ops, ptr: format.Pointer, expected_l
 @(private = "file")
 walk_leftmost :: proc "contextless" (ops: ^Ops, root: format.Pointer, path: ^Tree_Path, leaf_out: ^Block) -> Read {
 	path.depth = 0
-	cur := root
+	cur       := root
 	expected_level := -1
+
 	for path.depth < format.TREE_DEPTH_LIMIT {
 		path.ptrs[path.depth] = cur
 		path.depth += 1
-		read := read_tree_node(ops, cur, expected_level, leaf_out)
+		read       := read_tree_node(ops, cur, expected_level, leaf_out)
 		if read != .Good {
 			return read
 		}
@@ -225,6 +230,7 @@ walk_leftmost :: proc "contextless" (ops: ^Ops, root: format.Pointer, path: ^Tre
 		expected_level = int(head.level) - 1
 		cur = branch_child_at(leaf_out, 0)^
 	}
+
 	return .Wrong
 }
 
@@ -244,10 +250,11 @@ rewrite_leftmost_path :: proc "contextless" (
 	sb: ^format.Store_Block,
 ) -> (new_root: format.Pointer, outcome: Step_Outcome) {
 	empty := child_empty
-	cur := new_child
+	cur   := new_child
+
 	for level := start_idx - 1; level >= 0; level -= 1 {
 		old_ptr := path.ptrs[level]
-		read := read_tree_node(ops, old_ptr, -1, &work.parent_buf)
+		read    := read_tree_node(ops, old_ptr, -1, &work.parent_buf)
 		if read == .Device {
 			return {}, .Device
 		}
@@ -257,7 +264,7 @@ rewrite_leftmost_path :: proc "contextless" (
 			node_blocks_sub(sb, 1)
 			ops.note_damaged(ops, 1, 0)
 			empty = true
-			cur = {}
+			cur   = {}
 			continue
 		}
 		ops.drop(ops, old_ptr.block)
@@ -269,16 +276,17 @@ rewrite_leftmost_path :: proc "contextless" (
 				continue
 			}
 		} else {
-			branch_child_at(&work.parent_buf, 0)^ = cur
+			branch_child_at(&work.parent_buf, 0)^       = cur
 			(^format.Tree_Header)(&work.parent_buf).mac = {}
 		}
 		written := ops.write_block(ops, &work.parent_buf) or {
 			return {}, .Full
 		}
-		cur = written
+		cur   = written
 		empty = false
 	}
-	return empty ? format.Pointer{} : cur, .Progressed
+
+	return empty ?format.Pointer {}: cur, .Progressed
 }
 
 // ---------------------------------------------------------------------
@@ -319,14 +327,16 @@ object_state_held_blocks :: proc "contextless" (ops: ^Ops, work: ^Work, root: fo
 		return 1, .Good
 	}
 	node := &work.obj_nodes[levels]
-	r := read_object_node_keyless(ops, root, levels, node)
+	r    := read_object_node_keyless(ops, root, levels, node)
 	if r != .Good {
 		return 0, r
 	}
 	total := u64(1)
+
 	for child in node.children {
 		total += child.blocks
 	}
+
 	return total, .Good
 }
 
@@ -339,15 +349,16 @@ drop_object_child_whole :: proc "contextless" (ops: ^Ops, work: ^Work, child: fo
 		return .Good
 	}
 	node := &work.obj_nodes[level]
-	switch read_object_node_keyless(ops, {block = child.block, check = child.check}, level, node) {
-	case .Device:
+	switch read_object_node_keyless(ops, { block = child.block, check = child.check }, level, node) {
+		case .Device:
 		return .Device
-	case .Wrong:
+		case .Wrong:
 		ops.note_damaged(ops, 1, max(child.blocks, 1) - 1)
 		return .Good
-	case .Good:
+		case .Good:
 	}
-	for place in 0 ..< format.OBJECT_FANOUT {
+
+	for place in 0..<format.OBJECT_FANOUT {
 		item := node.children[place]
 		if item.block == 0 {
 			continue
@@ -356,6 +367,7 @@ drop_object_child_whole :: proc "contextless" (ops: ^Ops, work: ^Work, child: fo
 			return .Device
 		}
 	}
+
 	return .Good
 }
 
@@ -374,14 +386,15 @@ release_names_keyless :: proc "contextless" (ops: ^Ops, work: ^Work, child: form
 		return true, false
 	}
 	node := &work.obj_nodes[level]
-	switch read_object_node_keyless(ops, {block = child.block, check = child.check}, level, node) {
-	case .Device:
+	switch read_object_node_keyless(ops, { block = child.block, check = child.check }, level, node) {
+		case .Device:
 		return false, true
-	case .Wrong:
+		case .Wrong:
 		return true, false
-	case .Good:
+		case .Good:
 	}
-	for place in 0 ..< format.OBJECT_FANOUT {
+
+	for place in 0..<format.OBJECT_FANOUT {
 		item := node.children[place]
 		if item.block == 0 {
 			continue
@@ -401,6 +414,7 @@ release_names_keyless :: proc "contextless" (ops: ^Ops, work: ^Work, child: form
 			}
 		}
 	}
+
 	return true, false
 }
 
@@ -417,9 +431,9 @@ drop_object_state :: proc "contextless" (ops: ^Ops, work: ^Work, root: format.Po
 		ops.note_damaged(ops, 1, 0)
 		return .Progressed
 	}
-	levels := format.object_levels(size)
-	child := format.Object_Child{block = root.block, check = root.check}
-	names := 0
+	levels      := format.object_levels(size)
+	child       := format.Object_Child {block = root.block, check = root.check}
+	names       := 0
 	within, dev := release_names_keyless(ops, work, child, levels, &names, work.direct_budget)
 	if dev {
 		return .Device
@@ -488,22 +502,25 @@ drop_object_entry :: proc "contextless" (ops: ^Ops, work: ^Work, entry: format.E
 								ops.note_damaged(ops, 1, 0)
 								continue
 							}
+
 							for ver in work.ver_leaf.entries[:work.ver_leaf.count] {
 								if vres := drop_object_state(ops, work, ver.root, ver.size); vres != .Progressed {
 									return vres
 								}
 								work.versions_freed += 1
 							}
+
 							ops.drop(ops, leaf_ptr.block)
 						}
 					}
+
 					ops.drop(ops, entry.versions.block)
 				}
 			}
 		}
 	}
-	sb.objects = sb.objects > 0 ? sb.objects - 1 : 0
-	sb.current_blocks = sb.current_blocks > held ? sb.current_blocks - held : 0
+	sb.objects        = sb.objects > 0 ?sb.objects - 1: 0
+	sb.current_blocks = sb.current_blocks > held ?sb.current_blocks - held: 0
 	return .Progressed
 }
 
@@ -534,8 +551,8 @@ step_removals :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format.Store_B
 		return .Progressed
 	}
 
-	leaf_idx := path.depth - 1
-	queued := leaf_entry_at(&work.node_buf, 0)^
+	leaf_idx      := path.depth - 1
+	queued        := leaf_entry_at(&work.node_buf, 0)^
 	kind, kind_ok := format.entry_kind_of_word(queued.kind)
 	if !kind_ok || kind == .None || kind == .Object {
 		// Corrupt queue entry: drop it so reclamation never stalls.
@@ -557,14 +574,14 @@ step_removals :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format.Store_B
 			return res
 		}
 		sb.removals = new_root
-		sb.removing = sb.removing > 0 ? sb.removing - 1 : 0
+		sb.removing = sb.removing > 0 ?sb.removing - 1: 0
 		return .Progressed
 	}
 
 	switch kind {
 	case .Release:
 		// Step the Release_List keylessly.
-		list := &work.release_list
+		list         := &work.release_list
 		rl_read: Read = .Good
 		if ops.wrong_block(ops, queued.pointer.block) {
 			rl_read = .Wrong
@@ -587,7 +604,7 @@ step_removals :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format.Store_B
 			}
 			ops.drop(ops, queued.pointer.block)
 			if list_empty && list.next.block != 0 {
-				leaf_entry_at(&work.node_buf, 0).pointer = list.next
+				leaf_entry_at(&work.node_buf, 0).pointer  = list.next
 				(^format.Tree_Header)(&work.node_buf).mac = {}
 			} else if list_empty {
 				empty_entry = true
@@ -596,15 +613,15 @@ step_removals :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format.Store_B
 				new_list_ptr := ops.write_block(ops, (^Block)(list)) or {
 					return .Full
 				}
-				leaf_entry_at(&work.node_buf, 0).pointer = new_list_ptr
+				leaf_entry_at(&work.node_buf, 0).pointer  = new_list_ptr
 				(^format.Tree_Header)(&work.node_buf).mac = {}
 			}
 		}
 		ops.drop(ops, path.ptrs[leaf_idx].block)
 		leaf_empty := false
 		if empty_entry {
-			leaf_empty = leaf_pop_front(&work.node_buf)
-			sb.removing = sb.removing > 0 ? sb.removing - 1 : 0
+			leaf_empty  = leaf_pop_front(&work.node_buf)
+			sb.removing = sb.removing > 0 ?sb.removing - 1: 0
 		}
 		new_leaf: format.Pointer
 		if leaf_empty {
@@ -642,19 +659,19 @@ step_removals :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format.Store_B
 				return res
 			}
 			sb.removals = new_root
-			sb.removing = sb.removing > 0 ? sb.removing - 1 : 0
-			sb.trees = sb.trees > 0 ? sb.trees - 1 : 0
+			sb.removing = sb.removing > 0 ?sb.removing - 1: 0
+			sb.trees    = sb.trees > 0 ?sb.trees - 1: 0
 			return .Progressed
 		}
 		// Peel entries from the queued tree; update its pointer (or pop when empty).
 		child_root := queued.pointer
-		res := step_tree_stack(ops, work, &child_root, sb, limit, true)
+		res        := step_tree_stack(ops, work, &child_root, sb, limit, true)
 		if res != .Progressed && res != .Empty {
 			return res
 		}
 		// Re-read the removals leftmost leaf because step_tree_stack used work.node_buf.
 		leaf_ptr := path.ptrs[leaf_idx]
-		r_leaf := read_tree_node(ops, leaf_ptr, 0, &work.node_buf)
+		r_leaf   := read_tree_node(ops, leaf_ptr, 0, &work.node_buf)
 		if r_leaf == .Device {
 			return .Device
 		}
@@ -670,8 +687,8 @@ step_removals :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format.Store_B
 			if sb.removals.block == 0 {
 				sb.removing = 0
 				if sb.tree.block == 0 {
-					sb.objects = 0
-					sb.trees = 0
+					sb.objects     = 0
+					sb.trees       = 0
 					sb.node_blocks = 0
 					sb.current_blocks = 0
 				}
@@ -681,13 +698,13 @@ step_removals :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format.Store_B
 		ops.drop(ops, leaf_ptr.block)
 		leaf_empty := false
 		if child_root.block == 0 {
-			leaf_empty = leaf_pop_front(&work.node_buf)
-			sb.removing = sb.removing > 0 ? sb.removing - 1 : 0
-			sb.trees = sb.trees > 0 ? sb.trees - 1 : 0
+			leaf_empty  = leaf_pop_front(&work.node_buf)
+			sb.removing = sb.removing > 0 ?sb.removing - 1: 0
+			sb.trees    = sb.trees > 0 ?sb.trees - 1: 0
 		} else {
-			entry := leaf_entry_at(&work.node_buf, 0)
+			entry        := leaf_entry_at(&work.node_buf, 0)
 			entry.pointer = child_root
-			entry.size = entry.size > u64(work.entries_popped) ? entry.size - u64(work.entries_popped) : 0
+			entry.size    = entry.size > u64(work.entries_popped) ?entry.size - u64(work.entries_popped): 0
 			(^format.Tree_Header)(&work.node_buf).mac = {}
 		}
 		new_leaf: format.Pointer
@@ -726,9 +743,9 @@ step_tree_stack :: proc "contextless" (
 ) -> Step_Outcome {
 	// Starting slot in work.paths: 1 when called under step_removals (which holds
 	// the removals queue path in paths[0]), 0 when called for sb.tree.
-	base_slot := in_removals ? 1 : 0
-	nesting := 0
-	cur_root := tree_root^
+	base_slot := in_removals ?1: 0
+	nesting   := 0
+	cur_root  := tree_root^
 
 	// Descend into leftmost nested non-empty .Tree entries up to NESTING_LIMIT.
 	for {
@@ -761,19 +778,19 @@ step_tree_stack :: proc "contextless" (
 	}
 
 	// Peel up to `limit` entries from the leftmost leaf at `base_slot + nesting`.
-	path := &work.paths[base_slot + nesting]
-	leaf_idx := path.depth - 1
-	head := (^format.Tree_Header)(&work.node_buf)
-	popped := 0
+	path       := &work.paths[base_slot + nesting]
+	leaf_idx   := path.depth - 1
+	head       := (^format.Tree_Header)(&work.node_buf)
+	popped     := 0
 	leaf_empty := false
 
 	peel: for popped < limit && !leaf_empty {
-		entry := leaf_entry_at(&work.node_buf, 0)^
+		entry         := leaf_entry_at(&work.node_buf, 0)^
 		kind, kind_ok := format.entry_kind_of_word(entry.kind)
 		if !kind_ok || kind == .None || kind == .Release {
 			ops.note_damaged(ops, 1, 0)
 			leaf_empty = leaf_pop_front(&work.node_buf)
-			popped += 1
+			popped    += 1
 			continue
 		}
 		switch kind {
@@ -788,9 +805,9 @@ step_tree_stack :: proc "contextless" (
 				ops.note_damaged(ops, 1, 0)
 				ops.drop(ops, entry.pointer.block)
 			}
-			sb.trees = sb.trees > 0 ? sb.trees - 1 : 0
+			sb.trees   = sb.trees > 0 ?sb.trees - 1: 0
 			leaf_empty = leaf_pop_front(&work.node_buf)
-			popped += 1
+			popped    += 1
 		case .Object:
 			if popped > 0 && work.direct_budget <= 0 {
 				break peel
@@ -800,7 +817,7 @@ step_tree_stack :: proc "contextless" (
 				return res
 			}
 			leaf_empty = leaf_pop_front(&work.node_buf)
-			popped += 1
+			popped    += 1
 		case .None, .Release:
 		}
 		if head.count == 0 {
@@ -841,12 +858,13 @@ unwind_nesting :: proc "contextless" (
 	tree_root: ^format.Pointer,
 	sb: ^format.Store_Block,
 ) -> Step_Outcome {
-	cur := child_root
+	cur    := child_root
 	popped := popped_in_child
+
 	for level := nesting - 1; level >= 0; level -= 1 {
 		parent_path := &work.paths[base_slot + level]
-		leaf_idx := parent_path.depth - 1
-		leaf_ptr := parent_path.ptrs[leaf_idx]
+		leaf_idx    := parent_path.depth - 1
+		leaf_ptr    := parent_path.ptrs[leaf_idx]
 		r := read_tree_node(ops, leaf_ptr, 0, &work.node_buf)
 		if r == .Device {
 			return .Device
@@ -859,22 +877,22 @@ unwind_nesting :: proc "contextless" (
 			if res != .Progressed {
 				return res
 			}
-			cur = new_p
+			cur    = new_p
 			popped = 0
 			continue
 		}
 		ops.drop(ops, leaf_ptr.block)
-		leaf_empty := false
+		leaf_empty    := false
 		parent_popped := u64(0)
 		if cur.block == 0 {
 			// Nested tree is now empty: pop its entry from parent leaf!
-			leaf_empty = leaf_pop_front(&work.node_buf)
-			sb.trees = sb.trees > 0 ? sb.trees - 1 : 0
+			leaf_empty    = leaf_pop_front(&work.node_buf)
+			sb.trees      = sb.trees > 0 ?sb.trees - 1: 0
 			parent_popped = 1
 		} else {
-			entry := leaf_entry_at(&work.node_buf, 0)
+			entry        := leaf_entry_at(&work.node_buf, 0)
 			entry.pointer = cur
-			entry.size = entry.size > popped ? entry.size - popped : 0
+			entry.size    = entry.size > popped ?entry.size - popped: 0
 			(^format.Tree_Header)(&work.node_buf).mac = {}
 		}
 		new_leaf: format.Pointer
@@ -891,9 +909,10 @@ unwind_nesting :: proc "contextless" (
 		if res != .Progressed {
 			return res
 		}
-		cur = new_p
+		cur    = new_p
 		popped = parent_popped
 	}
+
 	tree_root^ = cur
 	work.entries_popped = int(popped)
 	return .Progressed
@@ -902,23 +921,23 @@ unwind_nesting :: proc "contextless" (
 // prepend_release_entry inserts a clear `.Release` entry into `sb.removals`
 // without relying on sorted key comparisons (encrypted-layout safe).
 prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format.Store_Block, list_ptr: format.Pointer) -> Step_Outcome {
-	number := sb.next_removal + 1
+	number         := sb.next_removal + 1
 	sb.next_removal = number
-	key := format.removal_name(number)
-	entry := format.Entry{kind = u64(format.Entry_Kind.Release), pointer = list_ptr}
+	key   := format.removal_name(number)
+	entry := format.Entry {kind = u64(format.Entry_Kind.Release), pointer = list_ptr}
 
 	if sb.removals.block == 0 {
 		work.node_buf = {}
-		head := (^format.Tree_Header)(&work.node_buf)
-		head^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
+		head         := (^format.Tree_Header)(&work.node_buf)
+		head^         = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 		copy(work.node_buf[format.TREE_HEADER_SIZE:][:format.ENTRY_NAME_STORAGE], key[:])
 		leaf_entry_at(&work.node_buf, 0)^ = entry
 		ptr := ops.write_block(ops, &work.node_buf) or {
 			return .Full
 		}
-		sb.removals = ptr
+		sb.removals     = ptr
 		sb.node_blocks += 1
-		sb.removing += 1
+		sb.removing    += 1
 		return .Progressed
 	}
 
@@ -934,16 +953,18 @@ prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format
 		head := (^format.Tree_Header)(&work.node_buf)
 		if int(head.count) < format.LEAF_CAPACITY {
 			stride := format.ENTRY_NAME_STORAGE + size_of(format.Entry)
-			count := int(head.count)
+			count  := int(head.count)
+
 			// Shift existing entries right by 1 slot.
 			for i := count; i > 0; i -= 1 {
 				copy(work.node_buf[format.TREE_HEADER_SIZE + i * stride:][:stride], work.node_buf[format.TREE_HEADER_SIZE + (i - 1) * stride:][:stride])
 			}
+
 			copy(work.node_buf[format.TREE_HEADER_SIZE:][:format.ENTRY_NAME_STORAGE], key[:])
 			leaf_entry_at(&work.node_buf, 0)^ = entry
 			head.count += 1
-			head.mac = {}
-			leaf_idx := path.depth - 1
+			head.mac    = {}
+			leaf_idx   := path.depth - 1
 			ops.drop(ops, path.ptrs[leaf_idx].block)
 			new_leaf := ops.write_block(ops, &work.node_buf) or {
 				return .Full
@@ -952,7 +973,7 @@ prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format
 			if res != .Progressed {
 				return res
 			}
-			sb.removals = new_root
+			sb.removals  = new_root
 			sb.removing += 1
 			return .Progressed
 		}
@@ -983,10 +1004,11 @@ prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format
 		return .Full
 	}
 	sb.node_blocks += 1
+
 	for lvl := 1; lvl <= old_level; lvl += 1 {
 		work.node_buf = {}
 		(^format.Tree_Header)(&work.node_buf)^ = {level = u32(lvl), count = 1, kind = u32(format.Block_Kind.Tree_Node)}
-		branch_child_at(&work.node_buf, 0)^ = left_ptr
+		branch_child_at(&work.node_buf, 0)^    = left_ptr
 		left_ptr, ok = ops.write_block(ops, &work.node_buf)
 		if !ok {
 			return .Full
@@ -996,13 +1018,13 @@ prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format
 
 	work.node_buf = {}
 	(^format.Tree_Header)(&work.node_buf)^ = {level = u32(old_level + 1), count = 2, kind = u32(format.Block_Kind.Tree_Node)}
-	branch_child_at(&work.node_buf, 0)^ = left_ptr
-	branch_child_at(&work.node_buf, 1)^ = sb.removals
+	branch_child_at(&work.node_buf, 0)^    = left_ptr
+	branch_child_at(&work.node_buf, 1)^    = sb.removals
 	new_root := ops.write_block(ops, &work.node_buf) or {
 		return .Full
 	}
 	sb.node_blocks += 1
-	sb.removals = new_root
-	sb.removing += 1
+	sb.removals     = new_root
+	sb.removing    += 1
 	return .Progressed
 }

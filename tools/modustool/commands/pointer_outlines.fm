@@ -21,7 +21,7 @@ Pointer_Form_Colors :: struct {
 }
 
 POINTER_FORM_COLORS := [pointer_pictures.Pointer_Form]Pointer_Form_Colors {
-	.Dark  = {fill = POINTER_LIGHT_COLOR, edge = POINTER_DARK_COLOR},
+	.Dark = {fill = POINTER_LIGHT_COLOR, edge = POINTER_DARK_COLOR},
 	.Light = {fill = POINTER_DARK_COLOR, edge = POINTER_LIGHT_COLOR},
 }
 
@@ -57,10 +57,10 @@ pointer_layer_color :: proc(layer: Outline_Layer, form: pointer_pictures.Pointer
 	case .Edge:
 		return colors.edge
 	case .Accent:
-		around := layer.inside ? colors.fill : colors.edge
+		around  := layer.inside ?colors.fill: colors.edge
 		accents := pointer_accents()
-		accent := accents[layer.accent]
-		value := around == POINTER_DARK_COLOR ? accent.on_dark : accent.on_light
+		accent  := accents[layer.accent]
+		value   := around == POINTER_DARK_COLOR ?accent.on_dark: accent.on_light
 		// A faded accent: the token mixed into the color around it, so a
 		// sweep of one token needs no color of its own.
 		return graphics.mix(around, value, layer.strength * 255 / 100)
@@ -109,7 +109,7 @@ Outline_Layer :: struct {
 
 outline_circle :: proc(center_x, center_y, radius: i64, line: int) -> Outline_Contour {
 	diagonal := vector_font.divide_rounded(radius * 7071, 10_000)
-	tangent := vector_font.divide_rounded(radius * 4142, 10_000)
+	tangent  := vector_font.divide_rounded(radius * 4142, 10_000)
 	// The control point, then the end, of each curve, around from the right.
 	offsets := [16][2]i64 {
 		{radius, tangent},
@@ -129,16 +129,18 @@ outline_circle :: proc(center_x, center_y, radius: i64, line: int) -> Outline_Co
 		{radius, -tangent},
 		{radius, 0},
 	}
-	center := [2]i64{center_x, center_y}
+	center := [2]i64 {center_x, center_y}
 	circle := Outline_Contour {
-		start       = center + [2]i64{radius, 0},
+		start       = center + [2]i64 {radius, 0},
 		segments    = pointer_slice(Outline_Segment, 8),
 		line        = line,
 		from_circle = true,
 	}
+
 	for index := 0; index < len(offsets); index += 2 {
-		circle.segments[index/2] = {control = center + offsets[index], to = center + offsets[index + 1], curve = true}
+		circle.segments[index / 2] = {control = center + offsets[index], to = center + offsets[index + 1], curve = true}
 	}
+
 	return circle
 }
 
@@ -152,6 +154,7 @@ outline_contour_add :: proc(target: ^vector_font.Accumulation, item: Outline_Con
 	// polygon a positive area.
 	twice_area: i64 = 0
 	from := item.start
+
 	for segment in item.segments {
 		if segment.curve {
 			twice_area += from.x * segment.control.y - segment.control.x * from.y
@@ -161,8 +164,9 @@ outline_contour_add :: proc(target: ^vector_font.Accumulation, item: Outline_Con
 		}
 		from = segment.to
 	}
+
 	twice_area += from.x * item.start.y - item.start.x * from.y
-	reverse := twice_area < 0
+	reverse    := twice_area < 0
 	place :: proc(value, design, size: i64) -> i32 {
 		return i32(vector_font.divide_rounded(value * size * vector_font.SUBUNITS_PER_PIXEL, design * OUTLINE_COORDINATE_SCALE))
 	}
@@ -170,10 +174,11 @@ outline_contour_add :: proc(target: ^vector_font.Accumulation, item: Outline_Con
 		to = item.start,
 	}
 	from = item.start
-	for index in 0 ..= len(item.segments) {
-		segment := index < len(item.segments) ? item.segments[index] : closing
-		x0, y0 := place(from.x, design, size), place(from.y, design, size)
-		x1, y1 := place(segment.to.x, design, size), place(segment.to.y, design, size)
+
+	for index in 0..=len(item.segments) {
+		segment := index < len(item.segments) ?item.segments[index]: closing
+		x0, y0  := place(from.x, design, size), place(from.y, design, size)
+		x1, y1  := place(segment.to.x, design, size), place(segment.to.y, design, size)
 		if reverse {
 			x0, y0, x1, y1 = x1, y1, x0, y0
 		}
@@ -198,7 +203,7 @@ cross_of :: proc(first, second: Offset_Point) -> f64 {
 @(private = "file")
 direction_of :: proc(vector: Offset_Point) -> Offset_Point {
 	length := math.sqrt(vector.x * vector.x + vector.y * vector.y)
-	return length == 0 ? Offset_Point{} : vector / length
+	return length == 0 ?Offset_Point {}: vector / length
 }
 
 // outline_contour_offset_add adds one contour moved out by a distance in
@@ -218,45 +223,50 @@ outline_contour_offset_add :: proc(target: ^vector_font.Accumulation, item: Outl
 	// The segments with the closing line, with no segment of length 0.
 	Piece :: struct {
 		from, control, to: Offset_Point,
-		curve:             bool,
+		curve: bool,
 	}
-	pieces := pointer_slice(Piece, len(item.segments)+1)
-	count := 0
-	from := point_of(item.start, scale)
-	for index in 0 ..= len(item.segments) {
-		segment := index < len(item.segments) ? item.segments[index] : Outline_Segment{to = item.start}
-		to := point_of(segment.to, scale)
+	pieces := pointer_slice(Piece, len(item.segments) + 1)
+	count  := 0
+	from   := point_of(item.start, scale)
+
+	for index in 0..=len(item.segments) {
+		segment := index < len(item.segments) ?item.segments[index]: Outline_Segment {to = item.start}
+		to      := point_of(segment.to, scale)
 		control := point_of(segment.control, scale)
 		if to != from || (segment.curve && control != from) {
 			pieces[count] = {from = from, control = control, to = to, curve = segment.curve}
-			count += 1
+			count        += 1
 		}
 		from = to
 	}
+
 	pieces = pieces[:count]
 	if count < 2 {
 		return
 	}
 	// The tangent at the start and at the end of each piece, and the area
 	// of the control polygon: its sign says which side is outside.
-	starts := pointer_slice(Offset_Point, count)
-	ends := pointer_slice(Offset_Point, count)
+	starts   := pointer_slice(Offset_Point, count)
+	ends     := pointer_slice(Offset_Point, count)
 	area: f64 = 0
+
 	for piece, index in pieces {
 		if piece.curve {
-			starts[index] = direction_of(piece.control != piece.from ? piece.control - piece.from : piece.to - piece.from)
-			ends[index] = direction_of(piece.control != piece.to ? piece.to - piece.control : piece.to - piece.from)
-			area += cross_of(piece.from, piece.control) + cross_of(piece.control, piece.to)
+			starts[index] = direction_of(piece.control != piece.from ?piece.control - piece.from: piece.to - piece.from)
+			ends[index]   = direction_of(piece.control != piece.to ?piece.to - piece.control: piece.to - piece.from)
+			area         += cross_of(piece.from, piece.control) + cross_of(piece.control, piece.to)
 		} else {
 			starts[index] = direction_of(piece.to - piece.from)
-			ends[index] = starts[index]
-			area += cross_of(piece.from, piece.to)
+			ends[index]   = starts[index]
+			area         += cross_of(piece.from, piece.to)
 		}
 	}
-	side: f64 = area > 0 ? 1 : -1
+
+	side: f64 = area > 0 ?1: -1
 	outward :: proc(tangent: Offset_Point, sign: f64) -> Offset_Point {
 		return {tangent.y * sign, -tangent.x * sign}
 	}
+
 	// Where the moved line through a with the direction u crosses the moved
 	// line through b with the direction v; b when they are parallel.
 	crossing :: proc(a, u, b, v: Offset_Point) -> (Offset_Point, bool) {
@@ -268,22 +278,25 @@ outline_contour_offset_add :: proc(target: ^vector_font.Accumulation, item: Outl
 	}
 	joins := pointer_slice(Offset_Point, count)
 	limit := 4 * abs(distance) // A join no farther than this from its corner.
-	for index in 0 ..< count {
-		before := (index + count - 1) % count
-		corner := pieces[index].from
+
+	for index in 0..<count {
+		before  := (index + count - 1) % count
+		corner  := pieces[index].from
 		join, _ := crossing(corner + outward(ends[before], side) * distance, ends[before], corner + outward(starts[index], side) * distance, starts[index])
 		if reach := join - corner; reach.x * reach.x + reach.y * reach.y > limit * limit {
 			join = corner + direction_of(reach) * limit
 		}
 		joins[index] = join
 	}
+
 	// The moved contour, and its area: a sign that differs from the
 	// contour says that the move turned it inside out.
 	moved := pointer_slice(Piece, count)
 	moved_area: f64 = 0
+
 	for piece, index in pieces {
 		start, end := joins[index], joins[(index + 1) % count]
-		control := (start + end) / 2
+		control    := (start + end) / 2
 		if piece.curve {
 			if found, ok := crossing(start, starts[index], end, ends[index]); ok {
 				control = found
@@ -292,8 +305,9 @@ outline_contour_offset_add :: proc(target: ^vector_font.Accumulation, item: Outl
 		} else {
 			moved_area += cross_of(start, end)
 		}
-		moved[index] = Piece{from = start, control = control, to = end, curve = piece.curve}
+		moved[index] = Piece {from = start, control = control, to = end, curve = piece.curve}
 	}
+
 	if moved_area * area <= 0 {
 		return
 	}
@@ -301,6 +315,7 @@ outline_contour_offset_add :: proc(target: ^vector_font.Accumulation, item: Outl
 	round :: proc(value: f64) -> i32 {
 		return i32(math.floor_f64(value + 0.5))
 	}
+
 	for piece in moved {
 		a, b := piece.from, piece.to
 		if side < 0 {
@@ -322,6 +337,7 @@ outline_coverage :: proc(cells: []i32, coverage: []u8, layer: Outline_Layer, des
 	if !ok {
 		return // The caller gives (size + 1) * size cells: this does not happen.
 	}
+
 	for item in layer.contours {
 		if distance == 0 {
 			outline_contour_add(&target, item, i64(design), i64(size))
@@ -329,6 +345,7 @@ outline_coverage :: proc(cells: []i32, coverage: []u8, layer: Outline_Layer, des
 			outline_contour_offset_add(&target, item, i64(design), i64(size), f64(distance))
 		}
 	}
+
 	vector_font.coverage_finish(&target, coverage)
 }
 
@@ -372,11 +389,13 @@ outline_paint :: proc(canvas: []u32, coverage: []u8, paint: u32) {
 		// the coverage leaves. A channel never passes its alpha, as a
 		// premultiplied pixel needs.
 		result: u32 = 0
+
 		for shift in (u32.[0, 8, 16, 24]) {
 			source := (paint >> shift) & 0xFF
 			before := (pixel >> shift) & 0xFF
 			result |= ((source * covered + before * kept + 127) / 255) << shift
 		}
+
 		pixel = result
 	}
 }

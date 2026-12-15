@@ -123,7 +123,7 @@ op :: #import "modus:contract/operation"
 #import "modus:system"
 
 // The tool counts the module, its load, its stacks and 5 processes, 24 threads, its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{processes = 5, threads = 24, window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {processes = 5, threads = 24, window_width = WIDTH, window_height = HEIGHT}
 
 // Pages per share child process (modules, stack, context, page tables) and
 // pages for the placement blockers child (16 pages per thread).
@@ -164,12 +164,12 @@ LOST_WAIT :: system.TEST_HANG_BOUND_MILLISECONDS
 EQUAL_COUNT :: 8
 WEIGHTED_COUNT :: 12
 @(rodata)
-weights := [3]u64{256, 512, 1024} // 1 : 2 : 4.
+weights := [3]u64 {256, 512, 1024} // 1 : 2 : 4.
 CHANGES :: 100
 SPINNER_LIMIT :: 16
 
 // One spinner: its count of work, alone in its cache line.
-Spinner :: struct #align (64) {
+Spinner :: struct #align(64) {
 	count:  u64,
 	stop:   u32,
 	number: u32, // 1 + the number of its thread in the process: the spinner writes it when it starts. 0: not yet.
@@ -177,25 +177,25 @@ Spinner :: struct #align (64) {
 
 // The results of one strategy.
 Result :: struct {
-	measured:    bool, // The cases ran under this strategy.
-	wakes:       u64, // In one second: a measure run only.
+	measured: bool, // The cases ran under this strategy.
+	wakes:    u64, // In one second: a measure run only.
 	// During the case of the two threads: the stints that a wake ended on the
 	// processor of the waker and by an interrupt, and the moves.
 	pair_local, pair_interrupts, pair_moves: u64,
-	median:      u64, // Microseconds: a measure run only.
-	worst:       u64,
-	shares:      [EQUAL_COUNT]u64, // Hundredths of a percent of the work of the spinners.
-	work:        u64, // Increments in one second, all the spinners: a measure run only.
-	weighted:    [3]u64, // Hundredths of a percent: the mean share of a spinner of each weight.
+	median:   u64, // Microseconds: a measure run only.
+	worst:    u64,
+	shares:   [EQUAL_COUNT]u64, // Hundredths of a percent of the work of the spinners.
+	work:     u64, // Increments in one second, all the spinners: a measure run only.
+	weighted: [3]u64, // Hundredths of a percent: the mean share of a spinner of each weight.
 	weighted_least: u64, // The least share of the 12, hundredths of a percent.
 	// The same for 12 spinners that started with the full weight and got
 	// their weights through the machine handle while they ran.
 	written:         [3]u64,
 	written_ordered: bool, // The heavier weight got more.
-	preemptions: u64,
+	preemptions:     u64,
 	interrupt_preemption: u64, // Nanoseconds in the kernel for one wake preemption by an interrupt.
-	pick:        u64, // Nanoseconds for one pick.
-	moves:       u64,
+	pick:  u64, // Nanoseconds for one pick.
+	moves: u64,
 }
 
 machine: system.Handle
@@ -236,34 +236,37 @@ Counts :: struct {
 }
 
 counts :: proc "contextless" (processors: u64) -> (sum: Counts) {
-	for index in 0 ..< processors {
-		report := processor_report(index)
+	for index in 0..<processors {
+		report    := processor_report(index)
 		sum.picks += report.picks
 		sum.preemptions += report.preemptions
-		sum.moves += report.moves
+		sum.moves       += report.moves
 		sum.pick_cycles += report.pick_cycles
 		sum.interrupt_preemptions += report.interrupt_preemptions
-		sum.preempt_cycles += report.preempt_cycles
+		sum.preempt_cycles        += report.preempt_cycles
 	}
+
 	return sum
 }
 
-spin :: proc "c" (parameter: rawptr) -> ! {
+spin :: proc "c" (parameter: rawptr) -> !{
 	spinner := (^Spinner)(parameter)
 	intrinsics.atomic_store(&spinner.number, u32(system.thread_record().number) + 1)
 	system.word_wake(&spinner.number)
+
 	for intrinsics.atomic_load(&spinner.stop) == 0 {
-		for _ in 0 ..< 256 {
+		for _ in 0..<256 {
 			intrinsics.volatile_store(&spinner.count, intrinsics.volatile_load(&spinner.count) + 1)
 		}
 	}
+
 	system.thread_stop()
 }
 
 // spinners_start starts count spinners from first; weight 0 is the full
 // weight. false: a thread did not start.
 spinners_start :: proc "contextless" (first, count: int, weight_of: proc "contextless" (index: int) -> u64) -> bool {
-	for index in first ..< first + count {
+	for index in first..<first + count {
 		spinners[index] = {}
 		status: call_outcome.Call_Outcome
 		spinner_threads[index], status = system.thread_start(spin, &spinners[index], weight = weight_of(index - first))
@@ -271,14 +274,16 @@ spinners_start :: proc "contextless" (first, count: int, weight_of: proc "contex
 			return false
 		}
 	}
+
 	return true
 }
 
 spinners_stop :: proc "contextless" (first, count: int) {
-	for index in first ..< first + count {
+	for index in first..<first + count {
 		intrinsics.atomic_store(&spinners[index].stop, 1)
 	}
-	for index in first ..< first + count {
+
+	for index in first..<first + count {
 		if spinner_threads[index].handle != 0 {
 			system.thread_wait(spinner_threads[index])
 			spinner_threads[index] = {}
@@ -295,9 +300,10 @@ weight_of_class :: proc "contextless" (index: int) -> u64 {
 }
 
 spinner_counts :: proc "contextless" (first, count: int) -> (values: [SPINNER_LIMIT]u64) {
-	for index in first ..< first + count {
+	for index in first..<first + count {
 		values[index] = intrinsics.volatile_load(&spinners[index].count)
 	}
+
 	return values
 }
 
@@ -331,7 +337,8 @@ machine_number_is_this_thread :: proc "contextless" (candidate: u64) -> bool {
 	number := system.thread_record().number
 	start, start_status := system.thread_schedule_read(0, number)
 	own := start_status == .Succeeded && start.request > 2
-	for round in u32(1) ..= 2 {
+
+	for round in u32(1)..=2 {
 		if !own {
 			break
 		}
@@ -339,6 +346,7 @@ machine_number_is_this_thread :: proc "contextless" (candidate: u64) -> bool {
 		schedule, status := system.thread_schedule_read(machine, candidate)
 		own &&= status == .Succeeded && schedule.request == start.request - round
 	}
+
 	if own {
 		// The weight is the same: no raise, the thread keeps its place.
 		own = system.thread_schedule_write(machine, candidate, start) == .Succeeded
@@ -352,7 +360,8 @@ machine_number_is_this_thread :: proc "contextless" (candidate: u64) -> bool {
 // number in its report is the calling thread. false: not found.
 find_self :: proc "contextless" () -> bool {
 	number := u32(system.thread_record().number)
-	for index in u64(1) ..< system_report().process_slots {
+
+	for index in u64(1)..<system_report().process_slots {
 		report, status := process_report(index)
 		if status != .Succeeded || system.name_of(report.name[:]) != "scheduler" || report.state == .Stopped || report.state == .None {
 			continue
@@ -361,16 +370,19 @@ find_self :: proc "contextless" () -> bool {
 			continue
 		}
 		candidate: u64
+
 		for &item in thread_table.threads[:min(thread_table.count, op.THREAD_REPORT_CAPACITY)] {
 			if item.number == number && item.state != .Stopped {
 				candidate = item.machine_number
 			}
 		}
+
 		if candidate != 0 && machine_number_is_this_thread(candidate) {
 			self_slot, self_serial, self_machine_number = index, report.process_serial, candidate
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -380,7 +392,8 @@ find_self :: proc "contextless" () -> bool {
 // process. false: a spinner did not start, or the report does not name it.
 spinner_machine_numbers :: proc "contextless" (first, count: int, numbers: ^[SPINNER_LIMIT]u64) -> bool {
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
-	for index in first ..< first + count {
+
+	for index in first..<first + count {
 		for intrinsics.atomic_load(&spinners[index].number) == 0 {
 			if system.time() >= deadline {
 				return false
@@ -388,20 +401,25 @@ spinner_machine_numbers :: proc "contextless" (first, count: int, numbers: ^[SPI
 			system.word_wait(&spinners[index].number, 0, deadline)
 		}
 	}
+
 	if self_slot == 0 || !threads_of(self_slot, self_serial) {
 		return false
 	}
-	for index in first ..< first + count {
+
+	for index in first..<first + count {
 		numbers[index] = 0
+
 		for &item in thread_table.threads[:min(thread_table.count, op.THREAD_REPORT_CAPACITY)] {
 			if item.number + 1 == intrinsics.atomic_load(&spinners[index].number) && item.state != .Stopped {
 				numbers[index] = item.machine_number
 			}
 		}
+
 		if numbers[index] == 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -413,18 +431,22 @@ spinner_run_times :: proc "contextless" (first, count: int, numbers: ^[SPINNER_L
 	if self_slot == 0 || !threads_of(self_slot, self_serial) {
 		return false
 	}
-	for index in first ..< first + count {
+
+	for index in first..<first + count {
 		found := false
+
 		for &item in thread_table.threads[:min(thread_table.count, op.THREAD_REPORT_CAPACITY)] {
 			if item.machine_number == numbers[index] {
 				times[index] = item.run_time
-				found = true
+				found        = true
 			}
 		}
+
 		if !found {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -448,19 +470,23 @@ share_interval :: proc "contextless" (first, count: int) -> (before, after: [SPI
 	}
 	before = spinner_counts(first, count)
 	start := system.nanoseconds()
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; system.time() < deadline; {
 		system.sleep(system.time() + SHARE_POLL_TIME)
 		if !spinner_run_times(first, count, &numbers, &now) {
 			break
 		}
 		each_ran = true
-		for index in first ..< first + count {
+
+		for index in first..<first + count {
 			each_ran &&= now[index] - base[index] >= SHARE_TICKS_CHECKED
 		}
+
 		if each_ran {
 			break
 		}
 	}
+
 	after = spinner_counts(first, count)
 	return before, after, max(system.nanoseconds() - start, 1), each_ran
 }
@@ -479,12 +505,15 @@ weighted_shares :: proc "contextless" () -> (shares: [3]u64, least: u64, heavier
 	first, last, _, each_ran := share_interval(0, WEIGHTED_COUNT)
 	starved = !each_ran
 	total: u64
-	for spinner in 0 ..< WEIGHTED_COUNT {
+
+	for spinner in 0..<WEIGHTED_COUNT {
 		total += last[spinner] - first[spinner]
 	}
+
 	class_sum: [3]u64
 	least = 10_000
-	for spinner in 0 ..< WEIGHTED_COUNT {
+
+	for spinner in 0..<WEIGHTED_COUNT {
 		part := last[spinner] - first[spinner]
 		class_sum[spinner % 3] += part
 		least = min(least, share_hundredths(part, total))
@@ -492,9 +521,11 @@ weighted_shares :: proc "contextless" () -> (shares: [3]u64, least: u64, heavier
 			starved = true
 		}
 	}
-	for class in 0 ..< 3 {
+
+	for class in 0..<3 {
 		shares[class] = share_hundredths(class_sum[class], total * (WEIGHTED_COUNT / 3))
 	}
+
 	return shares, least, class_sum[2] > class_sum[0], starved
 }
 
@@ -502,10 +533,10 @@ weighted_shares :: proc "contextless" () -> (shares: [3]u64, least: u64, heavier
 // word, wakes the other one, and waits while the word holds its own value,
 // in one kernel entry.
 Pair :: struct {
-	turn:   u32, // Even: the first thread runs. Odd: the second one.
-	stop:   u32,
-	rounds: [2]u64,
-	lost:   [2]u64,
+	turn:    u32, // Even: the first thread runs. Odd: the second one.
+	stop:    u32,
+	rounds:  [2]u64,
+	lost:    [2]u64,
 	refused: [2]u64, // The batches of a wake and a wait that the library refused: a fault of this process.
 }
 
@@ -514,11 +545,11 @@ pair: Pair
 pair_round :: proc "contextless" (side: int, turn: u32) {
 	next := turn + 1
 	intrinsics.atomic_store(&pair.turn, next)
-	word := op.Word{address = u64(uintptr(&pair.turn)), value = u64(next)}
+	word := op.Word {address = u64(uintptr(&pair.turn)), value = u64(next)}
 	// The wake and the wait in one kernel entry.
-	commands := [2]ring.Record{{kind = u32(op.Operation.Word_Wake), values = {0 = u64(uintptr(&pair.turn)), 1 = 1}}, {kind = u32(op.Operation.Word_Wait), values = {0 = u64(uintptr(&word)), 1 = 1}}}
+	commands := [2]ring.Record {{kind = u32(op.Operation.Word_Wake), values = {0 = u64(uintptr(&pair.turn)), 1 = 1}}, {kind = u32(op.Operation.Word_Wait), values = {0 = u64(uintptr(&word)), 1 = 1}}}
 	completions: [2]ring.Record
-	deadline := system.time() + LOST_WAIT
+	deadline    := system.time() + LOST_WAIT
 	now, status := system.commands_call(commands[:], completions[:], deadline)
 	if status != .Succeeded {
 		pair.refused[side] += 1
@@ -530,8 +561,9 @@ pair_round :: proc "contextless" (side: int, turn: u32) {
 }
 
 // pair_side is the entry of one side: the parameter is the side.
-pair_side :: proc "c" (parameter: rawptr) -> ! {
+pair_side :: proc "c" (parameter: rawptr) -> !{
 	side := int(uintptr(parameter))
+
 	for intrinsics.atomic_load(&pair.stop) == 0 {
 		turn := intrinsics.atomic_load(&pair.turn)
 		if int(turn % 2) != side {
@@ -540,6 +572,7 @@ pair_side :: proc "c" (parameter: rawptr) -> ! {
 		}
 		pair_round(side, turn)
 	}
+
 	system.thread_stop()
 }
 
@@ -547,12 +580,14 @@ pair_threads: [2]system.Thread
 
 pair_start :: proc "contextless" () -> bool {
 	pair = {}
-	for side in 0 ..< 2 {
+
+	for side in 0..<2 {
 		status: call_outcome.Call_Outcome
 		if pair_threads[side], status = system.thread_start(pair_side, rawptr(uintptr(side))); status != .Succeeded {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -560,6 +595,7 @@ pair_stop :: proc "contextless" () {
 	intrinsics.atomic_store(&pair.stop, 1)
 	intrinsics.atomic_add(&pair.turn, 2)
 	system.word_wake(&pair.turn, system.WAKE_ALL)
+
 	for &thread in pair_threads {
 		// A side that did not start has no handle: a wait for the handle 0
 		// would end the calling thread.
@@ -568,6 +604,7 @@ pair_stop :: proc "contextless" () {
 		}
 		thread = {}
 	}
+
 	lost_wakes += pair.lost[0] + pair.lost[1]
 	if pair.refused[0] + pair.refused[1] != 0 {
 		fail("the library refused a batch of a wake and a wait")
@@ -583,14 +620,15 @@ Sleeper :: struct {
 
 sleeper: Sleeper
 
-sleep_run :: proc "c" (parameter: rawptr) -> ! {
-	for index in 0 ..< SLEEP_COUNT {
+sleep_run :: proc "c" (parameter: rawptr) -> !{
+	for index in 0..<SLEEP_COUNT {
 		deadline := system.time() + SLEEP_TIME
 		system.sleep(deadline)
 		late := system.nanoseconds()
-		late = late > deadline * 1_000_000 ? late - deadline * 1_000_000 : 0
+		late  = late > deadline * 1_000_000 ?late - deadline * 1_000_000: 0
 		sleeper.delays[index] = late / 1000
 	}
+
 	intrinsics.atomic_store(&sleeper.ended, 1)
 	system.word_wake(&sleeper.ended)
 	system.thread_stop()
@@ -598,13 +636,13 @@ sleep_run :: proc "c" (parameter: rawptr) -> ! {
 
 // share_tenths gives the tenths of a percent of a part of a total.
 share_tenths :: proc "contextless" (part, total: u64) -> u64 {
-	return total == 0 ? 0 : part * 1000 / total
+	return total == 0 ?0: part * 1000 / total
 }
 
 // share_hundredths gives the hundredths of a percent of a part of a total:
 // the shares that the log writes with two decimals.
 share_hundredths :: proc "contextless" (part, total: u64) -> u64 {
-	return total == 0 ? 0 : part * 10_000 / total
+	return total == 0 ?0: part * 10_000 / total
 }
 
 // measure runs the four cases under EEVDF.
@@ -626,12 +664,12 @@ measure :: proc "contextless" (index: int, processors: u64) {
 	if measured {
 		system.sleep(system.time() + WARM_TIME)
 		start_rounds := intrinsics.atomic_load(&pair.rounds[0])
-		pair_before = counts(processors)
-		start = system.nanoseconds()
+		pair_before   = counts(processors)
+		start         = system.nanoseconds()
 		system.sleep(system.time() + PAIR_TIME)
-		rounds := intrinsics.atomic_load(&pair.rounds[0]) - start_rounds
-		elapsed = max(system.nanoseconds() - start, 1)
-		pair_after = counts(processors)
+		rounds      := intrinsics.atomic_load(&pair.rounds[0]) - start_rounds
+		elapsed      = max(system.nanoseconds() - start, 1)
+		pair_after   = counts(processors)
 		result.wakes = rounds * 1_000_000_000 / elapsed
 	} else {
 		// The start of the threads is not in the counts: each spinner runs,
@@ -640,26 +678,30 @@ measure :: proc "contextless" (index: int, processors: u64) {
 		// counted the stints that a wake ended. The bound only ends a hang.
 		started_numbers: [SPINNER_LIMIT]u64
 		pair_deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
-		spinners_run := spinner_machine_numbers(0, int(processors), &started_numbers)
+		spinners_run  := spinner_machine_numbers(0, int(processors), &started_numbers)
+
 		for spinners_run && intrinsics.atomic_load(&pair.rounds[1]) == 0 && system.time() < pair_deadline {
 			system.sleep(system.time() + 1)
 		}
+
 		start_rounds := intrinsics.atomic_load(&pair.rounds[0])
-		pair_before = counts(processors)
+		pair_before   = counts(processors)
 		wanted_preemptions: u64 = PAIR_PREEMPTIONS_CHECKED
 		rounds_done := false
+
 		for spinners_run && !rounds_done && system.time() < pair_deadline {
 			system.sleep(system.time() + 1)
-			pair_after = counts(processors)
+			pair_after  = counts(processors)
 			rounds_done = intrinsics.atomic_load(&pair.rounds[0]) - start_rounds >= PAIR_ROUNDS_CHECKED && pair_after.preemptions - pair_before.preemptions >= wanted_preemptions
 		}
+
 		if !rounds_done {
 			fail("the two threads did not do the rounds of the check, or EEVDF did not end the stints by a wake")
 		}
 	}
 	result.pair_interrupts = pair_after.interrupt_preemptions - pair_before.interrupt_preemptions
-	result.pair_local = pair_after.preemptions - pair_before.preemptions - result.pair_interrupts
-	result.pair_moves = pair_after.moves - pair_before.moves
+	result.pair_local      = pair_after.preemptions - pair_before.preemptions - result.pair_interrupts
+	result.pair_moves      = pair_after.moves - pair_before.moves
 	pair_stop()
 	spinners_stop(0, int(processors))
 
@@ -680,18 +722,22 @@ measure :: proc "contextless" (index: int, processors: u64) {
 			fail("a thread did not start")
 			return
 		}
+
 		for intrinsics.atomic_load(&sleeper.ended) == 0 {
 			system.word_wait(&sleeper.ended, 0, system.time() + 1000)
 		}
+
 		system.thread_wait(sleeping)
 		sorted := sleeper.delays
-		for at in 1 ..< len(sorted) {
+
+		for at in 1..<len(sorted) {
 			for back := at; back > 0 && sorted[back - 1] > sorted[back]; back -= 1 {
 				sorted[back - 1], sorted[back] = sorted[back], sorted[back - 1]
 			}
 		}
+
 		result.median = sorted[len(sorted) / 2]
-		result.worst = sorted[len(sorted) - 1]
+		result.worst  = sorted[len(sorted) - 1]
 	}
 
 	// 3. The same 8 spinners: their shares and their work.
@@ -702,10 +748,12 @@ measure :: proc "contextless" (index: int, processors: u64) {
 		fail("a spinner of one weight did not run the ticks of the check")
 	}
 	total: u64
-	for spinner in 0 ..< EQUAL_COUNT {
+
+	for spinner in 0..<EQUAL_COUNT {
 		total += last[spinner] - first[spinner]
 	}
-	for spinner in 0 ..< EQUAL_COUNT {
+
+	for spinner in 0..<EQUAL_COUNT {
 		result.shares[spinner] = share_hundredths(last[spinner] - first[spinner], total)
 		// No spinner starved: each one has more than a sixteenth of its
 		// equal part.
@@ -713,6 +761,7 @@ measure :: proc "contextless" (index: int, processors: u64) {
 			fail("a spinner of one weight starved")
 		}
 	}
+
 	if measured {
 		result.work = total * 1_000_000_000 / elapsed
 	}
@@ -743,16 +792,18 @@ measure :: proc "contextless" (index: int, processors: u64) {
 	}
 	numbers: [SPINNER_LIMIT]u64
 	weights_written := spinner_machine_numbers(0, WEIGHTED_COUNT, &numbers)
-	for spinner in 0 ..< WEIGHTED_COUNT {
+
+	for spinner in 0..<WEIGHTED_COUNT {
 		if !weights_written {
 			break
 		}
-		weight := u32(weights[spinner % 3])
+		weight         := u32(weights[spinner % 3])
 		weights_written = system.thread_schedule_write(machine, numbers[spinner], {weight = weight}) == .Succeeded
 		if schedule, read_status := system.thread_schedule_read(machine, numbers[spinner]); read_status != .Succeeded || schedule.weight != weight || schedule.request != op.REQUEST_DEFAULT {
 			weights_written = false
 		}
 	}
+
 	if !weights_written {
 		spinners_stop(0, WEIGHTED_COUNT)
 		fail("a weight was not written through the machine handle")
@@ -769,8 +820,8 @@ measure :: proc "contextless" (index: int, processors: u64) {
 
 	after := counts(processors)
 	result.preemptions = after.preemptions - before.preemptions
-	result.moves = after.moves - before.moves
-	picks := max(after.picks - before.picks, 1)
+	result.moves       = after.moves - before.moves
+	picks      := max(after.picks - before.picks, 1)
 	result.pick = (after.pick_cycles - before.pick_cycles) * 1_000_000_000 / max(system.cycle_frequency(), 1) / picks
 	interrupts := max(after.interrupt_preemptions - before.interrupt_preemptions, 1)
 	result.interrupt_preemption = (after.preempt_cycles - before.preempt_cycles) * 1_000_000_000 / max(system.cycle_frequency(), 1) / interrupts
@@ -786,18 +837,20 @@ share_field :: proc "contextless" (hundredths: u64) -> value_kinds.Hundredths {
 // log_result writes the line of one strategy: in a measure run, with the
 // rates and the late wakes; in a test, with the counts of its check.
 log_result :: proc "contextless" (index: int) {
-	result := &results[index]
+	result      := &results[index]
 	least, most := u64(10_000), u64(0)
+
 	for share in result.shares {
 		least, most = min(least, share), max(most, share)
 	}
+
 	strategy := strategy_field()
 	if system.measure_run() {
-		system.log_fact(.Info, Strategy_Wakes_Measured{wakes = result.wakes, local_stints = result.pair_local, interrupt_stints = result.pair_interrupts, pair_moves = result.pair_moves, late_middle = value_kinds.Time_In_Microseconds(result.median), late_worst = value_kinds.Time_In_Microseconds(result.worst), strategy = strategy})
-		system.log_fact(.Info, Strategy_Shares_Measured{least_share = share_field(least), most_share = share_field(most), work = result.work / 1_000_000, weight_one_share = share_field(result.weighted[0]), weight_two_share = share_field(result.weighted[1]), weight_four_share = share_field(result.weighted[2]), wake_stints = result.preemptions, moves = result.moves, pick = value_kinds.Time_In_Nanoseconds(result.pick), interrupt_preemption = value_kinds.Time_In_Nanoseconds(result.interrupt_preemption), strategy = strategy})
+		system.log_fact(.Info, Strategy_Wakes_Measured {wakes = result.wakes, local_stints = result.pair_local, interrupt_stints = result.pair_interrupts, pair_moves = result.pair_moves, late_middle = value_kinds.Time_In_Microseconds(result.median), late_worst = value_kinds.Time_In_Microseconds(result.worst), strategy = strategy})
+		system.log_fact(.Info, Strategy_Shares_Measured {least_share = share_field(least), most_share = share_field(most), work = result.work / 1_000_000, weight_one_share = share_field(result.weighted[0]), weight_two_share = share_field(result.weighted[1]), weight_four_share = share_field(result.weighted[2]), wake_stints = result.preemptions, moves = result.moves, pick = value_kinds.Time_In_Nanoseconds(result.pick), interrupt_preemption = value_kinds.Time_In_Nanoseconds(result.interrupt_preemption), strategy = strategy})
 	} else {
-		system.log_fact(.Info, Strategy_Wakes_Checked{rounds = u64(PAIR_ROUNDS_CHECKED), local_stints = result.pair_local, interrupt_stints = result.pair_interrupts, pair_moves = result.pair_moves, strategy = strategy})
-		system.log_fact(.Info, Strategy_Shares_Checked{least_share = share_field(least), most_share = share_field(most), weight_one_share = share_field(result.weighted[0]), weight_two_share = share_field(result.weighted[1]), weight_four_share = share_field(result.weighted[2]), wake_stints = result.preemptions, moves = result.moves, pick = value_kinds.Time_In_Nanoseconds(result.pick), interrupt_preemption = value_kinds.Time_In_Nanoseconds(result.interrupt_preemption), strategy = strategy})
+		system.log_fact(.Info, Strategy_Wakes_Checked {rounds = u64(PAIR_ROUNDS_CHECKED), local_stints = result.pair_local, interrupt_stints = result.pair_interrupts, pair_moves = result.pair_moves, strategy = strategy})
+		system.log_fact(.Info, Strategy_Shares_Checked {least_share = share_field(least), most_share = share_field(most), weight_one_share = share_field(result.weighted[0]), weight_two_share = share_field(result.weighted[1]), weight_four_share = share_field(result.weighted[2]), wake_stints = result.preemptions, moves = result.moves, pick = value_kinds.Time_In_Nanoseconds(result.pick), interrupt_preemption = value_kinds.Time_In_Nanoseconds(result.interrupt_preemption), strategy = strategy})
 	}
 }
 
@@ -806,11 +859,12 @@ log_result :: proc "contextless" (index: int) {
 // then if the heavier weight got more under the two strategies that use
 // weights.
 log_written :: proc "contextless" () {
-	for index in 0 ..< STRATEGY_COUNT {
-		system.log_fact(.Info, Written_Weights_Shares{weight_one_share = share_field(results[index].written[0]), weight_two_share = share_field(results[index].written[1]), weight_four_share = share_field(results[index].written[2]), strategy = strategy_field()})
+	for index in 0..<STRATEGY_COUNT {
+		system.log_fact(.Info, Written_Weights_Shares {weight_one_share = share_field(results[index].written[0]), weight_two_share = share_field(results[index].written[1]), weight_four_share = share_field(results[index].written[2]), strategy = strategy_field()})
 	}
+
 	ordered := results[0].measured && results[0].written_ordered
-	system.log_fact(.Info, Written_Weights_Ordered{verdict = verdict_field(ordered)})
+	system.log_fact(.Info, Written_Weights_Ordered {verdict = verdict_field(ordered)})
 }
 
 // The stress case: a thread changes the strategy CHANGES times while 8
@@ -828,22 +882,23 @@ change_least, change_middle, change_worst: u64
 
 changer: Changer
 
-change_run :: proc "c" (parameter: rawptr) -> ! {
-	for index in 0 ..< CHANGES {
+change_run :: proc "c" (parameter: rawptr) -> !{
+	for index in 0..<CHANGES {
 		start := system.nanoseconds()
 		changer.times[index] = system.nanoseconds() - start
-		changer.changes += 1
+		changer.changes     += 1
 		// A pause of 0 to 2 ms: some rounds fall in the same tick.
 		if index % 3 != 0 {
 			system.sleep(system.time() + u64(index % 3))
 		}
 	}
+
 	intrinsics.atomic_store(&changer.ended, 1)
 	system.word_wake(&changer.ended)
 	system.thread_stop()
 }
 
-brief :: proc "c" (parameter: rawptr) -> ! {
+brief :: proc "c" (parameter: rawptr) -> !{
 	system.thread_stop()
 }
 
@@ -857,9 +912,9 @@ Schedule_Writer :: struct {
 
 schedule_writer: Schedule_Writer
 
-schedule_write_run :: proc "c" (parameter: rawptr) -> ! {
+schedule_write_run :: proc "c" (parameter: rawptr) -> !{
 	for round := 0; intrinsics.atomic_load(&changer.ended) == 0; round += 1 {
-		for spinner in 0 ..< EQUAL_COUNT {
+		for spinner in 0..<EQUAL_COUNT {
 			schedule := op.Thread_Schedule {
 				weight  = u32(weights[(spinner + round) % 3]),
 				request = u32(500 + (round % 4) * 1000),
@@ -870,9 +925,11 @@ schedule_write_run :: proc "c" (parameter: rawptr) -> ! {
 				schedule_writer.refused += 1
 			}
 		}
+
 		// A pause, so that the writes fall at many moments of the changes.
 		system.sleep(system.time() + 1)
 	}
+
 	system.thread_stop()
 }
 
@@ -891,7 +948,7 @@ stress :: proc "contextless" () {
 		fail("the thread report did not name a spinner")
 		return
 	}
-	changer = {}
+	changer         = {}
 	thread, status := system.thread_start(change_run, nil)
 	if status != .Succeeded {
 		pair_stop()
@@ -908,40 +965,48 @@ stress :: proc "contextless" () {
 		fail("a thread did not start")
 		return
 	}
+
 	for intrinsics.atomic_load(&changer.ended) == 0 {
 		if churn, churn_status := system.thread_start(brief, nil); churn_status == .Succeeded {
 			system.thread_wait(churn)
 			stress_churned += 1
 		}
 	}
+
 	system.thread_wait(thread)
 	system.thread_wait(writing)
 	// The schedule written last is the schedule of each spinner.
-	last_schedule := op.Thread_Schedule{weight = 512, request = 2000, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
+	last_schedule   := op.Thread_Schedule {weight = 512, request = 2000, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
 	schedules_right := schedule_writer.writes != 0 && schedule_writer.refused == 0
-	for spinner in 0 ..< EQUAL_COUNT {
+
+	for spinner in 0..<EQUAL_COUNT {
 		write_status := system.thread_schedule_write(machine, schedule_writer.numbers[spinner], last_schedule)
 		schedule, read_status := system.thread_schedule_read(machine, schedule_writer.numbers[spinner])
-		schedules_right &&= write_status == .Succeeded && read_status == .Succeeded && schedule == last_schedule
+		schedules_right      &&= write_status == .Succeeded && read_status == .Succeeded && schedule == last_schedule
 	}
+
 	// After the last change, each thread still runs: the wait is for each
 	// count to grow, and the bound only ends a hang.
-	first := spinner_counts(0, EQUAL_COUNT)
+	first  := spinner_counts(0, EQUAL_COUNT)
 	rounds := intrinsics.atomic_load(&pair.rounds[0])
-	ran := false
+	ran    := false
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; !ran && system.time() < deadline; {
 		system.sleep(system.time() + 10)
 		last := spinner_counts(0, EQUAL_COUNT)
-		ran = intrinsics.atomic_load(&pair.rounds[0]) > rounds
-		for spinner in 0 ..< EQUAL_COUNT {
+		ran   = intrinsics.atomic_load(&pair.rounds[0]) > rounds
+
+		for spinner in 0..<EQUAL_COUNT {
 			ran &&= last[spinner] > first[spinner]
 		}
 	}
+
 	stress_wakes = pair.rounds[0]
 	pair_stop()
 	spinners_stop(0, EQUAL_COUNT)
 	// The slots of the threads returned to the budget.
 	after: system.Budget_Amounts
+
 	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; system.time() < deadline; {
 		after, _ = system.budget_read()
 		if after.threads == at_start.threads {
@@ -949,22 +1014,25 @@ stress :: proc "contextless" () {
 		}
 		system.sleep(system.time() + 10)
 	}
+
 	stress_changes = changer.changes
-	sorted := changer.times
-	for at in 1 ..< len(sorted) {
+	sorted        := changer.times
+
+	for at in 1..<len(sorted) {
 		for back := at; back > 0 && sorted[back - 1] > sorted[back]; back -= 1 {
 			sorted[back - 1], sorted[back] = sorted[back], sorted[back - 1]
 		}
 	}
+
 	change_least, change_middle, change_worst = sorted[0], sorted[CHANGES / 2], sorted[CHANGES - 1]
 	stress_right = ran && schedules_right && changer.changes == CHANGES && changer.refused == 0 && after.threads == at_start.threads
 	if !stress_right {
 		fail("the stress case")
 	}
 	stress_done = true
-	system.log_fact(.Info, Strategy_Set_Measured{least = value_kinds.Time_In_Nanoseconds(change_least), middle = value_kinds.Time_In_Nanoseconds(change_middle), worst = value_kinds.Time_In_Nanoseconds(change_worst)})
-	system.log_fact(.Info, Stress_Done{changes = changer.changes, churned_threads = stress_churned, wakes = stress_wakes, each_thread_ran = u64(ran), thread_slots = after.threads, thread_slots_at_start = at_start.threads, schedule_writes = schedule_writer.writes, refused_writes = schedule_writer.refused})
-	system.log_fact(.Info, Schedule_Writes_During_Changes{verdict = verdict_field(ran && schedules_right && changer.changes == CHANGES)})
+	system.log_fact(.Info, Strategy_Set_Measured {least = value_kinds.Time_In_Nanoseconds(change_least), middle = value_kinds.Time_In_Nanoseconds(change_middle), worst = value_kinds.Time_In_Nanoseconds(change_worst)})
+	system.log_fact(.Info, Stress_Done {changes = changer.changes, churned_threads = stress_churned, wakes = stress_wakes, each_thread_ran = u64(ran), thread_slots = after.threads, thread_slots_at_start = at_start.threads, schedule_writes = schedule_writer.writes, refused_writes = schedule_writer.refused})
+	system.log_fact(.Info, Schedule_Writes_During_Changes {verdict = verdict_field(ran && schedules_right && changer.changes == CHANGES)})
 }
 
 // The thread that reads and writes its own schedule, by its number.
@@ -981,7 +1049,7 @@ Own_Schedule :: struct {
 
 own_schedule: Own_Schedule
 
-own_schedule_run :: proc "c" (parameter: rawptr) -> ! {
+own_schedule_run :: proc "c" (parameter: rawptr) -> !{
 	number := system.thread_record().number
 	read_status, write_status, again_status, last_status: call_outcome.Call_Outcome
 	own_schedule.created, read_status = system.thread_schedule_read(0, number)
@@ -989,10 +1057,10 @@ own_schedule_run :: proc "c" (parameter: rawptr) -> ! {
 	write_status = system.thread_schedule_write(0, number, {weight = OWN_WEIGHT / 2, request = OWN_REQUEST / 2})
 	own_schedule.written, again_status = system.thread_schedule_read(0, number)
 	// A process only lowers: the values of the creation are refused now.
-	own_schedule.weight_raise = system.thread_schedule_write(0, number, {weight = OWN_WEIGHT})
-	own_schedule.request_raise = system.thread_schedule_write(0, number, {request = OWN_REQUEST})
+	own_schedule.weight_raise      = system.thread_schedule_write(0, number, {weight = OWN_WEIGHT})
+	own_schedule.request_raise     = system.thread_schedule_write(0, number, {request = OWN_REQUEST})
 	own_schedule.last, last_status = system.thread_schedule_read(0, number)
-	own_schedule.statuses_right = read_status == .Succeeded && write_status == .Succeeded && again_status == .Succeeded && last_status == .Succeeded
+	own_schedule.statuses_right    = read_status == .Succeeded && write_status == .Succeeded && again_status == .Succeeded && last_status == .Succeeded
 	system.thread_stop()
 }
 
@@ -1001,20 +1069,20 @@ own_schedule_run :: proc "c" (parameter: rawptr) -> ! {
 // creation are refused and change nothing; the first thread of the
 // process reads the defaults.
 own_schedules :: proc "contextless" () -> bool {
-	own_schedule = {}
+	own_schedule    = {}
 	thread, status := system.thread_start(own_schedule_run, nil, weight = OWN_WEIGHT, request = OWN_REQUEST)
 	if status != .Succeeded {
 		return false
 	}
 	system.thread_wait(thread)
 	first, first_status := system.thread_schedule_read(0, system.thread_record().number)
-	lowered := op.Thread_Schedule{weight = OWN_WEIGHT / 2, request = OWN_REQUEST / 2, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
-	as_it_must := own_schedule.statuses_right && first_status == .Succeeded
-	as_it_must &&= own_schedule.created == op.Thread_Schedule{weight = OWN_WEIGHT, request = OWN_REQUEST, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
+	lowered     := op.Thread_Schedule {weight = OWN_WEIGHT / 2, request = OWN_REQUEST / 2, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
+	as_it_must  := own_schedule.statuses_right && first_status == .Succeeded
+	as_it_must &&= own_schedule.created == op.Thread_Schedule {weight = OWN_WEIGHT, request = OWN_REQUEST, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
 	as_it_must &&= own_schedule.written == lowered && own_schedule.last == lowered
 	as_it_must &&= own_schedule.weight_raise == .Argument_Refused && own_schedule.request_raise == .Argument_Refused
-	as_it_must &&= first == op.Thread_Schedule{weight = op.WEIGHT_FULL, request = op.REQUEST_DEFAULT, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
-	system.log_fact(.Info, Own_Schedule_Read{asked_weight = u64(OWN_WEIGHT), asked_request = u64(OWN_REQUEST), read_weight = u64(own_schedule.created.weight), read_request = u64(own_schedule.created.request), half_weight = u64(OWN_WEIGHT / 2), half_request = u64(OWN_REQUEST / 2), weight_after = u64(own_schedule.written.weight), request_after = u64(own_schedule.written.request), raised_weight = u64(OWN_WEIGHT), raised_request = u64(OWN_REQUEST), weight_raise = call_outcome.Call_Outcome_Word(own_schedule.weight_raise), request_raise = call_outcome.Call_Outcome_Word(own_schedule.request_raise), kept = u64(own_schedule.last == lowered), first_weight = u64(first.weight), first_request = u64(first.request), verdict = verdict_field(as_it_must)})
+	as_it_must &&= first == op.Thread_Schedule {weight = op.WEIGHT_FULL, request = op.REQUEST_DEFAULT, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
+	system.log_fact(.Info, Own_Schedule_Read {asked_weight = u64(OWN_WEIGHT), asked_request = u64(OWN_REQUEST), read_weight = u64(own_schedule.created.weight), read_request = u64(own_schedule.created.request), half_weight = u64(OWN_WEIGHT / 2), half_request = u64(OWN_REQUEST / 2), weight_after = u64(own_schedule.written.weight), request_after = u64(own_schedule.written.request), raised_weight = u64(OWN_WEIGHT), raised_request = u64(OWN_REQUEST), weight_raise = call_outcome.Call_Outcome_Word(own_schedule.weight_raise), request_raise = call_outcome.Call_Outcome_Word(own_schedule.request_raise), kept = u64(own_schedule.last == lowered), first_weight = u64(first.weight), first_request = u64(first.request), verdict = verdict_field(as_it_must)})
 	return as_it_must
 }
 
@@ -1029,29 +1097,29 @@ schedule_refusals :: proc "contextless" () -> bool {
 		spinners_stop(0, 1)
 		return false
 	}
-	spinner := spinner_threads[0].handle
+	spinner   := spinner_threads[0].handle
 	too_heavy := system.thread_schedule_write(spinner, 0, {weight = op.WEIGHT_FULL + 1})
-	too_long := system.thread_schedule_write(spinner, 0, {request = op.REQUEST_LIMIT + 1})
+	too_long  := system.thread_schedule_write(spinner, 0, {request = op.REQUEST_LIMIT + 1})
 	// A refused write changed nothing.
 	kept, kept_status := system.thread_schedule_read(spinner, 0)
-	unchanged := kept_status == .Succeeded && kept == op.Thread_Schedule{weight = op.WEIGHT_FULL, request = op.REQUEST_DEFAULT, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
+	unchanged         := kept_status == .Succeeded && kept == op.Thread_Schedule {weight = op.WEIGHT_FULL, request = op.REQUEST_DEFAULT, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
 	// The machine with no right Schedule; the machine with Schedule and no
 	// Inspect, which names no thread; a thread handle with Inspect and no
 	// Control, which reads and does not write.
 	no_schedule, no_inspect, no_control := call_outcome.Call_Outcome.Succeeded, call_outcome.Call_Outcome.Succeeded, call_outcome.Call_Outcome.Succeeded
 	reads := false
-	if copy, status := system.give(0, machine, {.Inspect}); status == .Succeeded {
+	if copy, status := system.give(0, machine, { .Inspect }); status == .Succeeded {
 		no_schedule = system.thread_schedule_write(copy, numbers[0], {weight = 1})
 		system.close(copy)
 	}
 	blind_write := call_outcome.Call_Outcome.Succeeded
-	if copy, status := system.give(0, machine, {.Schedule}); status == .Succeeded {
+	if copy, status := system.give(0, machine, { .Schedule }); status == .Succeeded {
 		_, no_inspect = system.thread_schedule_read(copy, numbers[0])
-		blind_write = system.thread_schedule_write(copy, numbers[0], {weight = 1})
+		blind_write   = system.thread_schedule_write(copy, numbers[0], {weight = 1})
 		system.close(copy)
 	}
-	if copy, status := system.give(0, spinner, {.Inspect}); status == .Succeeded {
-		no_control = system.thread_schedule_write(copy, 0, {weight = 1})
+	if copy, status := system.give(0, spinner, { .Inspect }); status == .Succeeded {
+		no_control      = system.thread_schedule_write(copy, 0, {weight = 1})
 		_, read_status := system.thread_schedule_read(copy, 0)
 		reads = read_status == .Succeeded
 		system.close(copy)
@@ -1060,9 +1128,9 @@ schedule_refusals :: proc "contextless" () -> bool {
 	_, other_command := system.call(.Thread_Control, u64(machine), numbers[0], u64(op.Thread_Control_Command.Stop))
 	// The spinner ends: its machine number names no thread.
 	spinners_stop(0, 1)
-	ended := system.thread_schedule_write(machine, numbers[0], {weight = 1})
+	ended      := system.thread_schedule_write(machine, numbers[0], {weight = 1})
 	as_it_must := too_heavy == .Argument_Refused && too_long == .Argument_Refused && unchanged && no_schedule == .Grant_Or_Right_Missing && no_inspect == .Grant_Or_Right_Missing && blind_write == .Grant_Or_Right_Missing && no_control == .Grant_Or_Right_Missing && reads && other_command == .Argument_Refused && ended == .Nothing_Has_That_Name
-	system.log_fact(.Info, Schedule_Writes_Refused{too_heavy = call_outcome.Call_Outcome_Word(too_heavy), too_long = call_outcome.Call_Outcome_Word(too_long), kept = u64(unchanged), no_schedule = call_outcome.Call_Outcome_Word(no_schedule), no_inspect = call_outcome.Call_Outcome_Word(no_inspect), blind_write = call_outcome.Call_Outcome_Word(blind_write), no_control = call_outcome.Call_Outcome_Word(no_control), reads = u64(reads), control = call_outcome.Call_Outcome_Word(other_command), ended = call_outcome.Call_Outcome_Word(ended), verdict = verdict_field(as_it_must)})
+	system.log_fact(.Info, Schedule_Writes_Refused {too_heavy = call_outcome.Call_Outcome_Word(too_heavy), too_long = call_outcome.Call_Outcome_Word(too_long), kept = u64(unchanged), no_schedule = call_outcome.Call_Outcome_Word(no_schedule), no_inspect = call_outcome.Call_Outcome_Word(no_inspect), blind_write = call_outcome.Call_Outcome_Word(blind_write), no_control = call_outcome.Call_Outcome_Word(no_control), reads = u64(reads), control = call_outcome.Call_Outcome_Word(other_command), ended = call_outcome.Call_Outcome_Word(ended), verdict = verdict_field(as_it_must)})
 	return as_it_must
 }
 
@@ -1075,13 +1143,15 @@ schedule_refusals :: proc "contextless" () -> bool {
 // schedule that the thread had.
 other_process_schedule :: proc "contextless" () -> bool {
 	slot, serial: u64
-	for index in u64(1) ..< system_report().process_slots {
+
+	for index in u64(1)..<system_report().process_slots {
 		report, status := process_report(index)
 		if status == .Succeeded && system.name_of(report.name[:]) == "root" && report.state != .Stopped && report.state != .None && report.process_serial != self_serial {
 			slot, serial = index, report.process_serial
 			break
 		}
 	}
+
 	number: u64
 	if slot != 0 && threads_of(slot, serial) {
 		for &item in thread_table.threads[:min(thread_table.count, op.THREAD_REPORT_CAPACITY)] {
@@ -1093,18 +1163,18 @@ other_process_schedule :: proc "contextless" () -> bool {
 	as_it_must := false
 	if number != 0 {
 		before, before_status := system.thread_schedule_read(machine, number)
-		changed := before
-		changed.request = before.request == 2999 ? 2998 : 2999
-		write_status := before_status == .Succeeded ? system.thread_schedule_write(machine, number, changed) : call_outcome.Call_Outcome.Wrong_State
+		changed        := before
+		changed.request = before.request == 2999 ?2998: 2999
+		write_status   := before_status == .Succeeded ?system.thread_schedule_write(machine, number, changed): call_outcome.Call_Outcome.Wrong_State
 		after, after_status := system.thread_schedule_read(machine, number)
-		restore_status := before_status == .Succeeded ? system.thread_schedule_write(machine, number, before) : call_outcome.Call_Outcome.Wrong_State
+		restore_status      := before_status == .Succeeded ?system.thread_schedule_write(machine, number, before): call_outcome.Call_Outcome.Wrong_State
 		restored, restored_status := system.thread_schedule_read(machine, number)
-		again, again_status := process_report(slot)
-		as_it_must = before_status == .Succeeded && write_status == .Succeeded && after_status == .Succeeded && restore_status == .Succeeded && restored_status == .Succeeded
+		again, again_status       := process_report(slot)
+		as_it_must   = before_status == .Succeeded && write_status == .Succeeded && after_status == .Succeeded && restore_status == .Succeeded && restored_status == .Succeeded
 		as_it_must &&= after == changed && restored == before
 		as_it_must &&= again_status == .Succeeded && again.process_serial == serial
 	}
-	system.log_fact(.Info, Other_Process_Schedule{verdict = verdict_field(as_it_must)})
+	system.log_fact(.Info, Other_Process_Schedule {verdict = verdict_field(as_it_must)})
 	return as_it_must
 }
 
@@ -1125,7 +1195,7 @@ Limited_Child :: struct {
 
 limited_child: Limited_Child
 
-limited_child_run :: proc "c" (parameter: rawptr) -> ! {
+limited_child_run :: proc "c" (parameter: rawptr) -> !{
 	number := system.thread_record().number
 	limited_child.schedule, limited_child.read = system.thread_schedule_read(0, number)
 	limited_child.raise = system.thread_schedule_write(0, number, {weight = op.WEIGHT_FULL})
@@ -1141,53 +1211,55 @@ weight_limits :: proc "contextless" () -> bool {
 	LIMIT :: WEIGHT_LIMIT_OF_THE_CASE
 	number := system.thread_record().number
 	// The new-thread weight limit 0 of the write is the weight limit.
-	limited := op.Thread_Schedule{weight = LIMIT, request = op.REQUEST_DEFAULT, weight_limit = LIMIT, new_thread_weight_limit = LIMIT}
-	lowered := system.thread_schedule_write(machine, self_machine_number, {weight_limit = LIMIT})
+	limited         := op.Thread_Schedule {weight = LIMIT, request = op.REQUEST_DEFAULT, weight_limit = LIMIT, new_thread_weight_limit = LIMIT}
+	lowered         := system.thread_schedule_write(machine, self_machine_number, {weight_limit = LIMIT})
 	now, now_status := system.thread_schedule_read(0, number)
 	error: errors.Error_Record
-	raise := system.thread_schedule_write(0, number, {weight = op.WEIGHT_FULL}, &error)
+	raise        := system.thread_schedule_write(0, number, {weight = op.WEIGHT_FULL}, &error)
 	record_right := error.kind == i64(errors.Kind.Refused) && error.unit == i64(errors.Unit.Kernel_Status) && error.operation == i64(op.Operation.Thread_Control) && error.found == i64(call_outcome.Call_Outcome.Argument_Refused)
 	// The two limits of the record of an own write are not read: the
 	// thread keeps its limits, and the weight 0 is the limit.
 	ignored := system.thread_schedule_write(0, number, {weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL})
 	kept, kept_status := system.thread_schedule_read(0, number)
-	first_right := lowered == .Succeeded && now_status == .Succeeded && now == limited && raise == .Argument_Refused && record_right && ignored == .Succeeded && kept_status == .Succeeded && kept == limited
+	first_right       := lowered == .Succeeded && now_status == .Succeeded && now == limited && raise == .Argument_Refused && record_right && ignored == .Succeeded && kept_status == .Succeeded && kept == limited
 	// The same weight again and a lower one are accepted. The full weight
 	// and the weight of the limit are refused then: a process only lowers.
 	// Only the machine handle gives the weight of the limit back.
 	accepted, refused, machine_raises, above: u64
-	for _ in 0 ..< LIMIT_ROUNDS {
+
+	for _ in 0..<LIMIT_ROUNDS {
 		accepted += u64(system.thread_schedule_write(0, number, {weight = LIMIT}) == .Succeeded)
 		accepted += u64(system.thread_schedule_write(0, number, {weight = 1}) == .Succeeded)
-		refused += u64(system.thread_schedule_write(0, number, {weight = op.WEIGHT_FULL}) == .Argument_Refused)
-		refused += u64(system.thread_schedule_write(0, number, {weight = LIMIT}) == .Argument_Refused)
+		refused  += u64(system.thread_schedule_write(0, number, {weight = op.WEIGHT_FULL}) == .Argument_Refused)
+		refused  += u64(system.thread_schedule_write(0, number, {weight = LIMIT}) == .Argument_Refused)
 		// The refused writes changed nothing: the weight is still 1.
 		after_refusal, after_status := system.thread_schedule_read(0, number)
-		machine_raises += u64(system.thread_schedule_write(machine, self_machine_number, {weight_limit = LIMIT}) == .Succeeded)
+		machine_raises    += u64(system.thread_schedule_write(machine, self_machine_number, {weight_limit = LIMIT}) == .Succeeded)
 		last, last_status := system.thread_schedule_read(0, number)
 		if after_status != .Succeeded || after_refusal.weight != 1 || after_refusal.weight_limit != LIMIT || last_status != .Succeeded || last != limited {
 			above += 1
 		}
 	}
+
 	rounds_right := accepted == 2 * LIMIT_ROUNDS && refused == 2 * LIMIT_ROUNDS && machine_raises == LIMIT_ROUNDS && above == 0
-	system.log_fact(.Info, Weight_Limit_Written{limit = u64(LIMIT), weight = u64(now.weight), raise = call_outcome.Call_Outcome_Word(raise), record_right = u64(record_right), kept = u64(kept == limited), verdict = verdict_field(first_right)})
-	system.log_fact(.Info, Weight_Limit_Rounds{limit = u64(LIMIT), rounds = u64(LIMIT_ROUNDS), round_weight = u64(LIMIT), last_round_weight = u64(LIMIT), machine_weight = u64(LIMIT), accepted = accepted, refused = refused, machine_raises = machine_raises, above = above, verdict = verdict_field(rounds_right)})
+	system.log_fact(.Info, Weight_Limit_Written {limit = u64(LIMIT), weight = u64(now.weight), raise = call_outcome.Call_Outcome_Word(raise), record_right = u64(record_right), kept = u64(kept == limited), verdict = verdict_field(first_right)})
+	system.log_fact(.Info, Weight_Limit_Rounds {limit = u64(LIMIT), rounds = u64(LIMIT_ROUNDS), round_weight = u64(LIMIT), last_round_weight = u64(LIMIT), machine_weight = u64(LIMIT), accepted = accepted, refused = refused, machine_raises = machine_raises, above = above, verdict = verdict_field(rounds_right)})
 
 	// A new thread: a weight above the limit is refused; with the weight
 	// 0 it has the limit as its weight and as its limit.
-	limited_child = {read = .Wrong_State, raise = .Succeeded}
-	_, too_heavy := system.thread_start(brief, nil, weight = LIMIT + 1)
+	limited_child        = {read = .Wrong_State, raise = .Succeeded}
+	_, too_heavy        := system.thread_start(brief, nil, weight = LIMIT + 1)
 	child, child_status := system.thread_start(limited_child_run, nil)
 	if child_status == .Succeeded {
 		system.thread_wait(child)
 	}
 	child_right := too_heavy == .Argument_Refused && child_status == .Succeeded && limited_child.read == .Succeeded && limited_child.schedule == limited && limited_child.raise == .Argument_Refused
 	// The machine handle gives the full limit back, on each path.
-	full := op.Thread_Schedule{weight = op.WEIGHT_FULL, request = op.REQUEST_DEFAULT, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
+	full   := op.Thread_Schedule {weight = op.WEIGHT_FULL, request = op.REQUEST_DEFAULT, weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL}
 	raised := system.thread_schedule_write(machine, self_machine_number, {})
 	restored, restored_status := system.thread_schedule_read(0, number)
 	restored_right := raised == .Succeeded && restored_status == .Succeeded && restored == full
-	system.log_fact(.Info, Under_Weight_Limit{limit = u64(LIMIT), heavier_weight = u64(LIMIT + 1), too_heavy = call_outcome.Call_Outcome_Word(too_heavy), child_weight = u64(limited_child.schedule.weight), child_limit = u64(limited_child.schedule.weight_limit), child_raise = call_outcome.Call_Outcome_Word(limited_child.raise), restored_weight = u64(restored.weight), verdict = verdict_field(child_right && restored_right)})
+	system.log_fact(.Info, Under_Weight_Limit {limit = u64(LIMIT), heavier_weight = u64(LIMIT + 1), too_heavy = call_outcome.Call_Outcome_Word(too_heavy), child_weight = u64(limited_child.schedule.weight), child_limit = u64(limited_child.schedule.weight_limit), child_raise = call_outcome.Call_Outcome_Word(limited_child.raise), restored_weight = u64(restored.weight), verdict = verdict_field(child_right && restored_right)})
 	return first_right && rounds_right && child_right && restored_right
 }
 
@@ -1203,13 +1275,13 @@ OWING_ROUNDS :: 100
 
 // What the rounds saw: the last three values are measures.
 Owing_Result :: struct {
-	rounds:    u64, // The rounds that ran.
-	changed:   u64, // Writes of the process after which the reported lag was another number.
-	raised:    u64, // Raises of the process that the kernel did not refuse.
-	not_new:   u64, // Raises through the machine handle after which the lag was not 0.
-	owing:     u64, // Rounds where the held thread owed time.
-	owed:      u64, // Rounds where it was owed time.
-	largest:   u64, // The most that it owed, in weighted cycles.
+	rounds:  u64, // The rounds that ran.
+	changed: u64, // Writes of the process after which the reported lag was another number.
+	raised:  u64, // Raises of the process that the kernel did not refuse.
+	not_new: u64, // Raises through the machine handle after which the lag was not 0.
+	owing:   u64, // Rounds where the held thread owed time.
+	owed:    u64, // Rounds where it was owed time.
+	largest: u64, // The most that it owed, in weighted cycles.
 }
 
 // thread_item gives the record of a thread of this process in a new
@@ -1218,11 +1290,13 @@ thread_item :: proc "contextless" (number: u32) -> ^op.Thread_Report {
 	if self_slot == 0 || !threads_of(self_slot, self_serial) {
 		return nil
 	}
+
 	for &item in thread_table.threads[:min(thread_table.count, op.THREAD_REPORT_CAPACITY)] {
 		if item.number == number && item.state != .Stopped {
 			return &item
 		}
 	}
+
 	return nil
 }
 
@@ -1245,12 +1319,15 @@ spinner_with_company :: proc "contextless" (count: int) -> int {
 		return 0
 	}
 	items := thread_table.threads[:min(thread_table.count, op.THREAD_REPORT_CAPACITY)]
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		number := intrinsics.atomic_load(&spinners[index].number) - 1
+
 		for &item in items {
 			if item.number != number || item.processor == 0 {
 				continue
 			}
+
 			for &other in items {
 				if other.number != number && other.queued == 1 && other.home == item.processor - 1 {
 					return index
@@ -1258,6 +1335,7 @@ spinner_with_company :: proc "contextless" (count: int) -> int {
 			}
 		}
 	}
+
 	return 0
 }
 
@@ -1282,7 +1360,7 @@ spinner_with_company :: proc "contextless" (count: int) -> int {
 // checks nothing.
 owing_kept :: proc "contextless" (processors: u64) -> bool {
 	if processors >= SPINNER_LIMIT {
-		system.log_fact(.Info, Lag_Not_Checked{processors = u64(SPINNER_LIMIT)})
+		system.log_fact(.Info, Lag_Not_Checked {processors = u64(SPINNER_LIMIT)})
 		return true
 	}
 	result: Owing_Result
@@ -1291,6 +1369,7 @@ owing_kept :: proc "contextless" (processors: u64) -> bool {
 	started := spinners_start(0, count, full_weight) && spinner_machine_numbers(0, count, &numbers)
 	wrong_rounds: u64
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+
 	for started && wrong_rounds == 0 && (result.rounds < OWING_ROUNDS || result.owing == 0) && system.time() < deadline {
 		target := spinner_with_company(count)
 		thread := spinner_threads[target].handle
@@ -1300,33 +1379,35 @@ owing_kept :: proc "contextless" (processors: u64) -> bool {
 			ran_before = item.run_time
 		}
 		round_right := system.thread_schedule_write(thread, 0, {weight = 1}) == .Succeeded
+
 		// The wait is for a count of the kernel; the bound only ends a hang.
 		for ran := false; round_right && !ran && system.time() < deadline; {
 			system.sleep(system.time() + 1)
 			item := thread_item(number)
-			ran = item != nil && item.run_time > ran_before
+			ran   = item != nil && item.run_time > ran_before
 		}
+
 		_, stop_status := system.call(.Thread_Control, u64(thread), 0, u64(op.Thread_Control_Command.Stop))
 		if stop_status == .Succeeded {
-			first, held := held_lag(number)
+			first, held  := held_lag(number)
 			round_right &&= held
 			// The process: a raise is refused, a lower request is accepted.
 			raise := system.thread_schedule_write(thread, 0, {weight = op.WEIGHT_FULL})
 			after_raise, held_after_raise := held_lag(number)
 			lower := system.thread_schedule_write(thread, 0, {request = 1})
 			after_lower, held_after_lower := held_lag(number)
-			round_right &&= held_after_raise && held_after_lower && lower == .Succeeded
-			result.raised += u64(raise != .Argument_Refused)
+			round_right   &&= held_after_raise && held_after_lower && lower == .Succeeded
+			result.raised  += u64(raise != .Argument_Refused)
 			result.changed += u64(after_raise != first) + u64(after_lower != first)
 			// The machine handle: the full weight and the default request.
 			by_machine := system.thread_schedule_write(machine, numbers[target], {})
 			after_machine, held_after_machine := held_lag(number)
-			round_right &&= by_machine == .Succeeded && held_after_machine
-			result.not_new += u64(after_machine != 0)
+			round_right     &&= by_machine == .Succeeded && held_after_machine
+			result.not_new   += u64(after_machine != 0)
 			_, resume_status := system.call(.Thread_Control, u64(thread), 0, u64(op.Thread_Control_Command.Resume))
-			round_right &&= resume_status == .Succeeded
+			round_right     &&= resume_status == .Succeeded
 			if first < 0 {
-				result.owing += 1
+				result.owing  += 1
 				result.largest = max(result.largest, u64(-first))
 			} else if first > 0 {
 				result.owed += 1
@@ -1335,12 +1416,13 @@ owing_kept :: proc "contextless" (processors: u64) -> bool {
 			round_right = false
 		}
 		result.rounds += 1
-		wrong_rounds += u64(!round_right)
+		wrong_rounds  += u64(!round_right)
 	}
+
 	spinners_stop(0, count)
-	ran_all := started && wrong_rounds == 0 && result.rounds >= OWING_ROUNDS
+	ran_all    := started && wrong_rounds == 0 && result.rounds >= OWING_ROUNDS
 	as_it_must := ran_all && result.owing != 0 && result.changed == 0 && result.raised == 0 && result.not_new == 0
-	ending := "as it must"
+	ending     := "as it must"
 	switch {
 	case !ran_all:
 		ending = "a round did not run: WRONG"
@@ -1349,8 +1431,8 @@ owing_kept :: proc "contextless" (processors: u64) -> bool {
 	case !as_it_must:
 		ending = "WRONG"
 	}
-	system.log_fact(.Info, Owing_Rounds_Done{rounds = u64(OWING_ROUNDS), raised = result.raised, changed = result.changed, not_new = result.not_new, verdict_words = value_kinds.text_field(ending, 64)})
-	system.log_fact(.Info, Lag_Measured{rounds = result.rounds, owing = result.owing, owed = result.owed, largest = result.largest})
+	system.log_fact(.Info, Owing_Rounds_Done {rounds = u64(OWING_ROUNDS), raised = result.raised, changed = result.changed, not_new = result.not_new, verdict_words = value_kinds.text_field(ending, 64)})
+	system.log_fact(.Info, Lag_Measured {rounds = result.rounds, owing = result.owing, owed = result.owed, largest = result.largest})
 	return as_it_must
 }
 
@@ -1378,7 +1460,7 @@ CARD_TITLE :: graphics.TITLE
 CARD_INSIDE :: graphics.MARGIN
 
 @(rodata)
-strategy_shades := [STRATEGY_COUNT]u32{150}
+strategy_shades := [STRATEGY_COUNT]u32 {150}
 
 strategy_color :: proc "contextless" (index: int) -> graphics.Color {
 	return graphics.shade(graphics.colors.kernel, strategy_shades[index])
@@ -1387,7 +1469,7 @@ strategy_color :: proc "contextless" (index: int) -> graphics.Color {
 // The window is built with the interface package (docs/INTERFACE.md).
 window_memory: interface.Window_Memory(1024, 16384)
 frame_table: ^interface.Draw_Table // The table of the frame that draw builds.
-WHOLE :: interface.Area{0, 0, WIDTH, HEIGHT}
+WHOLE :: interface.Area {0, 0, WIDTH, HEIGHT}
 scheduler_layout_tree: layout.Box_Tree
 scheduler_tokens: layout.Element_Tokens
 
@@ -1423,25 +1505,27 @@ scheduler_window_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, he
 	if tree == nil || width <= 0 || height <= 0 || width > layout.LENGTH_LIMIT || height > layout.LENGTH_LIMIT {
 		return {}, false
 	}
-	if layout.tree_begin(tree, i32(width), i32(height), {child_axis = .Y, padding = {.X = tokens.gap, .Y = tokens.gap}, gap = tokens.gap}) != .Done {
+	if layout.tree_begin(tree, i32(width), i32(height), { child_axis = .Y, padding = { .X = tokens.gap, .Y = tokens.gap }, gap = tokens.gap }) != .Done {
 		return {}, false
 	}
-	head_box, sh := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.px(HEAD_HEIGHT)}, child_axis = .X, padding = {.X = tokens.margin, .Y = tokens.gap}})
-	_, sl := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.fill()}})
-	_, sr := layout.box_open(tree, {size = {.X = layout.px(i32(STRATEGY_COUNT * (TILE_WIDTH + MARGIN) + VIEW_BUTTON_WIDTH)), .Y = layout.fill()}, child_axis = .Y, gap = tokens.gap})
+	head_box, sh  := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.px(HEAD_HEIGHT)}, child_axis = .X, padding = {.X = tokens.margin, .Y = tokens.gap}})
+	_, sl         := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.fill()}})
+	_, sr         := layout.box_open(tree, {size = {.X = layout.px(i32(STRATEGY_COUNT * (TILE_WIDTH + MARGIN) + VIEW_BUTTON_WIDTH)), .Y = layout.fill()}, child_axis = .Y, gap = tokens.gap})
 	hint_box, sht := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(24)}})
-	_, sb := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.px(TILE_HEIGHT)}, child_axis = .X, gap = tokens.gap})
+	_, sb         := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.px(TILE_HEIGHT)}, child_axis = .X, gap = tokens.gap})
 	if sh != .Done || sl != .Done || sr != .Done || sht != .Done || sb != .Done {
 		return {}, false
 	}
 	tile_boxes: [STRATEGY_COUNT]layout.Box_Index
-	for i in 0 ..< STRATEGY_COUNT {
+
+	for i in 0..<STRATEGY_COUNT {
 		st: layout.Box_Status
 		tile_boxes[i], st = layout.box_add(tree, {size = {.X = layout.px(TILE_WIDTH), .Y = layout.fill()}})
 		if st != .Done {
 			return {}, false
 		}
 	}
+
 	vb_box, svb := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.fill()}})
 	if svb != .Done || layout.box_close(tree) != .Done || layout.box_close(tree) != .Done || layout.box_close(tree) != .Done {
 		return {}, false
@@ -1455,11 +1539,11 @@ scheduler_window_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, he
 			return {}, false
 		}
 	} else {
-		meas_h := MEASURES_HEIGHT - (measure_rows ? 0 : 3 * ROW)
+		meas_h := MEASURES_HEIGHT - (measure_rows ?0: 3 * ROW)
 		proc_h := CARD_TITLE + 24 + clamp(shown_procs, 0, 4) * 20 + 8
 		sm, sp, ss: layout.Box_Status
-		meas_box, sm = layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(i32(meas_h))}})
-		proc_box, sp = layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(i32(proc_h))}})
+		meas_box, sm   = layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(i32(meas_h))}})
+		proc_box, sp   = layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.px(i32(proc_h))}})
 		stress_box, ss = layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.fill()}})
 		if sm != .Done || sp != .Done || ss != .Done {
 			return {}, false
@@ -1470,36 +1554,38 @@ scheduler_window_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, he
 	}
 	places.head_card = area_of(tree, head_box)
 	places.head_hint = area_of(tree, hint_box)
-	for i in 0 ..< STRATEGY_COUNT {
+
+	for i in 0..<STRATEGY_COUNT {
 		places.strategy_tiles[i] = area_of(tree, tile_boxes[i])
 	}
+
 	places.view_button = area_of(tree, vb_box)
 	if view_mode == .Shares {
 		places.shares_card = area_of(tree, shares_box)
 	} else {
-		places.measures_card = area_of(tree, meas_box)
+		places.measures_card   = area_of(tree, meas_box)
 		places.processors_card = area_of(tree, proc_box)
-		places.stress_card = area_of(tree, stress_box)
-		m_inside := layout.Rect{
+		places.stress_card     = area_of(tree, stress_box)
+		m_inside := layout.Rect {
 			x      = i32(places.measures_card.x + CARD_INSIDE),
 			y      = i32(places.measures_card.y + CARD_TITLE),
 			width  = i32(max(places.measures_card.width - 2 * CARD_INSIDE, 0)),
 			height = i32(max(places.measures_card.height - CARD_TITLE - CARD_INSIDE, 0)),
 		}
-		m_cols := [STRATEGY_COUNT + 1]layout.Table_Column{
+		m_cols := [STRATEGY_COUNT + 1]layout.Table_Column {
 			{width = LABEL_WIDTH},
 			{weight = 1, least = COLUMN_WIDTH},
 		}
 		if layout.table_columns(m_cols[:], places.measures_cols[:], m_inside, 0) != .Done {
 			return {}, false
 		}
-		p_inside := layout.Rect{
+		p_inside := layout.Rect {
 			x      = i32(places.processors_card.x + CARD_INSIDE),
 			y      = i32(places.processors_card.y + CARD_TITLE),
 			width  = i32(max(places.processors_card.width - 2 * CARD_INSIDE, 0)),
 			height = i32(max(places.processors_card.height - CARD_TITLE - CARD_INSIDE, 0)),
 		}
-		p_cols := [6]layout.Table_Column{
+		p_cols := [6]layout.Table_Column {
 			{weight = 1, least = 80},
 			{weight = 1, least = 80},
 			{weight = 1, least = 80},
@@ -1564,7 +1650,7 @@ view: View
 shown_processors: u64
 
 view_toggle :: proc "contextless" () {
-	view = view == .Strategies ? .Shares : .Strategies
+	view = view == .Strategies ? .Shares: .Strategies
 }
 
 policy_toggle :: proc "contextless" () {
@@ -1603,7 +1689,7 @@ share_cell :: proc "contextless" (buffer: []u8, row: ^Process_Row, column: int, 
 }
 
 @(rodata)
-share_headers := [SHARE_COLUMNS]string{"process", "threads that count", "process weight", "weight of each thread", "share, last period"}
+share_headers := [SHARE_COLUMNS]string {"process", "threads that count", "process weight", "weight of each thread", "share, last period"}
 
 // draw_shares draws the view of the shares: the state of the share policy
 // with its button, then one row for each process. The width of each
@@ -1613,12 +1699,12 @@ draw_shares :: proc "contextless" (frame: ^interface.Frame, card_area: interface
 	system.lock(&policy_lock)
 	round_drawn = round_shown
 	system.unlock(&policy_lock)
-	round := &round_drawn
+	round  := &round_drawn
 	inside := card(frame, card_area.x, card_area.y, card_area.width, card_area.height, "SHARES", "Thread_Table_Report, Process_Report.run_time")
 	line: [96]u8
 
 	// The policy: a button, and what it does now.
-	on := intrinsics.atomic_load(&policy_wanted) != 0
+	on     := intrinsics.atomic_load(&policy_wanted) != 0
 	button := interface.element_interact(frame, interface.identity("share policy"), {inside.x, inside.y, POLICY_BUTTON_WIDTH, POLICY_BUTTON_HEIGHT}, .Button)
 	if button.activated {
 		policy_toggle()
@@ -1627,15 +1713,15 @@ draw_shares :: proc "contextless" (frame: ^interface.Frame, card_area: interface
 		block(inside, 0, 0, POLICY_BUTTON_WIDTH, POLICY_BUTTON_HEIGHT, graphics.shade(graphics.colors.process, 120), graphics.shade(graphics.colors.process, 70))
 		write(inside, 12, 4, "policy on", graphics.colors.background)
 	} else {
-		fill(inside, 0, 0, POLICY_BUTTON_WIDTH, POLICY_BUTTON_HEIGHT, button.under_pointer ? graphics.shade(graphics.colors.track, 130) : graphics.colors.track)
+		fill(inside, 0, 0, POLICY_BUTTON_WIDTH, POLICY_BUTTON_HEIGHT, button.under_pointer ?graphics.shade(graphics.colors.track, 130): graphics.colors.track)
 		fill(inside, 0, POLICY_BUTTON_HEIGHT - 2, POLICY_BUTTON_WIDTH, 2, graphics.colors.process)
 		write(inside, 12, 4, "policy off", graphics.colors.text)
 	}
 	if button.focused {
 		fill(inside, 0, 0, POLICY_BUTTON_WIDTH, 2, graphics.COLOR_WHITE)
 	}
-	about := on ? string("each process has its weight, divided between its threads that count; scheduler.share sets it") : string("each thread has the weight that its process asked; the key P, or scheduler.policy(1)")
-	write(inside, POLICY_BUTTON_WIDTH + 16, 4, about, on ? graphics.colors.text : graphics.colors.dim)
+	about := on ?string("each process has its weight, divided between its threads that count; scheduler.share sets it"): string("each thread has the weight that its process asked; the key P, or scheduler.policy(1)")
+	write(inside, POLICY_BUTTON_WIDTH + 16, 4, about, on ?graphics.colors.text: graphics.colors.dim)
 	write(inside, 0, 32, system.format(line[:], "round ", round.number, ": ", u64(round.count), " processes, ", round.threads, " threads, ", round.writes, " writes, ", round.duration / 1000, " us"), graphics.colors.dim)
 
 	// The rows that have room, and one line for the others.
@@ -1646,46 +1732,58 @@ draw_shares :: proc "contextless" (frame: ^interface.Frame, card_area: interface
 	}
 	// The width of each column of text: its header and each of its cells.
 	widths: [SHARE_COLUMNS]int
-	for column in 0 ..< SHARE_COLUMNS {
+
+	for column in 0..<SHARE_COLUMNS {
 		// The header of the last column is over the bar too.
 		if column < SHARE_COLUMNS - 1 {
 			widths[column] = interface.text_measured_width(frame.table, {}, share_headers[column])
 		}
+
 		for &row in round.rows[:rows] {
 			widths[column] = max(widths[column], interface.text_measured_width(frame.table, {}, share_cell(line[:], &row, column, round.elapsed, shown_processors)))
 		}
 	}
+
 	places: [SHARE_COLUMNS]int
-	for column in 1 ..< SHARE_COLUMNS {
+
+	for column in 1..<SHARE_COLUMNS {
 		places[column] = places[column - 1] + widths[column - 1] + SHARE_GAP
 	}
-	bar_x := places[SHARE_COLUMNS - 1] + widths[SHARE_COLUMNS - 1] + SHARE_GAP
+
+	bar_x     := places[SHARE_COLUMNS - 1] + widths[SHARE_COLUMNS - 1] + SHARE_GAP
 	bar_width := inside.width - bar_x
-	for column in 0 ..< SHARE_COLUMNS {
+
+	for column in 0..<SHARE_COLUMNS {
 		// The header of the last column has the room of its column and of
 		// the bar: it is written only when it fits there.
 		if column < SHARE_COLUMNS - 1 || interface.text_measured_width(frame.table, {}, share_headers[column]) <= inside.width - places[column] {
 			write(inside, places[column], SHARE_ROWS_Y - SHARE_ROW - 4, share_headers[column], graphics.colors.dim)
 		}
 	}
+
 	most: u64 = 1
+
 	for &row in round.rows[:rows] {
 		most = max(most, row.ran)
 	}
+
 	for &row, index in round.rows[:rows] {
 		y := SHARE_ROWS_Y + index * SHARE_ROW
-		for column in 0 ..< SHARE_COLUMNS {
+
+		for column in 0..<SHARE_COLUMNS {
 			color := graphics.Color(graphics.colors.text)
 			if column == 2 && row.weight != op.WEIGHT_FULL {
 				color = graphics.colors.boot_program
 			}
 			write(inside, places[column], y, share_cell(line[:], &row, column, round.elapsed, shown_processors), color)
 		}
+
 		// The bar: the process with the most processor time has the whole bar.
 		if bar_width >= 64 {
 			bar(inside, bar_x, y + 4, bar_width, 8, int(row.ran * u64(bar_width) / most), graphics.colors.kernel)
 		}
 	}
+
 	if round.count > rows {
 		write(inside, 0, SHARE_ROWS_Y + rows * SHARE_ROW, system.format(line[:], u64(round.count - rows), " more processes, each with less processor time in the last period"), graphics.colors.dim)
 	}
@@ -1704,13 +1802,13 @@ MEASURES_HEIGHT :: CARD_TITLE + 24 + 6 * ROW + 2 * CHART + 8
 
 draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, processors: u64) {
 	frame_value := interface.window_frame_start(&window_memory, window)
-	frame := &frame_value
-	frame_table = frame.table
+	frame       := &frame_value
+	frame_table  = frame.table
 	scheduler_tokens, _ = layout.tokens_for(graphics.appearance, .Standard)
-	whole := interface.Area{0, 0, window.width, window.height}
+	whole := interface.Area {0, 0, window.width, window.height}
 	interface.background(frame, whole)
 	measure_rows := system.measure_run()
-	shown := min(processors, 4)
+	shown        := min(processors, 4)
 	places := scheduler_window_layout(&scheduler_layout_tree, window.width, window.height, view, measure_rows, int(shown), scheduler_tokens) or {
 		interface.window_frame_end(&window_memory.drawing, frame, window)
 		return
@@ -1718,16 +1816,17 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 	line: [96]u8
 
 	// The head: the one kernel strategy (EEVDF).
-	head := card(frame, places.head_card.x, places.head_card.y, places.head_card.width, places.head_card.height, "SCHEDULER", "EEVDF")
+	head   := card(frame, places.head_card.x, places.head_card.y, places.head_card.width, places.head_card.height, "SCHEDULER", "EEVDF")
 	in_use := 0
-	after := large(head, 0, 0, "EEVDF", strategy_color(0))
+	after  := large(head, 0, 0, "EEVDF", strategy_color(0))
 	write(head, after + 16, 0, "in use", scheduler_tokens.text_dim)
 	write(whole, places.head_hint.x, places.head_hint.y + 4, "the key S: the shares", scheduler_tokens.text_dim)
-	for index in 0 ..< STRATEGY_COUNT {
-		tile_area := places.strategy_tiles[index]
-		color := strategy_color(index)
+
+	for index in 0..<STRATEGY_COUNT {
+		tile_area     := places.strategy_tiles[index]
+		color         := strategy_color(index)
 		tile_identity := interface.identity_with(interface.identity("strategy"), index)
-		tile := interface.element_interact(frame, tile_identity, tile_area, .Button)
+		tile  := interface.element_interact(frame, tile_identity, tile_area, .Button)
 		label := "1  EEVDF"
 		if index == in_use {
 			block(whole, tile_area.x, tile_area.y, tile_area.width, tile_area.height, graphics.shade(color, 120), graphics.shade(color, 70))
@@ -1737,15 +1836,16 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 			fill(whole, tile_area.x, tile_area.y, tile_area.width, 2, scheduler_tokens.focus_outline)
 		}
 	}
+
 	// The button of the view names the view that it opens.
 	vb := places.view_button
 	view_button := interface.element_interact(frame, interface.identity("view"), vb, .Button)
 	if view_button.activated {
 		view_toggle()
 	}
-	fill(whole, vb.x, vb.y, vb.width, vb.height, view_button.under_pointer ? graphics.shade(scheduler_tokens.surface_track, 130) : scheduler_tokens.surface_track)
+	fill(whole, vb.x, vb.y, vb.width, vb.height, view_button.under_pointer ?graphics.shade(scheduler_tokens.surface_track, 130): scheduler_tokens.surface_track)
 	fill(whole, vb.x, vb.y + vb.height - 2, vb.width, 2, scheduler_tokens.expected)
-	write(whole, vb.x + 8, vb.y + 12, view == .Strategies ? "shares" : "checks", scheduler_tokens.text)
+	write(whole, vb.x + 8, vb.y + 12, view == .Strategies ?"shares": "checks", scheduler_tokens.text)
 	if view_button.focused {
 		fill(whole, vb.x, vb.y, vb.width, 2, scheduler_tokens.focus_outline)
 	}
@@ -1760,22 +1860,27 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 	col_x :: proc "contextless" (area: interface.Area, place: layout.Table_Column_Place) -> int {
 		return int(place.x) - area.x
 	}
-	for index in 0 ..< STRATEGY_COUNT {
+
+	for index in 0..<STRATEGY_COUNT {
 		x := col_x(inside, places.measures_cols[index + 1])
 		fill(inside, x, 0, 4, 16, strategy_color(index))
 		write(inside, x + 12, 0, "EEVDF", strategy_color(index))
 	}
+
 	most_wakes, most_worst, most_work: u64 = 1, 1, 1
+
 	for result in results {
 		most_wakes = max(most_wakes, result.wakes)
 		most_worst = max(most_worst, result.worst)
-		most_work = max(most_work, result.work)
+		most_work  = max(most_work, result.work)
 	}
+
 	y := 24
 	number_row :: proc "contextless" (area: interface.Area, cols: []layout.Table_Column_Place, y: int, label: string, values: [STRATEGY_COUNT]u64, most: u64, unit: string) {
 		write(area, 0, y, label, scheduler_tokens.text_dim)
 		line: [48]u8
-		for index in 0 ..< STRATEGY_COUNT {
+
+		for index in 0..<STRATEGY_COUNT {
 			x := int(cols[index + 1].x) - area.x
 			if !results[index].measured {
 				write(area, x, y, "not measured yet", scheduler_tokens.text_dim)
@@ -1787,87 +1892,101 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 			}
 		}
 	}
+
 	values :: proc "contextless" (field: proc "contextless" (result: ^Result) -> u64) -> (out: [STRATEGY_COUNT]u64) {
-		for index in 0 ..< STRATEGY_COUNT {
+		for index in 0..<STRATEGY_COUNT {
 			out[index] = field(&results[index])
 		}
+
 		return out
 	}
 	if measure_rows {
-		number_row(inside, places.measures_cols[:], y, "wakes in one second", values(proc "contextless" (result: ^Result) -> u64 {return result.wakes}), most_wakes, "")
+		number_row(inside, places.measures_cols[:], y, "wakes in one second", values(proc "contextless" (result: ^Result) -> u64 { return result.wakes }), most_wakes, "")
 		y += ROW
 	}
 	if measure_rows {
-		number_row(inside, places.measures_cols[:], y, "late wake, middle", values(proc "contextless" (result: ^Result) -> u64 {return result.median}), most_worst, " us")
+		number_row(inside, places.measures_cols[:], y, "late wake, middle", values(proc "contextless" (result: ^Result) -> u64 { return result.median }), most_worst, " us")
 		y += ROW
 	}
 	if measure_rows {
-		number_row(inside, places.measures_cols[:], y, "late wake, worst", values(proc "contextless" (result: ^Result) -> u64 {return result.worst}), most_worst, " us")
+		number_row(inside, places.measures_cols[:], y, "late wake, worst", values(proc "contextless" (result: ^Result) -> u64 { return result.worst }), most_worst, " us")
 		y += ROW
 	}
 	// The shares of the 8 spinners: one column each, the height is the share; the line is the equal part.
 	write(inside, 0, y, "8 spinners, one weight", scheduler_tokens.text_dim)
 	write(inside, 0, y + 16, "share of each", scheduler_tokens.text_dim)
-	for index in 0 ..< STRATEGY_COUNT {
+
+	for index in 0..<STRATEGY_COUNT {
 		x := col_x(inside, places.measures_cols[index + 1])
 		if !results[index].measured {
 			write(inside, x, y, "not measured yet", scheduler_tokens.text_dim)
 			continue
 		}
+
 		for share, spinner in results[index].shares {
 			full := int(min(share, 2500) * 36 / 2500) // 25 %: the full height.
 			fill(inside, x + spinner * 24, y, 16, 36, scheduler_tokens.surface_track)
 			block(inside, x + spinner * 24, y + 36 - full, 16, full, graphics.shade(strategy_color(index), 125), graphics.shade(strategy_color(index), 78))
 		}
+
 		fill(inside, x, y + 36 - 1250 * 36 / 2500, 8 * 24 - 8, 1, scheduler_tokens.text) // 12.5 %: the equal part.
 	}
+
 	y += CHART
 	write(inside, 0, y, "12 spinners, weights 1 2 4", scheduler_tokens.text_dim)
 	write(inside, 0, y + 16, "share of one of each", scheduler_tokens.text_dim)
-	for index in 0 ..< STRATEGY_COUNT {
+
+	for index in 0..<STRATEGY_COUNT {
 		x := col_x(inside, places.measures_cols[index + 1])
 		if !results[index].measured {
 			write(inside, x, y, "not measured yet", scheduler_tokens.text_dim)
 			continue
 		}
-		for class in 0 ..< 3 {
+
+		for class in 0..<3 {
 			share := results[index].weighted[class]
-			full := int(min(share, 2000) * 36 / 2000) // 20 %: the full height.
+			full  := int(min(share, 2000) * 36 / 2000) // 20 %: the full height.
 			fill(inside, x + class * 48, y, 40, 36, scheduler_tokens.surface_track)
 			block(inside, x + class * 48, y + 36 - full, 40, full, graphics.shade(strategy_color(index), 125), graphics.shade(strategy_color(index), 78))
-			write(inside, x + class * 48 + 16, y + 20, class == 0 ? "1" : class == 1 ? "2" : "4", scheduler_tokens.surface_background)
+			write(inside, x + class * 48 + 16, y + 20, class == 0 ?"1": class == 1 ?"2": "4", scheduler_tokens.surface_background)
 		}
+
 		least := results[index].weighted_least
-		write(inside, x + 152, y + 20, system.format(line[:], least / 100, ".", least % 100 < 10 ? "0" : "", least % 100, " %"), scheduler_tokens.text_dim)
+		write(inside, x + 152, y + 20, system.format(line[:], least / 100, ".", least % 100 < 10 ?"0": "", least % 100, " %"), scheduler_tokens.text_dim)
 		write(inside, x + 152, y + 4, "least", scheduler_tokens.text_dim)
 	}
+
 	y += CHART
 	if measure_rows {
-		number_row(inside, places.measures_cols[:], y, "work, millions in 1 s", values(proc "contextless" (result: ^Result) -> u64 {return result.work / 1_000_000}), most_work / 1_000_000, "")
+		number_row(inside, places.measures_cols[:], y, "work, millions in 1 s", values(proc "contextless" (result: ^Result) -> u64 { return result.work / 1_000_000 }), most_work / 1_000_000, "")
 		y += ROW
 	}
-	number_row(inside, places.measures_cols[:], y, "stints ended by a wake", values(proc "contextless" (result: ^Result) -> u64 {return result.preemptions}), 0, "")
+	number_row(inside, places.measures_cols[:], y, "stints ended by a wake", values(proc "contextless" (result: ^Result) -> u64 { return result.preemptions }), 0, "")
 	y += ROW
-	number_row(inside, places.measures_cols[:], y, "one pick", values(proc "contextless" (result: ^Result) -> u64 {return result.pick}), 0, " ns")
-	for index in 0 ..< STRATEGY_COUNT {
+	number_row(inside, places.measures_cols[:], y, "one pick", values(proc "contextless" (result: ^Result) -> u64 { return result.pick }), 0, " ns")
+
+	for index in 0..<STRATEGY_COUNT {
 		if results[index].measured && results[index].interrupt_preemption != 0 {
 			write(inside, col_x(inside, places.measures_cols[index + 1]) + 96, y, system.format(line[:], "preempt ", results[index].interrupt_preemption, " ns"), scheduler_tokens.text_dim)
 		}
 	}
+
 	if !measure_rows {
 		y += ROW
 		write(inside, 0, y, "wakes in one second, late wakes and work in one second are measures: run `modustool measure scheduler`", scheduler_tokens.text_dim)
 	}
 
 	// The processors: the strategy of each queue and its counts.
-	rows := card(frame, places.processors_card.x, places.processors_card.y, places.processors_card.width, places.processors_card.height, "PROCESSORS", "Processor_Report: the run queue of each processor, since boot")
-	headers := [6]string{"processor", "strategy", "queued", "picks", "preemptions", "moves"}
+	rows    := card(frame, places.processors_card.x, places.processors_card.y, places.processors_card.width, places.processors_card.height, "PROCESSORS", "Processor_Report: the run queue of each processor, since boot")
+	headers := [6]string {"processor", "strategy", "queued", "picks", "preemptions", "moves"}
+
 	for header, column in headers {
 		write(rows, col_x(rows, places.processors_cols[column]), 0, header, scheduler_tokens.text_dim)
 	}
-	for index in 0 ..< shown {
+
+	for index in 0..<shown {
 		report_of := processor_report(index)
-		row_y := 24 + int(index) * 20
+		row_y     := 24 + int(index) * 20
 		write(rows, col_x(rows, places.processors_cols[0]), row_y, system.format(line[:], index), scheduler_tokens.text)
 		write(rows, col_x(rows, places.processors_cols[1]), row_y, "EEVDF", strategy_color(0))
 		write(rows, col_x(rows, places.processors_cols[2]), row_y, system.format(line[:], u64(report_of.queued)), scheduler_tokens.text)
@@ -1880,7 +1999,7 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 	last := card(frame, places.stress_card.x, places.stress_card.y, places.stress_card.width, places.stress_card.height, "CHANGES WHILE THREADS RUN", "Strategy_Set, 100 times")
 	if stress_done {
 		text := system.format(line[:], stress_changes, " changes while ", stress_churned, " threads started and ended; one change ", change_least / 1000, " to ", change_worst / 1000, " us, middle ", change_middle / 1000, " us")
-		write(last, 0, 0, text, stress_right ? scheduler_tokens.text : scheduler_tokens.failed)
+		write(last, 0, 0, text, stress_right ?scheduler_tokens.text: scheduler_tokens.failed)
 	} else {
 		write(last, 0, 0, "not measured yet", scheduler_tokens.text_dim)
 	}
@@ -1899,7 +2018,7 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 // The entry of scheduler: the checks of the refusals, the four cases under
 // EEVDF, the stress of schedule and placement writes, then a window.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	// A process of the case of the shares has this file and no window: it
 	// only computes.
 	if threads := share_role_threads(ctx.values[SHARE_VALUE_ROLE]); threads != 0 {
@@ -1922,7 +2041,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// A process `scheduler` that was stopped with the share policy on left
 	// each thread under a weight limit: they get the full limit back.
 	policy_weights_give_back()
-	report := system_report()
+	report     := system_report()
 	processors := report.processors
 	shown_processors = processors
 	draw(&window, report, processors)
@@ -1952,13 +2071,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !placement_cases(processors) {
 		fail("a placement of a thread did not hold")
 	}
-	for index in 0 ..< STRATEGY_COUNT {
+
+	for index in 0..<STRATEGY_COUNT {
 		measure(index, processors)
 		if results[index].measured {
 			log_result(index)
 		}
 		draw(&window, system_report(), processors)
 	}
+
 	log_written()
 	if lost_wakes != 0 {
 		fail("a wake was lost")
@@ -1976,24 +2097,26 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	done = true
 	if right {
-		system.log_fact(.Info, Strategies_Passed{eevdf_stints = eevdf_preemptions, changes = stress_changes})
+		system.log_fact(.Info, Strategies_Passed {eevdf_stints = eevdf_preemptions, changes = stress_changes})
 	} else {
-		system.log_fact(.Info, Check_Failed{problem = value_kinds.text_field(problem, PROBLEM_FIELD_BYTES)})
+		system.log_fact(.Info, Check_Failed {problem = value_kinds.text_field(problem, PROBLEM_FIELD_BYTES)})
 	}
 	start := system.nanoseconds()
 	draw(&window, system_report(), processors)
 	drawn := system.nanoseconds() - start
-	system.log_fact(.Info, Window_Drawn{drawing = value_kinds.Time_In_Microseconds(drawn / 1000)})
+	system.log_fact(.Info, Window_Drawn {drawing = value_kinds.Time_In_Microseconds(drawn / 1000)})
 	// The rounds of the share policy run on a thread of their own: a round
 	// enters the kernel for each process, and this thread draws and serves
 	// the commands.
 	if _, policy_status := system.thread_start(policy_run, nil); policy_status != .Succeeded {
-		system.log_fact(.Info, Share_Policy_Thread_Not_Started{status = policy_status})
+		system.log_fact(.Info, Share_Policy_Thread_Not_Started {status = policy_status})
 	}
+
 	for {
 		// The events go to the input of the next frame: a click or Enter on
 		// a tile chooses its strategy there; the keys 1 2 3 choose here.
 		interface.window_events(&window_memory.drawing, &window)
+
 		for &key in window_memory.drawing.input.keys[:window_memory.drawing.input.key_count] {
 			switch {
 			case key.character == 's':
@@ -2004,6 +2127,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				policy_toggle()
 			}
 		}
+
 		// The calls of the callers that waited: strategy_set, share and policy.
 		system.service_run(&service)
 		// The counts of the processors change: the window shows them each 500 ms.

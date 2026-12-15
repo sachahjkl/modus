@@ -40,7 +40,7 @@ NAME_COMPARE_LIMIT :: LINE_CAPACITY
 
 // The places of the characters of a name that the query matched: bit n is
 // the byte n of the name, the first byte of a matched character.
-Match_Places :: bit_set[0 ..< NAME_SCAN_LIMIT; u128]
+Match_Places :: bit_set[0..<NAME_SCAN_LIMIT; u128]
 
 // The scoring rules. Each one has its reason:
 SCORE_MATCH :: 16 // Each matched character: a longer query that matches says more.
@@ -57,13 +57,13 @@ SCORE_GAP_CHARACTER :: 1 // Taken for each character of a gap after its first: a
 // lower gives the lower case of an ASCII letter, and each other character
 // as it is: the match does not tell the cases of ASCII apart.
 lower :: proc "contextless" (character: rune) -> rune {
-	return character >= 'A' && character <= 'Z' ? character + ('a' - 'A') : character
+	return character >= 'A' && character <= 'Z' ?character + ('a' - 'A'): character
 }
 
 // The characters of a text that the match reads, decoded once: the
 // character, lowered, and the place of its first byte.
 @(private)
-Decoded_Text :: struct($Capacity: int) {
+Decoded_Text :: struct ($Capacity: int) {
 	characters: [Capacity]rune,
 	starts:     [Capacity]int,
 	count:      int,
@@ -74,17 +74,18 @@ Decoded_Text :: struct($Capacity: int) {
 // character, as the drawing shows it.
 @(private)
 decode_lowered :: proc "contextless" (bytes: string, decoded: ^Decoded_Text($Capacity)) {
-	text := transmute([]u8)bytes
+	text  := transmute([]u8) bytes
 	place := 0
+
 	for decoded.count < Capacity {
 		character, length, _ := text_encoding.character_decode(text, place)
 		if length == 0 {
 			break
 		}
 		decoded.characters[decoded.count] = lower(character)
-		decoded.starts[decoded.count] = place
+		decoded.starts[decoded.count]     = place
 		decoded.count += 1
-		place += length
+		place         += length
 	}
 }
 
@@ -113,7 +114,7 @@ fuzzy_match_scalar :: proc "contextless" (query: string, name: string) -> (score
 	// The name is read in its first NAME_SCAN_LIMIT bytes, cut after a
 	// whole character.
 	scanned_bytes := name[:min(len(name), NAME_SCAN_LIMIT)]
-	scanned_bytes = scanned_bytes[:text_encoding.complete_characters(transmute([]u8)scanned_bytes)]
+	scanned_bytes  = scanned_bytes[:text_encoding.complete_characters(transmute([]u8) scanned_bytes)]
 	scanned: Decoded_Text(NAME_SCAN_LIMIT)
 	wanted_characters: Decoded_Text(QUERY_LIMIT)
 	decode_lowered(scanned_bytes, &scanned)
@@ -121,8 +122,9 @@ fuzzy_match_scalar :: proc "contextless" (query: string, name: string) -> (score
 	query_count := wanted_characters.count
 	// Forward: the first character where the whole query has matched.
 	next := 0
-	end := -1
-	for index in 0 ..< scanned.count {
+	end  := -1
+
+	for index in 0..<scanned.count {
 		if scanned.characters[index] == wanted_characters.characters[next] {
 			next += 1
 			if next == query_count {
@@ -131,6 +133,7 @@ fuzzy_match_scalar :: proc "contextless" (query: string, name: string) -> (score
 			}
 		}
 	}
+
 	if end < 0 {
 		return 0, {}, false
 	}
@@ -139,16 +142,18 @@ fuzzy_match_scalar :: proc "contextless" (query: string, name: string) -> (score
 	// character of the name.
 	positions: [QUERY_LIMIT]int
 	wanted := query_count - 1
+
 	for index := end; index >= 0 && wanted >= 0; index -= 1 {
 		if scanned.characters[index] == wanted_characters.characters[wanted] {
 			positions[wanted] = index
 			wanted -= 1
 		}
 	}
-	for number in 0 ..< query_count {
+
+	for number in 0..<query_count {
 		position := positions[number]
-		places += {scanned.starts[position]}
-		score += SCORE_MATCH
+		places   += {scanned.starts[position]}
+		score    += SCORE_MATCH
 		if position == 0 {
 			score += SCORE_START
 		} else if before := scanned.characters[position - 1]; before == '.' || before == '_' {
@@ -163,6 +168,7 @@ fuzzy_match_scalar :: proc "contextless" (query: string, name: string) -> (score
 			}
 		}
 	}
+
 	return score, places, true
 }
 
@@ -193,7 +199,7 @@ Candidate :: struct {
 	// The frecency bonus of the name (frecency_bonus), 0 to
 	// FRECENCY_BONUS_LIMIT: added to the score of a match, it never makes
 	// a name match.
-	bonus:     u8,
+	bonus: u8,
 }
 
 // One name that matched, in the order of the ranking.
@@ -215,11 +221,13 @@ ranked_before :: proc "contextless" (a: Ranked, a_name: string, a_tie: u32, b: R
 	if len(a_name) != len(b_name) {
 		return len(a_name) < len(b_name)
 	}
-	for index in 0 ..< min(len(a_name), NAME_COMPARE_LIMIT) {
+
+	for index in 0..<min(len(a_name), NAME_COMPARE_LIMIT) {
 		if a_name[index] != b_name[index] {
 			return a_name[index] < b_name[index]
 		}
 	}
+
 	return false
 }
 
@@ -229,11 +237,13 @@ names_equal :: proc "contextless" (a, b: string) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for index in 0 ..< min(len(a), NAME_COMPARE_LIMIT) {
+
+	for index in 0..<min(len(a), NAME_COMPARE_LIMIT) {
 		if a[index] != b[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -245,13 +255,14 @@ names_equal :: proc "contextless" (a, b: string) -> bool {
 // history holds the same line several times; the newest stays).
 rank_candidates :: proc "contextless" (query: string, candidates: []Candidate, ranked: []Ranked, skip_equal_names := false) -> (kept: int, matched: int) {
 	read := candidates[:min(len(candidates), CANDIDATE_SCAN_LIMIT)]
+
 	for &candidate, index in read {
 		score, places, ok := fuzzy_match(query, candidate.name)
 		if !ok {
 			continue
 		}
 		matched += 1
-		score += int(min(candidate.bonus, FRECENCY_BONUS_LIMIT))
+		score   += int(min(candidate.bonus, FRECENCY_BONUS_LIMIT))
 		entry := Ranked {
 			candidate = index,
 			score     = score,
@@ -262,9 +273,10 @@ rank_candidates :: proc "contextless" (query: string, candidates: []Candidate, r
 		// order). An equal one goes after the kept ones: the order of the
 		// table decides between equals.
 		low, high := 0, kept
+
 		for low < high {
 			middle := (low + high) / 2
-			other := ranked[middle]
+			other  := ranked[middle]
 			other_candidate := &read[other.candidate]
 			if ranked_before(entry, candidate.name, candidate.tie_order, other, other_candidate.name, other_candidate.tie_order) {
 				high = middle
@@ -272,6 +284,7 @@ rank_candidates :: proc "contextless" (query: string, candidates: []Candidate, r
 				low = middle + 1
 			}
 		}
+
 		place := low
 		if skip_equal_names && equal_name_with_score(read, ranked[:kept], score, candidate.name) {
 			continue
@@ -284,6 +297,7 @@ rank_candidates :: proc "contextless" (query: string, candidates: []Candidate, r
 		ranked[place] = entry
 		kept = min(kept + 1, len(ranked))
 	}
+
 	return kept, matched
 }
 
@@ -300,5 +314,6 @@ equal_name_with_score :: proc "contextless" (candidates: []Candidate, kept: []Ra
 			return true
 		}
 	}
+
 	return false
 }

@@ -60,15 +60,18 @@ is_ident_byte :: proc "contextless" (b: u8) -> bool {
 //   - `.Formula_Run` with the exported `run_* :: proc() -> int` name (`formula run <dir> <proc>`)
 //   - `.Invalid` when neither is present.
 detect_test_entry :: proc "contextless" (source: string) -> (mode: Test_Mode, entry_proc: string) {
-	bytes := transmute([]u8)source
-	prev_private := false
+	bytes         := transmute([]u8) source
+	prev_private  := false
 	has_test_attr := false
 	pos := 0
+
 	for pos < len(bytes) {
 		line_start := pos
+
 		for pos < len(bytes) && bytes[pos] != '\n' {
 			pos += 1
 		}
+
 		line_end := pos
 		if pos < len(bytes) && bytes[pos] == '\n' {
 			pos += 1
@@ -76,14 +79,14 @@ detect_test_entry :: proc "contextless" (source: string) -> (mode: Test_Mode, en
 		if line_end > line_start && bytes[line_end - 1] == '\r' {
 			line_end -= 1
 		}
-		line := source[line_start:line_end]
+		line    := source[line_start:line_end]
 		trimmed := strings.trim_space(line)
 		if strings.has_prefix(trimmed, "// run:") {
 			return .Formula_Test, ""
 		}
 		if trimmed == "@(test)" {
 			has_test_attr = true
-			prev_private = false
+			prev_private  = false
 			continue
 		}
 		if strings.has_prefix(trimmed, "@(private") {
@@ -95,11 +98,13 @@ detect_test_entry :: proc "contextless" (source: string) -> (mode: Test_Mode, en
 		if was_private do continue
 		if strings.has_prefix(line, "run_") {
 			id_end := 0
+
 			for id_end < len(line) && is_ident_byte(line[id_end]) {
 				id_end += 1
 			}
+
 			ident := line[:id_end]
-			rest := trim_left_bytes(line[id_end:], " \t")
+			rest  := trim_left_bytes(line[id_end:], " \t")
 			if strings.has_prefix(rest, "::") {
 				rest = trim_left_bytes(rest[2:], " \t")
 				if strings.has_prefix(rest, "proc() -> int") {
@@ -108,6 +113,7 @@ detect_test_entry :: proc "contextless" (source: string) -> (mode: Test_Mode, en
 			}
 		}
 	}
+
 	if has_test_attr {
 		return .Formula_Test, ""
 	}
@@ -116,21 +122,26 @@ detect_test_entry :: proc "contextless" (source: string) -> (mode: Test_Mode, en
 
 // Returns the last non-empty trimmed line of `text`, or "" if none exists.
 last_non_empty_line :: proc "contextless" (text: string) -> string {
-	bytes := transmute([]u8)text
-	end := len(bytes)
+	bytes := transmute([]u8) text
+	end   := len(bytes)
+
 	for end > 0 {
 		for end > 0 && (bytes[end - 1] == '\n' || bytes[end - 1] == '\r' || bytes[end - 1] == ' ' || bytes[end - 1] == '\t') {
 			end -= 1
 		}
+
 		if end == 0 do return ""
 		start := end
+
 		for start > 0 && bytes[start - 1] != '\n' {
 			start -= 1
 		}
+
 		trimmed := strings.trim_space(text[start:end])
 		if len(trimmed) > 0 do return trimmed
 		end = start
 	}
+
 	return ""
 }
 
@@ -142,13 +153,15 @@ matches_test_filter :: proc "contextless" (tc: Test_Case, filter: string) -> boo
 
 @(private)
 string_less :: proc "contextless" (a: string, b: string) -> bool {
-	ab := transmute([]u8)a
-	bb := transmute([]u8)b
-	n := len(ab)
+	ab := transmute([]u8) a
+	bb := transmute([]u8) b
+	n  := len(ab)
 	if len(bb) < n do n = len(bb)
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		if ab[i] != bb[i] do return ab[i] < bb[i]
 	}
+
 	return len(ab) < len(bb)
 }
 
@@ -156,11 +169,13 @@ string_less :: proc "contextless" (a: string, b: string) -> bool {
 sort_test_cases :: proc(cases: []Test_Case) {
 	for i := 1; i < len(cases); i += 1 {
 		key := cases[i]
-		j := i - 1
+		j   := i - 1
+
 		for j >= 0 && string_less(key.file_path, cases[j].file_path) {
 			cases[j + 1] = cases[j]
 			j -= 1
 		}
+
 		cases[j + 1] = key
 	}
 }
@@ -174,16 +189,17 @@ discover_test_files_walk :: proc(
 ) {
 	if !os.is_dir(dir) do return
 	entries := list_dir(arena, dir) or { return }
+
 	for entry in entries {
 		if strings.has_prefix(entry.name, ".") do continue
 		full := join_path(arena, dir, entry.name) or { continue }
 		if entry.is_dir {
 			discover_test_files_walk(arena, full, domain, out)
 		} else if strings.has_suffix(entry.name, "_test.fm") {
-			mode := Test_Mode.Invalid
+			mode       := Test_Mode.Invalid
 			entry_proc := ""
-			read_mark := memory.arena_mark(arena)
-			src, rok := read_text_file(arena, full)
+			read_mark  := memory.arena_mark(arena)
+			src, rok   := read_text_file(arena, full)
 			if rok {
 				det_mode, det_proc := detect_test_entry(src)
 				mode = det_mode
@@ -191,7 +207,9 @@ discover_test_files_walk :: proc(
 					tmp_buf: [256]u8
 					n := len(det_proc)
 					if n > len(tmp_buf) do n = len(tmp_buf)
-					for bi in 0 ..< n do tmp_buf[bi] = det_proc[bi]
+
+					for bi in 0..<n do tmp_buf[bi] = det_proc[bi]
+
 					memory.arena_reset(arena, read_mark)
 					if cloned, cok := memory.arena_clone_string(arena, string(tmp_buf[:n])); cok {
 						entry_proc = cloned
@@ -202,13 +220,13 @@ discover_test_files_walk :: proc(
 			} else {
 				memory.arena_reset(arena, read_mark)
 			}
-			_ = collections.append(out, Test_Case{
-				file_path  = full,
-				dir_path   = dir,
-				entry_proc = entry_proc,
-				mode       = mode,
-				domain     = domain,
-			})
+			_ = collections.append(out, Test_Case {
+					file_path  = full,
+					dir_path   = dir,
+					entry_proc = entry_proc,
+					mode       = mode,
+					domain     = domain,
+				})
 		}
 	}
 }
@@ -228,37 +246,43 @@ discover_all_tests :: proc(arena: ^memory.Arena, filter: string) -> []Test_Case 
 	if len(filter) == 0 do return slice_all
 
 	filtered := collections.array_make(Test_Case, 0, memory.arena_allocator(arena))
+
 	for tc in slice_all {
 		if matches_test_filter(tc, filter) {
 			_ = collections.append(&filtered, tc)
 		}
 	}
+
 	return collections.to_slice(&filtered)
 }
 
 @(private)
 append_diag :: proc "contextless" (res: ^Test_Case_Result, text: string) {
 	if len(text) == 0 || res.diag_len >= TEST_DIAG_CAPACITY do return
-	bytes := transmute([]u8)text
+	bytes := transmute([]u8) text
 	avail := TEST_DIAG_CAPACITY - res.diag_len
-	n := len(bytes)
+	n     := len(bytes)
 	if n > avail do n = avail
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		res.diag_buf[res.diag_len + i] = bytes[i]
 	}
+
 	res.diag_len += n
 }
 
 @(private)
 sanitize_test_name :: proc(arena: ^memory.Arena, text: string) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	for ch in transmute([]u8)text {
+
+	for ch in transmute([]u8) text {
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') {
 			_ = sb_append_byte(&b, ch)
 		} else {
 			_ = sb_append_byte(&b, '_')
 		}
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -275,16 +299,16 @@ run_runtime_asm_test :: proc(
 	t0: i64,
 ) {
 	if len(tc.nasm_bin) == 0 || len(tc.lld_bin) == 0 {
-		res.passed = false
-		res.exit_code = -1
+		res.passed      = false
+		res.exit_code   = -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
 		append_diag(res, "runtime asm test requires `nasm` and `ld.lld` on PATH")
 		return
 	}
 	asm_path, asm_join_ok := join_path(worker_arena, tc_case.dir_path, "memory_for_host_tests.asm")
 	if !asm_join_ok || !is_regular_file(asm_path) {
-		res.passed = false
-		res.exit_code = -1
+		res.passed      = false
+		res.exit_code   = -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
 		append_diag(res, "missing memory_for_host_tests.asm beside runtime test")
 		return
@@ -292,33 +316,33 @@ run_runtime_asm_test :: proc(
 
 	tag := sanitize_test_name(worker_arena, tc_case.file_path)
 	work_dir, wd_ok := join_path(worker_arena, WORK_ROOT + "/runtime_tests", tag)
-	src_dir, sd_ok := join_path(worker_arena, work_dir, "src")
+	src_dir, sd_ok  := join_path(worker_arena, work_dir, "src")
 	if !wd_ok || !sd_ok || !remove_all(work_dir) || os.make_directory_all(src_dir) != .None {
-		res.passed = false
-		res.exit_code = -1
+		res.passed      = false
+		res.exit_code   = -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
 		append_diag(res, "cannot create runtime test work directory")
 		return
 	}
 
 	src_bytes, src_ok := read_file_bytes(worker_arena, tc_case.file_path)
-	dst_src, dsrc_ok := join_path(worker_arena, src_dir, "memory_test.fm")
+	dst_src, dsrc_ok  := join_path(worker_arena, src_dir, "memory_test.fm")
 	if !src_ok || !dsrc_ok || os.write_entire_file(dst_src, src_bytes) != .None {
-		res.passed = false
-		res.exit_code = -1
+		res.passed      = false
+		res.exit_code   = -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
 		append_diag(res, "cannot copy runtime test source")
 		return
 	}
 
 	b := strings.builder_make(0, memory.arena_allocator(worker_arena))
-	_ = sb_append_str(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/elf\"\n\n#run build()\n\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, \"src\"))\n\tassert(elf.write_object(w, \"test.o\", ")
-	_ = append_quoted_literal(&b, tc_case.entry_proc)
-	_ = sb_append_str(&b, "))\n}\n")
+	_  = sb_append_str(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/elf\"\n\n#run build()\n\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, \"src\"))\n\tassert(elf.write_object(w, \"test.o\", ")
+	_  = append_quoted_literal(&b, tc_case.entry_proc)
+	_  = sb_append_str(&b, "))\n}\n")
 	build_fm, bfm_ok := join_path(worker_arena, work_dir, "build.fm")
 	if !bfm_ok || !write_text_file(build_fm, strings.to_string(&b)) {
-		res.passed = false
-		res.exit_code = -1
+		res.passed      = false
+		res.exit_code   = -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
 		append_diag(res, "cannot write runtime test build.fm")
 		return
@@ -326,95 +350,97 @@ run_runtime_asm_test :: proc(
 
 	// 1. Compile Formula test suite to ET_REL object `test.o` with C-ABI `main`.
 	fcmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
-	_ = collections.append(&fcmd, "build")
-	_ = collections.append(&fcmd, build_fm)
-	_ = collections.append(&fcmd, "--out")
-	_ = collections.append(&fcmd, work_dir)
+	_     = collections.append(&fcmd, "build")
+	_     = collections.append(&fcmd, build_fm)
+	_     = collections.append(&fcmd, "--out")
+	_     = collections.append(&fcmd, work_dir)
 	fres, fran := run_capture(worker_arena, tc.formula_bin, collections.to_slice(&fcmd))
 	if !fran || fres.exit_code != 0 {
-		res.passed = false
-		res.exit_code = fran ? fres.exit_code : -1
+		res.passed      = false
+		res.exit_code   = fran ?fres.exit_code: -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
-		append_diag(res, transmute(string)fres.stderr_bytes)
-		append_diag(res, transmute(string)fres.stdout_bytes)
+		append_diag(res, transmute(string) fres.stderr_bytes)
+		append_diag(res, transmute(string) fres.stdout_bytes)
 		return
 	}
 
 	// 2. Assemble `_start` stub and `memory_for_host_tests.asm`.
 	start_asm, sa_ok := join_path(worker_arena, work_dir, "start.asm")
 	start_obj, so_ok := join_path(worker_arena, work_dir, "start.o")
-	mem_obj, mo_ok := join_path(worker_arena, work_dir, "memory.asm.o")
-	test_obj, to_ok := join_path(worker_arena, work_dir, "test.o")
-	exe_path, ex_ok := join_path(worker_arena, work_dir, "run_test")
+	mem_obj, mo_ok   := join_path(worker_arena, work_dir, "memory.asm.o")
+	test_obj, to_ok  := join_path(worker_arena, work_dir, "test.o")
+	exe_path, ex_ok  := join_path(worker_arena, work_dir, "run_test")
 	start_src :: "bits 64\nsection .text\nglobal _start\nextern main\n_start:\n\txor rbp, rbp\n\tand rsp, -16\n\tcall main\n\tmov edi, eax\n\tmov eax, 231\n\tsyscall\n"
 	if !sa_ok || !so_ok || !mo_ok || !to_ok || !ex_ok || !write_text_file(start_asm, start_src) {
-		res.passed = false
-		res.exit_code = -1
+		res.passed      = false
+		res.exit_code   = -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
 		append_diag(res, "cannot prepare runtime test asm paths")
 		return
 	}
 
-	nasm_start := [4]string{"-f", "elf64", "-o", start_obj}
-	ns_cmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
+	nasm_start := [4]string {"-f", "elf64", "-o", start_obj}
+	ns_cmd     := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
+
 	for arg in nasm_start do _ = collections.append(&ns_cmd, arg)
+
 	_ = collections.append(&ns_cmd, start_asm)
 	ns_res, ns_ran := run_capture(worker_arena, tc.nasm_bin, collections.to_slice(&ns_cmd))
 	if !ns_ran || ns_res.exit_code != 0 {
-		res.passed = false
-		res.exit_code = ns_ran ? ns_res.exit_code : -1
+		res.passed      = false
+		res.exit_code   = ns_ran ?ns_res.exit_code: -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
-		append_diag(res, transmute(string)ns_res.stderr_bytes)
+		append_diag(res, transmute(string) ns_res.stderr_bytes)
 		return
 	}
 
 	nm_cmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
-	_ = collections.append(&nm_cmd, "-f")
-	_ = collections.append(&nm_cmd, "elf64")
-	_ = collections.append(&nm_cmd, "-o")
-	_ = collections.append(&nm_cmd, mem_obj)
-	_ = collections.append(&nm_cmd, asm_path)
+	_       = collections.append(&nm_cmd, "-f")
+	_       = collections.append(&nm_cmd, "elf64")
+	_       = collections.append(&nm_cmd, "-o")
+	_       = collections.append(&nm_cmd, mem_obj)
+	_       = collections.append(&nm_cmd, asm_path)
 	nm_res, nm_ran := run_capture(worker_arena, tc.nasm_bin, collections.to_slice(&nm_cmd))
 	if !nm_ran || nm_res.exit_code != 0 {
-		res.passed = false
-		res.exit_code = nm_ran ? nm_res.exit_code : -1
+		res.passed      = false
+		res.exit_code   = nm_ran ?nm_res.exit_code: -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
-		append_diag(res, transmute(string)nm_res.stderr_bytes)
+		append_diag(res, transmute(string) nm_res.stderr_bytes)
 		return
 	}
 
 	// 3. Link static native ELF64 test binary and execute it.
 	ld_cmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
-	_ = collections.append(&ld_cmd, "-static")
-	_ = collections.append(&ld_cmd, "-e")
-	_ = collections.append(&ld_cmd, "_start")
-	_ = collections.append(&ld_cmd, "-o")
-	_ = collections.append(&ld_cmd, exe_path)
-	_ = collections.append(&ld_cmd, start_obj)
-	_ = collections.append(&ld_cmd, test_obj)
-	_ = collections.append(&ld_cmd, mem_obj)
+	_       = collections.append(&ld_cmd, "-static")
+	_       = collections.append(&ld_cmd, "-e")
+	_       = collections.append(&ld_cmd, "_start")
+	_       = collections.append(&ld_cmd, "-o")
+	_       = collections.append(&ld_cmd, exe_path)
+	_       = collections.append(&ld_cmd, start_obj)
+	_       = collections.append(&ld_cmd, test_obj)
+	_       = collections.append(&ld_cmd, mem_obj)
 	ld_res, ld_ran := run_capture(worker_arena, tc.lld_bin, collections.to_slice(&ld_cmd))
 	if !ld_ran || ld_res.exit_code != 0 {
-		res.passed = false
-		res.exit_code = ld_ran ? ld_res.exit_code : -1
+		res.passed      = false
+		res.exit_code   = ld_ran ?ld_res.exit_code: -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
-		append_diag(res, transmute(string)ld_res.stderr_bytes)
+		append_diag(res, transmute(string) ld_res.stderr_bytes)
 		return
 	}
 
 	run_res, run_ran := run_capture(worker_arena, exe_path, nil)
-	res.duration_ns = os.monotonic_nanoseconds() - t0
+	res.duration_ns   = os.monotonic_nanoseconds() - t0
 	if !run_ran {
-		res.passed = false
+		res.passed    = false
 		res.exit_code = -1
 		append_diag(res, "failed to launch linked runtime test binary")
 		return
 	}
 	res.exit_code = run_res.exit_code
-	res.passed = run_res.exit_code == 0
+	res.passed    = run_res.exit_code == 0
 	if !res.passed {
-		append_diag(res, transmute(string)run_res.stderr_bytes)
-		append_diag(res, transmute(string)run_res.stdout_bytes)
+		append_diag(res, transmute(string) run_res.stderr_bytes)
+		append_diag(res, transmute(string) run_res.stdout_bytes)
 	}
 }
 
@@ -423,12 +449,12 @@ run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ct
 	ctx := (^Test_Run_Context)(raw_ctx)
 	if ctx == nil do return
 	tc_case := ctx.cases[task_index]
-	res := &ctx.results[task_index]
+	res     := &ctx.results[task_index]
 
 	t0 := os.monotonic_nanoseconds()
 	if tc_case.mode == .Invalid {
-		res.passed = false
-		res.exit_code = -1
+		res.passed      = false
+		res.exit_code   = -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
 		append_diag(res, "no `// run:` directive or exported `run_* :: proc() -> int` found")
 		return
@@ -466,17 +492,17 @@ run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ct
 		}
 	}
 
-	proc_res, ran := run_capture(worker_arena, ctx.tc.formula_bin, collections.to_slice(&cmd))
+	proc_res, ran  := run_capture(worker_arena, ctx.tc.formula_bin, collections.to_slice(&cmd))
 	res.duration_ns = os.monotonic_nanoseconds() - t0
 	if !ran {
-		res.passed = false
+		res.passed    = false
 		res.exit_code = -1
 		append_diag(res, "failed to launch formula process")
 		return
 	}
 	res.exit_code = proc_res.exit_code
-	stdout_txt := transmute(string)proc_res.stdout_bytes
-	stderr_txt := transmute(string)proc_res.stderr_bytes
+	stdout_txt   := transmute(string) proc_res.stdout_bytes
+	stderr_txt   := transmute(string) proc_res.stderr_bytes
 
 	if tc_case.mode == .Formula_Test {
 		res.passed = proc_res.exit_code == 0
@@ -499,7 +525,7 @@ cmd_test :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 run_test_cases :: proc(arena: ^memory.Arena, opts: Cli_Options, cases: []Test_Case) -> int {
 	t_total := os.monotonic_nanoseconds()
-	tc := discover_toolchain(arena)
+	tc      := discover_toolchain(arena)
 	if len(tc.formula_bin) == 0 {
 		err_str("modustool: test: `formula` not found on PATH or FORMULA_BIN\n")
 		return EXIT_FAILURE
@@ -515,12 +541,14 @@ run_test_cases :: proc(arena: ^memory.Arena, opts: Cli_Options, cases: []Test_Ca
 	}
 
 	needs_view := false
+
 	for c in cases {
 		if c.domain == .Modules || c.domain == .Modulus || c.domain == .Library {
 			needs_view = true
 			break
 		}
 	}
+
 	if needs_view {
 		if !prepare_source_view(arena, opts.clean) {
 			return EXIT_FAILURE
@@ -533,21 +561,22 @@ run_test_cases :: proc(arena: ^memory.Arena, opts: Cli_Options, cases: []Test_Ca
 	}
 	results := ([^]Test_Case_Result)(raw_data(res_bytes))[:len(cases)]
 
-	ctx := Test_Run_Context{
+	ctx := Test_Run_Context {
 		tc      = tc,
 		cases   = cases,
 		results = results,
 	}
 	_ = run_parallel_tasks(len(cases), opts.jobs, 8 * 1024 * 1024, run_one_test_worker, rawptr(&ctx))
 
-	passed := 0
-	failed := 0
+	passed        := 0
+	failed        := 0
 	modules_count := 0
 	modulus_count := 0
 	runtime_count := 0
 	library_count := 0
-	tool_count := 0
-	for i in 0 ..< len(cases) {
+	tool_count    := 0
+
+	for i in 0..<len(cases) {
 		c := cases[i]
 		r := results[i]
 		switch c.domain {
@@ -566,11 +595,11 @@ run_test_cases :: proc(arena: ^memory.Arena, opts: Cli_Options, cases: []Test_Ca
 			passed += 1
 		} else {
 			failed += 1
-			label := c.entry_proc
+			label  := c.entry_proc
 			if c.mode == .Formula_Test do label = "formula test"
 			err_fmt(arena, "modustool: FAIL {} ({}, exit {}, {})\n", c.file_path, label, r.exit_code, format_duration_ms(arena, r.duration_ns))
 			if r.diag_len > 0 {
-				err_str(transmute(string)r.diag_buf[:r.diag_len])
+				err_str(transmute(string) r.diag_buf[:r.diag_len])
 				if r.diag_buf[r.diag_len - 1] != '\n' do err_str("\n")
 			}
 		}

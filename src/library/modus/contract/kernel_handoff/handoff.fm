@@ -41,7 +41,7 @@ PAYLOAD_DIGEST_OFFSET :: 224
 //   0x0d: 48 31 ed    xor rbp, rbp
 //   0x10: ff e2       jmp rdx
 //   0x12: 0f 0b       ud2
-TRAMPOLINE_AMD64_CODE :: [20]u8{
+TRAMPOLINE_AMD64_CODE :: [20]u8 {
 	0xFA,
 	0x0F, 0x22, 0xDF,
 	0x48, 0x89, 0xF4,
@@ -55,16 +55,16 @@ TRAMPOLINE_AMD64_CODE :: [20]u8{
 // Refusal reasons returned by handoff_serialize, handoff_validate, and
 // handoff_parse_tables. None is the only accepted outcome.
 Handoff_Error :: enum u8 {
-	None                       = 0,
-	Buffer_Too_Small           = 1,
-	Bad_Magic                  = 2,
-	Bad_Version                = 3,
-	Truncated                  = 4,
-	Bad_Total_Size             = 5,
-	Bad_Table_Bounds           = 6,
-	Bad_Alignment              = 7,
-	Overlapping_Tables         = 8,
-	Bad_Digest                 = 9,
+	None = 0,
+	Buffer_Too_Small = 1,
+	Bad_Magic        = 2,
+	Bad_Version      = 3,
+	Truncated        = 4,
+	Bad_Total_Size   = 5,
+	Bad_Table_Bounds = 6,
+	Bad_Alignment    = 7,
+	Overlapping_Tables = 8,
+	Bad_Digest         = 9,
 	Invalid_Process_State      = 10,
 	Invalid_Thread_State       = 11,
 	Invalid_Handle_Kind        = 12,
@@ -75,24 +75,24 @@ Handoff_Error :: enum u8 {
 	Duplicate_Budget_Id        = 17,
 	Dangling_Process_Slot      = 18,
 	Dangling_Budget_Id         = 19,
-	Invalid_Frame_Run          = 20,
-	Overlapping_Frame_Runs     = 21,
-	Non_Zero_Reserved          = 22,
-	Invalid_Budget_Usage       = 23,
-	Invalid_Process_Record     = 24,
-	Invalid_Thread_Record      = 25,
-	Invalid_Memory_Object      = 26,
-	Invalid_Handle_Record      = 27,
-	Invalid_Budget_Record      = 28,
+	Invalid_Frame_Run      = 20,
+	Overlapping_Frame_Runs = 21,
+	Non_Zero_Reserved      = 22,
+	Invalid_Budget_Usage   = 23,
+	Invalid_Process_Record = 24,
+	Invalid_Thread_Record  = 25,
+	Invalid_Memory_Object  = 26,
+	Invalid_Handle_Record  = 27,
+	Invalid_Budget_Record  = 28,
 }
 
 // Physical frame run ownership during a kernel hot-update.
 Frame_Owner_Kind :: enum u32 {
-	None           = 0, // Refused at border.
-	Kernel_Old     = 1, // Reclaimable once the new kernel restores state.
-	Kernel_New     = 2, // In use by the incoming kernel image.
-	User_Process   = 3, // User address space or page tables; never modified during handoff.
-	Free           = 4, // Unallocated physical frames.
+	None         = 0, // Refused at border.
+	Kernel_Old   = 1, // Reclaimable once the new kernel restores state.
+	Kernel_New   = 2, // In use by the incoming kernel image.
+	User_Process = 3, // User address space or page tables; never modified during handoff.
+	Free         = 4, // Unallocated physical frames.
 	Handoff_Buffer = 5, // Physical pages holding this MODKHND1 payload.
 }
 
@@ -100,7 +100,7 @@ Handoff_Process_Flag :: enum u32 {
 	No_Clock  = 0,
 	Has_Ports = 1,
 }
-Handoff_Process_Flags :: bit_set[Handoff_Process_Flag;u32]
+Handoff_Process_Flags :: bit_set[Handoff_Process_Flag; u32]
 
 Handoff_Memory_Object_Flag :: enum u32 {
 	Contiguous  = 0,
@@ -108,7 +108,7 @@ Handoff_Memory_Object_Flag :: enum u32 {
 	Uncached    = 2,
 	Uncommitted = 3,
 }
-Handoff_Memory_Object_Flags :: bit_set[Handoff_Memory_Object_Flag;u32]
+Handoff_Memory_Object_Flags :: bit_set[Handoff_Memory_Object_Flag; u32]
 
 // Descriptor for one flat table inside the handoff payload.
 Table_Span :: struct {
@@ -123,23 +123,23 @@ Table_Span :: struct {
 
 // Top-level header at offset 0 of a MODKHND1 handoff buffer.
 Kernel_Handoff_Header :: struct {
-	header:               format_header.Header,
-	flags:                u32,
-	total_bytes:          u64,
+	header:      format_header.Header,
+	flags:       u32,
+	total_bytes: u64,
 	old_kernel_hash:      blake3.Hash,
 	new_kernel_hash:      blake3.Hash,
 	handoff_timestamp_ns: u64,
-	tsc_offset:           u64,
-	boot_ns:              u64,
-	cycle_frequency:      u64,
-	processes:            Table_Span,
-	threads:              Table_Span,
-	memory_objects:       Table_Span,
-	handles:              Table_Span,
-	budgets:              Table_Span,
-	frame_runs:           Table_Span,
-	reserved_0:           u64,
-	payload_digest:       blake3.Hash,
+	tsc_offset:      u64,
+	boot_ns:         u64,
+	cycle_frequency: u64,
+	processes:       Table_Span,
+	threads:         Table_Span,
+	memory_objects:  Table_Span,
+	handles:         Table_Span,
+	budgets:         Table_Span,
+	frame_runs:      Table_Span,
+	reserved_0:      u64,
+	payload_digest:  blake3.Hash,
 }
 #assert(size_of(Kernel_Handoff_Header) == HEADER_SIZE)
 #assert(offset_of(Kernel_Handoff_Header, header) == 0)
@@ -162,9 +162,9 @@ Kernel_Handoff_Header :: struct {
 
 // Preserved live process entry.
 Handoff_Process :: struct {
-	slot:         u32,
-	serial:       u32,
-	cr3:          u64,
+	slot:   u32,
+	serial: u32,
+	cr3:    u64,
 	budget_index: u32,
 	flags:        u32,
 	state:        u32, // op.Process_State wire value.
@@ -215,10 +215,10 @@ Handoff_Registers :: struct {
 
 // Preserved live thread entry.
 Handoff_Thread :: struct {
-	slot:              u32,
-	process_slot:      u32,
-	state:             u32, // op.Process_State wire value.
-	reserved:          u32,
+	slot:         u32,
+	process_slot: u32,
+	state:        u32, // op.Process_State wire value.
+	reserved:     u32,
 	kernel_ring_phys:  u64,
 	kernel_ring_pages: u64,
 	registers:         Handoff_Registers,
@@ -274,14 +274,14 @@ Handoff_Handle :: struct {
 
 // Preserved budget entry.
 Handoff_Budget :: struct {
-	budget_id:             u32,
-	parent_id:             u32,
+	budget_id: u32,
+	parent_id: u32,
 	memory_pages_limit:    u64,
 	memory_pages_used:     u64,
 	memory_pages_reserved: u64,
-	cpu_quota:             u64,
-	elastic:               u8, // 0: fixed, 1: elastic.
-	reserved_0:            [7]u8,
+	cpu_quota:  u64,
+	elastic:    u8, // 0: fixed, 1: elastic.
+	reserved_0: [7]u8,
 }
 #assert(size_of(Handoff_Budget) == 48)
 #assert(offset_of(Handoff_Budget, budget_id) == 0)
@@ -309,15 +309,15 @@ Handoff_Frame_Run :: struct {
 // Structured completion record emitted once the incoming kernel validates the
 // handoff buffer, restores all live tables, and reclaims Kernel_Old frames.
 Hot_Update_Complete :: struct {
-	old_kernel_hash:            blake3.Hash,
-	new_kernel_hash:            blake3.Hash,
-	handoff_timestamp_ns:       u64,
-	preserved_processes:        u32,
-	preserved_threads:          u32,
-	preserved_memory_objects:   u32,
-	preserved_handles:          u32,
-	preserved_budgets:          u32,
-	reserved:                   u32,
+	old_kernel_hash:      blake3.Hash,
+	new_kernel_hash:      blake3.Hash,
+	handoff_timestamp_ns: u64,
+	preserved_processes:  u32,
+	preserved_threads:    u32,
+	preserved_memory_objects: u32,
+	preserved_handles:        u32,
+	preserved_budgets:        u32,
+	reserved: u32,
 	reclaimed_old_kernel_pages: u64,
 }
 #assert(size_of(Hot_Update_Complete) == 104)
@@ -337,9 +337,9 @@ Handoff_Metadata :: struct {
 	old_kernel_hash:      blake3.Hash,
 	new_kernel_hash:      blake3.Hash,
 	handoff_timestamp_ns: u64,
-	tsc_offset:           u64,
-	boot_ns:              u64,
-	cycle_frequency:      u64,
+	tsc_offset:      u64,
+	boot_ns:         u64,
+	cycle_frequency: u64,
 }
 
 // Collection of typed slices for all six handoff tables.
@@ -387,10 +387,10 @@ VALID_PROCESS_FLAGS :: u32(1 << u32(Handoff_Process_Flag.No_Clock)) | u32(1 << u
 
 @(private = "file")
 VALID_MEMORY_OBJECT_FLAGS ::
-	u32(1 << u32(Handoff_Memory_Object_Flag.Contiguous)) |
-	u32(1 << u32(Handoff_Memory_Object_Flag.Device)) |
-	u32(1 << u32(Handoff_Memory_Object_Flag.Uncached)) |
-	u32(1 << u32(Handoff_Memory_Object_Flag.Uncommitted))
+u32(1 << u32(Handoff_Memory_Object_Flag.Contiguous)) |
+u32(1 << u32(Handoff_Memory_Object_Flag.Device)) |
+u32(1 << u32(Handoff_Memory_Object_Flag.Uncached)) |
+u32(1 << u32(Handoff_Memory_Object_Flag.Uncommitted))
 
 @(private = "file")
 checked_add_u64 :: proc "contextless" (a, b: u64) -> (sum: u64, ok: bool) {
@@ -417,7 +417,7 @@ read_record :: proc "contextless" ($T: typeid, buf: []u8, offset: u64) -> (value
 
 @(private)
 write_record :: proc "contextless" ($T: typeid, buf: []u8, offset: u64, value: T) {
-	v := value
+	v   := value
 	src := ([^]u8)(&v)[:size_of(T)]
 	copy(buf[offset:][:size_of(T)], src)
 }
@@ -439,9 +439,11 @@ compute_payload_digest :: proc "contextless" (buf: []u8, total_bytes: u64) -> bl
 @(private = "file")
 digests_equal :: proc "contextless" (a, b: blake3.Hash) -> bool {
 	diff: u8 = 0
-	for i in 0 ..< blake3.HASH_SIZE {
+
+	for i in 0..<blake3.HASH_SIZE {
 		diff |= a[i] ~ b[i]
 	}
+
 	return diff == 0
 }
 
@@ -449,15 +451,15 @@ digests_equal :: proc "contextless" (a, b: blake3.Hash) -> bool {
 // or false on count/size overflow.
 handoff_required_bytes :: proc "contextless" (tables: Handoff_Tables) -> (total: u64, ok: bool) {
 	if len(tables.processes) > int(max(u32)) ||
-	   len(tables.threads) > int(max(u32)) ||
-	   len(tables.memory_objects) > int(max(u32)) ||
-	   len(tables.handles) > int(max(u32)) ||
-	   len(tables.budgets) > int(max(u32)) ||
-	   len(tables.frame_runs) > int(max(u32)) {
+	len(tables.threads) > int(max(u32)) ||
+	len(tables.memory_objects) > int(max(u32)) ||
+	len(tables.handles) > int(max(u32)) ||
+	len(tables.budgets) > int(max(u32)) ||
+	len(tables.frame_runs) > int(max(u32)) {
 		return 0, false
 	}
 	cursor := u64(HEADER_SIZE)
-	sizes := [6]u64{
+	sizes := [6]u64 {
 		u64(len(tables.processes)) * size_of(Handoff_Process),
 		u64(len(tables.threads)) * size_of(Handoff_Thread),
 		u64(len(tables.memory_objects)) * size_of(Handoff_Memory_Object),
@@ -465,12 +467,14 @@ handoff_required_bytes :: proc "contextless" (tables: Handoff_Tables) -> (total:
 		u64(len(tables.budgets)) * size_of(Handoff_Budget),
 		u64(len(tables.frame_runs)) * size_of(Handoff_Frame_Run),
 	}
+
 	for s in sizes {
 		next := checked_add_u64(cursor, s) or {
 			return 0, false
 		}
 		cursor = next
 	}
+
 	return cursor, true
 }
 
@@ -481,6 +485,7 @@ budget_exists_in_slice :: proc "contextless" (budgets: []Handoff_Budget, budget_
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -491,13 +496,14 @@ process_exists_in_slice :: proc "contextless" (processes: []Handoff_Process, slo
 			return true
 		}
 	}
+
 	return false
 }
 
 @(private = "file")
 validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Handoff_Error {
 	// 1. Budgets.
-	for i in 0 ..< len(tables.budgets) {
+	for i in 0..<len(tables.budgets) {
 		b := tables.budgets[i]
 		if b.budget_id == 0 {
 			return .Invalid_Budget_Record
@@ -505,20 +511,24 @@ validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Hand
 		if b.elastic > 1 {
 			return .Invalid_Budget_Record
 		}
+
 		for r in b.reserved_0 {
 			if r != 0 {
 				return .Non_Zero_Reserved
 			}
 		}
+
 		if b.memory_pages_used > b.memory_pages_limit || b.memory_pages_reserved > b.memory_pages_limit {
 			return .Invalid_Budget_Usage
 		}
-		for j in 0 ..< i {
+
+		for j in 0..<i {
 			if tables.budgets[j].budget_id == b.budget_id {
 				return .Duplicate_Budget_Id
 			}
 		}
 	}
+
 	for b in tables.budgets {
 		if b.parent_id != 0 && !budget_exists_in_slice(tables.budgets, b.parent_id) {
 			return .Dangling_Budget_Id
@@ -526,7 +536,7 @@ validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Hand
 	}
 
 	// 2. Processes.
-	for i in 0 ..< len(tables.processes) {
+	for i in 0..<len(tables.processes) {
 		p := tables.processes[i]
 		if p.slot == 0 || p.name_length > op.PROCESS_NAME_BYTES_MOST {
 			return .Invalid_Process_Record
@@ -540,7 +550,8 @@ validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Hand
 		if p.budget_index != 0 && !budget_exists_in_slice(tables.budgets, p.budget_index) {
 			return .Dangling_Budget_Id
 		}
-		for j in 0 ..< i {
+
+		for j in 0..<i {
 			if tables.processes[j].slot == p.slot {
 				return .Duplicate_Process_Slot
 			}
@@ -548,7 +559,7 @@ validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Hand
 	}
 
 	// 3. Threads.
-	for i in 0 ..< len(tables.threads) {
+	for i in 0..<len(tables.threads) {
 		th := tables.threads[i]
 		if th.slot == 0 {
 			return .Invalid_Thread_Record
@@ -562,7 +573,8 @@ validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Hand
 		if th.process_slot == 0 || !process_exists_in_slice(tables.processes, th.process_slot) {
 			return .Dangling_Process_Slot
 		}
-		for j in 0 ..< i {
+
+		for j in 0..<i {
 			if tables.threads[j].slot == th.slot {
 				return .Duplicate_Thread_Slot
 			}
@@ -570,7 +582,7 @@ validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Hand
 	}
 
 	// 4. Memory objects.
-	for i in 0 ..< len(tables.memory_objects) {
+	for i in 0..<len(tables.memory_objects) {
 		mo := tables.memory_objects[i]
 		if mo.object_id == 0 || mo.page_count == 0 {
 			return .Invalid_Memory_Object
@@ -581,7 +593,8 @@ validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Hand
 		if mo.budget_id != 0 && !budget_exists_in_slice(tables.budgets, mo.budget_id) {
 			return .Dangling_Budget_Id
 		}
-		for j in 0 ..< i {
+
+		for j in 0..<i {
 			if tables.memory_objects[j].object_id == mo.object_id {
 				return .Duplicate_Memory_Object_Id
 			}
@@ -605,7 +618,7 @@ validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Hand
 	}
 
 	// 6. Physical frame runs (positive length, no overflow, valid owner, pairwise disjoint).
-	for i in 0 ..< len(tables.frame_runs) {
+	for i in 0..<len(tables.frame_runs) {
 		run := tables.frame_runs[i]
 		if run.reserved != 0 {
 			return .Non_Zero_Reserved
@@ -619,8 +632,9 @@ validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Hand
 		if _, ok := frame_owner_of_word(run.owner_kind); !ok {
 			return .Invalid_Frame_Owner
 		}
-		for j in 0 ..< i {
-			other := tables.frame_runs[j]
+
+		for j in 0..<i {
+			other     := tables.frame_runs[j]
 			other_end := other.base_pfn + other.page_count
 			if run.base_pfn < other_end && other.base_pfn < run_end {
 				return .Overlapping_Frame_Runs
@@ -648,19 +662,20 @@ handoff_serialize :: proc "contextless" (out: []u8, metadata: Handoff_Metadata, 
 	intrinsics.mem_zero(raw_data(out), int(total))
 
 	cursor := u64(HEADER_SIZE)
-	header := Kernel_Handoff_Header{
-		header               = format_header.header_of(.Kernel_Handoff),
-		total_bytes          = total,
+	header := Kernel_Handoff_Header {
+		header      = format_header.header_of(.Kernel_Handoff),
+		total_bytes = total,
 		old_kernel_hash      = metadata.old_kernel_hash,
 		new_kernel_hash      = metadata.new_kernel_hash,
 		handoff_timestamp_ns = metadata.handoff_timestamp_ns,
-		tsc_offset           = metadata.tsc_offset,
-		boot_ns              = metadata.boot_ns,
-		cycle_frequency      = metadata.cycle_frequency,
+		tsc_offset      = metadata.tsc_offset,
+		boot_ns         = metadata.boot_ns,
+		cycle_frequency = metadata.cycle_frequency,
 	}
 
 	if len(tables.processes) > 0 {
 		header.processes = {offset = cursor, count = u32(len(tables.processes))}
+
 		for p in tables.processes {
 			write_record(Handoff_Process, out, cursor, p)
 			cursor += size_of(Handoff_Process)
@@ -668,6 +683,7 @@ handoff_serialize :: proc "contextless" (out: []u8, metadata: Handoff_Metadata, 
 	}
 	if len(tables.threads) > 0 {
 		header.threads = {offset = cursor, count = u32(len(tables.threads))}
+
 		for th in tables.threads {
 			write_record(Handoff_Thread, out, cursor, th)
 			cursor += size_of(Handoff_Thread)
@@ -675,6 +691,7 @@ handoff_serialize :: proc "contextless" (out: []u8, metadata: Handoff_Metadata, 
 	}
 	if len(tables.memory_objects) > 0 {
 		header.memory_objects = {offset = cursor, count = u32(len(tables.memory_objects))}
+
 		for mo in tables.memory_objects {
 			write_record(Handoff_Memory_Object, out, cursor, mo)
 			cursor += size_of(Handoff_Memory_Object)
@@ -682,6 +699,7 @@ handoff_serialize :: proc "contextless" (out: []u8, metadata: Handoff_Metadata, 
 	}
 	if len(tables.handles) > 0 {
 		header.handles = {offset = cursor, count = u32(len(tables.handles))}
+
 		for h in tables.handles {
 			write_record(Handoff_Handle, out, cursor, h)
 			cursor += size_of(Handoff_Handle)
@@ -689,6 +707,7 @@ handoff_serialize :: proc "contextless" (out: []u8, metadata: Handoff_Metadata, 
 	}
 	if len(tables.budgets) > 0 {
 		header.budgets = {offset = cursor, count = u32(len(tables.budgets))}
+
 		for b in tables.budgets {
 			write_record(Handoff_Budget, out, cursor, b)
 			cursor += size_of(Handoff_Budget)
@@ -696,6 +715,7 @@ handoff_serialize :: proc "contextless" (out: []u8, metadata: Handoff_Metadata, 
 	}
 	if len(tables.frame_runs) > 0 {
 		header.frame_runs = {offset = cursor, count = u32(len(tables.frame_runs))}
+
 		for fr in tables.frame_runs {
 			write_record(Handoff_Frame_Run, out, cursor, fr)
 			cursor += size_of(Handoff_Frame_Run)
@@ -715,7 +735,7 @@ handoff_seal_in_place :: proc "contextless" (buf: []u8, header_in: Kernel_Handof
 	if len(buf) < HEADER_SIZE || header_in.total_bytes < HEADER_SIZE || header_in.total_bytes > u64(len(buf)) {
 		return .Bad_Total_Size
 	}
-	header := header_in
+	header       := header_in
 	header.header = format_header.header_of(.Kernel_Handoff)
 	header.payload_digest = {}
 	write_record(Kernel_Handoff_Header, buf, 0, header)
@@ -763,23 +783,25 @@ check_table_span :: proc "contextless" (span: Table_Span, elem_size: u64, total_
 
 @(private = "file")
 budget_exists_in_buf :: proc "contextless" (buf: []u8, span: Table_Span, budget_id: u32) -> bool {
-	for i in 0 ..< u64(span.count) {
+	for i in 0..<u64(span.count) {
 		b := read_record(Handoff_Budget, buf, span.offset + i * size_of(Handoff_Budget))
 		if b.budget_id == budget_id {
 			return true
 		}
 	}
+
 	return false
 }
 
 @(private = "file")
 process_exists_in_buf :: proc "contextless" (buf: []u8, span: Table_Span, slot: u32) -> bool {
-	for i in 0 ..< u64(span.count) {
+	for i in 0..<u64(span.count) {
 		p := read_record(Handoff_Process, buf, span.offset + i * size_of(Handoff_Process))
 		if p.slot == slot {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -838,11 +860,12 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 		return {}, span_err
 	}
 
-	for i in 0 ..< 6 {
+	for i in 0..<6 {
 		if ranges[i].end == ranges[i].start {
 			continue
 		}
-		for j in 0 ..< i {
+
+		for j in 0..<i {
 			if ranges[j].end == ranges[j].start {
 				continue
 			}
@@ -858,27 +881,31 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 	}
 
 	// Validate budgets.
-	for i in 0 ..< u64(header.budgets.count) {
+	for i in 0..<u64(header.budgets.count) {
 		b := read_record(Handoff_Budget, buf, header.budgets.offset + i * size_of(Handoff_Budget))
 		if b.budget_id == 0 || b.elastic > 1 {
 			return {}, .Invalid_Budget_Record
 		}
+
 		for r in b.reserved_0 {
 			if r != 0 {
 				return {}, .Non_Zero_Reserved
 			}
 		}
+
 		if b.memory_pages_used > b.memory_pages_limit || b.memory_pages_reserved > b.memory_pages_limit {
 			return {}, .Invalid_Budget_Usage
 		}
-		for j in 0 ..< i {
+
+		for j in 0..<i {
 			other := read_record(Handoff_Budget, buf, header.budgets.offset + j * size_of(Handoff_Budget))
 			if other.budget_id == b.budget_id {
 				return {}, .Duplicate_Budget_Id
 			}
 		}
 	}
-	for i in 0 ..< u64(header.budgets.count) {
+
+	for i in 0..<u64(header.budgets.count) {
 		b := read_record(Handoff_Budget, buf, header.budgets.offset + i * size_of(Handoff_Budget))
 		if b.parent_id != 0 && !budget_exists_in_buf(buf, header.budgets, b.parent_id) {
 			return {}, .Dangling_Budget_Id
@@ -886,7 +913,7 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 	}
 
 	// Validate processes.
-	for i in 0 ..< u64(header.processes.count) {
+	for i in 0..<u64(header.processes.count) {
 		p := read_record(Handoff_Process, buf, header.processes.offset + i * size_of(Handoff_Process))
 		if p.slot == 0 || p.name_length > op.PROCESS_NAME_BYTES_MOST {
 			return {}, .Invalid_Process_Record
@@ -900,7 +927,8 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 		if p.budget_index != 0 && !budget_exists_in_buf(buf, header.budgets, p.budget_index) {
 			return {}, .Dangling_Budget_Id
 		}
-		for j in 0 ..< i {
+
+		for j in 0..<i {
 			other := read_record(Handoff_Process, buf, header.processes.offset + j * size_of(Handoff_Process))
 			if other.slot == p.slot {
 				return {}, .Duplicate_Process_Slot
@@ -909,7 +937,7 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 	}
 
 	// Validate threads.
-	for i in 0 ..< u64(header.threads.count) {
+	for i in 0..<u64(header.threads.count) {
 		th := read_record(Handoff_Thread, buf, header.threads.offset + i * size_of(Handoff_Thread))
 		if th.slot == 0 {
 			return {}, .Invalid_Thread_Record
@@ -923,7 +951,8 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 		if th.process_slot == 0 || !process_exists_in_buf(buf, header.processes, th.process_slot) {
 			return {}, .Dangling_Process_Slot
 		}
-		for j in 0 ..< i {
+
+		for j in 0..<i {
 			other := read_record(Handoff_Thread, buf, header.threads.offset + j * size_of(Handoff_Thread))
 			if other.slot == th.slot {
 				return {}, .Duplicate_Thread_Slot
@@ -932,7 +961,7 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 	}
 
 	// Validate memory objects.
-	for i in 0 ..< u64(header.memory_objects.count) {
+	for i in 0..<u64(header.memory_objects.count) {
 		mo := read_record(Handoff_Memory_Object, buf, header.memory_objects.offset + i * size_of(Handoff_Memory_Object))
 		if mo.object_id == 0 || mo.page_count == 0 {
 			return {}, .Invalid_Memory_Object
@@ -943,7 +972,8 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 		if mo.budget_id != 0 && !budget_exists_in_buf(buf, header.budgets, mo.budget_id) {
 			return {}, .Dangling_Budget_Id
 		}
-		for j in 0 ..< i {
+
+		for j in 0..<i {
 			other := read_record(Handoff_Memory_Object, buf, header.memory_objects.offset + j * size_of(Handoff_Memory_Object))
 			if other.object_id == mo.object_id {
 				return {}, .Duplicate_Memory_Object_Id
@@ -952,7 +982,7 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 	}
 
 	// Validate handles.
-	for i in 0 ..< u64(header.handles.count) {
+	for i in 0..<u64(header.handles.count) {
 		h := read_record(Handoff_Handle, buf, header.handles.offset + i * size_of(Handoff_Handle))
 		if h.reserved_0 != 0 {
 			return {}, .Non_Zero_Reserved
@@ -969,7 +999,7 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 	}
 
 	// Validate physical frame runs.
-	for i in 0 ..< u64(header.frame_runs.count) {
+	for i in 0..<u64(header.frame_runs.count) {
 		run := read_record(Handoff_Frame_Run, buf, header.frame_runs.offset + i * size_of(Handoff_Frame_Run))
 		if run.reserved != 0 {
 			return {}, .Non_Zero_Reserved
@@ -983,8 +1013,9 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 		if _, ok := frame_owner_of_word(run.owner_kind); !ok {
 			return {}, .Invalid_Frame_Owner
 		}
-		for j in 0 ..< i {
-			other := read_record(Handoff_Frame_Run, buf, header.frame_runs.offset + j * size_of(Handoff_Frame_Run))
+
+		for j in 0..<i {
+			other     := read_record(Handoff_Frame_Run, buf, header.frame_runs.offset + j * size_of(Handoff_Frame_Run))
 			other_end := other.base_pfn + other.page_count
 			if run.base_pfn < other_end && other.base_pfn < run_end {
 				return {}, .Overlapping_Frame_Runs
@@ -1013,11 +1044,11 @@ handoff_parse_tables :: proc "contextless" (buf: []u8) -> (header: Kernel_Handof
 		return {}, {}, err
 	}
 	any_non_empty := header.processes.count > 0 ||
-		header.threads.count > 0 ||
-		header.memory_objects.count > 0 ||
-		header.handles.count > 0 ||
-		header.budgets.count > 0 ||
-		header.frame_runs.count > 0
+	header.threads.count > 0 ||
+	header.memory_objects.count > 0 ||
+	header.handles.count > 0 ||
+	header.budgets.count > 0 ||
+	header.frame_runs.count > 0
 	if any_non_empty && uintptr(raw_data(buf)) % TABLE_ALIGNMENT != 0 {
 		return {}, {}, .Bad_Alignment
 	}

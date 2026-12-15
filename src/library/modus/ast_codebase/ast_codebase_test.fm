@@ -17,82 +17,82 @@ alpha_equivalence_and_structural_sensitivity :: proc(t: ^testing.T) {
 	px, ok_px := param_make("x", .Int)
 	py, ok_py := param_make("y", .Int)
 	testing.expect(t, ok_px && ok_py, "params x, y must construct")
-	vx, _ := ast_add_var(cb, 0, "x")
-	vy, _ := ast_add_var(cb, 1, "y")
+	vx, _       := ast_add_var(cb, 0, "x")
+	vy, _       := ast_add_var(cb, 1, "y")
 	add_expr, _ := ast_add_binary(cb, .Add, vx, vy)
-	ret1, _ := ast_add_return(cb, add_expr)
-	s1 := [1]Node_Id{ret1}
+	ret1, _     := ast_add_return(cb, add_expr)
+	s1    := [1]Node_Id {ret1}
 	b1, _ := ast_add_block(cb, s1[:])
-	p1 := [2]Param{px, py}
+	p1    := [2]Param {px, py}
 	def_add, ok_add := codebase_add_definition(cb, "add", p1[:], .Int, b1)
 	testing.expect(t, ok_add, "add definition must register")
 
 	// fn sum(a: Int, b: Int) -> Int { return a + b; }
-	pa, _ := param_make("a", .Int)
-	pb, _ := param_make("b", .Int)
-	va, _ := ast_add_var(cb, 0, "a")
-	vb, _ := ast_add_var(cb, 1, "b")
+	pa, _       := param_make("a", .Int)
+	pb, _       := param_make("b", .Int)
+	va, _       := ast_add_var(cb, 0, "a")
+	vb, _       := ast_add_var(cb, 1, "b")
 	sum_expr, _ := ast_add_binary(cb, .Add, va, vb)
-	ret2, _ := ast_add_return(cb, sum_expr)
-	s2 := [1]Node_Id{ret2}
+	ret2, _     := ast_add_return(cb, sum_expr)
+	s2    := [1]Node_Id {ret2}
 	b2, _ := ast_add_block(cb, s2[:])
-	p2 := [2]Param{pa, pb}
+	p2    := [2]Param {pa, pb}
 	def_sum, ok_sum := codebase_add_definition(cb, "sum", p2[:], .Int, b2)
 	testing.expect(t, ok_sum, "sum definition must register")
 
 	testing.expect(t, cb.defs[def_add].hash == cb.defs[def_sum].hash, "alpha-equivalent definitions add and sum must share exact 32-byte BLAKE3 hash")
 
 	// Changing + to * must change the hash.
-	vx3, _ := ast_add_var(cb, 0, "x")
-	vy3, _ := ast_add_var(cb, 1, "y")
+	vx3, _      := ast_add_var(cb, 0, "x")
+	vy3, _      := ast_add_var(cb, 1, "y")
 	mul_expr, _ := ast_add_binary(cb, .Mul, vx3, vy3)
-	ret3, _ := ast_add_return(cb, mul_expr)
-	s3 := [1]Node_Id{ret3}
+	ret3, _     := ast_add_return(cb, mul_expr)
+	s3    := [1]Node_Id {ret3}
 	b3, _ := ast_add_block(cb, s3[:])
 	def_mul, ok_mul := codebase_add_definition(cb, "mul", p1[:], .Int, b3)
 	testing.expect(t, ok_mul, "mul definition must register")
 	testing.expect(t, cb.defs[def_add].hash != cb.defs[def_mul].hash, "changing + to * must produce a distinct hash")
 
 	// Swapping x - y vs y - x must change the hash.
-	vx4, _ := ast_add_var(cb, 0, "x")
-	vy4, _ := ast_add_var(cb, 1, "y")
+	vx4, _    := ast_add_var(cb, 0, "x")
+	vy4, _    := ast_add_var(cb, 1, "y")
 	sub_xy, _ := ast_add_binary(cb, .Sub, vx4, vy4)
-	ret4, _ := ast_add_return(cb, sub_xy)
-	s4 := [1]Node_Id{ret4}
-	b4, _ := ast_add_block(cb, s4[:])
+	ret4, _   := ast_add_return(cb, sub_xy)
+	s4        := [1]Node_Id {ret4}
+	b4, _     := ast_add_block(cb, s4[:])
 	def_sub1, _ := codebase_add_definition(cb, "sub_xy", p1[:], .Int, b4)
 
-	vy5, _ := ast_add_var(cb, 1, "y")
-	vx5, _ := ast_add_var(cb, 0, "x")
+	vy5, _    := ast_add_var(cb, 1, "y")
+	vx5, _    := ast_add_var(cb, 0, "x")
 	sub_yx, _ := ast_add_binary(cb, .Sub, vy5, vx5)
-	ret5, _ := ast_add_return(cb, sub_yx)
-	s5 := [1]Node_Id{ret5}
-	b5, _ := ast_add_block(cb, s5[:])
+	ret5, _   := ast_add_return(cb, sub_yx)
+	s5        := [1]Node_Id {ret5}
+	b5, _     := ast_add_block(cb, s5[:])
 	def_sub2, _ := codebase_add_definition(cb, "sub_yx", p1[:], .Int, b5)
 
 	testing.expect(t, cb.defs[def_sub1].hash != cb.defs[def_sub2].hash, "swapping x - y vs y - x must produce distinct hashes")
 
 	// Alpha-equivalent let bindings with different raw slot numbers and names.
-	v_p1, _ := ast_add_var(cb, 0, "x")
-	one1, _ := ast_add_int(cb, 1)
-	l_expr1, _ := ast_add_binary(cb, .Add, v_p1, one1)
-	let1, _ := ast_add_let(cb, 7, "temp", l_expr1)
-	v_l1, _ := ast_add_var(cb, 7, "temp")
-	ret_l1, _ := ast_add_return(cb, v_l1)
-	ls1 := [2]Node_Id{let1, ret_l1}
-	lb1, _ := ast_add_block(cb, ls1[:])
-	p_one := [1]Param{px}
+	v_p1, _     := ast_add_var(cb, 0, "x")
+	one1, _     := ast_add_int(cb, 1)
+	l_expr1, _  := ast_add_binary(cb, .Add, v_p1, one1)
+	let1, _     := ast_add_let(cb, 7, "temp", l_expr1)
+	v_l1, _     := ast_add_var(cb, 7, "temp")
+	ret_l1, _   := ast_add_return(cb, v_l1)
+	ls1         := [2]Node_Id {let1, ret_l1}
+	lb1, _      := ast_add_block(cb, ls1[:])
+	p_one       := [1]Param {px}
 	def_let1, _ := codebase_add_definition(cb, "inc_a", p_one[:], .Int, lb1)
 
-	v_p2, _ := ast_add_var(cb, 0, "a")
-	one2, _ := ast_add_int(cb, 1)
-	l_expr2, _ := ast_add_binary(cb, .Add, v_p2, one2)
-	let2, _ := ast_add_let(cb, 2, "result", l_expr2)
-	v_l2, _ := ast_add_var(cb, 2, "result")
-	ret_l2, _ := ast_add_return(cb, v_l2)
-	ls2 := [2]Node_Id{let2, ret_l2}
-	lb2, _ := ast_add_block(cb, ls2[:])
-	p_one_a := [1]Param{pa}
+	v_p2, _     := ast_add_var(cb, 0, "a")
+	one2, _     := ast_add_int(cb, 1)
+	l_expr2, _  := ast_add_binary(cb, .Add, v_p2, one2)
+	let2, _     := ast_add_let(cb, 2, "result", l_expr2)
+	v_l2, _     := ast_add_var(cb, 2, "result")
+	ret_l2, _   := ast_add_return(cb, v_l2)
+	ls2         := [2]Node_Id {let2, ret_l2}
+	lb2, _      := ast_add_block(cb, ls2[:])
+	p_one_a     := [1]Param {pa}
 	def_let2, _ := codebase_add_definition(cb, "inc_b", p_one_a[:], .Int, lb2)
 
 	testing.expect(t, cb.defs[def_let1].hash == cb.defs[def_let2].hash, "alpha-equivalent let bindings with different names and raw slots must match")
@@ -107,7 +107,7 @@ rename_preserves_hashes_and_refuses_bad_names :: proc(t: ^testing.T) {
 
 	testing.expect(t, codebase_seed_sample(cb), "seed sample must succeed")
 	square_hash_before := cb.defs[0].hash
-	main_hash_before := cb.defs[1].hash
+	main_hash_before   := cb.defs[1].hash
 
 	// Refusals first: empty, bad syntax, duplicate, out-of-range index.
 	testing.expect(t, !codebase_rename_definition(cb, 0, ""), "empty def name must be refused")
@@ -133,8 +133,9 @@ rename_preserves_hashes_and_refuses_bad_names :: proc(t: ^testing.T) {
 	// Projected text reflects the new names immediately.
 	ast_editor_init(ed, cb, 0)
 	found_sq := false
-	found_n := false
-	for i in 0 ..< ed.token_count {
+	found_n  := false
+
+	for i in 0..<ed.token_count {
 		txt := token_text(&ed.tokens[i])
 		if txt == "sq" && ed.tokens[i].slot == .Def_Name {
 			found_sq = true
@@ -143,6 +144,7 @@ rename_preserves_hashes_and_refuses_bad_names :: proc(t: ^testing.T) {
 			found_n = true
 		}
 	}
+
 	testing.expect(t, found_sq && found_n, "projected tokens must display renamed sq and n")
 }
 
@@ -154,7 +156,7 @@ modast1_codec_refusals_and_roundtrip :: proc(t: ^testing.T) {
 	defer _rt.heap_free(cb2)
 	wire_raw := ([^]u8)(_rt.heap_alloc(65536))
 	defer _rt.heap_free(wire_raw)
-	wire := wire_raw[:65536]
+	wire        := wire_raw[:65536]
 	bad_buf_raw := ([^]u8)(_rt.heap_alloc(65536))
 	defer _rt.heap_free(bad_buf_raw)
 	bad_buf := bad_buf_raw[:65536]
@@ -191,12 +193,13 @@ modast1_codec_refusals_and_roundtrip :: proc(t: ^testing.T) {
 	testing.expect_value(t, codebase_decode(bad_buf[:n_bytes], cb2), Codec_Error.Bad_Magic)
 
 	// Bad version.
-	bad_versions := [4]u32{
+	bad_versions := [4]u32 {
 		0,
 		format_header.identity(.Codebase_Syntax_Tree).version - 1,
 		format_header.identity(.Codebase_Syntax_Tree).version + 1,
 		max(u32),
 	}
+
 	for version in bad_versions {
 		copy(bad_buf[:n_bytes], wire[:n_bytes])
 		byte_order.write_u32_little_endian(bad_buf, format_header.VERSION_OFFSET, version)
@@ -246,7 +249,7 @@ modast1_codec_refusals_and_roundtrip :: proc(t: ^testing.T) {
 
 	// Duplicate Name_Entry names in wire bytes must fail with Duplicate_Name.
 	tampered^ = cb^
-	tampered.names[1].name = tampered.names[0].name
+	tampered.names[1].name     = tampered.names[0].name
 	tampered.names[1].name_len = tampered.names[0].name_len
 	t_len, t_err = codebase_encode(tampered, bad_buf)
 	testing.expect_value(t, t_err, Codec_Error.Ok)
@@ -292,12 +295,12 @@ dion_fluid_editing_and_backspace_collapse :: proc(t: ^testing.T) {
 	wire := wire_raw[:65536]
 
 	// Start from empty `fn f(x: Int) -> Int { return ?; }`
-	px, _ := param_make("x", .Int)
+	px, _      := param_make("x", .Int)
 	hole_id, _ := ast_add_hole(cb, .Int)
-	ret_id, _ := ast_add_return(cb, hole_id)
-	stmts := [1]Node_Id{ret_id}
+	ret_id, _  := ast_add_return(cb, hole_id)
+	stmts      := [1]Node_Id {ret_id}
 	body_id, _ := ast_add_block(cb, stmts[:])
-	params := [1]Param{px}
+	params     := [1]Param {px}
 	def_idx, ok_def := codebase_add_definition(cb, "f", params[:], .Int, body_id)
 	testing.expect(t, ok_def, "f definition must register")
 

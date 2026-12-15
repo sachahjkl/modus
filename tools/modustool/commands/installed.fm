@@ -12,27 +12,29 @@
 
 Installed_Pack :: struct {
 	source: Catalog_Source,
-	rows: collections.Array(modus_source.Realisation_Entry),
+	rows:   collections.Array(modus_source.Realisation_Entry),
 }
 
 installed_pack :: proc(arena: ^memory.Arena) -> Installed_Pack {
 	alloc := memory.arena_allocator(arena)
 	return {
 		source = {arena = arena, objects = collections.array_make(modus_source.Object_Entry, 0, alloc)},
-		rows = collections.array_make(modus_source.Realisation_Entry, 0, alloc),
+		rows   = collections.array_make(modus_source.Realisation_Entry, 0, alloc),
 	}
 }
 
 installed_add :: proc(pack: ^Installed_Pack, record: object_cache.Realisation_Record, tree, debug: []u8) -> bool {
-	bytes := memory.arena_allocate_bytes(pack.source.arena, object_cache.REALISATION_WIRE_SIZE) or { return false }
-	_ = object_cache.encode_realisation_record(&record, bytes) or { return false }
+	bytes  := memory.arena_allocate_bytes(pack.source.arena, object_cache.REALISATION_WIRE_SIZE) or { return false }
+	_       = object_cache.encode_realisation_record(&record, bytes) or { return false }
 	digest := blake3.hash(bytes)
-	if collections.append(&pack.rows, modus_source.Realisation_Entry{record.recipe_hash, digest}) != .None do return false
-	for entry in ([3]modus_source.Object_Entry{
-		{.Blob, digest, bytes}, {.Tree_Node, record.output_hash, tree}, {.Blob, blake3.hash(debug), debug},
-	}) {
+	if collections.append(&pack.rows, modus_source.Realisation_Entry { record.recipe_hash, digest }) != .None do return false
+
+	for entry in ([3]modus_source.Object_Entry {
+			{.Blob, digest, bytes}, {.Tree_Node, record.output_hash, tree}, {.Blob, blake3.hash(debug), debug},
+		}) {
 		if collections.append(&pack.source.objects, entry) != .None do return false
 	}
+
 	return true
 }
 
@@ -43,7 +45,7 @@ installed_encode :: proc(pack: ^Installed_Pack, root: [32]u8) -> (Boot_Image_Fil
 		return string(a.recipe_hash[:]) < string(b.recipe_hash[:])
 	}
 	sort.sort_slice(rows, less)
-	file := catalog_encode(&pack.source, root, signed_rows = rows) or { return {}, false }
+	file     := catalog_encode(&pack.source, root, signed_rows = rows) or { return {}, false }
 	file.name = "installed_modules"
 	return file, true
 }
@@ -59,14 +61,15 @@ installed_select :: proc(arena: ^memory.Arena, path: string, catalog, kernel: []
 		err_str("modustool: damaged installed module pack\n")
 		return false
 	}
-	public := cache_serve_read_public_key_file(arena, "resources/keys/cache_signing_key.public") or { return false }
-	header := modus_source.header_read(catalog) or { return false }
-	tree := Search_Tree{root = header.source_tree_root, bytes = catalog}
+	public   := cache_serve_read_public_key_file(arena, "resources/keys/cache_signing_key.public") or { return false }
+	header   := modus_source.header_read(catalog) or { return false }
+	tree     := Search_Tree {root = header.source_tree_root, bytes = catalog}
 	selected := installed_pack(arena)
-	for index in 0 ..= len(modules) {
-		file := Boot_Image_File{name = "kernel", data = kernel}
+
+	for index in 0..=len(modules) {
+		file := Boot_Image_File {name = "kernel", data = kernel}
 		if index < len(modules) do file = modules[index]
-		item := Release_Module{name = file.name}
+		item := Release_Module {name = file.name}
 		if !release_recipe(arena, &tree, &item) do return false
 		record, output, hash := installed_modules.lookup(bytes, item.digest, public, installed_verify) or {
 			err_fmt(arena, "modustool: cannot verify the signed realisation of {}\n", file.name)
@@ -81,12 +84,15 @@ installed_select :: proc(arena: ^memory.Arena, path: string, catalog, kernel: []
 		debug := modus_source.find_object(bytes, .Blob, entry.hash) or { return false }
 		if !installed_add(&selected, record, output, debug) do return false
 	}
+
 	file := installed_encode(&selected, tree.root) or { return false }
-	key := memory.arena_allocate_bytes(arena, len(public)) or { return false }
+	key  := memory.arena_allocate_bytes(arena, len(public)) or { return false }
 	copy(key, public[:])
-	for resource in ([3]Boot_Image_File{file, {name = "installed_signer", data = key}, {name = "kernel.module", data = kernel}}) {
+
+	for resource in ([3]Boot_Image_File { file, { name = "installed_signer", data = key }, { name = "kernel.module", data = kernel } }) {
 		if collections.append(resources, resource) != .None do return false
 	}
-	out_fmt(arena, "modustool: [PASS] {} installed modules match signed trees, {} bytes of records, trees and symbols\n", len(modules)+1, len(file.data))
+
+	out_fmt(arena, "modustool: [PASS] {} installed modules match signed trees, {} bytes of records, trees and symbols\n", len(modules) + 1, len(file.data))
 	return true
 }

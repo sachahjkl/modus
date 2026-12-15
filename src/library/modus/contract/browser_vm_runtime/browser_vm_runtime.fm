@@ -33,10 +33,10 @@ isolation_mode_of_word :: proc "contextless" (word: u64) -> (m: Isolation_Mode, 
 // ============================================================================
 
 Journal_Entry :: struct {
-	valid:     bool,
-	sector:    u64,
-	checksum:  u32,
-	data:      [SECTOR_BYTES]u8,
+	valid:    bool,
+	sector:   u64,
+	checksum: u32,
+	data:     [SECTOR_BYTES]u8,
 }
 
 Opfs_Disk_Journal :: struct {
@@ -47,9 +47,11 @@ Opfs_Disk_Journal :: struct {
 
 sector_checksum :: proc "contextless" (data: []u8) -> u32 {
 	h := u32(2166136261)
+
 	for b in data {
 		h = (h ~ u32(b)) * 16777619
 	}
+
 	return h
 }
 
@@ -59,26 +61,28 @@ journal_write_sector :: proc "contextless" (j: ^Opfs_Disk_Journal, sector: u64, 
 	}
 	// Overwrite existing entry for same sector or allocate free slot.
 	free_idx := -1
+
 	for &e, i in j.entries {
 		if e.valid && e.sector == sector {
 			copy(e.data[:], data)
 			e.checksum = sector_checksum(data)
-			j.writes += 1
+			j.writes  += 1
 			return true
 		}
 		if !e.valid && free_idx < 0 {
 			free_idx = i
 		}
 	}
+
 	if free_idx < 0 {
 		return false
 	}
-	e := &j.entries[free_idx]
-	e.valid = true
+	e       := &j.entries[free_idx]
+	e.valid  = true
 	e.sector = sector
 	copy(e.data[:], data)
 	e.checksum = sector_checksum(data)
-	j.writes += 1
+	j.writes  += 1
 	return true
 }
 
@@ -86,6 +90,7 @@ journal_read_sector :: proc "contextless" (j: ^Opfs_Disk_Journal, sector: u64, o
 	if j == nil || len(out) != SECTOR_BYTES {
 		return false
 	}
+
 	for &e in j.entries {
 		if e.valid && e.sector == sector {
 			if e.checksum != sector_checksum(e.data[:]) {
@@ -95,6 +100,7 @@ journal_read_sector :: proc "contextless" (j: ^Opfs_Disk_Journal, sector: u64, o
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -124,7 +130,7 @@ scheduler_next_slice :: proc "contextless" (s: ^Cooperative_Cpu_Scheduler) -> (v
 	}
 	cur := s.active_vcpu
 	s.steps_run[cur] += u64(s.quantum)
-	s.active_vcpu = (cur + 1) % s.vcpu_count
+	s.active_vcpu     = (cur + 1) % s.vcpu_count
 	return cur, s.quantum
 }
 
@@ -149,12 +155,12 @@ Ir_Op :: struct {
 }
 
 Compiled_Block :: struct {
-	valid:       bool,
-	guest_rip:   u64,
-	byte_len:    u16,
-	op_count:    u8,
-	ops:         [MAX_BLOCK_OPS]Ir_Op,
-	exec_count:  u64,
+	valid:      bool,
+	guest_rip:  u64,
+	byte_len:   u16,
+	op_count:   u8,
+	ops:        [MAX_BLOCK_OPS]Ir_Op,
+	exec_count: u64,
 }
 
 Compiled_Block_Cache :: struct {
@@ -168,9 +174,9 @@ cache_lookup :: proc "contextless" (c: ^Compiled_Block_Cache, guest_rip: u64) ->
 		return nil
 	}
 	idx := int((guest_rip >> 2) % MAX_CACHED_BLOCKS)
-	b := &c.blocks[idx]
+	b   := &c.blocks[idx]
 	if b.valid && b.guest_rip == guest_rip {
-		c.hits += 1
+		c.hits       += 1
 		b.exec_count += 1
 		return b
 	}
@@ -183,8 +189,8 @@ cache_insert :: proc "contextless" (c: ^Compiled_Block_Cache, guest_rip: u64, by
 		return false
 	}
 	idx := int((guest_rip >> 2) % MAX_CACHED_BLOCKS)
-	b := &c.blocks[idx]
-	b^ = {valid = true, guest_rip = guest_rip, byte_len = byte_len, op_count = u8(len(ops))}
+	b   := &c.blocks[idx]
+	b^   = {valid = true, guest_rip = guest_rip, byte_len = byte_len, op_count = u8(len(ops))}
 	copy(b.ops[:], ops)
 	return true
 }
@@ -193,6 +199,7 @@ cache_invalidate_all :: proc "contextless" (c: ^Compiled_Block_Cache) {
 	if c == nil {
 		return
 	}
+
 	for &b in c.blocks {
 		b.valid = false
 	}

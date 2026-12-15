@@ -12,11 +12,11 @@
 // failed operation is wrong; `src/library/modus/sentence` reads it to say the
 // argument by its name and its value in its form.
 Form :: enum u8 {
-	None    = 0, // No parameter.
-	Value   = 1, // A number that the form does not check. The operation can check it with another argument: the outcome of `Process_Stop` depends on its target.
-	Handle  = 2, // A handle of `kind` (None: any kind) with `rights`.
+	None   = 0, // No parameter.
+	Value  = 1, // A number that the form does not check. The operation can check it with another argument: the outcome of `Process_Stop` depends on its target.
+	Handle = 2, // A handle of `kind` (None: any kind) with `rights`.
 	Handle_Or_Zero = 3, // The same, or 0: the caller itself, or no handle.
-	Address = 4, // An address in the process.
+	Address        = 4, // An address in the process.
 	Count   = 5, // A count. `limit`: the largest, or 0.
 	Flags   = 6, // A set of flags. `limit`: the flags that the operation knows.
 	Choice  = 7, // A value of an enumeration. `limit`: the largest.
@@ -47,7 +47,7 @@ Operation_Form :: struct {
 // sentences of the error records read this one table, so a parameter has
 // one name everywhere. A new operation adds its row here.
 @(rodata)
-OPERATIONS := #sparse [Operation]Operation_Form {
+OPERATIONS := #sparse[Operation]Operation_Form {
 	.None = {name = "None"},
 	.Log = {"Log", {{"log", .Handle, .Log, {.Write}, 0}, {"address", .Address, .None, {}, 0}, {"length", .Count, .None, {}, LOG_TEXT_BYTES_MOST}, {"level", .Choice, .None, {}, u64(max(Log_Level))}, {"runs", .Count, .None, {}, LOG_CALL_RUN_LIMIT}, {"form", .Choice, .None, {}, u64(max(Log_Record_Form))}, {}}},
 	.Memory_Create = {"Memory_Create", {{"budget", .Handle, .Budget, {.Spend}, 0}, {"pages", .Count, .None, {}, MEMORY_PAGE_LIMIT}, {"flags", .Flags, .None, {}, MEMORY_FLAGS_KNOWN}, {}, {}, {}, {}}},
@@ -91,24 +91,24 @@ OPERATIONS := #sparse [Operation]Operation_Form {
 // (`errors.Kind.Handle_Kind`).
 @(rodata)
 OBJECT_KIND_NAMES := [Object_Kind]string {
-	.None      = "no object",
-	.Memory    = "Memory",
-	.Process   = "Process",
+	.None = "no object",
+	.Memory = "Memory",
+	.Process = "Process",
 	.Interrupt = "Interrupt",
-	.Ports     = "Ports",
-	.Machine   = "Machine",
-	.Thread    = "Thread",
-	.Budget    = "Budget",
-	.Log       = "Log",
+	.Ports = "Ports",
+	.Machine = "Machine",
+	.Thread = "Thread",
+	.Budget = "Budget",
+	.Log = "Log",
 }
 
 // The words of each process state, for the sentence of an error record
 // (`errors.Kind.State`).
 @(rodata)
 STATE_NAMES := [Process_State]string {
-	.None    = "no state that the handle shows",
+	.None = "no state that the handle shows",
 	.Created = "created, and not started",
-	.Ready   = "running",
+	.Ready = "running",
 	.Waiting = "waiting",
 	.Stopped = "stopped",
 }

@@ -15,9 +15,9 @@ _rt :: #import "base:runtime"
 // deterministic host unit tests and adversarial fault-injection replay.
 @(private = "file")
 Fake_Xhci_Device :: struct {
-	cap_length:          u8,
-	max_slots:           u8,
-	max_ports:           u8,
+	cap_length: u8,
+	max_slots:  u8,
+	max_ports:  u8,
 	max_scratchpad_bufs: u16,
 	context_size_64:     bool,
 	dma_32_only:         bool,
@@ -25,32 +25,32 @@ Fake_Xhci_Device :: struct {
 	evaluated_size:      u32,
 	prefix_reads:        int,
 	complete_reads:      int,
-	bad_order:           bool,
-	extended:            u32,
-	legacy:              u32,
-	legacy_control:      u32,
-	release_firmware:    bool,
-	dboff:               u32,
-	rtsoff:              u32,
+	bad_order:      bool,
+	extended:       u32,
+	legacy:         u32,
+	legacy_control: u32,
+	release_firmware: bool,
+	dboff:  u32,
+	rtsoff: u32,
 
-	usbcmd:              u32,
-	usbsts:              u32,
-	crcr:                u64,
-	dcbaap:              u64,
-	config:              u32,
-	portsc:              [8]u32,
-	iman:                u32,
-	imod:                u32,
-	erstsz:              u32,
-	erstba:              u64,
-	erdp:                u64,
+	usbcmd: u32,
+	usbsts: u32,
+	crcr:   u64,
+	dcbaap: u64,
+	config: u32,
+	portsc: [8]u32,
+	iman:   u32,
+	imod:   u32,
+	erstsz: u32,
+	erstba: u64,
+	erdp:   u64,
 
-	dma:                 driver_harness.Dma_Memory,
-	cmd_dequeue:         u32,
-	cmd_cycle:           bool,
-	ev_enqueue:          u32,
-	ev_cycle:            bool,
-	next_slot_id:        u8,
+	dma:         driver_harness.Dma_Memory,
+	cmd_dequeue: u32,
+	cmd_cycle:   bool,
+	ev_enqueue:  u32,
+	ev_cycle:    bool,
+	next_slot_id: u8,
 
 	// Fault injection flags inside the fake controller for adversarial TRB cases.
 	inject_bad_ev_type:  bool,
@@ -67,15 +67,15 @@ Fake_Xhci_Device :: struct {
 @(private = "file")
 fake_xhci_init :: proc(dev: ^Fake_Xhci_Device, dma: driver_harness.Dma_Memory, connected_port1: bool = true) {
 	dev^ = {
-		cap_length   = 0x40,
-		max_slots    = 8,
-		max_ports    = 4,
-		dboff        = 0x2000,
-		rtsoff       = 0x1000,
-		usbsts       = USBSTS_HCH,
-		dma          = dma,
-		cmd_cycle    = true,
-		ev_cycle     = true,
+		cap_length = 0x40,
+		max_slots  = 8,
+		max_ports  = 4,
+		dboff      = 0x2000,
+		rtsoff     = 0x1000,
+		usbsts     = USBSTS_HCH,
+		dma        = dma,
+		cmd_cycle  = true,
+		ev_cycle   = true,
 		next_slot_id = 1,
 		device_descriptor = {
 			18, u8(usb.Descriptor_Type.Device),
@@ -113,7 +113,7 @@ fake_push_event :: proc "contextless" (dev: ^Fake_Xhci_Device, trb: Trb) {
 	ev_virt := driver_harness.dma_phys_to_virt(dev.dma, erst.ring_segment_base, u64(erst.ring_segment_size) * size_of(Trb)) or {
 		return
 	}
-	ring := ([^]Trb)(ev_virt)
+	ring   := ([^]Trb)(ev_virt)
 	placed := trb
 	if dev.ev_cycle {
 		placed.control |= TRB_CYCLE
@@ -121,10 +121,10 @@ fake_push_event :: proc "contextless" (dev: ^Fake_Xhci_Device, trb: Trb) {
 		placed.control &~= TRB_CYCLE
 	}
 	ring[dev.ev_enqueue] = placed
-	dev.ev_enqueue += 1
+	dev.ev_enqueue      += 1
 	if dev.ev_enqueue >= erst.ring_segment_size {
 		dev.ev_enqueue = 0
-		dev.ev_cycle = !dev.ev_cycle
+		dev.ev_cycle   = !dev.ev_cycle
 	}
 }
 
@@ -135,35 +135,35 @@ fake_process_command_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device) {
 		return
 	}
 	ring := ([^]Trb)(cmd_virt)
-	trb := ring[dev.cmd_dequeue]
+	trb  := ring[dev.cmd_dequeue]
 	if ((trb.control & TRB_CYCLE) != 0) != dev.cmd_cycle {
 		return
 	}
-	trb_phys := ring_base + u64(dev.cmd_dequeue) * size_of(Trb)
+	trb_phys        := ring_base + u64(dev.cmd_dequeue) * size_of(Trb)
 	dev.cmd_dequeue += 1
 	if dev.cmd_dequeue >= CMD_RING_TRBS - 1 {
 		dev.cmd_dequeue = 0
-		dev.cmd_cycle = !dev.cmd_cycle
+		dev.cmd_cycle   = !dev.cmd_cycle
 	}
 
 	if dev.inject_bad_ev_type {
-		fake_push_event(dev, Trb{
-			parameter = trb_phys,
-			status    = u32(Completion_Code.Success) << 24,
-			control   = u32(63) << 10, // Unknown TRB type.
-		})
+		fake_push_event(dev, Trb {
+				parameter = trb_phys,
+				status    = u32(Completion_Code.Success) << 24,
+				control   = u32(63) << 10, // Unknown TRB type.
+			})
 		return
 	}
 
 	kind, _ := trb_type_of(trb)
-	code := dev.inject_cmd_fail ? Completion_Code.No_Slots_Available : Completion_Code.Success
+	code    := dev.inject_cmd_fail ?Completion_Code.No_Slots_Available: Completion_Code.Success
 	slot_id := u8((trb.control >> 24) & 0xFF)
 	if kind == .Evaluate_Context {
 		flags := ([^]u32)(dev.dma.virt + uintptr(DMA_OFF_INPUT_CTX))
-		endpoint_offset := dev.context_size_64 ? 32 : 16
+		endpoint_offset   := dev.context_size_64 ?32: 16
 		dev.evaluated_size = flags[endpoint_offset + 1] >> 16
 		if dev.prefix_reads != dev.complete_reads + 1 || trb.parameter != dev.dma.phys + DMA_OFF_INPUT_CTX ||
-			flags[0] != 0 || flags[1] != 2 || dev.evaluated_size != u32(dev.device_descriptor[7]) {
+		flags[0] != 0 || flags[1] != 2 || dev.evaluated_size != u32(dev.device_descriptor[7]) {
 			dev.bad_order = true
 		}
 		if dev.reject_evaluate {
@@ -178,11 +178,11 @@ fake_process_command_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device) {
 			dev.next_slot_id += 1
 		}
 	}
-	fake_push_event(dev, Trb{
-		parameter = trb_phys,
-		status    = u32(code) << 24,
-		control   = (u32(Trb_Type.Command_Completion_Event) << 10) | (u32(slot_id) << 24),
-	})
+	fake_push_event(dev, Trb {
+			parameter = trb_phys,
+			status    = u32(code) << 24,
+			control   = (u32(Trb_Type.Command_Completion_Event) << 10) | (u32(slot_id) << 24),
+		})
 }
 
 @(private = "file")
@@ -203,7 +203,8 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 	data_len: u32
 	short_event_address: u64
 	status_trb_phys: u64
-	for i in u32(0) ..< EP0_RING_TRBS - 1 {
+
+	for i in u32(0)..<EP0_RING_TRBS - 1 {
 		t := ring[i]
 		if t.control == 0 {
 			break
@@ -213,11 +214,11 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 		}
 		if kind == .Setup_Stage {
 			setup_word = t.parameter
-			data_phys = 0
-			data_len = 0
+			data_phys  = 0
+			data_len   = 0
 		} else if kind == .Data_Stage {
 			data_phys = t.parameter
-			data_len = t.status & 0x1FFFF
+			data_len  = t.status & 0x1FFFF
 			short_event_address = 0
 			if t.control & TRB_ISP != 0 {
 				short_event_address = ep0_phys + u64(i) * size_of(Trb)
@@ -226,9 +227,10 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 			status_trb_phys = ep0_phys + u64(i) * size_of(Trb)
 		}
 	}
+
 	if data_phys != 0 && data_len > 0 {
 		if buf_virt, buf_ok := driver_harness.dma_phys_to_virt(dev.dma, data_phys, u64(data_len)); buf_ok {
-			dst := ([^]u8)(buf_virt)
+			dst       := ([^]u8)(buf_virt)
 			desc_type := u8((setup_word >> 24) & 0xFF)
 			if desc_type == u8(usb.Descriptor_Type.Device) {
 				if data_len == 8 {
@@ -243,31 +245,33 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 			if dev.initial_report_size != 0 && dev.initial_report_size < data_len {
 				dst[0] = 4
 				if short_event_address != 0 {
-					fake_push_event(dev, Trb{
-						parameter = short_event_address,
-						status    = (u32(Completion_Code.Short_Packet) << 24) | (data_len - dev.initial_report_size),
-						control   = (u32(Trb_Type.Transfer_Event) << 10) | (u32(slot_id) << 24) | (u32(usb.EP0_DCI) << 16),
-					})
+					fake_push_event(dev, Trb {
+							parameter = short_event_address,
+							status    = (u32(Completion_Code.Short_Packet) << 24) | (data_len - dev.initial_report_size),
+							control   = (u32(Trb_Type.Transfer_Event) << 10) | (u32(slot_id) << 24) | (u32(usb.EP0_DCI) << 16),
+						})
 				}
 			} else if desc_type == u8(usb.Descriptor_Type.Configuration) {
 				n := min(int(data_len), len(dev.config_descriptor))
-				for j in 0 ..< n {
+
+				for j in 0..<n {
 					dst[j] = dev.config_descriptor[j]
 				}
 			} else {
 				n := min(int(data_len), len(dev.device_descriptor))
-				for j in 0 ..< n {
+
+				for j in 0..<n {
 					dst[j] = dev.device_descriptor[j]
 				}
 			}
 		}
 	}
 	if status_trb_phys != 0 {
-		fake_push_event(dev, Trb{
-			parameter = status_trb_phys,
-			status    = u32(Completion_Code.Success) << 24,
-			control   = (u32(Trb_Type.Transfer_Event) << 10) | (u32(slot_id) << 24) | (u32(usb.EP0_DCI) << 16),
-		})
+		fake_push_event(dev, Trb {
+				parameter = status_trb_phys,
+				status    = u32(Completion_Code.Success) << 24,
+				control   = (u32(Trb_Type.Transfer_Event) << 10) | (u32(slot_id) << 24) | (u32(usb.EP0_DCI) << 16),
+			})
 	}
 }
 
@@ -287,31 +291,34 @@ fake_process_intr_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_i
 	ring := ([^]Trb)(intr_virt)
 	last_trb: Trb
 	last_phys: u64
-	for i in u32(0) ..< INTR_RING_TRBS - 1 {
+
+	for i in u32(0)..<INTR_RING_TRBS - 1 {
 		t := ring[i]
 		if t.control == 0 {
 			break
 		}
-		last_trb = t
+		last_trb  = t
 		last_phys = intr_phys + u64(i) * size_of(Trb)
 	}
+
 	if last_phys == 0 {
 		return
 	}
 	req_len := last_trb.status & 0x1FFFF
 	if buf_virt, buf_ok := driver_harness.dma_phys_to_virt(dev.dma, last_trb.parameter, u64(req_len)); buf_ok {
 		dst := ([^]u8)(buf_virt)
-		n := min(int(req_len), len(dev.intr_report))
-		for j in 0 ..< n {
+		n   := min(int(req_len), len(dev.intr_report))
+
+		for j in 0..<n {
 			dst[j] = dev.intr_report[j]
 		}
 	}
 	dev.intr_report_armed = false
-	fake_push_event(dev, Trb{
-		parameter = last_phys,
-		status    = u32(Completion_Code.Success) << 24,
-		control   = (u32(Trb_Type.Transfer_Event) << 10) | (u32(slot_id) << 24) | (u32(dci) << 16),
-	})
+	fake_push_event(dev, Trb {
+			parameter = last_phys,
+			status    = u32(Completion_Code.Success) << 24,
+			control   = (u32(Trb_Type.Transfer_Event) << 10) | (u32(slot_id) << 24) | (u32(dci) << 16),
+		})
 }
 
 @(private = "file")
@@ -404,12 +411,12 @@ fake_write_32 :: proc "contextless" (user: rawptr, offset: u64, val: u32) {
 			dev.usbcmd = val
 			if (val & USBCMD_HCRST) != 0 {
 				if !dev.inject_hcrst_stuck {
-					dev.usbcmd &~= USBCMD_HCRST
-					dev.usbsts = USBSTS_HCH
-					dev.cmd_dequeue = 0
-					dev.cmd_cycle = true
-					dev.ev_enqueue = 0
-					dev.ev_cycle = true
+					dev.usbcmd     &~= USBCMD_HCRST
+					dev.usbsts       = USBSTS_HCH
+					dev.cmd_dequeue  = 0
+					dev.cmd_cycle    = true
+					dev.ev_enqueue   = 0
+					dev.ev_cycle     = true
 					dev.next_slot_id = 1
 				}
 			} else if (val & USBCMD_RUN_STOP) != 0 {
@@ -430,7 +437,7 @@ fake_write_32 :: proc "contextless" (user: rawptr, offset: u64, val: u32) {
 				// Completing PR enables port and latches PRC.
 				if (val & PORTSC_PR) != 0 && (dev.portsc[port_idx] & PORTSC_CCS) != 0 {
 					dev.portsc[port_idx] &~= PORTSC_PR
-					dev.portsc[port_idx] |= PORTSC_PED | PORTSC_PRC
+					dev.portsc[port_idx]  |= PORTSC_PED | PORTSC_PRC
 				}
 			}
 			return
@@ -469,7 +476,7 @@ fake_read_64 :: proc "contextless" (user: rawptr, offset: u64) -> u64 {
 
 @(private = "file")
 fake_write_64 :: proc "contextless" (user: rawptr, offset: u64, val: u64) {
-	dev := (^Fake_Xhci_Device)(user)
+	dev     := (^Fake_Xhci_Device)(user)
 	op_base := u64(dev.cap_length)
 	if offset == op_base + OP_CRCR {
 		dev.crcr = val
@@ -518,16 +525,17 @@ check_interrupt_refusal :: proc(t: ^testing.T, status: u32, expected: Xhci_Refus
 	testing.expect_value(t, mint, usb.Usb_Refusal.None)
 	testing.expect_value(t, configure_interrupt_in_granted(&ctrl, grant.token, 1, 3, 4, 10), Xhci_Refusal.None)
 	ring := &ctrl.slot_rings[0]
-	fake_push_event(&fake, Trb{
-		parameter = ring.intr_phys,
-		status    = status,
-		control   = (u32(Trb_Type.Transfer_Event) << 10) | (1 << 24) | (3 << 16),
-	})
+	fake_push_event(&fake, Trb {
+			parameter = ring.intr_phys,
+			status    = status,
+			control   = (u32(Trb_Type.Transfer_Event) << 10) | (1 << 24) | (3 << 16),
+		})
 	// A background drain must leave the refusal for the endpoint owner.
 	testing.expect_value(t, drain_events(&ctrl), Xhci_Refusal.None)
 	fake.intr_report_armed = true
-	report := [4]u8{255, 255, 255, 255}
-	for _ in 0 ..< 2 {
+	report := [4]u8 {255, 255, 255, 255}
+
+	for _ in 0..<2 {
 		n, ready, result := poll_interrupt_in_granted(&ctrl, grant.token, 1, 3, report[:])
 		testing.expect_value(t, result, expected)
 		testing.expect(t, !ready && n == 0 && report[0] == 255)
@@ -550,7 +558,7 @@ xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 	defer _rt.heap_free(dma_ptr)
 	dma_buf := dma_ptr[:dma_len]
 	memory.bytes_zero(dma_buf)
-	dma := driver_harness.Dma_Memory{
+	dma := driver_harness.Dma_Memory {
 		virt = uintptr(raw_data(dma_buf)),
 		phys = 0x0010_0000,
 		size = u64(len(dma_buf)),
@@ -559,7 +567,7 @@ xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 	fake: Fake_Xhci_Device
 	fake_xhci_init(&fake, dma, true)
 	// Also test 64-byte context size (CSZ=1) + Scratchpad Buffer setup (like real AMD hardware).
-	fake.context_size_64 = true
+	fake.context_size_64     = true
 	fake.max_scratchpad_bufs = 2
 
 	sp_len := int(2 * PAGE_SIZE)
@@ -567,7 +575,7 @@ xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 	defer _rt.heap_free(sp_ptr)
 	sp_buf := sp_ptr[:sp_len]
 	memory.bytes_zero(sp_buf)
-	sp_dma := driver_harness.Dma_Memory{
+	sp_dma := driver_harness.Dma_Memory {
 		virt = uintptr(raw_data(sp_buf)),
 		phys = 0x0020_0000,
 		size = u64(len(sp_buf)),
@@ -606,9 +614,10 @@ xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 
 	// GET_REPORT can return fewer bytes than requested before a successful status.
 	initial_request := usb_hid.setup_get_report(0, .Input, 0, usb_hid.boot_report_length(.Boot_Mouse))
-	for size in u32(2) ..= 3 {
+
+	for size in u32(2)..=3 {
 		fake.initial_report_size = size
-		initial := [4]u8{255, 255, 255, 255}
+		initial := [4]u8 {255, 255, 255, 255}
 		count, initial_ref := control_transfer_granted(&ctrl, grant.token, 1, initial_request, initial[:])
 		testing.expect_value(t, initial_ref, Xhci_Refusal.None)
 		testing.expect_value(t, count, size)
@@ -622,6 +631,7 @@ xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 			testing.expect(t, report_ref == .None && event_count == 1 && events[0].kind == .Button)
 		}
 	}
+
 	fake.initial_report_size = 0
 
 	// Cross-device slot attempt (slot 2) and forged token are refused before hardware access.
@@ -636,12 +646,12 @@ xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 	testing.expect_value(t, configure_interrupt_in_granted(&ctrl, grant.token, 2, 3, 4, 10), Xhci_Refusal.Endpoint_Access_Refused)
 
 	// Arm a synthetic 4-byte mouse report and verify Interrupt-IN configure + non-blocking poll.
-	fake.intr_report = {0x01, 0x05, 0xFB, 0x01}
+	fake.intr_report       = {0x01, 0x05, 0xFB, 0x01}
 	fake.intr_report_armed = true
 	testing.expect_value(t, configure_interrupt_in_granted(&ctrl, grant.token, 1, 3, 4, 10), Xhci_Refusal.None)
 
 	// A second report is ready before the client consumes the first.
-	fake.intr_report = {0, 0, 0, 0}
+	fake.intr_report       = {0, 0, 0, 0}
 	fake.intr_report_armed = true
 	testing.expect_value(t, drain_events(&ctrl), Xhci_Refusal.None)
 	testing.expect(t, fake.intr_report_armed)
@@ -668,7 +678,7 @@ xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 	fake.portsc[0] |= PORTSC_CSC | PORTSC_CCS
 	_, detached_ready, detached := poll_interrupt_in_granted(&ctrl, grant.token, 1, 3, report_buf[:])
 	testing.expect(t, !detached_ready && detached == .Surprise_Unplug)
-	fake.portsc[0] = PORTSC_CCS
+	fake.portsc[0]         = PORTSC_CCS
 	_, stale_ready, stale := poll_interrupt_in_granted(&ctrl, grant.token, 1, 3, report_buf[:])
 	testing.expect(t, !stale_ready && stale == .Endpoint_Access_Refused)
 
@@ -683,7 +693,7 @@ xhci_adversarial_fault_injection_and_reset_replay :: proc(t: ^testing.T) {
 	defer _rt.heap_free(dma_ptr)
 	dma_buf := dma_ptr[:dma_len]
 	memory.bytes_zero(dma_buf)
-	dma := driver_harness.Dma_Memory{
+	dma := driver_harness.Dma_Memory {
 		virt = uintptr(raw_data(dma_buf)),
 		phys = 0x0030_0000,
 		size = u64(len(dma_buf)),
@@ -762,13 +772,13 @@ xhci_adversarial_fault_injection_and_reset_replay :: proc(t: ^testing.T) {
 firmware_handoff :: proc(t: ^testing.T) {
 	fake: Fake_Xhci_Device
 	fake_xhci_init(&fake, {})
-	fake.usbcmd = USBCMD_RUN_STOP
-	fake.usbsts = 0
+	fake.usbcmd   = USBCMD_RUN_STOP
+	fake.usbsts   = 0
 	fake.extended = 0x3000 / 4
 	io := fake_io(&fake)
 	testing.expect_value(t, take_ownership_and_halt(io, 0x3000, 4), Xhci_Refusal.Bad_Bar)
-	fake.extended = 0x800 / 4
-	fake.legacy = 1 | (1 << 16)
+	fake.extended       = 0x800 / 4
+	fake.legacy         = 1 | (1 << 16)
 	fake.legacy_control = 0xE011
 	testing.expect_value(t, take_ownership_and_halt(io, 0x3000, 4), Xhci_Refusal.Firmware_Owned)
 	testing.expect(t, fake.usbcmd == USBCMD_RUN_STOP && fake.legacy_control == 0xE011 && fake.legacy & (1 << 16) != 0)
@@ -782,9 +792,11 @@ mouse_beyond_fourth_slot :: proc(t: ^testing.T) {
 	fake: Fake_Xhci_Device
 	fake_xhci_init(&fake, {})
 	fake.max_ports = 5
-	for index in 1 ..< 5 {
+
+	for index in 1..<5 {
 		fake.portsc[index] = fake.portsc[0]
 	}
+
 	pages: u64
 	io := fake_io(&fake)
 	testing.expect_value(t, take_ownership_and_halt(io, 0x3000, 4, &pages), Xhci_Refusal.None)
@@ -799,20 +811,20 @@ mouse_beyond_fourth_slot :: proc(t: ^testing.T) {
 	testing.expect(t, count == 5 && refusal == .None)
 	testing.expect(t, ctrl.devices[4].port_id == 5 && ctrl.devices[4].interface_protocol == 2)
 
-	old, first := usb.endpoint_grant_mint(&ctrl.endpoint_grants, &ctrl.devices[0])
+	old, first    := usb.endpoint_grant_mint(&ctrl.endpoint_grants, &ctrl.devices[0])
 	other, second := usb.endpoint_grant_mint(&ctrl.endpoint_grants, &ctrl.devices[4])
 	testing.expect(t, first == .None && second == .None)
 	generation := ctrl.topology_generation
 	// A replacement can arrive before the first disconnect event is read.
 	fake.portsc[0] |= PORTSC_CSC | PORTSC_PLC | PORTSC_PEC
-	_, ready, _ := port_reset_and_enable(&ctrl, 1)
+	_, ready, _    := port_reset_and_enable(&ctrl, 1)
 	testing.expect(t, !ready && ctrl.ports_changed && fake.portsc[0] & PORTSC_CSC != 0)
 	testing.expect_value(t, refresh_ports(&ctrl, 10), Xhci_Refusal.None)
 	testing.expect(t, fake.portsc[0] & (PORTSC_CSC | PORTSC_PLC | PORTSC_PEC | PORTSC_PED) == PORTSC_PED)
 	_, stale := usb.endpoint_grant_find(&ctrl.endpoint_grants, old.token)
 	testing.expect(t, !stale && ctrl.device_count == 4 && ctrl.dcbaa[1] == 0 && !ctrl.slot_rings[0].active)
 	testing.expect(t, ctrl.topology_generation != generation && ctrl.next_connection == 110)
-	fake.portsc[0] |= PORTSC_CSC
+	fake.portsc[0]    |= PORTSC_CSC
 	ctrl.ports_changed = true
 	testing.expect_value(t, refresh_ports(&ctrl, 109), Xhci_Refusal.None)
 	testing.expect_value(t, refresh_ports(&ctrl, 208), Xhci_Refusal.None)
@@ -826,9 +838,9 @@ mouse_beyond_fourth_slot :: proc(t: ^testing.T) {
 	testing.expect(t, found && live.slot_id == 5 && ctrl.slot_rings[4].active)
 
 	// A failed disable must not make DMA available for another device.
-	fake.portsc[0] = PORTSC_CSC
+	fake.portsc[0]       = PORTSC_CSC
 	fake.inject_cmd_fail = true
-	ctrl.ports_changed = true
+	ctrl.ports_changed   = true
 	testing.expect_value(t, refresh_ports(&ctrl, 210), Xhci_Refusal.Command_Failed)
 	_, retained := usb.endpoint_grant_find(&ctrl.endpoint_grants, replacement.token)
 	testing.expect(t, !retained && ctrl.slot_rings[0].active && ctrl.dcbaa[1] != 0)
@@ -840,19 +852,19 @@ dma_address_width :: proc(t: ^testing.T) {
 	queue_bytes :: MIN_DMA_PAGES * PAGE_SIZE
 	buffer := _rt.heap_alloc(int(queue_bytes + 2 * PAGE_SIZE))
 	defer _rt.heap_free(buffer)
-	queue := driver_harness.Dma_Memory{virt = uintptr(buffer), phys = limit - queue_bytes, size = queue_bytes}
-	scratch := driver_harness.Dma_Memory{virt = uintptr(buffer) + uintptr(queue_bytes), phys = 0x100000, size = 2 * PAGE_SIZE}
+	queue   := driver_harness.Dma_Memory {virt = uintptr(buffer), phys = limit - queue_bytes, size = queue_bytes}
+	scratch := driver_harness.Dma_Memory {virt = uintptr(buffer) + uintptr(queue_bytes), phys = 0x100000, size = 2 * PAGE_SIZE}
 	fake: Fake_Xhci_Device
 	fake_xhci_init(&fake, queue)
-	fake.dma_32_only = true
+	fake.dma_32_only         = true
 	fake.max_scratchpad_bufs = 2
 	ctrl: Controller
-	io := fake_io(&fake)
+	io         := fake_io(&fake)
 	queue.phys += PAGE_SIZE
 	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.Bad_Dma)
 	queue.phys = limit
 	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.Bad_Dma)
-	queue.phys = 0x100000
+	queue.phys   = 0x100000
 	scratch.phys = limit - PAGE_SIZE
 	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.Bad_Dma)
 	scratch.phys = limit
@@ -860,12 +872,12 @@ dma_address_width :: proc(t: ^testing.T) {
 	testing.expect(t, !ctrl.initialized && fake.dcbaap == 0 && fake.crcr == 0)
 	scratch.phys = limit - scratch.size
 	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.None)
-	queue.phys = limit - queue_bytes
+	queue.phys   = limit - queue_bytes
 	scratch.phys = 0x100000
 	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.None)
 	fake.dma_32_only = false
-	queue.phys = limit
-	scratch.phys = limit + queue_bytes
+	queue.phys       = limit
+	scratch.phys     = limit + queue_bytes
 	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.None)
 	testing.expect_value(t, fake.dcbaap, limit + DMA_OFF_DCBAA)
 }
@@ -874,14 +886,15 @@ dma_address_width :: proc(t: ^testing.T) {
 full_speed_packet_size :: proc(t: ^testing.T) {
 	buffer := _rt.heap_alloc(int(MIN_DMA_PAGES * PAGE_SIZE))
 	defer _rt.heap_free(buffer)
-	dma := driver_harness.Dma_Memory{virt = uintptr(buffer), phys = 0x100000, size = MIN_DMA_PAGES * PAGE_SIZE}
+	dma := driver_harness.Dma_Memory {virt = uintptr(buffer), phys = 0x100000, size = MIN_DMA_PAGES * PAGE_SIZE}
 	ctrl: Controller
-	sizes := [9]u8{0, 9, 255, 16, 64, 8, 16, 32, 64}
+	sizes := [9]u8 {0, 9, 255, 16, 64, 8, 16, 32, 64}
+
 	for size, index in sizes {
 		fake: Fake_Xhci_Device
 		fake_xhci_init(&fake, dma)
 		fake.device_descriptor[7] = size
-		fake.reject_evaluate = index == 3
+		fake.reject_evaluate      = index == 3
 		if index == 4 {
 			fake.initial_report_size = 7
 		}
@@ -894,7 +907,7 @@ full_speed_packet_size :: proc(t: ^testing.T) {
 			testing.expect(t, (fake.evaluated_size != 0) == fake.reject_evaluate)
 		} else {
 			testing.expect(t, count == 1 && fake.complete_reads == 1 && ctrl.devices[0].descriptor.max_packet_size_0 == size)
-			testing.expect_value(t, fake.evaluated_size, size == 8 ? u32(0) : u32(size))
+			testing.expect_value(t, fake.evaluated_size, size == 8 ?u32(0): u32(size))
 		}
 	}
 }

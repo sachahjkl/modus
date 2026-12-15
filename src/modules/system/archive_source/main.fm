@@ -12,11 +12,11 @@
 #import "modus:http_client"
 
 Session :: struct {
-	ctx: ^system.Context,
-	serial: u32,
+	ctx:      ^system.Context,
+	serial:   u32,
 	response: system.Arena,
-	body: []u8,
-	commit: [lexicon_pins.COMMIT_LENGTH]u8,
+	body:     []u8,
+	commit:   [lexicon_pins.COMMIT_LENGTH]u8,
 	deadline: u64,
 	disconnected: bool,
 }
@@ -31,7 +31,7 @@ recipes_caller :: proc "contextless" (caller: ^system.Connection) -> bool {
 origin_check :: proc "contextless" (address, host: string, port: u16) -> call_outcome.Call_Outcome {
 	if !lexicon_pins.archive_address_valid(address) do return .Argument_Refused
 	if port != 443 do return .Grant_Or_Right_Missing
-	granted := [1]string{host}
+	granted := [1]string {host}
 	target: [lexicon_pins.ADDRESS_BYTES_MOST + 1]u8
 	_, problem := http_client.request_make(target[:], granted[:], address, .Get)
 	if problem != .None do return .Grant_Or_Right_Missing
@@ -89,10 +89,10 @@ receive :: proc "contextless" (address: ^string, kind: lexicon_pins.Git_Referenc
 	response, created := system.arena_create(pages)
 	if created != .Succeeded do return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Refused)
 	session.response = response
-	work, reserved := system.arena_create(pages)
+	work, reserved  := system.arena_create(pages)
 	if reserved != .Succeeded do return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Refused)
 	defer if system.arena_end(&work) != .Succeeded && outcome == .Succeeded {
-		session.body = nil
+		session.body   = nil
 		outcome, value = call_outcome.fail(error, .Callee_Unavailable, .Refused)
 	}
 	if reference != nil {
@@ -104,13 +104,13 @@ receive :: proc "contextless" (address: ^string, kind: lexicon_pins.Git_Referenc
 		if len(commit) != 0 && len(commit) != len(session.commit) {
 			return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 3)
 		}
-		name = string(buffer[:copy(buffer[:], name)])
+		name   = string(buffer[:copy(buffer[:], name)])
 		commit = string(session.commit[:copy(session.commit[:], commit)])
 		if commit != "" && !lexicon_pins.commit_valid(commit) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 3)
 		reply, opened := system.arena_create(pages)
 		if opened != .Succeeded do return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Refused)
 		defer if system.arena_end(&reply) != .Succeeded && outcome == .Succeeded {
-			session.body = nil
+			session.body   = nil
 			outcome, value = call_outcome.fail(error, .Callee_Unavailable, .Refused)
 		}
 		result, problem := source_git.download(session.ctx, url, kind, name, commit, &session.response, &reply, &work, system.answer_deadline(system.time()))
@@ -128,14 +128,14 @@ receive :: proc "contextless" (address: ^string, kind: lexicon_pins.Git_Referenc
 }
 
 @(export, link_name = "copy_archive")
-copy_archive :: proc "c" (output: system.Lent({.Read, .Write}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+copy_archive :: proc "c" (output: system.Lent({ .Read, .Write }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	caller := system.service_caller()
 	if !owns_archive(caller, session.serial) {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .Refused)
 	}
 	if len(session.body) == 0 do return call_outcome.fail(error, .Wrong_State, .Refused)
 	prefix := len(session.commit) if session.commit[0] != 0 else 0
-	size := prefix + len(session.body)
+	size   := prefix + len(session.body)
 	needed := (u64(size) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	pages, status := system.memory_size(output.handle)
 	if status != .Succeeded do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1)
@@ -147,7 +147,7 @@ copy_archive :: proc "c" (output: system.Lent({.Read, .Write}), error: ^errors.E
 	bytes := ([^]u8)(mapped)[:size]
 	copy(bytes[:prefix], session.commit[:prefix])
 	copy(bytes[prefix:], session.body)
-	session.body = nil
+	session.body     = nil
 	session.deadline = system.time() + system.ANSWER_BOUND_MILLISECONDS
 	if system.memory_unmap(mapped) != .Succeeded {
 		return call_outcome.fail(error, .Stopped_After_A_Partial_Change, .Refused)
@@ -163,18 +163,20 @@ disconnected :: proc "contextless" (service: ^system.Service, caller: ^system.Co
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	service, ok := system.service_open(ctx)
 	if !ok do system.stop(.Failed)
 	service.disconnected = disconnected
-	session.ctx = ctx
+	session.ctx      = ctx
 	session.deadline = system.time() + system.ANSWER_BOUND_MILLISECONDS
+
 	for !session.disconnected && system.time() < session.deadline {
 		wait: system.Wait
 		system.service_wait(&wait, &service)
 		system.wait_end(&wait, session.deadline)
 		system.service_run(&service)
 	}
+
 	if system.arena_end(&session.response) != .Succeeded do system.stop(.Failed)
 	system.stop(.Done)
 }

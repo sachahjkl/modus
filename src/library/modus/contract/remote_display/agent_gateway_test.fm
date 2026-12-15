@@ -9,9 +9,10 @@
 
 @(private = "file")
 make_test_keypair :: proc(seed_byte: u8) -> (seed: ed25519.Seed, public_bytes: [DISPLAY_TOKEN_PUBLIC_KEY_SIZE]u8) {
-	for i in 0 ..< len(seed) {
+	for i in 0..<len(seed) {
 		seed[i] = seed_byte + u8(i * 13 + 7)
 	}
+
 	public_bytes = ed25519.public_key(seed)
 	return seed, public_bytes
 }
@@ -38,7 +39,7 @@ sign_display_token :: proc(token: ^Display_Token, seed: ed25519.Seed) {
 @(test)
 agent_gateway_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 	// Agent_Capture_Mode: 1..3 valid; 0, 4, max(u64) refused.
-	for word in u64(0) ..= 10 {
+	for word in u64(0)..=10 {
 		m, ok := agent_capture_mode_of_word(word)
 		if word >= 1 && word <= 3 {
 			testing.expect(t, ok && u64(m) == word, "valid capture mode refused")
@@ -46,11 +47,12 @@ agent_gateway_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 			testing.expect(t, !ok, "unknown capture mode accepted")
 		}
 	}
+
 	_, bad_max_mode := agent_capture_mode_of_word(max(u64))
 	testing.expect(t, !bad_max_mode)
 
 	// Gateway_Transport: 1..2 valid; 0, 3, max(u64) refused.
-	for word in u64(0) ..= 10 {
+	for word in u64(0)..=10 {
 		tr, ok := gateway_transport_of_word(word)
 		if word == 1 || word == 2 {
 			testing.expect(t, ok && u64(tr) == word, "valid transport refused")
@@ -75,7 +77,7 @@ agent_gateway_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 	testing.expect(t, !r63, "unknown right bit 63 must be refused")
 
 	// Gateway_Frame_Kind: 1..5 valid; 0 and 6+ refused.
-	for word in u64(0) ..= 10 {
+	for word in u64(0)..=10 {
 		k, ok := gateway_frame_kind_of_word(word)
 		if word >= 1 && word <= 5 {
 			testing.expect(t, ok && u64(k) == word, "valid frame kind refused")
@@ -85,7 +87,7 @@ agent_gateway_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 	}
 
 	// Gateway_Frame_Flags: 0..1 valid; 2..255 refused.
-	for word in 0 ..= 255 {
+	for word in 0..=255 {
 		_, ok := gateway_frame_flags_of_word(u8(word))
 		if word <= int(GATEWAY_FRAME_FLAGS_VALID_MASK) {
 			testing.expect(t, ok, "valid flags refused")
@@ -137,9 +139,9 @@ agent_settle_tracker_state_machine_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, agent_screen_evaluate(&tracker, {mode = .Wait_Settled, settle_ms = 50, hang_bound_ms = 500, started_at_ms = 1200}, 1100).status, Agent_Screen_Status.Refused_Timestamp_Backwards)
 
 	// Wait_Settled: pending surfaces prevent settling; quiet window settles after settle_ms.
-	req_settle := Agent_Screen_Request{
-		mode          = .Wait_Settled,
-		settle_ms     = 100,
+	req_settle := Agent_Screen_Request {
+		mode      = .Wait_Settled,
+		settle_ms = 100,
 		hang_bound_ms = 500,
 		started_at_ms = 1000,
 	}
@@ -159,8 +161,8 @@ agent_settle_tracker_state_machine_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, agent_screen_evaluate(&tracker, req_settle, 1500).status, Agent_Screen_Status.Changing)
 
 	// Wait_Changed: waits while generation == since_generation, Ready when incremented, Changing at hang bound.
-	req_change := Agent_Screen_Request{
-		mode             = .Wait_Changed,
+	req_change := Agent_Screen_Request {
+		mode = .Wait_Changed,
 		since_generation = 8,
 		hang_bound_ms    = 300,
 		started_at_ms    = 1500,
@@ -177,18 +179,18 @@ agent_settle_tracker_state_machine_and_refusals :: proc(t: ^testing.T) {
 // ceiling, explicit revocation list, and wire serialization reject every attack.
 @(test)
 display_token_verify_renew_and_revocation_edges :: proc(t: ^testing.T) {
-	priv, pub := make_test_keypair(0x21)
+	priv, pub    := make_test_keypair(0x21)
 	_, wrong_pub := make_test_keypair(0x99)
 	revocations: Token_Revocation_List
 
-	issued := u64(1_700_000_000)
+	issued  := u64(1_700_000_000)
 	abs_end := issued + DISPLAY_TOKEN_DEFAULT_ABSOLUTE_SECONDS // +7 days
-	token := Display_Token{
-		token_id          = 42,
-		principal_id      = 7,
-		transport         = .WebTransport,
-		rights            = {.View, .Input},
-		issued_at_unix    = issued,
+	token := Display_Token {
+		token_id       = 42,
+		principal_id   = 7,
+		transport      = .WebTransport,
+		rights         = {.View, .Input},
+		issued_at_unix = issued,
 		expires_at_unix   = issued + DISPLAY_TOKEN_MAX_WINDOW_SECONDS, // +1 day
 		absolute_end_unix = abs_end,
 	}
@@ -208,13 +210,13 @@ display_token_verify_renew_and_revocation_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec_status, Display_Token_Status.Valid)
 	testing.expect_value(t, decoded, token)
 
-	bad_wire := wire
+	bad_wire   := wire
 	bad_wire[0] = 'X' // Corrupt domain prefix.
 	_, bad_dec := display_token_wire_decode(bad_wire[:])
 	testing.expect_value(t, bad_dec, Display_Token_Status.Refused_Malformed_Wire)
-	bad_wire = wire
+	bad_wire     = wire
 	bad_wire[27] = 1 // Non-zero reserved byte.
-	_, bad_dec = display_token_wire_decode(bad_wire[:])
+	_, bad_dec   = display_token_wire_decode(bad_wire[:])
 	testing.expect_value(t, bad_dec, Display_Token_Status.Refused_Malformed_Wire)
 
 	// 3. Exact expiry instant and one second past expiry are refused.
@@ -251,12 +253,12 @@ display_token_verify_renew_and_revocation_edges :: proc(t: ^testing.T) {
 	// 6. Unknown transport, invalid rights (Input without View), window > 1 day, absolute_end > 30 days refused.
 	bad_tok := token
 	bad_tok.transport = Gateway_Transport(9)
-	_, status = display_token_verify_and_renew(&bad_tok, &revocations, issued + 10, 0, pub, ed25519_verify_cb)
+	_, status         = display_token_verify_and_renew(&bad_tok, &revocations, issued + 10, 0, pub, ed25519_verify_cb)
 	testing.expect_value(t, status, Display_Token_Status.Refused_Unknown_Transport)
 
-	bad_tok = token
+	bad_tok        = token
 	bad_tok.rights = {.Input}
-	_, status = display_token_verify_and_renew(&bad_tok, &revocations, issued + 10, 0, pub, ed25519_verify_cb)
+	_, status      = display_token_verify_and_renew(&bad_tok, &revocations, issued + 10, 0, pub, ed25519_verify_cb)
 	testing.expect_value(t, status, Display_Token_Status.Refused_Invalid_Rights)
 
 	bad_tok = token
@@ -271,12 +273,12 @@ display_token_verify_renew_and_revocation_edges :: proc(t: ^testing.T) {
 
 	// 7. Valid sliding renewal 1 hour before expiry succeeds and clears old signature for issuer re-sign.
 	renew_now := token.expires_at_unix - 3600
-	new_exp := renew_now + DISPLAY_TOKEN_MAX_WINDOW_SECONDS
+	new_exp   := renew_now + DISPLAY_TOKEN_MAX_WINDOW_SECONDS
 	renewed, renew_status := display_token_verify_and_renew(&token, &revocations, renew_now, new_exp, pub, ed25519_verify_cb)
 	testing.expect_value(t, renew_status, Display_Token_Status.Renewed)
 	testing.expect_value(t, renewed.issued_at_unix, renew_now)
 	testing.expect_value(t, renewed.expires_at_unix, new_exp)
-	testing.expect_value(t, renewed.signature, [DISPLAY_TOKEN_SIGNATURE_SIZE]u8{})
+	testing.expect_value(t, renewed.signature, [DISPLAY_TOKEN_SIGNATURE_SIZE]u8 {})
 	// Re-signing the renewed token produces a structurally valid, verifiable token.
 	sign_display_token(&renewed, priv)
 	_, renewed_verify_status := display_token_verify_and_renew(&renewed, &revocations, renew_now + 60, 0, pub, ed25519_verify_cb)
@@ -285,12 +287,12 @@ display_token_verify_renew_and_revocation_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, token.expires_at_unix, issued + DISPLAY_TOKEN_MAX_WINDOW_SECONDS)
 
 	// 8. Renewal past absolute_end_unix is ALWAYS refused, even by 1 second.
-	near_end_token := Display_Token{
-		token_id          = 43,
-		principal_id      = 7,
-		transport         = .WebSocket,
-		rights            = {.View},
-		issued_at_unix    = abs_end - 7200,
+	near_end_token := Display_Token {
+		token_id       = 43,
+		principal_id   = 7,
+		transport      = .WebSocket,
+		rights         = {.View},
+		issued_at_unix = abs_end - 7200,
 		expires_at_unix   = abs_end - 3600,
 		absolute_end_unix = abs_end,
 	}
@@ -321,9 +323,10 @@ display_token_verify_renew_and_revocation_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, status, Display_Token_Status.Refused_Revoked)
 
 	// Filling revocation list past TOKEN_REVOCATION_CAPACITY refuses cleanly.
-	for i in u64(100) ..< u64(100 + TOKEN_REVOCATION_CAPACITY - 1) {
+	for i in u64(100)..<u64(100 + TOKEN_REVOCATION_CAPACITY - 1) {
 		testing.expect_value(t, token_revocation_add(&revocations, i), Display_Token_Status.Valid)
 	}
+
 	testing.expect_value(t, revocations.count, u32(TOKEN_REVOCATION_CAPACITY))
 	testing.expect_value(t, token_revocation_add(&revocations, 9999), Display_Token_Status.Refused_Revocation_List_Full)
 	testing.expect_value(t, revocations.count, u32(TOKEN_REVOCATION_CAPACITY))
@@ -338,7 +341,7 @@ gateway_frame_encode_decode_shared_and_adversarial :: proc(t: ^testing.T) {
 	buf_wt: [64]u8
 	buf_ws: [64]u8
 
-	hdr_wt := Gateway_Frame_Header{
+	hdr_wt := Gateway_Frame_Header {
 		transport = .WebTransport,
 		kind      = .Display_Record,
 		flags     = {.End_Of_Message},
@@ -355,7 +358,7 @@ gateway_frame_encode_decode_shared_and_adversarial :: proc(t: ^testing.T) {
 	testing.expect_value(t, n_ws, n_wt)
 
 	// Only byte 12 (the transport enum byte) differs between WebTransport and WebSocket frames.
-	for i in 0 ..< n_wt {
+	for i in 0..<n_wt {
 		if i == 12 {
 			testing.expect_value(t, buf_wt[i], u8(Gateway_Transport.WebTransport))
 			testing.expect_value(t, buf_ws[i], u8(Gateway_Transport.WebSocket))
@@ -366,6 +369,7 @@ gateway_frame_encode_decode_shared_and_adversarial :: proc(t: ^testing.T) {
 
 	// Decode round-trip for both transports.
 	dec_hdr, dec_pay, dec_prob := gateway_frame_decode(buf_wt[:n_wt])
+
 	// Each case of the format header: the version 0, one before, one after,
 	// the largest u32, another magic and 11 bytes are refused.
 	for header_case in format_header.Header_Case {
@@ -376,14 +380,16 @@ gateway_frame_encode_decode_shared_and_adversarial :: proc(t: ^testing.T) {
 		_, _, case_problem := gateway_frame_decode(changed)
 		testing.expect(t, case_problem != .None, "Remote_Display_Gateway_Frame header case was taken")
 	}
+
 	testing.expect_value(t, dec_prob, Gateway_Frame_Problem.None)
 	testing.expect_value(t, dec_hdr.transport, Gateway_Transport.WebTransport)
 	testing.expect_value(t, dec_hdr.kind, Gateway_Frame_Kind.Display_Record)
-	testing.expect_value(t, dec_hdr.flags, Gateway_Frame_Flags{.End_Of_Message})
+	testing.expect_value(t, dec_hdr.flags, Gateway_Frame_Flags {.End_Of_Message})
 	testing.expect_value(t, dec_hdr.sequence, u32(17))
 	testing.expect_value(t, dec_hdr.payload_length, u32(len(payload)))
 	testing.expect_value(t, len(dec_pay), len(payload))
-	for i in 0 ..< len(payload) {
+
+	for i in 0..<len(payload) {
 		testing.expect_value(t, dec_pay[i], payload[i])
 	}
 
@@ -393,17 +399,20 @@ gateway_frame_encode_decode_shared_and_adversarial :: proc(t: ^testing.T) {
 
 	// Encode refusals leave output buffer untouched.
 	canary: [32]u8
+
 	for &b in canary {
 		b = 0xCC
 	}
+
 	_, ep := gateway_frame_encode(canary[:], {transport = Gateway_Transport(0), kind = .Close}, nil)
 	testing.expect_value(t, ep, Gateway_Frame_Problem.Unknown_Transport)
 	_, ep = gateway_frame_encode(canary[:], {transport = .WebTransport, kind = Gateway_Frame_Kind(99)}, nil)
 	testing.expect_value(t, ep, Gateway_Frame_Problem.Unknown_Kind)
-	_, ep = gateway_frame_encode(canary[:], {transport = .WebTransport, kind = .Close, flags = transmute(Gateway_Frame_Flags)u8(0x80)}, nil)
+	_, ep = gateway_frame_encode(canary[:], {transport = .WebTransport, kind = .Close, flags = transmute(Gateway_Frame_Flags) u8(0x80)}, nil)
 	testing.expect_value(t, ep, Gateway_Frame_Problem.Invalid_Flags)
 	_, ep = gateway_frame_encode(canary[:GATEWAY_FRAME_HEADER_SIZE - 1], hdr_wt, nil)
 	testing.expect_value(t, ep, Gateway_Frame_Problem.Buffer_Too_Small)
+
 	for b in canary {
 		testing.expect_value(t, b, u8(0xCC))
 	}
@@ -413,39 +422,39 @@ gateway_frame_encode_decode_shared_and_adversarial :: proc(t: ^testing.T) {
 	_, _, dp := gateway_frame_decode(buf_wt[:GATEWAY_FRAME_HEADER_SIZE - 1])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Truncated)
 
-	corrupt := buf_wt
+	corrupt   := buf_wt
 	corrupt[0] = 'X'
-	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
+	_, _, dp   = gateway_frame_decode(corrupt[:n_wt])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Bad_Magic)
 
-	for version in ([]u32{0, format_header.identity(.Remote_Display_Gateway_Frame).version - 1, format_header.identity(.Remote_Display_Gateway_Frame).version + 1, max(u32)}) {
+	for version in ([]u32 { 0, format_header.identity(.Remote_Display_Gateway_Frame).version - 1, format_header.identity(.Remote_Display_Gateway_Frame).version + 1, max(u32) }) {
 		corrupt = buf_wt
 		byte_order.write_u32_little_endian(corrupt[:], format_header.VERSION_OFFSET, version)
 		_, _, dp = gateway_frame_decode(corrupt[:n_wt])
 		testing.expect_value(t, dp, Gateway_Frame_Problem.Unsupported_Version)
 	}
 
-	corrupt = buf_wt
+	corrupt     = buf_wt
 	corrupt[12] = 0
-	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
+	_, _, dp    = gateway_frame_decode(corrupt[:n_wt])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Unknown_Transport)
 
-	corrupt = buf_wt
+	corrupt     = buf_wt
 	corrupt[13] = 99
-	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
+	_, _, dp    = gateway_frame_decode(corrupt[:n_wt])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Unknown_Kind)
 
-	corrupt = buf_wt
+	corrupt     = buf_wt
 	corrupt[14] = 0x02
-	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
+	_, _, dp    = gateway_frame_decode(corrupt[:n_wt])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Invalid_Flags)
 
-	corrupt = buf_wt
+	corrupt     = buf_wt
 	corrupt[15] = 1
-	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
+	_, _, dp    = gateway_frame_decode(corrupt[:n_wt])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Non_Zero_Reserved)
 
-	corrupt = buf_wt
+	corrupt    = buf_wt
 	oversized := GATEWAY_FRAME_PAYLOAD_LIMIT + 1
 	byte_order.write_u32_little_endian(corrupt[:], 20, u32(oversized))
 	_, _, dp = gateway_frame_decode(corrupt[:n_wt])

@@ -39,9 +39,9 @@ a_window_memory_refuses_a_record_and_a_text_past_its_capacity :: proc(t: ^testin
 	testing.expect_value(t, drawing.now.text_count, 0)
 	testing.expect_value(t, drawing.now.record_count, 0)
 	testing.expect(t, drawing.now.full)
-	testing.expect(t, memory.text_now == [4]u8{})
-	testing.expect(t, memory.text_before == [4]u8{})
-	testing.expect(t, memory.records_before == [1]Draw_Record{})
+	testing.expect(t, memory.text_now == [4]u8 {})
+	testing.expect(t, memory.text_before == [4]u8 {})
+	testing.expect(t, memory.records_before == [1]Draw_Record {})
 }
 
 // The tables of the drawing are the memory of the record, the table now and
@@ -65,7 +65,7 @@ a_window_memory_gives_its_own_tables :: proc(t: ^testing.T) {
 	// of a frame that the window presented.
 	draw_rectangle(&drawing.now, 0, 0, 8, 8, 0x102030)
 	testing.expect_value(t, drawing.before.record_count, 0)
-	testing.expect(t, memory.records_before == [3]Draw_Record{})
+	testing.expect(t, memory.records_before == [3]Draw_Record {})
 	testing.expect(t, draw_table_copy(&drawing.before, &drawing.now))
 	testing.expect(t, memory.records_before[0] == memory.records_now[0])
 }
@@ -79,16 +79,16 @@ a_window_memory_keeps_its_drawing_from_call_to_call :: proc(t: ^testing.T) {
 	memory: Window_Memory(4, 16)
 	// Before the first frame: an event can come before the tables are
 	// given.
-	memory.drawing.input.key_count = 1
+	memory.drawing.input.key_count    = 1
 	memory.drawing.input.keys[0].code = KEY_TAB
 	drawing := window_memory_drawing(&memory)
 	testing.expect_value(t, drawing.input.key_count, 1)
 
 	pixels: [4]graphics.Color
-	picture_memories := [1][]graphics.Color{pixels[:]}
+	picture_memories := [1][]graphics.Color {pixels[:]}
 	drawing.now.picture_memories = picture_memories[:]
 	drawing.state.focus = identity("a field")
-	drawing.drawn = true
+	drawing.drawn       = true
 	draw_rectangle(&drawing.now, 0, 0, 8, 8, 0x102030)
 	draw_table_copy(&drawing.before, &drawing.now)
 	before := memory.drawing

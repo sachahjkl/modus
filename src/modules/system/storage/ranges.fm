@@ -53,17 +53,17 @@ Pool_Mark :: struct {
 
 // The pending changes of one object on one connection.
 Pending_Object :: struct {
-	pool:            ^Pending_Pool, // The pool of the connection.
-	next:            ^Pending_Object, // The next object of the pool, or of its free list.
-	first_block:     ^Pending_Block, // The pending blocks of the object.
-	store:           system.Name,
-	depth:           int,
-	path:            [NESTING_LIMIT]Entry_Name,
-	name:            Entry_Name,
+	pool:        ^Pending_Pool, // The pool of the connection.
+	next:        ^Pending_Object, // The next object of the pool, or of its free list.
+	first_block: ^Pending_Block, // The pending blocks of the object.
+	store:       system.Name,
+	depth:       int,
+	path:        [NESTING_LIMIT]Entry_Name,
+	name:        Entry_Name,
 	base_generation: u64, // The generation of the entry at the first change; 0: no entry.
-	size:            u64, // The size with the pending changes.
-	cut:             u64, // The least size since the first change: each byte of the state before at or past it reads as zero.
-	blocks:          int, // Its pending blocks.
+	size:   u64, // The size with the pending changes.
+	cut:    u64, // The least size since the first change: each byte of the state before at or past it reads as zero.
+	blocks: int, // Its pending blocks.
 }
 
 // A pending block: the 4096 bytes of the block `index` of an object after
@@ -77,7 +77,7 @@ Pending_Block :: struct {
 
 // The pending changes of one connection.
 Pending_Pool :: struct {
-	holder:       system.Handle, // The call ring of the connection. 0: the pool is free.
+	holder: system.Handle, // The call ring of the connection. 0: the pool is free.
 	// Its memory: objects, blocks, the index, the tables of a commit. Each
 	// arena reserves twice the one before, up to one memory object: a
 	// pool past 1 GiB takes several.
@@ -112,11 +112,13 @@ pool_of :: proc "contextless" (holder: system.Handle) -> ^Pending_Pool {
 	if holder == 0 {
 		return nil
 	}
+
 	for &pool in pending_pools {
 		if pool.holder == holder {
 			return &pool
 		}
 	}
+
 	return nil
 }
 
@@ -125,9 +127,11 @@ pool_end :: proc "contextless" (pool: ^Pending_Pool) {
 	if pool.holder == 0 {
 		return
 	}
+
 	for &arena in pool.arenas[:pool.arena_count] {
 		system.arena_end(&arena)
 	}
+
 	pool^ = {}
 }
 
@@ -138,7 +142,8 @@ pool_take :: proc "contextless" (holder: system.Handle, limit: u64, error: ^erro
 	if pool = pool_of(holder); pool != nil {
 		return pool, .Succeeded
 	}
-	for attempt in 0 ..< 2 {
+
+	for attempt in 0..<2 {
 		for &free in pending_pools {
 			if free.holder != 0 {
 				continue
@@ -146,10 +151,12 @@ pool_take :: proc "contextless" (holder: system.Handle, limit: u64, error: ^erro
 			free = {holder = holder, limit = limit}
 			return &free, .Succeeded
 		}
+
 		if attempt == 0 {
 			pending_sweep()
 		}
 	}
+
 	// The pools are shared by the connections, and one frees when its
 	// connection commits or ends.
 	return nil, refuse(error, .Callee_Busy, .Full, .Pending, 0, 0, PENDING_POOL_CAPACITY)
@@ -202,7 +209,7 @@ pool_push :: proc "contextless" (pool: ^Pending_Pool, size: int, alignment: int,
 	}
 	pool.arenas[pool.arena_count] = arena
 	pool.arena_count += 1
-	address, pushed := system.arena_push(&pool.arenas[pool.arena_count - 1], u64(size), u64(alignment), error)
+	address, pushed  := system.arena_push(&pool.arenas[pool.arena_count - 1], u64(size), u64(alignment), error)
 	if pushed != .Succeeded {
 		return nil
 	}
@@ -224,6 +231,7 @@ pool_rewind :: proc "contextless" (pool: ^Pending_Pool, mark: Pool_Mark) {
 		pool.arena_count -= 1
 		system.arena_end(&pool.arenas[pool.arena_count])
 	}
+
 	if pool.arena_count == 0 {
 		return
 	}
@@ -240,25 +248,27 @@ pool_rewind :: proc "contextless" (pool: ^Pending_Pool, mark: Pool_Mark) {
 // the error record when the memory refuses.
 pool_commit_tables :: proc "contextless" (pending: ^Pending_Object, size_before: u64, error: ^errors.Error_Record) -> bool {
 	blocks := max(blocks_of(pending.size), blocks_of(size_before))
-	room := plan_room_of_changes(u64(pending.blocks), blocks)
+	room   := plan_room_of_changes(u64(pending.blocks), blocks)
 	if plan_room_fits(room) {
 		return true
 	}
-	pool := pending.pool
-	writes := pool_push(pool, room.writes * size_of(Write), align_of(Write), error)
-	taken := pool_push(pool, room.writes * size_of(u64), align_of(u64), error) if writes != nil else nil
+	pool         := pending.pool
+	writes       := pool_push(pool, room.writes * size_of(Write), align_of(Write), error)
+	taken        := pool_push(pool, room.writes * size_of(u64), align_of(u64), error) if writes != nil else nil
 	delta_blocks := pool_push(pool, room.delta * size_of(u64), align_of(u64), error) if taken != nil else nil
 	delta_values := pool_push(pool, room.delta * size_of(i32), align_of(i32), error) if delta_blocks != nil else nil
 	delta_places := pool_push(pool, room.delta * size_of(u32), align_of(u32), error) if delta_values != nil else nil
-	page_list := pool_push(pool, room.slot_pages * size_of(^block_tree.Slot_Page), align_of(^block_tree.Slot_Page), error) if delta_places != nil else nil
+	page_list    := pool_push(pool, room.slot_pages * size_of(^block_tree.Slot_Page), align_of(^block_tree.Slot_Page), error) if delta_places != nil else nil
 	// The pages of the count tree of the commit, their index, and the table
 	// of the blocks outside the stores.
 	staged_slot_count := 2
+
 	for staged_slot_count < 2 * room.count_pages {
 		staged_slot_count *= 2
 	}
-	staging := pool_push(pool, room.count_pages * size_of(block_counts.Frame), align_of(block_counts.Frame), error) if page_list != nil else nil
-	staged_slots := pool_push(pool, staged_slot_count * size_of(i32), align_of(i32), error) if staging != nil else nil
+
+	staging        := pool_push(pool, room.count_pages * size_of(block_counts.Frame), align_of(block_counts.Frame), error) if page_list != nil else nil
+	staged_slots   := pool_push(pool, staged_slot_count * size_of(i32), align_of(i32), error) if staging != nil else nil
 	outside_blocks := pool_push(pool, room.outside * size_of(u64), align_of(u64), error) if staged_slots != nil else nil
 	outside_owners := pool_push(pool, room.outside * size_of(u16), align_of(u16), error) if outside_blocks != nil else nil
 	outside_places := pool_push(pool, room.outside / 2 * size_of(u32), align_of(u32), error) if outside_owners != nil else nil
@@ -268,12 +278,14 @@ pool_commit_tables :: proc "contextless" (pending: ^Pending_Object, size_before:
 	// The pages of the slots one at a time: no push of them all in one
 	// piece.
 	pages := ([^]^block_tree.Slot_Page)(page_list)[:room.slot_pages]
+
 	for &page in pages {
 		page = (^block_tree.Slot_Page)(pool_push(pool, size_of(block_tree.Slot_Page), align_of(block_tree.Slot_Page), error))
 		if page == nil {
 			return false
 		}
 	}
+
 	// A rewind gives back pages that hold the bytes of an earlier commit:
 	// the counts start from zero.
 	intrinsics.mem_zero(delta_blocks, room.delta * size_of(u64))
@@ -299,7 +311,8 @@ pending_block_find :: proc "contextless" (pending: ^Pending_Object, index: u64) 
 		return nil
 	}
 	at := slot_home(pool, pending, index)
-	for _ in 0 ..< len(pool.slots) {
+
+	for _ in 0..<len(pool.slots) {
 		block := pool.slots[at]
 		if block == nil {
 			return nil
@@ -309,6 +322,7 @@ pending_block_find :: proc "contextless" (pending: ^Pending_Object, index: u64) 
 		}
 		at = (at + 1) & (len(pool.slots) - 1)
 	}
+
 	return nil
 }
 
@@ -316,10 +330,12 @@ pending_block_find :: proc "contextless" (pending: ^Pending_Object, index: u64) 
 @(private = "file")
 slots_insert :: proc "contextless" (pool: ^Pending_Pool, block: ^Pending_Block) {
 	at := slot_home(pool, block.object, block.index)
+
 	for pool.slots[at] != nil {
 		at = (at + 1) & (len(pool.slots) - 1)
 	}
-	pool.slots[at] = block
+
+	pool.slots[at]   = block
 	pool.slots_used += 1
 }
 
@@ -329,14 +345,17 @@ slots_insert :: proc "contextless" (pool: ^Pending_Pool, block: ^Pending_Block) 
 slots_remove :: proc "contextless" (pool: ^Pending_Pool, block: ^Pending_Block) {
 	mask := len(pool.slots) - 1
 	hole := slot_home(pool, block.object, block.index)
+
 	for pool.slots[hole] != block {
 		hole = (hole + 1) & mask
 	}
+
 	pool.slots[hole] = nil
 	pool.slots_used -= 1
 	next := hole
+
 	for {
-		next = (next + 1) & mask
+		next   = (next + 1) & mask
 		moved := pool.slots[next]
 		if moved == nil {
 			return
@@ -357,20 +376,22 @@ slots_grow :: proc "contextless" (pool: ^Pending_Pool, error: ^errors.Error_Reco
 	if len(pool.slots) != 0 && 2 * (pool.slots_used + 1) <= len(pool.slots) {
 		return true
 	}
-	count := max(PENDING_SLOTS_FIRST, 2 * len(pool.slots))
+	count   := max(PENDING_SLOTS_FIRST, 2 * len(pool.slots))
 	address := pool_push(pool, count * size_of(^Pending_Block), align_of(^Pending_Block), error)
 	if address == nil {
 		return false
 	}
-	old := pool.slots
+	old       := pool.slots
 	pool.slots = ([^]^Pending_Block)(address)[:count]
 	intrinsics.mem_zero(address, count * size_of(^Pending_Block))
 	pool.slots_used = 0
+
 	for block in old {
 		if block != nil {
 			slots_insert(pool, block)
 		}
 	}
+
 	return true
 }
 
@@ -381,18 +402,22 @@ pending_find :: proc "contextless" (holder: system.Handle, path: ^Path, name: En
 	if pool == nil {
 		return nil
 	}
+
 	for pending := pool.objects; pending != nil; pending = pending.next {
 		if pending.name != name || pending.depth != path.depth || system.name_of(pending.store[:]) != path.store.name {
 			continue
 		}
 		same := true
+
 		for step, depth in path.names[:path.depth] {
 			same &&= pending.path[depth] == step
 		}
+
 		if same {
 			return pending
 		}
 	}
+
 	return nil
 }
 
@@ -400,33 +425,37 @@ pending_find :: proc "contextless" (holder: system.Handle, path: ^Path, name: En
 @(private = "file")
 pending_block_free :: proc "contextless" (block: ^Pending_Block) {
 	pending := block.object
-	pool := pending.pool
+	pool    := pending.pool
 	slots_remove(pool, block)
-	block.object = nil
-	block.next = pool.free_blocks
+	block.object     = nil
+	block.next       = pool.free_blocks
 	pool.free_blocks = block
-	pending.blocks -= 1
-	pool.blocks -= 1
+	pending.blocks  -= 1
+	pool.blocks     -= 1
 }
 
 // pending_drop frees a pending object and its blocks. The pool ends with
 // its last object: its memory goes back to the budget of the service.
 pending_drop :: proc "contextless" (pending: ^Pending_Object) {
 	pool := pending.pool
+
 	for block := pending.first_block; block != nil; {
 		next := block.next
 		pending_block_free(block)
 		block = next
 	}
+
 	pending.first_block = nil
 	link := &pool.objects
+
 	for link^ != nil && link^ != pending {
 		link = &link^.next
 	}
+
 	if link^ == pending {
 		link^ = pending.next
 	}
-	pending.next = pool.free_objects
+	pending.next      = pool.free_objects
 	pool.free_objects = pending
 	if pool.objects == nil {
 		pool_end(pool)
@@ -483,11 +512,13 @@ pending_drop_slot :: proc "contextless" (slot: u64) {
 		if !owns {
 			continue
 		}
+
 		for &arena in pool.arenas[:pool.arena_count] {
 			if arena.base != nil && arena.committed_pages > 0 {
 				intrinsics.mem_zero_volatile(arena.base, int(arena.committed_pages * system.PAGE_SIZE))
 			}
 		}
+
 		pool_end(&pool)
 	}
 }
@@ -512,7 +543,7 @@ pending_take :: proc "contextless" (holder: system.Handle, limit: u64, path: ^Pa
 		}
 		pending = (^Pending_Object)(address)
 	}
-	pending^ = {pool = pool, depth = path.depth, name = name, base_generation = base_generation, size = size, cut = size}
+	pending^      = {pool = pool, depth = path.depth, name = name, base_generation = base_generation, size = size, cut = size}
 	pending.store = system.name_unpack(system.name_pack(path.store.name))
 	copy(pending.path[:], path.names[:path.depth])
 	pending.next = pool.objects
@@ -532,11 +563,13 @@ pending_changes :: proc "contextless" (pending: ^Pending_Object, error: ^errors.
 		return nil, false
 	}
 	changes = ([^]block_tree.Change)(address)[:pending.blocks]
-	count := 0
+	count  := 0
+
 	for block := pending.first_block; block != nil; block = block.next {
 		changes[count] = {index = block.index, bytes = &block.bytes}
-		count += 1
+		count         += 1
 	}
+
 	changes_sort(changes[:count])
 	return changes[:count], true
 }
@@ -546,6 +579,7 @@ pending_changes :: proc "contextless" (pending: ^Pending_Object, error: ^errors.
 changes_sort :: proc "contextless" (changes: []block_tree.Change) {
 	sift :: proc "contextless" (changes: []block_tree.Change, start: int, end: int) {
 		at := start
+
 		for {
 			child := 2 * at + 1
 			if child >= end {
@@ -562,9 +596,11 @@ changes_sort :: proc "contextless" (changes: []block_tree.Change) {
 		}
 	}
 	count := len(changes)
+
 	for start := count / 2 - 1; start >= 0; start -= 1 {
 		sift(changes, start, count)
 	}
+
 	for end := count - 1; end > 0; end -= 1 {
 		changes[0], changes[end] = changes[end], changes[0]
 		sift(changes, 0, end)
@@ -587,9 +623,9 @@ Ranged :: struct {
 // (over 17 KiB) is never copied or scalarized by value.
 ranged_of :: proc "contextless" (place: i64, name: string, ranged: ^Ranged, error: ^errors.Error_Record, change: bool) -> call_outcome.Call_Outcome {
 	ranged.store_index = -1
-	ranged.state = {}
-	ranged.exists = false
-	ranged.pending = nil
+	ranged.state       = {}
+	ranged.exists      = false
+	ranged.pending     = nil
 	if result := named_of(place, name, &ranged.named, error, 1, change); result != .Succeeded {
 		return result
 	}
@@ -599,8 +635,8 @@ ranged_of :: proc "contextless" (place: i64, name: string, ranged: ^Ranged, erro
 	store_index, value, located := object_locate(ranged.named.path.store.name, path_names(&ranged.named.path), ranged.named.name, error, 2)
 	if located == .Succeeded {
 		ranged.store_index = store_index
-		ranged.state = current_state(&value)
-		ranged.exists = true
+		ranged.state       = current_state(&value)
+		ranged.exists      = true
 		return .Succeeded
 	}
 	if located == .Nothing_Has_That_Name && (change || ranged.pending != nil) {
@@ -628,7 +664,7 @@ ranged_of :: proc "contextless" (place: i64, name: string, ranged: ^Ranged, erro
 
 // ranged_size gives the size of the object as the caller sees it.
 ranged_size :: proc "contextless" (ranged: ^Ranged) -> u64 {
-	return ranged.pending != nil ? ranged.pending.size : ranged.state.size
+	return ranged.pending != nil ?ranged.pending.size: ranged.state.size
 }
 
 // ranged_read reads bytes from `offset` as the caller sees them: its
@@ -639,16 +675,17 @@ ranged_read :: proc "contextless" (ranged: ^Ranged, offset: u64, result: []u8, e
 	if offset >= size {
 		return 0, .Succeeded
 	}
-	count := min(u64(len(result)), size - offset)
+	count   := min(u64(len(result)), size - offset)
 	pending := ranged.pending
 	if pending == nil {
 		return state_read(ranged.store_index, ranged.state, offset, result[:count], error, 2)
 	}
+
 	for at := offset; at < offset + count; {
-		index := at / BLOCK_SIZE
+		index  := at / BLOCK_SIZE
 		inside := at % BLOCK_SIZE
-		part := min(BLOCK_SIZE - inside, offset + count - at)
-		into := result[at - offset:][:part]
+		part   := min(BLOCK_SIZE - inside, offset + count - at)
+		into   := result[at - offset:][:part]
 		if block := pending_block_find(pending, index); block != nil {
 			copy(into, block.bytes[inside:][:part])
 		} else {
@@ -658,13 +695,14 @@ ranged_read :: proc "contextless" (ranged: ^Ranged, offset: u64, result: []u8, e
 		}
 		at += part
 	}
+
 	return i64(count), .Succeeded
 }
 
 // base_read reads bytes of the last commit as the pending changes leave
 // them: zero bytes at and past the cut.
 base_read :: proc "contextless" (ranged: ^Ranged, at: u64, into: []u8, error: ^errors.Error_Record) -> (value: i64, outcome: call_outcome.Call_Outcome) {
-	cut := ranged.pending != nil ? ranged.pending.cut : ranged.state.size
+	cut := ranged.pending != nil ?ranged.pending.cut: ranged.state.size
 	intrinsics.mem_zero(raw_data(into), len(into))
 	if at >= cut || !ranged.exists {
 		return 0, .Succeeded
@@ -701,18 +739,18 @@ pending_block_take :: proc "contextless" (ranged: ^Ranged, index: u64, error: ^e
 		block = (^Pending_Block)(address)
 	}
 	if _, read := base_read(ranged, index * BLOCK_SIZE, block.bytes[:], error); read != .Succeeded {
-		block.object = nil
-		block.next = pool.free_blocks
+		block.object     = nil
+		block.next       = pool.free_blocks
 		pool.free_blocks = block
 		return nil, read
 	}
-	block.index = index
+	block.index  = index
 	block.object = pending
-	block.next = pending.first_block
+	block.next   = pending.first_block
 	pending.first_block = block
 	slots_insert(pool, block)
 	pending.blocks += 1
-	pool.blocks += 1
+	pool.blocks    += 1
 	return block, .Succeeded
 }
 
@@ -720,6 +758,7 @@ pending_block_take :: proc "contextless" (ranged: ^Ranged, index: u64, error: ^e
 // block `keep`.
 pending_blocks_cut :: proc "contextless" (pending: ^Pending_Object, keep: u64) {
 	link := &pending.first_block
+
 	for link^ != nil {
 		block := link^
 		if block.index >= keep {
@@ -741,7 +780,7 @@ ranged_pending :: proc "contextless" (ranged: ^Ranged, error: ^errors.Error_Reco
 	if ranged.exists {
 		base = ranged.state.generation
 	}
-	pending_limit := share_quota.effective_pending_limit(ranged.named.caller.store.share_limit, ranged.named.caller.store.limit)
+	pending_limit   := share_quota.effective_pending_limit(ranged.named.caller.store.share_limit, ranged.named.caller.store.limit)
 	pending, result := pending_take(ranged.named.caller.connection.ring_memory, pending_limit, &ranged.named.path, ranged.named.name.key, base, ranged.state.size, error)
 	if pending == nil {
 		return 0, result
@@ -787,12 +826,13 @@ write_range :: proc "c" (place: i64, name: ^string, offset: i64, data: ^string, 
 		return pending_outcome, 0
 	}
 	pending := ranged.pending
-	bytes := transmute([]u8)data^
-	end := u64(offset) + count
+	bytes   := transmute([]u8) data^
+	end     := u64(offset) + count
+
 	for at := u64(offset); at < end; {
-		index := at / BLOCK_SIZE
-		inside := at % BLOCK_SIZE
-		part := min(BLOCK_SIZE - inside, end - at)
+		index        := at / BLOCK_SIZE
+		inside       := at % BLOCK_SIZE
+		part         := min(BLOCK_SIZE - inside, end - at)
 		block, taken := pending_block_take(&ranged, index, error)
 		if taken != .Succeeded {
 			// The blocks of the range before it stay pending: a change
@@ -803,6 +843,7 @@ write_range :: proc "c" (place: i64, name: ^string, offset: i64, data: ^string, 
 		at += part
 		pending.size = max(pending.size, at)
 	}
+
 	return .Succeeded, i64(pending.size)
 }
 
@@ -824,7 +865,7 @@ set_size :: proc "c" (place: i64, name: ^string, size: value_kinds.Size_In_Bytes
 	if _, pending_outcome := ranged_pending(&ranged, error); pending_outcome != .Succeeded {
 		return pending_outcome, 0
 	}
-	pending := ranged.pending
+	pending  := ranged.pending
 	new_size := u64(size)
 	if new_size < pending.size {
 		// The block that holds the new end keeps its bytes before it, and
@@ -884,23 +925,23 @@ commit :: proc "c" (place: i64, name: ^string, result: ^[]Commit_Measure, error:
 	}
 	if group_call_staged && group_last_staged_slot >= 0 {
 		measure.generation = generation
-		measure.written = i64(group_batch.stores[group_last_staged_slot].write_count)
-		p := &group_participants[group_last_staged_slot]
+		measure.written    = i64(group_batch.stores[group_last_staged_slot].write_count)
+		p        := &group_participants[group_last_staged_slot]
 		p.pending = pending
 		p.has_range_measure = true
-		p.range_measure = measure
-		p.range_start = start
-		p.range_name = ranged.named.name
+		p.range_measure     = measure
+		p.range_start       = start
+		p.range_name        = ranged.named.name
 		if len(result) > 0 {
 			p.range_result = &result[0]
 		}
 		return .Succeeded, 1
 	}
 	pending_drop(pending)
-	measure.generation = generation
-	measure.written = i64(blocks_written - written_before)
+	measure.generation   = generation
+	measure.written      = i64(blocks_written - written_before)
 	measure.milliseconds = i64(system.time() - start)
-	system.log_fact(.Info, Ranges_Committed{generation = u64(generation), changed = u64(measure.changed), object_blocks = u64(measure.object_blocks), hashed_blocks = u64(measure.hashed_blocks), hashed_nodes = u64(measure.hashed_nodes), written = u64(measure.written), held = blocks_field(u64(measure.held_blocks)), elapsed = milliseconds_field(u64(measure.milliseconds))}, kept_text(&ranged.named.name))
+	system.log_fact(.Info, Ranges_Committed {generation = u64(generation), changed = u64(measure.changed), object_blocks = u64(measure.object_blocks), hashed_blocks = u64(measure.hashed_blocks), hashed_nodes = u64(measure.hashed_nodes), written = u64(measure.written), held = blocks_field(u64(measure.held_blocks)), elapsed = milliseconds_field(u64(measure.milliseconds))}, kept_text(&ranged.named.name))
 	if len(result) > 0 {
 		result[0] = measure
 	}

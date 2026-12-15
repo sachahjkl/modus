@@ -45,7 +45,7 @@ answer_wait_of :: proc "contextless" (now: u64, deadline: u64, state: op.Process
 		return .Stopped
 	case .Created, .Ready, .Waiting:
 	}
-	return now >= deadline ? .Silent : .Waits
+	return now >= deadline ? .Silent: .Waits
 }
 
 // answer_deadline_earliest gives the earliest deadline of the requests in
@@ -53,10 +53,12 @@ answer_wait_of :: proc "contextless" (now: u64, deadline: u64, state: op.Process
 // place; WAIT_FOREVER when no request is in flight.
 answer_deadline_earliest :: proc "contextless" (deadlines: []u64) -> u64 {
 	earliest := WAIT_FOREVER
+
 	for deadline in deadlines {
 		if deadline != 0 && deadline < earliest {
 			earliest = deadline
 		}
 	}
+
 	return earliest
 }

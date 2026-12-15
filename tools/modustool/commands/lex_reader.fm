@@ -31,6 +31,7 @@ Lex_Reader :: struct {
 @(private)
 lex_skip_ws_and_comments :: proc(r: ^Lex_Reader) {
 	b := transmute([]u8)(r.source)
+
 	for r.pos < len(b) {
 		ch := b[r.pos]
 		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
@@ -39,9 +40,11 @@ lex_skip_ws_and_comments :: proc(r: ^Lex_Reader) {
 		}
 		if ch == '/' && r.pos + 1 < len(b) && b[r.pos + 1] == '/' {
 			r.pos += 2
+
 			for r.pos < len(b) && b[r.pos] != '\n' {
 				r.pos += 1
 			}
+
 			continue
 		}
 		break
@@ -73,9 +76,11 @@ lex_read_ident :: proc(r: ^Lex_Reader) -> (ident: string, ok: bool) {
 	}
 	start := r.pos
 	r.pos += 1
+
 	for r.pos < len(r.source) && lex_is_ident_cont(r.source[r.pos]) {
 		r.pos += 1
 	}
+
 	return r.source[start:r.pos], true
 }
 
@@ -85,29 +90,31 @@ lex_read_string :: proc(r: ^Lex_Reader) -> (value: string, ok: bool) {
 	if r.pos >= len(r.source) || r.source[r.pos] != '"' {
 		return "", false
 	}
-	r.pos += 1
+	r.pos   += 1
 	builder := strings.builder_make(0, memory.arena_allocator(r.arena))
+
 	for r.pos < len(r.source) {
-		ch := r.source[r.pos]
+		ch    := r.source[r.pos]
 		r.pos += 1
 		if ch == '"' {
 			return strings.to_string(&builder), true
 		}
 		if ch == '\\' && r.pos < len(r.source) {
-			esc := r.source[r.pos]
+			esc   := r.source[r.pos]
 			r.pos += 1
 			switch esc {
-			case '"':  _ = sb_append_byte(&builder, '"')
+			case '"': _ = sb_append_byte(&builder, '"')
 			case '\\': _ = sb_append_byte(&builder, '\\')
-			case 'n':  _ = sb_append_byte(&builder, '\n')
-			case 'r':  _ = sb_append_byte(&builder, '\r')
-			case 't':  _ = sb_append_byte(&builder, '\t')
-			case:      _ = sb_append_byte(&builder, esc)
+			case 'n': _ = sb_append_byte(&builder, '\n')
+			case 'r': _ = sb_append_byte(&builder, '\r')
+			case 't': _ = sb_append_byte(&builder, '\t')
+			case: _ = sb_append_byte(&builder, esc)
 			}
 			continue
 		}
 		_ = sb_append_byte(&builder, ch)
 	}
+
 	r.error = "unterminated string literal in module.lex"
 	return "", false
 }
@@ -129,9 +136,11 @@ lex_read_atom :: proc(r: ^Lex_Reader) -> (value: string, ok: bool) {
 	if (ch >= '0' && ch <= '9') || ch == '-' {
 		start := r.pos
 		r.pos += 1
+
 		for r.pos < len(r.source) && r.source[r.pos] >= '0' && r.source[r.pos] <= '9' {
 			r.pos += 1
 		}
+
 		return r.source[start:r.pos], true
 	}
 	return lex_read_ident(r)
@@ -144,7 +153,8 @@ lex_read_string_list :: proc(r: ^Lex_Reader) -> (items: []string, ok: bool) {
 		return nil, false
 	}
 	r.pos += 1
-	arr := collections.array_make(string, 0, memory.arena_allocator(r.arena))
+	arr   := collections.array_make(string, 0, memory.arena_allocator(r.arena))
+
 	for {
 		ch := lex_peek(r)
 		if ch == ']' {
@@ -156,7 +166,7 @@ lex_read_string_list :: proc(r: ^Lex_Reader) -> (items: []string, ok: bool) {
 			return nil, false
 		}
 		item := lex_read_atom(r) or { return nil, false }
-		_ = collections.append(&arr, item)
+		_     = collections.append(&arr, item)
 		if lex_peek(r) == ',' {
 			r.pos += 1
 		}
@@ -170,7 +180,8 @@ lex_read_defines_map :: proc(r: ^Lex_Reader) -> (defines: []Module_Define, ok: b
 		return nil, false
 	}
 	r.pos += 1
-	arr := collections.array_make(Module_Define, 0, memory.arena_allocator(r.arena))
+	arr   := collections.array_make(Module_Define, 0, memory.arena_allocator(r.arena))
+
 	for {
 		ch := lex_peek(r)
 		if ch == '}' {
@@ -190,8 +201,8 @@ lex_read_defines_map :: proc(r: ^Lex_Reader) -> (defines: []Module_Define, ok: b
 			return nil, false
 		}
 		r.pos += 1
-		val := lex_read_atom(r) or { return nil, false }
-		_ = collections.append(&arr, Module_Define{key = key, value = val})
+		val   := lex_read_atom(r) or { return nil, false }
+		_      = collections.append(&arr, Module_Define {key = key, value = val})
 		if lex_peek(r) == ',' {
 			r.pos += 1
 		}
@@ -204,6 +215,7 @@ lex_skip_unknown_value :: proc(r: ^Lex_Reader) -> bool {
 	if ch == '{' {
 		r.pos += 1
 		depth := 1
+
 		for r.pos < len(r.source) && depth > 0 {
 			c := lex_peek(r)
 			if c == 0 do return false
@@ -220,11 +232,13 @@ lex_skip_unknown_value :: proc(r: ^Lex_Reader) -> bool {
 				r.pos += 1
 			}
 		}
+
 		return depth == 0
 	}
 	if ch == '[' {
 		r.pos += 1
 		depth := 1
+
 		for r.pos < len(r.source) && depth > 0 {
 			c := lex_peek(r)
 			if c == 0 do return false
@@ -241,6 +255,7 @@ lex_skip_unknown_value :: proc(r: ^Lex_Reader) -> bool {
 				r.pos += 1
 			}
 		}
+
 		return depth == 0
 	}
 	_, ok := lex_read_atom(r)
@@ -254,6 +269,7 @@ lex_read_record_into :: proc(r: ^Lex_Reader, desc: ^Module_Desc) -> bool {
 		return false
 	}
 	r.pos += 1
+
 	for {
 		ch := lex_peek(r)
 		if ch == '}' {
@@ -275,13 +291,13 @@ lex_read_record_into :: proc(r: ^Lex_Reader, desc: ^Module_Desc) -> bool {
 		r.pos += 1
 		switch field {
 		case "name":
-			v := lex_read_atom(r) or { return false }
+			v        := lex_read_atom(r) or { return false }
 			desc.name = v
 		case "about":
-			v := lex_read_atom(r) or { return false }
+			v         := lex_read_atom(r) or { return false }
 			desc.about = v
 		case "form":
-			v := lex_read_atom(r) or { return false }
+			v        := lex_read_atom(r) or { return false }
 			desc.form = v
 		case "category":
 			v := lex_read_atom(r) or { return false }
@@ -302,16 +318,16 @@ lex_read_record_into :: proc(r: ^Lex_Reader, desc: ^Module_Desc) -> bool {
 			v := lex_read_atom(r) or { return false }
 			desc.processes = v
 		case "menu":
-			v := lex_read_atom(r) or { return false }
+			v        := lex_read_atom(r) or { return false }
 			desc.menu = v
 		case "imports":
-			list := lex_read_string_list(r) or { return false }
+			list        := lex_read_string_list(r) or { return false }
 			desc.imports = list
 		case "children":
-			list := lex_read_string_list(r) or { return false }
+			list         := lex_read_string_list(r) or { return false }
 			desc.children = list
 		case "defines":
-			defs := lex_read_defines_map(r) or { return false }
+			defs        := lex_read_defines_map(r) or { return false }
 			desc.defines = defs
 		case:
 			if !lex_skip_unknown_value(r) do return false
@@ -324,7 +340,7 @@ lex_read_record_into :: proc(r: ^Lex_Reader, desc: ^Module_Desc) -> bool {
 
 @(private)
 default_module_desc :: proc(source_folder: string) -> Module_Desc {
-	return Module_Desc{
+	return Module_Desc {
 		source    = source_folder,
 		form      = "Process",
 		placement = "Boot_Images",
@@ -335,9 +351,9 @@ default_module_desc :: proc(source_folder: string) -> Module_Desc {
 
 // Parses one `module.lex` file into one or more `Module_Desc` entries.
 parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: string) -> (descs: []Module_Desc, err: string) {
-	r := Lex_Reader{arena = arena, source = content, pos = 0}
+	r   := Lex_Reader {arena = arena, source = content, pos = 0}
 	out := collections.array_make(Module_Desc, 0, memory.arena_allocator(arena))
-	ch := lex_peek(&r)
+	ch  := lex_peek(&r)
 	if ch == '{' {
 		d := default_module_desc(source_folder)
 		if !lex_read_record_into(&r, &d) {
@@ -348,6 +364,7 @@ parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: s
 	}
 	if ch == '[' {
 		r.pos += 1
+
 		for {
 			c := lex_peek(&r)
 			if c == ']' {
@@ -361,6 +378,7 @@ parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: s
 			_ = collections.append(&out, d)
 			if lex_peek(&r) == ',' do r.pos += 1
 		}
+
 		return collections.to_slice(&out), ""
 	}
 
@@ -376,7 +394,7 @@ parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: s
 		return nil, "expected '=' after let binding name"
 	}
 	r.pos += 1
-	base := default_module_desc(source_folder)
+	base  := default_module_desc(source_folder)
 	if !lex_read_record_into(&r, &base) {
 		return nil, r.error
 	}
@@ -386,6 +404,7 @@ parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: s
 	}
 	if lex_peek(&r) == '[' {
 		r.pos += 1
+
 		for {
 			c := lex_peek(&r)
 			if c == ']' {
@@ -401,7 +420,7 @@ parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: s
 				if !ref_ok || ref_name != var_name {
 					return nil, "expected let binding reference inside list"
 				}
-				d := base
+				d    := base
 				save := r.pos
 				next_kw, has_kw := lex_read_ident(&r)
 				if has_kw && next_kw == "with" {
@@ -413,6 +432,7 @@ parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: s
 			}
 			if lex_peek(&r) == ',' do r.pos += 1
 		}
+
 		return collections.to_slice(&out), ""
 	}
 	return nil, "expected '[' after 'in' in module.lex"
@@ -425,6 +445,7 @@ parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: s
 @(private)
 discover_module_lex_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Array(Module_Desc), err_out: ^string) -> bool {
 	entries := list_dir(arena, dir) or { return true }
+
 	for entry in entries {
 		if strings.has_prefix(entry.name, ".") do continue
 		child := join_path(arena, dir, entry.name) or { continue }
@@ -441,22 +462,24 @@ discover_module_lex_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collec
 				err_out^ = perr
 				return false
 			}
+
 			for item in parsed {
 				_ = collections.append(out, item)
 			}
 		}
 	}
+
 	return true
 }
 
 @(private)
 module_desc_less :: proc(left: Module_Desc, right: Module_Desc) -> bool {
-	return memory.bytes_compare(transmute([]u8)left.name, transmute([]u8)right.name) < 0
+	return memory.bytes_compare(transmute([]u8) left.name, transmute([]u8) right.name) < 0
 }
 
 // Discovers all `module.lex` files under `src/` and returns them sorted by name.
 discover_all_modules :: proc(arena: ^memory.Arena) -> (modules: []Module_Desc, err: string) {
-	arr := collections.array_make(Module_Desc, 0, memory.arena_allocator(arena))
+	arr      := collections.array_make(Module_Desc, 0, memory.arena_allocator(arena))
 	walk_err := ""
 	if !discover_module_lex_walk(arena, "src", &arr, &walk_err) {
 		return nil, walk_err
@@ -479,7 +502,8 @@ compute_module_levels :: proc(arena: ^memory.Arena, modules: []Module_Desc) -> (
 
 	// Build name -> index map and verify uniqueness.
 	index_map := collections.map_make(string, int, 0, memory.arena_allocator(arena))
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		if _, dup := collections.get(&index_map, modules[i].name); dup {
 			return nil, 0, "duplicate module name in module.lex catalog"
 		}
@@ -487,10 +511,12 @@ compute_module_levels :: proc(arena: ^memory.Arena, modules: []Module_Desc) -> (
 	}
 
 	// Iterative relaxation over edges up to n rounds detects cycles cleanly without deep recursion.
-	for round in 0 ..< n {
+	for round in 0..<n {
 		changed := false
-		for i in 0 ..< n {
+
+		for i in 0..<n {
 			m := modules[i]
+
 			for imp in m.imports {
 				dep_idx := collections.get(&index_map, imp) or {
 					return nil, 0, "module imports an unknown module"
@@ -500,6 +526,7 @@ compute_module_levels :: proc(arena: ^memory.Arena, modules: []Module_Desc) -> (
 					changed = true
 				}
 			}
+
 			for child in m.children {
 				dep_idx := collections.get(&index_map, child) or {
 					return nil, 0, "module names an unknown child module"
@@ -510,17 +537,21 @@ compute_module_levels :: proc(arena: ^memory.Arena, modules: []Module_Desc) -> (
 				}
 			}
 		}
+
 		if !changed {
-			_ = state
+			_        = state
 			highest := 0
+
 			for l in lvls {
 				if l > highest do highest = l
 			}
+
 			return lvls, highest, ""
 		}
 		if round == n - 1 {
 			return nil, 0, "cyclic module import/child dependency detected"
 		}
 	}
+
 	return lvls, 0, ""
 }

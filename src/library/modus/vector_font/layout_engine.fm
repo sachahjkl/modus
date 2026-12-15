@@ -98,7 +98,7 @@ Engine_Glyph :: struct {
 	// The ligature that it belongs to, as HarfBuzz records it: 0 for none;
 	// else the number of a ligature of the buffer, on the ligature and on
 	// each mark that it passed over.
-	ligature:  u8,
+	ligature: u8,
 	// On a ligature, its count of components; on a mark that a ligature
 	// passed over, the component after which it stands, from 1; on a part
 	// of a multiple substitution, its place in the sequence, from 0.
@@ -115,7 +115,7 @@ Engine_Glyph_Flag :: enum u8 {
 	Ligated, // A ligature substitution made it.
 	Multiplied, // A multiple substitution made it.
 }
-Engine_Glyph_Flags :: bit_set[Engine_Glyph_Flag;u8]
+Engine_Glyph_Flags :: bit_set[Engine_Glyph_Flag; u8]
 
 // engine_glyph_part gives the place of a glyph in the sequence of a
 // multiple substitution: 0 for the first part, and for a glyph that a
@@ -137,9 +137,9 @@ engine_substitutions_forget :: proc "contextless" (buffer: ^Engine_Buffer) {
 }
 
 Engine_Buffer :: struct {
-	glyphs:         [ENGINE_GLYPH_LIMIT]Engine_Glyph,
-	count:          int,
-	last_ligature:  u8, // The number of the last ligature made: each new ligature takes the next, 0 skipped.
+	glyphs:        [ENGINE_GLYPH_LIMIT]Engine_Glyph,
+	count:         int,
+	last_ligature: u8, // The number of the last ligature made: each new ligature takes the next, 0 skipped.
 }
 
 // The table of a stage.
@@ -189,10 +189,11 @@ LOOKUP_MARK_FILTERING_SET :: 0x0010
 // advance, no offset and no attachment: the shaper fills the glyph, the
 // place and the mask first.
 engine_buffer_prepare :: proc "contextless" (font: ^Font_File, buffer: ^Engine_Buffer) {
-	gdef := gdef_of(font)
+	gdef        := gdef_of(font)
 	buffer.count = clamp(buffer.count, 0, ENGINE_GLYPH_LIMIT)
+
 	for &glyph in buffer.glyphs[:buffer.count] {
-		glyph.class = glyph_class_of(&gdef, int(glyph.glyph))
+		glyph.class     = glyph_class_of(&gdef, int(glyph.glyph))
 		glyph.x_advance = i32(glyph_advance(font, int(glyph.glyph)))
 		glyph.x_offset, glyph.y_offset, glyph.attach_dx, glyph.attach_dy, glyph.attach = 0, 0, 0, 0, -1
 	}
@@ -213,9 +214,10 @@ engine_stage :: proc "contextless" (font: ^Font_File, kind: Layout_Kind, script:
 	indices: [ENGINE_STAGE_FEATURE_LIMIT][]u16
 	cursors: [ENGINE_STAGE_FEATURE_LIMIT]int
 	walked: [ENGINE_STAGE_WALK_LIMIT]u16
-	walked_count := 0
-	place := kind == .Substitution ? font.gsub : font.gpos
+	walked_count  := 0
+	place         := kind == .Substitution ?font.gsub: font.gpos
 	feature_count := min(len(features), ENGINE_STAGE_FEATURE_LIMIT)
+
 	for feature, number in features[:feature_count] {
 		found, used, problem := layout_feature_indices(font, place, script, {'D', 'F', 'L', 'T'}, feature.tag, walked[walked_count:])
 		if problem == .No_Feature {
@@ -225,32 +227,39 @@ engine_stage :: proc "contextless" (font: ^Font_File, kind: Layout_Kind, script:
 			return problem
 		}
 		indices[number] = found
-		walked_count += used
+		walked_count   += used
 	}
-	engine := Engine{font = font, place = place, kind = kind, gdef = gdef_of(font), buffer = buffer, budget = budget}
+
+	engine := Engine {font = font, place = place, kind = kind, gdef = gdef_of(font), buffer = buffer, budget = budget}
+
 	for !layout_budget_spent(budget) {
 		next := max(int)
-		for number in 0 ..< feature_count {
+
+		for number in 0..<feature_count {
 			if cursors[number] < len(indices[number]) {
 				next = min(next, int(indices[number][cursors[number]]))
 			}
 		}
+
 		if next == max(int) {
 			break
 		}
 		mask: u32
-		for number in 0 ..< feature_count {
+
+		for number in 0..<feature_count {
 			if cursors[number] < len(indices[number]) && int(indices[number][cursors[number]]) == next {
 				mask |= features[number].mask
 				cursors[number] += 1
 			}
 		}
+
 		lookup := layout_lookup_of(font, place, next) or {
 			return .Too_Short
 		}
 		engine_lookup_apply(&engine, lookup, mask)
 	}
-	return layout_budget_spent(budget) ? .Too_Much_Work : .None
+
+	return layout_budget_spent(budget) ? .Too_Much_Work: .None
 }
 
 // engine_positions_finish gives each mark that a lookup attached its offset
@@ -259,12 +268,14 @@ engine_stage :: proc "contextless" (font: ^Font_File, kind: Layout_Kind, script:
 engine_positions_finish :: proc "contextless" (buffer: ^Engine_Buffer) {
 	pens: [ENGINE_GLYPH_LIMIT]i32
 	pen: i32
-	for index in 0 ..< buffer.count {
+
+	for index in 0..<buffer.count {
 		pens[index] = pen
-		pen += buffer.glyphs[index].x_advance
+		pen        += buffer.glyphs[index].x_advance
 	}
-	for index in 0 ..< buffer.count {
-		glyph := &buffer.glyphs[index]
+
+	for index in 0..<buffer.count {
+		glyph  := &buffer.glyphs[index]
 		target := int(glyph.attach)
 		if target < 0 || target >= index {
 			continue
@@ -296,8 +307,8 @@ lookup_head :: proc "contextless" (lookup: []u8, extension: int) -> (head: Looku
 // engine_subtable gives a subtable of a lookup, through an extension.
 @(private)
 engine_subtable :: proc "contextless" (engine: ^Engine, lookup: []u8, number: int) -> (subtable: []u8, ok: bool) {
-	extension := engine.kind == .Substitution ? 7 : 9
-	subtable = part_at(lookup, read_u16(lookup, 6 + 2 * number) or_return) or_return
+	extension := engine.kind == .Substitution ?7: 9
+	subtable   = part_at(lookup, read_u16(lookup, 6 + 2 * number) or_return) or_return
 	if (read_u16(lookup, 0) or_return) == extension {
 		if (read_u16(subtable, 0) or_return) != 1 {
 			return nil, false
@@ -339,7 +350,8 @@ engine_next :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, from, di
 			return index
 		}
 	}
-	return direction > 0 ? engine.buffer.count : -1
+
+	return direction > 0 ?engine.buffer.count: -1
 }
 
 // engine_lookup_apply applies one lookup to each glyph of the buffer that
@@ -347,11 +359,11 @@ engine_next :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, from, di
 // chaining substitution, else from the start.
 @(private)
 engine_lookup_apply :: proc "contextless" (engine: ^Engine, lookup: []u8, mask: u32) {
-	head := lookup_head(lookup, engine.kind == .Substitution ? 7 : 9) or {
+	head := lookup_head(lookup, engine.kind == .Substitution ?7: 9) or {
 		return
 	}
 	engine.mask = mask
-	buffer := engine.buffer
+	buffer     := engine.buffer
 	if engine.kind == .Substitution && head.type == 8 {
 		for index := buffer.count - 1; index >= 0; index -= 1 {
 			glyph := &buffer.glyphs[index]
@@ -362,8 +374,10 @@ engine_lookup_apply :: proc "contextless" (engine: ^Engine, lookup: []u8, mask: 
 				return
 			}
 		}
+
 		return
 	}
+
 	for index := 0; index < buffer.count; {
 		if engine.steps >= ENGINE_STEP_LIMIT || !layout_budget_take(engine.budget) {
 			return
@@ -388,7 +402,7 @@ engine_apply_at :: proc "contextless" (engine: ^Engine, lookup: []u8, head: ^Loo
 		return false, index + 1
 	}
 	buffer := engine.buffer
-	glyph := int(buffer.glyphs[index].glyph)
+	glyph  := int(buffer.glyphs[index].glyph)
 	if engine.kind == .Substitution {
 		switch head.type {
 		case 1:
@@ -406,7 +420,8 @@ engine_apply_at :: proc "contextless" (engine: ^Engine, lookup: []u8, head: ^Loo
 			return engine_insert(engine, index, sequence[:count]), index + count
 		}
 	}
-	for number in 0 ..< head.subtables {
+
+	for number in 0..<head.subtables {
 		if !layout_budget_take(engine.budget) {
 			return false, index + 1
 		}
@@ -451,6 +466,7 @@ engine_apply_at :: proc "contextless" (engine: ^Engine, lookup: []u8, head: ^Loo
 			return true, after
 		}
 	}
+
 	return false, index + 1
 }
 
@@ -461,10 +477,10 @@ engine_replace :: proc "contextless" (engine: ^Engine, index, substitute: int) -
 	if substitute <= 0 || substitute >= engine.font.glyph_count {
 		return false
 	}
-	glyph := &engine.buffer.glyphs[index]
-	glyph.glyph = u16(substitute)
+	glyph       := &engine.buffer.glyphs[index]
+	glyph.glyph  = u16(substitute)
 	glyph.flags += {.Substituted}
-	glyph.class = glyph_class_of(&engine.gdef, substitute)
+	glyph.class  = glyph_class_of(&engine.gdef, substitute)
 	glyph.x_advance = i32(glyph_advance(engine.font, substitute))
 	return true
 }
@@ -477,15 +493,19 @@ engine_insert :: proc "contextless" (engine: ^Engine, index: int, sequence: []in
 	if len(sequence) == 0 || buffer.count - 1 + len(sequence) > ENGINE_GLYPH_LIMIT {
 		return false
 	}
+
 	for value in sequence {
 		if value <= 0 || value >= engine.font.glyph_count {
 			return false
 		}
 	}
+
 	extra := len(sequence) - 1
+
 	for move := buffer.count - 1; move > index; move -= 1 {
 		buffer.glyphs[move + extra] = buffer.glyphs[move]
 	}
+
 	for value, offset in sequence {
 		buffer.glyphs[index + offset] = buffer.glyphs[index]
 		engine_replace(engine, index + offset, value)
@@ -498,6 +518,7 @@ engine_insert :: proc "contextless" (engine: ^Engine, index: int, sequence: []in
 			}
 		}
 	}
+
 	buffer.count += extra
 	return true
 }
@@ -506,10 +527,13 @@ engine_insert :: proc "contextless" (engine: ^Engine, index: int, sequence: []in
 @(private)
 engine_remove :: proc "contextless" (engine: ^Engine, index: int) {
 	buffer := engine.buffer
-	for move in index ..< buffer.count - 1 {
+
+	for move in index..<buffer.count - 1 {
 		buffer.glyphs[move] = buffer.glyphs[move + 1]
 	}
+
 	buffer.count -= 1
+
 	for &glyph in buffer.glyphs[:buffer.count] {
 		if int(glyph.attach) == index {
 			glyph.attach = -1
@@ -555,20 +579,22 @@ engine_ligature :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, subt
 	}
 	set := part_at(subtable, read_u16(subtable, 6 + 2 * coverage_index) or_else -1) or_else nil
 	ligature_count := read_u16(set, 0) or_else 0
-	for number in 0 ..< ligature_count {
+
+	for number in 0..<ligature_count {
 		if !layout_budget_take(engine.budget) {
 			return false
 		}
-		entry := part_at(set, read_u16(set, 2 + 2 * number) or_else -1) or_else nil
-		ligature := read_u16(entry, 0) or_else 0
+		entry      := part_at(set, read_u16(set, 2 + 2 * number) or_else -1) or_else nil
+		ligature   := read_u16(entry, 0) or_else 0
 		components := read_u16(entry, 2) or_else 0
 		if components < 1 || components > ENGINE_GLYPH_LIMIT {
 			continue
 		}
 		positions: [ENGINE_GLYPH_LIMIT]u8
-		at := index
+		at      := index
 		matched := true
-		for component in 1 ..< components {
+
+		for component in 1..<components {
 			at = engine_next(engine, head, at + 1, 1)
 			if at >= engine.buffer.count || int(engine.buffer.glyphs[at].glyph) != (read_u16(entry, 4 + 2 * (component - 1)) or_else -1) {
 				matched = false
@@ -576,17 +602,21 @@ engine_ligature :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, subt
 			}
 			positions[component] = u8(at)
 		}
+
 		if !matched || !engine_replace(engine, index, ligature) {
 			continue
 		}
 		engine.buffer.glyphs[index].flags += {.Ligated}
 		positions[0] = u8(index)
 		engine_ligature_record(engine.buffer, positions[:components])
+
 		for component := components - 1; component >= 1; component -= 1 {
 			engine_remove(engine, int(positions[component]))
 		}
+
 		return true
 	}
+
 	return false
 }
 
@@ -602,21 +632,25 @@ engine_ligature_record :: proc "contextless" (buffer: ^Engine_Buffer, positions:
 		return
 	}
 	others_marks := true
+
 	for position in positions[1:] {
 		others_marks &&= buffer.glyphs[position].class == .Mark
 	}
+
 	if first := buffer.glyphs[positions[0]].class; others_marks && (first == .Base || first == .Mark) {
 		return
 	}
-	buffer.last_ligature = buffer.last_ligature == max(u8) ? 1 : buffer.last_ligature + 1
+	buffer.last_ligature = buffer.last_ligature == max(u8) ?1: buffer.last_ligature + 1
 	number := buffer.last_ligature
-	for component in 1 ..< len(positions) {
-		for between in int(positions[component - 1]) + 1 ..< int(positions[component]) {
-			buffer.glyphs[between].ligature = number
+
+	for component in 1..<len(positions) {
+		for between in int(positions[component - 1]) + 1..<int(positions[component]) {
+			buffer.glyphs[between].ligature  = number
 			buffer.glyphs[between].component = u8(component)
 		}
 	}
-	ligature := &buffer.glyphs[positions[0]]
+
+	ligature         := &buffer.glyphs[positions[0]]
 	ligature.ligature = number
 	ligature.component = u8(len(positions))
 }
@@ -650,7 +684,7 @@ sequence_item_matches :: proc "contextless" (sequence: ^Sequence, item, glyph: i
 	case .Classes:
 		return class_value(sequence.classes, glyph) == value
 	case .Coverages:
-		coverage := part_at(sequence.base, value) or_else nil
+		coverage       := part_at(sequence.base, value) or_else nil
 		found, problem := coverage_index_of(coverage, glyph)
 		return coverage != nil && problem == .None && found >= 0
 	}
@@ -665,19 +699,22 @@ engine_match :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, index: 
 	if input.count + 1 > ENGINE_GLYPH_LIMIT {
 		return 0, false
 	}
-	buffer := engine.buffer
+	buffer      := engine.buffer
 	positions[0] = u8(index)
 	at := index
-	for item in 0 ..< input.count {
+
+	for item in 0..<input.count {
 		at = engine_next(engine, head, at + 1, 1)
 		if at >= buffer.count || !sequence_item_matches(input, item, int(buffer.glyphs[at].glyph)) {
 			return 0, false
 		}
 		positions[item + 1] = u8(at)
 	}
+
 	if backtrack != nil {
 		back := index
-		for item in 0 ..< backtrack.count {
+
+		for item in 0..<backtrack.count {
 			back = engine_next(engine, head, back - 1, -1)
 			if back < 0 || !sequence_item_matches(backtrack, item, int(buffer.glyphs[back].glyph)) {
 				return 0, false
@@ -686,7 +723,8 @@ engine_match :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, index: 
 	}
 	if lookahead != nil {
 		ahead := at
-		for item in 0 ..< lookahead.count {
+
+		for item in 0..<lookahead.count {
 			ahead = engine_next(engine, head, ahead + 1, 1)
 			if ahead >= buffer.count || !sequence_item_matches(lookahead, item, int(buffer.glyphs[ahead].glyph)) {
 				return 0, false
@@ -701,25 +739,25 @@ engine_match :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, index: 
 // the count of glyphs moves the places after it.
 @(private)
 engine_records :: proc "contextless" (engine: ^Engine, records: []u8, record_count, depth: int, positions: ^[ENGINE_GLYPH_LIMIT]u8, input_count: int) -> int {
-	for record in 0 ..< record_count {
+	for record in 0..<record_count {
 		// Each record counts, the ones that it skips too: a rule can name
 		// 65 535 records.
 		if !layout_budget_take(engine.budget) {
 			break
 		}
 		sequence_index := read_u16(records, 4 * record) or_else -1
-		lookup_index := read_u16(records, 4 * record + 2) or_else -1
+		lookup_index   := read_u16(records, 4 * record + 2) or_else -1
 		if sequence_index < 0 || sequence_index >= input_count || depth + 1 >= ENGINE_NESTING_LIMIT {
 			continue
 		}
 		nested := layout_lookup_of(engine.font, engine.place, lookup_index) or {
 			continue
 		}
-		head := lookup_head(nested, engine.kind == .Substitution ? 7 : 9) or {
+		head := lookup_head(nested, engine.kind == .Substitution ?7: 9) or {
 			continue
 		}
 		position := int(positions[sequence_index])
-		before := engine.buffer.count
+		before   := engine.buffer.count
 		engine_apply_at(engine, nested, &head, position, depth + 1)
 		delta := engine.buffer.count - before
 		if delta != 0 {
@@ -730,6 +768,7 @@ engine_records :: proc "contextless" (engine: ^Engine, records: []u8, record_cou
 			}
 		}
 	}
+
 	return min(int(positions[input_count - 1]) + 1, engine.buffer.count)
 }
 
@@ -747,11 +786,11 @@ engine_context :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, subta
 		}
 		classes: []u8
 		set_number := coverage_index
-		count_at := 4
+		count_at   := 4
 		if format == 2 {
-			classes = part_at(subtable, read_u16(subtable, 4) or_else -1) or_else nil
+			classes    = part_at(subtable, read_u16(subtable, 4) or_else -1) or_else nil
 			set_number = class_value(classes, glyph)
-			count_at = 6
+			count_at   = 6
 		}
 		set_count := read_u16(subtable, count_at) or_else 0
 		if set_number >= set_count {
@@ -762,17 +801,18 @@ engine_context :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, subta
 			return false, index + 1
 		}
 		rule_count := read_u16(set, 0) or_else 0
-		for number in 0 ..< rule_count {
+
+		for number in 0..<rule_count {
 			if !layout_budget_take(engine.budget) {
 				return false, index + 1
 			}
-			rule := part_at(set, read_u16(set, 2 + 2 * number) or_else -1) or_else nil
-			glyph_count := read_u16(rule, 0) or_else 0
+			rule         := part_at(set, read_u16(set, 2 + 2 * number) or_else -1) or_else nil
+			glyph_count  := read_u16(rule, 0) or_else 0
 			record_count := read_u16(rule, 2) or_else 0
 			if glyph_count < 1 {
 				continue
 			}
-			input := Sequence{form = format == 1 ? .Glyphs : .Classes, data = rule, at = 4, count = glyph_count - 1, classes = classes}
+			input := Sequence {form = format == 1 ? .Glyphs: .Classes, data = rule, at = 4, count = glyph_count - 1, classes = classes}
 			input_count := engine_match(engine, head, index, &input, nil, nil, &positions) or {
 				continue
 			}
@@ -780,12 +820,12 @@ engine_context :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, subta
 			return true, engine_records(engine, records, record_count, depth, &positions, input_count)
 		}
 	case 3:
-		glyph_count := read_u16(subtable, 2) or_else 0
+		glyph_count  := read_u16(subtable, 2) or_else 0
 		record_count := read_u16(subtable, 4) or_else 0
 		if glyph_count < 1 || covered(subtable, 6, glyph) < 0 {
 			return false, index + 1
 		}
-		input := Sequence{form = .Coverages, data = subtable, at = 8, count = glyph_count - 1, base = subtable}
+		input := Sequence {form = .Coverages, data = subtable, at = 8, count = glyph_count - 1, base = subtable}
 		input_count := engine_match(engine, head, index, &input, nil, nil, &positions) or {
 			return false, index + 1
 		}
@@ -809,40 +849,41 @@ engine_chain_context :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head,
 		}
 		backtrack_classes, input_classes, lookahead_classes: []u8
 		set_number := coverage_index
-		count_at := 4
+		count_at   := 4
 		if format == 2 {
 			backtrack_classes = part_at(subtable, read_u16(subtable, 4) or_else -1) or_else nil
-			input_classes = part_at(subtable, read_u16(subtable, 6) or_else -1) or_else nil
+			input_classes     = part_at(subtable, read_u16(subtable, 6) or_else -1) or_else nil
 			lookahead_classes = part_at(subtable, read_u16(subtable, 8) or_else -1) or_else nil
-			set_number = class_value(input_classes, glyph)
+			set_number        = class_value(input_classes, glyph)
 			count_at = 10
 		}
-		set_count := read_u16(subtable, count_at) or_else 0
+		set_count  := read_u16(subtable, count_at) or_else 0
 		set_offset := read_u16(subtable, count_at + 2 + 2 * set_number) or_else 0
 		if set_number >= set_count || set_offset == 0 {
 			return false, index + 1
 		}
-		set := part_at(subtable, set_offset) or_else nil
+		set        := part_at(subtable, set_offset) or_else nil
 		rule_count := read_u16(set, 0) or_else 0
-		form := format == 1 ? Sequence_Form.Glyphs : Sequence_Form.Classes
-		for number in 0 ..< rule_count {
+		form       := format == 1 ?Sequence_Form.Glyphs: Sequence_Form.Classes
+
+		for number in 0..<rule_count {
 			if !layout_budget_take(engine.budget) {
 				return false, index + 1
 			}
 			rule := part_at(set, read_u16(set, 2 + 2 * number) or_else -1) or_else nil
-			backtrack_count := read_u16(rule, 0) or_else -1
-			input_at := 2 + 2 * backtrack_count
+			backtrack_count  := read_u16(rule, 0) or_else -1
+			input_at         := 2 + 2 * backtrack_count
 			input_count_word := read_u16(rule, input_at) or_else 0
-			lookahead_at := input_at + 2 + 2 * max(input_count_word - 1, 0)
-			lookahead_count := read_u16(rule, lookahead_at) or_else -1
-			records_at := lookahead_at + 2 + 2 * lookahead_count
-			record_count := read_u16(rule, records_at) or_else -1
+			lookahead_at     := input_at + 2 + 2 * max(input_count_word - 1, 0)
+			lookahead_count  := read_u16(rule, lookahead_at) or_else -1
+			records_at       := lookahead_at + 2 + 2 * lookahead_count
+			record_count     := read_u16(rule, records_at) or_else -1
 			if backtrack_count < 0 || input_count_word < 1 || lookahead_count < 0 || record_count < 0 {
 				continue
 			}
-			backtrack := Sequence{form = form, data = rule, at = 2, count = backtrack_count, classes = backtrack_classes}
-			input := Sequence{form = form, data = rule, at = input_at + 2, count = input_count_word - 1, classes = input_classes}
-			lookahead := Sequence{form = form, data = rule, at = lookahead_at + 2, count = lookahead_count, classes = lookahead_classes}
+			backtrack := Sequence {form = form, data = rule, at = 2, count = backtrack_count, classes = backtrack_classes}
+			input     := Sequence {form = form, data = rule, at = input_at + 2, count = input_count_word - 1, classes = input_classes}
+			lookahead := Sequence {form = form, data = rule, at = lookahead_at + 2, count = lookahead_count, classes = lookahead_classes}
 			input_count := engine_match(engine, head, index, &input, &backtrack, &lookahead, &positions) or {
 				continue
 			}
@@ -850,19 +891,19 @@ engine_chain_context :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head,
 			return true, engine_records(engine, records, record_count, depth, &positions, input_count)
 		}
 	case 3:
-		backtrack_count := read_u16(subtable, 2) or_else -1
-		input_at := 4 + 2 * backtrack_count
+		backtrack_count  := read_u16(subtable, 2) or_else -1
+		input_at         := 4 + 2 * backtrack_count
 		input_count_word := read_u16(subtable, input_at) or_else 0
-		lookahead_at := input_at + 2 + 2 * input_count_word
-		lookahead_count := read_u16(subtable, lookahead_at) or_else -1
-		records_at := lookahead_at + 2 + 2 * lookahead_count
-		record_count := read_u16(subtable, records_at) or_else -1
+		lookahead_at     := input_at + 2 + 2 * input_count_word
+		lookahead_count  := read_u16(subtable, lookahead_at) or_else -1
+		records_at       := lookahead_at + 2 + 2 * lookahead_count
+		record_count     := read_u16(subtable, records_at) or_else -1
 		if backtrack_count < 0 || input_count_word < 1 || lookahead_count < 0 || record_count < 0 || covered(subtable, input_at + 2, glyph) < 0 {
 			return false, index + 1
 		}
-		backtrack := Sequence{form = .Coverages, data = subtable, at = 4, count = backtrack_count, base = subtable}
-		input := Sequence{form = .Coverages, data = subtable, at = input_at + 4, count = input_count_word - 1, base = subtable}
-		lookahead := Sequence{form = .Coverages, data = subtable, at = lookahead_at + 2, count = lookahead_count, base = subtable}
+		backtrack := Sequence {form = .Coverages, data = subtable, at = 4, count = backtrack_count, base = subtable}
+		input     := Sequence {form = .Coverages, data = subtable, at = input_at + 4, count = input_count_word - 1, base = subtable}
+		lookahead := Sequence {form = .Coverages, data = subtable, at = lookahead_at + 2, count = lookahead_count, base = subtable}
 		input_count := engine_match(engine, head, index, &input, &backtrack, &lookahead, &positions) or {
 			return false, index + 1
 		}
@@ -882,18 +923,18 @@ engine_reverse :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, subta
 	if coverage_index < 0 {
 		return false
 	}
-	backtrack_count := read_u16(subtable, 4) or_else -1
-	lookahead_at := 6 + 2 * backtrack_count
-	lookahead_count := read_u16(subtable, lookahead_at) or_else -1
-	substitutes_at := lookahead_at + 2 + 2 * lookahead_count
+	backtrack_count  := read_u16(subtable, 4) or_else -1
+	lookahead_at     := 6 + 2 * backtrack_count
+	lookahead_count  := read_u16(subtable, lookahead_at) or_else -1
+	substitutes_at   := lookahead_at + 2 + 2 * lookahead_count
 	substitute_count := read_u16(subtable, substitutes_at) or_else 0
 	if backtrack_count < 0 || lookahead_count < 0 || coverage_index >= substitute_count {
 		return false
 	}
 	positions: [ENGINE_GLYPH_LIMIT]u8
-	input := Sequence{form = .Coverages, data = subtable, at = 0, count = 0, base = subtable}
-	backtrack := Sequence{form = .Coverages, data = subtable, at = 6, count = backtrack_count, base = subtable}
-	lookahead := Sequence{form = .Coverages, data = subtable, at = lookahead_at + 2, count = lookahead_count, base = subtable}
+	input     := Sequence {form = .Coverages, data = subtable, at = 0, count = 0, base = subtable}
+	backtrack := Sequence {form = .Coverages, data = subtable, at = 6, count = backtrack_count, base = subtable}
+	lookahead := Sequence {form = .Coverages, data = subtable, at = lookahead_at + 2, count = lookahead_count, base = subtable}
 	if _, matched := engine_match(engine, head, index, &input, &backtrack, &lookahead, &positions); !matched {
 		return false
 	}
@@ -905,7 +946,8 @@ engine_reverse :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, subta
 @(private)
 value_record_read :: proc "contextless" (data: []u8, at, format: int) -> (x_placement, y_placement, x_advance: i32, size: int) {
 	place := at
-	for bit in 0 ..< 8 {
+
+	for bit in 0..<8 {
 		if format & (1 << uint(bit)) == 0 {
 			continue
 		}
@@ -920,14 +962,15 @@ value_record_read :: proc "contextless" (data: []u8, at, format: int) -> (x_plac
 		}
 		place += 2
 	}
+
 	return x_placement, y_placement, x_advance, place - at
 }
 
 @(private)
 value_record_apply :: proc "contextless" (glyph: ^Engine_Glyph, data: []u8, at, format: int) {
 	x_placement, y_placement, x_advance, _ := value_record_read(data, at, format)
-	glyph.x_offset += x_placement
-	glyph.y_offset += y_placement
+	glyph.x_offset  += x_placement
+	glyph.y_offset  += y_placement
 	glyph.x_advance += x_advance
 }
 
@@ -938,7 +981,7 @@ engine_single_position :: proc "contextless" (engine: ^Engine, subtable: []u8, i
 	if coverage_index < 0 {
 		return false
 	}
-	format := read_u16(subtable, 0) or_else 0
+	format       := read_u16(subtable, 0) or_else 0
 	value_format := read_u16(subtable, 4) or_else 0
 	switch format {
 	case 1:
@@ -959,30 +1002,31 @@ engine_single_position :: proc "contextless" (engine: ^Engine, subtable: []u8, i
 // glyph that the lookup does not skip.
 @(private)
 engine_pair_position :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, subtable: []u8, index: int) -> bool {
-	buffer := engine.buffer
+	buffer         := engine.buffer
 	coverage_index := covered(subtable, 2, int(buffer.glyphs[index].glyph))
-	second := engine_next(engine, head, index + 1, 1)
+	second         := engine_next(engine, head, index + 1, 1)
 	if coverage_index < 0 || second >= buffer.count {
 		return false
 	}
-	format := read_u16(subtable, 0) or_else 0
-	first_format := read_u16(subtable, 4) or_else 0
+	format        := read_u16(subtable, 0) or_else 0
+	first_format  := read_u16(subtable, 4) or_else 0
 	second_format := read_u16(subtable, 6) or_else 0
-	_, _, _, first_size := value_record_read(subtable, 0, first_format)
+	_, _, _, first_size  := value_record_read(subtable, 0, first_format)
 	_, _, _, second_size := value_record_read(subtable, 0, second_format)
-	second_glyph := int(buffer.glyphs[second].glyph)
+	second_glyph         := int(buffer.glyphs[second].glyph)
 	switch format {
 	case 1:
 		if coverage_index >= (read_u16(subtable, 8) or_else 0) {
 			return false
 		}
-		set := part_at(subtable, read_u16(subtable, 10 + 2 * coverage_index) or_else -1) or_else nil
-		pair_count := read_u16(set, 0) or_else 0
+		set         := part_at(subtable, read_u16(subtable, 10 + 2 * coverage_index) or_else -1) or_else nil
+		pair_count  := read_u16(set, 0) or_else 0
 		record_size := 2 + first_size + second_size
-		low, high := 0, pair_count
+		low, high   := 0, pair_count
+
 		for low < high {
 			middle := low + (high - low) / 2
-			value := read_u16(set, 2 + record_size * middle) or_else -1
+			value  := read_u16(set, 2 + record_size * middle) or_else -1
 			switch {
 			case value == second_glyph:
 				at := 2 + record_size * middle + 2
@@ -996,12 +1040,12 @@ engine_pair_position :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head,
 			}
 		}
 	case 2:
-		first_classes := part_at(subtable, read_u16(subtable, 8) or_else -1) or_else nil
+		first_classes  := part_at(subtable, read_u16(subtable, 8) or_else -1) or_else nil
 		second_classes := part_at(subtable, read_u16(subtable, 10) or_else -1) or_else nil
-		first_count := read_u16(subtable, 12) or_else 0
-		second_count := read_u16(subtable, 14) or_else 0
-		first_class := class_value(first_classes, int(buffer.glyphs[index].glyph))
-		second_class := class_value(second_classes, second_glyph)
+		first_count    := read_u16(subtable, 12) or_else 0
+		second_count   := read_u16(subtable, 14) or_else 0
+		first_class    := class_value(first_classes, int(buffer.glyphs[index].glyph))
+		second_class   := class_value(second_classes, second_glyph)
 		if first_class >= first_count || second_class >= second_count {
 			return false
 		}
@@ -1015,7 +1059,7 @@ engine_pair_position :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head,
 
 @(private)
 engine_attach :: proc "contextless" (engine: ^Engine, index, target, dx, dy: int) {
-	glyph := &engine.buffer.glyphs[index]
+	glyph       := &engine.buffer.glyphs[index]
 	glyph.attach = i8(target)
 	glyph.attach_dx = i32(dx)
 	glyph.attach_dy = i32(dy)
@@ -1030,9 +1074,11 @@ engine_mark_to_base :: proc "contextless" (engine: ^Engine, subtable: []u8, inde
 		return false
 	}
 	base := index - 1
+
 	for base >= 0 && buffer.glyphs[base].class == .Mark {
 		base -= 1
 	}
+
 	if base < 0 {
 		return false
 	}
@@ -1053,24 +1099,26 @@ engine_mark_to_ligature :: proc "contextless" (engine: ^Engine, subtable: []u8, 
 		return false
 	}
 	ligature := index - 1
+
 	for ligature >= 0 && buffer.glyphs[ligature].class == .Mark {
 		ligature -= 1
 	}
+
 	if ligature < 0 {
 		return false
 	}
-	mark_index := covered(subtable, 2, int(buffer.glyphs[index].glyph))
+	mark_index     := covered(subtable, 2, int(buffer.glyphs[index].glyph))
 	ligature_index := covered(subtable, 4, int(buffer.glyphs[ligature].glyph))
-	class_count := read_u16(subtable, 6) or_else 0
-	mark_array := part_at(subtable, read_u16(subtable, 8) or_else -1) or_else nil
+	class_count    := read_u16(subtable, 6) or_else 0
+	mark_array     := part_at(subtable, read_u16(subtable, 8) or_else -1) or_else nil
 	ligature_array := part_at(subtable, read_u16(subtable, 10) or_else -1) or_else nil
 	if mark_index < 0 || ligature_index < 0 || mark_index >= (read_u16(mark_array, 0) or_else 0) || ligature_index >= (read_u16(ligature_array, 0) or_else 0) {
 		return false
 	}
-	class := read_u16(mark_array, 2 + 4 * mark_index) or_else -1
+	class       := read_u16(mark_array, 2 + 4 * mark_index) or_else -1
 	mark_anchor := read_u16(mark_array, 4 + 4 * mark_index) or_else 0
-	attach := part_at(ligature_array, read_u16(ligature_array, 2 + 2 * ligature_index) or_else -1) or_else nil
-	components := read_u16(attach, 0) or_else 0
+	attach      := part_at(ligature_array, read_u16(ligature_array, 2 + 2 * ligature_index) or_else -1) or_else nil
+	components  := read_u16(attach, 0) or_else 0
 	if class < 0 || class >= class_count || components < 1 || mark_anchor == 0 {
 		return false
 	}
@@ -1112,6 +1160,7 @@ engine_mark_to_mark :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, 
 	engine_attach(engine, index, before, dx, dy)
 	return true
 }
+
 // layout_would_substitute says if a lookup of a feature applies to exactly
 // these glyphs, with no context before or after them (HarfBuzz,
 // would_substitute with a zero context): a single, multiple or alternate
@@ -1131,11 +1180,13 @@ layout_would_substitute :: proc "contextless" (font: ^Font_File, script, tag: Fe
 	if problem != .None {
 		return false
 	}
-	engine := Engine{font = font, place = font.gsub, kind = .Substitution, gdef = gdef_of(font), budget = budget}
+	engine := Engine {font = font, place = font.gsub, kind = .Substitution, gdef = gdef_of(font), budget = budget}
+
 	for index in indices {
 		lookup := layout_lookup_of(font, font.gsub, int(index)) or_continue
-		head := lookup_head(lookup, 7) or_continue
-		for number in 0 ..< head.subtables {
+		head   := lookup_head(lookup, 7) or_continue
+
+		for number in 0..<head.subtables {
 			if !layout_budget_take(engine.budget) {
 				return false
 			}
@@ -1145,6 +1196,7 @@ layout_would_substitute :: proc "contextless" (font: ^Font_File, script, tag: Fe
 			}
 		}
 	}
+
 	return false
 }
 
@@ -1155,17 +1207,19 @@ rule_input_matches :: proc "contextless" (input: ^Sequence, glyphs: []int) -> bo
 	if input.count != len(glyphs) - 1 {
 		return false
 	}
-	for item in 0 ..< input.count {
+
+	for item in 0..<input.count {
 		if !sequence_item_matches(input, item, glyphs[item + 1]) {
 			return false
 		}
 	}
+
 	return true
 }
 
 @(private)
 subtable_would_apply :: proc "contextless" (type: int, subtable: []u8, glyphs: []int, budget: ^Layout_Budget) -> bool {
-	first := glyphs[0]
+	first  := glyphs[0]
 	format := read_u16(subtable, 0) or_else 0
 	switch type {
 	case 1, 2, 3:
@@ -1176,7 +1230,8 @@ subtable_would_apply :: proc "contextless" (type: int, subtable: []u8, glyphs: [
 			return false
 		}
 		set := part_at(subtable, read_u16(subtable, 6 + 2 * coverage_index) or_else -1) or_else nil
-		for number in 0 ..< (read_u16(set, 0) or_else 0) {
+
+		for number in 0..<(read_u16(set, 0) or_else 0) {
 			if !layout_budget_take(budget) {
 				return false
 			}
@@ -1184,7 +1239,7 @@ subtable_would_apply :: proc "contextless" (type: int, subtable: []u8, glyphs: [
 			if (read_u16(entry, 2) or_else 0) != len(glyphs) {
 				continue
 			}
-			input := Sequence{form = .Glyphs, data = entry, at = 4, count = len(glyphs) - 1}
+			input := Sequence {form = .Glyphs, data = entry, at = 4, count = len(glyphs) - 1}
 			if rule_input_matches(&input, glyphs) {
 				return true
 			}
@@ -1199,11 +1254,11 @@ subtable_would_apply :: proc "contextless" (type: int, subtable: []u8, glyphs: [
 			}
 			classes: []u8
 			set_number := coverage_index
-			count_at := 4
+			count_at   := 4
 			if format == 2 {
-				classes = part_at(subtable, read_u16(subtable, chain ? 6 : 4) or_else -1) or_else nil
+				classes    = part_at(subtable, read_u16(subtable, chain ?6: 4) or_else -1) or_else nil
 				set_number = class_value(classes, first)
-				count_at = chain ? 10 : 6
+				count_at   = chain ?10: 6
 			}
 			if set_number >= (read_u16(subtable, count_at) or_else 0) {
 				return false
@@ -1212,13 +1267,14 @@ subtable_would_apply :: proc "contextless" (type: int, subtable: []u8, glyphs: [
 			if set_offset == 0 {
 				return false
 			}
-			set := part_at(subtable, set_offset) or_else nil
-			form := format == 1 ? Sequence_Form.Glyphs : Sequence_Form.Classes
-			for number in 0 ..< (read_u16(set, 0) or_else 0) {
+			set  := part_at(subtable, set_offset) or_else nil
+			form := format == 1 ?Sequence_Form.Glyphs: Sequence_Form.Classes
+
+			for number in 0..<(read_u16(set, 0) or_else 0) {
 				if !layout_budget_take(budget) {
 					return false
 				}
-				rule := part_at(set, read_u16(set, 2 + 2 * number) or_else -1) or_else nil
+				rule     := part_at(set, read_u16(set, 2 + 2 * number) or_else -1) or_else nil
 				input_at := 0
 				if chain {
 					if (read_u16(rule, 0) or_else 1) != 0 {
@@ -1230,11 +1286,11 @@ subtable_would_apply :: proc "contextless" (type: int, subtable: []u8, glyphs: [
 				if glyph_count != len(glyphs) {
 					continue
 				}
-				items_at := chain ? input_at + 2 : 4
+				items_at := chain ?input_at + 2: 4
 				if chain && (read_u16(rule, items_at + 2 * (glyph_count - 1)) or_else 1) != 0 {
 					continue // A lookahead: a context.
 				}
-				input := Sequence{form = form, data = rule, at = items_at, count = glyph_count - 1, classes = classes}
+				input := Sequence {form = form, data = rule, at = items_at, count = glyph_count - 1, classes = classes}
 				if rule_input_matches(&input, glyphs) {
 					return true
 				}
@@ -1245,12 +1301,14 @@ subtable_would_apply :: proc "contextless" (type: int, subtable: []u8, glyphs: [
 				if glyph_count != len(glyphs) {
 					return false
 				}
-				input := Sequence{form = .Coverages, data = subtable, at = 6, count = glyph_count, base = subtable}
-				for item in 0 ..< glyph_count {
+				input := Sequence {form = .Coverages, data = subtable, at = 6, count = glyph_count, base = subtable}
+
+				for item in 0..<glyph_count {
 					if !sequence_item_matches(&input, item, glyphs[item]) {
 						return false
 					}
 				}
+
 				return true
 			}
 			if (read_u16(subtable, 2) or_else 1) != 0 {
@@ -1260,12 +1318,14 @@ subtable_would_apply :: proc "contextless" (type: int, subtable: []u8, glyphs: [
 			if glyph_count != len(glyphs) || (read_u16(subtable, 6 + 2 * glyph_count) or_else 1) != 0 {
 				return false
 			}
-			input := Sequence{form = .Coverages, data = subtable, at = 6, count = glyph_count, base = subtable}
-			for item in 0 ..< glyph_count {
+			input := Sequence {form = .Coverages, data = subtable, at = 6, count = glyph_count, base = subtable}
+
+			for item in 0..<glyph_count {
 				if !sequence_item_matches(&input, item, glyphs[item]) {
 					return false
 				}
 			}
+
 			return true
 		}
 	case 8:

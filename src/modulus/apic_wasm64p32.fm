@@ -54,9 +54,11 @@ interrupt_pending_set :: proc "contextless" (controller: ^Virtual_Interrupt_Cont
 interrupt_take :: proc "contextless" (controller: ^Virtual_Interrupt_Controller) -> (vector: u8, taken: bool) {
 	for {
 		snapshot: interrupts.Pending_Words
+
 		for &word, index in snapshot {
 			word = intrinsics.atomic_load(&controller.pending[index])
 		}
+
 		found: bool
 		vector, found = interrupts.highest_pending(snapshot)
 		if !found {
@@ -98,7 +100,8 @@ interrupt_lines_poll :: proc "contextless" (controller: ^Virtual_Interrupt_Contr
 			log("kernel: the page raised ", interrupt_lines_refused, " device lines that no device of the kernel has (line 0, or past line 15): the kernel drops them")
 		}
 	}
-	for line in u32(1) ..< INTERRUPT_LINES {
+
+	for line in u32(1)..<INTERRUPT_LINES {
 		if lines & (u32(1) << line) != 0 {
 			_ = interrupt_pending_set(controller, u8(VECTOR_INTERRUPT_BASE + line))
 		}
@@ -197,6 +200,7 @@ interrupts_deliver_in_kernel :: proc "contextless" () -> (delivered: bool) {
 	controller := &virtual_interrupt_controllers[apic_id()]
 	interrupt_timer_check(controller)
 	interrupt_lines_poll(controller)
+
 	for {
 		vector := interrupt_take(controller) or {
 			return
@@ -224,10 +228,12 @@ interrupt_take_for_process :: proc "contextless" () -> (vector: u8, taken: bool)
 // its next deadline: 0 when an interrupt waits.
 interrupt_wait_bound :: proc "contextless" (longest_nanoseconds: u64) -> u64 {
 	controller := &virtual_interrupt_controllers[apic_id()]
+
 	for &word in controller.pending {
 		if intrinsics.atomic_load(&word) != 0 {
 			return 0
 		}
 	}
+
 	return interrupts.wait_bound(controller.timer, cycles_now(), longest_nanoseconds)
 }

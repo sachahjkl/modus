@@ -60,7 +60,7 @@ Viewer_Input_Records_Dropped :: struct {
 @(log_fact = "remote_display: {peer}: the grant of the viewer key {viewer_key_head} ended during the handshake: the connection ends with the code Revoked")
 Viewer_Key_Grant_Ended_In_Handshake :: struct {
 	viewer_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // A host proved a viewer key whose principal allowed the view and the
@@ -69,7 +69,7 @@ Viewer_Key_Grant_Ended_In_Handshake :: struct {
 Viewer_Key_Proved_With_Input :: struct {
 	principal:       u64,
 	viewer_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // A host proved a viewer key whose principal allowed the view only: the
@@ -78,7 +78,7 @@ Viewer_Key_Proved_With_Input :: struct {
 Viewer_Key_Proved_Without_Input :: struct {
 	principal:       u64,
 	viewer_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // The principal disconnected a viewer from the bar popover.
@@ -86,7 +86,7 @@ Viewer_Key_Proved_Without_Input :: struct {
 Viewer_Disconnected_From_Bar :: struct {
 	principal:       u64,
 	viewer_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // The grant of the key of a viewer ended: its connection ends.
@@ -94,7 +94,7 @@ Viewer_Disconnected_From_Bar :: struct {
 Viewer_Key_Grant_Ended :: struct {
 	principal:       u64,
 	viewer_key_head: [24]u8,
-	peer:            [32]u8,
+	peer: [32]u8,
 }
 
 // The border refused a record of a viewer: its connection ends with an
@@ -104,8 +104,8 @@ Viewer_Key_Grant_Ended :: struct {
 @(log_fact = "remote_display: refused a record of the viewer key {viewer_key_head}: {cause}: the connection ends with the code {error_code}")
 Viewer_Record_Refused :: struct {
 	viewer_key_head: [24]u8,
-	cause:           [72]u8,
-	error_code:      [24]u8,
+	cause:      [72]u8,
+	error_code: [24]u8,
 }
 
 // A viewer of another build: its Session_Start names another version of
@@ -127,7 +127,7 @@ Viewer_Input_Not_Allowed :: struct {
 // The damage set of a viewer was full: rectangles joined another.
 @(log_fact = "remote_display: the damage of the viewer key {viewer_key_head} was full: {merges} rectangles joined another, and the viewer receives more pixels")
 Viewer_Damage_Full :: struct {
-	merges:          u64,
+	merges: u64,
 	viewer_key_head: [24]u8,
 }
 
@@ -137,7 +137,7 @@ Viewer_Damage_Full :: struct {
 // one event.
 @(log_fact = "remote_display: the viewer key {viewer_key_head} {missed_step} in its bound of {bound}: the connection ends with the code Timeout")
 Viewer_Bound_Passed :: struct {
-	bound:           value_kinds.Time_In_Milliseconds,
+	bound: value_kinds.Time_In_Milliseconds,
 	viewer_key_head: [24]u8,
 	missed_step:     [64]u8,
 }
@@ -220,8 +220,8 @@ Viewers_Ended_With_No_Screen :: struct {
 // keeps its session.
 @(log_fact = "remote_display: refused the screen of {width} x {height} that the viewer {viewer_key_head} asked: {resize_refusal}")
 Screen_Size_Ask_Refused :: struct {
-	width:           u64,
-	height:          u64,
+	width:  u64,
+	height: u64,
 	viewer_key_head: [24]u8,
 	resize_refusal:  [88]u8,
 }

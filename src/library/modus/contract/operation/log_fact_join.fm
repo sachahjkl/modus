@@ -29,7 +29,7 @@ LOG_FACT_JOIN_BROKEN_MARK :: "(a fact whose records are not whole) "
 
 // Why a reader cannot join a fact of several records.
 Log_Fact_Join_Fault :: enum u8 {
-	None               = 0, // The record is the next part of the open fact, or a fact of its own.
+	None = 0, // The record is the next part of the open fact, or a fact of its own.
 	Part_Without_First = 1, // A record after the first of its fact, and no fact is open: its first record is lost.
 	Missing_Part       = 2, // The open fact lost a record: the number of the record is not the next one, or its part is not the next part.
 	Other_Process      = 3, // The record after a record of the open fact is a record of another process.
@@ -74,13 +74,13 @@ log_fact_writer :: proc "contextless" (record: ^Log_Record) -> u64 {
 log_fact_part_of_record :: proc "contextless" (record: ^Log_Record, number: u64) -> Log_Fact_Part {
 	fact := log_record_fact(record)
 	return {
-		number = number,
-		writer = log_fact_writer(record),
+		number      = number,
+		writer      = log_fact_writer(record),
 		module_hash = fact.module_hash,
-		key = fact.key,
-		part = int(fact.part),
-		part_count = int(fact.part_count),
-		values = fact.values[:min(int(fact.value_count), LOG_FACT_VALUE_CAPACITY)],
+		key         = fact.key,
+		part        = int(fact.part),
+		part_count  = int(fact.part_count),
+		values      = fact.values[:min(int(fact.value_count), LOG_FACT_VALUE_CAPACITY)],
 	}
 }
 
@@ -119,8 +119,8 @@ log_fact_join_take :: proc "contextless" (join: ^Log_Fact_Join, record: Log_Fact
 			}
 			copy(join.values[join.value_count:], record.values)
 			join.value_count += len(record.values)
-			join.number = record.number
-			join.next_part += 1
+			join.number       = record.number
+			join.next_part   += 1
 			if last {
 				join.open = false
 				return true, .None
@@ -140,15 +140,15 @@ log_fact_join_take :: proc "contextless" (join: ^Log_Fact_Join, record: Log_Fact
 		start_fault = .Value_Count
 	}
 	if start_fault != .None {
-		return false, fault != .None ? fault : start_fault
+		return false, fault != .None ?fault: start_fault
 	}
 	join^ = {
-		number = record.number,
-		writer = record.writer,
+		number      = record.number,
+		writer      = record.writer,
 		module_hash = record.module_hash,
-		key = record.key,
-		part_count = record.part_count,
-		next_part = 1,
+		key         = record.key,
+		part_count  = record.part_count,
+		next_part   = 1,
 	}
 	join.value_count = copy(join.values[:], record.values)
 	if record.part_count == 1 {

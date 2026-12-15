@@ -56,7 +56,7 @@ mmio_write_32 :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
 
 @(private = "file")
 mmio_read_64 :: proc "contextless" (user: rawptr, offset: u64) -> u64 {
-	low := u64(mmio_read_32(user, offset))
+	low  := u64(mmio_read_32(user, offset))
 	high := u64(mmio_read_32(user, offset + 4))
 	return low | (high << 32)
 }
@@ -119,7 +119,7 @@ dma_phys_to_virt :: proc "contextless" (dma: Dma_Memory, phys: u64, length: u64)
 
 // Closed set of fault-injection modes supported by Fault_Injector.
 Fault_Mode :: enum u8 {
-	None             = 0,
+	None = 0,
 	Surprise_Unplug  = 1, // All reads return 0xFFFF_FFFF / 0xFFFF_FFFF_FFFF_FFFF and writes are dropped.
 	Drop_Writes      = 2, // Writes (globally or to target_offset) are silently dropped to induce timeouts.
 	Force_Read_Value = 3, // Reads (globally or at target_offset) return forced_value (for example CSTS.CFS).
@@ -138,19 +138,19 @@ Io_Trace_Entry :: struct {
 // Fault_Injector wraps a backend Register_IO to inject deterministic hardware
 // faults and record register traces with zero heap allocation.
 Fault_Injector :: struct {
-	backend:             Register_IO,
-	mode:                Fault_Mode,
+	backend: Register_IO,
+	mode:    Fault_Mode,
 	trigger_after_reads: u32,
 	match_offset:        bool,
 	target_offset:       u64,
 	forced_value:        u64,
-	read_count:          u64,
-	write_count:         u64,
-	injected_faults:     u64,
-	reset_count:         u32,
-	trace:               [TRACE_CAPACITY]Io_Trace_Entry,
-	trace_count:         int,
-	trace_dropped:       u64,
+	read_count:      u64,
+	write_count:     u64,
+	injected_faults: u64,
+	reset_count:     u32,
+	trace:         [TRACE_CAPACITY]Io_Trace_Entry,
+	trace_count:   int,
+	trace_dropped: u64,
 }
 
 // fault_injector_init initializes inj around backend with no active fault.
@@ -169,9 +169,9 @@ fault_injector_arm_surprise_unplug :: proc "contextless" (inj: ^Fault_Injector, 
 	}
 	inj.mode = .Surprise_Unplug
 	inj.trigger_after_reads = after_reads
-	inj.match_offset = false
-	inj.target_offset = 0
-	inj.forced_value = SURPRISE_UNPLUG_64
+	inj.match_offset        = false
+	inj.target_offset       = 0
+	inj.forced_value        = SURPRISE_UNPLUG_64
 }
 
 // fault_injector_arm_forced_read arms a forced register read value at offset
@@ -182,9 +182,9 @@ fault_injector_arm_forced_read :: proc "contextless" (inj: ^Fault_Injector, offs
 	}
 	inj.mode = .Force_Read_Value
 	inj.trigger_after_reads = after_reads
-	inj.match_offset = match_offset
-	inj.target_offset = offset
-	inj.forced_value = value
+	inj.match_offset        = match_offset
+	inj.target_offset       = offset
+	inj.forced_value        = value
 }
 
 // fault_injector_arm_drop_writes drops register writes (globally or at offset)
@@ -195,8 +195,8 @@ fault_injector_arm_drop_writes :: proc "contextless" (inj: ^Fault_Injector, matc
 	}
 	inj.mode = .Drop_Writes
 	inj.trigger_after_reads = 0
-	inj.match_offset = match_offset
-	inj.target_offset = offset
+	inj.match_offset        = match_offset
+	inj.target_offset       = offset
 }
 
 // fault_injector_clear disarms active faults while preserving trace history.
@@ -206,9 +206,9 @@ fault_injector_clear :: proc "contextless" (inj: ^Fault_Injector) {
 	}
 	inj.mode = .None
 	inj.trigger_after_reads = 0
-	inj.match_offset = false
-	inj.target_offset = 0
-	inj.forced_value = 0
+	inj.match_offset        = false
+	inj.target_offset       = 0
+	inj.forced_value        = 0
 }
 
 // fault_injector_mark_reset disarms faults, increments reset_count, and clears
@@ -218,8 +218,8 @@ fault_injector_mark_reset :: proc "contextless" (inj: ^Fault_Injector) {
 		return
 	}
 	fault_injector_clear(inj)
-	inj.reset_count += 1
-	inj.trace_count = 0
+	inj.reset_count  += 1
+	inj.trace_count   = 0
 	inj.trace_dropped = 0
 }
 
@@ -262,11 +262,11 @@ inj_read_32 :: proc "contextless" (user: rawptr, offset: u64) -> u32 {
 	inj.read_count += 1
 	if read_should_fault(inj, offset) {
 		inj.injected_faults += 1
-		val := inj.mode == .Surprise_Unplug ? SURPRISE_UNPLUG_32 : u32(inj.forced_value)
+		val := inj.mode == .Surprise_Unplug ?SURPRISE_UNPLUG_32: u32(inj.forced_value)
 		trace_record(inj, offset, u64(val), false, 4, true)
 		return val
 	}
-	val := inj.backend.read_32 != nil ? inj.backend.read_32(inj.backend.user, offset) : 0
+	val := inj.backend.read_32 != nil ?inj.backend.read_32(inj.backend.user, offset): 0
 	trace_record(inj, offset, u64(val), false, 4, false)
 	return val
 }
@@ -277,11 +277,11 @@ inj_read_64 :: proc "contextless" (user: rawptr, offset: u64) -> u64 {
 	inj.read_count += 1
 	if read_should_fault(inj, offset) {
 		inj.injected_faults += 1
-		val := inj.mode == .Surprise_Unplug ? SURPRISE_UNPLUG_64 : inj.forced_value
+		val := inj.mode == .Surprise_Unplug ?SURPRISE_UNPLUG_64: inj.forced_value
 		trace_record(inj, offset, val, false, 8, true)
 		return val
 	}
-	val := inj.backend.read_64 != nil ? inj.backend.read_64(inj.backend.user, offset) : 0
+	val := inj.backend.read_64 != nil ?inj.backend.read_64(inj.backend.user, offset): 0
 	trace_record(inj, offset, val, false, 8, false)
 	return val
 }
@@ -334,11 +334,13 @@ fault_injector_trace_matches :: proc "contextless" (a, b: ^Fault_Injector) -> bo
 	if a == nil || b == nil || a.trace_count != b.trace_count || a.trace_dropped != b.trace_dropped {
 		return false
 	}
-	for i in 0 ..< a.trace_count {
+
+	for i in 0..<a.trace_count {
 		ea, eb := a.trace[i], b.trace[i]
 		if ea.offset != eb.offset || ea.value != eb.value || ea.is_write != eb.is_write || ea.width_bytes != eb.width_bytes || ea.faulted != eb.faulted {
 			return false
 		}
 	}
+
 	return true
 }

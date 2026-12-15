@@ -63,9 +63,10 @@ Acknowledged_Range :: struct {
 // moves the largest acknowledged number.
 acknowledgement_receive :: proc "contextless" (connection: ^Connection, level: Encryption_Level, ranges: []Acknowledged_Range, largest: u64, encoded_ack_delay: u64, now: u64) {
 	space := &connection.spaces[level]
-	newly_acknowledged := false
+	newly_acknowledged         := false
 	largest_newly_acknowledged := false
 	largest_time_sent: u64
+
 	for &packet in space.sent {
 		if !packet.in_use || !ranges_contain(ranges, packet.packet_number) {
 			continue
@@ -77,9 +78,10 @@ acknowledgement_receive :: proc "contextless" (connection: ^Connection, level: E
 		newly_acknowledged = true
 		sent_packet_acknowledged(connection, level, &packet)
 	}
+
 	if !space.has_acknowledged || largest > space.largest_acknowledged {
 		space.largest_acknowledged = largest
-		space.has_acknowledged = true
+		space.has_acknowledged     = true
 	}
 	if !newly_acknowledged {
 		return
@@ -96,7 +98,7 @@ acknowledgement_receive :: proc "contextless" (connection: ^Connection, level: E
 			// before the handshake is confirmed too, so that a large value
 			// cannot move the round-trip time.
 			exponent := uint(connection.peer_ack_delay_exponent)
-			ack_delay = encoded_ack_delay > (max(u64) >> exponent) ? max(u64) : encoded_ack_delay << exponent
+			ack_delay = encoded_ack_delay > (max(u64) >> exponent) ?max(u64): encoded_ack_delay << exponent
 			ack_delay = min(ack_delay, connection.peer_max_ack_delay)
 		}
 		round_trip_update(connection, now - largest_time_sent, ack_delay)
@@ -119,6 +121,7 @@ ranges_contain :: proc "contextless" (ranges: []Acknowledged_Range, value: u64) 
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -177,7 +180,7 @@ sent_packet_acknowledged :: proc "contextless" (connection: ^Connection, level: 
 // and the space counts one packet fewer in flight.
 @(private)
 sent_packet_remove :: proc "contextless" (connection: ^Connection, space: ^Packet_Number_Space, packet: ^Sent_Packet) {
-	connection.bytes_in_flight -= min(packet.size, connection.bytes_in_flight)
+	connection.bytes_in_flight    -= min(packet.size, connection.bytes_in_flight)
 	space.ack_eliciting_in_flight -= 1
 	packet.in_use = false
 }
@@ -234,7 +237,7 @@ sent_packet_lost :: proc "contextless" (connection: ^Connection, level: Encrypti
 // It gives false when a range set had no place for the data.
 @(private)
 sent_packet_send_again :: proc "contextless" (connection: ^Connection, level: Encryption_Level, packet: ^Sent_Packet) -> bool {
-	space := &connection.spaces[level]
+	space  := &connection.spaces[level]
 	placed := true
 	if packet.crypto_length > 0 && !range_set_insert(&space.crypto.send_again, packet.crypto_offset, packet.crypto_offset + packet.crypto_length) {
 		placed = false
@@ -267,9 +270,9 @@ round_trip_update :: proc "contextless" (connection: ^Connection, latest: u64, a
 	connection.latest_round_trip = latest
 	if !connection.has_round_trip_sample {
 		connection.has_round_trip_sample = true
-		connection.min_round_trip = latest
-		connection.smoothed_round_trip = latest
-		connection.round_trip_variation = latest / 2
+		connection.min_round_trip        = latest
+		connection.smoothed_round_trip   = latest
+		connection.round_trip_variation  = latest / 2
 		return
 	}
 	connection.min_round_trip = min(connection.min_round_trip, latest)
@@ -279,9 +282,9 @@ round_trip_update :: proc "contextless" (connection: ^Connection, latest: u64, a
 	if latest - connection.min_round_trip >= ack_delay {
 		adjusted = latest - ack_delay
 	}
-	difference := connection.smoothed_round_trip > adjusted ? connection.smoothed_round_trip - adjusted : adjusted - connection.smoothed_round_trip
+	difference := connection.smoothed_round_trip > adjusted ?connection.smoothed_round_trip - adjusted: adjusted - connection.smoothed_round_trip
 	connection.round_trip_variation = saturating_add(saturating_multiply(3, connection.round_trip_variation), difference) / 4
-	connection.smoothed_round_trip = saturating_add(saturating_multiply(7, connection.smoothed_round_trip), adjusted) / 8
+	connection.smoothed_round_trip  = saturating_add(saturating_multiply(7, connection.smoothed_round_trip), adjusted) / 8
 }
 
 // loss_detect declares lost the packets of a space that the peer most likely
@@ -309,8 +312,9 @@ loss_detect :: proc "contextless" (connection: ^Connection, level: Encryption_Le
 	if !space.has_acknowledged {
 		return
 	}
-	round_trip := max(connection.latest_round_trip, connection.has_round_trip_sample ? connection.smoothed_round_trip : INITIAL_ROUND_TRIP_TIME)
+	round_trip := max(connection.latest_round_trip, connection.has_round_trip_sample ?connection.smoothed_round_trip: INITIAL_ROUND_TRIP_TIME)
 	loss_delay := max(saturating_multiply(round_trip, TIME_THRESHOLD_NUMERATOR) / TIME_THRESHOLD_DENOMINATOR, GRANULARITY)
+
 	for &packet in space.sent {
 		if !packet.in_use || packet.packet_number > space.largest_acknowledged {
 			continue
@@ -355,9 +359,9 @@ peer_completed_address_validation :: proc "contextless" (connection: ^Connection
 // grows as fast as the probes come, and a peer that went silent would never
 // meet it.
 probe_timeout_base :: proc "contextless" (connection: ^Connection, level: Encryption_Level) -> u64 {
-	smoothed := connection.has_round_trip_sample ? connection.smoothed_round_trip : INITIAL_ROUND_TRIP_TIME
-	variation := connection.has_round_trip_sample ? connection.round_trip_variation : INITIAL_ROUND_TRIP_TIME / 2
-	duration := saturating_add(smoothed, max(saturating_multiply(4, variation), GRANULARITY))
+	smoothed  := connection.has_round_trip_sample ?connection.smoothed_round_trip: INITIAL_ROUND_TRIP_TIME
+	variation := connection.has_round_trip_sample ?connection.round_trip_variation: INITIAL_ROUND_TRIP_TIME / 2
+	duration  := saturating_add(smoothed, max(saturating_multiply(4, variation), GRANULARITY))
 	if level == .Application {
 		duration = saturating_add(duration, connection.peer_max_ack_delay)
 	}
@@ -373,7 +377,7 @@ probe_timeout_base :: proc "contextless" (connection: ^Connection, level: Encryp
 // saturates at the largest time.
 probe_timeout_duration :: proc "contextless" (connection: ^Connection, level: Encryption_Level) -> u64 {
 	duration := probe_timeout_base(connection, level)
-	backoff := uint(min(connection.probe_timeout_count, 16))
+	backoff  := uint(min(connection.probe_timeout_count, 16))
 	if duration > max(u64) >> backoff {
 		return max(u64)
 	}
@@ -387,7 +391,7 @@ probe_timeout_duration :: proc "contextless" (connection: ^Connection, level: En
 // `NO_DEADLINE`: a value that the peer chose (an idle timeout, an ack delay)
 // cannot wrap a deadline into the past.
 saturating_add :: proc "contextless" (left, right: u64) -> u64 {
-	return left > max(u64) - right ? max(u64) : left + right
+	return left > max(u64) - right ?max(u64): left + right
 }
 
 // saturating_multiply gives the product of two counts, or the largest value
@@ -418,7 +422,7 @@ amplification_budget :: proc "contextless" (connection: ^Connection) -> u64 {
 		return max(u64)
 	}
 	limit := 3 * connection.bytes_received
-	return limit > connection.bytes_sent ? limit - connection.bytes_sent : 0
+	return limit > connection.bytes_sent ?limit - connection.bytes_sent: 0
 }
 
 // loss_detection_deadline gives the time of the loss detection timer, its
@@ -444,11 +448,13 @@ amplification_budget :: proc "contextless" (connection: ^Connection) -> u64 {
 // space to act on; `probe`, true for a probe timeout.
 loss_detection_deadline :: proc "contextless" (connection: ^Connection) -> (deadline: u64, level: Encryption_Level, probe: bool) {
 	deadline = NO_DEADLINE
+
 	for &space, space_level in connection.spaces {
 		if space.loss_time != 0 && space.loss_time < deadline {
 			deadline, level = space.loss_time, space_level
 		}
 	}
+
 	if deadline != NO_DEADLINE {
 		return deadline, level, false
 	}
@@ -457,9 +463,11 @@ loss_detection_deadline :: proc "contextless" (connection: ^Connection) -> (dead
 		return NO_DEADLINE, .Initial, false
 	}
 	in_flight := 0
+
 	for &space in connection.spaces {
 		in_flight += space.ack_eliciting_in_flight
 	}
+
 	if in_flight == 0 {
 		if peer_completed_address_validation(connection) {
 			return NO_DEADLINE, .Initial, false
@@ -467,12 +475,13 @@ loss_detection_deadline :: proc "contextless" (connection: ^Connection) -> (dead
 		// A client probes so that the server, bound by its amplification
 		// limit, can send again (RFC 9002, section 6.2.2.1).
 		handshake := &connection.spaces[.Handshake]
-		level = handshake.keys_installed && !handshake.discarded ? Encryption_Level.Handshake : Encryption_Level.Initial
+		level      = handshake.keys_installed && !handshake.discarded ?Encryption_Level.Handshake: Encryption_Level.Initial
 		if connection.spaces[level].discarded {
 			return NO_DEADLINE, .Initial, false
 		}
 		return saturating_add(connection.last_sent_time, probe_timeout_duration(connection, level)), level, true
 	}
+
 	for &space, space_level in connection.spaces {
 		if space.ack_eliciting_in_flight == 0 {
 			continue
@@ -485,6 +494,7 @@ loss_detection_deadline :: proc "contextless" (connection: ^Connection) -> (dead
 			deadline, level = when_probe, space_level
 		}
 	}
+
 	return deadline, level, deadline != NO_DEADLINE
 }
 
@@ -511,14 +521,16 @@ loss_detection_timeout :: proc "contextless" (connection: ^Connection, now: u64)
 		loss_detect(connection, level, now)
 		return
 	}
-	space := &connection.spaces[level]
+	space       := &connection.spaces[level]
 	space.probes = PROBE_PACKETS
 	// The packet that was chosen stays in flight: the next one chosen has a
 	// larger number.
 	chosen_before := false
 	chosen_number: u64
-	for _ in 0 ..< PROBE_PACKETS {
+
+	for _ in 0..<PROBE_PACKETS {
 		oldest: ^Sent_Packet
+
 		for &packet in space.sent {
 			if !packet.in_use || (chosen_before && packet.packet_number <= chosen_number) {
 				continue
@@ -527,11 +539,13 @@ loss_detection_timeout :: proc "contextless" (connection: ^Connection, now: u64)
 				oldest = &packet
 			}
 		}
+
 		if oldest == nil {
 			break
 		}
 		sent_packet_send_again(connection, level, oldest)
 		chosen_before, chosen_number = true, oldest.packet_number
 	}
+
 	connection.probe_timeout_count += 1
 }

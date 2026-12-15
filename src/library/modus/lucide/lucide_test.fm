@@ -6,7 +6,7 @@
 #import "modus:contract/draw_record"
 
 @(private = "file")
-ALL_ICONS := [80]rune{
+ALL_ICONS := [80]rune {
 	CODE,
 	CODE_2,
 	FILE_CODE,
@@ -111,7 +111,7 @@ lucide_font_opens_and_all_80_icons_produce_valid_paths :: proc(t: ^testing.T) {
 		testing.expect(t, conv_ok, "every Lucide icon must convert to a valid path")
 		testing.expect(t, count >= 2 && count <= draw_record.PATH_POINT_LIMIT)
 
-		for i in 0 ..< count {
+		for i in 0..<count {
 			records[i] = {
 				command = u32(points[i].command),
 				x       = points[i].x,
@@ -122,6 +122,7 @@ lucide_font_opens_and_all_80_icons_produce_valid_paths :: proc(t: ^testing.T) {
 				testing.expect(t, points[i].y >= min_y && points[i].y <= max_y, "icon y coordinate must lie within target box")
 			}
 		}
+
 		problem := draw_record.path_points_check(records[:count])
 		testing.expect_value(t, problem, draw_record.Path_Problem.None)
 	}

@@ -33,7 +33,7 @@ SCREEN_DURATION_UNTIL_LOCK :: MAX_WIDE_GRANT_DURATION_MS
 // The scopes that the screen of this layer draws, one line each. An ask, a
 // screen and an answer that name another scope are refused: the screen
 // would give a scope that the principal never saw.
-SCREEN_AUTHORITIES :: Wide_Authorities{.View_Screen, .Send_Input}
+SCREEN_AUTHORITIES :: Wide_Authorities {.View_Screen, .Send_Input}
 
 // screen_authorities_of_word is the border of a word of the scopes of an
 // ask, a screen and an answer: one scope at least, each a scope of
@@ -124,11 +124,11 @@ Screen_Decision :: enum u64 {
 
 // The screen that the root service asks the trusted display to show.
 Screen_Show :: struct {
-	flow_serial:       u64, // Names this screen: the answer carries it back.
-	principal_id:      u64,
-	authorities:       Wide_Authorities, // The scopes that the ask proposed.
-	duration_ms:       u64, // The duration that the ask proposed.
-	client_key_head:   u64, // The first 8 bytes of the client key, for the words of the screen.
+	flow_serial:     u64, // Names this screen: the answer carries it back.
+	principal_id:    u64,
+	authorities:     Wide_Authorities, // The scopes that the ask proposed.
+	duration_ms:     u64, // The duration that the ask proposed.
+	client_key_head: u64, // The first 8 bytes of the client key, for the words of the screen.
 }
 
 // The answer of the principal, after its border.
@@ -143,13 +143,13 @@ Screen_Answer :: struct {
 
 // Why the border of an answer refused it.
 Screen_Answer_Refusal :: enum u8 {
-	None             = 0,
-	No_Flow          = 1, // A flow serial of 0.
-	Bad_Decision     = 2, // A word that names no decision, or None.
-	Bad_Authorities  = 3, // A word of scopes that names no scope, none, or Send_Input without View_Screen.
-	Bad_Duration     = 4, // 0, or past MAX_WIDE_GRANT_DURATION_MS.
-	Bad_Window_Count = 5, // 0, or past SCREEN_WINDOWS_MOST.
-	Bad_Window       = 6, // An id of 0 within the count, an id twice, or an id past the count.
+	None         = 0,
+	No_Flow      = 1, // A flow serial of 0.
+	Bad_Decision = 2, // A word that names no decision, or None.
+	Bad_Authorities    = 3, // A word of scopes that names no scope, none, or Send_Input without View_Screen.
+	Bad_Duration       = 4, // 0, or past MAX_WIDE_GRANT_DURATION_MS.
+	Bad_Window_Count   = 5, // 0, or past SCREEN_WINDOWS_MOST.
+	Bad_Window         = 6, // An id of 0 within the count, an id twice, or an id past the count.
 	Words_After_Refuse = 7, // A refusal that carries scopes, a duration or windows.
 }
 
@@ -192,10 +192,12 @@ screen_answer_values :: proc "contextless" (answer: Screen_Answer) -> (values: [
 	values[2] = wide_authorities_to_word(answer.authorities)
 	values[3] = answer.duration_ms
 	values[4] = u64(answer.window_count)
-	for index in 0 ..< min(int(answer.window_count), SCREEN_WINDOWS_MOST) {
+
+	for index in 0..<min(int(answer.window_count), SCREEN_WINDOWS_MOST) {
 		id := answer.window_ids[index] & SCREEN_WINDOW_ID_MOST
 		values[5 + index / SCREEN_WINDOW_IDS_PER_WORD] |= id << (32 * u64(index % SCREEN_WINDOW_IDS_PER_WORD))
 	}
+
 	return values
 }
 
@@ -227,7 +229,8 @@ screen_answer_of_values :: proc "contextless" (values: [7]u64) -> (answer: Scree
 	}
 	count := int(values[4])
 	answer = {flow_serial = values[0], decision = .Give, authorities = authorities, duration_ms = values[3], window_count = u32(count)}
-	for index in 0 ..< SCREEN_WINDOWS_MOST {
+
+	for index in 0..<SCREEN_WINDOWS_MOST {
 		id := (values[5 + index / SCREEN_WINDOW_IDS_PER_WORD] >> (32 * u64(index % SCREEN_WINDOW_IDS_PER_WORD))) & SCREEN_WINDOW_ID_MOST
 		if index >= count {
 			if id != 0 {
@@ -238,13 +241,16 @@ screen_answer_of_values :: proc "contextless" (values: [7]u64) -> (answer: Scree
 		if id == 0 {
 			return {}, .Bad_Window
 		}
-		for earlier in 0 ..< index {
+
+		for earlier in 0..<index {
 			if answer.window_ids[earlier] == id {
 				return {}, .Bad_Window
 			}
 		}
+
 		answer.window_ids[index] = id
 	}
+
 	return answer, .None
 }
 
@@ -274,16 +280,19 @@ mark_of_values :: proc "contextless" (values: [7]u64) -> (mark: Mark, ok: bool) 
 // a viewer reaches no window.
 window_leaves_bound :: proc "contextless" (answer: ^Screen_Answer, window_id: u64) {
 	count := min(int(answer.window_count), SCREEN_WINDOWS_MOST)
-	kept := 0
-	for index in 0 ..< count {
+	kept  := 0
+
+	for index in 0..<count {
 		if answer.window_ids[index] != window_id {
 			answer.window_ids[kept] = answer.window_ids[index]
 			kept += 1
 		}
 	}
-	for index in kept ..< SCREEN_WINDOWS_MOST {
+
+	for index in kept..<SCREEN_WINDOWS_MOST {
 		answer.window_ids[index] = 0
 	}
+
 	answer.window_count = u32(kept)
 }
 
@@ -293,10 +302,12 @@ window_in_bound :: proc "contextless" (answer: ^Screen_Answer, window_id: u64) -
 	if window_id == 0 || answer.decision != .Give {
 		return false
 	}
-	for index in 0 ..< min(int(answer.window_count), SCREEN_WINDOWS_MOST) {
+
+	for index in 0..<min(int(answer.window_count), SCREEN_WINDOWS_MOST) {
 		if answer.window_ids[index] == window_id {
 			return true
 		}
 	}
+
 	return false
 }

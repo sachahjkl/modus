@@ -18,47 +18,51 @@ test_layout :: proc() -> Touchpad_Layout {
 
 @(private)
 expect_refusal :: proc(t: ^testing.T, layout: Touchpad_Layout, raw: []u8, expected: Refusal) {
-	before := Touchpad_State{tracking = true, identifier = 1, x = 81, y = 10, pressed = true}
-	state := before
+	before := Touchpad_State {tracking = true, identifier = 1, x = 81, y = 10, pressed = true}
+	state  := before
 	update, refusal := decode_touchpad(&state, layout, raw)
 	testing.expect(t, refusal == expected)
-	testing.expect(t, state == before && update == Pointer_Update{})
+	testing.expect(t, state == before && update == Pointer_Update {})
 }
 
 @(test)
 reject_damaged_reports :: proc(t: ^testing.T) {
 	layout := test_layout()
-	raw := u8.[14, 0, 4, 7, 0, 0, 0, 0, 11, 0, 0, 0, 0, 1]
+	raw    := u8.[14, 0, 4, 7, 0, 0, 0, 0, 11, 0, 0, 0, 0, 1]
+
 	for i in 0..<len(raw) {
 		expect_refusal(t, layout, raw[:i], .Short_Transfer)
 	}
+
 	lengths := u8.[0, 1, 2, 13]
+
 	for length in lengths {
 		raw[0] = length
 		expect_refusal(t, layout, raw[:], .Wrong_Length)
 	}
+
 	raw[0] = 14
 	raw[1] = 255
 	expect_refusal(t, layout, raw[:], .Short_Transfer)
 	raw[1] = 0
 	raw[2] = 0
 	expect_refusal(t, layout, raw[:], .Wrong_Report)
-	raw[2] = 4
+	raw[2]  = 4
 	raw[13] = 3
 	expect_refusal(t, layout, raw[:], .Bad_Count)
 	raw[13] = 127
 	expect_refusal(t, layout, raw[:], .Bad_Count)
 	raw[13] = 2
-	raw[8] = 7
+	raw[8]  = 7
 	expect_refusal(t, layout, raw[:], .Bad_Contact)
 	raw[8] = 43
 	expect_refusal(t, layout, raw[:], .Bad_Contact)
-	raw[8] = 11
+	raw[8]  = 11
 	raw[12] = 255
 	expect_refusal(t, layout, raw[:], .Bad_Contact)
 	layout.button = 88
 	expect_refusal(t, layout, raw[:], .Bad_Layout)
-	layout = test_layout()
+	layout         = test_layout()
 	layout.x.width = 17
 	expect_refusal(t, layout, raw[:], .Bad_Layout)
 	layout = test_layout()
@@ -72,30 +76,30 @@ track_one_finger :: proc(t: ^testing.T) {
 	state: Touchpad_State
 	raw := u8.[14, 0, 4, 7, 208, 7, 0, 0, 11, 0, 0, 0, 0, 1, 255]
 	start, first := decode_touchpad(&state, layout, raw[:])
-	testing.expect(t, first == .None && start == Pointer_Update{} && state.tracking)
+	testing.expect(t, first == .None && start == Pointer_Update {} && state.tracking)
 	raw[4], raw[5] = 0, 0
 	raw[6], raw[7] = 232, 3
-	raw[13] = 129
-	drag, second := decode_touchpad(&state, layout, raw[:])
+	raw[13]        = 129
+	drag, second  := decode_touchpad(&state, layout, raw[:])
 	testing.expect(t, second == .None && drag.dx == -2000 && drag.dy == 1000)
 	testing.expect(t, drag.pressed && drag.button_changed)
-	raw[3] = 5
+	raw[3]       = 5
 	lift, third := decode_touchpad(&state, layout, raw[:])
 	testing.expect(t, third == .None && !state.tracking && lift.pressed && !lift.button_changed)
-	raw[3], raw[4] = 7, 30
+	raw[3], raw[4]  = 7, 30
 	placed, fourth := decode_touchpad(&state, layout, raw[:])
 	testing.expect(t, fourth == .None && state.tracking && placed.dx == 0)
 	raw[3], raw[4] = 11, 40
-	other, fifth := decode_touchpad(&state, layout, raw[:])
+	other, fifth  := decode_touchpad(&state, layout, raw[:])
 	testing.expect(t, fifth == .None && other.dx == 0 && state.identifier == 2)
-	raw[13] = 0
+	raw[13]         = 0
 	release, sixth := decode_touchpad(&state, layout, raw[:])
 	testing.expect(t, sixth == .None && release.button_changed && !release.pressed && !state.tracking)
 	raw[13], raw[3] = 2, 7
-	_, two := decode_touchpad(&state, layout, raw[:])
+	_, two         := decode_touchpad(&state, layout, raw[:])
 	testing.expect(t, two == .None && !state.tracking)
 	raw[13], raw[3] = 1, 6
-	_, palm := decode_touchpad(&state, layout, raw[:])
+	_, palm        := decode_touchpad(&state, layout, raw[:])
 	testing.expect(t, palm == .None && !state.tracking)
 }
 

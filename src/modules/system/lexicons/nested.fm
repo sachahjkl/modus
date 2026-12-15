@@ -11,11 +11,11 @@ pr :: #import "modus:contract/plans_recipes"
 // The root service gives this ring only to one child and Lexicons.
 // Neither the principal nor the parent identity travels in a command.
 Console_Link :: struct {
-	memory: system.Handle,
-	port: ring.Ring,
+	memory:   system.Handle,
+	port:     ring.Ring,
 	original: u64,
-	first: ring.Record,
-	partial: bool,
+	first:    ring.Record,
+	partial:  bool,
 }
 
 console_links: [lexicons_core.MAX_ACTIVE_CONSOLES]Console_Link
@@ -25,10 +25,10 @@ display_requests: ring.Ring
 // Display has one trusted surface. Keep the resolved snapshot, not a name
 // that another console can reload before the decision arrives.
 Pending_Entry :: struct {
-	serial: u64,
-	tag: u32,
-	consent: lexicons_core.Nested_Consent,
-	spec: pr.Lexicon_Development_Spec,
+	serial:    u64,
+	tag:       u32,
+	consent:   lexicons_core.Nested_Consent,
+	spec:      pr.Lexicon_Development_Spec,
 	next_poll: u64,
 }
 
@@ -43,32 +43,35 @@ nested_ask :: proc "contextless" (name: string, spec: ^pr.Lexicon_Development_Sp
 	prefix :: "Connect module: "
 	write :: "Read and write store: "
 	read :: "Read store: "
-	rows: [pr.MAX_ENTRY_NAME_BYTES+1 + pr.MAX_DEVELOPMENT_MODULES*(len(prefix)+pr.MAX_ENTRY_NAME_BYTES+1) + pr.MAX_DEVELOPMENT_STORES*(len(write)+pr.MAX_ENTRY_NAME_BYTES+1)]u8
+	rows: [pr.MAX_ENTRY_NAME_BYTES + 1 + pr.MAX_DEVELOPMENT_MODULES * (len(prefix) + pr.MAX_ENTRY_NAME_BYTES + 1) + pr.MAX_DEVELOPMENT_STORES * (len(write) + pr.MAX_ENTRY_NAME_BYTES + 1)]u8
 	length := 0
 	// The title has fewer bytes than a Lex name. Show a long name whole
 	// in the scrollable body instead of losing its distinguishing suffix.
 	title := name
 	if len(name) > pr.PLAN_DISPLAY_NAME_BYTES {
-		title = "See first line"
+		title  = "See first line"
 		length = copy(rows[:], name)
 	}
+
 	for &item in diff.added_modules[:diff.added_module_count] {
 		if length != 0 {
 			rows[length] = '\n'
-			length += 1
+			length      += 1
 		}
 		length += copy(rows[length:], prefix)
 		length += copy(rows[length:], item.name_bytes[:item.name_length])
 	}
+
 	for &item in diff.added_stores[:diff.added_store_count] {
 		if length != 0 {
 			rows[length] = '\n'
-			length += 1
+			length      += 1
 		}
 		rights := pr.plan_store_rights_of_word(item.rights_word) or { return false }
 		length += copy(rows[length:], write if rights == .Read_Write else read)
 		length += copy(rows[length:], item.name_bytes[:item.name_length])
 	}
+
 	if display_requests.head == nil {
 		display_requests = system.ring_open(resolver_root, receive_handles = true) or { return false }
 	}
@@ -95,7 +98,7 @@ nested_enter :: proc "contextless" (name: string, spec: ^pr.Lexicon_Development_
 }
 
 nested_reply :: proc "contextless" (link: ^Console_Link, tag: u32, outcome: call_outcome.Call_Outcome, id: i64) {
-	answer := ring.Record{tag = tag, kind = u32(outcome)}
+	answer := ring.Record {tag = tag, kind = u32(outcome)}
 	if outcome == .Succeeded do answer.values[0] = u64(id)
 	_ = system.send(&link.port.completions, answer)
 }
@@ -118,6 +121,7 @@ nested_poll :: proc "contextless" () {
 		return
 	}
 	defer pending_entry = {}
+
 	for &parent, index in service_state.consoles {
 		if !parent.active || parent.console_id != pending_entry.consent.parent || development_processes[index] == 0 do continue
 		link := &console_links[index]
@@ -141,6 +145,7 @@ nested_poll :: proc "contextless" () {
 
 nested_step :: proc "contextless" (wait: ^system.Wait) -> u64 {
 	nested_poll()
+
 	for &link, index in console_links {
 		if link.memory == 0 do continue
 		parent := &service_state.consoles[index]
@@ -162,6 +167,7 @@ nested_step :: proc "contextless" (wait: ^system.Wait) -> u64 {
 			}
 		}
 	}
+
 	// A new child can occupy a slot before the parent that opened it.
 	for &link, index in console_links {
 		if link.memory == 0 do continue
@@ -172,6 +178,7 @@ nested_step :: proc "contextless" (wait: ^system.Wait) -> u64 {
 			system.wait_records(wait, &link.port.commands)
 		}
 	}
+
 	if pending_entry.serial != 0 do return pending_entry.next_poll
 	return system.WAIT_FOREVER
 }

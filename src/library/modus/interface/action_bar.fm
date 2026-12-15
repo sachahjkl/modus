@@ -58,11 +58,13 @@ Action_Bar_Item :: struct {
 // the item then names a shorter combination, and its key is not that of
 // the faces given (action_bar_key_of), so a host test sees it.
 action_bar_item :: proc "contextless" (name: string, priority: int, faces: ..string) -> (item: Action_Bar_Item) {
-	item.name = name
+	item.name     = name
 	item.priority = priority
-	for index in 0 ..< min(len(faces), ACTION_BAR_KEY_CAPACITY) {
+
+	for index in 0..<min(len(faces), ACTION_BAR_KEY_CAPACITY) {
 		item.faces[index] = faces[index]
 	}
+
 	return
 }
 
@@ -104,18 +106,18 @@ Action_Bar_Part :: struct {
 
 // The pointer of a frame, as action_bar_input_take found it.
 Action_Bar_Pointer :: struct {
-	x, y:                       int,
-	known:                      bool,
-	pressed, released:          bool,
-	press_x, press_y:           int,
+	x, y:  int,
+	known: bool,
+	pressed, released: bool,
+	press_x, press_y:  int,
 }
 
 // What a bar keeps between frames, in the memory of the process: one for
 // each bar.
 Action_Bar_State :: struct {
-	open:         bool, // The list of the button "more" is open.
-	has_chosen:   bool, // The keys chose a row of the list.
-	chosen:       int, // That row.
+	open:       bool, // The list of the button "more" is open.
+	has_chosen: bool, // The keys chose a row of the list.
+	chosen:     int, // That row.
 	// The keys of the rows that the list showed in the last frame: the
 	// keys of the list reach the bar before it draws.
 	listed_keys:  [ACTION_BAR_ITEM_CAPACITY]Key_Press,
@@ -124,18 +126,18 @@ Action_Bar_State :: struct {
 	area:         Area, // The bar in the last frame.
 	list_area:    Area, // The open list in the last frame. Empty when it was closed.
 	held:         Action_Bar_Part, // The part where the button went down, until it goes up.
-	lit:          bool, // The last frame drew a part under the pointer.
-	pointer:      Action_Bar_Pointer, // The pointer of this frame.
+	lit:     bool, // The last frame drew a part under the pointer.
+	pointer: Action_Bar_Pointer, // The pointer of this frame.
 	// The key of a row that Enter ran from the list, for the result of the
 	// frame (action_bar).
-	pending:      Key_Press,
-	has_pending:  bool,
+	pending:     Key_Press,
+	has_pending: bool,
 }
 
 // What the input did to a bar in one frame.
 Action_Bar_Result :: struct {
-	run:                 Key_Press, // The key of the action that a press or the list ran.
-	ran:                 bool, // `run` holds a key.
+	run: Key_Press, // The key of the action that a press or the list ran.
+	ran: bool, // `run` holds a key.
 	list_rows_not_shown: int, // The rows of the open list that the room above the bar does not hold.
 }
 
@@ -184,6 +186,7 @@ action_bar_face_count :: proc "contextless" (item: ^Action_Bar_Item) -> int {
 			return index
 		}
 	}
+
 	return ACTION_BAR_KEY_CAPACITY
 }
 
@@ -204,6 +207,7 @@ action_bar_key_of :: proc "contextless" (item: ^Action_Bar_Item) -> (press: Key_
 	if count == 0 {
 		return {}, false
 	}
+
 	for face in item.faces[:count - 1] {
 		switch face {
 		case "Shift":
@@ -216,6 +220,7 @@ action_bar_key_of :: proc "contextless" (item: ^Action_Bar_Item) -> (press: Key_
 			return {}, false
 		}
 	}
+
 	last := item.faces[count - 1]
 	// A key that gives a character has it too, as the keyboard layout
 	// gives it: a process that reads the character of Enter sees '\n'.
@@ -260,7 +265,7 @@ action_bar_key_of :: proc "contextless" (item: ^Action_Bar_Item) -> (press: Key_
 // action_bar_keycap_width gives the width of the keycap of one face.
 action_bar_keycap_width :: proc "contextless" (table: ^Draw_Table, face: string) -> int {
 	label, arrow := action_bar_face_parts(face)
-	inner := 0
+	inner        := 0
 	if label != "" {
 		inner += text_measured_width(table, FONT_INTERFACE, label)
 	}
@@ -278,12 +283,14 @@ action_bar_keycap_width :: proc "contextless" (table: ^Draw_Table, face: string)
 action_bar_keys_width :: proc "contextless" (table: ^Draw_Table, item: ^Action_Bar_Item) -> int {
 	count := action_bar_face_count(item)
 	width := 0
+
 	for face, index in item.faces[:count] {
 		if index > 0 {
 			width += 2 * ACTION_BAR_JOIN_GAP + text_measured_width(table, FONT_INTERFACE, ACTION_BAR_JOIN_TEXT)
 		}
 		width += action_bar_keycap_width(table, face)
 	}
+
 	return width
 }
 
@@ -299,13 +306,15 @@ action_bar_item_width :: proc "contextless" (table: ^Draw_Table, item: ^Action_B
 @(private = "file")
 action_bar_shortcuts_text :: proc "contextless" (builder: ^Text_Builder, item: ^Action_Bar_Item) -> string {
 	builder.count = 0
-	count := action_bar_face_count(item)
+	count        := action_bar_face_count(item)
+
 	for face, index in item.faces[:count] {
 		if index > 0 {
 			text_put(builder, ACTION_BAR_JOIN_TEXT)
 		}
 		text_put(builder, face)
 	}
+
 	return text_of(builder)
 }
 
@@ -341,21 +350,22 @@ action_bar_flow :: proc "contextless" (widths: []int, in_row: []bool, x, y, room
 		if box_width > row_room {
 			return 0, false
 		}
-		need := box_width + (row_used^ > 0 ? ACTION_BAR_DIVIDER_WIDTH : 0)
+		need := box_width + (row_used^ > 0 ?ACTION_BAR_DIVIDER_WIDTH: 0)
 		if row_used^ + need > row_room {
 			current_row^ += 1
-			row_used^ = 0
+			row_used^     = 0
 			need = box_width
 			if current_row^ >= row_limit {
 				return 0, false
 			}
 		}
-		left = row_used^ + need - box_width
+		left       = row_used^ + need - box_width
 		row_used^ += need
 		return left, true
 	}
-	row, used := 0, 0
+	row, used  := 0, 0
 	placed_one := false
+
 	for width, index in widths {
 		if !in_row[index] {
 			continue
@@ -368,6 +378,7 @@ action_bar_flow :: proc "contextless" (widths: []int, in_row: []bool, x, y, room
 			boxes[index] = {x + left, y + row * ACTION_BAR_ROW_HEIGHT, width, ACTION_BAR_ROW_HEIGHT}
 		}
 	}
+
 	if more_width > 0 {
 		left := place(&row, &used, more_width, room, rows_limit) or {
 			return false, row + 1
@@ -377,7 +388,7 @@ action_bar_flow :: proc "contextless" (widths: []int, in_row: []bool, x, y, room
 			more_box^ = {x + left, y + row * ACTION_BAR_ROW_HEIGHT, more_width, ACTION_BAR_ROW_HEIGHT}
 		}
 	}
-	return true, placed_one ? row + 1 : 0
+	return true, placed_one ?row + 1: 0
 }
 
 // action_bar_layout places the items of a bar in its area. All the items
@@ -389,32 +400,37 @@ action_bar_flow :: proc "contextless" (widths: []int, in_row: []bool, x, y, room
 action_bar_layout :: proc "contextless" (table: ^Draw_Table, area: Area, items: []Action_Bar_Item, options: Action_Bar_Options = {}) -> (layout: Action_Bar_Layout) {
 	count := min(len(items), ACTION_BAR_ITEM_CAPACITY)
 	widths: [ACTION_BAR_ITEM_CAPACITY]int
-	for index in 0 ..< count {
-		widths[index] = action_bar_item_width(table, &items[index])
+
+	for index in 0..<count {
+		widths[index]        = action_bar_item_width(table, &items[index])
 		layout.in_row[index] = true
 	}
-	rows_limit := options.overflow == .Wrap ? ACTION_BAR_WRAP_ROWS : 1
-	room := max(area.width, 0)
-	hidden := 0
+
+	rows_limit := options.overflow == .Wrap ?ACTION_BAR_WRAP_ROWS: 1
+	room       := max(area.width, 0)
+	hidden     := 0
 	more_width := 0
 	if fits, _ := action_bar_flow(widths[:count], layout.in_row[:count], 0, 0, room, rows_limit, 0); !fits {
 		for {
 			lowest := -1
-			for index in 0 ..< count {
+
+			for index in 0..<count {
 				if layout.in_row[index] && (lowest < 0 || items[index].priority <= items[lowest].priority) {
 					lowest = index
 				}
 			}
+
 			if lowest < 0 {
 				break
 			}
 			layout.in_row[lowest] = false
-			hidden += 1
+			hidden    += 1
 			more_width = action_bar_more_width(table, hidden)
 			if fits_now, _ := action_bar_flow(widths[:count], layout.in_row[:count], 0, 0, room, rows_limit, more_width); fits_now {
 				break
 			}
 		}
+
 		// A bar narrower than the button alone shows nothing: the keys
 		// still run each action.
 		if more_width > room {
@@ -422,32 +438,38 @@ action_bar_layout :: proc "contextless" (table: ^Draw_Table, area: Area, items: 
 		}
 	}
 	_, layout.rows = action_bar_flow(widths[:count], layout.in_row[:count], area.x, area.y, room, rows_limit, more_width, layout.boxes[:count], &layout.more_box)
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		if !layout.in_row[index] {
 			layout.boxes[index] = {}
 			layout.listed[layout.listed_count] = index
 			layout.listed_count += 1
 		}
 	}
+
 	if options.alignment == .Right {
 		// Each row ends at the right edge of the area.
-		for row in 0 ..< layout.rows {
+		for row in 0..<layout.rows {
 			row_y := area.y + row * ACTION_BAR_ROW_HEIGHT
 			right := area.x
-			for index in 0 ..< count {
+
+			for index in 0..<count {
 				if layout.in_row[index] && layout.boxes[index].y == row_y {
 					right = max(right, layout.boxes[index].x + layout.boxes[index].width)
 				}
 			}
+
 			if layout.more_box.width > 0 && layout.more_box.y == row_y {
 				right = max(right, layout.more_box.x + layout.more_box.width)
 			}
 			shift := area.x + room - right
-			for index in 0 ..< count {
+
+			for index in 0..<count {
 				if layout.in_row[index] && layout.boxes[index].y == row_y {
 					layout.boxes[index].x += shift
 				}
 			}
+
 			if layout.more_box.width > 0 && layout.more_box.y == row_y {
 				layout.more_box.x += shift
 			}
@@ -465,18 +487,22 @@ action_bar_list_place :: proc "contextless" (table: ^Draw_Table, area: Area, ite
 		return {}, 0
 	}
 	widest := 0
+
 	for index in layout.listed[:layout.listed_count] {
 		widest = max(widest, action_bar_item_width(table, &items[index]))
 	}
+
 	width := min(widest + 2 * ACTION_BAR_LIST_BORDER, max(area.width, 0))
 	height_of :: proc "contextless" (rows: int) -> int {
 		return 2 * ACTION_BAR_LIST_BORDER + rows * ACTION_BAR_ROW_HEIGHT + max(rows - 1, 0) * ACTION_BAR_DIVIDER_WIDTH
 	}
 	room := area.y - top
 	shown = layout.listed_count
+
 	for shown > 0 && height_of(shown) > room {
 		shown -= 1
 	}
+
 	if shown == 0 {
 		return {}, 0
 	}
@@ -491,7 +517,7 @@ action_bar_list_row :: proc "contextless" (list: Area, row: int) -> Area {
 
 // action_bar_close closes the list of a bar.
 action_bar_close :: proc "contextless" (bar: ^Action_Bar_State) {
-	bar.open = false
+	bar.open       = false
 	bar.has_chosen = false
 }
 
@@ -511,13 +537,13 @@ action_bar_key :: proc "contextless" (bar: ^Action_Bar_State, press: Key_Press) 
 	case display.KEY_UP:
 		outcome.taken = true
 		if count > 0 {
-			bar.chosen = bar.has_chosen ? max(bar.chosen - 1, 0) : count - 1
+			bar.chosen     = bar.has_chosen ?max(bar.chosen - 1, 0): count - 1
 			bar.has_chosen = true
 		}
 	case display.KEY_DOWN:
 		outcome.taken = true
 		if count > 0 {
-			bar.chosen = bar.has_chosen ? min(bar.chosen + 1, count - 1) : 0
+			bar.chosen     = bar.has_chosen ?min(bar.chosen + 1, count - 1): 0
 			bar.has_chosen = true
 		}
 	case display.KEY_ENTER:
@@ -555,7 +581,7 @@ action_bar_input_take :: proc "contextless" (frame: ^Frame, bar: ^Action_Bar_Sta
 		press_x  = input.press_x,
 		press_y  = input.press_y,
 	}
-	over := input.pointer_known && (area_contains(bar.area, input.pointer_x, input.pointer_y) || bar.open && area_contains(bar.list_area, input.pointer_x, input.pointer_y))
+	over         := input.pointer_known && (area_contains(bar.area, input.pointer_x, input.pointer_y) || bar.open && area_contains(bar.list_area, input.pointer_x, input.pointer_y))
 	press_on_bar := input.pressed && (area_contains(bar.area, input.press_x, input.press_y) || bar.open && area_contains(bar.list_area, input.press_x, input.press_y))
 	if bar.open || press_on_bar {
 		input.pressed = false
@@ -567,8 +593,9 @@ action_bar_input_take :: proc "contextless" (frame: ^Frame, bar: ^Action_Bar_Sta
 	}
 	if over {
 		input.pointer_known = false
-		input.wheel = 0
+		input.wheel         = 0
 	}
+
 	for &key in input.keys[:input.key_count] {
 		if key.taken {
 			continue
@@ -578,7 +605,7 @@ action_bar_input_take :: proc "contextless" (frame: ^Frame, bar: ^Action_Bar_Sta
 			key.taken = true
 		}
 		if outcome.ran {
-			bar.pending = outcome.run
+			bar.pending     = outcome.run
 			bar.has_pending = true
 		}
 	}
@@ -589,11 +616,12 @@ action_bar_input_take :: proc "contextless" (frame: ^Frame, bar: ^Action_Bar_Sta
 @(private = "file")
 action_bar_part_at :: proc "contextless" (layout: ^Action_Bar_Layout, count: int, list: Area, list_rows: int, open: bool, x, y: int) -> Action_Bar_Part {
 	if open {
-		for row in 0 ..< list_rows {
+		for row in 0..<list_rows {
 			if area_contains(action_bar_list_row(list, row), x, y) {
 				return {.Row, row}
 			}
 		}
+
 		if area_contains(list, x, y) {
 			return {}
 		}
@@ -601,11 +629,13 @@ action_bar_part_at :: proc "contextless" (layout: ^Action_Bar_Layout, count: int
 	if layout.more_box.width > 0 && area_contains(layout.more_box, x, y) {
 		return {.More, 0}
 	}
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		if layout.in_row[index] && area_contains(layout.boxes[index], x, y) {
 			return {.Item, index}
 		}
 	}
+
 	return {}
 }
 
@@ -618,14 +648,14 @@ action_bar_part_at :: proc "contextless" (layout: ^Action_Bar_Layout, count: int
 // nothing. Each item, each row of the open list and the button have an
 // element name: the name of the item, and "more".
 action_bar :: proc "contextless" (frame: ^Frame, area: Area, items: []Action_Bar_Item, bar: ^Action_Bar_State, options: Action_Bar_Options = {}) -> (result: Action_Bar_Result) {
-	table := frame.table
-	count := min(len(items), ACTION_BAR_ITEM_CAPACITY)
+	table  := frame.table
+	count  := min(len(items), ACTION_BAR_ITEM_CAPACITY)
 	layout := action_bar_layout(table, area, items[:count], options)
 	if layout.listed_count == 0 {
 		action_bar_close(bar)
 	}
 	list, list_rows := action_bar_list_place(table, area, items[:count], &layout, options.top)
-	pointer := bar.pointer
+	pointer         := bar.pointer
 
 	// The press, at the place where the button went down.
 	if pointer.pressed && pointer.known {
@@ -637,12 +667,12 @@ action_bar :: proc "contextless" (frame: ^Frame, area: Area, items: []Action_Bar
 			bar.held = press_part
 		}
 	}
-	under := Action_Bar_Part{}
+	under := Action_Bar_Part {}
 	if pointer.known {
 		under = action_bar_part_at(&layout, count, list, list_rows, bar.open, pointer.x, pointer.y)
 	}
 	if pointer.released {
-		held := bar.held
+		held    := bar.held
 		bar.held = {}
 		if held.kind != .None && held == under {
 			switch held.kind {
@@ -655,7 +685,7 @@ action_bar :: proc "contextless" (frame: ^Frame, area: Area, items: []Action_Bar
 				if bar.open {
 					action_bar_close(bar)
 				} else {
-					bar.open = true
+					bar.open       = true
 					bar.has_chosen = false
 				}
 			case .Row:
@@ -670,7 +700,7 @@ action_bar :: proc "contextless" (frame: ^Frame, area: Area, items: []Action_Bar
 	}
 	if bar.has_pending {
 		result.run, result.ran = bar.pending, true
-		bar.has_pending = false
+		bar.has_pending        = false
 	}
 	if bar.open {
 		result.list_rows_not_shown = layout.listed_count - list_rows
@@ -683,7 +713,8 @@ action_bar :: proc "contextless" (frame: ^Frame, area: Area, items: []Action_Bar
 	draw_rectangle(table, area.x, area.y, area.width, 1, graphics.colors.track, u32(bar_id))
 	lit := false
 	previous_right, previous_y := -1, -1
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		if !layout.in_row[index] {
 			continue
 		}
@@ -692,40 +723,41 @@ action_bar :: proc "contextless" (frame: ^Frame, area: Area, items: []Action_Bar
 			action_bar_divider_draw(table, box.x - ACTION_BAR_DIVIDER_WIDTH, box.y)
 		}
 		previous_right, previous_y = box.x + box.width, box.y
-		hot := under.kind == .Item && under.index == index && (bar.held.kind == .None || bar.held == under)
+		hot     := under.kind == .Item && under.index == index && (bar.held.kind == .None || bar.held == under)
 		pressed := hot && bar.held.kind == .Item && bar.held.index == index
 		_, takes_press := action_bar_key_of(&items[index])
-		hot &&= takes_press
+		hot     &&= takes_press
 		pressed &&= takes_press
-		lit ||= hot
-		item_id := identity_with(bar_id, index)
+		lit     ||= hot
+		item_id  := identity_with(bar_id, index)
 		shortcut_builder: Text_Builder
 		shortcuts := action_bar_shortcuts_text(&shortcut_builder, &items[index])
 		draw_element_push(table, box, u32(item_id), .Button, {
-			name          = items[index].name,
-			key_shortcuts = shortcuts,
-			states        = takes_press ? {} : {.Disabled},
-			actions       = takes_press ? {.Press} : {},
-		})
+				name = items[index].name,
+				key_shortcuts = shortcuts,
+				states        = takes_press ? {}: {.Disabled},
+				actions       = takes_press ? {.Press}: {},
+			})
 		action_bar_item_draw(table, box, &items[index], hot, pressed)
 		draw_element_pop(table)
 		element_name(frame, box, items[index].name)
 	}
+
 	if layout.more_box.width > 0 {
 		box := layout.more_box
 		if previous_y == box.y && previous_right >= 0 {
 			action_bar_divider_draw(table, box.x - ACTION_BAR_DIVIDER_WIDTH, box.y)
 		}
-		hot := under.kind == .More && (bar.held.kind == .None || bar.held == under)
+		hot     := under.kind == .More && (bar.held.kind == .None || bar.held == under)
 		pressed := hot && bar.held.kind == .More
-		lit ||= hot
+		lit    ||= hot
 		more_id := identity_in(bar_id, ACTION_BAR_MORE_NAME)
 		draw_element_push(table, box, u32(more_id), .Button, {
-			name      = ACTION_BAR_MORE_NAME,
-			expanded  = bar.open ? .Expanded : .Collapsed,
-			has_popup = .Menu,
-			actions   = bar.open ? {.Press, .Show_Menu, .Collapse} : {.Press, .Show_Menu, .Expand},
-		})
+				name      = ACTION_BAR_MORE_NAME,
+				expanded  = bar.open ? .Expanded: .Collapsed,
+				has_popup = .Menu,
+				actions   = bar.open ? {.Press, .Show_Menu, .Collapse}: {.Press, .Show_Menu, .Expand},
+			})
 		action_bar_more_draw(table, box, layout.listed_count, hot, pressed || bar.open)
 		draw_element_pop(table)
 		element_name(frame, box, ACTION_BAR_MORE_NAME)
@@ -733,54 +765,56 @@ action_bar :: proc "contextless" (frame: ^Frame, area: Area, items: []Action_Bar
 	draw_element_pop(table)
 
 	// The list, over the content: the caller draws the bar last.
-	bar.list_area = {}
+	bar.list_area    = {}
 	bar.listed_count = 0
 	if bar.open && list_rows > 0 {
 		bar.list_area = list
-		menu_id := identity_in(bar_id, "more menu")
+		menu_id      := identity_in(bar_id, "more menu")
 		draw_element_push(table, list, u32(menu_id), .Menu, {name = ACTION_BAR_MORE_NAME})
 		draw_rectangle(table, list.x, list.y, list.width, list.height, graphics.colors.not_usable, u32(menu_id))
 		draw_rectangle(table, list.x + ACTION_BAR_LIST_BORDER, list.y + ACTION_BAR_LIST_BORDER, list.width - 2 * ACTION_BAR_LIST_BORDER, list.height - 2 * ACTION_BAR_LIST_BORDER, graphics.colors.card_top, u32(menu_id))
-		for row in 0 ..< list_rows {
+
+		for row in 0..<list_rows {
 			index := layout.listed[row]
-			box := action_bar_list_row(list, row)
+			box   := action_bar_list_row(list, row)
 			if row > 0 {
 				// The line between two rows, inside the margins of a row.
 				draw_rectangle(table, box.x + ACTION_BAR_ITEM_MARGIN, box.y - ACTION_BAR_DIVIDER_WIDTH, box.width - 2 * ACTION_BAR_ITEM_MARGIN, ACTION_BAR_DIVIDER_WIDTH, graphics.colors.track, u32(menu_id))
 			}
-			press, takes_press := action_bar_key_of(&items[index])
+			press, takes_press  := action_bar_key_of(&items[index])
 			bar.listed_keys[row] = press
 			bar.listed_runs[row] = takes_press
-			chosen := bar.has_chosen && bar.chosen == row
-			hot := takes_press && under.kind == .Row && under.index == row && (bar.held.kind == .None || bar.held == under)
+			chosen  := bar.has_chosen && bar.chosen == row
+			hot     := takes_press && under.kind == .Row && under.index == row && (bar.held.kind == .None || bar.held == under)
 			pressed := hot && bar.held.kind == .Row
-			lit ||= hot
-			row_id := identity_with(menu_id, index)
+			lit    ||= hot
+			row_id  := identity_with(menu_id, index)
 			shortcut_builder: Text_Builder
-			shortcuts := action_bar_shortcuts_text(&shortcut_builder, &items[index])
-			row_states := takes_press ? accessibility.Element_States{} : accessibility.Element_States{.Disabled}
+			shortcuts  := action_bar_shortcuts_text(&shortcut_builder, &items[index])
+			row_states := takes_press ?accessibility.Element_States {}: accessibility.Element_States {.Disabled}
 			if chosen {
 				row_states += {.Selected}
 			}
 			draw_element_push(table, box, u32(row_id), .Menu_Item, {
-				name            = items[index].name,
-				key_shortcuts   = shortcuts,
-				states          = row_states,
-				actions         = takes_press ? {.Press} : {},
-				position_in_set = u32(row + 1),
-				set_size        = u32(list_rows),
-			})
+					name = items[index].name,
+					key_shortcuts = shortcuts,
+					states        = row_states,
+					actions       = takes_press ? {.Press}: {},
+					position_in_set = u32(row + 1),
+					set_size        = u32(list_rows),
+				})
 			action_bar_item_draw(table, box, &items[index], hot, pressed || chosen)
 			draw_element_pop(table)
 			element_name(frame, box, items[index].name)
 		}
+
 		draw_element_pop(table)
 		bar.listed_count = list_rows
 	} else if bar.open {
 		action_bar_close(bar)
 	}
-	bar.area = area
-	bar.lit = lit
+	bar.area    = area
+	bar.lit     = lit
 	bar.pointer = {}
 	return
 }
@@ -853,11 +887,11 @@ action_bar_keycap_surface :: proc "contextless" (table: ^Draw_Table, x, y, width
 action_bar_keycap_draw :: proc "contextless" (table: ^Draw_Table, x, y, width: int, face: string) {
 	action_bar_keycap_surface(table, x, y, width)
 	label, arrow := action_bar_face_parts(face)
-	inner := 0
-	label_width := 0
+	inner        := 0
+	label_width  := 0
 	if label != "" {
 		label_width = text_measured_width(table, FONT_INTERFACE, label)
-		inner += label_width
+		inner      += label_width
 	}
 	if arrow != .None {
 		if label != "" {
@@ -881,8 +915,9 @@ action_bar_keycap_draw :: proc "contextless" (table: ^Draw_Table, x, y, width: i
 @(private = "file")
 action_bar_arrow_draw :: proc "contextless" (table: ^Draw_Table, x, y: int, arrow: Action_Bar_Arrow) {
 	middle := ACTION_BAR_ARROW_WIDTH / 2
-	first := (ACTION_BAR_ARROW_WIDTH - ACTION_BAR_ARROW_ROWS) / 2
-	for step in 0 ..< ACTION_BAR_ARROW_ROWS {
+	first  := (ACTION_BAR_ARROW_WIDTH - ACTION_BAR_ARROW_ROWS) / 2
+
+	for step in 0..<ACTION_BAR_ARROW_ROWS {
 		switch arrow {
 		case .None:
 		case .Up:
@@ -904,21 +939,23 @@ action_bar_arrow_draw :: proc "contextless" (table: ^Draw_Table, x, y: int, arro
 @(private = "file")
 action_bar_item_draw :: proc "contextless" (table: ^Draw_Table, box: Area, item: ^Action_Bar_Item, hot, pressed: bool) {
 	name_color := action_bar_box_fill(table, box, hot, pressed)
-	join_color := pressed ? graphics.Color(graphics.COLOR_WHITE) : graphics.colors.dim
-	keycap_y := box.y + (ACTION_BAR_ROW_HEIGHT - ACTION_BAR_KEYCAP_HEIGHT) / 2
-	text_y := box.y + (ACTION_BAR_ROW_HEIGHT - LINE) / 2
-	x := box.x + ACTION_BAR_ITEM_MARGIN
+	join_color := pressed ?graphics.Color(graphics.COLOR_WHITE): graphics.colors.dim
+	keycap_y   := box.y + (ACTION_BAR_ROW_HEIGHT - ACTION_BAR_KEYCAP_HEIGHT) / 2
+	text_y     := box.y + (ACTION_BAR_ROW_HEIGHT - LINE) / 2
+	x     := box.x + ACTION_BAR_ITEM_MARGIN
 	count := action_bar_face_count(item)
+
 	for face, index in item.faces[:count] {
 		if index > 0 {
 			x += ACTION_BAR_JOIN_GAP
-			x = draw_text(table, x, text_y, ACTION_BAR_JOIN_TEXT, join_color, FONT_INTERFACE)
+			x  = draw_text(table, x, text_y, ACTION_BAR_JOIN_TEXT, join_color, FONT_INTERFACE)
 			x += ACTION_BAR_JOIN_GAP
 		}
 		width := action_bar_keycap_width(table, face)
 		action_bar_keycap_draw(table, x, keycap_y, width, face)
 		x += width
 	}
+
 	x += ACTION_BAR_NAME_GAP
 	if text_measured_width(table, FONT_INTERFACE, item.name) <= box.x + box.width - ACTION_BAR_ITEM_MARGIN - x {
 		draw_text(table, x, text_y, item.name, name_color, FONT_INTERFACE)
@@ -930,15 +967,17 @@ action_bar_item_draw :: proc "contextless" (table: ^Draw_Table, box: Area, item:
 @(private = "file")
 action_bar_more_draw :: proc "contextless" (table: ^Draw_Table, box: Area, count: int, hot, open: bool) {
 	name_color := action_bar_box_fill(table, box, hot, open)
-	keycap_x := box.x + ACTION_BAR_ITEM_MARGIN
-	keycap_y := box.y + (ACTION_BAR_ROW_HEIGHT - ACTION_BAR_KEYCAP_HEIGHT) / 2
+	keycap_x   := box.x + ACTION_BAR_ITEM_MARGIN
+	keycap_y   := box.y + (ACTION_BAR_ROW_HEIGHT - ACTION_BAR_KEYCAP_HEIGHT) / 2
 	action_bar_keycap_surface(table, keycap_x, keycap_y, ACTION_BAR_KEYCAP_LEAST_WIDTH)
 	points_width := 3 * ACTION_BAR_POINT_SIZE + 2 * ACTION_BAR_POINT_GAP
-	point_x := keycap_x + (ACTION_BAR_KEYCAP_LEAST_WIDTH - points_width) / 2
-	point_y := keycap_y + (ACTION_BAR_KEYCAP_HEIGHT - ACTION_BAR_POINT_SIZE) / 2
-	for point in 0 ..< 3 {
+	point_x      := keycap_x + (ACTION_BAR_KEYCAP_LEAST_WIDTH - points_width) / 2
+	point_y      := keycap_y + (ACTION_BAR_KEYCAP_HEIGHT - ACTION_BAR_POINT_SIZE) / 2
+
+	for point in 0..<3 {
 		draw_rectangle(table, point_x + point * (ACTION_BAR_POINT_SIZE + ACTION_BAR_POINT_GAP), point_y, ACTION_BAR_POINT_SIZE, ACTION_BAR_POINT_SIZE, graphics.colors.text)
 	}
+
 	builder: Text_Builder
 	draw_text(table, keycap_x + ACTION_BAR_KEYCAP_LEAST_WIDTH + ACTION_BAR_NAME_GAP, box.y + (ACTION_BAR_ROW_HEIGHT - LINE) / 2, action_bar_more_text(&builder, count), name_color, FONT_INTERFACE)
 }

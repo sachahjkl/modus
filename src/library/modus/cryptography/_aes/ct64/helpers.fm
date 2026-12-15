@@ -52,6 +52,7 @@ load_blocks :: proc "contextless" (q: ^[8]u64, src: [][]byte) {
 		ensure_contextless(len(s) == _aes.BLOCK_SIZE, "aes/ct64: invalid block size")
 		q[i], q[i + 4] = #force_inline load_interleaved(s)
 	}
+
 	orthogonalize(q)
 }
 
@@ -59,6 +60,7 @@ store_blocks :: proc "contextless" (dst: [][]byte, q: ^[8]u64) {
 	ensure_contextless(len(dst) == 0 || len(dst) <= STRIDE, "aes/ct64: invalid block(s) size")
 
 	orthogonalize(q)
+
 	for d, i in dst {
 		// Allow storing [0,4] blocks.
 		if d == nil {

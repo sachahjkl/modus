@@ -11,10 +11,10 @@ _ft :: #import "std:testing"
 @(test)
 names_that_are_refused :: proc(t: ^testing.T) {
 	cases := (struct {
-		name:    string,
-		problem: Name_Problem,
-		offset:  int,
-	} ).[
+			name:    string,
+			problem: Name_Problem,
+			offset:  int,
+		}).[
 		{"visitor", .None, 0},
 		{"a", .None, 0},
 		{"twenty_three_bytes_long", .None, 0},
@@ -29,10 +29,12 @@ names_that_are_refused :: proc(t: ^testing.T) {
 		{"module_files", .Store_Name, 0},
 		{"grant_table", .Table_Name, 0},
 	]
+
 	for item in cases {
 		problem, offset := name_problem(item.name)
 		testing.expect(t, problem == item.problem && offset == item.offset, "the name %q: %v at %d, expected %v at %d")
 	}
+
 	testing.expect_value(t, len("twenty_three_bytes_long"), NAME_LIMIT)
 }
 
@@ -42,24 +44,28 @@ names_that_are_refused :: proc(t: ^testing.T) {
 @(test)
 the_name_of_a_debug_object :: proc(t: ^testing.T) {
 	hash: [HASH_SIZE]u8
+
 	for &byte, index in hash {
 		byte = u8(index * 11 + 3)
 	}
+
 	digits: [HASH_DIGITS]u8
 	debug_object_name_write(&digits, hash)
 	testing.expect(t, debug_object_name_is(string(digits[:])))
 	parsed, ok := hash_parse(string(digits[:]))
 	testing.expect(t, ok && parsed == hash)
 	testing.expect(t, !debug_object_name_is(string(digits[:HASH_DIGITS - 1])))
-	upper := digits
+	upper   := digits
 	upper[0] = 'A'
 	testing.expect(t, !debug_object_name_is(string(upper[:])))
-	other := digits
+	other   := digits
 	other[5] = 'g'
 	testing.expect(t, !debug_object_name_is(string(other[:])))
-	for name in ([]string{"visitor", "twenty_three_bytes_long", "grant_table"}) {
+
+	for name in ([]string { "visitor", "twenty_three_bytes_long", "grant_table" }) {
 		testing.expect(t, !debug_object_name_is(name))
 	}
+
 	// A debug object has its own limit, larger than the limit of a module
 	// file.
 	_, answer := read_begin(DEBUG_OBJECT_BYTES_LIMIT, DEBUG_OBJECT_BYTES_LIMIT)
@@ -74,10 +80,11 @@ the_name_of_a_debug_object :: proc(t: ^testing.T) {
 // byte after it whatever the values hold.
 @(test)
 a_name_through_three_values :: proc(t: ^testing.T) {
-	for name in ([]string{"visitor", "a", "twenty_three_bytes_long"}) {
+	for name in ([]string { "visitor", "a", "twenty_three_bytes_long" }) {
 		bytes, length := name_unpack(name_pack(name))
 		testing.expect_value(t, string(bytes[:length]), name)
 	}
+
 	// Values with no zero byte: the name ends at its limit.
 	bytes, length := name_unpack({max(u64), max(u64), max(u64)})
 	testing.expect_value(t, length, NAME_LIMIT)
@@ -92,9 +99,11 @@ a_name_through_three_values :: proc(t: ^testing.T) {
 @(test)
 a_hash_as_digits :: proc(t: ^testing.T) {
 	hash: [HASH_SIZE]u8
+
 	for &byte, index in hash {
 		byte = u8(index * 7 + 1)
 	}
+
 	digits: [HASH_DIGITS]u8
 	hash_write(&digits, hash)
 	testing.expect_value(t, string(digits[:6]), "01080f")
@@ -103,11 +112,13 @@ a_hash_as_digits :: proc(t: ^testing.T) {
 	testing.expect(t, parsed == hash)
 	// Upper case is the same hash.
 	upper := digits
+
 	for &digit in upper {
 		if digit >= 'a' && digit <= 'f' {
 			digit -= 'a' - 'A'
 		}
 	}
+
 	parsed, ok = hash_parse(string(upper[:]))
 	testing.expect(t, ok && parsed == hash)
 	// One digit less, one more, and a byte that is no digit.
@@ -118,9 +129,9 @@ a_hash_as_digits :: proc(t: ^testing.T) {
 	longer[HASH_DIGITS] = '0'
 	_, ok = hash_parse(string(longer[:]))
 	testing.expect(t, !ok)
-	wrong := digits
+	wrong    := digits
 	wrong[10] = 'g'
-	_, ok = hash_parse(string(wrong[:]))
+	_, ok     = hash_parse(string(wrong[:]))
 	testing.expect(t, !ok)
 	_, ok = hash_parse("")
 	testing.expect(t, !ok)
@@ -176,9 +187,10 @@ answers_that_end_a_read :: proc(t: ^testing.T) {
 a_read_of_one_byte_at_a_time_ends :: proc(t: ^testing.T) {
 	read, _ := read_begin(4096)
 	answers := 0
+
 	for {
 		answers += 1
-		step := read_step(&read, 1)
+		step    := read_step(&read, 1)
 		if step == .Complete {
 			break
 		}
@@ -186,6 +198,7 @@ a_read_of_one_byte_at_a_time_ends :: proc(t: ^testing.T) {
 			return
 		}
 	}
+
 	testing.expect_value(t, answers, 4096)
 }
 

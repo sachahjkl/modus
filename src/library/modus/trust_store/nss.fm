@@ -8,7 +8,7 @@ Conversion :: struct {
 	roots, dated, unsupported: int,
 }
 
-Conversion_Problem :: enum {None, Space, Records, Encode, Read_Back}
+Conversion_Problem :: enum { None, Space, Records, Encode, Read_Back }
 
 from_nss_in :: proc(data, space: []u8) -> (Conversion, Conversion_Problem) {
 	arena := memory.arena_make(space)
@@ -22,17 +22,21 @@ from_nss :: proc(data: []u8, arena: ^memory.Arena) -> (Conversion, Conversion_Pr
 	if status == .Out_Of_Memory do return {}, .Space
 	if status != .None do return {}, .Records
 	roots := memory.arena_allocate_slice(arena, Root, store.count) or { return {}, .Space }
+
 	for cert, i in tls.trust_store_certificates(&store) {
 		roots[i] = {subject = cert.subject_raw, der = store.der_buffers[i], cutoff = cert.server_distrust_after_unix}
 	}
+
 	// The octal input and its field labels exceed the binary record sizes.
-	buffer := memory.arena_allocate_bytes(arena, len(data)) or { return {}, .Space }
-	object := encode(roots, buffer) or { return {}, .Encode }
+	buffer  := memory.arena_allocate_bytes(arena, len(data)) or { return {}, .Space }
+	object  := encode(roots, buffer) or { return {}, .Encode }
 	decoded := decode(object, store.certificates) or { return {}, .Read_Back }
-	result := Conversion{object = object, roots = len(decoded)}
+	result  := Conversion {object = object, roots = len(decoded)}
+
 	for cert in decoded {
 		if cert.server_distrust_after_unix != 0 do result.dated += 1
 		if cert.public_key_kind == .Unknown do result.unsupported += 1
 	}
+
 	return result, .None
 }

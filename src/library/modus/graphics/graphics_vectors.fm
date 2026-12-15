@@ -46,27 +46,29 @@ blend_span_scalar :: proc "contextless" (to: [^]Color, count: int, color: u32, s
 	}
 	channels := color & 0x00FFFFFF
 	if alpha == 255 {
-		for column in 0 ..< count {
+		for column in 0..<count {
 			to[column] = channels
 		}
+
 		return
 	}
-	inverse := 255 - alpha
-	color_red := color >> 16 & 0xFF
+	inverse     := 255 - alpha
+	color_red   := color >> 16 & 0xFF
 	color_green := color >> 8 & 0xFF
-	color_blue := color & 0xFF
-	red_term := color_red * color_red * alpha
-	green_term := color_green * color_green * alpha
-	blue_term := color_blue * color_blue * alpha
-	for column in 0 ..< count {
-		under := to[column]
-		under_red := under >> 16 & 0xFF
+	color_blue  := color & 0xFF
+	red_term    := color_red * color_red * alpha
+	green_term  := color_green * color_green * alpha
+	blue_term   := color_blue * color_blue * alpha
+
+	for column in 0..<count {
+		under       := to[column]
+		under_red   := under >> 16 & 0xFF
 		under_green := under >> 8 & 0xFF
-		under_blue := under & 0xFF
-		red := u32(square_root[(under_red * under_red * inverse + red_term) >> 12])
-		green := u32(square_root[(under_green * under_green * inverse + green_term) >> 12])
-		blue := u32(square_root[(under_blue * under_blue * inverse + blue_term) >> 12])
-		to[column] = red << 16 | green << 8 | blue
+		under_blue  := under & 0xFF
+		red         := u32(square_root[(under_red * under_red * inverse + red_term) >> 12])
+		green       := u32(square_root[(under_green * under_green * inverse + green_term) >> 12])
+		blue        := u32(square_root[(under_blue * under_blue * inverse + blue_term) >> 12])
+		to[column]   = red << 16 | green << 8 | blue
 	}
 }
 
@@ -89,14 +91,16 @@ horizontal_gradient_span_scalar :: proc "contextless" (row: []Color, start, end:
 	}
 	steps := i64(max(total - 1, 1))
 	value, step: [3]i64
-	for channel in 0 ..< 3 {
-		shift := uint(16 - 8 * channel)
-		from, to := i64(start >> shift & 0xFF), i64(end >> shift & 0xFF)
-		step[channel] = (to - from) * 65536 / steps
+
+	for channel in 0..<3 {
+		shift         := uint(16 - 8 * channel)
+		from, to      := i64(start >> shift & 0xFF), i64(end >> shift & 0xFF)
+		step[channel]  = (to - from) * 65536 / steps
 		value[channel] = from * 65536 + step[channel] * i64(first) + 32768
 	}
+
 	for &color in row {
-		color = rgb(u32(value[0] >> 16), u32(value[1] >> 16), u32(value[2] >> 16))
+		color  = rgb(u32(value[0] >> 16), u32(value[1] >> 16), u32(value[2] >> 16))
 		value += step
 	}
 }
@@ -119,14 +123,16 @@ horizontal_gradient_with_alpha_span_scalar :: proc "contextless" (row: []u32, st
 	}
 	steps := i64(max(total - 1, 1))
 	value, step: [4]i64
-	for channel in 0 ..< 4 {
-		shift := uint(24 - 8 * channel)
-		from, to := i64(start >> shift & 0xFF), i64(end >> shift & 0xFF)
-		step[channel] = (to - from) * 65536 / steps
+
+	for channel in 0..<4 {
+		shift         := uint(24 - 8 * channel)
+		from, to      := i64(start >> shift & 0xFF), i64(end >> shift & 0xFF)
+		step[channel]  = (to - from) * 65536 / steps
 		value[channel] = from * 65536 + step[channel] * i64(first) + 32768
 	}
+
 	for &color in row {
-		color = u32(value[0] >> 16) << 24 | rgb(u32(value[1] >> 16), u32(value[2] >> 16), u32(value[3] >> 16))
+		color  = u32(value[0] >> 16) << 24 | rgb(u32(value[1] >> 16), u32(value[2] >> 16), u32(value[3] >> 16))
 		value += step
 	}
 }
@@ -145,7 +151,8 @@ mix_with_alpha_span :: #force_inline proc "contextless" (row: []u32, start, end:
 // mix_with_alpha_span.
 mix_with_alpha_span_scalar :: proc "contextless" (row: []u32, start, end: u32, levels: []u8) #no_bounds_check {
 	count := min(len(row), len(levels))
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		row[index] = mix_with_alpha(start, end, u32(levels[index]))
 	}
 }
@@ -171,23 +178,25 @@ path_coverage_span_scalar :: proc "contextless" (to: [^]Color, cells: [^]i32, co
 	}
 	alpha := color >> 24
 	if alpha == 0 {
-		for column in 0 ..< count {
+		for column in 0..<count {
 			sum += cells[column]
 		}
+
 		return sum
 	}
-	channels := color & 0x00FFFFFF
-	color_red := color >> 16 & 0xFF
-	color_green := color >> 8 & 0xFF
-	color_blue := color & 0xFF
-	red_square := color_red * color_red
+	channels     := color & 0x00FFFFFF
+	color_red    := color >> 16 & 0xFF
+	color_green  := color >> 8 & 0xFF
+	color_blue   := color & 0xFF
+	red_square   := color_red * color_red
 	green_square := color_green * color_green
-	blue_square := color_blue * color_blue
-	for column in 0 ..< count {
-		sum += cells[column]
-		abs_sum := sum < 0 ? u32(-i64(sum)) : u32(sum)
+	blue_square  := color_blue * color_blue
+
+	for column in 0..<count {
+		sum     += cells[column]
+		abs_sum := sum < 0 ?u32(-i64(sum)): u32(sum)
 		covered := min(abs_sum, PATH_COVERAGE_FULL_PIXEL)
-		part := (alpha * covered + PATH_COVERAGE_FULL_PIXEL / 2) >> PATH_COVERAGE_FULL_SHIFT
+		part    := (alpha * covered + PATH_COVERAGE_FULL_PIXEL / 2) >> PATH_COVERAGE_FULL_SHIFT
 		if part == 0 {
 			continue
 		}
@@ -195,15 +204,16 @@ path_coverage_span_scalar :: proc "contextless" (to: [^]Color, cells: [^]i32, co
 			to[column] = channels
 			continue
 		}
-		under := to[column]
-		under_red := under >> 16 & 0xFF
+		under       := to[column]
+		under_red   := under >> 16 & 0xFF
 		under_green := under >> 8 & 0xFF
-		under_blue := under & 0xFF
-		inverse := 255 - part
-		red := u32(square_root[(under_red * under_red * inverse + red_square * part) >> 12])
-		green := u32(square_root[(under_green * under_green * inverse + green_square * part) >> 12])
-		blue := u32(square_root[(under_blue * under_blue * inverse + blue_square * part) >> 12])
-		to[column] = red << 16 | green << 8 | blue
+		under_blue  := under & 0xFF
+		inverse     := 255 - part
+		red         := u32(square_root[(under_red * under_red * inverse + red_square * part) >> 12])
+		green       := u32(square_root[(under_green * under_green * inverse + green_square * part) >> 12])
+		blue        := u32(square_root[(under_blue * under_blue * inverse + blue_square * part) >> 12])
+		to[column]   = red << 16 | green << 8 | blue
 	}
+
 	return sum
 }

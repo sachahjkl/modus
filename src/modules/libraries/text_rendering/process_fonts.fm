@@ -61,7 +61,7 @@ process_fonts_open_bytes :: proc "contextless" (boot_bytes, scripts_bytes: []u8)
 	}
 	_ = text_rendering.open(&outlines)
 	process_stored_places.boot_address = u64(uintptr(raw_data(boot_bytes)))
-	process_stored_places.boot_size = u64(len(boot_bytes))
+	process_stored_places.boot_size    = u64(len(boot_bytes))
 	if len(scripts_bytes) == 0 {
 		return
 	}
@@ -71,7 +71,7 @@ process_fonts_open_bytes :: proc "contextless" (boot_bytes, scripts_bytes: []u8)
 	}
 	_ = text_rendering.script_fonts_open(&set)
 	process_stored_places.scripts_address = u64(uintptr(raw_data(scripts_bytes)))
-	process_stored_places.scripts_size = u64(len(scripts_bytes))
+	process_stored_places.scripts_size    = u64(len(scripts_bytes))
 	process_scripts_mapped = true
 }
 
@@ -147,7 +147,7 @@ process_fonts_open :: proc "c" (boot: ^system.Bytes_To_Read, scripts: ^system.By
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .Records, 3)
 	}
 	boot_count := intrinsics.volatile_load(&boot.count)
-	boot_ptr := intrinsics.volatile_load(&boot.bytes)
+	boot_ptr   := intrinsics.volatile_load(&boot.bytes)
 	if boot_count > TABLE_LIMIT {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1, i64(min(boot_count, TABLE_LIMIT + 1)), i64(TABLE_LIMIT))
 	}
@@ -155,15 +155,15 @@ process_fonts_open :: proc "c" (boot: ^system.Bytes_To_Read, scripts: ^system.By
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .Bytes, 1)
 	}
 	scripts_count := intrinsics.volatile_load(&scripts.count)
-	scripts_ptr := intrinsics.volatile_load(&scripts.bytes)
+	scripts_ptr   := intrinsics.volatile_load(&scripts.bytes)
 	if scripts_count > TABLE_LIMIT {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2, i64(min(scripts_count, TABLE_LIMIT + 1)), i64(TABLE_LIMIT))
 	}
 	if scripts_count > 0 && scripts_ptr == nil {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .Bytes, 2)
 	}
-	capacity := intrinsics.volatile_load(&held.capacity)
-	held_count := intrinsics.volatile_load(&held.count)
+	capacity     := intrinsics.volatile_load(&held.capacity)
+	held_count   := intrinsics.volatile_load(&held.count)
 	held_records := intrinsics.volatile_load(&held.records)
 	if capacity > TABLE_LIMIT || held_count > TABLE_LIMIT {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Records, 3, i64(min(max(capacity, held_count), TABLE_LIMIT + 1)), i64(TABLE_LIMIT))
@@ -171,8 +171,9 @@ process_fonts_open :: proc "c" (boot: ^system.Bytes_To_Read, scripts: ^system.By
 	if capacity > 0 && held_records == nil {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .Records, 3)
 	}
-	boot_bytes := boot_count > 0 ? boot_ptr[:boot_count] : nil
-	scripts_bytes := scripts_count > 0 ? scripts_ptr[:scripts_count] : nil
+	boot_bytes    := boot_count > 0 ?boot_ptr[:boot_count]: nil
+	scripts_bytes := scripts_count > 0 ?scripts_ptr[:scripts_count]: nil
+
 	// One thread opens; a thread that comes during the open waits for its
 	// end, as the open is bounded by the reads of each font.
 	for stage := intrinsics.atomic_load_explicit(&process_fonts_stage, .Acquire); stage != .Open; stage = intrinsics.atomic_load_explicit(&process_fonts_stage, .Acquire) {
@@ -187,6 +188,7 @@ process_fonts_open :: proc "c" (boot: ^system.Bytes_To_Read, scripts: ^system.By
 		case .Open:
 		}
 	}
+
 	found: u64
 	if process_scripts_mapped {
 		for font in text_rendering.SCRIPT_FONTS {
@@ -208,7 +210,7 @@ process_fonts_places :: proc "c" (places: ^system.Table_To_Append(text_rendering
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .Records, 1)
 	}
 	capacity := intrinsics.volatile_load(&places.capacity)
-	count := intrinsics.volatile_load(&places.count)
+	count    := intrinsics.volatile_load(&places.count)
 	places_records := intrinsics.volatile_load(&places.records)
 	if capacity > TABLE_LIMIT || count > TABLE_LIMIT {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Records, 1, i64(min(max(capacity, count), TABLE_LIMIT + 1)), i64(TABLE_LIMIT))
@@ -333,7 +335,7 @@ glyph_outline :: proc "c" (face: i64, font: i64, glyph: i64, points: ^system.Tab
 	}
 	point_capacity, contour_capacity := min(points.capacity, TABLE_LIMIT), min(contours.capacity, TABLE_LIMIT)
 	if points.count != 0 || contours.count != 0 {
-		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Records, points.count != 0 ? 4 : 5, i64(min(max(points.count, contours.count), TABLE_LIMIT)), 0)
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Records, points.count != 0 ?4: 5, i64(min(max(points.count, contours.count), TABLE_LIMIT)), 0)
 	}
 	outline := vector_font.Outline {
 		points       = ([^]vector_font.Outline_Point)(points.records)[:point_capacity],
@@ -348,10 +350,12 @@ glyph_outline :: proc "c" (face: i64, font: i64, glyph: i64, points: ^system.Tab
 	}
 	// The reader wrote the bool of each point: its word holds 0 or 1 whole.
 	words := ([^]text_rendering.Outline_Word)(points.records)
-	for index in 0 ..< outline.point_count {
-		words[index].on_curve = words[index].on_curve & 0xFF != 0 ? 1 : 0
+
+	for index in 0..<outline.point_count {
+		words[index].on_curve = words[index].on_curve & 0xFF != 0 ?1: 0
 	}
-	points.count = u64(outline.point_count)
+
+	points.count   = u64(outline.point_count)
 	contours.count = u64(outline.contour_count)
 	return .Succeeded, i64(outline.advance)
 }
@@ -381,10 +385,10 @@ cell_cluster_read :: proc "c" (face: i64, text: ^system.Bytes_To_Read, place: i6
 	if marks.count > TABLE_LIMIT || min(marks.capacity, TABLE_LIMIT) - min(marks.count, min(marks.capacity, TABLE_LIMIT)) < u64(read.mark_count) {
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .Records, 6, 0, i64(min(marks.capacity, TABLE_LIMIT)))
 	}
-	mark_room := marks.records[marks.count:][:read.mark_count]
+	mark_room        := marks.records[marks.count:][:read.mark_count]
 	head, mark_count := text_rendering.cell_cluster_of(&read, mark_room)
 	cluster.records[cluster.count] = head
 	cluster.count += 1
-	marks.count += u64(mark_count)
+	marks.count   += u64(mark_count)
 	return .Succeeded, 1
 }

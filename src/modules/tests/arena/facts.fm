@@ -16,7 +16,7 @@
 @(log_fact = "arena: WRONG: the reservation of {reservation_pages} pages failed with {status}")
 Wrong_Reservation :: struct {
 	reservation_pages: u64,
-	status:            call_outcome.Call_Outcome_Word,
+	status: call_outcome.Call_Outcome_Word,
 }
 
 // The growth stopped for another refusal than the budget.
@@ -41,7 +41,7 @@ Wrong_Reset :: struct {}
 // The end of the arena failed, or did not give each page back.
 @(log_fact = "arena: WRONG: the end gave {status}, and the budget holds {budget_pages_after} pages of {budget_pages_before}")
 Wrong_End :: struct {
-	status:              call_outcome.Call_Outcome_Word,
+	status: call_outcome.Call_Outcome_Word,
 	budget_pages_after:  u64,
 	budget_pages_before: u64,
 }
@@ -54,10 +54,10 @@ Arena_Checked :: struct {}
 // pages that the budget held before and after.
 @(log_fact = "arena: grew to {committed_pages} pages in {commits} commits, in a reservation of {reservation_pages} pages, and gave {pushes} pushes of one page; the budget held {budget_pages_before} pages before, and {budget_pages_after} after the refusal")
 Arena_Grew :: struct {
-	committed_pages:     u64,
-	commits:             u64,
-	reservation_pages:   u64,
-	pushes:              u64,
+	committed_pages: u64,
+	commits:         u64,
+	reservation_pages: u64,
+	pushes: u64,
 	budget_pages_before: u64,
 	budget_pages_after:  u64,
 }

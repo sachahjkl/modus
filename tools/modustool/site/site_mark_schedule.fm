@@ -23,11 +23,13 @@ SITE_MARK_CHECK_SEED :: 20261114
 SITE_MARK_CHECK_STEP_COUNT :: 2 * mark.ANIMATION_COUNT + 3
 
 site_mark_check_steps :: proc() -> []mark.Play_Step {
-	steps := rt.alloc_slice(mark.Play_Step, SITE_MARK_CHECK_STEP_COUNT)
-	memory := mark.ORDER_MEMORY_EMPTY
-	generator := mark.Number_Generator{state = SITE_MARK_CHECK_SEED}
-	for i in 0 ..< len(steps) {
+	steps     := rt.alloc_slice(mark.Play_Step, SITE_MARK_CHECK_STEP_COUNT)
+	memory    := mark.ORDER_MEMORY_EMPTY
+	generator := mark.Number_Generator {state = SITE_MARK_CHECK_SEED}
+
+	for i in 0..<len(steps) {
 		steps[i] = mark.play_step(&memory, &generator)
 	}
+
 	return steps
 }

@@ -20,20 +20,20 @@ LEX_ANALYZE_STRING_POOL_BYTES :: 8192
 Lex_Analyzer_Workspace :: struct {
 	diagnostics:      [LEX_ANALYZE_DIAGNOSTICS_LIMIT]Diagnostic_Row,
 	diagnostic_count: int,
-	tokens:           [LEX_ANALYZE_TOKENS_LIMIT]Semantic_Token_Row,
-	token_count:      int,
-	completions:      [LEX_ANALYZE_COMPLETIONS_LIMIT]Completion_Row,
+	tokens:      [LEX_ANALYZE_TOKENS_LIMIT]Semantic_Token_Row,
+	token_count: int,
+	completions: [LEX_ANALYZE_COMPLETIONS_LIMIT]Completion_Row,
 	completion_count: int,
 	definitions:      [LEX_ANALYZE_DEFINITIONS_LIMIT]Definition_Span,
 	definition_count: int,
-	hovers:           [LEX_ANALYZE_HOVERS_LIMIT]Hover_Entry,
-	hover_count:      int,
-	bindings:         [LEX_ANALYZE_BINDINGS_LIMIT]Lex_Binding_Record,
-	binding_count:    int,
-	delim_stack:      [LEX_ANALYZE_DELIM_DEPTH_LIMIT]Lex_Delimiter_Frame,
-	delim_depth:      int,
-	strings:          [LEX_ANALYZE_STRING_POOL_BYTES]u8,
-	string_used:      int,
+	hovers:        [LEX_ANALYZE_HOVERS_LIMIT]Hover_Entry,
+	hover_count:   int,
+	bindings:      [LEX_ANALYZE_BINDINGS_LIMIT]Lex_Binding_Record,
+	binding_count: int,
+	delim_stack:   [LEX_ANALYZE_DELIM_DEPTH_LIMIT]Lex_Delimiter_Frame,
+	delim_depth:   int,
+	strings:       [LEX_ANALYZE_STRING_POOL_BYTES]u8,
+	string_used:   int,
 }
 
 @(private = "file")
@@ -60,11 +60,13 @@ pool_append :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, text: string) ->
 	if len(text) > len(ws.strings) - ws.string_used {
 		return 0, 0, false
 	}
-	off = u32(ws.string_used)
+	off    = u32(ws.string_used)
 	length = u32(len(text))
-	for index in 0 ..< len(text) {
+
+	for index in 0..<len(text) {
 		ws.strings[ws.string_used + index] = text[index]
 	}
+
 	ws.string_used += len(text)
 	return off, length, true
 }
@@ -93,10 +95,10 @@ push_diagnostic :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, start, end, 
 		return false
 	}
 	ws.diagnostics[ws.diagnostic_count] = {
-		start_offset   = start,
-		end_offset     = end,
-		line           = line,
-		column         = column,
+		start_offset = start,
+		end_offset   = end,
+		line         = line,
+		column       = column,
 		severity_word  = u32(severity),
 		message_offset = off,
 		message_bytes  = count,
@@ -206,12 +208,14 @@ binding_find :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, source: string,
 			return item, true
 		}
 	}
+
 	return {}, false
 }
 
 @(private = "file")
 next_non_space_byte :: proc "contextless" (source: string, from: int) -> (ch: u8, at: int, ok: bool) {
 	pos := from
+
 	for pos < len(source) {
 		c := source[pos]
 		if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
@@ -219,6 +223,7 @@ next_non_space_byte :: proc "contextless" (source: string, from: int) -> (ch: u8
 		}
 		pos += 1
 	}
+
 	return 0, pos, false
 }
 
@@ -233,13 +238,13 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 		return 0, .Bad_Size
 	}
 	ws.diagnostic_count = 0
-	ws.token_count = 0
+	ws.token_count      = 0
 	ws.completion_count = 0
 	ws.definition_count = 0
-	ws.hover_count = 0
-	ws.binding_count = 0
-	ws.delim_depth = 0
-	ws.string_used = 0
+	ws.hover_count      = 0
+	ws.binding_count    = 0
+	ws.delim_depth      = 0
+	ws.string_used      = 0
 
 	// Seed static Lex keyword completions so empty or partial buffers still offer completions.
 	_ = push_completion(ws, .Keyword, "let", "Bind local pure values")
@@ -249,23 +254,23 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 	_ = push_completion(ws, .Command, "here", "Current source content tree hash")
 	_ = push_completion(ws, .Unit, "MiB", "Mebibyte size unit")
 
-	in_let_header := false
+	in_let_header   := false
 	let_brace_depth := 0
 	prev_was_number := false
-	pos := 0
-	line := u32(1)
+	pos    := 0
+	line   := u32(1)
 	column := u32(1)
 
 	for pos < len(source) {
 		ch := source[pos]
 		if ch == ' ' || ch == '\t' || ch == '\r' {
-			pos += 1
+			pos    += 1
 			column += 1
 			continue
 		}
 		if ch == '\n' {
-			pos += 1
-			line += 1
+			pos   += 1
+			line  += 1
 			column = 1
 			prev_was_number = false
 			continue
@@ -274,10 +279,12 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 		// Line comment: // ...
 		if ch == '/' && pos + 1 < len(source) && source[pos + 1] == '/' {
 			start := pos
+
 			for pos < len(source) && source[pos] != '\n' {
-				pos += 1
+				pos    += 1
 				column += 1
 			}
+
 			if !push_token(ws, u32(start), u32(pos - start), .Comment) {
 				return 0, .Capacity_Exceeded
 			}
@@ -287,29 +294,31 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 
 		// String literal: "..."
 		if ch == '"' {
-			start := pos
+			start      := pos
 			start_line := line
-			start_col := column
-			pos += 1
-			column += 1
-			closed := false
+			start_col  := column
+			pos        += 1
+			column     += 1
+			closed     := false
+
 			for pos < len(source) {
 				c := source[pos]
 				if c == '\\' && pos + 1 < len(source) {
-					pos += 2
+					pos    += 2
 					column += 2
 					continue
 				}
 				if c == '\n' {
 					break
 				}
-				pos += 1
+				pos    += 1
 				column += 1
 				if c == '"' {
 					closed = true
 					break
 				}
 			}
+
 			if !push_token(ws, u32(start), u32(pos - start), .Text_Literal) {
 				return 0, .Capacity_Exceeded
 			}
@@ -326,13 +335,15 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 		if ch == '.' && pos + 1 < len(source) && is_ident_start(source[pos + 1]) {
 			prev_is_expr := pos > 0 && (is_ident_part(source[pos - 1]) || source[pos - 1] == ')' || source[pos - 1] == ']')
 			if !prev_is_expr {
-				start := pos
-				pos += 1
+				start  := pos
+				pos    += 1
 				column += 1
+
 				for pos < len(source) && is_ident_part(source[pos]) {
-					pos += 1
+					pos    += 1
 					column += 1
 				}
+
 				if !push_token(ws, u32(start), u32(pos - start), .Enum_Member) {
 					return 0, .Capacity_Exceeded
 				}
@@ -344,15 +355,18 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 		// Number literal: digits (with optional decimal fraction).
 		if ch >= '0' && ch <= '9' {
 			start := pos
+
 			for pos < len(source) && (source[pos] >= '0' && source[pos] <= '9') {
-				pos += 1
+				pos    += 1
 				column += 1
 			}
+
 			if pos + 1 < len(source) && source[pos] == '.' && source[pos + 1] >= '0' && source[pos + 1] <= '9' {
-				pos += 1
+				pos    += 1
 				column += 1
+
 				for pos < len(source) && (source[pos] >= '0' && source[pos] <= '9') {
-					pos += 1
+					pos    += 1
 					column += 1
 				}
 			}
@@ -365,28 +379,32 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 
 		// Identifier, keyword, unit, or blake3:<64-hex> hash literal.
 		if is_ident_start(ch) {
-			start := pos
+			start      := pos
 			start_line := line
-			start_col := column
+			start_col  := column
+
 			for pos < len(source) && is_ident_part(source[pos]) {
-				pos += 1
+				pos    += 1
 				column += 1
 			}
+
 			word := source[start:pos]
 
 			// Check for blake3:<hex> hash literal.
 			if word == "blake3" && pos < len(source) && source[pos] == ':' {
-				pos += 1
-				column += 1
+				pos       += 1
+				column    += 1
 				hex_start := pos
+
 				for pos < len(source) && is_ident_part(source[pos]) {
-					pos += 1
+					pos    += 1
 					column += 1
 				}
-				hex_text := source[hex_start:pos]
+
+				hex_text  := source[hex_start:pos]
 				valid_hex := len(hex_text) == 64
 				if valid_hex {
-					for i in 0 ..< len(hex_text) {
+					for i in 0..<len(hex_text) {
 						if !is_hex_lower(hex_text[i]) {
 							valid_hex = false
 							break
@@ -416,7 +434,7 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 
 			if is_lex_keyword(word) {
 				if word == "let" {
-					in_let_header = true
+					in_let_header   = true
 					let_brace_depth = ws.delim_depth
 				} else if word == "in" && in_let_header && ws.delim_depth == let_brace_depth {
 					in_let_header = false
@@ -492,11 +510,11 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 		if pos + 1 < len(source) {
 			next := source[pos + 1]
 			if (ch == '|' && next == '>') || (ch == '=' && next == '>') || (ch == '?' && next == '?') ||
-				(ch == '=' && next == '=') || (ch == '!' && next == '=') || (ch == '<' && next == '=') || (ch == '>' && next == '=') {
+			(ch == '=' && next == '=') || (ch == '!' && next == '=') || (ch == '<' && next == '=') || (ch == '>' && next == '=') {
 				if !push_token(ws, u32(pos), 2, .Operator) {
 					return 0, .Capacity_Exceeded
 				}
-				pos += 2
+				pos    += 2
 				column += 2
 				continue
 			}
@@ -517,14 +535,14 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 			if !push_token(ws, u32(pos), 1, .Punctuation) {
 				return 0, .Capacity_Exceeded
 			}
-			pos += 1
+			pos    += 1
 			column += 1
 			continue
 		}
 
 		// Closing delimiters checked against top of stack.
 		if ch == '}' || ch == ']' || ch == ')' {
-			expected_open: u8 = ch == '}' ? '{' : (ch == ']' ? '[' : '(')
+			expected_open: u8 = ch == '}' ?'{': (ch == ']' ?'[': '(')
 			if ws.delim_depth == 0 || ws.delim_stack[ws.delim_depth - 1].open_char != expected_open {
 				if !push_diagnostic(ws, u32(pos), u32(pos + 1), line, column, .Error, "unmatched closing delimiter") {
 					return 0, .Capacity_Exceeded
@@ -535,7 +553,7 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 			if !push_token(ws, u32(pos), 1, .Punctuation) {
 				return 0, .Capacity_Exceeded
 			}
-			pos += 1
+			pos    += 1
 			column += 1
 			continue
 		}
@@ -550,7 +568,7 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 				return 0, .Capacity_Exceeded
 			}
 		}
-		pos += 1
+		pos    += 1
 		column += 1
 	}
 
@@ -562,14 +580,14 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 		}
 	}
 
-	tables := Snapshot_Tables{
+	tables := Snapshot_Tables {
 		document_generation = generation,
 		diagnostics         = ws.diagnostics[:ws.diagnostic_count],
-		tokens              = ws.tokens[:ws.token_count],
-		completions         = ws.completions[:ws.completion_count],
-		definitions         = ws.definitions[:ws.definition_count],
-		hovers              = ws.hovers[:ws.hover_count],
-		strings             = ws.strings[:ws.string_used],
+		tokens      = ws.tokens[:ws.token_count],
+		completions = ws.completions[:ws.completion_count],
+		definitions = ws.definitions[:ws.definition_count],
+		hovers      = ws.hovers[:ws.hover_count],
+		strings     = ws.strings[:ws.string_used],
 	}
 	return snapshot_encode(tables, out)
 }

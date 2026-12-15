@@ -28,7 +28,8 @@ site_color :: proc(color: graphics.Color) -> string {
 site_svg_data_address :: proc(svg: string) -> string {
 	b := rt.sb_make()
 	rt.sb_write(&b, "data:image/svg+xml,")
-	for index in 0 ..< len(svg) {
+
+	for index in 0..<len(svg) {
 		switch svg[index] {
 		case '%':
 			rt.sb_write(&b, "%25")
@@ -45,6 +46,7 @@ site_svg_data_address :: proc(svg: string) -> string {
 			rt.sb_write_byte(&b, svg[index])
 		}
 	}
+
 	return rt.sb_str(&b)
 }
 
@@ -72,7 +74,7 @@ Site_Colors :: struct {
 // The dark form: the tokens of the dark appearance of the system.
 site_dark_colors :: proc() -> Site_Colors {
 	tokens := graphics.color_tokens_of(.Dark)
-	return Site_Colors{background = tokens.background, card_top = tokens.card_top, card_bottom = tokens.card_bottom, track = tokens.track, text = tokens.text, dim = tokens.dim, line = tokens.title, match = tokens.boot_program}
+	return Site_Colors {background = tokens.background, card_top = tokens.card_top, card_bottom = tokens.card_bottom, track = tokens.track, text = tokens.text, dim = tokens.dim, line = tokens.title, match = tokens.boot_program}
 }
 
 // The light form: the tokens of the light appearance of the system, which
@@ -83,15 +85,15 @@ site_dark_colors :: proc() -> Site_Colors {
 site_light_colors :: proc() -> Site_Colors {
 	tokens := graphics.color_tokens_of(.Light)
 	return Site_Colors {
-		background = tokens.background,
-		card_top = tokens.card_top,
+		background  = tokens.background,
+		card_top    = tokens.card_top,
 		card_bottom = tokens.card_bottom,
-		track = tokens.track,
-		text = tokens.text,
-		dim = tokens.dim,
-		line = tokens.title,
+		track       = tokens.track,
+		text        = tokens.text,
+		dim         = tokens.dim,
+		line        = tokens.title,
 		// The accent at half its light keeps its contrast on white.
-		match = graphics.shade(graphics.DARK_BOOT_PROGRAM, 50),
+		match    = graphics.shade(graphics.DARK_BOOT_PROGRAM, 50),
 		on_light = true,
 	}
 }
@@ -110,6 +112,7 @@ site_colors_write :: proc(builder: ^strings.Builder, colors: Site_Colors) {
 	site_variable(builder, "line", colors.line)
 	site_variable(builder, "match", colors.match)
 	rt.sb_write(builder, "}\n")
+
 	for accent in site_accents {
 		rt.sb_write(builder, ".")
 		rt.sb_write(builder, accent.class_name)
@@ -117,7 +120,7 @@ site_colors_write :: proc(builder: ^strings.Builder, colors: Site_Colors) {
 		site_variable(builder, "accent", accent.color)
 		// On the light background an accent as text has too little
 		// contrast: the titles take the text color there.
-		site_variable(builder, "accent-text", colors.on_light ? colors.text : accent.color)
+		site_variable(builder, "accent-text", colors.on_light ?colors.text: accent.color)
 		// A form that carries a fact in the accent: a segment, a bar.
 		site_variable(builder, "accent-graphic", site_accent_graphic_color(accent, colors.on_light))
 		site_variable(builder, "border-top", graphics.mix(colors.card_top, accent.color, site_percent(28)))
@@ -839,7 +842,7 @@ SITE_SCROLL_RULES :: `
 // site_scroll_colors gives the colors of the scroll bars of one form: the
 // table of the scroll bar of the system (src/library/modus/graphics/scroll_bar.fm).
 site_scroll_colors :: proc(light: bool) -> graphics.Scroll_Bar_Colors {
-	return light ? graphics.scroll_bar_colors_light : graphics.scroll_bar_colors_dark
+	return light ?graphics.scroll_bar_colors_light: graphics.scroll_bar_colors_dark
 }
 
 // The least length of a thumb of the site: a style sheet cannot remove the
@@ -852,7 +855,8 @@ SITE_SCROLL_THUMB_LEAST :: graphics.SCROLL_BAR_GRIP_THUMB_LEAST + 1
 site_scroll_gradient :: proc(builder: ^strings.Builder, name: string, vertical: bool, colors: []graphics.Color, percents: []int) {
 	rt.sb_write(builder, "  --")
 	rt.sb_write(builder, name)
-	rt.sb_write(builder, vertical ? "-vertical: linear-gradient(to right" : "-horizontal: linear-gradient(to bottom")
+	rt.sb_write(builder, vertical ?"-vertical: linear-gradient(to right": "-horizontal: linear-gradient(to bottom")
+
 	for color, index in colors {
 		rt.sb_write(builder, ", ")
 		rt.sb_write(builder, site_color(color))
@@ -860,6 +864,7 @@ site_scroll_gradient :: proc(builder: ^strings.Builder, name: string, vertical: 
 		rt.sb_write_int(builder, percents[index])
 		rt.sb_write(builder, "%")
 	}
+
 	rt.sb_write(builder, ");\n")
 }
 
@@ -881,9 +886,9 @@ Site_Scroll_Direction :: enum {
 }
 
 site_scroll_direction_names := [Site_Scroll_Direction]string {
-	.Up    = "up",
-	.Down  = "down",
-	.Left  = "left",
+	.Up = "up",
+	.Down = "down",
+	.Left = "left",
 	.Right = "right",
 }
 
@@ -896,11 +901,11 @@ site_scroll_arrow_svg :: proc(direction: Site_Scroll_Direction, color: graphics.
 	BASE :: graphics.SCROLL_BAR_TRIANGLE_BASE
 	HEIGHT :: graphics.SCROLL_BAR_TRIANGLE_HEIGHT
 	along_margin := (SIDE - HEIGHT) / 2
-	across_from := (SIDE - BASE) / 2
-	across_to := across_from + BASE
+	across_from  := (SIDE - BASE) / 2
+	across_to    := across_from + BASE
 	// SIDE is odd, so the middle line sits at SIDE / 2 + 0.5.
 	mid_whole := SIDE / 2
-	b := rt.sb_make()
+	b         := rt.sb_make()
 	rt.sb_write(&b, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
 	rt.sb_write_int(&b, SIDE)
 	rt.sb_write(&b, "\" height=\"")
@@ -1001,7 +1006,8 @@ site_scroll_grip_svg :: proc(vertical: bool, color: graphics.Color) -> string {
 		rt.sb_write(&b, "\" shape-rendering=\"crispEdges\" fill=\"")
 		rt.sb_write(&b, site_color(color))
 		rt.sb_write(&b, "\">")
-		for line in 0 ..< graphics.SCROLL_BAR_GRIP_LINES {
+
+		for line in 0..<graphics.SCROLL_BAR_GRIP_LINES {
 			rt.sb_write(&b, "<rect x=\"0\" y=\"")
 			rt.sb_write_int(&b, line * graphics.SCROLL_BAR_GRIP_LINE_STEP)
 			rt.sb_write(&b, "\" width=\"")
@@ -1020,7 +1026,8 @@ site_scroll_grip_svg :: proc(vertical: bool, color: graphics.Color) -> string {
 		rt.sb_write(&b, "\" shape-rendering=\"crispEdges\" fill=\"")
 		rt.sb_write(&b, site_color(color))
 		rt.sb_write(&b, "\">")
-		for line in 0 ..< graphics.SCROLL_BAR_GRIP_LINES {
+
+		for line in 0..<graphics.SCROLL_BAR_GRIP_LINES {
 			rt.sb_write(&b, "<rect x=\"")
 			rt.sb_write_int(&b, line * graphics.SCROLL_BAR_GRIP_LINE_STEP)
 			rt.sb_write(&b, "\" y=\"0\" width=\"1\" height=\"")
@@ -1063,8 +1070,9 @@ site_scroll_variables :: proc(builder: ^strings.Builder, light: bool) {
 	rt.sb_write(builder, "%);\n")
 	track_percents := graphics.SCROLL_BAR_TRACK_STOP_PERCENTS
 	thumb_percents := graphics.SCROLL_BAR_THUMB_STOP_PERCENTS
-	arrow_percents := [2]int{0, 100}
-	verticals := [2]bool{true, false}
+	arrow_percents := [2]int {0, 100}
+	verticals      := [2]bool {true, false}
+
 	for vertical in verticals {
 		site_scroll_gradient(builder, "scroll-track", vertical, colors.track[:], track_percents[:])
 		site_scroll_gradient(builder, "scroll-thumb", vertical, colors.thumb_rest[:], thumb_percents[:])
@@ -1073,11 +1081,13 @@ site_scroll_variables :: proc(builder: ^strings.Builder, light: bool) {
 		site_scroll_gradient(builder, "scroll-arrow-hot", vertical, colors.arrow_hot[:], arrow_percents[:])
 		site_scroll_gradient(builder, "scroll-arrow-pressed", vertical, colors.arrow_pressed[:], arrow_percents[:])
 	}
+
 	for direction in Site_Scroll_Direction {
 		name := site_scroll_direction_names[direction]
 		site_scroll_address_write(builder, foundation.join("scroll-arrow-", name), site_scroll_arrow_svg(direction, colors.triangle))
 		site_scroll_address_write(builder, foundation.join("scroll-arrow-", name, "-hot"), site_scroll_arrow_svg(direction, colors.triangle_hot))
 	}
+
 	site_scroll_address_write(builder, "scroll-grip-vertical", site_scroll_grip_svg(true, colors.grip))
 	site_scroll_address_write(builder, "scroll-grip-vertical-lit", site_scroll_grip_svg(true, colors.grip_lit))
 	site_scroll_address_write(builder, "scroll-grip-horizontal", site_scroll_grip_svg(false, colors.grip))
@@ -1089,9 +1099,9 @@ site_scroll_variables :: proc(builder: ^strings.Builder, light: bool) {
 // line color, darker, under white text: the same in both forms), and the
 // placeholder of the search field, on the track color.
 site_polish_colors :: proc(light: bool) -> (selection, selection_text, placeholder: graphics.Color) {
-	selection = graphics.shade(graphics.DARK_TITLE, 70)
+	selection      = graphics.shade(graphics.DARK_TITLE, 70)
 	selection_text = graphics.COLOR_WHITE
-	placeholder = light ? site_light_colors().dim : graphics.shade(graphics.DARK_DIM, 115)
+	placeholder    = light ?site_light_colors().dim: graphics.shade(graphics.DARK_DIM, 115)
 	return selection, selection_text, placeholder
 }
 

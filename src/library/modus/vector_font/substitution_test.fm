@@ -11,10 +11,10 @@ _rt :: #import "base:runtime"
 // default language system, one feature "zero", one lookup, one subtable.
 @(private = "file")
 Gsub_Form :: struct {
-	extension:       bool, // A lookup of type 7 that holds the type 1.
-	format:          int, // 1: a delta of 10; 2: a list with the substitute 304.
+	extension: bool, // A lookup of type 7 that holds the type 1.
+	format:    int, // 1: a delta of 10; 2: a list with the substitute 304.
 	coverage_format: int, // 1: a list of glyphs; 2: a range of glyphs.
-	script:          Feature_Tag,
+	script: Feature_Tag,
 }
 
 @(private = "file")
@@ -59,7 +59,7 @@ gsub_of :: proc(arena: ^memory.Arena, form: Gsub_Form) -> []u8 {
 	// Lookup list at 44: one lookup at 48.
 	put_big_endian(&bytes, 1)
 	put_big_endian(&bytes, 4)
-	put_big_endian(&bytes, form.extension ? 7 : 1) // Lookup at 48.
+	put_big_endian(&bytes, form.extension ?7: 1) // Lookup at 48.
 	put_big_endian(&bytes, 0)
 	put_big_endian(&bytes, 1)
 	put_big_endian(&bytes, 8) // Its subtable at 56.
@@ -69,7 +69,7 @@ gsub_of :: proc(arena: ^memory.Arena, form: Gsub_Form) -> []u8 {
 		put_big_endian(&bytes, 0)
 		put_big_endian(&bytes, 8)
 	}
-	coverage_offset := form.format == 1 ? 6 : 8
+	coverage_offset := form.format == 1 ?6: 8
 	put_big_endian(&bytes, form.format)
 	put_big_endian(&bytes, coverage_offset)
 	if form.format == 1 {
@@ -103,16 +103,17 @@ font_with_gsub :: proc(table: []u8, glyph_count := 400) -> Font_File {
 a_single_substitution_in_each_form :: proc(t: ^testing.T) {
 	backing: [4096]u8
 	arena := memory.arena_make(backing[:])
-	forms := Gsub_Form .[
+	forms := Gsub_Form.[
 		{false, 1, 1, {'D', 'F', 'L', 'T'}},
 		{false, 2, 1, {'D', 'F', 'L', 'T'}},
 		{false, 1, 2, {'l', 'a', 't', 'n'}},
 		{true, 2, 2, {'D', 'F', 'L', 'T'}},
 	]
+
 	for form in forms {
 		memory.arena_clear(&arena)
 		table := gsub_of(&arena, form)
-		font := font_with_gsub(table)
+		font  := font_with_gsub(table)
 		substitute, problem := single_substitution(&font, {'z', 'e', 'r', 'o'}, 294)
 		testing.expect(t, problem == .None && substitute == 304, "single substitution form failed")
 		// A glyph that the coverage does not have, and another feature.
@@ -121,10 +122,11 @@ a_single_substitution_in_each_form :: proc(t: ^testing.T) {
 		_, other_feature := single_substitution(&font, {'s', 's', '0', '1'}, 294)
 		testing.expect_value(t, other_feature, Font_Problem.No_Feature)
 	}
+
 	// A script that is neither DFLT nor latn: no feature.
 	memory.arena_clear(&arena)
-	table := gsub_of(&arena, {false, 1, 1, {'c', 'y', 'r', 'l'}})
-	font := font_with_gsub(table)
+	table      := gsub_of(&arena, {false, 1, 1, {'c', 'y', 'r', 'l'}})
+	font       := font_with_gsub(table)
 	_, problem := single_substitution(&font, {'z', 'e', 'r', 'o'}, 294)
 	testing.expect_value(t, problem, Font_Problem.No_Feature)
 	// A font with no table GSUB.
@@ -141,13 +143,13 @@ a_single_substitution_in_each_form :: proc(t: ^testing.T) {
 a_damaged_substitution_table :: proc(t: ^testing.T) {
 	backing: [4096]u8
 	arena := memory.arena_make(backing[:])
-	good := gsub_of(&arena, {false, 1, 1, {'D', 'F', 'L', 'T'}})
+	good  := gsub_of(&arena, {false, 1, 1, {'D', 'F', 'L', 'T'}})
 	Damage :: struct {
 		offset: int,
 		value:  int,
 		kind:   Font_Problem,
 	}
-	damages := Damage .[
+	damages := Damage.[
 		{0, 2, .Unknown_Format}, // major version 2
 		{6, 0xFFFF, .Too_Short}, // the feature list past the end
 		{28, 3, .Unknown_Format}, // the feature index 3 of a list of 1
@@ -159,26 +161,30 @@ a_damaged_substitution_table :: proc(t: ^testing.T) {
 	]
 	table, allocated := memory.arena_allocate_slice(&arena, u8, len(good))
 	testing.expect(t, allocated)
+
 	for damage in damages {
 		copy(table, good)
-		table[damage.offset] = u8(damage.value >> 8)
+		table[damage.offset]     = u8(damage.value >> 8)
 		table[damage.offset + 1] = u8(damage.value)
-		font := font_with_gsub(table)
+		font       := font_with_gsub(table)
 		_, problem := single_substitution(&font, {'z', 'e', 'r', 'o'}, 294)
 		testing.expect(t, problem == damage.kind, "unexpected damage refusal")
 	}
+
 	// A substitute past the glyphs of the font.
-	few := font_with_gsub(good, 300)
+	few     := font_with_gsub(good, 300)
 	_, past := single_substitution(&few, {'z', 'e', 'r', 'o'}, 294)
 	testing.expect_value(t, past, Font_Problem.Unknown_Format)
+
 	// The table cut at each length: never a substitute.
-	for length in 1 ..< len(good) {
-		cut := font_with_gsub(good[:length])
+	for length in 1..<len(good) {
+		cut        := font_with_gsub(good[:length])
 		_, problem := single_substitution(&cut, {'z', 'e', 'r', 'o'}, 294)
 		testing.expect(t, problem != .None, "cut GSUB table must not substitute")
 	}
+
 	// A table that the directory places past the end of the file.
-	outside := font_with_gsub(good)
+	outside     := font_with_gsub(good)
 	outside.gsub = {len(good) - 2, 10}
 	_, outside_problem := single_substitution(&outside, {'z', 'e', 'r', 'o'}, 294)
 	testing.expect_value(t, outside_problem, Font_Problem.Too_Short)
@@ -189,12 +195,13 @@ a_damaged_substitution_table :: proc(t: ^testing.T) {
 // contours (24 points in Regular, 26 in SemiBold), like the capital O.
 @(test)
 the_zero_of_the_paper_mono_subsets :: proc(t: ^testing.T) {
-	subsets := [2][]u8{#load("../../../../resources/fonts/paper_mono.ttf"), #load("../../../../resources/fonts/paper_mono_semibold.ttf")}
-	raw := _rt.heap_alloc(size_of(Render_Memory))
+	subsets := [2][]u8 {#load("../../../../resources/fonts/paper_mono.ttf"), #load("../../../../resources/fonts/paper_mono_semibold.ttf")}
+	raw     := _rt.heap_alloc(size_of(Render_Memory))
 	defer _rt.heap_free(raw)
 	memory.bytes_zero(([^]u8)(raw)[:size_of(Render_Memory)])
 	render_memory := (^Render_Memory)(raw)
-	outline := Outline{points = render_memory.points[:], contour_ends = render_memory.contours[:]}
+	outline       := Outline {points = render_memory.points[:], contour_ends = render_memory.contours[:]}
+
 	for bytes in subsets {
 		font, problem := font_open(bytes)
 		testing.expect_value(t, problem, Font_Problem.None)

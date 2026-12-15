@@ -76,21 +76,21 @@ Site_Search_Kind_Description :: struct {
 // mark of what a license grants. A module and an entry module share the look of
 // the one page that lists both.
 site_search_kinds := [Site_Search_Kind]Site_Search_Kind_Description {
-	.Page            = {name = "page", value_kind = .File, folder = ""},
-	.Module          = {name = "module", value_kind = .Module, folder = SITE_MODULES_FOLDER},
-	.Entry_Module    = {name = "entry module", value_kind = .Module, folder = SITE_MODULES_FOLDER},
-	.Export          = {name = "export", value_kind = .Operation, folder = ""},
-	.Operation       = {name = "operation", value_kind = .Operation, folder = SITE_OPERATIONS_FOLDER},
-	.Error_Kind      = {name = "error kind", value_kind = .Status, folder = SITE_ERRORS_FOLDER},
+	.Page = {name = "page", value_kind = .File, folder = ""},
+	.Module = {name = "module", value_kind = .Module, folder = SITE_MODULES_FOLDER},
+	.Entry_Module = {name = "entry module", value_kind = .Module, folder = SITE_MODULES_FOLDER},
+	.Export = {name = "export", value_kind = .Operation, folder = ""},
+	.Operation = {name = "operation", value_kind = .Operation, folder = SITE_OPERATIONS_FOLDER},
+	.Error_Kind = {name = "error kind", value_kind = .Status, folder = SITE_ERRORS_FOLDER},
 	.Console_Command = {name = "console command", value_kind = .Command, folder = SITE_CONSOLE_FOLDER},
-	.Term            = {name = "term", value_kind = .Term, folder = SITE_GLOSSARY_FOLDER},
-	.Guide_Section   = {name = "guide section", value_kind = .Guide, folder = SITE_GUIDE_FOLDER},
-	.Property        = {name = "property", value_kind = .Status, folder = SITE_STATUS_FOLDER},
-	.News            = {name = "news entry", value_kind = .Time, folder = SITE_NEWS_FOLDER},
-	.Release         = {name = "release", value_kind = .Version, folder = SITE_RELEASES_FOLDER},
-	.License_Row     = {name = "license row", value_kind = .Grant, folder = SITE_LICENSES_FOLDER},
-	.Type            = {name = "type", value_kind = .Type, folder = SITE_TYPES_FOLDER},
-	.Roadmap_Entry   = {name = "roadmap entry", value_kind = .Status, folder = SITE_ROADMAP_FOLDER},
+	.Term = {name = "term", value_kind = .Term, folder = SITE_GLOSSARY_FOLDER},
+	.Guide_Section = {name = "guide section", value_kind = .Guide, folder = SITE_GUIDE_FOLDER},
+	.Property = {name = "property", value_kind = .Status, folder = SITE_STATUS_FOLDER},
+	.News = {name = "news entry", value_kind = .Time, folder = SITE_NEWS_FOLDER},
+	.Release = {name = "release", value_kind = .Version, folder = SITE_RELEASES_FOLDER},
+	.License_Row = {name = "license row", value_kind = .Grant, folder = SITE_LICENSES_FOLDER},
+	.Type = {name = "type", value_kind = .Type, folder = SITE_TYPES_FOLDER},
+	.Roadmap_Entry = {name = "roadmap entry", value_kind = .Status, folder = SITE_ROADMAP_FOLDER},
 }
 
 // site_search_kind_words gives the name of a kind of entry for a count:
@@ -114,7 +114,7 @@ site_search_kind_page :: proc(site: ^Site, kind: Site_Search_Kind) -> string {
 		return ""
 	}
 	page := site_page_file(folder)
-	return site_page_exists(site, page) ? page : ""
+	return site_page_exists(site, page) ?page: ""
 }
 
 Site_Search_Entry :: struct {
@@ -144,7 +144,7 @@ Site_Search_Match_Order :: struct {
 	score: int,
 }
 
-site_search_match_names := Site_Search_Match_Name .[
+site_search_match_names := Site_Search_Match_Name.[
 	{"system", "monitor.processes", 0},
 	{"system", "monitor.counts", 0},
 	{"system", "monitor.count", 0},
@@ -188,7 +188,7 @@ site_search_match_names := Site_Search_Match_Name .[
 	{"tie", "set.long_name", 3},
 ]
 
-site_search_match_orders := Site_Search_Match_Order .[
+site_search_match_orders := Site_Search_Match_Order.[
 	{"system", "mcnt", "monitor.count", 123},
 	{"system", "mcnt", "monitor.counts", 123},
 	{"system", "mcnt", "monitor.counts_named", 123},
@@ -240,7 +240,7 @@ Site_Search_Kind_Case :: struct {
 	first:  string,
 }
 
-site_search_kind_cases := Site_Search_Kind_Case .[
+site_search_kind_cases := Site_Search_Kind_Case.[
 	{"tie", "set", -1, "1:2 2:1 3:1", 4, "set.long_name"},
 	{"tie", "set", 1, "1:2 2:1 3:1", 2, "alpha.set"},
 	{"tie", "set", 2, "1:2 2:1 3:1", 1, "beta.set"},
@@ -261,7 +261,7 @@ Site_Search_Segment_Case :: struct {
 	segments: string,
 }
 
-site_search_segment_cases := Site_Search_Segment_Case .[
+site_search_segment_cases := Site_Search_Segment_Case.[
 	{"3 0 1", "0:746 746:0 746:254"},
 	{"1 1000", "0:8 8:992"},
 	{"2 3 5", "0:203 203:300 503:497"},
@@ -277,17 +277,20 @@ site_search_cut :: proc(text: string, limit: int) -> string {
 		return text
 	}
 	end := max(limit - len("..."), 0)
+
 	for end > 0 && (text[end] & 0xC0) == 0x80 {
 		end -= 1
 	}
+
 	return foundation.join(rt.str_trim_right_space(text[:end]), "...")
 }
 
 // site_search_plain gives the plain text of a line of Markdown: the text of
 // code spans, bold and links with no marks, the spaces made single.
 site_search_plain :: proc(text: string) -> string {
-	b := rt.sb_make()
+	b     := rt.sb_make()
 	index := 0
+
 	for index < len(text) {
 		character := text[index]
 		if character == '`' {
@@ -303,7 +306,7 @@ site_search_plain :: proc(text: string) -> string {
 		}
 		is_picture := character == '!' && index + 1 < len(text) && text[index + 1] == '['
 		if character == '[' || is_picture {
-			open := is_picture ? index + 1 : index
+			open := is_picture ?index + 1: index
 			if closing := rt.str_index_byte(text[open + 1:], ']'); closing >= 0 {
 				after := open + 1 + closing + 1
 				if after < len(text) && text[after] == '(' {
@@ -315,9 +318,10 @@ site_search_plain :: proc(text: string) -> string {
 				}
 			}
 		}
-		rt.sb_write_byte(&b, character == '\t' || character == '\n' || character == '\r' ? ' ' : character)
+		rt.sb_write_byte(&b, character == '\t' || character == '\n' || character == '\r' ?' ': character)
 		index += 1
 	}
+
 	words := rt.str_fields(rt.sb_str(&b))
 	return rt.str_join(words, " ")
 }
@@ -325,7 +329,7 @@ site_search_plain :: proc(text: string) -> string {
 // site_search_add appends one entry, with its title and its text made plain
 // and cut to their bounds.
 site_search_add :: proc(entries: ^collections.Array(Site_Search_Entry), title, page, anchor: string, kind: Site_Search_Kind, text: string) {
-	rt.arr_push(entries, Site_Search_Entry{title = site_search_cut(site_search_plain(title), SITE_SEARCH_TITLE_LIMIT), page = page, anchor = anchor, kind = kind, text = site_search_cut(site_search_plain(text), SITE_SEARCH_TEXT_LIMIT)})
+	rt.arr_push(entries, Site_Search_Entry {title = site_search_cut(site_search_plain(title), SITE_SEARCH_TITLE_LIMIT), page = page, anchor = anchor, kind = kind, text = site_search_cut(site_search_plain(text), SITE_SEARCH_TEXT_LIMIT)})
 }
 
 // site_search_entries gives the entries of the index: each page, then the
@@ -334,29 +338,36 @@ site_search_add :: proc(entries: ^collections.Array(Site_Search_Entry), title, p
 // writes; site_search_problems checks it against the written pages.
 site_search_entries :: proc(site: ^Site) -> []Site_Search_Entry {
 	entries := rt.arr_make(Site_Search_Entry)
+
 	for page in rt.arr_slice(&site.pages) {
 		site_search_add(&entries, page.title, page.path, "", .Page, page.description)
 	}
+
 	for item in site.reference.modules {
-		kind: Site_Search_Kind = item.kind == "entry" ? .Entry_Module : .Module
+		kind: Site_Search_Kind = item.kind == "entry" ? .Entry_Module: .Module
 		site_search_add(&entries, item.build.name, item.page, "", kind, site_source_comment_plain(site, item.build.about))
+
 		for export in item.description.exports {
 			site_search_add(&entries, foundation.join(item.build.name, ".", export.name), item.page, foundation.join("export-", foundation.text_slug(export.name)), .Export, foundation.join(site_export_signature(item.description, export), ": ", site_source_comment_plain(site, export.about)))
 		}
 	}
+
 	for operation in site.reference.operations {
 		if operation.member.number != 0 {
 			site_search_add(&entries, operation.member.name, site_page_file(SITE_OPERATIONS_FOLDER), foundation.join("operation-", foundation.text_slug(operation.member.name)), .Operation, site_source_comment_plain(site, operation.text))
 		}
 	}
+
 	for kind in site.reference.error_kinds {
 		if kind.number != 0 {
 			site_search_add(&entries, kind.name, site_page_file(SITE_ERRORS_FOLDER), foundation.join("kind-", foundation.text_slug(kind.name)), .Error_Kind, site_source_comment_plain(site, kind.comment))
 		}
 	}
+
 	// Each type of the contract, by its name and by its name with its
 	// package: a reader looks for "Time_Record" as the code writes it.
 	types_page := site_page_file(SITE_TYPES_FOLDER)
+
 	for type_item in rt.arr_slice(&site.types) {
 		text := site_source_comment_plain(site, type_item.description)
 		if text == "" {
@@ -368,41 +379,52 @@ site_search_entries :: proc(site: ^Site) -> []Site_Search_Entry {
 		}
 		site_search_add(&entries, title, types_page, type_item.id, .Type, text)
 	}
+
 	for command in site.reference.console_commands {
 		site_search_add(&entries, command.name, site_page_file(SITE_CONSOLE_FOLDER), foundation.join("command-", foundation.text_slug(command.name)), .Console_Command, foundation.join(foundation.console_signature(command), ": ", site_source_comment_plain(site, command.about)))
 	}
+
 	for term in site.terms {
 		// The entry of the term, on the page of its group: a result never
 		// passes through the index of the glossary.
 		site_search_add(&entries, term.name, term.page, term.id, .Term, term.definition)
 	}
+
 	for guide in rt.arr_slice(&site.guides) {
 		for heading in guide.headings {
 			if heading.level == 2 || heading.level == 3 {
-				site_search_add(&entries, heading.text, guide.path, heading.id, .Guide_Section, heading.first_paragraph != "" ? heading.first_paragraph : guide.title)
+				site_search_add(&entries, heading.text, guide.path, heading.id, .Guide_Section, heading.first_paragraph != "" ?heading.first_paragraph: guide.title)
 			}
 		}
 	}
+
 	status_page := site_section_page(.Status)
+
 	for property in site.principles.properties {
 		site_search_add(&entries, property.title, status_page, foundation.join("property-", rt.fmt_int(property.number)), .Property, foundation.join(property.status, ". ", property.sentence))
 	}
+
 	for item in site.news {
 		site_search_add(&entries, item.entry.title, site_section_page(.News), item.anchor, .News, site_news_lead(item.entry))
 	}
+
 	for changelog_release in site.changelog.releases {
 		number := checks.release_number_text(changelog_release.number)
-		first := len(changelog_release.entries) > 0 ? checks.entry_joined(changelog_release.entries[0].lines) : ""
+		first  := len(changelog_release.entries) > 0 ?checks.entry_joined(changelog_release.entries[0].lines): ""
 		site_search_add(&entries, number, site_section_page(.Releases), site_release_id(number), .Release, foundation.join(checks.release_moment_shown(changelog_release), ": ", first))
 	}
+
 	system_ids, build_ids := site_license_row_ids(site.licenses)
 	license_page := site_page_file(SITE_LICENSES_FOLDER)
+
 	for row, index in site.licenses.system_rows {
 		site_search_add(&entries, row.what, license_page, system_ids[index], .License_Row, foundation.join(row.license, ", ", row.author))
 	}
+
 	for row, index in site.licenses.build_rows {
 		site_search_add(&entries, row.what, license_page, build_ids[index], .License_Row, foundation.join(row.license, ", ", row.author))
 	}
+
 	site_roadmap_search_add(site, &entries)
 	return rt.arr_slice(&entries)
 }
@@ -412,18 +434,23 @@ site_search_entries :: proc(site: ^Site) -> []Site_Search_Entry {
 // entry, and each entry names a page and an id of that page.
 site_search_problems :: proc(entries: []Site_Search_Entry, written: collections.Map(string, string)) -> []string {
 	problems := rt.arr_make(string)
-	ids := rt.map_str_make(collections.Map(string, bool))
+	ids      := rt.map_str_make(collections.Map(string, bool))
+
 	for item in written.entries {
 		if item.state != .Occupied {
 			continue
 		}
 		page_ids := rt.map_str_make(bool)
+
 		for id in site_attribute_values(item.value, "id=\"") {
 			rt.map_str_set(&page_ids, id, true)
 		}
+
 		rt.map_str_set(&ids, item.key, page_ids)
 	}
+
 	covered := rt.map_str_make(bool)
+
 	for entry in entries {
 		page_ids := rt.map_str_get(&ids, entry.page) or {
 			rt.arr_push(&problems, rt.fmt3("{}: the entry \"{}\" names {}, which is not a page of the site", SITE_SEARCH_INDEX, entry.title, entry.page))
@@ -437,6 +464,7 @@ site_search_problems :: proc(entries: []Site_Search_Entry, written: collections.
 			rt.arr_push(&problems, rt.fmt3("{}: an entry of {}#{} has no title", SITE_SEARCH_INDEX, entry.page, entry.anchor))
 		}
 	}
+
 	for item in written.entries {
 		if item.state != .Occupied {
 			continue
@@ -445,6 +473,7 @@ site_search_problems :: proc(entries: []Site_Search_Entry, written: collections.
 			rt.arr_push(&problems, rt.fmt2("{}: the page {} has no entry", SITE_SEARCH_INDEX, item.key))
 		}
 	}
+
 	return rt.arr_slice(&problems)
 }
 
@@ -458,6 +487,7 @@ site_search_problems :: proc(entries: []Site_Search_Entry, written: collections.
 site_search_index_json :: proc(site: ^Site, entries: []Site_Search_Entry, pages: []Site_Page) -> string {
 	b := rt.sb_make()
 	rt.sb_write(&b, "{\"kinds\":[")
+
 	for kind in Site_Search_Kind {
 		if kind != .Page {
 			rt.sb_write_byte(&b, ',')
@@ -468,19 +498,23 @@ site_search_index_json :: proc(site: ^Site, entries: []Site_Search_Entry, pages:
 		foundation.json_string_write(&b, value_kinds.VALUE_KIND_NAMES[site_search_kinds[kind].value_kind])
 		rt.sb_write_byte(&b, ']')
 	}
+
 	rt.sb_write(&b, "],\n\"pages\":[")
 	page_numbers := rt.map_str_make(int)
+
 	for page, index in pages {
 		rt.map_str_set(&page_numbers, page.path, index)
-		rt.sb_write(&b, index > 0 ? ",\n[" : "\n[")
+		rt.sb_write(&b, index > 0 ?",\n[": "\n[")
 		foundation.json_string_write(&b, site_page_link(site, SITE_PAGE, page.path))
 		rt.sb_write_byte(&b, ',')
 		foundation.json_string_write(&b, page.title)
 		rt.sb_write_byte(&b, ']')
 	}
+
 	rt.sb_write(&b, "],\n\"entries\":[")
+
 	for entry, index in entries {
-		rt.sb_write(&b, index > 0 ? ",\n[" : "\n[")
+		rt.sb_write(&b, index > 0 ?",\n[": "\n[")
 		foundation.json_string_write(&b, entry.title)
 		page_num, _ := rt.map_str_get(&page_numbers, entry.page)
 		rt.sb_write_byte(&b, ',')
@@ -493,6 +527,7 @@ site_search_index_json :: proc(site: ^Site, entries: []Site_Search_Entry, pages:
 		foundation.json_string_write(&b, entry.text)
 		rt.sb_write_byte(&b, ']')
 	}
+
 	rt.sb_write(&b, "]}\n")
 	return rt.sb_str(&b)
 }
@@ -534,8 +569,9 @@ site_search_rule_json :: proc() -> string {
 site_search_cases_json :: proc() -> string {
 	b := rt.sb_make()
 	rt.sb_write(&b, "{\"names\":[")
+
 	for name, index in site_search_match_names {
-		rt.sb_write(&b, index > 0 ? ",[" : "[")
+		rt.sb_write(&b, index > 0 ?",[": "[")
 		foundation.json_string_write(&b, name.group)
 		rt.sb_write_byte(&b, ',')
 		foundation.json_string_write(&b, name.name)
@@ -543,9 +579,11 @@ site_search_cases_json :: proc() -> string {
 		rt.sb_write_u64(&b, u64(name.tie_order))
 		rt.sb_write_byte(&b, ']')
 	}
+
 	rt.sb_write(&b, "],\"orders\":[")
+
 	for order, index in site_search_match_orders {
-		rt.sb_write(&b, index > 0 ? ",[" : "[")
+		rt.sb_write(&b, index > 0 ?",[": "[")
 		foundation.json_string_write(&b, order.group)
 		rt.sb_write_byte(&b, ',')
 		foundation.json_string_write(&b, order.query)
@@ -555,9 +593,11 @@ site_search_cases_json :: proc() -> string {
 		rt.sb_write_int(&b, order.score)
 		rt.sb_write_byte(&b, ']')
 	}
+
 	rt.sb_write(&b, "],\"kinds\":[")
+
 	for kind_case, index in site_search_kind_cases {
-		rt.sb_write(&b, index > 0 ? ",[" : "[")
+		rt.sb_write(&b, index > 0 ?",[": "[")
 		foundation.json_string_write(&b, kind_case.group)
 		rt.sb_write_byte(&b, ',')
 		foundation.json_string_write(&b, kind_case.query)
@@ -571,22 +611,27 @@ site_search_cases_json :: proc() -> string {
 		foundation.json_string_write(&b, kind_case.first)
 		rt.sb_write_byte(&b, ']')
 	}
+
 	rt.sb_write(&b, "],\"segments\":[")
+
 	for segment_case, index in site_search_segment_cases {
-		rt.sb_write(&b, index > 0 ? ",[" : "[")
+		rt.sb_write(&b, index > 0 ?",[": "[")
 		foundation.json_string_write(&b, segment_case.counts)
 		rt.sb_write_byte(&b, ',')
 		foundation.json_string_write(&b, segment_case.segments)
 		rt.sb_write_byte(&b, ']')
 	}
+
 	rt.sb_write(&b, "],\"builds\":[")
+
 	for build_case, index in site_build_notice_cases {
-		rt.sb_write(&b, index > 0 ? ",[" : "[")
+		rt.sb_write(&b, index > 0 ?",[": "[")
 		foundation.json_string_write(&b, build_case.page_commit)
 		rt.sb_write_byte(&b, ',')
 		foundation.json_string_write(&b, build_case.served)
-		rt.sb_write(&b, build_case.older ? ",true]" : ",false]")
+		rt.sb_write(&b, build_case.older ?",true]": ",false]")
 	}
+
 	rt.sb_write(&b, "]}")
 	return rt.sb_str(&b)
 }
@@ -617,7 +662,7 @@ Site_Build_Notice_Case :: struct {
 	older:       bool,
 }
 
-site_build_notice_cases := Site_Build_Notice_Case .[
+site_build_notice_cases := Site_Build_Notice_Case.[
 	{"1111111111111111111111111111111111111111", `{"commit": "1111111111111111111111111111111111111111", "built": "2026-11-13 10:00 UTC"}`, false},
 	{"1111111111111111111111111111111111111111", `{"commit": "2222222222222222222222222222222222222222", "built": "2026-11-13 10:10 UTC"}`, true},
 	{"1111111111111111111111111111111111111111", "", false},
@@ -630,7 +675,7 @@ site_build_notice_cases := Site_Build_Notice_Case .[
 // site_search_script gives search.js: the source below with the rule and
 // the table of the matcher in their places.
 site_search_script :: proc() -> string {
-	with_rule := rt.str_replace_all(SITE_SEARCH_SCRIPT_SOURCE, "/*RULE*/null", site_search_rule_json())
+	with_rule  := rt.str_replace_all(SITE_SEARCH_SCRIPT_SOURCE, "/*RULE*/null", site_search_rule_json())
 	with_cases := rt.str_replace_all(with_rule, "/*CASES*/null", site_search_cases_json())
 	return with_cases
 }
@@ -683,7 +728,7 @@ site_search_field_problem :: proc(page: Site_Page, html: string) -> string {
 		return rt.fmt1("{} search fields; a page has one", count)
 	}
 	bar_end := rt.str_index(html, "</header>")
-	in_bar := bar_end >= 0 && rt.str_index(html, mark) < bar_end
+	in_bar  := bar_end >= 0 && rt.str_index(html, mark) < bar_end
 	if page.search_in_page && in_bar {
 		return "the search field is in the bar; this page holds its own field, and its bar has none"
 	}

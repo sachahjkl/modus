@@ -18,21 +18,21 @@ module :: #import "modus:contract/module"
 
 // The operators of a condition.
 Comparison :: enum u8 {
-	Equal            = 0, // =
-	Not_Equal        = 1, // !=
-	Less             = 2, // <
-	Less_Or_Equal    = 3, // <=
-	Greater          = 4, // >
+	Equal     = 0, // =
+	Not_Equal = 1, // !=
+	Less      = 2, // <
+	Less_Or_Equal = 3, // <=
+	Greater       = 4, // >
 	Greater_Or_Equal = 5, // >=
 }
 
 @(rodata)
 COMPARISON_TEXTS := [Comparison]string {
-	.Equal            = "=",
-	.Not_Equal        = "!=",
-	.Less             = "<",
-	.Less_Or_Equal    = "<=",
-	.Greater          = ">",
+	.Equal = "=",
+	.Not_Equal = "!=",
+	.Less = "<",
+	.Less_Or_Equal = "<=",
+	.Greater = ">",
 	.Greater_Or_Equal = ">=",
 }
 
@@ -48,21 +48,21 @@ Condition :: struct {
 
 // Why a condition is refused. Each refusal is found before a row is read.
 Refusal :: enum u8 {
-	None                  = 0,
-	No_Field              = 1, // No name of a field before the operator: `where(t, = 3)`.
-	No_Operator           = 2, // A field with no operator after it: `where(t, level)`.
-	Lone_Bang             = 3, // A "!" with no "=" after it.
-	Double_Equal          = 4, // "==": the operator of equality is "=".
-	No_Value              = 5, // Nothing after the operator: `where(t, number <` at the end of the line.
-	Unknown_Field         = 6, // The record has no field of the name.
-	Not_Comparable        = 7, // A Bytes field: a hash, the values of a fact. The console has no value of it.
-	No_Order              = 8, // An order (<, <=, >, >=) on a Text or a status.
-	Member_Is_A_Name      = 9, // A text or a number after the operator of a status: a member is a name.
-	Unknown_Member        = 10, // A name that names no member of the enum of the status.
-	Wrong_Kind            = 11, // A value of another kind than the field.
+	None         = 0,
+	No_Field     = 1, // No name of a field before the operator: `where(t, = 3)`.
+	No_Operator  = 2, // A field with no operator after it: `where(t, level)`.
+	Lone_Bang    = 3, // A "!" with no "=" after it.
+	Double_Equal = 4, // "==": the operator of equality is "=".
+	No_Value     = 5, // Nothing after the operator: `where(t, number <` at the end of the line.
+	Unknown_Field    = 6, // The record has no field of the name.
+	Not_Comparable   = 7, // A Bytes field: a hash, the values of a fact. The console has no value of it.
+	No_Order         = 8, // An order (<, <=, >, >=) on a Text or a status.
+	Member_Is_A_Name = 9, // A text or a number after the operator of a status: a member is a name.
+	Unknown_Member   = 10, // A name that names no member of the enum of the status.
+	Wrong_Kind       = 11, // A value of another kind than the field.
 	Negative_For_Unsigned = 12, // A negative value for an unsigned field.
-	Out_Of_Field          = 13, // A value that the field cannot hold.
-	Too_Many              = 14, // The line holds more conditions than CONDITION_CAPACITY.
+	Out_Of_Field = 13, // A value that the field cannot hold.
+	Too_Many     = 14, // The line holds more conditions than CONDITION_CAPACITY.
 }
 
 // ---- The field and the operator.
@@ -83,7 +83,7 @@ comparison_at :: proc "contextless" (text: string, place: int) -> (comparison: C
 	if place < 0 || place >= len(text) {
 		return .Equal, place, .No_Operator
 	}
-	second := place + 1 < len(text) ? text[place + 1] : 0
+	second := place + 1 < len(text) ?text[place + 1]: 0
 	switch text[place] {
 	case '=':
 		if second == '=' {
@@ -127,7 +127,7 @@ head_read :: proc "contextless" (text: string, place: int) -> (head: Head, refus
 		return {}, .No_Field
 	}
 	head.field = text[field.start:field.end]
-	operator := console_language.token_next(text, field.end)
+	operator  := console_language.token_next(text, field.end)
 	if operator.kind != .Operator {
 		return head, .No_Operator
 	}
@@ -147,12 +147,13 @@ head_read :: proc "contextless" (text: string, place: int) -> (head: Head, refus
 
 // field_find gives the field of a record with a name.
 field_find :: proc "contextless" (file: []u8, record: module.Record, name: string) -> (item: module.Field, found: bool) {
-	for number in 0 ..< record.field_count {
+	for number in 0..<record.field_count {
 		item = module.field(file, record, number) or_continue
 		if module.string_at(file, item.name_offset, item.name_count) == name {
 			return item, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -172,13 +173,13 @@ field_check :: proc "contextless" (item: module.Field, comparison: Comparison) -
 		}
 		return .None
 	case .Text:
-		return equality ? .None : .No_Order
+		return equality ? .None: .No_Order
 	case .Handle:
 		return .None
 	case .Bytes:
 		// A text view is a text: compared whole, with no order.
 		if kind == .Text_View {
-			return equality ? .None : .No_Order
+			return equality ? .None: .No_Order
 		}
 	case .None, .Record, .Table, .Enum, .Enum_Set:
 	}
@@ -188,7 +189,7 @@ field_check :: proc "contextless" (item: module.Field, comparison: Comparison) -
 // field_is_status says if a field holds a member of a contract enum, and
 // which enum.
 field_is_status :: proc "contextless" (item: module.Field) -> (which: value_kinds.Contract_Enum, status: bool) {
-	kind, kind_ok := module.field_kind(item)
+	kind, kind_ok        := module.field_kind(item)
 	which_read, which_ok := module.field_contract_enum(item)
 	if !kind_ok || !which_ok || kind != .Status || which_read == .None {
 		return .None, false
@@ -227,7 +228,7 @@ value_check :: proc "contextless" (item: module.Field, kind: module.Type, value:
 	}
 	switch type {
 	case .Text:
-		return kind == .Text ? .None : .Wrong_Kind
+		return kind == .Text ? .None: .Wrong_Kind
 	case .Integer:
 		if kind != .Integer {
 			return .Wrong_Kind
@@ -235,15 +236,15 @@ value_check :: proc "contextless" (item: module.Field, kind: module.Type, value:
 		if item.unsigned && value < 0 {
 			return .Negative_For_Unsigned
 		}
-		return module.field_integer_fits(item, value) ? .None : .Out_Of_Field
+		return module.field_integer_fits(item, value) ? .None: .Out_Of_Field
 	case .Handle:
 		if kind != .Integer {
 			return .Wrong_Kind
 		}
-		return value >= 0 && value <= i64(max(u32)) ? .None : .Out_Of_Field
+		return value >= 0 && value <= i64(max(u32)) ? .None: .Out_Of_Field
 	case .Bytes:
 		if field_kind, field_kind_ok := module.field_kind(item); field_kind_ok && field_kind == .Text_View {
-			return kind == .Text ? .None : .Wrong_Kind
+			return kind == .Text ? .None: .Wrong_Kind
 		}
 	case .None, .Record, .Table, .Enum, .Enum_Set:
 	}
@@ -279,9 +280,11 @@ field_value_of :: proc "contextless" (row: []u8, item: module.Field, area: []u8 
 			return {}, false
 		}
 		handle: u64
-		for index in 0 ..< u32(4) {
+
+		for index in 0..<u32(4) {
 			handle |= u64(row[item.offset + index]) << (8 * index)
 		}
+
 		return {integer = i64(handle), unsigned = true}, true
 	case .Text:
 		return {is_text = true, text = module.field_text(row, item)}, true
@@ -295,14 +298,15 @@ field_value_of :: proc "contextless" (row: []u8, item: module.Field, area: []u8 
 // Integer and a signed one by value, a negative one first.
 values_compare :: proc "contextless" (a, b: Field_Value) -> int {
 	order :: proc "contextless" (less, greater: bool) -> int {
-		return less ? -1 : greater ? 1 : 0
+		return less ? - 1: greater ?1: 0
 	}
 	if a.is_text || b.is_text {
-		for index in 0 ..< min(len(a.text), len(b.text)) {
+		for index in 0..<min(len(a.text), len(b.text)) {
 			if a.text[index] != b.text[index] {
-				return a.text[index] < b.text[index] ? -1 : 1
+				return a.text[index] < b.text[index] ? - 1: 1
 			}
 		}
+
 		return order(len(a.text) < len(b.text), len(a.text) > len(b.text))
 	}
 	switch {
@@ -320,8 +324,8 @@ values_compare :: proc "contextless" (a, b: Field_Value) -> int {
 // value of the condition has the sign of the field: value_check refused a
 // negative value for an unsigned field.
 condition_holds :: proc "contextless" (value: Field_Value, condition: Condition) -> bool {
-	compared := Field_Value{is_text = value.is_text, text = condition.text, integer = condition.compared, unsigned = value.unsigned}
-	order := values_compare(value, compared)
+	compared := Field_Value {is_text = value.is_text, text = condition.text, integer = condition.compared, unsigned = value.unsigned}
+	order    := values_compare(value, compared)
 	switch condition.comparison {
 	case .Equal:
 		return order == 0
@@ -424,23 +428,23 @@ Refusal_Details :: struct {
 
 @(rodata)
 TYPE_NAMES := [module.Type]string {
-	.None     = "None",
-	.Integer  = "Integer",
-	.Text     = "Text",
-	.Record   = "Record",
-	.Handle   = "Handle",
-	.Table    = "Table",
-	.Bytes    = "Bytes",
-	.Enum     = "Enum",
+	.None = "None",
+	.Integer = "Integer",
+	.Text = "Text",
+	.Record = "Record",
+	.Handle = "Handle",
+	.Table = "Table",
+	.Bytes = "Bytes",
+	.Enum = "Enum",
 	.Enum_Set = "Enum_Set",
 }
 
 // field_names_write writes the names of the fields of a record, separated
 // by ", ".
 field_names_write :: proc "contextless" (writer: ^sentence.Writer, file: []u8, record: module.Record) {
-	for number in 0 ..< record.field_count {
+	for number in 0..<record.field_count {
 		item := module.field(file, record, number) or_continue
-		sentence.write_part(writer, number > 0 ? ", " : "")
+		sentence.write_part(writer, number > 0 ?", ": "")
 		sentence.write_part(writer, module.string_at(file, item.name_offset, item.name_count))
 	}
 }
@@ -451,7 +455,8 @@ field_names_write :: proc "contextless" (writer: ^sentence.Writer, file: []u8, r
 // few edits away (console_language.nearest_names_start).
 nearest_fields :: proc "contextless" (file: []u8, record: module.Record, wanted: string) -> console_language.Nearest_Names {
 	nearest := console_language.nearest_names_start(wanted)
-	for number in 0 ..< record.field_count {
+
+	for number in 0..<record.field_count {
 		item := module.field(file, record, number) or_continue
 		if item.type != u8(module.Type.Integer) {
 			continue
@@ -462,10 +467,12 @@ nearest_fields :: proc "contextless" (file: []u8, record: module.Record, wanted:
 			console_language.nearest_name_keep(&nearest, module.string_at(file, item.name_offset, item.name_count), 0)
 		}
 	}
-	for number in 0 ..< record.field_count {
+
+	for number in 0..<record.field_count {
 		item := module.field(file, record, number) or_continue
 		console_language.nearest_name_offer(&nearest, module.string_at(file, item.name_offset, item.name_count))
 	}
+
 	return nearest
 }
 
@@ -473,6 +480,7 @@ nearest_fields :: proc "contextless" (file: []u8, record: module.Record, wanted:
 // search, and nothing when it kept none.
 nearest_names_write :: proc "contextless" (writer: ^sentence.Writer, nearest: ^console_language.Nearest_Names) {
 	found := console_language.nearest_names_found(nearest)
+
 	for name, index in found {
 		switch {
 		case index == 0:
@@ -484,6 +492,7 @@ nearest_names_write :: proc "contextless" (writer: ^sentence.Writer, nearest: ^c
 		}
 		sentence.write_part(writer, name)
 	}
+
 	if len(found) > 0 {
 		sentence.write_part(writer, "?")
 	}
@@ -493,9 +502,10 @@ nearest_names_write :: proc "contextless" (writer: ^sentence.Writer, nearest: ^c
 // separated by ", ".
 members_write :: proc "contextless" (writer: ^sentence.Writer, which: value_kinds.Contract_Enum) {
 	written := 0
-	for word in 0 ..< module.contract_enum_member_count(which) {
+
+	for word in 0..<module.contract_enum_member_count(which) {
 		if name, named := module.contract_enum_member_name(which, word); named {
-			sentence.write_part(writer, written > 0 ? ", " : "")
+			sentence.write_part(writer, written > 0 ?", ": "")
 			sentence.write_part(writer, name)
 			written += 1
 		}
@@ -507,14 +517,14 @@ members_write :: proc "contextless" (writer: ^sentence.Writer, which: value_kind
 @(private = "file")
 type_word_name :: proc "contextless" (item: module.Field) -> string {
 	type, type_ok := module.field_type(item)
-	return type_ok ? TYPE_NAMES[type] : "?"
+	return type_ok ?TYPE_NAMES[type]: "?"
 }
 
 // refusal_write writes the sentence of a refusal. The line fails with it.
 refusal_write :: proc "contextless" (writer: ^sentence.Writer, refusal: Refusal, details: Refusal_Details) {
-	command := details.command
+	command     := details.command
 	record_name := module.string_at(details.file, details.record.name_offset, details.record.name_count)
-	which, _ := field_is_status(details.item)
+	which, _    := field_is_status(details.item)
 	part :: sentence.write_part
 	switch refusal {
 	case .None:
@@ -549,7 +559,7 @@ refusal_write :: proc "contextless" (writer: ^sentence.Writer, refusal: Refusal,
 		part(writer, details.field)
 		nearest := nearest_fields(details.file, details.record, details.field)
 		nearest_names_write(writer, &nearest)
-		part(writer, nearest.count > 0 ? " Their fields are " : "; their fields are ")
+		part(writer, nearest.count > 0 ?" Their fields are ": "; their fields are ")
 		field_names_write(writer, details.file, details.record)
 	case .Not_Comparable:
 		part(writer, command)

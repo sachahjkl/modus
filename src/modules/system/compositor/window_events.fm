@@ -58,10 +58,10 @@ window_queue_memory_open :: proc "contextless" (index: int) {
 		}
 		if status != .Succeeded {
 			window_queue_memory_refused[index] = true
-			system.log_fact(.Info, No_Memory_For_Waiting_Records{window = window_field(clients[index].title[:])})
+			system.log_fact(.Info, No_Memory_For_Waiting_Records {window = window_field(clients[index].title[:])})
 			return
 		}
-		window_queue_memory[index] = memory
+		window_queue_memory[index]  = memory
 		window_queue_records[index] = ([^]ring.Record)(address)
 	}
 	queue.records = window_queue_records[index][:key_path.WINDOW_QUEUE_CAPACITY]
@@ -83,9 +83,9 @@ window_event_send :: proc "contextless" (client: ^Client, kind: display.Event_Ki
 		case .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Surface_Answer, .Work_Area, .Pointer_Lock_Changed, .Close_Asked:
 		}
 	}
-	record := ring.Record{kind = u32(kind), values = values}
-	index := client_index(client)
-	queue := &window_queues[index]
+	record := ring.Record {kind = u32(kind), values = values}
+	index  := client_index(client)
+	queue  := &window_queues[index]
 	target := &client.ring.completions
 	// An answer of a surface request never goes lost: the window waits for
 	// it, and draws nothing while it waits for a release. It goes to the
@@ -141,7 +141,7 @@ window_event_send :: proc "contextless" (client: ^Client, kind: display.Event_Ki
 		system.wake_reader(target)
 	}
 	if result.loss_began {
-		system.log_fact(.Info, Window_Events_Lost{window = window_field(client.title[:]), waiting = u64(queue.count)})
+		system.log_fact(.Info, Window_Events_Lost {window = window_field(client.title[:]), waiting = u64(queue.count)})
 	}
 	if queue.refused[class] != refused_before {
 		switch class {
@@ -181,6 +181,7 @@ window_events_pass :: proc "contextless" () {
 			}
 		}
 	}
+
 	for &queue, index in window_queues {
 		client := &clients[index]
 		if !key_path.window_queue_waits(&queue) && !queue.loss.open && !client.close_event_due {
@@ -190,15 +191,15 @@ window_events_pass :: proc "contextless" () {
 			continue
 		}
 		target := &client.ring.completions
-		wrote := key_path.window_queue_send_waiting(&queue, target)
+		wrote  := key_path.window_queue_send_waiting(&queue, target)
 		if client.close_event_due && !key_path.window_queue_waits(&queue) && ring.push(target, close_asked_record(client.close.tag)) {
 			client.close_event_due = false
-			queue.delivered += 1
+			queue.delivered       += 1
 			wrote = true
 		}
 		if wrote do system.wake_reader(target)
 		if lost, ended := key_path.window_queue_loss_ended(&queue); ended {
-			system.log_fact(.Info, Window_Events_Read_Again{window = window_field(client.title[:]), key_records = lost[.Key], pointer_records = lost[.Pointer], other_records = lost[.Other]})
+			system.log_fact(.Info, Window_Events_Read_Again {window = window_field(client.title[:]), key_records = lost[.Key], pointer_records = lost[.Pointer], other_records = lost[.Other]})
 		}
 	}
 }
@@ -216,6 +217,7 @@ window_events_wait :: proc "contextless" (wait: ^system.Wait) {
 	// main-loop turn so one window popping concurrently cannot starve other
 	// clients or delay input handling.
 	TRIES :: 4
+
 	for &queue, index in window_queues {
 		client := &clients[index]
 		if client.ring.head == nil {
@@ -231,7 +233,7 @@ window_events_wait :: proc "contextless" (wait: ^system.Wait) {
 			answer_action, answer_wrote := key_path.window_record_wait_prepare(&client.answer_due.due, &client.answer_due.record, target, TRIES)
 			if answer_wrote {
 				queue.delivered += 1
-				wrote_any = true
+				wrote_any        = true
 			}
 			if client.answer_due.due {
 				// Never push regular queued events ahead of a still-due answer.
@@ -252,14 +254,14 @@ window_events_wait :: proc "contextless" (wait: ^system.Wait) {
 			action, close_wrote = key_path.window_record_wait_prepare(&client.close_event_due, &close_record, target, TRIES)
 			if close_wrote {
 				queue.delivered += 1
-				wrote_any = true
+				wrote_any        = true
 			}
 		}
 		if wrote_any || wrote {
 			system.wake_reader(target)
 		}
 		if lost, ended := key_path.window_queue_loss_ended(&queue); ended {
-			system.log_fact(.Info, Window_Events_Read_Again{window = window_field(client.title[:]), key_records = lost[.Key], pointer_records = lost[.Pointer], other_records = lost[.Other]})
+			system.log_fact(.Info, Window_Events_Read_Again {window = window_field(client.title[:]), key_records = lost[.Key], pointer_records = lost[.Pointer], other_records = lost[.Other]})
 		}
 		switch action {
 		case .None:
@@ -278,7 +280,7 @@ window_queue_close :: proc "contextless" (index: int) {
 	queue := &window_queues[index]
 	if queue.loss.open {
 		lost := key_path.window_queue_loss_close(queue)
-		system.log_fact(.Info, Window_Closed_With_Lost_Events{window = window_field(clients[index].title[:]), key_records = lost[.Key], pointer_records = lost[.Pointer], other_records = lost[.Other]})
+		system.log_fact(.Info, Window_Closed_With_Lost_Events {window = window_field(clients[index].title[:]), key_records = lost[.Key], pointer_records = lost[.Pointer], other_records = lost[.Other]})
 	}
 	queue^ = {}
 }
@@ -289,5 +291,6 @@ keys_waiting_of_all_windows :: proc "contextless" () -> (count: int) {
 	for &queue in window_queues {
 		count += queue.waiting_keys
 	}
+
 	return count
 }

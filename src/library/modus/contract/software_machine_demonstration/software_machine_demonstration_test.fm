@@ -23,7 +23,7 @@ Code_Emitter :: struct {
 emit_bytes :: proc(e: ^Code_Emitter, raw: ..u8) {
 	for b in raw {
 		e.bytes[e.count] = b
-		e.count += 1
+		e.count         += 1
 	}
 }
 
@@ -88,7 +88,7 @@ test_wasm_exports_uninitialized_and_border_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, modus_vm_serial_available(), u32(0))
 	testing.expect_value(t, modus_vm_steps_executed(), u64(0))
 
-	sample := [4]u8{0x90, 0x90, 0x90, 0x90}
+	sample := [4]u8 {0x90, 0x90, 0x90, 0x90}
 	testing.expect_value(t, modus_vm_load_bytes(u32(VM_CODE_BASE), raw_data(sample[:]), 4), u32(Vm_Call_Status.Not_Initialized))
 	testing.expect_value(t, modus_vm_step_budget(1), u32(Vm_Call_Status.Not_Initialized))
 	testing.expect_value(t, modus_vm_push_key(65, u32(Vm_Key_Action.Press), 0), u32(Vm_Call_Status.Not_Initialized))
@@ -96,7 +96,7 @@ test_wasm_exports_uninitialized_and_border_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, modus_vm_set_entry(VM_CODE_BASE), u32(Vm_Call_Status.Not_Initialized))
 
 	// Refused framebuffer dimension edges: 0, one past bound, max(u32).
-	bad_dims := ([2]u32 ).[
+	bad_dims := ([2]u32).[
 		{0, 0},
 		{0, 1},
 		{1, 0},
@@ -106,6 +106,7 @@ test_wasm_exports_uninitialized_and_border_refusals :: proc(t: ^testing.T) {
 		{max(u32), 1},
 		{1, max(u32)},
 	]
+
 	for dim in bad_dims {
 		status := modus_vm_init(dim[0], dim[1])
 		testing.expect_value(t, status, u32(Vm_Call_Status.Invalid_Framebuffer_Size))
@@ -267,7 +268,7 @@ test_wasm_exports_program_draws_framebuffer_writes_serial_and_reads_input :: pro
 	testing.expect_value(t, modus_vm_state_word(), u32(Vm_Run_State.Halted))
 
 	// Read back exact RGBA pixels through modus_vm_framebuffer_ptr / modus_vm_framebuffer_bytes.
-	fb_ptr := ([^]u8)(modus_vm_framebuffer_ptr())
+	fb_ptr   := ([^]u8)(modus_vm_framebuffer_ptr())
 	fb_slice := fb_ptr[:modus_vm_framebuffer_bytes()]
 	testing.expect_value(t, byte_order.read_u32_little_endian(fb_slice, 0), u32(0xFF112233))
 	testing.expect_value(t, byte_order.read_u32_little_endian(fb_slice, 4), u32(0xFF445566))
@@ -277,10 +278,12 @@ test_wasm_exports_program_draws_framebuffer_writes_serial_and_reads_input :: pro
 	// Drain serial output ring via modus_vm_pop_serial and confirm exact "MODUS:A".
 	expected_serial := "MODUS:A"
 	testing.expect_value(t, modus_vm_serial_available(), u32(len(expected_serial)))
-	for i in 0 ..< len(expected_serial) {
+
+	for i in 0..<len(expected_serial) {
 		ch := modus_vm_pop_serial()
 		testing.expect_value(t, ch, i32(expected_serial[i]))
 	}
+
 	testing.expect_value(t, modus_vm_pop_serial(), i32(-1))
 	testing.expect_value(t, modus_vm_serial_available(), u32(0))
 }
@@ -293,10 +296,11 @@ test_wasm_exports_ring_capacity_and_mmu_fault_isolation :: proc(t: ^testing.T) {
 	testing.expect_value(t, modus_vm_init(32, 16), u32(Vm_Call_Status.Ok))
 
 	// Fill keyboard and pointer rings to exact capacity; next push must fail with Ring_Full.
-	for i in u32(0) ..< VM_INPUT_RING_CAPACITY {
+	for i in u32(0)..<VM_INPUT_RING_CAPACITY {
 		testing.expect_value(t, modus_vm_push_key(65 + (i % 26), u32(Vm_Key_Action.Press), 0), u32(Vm_Call_Status.Ok))
 		testing.expect_value(t, modus_vm_push_pointer(u32(Vm_Pointer_Event_Kind.Move), i % 32, i % 16, 0), u32(Vm_Call_Status.Ok))
 	}
+
 	testing.expect_value(t, modus_vm_push_key(65, u32(Vm_Key_Action.Press), 0), u32(Vm_Call_Status.Ring_Full))
 	testing.expect_value(t, modus_vm_push_pointer(u32(Vm_Pointer_Event_Kind.Move), 0, 0, 0), u32(Vm_Call_Status.Ring_Full))
 	testing.expect_value(t, vm_instance.key_dropped, u32(1))
@@ -363,9 +367,11 @@ test_wasm_exports_ring_capacity_and_mmu_fault_isolation :: proc(t: ^testing.T) {
 		emit_mov_rax_imm64(&e, u64(Vm_Syscall_Number.Halt))
 		emit_syscall(&e)
 		staging := ([^]u8)(modus_vm_staging_ptr())
-		for i in 0 ..< e.count {
+
+		for i in 0..<e.count {
 			staging[i] = e.bytes[i]
 		}
+
 		testing.expect_value(t, modus_vm_load_bytes(u32(VM_CODE_BASE), staging, u32(e.count)), u32(Vm_Call_Status.Ok))
 		testing.expect_value(t, modus_vm_step_budget(16), u32(Vm_Call_Status.Ok))
 		testing.expect_value(t, modus_vm_state_word(), u32(Vm_Run_State.Halted))

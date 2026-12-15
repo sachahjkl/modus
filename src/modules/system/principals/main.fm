@@ -42,8 +42,8 @@ copied_client_key_input: rd.Client_Key_Input
 copied_start_policy_input: rd.Start_Policy_Input
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -80,7 +80,7 @@ status :: proc "c" (result: ^Principals_Status, error: ^errors.Error_Record) -> 
 reply_bad_command :: proc "contextless" (command: ring.Record, kind: errors.Kind, arg: i64, value: i64, limit: i64 = 0) {
 	ring.push(
 		&service_ring.completions,
-		ring.Record{
+		ring.Record {
 			kind   = u32(rd.Principals_Ring_Status.Bad_Command),
 			tag    = command.tag,
 			values = errors.ring_fail(command.kind, kind, .Bytes, arg, value, limit),
@@ -109,9 +109,9 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 		case .None, .Register_Principal, .Session_Transition, .Replace_Disk_Rows, .Client_Key_Command, .Start_Policy_Command:
 		}
 		if answer.status != .Ok {
-			system.log_fact(.Warning, Command_Refused{command_kind = u64(command.kind), refusal_code = answer.values[0]})
+			system.log_fact(.Warning, Command_Refused {command_kind = u64(command.kind), refusal_code = answer.values[0]})
 		}
-		ring.push(&service_ring.completions, ring.Record{kind = u32(answer.status), tag = command.tag, values = answer.values})
+		ring.push(&service_ring.completions, ring.Record {kind = u32(answer.status), tag = command.tag, values = answer.values})
 
 	case .Register_Principal:
 		input_offset := command.values[0]
@@ -122,10 +122,10 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 		intrinsics.mem_copy_non_overlapping(&copied_register_input, rawptr(&service_region_base[input_offset]), size_of(rd.Register_Principal_Input))
 		refusal := pc.register_principal(&service_state, &copied_register_input)
 		if refusal != .None {
-			system.log_fact(.Warning, Command_Refused{command_kind = u64(command.kind), refusal_code = u64(refusal)})
+			system.log_fact(.Warning, Command_Refused {command_kind = u64(command.kind), refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(rd.Principals_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(refusal), 0, 0, 0, 0, 0, 0},
@@ -133,10 +133,10 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 			)
 			return
 		}
-		system.log_fact(.Info, Principal_Registered{principal = copied_register_input.principal_id, principals = service_state.counters.principal_count})
+		system.log_fact(.Info, Principal_Registered {principal = copied_register_input.principal_id, principals = service_state.counters.principal_count})
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(rd.Principals_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {copied_register_input.principal_id, service_state.counters.principal_count, 0, 0, 0, 0, 0},
@@ -152,10 +152,10 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 		intrinsics.mem_copy_non_overlapping(&copied_session_input, rawptr(&service_region_base[input_offset]), size_of(rd.Session_Transition_Input))
 		refusal := pc.session_transition(&service_state, &copied_session_input)
 		if refusal != .None {
-			system.log_fact(.Warning, Command_Refused{command_kind = u64(command.kind), refusal_code = u64(refusal)})
+			system.log_fact(.Warning, Command_Refused {command_kind = u64(command.kind), refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(rd.Principals_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(refusal), 0, 0, 0, 0, 0, 0},
@@ -163,14 +163,14 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 			)
 			return
 		}
-		system.log_fact(.Info, Session_Changed{
-			principal       = copied_session_input.principal_id,
-			action          = u64(copied_session_input.action_word),
-			active_sessions = service_state.counters.active_sessions,
-		})
+		system.log_fact(.Info, Session_Changed {
+				principal = copied_session_input.principal_id,
+				action    = u64(copied_session_input.action_word),
+				active_sessions = service_state.counters.active_sessions,
+			})
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(rd.Principals_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {principals.principal_in_front(service_state.seat), service_state.counters.active_sessions, 0, 0, 0, 0, 0},
@@ -186,10 +186,10 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 		intrinsics.mem_copy_non_overlapping(&copied_disk_rows_request, rawptr(&service_region_base[req_offset]), size_of(rd.Disk_Rows_Set_Request))
 		refusal, border_refusal := pc.apply_disk_rows_set(&service_state, &copied_disk_rows_request)
 		if refusal != .None {
-			system.log_fact(.Warning, Command_Refused{command_kind = u64(command.kind), refusal_code = u64(refusal)})
+			system.log_fact(.Warning, Command_Refused {command_kind = u64(command.kind), refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(rd.Principals_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(refusal), u64(border_refusal), 0, 0, 0, 0, 0},
@@ -197,14 +197,14 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 			)
 			return
 		}
-		system.log_fact(.Info, Disk_Rows_Applied{
-			principal  = copied_disk_rows_request.principal,
-			generation = copied_disk_rows_request.generation,
-			rows       = u64(copied_disk_rows_request.row_count),
-		})
+		system.log_fact(.Info, Disk_Rows_Applied {
+				principal  = copied_disk_rows_request.principal,
+				generation = copied_disk_rows_request.generation,
+				rows       = u64(copied_disk_rows_request.row_count),
+			})
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(rd.Principals_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {copied_disk_rows_request.generation, u64(copied_disk_rows_request.row_count), service_state.counters.active_client_keys, 0, 0, 0, 0},
@@ -219,10 +219,10 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 		}
 		intrinsics.mem_copy_non_overlapping(&copied_client_key_input, rawptr(&service_region_base[input_offset]), size_of(rd.Client_Key_Input))
 		serial := pc.client_key_command(&service_state, &copied_client_key_input) or refusal {
-			system.log_fact(.Warning, Command_Refused{command_kind = u64(command.kind), refusal_code = u64(refusal)})
+			system.log_fact(.Warning, Command_Refused {command_kind = u64(command.kind), refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(rd.Principals_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(refusal), 0, 0, 0, 0, 0, 0},
@@ -230,14 +230,14 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 			)
 			return
 		}
-		system.log_fact(.Info, Client_Key_Updated{
-			principal   = copied_client_key_input.principal_id,
-			action      = u64(copied_client_key_input.action_word),
-			active_keys = service_state.counters.active_client_keys,
-		})
+		system.log_fact(.Info, Client_Key_Updated {
+				principal   = copied_client_key_input.principal_id,
+				action      = u64(copied_client_key_input.action_word),
+				active_keys = service_state.counters.active_client_keys,
+			})
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(rd.Principals_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {serial, service_state.counters.active_client_keys, 0, 0, 0, 0, 0},
@@ -253,10 +253,10 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 		intrinsics.mem_copy_non_overlapping(&copied_start_policy_input, rawptr(&service_region_base[input_offset]), size_of(rd.Start_Policy_Input))
 		refusal := pc.start_policy_command(&service_state, &copied_start_policy_input)
 		if refusal != .None {
-			system.log_fact(.Warning, Command_Refused{command_kind = u64(command.kind), refusal_code = u64(refusal)})
+			system.log_fact(.Warning, Command_Refused {command_kind = u64(command.kind), refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,
-				ring.Record{
+				ring.Record {
 					kind   = u32(rd.Principals_Ring_Status.Refused),
 					tag    = command.tag,
 					values = {u64(refusal), 0, 0, 0, 0, 0, 0},
@@ -264,14 +264,14 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 			)
 			return
 		}
-		system.log_fact(.Info, Start_Policy_Updated{
-			principal = copied_start_policy_input.principal_id,
-			action    = u64(copied_start_policy_input.action_word),
-			updates   = service_state.counters.start_policy_updates,
-		})
+		system.log_fact(.Info, Start_Policy_Updated {
+				principal = copied_start_policy_input.principal_id,
+				action    = u64(copied_start_policy_input.action_word),
+				updates   = service_state.counters.start_policy_updates,
+			})
 		ring.push(
 			&service_ring.completions,
-			ring.Record{
+			ring.Record {
 				kind   = u32(rd.Principals_Ring_Status.Ok),
 				tag    = command.tag,
 				values = {service_state.counters.start_policy_updates, u64(service_state.start_policy.active), 0, 0, 0, 0, 0},
@@ -284,7 +284,7 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 // registration, session lifecycle, disk grant table updates, client keys, and
 // start policy choice validation until stopped.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	open_status: call_outcome.Call_Outcome
 	// The ring takes handles: the core gives the connection of each call of
 	// a table through it.
@@ -293,7 +293,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("no principals service ring")
 	}
 	image_memory := ctx.handles[rd.PRINCIPALS_IMAGE_SLOT]
-	image_size := ctx.values[rd.PRINCIPALS_VALUE_IMAGE_SIZE]
+	image_size   := ctx.values[rd.PRINCIPALS_VALUE_IMAGE_SIZE]
 	image_kind, image_rights, _ := system.handle_state(image_memory)
 	if image_kind != .Memory || .Write in image_rights || image_size == 0 {
 		fail("no boot image that reads only")
@@ -313,19 +313,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if map_status != .Succeeded {
 			fail("cannot map the principals data region")
 		}
-		service_region_base = ([^]u8)(address)
+		service_region_base  = ([^]u8)(address)
 		service_region_bytes = pages * system.PAGE_SIZE
 	}
 
 	pc.state_init(&service_state)
-	system.log_fact(.Info, Service_Ready{principals = service_state.counters.principal_count})
+	system.log_fact(.Info, Service_Ready {principals = service_state.counters.principal_count})
 
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
-		wait := system.wait_begin()
+		wait     := system.wait_begin()
 		answered := false
+
 		for ring.count(&service_ring.completions) < ring.capacity(&service_ring.completions) {
 			command := system.receive(&service_ring.commands) or_break
 			handle_command(&command)
@@ -333,6 +335,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			intrinsics.mem_zero_volatile(&command, size_of(command))
 			answered = true
 		}
+
 		if answered {
 			system.wake_reader(&service_ring.completions)
 		}

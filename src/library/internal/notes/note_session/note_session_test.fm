@@ -123,6 +123,7 @@ an_unreadable_version_clears_after_escape_or_another_version :: proc(t: ^testing
 	versions_asked_now(&session, 1)
 	testing.expect(t, versions_done(&session, .Done, 3))
 	testing.expect(t, !session.version_unreadable)
+
 	for status in (store_work_status.[.Refused, .Damaged, .Too_Long, .Absent, .No_Store, .Unanswered]) {
 		version_asked(&session, 2)
 		testing.expect(t, !session.version_unreadable)
@@ -130,6 +131,7 @@ an_unreadable_version_clears_after_escape_or_another_version :: proc(t: ^testing
 		testing.expect(t, session.version_unreadable && !session.version_ready)
 		testing.expect(t, !restore_allowed(&session, false))
 	}
+
 	// Choosing another version clears the unreadable state while it loads.
 	version_asked(&session, 3)
 	testing.expect(t, !session.version_unreadable)
@@ -212,6 +214,7 @@ a_note_that_cannot_be_read_is_locked_until_another_note_is_shown :: proc(t: ^tes
 		load_asked(&session, 2)
 		testing.expect(t, !session.locked)
 	}
+
 	session := listed_session()
 	load_asked(&session, 1)
 	testing.expect_value(t, load_done(&session, .Damaged), Load_Outcome.Empty)
@@ -225,10 +228,12 @@ a_note_that_cannot_be_read_is_locked_until_another_note_is_shown :: proc(t: ^tes
 @(test)
 only_a_call_with_no_answer_ends_the_keeping :: proc(t: ^testing.T) {
 	session := listed_session()
+
 	for status in (store_work_status.[.Done, .Absent, .Damaged, .Too_Long, .Refused, .No_Store]) {
 		unanswered(&session, status)
 		testing.expect(t, session.keeping)
 	}
+
 	unanswered(&session, .Unanswered)
 	testing.expect(t, !session.keeping)
 }

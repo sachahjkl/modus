@@ -65,12 +65,14 @@ reclaim_cache_evict_store :: proc "contextless" (store_index: int) {
 			intrinsics.mem_zero_volatile(&entry, size_of(Cached_Block))
 		}
 	}
+
 	for &entry in owned_key_cache {
 		if entry.occupied && int(entry.store_index) == store_index {
 			intrinsics.mem_zero_volatile(&entry, size_of(Owned_Key_Cache_Entry))
 		}
 	}
-	owned_checked[store_index] = 0
+
+	owned_checked[store_index]        = 0
 	owned_min_generation[store_index] = 0
 	storage_mount.hash_index_clear_store(&opened, store_index)
 	storage_object_purge_store(u32(store_index))
@@ -82,19 +84,20 @@ reclaim_cache_evict_store :: proc "contextless" (store_index: int) {
 // RECLAIMING_CELL_MARK with scrubbed metadata, and sends the completion.
 storage_principal_reclaim :: proc "contextless" (svc: ^system.Service, tag: u32, values: ^[7]u64) {
 	id := principal_keys.reclaim_identifier_check(&principal_storage, values^) or {
-		system.log_fact(.Warning, Principal_Reclaim_Refused{slot = values[4]})
-		_ = system.send(&svc.names.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Argument_Refused), tag = tag})
+		system.log_fact(.Warning, Principal_Reclaim_Refused {slot = values[4]})
+		_ = system.send(&svc.names.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Argument_Refused), tag = tag})
 		return
 	}
 	// Evict all cached private objects and release all durable pins owned by
 	// this removed principal immediately so GC can reclaim its blocks.
 	storage_object_purge_principal(values[4], clear_pins = true)
 	if broken || disk_size == 0 || disk_silent {
-		_ = system.send(&svc.names.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Callee_Unavailable), tag = tag})
+		_ = system.send(&svc.names.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Callee_Unavailable), tag = tag})
 		return
 	}
 	marked: u64
-	for index in 0 ..< store_numbers() {
+
+	for index in 0..<store_numbers() {
 		if !store_listed(index) || !owned_cell(index) {
 			continue
 		}
@@ -102,7 +105,7 @@ storage_principal_reclaim :: proc "contextless" (svc: ^system.Service, tag: u32,
 		read_outcome := read_single_tagged(store_cell(index).store, (^Block)(&sb), index, 0)
 		switch read_outcome {
 		case .Device:
-			_ = system.send(&svc.names.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Callee_Unavailable), tag = tag})
+			_ = system.send(&svc.names.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Callee_Unavailable), tag = tag})
 			return
 		case .Wrong:
 			continue
@@ -124,15 +127,16 @@ storage_principal_reclaim :: proc "contextless" (svc: ^system.Service, tag: u32,
 		err: errors.Error_Record
 		_, commit_outcome := plan_commit(&err)
 		if commit_outcome != .Succeeded {
-			_ = system.send(&svc.names.completions, ring.Record{kind = u32(commit_outcome), tag = tag, values = errors.completion_values(err)})
+			_ = system.send(&svc.names.completions, ring.Record {kind = u32(commit_outcome), tag = tag, values = errors.completion_values(err)})
 			return
 		}
 		reclaim_cache_evict_store(index)
 		reclaim_stalled[index] = false
-		system.log_fact(.Info, Principal_Store_Marked_Reclaiming{store = u64(index), blocks = blocks_field(store_cell(index).used)})
+		system.log_fact(.Info, Principal_Store_Marked_Reclaiming {store = u64(index), blocks = blocks_field(store_cell(index).used)})
 		marked += 1
 	}
-	_ = system.send(&svc.names.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded), tag = tag, values = {0 = marked}})
+
+	_ = system.send(&svc.names.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Succeeded), tag = tag, values = {0 = marked}})
 }
 
 // reclaim_waits reports whether any reclaiming store has work that
@@ -141,23 +145,25 @@ reclaim_waits :: proc "contextless" () -> bool {
 	if broken || opened.damage_set_full {
 		return false
 	}
-	for index in 0 ..< store_numbers() {
+
+	for index in 0..<store_numbers() {
 		if store_listed(index) && reclaiming_cell(index) && !reclaim_stalled[index] && !store_faulty[index] {
 			return true
 		}
 	}
+
 	return false
 }
 
 // Callbacks connecting store_reclaim to the active clear reclaim plan.
 reclaim_ops := store_reclaim.Ops {
-	read_block      = reclaim_ops_read_block,
-	write_block     = reclaim_ops_write_block,
-	count_after     = reclaim_ops_count_after,
-	drop            = reclaim_ops_drop,
-	wrong_block     = reclaim_ops_wrong_block,
-	mark_wrong      = reclaim_ops_mark_wrong,
-	note_damaged    = reclaim_ops_note_damaged,
+	read_block   = reclaim_ops_read_block,
+	write_block  = reclaim_ops_write_block,
+	count_after  = reclaim_ops_count_after,
+	drop         = reclaim_ops_drop,
+	wrong_block  = reclaim_ops_wrong_block,
+	mark_wrong   = reclaim_ops_mark_wrong,
+	note_damaged = reclaim_ops_note_damaged,
 	enqueue_release = reclaim_ops_enqueue_release,
 	release_step    = reclaim_ops_release_step,
 }
@@ -182,7 +188,7 @@ reclaim_ops_write_block :: proc "contextless" (_: ^store_reclaim.Ops, bytes: ^st
 	}
 	slot := reclaim_write_count
 	reclaim_write_blocks[slot] = bytes^
-	reclaim_write_count += 1
+	reclaim_write_count       += 1
 	ptr := plan_write(&reclaim_write_blocks[slot])
 	if ptr.block == 0 || plan_refused() {
 		return {}, false
@@ -213,7 +219,7 @@ reclaim_ops_mark_wrong :: proc "contextless" (_: ^store_reclaim.Ops, number: u64
 @(private = "file")
 reclaim_ops_note_damaged :: proc "contextless" (_: ^store_reclaim.Ops, damaged_nodes: u64, damaged_blocks: u64) {
 	plan.release_damaged += damaged_nodes
-	plan.dead_blocks += damaged_blocks
+	plan.dead_blocks     += damaged_blocks
 }
 
 @(private = "file")
@@ -240,15 +246,17 @@ reclaim_prepend_queued_releases :: proc "contextless" () -> store_reclaim.Step_O
 	lists := (plan.release_count + format.RELEASES_OF_A_LIST - 1) / format.RELEASES_OF_A_LIST
 	plan.release_count = 0
 	next: format.Pointer
+
 	for idx := lists - 1; idx >= 0; idx -= 1 {
-		list := &plan_fixed.release_lists[idx]
+		list     := &plan_fixed.release_lists[idx]
 		list.next = next
-		list.mac = {}
-		next = plan_write_release_list(list)
+		list.mac  = {}
+		next      = plan_write_release_list(list)
 		if next.block == 0 || plan_refused() {
-			return plan.device ? .Device : .Full
+			return plan.device ? .Device: .Full
 		}
 	}
+
 	return store_reclaim.prepend_release_entry(&reclaim_ops, &reclaim_work, &plan.store_block, next)
 }
 
@@ -259,21 +267,23 @@ reclaim_step :: proc "contextless" () -> bool {
 		return false
 	}
 	store_index := -1
-	for index in 0 ..< store_numbers() {
+
+	for index in 0..<store_numbers() {
 		if store_listed(index) && reclaiming_cell(index) && !reclaim_stalled[index] && !store_faulty[index] {
 			store_index = index
 			break
 		}
 	}
+
 	if store_index < 0 {
 		return false
 	}
 	sb: format.Store_Block
-	sb_ptr := store_cell(store_index).store
+	sb_ptr  := store_cell(store_index).store
 	sb_read := read_single_tagged(sb_ptr, (^Block)(&sb), store_index, 0)
 	if sb_read == .Device {
 		reclaim_stalled[store_index] = true
-		system.log_fact(.Warning, Principal_Reclaim_Stalled{store = u64(store_index)})
+		system.log_fact(.Warning, Principal_Reclaim_Stalled {store = u64(store_index)})
 		return true
 	}
 	if sb_read == .Wrong {
@@ -286,43 +296,43 @@ reclaim_step :: proc "contextless" () -> bool {
 			delta_add(sb_ptr.block, -1)
 		}
 		plan.release_damaged += 1
-		plan.dead_blocks += max(store_cell(store_index).used, 1) - 1
-		plan.cell_freed = true
+		plan.dead_blocks     += max(store_cell(store_index).used, 1) - 1
+		plan.cell_freed       = true
 		err: errors.Error_Record
 		if _, outcome := plan_commit(&err); outcome != .Succeeded {
 			reclaim_stalled[store_index] = true
-			system.log_fact(.Warning, Principal_Reclaim_Stalled{store = u64(store_index)})
+			system.log_fact(.Warning, Principal_Reclaim_Stalled {store = u64(store_index)})
 		} else {
 			reclaim_cache_evict_store(store_index)
-			system.log_fact(.Info, Principal_Store_Reclaimed{store = u64(store_index)})
+			system.log_fact(.Info, Principal_Store_Reclaimed {store = u64(store_index)})
 		}
 		return true
 	}
 
 	plan_reset_reclaim(store_index, sb)
 	reclaim_write_count = 0
-	step_outcome := store_reclaim.step(&reclaim_ops, &reclaim_work, &plan.store_block)
+	step_outcome       := store_reclaim.step(&reclaim_ops, &reclaim_work, &plan.store_block)
 	switch step_outcome {
 	case .Empty:
 		if sb_ptr.block != 0 {
 			delta_add(sb_ptr.block, -1)
 		}
-		plan.cell_freed = true
+		plan.cell_freed      = true
 		plan.versions_change = -i64(opened.store_versions[store_index])
 		err: errors.Error_Record
 		if _, outcome := plan_commit(&err); outcome != .Succeeded {
 			reclaim_stalled[store_index] = true
-			system.log_fact(.Warning, Principal_Reclaim_Stalled{store = u64(store_index)})
+			system.log_fact(.Warning, Principal_Reclaim_Stalled {store = u64(store_index)})
 		} else {
 			reclaim_cache_evict_store(store_index)
-			system.log_fact(.Info, Principal_Store_Reclaimed{store = u64(store_index)})
+			system.log_fact(.Info, Principal_Store_Reclaimed {store = u64(store_index)})
 		}
 	case .Progressed:
 		if plan.release_count > 0 {
 			if queue_outcome := reclaim_prepend_queued_releases(); queue_outcome != .Progressed {
 				plan_drop()
 				reclaim_stalled[store_index] = true
-				system.log_fact(.Warning, Principal_Reclaim_Stalled{store = u64(store_index)})
+				system.log_fact(.Warning, Principal_Reclaim_Stalled {store = u64(store_index)})
 				return true
 			}
 		}
@@ -330,17 +340,17 @@ reclaim_step :: proc "contextless" () -> bool {
 			delta_add(sb_ptr.block, -1)
 		}
 		intrinsics.mem_copy_non_overlapping(&plan.store_block_bytes, &plan.store_block, BLOCK_SIZE)
-		plan_cell().store = plan_write(&plan.store_block_bytes)
+		plan_cell().store     = plan_write(&plan.store_block_bytes)
 		plan.versions_change -= i64(reclaim_work.versions_freed)
 		err: errors.Error_Record
 		if _, outcome := plan_commit(&err); outcome != .Succeeded {
 			reclaim_stalled[store_index] = true
-			system.log_fact(.Warning, Principal_Reclaim_Stalled{store = u64(store_index)})
+			system.log_fact(.Warning, Principal_Reclaim_Stalled {store = u64(store_index)})
 		}
 	case .Device, .Full:
 		plan_drop()
 		reclaim_stalled[store_index] = true
-		system.log_fact(.Warning, Principal_Reclaim_Stalled{store = u64(store_index)})
+		system.log_fact(.Warning, Principal_Reclaim_Stalled {store = u64(store_index)})
 	}
 	return true
 }

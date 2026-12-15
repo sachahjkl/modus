@@ -35,28 +35,31 @@ cff_index_bytes :: proc(arena: ^memory.Arena, items: [][]u8, version: int) -> []
 	if count == 0 {
 		return collections.to_slice(&bytes)
 	}
-	_ = collections.append(&bytes, 1)
+	_       = collections.append(&bytes, 1)
 	offset := 1
-	_ = collections.append(&bytes, u8(offset))
+	_       = collections.append(&bytes, u8(offset))
+
 	for item in items {
 		offset += len(item)
-		_ = collections.append(&bytes, u8(offset))
+		_       = collections.append(&bytes, u8(offset))
 	}
+
 	for item in items {
 		append_bytes(&bytes, item)
 	}
+
 	return collections.to_slice(&bytes)
 }
 
 // A font whose CFF table is the bytes given, for a run of a charstring.
 @(private = "file")
 cff_test_font :: proc(table: []u8, version: int) -> (font: Font_File) {
-	font.bytes = table
-	font.cff.table = {offset = 0, length = len(table)}
-	font.cff.version = version
-	font.glyph_count = 1
+	font.bytes         = table
+	font.cff.table     = {offset = 0, length = len(table)}
+	font.cff.version   = version
+	font.glyph_count   = 1
 	font.cff.fd_select = -1
-	font.cff.private_offset = -1
+	font.cff.private_offset  = -1
 	font.cff.variation_store = -1
 	return font
 }
@@ -65,11 +68,11 @@ cff_test_font :: proc(table: []u8, version: int) -> (font: Font_File) {
 cff_test_run :: proc(font: ^Font_File, charstring: []u8) -> Font_Problem {
 	points: [256]Outline_Point
 	contours: [32]int
-	outline := Outline{points = points[:], contour_ends = contours[:]}
+	outline := Outline {points = points[:], contour_ends = contours[:]}
 	machine: Cff_Machine
 	machine.font, machine.table, machine.outline = font, cff_table(font), &outline
 	machine.contour_first = -1
-	machine.width_done = font.cff.version == 2
+	machine.width_done    = font.cff.version == 2
 	cff_run(&machine, charstring, 0)
 	return machine.problem
 }
@@ -80,33 +83,37 @@ cff_test_run :: proc(font: ^Font_File, charstring: []u8) -> Font_Problem {
 cff_subroutines_nest_at_most_ten_deep :: proc(t: ^testing.T) {
 	backing: [16 * 1024]u8
 	arena := memory.arena_make(backing[:])
-	for chain in ([2]int{CFF_CALL_DEPTH, CFF_CALL_DEPTH + 1}) {
+
+	for chain in ([2]int { CFF_CALL_DEPTH, CFF_CALL_DEPTH + 1 }) {
 		memory.arena_clear(&arena)
 		subrs, ok_subrs := memory.arena_allocate_slice(&arena, []u8, chain)
 		testing.expect(t, ok_subrs)
-		for index in 0 ..< chain {
+
+		for index in 0..<chain {
 			// Each subroutine in memory of its own: the number of the next,
 			// less the bias of 107, then callgsubr; the last returns.
 			code, ok_code := memory.arena_allocate_slice(&arena, u8, 2)
 			testing.expect(t, ok_code)
 			code[0], code[1] = u8(index + 1 - 107 + 139), 29
-			subrs[index] = index + 1 < chain ? code : code[1:]
+			subrs[index]     = index + 1 < chain ?code: code[1:]
 			if index + 1 == chain {
 				code[1] = 11
 			}
 		}
+
 		table := cff_index_bytes(&arena, subrs, 1)
-		font := cff_test_font(table, 1)
+		font  := cff_test_font(table, 1)
 		font.cff.global_subrs, _, _ = cff_index_read(table, 0, 1)
-		call := [2]u8{u8(0 - 107 + 139), 29}
+		call    := [2]u8 {u8(0 - 107 + 139), 29}
 		problem := cff_test_run(&font, call[:])
-		testing.expect(t, problem == (chain > CFF_CALL_DEPTH ? Font_Problem.Composite_Too_Deep : Font_Problem.None), "unexpected subroutine chain result")
+		testing.expect(t, problem == (chain > CFF_CALL_DEPTH ?Font_Problem.Composite_Too_Deep: Font_Problem.None), "unexpected subroutine chain result")
 	}
+
 	memory.arena_clear(&arena)
-	self_call := [2]u8{u8(0 - 107 + 139), 29}
-	itself := [1][]u8{self_call[:]}
-	table := cff_index_bytes(&arena, itself[:], 1)
-	font := cff_test_font(table, 1)
+	self_call := [2]u8 {u8(0 - 107 + 139), 29}
+	itself    := [1][]u8 {self_call[:]}
+	table     := cff_index_bytes(&arena, itself[:], 1)
+	font      := cff_test_font(table, 1)
 	font.cff.global_subrs, _, _ = cff_index_read(table, 0, 1)
 	testing.expect_value(t, cff_test_run(&font, self_call[:]), Font_Problem.Composite_Too_Deep)
 }
@@ -115,17 +122,19 @@ cff_subroutines_nest_at_most_ten_deep :: proc(t: ^testing.T) {
 // operators and operands is refused.
 @(test)
 cff_a_charstring_runs_a_bounded_count_of_steps :: proc(t: ^testing.T) {
-	font := cff_test_font(nil, 1)
+	font    := cff_test_font(nil, 1)
 	backing := ([^]u8)(_rt.heap_alloc(512 * 1024))[:512 * 1024]
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
-	long := collections.array_make(u8, 0, memory.arena_allocator(&arena))
-	_ = collections.reserve(&long, (CFF_STEP_LIMIT / 3 + 2) * 3)
-	for _ in 0 ..< CFF_STEP_LIMIT / 3 + 2 {
+	long  := collections.array_make(u8, 0, memory.arena_allocator(&arena))
+	_      = collections.reserve(&long, (CFF_STEP_LIMIT / 3 + 2) * 3)
+
+	for _ in 0..<CFF_STEP_LIMIT / 3 + 2 {
 		_ = collections.append(&long, 139)
 		_ = collections.append(&long, 139)
 		_ = collections.append(&long, 1) // 0 0 hstem
 	}
+
 	long_slice := collections.to_slice(&long)
 	testing.expect_value(t, cff_test_run(&font, long_slice), Font_Problem.Composite_Too_Deep)
 	short := long_slice[:3 * 100]
@@ -139,22 +148,26 @@ cff_a_charstring_runs_a_bounded_count_of_steps :: proc(t: ^testing.T) {
 cff_the_operand_stack_and_the_blend :: proc(t: ^testing.T) {
 	backing: [4096]u8
 	arena := memory.arena_make(backing[:])
-	font := cff_test_font(nil, 2)
-	for count in ([2]int{CFF_STACK_LIMIT, CFF_STACK_LIMIT + 1}) {
+	font  := cff_test_font(nil, 2)
+
+	for count in ([2]int { CFF_STACK_LIMIT, CFF_STACK_LIMIT + 1 }) {
 		memory.arena_clear(&arena)
 		operands, ok := memory.arena_allocate_slice(&arena, u8, count)
 		testing.expect(t, ok)
+
 		for &byte in operands {
 			byte = 139
 		}
+
 		problem := cff_test_run(&font, operands)
-		testing.expect(t, problem == (count > CFF_STACK_LIMIT ? Font_Problem.Unknown_Format : Font_Problem.None), "unexpected operand stack limit result")
+		testing.expect(t, problem == (count > CFF_STACK_LIMIT ?Font_Problem.Unknown_Format: Font_Problem.None), "unexpected operand stack limit result")
 	}
-	too_many_blend := [2]u8{139 + 5, 16}
+
+	too_many_blend := [2]u8 {139 + 5, 16}
 	testing.expect_value(t, cff_test_run(&font, too_many_blend[:]), Font_Problem.Unknown_Format)
-	valid_blend := [3]u8{139 + 1, 139 + 1, 16}
+	valid_blend := [3]u8 {139 + 1, 139 + 1, 16}
 	testing.expect_value(t, cff_test_run(&font, valid_blend[:]), Font_Problem.None)
-	neg_blend := [2]u8{139 - 1, 16}
+	neg_blend := [2]u8 {139 - 1, 16}
 	testing.expect_value(t, cff_test_run(&font, neg_blend[:]), Font_Problem.Unknown_Format)
 }
 
@@ -162,12 +175,13 @@ cff_the_operand_stack_and_the_blend :: proc(t: ^testing.T) {
 // no item; a count past the table is refused.
 @(test)
 cff_an_index_refuses_its_bad_forms :: proc(t: ^testing.T) {
-	for size in ([2]u8{0, 5}) {
-		table := [6]u8{0, 1, size, 1, 2, 9}
+	for size in ([2]u8 { 0, 5 }) {
+		table         := [6]u8 {0, 1, size, 1, 2, 9}
 		_, _, problem := cff_index_read(table[:], 0, 1)
 		testing.expect(t, problem == .Unknown_Format, "invalid offset size must return Unknown_Format")
 	}
-	down := [10]u8{0, 2, 1, 1, 5, 3, 7, 7, 7, 7}
+
+	down := [10]u8 {0, 2, 1, 1, 5, 3, 7, 7, 7, 7}
 	index, _, problem := cff_index_read(down[:], 0, 1)
 	testing.expect_value(t, problem, Font_Problem.None)
 	_, read := cff_item(down[:], &index, 1)
@@ -176,7 +190,7 @@ cff_an_index_refuses_its_bad_forms :: proc(t: ^testing.T) {
 	testing.expect(t, read)
 	_, read = cff_item(down[:], &index, 2)
 	testing.expect(t, !read, "an item past the count is refused")
-	past_count := [3]u8{0xFF, 0xFF, 1}
+	past_count   := [3]u8 {0xFF, 0xFF, 1}
 	_, _, problem = cff_index_read(past_count[:], 0, 1)
 	testing.expect(t, problem != .None)
 }
@@ -185,9 +199,9 @@ cff_an_index_refuses_its_bad_forms :: proc(t: ^testing.T) {
 // and in format 3.
 @(test)
 cff_fd_select_past_the_font_dictionaries :: proc(t: ^testing.T) {
-	format_0 := [3]u8{0, 1, 5}
-	font := cff_test_font(format_0[:], 1)
-	font.cff.fd_select = 0
+	format_0 := [3]u8 {0, 1, 5}
+	font     := cff_test_font(format_0[:], 1)
+	font.cff.fd_select       = 0
 	font.cff.font_dict_count = 2
 	_, problem := cff_font_dict_of(&font, format_0[:], 0)
 	testing.expect_value(t, problem, Font_Problem.None)
@@ -196,7 +210,7 @@ cff_fd_select_past_the_font_dictionaries :: proc(t: ^testing.T) {
 	_, problem = cff_font_dict_of(&font, format_0[:], 9)
 	testing.expect_value(t, problem, Font_Problem.Too_Short)
 	// Format 3: one range from glyph 0 with the dictionary 7, then the end.
-	format_3 := [8]u8{3, 0, 1, 0, 0, 7, 0, 2}
+	format_3  := [8]u8 {3, 0, 1, 0, 0, 7, 0, 2}
 	font.bytes = format_3[:]
 	_, problem = cff_font_dict_of(&font, format_3[:], 1)
 	testing.expect_value(t, problem, Font_Problem.Unknown_Format)
@@ -215,43 +229,47 @@ cff2_table :: proc(arena: ^memory.Arena, dictionaries, variation_data: int) -> [
 		_ = collections.append(bytes, u8(value))
 	}
 	top_length := 5 + 1 + 5 + 2 + 5 + 1
-	header := 5
-	global_at := header + top_length
-	global := cff_index_bytes(arena, nil, 2)
+	header     := 5
+	global_at  := header + top_length
+	global     := cff_index_bytes(arena, nil, 2)
 	char_strings_at := global_at + len(global)
-	one_cs := [1]u8{139}
-	cs_items := [1][]u8{one_cs[:]}
+	one_cs       := [1]u8 {139}
+	cs_items     := [1][]u8 {one_cs[:]}
 	char_strings := cff_index_bytes(arena, cs_items[:], 2)
-	fd_array_at := char_strings_at + len(char_strings)
-	fd_array := collections.array_make(u8, 0, memory.arena_allocator(arena))
+	fd_array_at  := char_strings_at + len(char_strings)
+	fd_array     := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	_ = collections.append(&fd_array, u8(dictionaries >> 24))
 	_ = collections.append(&fd_array, u8(dictionaries >> 16))
 	_ = collections.append(&fd_array, u8(dictionaries >> 8))
 	_ = collections.append(&fd_array, u8(dictionaries))
 	_ = collections.append(&fd_array, 1)
-	for _ in 0 ..= dictionaries {
+
+	for _ in 0..=dictionaries {
 		_ = collections.append(&fd_array, 1)
 	}
+
 	fd_array_slice := collections.to_slice(&fd_array)
-	store_at := fd_array_at + len(fd_array_slice)
+	store_at       := fd_array_at + len(fd_array_slice)
 	store := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	// The length, then the item variation store: format 1, the offset of
 	// the region list, the count of item variation data and their offsets.
-	data_at := 2 + 8 + 4 * variation_data
-	store_head := [10]u8{0, 0, 0, 1, 0, 0, 0, 0, u8(variation_data >> 8), u8(variation_data)}
+	data_at    := 2 + 8 + 4 * variation_data
+	store_head := [10]u8 {0, 0, 0, 1, 0, 0, 0, 0, u8(variation_data >> 8), u8(variation_data)}
 	append_bytes(&store, store_head[:])
-	for _ in 0 ..< variation_data {
+
+	for _ in 0..<variation_data {
 		offset := data_at - 2
-		_ = collections.append(&store, u8(offset >> 24))
-		_ = collections.append(&store, u8(offset >> 16))
-		_ = collections.append(&store, u8(offset >> 8))
-		_ = collections.append(&store, u8(offset))
+		_       = collections.append(&store, u8(offset >> 24))
+		_       = collections.append(&store, u8(offset >> 16))
+		_       = collections.append(&store, u8(offset >> 8))
+		_       = collections.append(&store, u8(offset))
 	}
-	store_tail := [8]u8{0, 0, 0, 0, 0, 1, 0, 0}
+
+	store_tail := [8]u8 {0, 0, 0, 0, 0, 1, 0, 0}
 	append_bytes(&store, store_tail[:])
 	store_slice := collections.to_slice(&store)
-	bytes := collections.array_make(u8, 0, memory.arena_allocator(arena))
-	bytes_head := [5]u8{2, 0, u8(header), u8(top_length >> 8), u8(top_length)}
+	bytes       := collections.array_make(u8, 0, memory.arena_allocator(arena))
+	bytes_head  := [5]u8 {2, 0, u8(header), u8(top_length >> 8), u8(top_length)}
 	append_bytes(&bytes, bytes_head[:])
 	offset_operand(&bytes, char_strings_at)
 	_ = collections.append(&bytes, 17)
@@ -275,18 +293,19 @@ cff2_dictionaries_and_variation_data_are_bounded :: proc(t: ^testing.T) {
 	arena := memory.arena_make(backing[:])
 	Case :: struct {
 		dictionaries, variation_data: int,
-		problem:                      Font_Problem,
+		problem: Font_Problem,
 	}
-	cases := Case .[
+	cases := Case.[
 		{CFF_FONT_DICT_LIMIT, 1, .None},
 		{CFF_FONT_DICT_LIMIT + 1, 1, .Unknown_Format},
 		{1, CFF_REGION_DATA_LIMIT, .None},
 		{1, CFF_REGION_DATA_LIMIT + 1, .Unknown_Format},
 	]
+
 	for each in cases {
 		memory.arena_clear(&arena)
-		table := cff2_table(&arena, each.dictionaries, each.variation_data)
-		font := cff_test_font(table, 2)
+		table   := cff2_table(&arena, each.dictionaries, each.variation_data)
+		font    := cff_test_font(table, 2)
 		problem := cff_open(&font)
 		testing.expect(t, problem == each.problem, "unexpected CFF2 bound result")
 	}

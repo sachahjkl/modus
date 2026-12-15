@@ -21,7 +21,7 @@ transport_stream :: proc(t: ^testing.T) {
 	testing.expect(t, random.generator_seed(&entropy, &seed, .Processor))
 	testing.expect(t, start(s, &host, &authorized, &entropy))
 	consume(s, len(pending(s)))
-	_, accepted := feed(s, transmute([]u8)string("SSH-1.0-test\r\n"))
+	_, accepted := feed(s, transmute([]u8) string("SSH-1.0-test\r\n"))
 	testing.expect(t, !accepted && finished(s) && len(pending(s)) == 0)
 
 	testing.expect(t, start(s, &host, &authorized, &entropy))
@@ -47,15 +47,17 @@ transport_stream :: proc(t: ^testing.T) {
 	consume(s, read)
 	init_size, init_status := ssh.client_write_kex_ecdh_init(&client, nil, wire[banner + proposal:])
 	testing.expect_value(t, init_status, ssh.Status.Ok)
-	for i in banner ..< banner + proposal + init_size {
+
+	for i in banner..<banner + proposal + init_size {
 		count, success := feed(s, wire[i:i + 1])
 		testing.expect(t, success && count == 1)
 	}
+
 	hosts: ssh.Known_Hosts
 	ssh.known_hosts_init(&hosts)
 	host_public: [32]u8
 	secret := string(host[:])
-	out := host_public[:]
+	out    := host_public[:]
 	error: errors.Error_Record
 	_, size := cryptography_primitives.ed25519_public_key(&secret, &out, &error)
 	testing.expect(t, size == 32)
@@ -73,7 +75,7 @@ transport_stream :: proc(t: ^testing.T) {
 	testing.expect_value(t, request_status, ssh.Status.Ok)
 	total := n + request
 	wire[total - 1] = ~wire[total - 1]
-	used, valid = feed(s, wire[:total - 1])
+	used, valid     = feed(s, wire[:total - 1])
 	testing.expect(t, valid && used == total - 1 && s.phase == .Encrypted)
 	testing.expect(t, ssh.bytes_equal(s.receive_key[:], client.c2s_key[:]))
 	testing.expect(t, ssh.bytes_equal(s.send_key[:], client.s2c_key[:]))
@@ -88,8 +90,8 @@ transport_exchange_vector :: proc(t: ^testing.T) {
 	point, shared, hash: [32]u8
 	shared[0], shared[31] = 128, 5
 	testing.expect_value(t, ssh.compute_exchange_hash(
-		nil, nil, proposal[:], nil, nil, point[:], point[:], shared[:], &hash,
-	), ssh.Status.Ok)
+			nil, nil, proposal[:], nil, nil, point[:], point[:], shared[:], &hash,
+		), ssh.Status.Ok)
 	testing.expect(t, string(hash[:]) == "\xb2\x41\x39\xb1\xb7\xc1\x80\xfd\x66\xb2\xba\x27\x47\x10\x06\x32\xb3\x8a\x26\xc7\xed\xfe\xd3\x85\xea\x0d\xe8\xc2\x89\x7a\x27\xb9")
 	key: [64]u8
 	testing.expect_value(t, ssh.derive_key(shared[:], &hash, .Enc_Client_To_Server, &hash, key[:]), ssh.Status.Ok)
@@ -103,11 +105,12 @@ transport_guess :: proc(t: ^testing.T) {
 	defer runtime.heap_free(s)
 	wire: [512]u8
 	padding: [16]u8
-	ignored := u8.[u8(ssh.Message_Type.Ignore),0,0,0,1,7]
-	for wrong in 0 ..< 3 {
+	ignored := u8.[u8(ssh.Message_Type.Ignore), 0, 0, 0, 1, 7]
+
+	for wrong in 0..<3 {
 		destroy(s)
-		s.phase = .Proposal
-		length, _ := ssh.packet_pack_plain(ignored[:], padding[:], wire[:])
+		s.phase      = .Proposal
+		length, _   := ssh.packet_pack_plain(ignored[:], padding[:], wire[:])
 		_, accepted := feed(s, wire[:length])
 		testing.expect(t, accepted && s.phase == .Proposal && s.received == 1)
 		payload: [384]u8
@@ -117,17 +120,19 @@ transport_guess :: proc(t: ^testing.T) {
 		ssh.encode_raw(&proposal, cookie[:])
 		ssh.encode_ssh_string(&proposal, "other," + ssh.ALG_KEX if wrong == 1 else ssh.ALG_KEX)
 		ssh.encode_ssh_string(&proposal, "other," + ssh.ALG_HOST_KEY if wrong == 2 else ssh.ALG_HOST_KEY)
+
 		for name in (string.[ssh.ALG_CIPHER, "none", "none", ""]) {
 			ssh.encode_ssh_string(&proposal, name)
 			ssh.encode_ssh_string(&proposal, name)
 		}
+
 		ssh.encode_bool(&proposal, true)
 		ssh.encode_u32(&proposal, 0)
-		length, _ = ssh.packet_pack_plain(ssh.encoder_bytes(&proposal), padding[:], wire[:])
+		length, _   = ssh.packet_pack_plain(ssh.encoder_bytes(&proposal), padding[:], wire[:])
 		_, accepted = feed(s, wire[:length])
 		testing.expect(t, accepted && s.phase == .Exchange && s.discard_guess == (wrong != 0))
 		// An unrelated packet is skipped once only for a wrong guess.
-		length, _ = ssh.packet_pack_plain([]u8{u8(ssh.Message_Type.Newkeys)}, padding[:], wire[:])
+		length, _ = ssh.packet_pack_plain([]u8 {u8(ssh.Message_Type.Newkeys)}, padding[:], wire[:])
 		if wrong != 0 {
 			_, accepted = feed(s, wire[:length])
 			testing.expect(t, accepted && s.received == 3 && !s.discard_guess)

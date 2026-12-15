@@ -86,43 +86,43 @@ Lent_File :: struct {
 // The one load from the disk that runs. A second command during a load is
 // refused: one service and one connection bound what a load takes.
 Disk_Load :: struct {
-	step:             rd.Disk_Load_Step,
-	asker:            ^Started, // The process that sent the command: it receives the completion. nil: it stopped.
-	tag:              u32, // The tag of the command.
-	service_tag:      u32, // The tag of the load on the ring of the service.
-	name:             [disk_process.NAME_LIMIT]u8, // The name of the process, and of its entry in the store.
-	name_length:      int,
-	hash:             [disk_process.HASH_SIZE]u8, // The hash that the command names.
-	principal:        u64, // The principal of the session of the asker: the store is its store, and the process joins its session.
-	connection:       ^Connection, // The connection of the service to the storage service. nil: it ended.
-	deadline:         u64, // The time at which the load ends with no answer.
-	module:           Lent_File,
-	candidate:        Lent_File, // The entry of the scan that the service reads.
-	kept:             [rd.LOAD_IMPORT_CAPACITY]Lent_File, // The files that the scan kept, in the order of their Import_Found.
-	kept_names:       [rd.LOAD_IMPORT_CAPACITY][rd.LOAD_FILE_NAME_CAPACITY]u8,
-	kept_hashes:      [rd.LOAD_IMPORT_CAPACITY]blake3.Hash, // The hash that this service computed on each, after its loan.
-	files:            [rd.LOAD_IMPORT_CAPACITY]system.Source_File,
-	kept_count:       int,
-	candidate_loans:  int, // The loans of entries of the scan: bounded by rd.LOAD_CANDIDATE_LOAN_LIMIT.
+	step:        rd.Disk_Load_Step,
+	asker:       ^Started, // The process that sent the command: it receives the completion. nil: it stopped.
+	tag:         u32, // The tag of the command.
+	service_tag: u32, // The tag of the load on the ring of the service.
+	name:        [disk_process.NAME_LIMIT]u8, // The name of the process, and of its entry in the store.
+	name_length: int,
+	hash:        [disk_process.HASH_SIZE]u8, // The hash that the command names.
+	principal:   u64, // The principal of the session of the asker: the store is its store, and the process joins its session.
+	connection:  ^Connection, // The connection of the service to the storage service. nil: it ended.
+	deadline:    u64, // The time at which the load ends with no answer.
+	module:      Lent_File,
+	candidate:   Lent_File, // The entry of the scan that the service reads.
+	kept:        [rd.LOAD_IMPORT_CAPACITY]Lent_File, // The files that the scan kept, in the order of their Import_Found.
+	kept_names:  [rd.LOAD_IMPORT_CAPACITY][rd.LOAD_FILE_NAME_CAPACITY]u8,
+	kept_hashes: [rd.LOAD_IMPORT_CAPACITY]blake3.Hash, // The hash that this service computed on each, after its loan.
+	files:       [rd.LOAD_IMPORT_CAPACITY]system.Source_File,
+	kept_count:  int,
+	candidate_loans: int, // The loans of entries of the scan: bounded by rd.LOAD_CANDIDATE_LOAN_LIMIT.
 	// The handles of this service that the service holds copies of: the
 	// storage service, the call ring and the call region of the
 	// connection. Their copies are revoked at the end of the load.
-	storage_handles:     [3]system.Handle,
+	storage_handles: [3]system.Handle,
 	// The datagram ring and region handles lent to disk_processes for one
 	// QUIC object-cache fetch (Script_Fonts_Cache only).
 	cache_handles:       [2]system.Handle,
 	cache_endpoint_open: bool,
 	// Read-only copy of script_fonts_memory lent to disk_processes for one
 	// local store write (Script_Fonts_Store only).
-	store_read_handle:   system.Handle,
+	store_read_handle: system.Handle,
 	// The load of the start policy that principal 0 chose: no process
 	// asked for it, and its end starts it, or the rescue
 	// (start_policy_choice.odin).
-	for_start_policy:    bool,
+	for_start_policy: bool,
 	// What the load reads: a module file, or the script font set, which no
 	// process asked for either, and which this service keeps
 	// (script_fonts.odin).
-	kind:                rd.Load_Kind,
+	kind: rd.Load_Kind,
 }
 
 disk_load: Disk_Load
@@ -133,14 +133,14 @@ disk_load: Disk_Load
 // honest service never meets a revoked page; past the bound it stops the
 // service.
 Disk_Load_Return :: struct {
-	pending:           bool,
-	service_tag:       u32,
-	files:             [2]Lent_File,
+	pending:     bool,
+	service_tag: u32,
+	files:       [2]Lent_File,
 	storage_handles:   [3]system.Handle,
 	cache_handles:     [2]system.Handle,
 	store_read_handle: system.Handle,
-	deadline:          u64,
-	stray_events:      int, // The events of that load that crossed Cancel: one at most.
+	deadline:     u64,
+	stray_events: int, // The events of that load that crossed Cancel: one at most.
 }
 
 disk_load_return: Disk_Load_Return
@@ -230,12 +230,14 @@ disk_processes_service_start :: proc "contextless" () -> bool {
 		if ring_opened.head != nil {
 			system.ring_close(&ring_opened)
 		}
-		for handle in ([2]system.Handle{ring_memory, region_memory}) {
+
+		for handle in ([2]system.Handle { ring_memory, region_memory }) {
 			if handle != 0 {
 				system.close(handle)
 			}
 		}
-		system.log_fact(.Warning, Disk_Processes_Service_Start_Failed{status = status})
+
+		system.log_fact(.Warning, Disk_Processes_Service_Start_Failed {status = status})
 		return false
 	}
 	part_place_fill(slot, name, process)
@@ -243,9 +245,9 @@ disk_processes_service_start :: proc "contextless" () -> bool {
 	disk_processes_process = slot
 	disk_processes_ring_memory, disk_processes_ring = ring_memory, ring_opened
 	disk_processes_region_memory = region_memory
-	disk_processes_region = ([^]u8)(region_address)[:rd.DISK_PROCESSES_REGION_PAGES * system.PAGE_SIZE]
-	disk_processes_starts += 1
-	system.log_fact(.Info, Disk_Processes_Service_Started{starts = u64(disk_processes_starts), start_limit = DISK_PROCESSES_RESTART_LIMIT})
+	disk_processes_region        = ([^]u8)(region_address)[:rd.DISK_PROCESSES_REGION_PAGES * system.PAGE_SIZE]
+	disk_processes_starts       += 1
+	system.log_fact(.Info, Disk_Processes_Service_Started {starts = u64(disk_processes_starts), start_limit = DISK_PROCESSES_RESTART_LIMIT})
 	return true
 }
 
@@ -257,7 +259,7 @@ disk_processes_service_end :: proc "contextless" (item: ^Started) {
 	}
 	disk_processes_stopping = true
 	if disk_load.step != .Idle {
-		system.log_fact(.Warning, Disk_Load_Refused_Service_Stopped{refused_process = disk_load_name_field()})
+		system.log_fact(.Warning, Disk_Load_Refused_Service_Stopped {refused_process = disk_load_name_field()})
 		disk_load_end(.Callee_Unavailable, disk_load_refused_values())
 	}
 	disk_load_return_end()
@@ -267,18 +269,20 @@ disk_processes_service_end :: proc "contextless" (item: ^Started) {
 	if disk_processes_ring.head != nil {
 		system.ring_close(&disk_processes_ring)
 	}
-	for handle in ([2]system.Handle{disk_processes_ring_memory, disk_processes_region_memory}) {
+
+	for handle in ([2]system.Handle { disk_processes_ring_memory, disk_processes_region_memory }) {
 		if handle != 0 {
 			system.close(handle)
 		}
 	}
+
 	disk_processes_region = nil
-	disk_processes_ring = {}
+	disk_processes_ring   = {}
 	disk_processes_ring_memory, disk_processes_region_memory = 0, 0
-	disk_processes_process = nil
-	disk_processes_stopping = false
+	disk_processes_process         = nil
+	disk_processes_stopping        = false
 	disk_processes_stray_allowance = 0
-	system.log_fact(.Warning, Disk_Processes_Service_Stopped{})
+	system.log_fact(.Warning, Disk_Processes_Service_Stopped {})
 }
 
 // disk_processes_service_alive says if the service runs and takes
@@ -302,7 +306,7 @@ disk_processes_service_stop :: proc "contextless" () {
 // disk_processes_fault stops the service for an event that no load takes.
 @(private = "file")
 disk_processes_fault :: proc "contextless" () {
-	system.log_fact(.Warning, Disk_Processes_Service_Faulted{})
+	system.log_fact(.Warning, Disk_Processes_Service_Faulted {})
 	disk_processes_service_stop()
 }
 
@@ -365,9 +369,11 @@ disk_load_return_end :: proc "contextless" () {
 	if !returned.pending {
 		return
 	}
+
 	for &file in returned.files {
 		lent_file_free(&file)
 	}
+
 	storage_handles_release(&returned.storage_handles)
 	cache_handles_release(&returned.cache_handles)
 	store_read_handle_release(&returned.store_read_handle)
@@ -385,11 +391,11 @@ disk_load_begin :: proc "contextless" (asker: ^Started, tag: u32, name: string, 
 		return .No_Service, root_ring.refuse(refusal, .Callee_Unavailable, command, .Refused, .Services)
 	}
 	service_process := disk_processes_process
-	disk_reader = {}
-	store_name := kind == .Script_Fonts ? font_outlines.SCRIPT_FONTS_STORE_NAME : disk_process.STORE_NAME
+	disk_reader      = {}
+	store_name      := kind == .Script_Fonts ?font_outlines.SCRIPT_FONTS_STORE_NAME: disk_process.STORE_NAME
 	copy(disk_reader.name[:len(disk_reader.name) - 1], store_name)
 	disk_reader.principal = principal
-	storage_name := role_holder_name(.Storage)
+	storage_name         := role_holder_name(.Storage)
 	connection, storage_service, ring_memory, region_memory, opened := connection_open(&disk_reader, storage_name, refusal, command)
 	if opened != .Succeeded {
 		return .No_Connection, opened
@@ -404,10 +410,11 @@ disk_load_begin :: proc "contextless" (asker: ^Started, tag: u32, name: string, 
 	// the service receives it with Read only.
 	storage_copy: system.Handle
 	storage_copy, status = system.give(0, storage_service.process, {.Read, .Give})
-	sources := [3]system.Handle{storage_copy, ring_memory, region_memory}
-	rights := [3]system.Rights{{.Read}, {.Read, .Write}, {.Read, .Write}}
+	sources := [3]system.Handle {storage_copy, ring_memory, region_memory}
+	rights  := [3]system.Rights {{.Read}, {.Read, .Write}, {.Read, .Write}}
 	given: [3]system.Handle
 	given_count := 0
+
 	for source, index in sources {
 		if status != .Succeeded {
 			break
@@ -418,21 +425,22 @@ disk_load_begin :: proc "contextless" (asker: ^Started, tag: u32, name: string, 
 		}
 		given_count += 1
 	}
+
 	sent_refused := false
-	service_tag := disk_processes_next_tag
-	disk_processes_next_tag = disk_processes_next_tag == max(u32) ? 1 : disk_processes_next_tag + 1
+	service_tag  := disk_processes_next_tag
+	disk_processes_next_tag = disk_processes_next_tag == max(u32) ?1: disk_processes_next_tag + 1
 	if status == .Succeeded {
-		disk_load_request = {}
+		disk_load_request      = {}
 		disk_load_request.kind = u8(kind)
-		disk_load_request.principal = principal
-		disk_load_request.module_hash = hash
+		disk_load_request.principal       = principal
+		disk_load_request.module_hash     = hash
 		disk_load_request.nickname_length = u8(copy(disk_load_request.nickname[:], name))
 		disk_load_request.storage_module_length = u8(copy(disk_load_request.storage_module[:], storage_name))
 		replacements := load_source().replacements
 		disk_load_request.replacement_count = u32(copy(disk_load_request.replacements[:], replacements))
 		intrinsics.mem_copy_non_overlapping(&disk_processes_region[rd.LOAD_REQUEST_OFFSET], &disk_load_request, size_of(rd.Load_Request))
-		if !system.send(&disk_processes_ring.commands, ring.Record{kind = u32(rd.Disk_Load_Command.Load), tag = service_tag, values = {0 = u64(given[0]), 1 = u64(given[1]), 2 = u64(given[2])}}) {
-			status = .Callee_Busy
+		if !system.send(&disk_processes_ring.commands, ring.Record { kind = u32(rd.Disk_Load_Command.Load), tag = service_tag, values = { 0 = u64(given[0]), 1 = u64(given[1]), 2 = u64(given[2]) } }) {
+			status       = .Callee_Busy
 			sent_refused = true
 		}
 	}
@@ -442,11 +450,13 @@ disk_load_begin :: proc "contextless" (asker: ^Started, tag: u32, name: string, 
 		for source in sources[:given_count] {
 			system.handle_revoke(source, service_process.process)
 		}
+
 		for handle in sources {
 			if handle != 0 {
 				system.close(handle)
 			}
 		}
+
 		disconnect(connection)
 		if status == .Callee_Busy && sent_refused {
 			return .Not_Given, root_ring.refuse(refusal, .Callee_Busy, command, .Busy, .Requests)
@@ -456,19 +466,19 @@ disk_load_begin :: proc "contextless" (asker: ^Started, tag: u32, name: string, 
 	name_bytes: [disk_process.NAME_LIMIT]u8
 	name_length := copy(name_bytes[:], name)
 	disk_load = {
-		step             = .Module_Asked,
-		asker            = asker,
-		tag              = tag,
-		service_tag      = service_tag,
-		name             = name_bytes,
-		name_length      = name_length,
-		hash             = hash,
-		principal        = principal,
-		connection       = connection,
-		deadline         = system.time() + (kind == .Script_Fonts ? SCRIPT_FONTS_LOAD_DEADLINE_MILLISECONDS : disk_process.LOAD_DEADLINE_MILLISECONDS),
+		step        = .Module_Asked,
+		asker       = asker,
+		tag         = tag,
+		service_tag = service_tag,
+		name        = name_bytes,
+		name_length = name_length,
+		hash        = hash,
+		principal   = principal,
+		connection  = connection,
+		deadline    = system.time() + (kind == .Script_Fonts ?SCRIPT_FONTS_LOAD_DEADLINE_MILLISECONDS: disk_process.LOAD_DEADLINE_MILLISECONDS),
 		for_start_policy = for_start_policy,
 		storage_handles  = sources,
-		kind             = kind,
+		kind = kind,
 	}
 	return .None, .Succeeded
 }
@@ -481,17 +491,18 @@ disk_load_cache_begin :: proc "contextless" (name: string, hash: [disk_process.H
 	if !disk_processes_service_start() {
 		return .No_Service, root_ring.refuse(refusal, .Callee_Unavailable, command, .Refused, .Services)
 	}
-	service_process := disk_processes_process
+	service_process  := disk_processes_process
 	disk_cache_caller = {}
 	copy(disk_cache_caller.name[:len(disk_cache_caller.name) - 1], "disk_processes")
 	ring_memory, region_memory, opened := endpoint_open(&disk_cache_caller, "disk_processes", refusal)
 	if opened != .Succeeded {
 		return .No_Connection, opened
 	}
-	sources := [2]system.Handle{ring_memory, region_memory}
+	sources := [2]system.Handle {ring_memory, region_memory}
 	given: [2]system.Handle
 	given_count := 0
-	status := call_outcome.Call_Outcome.Succeeded
+	status      := call_outcome.Call_Outcome.Succeeded
+
 	for source, index in sources {
 		given[index], status = give_through_service_ring(service_process.process, disk_processes_ring_memory, source, {.Read, .Write}, &service_process.service_ring_ready)
 		if status != .Succeeded {
@@ -499,19 +510,20 @@ disk_load_cache_begin :: proc "contextless" (name: string, hash: [disk_process.H
 		}
 		given_count += 1
 	}
+
 	sent_refused := false
-	service_tag := disk_processes_next_tag
-	disk_processes_next_tag = disk_processes_next_tag == max(u32) ? 1 : disk_processes_next_tag + 1
+	service_tag  := disk_processes_next_tag
+	disk_processes_next_tag = disk_processes_next_tag == max(u32) ?1: disk_processes_next_tag + 1
 	if status == .Succeeded {
-		disk_load_request = {}
+		disk_load_request      = {}
 		disk_load_request.kind = u8(rd.Load_Kind.Script_Fonts_Cache)
-		disk_load_request.principal = 0
-		disk_load_request.module_hash = hash
-		disk_load_request.nickname_length = u8(copy(disk_load_request.nickname[:], name))
+		disk_load_request.principal        = 0
+		disk_load_request.module_hash      = hash
+		disk_load_request.nickname_length  = u8(copy(disk_load_request.nickname[:], name))
 		disk_load_request.cache_server_key = cache_server_key
 		intrinsics.mem_copy_non_overlapping(&disk_processes_region[rd.LOAD_REQUEST_OFFSET], &disk_load_request, size_of(rd.Load_Request))
-		if !system.send(&disk_processes_ring.commands, ring.Record{kind = u32(rd.Disk_Load_Command.Load), tag = service_tag, values = {0 = u64(given[0]), 1 = u64(given[1])}}) {
-			status = .Callee_Busy
+		if !system.send(&disk_processes_ring.commands, ring.Record { kind = u32(rd.Disk_Load_Command.Load), tag = service_tag, values = { 0 = u64(given[0]), 1 = u64(given[1]) } }) {
+			status       = .Callee_Busy
 			sent_refused = true
 		}
 	}
@@ -519,11 +531,13 @@ disk_load_cache_begin :: proc "contextless" (name: string, hash: [disk_process.H
 		for source in sources[:given_count] {
 			system.handle_revoke(source, service_process.process)
 		}
+
 		for handle in sources {
 			if handle != 0 {
 				system.close(handle)
 			}
 		}
+
 		endpoint_close(&disk_cache_caller)
 		if status == .Callee_Busy && sent_refused {
 			return .Not_Given, root_ring.refuse(refusal, .Callee_Busy, command, .Busy, .Requests)
@@ -533,15 +547,15 @@ disk_load_cache_begin :: proc "contextless" (name: string, hash: [disk_process.H
 	name_bytes: [disk_process.NAME_LIMIT]u8
 	name_length := copy(name_bytes[:], name)
 	disk_load = {
-		step                = .Module_Asked,
-		service_tag         = service_tag,
-		name                = name_bytes,
-		name_length         = name_length,
-		hash                = hash,
-		deadline            = system.time() + SCRIPT_FONTS_LOAD_DEADLINE_MILLISECONDS,
+		step        = .Module_Asked,
+		service_tag = service_tag,
+		name        = name_bytes,
+		name_length = name_length,
+		hash        = hash,
+		deadline    = system.time() + SCRIPT_FONTS_LOAD_DEADLINE_MILLISECONDS,
 		cache_handles       = sources,
 		cache_endpoint_open = true,
-		kind                = .Script_Fonts_Cache,
+		kind = .Script_Fonts_Cache,
 	}
 	return .None, .Succeeded
 }
@@ -554,7 +568,7 @@ disk_load_store_begin :: proc "contextless" (name: string, hash: [disk_process.H
 	if !disk_processes_service_start() {
 		return .No_Service, root_ring.refuse(refusal, .Callee_Unavailable, command, .Refused, .Services)
 	}
-	service_process := disk_processes_process
+	service_process         := disk_processes_process
 	disk_script_fonts_writer = {}
 	copy(disk_script_fonts_writer.name[:len(disk_script_fonts_writer.name) - 1], font_outlines.SCRIPT_FONTS_STORE_NAME)
 	disk_script_fonts_writer.principal = 0
@@ -570,10 +584,11 @@ disk_load_store_begin :: proc "contextless" (name: string, hash: [disk_process.H
 		// copy from disk_processes never touches script_fonts_memory itself.
 		store_read_copy, status = system.give(0, memory, {.Read, .Give})
 	}
-	sources := [4]system.Handle{storage_copy, ring_memory, region_memory, store_read_copy}
-	rights := [4]system.Rights{{.Read}, {.Read, .Write}, {.Read, .Write}, {.Read}}
+	sources := [4]system.Handle {storage_copy, ring_memory, region_memory, store_read_copy}
+	rights  := [4]system.Rights {{.Read}, {.Read, .Write}, {.Read, .Write}, {.Read}}
 	given: [4]system.Handle
 	given_count := 0
+
 	for source, index in sources {
 		if status != .Succeeded {
 			break
@@ -584,20 +599,21 @@ disk_load_store_begin :: proc "contextless" (name: string, hash: [disk_process.H
 		}
 		given_count += 1
 	}
+
 	sent_refused := false
-	service_tag := disk_processes_next_tag
-	disk_processes_next_tag = disk_processes_next_tag == max(u32) ? 1 : disk_processes_next_tag + 1
+	service_tag  := disk_processes_next_tag
+	disk_processes_next_tag = disk_processes_next_tag == max(u32) ?1: disk_processes_next_tag + 1
 	if status == .Succeeded {
-		disk_load_request = {}
+		disk_load_request      = {}
 		disk_load_request.kind = u8(rd.Load_Kind.Script_Fonts_Store)
-		disk_load_request.principal = 0
-		disk_load_request.module_hash = hash
+		disk_load_request.principal       = 0
+		disk_load_request.module_hash     = hash
 		disk_load_request.nickname_length = u8(copy(disk_load_request.nickname[:], name))
 		disk_load_request.storage_module_length = u8(copy(disk_load_request.storage_module[:], storage_name))
-		disk_load_request.store_byte_count = size
+		disk_load_request.store_byte_count      = size
 		intrinsics.mem_copy_non_overlapping(&disk_processes_region[rd.LOAD_REQUEST_OFFSET], &disk_load_request, size_of(rd.Load_Request))
-		if !system.send(&disk_processes_ring.commands, ring.Record{kind = u32(rd.Disk_Load_Command.Load), tag = service_tag, values = {0 = u64(given[0]), 1 = u64(given[1]), 2 = u64(given[2]), 3 = u64(given[3])}}) {
-			status = .Callee_Busy
+		if !system.send(&disk_processes_ring.commands, ring.Record { kind = u32(rd.Disk_Load_Command.Load), tag = service_tag, values = { 0 = u64(given[0]), 1 = u64(given[1]), 2 = u64(given[2]), 3 = u64(given[3]) } }) {
+			status       = .Callee_Busy
 			sent_refused = true
 		}
 	}
@@ -605,11 +621,13 @@ disk_load_store_begin :: proc "contextless" (name: string, hash: [disk_process.H
 		for source in sources[:given_count] {
 			system.handle_revoke(source, service_process.process)
 		}
+
 		for handle in sources {
 			if handle != 0 {
 				system.close(handle)
 			}
 		}
+
 		disconnect(connection)
 		if status == .Callee_Busy && sent_refused {
 			return .Not_Given, root_ring.refuse(refusal, .Callee_Busy, command, .Busy, .Requests)
@@ -619,16 +637,16 @@ disk_load_store_begin :: proc "contextless" (name: string, hash: [disk_process.H
 	name_bytes: [disk_process.NAME_LIMIT]u8
 	name_length := copy(name_bytes[:], name)
 	disk_load = {
-		step              = .Module_Lent,
-		service_tag       = service_tag,
-		name              = name_bytes,
-		name_length       = name_length,
-		hash              = hash,
-		connection        = connection,
-		deadline          = system.time() + SCRIPT_FONTS_LOAD_DEADLINE_MILLISECONDS,
+		step        = .Module_Lent,
+		service_tag = service_tag,
+		name        = name_bytes,
+		name_length = name_length,
+		hash        = hash,
+		connection  = connection,
+		deadline    = system.time() + SCRIPT_FONTS_LOAD_DEADLINE_MILLISECONDS,
 		storage_handles   = {storage_copy, ring_memory, region_memory},
 		store_read_handle = store_read_copy,
-		kind              = .Script_Fonts_Store,
+		kind = .Script_Fonts_Store,
 	}
 	return .None, .Succeeded
 }
@@ -682,9 +700,9 @@ lent_file_make :: proc "contextless" (file: ^Lent_File, size: u64, budget: syste
 		lent_file_free(file)
 		return 0, status
 	}
-	file.bytes = ([^]u8)(address)[:pages * system.PAGE_SIZE]
-	file.size = size
-	service := disk_processes_process
+	file.bytes    = ([^]u8)(address)[:pages * system.PAGE_SIZE]
+	file.size     = size
+	service      := disk_processes_process
 	given, status = give_through_service_ring(service.process, disk_processes_ring_memory, file.memory, {.Read, .Write}, &service.service_ring_ready)
 	return given, status
 }
@@ -719,7 +737,7 @@ lent_file_free :: proc "contextless" (file: ^Lent_File) {
 // disk_load_command sends one command of the load to the service.
 @(private = "file")
 disk_load_command :: proc "contextless" (command: rd.Disk_Load_Command, values: [7]u64 = {}) -> bool {
-	return system.send(&disk_processes_ring.commands, ring.Record{kind = u32(command), tag = disk_load.service_tag, values = values})
+	return system.send(&disk_processes_ring.commands, ring.Record {kind = u32(command), tag = disk_load.service_tag, values = values})
 }
 
 // disk_load_service_fault ends the load: the service gave an event that
@@ -727,7 +745,7 @@ disk_load_command :: proc "contextless" (command: rd.Disk_Load_Command, values: 
 // so the next load starts a fresh one and never trusts this one again.
 @(private = "file")
 disk_load_service_fault :: proc "contextless" () {
-	system.log_fact(.Warning, Disk_Load_Refused_Service_Answer_Not_Allowed{refused_process = disk_load_name_field()})
+	system.log_fact(.Warning, Disk_Load_Refused_Service_Answer_Not_Allowed {refused_process = disk_load_name_field()})
 	disk_processes_service_stop()
 	disk_load_end(.Callee_Unavailable, disk_load_refused_values())
 }
@@ -756,28 +774,28 @@ disk_load_end :: proc "contextless" (outcome: call_outcome.Call_Outcome, values:
 		if disk_load_command(.Cancel) {
 			returned := &disk_load_return
 			returned^ = {
-				pending           = true,
-				service_tag       = load.service_tag,
-				storage_handles   = load.storage_handles,
-				cache_handles     = load.cache_handles,
+				pending         = true,
+				service_tag     = load.service_tag,
+				storage_handles = load.storage_handles,
+				cache_handles   = load.cache_handles,
 				store_read_handle = load.store_read_handle,
-				deadline          = system.time() + DISK_LOAD_CANCEL_BOUND_MILLISECONDS,
+				deadline = system.time() + DISK_LOAD_CANCEL_BOUND_MILLISECONDS,
 			}
-			load.storage_handles = {}
-			load.cache_handles = {}
+			load.storage_handles   = {}
+			load.cache_handles     = {}
 			load.store_read_handle = 0
 			switch load.step {
 			case .Module_Lent:
 				returned.files[0] = load.module
-				load.module = {}
+				load.module       = {}
 			case .Candidate_Lent:
 				returned.files[1] = load.candidate
-				load.candidate = {}
+				load.candidate    = {}
 			case .Idle, .Module_Asked, .Module_Checked, .Scan:
-			// No file is lent at these steps: nothing waits for Cancelled.
+				// No file is lent at these steps: nothing waits for Cancelled.
 			}
 		} else {
-			system.log_fact(.Warning, Disk_Processes_Service_Faulted{})
+			system.log_fact(.Warning, Disk_Processes_Service_Faulted {})
 			disk_processes_service_stop()
 		}
 	}
@@ -786,9 +804,11 @@ disk_load_end :: proc "contextless" (outcome: call_outcome.Call_Outcome, values:
 	store_read_handle_release(&load.store_read_handle)
 	lent_file_free(&load.module)
 	lent_file_free(&load.candidate)
+
 	for &file in load.kept {
 		lent_file_free(&file)
 	}
+
 	if load.connection != nil {
 		disconnect(load.connection)
 	}
@@ -796,7 +816,7 @@ disk_load_end :: proc "contextless" (outcome: call_outcome.Call_Outcome, values:
 		endpoint_close(&disk_cache_caller)
 	}
 	if load.asker != nil && load.asker.process != 0 && load.asker.requests.head != nil {
-		system.send(&load.asker.requests.completions, ring.Record{kind = u32(outcome), tag = load.tag, values = values})
+		system.send(&load.asker.requests.completions, ring.Record {kind = u32(outcome), tag = load.tag, values = values})
 	}
 	for_start_policy := load.for_start_policy
 	kind := load.kind
@@ -822,7 +842,7 @@ disk_load_forget :: proc "contextless" (item: ^Started) {
 // disk_load_deadline gives the time at which the loop of this service must
 // run again for the load, or no time when no load runs.
 disk_load_deadline :: proc "contextless" () -> u64 {
-	deadline := disk_load.step == .Idle ? system.WAIT_FOREVER : disk_load.deadline
+	deadline := disk_load.step == .Idle ?system.WAIT_FOREVER: disk_load.deadline
 	if disk_load_return.pending {
 		deadline = min(deadline, disk_load_return.deadline)
 	}
@@ -840,7 +860,8 @@ disk_load_step :: proc "contextless" (wait: ^system.Wait) {
 	if disk_processes_ring.head == nil {
 		return
 	}
-	for _ in 0 ..< ring.CAPACITY {
+
+	for _ in 0..<ring.CAPACITY {
 		if disk_processes_stopping {
 			break
 		}
@@ -870,8 +891,9 @@ disk_load_step :: proc "contextless" (wait: ^system.Wait) {
 			disk_processes_fault()
 		}
 	}
+
 	if disk_load_return.pending && system.time() >= disk_load_return.deadline {
-		system.log_fact(.Warning, Disk_Processes_Cancel_Late{bound = DISK_LOAD_CANCEL_BOUND_MILLISECONDS})
+		system.log_fact(.Warning, Disk_Processes_Cancel_Late {bound = DISK_LOAD_CANCEL_BOUND_MILLISECONDS})
 		disk_processes_service_stop()
 	}
 	if disk_processes_stopping || disk_processes_ring.head == nil {
@@ -882,12 +904,12 @@ disk_load_step :: proc "contextless" (wait: ^system.Wait) {
 		return
 	}
 	if load.asker == nil && !load.for_start_policy && load.kind == .Module {
-		system.log_fact(.Warning, Disk_Load_Refused_Asker_Stopped{refused_process = disk_load_name_field()})
+		system.log_fact(.Warning, Disk_Load_Refused_Asker_Stopped {refused_process = disk_load_name_field()})
 		disk_load_end(.Callee_Unavailable, disk_load_refused_values())
 		return
 	}
 	if load.kind != .Script_Fonts_Cache && load.connection == nil {
-		system.log_fact(.Warning, Disk_Load_Refused_Storage_Stopped{refused_process = disk_load_name_field()})
+		system.log_fact(.Warning, Disk_Load_Refused_Storage_Stopped {refused_process = disk_load_name_field()})
 		disk_load_end(.Callee_Unavailable, disk_load_refused_values())
 		return
 	}
@@ -898,8 +920,8 @@ disk_load_step :: proc "contextless" (wait: ^system.Wait) {
 	if system.time() >= load.deadline {
 		// The bound of this load: the deadline of the set is 16 times that
 		// of a module file.
-		bound := u64((load.kind == .Script_Fonts || load.kind == .Script_Fonts_Cache || load.kind == .Script_Fonts_Store) ? SCRIPT_FONTS_LOAD_DEADLINE_MILLISECONDS : disk_process.LOAD_DEADLINE_MILLISECONDS)
-		system.log_fact(.Warning, Disk_Load_Refused_No_Answer{bound = value_kinds.Time_In_Milliseconds(bound), refused_process = disk_load_name_field()})
+		bound := u64((load.kind == .Script_Fonts || load.kind == .Script_Fonts_Cache || load.kind == .Script_Fonts_Store) ?SCRIPT_FONTS_LOAD_DEADLINE_MILLISECONDS: disk_process.LOAD_DEADLINE_MILLISECONDS)
+		system.log_fact(.Warning, Disk_Load_Refused_No_Answer {bound = value_kinds.Time_In_Milliseconds(bound), refused_process = disk_load_name_field()})
 		disk_load_end(.Callee_Unavailable, errors.ring_fail(u32(root_ring.Root_Command.Start_From_Disk), .No_Answer, .Milliseconds, 0, 0, i64(bound)))
 		return
 	}
@@ -910,8 +932,8 @@ disk_load_step :: proc "contextless" (wait: ^system.Wait) {
 // then checked whole at the border before any field is read.
 @(private = "file")
 disk_load_event :: proc "contextless" (record: ring.Record) {
-	load := &disk_load
-	kind := u32(root_ring.Root_Command.Start_From_Disk)
+	load         := &disk_load
+	kind         := u32(root_ring.Root_Command.Start_From_Disk)
 	event, known := rd.disk_load_event_of_word(record.kind)
 	intrinsics.mem_copy_non_overlapping(&disk_load_report, &disk_processes_region[rd.EVENT_REPORT_OFFSET], size_of(rd.Event_Report))
 	report := &disk_load_report
@@ -928,18 +950,18 @@ disk_load_event :: proc "contextless" (record: ring.Record) {
 			load_refusal: [7]u64
 			given, status := lent_file_make(&load.module, report.byte_count, 0)
 			if status != .Succeeded {
-				system.log_fact(.Warning, Disk_Load_Refused_No_Memory{object_bytes = report.byte_count, status = call_outcome.Call_Outcome_Word(status), refused_process = disk_load_name_field()})
+				system.log_fact(.Warning, Disk_Load_Refused_No_Memory {object_bytes = report.byte_count, status = call_outcome.Call_Outcome_Word(status), refused_process = disk_load_name_field()})
 				disk_load_end(kernel_refused(&load_refusal, kind, status), load_refusal)
 				return
 			}
-			if !disk_load_command(.Memory_Lent, {0 = u64(given)}) {
+			if !disk_load_command(.Memory_Lent, { 0 = u64(given) }) {
 				disk_load_service_fault()
 				return
 			}
 			load.step = .Module_Lent
 			return
 		}
-		load_name := string(load.name[:load.name_length])
+		load_name      := string(load.name[:load.name_length])
 		budget, status := disk_processes_budget_get(load_name, disk_floor_pages(disk_load_module(), load_name))
 		given: system.Handle
 		if status == .Succeeded {
@@ -947,12 +969,12 @@ disk_load_event :: proc "contextless" (record: ring.Record) {
 		}
 		if status != .Succeeded {
 			file_name := string(report.file_name[:report.file_name_length])
-			system.log_fact(.Warning, Disk_Load_Refused_Import_No_Memory{object_bytes = report.byte_count, status = call_outcome.Call_Outcome_Word(status), refused_process = disk_load_name_field(), file = text_field(file_name, 24)})
+			system.log_fact(.Warning, Disk_Load_Refused_Import_No_Memory {object_bytes = report.byte_count, status = call_outcome.Call_Outcome_Word(status), refused_process = disk_load_name_field(), file = text_field(file_name, 24)})
 			disk_load_end(system.own_operation_outcome(status), disk_load_import_refused(.Refused, status))
 			return
 		}
 		load.candidate_loans += 1
-		if !disk_load_command(.Memory_Lent, {0 = u64(given)}) {
+		if !disk_load_command(.Memory_Lent, { 0 = u64(given) }) {
 			disk_load_service_fault()
 			return
 		}
@@ -968,8 +990,8 @@ disk_load_event :: proc "contextless" (record: ring.Record) {
 		}
 		found := blake3.hash(disk_load_module())
 		if found != load.hash {
-			head := transmute([4]u64)found
-			system.log_fact(.Warning, Disk_Load_Refused_Hash_Differs{found_hash = value_kinds.Hash_Field(found), hash = value_kinds.Hash_Field(load.hash), refused_process = disk_load_name_field()})
+			head := transmute([4]u64) found
+			system.log_fact(.Warning, Disk_Load_Refused_Hash_Differs {found_hash = value_kinds.Hash_Field(found), hash = value_kinds.Hash_Field(load.hash), refused_process = disk_load_name_field()})
 			if load.kind == .Script_Fonts {
 				script_fonts_disk_hash_differs()
 			}
@@ -986,7 +1008,7 @@ disk_load_event :: proc "contextless" (record: ring.Record) {
 		}
 		disk_load_continue(.Module_Checked)
 	case .Scan_Started:
-		system.log_fact(.Info, Import_Scan_Started{imports = report.import_count, loaded_process = disk_load_name_field()})
+		system.log_fact(.Info, Import_Scan_Started {imports = report.import_count, loaded_process = disk_load_name_field()})
 		disk_load_continue(.Scan)
 	case .Import_Found:
 		if !lent_file_take_back(&load.candidate) {
@@ -994,30 +1016,32 @@ disk_load_event :: proc "contextless" (record: ring.Record) {
 			return
 		}
 		candidate := &load.candidate
-		hash := blake3.hash(candidate.bytes[:candidate.size])
+		hash      := blake3.hash(candidate.bytes[:candidate.size])
 		if hash != report.hash {
 			disk_load_service_fault()
 			return
 		}
+
 		for kept in load.kept_hashes[:load.kept_count] {
 			if kept == hash {
 				disk_load_service_fault()
 				return
 			}
 		}
+
 		index := load.kept_count
 		load.kept[index] = candidate^
-		candidate^ = {}
+		candidate^       = {}
 		load.kept_hashes[index] = hash
-		load.kept_names[index] = report.file_name
-		file_name := string(load.kept_names[index][:report.file_name_length])
+		load.kept_names[index]  = report.file_name
+		file_name        := string(load.kept_names[index][:report.file_name_length])
 		load.files[index] = {hash = hash, bytes = load.kept[index].bytes[:load.kept[index].size], name = file_name}
-		load.kept_count += 1
-		importer := string(load.name[:load.name_length])
+		load.kept_count  += 1
+		importer         := string(load.name[:load.name_length])
 		if report.importer_name_length > 0 {
 			importer = string(report.importer_name[:report.importer_name_length])
 		}
-		system.log_fact(.Info, Import_Found{hash = value_kinds.Hash_Field(hash), loaded_process = disk_load_name_field(), importer = module_name_field(importer), file = text_field(file_name, 24)})
+		system.log_fact(.Info, Import_Found {hash = value_kinds.Hash_Field(hash), loaded_process = disk_load_name_field(), importer = module_name_field(importer), file = text_field(file_name, 24)})
 		disk_load_continue(.Scan)
 	case .Candidate_Dropped:
 		lent_file_free(&load.candidate)
@@ -1053,21 +1077,21 @@ disk_load_event :: proc "contextless" (record: ring.Record) {
 // alike, is Callee_Unavailable: the party that the load needs failed.
 @(private = "file")
 disk_load_refused :: proc "contextless" (report: ^rd.Event_Report) {
-	kind := u32(root_ring.Root_Command.Start_From_Disk)
-	name := disk_load_name_field()
+	kind       := u32(root_ring.Root_Command.Start_From_Disk)
+	name       := disk_load_name_field()
 	refusal, _ := rd.disk_load_refusal_of_word(report.refusal)
-	in_scan := disk_load.step == .Module_Checked || disk_load.step == .Scan || disk_load.step == .Candidate_Lent
+	in_scan    := disk_load.step == .Module_Checked || disk_load.step == .Scan || disk_load.step == .Candidate_Lent
 	switch refusal {
 	case .None:
 		disk_load_service_fault()
 	case .Not_Mapped:
-		system.log_fact(.Warning, Disk_Load_Refused_Not_Mapped{refused_process = name})
+		system.log_fact(.Warning, Disk_Load_Refused_Not_Mapped {refused_process = name})
 		disk_load_end(.Callee_Busy, errors.ring_fail(kind, .Refused, .None, 0, 0, 0, i64(call_outcome.Call_Outcome.Callee_Busy)))
 	case .Call_Not_Taken:
-		system.log_fact(.Warning, Disk_Load_Refused_Call_Not_Taken{refused_process = name})
-		disk_load_end(.Callee_Unavailable, in_scan ? disk_load_import_refused(.Refused) : disk_load_refused_values())
+		system.log_fact(.Warning, Disk_Load_Refused_Call_Not_Taken {refused_process = name})
+		disk_load_end(.Callee_Unavailable, in_scan ?disk_load_import_refused(.Refused): disk_load_refused_values())
 	case .Storage_Stopped:
-		system.log_fact(.Warning, Disk_Load_Refused_Storage_Stopped{refused_process = name})
+		system.log_fact(.Warning, Disk_Load_Refused_Storage_Stopped {refused_process = name})
 		disk_load_end(.Callee_Unavailable, disk_load_refused_values())
 	case .No_Object:
 		// A data disk with no script font set is the usual machine: one
@@ -1075,50 +1099,50 @@ disk_load_refused :: proc "contextless" (report: ^rd.Event_Report) {
 		if disk_load.kind == .Script_Fonts {
 			script_fonts_not_on_disk()
 		} else {
-			system.log_fact(.Warning, Disk_Load_Refused_No_Object{refused_process = name})
+			system.log_fact(.Warning, Disk_Load_Refused_No_Object {refused_process = name})
 		}
 		disk_load_end(.Nothing_Has_That_Name, errors.ring_fail(kind, .Absent, .Objects, 1))
 	case .Read_Refused:
 		// The error record is a fact of its own fields after the line of
 		// the refusal.
-		system.log_fact(.Warning, Disk_Load_Refused_Read_Refused{refused_process = name})
+		system.log_fact(.Warning, Disk_Load_Refused_Read_Refused {refused_process = name})
 		system.log_fact(.Warning, Disk_Load_Read_Refused(errors.error_record_fact_fields(report.read_error)))
-		disk_load_end(report.damaged == 1 ? .Data_Damaged : .Callee_Unavailable, errors.ring_fail(kind, report.damaged == 1 ? errors.Kind.Damaged : errors.Kind.Refused, .Objects, 1, 0, 0, report.failed_value))
+		disk_load_end(report.damaged == 1 ? .Data_Damaged: .Callee_Unavailable, errors.ring_fail(kind, report.damaged == 1 ?errors.Kind.Damaged: errors.Kind.Refused, .Objects, 1, 0, 0, report.failed_value))
 	case .Answer_Not_Allowed:
-		system.log_fact(.Warning, Disk_Load_Refused_Answer_Not_Allowed{refused_process = name})
+		system.log_fact(.Warning, Disk_Load_Refused_Answer_Not_Allowed {refused_process = name})
 		disk_load_end(.Callee_Unavailable, disk_load_refused_values())
 	case .Object_Empty:
-		system.log_fact(.Warning, Disk_Load_Refused_Object_Empty{refused_process = name})
+		system.log_fact(.Warning, Disk_Load_Refused_Object_Empty {refused_process = name})
 		disk_load_end(.Data_Damaged, errors.ring_fail(kind, .Damaged, .Bytes, 1))
 	case .Object_Too_Large:
-		size := report.byte_count
+		size  := report.byte_count
 		limit := rd.load_bytes_limit(disk_load.kind)
 		if disk_load.kind == .Script_Fonts || disk_load.kind == .Script_Fonts_Cache {
-			system.log_fact(.Warning, Script_Fonts_Refused_Too_Large{object_bytes = size, set_bytes_limit = limit})
+			system.log_fact(.Warning, Script_Fonts_Refused_Too_Large {object_bytes = size, set_bytes_limit = limit})
 		} else {
-			system.log_fact(.Warning, Disk_Load_Refused_Object_Too_Large{object_bytes = size, file_bytes_limit = limit, refused_process = name})
+			system.log_fact(.Warning, Disk_Load_Refused_Object_Too_Large {object_bytes = size, file_bytes_limit = limit, refused_process = name})
 		}
 		disk_load_end(.Data_Damaged, errors.ring_fail(kind, .Damaged, .Bytes, 1, i64(min(size, 1 << 62)), i64(limit)))
 	case .No_Byte_At:
-		system.log_fact(.Warning, Disk_Load_Refused_No_Byte_At{received_bytes = report.received_bytes, object_bytes = report.byte_count, refused_process = name})
+		system.log_fact(.Warning, Disk_Load_Refused_No_Byte_At {received_bytes = report.received_bytes, object_bytes = report.byte_count, refused_process = name})
 		disk_load_end(.Callee_Unavailable, disk_load_refused_values())
 	case .Too_Many_Bytes:
-		system.log_fact(.Warning, Disk_Load_Refused_Too_Many_Bytes{given_bytes = report.received_bytes, left_bytes = report.left_bytes, refused_process = name})
+		system.log_fact(.Warning, Disk_Load_Refused_Too_Many_Bytes {given_bytes = report.received_bytes, left_bytes = report.left_bytes, refused_process = name})
 		disk_load_end(.Callee_Unavailable, disk_load_refused_values())
 	case .Import_Entry_Name_Outside:
-		system.log_fact(.Warning, Disk_Load_Refused_Import_Entry_Name_Outside{refused_process = name})
+		system.log_fact(.Warning, Disk_Load_Refused_Import_Entry_Name_Outside {refused_process = name})
 		disk_load_end(.Data_Damaged, disk_load_import_refused(.Damaged))
 	case .Import_Entry_Kind_Unknown:
-		system.log_fact(.Warning, Disk_Load_Refused_Import_Entry_Kind_Unknown{refused_process = name})
+		system.log_fact(.Warning, Disk_Load_Refused_Import_Entry_Kind_Unknown {refused_process = name})
 		disk_load_end(.Data_Damaged, disk_load_import_refused(.Damaged))
 	case .Import_No_Byte_At:
 		// The border bounded the length of the name for each refusal.
 		file_name := text_field(string(report.file_name[:report.file_name_length]), 24)
-		system.log_fact(.Warning, Disk_Load_Refused_Import_No_Byte_At{received_bytes = report.received_bytes, object_bytes = report.byte_count, refused_process = name, file = file_name})
+		system.log_fact(.Warning, Disk_Load_Refused_Import_No_Byte_At {received_bytes = report.received_bytes, object_bytes = report.byte_count, refused_process = name, file = file_name})
 		disk_load_end(.Callee_Unavailable, disk_load_import_refused(.Refused))
 	case .Import_Too_Many_Bytes:
 		file_name := text_field(string(report.file_name[:report.file_name_length]), 24)
-		system.log_fact(.Warning, Disk_Load_Refused_Import_Too_Many_Bytes{given_bytes = report.received_bytes, left_bytes = report.left_bytes, refused_process = name, file = file_name})
+		system.log_fact(.Warning, Disk_Load_Refused_Import_Too_Many_Bytes {given_bytes = report.received_bytes, left_bytes = report.left_bytes, refused_process = name, file = file_name})
 		disk_load_end(.Callee_Unavailable, disk_load_import_refused(.Refused))
 	case .Import_Missing:
 		importer := string(disk_load.name[:disk_load.name_length])
@@ -1127,13 +1151,13 @@ disk_load_refused :: proc "contextless" (report: ^rd.Event_Report) {
 		}
 		hash := value_kinds.Hash_Field(report.hash)
 		if report.entries_left_out == 1 {
-			system.log_fact(.Warning, Disk_Load_Refused_Import_Missing_Entries_Left_Out{hash = hash, scan_reads = report.scan_reads, refused_process = name, importer = module_name_field(importer)})
+			system.log_fact(.Warning, Disk_Load_Refused_Import_Missing_Entries_Left_Out {hash = hash, scan_reads = report.scan_reads, refused_process = name, importer = module_name_field(importer)})
 		} else {
-			system.log_fact(.Warning, Disk_Load_Refused_Import_Missing{hash = hash, scan_reads = report.scan_reads, refused_process = name, importer = module_name_field(importer)})
+			system.log_fact(.Warning, Disk_Load_Refused_Import_Missing {hash = hash, scan_reads = report.scan_reads, refused_process = name, importer = module_name_field(importer)})
 		}
 		disk_load_end(.Nothing_Has_That_Name, disk_load_import_refused(.Absent))
 	case .Import_Bounds:
-		system.log_fact(.Warning, Disk_Load_Refused_Import_Bounds{wanted_capacity = u64(disk_process.SCAN_WANTED_CAPACITY), depth_limit = u64(disk_process.SCAN_DEPTH_LIMIT), refused_process = name})
+		system.log_fact(.Warning, Disk_Load_Refused_Import_Bounds {wanted_capacity = u64(disk_process.SCAN_WANTED_CAPACITY), depth_limit = u64(disk_process.SCAN_DEPTH_LIMIT), refused_process = name})
 		disk_load_end(.Budget_Or_Capacity_Exhausted, disk_load_import_refused(.Full))
 	case .Cache_Not_Configured, .Cache_Bad_Server_Key, .Cache_Network_Failed, .Cache_Not_Found, .Cache_Bad_Response, .Cache_Hash_Mismatch:
 		script_fonts_cache_refused(refusal)

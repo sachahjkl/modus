@@ -195,24 +195,24 @@ BOUND_FIELD_BYTES :: 32
 // not the time of the clock at the check.
 @(log_fact = "tpm: a wait passed {passed_seconds} s: {step}, for the TPM command {command_code} in locality {locality}, during {tpm_request}; waited {waited_milliseconds} ms")
 Wait_Passed :: struct {
-	passed_seconds:      u64,
-	command_code:        value_kinds.Hexadecimal_Sixteen_Digits,
-	locality:            u64,
+	passed_seconds: u64,
+	command_code:   value_kinds.Hexadecimal_Sixteen_Digits,
+	locality:       u64,
 	waited_milliseconds: u64,
-	step:                [32]u8,
-	tpm_request:         [32]u8,
+	step:        [32]u8,
+	tpm_request: [32]u8,
 }
 
 // A wait of the interface reached its bound: the step and the work that
 // waited, and which bound ended it.
 @(log_fact = "tpm: a wait reached {ending_bound} after {waited_milliseconds} ms: {step}, for the TPM command {command_code} in locality {locality}, during {tpm_request}")
 Wait_Bound_Reached :: struct {
-	command_code:        value_kinds.Hexadecimal_Sixteen_Digits,
-	locality:            u64,
+	command_code: value_kinds.Hexadecimal_Sixteen_Digits,
+	locality:     u64,
 	waited_milliseconds: u64,
-	step:                [32]u8,
-	tpm_request:         [32]u8,
-	ending_bound:        [32]u8, // Not "bound": a field of that name is a time in milliseconds in each module.
+	step:         [32]u8,
+	tpm_request:  [32]u8,
+	ending_bound: [32]u8, // Not "bound": a field of that name is a time in milliseconds in each module.
 }
 
 // The service refused an unseal: the creation data names no PCR digest.

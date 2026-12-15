@@ -18,9 +18,9 @@ HEIGHT :: 1080
 
 // A mode that the firmware offers, as the boot program read it.
 Screen_Mode :: struct {
-	number:   u32, // The number of the mode for the firmware.
-	width:    u32,
-	height:   u32,
+	number: u32, // The number of the mode for the firmware.
+	width:  u32,
+	height: u32,
 	// 32 bits for each pixel, with red, green and blue in one of the two
 	// orders that the system draws. The boot program decides it from the
 	// format word of the firmware, which it reads through its one border.
@@ -42,6 +42,7 @@ Mode_Choice :: enum {
 // list on a tie. A mode with a side of 0 is not a screen.
 mode_choose :: proc "contextless" (modes: []Screen_Mode) -> (chosen: Screen_Mode, choice: Mode_Choice) {
 	choice = .None
+
 	for mode in modes {
 		if !mode.drawable || mode.width == 0 || mode.height == 0 {
 			continue
@@ -56,6 +57,7 @@ mode_choose :: proc "contextless" (modes: []Screen_Mode) -> (chosen: Screen_Mode
 			chosen, choice = mode, .Smaller
 		}
 	}
+
 	if choice == .None {
 		return {}, .None
 	}

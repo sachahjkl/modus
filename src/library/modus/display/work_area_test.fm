@@ -28,9 +28,11 @@ early_records_keep_their_order_up_to_the_ring :: proc(t: ^testing.T) {
 	window := (^Window)(_rt.heap_alloc(size_of(Window)))
 	defer _rt.heap_free(window)
 	testing.expect_value(t, window.early_count, 0)
-	for index in 0 ..= EARLY_RECORD_CAPACITY {
-		early_record_keep(window, ring.Record{kind = u32(Event_Kind.Work_Area), values = {0 = u64(index + 1), 1 = 700}})
+
+	for index in 0..=EARLY_RECORD_CAPACITY {
+		early_record_keep(window, ring.Record {kind = u32(Event_Kind.Work_Area), values = {0 = u64(index + 1), 1 = 700}})
 	}
+
 	testing.expect_value(t, window.early_count, EARLY_RECORD_CAPACITY)
 	testing.expect_value(t, window.early_records_dropped, 1)
 	testing.expect_value(t, window.early_records[window.early_first].values[0], 1)
@@ -43,15 +45,17 @@ early_records_keep_their_order_up_to_the_ring :: proc(t: ^testing.T) {
 @(test)
 a_work_area_out_of_its_range_is_refused :: proc(t: ^testing.T) {
 	refused := ([2]u64).[{0, 700}, {1000, 0}, {0, 0}, {WORK_AREA_LIMIT + 1, 700}, {1000, WORK_AREA_LIMIT + 1}, {max(u64), 700}, {1000, max(u64)}]
+
 	for size in refused {
-		record := ring.Record{kind = u32(Event_Kind.Work_Area)}
+		record := ring.Record {kind = u32(Event_Kind.Work_Area)}
 		record.values[0], record.values[1] = size[0], size[1]
 		event, ok := event_of_record(record)
 		testing.expect(t, !ok, "the work area %v is taken")
-		testing.expect_value(t, event, Event{})
+		testing.expect_value(t, event, Event {})
 	}
-	for size in ([2][2]u64{{1, 1}, {WORK_AREA_LIMIT, WORK_AREA_LIMIT}}) {
-		record := ring.Record{kind = u32(Event_Kind.Work_Area)}
+
+	for size in ([2][2]u64 { { 1, 1 }, { WORK_AREA_LIMIT, WORK_AREA_LIMIT } }) {
+		record := ring.Record {kind = u32(Event_Kind.Work_Area)}
 		record.values[0], record.values[1] = size[0], size[1]
 		event, ok := event_of_record(record)
 		testing.expect(t, ok, "the work area %v is refused")
@@ -74,7 +78,7 @@ Holder_Of_Test :: struct {
 @(private = "file")
 holder_takes_window :: proc(holder: Holder_Of_Test, completions: ^ring.Queue, scale: scale_factor.Scale) -> bool {
 	width, height := scale_factor.logical_screen(scale)
-	return ring.push(completions, ring.Record{kind = u32(Event_Kind.Work_Area), values = {0 = u64(width), 1 = u64(height - holder.lines_kept)}})
+	return ring.push(completions, ring.Record {kind = u32(Event_Kind.Work_Area), values = {0 = u64(width), 1 = u64(height - holder.lines_kept)}})
 }
 
 // The client side of the contract reads one event of the window ring, as
@@ -97,14 +101,15 @@ client_reads_work_area :: proc(t: ^testing.T, window: ^Window) -> (event: Event,
 // more than the contract allows gives less than the least work area.
 @(test)
 a_window_takes_its_work_area_from_any_holder_of_the_display :: proc(t: ^testing.T) {
-	holders := [2]Holder_Of_Test{{lines_kept = 0}, {lines_kept = scale_factor.HOLDER_LINES_MOST}}
+	holders := [2]Holder_Of_Test {{lines_kept = 0}, {lines_kept = scale_factor.HOLDER_LINES_MOST}}
+
 	for holder in holders {
 		ring_memory := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(ring.PAGE_COUNT * ring.PAGE_SIZE)))[:int(ring.PAGE_COUNT * ring.PAGE_SIZE)]
 		defer _rt.heap_free(raw_data(ring_memory))
 		window: Window
 		opened, opened_ok := ring.open(raw_data(ring_memory), ring.PAGE_COUNT)
 		testing.expect(t, opened_ok)
-		window.ring = opened
+		window.ring         = opened
 		_, _, named_before := work_area(&window)
 		testing.expect(t, !named_before, "a window names a work area before its holder sent one")
 
@@ -126,7 +131,8 @@ a_window_takes_its_work_area_from_any_holder_of_the_display :: proc(t: ^testing.
 			testing.expect_value(t, kept_height, again.height)
 		}
 	}
-	past := Holder_Of_Test{lines_kept = scale_factor.HOLDER_LINES_MOST + 1}
+
+	past := Holder_Of_Test {lines_kept = scale_factor.HOLDER_LINES_MOST + 1}
 	_, largest_height := scale_factor.logical_screen(scale_factor.LARGEST)
 	testing.expect(t, largest_height - past.lines_kept < scale_factor.WORK_AREA_LEAST_HEIGHT)
 }

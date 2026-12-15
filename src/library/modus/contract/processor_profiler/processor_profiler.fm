@@ -11,34 +11,34 @@ op :: #import "modus:contract/operation"
 MAX_PROFILED_THREADS :: 32
 
 Counter_Sample :: struct {
-	thread_id:    u64,
-	cycles:       u64,
-	instructions: u64,
-	cache_misses: u64,
+	thread_id:     u64,
+	cycles:        u64,
+	instructions:  u64,
+	cache_misses:  u64,
 	branch_misses: u64,
 }
 
 Counter_Delta :: struct {
-	cycles:                u64,
-	instructions:          u64,
-	cache_misses:          u64,
-	branch_misses:         u64,
-	ipc_milli:             u64, // instructions * 1000 / cycles
+	cycles:        u64,
+	instructions:  u64,
+	cache_misses:  u64,
+	branch_misses: u64,
+	ipc_milli:     u64, // instructions * 1000 / cycles
 	cache_miss_per_k_inst: u64, // cache_misses * 1000 / instructions
 }
 
 Profiler_Refusal :: enum u8 {
-	None              = 0,
-	Nil_State         = 1,
+	None      = 0,
+	Nil_State = 1,
 	Invalid_Thread    = 2,
 	Counter_Backwards = 3,
 	Table_Full        = 4,
 }
 
 Profiler_Slot :: struct {
-	active: bool,
-	last:   Counter_Sample,
-	total:  Counter_Delta,
+	active:  bool,
+	last:    Counter_Sample,
+	total:   Counter_Delta,
 	samples: u64,
 }
 
@@ -63,6 +63,7 @@ profiler_record_sample :: proc "contextless" (p: ^Profiler_Session, sample: Coun
 		return {}, .Invalid_Thread
 	}
 	free_idx := -1
+
 	for &s, i in p.slots {
 		if !s.active {
 			if free_idx < 0 {
@@ -74,7 +75,7 @@ profiler_record_sample :: proc "contextless" (p: ^Profiler_Session, sample: Coun
 			if sample.cycles < s.last.cycles || sample.instructions < s.last.instructions || sample.cache_misses < s.last.cache_misses || sample.branch_misses < s.last.branch_misses {
 				return {}, .Counter_Backwards
 			}
-			d := Counter_Delta{
+			d := Counter_Delta {
 				cycles        = sample.cycles - s.last.cycles,
 				instructions  = sample.instructions - s.last.instructions,
 				cache_misses  = sample.cache_misses - s.last.cache_misses,
@@ -87,14 +88,15 @@ profiler_record_sample :: proc "contextless" (p: ^Profiler_Session, sample: Coun
 				d.cache_miss_per_k_inst = (d.cache_misses * 1000) / d.instructions
 			}
 			s.last = sample
-			s.total.cycles += d.cycles
-			s.total.instructions += d.instructions
-			s.total.cache_misses += d.cache_misses
+			s.total.cycles        += d.cycles
+			s.total.instructions  += d.instructions
+			s.total.cache_misses  += d.cache_misses
 			s.total.branch_misses += d.branch_misses
 			s.samples += 1
 			return d, .None
 		}
 	}
+
 	if free_idx < 0 {
 		return {}, .Table_Full
 	}
@@ -110,9 +112,9 @@ MAX_PAGER_REGIONS :: 16
 MAX_RESIDENT_PAGES :: 128
 
 Pager_Action :: enum u8 {
-	Refuse_Stop    = 0,
-	Map_Zero_Page  = 1,
-	Map_Back_Page  = 2,
+	Refuse_Stop   = 0,
+	Map_Zero_Page = 1,
+	Map_Back_Page = 2,
 }
 
 pager_action_of_word :: proc "contextless" (word: u64) -> (a: Pager_Action, ok: bool) {
@@ -129,7 +131,7 @@ Pager_Region :: struct {
 }
 
 External_Pager :: struct {
-	regions:            [MAX_PAGER_REGIONS]Pager_Region,
+	regions: [MAX_PAGER_REGIONS]Pager_Region,
 	resident_addresses: [MAX_RESIDENT_PAGES]u64,
 	resident_count:     int,
 	faults_answered:    u64,
@@ -155,12 +157,14 @@ pager_add_region :: proc "contextless" (pg: ^External_Pager, base_addr, page_cou
 	if page_count > op.USER_END / op.PAGE_SIZE || base_addr >= op.USER_END || page_count * op.PAGE_SIZE > op.USER_END - base_addr {
 		return false
 	}
+
 	for &r in pg.regions {
 		if !r.active {
 			r = {active = true, base_address = base_addr, page_count = page_count, writable = writable, executable = executable, backed = backed}
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -174,6 +178,7 @@ pager_handle_fault :: proc "contextless" (pg: ^External_Pager, fault_addr: u64, 
 		return .Refuse_Stop, 0
 	}
 	aligned := fault_addr & ~u64(op.PAGE_SIZE - 1)
+
 	for &r in pg.regions {
 		if !r.active {
 			continue
@@ -185,12 +190,14 @@ pager_handle_fault :: proc "contextless" (pg: ^External_Pager, fault_addr: u64, 
 			}
 			// Record resident page if not already tracked.
 			already := false
-			for i in 0 ..< pg.resident_count {
+
+			for i in 0..<pg.resident_count {
 				if pg.resident_addresses[i] == aligned {
 					already = true
 					break
 				}
 			}
+
 			if !already {
 				if pg.resident_count >= MAX_RESIDENT_PAGES {
 					pg.faults_refused += 1
@@ -200,9 +207,10 @@ pager_handle_fault :: proc "contextless" (pg: ^External_Pager, fault_addr: u64, 
 				pg.resident_count += 1
 			}
 			pg.faults_answered += 1
-			return r.backed ? .Map_Back_Page : .Map_Zero_Page, aligned
+			return r.backed ? .Map_Back_Page: .Map_Zero_Page, aligned
 		}
 	}
+
 	pg.faults_refused += 1
 	return .Refuse_Stop, 0
 }

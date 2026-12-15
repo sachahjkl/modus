@@ -28,7 +28,7 @@ Level_Key :: enum u8 {
 	Shift,
 	Alt_Graph,
 }
-Level_Keys :: bit_set[Level_Key;u8]
+Level_Keys :: bit_set[Level_Key; u8]
 
 // Display metadata for each keyboard layout.
 Layout_Info :: struct {
@@ -38,22 +38,22 @@ Layout_Info :: struct {
 
 @(rodata)
 layout_info := [settings.Keyboard_Layout]Layout_Info {
-	.United_States    = {"US", "United States (QWERTY)"},
-	.French           = {"FR", "French (AZERTY)"},
+	.United_States = {"US", "United States (QWERTY)"},
+	.French = {"FR", "French (AZERTY)"},
 	.US_International = {"US-INTL", "United States (International)"},
-	.United_Kingdom   = {"GB", "United Kingdom (QWERTY)"},
-	.Belgian          = {"BE", "Belgian (AZERTY)"},
-	.French_Bepo      = {"BÉPO", "French (BÉPO)"},
-	.Canadian_French  = {"CA", "Canadian French (QWERTY)"},
-	.German           = {"DE", "German (QWERTZ)"},
-	.Swiss_French     = {"CH-FR", "Swiss French (QWERTZ)"},
-	.Swiss_German     = {"CH-DE", "Swiss German (QWERTZ)"},
-	.Spanish          = {"ES", "Spanish (QWERTY)"},
-	.Italian          = {"IT", "Italian (QWERTY)"},
-	.Portuguese       = {"PT", "Portuguese (QWERTY)"},
-	.Swedish          = {"SE", "Swedish (QWERTY)"},
-	.Colemak          = {"CLMK", "Colemak"},
-	.Dvorak           = {"DVRK", "Dvorak"},
+	.United_Kingdom = {"GB", "United Kingdom (QWERTY)"},
+	.Belgian = {"BE", "Belgian (AZERTY)"},
+	.French_Bepo = {"BÉPO", "French (BÉPO)"},
+	.Canadian_French = {"CA", "Canadian French (QWERTY)"},
+	.German = {"DE", "German (QWERTZ)"},
+	.Swiss_French = {"CH-FR", "Swiss French (QWERTZ)"},
+	.Swiss_German = {"CH-DE", "Swiss German (QWERTZ)"},
+	.Spanish = {"ES", "Spanish (QWERTY)"},
+	.Italian = {"IT", "Italian (QWERTY)"},
+	.Portuguese = {"PT", "Portuguese (QWERTY)"},
+	.Swedish = {"SE", "Swedish (QWERTY)"},
+	.Colemak = {"CLMK", "Colemak"},
+	.Dvorak = {"DVRK", "Dvorak"},
 }
 
 info_of :: proc "contextless" (layout: settings.Keyboard_Layout) -> Layout_Info {
@@ -77,14 +77,14 @@ Accent :: enum u8 {
 // space, or before a key that it cannot combine with.
 @(rodata)
 accent_characters := [Accent]rune {
-	.None       = 0,
+	.None = 0,
 	.Circumflex = '^',
-	.Diaeresis  = '¨',
-	.Tilde      = '~',
-	.Grave      = '`',
-	.Acute      = '´',
-	.Ring       = '°',
-	.Cedilla    = '¸',
+	.Diaeresis = '¨',
+	.Tilde = '~',
+	.Grave = '`',
+	.Acute = '´',
+	.Ring = '°',
+	.Cedilla = '¸',
 }
 
 // Private-use sentinel runes used inside layout tables so character and
@@ -114,9 +114,9 @@ is_dead_rune :: #force_inline proc "contextless" (r: rune) -> bool {
 // Four-level keymap table for one layout: Normal, Shift, AltGr, Shift+AltGr.
 @(private)
 Layout_Table :: struct {
-	levels:          [4][TABLE_KEY_COUNT]rune,
-	less_greater:    [4]rune,
-	altgr_fallback:  bool, // True for layouts without AltGr: AltGr falls back to Normal/Shift.
+	levels:         [4][TABLE_KEY_COUNT]rune,
+	less_greater:   [4]rune,
+	altgr_fallback: bool, // True for layouts without AltGr: AltGr falls back to Normal/Shift.
 	level4_fallback: bool, // True when Shift+AltGr falls back to AltGr if level 3 is 0.
 }
 
@@ -561,12 +561,12 @@ raw_key_entry :: proc "contextless" (layout: settings.Keyboard_Layout, held: Lev
 	level: int
 	if altgr {
 		if table.altgr_fallback {
-			level = shift ? 1 : 0
+			level = shift ?1: 0
 		} else {
-			level = shift ? 3 : 2
+			level = shift ?3: 2
 		}
 	} else {
-		level = shift ? 1 : 0
+		level = shift ?1: 0
 	}
 	entry: rune
 	if code == KEY_LESS_GREATER {
@@ -643,11 +643,13 @@ accented_letter :: proc "contextless" (accent: Accent, letter: rune) -> (accente
 	case .Cedilla:
 		letters = cedilla_letters[:]
 	}
+
 	for item in letters {
 		if item.letter == letter {
 			return item.accented, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -703,5 +705,5 @@ key_press :: proc "contextless" (state: ^Dead_Key_State, layout: settings.Keyboa
 // press can need: two while an accent waits (the accent alone and the
 // character), else one.
 key_records_needed :: proc "contextless" (state: ^Dead_Key_State) -> int {
-	return state.accent != .None ? 2 : 1
+	return state.accent != .None ?2: 1
 }

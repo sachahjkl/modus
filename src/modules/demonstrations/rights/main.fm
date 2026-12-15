@@ -44,7 +44,7 @@ op :: #import "modus:contract/operation"
 #import "modus:system"
 
 // The tool counts the module, its load, its stacks and 2 threads, its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget {threads = 2, window_width = WIDTH, window_height = HEIGHT}
 
 // The window is built with the interface package (docs/INTERFACE.md).
 window_memory: interface.Window_Memory(512, 8192)
@@ -57,7 +57,6 @@ ATTEMPT_CAPACITY :: 9
 // the assertion keeps it equal to its layout.
 HEIGHT :: 332
 #assert(HEIGHT == 12 + 5 * LINE + ATTEMPT_CAPACITY * LINE + 12)
-
 
 // One operation that the process asked, and the answer of the kernel.
 Attempt :: struct {
@@ -115,7 +114,7 @@ answer :: proc "contextless" (status: call_outcome.Call_Outcome) -> string {
 }
 
 // The entry of a thread that ends at once.
-idle :: proc "c" (parameter: rawptr) -> ! {
+idle :: proc "c" (parameter: rawptr) -> !{
 	system.thread_stop()
 }
 
@@ -126,13 +125,13 @@ idle :: proc "c" (parameter: rawptr) -> ! {
 // With no window it stops with `Failed`. Each operation is noted with
 // the status that the kernel gave and the status that it must give.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "rights")
 	if !ok {
 		system.stop(.Failed)
 	}
 	machine := ctx.handles[system.GRANT_MACHINE]
-	image := ctx.handles[system.GRANT_IMAGE]
+	image   := ctx.handles[system.GRANT_IMAGE]
 	status: call_outcome.Call_Outcome
 
 	report: op.System_Report
@@ -172,18 +171,20 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	note("start a thread and read its state", .Succeeded, status)
 
 	allowed, refused, wrong: u64
+
 	for attempt in attempts[:attempt_count] {
 		if attempt.status != attempt.expected {
 			wrong += 1
-			system.log_fact(.Info, Attempt_Wrong{status = attempt.status, attempt = attempt_field(attempt.text)})
+			system.log_fact(.Info, Attempt_Wrong {status = attempt.status, attempt = attempt_field(attempt.text)})
 		} else if attempt.status == .Succeeded {
 			allowed += 1
 		} else {
 			refused += 1
 		}
 	}
+
 	if wrong == 0 {
-		system.log_fact(.Info, Attempts_Passed{allowed = allowed, refused = refused})
+		system.log_fact(.Info, Attempts_Passed {allowed = allowed, refused = refused})
 	}
 
 	for {
@@ -193,19 +194,22 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		interface.cell_text(&frame, interface.column_take(&column, LINE), "this process holds two handles from the root service:", graphics.colors.dim)
 		// A handle: its object, then its right in the color of a right that
 		// the process holds.
-		handles := [2][2]string{{"the machine, with the right ", "Inspect"}, {"the boot image, with the right ", "Read"}}
+		handles := [2][2]string {{"the machine, with the right ", "Inspect"}, {"the boot image, with the right ", "Read"}}
+
 		for handle in handles {
-			line := interface.column_take(&column, LINE)
+			line   := interface.column_take(&column, LINE)
 			text_y := line.y + (line.height - interface.line_height({})) / 2
-			x := interface.draw_text(frame.table, line.x + 16, text_y, handle[0], graphics.colors.text)
+			x      := interface.draw_text(frame.table, line.x + 16, text_y, handle[0], graphics.colors.text)
 			interface.cell_text(&frame, {x, line.y, line.x + line.width - x, line.height}, handle[1], graphics.colors.process)
 		}
+
 		interface.column_take(&column, LINE / 2)
-		sizes := [2]interface.Size{interface.pixels(ANSWER_X - 12), interface.share()}
+		sizes := [2]interface.Size {interface.pixels(ANSWER_X - 12), interface.share()}
 		cells: [2]interface.Area
 		interface.row_split(interface.column_take(&column, LINE), sizes[:], cells[:])
 		interface.cell_text(&frame, cells[0], "the process asks", graphics.colors.dim)
 		interface.cell_text(&frame, cells[1], "the kernel answers", graphics.colors.dim)
+
 		for attempt, index in attempts[:attempt_count] {
 			row := interface.column_take(&column, LINE)
 			interface.table_band(&frame, {row.x - 6, row.y, row.width + 12, row.height}, index)
@@ -214,11 +218,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			// The expected answer, a refusal too, is the expected answer of
 			// the rules; another answer is a check that did not pass. The
 			// words of the answer say whether it is a refusal.
-			color := attempt.status == attempt.expected ? graphics.colors.process : graphics.colors.failed
+			color := attempt.status == attempt.expected ?graphics.colors.process: graphics.colors.failed
 			interface.cell_text(&frame, cells[1], answer(attempt.status), color)
 		}
+
 		interface.window_frame_end(&window_memory.drawing, &frame, &window)
 		display.wait(&window)
+
 		for _ in interface.window_next_event(&window_memory.drawing, &window) {
 		}
 	}

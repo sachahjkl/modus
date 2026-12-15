@@ -20,7 +20,7 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 	context = {}
 	if inputs == nil || inputs.records == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 1)
 	if arguments == nil || arguments.bytes == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 2)
-	count := intrinsics.volatile_load(&inputs.count)
+	count  := intrinsics.volatile_load(&inputs.count)
 	length := intrinsics.volatile_load(&arguments.count)
 	if count < 2 || count > pr.MAX_RECIPE_INPUTS do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1)
 	if length == 0 || length > pr.MAX_RECIPE_ARG_BYTES do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2)
@@ -37,7 +37,7 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 	if copied != .Succeeded do return copied, 0
 	intrinsics.mem_copy_non_overlapping(&rows[0], inputs.records, len(rows) * size_of(pr.Recipe_Input_Row))
 	intrinsics.mem_copy_non_overlapping(&args[0], arguments.bytes, len(args))
-	indices, reserved := system.arena_take(&arena, int, len(rows)-1, error)
+	indices, reserved := system.arena_take(&arena, int, len(rows) - 1, error)
 	if reserved != .Succeeded do return reserved, 0
 	names, names_reserved := system.arena_take(&arena, string, len(indices), error)
 	if names_reserved != .Succeeded do return names_reserved, 0
@@ -48,11 +48,12 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 	input, output, opened := storage.builder_stores_open(system.context_record())
 	if !opened do return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
 	kernel: []u8
-	for position in 0 ..< len(rows) {
-		index := kernel_index if position == 0 else indices[position-1]
-		row := &rows[index]
-		hash := blake3.Hash(row.hash)
-		name := pr.blob_object_name(hash)
+
+	for position in 0..<len(rows) {
+		index := kernel_index if position == 0 else indices[position - 1]
+		row   := &rows[index]
+		hash  := blake3.Hash(row.hash)
+		name  := pr.blob_object_name(hash)
 		data, read, read_status := storage.read_whole(&input, storage.ROOT, pr.private_object_name_text(&name), input_room, &arena, error)
 		switch read {
 		case .Absent: return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Objects, 1)
@@ -64,11 +65,12 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 		if position == 0 {
 			kernel = data
 		} else {
-			files[position-1] = {name = names[position-1], data = data}
+			files[position - 1] = {name = names[position - 1], data = data}
 		}
 	}
-	image_size := encoding.image_size(files, module_count) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1) }
-	description_size := encoding.description_size(files, module_count) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1) }
+
+	image_size        := encoding.image_size(files, module_count) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1) }
+	description_size  := encoding.description_size(files, module_count) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1) }
 	image, image_room := system.arena_take(&arena, u8, image_size, error)
 	if image_room != .Succeeded do return image_room, 0
 	description, description_room := system.arena_take(&arena, u8, description_size, error)
@@ -76,11 +78,13 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 	if !encoding.encode_image(image, files, module_count) || !encoding.encode_description(description, kernel, files, module_count) {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1)
 	}
-	outputs := [2]encoding.File{{"boot.image", image}, {"system_description", description}}
+	outputs := [2]encoding.File {{"boot.image", image}, {"system_description", description}}
+
 	for file in outputs {
 		generation, written := storage.write_whole(&output, storage.ROOT, file.name, file.data, error)
 		if written != .Ok || generation < 0 do return call_outcome.fail(error, .Callee_Unavailable, .Refused, .Store, 0, 0, 0, i64(written))
 	}
+
 	// The builder publishes one tree containing both files.
 	return .Succeeded, 1
 }

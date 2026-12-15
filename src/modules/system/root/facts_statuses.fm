@@ -129,7 +129,7 @@ Unlock_Start_Failed :: struct {
 // A start refused by the kernel with a status, and no error of the loader.
 @(log_fact = "root: cannot start {refused_process}: status {status}")
 Start_Failed :: struct {
-	status:          call_outcome.Call_Outcome,
+	status: call_outcome.Call_Outcome,
 	refused_process: value_kinds.Module_Name_Field,
 }
 

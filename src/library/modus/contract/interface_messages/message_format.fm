@@ -48,29 +48,29 @@ MESSAGE_MIN_INTEGER_DIGITS_LIMIT :: 20
 
 // Closed set of outcomes from parsing or evaluating an MF2 message.
 Message_Status :: enum u32 {
-	Ok                       = 0,
-	Invalid_Utf8             = 1,
-	Pattern_Too_Long         = 2,
-	Syntax_Error             = 3,
-	Unterminated_Expression  = 4,
-	Unexpected_Close_Brace   = 5,
-	Invalid_Escape           = 6,
-	Unknown_Function         = 7,
-	Invalid_Option           = 8,
-	Duplicate_Declaration    = 9,
+	Ok = 0,
+	Invalid_Utf8     = 1,
+	Pattern_Too_Long = 2,
+	Syntax_Error     = 3,
+	Unterminated_Expression = 4,
+	Unexpected_Close_Brace  = 5,
+	Invalid_Escape        = 6,
+	Unknown_Function      = 7,
+	Invalid_Option        = 8,
+	Duplicate_Declaration = 9,
 	Missing_Fallback_Variant = 10,
 	Duplicate_Variant_Key    = 11,
 	Variant_Key_Mismatch     = 12,
 	Too_Many_Declarations    = 13,
 	Too_Many_Selectors       = 14,
 	Too_Many_Variants        = 15,
-	Too_Many_Parts           = 16,
-	Too_Many_Options         = 17,
-	Nesting_Too_Deep         = 18,
-	Missing_Variable         = 19,
-	Type_Mismatch            = 20,
-	Buffer_Too_Small         = 21,
-	Invalid_Locale           = 22,
+	Too_Many_Parts   = 16,
+	Too_Many_Options = 17,
+	Nesting_Too_Deep = 18,
+	Missing_Variable = 19,
+	Type_Mismatch    = 20,
+	Buffer_Too_Small = 21,
+	Invalid_Locale   = 22,
 }
 
 // Typed argument payloads passed into MF2 evaluation.
@@ -101,7 +101,7 @@ Message_Function :: enum u8 {
 
 // Closed structural kind of a parsed MF2 message.
 Message_Kind :: enum u8 {
-	Simple          = 0,
+	Simple = 0,
 	Complex_Pattern = 1,
 	Complex_Matcher = 2,
 }
@@ -163,7 +163,7 @@ Message_Expression :: struct {
 
 // One parsed .input or .local declaration.
 Message_Declaration :: struct {
-	kind:          Declaration_Kind,
+	kind: Declaration_Kind,
 	variable_name: Text_Span,
 	expression:    Message_Expression,
 	nesting_depth: u8,
@@ -183,27 +183,27 @@ Message_Variant :: struct {
 
 // Stack-allocated parsed representation of one validated MF2 message.
 Parsed_Message :: struct {
-	source:                   string,
-	kind:                     Message_Kind,
-	declaration_count:        u8,
-	selector_count:           u8,
-	variant_count:            u8,
-	declarations:             [MESSAGE_MAX_DECLARATIONS]Message_Declaration,
-	declaration_options:      [MESSAGE_MAX_DECLARATION_OPTIONS]Message_Option,
+	source: string,
+	kind:   Message_Kind,
+	declaration_count:   u8,
+	selector_count:      u8,
+	variant_count:       u8,
+	declarations:        [MESSAGE_MAX_DECLARATIONS]Message_Declaration,
+	declaration_options: [MESSAGE_MAX_DECLARATION_OPTIONS]Message_Option,
 	declaration_option_count: u16,
-	selectors:                [MESSAGE_MAX_SELECTORS]Text_Span,
-	variants:                 [MESSAGE_MAX_VARIANTS]Message_Variant,
-	simple_pattern:           Text_Span,
+	selectors:      [MESSAGE_MAX_SELECTORS]Text_Span,
+	variants:       [MESSAGE_MAX_VARIANTS]Message_Variant,
+	simple_pattern: Text_Span,
 }
 
 // Internal resolved variable binding computed during evaluation.
 @(private = "file")
 Resolved_Binding :: struct {
-	name:                   string,
-	value:                  Message_Value,
-	function:               Message_Function,
-	select_mode:            Select_Mode,
-	grouping_mode:          Grouping_Mode,
+	name:        string,
+	value:       Message_Value,
+	function:    Message_Function,
+	select_mode: Select_Mode,
+	grouping_mode: Grouping_Mode,
 	minimum_integer_digits: u8,
 }
 
@@ -227,21 +227,23 @@ output_append_byte :: proc "contextless" (cursor: ^Output_Cursor, value: u8) {
 
 @(private = "file")
 output_append_string :: proc "contextless" (cursor: ^Output_Cursor, text: string) {
-	raw := transmute([]u8)text
+	raw := transmute([]u8) text
 	if cursor.overflow || len(cursor.destination) - cursor.position < len(raw) {
 		cursor.overflow = true
 		return
 	}
-	for index in 0 ..< len(raw) {
+
+	for index in 0..<len(raw) {
 		cursor.destination[cursor.position + index] = raw[index]
 	}
+
 	cursor.position += len(raw)
 }
 
 @(private = "file")
 span_text :: proc "contextless" (source: string, span: Text_Span) -> string {
 	start := int(span.offset)
-	end := start + int(span.length)
+	end   := start + int(span.length)
 	if start < 0 || end > len(source) || start > end {
 		return ""
 	}
@@ -271,20 +273,22 @@ is_identifier_continue :: proc "contextless" (value: u8) -> bool {
 @(private = "file")
 is_unquoted_literal_byte :: proc "contextless" (value: u8) -> bool {
 	return (value >= 'a' && value <= 'z') ||
-		(value >= 'A' && value <= 'Z') ||
-		(value >= '0' && value <= '9') ||
-		value == '_' ||
-		value == '-' ||
-		value == '.' ||
-		value == '+'
+	(value >= 'A' && value <= 'Z') ||
+	(value >= '0' && value <= '9') ||
+	value == '_' ||
+	value == '-' ||
+	value == '.' ||
+	value == '+'
 }
 
 @(private = "file")
 skip_structural_whitespace :: proc "contextless" (source: string, start: int) -> int {
 	pos := start
+
 	for pos < len(source) && is_structural_whitespace(source[pos]) {
 		pos += 1
 	}
+
 	return pos
 }
 
@@ -308,8 +312,9 @@ has_keyword_at :: proc "contextless" (source: string, pos: int, keyword: string)
 // are allowed only when allow_structural_whitespace is true.
 @(private = "file")
 validate_source_bytes :: proc "contextless" (source: string, allow_structural_whitespace: bool) -> (bad_offset: int, ok: bool) {
-	raw := transmute([]u8)source
+	raw    := transmute([]u8) source
 	offset := 0
+
 	for offset < len(raw) {
 		if allow_structural_whitespace && (raw[offset] == '\n' || raw[offset] == '\r' || raw[offset] == '\t') {
 			offset += 1
@@ -321,6 +326,7 @@ validate_source_bytes :: proc "contextless" (source: string, allow_structural_wh
 		}
 		offset += length
 	}
+
 	return 0, true
 }
 
@@ -331,14 +337,16 @@ read_identifier :: proc "contextless" (source: string, start: int, limit: int) -
 		return {}, start, false
 	}
 	pos := start + 1
+
 	for pos < limit && is_identifier_continue(source[pos]) {
 		pos += 1
 	}
+
 	length := pos - start
 	if length == 0 || length > MESSAGE_IDENTIFIER_MAX_BYTES {
 		return {}, start, false
 	}
-	return Text_Span{offset = u16(start), length = u16(length)}, pos, true
+	return Text_Span {offset = u16(start), length = u16(length)}, pos, true
 }
 
 // read_unquoted_literal parses an unquoted nmtoken or numeric literal.
@@ -348,23 +356,26 @@ read_unquoted_literal :: proc "contextless" (source: string, start: int, limit: 
 		return {}, start, false
 	}
 	pos := start
+
 	for pos < limit && is_unquoted_literal_byte(source[pos]) {
 		pos += 1
 	}
+
 	length := pos - start
 	if length == 0 || length > MESSAGE_IDENTIFIER_MAX_BYTES {
 		return {}, start, false
 	}
-	return Text_Span{offset = u16(start), length = u16(length)}, pos, true
+	return Text_Span {offset = u16(start), length = u16(length)}, pos, true
 }
 
 // read_quoted_literal parses |...| with escape checking (\|, \\, \{, \}) and
 // strict UTF-8 validation.
 @(private = "file")
 read_quoted_literal :: proc "contextless" (source: string, open_pipe_pos: int, limit: int) -> (span: Text_Span, next_pos: int, status: Message_Status) {
-	raw := transmute([]u8)source
+	raw := transmute([]u8) source
 	pos := open_pipe_pos + 1
 	content_start := pos
+
 	for pos < limit {
 		byte_val := raw[pos]
 		if byte_val == '\\' {
@@ -379,7 +390,7 @@ read_quoted_literal :: proc "contextless" (source: string, open_pipe_pos: int, l
 			continue
 		}
 		if byte_val == '|' {
-			return Text_Span{offset = u16(content_start), length = u16(pos - content_start)}, pos + 1, .Ok
+			return Text_Span {offset = u16(content_start), length = u16(pos - content_start)}, pos + 1, .Ok
 		}
 		character, length, valid := text_encoding.character_decode(raw, pos)
 		if !valid || length == 0 || text_encoding.character_hidden(character) {
@@ -387,6 +398,7 @@ read_quoted_literal :: proc "contextless" (source: string, open_pipe_pos: int, l
 		}
 		pos += length
 	}
+
 	return {}, open_pipe_pos, .Unterminated_Expression
 }
 
@@ -397,12 +409,13 @@ unescaped_literal_equal :: proc "contextless" (source: string, first_kind: Varia
 	if first_kind == .Wildcard || second_kind == .Wildcard {
 		return first_kind == .Wildcard && second_kind == .Wildcard
 	}
-	first_text := span_text(source, first_span)
+	first_text  := span_text(source, first_span)
 	second_text := span_text(source, second_span)
-	first_pos := 0
-	second_pos := 0
+	first_pos   := 0
+	second_pos  := 0
+
 	for {
-		first_done := first_pos >= len(first_text)
+		first_done  := first_pos >= len(first_text)
 		second_done := second_pos >= len(second_text)
 		if first_done || second_done {
 			return first_done && second_done
@@ -420,7 +433,7 @@ unescaped_literal_equal :: proc "contextless" (source: string, first_kind: Varia
 		if first_byte != second_byte {
 			return false
 		}
-		first_pos += 1
+		first_pos  += 1
 		second_pos += 1
 	}
 }
@@ -429,11 +442,12 @@ unescaped_literal_equal :: proc "contextless" (source: string, first_kind: Varia
 // quoted with escapes) equals target byte-for-byte.
 @(private = "file")
 unescaped_literal_equals_string :: proc "contextless" (source: string, kind: Operand_Kind, span: Text_Span, target: string) -> bool {
-	text := span_text(source, span)
-	src_pos := 0
+	text       := span_text(source, span)
+	src_pos    := 0
 	target_pos := 0
+
 	for {
-		src_done := src_pos >= len(text)
+		src_done    := src_pos >= len(text)
 		target_done := target_pos >= len(target)
 		if src_done || target_done {
 			return src_done && target_done
@@ -446,7 +460,7 @@ unescaped_literal_equals_string :: proc "contextless" (source: string, kind: Ope
 		if src_byte != target[target_pos] {
 			return false
 		}
-		src_pos += 1
+		src_pos    += 1
 		target_pos += 1
 	}
 }
@@ -455,11 +469,12 @@ unescaped_literal_equals_string :: proc "contextless" (source: string, kind: Ope
 @(private = "file")
 write_unescaped_literal :: proc "contextless" (cursor: ^Output_Cursor, source: string, kind: Operand_Kind, span: Text_Span) {
 	text := span_text(source, span)
-	pos := 0
+	pos  := 0
+
 	for pos < len(text) {
 		byte_val := text[pos]
 		if kind == .Quoted_Literal && byte_val == '\\' && pos + 1 < len(text) {
-			pos += 1
+			pos     += 1
 			byte_val = text[pos]
 		}
 		output_append_byte(cursor, byte_val)
@@ -474,17 +489,18 @@ parse_signed_decimal :: proc "contextless" (text: string) -> (value: i64, ok: bo
 		return 0, false
 	}
 	negative := false
-	pos := 0
+	pos      := 0
 	if text[0] == '-' {
 		negative = true
-		pos = 1
+		pos      = 1
 	}
 	if pos >= len(text) {
 		return 0, false
 	}
-	limit: u64 = negative ? (u64(max(i64)) + 1) : u64(max(i64))
+	limit: u64       = negative ? (u64(max(i64)) + 1): u64(max(i64))
 	accumulator: u64 = 0
-	for ; pos < len(text); pos += 1 {
+
+	for; pos < len(text); pos += 1 {
 		ch := text[pos]
 		if ch < '0' || ch > '9' {
 			return 0, false
@@ -495,6 +511,7 @@ parse_signed_decimal :: proc "contextless" (text: string) -> (value: i64, ok: bo
 		}
 		accumulator = accumulator * 10 + digit
 	}
+
 	if negative {
 		if accumulator == u64(max(i64)) + 1 {
 			return min(i64), true
@@ -511,7 +528,8 @@ parse_unsigned_decimal :: proc "contextless" (text: string) -> (value: u64, ok: 
 		return 0, false
 	}
 	accumulator: u64 = 0
-	for pos in 0 ..< len(text) {
+
+	for pos in 0..<len(text) {
 		ch := text[pos]
 		if ch < '0' || ch > '9' {
 			return 0, false
@@ -522,6 +540,7 @@ parse_unsigned_decimal :: proc "contextless" (text: string) -> (value: u64, ok: 
 		}
 		accumulator = accumulator * 10 + digit
 	}
+
 	return accumulator, true
 }
 
@@ -529,7 +548,7 @@ parse_unsigned_decimal :: proc "contextless" (text: string) -> (value: u64, ok: 
 @(private = "file")
 literal_to_numeric_value :: proc "contextless" (source: string, kind: Operand_Kind, span: Text_Span) -> (value: Message_Value, ok: bool) {
 	buffer: [MESSAGE_IDENTIFIER_MAX_BYTES]u8
-	cursor := Output_Cursor{destination = buffer[:]}
+	cursor := Output_Cursor {destination = buffer[:]}
 	write_unescaped_literal(&cursor, source, kind, span)
 	if cursor.overflow || cursor.position == 0 {
 		return nil, false
@@ -563,7 +582,7 @@ validate_function_option :: proc "contextless" (source: string, function: Messag
 		case "select":
 			if option.value_kind != .Variable {
 				if !unescaped_literal_equals_string(source, option.value_kind, option.value, "plural") &&
-					!unescaped_literal_equals_string(source, option.value_kind, option.value, "exact") {
+				!unescaped_literal_equals_string(source, option.value_kind, option.value, "exact") {
 					return .Invalid_Option
 				}
 			}
@@ -571,8 +590,8 @@ validate_function_option :: proc "contextless" (source: string, function: Messag
 		case "useGrouping":
 			if option.value_kind != .Variable {
 				if !unescaped_literal_equals_string(source, option.value_kind, option.value, "auto") &&
-					!unescaped_literal_equals_string(source, option.value_kind, option.value, "always") &&
-					!unescaped_literal_equals_string(source, option.value_kind, option.value, "never") {
+				!unescaped_literal_equals_string(source, option.value_kind, option.value, "always") &&
+				!unescaped_literal_equals_string(source, option.value_kind, option.value, "never") {
 					return .Invalid_Option
 				}
 			}
@@ -606,9 +625,11 @@ validate_function_option :: proc "contextless" (source: string, function: Messag
 @(private = "file")
 parse_expression :: proc "contextless" (source: string, open_brace_pos: int, limit: int, options_out: []Message_Option) -> (expr: Message_Expression, next_pos: int, error_offset: int, status: Message_Status) {
 	pos := open_brace_pos + 1
+
 	for pos < limit && is_structural_whitespace(source[pos]) {
 		pos += 1
 	}
+
 	if pos >= limit {
 		return {}, pos, open_brace_pos, .Unterminated_Expression
 	}
@@ -627,7 +648,7 @@ parse_expression :: proc "contextless" (source: string, open_brace_pos: int, lim
 			return {}, pos, pos, .Syntax_Error
 		}
 		expr.operand_kind = .Variable
-		expr.operand = name_span
+		expr.operand      = name_span
 		pos = after_name
 	case '|':
 		quoted_span, after_quoted, quoted_status := read_quoted_literal(source, pos, limit)
@@ -635,7 +656,7 @@ parse_expression :: proc "contextless" (source: string, open_brace_pos: int, lim
 			return {}, pos, pos, quoted_status
 		}
 		expr.operand_kind = .Quoted_Literal
-		expr.operand = quoted_span
+		expr.operand      = quoted_span
 		pos = after_quoted
 	case ':':
 		return {}, pos, pos, .Syntax_Error
@@ -645,14 +666,16 @@ parse_expression :: proc "contextless" (source: string, open_brace_pos: int, lim
 			return {}, pos, pos, .Syntax_Error
 		}
 		expr.operand_kind = .Unquoted_Literal
-		expr.operand = lit_span
+		expr.operand      = lit_span
 		pos = after_lit
 	}
 
 	after_operand := pos
+
 	for pos < limit && is_structural_whitespace(source[pos]) {
 		pos += 1
 	}
+
 	if pos >= limit {
 		return {}, pos, open_brace_pos, .Unterminated_Expression
 	}
@@ -689,9 +712,11 @@ parse_expression :: proc "contextless" (source: string, open_brace_pos: int, lim
 
 		for {
 			before_ws := pos
+
 			for pos < limit && is_structural_whitespace(source[pos]) {
 				pos += 1
 			}
+
 			if pos >= limit {
 				return {}, pos, open_brace_pos, .Unterminated_Expression
 			}
@@ -710,16 +735,20 @@ parse_expression :: proc "contextless" (source: string, open_brace_pos: int, lim
 				return {}, pos, pos, .Syntax_Error
 			}
 			pos = after_opt_name
+
 			for pos < limit && is_horizontal_whitespace(source[pos]) {
 				pos += 1
 			}
+
 			if pos >= limit || source[pos] != '=' {
 				return {}, pos, pos, .Syntax_Error
 			}
 			pos += 1
+
 			for pos < limit && is_horizontal_whitespace(source[pos]) {
 				pos += 1
 			}
+
 			if pos >= limit {
 				return {}, pos, open_brace_pos, .Unterminated_Expression
 			}
@@ -733,7 +762,7 @@ parse_expression :: proc "contextless" (source: string, open_brace_pos: int, lim
 					return {}, pos, pos, .Syntax_Error
 				}
 				option.value_kind = .Variable
-				option.value = val_span
+				option.value      = val_span
 				pos = after_val
 			case '|':
 				val_span, after_val, val_status := read_quoted_literal(source, pos, limit)
@@ -741,7 +770,7 @@ parse_expression :: proc "contextless" (source: string, open_brace_pos: int, lim
 					return {}, pos, pos, val_status
 				}
 				option.value_kind = .Quoted_Literal
-				option.value = val_span
+				option.value      = val_span
 				pos = after_val
 			case:
 				val_span, after_val, val_ok := read_unquoted_literal(source, pos, limit)
@@ -749,7 +778,7 @@ parse_expression :: proc "contextless" (source: string, open_brace_pos: int, lim
 					return {}, pos, pos, .Syntax_Error
 				}
 				option.value_kind = .Unquoted_Literal
-				option.value = val_span
+				option.value      = val_span
 				pos = after_val
 			}
 
@@ -761,14 +790,16 @@ parse_expression :: proc "contextless" (source: string, open_brace_pos: int, lim
 		}
 
 		// Validate option uniqueness and semantics after checking option count bounds.
-		for opt_index in 0 ..< int(expr.option_count) {
-			option := options_out[opt_index]
+		for opt_index in 0..<int(expr.option_count) {
+			option   := options_out[opt_index]
 			opt_name := span_text(source, option.name)
-			for earlier_index in 0 ..< opt_index {
+
+			for earlier_index in 0..<opt_index {
 				if span_text(source, options_out[earlier_index].name) == opt_name {
 					return {}, pos, int(option.name.offset), .Invalid_Option
 				}
 			}
+
 			if opt_status := validate_function_option(source, expr.function, option); opt_status != .Ok {
 				return {}, pos, int(option.name.offset), opt_status
 			}
@@ -791,10 +822,10 @@ parse_expression :: proc "contextless" (source: string, open_brace_pos: int, lim
 // part count of a simple pattern or a {{ ... }} quoted pattern.
 @(private = "file")
 scan_pattern_span :: proc "contextless" (source: string, start: int, limit: int, is_quoted: bool) -> (pattern_span: Text_Span, after_pos: int, error_offset: int, status: Message_Status) {
-	raw := transmute([]u8)source
-	pos := start
+	raw        := transmute([]u8) source
+	pos        := start
 	part_count := 0
-	in_text := false
+	in_text    := false
 	inline_options: [MESSAGE_MAX_OPTIONS]Message_Option
 
 	for pos < limit {
@@ -808,7 +839,7 @@ scan_pattern_span :: proc "contextless" (source: string, start: int, limit: int,
 				return {}, pos, pos, .Invalid_Escape
 			}
 			if !in_text {
-				in_text = true
+				in_text     = true
 				part_count += 1
 				if part_count > MESSAGE_MAX_PARTS {
 					return {}, pos, pos, .Too_Many_Parts
@@ -818,7 +849,7 @@ scan_pattern_span :: proc "contextless" (source: string, start: int, limit: int,
 			continue
 		}
 		if ch == '{' {
-			in_text = false
+			in_text     = false
 			part_count += 1
 			if part_count > MESSAGE_MAX_PARTS {
 				return {}, pos, pos, .Too_Many_Parts
@@ -832,7 +863,7 @@ scan_pattern_span :: proc "contextless" (source: string, start: int, limit: int,
 		}
 		if ch == '}' {
 			if is_quoted && pos + 1 < limit && raw[pos + 1] == '}' {
-				return Text_Span{offset = u16(start), length = u16(pos - start)}, pos + 2, 0, .Ok
+				return Text_Span {offset = u16(start), length = u16(pos - start)}, pos + 2, 0, .Ok
 			}
 			return {}, pos, pos, .Unexpected_Close_Brace
 		}
@@ -841,7 +872,7 @@ scan_pattern_span :: proc "contextless" (source: string, start: int, limit: int,
 			return {}, pos, pos, .Invalid_Utf8
 		}
 		if !in_text {
-			in_text = true
+			in_text     = true
 			part_count += 1
 			if part_count > MESSAGE_MAX_PARTS {
 				return {}, pos, pos, .Too_Many_Parts
@@ -853,7 +884,7 @@ scan_pattern_span :: proc "contextless" (source: string, start: int, limit: int,
 	if is_quoted {
 		return {}, limit, start, .Unterminated_Expression
 	}
-	return Text_Span{offset = u16(start), length = u16(limit - start)}, limit, 0, .Ok
+	return Text_Span {offset = u16(start), length = u16(limit - start)}, limit, 0, .Ok
 }
 
 // message_parse parses and validates an MF2 message into a compact stack record.
@@ -868,7 +899,7 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 	parsed.source = source
 
 	first_non_space := skip_structural_whitespace(source, 0)
-	is_complex := false
+	is_complex      := false
 	if first_non_space < len(source) {
 		if source[first_non_space] == '.' {
 			is_complex = true
@@ -894,7 +925,7 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 		return {}, .Invalid_Utf8, bad_off
 	}
 
-	pos := first_non_space
+	pos   := first_non_space
 	limit := len(source)
 
 	// Parse zero or more .input and .local declarations.
@@ -913,7 +944,7 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 
 		if is_input {
 			decl.kind = .Input
-			pos = skip_structural_whitespace(source, pos + len(".input"))
+			pos       = skip_structural_whitespace(source, pos + len(".input"))
 			if pos >= limit || source[pos] != '{' {
 				return {}, .Syntax_Error, pos
 			}
@@ -925,12 +956,12 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 				return {}, .Syntax_Error, pos
 			}
 			decl.variable_name = expr.operand
-			decl.expression = expr
+			decl.expression    = expr
 			decl.nesting_depth = 0
 			pos = after_expr
 		} else {
 			decl.kind = .Local
-			pos = skip_structural_whitespace(source, pos + len(".local"))
+			pos       = skip_structural_whitespace(source, pos + len(".local"))
 			if pos >= limit || source[pos] != '$' {
 				return {}, .Syntax_Error, pos
 			}
@@ -951,11 +982,12 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 				return {}, expr_status, expr_err
 			}
 			decl.variable_name = var_span
-			decl.expression = expr
+			decl.expression    = expr
 			depth: u8 = 1
 			if expr.operand_kind == .Variable {
 				operand_name := span_text(source, expr.operand)
-				for earlier_index in 0 ..< int(parsed.declaration_count) {
+
+				for earlier_index in 0..<int(parsed.declaration_count) {
 					earlier := parsed.declarations[earlier_index]
 					if span_text(source, earlier.variable_name) == operand_name {
 						depth = earlier.nesting_depth + 1
@@ -972,7 +1004,8 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 
 		// Refuse duplicate declarations of the same variable name.
 		new_var_name := span_text(source, decl.variable_name)
-		for earlier_index in 0 ..< int(parsed.declaration_count) {
+
+		for earlier_index in 0..<int(parsed.declaration_count) {
 			if span_text(source, parsed.declarations[earlier_index].variable_name) == new_var_name {
 				return {}, .Duplicate_Declaration, int(decl.variable_name.offset)
 			}
@@ -983,7 +1016,8 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 			return {}, .Too_Many_Options, pos
 		}
 		decl.expression.option_start = parsed.declaration_option_count
-		for opt_index in 0 ..< int(decl.expression.option_count) {
+
+		for opt_index in 0..<int(decl.expression.option_count) {
 			parsed.declaration_options[parsed.declaration_option_count] = decl_options[opt_index]
 			parsed.declaration_option_count += 1
 		}
@@ -1016,7 +1050,7 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 		return {}, .Syntax_Error, pos
 	}
 	parsed.kind = .Complex_Matcher
-	pos = skip_structural_whitespace(source, pos + len(".match"))
+	pos         = skip_structural_whitespace(source, pos + len(".match"))
 
 	// Read selector variables ($var ...).
 	for pos < limit && source[pos] == '$' {
@@ -1031,18 +1065,20 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 		parsed.selector_count += 1
 		pos = skip_structural_whitespace(source, after_sel)
 	}
+
 	if parsed.selector_count == 0 {
 		return {}, .Syntax_Error, pos
 	}
 
 	// Read variants until end of message.
 	has_catch_all := false
+
 	for pos < limit {
 		if int(parsed.variant_count) >= MESSAGE_MAX_VARIANTS {
 			return {}, .Too_Many_Variants, pos
 		}
 		variant: Message_Variant
-		key_count := 0
+		key_count     := 0
 		all_wildcards := true
 
 		for pos < limit {
@@ -1059,8 +1095,8 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 					return {}, .Syntax_Error, pos
 				}
 				key.kind = .Wildcard
-				key.text = Text_Span{offset = u16(pos), length = 1}
-				pos += 1
+				key.text = Text_Span {offset = u16(pos), length = 1}
+				pos     += 1
 			case '|':
 				all_wildcards = false
 				quoted_span, after_quoted, quoted_status := read_quoted_literal(source, pos, limit)
@@ -1069,7 +1105,7 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 				}
 				key.kind = .Quoted_Literal
 				key.text = quoted_span
-				pos = after_quoted
+				pos      = after_quoted
 			case:
 				all_wildcards = false
 				lit_span, after_lit, lit_ok := read_unquoted_literal(source, pos, limit)
@@ -1078,11 +1114,11 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 				}
 				key.kind = .Unquoted_Literal
 				key.text = lit_span
-				pos = after_lit
+				pos      = after_lit
 			}
 			variant.keys[key_count] = key
 			key_count += 1
-			pos = skip_structural_whitespace(source, pos)
+			pos        = skip_structural_whitespace(source, pos)
 		}
 
 		if key_count != int(parsed.selector_count) {
@@ -1093,10 +1129,11 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 		}
 
 		// Check duplicate variant key tuples.
-		for earlier_index in 0 ..< int(parsed.variant_count) {
-			earlier := parsed.variants[earlier_index]
+		for earlier_index in 0..<int(parsed.variant_count) {
+			earlier    := parsed.variants[earlier_index]
 			same_tuple := true
-			for sel_index in 0 ..< int(parsed.selector_count) {
+
+			for sel_index in 0..<int(parsed.selector_count) {
 				if !unescaped_literal_equal(
 					source,
 					earlier.keys[sel_index].kind,
@@ -1108,6 +1145,7 @@ message_parse :: proc "contextless" (source: string) -> (parsed: Parsed_Message,
 					break
 				}
 			}
+
 			if same_tuple {
 				return {}, .Duplicate_Variant_Key, int(variant.keys[0].text.offset)
 			}
@@ -1140,21 +1178,23 @@ lookup_variable :: proc "contextless" (name: string, bindings: []Resolved_Bindin
 			return item, true
 		}
 	}
+
 	for arg in arguments {
 		if arg.name == name {
 			if arg.value == nil {
 				return {}, false
 			}
 			return Resolved_Binding {
-				name                   = name,
-				value                  = arg.value,
-				function               = .None,
-				select_mode            = .Plural,
-				grouping_mode          = .Auto,
+				name        = name,
+				value       = arg.value,
+				function    = .None,
+				select_mode = .Plural,
+				grouping_mode = .Auto,
 				minimum_integer_digits = 1,
 			}, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -1175,7 +1215,7 @@ resolve_option_string :: proc "contextless" (source: string, option: Message_Opt
 		}
 		return "", .Invalid_Option
 	case .Unquoted_Literal, .Quoted_Literal:
-		cursor := Output_Cursor{destination = scratch}
+		cursor := Output_Cursor {destination = scratch}
 		write_unescaped_literal(&cursor, source, option.value_kind, option.value)
 		if cursor.overflow {
 			return "", .Invalid_Option
@@ -1237,7 +1277,7 @@ resolve_expression :: proc "contextless" (
 	arguments: []Message_Argument,
 	literal_scratch: []u8,
 ) -> (resolved: Resolved_Binding, status: Message_Status) {
-	resolved.select_mode = .Plural
+	resolved.select_mode   = .Plural
 	resolved.grouping_mode = .Auto
 	resolved.minimum_integer_digits = 1
 
@@ -1256,7 +1296,7 @@ resolve_expression :: proc "contextless" (
 			}
 			resolved.value = numeric
 		case .None, .String:
-			cursor := Output_Cursor{destination = literal_scratch}
+			cursor := Output_Cursor {destination = literal_scratch}
 			write_unescaped_literal(&cursor, source, expr.operand_kind, expr.operand)
 			if cursor.overflow {
 				return {}, .Pattern_Too_Long
@@ -1266,8 +1306,8 @@ resolve_expression :: proc "contextless" (
 	}
 
 	if expr.function != .None {
-		resolved.function = expr.function
-		resolved.select_mode = .Plural
+		resolved.function      = expr.function
+		resolved.select_mode   = .Plural
 		resolved.grouping_mode = .Auto
 		resolved.minimum_integer_digits = 1
 	}
@@ -1286,6 +1326,7 @@ resolve_expression :: proc "contextless" (
 
 	// Resolve options attached to this expression.
 	scratch: [MESSAGE_IDENTIFIER_MAX_BYTES]u8
+
 	for opt in options {
 		opt_name := span_text(source, opt.name)
 		switch opt_name {
@@ -1339,25 +1380,28 @@ resolve_expression :: proc "contextless" (
 @(private = "file")
 format_unsigned_digits :: proc "contextless" (value: u64, minimum_digits: int, digits_out: []u8) -> int {
 	reversed: [32]u8
-	count := 0
+	count     := 0
 	remaining := value
 	if remaining == 0 {
 		reversed[0] = '0'
-		count = 1
+		count       = 1
 	} else {
 		for remaining > 0 {
 			reversed[count] = u8('0' + remaining % 10)
-			count += 1
+			count     += 1
 			remaining /= 10
 		}
 	}
+
 	for count < minimum_digits && count < len(reversed) {
 		reversed[count] = '0'
 		count += 1
 	}
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		digits_out[index] = reversed[count - 1 - index]
 	}
+
 	return count
 }
 
@@ -1369,7 +1413,7 @@ format_binding_value :: proc "contextless" (cursor: ^Output_Cursor, binding: Res
 	case Text:
 		output_append_string(cursor, string(v))
 	case Integer:
-		negative := i64(v) < 0
+		negative  := i64(v) < 0
 		magnitude := integer_magnitude(i64(v))
 		format_magnitude(cursor, negative, magnitude, binding, locale_tag)
 	case Unsigned:
@@ -1397,8 +1441,9 @@ format_magnitude :: proc "contextless" (cursor: ^Output_Cursor, negative: bool, 
 			use_grouping = false
 		}
 	}
-	separator := use_grouping ? locale_group_separator(locale_tag) : ""
-	for index in 0 ..< digit_count {
+	separator := use_grouping ?locale_group_separator(locale_tag): ""
+
+	for index in 0..<digit_count {
 		remaining_from_right := digit_count - index
 		if use_grouping && index > 0 && remaining_from_right % 3 == 0 {
 			output_append_string(cursor, separator)
@@ -1414,11 +1459,11 @@ variant_key_match_rank :: proc "contextless" (source: string, key: Variant_Key, 
 	if key.kind == .Wildcard {
 		return 2
 	}
-	key_operand_kind: Operand_Kind = key.kind == .Quoted_Literal ? .Quoted_Literal : .Unquoted_Literal
+	key_operand_kind: Operand_Kind = key.kind == .Quoted_Literal ? .Quoted_Literal: .Unquoted_Literal
 
 	// Unescape key bytes into a small stack buffer for comparison.
 	key_buffer: [MESSAGE_IDENTIFIER_MAX_BYTES]u8
-	key_cursor := Output_Cursor{destination = key_buffer[:]}
+	key_cursor := Output_Cursor {destination = key_buffer[:]}
 	write_unescaped_literal(&key_cursor, source, key_operand_kind, key.text)
 	if key_cursor.overflow {
 		return -1
@@ -1479,21 +1524,25 @@ message_evaluate :: proc "contextless" (
 	if len(arguments) > MESSAGE_MAX_ARGUMENTS {
 		return 0, .Too_Many_Declarations
 	}
+
 	// Validate arguments upfront: no duplicate names and valid UTF-8 on text.
 	for arg, index in arguments {
 		if len(arg.name) == 0 || len(arg.name) > MESSAGE_IDENTIFIER_MAX_BYTES {
 			return 0, .Syntax_Error
 		}
-		for earlier in 0 ..< index {
+
+		for earlier in 0..<index {
 			if arguments[earlier].name == arg.name {
 				return 0, .Duplicate_Declaration
 			}
 		}
+
 		if text_val, is_text := arg.value.(Text); is_text {
-			raw := transmute([]u8)string(text_val)
+			raw := transmute([]u8) string(text_val)
 			if !text_encoding.text_valid(raw) {
 				return 0, .Invalid_Utf8
 			}
+
 			for place := 0; place < len(raw); {
 				character, length, _ := text_encoding.character_decode(raw, place)
 				if length == 0 || text_encoding.character_hidden(character) {
@@ -1509,10 +1558,10 @@ message_evaluate :: proc "contextless" (
 	binding_count := 0
 	literal_storage: [MESSAGE_MAX_DECLARATIONS][MESSAGE_IDENTIFIER_MAX_BYTES]u8
 
-	for decl_index in 0 ..< int(parsed.declaration_count) {
-		decl := parsed.declarations[decl_index]
+	for decl_index in 0..<int(parsed.declaration_count) {
+		decl      := parsed.declarations[decl_index]
 		opt_start := int(decl.expression.option_start)
-		opt_end := opt_start + int(decl.expression.option_count)
+		opt_end   := opt_start + int(decl.expression.option_count)
 		decl_opts := parsed.declaration_options[opt_start:opt_end]
 
 		resolved, res_status := resolve_expression(
@@ -1539,7 +1588,8 @@ message_evaluate :: proc "contextless" (
 	case .Complex_Matcher:
 		selector_bindings: [MESSAGE_MAX_SELECTORS]Resolved_Binding
 		sel_count := int(parsed.selector_count)
-		for sel_index in 0 ..< sel_count {
+
+		for sel_index in 0..<sel_count {
 			sel_name := span_text(source, parsed.selectors[sel_index])
 			found_binding := lookup_variable(sel_name, bindings[:binding_count], arguments) or {
 				return 0, .Missing_Variable
@@ -1549,11 +1599,13 @@ message_evaluate :: proc "contextless" (
 
 		best_variant := -1
 		best_ranks: [MESSAGE_MAX_SELECTORS]int
-		for var_index in 0 ..< int(parsed.variant_count) {
+
+		for var_index in 0..<int(parsed.variant_count) {
 			variant := parsed.variants[var_index]
 			ranks: [MESSAGE_MAX_SELECTORS]int
 			matched := true
-			for sel_index in 0 ..< sel_count {
+
+			for sel_index in 0..<sel_count {
 				rank := variant_key_match_rank(source, variant.keys[sel_index], selector_bindings[sel_index], locale_tag)
 				if rank < 0 {
 					matched = false
@@ -1561,16 +1613,18 @@ message_evaluate :: proc "contextless" (
 				}
 				ranks[sel_index] = rank
 			}
+
 			if !matched {
 				continue
 			}
 			if best_variant < 0 {
 				best_variant = var_index
-				best_ranks = ranks
+				best_ranks   = ranks
 				continue
 			}
 			better := false
-			for sel_index in 0 ..< sel_count {
+
+			for sel_index in 0..<sel_count {
 				if ranks[sel_index] < best_ranks[sel_index] {
 					better = true
 					break
@@ -1579,11 +1633,13 @@ message_evaluate :: proc "contextless" (
 					break
 				}
 			}
+
 			if better {
 				best_variant = var_index
-				best_ranks = ranks
+				best_ranks   = ranks
 			}
 		}
+
 		if best_variant < 0 {
 			return 0, .Missing_Fallback_Variant
 		}
@@ -1591,9 +1647,9 @@ message_evaluate :: proc "contextless" (
 	}
 
 	// Stream-render the chosen pattern into destination.
-	cursor := Output_Cursor{destination = destination}
+	cursor        := Output_Cursor {destination = destination}
 	pattern_start := int(chosen_pattern.offset)
-	pattern_end := pattern_start + int(chosen_pattern.length)
+	pattern_end   := pattern_start + int(chosen_pattern.length)
 	pos := pattern_start
 	inline_options: [MESSAGE_MAX_OPTIONS]Message_Option
 	inline_literal_scratch: [MESSAGE_PATTERN_MAX_BYTES]u8

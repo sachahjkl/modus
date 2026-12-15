@@ -52,11 +52,13 @@ Command :: enum u32 {
 // bytes_pack gives the values of a completion of Read: the count, then the
 // bytes. It takes READ_BYTES_LIMIT bytes at most.
 bytes_pack :: proc "contextless" (bytes: []u8) -> (values: [7]u64) {
-	count := min(len(bytes), READ_BYTES_LIMIT)
+	count    := min(len(bytes), READ_BYTES_LIMIT)
 	values[0] = u64(count)
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		values[1 + index / 8] |= u64(bytes[index]) << (8 * uint(index % 8))
 	}
+
 	return
 }
 
@@ -65,9 +67,11 @@ bytes_pack :: proc "contextless" (bytes: []u8) -> (values: [7]u64) {
 // READ_BYTES_LIMIT gives READ_BYTES_LIMIT bytes.
 bytes_unpack :: proc "contextless" (values: [7]u64, bytes: ^[READ_BYTES_LIMIT]u8) -> (count: int) {
 	count = int(min(values[0], READ_BYTES_LIMIT))
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		bytes[index] = u8(values[1 + index / 8] >> (8 * uint(index % 8)))
 	}
+
 	return
 }
 
@@ -83,7 +87,7 @@ COMMAND_NAMES := [Command]string {
 // unknown command" for a number out of `Command`.
 command_name :: proc "contextless" (command: i64) -> string {
 	member, known := enum_word.member_of_word(Command, u64(command))
-	return known ? COMMAND_NAMES[member] : "an unknown command"
+	return known ?COMMAND_NAMES[member]: "an unknown command"
 }
 
 // argument_name gives the name of a value of a command, from 1.

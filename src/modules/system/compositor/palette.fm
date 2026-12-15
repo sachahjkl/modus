@@ -65,8 +65,8 @@ palette_element_places_drawn, palette_element_places_written: interface.Element_
 // before, so the loop never reads a list that changes. Each list's backing
 // memory is sized on demand off the main thread for any entry count.
 Palette_List_Memory :: struct {
-	handle:            system.Handle,
-	memory:            []u8,
+	handle: system.Handle,
+	memory: []u8,
 	provider_capacity: int,
 	total_capacity:    int,
 }
@@ -145,11 +145,11 @@ Entries_Object :: struct {
 TABLE_QUEUE_CAPACITY :: 8
 
 Ranking_Window :: struct {
-	title:  system.Name,
-	number: u32,
-	focus:  bool,
-	resizable: bool, // As palette.Window.resizable.
-	maximized: bool, // As palette.Window.maximized.
+	title:       system.Name,
+	number:      u32,
+	focus:       bool,
+	resizable:   bool, // As palette.Window.resizable.
+	maximized:   bool, // As palette.Window.maximized.
 	from_disk:   bool, // A window of a disk process: hash_prefix holds the hash prefix of its file.
 	hash_prefix: [process_page.HASH_PREFIX_DIGITS]u8,
 }
@@ -158,16 +158,16 @@ Ranking :: struct {
 	// Held only for O(1) copies of small structs and queue pointers: never
 	// held across memory_create, memory_map, memory_unmap, header_read, or
 	// list_collect, so the compositor main thread never blocks on ranking work.
-	lock:           system.Lock,
-	query:          [palette.TYPED_CAPACITY]u8, // The typed part of the request.
-	query_length:   int,
-	windows:        [CLIENT_CAPACITY]Ranking_Window, // The windows, the front one first.
-	window_count:   int,
-	recents:        [palette.RECENT_CAPACITY]palette.Recent, // The remembered choices.
-	recent_count:   int,
-	frecency:       line_editor.Frecency, // The frecency of the panel.
-	requested:      u32, // The number of the newest request. The thread waits on this word.
-	published:      u32, // The lists that the thread published. The loop waits on this word.
+	lock:         system.Lock,
+	query:        [palette.TYPED_CAPACITY]u8, // The typed part of the request.
+	query_length: int,
+	windows:      [CLIENT_CAPACITY]Ranking_Window, // The windows, the front one first.
+	window_count: int,
+	recents:      [palette.RECENT_CAPACITY]palette.Recent, // The remembered choices.
+	recent_count: int,
+	frecency:     line_editor.Frecency, // The frecency of the panel.
+	requested:    u32, // The number of the newest request. The thread waits on this word.
+	published:    u32, // The lists that the thread published. The loop waits on this word.
 	published_list: u32, // The index of the newest whole list.
 	adopted:        u32, // The value of `published` that the loop adopted. The thread waits on this word.
 	longest:        u64, // The longest making of a list since the last close of the panel, in nanoseconds.
@@ -198,7 +198,7 @@ palette_ranking_frecency: line_editor.Frecency
 palette_published_seen: u32 // The value of `published` that the loop saw last.
 palette_enter_waits: bool // Enter came while the list of the typed part was not made yet: it runs when the list comes.
 palette_go_to_waits: bool // Shift with Enter came while the list of the typed part was not made yet: it goes when the list comes.
-palette_pressed_value: int = -1 // The value of a setting row where the left button went down, until it goes up; or palette.NO_ROW.
+palette_pressed_value: int  = -1 // The value of a setting row where the left button went down, until it goes up; or palette.NO_ROW.
 palette_pressed_button: int = -1 // The button of the field of a form where the left button went down, as an index in its shown candidates, until it goes up; or palette.NO_ROW.
 palette_tab_waits: bool // Tab came while the candidates of the field were on their way: it acts when they come.
 // The measures of one open of the panel: the lists that the loop adopted
@@ -222,7 +222,7 @@ palette_outbox_count: int
 
 @(private = "file")
 palette_outbox_clear :: proc "contextless" () {
-	palette_outbox_head = 0
+	palette_outbox_head  = 0
 	palette_outbox_count = 0
 }
 
@@ -231,11 +231,12 @@ palette_outbox_flush :: proc "contextless" () {
 	if palette_provider_ring.head == nil {
 		return
 	}
+
 	for palette_outbox_count > 0 {
 		if !system.send(&palette_provider_ring.commands, palette_outbox[palette_outbox_head]) {
 			break
 		}
-		palette_outbox_head = (palette_outbox_head + 1) % PALETTE_OUTBOX_CAPACITY
+		palette_outbox_head   = (palette_outbox_head + 1) % PALETTE_OUTBOX_CAPACITY
 		palette_outbox_count -= 1
 	}
 }
@@ -259,7 +260,7 @@ palette_outbox_push :: proc "contextless" (record: ring.Record) -> bool {
 		return false
 	}
 	tail := (palette_outbox_head + palette_outbox_count) % PALETTE_OUTBOX_CAPACITY
-	palette_outbox[tail] = record
+	palette_outbox[tail]  = record
 	palette_outbox_count += 1
 	return true
 }
@@ -279,14 +280,14 @@ ACT_NAME_SETS_LOGGED :: 8 // The sets of act names of one window that the log na
 // the ranking thread and asks for the first list. The compositor calls it
 // once, after the interface font is loaded.
 palette_start :: proc "contextless" () {
-	text_now := ([^]u8)(&palette_text_words_now[0])[:len(palette_text_words_now) * 4]
-	text_before := ([^]u8)(&palette_text_words_before[0])[:len(palette_text_words_before) * 4]
-	palette_now = {records = palette_records_now[:], text = text_now, interface_font = display.interface_font_of()}
+	text_now      := ([^]u8)(&palette_text_words_now[0])[:len(palette_text_words_now) * 4]
+	text_before   := ([^]u8)(&palette_text_words_before[0])[:len(palette_text_words_before) * 4]
+	palette_now    = {records = palette_records_now[:], text = text_now, interface_font = display.interface_font_of()}
 	palette_before = {records = palette_records_before[:], text = text_before, interface_font = palette_now.interface_font}
 	palette_panel.pressed_row = palette.NO_ROW
-	palette_panel.list = &palette_lists[0]
+	palette_panel.list        = &palette_lists[0]
 	if _, status := system.thread_start(palette_ranking_thread, nil); status != .Succeeded {
-		system.log_fact(.Info, Ranking_Thread_Not_Started{})
+		system.log_fact(.Info, Ranking_Thread_Not_Started {})
 	}
 	palette_entries_refresh()
 }
@@ -307,11 +308,11 @@ Entries_Refusal :: enum {
 
 @(rodata)
 palette_entries_refusal_names := [Entries_Refusal]string {
-	.None          = "no problem",
-	.Not_Memory    = "an object of the entries that is no memory",
+	.None = "no problem",
+	.Not_Memory = "an object of the entries that is no memory",
 	.Not_Read_Only = "an object of the entries that is not read-only",
-	.Uncommitted   = "an object of the entries whose pages can have no frame",
-	.Not_Newer     = "an object of the entries that is not newer than the one held",
+	.Uncommitted = "an object of the entries whose pages can have no frame",
+	.Not_Newer = "an object of the entries that is not newer than the one held",
 }
 
 // palette_entries_object_prove is the border of an object of
@@ -348,15 +349,17 @@ palette_entries_copy :: proc "contextless" (user: rawptr, into: []u8) -> bool {
 
 // palette_ranking_thread is the entry of the second thread: it makes one
 // list for each request, the newest one when several came.
-palette_ranking_thread :: proc "c" (parameter: rawptr) -> ! {
+palette_ranking_thread :: proc "c" (parameter: rawptr) -> !{
 	ranking := &palette_ranking
 	done: u32
 	refused_before: palette_table.Problem
+
 	for {
 		system.word_wait(&ranking.requested, done)
 		if intrinsics.atomic_load_explicit(&ranking.requested, .Relaxed) == done {
 			continue
 		}
+
 		// The loop reads the list that it adopted: the other one is free
 		// only when the loop adopted the newest published list.
 		for {
@@ -366,6 +369,7 @@ palette_ranking_thread :: proc "c" (parameter: rawptr) -> ! {
 			}
 			system.word_wait(&ranking.adopted, adopted)
 		}
+
 		// The request and any pending/retired table handoffs, copied under
 		// ranking.lock (O(1)): no syscall or O(N) work runs under any lock.
 		query: [palette.TYPED_CAPACITY]u8
@@ -376,24 +380,26 @@ palette_ranking_thread :: proc "c" (parameter: rawptr) -> ! {
 		pending: [TABLE_QUEUE_CAPACITY]Entries_Object
 		retired: [TABLE_QUEUE_CAPACITY]Table_Slot
 		system.lock(&ranking.lock)
-		sequence := intrinsics.atomic_load_explicit(&ranking.requested, .Relaxed)
+		sequence     := intrinsics.atomic_load_explicit(&ranking.requested, .Relaxed)
 		query_length := copy(query[:], ranking.query[:clamp(ranking.query_length, 0, len(ranking.query))])
 		window_count := clamp(ranking.window_count, 0, CLIENT_CAPACITY)
-		for index in 0 ..< window_count {
-			titles[index] = ranking.windows[index].title
+
+		for index in 0..<window_count {
+			titles[index]  = ranking.windows[index].title
 			windows[index] = {title = system.name_of(titles[index][:]), number = ranking.windows[index].number, focus = ranking.windows[index].focus, resizable = ranking.windows[index].resizable, maximized = ranking.windows[index].maximized}
 			if ranking.windows[index].from_disk {
 				prefixes[index] = ranking.windows[index].hash_prefix
 				windows[index].hash_prefix = string(prefixes[index][:])
 			}
 		}
+
 		recent_count := copy(recents[:], ranking.recents[:clamp(ranking.recent_count, 0, len(ranking.recents))])
 		palette_ranking_frecency = ranking.frecency
 		retired_count := copy(retired[:], ranking.retire_tables[:ranking.retire_table_count])
 		ranking.retire_table_count = 0
 		pending_count := copy(pending[:], ranking.pending_entries[:ranking.pending_entry_count])
 		ranking.pending_entry_count = 0
-		ring_handle := ranking.provider_ring_handle
+		ring_handle   := ranking.provider_ring_handle
 		active_handle := ranking.active_table_handle
 		current_table := ranking.active_table
 		system.unlock(&ranking.lock)
@@ -438,7 +444,7 @@ palette_ranking_thread :: proc "c" (parameter: rawptr) -> ! {
 					palette_entries_held = held
 				} else {
 					system.close(offer.handle)
-					system.log_fact(.Warning, Provider_Table_Refused{entry_index = 0, table_problem = value_kinds.text_field(palette_entries_refusal_names[refusal], TABLE_PROBLEM_FIELD_BYTES)})
+					system.log_fact(.Warning, Provider_Table_Refused {entry_index = 0, table_problem = value_kinds.text_field(palette_entries_refusal_names[refusal], TABLE_PROBLEM_FIELD_BYTES)})
 				}
 			}
 		}
@@ -447,9 +453,9 @@ palette_ranking_thread :: proc "c" (parameter: rawptr) -> ! {
 			entries = {user = &palette_entries_held, bytes = palette_entries_held.bytes, object = palette_entries_held.number, copy = palette_entries_copy}
 		}
 
-		target := 1 - intrinsics.atomic_load_explicit(&ranking.published_list, .Relaxed)
-		list := &palette_lists[target]
-		start := system.nanoseconds()
+		target       := 1 - intrinsics.atomic_load_explicit(&ranking.published_list, .Relaxed)
+		list         := &palette_lists[target]
+		start        := system.nanoseconds()
 		local_needed := len(bar.names) + 2 * window_count + 3
 		provider_needed := 0
 		if current_table != nil {
@@ -471,12 +477,12 @@ palette_ranking_thread :: proc "c" (parameter: rawptr) -> ! {
 		}
 		palette.list_rank(list, string(query[:query_length]))
 		list.sequence = sequence
-		spent := system.nanoseconds() - start
+		spent        := system.nanoseconds() - start
 		if problem != refused_before {
 			refused_before = problem
 			// Entries that move are no fault: their Table_Replaced comes.
 			if problem != .None && problem != .Entries_Moving {
-				system.log_fact(.Warning, Provider_Table_Refused{entry_index = u64(problem_index), table_problem = value_kinds.text_field(palette_table.problem_names[problem], TABLE_PROBLEM_FIELD_BYTES)})
+				system.log_fact(.Warning, Provider_Table_Refused {entry_index = u64(problem_index), table_problem = value_kinds.text_field(palette_table.problem_names[problem], TABLE_PROBLEM_FIELD_BYTES)})
 			}
 		}
 		system.lock(&ranking.lock)
@@ -498,21 +504,21 @@ Palette_Mode :: enum u8 {
 }
 
 App_Icon_Kind :: enum u8 {
-	Generic  = 0,
-	Console  = 1,
-	Files    = 2,
-	Monitor  = 3,
-	Notes    = 4,
-	Settings = 5,
-	Clock    = 6,
-	Calendar = 7,
-	Agenda   = 8,
-	Code     = 9,
-	Edit     = 10,
-	Linux    = 11,
-	Manual   = 12,
-	Grants   = 13,
-	Debugger = 14,
+	Generic   = 0,
+	Console   = 1,
+	Files     = 2,
+	Monitor   = 3,
+	Notes     = 4,
+	Settings  = 5,
+	Clock     = 6,
+	Calendar  = 7,
+	Agenda    = 8,
+	Code      = 9,
+	Edit      = 10,
+	Linux     = 11,
+	Manual    = 12,
+	Grants    = 13,
+	Debugger  = 14,
 	Browser   = 15,
 	Gears     = 16,
 	Installer = 17,
@@ -528,7 +534,7 @@ App_Metadata :: struct {
 }
 
 @(rodata)
-PALETTE_APP_METADATA := App_Metadata .[
+PALETTE_APP_METADATA := App_Metadata.[
 	{module_name = "console", display_name = "Console", description = "Interactive command shell and system console", category = "System", icon_kind = .Console, accent = 0x38BDF8},
 	{module_name = "files", display_name = "Files", description = "Browse, open, and organize files and folders", category = "Files", icon_kind = .Files, accent = 0xF59E0B},
 	{module_name = "monitor", display_name = "System Monitor", description = "Inspect processes, CPU, memory, and live activity", category = "System", icon_kind = .Monitor, accent = 0x10B981},
@@ -585,7 +591,7 @@ palette_app_pressed: int = -1
 palette_tab_apps_rect: interface.Area
 palette_tab_commands_rect: interface.Area
 // Persistent user-chosen launcher/palette card dimensions across opens.
-palette_custom_width: int = palette.PANEL_WIDTH
+palette_custom_width: int  = palette.PANEL_WIDTH
 palette_custom_height: int = palette.PANEL_HEIGHT
 palette_resize_drag: Palette_Resize_Drag
 
@@ -614,11 +620,11 @@ palette_size :: proc "contextless" () -> (w, h: int) {
 
 // palette_app_visible_rows computes how many app rows fit in the current card height.
 palette_app_visible_rows :: proc "contextless" () -> int {
-	_, h := palette_size()
-	footer_top := h - palette.BOTTOM_MARGIN - palette.FOOTER_HEIGHT
-	detail_top := footer_top - palette.DETAIL_HEIGHT
+	_, h         := palette_size()
+	footer_top   := h - palette.BOTTOM_MARGIN - palette.FOOTER_HEIGHT
+	detail_top   := footer_top - palette.DETAIL_HEIGHT
 	list_top_rel := palette.LIST_TOP + 4
-	avail := max(PALETTE_APP_ROW_HEIGHT, detail_top - list_top_rel - palette.LIST_GAP)
+	avail        := max(PALETTE_APP_ROW_HEIGHT, detail_top - list_top_rel - palette.LIST_GAP)
 	return max(1, avail / PALETTE_APP_ROW_HEIGHT)
 }
 
@@ -630,7 +636,7 @@ palette_commands_visible_rows :: proc "contextless" () -> int {
 	}
 	footer_top := h - palette.BOTTOM_MARGIN - palette.FOOTER_HEIGHT
 	detail_top := footer_top - palette.DETAIL_HEIGHT
-	avail := max(palette.ROW_HEIGHT, detail_top - palette.LIST_TOP - palette.LIST_GAP)
+	avail      := max(palette.ROW_HEIGHT, detail_top - palette.LIST_TOP - palette.LIST_GAP)
 	return max(1, avail / palette.ROW_HEIGHT)
 }
 
@@ -646,7 +652,7 @@ palette_size_set :: proc "contextless" (w, h: int) {
 	if was_open {
 		damage_palette()
 	}
-	palette_custom_width = next_w
+	palette_custom_width  = next_w
 	palette_custom_height = next_h
 	palette_app_follow_choice()
 	if was_open {
@@ -660,7 +666,7 @@ palette_size_set :: proc "contextless" (w, h: int) {
 // hold (px, py), or {} if (px, py) is outside the resize hit band.
 palette_resize_edges_at :: proc "contextless" (left, top, w, h, px, py: int) -> bar.Resize_Edges {
 	card_top := top - PALETTE_MODE_HEADER_HEIGHT
-	card_h := h + PALETTE_MODE_HEADER_HEIGHT
+	card_h   := h + PALETTE_MODE_HEADER_HEIGHT
 	if px < left - 2 || px >= left + w + 2 || py < card_top - 2 || py >= card_top + card_h + 2 {
 		return {}
 	}
@@ -686,7 +692,7 @@ palette_resize_edges_at :: proc "contextless" (left, top, w, h, px, py: int) -> 
 palette_resize_grip_draw :: proc "contextless" (table: ^interface.Draw_Table, left, top, w, h: int) {
 	gx := left + w - 11
 	gy := top + h - 11
-	c := graphics.colors.dim
+	c  := graphics.colors.dim
 	interface.draw_rectangle(table, gx + 6, gy + 2, 2, 2, c)
 	interface.draw_rectangle(table, gx + 3, gy + 5, 2, 2, c)
 	interface.draw_rectangle(table, gx + 6, gy + 5, 2, 2, c)
@@ -702,6 +708,7 @@ palette_app_metadata :: proc "contextless" (module_name: string) -> (meta: App_M
 			return entry, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -712,6 +719,7 @@ palette_app_module_available :: proc "contextless" (module_name: string) -> bool
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -720,7 +728,8 @@ palette_app_module_available :: proc "contextless" (module_name: string) -> bool
 palette_apps_filter :: proc "contextless" () {
 	query := palette.typed_text(&palette_panel)
 	palette_apps_filtered_count = 0
-	palette_apps_total_count = 0
+	palette_apps_total_count    = 0
+
 	for meta, idx in PALETTE_APP_METADATA {
 		if !palette_app_module_available(meta.module_name) {
 			continue
@@ -733,29 +742,29 @@ palette_apps_filter :: proc "contextless" () {
 			continue
 		}
 		any_matched := false
-		best_score := 0
+		best_score  := 0
 		best_places: line_editor.Match_Places
 		if s, places, ok := line_editor.fuzzy_match(query, meta.display_name); ok {
 			any_matched = true
-			best_score = s + 60
+			best_score  = s + 60
 			best_places = places
 		}
 		if s, _, ok := line_editor.fuzzy_match(query, meta.module_name); ok {
 			if !any_matched || s + 40 > best_score {
 				any_matched = true
-				best_score = s + 40
+				best_score  = s + 40
 			}
 		}
 		if s, _, ok := line_editor.fuzzy_match(query, meta.category); ok {
 			if !any_matched || s + 20 > best_score {
 				any_matched = true
-				best_score = s + 20
+				best_score  = s + 20
 			}
 		}
 		if s, _, ok := line_editor.fuzzy_match(query, meta.description); ok {
 			if !any_matched || s > best_score {
 				any_matched = true
-				best_score = s
+				best_score  = s
 			}
 		}
 		if any_matched {
@@ -764,18 +773,22 @@ palette_apps_filter :: proc "contextless" () {
 			palette_apps_filtered_count += 1
 		}
 	}
+
 	// Stable insertion sort by descending score (bounded <= PALETTE_APP_CAPACITY).
-	for i in 1 ..< palette_apps_filtered_count {
+	for i in 1..<palette_apps_filtered_count {
 		item := palette_apps_filtered[i]
-		j := i
+		j    := i
+
 		for j > 0 && palette_apps_filtered[j - 1].score < item.score {
 			palette_apps_filtered[j] = palette_apps_filtered[j - 1]
 			j -= 1
 		}
+
 		palette_apps_filtered[j] = item
 	}
-	palette_app_choice = palette_apps_filtered_count > 0 ? 0 : -1
-	palette_app_first = 0
+
+	palette_app_choice  = palette_apps_filtered_count > 0 ?0: -1
+	palette_app_first   = 0
 	palette_app_pressed = -1
 }
 
@@ -792,7 +805,7 @@ palette_app_follow_choice :: proc "contextless" () {
 	} else if palette_app_choice >= palette_app_first + visible {
 		palette_app_first = palette_app_choice - visible + 1
 	}
-	max_first := max(0, palette_apps_filtered_count - visible)
+	max_first        := max(0, palette_apps_filtered_count - visible)
 	palette_app_first = clamp(palette_app_first, 0, max_first)
 }
 
@@ -812,7 +825,7 @@ palette_app_launch :: proc "contextless" (row_index: int) {
 		return
 	}
 	meta := PALETTE_APP_METADATA[palette_apps_filtered[row_index].meta_index]
-	used := [1]string{meta.module_name}
+	used := [1]string {meta.module_name}
 	line_editor.frecency_note_use(&palette_panel.frecency, used[:])
 	palette_close("")
 	if meta.module_name == "console" && tiling_user_requested_console() {
@@ -822,11 +835,11 @@ palette_app_launch :: proc "contextless" (row_index: int) {
 			_ = tiling_user_requested_console()
 		}
 		if control.head != nil {
-			system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+			system.send(&control.completions, ring.Record {kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
 		}
 	}
 	#if build_target.OS == .Freestanding || build_target.OS == .Modus {
-		system.log_fact(.Info, Palette_Starts{entry = entry_field(meta.module_name)})
+		system.log_fact(.Info, Palette_Starts {entry = entry_field(meta.module_name)})
 	}
 	palette_entries_refresh()
 }
@@ -867,8 +880,8 @@ palette_open :: proc "contextless" () {
 
 // palette_app_icon_draw renders a crisp 16x16 vector icon for a desktop app.
 palette_app_icon_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y: int, kind: App_Icon_Kind, accent: graphics.Color, chosen: bool) {
-	fg := chosen ? graphics.COLOR_WHITE : graphics.colors.text
-	ac := chosen ? graphics.COLOR_WHITE : accent
+	fg := chosen ?graphics.COLOR_WHITE: graphics.colors.text
+	ac := chosen ?graphics.COLOR_WHITE: accent
 	switch kind {
 	case .Console:
 		bar.icon_records(table, x, y, .Console, fg, ac)
@@ -977,24 +990,24 @@ palette_mode_header_draw :: proc "contextless" (table: ^interface.Draw_Table, le
 	cmds_w := max(88, interface.text_measured_width(table, interface.FONT_INTERFACE_BOLD, cmds_label) + 20)
 	apps_x := hx + 12
 	cmds_x := apps_x + apps_w + 6
-	palette_tab_apps_rect = {apps_x, pill_y, apps_w, PILL_H}
+	palette_tab_apps_rect     = {apps_x, pill_y, apps_w, PILL_H}
 	palette_tab_commands_rect = {cmds_x, pill_y, cmds_w, PILL_H}
 
 	apps_active := palette_mode == .Apps
-	apps_bg := apps_active ? graphics.Color(graphics.colors.chosen) : graphics.Color(graphics.colors.card_bottom)
-	apps_border := apps_active ? graphics.Color(graphics.colors.chosen) : border_top
-	apps_fg := apps_active ? graphics.COLOR_WHITE : graphics.Color(graphics.colors.dim)
-	apps_font := apps_active ? interface.FONT_INTERFACE_BOLD : interface.FONT_INTERFACE
+	apps_bg     := apps_active ?graphics.Color(graphics.colors.chosen): graphics.Color(graphics.colors.card_bottom)
+	apps_border := apps_active ?graphics.Color(graphics.colors.chosen): border_top
+	apps_fg     := apps_active ?graphics.COLOR_WHITE: graphics.Color(graphics.colors.dim)
+	apps_font   := apps_active ?interface.FONT_INTERFACE_BOLD: interface.FONT_INTERFACE
 	interface.draw_rectangle(table, apps_x, pill_y, apps_w, PILL_H, apps_bg)
 	interface.draw_outline(table, apps_x, pill_y, apps_w, PILL_H, 1, apps_border)
 	apps_tw := interface.text_measured_width(table, apps_font, apps_label)
 	interface.draw_text(table, apps_x + (apps_w - apps_tw) / 2, pill_y + (PILL_H - interface.LINE) / 2, apps_label, apps_fg, apps_font)
 
 	cmds_active := palette_mode == .Commands
-	cmds_bg := cmds_active ? graphics.Color(graphics.colors.chosen) : graphics.Color(graphics.colors.card_bottom)
-	cmds_border := cmds_active ? graphics.Color(graphics.colors.chosen) : border_top
-	cmds_fg := cmds_active ? graphics.COLOR_WHITE : graphics.Color(graphics.colors.dim)
-	cmds_font := cmds_active ? interface.FONT_INTERFACE_BOLD : interface.FONT_INTERFACE
+	cmds_bg     := cmds_active ?graphics.Color(graphics.colors.chosen): graphics.Color(graphics.colors.card_bottom)
+	cmds_border := cmds_active ?graphics.Color(graphics.colors.chosen): border_top
+	cmds_fg     := cmds_active ?graphics.COLOR_WHITE: graphics.Color(graphics.colors.dim)
+	cmds_font   := cmds_active ?interface.FONT_INTERFACE_BOLD: interface.FONT_INTERFACE
 	interface.draw_rectangle(table, cmds_x, pill_y, cmds_w, PILL_H, cmds_bg)
 	interface.draw_outline(table, cmds_x, pill_y, cmds_w, PILL_H, 1, cmds_border)
 	cmds_tw := interface.text_measured_width(table, cmds_font, cmds_label)
@@ -1015,17 +1028,17 @@ palette_apps_draw :: proc "contextless" (frame: ^interface.Frame, left, top, pan
 		interface.draw_text_right(table, left + panel_w - palette.TEXT_MARGIN, top + (palette.INPUT_BAND_HEIGHT - interface.LINE) / 2, "enter: launch", graphics.colors.dim, interface.FONT_INTERFACE)
 	}
 
-	body_top := top + palette.INPUT_BAND_HEIGHT
+	body_top    := top + palette.INPUT_BAND_HEIGHT
 	body_height := panel_h - palette.INPUT_BAND_HEIGHT
 	border_top, border_bottom := graphics.card_border_colors(graphics.colors.kernel, graphics.appearance)
 	interface.draw_vertical_gradient(table, left, body_top, panel_w, body_height, border_top, border_bottom)
 	interface.draw_vertical_gradient(table, left + palette.BORDER, body_top, panel_w - 2 * palette.BORDER, body_height - palette.BORDER, graphics.colors.card_top, graphics.colors.card_bottom)
 
-	text_room := panel_w - 2 * palette.TEXT_MARGIN
+	text_room    := panel_w - 2 * palette.TEXT_MARGIN
 	visible_rows := palette_app_visible_rows()
-	list_top := top + palette.LIST_TOP + 4
-	has_scroll := palette_apps_filtered_count > visible_rows
-	row_right := left + panel_w - palette.BORDER - (has_scroll ? 10 : 0)
+	list_top     := top + palette.LIST_TOP + 4
+	has_scroll   := palette_apps_filtered_count > visible_rows
+	row_right    := left + panel_w - palette.BORDER - (has_scroll ?10: 0)
 
 	if palette_apps_filtered_count == 0 {
 		empty: interface.Text_Builder
@@ -1035,54 +1048,56 @@ palette_apps_draw :: proc "contextless" (frame: ^interface.Frame, left, top, pan
 		interface.draw_text(table, left + palette.TEXT_MARGIN, list_top + 8, interface.text_fit(table, interface.FONT_INTERFACE, interface.text_of(&empty), text_room), graphics.colors.dim, interface.FONT_INTERFACE)
 	} else {
 		shown := min(visible_rows, palette_apps_filtered_count - palette_app_first)
-		for slot in 0 ..< shown {
-			idx := palette_app_first + slot
-			row := palette_apps_filtered[idx]
-			meta := PALETTE_APP_METADATA[row.meta_index]
-			ry := list_top + slot * PALETTE_APP_ROW_HEIGHT
+
+		for slot in 0..<shown {
+			idx    := palette_app_first + slot
+			row    := palette_apps_filtered[idx]
+			meta   := PALETTE_APP_METADATA[row.meta_index]
+			ry     := list_top + slot * PALETTE_APP_ROW_HEIGHT
 			chosen := idx == palette_app_choice
 			if chosen {
 				interface.draw_rectangle(table, left + palette.BORDER, ry, row_right - (left + palette.BORDER), PALETTE_APP_ROW_HEIGHT, graphics.colors.chosen)
 			}
 			// Icon badge (28x28) with crisp 16x16 vector glyph centered inside.
-			badge_x := left + 12
-			badge_y := ry + (PALETTE_APP_ROW_HEIGHT - 28) / 2
-			badge_bg := chosen ? graphics.Color(graphics.colors.chosen) : graphics.Color(graphics.colors.recess)
-			badge_border := chosen ? graphics.COLOR_WHITE : meta.accent
+			badge_x      := left + 12
+			badge_y      := ry + (PALETTE_APP_ROW_HEIGHT - 28) / 2
+			badge_bg     := chosen ?graphics.Color(graphics.colors.chosen): graphics.Color(graphics.colors.recess)
+			badge_border := chosen ?graphics.COLOR_WHITE: meta.accent
 			interface.draw_rectangle(table, badge_x, badge_y, 28, 28, badge_bg)
 			interface.draw_outline(table, badge_x, badge_y, 28, 28, 1, badge_border)
 			palette_app_icon_draw(table, badge_x + 6, badge_y + 6, meta.icon_kind, meta.accent, chosen)
 
 			// Right-aligned category pill.
-			cat_w := interface.text_measured_width(table, interface.FONT_CAPTION, meta.category) + 14
-			cat_h := 18
-			cat_x := row_right - 12 - cat_w
-			cat_y := ry + (PALETTE_APP_ROW_HEIGHT - cat_h) / 2
-			cat_bg := chosen ? graphics.Color(graphics.colors.chosen) : graphics.Color(graphics.colors.recess)
-			cat_border := chosen ? graphics.COLOR_WHITE : border_top
-			cat_fg := chosen ? graphics.COLOR_WHITE : graphics.Color(graphics.colors.dim)
+			cat_w      := interface.text_measured_width(table, interface.FONT_CAPTION, meta.category) + 14
+			cat_h      := 18
+			cat_x      := row_right - 12 - cat_w
+			cat_y      := ry + (PALETTE_APP_ROW_HEIGHT - cat_h) / 2
+			cat_bg     := chosen ?graphics.Color(graphics.colors.chosen): graphics.Color(graphics.colors.recess)
+			cat_border := chosen ?graphics.COLOR_WHITE: border_top
+			cat_fg     := chosen ?graphics.COLOR_WHITE: graphics.Color(graphics.colors.dim)
 			interface.draw_rectangle(table, cat_x, cat_y, cat_w, cat_h, cat_bg)
 			interface.draw_outline(table, cat_x, cat_y, cat_w, cat_h, 1, cat_border)
 			cat_tw := interface.text_measured_width(table, interface.FONT_CAPTION, meta.category)
 			interface.draw_text(table, cat_x + (cat_w - cat_tw) / 2, cat_y + 3, meta.category, cat_fg, interface.FONT_CAPTION)
 
 			// Bold display_name + muted description.
-			tx := badge_x + 28 + 10
-			t_room := max(0, cat_x - tx - 12)
-			name_fg := chosen ? graphics.COLOR_WHITE : graphics.Color(graphics.colors.text)
-			desc_fg := chosen ? graphics.COLOR_WHITE : graphics.Color(graphics.colors.dim)
+			tx         := badge_x + 28 + 10
+			t_room     := max(0, cat_x - tx - 12)
+			name_fg    := chosen ?graphics.COLOR_WHITE: graphics.Color(graphics.colors.text)
+			desc_fg    := chosen ?graphics.COLOR_WHITE: graphics.Color(graphics.colors.dim)
 			shown_name := interface.text_fit(table, interface.FONT_INTERFACE_BOLD, meta.display_name, t_room)
 			interface.draw_text(table, tx, ry + 4, shown_name, name_fg, interface.FONT_INTERFACE_BOLD)
 			shown_desc := interface.text_fit(table, interface.FONT_CAPTION, meta.description, t_room)
 			interface.draw_text(table, tx, ry + 22, shown_desc, desc_fg, interface.FONT_CAPTION)
 		}
+
 		if has_scroll {
 			track_x := row_right + 2
 			track_h := visible_rows * PALETTE_APP_ROW_HEIGHT
 			interface.draw_rectangle(table, track_x, list_top, 6, track_h, graphics.colors.recess)
-			thumb_h := max(24, track_h * visible_rows / palette_apps_filtered_count)
+			thumb_h   := max(24, track_h * visible_rows / palette_apps_filtered_count)
 			max_first := max(1, palette_apps_filtered_count - visible_rows)
-			thumb_y := list_top + (track_h - thumb_h) * palette_app_first / max_first
+			thumb_y   := list_top + (track_h - thumb_h) * palette_app_first / max_first
 			interface.draw_rectangle(table, track_x, thumb_y, 6, thumb_h, graphics.colors.dim)
 		}
 	}
@@ -1122,16 +1137,16 @@ palette_commands_draw_sized :: proc "contextless" (frame: ^interface.Frame, left
 	sel_start, sel_end, _ := line_editor.line_selection_range(&panel.line)
 	interface.text_input_line(frame, {left, top, panel_w, palette.INPUT_BAND_HEIGHT}, palette.typed_text(panel), panel.line.caret, palette.INPUT_SIZE, palette.PLACEHOLDER, selection_start = sel_start, selection_end = sel_end)
 
-	body_top := top + palette.INPUT_BAND_HEIGHT
+	body_top    := top + palette.INPUT_BAND_HEIGHT
 	body_height := panel_h - palette.INPUT_BAND_HEIGHT
 	border_top, border_bottom := graphics.card_border_colors(graphics.colors.kernel, graphics.appearance)
 	interface.draw_vertical_gradient(table, left, body_top, panel_w, body_height, border_top, border_bottom)
 	interface.draw_vertical_gradient(table, left + palette.BORDER, body_top, panel_w - 2 * palette.BORDER, body_height - palette.BORDER, graphics.colors.card_top, graphics.colors.card_bottom)
 
 	visible_rows := palette_commands_visible_rows()
-	list := panel.list
-	list_x := left + palette.BORDER
-	list_y := top + palette.LIST_TOP
+	list         := panel.list
+	list_x       := left + palette.BORDER
+	list_y       := top + palette.LIST_TOP
 	if list != nil && list.row_count > 0 {
 		first := clamp(panel.first_row, 0, max(0, list.row_count - visible_rows))
 		if panel.choice >= 0 && panel.choice < first {
@@ -1140,24 +1155,25 @@ palette_commands_draw_sized :: proc "contextless" (frame: ^interface.Frame, left
 			first = clamp(panel.choice - visible_rows + 1, 0, max(0, list.row_count - visible_rows))
 		}
 		panel.first_row = first
-		has_scroll := list.row_count > visible_rows
-		row_right := left + panel_w - palette.BORDER - (has_scroll ? 10 : 0)
+		has_scroll     := list.row_count > visible_rows
+		row_right      := left + panel_w - palette.BORDER - (has_scroll ?10: 0)
 		shown := min(visible_rows, list.row_count - first)
-		for slot in 0 ..< shown {
+
+		for slot in 0..<shown {
 			row := list.rows[first + slot]
-			ry := list_y + slot * palette.ROW_HEIGHT
+			ry  := list_y + slot * palette.ROW_HEIGHT
 			if row.kind != .Entry || int(row.entry) >= list.entry_count {
 				continue
 			}
-			entry := &list.entries[row.entry]
+			entry  := &list.entries[row.entry]
 			chosen := first + slot == panel.choice
 			if chosen {
 				interface.draw_rectangle(table, list_x, ry, row_right - list_x, palette.ROW_HEIGHT, graphics.colors.chosen)
 			}
-			name := palette.entry_name(entry)
-			words := palette.entry_words(entry)
-			fg := chosen ? graphics.COLOR_WHITE : graphics.Color(graphics.colors.text)
-			dim_fg := chosen ? graphics.COLOR_WHITE : graphics.Color(graphics.colors.dim)
+			name   := palette.entry_name(entry)
+			words  := palette.entry_words(entry)
+			fg     := chosen ?graphics.COLOR_WHITE: graphics.Color(graphics.colors.text)
+			dim_fg := chosen ?graphics.COLOR_WHITE: graphics.Color(graphics.colors.dim)
 			if entry.kind == .Module {
 				if meta, ok := palette_app_metadata(name); ok {
 					palette_app_icon_draw(table, list_x + interface.LIST_ROW_ICON_X - 2, ry + (palette.ROW_HEIGHT - 16) / 2, meta.icon_kind, meta.accent, chosen)
@@ -1165,24 +1181,25 @@ palette_commands_draw_sized :: proc "contextless" (frame: ^interface.Frame, left
 			}
 			right_w := interface.text_measured_width(table, interface.FONT_INTERFACE, words)
 			interface.draw_text_right(table, row_right - interface.LIST_ROW_RIGHT_MARGIN, ry + 4, words, dim_fg, interface.FONT_INTERFACE)
-			name_x := list_x + interface.LIST_ROW_NAME_X
+			name_x    := list_x + interface.LIST_ROW_NAME_X
 			name_room := max(0, row_right - interface.LIST_ROW_RIGHT_MARGIN - right_w - 12 - name_x)
 			interface.draw_text(table, name_x, ry + 4, interface.text_fit(table, interface.FONT_INTERFACE, name, name_room), fg, interface.FONT_INTERFACE)
 		}
+
 		if has_scroll {
 			track_x := row_right + 2
 			track_h := visible_rows * palette.ROW_HEIGHT
 			interface.draw_rectangle(table, track_x, list_y, 6, track_h, graphics.colors.recess)
-			thumb_h := max(24, track_h * visible_rows / list.row_count)
+			thumb_h   := max(24, track_h * visible_rows / list.row_count)
 			max_first := max(1, list.row_count - visible_rows)
-			thumb_y := list_y + (track_h - thumb_h) * first / max_first
+			thumb_y   := list_y + (track_h - thumb_h) * first / max_first
 			interface.draw_rectangle(table, track_x, thumb_y, 6, thumb_h, graphics.colors.dim)
 		}
 	}
 
 	footer_top := top + panel_h - palette.BOTTOM_MARGIN - palette.FOOTER_HEIGHT
 	detail_top := footer_top - palette.DETAIL_HEIGHT
-	text_room := panel_w - 2 * palette.TEXT_MARGIN
+	text_room  := panel_w - 2 * palette.TEXT_MARGIN
 	if picked := palette.chosen_entry(panel); picked != nil && list != nil {
 		about: interface.Text_Builder
 		palette.entry_about(&about, list, picked)
@@ -1208,13 +1225,14 @@ palette_commands_overlay_apps :: proc "contextless" (table: ^interface.Draw_Tabl
 	if palette_panel.state != .Search || palette_panel.form.active || palette_panel.list == nil {
 		return
 	}
-	list := palette_panel.list
-	first := palette.list_first_row(&palette_panel)
+	list        := palette_panel.list
+	first       := palette.list_first_row(&palette_panel)
 	shown_count := clamp(list.row_count - first, 0, palette.LIST_ROWS)
-	list_x := left + palette.BORDER
-	list_y := top + palette.LIST_TOP
-	row_right := left + palette.PANEL_WIDTH - palette.BORDER - (list.row_count > palette.LIST_ROWS ? interface.LIST_ROW_SCROLL_WIDTH : 0)
-	for slot in 0 ..< shown_count {
+	list_x      := left + palette.BORDER
+	list_y      := top + palette.LIST_TOP
+	row_right   := left + palette.PANEL_WIDTH - palette.BORDER - (list.row_count > palette.LIST_ROWS ?interface.LIST_ROW_SCROLL_WIDTH: 0)
+
+	for slot in 0..<shown_count {
 		row := list.rows[first + slot]
 		if row.kind != .Entry || int(row.entry) >= list.entry_count {
 			continue
@@ -1227,23 +1245,23 @@ palette_commands_overlay_apps :: proc "contextless" (table: ^interface.Draw_Tabl
 			continue
 		}
 		chosen := first + slot == palette_panel.choice
-		ry := list_y + slot * palette.ROW_HEIGHT
+		ry     := list_y + slot * palette.ROW_HEIGHT
 		// Cover the generic 12x12 module icon and draw our crisp 16x16 app icon.
 		icon_x := list_x + interface.LIST_ROW_ICON_X - 2
 		icon_y := ry + (palette.ROW_HEIGHT - 16) / 2
-		row_bg := chosen ? graphics.Color(graphics.colors.chosen) : graphics.Color(graphics.colors.card_top)
+		row_bg := chosen ?graphics.Color(graphics.colors.chosen): graphics.Color(graphics.colors.card_top)
 		interface.draw_rectangle(table, icon_x, icon_y, 16, 16, row_bg)
 		palette_app_icon_draw(table, icon_x, icon_y, meta.icon_kind, meta.accent, chosen)
 
 		// Draw muted short description after the module name if space permits.
-		name_x := list_x + interface.LIST_ROW_NAME_X
-		name_w := interface.text_measured_width(table, interface.FONT_INTERFACE, palette.entry_name(entry))
-		right_w := interface.text_measured_width(table, interface.FONT_INTERFACE, palette.entry_words(entry))
-		desc_x := name_x + name_w + 12
+		name_x   := list_x + interface.LIST_ROW_NAME_X
+		name_w   := interface.text_measured_width(table, interface.FONT_INTERFACE, palette.entry_name(entry))
+		right_w  := interface.text_measured_width(table, interface.FONT_INTERFACE, palette.entry_words(entry))
+		desc_x   := name_x + name_w + 12
 		desc_max := (row_right - interface.LIST_ROW_RIGHT_MARGIN - right_w - 16) - desc_x
 		if desc_max >= 48 {
-			desc_y := interface.text_top_on_baseline(table, interface.FONT_INTERFACE, ry + 4, interface.FONT_CAPTION)
-			desc_fg := chosen ? graphics.COLOR_WHITE : graphics.Color(graphics.colors.dim)
+			desc_y  := interface.text_top_on_baseline(table, interface.FONT_INTERFACE, ry + 4, interface.FONT_CAPTION)
+			desc_fg := chosen ?graphics.COLOR_WHITE: graphics.Color(graphics.colors.dim)
 			interface.draw_text(table, desc_x, desc_y, interface.text_fit(table, interface.FONT_CAPTION, meta.description, desc_max), desc_fg, interface.FONT_CAPTION)
 		}
 	}
@@ -1260,10 +1278,10 @@ palette_place :: proc "contextless" () -> (x, y: int) {
 	if work.width <= 0 || work.height <= 0 {
 		return max(desktop_width - w, 0) / 2, palette.PANEL_TOP
 	}
-	x = work.x + max(work.width - w, 0) / 2
+	x      = work.x + max(work.width - w, 0) / 2
 	min_y := work.y + PALETTE_MODE_HEADER_HEIGHT
 	max_y := max(min_y, work.y + work.height - h)
-	y = clamp(palette.PANEL_TOP, min_y, max_y)
+	y      = clamp(palette.PANEL_TOP, min_y, max_y)
 	return
 }
 
@@ -1285,14 +1303,16 @@ palette_entries_refresh :: proc "contextless" () {
 	system.lock(&ranking.lock)
 	ranking.query_length = copy(ranking.query[:], palette.typed_text(&palette_panel))
 	ranking.window_count = 0
+
 	for position := order_count - 1; position >= 0; position -= 1 {
-		client := &clients[order[position]]
+		client    := &clients[order[position]]
 		resizable := client.resizable && !client.resize_asked && client.resize_pictures == nil && !client.released
 		ranking.windows[ranking.window_count] = {title = client.title, number = u32(order[position]), focus = position == order_count - 1 && window_shown(client), resizable = resizable, maximized = client.maximized, from_disk = client.from_disk, hash_prefix = client.hash_prefix}
 		ranking.window_count += 1
 	}
+
 	ranking.recent_count = copy(ranking.recents[:], palette_panel.recents[:clamp(palette_panel.recent_count, 0, palette.RECENT_CAPACITY)])
-	ranking.frecency = palette_panel.frecency
+	ranking.frecency     = palette_panel.frecency
 	intrinsics.atomic_add(&ranking.requested, 1)
 	system.unlock(&ranking.lock)
 	#if build_target.OS == .Freestanding || build_target.OS == .Modus {
@@ -1344,6 +1364,7 @@ palette_turn :: proc "contextless" () {
 				palette_entries_refresh()
 			}
 		}
+
 		for record in system.receive(&palette_provider_ring.completions) {
 			palette_answer(record)
 		}
@@ -1371,10 +1392,10 @@ palette_turn :: proc "contextless" () {
 		palette_adoptions_same += 1
 	} else {
 		if asked && palette_panel.state != .Confirm {
-			system.log_fact(.Info, Palette_Entries_Changed{})
+			system.log_fact(.Info, Palette_Entries_Changed {})
 		}
 		if adoption == .Moved {
-			system.log_fact(.Info, Chosen_Entry_Left{})
+			system.log_fact(.Info, Chosen_Entry_Left {})
 			palette_enter_waits = false
 			palette_go_to_waits = false
 		}
@@ -1441,7 +1462,7 @@ palette_provider_add :: proc "contextless" (ring_handle, table_handle: system.Ha
 		}
 		system.close(ring_handle)
 		system.close(table_handle)
-		system.log_fact(.Warning, Palette_Provider_Refused{})
+		system.log_fact(.Warning, Palette_Provider_Refused {})
 		return
 	}
 	palette_provider_ring = opened
@@ -1450,12 +1471,12 @@ palette_provider_add :: proc "contextless" (ring_handle, table_handle: system.Ha
 	palette_main_table = ([^]u8)(address)[:table_pages * system.PAGE_SIZE]
 	system.lock(&palette_ranking.lock)
 	palette_ranking.provider_ring_handle = ring_handle
-	palette_ranking.active_table_handle = table_handle
-	palette_ranking.active_table = palette_main_table
-	palette_ranking.pending_entry_count = 0
+	palette_ranking.active_table_handle  = table_handle
+	palette_ranking.active_table         = palette_main_table
+	palette_ranking.pending_entry_count  = 0
 	system.unlock(&palette_ranking.lock)
 	palette_generation_seen = intrinsics.atomic_load_explicit(&(^palette_table.Header)(address).change_count, .Acquire)
-	system.log_fact(.Info, Palette_Provider_Present{})
+	system.log_fact(.Info, Palette_Provider_Present {})
 	palette_entries_refresh()
 }
 
@@ -1475,12 +1496,14 @@ palette_provider_table_replace :: proc "contextless" (record: ring.Record) {
 	}
 	system.lock(&palette_ranking.lock)
 	duplicate := new_handle == palette_ranking.active_table_handle || new_handle == palette_ranking.provider_ring_handle
-	for index in 0 ..< palette_ranking.pending_entry_count {
+
+	for index in 0..<palette_ranking.pending_entry_count {
 		if palette_ranking.pending_entries[index].handle == new_handle {
 			duplicate = true
 			break
 		}
 	}
+
 	queued := false
 	if !duplicate && palette_ranking.pending_entry_count < len(palette_ranking.pending_entries) {
 		palette_ranking.pending_entries[palette_ranking.pending_entry_count] = {handle = new_handle, number = u32(raw_number)}
@@ -1506,12 +1529,12 @@ palette_provider_remove :: proc "contextless" () {
 		palette_ranking.retire_tables[palette_ranking.retire_table_count] = {handle = palette_provider_table_handle, table = palette_main_table}
 		palette_ranking.retire_table_count += 1
 	}
-	palette_ranking.active_table = nil
+	palette_ranking.active_table        = nil
 	palette_ranking.active_table_handle = 0
 	// The ranking thread closes the object of the entries that it holds
 	// when it sees the ring change.
 	palette_ranking.provider_ring_handle = 0
-	palette_ranking.pending_entry_count = 0
+	palette_ranking.pending_entry_count  = 0
 	intrinsics.atomic_add(&palette_ranking.requested, 1)
 	system.unlock(&palette_ranking.lock)
 	palette_main_table = nil
@@ -1521,8 +1544,8 @@ palette_provider_remove :: proc "contextless" () {
 	palette_outbox_clear()
 	system.close(palette_provider_ring_handle)
 	palette_provider_ring_handle = 0
-	palette_answer_awaited = 0
-	system.log_fact(.Info, Palette_Provider_Absent{})
+	palette_answer_awaited       = 0
+	system.log_fact(.Info, Palette_Provider_Absent {})
 	palette_candidates_awaited = 0
 	if palette_panel.state == .Arguments || palette_panel.state == .Confirm && palette_panel.form.active {
 		palette_panel.state = .Running // The form has no provider to go to.
@@ -1545,7 +1568,7 @@ palette_choose :: proc "contextless" (generation: u32, picked: ^palette.Entry, m
 		return false
 	}
 	number, name := palette.entry_sent(&palette_panel, picked)
-	return palette_outbox_push(ring.Record{kind = u32(palette_table.Command.Choose), tag = tag, values = {0 = u64(generation), 1 = u64(number), 2 = palette_table.name_hash(name), 3 = u64(mode), 4 = u64(argument_count)}})
+	return palette_outbox_push(ring.Record {kind = u32(palette_table.Command.Choose), tag = tag, values = {0 = u64(generation), 1 = u64(number), 2 = palette_table.name_hash(name), 3 = u64(mode), 4 = u64(argument_count)}})
 }
 
 // palette_act_names_take takes the record Act_Names of a window: the set of
@@ -1563,7 +1586,7 @@ palette_act_names_take :: proc "contextless" (client: ^Client, record: ring.Reco
 	client.act_names = set
 	if ok {
 		if is_unlock_client(client) {
-			for i in 0 ..< set.count {
+			for i in 0..<set.count {
 				switch set.hashes[i] {
 				case UNLOCK_SESSION_FLOATING_HASH:
 					tiling_session_mode_apply(true)
@@ -1572,7 +1595,7 @@ palette_act_names_take :: proc "contextless" (client: ^Client, record: ring.Reco
 				}
 			}
 		} else {
-			for i in 0 ..< set.count {
+			for i in 0..<set.count {
 				switch set.hashes[i] {
 				case WINDOW_HINT_CSD_HASH:
 					tiling_client_apply_csd(client)
@@ -1585,9 +1608,9 @@ palette_act_names_take :: proc "contextless" (client: ^Client, record: ring.Reco
 	if client.act_name_sets_logged < ACT_NAME_SETS_LOGGED {
 		client.act_name_sets_logged += 1
 		if ok {
-			system.log_fact(.Info, Act_Names_Given{act_names = u64(set.count), window = window_field(client.title[:])})
+			system.log_fact(.Info, Act_Names_Given {act_names = u64(set.count), window = window_field(client.title[:])})
 		} else {
-			system.log_fact(.Warning, Act_Names_Refused{window = window_field(client.title[:])})
+			system.log_fact(.Warning, Act_Names_Refused {window = window_field(client.title[:])})
 		}
 	}
 	// An open panel offers go to by these sets.
@@ -1604,13 +1627,15 @@ palette_act_window :: proc "contextless" (picked: ^palette.Entry) -> int {
 	sets: [CLIENT_CAPACITY]^palette.Act_Name_Set
 	positions: [CLIENT_CAPACITY]int
 	count := 0
+
 	for position := order_count - 1; position >= 0; position -= 1 {
-		sets[count] = &clients[order[position]].act_names
+		sets[count]      = &clients[order[position]].act_names
 		positions[count] = position
 		count += 1
 	}
+
 	found := palette.act_name_front(sets[:count], picked.act)
-	return found == palette.NO_ROW ? -1 : positions[found]
+	return found == palette.NO_ROW ? - 1: positions[found]
 }
 
 // palette_go_to raises the window in front that names the act name of the
@@ -1631,20 +1656,20 @@ palette_go_to :: proc "contextless" () {
 	}
 	position := palette_act_window(picked)
 	if position < 0 {
-		system.log_fact(.Info, Act_Without_Window{entry = entry_field(palette.entry_name(picked))})
+		system.log_fact(.Info, Act_Without_Window {entry = entry_field(palette.entry_name(picked))})
 		return
 	}
 	name: [palette.NAME_CAPACITY]u8
 	name_text := string(name[:copy(name[:], palette.entry_name(picked))])
-	act := picked.act
-	index := order[position]
+	act       := picked.act
+	index     := order[position]
 	palette.recent_note(panel, picked)
 	palette_close("")
 	if !raise(position) {
 		return
 	}
 	send(&clients[index], .Go_To, {0 = u64(act)})
-	system.log_fact(.Info, Palette_Goes_To_Window{entry = entry_field(name_text), window = window_field(clients[index].title[:])})
+	system.log_fact(.Info, Palette_Goes_To_Window {entry = entry_field(name_text), window = window_field(clients[index].title[:])})
 	palette_entries_refresh()
 }
 
@@ -1655,7 +1680,7 @@ palette_window_to_front :: proc "contextless" (title: string) {
 	for position := order_count - 1; position >= 0; position -= 1 {
 		if index := order[position]; system.name_of(clients[index].title[:]) == title {
 			if raise(position) {
-				system.log_fact(.Info, Window_In_Front{window = window_field(clients[index].title[:])})
+				system.log_fact(.Info, Window_In_Front {window = window_field(clients[index].title[:])})
 			}
 			return
 		}
@@ -1664,14 +1689,14 @@ palette_window_to_front :: proc "contextless" (title: string) {
 
 @(rodata)
 palette_kind_words := [palette_table.Value_Kind]string {
-	.None    = "no value",
+	.None = "no value",
 	.Integer = "an Integer",
-	.Text    = "a Text",
-	.Record  = "a Record",
-	.Handle  = "a Handle",
-	.Table   = "a Table",
-	.Bytes   = "Bytes",
-	.Enum    = "a member",
+	.Text = "a Text",
+	.Record = "a Record",
+	.Handle = "a Handle",
+	.Table = "a Table",
+	.Bytes = "Bytes",
+	.Enum = "a member",
 }
 
 // palette_answer takes one answer of the provider. Each value is the
@@ -1696,7 +1721,7 @@ palette_answer :: proc "contextless" (record: ring.Record) {
 		if outcome == u64(palette_table.Outcome.Candidates_Ready) && palette_panel.state == .Arguments {
 			form := &palette_panel.form
 			palette.form_candidates_set(form, palette_main_table, record.values[2], record.values[1], record.values[3], record.values[4], record.values[5])
-			system.log_fact(.Info, Palette_Candidates_Ready{candidates = u64(form.candidate_count), field = u64(form.current), buttons_words = value_kinds.text_field(palette.field_control(form, form.current) == .Buttons ? BUTTONS_WORDS : "", BUTTONS_WORDS_FIELD_BYTES)})
+			system.log_fact(.Info, Palette_Candidates_Ready {candidates = u64(form.candidate_count), field = u64(form.current), buttons_words = value_kinds.text_field(palette.field_control(form, form.current) == .Buttons ?BUTTONS_WORDS: "", BUTTONS_WORDS_FIELD_BYTES)})
 			// Tab that came before the candidates acts now, on them.
 			if palette_tab_waits {
 				palette_tab_waits = false
@@ -1711,18 +1736,18 @@ palette_answer :: proc "contextless" (record: ring.Record) {
 	}
 	palette_answer_awaited = 0
 	if outcome == u64(palette_table.Outcome.Manual_Opened) {
-		system.log_fact(.Info, Palette_Manual_Shown{})
+		system.log_fact(.Info, Palette_Manual_Shown {})
 		palette_window_to_front("manual")
 	}
 	in_console := outcome == u64(palette_table.Outcome.Shown_In_Console) || outcome == u64(palette_table.Outcome.Edit_Opened)
 	if in_console {
 		if outcome == u64(palette_table.Outcome.Edit_Opened) {
-			system.log_fact(.Info, Palette_Entry_Opened_In_Console{})
+			system.log_fact(.Info, Palette_Entry_Opened_In_Console {})
 		} else {
-			system.log_fact(.Info, Palette_Result_In_Console{})
+			system.log_fact(.Info, Palette_Result_In_Console {})
 		}
 		provider := system.name_of(palette_provider_window_name[:])
-		palette_window_to_front(provider != "" ? provider : "console")
+		palette_window_to_front(provider != "" ?provider: "console")
 	}
 	if palette_panel.state != .Running {
 		return
@@ -1733,8 +1758,8 @@ palette_answer :: proc "contextless" (record: ring.Record) {
 		// A setting: the desktop shows the change, and the panel shows
 		// its list again, with the value in use marked.
 		palette_sent_setting = false
-		palette_panel.state = .Search
-		system.log_fact(.Info, Palette_Did{sent_entry = entry_field(palette.sent_text(&palette_panel))})
+		palette_panel.state  = .Search
+		system.log_fact(.Info, Palette_Did {sent_entry = entry_field(palette.sent_text(&palette_panel))})
 		palette_refresh()
 		return
 	}
@@ -1748,13 +1773,13 @@ palette_answer :: proc "contextless" (record: ring.Record) {
 	// outcome closes the panel before this line.
 	switch result.outcome {
 	case .Shown_In_Panel:
-		system.log_fact(.Info, Palette_Shows_Result{result_kind = value_kinds.text_field(palette_kind_words[result.kind], RESULT_KIND_FIELD_BYTES)})
+		system.log_fact(.Info, Palette_Shows_Result {result_kind = value_kinds.text_field(palette_kind_words[result.kind], RESULT_KIND_FIELD_BYTES)})
 	case .Failed:
-		system.log_fact(.Info, Palette_Shows_Error{})
+		system.log_fact(.Info, Palette_Shows_Error {})
 	case .Refused:
-		system.log_fact(.Info, Palette_Shows_Refusal{})
+		system.log_fact(.Info, Palette_Shows_Refusal {})
 	case .None, .Shown_In_Console, .Edit_Opened, .Candidates_Ready, .Manual_Opened, .Table_Replaced:
-		system.log_fact(.Info, Palette_Shows_No_Result{})
+		system.log_fact(.Info, Palette_Shows_No_Result {})
 	}
 	palette_refresh()
 }
@@ -1791,7 +1816,7 @@ palette_key_of :: proc "contextless" (code: u32, character: rune) -> palette.Key
 	case display.KEY_TAB:
 		return .Tab
 	}
-	return text_encoding.character_in_text(character) ? palette.Key.Character : palette.Key.Other
+	return text_encoding.character_in_text(character) ?palette.Key.Character: palette.Key.Other
 }
 
 // palette_key takes a key for the palette. It gives true if the key is for
@@ -1806,8 +1831,8 @@ palette_key :: proc "contextless" (code: u32, character: rune, pressed: bool, mo
 		}
 		return palette_is_open() || code == display.KEY_SUPER
 	}
-	key := palette_key_of(code, character)
-	shift := modifiers & display.MODIFIER_SHIFT != 0
+	key     := palette_key_of(code, character)
+	shift   := modifiers & display.MODIFIER_SHIFT != 0
 	control := modifiers & display.MODIFIER_CONTROL != 0
 	// Shift with Tab, arrows, Home/End and Control with Enter/A/C/X/V are keys of their own.
 	if shift && !control {
@@ -1847,7 +1872,7 @@ palette_key :: proc "contextless" (code: u32, character: rune, pressed: bool, mo
 	// Tab / Shift+Tab in Search state toggles live between Apps and Commands modes.
 	if was_open && palette_panel.state == .Search && (key == .Tab || key == .Shift_Tab) {
 		kept_key = code
-		palette_set_mode(palette_mode == .Apps ? .Commands : .Apps)
+		palette_set_mode(palette_mode == .Apps ? .Commands: .Apps)
 		return true
 	}
 	// On a setting row, and in a field with a row of buttons, Left and
@@ -1859,7 +1884,7 @@ palette_key :: proc "contextless" (code: u32, character: rune, pressed: bool, mo
 	if key != .Super {
 		kept_key = code
 	}
-	palette_act(action, key, character, key == .Super ? "the key super" : "the key escape")
+	palette_act(action, key, character, key == .Super ?"the key super": "the key escape")
 	return true
 }
 
@@ -1871,14 +1896,14 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 	// The palette runs the row that is drawn: after a list moved the
 	// choice to another entry, Enter does nothing until a frame showed it.
 	if panel.choice_undrawn && palette.action_runs(action) {
-		system.log_fact(.Info, Palette_Enter_Dropped{})
+		system.log_fact(.Info, Palette_Enter_Dropped {})
 		palette_refresh()
 		return
 	}
 	if action != .Field_Next {
 		palette_tab_waits = false // Another key came: Tab waits for nothing more.
 	}
-	chosen := palette.chosen_of(panel)
+	chosen     := palette.chosen_of(panel)
 	state_next := palette.state_after(panel.state, action, chosen)
 	switch action {
 	case .None:
@@ -1886,8 +1911,8 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 	case .Open:
 		capture_popover_close()
 		if menu_open != .None {
-			menu_open = .None
-			menu_line = -1
+			menu_open   = .None
+			menu_line   = -1
 			menu_action = .None
 			damage_menu()
 		}
@@ -1903,10 +1928,10 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 		// with no line of its own, and writes a new table when one did. A
 		// full ring sends nothing: the table of the last line stays.
 		if palette_provider_ring.head != nil {
-			_ = palette_outbox_push(ring.Record{kind = u32(palette_table.Command.Refresh)})
+			_ = palette_outbox_push(ring.Record {kind = u32(palette_table.Command.Refresh)})
 		}
 		#if build_target.OS == .Freestanding || build_target.OS == .Modus {
-			system.log_fact(.Info, Palette_Open{})
+			system.log_fact(.Info, Palette_Open {})
 		}
 		palette_refresh()
 	case .Close:
@@ -1971,9 +1996,9 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 			if palette_apps_filtered_count > 0 {
 				switch action {
 				case .Choose_Previous:
-					palette_app_choice = palette_app_choice > 0 ? palette_app_choice - 1 : palette_apps_filtered_count - 1
+					palette_app_choice = palette_app_choice > 0 ?palette_app_choice - 1: palette_apps_filtered_count - 1
 				case .Choose_Next:
-					palette_app_choice = palette_app_choice + 1 < palette_apps_filtered_count ? palette_app_choice + 1 : 0
+					palette_app_choice = palette_app_choice + 1 < palette_apps_filtered_count ?palette_app_choice + 1: 0
 				case .Choose_Page_Before:
 					palette_app_choice = max(0, palette_app_choice - max(1, palette_app_visible_rows() - 1))
 				case .Choose_Page_After:
@@ -2020,34 +2045,36 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 			// ran nothing (src/md/features/palette.md, "Enter with nothing to
 			// run").
 			palette.nothing_to_run_show(panel)
-			system.log_fact(.Info, Palette_No_Entry_To_Run{})
+			system.log_fact(.Info, Palette_No_Entry_To_Run {})
 			palette_refresh()
 			break
 		}
 		if state_next == .Confirm {
 			panel.state = .Confirm
-			system.log_fact(.Info, Palette_Asks_To_Confirm{entry = entry_field(palette.entry_name(picked))})
+			system.log_fact(.Info, Palette_Asks_To_Confirm {entry = entry_field(palette.entry_name(picked))})
 			palette_refresh()
 			break
 		}
 		if state_next == .Running {
 			if palette.entry_is_setting_row(picked) {
 				// The pointer acts with the key Other: a press on a button.
-				system.log_fact(.Info, Palette_Sets_Value{entry = entry_field(palette.entry_name(picked)), value_name = value_kinds.text_field(palette.value_name(panel.list, picked, palette.value_chosen(panel, picked)), VALUE_NAME_FIELD_BYTES), input = value_kinds.text_field(key == .Other ? "a press" : "a key", INPUT_WORDS_FIELD_BYTES)})
+				system.log_fact(.Info, Palette_Sets_Value {entry = entry_field(palette.entry_name(picked)), value_name = value_kinds.text_field(palette.value_name(panel.list, picked, palette.value_chosen(panel, picked)), VALUE_NAME_FIELD_BYTES), input = value_kinds.text_field(key == .Other ?"a press": "a key", INPUT_WORDS_FIELD_BYTES)})
 			}
 			palette_entry_send(picked)
 			break
 		}
 		if state_next == .Arguments {
 			palette.form_open(panel, picked)
-			system.log_fact(.Info, Palette_Asks_For_Arguments{entry = entry_field(palette.entry_name(picked))})
-			for field in 0 ..< panel.form.field_count {
+			system.log_fact(.Info, Palette_Asks_For_Arguments {entry = entry_field(palette.entry_name(picked))})
+
+			for field in 0..<panel.form.field_count {
 				if unit_text := palette.field_unit_text(&panel.form, field); unit_text != "" {
 					// The text of a unit starts with its space, which the
 					// template writes.
-					system.log_fact(.Info, Palette_Field_Unit{field = u64(field), entry = entry_field(palette.entry_name(&panel.form.entry)), unit = value_kinds.text_field(unit_text[1:], UNIT_FIELD_BYTES)})
+					system.log_fact(.Info, Palette_Field_Unit {field = u64(field), entry = entry_field(palette.entry_name(&panel.form.entry)), unit = value_kinds.text_field(unit_text[1:], UNIT_FIELD_BYTES)})
 				}
 			}
+
 			palette_candidates_ask()
 			palette_refresh()
 			break
@@ -2067,16 +2094,16 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 		}
 	case .Back:
 		if state_next == .Arguments {
-			system.log_fact(.Info, Palette_Back_To_Arguments{})
+			system.log_fact(.Info, Palette_Back_To_Arguments {})
 		} else {
 			palette.form_close(panel)
-			system.log_fact(.Info, Palette_Back_To_Search{})
+			system.log_fact(.Info, Palette_Back_To_Search {})
 		}
 		panel.state = state_next
 		palette_refresh()
 	case .Field_Edit:
 		text_before_hash := palette_table.name_hash(palette.field_text(&panel.form, panel.form.current))
-		drawn, leave := palette.form_field_edit(panel, key, character)
+		drawn, leave     := palette.form_field_edit(panel, key, character)
 		// A list that the page does not hold whole is narrowed by the
 		// provider: the text of the field goes with a new request.
 		if !leave && panel.form.candidate_total > 0 && !palette.form_candidates_whole(&panel.form) && palette_table.name_hash(palette.field_text(&panel.form, panel.form.current)) != text_before_hash {
@@ -2085,18 +2112,18 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 		if leave {
 			palette.form_close(panel)
 			panel.state = .Search
-			system.log_fact(.Info, Palette_Back_To_Search{})
+			system.log_fact(.Info, Palette_Back_To_Search {})
 		}
 		if drawn || leave {
 			if message := palette.form_message(&panel.form); message != "" {
-				system.log_fact(.Info, Palette_Key_Refused{form_refusal = value_kinds.text_field(message, MESSAGE_FIELD_BYTES)})
+				system.log_fact(.Info, Palette_Key_Refused {form_refusal = value_kinds.text_field(message, MESSAGE_FIELD_BYTES)})
 			}
 			palette_refresh()
 			// The panel is built with the key: a machine test takes its
 			// picture after this line, not before the key is drawn.
 			if !leave {
 				form := &panel.form
-				system.log_fact(.Info, Palette_Field_Shows{field = u64(form.current), entry = entry_field(palette.entry_name(&form.entry))}, palette.field_text(form, form.current))
+				system.log_fact(.Info, Palette_Field_Shows {field = u64(form.current), entry = entry_field(palette.entry_name(&form.entry))}, palette.field_text(form, form.current))
 			}
 		}
 	case .Field_Next:
@@ -2105,10 +2132,10 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 			// The candidates of the field are on their way: Tab acts
 			// when they come, and never jumps to the next field before.
 			palette_tab_waits = true
-			system.log_fact(.Info, Palette_Tab_Waits{})
+			system.log_fact(.Info, Palette_Tab_Waits {})
 		case .Takes:
 			palette.form_candidate_take(&panel.form)
-			system.log_fact(.Info, Palette_Takes_Candidate{candidate = value_kinds.text_field(palette.field_text(&panel.form, panel.form.current), CANDIDATE_FIELD_BYTES)})
+			system.log_fact(.Info, Palette_Takes_Candidate {candidate = value_kinds.text_field(palette.field_text(&panel.form, panel.form.current), CANDIDATE_FIELD_BYTES)})
 		case .Moves:
 			if palette.form_field_move(panel, 1) {
 				palette_candidates_ask()
@@ -2121,7 +2148,7 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 		}
 		palette_refresh()
 	case .Candidate_Previous, .Candidate_Next:
-		step := action == .Candidate_Next ? 1 : -1
+		step := action == .Candidate_Next ?1: -1
 		// Past the edge of a page that does not end the list, the next page
 		// comes: the list has any count of candidates.
 		if first, wanted := palette.form_candidate_page_wanted(&panel.form, step); wanted {
@@ -2134,22 +2161,22 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 		switch {
 		case ready && state_next == .Confirm:
 			panel.state = .Confirm
-			system.log_fact(.Info, Palette_Asks_To_Confirm{entry = entry_field(palette.entry_name(&panel.form.entry))})
+			system.log_fact(.Info, Palette_Asks_To_Confirm {entry = entry_field(palette.entry_name(&panel.form.entry))})
 		case ready:
 			palette_form_send()
 			return
 		case moved:
 			palette_candidates_ask()
 		case:
-			system.log_fact(.Info, Palette_Arguments_Refused{form_refusal = value_kinds.text_field(palette.form_message(&panel.form), MESSAGE_FIELD_BYTES)})
+			system.log_fact(.Info, Palette_Arguments_Refused {form_refusal = value_kinds.text_field(palette.form_message(&panel.form), MESSAGE_FIELD_BYTES)})
 		}
 		palette_refresh()
 	case .Go_To:
 		palette_go_to()
 	case .Value_Previous, .Value_Next:
-		if palette.value_move(panel, action == .Value_Next ? 1 : -1) {
+		if palette.value_move(panel, action == .Value_Next ?1: -1) {
 			if picked := palette.chosen_entry(panel); picked != nil {
-				system.log_fact(.Info, Palette_Chooses_Value{entry = entry_field(palette.entry_name(picked)), value_name = value_kinds.text_field(palette.value_name(panel.list, picked, palette.value_chosen(panel, picked)), VALUE_NAME_FIELD_BYTES)})
+				system.log_fact(.Info, Palette_Chooses_Value {entry = entry_field(palette.entry_name(picked)), value_name = value_kinds.text_field(palette.value_name(panel.list, picked, palette.value_chosen(panel, picked)), VALUE_NAME_FIELD_BYTES)})
 			}
 			palette_refresh()
 		}
@@ -2160,10 +2187,10 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 			palette.recent_note(panel, picked)
 			opened: [palette.NAME_CAPACITY]u8
 			opened_name := string(opened[:copy(opened[:], palette.entry_name(picked))])
-			sent := palette_choose(panel.list.snapshot.generation, picked, .Edit, 0, palette_tag_next())
+			sent        := palette_choose(panel.list.snapshot.generation, picked, .Edit, 0, palette_tag_next())
 			palette_close("")
 			if sent {
-				system.log_fact(.Info, Palette_Opens_In_Console{entry = entry_field(opened_name)})
+				system.log_fact(.Info, Palette_Opens_In_Console {entry = entry_field(opened_name)})
 			}
 		}
 	}
@@ -2186,33 +2213,38 @@ palette_tag_next :: proc "contextless" () -> u32 {
 // sends no text of a line. The panel then waits for what the entry gives.
 palette_form_send :: proc "contextless" () {
 	panel := &palette_panel
-	form := &panel.form
+	form  := &panel.form
 	palette.sent_set(panel, &form.entry)
 	palette_sent_setting = false
 	panel.state = .Running
-	needed := 1
-	for field in 0 ..< form.field_count {
+	needed     := 1
+
+	for field in 0..<form.field_count {
 		needed += palette.form_argument_chunks(form, field)
 	}
+
 	sent := palette_provider_ring.head != nil && palette_outbox_room() >= needed
 	if sent {
 		tag := palette_tag_next()
-		for field in 0 ..< form.field_count {
+
+		for field in 0..<form.field_count {
 			chunks := palette.form_argument_chunks(form, field)
-			for chunk in 0 ..< chunks {
+
+			for chunk in 0..<chunks {
 				values, _ := palette.form_argument_chunk(form, field, chunk)
-				sent = sent && palette_outbox_push(ring.Record{kind = u32(palette_table.Command.Argument), tag = tag, values = values})
+				sent       = sent && palette_outbox_push(ring.Record {kind = u32(palette_table.Command.Argument), tag = tag, values = values})
 			}
 		}
+
 		sent = sent && palette_choose(form.generation, &form.entry, .Run_With_Arguments, form.field_count, tag)
 		palette_outbox_flush()
 	}
 	if sent {
-		system.log_fact(.Info, Palette_Sends_With_Arguments{arguments = u64(form.field_count), sent_entry = entry_field(palette.sent_text(panel))})
+		system.log_fact(.Info, Palette_Sends_With_Arguments {arguments = u64(form.field_count), sent_entry = entry_field(palette.sent_text(panel))})
 	} else {
 		palette.form_close(panel)
 		palette.result_sentence(panel, "the console takes no choice now")
-		system.log_fact(.Info, Palette_Shows_Refusal{})
+		system.log_fact(.Info, Palette_Shows_Refusal {})
 	}
 	palette_refresh()
 }
@@ -2227,7 +2259,7 @@ palette_candidates_ask :: proc "contextless" (first: int = 0, choose_last: bool 
 	if palette_provider_ring.head == nil || !form.active {
 		return
 	}
-	text := palette.field_text(form, form.current)
+	text   := palette.field_text(form, form.current)
 	chunks := 0
 	if len(text) > 0 && len(text) <= palette_table.ARGUMENT_TEXT_CAPACITY {
 		chunks = palette_table.argument_chunk_count(.Text, text)
@@ -2243,22 +2275,24 @@ palette_candidates_ask :: proc "contextless" (first: int = 0, choose_last: bool 
 	palette_candidates_awaited = palette_tags
 	form.candidate_choose_last = choose_last
 	form.candidate_first_asked = max(first, 0)
-	for chunk in 0 ..< chunks {
+
+	for chunk in 0..<chunks {
 		values, _ := palette_table.argument_pack_chunk(form.current, .Text, 0, text, chunk)
-		if !palette_outbox_push(ring.Record{kind = u32(palette_table.Command.Argument), tag = palette_tags, values = values}) {
+		if !palette_outbox_push(ring.Record { kind = u32(palette_table.Command.Argument), tag = palette_tags, values = values }) {
 			form.candidates_pending = false
 			return
 		}
 	}
+
 	// Until the answer, Tab waits (palette.form_tab). A ring that takes
 	// no record gives no answer: Tab then does not wait.
-	form.candidates_pending = palette_outbox_push(ring.Record{kind = u32(palette_table.Command.Candidates), tag = palette_tags, values = {0 = u64(form.generation), 1 = u64(form.entry.number), 2 = palette_table.name_hash(palette.entry_name(&form.entry)), 3 = u64(form.current), 4 = u64(max(first, 0))}})
+	form.candidates_pending = palette_outbox_push(ring.Record {kind = u32(palette_table.Command.Candidates), tag = palette_tags, values = {0 = u64(form.generation), 1 = u64(form.entry.number), 2 = palette_table.name_hash(palette.entry_name(&form.entry)), 3 = u64(form.current), 4 = u64(max(first, 0))}})
 	palette_outbox_flush()
 }
 
 // Local Command Palette sentinel IDs for per-window zoom actions.
-PALETTE_ZOOM_IN_NUMBER    :: u32(0xFFFF_FF01)
-PALETTE_ZOOM_OUT_NUMBER   :: u32(0xFFFF_FF02)
+PALETTE_ZOOM_IN_NUMBER :: u32(0xFFFF_FF01)
+PALETTE_ZOOM_OUT_NUMBER :: u32(0xFFFF_FF02)
 PALETTE_ZOOM_RESET_NUMBER :: u32(0xFFFF_FF03)
 
 @(private = "file")
@@ -2266,11 +2300,12 @@ palette_append_zoom_entries :: proc "contextless" (list: ^palette.List) {
 	items := [3]struct {
 		number: u32,
 		name:   string,
-	}{
+	} {
 		{PALETTE_ZOOM_IN_NUMBER, "zoom in"},
 		{PALETTE_ZOOM_OUT_NUMBER, "zoom out"},
 		{PALETTE_ZOOM_RESET_NUMBER, "reset zoom (100%)"},
 	}
+
 	for item in items {
 		if list.entry_count >= len(list.entries) {
 			break
@@ -2329,19 +2364,19 @@ palette_entry_send :: proc "contextless" (picked: ^palette.Entry) {
 		// The prefix of the manual: the provider gets the name of the
 		// process, as a typed value, and shows its page.
 		packed := system.name_pack(palette.entry_name(picked))
-		sent = palette_provider_ring.head != nil && palette_outbox_push(ring.Record{kind = u32(palette_table.Command.Manual), tag = palette_tag_next(), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+		sent    = palette_provider_ring.head != nil && palette_outbox_push(ring.Record {kind = u32(palette_table.Command.Manual), tag = palette_tag_next(), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
 		if sent {
-			system.log_fact(.Info, Palette_Asks_For_Manual{sent_entry = entry_field(palette.sent_text(panel))})
+			system.log_fact(.Info, Palette_Asks_For_Manual {sent_entry = entry_field(palette.sent_text(panel))})
 		}
 	} else {
 		sent = palette_choose(panel.list.snapshot.generation, picked, .Run, 0, palette_tag_next())
 		if sent {
-			system.log_fact(.Info, Palette_Sends{sent_entry = entry_field(palette.sent_text(panel))})
+			system.log_fact(.Info, Palette_Sends {sent_entry = entry_field(palette.sent_text(panel))})
 		}
 	}
 	if !sent {
 		palette.result_sentence(panel, "the console takes no choice now")
-		system.log_fact(.Info, Palette_Shows_Refusal{})
+		system.log_fact(.Info, Palette_Shows_Refusal {})
 	}
 	palette_refresh()
 }
@@ -2355,7 +2390,7 @@ palette_entry_run :: proc "contextless" (picked: ^palette.Entry) {
 		return
 	}
 	name: [palette.NAME_CAPACITY]u8
-	name_text := string(name[:copy(name[:], palette.entry_name(picked))])
+	name_text    := string(name[:copy(name[:], palette.entry_name(picked))])
 	kind, number := picked.kind, int(picked.number)
 	palette.recent_note(&palette_panel, picked)
 	// The close first: the entries are made again below, and the panel
@@ -2367,25 +2402,27 @@ palette_entry_run :: proc "contextless" (picked: ^palette.Entry) {
 			if bar.names[number] == "console" && tiling_user_requested_console() {
 			} else {
 				packed := system.name_pack(bar.names[number])
-				_ = tiling_user_requested_console()
-				system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+				_       = tiling_user_requested_console()
+				system.send(&control.completions, ring.Record {kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
 			}
-			system.log_fact(.Info, Palette_Starts{entry = entry_field(name_text)})
+			system.log_fact(.Info, Palette_Starts {entry = entry_field(name_text)})
 		}
 		palette_entries_refresh() // The choice is the newest recent one.
 	case .Window:
-		system.log_fact(.Info, Palette_Brings_To_Front{entry = entry_field(name_text)})
-		for position in 0 ..< order_count {
+		system.log_fact(.Info, Palette_Brings_To_Front {entry = entry_field(name_text)})
+
+		for position in 0..<order_count {
 			// The place of the client table can hold another window now:
 			// the title is checked, so the choice never reaches a window
 			// that the row did not name.
 			if order[position] == number && system.name_of(clients[number].title[:]) == name_text {
 				if raise(position) {
-					system.log_fact(.Info, Window_In_Front{window = window_field(clients[number].title[:])})
+					system.log_fact(.Info, Window_In_Front {window = window_field(clients[number].title[:])})
 				}
 				break
 			}
 		}
+
 		palette_entries_refresh() // The choice is the newest recent one, also when the window was in front.
 	case .Close_Window:
 		// The window that the row named, and no other one that took its
@@ -2394,13 +2431,13 @@ palette_entry_run :: proc "contextless" (picked: ^palette.Entry) {
 		close_start := palette.CLOSE_NAME_START
 		if number < CLIENT_CAPACITY && clients[number].created && len(name_text) > len(close_start) && system.name_of(clients[number].title[:]) == name_text[len(close_start):] {
 			window_close_ask(&clients[number]) // window_close.odin
-			system.log_fact(.Info, Palette_Closes_Window{window = window_field(clients[number].title[:])})
+			system.log_fact(.Info, Palette_Closes_Window {window = window_field(clients[number].title[:])})
 		}
 	case .Move_Window, .Resize_Window:
 		// The window that the row named, if it is still in front: a
 		// window that took the front since then is not the one chosen.
 		if index, shown := front_window_shown(); shown && index == number {
-			keyboard_window_begin(kind == .Move_Window ? bar.Keyboard_Window_Mode.Move : bar.Keyboard_Window_Mode.Resize) // keyboard_desktop.odin
+			keyboard_window_begin(kind == .Move_Window ?bar.Keyboard_Window_Mode.Move: bar.Keyboard_Window_Mode.Resize) // keyboard_desktop.odin
 		}
 	case .Maximize_Window:
 		// The same rule: only the window that is still in front.
@@ -2411,7 +2448,7 @@ palette_entry_run :: proc "contextless" (picked: ^palette.Entry) {
 		// An entry with parameters: the provider writes it in its edit
 		// line, and its window comes to the front when it answers.
 		if palette_choose(palette_panel.list.snapshot.generation, picked, .Edit, 0, palette_tag_next()) {
-			system.log_fact(.Info, Palette_Opens_In_Console{entry = entry_field(name_text)})
+			system.log_fact(.Info, Palette_Opens_In_Console {entry = entry_field(name_text)})
 		}
 		palette_entries_refresh()
 	case .Setting:
@@ -2437,18 +2474,18 @@ palette_entry_run :: proc "contextless" (picked: ^palette.Entry) {
 // of the wheel over the rows or over the bar builds a frame too, and the
 // element moves the view by it; a notch elsewhere moves nothing.
 palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: int) {
-	panel := &palette_panel
+	panel     := &palette_panel
 	left, top := palette_place()
 	panel_w, panel_h := palette_size()
 	given := &palette_input
 	given.pointer_x, given.pointer_y = pointer_x, pointer_y
 	given.pointer_known = true
-	given.wheel += wheel
+	given.wheel        += wheel
 	if pressed {
 		given.press_x, given.press_y = pointer_x, pointer_y
 	}
-	given.pressed ||= pressed
-	given.released ||= released
+	given.pressed   ||= pressed
+	given.released  ||= released
 	given.button_held = buttons & display.BUTTON_LEFT != 0
 
 	// Active edge/corner resize drag on the palette card.
@@ -2458,8 +2495,8 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 			interface.input_clear(given)
 			return
 		}
-		dx := pointer_x - palette_resize_drag.start_x
-		dy := pointer_y - palette_resize_drag.start_y
+		dx     := pointer_x - palette_resize_drag.start_x
+		dy     := pointer_y - palette_resize_drag.start_y
 		next_w := palette_resize_drag.start_w
 		next_h := palette_resize_drag.start_h
 		if .Right in palette_resize_drag.edges {
@@ -2518,9 +2555,9 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 			return
 		}
 		visible_rows := palette_app_visible_rows()
-		app_changed := false
+		app_changed  := false
 		if wheel != 0 && palette_apps_filtered_count > visible_rows {
-			max_first := palette_apps_filtered_count - visible_rows
+			max_first  := palette_apps_filtered_count - visible_rows
 			next_first := clamp(palette_app_first + wheel, 0, max_first)
 			if next_first != palette_app_first {
 				palette_app_first = next_first
@@ -2532,9 +2569,9 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 				app_changed = true
 			}
 		}
-		list_top := top + palette.LIST_TOP + 4
+		list_top    := top + palette.LIST_TOP + 4
 		list_bottom := list_top + visible_rows * PALETTE_APP_ROW_HEIGHT
-		hit_row := -1
+		hit_row     := -1
 		if pointer_x >= left + palette.BORDER && pointer_x < left + panel_w - palette.BORDER && pointer_y >= list_top && pointer_y < list_bottom {
 			candidate_row := palette_app_first + (pointer_y - list_top) / PALETTE_APP_ROW_HEIGHT
 			if candidate_row >= 0 && candidate_row < palette_apps_filtered_count {
@@ -2543,13 +2580,13 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 		}
 		if moved && hit_row >= 0 && hit_row != palette_app_choice {
 			palette_app_choice = hit_row
-			app_changed = true
+			app_changed        = true
 		}
 		if pressed {
 			palette_app_pressed = hit_row
 		}
 		if released {
-			pressed_idx := palette_app_pressed
+			pressed_idx        := palette_app_pressed
 			palette_app_pressed = -1
 			if pressed_idx >= 0 && pressed_idx == hit_row {
 				palette_app_choice = hit_row
@@ -2572,19 +2609,19 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 			return
 		}
 		visible_rows := palette_commands_visible_rows()
-		changed := false
-		list := panel.list
+		changed      := false
+		list         := panel.list
 		if wheel != 0 && list != nil && list.row_count > visible_rows {
-			max_first := list.row_count - visible_rows
+			max_first  := list.row_count - visible_rows
 			next_first := clamp(panel.first_row + wheel, 0, max_first)
 			if next_first != panel.first_row {
 				panel.first_row = next_first
-				changed = true
+				changed         = true
 			}
 		}
-		list_top := top + palette.LIST_TOP
+		list_top    := top + palette.LIST_TOP
 		list_bottom := list_top + visible_rows * palette.ROW_HEIGHT
-		row := palette.NO_ROW
+		row         := palette.NO_ROW
 		if list != nil && pointer_x >= left + palette.BORDER && pointer_x < left + panel_w - palette.BORDER && pointer_y >= list_top && pointer_y < list_bottom {
 			cand := panel.first_row + (pointer_y - list_top) / palette.ROW_HEIGHT
 			if cand >= 0 && cand < list.row_count {
@@ -2596,10 +2633,10 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 			changed = true
 		}
 		if pressed {
-			panel.pressed_row = palette.row_is_entry(panel, row) ? row : palette.NO_ROW
+			panel.pressed_row = palette.row_is_entry(panel, row) ?row: palette.NO_ROW
 		}
 		if released {
-			pressed_row := panel.pressed_row
+			pressed_row      := panel.pressed_row
 			panel.pressed_row = palette.NO_ROW
 			if pressed_row != palette.NO_ROW && pressed_row == row {
 				palette.choice_set(panel, row)
@@ -2615,20 +2652,20 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 		return
 	}
 	bar_area, bar_shown := palette.scroll_bar_area(panel, left, top)
-	bar_identity := palette.scroll_bar_identity()
+	bar_identity        := palette.scroll_bar_identity()
 	// The pointer is over the scroll bar, holds it, leaves it lit, or turns
 	// the wheel over the rows: the panel needs a frame for it. A panel with
 	// no scroll bar has no view that the wheel moves.
-	view_area := bar_shown ? palette.scroll_view_area(left, top) : interface.Area{}
+	view_area       := bar_shown ?palette.scroll_view_area(left, top): interface.Area {}
 	bar_wants_frame := interface.scroll_bar_wants_frame(&palette_interface_state, given, bar_area, bar_identity, view_area)
 	if palette_interface_state.pressed == bar_identity || pressed && bar_shown && interface.area_contains(bar_area, pointer_x, pointer_y) {
 		panel.pressed_row = palette.NO_ROW
 		palette_refresh()
 		return
 	}
-	row := palette.row_at(panel, left, top, pointer_x, pointer_y)
+	row       := palette.row_at(panel, left, top, pointer_x, pointer_y)
 	candidate := palette.candidate_at(panel, left, top, pointer_x, pointer_y)
-	changed := false
+	changed   := false
 	if moved {
 		if panel.state == .Search && palette.choice_set(panel, row) {
 			palette_choice_log()
@@ -2657,26 +2694,26 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 					if palette.form_caret_put(panel, field, caret) {
 						palette_candidates_ask()
 					}
-					system.log_fact(.Info, Palette_Caret_Put{field = u64(field), characters = u64(caret)})
+					system.log_fact(.Info, Palette_Caret_Put {field = u64(field), characters = u64(caret)})
 					changed = true
 				}
 			}
 		} else {
 			palette_pressed_button = palette.NO_ROW
-			panel.pressed_row = palette.row_is_entry(panel, row) ? row : palette.NO_ROW
+			panel.pressed_row      = palette.row_is_entry(panel, row) ?row: palette.NO_ROW
 			// A press on a button of a setting row: its release sets that
 			// value. The layout is the one that the last frame drew.
 			_, palette_pressed_value = palette.value_at(panel, &palette_before, left, top, pointer_x, pointer_y)
 		}
 	}
 	if released {
-		pressed_row := panel.pressed_row
+		pressed_row      := panel.pressed_row
 		panel.pressed_row = palette.NO_ROW
 		switch panel.state {
 		case .Closed, .Running, .Result:
 			// No row of the panel takes a release in these states.
 		case .Search:
-			pressed_value := palette_pressed_value
+			pressed_value        := palette_pressed_value
 			palette_pressed_value = palette.NO_ROW
 			if pressed_row != palette.NO_ROW && pressed_row == row {
 				palette.choice_set(panel, row)
@@ -2696,26 +2733,26 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 			if pressed_row != palette.NO_ROW && pressed_row == row {
 				// The row that asks: the second Enter. Another row: back.
 				interface.input_clear(given)
-				palette_act(row == panel.choice ? palette.Action.Confirm : palette.Action.Back, .Other, 0, "")
+				palette_act(row == panel.choice ?palette.Action.Confirm: palette.Action.Back, .Other, 0, "")
 				return
 			}
 		case .Arguments:
 			// A press and a release on one button of the field take its
 			// value, as Tab takes the value that Left and Right chose.
-			pressed_button := palette_pressed_button
+			pressed_button        := palette_pressed_button
 			palette_pressed_button = palette.NO_ROW
 			if pressed_button != palette.NO_ROW && pressed_button == palette.form_button_at(panel, &palette_before, left, top, pointer_x, pointer_y) {
 				form := &panel.form
 				palette.form_candidate_set(form, pressed_button)
 				if palette.form_candidate_take(form) {
-					system.log_fact(.Info, Palette_Button_Pressed{field = u64(form.current), candidate = value_kinds.text_field(palette.field_text(form, form.current), CANDIDATE_FIELD_BYTES)})
+					system.log_fact(.Info, Palette_Button_Pressed {field = u64(form.current), candidate = value_kinds.text_field(palette.field_text(form, form.current), CANDIDATE_FIELD_BYTES)})
 				}
 				changed = true
 			}
 			if pressed_row != palette.NO_ROW && pressed_row == candidate {
 				palette.form_candidate_set(&panel.form, candidate)
 				if palette.form_candidate_take(&panel.form) {
-					system.log_fact(.Info, Palette_Takes_Candidate{candidate = value_kinds.text_field(palette.field_text(&panel.form, panel.form.current), CANDIDATE_FIELD_BYTES)})
+					system.log_fact(.Info, Palette_Takes_Candidate {candidate = value_kinds.text_field(palette.field_text(&panel.form, panel.form.current), CANDIDATE_FIELD_BYTES)})
 				}
 				changed = true
 			}
@@ -2738,7 +2775,7 @@ palette_refresh :: proc "contextless" () {
 	// The band offers go to when a window in front of the others names
 	// what the chosen entry acts on.
 	palette_panel.go_to_offered = palette_act_window(palette.chosen_entry(&palette_panel)) >= 0
-	left, top := palette_place()
+	left, top        := palette_place()
 	panel_w, panel_h := palette_size()
 	// The frame reads the pointer for the scroll bar of the panel, and the
 	// clock for a held arrow button. When the scroll bar moved the view,
@@ -2760,7 +2797,7 @@ palette_refresh :: proc "contextless" () {
 		palette_element_places_drawn = built.element_places
 		interface.input_clear(&palette_input)
 	} else {
-		for _ in 0 ..< 2 {
+		for _ in 0..<2 {
 			built := interface.frame_begin(&palette_now, &palette_interface_state, &palette_input, palette_now_ms())
 			palette_mode_header_draw(built.table, left, top, palette.PANEL_WIDTH)
 			palette.panel_draw(&built, &palette_panel, left, top)
@@ -2770,22 +2807,22 @@ palette_refresh :: proc "contextless" () {
 			palette_element_places_drawn = built.element_places
 			interface.input_clear(&palette_input)
 			scrolled := palette_panel.scrolled
-			moved := palette.view_scrolled(&palette_panel)
+			moved    := palette.view_scrolled(&palette_panel)
 			if moved {
 				palette_scroll_dragged ||= scrolled.held == .Thumb
 				#if build_target.OS == .Freestanding || build_target.OS == .Modus {
 					if scrolled.pressed_now != .None && scrolled.pressed_now != .Thumb {
-						system.log_fact(.Info, Palette_Scroll_Pressed{first_row = u64(scrolled.first), scroll_part = value_kinds.text_field(palette_scroll_part_words(scrolled.pressed_now), SCROLL_PART_FIELD_BYTES)})
+						system.log_fact(.Info, Palette_Scroll_Pressed {first_row = u64(scrolled.first), scroll_part = value_kinds.text_field(palette_scroll_part_words(scrolled.pressed_now), SCROLL_PART_FIELD_BYTES)})
 					}
 					if scrolled.wheel_taken {
-						system.log_fact(.Info, Palette_Wheel_Moved{first_row = u64(scrolled.first)})
+						system.log_fact(.Info, Palette_Wheel_Moved {first_row = u64(scrolled.first)})
 					}
 				}
 			}
 			if scrolled.drag_ended {
 				#if build_target.OS == .Freestanding || build_target.OS == .Modus {
 					if palette_scroll_dragged {
-						system.log_fact(.Info, Palette_Thumb_Dragged{first_row = u64(scrolled.first)})
+						system.log_fact(.Info, Palette_Thumb_Dragged {first_row = u64(scrolled.first)})
 					}
 				}
 				palette_scroll_dragged = false
@@ -2797,7 +2834,7 @@ palette_refresh :: proc "contextless" () {
 	}
 	if palette_now.full {
 		#if build_target.OS == .Freestanding || build_target.OS == .Modus {
-			system.log_fact(.Warning, Palette_Draw_Table_Full{})
+			system.log_fact(.Warning, Palette_Draw_Table_Full {})
 		}
 	}
 	// The panel is no window: the compositor writes the places of its
@@ -2819,9 +2856,11 @@ palette_refresh :: proc "contextless" () {
 		_ = refused
 		damage_whole_screen()
 	}
+
 	for rectangle in changed.rectangles[:changed.count] {
 		damage_add(rectangle.left, rectangle.top, rectangle.right - rectangle.left, rectangle.bottom - rectangle.top)
 	}
+
 	interface.draw_table_copy(&palette_before, &palette_now)
 }
 
@@ -2858,7 +2897,8 @@ palette_list_log :: proc "contextless" () {
 		buffer = buffer[:],
 	}
 	named := 0
-	list := panel.list
+	list  := panel.list
+
 	for row in list.rows[:list.row_count] {
 		if row.kind != .Entry {
 			continue
@@ -2868,14 +2908,15 @@ palette_list_log :: proc "contextless" () {
 			break
 		}
 		listed := &list.entries[row.entry]
-		system.write_part(&writer, named > 0 ? ", " : "")
+		system.write_part(&writer, named > 0 ?", ": "")
 		system.write_part(&writer, palette.entry_name(listed))
 		system.write_part(&writer, " (")
 		system.write_part(&writer, palette.kind_words(listed.kind))
 		system.write_part(&writer, ")")
 		named += 1
 	}
-	system.log_fact(.Info, Palette_Listed{matched = u64(list.matched_count), entries = u64(list.entry_count), typed = value_kinds.text_field(palette.typed_text(panel), TYPED_FIELD_BYTES)}, system.written(&writer))
+
+	system.log_fact(.Info, Palette_Listed {matched = u64(list.matched_count), entries = u64(list.entry_count), typed = value_kinds.text_field(palette.typed_text(panel), TYPED_FIELD_BYTES)}, system.written(&writer))
 	palette_row_log()
 }
 
@@ -2894,14 +2935,14 @@ palette_row_log :: proc "contextless" () {
 		return
 	}
 	palette_row_logged_length = copy(palette_row_logged[:], name)
-	system.log_fact(.Info, Palette_Setting_Row_Shown{values = u64(picked.value_count), entry = entry_field(name)})
+	system.log_fact(.Info, Palette_Setting_Row_Shown {values = u64(picked.value_count), entry = entry_field(name)})
 }
 
 // palette_choice_log writes the chosen entry on the log: "compositor: the
 // palette chooses plasma (window)".
 palette_choice_log :: proc "contextless" () {
 	if picked := palette.chosen_entry(&palette_panel); picked != nil {
-		system.log_fact(.Info, Palette_Chooses_Entry{entry = entry_field(palette.entry_name(picked)), kind_words = value_kinds.text_field(palette.kind_words(picked.kind), KIND_WORDS_FIELD_BYTES)})
+		system.log_fact(.Info, Palette_Chooses_Entry {entry = entry_field(palette.entry_name(picked)), kind_words = value_kinds.text_field(palette.kind_words(picked.kind), KIND_WORDS_FIELD_BYTES)})
 	}
 	palette_row_log()
 }
@@ -2922,9 +2963,9 @@ palette_close :: proc "contextless" (cause: string) {
 	// A scroll bar that held the press holds nothing in the next open.
 	palette_interface_state = {}
 	interface.input_clear(&palette_input)
-	palette_scroll_dragged = false
-	palette_enter_waits = false
-	palette_go_to_waits = false
+	palette_scroll_dragged    = false
+	palette_enter_waits       = false
+	palette_go_to_waits       = false
 	palette_row_logged_length = 0
 	damage_palette()
 	interface.draw_table_clear(&palette_before)
@@ -2939,11 +2980,11 @@ palette_close :: proc "contextless" (cause: string) {
 	palette_ranking.longest = 0
 	system.unlock(&palette_ranking.lock)
 	#if build_target.OS == .Freestanding || build_target.OS == .Modus {
-		system.log_fact(.Info, Palette_Open_Measured{frames = palette_frames, frame_time = value_kinds.Nanoseconds_As_Microseconds(per_frame), longest_list_time = value_kinds.Nanoseconds_As_Microseconds(longest), adopted_lists = palette_adoptions, same_lists = palette_adoptions_same})
+		system.log_fact(.Info, Palette_Open_Measured {frames = palette_frames, frame_time = value_kinds.Nanoseconds_As_Microseconds(per_frame), longest_list_time = value_kinds.Nanoseconds_As_Microseconds(longest), adopted_lists = palette_adoptions, same_lists = palette_adoptions_same})
 	}
 	palette_frames, palette_time = 0, 0
 	palette_adoptions, palette_adoptions_same = 0, 0
-	palette_tab_waits = false
+	palette_tab_waits   = false
 	palette_app_pressed = -1
 	palette_resize_drag = {}
 	palette.panel_drawn(&palette_panel)
@@ -2951,7 +2992,7 @@ palette_close :: proc "contextless" (cause: string) {
 	palette_entries_refresh()
 	#if build_target.OS == .Freestanding || build_target.OS == .Modus {
 		if cause != "" {
-			system.log_fact(.Info, Palette_Closed{close_cause = value_kinds.text_field(cause, CLOSE_CAUSE_FIELD_BYTES)})
+			system.log_fact(.Info, Palette_Closed {close_cause = value_kinds.text_field(cause, CLOSE_CAUSE_FIELD_BYTES)})
 		}
 	}
 }

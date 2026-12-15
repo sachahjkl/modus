@@ -31,19 +31,21 @@
 // row signed by the signing key of the system names. Each refusal writes
 // its outcome and its error record in values.
 replace :: proc "contextless" (asker: ^Started, name: string, by: u64, values: ^[7]u64) -> call_outcome.Call_Outcome {
-	kind := u32(root_ring.Root_Command.Replace)
+	kind    := u32(root_ring.Root_Command.Replace)
 	entries := system.image_entries(image)
 	from, to: [32]u8
 	from_name := ""
+
 	for &entry in entries {
 		if system.name_of(entry.name[:]) == name {
-			from = entry.hash
+			from      = entry.hash
 			from_name = system.name_of(entry.name[:])
 		}
 	}
+
 	facts := replacement_rules.Replace_Facts {
-		granted       = .Replace in asker.start_grant_set.grants,
-		by            = by,
+		granted = .Replace in asker.start_grant_set.grants,
+		by      = by,
 		entry_count   = u64(len(entries)),
 		name_in_image = from != {},
 	}
@@ -54,11 +56,13 @@ replace :: proc "contextless" (asker: ^Started, name: string, by: u64, values: ^
 	if facts.granted && facts.name_in_image && by != 0 && by <= facts.entry_count {
 		to = entries[by - 1].hash
 		facts.replaces_itself = to == from
+
 		for item in system.replacements_read(replacement_table, &replacement_records) {
 			if item.from == to || item.to == from {
 				facts.chained = true
 			}
 		}
+
 		if !facts.replaces_itself {
 			facts.decision, facts.problem = replacement_signature.system_decision(replacement_list_bytes(), from, to, trust_boot_report.trust.public_key)
 		}
@@ -69,7 +73,7 @@ replace :: proc "contextless" (asker: ^Started, name: string, by: u64, values: ^
 		if facts.decision == .List_Not_Valid {
 			reason = replacement_list.list_problem_sentences[facts.problem]
 		}
-		system.log_fact(.Warning, Replacement_Refused{replaced = module_name_field(from_name), replacement = module_name_field(system.name_of(entries[by - 1].name[:])), reason = text_field(reason, 80)})
+		system.log_fact(.Warning, Replacement_Refused {replaced = module_name_field(from_name), replacement = module_name_field(system.name_of(entries[by - 1].name[:])), reason = text_field(reason, 80)})
 	}
 	if outcome != .Succeeded {
 		values^ = refusal
@@ -84,9 +88,9 @@ replace :: proc "contextless" (asker: ^Started, name: string, by: u64, values: ^
 		return kernel_refused(values, kind, written)
 	}
 	if by == 0 {
-		system.log_fact(.Info, Replacement_Ended{replaced = module_name_field(from_name)})
+		system.log_fact(.Info, Replacement_Ended {replaced = module_name_field(from_name)})
 	} else {
-		system.log_fact(.Info, Replacement_Made{replacement = module_name_field(system.name_of(entries[by - 1].name[:])), replaced = module_name_field(from_name)})
+		system.log_fact(.Info, Replacement_Made {replacement = module_name_field(system.name_of(entries[by - 1].name[:])), replaced = module_name_field(from_name)})
 	}
 	return .Succeeded
 }

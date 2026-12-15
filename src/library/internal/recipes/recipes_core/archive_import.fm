@@ -11,9 +11,9 @@ ARCHIVE_STAGING_NAME :: "archive_staging"
 
 @(private)
 Archive_Import :: struct {
-	state: ^Recipes_State,
-	added: []blake3.Hash,
-	count: int,
+	state:   ^Recipes_State,
+	added:   []blake3.Hash,
+	count:   int,
 	refusal: pr.Recipe_Refusal,
 }
 
@@ -25,7 +25,7 @@ resolve_archive :: proc "contextless" (
 ) -> (source_archive.Identity, source_archive.Problem, pr.Recipe_Refusal) {
 	prepared, problem := source_archive.prepare(space, input, nil)
 	if problem != .None do return {}, problem, .None
-	identity := source_archive.Identity{bytes = prepared.archive.bytes, tree = prepared.archive.tree}
+	identity         := source_archive.Identity {bytes = prepared.archive.bytes, tree = prepared.archive.tree}
 	written, refusal := store_archive(state, &prepared, .Archive)
 	if written != .None || refusal != .None do return {}, written, refusal
 	return identity, .None, .None
@@ -93,9 +93,9 @@ store_archive :: proc "contextless" (state: ^Recipes_State, prepared: ^source_ar
 		if status != .Ok && status != .Absent do return .Write, .Store_Failed
 	}
 
-	added := prepared.journal
-	transaction := Archive_Import{state = state, added = added}
-	problem := source_archive.write(prepared, {data = &transaction, put = archive_put})
+	added       := prepared.journal
+	transaction := Archive_Import {state = state, added = added}
+	problem     := source_archive.write(prepared, {data = &transaction, put = archive_put})
 	if problem == .None {
 		transaction.refusal = archive_publish(state, {bytes = prepared.archive.bytes, tree = prepared.archive.tree}, kind)
 		if transaction.refusal != .None do problem = .Write
@@ -103,7 +103,7 @@ store_archive :: proc "contextless" (state: ^Recipes_State, prepared: ^source_ar
 	if problem != .None {
 		for transaction.count > 0 {
 			transaction.count -= 1
-			name := pr.blob_object_name(added[transaction.count])
+			name   := pr.blob_object_name(added[transaction.count])
 			status := pr.private_store_remove(&state.store, pr.private_object_name_text(&name))
 			if status != .Ok && status != .Absent do transaction.refusal = .Store_Failed
 		}
@@ -114,7 +114,7 @@ store_archive :: proc "contextless" (state: ^Recipes_State, prepared: ^source_ar
 @(private)
 archive_put :: proc "contextless" (data: rawptr, directory: bool, hash: blake3.Hash, bytes: []u8) -> bool {
 	transaction := (^Archive_Import)(data)
-	state := transaction.state
+	state       := transaction.state
 	// The writer already checked the canonical encoding. Match the entire
 	// stream even for a directory larger than the staging buffer.
 	length, check := archive_verify(state, hash, directory)
@@ -139,7 +139,7 @@ archive_commit :: proc "contextless" (state: ^Recipes_State, name: string, bytes
 	if state.store.usage != nil {
 		fits, refusal := retention_fits(state, blocks_of_bytes(u64(len(bytes))) + 1, 0)
 		if !fits {
-			return refusal == .None ? .Store_Full : refusal
+			return refusal == .None ? .Store_Full: refusal
 		}
 	}
 	if state.store.remove == nil {
@@ -147,7 +147,7 @@ archive_commit :: proc "contextless" (state: ^Recipes_State, name: string, bytes
 	}
 	// Large writes commit prefixes. Only the rename can expose the hash.
 	if pr.private_store_write(&state.store, ARCHIVE_STAGING_NAME, bytes) != .Ok ||
-	   pr.private_store_rename(&state.store, ARCHIVE_STAGING_NAME, name) != .Ok {
+	pr.private_store_rename(&state.store, ARCHIVE_STAGING_NAME, name) != .Ok {
 		_ = pr.private_store_remove(&state.store, ARCHIVE_STAGING_NAME)
 		return .Store_Failed
 	}

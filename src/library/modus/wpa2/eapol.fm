@@ -13,9 +13,11 @@ wpa2_element :: proc "contextless" () -> [22]u8 {
 matches_wpa2 :: proc "contextless" (element: []u8) -> bool {
 	expected := wpa2_element()
 	if len(element) != len(expected) do return false
+
 	for value, index in expected {
 		if element[index] != value do return false
 	}
+
 	return true
 }
 
@@ -25,26 +27,29 @@ Session_Keys :: struct {
 
 Four_Way :: struct {
 	replay: u64,
-	nonce: [32]u8,
+	nonce:  [32]u8,
 	confirmation, encryption, pairwise: [16]u8,
 }
-
-
 
 // WPA2 passphrases and descriptor version two keys fit in one SHA-1 block.
 @(private)
 eapol_mac :: proc "contextless" (key, message: []u8) -> sha1.Digest {
 	pad: [sha1.BLOCK_SIZE]u8
 	defer { #secure pad = {} }
+
 	for value, index in key do pad[index] = value
+
 	for &value in pad do value ~= 0x36
+
 	inner := sha1.init_value()
 	defer { #secure inner = {} }
 	sha1.update(&inner, pad[:])
 	sha1.update(&inner, message)
 	digest := sha1.final_digest(&inner)
 	defer { #secure digest = {} }
+
 	for &value in pad do value ~= 0x36 ~ 0x5c
+
 	outer := sha1.init_value()
 	defer { #secure outer = {} }
 	sha1.update(&outer, pad[:])
@@ -55,9 +60,11 @@ eapol_mac :: proc "contextless" (key, message: []u8) -> sha1.Digest {
 passphrase_valid :: proc "contextless" (passphrase: []u8) -> bool {
 	// WPA2 accepts printable ASCII passphrases. The selected SSID is binary.
 	if len(passphrase) < 8 || len(passphrase) > 63 do return false
+
 	for value in passphrase {
 		if value < 0x20 || value > 0x7e do return false
 	}
+
 	return true
 }
 
@@ -67,26 +74,32 @@ derive_pmk :: proc "contextless" (passphrase, ssid: []u8, output: ^[32]u8) -> bo
 	// PBKDF2 appends a big-endian block number. Only its low byte varies
 	// across the two SHA-1 blocks of a WPA2 key.
 	salt: [32 + 4]u8
+
 	for value, index in ssid do salt[index] = value
+
 	key: [32]u8
 	defer { #secure key = {} }
 	digest, next: sha1.Digest
 	defer { #secure digest = {} }
 	defer { #secure next = {} }
-	for block in 0 ..< 2 {
+
+	for block in 0..<2 {
 		salt[len(ssid) + 3] = u8(block + 1)
-		digest = eapol_mac(passphrase, salt[:len(ssid) + 4])
+		digest  = eapol_mac(passphrase, salt[:len(ssid) + 4])
 		offset := block * sha1.DIGEST_SIZE
-		count := min(sha1.DIGEST_SIZE, len(key) - offset)
+		count  := min(sha1.DIGEST_SIZE, len(key) - offset)
+
 		// WPA2 fixes the iteration count at 4096, including the first digest.
-		for iteration in 0 ..< 4096 {
+		for iteration in 0..<4096 {
 			if iteration != 0 {
-				next = eapol_mac(passphrase, digest[:])
+				next   = eapol_mac(passphrase, digest[:])
 				digest = next
 			}
-			for index in 0 ..< count do key[offset + index] ~= digest[index]
+
+			for index in 0..<count do key[offset + index] ~= digest[index]
 		}
 	}
+
 	output^ = key
 	return true
 }
@@ -94,12 +107,15 @@ derive_pmk :: proc "contextless" (passphrase, ssid: []u8, output: ^[32]u8) -> bo
 @(private)
 ordered_pair :: proc "contextless" (output, left, right: []u8) {
 	first, second := left, right
+
 	for value, index in left {
 		if value == right[index] do continue
 		if value > right[index] do first, second = right, left
 		break
 	}
+
 	for value, index in first do output[index] = value
+
 	for value, index in second do output[len(first) + index] = value
 }
 
@@ -108,53 +124,73 @@ derive_pairwise :: proc "contextless" (state: ^Four_Way, pmk, snonce, station, p
 	// PRF-384: label, zero separator, sorted addresses, sorted nonces and counter.
 	label :: "Pairwise key expansion"
 	input: [len(label) + 1 + 12 + 64 + 1]u8
-	for index in 0 ..< len(label) do input[index] = label[index]
+
+	for index in 0..<len(label) do input[index] = label[index]
+
 	ordered_pair(input[23:35], station, peer)
 	ordered_pair(input[35:99], snonce, state.nonce[:])
 	expanded: [3 * sha1.DIGEST_SIZE]u8
 	defer { #secure expanded = {} }
-	for counter in 0 ..< 3 {
+
+	for counter in 0..<3 {
 		input[99] = u8(counter)
-		block := eapol_mac(pmk, input[:])
+		block    := eapol_mac(pmk, input[:])
+
 		for value, index in block do expanded[counter * sha1.DIGEST_SIZE + index] = value
+
 		#secure block = {}
 	}
-	for index in 0 ..< 16 {
+
+	for index in 0..<16 {
 		state.confirmation[index] = expanded[index]
-		state.encryption[index] = expanded[16 + index]
-		state.pairwise[index] = expanded[32 + index]
+		state.encryption[index]   = expanded[16 + index]
+		state.pairwise[index]     = expanded[32 + index]
 	}
 }
 
 @(private)
 sign_eapol :: proc "contextless" (frame, key: []u8) {
 	for &value in frame[81:97] do value = 0
+
 	digest := eapol_mac(key, frame)
-	for index in 0 ..< 16 do frame[81 + index] = digest[index]
+
+	for index in 0..<16 do frame[81 + index] = digest[index]
+
 	#secure digest = {}
 }
 
 wpa2_second :: proc "contextless" (pmk, snonce: [32]u8, local, peer: [6]u8, first, output: []u8) -> (state: Four_Way, ok: bool) {
-	if len(first) != 99 || len(output) < 121 || local == peer || local == ([6]u8{}) || peer == ([6]u8{}) ||
-	   local[0] & 1 != 0 || peer[0] & 1 != 0 || snonce == ([32]u8{}) do return {}, false
+	if len(first) != 99 || len(output) < 121 || local == peer || local == ([6]u8 {}) || peer == ([6]u8 {}) ||
+	local[0] & 1 != 0 || peer[0] & 1 != 0 || snonce == ([32]u8 {}) do return {}, false
 	header := u8.[2, 3, 0, 95, 2, 0, 0x8a, 0, 16]
+
 	for value, index in header do if first[index] != value do return {}, false
+
 	for value in first[49:] do if value != 0 do return {}, false
+
 	replay := byte_order.read_u64_big_endian(first, 9)
 	if replay == 0 || replay == max(u64) do return {}, false
 	nonce: [32]u8
+
 	for value, index in first[17:49] do nonce[index] = value
-	if nonce == ([32]u8{}) || nonce == snonce do return {}, false
-	state = Four_Way{replay = replay, nonce = nonce}
+
+	if nonce == ([32]u8 {}) || nonce == snonce do return {}, false
+	state = Four_Way {replay = replay, nonce = nonce}
 	derive_pairwise(&state, pmk[:], snonce[:], local[:], peer[:])
-	second := [121]u8{2, 3, 0, 117, 2, 1, 0x0a}
+	second := [121]u8 {2, 3, 0, 117, 2, 1, 0x0a}
 	byte_order.write_u64_big_endian(second[:], 9, replay)
+
 	for value, index in snonce do second[17 + index] = value
-	rsn := wpa2_element()
+
+	rsn       := wpa2_element()
 	second[98] = len(rsn)
+
 	for value, index in rsn do second[99 + index] = value
+
 	sign_eapol(second[:], state.confirmation[:])
+
 	for value, index in second do output[index] = value
+
 	return state, true
 }
 
@@ -162,13 +198,18 @@ wpa2_second :: proc "contextless" (pmk, snonce: [32]u8, local, peer: [6]u8, firs
 group_data_valid :: proc "contextless" (plain: []u8, advertisement: Announcement) -> bool {
 	if third_size(advertisement) != 99 + 8 + len(plain) do return false
 	size := advertisement.size
+
 	for value, index in advertisement.bytes[:size] do if plain[index] != value do return false
+
 	// The profile fixes the group key index at one and clears the transmit bit.
 	element := u8.[0xdd, 22, 0, 15, 172, 1, 1, 0]
+
 	for value, index in element do if plain[size + index] != value do return false
+
 	for value, index in plain[size + 24:] {
 		if value != (0xdd if index == 0 else 0) do return false
 	}
+
 	return true
 }
 
@@ -181,11 +222,16 @@ wpa2_fourth :: proc "contextless" (state: ^Four_Way, advertisement: Announcement
 	_, supported := select_psk(advertisement.bytes[:advertisement.size])
 	if !supported do return {}, false
 	header := u8.[2, 3, 0, u8(size - 4), 2, 0x13, 0xca, 0, 16]
+
 	for value, index in header do if third[index] != value do return {}, false
+
 	replay := byte_order.read_u64_big_endian(third, 9)
 	if replay <= state.replay || third[97] != 0 || int(third[98]) != size - 99 do return {}, false
+
 	for value, index in state.nonce do if third[17 + index] != value do return {}, false
+
 	for value in third[49:81] do if value != 0 do return {}, false
+
 	signed: [MAX_THIRD_SIZE]u8
 	copy(signed[:], third)
 	sign_eapol(signed[:size], state.confirmation[:])
@@ -194,10 +240,12 @@ wpa2_fourth :: proc "contextless" (state: ^Four_Way, advertisement: Announcement
 	defer { #secure plain = {} }
 	data := plain[:size - 99 - 8]
 	if !aes.unwrap_128(data, state.encryption, signed[99:size]) || !group_data_valid(data, advertisement) do return {}, false
-	fourth := [99]u8{2, 3, 0, 95, 2, 3, 0x0a}
+	fourth := [99]u8 {2, 3, 0, 95, 2, 3, 0x0a}
 	byte_order.write_u64_big_endian(fourth[:], 9, replay)
 	sign_eapol(fourth[:], state.confirmation[:])
+
 	for value, index in fourth do output[index] = value
+
 	keys.pairwise = state.pairwise
 	copy(keys.group[:], data[advertisement.size + 8:][:16])
 	return keys, true

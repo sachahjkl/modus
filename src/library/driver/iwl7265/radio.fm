@@ -7,10 +7,10 @@
 Radio_Info :: struct {
 	address: [6]u8,
 	version: u16,
-	radio: u16,
-	sku: u16,
+	radio:   u16,
+	sku:     u16,
 	address_count: u16,
-	records: int,
+	records:       int,
 }
 
 @(private = "file")
@@ -33,10 +33,10 @@ nvm_read :: proc "contextless" (s: ^Radio_Session, section: Nvm_Section, offset,
 	}
 	if issue != .None do return nil, issue
 	if len(reply) != 8 + int(length) ||
-	   byte_order.read_u16_little_endian(reply, 0) != offset ||
-	   byte_order.read_u16_little_endian(reply, 2) != length ||
-	   byte_order.read_u16_little_endian(reply, 4) != u16(section) ||
-	   byte_order.read_u16_little_endian(reply, 6) != 0 do return nil, .Configuration
+	byte_order.read_u16_little_endian(reply, 0) != offset ||
+	byte_order.read_u16_little_endian(reply, 2) != length ||
+	byte_order.read_u16_little_endian(reply, 4) != u16(section) ||
+	byte_order.read_u16_little_endian(reply, 6) != 0 do return nil, .Configuration
 	return reply[8:], .None
 }
 
@@ -45,17 +45,19 @@ read_radio :: proc "contextless" (s: ^Radio_Session) -> Init_Refusal {
 	// HW_ADDR starts at word 0x15. Each pair is stored low byte first.
 	hardware, problem := nvm_read(s, .Hardware, 2 * 0x15, 6)
 	if problem != .None do return problem
+
 	for &value, index in s.radio.address do value = hardware[index ~ 1]
-	if s.radio.address == ([6]u8{}) || s.radio.address[0] & 1 != 0 do return .Configuration
+
+	if s.radio.address == ([6]u8 {}) || s.radio.address[0] & 1 != 0 do return .Configuration
 	software, issue := nvm_read(s, .Software, 0, 8)
 	if issue != .None do return issue
 	s.radio.version = byte_order.read_u16_little_endian(software, 0)
-	s.radio.radio = byte_order.read_u16_little_endian(software, 2)
-	s.radio.sku = byte_order.read_u16_little_endian(software, 4)
+	s.radio.radio   = byte_order.read_u16_little_endian(software, 2)
+	s.radio.sku     = byte_order.read_u16_little_endian(software, 4)
 	s.radio.address_count = byte_order.read_u16_little_endian(software, 6)
 	// At least one of the 2.4 and 5 GHz bands must be present.
 	if s.radio.version == 0 || s.radio.version == 0xffff || s.radio.sku & 3 == 0 ||
-	   s.radio.sku == 0xffff || s.radio.address_count == 0 || s.radio.address_count == 0xffff do return .Configuration
+	s.radio.sku == 0xffff || s.radio.address_count == 0 || s.radio.address_count == 0xffff do return .Configuration
 	return .None
 }
 
@@ -73,6 +75,7 @@ configure_stage :: proc "contextless" (s: ^Radio_Session, stage: Firmware_Stage)
 	triggers := s.config.init
 	if stage == .Runtime {
 		triggers = s.config.runtime
+
 		for {
 			record := calibration_record(&s.store, s.radio.records) or_break
 			if _, issue := exchange(s, .Calibration_Data, record); issue != .None do return issue
@@ -88,7 +91,7 @@ configure_stage :: proc "contextless" (s: ^Radio_Session, stage: Firmware_Stage)
 	if result == .None && stage == .Runtime {
 		// Both pinned images support dynamic queue allocation. The
 		// little-endian word selects the existing host command queue.
-		_, result = exchange(s, .Enable_Queues, []u8{0,0,0,0})
+		_, result = exchange(s, .Enable_Queues, []u8 {0, 0, 0, 0})
 	}
 	return result
 }
@@ -97,8 +100,8 @@ configure_stage :: proc "contextless" (s: ^Radio_Session, stage: Firmware_Stage)
 // requires bus master revocation before the caller can release the grant.
 start_radio :: proc "contextless" (s: ^Radio_Session, io: driver_harness.Register_IO, clock: Power_Clock, dma: driver_harness.Dma_Memory, image: ^iwl_firmware.Image, storage: []u8) -> Init_Refusal {
 	if s == nil || s.state != .Idle || image == nil || len(storage) == 0 ||
-	   image.radio.phy & 0xf0000 == 0 || image.radio.phy & 0xf00000 == 0 do return .Configuration
-	s^ = Radio_Session{io = io, clock = clock, config = image.radio, state = .Starting}
+	image.radio.phy & 0xf0000 == 0 || image.radio.phy & 0xf00000 == 0 do return .Configuration
+	s^ = Radio_Session {io = io, clock = clock, config = image.radio, state = .Starting}
 	calibration_begin(&s.store, storage)
 	issue := run_stage(io, clock, dma, &image.init, .Init, s)
 	if issue == .None do issue = run_stage(io, clock, dma, &image.runtime, .Runtime, s)
@@ -125,17 +128,17 @@ stop_radio :: proc "contextless" (s: ^Radio_Session) -> Init_Refusal {
 @(private)
 shutdown_radio :: proc "contextless" (s: ^Radio_Session) -> Init_Refusal {
 	if s.provider != nil do detach_provider(s.provider)
-	s.state = .Blocked
+	s.state    = .Blocked
 	s.selected = {}
 	s.association_id = 0
 	#secure s.keys = {}
-	s.next_packet = 0
+	s.next_packet      = 0
 	s.received_packets = {}
-	s.receive_channel = 0
+	s.receive_channel  = 0
 	drained := command_stop(&s.tx, s.clock)
 	if power_off(s.io, s.clock) != .None || !drained do return .Stop
 	clear_transmit_body(&s.management)
 	s.management = {}
-	s.state = .Idle
+	s.state      = .Idle
 	return .None
 }

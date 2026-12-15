@@ -12,7 +12,7 @@ pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 make_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [4]u8{'p', 'r', 'j', tag}
+	data := [4]u8 {'p', 'r', 'j', tag}
 	return blake3.hash(data[:])
 }
 
@@ -23,8 +23,8 @@ test_lexicons_enter_and_exit_leave_nothing_installed :: proc(t: ^testing.T) {
 	state_init(state)
 
 	caller_src, _ := pr.lexicon_development_store_make("kernel", .Read_Write)
-	caller_ro, _ := pr.lexicon_development_store_make("docs", .Read_Only)
-	caller_stores := [2]pr.Lexicon_Development_Store{caller_src, caller_ro}
+	caller_ro, _  := pr.lexicon_development_store_make("docs", .Read_Only)
+	caller_stores := [2]pr.Lexicon_Development_Store {caller_src, caller_ro}
 
 	// Undeclared store refused with zero active consoles.
 	bad_spec := pr.Lexicon_Development_Spec {
@@ -34,7 +34,7 @@ test_lexicons_enter_and_exit_leave_nothing_installed :: proc(t: ^testing.T) {
 		store_count       = 1,
 	}
 	bad_spec.modules[0], _ = pr.lexicon_development_module_make("odin", make_hash(71))
-	bad_spec.stores[0], _ = pr.lexicon_development_store_make("other_store", .Read_Only)
+	bad_spec.stores[0], _  = pr.lexicon_development_store_make("other_store", .Read_Only)
 
 	_, bad_ref := enter_lexicon(state, &bad_spec, caller_stores[:])
 	testing.expect_value(t, bad_ref, pr.Lexicon_Refusal.Undeclared_Store)
@@ -76,15 +76,15 @@ make_trusted_console_consent :: proc(
 	input_origin: powerbox.Input_Origin = .Local_Machine,
 ) -> (dialog: powerbox.Dialog_Record, answer: powerbox.Grant_Answer) {
 	dialog = {
-		action_word          = u64(powerbox.Dialog_Action.Show_Plan_Difference),
-		dialog_serial        = 11,
-		request_serial       = 22,
-		session_principal    = principal,
-		asker_process_slot   = 7,
-		asker_module_origin  = u64(powerbox.Module_Origin.Boot_Image),
-		asker_module_hash    = make_hash(90),
-		asker_label_length   = u8(len("lexicons")),
-		item_count           = 1,
+		action_word         = u64(powerbox.Dialog_Action.Show_Plan_Difference),
+		dialog_serial       = 11,
+		request_serial      = 22,
+		session_principal   = principal,
+		asker_process_slot  = 7,
+		asker_module_origin = u64(powerbox.Module_Origin.Boot_Image),
+		asker_module_hash   = make_hash(90),
+		asker_label_length  = u8(len("lexicons")),
+		item_count = 1,
 	}
 	copy(dialog.asker_label_bytes[:], "lexicons")
 	dialog.items[0] = {
@@ -92,23 +92,23 @@ make_trusted_console_consent :: proc(
 		duration_word = u64(powerbox.Grant_Duration.None),
 		plan_hash     = spec_hash,
 	}
-	record_hash, _ := powerbox.dialog_record_hash(&dialog)
+	record_hash, _    := powerbox.dialog_record_hash(&dialog)
 	dialog.record_hash = record_hash
 
 	answer = {
-		dialog_serial            = dialog.dialog_serial,
-		request_serial           = dialog.request_serial,
-		dialog_record_hash       = record_hash,
-		display_holder_slot      = display_slot,
-		input_origin_word        = u64(input_origin),
-		shown_timestamp_ms       = 1000,
+		dialog_serial       = dialog.dialog_serial,
+		request_serial      = dialog.request_serial,
+		dialog_record_hash  = record_hash,
+		display_holder_slot = display_slot,
+		input_origin_word   = u64(input_origin),
+		shown_timestamp_ms  = 1000,
 		input_press_timestamp_ms = 1100,
 		answer_timestamp_ms      = 1200,
 		whole_plan_accepted      = accepted,
-		item_count               = 1,
+		item_count = 1,
 	}
 	answer.items[0] = {
-		decision_word = u64(accepted ? powerbox.Item_Decision.Granted : powerbox.Item_Decision.Refused),
+		decision_word = u64(accepted ?powerbox.Item_Decision.Granted: powerbox.Item_Decision.Refused),
 		duration_word = u64(powerbox.Grant_Duration.None),
 	}
 	return dialog, answer
@@ -117,7 +117,7 @@ make_trusted_console_consent :: proc(
 @(private = "file")
 make_lexicon_decl :: proc(name: string, tree_tag: u8, has_development: bool) -> pr.Lexicon_Declaration {
 	decl := pr.Lexicon_Declaration {
-		lexicon_tree_hash = make_hash(tree_tag),
+		lexicon_tree_hash     = make_hash(tree_tag),
 		has_development_field = has_development,
 	}
 	copy(decl.name_bytes[:], name)
@@ -126,8 +126,8 @@ make_lexicon_decl :: proc(name: string, tree_tag: u8, has_development: bool) -> 
 }
 
 module_reference :: proc(module: pr.Lexicon_Development_Module) -> (reference: pr.Development_Module_Reference) {
-	reference.kind = .Module_Ref
-	reference.hash = module.module_hash
+	reference.kind        = .Module_Ref
+	reference.hash        = module.module_hash
 	reference.name_length = module.name_length
 	copy(reference.name_bytes[:], module.name_bytes[:])
 	return reference
@@ -148,13 +148,15 @@ aliased_entries_open_no_console :: proc(t: ^testing.T) {
 	state_init(state)
 	decl := make_lexicon_decl("aliases", 1, true)
 	decl.development_module_count = 2
+
 	for name, index in (string.["first", "other"]) {
-		reference := &decl.development_modules[index]
+		reference     := &decl.development_modules[index]
 		reference.kind = .Entry_Ref
 		reference.hash = make_hash(2)
 		reference.name_length = u8(len(name))
 		copy(reference.name_bytes[:], name)
 	}
+
 	testing.expect_value(t, register_lexicon(state, &decl), pr.Lexicon_Refusal.None)
 	hash := make_hash(3)
 	next := state.next_console_id
@@ -173,12 +175,12 @@ test_lexicon_console_adversarial_refusals_and_nesting_depth :: proc(t: ^testing.
 	defer _rt.heap_free(state)
 	state_init(state, TRUSTED_DISPLAY)
 
-	base_store_rw, _ := pr.lexicon_development_store_make("kernel", .Read_Write)
-	base_store_ro, _ := pr.lexicon_development_store_make("docs", .Read_Only)
-	base_stores := [2]pr.Lexicon_Development_Store{base_store_rw, base_store_ro}
-	mod_odin, _ := pr.lexicon_development_module_make("odin", make_hash(101))
-	mod_nasm, _ := pr.lexicon_development_module_make("nasm", make_hash(102))
-	base_modules := [2]pr.Lexicon_Development_Module{mod_odin, mod_nasm}
+	base_store_rw, _    := pr.lexicon_development_store_make("kernel", .Read_Write)
+	base_store_ro, _    := pr.lexicon_development_store_make("docs", .Read_Only)
+	base_stores         := [2]pr.Lexicon_Development_Store {base_store_rw, base_store_ro}
+	mod_odin, _         := pr.lexicon_development_module_make("odin", make_hash(101))
+	mod_nasm, _         := pr.lexicon_development_module_make("nasm", make_hash(102))
+	base_modules        := [2]pr.Lexicon_Development_Module {mod_odin, mod_nasm}
 	applied_plan_before := make_hash(200)
 
 	// 1. Exit with no active lexicon console is refused cleanly.
@@ -202,11 +204,11 @@ test_lexicon_console_adversarial_refusals_and_nesting_depth :: proc(t: ^testing.
 	// 4. Duplicate module names in the development field refused cleanly.
 	dup_decl := make_lexicon_decl("dup_proj", 111, true)
 	dup_decl.development_module_count = 2
-	dup_decl.development_modules[0] = module_reference(mod_odin)
+	dup_decl.development_modules[0]   = module_reference(mod_odin)
 	other, _ := pr.lexicon_development_module_make("odin", make_hash(109))
-	dup_decl.development_modules[1] = module_reference(other)
+	dup_decl.development_modules[1]  = module_reference(other)
 	dup_decl.development_store_count = 1
-	dup_decl.development_stores[0] = base_store_rw
+	dup_decl.development_stores[0]   = base_store_rw
 	testing.expect_value(t, register_lexicon(state, &dup_decl), pr.Lexicon_Refusal.None)
 	_, _, dup_ref := enter_named_lexicon(state, 1, "dup_proj", 0, base_stores[:], base_modules[:], nil, nil, applied_plan_before)
 	testing.expect_value(t, dup_ref, pr.Lexicon_Refusal.Duplicate_Module)
@@ -215,15 +217,16 @@ test_lexicon_console_adversarial_refusals_and_nesting_depth :: proc(t: ^testing.
 	// 5. Register valid lexicon covered by current session grants and nest up to MAX_LEXICON_CONSOLE_DEPTH.
 	valid_decl := make_lexicon_decl("kernel_proj", 112, true)
 	valid_decl.development_module_count = 2
-	valid_decl.development_modules[0] = module_reference(mod_odin)
-	valid_decl.development_modules[1] = module_reference(mod_nasm)
-	valid_decl.development_store_count = 1
-	valid_decl.development_stores[0] = base_store_rw
+	valid_decl.development_modules[0]   = module_reference(mod_odin)
+	valid_decl.development_modules[1]   = module_reference(mod_nasm)
+	valid_decl.development_store_count  = 1
+	valid_decl.development_stores[0]    = base_store_rw
 	testing.expect_value(t, register_lexicon(state, &valid_decl), pr.Lexicon_Refusal.None)
 
 	ids: [pr.MAX_LEXICON_CONSOLE_DEPTH]u64
 	parent_id := u64(0)
-	for level in u32(1) ..= pr.MAX_LEXICON_CONSOLE_DEPTH {
+
+	for level in u32(1)..=pr.MAX_LEXICON_CONSOLE_DEPTH {
 		ctx, diff, enter_ref := enter_named_lexicon(state, 1, "kernel_proj", parent_id, base_stores[:], base_modules[:], nil, nil, applied_plan_before)
 		testing.expect_value(t, enter_ref, pr.Lexicon_Refusal.None)
 		testing.expect(t, !diff.needs_consent, "covered session grants need no consent")
@@ -231,8 +234,9 @@ test_lexicon_console_adversarial_refusals_and_nesting_depth :: proc(t: ^testing.
 		testing.expect_value(t, ctx.parent_console_id, parent_id)
 		testing.expect_value(t, ctx.applied_plan_hash_snapshot, applied_plan_before)
 		ids[level - 1] = ctx.console_id
-		parent_id = ctx.console_id
+		parent_id      = ctx.console_id
 	}
+
 	testing.expect_value(t, active_console_count_for_principal(state, 1), u32(pr.MAX_LEXICON_CONSOLE_DEPTH))
 	testing.expect_value(t, state.counters.max_depth_reached, u64(pr.MAX_LEXICON_CONSOLE_DEPTH))
 
@@ -294,9 +298,9 @@ test_lexicon_console_consent_required_for_extra_grants :: proc(t: ^testing.T) {
 
 	// Base session holds only docs (Read_Only) and odin.
 	base_docs, _ := pr.lexicon_development_store_make("docs", .Read_Only)
-	base_stores := [1]pr.Lexicon_Development_Store{base_docs}
-	mod_odin, _ := pr.lexicon_development_module_make("odin", make_hash(120))
-	base_modules := [1]pr.Lexicon_Development_Module{mod_odin}
+	base_stores  := [1]pr.Lexicon_Development_Store {base_docs}
+	mod_odin, _  := pr.lexicon_development_module_make("odin", make_hash(120))
+	base_modules := [1]pr.Lexicon_Development_Module {mod_odin}
 
 	// Lexicon requests an additional module (qemu) and an additional store (kernel, Read_Write).
 	spec := pr.Lexicon_Development_Spec {
@@ -305,10 +309,10 @@ test_lexicon_console_consent_required_for_extra_grants :: proc(t: ^testing.T) {
 		module_count      = 2,
 		store_count       = 2,
 	}
-	spec.modules[0] = mod_odin
+	spec.modules[0]    = mod_odin
 	spec.modules[1], _ = pr.lexicon_development_module_make("qemu", make_hash(122))
-	spec.stores[0] = base_docs
-	spec.stores[1], _ = pr.lexicon_development_store_make("kernel", .Read_Write)
+	spec.stores[0]     = base_docs
+	spec.stores[1], _  = pr.lexicon_development_store_make("kernel", .Read_Write)
 
 	spec_hash, href := pr.lexicon_development_spec_hash(&spec)
 	testing.expect_value(t, href, pr.Lexicon_Refusal.None)
@@ -344,7 +348,7 @@ test_lexicon_console_consent_required_for_extra_grants :: proc(t: ^testing.T) {
 
 	// Verified trusted Display consent succeeds cleanly.
 	dlg_ok, ans_ok := make_trusted_console_consent(1, spec_hash, TRUSTED_DISPLAY)
-	applied_hash := make_hash(240)
+	applied_hash   := make_hash(240)
 	ctx, _, ref_ok := enter_lexicon_session(state, &spec, base_stores[:], base_modules[:], &dlg_ok, &ans_ok, applied_hash)
 	testing.expect_value(t, ref_ok, pr.Lexicon_Refusal.None)
 	testing.expect(t, ctx.consent_verified, "consent_verified must be recorded")
@@ -359,24 +363,26 @@ test_lexicon_console_consent_required_for_extra_grants :: proc(t: ^testing.T) {
 		module_count      = 1,
 		store_count       = 1,
 	}
-	nested_spec.modules[0] = mod_odin
-	nested_spec.stores[0], _ = pr.lexicon_development_store_make("secrets", .Read_Only)
+	nested_spec.modules[0]      = mod_odin
+	nested_spec.stores[0], _    = pr.lexicon_development_store_make("secrets", .Read_Only)
 	_, nested_diff, nested_ref := enter_lexicon_session(state, &nested_spec, base_stores[:], base_modules[:])
 	testing.expect_value(t, nested_ref, pr.Lexicon_Refusal.Consent_Required)
 	testing.expect_value(t, nested_diff.added_store_count, u32(1))
 
-	receipt := Nested_Consent{ctx.console_id, 1, nested_diff.spec_hash, .Accepted}
-	for bad in ([4]Nested_Consent{
-		{ctx.console_id+1, 1, nested_diff.spec_hash, .Accepted},
-		{ctx.console_id, 2, nested_diff.spec_hash, .Accepted},
-		{ctx.console_id, 1, spec_hash, .Accepted},
-		{ctx.console_id, 1, nested_diff.spec_hash, .Refused},
-	}) {
-		answer := bad
+	receipt := Nested_Consent {ctx.console_id, 1, nested_diff.spec_hash, .Accepted}
+
+	for bad in ([4]Nested_Consent {
+			{ctx.console_id + 1, 1, nested_diff.spec_hash, .Accepted},
+			{ctx.console_id, 2, nested_diff.spec_hash, .Accepted},
+			{ctx.console_id, 1, spec_hash, .Accepted},
+			{ctx.console_id, 1, nested_diff.spec_hash, .Refused},
+		}) {
+		answer       := bad
 		_, _, denied := enter_lexicon_session(state, &nested_spec, nil, nil, nested = &answer)
 		testing.expect_value(t, denied, pr.Lexicon_Refusal.Untrusted_Consent)
 		testing.expect_value(t, state.counters.active_consoles, u64(1))
 	}
+
 	nested_child, _, granted := enter_lexicon_session(state, &nested_spec, nil, nil, nested = &receipt)
 	testing.expect_value(t, granted, pr.Lexicon_Refusal.None)
 	testing.expect(t, nested_child.consent_verified && nested_child.depth == 2)

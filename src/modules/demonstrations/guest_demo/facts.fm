@@ -63,9 +63,9 @@ Halted_Elsewhere :: struct {
 // information and the instruction address.
 @(log_fact = "guest_demo: failed: an exit of kind {exit_kind}, exit code {exit_code}, information {information}, at {instruction_address}")
 Exit_Unexpected :: struct {
-	exit_kind:           u64,
-	exit_code:           value_kinds.Hexadecimal_Sixteen_Digits,
-	information:         value_kinds.Hexadecimal_Sixteen_Digits,
+	exit_kind:   u64,
+	exit_code:   value_kinds.Hexadecimal_Sixteen_Digits,
+	information: value_kinds.Hexadecimal_Sixteen_Digits,
 	instruction_address: value_kinds.Hexadecimal_Sixteen_Digits,
 }
 
@@ -93,9 +93,9 @@ Debug_Exit_Arrived :: struct {}
 // code size.
 @(log_fact = "guest_demo: failed: the write of its own page gave an exit of kind {exit_kind}, address {address}, b {code_64}, at {instruction_address}, not Writes_Own_Page with 0x2010 and b 0 at 0x2000")
 Own_Page_Exit_Wrong :: struct {
-	exit_kind:           u64,
-	address:             value_kinds.Hexadecimal_Sixteen_Digits,
-	code_64:             u64,
+	exit_kind: u64,
+	address:   value_kinds.Hexadecimal_Sixteen_Digits,
+	code_64:   u64,
 	instruction_address: value_kinds.Hexadecimal_Sixteen_Digits,
 }
 

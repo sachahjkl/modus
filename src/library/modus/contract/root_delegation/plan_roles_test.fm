@@ -16,6 +16,7 @@ plan_roles_step_border_takes_loaded :: proc(t: ^testing.T) {
 	committed, committed_known := plan_roles_step_of_word(5)
 	testing.expect(t, committed_known)
 	testing.expect_value(t, committed, Plan_Roles_Step.Committed)
+
 	for word in (u64.[0, u64(max(Plan_Roles_Step)) + 1, max(u64)]) {
 		_, refused_known := plan_roles_step_of_word(word)
 		testing.expect(t, !refused_known, "word %v")
@@ -31,6 +32,7 @@ plan_roles_load_outcome_border :: proc(t: ^testing.T) {
 		testing.expect(t, !known, "word %v")
 		testing.expect_value(t, outcome, Plan_Roles_Load_Outcome.None)
 	}
+
 	for member in Plan_Roles_Load_Outcome {
 		if member == .None {
 			continue

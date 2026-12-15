@@ -85,6 +85,7 @@ log :: proc "contextless" (level: op.Log_Level, parts: ..Part) {
 	count := 0
 	runs: [op.LOG_CALL_RUN_LIMIT]value_kinds.Value_Run_In_Call
 	run_count := 0
+
 	for part in parts {
 		// The widest value is a hash of 32 bytes: 64 digits.
 		number: [96]u8
@@ -92,17 +93,18 @@ log :: proc "contextless" (level: op.Log_Level, parts: ..Part) {
 		kind := part_kind(part)
 		switch value in part {
 		case string:
-			bytes = transmute([]u8)value
+			bytes = transmute([]u8) value
 		case Module_Name:
-			bytes = transmute([]u8)value.name
+			bytes = transmute([]u8) value.name
 		case u64, i64, Hex, Size, Duration, Hash, call_outcome.Call_Outcome:
-			bytes = transmute([]u8)format(number[:], part)
+			bytes = transmute([]u8) format(number[:], part)
 		}
 		part_start := count
+
 		for len(bytes) > 0 {
 			taken := copy(buffer[count:], bytes)
 			count += taken
-			bytes = bytes[taken:]
+			bytes  = bytes[taken:]
 			if count == len(buffer) && len(bytes) > 0 {
 				// A full buffer and more to come: one line, ended after a
 				// whole character; the bytes of a cut character go first on
@@ -112,19 +114,21 @@ log :: proc "contextless" (level: op.Log_Level, parts: ..Part) {
 				if line == 0 {
 					line = count
 				}
-				sent := runs
+				sent       := runs
 				sent_count := value_kinds.value_runs_cut(sent[:], run_count, line)
 				if part_start < line {
 					value_kinds.value_run_add(sent[:], &sent_count, part_start, line, kind)
 				}
 				log_send(handle, buffer[:line], sent[:sent_count], level)
-				run_count = value_kinds.value_runs_after(runs[:], run_count, line)
+				run_count  = value_kinds.value_runs_after(runs[:], run_count, line)
 				part_start = max(part_start - line, 0)
-				count = copy(buffer[:], buffer[line:count])
+				count      = copy(buffer[:], buffer[line:count])
 			}
 		}
+
 		value_kinds.value_run_add(runs[:], &run_count, part_start, count, kind)
 	}
+
 	log_send(handle, buffer[:count], runs[:run_count], level)
 }
 
@@ -134,7 +138,7 @@ log :: proc "contextless" (level: op.Log_Level, parts: ..Part) {
 log_send :: proc "contextless" (handle: Handle, text: []u8, runs: []value_kinds.Value_Run_In_Call, level: op.Log_Level) {
 	RUN_SIZE :: size_of(value_kinds.Value_Run_In_Call)
 	area: [LOG_PART_SIZE + op.LOG_CALL_RUN_LIMIT * RUN_SIZE]u8
-	count := copy(area[:], text)
+	count     := copy(area[:], text)
 	run_count := min(len(runs), op.LOG_CALL_RUN_LIMIT)
 	if run_count > 0 {
 		copy(area[count:], ([^]u8)(raw_data(runs))[:run_count * RUN_SIZE])
@@ -190,11 +194,11 @@ log_fact :: proc "contextless" (level: op.Log_Level, value: $T, texts: ..string)
 	// Mix Formula's sequential typeid into a full-entropy 64-bit key
 	// (bijective SplitMix64 finalizer) so Modus's 24-bit serial fact key tags
 	// (`key >> 40`) stay unique per fact type.
-	_fm_k := transmute(u64)typeid_of(T)
-	_fm_k = (_fm_k ~ (_fm_k >> 30)) * 0xbf58476d1ce4e5b9
-	_fm_k = (_fm_k ~ (_fm_k >> 27)) * 0x94d049bb133111eb
+	_fm_k   := transmute(u64) typeid_of(T)
+	_fm_k    = (_fm_k ~ (_fm_k >> 30)) * 0xbf58476d1ce4e5b9
+	_fm_k    = (_fm_k ~ (_fm_k >> 27)) * 0x94d049bb133111eb
 	fact.key = _fm_k ~ (_fm_k >> 31)
-	values := value
+	values  := value
 	intrinsics.mem_copy_non_overlapping(&fact.values[0], &values, size_of(T))
 	area_count := log_fact_text_views_write(fact.values[:], size_of(T), texts) or {
 		// More texts than the record has views: a fact with a text over a
@@ -224,23 +228,28 @@ log_fact_text_views_write :: proc "contextless" (values: []u8, record_size: int,
 	if views_start < 0 {
 		return 0, false
 	}
+
 	for value in values[views_start:record_size] {
 		if value != 0 {
 			return 0, false
 		}
 	}
+
 	area := values[record_size:][:op.LOG_FACT_TEXT_AREA_BYTES_MOST]
+
 	for text, index in texts {
 		view := values[views_start + index * value_kinds.TEXT_VIEW_BYTES:][:value_kinds.TEXT_VIEW_BYTES]
+
 		for &byte_value in view {
 			byte_value = 0
 		}
+
 		length := len(text)
 		if length <= value_kinds.TEXT_VIEW_INLINE_BYTES_MOST {
 			copy(view[4:], text)
 		} else {
 			// The rest of the area, or the text cut with its mark.
-			room := area[area_count:]
+			room  := area[area_count:]
 			length = copy(room, text)
 			if length < len(text) {
 				length, _, _ = cut_mark.apply(room, length, len(text) - length)
@@ -248,9 +257,11 @@ log_fact_text_views_write :: proc "contextless" (values: []u8, record_size: int,
 			if length > value_kinds.TEXT_VIEW_INLINE_BYTES_MOST {
 				copy(view[4:8], room[:value_kinds.TEXT_VIEW_PREFIX_BYTES])
 				offset := u64(area_count)
-				for place in 0 ..< 8 {
+
+				for place in 0..<8 {
 					view[8 + place] = u8(offset >> (8 * u64(place)))
 				}
+
 				area_count += length
 			} else {
 				// The area has no room for the text and its mark: the view
@@ -259,14 +270,16 @@ log_fact_text_views_write :: proc "contextless" (values: []u8, record_size: int,
 				for &byte_value in room[:length] {
 					byte_value = 0
 				}
+
 				inline: [value_kinds.TEXT_VIEW_INLINE_BYTES_MOST]u8
-				kept := copy(inline[:], text)
+				kept        := copy(inline[:], text)
 				length, _, _ = cut_mark.apply(inline[:], kept, len(text) - kept)
 				copy(view[4:], inline[:length])
 			}
 		}
 		view[0], view[1], view[2], view[3] = u8(length), u8(length >> 8), u8(length >> 16), u8(length >> 24)
 	}
+
 	return area_count, true
 }
 
@@ -318,15 +331,17 @@ log_call :: proc "contextless" (handle: Handle, text: ^u8, count: int, level: op
 @(private = "file")
 format_decimal :: proc "contextless" (digits: []u8, value: u64) -> []u8 {
 	digit_count := 0
-	rest := value
+	rest        := value
+
 	for digit_count < len(digits) {
 		digits[len(digits) - 1 - digit_count] = u8('0' + rest % 10)
 		digit_count += 1
-		rest /= 10
+		rest        /= 10
 		if rest == 0 {
 			break
 		}
 	}
+
 	return digits[len(digits) - digit_count:]
 }
 
@@ -344,12 +359,13 @@ log_text :: proc "contextless" (text: string) {
 		return
 	}
 	rest := text
+
 	for {
 		part := rest[:min(len(rest), LOG_CALL_LIMIT)]
 		// A line of the log ends after a whole character.
 		if len(part) < len(rest) {
-			whole := text_encoding.complete_characters(transmute([]u8)part)
-			part = part[:whole > 0 ? whole : len(part)]
+			whole := text_encoding.complete_characters(transmute([]u8) part)
+			part   = part[:whole > 0 ?whole:len(part)]
 		}
 		rest = rest[len(part):]
 		// A copy in a buffer of this thread: the call never names an empty
@@ -366,8 +382,10 @@ log_text :: proc "contextless" (text: string) {
 // name_of gives the text of a fixed array of bytes that ends with zero bytes.
 name_of :: proc "contextless" (bytes: []u8) -> string {
 	count := 0
+
 	for count < len(bytes) && bytes[count] != 0 {
 		count += 1
 	}
+
 	return string(bytes[:count])
 }

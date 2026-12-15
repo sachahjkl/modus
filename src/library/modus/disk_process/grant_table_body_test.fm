@@ -15,6 +15,7 @@ body_hash :: proc(first: u8) -> (hash: [HASH_SIZE]u8) {
 	for &byte, index in hash {
 		byte = first + u8(index)
 	}
+
 	return
 }
 
@@ -23,6 +24,7 @@ body_key :: proc(value: u8) -> (key: [KEY_SIZE]u8) {
 	for &byte in key {
 		byte = value
 	}
+
 	return
 }
 
@@ -44,7 +46,7 @@ table_body_decode_refuses_each_forged_field :: proc(t: ^testing.T) {
 		problem: Table_File_Problem,
 	}
 	second_row := TABLE_HEADER_SIZE + ROW_SIZE
-	cases := Case .[
+	cases := Case.[
 		{0, 'X', .Wrong_Magic},
 		{format_header.MAGIC_SIZE - 1, 'X', .Wrong_Magic},
 		{format_header.VERSION_OFFSET, u8(format_header.identity(.Disk_Grant_Table).version + 1), .Wrong_Format},
@@ -69,7 +71,7 @@ table_body_decode_refuses_each_forged_field :: proc(t: ^testing.T) {
 		{TABLE_HEADER_SIZE + ROW_OFFSET_GRANTS, 0x80, .Bad_Row},
 		{TABLE_HEADER_SIZE + ROW_OFFSET_PERSISTENCE, 255, .Bad_Row},
 		// The start policy with the store.
-		{TABLE_HEADER_SIZE + ROW_OFFSET_GRANTS, transmute(u8)Disk_Grants{.Store, .Start_Policy}, .Bad_Row},
+		{TABLE_HEADER_SIZE + ROW_OFFSET_GRANTS, transmute(u8) Disk_Grants {.Store, .Start_Policy}, .Bad_Row},
 		// A row after the count.
 		{TABLE_HEADER_SIZE + 2 * ROW_SIZE, 1, .Bytes_After_Rows},
 		// More client keys than the bound, and a key after the count.
@@ -80,6 +82,7 @@ table_body_decode_refuses_each_forged_field :: proc(t: ^testing.T) {
 		// The second row takes the nickname of the first.
 		{second_row + ROW_OFFSET_LENGTH, 7, .None},
 	]
+
 	for item, index in cases {
 		bytes := good_body(t)
 		bytes[item.offset] = item.value
@@ -94,18 +97,23 @@ table_body_decode_refuses_each_forged_field :: proc(t: ^testing.T) {
 		testing.expect_value(t, table.count, 0)
 		testing.expect_value(t, table.client_key_count, 0)
 	}
+
 	// A hash of zero bytes in a row.
 	bytes := good_body(t)
+
 	for &byte in bytes[TABLE_HEADER_SIZE + ROW_OFFSET_HASH:][:HASH_SIZE] {
 		byte = 0
 	}
+
 	_, problem := table_body_decode(&bytes)
 	testing.expect_value(t, problem, Table_File_Problem.Bad_Row)
 	// A client key of zero bytes.
 	bytes = good_body(t)
+
 	for &byte in bytes[TABLE_OFFSET_CLIENT_KEYS:][:CLIENT_KEY_SIZE] {
 		byte = 0
 	}
+
 	_, problem = table_body_decode(&bytes)
 	testing.expect_value(t, problem, Table_File_Problem.Bad_Client_Keys)
 }
@@ -131,10 +139,12 @@ table_body_of_a_named_principal_refuses_a_start_policy :: proc(t: ^testing.T) {
 @(test)
 table_body_and_tag_give_the_table_of_the_disk :: proc(t: ^testing.T) {
 	bytes := good_body(t)
+
 	for byte in bytes[TABLE_OFFSET_TAG:] {
 		testing.expect_value(t, byte, u8(0))
 	}
-	key := body_key(7)
+
+	key    := body_key(7)
 	tagged := bytes
 	table_tag_put(&key, &tagged)
 	from_disk, problem := table_decode(tagged[:], &key)
@@ -164,7 +174,7 @@ table_body_and_tag_give_the_table_of_the_disk :: proc(t: ^testing.T) {
 	testing.expect_value(t, kept_again, from_disk)
 	_, forged_problem := table_decode_kept(source[:], &key, &kept)
 	testing.expect_value(t, forged_problem, Table_File_Problem.Not_Authentic)
-	testing.expect_value(t, kept, [TABLE_SIZE]u8{})
+	testing.expect_value(t, kept, [TABLE_SIZE]u8 {})
 	// The encode with a key is the body and the tag.
 	encoded: [TABLE_SIZE]u8
 	table := from_disk

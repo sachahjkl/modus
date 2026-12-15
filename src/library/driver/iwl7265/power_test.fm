@@ -10,22 +10,22 @@ _rt :: #import "base:runtime"
 
 @(private = "file")
 Power_Model :: struct {
-	registers: [0x2000/4]u32,
-	page: [4096]u8,
-	code: [4100]u8,
-	data: [8]u8,
-	extended: [4]u8,
-	now: u64,
-	writes: int,
-	transfers: int,
-	started: bool,
+	registers:  [0x2000 / 4]u32,
+	page:       [4096]u8,
+	code:       [4100]u8,
+	data:       [8]u8,
+	extended:   [4]u8,
+	now:        u64,
+	writes:     int,
+	transfers:  int,
+	started:    bool,
 	deny_claim: bool,
-	no_clock: bool,
+	no_clock:   bool,
 	block_stop: bool,
-	interrupt: u32,
+	interrupt:  u32,
 	flow_interrupt: u32,
-	peripheral: u32,
-	bank: u32,
+	peripheral:     u32,
+	bank:         u32,
 	bad_transfer: bool,
 }
 
@@ -36,7 +36,7 @@ model_power_now :: proc "contextless" (user: rawptr) -> u64 {
 
 @(private = "file")
 model_power_yield :: proc "contextless" (user: rawptr) {
-	m := (^Power_Model)(user)
+	m     := (^Power_Model)(user)
 	m.now += 1_000_000
 }
 
@@ -44,19 +44,19 @@ model_power_yield :: proc "contextless" (user: rawptr) {
 model_power_read :: proc "contextless" (user: rawptr, offset: u64) -> u32 {
 	m := (^Power_Model)(user)
 	if offset == 0x450 && m.peripheral == 0x0300_1ff8 do return m.bank
-	return m.registers[offset/4]
+	return m.registers[offset / 4]
 }
 
 @(private = "file")
 model_power_write :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
-	m := (^Power_Model)(user)
+	m        := (^Power_Model)(user)
 	m.writes += 1
-	word := value
+	word     := value
 	switch offset {
 	case 0:
 		if m.deny_claim do word &~= 0x0040_0000
 	case 8, 0x10:
-		word = m.registers[offset/4] &~ value
+		word = m.registers[offset / 4] &~ value
 	case 0x20:
 		if value & 0x80 != 0 {
 			word = 1
@@ -74,11 +74,11 @@ model_power_write :: proc "contextless" (user: rawptr, offset: u64, value: u32) 
 	case 0x1e20:
 		if value == 0 do break
 		m.transfers += 1
-		destination := m.registers[0x19c8/4]
-		length := m.registers[0x194c/4]
-		if value != 0x8010_0000 || m.registers[0x1e28/4] != 0x0010_1003 ||
-		   m.registers[0x1948/4] != 0xffff_f000 || m.started ||
-		   m.registers[8/4] & 0x0800_0000 != 0 || m.registers[0x10/4] & 3 != 0 {
+		destination := m.registers[0x19c8 / 4]
+		length      := m.registers[0x194c / 4]
+		if value != 0x8010_0000 || m.registers[0x1e28 / 4] != 0x0010_1003 ||
+		m.registers[0x1948 / 4] != 0xffff_f000 || m.started ||
+		m.registers[8 / 4] & 0x0800_0000 != 0 || m.registers[0x10 / 4] & 3 != 0 {
 			m.bad_transfer = true
 		}
 		target: []u8
@@ -93,21 +93,21 @@ model_power_write :: proc "contextless" (user: rawptr, offset: u64, value: u32) 
 		} else {
 			copy(target, m.page[:len(target)])
 		}
-		m.registers[8/4] |= m.interrupt
-		m.registers[0x10/4] |= m.flow_interrupt
+		m.registers[8 / 4]    |= m.interrupt
+		m.registers[0x10 / 4] |= m.flow_interrupt
 	}
-	m.registers[offset/4] = word
+	m.registers[offset / 4] = word
 }
 
 @(private = "file")
 model_power_setup :: proc(m: ^Power_Model) -> (driver_harness.Register_IO, Power_Clock, driver_harness.Dma_Memory) {
-	m.registers[0x24/4] = 0x0800_0000
-	m.registers[0x28/4] = 0x214
-	m.registers[0x1c44/4] = 0x0100_0000
+	m.registers[0x24 / 4]   = 0x0800_0000
+	m.registers[0x28 / 4]   = 0x214
+	m.registers[0x1c44 / 4] = 0x0100_0000
 	m.interrupt = 0x0800_0000
-	io := driver_harness.Register_IO{user = m, read_32 = model_power_read, write_32 = model_power_write}
-	clock := Power_Clock{user = m, now = model_power_now, yield_cpu = model_power_yield}
-	page := driver_harness.Dma_Memory{virt = uintptr(&m.page[0]), phys = 0xffff_f000, size = 4096}
+	io         := driver_harness.Register_IO {user = m, read_32 = model_power_read, write_32 = model_power_write}
+	clock      := Power_Clock {user = m, now = model_power_now, yield_cpu = model_power_yield}
+	page       := driver_harness.Dma_Memory {virt = uintptr(&m.page[0]), phys = 0xffff_f000, size = 4096}
 	return io, clock, page
 }
 
@@ -123,13 +123,13 @@ power_refuses_unavailable_hardware :: proc(t: ^testing.T) {
 	testing.expect(t, power_on(io, clock) == .Device_Error)
 	testing.expect(t, m.writes == 0)
 	m.registers[0] = 0
-	m.deny_claim = true
+	m.deny_claim   = true
 	testing.expect(t, power_on(io, clock) == .Ownership_Timeout)
 	m.deny_claim = false
-	m.no_clock = true
+	m.no_clock   = true
 	testing.expect(t, power_on(io, clock) == .Clock_Timeout)
 	m.no_clock = false
-	m.registers[0x24/4] = 0
+	m.registers[0x24 / 4] = 0
 	testing.expect(t, power_on(io, clock) == .Radio_Disabled)
 	m.block_stop = true
 	testing.expect(t, power_off(io, clock) == .Stop_Timeout)
@@ -143,41 +143,51 @@ power_upload_checks_all_inputs_before_dma :: proc(t: ^testing.T) {
 	sections: iwl_firmware.Sections
 	testing.expect(t, upload_firmware(io, clock, page, nil) == .Bad_Sections)
 	counts := int.[-1, 0, 1, 4]
+
 	for count in counts {
 		sections.count = count
 		testing.expect(t, upload_firmware(io, clock, page, &sections) == .Bad_Sections)
 	}
-	sections.count = 2
+
+	sections.count       = 2
 	sections.sections[0] = {0, m.code[:]}
-	destinations := u32.[0, 1, 0x40000, 0xffff_ffff]
+	destinations        := u32.[0, 1, 0x40000, 0xffff_ffff]
+
 	for address in destinations {
 		sections.sections[1] = {address, m.data[:]}
 		testing.expect(t, upload_firmware(io, clock, page, &sections) == .Bad_Sections)
 	}
+
 	lengths := int.[0, 1, 7]
+
 	for length in lengths {
 		sections.sections[1] = {0x800000, m.data[:length]}
 		testing.expect(t, upload_firmware(io, clock, page, &sections) == .Bad_Sections)
 	}
+
 	sections.sections[1] = {0x800000, m.data[:]}
 	sources := u64.[0, 1, 0x10_0000_0000, max(u64)]
+
 	for address in sources {
-		bad := page
+		bad     := page
 		bad.phys = address
 		testing.expect(t, upload_firmware(io, clock, bad, &sections) == .Bad_Staging)
 	}
+
 	sizes := u64.[0, 4095, 4097, 8192]
+
 	for size in sizes {
-		bad := page
+		bad     := page
 		bad.size = size
 		testing.expect(t, upload_firmware(io, clock, bad, &sections) == .Bad_Staging)
 	}
+
 	testing.expect(t, m.writes == 0)
 }
 
 @(test)
 power_transfer_requires_fresh_completion :: proc(t: ^testing.T) {
-	cases := (struct {interrupt: u32, flow: u32, refusal: Power_Refusal}).[
+	cases := (struct { interrupt: u32, flow: u32, refusal: Power_Refusal }).[
 		{0, 0, .Transfer_Timeout},
 		{0, 0x0001_0000, .Transfer_Timeout},
 		{0x2800_0000, 0, .Device_Error},
@@ -189,23 +199,24 @@ power_transfer_requires_fresh_completion :: proc(t: ^testing.T) {
 		{0, 2, .None},
 		{0x0800_0000, 3, .None},
 	]
+
 	for item in cases {
 		m: Power_Model
 		io, clock, page := model_power_setup(&m)
 		testing.expect(t, power_on(io, clock) == .None)
-		m.interrupt = item.interrupt
-		m.flow_interrupt = item.flow
-		m.registers[8/4] = 0x0800_0000
-		m.registers[0x10/4] = 3
+		m.interrupt        = item.interrupt
+		m.flow_interrupt   = item.flow
+		m.registers[8 / 4] = 0x0800_0000
+		m.registers[0x10 / 4] = 3
 		sections: iwl_firmware.Sections
-		sections.count = 2
+		sections.count       = 2
 		sections.sections[0] = {0, m.code[:]}
 		sections.sections[1] = {0x800000, m.data[:]}
 		testing.expect(t, upload_firmware(io, clock, page, &sections) == item.refusal)
 		testing.expect(t, !m.bad_transfer)
 		if item.refusal == .None {
 			testing.expect(t, m.started && m.transfers == 3)
-			testing.expect(t, m.registers[8/4] & 0x0800_0000 == 0 && m.registers[0x10/4] & 3 == 0)
+			testing.expect(t, m.registers[8 / 4] & 0x0800_0000 == 0 && m.registers[0x10 / 4] & 3 == 0)
 		} else {
 			testing.expect(t, !m.started && m.transfers == 1)
 		}
@@ -218,11 +229,13 @@ power_upload_preserves_payload_and_bank :: proc(t: ^testing.T) {
 	io, clock, page := model_power_setup(&m)
 	m.bank = 0x80
 	code: [4100]u8
-	for index in 0 ..< len(code) do code[index] = u8(index % 251)
-	data := u8.[1, 2, 3, 4, 5, 6, 7, 8]
+
+	for index in 0..<len(code) do code[index] = u8(index % 251)
+
+	data  := u8.[1, 2, 3, 4, 5, 6, 7, 8]
 	extra := u8.[9, 10, 11, 12]
 	sections: iwl_firmware.Sections
-	sections.count = 3
+	sections.count       = 3
 	sections.sections[0] = {0x800000, data[:]}
 	sections.sections[1] = {0x40000, extra[:]}
 	sections.sections[2] = {0, code[:]}
@@ -230,11 +243,15 @@ power_upload_preserves_payload_and_bank :: proc(t: ^testing.T) {
 	testing.expect(t, m.registers[0] & 0x0040_ff0f == 0x0040_9204)
 	testing.expect(t, upload_firmware(io, clock, page, &sections) == .None)
 	testing.expect(t, m.started && m.transfers == 4 && !m.bad_transfer && m.bank == 0x80)
+
 	for value, index in code do testing.expect(t, m.code[index] == value)
+
 	for value, index in data do testing.expect(t, m.data[index] == value)
+
 	for value, index in extra do testing.expect(t, m.extended[index] == value)
+
 	testing.expect(t, power_off(io, clock) == .None)
-	testing.expect(t, m.registers[0x24/4] & 0x0c == 0 && m.registers[0x20/4] == 1)
+	testing.expect(t, m.registers[0x24 / 4] & 0x0c == 0 && m.registers[0x20 / 4] == 1)
 }
 
 run_power_test :: proc() -> int {

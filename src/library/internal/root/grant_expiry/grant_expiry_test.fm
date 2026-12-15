@@ -11,7 +11,7 @@ _rt :: #import "base:runtime"
 @(test)
 grant_expiry_refusals_leave_table_unchanged :: proc(t: ^testing.T) {
 	table: Grant_Expiry_Table
-	valid_term := grant_policy.Timed_Grant_Term{granted_at_ms = 10, expires_at_ms = 50}
+	valid_term := grant_policy.Timed_Grant_Term {granted_at_ms = 10, expires_at_ms = 50}
 
 	// Nil table and zero grant ID are refused everywhere.
 	testing.expect_value(t, grant_expiry_register(nil, 1, 0, .Store, valid_term), grant_policy.Grant_Policy_Refusal.Bad_Value)
@@ -34,9 +34,9 @@ grant_expiry_refusals_leave_table_unchanged :: proc(t: ^testing.T) {
 
 	// Unknown Grant_Class and inverted/equal non-zero expiry timestamps are refused.
 	testing.expect_value(t, grant_expiry_register(&table, 1, 0, grant_policy.Grant_Class(77), valid_term), grant_policy.Grant_Policy_Refusal.Bad_Value)
-	equal_term := grant_policy.Timed_Grant_Term{granted_at_ms = 50, expires_at_ms = 50}
+	equal_term := grant_policy.Timed_Grant_Term {granted_at_ms = 50, expires_at_ms = 50}
 	testing.expect_value(t, grant_expiry_register(&table, 1, 0, .Network, equal_term), grant_policy.Grant_Policy_Refusal.Bad_Value)
-	inverted_term := grant_policy.Timed_Grant_Term{granted_at_ms = 50, expires_at_ms = 49}
+	inverted_term := grant_policy.Timed_Grant_Term {granted_at_ms = 50, expires_at_ms = 49}
 	testing.expect_value(t, grant_expiry_register(&table, 1, 0, .Network, inverted_term), grant_policy.Grant_Policy_Refusal.Bad_Value)
 	testing.expect_value(t, table.count, 0)
 
@@ -54,10 +54,10 @@ grant_expiry_sweep_and_deadlines_honor_exact_boundaries :: proc(t: ^testing.T) {
 	table: Grant_Expiry_Table
 
 	// Register permanent grant, early expiry (100), middle expiry (200), late expiry (300).
-	perm := grant_policy.Timed_Grant_Term{granted_at_ms = 10, expires_at_ms = 0}
-	t100 := grant_policy.Timed_Grant_Term{granted_at_ms = 10, expires_at_ms = 100}
-	t200 := grant_policy.Timed_Grant_Term{granted_at_ms = 10, expires_at_ms = 200}
-	t300 := grant_policy.Timed_Grant_Term{granted_at_ms = 10, expires_at_ms = 300}
+	perm := grant_policy.Timed_Grant_Term {granted_at_ms = 10, expires_at_ms = 0}
+	t100 := grant_policy.Timed_Grant_Term {granted_at_ms = 10, expires_at_ms = 100}
+	t200 := grant_policy.Timed_Grant_Term {granted_at_ms = 10, expires_at_ms = 200}
+	t300 := grant_policy.Timed_Grant_Term {granted_at_ms = 10, expires_at_ms = 300}
 
 	testing.expect_value(t, grant_expiry_register(&table, 1, 0, .Store, perm), grant_policy.Grant_Policy_Refusal.None)
 	testing.expect_value(t, grant_expiry_register(&table, 2, 1, .Network, t200), grant_policy.Grant_Policy_Refusal.None)
@@ -131,20 +131,21 @@ grant_expiry_capacity_update_and_remove :: proc(t: ^testing.T) {
 	table := (^Grant_Expiry_Table)(_rt.heap_alloc(size_of(Grant_Expiry_Table)))
 	defer _rt.heap_free(table)
 
-	for i in 0 ..< GRANT_EXPIRY_CAPACITY {
-		id := u64(i + 1)
-		term := grant_policy.Timed_Grant_Term{granted_at_ms = 1, expires_at_ms = 1000 + id}
+	for i in 0..<GRANT_EXPIRY_CAPACITY {
+		id   := u64(i + 1)
+		term := grant_policy.Timed_Grant_Term {granted_at_ms = 1, expires_at_ms = 1000 + id}
 		testing.expect_value(t, grant_expiry_register(table, id, 0, .Store, term), grant_policy.Grant_Policy_Refusal.None)
 	}
+
 	testing.expect_value(t, table.count, GRANT_EXPIRY_CAPACITY)
 
 	// Capacity + 1 for a new grant_id is refused without mutation.
-	extra := grant_policy.Timed_Grant_Term{granted_at_ms = 1, expires_at_ms = 5000}
+	extra := grant_policy.Timed_Grant_Term {granted_at_ms = 1, expires_at_ms = 5000}
 	testing.expect_value(t, grant_expiry_register(table, u64(GRANT_EXPIRY_CAPACITY + 1), 0, .Store, extra), grant_policy.Grant_Policy_Refusal.Capacity_Full)
 	testing.expect_value(t, table.count, GRANT_EXPIRY_CAPACITY)
 
 	// Renewing an existing grant_id updates in place even when the table is full.
-	renewed := grant_policy.Timed_Grant_Term{granted_at_ms = 500, expires_at_ms = 9000}
+	renewed := grant_policy.Timed_Grant_Term {granted_at_ms = 500, expires_at_ms = 9000}
 	testing.expect_value(t, grant_expiry_register(table, 1, 2, .Network, renewed), grant_policy.Grant_Policy_Refusal.None)
 	testing.expect_value(t, table.count, GRANT_EXPIRY_CAPACITY)
 	active, ref := grant_expiry_is_active(table, 1, 8999)

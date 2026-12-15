@@ -25,11 +25,11 @@ DEFAULT_BORDER_WIDTH :: i32(3)
 
 // CSS display modes supported by the layout engine.
 Display_Mode :: enum u8 {
-	Block           = 1,
-	Inline          = 2,
-	Flex            = 3,
-	None            = 4,
-	Table           = 5,
+	Block  = 1,
+	Inline = 2,
+	Flex   = 3,
+	None   = 4,
+	Table  = 5,
 	Table_Row_Group = 6,
 	Table_Row       = 7,
 	Table_Cell      = 8,
@@ -82,7 +82,7 @@ Css_Compound :: struct {
 	classes:     [MAX_CLASSES_PER_COMPOUND]Css_Name,
 	class_count: u8,
 	has_id:      bool,
-	id:          Css_Name,
+	id: Css_Name,
 }
 
 // A complex selector: compound selectors from left to right, and the
@@ -94,59 +94,59 @@ Css_Selector :: struct {
 	combinators:    [MAX_COMPOUNDS_PER_SELECTOR - 1]Css_Combinator,
 	compound_count: u8,
 	specificity:    u32,
-	valid:          bool,
+	valid: bool,
 }
 
 // Sparse set of CSS declarations from one rule or inline style attribute.
 Css_Declarations :: struct {
-	has_display:          bool,
-	display:              Display_Mode,
-	has_flex_direction:   bool,
-	flex_direction:       Flex_Direction,
-	has_gap:              bool,
-	gap:                  i32,
-	has_width:            bool,
-	width:                i32,
-	has_height:           bool,
-	height:               i32,
-	has_margin_top:       bool,
-	margin_top:           i32,
-	has_margin_right:     bool,
-	margin_right:         i32,
-	has_margin_bottom:    bool,
-	margin_bottom:        i32,
-	has_margin_left:      bool,
-	margin_left:          i32,
-	has_padding_top:      bool,
-	padding_top:          i32,
-	has_padding_right:    bool,
-	padding_right:        i32,
-	has_padding_bottom:   bool,
-	padding_bottom:       i32,
-	has_padding_left:     bool,
-	padding_left:         i32,
-	has_color:            bool,
-	color:                draw_record.Draw_Color,
+	has_display: bool,
+	display:     Display_Mode,
+	has_flex_direction: bool,
+	flex_direction:     Flex_Direction,
+	has_gap:    bool,
+	gap:        i32,
+	has_width:  bool,
+	width:      i32,
+	has_height: bool,
+	height:     i32,
+	has_margin_top:     bool,
+	margin_top:         i32,
+	has_margin_right:   bool,
+	margin_right:       i32,
+	has_margin_bottom:  bool,
+	margin_bottom:      i32,
+	has_margin_left:    bool,
+	margin_left:        i32,
+	has_padding_top:    bool,
+	padding_top:        i32,
+	has_padding_right:  bool,
+	padding_right:      i32,
+	has_padding_bottom: bool,
+	padding_bottom:     i32,
+	has_padding_left:   bool,
+	padding_left:       i32,
+	has_color: bool,
+	color:     draw_record.Draw_Color,
 	has_background_color: bool,
 	background_color:     draw_record.Draw_Color,
 	has_font_size:        bool,
-	font_size:            i32,
-	has_text_align:       bool,
-	text_align:           Text_Align,
-	has_border_width:     bool,
-	border_width:         [Box_Side]i32,
-	has_border_style:     bool,
-	border_style:         Border_Style,
-	has_border_color:     bool,
-	border_color:         draw_record.Draw_Color,
+	font_size:        i32,
+	has_text_align:   bool,
+	text_align:       Text_Align,
+	has_border_width: bool,
+	border_width:     [Box_Side]i32,
+	has_border_style: bool,
+	border_style:     Border_Style,
+	has_border_color: bool,
+	border_color:     draw_record.Draw_Color,
 }
 
 // One parsed CSS rule with selector list, declarations, and source order.
 Css_Rule :: struct {
 	selectors:      [MAX_SELECTORS_PER_RULE]Css_Selector,
 	selector_count: u8,
-	decls:          Css_Declarations,
-	order:          u32,
+	decls: Css_Declarations,
+	order: u32,
 }
 
 // The parts of the memory of a style sheet, which grow apart.
@@ -184,7 +184,7 @@ stylesheet_clear :: proc "contextless" (sheet: ^Css_Stylesheet) {
 
 @(private = "file")
 css_room :: proc "contextless" (sheet: ^Css_Stylesheet, part: Css_Part, wanted: int) -> bool {
-	room := part == .Rules ? len(sheet.rules) : len(sheet.names)
+	room := part == .Rules ?len(sheet.rules): len(sheet.names)
 	if wanted <= room {
 		return true
 	}
@@ -192,7 +192,7 @@ css_room :: proc "contextless" (sheet: ^Css_Stylesheet, part: Css_Part, wanted: 
 		sheet.truncated = true
 		return false
 	}
-	room = part == .Rules ? len(sheet.rules) : len(sheet.names)
+	room = part == .Rules ?len(sheet.rules): len(sheet.names)
 	return wanted <= room
 }
 
@@ -200,51 +200,51 @@ css_room :: proc "contextless" (sheet: ^Css_Stylesheet, part: Css_Part, wanted: 
 // height are those of the border box: they hold the padding and the
 // border.
 Computed_Style :: struct {
-	display:          Display_Mode,
-	flex_direction:   Flex_Direction,
-	gap:              i32,
-	has_width:        bool,
-	width:            i32,
-	has_height:       bool,
-	height:           i32,
-	margin_top:       i32,
-	margin_right:     i32,
-	margin_bottom:    i32,
-	margin_left:      i32,
-	padding_top:      i32,
-	padding_right:    i32,
-	padding_bottom:   i32,
-	padding_left:     i32,
-	color:            draw_record.Draw_Color,
+	display:        Display_Mode,
+	flex_direction: Flex_Direction,
+	gap:        i32,
+	has_width:  bool,
+	width:      i32,
+	has_height: bool,
+	height:     i32,
+	margin_top: i32,
+	margin_right:   i32,
+	margin_bottom:  i32,
+	margin_left:    i32,
+	padding_top:    i32,
+	padding_right:  i32,
+	padding_bottom: i32,
+	padding_left:   i32,
+	color: draw_record.Draw_Color,
 	background_color: draw_record.Draw_Color,
 	font_size:        i32,
 	text_align:       Text_Align,
 	// The used widths: 0 on each side when the style is None.
-	border_width:     [Box_Side]i32,
-	border_style:     Border_Style,
+	border_width: [Box_Side]i32,
+	border_style: Border_Style,
 	// 0: the color of the text, as currentColor.
-	border_color:     draw_record.Draw_Color,
+	border_color: draw_record.Draw_Color,
 }
 
 // Computed pixel geometry for one visible DOM node.
 Layout_Box :: struct {
-	used:           bool,
-	node_index:     u32,
-	parent_box:     u32,
-	first_child:    u32,
-	last_child:     u32,
-	next_sibling:   u32,
-	x:              i32,
-	y:              i32,
-	width:          i32,
-	height:         i32,
-	content_x:      i32,
-	content_y:      i32,
+	used:         bool,
+	node_index:   u32,
+	parent_box:   u32,
+	first_child:  u32,
+	last_child:   u32,
+	next_sibling: u32,
+	x:         i32,
+	y:         i32,
+	width:     i32,
+	height:    i32,
+	content_x: i32,
+	content_y: i32,
 	content_width:  i32,
 	content_height: i32,
 	display:        Display_Mode,
-	style:          Computed_Style,
-	is_text:        bool,
+	style:   Computed_Style,
+	is_text: bool,
 }
 
 // A rule that matches a node, with its specificity: the cascade sorts
@@ -280,8 +280,8 @@ Layout_Tree :: struct {
 	// layout_tree_clear wipes.
 	styled_count:  u32,
 	matched_count: u32,
-	grow:        Layout_Grow,
-	grow_data:   rawptr,
+	grow:      Layout_Grow,
+	grow_data: rawptr,
 }
 
 @(private = "file")
@@ -312,13 +312,17 @@ layout_room :: proc "contextless" (layout: ^Layout_Tree, part: Layout_Part, want
 @(private = "file")
 css_trim :: proc "contextless" (s: []u8) -> []u8 {
 	start := 0
+
 	for start < len(s) && html_is_space(s[start]) {
 		start += 1
 	}
+
 	end := len(s)
+
 	for end > start && html_is_space(s[end - 1]) {
 		end -= 1
 	}
+
 	return s[start:end]
 }
 
@@ -331,9 +335,11 @@ css_skip_ws_and_comments :: proc "contextless" (src: []u8, pos: ^int) {
 		}
 		if pos^ + 1 < len(src) && src[pos^] == '/' && src[pos^ + 1] == '*' {
 			pos^ += 2
+
 			for pos^ + 1 < len(src) && !(src[pos^] == '*' && src[pos^ + 1] == '/') {
 				pos^ += 1
 			}
+
 			if pos^ + 1 < len(src) {
 				pos^ += 2
 			} else {
@@ -369,6 +375,7 @@ parse_px_value :: proc "contextless" (raw: []u8) -> (px: i32, ok: bool) {
 		return 0, false
 	}
 	val: i64 = 0
+
 	for i := idx; i < len(s); i += 1 {
 		b := s[i]
 		if b < '0' || b > '9' {
@@ -378,6 +385,7 @@ parse_px_value :: proc "contextless" (raw: []u8) -> (px: i32, ok: bool) {
 			val = val * 10 + i64(b - '0')
 		}
 	}
+
 	if val > MAX_LAYOUT_COORD {
 		val = MAX_LAYOUT_COORD
 	}
@@ -431,7 +439,7 @@ parse_css_color :: proc "contextless" (raw: []u8) -> (color: draw_record.Draw_Co
 				return 0, false
 			}
 			rgb := u32((r1 << 4) | r2) << 16 | u32((g1 << 4) | g2) << 8 | u32((b1 << 4) | b2)
-			a := (a1 << 4) | a2
+			a   := (a1 << 4) | a2
 			return draw_record.with_alpha(rgb, a), true
 		}
 		return 0, false
@@ -441,20 +449,24 @@ parse_css_color :: proc "contextless" (raw: []u8) -> (color: draw_record.Draw_Co
 		inner := s[4:len(s) - 1]
 		parts: [3]i32
 		pcount := 0
-		pos := 0
+		pos    := 0
+
 		for pos < len(inner) && pcount < 3 {
 			c := pos
+
 			for c < len(inner) && inner[c] != ',' {
 				c += 1
 			}
+
 			v, vok := parse_px_value(inner[pos:c])
 			if !vok || v < 0 || v > 255 {
 				return 0, false
 			}
 			parts[pcount] = v
-			pcount += 1
+			pcount       += 1
 			pos = c + 1
 		}
+
 		if pcount == 3 {
 			rgb := u32(parts[0]) << 16 | u32(parts[1]) << 8 | u32(parts[2])
 			return draw_record.opaque(rgb), true
@@ -464,16 +476,16 @@ parse_css_color :: proc "contextless" (raw: []u8) -> (color: draw_record.Draw_Co
 
 	switch {
 	case html_ascii_eq_ci(s, "transparent"): return 0, true
-	case html_ascii_eq_ci(s, "black"):       return draw_record.opaque(0x000000), true
-	case html_ascii_eq_ci(s, "white"):       return draw_record.opaque(0xFFFFFF), true
-	case html_ascii_eq_ci(s, "red"):         return draw_record.opaque(0xFF0000), true
-	case html_ascii_eq_ci(s, "green"):       return draw_record.opaque(0x008000), true
-	case html_ascii_eq_ci(s, "blue"):        return draw_record.opaque(0x0000FF), true
+	case html_ascii_eq_ci(s, "black"): return draw_record.opaque(0x000000), true
+	case html_ascii_eq_ci(s, "white"): return draw_record.opaque(0xFFFFFF), true
+	case html_ascii_eq_ci(s, "red"): return draw_record.opaque(0xFF0000), true
+	case html_ascii_eq_ci(s, "green"): return draw_record.opaque(0x008000), true
+	case html_ascii_eq_ci(s, "blue"): return draw_record.opaque(0x0000FF), true
 	case html_ascii_eq_ci(s, "gray"), html_ascii_eq_ci(s, "grey"):
 		return draw_record.opaque(0x808080), true
-	case html_ascii_eq_ci(s, "yellow"):      return draw_record.opaque(0xFFFF00), true
-	case html_ascii_eq_ci(s, "cyan"):        return draw_record.opaque(0x00FFFF), true
-	case html_ascii_eq_ci(s, "magenta"):     return draw_record.opaque(0xFF00FF), true
+	case html_ascii_eq_ci(s, "yellow"): return draw_record.opaque(0xFFFF00), true
+	case html_ascii_eq_ci(s, "cyan"): return draw_record.opaque(0x00FFFF), true
+	case html_ascii_eq_ci(s, "magenta"): return draw_record.opaque(0xFF00FF), true
 	}
 	return 0, false
 }
@@ -485,11 +497,13 @@ parse_css_color :: proc "contextless" (raw: []u8) -> (color: draw_record.Draw_Co
 parse_box_shorthand :: proc "contextless" (raw: []u8) -> (top, right, bottom, left: i32, ok: bool) {
 	vals: [4]i32
 	count := 0
-	pos := 0
+	pos   := 0
+
 	for pos < len(raw) {
 		for pos < len(raw) && html_is_space(raw[pos]) {
 			pos += 1
 		}
+
 		if pos >= len(raw) {
 			break
 		}
@@ -497,15 +511,18 @@ parse_box_shorthand :: proc "contextless" (raw: []u8) -> (top, right, bottom, le
 			return 0, 0, 0, 0, false
 		}
 		start := pos
+
 		for pos < len(raw) && !html_is_space(raw[pos]) {
 			pos += 1
 		}
+
 		v := parse_px_value(raw[start:pos]) or {
 			return 0, 0, 0, 0, false
 		}
 		vals[count] = v
-		count += 1
+		count      += 1
 	}
+
 	switch count {
 	case 1:
 		return vals[0], vals[0], vals[0], vals[0], true
@@ -544,8 +561,8 @@ border_style_of :: proc "contextless" (raw: []u8) -> (style: Border_Style, ok: b
 	case html_ascii_eq_ci(raw, "none"), html_ascii_eq_ci(raw, "hidden"):
 		return .None, true
 	case html_ascii_eq_ci(raw, "solid"), html_ascii_eq_ci(raw, "dashed"), html_ascii_eq_ci(raw, "dotted"),
-	     html_ascii_eq_ci(raw, "double"), html_ascii_eq_ci(raw, "groove"), html_ascii_eq_ci(raw, "ridge"),
-	     html_ascii_eq_ci(raw, "inset"), html_ascii_eq_ci(raw, "outset"):
+		html_ascii_eq_ci(raw, "double"), html_ascii_eq_ci(raw, "groove"), html_ascii_eq_ci(raw, "ridge"),
+		html_ascii_eq_ci(raw, "inset"), html_ascii_eq_ci(raw, "outset"):
 		return .Solid, true
 	}
 	return {}, false
@@ -561,16 +578,19 @@ border_shorthand_parse :: proc "contextless" (d: ^Css_Declarations, raw: []u8) {
 	color := draw_record.Draw_Color(0)
 	seen_width, seen_style, seen_color := false, false, false
 	pos := 0
+
 	for pos < len(raw) {
 		for pos < len(raw) && html_is_space(raw[pos]) {
 			pos += 1
 		}
+
 		if pos >= len(raw) {
 			break
 		}
 		start := pos
 		// A color of rgb() holds spaces: its part ends at its parenthesis.
 		depth := 0
+
 		for pos < len(raw) && (depth > 0 || !html_is_space(raw[pos])) {
 			if raw[pos] == '(' {
 				depth += 1
@@ -579,6 +599,7 @@ border_shorthand_parse :: proc "contextless" (d: ^Css_Declarations, raw: []u8) {
 			}
 			pos += 1
 		}
+
 		part := raw[start:pos]
 		part_width, is_width := border_width_of(part)
 		part_style, is_style := border_style_of(part)
@@ -594,47 +615,53 @@ border_shorthand_parse :: proc "contextless" (d: ^Css_Declarations, raw: []u8) {
 			return
 		}
 	}
+
 	if !seen_width && !seen_style && !seen_color {
 		return
 	}
 	d.has_border_width = true
-	d.border_width = {.Top = width, .Right = width, .Bottom = width, .Left = width}
+	d.border_width     = {.Top = width, .Right = width, .Bottom = width, .Left = width}
 	d.has_border_style = true
-	d.border_style = style
+	d.border_style     = style
 	d.has_border_color = true
-	d.border_color = color
+	d.border_color     = color
 }
 
 // parse_declarations parses CSS "prop: val; ..." declarations into Css_Declarations.
 parse_declarations :: proc "contextless" (raw: []u8) -> Css_Declarations {
 	d: Css_Declarations
 	pos := 0
+
 	for pos < len(raw) {
 		css_skip_ws_and_comments(raw, &pos)
 		if pos >= len(raw) {
 			break
 		}
 		semi := pos
+
 		for semi < len(raw) && raw[semi] != ';' {
 			semi += 1
 		}
+
 		decl := css_trim(raw[pos:semi])
-		pos = semi + 1
+		pos   = semi + 1
 		if len(decl) == 0 {
 			continue
 		}
 		colon := -1
+
 		for i := 0; i < len(decl); i += 1 {
 			if decl[i] == ':' {
 				colon = i
 				break
 			}
 		}
+
 		if colon <= 0 {
 			continue
 		}
 		prop := css_trim(decl[:colon])
-		val := css_trim(decl[colon + 1:])
+		val  := css_trim(decl[colon + 1:])
 		if len(prop) == 0 || len(val) == 0 {
 			continue
 		}
@@ -642,19 +669,19 @@ parse_declarations :: proc "contextless" (raw: []u8) -> Css_Declarations {
 		switch {
 		case html_ascii_eq_ci(prop, "display"):
 			switch {
-			case html_ascii_eq_ci(val, "block"):              d.has_display = true; d.display = .Block
-			case html_ascii_eq_ci(val, "inline"):             d.has_display = true; d.display = .Inline
-			case html_ascii_eq_ci(val, "flex"):               d.has_display = true; d.display = .Flex
-			case html_ascii_eq_ci(val, "none"):               d.has_display = true; d.display = .None
-			case html_ascii_eq_ci(val, "table"):              d.has_display = true; d.display = .Table
+			case html_ascii_eq_ci(val, "block"): d.has_display = true; d.display = .Block
+			case html_ascii_eq_ci(val, "inline"): d.has_display = true; d.display = .Inline
+			case html_ascii_eq_ci(val, "flex"): d.has_display = true; d.display = .Flex
+			case html_ascii_eq_ci(val, "none"): d.has_display = true; d.display = .None
+			case html_ascii_eq_ci(val, "table"): d.has_display = true; d.display = .Table
 			case html_ascii_eq_ci(val, "table-row-group"), html_ascii_eq_ci(val, "table-header-group"), html_ascii_eq_ci(val, "table-footer-group"):
 				d.has_display = true; d.display = .Table_Row_Group
-			case html_ascii_eq_ci(val, "table-row"):          d.has_display = true; d.display = .Table_Row
-			case html_ascii_eq_ci(val, "table-cell"):         d.has_display = true; d.display = .Table_Cell
+			case html_ascii_eq_ci(val, "table-row"): d.has_display = true; d.display = .Table_Row
+			case html_ascii_eq_ci(val, "table-cell"): d.has_display = true; d.display = .Table_Cell
 			}
 		case html_ascii_eq_ci(prop, "flex-direction"):
 			switch {
-			case html_ascii_eq_ci(val, "row"):    d.has_flex_direction = true; d.flex_direction = .Row
+			case html_ascii_eq_ci(val, "row"): d.has_flex_direction = true; d.flex_direction = .Row
 			case html_ascii_eq_ci(val, "column"): d.has_flex_direction = true; d.flex_direction = .Column
 			}
 		case html_ascii_eq_ci(prop, "text-align"):
@@ -669,17 +696,17 @@ parse_declarations :: proc "contextless" (raw: []u8) -> Css_Declarations {
 		case html_ascii_eq_ci(prop, "gap"):
 			if v, ok := parse_px_value(val); ok && v >= 0 {
 				d.has_gap = true
-				d.gap = v
+				d.gap     = v
 			}
 		case html_ascii_eq_ci(prop, "width"):
 			if v, ok := parse_px_value(val); ok && v >= 0 {
 				d.has_width = true
-				d.width = v
+				d.width     = v
 			}
 		case html_ascii_eq_ci(prop, "height"):
 			if v, ok := parse_px_value(val); ok && v >= 0 {
 				d.has_height = true
-				d.height = v
+				d.height     = v
 			}
 		case html_ascii_eq_ci(prop, "margin"):
 			if mt, mr, mb, ml, ok := parse_box_shorthand(val); ok {
@@ -716,10 +743,10 @@ parse_declarations :: proc "contextless" (raw: []u8) -> Css_Declarations {
 		case html_ascii_eq_ci(prop, "border-width"):
 			if bt, br, bb, bl, ok := parse_box_shorthand(val); ok && bt >= 0 && br >= 0 && bb >= 0 && bl >= 0 {
 				d.has_border_width = true
-				d.border_width = {.Top = bt, .Right = br, .Bottom = bb, .Left = bl}
+				d.border_width     = {.Top = bt, .Right = br, .Bottom = bb, .Left = bl}
 			} else if width, width_ok := border_width_of(val); width_ok {
 				d.has_border_width = true
-				d.border_width = {.Top = width, .Right = width, .Bottom = width, .Left = width}
+				d.border_width     = {.Top = width, .Right = width, .Bottom = width, .Left = width}
 			}
 		case html_ascii_eq_ci(prop, "border-style"):
 			if style, ok := border_style_of(val); ok { d.has_border_style = true; d.border_style = style }
@@ -732,10 +759,11 @@ parse_declarations :: proc "contextless" (raw: []u8) -> Css_Declarations {
 		case html_ascii_eq_ci(prop, "font-size"):
 			if v, ok := parse_px_value(val); ok && v >= 4 && v <= 128 {
 				d.has_font_size = true
-				d.font_size = v
+				d.font_size     = v
 			}
 		}
 	}
+
 	return d
 }
 
@@ -771,8 +799,9 @@ parse_selector :: proc "contextless" (sheet: ^Css_Stylesheet, raw: []u8) -> Css_
 		return {}
 	}
 	ids, classes, tags: u32
-	pos := 0
+	pos     := 0
 	pending := Css_Combinator.Descendant
+
 	for {
 		if int(selector.compound_count) >= MAX_COMPOUNDS_PER_SELECTOR {
 			return {}
@@ -780,29 +809,34 @@ parse_selector :: proc "contextless" (sheet: ^Css_Stylesheet, raw: []u8) -> Css_
 		compound: Css_Compound
 		named := false
 		if s[pos] == '*' {
-			pos += 1
+			pos  += 1
 			named = true
 		} else if html_is_alpha(s[pos]) {
 			start := pos
+
 			for pos < len(s) && html_is_tag_char(s[pos]) {
 				pos += 1
 			}
+
 			tag := tag_from_name(s[start:pos])
 			if tag == .Unknown {
 				return {}
 			}
 			compound.has_tag = true
-			compound.tag = tag
+			compound.tag     = tag
 			tags += 1
 			named = true
 		}
+
 		for pos < len(s) && (s[pos] == '.' || s[pos] == '#') {
-			kind := s[pos]
-			pos += 1
+			kind  := s[pos]
+			pos   += 1
 			start := pos
+
 			for pos < len(s) && html_is_tag_char(s[pos]) {
 				pos += 1
 			}
+
 			name := css_name_store(sheet, s[start:pos]) or {
 				return {}
 			}
@@ -819,11 +853,12 @@ parse_selector :: proc "contextless" (sheet: ^Css_Stylesheet, raw: []u8) -> Css_
 					return {}
 				}
 				compound.has_id = true
-				compound.id = name
+				compound.id     = name
 				ids += 1
 			}
 			named = true
 		}
+
 		if !named {
 			return {}
 		}
@@ -833,18 +868,22 @@ parse_selector :: proc "contextless" (sheet: ^Css_Stylesheet, raw: []u8) -> Css_
 		selector.compounds[selector.compound_count] = compound
 		selector.compound_count += 1
 		spaced := false
+
 		for pos < len(s) && html_is_space(s[pos]) {
-			pos += 1
+			pos   += 1
 			spaced = true
 		}
+
 		if pos >= len(s) {
 			break
 		}
 		if s[pos] == '>' {
 			pos += 1
+
 			for pos < len(s) && html_is_space(s[pos]) {
 				pos += 1
 			}
+
 			if pos >= len(s) {
 				return {}
 			}
@@ -855,8 +894,9 @@ parse_selector :: proc "contextless" (sheet: ^Css_Stylesheet, raw: []u8) -> Css_
 			return {}
 		}
 	}
+
 	selector.specificity = min(ids, 255) << 16 | min(classes, 255) << 8 | min(tags, 255)
-	selector.valid = true
+	selector.valid       = true
 	return selector
 }
 
@@ -865,38 +905,46 @@ parse_selector :: proc "contextless" (sheet: ^Css_Stylesheet, raw: []u8) -> Css_
 // as CSS says.
 parse_stylesheet :: proc "contextless" (sheet: ^Css_Stylesheet, css: []u8) {
 	pos := 0
+
 	for pos < len(css) {
 		css_skip_ws_and_comments(css, &pos)
 		if pos >= len(css) {
 			break
 		}
 		brace_open := pos
+
 		for brace_open < len(css) && css[brace_open] != '{' {
 			brace_open += 1
 		}
+
 		if brace_open >= len(css) {
 			break
 		}
 		sel_text := css[pos:brace_open]
-		pos = brace_open + 1
+		pos       = brace_open + 1
 		brace_close := pos
+
 		for brace_close < len(css) && css[brace_close] != '}' {
 			brace_close += 1
 		}
+
 		decl_text := css[pos:brace_close]
-		pos = brace_close + 1 if brace_close < len(css) else len(css)
+		pos        = brace_close + 1 if brace_close < len(css) else len(css)
 
 		names_before := sheet.name_count
 		rule: Css_Rule
 		rule.order = sheet.rule_count
 		rule.decls = parse_declarations(decl_text)
-		valid := true
-		sp := 0
+		valid     := true
+		sp        := 0
+
 		for sp <= len(sel_text) {
 			c := sp
+
 			for c < len(sel_text) && sel_text[c] != ',' {
 				c += 1
 			}
+
 			parsed := parse_selector(sheet, sel_text[sp:c])
 			if !parsed.valid || int(rule.selector_count) >= MAX_SELECTORS_PER_RULE {
 				valid = false
@@ -906,6 +954,7 @@ parse_stylesheet :: proc "contextless" (sheet: ^Css_Stylesheet, css: []u8) {
 			rule.selector_count += 1
 			sp = c + 1
 		}
+
 		if !valid || rule.selector_count == 0 {
 			sheet.name_count = names_before
 			continue
@@ -925,6 +974,7 @@ parse_document_styles :: proc "contextless" (tree: ^Dom_Tree, sheet: ^Css_Styles
 		n := &tree.nodes[i]
 		if n.kind == .Element && n.tag == .Style {
 			child := n.first_child
+
 			for child != NO_NODE {
 				if tree.nodes[child].kind == .Text {
 					parse_stylesheet(sheet, dom_node_text(tree, child))
@@ -942,11 +992,11 @@ ua_default_style :: proc "contextless" (tag: Html_Tag, parent_style: ^Computed_S
 	s := Computed_Style {
 		display        = .Block,
 		flex_direction = .Row,
-		color          = parent_style.color if parent_style != nil else DEFAULT_TEXT_COLOR,
-		font_size      = parent_style.font_size if parent_style != nil else DEFAULT_FONT_SIZE,
-		text_align     = parent_style.text_align if parent_style != nil else .Left,
-		border_width   = {.Top = DEFAULT_BORDER_WIDTH, .Right = DEFAULT_BORDER_WIDTH, .Bottom = DEFAULT_BORDER_WIDTH, .Left = DEFAULT_BORDER_WIDTH},
-		border_style   = .None,
+		color        = parent_style.color if parent_style != nil else DEFAULT_TEXT_COLOR,
+		font_size    = parent_style.font_size if parent_style != nil else DEFAULT_FONT_SIZE,
+		text_align   = parent_style.text_align if parent_style != nil else .Left,
+		border_width = {.Top = DEFAULT_BORDER_WIDTH, .Right = DEFAULT_BORDER_WIDTH, .Bottom = DEFAULT_BORDER_WIDTH, .Left = DEFAULT_BORDER_WIDTH},
+		border_style = .None,
 	}
 	switch tag {
 	case .Head, .Title, .Meta, .Link, .Style, .Script, .Base:
@@ -954,7 +1004,7 @@ ua_default_style :: proc "contextless" (tag: Html_Tag, parent_style: ^Computed_S
 	case .Span, .A, .Strong, .Em, .Code, .Label, .Button, .Img, .Input, .Br, .B, .I, .U, .S, .Textarea:
 		s.display = .Inline
 	case .Small:
-		s.display = .Inline
+		s.display   = .Inline
 		s.font_size = max(i32(4), s.font_size * 5 / 6)
 	case .H1:
 		s.font_size = 32
@@ -980,10 +1030,10 @@ ua_default_style :: proc "contextless" (tag: Html_Tag, parent_style: ^Computed_S
 	case .Dd:
 		s.margin_left = 40
 	case .Blockquote:
-		s.margin_left = 40
+		s.margin_left  = 40
 		s.margin_right = 40
 	case .Unknown, .Html, .Body, .Div, .P, .H4, .H5, .H6, .Ul, .Ol, .Li, .Header, .Footer,
-	     .Main, .Nav, .Section, .Article, .Form, .Hr, .Pre, .Dl, .Dt:
+		.Main, .Nav, .Section, .Article, .Form, .Hr, .Pre, .Dl, .Dt:
 	}
 	return s
 }
@@ -1021,11 +1071,13 @@ compound_matches :: proc "contextless" (tree: ^Dom_Tree, sheet: ^Css_Stylesheet,
 	if compound.has_tag && node.tag != compound.tag {
 		return false
 	}
+
 	for class_name in compound.classes[:compound.class_count] {
 		if !dom_node_has_class(tree, node_idx, css_name_bytes(sheet, class_name)) {
 			return false
 		}
 	}
+
 	if compound.has_id {
 		id_value, has_id := dom_node_attr(tree, node_idx, "id")
 		if !has_id || string(id_value) != string(css_name_bytes(sheet, compound.id)) {
@@ -1054,26 +1106,31 @@ selector_matches :: proc "contextless" (tree: ^Dom_Tree, sheet: ^Css_Stylesheet,
 	}
 	// path[0] is the node, path[i] its ancestor i levels up.
 	path: [SELECTOR_ANCESTOR_LIMIT + 1]u32
-	path[0] = node_idx
+	path[0]     = node_idx
 	path_count := 1
-	ancestor := tree.nodes[node_idx].parent
+	ancestor   := tree.nodes[node_idx].parent
+
 	for ancestor != NO_NODE && path_count < len(path) {
 		path[path_count] = ancestor
-		path_count += 1
-		ancestor = tree.nodes[ancestor].parent
+		path_count      += 1
+		ancestor         = tree.nodes[ancestor].parent
 	}
+
 	// matched[i]: the compounds 0 .. k match with compound k at path[i].
 	previous, current: [SELECTOR_ANCESTOR_LIMIT + 1]bool
-	for i in 1 ..< path_count {
+
+	for i in 1..<path_count {
 		previous[i] = compound_matches(tree, sheet, path[i], &selector.compounds[0])
 	}
-	for k in 1 ..= last {
-		lowest := 0 if k == last else 1
+
+	for k in 1..=last {
+		lowest     := 0 if k == last else 1
 		combinator := selector.combinators[k - 1]
-		above := false // Some j > i has previous[j].
+		above      := false // Some j > i has previous[j].
+
 		for i := path_count - 1; i >= lowest; i -= 1 {
 			current[i] = false
-			related := false
+			related   := false
 			switch combinator {
 			case .Child:
 				related = i + 1 < path_count && previous[i + 1]
@@ -1085,12 +1142,14 @@ selector_matches :: proc "contextless" (tree: ^Dom_Tree, sheet: ^Css_Stylesheet,
 			}
 			above ||= previous[i]
 		}
+
 		if k == last {
 			return current[0]
 		}
-		previous = current
+		previous    = current
 		previous[0] = false
 	}
+
 	return false
 }
 
@@ -1111,35 +1170,36 @@ resolve_styles :: proc "contextless" (tree: ^Dom_Tree, sheet: ^Css_Stylesheet, s
 			styles_out[i] = Computed_Style {
 				display        = .Block,
 				flex_direction = .Row,
-				color          = DEFAULT_TEXT_COLOR,
-				font_size      = DEFAULT_FONT_SIZE,
-				text_align     = .Left,
-				border_style   = .None,
+				color        = DEFAULT_TEXT_COLOR,
+				font_size    = DEFAULT_FONT_SIZE,
+				text_align   = .Left,
+				border_style = .None,
 			}
 			continue
 		case .Text:
 			styles_out[i] = Computed_Style {
 				display        = .Inline,
 				flex_direction = .Row,
-				color          = parent_style.color if parent_style != nil else DEFAULT_TEXT_COLOR,
-				font_size      = parent_style.font_size if parent_style != nil else DEFAULT_FONT_SIZE,
-				text_align     = parent_style.text_align if parent_style != nil else .Left,
-				border_style   = .None,
+				color        = parent_style.color if parent_style != nil else DEFAULT_TEXT_COLOR,
+				font_size    = parent_style.font_size if parent_style != nil else DEFAULT_FONT_SIZE,
+				text_align   = parent_style.text_align if parent_style != nil else .Left,
+				border_style = .None,
 			}
 			continue
 		case .Comment, .Doctype:
-			styles_out[i] = Computed_Style{display = .None, flex_direction = .Row, text_align = .Left, border_style = .None}
+			styles_out[i] = Computed_Style {display = .None, flex_direction = .Row, text_align = .Left, border_style = .None}
 			continue
 		case .Element:
 		}
 
-		st := ua_default_style(n.tag, parent_style)
+		st     := ua_default_style(n.tag, parent_style)
 		mcount := 0
 		if sheet != nil {
 			for r := 0; r < int(sheet.rule_count); r += 1 {
 				rule := &sheet.rules[r]
 				best_spec: u32 = 0
-				matched := false
+				matched       := false
+
 				for s := 0; s < int(rule.selector_count); s += 1 {
 					if selector_matches(tree, sheet, u32(i), &rule.selectors[s]) {
 						if !matched || rule.selectors[s].specificity > best_spec {
@@ -1148,9 +1208,10 @@ resolve_styles :: proc "contextless" (tree: ^Dom_Tree, sheet: ^Css_Stylesheet, s
 						matched = true
 					}
 				}
+
 				if matched {
-					matches[mcount] = Matched_Rule{rule_idx = u32(r), specificity = best_spec, order = rule.order}
-					mcount += 1
+					matches[mcount] = Matched_Rule {rule_idx = u32(r), specificity = best_spec, order = rule.order}
+					mcount         += 1
 				}
 			}
 		}
@@ -1158,13 +1219,16 @@ resolve_styles :: proc "contextless" (tree: ^Dom_Tree, sheet: ^Css_Stylesheet, s
 		// Insertion sort matched rules by ascending (specificity, order).
 		for a := 1; a < mcount; a += 1 {
 			key := matches[a]
-			b := a - 1
+			b   := a - 1
+
 			for b >= 0 && (matches[b].specificity > key.specificity || (matches[b].specificity == key.specificity && matches[b].order > key.order)) {
 				matches[b + 1] = matches[b]
 				b -= 1
 			}
+
 			matches[b + 1] = key
 		}
+
 		for m := 0; m < mcount; m += 1 {
 			apply_declarations(&st, &sheet.rules[matches[m].rule_idx].decls)
 		}
@@ -1206,7 +1270,7 @@ layout_alloc_box :: proc "contextless" (layout: ^Layout_Tree, parent_box: u32, n
 		p := &layout.boxes[parent_box]
 		if p.first_child == NO_NODE {
 			p.first_child = idx
-			p.last_child = idx
+			p.last_child  = idx
 		} else {
 			layout.boxes[p.last_child].next_sibling = idx
 			p.last_child = idx
@@ -1228,6 +1292,7 @@ is_whitespace_only :: proc "contextless" (text: []u8) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -1236,12 +1301,13 @@ shift_subtree :: proc "contextless" (layout: ^Layout_Tree, box_idx: u32, dx, dy:
 	if box_idx == NO_NODE || depth > MAX_DOM_DEPTH {
 		return
 	}
-	b := &layout.boxes[box_idx]
+	b   := &layout.boxes[box_idx]
 	b.x += dx
 	b.y += dy
 	b.content_x += dx
 	b.content_y += dy
-	child := b.first_child
+	child       := b.first_child
+
 	for child != NO_NODE {
 		shift_subtree(layout, child, dx, dy, depth + 1)
 		child = layout.boxes[child].next_sibling
@@ -1269,6 +1335,7 @@ line_align :: proc "contextless" (layout: ^Layout_Tree, align: Text_Align, first
 		return
 	}
 	box := first
+
 	for box != NO_NODE && box != stop {
 		shift_subtree(layout, box, dx, 0, 0)
 		box = layout.boxes[box].next_sibling
@@ -1291,7 +1358,7 @@ preferred_width :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style
 	if depth > MAX_DOM_DEPTH {
 		return 0
 	}
-	st := &styles[node_idx]
+	st   := &styles[node_idx]
 	node := &tree.nodes[node_idx]
 	if st.display == .None {
 		return 0
@@ -1307,15 +1374,16 @@ preferred_width :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style
 	if st.has_width {
 		return i32(clamp(i64(st.width) + margins, 0, MAX_LAYOUT_COORD))
 	}
-	frame := i64(st.padding_left) + i64(st.padding_right) + i64(st.border_width[.Left]) + i64(st.border_width[.Right])
-	in_a_row := st.display == .Table_Row || st.display == .Flex && st.flex_direction == .Row
-	line: i64 = 0
+	frame      := i64(st.padding_left) + i64(st.padding_right) + i64(st.border_width[.Left]) + i64(st.border_width[.Right])
+	in_a_row   := st.display == .Table_Row || st.display == .Flex && st.flex_direction == .Row
+	line: i64   = 0
 	widest: i64 = 0
-	items := 0
-	child := node.first_child
+	items      := 0
+	child      := node.first_child
+
 	for child != NO_NODE {
 		if node_visible_in_flow(tree, styles, child) {
-			width := i64(preferred_width(tree, styles, child, depth + 1))
+			width      := i64(preferred_width(tree, styles, child, depth + 1))
 			child_node := &tree.nodes[child]
 			switch {
 			case in_a_row:
@@ -1325,17 +1393,18 @@ preferred_width :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style
 				line += width
 			case child_node.kind == .Element && child_node.tag == .Br:
 				widest = max(widest, line)
-				line = 0
+				line   = 0
 			case styles[child].display == .Inline:
 				line += width
 			case:
 				widest = max(widest, line, width)
-				line = 0
+				line   = 0
 			}
 			items += 1
 		}
 		child = tree.nodes[child].next_sibling
 	}
+
 	widest = max(widest, line)
 	return i32(clamp(widest + frame + margins, 0, MAX_LAYOUT_COORD))
 }
@@ -1345,7 +1414,8 @@ preferred_width :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style
 @(private = "file")
 table_row_measure :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, row: u32, preferred: ^[TABLE_COLUMN_CAPACITY]i32, column_count: ^int, depth: int) {
 	column := 0
-	cell := tree.nodes[row].first_child
+	cell   := tree.nodes[row].first_child
+
 	for cell != NO_NODE && column < TABLE_COLUMN_CAPACITY {
 		if node_visible_in_flow(tree, styles, cell) {
 			preferred[column] = max(preferred[column], preferred_width(tree, styles, cell, depth + 1))
@@ -1353,6 +1423,7 @@ table_row_measure :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Sty
 		}
 		cell = tree.nodes[cell].next_sibling
 	}
+
 	column_count^ = max(column_count^, column)
 }
 
@@ -1370,33 +1441,37 @@ table_row_lay_out :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Sty
 	}
 	x := left
 	row_height: i32 = 0
-	column := 0
+	column         := 0
 	cell := tree.nodes[row].first_child
+
 	for cell != NO_NODE && column < column_count {
 		if node_visible_in_flow(tree, styles, cell) {
 			cell_box := layout_node(tree, styles, layout, cell, row_box, x, top, widths[column], false, depth + 1)
 			if cell_box != NO_NODE {
-				b := &layout.boxes[cell_box]
+				b         := &layout.boxes[cell_box]
 				row_height = max(row_height, b.style.margin_top + b.height + b.style.margin_bottom)
 			}
-			x += widths[column]
+			x      += widths[column]
 			column += 1
 		}
 		cell = tree.nodes[cell].next_sibling
 	}
+
 	child := layout.boxes[row_box].first_child
+
 	for child != NO_NODE {
 		b := &layout.boxes[child]
 		if !b.is_text {
 			target := row_height - b.style.margin_top - b.style.margin_bottom
 			if target > b.height {
-				frame_vertical := b.style.padding_top + b.style.padding_bottom + b.style.border_width[.Top] + b.style.border_width[.Bottom]
-				b.height = target
+				frame_vertical  := b.style.padding_top + b.style.padding_bottom + b.style.border_width[.Top] + b.style.border_width[.Bottom]
+				b.height         = target
 				b.content_height = max(i32(0), target - frame_vertical)
 			}
 		}
 		child = b.next_sibling
 	}
+
 	r := &layout.boxes[row_box]
 	r.x, r.y, r.width, r.height = left, top, x - left, row_height
 	r.content_x, r.content_y, r.content_width, r.content_height = left, top, x - left, row_height
@@ -1411,11 +1486,13 @@ table_row_lay_out :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Sty
 layout_table :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, layout: ^Layout_Tree, node_idx: u32, table_box: u32, left, top, inner_width: i32, fixed_width: bool, depth: int) -> (used_width, used_height: i32) {
 	preferred: [TABLE_COLUMN_CAPACITY]i32
 	column_count := 0
-	child := tree.nodes[node_idx].first_child
+	child        := tree.nodes[node_idx].first_child
+
 	for child != NO_NODE {
 		switch styles[child].display {
 		case .Table_Row_Group:
 			row := tree.nodes[child].first_child
+
 			for row != NO_NODE {
 				if styles[row].display == .Table_Row {
 					table_row_measure(tree, styles, row, &preferred, &column_count, depth + 1)
@@ -1428,13 +1505,16 @@ layout_table :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, l
 		}
 		child = tree.nodes[child].next_sibling
 	}
+
 	widths: [TABLE_COLUMN_CAPACITY]i32
 	total: i64 = 0
-	for column in 0 ..< column_count {
+
+	for column in 0..<column_count {
 		total += i64(preferred[column])
 	}
+
 	if total > i64(inner_width) && total > 0 {
-		for column in 0 ..< column_count {
+		for column in 0..<column_count {
 			widths[column] = i32(i64(preferred[column]) * i64(inner_width) / total)
 		}
 	} else {
@@ -1442,19 +1522,24 @@ layout_table :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, l
 		if fixed_width && column_count > 0 && total < i64(inner_width) {
 			extra := inner_width - i32(total)
 			share := extra / i32(column_count)
-			for column in 0 ..< column_count {
+
+			for column in 0..<column_count {
 				widths[column] += share
 			}
+
 			widths[column_count - 1] += extra - share * i32(column_count)
 		}
 	}
 	table_width: i32 = 0
-	for column in 0 ..< column_count {
+
+	for column in 0..<column_count {
 		table_width += widths[column]
 	}
-	cursor_y := top
+
+	cursor_y  := top
 	used_width = table_width
-	child = tree.nodes[node_idx].first_child
+	child      = tree.nodes[node_idx].first_child
+
 	for child != NO_NODE {
 		if !node_visible_in_flow(tree, styles, child) {
 			child = tree.nodes[child].next_sibling
@@ -1467,19 +1552,21 @@ layout_table :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, l
 				break
 			}
 			group_top := cursor_y
-			row := tree.nodes[child].first_child
+			row       := tree.nodes[child].first_child
+
 			for row != NO_NODE {
 				if styles[row].display == .Table_Row {
 					cursor_y = table_row_lay_out(tree, styles, layout, row, group_box, left, cursor_y, &widths, column_count, depth + 2)
 				} else if node_visible_in_flow(tree, styles, row) && depth + 2 <= MAX_DOM_DEPTH {
 					other := layout_node(tree, styles, layout, row, group_box, left, cursor_y, table_width, false, depth + 2)
 					if other != NO_NODE {
-						b := &layout.boxes[other]
+						b        := &layout.boxes[other]
 						cursor_y += b.style.margin_top + b.height + b.style.margin_bottom
 					}
 				}
 				row = tree.nodes[row].next_sibling
 			}
+
 			g := &layout.boxes[group_box]
 			g.x, g.y, g.width, g.height = left, group_top, table_width, cursor_y - group_top
 			g.content_x, g.content_y, g.content_width, g.content_height = left, group_top, table_width, cursor_y - group_top
@@ -1490,13 +1577,14 @@ layout_table :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, l
 			// its rows: a block across the table.
 			other := layout_node(tree, styles, layout, child, table_box, left, cursor_y, max(table_width, inner_width), false, depth + 1)
 			if other != NO_NODE {
-				b := &layout.boxes[other]
-				cursor_y += b.style.margin_top + b.height + b.style.margin_bottom
+				b         := &layout.boxes[other]
+				cursor_y  += b.style.margin_top + b.height + b.style.margin_bottom
 				used_width = max(used_width, b.style.margin_left + b.width + b.style.margin_right)
 			}
 		}
 		child = tree.nodes[child].next_sibling
 	}
+
 	return used_width, cursor_y - top
 }
 
@@ -1506,7 +1594,7 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 		return NO_NODE
 	}
 	node := &tree.nodes[node_idx]
-	st := styles[node_idx]
+	st   := styles[node_idx]
 	if st.display == .None || node.kind == .Comment || node.kind == .Doctype {
 		return NO_NODE
 	}
@@ -1524,17 +1612,17 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 		h := max(i32(4), st.font_size)
 		if avail_width > 0 && w > avail_width {
 			lines := (w + avail_width - 1) / avail_width
-			w = avail_width
-			h = i32(min(i64(lines) * i64(max(i32(4), st.font_size)), MAX_LAYOUT_COORD))
+			w      = avail_width
+			h      = i32(min(i64(lines) * i64(max(i32(4), st.font_size)), MAX_LAYOUT_COORD))
 		}
-		b := &layout.boxes[bidx]
-		b.x = origin_x
-		b.y = origin_y
-		b.width = w
+		b       := &layout.boxes[bidx]
+		b.x      = origin_x
+		b.y      = origin_y
+		b.width  = w
 		b.height = h
-		b.content_x = origin_x
-		b.content_y = origin_y
-		b.content_width = w
+		b.content_x      = origin_x
+		b.content_y      = origin_y
+		b.content_width  = w
 		b.content_height = h
 		return bidx
 	}
@@ -1544,14 +1632,14 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 		return NO_NODE
 	}
 
-	box_x := origin_x + st.margin_left
-	box_y := origin_y + st.margin_top
-	frame_left := st.padding_left + st.border_width[.Left]
-	frame_right := st.padding_right + st.border_width[.Right]
-	frame_top := st.padding_top + st.border_width[.Top]
+	box_x        := origin_x + st.margin_left
+	box_y        := origin_y + st.margin_top
+	frame_left   := st.padding_left + st.border_width[.Left]
+	frame_right  := st.padding_right + st.border_width[.Right]
+	frame_top    := st.padding_top + st.border_width[.Top]
 	frame_bottom := st.padding_bottom + st.border_width[.Bottom]
 	frame_horizontal := frame_left + frame_right
-	frame_vertical := frame_top + frame_bottom
+	frame_vertical   := frame_top + frame_bottom
 
 	border_w: i32
 	if st.has_width {
@@ -1560,8 +1648,8 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 		border_w = max(i32(0), avail_width - st.margin_left - st.margin_right)
 	}
 	inner_w := max(i32(0), border_w - frame_horizontal)
-	cx := box_x + frame_left
-	cy := box_y + frame_top
+	cx      := box_x + frame_left
+	cy      := box_y + frame_top
 	shrinks := !st.has_width && (shrink_to_fit || st.display == .Inline || st.display == .Table)
 
 	used_w: i32 = 0
@@ -1570,10 +1658,11 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 	switch st.display {
 	case .Flex:
 		if st.flex_direction == .Row {
-			cursor_x := cx
+			cursor_x        := cx
 			max_child_h: i32 = 0
-			visible_count := 0
+			visible_count   := 0
 			child := node.first_child
+
 			for child != NO_NODE {
 				if !node_visible_in_flow(tree, styles, child) {
 					child = tree.nodes[child].next_sibling
@@ -1583,11 +1672,11 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 					cursor_x += st.gap
 				}
 				rem_w := max(i32(0), (cx + inner_w) - cursor_x)
-				cb := layout_node(tree, styles, layout, child, bidx, cursor_x, cy, rem_w, true, depth + 1)
+				cb    := layout_node(tree, styles, layout, child, bidx, cursor_x, cy, rem_w, true, depth + 1)
 				if cb != NO_NODE {
-					cbox := &layout.boxes[cb]
-					outer_w := cbox.style.margin_left + cbox.width + cbox.style.margin_right
-					outer_h := cbox.style.margin_top + cbox.height + cbox.style.margin_bottom
+					cbox     := &layout.boxes[cb]
+					outer_w  := cbox.style.margin_left + cbox.width + cbox.style.margin_right
+					outer_h  := cbox.style.margin_top + cbox.height + cbox.style.margin_bottom
 					cursor_x += outer_w
 					if outer_h > max_child_h {
 						max_child_h = outer_h
@@ -1596,13 +1685,15 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 				}
 				child = tree.nodes[child].next_sibling
 			}
+
 			used_w = cursor_x - cx
 			used_h = max_child_h
 		} else {
-			cursor_y := cy
+			cursor_y        := cy
 			max_child_w: i32 = 0
-			visible_count := 0
+			visible_count   := 0
 			child := node.first_child
+
 			for child != NO_NODE {
 				if !node_visible_in_flow(tree, styles, child) {
 					child = tree.nodes[child].next_sibling
@@ -1613,9 +1704,9 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 				}
 				cb := layout_node(tree, styles, layout, child, bidx, cx, cursor_y, inner_w, false, depth + 1)
 				if cb != NO_NODE {
-					cbox := &layout.boxes[cb]
-					outer_w := cbox.style.margin_left + cbox.width + cbox.style.margin_right
-					outer_h := cbox.style.margin_top + cbox.height + cbox.style.margin_bottom
+					cbox     := &layout.boxes[cb]
+					outer_w  := cbox.style.margin_left + cbox.width + cbox.style.margin_right
+					outer_h  := cbox.style.margin_top + cbox.height + cbox.style.margin_bottom
 					cursor_y += outer_h
 					if outer_w > max_child_w {
 						max_child_w = outer_w
@@ -1624,6 +1715,7 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 				}
 				child = tree.nodes[child].next_sibling
 			}
+
 			used_w = max_child_w
 			used_h = cursor_y - cy
 		}
@@ -1632,16 +1724,17 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 	case .Block, .Inline, .Table_Row_Group, .Table_Row, .Table_Cell, .None:
 		// Block or inline flow with line wrapping. A part of a table outside
 		// a table is a block.
-		align := st.text_align if !shrinks else .Left
-		cursor_y := cy
-		line_x := cx
+		align      := st.text_align if !shrinks else .Left
+		cursor_y   := cy
+		line_x     := cx
 		line_h: i32 = 0
 		line_first := NO_NODE
 		max_line_w: i32 = 0
 
 		child := node.first_child
+
 		for child != NO_NODE {
-			cn := &tree.nodes[child]
+			cn  := &tree.nodes[child]
 			cst := styles[child]
 			if cst.display == .None {
 				child = cn.next_sibling
@@ -1649,12 +1742,12 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 			}
 			if cn.kind == .Element && cn.tag == .Br {
 				line_align(layout, align, line_first, NO_NODE, line_x - cx, inner_w)
-				cursor_y += max(line_h, max(i32(4), st.font_size))
+				cursor_y  += max(line_h, max(i32(4), st.font_size))
 				max_line_w = max(max_line_w, line_x - cx)
-				line_x = cx
-				line_h = 0
+				line_x     = cx
+				line_h     = 0
 				line_first = NO_NODE
-				child = cn.next_sibling
+				child      = cn.next_sibling
 				continue
 			}
 			if cst.display == .Inline {
@@ -1663,21 +1756,21 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 					continue
 				}
 				rem_w := max(i32(0), (cx + inner_w) - line_x)
-				cb := layout_node(tree, styles, layout, child, bidx, line_x, cursor_y, inner_w, true, depth + 1)
+				cb    := layout_node(tree, styles, layout, child, bidx, line_x, cursor_y, inner_w, true, depth + 1)
 				if cb != NO_NODE {
-					cbox := &layout.boxes[cb]
+					cbox    := &layout.boxes[cb]
 					outer_w := cbox.style.margin_left + cbox.width + cbox.style.margin_right
 					outer_h := cbox.style.margin_top + cbox.height + cbox.style.margin_bottom
 					// Wrap to next line if this inline item overflows current line and line is non-empty.
 					if line_x > cx && outer_w > rem_w && inner_w > 0 {
 						line_align(layout, align, line_first, cb, line_x - cx, inner_w)
 						max_line_w = max(max_line_w, line_x - cx)
-						cursor_y += max(line_h, max(i32(4), st.font_size))
-						dx := cx - line_x
-						dy := cursor_y - (cbox.y - cbox.style.margin_top)
+						cursor_y  += max(line_h, max(i32(4), st.font_size))
+						dx        := cx - line_x
+						dy        := cursor_y - (cbox.y - cbox.style.margin_top)
 						shift_subtree(layout, cb, dx, dy, 0)
-						line_x = cx + outer_w
-						line_h = outer_h
+						line_x     = cx + outer_w
+						line_h     = outer_h
 						line_first = cb
 					} else {
 						if line_first == NO_NODE {
@@ -1694,16 +1787,16 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 				if line_x > cx || line_h > 0 {
 					line_align(layout, align, line_first, NO_NODE, line_x - cx, inner_w)
 					max_line_w = max(max_line_w, line_x - cx)
-					cursor_y += line_h
-					line_x = cx
-					line_h = 0
+					cursor_y  += line_h
+					line_x     = cx
+					line_h     = 0
 				}
 				line_first = NO_NODE
-				cb := layout_node(tree, styles, layout, child, bidx, cx, cursor_y, inner_w, false, depth + 1)
+				cb        := layout_node(tree, styles, layout, child, bidx, cx, cursor_y, inner_w, false, depth + 1)
 				if cb != NO_NODE {
-					cbox := &layout.boxes[cb]
-					outer_w := cbox.style.margin_left + cbox.width + cbox.style.margin_right
-					outer_h := cbox.style.margin_top + cbox.height + cbox.style.margin_bottom
+					cbox     := &layout.boxes[cb]
+					outer_w  := cbox.style.margin_left + cbox.width + cbox.style.margin_right
+					outer_h  := cbox.style.margin_top + cbox.height + cbox.style.margin_bottom
 					cursor_y += outer_h
 					if outer_w > max_line_w {
 						max_line_w = outer_w
@@ -1716,7 +1809,7 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 		if line_x > cx || line_h > 0 {
 			line_align(layout, align, line_first, NO_NODE, line_x - cx, inner_w)
 			max_line_w = max(max_line_w, line_x - cx)
-			cursor_y += line_h
+			cursor_y  += line_h
 		}
 		used_w = max_line_w
 		used_h = cursor_y - cy
@@ -1728,14 +1821,14 @@ layout_node :: proc "contextless" (tree: ^Dom_Tree, styles: []Computed_Style, la
 	}
 	final_h := st.height if st.has_height else (used_h + frame_vertical)
 
-	b := &layout.boxes[bidx]
-	b.x = box_x
-	b.y = box_y
-	b.width = max(i32(0), final_w)
+	b       := &layout.boxes[bidx]
+	b.x      = box_x
+	b.y      = box_y
+	b.width  = max(i32(0), final_w)
 	b.height = max(i32(0), final_h)
-	b.content_x = cx
-	b.content_y = cy
-	b.content_width = max(i32(0), b.width - frame_horizontal)
+	b.content_x      = cx
+	b.content_y      = cy
+	b.content_width  = max(i32(0), b.width - frame_horizontal)
 	b.content_height = max(i32(0), b.height - frame_vertical)
 	return bidx
 }
@@ -1747,7 +1840,7 @@ layout_tree_clear :: proc "contextless" (layout: ^Layout_Tree) {
 	zero_entries(layout.node_styles, int(layout.styled_count))
 	zero_entries(layout.boxes, int(layout.box_count))
 	zero_entries(layout.matched, int(layout.matched_count))
-	layout^ = {node_styles = layout.node_styles, boxes = layout.boxes, matched = layout.matched, grow = layout.grow, grow_data = layout.grow_data}
+	layout^         = {node_styles = layout.node_styles, boxes = layout.boxes, matched = layout.matched, grow = layout.grow, grow_data = layout.grow_data}
 	layout.root_box = NO_NODE
 }
 
@@ -1759,14 +1852,14 @@ compute_layout :: proc "contextless" (tree: ^Dom_Tree, sheet: ^Css_Stylesheet, v
 	}
 	// The styles of each node and the work of the cascade: with no room
 	// for them, there is no layout, and the tree says that it is cut.
-	rules := sheet != nil ? int(sheet.rule_count) : 0
+	rules := sheet != nil ?int(sheet.rule_count): 0
 	if !layout_room(layout_out, .Styles, int(tree.node_count)) || !layout_room(layout_out, .Matched, max(rules, 1)) {
 		return
 	}
 	layout_out.styled_count, layout_out.matched_count = tree.node_count, u32(max(rules, 1))
 	resolve_styles(tree, sheet, layout_out.node_styles, layout_out.matched)
 	vw := max(i32(0), min(viewport_width, MAX_LAYOUT_COORD))
-	_ = viewport_height
+	_   = viewport_height
 	layout_out.root_box = layout_node(tree, layout_out.node_styles, layout_out, 0, NO_NODE, 0, 0, vw, false, 0)
 }
 
@@ -1782,6 +1875,7 @@ layout_find_box_by_id :: proc "contextless" (tree: ^Dom_Tree, layout: ^Layout_Tr
 			return u32(i), true
 		}
 	}
+
 	return NO_NODE, false
 }
 
@@ -1804,7 +1898,7 @@ emit_rectangle :: proc "contextless" (records_out: []draw_record.Draw_Record, re
 		return
 	}
 	records_out[rec_count^] = draw_record.record_of(
-		draw_record.Draw_Rectangle{color = color},
+		draw_record.Draw_Rectangle {color = color},
 		element,
 		draw_record.units_of_pixels(int(left)),
 		draw_record.units_of_pixels(int(top)),
@@ -1824,9 +1918,9 @@ emit_box_paint :: proc "contextless" (tree: ^Dom_Tree, layout: ^Layout_Tree, box
 		return
 	}
 
-	left_px := clamp_coord(b.x)
-	top_px := clamp_coord(b.y)
-	right_px := clamp_coord(b.x + b.width)
+	left_px   := clamp_coord(b.x)
+	top_px    := clamp_coord(b.y)
+	right_px  := clamp_coord(b.x + b.width)
 	bottom_px := clamp_coord(b.y + b.height)
 	if right_px < left_px { right_px = left_px }
 	if bottom_px < top_px { bottom_px = top_px }
@@ -1836,9 +1930,9 @@ emit_box_paint :: proc "contextless" (tree: ^Dom_Tree, layout: ^Layout_Tree, box
 		emit_rectangle(records_out, rec_count, element, b.style.background_color, left_px, top_px, right_px, bottom_px)
 		// The border: four bands inside the box, in the color of the text
 		// when it names none.
-		color := b.style.border_color if b.style.border_color != 0 else b.style.color
-		widths := b.style.border_width
-		top_edge := min(top_px + widths[.Top], bottom_px)
+		color       := b.style.border_color if b.style.border_color != 0 else b.style.color
+		widths      := b.style.border_width
+		top_edge    := min(top_px + widths[.Top], bottom_px)
 		bottom_edge := max(bottom_px - widths[.Bottom], top_px)
 		emit_rectangle(records_out, rec_count, element, color, left_px, top_px, right_px, top_edge)
 		emit_rectangle(records_out, rec_count, element, color, left_px, bottom_edge, right_px, bottom_px)
@@ -1853,7 +1947,7 @@ emit_box_paint :: proc "contextless" (tree: ^Dom_Tree, layout: ^Layout_Tree, box
 			first := u32(text_pos^)
 			copy(text_out[text_pos^:], txt)
 			text_pos^ += len(txt)
-			fs := b.style.font_size
+			fs        := b.style.font_size
 			if fs < 4 { fs = 4 }
 			if fs > 128 { fs = 128 }
 			records_out[rec_count^] = draw_record.record_of(
@@ -1877,6 +1971,7 @@ emit_box_paint :: proc "contextless" (tree: ^Dom_Tree, layout: ^Layout_Tree, box
 	}
 
 	child := b.first_child
+
 	for child != NO_NODE {
 		emit_box_paint(tree, layout, child, records_out, text_out, rec_count, text_pos, depth + 1)
 		child = layout.boxes[child].next_sibling

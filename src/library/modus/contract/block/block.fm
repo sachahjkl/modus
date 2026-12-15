@@ -48,25 +48,25 @@ GRANT_SERVICE :: 10
 
 // A command of a client, as the kind of a command record of the block ring.
 Command :: enum u32 {
-	None       = 0, // Not a command: Operation_Unsupported.
+	None = 0, // Not a command: Operation_Unsupported.
 	// values[0]: the handle of the data region, as the block service names
 	// it. A new Attach replaces the region of the one before: send it when
 	// no request is in flight.
 	// The service owns a fresh handle from this ring even on refusal.
-	Attach     = 1,
+	Attach = 1,
 	// The completion: values[0] the count of blocks of the disk, values[1]
 	// the most blocks of one request, values[2] 1 if the disk keeps writes in
 	// a cache that Flush empties. Set command values[0] to
 	// Info_Request.Target for the additional fields in target_info.
-	Info       = 2,
+	Info = 2,
 	// values[0]: the first block. values[1]: the count of blocks.
 	// values[2]: the place in the data region, in bytes: a multiple of
 	// BLOCK_SIZE.
-	Read       = 3,
-	Write      = 4, // The values of Read: the blocks are written from the data region.
+	Read  = 3,
+	Write = 4, // The values of Read: the blocks are written from the data region.
 	// The writes that completed before this command are on the disk when
 	// its completion arrives.
-	Flush      = 5,
+	Flush = 5,
 	// The completion: values[0] the requests done, values[1] the blocks read
 	// and written, values[2] the kernel entries of the block service, values[3]
 	// the interrupts that it received, all since it started.
@@ -76,7 +76,7 @@ Command :: enum u32 {
 
 Info_Request :: enum u64 {
 	Capacity = 0,
-	Target = 1,
+	Target   = 1,
 }
 
 // The VirtIO GET_ID field is exactly 20 bytes, padded with zeroes.
@@ -89,12 +89,13 @@ TARGET_WORDS :: (size_of(Device_Identifier) + 7) / 8
 
 target_words :: proc "contextless" (identifier: Device_Identifier) -> (words: [TARGET_WORDS]u64) {
 	for byte, index in identifier do words[index / 8] |= u64(byte) << uint(8 * (index % 8))
+
 	return words
 }
 
 Target_Flag :: enum u64 {
 	Whole_Disk = 0,
-	Read_Only = 1,
+	Read_Only  = 1,
 }
 Target_Flags :: bit_set[Target_Flag; u64]
 
@@ -108,8 +109,10 @@ target_info :: proc "contextless" (blocks, request_blocks: u64, flush, whole_dis
 	if read_only {
 		flags += {.Read_Only}
 	}
-	values := [7]u64{0 = blocks, 1 = request_blocks, 2 = u64(flush), 3 = transmute(u64)flags}
+	values := [7]u64 {0 = blocks, 1 = request_blocks, 2 = u64(flush), 3 = transmute(u64) flags}
+
 	for word, index in target_words(identifier) do values[4 + index] = word
+
 	return values
 }
 
@@ -120,12 +123,14 @@ matches_install_target :: proc "contextless" (values: [7]u64, expected: string) 
 		return false
 	}
 	identifier: Device_Identifier
-	for index in 0 ..< len(expected) {
+
+	for index in 0..<len(expected) {
 		if expected[index] == 0 {
 			return false
 		}
 		identifier[index] = expected[index]
 	}
+
 	return values == target_info(values[0], values[1], true, true, false, identifier)
 }
 
@@ -215,12 +220,12 @@ COMMAND_NAMES := [Command]string {
 // no named value has none.
 @(rodata)
 ARGUMENT_NAMES := [Command][]string {
-	.None       = {},
-	.Attach     = {"region"},
-	.Info       = {"request"},
-	.Read       = {"first", "count", "place"},
-	.Write      = {"first", "count", "place"},
-	.Flush      = {},
+	.None = {},
+	.Attach = {"region"},
+	.Info = {"request"},
+	.Read = {"first", "count", "place"},
+	.Write = {"first", "count", "place"},
+	.Flush = {},
 	.Statistics = {},
 	.Detach = {},
 }
@@ -235,6 +240,7 @@ command_of_ring_word :: proc "contextless" (word: u32) -> (command: Command, ok:
 			return member, true
 		}
 	}
+
 	return .None, false
 }
 
@@ -246,6 +252,7 @@ command_of_word :: proc "contextless" (word: i64) -> (command: Command, ok: bool
 			return member, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -253,7 +260,7 @@ command_of_word :: proc "contextless" (word: i64) -> (command: Command, ok: bool
 // unknown command" for a number out of `Command`.
 command_name :: proc "contextless" (command: i64) -> string {
 	member, ok := command_of_word(command)
-	return ok ? COMMAND_NAMES[member] : "an unknown command"
+	return ok ?COMMAND_NAMES[member]: "an unknown command"
 }
 
 // argument_name gives the name of a value of a command, from 1, or "" for
@@ -263,5 +270,5 @@ argument_name :: proc "contextless" (command: i64, argument: i64) -> string {
 		return ""
 	}
 	names := ARGUMENT_NAMES[member]
-	return argument >= 1 && argument <= i64(len(names)) ? names[argument - 1] : ""
+	return argument >= 1 && argument <= i64(len(names)) ?names[argument - 1]: ""
 }

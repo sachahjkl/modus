@@ -49,7 +49,7 @@ Relay_Envelope :: struct {
 }
 
 Relay_Status :: enum u8 {
-	Ok                     = 1,
+	Ok = 1,
 	Refused_Zero_Token     = 2,
 	Refused_Unknown_Token  = 3, // No route of the relay has this token with the sender as its bound end.
 	Refused_Too_Short      = 4, // Fewer sealed bytes than a nonce and a tag.
@@ -57,10 +57,10 @@ Relay_Status :: enum u8 {
 	Refused_Length_Differs = 6, // The count of sealed bytes differs from the bytes of the body.
 	Refused_Reserved_Set   = 7,
 	Refused_Queue_Full     = 8,
-	Refused_Empty          = 9, // No envelope waits on the route.
-	Refused_Table_Full     = 10,
-	Refused_Exists         = 11,
-	Refused_Bad_Ends       = 12, // A route whose sender or receiver is zero, or the same machine.
+	Refused_Empty      = 9, // No envelope waits on the route.
+	Refused_Table_Full = 10,
+	Refused_Exists     = 11,
+	Refused_Bad_Ends   = 12, // A route whose sender or receiver is zero, or the same machine.
 }
 
 // relay_routing_token derives the token of one epoch of a pair from the key
@@ -83,7 +83,7 @@ relay_routing_token :: proc "contextless" (shared_key: [32]u8, epoch: u64) -> (t
 // sender's own sealed envelope back to the sender.
 relay_directional_key :: proc "contextless" (shared_key: [32]u8, sender, receiver: [32]u8) -> (directional_key: [32]u8) {
 	input: [96]u8
-	key := shared_key
+	key         := shared_key
 	sender_copy := sender
 	receiver_copy := receiver
 	defer machine_mesh.clear_bytes_explicitly(key[:])
@@ -106,9 +106,9 @@ relay_directional_routing_token :: proc "contextless" (shared_key: [32]u8, sende
 // relay_envelope_aad builds the 80-byte AEAD associated data binding sender,
 // receiver, and routing token for a sealed relay envelope.
 relay_envelope_aad :: proc "contextless" (sender, receiver: [32]u8, token: Routing_Token) -> (aad: [RELAY_AAD_SIZE]u8) {
-	sender_copy := sender
+	sender_copy   := sender
 	receiver_copy := receiver
-	token_copy := token
+	token_copy    := token
 	copy(aad[0:32], sender_copy[:])
 	copy(aad[32:64], receiver_copy[:])
 	copy(aad[64:80], token_copy[:])
@@ -118,9 +118,11 @@ relay_envelope_aad :: proc "contextless" (sender, receiver: [32]u8, token: Routi
 @(private)
 token_is_zero :: proc "contextless" (token: Routing_Token) -> bool {
 	accumulated: u8
+
 	for value in token {
 		accumulated |= value
 	}
+
 	return accumulated == 0
 }
 
@@ -171,8 +173,8 @@ relay_envelope_read :: proc "contextless" (body: []u8) -> (envelope: Relay_Envel
 
 Relay_Held_Envelope :: struct {
 	deposited_at_ms: u64,
-	count:           int, // The bytes of the body of the deposit.
-	bytes:           [RELAY_ENVELOPE_LIMIT]u8,
+	count: int, // The bytes of the body of the deposit.
+	bytes: [RELAY_ENVELOPE_LIMIT]u8,
 }
 
 Relay_Route :: struct {
@@ -196,6 +198,7 @@ relay_route_find :: proc "contextless" (table: ^Relay_Table, token: Routing_Toke
 			return &route
 		}
 	}
+
 	return nil
 }
 
@@ -212,12 +215,14 @@ relay_route_add :: proc "contextless" (table: ^Relay_Table, token: Routing_Token
 	if relay_route_find(table, token) != nil {
 		return .Refused_Exists
 	}
+
 	for &route in table.routes {
 		if !route.in_use {
-			route = Relay_Route{in_use = true, token = token, sender = sender, receiver = receiver}
+			route = Relay_Route {in_use = true, token = token, sender = sender, receiver = receiver}
 			return .Ok
 		}
 	}
+
 	return .Refused_Table_Full
 }
 
@@ -240,8 +245,8 @@ relay_drop_expired :: proc "contextless" (route: ^Relay_Route, now_ms: u64) {
 		if now_ms < held.deposited_at_ms || now_ms - held.deposited_at_ms < RELAY_ENVELOPE_LIFETIME_MS {
 			return
 		}
-		held^ = {}
-		route.first = (route.first + 1) % RELAY_QUEUE_DEPTH
+		held^        = {}
+		route.first  = (route.first + 1) % RELAY_QUEUE_DEPTH
 		route.count -= 1
 	}
 }
@@ -263,7 +268,7 @@ relay_deposit :: proc "contextless" (table: ^Relay_Table, sender: [32]u8, body: 
 	}
 	held := &route.held[(route.first + route.count) % RELAY_QUEUE_DEPTH]
 	held.deposited_at_ms = now_ms
-	held.count = copy(held.bytes[:], body)
+	held.count   = copy(held.bytes[:], body)
 	route.count += 1
 	return .Ok
 }
@@ -288,8 +293,8 @@ relay_collect :: proc "contextless" (table: ^Relay_Table, receiver: [32]u8, toke
 		return nil, .Refused_Too_Large
 	}
 	copy(body, held.bytes[:held.count])
-	held^ = {}
-	route.first = (route.first + 1) % RELAY_QUEUE_DEPTH
+	held^        = {}
+	route.first  = (route.first + 1) % RELAY_QUEUE_DEPTH
 	route.count -= 1
 	return frame_bytes(output, body), .Ok
 }

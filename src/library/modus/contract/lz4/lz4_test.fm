@@ -28,25 +28,28 @@ free_bytes :: proc(buf: []u8) {
 @(private = "file")
 bytes_equal :: proc(a, b: []u8) -> bool {
 	if len(a) != len(b) do return false
-	for i in 0 ..< len(a) {
+
+	for i in 0..<len(a) {
 		if a[i] != b[i] do return false
 	}
+
 	return true
 }
 
 @(private = "file")
 splitmix64_next :: proc(state: ^u64) -> u64 {
 	state^ += 0x9E37_79B9_7F4A_7C15
-	z := state^
-	z = (z ~ (z >> 30)) * 0xBF58_476D_1CE4_E5B9
-	z = (z ~ (z >> 27)) * 0x94D0_49BB_1331_11EB
+	z      := state^
+	z       = (z ~ (z >> 30)) * 0xBF58_476D_1CE4_E5B9
+	z       = (z ~ (z >> 27)) * 0x94D0_49BB_1331_11EB
 	return z ~ (z >> 31)
 }
 
 @(private = "file")
 fill_repetitive_text :: proc(buffer: []u8) {
 	sample := "modus kernel ring record storage commit tree hash draw table surface compositor window frame "
-	for index in 0 ..< len(buffer) {
+
+	for index in 0..<len(buffer) {
 		buffer[index] = sample[index % len(sample)]
 		if index > 0 && index % 173 == 0 {
 			buffer[index] = u8('0' + (index / 173) % 10)
@@ -56,9 +59,9 @@ fill_repetitive_text :: proc(buffer: []u8) {
 
 @(private = "file")
 fill_structured_binary :: proc(buffer: []u8) {
-	for index in 0 ..< len(buffer) {
+	for index in 0..<len(buffer) {
 		record := index / 32
-		field := index % 32
+		field  := index % 32
 		switch {
 		case field < 4:
 			buffer[index] = u8(field + 1)
@@ -76,16 +79,21 @@ fill_structured_binary :: proc(buffer: []u8) {
 fill_incompressible :: proc(buffer: []u8, seed: u64) {
 	state := seed
 	index := 0
+
 	for index + 8 <= len(buffer) {
 		word := splitmix64_next(&state)
-		for lane in 0 ..< 8 {
+
+		for lane in 0..<8 {
 			buffer[index + lane] = u8(word >> uint(lane * 8))
 		}
+
 		index += 8
 	}
+
 	if index < len(buffer) {
 		word := splitmix64_next(&state)
-		for lane in 0 ..< len(buffer) - index {
+
+		for lane in 0..<len(buffer) - index {
 			buffer[index + lane] = u8(word >> uint(lane * 8))
 		}
 	}
@@ -122,6 +130,7 @@ edges_and_bounds_refusals :: proc(t: ^testing.T) {
 
 	// Edge lengths from 1 byte past 64 KiB (including hash-table u16 wraparound).
 	edge_lengths := int.[1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 16, 17, 255, 256, 270, 1024, 65534, 65535, 65536, 70000]
+
 	for length in edge_lengths {
 		source := alloc_zero_bytes(length)
 		defer free_bytes(source)
@@ -135,9 +144,11 @@ edges_and_bounds_refusals :: proc(t: ^testing.T) {
 
 		// Dirty hash table must yield byte-for-byte identical compressed output.
 		dirty_table: Hash_Table
+
 		for &entry in dirty_table {
 			entry = 0xABCD
 		}
+
 		compressed_dirty := alloc_zero_bytes(compress_bound(length))
 		defer free_bytes(compressed_dirty)
 		comp_len_dirty, comp_ref_dirty := compress_block(source, compressed_dirty, &dirty_table)
@@ -156,22 +167,25 @@ edges_and_bounds_refusals :: proc(t: ^testing.T) {
 
 		// Decompress with both fast and reference decoders into exact-size buffer with trailing guard.
 		fast_buf := alloc_zero_bytes(length + 8)
-		ref_buf := alloc_zero_bytes(length + 8)
+		ref_buf  := alloc_zero_bytes(length + 8)
 		defer free_bytes(fast_buf)
 		defer free_bytes(ref_buf)
-		for index in length ..< length + 8 {
+
+		for index in length..<length + 8 {
 			fast_buf[index] = 0xEE
-			ref_buf[index] = 0xEE
+			ref_buf[index]  = 0xEE
 		}
+
 		fast_len, fast_ref := decompress_block(compressed[:comp_len], fast_buf[:length])
-		ref_len, ref_ref := decompress_block_reference(compressed[:comp_len], ref_buf[:length])
+		ref_len, ref_ref   := decompress_block_reference(compressed[:comp_len], ref_buf[:length])
 		testing.expect_value(t, fast_ref, Refusal.None)
 		testing.expect_value(t, ref_ref, Refusal.None)
 		testing.expect_value(t, fast_len, length)
 		testing.expect_value(t, ref_len, length)
 		testing.expect(t, bytes_equal(fast_buf[:length], source))
 		testing.expect(t, bytes_equal(ref_buf[:length], source))
-		for index in length ..< length + 8 {
+
+		for index in length..<length + 8 {
 			testing.expect_value(t, fast_buf[index], u8(0xEE))
 			testing.expect_value(t, ref_buf[index], u8(0xEE))
 		}
@@ -195,12 +209,12 @@ standard_lz4_wire_vectors_and_overlapping_offsets :: proc(t: ^testing.T) {
 	//   offset 0x0004 (4): repeats "abcd" -> "abcdabcdabcd" + 'a' (13 bytes)
 	//   final token 0x50: 5 literals ("12345")
 	//   total: "abcdabcdabcda12345" (18 bytes)
-	vector := u8.[0x45, 'a', 'b', 'c', 'd', 0x04, 0x00, 0x50, '1', '2', '3', '4', '5']
+	vector   := u8.[0x45, 'a', 'b', 'c', 'd', 0x04, 0x00, 0x50, '1', '2', '3', '4', '5']
 	expected := "abcdabcdabcda12345"
 	out_fast: [32]u8
 	out_ref: [32]u8
 	len_fast, ref_fast := decompress_block(vector[:], out_fast[:])
-	len_ref, ref_ref := decompress_block_reference(vector[:], out_ref[:])
+	len_ref, ref_ref   := decompress_block_reference(vector[:], out_ref[:])
 	testing.expect_value(t, ref_fast, Refusal.None)
 	testing.expect_value(t, ref_ref, Refusal.None)
 	testing.expect_value(t, len_fast, len(expected))
@@ -209,45 +223,51 @@ standard_lz4_wire_vectors_and_overlapping_offsets :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(out_ref[:len_ref]), expected)
 
 	// Explicitly exercise every small overlapping match offset 1..16 across multiple match lengths.
-	for offset in 1 ..= 16 {
+	for offset in 1..=16 {
 		for extra_len in (int.[0, 1, 3, 7, 14, 15, 31, 255, 270]) {
 			match_len := MINIMUM_MATCH_LENGTH + extra_len
 			// Construct a raw LZ4 block:
 			//   sequence 1: `offset` literals (values 0x41 + i), then match at `offset` of length `match_len`
 			//   sequence 2: 1 final literal '!'
 			arena_backing: [512]u8
-			arena := memory.arena_make(arena_backing[:])
-			stream := collections.array_make(u8, 0, memory.arena_allocator(&arena))
+			arena   := memory.arena_make(arena_backing[:])
+			stream  := collections.array_make(u8, 0, memory.arena_allocator(&arena))
 			lit_nib := u8(min(offset, 15))
 			mat_nib := u8(min(extra_len, 15))
-			_ = collections.append(&stream, (lit_nib << 4) | mat_nib)
+			_        = collections.append(&stream, (lit_nib << 4) | mat_nib)
 			if offset >= 15 {
 				rem := offset - 15
+
 				for rem >= 255 {
-					_ = collections.append(&stream, u8(255))
+					_    = collections.append(&stream, u8(255))
 					rem -= 255
 				}
+
 				_ = collections.append(&stream, u8(rem))
 			}
-			for i in 0 ..< offset {
+
+			for i in 0..<offset {
 				_ = collections.append(&stream, u8('A' + i))
 			}
+
 			_ = collections.append(&stream, u8(offset & 0xFF))
 			_ = collections.append(&stream, u8((offset >> 8) & 0xFF))
 			if extra_len >= 15 {
 				rem := extra_len - 15
+
 				for rem >= 255 {
-					_ = collections.append(&stream, u8(255))
+					_    = collections.append(&stream, u8(255))
 					rem -= 255
 				}
+
 				_ = collections.append(&stream, u8(rem))
 			}
 			_ = collections.append(&stream, u8(0x10))
 			_ = collections.append(&stream, u8('!'))
 
 			total_expected := offset + match_len + 1
-			fast_out := alloc_zero_bytes(total_expected)
-			ref_out := alloc_zero_bytes(total_expected)
+			fast_out       := alloc_zero_bytes(total_expected)
+			ref_out        := alloc_zero_bytes(total_expected)
 			defer free_bytes(fast_out)
 			defer free_bytes(ref_out)
 
@@ -258,9 +278,11 @@ standard_lz4_wire_vectors_and_overlapping_offsets :: proc(t: ^testing.T) {
 			testing.expect_value(t, w_f, total_expected)
 			testing.expect_value(t, w_r, total_expected)
 			testing.expect(t, bytes_equal(fast_out, ref_out))
-			for i in 0 ..< offset + match_len {
+
+			for i in 0..<offset + match_len {
 				testing.expect_value(t, fast_out[i], u8('A' + (i % offset)))
 			}
+
 			testing.expect_value(t, fast_out[total_expected - 1], u8('!'))
 		}
 	}
@@ -274,7 +296,7 @@ hostile_compressed_streams_refused :: proc(t: ^testing.T) {
 		out_size: int,
 		want:     Refusal,
 	}
-	cases := Case .[
+	cases := Case.[
 		{"truncated literal extension (no byte after 0xF0)", {0xF0}, 64, .Truncated},
 		{"truncated literal extension (255 at end)", {0xF0, 0xFF}, 512, .Truncated},
 		{"truncated literals (claims 4, has 3)", {0x40, 'a', 'b', 'c'}, 64, .Truncated},
@@ -293,7 +315,7 @@ hostile_compressed_streams_refused :: proc(t: ^testing.T) {
 
 	for item in cases {
 		buf_fast := alloc_zero_bytes(item.out_size)
-		buf_ref := alloc_zero_bytes(item.out_size)
+		buf_ref  := alloc_zero_bytes(item.out_size)
 		defer free_bytes(buf_fast)
 		defer free_bytes(buf_ref)
 		w_f, r_f := decompress_block(item.stream, buf_fast)
@@ -309,7 +331,7 @@ deterministic_fuzz_roundtrip_and_mutated_streams :: proc(t: ^testing.T) {
 	table: Hash_Table
 
 	// 1. Roundtrip fuzz across mixed lengths (0 .. 65536) and data distributions.
-	for round in 0 ..< 160 {
+	for round in 0..<160 {
 		length := int(splitmix64_next(&rng) % 65537)
 		if round < 20 {
 			length = round
@@ -327,23 +349,25 @@ deterministic_fuzz_roundtrip_and_mutated_streams :: proc(t: ^testing.T) {
 		case 3:
 			// Periodic runs with small random periods 1..19 plus random noise patches.
 			period := int(splitmix64_next(&rng) % 19) + 1
-			for i in 0 ..< length {
+
+			for i in 0..<length {
 				source[i] = u8((i % period) * 13 + 7)
 			}
+
 			if length > 16 {
 				patch := int(splitmix64_next(&rng) % u64(length - 8))
 				fill_incompressible(source[patch:patch + 8], splitmix64_next(&rng))
 			}
 		}
 
-		bound := max(compress_bound(length), 1)
+		bound      := max(compress_bound(length), 1)
 		compressed := alloc_zero_bytes(bound)
 		defer free_bytes(compressed)
 		comp_len, comp_ref := compress_block(source, compressed, &table)
 		testing.expect_value(t, comp_ref, Refusal.None)
 
 		out_fast := alloc_zero_bytes(length)
-		out_ref := alloc_zero_bytes(length)
+		out_ref  := alloc_zero_bytes(length)
 		defer free_bytes(out_fast)
 		defer free_bytes(out_ref)
 		w_f, r_f := decompress_block(compressed[:comp_len], out_fast)
@@ -368,11 +392,11 @@ deterministic_fuzz_roundtrip_and_mutated_streams :: proc(t: ^testing.T) {
 	mutated := alloc_zero_bytes(len(base_compressed))
 	defer free_bytes(mutated)
 	fast_out := alloc_zero_bytes(8192)
-	ref_out := alloc_zero_bytes(8192)
+	ref_out  := alloc_zero_bytes(8192)
 	defer free_bytes(fast_out)
 	defer free_bytes(ref_out)
 
-	for round in 0 ..< 1000 {
+	for round in 0..<1000 {
 		stream_len: int
 		if round % 3 == 0 {
 			// Pure hostile random bytes.
@@ -382,12 +406,13 @@ deterministic_fuzz_roundtrip_and_mutated_streams :: proc(t: ^testing.T) {
 			stream_len = base_comp_len
 			copy(mutated[:stream_len], base_compressed[:stream_len])
 			mutations := int(splitmix64_next(&rng) % 4) + 1
-			for _ in 0 ..< mutations {
+
+			for _ in 0..<mutations {
 				if stream_len == 0 {
 					break
 				}
 				kind := splitmix64_next(&rng) % 4
-				pos := int(splitmix64_next(&rng) % u64(stream_len))
+				pos  := int(splitmix64_next(&rng) % u64(stream_len))
 				switch kind {
 				case 0:
 					mutated[pos] ~= u8(1 << (splitmix64_next(&rng) & 7))
@@ -400,7 +425,7 @@ deterministic_fuzz_roundtrip_and_mutated_streams :: proc(t: ^testing.T) {
 				}
 			}
 		}
-		cap_out := int(splitmix64_next(&rng) % 8193)
+		cap_out  := int(splitmix64_next(&rng) % 8193)
 		w_f, r_f := decompress_block(mutated[:stream_len], fast_out[:cap_out])
 		w_r, r_r := decompress_block_reference(mutated[:stream_len], ref_out[:cap_out])
 		testing.expect(t, w_f == w_r && r_f == r_r, "fast and reference decoders disagreed on mutation")
@@ -419,8 +444,8 @@ measure_lz4_throughput :: proc(t: ^testing.T) {
 	ROUNDS :: 15
 	ITERATIONS :: 256
 
-	source := alloc_zero_bytes(BLOCK_SIZE)
-	compressed := alloc_zero_bytes(compress_bound(BLOCK_SIZE))
+	source       := alloc_zero_bytes(BLOCK_SIZE)
+	compressed   := alloc_zero_bytes(compress_bound(BLOCK_SIZE))
 	decompressed := alloc_zero_bytes(BLOCK_SIZE)
 	defer free_bytes(source)
 	defer free_bytes(compressed)
@@ -432,6 +457,7 @@ measure_lz4_throughput :: proc(t: ^testing.T) {
 		Structured_Binary,
 		Incompressible,
 	}
+
 	for kind in Dataset {
 		switch kind {
 		case .Repetitive_Text:
@@ -443,16 +469,17 @@ measure_lz4_throughput :: proc(t: ^testing.T) {
 		}
 
 		comp_len := 0
-		for _ in 0 ..< ROUNDS {
-			for _ in 0 ..< ITERATIONS {
+
+		for _ in 0..<ROUNDS {
+			for _ in 0..<ITERATIONS {
 				n, ref := compress_block(source, compressed, &table)
 				testing.expect_value(t, ref, Refusal.None)
 				comp_len = n
 			}
 		}
 
-		for _ in 0 ..< ROUNDS {
-			for _ in 0 ..< ITERATIONS {
+		for _ in 0..<ROUNDS {
+			for _ in 0..<ITERATIONS {
 				n, ref := decompress_block(compressed[:comp_len], decompressed)
 				testing.expect_value(t, ref, Refusal.None)
 				testing.expect_value(t, n, BLOCK_SIZE)

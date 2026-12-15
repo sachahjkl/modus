@@ -29,14 +29,14 @@
 // schedule. A process ends when the last processor that ran one of its
 // threads leaves it after a stop (process_leave).
 
-Run_Queue :: struct #align (64) {
-	lock:     Lock,
-	head:     u32, // The first thread. 0: the queue is empty.
-	tail:     u32,
-	count:    u32,
-	pushes:   u32, // Threads put in the queue since boot: an idle processor sees a new one.
-	weight:   u32, // The sum of the weights of the threads in the list.
-	virtual:  u64, // The queue clock: it never goes back (strategy.odin).
+Run_Queue :: struct #align(64) {
+	lock:    Lock,
+	head:    u32, // The first thread. 0: the queue is empty.
+	tail:    u32,
+	count:   u32,
+	pushes:  u32, // Threads put in the queue since boot: an idle processor sees a new one.
+	weight:  u32, // The sum of the weights of the threads in the list.
+	virtual: u64, // The queue clock: it never goes back (strategy.odin).
 }
 
 #assert(size_of(Run_Queue) == 64)
@@ -75,7 +75,7 @@ TEST_BUILD_CHECKS_PLACEMENT :: #config(TEST_BUILD_CHECKS_PLACEMENT, false)
 // bit for each. The count does not change after the start of the
 // processors.
 machine_processors :: #force_inline proc "contextless" () -> u64 {
-	return processor_count >= 64 ? max(u64) : (u64(1) << processor_count) - 1
+	return processor_count >= 64 ?max(u64): (u64(1) << processor_count) - 1
 }
 
 // placement_home gives the home of a thread with a set of processors, for
@@ -91,15 +91,17 @@ placement_home :: proc "contextless" (set: u64, home: u32) -> u32 {
 		return home
 	}
 	best, least := home, max(u32)
+
 	for cpu in processors[:processor_count] {
 		if set & (u64(1) << cpu.index) == 0 {
 			continue
 		}
-		load := intrinsics.atomic_load(&run_queues[cpu.index].count) + (intrinsics.atomic_load(&cpu.current) != 0 ? 1 : 0)
+		load := intrinsics.atomic_load(&run_queues[cpu.index].count) + (intrinsics.atomic_load(&cpu.current) != 0 ?1: 0)
 		if load < least {
 			best, least = cpu.index, load
 		}
 	}
+
 	return best
 }
 
@@ -115,14 +117,14 @@ queue_push :: proc "contextless" (thread: ^Thread) {
 	}
 	queue := &run_queues[thread.home]
 	index := thread_index(thread)
-	thread.queue_next = 0
+	thread.queue_next     = 0
 	thread.queue_previous = queue.tail
 	if queue.tail != 0 {
 		threads[queue.tail].queue_next = index
 	} else {
 		queue.head = index
 	}
-	queue.tail = index
+	queue.tail    = index
 	thread.queued = true
 	queue.weight += thread.weight
 	intrinsics.atomic_store(&queue.count, queue.count + 1)
@@ -146,10 +148,10 @@ queue_remove :: proc "contextless" (thread: ^Thread) {
 	} else {
 		queue.tail = thread.queue_previous
 	}
-	thread.queue_next = 0
+	thread.queue_next     = 0
 	thread.queue_previous = 0
-	thread.queued = false
-	queue.weight -= thread.weight
+	thread.queued         = false
+	queue.weight         -= thread.weight
 	intrinsics.atomic_store(&queue.count, queue.count - 1)
 }
 
@@ -172,8 +174,8 @@ queue_ready :: proc "contextless" (thread: ^Thread, kind: Ready_Kind) {
 // run lock of the processor when it is another one (queue_move): the
 // thread changes its home under the two. 0: none.
 queue_pick :: proc "contextless" (home: u32, cpu: ^Processor) -> u32 {
-	start := cycles_now()
-	queue := &run_queues[home]
+	start  := cycles_now()
+	queue  := &run_queues[home]
 	thread := queue_strategy_pick(queue, home, cpu.index)
 	if thread == nil {
 		return 0
@@ -191,7 +193,7 @@ queue_pick :: proc "contextless" (home: u32, cpu: ^Processor) -> u32 {
 	// A stop that marks this thread sees it on this processor, and
 	// counts it in `holds`.
 	intrinsics.atomic_add(&processes[thread.process].holds, 1)
-	cpu.picks += 1
+	cpu.picks       += 1
 	cpu.pick_cycles += cycles_now() - start
 	return index
 }
@@ -223,11 +225,12 @@ busiest_queue :: proc "contextless" (cpu: ^Processor, tried: u64 = 0) -> (busies
 		if waiting == 0 {
 			continue
 		}
-		other_load := waiting + (intrinsics.atomic_load(&other.current) != 0 ? 1 : 0)
+		other_load := waiting + (intrinsics.atomic_load(&other.current) != 0 ?1: 0)
 		if other_load > load {
 			busiest, load = other.index, other_load
 		}
 	}
+
 	return busiest, load
 }
 
@@ -236,6 +239,7 @@ queue_pushes :: proc "contextless" () -> (sum: u32) {
 	for cpu in processors[:processor_count] {
 		sum += intrinsics.atomic_load(&run_queues[cpu.index].pushes)
 	}
+
 	return sum
 }
 
@@ -265,6 +269,7 @@ kick :: proc "contextless" (home: u32, thread: ^Thread, preempts := false) {
 	if thread.placement_restricted {
 		allowed = intrinsics.atomic_load(&thread.processors)
 	}
+
 	// The idle processor that the waker wakes gets the queue of the thread
 	// as a hint (look_first), after the exchange of `idle` and before the
 	// interrupt: the idle protocol (push, then exchange) does not change.
@@ -281,12 +286,13 @@ kick :: proc "contextless" (home: u32, thread: ^Thread, preempts := false) {
 			return
 		}
 	}
+
 	if !preempts {
 		return
 	}
 	if self := processor_self(); target == self {
 		if self.current != 0 {
-			self.slice_left = 0
+			self.slice_left   = 0
 			self.preemptions += 1
 		}
 		return
@@ -319,7 +325,7 @@ thread_ready_held :: proc "contextless" (thread: ^Thread) -> (queued: bool, pree
 	}
 	queue_ready(thread, .Woken)
 	queue := &run_queues[thread.home]
-	home := processors[thread.home]
+	home  := processors[thread.home]
 	if running := home.current; running != 0 {
 		// At most one wake preemption of a processor in each millisecond
 		// by a thread of another process, because a process must not pay
@@ -329,7 +335,7 @@ thread_ready_held :: proc "contextless" (thread: ^Thread) -> (queued: bool, pree
 		// pays. With no preemption the woken thread waits at most for a
 		// tick, where its strategy ends the stint when it says so.
 		other := threads[running].process != thread.process
-		now := intrinsics.atomic_load(&time_milliseconds) + 1
+		now   := intrinsics.atomic_load(&time_milliseconds) + 1
 		if !other || home.preempted_at != now {
 			preempts = queue_strategy_wake_preempts(queue, thread.home, &threads[running], thread)
 			if preempts && other {
@@ -343,7 +349,7 @@ thread_ready_held :: proc "contextless" (thread: ^Thread) -> (queued: bool, pree
 // thread_wake ends the wait of a thread that waits. With a time, only a
 // wait whose deadline is not after it ends. true: the thread waited.
 thread_wake :: proc "contextless" (thread: ^Thread, deadline_before := max(u64)) -> bool {
-	home := run_lock(thread)
+	home  := run_lock(thread)
 	woken := thread.state == .Waiting && thread.deadline <= deadline_before
 	queued, preempts: bool
 	if woken {
@@ -405,6 +411,7 @@ schedule_pick :: proc "contextless" (cpu: ^Processor) -> u32 {
 		tried |= u64(1) << (hint - 1)
 	}
 	own := intrinsics.atomic_load(&run_queues[cpu.index].count)
+
 	for {
 		busiest, load := busiest_queue(cpu, tried)
 		if load <= own {
@@ -415,6 +422,7 @@ schedule_pick :: proc "contextless" (cpu: ^Processor) -> u32 {
 		}
 		tried |= u64(1) << busiest
 	}
+
 	lock_take(&run_queues[cpu.index].lock, .Run)
 	index := queue_pick(cpu.index, cpu)
 	lock_free(&run_queues[cpu.index].lock, .Run)
@@ -432,6 +440,7 @@ threads_alive :: proc "contextless" () -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -468,18 +477,19 @@ schedule_placement_target :: proc "contextless" (thread: ^Thread, home: u32) -> 
 		}
 		lock_free(&run_queues[target].lock, .Run)
 	}
+
 	return home
 }
 
 // schedule leaves the current thread and runs the next one. With none, the
 // processor waits for an interrupt. The caller holds no lock.
-schedule :: proc "contextless" () -> ! {
-	cpu := processor_self()
+schedule :: proc "contextless" () -> !{
+	cpu   := processor_self()
 	spent := budget_charge(cpu)
 	// The thread that this processor leaves, for the record of a switch.
 	left_process, left_number: u32
 	if cpu.current != 0 {
-		index := cpu.current
+		index  := cpu.current
 		thread := &threads[index]
 		left_process, left_number = thread.process, thread.number
 		// The x87, SSE and AVX registers of the thread are still live: no
@@ -506,7 +516,7 @@ schedule :: proc "contextless" () -> ! {
 			thread_counters_unload(thread)
 		}
 		process := thread.process
-		home := run_lock(thread)
+		home    := run_lock(thread)
 		// A thread whose placement lost this processor moves to a
 		// processor of its set now, where it leaves this one: the run
 		// lock of that processor too, until the thread is in its new
@@ -526,7 +536,7 @@ schedule :: proc "contextless" () -> ! {
 		// A thread that a stop holds leaves the queue as a thread that
 		// waits: its strategy keeps its lag for the Resume that puts it
 		// back (thread_control.odin).
-		held := thread.control_stops != 0
+		held  := thread.control_stops != 0
 		waits := ended || thread.state != .Ready || held
 		queue_strategy_stopping(queue, cpu, thread, spent, waits)
 		if target != home && !ended {
@@ -575,6 +585,7 @@ schedule :: proc "contextless" () -> ! {
 			control_free()
 		}
 	}
+
 	for {
 		// A thread that yielded between bounded 2 MiB zeroing slices left
 		// this processor: the interrupts that wait come now, with no thread
@@ -588,7 +599,7 @@ schedule :: proc "contextless" () -> ! {
 		if index := schedule_pick(cpu); index != 0 {
 			thread := &threads[index]
 			cpu.charged_from = cycles_now()
-			cpu.stint_start = cpu.charged_from
+			cpu.stint_start  = cpu.charged_from
 			stolen_time_run_start(cpu)
 			cpu.slice_left = TIME_SLICE
 			// Skip xrstor/fxrstor when this processor still holds this exact
@@ -649,7 +660,7 @@ schedule :: proc "contextless" () -> ! {
 // registers of the extended state of the thread are live already: a
 // thread that continues after an entry kept them, and schedule restored a
 // thread that it took from a queue.
-run :: proc "contextless" (cpu: ^Processor, thread: ^Thread) -> ! {
+run :: proc "contextless" (cpu: ^Processor, thread: ^Thread) -> !{
 	// The one place before each return to a process: a frame that the
 	// processor would refuse stops the process here, as its own fault.
 	if refusal, value := return_frame_prepare(&thread.frame); refusal != .None {
@@ -657,7 +668,7 @@ run :: proc "contextless" (cpu: ^Processor, thread: ^Thread) -> ! {
 		schedule_on_a_fresh_stack(cpu)
 	}
 	if cpu.preempt_from != 0 {
-		cpu.preempt_cycles += cycles_now() - cpu.preempt_from
+		cpu.preempt_cycles        += cycles_now() - cpu.preempt_from
 		cpu.interrupt_preemptions += 1
 		cpu.preempt_from = 0
 	}
@@ -685,13 +696,13 @@ run :: proc "contextless" (cpu: ^Processor, thread: ^Thread) -> ! {
 	// Switch the TSS I/O bitmap after continuation resume so any batched
 	// commands that closed or received port handles are reflected before
 	// returning to user mode.
-	ports_switch(cpu, intrinsics.atomic_load(&process.has_ports) ? thread.process : 0)
+	ports_switch(cpu, intrinsics.atomic_load(&process.has_ports) ?thread.process: 0)
 	if cpu.tsd_loaded != thread.no_clock {
 		processor_tsd_sync(cpu, thread.no_clock)
 	}
 	if thread.in_enter {
-		thread.in_enter = false
-		thread.frame.rax = thread.no_clock ? 0 : intrinsics.atomic_load(&time_milliseconds)
+		thread.in_enter  = false
+		thread.frame.rax = thread.no_clock ?0: intrinsics.atomic_load(&time_milliseconds)
 	}
 	resume(&thread.frame)
 }

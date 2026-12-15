@@ -77,7 +77,7 @@ Script_Fonts_Manifest_Refusal :: enum u8 {
 // principal 0 that names planned (all zero: no entry), at a stage of the
 // start, with the set named now and the set that the boot image names.
 script_fonts_plan_choice :: proc "contextless" (stage: Script_Fonts_Stage, named, image, planned: blake3.Hash) -> (next_stage: Script_Fonts_Stage, next_named: blake3.Hash, outcome: Script_Fonts_Outcome) {
-	wanted := planned == {} ? image : planned
+	wanted := planned == {}?image: planned
 	if wanted == named {
 		return stage, named, .Unchanged
 	}
@@ -216,9 +216,11 @@ script_fonts_manifest_resolve :: proc "contextless" (
 		return {}, 0, 0, .None, .Empty_Manifest
 	}
 	wanted_scripts: [ilp.SCRIPT_FONT_ENTRY_LIMIT]ilp.Script_Code
-	for i in u32(0) ..< manifest.entry_count {
+
+	for i in u32(0)..<manifest.entry_count {
 		wanted_scripts[i] = manifest.entries[i].script
 	}
+
 	collected: [2]blake3.Hash
 	unique_count, collect_refusal := ilp.plan_fetch_hashes_collect(nil, nil, &manifest, wanted_scripts[:manifest.entry_count], collected[:])
 	if collect_refusal == .Buffer_Too_Small || unique_count > 1 {
@@ -231,10 +233,12 @@ script_fonts_manifest_resolve :: proc "contextless" (
 	if expected_size == 0 || expected_size > font_outlines.SCRIPT_FONTS_BYTES_LIMIT {
 		return {}, 0, 0, .None, .Size_Over_Limit
 	}
-	for i in u32(1) ..< manifest.entry_count {
+
+	for i in u32(1)..<manifest.entry_count {
 		if manifest.entries[i].byte_size != expected_size {
 			return {}, 0, 0, .None, .Size_Mismatch
 		}
 	}
+
 	return collected[0], expected_size, manifest.entry_count, .None, .None
 }

@@ -9,17 +9,17 @@ RESOURCE :: "trust_store"
 
 // The amount on an archive_source connection identifies the requesting role.
 Archive_Caller :: enum u64 {
-	None = 0,
+	None    = 0,
 	Recipes = 1,
 }
 
 // The next page starts the exact MODROOTS object. A client cannot
 // select a different origin by changing a shared plan page.
 Origin :: struct {
-	size: u64,
-	port: u16,
-	length: u8,
-	host: [powerbox.MAX_HOST_BYTES]u8,
+	size:      u64,
+	port:      u16,
+	length:    u8,
+	host:      [powerbox.MAX_HOST_BYTES]u8,
 	redirects: datagram.Redirect_Hosts,
 }
 

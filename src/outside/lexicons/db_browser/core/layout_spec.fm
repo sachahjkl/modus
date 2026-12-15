@@ -65,10 +65,10 @@ Window_Layout :: struct {
 	grid_vscroll:    box_layout.Rect,
 	grid_hscroll:    box_layout.Rect,
 	grid_corner:     box_layout.Rect,
-	status:          box_layout.Rect,
-	status_left:     box_layout.Rect,
-	status_right:    box_layout.Rect,
-	action_bar:      box_layout.Rect,
+	status:       box_layout.Rect,
+	status_left:  box_layout.Rect,
+	status_right: box_layout.Rect,
+	action_bar:   box_layout.Rect,
 }
 
 // clamp_split_ratio clamps a split ratio so neither child falls below its minimum pixels.
@@ -79,8 +79,8 @@ clamp_split_ratio :: proc "contextless" (total_length, divider_thickness, first_
 	}
 	min_ratio := i32((i64(first_min) * box_layout.RATIO_WHOLE + i64(room) - 1) / i64(room))
 	max_ratio := i32(i64(room - second_min) * box_layout.RATIO_WHOLE / i64(room))
-	min_ratio = clamp(min_ratio, box_layout.SPLIT_RATIO_LEAST, box_layout.SPLIT_RATIO_MOST)
-	max_ratio = clamp(max_ratio, box_layout.SPLIT_RATIO_LEAST, box_layout.SPLIT_RATIO_MOST)
+	min_ratio  = clamp(min_ratio, box_layout.SPLIT_RATIO_LEAST, box_layout.SPLIT_RATIO_MOST)
+	max_ratio  = clamp(max_ratio, box_layout.SPLIT_RATIO_LEAST, box_layout.SPLIT_RATIO_MOST)
 	if min_ratio > max_ratio {
 		return min_ratio
 	}
@@ -103,7 +103,7 @@ compute_layout :: proc "contextless" (
 	w := clamp(width, LEAST_WIDTH, box_layout.LENGTH_LIMIT)
 	h := clamp(height, LEAST_HEIGHT, box_layout.LENGTH_LIMIT)
 
-	if box_layout.tree_begin(tree, w, h, {label = "db_browser", child_axis = .Y}) != .Done {
+	if box_layout.tree_begin(tree, w, h, { label = "db_browser", child_axis = .Y }) != .Done {
 		return {}, false
 	}
 	content_idx, c_status := box_layout.box_add(tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}})
@@ -111,21 +111,21 @@ compute_layout :: proc "contextless" (
 		return {}, false
 	}
 	status_idx, s_status := box_layout.box_open(tree, {
-		size        = {.X = box_layout.fill(), .Y = box_layout.px(STATUS_HEIGHT)},
-		child_axis  = .X,
-		cross_align = .Center,
-		padding     = {.X = status_gap, .Y = 0},
-		gap         = 2 * status_gap,
-	})
+			size        = {.X = box_layout.fill(), .Y = box_layout.px(STATUS_HEIGHT)},
+			child_axis  = .X,
+			cross_align = .Center,
+			padding     = {.X = status_gap, .Y = 0},
+			gap         = 2 * status_gap,
+		})
 	if s_status != .Done {
 		return {}, false
 	}
 	status_left_idx, sl_status := box_layout.box_add(tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(16)}})
 	clamped_right := clamp(right_status_width, 0, max(w - 4 * status_gap, 0))
 	status_right_idx, sr_status := box_layout.box_add(tree, {
-		size       = {.X = box_layout.text_size(), .Y = box_layout.px(16)},
-		text_width = clamped_right,
-	})
+			size       = {.X = box_layout.text_size(), .Y = box_layout.px(16)},
+			text_width = clamped_right,
+		})
 	if sl_status != .Done || sr_status != .Done || box_layout.box_close(tree) != .Done {
 		return {}, false
 	}
@@ -137,58 +137,58 @@ compute_layout :: proc "contextless" (
 		return {}, false
 	}
 
-	out.content = box_layout.box_of(tree, content_idx).rect
-	out.status = box_layout.box_of(tree, status_idx).rect
-	out.status_left = box_layout.box_of(tree, status_left_idx).rect
+	out.content      = box_layout.box_of(tree, content_idx).rect
+	out.status       = box_layout.box_of(tree, status_idx).rect
+	out.status_left  = box_layout.box_of(tree, status_left_idx).rect
 	out.status_right = box_layout.box_of(tree, status_right_idx).rect
-	out.action_bar = box_layout.box_of(tree, action_bar_idx).rect
+	out.action_bar   = box_layout.box_of(tree, action_bar_idx).rect
 
 	// Horizontal split: left sidebar | divider | right column.
-	sb_ratio := clamp_split_ratio(out.content.width, DIVIDER_THICKNESS, SIDEBAR_MIN_WIDTH, RIGHT_MIN_WIDTH, ratios.sidebar_ratio)
+	sb_ratio         := clamp_split_ratio(out.content.width, DIVIDER_THICKNESS, SIDEBAR_MIN_WIDTH, RIGHT_MIN_WIDTH, ratios.sidebar_ratio)
 	hsplit, h_status := box_layout.split_pane(out.content, .X, sb_ratio, DIVIDER_THICKNESS)
 	if h_status != .Done {
 		return {}, false
 	}
-	out.sidebar = hsplit.first
+	out.sidebar         = hsplit.first
 	out.sidebar_divider = hsplit.divider
-	out.right_column = hsplit.second
+	out.right_column    = hsplit.second
 
 	// Split sidebar vertically into Tables (top 60%) and Columns (bottom 40%).
 	sb_split, sb_status := box_layout.split_pane(out.sidebar, .Y, 6000, 1)
 	if sb_status != .Done {
 		return {}, false
 	}
-	out.sidebar_tables = sb_split.first
+	out.sidebar_tables  = sb_split.first
 	out.sidebar_columns = sb_split.second
 
 	// Vertical split of right column: SQL editor | divider | Result grid.
-	ed_ratio := clamp_split_ratio(out.right_column.height, DIVIDER_THICKNESS, EDITOR_MIN_HEIGHT, GRID_MIN_HEIGHT, ratios.editor_ratio)
+	ed_ratio         := clamp_split_ratio(out.right_column.height, DIVIDER_THICKNESS, EDITOR_MIN_HEIGHT, GRID_MIN_HEIGHT, ratios.editor_ratio)
 	vsplit, v_status := box_layout.split_pane(out.right_column, .Y, ed_ratio, DIVIDER_THICKNESS)
 	if v_status != .Done {
 		return {}, false
 	}
-	out.editor_pane = vsplit.first
+	out.editor_pane    = vsplit.first
 	out.editor_divider = vsplit.divider
-	out.grid_pane = vsplit.second
+	out.grid_pane      = vsplit.second
 
 	// Editor sub-rects: header bar, text body, vertical scrollbar.
 	out.editor_header = {out.editor_pane.x, out.editor_pane.y, out.editor_pane.width, EDITOR_HEADER_HEIGHT}
-	ed_body_y := out.editor_pane.y + EDITOR_HEADER_HEIGHT
-	ed_body_h := max(out.editor_pane.height - EDITOR_HEADER_HEIGHT, 0)
-	ed_body_w := max(out.editor_pane.width - SCROLL_BAR_THICKNESS, 0)
-	out.editor_body = {out.editor_pane.x, ed_body_y, ed_body_w, ed_body_h}
+	ed_body_y        := out.editor_pane.y + EDITOR_HEADER_HEIGHT
+	ed_body_h        := max(out.editor_pane.height - EDITOR_HEADER_HEIGHT, 0)
+	ed_body_w        := max(out.editor_pane.width - SCROLL_BAR_THICKNESS, 0)
+	out.editor_body   = {out.editor_pane.x, ed_body_y, ed_body_w, ed_body_h}
 	out.editor_scroll = {out.editor_pane.x + ed_body_w, ed_body_y, SCROLL_BAR_THICKNESS, ed_body_h}
 
 	// Result grid sub-rects: sticky header, scrollable body, vertical + horizontal scrollbars.
-	grid_w := max(out.grid_pane.width - SCROLL_BAR_THICKNESS, 0)
-	grid_h_total := max(out.grid_pane.height - SCROLL_BAR_THICKNESS, 0)
-	header_h := min(GRID_HEADER_HEIGHT, grid_h_total)
-	body_h := max(grid_h_total - header_h, 0)
+	grid_w         := max(out.grid_pane.width - SCROLL_BAR_THICKNESS, 0)
+	grid_h_total   := max(out.grid_pane.height - SCROLL_BAR_THICKNESS, 0)
+	header_h       := min(GRID_HEADER_HEIGHT, grid_h_total)
+	body_h         := max(grid_h_total - header_h, 0)
 	out.grid_header = {out.grid_pane.x, out.grid_pane.y, grid_w, header_h}
-	out.grid_body = {out.grid_pane.x, out.grid_pane.y + header_h, grid_w, body_h}
+	out.grid_body   = {out.grid_pane.x, out.grid_pane.y + header_h, grid_w, body_h}
 	out.grid_vscroll = {out.grid_pane.x + grid_w, out.grid_pane.y + header_h, SCROLL_BAR_THICKNESS, body_h}
 	out.grid_hscroll = {out.grid_pane.x, out.grid_pane.y + grid_h_total, grid_w, SCROLL_BAR_THICKNESS}
-	out.grid_corner = {out.grid_pane.x + grid_w, out.grid_pane.y + grid_h_total, SCROLL_BAR_THICKNESS, SCROLL_BAR_THICKNESS}
+	out.grid_corner  = {out.grid_pane.x + grid_w, out.grid_pane.y + grid_h_total, SCROLL_BAR_THICKNESS, SCROLL_BAR_THICKNESS}
 
 	return out, true
 }
@@ -209,22 +209,24 @@ hit_test_grid_header :: proc "contextless" (layout: ^Window_Layout, snap: ^Resul
 	if layout == nil || snap == nil || !rect_contains(layout.grid_header, x, y) {
 		return -1
 	}
-	local_x := (x - layout.grid_header.x) + max(scroll_x, 0)
+	local_x   := (x - layout.grid_header.x) + max(scroll_x, 0)
 	col_x: i32 = 0
-	for c in 0 ..< snap.column_count {
+
+	for c in 0..<snap.column_count {
 		w := snap.column_widths[c]
 		if local_x >= col_x && local_x < col_x + w {
 			return c
 		}
 		col_x += w
 	}
+
 	return -1
 }
 
 // hit_test_sidebar_row returns the clicked row index inside a sidebar list
 // (below its PANE_HEADING_HEIGHT heading), or -1 if outside.
 hit_test_sidebar_row :: proc "contextless" (area: box_layout.Rect, first_row, total_rows: int, x, y: i32) -> int {
-	rows_rect := box_layout.Rect{area.x, area.y + PANE_HEADING_HEIGHT, area.width, max(area.height - PANE_HEADING_HEIGHT, 0)}
+	rows_rect := box_layout.Rect {area.x, area.y + PANE_HEADING_HEIGHT, area.width, max(area.height - PANE_HEADING_HEIGHT, 0)}
 	if !rect_contains(rows_rect, x, y) || total_rows <= 0 {
 		return -1
 	}

@@ -17,13 +17,15 @@ the_choice_closes_nothing_that_it_may_not :: proc(t: ^testing.T) {
 	testing.expect_value(t, prepared_drop_choose(empty[:], 5, chosen[:]), 0)
 	testing.expect_value(t, prepared_drop_choose(nil, 5, chosen[:]), 0)
 
-	held := [3]Prepared_Use{{held = true, last_use = 3, in_use = true}, {held = true, last_use = 1, in_use = true}, {held = true, last_use = 2, in_use = true}}
+	held := [3]Prepared_Use {{held = true, last_use = 3, in_use = true}, {held = true, last_use = 1, in_use = true}, {held = true, last_use = 2, in_use = true}}
 	testing.expect_value(t, prepared_drop_choose(held[:], 3, chosen[:]), 0)
 
-	free := [3]Prepared_Use{{held = true, last_use = 3}, {held = true, last_use = 1}, {held = true, last_use = 2}}
+	free := [3]Prepared_Use {{held = true, last_use = 3}, {held = true, last_use = 1}, {held = true, last_use = 2}}
+
 	for needed in (int.[0, -1, min(int)]) {
 		testing.expect(t, prepared_drop_choose(free[:], needed, chosen[:]) == 0, "a need of %d closes a part")
 	}
+
 	// Room for one choice: the one used least recently.
 	testing.expect_value(t, prepared_drop_choose(free[:], 3, chosen[:1]), 1)
 	testing.expect_value(t, chosen[0], 1)
@@ -64,12 +66,15 @@ every_part_needed_closes_each_one_in_the_order_of_use :: proc(t: ^testing.T) {
 	testing.expect_value(t, chosen[2], 0)
 
 	full: [PREPARED_CAPACITY]Prepared_Use
+
 	for &item, place in full {
 		item = {held = true, last_use = u64(PREPARED_CAPACITY - place)}
 	}
+
 	count = prepared_drop_choose(full[:], PREPARED_CAPACITY, chosen[:])
 	testing.expect_value(t, count, PREPARED_CAPACITY)
-	for place in 0 ..< PREPARED_CAPACITY {
+
+	for place in 0..<PREPARED_CAPACITY {
 		testing.expect_value(t, chosen[place], PREPARED_CAPACITY - 1 - place)
 	}
 }

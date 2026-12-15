@@ -28,10 +28,10 @@ notification_history_dismiss_hovered: int
 // specific tab using root's values[4] deep-link contract.
 tray_launch_settings_category :: proc "contextless" (category: settings.Open_Category) {
 	packed := system.name_pack("settings")
-	system.send(&control.completions, ring.Record{
-		kind   = u32(display.Control.Start),
-		values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(category)},
-	})
+	system.send(&control.completions, ring.Record {
+			kind   = u32(display.Control.Start),
+			values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(category)},
+		})
 }
 
 // The shadow of a card of the bar, as menu_card_records draws it.
@@ -148,7 +148,7 @@ tray_widgets_press :: proc "contextless" (x, y: int) -> bool {
 		}
 	}
 	before := tray_state.open
-	press := bar.tray_press(&tray_state, bar_layout, desktop_width, notification_history.count, x, y)
+	press  := bar.tray_press(&tray_state, bar_layout, desktop_width, notification_history.count, x, y)
 	switch press.kind {
 	case .Not_Taken:
 		return false
@@ -185,10 +185,10 @@ tray_part_do :: proc "contextless" (part: bar.Tray_Part) {
 		tray_card_damage(.Control_Center)
 	case .Launch_Settings, .Launch_Monitor, .Launch_Browser, .Launch_Edit:
 		module, _ := bar.tray_part_module(part)
-		packed := system.name_pack(module)
-		system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+		packed    := system.name_pack(module)
+		system.send(&control.completions, ring.Record {kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
 	case .Do_Not_Disturb:
-		next := display_choices_in_force.do_not_disturb == .On ? display_choices.Do_Not_Disturb.Off : display_choices.Do_Not_Disturb.On
+		next := display_choices_in_force.do_not_disturb == .On ?display_choices.Do_Not_Disturb.Off: display_choices.Do_Not_Disturb.On
 		display_choice_choose(.Do_Not_Disturb, u64(next)) // display_choices.fm
 		damage_bar()
 		tray_card_damage(.Notifications)
@@ -256,21 +256,22 @@ tray_buttons_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		widget: bar.Tray_Widget,
 		icon:   bar.Icon,
 		name:   string,
-	}{{.Control_Center, .Switches, "control center"}, {.Notifications, .Bell, "notifications"}}
+	} {{.Control_Center, .Switches, "control center"}, {.Notifications, .Bell, "notifications"}}
+
 	for item in icons {
 		x, y, width, height := bar.tray_widget_button(bar_layout, desktop_width, item.widget)
-		interface.draw_element_push(table, {x, y, width, height}, u32(interface.identity(item.name)), .Button, {name = item.name, expanded = tray_state.open == item.widget ? .Expanded : .Collapsed})
-		color, accent := tray_button_plate_records(table, item.widget)
+		interface.draw_element_push(table, {x, y, width, height}, u32(interface.identity(item.name)), .Button, {name = item.name, expanded = tray_state.open == item.widget ? .Expanded: .Collapsed})
+		color, accent  := tray_button_plate_records(table, item.widget)
 		icon_x, icon_y := x + (width - bar.ICON_SIZE) / 2, y + (height - bar.ICON_SIZE) / 2
 		bar.icon_records(table, icon_x, icon_y, item.icon, color, accent)
 		if item.widget == .Notifications && notification_history.count > 0 {
 			// The badge: the count of the history, "9+" past 9.
-			badge := notification_history.count > 9 ? "9+" : ""
+			badge := notification_history.count > 9 ?"9+": ""
 			digit: [1]u8
-			digit[0] = u8('0' + notification_history.count % 10)
-			label := badge != "" ? badge : string(digit[:])
+			digit[0]     = u8('0' + notification_history.count % 10)
+			label       := badge != "" ?badge: string(digit[:])
 			badge_width := len(label) * graphics.CELL_WIDTH + 2
-			badge_x := icon_x + bar.ICON_SIZE - badge_width + 3
+			badge_x     := icon_x + bar.ICON_SIZE - badge_width + 3
 			interface.draw_rectangle(table, badge_x, y + 1, badge_width, graphics.CELL_HEIGHT - 2, graphics.colors.failed)
 			interface.draw_text(table, badge_x + 1, y, label, graphics.COLOR_WHITE)
 		}
@@ -309,26 +310,26 @@ control_center_tile_records :: proc "contextless" (table: ^interface.Draw_Table,
 		return
 	}
 	pressable := bar.tray_part_takes_press(part)
-	hovered := pressable && tray_state.chosen == part
-	role := pressable ? accessibility.Element_Role.Switch : accessibility.Element_Role.Group
-	interface.draw_element_push(table, {x, y, width, height}, u32(interface.identity(name)), role, {name = name, value_text = value, toggle = pressable ? (on ? .True : .False) : .None})
+	hovered   := pressable && tray_state.chosen == part
+	role      := pressable ?accessibility.Element_Role.Switch: accessibility.Element_Role.Group
+	interface.draw_element_push(table, {x, y, width, height}, u32(interface.identity(name)), role, {name = name, value_text = value, toggle = pressable ? (on ? .True: .False): .None})
 	defer interface.draw_element_pop(table)
 	color, accent, value_color := graphics.colors.text_strong, graphics.colors.title, graphics.colors.dim
 	if on {
 		chosen := graphics.colors.chosen
-		interface.draw_vertical_gradient(table, x, y, width, height, graphics.shade(chosen, hovered ? 128 : 114), graphics.shade(chosen, hovered ? 100 : 88))
-		interface.draw_outline(table, x, y, width, height, 1, hovered ? graphics.COLOR_WHITE : graphics.shade(chosen, 70))
+		interface.draw_vertical_gradient(table, x, y, width, height, graphics.shade(chosen, hovered ?128: 114), graphics.shade(chosen, hovered ?100: 88))
+		interface.draw_outline(table, x, y, width, height, 1, hovered ?graphics.COLOR_WHITE: graphics.shade(chosen, 70))
 		interface.draw_rectangle(table, x + 1, y + 1, width - 2, 1, graphics.shade(chosen, 150))
 		color, accent, value_color = graphics.COLOR_WHITE, graphics.COLOR_WHITE, graphics.COLOR_WHITE
 	} else {
 		interface.draw_rectangle(table, x, y, width, height, graphics.colors.recess)
-		interface.draw_outline(table, x, y, width, height, 1, hovered ? graphics.colors.title : graphics.colors.track)
+		interface.draw_outline(table, x, y, width, height, 1, hovered ?graphics.colors.title: graphics.colors.track)
 		interface.draw_rectangle(table, x + 1, y + 1, width - 2, 1, graphics.colors.shadow)
 	}
 	TILE_INSET :: 10
 	bar.icon_records(table, x + TILE_INSET, y + TILE_INSET, icon, color, accent)
 	text_x := x + TILE_INSET + bar.ICON_SIZE + bar.ICON_GAP
-	room := x + width - TILE_INSET - text_x
+	room   := x + width - TILE_INSET - text_x
 	interface.draw_text(table, text_x, y + 9, interface.text_fit(table, interface.FONT_INTERFACE, name, room), color, interface.FONT_INTERFACE)
 	interface.draw_text(table, text_x, y + 31, interface.text_fit(table, interface.FONT_CAPTION, value, room), value_color, interface.FONT_CAPTION)
 }
@@ -336,17 +337,17 @@ control_center_tile_records :: proc "contextless" (table: ^interface.Draw_Table,
 // control_center_records appends the four tiles, the groove under them and
 // the four launch buttons.
 control_center_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, width: int) {
-	appearance := graphics.appearance == .Dark ? "Dark" : "Light"
+	appearance := graphics.appearance == .Dark ?"Dark": "Light"
 	control_center_tile_records(table, .Appearance_Tile, .Contrast, "Appearance", appearance, false)
 	control_center_tile_records(table, .Bar_Edge_Tile, .Bar_Edge, "Bar", bar_edge_names[bar_layout.edge], false)
 	magnified := desktop_magnifier.enabled
-	control_center_tile_records(table, .Magnifier_Tile, .Magnifier, "Magnifier", magnified ? "On" : "Off", magnified)
+	control_center_tile_records(table, .Magnifier_Tile, .Magnifier, "Magnifier", magnified ?"On": "Off", magnified)
 	size: [32]u8
-	size_writer := system.Writer{buffer = size[:]}
+	size_writer := system.Writer {buffer = size[:]}
 	system.write_unsigned(&size_writer, u64(screen.width))
 	system.write_part(&size_writer, "×")
 	system.write_unsigned(&size_writer, u64(screen.height))
-	control_center_tile_records(table, .Display_Tile, .Window, gpu_present ? "VirtIO-GPU 1.2" : "Processor", system.written(&size_writer), gpu_attached)
+	control_center_tile_records(table, .Display_Tile, .Window, gpu_present ?"VirtIO-GPU 1.2": "Processor", system.written(&size_writer), gpu_attached)
 	// A groove: a dark line and a line of light.
 	groove_y := bar.control_center_hairline_y(y)
 	groove_x, groove_width := x + bar.BORDER + bar.CONTROL_PADDING, width - 2 * bar.BORDER - 2 * bar.CONTROL_PADDING
@@ -355,7 +356,8 @@ control_center_records :: proc "contextless" (table: ^interface.Draw_Table, x, y
 	launches := [4]struct {
 		part: bar.Tray_Part,
 		icon: bar.Icon,
-	}{{.Launch_Settings, .Settings}, {.Launch_Monitor, .Monitor}, {.Launch_Browser, .Globe}, {.Launch_Edit, .Document}}
+	} {{.Launch_Settings, .Settings}, {.Launch_Monitor, .Monitor}, {.Launch_Browser, .Globe}, {.Launch_Edit, .Document}}
+
 	for launch in launches {
 		launch_x, launch_y, launch_width, launch_height, ok := bar.tray_part_place(bar_layout, desktop_width, launch.part, notification_history.count)
 		if !ok {
@@ -374,7 +376,7 @@ control_center_records :: proc "contextless" (table: ^interface.Draw_Table, x, y
 			interface.draw_rectangle(table, launch_x + 1, launch_y + 1, launch_width - 2, 1, graphics.shade(graphics.colors.card_top, 140))
 		}
 		bar.icon_records(table, launch_x + (launch_width - bar.ICON_SIZE) / 2, launch_y + 7, launch.icon, color, accent)
-		shown := interface.text_fit(table, interface.FONT_CAPTION, label, launch_width - 8)
+		shown       := interface.text_fit(table, interface.FONT_CAPTION, label, launch_width - 8)
 		label_width := interface.text_measured_width(table, interface.FONT_CAPTION, shown)
 		interface.draw_text(table, launch_x + (launch_width - label_width) / 2, launch_y + 27, shown, color, interface.FONT_CAPTION)
 		interface.draw_element_pop(table)
@@ -402,29 +404,30 @@ notification_center_records :: proc "contextless" (table: ^interface.Draw_Table,
 			track = graphics.shade(track, 130)
 		}
 		interface.draw_vertical_gradient(table, button_x, button_y, button_width, button_height, track, graphics.shade(track, 88))
-		interface.draw_outline(table, button_x, button_y, button_width, button_height, 1, tray_state.chosen == .Clear_All ? graphics.colors.title : graphics.shade(graphics.colors.track, 150))
+		interface.draw_outline(table, button_x, button_y, button_width, button_height, 1, tray_state.chosen == .Clear_All ?graphics.colors.title: graphics.shade(graphics.colors.track, 150))
 		label_width := interface.text_measured_width(table, interface.FONT_INTERFACE, bar.CLEAR_ALL_LABEL)
 		interface.draw_text(table, button_x + (button_width - label_width) / 2, button_y + (button_height - graphics.CELL_HEIGHT) / 2, bar.CLEAR_ALL_LABEL, graphics.colors.text_strong, interface.FONT_INTERFACE)
 		interface.draw_element_pop(table)
 	}
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		row_x, row_y, row_width, row_height, ok := bar.notification_row(bar_layout, desktop_width, count, index)
 		if !ok {
 			continue
 		}
 		record := &notification_history.records[index]
 		time_buffer: [8]u8
-		time := bar.notification_time_text(record, &time_buffer)
+		time       := bar.notification_time_text(record, &time_buffer)
 		time_width := interface.text_measured_width(table, interface.FONT_CAPTION_CELLS, time)
-		text_x := row_x + bar.PADDING
-		right := row_x + row_width - bar.PADDING
+		text_x     := row_x + bar.PADDING
+		right      := row_x + row_width - bar.PADDING
 		time_right := right
 		if dismiss_box, dismiss_ok := bar.notification_row_dismiss_button(bar_layout, desktop_width, count, index); dismiss_ok {
 			dismiss_hot := notification_history_dismiss_hovered == index + 1
 			if dismiss_hot {
 				interface.draw_vertical_gradient(table, dismiss_box.x, dismiss_box.y, dismiss_box.width, dismiss_box.height, graphics.colors.stop_process, graphics.shade(graphics.colors.stop_process, 86))
 			}
-			interface.draw_character(table, dismiss_box.x + (dismiss_box.width - graphics.CELL_WIDTH) / 2, dismiss_box.y + (dismiss_box.height - graphics.CELL_HEIGHT) / 2, 'x', dismiss_hot ? graphics.COLOR_WHITE : graphics.colors.dim)
+			interface.draw_character(table, dismiss_box.x + (dismiss_box.width - graphics.CELL_WIDTH) / 2, dismiss_box.y + (dismiss_box.height - graphics.CELL_HEIGHT) / 2, 'x', dismiss_hot ?graphics.COLOR_WHITE: graphics.colors.dim)
 			time_right = dismiss_box.x - 6
 		}
 		title := interface.text_fit(table, interface.FONT_INTERFACE, bar.notification_title(record), max(0, time_right - time_width - bar.PADDING - text_x))
@@ -446,18 +449,18 @@ notification_dnd_button_records :: proc "contextless" (table: ^interface.Draw_Ta
 	if !ok {
 		return
 	}
-	on := display_choices_in_force.do_not_disturb == .On
-	label := on ? bar.DO_NOT_DISTURB_ON_LABEL : bar.DO_NOT_DISTURB_OFF_LABEL
-	interface.draw_element_push(table, {button_x, button_y, button_width, button_height}, u32(interface.identity(bar.DO_NOT_DISTURB_OFF_LABEL)), .Switch, {name = bar.DO_NOT_DISTURB_OFF_LABEL, toggle = on ? .True : .False})
+	on    := display_choices_in_force.do_not_disturb == .On
+	label := on ?bar.DO_NOT_DISTURB_ON_LABEL: bar.DO_NOT_DISTURB_OFF_LABEL
+	interface.draw_element_push(table, {button_x, button_y, button_width, button_height}, u32(interface.identity(bar.DO_NOT_DISTURB_OFF_LABEL)), .Switch, {name = bar.DO_NOT_DISTURB_OFF_LABEL, toggle = on ? .True: .False})
 	defer interface.draw_element_pop(table)
-	top, bottom := on ? graphics.colors.chosen : graphics.colors.track, graphics.shade(on ? graphics.colors.chosen : graphics.colors.track, 88)
+	top, bottom := on ?graphics.colors.chosen: graphics.colors.track, graphics.shade(on ?graphics.colors.chosen: graphics.colors.track, 88)
 	if tray_state.chosen == .Do_Not_Disturb {
 		top = graphics.shade(top, 130)
 	}
 	interface.draw_vertical_gradient(table, button_x, button_y, button_width, button_height, top, bottom)
-	interface.draw_outline(table, button_x, button_y, button_width, button_height, 1, tray_state.chosen == .Do_Not_Disturb ? graphics.colors.title : graphics.shade(graphics.colors.track, 150))
+	interface.draw_outline(table, button_x, button_y, button_width, button_height, 1, tray_state.chosen == .Do_Not_Disturb ?graphics.colors.title: graphics.shade(graphics.colors.track, 150))
 	label_width := interface.text_measured_width(table, interface.FONT_INTERFACE, label)
-	interface.draw_text(table, button_x + (button_width - label_width) / 2, button_y + (button_height - graphics.CELL_HEIGHT) / 2, label, on ? graphics.COLOR_WHITE : graphics.colors.text_strong, interface.FONT_INTERFACE)
+	interface.draw_text(table, button_x + (button_width - label_width) / 2, button_y + (button_height - graphics.CELL_HEIGHT) / 2, label, on ?graphics.COLOR_WHITE: graphics.colors.text_strong, interface.FONT_INTERFACE)
 }
 
 // calendar_records appends the month of today: its name and its year, the
@@ -476,20 +479,23 @@ calendar_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, widt
 		month := bar.calendar_month_of(local)
 		title_buffer: [32]u8
 		interface.draw_text(table, head_x, head_y, bar.calendar_title(month, &title_buffer), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+
 		for name, column in bar.CALENDAR_WEEKDAYS {
 			cell_x, _, cell_width, _, _ := bar.calendar_cell_place(bar_layout, desktop_width, 0, column)
 			name_width := interface.text_measured_width(table, interface.FONT_CAPTION, name)
 			interface.draw_text(table, cell_x + (cell_width - name_width) / 2, grid_y - bar.CALENDAR_WEEKDAY_HEIGHT + 2, name, graphics.colors.dim, interface.FONT_CAPTION)
 		}
+
 		interface.draw_rectangle(table, grid_x, grid_y, grid_width, grid_height, graphics.colors.recess)
 		interface.draw_outline(table, grid_x, grid_y, grid_width, grid_height, 1, graphics.colors.track)
 		interface.draw_rectangle(table, grid_x + 1, grid_y + 1, grid_width - 2, 1, graphics.colors.shadow)
 		today_row, today_column := bar.calendar_today_cell(month)
-		for row in 0 ..< bar.CALENDAR_ROWS {
-			for column in 0 ..< bar.CALENDAR_COLUMNS {
+
+		for row in 0..<bar.CALENDAR_ROWS {
+			for column in 0..<bar.CALENDAR_COLUMNS {
 				cell_x, cell_y, cell_width, cell_height, _ := bar.calendar_cell_place(bar_layout, desktop_width, row, column)
 				day, in_month := bar.calendar_cell(month, row, column)
-				color := in_month ? graphics.colors.text : graphics.colors.dim
+				color         := in_month ?graphics.colors.text: graphics.colors.dim
 				if row == today_row && column == today_column {
 					chosen := graphics.colors.chosen
 					interface.draw_vertical_gradient(table, cell_x + 2, cell_y + 1, cell_width - 4, cell_height - 2, graphics.shade(chosen, 112), graphics.shade(chosen, 88))
@@ -497,7 +503,7 @@ calendar_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, widt
 					color = graphics.COLOR_WHITE
 				}
 				digits: interface.Text_Builder
-				text := interface.number_text(&digits, u64(day))
+				text       := interface.number_text(&digits, u64(day))
 				text_width := interface.text_measured_width(table, {}, text)
 				interface.draw_text(table, cell_x + (cell_width - text_width) / 2, cell_y + (cell_height - graphics.CELL_HEIGHT) / 2, text, color)
 			}
@@ -508,14 +514,14 @@ calendar_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, widt
 	if dated {
 		zone_buffer: [settings.ZONE_TEXT_SIZE]u8
 		zone: [16]u8
-		zone_writer := system.Writer{buffer = zone[:]}
+		zone_writer := system.Writer {buffer = zone[:]}
 		system.write_part(&zone_writer, "UTC")
 		system.write_part(&zone_writer, settings.zone_text(zone_buffer[:], i32(date.zone_offset_seconds_read(date_page) / 60)))
 		interface.draw_text(table, grid_x + bar.CALENDAR_GRID_INSET, foot_y, system.written(&zone_writer), graphics.colors.dim)
 	}
 	seconds := now / 1000
 	uptime: [32]u8
-	uptime_writer := system.Writer{buffer = uptime[:]}
+	uptime_writer := system.Writer {buffer = uptime[:]}
 	system.write_part(&uptime_writer, "up ")
 	two_digits :: proc "contextless" (writer: ^system.Writer, value: u64) {
 		if value < 10 {
@@ -543,11 +549,11 @@ APPEARANCE_ACT_NAME :: "settings.set:appearance"
 // appearance, or answers Settings_Raise for the window of settings that
 // runs. The tile shows the new appearance when the page changes.
 appearance_next_ask :: proc "contextless" () {
-	if !system.send(&control.completions, ring.Record{kind = u32(display.Control.Appearance_Next)}) {
-		system.log_fact(.Warning, Appearance_Tile_Ring_Full{})
+	if !system.send(&control.completions, ring.Record { kind = u32(display.Control.Appearance_Next) }) {
+		system.log_fact(.Warning, Appearance_Tile_Ring_Full {})
 		return
 	}
-	system.log_fact(.Info, Appearance_Tile_Asks_Next{})
+	system.log_fact(.Info, Appearance_Tile_Asks_Next {})
 }
 
 // settings_raise takes Settings_Raise of the root service: it raises the
@@ -558,15 +564,17 @@ appearance_next_ask :: proc "contextless" () {
 // closed since the answer), is refused.
 settings_raise :: proc "contextless" (word: u64, focus_word: u64) {
 	focus := display.settings_raise_focus_of_word(focus_word) or {
-		system.log_fact(.Info, Settings_Raise_Focus_Refused{word = focus_word})
+		system.log_fact(.Info, Settings_Raise_Focus_Refused {word = focus_word})
 		return
 	}
 	ring_memories: [CLIENT_CAPACITY]u32
-	for position in 0 ..< order_count {
+
+	for position in 0..<order_count {
 		ring_memories[position] = u32(clients[order[position]].ring_memory)
 	}
+
 	position := bar.settings_raise_target(ring_memories[:order_count], word) or {
-		system.log_fact(.Info, Settings_Raise_Without_Window{})
+		system.log_fact(.Info, Settings_Raise_Without_Window {})
 		return
 	}
 	index := order[position]
@@ -575,9 +583,9 @@ settings_raise :: proc "contextless" (word: u64, focus_word: u64) {
 	}
 	switch focus {
 	case .Keep:
-		system.log_fact(.Info, Settings_Window_Raised{})
+		system.log_fact(.Info, Settings_Window_Raised {})
 	case .Appearance:
 		send(&clients[index], .Go_To, {0 = u64(display.act_name_hash(APPEARANCE_ACT_NAME))})
-		system.log_fact(.Info, Appearance_Tile_Goes_To_Settings{})
+		system.log_fact(.Info, Appearance_Tile_Goes_To_Settings {})
 	}
 }

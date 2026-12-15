@@ -17,10 +17,10 @@ LINUX_TLB_ENTRIES :: 256
 LINUX_TLB_MASK :: u64(LINUX_TLB_ENTRIES - 1)
 
 // Cached permission bits stored in a Linuxulator TLB entry.
-TLB_PERM_READ  :: u8(1 << 0)
+TLB_PERM_READ :: u8(1 << 0)
 TLB_PERM_WRITE :: u8(1 << 1)
-TLB_PERM_EXEC  :: u8(1 << 2)
-TLB_PERM_USER  :: u8(1 << 3)
+TLB_PERM_EXEC :: u8(1 << 2)
+TLB_PERM_USER :: u8(1 << 3)
 
 Linux_Tlb_Entry :: struct {
 	vpage:      u64,
@@ -32,11 +32,11 @@ Linux_Tlb_Entry :: struct {
 
 // Software-MMU backed address space with a direct-mapped syscall TLB.
 Linuxulator_Address_Space :: struct {
-	ram:            []u8,
-	next_frame:     u64,
-	cr3:            u64,
-	cpu:            sm.Processor_State,
-	tlb:            [LINUX_TLB_ENTRIES]Linux_Tlb_Entry,
+	ram:        []u8,
+	next_frame: u64,
+	cr3:        u64,
+	cpu:        sm.Processor_State,
+	tlb:        [LINUX_TLB_ENTRIES]Linux_Tlb_Entry,
 	tlb_generation: u32,
 	tlb_hits:       u64,
 	tlb_misses:     u64,
@@ -50,6 +50,7 @@ address_space_tlb_flush_all :: proc "contextless" (space: ^Linuxulator_Address_S
 		for &e in space.tlb {
 			e.valid = false
 		}
+
 		space.tlb_generation = 1
 	}
 	sm.tlb_flush_all(&space.cpu.tlb)
@@ -60,7 +61,7 @@ address_space_tlb_flush_all :: proc "contextless" (space: ^Linuxulator_Address_S
 
 address_space_tlb_flush_page :: proc "contextless" (space: ^Linuxulator_Address_Space, vaddr: u64) {
 	vpage := vaddr >> 12
-	slot := &space.tlb[int(vpage & LINUX_TLB_MASK)]
+	slot  := &space.tlb[int(vpage & LINUX_TLB_MASK)]
 	if slot.valid && slot.vpage == vpage {
 		slot.valid = false
 	}
@@ -89,7 +90,7 @@ address_space_alloc_frame :: proc "contextless" (space: ^Linuxulator_Address_Spa
 }
 
 address_space_init :: proc "contextless" (space: ^Linuxulator_Address_Space, ram: []u8) -> bool {
-	space^ = {}
+	space^    = {}
 	space.ram = ram
 	space.tlb_generation = 1
 	// Keep frame 0 unused so 0 unambiguously means absent.
@@ -97,8 +98,8 @@ address_space_init :: proc "contextless" (space: ^Linuxulator_Address_Space, ram
 	cr3 := address_space_alloc_frame(space) or {
 		return false
 	}
-	space.cr3 = cr3
-	space.cpu.cr3 = cr3
+	space.cr3        = cr3
+	space.cpu.cr3    = cr3
 	space.cpu.rflags = sm.USER_INITIAL_RFLAGS
 	return true
 }
@@ -106,7 +107,7 @@ address_space_init :: proc "contextless" (space: ^Linuxulator_Address_Space, ram
 // address_space_reset clears page tables and frames while keeping the same
 // backing RAM slice, used by `execve` to load a fresh ELF64 image in place.
 address_space_reset :: proc "contextless" (space: ^Linuxulator_Address_Space) -> bool {
-	ram := space.ram
+	ram    := space.ram
 	blocks := space.cpu.blocks
 	if !address_space_init(space, ram) {
 		return false
@@ -127,17 +128,19 @@ address_space_clone :: proc "contextless" (dst: ^Linuxulator_Address_Space, src:
 		intrinsics.mem_copy_non_overlapping(&dst.ram[0], &src.ram[0], n)
 	}
 	dst.next_frame = src.next_frame
-	dst.cr3 = src.cr3
-	dst.cpu = src.cpu
+	dst.cr3        = src.cr3
+	dst.cpu        = src.cpu
 	dst.cpu.blocks = nil
-	dst.mapped_pages = src.mapped_pages
-	dst.peak_pages = src.peak_pages
-	dst.tlb_hits = 0
-	dst.tlb_misses = 0
+	dst.mapped_pages   = src.mapped_pages
+	dst.peak_pages     = src.peak_pages
+	dst.tlb_hits       = 0
+	dst.tlb_misses     = 0
 	dst.tlb_generation = 1
+
 	for &e in dst.tlb {
 		e.valid = false
 	}
+
 	sm.tlb_flush_all(&dst.cpu.tlb)
 	return true
 }
@@ -163,11 +166,12 @@ address_space_map_4k :: proc "contextless" (
 	leaf_flags: u64,
 ) -> bool {
 	upper_flags := sm.PAGE_PRESENT | sm.PAGE_WRITE | sm.PAGE_USER
-	table := space.cr3
+	table       := space.cr3
+
 	for level := uint(3); level >= 1; level -= 1 {
-		idx := (vaddr >> (12 + 9 * level)) & sm.PAGE_TABLE_INDEX_MASK
+		idx       := (vaddr >> (12 + 9 * level)) & sm.PAGE_TABLE_INDEX_MASK
 		entry_off := int(table + idx * 8)
-		entry := byte_order.read_u64_little_endian(space.ram, entry_off)
+		entry     := byte_order.read_u64_little_endian(space.ram, entry_off)
 		if (entry & sm.PAGE_PRESENT) == 0 {
 			child := address_space_alloc_frame(space) or {
 				return false
@@ -178,8 +182,9 @@ address_space_map_4k :: proc "contextless" (
 			table = entry & sm.PAGE_ADDRESS_MASK
 		}
 	}
-	pt_idx := (vaddr >> 12) & sm.PAGE_TABLE_INDEX_MASK
-	pt_off := int(table + pt_idx * 8)
+
+	pt_idx   := (vaddr >> 12) & sm.PAGE_TABLE_INDEX_MASK
+	pt_off   := int(table + pt_idx * 8)
 	existing := byte_order.read_u64_little_endian(space.ram, pt_off)
 	frame: u64
 	if (existing & sm.PAGE_PRESENT) != 0 {
@@ -201,7 +206,7 @@ address_space_map_4k :: proc "contextless" (
 
 	// Populate the Linuxulator direct-mapped TLB immediately and invalidate the CPU TLB.
 	vpage := vaddr >> 12
-	space.tlb[int(vpage & LINUX_TLB_MASK)] = Linux_Tlb_Entry{
+	space.tlb[int(vpage & LINUX_TLB_MASK)] = Linux_Tlb_Entry {
 		vpage      = vpage,
 		frame      = frame & sm.PAGE_ADDRESS_MASK,
 		generation = space.tlb_generation,
@@ -217,8 +222,9 @@ address_space_map_4k :: proc "contextless" (
 
 address_space_unmap_4k :: proc "contextless" (space: ^Linuxulator_Address_Space, vaddr: u64) -> bool {
 	table := space.cr3
+
 	for level := uint(3); level >= 1; level -= 1 {
-		idx := (vaddr >> (12 + 9 * level)) & sm.PAGE_TABLE_INDEX_MASK
+		idx       := (vaddr >> (12 + 9 * level)) & sm.PAGE_TABLE_INDEX_MASK
 		entry_off := int(table + idx * 8)
 		if entry_off < 0 || entry_off + 8 > len(space.ram) {
 			return false
@@ -229,6 +235,7 @@ address_space_unmap_4k :: proc "contextless" (space: ^Linuxulator_Address_Space,
 		}
 		table = entry & sm.PAGE_ADDRESS_MASK
 	}
+
 	pt_idx := (vaddr >> 12) & sm.PAGE_TABLE_INDEX_MASK
 	pt_off := int(table + pt_idx * 8)
 	if pt_off < 0 || pt_off + 8 > len(space.ram) {
@@ -272,12 +279,13 @@ address_space_lookup_page :: proc "contextless" (
 	}
 
 	space.tlb_misses += 1
-	vaddr := vpage << 12
-	table := space.cr3
-	accum_user := true
+	vaddr       := vpage << 12
+	table       := space.cr3
+	accum_user  := true
 	accum_write := true
+
 	for level := uint(3); level >= 1; level -= 1 {
-		idx := (vaddr >> (12 + 9 * level)) & sm.PAGE_TABLE_INDEX_MASK
+		idx       := (vaddr >> (12 + 9 * level)) & sm.PAGE_TABLE_INDEX_MASK
 		entry_off := int(table + idx * 8)
 		if entry_off < 0 || entry_off + 8 > len(space.ram) {
 			return 0, false
@@ -320,7 +328,7 @@ address_space_lookup_page :: proc "contextless" (
 		perms |= TLB_PERM_USER
 	}
 
-	slot^ = Linux_Tlb_Entry{
+	slot^ = Linux_Tlb_Entry {
 		vpage      = vpage,
 		frame      = phys_frame,
 		generation = space.tlb_generation,
@@ -348,13 +356,14 @@ address_space_read_bytes :: proc "contextless" (
 		return false
 	}
 	done := u64(0)
+
 	for done < total {
 		cur := vaddr + done
 		frame := address_space_lookup_page(space, cur >> 12, false, need_user) or {
 			return false
 		}
 		page_off := cur & sm.PAGE_OFFSET_MASK
-		chunk := sm.PAGE_SIZE - page_off
+		chunk    := sm.PAGE_SIZE - page_off
 		if chunk > total - done {
 			chunk = total - done
 		}
@@ -363,6 +372,7 @@ address_space_read_bytes :: proc "contextless" (
 		intrinsics.mem_copy(&dst[dst_off], &space.ram[src_off], int(chunk))
 		done += chunk
 	}
+
 	return true
 }
 
@@ -396,14 +406,15 @@ address_space_write_bytes :: proc "contextless" (
 	}
 	// Pre-check permissions on all touched pages for atomicity on page-straddling writes.
 	check_done := u64(0)
+
 	for check_done < total {
-		cur := vaddr + check_done
+		cur   := vaddr + check_done
 		_, ok := address_space_lookup_page(space, cur >> 12, need_write, need_user)
 		if !ok {
 			return false
 		}
 		cur_off := cur & sm.PAGE_OFFSET_MASK
-		chunk := sm.PAGE_SIZE - cur_off
+		chunk   := sm.PAGE_SIZE - cur_off
 		if chunk > total - check_done {
 			chunk = total - check_done
 		}
@@ -411,13 +422,14 @@ address_space_write_bytes :: proc "contextless" (
 	}
 
 	done := u64(0)
+
 	for done < total {
 		cur := vaddr + done
 		frame := address_space_lookup_page(space, cur >> 12, need_write, need_user) or {
 			return false
 		}
 		cur_off := cur & sm.PAGE_OFFSET_MASK
-		chunk := sm.PAGE_SIZE - cur_off
+		chunk   := sm.PAGE_SIZE - cur_off
 		if chunk > total - done {
 			chunk = total - done
 		}
@@ -429,6 +441,7 @@ address_space_write_bytes :: proc "contextless" (
 		}
 		done += chunk
 	}
+
 	return true
 }
 
@@ -458,12 +471,14 @@ prot_flags_to_pte :: proc "contextless" (prot: u64) -> u64 {
 
 space_elf_map_range :: proc "contextless" (user_data: rawptr, vaddr: u64, size: u64, flags: u32) -> bool {
 	space := (^Linuxulator_Address_Space)(user_data)
-	leaf := elf_flags_to_pte(flags)
+	leaf  := elf_flags_to_pte(flags)
+
 	for off := u64(0); off < size; off += sm.PAGE_SIZE {
 		if !address_space_map_4k(space, vaddr + off, leaf) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -489,21 +504,25 @@ space_guest_write_bytes :: proc "contextless" (user_data: rawptr, vaddr: u64, sr
 @(private = "file")
 space_guest_map_range :: proc "contextless" (user_data: rawptr, vaddr: u64, size: u64, prot: u64) -> bool {
 	space := (^Linuxulator_Address_Space)(user_data)
-	leaf := prot_flags_to_pte(prot)
+	leaf  := prot_flags_to_pte(prot)
+
 	for off := u64(0); off < size; off += sm.PAGE_SIZE {
 		if !address_space_map_4k(space, vaddr + off, leaf) {
 			return false
 		}
 	}
+
 	return true
 }
 
 @(private = "file")
 space_guest_unmap_range :: proc "contextless" (user_data: rawptr, vaddr: u64, size: u64) -> bool {
 	space := (^Linuxulator_Address_Space)(user_data)
+
 	for off := u64(0); off < size; off += sm.PAGE_SIZE {
 		_ = address_space_unmap_4k(space, vaddr + off)
 	}
+
 	return true
 }
 
@@ -513,7 +532,7 @@ space_guest_protect_range :: proc "contextless" (user_data: rawptr, vaddr: u64, 
 }
 
 address_space_elf_ops :: proc "contextless" (space: ^Linuxulator_Address_Space) -> linux_elf.Elf64_Memory_Ops {
-	return linux_elf.Elf64_Memory_Ops{
+	return linux_elf.Elf64_Memory_Ops {
 		user_data   = space,
 		map_range   = space_elf_map_range,
 		write_bytes = space_elf_write_bytes,
@@ -521,7 +540,7 @@ address_space_elf_ops :: proc "contextless" (space: ^Linuxulator_Address_Space) 
 }
 
 address_space_guest_mem_ops :: proc "contextless" (space: ^Linuxulator_Address_Space) -> Guest_Memory_Ops {
-	return Guest_Memory_Ops{
+	return Guest_Memory_Ops {
 		user_data     = space,
 		read_bytes    = space_guest_read_bytes,
 		write_bytes   = space_guest_write_bytes,

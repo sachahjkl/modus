@@ -57,16 +57,16 @@ Damage_Frame_Measured :: struct {
 // kind of record.
 @(log_fact = "processor_frame: measure: the execution of a draw table of 1920x1080 with {records} records: {opaque_rectangles} opaque rectangles and gradients, {cell_texts} texts in the font of the cells, {interface_texts} in the interface font, {opaque_pictures} opaque pictures, {with_alpha} rectangles and pictures with alpha: least {least}, median {median}, {frames} frames in one second at the median, over {rounds} frames")
 Draw_Table_Measured :: struct {
-	records:           u64,
+	records: u64,
 	opaque_rectangles: u64,
 	cell_texts:        u64,
 	interface_texts:   u64,
 	opaque_pictures:   u64,
 	with_alpha:        u64,
-	least:             value_kinds.Nanoseconds_As_Microseconds,
-	median:            value_kinds.Nanoseconds_As_Microseconds,
-	frames:            u64,
-	rounds:            u64,
+	least:  value_kinds.Nanoseconds_As_Microseconds,
+	median: value_kinds.Nanoseconds_As_Microseconds,
+	frames: u64,
+	rounds: u64,
 }
 
 // The bytes of the Text field of the four answers of the pixels: the
@@ -89,7 +89,7 @@ Parts_Wrong :: struct {
 
 // answer_text gives the answer of a check in the words of the line.
 answer_text :: proc "contextless" (right: bool) -> string {
-	return right ? "yes" : "no"
+	return right ?"yes": "no"
 }
 
 // answer_field gives the Text field of the answer of one check.
@@ -101,12 +101,14 @@ answer_field :: proc "contextless" (right: bool) -> [ANSWER_FIELD_BYTES]u8 {
 // parts, separated as the line wrote them.
 pixels_right_field :: proc "contextless" (pixels_right: [4]bool) -> [PIXELS_RIGHT_FIELD_BYTES]u8 {
 	text: [PIXELS_RIGHT_FIELD_BYTES]u8
-	writer := system.Writer{buffer = text[:]}
+	writer := system.Writer {buffer = text[:]}
+
 	for right, index in pixels_right {
 		if index > 0 {
 			system.write_part(&writer, ", ")
 		}
 		system.write_part(&writer, answer_text(right))
 	}
+
 	return value_kinds.text_field(system.written(&writer), PIXELS_RIGHT_FIELD_BYTES)
 }

@@ -12,7 +12,7 @@ _rt :: #import "base:runtime"
 text_of :: proc(bytes: string) -> ^Text {
 	text := (^Text)(_rt.heap_alloc(size_of(Text)))
 	if len(bytes) > 0 {
-		problem := text_insert(text, transmute([]u8)bytes)
+		problem := text_insert(text, transmute([]u8) bytes)
 		assert(problem == .None)
 	}
 	return text
@@ -25,7 +25,7 @@ text_in_room :: proc(bytes: string, room: []u8) -> ^Text {
 	text := (^Text)(_rt.heap_alloc(size_of(Text)))
 	text_init_buffer(text, room)
 	if len(bytes) > 0 {
-		problem := text_insert(text, transmute([]u8)bytes)
+		problem := text_insert(text, transmute([]u8) bytes)
 		assert(problem == .None)
 	}
 	return text
@@ -395,7 +395,7 @@ a_closing_bracket_after_the_indentation_removes_one_unit :: proc(t: ^testing.T) 
 	full := (^Text)(_rt.heap_alloc(size_of(Text)))
 	defer _rt.heap_free(full)
 	text_init_buffer(full, room[:])
-	testing.expect_value(t, text_insert(full, transmute([]u8)string("\t\t")), Edit_Problem.None)
+	testing.expect_value(t, text_insert(full, transmute([]u8) string("\t\t")), Edit_Problem.None)
 	testing.expect_value(t, text_insert_character_with_indent(full, '}', {unit = .Tab, after_open_bracket = true}), Edit_Problem.None)
 	testing.expect_value(t, as_string(full), "\t}")
 }

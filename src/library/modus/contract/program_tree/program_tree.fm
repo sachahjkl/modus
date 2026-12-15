@@ -29,7 +29,7 @@ ASSET_PATH_MAX_BYTES :: 1024
 
 // Closed set of refusals returned by program tree validation and lookup.
 Program_Tree_Refusal :: enum u8 {
-	None                  = 0,
+	None = 0,
 	Malformed_Tree        = 1,
 	Missing_Entry_Module  = 2,
 	Invalid_Entry_Module  = 3,
@@ -39,7 +39,7 @@ Program_Tree_Refusal :: enum u8 {
 	Invalid_Helper_Name   = 7,
 	Invalid_Asset_Path    = 8,
 	Subtree_Read_Failed   = 9,
-	Not_Found             = 10,
+	Not_Found = 10,
 }
 
 // Validated top-level summary of a content tree program tree.
@@ -69,9 +69,11 @@ program_tree_refusal_of_word :: proc "contextless" (word: u64) -> (refusal: Prog
 @(private = "file")
 hash_is_zero :: proc "contextless" (hash: blake3.Hash) -> bool {
 	accumulated: u8 = 0
+
 	for value in hash {
 		accumulated |= value
 	}
+
 	return accumulated == 0
 }
 
@@ -86,14 +88,15 @@ program_tree_validate :: proc "contextless" (encoded_tree: []u8) -> (summary: Pr
 	}
 
 	has_entry := false
-	offset := tree_hash.HEADER_SIZE
-	for _ in 0 ..< count {
+	offset    := tree_hash.HEADER_SIZE
+
+	for _ in 0..<count {
 		entry, next_offset, ok := tree_hash.tree_entry_next(encoded_tree, offset)
 		if !ok {
 			return {}, .Malformed_Tree
 		}
 		offset = next_offset
-		name := tree_hash.tree_entry_name(&entry)
+		name  := tree_hash.tree_entry_name(&entry)
 		switch name {
 		case ENTRY_MODULE_NAME:
 			if entry.kind != .Object || hash_is_zero(entry.hash) {
@@ -105,13 +108,13 @@ program_tree_validate :: proc "contextless" (encoded_tree: []u8) -> (summary: Pr
 			if entry.kind != .Tree || hash_is_zero(entry.hash) {
 				return {}, .Invalid_Modules_Entry
 			}
-			summary.has_modules = true
+			summary.has_modules       = true
 			summary.modules_tree_hash = entry.hash
 		case ASSETS_SUBTREE_NAME:
 			if entry.kind != .Tree || hash_is_zero(entry.hash) {
 				return {}, .Invalid_Assets_Entry
 			}
-			summary.has_assets = true
+			summary.has_assets       = true
 			summary.assets_tree_hash = entry.hash
 		case:
 			return {}, .Unexpected_Entry
@@ -160,14 +163,15 @@ program_tree_lookup_asset :: proc "contextless" (
 	if len(path) == 0 || len(path) > ASSET_PATH_MAX_BYTES {
 		return {}, {}, .Invalid_Asset_Path
 	}
-	path_bytes := transmute([]u8)path
+	path_bytes := transmute([]u8) path
 	if path_bytes[0] == '/' || path_bytes[len(path_bytes) - 1] == '/' {
 		return {}, {}, .Invalid_Asset_Path
 	}
 
 	// Pass 1: validate every segment and enforce depth bound before invoking any callback.
-	depth := 0
+	depth     := 0
 	seg_start := 0
+
 	for index := 0; index <= len(path_bytes); index += 1 {
 		if index == len(path_bytes) || path_bytes[index] == '/' {
 			segment := path_bytes[seg_start:index]
@@ -183,14 +187,15 @@ program_tree_lookup_asset :: proc "contextless" (
 	}
 
 	// Pass 2: walk from encoded_assets_tree segment by segment, re-hashing each subtree.
-	current := encoded_assets_tree
+	current  := encoded_assets_tree
 	seg_start = 0
+
 	for index := 0; index <= len(path_bytes); index += 1 {
 		if index != len(path_bytes) && path_bytes[index] != '/' {
 			continue
 		}
-		segment := string(path_bytes[seg_start:index])
-		is_last := index == len(path_bytes)
+		segment  := string(path_bytes[seg_start:index])
+		is_last  := index == len(path_bytes)
 		seg_start = index + 1
 
 		entry, found, lookup_ref := tree_hash.tree_lookup(current, segment)

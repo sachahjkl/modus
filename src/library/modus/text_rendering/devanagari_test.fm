@@ -27,7 +27,7 @@ Expected_Word :: struct {
 }
 
 @(private = "file")
-expected_words := Expected_Word .[
+expected_words := Expected_Word.[
 	{"क", {{56, 768, 0, 0}}},
 	{"कि", {{545, 259, 0, 0}, {56, 768, 0, 0}}},
 	{"का", {{56, 768, 0, 0}, {31, 259, 0, 0}}},
@@ -70,19 +70,21 @@ expected_words := Expected_Word .[
 devanagari_words_shape_as_harfbuzz :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	names := [1]string{"noto_sans_devanagari"}
+	names := [1]string {"noto_sans_devanagari"}
 	words, script_words, missing := script_set_open(t, names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
 	testing.expect(t, .Noto_Sans_Devanagari not_in missing)
 	testing.expect_value(t, font_of(.Interface, 0x0915), Outline_Font.Noto_Sans_Devanagari)
 	file := &font_at(&state.font_set, Outline_Font.Noto_Sans_Devanagari).file
+
 	for expected in expected_words {
-		text := transmute([]u8)expected.word
+		text := transmute([]u8) expected.word
 		got: [64]Expected_Glyph
 		got_count := 0
-		place := 0
-		budget := vector_font.layout_budget_of_text(len(text))
+		place     := 0
+		budget    := vector_font.layout_budget_of_text(len(text))
+
 		for {
 			syllable := indic_syllable_read(text, place) or {
 				break
@@ -93,21 +95,26 @@ devanagari_words_shape_as_harfbuzz :: proc(t: ^testing.T) {
 			if got_count > 0 && buffer.count > 0 {
 				got[got_count - 1].advance += indic_pair_units(file, {'d', 'e', 'v', '2'}, int(got[got_count - 1].glyph), int(buffer.glyphs[0].glyph), &budget)
 			}
+
 			for glyph_item in buffer.glyphs[:buffer.count] {
 				if got_count < len(got) {
-					got[got_count] = Expected_Glyph{i32(glyph_item.glyph), glyph_item.x_advance, glyph_item.x_offset, glyph_item.y_offset}
-					got_count += 1
+					got[got_count] = Expected_Glyph {i32(glyph_item.glyph), glyph_item.x_advance, glyph_item.x_offset, glyph_item.y_offset}
+					got_count     += 1
 				}
 			}
+
 			place = syllable.end
 		}
+
 		testing.expect(t, place == len(text), "every syllable must be Devanagari")
 		same := got_count == len(expected.glyphs)
-		for index in 0 ..< got_count {
+
+		for index in 0..<got_count {
 			if same && got[index] != expected.glyphs[index] {
 				same = false
 			}
 		}
+
 		testing.expect(t, same, "Devanagari word shaping must match HarfBuzz")
 	}
 }
@@ -119,7 +126,7 @@ devanagari_words_shape_as_harfbuzz :: proc(t: ^testing.T) {
 devanagari_syllables_on_a_line :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	names := [1]string{"noto_sans_devanagari"}
+	names := [1]string {"noto_sans_devanagari"}
 	words, script_words, _ := script_set_open(t, names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
@@ -135,11 +142,11 @@ devanagari_syllables_on_a_line :: proc(t: ^testing.T) {
 	count, _ = shape_text(t, .Interface, "नमस्ते a", placed[:])
 	testing.expect(t, count == 7 && placed[2].cluster == 6, "namaste syllable clusters mismatch")
 	spacing, _ := spacing_of(.Interface, TEXT_SIZE_OF_SCALE_ONE)
-	text := transmute([]u8)string("स्ति")
-	full, _ := text_width(&spacing, text)
+	text       := transmute([]u8) string("स्ति")
+	full, _    := text_width(&spacing, text)
 	testing.expect_value(t, text_fit(&spacing, text, full - 1), 0)
 	testing.expect_value(t, text_fit(&spacing, text, full), len(text))
-	cells := cell_spacing(8)
+	cells      := cell_spacing(8)
 	count, _, _ = shape(&cells, text, placed[:])
 	testing.expect_value(t, count, 4)
 	// A mark with no base stands on the dotted circle of the font.
@@ -154,28 +161,32 @@ devanagari_syllables_on_a_line :: proc(t: ^testing.T) {
 devanagari_syllables_are_bounded :: proc(t: ^testing.T) {
 	buf: [512]u8
 	arena := memory.arena_make(buf[:])
-	b := strings.builder_make(0, memory.arena_allocator(&arena))
-	_ = strings.reserve(&b, 256)
-	for _ in 0 ..< 20 {
+	b     := strings.builder_make(0, memory.arena_allocator(&arena))
+	_      = strings.reserve(&b, 256)
+
+	for _ in 0..<20 {
 		_, _ = strings.builder_write_string(&b, "क्")
 	}
-	_, _ = strings.builder_write_string(&b, "क")
-	long := transmute([]u8)strings.to_string(&b)
+
+	_, _  = strings.builder_write_string(&b, "क")
+	long := transmute([]u8) strings.to_string(&b)
 	place, syllables := 0, 0
+
 	for {
 		syllable := indic_syllable_read(long, place) or {
 			break
 		}
 		testing.expect(t, syllable.count >= 1 && syllable.count <= INDIC_SYLLABLE_LIMIT && syllable.end > place)
-		place = syllable.end
+		place      = syllable.end
 		syllables += 1
 	}
+
 	testing.expect_value(t, place, len(long))
 	testing.expect(t, syllables > 1)
-	cut := transmute([]u8)string("कि")
+	cut := transmute([]u8) string("कि")
 	syllable, read := indic_syllable_read(cut[:4], 0)
 	testing.expect(t, read && syllable.count == 1 && syllable.end == 3)
-	_, read = indic_syllable_read(transmute([]u8)string("a"), 0)
+	_, read = indic_syllable_read(transmute([]u8) string("a"), 0)
 	testing.expect(t, !read)
 	_, read = indic_syllable_read(nil, 0)
 	testing.expect(t, !read)

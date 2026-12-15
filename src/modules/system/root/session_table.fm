@@ -40,7 +40,7 @@ session_table_record :: proc "contextless" (process_slot: u64, process_serial: u
 		return
 	}
 	if !log_scope.session_entry_put(session_table, process_slot, process_serial, principal) {
-		system.log_fact(.Warning, Session_Table_Row_Refused{slot = process_slot, serial = process_serial, principal = principal})
+		system.log_fact(.Warning, Session_Table_Row_Refused {slot = process_slot, serial = process_serial, principal = principal})
 	}
 }
 

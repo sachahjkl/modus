@@ -40,16 +40,16 @@ Service_Failed :: struct {
 // of a block by its words: it is a constant of the contract.
 @(log_fact = "block: ok, {disk_size} of 4096 bytes, a queue of {queue_size}, {requests_in_flight} requests in flight at most, flush: yes")
 Ready_With_Flush :: struct {
-	disk_size:          value_kinds.Size_In_Blocks,
-	queue_size:         u64,
+	disk_size:  value_kinds.Size_In_Blocks,
+	queue_size: u64,
 	requests_in_flight: u64,
 }
 
 // The device is ready, and it takes no Flush.
 @(log_fact = "block: ok, {disk_size} of 4096 bytes, a queue of {queue_size}, {requests_in_flight} requests in flight at most, flush: no")
 Ready_Without_Flush :: struct {
-	disk_size:          value_kinds.Size_In_Blocks,
-	queue_size:         u64,
+	disk_size:  value_kinds.Size_In_Blocks,
+	queue_size: u64,
 	requests_in_flight: u64,
 }
 

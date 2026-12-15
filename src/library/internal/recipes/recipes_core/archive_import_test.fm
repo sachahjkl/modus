@@ -30,29 +30,33 @@ git_store_closure :: proc(t: ^testing.T) {
 	defer _rt.heap_free(workspace)
 	space: [128 * 1024]u8
 	commit :: "3adb83c9da1b9751776e0922d6a00ceb1f4702ac"
-	fixture := #load("../../../modus/source_git/one_file.pack")
+	fixture         := #load("../../../modus/source_git/one_file.pack")
 	pack, allocated := memory.make_slice(u8, len(fixture), context.allocator)
 	if !testing.expect(t, allocated == .None) do return
 	defer memory.free_slice(pack, context.allocator)
 	copy(pack, fixture)
-	input := transmute([]u8)"modus source\n"
+	input      := transmute([]u8) "modus source\n"
 	pin, check := file_identity(blake3.hash(input))
 	if !testing.expect(t, check == .None) do return
 	zero: blake3.Hash
+
 	for bad in (string.["", "0000000000000000000000000000000000000000", "3Adb83c9da1b9751776e0922d6a00ceb1f4702ac"]) {
 		result, problem, refusal := import_git(state, space[:], pack, bad, nil)
 		testing.expect(t, problem == .Bytes && refusal == .None && result == zero)
 		found, status := git_cached(state, bad, pin.tree)
 		testing.expect(t, !found && status == .Hash_Mismatch && git_forget(state, bad, pin.tree) == .Hash_Mismatch)
 	}
-	wrong := pin.tree
+
+	wrong     := pin.tree
 	wrong[31] ~= 1
+
 	for expected in (blake3.Hash.[zero, wrong]) {
 		want := expected
 		result, problem, refusal := import_git(state, space[:], pack, commit, &want)
 		testing.expect(t, problem == .Tree && refusal == .None && result == zero)
 	}
-	result, problem, refusal := import_git(state, space[:], pack[:len(pack)-1], commit, nil)
+
+	result, problem, refusal := import_git(state, space[:], pack[:len(pack) - 1], commit, nil)
 	testing.expect(t, problem == .Bytes && refusal == .None && result == zero && store.generation == 0)
 	state.store.rename = proc "contextless" (user: rawptr, from, to: string) -> pr.Private_Store_Status {
 		if kind, receipt := receipt_kind(to); receipt && kind == .Git do return .Failed
@@ -66,7 +70,7 @@ git_store_closure :: proc(t: ^testing.T) {
 	if !testing.expect(t, result == pin.tree && problem == .None && refusal == .None && store.count == 3) do return
 	generation := store.generation
 	state_init(state, large_store_port(&store))
-	state.store.write = nil
+	state.store.write        = nil
 	result, problem, refusal = import_git(state, space[:], pack, commit, &pin.tree)
 	testing.expect(t, result == pin.tree && problem == .None && refusal == .None && store.generation == generation)
 	found, status := git_cached(state, commit, wrong)
@@ -76,7 +80,7 @@ git_store_closure :: proc(t: ^testing.T) {
 	found, status = git_cached(state, commit, pin.tree)
 	testing.expect(t, found && status == .None)
 	state.store = large_store_port(&store)
-	kept := retention_collect(state, nil, nil, workspace)
+	kept       := retention_collect(state, nil, nil, workspace)
 	testing.expect(t, kept.refusal == .None && kept.kept == 2 && kept.removed == 0)
 
 	// A file receipt can share both objects without proving the Git commit.
@@ -109,7 +113,7 @@ file_store_closure :: proc(t: ^testing.T) {
 	pin, refusal := file_identity(blake3.hash(input[:]))
 	if !testing.expect(t, refusal == .None) do return
 	wrong := pin
-	wrong.tree[31] ~= 1
+	wrong.tree[31]   ~= 1
 	problem, refusal := import_file(state, space[:], input[:1], pin)
 	testing.expect(t, problem == .Bytes && refusal == .None)
 	problem, refusal = import_file(state, space[:], input[:], wrong)
@@ -135,9 +139,9 @@ file_store_closure :: proc(t: ^testing.T) {
 	found, check = file_cached(state, wrong)
 	testing.expect(t, !found && check == .Hash_Mismatch)
 	testing.expect(t, archive_forget(state, archive) == .None)
-	file_name := archive_receipt_name(pin.bytes, .File)
+	file_name    := archive_receipt_name(pin.bytes, .File)
 	archive_name := archive_receipt_name(pin.bytes, .Archive)
-	from := pr.private_object_name_text(&file_name)
+	from         := pr.private_object_name_text(&file_name)
 	to := pr.private_object_name_text(&archive_name)
 	testing.expect(t, pr.private_store_rename(&state.store, from, to) == .Ok)
 	found, check = archive_cached(state, pin)
@@ -147,9 +151,11 @@ file_store_closure :: proc(t: ^testing.T) {
 	testing.expect(t, result.refusal == .None && result.removed == 1 && result.kept == 2)
 	found, check = file_cached(state, pin)
 	testing.expect(t, found && check == .None)
+
 	for hash in (blake3.Hash.[pin.bytes, pin.tree]) {
 		name := pr.blob_object_name(hash)
-		for index in 0 ..< store.count {
+
+		for index in 0..<store.count {
 			if store.entries[index].name != pr.private_object_name_text(&name) do continue
 			bytes := store.entries[index].bytes
 			bytes[len(bytes) - 1] ~= 1
@@ -158,6 +164,7 @@ file_store_closure :: proc(t: ^testing.T) {
 			bytes[len(bytes) - 1] ~= 1
 		}
 	}
+
 	problem, refusal = import_archive(state, space[:], input[:], archive)
 	testing.expect(t, problem == .None && refusal == .None)
 	testing.expect(t, file_forget(state, pin) == .None)
@@ -199,7 +206,7 @@ archive_store_closure :: proc(t: ^testing.T) {
 	arena := memory.arena_make(space[:])
 	archive, checked := source_archive.unpack(input, &arena)
 	if !testing.expect(t, checked == .None) do return
-	pin := source_archive.Identity{bytes = archive.bytes, tree = archive.tree}
+	pin      := source_archive.Identity {bytes = archive.bytes, tree = archive.tree}
 	_, short := source_archive.prepare(space[:1], input, &pin)
 	testing.expect(t, short == .Space)
 
@@ -208,14 +215,14 @@ archive_store_closure :: proc(t: ^testing.T) {
 	problem, refusal = import_archive(state, space[:], input, {bytes = pin.bytes})
 	testing.expect(t, problem == .Tree && refusal == .None)
 	resolved, problem, refusal := resolve_archive(state, space[:], input[:len(input) - 1])
-	testing.expect(t, problem == .Tar && refusal == .None && resolved == source_archive.Identity{})
+	testing.expect(t, problem == .Tar && refusal == .None && resolved == source_archive.Identity {})
 	resolved, problem, refusal = resolve_archive(state, space[:1], input)
-	testing.expect(t, problem == .Space && refusal == .None && resolved == source_archive.Identity{})
+	testing.expect(t, problem == .Space && refusal == .None && resolved == source_archive.Identity {})
 	testing.expect(t, store.generation == 0 && store.count == 0)
 
 	// A damaged object at a known name must not be overwritten.
 	empty := pr.blob_object_name(blake3.hash(nil))
-	name := pr.private_object_name_text(&empty)
+	name  := pr.private_object_name_text(&empty)
 	testing.expect(t, pr.private_store_write(&state.store, name, payload[:1]) == .Ok)
 	problem, refusal = import_archive(state, space[:], input, pin)
 	testing.expect(t, problem == .Write && refusal == .Store_Damaged)
@@ -226,13 +233,13 @@ archive_store_closure :: proc(t: ^testing.T) {
 	// but not the root. Only the empty blob predates this attempt.
 	store.block_limit = 28
 	resolved, problem, refusal = resolve_archive(state, space[:], input)
-	testing.expect(t, problem == .Write && refusal == .Store_Full && resolved == source_archive.Identity{})
+	testing.expect(t, problem == .Write && refusal == .Store_Full && resolved == source_archive.Identity {})
 	testing.expect(t, store.removes == 2 && store.count == 1 && store.entries[0].name == name)
 
 	// All content fits in 23 blocks, but the receipt needs two more.
 	store.block_limit = 31
 	resolved, problem, refusal = resolve_archive(state, space[:], input)
-	testing.expect(t, problem == .Write && refusal == .Store_Full && resolved == source_archive.Identity{})
+	testing.expect(t, problem == .Write && refusal == .Store_Full && resolved == source_archive.Identity {})
 	testing.expect(t, store.removes == 5 && store.count == 1 && store.entries[0].name == name)
 
 	store.block_limit = 0
@@ -240,25 +247,25 @@ archive_store_closure :: proc(t: ^testing.T) {
 	original := store.entries[0].generation
 	state.store.write = proc "contextless" (user: rawptr, target: string, data: []u8) -> pr.Private_Store_Status {
 		port := large_store_port((^Large_Store)(user))
-		_ = pr.private_store_write(&port, target, data[:STORE_PIECE_BYTES])
+		_     = pr.private_store_write(&port, target, data[:STORE_PIECE_BYTES])
 		return .Failed
 	}
 	generation_before := store.generation
-	problem, refusal = import_archive(state, space[:], input, pin)
+	problem, refusal   = import_archive(state, space[:], input, pin)
 	testing.expect(t, problem == .Write && refusal == .Store_Failed)
 	testing.expect(t, store.generation == generation_before + 1 && store.count == 1)
 	testing.expect(t, store.entries[0].name == name && store.entries[0].generation == original)
 
 	// A refused rename must leave only the original object.
-	state.store = large_store_port(&store)
+	state.store        = large_store_port(&store)
 	state.store.rename = nil
-	problem, refusal = import_archive(state, space[:], input, pin)
+	problem, refusal   = import_archive(state, space[:], input, pin)
 	testing.expect(t, problem == .Write && refusal == .Store_Failed && store.count == 1)
 	testing.expect(t, store.entries[0].name == name && store.entries[0].generation == original)
 
 	testing.expect(t, pr.private_store_remove(&state.store, name) == .Ok)
 	state.store.write = nil
-	problem, refusal = import_archive(state, space[:], input, pin)
+	problem, refusal  = import_archive(state, space[:], input, pin)
 	testing.expect(t, problem == .Write && refusal == .Store_Failed && store.count == 0)
 	state.store = large_store_port(&store)
 	state.store.rename = proc "contextless" (user: rawptr, from, to: string) -> pr.Private_Store_Status {
@@ -267,16 +274,18 @@ archive_store_closure :: proc(t: ^testing.T) {
 		return pr.private_store_rename(&port, from, to)
 	}
 	resolved, problem, refusal = resolve_archive(state, space[:], input)
-	testing.expect(t, problem == .Write && refusal == .Store_Failed && store.count == 0 && resolved == source_archive.Identity{})
+	testing.expect(t, problem == .Write && refusal == .Store_Failed && store.count == 0 && resolved == source_archive.Identity {})
 	state.store = large_store_port(&store)
 	resolved, problem, refusal = resolve_archive(state, space[:], input)
 	if !testing.expect(t, problem == .None && refusal == .None && resolved == pin && store.count == 5) do return
 	receipt := archive_receipt_name(pin.bytes, .Archive)
-	for index in 0 ..< store.count {
+
+	for index in 0..<store.count {
 		if store.entries[index].generation == store.generation {
 			testing.expect(t, store.entries[index].name == pr.private_object_name_text(&receipt))
 		}
 	}
+
 	testing.expect(t, stored_output_check(state, blake3.hash(payload[:]), .Blob, len(payload)) == .Whole)
 	testing.expect(t, stored_output_check(state, blake3.hash(nil), .Blob, 0) == .Whole)
 
@@ -284,32 +293,32 @@ archive_store_closure :: proc(t: ^testing.T) {
 	testing.expect(t, pr.private_store_write(&state.store, ARCHIVE_STAGING_NAME, payload[:1]) == .Ok)
 	generation := store.generation
 	state_init(state, large_store_port(&store))
-	state.store.write = nil
+	state.store.write  = nil
 	state.store.rename = nil
-	problem, refusal = import_archive(state, space[:], input, pin)
+	problem, refusal   = import_archive(state, space[:], input, pin)
 	testing.expect(t, problem == .None && refusal == .None && store.count == 5)
 	found, check := archive_cached(state, pin)
 	testing.expect(t, found && check == .None)
 	other := pin
 	other.tree[31] ~= 1
-	found, check = archive_cached(state, other)
+	found, check    = archive_cached(state, other)
 	testing.expect(t, !found && check == .Hash_Mismatch)
 	testing.expect(t, archive_forget(state, other) == .Hash_Mismatch)
 	other = pin
 	other.bytes[31] ~= 1
-	found, check = archive_cached(state, other)
+	found, check     = archive_cached(state, other)
 	testing.expect(t, !found && check == .None)
 	testing.expect(t, archive_forget(state, other) == .None && store.count == 5)
 	state.store.remove = nil
-	problem, refusal = import_archive(state, space[:], input, pin)
+	problem, refusal   = import_archive(state, space[:], input, pin)
 	testing.expect(t, problem == .None && refusal == .None && store.generation == generation)
 
 	// A root hit alone is insufficient. Verify the last byte of a child.
-	for index in 0 ..< store.count {
+	for index in 0..<store.count {
 		bytes := store.entries[index].bytes
 		if len(bytes) != len(payload) do continue
 		bytes[len(bytes) - 1] = 0
-		problem, refusal = import_archive(state, space[:], input, pin)
+		problem, refusal      = import_archive(state, space[:], input, pin)
 		testing.expect(t, problem == .Write && refusal == .Store_Damaged && store.count == 5)
 		found, check = archive_cached(state, pin)
 		testing.expect(t, !found && check == .Store_Damaged)
@@ -317,32 +326,34 @@ archive_store_closure :: proc(t: ^testing.T) {
 	}
 
 	state.store = large_store_port(&store)
-	workspace := (^Retention_Workspace)(_rt.heap_alloc(size_of(Retention_Workspace)))
+	workspace  := (^Retention_Workspace)(_rt.heap_alloc(size_of(Retention_Workspace)))
 	defer _rt.heap_free(workspace)
 	kept := retention_collect(state, nil, nil, workspace)
 	testing.expect(t, kept.refusal == .None && kept.kept == 4 && kept.removed == 0 && store.count == 5)
 
 	// A prior pin must not let a damaged tree bypass the receipt check.
 	root := pr.blob_object_name(pin.tree)
-	for index in 0 ..< store.count {
+
+	for index in 0..<store.count {
 		if store.entries[index].name != pr.private_object_name_text(&root) do continue
 		bytes := store.entries[index].bytes
 		bytes[len(bytes) - 1] ~= 1
 		found, check = archive_cached(state, pin)
 		testing.expect(t, !found && check == .Store_Damaged)
-		pins := blake3.Hash.[pin.tree]
+		pins    := blake3.Hash.[pin.tree]
 		stopped := retention_collect(state, nil, nil, workspace, nil, pins[:])
 		testing.expect(t, stopped.refusal == .Store_Failed && stopped.removed == 0 && store.count == 5)
 		bytes[len(bytes) - 1] ~= 1
 	}
 
 	// A damaged receipt cannot authorise a sweep or be replaced on import.
-	for index in 0 ..< store.count {
+	for index in 0..<store.count {
 		if store.entries[index].name != pr.private_object_name_text(&receipt) do continue
 		bytes := store.entries[index].bytes
+
 		for offset in (int.[0, 8, ARCHIVE_RECEIPT_BODY - 1, ARCHIVE_RECEIPT_SIZE - 1]) {
 			bytes[offset] ~= 1
-			found, check = archive_cached(state, pin)
+			found, check   = archive_cached(state, pin)
 			testing.expect(t, !found && check == .Store_Damaged)
 			testing.expect(t, archive_forget(state, pin) == .Store_Damaged)
 			problem, refusal = import_archive(state, space[:], input, pin)
@@ -352,6 +363,7 @@ archive_store_closure :: proc(t: ^testing.T) {
 			bytes[offset] ~= 1
 		}
 	}
+
 	testing.expect(t, pr.private_store_remove(&state.store, name) == .Ok)
 	found, check = archive_cached(state, pin)
 	testing.expect(t, !found && check == .None)

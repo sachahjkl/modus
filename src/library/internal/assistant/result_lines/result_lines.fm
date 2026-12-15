@@ -75,7 +75,7 @@ part_add :: proc "contextless" (lines: ^Lines, text: string, part: console_resul
 	lines.parts[lines.part_count] = {line = u16(lines.line_count), start = u16(lines.text_count), count = u16(len(text)), part = part}
 	lines.part_count += 1
 	lines.text_count += len(text)
-	lines.column += console_results.text_columns(text)
+	lines.column     += console_results.text_columns(text)
 	return true
 }
 
@@ -101,7 +101,7 @@ line_end :: proc "contextless" (sink: ^console_results.Sink) {
 		return
 	}
 	lines.line_count += 1
-	lines.column = 0
+	lines.column      = 0
 }
 
 // note_write writes one line of a note after the lines, in the room that
@@ -111,11 +111,11 @@ line_end :: proc "contextless" (sink: ^console_results.Sink) {
 note_write :: proc "contextless" (lines: ^Lines, text: string) {
 	if lines.column > 0 && lines.line_count < LINE_CAPACITY {
 		lines.line_count += 1
-		lines.column = 0
+		lines.column      = 0
 	}
 	if part_add(lines, text, .Note, 0) {
 		lines.line_count += 1
-		lines.column = 0
+		lines.column      = 0
 	}
 }
 
@@ -154,12 +154,14 @@ column_of :: proc "contextless" (table: ^conversation.Act_Table, column: int, by
 @(private = "file")
 row_size :: proc "contextless" (widths: []u32, is_text: []bool, count: int, bound: u32) -> u32 {
 	size, alignment: u32 = 0, 1
-	for column in 0 ..< count {
-		width := is_text[column] ? min(widths[column], bound) : widths[column]
-		column_alignment := is_text[column] ? 1 : max(width, 1)
-		size = (size + column_alignment - 1) / column_alignment * column_alignment + width
+
+	for column in 0..<count {
+		width := is_text[column] ?min(widths[column], bound): widths[column]
+		column_alignment := is_text[column] ?1: max(width, 1)
+		size      = (size + column_alignment - 1) / column_alignment * column_alignment + width
 		alignment = max(alignment, column_alignment)
 	}
+
 	return (size + alignment - 1) / alignment * alignment
 }
 
@@ -173,7 +175,8 @@ row_size :: proc "contextless" (widths: []u32, is_text: []bool, count: int, boun
 // the last columns are then dropped.
 column_widths :: proc "contextless" (table: ^conversation.Act_Table, widths: []u32, text_most: u32 = assistant_contract.ACT_TABLE_CELL_BYTES) -> (kept: int) {
 	is_text: [assistant_contract.ACT_TABLE_COLUMN_CAPACITY]bool
-	for column in 0 ..< table.column_count {
+
+	for column in 0..<table.column_count {
 		switch form in conversation.act_table_column_form(table, column) {
 		case conversation.Integer_Form, value_kinds.Size_Unit, value_kinds.Duration_Unit:
 			widths[column] = 8
@@ -181,26 +184,34 @@ column_widths :: proc "contextless" (table: ^conversation.Act_Table, widths: []u
 			widths[column] = u32(form.bytes)
 		case conversation.Text_Form:
 			is_text[column] = true
-			widths[column] = 1
-			for row in 0 ..< table.row_count {
+			widths[column]  = 1
+
+			for row in 0..<table.row_count {
 				widths[column] = max(widths[column], u32(len(conversation.act_table_cell_text(table, row, column))))
 			}
+
 			widths[column] = min(widths[column], max(text_most, CELL_LEAST))
 		}
 	}
+
 	kept = table.column_count
+
 	for kept > 0 && row_size(widths, is_text[:], kept, CELL_LEAST) > module.RECORD_SIZE_LIMIT {
 		kept -= 1
 	}
+
 	bound := u32(assistant_contract.ACT_TABLE_CELL_BYTES)
+
 	for bound > CELL_LEAST && row_size(widths, is_text[:], kept, bound) > module.RECORD_SIZE_LIMIT {
 		bound -= 1
 	}
-	for column in 0 ..< kept {
+
+	for column in 0..<kept {
 		if is_text[column] {
 			widths[column] = min(widths[column], bound)
 		}
 	}
+
 	return kept
 }
 
@@ -209,26 +220,31 @@ column_widths :: proc "contextless" (table: ^conversation.Act_Table, widths: []u
 @(private = "file")
 description_and_rows :: proc "contextless" (scratch: ^Scratch, table: ^conversation.Act_Table, widths: []u32, count: int, row_offset := 0) -> (file: []u8, size: u32, rows: []u8, ok: bool) {
 	columns: Draw_Columns
-	for column in 0 ..< count {
+
+	for column in 0..<count {
 		columns.columns[column] = column_of(table, column, widths[column])
 	}
+
 	scratch.description = {}
 	written: bool
 	file, size, written = console_results.description_write(scratch.description[:], conversation.act_table_name(table), columns.columns[:count])
 	if !written || size == 0 {
 		return nil, 0, nil, false
 	}
-	start := clamp(row_offset, 0, table.row_count)
+	start     := clamp(row_offset, 0, table.row_count)
 	available := table.row_count - start
 	// description_write wrote the offset of each column in columns.
 	rows = scratch.rows[:int(size) * available]
+
 	for &value in rows {
 		value = 0
 	}
-	for index in 0 ..< available {
+
+	for index in 0..<available {
 		source_row := start + index
-		place := rows[index * int(size):][:size]
-		for column in 0 ..< count {
+		place      := rows[index * int(size):][:size]
+
+		for column in 0..<count {
 			if conversation.form_is_text(conversation.act_table_column_form(table, column)) {
 				console_results.row_text_set(place, columns.columns[column], conversation.act_table_cell_text(table, source_row, column))
 			} else {
@@ -236,6 +252,7 @@ description_and_rows :: proc "contextless" (scratch: ^Scratch, table: ^conversat
 			}
 		}
 	}
+
 	return file, size, rows, true
 }
 
@@ -252,25 +269,29 @@ columns_in_width :: proc "contextless" (table: ^conversation.Act_Table, file: []
 	described := module.record_type(file, 1) or {
 		return kept
 	}
-	used := 0
-	row_count := size > 0 ? len(rows) / int(size) : 0
-	for column in 0 ..< kept {
+	used      := 0
+	row_count := size > 0 ?len(rows) / int(size): 0
+
+	for column in 0..<kept {
 		item := module.field(file, described, u32(column)) or {
 			return max(column, 1)
 		}
 		_, unit := console_results.integer_part(item)
-		width := console_results.head_length(int(item.name_count), unit)
-		for row in 0 ..< row_count {
+		width   := console_results.head_length(int(item.name_count), unit)
+
+		for row in 0..<row_count {
 			buffer: [console_results.CELL_TEXT_CAPACITY]u8
 			cell := console_results.cell_of(rows[row * int(size):][:size], item, buffer[:])
 			width = max(width, console_results.text_columns(cell.text))
 		}
-		next := used + (column > 0 ? console_results.COLUMN_GAP : 0) + width
+
+		next := used + (column > 0 ?console_results.COLUMN_GAP: 0) + width
 		if next > width_cells {
 			return max(column, 1)
 		}
 		used = next
 	}
+
 	return kept
 }
 
@@ -288,21 +309,23 @@ columns_note :: proc "contextless" (lines: ^Lines, table: ^conversation.Act_Tabl
 		buffer = buffer[:],
 	}
 	sentence.write_part(&writer, u64(hidden))
-	sentence.write_part(&writer, hidden == 1 ? " column more: " : " columns more: ")
-	room := width_cells > 0 ? min(width_cells, len(buffer)) : len(buffer)
-	for column in shown ..< table.column_count {
-		name := conversation.act_table_column_name(table, column)
-		separator := column > shown ? ", " : ""
-		last := column == table.column_count - 1
+	sentence.write_part(&writer, hidden == 1 ?" column more: ": " columns more: ")
+	room := width_cells > 0 ?min(width_cells, len(buffer)): len(buffer)
+
+	for column in shown..<table.column_count {
+		name      := conversation.act_table_column_name(table, column)
+		separator := column > shown ?", ": ""
+		last      := column == table.column_count - 1
 		// The room keeps place for ", ..." after a name that is not the last.
-		after := last ? 0 : len(", ...")
+		after := last ?0: len(", ...")
 		if writer.count + len(separator) + len(name) + after > room {
-			sentence.write_part(&writer, column > shown ? ", ..." : "...")
+			sentence.write_part(&writer, column > shown ?", ...": "...")
 			break
 		}
 		sentence.write_part(&writer, separator)
 		sentence.write_part(&writer, name)
 	}
+
 	note_write(lines, sentence.written(&writer))
 }
 
@@ -328,9 +351,11 @@ record_value_room :: proc "contextless" (table: ^conversation.Act_Table, width_c
 		return assistant_contract.ACT_TABLE_CELL_BYTES
 	}
 	name_width := 0
-	for column in 0 ..< table.column_count {
+
+	for column in 0..<table.column_count {
 		name_width = max(name_width, console_results.text_columns(conversation.act_table_column_name(table, column)))
 	}
+
 	room := width_cells - 2 * console_results.COLUMN_GAP - name_width
 	return u32(clamp(room, CELL_LEAST, assistant_contract.ACT_TABLE_CELL_BYTES))
 }
@@ -345,7 +370,7 @@ draw :: proc "contextless" (lines: ^Lines, scratch: ^Scratch, table: ^conversati
 	if kept == 0 {
 		return false
 	}
-	start := clamp(row_offset, 0, table.row_count)
+	start     := clamp(row_offset, 0, table.row_count)
 	available := table.row_count - start
 	file, size, rows := description_and_rows(scratch, table, widths[:], kept, start) or_return
 	shown := columns_in_width(table, file, rows, size, kept, width_cells)
@@ -354,7 +379,7 @@ draw :: proc "contextless" (lines: ^Lines, scratch: ^Scratch, table: ^conversati
 	}
 	switch table.shape {
 	case .Table:
-		page_rows := clamp(row_limit, 0, available)
+		page_rows       := clamp(row_limit, 0, available)
 		lines.shown_rows = page_rows
 		console_results.draw_table(&lines.sink, file, 1, rows, page_rows, "", table.total_rows)
 	case .Record:
@@ -377,15 +402,17 @@ fit :: proc "contextless" (lines: ^Lines, scratch: ^Scratch, table: ^conversatio
 	if line_room < 1 {
 		return false
 	}
-	start := clamp(row_offset, 0, table.row_count)
-	available := table.row_count - start
-	initial_limit := table.shape == .Record ? available : min(available, max(line_room - 1, 0))
+	start         := clamp(row_offset, 0, table.row_count)
+	available     := table.row_count - start
+	initial_limit := table.shape == .Record ?available: min(available, max(line_room - 1, 0))
+
 	for row_limit := initial_limit; row_limit >= 0; row_limit -= 1 {
 		draw(lines, scratch, table, width_cells, row_limit, start) or_return
 		if lines.line_count <= line_room || table.shape == .Record {
 			break
 		}
 	}
+
 	if lines.line_count <= line_room {
 		return true
 	}
@@ -394,7 +421,7 @@ fit :: proc "contextless" (lines: ^Lines, scratch: ^Scratch, table: ^conversatio
 	hidden := u64(lines.line_count - (line_room - 1))
 	lines_clip(lines, line_room - 1)
 	buffer: [96]u8
-	note_write(lines, sentence.format(buffer[:], hidden, hidden == 1 ? " line more is not shown: the window is too small" : " lines more are not shown: the window is too small"))
+	note_write(lines, sentence.format(buffer[:], hidden, hidden == 1 ?" line more is not shown: the window is too small": " lines more are not shown: the window is too small"))
 	return true
 }
 
@@ -402,24 +429,27 @@ fit :: proc "contextless" (lines: ^Lines, scratch: ^Scratch, table: ^conversatio
 @(private = "file")
 lines_clip :: proc "contextless" (lines: ^Lines, count: int) {
 	parts := 0
+
 	for parts < lines.part_count && int(lines.parts[parts].line) < count {
 		parts += 1
 	}
+
 	lines.part_count = parts
-	lines.text_count = parts > 0 ? int(lines.parts[parts - 1].start) + int(lines.parts[parts - 1].count) : 0
+	lines.text_count = parts > 0 ?int(lines.parts[parts - 1].start) + int(lines.parts[parts - 1].count): 0
 	lines.line_count = count
-	lines.column = 0
+	lines.column     = 0
 }
 
 // line_text writes the text of a line in buffer, for a test and a log.
 line_text :: proc "contextless" (lines: ^Lines, line: int, buffer: []u8) -> string {
 	count := 0
-	for index in 0 ..< lines.part_count {
+
+	for index in 0..<lines.part_count {
 		part := lines.parts[index]
 		if int(part.line) == line {
 			count += copy(buffer[count:], lines.text[part.start:][:part.count])
 		}
 	}
+
 	return string(buffer[:count])
 }
-

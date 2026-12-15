@@ -17,15 +17,15 @@ grid_rows_emit_draw_table_coalesces_spans_and_passes_record_border :: proc(t: ^t
 		cell_height = GRID_CELL_HEIGHT_DEFAULT,
 		element     = 7,
 	}
-	bg_dark := opaque(0x101820)
-	bg_hi := opaque(0x203040)
+	bg_dark  := opaque(0x101820)
+	bg_hi    := opaque(0x203040)
 	fg_white := opaque(0xFFFFFF)
-	fg_cyan := opaque(0x44CCFF)
+	fg_cyan  := opaque(0x44CCFF)
 
 	// Row 0: "hi" (cyan, bg_dark) + "  " (bg_dark) + "ok" (white bold, bg_hi) ->
 	//   2 background spans (4 cells bg_dark, 2 cells bg_hi) + 2 text runs ("hi", "ok").
 	// Row 1: transparent background, "é" (2-byte UTF-8) + 5 spaces -> 0 bg spans + 1 text run.
-	cells := [12]Grid_Cell{
+	cells := [12]Grid_Cell {
 		// Row 0
 		{codepoint = 'h', foreground = fg_cyan, background = bg_dark, weight = .Regular},
 		{codepoint = 'i', foreground = fg_cyan, background = bg_dark, weight = .Regular},
@@ -53,7 +53,7 @@ grid_rows_emit_draw_table_coalesces_spans_and_passes_record_border :: proc(t: ^t
 	testing.expect_value(t, string(text_buf[:res.text_bytes_written]), "hioké")
 
 	// Every emitted Draw_Record must pass draw_record.read with Problem.None!
-	for index in 0 ..< res.records_written {
+	for index in 0..<res.records_written {
 		_, prob := read(records[index])
 		testing.expect_value(t, prob, Problem.None)
 		testing.expect_value(t, records[index].element, u32(7))
@@ -76,7 +76,7 @@ grid_rows_emit_draw_table_refuses_bad_inputs_without_writing :: proc(t: ^testing
 		cell_width  = 8,
 		cell_height = 16,
 	}
-	cells := [2]Grid_Cell{
+	cells := [2]Grid_Cell {
 		{codepoint = 'A', foreground = opaque(0xFFFFFF), background = opaque(0x111111)},
 		{codepoint = 'B', foreground = opaque(0xFFFFFF), background = opaque(0x111111)},
 	}
@@ -84,7 +84,7 @@ grid_rows_emit_draw_table_refuses_bad_inputs_without_writing :: proc(t: ^testing
 	text_buf: [8]u8
 
 	// Invalid grid size & cell size.
-	bad_cfg := cfg
+	bad_cfg        := cfg
 	bad_cfg.columns = 0
 	_, r := grid_rows_emit_draw_table(bad_cfg, cells[:], records[:], text_buf[:])
 	testing.expect_value(t, r, Grid_Emit_Refusal.Invalid_Grid_Size)
@@ -120,7 +120,7 @@ grid_rows_emit_draw_table_refuses_bad_inputs_without_writing :: proc(t: ^testing
 
 	// Short record buffer and short text buffer leave buffers untouched.
 	text_buf[0] = 0xCC
-	_, r = grid_rows_emit_draw_table(cfg, cells[:], records[:1], text_buf[:])
+	_, r        = grid_rows_emit_draw_table(cfg, cells[:], records[:1], text_buf[:])
 	testing.expect_value(t, r, Grid_Emit_Refusal.Record_Buffer_Too_Small)
 	testing.expect_value(t, text_buf[0], u8(0xCC))
 	_, r = grid_rows_emit_draw_table(cfg, cells[:], records[:], text_buf[:1])

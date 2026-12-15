@@ -13,24 +13,25 @@ SITE_DEFAULT_OUT :: "build/site"
 
 site_join3 :: proc(arena: ^memory.Arena, a, b, c: string) -> string {
 	sb := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&sb, a)
-	_ = sb_append_str(&sb, b)
-	_ = sb_append_str(&sb, c)
+	_   = sb_append_str(&sb, a)
+	_   = sb_append_str(&sb, b)
+	_   = sb_append_str(&sb, c)
 	return strings.to_string(&sb)
 }
 
 verify_site_links_walk :: proc(arena: ^memory.Arena, root_dir: string, rel_dir: string, checked: ^int, broken: ^collections.Array(string)) {
-	full_dir := len(rel_dir) > 0 ? site_join3(arena, root_dir, "/", rel_dir) : root_dir
-	entries := list_dir(arena, full_dir) or { return }
+	full_dir := len(rel_dir) > 0 ?site_join3(arena, root_dir, "/", rel_dir): root_dir
+	entries  := list_dir(arena, full_dir) or { return }
+
 	for e in entries {
-		child_rel := len(rel_dir) > 0 ? site_join3(arena, rel_dir, "/", e.name) : e.name
+		child_rel := len(rel_dir) > 0 ?site_join3(arena, rel_dir, "/", e.name): e.name
 		if e.is_dir {
 			verify_site_links_walk(arena, root_dir, child_rel, checked, broken)
 			continue
 		}
 		if !strings.has_suffix(e.name, ".html") do continue
 		full_file := site_join3(arena, root_dir, "/", child_rel)
-		html := read_text_file(arena, full_file) or { continue }
+		html      := read_text_file(arena, full_file) or { continue }
 		verify_html_links_in_file(arena, root_dir, child_rel, html, checked, broken)
 	}
 }
@@ -38,22 +39,24 @@ verify_site_links_walk :: proc(arena: ^memory.Arena, root_dir: string, rel_dir: 
 verify_html_links_in_file :: proc(arena: ^memory.Arena, root_dir: string, page_rel: string, html: string, checked: ^int, broken: ^collections.Array(string)) {
 	page_dir := path.parent(page_rel)
 	if page_dir == "." do page_dir = ""
-	attrs := [2]string{"href=\"", "src=\""}
+	attrs := [2]string {"href=\"", "src=\""}
+
 	for attr in attrs {
 		pos := 0
+
 		for pos < len(html) {
 			idx := strings.index_string(html[pos:], attr)
 			if idx < 0 do break
 			start := pos + idx + len(attr)
-			end := strings.index_byte(html[start:], '"')
+			end   := strings.index_byte(html[start:], '"')
 			if end < 0 do break
 			target := html[start:start + end]
-			pos = start + end + 1
+			pos     = start + end + 1
 
 			if len(target) == 0 do continue
 			if strings.has_prefix(target, "http://") || strings.has_prefix(target, "https://") ||
-			   strings.has_prefix(target, "mailto:") || strings.has_prefix(target, "data:") ||
-			   strings.has_prefix(target, "javascript:") || strings.has_prefix(target, "#") {
+			strings.has_prefix(target, "mailto:") || strings.has_prefix(target, "data:") ||
+			strings.has_prefix(target, "javascript:") || strings.has_prefix(target, "#") {
 				continue
 			}
 			// Strip query and fragment
@@ -62,7 +65,7 @@ verify_html_links_in_file :: proc(arena: ^memory.Arena, root_dir: string, page_r
 			if q_i := strings.index_byte(clean, '?'); q_i >= 0 do clean = clean[:q_i]
 			if len(clean) == 0 do continue
 
-			checked^ += 1
+			checked^     += 1
 			resolved_rel := clean
 			if strings.has_prefix(resolved_rel, "/") {
 				resolved_rel = resolved_rel[1:]
@@ -75,13 +78,13 @@ verify_html_links_in_file :: proc(arena: ^memory.Arena, root_dir: string, page_r
 				norm = site_join3(arena, norm, "", "index.html")
 			}
 			candidate := site_join3(arena, root_dir, "/", norm)
-			exists := os.exists(candidate)
+			exists    := os.exists(candidate)
 			if exists && os.is_dir(candidate) {
 				exists = os.exists(site_join3(arena, candidate, "/", "index.html"))
 			}
 			if !exists {
 				msg := site_join3(arena, page_rel, " -> ", target)
-				_ = collections.append(broken, msg)
+				_    = collections.append(broken, msg)
 			}
 		}
 	}

@@ -11,7 +11,7 @@ terminal_records :: #import "modus:terminal"
 ansi_render_emits_truecolor_tones_and_sanitizes_escape :: proc(t: ^testing.T) {
 	buf: [1024]u8
 	sink := sink_make(buf[:])
-	text := transmute([]u8)string("ok\x1b[31m!")
+	text := transmute([]u8) string("ok\x1b[31m!")
 	emit_styled_text(&sink, text, {tone = u8(terminal_records.Tone.Good), flags = {.End_Line}}, .Dark)
 	out := string(sink_written(&sink))
 	testing.expect(t, !sink.overflow)
@@ -24,7 +24,7 @@ ansi_render_emits_truecolor_tones_and_sanitizes_escape :: proc(t: ^testing.T) {
 ansi_render_edit_line_highlights_code_runs_and_places_cursor :: proc(t: ^testing.T) {
 	buf: [2048]u8
 	sink := sink_make(buf[:])
-	line := transmute([]u8)string("start(\"browser\")")
+	line := transmute([]u8) string("start(\"browser\")")
 	runs := code_runs.Code_Runs {
 		count = 2,
 		runs = {
@@ -47,15 +47,15 @@ ansi_render_completion_popup_draws_box_and_clears_on_close :: proc(t: ^testing.T
 	sink := sink_make(buf[:])
 	list: terminal_records.List_Shown
 	list.row_count = 2
-	list.chosen = 1
-	list.anchor = 2
+	list.chosen    = 1
+	list.anchor    = 2
 	row0 := "startcommand"
 	copy(list.rows[0].text[:], row0)
-	list.rows[0].length = len(row0)
+	list.rows[0].length      = len(row0)
 	list.rows[0].name_length = 5
 	row1 := "stopstop process"
 	copy(list.rows[1].text[:], row1)
-	list.rows[1].length = len(row1)
+	list.rows[1].length      = len(row1)
 	list.rows[1].name_length = 4
 
 	emit_completion_popup(&sink, &list, 10, 80, 26, .Dark)

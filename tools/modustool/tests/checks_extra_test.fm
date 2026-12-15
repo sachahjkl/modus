@@ -14,7 +14,7 @@
 
 run_declared_input_overrides :: proc() -> int {
 	storage: [8192]u8
-	arena := memory.arena_make(storage[:])
+	arena    := memory.arena_make(storage[:])
 	problems := collections.array_make(string, 0, memory.arena_allocator(&arena))
 	buffer: [512]u8
 	writer := declaration_eval.output_writer_start(buffer[:], {status = .Ok})
@@ -39,7 +39,7 @@ run_declared_input_overrides :: proc() -> int {
 	declaration_eval.output_write_u32(&writer, 1)
 	declaration_eval.output_write_string(&writer, "repository")
 	declaration_eval.output_write_text(&writer, "org/child")
-	specs = commands.read_declared_inputs_output(&arena, buffer[:writer.written-1], &problems, &inputs)
+	specs = commands.read_declared_inputs_output(&arena, buffer[:writer.written - 1], &problems, &inputs)
 	if len(specs) != 0 || len(inputs) != 0 || problems.count != 2 do return 3
 	if collections.to_slice(&problems)[1] != "lexicon.lex: `overrides` must be a complete record" do return 4
 

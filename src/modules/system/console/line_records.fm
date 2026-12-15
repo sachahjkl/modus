@@ -36,29 +36,29 @@ LINE_RECORD_ANSWER_LIMIT :: system.ANSWER_BOUND_MILLISECONDS
 LINE_RECORD_INDENT :: 4 // The column of the text of a record.
 
 Line_Records :: struct {
-	file:        []u8, // The file of the log service in the boot image: the descriptions of its exports.
-	file_hash:   [32]u8,
-	records:     module.Function,
-	records_export: u32,
-	value_runs:  module.Function,
+	file:      []u8, // The file of the log service in the boot image: the descriptions of its exports.
+	file_hash: [32]u8,
+	records:   module.Function,
+	records_export:    u32,
+	value_runs:        module.Function,
 	value_runs_export: u32,
-	fact_records: module.Function,
+	fact_records:      module.Function,
 	fact_records_export: u32,
 	next:        u64, // The number of the first log record that the console did not read.
 	marked:      bool, // The line called a process: next is the first record of the line.
 	unavailable: bool, // The service gave no answer for this line.
 	refused:     bool, // The root service gave no connection: the console asks again after a start or a connect.
-	processes:    [LINE_RECORD_PROCESSES]string, // The processes that the line called.
+	processes:   [LINE_RECORD_PROCESSES]string, // The processes that the line called.
 	process_count: int,
 	// The group of the last record that the console drew: a record of the
 	// same process needs no new head.
 	head_process: [32]u8,
 	head_drawn:   bool,
-	rows:        [LINE_RECORD_BATCH * module.RECORD_SIZE_LIMIT]u8, // The rows of one answer that the console draws.
+	rows:         [LINE_RECORD_BATCH * module.RECORD_SIZE_LIMIT]u8, // The rows of one answer that the console draws.
 	// The facts of the rows of one answer, out of the call region: the call
 	// of value_runs writes over it.
-	facts:       [LINE_RECORD_BATCH]Line_Fact,
-	fact_count:  int,
+	facts:      [LINE_RECORD_BATCH]Line_Fact,
+	fact_count: int,
 }
 
 // What the console shows for one record of a fact.
@@ -105,6 +105,7 @@ line_records_sandbox :: proc "contextless" () -> (found: ^Sandbox, number: int) 
 			return &sandbox, index + 1
 		}
 	}
+
 	return nil, 0
 }
 
@@ -154,11 +155,11 @@ line_records_connect :: proc "contextless" () -> bool {
 		if module.validate(file) != .None {
 			return false
 		}
-		records_export := module.export_find(file, "records")
-		value_runs_export := module.export_find(file, "value_runs")
-		fact_records_export := module.export_find(file, "fact_records")
+		records_export       := module.export_find(file, "records")
+		value_runs_export    := module.export_find(file, "value_runs")
+		fact_records_export  := module.export_find(file, "fact_records")
 		records, has_records := module.function(file, records_export)
-		value_runs, has_value_runs := module.function(file, value_runs_export)
+		value_runs, has_value_runs     := module.function(file, value_runs_export)
 		fact_records, has_fact_records := module.function(file, fact_records_export)
 		if records_export == 0 || value_runs_export == 0 || fact_records_export == 0 || !has_records || !has_value_runs || !has_fact_records {
 			return false
@@ -166,9 +167,9 @@ line_records_connect :: proc "contextless" () -> bool {
 		if records.parameter_count != 1 || value_runs.parameter_count != 1 || fact_records.parameter_count != 1 || records.result != u8(module.Type.Table) || value_runs.result != u8(module.Type.Table) || fact_records.result != u8(module.Type.Table) {
 			return false
 		}
-		line_records.file, line_records.file_hash = file, sandbox.hash
+		line_records.file, line_records.file_hash         = file, sandbox.hash
 		line_records.records, line_records.records_export = records, records_export
-		line_records.value_runs, line_records.value_runs_export = value_runs, value_runs_export
+		line_records.value_runs, line_records.value_runs_export     = value_runs, value_runs_export
 		line_records.fact_records, line_records.fact_records_export = fact_records, fact_records_export
 	}
 	return true
@@ -184,19 +185,21 @@ line_records_ask :: proc "contextless" (function: module.Function, export: u32, 
 	if sandbox == nil || sandbox.process == 0 {
 		return {}, 0, false
 	}
-	arguments := [1]isolated.Argument{{integer = after}}
+	arguments := [1]isolated.Argument {{integer = after}}
 	offset, size, buffer, encoded := isolated.encode(line_records.file, function, arguments[:], sandbox.region)
 	if !encoded {
 		return {}, 0, false
 	}
 	sandbox.calls += 1
-	if !system.send(&sandbox.ring.commands, ring.Record{kind = export, tag = sandbox.calls, values = {0 = offset, 1 = size}}) {
+	if !system.send(&sandbox.ring.commands, ring.Record { kind = export, tag = sandbox.calls, values = { 0 = offset, 1 = size } }) {
 		return {}, 0, false
 	}
 	limit := system.time() + LINE_RECORD_ANSWER_LIMIT
+
 	for {
 		wait := system.wait_begin()
-		for _ in 0 ..< ring.CAPACITY {
+
+		for _ in 0..<ring.CAPACITY {
 			completion := system.receive(&sandbox.ring.completions) or {
 				break
 			}
@@ -215,6 +218,7 @@ line_records_ask :: proc "contextless" (function: module.Function, export: u32, 
 			rows, _ := isolated.result_table(sandbox.region, buffer, u64(value), u64(described.size))
 			return {kind = .Table, record = rows, file = line_records.file, detail = function.result_detail}, u64(value), true
 		}
+
 		if state, _, _ := system.process_state(sandbox.process); state == .Stopped {
 			return {}, 0, false
 		}
@@ -235,9 +239,11 @@ line_records_call_begins :: proc "contextless" (process: string) {
 		return
 	}
 	known := false
+
 	for name in line_records.processes[:line_records.process_count] {
 		known ||= name == process
 	}
+
 	if !known && line_records.process_count < LINE_RECORD_PROCESSES {
 		line_records.processes[line_records.process_count] = process
 		line_records.process_count += 1
@@ -250,11 +256,12 @@ line_records_call_begins :: proc "contextless" (process: string) {
 		line_records.unavailable = true
 		return
 	}
+
 	// The count of the rows from a number on is the count of the records
 	// that the log has from it: the next record has the number after them.
-	for _ in 0 ..< LINE_RECORD_ANSWERS {
+	for _ in 0..<LINE_RECORD_ANSWERS {
 		answer, total, ok := line_records_ask(line_records.records, line_records.records_export, line_records.next)
-		table, valid := table_of(answer)
+		table, valid      := table_of(answer)
 		if !ok {
 			line_records.unavailable = true
 			return
@@ -266,7 +273,7 @@ line_records_call_begins :: proc "contextless" (process: string) {
 			line_records.unavailable = true
 			return
 		}
-		first := u64(max(module.field_integer(table_row(table, answer, 0), number), 0))
+		first   := u64(max(module.field_integer(table_row(table, answer, 0), number), 0))
 		reached := first + total
 		if reached <= line_records.next {
 			return
@@ -282,6 +289,7 @@ line_records_follows :: proc "contextless" (process: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -301,7 +309,8 @@ line_records_show :: proc "contextless" () {
 	if !line_records.marked || line_records.unavailable || line_records.process_count == 0 {
 		return
 	}
-	for _ in 0 ..< LINE_RECORD_ANSWERS {
+
+	for _ in 0..<LINE_RECORD_ANSWERS {
 		answer, total, ok := line_records_ask(line_records.records, line_records.records_export, line_records.next)
 		if !ok {
 			line_records.unavailable = true
@@ -311,23 +320,24 @@ line_records_show :: proc "contextless" () {
 		if !valid || table.rows == 0 || table.size > module.RECORD_SIZE_LIMIT {
 			return
 		}
-		number, has_number := table_field(table, "number")
+		number, has_number   := table_field(table, "number")
 		process, has_process := table_field(table, "process")
-		runs, has_runs := table_field(table, "runs")
+		runs, has_runs       := table_field(table, "runs")
 		if !has_number || !has_process || !has_runs {
 			line_records.unavailable = true
 			return
 		}
 		// The rows of the processes of the line, out of the call region:
 		// the next call writes over it.
-		kept := 0
-		taken := 0
+		kept      := 0
+		taken     := 0
 		with_runs := false
-		for index in 0 ..< table.rows {
+
+		for index in 0..<table.rows {
 			if kept == LINE_RECORD_BATCH {
 				break
 			}
-			row := table_row(table, answer, index)
+			row   := table_row(table, answer, index)
 			taken += 1
 			line_records.next = max(line_records.next, u64(max(module.field_integer(row, number), 0)) + 1)
 			if !line_records_follows(module.field_text(row, process)) {
@@ -335,10 +345,11 @@ line_records_show :: proc "contextless" () {
 			}
 			copy(line_records.rows[kept * table.size:][:table.size], row)
 			with_runs ||= module.field_integer(row, runs) > 0
-			kept += 1
+			kept       += 1
 		}
+
 		if kept > 0 {
-			kept_rows := Value{kind = .Table, record = line_records.rows[:kept * table.size], file = answer.file, detail = answer.detail}
+			kept_rows := Value {kind = .Table, record = line_records.rows[:kept * table.size], file = answer.file, detail = answer.detail}
 			line_records_draw(table, kept_rows, kept, with_runs)
 		}
 		if taken == table.rows && total <= u64(table.rows) {
@@ -353,15 +364,17 @@ line_records_show :: proc "contextless" () {
 line_records_facts_read :: proc "contextless" (table: Table, kept_rows: Value, kept: int, number, form: module.Field) {
 	line_records.fact_count = 0
 	first, last := i64(-1), i64(-1)
-	for index in 0 ..< kept {
+
+	for index in 0..<kept {
 		row := table_row(table, kept_rows, index)
 		if module.field_integer(row, form) != i64(op.Log_Record_Form.Fact) {
 			continue
 		}
 		row_number := module.field_integer(row, number)
-		first = first < 0 ? row_number : min(first, row_number)
-		last = max(last, row_number)
+		first       = first < 0 ?row_number: min(first, row_number)
+		last        = max(last, row_number)
 	}
+
 	if first < 0 {
 		return
 	}
@@ -376,8 +389,9 @@ line_records_facts_read :: proc "contextless" (table: Table, kept_rows: Value, k
 	// row that the console draws, or the count of answers. An open fact
 	// then goes on past the page; else its next record is lost.
 	stopped_at_page := false
-	answers: for answer_index in 0 ..< LINE_RECORD_ANSWERS {
-		answer, total, ok := line_records_ask(line_records.fact_records, line_records.fact_records_export, after)
+
+	answers: for answer_index in 0..<LINE_RECORD_ANSWERS {
+		answer, total, ok   := line_records_ask(line_records.fact_records, line_records.fact_records_export, after)
 		answer_table, valid := table_of(answer)
 		if !ok || !valid || answer_table.rows == 0 {
 			break answers
@@ -387,13 +401,14 @@ line_records_facts_read :: proc "contextless" (table: Table, kept_rows: Value, k
 			break answers
 		}
 		reached := i64(after)
-		for index in 0 ..< answer_table.rows {
-			row := table_row(answer_table, answer, index)
+
+		for index in 0..<answer_table.rows {
+			row         := table_row(answer_table, answer, index)
 			fact_number := module.field_integer(row, fields.number)
-			reached = max(reached, fact_number)
-			hash := module.field_bytes(row, fields.module_hash)
-			values := module.field_bytes(row, fields.values)
-			count := module.field_integer(row, fields.value_count)
+			reached      = max(reached, fact_number)
+			hash        := module.field_bytes(row, fields.module_hash)
+			values      := module.field_bytes(row, fields.values)
+			count       := module.field_integer(row, fields.value_count)
 			if fact_number > last {
 				stopped_at_page = true
 				continue
@@ -414,7 +429,7 @@ line_records_facts_read :: proc "contextless" (table: Table, kept_rows: Value, k
 				values     = values[:count],
 			}
 			copy(part.module_hash[:], hash)
-			was_open := join.open
+			was_open     := join.open
 			whole, fault := op.log_fact_join_take(join, part)
 			if fault != .None && was_open {
 				for &broken in line_records.facts[join_first_item:line_records.fact_count] {
@@ -443,6 +458,7 @@ line_records_facts_read :: proc "contextless" (table: Table, kept_rows: Value, k
 			}
 			line_records.fact_count += 1
 		}
+
 		if u64(answer_table.rows) >= total {
 			break answers
 		}
@@ -452,6 +468,7 @@ line_records_facts_read :: proc "contextless" (table: Table, kept_rows: Value, k
 		}
 		after = u64(max(reached, 0)) + 1
 	}
+
 	line_records_join_end(join, join_first_item, stopped_at_page)
 }
 
@@ -464,6 +481,7 @@ line_records_join_end :: proc "contextless" (join: ^op.Log_Fact_Join, first_item
 	if op.log_fact_join_end(join, stopped_at_page) == .None {
 		return
 	}
+
 	for &broken in line_records.facts[min(first_item, line_records.fact_count):line_records.fact_count] {
 		broken.state = .Broken
 	}
@@ -472,11 +490,12 @@ line_records_join_end :: proc "contextless" (join: ^op.Log_Fact_Join, first_item
 // line_records_has_number says if the rows that the console draws hold a
 // record of a number.
 line_records_has_number :: proc "contextless" (table: Table, kept_rows: Value, kept: int, number: module.Field, wanted: i64) -> bool {
-	for index in 0 ..< kept {
+	for index in 0..<kept {
 		if module.field_integer(table_row(table, kept_rows, index), number) == wanted {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -488,6 +507,7 @@ line_records_fact :: proc "contextless" (record_number: i64) -> ^Line_Fact {
 			return &item
 		}
 	}
+
 	return nil
 }
 
@@ -497,11 +517,11 @@ line_records_fact :: proc "contextless" (record_number: i64) -> ^Line_Fact {
 // service for the value runs of the records from the first one on, after
 // the facts: each answer writes over the call region.
 line_records_draw :: proc "contextless" (table: Table, kept_rows: Value, kept: int, with_runs: bool) {
-	number, _ := table_field(table, "number")
-	process, _ := table_field(table, "process")
+	number, _        := table_field(table, "number")
+	process, _       := table_field(table, "process")
 	level, has_level := table_field(table, "level")
-	form, has_form := table_field(table, "form")
-	text, has_text := table_field(table, "text")
+	form, has_form   := table_field(table, "form")
+	text, has_text   := table_field(table, "text")
 	continues, has_continues := table_field(table, "continues")
 	if !has_level || !has_form || !has_text || !has_continues {
 		return
@@ -524,23 +544,25 @@ line_records_draw :: proc "contextless" (table: Table, kept_rows: Value, kept: i
 	output_logged = false
 	defer output_logged = true
 	drawn: [LINE_RECORD_BATCH]bool
-	for first in 0 ..< kept {
+
+	for first in 0..<kept {
 		if drawn[first] {
 			continue
 		}
-		first_row := table_row(table, kept_rows, first)
+		first_row     := table_row(table, kept_rows, first)
 		group_process := module.field_text(first_row, process)
 		if !line_records.head_drawn || system.name_of(line_records.head_process[:]) != group_process {
 			line_records.head_process = {}
 			copy(line_records.head_process[:len(line_records.head_process) - 1], group_process)
 			line_records.head_drawn = true
-			output_continuation = LINE_RECORD_INDENT
+			output_continuation     = LINE_RECORD_INDENT
 			emit("  ", {})
 			emit(group_process, value_kind_style(.Module))
 			emit_end()
 		}
 		open := false // The text of the record before goes on in this one.
-		for index in first ..< kept {
+
+		for index in first..<kept {
 			row := table_row(table, kept_rows, index)
 			if drawn[index] || module.field_text(row, process) != group_process {
 				continue
@@ -579,7 +601,7 @@ line_records_draw :: proc "contextless" (table: Table, kept_rows: Value, kept: i
 				continue
 			}
 			record_text := module.field_text(row, text)
-			place := 0
+			place       := 0
 			if has_run_table {
 				place = line_records_runs_emit(run_table, run_rows, module.field_integer(row, number), record_text, plain)
 			}
@@ -589,10 +611,12 @@ line_records_draw :: proc "contextless" (table: Table, kept_rows: Value, kept: i
 				emit_end()
 			}
 		}
+
 		if open {
 			emit_end()
 		}
 	}
+
 	output_continuation = 0
 }
 
@@ -602,15 +626,16 @@ line_records_draw :: proc "contextless" (table: Table, kept_rows: Value, kept: i
 // A run that is not in the text after the run before it is not drawn: the
 // service wrote the rows.
 line_records_runs_emit :: proc "contextless" (run_table: Table, run_rows: Value, record_number: i64, record_text: string, plain: terminal.Style) -> (place: int) {
-	number, has_number := table_field(run_table, "number")
-	start_field, has_start := table_field(run_table, "start")
+	number, has_number       := table_field(run_table, "number")
+	start_field, has_start   := table_field(run_table, "start")
 	length_field, has_length := table_field(run_table, "length")
-	kind_field, has_kind := table_field(run_table, "kind")
+	kind_field, has_kind     := table_field(run_table, "kind")
 	if !has_number || !has_start || !has_length || !has_kind {
 		return 0
 	}
-	for index in 0 ..< run_table.rows {
-		row := table_row(run_table, run_rows, index)
+
+	for index in 0..<run_table.rows {
+		row       := table_row(run_table, run_rows, index)
 		of_record := module.field_integer(row, number)
 		// The rows are in the order of the records.
 		if of_record > record_number {
@@ -624,16 +649,19 @@ line_records_runs_emit :: proc "contextless" (run_table: Table, run_rows: Value,
 			continue
 		}
 		start, length := int(start_value), int(length_value)
-		kind := value_kinds.Value_Kind.None
+		kind      := value_kinds.Value_Kind.None
 		kind_name := module.field_text(row, kind_field)
+
 		for candidate in value_kinds.Value_Kind {
 			if candidate != .None && value_kinds.VALUE_KIND_NAMES[candidate] == kind_name {
 				kind = candidate
 			}
 		}
+
 		emit(record_text[place:start], plain)
-		emit(record_text[start:start + length], kind == .None ? plain : value_kind_style(kind))
+		emit(record_text[start:start + length], kind == .None ?plain: value_kind_style(kind))
 		place = start + length
 	}
+
 	return place
 }

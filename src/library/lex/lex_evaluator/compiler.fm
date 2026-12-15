@@ -29,23 +29,23 @@ Compile_Let_Scope :: struct {
 
 @(private)
 Pending_Kind :: enum u8 {
-	Expr_Proto     = 0,
-	Function_Body  = 1,
+	Expr_Proto    = 0,
+	Function_Body = 1,
 }
 
 @(private)
 Pending_Proto :: struct {
-	kind:             Pending_Kind,
-	proto_idx:        u32, // Absolute index in eval.protos.
-	ast_node:         lex_parser.Node_Index,
+	kind:      Pending_Kind,
+	proto_idx: u32, // Absolute index in eval.protos.
+	ast_node:  lex_parser.Node_Index,
 	parent_let_scope: i32,
 	param_count:      u16,
 	required_params:  u16,
-	params:           [lex_parser.ARGUMENT_CAPACITY]Function_Param_Meta,
-	param_patterns:   [lex_parser.ARGUMENT_CAPACITY]lex_parser.Node_Index,
-	fn_node:          lex_parser.Node_Index,
-	fn_open_off:      u32,
-	fn_arrow_end:     u32,
+	params:         [lex_parser.ARGUMENT_CAPACITY]Function_Param_Meta,
+	param_patterns: [lex_parser.ARGUMENT_CAPACITY]lex_parser.Node_Index,
+	fn_node:        lex_parser.Node_Index,
+	fn_open_off:    u32,
+	fn_arrow_end:   u32,
 }
 
 @(private)
@@ -58,9 +58,9 @@ Fn_Scope :: struct {
 	next_let_slot:     u16,
 	upval_start:       int,
 	upval_count:       int,
-	reg_top:           u8,
-	max_regs:          u8,
-	pending_start:     int,
+	reg_top:       u8,
+	max_regs:      u8,
+	pending_start: int,
 }
 
 @(private)
@@ -88,28 +88,28 @@ Rec_Sort_Entry :: struct {
 // Temporary compile-time scratch state, stored inside Evaluation / workspace
 // pools so the C stack frame stays tiny.
 Compile_Scratch :: struct {
-	locals:      []Compile_Local,
-	let_scopes:  []Compile_Let_Scope,
-	pending:     []Pending_Proto,
-	upval_work:  []Upval_Desc,
-	rec_sort:    []Rec_Sort_Entry,
+	locals:     []Compile_Local,
+	let_scopes: []Compile_Let_Scope,
+	pending:    []Pending_Proto,
+	upval_work: []Upval_Desc,
+	rec_sort:   []Rec_Sort_Entry,
 }
 
 @(private)
 Compiler :: struct {
-	eval:            ^Evaluation,
-	tree:            ^lex_parser.Syntax_Tree,
-	chunk_id:        u16,
-	chunk:           ^Chunk,
-	scratch:         ^Compile_Scratch,
-	local_count:     int,
+	eval:        ^Evaluation,
+	tree:        ^lex_parser.Syntax_Tree,
+	chunk_id:    u16,
+	chunk:       ^Chunk,
+	scratch:     ^Compile_Scratch,
+	local_count: int,
 	let_scope_count: int,
 	pending_count:   int,
 	upval_work_used: int,
-	scopes:          [MAX_COMPILE_SCOPES]Fn_Scope,
-	scope_count:     int,
-	failed:          bool,
-	fail_pool:       bool,
+	scopes:      [MAX_COMPILE_SCOPES]Fn_Scope,
+	scope_count: int,
+	failed:      bool,
+	fail_pool:   bool,
 }
 
 // compile_tree compiles `tree` into a new Chunk inside `eval`. Returns the
@@ -122,10 +122,10 @@ compile_tree :: proc "contextless" (eval: ^Evaluation, tree: ^lex_parser.Syntax_
 	eval.chunk_count += 1
 	chunk := &eval.chunks[cid]
 	chunk^ = {
-		source          = tree.text,
-		tree            = tree,
-		proto_start     = u32(eval.proto_count),
-		const_start     = u32(eval.const_count),
+		source      = tree.text,
+		tree        = tree,
+		proto_start = u32(eval.proto_count),
+		const_start = u32(eval.const_count),
 		let_desc_start  = u32(eval.let_desc_count),
 		rec_desc_start  = u32(eval.rec_desc_count),
 		site_start      = u32(eval.site_count),
@@ -134,18 +134,18 @@ compile_tree :: proc "contextless" (eval: ^Evaluation, tree: ^lex_parser.Syntax_
 		comp_desc_start = u32(eval.comp_desc_count),
 	}
 
-	c: Compiler = ---
-	c.eval = eval
-	c.tree = tree
-	c.chunk_id = cid
-	c.chunk = chunk
-	c.scratch = &eval.compile_scratch
+	c: Compiler   = ---
+	c.eval        = eval
+	c.tree        = tree
+	c.chunk_id    = cid
+	c.chunk       = chunk
+	c.scratch     = &eval.compile_scratch
 	c.local_count = 0
 	c.let_scope_count = 0
-	c.pending_count = 0
+	c.pending_count   = 0
 	c.upval_work_used = 0
-	c.scope_count = 0
-	c.failed = false
+	c.scope_count     = 0
+	c.failed    = false
 	c.fail_pool = false
 
 	root_proto := alloc_proto(&c, tree.root) or {
@@ -154,9 +154,9 @@ compile_tree :: proc "contextless" (eval: ^Evaluation, tree: ^lex_parser.Syntax_
 	chunk.root_proto = root_proto - chunk.proto_start
 
 	root_item := Pending_Proto {
-		kind             = .Expr_Proto,
-		proto_idx        = root_proto,
-		ast_node         = tree.root,
+		kind      = .Expr_Proto,
+		proto_idx = root_proto,
+		ast_node  = tree.root,
 		parent_let_scope = -1,
 	}
 	compile_proto_body(&c, &root_item)
@@ -164,20 +164,20 @@ compile_tree :: proc "contextless" (eval: ^Evaluation, tree: ^lex_parser.Syntax_
 		return 0, false
 	}
 
-	chunk.proto_count = u32(eval.proto_count) - chunk.proto_start
-	chunk.const_count = u32(eval.const_count) - chunk.const_start
-	chunk.let_desc_count = u32(eval.let_desc_count) - chunk.let_desc_start
-	chunk.rec_desc_count = u32(eval.rec_desc_count) - chunk.rec_desc_start
-	chunk.site_count = u32(eval.site_count) - chunk.site_start
+	chunk.proto_count     = u32(eval.proto_count) - chunk.proto_start
+	chunk.const_count     = u32(eval.const_count) - chunk.const_start
+	chunk.let_desc_count  = u32(eval.let_desc_count) - chunk.let_desc_start
+	chunk.rec_desc_count  = u32(eval.rec_desc_count) - chunk.rec_desc_start
+	chunk.site_count      = u32(eval.site_count) - chunk.site_start
 	chunk.field_sym_count = u32(eval.field_sym_count) - chunk.field_sym_start
-	chunk.pat_desc_count = u32(eval.pat_desc_count) - chunk.pat_desc_start
+	chunk.pat_desc_count  = u32(eval.pat_desc_count) - chunk.pat_desc_start
 	chunk.comp_desc_count = u32(eval.comp_desc_count) - chunk.comp_desc_start
 	return cid, true
 }
 
 @(private)
 compiler_fail_pool :: proc "contextless" (c: ^Compiler) {
-	c.failed = true
+	c.failed    = true
 	c.fail_pool = true
 }
 
@@ -191,8 +191,8 @@ alloc_proto :: #force_inline proc "contextless" (c: ^Compiler, node_idx: lex_par
 	c.eval.proto_count += 1
 	p := &c.eval.protos[idx]
 	p.param_count = 0
-	p.flags = 0
-	p.node_idx = node_idx
+	p.flags       = 0
+	p.node_idx    = node_idx
 	return idx, true
 }
 
@@ -211,9 +211,9 @@ emit :: proc "contextless" (c: ^Compiler, inst: Instruction, node_idx: lex_parse
 		return 0
 	}
 	pos := u32(c.eval.code_count)
-	c.eval.code[pos] = inst
+	c.eval.code[pos]       = inst
 	c.eval.code_nodes[pos] = node_idx
-	c.eval.code_count += 1
+	c.eval.code_count     += 1
 	return pos
 }
 
@@ -240,14 +240,14 @@ patch_jmp :: proc "contextless" (c: ^Compiler, jmp_pos: u32, node_idx: lex_parse
 		return
 	}
 	target := u32(c.eval.code_count)
-	delta := i64(target) - i64(jmp_pos) - 1
+	delta  := i64(target) - i64(jmp_pos) - 1
 	if delta < i64(min(i16)) || delta > i64(max(i16)) {
 		// Never relocate already-emitted code (would invalidate earlier jump
 		// offsets); refuse jumps exceeding the 16-bit signed displacement cleanly.
 		compiler_fail_pool(c)
 		return
 	}
-	old := c.eval.code[jmp_pos]
+	old   := c.eval.code[jmp_pos]
 	op, _ := inst_op(old)
 	c.eval.code[jmp_pos] = inst_asbx(op, inst_a(old), i16(delta))
 }
@@ -259,12 +259,12 @@ jmp_list_push :: proc "contextless" (c: ^Compiler, head: ^i32, jmp_pos: u32) {
 	if c.failed {
 		return
 	}
-	step := head^ < 0 ? i64(0) : i64(jmp_pos) - i64(head^)
+	step := head^ < 0 ?i64(0): i64(jmp_pos) - i64(head^)
 	if step < 0 || step > i64(max(i16)) {
 		compiler_fail_pool(c)
 		return
 	}
-	old := c.eval.code[jmp_pos]
+	old   := c.eval.code[jmp_pos]
 	op, _ := inst_op(old)
 	c.eval.code[jmp_pos] = inst_asbx(op, inst_a(old), i16(step))
 	head^ = i32(jmp_pos)
@@ -273,10 +273,11 @@ jmp_list_push :: proc "contextless" (c: ^Compiler, head: ^i32, jmp_pos: u32) {
 @(private)
 jmp_list_patch :: proc "contextless" (c: ^Compiler, head: i32, node_idx: lex_parser.Node_Index) {
 	cur := head
+
 	for cur >= 0 && !c.failed {
 		step := i32(inst_sbx(c.eval.code[cur]))
 		patch_jmp(c, u32(cur), node_idx)
-		cur = step == 0 ? -1 : cur - step
+		cur = step == 0 ? - 1: cur - step
 	}
 }
 
@@ -314,11 +315,13 @@ add_field_sym :: proc "contextless" (c: ^Compiler, sym: lex_parser.Sym_Id) -> u3
 	// Reuse existing entry in current chunk when small for compact bytecode.
 	start := int(c.chunk.field_sym_start)
 	limit := min(c.eval.field_sym_count, start + 64)
-	for i in start ..< limit {
+
+	for i in start..<limit {
 		if c.eval.field_syms[i] == sym {
 			return u32(i - start)
 		}
 	}
+
 	if c.eval.field_sym_count >= len(c.eval.field_syms) {
 		compiler_fail_pool(c)
 		return 0
@@ -331,7 +334,7 @@ add_field_sym :: proc "contextless" (c: ^Compiler, sym: lex_parser.Sym_Id) -> u3
 
 @(private)
 emit_get_field :: proc "contextless" (c: ^Compiler, dst, base: u8, field_name: string, node_idx: lex_parser.Node_Index) {
-	sym := intern_str(c, field_name)
+	sym     := intern_str(c, field_name)
 	sym_idx := add_field_sym(c, sym)
 	if sym_idx < 255 {
 		emit(c, inst_abc(.Get_Field, dst, base, u8(sym_idx)), node_idx)
@@ -343,7 +346,7 @@ emit_get_field :: proc "contextless" (c: ^Compiler, dst, base: u8, field_name: s
 
 @(private)
 emit_try_get_field :: proc "contextless" (c: ^Compiler, dst, base: u8, field_name: string, node_idx: lex_parser.Node_Index) {
-	sym := intern_str(c, field_name)
+	sym     := intern_str(c, field_name)
 	sym_idx := add_field_sym(c, sym)
 	if sym_idx < 255 {
 		emit(c, inst_abc(.Try_Get_Field, dst, base, u8(sym_idx)), node_idx)
@@ -357,12 +360,14 @@ emit_try_get_field :: proc "contextless" (c: ^Compiler, dst, base: u8, field_nam
 @(private)
 add_upval :: proc "contextless" (c: ^Compiler, scope_idx: int, desc: Upval_Desc) -> u16 {
 	sc := &c.scopes[scope_idx]
+
 	// Deduplicate existing upvalues of this scope.
-	for i in 0 ..< sc.upval_count {
+	for i in 0..<sc.upval_count {
 		if c.scratch.upval_work[sc.upval_start + i] == desc {
 			return u16(i)
 		}
 	}
+
 	// Note: upval_work is stacked per Fn_Scope; since parent scopes may gain
 	// transitive upvalues while a child compiles, each scope reserves its own
 	// upval slice OR we scan/store in a compact per-proto list.
@@ -376,16 +381,20 @@ add_upval :: proc "contextless" (c: ^Compiler, scope_idx: int, desc: Upval_Desc)
 		return 0
 	}
 	insert_at := sc.upval_start + sc.upval_count
+
 	for j := c.upval_work_used; j > insert_at; j -= 1 {
 		c.scratch.upval_work[j] = c.scratch.upval_work[j - 1]
 	}
+
 	c.scratch.upval_work[insert_at] = desc
 	c.upval_work_used += 1
-	sc.upval_count += 1
+	sc.upval_count    += 1
+
 	// Shift upval_start of deeper scopes by +1.
 	for k := scope_idx + 1; k < c.scope_count; k += 1 {
 		c.scopes[k].upval_start += 1
 	}
+
 	return u16(sc.upval_count - 1)
 }
 
@@ -394,22 +403,27 @@ resolve_sym_in_scope :: proc "contextless" (c: ^Compiler, scope_idx: int, sym: l
 	sc := &c.scopes[scope_idx]
 	// 1. Search active let scopes from innermost to outermost.
 	ls := sc.current_let_scope
+
 	for ls >= 0 {
 		lscope := c.scratch.let_scopes[ls]
-		start := int(lscope.locals_start)
+		start  := int(lscope.locals_start)
+
 		for i := int(lscope.locals_count) - 1; i >= 0; i -= 1 {
 			if c.scratch.locals[start + i].sym == sym {
 				return {kind = .Local_Let, index = c.scratch.locals[start + i].slot}
 			}
 		}
+
 		ls = lscope.parent
 	}
+
 	// 2. Search function parameters of this scope.
-	for p in 0 ..< int(sc.param_count) {
+	for p in 0..<int(sc.param_count) {
 		if sc.param_syms[p] == sym {
 			return {kind = .Local_Param, index = u16(p)}
 		}
 	}
+
 	// 3. Recurse into enclosing scope and capture as upvalue.
 	if scope_idx > 0 {
 		parent_res := resolve_sym_in_scope(c, scope_idx - 1, sym)
@@ -450,17 +464,17 @@ enqueue_expr_proto :: #force_inline proc "contextless" (c: ^Compiler, proto_idx:
 		compiler_fail_pool(c)
 		return false
 	}
-	slot := &c.scratch.pending[c.pending_count]
+	slot     := &c.scratch.pending[c.pending_count]
 	slot.kind = .Expr_Proto
-	slot.proto_idx = proto_idx
-	slot.ast_node = ast_node
+	slot.proto_idx        = proto_idx
+	slot.ast_node         = ast_node
 	slot.parent_let_scope = parent_let_scope
-	slot.param_count = 0
-	slot.required_params = 0
-	slot.fn_node = 0
-	slot.fn_open_off = 0
+	slot.param_count      = 0
+	slot.required_params  = 0
+	slot.fn_node      = 0
+	slot.fn_open_off  = 0
 	slot.fn_arrow_end = 0
-	c.pending_count += 1
+	c.pending_count  += 1
 	return true
 }
 
@@ -481,41 +495,45 @@ compile_proto_body :: proc "contextless" (c: ^Compiler, item: ^Pending_Proto) {
 		c.scopes[c.scope_count - 1].current_let_scope = item.parent_let_scope
 	}
 
-	sc_idx := c.scope_count
+	sc_idx        := c.scope_count
 	c.scope_count += 1
 	sc := &c.scopes[sc_idx]
-	sc.proto_idx = item.proto_idx
+	sc.proto_idx   = item.proto_idx
 	sc.param_count = item.param_count
-	for pi in 0 ..< int(item.param_count) {
+
+	for pi in 0..<int(item.param_count) {
 		sc.param_syms[pi] = item.params[pi].name_sym
 	}
-	sc.boxed_param_mask = 0
+
+	sc.boxed_param_mask  = 0
 	sc.current_let_scope = -1
-	sc.next_let_slot = 0
-	sc.upval_start = c.upval_work_used
-	sc.upval_count = 0
-	sc.reg_top = u8(item.param_count)
-	sc.max_regs = u8(max(int(item.param_count), 1))
+	sc.next_let_slot     = 0
+	sc.upval_start       = c.upval_work_used
+	sc.upval_count       = 0
+	sc.reg_top       = u8(item.param_count)
+	sc.max_regs      = u8(max(int(item.param_count), 1))
 	sc.pending_start = c.pending_count
 
 	// Compile any parameter default expressions BEFORE capturing code_start
 	// so their instructions do not sit inside this function's own code slice.
 	if item.kind == .Function_Body {
-		saved_pc := sc.param_count
+		saved_pc      := sc.param_count
 		sc.param_count = 0
-		for pi in 0 ..< int(saved_pc) {
+
+		for pi in 0..<int(saved_pc) {
 			pm := item.params[pi]
 			if pm.has_default {
 				def_node := lex_parser.node_param_default(c.tree, pm.node_idx)
 				def_item := Pending_Proto {
-					kind             = .Expr_Proto,
-					proto_idx        = c.chunk.proto_start + pm.default_proto,
-					ast_node         = def_node,
+					kind      = .Expr_Proto,
+					proto_idx = c.chunk.proto_start + pm.default_proto,
+					ast_node  = def_node,
 					parent_let_scope = -1,
 				}
 				compile_proto_body(c, &def_item)
 			}
 		}
+
 		sc.param_count = saved_pc
 	}
 
@@ -523,7 +541,7 @@ compile_proto_body :: proc "contextless" (c: ^Compiler, item: ^Pending_Proto) {
 	// Lower any destructuring function parameters (`({ a, b = 10, ... }) => ...`)
 	// into OP_DESTRUCTURE instructions before compiling the function body.
 	if item.kind == .Function_Body {
-		for pi in 0 ..< int(item.param_count) {
+		for pi in 0..<int(item.param_count) {
 			pat_node := item.param_patterns[pi]
 			if pat_node != lex_parser.NO_NODE && pat_node != 0 {
 				// Note: check node kind because NO_NODE is -1 while zero-init is 0.
@@ -542,9 +560,11 @@ compile_proto_body :: proc "contextless" (c: ^Compiler, item: ^Pending_Proto) {
 	// Compile all child Protos (functions, let RHS thunks, record field thunks,
 	// call-site expr args) while this Fn_Scope is still live on the scope stack!
 	pending_end := c.pending_count
+
 	for p := sc.pending_start; p < pending_end && !c.failed; p += 1 {
 		compile_proto_body(c, &c.scratch.pending[p])
 	}
+
 	c.pending_count = sc.pending_start
 
 	// Commit finalized upvalues and metadata into eval.protos[item.proto_idx].
@@ -553,39 +573,45 @@ compile_proto_body :: proc "contextless" (c: ^Compiler, item: ^Pending_Proto) {
 			compiler_fail_pool(c)
 		} else {
 			uv_off := u32(c.eval.upval_count)
-			for i in 0 ..< sc.upval_count {
+
+			for i in 0..<sc.upval_count {
 				c.eval.upvals[c.eval.upval_count] = c.scratch.upval_work[sc.upval_start + i]
 				c.eval.upval_count += 1
 			}
+
 			proto_flags := u16(0)
-			for pi in 0 ..< int(sc.param_count) {
+
+			for pi in 0..<int(sc.param_count) {
 				if item.params[pi].has_default || item.params[pi].kind_annot != .None {
 					proto_flags |= PROTO_FLAG_HAS_PARAM_CHECKS
 					break
 				}
 			}
+
 			dst_proto := &c.eval.protos[item.proto_idx]
-			dst_proto.code_start = code_start
-			dst_proto.code_len = code_len
-			dst_proto.max_regs = u16(sc.max_regs)
-			dst_proto.param_count = sc.param_count
-			dst_proto.required_params = item.required_params
-			dst_proto.let_slot_count = sc.next_let_slot
+			dst_proto.code_start       = code_start
+			dst_proto.code_len         = code_len
+			dst_proto.max_regs         = u16(sc.max_regs)
+			dst_proto.param_count      = sc.param_count
+			dst_proto.required_params  = item.required_params
+			dst_proto.let_slot_count   = sc.next_let_slot
 			dst_proto.boxed_param_mask = sc.boxed_param_mask
-			dst_proto.upval_start = uv_off
-			dst_proto.upval_count = u16(sc.upval_count)
+			dst_proto.upval_start      = uv_off
+			dst_proto.upval_count      = u16(sc.upval_count)
 			dst_proto.flags = proto_flags
-			for pi in 0 ..< int(sc.param_count) {
+
+			for pi in 0..<int(sc.param_count) {
 				dst_proto.params[pi] = item.params[pi]
 			}
-			dst_proto.node_idx = item.kind == .Function_Body ? item.fn_node : item.ast_node
-			dst_proto.fn_open_off = item.fn_open_off
+
+			dst_proto.node_idx     = item.kind == .Function_Body ?item.fn_node: item.ast_node
+			dst_proto.fn_open_off  = item.fn_open_off
 			dst_proto.fn_arrow_end = item.fn_arrow_end
 		}
 	}
 
 	c.upval_work_used = sc.upval_start
-	c.scope_count -= 1
+	c.scope_count    -= 1
 	if c.scope_count > 0 {
 		c.scopes[c.scope_count - 1].current_let_scope = saved_parent_let
 	}
@@ -598,28 +624,33 @@ compile_name_load :: proc "contextless" (c: ^Compiler, full_name: string, dst: u
 	// local binding directly; resolve their head prefix first without interning
 	// the full dotted path.
 	dot := -1
-	for i in 0 ..< len(full_name) {
+
+	for i in 0..<len(full_name) {
 		if full_name[i] == '.' {
 			dot = i
 			break
 		}
 	}
+
 	if dot >= 0 {
 		if dot > 0 && dot + 1 < len(full_name) {
 			prefix_sym := intern_str(c, full_name[:dot])
-			pres := resolve_sym_in_scope(c, c.scope_count - 1, prefix_sym)
+			pres       := resolve_sym_in_scope(c, c.scope_count - 1, prefix_sym)
 			if pres.kind != .Global {
 				emit_resolve_load(c, pres, dst, node_idx)
 				rest := full_name[dot + 1:]
+
 				for len(rest) > 0 {
 					next_dot := -1
-					for i in 0 ..< len(rest) {
+
+					for i in 0..<len(rest) {
 						if rest[i] == '.' {
 							next_dot = i
 							break
 						}
 					}
-					seg := next_dot < 0 ? rest : rest[:next_dot]
+
+					seg := next_dot < 0 ?rest: rest[:next_dot]
 					if len(seg) > 0 {
 						emit_get_field(c, dst, dst, seg, node_idx)
 					}
@@ -628,6 +659,7 @@ compile_name_load :: proc "contextless" (c: ^Compiler, full_name: string, dst: u
 					}
 					rest = rest[next_dot + 1:]
 				}
+
 				return true
 			}
 		}
@@ -671,7 +703,7 @@ compile_expr :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Inde
 
 	switch node.kind {
 	case .Integer:
-		v := lex_parser.node_integer(c.tree, node_idx)
+		v    := lex_parser.node_integer(c.tree, node_idx)
 		unit := lex_parser.node_integer_unit(c.tree, node_idx)
 		if unit.kind == .None && v >= i64(min(i16)) && v <= i64(max(i16)) {
 			emit(c, inst_asbx(.Load_Int_Imm, dst, i16(v)), node_idx)
@@ -682,13 +714,13 @@ compile_expr :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Inde
 
 	case .Boolean:
 		v := lex_parser.node_integer(c.tree, node_idx)
-		emit(c, inst_abc(.Load_Bool, dst, v != 0 ? 1 : 0, 0), node_idx)
+		emit(c, inst_abc(.Load_Bool, dst, v != 0 ?1: 0, 0), node_idx)
 
 	case .Text:
-		start, end := lex_parser.node_span(c.tree, node_idx)
-		is_segment := (node.sub & lex_parser.TEXT_FLAG_SEGMENT) != 0
-		inner_start := is_segment ? start : min(start + 1, end)
-		inner_end := is_segment ? end : max(end - 1, inner_start)
+		start, end  := lex_parser.node_span(c.tree, node_idx)
+		is_segment  := (node.sub & lex_parser.TEXT_FLAG_SEGMENT) != 0
+		inner_start := is_segment ?start: min(start + 1, end)
+		inner_end   := is_segment ?end: max(end - 1, inner_start)
 		if (node.sub & lex_parser.TEXT_FLAG_ESCAPED) != 0 {
 			raw := c.tree.text[inner_start:inner_end]
 			need, _, dec_ok := lex_parser.decode_text_escapes(raw, nil)
@@ -704,7 +736,7 @@ compile_expr :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Inde
 				return
 			} else {
 				aoff := c.eval.text_used
-				written, _, _ := lex_parser.decode_text_escapes(raw, c.eval.text_arena[aoff:aoff + need])
+				written, _, _    := lex_parser.decode_text_escapes(raw, c.eval.text_arena[aoff:aoff + need])
 				c.eval.text_used += written
 				ci := add_const(c, {kind = .Arena_Text, offset = u32(aoff), length = u32(written)})
 				emit_abx_wide(c, .Load_Const, dst, ci, node_idx)
@@ -717,10 +749,12 @@ compile_expr :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Inde
 	case .Text_Interp:
 		children := lex_parser.node_children(c.tree, node_idx)
 		emit(c, inst_abc(.Str_Begin, 0, 0, 0), node_idx)
+
 		for child in children {
 			compile_expr(c, child, dst, false)
 			emit(c, inst_abc(.Str_Push, dst, 0, 0), child)
 		}
+
 		emit(c, inst_abc(.Str_End, dst, 0, 0), node_idx)
 
 	case .Hash:
@@ -733,17 +767,17 @@ compile_expr :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Inde
 		emit_abx_wide(c, .Load_Const, dst, ci, node_idx)
 
 	case .Member:
-		raw := lex_parser.node_text(c.tree, node_idx)
-		name := len(raw) > 0 && raw[0] == '.' ? raw[1:] : raw
-		sym := intern_str(c, name)
-		ci := add_const(c, {kind = .Member, offset = u32(sym), length = u32(node_idx)})
+		raw  := lex_parser.node_text(c.tree, node_idx)
+		name := len(raw) > 0 && raw[0] == '.' ?raw[1:]: raw
+		sym  := intern_str(c, name)
+		ci   := add_const(c, {kind = .Member, offset = u32(sym), length = u32(node_idx)})
 		emit_abx_wide(c, .Load_Const, dst, ci, node_idx)
 
 	case .Name:
 		name := lex_parser.node_text(c.tree, node_idx)
 		if !compile_name_load(c, name, dst, node_idx) {
 			sym := intern_str(c, name)
-			ci := add_const(c, {kind = .Sym, offset = u32(sym)})
+			ci  := add_const(c, {kind = .Sym, offset = u32(sym)})
 			emit_abx_wide(c, .Load_Global, dst, ci, node_idx)
 		}
 
@@ -802,20 +836,20 @@ compile_expr :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Inde
 		compile_expr(c, right, tmp, false)
 		vm_op: Opcode
 		switch op {
-		case .Add:              vm_op = .Add
-		case .Subtract:         vm_op = .Sub
-		case .Multiply:         vm_op = .Mul
-		case .Divide:           vm_op = .Div
-		case .Remainder:        vm_op = .Rem
-		case .List_Concat:      vm_op = .List_Concat
-		case .Flag_Set:         vm_op = .Flag_Set
-		case .Equal:            vm_op = .Eq
-		case .Not_Equal:        vm_op = .Neq
-		case .Less:             vm_op = .Lt
-		case .Less_Or_Equal:    vm_op = .Le
-		case .Greater:          vm_op = .Gt
+		case .Add: vm_op = .Add
+		case .Subtract: vm_op = .Sub
+		case .Multiply: vm_op = .Mul
+		case .Divide: vm_op = .Div
+		case .Remainder: vm_op = .Rem
+		case .List_Concat: vm_op = .List_Concat
+		case .Flag_Set: vm_op = .Flag_Set
+		case .Equal: vm_op = .Eq
+		case .Not_Equal: vm_op = .Neq
+		case .Less: vm_op = .Lt
+		case .Less_Or_Equal: vm_op = .Le
+		case .Greater: vm_op = .Gt
 		case .Greater_Or_Equal: vm_op = .Ge
-		case .With:             vm_op = .With
+		case .With: vm_op = .With
 		case .Logical_And, .Logical_Or, .Coalesce, .None:
 			emit_abx_wide(c, .Refuse_Parse, dst, u32(node_idx), node_idx)
 			return
@@ -823,10 +857,10 @@ compile_expr :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Inde
 		emit(c, inst_abc(vm_op, dst, dst, tmp), node_idx)
 
 	case .If:
-		children := lex_parser.node_children(c.tree, node_idx)
-		cond_node := len(children) > 0 ? children[0] : lex_parser.NO_NODE
-		then_node := len(children) > 1 ? children[1] : lex_parser.NO_NODE
-		else_node := len(children) > 2 ? children[2] : lex_parser.NO_NODE
+		children  := lex_parser.node_children(c.tree, node_idx)
+		cond_node := len(children) > 0 ?children[0]: lex_parser.NO_NODE
+		then_node := len(children) > 1 ?children[1]: lex_parser.NO_NODE
+		else_node := len(children) > 2 ?children[2]: lex_parser.NO_NODE
 		compile_expr(c, cond_node, dst, false)
 		if then_node == lex_parser.NO_NODE {
 			emit_abx_wide(c, .Refuse_Parse, dst, u32(node_idx), node_idx)
@@ -883,17 +917,19 @@ compile_expr :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Inde
 	case .List_Literal:
 		children := lex_parser.node_children(c.tree, node_idx)
 		emit(c, inst_abc(.List_Begin, 0, 0, 0), node_idx)
+
 		for child in children {
 			compile_expr(c, child, dst, false)
 			emit(c, inst_abc(.List_Push, dst, 0, 0), child)
 		}
+
 		emit(c, inst_abc(.List_End, dst, 0, 0), node_idx)
 
 	case .Pipe:
 		lhs, rhs := lex_parser.node_binary_children(c.tree, node_idx)
-		rn := lex_parser.node_at(c.tree, rhs)
+		rn       := lex_parser.node_at(c.tree, rhs)
 		if rn == nil || rn.kind != .Call {
-			emit_abx_wide(c, .Refuse_Parse, dst, u32(rhs != lex_parser.NO_NODE ? rhs : node_idx), node_idx)
+			emit_abx_wide(c, .Refuse_Parse, dst, u32(rhs != lex_parser.NO_NODE ?rhs: node_idx), node_idx)
 			return
 		}
 		compile_call(c, rhs, lhs, dst, in_tail)
@@ -921,22 +957,24 @@ compile_pattern_destructure :: proc "contextless" (c: ^Compiler, pat_node: lex_p
 	if pn == nil || pn.kind != .Pattern_Record {
 		return
 	}
-	has_rest := (pn.sub & lex_parser.PAT_FLAG_REST) != 0
-	has_as := (pn.sub & lex_parser.PAT_FLAG_HAS_AS) != 0
-	children := lex_parser.node_children(c.tree, pat_node)
+	has_rest    := (pn.sub & lex_parser.PAT_FLAG_REST) != 0
+	has_as      := (pn.sub & lex_parser.PAT_FLAG_HAS_AS) != 0
+	children    := lex_parser.node_children(c.tree, pat_node)
 	field_count := 0
+
 	for ch in children {
 		if cn := lex_parser.node_at(c.tree, ch); cn != nil && cn.kind == .Pattern_Field {
 			field_count += 1
 		}
 	}
-	total_slots := field_count + (has_as ? 1 : 0)
+
+	total_slots := field_count + (has_as ?1: 0)
 	sc := cur_scope(c)
 	if c.local_count + total_slots > len(c.scratch.locals) ||
-	   c.let_scope_count >= len(c.scratch.let_scopes) ||
-	   c.eval.pat_desc_count >= len(c.eval.pat_descs) ||
-	   c.eval.pat_field_count + field_count > len(c.eval.pat_fields) ||
-	   int(sc.next_let_slot) + total_slots > int(max(u16)) {
+	c.let_scope_count >= len(c.scratch.let_scopes) ||
+	c.eval.pat_desc_count >= len(c.eval.pat_descs) ||
+	c.eval.pat_field_count + field_count > len(c.eval.pat_fields) ||
+	int(sc.next_let_slot) + total_slots > int(max(u16)) {
 		compiler_fail_pool(c)
 		return
 	}
@@ -947,7 +985,7 @@ compile_pattern_destructure :: proc "contextless" (c: ^Compiler, pat_node: lex_p
 
 	locals_start := u32(c.local_count)
 	fields_start := u32(c.eval.pat_field_count)
-	as_slot := u16(0)
+	as_slot      := u16(0)
 
 	for ch in children {
 		cn := lex_parser.node_at(c.tree, ch)
@@ -961,14 +999,14 @@ compile_pattern_destructure :: proc "contextless" (c: ^Compiler, pat_node: lex_p
 			c.scratch.locals[c.local_count] = {sym = as_sym, slot = as_slot}
 			c.local_count += 1
 		} else if cn.kind == .Pattern_Field {
-			fsym := intern_str(c, lex_parser.node_text(c.tree, ch))
+			fsym  := intern_str(c, lex_parser.node_text(c.tree, ch))
 			fslot := sc.next_let_slot
 			sc.next_let_slot += 1
 			c.scratch.locals[c.local_count] = {sym = fsym, slot = fslot}
 			c.local_count += 1
 
-			def_node := lex_parser.node_child(c.tree, ch)
-			has_def := def_node != lex_parser.NO_NODE
+			def_node      := lex_parser.node_child(c.tree, ch)
+			has_def       := def_node != lex_parser.NO_NODE
 			def_proto_rel := u32(0)
 			if has_def {
 				p_idx := alloc_proto(c, def_node) or {
@@ -976,18 +1014,18 @@ compile_pattern_destructure :: proc "contextless" (c: ^Compiler, pat_node: lex_p
 				}
 				def_proto_rel = p_idx - c.chunk.proto_start
 				enqueue_pending(c, {
-					kind             = .Expr_Proto,
-					proto_idx        = p_idx,
-					ast_node         = def_node,
-					parent_let_scope = enclosing_ls,
-				})
+						kind      = .Expr_Proto,
+						proto_idx = p_idx,
+						ast_node  = def_node,
+						parent_let_scope = enclosing_ls,
+					})
 			}
 			c.eval.pat_fields[c.eval.pat_field_count] = {
-				sym           = fsym,
-				let_slot      = fslot,
-				has_default   = has_def,
-				kind_annot    = lex_parser.node_param_kind(c.tree, ch),
-				unit          = lex_parser.node_integer_unit(c.tree, ch),
+				sym         = fsym,
+				let_slot    = fslot,
+				has_default = has_def,
+				kind_annot  = lex_parser.node_param_kind(c.tree, ch),
+				unit        = lex_parser.node_integer_unit(c.tree, ch),
 				default_proto = def_proto_rel,
 				node_idx      = ch,
 			}
@@ -1017,7 +1055,7 @@ compile_pattern_destructure :: proc "contextless" (c: ^Compiler, pat_node: lex_p
 			locals_start = locals_start,
 			locals_count = u32(total_slots),
 		}
-		c.let_scope_count += 1
+		c.let_scope_count   += 1
 		sc.current_let_scope = new_scope_id
 	}
 }
@@ -1025,9 +1063,10 @@ compile_pattern_destructure :: proc "contextless" (c: ^Compiler, pat_node: lex_p
 @(private)
 compile_let :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Index, dst: u8, in_tail: bool) {
 	children := lex_parser.node_children(c.tree, node_idx)
-	body := lex_parser.NO_NODE
+	body     := lex_parser.NO_NODE
 	binding_count := 0
-	has_pattern := false
+	has_pattern   := false
+
 	for child in children {
 		cn := lex_parser.node_at(c.tree, child)
 		if cn != nil && cn.kind == .Let_Binding {
@@ -1045,36 +1084,37 @@ compile_let :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Index
 
 	if binding_count > 0 {
 		if c.local_count + binding_count > len(c.scratch.locals) ||
-		   c.let_scope_count >= len(c.scratch.let_scopes) ||
-		   c.eval.let_desc_count >= len(c.eval.let_descs) ||
-		   c.eval.let_proto_count + binding_count > len(c.eval.let_protos) ||
-		   int(sc.next_let_slot) + binding_count > int(max(u16)) {
+		c.let_scope_count >= len(c.scratch.let_scopes) ||
+		c.eval.let_desc_count >= len(c.eval.let_descs) ||
+		c.eval.let_proto_count + binding_count > len(c.eval.let_protos) ||
+		int(sc.next_let_slot) + binding_count > int(max(u16)) {
 			compiler_fail_pool(c)
 			return
 		}
-		slot_start := sc.next_let_slot
+		slot_start       := sc.next_let_slot
 		sc.next_let_slot += u16(binding_count)
-		locals_start := u32(c.local_count)
-		protos_start := u32(c.eval.let_proto_count)
+		locals_start     := u32(c.local_count)
+		protos_start     := u32(c.eval.let_proto_count)
 
 		// Register all plain binding names FIRST so mutual recursion resolves cleanly.
 		// Pattern bindings receive a hidden RHS slot (NO_SYM) destructured right after Let_Enter.
 		b_idx := 0
 		plain_registered := 0
+
 		for child in children {
 			cn := lex_parser.node_at(c.tree, child)
 			if cn == nil || cn.kind != .Let_Binding {
 				continue
 			}
 			if _, is_pat := lex_parser.let_binding_pattern(c.tree, child); is_pat {
-				c.eval.let_syms[int(protos_start) + b_idx] = lex_parser.NO_SYM
+				c.eval.let_syms[int(protos_start) + b_idx]  = lex_parser.NO_SYM
 				c.eval.let_nodes[int(protos_start) + b_idx] = child
 			} else {
 				b_sym := intern_str(c, lex_parser.node_text(c.tree, child))
 				c.scratch.locals[c.local_count] = {sym = b_sym, slot = slot_start + u16(b_idx)}
-				c.local_count += 1
+				c.local_count    += 1
 				plain_registered += 1
-				c.eval.let_syms[int(protos_start) + b_idx] = b_sym
+				c.eval.let_syms[int(protos_start) + b_idx]  = b_sym
 				c.eval.let_nodes[int(protos_start) + b_idx] = child
 			}
 			b_idx += 1
@@ -1088,12 +1128,13 @@ compile_let :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Index
 				locals_start = locals_start,
 				locals_count = u32(plain_registered),
 			}
-			c.let_scope_count += 1
+			c.let_scope_count   += 1
 			sc.current_let_scope = new_scope_id
 		}
 
 		// Allocate child Proto for each binding RHS (with visibility = new_scope_id).
 		b_idx = 0
+
 		for child in children {
 			cn := lex_parser.node_at(c.tree, child)
 			if cn == nil || cn.kind != .Let_Binding {
@@ -1105,13 +1146,14 @@ compile_let :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Index
 			}
 			c.eval.let_protos[int(protos_start) + b_idx] = p_idx - c.chunk.proto_start
 			enqueue_pending(c, {
-				kind             = .Expr_Proto,
-				proto_idx        = p_idx,
-				ast_node         = rhs,
-				parent_let_scope = new_scope_id,
-			})
+					kind      = .Expr_Proto,
+					proto_idx = p_idx,
+					ast_node  = rhs,
+					parent_let_scope = new_scope_id,
+				})
 			b_idx += 1
 		}
+
 		c.eval.let_proto_count += binding_count
 
 		desc_rel := u32(c.eval.let_desc_count) - c.chunk.let_desc_start
@@ -1128,6 +1170,7 @@ compile_let :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Index
 		// Lower each pattern binding: force RHS to WHNF and destructure into let-slots.
 		if has_pattern {
 			b_idx = 0
+
 			for child in children {
 				cn := lex_parser.node_at(c.tree, child)
 				if cn == nil || cn.kind != .Let_Binding {
@@ -1155,19 +1198,22 @@ compile_function :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_
 	children := lex_parser.node_children(c.tree, node_idx)
 	params: [lex_parser.ARGUMENT_CAPACITY]Function_Param_Meta
 	param_patterns: [lex_parser.ARGUMENT_CAPACITY]lex_parser.Node_Index
-	for i in 0 ..< lex_parser.ARGUMENT_CAPACITY {
+
+	for i in 0..<lex_parser.ARGUMENT_CAPACITY {
 		param_patterns[i] = lex_parser.NO_NODE
 	}
-	param_count := u16(0)
+
+	param_count     := u16(0)
 	required_params := u16(0)
-	body := lex_parser.NO_NODE
+	body         := lex_parser.NO_NODE
 	enclosing_ls := cur_scope(c).current_let_scope
+
 	for child in children {
 		cn := lex_parser.node_at(c.tree, child)
 		if cn != nil && cn.kind == .Parameter {
 			if int(param_count) < lex_parser.ARGUMENT_CAPACITY {
-				def_node := lex_parser.node_param_default(c.tree, child)
-				has_def := def_node != lex_parser.NO_NODE
+				def_node      := lex_parser.node_param_default(c.tree, child)
+				has_def       := def_node != lex_parser.NO_NODE
 				def_proto_rel := u32(0)
 				if has_def {
 					dp_idx := alloc_proto(c, def_node) or {
@@ -1178,11 +1224,11 @@ compile_function :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_
 					required_params += 1
 				}
 				params[param_count] = {
-					name_sym      = intern_str(c, lex_parser.node_text(c.tree, child)),
-					kind_annot    = lex_parser.node_param_kind(c.tree, child),
-					has_default   = has_def,
-					is_pattern    = false,
-					unit          = lex_parser.node_integer_unit(c.tree, child),
+					name_sym    = intern_str(c, lex_parser.node_text(c.tree, child)),
+					kind_annot  = lex_parser.node_param_kind(c.tree, child),
+					has_default = has_def,
+					is_pattern  = false,
+					unit        = lex_parser.node_integer_unit(c.tree, child),
 					default_proto = def_proto_rel,
 					node_idx      = child,
 				}
@@ -1196,37 +1242,39 @@ compile_function :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_
 					node_idx   = child,
 				}
 				param_patterns[param_count] = child
-				param_count += 1
+				param_count     += 1
 				required_params += 1
 			}
 		} else {
 			body = child
 		}
 	}
+
 	p_idx := alloc_proto(c, node_idx) or {
 		return
 	}
 	open_off, arrow_end := lex_parser.node_function_offsets(c.tree, node_idx)
 	enqueue_pending(c, {
-		kind             = .Function_Body,
-		proto_idx        = p_idx,
-		ast_node         = body,
-		parent_let_scope = enclosing_ls,
-		param_count      = param_count,
-		required_params  = required_params,
-		params           = params,
-		param_patterns   = param_patterns,
-		fn_node          = node_idx,
-		fn_open_off      = u32(open_off),
-		fn_arrow_end     = u32(arrow_end),
-	})
+			kind      = .Function_Body,
+			proto_idx = p_idx,
+			ast_node  = body,
+			parent_let_scope = enclosing_ls,
+			param_count      = param_count,
+			required_params  = required_params,
+			params         = params,
+			param_patterns = param_patterns,
+			fn_node        = node_idx,
+			fn_open_off    = u32(open_off),
+			fn_arrow_end   = u32(arrow_end),
+		})
 	emit_abx_wide(c, .Closure, dst, p_idx - c.chunk.proto_start, node_idx)
 }
 
 @(private)
 str_cmp :: proc "contextless" (a, b: string) -> int {
 	n := min(len(a), len(b))
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		if a[i] < b[i] {
 			return -1
 		}
@@ -1234,6 +1282,7 @@ str_cmp :: proc "contextless" (a, b: string) -> int {
 			return 1
 		}
 	}
+
 	if len(a) < len(b) {
 		return -1
 	}
@@ -1250,10 +1299,12 @@ sort_record_entries_utf8 :: proc "contextless" (interner: ^lex_parser.String_Int
 	less :: proc "contextless" (interner: ^lex_parser.String_Interner, a, b: Rec_Sort_Entry) -> bool {
 		return str_cmp(lex_parser.sym_text(interner, a.sym), lex_parser.sym_text(interner, b.sym)) < 0
 	}
+
 	sift_down :: proc "contextless" (interner: ^lex_parser.String_Interner, items: []Rec_Sort_Entry, start, end: int) {
 		root := start
+
 		for root * 2 + 1 < end {
-			child := root * 2 + 1
+			child    := root * 2 + 1
 			swap_idx := root
 			if less(interner, items[swap_idx], items[child]) {
 				swap_idx = child
@@ -1269,9 +1320,11 @@ sort_record_entries_utf8 :: proc "contextless" (interner: ^lex_parser.String_Int
 		}
 	}
 	n := len(items)
+
 	for start := n / 2 - 1; start >= 0; start -= 1 {
 		sift_down(interner, items, start, n)
 	}
+
 	for end := n - 1; end > 0; end -= 1 {
 		items[0], items[end] = items[end], items[0]
 		sift_down(interner, items, 0, end)
@@ -1284,25 +1337,28 @@ sort_record_entries_utf8 :: proc "contextless" (interner: ^lex_parser.String_Int
 @(private)
 build_record_desc :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Index) -> (desc_rel: u32, refused_node: lex_parser.Node_Index, ok: bool) {
 	children := lex_parser.node_children(c.tree, node_idx)
+
 	for child in children {
 		if cn := lex_parser.node_at(c.tree, child); cn != nil && cn.kind == .Refused {
 			return 0, child, false
 		}
 	}
+
 	field_count := len(children)
 	if field_count > len(c.scratch.rec_sort) ||
-	   c.eval.shape_count >= len(c.eval.shapes) ||
-	   c.eval.shape_field_count + field_count > len(c.eval.shape_fields) ||
-	   c.eval.rec_desc_count >= len(c.eval.rec_descs) ||
-	   c.eval.rec_field_proto_count + field_count > len(c.eval.rec_field_protos) {
+	c.eval.shape_count >= len(c.eval.shapes) ||
+	c.eval.shape_field_count + field_count > len(c.eval.shape_fields) ||
+	c.eval.rec_desc_count >= len(c.eval.rec_descs) ||
+	c.eval.rec_field_proto_count + field_count > len(c.eval.rec_field_protos) {
 		compiler_fail_pool(c)
 		return 0, lex_parser.NO_NODE, false
 	}
 
 	parent_ls := cur_scope(c).current_let_scope
-	entries := c.scratch.rec_sort[:field_count]
+	entries   := c.scratch.rec_sort[:field_count]
+
 	for child, i in children {
-		sym := intern_str(c, lex_parser.node_text(c.tree, child))
+		sym      := intern_str(c, lex_parser.node_text(c.tree, child))
 		val_node := lex_parser.node_child(c.tree, child)
 		p_idx := alloc_proto(c, val_node) or {
 			return 0, lex_parser.NO_NODE, false
@@ -1323,19 +1379,23 @@ build_record_desc :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node
 	// Store canonical shape fields + deterministic shape hash.
 	fields_off := u32(c.eval.shape_field_count)
 	protos_off := u32(c.eval.rec_field_proto_count)
-	shape_h := u64(0xcbf29ce484222325)
+	shape_h    := u64(0xcbf29ce484222325)
+
 	for e, ci in entries {
-		c.eval.shape_fields[int(fields_off) + ci] = e.sym
+		c.eval.shape_fields[int(fields_off) + ci]     = e.sym
 		c.eval.rec_field_protos[int(protos_off) + ci] = e.proto
-		c.eval.rec_field_nodes[int(protos_off) + ci] = e.node
+		c.eval.rec_field_nodes[int(protos_off) + ci]  = e.node
 		c.eval.rec_source_orders[int(protos_off) + int(e.src_idx)] = u32(ci)
 		txt := lex_parser.sym_text(&c.eval.interner, e.sym)
-		for b in transmute([]u8)txt {
+
+		for b in transmute([]u8) txt {
 			shape_h = (shape_h ~ u64(b)) * 0x100000001b3
 		}
+
 		shape_h = (shape_h ~ 0xff) * 0x100000001b3
 	}
-	c.eval.shape_field_count += field_count
+
+	c.eval.shape_field_count     += field_count
 	c.eval.rec_field_proto_count += field_count
 
 	shape_id := u32(c.eval.shape_count)
@@ -1347,7 +1407,7 @@ build_record_desc :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node
 	c.eval.shape_count += 1
 	build_shape_hash_index(c.eval, shape_id)
 
-	rn := lex_parser.node_at(c.tree, node_idx)
+	rn      := lex_parser.node_at(c.tree, node_idx)
 	desc_rel = u32(c.eval.rec_desc_count) - c.chunk.rec_desc_start
 	c.eval.rec_descs[c.eval.rec_desc_count] = {
 		shape_id         = shape_id,
@@ -1387,8 +1447,8 @@ compile_record_literal :: proc "contextless" (c: ^Compiler, node_idx: lex_parser
 
 @(private)
 compile_call :: proc "contextless" (c: ^Compiler, call_idx: lex_parser.Node_Index, piped_lhs: lex_parser.Node_Index, dst: u8, in_tail: bool) {
-	call_node := lex_parser.node_at(c.tree, call_idx)
-	name := lex_parser.node_text(c.tree, call_idx)
+	call_node    := lex_parser.node_at(c.tree, call_idx)
+	name         := lex_parser.node_text(c.tree, call_idx)
 	raw_children := lex_parser.node_children(c.tree, call_idx)
 	has_placeholder := piped_lhs != lex_parser.NO_NODE && (call_node.sub & lex_parser.CALL_FLAG_HAS_PLACEHOLDER) != 0
 
@@ -1400,6 +1460,7 @@ compile_call :: proc "contextless" (c: ^Compiler, call_idx: lex_parser.Node_Inde
 		arg_nodes[arg_count] = piped_lhs
 		arg_count += 1
 	}
+
 	for child in raw_children {
 		if arg_count >= len(arg_nodes) {
 			break
@@ -1421,10 +1482,11 @@ compile_call :: proc "contextless" (c: ^Compiler, call_idx: lex_parser.Node_Inde
 		}
 	}
 
-	has_named := false
+	has_named   := false
 	has_special := false
 	has_refused := false
-	for i in 0 ..< arg_count {
+
+	for i in 0..<arg_count {
 		an := lex_parser.node_at(c.tree, arg_nodes[i])
 		if an == nil {
 			has_refused = true
@@ -1438,23 +1500,25 @@ compile_call :: proc "contextless" (c: ^Compiler, call_idx: lex_parser.Node_Inde
 		case .Refused:
 			has_refused = true
 		case .Integer, .Text, .Name, .Call, .Negate, .Binary, .Record_Literal, .Literal_Field,
-		     .Let, .Let_Binding, .Member, .Function, .Parameter, .List_Literal, .Hash, .Boolean,
-		     .If, .Field_Select, .Pipe, .Placeholder, .Logical_Not, .Text_Interp, .Pattern_Record, .Pattern_Field,
-		     .Record_Comp, .Match, .Match_Arm, .Match_Pat_Field, .Match_Pat_Wild, .Match_Pat_Bind:
+			.Let, .Let_Binding, .Member, .Function, .Parameter, .List_Literal, .Hash, .Boolean,
+			.If, .Field_Select, .Pipe, .Placeholder, .Logical_Not, .Text_Interp, .Pattern_Record, .Pattern_Field,
+			.Record_Comp, .Match, .Match_Arm, .Match_Pat_Field, .Match_Pat_Wild, .Match_Pat_Bind:
 		}
 	}
 
 	// Check if callee is lexically bound (direct name or dotted prefix like `lib.scale`).
-	name_sym := intern_str(c, name)
+	name_sym   := intern_str(c, name)
 	is_lexical := resolve_sym_in_scope(c, c.scope_count - 1, name_sym).kind != .Global
 	if !is_lexical {
 		dot := -1
-		for i in 0 ..< len(name) {
+
+		for i in 0..<len(name) {
 			if name[i] == '.' {
 				dot = i
 				break
 			}
 		}
+
 		if dot > 0 && dot + 1 < len(name) {
 			prefix_sym := intern_str(c, name[:dot])
 			if resolve_sym_in_scope(c, c.scope_count - 1, prefix_sym).kind != .Global {
@@ -1467,12 +1531,14 @@ compile_call :: proc "contextless" (c: ^Compiler, call_idx: lex_parser.Node_Inde
 	if is_lexical && !has_named && !has_special && !has_refused && arg_count <= lex_parser.ARGUMENT_CAPACITY && int(dst) + arg_count < 255 {
 		compile_name_load(c, name, dst, call_idx)
 		emit(c, inst_abc(.Check_Call, dst, u8(arg_count), 0), call_idx)
-		for i in 0 ..< arg_count {
+
+		for i in 0..<arg_count {
 			reg := dst + u8(i + 1)
 			reserve_reg(c, reg)
 			compile_expr(c, arg_nodes[i], reg, false)
 		}
-		op: Opcode = in_tail ? .Tail_Call : .Call
+
+		op: Opcode = in_tail ? .Tail_Call: .Call
 		emit(c, inst_abc(op, dst, u8(arg_count), 0), call_idx)
 		return
 	}
@@ -1501,37 +1567,38 @@ compile_call :: proc "contextless" (c: ^Compiler, call_idx: lex_parser.Node_Inde
 		bid := Builtin_Id.None
 		expected_argc := -1
 		switch name {
-		case MAP_NAME:          bid, expected_argc = .Map, 2
-		case FILTER_NAME:       bid, expected_argc = .Filter, 2
-		case FOLD_NAME:         bid, expected_argc = .Fold, 3
-		case ZIP_NAME:          bid, expected_argc = .Zip, 2
-		case FIELDS_NAME:       bid, expected_argc = .Fields, 1
-		case VALUES_NAME:       bid, expected_argc = .Values, 1
-		case HAS_NAME:          bid, expected_argc = .Has, 2
-		case EXTEND_NAME:       bid, expected_argc = .Extend, 2
-		case MERGE_DEEP_NAME:   bid, expected_argc = .Merge_Deep, 2
+		case MAP_NAME: bid, expected_argc = .Map, 2
+		case FILTER_NAME: bid, expected_argc = .Filter, 2
+		case FOLD_NAME: bid, expected_argc = .Fold, 3
+		case ZIP_NAME: bid, expected_argc = .Zip, 2
+		case FIELDS_NAME: bid, expected_argc = .Fields, 1
+		case VALUES_NAME: bid, expected_argc = .Values, 1
+		case HAS_NAME: bid, expected_argc = .Has, 2
+		case EXTEND_NAME: bid, expected_argc = .Extend, 2
+		case MERGE_DEEP_NAME: bid, expected_argc = .Merge_Deep, 2
 		case FROM_ENTRIES_NAME: bid, expected_argc = .From_Entries, 1
-		case LEN_NAME:          bid, expected_argc = .Len, 1
-		case AT_NAME:           bid, expected_argc = .At, 2
-		case SLICE_NAME:        bid, expected_argc = .Slice, 3
-		case ANY_NAME:          bid, expected_argc = .Any, 2
-		case ALL_NAME:          bid, expected_argc = .All, 2
-		case FLAT_MAP_NAME:     bid, expected_argc = .Flat_Map, 2
-		case UNIQUE_NAME:       bid, expected_argc = .Unique, 1
-		case SORT_BY_NAME:      bid, expected_argc = .Sort_By, 2
-		case SPLIT_NAME:        bid, expected_argc = .Split, 2
-		case JOIN_TEXT_NAME:    bid, expected_argc = .Join_Text, 2
-		case STARTS_WITH_NAME:  bid, expected_argc = .Starts_With, 2
-		case ENDS_WITH_NAME:    bid, expected_argc = .Ends_With, 2
-		case CONTAINS_NAME:     bid, expected_argc = .Contains, 2
+		case LEN_NAME: bid, expected_argc = .Len, 1
+		case AT_NAME: bid, expected_argc = .At, 2
+		case SLICE_NAME: bid, expected_argc = .Slice, 3
+		case ANY_NAME: bid, expected_argc = .Any, 2
+		case ALL_NAME: bid, expected_argc = .All, 2
+		case FLAT_MAP_NAME: bid, expected_argc = .Flat_Map, 2
+		case UNIQUE_NAME: bid, expected_argc = .Unique, 1
+		case SORT_BY_NAME: bid, expected_argc = .Sort_By, 2
+		case SPLIT_NAME: bid, expected_argc = .Split, 2
+		case JOIN_TEXT_NAME: bid, expected_argc = .Join_Text, 2
+		case STARTS_WITH_NAME: bid, expected_argc = .Starts_With, 2
+		case ENDS_WITH_NAME: bid, expected_argc = .Ends_With, 2
+		case CONTAINS_NAME: bid, expected_argc = .Contains, 2
 		case REPLACE_TEXT_NAME: bid, expected_argc = .Replace_Text, 3
 		}
 		if bid != .None && arg_count == expected_argc {
-			for i in 0 ..< arg_count {
+			for i in 0..<arg_count {
 				reg := dst + u8(i + 1)
 				reserve_reg(c, reg)
 				compile_expr(c, arg_nodes[i], reg, false)
 			}
+
 			emit(c, inst_abc(.Call_Builtin, dst, u8(bid), u8(arg_count)), call_idx)
 			return
 		}
@@ -1551,29 +1618,30 @@ compile_call :: proc "contextless" (c: ^Compiler, call_idx: lex_parser.Node_Inde
 	}
 
 	args_start := u32(c.eval.site_arg_count)
-	parent_ls := cur_scope(c).current_let_scope
-	for i in 0 ..< arg_count {
+	parent_ls  := cur_scope(c).current_let_scope
+
+	for i in 0..<arg_count {
 		an_idx := arg_nodes[i]
-		an := lex_parser.node_at(c.tree, an_idx)
-		sarg := Call_Site_Arg{node_idx = an_idx, val_node = an_idx}
+		an     := lex_parser.node_at(c.tree, an_idx)
+		sarg   := Call_Site_Arg {node_idx = an_idx, val_node = an_idx}
 		if an == nil || an.kind == .Refused {
 			sarg.kind = .Refused
 		} else {
 			switch an.kind {
 			case .Condition:
 				sarg.kind = .Condition
-				child := lex_parser.node_child(c.tree, an_idx)
+				child    := lex_parser.node_child(c.tree, an_idx)
 				if child != lex_parser.NO_NODE {
 					p_idx, p_ok := alloc_proto(c, child)
 					if p_ok {
 						sarg.val_node = child
 						sarg.proto_id = p_idx - c.chunk.proto_start
 						enqueue_pending(c, {
-							kind             = .Expr_Proto,
-							proto_idx        = p_idx,
-							ast_node         = child,
-							parent_let_scope = parent_ls,
-						})
+								kind      = .Expr_Proto,
+								proto_idx = p_idx,
+								ast_node  = child,
+								parent_let_scope = parent_ls,
+							})
 					}
 				}
 			case .Fact_Name:
@@ -1583,15 +1651,15 @@ compile_call :: proc "contextless" (c: ^Compiler, call_idx: lex_parser.Node_Inde
 			case .Named_Argument:
 				sarg.is_named = true
 				sarg.name_sym = intern_str(c, lex_parser.node_text(c.tree, an_idx))
-				val_idx := arg_named_placeholder[i] ? piped_lhs : lex_parser.node_child(c.tree, an_idx)
+				val_idx      := arg_named_placeholder[i] ?piped_lhs: lex_parser.node_child(c.tree, an_idx)
 				sarg.val_node = val_idx
 				compile_call_arg_expr(c, &sarg, val_idx, parent_ls)
 			case .Refused:
 				sarg.kind = .Refused
 			case .Integer, .Text, .Name, .Call, .Negate, .Binary, .Record_Literal, .Literal_Field,
-			     .Let, .Let_Binding, .Member, .Function, .Parameter, .List_Literal, .Hash, .Boolean,
-			     .If, .Field_Select, .Pipe, .Placeholder, .Logical_Not, .Text_Interp, .Pattern_Record, .Pattern_Field,
-			     .Record_Comp, .Match, .Match_Arm, .Match_Pat_Field, .Match_Pat_Wild, .Match_Pat_Bind:
+				.Let, .Let_Binding, .Member, .Function, .Parameter, .List_Literal, .Hash, .Boolean,
+				.If, .Field_Select, .Pipe, .Placeholder, .Logical_Not, .Text_Interp, .Pattern_Record, .Pattern_Field,
+				.Record_Comp, .Match, .Match_Arm, .Match_Pat_Field, .Match_Pat_Wild, .Match_Pat_Bind:
 				compile_call_arg_expr(c, &sarg, an_idx, parent_ls)
 			}
 		}
@@ -1620,28 +1688,28 @@ compile_call_arg_expr :: proc "contextless" (c: ^Compiler, sarg: ^Call_Site_Arg,
 	if vn != nil && vn.kind == .Record_Literal && (vn.sub & lex_parser.REC_FLAG_HAS_PATH) == 0 {
 		desc_rel, refused_node, ok := build_record_desc(c, val_idx)
 		if ok {
-			sarg.is_literal = true
+			sarg.is_literal  = true
 			sarg.record_desc = desc_rel
 		} else if refused_node != lex_parser.NO_NODE {
 			// Fall through to regular expr proto which emits console-order refusal.
 		}
 	} else if vn != nil && vn.kind == .Member {
-		raw := lex_parser.node_text(c.tree, val_idx)
-		mname := len(raw) > 0 && raw[0] == '.' ? raw[1:] : raw
-		sarg.is_member = true
+		raw   := lex_parser.node_text(c.tree, val_idx)
+		mname := len(raw) > 0 && raw[0] == '.' ?raw[1:]: raw
+		sarg.is_member  = true
 		sarg.member_sym = intern_str(c, mname)
 	}
 	p_idx := alloc_proto(c, val_idx) or {
 		return
 	}
-	sarg.kind = .Expr
+	sarg.kind     = .Expr
 	sarg.proto_id = p_idx - c.chunk.proto_start
 	enqueue_pending(c, {
-		kind             = .Expr_Proto,
-		proto_idx        = p_idx,
-		ast_node         = val_idx,
-		parent_let_scope = parent_ls,
-	})
+			kind      = .Expr_Proto,
+			proto_idx = p_idx,
+			ast_node  = val_idx,
+			parent_let_scope = parent_ls,
+		})
 }
 
 // refusal_inside_ast scans a Function subtree for any .Refused node so a
@@ -1650,13 +1718,14 @@ compile_call_arg_expr :: proc "contextless" (c: ^Compiler, sarg: ^Call_Site_Arg,
 refusal_inside_ast :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, root: lex_parser.Node_Index) -> lex_parser.Node_Index {
 	// Iterative bounded DFS using a small local stack (max AST depth <= 256).
 	stack: [lex_parser.DECLARATION_PARSE_DEPTH_LIMIT + 64]lex_parser.Node_Index
-	top := 0
+	top       := 0
 	stack[top] = root
-	top += 1
+	top       += 1
+
 	for top > 0 {
 		top -= 1
 		idx := stack[top]
-		n := lex_parser.node_at(tree, idx)
+		n   := lex_parser.node_at(tree, idx)
 		if n == nil {
 			continue
 		}
@@ -1667,34 +1736,36 @@ refusal_inside_ast :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, root: l
 		case .Negate, .Logical_Not, .Field_Select, .Literal_Field, .Let_Binding, .Named_Argument, .Condition, .Pattern_Field, .Match_Pat_Field:
 			if ch := lex_parser.node_child(tree, idx); ch != lex_parser.NO_NODE && top < len(stack) {
 				stack[top] = ch
-				top += 1
+				top       += 1
 			}
 		case .Parameter:
 			if def := lex_parser.node_param_default(tree, idx); def != lex_parser.NO_NODE && top < len(stack) {
 				stack[top] = def
-				top += 1
+				top       += 1
 			}
 		case .Binary, .Pipe:
 			l, r := lex_parser.node_binary_children(tree, idx)
 			if r != lex_parser.NO_NODE && top < len(stack) {
 				stack[top] = r
-				top += 1
+				top       += 1
 			}
 			if l != lex_parser.NO_NODE && top < len(stack) {
 				stack[top] = l
-				top += 1
+				top       += 1
 			}
 		case .Call, .Record_Literal, .List_Literal, .Let, .Function, .If, .Text_Interp, .Pattern_Record, .Record_Comp, .Match, .Match_Arm:
 			children := lex_parser.node_children(tree, idx)
+
 			for i := len(children) - 1; i >= 0; i -= 1 {
 				if top < len(stack) {
 					stack[top] = children[i]
-					top += 1
+					top       += 1
 				}
 			}
 		case .Integer, .Text, .Name, .Fact_Name, .Field_Names, .Member, .Hash, .Boolean, .Placeholder, .Refused, .Match_Pat_Wild, .Match_Pat_Bind:
 		}
 	}
+
 	return lex_parser.NO_NODE
 }
 
@@ -1727,13 +1798,14 @@ compile_coalesce_lhs :: proc "contextless" (c: ^Compiler, cur: lex_parser.Node_I
 			root_name := full[:dot]
 			if !compile_name_load(c, root_name, dst, cur) {
 				sym := intern_str(c, root_name)
-				ci := add_const(c, {kind = .Sym, offset = u32(sym)})
+				ci  := add_const(c, {kind = .Sym, offset = u32(sym)})
 				emit_abx_wide(c, .Load_Global, dst, ci, cur)
 			}
 			rest := full[dot + 1:]
+
 			for len(rest) > 0 {
-				nd := index_byte(rest, '.')
-				seg := nd < 0 ? rest : rest[:nd]
+				nd  := index_byte(rest, '.')
+				seg := nd < 0 ?rest: rest[:nd]
 				emit_try_get_field(c, dst, dst, seg, cur)
 				jmp_list_push(c, fail_head, emit_jmp(c, .Jmp_If_False, dst + 1, cur))
 				if nd < 0 {
@@ -1741,6 +1813,7 @@ compile_coalesce_lhs :: proc "contextless" (c: ^Compiler, cur: lex_parser.Node_I
 				}
 				rest = rest[nd + 1:]
 			}
+
 			return
 		}
 	}
@@ -1791,25 +1864,27 @@ compile_coalesce :: proc "contextless" (c: ^Compiler, left, right: lex_parser.No
 
 @(private)
 compile_record_comp :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Index, dst: u8) {
-	node := lex_parser.node_at(c.tree, node_idx)
+	node     := lex_parser.node_at(c.tree, node_idx)
 	children := lex_parser.node_children(c.tree, node_idx)
+
 	for ch in children {
 		if cn := lex_parser.node_at(c.tree, ch); cn != nil && cn.kind == .Refused {
 			emit_abx_wide(c, .Refuse_Parse, dst, u32(ch), ch)
 			return
 		}
 	}
+
 	has_cond := (node.sub & lex_parser.REC_COMP_HAS_COND) != 0
-	expected_children := has_cond ? 5 : 4
+	expected_children := has_cond ?5: 4
 	if len(children) < expected_children {
 		emit_abx_wide(c, .Refuse_Parse, dst, u32(node_idx), node_idx)
 		return
 	}
 	bind_node := children[0]
 	iter_node := children[1]
-	cond_node := has_cond ? children[2] : lex_parser.NO_NODE
-	key_node := has_cond ? children[3] : children[2]
-	val_node := has_cond ? children[4] : children[3]
+	cond_node := has_cond ?children[2]: lex_parser.NO_NODE
+	key_node  := has_cond ?children[3]: children[2]
+	val_node  := has_cond ?children[4]: children[3]
 
 	if c.eval.comp_desc_count >= len(c.eval.comp_descs) {
 		compiler_fail_pool(c)
@@ -1820,9 +1895,11 @@ compile_record_comp :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.No
 
 	params: [lex_parser.ARGUMENT_CAPACITY]Function_Param_Meta
 	param_patterns: [lex_parser.ARGUMENT_CAPACITY]lex_parser.Node_Index
-	for i in 0 ..< lex_parser.ARGUMENT_CAPACITY {
+
+	for i in 0..<lex_parser.ARGUMENT_CAPACITY {
 		param_patterns[i] = lex_parser.NO_NODE
 	}
+
 	bn := lex_parser.node_at(c.tree, bind_node)
 	if bn == nil {
 		emit_abx_wide(c, .Refuse_Parse, dst, u32(node_idx), node_idx)
@@ -1831,14 +1908,14 @@ compile_record_comp :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.No
 	if bn.kind == .Parameter {
 		params[0] = {name_sym = intern_str(c, lex_parser.node_text(c.tree, bind_node)), node_idx = bind_node}
 	} else if bn.kind == .Pattern_Record {
-		params[0] = {name_sym = lex_parser.NO_SYM, is_pattern = true, node_idx = bind_node}
+		params[0]         = {name_sym = lex_parser.NO_SYM, is_pattern = true, node_idx = bind_node}
 		param_patterns[0] = bind_node
 	} else {
 		emit_abx_wide(c, .Refuse_Parse, dst, u32(bind_node), bind_node)
 		return
 	}
 
-	enclosing_ls := cur_scope(c).current_let_scope
+	enclosing_ls   := cur_scope(c).current_let_scope
 	cond_proto_rel := u32(0)
 	if has_cond {
 		cp := alloc_proto(c, cond_node) or {
@@ -1846,45 +1923,45 @@ compile_record_comp :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.No
 		}
 		cond_proto_rel = cp - c.chunk.proto_start
 		enqueue_pending(c, {
-			kind             = .Function_Body,
-			proto_idx        = cp,
-			ast_node         = cond_node,
-			parent_let_scope = enclosing_ls,
-			param_count      = 1,
-			required_params  = 1,
-			params           = params,
-			param_patterns   = param_patterns,
-			fn_node          = node_idx,
-		})
+				kind      = .Function_Body,
+				proto_idx = cp,
+				ast_node  = cond_node,
+				parent_let_scope = enclosing_ls,
+				param_count      = 1,
+				required_params  = 1,
+				params         = params,
+				param_patterns = param_patterns,
+				fn_node        = node_idx,
+			})
 	}
 	kp := alloc_proto(c, key_node) or {
 		return
 	}
 	enqueue_pending(c, {
-		kind             = .Function_Body,
-		proto_idx        = kp,
-		ast_node         = key_node,
-		parent_let_scope = enclosing_ls,
-		param_count      = 1,
-		required_params  = 1,
-		params           = params,
-		param_patterns   = param_patterns,
-		fn_node          = node_idx,
-	})
+			kind      = .Function_Body,
+			proto_idx = kp,
+			ast_node  = key_node,
+			parent_let_scope = enclosing_ls,
+			param_count      = 1,
+			required_params  = 1,
+			params         = params,
+			param_patterns = param_patterns,
+			fn_node        = node_idx,
+		})
 	vp := alloc_proto(c, val_node) or {
 		return
 	}
 	enqueue_pending(c, {
-		kind             = .Function_Body,
-		proto_idx        = vp,
-		ast_node         = val_node,
-		parent_let_scope = enclosing_ls,
-		param_count      = 1,
-		required_params  = 1,
-		params           = params,
-		param_patterns   = param_patterns,
-		fn_node          = node_idx,
-	})
+			kind      = .Function_Body,
+			proto_idx = vp,
+			ast_node  = val_node,
+			parent_let_scope = enclosing_ls,
+			param_count      = 1,
+			required_params  = 1,
+			params         = params,
+			param_patterns = param_patterns,
+			fn_node        = node_idx,
+		})
 
 	comp_rel := u32(c.eval.comp_desc_count) - c.chunk.comp_desc_start
 	c.eval.comp_descs[c.eval.comp_desc_count] = {
@@ -1911,46 +1988,48 @@ compile_match :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Ind
 		emit_abx_wide(c, .Refuse_Parse, dst, u32(node_idx), node_idx)
 		return
 	}
+
 	for ch in children {
 		if cn := lex_parser.node_at(c.tree, ch); cn != nil && cn.kind == .Refused {
 			emit_abx_wide(c, .Refuse_Parse, dst, u32(ch), ch)
 			return
 		}
 	}
+
 	if dst >= 251 {
 		compiler_fail_pool(c)
 		return
 	}
 	scrut_reg := dst + 1
-	work_reg := dst + 2
+	work_reg  := dst + 2
 	reserve_reg(c, work_reg + 1)
 
 	compile_expr(c, children[0], scrut_reg, false)
 
 	end_head := i32(-1)
-	sc := cur_scope(c)
+	sc       := cur_scope(c)
 
-	for arm_idx in 1 ..< len(children) {
+	for arm_idx in 1..<len(children) {
 		arm_node := children[arm_idx]
-		an := lex_parser.node_at(c.tree, arm_node)
+		an       := lex_parser.node_at(c.tree, arm_node)
 		if an == nil || an.kind != .Match_Arm {
 			emit_abx_wide(c, .Refuse_Parse, dst, u32(arm_node), arm_node)
 			return
 		}
-		ach := lex_parser.node_children(c.tree, arm_node)
+		ach       := lex_parser.node_children(c.tree, arm_node)
 		has_guard := (an.sub & lex_parser.MATCH_ARM_HAS_GUARD) != 0
-		need := has_guard ? 3 : 2
+		need      := has_guard ?3: 2
 		if len(ach) < need {
 			emit_abx_wide(c, .Refuse_Parse, dst, u32(arm_node), arm_node)
 			return
 		}
-		pat_node := ach[0]
-		guard_node := has_guard ? ach[1] : lex_parser.NO_NODE
-		body_node := has_guard ? ach[2] : ach[1]
+		pat_node   := ach[0]
+		guard_node := has_guard ?ach[1]: lex_parser.NO_NODE
+		body_node  := has_guard ?ach[2]: ach[1]
 
 		prev_let_scope := sc.current_let_scope
-		locals_start := u32(c.local_count)
-		fail_head := i32(-1)
+		locals_start   := u32(c.local_count)
+		fail_head      := i32(-1)
 
 		compile_match_pattern(c, pat_node, scrut_reg, work_reg, &fail_head)
 		if c.failed {
@@ -1969,7 +2048,7 @@ compile_match :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Ind
 				locals_start = locals_start,
 				locals_count = bound_count,
 			}
-			c.let_scope_count += 1
+			c.let_scope_count   += 1
 			sc.current_let_scope = new_ls
 		}
 
@@ -2020,7 +2099,7 @@ compile_match_pattern :: proc "contextless" (c: ^Compiler, pat_node: lex_parser.
 			compiler_fail_pool(c)
 			return
 		}
-		sym := intern_str(c, lex_parser.node_text(c.tree, pat_node))
+		sym  := intern_str(c, lex_parser.node_text(c.tree, pat_node))
 		slot := sc.next_let_slot
 		sc.next_let_slot += 1
 		c.scratch.locals[c.local_count] = {sym = sym, slot = slot}
@@ -2033,22 +2112,24 @@ compile_match_pattern :: proc "contextless" (c: ^Compiler, pat_node: lex_parser.
 		jmp_list_push(c, fail_head, emit_jmp(c, .Jmp_If_False, work_reg, pat_node))
 
 	case .Pattern_Record:
-		has_rest := (pn.sub & lex_parser.PAT_FLAG_REST) != 0
-		has_as := (pn.sub & lex_parser.PAT_FLAG_HAS_AS) != 0
-		children := lex_parser.node_children(c.tree, pat_node)
+		has_rest    := (pn.sub & lex_parser.PAT_FLAG_REST) != 0
+		has_as      := (pn.sub & lex_parser.PAT_FLAG_HAS_AS) != 0
+		children    := lex_parser.node_children(c.tree, pat_node)
 		field_count := 0
+
 		for ch in children {
 			if cn := lex_parser.node_at(c.tree, ch); cn != nil && cn.kind == .Match_Pat_Field {
 				field_count += 1
 			}
 		}
+
 		if c.eval.pat_desc_count >= len(c.eval.pat_descs) || c.eval.pat_field_count + field_count > len(c.eval.pat_fields) {
 			compiler_fail_pool(c)
 			return
 		}
 		sc := cur_scope(c)
 		fields_start := u32(c.eval.pat_field_count)
-		as_slot := u16(0)
+		as_slot      := u16(0)
 		if has_as {
 			for ch in children {
 				if cn := lex_parser.node_at(c.tree, ch); cn != nil && cn.kind == .Parameter {
@@ -2065,14 +2146,15 @@ compile_match_pattern :: proc "contextless" (c: ^Compiler, pat_node: lex_parser.
 				}
 			}
 		}
+
 		// Allocate contiguous Pattern_Field_Desc entries at fields_start + fi.
 		for ch in children {
 			cn := lex_parser.node_at(c.tree, ch)
 			if cn == nil || cn.kind != .Match_Pat_Field {
 				continue
 			}
-			fsym := intern_str(c, lex_parser.node_text(c.tree, ch))
-			sub_pat := lex_parser.node_child(c.tree, ch)
+			fsym      := intern_str(c, lex_parser.node_text(c.tree, ch))
+			sub_pat   := lex_parser.node_child(c.tree, ch)
 			bind_slot := u16(0)
 			if sub_pat == lex_parser.NO_NODE {
 				// Shorthand `{ a }` -> lazy bind variable `a`.
@@ -2080,7 +2162,7 @@ compile_match_pattern :: proc "contextless" (c: ^Compiler, pat_node: lex_parser.
 					compiler_fail_pool(c)
 					return
 				}
-				bind_slot = sc.next_let_slot
+				bind_slot         = sc.next_let_slot
 				sc.next_let_slot += 1
 				c.scratch.locals[c.local_count] = {sym = fsym, slot = bind_slot}
 				c.local_count += 1
@@ -2090,7 +2172,7 @@ compile_match_pattern :: proc "contextless" (c: ^Compiler, pat_node: lex_parser.
 					compiler_fail_pool(c)
 					return
 				}
-				vsym := intern_str(c, lex_parser.node_text(c.tree, sub_pat))
+				vsym     := intern_str(c, lex_parser.node_text(c.tree, sub_pat))
 				bind_slot = sc.next_let_slot
 				sc.next_let_slot += 1
 				c.scratch.locals[c.local_count] = {sym = vsym, slot = bind_slot}
@@ -2130,13 +2212,14 @@ compile_match_pattern :: proc "contextless" (c: ^Compiler, pat_node: lex_parser.
 		// 3. Process each field: lazy bind for shorthand / Match_Pat_Bind, skip for Wild,
 		// force + recurse for literals and nested record patterns.
 		fi := u32(0)
+
 		for ch in children {
 			cn := lex_parser.node_at(c.tree, ch)
 			if cn == nil || cn.kind != .Match_Pat_Field {
 				continue
 			}
-			pf_abs := fields_start + fi
-			fi += 1
+			pf_abs  := fields_start + fi
+			fi      += 1
 			sub_pat := lex_parser.node_child(c.tree, ch)
 			if sub_pat == lex_parser.NO_NODE {
 				emit_abx_wide(c, .Match_Bind_Field, val_reg, pf_abs, ch)
@@ -2159,9 +2242,9 @@ compile_match_pattern :: proc "contextless" (c: ^Compiler, pat_node: lex_parser.
 		}
 
 	case .Name, .Call, .Binary, .Condition, .Fact_Name, .Refused, .Field_Names, .Record_Literal,
-	     .Literal_Field, .Named_Argument, .Let, .Let_Binding, .Function, .Parameter, .List_Literal,
-	     .If, .Field_Select, .Pipe, .Placeholder, .Logical_Not, .Text_Interp, .Pattern_Field,
-	     .Record_Comp, .Match, .Match_Arm, .Match_Pat_Field:
+		.Literal_Field, .Named_Argument, .Let, .Let_Binding, .Function, .Parameter, .List_Literal,
+		.If, .Field_Select, .Pipe, .Placeholder, .Logical_Not, .Text_Interp, .Pattern_Field,
+		.Record_Comp, .Match, .Match_Arm, .Match_Pat_Field:
 		emit_abx_wide(c, .Refuse_Parse, work_reg, u32(pat_node), pat_node)
 	}
 }

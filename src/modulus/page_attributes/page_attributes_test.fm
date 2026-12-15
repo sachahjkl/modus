@@ -15,11 +15,12 @@ kernel_table_word_matches_its_entries :: proc(t: ^testing.T) {
 	testing.expect_value(t, table, KERNEL_TABLE)
 	reset, reset_ok := table_of_word(RESET_TABLE_WORD)
 	testing.expect(t, reset_ok)
-	testing.expect_value(t, reset, [8]Memory_Type{.Write_Back, .Write_Through, .Uncacheable_Minus, .Uncacheable, .Write_Back, .Write_Through, .Uncacheable_Minus, .Uncacheable})
+	testing.expect_value(t, reset, [8]Memory_Type {.Write_Back, .Write_Through, .Uncacheable_Minus, .Uncacheable, .Write_Back, .Write_Through, .Uncacheable_Minus, .Uncacheable})
 	// The kernel changes the entries 1 and 5 only: each other entry keeps
 	// its type at reset, so a mapping made before the write keeps it.
 	kernel_table := KERNEL_TABLE
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		changed := kernel_table[index] != reset[index]
 		testing.expect(t, changed == (index == 1 || index == 5), "unexpected changed PAT entry")
 	}
@@ -29,19 +30,20 @@ kernel_table_word_matches_its_entries :: proc(t: ^testing.T) {
 // refused: the processor faults on its write.
 @(private = "file")
 table_of_word_refuses_reserved_entries :: proc(t: ^testing.T) {
-	for index in u64(0) ..< 8 {
+	for index in u64(0)..<8 {
 		for bad in (u64.[2, 3, 8, 0x10, 0x80, 0xFF]) {
-			word := KERNEL_TABLE_WORD &~ (u64(0xFF) << (index * 8)) | bad << (index * 8)
+			word  := KERNEL_TABLE_WORD &~ (u64(0xFF) << (index * 8)) | bad << (index * 8)
 			_, ok := table_of_word(word)
 			testing.expect(t, !ok, "reserved PAT entry was accepted")
 		}
 	}
+
 	_, ok := table_of_word(max(u64))
 	testing.expect(t, !ok)
 	// The successful cases last: the word of zeros is a table of UC.
 	zero, zero_ok := table_of_word(0)
 	testing.expect(t, zero_ok)
-	testing.expect_value(t, zero, [8]Memory_Type{})
+	testing.expect_value(t, zero, [8]Memory_Type {})
 }
 
 // The bits of each entry that the kernel maps select the type that its name
@@ -55,14 +57,17 @@ entry_bits_select_their_type :: proc(t: ^testing.T) {
 	// The other bits of an entry (present, write, user, the address, no
 	// execute) select nothing.
 	other := u64(1) << 0 | u64(1) << 1 | u64(1) << 2 | u64(0x000F_FFFF_FFFF_F000) | u64(1) << 63
+
 	for bits in (u64.[PAGE_WRITE_BACK, PAGE_WRITE_COMBINING, PAGE_UNCACHEABLE]) {
 		testing.expect(t, type_of_entry(KERNEL_TABLE, bits | other) == type_of_entry(KERNEL_TABLE, bits), "other bits changed cache type")
 		testing.expect(t, bits &~ PAGE_CACHE_TYPE_BITS == 0, "bits outside cache type bits")
 	}
+
 	// The bit PAT selects the upper half, which repeats the lower half.
 	for bits in (u64.[PAGE_WRITE_BACK, PAGE_WRITE_COMBINING, PAGE_UNCACHEABLE, PAGE_CACHE_DISABLE]) {
 		testing.expect(t, type_of_entry(KERNEL_TABLE, bits | 1 << 7) == type_of_entry(KERNEL_TABLE, bits), "PAT bit changed cache type")
 	}
+
 	// Under the table at reset, the bits of write-combining gave
 	// write-through: the change of the table is what makes them WC.
 	reset, _ := table_of_word(RESET_TABLE_WORD)
@@ -79,9 +84,10 @@ mapping_cache_type_of_each_entry :: proc(t: ^testing.T) {
 	_, ok = mapping_cache_type_of_bits(PAGE_CACHE_DISABLE | 1 << 0 | 1 << 63)
 	testing.expect(t, !ok)
 	// The successful cases last.
-	other := u64(1) << 0 | u64(1) << 1 | u64(1) << 2 | u64(0x000F_FFFF_FFFF_F000) | u64(1) << 63
-	expected := [3]Mapping_Cache_Type{.Default, .Write_Combining, .Uncacheable}
-	for bits, index in ([3]u64{PAGE_WRITE_BACK, PAGE_WRITE_COMBINING, PAGE_UNCACHEABLE}) {
+	other    := u64(1) << 0 | u64(1) << 1 | u64(1) << 2 | u64(0x000F_FFFF_FFFF_F000) | u64(1) << 63
+	expected := [3]Mapping_Cache_Type {.Default, .Write_Combining, .Uncacheable}
+
+	for bits, index in ([3]u64 { PAGE_WRITE_BACK, PAGE_WRITE_COMBINING, PAGE_UNCACHEABLE }) {
 		type, type_ok := mapping_cache_type_of_bits(bits | other)
 		testing.expect(t, type_ok && type == expected[index], "wrong mapping cache type")
 	}
@@ -117,6 +123,7 @@ cache_type_joins_only_its_own_type :: proc(t: ^testing.T) {
 			counts[other] = max(u32)
 			testing.expect(t, cache_type_joins(counts, type) == (type == other), "cache_type_joins over many mismatch")
 		}
+
 		// Two other types live (a state that the claim never lets happen):
 		// refused whatever the type.
 		mixed: Mapping_Cache_Counts
@@ -149,7 +156,8 @@ display_mapping_cache :: proc(t: ^testing.T) {
 	testing.expect_value(t, mapping_cache_type(true, true, {.Write_Combining}), Mapping_Cache_Type.Write_Combining)
 	counts: Mapping_Cache_Counts
 	counts[.Uncacheable] = 1
-	for flags in (op.Map_Flags.[{}, {.Write}, {.No_Access}]) {
+
+	for flags in (op.Map_Flags.[{}, { .Write }, { .No_Access }]) {
 		display := mapping_cache_type(true, false, flags)
 		testing.expect(t, !cache_type_joins(counts, display))
 		bits := MAPPING_CACHE_TYPE_BITS

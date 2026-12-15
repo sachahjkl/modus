@@ -15,9 +15,9 @@ pr :: #import "modus:contract/plans_recipes"
 // test set for the serial.
 @(private = "file")
 Test_Display :: struct {
-	next_serial:   u64,
-	asks:          int,
-	polls:         int,
+	next_serial: u64,
+	asks:        int,
+	polls:       int,
 	refuse_to_ask: bool,
 	poll_fails:    bool,
 	plan_name:     string,
@@ -28,7 +28,7 @@ Test_Display :: struct {
 
 @(private = "file")
 test_display_ask :: proc "contextless" (user: rawptr, plan_name: string, added: string, removed: string) -> (serial: u64, ok: bool) {
-	display := (^Test_Display)(user)
+	display      := (^Test_Display)(user)
 	display.asks += 1
 	if display.refuse_to_ask {
 		return 0, false
@@ -40,7 +40,7 @@ test_display_ask :: proc "contextless" (user: rawptr, plan_name: string, added: 
 
 @(private = "file")
 test_display_poll :: proc "contextless" (user: rawptr, serial: u64) -> (decision: pr.Plan_Display_Decision, ok: bool) {
-	display := (^Test_Display)(user)
+	display       := (^Test_Display)(user)
 	display.polls += 1
 	if display.poll_fails {
 		return .Unknown, false
@@ -58,7 +58,7 @@ test_display_port :: proc(display: ^Test_Display) -> Trusted_Display_Port {
 
 @(private = "file")
 trusted_test_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [4]u8{'t', 'r', 'u', tag}
+	data := [4]u8 {'t', 'r', 'u', tag}
 	return blake3.hash(data[:])
 }
 
@@ -77,7 +77,7 @@ accepted_apply :: proc(t: ^testing.T, state: ^Plans_State, display: ^Test_Displa
 	lists: Plan_Display_Lists
 	ticket, refusal := apply_request(state, &port, "home", plan, expected, &difference, &lists)
 	testing.expect_value(t, refusal, pr.Plan_Refusal.None)
-	display.decisions[ticket] = .Accepted
+	display.decisions[ticket]       = .Accepted
 	record, finished, poll_refusal := apply_poll(state, &port, plan.principal, ticket, now_ms, &difference)
 	testing.expect(t, finished)
 	testing.expect_value(t, poll_refusal, pr.Plan_Refusal.None)
@@ -90,15 +90,17 @@ count_occurrences :: proc(text: string, needle: string) -> int {
 		return 0
 	}
 	count := 0
-	i := 0
+	i     := 0
+
 	for i <= len(text) - len(needle) {
 		if text[i:i + len(needle)] == needle {
 			count += 1
-			i += len(needle)
+			i     += len(needle)
 		} else {
 			i += 1
 		}
 	}
+
 	return count
 }
 
@@ -109,7 +111,7 @@ test_plans_refusal_on_the_trusted_display_changes_nothing :: proc(t: ^testing.T)
 	store := plans_test_state_init(state, 5)
 	defer test_store_free(store)
 	display: Test_Display
-	port := test_display_port(&display)
+	port      := test_display_port(&display)
 	store_bit := u64(1) << u64(start_grant.Grant.Store)
 
 	plan := module_plan(0, 1, store_bit)
@@ -138,6 +140,7 @@ test_plans_refusal_on_the_trusted_display_changes_nothing :: proc(t: ^testing.T)
 		testing.expect(t, bad_finished)
 		testing.expect_value(t, bad_refusal, pr.Plan_Refusal.No_Pending_Apply)
 	}
+
 	_, _, other_principal := apply_poll(state, &port, 1, ticket, 100, &difference)
 	testing.expect_value(t, other_principal, pr.Plan_Refusal.No_Pending_Apply)
 	testing.expect_value(t, pending_ticket(state, 0), ticket)
@@ -148,7 +151,7 @@ test_plans_refusal_on_the_trusted_display_changes_nothing :: proc(t: ^testing.T)
 	record, refused_finished, refused := apply_poll(state, &port, 0, ticket, 200, &difference)
 	testing.expect(t, refused_finished)
 	testing.expect_value(t, refused, pr.Plan_Refusal.Refused_By_Principal)
-	testing.expect_value(t, record, pr.Applied_Plan_Record{})
+	testing.expect_value(t, record, pr.Applied_Plan_Record {})
 	testing.expect_value(t, highest_generation(state, 0), u64(0))
 	testing.expect_value(t, store.writes, 0)
 	testing.expect_value(t, pending_ticket(state, 0), u64(0))
@@ -168,10 +171,10 @@ test_plans_accept_commits_and_rollback_restores_the_exact_prior_state :: proc(t:
 	network_bit := u64(1) << u64(start_grant.Grant.Network)
 
 	first_plan := module_plan(3, 1, 0)
-	first := accepted_apply(t, state, &display, &first_plan, {}, 100)
+	first      := accepted_apply(t, state, &display, &first_plan, {}, 100)
 	testing.expect_value(t, first.generation, u64(1))
 	second_plan := module_plan(3, 2, network_bit)
-	second := accepted_apply(t, state, &display, &second_plan, first.plan_hash, 200)
+	second      := accepted_apply(t, state, &display, &second_plan, first.plan_hash, 200)
 	testing.expect_value(t, second.generation, u64(2))
 	testing.expect_value(t, second.previous_plan_hash, first.plan_hash)
 	testing.expect_value(t, display.added, "disk calc changed")
@@ -196,10 +199,10 @@ test_plans_accept_commits_and_rollback_restores_the_exact_prior_state :: proc(t:
 
 	// A second rollback has no generation before the first: it is refused,
 	// and the store and the current generation do not change.
-	writes := store.writes
+	writes         := store.writes
 	current_object := pr.memory_private_store_find(store, "plan_3_current")
 	current_before := string(current_object.bytes[:current_object.length])
-	_, double := rollback_commit(state, 3)
+	_, double      := rollback_commit(state, 3)
 	testing.expect_value(t, double, pr.Plan_Refusal.Empty_History)
 	testing.expect_value(t, store.writes, writes)
 	testing.expect_value(t, string(current_object.bytes[:current_object.length]), current_before)
@@ -208,8 +211,8 @@ test_plans_accept_commits_and_rollback_restores_the_exact_prior_state :: proc(t:
 
 	// The next apply writes generation 3 and never overwrites generation 2.
 	generation_object := pr.memory_private_store_find(store, "plan_3_2")
-	generation_two := string(generation_object.bytes[:generation_object.length])
-	third_plan := module_plan(3, 3, 0)
+	generation_two    := string(generation_object.bytes[:generation_object.length])
+	third_plan        := module_plan(3, 3, 0)
 	third := accepted_apply(t, state, &display, &third_plan, first.plan_hash, 300)
 	testing.expect_value(t, third.generation, u64(3))
 	testing.expect_value(t, string(generation_object.bytes[:generation_object.length]), generation_two)
@@ -233,7 +236,7 @@ test_plans_apply_request_refuses_each_bad_input_and_asks_nothing :: proc(t: ^tes
 
 	long_name_buf: [pr.PLAN_DISPLAY_NAME_BYTES + 1]u8
 	memory.bytes_fill(long_name_buf[:], 'n')
-	long_name := transmute(string)long_name_buf[:]
+	long_name     := transmute(string) long_name_buf[:]
 	_, empty_name := apply_request(state, &port, "", &plan, {}, &difference, &lists)
 	testing.expect_value(t, empty_name, pr.Plan_Refusal.Invalid_Name)
 	_, long := apply_request(state, &port, long_name, &plan, {}, &difference, &lists)
@@ -252,21 +255,22 @@ test_plans_apply_request_refuses_each_bad_input_and_asks_nothing :: proc(t: ^tes
 	// shown whole: the dialog has no bound of lines.
 	long_text_buf: [pr.PLAN_VALUE_TEXT_BYTES]u8
 	memory.bytes_fill(long_text_buf[:], 'a')
-	long_text := transmute(string)long_text_buf[:]
+	long_text    := transmute(string) long_text_buf[:]
 	line_builder := strings.builder_make(0, memory.arena_allocator(&arena))
-	{ _, _werr := strings.builder_write_string(&line_builder, "value o.f0 = \""); assert(_werr == .None) }
-	{ _, _werr := strings.builder_write_string(&line_builder, long_text); assert(_werr == .None) }
-	{ _, _werr := strings.builder_write_string(&line_builder, "\""); assert(_werr == .None) }
+	{_, _werr := strings.builder_write_string(&line_builder, "value o.f0 = \""); assert(_werr == .None)}
+	{_, _werr := strings.builder_write_string(&line_builder, long_text); assert(_werr == .None)}
+	{_, _werr := strings.builder_write_string(&line_builder, "\""); assert(_werr == .None)}
 	testing.expect_value(t, pr.plan_display_item_lines(strings.to_string(&line_builder)), 6)
-	fields := [4]string{"f0", "f1", "f2", "f3"}
+	fields     := [4]string {"f0", "f1", "f2", "f3"}
 	edge_entry := test_plan(0, 4)
+
 	for field, index in fields {
 		edge_entry.entries[index], _ = pr.plan_entry_make_text_value("o", field, long_text, .Plan_Default)
 	}
 
 	// The display that does not show the dialog: nothing is pending.
 	display.refuse_to_ask = true
-	_, not_shown := apply_request(state, &port, "home", &edge_entry, {}, &difference, &lists)
+	_, not_shown         := apply_request(state, &port, "home", &edge_entry, {}, &difference, &lists)
 	testing.expect_value(t, not_shown, pr.Plan_Refusal.Display_Refused)
 	testing.expect_value(t, display.asks, 1)
 	testing.expect_value(t, pending_ticket(state, 0), u64(0))
@@ -296,7 +300,7 @@ test_plans_apply_request_refuses_each_bad_input_and_asks_nothing :: proc(t: ^tes
 
 	// A display that no longer answers drops the pending apply.
 	display.poll_fails = true
-	_, _, gone := apply_poll(state, &port, 0, next, 100, &difference)
+	_, _, gone        := apply_poll(state, &port, 0, next, 100, &difference)
 	testing.expect_value(t, gone, pr.Plan_Refusal.Display_Refused)
 	testing.expect_value(t, pending_ticket(state, 0), u64(0))
 	display.poll_fails = false
@@ -310,7 +314,7 @@ test_plans_apply_request_refuses_each_bad_input_and_asks_nothing :: proc(t: ^tes
 
 	// The current plan again is no change: the dialog has nothing to show.
 	committed := accepted_apply(t, state, &display, &plan, {}, 100)
-	_, same := apply_request(state, &port, "home", &plan, committed.plan_hash, &difference, &lists)
+	_, same   := apply_request(state, &port, "home", &plan, committed.plan_hash, &difference, &lists)
 	testing.expect_value(t, same, pr.Plan_Refusal.No_Change)
 }
 
@@ -327,17 +331,17 @@ test_plans_accept_after_the_current_plan_changed_is_stale :: proc(t: ^testing.T)
 	defer difference_release(state, &difference)
 	defer lists_release(state, &lists)
 
-	first_plan := module_plan(0, 1, 0)
-	first := accepted_apply(t, state, &display, &first_plan, {}, 100)
+	first_plan  := module_plan(0, 1, 0)
+	first       := accepted_apply(t, state, &display, &first_plan, {}, 100)
 	second_plan := module_plan(0, 2, 0)
-	ticket, _ := apply_request(state, &port, "home", &second_plan, first.plan_hash, &difference, &lists)
+	ticket, _   := apply_request(state, &port, "home", &second_plan, first.plan_hash, &difference, &lists)
 	// Another way changes the current plan while the dialog shows.
 	third_plan := module_plan(0, 3, 0)
 	third, third_refusal := apply_plan(state, &third_plan, first.plan_hash, nil, nil, 150, &difference)
 	testing.expect_value(t, third_refusal, pr.Plan_Refusal.None)
 	writes := store.writes
 	display.decisions[ticket] = .Accepted
-	_, finished, refusal := apply_poll(state, &port, 0, ticket, 200, &difference)
+	_, finished, refusal     := apply_poll(state, &port, 0, ticket, 200, &difference)
 	testing.expect(t, finished)
 	testing.expect_value(t, refusal, pr.Plan_Refusal.Stale_Current_Plan)
 	testing.expect_value(t, store.writes, writes)
@@ -370,6 +374,7 @@ test_plans_store_failure_commits_nothing :: proc(t: ^testing.T) {
 		testing.expect_value(t, highest_generation(state, 0), u64(0))
 		testing.expect_value(t, pending_ticket(state, 0), u64(0))
 	}
+
 	// The generation object that no current object names is not history: a
 	// service that starts again has no plan, and the next apply writes
 	// generation 1 again.
@@ -383,7 +388,7 @@ test_plans_store_failure_commits_nothing :: proc(t: ^testing.T) {
 
 	// A rollback whose write fails does not move the current generation.
 	second_plan := module_plan(0, 2, 0)
-	second := accepted_apply(t, state, &display, &second_plan, record.plan_hash, 300)
+	second      := accepted_apply(t, state, &display, &second_plan, record.plan_hash, 300)
 	store.writes_allowed = store.writes
 	_, refused := rollback_commit(state, 0)
 	testing.expect_value(t, refused, pr.Plan_Refusal.Store_Failed)
@@ -401,25 +406,25 @@ test_plans_damaged_store_is_refused_whole :: proc(t: ^testing.T) {
 	store := plans_test_state_init(state, 5)
 	defer test_store_free(store)
 	display: Test_Display
-	first_plan := module_plan(0, 1, 0)
-	first := accepted_apply(t, state, &display, &first_plan, {}, 100)
+	first_plan  := module_plan(0, 1, 0)
+	first       := accepted_apply(t, state, &display, &first_plan, {}, 100)
 	second_plan := module_plan(0, 2, 0)
 	_ = accepted_apply(t, state, &display, &second_plan, first.plan_hash, 200)
 
 	generation := pr.memory_private_store_find(store, "plan_0_1")
-	current := pr.memory_private_store_find(store, "plan_0_current")
+	current    := pr.memory_private_store_find(store, "plan_0_current")
 	saved_generation := (^pr.Memory_Private_Object)(_rt.heap_alloc(size_of(pr.Memory_Private_Object)))
-	saved_current := (^pr.Memory_Private_Object)(_rt.heap_alloc(size_of(pr.Memory_Private_Object)))
+	saved_current    := (^pr.Memory_Private_Object)(_rt.heap_alloc(size_of(pr.Memory_Private_Object)))
 	defer _rt.heap_free(saved_generation)
 	defer _rt.heap_free(saved_current)
 	saved_generation^ = generation^
-	saved_current^ = current^
+	saved_current^    = current^
 	Damage_Entry :: struct {
 		object: ^pr.Memory_Private_Object,
 		offset: int,
 		length: int,
 	}
-	damages := Damage_Entry .[
+	damages := Damage_Entry.[
 		{generation, 0, -1}, // The magic.
 		{generation, pr.PLAN_GENERATION_HEAD_SIZE + 40, -1}, // A byte of the module hash of the row.
 		{generation, pr.PLAN_GENERATION_HEAD_SIZE + 128 + 10, -1}, // A byte after the name of the row.
@@ -431,6 +436,7 @@ test_plans_damaged_store_is_refused_whole :: proc(t: ^testing.T) {
 		{current, 33, -1}, // The hash of the current plan.
 		{current, -1, pr.PLAN_CURRENT_WIRE_SIZE - 1},
 	]
+
 	for damage in damages {
 		generation^, current^ = saved_generation^, saved_current^
 		if damage.offset >= 0 {
@@ -447,9 +453,10 @@ test_plans_damaged_store_is_refused_whole :: proc(t: ^testing.T) {
 		testing.expect(t, !found)
 		testing.expect(t, find_principal_for_test(state, 0) == nil)
 	}
+
 	// A current object that names a generation past the highest one.
 	generation^, current^ = saved_generation^, saved_current^
-	current.bytes[16] = 3
+	current.bytes[16]     = 3
 	forget(state)
 	_, past := principal_entry(state, 0)
 	testing.expect_value(t, past, pr.Plan_Refusal.Store_Damaged)
@@ -467,13 +474,14 @@ find_principal_for_test :: proc(state: ^Plans_State, principal: u64) -> ^Princip
 			return &entry
 		}
 	}
+
 	return nil
 }
 
 @(test)
 test_plans_display_lists_name_each_side :: proc(t: ^testing.T) {
 	store_bit := u64(1) << u64(start_grant.Grant.Store)
-	current := test_plan(0, 3)
+	current   := test_plan(0, 3)
 	current.entries[0], _ = pr.plan_entry_make_module(.Disk_Module, "calc", trusted_test_hash(1), store_bit)
 	current.entries[1], _ = pr.plan_entry_make_store("notes", .Read_Write)
 	current.entries[2], _ = pr.plan_entry_make_module(.Start_Module, "clock", trusted_test_hash(2), 0)
@@ -482,7 +490,7 @@ test_plans_display_lists_name_each_side :: proc(t: ^testing.T) {
 	proposed.entries[1], _ = pr.plan_entry_make_store("notes", .Read_Only)
 	proposed.entries[2], _ = pr.plan_entry_make_store("documents", .Read_Write)
 	diff_items: [6]pr.Plan_Diff_Item
-	difference := pr.Plan_Difference{changes = diff_items[:]}
+	difference := pr.Plan_Difference {changes = diff_items[:]}
 	testing.expect_value(t, pr.plan_diff_compute(&current, &proposed, &difference), pr.Plan_Refusal.None)
 	lists: Plan_Display_Lists
 	lists_state := test_plans_state_new()
@@ -498,7 +506,7 @@ test_plans_display_lists_name_each_side :: proc(t: ^testing.T) {
 	text_plan := test_plan(0, 1)
 	text_plan.entries[0], _ = pr.plan_entry_make_text_value("browser", "home", "http://a.example/x,y", .Locked)
 	text_items: [1]pr.Plan_Diff_Item
-	text_difference := pr.Plan_Difference{changes = text_items[:]}
+	text_difference := pr.Plan_Difference {changes = text_items[:]}
 	testing.expect_value(t, pr.plan_diff_compute(nil, &text_plan, &text_difference), pr.Plan_Refusal.None)
 	text_lists: Plan_Display_Lists
 	defer lists_release(lists_state, &text_lists)
@@ -521,12 +529,12 @@ test_plans_rollback_waits_for_the_decision_of_the_principal :: proc(t: ^testing.
 	store := plans_test_state_init(state, 5)
 	defer test_store_free(store)
 	display: Test_Display
-	port := test_display_port(&display)
+	port        := test_display_port(&display)
 	network_bit := u64(1) << u64(start_grant.Grant.Network)
-	first_plan := module_plan(3, 1, 0)
-	first := accepted_apply(t, state, &display, &first_plan, {}, 100)
+	first_plan  := module_plan(3, 1, 0)
+	first       := accepted_apply(t, state, &display, &first_plan, {}, 100)
 	second_plan := module_plan(3, 2, network_bit)
-	second := accepted_apply(t, state, &display, &second_plan, first.plan_hash, 200)
+	second      := accepted_apply(t, state, &display, &second_plan, first.plan_hash, 200)
 	difference: pr.Plan_Difference
 	lists: Plan_Display_Lists
 	defer difference_release(state, &difference)
@@ -547,10 +555,10 @@ test_plans_rollback_waits_for_the_decision_of_the_principal :: proc(t: ^testing.
 	_, no_ask := rollback_request(state, &empty_port, 3, &difference, &lists)
 	testing.expect_value(t, no_ask, pr.Plan_Refusal.Consent_Required)
 	display.refuse_to_ask = true
-	_, not_shown := rollback_request(state, &port, 3, &difference, &lists)
+	_, not_shown         := rollback_request(state, &port, 3, &difference, &lists)
 	testing.expect_value(t, not_shown, pr.Plan_Refusal.Display_Refused)
 	display.refuse_to_ask = false
-	_, no_history := rollback_request(state, &port, 9, &difference, &lists)
+	_, no_history        := rollback_request(state, &port, 9, &difference, &lists)
 	testing.expect_value(t, no_history, pr.Plan_Refusal.Empty_History)
 	_, same_generation := rollback_request(state, &port, 3, &difference, &lists, 2, true)
 	testing.expect_value(t, same_generation, pr.Plan_Refusal.Already_At_Generation)
@@ -569,16 +577,18 @@ test_plans_rollback_waits_for_the_decision_of_the_principal :: proc(t: ^testing.
 	testing.expect_value(t, pending_refusal, pr.Plan_Refusal.None)
 	_, second_rollback := rollback_request(state, &port, 3, &difference, &lists)
 	testing.expect_value(t, second_rollback, pr.Plan_Refusal.Apply_Pending)
-	third_plan := module_plan(3, 3, 0)
+	third_plan     := module_plan(3, 3, 0)
 	_, apply_while := apply_request(state, &port, "home", &third_plan, second.plan_hash, &difference, &lists)
 	testing.expect_value(t, apply_while, pr.Plan_Refusal.Apply_Pending)
 	_, _, as_apply := apply_poll(state, &port, 3, ticket, 300, &difference)
 	testing.expect_value(t, as_apply, pr.Plan_Refusal.No_Pending_Apply)
+
 	for bad_ticket in (u64.[0, ticket + 1, max(u64)]) {
 		_, bad_finished, bad_refusal := rollback_poll(state, &port, 3, bad_ticket)
 		testing.expect(t, bad_finished)
 		testing.expect_value(t, bad_refusal, pr.Plan_Refusal.No_Pending_Apply)
 	}
+
 	_, _, other_principal := rollback_poll(state, &port, 4, ticket)
 	testing.expect_value(t, other_principal, pr.Plan_Refusal.No_Pending_Apply)
 	testing.expect_value(t, pending_ticket(state, 3), ticket)
@@ -590,7 +600,7 @@ test_plans_rollback_waits_for_the_decision_of_the_principal :: proc(t: ^testing.
 	refused_record, refused_finished, refused := rollback_poll(state, &port, 3, ticket)
 	testing.expect(t, refused_finished)
 	testing.expect_value(t, refused, pr.Plan_Refusal.Refused_By_Principal)
-	testing.expect_value(t, refused_record, pr.Applied_Plan_Record{})
+	testing.expect_value(t, refused_record, pr.Applied_Plan_Record {})
 	testing.expect_value(t, pending_ticket(state, 3), u64(0))
 	_, _, again := rollback_poll(state, &port, 3, ticket)
 	testing.expect_value(t, again, pr.Plan_Refusal.No_Pending_Apply)
@@ -601,9 +611,9 @@ test_plans_rollback_waits_for_the_decision_of_the_principal :: proc(t: ^testing.
 	display.decisions[forgotten] = .Unknown
 	_, _, unknown := rollback_poll(state, &port, 3, forgotten)
 	testing.expect_value(t, unknown, pr.Plan_Refusal.Display_Refused)
-	silent, _ := rollback_request(state, &port, 3, &difference, &lists)
+	silent, _         := rollback_request(state, &port, 3, &difference, &lists)
 	display.poll_fails = true
-	_, _, no_answer := rollback_poll(state, &port, 3, silent)
+	_, _, no_answer   := rollback_poll(state, &port, 3, silent)
 	testing.expect_value(t, no_answer, pr.Plan_Refusal.Display_Refused)
 	display.poll_fails = false
 	testing.expect_value(t, pending_ticket(state, 3), u64(0))
@@ -647,17 +657,20 @@ test_plans_rollback_waits_for_the_decision_of_the_principal :: proc(t: ^testing.
 @(private = "file")
 many_module_plan :: proc(count: int, tag: u8) -> pr.Plan_Spec {
 	plan := test_plan(0, u32(count), count)
-	for index in 0 ..< count {
+
+	for index in 0..<count {
 		name_buf: [64]u8
-		pos := 0
+		pos    := 0
 		prefix := "module_"
 		copy(name_buf[pos:], prefix)
 		pos += len(prefix)
-		xs := index % 7 + 1
-		for _ in 0 ..< xs {
+		xs  := index % 7 + 1
+
+		for _ in 0..<xs {
 			name_buf[pos] = 'x'
 			pos += 1
 		}
+
 		name_buf[pos] = '_'
 		pos += 1
 		name_buf[pos] = u8('a' + index % 26)
@@ -670,8 +683,9 @@ many_module_plan :: proc(count: int, tag: u8) -> pr.Plan_Spec {
 		pos += 1
 		hash: blake3.Hash
 		hash[0], hash[1], hash[2] = u8(index), u8(index >> 8), tag
-		plan.entries[index], _ = pr.plan_entry_make_module(.Disk_Module, string(name_buf[:pos]), hash, 0)
+		plan.entries[index], _    = pr.plan_entry_make_module(.Disk_Module, string(name_buf[:pos]), hash, 0)
 	}
+
 	return plan
 }
 
@@ -692,7 +706,7 @@ test_plans_apply_shows_each_entry_of_a_plan_of_any_count :: proc(t: ^testing.T) 
 		testing.expect_value(t, lists.added_count, count)
 		testing.expect_value(t, int(difference.change_count), count)
 		testing.expect_value(t, count_occurrences(display.added, pr.PLAN_DISPLAY_ITEM_SEPARATOR), count - 1)
-		display.decisions[ticket] = .Accepted
+		display.decisions[ticket]       = .Accepted
 		record, finished, poll_refusal := apply_poll(state, &port, 0, ticket, 100, &difference)
 		testing.expect(t, finished && poll_refusal == .None, "apply_poll must succeed for any count")
 		// The tables read back from the store: the plan of each count.
@@ -725,10 +739,11 @@ test_plans_apply_refused_when_the_memory_ends :: proc(t: ^testing.T) {
 	display: Test_Display
 	port := test_display_port(&display)
 	plan := many_module_plan(300, 2)
+
 	for bytes_left in (int.[0, 1, 300 * size_of(pr.Plan_Diff_Item), 300 * size_of(pr.Plan_Diff_Item) + 2 * 300 * 50]) {
 		difference: pr.Plan_Difference
 		lists: Plan_Display_Lists
-		mem.bytes_left = bytes_left
+		mem.bytes_left   = bytes_left
 		ticket, refusal := apply_request(state, &port, "home", &plan, {}, &difference, &lists)
 		testing.expect(t, refusal == .No_Memory && ticket == 0, "apply_request must fail with No_Memory")
 		testing.expect_value(t, pending_ticket(state, 0), u64(0))
@@ -736,6 +751,7 @@ test_plans_apply_refused_when_the_memory_ends :: proc(t: ^testing.T) {
 		lists_release(state, &lists)
 		testing.expect_value(t, mem.blocks_out, 0)
 	}
+
 	_, _, found := current_plan(state, 0)
 	testing.expect(t, !found)
 	testing.expect_value(t, store.writes, 0)

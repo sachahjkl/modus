@@ -27,17 +27,17 @@ LINT_SCOPE_BINDING_CAPACITY :: 256
 
 // Closed set of static lint diagnostic kinds.
 Lint_Kind :: enum u8 {
-	None                   = 0,
-	Malformed_Token        = 1,
-	Parse_Error            = 2,
+	None = 0,
+	Malformed_Token = 1,
+	Parse_Error     = 2,
 	Duplicate_Record_Field = 3,
 	Shadowed_Binding       = 4,
 	Unused_Binding         = 5,
 	Redundant_Parentheses  = 6,
-	Empty_Record           = 7,
-	Empty_List             = 8,
-	Empty_Pipe_Target      = 9,
-	Empty_Expression       = 10,
+	Empty_Record      = 7,
+	Empty_List        = 8,
+	Empty_Pipe_Target = 9,
+	Empty_Expression  = 10,
 }
 
 // Closed set of lint diagnostic severities.
@@ -98,7 +98,7 @@ lint_severity_name :: proc "contextless" (severity: Lint_Severity) -> string {
 // lint_diagnostic_message writes a plain-English diagnostic sentence into `buf`
 // and returns the written slice (docs/WRITING.md).
 lint_diagnostic_message :: proc "contextless" (diag: Lint_Diagnostic, buf: []u8) -> string {
-	w := Msg_Writer{out = buf}
+	w := Msg_Writer {out = buf}
 	switch diag.kind {
 	case .None:
 		return ""
@@ -144,8 +144,8 @@ lex_lint :: proc "contextless" (source: string, out: []Lint_Diagnostic) -> (coun
 	extra: [LINT_INLINE_NODE_CAPACITY]lex_parser.Node_Index
 	scratch: [LINT_INLINE_NODE_CAPACITY]lex_parser.Node_Index
 	ints: [LINT_INLINE_INT_CONST_CAPACITY]i64
-	storage := lex_parser.Tree_Storage{
-		nodes            = nodes[:],
+	storage := lex_parser.Tree_Storage {
+		nodes = nodes[:],
 		extra_children   = extra[:],
 		scratch_children = scratch[:],
 		int_consts       = ints[:],
@@ -160,17 +160,17 @@ lex_lint_with_storage :: proc "contextless" (
 	storage: lex_parser.Tree_Storage,
 	out: []Lint_Diagnostic,
 ) -> (count: int, truncated: bool) {
-	sink := Lint_Sink{out = out}
+	sink := Lint_Sink {out = out}
 
 	// Pass 1: streaming token scan (works regardless of AST buffer size).
 	token_count := lint_scan_tokens(source, &sink)
 	if token_count == 0 {
 		lint_emit(&sink, {
-			kind     = .Empty_Expression,
-			severity = .Warning,
-			place    = {line = 1, column = 1, offset = 0},
-			end      = u32(min(len(source), lex_parser.DECLARATION_TEXT_BYTES_MOST)),
-		})
+				kind     = .Empty_Expression,
+				severity = .Warning,
+				place    = {line = 1, column = 1, offset = 0},
+				end      = u32(min(len(source), lex_parser.DECLARATION_TEXT_BYTES_MOST)),
+			})
 		return sink.count, sink.truncated
 	}
 
@@ -184,7 +184,7 @@ lex_lint_with_storage :: proc "contextless" (
 	}
 
 	if tree.root != lex_parser.NO_NODE {
-		walker := Lint_Walker{
+		walker := Lint_Walker {
 			tree = &tree,
 			sink = &sink,
 		}
@@ -215,11 +215,12 @@ lint_emit :: proc "contextless" (sink: ^Lint_Sink, diag: Lint_Diagnostic) {
 
 @(private = "file")
 lint_has_at_offset :: proc "contextless" (sink: ^Lint_Sink, kind: Lint_Kind, offset: u32) -> bool {
-	for i in 0 ..< sink.count {
+	for i in 0..<sink.count {
 		if sink.out[i].kind == kind && sink.out[i].place.offset == offset {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -262,25 +263,25 @@ lint_is_word_keyword :: proc "contextless" (text: string) -> bool {
 // and redundant parentheses in one streaming pass over `source`.
 @(private = "file")
 lint_scan_tokens :: proc "contextless" (source: string, sink: ^Lint_Sink) -> int {
-	pos := 0
+	pos   := 0
 	count := 0
-	prev := console_language.Token{kind = .None}
+	prev  := console_language.Token {kind = .None}
 
 	for {
 		tok := console_language.token_next(source, pos, multiline = true)
 		if tok.kind == .None {
 			if prev.kind == .Pipe {
 				lint_emit(sink, {
-					kind     = .Empty_Pipe_Target,
-					severity = .Error,
-					place    = lex_parser.place_of_offset(source, prev.start),
-					end      = u32(prev.end),
-				})
+						kind     = .Empty_Pipe_Target,
+						severity = .Error,
+						place    = lex_parser.place_of_offset(source, prev.start),
+						end      = u32(prev.end),
+					})
 			}
 			break
 		}
 
-		count += 1
+		count    += 1
 		tok_text := source[tok.start:tok.end]
 
 		// Check empty or non-callable pipe target right after `|>`.
@@ -292,45 +293,45 @@ lint_scan_tokens :: proc "contextless" (source: string, sink: ^Lint_Sink) -> int
 					bad_target = true
 				}
 			case .None, .Number, .Text, .Text_Unfinished, .Operator, .Arrow,
-			     .Unknown, .Pipe, .Bar, .Member, .Function_Arrow, .Hash:
+				.Unknown, .Pipe, .Bar, .Member, .Function_Arrow, .Hash:
 				bad_target = true
 			}
 			if bad_target {
 				lint_emit(sink, {
-					kind     = .Empty_Pipe_Target,
-					severity = .Error,
-					place    = lex_parser.place_of_offset(source, prev.start),
-					end      = u32(prev.end),
-				})
+						kind     = .Empty_Pipe_Target,
+						severity = .Error,
+						place    = lex_parser.place_of_offset(source, prev.start),
+						end      = u32(prev.end),
+					})
 			}
 		}
 
 		switch tok.kind {
 		case .Text_Unfinished:
 			lint_emit(sink, {
-				kind     = .Malformed_Token,
-				severity = .Error,
-				place    = lex_parser.place_of_offset(source, tok.start),
-				end      = u32(tok.end),
-				name     = "unclosed string",
-			})
+					kind     = .Malformed_Token,
+					severity = .Error,
+					place    = lex_parser.place_of_offset(source, tok.start),
+					end      = u32(tok.end),
+					name     = "unclosed string",
+				})
 		case .Unknown:
 			lint_emit(sink, {
-				kind     = .Malformed_Token,
-				severity = .Error,
-				place    = lex_parser.place_of_offset(source, tok.start),
-				end      = u32(tok.end),
-				name     = tok_text,
-			})
-		case .Hash:
-			if _, ok := console_language.hash_value(source, tok.start, tok.end); !ok {
-				lint_emit(sink, {
 					kind     = .Malformed_Token,
 					severity = .Error,
 					place    = lex_parser.place_of_offset(source, tok.start),
 					end      = u32(tok.end),
 					name     = tok_text,
 				})
+		case .Hash:
+			if _, ok := console_language.hash_value(source, tok.start, tok.end); !ok {
+				lint_emit(sink, {
+						kind     = .Malformed_Token,
+						severity = .Error,
+						place    = lex_parser.place_of_offset(source, tok.start),
+						end      = u32(tok.end),
+						name     = tok_text,
+					})
 			}
 		case .Operator:
 			if tok_text == "(" {
@@ -340,8 +341,9 @@ lint_scan_tokens :: proc "contextless" (source: string, sink: ^Lint_Sink) -> int
 		}
 
 		prev = tok
-		pos = tok.end
+		pos  = tok.end
 	}
+
 	return count
 }
 
@@ -368,13 +370,13 @@ lint_check_redundant_paren :: proc "contextless" (
 	}
 
 	// Find the matching `)` and inspect what sits inside.
-	p := open_tok.end
+	p     := open_tok.end
 	depth := 1
 	inner_tokens := 0
-	first_inner := console_language.Token{kind = .None}
-	first_was_open_paren := false
+	first_inner  := console_language.Token {kind = .None}
+	first_was_open_paren       := false
 	first_paren_matched_at_end := false
-	close_tok := console_language.Token{kind = .None}
+	close_tok := console_language.Token {kind = .None}
 
 	for {
 		t := console_language.token_next(source, p, multiline = true)
@@ -426,11 +428,11 @@ lint_check_redundant_paren :: proc "contextless" (
 	// Case 1: Double parentheses `((...))`.
 	if first_was_open_paren && first_paren_matched_at_end && inner_tokens == 1 {
 		lint_emit(sink, {
-			kind     = .Redundant_Parentheses,
-			severity = .Warning,
-			place    = lex_parser.place_of_offset(source, open_tok.start),
-			end      = u32(close_tok.end),
-		})
+				kind     = .Redundant_Parentheses,
+				severity = .Warning,
+				place    = lex_parser.place_of_offset(source, open_tok.start),
+				end      = u32(close_tok.end),
+			})
 		return
 	}
 
@@ -439,20 +441,20 @@ lint_check_redundant_paren :: proc "contextless" (
 		switch first_inner.kind {
 		case .Number, .Text, .Hash, .Member:
 			lint_emit(sink, {
-				kind     = .Redundant_Parentheses,
-				severity = .Warning,
-				place    = lex_parser.place_of_offset(source, open_tok.start),
-				end      = u32(close_tok.end),
-			})
-		case .Name:
-			first_text := source[first_inner.start:first_inner.end]
-			if !lint_is_word_keyword(first_text) && first_text != "_" {
-				lint_emit(sink, {
 					kind     = .Redundant_Parentheses,
 					severity = .Warning,
 					place    = lex_parser.place_of_offset(source, open_tok.start),
 					end      = u32(close_tok.end),
 				})
+		case .Name:
+			first_text := source[first_inner.start:first_inner.end]
+			if !lint_is_word_keyword(first_text) && first_text != "_" {
+				lint_emit(sink, {
+						kind     = .Redundant_Parentheses,
+						severity = .Warning,
+						place    = lex_parser.place_of_offset(source, open_tok.start),
+						end      = u32(close_tok.end),
+					})
 			}
 		case .None, .Text_Unfinished, .Operator, .Arrow, .Unknown, .Pipe, .Bar, .Function_Arrow:
 		}
@@ -475,95 +477,98 @@ lint_report_parse_refusal :: proc "contextless" (
 		return
 	case .Literal_Field_Twice:
 		start := int(refusal.place.offset)
-		end := console_language.name_end(source, start)
+		end   := console_language.name_end(source, start)
 		lint_emit(sink, {
-			kind     = .Duplicate_Record_Field,
-			severity = .Error,
-			place    = refusal.place,
-			end      = u32(end),
-			name     = source[start:end],
-		})
+				kind     = .Duplicate_Record_Field,
+				severity = .Error,
+				place    = refusal.place,
+				end      = u32(end),
+				name     = source[start:end],
+			})
 	case .Pipe_No_Left, .Pipe_Line_End, .Pipe_Not_A_Call:
 		if !lint_has_at_offset(sink, .Empty_Pipe_Target, refusal.place.offset) {
 			lint_emit(sink, {
-				kind     = .Empty_Pipe_Target,
-				severity = .Error,
-				place    = refusal.place,
-				end      = refusal.place.offset,
-			})
+					kind     = .Empty_Pipe_Target,
+					severity = .Error,
+					place    = refusal.place,
+					end      = refusal.place.offset,
+				})
 		}
 	case .Text_Without_End_Quote, .Hash_Not_Valid, .Lone_Bar:
 		if !lint_has_at_offset(sink, .Malformed_Token, refusal.place.offset) {
 			lint_emit(sink, {
-				kind     = .Malformed_Token,
-				severity = .Error,
-				place    = refusal.place,
-				end      = refusal.place.offset,
-			})
+					kind     = .Malformed_Token,
+					severity = .Error,
+					place    = refusal.place,
+					end      = refusal.place.offset,
+				})
 		}
 	case .Text_Too_Long, .Line_Ends_Too_Soon, .Unexpected, .Number_Too_Large,
-	     .Close_Parenthesis_Missing, .Comma_Or_Close_Missing, .Too_Many_Arguments,
-	     .Fact_Name_Missing, .Condition_Head_Refused, .Field_Name_Missing,
-	     .Literal_Close_Missing, .Literal_Name_Missing, .Literal_Equal_Missing,
-	     .Named_Argument_Twice, .Positional_After_Named, .Let_Name_Missing,
-	     .Let_Equal_Missing, .Let_In_Missing, .Let_Name_Twice, .Word_As_Name,
-	     .Parameter_Name_Missing, .Parameter_Twice, .Too_Many_Parameters,
-	     .List_Close_Missing, .If_Then_Missing, .If_Else_Missing, .Nesting_Too_Deep,
-	     .Thin_Arrow, .Placeholder_Not_Whole, .Placeholder_Twice, .Placeholder_Nested,
-	     .Placeholder_Without_Pipe, .Escape_Not_Valid, .Interpolation_Close_Missing,
-	     .Pattern_Field_Missing, .Pattern_Close_Missing, .Pattern_Field_Twice,
-	     .Pattern_Rest_Not_Last, .Pattern_At_Missing_Brace, .Literal_Path_Conflict,
-	     .Comp_Bind_Missing, .Comp_In_Missing, .Comp_Colon_Missing, .Comp_Equal_Missing,
-	     .Match_Open_Missing, .Match_Empty, .Match_Arrow_Missing, .Match_Close_Missing,
-	     .Match_Pattern_Expected, .Match_Duplicate_Bind, .Param_Kind_Unknown,
-	     .Param_Unit_Not_Valid:
+		.Close_Parenthesis_Missing, .Comma_Or_Close_Missing, .Too_Many_Arguments,
+		.Fact_Name_Missing, .Condition_Head_Refused, .Field_Name_Missing,
+		.Literal_Close_Missing, .Literal_Name_Missing, .Literal_Equal_Missing,
+		.Named_Argument_Twice, .Positional_After_Named, .Let_Name_Missing,
+		.Let_Equal_Missing, .Let_In_Missing, .Let_Name_Twice, .Word_As_Name,
+		.Parameter_Name_Missing, .Parameter_Twice, .Too_Many_Parameters,
+		.List_Close_Missing, .If_Then_Missing, .If_Else_Missing, .Nesting_Too_Deep,
+		.Thin_Arrow, .Placeholder_Not_Whole, .Placeholder_Twice, .Placeholder_Nested,
+		.Placeholder_Without_Pipe, .Escape_Not_Valid, .Interpolation_Close_Missing,
+		.Pattern_Field_Missing, .Pattern_Close_Missing, .Pattern_Field_Twice,
+		.Pattern_Rest_Not_Last, .Pattern_At_Missing_Brace, .Literal_Path_Conflict,
+		.Comp_Bind_Missing, .Comp_In_Missing, .Comp_Colon_Missing, .Comp_Equal_Missing,
+		.Match_Open_Missing, .Match_Empty, .Match_Arrow_Missing, .Match_Close_Missing,
+		.Match_Pattern_Expected, .Match_Duplicate_Bind, .Param_Kind_Unknown,
+		.Param_Unit_Not_Valid:
 		// Avoid emitting a secondary syntax error on a byte already flagged as malformed.
 		if !lint_has_at_offset(sink, .Malformed_Token, refusal.place.offset) {
 			lint_emit(sink, {
-				kind     = .Parse_Error,
-				severity = .Error,
-				place    = refusal.place,
-				end      = refusal.place.offset,
-			})
+					kind     = .Parse_Error,
+					severity = .Error,
+					place    = refusal.place,
+					end      = refusal.place.offset,
+				})
 		}
 	}
 }
 
 @(private = "file")
 Lint_Binding :: struct {
-	name:         string,
-	place:        lex_parser.Place,
-	end:          u32,
-	used:         bool,
+	name:  string,
+	place: lex_parser.Place,
+	end:   u32,
+	used:  bool,
 	check_unused: bool,
 }
 
 @(private = "file")
 Lint_Walker :: struct {
-	tree:        ^lex_parser.Syntax_Tree,
-	sink:        ^Lint_Sink,
-	bindings:    [LINT_SCOPE_BINDING_CAPACITY]Lint_Binding,
-	bind_count:  int,
+	tree:       ^lex_parser.Syntax_Tree,
+	sink:       ^Lint_Sink,
+	bindings:   [LINT_SCOPE_BINDING_CAPACITY]Lint_Binding,
+	bind_count: int,
 }
 
 @(private = "file")
 lint_root_ident :: proc "contextless" (name: string) -> string {
-	for i in 0 ..< len(name) {
+	for i in 0..<len(name) {
 		if name[i] == '.' {
 			return name[:i]
 		}
 	}
+
 	return name
 }
 
 @(private = "file")
 lint_scope_contains :: proc "contextless" (w: ^Lint_Walker, upto: int, name: string) -> bool {
 	limit := min(upto, w.bind_count)
+
 	for i := limit - 1; i >= 0; i -= 1 {
 		if w.bindings[i].name == name {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -582,19 +587,19 @@ lint_scope_push :: proc "contextless" (
 	}
 	if check_shadow && lint_scope_contains(w, outer_mark, name) {
 		lint_emit(w.sink, {
-			kind     = .Shadowed_Binding,
-			severity = .Warning,
-			place    = place,
-			end      = end,
-			name     = name,
-		})
+				kind     = .Shadowed_Binding,
+				severity = .Warning,
+				place    = place,
+				end      = end,
+				name     = name,
+			})
 	}
 	if w.bind_count < LINT_SCOPE_BINDING_CAPACITY {
 		w.bindings[w.bind_count] = {
-			name         = name,
-			place        = place,
-			end          = end,
-			used         = false,
+			name  = name,
+			place = place,
+			end   = end,
+			used  = false,
 			check_unused = check_unused,
 		}
 		w.bind_count += 1
@@ -603,18 +608,19 @@ lint_scope_push :: proc "contextless" (
 
 @(private = "file")
 lint_scope_pop :: proc "contextless" (w: ^Lint_Walker, mark: int) {
-	for i in mark ..< w.bind_count {
+	for i in mark..<w.bind_count {
 		b := w.bindings[i]
 		if b.check_unused && !b.used {
 			lint_emit(w.sink, {
-				kind     = .Unused_Binding,
-				severity = .Warning,
-				place    = b.place,
-				end      = b.end,
-				name     = b.name,
-			})
+					kind     = .Unused_Binding,
+					severity = .Warning,
+					place    = b.place,
+					end      = b.end,
+					name     = b.name,
+				})
 		}
 	}
+
 	w.bind_count = mark
 }
 
@@ -624,6 +630,7 @@ lint_mark_used :: proc "contextless" (w: ^Lint_Walker, raw_name: string) {
 	if len(root) == 0 {
 		return
 	}
+
 	for i := w.bind_count - 1; i >= 0; i -= 1 {
 		if w.bindings[i].name == root {
 			w.bindings[i].used = true
@@ -679,10 +686,10 @@ lint_push_pattern_bindings :: proc "contextless" (
 			lint_push_pattern_bindings(w, child, outer_mark, check_unused, check_shadow, depth + 1)
 		}
 	case .Integer, .Text, .Text_Interp, .Name, .Call, .Negate, .Logical_Not, .Binary,
-	     .Condition, .Fact_Name, .Refused, .Field_Names, .Record_Literal, .Literal_Field,
-	     .Named_Argument, .Let, .Let_Binding, .Member, .Function, .List_Literal, .Hash,
-	     .Boolean, .If, .Field_Select, .Pipe, .Placeholder, .Record_Comp, .Match,
-	     .Match_Arm, .Match_Pat_Wild:
+		.Condition, .Fact_Name, .Refused, .Field_Names, .Record_Literal, .Literal_Field,
+		.Named_Argument, .Let, .Let_Binding, .Member, .Function, .List_Literal, .Hash,
+		.Boolean, .If, .Field_Select, .Pipe, .Placeholder, .Record_Comp, .Match,
+		.Match_Arm, .Match_Pat_Wild:
 	}
 }
 
@@ -698,13 +705,14 @@ lint_walk_node :: proc "contextless" (w: ^Lint_Walker, idx: lex_parser.Node_Inde
 
 	switch node.kind {
 	case .Integer, .Text, .Hash, .Boolean, .Member, .Placeholder, .Fact_Name,
-	     .Field_Names, .Refused, .Match_Pat_Wild, .Match_Pat_Bind, .Parameter,
-	     .Pattern_Field, .Match_Pat_Field, .Pattern_Record:
+		.Field_Names, .Refused, .Match_Pat_Wild, .Match_Pat_Bind, .Parameter,
+		.Pattern_Field, .Match_Pat_Field, .Pattern_Record:
 		return
 	case .Name:
 		lint_mark_used(w, lex_parser.node_text(w.tree, idx))
 	case .Call:
 		lint_mark_used(w, lex_parser.node_text(w.tree, idx))
+
 		for arg in lex_parser.node_children(w.tree, idx) {
 			lint_walk_node(w, arg, depth + 1)
 		}
@@ -726,13 +734,14 @@ lint_walk_node :: proc "contextless" (w: ^Lint_Walker, idx: lex_parser.Node_Inde
 		if len(children) == 0 && idx != w.tree.root {
 			_, end := lex_parser.node_span(w.tree, idx)
 			lint_emit(w.sink, {
-				kind     = .Empty_Record,
-				severity = .Warning,
-				place    = lex_parser.node_place(w.tree, idx),
-				end      = u32(end),
-			})
+					kind     = .Empty_Record,
+					severity = .Warning,
+					place    = lex_parser.node_place(w.tree, idx),
+					end      = u32(end),
+				})
 			return
 		}
+
 		for child in children {
 			lint_walk_node(w, child, depth + 1)
 		}
@@ -741,13 +750,14 @@ lint_walk_node :: proc "contextless" (w: ^Lint_Walker, idx: lex_parser.Node_Inde
 		if len(children) == 0 {
 			_, end := lex_parser.node_span(w.tree, idx)
 			lint_emit(w.sink, {
-				kind     = .Empty_List,
-				severity = .Warning,
-				place    = lex_parser.node_place(w.tree, idx),
-				end      = u32(end),
-			})
+					kind     = .Empty_List,
+					severity = .Warning,
+					place    = lex_parser.node_place(w.tree, idx),
+					end      = u32(end),
+				})
 			return
 		}
+
 		for child in children {
 			lint_walk_node(w, child, depth + 1)
 		}
@@ -757,6 +767,7 @@ lint_walk_node :: proc "contextless" (w: ^Lint_Walker, idx: lex_parser.Node_Inde
 			return
 		}
 		outer_mark := w.bind_count
+
 		// Register every binding of this `let` before walking RHS expressions
 		// and body, matching Lex's mutual `let` visibility.
 		for child in children {
@@ -771,6 +782,7 @@ lint_walk_node :: proc "contextless" (w: ^Lint_Walker, idx: lex_parser.Node_Inde
 				lint_scope_push(w, outer_mark, w.tree.text[start:end], lex_parser.node_place(w.tree, child), u32(end), true, true)
 			}
 		}
+
 		for child in children {
 			cn := lex_parser.node_at(w.tree, child)
 			if cn != nil && cn.kind == .Let_Binding {
@@ -779,6 +791,7 @@ lint_walk_node :: proc "contextless" (w: ^Lint_Walker, idx: lex_parser.Node_Inde
 				lint_walk_node(w, child, depth + 1)
 			}
 		}
+
 		lint_scope_pop(w, outer_mark)
 	case .Let_Binding:
 		lint_walk_node(w, lex_parser.node_child(w.tree, idx), depth + 1)
@@ -787,17 +800,19 @@ lint_walk_node :: proc "contextless" (w: ^Lint_Walker, idx: lex_parser.Node_Inde
 		if len(children) == 0 {
 			return
 		}
-		outer_mark := w.bind_count
+		outer_mark  := w.bind_count
 		param_count := len(children) - 1
-		for i in 0 ..< param_count {
+
+		for i in 0..<param_count {
 			lint_push_pattern_bindings(w, children[i], outer_mark, false, false, depth + 1)
 		}
+
 		lint_walk_node(w, children[param_count], depth + 1)
 		lint_scope_pop(w, outer_mark)
 	case .Record_Comp:
 		children := lex_parser.node_children(w.tree, idx)
 		has_cond := (node.sub & lex_parser.REC_COMP_HAS_COND) != 0
-		need := has_cond ? 5 : 4
+		need     := has_cond ?5: 4
 		if len(children) < need {
 			return
 		}
@@ -820,13 +835,14 @@ lint_walk_node :: proc "contextless" (w: ^Lint_Walker, idx: lex_parser.Node_Inde
 			return
 		}
 		lint_walk_node(w, children[0], depth + 1)
-		for i in 1 ..< len(children) {
+
+		for i in 1..<len(children) {
 			lint_walk_node(w, children[i], depth + 1)
 		}
 	case .Match_Arm:
-		children := lex_parser.node_children(w.tree, idx)
+		children  := lex_parser.node_children(w.tree, idx)
 		has_guard := (node.sub & lex_parser.MATCH_ARM_HAS_GUARD) != 0
-		need := has_guard ? 3 : 2
+		need      := has_guard ?3: 2
 		if len(children) < need {
 			return
 		}

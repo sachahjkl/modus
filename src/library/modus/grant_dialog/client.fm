@@ -42,16 +42,16 @@ connect :: proc "contextless" (client: ^Client, requests: ^ring.Ring, tag: u32, 
 	if entry == nil do return false
 	file := image[entry.offset:][:entry.size]
 	if blake3.hash(file) != connection.module_hash do return false
-	ask_index := module.export_find(file, "plan_diff_ask")
+	ask_index  := module.export_find(file, "plan_diff_ask")
 	poll_index := module.export_find(file, "plan_diff_poll")
 	if ask_index == 0 || poll_index == 0 do return false
-	client.connection = connection
-	client.requests = requests
-	client.tag = tag
-	client.file = file
-	client.ask_export = ask_index
+	client.connection  = connection
+	client.requests    = requests
+	client.tag         = tag
+	client.file        = file
+	client.ask_export  = ask_index
 	client.poll_export = poll_index
-	client.connected = true
+	client.connected   = true
 	return true
 }
 
@@ -85,12 +85,12 @@ ask :: proc "contextless" (client: ^Client, requests: ^ring.Ring, tag: u32, imag
 	copy(bytes, added)
 	copy(bytes[len(added):], removed)
 	system.memory_unmap(address)
-	connection := &client.connection
+	connection         := &client.connection
 	given, give_status := system.give(connection.ring_memory, memory, {.Read})
 	if give_status != .Succeeded {
 		return 0, false
 	}
-	arguments := [4]isolated.Argument{{text = transmute([]u8)name}, {integer = u64(given)}, {integer = u64(len(added))}, {integer = u64(len(removed))}}
+	arguments := [4]isolated.Argument {{text = transmute([]u8) name}, {integer = u64(given)}, {integer = u64(len(added))}, {integer = u64(len(removed))}}
 	error: errors.Error_Record
 	result, outcome := system.call_isolated(connection, client.file, client.ask_export, arguments[:], &error, deadline = system.answer_deadline(system.time()))
 	if outcome != .Succeeded || result <= 0 {
@@ -112,7 +112,7 @@ poll :: proc "contextless" (client: ^Client, serial: u64) -> (decision: pr.Plan_
 	if !client.connected || serial == 0 || serial > u64(max(i64)) {
 		return .Unknown, false
 	}
-	arguments := [1]isolated.Argument{{integer = serial}}
+	arguments := [1]isolated.Argument {{integer = serial}}
 	error: errors.Error_Record
 	result, outcome := system.call_isolated(&client.connection, client.file, client.poll_export, arguments[:], &error, deadline = system.answer_deadline(system.time()))
 	if outcome != .Succeeded {

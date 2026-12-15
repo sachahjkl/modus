@@ -15,10 +15,12 @@ repeat_byte :: proc(arena: ^memory.Arena, ch: u8, count: int) -> string {
 	if count <= 0 do return ""
 	buf, ok := memory.arena_allocate_bytes_uninitialized(arena, count, 1)
 	assert(ok)
-	for i in 0 ..< count {
+
+	for i in 0..<count {
 		buf[i] = ch
 	}
-	return transmute(string)buf
+
+	return transmute(string) buf
 }
 
 // The write of the texts of the text views of a fact: a record of a u64
@@ -40,8 +42,8 @@ views_write :: proc(arena: ^memory.Arena, texts: []string) -> (values: []u8, rec
 @(private = "file")
 view_text :: proc(values: []u8, record_size, area_count, index: int) -> (text: string, ok: bool) {
 	views_start := record_size - (record_size - 8)
-	view := values[views_start + index * value_kinds.TEXT_VIEW_BYTES:][:value_kinds.TEXT_VIEW_BYTES]
-	read := value_kinds.text_view_read(view, values[record_size:][:area_count]) or { return "", false }
+	view        := values[views_start + index * value_kinds.TEXT_VIEW_BYTES:][:value_kinds.TEXT_VIEW_BYTES]
+	read        := value_kinds.text_view_read(view, values[record_size:][:area_count]) or { return "", false }
 	return string(read), true
 }
 
@@ -52,18 +54,18 @@ view_text :: proc(values: []u8, record_size, area_count, index: int) -> (text: s
 @(test)
 the_edges_of_a_text_view_are_written :: proc(t: ^testing.T) {
 	backing_size := 64 * 1024
-	backing_ptr := _rt.heap_alloc(backing_size)
+	backing_ptr  := _rt.heap_alloc(backing_size)
 	defer _rt.heap_free(backing_ptr)
 	arena := memory.arena_make(([^]u8)(backing_ptr)[:backing_size])
 
-	record_size := 8 + value_kinds.TEXT_VIEW_BYTES
+	record_size   := 8 + value_kinds.TEXT_VIEW_BYTES
 	room_in_first := op.LOG_FACT_VALUE_CAPACITY - record_size
 	Case :: struct {
 		length:  int,
 		area:    int, // The bytes of the area after the write.
 		records: int, // The records of the fact.
 	}
-	cases := Case .[
+	cases := Case.[
 		{0, 0, 1},
 		{1, 0, 1},
 		{4, 0, 1},
@@ -74,6 +76,7 @@ the_edges_of_a_text_view_are_written :: proc(t: ^testing.T) {
 		// A record of 24 bytes and the full area: 1048 bytes, 8 records.
 		{op.LOG_FACT_TEXT_AREA_BYTES_MOST, op.LOG_FACT_TEXT_AREA_BYTES_MOST, op.LOG_FACT_RECORDS_MOST - 1},
 	]
+
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		text := repeat_byte(&arena, 'a', item.length)
@@ -84,6 +87,7 @@ the_edges_of_a_text_view_are_written :: proc(t: ^testing.T) {
 		testing.expect(t, op.log_fact_part_count(size + area) == item.records, "unexpected record count")
 		memory.arena_reset(&arena, mark)
 	}
+
 	// One byte past the bound: the area holds the start and the mark,
 	// never a text that looks whole.
 	past := repeat_byte(&arena, 'b', op.LOG_FACT_TEXT_AREA_BYTES_MOST + 1)
@@ -109,17 +113,19 @@ the_edges_of_a_text_view_are_written :: proc(t: ^testing.T) {
 @(test)
 several_text_views_share_the_area :: proc(t: ^testing.T) {
 	backing_size := 64 * 1024
-	backing_ptr := _rt.heap_alloc(backing_size)
+	backing_ptr  := _rt.heap_alloc(backing_size)
 	defer _rt.heap_free(backing_ptr)
 	arena := memory.arena_make(([^]u8)(backing_ptr)[:backing_size])
 
 	first := repeat_byte(&arena, 'x', 100)
 	third := "/modules/a/path/of/twenty"
 	values, size, area := views_write(&arena, {first, "short", third})
-	for text, index in ([3]string{first, "short", third}) {
+
+	for text, index in ([3]string { first, "short", third }) {
 		read, ok := view_text(values, size, area, index)
 		testing.expect(t, ok && read == text, "shared area text view mismatch")
 	}
+
 	testing.expect_value(t, area, len(first) + len(third))
 	two_values, two_size, two_area := views_write(&arena, {"", first})
 	read, ok := view_text(two_values, two_size, two_area, 1)
@@ -141,7 +147,7 @@ several_text_views_share_the_area :: proc(t: ^testing.T) {
 @(test)
 more_texts_than_views_are_refused :: proc(t: ^testing.T) {
 	backing_size := 64 * 1024
-	backing_ptr := _rt.heap_alloc(backing_size)
+	backing_ptr  := _rt.heap_alloc(backing_size)
 	defer _rt.heap_free(backing_ptr)
 	arena := memory.arena_make(([^]u8)(backing_ptr)[:backing_size])
 
@@ -151,11 +157,11 @@ more_texts_than_views_are_refused :: proc(t: ^testing.T) {
 	testing.expect(t, !written_ok && area == 0)
 	// Two u64 then one view: two texts would take the two u64 for a view,
 	// and the second one is not zero.
-	record_size := 16 + value_kinds.TEXT_VIEW_BYTES
+	record_size       := 16 + value_kinds.TEXT_VIEW_BYTES
 	values, values_ok := memory.arena_allocate_bytes(&arena, record_size + op.LOG_FACT_TEXT_AREA_BYTES_MOST, 8)
 	testing.expect(t, values_ok)
 	values[8] = 7
-	long := repeat_byte(&arena, 'x', 40)
+	long     := repeat_byte(&arena, 'x', 40)
 	before, before_ok := memory.arena_clone_bytes(&arena, values)
 	testing.expect(t, before_ok)
 	area, written_ok = log_fact_text_views_write(values, record_size, {long, "b"})

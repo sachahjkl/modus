@@ -25,8 +25,8 @@ Adapter_State :: enum u8 {
 }
 
 Mgmt_Refusal :: enum u8 {
-	None               = 0,
-	Table_Full         = 1,
+	None       = 0,
+	Table_Full = 1,
 	No_Such_Adapter    = 2,
 	Bad_Prefix         = 3,
 	Bad_Address        = 4,
@@ -36,17 +36,17 @@ Mgmt_Refusal :: enum u8 {
 // Fixed-size, zero-alloc snapshot of one network adapter exported by the
 // network service.
 Adapter_Snapshot :: struct {
-	id:              i64,
-	name:            [NAME_BYTES]u8,
-	kind:            i64,
-	state:           i64,
-	enabled:         i64,
-	dhcp:            i64,
-	ipv4:            [4]u8,
-	prefix_len:      u8,
-	gateway:         [4]u8,
-	dns:             [4]u8,
-	mac:             [6]u8,
+	id:         i64,
+	name:       [NAME_BYTES]u8,
+	kind:       i64,
+	state:      i64,
+	enabled:    i64,
+	dhcp:       i64,
+	ipv4:       [4]u8,
+	prefix_len: u8,
+	gateway:    [4]u8,
+	dns:        [4]u8,
+	mac:        [6]u8,
 	link_speed_mbps: i64,
 	signal_percent:  i64, // 0..100 for Wi-Fi, -1 for wired
 	rx_bytes:        i64,
@@ -55,8 +55,8 @@ Adapter_Snapshot :: struct {
 	tx_packets:      i64,
 	rx_errors:       i64,
 	tx_errors:       i64,
-	rx_bps:          i64,
-	tx_bps:          i64,
+	rx_bps: i64,
+	tx_bps: i64,
 }
 
 // One 1 Hz throughput sample in bytes per second.
@@ -76,9 +76,9 @@ Adapter_Config :: struct {
 
 // Rolling 60-sample TX/RX throughput ring buffer (1 Hz = 60 s window).
 Traffic_Ring :: struct {
-	samples:        [TRAFFIC_HISTORY_LEN]Traffic_Sample,
-	head:           int,
-	count:          int,
+	samples: [TRAFFIC_HISTORY_LEN]Traffic_Sample,
+	head:    int,
+	count:   int,
 	prev_rx_bytes:  u64,
 	prev_tx_bytes:  u64,
 	last_sample_ms: u64,
@@ -87,15 +87,15 @@ Traffic_Ring :: struct {
 
 // Internal live state of one managed adapter.
 Adapter_Entry :: struct {
-	used:            bool,
-	id:              i64,
-	name:            [NAME_BYTES]u8,
-	kind:            Adapter_Kind,
-	state:           Adapter_State,
-	enabled:         bool,
-	link_up:         bool,
-	config:          Adapter_Config,
-	mac:             [6]u8,
+	used:    bool,
+	id:      i64,
+	name:    [NAME_BYTES]u8,
+	kind:    Adapter_Kind,
+	state:   Adapter_State,
+	enabled: bool,
+	link_up: bool,
+	config:  Adapter_Config,
+	mac:     [6]u8,
 	link_speed_mbps: i64,
 	signal_percent:  i64,
 	rx_bytes:        u64,
@@ -104,9 +104,9 @@ Adapter_Entry :: struct {
 	tx_packets:      u64,
 	rx_errors:       u64,
 	tx_errors:       u64,
-	rx_bps:          u64,
-	tx_bps:          u64,
-	history:         Traffic_Ring,
+	rx_bps:  u64,
+	tx_bps:  u64,
+	history: Traffic_Ring,
 }
 
 // Bounded table of up to MAX_ADAPTERS network adapters.
@@ -151,11 +151,12 @@ traffic_ring_push :: proc "contextless" (ring: ^Traffic_Ring, sample: Traffic_Sa
 // traffic_ring_read copies stored samples in chronological order (oldest first)
 // into out and returns the number of samples stored in the ring.
 traffic_ring_read :: proc "contextless" (ring: ^Traffic_Ring, out: []Traffic_Sample) -> int {
-	for i in 0 ..< ring.count {
+	for i in 0..<ring.count {
 		if i < len(out) {
 			out[i] = ring.samples[(ring.head + i) % TRAFFIC_HISTORY_LEN]
 		}
 	}
+
 	return ring.count
 }
 
@@ -185,22 +186,25 @@ adapter_add :: proc "contextless" (
 			continue
 		}
 		table.next_id += 1
-		entry = {}
+		entry      = {}
 		entry.used = true
-		entry.id = table.next_id
-		n := min(len(name), NAME_BYTES)
-		for i in 0 ..< n {
+		entry.id   = table.next_id
+		n         := min(len(name), NAME_BYTES)
+
+		for i in 0..<n {
 			entry.name[i] = name[i]
 		}
-		entry.kind = kind
+
+		entry.kind    = kind
 		entry.enabled = true
 		entry.link_up = kind == .Loopback
-		entry.mac = mac
+		entry.mac     = mac
 		entry.link_speed_mbps = link_speed_mbps
-		entry.signal_percent = signal_percent
+		entry.signal_percent  = signal_percent
 		entry.state = adapter_compute_state(&entry)
 		return entry.id, .None
 	}
+
 	return 0, .Table_Full
 }
 
@@ -209,11 +213,13 @@ adapter_find :: proc "contextless" (table: ^Adapter_Table, id: i64) -> ^Adapter_
 	if id <= 0 {
 		return nil
 	}
+
 	for &entry in table.entries {
 		if entry.used && entry.id == id {
 			return &entry
 		}
 	}
+
 	return nil
 }
 
@@ -224,7 +230,7 @@ adapter_set_link :: proc "contextless" (table: ^Adapter_Table, id: i64, link_up:
 		return
 	}
 	entry.link_up = link_up
-	entry.state = adapter_compute_state(entry)
+	entry.state   = adapter_compute_state(entry)
 }
 
 // adapter_sync_address updates the active address fields (from DHCP or static
@@ -242,11 +248,11 @@ adapter_sync_address :: proc "contextless" (
 	if entry == nil {
 		return
 	}
-	entry.config.dhcp = dhcp
-	entry.config.ipv4 = ipv4_from_word(ipv4_word)
+	entry.config.dhcp       = dhcp
+	entry.config.ipv4       = ipv4_from_word(ipv4_word)
 	entry.config.prefix_len = prefix_len
-	entry.config.gateway = ipv4_from_word(gateway_word)
-	entry.config.dns = ipv4_from_word(dns_word)
+	entry.config.gateway    = ipv4_from_word(gateway_word)
+	entry.config.dns        = ipv4_from_word(dns_word)
 	entry.state = adapter_compute_state(entry)
 }
 
@@ -255,7 +261,7 @@ adapter_record_rx :: proc "contextless" (table: ^Adapter_Table, id: i64, bytes: 
 	if entry == nil {
 		return
 	}
-	entry.rx_bytes += bytes
+	entry.rx_bytes   += bytes
 	entry.rx_packets += 1
 }
 
@@ -264,7 +270,7 @@ adapter_record_tx :: proc "contextless" (table: ^Adapter_Table, id: i64, bytes: 
 	if entry == nil {
 		return
 	}
-	entry.tx_bytes += bytes
+	entry.tx_bytes   += bytes
 	entry.tx_packets += 1
 }
 
@@ -320,7 +326,7 @@ adapter_configure :: proc "contextless" (table: ^Adapter_Table, id: i64, cfg: Ad
 		}
 	}
 	entry.config = cfg
-	entry.state = adapter_compute_state(entry)
+	entry.state  = adapter_compute_state(entry)
 	return .None
 }
 
@@ -333,12 +339,12 @@ table_sample_tick :: proc "contextless" (table: ^Adapter_Table, now_ms: u64) {
 		}
 		ring := &entry.history
 		if !ring.seeded {
-			ring.seeded = true
-			ring.prev_rx_bytes = entry.rx_bytes
-			ring.prev_tx_bytes = entry.tx_bytes
+			ring.seeded         = true
+			ring.prev_rx_bytes  = entry.rx_bytes
+			ring.prev_tx_bytes  = entry.tx_bytes
 			ring.last_sample_ms = now_ms
-			entry.rx_bps = 0
-			entry.tx_bps = 0
+			entry.rx_bps        = 0
+			entry.tx_bps        = 0
 			traffic_ring_push(ring, {rx_bps = 0, tx_bps = 0})
 			continue
 		}
@@ -348,8 +354,8 @@ table_sample_tick :: proc "contextless" (table: ^Adapter_Table, now_ms: u64) {
 		}
 		rx_delta := entry.rx_bytes - min(ring.prev_rx_bytes, entry.rx_bytes)
 		tx_delta := entry.tx_bytes - min(ring.prev_tx_bytes, entry.tx_bytes)
-		ring.prev_rx_bytes = entry.rx_bytes
-		ring.prev_tx_bytes = entry.tx_bytes
+		ring.prev_rx_bytes  = entry.rx_bytes
+		ring.prev_tx_bytes  = entry.tx_bytes
 		ring.last_sample_ms = now_ms
 
 		entry.rx_bps = rx_delta * 1000 / elapsed_ms
@@ -361,17 +367,17 @@ table_sample_tick :: proc "contextless" (table: ^Adapter_Table, now_ms: u64) {
 // adapter_snapshot builds one Adapter_Snapshot from an Adapter_Entry.
 adapter_snapshot :: proc "contextless" (entry: ^Adapter_Entry) -> Adapter_Snapshot {
 	return Adapter_Snapshot {
-		id              = entry.id,
-		name            = entry.name,
-		kind            = i64(entry.kind),
-		state           = i64(entry.state),
-		enabled         = entry.enabled ? 1 : 0,
-		dhcp            = entry.config.dhcp ? 1 : 0,
-		ipv4            = entry.config.ipv4,
-		prefix_len      = entry.config.prefix_len,
-		gateway         = entry.config.gateway,
-		dns             = entry.config.dns,
-		mac             = entry.mac,
+		id         = entry.id,
+		name       = entry.name,
+		kind       = i64(entry.kind),
+		state      = i64(entry.state),
+		enabled    = entry.enabled ?1: 0,
+		dhcp       = entry.config.dhcp ?1: 0,
+		ipv4       = entry.config.ipv4,
+		prefix_len = entry.config.prefix_len,
+		gateway    = entry.config.gateway,
+		dns        = entry.config.dns,
+		mac        = entry.mac,
 		link_speed_mbps = entry.link_speed_mbps,
 		signal_percent  = entry.signal_percent,
 		rx_bytes        = i64(entry.rx_bytes),
@@ -380,8 +386,8 @@ adapter_snapshot :: proc "contextless" (entry: ^Adapter_Entry) -> Adapter_Snapsh
 		tx_packets      = i64(entry.tx_packets),
 		rx_errors       = i64(entry.rx_errors),
 		tx_errors       = i64(entry.tx_errors),
-		rx_bps          = i64(entry.rx_bps),
-		tx_bps          = i64(entry.tx_bps),
+		rx_bps = i64(entry.rx_bps),
+		tx_bps = i64(entry.tx_bps),
 	}
 }
 
@@ -389,6 +395,7 @@ adapter_snapshot :: proc "contextless" (entry: ^Adapter_Entry) -> Adapter_Snapsh
 // count of active adapters.
 table_snapshots :: proc "contextless" (table: ^Adapter_Table, out: []Adapter_Snapshot) -> int {
 	count := 0
+
 	for &entry in table.entries {
 		if !entry.used {
 			continue
@@ -398,6 +405,7 @@ table_snapshots :: proc "contextless" (table: ^Adapter_Table, out: []Adapter_Sna
 		}
 		count += 1
 	}
+
 	return count
 }
 

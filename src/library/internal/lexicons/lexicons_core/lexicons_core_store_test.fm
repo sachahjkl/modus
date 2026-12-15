@@ -23,8 +23,8 @@ STORE_TEST_COMMIT :: "6e8a012f30289ebcf888dd6f41e99ace06f3b84e"
 @(private = "file")
 store_test_pins_text :: proc(buf: []u8, kernel_tree, odin_tree: blake3.Hash) -> string {
 	pins: [2]lexicon_pins.Pin
-	pins[0], _, _ = lexicon_pins.pin_make("kernel", "https://github.com/sachahjkl/modus", STORE_TEST_COMMIT, kernel_tree)
-	pins[1], _, _ = lexicon_pins.pin_make("odin", "https://github.com/sachahjkl/odin", STORE_TEST_COMMIT, odin_tree)
+	pins[0], _, _     = lexicon_pins.pin_make("kernel", "https://github.com/sachahjkl/modus", STORE_TEST_COMMIT, kernel_tree)
+	pins[1], _, _     = lexicon_pins.pin_make("odin", "https://github.com/sachahjkl/odin", STORE_TEST_COMMIT, odin_tree)
 	written, problem := lexicon_pins.pins_write_text(pins[:], buf)
 	assert(problem.refusal == .None)
 	return string(buf[:written])
@@ -35,12 +35,12 @@ store_test_pins_evaluation :: proc(text: string, out_buf: []u8) -> []u8 {
 	workspace := (^lex_evaluator.Declaration_Workspace)(_rt.heap_alloc(size_of(lex_evaluator.Declaration_Workspace)))
 	defer _rt.heap_free(workspace)
 	workspace^ = {}
-	pools := lex_evaluator.declaration_pools_of_scale(0)
-	ws_bytes := lex_evaluator.declaration_workspace_bytes(pools)
-	raw := _rt.heap_alloc(ws_bytes + 64)
+	pools     := lex_evaluator.declaration_pools_of_scale(0)
+	ws_bytes  := lex_evaluator.declaration_workspace_bytes(pools)
+	raw       := _rt.heap_alloc(ws_bytes + 64)
 	defer _rt.heap_free(raw)
 	aligned := ([^]u8)(uintptr((uintptr(raw) + 63) &~ uintptr(63)))
-	carved := lex_evaluator.declaration_workspace_carve(workspace, aligned[:ws_bytes], pools)
+	carved  := lex_evaluator.declaration_workspace_carve(workspace, aligned[:ws_bytes], pools)
 	assert(carved)
 	written, fits := lex_evaluator.declaration_evaluate_to_buffer(workspace, text, "", {stack_bytes = 2 * 1024 * 1024}, out_buf)
 	assert(fits)
@@ -49,30 +49,29 @@ store_test_pins_evaluation :: proc(text: string, out_buf: []u8) -> []u8 {
 
 @(private = "file")
 store_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [3]u8{'p', 's', tag}
+	data := [3]u8 {'p', 's', tag}
 	return blake3.hash(data[:])
 }
-
 
 // Store_Fixture holds a loaded lexicon "kernel" of principal 1 with two pins.
 @(private = "file")
 Store_Fixture :: struct {
-	state:             ^Lexicons_State,
-	table:             ^Loaded_Lexicons,
-	store:             ^pr.Memory_Private_Store,
-	evaluation:        [512]u8,
+	state:      ^Lexicons_State,
+	table:      ^Loaded_Lexicons,
+	store:      ^pr.Memory_Private_Store,
+	evaluation: [512]u8,
 	evaluation_length: int,
-	pins_buf:          [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8,
-	pins_length:       int,
+	pins_buf:    [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8,
+	pins_length: int,
 }
 
 @(private = "file")
 fixture_make :: proc(t: ^testing.T) -> ^Store_Fixture {
-	fixture := (^Store_Fixture)(_rt.heap_alloc(size_of(Store_Fixture)))
-	fixture^ = {}
-	fixture.state = (^Lexicons_State)(_rt.heap_alloc(size_of(Lexicons_State)))
+	fixture       := (^Store_Fixture)(_rt.heap_alloc(size_of(Store_Fixture)))
+	fixture^       = {}
+	fixture.state  = (^Lexicons_State)(_rt.heap_alloc(size_of(Lexicons_State)))
 	fixture.state^ = {}
-	fixture.table = (^Loaded_Lexicons)(_rt.heap_alloc(size_of(Loaded_Lexicons)))
+	fixture.table  = (^Loaded_Lexicons)(_rt.heap_alloc(size_of(Loaded_Lexicons)))
 	fixture.table^ = {}
 	state_init(fixture.state)
 	fixture.store = store_test_tables_init(fixture.table)
@@ -83,7 +82,7 @@ fixture_make :: proc(t: ^testing.T) -> ^Store_Fixture {
 	text_buf: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 	pins := store_test_pins_evaluation(store_test_pins_text(text_buf[:], store_hash(2), store_hash(4)), fixture.pins_buf[:])
 	fixture.pins_length = len(pins)
-	count, refusal := load_lexicon(fixture.table, fixture.state, 1, transmute([]u8)string("kernel"), fixture.evaluation[:fixture.evaluation_length], fixture.pins_buf[:fixture.pins_length])
+	count, refusal     := load_lexicon(fixture.table, fixture.state, 1, transmute([]u8) string("kernel"), fixture.evaluation[:fixture.evaluation_length], fixture.pins_buf[:fixture.pins_length])
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
 	testing.expect_value(t, count, 2)
 	return fixture
@@ -101,14 +100,14 @@ fixture_free :: proc(fixture: ^Store_Fixture) {
 // service that starts again.
 @(private = "file")
 fixture_restart :: proc(fixture: ^Store_Fixture) {
-	fixture.table^ = {}
+	fixture.table^      = {}
 	fixture.table.store = pr.memory_private_store_port(fixture.store)
 	state_init(fixture.state)
 }
 
 @(private = "file")
 fixture_object :: proc(fixture: ^Store_Fixture) -> ^pr.Memory_Private_Object {
-	name := pr.lexicon_object_name(1, transmute([]u8)string("kernel"))
+	name := pr.lexicon_object_name(1, transmute([]u8) string("kernel"))
 	return pr.memory_private_store_find(fixture.store, pr.private_object_name_text(&name))
 }
 
@@ -116,11 +115,11 @@ fixture_object :: proc(fixture: ^Store_Fixture) -> ^pr.Memory_Private_Object {
 an_update_writes_pins_lex_to_the_store_and_a_restart_reads_it :: proc(t: ^testing.T) {
 	fixture := fixture_make(t)
 	defer fixture_free(fixture)
-	kernel := transmute([]u8)string("kernel")
+	kernel := transmute([]u8) string("kernel")
 	testing.expect(t, fixture_object(fixture) != nil, "the load wrote the lexicon object")
 
 	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
-	outcome, refusal := update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8)string("odin"), store_hash(9), old_text[:], new_text[:])
+	outcome, refusal := update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8) string("odin"), store_hash(9), old_text[:], new_text[:])
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
 	testing.expect_value(t, outcome.changed_lines, 1)
 	testing.expect(t, outcome.old_tree_hash == store_hash(4) && outcome.new_tree_hash == store_hash(9))
@@ -157,27 +156,27 @@ an_update_writes_pins_lex_to_the_store_and_a_restart_reads_it :: proc(t: ^testin
 an_update_that_the_store_refuses_leaves_the_pins_and_the_object :: proc(t: ^testing.T) {
 	fixture := fixture_make(t)
 	defer fixture_free(fixture)
-	kernel := transmute([]u8)string("kernel")
-	object := fixture_object(fixture)
+	kernel      := transmute([]u8) string("kernel")
+	object      := fixture_object(fixture)
 	before_copy := (^pr.Memory_Private_Object)(_rt.heap_alloc(size_of(pr.Memory_Private_Object)))
 	defer _rt.heap_free(before_copy)
 	before_copy^ = object^
-	before := string(before_copy.bytes[:before_copy.length])
+	before      := string(before_copy.bytes[:before_copy.length])
 	pins_before := find_loaded(fixture.table, 1, kernel).pins
 	fixture.store.writes_allowed = fixture.store.writes
 	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
-	_, refusal := update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8)string("odin"), store_hash(9), old_text[:], new_text[:])
+	_, refusal := update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8) string("odin"), store_hash(9), old_text[:], new_text[:])
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Store_Failed)
 	testing.expect(t, same_loaded_pins(find_loaded(fixture.table, 1, kernel).pins[:2], pins_before[:2]), "a refused update moves no pin")
 	testing.expect_value(t, string(object.bytes[:object.length]), before)
 	// The same hash again changes no line, so it needs no write.
-	same, same_refusal := update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8)string("odin"), store_hash(4), old_text[:], new_text[:])
+	same, same_refusal := update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8) string("odin"), store_hash(4), old_text[:], new_text[:])
 	testing.expect_value(t, same_refusal, pr.Lexicon_Refusal.None)
 	testing.expect_value(t, same.changed_lines, 0)
 	// A load that the store refuses keeps no lexicon.
-	_, load_refusal := load_lexicon(fixture.table, fixture.state, 1, transmute([]u8)string("other"), fixture.evaluation[:fixture.evaluation_length], nil)
+	_, load_refusal := load_lexicon(fixture.table, fixture.state, 1, transmute([]u8) string("other"), fixture.evaluation[:fixture.evaluation_length], nil)
 	testing.expect_value(t, load_refusal, pr.Lexicon_Refusal.Store_Failed)
-	testing.expect(t, find_loaded(fixture.table, 1, transmute([]u8)string("other")) == nil)
+	testing.expect(t, find_loaded(fixture.table, 1, transmute([]u8) string("other")) == nil)
 	_, other_registered := lookup_lexicon(fixture.state, "other")
 	testing.expect(t, !other_registered, "a refused load registers nothing")
 }
@@ -186,12 +185,12 @@ an_update_that_the_store_refuses_leaves_the_pins_and_the_object :: proc(t: ^test
 a_damaged_lexicon_object_is_refused_whole :: proc(t: ^testing.T) {
 	fixture := fixture_make(t)
 	defer fixture_free(fixture)
-	kernel := transmute([]u8)string("kernel")
+	kernel := transmute([]u8) string("kernel")
 	object := fixture_object(fixture)
-	saved := (^pr.Memory_Private_Object)(_rt.heap_alloc(size_of(pr.Memory_Private_Object)))
+	saved  := (^pr.Memory_Private_Object)(_rt.heap_alloc(size_of(pr.Memory_Private_Object)))
 	defer _rt.heap_free(saved)
 	saved^ = object^
-	head := 20 + pr.MAX_ENTRY_NAME_BYTES
+	head  := 20 + pr.MAX_ENTRY_NAME_BYTES
 	Damage_Case :: struct {
 		offset: int,
 		length: int,
@@ -208,6 +207,7 @@ a_damaged_lexicon_object_is_refused_whole :: proc(t: ^testing.T) {
 		{-1, saved.length - 1}, // One byte of the pins missing.
 		{-1, saved.length + 1}, // One byte more.
 	]
+
 	for damage in damages {
 		object^ = saved^
 		if damage.offset >= 0 {
@@ -220,11 +220,13 @@ a_damaged_lexicon_object_is_refused_whole :: proc(t: ^testing.T) {
 		testing.expect_value(t, refusal, pr.Lexicon_Refusal.Store_Damaged)
 		testing.expect(t, find_loaded(fixture.table, 1, kernel) == nil)
 	}
+
 	// Pins in the object that are no pins: a text in place of an output,
 	// and an output whose pins are not the one form.
 	bad_eval_buf: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
 	bad_eval := store_test_pins_evaluation("{ kernel = { tree = blake3:0000000000000000000000000000000000000000000000000000000000000001 } }", bad_eval_buf[:])
-	bad_pins := ([]u8).[transmute([]u8)string("{ kernel = nonsense }"), bad_eval]
+	bad_pins := ([]u8).[transmute([]u8) string("{ kernel = nonsense }"), bad_eval]
+
 	for bytes in bad_pins {
 		object^ = saved^
 		written, encoded := pr.encode_lexicon_object(kernel, fixture.evaluation[:fixture.evaluation_length], bytes, object.bytes[:])
@@ -234,6 +236,7 @@ a_damaged_lexicon_object_is_refused_whole :: proc(t: ^testing.T) {
 		_, bad := lexicon_of(fixture.table, fixture.state, 1, kernel)
 		testing.expect_value(t, bad, pr.Lexicon_Refusal.Store_Damaged)
 	}
+
 	// The object whole again: the lexicon reads.
 	object^ = saved^
 	fixture_restart(fixture)
@@ -245,10 +248,10 @@ a_damaged_lexicon_object_is_refused_whole :: proc(t: ^testing.T) {
 the_recipe_of_a_lexicon_names_each_pin :: proc(t: ^testing.T) {
 	fixture := fixture_make(t)
 	defer fixture_free(fixture)
-	kernel := transmute([]u8)string("kernel")
-	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
+	kernel := transmute([]u8) string("kernel")
+	spec   := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(spec)
-	spec^ = {}
+	spec^    = {}
 	refusal := inputs_recipe(fixture.table, fixture.state, 1, kernel, spec)
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
 	testing.expect(t, spec.builder_hash == pr.inputs_tree_builder_hash())
@@ -260,22 +263,22 @@ the_recipe_of_a_lexicon_names_each_pin :: proc(t: ^testing.T) {
 
 	// A moved pin gives another recipe; moving it back gives the first one.
 	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
-	update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8)string("odin"), store_hash(9), old_text[:], new_text[:])
+	update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8) string("odin"), store_hash(9), old_text[:], new_text[:])
 	inputs_recipe(fixture.table, fixture.state, 1, kernel, spec)
 	moved, _ := pr.recipe_hash(spec)
 	testing.expect(t, moved != first, "a moved pin changes the recipe")
-	update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8)string("odin"), store_hash(4), old_text[:], new_text[:])
+	update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8) string("odin"), store_hash(4), old_text[:], new_text[:])
 	inputs_recipe(fixture.table, fixture.state, 1, kernel, spec)
 	back, _ := pr.recipe_hash(spec)
 	testing.expect(t, back == first, "the recipe of the same pins has the same hash")
 
 	// A lexicon with no pin has no input to build, and an unknown lexicon
 	// has no recipe.
-	_, empty := load_lexicon(fixture.table, fixture.state, 1, transmute([]u8)string("empty"), fixture.evaluation[:fixture.evaluation_length], nil)
+	_, empty := load_lexicon(fixture.table, fixture.state, 1, transmute([]u8) string("empty"), fixture.evaluation[:fixture.evaluation_length], nil)
 	testing.expect_value(t, empty, pr.Lexicon_Refusal.None)
-	no_pin := inputs_recipe(fixture.table, fixture.state, 1, transmute([]u8)string("empty"), spec)
+	no_pin := inputs_recipe(fixture.table, fixture.state, 1, transmute([]u8) string("empty"), spec)
 	testing.expect_value(t, no_pin, pr.Lexicon_Refusal.Pin_Not_Found)
-	unknown := inputs_recipe(fixture.table, fixture.state, 1, transmute([]u8)string("absent"), spec)
+	unknown := inputs_recipe(fixture.table, fixture.state, 1, transmute([]u8) string("absent"), spec)
 	testing.expect_value(t, unknown, pr.Lexicon_Refusal.Unknown_Lexicon)
 }
 
@@ -284,7 +287,7 @@ an_invalid_lexicon_or_pins_lex_writes_nothing :: proc(t: ^testing.T) {
 	fixture := fixture_make(t)
 	defer fixture_free(fixture)
 	writes := fixture.store.writes
-	other := transmute([]u8)string("other")
+	other  := transmute([]u8) string("other")
 	_, bad_evaluation := load_lexicon(fixture.table, fixture.state, 1, other, fixture.evaluation[:10], nil)
 	testing.expect_value(t, bad_evaluation, pr.Lexicon_Refusal.Bad_Evaluation)
 	// Texts of pins.lex that the evaluation refuses, or whose value is not
@@ -304,6 +307,7 @@ an_invalid_lexicon_or_pins_lex_writes_nothing :: proc(t: ^testing.T) {
 		{"[]", .Not_A_Record},
 	]
 	eval_buf: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+
 	for item in bad_pins {
 		problem: lexicon_pins.Pins_Problem
 		_, refusal := load_lexicon(fixture.table, fixture.state, 1, other, fixture.evaluation[:fixture.evaluation_length], store_test_pins_evaluation(item.text, eval_buf[:]), &problem)
@@ -311,15 +315,18 @@ an_invalid_lexicon_or_pins_lex_writes_nothing :: proc(t: ^testing.T) {
 		if item.refusal == .Evaluation_Refused {
 			testing.expect(t, problem.line == 1 && problem.column > 0, "the refusal has its place")
 		}
-		_, refusal = load_lexicon(fixture.table, fixture.state, 1, other, fixture.evaluation[:fixture.evaluation_length], transmute([]u8)item.text, &problem)
+		_, refusal = load_lexicon(fixture.table, fixture.state, 1, other, fixture.evaluation[:fixture.evaluation_length], transmute([]u8) item.text, &problem)
 		testing.expect(t, refusal == .Pins_Refused && problem.refusal == .Output_Not_Read, item.text)
 	}
+
 	long_raw := ([^]u8)(_rt.heap_alloc(MAX_LEXICON_EVALUATION_BYTES + 1))
 	defer _rt.heap_free(long_raw)
 	long_evaluation := long_raw[:MAX_LEXICON_EVALUATION_BYTES + 1]
+
 	for &b in long_evaluation {
 		b = 0
 	}
+
 	_, too_long := load_lexicon(fixture.table, fixture.state, 1, other, long_evaluation, nil)
 	testing.expect_value(t, too_long, pr.Lexicon_Refusal.Bad_Evaluation)
 	testing.expect_value(t, fixture.store.writes, writes)

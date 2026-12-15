@@ -44,26 +44,30 @@ test_processor :: proc(t: ^testing.T) {
 		"%macro M 0", "%assign n 0\n%rep 2", "dd AP(missing)", "db 256",
 		"%assign n 0\n%rep 2\ndb n\n%assign n n + 2\n%endrep",
 	]
+
 	for instruction in bad {
-		parts := [2]string{fixture, instruction}
+		parts       := [2]string {fixture, instruction}
 		source, err := strings.join(parts[:], "", memory.arena_allocator(&arena))
 		if !testing.expect(t, err == .None, "build the test source") do return
 		code, issue := assembler.assemble(source, memory.arena_allocator(&arena))
 		testing.expectf(t, len(code) == 0 && len(issue) > 0, "refuse {}", instruction)
 	}
+
 	first, issue := assembler.assemble(fixture, memory.arena_allocator(&arena))
 	if !testing.expect(t, len(issue) == 0, "assemble the caller") do return
 	second, problem := assembler.assemble(interrupt, memory.arena_allocator(&arena))
 	if !testing.expect(t, len(problem) == 0, "assemble the interrupt entry") do return
-	for size in 0 ..< len(first) {
+
+	for size in 0..<len(first) {
 		mark := memory.arena_mark(&arena)
-		output, reason := linker.link([][]u8{first[:size], second}, "entry", memory.arena_allocator(&arena))
+		output, reason := linker.link([][]u8 {first[:size], second}, "entry", memory.arena_allocator(&arena))
 		testing.expect(t, len(output) == 0 && len(reason) > 0, "refuse a truncated ELF object")
 		memory.arena_reset(&arena, mark)
 	}
-	duplicate, refusal := linker.link([][]u8{first, first}, "entry", memory.arena_allocator(&arena))
+
+	duplicate, refusal := linker.link([][]u8 {first, first}, "entry", memory.arena_allocator(&arena))
 	testing.expect(t, len(duplicate) == 0 && len(refusal) > 0, "refuse two kernel entries")
-	module, reason := linker.link([][]u8{first, second}, "entry", memory.arena_allocator(&arena))
+	module, reason := linker.link([][]u8 {first, second}, "entry", memory.arena_allocator(&arena))
 	testing.expectf(t, len(module) > 0 && len(reason) == 0, "resolve an external call: {}", reason)
 	testing.expect(t, first[64] == 0xe8 && first[65] == 0, "leave the original displacement untouched")
 }
@@ -74,33 +78,35 @@ test_image_proof :: proc(t: ^testing.T) {
 	defer os.arena_release(arena)
 	seed: ed25519.Seed
 	proof: boot_image.Proof
-	kernel := u8.[1, 2]
-	data := u8.[3, 4]
-	modules := [1]boot_image.Boot_Image_File{{name = "root", data = data[:]}}
+	kernel  := u8.[1, 2]
+	data    := u8.[3, 4]
+	modules := [1]boot_image.Boot_Image_File {{name = "root", data = data[:]}}
 	reference, signed := boot_image.encode(&arena, kernel[:], modules[:], nil, &proof, &seed)
 	if !testing.expect(t, signed, "sign the reference") do return
 	assembly, assembled := boot_image.assemble(&arena, kernel[:], modules[:])
 	if !testing.expect(t, assembled, "assemble the unsigned files") do return
-	for bytes in ([2][]u8{assembly.description, assembly.image}) {
-		bytes[len(bytes)-1] = 255 - bytes[len(bytes)-1]
-		result, allowed := boot_image.sign_assembly(&arena, kernel[:], modules[:], assembly, seed)
+
+	for bytes in ([2][]u8 { assembly.description, assembly.image }) {
+		bytes[len(bytes) - 1] = 255 - bytes[len(bytes) - 1]
+		result, allowed      := boot_image.sign_assembly(&arena, kernel[:], modules[:], assembly, seed)
 		testing.expect(t, !allowed && len(result) == 0, "refuse an altered recipe output")
-		bytes[len(bytes)-1] = 255 - bytes[len(bytes)-1]
+		bytes[len(bytes) - 1] = 255 - bytes[len(bytes) - 1]
 	}
+
 	assembly.image[256] = 1
 	_, padded := boot_image.sign_assembly(&arena, kernel[:], modules[:], assembly, seed)
 	testing.expect(t, !padded, "refuse nonzero page padding")
 	assembly.image[256] = 0
-	kernel[0] += 1
+	kernel[0]   += 1
 	_, replaced := boot_image.sign_assembly(&arena, kernel[:], modules[:], assembly, seed)
 	testing.expect(t, !replaced, "refuse an assembly for another kernel")
-	kernel[0] -= 1
+	kernel[0]     -= 1
 	sealed, valid := boot_image.sign_assembly(&arena, kernel[:], modules[:], assembly, seed)
-	testing.expect(t, valid && transmute(string)sealed == transmute(string)reference, "seal the verified assembly")
+	testing.expect(t, valid && transmute(string) sealed == transmute(string) reference, "seal the verified assembly")
 	data[0] += 1
 	refused, accepted := boot_image.encode(&arena, kernel[:], modules[:], nil, &proof)
 	testing.expect(t, !accepted && len(refused) == 0, "refuse a changed module")
-	data[0] -= 1
+	data[0]    -= 1
 	actual, ok := boot_image.encode(&arena, kernel[:], modules[:], nil, &proof)
-	testing.expect(t, ok && transmute(string)actual == transmute(string)reference, "reproduce the signed image from the public proof")
+	testing.expect(t, ok && transmute(string) actual == transmute(string) reference, "reproduce the signed image from the public proof")
 }

@@ -41,7 +41,7 @@ keyboard_delivery :: proc(t: ^testing.T) {
 	// A PS/2 prefix crosses a USB press. Only PS/2 receives the prefix.
 	testing.expect(t, ring.push(&usb.commands, key_event(20, .Pressed)))
 	testing.expect(t, ring.push(&usb.commands, key_event(20, .Released)))
-	status := u8(ps2_controller.STATUS_OUTPUT_FULL)
+	status        := u8(ps2_controller.STATUS_OUTPUT_FULL)
 	source, ready := next_keyboard(&usb, status, .Usb)
 	testing.expect(t, ready && source == .Ps2)
 	keyboard_byte(0xe0, choice, 0)
@@ -74,7 +74,9 @@ keyboard_delivery :: proc(t: ^testing.T) {
 	keyboard_byte(0xaa, choice, 0)
 	usb_key(key_event(20, .Pressed), choice, 0)
 	usb_key(key_event(229, .Released), choice, 0)
-	for _ in 0 ..< 3 do expect_key(t, 0x2a, 0, true, display.MODIFIER_SHIFT)
+
+	for _ in 0..<3 do expect_key(t, 0x2a, 0, true, display.MODIFIER_SHIFT)
+
 	expect_key(t, 0x36, 0, true, display.MODIFIER_SHIFT)
 	expect_key(t, 0x2a, 0, false, display.MODIFIER_SHIFT)
 	expect_key(t, 0x2a, 0, false, display.MODIFIER_SHIFT)
@@ -111,13 +113,17 @@ keyboard_delivery :: proc(t: ^testing.T) {
 	// A release acquired just before the threshold waits past it.
 	usb_key(key_event(5, .Pressed, 2 * now), choice, 2 * now)
 	testing.expect(t, ring.push(&usb.commands, key_event(5, .Released, 3 * now - 1)))
-	for _ in 0 ..< ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
+
+	for _ in 0..<ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
+
 	testing.expect_value(t, usb_deliver(&usb, choice, 3 * now - 1), u32(2))
 	testing.expect_value(t, ring.count(&usb.commands), u32(1))
-	for _ in 0 ..< ring.CAPACITY {
+
+	for _ in 0..<ring.CAPACITY {
 		_, got := ring.pop(&output.commands)
 		testing.expect(t, got)
 	}
+
 	testing.expect_value(t, usb_deliver(&usb, choice, 4 * now), u32(0))
 	testing.expect(t, ring.empty(&usb.commands) && ring.empty(&output.commands))
 
@@ -128,7 +134,7 @@ keyboard_delivery :: proc(t: ^testing.T) {
 	controller_resume(&controller_clock, 3 * now)
 	keyboard_byte(0xb0, choice, 4 * now - 1)
 	testing.expect(t, ring.empty(&output.commands))
-	controller_clock = {}
+	controller_clock    = {}
 	choice.slow_keys_ms = .Off
 
 	// A slow release after a dead key needs three records in one turn.
@@ -138,20 +144,25 @@ keyboard_delivery :: proc(t: ^testing.T) {
 	usb_key(key_event(5, .Pressed), choice, 0)
 	testing.expect(t, ring.empty(&output.commands))
 	testing.expect(t, ring.push(&usb.commands, key_event(5, .Released, now)))
-	for _ in 0 ..< ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
-	for _ in 0 ..< 3 {
+
+	for _ in 0..<ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
+
+	for _ in 0..<3 {
 		testing.expect_value(t, usb_deliver(&usb, choice, now), u32(3))
 		testing.expect_value(t, ring.count(&usb.commands), u32(1))
 		_, got := ring.pop(&output.commands)
 		testing.expect(t, got)
 	}
+
 	testing.expect_value(t, usb_deliver(&usb, choice, now), u32(0))
 	testing.expect(t, ring.empty(&usb.commands))
 	testing.expect(t, ring.full(&output.commands))
-	for _ in 0 ..< ring.CAPACITY - 3 {
+
+	for _ in 0..<ring.CAPACITY - 3 {
 		record, got := ring.pop(&output.commands)
 		testing.expect(t, got && record.kind == 0)
 	}
+
 	expect_key(t, 0x30, '^', true, 0)
 	expect_key(t, 0x30, 'b', true, 0)
 	expect_key(t, 0x30, 'b', false, 0)
@@ -169,11 +180,12 @@ mouse_delivery :: proc(t: ^testing.T) {
 	defer output = {}
 	defer pointer_buttons = {}
 	choice := settings.choice_default()
-	choice.primary_button = .Right
-	choice.pointer_speed = .Very_Fast
+	choice.primary_button   = .Right
+	choice.pointer_speed    = .Very_Fast
 	choice.scroll_direction = .Classic
-	mouse := u32(usb_hid.Hid_Device_Kind.Boot_Mouse)
-	bad_records := [2]ring.Record{{kind = max(u32)}, {kind = mouse, values = {0 = 1, 1 = 256}}}
+	mouse       := u32(usb_hid.Hid_Device_Kind.Boot_Mouse)
+	bad_records := [2]ring.Record {{kind = max(u32)}, {kind = mouse, values = {0 = 1, 1 = 256}}}
+
 	for bad in bad_records {
 		testing.expect(t, ring.push(&usb.commands, bad))
 		testing.expect_value(t, usb_deliver(&usb, choice, 0), u32(0))
@@ -183,18 +195,22 @@ mouse_delivery :: proc(t: ^testing.T) {
 	testing.expect(t, ring.push(&usb.commands, {kind = mouse, values = {0 = 1, 1 = 128, 2 = 127, 3 = 255}}))
 	testing.expect(t, ring.push(&usb.commands, key_event(4, .Pressed)))
 	testing.expect(t, ring.push(&usb.commands, {kind = mouse}))
-	for _ in 0 ..< ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
-	for remaining in 0 ..< 3 {
+
+	for _ in 0..<ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
+
+	for remaining in 0..<3 {
 		testing.expect_value(t, usb_deliver(&usb, choice, 0), u32(1))
 		testing.expect_value(t, ring.count(&usb.commands), u32(3 - remaining))
 		_, got := ring.pop(&output.commands)
 		testing.expect(t, got)
 		testing.expect_value(t, usb_deliver(&usb, choice, 0), u32(0))
 	}
-	for _ in 0 ..< ring.CAPACITY - 3 {
+
+	for _ in 0..<ring.CAPACITY - 3 {
 		_, got := ring.pop(&output.commands)
 		testing.expect(t, got)
 	}
+
 	press, got := ring.pop(&output.commands)
 	testing.expect(t, got && press.kind == u32(display.Input.Pointer))
 	testing.expect_value(t, i64(press.values[0]), i64(-256))
@@ -212,11 +228,13 @@ mouse_delivery :: proc(t: ^testing.T) {
 	testing.expect(t, pointer_send(.Ps2, pointer_record({buttons = 1})))
 	testing.expect(t, pointer_send(.Usb, pointer_record({})))
 	testing.expect(t, pointer_send(.Ps2, pointer_record({})))
-	expected := [5]u64{1, 1, 1, 1, 0}
+	expected := [5]u64 {1, 1, 1, 1, 0}
+
 	for buttons in expected {
 		event, received := ring.pop(&output.commands)
 		testing.expect(t, received && event.values[2] == buttons)
 	}
+
 	testing.expect(t, ring.empty(&usb.commands) && ring.empty(&output.commands))
 }
 
@@ -237,17 +255,21 @@ held_key_delivery :: proc(t: ^testing.T) {
 	testing.expect(t, repeat_step(choice, 220 * MS - 1) == 0 && ring.empty(&output.commands))
 	testing.expect(t, repeat_step(choice, 220 * MS) == 0)
 	expect_key(t, 0x1e, 'a', true, 0)
-	for _ in 0 ..< ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
+
+	for _ in 0..<ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
+
 	testing.expect(t, repeat_step(choice, 240 * MS) == 1)
-	for _ in 0 ..< ring.CAPACITY {
+
+	for _ in 0..<ring.CAPACITY {
 		_, got := ring.pop(&output.commands)
 		testing.expect(t, got)
 	}
+
 	testing.expect(t, repeat_step(choice, 999 * MS) == 0)
 	expect_key(t, 0x1e, 'a', true, 0)
 	testing.expect(t, repeat_step(choice, 999 * MS) == 0 && ring.empty(&output.commands))
 	choice.repeat_delay = 500
-	choice.repeat_rate = 40
+	choice.repeat_rate  = 40
 	usb_key(key_event(4, .Pressed), choice, 1000 * MS)
 	expect_key(t, 0x1e, 'a', true, 0)
 	keyboard_byte(0x9e, choice, 1000 * MS)

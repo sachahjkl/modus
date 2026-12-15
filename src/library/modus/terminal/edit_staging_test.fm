@@ -20,18 +20,23 @@ edit_staging_keeps_the_parts_in_order_and_cuts_past_the_limit :: proc(t: ^testin
 	defer _rt.heap_free(text)
 	part := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(RUN_LIMIT)))[:int(RUN_LIMIT)]
 	defer _rt.heap_free(raw_data(part))
+
 	for &b in part {
 		b = 'a'
 	}
-	for _ in 0 ..< EDIT_TEXT_LIMIT / RUN_LIMIT - 1 {
+
+	for _ in 0..<EDIT_TEXT_LIMIT / RUN_LIMIT - 1 {
 		edit_part_keep(staging, part, nil)
 	}
+
 	// The last record: an é across the limit.
 	last := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(RUN_LIMIT + 1)))[:int(RUN_LIMIT + 1)]
 	defer _rt.heap_free(raw_data(last))
+
 	for &b in last {
 		b = 'b'
 	}
+
 	last[RUN_LIMIT - 1], last[RUN_LIMIT] = 0xC3, 0xA9
 	length := edit_staging_end(staging, last[:RUN_LIMIT - 1], last[RUN_LIMIT - 1:], text)
 	testing.expect_value(t, length, EDIT_TEXT_LIMIT - 1)
@@ -40,21 +45,22 @@ edit_staging_keeps_the_parts_in_order_and_cuts_past_the_limit :: proc(t: ^testin
 	testing.expect(t, !staging.cut)
 
 	// One part more than the limit: the bytes past it are not kept.
-	for _ in 0 ..< EDIT_TEXT_LIMIT / RUN_LIMIT + 1 {
+	for _ in 0..<EDIT_TEXT_LIMIT / RUN_LIMIT + 1 {
 		edit_part_keep(staging, part, nil)
 	}
+
 	testing.expect_value(t, staging.length, EDIT_TEXT_LIMIT)
 	testing.expect(t, staging.cut)
 	testing.expect_value(t, edit_staging_end(staging, nil, nil, text), EDIT_TEXT_LIMIT)
 
 	// No part: the text of the Edit record alone; then parts in order.
 	testing.expect_value(t, edit_staging_end(staging, nil, nil, text), 0)
-	edit_part_keep(staging, transmute([]u8)string("> one "), transmute([]u8)string("two "))
-	length = edit_staging_end(staging, transmute([]u8)string("three"), nil, text)
+	edit_part_keep(staging, transmute([]u8) string("> one "), transmute([]u8) string("two "))
+	length = edit_staging_end(staging, transmute([]u8) string("three"), nil, text)
 	testing.expect_value(t, string(text[:length]), "> one two three")
 	// A damaged length from the memory of the reader is brought back.
 	staging.length = -5
-	edit_part_keep(staging, transmute([]u8)string("x"), nil)
+	edit_part_keep(staging, transmute([]u8) string("x"), nil)
 	testing.expect_value(t, staging.length, 1)
 }
 

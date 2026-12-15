@@ -40,10 +40,10 @@ add :: #force_inline proc "contextless" (sum: ^Weighted_Sum, weight: u32, key: i
 	product := i64(weight) * clamp(key, -KEY_LIMIT, KEY_LIMIT)
 	// The shift keeps the sign in the high part; the low part is the 32
 	// bits under it, from 0 to 2^32 - 1, so the two give back the product.
-	sum.high += product >> 32
-	sum.low += u64(product) & 0xFFFF_FFFF
-	sum.high += i64(sum.low >> 32)
-	sum.low &= 0xFFFF_FFFF
+	sum.high    += product >> 32
+	sum.low     += u64(product) & 0xFFFF_FFFF
+	sum.high    += i64(sum.low >> 32)
+	sum.low     &= 0xFFFF_FFFF
 	sum.weights += u64(weight)
 }
 
@@ -60,10 +60,10 @@ mean :: proc "contextless" (sum: Weighted_Sum) -> i64 {
 	divisor := i64(sum.weights)
 	// The high part rounded down, with a remainder from 0 to divisor - 1.
 	quotient_high := sum.high / divisor
-	remainder := sum.high - quotient_high * divisor
+	remainder     := sum.high - quotient_high * divisor
 	if remainder < 0 {
 		quotient_high -= 1
-		remainder += divisor
+		remainder     += divisor
 	}
 	// remainder * 2^32 + low is below 2^58: one division of 64 bits.
 	rest := (u64(remainder) << 32) | sum.low

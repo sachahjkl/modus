@@ -20,8 +20,8 @@ DARK_FROM_SECOND :: 19 * 3_600 // 19:00 of the local time: the dark appearance s
 
 // A moment as the date page gives it.
 Moment :: struct {
-	known:               bool, // The system has a date. If not, the other fields mean nothing.
-	milliseconds:        i64, // Milliseconds since 1970-01-01 00:00:00 UTC.
+	known:        bool, // The system has a date. If not, the other fields mean nothing.
+	milliseconds: i64, // Milliseconds since 1970-01-01 00:00:00 UTC.
 	zone_offset_seconds: i64, // The time zone of the principal: the local time is the time of UTC and this.
 }
 
@@ -42,7 +42,7 @@ moment_of :: proc "contextless" (page: ^date.Page, system_milliseconds: u64) -> 
 @(private)
 floor_modulo :: proc "contextless" (number, divisor: i64) -> i64 {
 	rest := number % divisor
-	return rest < 0 ? rest + divisor : rest
+	return rest < 0 ?rest + divisor: rest
 }
 
 // local_second_of_day gives the second of the local day of a moment that
@@ -67,7 +67,7 @@ in_force_of :: proc "contextless" (setting: settings.Appearance, moment: Moment)
 		return .Dark
 	}
 	second := local_second_of_day(moment)
-	return second >= LIGHT_FROM_SECOND && second < DARK_FROM_SECOND ? .Light : .Dark
+	return second >= LIGHT_FROM_SECOND && second < DARK_FROM_SECOND ? .Light: .Dark
 }
 
 // next_edge gives the date, in milliseconds since 1970, of the next edge of
@@ -96,7 +96,7 @@ SENTENCE_DATE :: " s, at "
 // fit ends with its cut mark, never cut in silence.
 @(private)
 part :: proc "contextless" (writer: ^sentence.Writer, text: string) {
-	sentence.write_bytes(writer, transmute([]u8)text)
+	sentence.write_bytes(writer, transmute([]u8) text)
 }
 
 @(private)
@@ -121,7 +121,7 @@ decimal :: proc "contextless" (writer: ^sentence.Writer, number: i64, least_digi
 // The date is in seconds of UTC; the modus tool checks it against the
 // clock that it gave the machine, then calls in_force_of over it.
 sentence_write :: proc "contextless" (buffer: []u8, setting: settings.Appearance, moment: Moment) -> string {
-	writer := sentence.Writer{buffer = buffer}
+	writer   := sentence.Writer {buffer = buffer}
 	in_force := in_force_of(setting, moment)
 	part(&writer, SENTENCE_START)
 	part(&writer, settings.appearance_in_force_names[in_force])

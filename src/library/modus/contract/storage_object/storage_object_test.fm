@@ -12,7 +12,7 @@ _ft :: #import "std:testing"
 
 @(private = "file")
 sample_hash :: proc(seed: u8) -> blake3.Hash {
-	data := [4]u8{seed, seed ~ 0x5A, seed + 1, seed + 7}
+	data := [4]u8 {seed, seed ~ 0x5A, seed + 1, seed + 7}
 	return blake3.hash(data[:])
 }
 
@@ -24,6 +24,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		got, ok := wire_kind_of_word(u64(member))
 		testing.expect(t, ok && got == member)
 	}
+
 	for bad in (u64.[0, 7, 255, max(u64)]) {
 		_, ok := wire_kind_of_word(bad)
 		testing.expect(t, !ok)
@@ -35,6 +36,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		outcome, kind := map_object_result_outcome(member)
 		testing.expect(t, kind in call_outcome.KINDS_OF[outcome])
 	}
+
 	for bad in (u64.[8, 99, max(u64)]) {
 		_, ok := map_object_result_of_word(bad)
 		testing.expect(t, !ok)
@@ -51,6 +53,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		got, ok := wire_problem_of_word(u64(member))
 		testing.expect(t, ok && got == member)
 	}
+
 	_, bad_wp := wire_problem_of_word(99)
 	testing.expect(t, !bad_wp)
 }
@@ -61,7 +64,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 @(test)
 map_object_request_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	req := Map_Object_Request {
-		path               = "pointer_themes/posy",
+		path = "pointer_themes/posy",
 		has_expected_hash  = true,
 		expected_hash      = sample_hash(1),
 		ambiguity_capacity = 8,
@@ -79,13 +82,13 @@ map_object_request_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, decoded.ambiguity_capacity, u32(8))
 
 	// Truncation at every prefix length from 0 ..< n is refused.
-	for cut in 0 ..< n {
+	for cut in 0..<n {
 		_, cprob := map_object_request_decode(buf[:cut])
 		testing.expect_value(t, cprob, Wire_Problem.Truncated)
 	}
 
 	// Trailing garbage byte is refused.
-	buf[n] = 0
+	buf[n]    = 0
 	_, tprob := map_object_request_decode(buf[:n + 1])
 	testing.expect_value(t, tprob, Wire_Problem.Trailing_Bytes)
 
@@ -94,22 +97,22 @@ map_object_request_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	mut: [256]u8
 	copy(mut[:n], buf[:n])
 	mut[0] = 'X'
-	_, p := map_object_request_decode(mut[:n])
+	_, p  := map_object_request_decode(mut[:n])
 	testing.expect_value(t, p, Wire_Problem.Non_Zero_Reserved)
 
 	copy(mut[:n], buf[:n])
 	mut[7] = 0xFF
-	_, p = map_object_request_decode(mut[:n])
+	_, p   = map_object_request_decode(mut[:n])
 	testing.expect_value(t, p, Wire_Problem.Non_Zero_Reserved)
 
 	copy(mut[:n], buf[:n])
 	mut[8] = u8(Wire_Kind.Pin_Request)
-	_, p = map_object_request_decode(mut[:n])
+	_, p   = map_object_request_decode(mut[:n])
 	testing.expect_value(t, p, Wire_Problem.Bad_Kind)
 
 	copy(mut[:n], buf[:n])
 	mut[9] = 1
-	_, p = map_object_request_decode(mut[:n])
+	_, p   = map_object_request_decode(mut[:n])
 	testing.expect_value(t, p, Wire_Problem.Non_Zero_Reserved)
 
 	copy(mut[:n], buf[:n])
@@ -144,11 +147,12 @@ map_object_request_roundtrip_and_refusals :: proc(t: ^testing.T) {
 		_, bp := map_object_request_encode({path = bad_path}, buf[:])
 		testing.expect_value(t, bp, Wire_Problem.Invalid_Path)
 	}
+
 	_, cap_p := map_object_request_encode({path = "fonts/a", ambiguity_capacity = AMBIGUITY_RECORD_LIMIT + 1}, buf[:])
 	testing.expect_value(t, cap_p, Wire_Problem.Count_Exceeds_Limit)
 
 	// Buffer too small leaves output untouched.
-	small := [16]u8{0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}
+	small := [16]u8 {0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}
 	_, sp := map_object_request_encode({path = "fonts/a"}, small[:])
 	testing.expect_value(t, sp, Wire_Problem.Buffer_Too_Small)
 	testing.expect_value(t, small[0], u8(0xAA))
@@ -172,7 +176,7 @@ map_object_answer_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec, mapped)
 
 	// Ambiguous answer requires ambiguity_total >= 2 and zero size/hash.
-	amb := Map_Object_Answer{result = .Ambiguous, ambiguity_total = 3}
+	amb := Map_Object_Answer {result = .Ambiguous, ambiguity_total = 3}
 	n, p = map_object_answer_encode(amb, buf[:])
 	testing.expect_value(t, p, Wire_Problem.None)
 	dec, dp = map_object_answer_decode(buf[:n])
@@ -182,7 +186,7 @@ map_object_answer_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, bad_amb, Wire_Problem.Invalid_State)
 
 	// Path_Refused requires non-None path_problem.
-	pr := Map_Object_Answer{result = .Path_Refused, path_problem = .Dot_Segment}
+	pr  := Map_Object_Answer {result = .Path_Refused, path_problem = .Dot_Segment}
 	n, p = map_object_answer_encode(pr, buf[:])
 	testing.expect_value(t, p, Wire_Problem.None)
 	dec, dp = map_object_answer_decode(buf[:n])
@@ -195,12 +199,12 @@ map_object_answer_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	mut: [128]u8
 	copy(mut[:MAP_OBJECT_ANSWER_SIZE], buf[:MAP_OBJECT_ANSWER_SIZE])
 	mut[12] = 99
-	_, dp = map_object_answer_decode(mut[:MAP_OBJECT_ANSWER_SIZE])
+	_, dp   = map_object_answer_decode(mut[:MAP_OBJECT_ANSWER_SIZE])
 	testing.expect_value(t, dp, Wire_Problem.Bad_Enum)
 
 	copy(mut[:MAP_OBJECT_ANSWER_SIZE], buf[:MAP_OBJECT_ANSWER_SIZE])
 	mut[13] = 99
-	_, dp = map_object_answer_decode(mut[:MAP_OBJECT_ANSWER_SIZE])
+	_, dp   = map_object_answer_decode(mut[:MAP_OBJECT_ANSWER_SIZE])
 	testing.expect_value(t, dp, Wire_Problem.Bad_Enum)
 
 	copy(mut[:MAP_OBJECT_ANSWER_SIZE], buf[:MAP_OBJECT_ANSWER_SIZE])
@@ -224,7 +228,7 @@ map_object_answer_roundtrip_and_refusals :: proc(t: ^testing.T) {
 // records without mutating out.
 @(test)
 ambiguity_table_roundtrip_and_refusals :: proc(t: ^testing.T) {
-	entries := Ambiguity_Entry .[
+	entries := Ambiguity_Entry.[
 		{grant_index = 0, tree_name = "system_themes", path = "default", size = 4096, hash = sample_hash(10)},
 		{grant_index = 2, tree_name = "principal_themes", path = "default", size = 8192, hash = sample_hash(11)},
 	]
@@ -252,8 +256,9 @@ ambiguity_table_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect(t, dp == .None && total == 3 && count == 2 && written == 1)
 
 	// Truncation at every byte refuses and leaves sentinel out untouched.
-	sentinel := [1]Ambiguity_Entry{{grant_index = 777}}
-	for cut in 0 ..< n {
+	sentinel := [1]Ambiguity_Entry {{grant_index = 777}}
+
+	for cut in 0..<n {
 		_, _, _, cp := ambiguity_table_decode(buf[:cut], sentinel[:])
 		testing.expect_value(t, cp, Wire_Problem.Truncated)
 		testing.expect_value(t, sentinel[0].grant_index, u32(777))
@@ -264,12 +269,12 @@ ambiguity_table_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, tp, Wire_Problem.Trailing_Bytes)
 
 	// Invalid tree_name (contains '/') or invalid path ('..') refused.
-	bad_tree := [1]Ambiguity_Entry{{grant_index = 0, tree_name = "bad/name", path = "a", size = 1, hash = sample_hash(1)}}
-	_, ep := ambiguity_table_encode(2, bad_tree[:], buf[:])
+	bad_tree := [1]Ambiguity_Entry {{grant_index = 0, tree_name = "bad/name", path = "a", size = 1, hash = sample_hash(1)}}
+	_, ep    := ambiguity_table_encode(2, bad_tree[:], buf[:])
 	testing.expect_value(t, ep, Wire_Problem.Invalid_Text)
 
-	bad_path := [1]Ambiguity_Entry{{grant_index = 0, tree_name = "ok", path = "../a", size = 1, hash = sample_hash(1)}}
-	_, ep = ambiguity_table_encode(2, bad_path[:], buf[:])
+	bad_path := [1]Ambiguity_Entry {{grant_index = 0, tree_name = "ok", path = "../a", size = 1, hash = sample_hash(1)}}
+	_, ep     = ambiguity_table_encode(2, bad_path[:], buf[:])
 	testing.expect_value(t, ep, Wire_Problem.Invalid_Path)
 
 	// total_matches < 2 with non-empty entries refused.
@@ -282,7 +287,7 @@ ambiguity_table_roundtrip_and_refusals :: proc(t: ^testing.T) {
 // and trailing bytes.
 @(test)
 pin_and_list_pins_roundtrip_and_refusals :: proc(t: ^testing.T) {
-	req := Pin_Request{store_index = 19, hash = sample_hash(22)}
+	req := Pin_Request {store_index = 19, hash = sample_hash(22)}
 	pbuf: [64]u8
 	ubuf: [64]u8
 
@@ -319,7 +324,7 @@ pin_and_list_pins_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, mp, Wire_Problem.Trailing_Bytes)
 
 	// List_Pins_Answer round-trip and refusals.
-	records := Pin_Record .[
+	records := Pin_Record.[
 		{principal_id = 1, store_index = 4, pin_count = 3, hash = sample_hash(30)},
 		{principal_id = 2, store_index = 9, pin_count = 1, hash = sample_hash(31)},
 	]
@@ -338,13 +343,13 @@ pin_and_list_pins_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, out[1], records[1])
 
 	// Zero pin_count refused on encode AND decode.
-	bad_rec := [1]Pin_Record{{principal_id = 1, store_index = 4, pin_count = 0, hash = sample_hash(32)}}
-	_, bp := list_pins_answer_encode(1, bad_rec[:], lbuf[:])
+	bad_rec := [1]Pin_Record {{principal_id = 1, store_index = 4, pin_count = 0, hash = sample_hash(32)}}
+	_, bp   := list_pins_answer_encode(1, bad_rec[:], lbuf[:])
 	testing.expect_value(t, bp, Wire_Problem.Invalid_State)
 
 	corrupt := lbuf
 	byte_order.write_u32_little_endian(corrupt[:], LIST_PINS_HEADER_SIZE + PIN_RECORD_SIZE + 12, 0)
-	sentinel := [1]Pin_Record{{principal_id = 999}}
+	sentinel    := [1]Pin_Record {{principal_id = 999}}
 	_, _, _, cp := list_pins_answer_decode(corrupt[:ln], sentinel[:])
 	testing.expect_value(t, cp, Wire_Problem.Invalid_State)
 	testing.expect_value(t, sentinel[0].principal_id, u64(999)) // untouched on refusal

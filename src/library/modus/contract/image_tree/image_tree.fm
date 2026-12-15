@@ -66,29 +66,29 @@ entry_kind_of_word :: proc "contextless" (word: u64) -> (kind: Entry_Kind, ok: b
 
 // Closed set of format validation and encoding refusals.
 Problem :: enum u8 {
-	None                 = 0,
-	Truncated            = 1, // Input or output buffer is smaller than required.
-	Trailing_Bytes       = 2, // Bytes follow the end of the name pool.
-	Bad_Magic            = 3, // Header magic is not the magic of the row Image_Tree.
-	Bad_Version          = 4, // Header version is not the version of the row Image_Tree.
-	Bad_Counts           = 5, // node_count is 0 or exceeds NODE_CAPACITY, or entry/name counts exceed bounds.
-	Bad_Node             = 6, // Node reserved word is non-zero, entry span mismatches, or parent mismatches.
-	Bad_Entry            = 7, // Entry reserved fields or Tree size/hash are non-zero.
-	Bad_Entry_Kind       = 8, // Entry kind byte names no Entry_Kind member.
-	Bad_Name_Offset      = 9, // Entry name_offset is not contiguous or overflows names_bytes.
-	Invalid_Name         = 10, // Entry name fails store.name_refusal.
-	Reserved_Name        = 11, // Entry names or targets a root-only boot or trust record.
-	Not_Sorted           = 12, // Sibling entries are not in strict UTF-8 byte order.
-	Duplicate_Name       = 13, // Two sibling entries share one name.
-	Cycle_Or_Order       = 14, // Child or parent index violates strict forward pre-order (cycle or backward link).
-	Orphan_Node          = 15, // A non-root node is not referenced by its parent.
-	Shared_Node          = 16, // Two Tree entries target the same child node.
-	Too_Deep             = 17, // Subtree depth exceeds store.OBJECT_PATH_DEPTH_LIMIT (32).
-	Invalid_Path         = 18, // An Object_Spec path failed store.object_path_validate.
-	Path_Conflict        = 19, // One path names both an object and a subtree.
-	Scratch_Too_Small    = 20, // Caller-supplied draft scratch slice cannot hold all nodes or entries.
+	None      = 0,
+	Truncated = 1, // Input or output buffer is smaller than required.
+	Trailing_Bytes  = 2, // Bytes follow the end of the name pool.
+	Bad_Magic       = 3, // Header magic is not the magic of the row Image_Tree.
+	Bad_Version     = 4, // Header version is not the version of the row Image_Tree.
+	Bad_Counts      = 5, // node_count is 0 or exceeds NODE_CAPACITY, or entry/name counts exceed bounds.
+	Bad_Node        = 6, // Node reserved word is non-zero, entry span mismatches, or parent mismatches.
+	Bad_Entry       = 7, // Entry reserved fields or Tree size/hash are non-zero.
+	Bad_Entry_Kind  = 8, // Entry kind byte names no Entry_Kind member.
+	Bad_Name_Offset = 9, // Entry name_offset is not contiguous or overflows names_bytes.
+	Invalid_Name    = 10, // Entry name fails store.name_refusal.
+	Reserved_Name   = 11, // Entry names or targets a root-only boot or trust record.
+	Not_Sorted      = 12, // Sibling entries are not in strict UTF-8 byte order.
+	Duplicate_Name  = 13, // Two sibling entries share one name.
+	Cycle_Or_Order  = 14, // Child or parent index violates strict forward pre-order (cycle or backward link).
+	Orphan_Node     = 15, // A non-root node is not referenced by its parent.
+	Shared_Node     = 16, // Two Tree entries target the same child node.
+	Too_Deep        = 17, // Subtree depth exceeds store.OBJECT_PATH_DEPTH_LIMIT (32).
+	Invalid_Path    = 18, // An Object_Spec path failed store.object_path_validate.
+	Path_Conflict   = 19, // One path names both an object and a subtree.
+	Scratch_Too_Small     = 20, // Caller-supplied draft scratch slice cannot hold all nodes or entries.
 	Resource_Out_Of_Range = 21, // image_entry_index is past the boot-image resource table.
-	Resource_Mismatch    = 22, // Object size or hash disagrees with the boot-image resource entry.
+	Resource_Mismatch     = 22, // Object size or hash disagrees with the boot-image resource entry.
 }
 
 // problem_of_word converts a transport word into a Problem member.
@@ -98,7 +98,7 @@ problem_of_word :: proc "contextless" (word: u64) -> (problem: Problem, ok: bool
 
 // Closed set of outcomes from path resolution against granted subtrees.
 Lookup_Problem :: enum u8 {
-	None             = 0, // Exact single object resolved (and matched expected hash if pinned).
+	None = 0, // Exact single object resolved (and matched expected hash if pinned).
 	Manifest_Invalid = 1, // Manifest bytes failed validate.
 	Bad_Path         = 2, // Path failed store.object_path_validate.
 	Not_Found        = 3, // No granted tree holds the path.
@@ -162,19 +162,19 @@ Build_Entry :: struct {
 
 // High-level object description for encode_from_objects.
 Object_Spec :: struct {
-	path:              string,
+	path: string,
 	image_entry_index: u32,
-	size:              u64,
-	hash:              blake3.Hash,
+	size: u64,
+	hash: blake3.Hash,
 }
 
 // Caller-supplied scratch structs for zero-allocation encode_from_objects.
 Draft_Node :: struct {
-	first_entry:       u32,
-	entry_count:       u32,
-	parent_node:       u32,
-	depth:             u8,
-	final_index:       u32,
+	first_entry: u32,
+	entry_count: u32,
+	parent_node: u32,
+	depth:       u8,
+	final_index: u32,
 	order_draft_index: u32,
 }
 
@@ -196,9 +196,9 @@ Subtree_Grant :: struct {
 // Decoded result of a single object lookup.
 Resolved_Object :: struct {
 	image_entry_index: u32,
-	size:              u64,
-	hash:              blake3.Hash,
-	grant_index:       int,
+	size:        u64,
+	hash:        blake3.Hash,
+	grant_index: int,
 }
 
 // One matching tree entry written into a caller-supplied ambiguity table.
@@ -206,8 +206,8 @@ Ambiguity_Match :: struct {
 	grant_index:       int,
 	tree_name:         string,
 	image_entry_index: u32,
-	size:              u64,
-	hash:              blake3.Hash,
+	size: u64,
+	hash: blake3.Hash,
 }
 
 // Decoded view of one entry returned when listing a node.
@@ -221,7 +221,7 @@ Listed_Entry :: struct {
 
 // Root-only boot and trust records that must never be exposed in the image tree.
 @(rodata)
-RESERVED_BOOT_RECORDS := string .[
+RESERVED_BOOT_RECORDS := string.[
 	system_description.RESOURCE_DESCRIPTION,
 	system_description.RESOURCE_SIGNATURE,
 	"start_list",
@@ -242,6 +242,7 @@ is_reserved_boot_record :: proc "contextless" (name: string) -> bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -249,11 +250,13 @@ is_reserved_boot_record :: proc "contextless" (name: string) -> bool {
 @(private = "file")
 compare_bytes :: proc "contextless" (left, right: string) -> int {
 	limit := min(len(left), len(right))
-	for index in 0 ..< limit {
+
+	for index in 0..<limit {
 		if left[index] != right[index] {
-			return left[index] < right[index] ? -1 : 1
+			return left[index] < right[index] ? - 1: 1
 		}
 	}
+
 	if len(left) < len(right) {
 		return -1
 	}
@@ -309,14 +312,16 @@ object_pages_total :: proc "contextless" (bytes: []u8, page_size: u64) -> u64 {
 		return 0
 	}
 	total := u64(0)
-	for entry_index in 0 ..< header.entry_count {
+
+	for entry_index in 0..<header.entry_count {
 		entry := read_entry(bytes, header.node_count, entry_index)
 		kind, kind_known := entry_kind_of_word(u64(entry.kind))
 		if !kind_known || kind != .Object {
 			continue
 		}
-		total += max(1, entry.size / page_size + (entry.size % page_size != 0 ? 1 : 0))
+		total += max(1, entry.size / page_size + (entry.size % page_size != 0 ?1: 0))
 	}
+
 	return total
 }
 
@@ -373,7 +378,7 @@ validate :: proc "contextless" (bytes: []u8) -> (header: Header, problem: Proble
 	referenced_child: [NODE_CAPACITY / 64]u64
 	node_depths: [NODE_CAPACITY]u8
 
-	running_entry: u32 = 0
+	running_entry: u32       = 0
 	running_name_offset: u32 = 0
 
 	for node_index: u32 = 0; node_index < header.node_count; node_index += 1 {
@@ -399,6 +404,7 @@ validate :: proc "contextless" (bytes: []u8) -> (header: Header, problem: Proble
 		}
 
 		previous_name := ""
+
 		for local_index: u32 = 0; local_index < node.entry_count; local_index += 1 {
 			entry := read_entry(bytes, header.node_count, node.first_entry + local_index)
 			if entry.reserved_u16 != 0 || entry.reserved_u32 != 0 {
@@ -462,6 +468,7 @@ validate :: proc "contextless" (bytes: []u8) -> (header: Header, problem: Proble
 			}
 			running_name_offset += u32(entry.name_length)
 		}
+
 		running_entry += node.entry_count
 	}
 
@@ -482,6 +489,7 @@ validate_against_resources :: proc "contextless" (bytes: []u8, resources: []info
 	if problem != .None {
 		return {}, problem
 	}
+
 	for entry_index: u32 = 0; entry_index < header.entry_count; entry_index += 1 {
 		entry := read_entry(bytes, header.node_count, entry_index)
 		kind := entry_kind_of_word(u64(entry.kind)) or {
@@ -503,6 +511,7 @@ validate_against_resources :: proc "contextless" (bytes: []u8, resources: []info
 			}
 		}
 	}
+
 	return header, .None
 }
 
@@ -515,7 +524,7 @@ encode_nodes :: proc "contextless" (nodes: []Build_Node, entries: []Build_Entry,
 	referenced_child: [NODE_CAPACITY / 64]u64
 	node_depths: [NODE_CAPACITY]u8
 	running_entry: u32 = 0
-	total_names: u64 = 0
+	total_names: u64   = 0
 
 	// Pass 1: validate every invariant before writing a single byte of output.
 	for node, raw_node_idx in nodes {
@@ -538,6 +547,7 @@ encode_nodes :: proc "contextless" (nodes: []Build_Node, entries: []Build_Entry,
 		}
 
 		previous_name := ""
+
 		for local_index: u32 = 0; local_index < node.entry_count; local_index += 1 {
 			entry := &entries[node.first_entry + local_index]
 			kind := entry_kind_of_word(u64(entry.kind)) or {
@@ -559,7 +569,7 @@ encode_nodes :: proc "contextless" (nodes: []Build_Node, entries: []Build_Entry,
 				}
 			}
 			previous_name = entry.name
-			total_names += u64(len(entry.name))
+			total_names  += u64(len(entry.name))
 			if total_names > NAMES_BYTES_LIMIT {
 				return 0, .Bad_Counts
 			}
@@ -588,8 +598,10 @@ encode_nodes :: proc "contextless" (nodes: []Build_Node, entries: []Build_Entry,
 				node_depths[child] = u8(child_depth)
 			}
 		}
+
 		running_entry += node.entry_count
 	}
+
 	if int(running_entry) != len(entries) {
 		return 0, .Bad_Node
 	}
@@ -604,7 +616,7 @@ encode_nodes :: proc "contextless" (nodes: []Build_Node, entries: []Build_Entry,
 
 	// Pass 2: emit canonical bytes.
 	header := Header {
-		format       = format_header.header_of(.Image_Tree),
+		format      = format_header.header_of(.Image_Tree),
 		node_count  = u32(len(nodes)),
 		entry_count = u32(len(entries)),
 		names_bytes = u32(total_names),
@@ -612,6 +624,7 @@ encode_nodes :: proc "contextless" (nodes: []Build_Node, entries: []Build_Entry,
 	intrinsics.mem_copy_non_overlapping(raw_data(output), &header, HEADER_SIZE)
 
 	nodes_start := HEADER_SIZE
+
 	for node, index in nodes {
 		record := Node_Record {
 			first_entry = node.first_entry,
@@ -622,9 +635,10 @@ encode_nodes :: proc "contextless" (nodes: []Build_Node, entries: []Build_Entry,
 		intrinsics.mem_copy_non_overlapping(raw_data(output[nodes_start + index * NODE_RECORD_SIZE:]), &record, NODE_RECORD_SIZE)
 	}
 
-	entries_start := nodes_start + len(nodes) * NODE_RECORD_SIZE
-	pool_start := entries_start + len(entries) * ENTRY_RECORD_SIZE
+	entries_start   := nodes_start + len(nodes) * NODE_RECORD_SIZE
+	pool_start      := entries_start + len(entries) * ENTRY_RECORD_SIZE
 	name_cursor: u32 = 0
+
 	for &entry, index in entries {
 		record := Entry_Record {
 			kind         = u8(entry.kind),
@@ -642,6 +656,7 @@ encode_nodes :: proc "contextless" (nodes: []Build_Node, entries: []Build_Entry,
 		}
 		name_cursor += u32(len(entry.name))
 	}
+
 	return required, .None
 }
 
@@ -664,7 +679,7 @@ encode_from_objects :: proc "contextless" (
 		parent_node = ROOT_PARENT,
 		depth       = 0,
 	}
-	node_count: u32 = 1
+	node_count: u32  = 1
 	entry_count: u32 = 0
 	total_names: u64 = 0
 
@@ -675,19 +690,21 @@ encode_from_objects :: proc "contextless" (
 			return 0, .Invalid_Path
 		}
 		current_node: u32 = ROOT_NODE
-		iterator := store.object_path_iterator_make(obj.path)
+		iterator         := store.object_path_iterator_make(obj.path)
 		step := 0
+
 		for segment in store.object_path_next(&iterator) {
-			step += 1
+			step    += 1
 			is_last := step == seg_count
 			if is_reserved_boot_record(segment) {
 				return 0, .Reserved_Name
 			}
 
 			// Search current_node's sorted linked list for segment.
-			prev_idx: u32 = NO_DRAFT_INDEX
-			cur_idx := nodes_scratch[current_node].first_entry
+			prev_idx: u32  = NO_DRAFT_INDEX
+			cur_idx       := nodes_scratch[current_node].first_entry
 			found_idx: u32 = NO_DRAFT_INDEX
+
 			for cur_idx != NO_DRAFT_INDEX {
 				order := compare_bytes(entries_scratch[cur_idx].name, segment)
 				if order == 0 {
@@ -698,7 +715,7 @@ encode_from_objects :: proc "contextless" (
 					break
 				}
 				prev_idx = cur_idx
-				cur_idx = entries_scratch[cur_idx].next_in_node
+				cur_idx  = entries_scratch[cur_idx].next_in_node
 			}
 
 			if found_idx != NO_DRAFT_INDEX {
@@ -728,7 +745,7 @@ encode_from_objects :: proc "contextless" (
 				return 0, .Bad_Counts
 			}
 			new_entry_idx := entry_count
-			entry_count += 1
+			entry_count   += 1
 
 			if is_last {
 				entries_scratch[new_entry_idx] = {
@@ -751,7 +768,7 @@ encode_from_objects :: proc "contextless" (
 					return 0, .Too_Deep
 				}
 				child_node_idx := node_count
-				node_count += 1
+				node_count     += 1
 				nodes_scratch[child_node_idx] = {
 					first_entry = NO_DRAFT_INDEX,
 					entry_count = 0,
@@ -798,14 +815,14 @@ encode_from_objects :: proc "contextless" (
 		next_entry: u32,
 	}
 	stack: [store.OBJECT_PATH_DEPTH_LIMIT + 1]Dfs_Frame
-	stack_top := 0
+	stack_top      := 0
 	next_final: u32 = 0
 
-	nodes_scratch[ROOT_NODE].final_index = next_final
+	nodes_scratch[ROOT_NODE].final_index        = next_final
 	nodes_scratch[next_final].order_draft_index = ROOT_NODE
 	next_final += 1
-	stack[0] = {next_entry = nodes_scratch[ROOT_NODE].first_entry}
-	stack_top = 1
+	stack[0]    = {next_entry = nodes_scratch[ROOT_NODE].first_entry}
+	stack_top   = 1
 
 	for stack_top > 0 {
 		frame := &stack[stack_top - 1]
@@ -817,32 +834,33 @@ encode_from_objects :: proc "contextless" (
 		frame.next_entry = entry.next_in_node
 		if entry.kind == .Tree {
 			child_draft := entry.target_index
-			nodes_scratch[child_draft].final_index = next_final
+			nodes_scratch[child_draft].final_index      = next_final
 			nodes_scratch[next_final].order_draft_index = child_draft
-			next_final += 1
+			next_final      += 1
 			stack[stack_top] = {next_entry = nodes_scratch[child_draft].first_entry}
-			stack_top += 1
+			stack_top       += 1
 		}
 	}
 
 	// Emit canonical binary bytes in pre-order.
 	header := Header {
-		format       = format_header.header_of(.Image_Tree),
+		format      = format_header.header_of(.Image_Tree),
 		node_count  = node_count,
 		entry_count = entry_count,
 		names_bytes = u32(total_names),
 	}
 	intrinsics.mem_copy_non_overlapping(raw_data(output), &header, HEADER_SIZE)
 
-	nodes_start := HEADER_SIZE
+	nodes_start   := HEADER_SIZE
 	entries_start := nodes_start + int(node_count) * NODE_RECORD_SIZE
-	pool_start := entries_start + int(entry_count) * ENTRY_RECORD_SIZE
+	pool_start    := entries_start + int(entry_count) * ENTRY_RECORD_SIZE
 
 	running_entry: u32 = 0
-	name_cursor: u32 = 0
+	name_cursor: u32   = 0
+
 	for final_idx: u32 = 0; final_idx < node_count; final_idx += 1 {
-		draft_idx := nodes_scratch[final_idx].order_draft_index
-		draft := &nodes_scratch[draft_idx]
+		draft_idx    := nodes_scratch[final_idx].order_draft_index
+		draft        := &nodes_scratch[draft_idx]
 		final_parent := ROOT_PARENT
 		if final_idx != ROOT_NODE {
 			final_parent = nodes_scratch[draft.parent_node].final_index
@@ -856,8 +874,9 @@ encode_from_objects :: proc "contextless" (
 		intrinsics.mem_copy_non_overlapping(raw_data(output[nodes_start + int(final_idx) * NODE_RECORD_SIZE:]), &node_record, NODE_RECORD_SIZE)
 
 		cur := draft.first_entry
+
 		for cur != NO_DRAFT_INDEX {
-			e := &entries_scratch[cur]
+			e      := &entries_scratch[cur]
 			target := e.target_index
 			if e.kind == .Tree {
 				target = nodes_scratch[e.target_index].final_index
@@ -876,11 +895,12 @@ encode_from_objects :: proc "contextless" (
 			if len(e.name) > 0 {
 				copy(output[pool_start + int(name_cursor):][:len(e.name)], e.name)
 			}
-			name_cursor += u32(len(e.name))
+			name_cursor   += u32(len(e.name))
 			running_entry += 1
 			cur = e.next_in_node
 		}
 	}
+
 	return required, .None
 }
 
@@ -889,10 +909,11 @@ encode_from_objects :: proc "contextless" (
 @(private = "file")
 node_find_entry :: proc "contextless" (bytes: []u8, header: Header, pool_start: int, node_index: u32, name: string) -> (entry: Entry_Record, kind: Entry_Kind, found: bool) {
 	node := read_node(bytes, node_index)
-	low := u32(0)
+	low  := u32(0)
 	high := node.entry_count
+
 	for low < high {
-		mid := low + (high - low) / 2
+		mid       := low + (high - low) / 2
 		candidate := read_entry(bytes, header.node_count, node.first_entry + mid)
 		candidate_name := entry_name_slice(bytes, pool_start, candidate)
 		order := compare_bytes(candidate_name, name)
@@ -908,6 +929,7 @@ node_find_entry :: proc "contextless" (bytes: []u8, header: Header, pool_start: 
 			high = mid
 		}
 	}
+
 	return {}, .Object, false
 }
 
@@ -915,11 +937,12 @@ node_find_entry :: proc "contextless" (bytes: []u8, header: Header, pool_start: 
 // manifest, returning the final entry and its kind if present.
 @(private = "file")
 resolve_from_node :: proc "contextless" (bytes: []u8, header: Header, pool_start: int, start_node: u32, path: string) -> (entry: Entry_Record, kind: Entry_Kind, found: bool) {
-	current := start_node
+	current  := start_node
 	iterator := store.object_path_iterator_make(path)
 	segment, has_segment := store.object_path_next(&iterator)
+
 	for has_segment {
-		next_segment, has_next := store.object_path_next(&iterator)
+		next_segment, has_next       := store.object_path_next(&iterator)
 		found_entry, found_kind, hit := node_find_entry(bytes, header, pool_start, current, segment)
 		if !hit {
 			return {}, .Object, false
@@ -930,10 +953,11 @@ resolve_from_node :: proc "contextless" (bytes: []u8, header: Header, pool_start
 		if found_kind != .Tree {
 			return {}, .Object, false
 		}
-		current = found_entry.target_index
-		segment = next_segment
+		current     = found_entry.target_index
+		segment     = next_segment
 		has_segment = true
 	}
+
 	return {}, .Object, false
 }
 
@@ -947,7 +971,7 @@ subtree_resolve :: proc "contextless" (manifest: []u8, path: string) -> (node_in
 	if p_problem != .None {
 		return 0, .Bad_Path, p_problem
 	}
-	pool_start := name_pool_offset(header)
+	pool_start         := name_pool_offset(header)
 	entry, kind, found := resolve_from_node(manifest, header, pool_start, ROOT_NODE, path)
 	if !found {
 		return 0, .Not_Found, .None
@@ -986,6 +1010,7 @@ lookup_in_grants :: proc "contextless" (
 	if p_problem != .None {
 		return {}, 0, .Bad_Path, p_problem
 	}
+
 	for grant in grants {
 		if grant.root_node >= header.node_count {
 			return {}, 0, .Bad_Grant, .None
@@ -1023,16 +1048,16 @@ lookup_in_grants :: proc "contextless" (
 					grant_index       = grant_index,
 					tree_name         = grant.tree_name,
 					image_entry_index = entry.target_index,
-					size              = entry.size,
-					hash              = entry.hash,
+					size = entry.size,
+					hash = entry.hash,
 				}
 			}
 			if match_count == 0 {
 				first_match = {
 					image_entry_index = entry.target_index,
-					size              = entry.size,
-					hash              = entry.hash,
-					grant_index       = grant_index,
+					size        = entry.size,
+					hash        = entry.hash,
+					grant_index = grant_index,
 				}
 			}
 			match_count += 1

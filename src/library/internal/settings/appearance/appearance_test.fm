@@ -36,6 +36,7 @@ the_settings_that_are_not_auto :: proc(t: ^testing.T) {
 		testing.expect_value(t, in_force_of(.Dark, moment), settings.Appearance_In_Force.Dark)
 		testing.expect_value(t, in_force_of(.Light, moment), settings.Appearance_In_Force.Light)
 	}
+
 	testing.expect_value(t, in_force_of(.Auto, {}), settings.Appearance_In_Force.Dark)
 }
 
@@ -62,9 +63,10 @@ the_next_edge :: proc(t: ^testing.T) {
 	testing.expect_value(t, next_edge(at(7, 0, 0, 1)), at(19, 0, 0).milliseconds)
 	testing.expect_value(t, next_edge(at(19, 0, 0)), at(31, 0, 0).milliseconds) // 07:00 of the next day.
 	testing.expect_value(t, next_edge(at(23, 30, 0)), at(31, 0, 0).milliseconds)
-	for hour in i64(0) ..< 24 {
+
+	for hour in i64(0)..<24 {
 		moment := at(hour, 17, 3, 250)
-		edge := next_edge(moment)
+		edge   := next_edge(moment)
 		testing.expect(t, edge > moment.milliseconds && edge - moment.milliseconds <= 12 * 3_600 * 1000, "the next edge after %d:17:03.250")
 		// The rule changes at the edge, and not in the second before it.
 		before := moment
@@ -81,11 +83,11 @@ the_next_edge :: proc(t: ^testing.T) {
 // known, and a zone past the limit is cut.
 @(test)
 the_moment_of_a_date_page :: proc(t: ^testing.T) {
-	testing.expect_value(t, moment_of(nil, 5000), Moment{})
+	testing.expect_value(t, moment_of(nil, 5000), Moment {})
 	page: date.Page
-	testing.expect_value(t, moment_of(&page, 5000), Moment{})
+	testing.expect_value(t, moment_of(&page, 5000), Moment {})
 	date.write(&page, .Real_Time_Clock, DAY_START)
-	testing.expect_value(t, moment_of(&page, 5000), Moment{known = true, milliseconds = DAY_START + 5000})
+	testing.expect_value(t, moment_of(&page, 5000), Moment {known = true, milliseconds = DAY_START + 5000})
 	page.zone_offset_seconds = 1 << 40
 	testing.expect_value(t, moment_of(&page, 0).zone_offset_seconds, date.ZONE_OFFSET_SECONDS_LIMIT)
 	page.zone_offset_seconds = -(1 << 40)

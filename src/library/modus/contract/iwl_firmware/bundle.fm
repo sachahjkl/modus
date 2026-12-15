@@ -40,11 +40,13 @@ load :: proc "contextless" (bundle: []u8, api: u32) -> (image: Image, refusal: B
 	header, problem := rd.firmware_bundle_verify(bundle, hashes[:])
 	if problem != .None do return {}, .Wrong_Image
 	cursor := u64(rd.FIRMWARE_BUNDLE_HEADER_BYTES)
+
 	for size, i in IMAGE_BYTES {
 		entry := header.entries[i]
 		if entry.byte_offset != cursor || entry.byte_length != u64(size) do return {}, .Wrong_Layout
 		cursor += entry.byte_length
 	}
+
 	if header.total_bytes != cursor do return {}, .Wrong_Layout
 	bytes := rd.firmware_bundle_entry_bytes(bundle, &header, index) or { return {}, .Wrong_Layout }
 	decoded, issue := decode(bytes, api)
@@ -55,7 +57,7 @@ load :: proc "contextless" (bundle: []u8, api: u32) -> (image: Image, refusal: B
 pack :: proc "contextless" (output, original, revision_d: []u8) -> Bundle_Refusal {
 	if len(output) != BUNDLE_BYTES || len(original) != IMAGE_BYTES[0] || len(revision_d) != IMAGE_BYTES[1] do return .Wrong_Size
 	hashes := IMAGE_HASHES
-	written, problem := rd.firmware_bundle_build(output, [][]u8{original, revision_d}, hashes[:])
+	written, problem := rd.firmware_bundle_build(output, [][]u8 {original, revision_d}, hashes[:])
 	if problem != .None || written != BUNDLE_BYTES do return .Wrong_Image
 	return .None
 }

@@ -16,23 +16,26 @@ box_layout :: #import "modus:layout"
 @(private = "file")
 ascii_lower :: proc(arena: ^memory.Arena, text: string) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	for ch in transmute([]u8)text {
+
+	for ch in transmute([]u8) text {
 		if ch >= 'A' && ch <= 'Z' {
 			_ = strings.builder_write_byte(&b, ch + ('a' - 'A'))
 		} else {
 			_ = strings.builder_write_byte(&b, ch)
 		}
 	}
+
 	return strings.to_string(&b)
 }
 
 @(test)
 value_kind_border_refuses_unknown_words :: proc(t: ^testing.T) {
-	for w in u8(0) ..= u8(5) {
+	for w in u8(0)..=u8(5) {
 		kind, ok := value_kind_of_word(w)
 		testing.expect(t, ok, "valid Value_Kind byte must parse")
 		testing.expect_value(t, u8(kind), w)
 	}
+
 	for bad in (u8.[6, 7, 127, 255]) {
 		_, ok := value_kind_of_word(bad)
 		testing.expect(t, !ok, "unknown Value_Kind byte must be refused")
@@ -50,14 +53,16 @@ sql_identifier_escaping_refuses_edges_and_doubles_quotes :: proc(t: ^testing.T) 
 	_, ok = escape_sql_identifier("abc\x00def", out[:])
 	testing.expect(t, !ok, "NUL byte in identifier must be refused")
 
-	bad_utf8 := [2]u8{0xFF, 0xFE}
-	_, ok = escape_sql_identifier(string(bad_utf8[:]), out[:])
+	bad_utf8 := [2]u8 {0xFF, 0xFE}
+	_, ok     = escape_sql_identifier(string(bad_utf8[:]), out[:])
 	testing.expect(t, !ok, "invalid UTF-8 identifier must be refused")
 
 	too_long: [SQL_IDENTIFIER_MAX_BYTES + 1]u8
+
 	for &b in too_long {
 		b = 'a'
 	}
+
 	_, ok = escape_sql_identifier(string(too_long[:]), out[:])
 	testing.expect(t, !ok, "identifier past SQL_IDENTIFIER_MAX_BYTES must be refused")
 
@@ -89,7 +94,7 @@ sql_error_offset_and_value_formatters_handle_all_edges :: proc(t: ^testing.T) {
 	line, col, valid := sql_error_line_and_column(sql, 0)
 	testing.expect(t, valid && line == 1 && col == 1)
 
-	bad_idx := strings.index_string(sql, "bad_col")
+	bad_idx         := strings.index_string(sql, "bad_col")
 	line, col, valid = sql_error_line_and_column(sql, bad_idx)
 	testing.expect(t, valid)
 	testing.expect_value(t, line, 2)
@@ -103,19 +108,19 @@ sql_error_offset_and_value_formatters_handle_all_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, format_i64(max(i64), buf[:]), "9223372036854775807")
 
 	// Floating point bits: 0.0, -0.0, negative fractional, NaN, Inf, -Inf, scientific.
-	testing.expect_value(t, format_f64_bits(transmute(u64)f64(0.0), buf[:]), "0.0")
+	testing.expect_value(t, format_f64_bits(transmute(u64) f64(0.0), buf[:]), "0.0")
 	testing.expect_value(t, format_f64_bits(u64(1) << 63, buf[:]), "-0.0")
-	testing.expect_value(t, format_f64_bits(transmute(u64)f64(-12.75), buf[:]), "-12.75")
+	testing.expect_value(t, format_f64_bits(transmute(u64) f64(-12.75), buf[:]), "-12.75")
 	testing.expect_value(t, format_f64_bits(0x7FF8_0000_0000_0000, buf[:]), "NaN")
 	testing.expect_value(t, format_f64_bits(0x7FF0_0000_0000_0000, buf[:]), "Inf")
 	testing.expect_value(t, format_f64_bits(0xFFF0_0000_0000_0000, buf[:]), "-Inf")
-	testing.expect_value(t, format_f64_bits(transmute(u64)f64(1.5e20), buf[:]), "1.5e+20")
+	testing.expect_value(t, format_f64_bits(transmute(u64) f64(1.5e20), buf[:]), "1.5e+20")
 
 	// BLOB badge and single-line text sanitization.
 	testing.expect_value(t, format_blob_badge(42, buf[:]), "<42 B>")
 	testing.expect_value(t, format_blob_badge(-5, buf[:]), "<0 B>")
 	raw := "a\nb\tc\r\nd"
-	n := sanitize_single_line_text(transmute([]u8)raw, buf[:])
+	n   := sanitize_single_line_text(transmute([]u8) raw, buf[:])
 	testing.expect_value(t, string(buf[:n]), "a b c  d")
 }
 
@@ -131,7 +136,7 @@ result_snapshot_drops_partial_row_and_sorts_deterministically :: proc(t: ^testin
 	testing.expect(t, snap_ok)
 	if !snap_ok do return
 
-	cols := [2]Column_Row{
+	cols := [2]Column_Row {
 		{column_index = 0, declared_kind = u8(Value_Kind.Integer), name_length = 2},
 		{column_index = 1, declared_kind = u8(Value_Kind.Text), name_length = 4},
 	}
@@ -140,20 +145,20 @@ result_snapshot_drops_partial_row_and_sorts_deterministically :: proc(t: ^testin
 
 	payload := "betaalphagamma"
 	// 4 complete rows + 1 trailing orphan cell (must be dropped and set truncated_rows).
-	cells := [9]Cell_Row{
+	cells := [9]Cell_Row {
 		{row_index = 0, column_index = 0, value_kind = u8(Value_Kind.Null)},
 		{row_index = 0, column_index = 1, value_kind = u8(Value_Kind.Text), payload_offset = 0, payload_length = 4}, // beta
 		{row_index = 1, column_index = 0, value_kind = u8(Value_Kind.Integer), integer_or_bits = 10},
 		{row_index = 1, column_index = 1, value_kind = u8(Value_Kind.Text), payload_offset = 4, payload_length = 5}, // alpha
-		{row_index = 2, column_index = 0, value_kind = u8(Value_Kind.Real_Bits), integer_or_bits = transmute(i64)f64(2.5)},
+		{row_index = 2, column_index = 0, value_kind = u8(Value_Kind.Real_Bits), integer_or_bits = transmute(i64) f64(2.5)},
 		{row_index = 2, column_index = 1, value_kind = u8(Value_Kind.Blob), integer_or_bits = 16},
 		{row_index = 3, column_index = 0, value_kind = u8(Value_Kind.Integer), integer_or_bits = -5},
 		{row_index = 3, column_index = 1, value_kind = u8(Value_Kind.Text), payload_offset = 9, payload_length = 5}, // gamma
 		// Orphan partial cell for row 4:
 		{row_index = 4, column_index = 0, value_kind = u8(Value_Kind.Integer), integer_or_bits = 99},
 	}
-	summary := Query_Summary{column_count = 2, row_count = 5, has_rows = 1}
-	snapshot_populate_query(snap, cols[:], cells[:], transmute([]u8)payload, summary)
+	summary := Query_Summary {column_count = 2, row_count = 5, has_rows = 1}
+	snapshot_populate_query(snap, cols[:], cells[:], transmute([]u8) payload, summary)
 
 	testing.expect_value(t, snap.row_count, 4)
 	testing.expect(t, snap.truncated_rows, "partial trailing row must be dropped and mark truncated_rows")
@@ -212,16 +217,17 @@ layout_spec_never_overlaps_across_all_window_sizes :: proc(t: ^testing.T) {
 	_, ok = compute_layout(tree, LEAST_WIDTH, LEAST_HEIGHT - 1, DEFAULT_SPLIT_RATIOS, 120)
 	testing.expect(t, !ok, "height below LEAST_HEIGHT must be refused")
 
-	sizes := [3][2]i32{
+	sizes := [3][2]i32 {
 		{LEAST_WIDTH, LEAST_HEIGHT},
 		{DEFAULT_WIDTH, DEFAULT_HEIGHT},
 		{LARGEST_WIDTH, LARGEST_HEIGHT},
 	}
-	extreme_ratios := [3]Split_Ratios{
+	extreme_ratios := [3]Split_Ratios {
 		{sidebar_ratio = 0, editor_ratio = 0},
 		DEFAULT_SPLIT_RATIOS,
 		{sidebar_ratio = 10_000, editor_ratio = 10_000},
 	}
+
 	for sz in sizes {
 		for r in extreme_ratios {
 			lay, solved := compute_layout(tree, sz[0], sz[1], r, 240)
@@ -236,7 +242,7 @@ layout_spec_never_overlaps_across_all_window_sizes :: proc(t: ^testing.T) {
 			testing.expect(t, lay.action_bar.height == ACTION_BAR_HEIGHT, "action bar height")
 
 			// Non-overlap between every pair of top-level sibling regions.
-			regions := [7]box_layout.Rect{
+			regions := [7]box_layout.Rect {
 				lay.sidebar_tables,
 				lay.sidebar_columns,
 				lay.sidebar_divider,
@@ -245,11 +251,13 @@ layout_spec_never_overlaps_across_all_window_sizes :: proc(t: ^testing.T) {
 				lay.grid_pane,
 				lay.status,
 			}
-			for i in 0 ..< len(regions) {
-				for j in i + 1 ..< len(regions) {
+
+			for i in 0..<len(regions) {
+				for j in i + 1..<len(regions) {
 					testing.expect(t, !rects_overlap(regions[i], regions[j]), "sibling layout panes must never overlap")
 				}
 			}
+
 			testing.expect(t, !rects_overlap(lay.status, lay.action_bar))
 			testing.expect(t, !rects_overlap(lay.grid_header, lay.grid_body))
 			testing.expect(t, !rects_overlap(lay.grid_body, lay.grid_vscroll))
@@ -275,8 +283,8 @@ session_state_and_writing_rules_hold :: proc(t: ^testing.T) {
 
 	// Revocation forces read-only and blocks version restore.
 	s.store_connected = true
-	s.read_only = false
-	vers := [2]Version_Entry{
+	s.read_only       = false
+	vers := [2]Version_Entry {
 		{generation = 1, bytes = 4096, current = false},
 		{generation = 2, bytes = 8192, current = true},
 	}
@@ -292,20 +300,24 @@ session_state_and_writing_rules_hold :: proc(t: ^testing.T) {
 
 	// Queue overflow refusal.
 	q: Ring_Queue(int)
-	for i in 0 ..< QUEUE_CAPACITY {
+
+	for i in 0..<QUEUE_CAPACITY {
 		v := i
 		testing.expect(t, queue_push(&q, &v))
 	}
+
 	extra := 99
 	testing.expect(t, !queue_push(&q, &extra), "full queue must refuse push")
 
 	// docs/WRITING.md audit: no forbidden words or raw SQLite codes in any Problem_Kind text.
 	forbidden := string.["invalid", "illegal", "fatal", "please", "sorry", "failed", "Error", "SQLITE_", "n't", "can't", "won't"]
+
 	for kind in Problem_Kind {
 		sentence := PROBLEM_SENTENCES[kind]
-		lower := ascii_lower(&arena, sentence)
+		lower    := ascii_lower(&arena, sentence)
+
 		for bad in forbidden {
-			check := bad == "Error" || bad == "SQLITE_" ? sentence : lower
+			check := bad == "Error" || bad == "SQLITE_" ?sentence: lower
 			testing.expect(t, !strings.contains(check, bad), "Problem_Kind sentence violates docs/WRITING.md")
 		}
 	}
@@ -314,18 +326,18 @@ session_state_and_writing_rules_hold :: proc(t: ^testing.T) {
 @(test)
 worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing.T) {
 	Mock_State :: struct {
-		dirty_ranges:     [2]Dirty_Range_Row,
-		dirty_count:      int,
-		new_db_size:      u64,
-		fail_execute:     bool,
-		fail_commit:      bool,
-		marked_synced:    bool,
-		writes:           int,
+		dirty_ranges:  [2]Dirty_Range_Row,
+		dirty_count:   int,
+		new_db_size:   u64,
+		fail_execute:  bool,
+		fail_commit:   bool,
+		marked_synced: bool,
+		writes:        int,
 		result_too_large: bool,
 		set_size_called:  bool,
 		set_size_value:   u64,
 		committed_bytes:  u64,
-		commits:          int,
+		commits: int,
 	}
 
 	mock := Mock_State {
@@ -351,18 +363,18 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 			diag_count: ^int,
 			err: ^errors.Error_Record,
 		) -> call_outcome.Call_Outcome {
-			m := (^Mock_State)(ud)
+			m       := (^Mock_State)(ud)
 			summary^ = {dirty_pages = u64(m.dirty_count), database_bytes = m.new_db_size}
 			if m.result_too_large {
 				// pkgs/sqlite/sqlite_entry.c of lexpkgs: the cells place (argument 4) has
 				// room for 64 rows, the result needs 65; value is the room, not a place in the SQL.
-				err^ = errors.Error_Record{kind = i64(errors.Kind.Too_Small), argument = 4, value = 64, limit = 65}
+				err^        = errors.Error_Record {kind = i64(errors.Kind.Too_Small), argument = 4, value = 64, limit = 65}
 				diag_count^ = 0
 				return .Budget_Or_Capacity_Exhausted
 			}
 			if m.fail_execute {
 				// pkgs/sqlite/sqlite_entry.c of lexpkgs: argument=1 (sql param), value=byte offset on line 2.
-				err^ = errors.error_make(.Bad_Value, .None, 1, 14)
+				err^        = errors.error_make(.Bad_Value, .None, 1, 14)
 				diag_count^ = 0
 				return .Argument_Refused
 			}
@@ -371,25 +383,27 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 		dirty_ranges = proc "contextless" (ud: rawptr, out: []Dirty_Range_Row, total: ^int, _: ^errors.Error_Record) -> call_outcome.Call_Outcome {
 			m := (^Mock_State)(ud)
 			n := min(m.dirty_count, len(out))
-			for i in 0 ..< n {
+
+			for i in 0..<n {
 				out[i] = m.dirty_ranges[i]
 			}
+
 			total^ = m.dirty_count
 			return .Succeeded
 		},
 		mark_synced = proc "contextless" (ud: rawptr, _: ^errors.Error_Record) -> call_outcome.Call_Outcome {
 			m := (^Mock_State)(ud)
 			m.marked_synced = true
-			m.dirty_count = 0
+			m.dirty_count   = 0
 			return .Succeeded
 		},
 		info = proc "contextless" (ud: rawptr, out_info: ^Session_Info, _: ^errors.Error_Record) -> call_outcome.Call_Outcome {
-			m := (^Mock_State)(ud)
+			m        := (^Mock_State)(ud)
 			out_info^ = {database_bytes = m.new_db_size, dirty_pages = u64(m.dirty_count), page_size = 4096, open = 1}
 			return .Succeeded
 		},
 		last_diagnostic = proc "contextless" (_: rawptr, out_diag: []u8, out_count: ^int, _: ^errors.Error_Record) -> call_outcome.Call_Outcome {
-			msg := "no such table: missing"
+			msg       := "no such table: missing"
 			out_count^ = copy(out_diag, msg)
 			return .Succeeded
 		},
@@ -404,7 +418,7 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 		set_size = proc "contextless" (ud: rawptr, sz: u64) -> bool {
 			m := (^Mock_State)(ud)
 			m.set_size_called = true
-			m.set_size_value = sz
+			m.set_size_value  = sz
 			return true
 		},
 		commit = proc "contextless" (ud: rawptr, committed_bytes: u64) -> (i64, bool) {
@@ -413,7 +427,7 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 				return 0, false
 			}
 			m.committed_bytes = committed_bytes
-			m.commits += 1
+			m.commits        += 1
 			return i64(m.commits), true
 		},
 	}
@@ -424,8 +438,8 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 	defer os.memory_free(mem_buf)
 	arena := memory.arena_make(mem_buf)
 
-	db_buf, db_ok := memory.arena_allocate_bytes(&arena, 65536, 8)
-	snap, snap_ok := memory.arena_allocate(&arena, Result_Snapshot)
+	db_buf, db_ok   := memory.arena_allocate_bytes(&arena, 65536, 8)
+	snap, snap_ok   := memory.arena_allocate(&arena, Result_Snapshot)
 	scratch, scr_ok := memory.arena_allocate(&arena, Worker_Scratch)
 	testing.expect(t, db_ok && snap_ok && scr_ok)
 	if !(db_ok && snap_ok && scr_ok) do return
@@ -442,19 +456,19 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 	testing.expect(t, mock.marked_synced && gen == 1)
 
 	// 2. Commit failure must NOT call mark_synced and must report Store_Write_Refused.
-	mock.dirty_count = 1
+	mock.dirty_count   = 1
 	mock.marked_synced = false
-	mock.fail_commit = true
-	_, prob, _, _, _ = worker_execute_and_sync(&bridge, &sync, "INSERT INTO t VALUES (1);", db_buf, &db_size, false, snap, scratch)
+	mock.fail_commit   = true
+	_, prob, _, _, _   = worker_execute_and_sync(&bridge, &sync, "INSERT INTO t VALUES (1);", db_buf, &db_size, false, snap, scratch)
 	testing.expect_value(t, prob, Problem_Kind.Store_Write_Refused)
 	testing.expect(t, !mock.marked_synced, "failed commit must never clear dirty pages")
 
 	// 3. Failed multi-line SQL with residual dirty pages reads err.value offset, fetches diagnostic, AND syncs dirty pages.
-	mock.fail_commit = false
-	mock.fail_execute = true
-	mock.dirty_count = 1
+	mock.fail_commit   = false
+	mock.fail_execute  = true
+	mock.dirty_count   = 1
 	mock.marked_synced = false
-	multiline_sql := "SELECT 1;\nSELEC missing;"
+	multiline_sql     := "SELECT 1;\nSELEC missing;"
 	err_off: i32
 	diag_len: int
 	outcome, prob, err_off, diag_len, _ = worker_execute_and_sync(&bridge, &sync, multiline_sql, db_buf, &db_size, false, snap, scratch)
@@ -468,9 +482,9 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 
 	// 4. A result that does not fit is refused with Too_Small: its own problem,
 	// and its value, the room of the place, is no place in the SQL.
-	mock.fail_execute = false
+	mock.fail_execute     = false
 	mock.result_too_large = true
-	mock.dirty_count = 0
+	mock.dirty_count      = 0
 	outcome, prob, err_off, _, _ = worker_execute_and_sync(&bridge, &sync, "SELECT * FROM t;", db_buf, &db_size, false, snap, scratch)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
 	testing.expect_value(t, prob, Problem_Kind.Result_Too_Large)
@@ -479,7 +493,7 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 
 @(test)
 lexicon_lex_and_pins_evaluate_cleanly :: proc(t: ^testing.T) {
-	pools := lex_evaluator.declaration_pools_of_scale(0)
+	pools    := lex_evaluator.declaration_pools_of_scale(0)
 	ws_bytes := lex_evaluator.declaration_workspace_bytes(pools)
 	mem_buf, mem_ok := os.memory_allocate(ws_bytes + 4 * 1024 * 1024)
 	testing.expect(t, mem_ok)
@@ -493,7 +507,7 @@ lexicon_lex_and_pins_evaluate_cleanly :: proc(t: ^testing.T) {
 	testing.expect(t, pins_err == .None && len(pins_bytes) > 0, "pins.lex must exist and be readable")
 	if lex_err != .None || pins_err != .None do return
 
-	workspace, ws_ok := memory.arena_allocate(&arena, lex_evaluator.Declaration_Workspace)
+	workspace, ws_ok  := memory.arena_allocate(&arena, lex_evaluator.Declaration_Workspace)
 	ws_mem, ws_mem_ok := memory.arena_allocate_bytes(&arena, ws_bytes, 64)
 	testing.expect(t, ws_ok && ws_mem_ok)
 	if !ws_ok || !ws_mem_ok do return
@@ -512,11 +526,11 @@ lexicon_lex_and_pins_evaluate_cleanly :: proc(t: ^testing.T) {
 	bundle_bytes, bb_ok := memory.arena_allocate_bytes(&arena, 1 << 16, 8)
 	testing.expect(t, bb_ok)
 	if !bb_ok do return
-	entries := [1]declaration_eval.Bundle_Input_Entry{{kind = .File_Path, path = "pins.lex", content = string(pins_bytes)}}
+	entries := [1]declaration_eval.Bundle_Input_Entry {{kind = .File_Path, path = "pins.lex", content = string(pins_bytes)}}
 	written, bundle_refusal := declaration_eval.bundle_write(bundle_bytes, entries[:], true, here)
 	testing.expect_value(t, bundle_refusal, declaration_eval.Bundle_Refusal.None)
 	bundle := bundle_bytes[:written]
-	cfg := lex_evaluator.Declaration_Config{loader = lex_evaluator.bundle_loader(&bundle), has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}
+	cfg    := lex_evaluator.Declaration_Config {loader = lex_evaluator.bundle_loader(&bundle), has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}
 	absent := lex_evaluator.declaration_evaluate(workspace, string(lexicon_bytes), "outputs.default", cfg)
 	testing.expect(t, !absent.ok && absent.failure_kind == .Tree_Absent, "with no tree of modus: expected Tree_Absent")
 }

@@ -42,7 +42,7 @@
 // The spaces of this collector, and the places where a call is copied
 // once out of the call region.
 Space_Service :: struct {
-	store:              wide_grants.Space_Store,
+	store: wide_grants.Space_Store,
 	copied_space_terms: wide_grants.Space_Terms,
 	copied_source_name: [wide_grants.SPACE_NAME_BYTES]u8,
 	copied_output_name: [wide_grants.SPACE_NAME_BYTES]u8,
@@ -67,12 +67,12 @@ closed_date_page: ^date.Page
 closed_spaces_pass :: proc "contextless" (now_ms: u64) -> (deadline: u64) {
 	retention := wide_grants.CLOSED_AUDIT_RETENTION_DEFAULT_MILLISECONDS
 	date_ms, date_known := date.milliseconds_now(closed_date_page, now_ms)
-	removed, refusal := wide_grants.space_closed_pass(&space_service.store, date_ms, date_known, retention)
+	removed, refusal    := wide_grants.space_closed_pass(&space_service.store, date_ms, date_known, retention)
 	if removed > 0 {
-		system.log_fact(.Info, Closed_Spaces_Removed{spaces = u64(removed)})
+		system.log_fact(.Info, Closed_Spaces_Removed {spaces = u64(removed)})
 	}
 	if refusal != .None && refusal != .Store_Failed {
-		system.log_fact(.Warning, Closed_Spaces_Pass_Refused{refusal_code = u64(refusal)})
+		system.log_fact(.Warning, Closed_Spaces_Pass_Refused {refusal_code = u64(refusal)})
 	}
 	due_date, dated_due, at_once, undated := wide_grants.space_closed_next_due(&space_service.store, retention)
 	deadline = system.WAIT_FOREVER
@@ -83,7 +83,7 @@ closed_spaces_pass :: proc "contextless" (now_ms: u64) -> (deadline: u64) {
 		deadline = min(deadline, now_ms + wide_grants.CLOSED_AUDIT_DATE_RETRY_MILLISECONDS)
 	}
 	if dated_due && date_known {
-		wait_ms := due_date > date_ms ? u64(due_date - date_ms) : 0
+		wait_ms := due_date > date_ms ?u64(due_date - date_ms): 0
 		deadline = min(deadline, now_ms + min(wait_ms, system.WAIT_FOREVER - now_ms - 1))
 	}
 	return deadline
@@ -100,9 +100,9 @@ principal_reader_of :: proc "contextless" (principal: u64, connection: ^system.C
 		return {}, failure, false
 	}
 	reader = {
-		principal          = isolated.caller_principal(connection.grant),
+		principal = isolated.caller_principal(connection.grant),
 		acts_for_principal = connection.grant & isolated.CALLER_ACTS_FOR_PRINCIPAL != 0,
-		name               = connection.caller,
+		name = connection.caller,
 	}
 	if !reader.acts_for_principal {
 		failure, _ = call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
@@ -214,7 +214,7 @@ space_open_for :: proc "contextless" (service: ^Space_Service, connection: ^syst
 		return output_failure, 0
 	}
 	wide_grants.space_open_allowed(&service.store, source_name, output_name, &reader) or allowed {
-		return space_refusal_fail(error, allowed, allowed == .Act_Space ? 2 : 1)
+		return space_refusal_fail(error, allowed, allowed == .Act_Space ?2: 1)
 	}
 	if terms == nil {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 3)
@@ -287,7 +287,7 @@ record_append :: proc "c" (space: i64, record: ^system.Bytes_To_Read, error: ^er
 		// One line at the first wait of a space: its counts show the others,
 		// and a held writer that retries never floods the log.
 		if held := wide_grants.space_of(&space_service.store, u32(space)); held != nil && held.refused_full == 1 {
-			system.log_fact(.Warning, Space_Refused_Record{space = u64(space), refusal_code = error != nil ? u64(error.found) : 0})
+			system.log_fact(.Warning, Space_Refused_Record {space = u64(space), refusal_code = error != nil ?u64(error.found): 0})
 		}
 	}
 	return outcome, value
@@ -319,9 +319,10 @@ records_read_for :: proc "contextless" (
 	count := wide_grants.records_read(&service.store, u32(space), after, int(limit), &reader, service.read_heads[:], service.read_bytes[:]) or refusal {
 		return space_refusal_fail(error, refusal, 1)
 	}
-	kept := min(count, len(service.read_heads))
+	kept    := min(count, len(service.read_heads))
 	written := 0
-	for index in 0 ..< kept {
+
+	for index in 0..<kept {
 		head := service.read_heads[index]
 		if heads != nil {
 			system.table_append(heads, head)
@@ -331,6 +332,7 @@ records_read_for :: proc "contextless" (
 		}
 		written += int(head.size)
 	}
+
 	return .Succeeded, i64(count)
 }
 

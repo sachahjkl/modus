@@ -18,10 +18,10 @@ wide_grant_policy_restart_groups_and_service_time_charging :: proc(t: ^testing.T
 	testing.expect_value(t, wide_grant_act_policy(.Install_Module, true), Act_Policy.Ask_Each_Time)
 
 	// Restart group & escalation after usable boot.
-	row := Start_Row_Supervision{
-		active            = true,
-		row_id            = 1,
-		rank              = 1,
+	row := Start_Row_Supervision {
+		active = true,
+		row_id = 1,
+		rank   = 1,
 		restart_group     = 2,
 		needed_for_usable = true,
 		window_ms         = 10_000,

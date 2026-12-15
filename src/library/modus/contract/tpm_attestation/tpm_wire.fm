@@ -85,7 +85,7 @@ verified_ticket_make :: proc "contextless" (hierarchy: Ticket_Hierarchy, digest:
 	if len(digest) == 0 || len(digest) > TICKET_DIGEST_LIMIT || is_all_zero(digest) {
 		return {}, false
 	}
-	ticket.hierarchy = hierarchy
+	ticket.hierarchy  = hierarchy
 	ticket.digest_len = u16(len(digest))
 	copy(ticket.digest[:len(digest)], digest)
 	return ticket, true
@@ -100,8 +100,8 @@ Response_Header :: struct {
 
 // The refusals of an encoder and of a decoder of this file.
 Wire_Refusal :: enum u8 {
-	None                       = 0,
-	Buffer_Too_Small           = 1,
+	None = 0,
+	Buffer_Too_Small = 1,
 	Handle_Not_Policy_Session  = 2,
 	Zero_Approved_Policy       = 3,
 	Policy_Reference_Too_Large = 4,
@@ -114,7 +114,7 @@ Wire_Refusal :: enum u8 {
 	Response_Tag_Unknown       = 11,
 	Response_Size_Mismatch     = 12,
 	Response_Malformed         = 13,
-	Response_Error             = 14,
+	Response_Error = 14,
 }
 
 // hierarchy_of_word is the border of a hierarchy handle that a client or a
@@ -204,8 +204,8 @@ encode_policy_authorize :: proc "contextless" (
 		return 0, .Policy_Reference_Too_Large
 	}
 	if len(key_sign_name) != KEY_NAME_SIZE ||
-	   byte_order.read_u16_big_endian(key_sign_name, 0) != TPM_ALG_SHA256 ||
-	   is_all_zero(key_sign_name[2:]) {
+	byte_order.read_u16_big_endian(key_sign_name, 0) != TPM_ALG_SHA256 ||
+	is_all_zero(key_sign_name[2:]) {
 		return 0, .Key_Name_Malformed
 	}
 	ticket_len := int(check_ticket.digest_len)
@@ -220,7 +220,7 @@ encode_policy_authorize :: proc "contextless" (
 	if len(out) < size {
 		return 0, .Buffer_Too_Small
 	}
-	writer := Wire_Writer{bytes = out[:size]}
+	writer := Wire_Writer {bytes = out[:size]}
 	put_header(&writer, .No_Sessions, size, COMMAND_POLICY_AUTHORIZE)
 	put_u32(&writer, session_handle)
 	put_sized(&writer, approved[:])
@@ -261,7 +261,7 @@ encode_hierarchy_change_auth :: proc "contextless" (
 	if len(out) < size {
 		return 0, .Buffer_Too_Small
 	}
-	writer := Wire_Writer{bytes = out[:size]}
+	writer := Wire_Writer {bytes = out[:size]}
 	put_header(&writer, .Sessions, size, COMMAND_HIERARCHY_CHANGE_AUTH)
 	put_u32(&writer, u32(auth_handle))
 	put_u32(&writer, u32(4 + 2 + 1 + 2 + len(current_auth)))
@@ -325,8 +325,8 @@ decode_hierarchy_change_auth_response :: proc "contextless" (response: []u8) -> 
 		return header.code, .Response_Malformed
 	}
 	parameter_size := byte_order.read_u32_big_endian(response, TPM_HEADER_SIZE)
-	nonce_size := byte_order.read_u16_big_endian(response, TPM_HEADER_SIZE + 4)
-	hmac_size := byte_order.read_u16_big_endian(response, TPM_HEADER_SIZE + 4 + 2 + 1)
+	nonce_size     := byte_order.read_u16_big_endian(response, TPM_HEADER_SIZE + 4)
+	hmac_size      := byte_order.read_u16_big_endian(response, TPM_HEADER_SIZE + 4 + 2 + 1)
 	if parameter_size != 0 || nonce_size != 0 || hmac_size != 0 {
 		return header.code, .Response_Malformed
 	}

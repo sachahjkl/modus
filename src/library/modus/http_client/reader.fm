@@ -8,20 +8,20 @@ Body_Sink :: proc "contextless" (user: rawptr, bytes: []u8) -> bool
 
 Response_Reader :: struct {
 	scratch: ^system.Arena,
-	sink: Body_Sink,
-	user: rawptr,
+	sink:    Body_Sink,
+	user:    rawptr,
 	allow_redirects: bool,
-	head: http.Response,
-	fields: int,
-	remaining: int,
+	head:       http.Response,
+	fields:     int,
+	remaining:  int,
 	line_start: u64,
-	chunks: http.Chunk_Reader,
+	chunks:     http.Chunk_Reader,
 	chunked, close, done, refused: bool,
 }
 
 response_head :: proc "contextless" (reader: ^Response_Reader) -> bool {
 	arena := reader.scratch
-	wire := arena.base[:arena.used_bytes]
+	wire  := arena.base[:arena.used_bytes]
 	headers, status := system.arena_take(arena, http.Header, reader.fields)
 	if status != .Succeeded do return false
 	head, length, count, problem := http.parse_response_head(wire, headers)
@@ -31,6 +31,7 @@ response_head :: proc "contextless" (reader: ^Response_Reader) -> bool {
 		if !reader.allow_redirects || !supported do return false
 	}
 	seen_length, encoded := false, false
+
 	for field in head.headers {
 		if strings.ascii_equal_fold(field.name, "Content-Length") {
 			if seen_length do return false
@@ -46,10 +47,11 @@ response_head :: proc "contextless" (reader: ^Response_Reader) -> bool {
 			reader.close = true
 		}
 	}
+
 	if length == reader.chunked do return false
-	reader.head = head
-	reader.remaining = count
-	reader.done = length && count == 0
+	reader.head       = head
+	reader.remaining  = count
+	reader.done       = length && count == 0
 	reader.line_start = arena.used_bytes
 	return true
 }
@@ -61,15 +63,18 @@ response_receive :: proc "contextless" (user: rawptr, fragment: []u8) -> (ok: bo
 	defer if !ok do reader.refused = true
 	arena := reader.scratch
 	input := fragment
+
 	for len(input) != 0 {
 		if reader.done do return false
 		if reader.head.consumed == 0 {
 			// Stop at the first blank line even when a body shares the record.
 			length := 0
+
 			for length < len(input) {
 				length += 1
 				if input[length - 1] == '\n' do break
 			}
+
 			part, status := system.arena_take(arena, u8, length)
 			if status != .Succeeded do return false
 			copy(part, input[:length])
@@ -87,7 +92,7 @@ response_receive :: proc "contextless" (user: rawptr, fragment: []u8) -> (ok: bo
 			if len(input) > reader.remaining do return false
 			if reader.head.status == .Ok && !reader.sink(reader.user, input) do return false
 			reader.remaining -= len(input)
-			reader.done = reader.remaining == 0
+			reader.done       = reader.remaining == 0
 			return true
 		}
 		// At most the unfinished line and this fragment can enter scratch.
@@ -100,5 +105,6 @@ response_receive :: proc "contextless" (user: rawptr, fragment: []u8) -> (ok: bo
 		if reader.head.status == .Ok && len(body) != 0 && !reader.sink(reader.user, body) do return false
 		reader.done = done
 	}
+
 	return true
 }

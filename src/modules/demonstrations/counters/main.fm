@@ -69,31 +69,31 @@ loop_sink: u64
 // step_failed writes the fact of a step that gave a status that stops the
 // demonstration, and stops the process with `Failed`. Its sentence starts
 // with "counters: failed: ".
-step_failed :: proc "contextless" (step: string, status: call_outcome.Call_Outcome) -> ! {
-	system.log_fact(.Info, Step_Failed{status_word = call_outcome.Call_Outcome_Word(status), step = value_kinds.text_field(step, 56)})
+step_failed :: proc "contextless" (step: string, status: call_outcome.Call_Outcome) -> !{
+	system.log_fact(.Info, Step_Failed {status_word = call_outcome.Call_Outcome_Word(status), step = value_kinds.text_field(step, 56)})
 	system.stop(.Failed)
 }
 
 // step_not_refused writes the fact of a step that the kernel must refuse
 // with `expected` and that gave another status, and stops the process with
 // `Failed`.
-step_not_refused :: proc "contextless" (step: string, status, expected: call_outcome.Call_Outcome) -> ! {
-	system.log_fact(.Info, Step_Not_Refused{status_word = call_outcome.Call_Outcome_Word(status), expected = expected, refused_step = value_kinds.text_field(step, 72)})
+step_not_refused :: proc "contextless" (step: string, status, expected: call_outcome.Call_Outcome) -> !{
+	system.log_fact(.Info, Step_Not_Refused {status_word = call_outcome.Call_Outcome_Word(status), expected = expected, refused_step = value_kinds.text_field(step, 72)})
 	system.stop(.Failed)
 }
 
 // counts_log writes the four counts of one measure: `measure` names it.
 counts_log :: proc "contextless" (counters: op.Thread_Counters, measure: string) {
-	system.log_fact(.Info, Counts_Measured{instructions = counters.instructions_retired, cycles = counters.cycles, cache_misses = counters.cache_misses, branch_misses = counters.branch_misses, measure = value_kinds.text_field(measure, 24)})
+	system.log_fact(.Info, Counts_Measured {instructions = counters.instructions_retired, cycles = counters.cycles, cache_misses = counters.cache_misses, branch_misses = counters.branch_misses, measure = value_kinds.text_field(measure, 24)})
 }
 
 // difference gives the counts of a measure between two reads of one start.
 difference :: proc "contextless" (after, before: op.Thread_Counters) -> op.Thread_Counters {
 	return {
 		instructions_retired = after.instructions_retired - before.instructions_retired,
-		cycles               = after.cycles - before.cycles,
-		cache_misses         = after.cache_misses - before.cache_misses,
-		branch_misses        = after.branch_misses - before.branch_misses,
+		cycles        = after.cycles - before.cycles,
+		cache_misses  = after.cache_misses - before.cache_misses,
+		branch_misses = after.branch_misses - before.branch_misses,
 	}
 }
 
@@ -119,23 +119,26 @@ read_or_fail :: proc "contextless" (machine: system.Handle, during: string) -> o
 // two orders read the same words, the same count of times.
 sum_of_words :: proc "contextless" (words: [^]u64, page_order: bool) -> (sum: u64) {
 	if !page_order {
-		for index in 0 ..< REGION_PAGES * WORDS_IN_A_PAGE {
+		for index in 0..<REGION_PAGES * WORDS_IN_A_PAGE {
 			sum += intrinsics.volatile_load(&words[index])
 		}
+
 		return sum
 	}
-	for word_in_line in 0 ..< WORDS_IN_A_LINE {
-		for line in 0 ..< LINES_IN_A_PAGE {
-			for page in 0 ..< REGION_PAGES {
+
+	for word_in_line in 0..<WORDS_IN_A_LINE {
+		for line in 0..<LINES_IN_A_PAGE {
+			for page in 0..<REGION_PAGES {
 				sum += intrinsics.volatile_load(&words[page * WORDS_IN_A_PAGE + line * WORDS_IN_A_LINE + word_in_line])
 			}
 		}
 	}
+
 	return sum
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	machine := ctx.handles[system.GRANT_MACHINE]
 
 	// 1. The right Counters is a grant: a copy of the machine handle with no
@@ -149,7 +152,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if refused != .Grant_Or_Right_Missing {
 		step_not_refused("Start_Counters with a copy of the machine handle with no right", refused, .Grant_Or_Right_Missing)
 	}
-	system.log_fact(.Info, Start_Without_Right_Refused{})
+	system.log_fact(.Info, Start_Without_Right_Refused {})
 
 	// 2. No count before a start, or no counters on this machine.
 	error: errors.Error_Record
@@ -160,39 +163,41 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if start_status != .Operation_Unsupported || start_error.kind != i64(errors.Kind.Unsupported) {
 			step_failed("Read_Counters gave Unsupported and Start_Counters", start_status)
 		}
-		system.log_fact(.Info, Counters_Unsupported{})
-		system.log_fact(.Info, Counters_Held{})
+		system.log_fact(.Info, Counters_Unsupported {})
+		system.log_fact(.Info, Counters_Held {})
 		system.stop(.Done)
 	}
 	if before_start != .Wrong_State {
 		step_not_refused("Read_Counters before Start_Counters", before_start, .Wrong_State)
 	}
-	system.log_fact(.Info, Read_Before_Start_Refused{})
+	system.log_fact(.Info, Read_Before_Start_Refused {})
 
 	// 3. A loop of known length.
 	if status := system.thread_counters_start(machine); status != .Succeeded {
 		step_failed("Start_Counters", status)
 	}
-	for turn in u64(0) ..< LOOP_TURNS {
+
+	for turn in u64(0)..<LOOP_TURNS {
 		intrinsics.volatile_store(&loop_sink, turn)
 	}
+
 	loop := read_or_fail(machine, "after the loop")
 	if loop.instructions_retired < LOOP_INSTRUCTIONS_LEAST {
 		// A counter that the host did not give counts nothing: the four
 		// counts on the line say which.
-		system.log_fact(.Info, Loop_Too_Short{turns = u64(LOOP_TURNS), instructions = loop.instructions_retired, least_instructions = u64(LOOP_INSTRUCTIONS_LEAST), cycles = loop.cycles, cache_misses = loop.cache_misses, branch_misses = loop.branch_misses})
+		system.log_fact(.Info, Loop_Too_Short {turns = u64(LOOP_TURNS), instructions = loop.instructions_retired, least_instructions = u64(LOOP_INSTRUCTIONS_LEAST), cycles = loop.cycles, cache_misses = loop.cache_misses, branch_misses = loop.branch_misses})
 		system.stop(.Failed)
 	}
-	system.log_fact(.Info, Loop_Retired{turns = u64(LOOP_TURNS), least_instructions = u64(LOOP_INSTRUCTIONS_LEAST)})
+	system.log_fact(.Info, Loop_Retired {turns = u64(LOOP_TURNS), least_instructions = u64(LOOP_INSTRUCTIONS_LEAST)})
 	counts_log(loop, "the loop")
 
 	// 4. The thread goes on counting.
 	later := read_or_fail(machine, "a second time")
 	if later.instructions_retired < loop.instructions_retired || later.cycles < loop.cycles || later.cache_misses < loop.cache_misses || later.branch_misses < loop.branch_misses {
-		system.log_fact(.Info, Second_Read_Below_First{})
+		system.log_fact(.Info, Second_Read_Below_First {})
 		system.stop(.Failed)
 	}
-	system.log_fact(.Info, Second_Read_Not_Below{})
+	system.log_fact(.Info, Second_Read_Not_Below {})
 
 	// 5. One data layout read in two orders.
 	region, created := system.memory_create(REGION_PAGES)
@@ -204,22 +209,24 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		step_failed("Memory_Map of the region", mapped)
 	}
 	words := ([^]u64)(address)
+
 	// Each page gets its frame before the measures, so neither order pays
 	// for a page on first use.
-	for index in 0 ..< REGION_PAGES * WORDS_IN_A_PAGE {
+	for index in 0..<REGION_PAGES * WORDS_IN_A_PAGE {
 		words[index] = u64(index)
 	}
+
 	start_in_order := read_or_fail(machine, "before the reads in order")
-	sum_in_order := sum_of_words(words, false)
-	in_order := difference(read_or_fail(machine, "after the reads in order"), start_in_order)
-	start_by_page := read_or_fail(machine, "before the reads by page")
-	sum_by_page := sum_of_words(words, true)
-	by_page := difference(read_or_fail(machine, "after the reads by page"), start_by_page)
+	sum_in_order   := sum_of_words(words, false)
+	in_order       := difference(read_or_fail(machine, "after the reads in order"), start_in_order)
+	start_by_page  := read_or_fail(machine, "before the reads by page")
+	sum_by_page    := sum_of_words(words, true)
+	by_page        := difference(read_or_fail(machine, "after the reads by page"), start_by_page)
 	if sum_in_order != sum_by_page {
-		system.log_fact(.Info, Orders_Read_Other_Words{sum_in_order = sum_in_order, sum_by_page = sum_by_page})
+		system.log_fact(.Info, Orders_Read_Other_Words {sum_in_order = sum_in_order, sum_by_page = sum_by_page})
 		system.stop(.Failed)
 	}
-	system.log_fact(.Info, Orders_Read_Same_Words{reads = u64(REGION_PAGES * WORDS_IN_A_PAGE), word_bytes = u64(WORD_BYTES), region_pages = u64(REGION_PAGES)})
+	system.log_fact(.Info, Orders_Read_Same_Words {reads = u64(REGION_PAGES * WORDS_IN_A_PAGE), word_bytes = u64(WORD_BYTES), region_pages = u64(REGION_PAGES)})
 	counts_log(in_order, "the reads in order")
 	counts_log(by_page, "the reads by page")
 
@@ -231,7 +238,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if _, after_stop := system.thread_counters_read(machine); after_stop != .Wrong_State {
 		step_not_refused("Read_Counters after Stop_Counters", after_stop, .Wrong_State)
 	}
-	system.log_fact(.Info, Stop_Without_Handle_Checked{})
-	system.log_fact(.Info, Counters_Held{})
+	system.log_fact(.Info, Stop_Without_Handle_Checked {})
+	system.log_fact(.Info, Counters_Held {})
 	system.stop(.Done)
 }

@@ -15,9 +15,11 @@ Put_Changes :: struct {
 @(private = "file")
 put_all :: proc(line: ^Console_Line, bytes: string) -> (changes: Put_Changes) {
 	assert(len(bytes) <= len(changes.items))
-	for index in 0 ..< len(bytes) {
+
+	for index in 0..<len(bytes) {
 		changes.items[index] = console_line_put(line, bytes[index])
 	}
+
 	changes.count = len(bytes)
 	return changes
 }
@@ -33,20 +35,24 @@ text_of :: proc(line: ^Console_Line) -> string {
 @(test)
 console_line_refuses_hostile_bytes :: proc(t: ^testing.T) {
 	line: Console_Line
+
 	// Each control byte but the four that the line reads does nothing.
-	for value in 0 ..< 0x20 {
+	for value in 0..<0x20 {
 		if value == '\n' || value == '\r' || value == '\b' || value == '\t' || value == 0x1B {
 			continue
 		}
 		testing.expect(t, console_line_put(&line, u8(value)) == .None, "control byte changed line")
 	}
+
 	testing.expect_value(t, console_line_put(&line, 0x7F), Console_Change.None)
 	testing.expect_value(t, text_of(&line), "")
+
 	// A byte of 128 or more becomes '?': a sequence of UTF-8 of the guest
 	// reaches no reader whole.
 	for value in (u8.[0x80, 0xC3, 0xA9, 0xFF]) {
 		testing.expect_value(t, console_line_put(&line, value), Console_Change.Changed)
 	}
+
 	testing.expect_value(t, text_of(&line), "????")
 	// A long sequence writes nothing until its final byte, which does
 	// nothing when no rule names it.
@@ -59,7 +65,7 @@ console_line_refuses_hostile_bytes :: proc(t: ^testing.T) {
 	_ = put_all(&line, "abc\x1b[99999999999999999999D")
 	_, cursor := console_line_text(&line)
 	testing.expect_value(t, cursor, 0)
-	_ = put_all(&line, "\x1b[99999999999999999999C")
+	_         = put_all(&line, "\x1b[99999999999999999999C")
 	_, cursor = console_line_text(&line)
 	testing.expect_value(t, cursor, 3)
 	testing.expect_value(t, line.number, CONSOLE_SEQUENCE_NUMBER_MOST)
@@ -70,18 +76,22 @@ console_line_refuses_hostile_bytes :: proc(t: ^testing.T) {
 	testing.expect_value(t, text_of(&line), "abcd")
 	// A line of CONSOLE_LINE_BYTES ends at its last byte.
 	console_line_next(&line)
-	for _ in 0 ..< CONSOLE_LINE_BYTES - 1 {
+
+	for _ in 0..<CONSOLE_LINE_BYTES - 1 {
 		testing.expect_value(t, console_line_put(&line, 'x'), Console_Change.Changed)
 	}
+
 	testing.expect_value(t, console_line_put(&line, 'y'), Console_Change.Ended)
 	text, _ := console_line_text(&line)
 	testing.expect_value(t, len(text), CONSOLE_LINE_BYTES)
 	testing.expect_value(t, text[CONSOLE_LINE_BYTES - 1], u8('y'))
 	// A tab at the end of a line ends it with no write past the bound.
 	console_line_next(&line)
-	for _ in 0 ..< CONSOLE_LINE_BYTES - 3 {
+
+	for _ in 0..<CONSOLE_LINE_BYTES - 3 {
 		console_line_put(&line, 'x')
 	}
+
 	testing.expect_value(t, console_line_put(&line, '\t'), Console_Change.Ended)
 	text, _ = console_line_text(&line)
 	testing.expect_value(t, len(text), CONSOLE_LINE_BYTES)
@@ -138,7 +148,7 @@ serial_receive_queue_edges :: proc(t: ^testing.T) {
 	testing.expect(t, !serial_interrupt(&port))
 	testing.expect_value(t, serial_receive_put(&port, nil), 0)
 	// A byte with the interrupt of received data off: data ready, no line.
-	byte_a := [1]u8{'a'}
+	byte_a := [1]u8 {'a'}
 	testing.expect_value(t, serial_receive_put(&port, byte_a[:]), 1)
 	testing.expect_value(t, serial_read(&port, 5) & SERIAL_LINE_STATUS_DATA_READY, SERIAL_LINE_STATUS_DATA_READY)
 	testing.expect(t, !serial_interrupt(&port))
@@ -153,7 +163,7 @@ serial_receive_queue_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, serial_read(&port, 2), SERIAL_INTERRUPT_TRANSMIT)
 	testing.expect(t, !serial_interrupt(&port))
 	// The divisor latch hides the queue.
-	byte_b := [1]u8{'b'}
+	byte_b := [1]u8 {'b'}
 	serial_receive_put(&port, byte_b[:])
 	serial_write(&port, 3, SERIAL_LINE_DIVISOR_LATCH)
 	serial_write(&port, 0, 0x0C)
@@ -162,18 +172,22 @@ serial_receive_queue_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, serial_read(&port, 0), u8('b'))
 	// Full: the queue takes SERIAL_RECEIVE_BYTES, the rest is counted.
 	bytes: [SERIAL_RECEIVE_BYTES + 5]u8
+
 	for &value, index in bytes {
 		value = u8(index)
 	}
+
 	testing.expect_value(t, serial_receive_put(&port, bytes[:]), SERIAL_RECEIVE_BYTES)
 	testing.expect_value(t, port.receive_dropped, u64(5))
-	byte_one := [1]u8{1}
+	byte_one := [1]u8 {1}
 	testing.expect_value(t, serial_receive_put(&port, byte_one[:]), 0)
 	testing.expect_value(t, port.receive_dropped, u64(6))
+
 	// The successful case last: the bytes come out in order, around the end.
-	for index in 0 ..< SERIAL_RECEIVE_BYTES {
+	for index in 0..<SERIAL_RECEIVE_BYTES {
 		testing.expect(t, serial_read(&port, 0) == u8(index), "serial receive byte order mismatch")
 	}
+
 	testing.expect_value(t, serial_read(&port, 5) & SERIAL_LINE_STATUS_DATA_READY, u8(0))
 	testing.expect_value(t, serial_read(&port, 0), u8(0))
 }
@@ -186,9 +200,11 @@ serial_output_take_in_parts :: proc(t: ^testing.T) {
 	out: [4]u8
 	testing.expect_value(t, serial_output_take(&port, out[:]), 0)
 	hello := "hello"
-	for index in 0 ..< len(hello) {
+
+	for index in 0..<len(hello) {
 		serial_write(&port, 0, hello[index])
 	}
+
 	testing.expect_value(t, serial_output_take(&port, out[:0]), 0)
 	testing.expect_value(t, serial_output_take(&port, out[:]), 4)
 	testing.expect_value(t, string(out[:]), "hell")
@@ -211,13 +227,15 @@ machine_waiting_guest_follows_the_time_of_the_machine :: proc(t: ^testing.T) {
 	defer _rt.heap_free(machine)
 	linux_machine_start(machine, {}, nil, nil)
 	machine.waits_for_input = true
-	registers := op.Guest_Registers{rflags = 0x2, rip = 0x100}
+	registers := op.Guest_Registers {rflags = 0x2, rip = 0x100}
 	out :: proc(machine: ^Linux_Machine, registers: ^op.Guest_Registers, port: u16, value: u8) {
 		linux_machine_handle_exit(machine, registers, {kind = .Port_Write, a = u64(port), b = 1, c = u64(value), next = registers.rip + 1})
 	}
-	for pair in (([2]u16).[{0x20, 0x11}, {0x21, 0x30}, {0x21, 0x04}, {0x21, 0x01}, {0xA0, 0x11}, {0xA1, 0x38}, {0xA1, 0x02}, {0xA1, 0x01}, {0x21, 0xFF}, {0xA1, 0xFF}]) {
+
+	for pair in (([2]u16).[{ 0x20, 0x11 }, { 0x21, 0x30 }, { 0x21, 0x04 }, { 0x21, 0x01 }, { 0xA0, 0x11 }, { 0xA1, 0x38 }, { 0xA1, 0x02 }, { 0xA1, 0x01 }, { 0x21, 0xFF }, { 0xA1, 0xFF }]) {
 		out(machine, &registers, pair[0], u8(pair[1]))
 	}
+
 	// hlt with the interrupts off: the guest stopped, whatever the setting.
 	testing.expect_value(t, linux_machine_handle_exit(machine, &registers, {kind = .Halt, next = registers.rip + 1}), Machine_Step.Halted)
 	// Interrupts on, every line masked, the timer off: Waiting, and only an
@@ -231,7 +249,7 @@ machine_waiting_guest_follows_the_time_of_the_machine :: proc(t: ^testing.T) {
 	out(machine, &registers, 0x21, 0xEF) // Line 4 only.
 	out(machine, &registers, 0x3F9, SERIAL_ENABLE_RECEIVED)
 	clock := machine.clock
-	keys := [3]u8{'l', 's', '\r'}
+	keys  := [3]u8 {'l', 's', '\r'}
 	testing.expect_value(t, linux_machine_serial_input(machine, keys[:]), 3)
 	linux_machine_resume(machine, &registers, max(u64))
 	testing.expect_value(t, machine.clock, max(u64)) // No bound: the time that passed, with no wrap.
@@ -244,10 +262,12 @@ machine_waiting_guest_follows_the_time_of_the_machine :: proc(t: ^testing.T) {
 	defer _rt.heap_free(machine2)
 	linux_machine_start(machine2, {}, nil, nil)
 	machine2.waits_for_input = true
-	registers = op.Guest_Registers{rflags = 0x2, rip = 0x100}
-	for pair in (([2]u16).[{0x20, 0x11}, {0x21, 0x30}, {0x21, 0x04}, {0x21, 0x01}, {0xA0, 0x11}, {0xA1, 0x38}, {0xA1, 0x02}, {0xA1, 0x01}, {0x21, 0xFE}, {0xA1, 0xFF}]) {
+	registers = op.Guest_Registers {rflags = 0x2, rip = 0x100}
+
+	for pair in (([2]u16).[{ 0x20, 0x11 }, { 0x21, 0x30 }, { 0x21, 0x04 }, { 0x21, 0x01 }, { 0xA0, 0x11 }, { 0xA1, 0x38 }, { 0xA1, 0x02 }, { 0xA1, 0x01 }, { 0x21, 0xFE }, { 0xA1, 0xFF }]) {
 		out(machine2, &registers, pair[0], u8(pair[1]))
 	}
+
 	out(machine2, &registers, 0x43, 0x34)
 	out(machine2, &registers, 0x40, 0x00)
 	out(machine2, &registers, 0x40, 0x10)
@@ -286,6 +306,7 @@ machine_debug_registers_edges :: proc(t: ^testing.T) {
 		for &value in ram[0x1000:0x1010] {
 			value = 0
 		}
+
 		copy(ram[0x1000:], code)
 		registers.rip = 0x1000
 		return linux_machine_handle_exit(machine, registers, {kind = .Other, code = exit_code})
@@ -293,23 +314,24 @@ machine_debug_registers_edges :: proc(t: ^testing.T) {
 	linux_machine_start(machine, {ram}, nil, nil)
 	testing.expect_value(t, machine.debug_registers[6], DEBUG_STATUS_FIXED)
 	testing.expect_value(t, machine.debug_registers[7], DEBUG_CONTROL_FIXED)
-	registers := op.Guest_Registers{cr0 = 1}
+	registers := op.Guest_Registers {cr0 = 1}
 	// 0F 23 F8: mov dr7, eax. The exit names DR6: refused. 0F 0B: ud2.
 	// 0F 23 38: a memory operand. 44 0F 23 C0 (REX.R): dr8 in long mode.
 	refused := (struct {
-		code:      []u8,
-		exit_code: u64,
-		long:      bool,
-	} ).[
+			code:      []u8,
+			exit_code: u64,
+			long:      bool,
+		}).[
 		{{0x0F, 0x23, 0xF8}, 0x36, false},
 		{{0x0F, 0x0B, 0x00}, 0x37, false},
 		{{0x0F, 0x23, 0x38}, 0x37, false},
 		{{0x0F, 0x21, 0xF8}, 0x37, false},
 		{{0x44, 0x0F, 0x23, 0xC0}, 0x38, true},
 	]
+
 	for case_of in refused {
 		machine.failure = .None
-		registers = op.Guest_Registers{cr0 = 1, rax = 0x55}
+		registers       = op.Guest_Registers {cr0 = 1, rax = 0x55}
 		if case_of.long {
 			registers.efer = op.GUEST_EFER_LONG_MODE_ACTIVE | op.GUEST_EFER_LONG_MODE_ENABLE
 		}
@@ -317,23 +339,24 @@ machine_debug_registers_edges :: proc(t: ^testing.T) {
 		testing.expect_value(t, registers.rip, u64(0x1000))
 		testing.expect_value(t, machine.debug_registers[7], DEBUG_CONTROL_FIXED)
 	}
+
 	// The successful cases last: mov dr7, rax keeps the fixed bit; mov rcx,
 	// dr7 reads it back; mov dr0, rdx and back; 0F 21 E8 reads DR5 as DR7.
-	registers = op.Guest_Registers{cr0 = 1, efer = op.GUEST_EFER_LONG_MODE_ACTIVE | op.GUEST_EFER_LONG_MODE_ENABLE, rax = 0x1_0000_0001}
-	c1 := [3]u8{0x0F, 0x23, 0xF8}
+	registers = op.Guest_Registers {cr0 = 1, efer = op.GUEST_EFER_LONG_MODE_ACTIVE | op.GUEST_EFER_LONG_MODE_ENABLE, rax = 0x1_0000_0001}
+	c1       := [3]u8 {0x0F, 0x23, 0xF8}
 	testing.expect_value(t, run(machine, ram, c1[:], 0x37, &registers), Machine_Step.Continue)
 	testing.expect_value(t, registers.rip, u64(0x1003))
 	testing.expect_value(t, machine.debug_registers[7], u64(0x1_0000_0401))
-	c2 := [3]u8{0x0F, 0x21, 0xF9}
+	c2 := [3]u8 {0x0F, 0x21, 0xF9}
 	testing.expect_value(t, run(machine, ram, c2[:], 0x27, &registers), Machine_Step.Continue)
 	testing.expect_value(t, registers.rcx, u64(0x1_0000_0401))
 	registers.rdx = 0xFFFF_8000_1234_5678
-	c3 := [3]u8{0x0F, 0x23, 0xC2}
+	c3 := [3]u8 {0x0F, 0x23, 0xC2}
 	testing.expect_value(t, run(machine, ram, c3[:], 0x30, &registers), Machine_Step.Continue)
-	c4 := [3]u8{0x0F, 0x21, 0xC3}
+	c4 := [3]u8 {0x0F, 0x21, 0xC3}
 	testing.expect_value(t, run(machine, ram, c4[:], 0x20, &registers), Machine_Step.Continue)
 	testing.expect_value(t, registers.rbx, u64(0xFFFF_8000_1234_5678))
-	c5 := [3]u8{0x0F, 0x21, 0xE8}
+	c5 := [3]u8 {0x0F, 0x21, 0xE8}
 	testing.expect_value(t, run(machine, ram, c5[:], 0x25, &registers), Machine_Step.Continue)
 	testing.expect_value(t, registers.rax, u64(0x1_0000_0401))
 }
@@ -361,6 +384,7 @@ timer_strobe_mode_fires_once_for_each_count :: proc(t: ^testing.T) {
 	timer_write(&timer, TIMER_PORT_BASE, 0x00, 2_000_000)
 	deadline, armed = timer_deadline(&timer)
 	testing.expect(t, armed && deadline == 2_000_000 + 0x20)
+
 	// Modes 1 and 5 give no deadline.
 	for control in (u8.[0x32, 0x3A]) {
 		gated: Interval_Timer
@@ -379,10 +403,12 @@ timer_strobe_mode_fires_once_for_each_count :: proc(t: ^testing.T) {
 console_line_columns_follow_the_window :: proc(t: ^testing.T) {
 	line: Console_Line
 	testing.expect_value(t, console_line_limit(&line), CONSOLE_LINE_BYTES)
+
 	for columns in (int.[0, -1, CONSOLE_LINE_BYTES + 1, max(int)]) {
 		testing.expect(t, !console_line_set_columns(&line, columns), "invalid width was accepted")
 		testing.expect_value(t, console_line_limit(&line), CONSOLE_LINE_BYTES)
 	}
+
 	testing.expect(t, !console_line_set_columns(nil, 10))
 	testing.expect(t, console_line_set_columns(&line, CONSOLE_LINE_BYTES))
 	testing.expect(t, console_line_set_columns(&line, 1))

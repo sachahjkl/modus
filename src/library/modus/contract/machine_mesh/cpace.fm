@@ -51,10 +51,10 @@ Cpace_Phase :: enum u8 {
 
 // Closed outcome returned by CPace procedures.
 Cpace_Status :: enum u8 {
-	Ok                          = 1,
-	Refused_Nil_Input           = 2,
-	Refused_Bad_Role            = 3,
-	Refused_Bad_Phase           = 4,
+	Ok = 1,
+	Refused_Nil_Input = 2,
+	Refused_Bad_Role  = 3,
+	Refused_Bad_Phase = 4,
 	Refused_Empty_Pairing_Code  = 5,
 	Refused_Input_Too_Long      = 6,
 	Refused_Zero_Scalar         = 7,
@@ -66,19 +66,19 @@ Cpace_Status :: enum u8 {
 // Ephemeral state of one CPaceRistretto255 pairing exchange.
 // Callers must erase sessions via cpace_clear after completion or failure.
 Cpace_Session :: struct {
-	role:                      Cpace_Role,
-	phase:                     Cpace_Phase,
-	sid_length:                u16,
-	sid:                       [CPACE_MAX_SID_BYTES]u8,
-	own_ad_length:             u16,
-	own_ad:                    [CPACE_MAX_AD_BYTES]u8,
-	secret_scalar:             [CPACE_SCALAR_SIZE]u8,
+	role:       Cpace_Role,
+	phase:      Cpace_Phase,
+	sid_length: u16,
+	sid:        [CPACE_MAX_SID_BYTES]u8,
+	own_ad_length: u16,
+	own_ad:        [CPACE_MAX_AD_BYTES]u8,
+	secret_scalar: [CPACE_SCALAR_SIZE]u8,
 	own_public_element:        [CPACE_PUBLIC_ELEMENT_SIZE]u8,
 	peer_public_element:       [CPACE_PUBLIC_ELEMENT_SIZE]u8,
 	intermediate_session_key:  [CPACE_ISK_SIZE]u8,
 	own_confirmation_tag:      [CPACE_CONFIRM_TAG_SIZE]u8,
 	expected_peer_confirm_tag: [CPACE_CONFIRM_TAG_SIZE]u8,
-	session_key:               [CPACE_SESSION_KEY_SIZE]u8,
+	session_key: [CPACE_SESSION_KEY_SIZE]u8,
 }
 
 // sha512_update_uleb128 feeds the unsigned LEB128 encoding of value into state.
@@ -87,18 +87,20 @@ sha512_update_uleb128 :: proc "contextless" (state: ^Sha512_State, value: int) {
 	remaining := u64(value)
 	encoded: [10]u8
 	count := 0
+
 	for {
-		chunk := u8(remaining & 0x7F)
+		chunk      := u8(remaining & 0x7F)
 		remaining >>= 7
 		if remaining != 0 {
 			chunk |= 0x80
 		}
 		encoded[count] = chunk
-		count += 1
+		count         += 1
 		if remaining == 0 {
 			break
 		}
 	}
+
 	sha512_update(state, encoded[:count])
 }
 
@@ -106,14 +108,16 @@ sha512_update_uleb128 :: proc "contextless" (state: ^Sha512_State, value: int) {
 @(private = "file")
 uleb128_encoded_size :: proc "contextless" (value: int) -> int {
 	remaining := u64(value)
-	count := 0
+	count     := 0
+
 	for {
 		remaining >>= 7
-		count += 1
+		count      += 1
 		if remaining == 0 {
 			break
 		}
 	}
+
 	return count
 }
 
@@ -129,7 +133,7 @@ sha512_update_lv :: proc "contextless" (state: ^Sha512_State, data: []u8) {
 // sha512_update_lv_string feeds prepend_len(text).
 @(private = "file")
 sha512_update_lv_string :: proc "contextless" (state: ^Sha512_State, text: string) {
-	sha512_update_lv(state, transmute([]u8)text)
+	sha512_update_lv(state, transmute([]u8) text)
 }
 
 // cpace_role_of_word is the single border converting a transport word into a
@@ -163,14 +167,14 @@ cpace_calculate_generator :: proc "contextless" (
 		return ristretto255_identity(), .Refused_Empty_Pairing_Code
 	}
 	if len(pairing_secret) > CPACE_MAX_PRS_BYTES ||
-		len(channel_identifier) > CPACE_MAX_CHANNEL_BYTES ||
-		len(session_identifier) > CPACE_MAX_SID_BYTES {
+	len(channel_identifier) > CPACE_MAX_CHANNEL_BYTES ||
+	len(session_identifier) > CPACE_MAX_SID_BYTES {
 		return ristretto255_identity(), .Refused_Input_Too_Long
 	}
 
 	dsi_lv_len := uleb128_encoded_size(len(CPACE_DSI)) + len(CPACE_DSI)
 	prs_lv_len := uleb128_encoded_size(len(pairing_secret)) + len(pairing_secret)
-	zpad_len := SHA512_BLOCK_SIZE - 1 - prs_lv_len - dsi_lv_len
+	zpad_len   := SHA512_BLOCK_SIZE - 1 - prs_lv_len - dsi_lv_len
 	if zpad_len < 0 {
 		zpad_len = 0
 	}
@@ -235,8 +239,8 @@ cpace_start :: proc "contextless" (
 	public_element = ristretto255_encode(own_point)
 
 	cpace_clear(session)
-	session.role = checked_role
-	session.phase = .Started
+	session.role       = checked_role
+	session.phase      = .Started
 	session.sid_length = u16(len(session_identifier))
 	if len(session_identifier) > 0 {
 		copy(session.sid[:len(session_identifier)], session_identifier)
@@ -245,7 +249,7 @@ cpace_start :: proc "contextless" (
 	if len(own_associated_data) > 0 {
 		copy(session.own_ad[:len(own_associated_data)], own_associated_data)
 	}
-	session.secret_scalar = reduced_scalar
+	session.secret_scalar      = reduced_scalar
 	session.own_public_element = public_element
 	return public_element, .Ok
 }
@@ -333,7 +337,7 @@ cpace_finish :: proc "contextless" (
 	shared_bytes := ristretto255_encode(shared_point)
 	defer clear_bytes_explicitly(shared_bytes[:])
 
-	sid := session.sid[:session.sid_length]
+	sid    := session.sid[:session.sid_length]
 	own_ad := session.own_ad[:session.own_ad_length]
 
 	ya: [CPACE_PUBLIC_ELEMENT_SIZE]u8
@@ -342,14 +346,14 @@ cpace_finish :: proc "contextless" (
 	adb: []u8
 	switch session.role {
 	case .Initiator:
-		ya = session.own_public_element
+		ya  = session.own_public_element
 		ada = own_ad
-		yb = peer_copy
+		yb  = peer_copy
 		adb = peer_associated_data
 	case .Responder:
-		ya = peer_copy
+		ya  = peer_copy
 		ada = peer_associated_data
-		yb = session.own_public_element
+		yb  = session.own_public_element
 		adb = own_ad
 	}
 
@@ -374,15 +378,15 @@ cpace_finish :: proc "contextless" (
 	derived_session_key := derive_cpace_subkey(CPACE_SESSION_KEY_DSI, sid, &isk, &ya, ada, &yb, adb)
 	defer clear_bytes_explicitly(derived_session_key[:])
 
-	session.peer_public_element = peer_copy
+	session.peer_public_element      = peer_copy
 	session.intermediate_session_key = isk
 	session.session_key = derived_session_key
 	switch session.role {
 	case .Initiator:
-		session.own_confirmation_tag = initiator_tag
+		session.own_confirmation_tag      = initiator_tag
 		session.expected_peer_confirm_tag = responder_tag
 	case .Responder:
-		session.own_confirmation_tag = responder_tag
+		session.own_confirmation_tag      = responder_tag
 		session.expected_peer_confirm_tag = initiator_tag
 	}
 	session.phase = .Derived

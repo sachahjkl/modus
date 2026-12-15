@@ -43,13 +43,13 @@ Pair_State :: enum u8 {
 
 // One source of the collector: one wiring of its record input sources.
 Source_Link :: struct {
-	active:        bool,
-	tag:           u32, // The number of the wiring of the source: the pair of its ring of forward.
-	space:         u32,
-	record_size:   u32,
-	state:         Source_Link_State,
-	pair:          Pair_State,
-	pending:       bool, // A record read from the ring that the space did not keep yet.
+	active:      bool,
+	tag:         u32, // The number of the wiring of the source: the pair of its ring of forward.
+	space:       u32,
+	record_size: u32,
+	state:       Source_Link_State,
+	pair:        Pair_State,
+	pending:     bool, // A record read from the ring that the space did not keep yet.
 	pending_size:  u32,
 	pending_time:  u64,
 	pending_bytes: [SPACE_RECORD_BYTES_MOST]u8,
@@ -127,11 +127,13 @@ link_of :: proc "contextless" (links: ^Source_Links, tag: u32) -> ^Source_Link {
 	if tag == 0 {
 		return nil
 	}
+
 	for &link in links.links {
 		if link.active && link.tag == tag {
 			return &link
 		}
 	}
+
 	return nil
 }
 
@@ -143,6 +145,7 @@ link_of_space :: proc "contextless" (links: ^Source_Links, space_number: u32) ->
 			return &link
 		}
 	}
+
 	return nil
 }
 
@@ -163,12 +166,14 @@ link_open :: proc "contextless" (links: ^Source_Links, store: ^Space_Store, tag:
 		return nil, .Wrong_Size
 	}
 	free: ^Source_Link
+
 	for &place in links.links {
 		if !place.active {
 			free = &place
 			break
 		}
 	}
+
 	if free == nil {
 		// No free link: the links grow, as the budget pays.
 		count := len(links.links)
@@ -205,7 +210,7 @@ link_keep :: proc "contextless" (store: ^Space_Store, link: ^Source_Link, record
 	if u32(len(record)) != link.record_size || len(record) > SPACE_RECORD_BYTES_MOST {
 		return .Refused, .Wrong_Size
 	}
-	link.pending = true
+	link.pending      = true
 	link.pending_size = u32(len(record))
 	link.pending_time = time_ms
 	copy(link.pending_bytes[:], record)
@@ -222,7 +227,7 @@ link_retry :: proc "contextless" (store: ^Space_Store, link: ^Source_Link) -> (s
 	_, refusal = record_append(store, link.space, link.pending_bytes[:link.pending_size], link.pending_time)
 	switch refusal {
 	case .None:
-		link.pending = false
+		link.pending      = false
 		link.pending_size = 0
 		return .Kept, .None
 	case .Space_Full, .Forward_Full, .Store_Failed, .Store_Damaged, .Older_Format:
@@ -241,7 +246,7 @@ link_end :: proc "contextless" (link: ^Source_Link, error: errors.Error_Record) 
 	if link.state == .Ended {
 		return
 	}
-	link.state = .Ended
+	link.state     = .Ended
 	link.end_error = error
 }
 
@@ -249,7 +254,7 @@ link_end :: proc "contextless" (link: ^Source_Link, error: errors.Error_Record) 
 // record, which its space refused, is kept nowhere, and its pair ends with
 // error after the queue gave the records that the space kept.
 link_close :: proc "contextless" (link: ^Source_Link, error: errors.Error_Record) {
-	link.pending = false
+	link.pending      = false
 	link.pending_size = 0
 	link_end(link, error)
 }
@@ -269,7 +274,7 @@ link_close :: proc "contextless" (link: ^Source_Link, error: errors.Error_Record
 forward_pass :: proc "contextless" (store: ^Space_Store, links: ^Source_Links, port: Forward_Port) -> Forward_Step {
 	// The spaces whose pair waits, skipped for the rest of the pass: only a
 	// space that a link feeds forwards, so the links bound them.
-	held := links.held[:min(len(links.held), len(links.links))]
+	held       := links.held[:min(len(links.held), len(links.links))]
 	held_count := 0
 	is_held :: proc "contextless" (held: []u32, space: u32) -> bool {
 		for number in held {
@@ -277,8 +282,10 @@ forward_pass :: proc "contextless" (store: ^Space_Store, links: ^Source_Links, p
 				return true
 			}
 		}
+
 		return false
 	}
+
 	held_add :: proc "contextless" (held: []u32, count: int, space: u32) -> int {
 		if count >= len(held) || is_held(held[:count], space) {
 			return count
@@ -288,6 +295,7 @@ forward_pass :: proc "contextless" (store: ^Space_Store, links: ^Source_Links, p
 	}
 	moved, full, waiting := false, false, false
 	offset := u32(0)
+
 	for {
 		item := forward_item_at(store, offset)
 		if item == nil {
@@ -317,13 +325,13 @@ forward_pass :: proc "contextless" (store: ^Space_Store, links: ^Source_Links, p
 			moved = true
 		case .Full:
 			held_count = held_add(held[:], held_count, item.space)
-			full = true
-			offset += 1
+			full       = true
+			offset    += 1
 		case .No_Ring:
 			if link.pair == .Waiting && link.state == .Open {
 				held_count = held_add(held[:], held_count, item.space)
-				waiting = true
-				offset += 1
+				waiting    = true
+				offset    += 1
 				continue
 			}
 			link.pair = .Gone
@@ -331,6 +339,7 @@ forward_pass :: proc "contextless" (store: ^Space_Store, links: ^Source_Links, p
 			moved = true
 		}
 	}
+
 	switch {
 	case store.forward_count == 0:
 		return .Empty
@@ -354,11 +363,13 @@ pair_orphaned :: proc "contextless" (links: ^Source_Links, pair: u32, source_tag
 	if link := link_of(links, pair); link != nil {
 		return link.pair == .None
 	}
+
 	for tag in source_tags {
 		if tag == pair {
 			return false
 		}
 	}
+
 	return true
 }
 

@@ -73,8 +73,9 @@ guest_linear_to_physical :: proc "contextless" (memory: Guest_Memory, registers:
 	if registers.efer & op.GUEST_EFER_LONG_MODE_ACTIVE == 0 {
 		return 0, false
 	}
-	levels := registers.cr4 & op.GUEST_CONTROL_4_FIVE_LEVEL_PAGING != 0 ? 5 : 4
-	table := registers.cr3 & PAGE_ENTRY_ADDRESS
+	levels := registers.cr4 & op.GUEST_CONTROL_4_FIVE_LEVEL_PAGING != 0 ?5: 4
+	table  := registers.cr3 & PAGE_ENTRY_ADDRESS
+
 	for level := levels; level >= 1; level -= 1 {
 		shift := u64(12 + 9 * (level - 1))
 		index := linear >> shift & 0x1FF
@@ -89,6 +90,7 @@ guest_linear_to_physical :: proc "contextless" (memory: Guest_Memory, registers:
 		}
 		table = entry & PAGE_ENTRY_ADDRESS
 	}
+
 	return 0, false
 }
 
@@ -97,7 +99,7 @@ guest_linear_to_physical :: proc "contextless" (memory: Guest_Memory, registers:
 // through both. It gives the count of bytes that it read: an instruction at
 // the end of the mapped memory gives fewer.
 guest_instruction_fetch :: proc "contextless" (memory: Guest_Memory, registers: op.Guest_Registers, linear: u64, out: []u8) -> (count: int) {
-	for index in 0 ..< len(out) {
+	for index in 0..<len(out) {
 		physical := guest_linear_to_physical(memory, registers, linear + u64(index)) or {
 			return index
 		}
@@ -106,5 +108,6 @@ guest_instruction_fetch :: proc "contextless" (memory: Guest_Memory, registers: 
 		}
 		out[index] = bytes[0]
 	}
+
 	return len(out)
 }

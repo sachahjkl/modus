@@ -117,7 +117,7 @@ WORKING_MEMORY_PAGES :: 4832
 // Two threads run the interface loop and the terminal ring reader; the tool
 // counts the module, its stacks, its window, WORKING_MEMORY_PAGES and
 // MODULE_START_OBJECTS.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WINDOW_FLOOR_WIDTH, window_height = WINDOW_FLOOR_HEIGHT, working_memory_pages = 4832}
+MODULE_BUDGET :: system.Stated_Budget {threads = 2, window_width = WINDOW_FLOOR_WIDTH, window_height = WINDOW_FLOOR_HEIGHT, working_memory_pages = 4832}
 
 COLUMNS_LIMIT :: terminal.COLUMNS_LIMIT
 ROWS_LIMIT :: terminal.ROWS_LIMIT
@@ -181,18 +181,18 @@ terminal_window_layout :: proc "contextless" (tree: ^box_layout.Box_Tree, surfac
 	if tree == nil || surface_width <= 0 || surface_height <= 0 || surface_width > box_layout.LENGTH_LIMIT || surface_height > box_layout.LENGTH_LIMIT || cols <= 0 || row_count <= 0 {
 		return {}, false
 	}
-	if box_layout.tree_begin(tree, i32(surface_width), i32(surface_height), {child_axis = .Y}) != .Done {
+	if box_layout.tree_begin(tree, i32(surface_width), i32(surface_height), { child_axis = .Y }) != .Done {
 		return {}, false
 	}
 	head_box, graph_box: box_layout.Box_Index
 	if measure_mode {
 		sh: box_layout.Box_Status
 		head_box, sh = box_layout.box_open(tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(HEAD_HEIGHT - 6)}, child_axis = .X, padding = {.X = TEXT_X, .Y = 9}})
-		_, sp_left := box_layout.box_add(tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}})
+		_, sp_left  := box_layout.box_add(tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}})
 		sg: box_layout.Box_Status
 		graph_box, sg = box_layout.box_add(tree, {size = {.X = box_layout.px(HISTORY * GRAPH_BAR), .Y = box_layout.px(GRAPH_HEIGHT)}})
-		_, sp_right := box_layout.box_add(tree, {size = {.X = box_layout.px(SCROLL_GAP + SCROLL_WIDTH), .Y = box_layout.fill()}})
-		sc_h := box_layout.box_close(tree)
+		_, sp_right  := box_layout.box_add(tree, {size = {.X = box_layout.px(SCROLL_GAP + SCROLL_WIDTH), .Y = box_layout.fill()}})
+		sc_h         := box_layout.box_close(tree)
 		if sh != .Done || sp_left != .Done || sg != .Done || sp_right != .Done || sc_h != .Done {
 			return {}, false
 		}
@@ -200,19 +200,19 @@ terminal_window_layout :: proc "contextless" (tree: ^box_layout.Box_Tree, surfac
 
 	// The scroll bar runs flush from the head (or top edge) to the separator
 	// line over the status bar; the text column keeps its top and bottom inset.
-	_, s_mid := box_layout.box_open(tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .X})
-	_, s_col := box_layout.box_open(tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .Y})
-	top_inset: i32 = measure_mode ? 6 : MARGIN
-	_, s_top := box_layout.box_add(tree, {size = {.X = box_layout.px(0), .Y = box_layout.px(top_inset)}})
-	_, s_row := box_layout.box_open(tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .X})
-	_, s_lp := box_layout.box_add(tree, {size = {.X = box_layout.px(TEXT_X), .Y = box_layout.fill()}})
+	_, s_mid       := box_layout.box_open(tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .X})
+	_, s_col       := box_layout.box_open(tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .Y})
+	top_inset: i32  = measure_mode ?6: MARGIN
+	_, s_top       := box_layout.box_add(tree, {size = {.X = box_layout.px(0), .Y = box_layout.px(top_inset)}})
+	_, s_row       := box_layout.box_open(tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .X})
+	_, s_lp        := box_layout.box_add(tree, {size = {.X = box_layout.px(TEXT_X), .Y = box_layout.fill()}})
 	text_box, s_tb := box_layout.box_add(tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}})
-	_, s_sg := box_layout.box_add(tree, {size = {.X = box_layout.px(SCROLL_GAP), .Y = box_layout.fill()}})
-	sc_row := box_layout.box_close(tree)
-	_, s_pad := box_layout.box_add(tree, {size = {.X = box_layout.px(0), .Y = box_layout.px(4)}})
-	sc_col := box_layout.box_close(tree)
-	sb_box, s_sb := box_layout.box_add(tree, {size = {.X = box_layout.px(SCROLL_WIDTH), .Y = box_layout.fill()}})
-	sc_mid := box_layout.box_close(tree)
+	_, s_sg        := box_layout.box_add(tree, {size = {.X = box_layout.px(SCROLL_GAP), .Y = box_layout.fill()}})
+	sc_row         := box_layout.box_close(tree)
+	_, s_pad       := box_layout.box_add(tree, {size = {.X = box_layout.px(0), .Y = box_layout.px(4)}})
+	sc_col         := box_layout.box_close(tree)
+	sb_box, s_sb   := box_layout.box_add(tree, {size = {.X = box_layout.px(SCROLL_WIDTH), .Y = box_layout.fill()}})
+	sc_mid         := box_layout.box_close(tree)
 	if s_mid != .Done || s_col != .Done || s_top != .Done || s_row != .Done || s_lp != .Done || s_tb != .Done || s_sg != .Done || sc_row != .Done || s_pad != .Done || sc_col != .Done || s_sb != .Done || sc_mid != .Done {
 		return {}, false
 	}
@@ -227,50 +227,50 @@ terminal_window_layout :: proc "contextless" (tree: ^box_layout.Box_Tree, surfac
 		return {}, false
 	}
 	if measure_mode {
-		places.head = area_of(tree, head_box)
-		places.graph = area_of(tree, graph_box)
+		places.head       = area_of(tree, head_box)
+		places.graph      = area_of(tree, graph_box)
 		places.status_bar = area_of(tree, status_box)
 	}
-	text_slot := area_of(tree, text_box)
-	places.text_view = {text_slot.x, text_slot.y, min(cols * CELL_WIDTH, text_slot.width), min(row_count * CELL_HEIGHT, text_slot.height)}
+	text_slot        := area_of(tree, text_box)
+	places.text_view  = {text_slot.x, text_slot.y, min(cols * CELL_WIDTH, text_slot.width), min(row_count * CELL_HEIGHT, text_slot.height)}
 	places.scroll_bar = area_of(tree, sb_box)
 	places.bottom_bar = area_of(tree, bottom_box)
 	return places, true
 }
 
 chrome_size :: proc "contextless" () -> (chrome_width, chrome_height: int) {
-	chrome_width = TEXT_X + SCROLL_GAP + SCROLL_WIDTH
-	chrome_height = (measure ? HEAD_HEIGHT + 24 : MARGIN) + 8 + CELL_HEIGHT + 6
+	chrome_width  = TEXT_X + SCROLL_GAP + SCROLL_WIDTH
+	chrome_height = (measure ?HEAD_HEIGHT + 24: MARGIN) + 8 + CELL_HEIGHT + 6
 	return
 }
 
 layout_for_size :: proc "contextless" (surface_width, surface_height: int) {
 	if places, ok := terminal_window_layout(&terminal_layout_tree, surface_width, surface_height, columns, rows, measure); ok {
 		terminal_places = places
-		text_y = places.text_view.y
-		text_width = columns * CELL_WIDTH
+		text_y      = places.text_view.y
+		text_width  = columns * CELL_WIDTH
 		text_height = rows * CELL_HEIGHT
-		width = surface_width
-		height = surface_height
-		hint_y = places.bottom_bar.y + 4
-		status_y = measure ? places.status_bar.y + 4 : hint_y
-		graph_x = measure ? places.graph.x : TEXT_X + text_width - HISTORY * GRAPH_BAR
+		width       = surface_width
+		height      = surface_height
+		hint_y      = places.bottom_bar.y + 4
+		status_y    = measure ?places.status_bar.y + 4: hint_y
+		graph_x     = measure ?places.graph.x: TEXT_X + text_width - HISTORY * GRAPH_BAR
 		scroll_area = places.scroll_bar
 		text_view_area = places.text_view
 	} else {
-		text_y = measure ? HEAD_HEIGHT : MARGIN
-		text_width = columns * CELL_WIDTH
+		text_y      = measure ?HEAD_HEIGHT: MARGIN
+		text_width  = columns * CELL_WIDTH
 		text_height = rows * CELL_HEIGHT
-		width = surface_width
-		height = surface_height
-		hint_y = height - CELL_HEIGHT - 6
-		status_y = measure ? hint_y - 24 : hint_y
-		graph_x = TEXT_X + text_width - HISTORY * GRAPH_BAR
-		scroll_top := measure ? HEAD_HEIGHT - 6 : 0
+		width       = surface_width
+		height      = surface_height
+		hint_y      = height - CELL_HEIGHT - 6
+		status_y    = measure ?hint_y - 24: hint_y
+		graph_x     = TEXT_X + text_width - HISTORY * GRAPH_BAR
+		scroll_top := measure ?HEAD_HEIGHT - 6: 0
 		scroll_area = {width - SCROLL_WIDTH, scroll_top, SCROLL_WIDTH, status_y - 4 - scroll_top}
 		text_view_area = {TEXT_X, text_y, text_width, text_height}
 	}
-	scroll_identity = interface.identity("the scroll bar of the lines")
+	scroll_identity      = interface.identity("the scroll bar of the lines")
 	list_scroll_identity = interface.identity("the scroll bar of the completion list")
 }
 
@@ -296,18 +296,18 @@ terminal_apply_surface_size :: proc "contextless" (surface_width, surface_height
 	if resize_err != .None {
 		// Even on a clamped tile narrower/shorter than min bounds, shrink
 		// (columns, rows) strictly inside the surface so zero characters overflow.
-		fit_cols := clamp((surface_width - cw) / CELL_WIDTH, 1, COLUMNS_LIMIT)
-		fit_rows := clamp((surface_height - ch) / CELL_HEIGHT, 1, ROWS_LIMIT)
+		fit_cols     := clamp((surface_width - cw) / CELL_WIDTH, 1, COLUMNS_LIMIT)
+		fit_rows     := clamp((surface_height - ch) / CELL_HEIGHT, 1, ROWS_LIMIT)
 		saved_bounds := grid.bounds
-		grid.bounds = grid_resize.DEFAULT_BOUNDS
+		grid.bounds   = grid_resize.DEFAULT_BOUNDS
 		if grid_resize.grid_resize_cells(&grid, fit_cols, fit_rows) == .None {
 			columns = grid.columns
-			rows = grid.rows
+			rows    = grid.rows
 		}
 		grid.bounds = saved_bounds
 	} else if grid_resize.grid_resize_cells(&grid, new_columns, new_rows) == .None {
 		columns = grid.columns
-		rows = grid.rows
+		rows    = grid.rows
 	}
 	layout_for_size(surface_width, surface_height)
 	return true
@@ -345,23 +345,23 @@ Terminal_Colors :: struct {
 @(rodata)
 terminal_colors := [graphics.Appearance]Terminal_Colors {
 	.Dark = {
-		tones = {.Default = 0xC8D0D8, .Dim = 0x6C7986, .Strong = 0xFFFFFF, .Good = 0x58D878, .Warning = 0xF0C050, .Bad = 0xF06060, .Accent = 0x58B8F0, .Number = 0x8C98A6},
-		graph = 0x58D878,
+		tones     = {.Default = 0xC8D0D8, .Dim = 0x6C7986, .Strong = 0xFFFFFF, .Good = 0x58D878, .Warning = 0xF0C050, .Bad = 0xF06060, .Accent = 0x58B8F0, .Number = 0x8C98A6},
+		graph     = 0x58D878,
 		graph_dim = 0x1C3A28,
-		stopped = 0xF07060,
-		held = 0xF0C050,
-		cursor = 0x7FC8FF,
+		stopped   = 0xF07060,
+		held      = 0xF0C050,
+		cursor    = 0x7FC8FF,
 	},
 	.Light = {
 		// The text, the dim text and the strong text of the light tokens;
 		// the green and the red of the light tokens; the amber and the
 		// accent at 50 and 55 %, the gray of a number at 55 %.
-		tones = {.Default = 0x0B1018, .Dim = 0x4A525B, .Strong = 0x000000, .Good = 0x327C45, .Warning = 0x775F27, .Bad = 0xBA4A4A, .Accent = 0x306583, .Number = 0x4C535B},
-		graph = 0x327C45,
+		tones     = {.Default = 0x0B1018, .Dim = 0x4A525B, .Strong = 0x000000, .Good = 0x327C45, .Warning = 0x775F27, .Bad = 0xBA4A4A, .Accent = 0x306583, .Number = 0x4C535B},
+		graph     = 0x327C45,
 		graph_dim = 0xD5E2DB, // The light background with 40 % of the green.
-		stopped = 0xA74E43, // The dark value at 70 %.
-		held = 0x775F27,
-		cursor = 0x3F637F, // The dark value at 50 %: the light background on it has 5.8 to 1.
+		stopped   = 0xA74E43, // The dark value at 70 %.
+		held      = 0x775F27,
+		cursor    = 0x3F637F, // The dark value at 50 %: the light background on it has 5.8 to 1.
 	},
 }
 
@@ -488,8 +488,8 @@ list_keeping: terminal.List_Keeping
 // ---- What the drawer asks, and the view that the reader gives.
 
 Request :: struct {
-	follow: bool, // The view shows the last lines.
-	top:    u64, // If not follow: the line of the first row.
+	follow:  bool, // The view shows the last lines.
+	top:     u64, // If not follow: the line of the first row.
 	stopped: bool, // The process stopped: the reader writes a line that says it.
 	cause:   op.Stop_Cause,
 	outcome: op.Stop_Outcome,
@@ -516,8 +516,8 @@ View :: struct {
 	list_total, list_first: int,
 	// The kind icon of each row of the list, and its color. list_icon_cells
 	// 0: no row has an icon, and the list keeps no room for one.
-	list_icon_cells: int,
-	list_icons:      [terminal.LIST_ROWS]^kind_icons.Cells,
+	list_icon_cells:  int,
+	list_icons:       [terminal.LIST_ROWS]^kind_icons.Cells,
 	list_icon_colors: [terminal.LIST_ROWS]graphics.Color,
 	// The lines of the text that the view shows, whole or in part: the
 	// edit line and the row under it are not lines of the text. After a
@@ -533,7 +533,7 @@ View :: struct {
 	// cache; 0: none. The drawer says once for each font of the fallback
 	// chain that it draws one, and once that one has no font.
 	fallback_first, fallback_last: rune,
-	key_serial: u64, // The newest key that the edit line of the view shows (edit_key_serial).
+	key_serial:       u64, // The newest key that the edit line of the view shows (edit_key_serial).
 	clear_generation: u64, // The clear_generation of the reader when this view was built.
 }
 
@@ -573,13 +573,13 @@ lost_wake_check :: proc "contextless" (ended_by_time: bool, wakes_before: u32) {
 	}
 	if intrinsics.atomic_load(&drawer_wakes) == wakes_before && intrinsics.atomic_load(&activity) != activity_at_wait && !lost_wake_logged[0] {
 		lost_wake_logged[0] = true
-		system.log_fact(.Info, Drawer_Wake_Lost{shown_process = shown_process_field()})
+		system.log_fact(.Info, Drawer_Wake_Lost {shown_process = shown_process_field()})
 	}
-	read := intrinsics.atomic_load(&source.commands.counters.read)
+	read  := intrinsics.atomic_load(&source.commands.counters.read)
 	stuck := intrinsics.atomic_load(&reader_idle) != 0 && ring.count(&source.commands) != 0
 	if stuck && reader_stuck_seen && read == reader_read_seen && !lost_wake_logged[1] {
 		lost_wake_logged[1] = true
-		system.log_fact(.Info, Reader_Stuck{records = u64(ring.count(&source.commands)), shown_process = shown_process_field()})
+		system.log_fact(.Info, Reader_Stuck {records = u64(ring.count(&source.commands)), shown_process = shown_process_field()})
 	}
 	reader_read_seen, reader_stuck_seen = read, stuck
 }
@@ -602,9 +602,9 @@ line_end :: proc "contextless" () {
 // take gives the next count bytes of the text region as two parts: the
 // text region starts again at its first byte after its last.
 take :: proc "contextless" (count: u32) -> (first, second: []u8) {
-	count := int(min(count, terminal.RUN_LIMIT))
-	place := int(source_read % terminal.TEXT_SIZE)
-	size := min(count, terminal.TEXT_SIZE - place)
+	count       := int(min(count, terminal.RUN_LIMIT))
+	place       := int(source_read % terminal.TEXT_SIZE)
+	size        := min(count, terminal.TEXT_SIZE - place)
 	source_read += u64(count)
 	return source_text[place:][:size], source_text[:count - size]
 }
@@ -613,7 +613,7 @@ take :: proc "contextless" (count: u32) -> (first, second: []u8) {
 // change the text region at any time: the terminal uses only this copy.
 put :: proc "contextless" (text: []u8) {
 	place := int(bytes_written & (BYTE_CAPACITY - 1))
-	size := min(len(text), BYTE_CAPACITY - place)
+	size  := min(len(text), BYTE_CAPACITY - place)
 	copy(bytes[place:], text[:size])
 	copy(bytes, text[size:])
 	bytes_written += u64(len(text))
@@ -622,7 +622,7 @@ put :: proc "contextless" (text: []u8) {
 // keep adds a run to the line that the process writes now. The text of the
 // run is two parts.
 keep :: proc "contextless" (first, second: []u8, style: terminal.Style) {
-	line := &lines[lines_written & (LINE_CAPACITY - 1)]
+	line   := &lines[lines_written & (LINE_CAPACITY - 1)]
 	length := u32(len(first) + len(second))
 	if length != 0 {
 		if line.run_count == LINE_RUNS {
@@ -634,7 +634,7 @@ keep :: proc "contextless" (first, second: []u8, style: terminal.Style) {
 		put(first)
 		put(second)
 		line.run_count += 1
-		line.length += length
+		line.length    += length
 	}
 	if .End_Line in style.flags {
 		line_end()
@@ -650,7 +650,7 @@ apply :: proc "contextless" (record: ring.Record) {
 		intrinsics.atomic_add(&records_refused, 1)
 		if !records_refusal_logged {
 			records_refusal_logged = true
-			system.log_fact(.Info, Record_Kind_Refused{kind_word = u64(record.kind), shown_process = shown_process_field()})
+			system.log_fact(.Info, Record_Kind_Refused {kind_word = u64(record.kind), shown_process = shown_process_field()})
 		}
 		return
 	}
@@ -659,11 +659,11 @@ apply :: proc "contextless" (record: ring.Record) {
 		// Refused above.
 	case .Text:
 		first, second := take(record.tag)
-		keep(first, second, transmute(terminal.Style)record.values[0])
+		keep(first, second, transmute(terminal.Style) record.values[0])
 	case .Status:
-		first, second := take(record.tag)
-		status_line = {value = record.values[1], total = record.values[2], style = transmute(terminal.Style)record.values[0]}
-		status_line.length = copy(status_line.text[:], first)
+		first, second      := take(record.tag)
+		status_line         = {value = record.values[1], total = record.values[2], style = transmute(terminal.Style) record.values[0]}
+		status_line.length  = copy(status_line.text[:], first)
 		status_line.length += copy(status_line.text[status_line.length:], second)
 		// A status longer than its field keeps its whole characters.
 		if status_line.length < len(first) + len(second) {
@@ -679,30 +679,30 @@ apply :: proc "contextless" (record: ring.Record) {
 		if terminal.edit_key_serial_take(&edit_key_serial, record.values[2], intrinsics.atomic_load(&key_serial_forwarded)) {
 			edit_serials_refused += 1
 			if edit_serials_refused == 1 {
-				system.log_fact(.Info, Key_Serial_Refused{shown_process = shown_process_field()})
+				system.log_fact(.Info, Key_Serial_Refused {shown_process = shown_process_field()})
 			}
 		}
-		edit_line = {style = transmute(terminal.Style)record.values[0]}
+		edit_line        = {style = transmute(terminal.Style) record.values[0]}
 		edit_line.length = terminal.edit_staging_end(&edit_staging, first, second, &edit_line.text)
 		if record.values[1] != terminal.NO_CURSOR {
 			edit_line.has_cursor = true
-			edit_line.cursor = int(min(record.values[1], u64(edit_line.length)))
+			edit_line.cursor     = int(min(record.values[1], u64(edit_line.length)))
 		}
-		edit_line.code = edit_runs_pending
+		edit_line.code    = edit_runs_pending
 		edit_runs_pending = {}
 		if edit_line.code.count != 0 && !code_runs.code_runs_check(&edit_line.code, edit_line.length) {
 			edit_runs_refused += 1
 		}
 	case .Hint:
-		first, second := take(record.tag)
-		hint_line = {style = transmute(terminal.Style)record.values[0]}
-		hint_line.length = copy(hint_line.text[:], first)
+		first, second    := take(record.tag)
+		hint_line         = {style = transmute(terminal.Style) record.values[0]}
+		hint_line.length  = copy(hint_line.text[:], first)
 		hint_line.length += copy(hint_line.text[hint_line.length:], second)
 		hint_line.long_count = int(min(record.values[3], u64(hint_line.length)))
-		short_count := hint_line.length - hint_line.long_count
-		long_start := int(min(record.values[1], u64(hint_line.long_count)))
+		short_count         := hint_line.length - hint_line.long_count
+		long_start  := int(min(record.values[1], u64(hint_line.long_count)))
 		short_start := int(min(record.values[4], u64(short_count)))
-		hint_line.marked[.Long] = {long_start, int(min(record.values[2], u64(hint_line.long_count - long_start)))}
+		hint_line.marked[.Long]  = {long_start, int(min(record.values[2], u64(hint_line.long_count - long_start)))}
 		hint_line.marked[.Short] = {short_start, int(min(record.values[5], u64(short_count - short_start)))}
 	case .List_Row:
 		first, second := take(record.tag)
@@ -733,11 +733,11 @@ apply :: proc "contextless" (record: ring.Record) {
 	// plain, and the log says it once.
 	if !runs_refusal_logged && edit_runs_refused + list_keeping.runs_refused != 0 {
 		runs_refusal_logged = true
-		system.log_fact(.Info, Code_Runs_Refused{shown_process = shown_process_field()})
+		system.log_fact(.Info, Code_Runs_Refused {shown_process = shown_process_field()})
 	}
 	if !rows_refusal_logged && list_keeping.rows_refused != 0 {
 		rows_refusal_logged = true
-		system.log_fact(.Info, List_Row_Refused{shown_process = shown_process_field()})
+		system.log_fact(.Info, List_Row_Refused {shown_process = shown_process_field()})
 	}
 }
 
@@ -753,7 +753,7 @@ style_color :: proc "contextless" (style: terminal.Style) -> graphics.Color {
 		return style.color & 0xFFFFFF
 	}
 	colors := own_colors()
-	plain := colors.tones[.Default]
+	plain  := colors.tones[.Default]
 	if tone, tone_ok := terminal.tone_of_byte(style.tone); tone_ok {
 		plain = colors.tones[tone]
 	}
@@ -812,13 +812,15 @@ cells_from_wide :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell, wide: []wide_c
 // starts at a byte, in the flow of the edit line over rows of columns
 // cells: a wide character that finds one column left starts the next row.
 edit_column_of :: proc "contextless" (byte_place: int) -> int {
-	flow := wide_cells.Flow{columns = columns}
+	flow := wide_cells.Flow {columns = columns}
 	text := edit_line.text[:edit_line.length]
+
 	for place := 0; place < len(text) && place < byte_place; {
 		character, length := character_at(text, place)
 		wide_cells.flow_place(&flow, character)
 		place += length
 	}
+
 	_, column := wide_cells.flow_cursor(flow)
 	return column
 }
@@ -833,7 +835,7 @@ list_fill :: proc "contextless" (edit_top, below: int) {
 	if list_keeping.shown.row_count == 0 || edit_top < 0 || edit_top >= rows {
 		return
 	}
-	shown_rows := list_keeping.shown.row_count
+	shown_rows  := list_keeping.shown.row_count
 	space_below := max(rows - below, 0)
 	space_above := edit_top
 	top: int
@@ -851,20 +853,22 @@ list_fill :: proc "contextless" (edit_top, below: int) {
 		return
 	}
 	// The rows shown keep the chosen row in view.
-	offset := list_keeping.shown.chosen >= shown_rows ? list_keeping.shown.chosen - shown_rows + 1 : 0
-	scroll := list_keeping.shown.total > list_keeping.shown.row_count || shown_rows < list_keeping.shown.row_count ? LIST_SCROLL_CELLS : 0
+	offset  := list_keeping.shown.chosen >= shown_rows ?list_keeping.shown.chosen - shown_rows + 1: 0
+	scroll  := list_keeping.shown.total > list_keeping.shown.row_count || shown_rows < list_keeping.shown.row_count ?LIST_SCROLL_CELLS: 0
 	longest := 0
 	// The room of the kind icons, before the names: one row with an icon
 	// gives it to each row, so the names stay in one column.
 	icon_cells := 0
+
 	for &row in list_keeping.shown.rows[offset:][:shown_rows] {
-		name_cells := cells_of(row.text[:row.name_length])
+		name_cells  := cells_of(row.text[:row.name_length])
 		about_cells := cells_of(row.text[row.name_length:row.length])
-		longest = max(longest, name_cells + (about_cells > 0 ? 2 + about_cells : 0))
+		longest      = max(longest, name_cells + (about_cells > 0 ?2 + about_cells: 0))
 		if row.icon != .None {
 			icon_cells = LIST_ICON_CELLS
 		}
 	}
+
 	list_width := min(max(longest + 2 + icon_cells + scroll, LIST_WIDTH_LEAST), columns)
 	// A terminal too narrow for the icons and one character of a name
 	// shows the names alone.
@@ -874,31 +878,34 @@ list_fill :: proc "contextless" (edit_top, below: int) {
 	// The anchor is a byte of the edit line: the list starts at the cell of
 	// its character.
 	anchor := edit_column_of(min(list_keeping.shown.anchor, edit_line.length))
-	left := min(anchor, columns - list_width)
-	inner := list_width - 2 - scroll - icon_cells
+	left   := min(anchor, columns - list_width)
+	inner  := list_width - 2 - scroll - icon_cells
 	view.list_icon_cells = icon_cells
-	view.list_icons = {}
+	view.list_icons      = {}
 	// The scroll bar: the drawer draws it over the last cells of the rows,
 	// at the place of the rows shown in all the names. The count of the
 	// names comes from the process: it is at least the rows shown.
-	shown_first := max(list_keeping.shown.first, 0) + offset
+	shown_first     := max(list_keeping.shown.first, 0) + offset
 	view.list_scroll = scroll != 0
-	view.list_first = shown_first
-	view.list_total = max(list_keeping.shown.total, shown_first + shown_rows)
-	for index in 0 ..< shown_rows {
-		row := &list_keeping.shown.rows[offset + index]
+	view.list_first  = shown_first
+	view.list_total  = max(list_keeping.shown.total, shown_first + shown_rows)
+
+	for index in 0..<shown_rows {
+		row    := &list_keeping.shown.rows[offset + index]
 		chosen := offset + index == list_keeping.shown.chosen
-		background: graphics.Color = chosen ? graphics.colors.chosen : graphics.colors.card_top
-		name_color: graphics.Color = chosen ? graphics.COLOR_WHITE : graphics.colors.text
-		about_color: graphics.Color = chosen ? graphics.COLOR_WHITE : own_colors().tones[.Dim]
+		background: graphics.Color  = chosen ?graphics.colors.chosen: graphics.colors.card_top
+		name_color: graphics.Color  = chosen ?graphics.COLOR_WHITE: graphics.colors.text
+		about_color: graphics.Color = chosen ?graphics.COLOR_WHITE: own_colors().tones[.Dim]
 		cells := view.cells[top + index][left:][:list_width]
+
 		for &cell in cells {
 			cell = {character = ' ', filled = true, color = name_color, background = background}
 		}
+
 		// The kind icon of the row: white on the chosen row, as its text.
 		if icon_cells != 0 {
 			icon, color := list_icon_form(row.icon)
-			view.list_icons[index], view.list_icon_colors[index] = icon, chosen ? graphics.COLOR_WHITE : color
+			view.list_icons[index], view.list_icon_colors[index] = icon, chosen ?graphics.COLOR_WHITE: color
 		}
 		// A row with runs of code: each part in the color of its kind, and
 		// the part with no kind in the color of the name. On the chosen row
@@ -916,11 +923,12 @@ list_fill :: proc "contextless" (edit_top, below: int) {
 		// code name the byte where the character starts.
 		name_text := row.text[:row.name_length]
 		name_shown, name_place := 0, 0
+
 		for name_place < len(name_text) && name_shown < inner {
 			character, length := character_at(name_text, name_place)
-			matched := name_place < 128 && row.matched[name_place / 64] & (1 << u64(name_place % 64)) != 0
-			kind := code_runs.code_runs_kind_at(&row.code, name_place, &code_cursor)
-			name_cell := Cell{character = character, filled = true, color = chosen ? name_color : terminal.code_kind_color(kind, name_color), background = background}
+			matched   := name_place < 128 && row.matched[name_place / 64] & (1 << u64(name_place % 64)) != 0
+			kind      := code_runs.code_runs_kind_at(&row.code, name_place, &code_cursor)
+			name_cell := Cell {character = character, filled = true, color = chosen ?name_color: terminal.code_kind_color(kind, name_color), background = background}
 			switch {
 			case matched && chosen:
 				name_cell.color, name_cell.background = graphics.colors.chosen, graphics.COLOR_WHITE
@@ -931,20 +939,23 @@ list_fill :: proc "contextless" (edit_top, below: int) {
 			name_shown += 1
 			name_place += length
 		}
+
 		// What the name is, at the right, cut at its end when the room is short.
-		about_text := row.text[row.name_length:row.length]
-		about_room := inner - name_shown - 2
-		about_shown := about_room > 0 ? min(cells_of(about_text), about_room) : 0
-		about_left := 1 + icon_cells + inner - about_shown
+		about_text  := row.text[row.name_length:row.length]
+		about_room  := inner - name_shown - 2
+		about_shown := about_room > 0 ?min(cells_of(about_text), about_room): 0
+		about_left  := 1 + icon_cells + inner - about_shown
 		about_place := 0
-		for cell_index in 0 ..< about_shown {
+
+		for cell_index in 0..<about_shown {
 			character, length := character_at(about_text, about_place)
-			kind := code_runs.code_runs_kind_at(&row.code, row.name_length + about_place, &code_cursor)
-			color := chosen ? about_color : terminal.code_kind_color(kind, about_color)
+			kind  := code_runs.code_runs_kind_at(&row.code, row.name_length + about_place, &code_cursor)
+			color := chosen ?about_color: terminal.code_kind_color(kind, about_color)
 			cells[about_left + cell_index] = {character = character, filled = true, color = color, background = background}
 			about_place += length
 		}
 	}
+
 	view.list_left, view.list_top, view.list_columns, view.list_rows = left, top, list_width, shown_rows
 }
 
@@ -978,12 +989,12 @@ list_icon_form :: proc "contextless" (icon: terminal.List_Icon) -> (form: ^kind_
 
 forget :: proc "contextless" () {
 	lines_written = 0
-	runs_written = 0
+	runs_written  = 0
 	bytes_written = 0
-	oldest = 0
-	lines[0] = {}
-	line_flows = {}
-	status_line = {}
+	oldest        = 0
+	lines[0]      = {}
+	line_flows    = {}
+	status_line   = {}
 	clear_generation += 1
 }
 
@@ -993,7 +1004,7 @@ note :: proc "contextless" (parts: ..system.Part) {
 	if lines[lines_written & (LINE_CAPACITY - 1)].run_count != 0 {
 		line_end()
 	}
-	keep(transmute([]u8)system.format(buffer[:], ..parts), nil, {tone = u8(terminal.Tone.Warning), flags = {.End_Line}})
+	keep(transmute([]u8) system.format(buffer[:], ..parts), nil, {tone = u8(terminal.Tone.Warning), flags = {.End_Line}})
 }
 
 // ---- The rows of a line. A line of the text wraps: its characters flow
@@ -1007,9 +1018,11 @@ note :: proc "contextless" (parts: ..system.Part) {
 // character, so a run holds whole characters.
 run_bytes_copy :: proc "contextless" (run: Run, into: ^[terminal.RUN_LIMIT]u8) -> []u8 {
 	count := int(min(run.length, terminal.RUN_LIMIT))
-	for offset in 0 ..< count {
+
+	for offset in 0..<count {
 		into[offset] = bytes[(run.start + u64(offset)) & (BYTE_CAPACITY - 1)]
 	}
+
 	return into[:count]
 }
 
@@ -1050,14 +1063,17 @@ line_rows :: proc "contextless" (number: u64) -> int {
 		kept^ = {line = number, columns = columns, flow = {columns = columns}, known = true}
 	}
 	run_bytes: [terminal.RUN_LIMIT]u8
-	for run_index in line.first_run + u64(kept.runs) ..< line.first_run + u64(line.run_count) {
+
+	for run_index in line.first_run + u64(kept.runs)..<line.first_run + u64(line.run_count) {
 		text := run_bytes_copy(runs[run_index & (RUN_CAPACITY - 1)], &run_bytes)
+
 		for place := 0; place < len(text); {
 			character, length := character_at(text, place)
 			wide_cells.flow_place(&kept.flow, character)
 			place += length
 		}
 	}
+
 	kept.runs = line.run_count
 	return kept.flow.row + 1
 }
@@ -1068,8 +1084,9 @@ line_rows :: proc "contextless" (number: u64) -> int {
 // the lines from the oldest one up to end_line hold fewer rows, the place
 // is the first row of the oldest line.
 lines_start_before :: proc "contextless" (end_line: u64, room: int) -> (line: u64, skip: int) {
-	line = end_line
+	line       = end_line
 	remaining := room
+
 	for line > oldest && remaining > 0 {
 		line -= 1
 		line_rows_count := line_rows(line)
@@ -1078,6 +1095,7 @@ lines_start_before :: proc "contextless" (end_line: u64, room: int) -> (line: u6
 		}
 		remaining -= line_rows_count
 	}
+
 	return line, 0
 }
 
@@ -1104,14 +1122,16 @@ line_fill :: proc "contextless" (number: u64, skip: int, first: int) -> (written
 		return 1
 	}
 	line := lines[number & (LINE_CAPACITY - 1)]
-	flow := wide_cells.Flow{columns = columns}
+	flow := wide_cells.Flow {columns = columns}
 	wide_row: Wide_Row
 	shown_row := -1 // The row of the line that wide_row holds.
 	run_bytes: [terminal.RUN_LIMIT]u8
-	runs_loop: for run_index in line.first_run ..< line.first_run + u64(line.run_count) {
-		run := runs[run_index & (RUN_CAPACITY - 1)]
-		cell := Cell{reverse = .Reverse in run.style.flags, color = style_color(run.style)}
+
+	runs_loop: for run_index in line.first_run..<line.first_run + u64(line.run_count) {
+		run  := runs[run_index & (RUN_CAPACITY - 1)]
+		cell := Cell {reverse = .Reverse in run.style.flags, color = style_color(run.style)}
 		text := run_bytes_copy(run, &run_bytes)
+
 		for place := 0; place < len(text); {
 			character, length := character_at(text, place)
 			place += length
@@ -1126,7 +1146,7 @@ line_fill :: proc "contextless" (number: u64, skip: int, first: int) -> (written
 				if shown_row >= 0 {
 					cells_from_wide(&view.cells[first + shown_row - skip], wide_row[:columns])
 				}
-				wide_row = {}
+				wide_row  = {}
 				shown_row = row
 			}
 			wide_cells.row_put(wide_row[:columns], column, character, cell)
@@ -1140,6 +1160,7 @@ line_fill :: proc "contextless" (number: u64, skip: int, first: int) -> (written
 			}
 		}
 	}
+
 	if shown_row >= 0 {
 		cells_from_wide(&view.cells[first + shown_row - skip], wide_row[:columns])
 	}
@@ -1154,13 +1175,15 @@ edit_row_fill :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell, edit_row: int, e
 	edit_color := style_color(edit_line.style)
 	wide_row: Wide_Row
 	code_cursor := 0 // The run of code of the bytes of this row, in order.
-	for character_index in 0 ..< edit_count {
+
+	for character_index in 0..<edit_count {
 		if int(edit_places[character_index][0]) != edit_row {
 			continue
 		}
 		kind := code_runs.code_runs_kind_at(&edit_line.code, int(edit_starts[character_index]), &code_cursor)
-		wide_cells.row_put(wide_row[:columns], int(edit_places[character_index][1]), edit_characters[character_index], Cell{color = terminal.code_kind_color(kind, edit_color)})
+		wide_cells.row_put(wide_row[:columns], int(edit_places[character_index][1]), edit_characters[character_index], Cell {color = terminal.code_kind_color(kind, edit_color)})
 	}
+
 	cells_from_wide(row, wide_row[:columns])
 	if edit_line.has_cursor && edit_cursor_row == edit_row && edit_cursor_column < columns {
 		row[edit_cursor_column] = {character = max(row[edit_cursor_column].character, ' '), reverse = true, color = own_colors().cursor}
@@ -1171,13 +1194,13 @@ edit_row_fill :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell, edit_row: int, e
 view_make :: proc "contextless" () {
 	if request.stopped {
 		stop_buffer: [64]u8
-		stop_text := system.Writer{buffer = stop_buffer[:]}
+		stop_text := system.Writer {buffer = stop_buffer[:]}
 		system.stop_write(&stop_text, request.cause, request.outcome)
 		note("-- ", process_name, " stopped: ", system.written(&stop_text), ", after ", lines_written, " lines --")
 		status_line.total = 0
-		edit_line = {}
+		edit_line         = {}
 		edit_runs_pending = {}
-		hint_line = {}
+		hint_line         = {}
 		terminal.list_keep_forget(&list_keeping)
 	}
 	view.key_serial = edit_key_serial
@@ -1190,8 +1213,9 @@ view_make :: proc "contextless" () {
 	// wide character, which starts the next row when one column is left;
 	// and one cell for the cursor.
 	edit_count := 0
-	edit_flow := wide_cells.Flow{columns = columns}
+	edit_flow  := wide_cells.Flow {columns = columns}
 	edit_cursor_row, edit_cursor_column := -1, 0
+
 	for edit_place := 0; edit_place < edit_line.length; edit_count += 1 {
 		character, length := character_at(edit_line.text[:edit_line.length], edit_place)
 		place_row, place_column, _ := wide_cells.flow_place(&edit_flow, character)
@@ -1202,6 +1226,7 @@ view_make :: proc "contextless" () {
 		edit_places[edit_count] = {u16(place_row), u16(place_column)}
 		edit_place += length
 	}
+
 	if edit_line.has_cursor && (edit_cursor_row < 0 || edit_cursor_column >= columns) {
 		// The cursor after the last character, or after a mark of no width
 		// at the end of a full row.
@@ -1220,7 +1245,7 @@ view_make :: proc "contextless" () {
 	}
 	// A line of more rows than the view leaves the free row under it shows
 	// its rows around the cursor: the cursor row is the last one shown.
-	edit_rows := u64(min(edit_used_rows, max(rows - 1, 1)))
+	edit_rows      := u64(min(edit_used_rows, max(rows - 1, 1)))
 	edit_first_row := 0
 	if edit_used_rows > int(edit_rows) && edit_line.has_cursor {
 		edit_first_row = clamp(edit_cursor_row - int(edit_rows) + 1, 0, edit_used_rows - int(edit_rows))
@@ -1228,8 +1253,8 @@ view_make :: proc "contextless" () {
 	// One row under the edit line stays free at all times, with or without
 	// a hint line: the hint is drawn over it, as the list is drawn over the
 	// text, so the text does not move when a hint comes or goes.
-	free_rows: u64 = edit_rows > 0 ? 1 : 0
-	tail_rows := int(edit_rows + free_rows) // The rows under the lines of the text.
+	free_rows: u64 = edit_rows > 0 ?1: 0
+	tail_rows     := int(edit_rows + free_rows) // The rows under the lines of the text.
 	view.count, view.oldest, view.records, view.bytes, view.status = count, oldest, records_read, bytes_written, status_line
 	// The view that follows ends with the edit line and the free row: its
 	// first row can be a row inside a line that wraps.
@@ -1241,9 +1266,9 @@ view_make :: proc "contextless" () {
 	// the end follows, and the view that follows then starts at most
 	// tail_rows rows lower than a held view at that line.
 	view.follow_line = lines_fitting_before(count, rows)
-	cleared := view.clear_generation != clear_generation
+	cleared         := view.clear_generation != clear_generation
 	view.clear_generation = clear_generation
-	top := cleared ? u64(0) : request.top
+	top  := cleared ?u64(0): request.top
 	skip := 0
 	// A held view that would end before the rows of the view are full is
 	// the view that follows. A Clear also resets the view to follow from 0.
@@ -1255,7 +1280,7 @@ view_make :: proc "contextless" () {
 	view.gone = !request.follow && !cleared && top == view.top && top < oldest
 	if view.gone {
 		view.list_columns = 0
-		view.text_lines = 0
+		view.text_lines   = 0
 		return
 	}
 	view.text_lines = 0
@@ -1267,23 +1292,29 @@ view_make :: proc "contextless" () {
 	// Page Up shows the rows above the first row of the view, the last one
 	// of them at the bottom.
 	view.page_up_line = lines_fitting_before(top, rows - 1)
+
 	for &row in view.cells[:rows] {
 		row = {}
 	}
+
 	row_index := 0
+
 	for number := top; number < count && row_index < rows; number += 1 {
 		row_index += line_fill(number, skip, row_index)
-		skip = 0
+		skip       = 0
 		view.text_lines += 1
 	}
+
 	edit_top := row_index // The row of the view of the first row of the edit line.
-	for edit_index in 0 ..< int(edit_rows) {
+
+	for edit_index in 0..<int(edit_rows) {
 		if row_index >= rows {
 			break
 		}
 		edit_row_fill(&view.cells[row_index], edit_first_row + edit_index, edit_count, edit_cursor_row, edit_cursor_column)
 		row_index += 1
 	}
+
 	if free_rows == 1 && row_index < rows {
 		hint_fill(&view.cells[row_index])
 	}
@@ -1294,32 +1325,35 @@ view_make :: proc "contextless" () {
 // long form when it fits in the columns, if not its short form, cut to the
 // columns.
 hint_fill :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell) {
-	long_text := hint_line.text[:hint_line.long_count]
-	short_text := hint_line.text[hint_line.long_count:hint_line.length]
+	long_text   := hint_line.text[:hint_line.long_count]
+	short_text  := hint_line.text[hint_line.long_count:hint_line.length]
 	form, shown := terminal.hint_form_choose(cells_of(long_text), cells_of(short_text), columns)
-	text := form == .Long ? long_text : short_text
-	marked := hint_line.marked[form]
-	color := style_color(hint_line.style)
-	place := 0 // The byte of the form where the character starts: the mark is in bytes.
-	column := 0
+	text        := form == .Long ?long_text: short_text
+	marked      := hint_line.marked[form]
+	color       := style_color(hint_line.style)
+	place       := 0 // The byte of the form where the character starts: the mark is in bytes.
+	column      := 0
 	wide_row: Wide_Row
+
 	for place < len(text) {
 		character, length := character_at(text, place)
-		in_mark := place >= marked[0] && place < marked[0] + marked[1]
-		next, result := wide_cells.row_put(wide_row[:shown], column, character, Cell{color = in_mark ? own_colors().tones[.Accent] : color})
+		in_mark      := place >= marked[0] && place < marked[0] + marked[1]
+		next, result := wide_cells.row_put(wide_row[:shown], column, character, Cell {color = in_mark ?own_colors().tones[.Accent]: color})
 		if result == .No_Room {
 			break
 		}
 		column = next
 		place += length
 	}
+
 	cells_from_wide(row, wide_row[:shown])
 }
 
 BATCH :: 1024 // The records that the reader reads between two looks at the request.
 
-read :: proc "c" (parameter: rawptr) -> ! {
+read :: proc "c" (parameter: rawptr) -> !{
 	queue := &source.commands
+
 	for {
 		if intrinsics.atomic_load(&request_word) != 0 {
 			view_make()
@@ -1329,6 +1363,7 @@ read :: proc "c" (parameter: rawptr) -> ! {
 			}
 		}
 		count := 0
+
 		for count < BATCH {
 			record := system.receive(queue) or {
 				break
@@ -1336,6 +1371,7 @@ read :: proc "c" (parameter: rawptr) -> ! {
 			apply(record)
 			count += 1
 		}
+
 		if count != 0 {
 			intrinsics.atomic_add(&activity, 1)
 			if intrinsics.atomic_load(&drawer_idle) != 0 && intrinsics.atomic_exchange(&drawer_idle, 0) != 0 {
@@ -1347,9 +1383,11 @@ read :: proc "c" (parameter: rawptr) -> ! {
 		if lines_written >= LINE_CAPACITY {
 			oldest = max(oldest, lines_written + 1 - LINE_CAPACITY)
 		}
+
 		for oldest < lines_written && !line_valid(oldest) {
 			oldest += 1
 		}
+
 		if count == 0 {
 			list: system.Wait
 			system.wait_records(&list, queue)
@@ -1367,17 +1405,20 @@ view_take :: proc "contextless" () {
 	if intrinsics.atomic_exchange(&reader_idle, 0) != 0 {
 		system.word_wake(&request_word)
 	}
-	for _ in 0 ..< 4000 {
+
+	for _ in 0..<4000 {
 		if intrinsics.atomic_load(&request_word) == 0 {
 			break
 		}
 		intrinsics.cpu_relax()
 	}
+
 	for intrinsics.atomic_load(&request_word) != 0 {
 		list: system.Wait
 		system.wait_word(&list, &request_word, 1, &drawer_waits)
 		system.wait_end(&list)
 	}
+
 	request.stopped = false
 }
 
@@ -1399,19 +1440,21 @@ history: [HISTORY]u64 // Lines in one second, the last measure at the end.
 // number gives a number as text, with a space between each three digits.
 number :: proc "contextless" (buffer: ^[27]u8, value: u64) -> string {
 	place := len(buffer)
-	rest := value
+	rest  := value
+
 	for digit := 0;; digit += 1 {
 		if digit != 0 && digit % 3 == 0 {
-			place -= 1
+			place        -= 1
 			buffer[place] = ' '
 		}
-		place -= 1
+		place        -= 1
 		buffer[place] = u8('0' + rest % 10)
-		rest /= 10
+		rest         /= 10
 		if rest == 0 {
 			break
 		}
 	}
+
 	return string(buffer[place:])
 }
 
@@ -1448,9 +1491,9 @@ pointer_shape_is_arrow: bool
 drawing: interface.Window_Drawing
 
 drawing_start :: proc "contextless" () {
-	text_now := ([^]u8)(&text_words_now[0])[:TEXT_WORDS * 4]
+	text_now    := ([^]u8)(&text_words_now[0])[:TEXT_WORDS * 4]
 	text_before := ([^]u8)(&text_words_before[0])[:TEXT_WORDS * 4]
-	drawing = interface.window_drawing_of(records_now[:], records_before[:], text_now, text_before)
+	drawing      = interface.window_drawing_of(records_now[:], records_before[:], text_now, text_before)
 }
 
 // view_grid gives the cells of the view that the window shows: the rows
@@ -1481,9 +1524,9 @@ interface_text_font_tell :: proc "contextless" (table: ^interface.Draw_Table) {
 	}
 	interface_text_font_told, interface_text_font_known = used, true
 	if used == .Interface {
-		system.log_fact(.Info, Interface_Text_In_Interface_Font{shown_process = shown_process_field()})
+		system.log_fact(.Info, Interface_Text_In_Interface_Font {shown_process = shown_process_field()})
 	} else {
-		system.log_fact(.Info, Interface_Text_In_Cell_Font{shown_process = shown_process_field()})
+		system.log_fact(.Info, Interface_Text_In_Cell_Font {shown_process = shown_process_field()})
 	}
 }
 
@@ -1494,9 +1537,9 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 	interface_text_font_tell(table)
 	// Suppress underlying scroll bar input while a context menu or command palette is open.
 	if term_ctx_menu.open || term_palette.open {
-		frame.input.pressed = false
+		frame.input.pressed  = false
 		frame.input.released = false
-		frame.input.wheel = 0
+		frame.input.wheel    = 0
 	}
 
 	if measure {
@@ -1506,9 +1549,11 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 		tile(table, 196, "records in one second", rates.records, graphics.colors.text)
 		tile(table, 388, "kernel entries, million records", rates.entries, own_colors().held)
 		most: u64 = 1
+
 		for value in history {
 			most = max(most, value)
 		}
+
 		for value, index in history {
 			bar_height := int(value * GRAPH_HEIGHT / most)
 			x := graph_x + index * GRAPH_BAR
@@ -1530,12 +1575,12 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 	if measure {
 		interface.draw_rectangle(table, 0, bar_y, width, 1, graphics.colors.track)
 	}
-	status := &view.status
+	status     := &view.status
 	has_status := status.total != 0
 	status_end := TEXT_X // Where the text of the status ends: the keys at the right must not run over it.
 	if has_status {
 		color := style_color(status.style)
-		x := interface.draw_text(table, TEXT_X, status_y, string(status.text[:status.length]), graphics.colors.text) + 12
+		x     := interface.draw_text(table, TEXT_X, status_y, string(status.text[:status.length]), graphics.colors.text) + 12
 		STATUS_BAR_WIDTH :: 240
 		interface.draw_rectangle(table, x, status_y + 4, STATUS_BAR_WIDTH, 8, graphics.colors.track)
 		interface.draw_rectangle(table, x, status_y + 4, status_bar_length(status.value, status.total, STATUS_BAR_WIDTH), 8, color)
@@ -1548,25 +1593,25 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 	if measure {
 		// At the right: the frames of the terminal.
 		frames := number(&buffer, rates.frames)
-		x := width - MARGIN - (len(frames) + len(" pictures in one second")) * CELL_WIDTH
-		x = interface.draw_text(table, x, status_y, frames, graphics.colors.text)
+		x      := width - MARGIN - (len(frames) + len(" pictures in one second")) * CELL_WIDTH
+		x       = interface.draw_text(table, x, status_y, frames, graphics.colors.text)
 		interface.draw_text(table, x, status_y, " pictures in one second", graphics.colors.dim)
 	}
 
 	// The place of the view, and the keys.
 	// Where the text at the left of the keys ends. With no rates, the status
 	// is on the line of the keys.
-	hint_left := measure ? TEXT_X : status_end
+	hint_left := measure ?TEXT_X: status_end
 	if measure || !has_status {
 		// The lines of the text that the rows show: the edit line and the
 		// row under it are not lines of the text.
-		x := interface.draw_text(table, TEXT_X, hint_y, follow ? "lines " : "held at lines ", follow ? graphics.colors.dim : own_colors().held)
+		x := interface.draw_text(table, TEXT_X, hint_y, follow ?"lines ": "held at lines ", follow ?graphics.colors.dim: own_colors().held)
 		if view.text_lines == 0 {
-			x = interface.draw_text(table, x, hint_y, "none in view", follow ? graphics.colors.text : own_colors().held)
+			x = interface.draw_text(table, x, hint_y, "none in view", follow ?graphics.colors.text: own_colors().held)
 		} else {
-			x = interface.draw_text(table, x, hint_y, number(&buffer, view.top + 1), follow ? graphics.colors.text : own_colors().held)
+			x = interface.draw_text(table, x, hint_y, number(&buffer, view.top + 1), follow ?graphics.colors.text: own_colors().held)
 			x = interface.draw_text(table, x, hint_y, " to ", graphics.colors.dim)
-			x = interface.draw_text(table, x, hint_y, number(&buffer, view.top + view.text_lines), follow ? graphics.colors.text : own_colors().held)
+			x = interface.draw_text(table, x, hint_y, number(&buffer, view.top + view.text_lines), follow ?graphics.colors.text: own_colors().held)
 		}
 		x = interface.draw_text(table, x, hint_y, " of ", graphics.colors.dim)
 		x = interface.draw_text(table, x, hint_y, number(&buffer, view.count), graphics.colors.text)
@@ -1581,17 +1626,17 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 	// Show Follow pill only when scrolled back; Ctrl+Shift+P remains a keyboard shortcut without a status-bar button.
 	STATUS_RIGHT_CLEARANCE :: 22 // Plan value: 11 px resize grip + 2 px border + 9 px margin.
 	PILL_HEIGHT :: 18
-	pill_y := bar_y + (bar_h - PILL_HEIGHT) / 2
+	pill_y       := bar_y + (bar_h - PILL_HEIGHT) / 2
 	right_cursor := width - STATUS_RIGHT_CLEARANCE
 	palette_pill_area = {}
-	follow_pill_area = {}
+	follow_pill_area  = {}
 	if !follow {
-		follow_label := "Follow"
+		follow_label  := "Follow"
 		follow_pill_w := interface.text_measured_width(table, interface.FONT_CAPTION, follow_label) + 14
 		if right_cursor - follow_pill_w > hint_left + 12 {
 			follow_pill_area = {right_cursor - follow_pill_w, pill_y, follow_pill_w, PILL_HEIGHT}
-			hot := !term_ctx_menu.open && !term_palette.open && frame.input.pointer_known && interface.area_contains(follow_pill_area, frame.input.pointer_x, frame.input.pointer_y)
-			pill_bg := hot ? graphics.shade(graphics.colors.chosen, 118) : graphics.colors.chosen
+			hot     := !term_ctx_menu.open && !term_palette.open && frame.input.pointer_known && interface.area_contains(follow_pill_area, frame.input.pointer_x, frame.input.pointer_y)
+			pill_bg := hot ?graphics.shade(graphics.colors.chosen, 118): graphics.colors.chosen
 			interface.draw_rectangle(table, follow_pill_area.x, follow_pill_area.y, follow_pill_area.width, follow_pill_area.height, pill_bg)
 			cap_y := follow_pill_area.y + (PILL_HEIGHT - interface.line_height(interface.FONT_CAPTION)) / 2
 			interface.draw_text(table, follow_pill_area.x + 7, cap_y, follow_label, graphics.COLOR_WHITE, interface.FONT_CAPTION)
@@ -1600,13 +1645,13 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 	// The border of the completion list, one pixel outside its cells. It
 	// comes last, so that the records before keep their places in the
 	// table when the list opens or closes: the damage stays small.
-	list_scroll_area = {}
-	list_view_area = {}
+	list_scroll_area   = {}
+	list_view_area     = {}
 	list_scroll_result = {}
 	if view.list_columns > 0 {
 		x := TEXT_X + view.list_left * CELL_WIDTH - 1
 		y := text_y + view.list_top * CELL_HEIGHT - 1
-		list_width := view.list_columns * CELL_WIDTH + 2
+		list_width  := view.list_columns * CELL_WIDTH + 2
 		list_height := view.list_rows * CELL_HEIGHT + 2
 		interface.draw_rectangle(table, x, y, list_width, 1, graphics.colors.kernel)
 		interface.draw_rectangle(table, x, y + list_height - 1, list_width, 1, graphics.colors.kernel)
@@ -1617,7 +1662,8 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 		// of the height of the row.
 		if view.list_icon_cells != 0 {
 			icon_x := TEXT_X + (view.list_left + 1) * CELL_WIDTH + 2
-			for index in 0 ..< view.list_rows {
+
+			for index in 0..<view.list_rows {
 				icon_y := text_y + (view.list_top + index) * CELL_HEIGHT + (CELL_HEIGHT - kind_icons.ICON_SIZE) / 2
 				interface.draw_kind_icon(table, icon_x, icon_y, view.list_icons[index], 1, view.list_icon_colors[index])
 			}
@@ -1635,7 +1681,7 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 		// the pointer asks for goes to the process (list_scroll_send).
 		if view.list_scroll {
 			bar_length := view.list_rows * CELL_HEIGHT
-			bar_x := TEXT_X + (view.list_left + view.list_columns - LIST_SCROLL_CELLS) * CELL_WIDTH
+			bar_x      := TEXT_X + (view.list_left + view.list_columns - LIST_SCROLL_CELLS) * CELL_WIDTH
 			list_scroll_area = {bar_x, text_y + view.list_top * CELL_HEIGHT, SCROLL_WIDTH, bar_length}
 			// The list lies over the lines: its bar comes before the bar of
 			// the lines, and takes the wheel over the list first.
@@ -1655,8 +1701,8 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 	// of its records, and the records before it keep their places.
 	// The bar counts lines: its end is the line from which the view
 	// follows, so a wrapped line at the end does not hide the end.
-	kept := view.count - view.oldest
-	last_first := clamp(view.follow_line, view.oldest, view.count) - view.oldest
+	kept        := view.count - view.oldest
+	last_first  := clamp(view.follow_line, view.oldest, view.count) - view.oldest
 	shown_lines := kept - last_first
 	first_line: u64
 	// The view that follows can start inside a wrapped line, above
@@ -1678,22 +1724,22 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 	}
 	interface.window_frame_end(&drawing, &frame, window)
 	if table.full {
-		system.log_fact(.Info, Draw_Table_Full{})
+		system.log_fact(.Info, Draw_Table_Full {})
 	}
 }
 
 // Closed set of actions in the terminal right-click menu and command palette.
 Terminal_Action :: enum u32 {
-	None            = 0,
-	Jump_To_Bottom  = 1,
-	Scroll_To_Top   = 2,
-	Page_Up         = 3,
-	Page_Down       = 4,
-	Line_Up         = 5,
-	Line_Down       = 6,
-	Open_Palette    = 7,
-	Copy            = 8,
-	Paste           = 9,
+	None = 0,
+	Jump_To_Bottom = 1,
+	Scroll_To_Top  = 2,
+	Page_Up        = 3,
+	Page_Down      = 4,
+	Line_Up        = 5,
+	Line_Down      = 6,
+	Open_Palette   = 7,
+	Copy  = 8,
+	Paste = 9,
 }
 
 Status_Pill_Hover :: enum u8 {
@@ -1752,7 +1798,7 @@ terminal_copy_selection :: proc "contextless" (window: ^display.Window, from_cop
 }
 
 terminal_clear_scroll_drag :: proc "contextless" () {
-	drawing.state.pressed = 0
+	drawing.state.pressed         = 0
 	drawing.state.scroll_bar_part = .None
 	drawing.state.scroll_bar_repeat_at = 0
 }
@@ -1761,7 +1807,7 @@ terminal_context_menu_open :: proc "contextless" (x, y: int) {
 	interface.command_palette_close(&term_palette)
 	terminal_clear_scroll_drag()
 	has_sel := interface.text_selection_has_range(&term_selection)
-	items := [7]interface.Context_Menu_Item{
+	items := [7]interface.Context_Menu_Item {
 		{id = u32(Terminal_Action.Copy), label = "Copy", shortcut = "Ctrl+Shift+C", disabled = !has_sel},
 		{id = u32(Terminal_Action.Paste), label = "Paste", shortcut = "Ctrl+Shift+V"},
 		{id = u32(Terminal_Action.Jump_To_Bottom), label = "Jump to bottom", disabled = request.follow, separator_before = true},
@@ -1776,7 +1822,7 @@ terminal_context_menu_open :: proc "contextless" (x, y: int) {
 terminal_palette_open :: proc "contextless" () {
 	interface.context_menu_close(&term_ctx_menu)
 	terminal_clear_scroll_drag()
-	items := [6]interface.Command_Palette_Item{
+	items := [6]interface.Command_Palette_Item {
 		{id = u32(Terminal_Action.Jump_To_Bottom), label = "Jump to bottom", category = "View", disabled = request.follow},
 		{id = u32(Terminal_Action.Scroll_To_Top), label = "Scroll to top", category = "View", disabled = view.oldest >= view.follow_line},
 		{id = u32(Terminal_Action.Page_Up), label = "Page up", category = "View", shortcut = "PgUp"},
@@ -1804,7 +1850,7 @@ terminal_action_run :: proc "contextless" (window: ^display.Window, action_word:
 	case .Scroll_To_Top:
 		if view.oldest < view.follow_line {
 			request.follow = false
-			request.top = view.oldest
+			request.top    = view.oldest
 		}
 		return true
 	case .Page_Up:
@@ -1850,12 +1896,12 @@ view_move :: proc "contextless" (move: i64) {
 	}
 	was_following := request.follow
 	request.follow = false
-	request.top = u64(max(i64(view.top) + move, i64(view.oldest)))
+	request.top    = u64(max(i64(view.top) + move, i64(view.oldest)))
 	if request.top >= view.follow_line {
 		request.follow = true
 	}
 	if was_following && !request.follow {
-		system.log_fact(.Info, View_Stays{line = request.top + 1, shown_process = shown_process_field()})
+		system.log_fact(.Info, View_Stays {line = request.top + 1, shown_process = shown_process_field()})
 	}
 }
 
@@ -1874,8 +1920,8 @@ status_bar_length :: proc "contextless" (value, total: u64, length: int) -> int 
 	return int(min(shown / (total / u64(length)), u64(length)))
 }
 
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Info, Start_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Info, Start_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -1902,21 +1948,21 @@ fail :: proc "contextless" (text: string) -> ! {
 // stops, the terminal shows its code and keeps its lines: it does not stop
 // with it.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	name_bytes = system.name_unpack({ctx.values[terminal.VALUE_NAME], ctx.values[terminal.VALUE_NAME + 1], ctx.values[terminal.VALUE_NAME + 2], ctx.values[terminal.VALUE_NAME + 3]})
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	name_bytes   = system.name_unpack({ctx.values[terminal.VALUE_NAME], ctx.values[terminal.VALUE_NAME + 1], ctx.values[terminal.VALUE_NAME + 2], ctx.values[terminal.VALUE_NAME + 3]})
 	process_name = system.name_of(name_bytes[:])
-	columns = int(clamp(ctx.values[terminal.VALUE_COLUMNS], 40, COLUMNS_LIMIT))
-	rows = int(clamp(ctx.values[terminal.VALUE_ROWS], 4, ROWS_LIMIT))
-	measure = ctx.values[terminal.VALUE_MEASURE] != 0
+	columns      = int(clamp(ctx.values[terminal.VALUE_COLUMNS], 40, COLUMNS_LIMIT))
+	rows         = int(clamp(ctx.values[terminal.VALUE_ROWS], 4, ROWS_LIMIT))
+	measure      = ctx.values[terminal.VALUE_MEASURE] != 0
 	layout()
-	process = ctx.handles[terminal.GRANT_PROCESS]
+	process     = ctx.handles[terminal.GRANT_PROCESS]
 	window, ok := display.open(ctx, width, height, process_name)
 	if !ok {
 		fail("no surface")
 	}
 	// Bind the resizable grid to view.cells and declare window resize limits.
 	bounds := terminal_grid_bounds()
-	_ = grid_resize.grid_init(&grid, ([^]Cell)(&view.cells[0][0])[:ROWS_LIMIT * COLUMNS_LIMIT], COLUMNS_LIMIT, columns, rows, bounds)
+	_       = grid_resize.grid_init(&grid, ([^]Cell)(&view.cells[0][0])[:ROWS_LIMIT * COLUMNS_LIMIT], COLUMNS_LIMIT, columns, rows, bounds)
 	chrome_w, chrome_h := chrome_size()
 	if limits, limits_ok := grid_resize.window_size_limits(chrome_w, chrome_h, CELL_WIDTH, CELL_HEIGHT, bounds); limits_ok {
 		_, _ = display.resizable_set(&window, limits)
@@ -1940,7 +1986,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		return address
 	}
 	lines = ([^]Line)(area(LINE_CAPACITY * size_of(Line)))
-	runs = ([^]Run)(area(RUN_CAPACITY * size_of(Run)))
+	runs  = ([^]Run)(area(RUN_CAPACITY * size_of(Run)))
 	bytes = ([^]u8)(area(BYTE_CAPACITY))[:BYTE_CAPACITY]
 
 	// The terminal ring and the text region, from the root service. This
@@ -1960,11 +2006,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if _, status = system.thread_start(read, nil); status != .Succeeded {
 		fail("no thread")
 	}
-	system.log_fact(.Info, Window_Ready{ring_records = u64(ring.capacity(&source.commands)), shown_process = shown_process_field()})
+	system.log_fact(.Info, Window_Ready {ring_records = u64(ring.capacity(&source.commands)), shown_process = shown_process_field()})
 
 	request.follow = true
 	clear_generation_seen: u64
-	now := system.time()
+	now         := system.time()
 	sample_time := now
 	sample_lines, sample_records, sample_bytes, sample_entries: u64
 	frames, sample_frames: u64
@@ -1983,6 +2029,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// The event word of this thread at the last look at the state of the
 	// process: the kernel adds 1 to it when the process stops.
 	events_seen := intrinsics.volatile_load(system.events())
+
 	for {
 		// One read of the count of the groups of records decides the wait,
 		// and the compositor learns the due state before it: in each wait the
@@ -2004,7 +2051,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			system.wait_word(&wait, system.events(), events_seen)
 			// A held arrow button of the scroll bar takes its next step at
 			// a time of the clock: the wait ends there at the latest.
-			deadline := process != 0 ? system.time() + STATE_TIME : system.WAIT_FOREVER
+			deadline := process != 0 ?system.time() + STATE_TIME: system.WAIT_FOREVER
 			if measure {
 				deadline = min(deadline, sample_time + SAMPLE_TIME)
 			}
@@ -2012,7 +2059,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if step_due {
 				deadline = min(deadline, step_time)
 			}
-			wakes_before := intrinsics.atomic_load(&drawer_wakes)
+			wakes_before    := intrinsics.atomic_load(&drawer_wakes)
 			activity_at_wait = seen
 			system.wait_end(&wait, deadline)
 			now = system.time()
@@ -2046,6 +2093,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if interface.text_settings_follow(&drawing) {
 			dirty = true
 		}
+
 		// The window layer takes each event first: the bars, the wheel and
 		// the page keys of a window that does not fit the work area, and
 		// the pointer in the coordinates of the layout.
@@ -2064,7 +2112,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if event.kind == .Surface_Answer {
 				interface.context_menu_close(&term_ctx_menu)
 				if terminal_apply_surface_size(window.width, window.height) && process != 0 {
-					_ = system.send(&source.completions, ring.Record{kind = u32(terminal.Input.Resized), values = {0 = u64(columns), 1 = u64(rows)}})
+					_ = system.send(&source.completions, ring.Record {kind = u32(terminal.Input.Resized), values = {0 = u64(columns), 1 = u64(rows)}})
 				}
 				interface.draw_whole_window_next(&drawing)
 				dirty = true
@@ -2087,8 +2135,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			// edges prevent a sticky frame-level pressed flag from leaking
 			// across multiple pointer events in one batch.
 			if event.kind == .Pointer {
-				left_held := event.buttons & display.BUTTON_LEFT != 0
-				left_pressed := left_held && !term_left_held
+				left_held     := event.buttons & display.BUTTON_LEFT != 0
+				left_pressed  := left_held && !term_left_held
 				left_released := !left_held && term_left_held
 				term_left_held = left_held
 				// Right-click inside the terminal surface opens its context menu.
@@ -2148,7 +2196,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 				if left_pressed && hovered_pill != .None {
 					drawing.input.pressed = false
-					drawing.input.wheel -= event.wheel
+					drawing.input.wheel  -= event.wheel
 					switch hovered_pill {
 					case .None:
 					case .Palette:
@@ -2179,7 +2227,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					interface.text_selection_drag(&term_selection, cell, columns, rows, terminal_cell_rune, nil)
 					dirty = true
 				} else if left_released && term_selection.state == .Selecting {
-					_ = interface.text_selection_release(&term_selection)
+					_     = interface.text_selection_release(&term_selection)
 					dirty = true
 				}
 				if interface.window_scroll_frame_take(&drawing) || interface.scroll_bar_wants_frame(&drawing.state, &drawing.input, scroll_area, scroll_identity, text_view_area) || interface.scroll_bar_wants_frame(&drawing.state, &drawing.input, list_scroll_area, list_scroll_identity, list_view_area) {
@@ -2267,22 +2315,23 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					if event.key_serial > intrinsics.atomic_load(&key_serial_forwarded) {
 						intrinsics.atomic_store(&key_serial_forwarded, event.key_serial)
 					}
-					if system.send(&source.completions, ring.Record{kind = u32(terminal.Input.Key), tag = event.code, values = {0 = u64(event.character), 1 = u64(event.modifiers), 2 = event.key_serial}}) {
+					if system.send(&source.completions, ring.Record { kind = u32(terminal.Input.Key), tag = event.code, values = { 0 = u64(event.character), 1 = u64(event.modifiers), 2 = event.key_serial } }) {
 						keys_sent += 1
 						if keys_sent == 1 {
-							system.log_fact(.Info, First_Key_Sent{shown_process = shown_process_field()})
+							system.log_fact(.Info, First_Key_Sent {shown_process = shown_process_field()})
 						}
 						if lost, ended := key_path.loss_end(&keys_loss); ended {
-							system.log_fact(.Info, Keys_Read_Again{lost_keys = lost, shown_process = shown_process_field()})
+							system.log_fact(.Info, Keys_Read_Again {lost_keys = lost, shown_process = shown_process_field()})
 						}
 					} else if key_path.loss_count(&keys_loss) {
-						system.log_fact(.Info, Keys_Not_Read{queue_keys = u64(ring.capacity(&source.completions)), shown_process = shown_process_field()})
+						system.log_fact(.Info, Keys_Not_Read {queue_keys = u64(ring.capacity(&source.completions)), shown_process = shown_process_field()})
 					}
 				}
 				request.follow = true
 			}
 			view_move(move)
 		}
+
 		// A new surface waits for its first picture: the compositor shows
 		// the frame of the window with the background until then.
 		if display.picture_owed(&window) {
@@ -2298,19 +2347,19 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				request.stopped, request.cause, request.outcome = true, cause, outcome
 				view_take()
 				if cause == .Itself {
-					system.log_fact(.Info, Stopped_Itself{lines = view.count - 1, records = view.records, cause = op.Stop_Cause_Word(cause), outcome = op.Stop_Outcome_Word(outcome), shown_process = shown_process_field()})
+					system.log_fact(.Info, Stopped_Itself {lines = view.count - 1, records = view.records, cause = op.Stop_Cause_Word(cause), outcome = op.Stop_Outcome_Word(outcome), shown_process = shown_process_field()})
 				} else {
-					system.log_fact(.Info, Stopped_Without_Outcome{lines = view.count - 1, records = view.records, cause = op.Stop_Cause_Word(cause), shown_process = shown_process_field()})
+					system.log_fact(.Info, Stopped_Without_Outcome {lines = view.count - 1, records = view.records, cause = op.Stop_Cause_Word(cause), shown_process = shown_process_field()})
 				}
 				if lost, ended := key_path.loss_end(&keys_loss); ended {
-					system.log_fact(.Info, Stopped_With_Lost_Keys{lost_keys = lost, shown_process = shown_process_field()})
+					system.log_fact(.Info, Stopped_With_Lost_Keys {lost_keys = lost, shown_process = shown_process_field()})
 				}
 				if refused := intrinsics.atomic_load(&records_refused); refused != 0 {
-					system.log_fact(.Info, Stopped_After_Refused_Records{refused = refused, shown_process = shown_process_field()})
+					system.log_fact(.Info, Stopped_After_Refused_Records {refused = refused, shown_process = shown_process_field()})
 				}
 				system.close(process)
 				process = 0
-				dirty = true
+				dirty   = true
 			}
 		}
 		// The compositor did not take the last picture yet: it can still
@@ -2327,12 +2376,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			interface.context_menu_close(&term_ctx_menu)
 			interface.text_selection_clear(&term_selection)
 			if terminal_apply_surface_size(window.width, window.height) && process != 0 {
-				_ = system.send(&source.completions, ring.Record{kind = u32(terminal.Input.Resized), values = {0 = u64(columns), 1 = u64(rows)}})
+				_ = system.send(&source.completions, ring.Record {kind = u32(terminal.Input.Resized), values = {0 = u64(columns), 1 = u64(rows)}})
 			}
 			interface.draw_whole_window_next(&drawing)
 			dirty = true
 		}
-		current := intrinsics.atomic_load(&activity)
+		current    := intrinsics.atomic_load(&activity)
 		sample_due := measure && now - sample_time >= SAMPLE_TIME
 		if !sample_due && !dirty && current == drawn {
 			continue
@@ -2341,7 +2390,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		view_take()
 		if view.clear_generation != clear_generation_seen {
 			clear_generation_seen = view.clear_generation
-			request.follow = true
+			request.follow        = true
 			request.top = 0
 		}
 		// The picture shows the edit line of the view: its Present names the
@@ -2350,16 +2399,16 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		display.key_shown(&window, view.key_serial)
 		frames += 1
 		if now - sample_time >= SAMPLE_TIME {
-			elapsed := now - sample_time
-			entries := process != 0 ? system.process_entries(process) : sample_entries
-			records := view.records - sample_records
-			delta_lines := view.count >= sample_lines ? view.count - sample_lines : view.count
-			delta_bytes := view.bytes >= sample_bytes ? view.bytes - sample_bytes : view.bytes
+			elapsed     := now - sample_time
+			entries     := process != 0 ?system.process_entries(process): sample_entries
+			records     := view.records - sample_records
+			delta_lines := view.count >= sample_lines ?view.count - sample_lines: view.count
+			delta_bytes := view.bytes >= sample_bytes ?view.bytes - sample_bytes: view.bytes
 			rates = {
 				lines   = delta_lines * 1000 / elapsed,
 				records = records * 1000 / elapsed,
 				bytes   = delta_bytes * 1000 / elapsed,
-				entries = records != 0 && entries >= sample_entries ? (entries - sample_entries) * 1_000_000 / records : 0,
+				entries = records != 0 && entries >= sample_entries ? (entries - sample_entries) * 1_000_000 / records: 0,
 				frames  = (frames - sample_frames) * 1000 / elapsed,
 			}
 			copy(history[:], history[1:])
@@ -2372,15 +2421,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					}
 				} else if now - second_start >= 1000 {
 					second_logged = true
-					time := now - second_start
-					second_delta_lines := view.count >= second_lines ? view.count - second_lines : view.count
+					time         := now - second_start
+					second_delta_lines := view.count >= second_lines ?view.count - second_lines: view.count
 					system.log_fact(
 						.Info,
 						Second_Measured {
-							lines_per_second = second_delta_lines * 1000 / time,
+							lines_per_second   = second_delta_lines * 1000 / time,
 							records_per_second = (view.records - second_records) * 1000 / time,
 							kernel_entries_per_million = (entries - second_entries) * 1_000_000 / max(view.records - second_records, 1),
-							pictures_per_second = (frames - second_frames) * 1000 / time,
+							pictures_per_second        = (frames - second_frames) * 1000 / time,
 							shown_process = shown_process_field(),
 						},
 					)
@@ -2408,7 +2457,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// from its first unit. The log has one line for a press that moved
 		// the view and one for a drag, not one for each step.
 		if scroll_result.changed {
-			request.top = view.oldest + u64(scroll_result.first)
+			request.top    = view.oldest + u64(scroll_result.first)
 			request.follow = request.top >= view.follow_line
 			dirty = true
 			scroll_drag_moved ||= scroll_result.held == .Thumb
@@ -2447,21 +2496,21 @@ list_scroll_send :: proc "contextless" () -> (sent: bool) {
 	}
 	moved := list_scroll_result
 	if moved.changed && process != 0 && moved.first != list_first_asked {
-		sent = system.send(&source.completions, ring.Record{kind = u32(terminal.Input.List_First), values = {0 = u64(moved.first)}})
+		sent = system.send(&source.completions, ring.Record {kind = u32(terminal.Input.List_First), values = {0 = u64(moved.first)}})
 		if sent {
 			list_first_asked, list_first_when_asked = moved.first, view.list_first
 			list_drag_moved ||= moved.held == .Thumb
 			if moved.pressed_now != .None && moved.pressed_now != .Thumb {
-				system.log_fact(.Info, List_Scroll_Pressed{first_row = u64(moved.first), rows = u64(view.list_total), scroll_part = scroll_part_field(scroll_part_words(moved.pressed_now)), shown_process = shown_process_field()})
+				system.log_fact(.Info, List_Scroll_Pressed {first_row = u64(moved.first), rows = u64(view.list_total), scroll_part = scroll_part_field(scroll_part_words(moved.pressed_now)), shown_process = shown_process_field()})
 			}
 			if moved.wheel_taken {
-				system.log_fact(.Info, List_Wheel_Moved{first_row = u64(moved.first), rows = u64(view.list_total), shown_process = shown_process_field()})
+				system.log_fact(.Info, List_Wheel_Moved {first_row = u64(moved.first), rows = u64(view.list_total), shown_process = shown_process_field()})
 			}
 		}
 	}
 	if moved.drag_ended {
 		if list_drag_moved {
-			system.log_fact(.Info, List_Thumb_Dragged{first_row = u64(moved.first), rows = u64(view.list_total), shown_process = shown_process_field()})
+			system.log_fact(.Info, List_Thumb_Dragged {first_row = u64(moved.first), rows = u64(view.list_total), shown_process = shown_process_field()})
 		}
 		list_drag_moved = false
 	}
@@ -2486,7 +2535,8 @@ fallback_cells_tell :: proc "contextless" () {
 	defer if missing_cell_told && fallback_fonts_told >= text_rendering.chain_fonts(.Cells) {
 		fallback_cells_all_told = true
 	}
-	for character in ([2]rune{view.fallback_first, view.fallback_last}) {
+
+	for character in ([2]rune { view.fallback_first, view.fallback_last }) {
 		if character == 0 {
 			return
 		}
@@ -2495,7 +2545,7 @@ fallback_cells_tell :: proc "contextless" () {
 		case .Private_Cache, .Not_Kept:
 			if found.font not_in fallback_fonts_told && found.rows > 0 && found.inside {
 				fallback_fonts_told += {found.font}
-				system.log_fact(.Info, Cell_From_Fallback_Font{character = u64(character), fallback_font = value_kinds.text_field(text_rendering.outline_font_name(found.font), FONT_NAME_FIELD_BYTES), shown_process = shown_process_field()})
+				system.log_fact(.Info, Cell_From_Fallback_Font {character = u64(character), fallback_font = value_kinds.text_field(text_rendering.outline_font_name(found.font), FONT_NAME_FIELD_BYTES), shown_process = shown_process_field()})
 			}
 		case .Banded:
 			// Drawn band by band, before the process had its glyph memory
@@ -2506,7 +2556,7 @@ fallback_cells_tell :: proc "contextless" () {
 		case .Missing:
 			if !missing_cell_told && found.font == .None {
 				missing_cell_told = true
-				system.log_fact(.Info, Cell_Replacement_Glyph{character = u64(character), shown_process = shown_process_field()})
+				system.log_fact(.Info, Cell_Replacement_Glyph {character = u64(character), shown_process = shown_process_field()})
 			}
 		}
 	}
@@ -2519,8 +2569,8 @@ fallback_cells_tell :: proc "contextless" () {
 // the compositor writes one line of the log for each request.
 pointer_shape_follow :: proc "contextless" (window: ^display.Window) {
 	input := &drawing.input
-	held := drawing.state.pressed
-	over := held == scroll_identity || held == list_scroll_identity
+	held  := drawing.state.pressed
+	over  := held == scroll_identity || held == list_scroll_identity
 	if !over && input.pointer_known {
 		over = term_ctx_menu.open || term_palette.open || input.pointer_y >= hint_y - 4 || interface.area_contains(scroll_area, input.pointer_x, input.pointer_y) || interface.area_contains(list_scroll_area, input.pointer_x, input.pointer_y)
 	}
@@ -2560,9 +2610,9 @@ scroll_part_words :: proc "contextless" (part: interface.Scroll_Bar_Part) -> str
 // the view is after it: one line for each frame that the wheel moved.
 wheel_log :: proc "contextless" () {
 	if request.follow {
-		system.log_fact(.Info, Wheel_Follows{shown_process = shown_process_field()})
+		system.log_fact(.Info, Wheel_Follows {shown_process = shown_process_field()})
 	} else {
-		system.log_fact(.Info, Wheel_At_Line{line = request.top + 1, lines = view.count, shown_process = shown_process_field()})
+		system.log_fact(.Info, Wheel_At_Line {line = request.top + 1, lines = view.count, shown_process = shown_process_field()})
 	}
 }
 
@@ -2570,9 +2620,9 @@ wheel_log :: proc "contextless" () {
 // and where the view is after it. The act is "a press on" or "a drag of".
 scroll_log :: proc "contextless" (act, part: string) {
 	if request.follow {
-		system.log_fact(.Info, Scroll_Follows{scroll_act = value_kinds.text_field(act, SCROLL_ACT_FIELD_BYTES), scroll_part = scroll_part_field(part), shown_process = shown_process_field()})
+		system.log_fact(.Info, Scroll_Follows {scroll_act = value_kinds.text_field(act, SCROLL_ACT_FIELD_BYTES), scroll_part = scroll_part_field(part), shown_process = shown_process_field()})
 	} else {
-		system.log_fact(.Info, Scroll_At_Line{line = request.top + 1, lines = view.count, scroll_act = value_kinds.text_field(act, SCROLL_ACT_FIELD_BYTES), scroll_part = scroll_part_field(part), shown_process = shown_process_field()})
+		system.log_fact(.Info, Scroll_At_Line {line = request.top + 1, lines = view.count, scroll_act = value_kinds.text_field(act, SCROLL_ACT_FIELD_BYTES), scroll_part = scroll_part_field(part), shown_process = shown_process_field()})
 	}
 }
 
@@ -2590,26 +2640,28 @@ paste_bytes: [terminal.RING_CAPACITY * text_encoding.CHARACTER_BYTES_LIMIT]u8
 // queue of the process has room for each of its characters, else nothing
 // is typed, and the log says it.
 paste_bytes_type :: proc "contextless" (text: []u8) {
-	count := len(text)
+	count      := len(text)
 	characters := text_encoding.character_count(text)
 	if process == 0 {
-		system.log_fact(.Info, Paste_Without_Process{characters = u64(characters)})
+		system.log_fact(.Info, Paste_Without_Process {characters = u64(characters)})
 		return
 	}
 	room := int(ring.capacity(&source.completions) - ring.count(&source.completions))
 	if characters > room {
-		system.log_fact(.Info, Paste_Too_Large{characters = u64(characters), room = u64(room), shown_process = shown_process_field()})
+		system.log_fact(.Info, Paste_Too_Large {characters = u64(characters), room = u64(room), shown_process = shown_process_field()})
 		return
 	}
+
 	for place := 0; place < count; {
 		character, length, _ := text_encoding.character_decode(text, place)
 		if length == 0 {
 			break
 		}
 		place += length
-		system.send(&source.completions, ring.Record{kind = u32(terminal.Input.Key), tag = 0, values = {0 = u64(character), 1 = 0}})
+		system.send(&source.completions, ring.Record {kind = u32(terminal.Input.Key), tag = 0, values = {0 = u64(character), 1 = 0}})
 	}
-	system.log_fact(.Info, Paste_Sent{characters = u64(characters), shown_process = shown_process_field()})
+
+	system.log_fact(.Info, Paste_Sent {characters = u64(characters), shown_process = shown_process_field()})
 }
 
 paste_type :: proc "contextless" (window: ^display.Window, event: display.Event) {

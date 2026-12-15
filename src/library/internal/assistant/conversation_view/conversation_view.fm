@@ -35,26 +35,26 @@ Line :: struct {
 // the conversation, and lays out the entry again only when its number, its
 // revision, its fold or a size changed.
 Entry_Layout :: struct {
-	number:          u64, // The entry that the layout is of; 0: none.
-	revision:        u32,
-	width:           i32, // The room of a line, in pixels.
-	view_height:     i32,
-	metrics:         u64, // The heights of the lines of the two fonts and the width of a cell: a new font lays out again.
-	folded:          bool,
-	fold_button:     bool, // A button that folds or opens the result.
-	has_table:       bool,
+	number:      u64, // The entry that the layout is of; 0: none.
+	revision:    u32,
+	width:       i32, // The room of a line, in pixels.
+	view_height: i32,
+	metrics:     u64, // The heights of the lines of the two fonts and the width of a cell: a new font lays out again.
+	folded:      bool,
+	fold_button: bool, // A button that folds or opens the result.
+	has_table:   bool,
 	words_are_value: bool, // The words are a value, in the font of the cells.
 	more_button:     bool, // A button that shows the other lines, or fewer.
 	page_bar:        bool, // The buttons of the rows of a table.
 	table_rows:      i32, // The rows of the table that the window carries when it laid out.
 	result_lines:    i32, // The lines of the typed result, fitted to the room.
 	result_room:     i32, // The room in lines that the result was fitted to.
-	height:          i32, // The whole entry, its gap under it too.
-	word_total:      i32, // Every line of the words, kept or not.
-	code_count:      u16,
-	word_count:      u16, // The lines that the entry shows.
-	code:            [CODE_LINE_CAPACITY]Line,
-	words:           [WORD_LINE_CAPACITY]Line,
+	height:     i32, // The whole entry, its gap under it too.
+	word_total: i32, // Every line of the words, kept or not.
+	code_count: u16,
+	word_count: u16, // The lines that the entry shows.
+	code:       [CODE_LINE_CAPACITY]Line,
+	words:      [WORD_LINE_CAPACITY]Line,
 }
 
 // The places of the entries, oldest first: tops[i] is the first pixel of
@@ -100,6 +100,7 @@ entry_at :: proc "contextless" (places: ^Places, y: int) -> int {
 		return -1
 	}
 	low, high := 0, places.count - 1
+
 	for low < high {
 		middle := low + (high - low + 1) / 2
 		if places.tops[middle] <= y {
@@ -108,12 +109,14 @@ entry_at :: proc "contextless" (places: ^Places, y: int) -> int {
 			high = middle - 1
 		}
 	}
+
 	return low
 }
 
 // index_of_number gives the place of the entry with a number, or false.
 index_of_number :: proc "contextless" (places: ^Places, number: u64) -> (index: int, found: bool) {
 	low, high := 0, places.count - 1
+
 	for low <= high {
 		middle := low + (high - low) / 2
 		switch {
@@ -125,6 +128,7 @@ index_of_number :: proc "contextless" (places: ^Places, number: u64) -> (index: 
 			high = middle - 1
 		}
 	}
+
 	return 0, false
 }
 
@@ -149,12 +153,12 @@ settle :: proc "contextless" (scroll: ^Scroll, places: ^Places, view_height: int
 	if !scroll.following {
 		index, found := index_of_number(places, scroll.anchor_number)
 		if found {
-			height := places.tops[index + 1] - places.tops[index]
+			height      := places.tops[index + 1] - places.tops[index]
 			scroll.first = places.tops[index] + clamp(scroll.anchor_offset, 0, max(height - 1, 0))
 		} else {
 			scroll.first = 0
 		}
-		scroll.first = clamp(scroll.first, 0, end)
+		scroll.first     = clamp(scroll.first, 0, end)
 		scroll.following = scroll.first >= end
 	}
 	if scroll.following {
@@ -167,7 +171,7 @@ settle :: proc "contextless" (scroll: ^Scroll, places: ^Places, view_height: int
 // (the wheel, the bar, a page key), cut to the content. The view follows
 // again when it reaches the end.
 scroll_set :: proc "contextless" (scroll: ^Scroll, places: ^Places, view_height, first: int) {
-	end := most(places, view_height)
+	end         := most(places, view_height)
 	scroll.first = clamp(first, 0, end)
 	scroll.following = scroll.first >= end
 	anchor_set(scroll, places)
@@ -180,7 +184,7 @@ visible :: proc "contextless" (places: ^Places, first, view_height: int) -> (sta
 		return 0, 0
 	}
 	start = max(entry_at(places, first), 0)
-	end = entry_at(places, first + view_height - 1) + 1
+	end   = entry_at(places, first + view_height - 1) + 1
 	return start, max(end, start)
 }
 
@@ -190,7 +194,7 @@ visible :: proc "contextless" (places: ^Places, first, view_height: int) -> (sta
 // does not show.
 lines_bound :: proc "contextless" (total_lines, room_lines: int, expanded: bool, capacity := WORD_LINE_CAPACITY) -> (shown, hidden: int) {
 	all_lines := max(total_lines, 0)
-	kept := min(all_lines, max(capacity, 0))
+	kept      := min(all_lines, max(capacity, 0))
 	switch {
 	case all_lines <= max(room_lines, 0):
 		shown = kept

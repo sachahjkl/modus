@@ -113,11 +113,11 @@ Text_Place :: struct {
 // the memory of the caller, and their counts, each read once.
 @(private)
 Unit_Arguments :: struct {
-	name:          ^Text_Place,
-	name_count:    u64,
-	files:         ^system.Bytes_To_Read,
-	files_count:   u64,
-	exports:       ^Text_Place,
+	name:        ^Text_Place,
+	name_count:  u64,
+	files:       ^system.Bytes_To_Read,
+	files_count: u64,
+	exports:     ^Text_Place,
 	exports_count: u64,
 }
 
@@ -158,15 +158,17 @@ compile_result_of_word :: proc "contextless" (word: i64) -> (result: Compile_Res
 // the log for each line of the diagnostic.
 @(private)
 diagnostic_log :: proc "contextless" (size: u64) {
-	text := string(diagnostic[:min(size, DIAGNOSTIC_BYTES)])
+	text  := string(diagnostic[:min(size, DIAGNOSTIC_BYTES)])
 	start := 0
-	for index in 0 ..= len(text) {
+
+	for index in 0..=len(text) {
 		if index == len(text) || text[index] == '\n' {
 			// A line that passes the field is one fact for each piece.
 			for piece := start; piece < index; piece += DIAGNOSTIC_PIECE_FIELD_BYTES - 1 {
 				end := min(index, piece + DIAGNOSTIC_PIECE_FIELD_BYTES - 1)
-				system.log_fact(.Info, Diagnostic_Line{diagnostic = value_kinds.text_field(text[piece:end], DIAGNOSTIC_PIECE_FIELD_BYTES)})
+				system.log_fact(.Info, Diagnostic_Line {diagnostic = value_kinds.text_field(text[piece:end], DIAGNOSTIC_PIECE_FIELD_BYTES)})
 			}
+
 			start = index + 1
 		}
 	}
@@ -186,7 +188,7 @@ output_map :: proc "contextless" (memory: system.Handle, argument: i64, error: ^
 			// own arguments.
 			error^ = refusal
 			error.operation = 0
-			error.argument = refusal.argument == MEMORY_MAP_ARGUMENT_MEMORY ? argument : 0
+			error.argument  = refusal.argument == MEMORY_MAP_ARGUMENT_MEMORY ?argument: 0
 			if refusal.kind == i64(errors.Kind.None) {
 				error^ = errors.error_make(.Refused, argument = argument, found = i64(status))
 			}
@@ -207,7 +209,7 @@ arena_refusal_give :: proc "contextless" (error: ^errors.Error_Record, refusal: 
 	if error != nil {
 		error^ = refusal
 		error.operation = 0
-		error.argument = 0
+		error.argument  = 0
 	}
 	return .Budget_Or_Capacity_Exhausted
 }
@@ -261,11 +263,13 @@ bytes_copy :: proc "contextless" (from: [^]u8, count: u64, zero_after: u64, refu
 	if count > 0 {
 		intrinsics.mem_copy_non_overlapping(copied, from, int(count))
 	}
+
 	// A fresh page of the arena is zero, but a push can follow bytes that
 	// an earlier push of the same page left.
-	for index in count ..< count + zero_after {
+	for index in count..<count + zero_after {
 		copied[index] = 0
 	}
+
 	return copied, .Succeeded
 }
 
@@ -305,6 +309,7 @@ unit_program_fill :: proc "contextless" (unit: ^Unit_Arguments, call: ^Compile_C
 			return arena_refusal_give(error, refusal)
 		}
 		table := ([^]Readable_File)(table_address)
+
 		for file, index in files[:file_count] {
 			// The thin libc compares a name up to its byte 0.
 			file_name, file_name_status := bytes_copy(raw_data(file.name), u64(len(file.name)), 1, &refusal)
@@ -313,7 +318,8 @@ unit_program_fill :: proc "contextless" (unit: ^Unit_Arguments, call: ^Compile_C
 			}
 			table[index] = {name = cstring(file_name), bytes = raw_data(file.content), size = u64(len(file.content))}
 		}
-		call.program_files = table
+
+		call.program_files      = table
 		call.program_file_count = u64(file_count)
 	}
 
@@ -338,6 +344,7 @@ unit_program_fill :: proc "contextless" (unit: ^Unit_Arguments, call: ^Compile_C
 			return arena_refusal_give(error, refusal)
 		}
 		pointers := ([^]cstring)(pointers_address)
+
 		for export_name, index in names[:export_count] {
 			copied, copied_status := bytes_copy(raw_data(export_name), u64(len(export_name)), 1, &refusal)
 			if copied_status != .Succeeded {
@@ -345,7 +352,8 @@ unit_program_fill :: proc "contextless" (unit: ^Unit_Arguments, call: ^Compile_C
 			}
 			pointers[index] = cstring(copied)
 		}
-		call.export_names = pointers
+
+		call.export_names      = pointers
 		call.export_name_count = u64(export_count)
 	}
 	return .Succeeded
@@ -376,7 +384,7 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 		if error != nil {
 			error^ = arena_refusal
 			error.operation = 0
-			error.argument = 0
+			error.argument  = 0
 		}
 		return system.own_operation_outcome(arena_status), 0
 	}
@@ -384,22 +392,24 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 	if copy_status != .Succeeded {
 		return arena_refusal_give(error, arena_refusal), 0
 	}
+
 	// chibicc reads a file up to its first byte 0: a source with one would
 	// be compiled in part, with no word of it.
-	for index in 0 ..< int(count) {
+	for index in 0..<int(count) {
 		if source_copy[index] == 0 {
 			system.arena_end(&arena)
 			return call_outcome.fail(error, .Argument_Refused, .Bad_Byte, .None, numbers.source, i64(index), 0, 0)
 		}
 	}
+
 	call := Compile_Call {
-		source                  = source_copy,
-		source_size             = count,
+		source      = source_copy,
+		source_size = count,
 		memory_provider         = memory_provide,
 		memory_provider_context = &arena,
-		diagnostic              = &diagnostic[0],
-		diagnostic_capacity     = DIAGNOSTIC_BYTES,
-		error_offset            = -1,
+		diagnostic = &diagnostic[0],
+		diagnostic_capacity = DIAGNOSTIC_BYTES,
+		error_offset        = -1,
 	}
 	if unit != nil {
 		// unit_program_fill ends the arena and writes the record of a refusal.
@@ -409,7 +419,7 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 	}
 	if compiler_used {
 		system.arena_end(&arena)
-		system.log_fact(.Info, Second_Source_Refused{})
+		system.log_fact(.Info, Second_Source_Refused {})
 		// The state of chibicc is the one of its first call: a load of the
 		// module in a new call host starts it again.
 		return call_outcome.fail(error, .Wrong_State, .Refused, .None, 0, 0, 0, 0)
@@ -422,12 +432,12 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 		return mapped, 0
 	}
 	defer system.memory_unmap(raw_data(memory))
-	compiler_used = true
+	compiler_used  = true
 	memory_refused = false
 
 	word := compile_record_at(uintptr(&call))
 	result := compile_result_of_word(word) or {
-		system.log_fact(.Error, Entry_Word_Refused{word = i64(word)})
+		system.log_fact(.Error, Entry_Word_Refused {word = i64(word)})
 		system.arena_end(&arena)
 		return call_outcome.fail(error, .Answer_Unreadable, .Refused, .None, 0, 0, 0, i64(word))
 	}
@@ -451,7 +461,7 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 			if error != nil {
 				error^ = memory_refusal
 				error.operation = 0
-				error.argument = 0
+				error.argument  = 0
 			}
 			return call_outcome.outcome_passed_on(.Budget_Or_Capacity_Exhausted, true), 0
 		}
@@ -469,7 +479,7 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 	size := call.text_size
 	intrinsics.mem_copy_non_overlapping(raw_data(memory), call.text, int(size))
 	system.arena_end(&arena)
-	system.log_fact(.Info, Text_Written{size = value_kinds.Size_In_Bytes(size)})
+	system.log_fact(.Info, Text_Written {size = value_kinds.Size_In_Bytes(size)})
 	return .Succeeded, i64(size)
 }
 
@@ -487,7 +497,7 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 // smaller than the text gives `Too_Small`, and the limit is the bytes of the text. A refused commit of the memory of
 // the compiler gives the record of the kernel.
 @(export, link_name = "compile")
-compile :: proc "c" (source: ^system.Bytes_To_Read, output: system.Lent({.Read, .Write}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+compile :: proc "c" (source: ^system.Bytes_To_Read, output: system.Lent({ .Read, .Write }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	return compile_to_output(source, nil, output.handle, {source = ARGUMENT_SOURCE, output = ARGUMENT_OUTPUT}, error)
 }
 
@@ -505,7 +515,7 @@ compile :: proc "c" (source: ^system.Bytes_To_Read, output: system.Lent({.Read, 
 // or exports. The memory of the C part is an arena of the budget of the call host: the largest source of chibicc,
 // parse.c, takes 13 MiB.
 @(export, link_name = "compile_unit")
-compile_unit :: proc "c" (name: ^string, source: ^system.Bytes_To_Read, files: ^system.Bytes_To_Read, exports: ^string, output: system.Lent({.Read, .Write}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+compile_unit :: proc "c" (name: ^string, source: ^system.Bytes_To_Read, files: ^system.Bytes_To_Read, exports: ^string, output: system.Lent({ .Read, .Write }), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	// The counts are read once: the caller can change the records during
 	// an isolated call.
 	unit := Unit_Arguments {
@@ -513,8 +523,8 @@ compile_unit :: proc "c" (name: ^string, source: ^system.Bytes_To_Read, files: ^
 		files   = files,
 		exports = (^Text_Place)(exports),
 	}
-	unit.name_count = intrinsics.volatile_load(&unit.name.count)
-	unit.files_count = intrinsics.volatile_load(&files.count)
+	unit.name_count    = intrinsics.volatile_load(&unit.name.count)
+	unit.files_count   = intrinsics.volatile_load(&files.count)
 	unit.exports_count = intrinsics.volatile_load(&unit.exports.count)
 	if unit.name_count == 0 {
 		return call_outcome.fail(error, .Argument_Refused, .Empty, .Bytes, UNIT_ARGUMENT_NAME, 0, program_files.NAME_BYTES_MOST)

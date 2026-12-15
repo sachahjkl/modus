@@ -30,11 +30,11 @@ v3_arena_reset :: proc() -> ^memory.Arena {
 }
 
 @(private = "file")
-v3_decl_ws :: proc(pools := Declaration_Pools{nodes = 16384, text_bytes = 256 * 1024}) -> ^Declaration_Workspace {
-	arena := &v3_arena
+v3_decl_ws :: proc(pools := Declaration_Pools { nodes = 16384, text_bytes = 256 * 1024 }) -> ^Declaration_Workspace {
+	arena     := &v3_arena
 	ws, ws_ok := memory.arena_allocate(arena, Declaration_Workspace)
 	assert(ws_ok)
-	nbytes := declaration_workspace_bytes(pools)
+	nbytes      := declaration_workspace_bytes(pools)
 	raw, raw_ok := memory.arena_allocate_bytes(arena, nbytes, 64)
 	assert(raw_ok)
 	ok := declaration_workspace_carve(ws, raw, pools)
@@ -44,7 +44,7 @@ v3_decl_ws :: proc(pools := Declaration_Pools{nodes = 16384, text_bytes = 256 * 
 
 @(private = "file")
 v3_decl_eval :: proc(source: string, field_path: string = "", config: Declaration_Config = {}) -> (^Declaration_Workspace, Declaration_Result) {
-	ws := v3_decl_ws()
+	ws  := v3_decl_ws()
 	res := declaration_evaluate(ws, source, field_path, config)
 	return ws, res
 }
@@ -188,7 +188,7 @@ v3_typed_unit_literals_and_algebra :: proc(t: ^testing.T) {
 		val:  i64,
 		unit: value_kinds.Integer_Unit,
 	}
-	cases := Unit_Case .[
+	cases := Unit_Case.[
 		{"64 bytes", 64, value_kinds.size_in(.Bytes)},
 		{"16 KiB", 16, value_kinds.size_in(.Kibibytes)},
 		{"32 MiB", 32, value_kinds.size_in(.Mebibytes)},
@@ -213,6 +213,7 @@ v3_typed_unit_literals_and_algebra :: proc(t: ^testing.T) {
 		{"-(64 MiB)", -64, value_kinds.size_in(.Mebibytes)},
 	]
 	ws := v3_decl_ws()
+
 	for item in cases {
 		crun := run_of(item.expr)
 		testing.expect(t, crun.ok && crun.value.kind == .Integer && crun.value.integer == item.val && crun.value.integer_unit == item.unit, "console unit algebra mismatch")
@@ -231,7 +232,7 @@ v3_typed_unit_literals_and_algebra :: proc(t: ^testing.T) {
 		expr: string,
 		want: Refusal,
 	}
-	refused := Refused_Case .[
+	refused := Refused_Case.[
 		{"64 MiB + 1", .Unit_Mismatch},
 		{"1 MiB + 1 ms", .Unit_Mismatch},
 		{"1 pages + 1 blocks", .Unit_Mismatch},
@@ -245,6 +246,7 @@ v3_typed_unit_literals_and_algebra :: proc(t: ^testing.T) {
 		{"area({ x = 0, y = 0, width = 5 MiB, height = 6 })", .Unit_Mismatch},
 		{"rect with { width = 10 ms }", .Unit_Mismatch},
 	]
+
 	for r in refused {
 		crun := run_of(r.expr)
 		testing.expect(t, !crun.ok && crun.evaluation.refusal.refusal == r.want, "unit refusal mismatch")
@@ -262,19 +264,19 @@ v3_typed_unit_literals_and_algebra :: proc(t: ^testing.T) {
 	testing.expect_value(t, verr, declaration_eval.Output_Refusal.None)
 	testing.expect_value(t, hdr.status, declaration_eval.Output_Status.Ok)
 	_, rdr1, _ := declaration_eval.output_read_header(out_buf[:n])
-	tag1, _ := declaration_eval.output_read_tag(&rdr1)
+	tag1, _    := declaration_eval.output_read_tag(&rdr1)
 	testing.expect_value(t, tag1, declaration_eval.Value_Tag.Integer_Unit)
 	iv, iu, rerr1 := declaration_eval.output_read_integer_unit(&rdr1)
 	testing.expect(t, rerr1 == .None && iv == 64 && iu == value_kinds.size_in(.Mebibytes))
 
 	// Query_Cache distinguishes 64 MiB vs 64 vs 64 KiB on early cutoff!
 	cache, _ := memory.arena_allocate(arena, Query_Cache)
-	cpools := Query_Cache_Pools{
+	cpools := Query_Cache_Pools {
 		l1_entries = 32, l1_nodes = 4096, l1_extra = 4096, l1_int_consts = 256,
 		l2_entries = 32, l2_deps = 64, l2_field_deps = 128, l2_bytes = 64 * 1024,
 		tracker_imports = 32, tracker_fields = 128,
 	}
-	cbytes := query_cache_bytes(cpools)
+	cbytes  := query_cache_bytes(cpools)
 	cmem, _ := memory.arena_allocate_bytes(arena, cbytes, 64)
 	testing.expect(t, query_cache_carve(cache, cmem, cpools, 7))
 
@@ -293,12 +295,12 @@ v3_typed_unit_literals_and_algebra :: proc(t: ^testing.T) {
 	n1, ok1 := query_cache_evaluate_to_buffer(cache, ws, root_src, "", {loader = loader}, buf1[:])
 	testing.expect(t, ok1)
 	// Change 64 MiB -> 64 KiB: cache MUST miss and produce new bytes!
-	dep_src = `{ budget = 64 KiB }`
+	dep_src  = `{ budget = 64 KiB }`
 	n2, ok2 := query_cache_evaluate_to_buffer(cache, ws, root_src, "", {loader = loader}, buf2[:])
 	testing.expect(t, ok2)
 	testing.expect(t, n1 == n2 && string(buf1[:n1]) != string(buf2[:n2]))
 	_, rdr2, _ := declaration_eval.output_read_header(buf2[:n2])
-	tag2, _ := declaration_eval.output_read_tag(&rdr2)
+	tag2, _    := declaration_eval.output_read_tag(&rdr2)
 	testing.expect_value(t, tag2, declaration_eval.Value_Tag.Integer_Unit)
 	v2, u2, rerr2 := declaration_eval.output_read_integer_unit(&rdr2)
 	testing.expect(t, rerr2 == .None && v2 == 64 && u2 == value_kinds.size_in(.Kibibytes))
@@ -334,15 +336,17 @@ let r = { for { k, v, keep } in items if keep: k = v * scale } in
 	testing.expect(t, lres.ok && value_integer(lres.value) == 7, "comp lazy failed")
 
 	// Large comprehension (> 16 fields) builds a Slice_Hash_Index on the resulting shape.
-	lb := strings.builder_make(0, memory.arena_allocator(arena))
+	lb  := strings.builder_make(0, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_string(&lb, "let r = { for k in [")
-	for i in 0 ..< 24 {
+
+	for i in 0..<24 {
 		if i > 0 {
 			_, _ = strings.builder_write_string(&lb, ", ")
 		}
 		_, _ = format.write(&lb, "\"f{:02}\"", i)
 	}
-	_, _ = strings.builder_write_string(&lb, "]: k = len(k) } in r.f23")
+
+	_, _       = strings.builder_write_string(&lb, "]: k = len(k) } in r.f23")
 	large_src := strings.to_string(&lb)
 	prof: Evaluation_Profile
 	lws, large_res := v3_decl_eval(large_src, "", {profile = &prof})
@@ -400,10 +404,11 @@ let classify = (v) => match v {
 		f: string,
 		w: string,
 	}
-	wants := Want_Case .[
+	wants := Want_Case.[
 		{"a", "zero"}, {"b", "minus_one"}, {"c", "one_mib"}, {"d", "yes"},
 		{"e", "greet"}, {"f", "verify"}, {"g", "fast:8080"}, {"h", "fast_low"}, {"i", "other"},
 	]
+
 	for item in wants {
 		fv, fok := declaration_force_path(ws, res.value, item.f)
 		testing.expect(t, fok && value_text(&ws.evaluation, fv) == item.w, "match field mismatch")
@@ -473,14 +478,14 @@ let cfg = { net = { host = "a" } }, fb = { port = 9090 } in {
 @(test)
 v3_core_list_and_text_stdlib :: proc(t: ^testing.T) {
 	arena := v3_arena_reset()
-	ws := v3_decl_ws()
+	ws    := v3_decl_ws()
 
 	// List + UTF-8 len, at, slice, any, all, flat_map, unique, sort_by.
 	Int_Case :: struct {
 		expr: string,
 		want: i64,
 	}
-	icases := Int_Case .[
+	icases := Int_Case.[
 		{`len([1, 2, 3])`, 3},
 		{`len([])`, 0},
 		{`len("café")`, 4}, // 5 UTF-8 bytes, 4 code points!
@@ -503,6 +508,7 @@ v3_core_list_and_text_stdlib :: proc(t: ^testing.T) {
 		// Unit-aware sort_by
 		{`at(sort_by([2 MiB, 512 KiB, 1 MiB], (x) => x), 0) / 1 KiB`, 512},
 	]
+
 	for item in icases {
 		crun := run_of(item.expr)
 		testing.expect(t, crun.ok && crun.value.integer == item.want, "console int stdlib mismatch")
@@ -515,7 +521,7 @@ v3_core_list_and_text_stdlib :: proc(t: ^testing.T) {
 		expr: string,
 		want: bool,
 	}
-	bcases := Bool_Case .[
+	bcases := Bool_Case.[
 		{`any([], (x) => true)`, false},
 		{`all([], (x) => false)`, true},
 		// Short-circuits on first match before dividing by zero!
@@ -530,6 +536,7 @@ v3_core_list_and_text_stdlib :: proc(t: ^testing.T) {
 		{`contains("hello world", "xyz")`, false},
 		{`contains("abc", "")`, true},
 	]
+
 	for item in bcases {
 		crun := run_of(item.expr)
 		testing.expect(t, crun.ok && crun.value.kind == .Boolean && (crun.value.integer != 0) == item.want, "console bool stdlib mismatch")
@@ -542,7 +549,7 @@ v3_core_list_and_text_stdlib :: proc(t: ^testing.T) {
 		expr: string,
 		want: string,
 	}
-	tcases := Text_Case .[
+	tcases := Text_Case.[
 		{`join_text(split("a,b,c", ","), "-")`, "a-b-c"},
 		{`join_text(split("", ","), ":")`, ""},
 		{`join_text([], ",")`, ""},
@@ -552,6 +559,7 @@ v3_core_list_and_text_stdlib :: proc(t: ^testing.T) {
 		{`join_text(sort_by(["c", "a", "b"], (s) => s), "")`, "abc"},
 		{`join_text(split(separator = "/", text = "x/y"), ".")`, "x.y"},
 	]
+
 	for item in tcases {
 		crun := run_of(item.expr)
 		testing.expect(t, crun.ok && crun.value.text == item.want, "console text stdlib mismatch")
@@ -576,17 +584,18 @@ v3_core_list_and_text_stdlib :: proc(t: ^testing.T) {
 
 	// Adversarial quadratic substring searches are charged against EVALUATION_BUDGET_STEPS
 	// (would only cost ~126 steps if uncharged, but exceeds budget = 10_000 when charged).
-	hb := strings.builder_make(0, memory.arena_allocator(arena))
+	hb  := strings.builder_make(0, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_repeated(&hb, 'a', 2000)
 	hay := strings.to_string(&hb)
-	nb := strings.builder_make(0, memory.arena_allocator(arena))
+	nb  := strings.builder_make(0, memory.arena_allocator(arena))
 	_, _ = strings.builder_write_repeated(&nb, 'a', 1000)
-	_ = strings.builder_write_byte(&nb, 'b')
+	_    = strings.builder_write_byte(&nb, 'b')
 	ndl := strings.to_string(&nb)
 
 	c_contains := format.to_string(`contains("{}", "{}")`, hay, ndl, allocator = memory.arena_allocator(arena))
-	c_split := format.to_string(`split("{}", "{}")`, hay, ndl, allocator = memory.arena_allocator(arena))
-	c_replace := format.to_string(`replace_text("{}", "{}", "x")`, hay, ndl, allocator = memory.arena_allocator(arena))
+	c_split    := format.to_string(`split("{}", "{}")`, hay, ndl, allocator = memory.arena_allocator(arena))
+	c_replace  := format.to_string(`replace_text("{}", "{}", "x")`, hay, ndl, allocator = memory.arena_allocator(arena))
+
 	for call_expr in (string.[c_contains, c_split, c_replace]) {
 		bres := declaration_evaluate(ws, call_expr, "", {budget = 10_000})
 		testing.expect(t, !bres.ok && bres.failure_kind == .Step_Bound_Reached, "expected Step_Bound_Reached for quadratic search")
@@ -625,7 +634,7 @@ let build = (name: Text, size: Integer[MiB] = base_mem, opt: Enum = .Speed) =>
 let f = ({ src: Tree_Ref, mem: Integer[KiB] = 1 MiB, opt: Enum = .Speed }) => "${mem}:${opt}" in
 f({ src = here() })
 `
-	here_h := blake3.hash(transmute([]u8)string("tree"))
+	here_h    := blake3.hash(transmute([]u8) string("tree"))
 	pws, pres := v3_decl_eval(pat_src, "", {has_here = true, here_hash = here_h})
 	testing.expect(t, pres.ok && value_text(&pws.evaluation, pres.value) == "1024 KiB:Speed", "pattern annot failed")
 

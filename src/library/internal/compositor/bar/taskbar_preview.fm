@@ -33,7 +33,7 @@ taskbar_preview_pointer :: proc "contextless" (preview: ^Taskbar_Preview, plate_
 	if plate != preview.closed_plate {
 		preview.closed_plate = 0
 	}
-	shown := plate != 0 && plate != preview.closed_plate
+	shown  := plate != 0 && plate != preview.closed_plate
 	changed = plate != preview.plate || shown != preview.shown
 	preview.plate, preview.shown = plate, shown
 	return changed
@@ -46,7 +46,7 @@ taskbar_preview_close :: proc "contextless" (preview: ^Taskbar_Preview) -> (clos
 	if !preview.shown {
 		return false
 	}
-	preview.shown = false
+	preview.shown        = false
 	preview.closed_plate = preview.plate
 	return true
 }

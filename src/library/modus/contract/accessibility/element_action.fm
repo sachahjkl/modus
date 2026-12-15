@@ -8,7 +8,7 @@
 
 // Why an action is refused. Value 0 names no refusal.
 Element_Action_Refusal :: enum u8 {
-	None                = 0,
+	None = 0,
 	Action_Unknown      = 1, // The word names no Element_Action.
 	Element_Absent      = 2, // The element word is 0, or names no element of the last frame.
 	Action_Not_Declared = 3, // The element did not declare the action in its last frame.

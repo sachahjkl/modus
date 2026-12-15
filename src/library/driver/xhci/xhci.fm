@@ -132,22 +132,22 @@ PCI_PROG_IF_XHCI :: u8(0x30)
 
 // Closed set of xHCI Transfer Request Block types used by this state machine.
 Trb_Type :: enum u8 {
-	Reserved                 = 0,
-	Normal                   = 1,
-	Setup_Stage              = 2,
-	Data_Stage               = 3,
-	Status_Stage             = 4,
-	Link                     = 6,
-	No_Op                    = 8,
-	Enable_Slot              = 9,
-	Disable_Slot             = 10,
-	Address_Device           = 11,
-	Configure_Endpoint       = 12,
-	Evaluate_Context         = 13,
-	Reset_Endpoint           = 14,
-	Stop_Endpoint            = 15,
-	No_Op_Cmd                = 23,
-	Transfer_Event           = 32,
+	Reserved     = 0,
+	Normal       = 1,
+	Setup_Stage  = 2,
+	Data_Stage   = 3,
+	Status_Stage = 4,
+	Link         = 6,
+	No_Op        = 8,
+	Enable_Slot  = 9,
+	Disable_Slot = 10,
+	Address_Device     = 11,
+	Configure_Endpoint = 12,
+	Evaluate_Context   = 13,
+	Reset_Endpoint     = 14,
+	Stop_Endpoint      = 15,
+	No_Op_Cmd      = 23,
+	Transfer_Event = 32,
 	Command_Completion_Event = 33,
 	Port_Status_Change_Event = 34,
 	Host_Controller_Event    = 37,
@@ -155,15 +155,15 @@ Trb_Type :: enum u8 {
 
 // Closed set of xHCI TRB Completion Codes (Table 6-90 of xHCI 1.2).
 Completion_Code :: enum u8 {
-	Invalid              = 0,
-	Success              = 1,
-	Data_Buffer_Error    = 2,
-	Babble_Detected      = 3,
-	Usb_Transaction      = 4,
-	Trb_Error            = 5,
-	Stall_Error          = 6,
-	Resource_Error       = 7,
-	Bandwidth_Error      = 8,
+	Invalid = 0,
+	Success = 1,
+	Data_Buffer_Error = 2,
+	Babble_Detected   = 3,
+	Usb_Transaction   = 4,
+	Trb_Error         = 5,
+	Stall_Error       = 6,
+	Resource_Error    = 7,
+	Bandwidth_Error   = 8,
 	No_Slots_Available   = 9,
 	Invalid_Stream_Type  = 10,
 	Slot_Not_Enabled     = 11,
@@ -175,32 +175,32 @@ Completion_Code :: enum u8 {
 	Context_State_Error  = 19,
 	Command_Ring_Stopped = 24,
 	Command_Aborted      = 25,
-	Stopped              = 26,
-	Stopped_Length_Bad   = 27,
+	Stopped = 26,
+	Stopped_Length_Bad = 27,
 }
 
 // Closed set of xHCI state-machine refusals.
 Xhci_Refusal :: enum u8 {
-	None                    = 0,
-	Bad_Bar                 = 1,
-	Bad_Dma                 = 2,
-	Surprise_Unplug         = 3,
-	Host_System_Error       = 4,
-	Halt_Timeout            = 5,
-	Reset_Timeout           = 6,
-	Start_Timeout           = 7,
-	Scratchpad_Missing      = 8,
-	Command_Timeout         = 9,
-	Command_Failed          = 10,
-	Malformed_Event_Trb     = 11,
-	Invalid_Slot_Id         = 12,
-	Port_Reset_Timeout      = 13,
-	Transfer_Timeout        = 14,
-	Transfer_Failed         = 15,
-	Not_Initialized         = 16,
+	None    = 0,
+	Bad_Bar = 1,
+	Bad_Dma = 2,
+	Surprise_Unplug     = 3,
+	Host_System_Error   = 4,
+	Halt_Timeout        = 5,
+	Reset_Timeout       = 6,
+	Start_Timeout       = 7,
+	Scratchpad_Missing  = 8,
+	Command_Timeout     = 9,
+	Command_Failed      = 10,
+	Malformed_Event_Trb = 11,
+	Invalid_Slot_Id     = 12,
+	Port_Reset_Timeout  = 13,
+	Transfer_Timeout    = 14,
+	Transfer_Failed     = 15,
+	Not_Initialized     = 16,
 	Endpoint_Access_Refused = 17,
 	Transfer_Too_Large      = 18,
-	Firmware_Owned          = 19,
+	Firmware_Owned = 19,
 }
 
 // 16-byte little-endian xHCI Transfer Request Block.
@@ -215,53 +215,53 @@ Trb :: struct {
 Erst_Entry :: struct {
 	ring_segment_base: u64,
 	ring_segment_size: u32,
-	reserved:          u32,
+	reserved: u32,
 }
 #assert(size_of(Erst_Entry) == 16)
 
 // Parsed xHCI Capability Register snapshot.
 Capabilities :: struct {
-	cap_length:          u8,
-	hci_version:         u16,
-	max_slots:           u8,
-	max_intrs:           u16,
-	max_ports:           u8,
+	cap_length:  u8,
+	hci_version: u16,
+	max_slots:   u8,
+	max_intrs:   u16,
+	max_ports:   u8,
 	max_scratchpad_bufs: u16,
 	context_size_64:     bool,
-	ac64:                bool,
-	dboff:               u32,
-	rtsoff:              u32,
+	ac64:   bool,
+	dboff:  u32,
+	rtsoff: u32,
 }
 
 // Parsed Command Completion Event from the Event Ring.
 Command_Completion :: struct {
 	command_trb_phys: u64,
-	code:             Completion_Code,
-	slot_id:          u8,
+	code:    Completion_Code,
+	slot_id: u8,
 }
 
 // Per-device EP0 and Interrupt-IN transfer ring producer state inside Controller.
 Device_Ring_State :: struct {
-	active:            bool,
-	slot_id:           u8,
-	port_id:           u8,
-	speed:             usb.Speed,
-	out_ctx_virt:      [^]u8,
-	out_ctx_phys:      u64,
-	ep0_ring:          [^]Trb,
-	ep0_phys:          u64,
-	ep0_enqueue:       u32,
-	ep0_cycle:         bool,
-	intr_active:       bool,
-	intr_dci:          u8,
-	intr_mps:          u16,
-	intr_ring:         [^]Trb,
-	intr_phys:         u64,
-	intr_enqueue:      u32,
-	intr_cycle:        bool,
-	intr_buf:          [^]u8,
-	intr_buf_phys:     u64,
-	intr_refusal:      Xhci_Refusal,
+	active:        bool,
+	slot_id:       u8,
+	port_id:       u8,
+	speed:         usb.Speed,
+	out_ctx_virt:  [^]u8,
+	out_ctx_phys:  u64,
+	ep0_ring:      [^]Trb,
+	ep0_phys:      u64,
+	ep0_enqueue:   u32,
+	ep0_cycle:     bool,
+	intr_active:   bool,
+	intr_dci:      u8,
+	intr_mps:      u16,
+	intr_ring:     [^]Trb,
+	intr_phys:     u64,
+	intr_enqueue:  u32,
+	intr_cycle:    bool,
+	intr_buf:      [^]u8,
+	intr_buf_phys: u64,
+	intr_refusal:  Xhci_Refusal,
 	intr_report_ready: bool,
 	intr_report_len:   u32,
 	intr_report_data:  [usb.INLINE_TRANSFER_BYTES]u8,
@@ -269,45 +269,45 @@ Device_Ring_State :: struct {
 
 // Complete freestanding xHCI Host Controller state machine.
 Controller :: struct {
-	initialized:       bool,
-	faulted:           bool,
-	io:                driver_harness.Register_IO,
-	bar_size:          u64,
-	dma:               driver_harness.Dma_Memory,
-	caps:              Capabilities,
-	enabled_slots:     u8,
-	poll_limit:        u32,
-	recover:           proc "contextless" (milliseconds: u64),
+	initialized: bool,
+	faulted:     bool,
+	io:       driver_harness.Register_IO,
+	bar_size: u64,
+	dma:      driver_harness.Dma_Memory,
+	caps:     Capabilities,
+	enabled_slots: u8,
+	poll_limit:    u32,
+	recover:       proc "contextless" (milliseconds: u64),
 
-	dcbaa:             [^]u64,
-	cmd_ring:          [^]Trb,
-	cmd_ring_phys:     u64,
-	cmd_enqueue:       u32,
-	cmd_cycle:         bool,
+	dcbaa:         [^]u64,
+	cmd_ring:      [^]Trb,
+	cmd_ring_phys: u64,
+	cmd_enqueue:   u32,
+	cmd_cycle:     bool,
 
-	event_ring:        [^]Trb,
-	event_ring_phys:   u64,
-	event_dequeue:     u32,
-	event_cycle:       bool,
+	event_ring:      [^]Trb,
+	event_ring_phys: u64,
+	event_dequeue:   u32,
+	event_cycle:     bool,
 
-	erst:              [^]Erst_Entry,
-	erst_phys:         u64,
-	input_ctx:         [^]u8,
-	input_ctx_phys:    u64,
-	ctrl_buf:          [^]u8,
-	ctrl_buf_phys:     u64,
+	erst:      [^]Erst_Entry,
+	erst_phys: u64,
+	input_ctx: [^]u8,
+	input_ctx_phys: u64,
+	ctrl_buf:       [^]u8,
+	ctrl_buf_phys:  u64,
 
-	slot_rings:        [MAX_MANAGED_DEVICES]Device_Ring_State,
-	devices:           [MAX_MANAGED_DEVICES]usb.Enumerated_Device,
-	device_count:      u32,
+	slot_rings:   [MAX_MANAGED_DEVICES]Device_Ring_State,
+	devices:      [MAX_MANAGED_DEVICES]usb.Enumerated_Device,
+	device_count: u32,
 	topology_generation: u64,
-	ports_changed: bool,
+	ports_changed:       bool,
 	// xHCI MaxPorts is a byte. Index by root port number minus one.
-	connect_after: [max(u8)]u64,
-	next_connection: u64,
-	endpoint_grants:   usb.Endpoint_Grant_Table,
-	events_processed:  u64,
-	commands_issued:   u64,
+	connect_after:    [max(u8)]u64,
+	next_connection:  u64,
+	endpoint_grants:  usb.Endpoint_Grant_Table,
+	events_processed: u64,
+	commands_issued:  u64,
 }
 
 // pci_is_xhci_controller reports whether a 256-byte PCI configuration header
@@ -318,15 +318,15 @@ pci_is_xhci_controller :: proc "contextless" (configuration: []u8) -> bool {
 		return false
 	}
 	return configuration[PCI_OFFSET_CLASS_CODE] == PCI_CLASS_SERIAL_BUS &&
-		configuration[PCI_OFFSET_SUBCLASS] == PCI_SUBCLASS_USB &&
-		configuration[PCI_OFFSET_PROG_IF] == PCI_PROG_IF_XHCI
+	configuration[PCI_OFFSET_SUBCLASS] == PCI_SUBCLASS_USB &&
+	configuration[PCI_OFFSET_PROG_IF] == PCI_PROG_IF_XHCI
 }
 
 // trb_type_of parses the closed TRB type (bits 15:10 of control), refusing any
 // unknown TRB type word.
 @(require_results)
 trb_type_of :: proc "contextless" (trb: Trb) -> (kind: Trb_Type, ok: bool) {
-	raw := u64((trb.control >> 10) & 0x3F)
+	raw    := u64((trb.control >> 10) & 0x3F)
 	member := enum_word.member_of_word(Trb_Type, raw) or_return
 	if member == .Reserved {
 		return .Reserved, false
@@ -338,7 +338,7 @@ trb_type_of :: proc "contextless" (trb: Trb) -> (kind: Trb_Type, ok: bool) {
 // status), refusing zero and unknown codes.
 @(require_results)
 completion_code_of :: proc "contextless" (trb: Trb) -> (code: Completion_Code, ok: bool) {
-	raw := u64((trb.status >> 24) & 0xFF)
+	raw    := u64((trb.status >> 24) & 0xFF)
 	member := enum_word.member_of_word(Completion_Code, raw) or_return
 	if member == .Invalid {
 		return .Invalid, false
@@ -402,7 +402,7 @@ probe_capabilities :: proc "contextless" (io: driver_harness.Register_IO, bar_si
 	if driver_harness.is_surprise_unplug_32(cap_ver) {
 		return {}, .Surprise_Unplug
 	}
-	cap_length := u8(cap_ver & 0xFF)
+	cap_length  := u8(cap_ver & 0xFF)
 	hci_version := u16((cap_ver >> 16) & 0xFFFF)
 	if cap_length < 0x20 || u64(cap_length) + OP_PORTSC_BASE > bar_size {
 		return {}, .Bad_Bar
@@ -410,8 +410,8 @@ probe_capabilities :: proc "contextless" (io: driver_harness.Register_IO, bar_si
 	hcsparams1 := io.read_32(io.user, REG_CAP_HCSPARAMS1)
 	hcsparams2 := io.read_32(io.user, REG_CAP_HCSPARAMS2)
 	hccparams1 := io.read_32(io.user, REG_CAP_HCCPARAMS1)
-	dboff := io.read_32(io.user, REG_CAP_DBOFF)
-	rtsoff := io.read_32(io.user, REG_CAP_RTSOFF)
+	dboff      := io.read_32(io.user, REG_CAP_DBOFF)
+	rtsoff     := io.read_32(io.user, REG_CAP_RTSOFF)
 	if driver_harness.is_surprise_unplug_32(hcsparams1) || driver_harness.is_surprise_unplug_32(dboff) || driver_harness.is_surprise_unplug_32(rtsoff) {
 		return {}, .Surprise_Unplug
 	}
@@ -422,7 +422,7 @@ probe_capabilities :: proc "contextless" (io: driver_harness.Register_IO, bar_si
 	if max_slots == 0 || max_ports == 0 || max_intrs == 0 {
 		return {}, .Bad_Bar
 	}
-	dboff_aligned := dboff &~ u32(0x03)
+	dboff_aligned  := dboff &~ u32(0x03)
 	rtsoff_aligned := rtsoff &~ u32(0x1F)
 	if u64(dboff_aligned) + (u64(max_slots) + 1) * 4 > bar_size {
 		return {}, .Bad_Bar
@@ -442,21 +442,21 @@ probe_capabilities :: proc "contextless" (io: driver_harness.Register_IO, bar_si
 		return {}, .Bad_Bar
 	}
 
-	sp_hi := u16((hcsparams2 >> 21) & 0x1F)
-	sp_lo := u16((hcsparams2 >> 27) & 0x1F)
+	sp_hi  := u16((hcsparams2 >> 21) & 0x1F)
+	sp_lo  := u16((hcsparams2 >> 27) & 0x1F)
 	max_sp := (sp_hi << 5) | sp_lo
 
 	return {
-		cap_length          = cap_length,
-		hci_version         = hci_version,
-		max_slots           = max_slots,
-		max_intrs           = max_intrs,
-		max_ports           = max_ports,
+		cap_length  = cap_length,
+		hci_version = hci_version,
+		max_slots   = max_slots,
+		max_intrs   = max_intrs,
+		max_ports   = max_ports,
 		max_scratchpad_bufs = max_sp,
 		context_size_64     = (hccparams1 & (1 << 2)) != 0,
-		ac64                = (hccparams1 & 1) != 0,
-		dboff               = dboff_aligned,
-		rtsoff              = rtsoff_aligned,
+		ac64   = (hccparams1 & 1) != 0,
+		dboff  = dboff_aligned,
+		rtsoff = rtsoff_aligned,
 	}, .None
 }
 
@@ -493,7 +493,8 @@ halt_registers :: proc "contextless" (io: driver_harness.Register_IO, base: u64,
 		return .Surprise_Unplug
 	}
 	io.write_32(io.user, base + OP_USBCMD, cmd &~ USBCMD_RUN_STOP)
-	for _ in u32(0) ..< poll_limit {
+
+	for _ in u32(0)..<poll_limit {
 		sts := io.read_32(io.user, base + OP_USBSTS)
 		if driver_harness.is_surprise_unplug_32(sts) {
 			return .Surprise_Unplug
@@ -506,6 +507,7 @@ halt_registers :: proc "contextless" (io: driver_harness.Register_IO, base: u64,
 		}
 		intrinsics.cpu_relax()
 	}
+
 	return .Halt_Timeout
 }
 
@@ -522,7 +524,8 @@ controller_reset :: proc "contextless" (ctrl: ^Controller) -> Xhci_Refusal {
 	if ctrl.recover != nil {
 		ctrl.recover(1)
 	}
-	for _ in u32(0) ..< ctrl.poll_limit {
+
+	for _ in u32(0)..<ctrl.poll_limit {
 		cur_cmd := op_read_32(ctrl, OP_USBCMD)
 		cur_sts := op_read_32(ctrl, OP_USBSTS)
 		if driver_harness.is_surprise_unplug_32(cur_cmd) || driver_harness.is_surprise_unplug_32(cur_sts) {
@@ -536,6 +539,7 @@ controller_reset :: proc "contextless" (ctrl: ^Controller) -> Xhci_Refusal {
 		}
 		intrinsics.cpu_relax()
 	}
+
 	return .Reset_Timeout
 }
 
@@ -550,6 +554,7 @@ take_ownership_and_halt :: proc "contextless" (io: driver_harness.Register_IO, b
 		return .Surprise_Unplug
 	}
 	offset := u64(params >> 16) * 4
+
 	for offset != 0 {
 		port_end := u64(caps.cap_length) + OP_PORTSC_BASE + u64(caps.max_ports) * OP_PORTSC_STRIDE
 		if offset < port_end || offset + 4 > bar_size {
@@ -562,17 +567,18 @@ take_ownership_and_halt :: proc "contextless" (io: driver_harness.Register_IO, b
 		next := u64((header >> 8) & 0xFF) * 4
 		if header & 0xFF == 1 {
 			doorbell_end := u64(caps.dboff) + (u64(caps.max_slots) + 1) * 4
-			runtime_end := u64(caps.rtsoff) + RUNTIME_INTERRUPTER_0_OFFSET + u64(caps.max_intrs) * 0x20
+			runtime_end  := u64(caps.rtsoff) + RUNTIME_INTERRUPTER_0_OFFSET + u64(caps.max_intrs) * 0x20
 			if offset + 8 > bar_size || next == 4 ||
-				(offset < doorbell_end && offset + 8 > u64(caps.dboff)) ||
-				(offset < runtime_end && offset + 8 > u64(caps.rtsoff)) {
+			(offset < doorbell_end && offset + 8 > u64(caps.dboff)) ||
+			(offset < runtime_end && offset + 8 > u64(caps.rtsoff)) {
 				return .Bad_Bar
 			}
 			bios_owned :: u32(1 << 16)
 			os_owned :: u32(1 << 24)
 			io.write_32(io.user, offset, header | os_owned)
 			released := false
-			for _ in u32(0) ..< poll_limit {
+
+			for _ in u32(0)..<poll_limit {
 				state := io.read_32(io.user, offset)
 				if driver_harness.is_surprise_unplug_32(state) {
 					return .Surprise_Unplug
@@ -583,6 +589,7 @@ take_ownership_and_halt :: proc "contextless" (io: driver_harness.Register_IO, b
 				}
 				intrinsics.cpu_relax()
 			}
+
 			if !released {
 				return .Firmware_Owned
 			}
@@ -599,6 +606,7 @@ take_ownership_and_halt :: proc "contextless" (io: driver_harness.Register_IO, b
 		}
 		offset += next
 	}
+
 	halt_registers(io, u64(caps.cap_length), poll_limit) or refusal {
 		return refusal
 	}
@@ -650,12 +658,12 @@ controller_start :: proc "contextless" (
 
 	// Keep the full set of slot records off the service stack.
 	intrinsics.mem_zero(ctrl, size_of(Controller))
-	ctrl.io = io
-	ctrl.bar_size = bar_size
-	ctrl.dma = dma
-	ctrl.caps = caps
-	ctrl.poll_limit = poll_limit > 0 ? poll_limit : DEFAULT_POLL_LIMIT
-	ctrl.recover = recover
+	ctrl.io         = io
+	ctrl.bar_size   = bar_size
+	ctrl.dma        = dma
+	ctrl.caps       = caps
+	ctrl.poll_limit = poll_limit > 0 ?poll_limit: DEFAULT_POLL_LIMIT
+	ctrl.recover    = recover
 
 	controller_halt(ctrl) or ref {
 		return ref
@@ -667,31 +675,33 @@ controller_start :: proc "contextless" (
 	// Zero controller DMA pages before programming DCBAA, Command Ring, and Event Ring.
 	intrinsics.mem_zero(rawptr(dma.virt), int(MIN_DMA_PAGES * PAGE_SIZE))
 
-	ctrl.dcbaa = ([^]u64)(dma.virt + uintptr(DMA_OFF_DCBAA))
-	ctrl.cmd_ring = ([^]Trb)(dma.virt + uintptr(DMA_OFF_CMD_RING))
+	ctrl.dcbaa         = ([^]u64)(dma.virt + uintptr(DMA_OFF_DCBAA))
+	ctrl.cmd_ring      = ([^]Trb)(dma.virt + uintptr(DMA_OFF_CMD_RING))
 	ctrl.cmd_ring_phys = dma.phys + DMA_OFF_CMD_RING
-	ctrl.cmd_enqueue = 0
-	ctrl.cmd_cycle = true
+	ctrl.cmd_enqueue   = 0
+	ctrl.cmd_cycle     = true
 
-	ctrl.event_ring = ([^]Trb)(dma.virt + uintptr(DMA_OFF_EVENT_RING))
+	ctrl.event_ring      = ([^]Trb)(dma.virt + uintptr(DMA_OFF_EVENT_RING))
 	ctrl.event_ring_phys = dma.phys + DMA_OFF_EVENT_RING
-	ctrl.event_dequeue = 0
-	ctrl.event_cycle = true
+	ctrl.event_dequeue   = 0
+	ctrl.event_cycle     = true
 
-	ctrl.erst = ([^]Erst_Entry)(dma.virt + uintptr(DMA_OFF_ERST))
+	ctrl.erst      = ([^]Erst_Entry)(dma.virt + uintptr(DMA_OFF_ERST))
 	ctrl.erst_phys = dma.phys + DMA_OFF_ERST
 	ctrl.input_ctx = ([^]u8)(dma.virt + uintptr(DMA_OFF_INPUT_CTX))
 	ctrl.input_ctx_phys = dma.phys + DMA_OFF_INPUT_CTX
-	ctrl.ctrl_buf = ([^]u8)(dma.virt + uintptr(DMA_OFF_CTRL_BUF))
-	ctrl.ctrl_buf_phys = dma.phys + DMA_OFF_CTRL_BUF
+	ctrl.ctrl_buf       = ([^]u8)(dma.virt + uintptr(DMA_OFF_CTRL_BUF))
+	ctrl.ctrl_buf_phys  = dma.phys + DMA_OFF_CTRL_BUF
 
 	// Program Scratchpad Buffer Array at DCBAA[0] when hardware requests scratchpads.
 	if caps.max_scratchpad_bufs > 0 {
 		intrinsics.mem_zero(rawptr(scratchpad_dma.virt), int(u64(caps.max_scratchpad_bufs) * PAGE_SIZE))
 		sp_array := ([^]u64)(dma.virt + uintptr(DMA_OFF_SCRATCHPAD_ARRAY))
-		for i in u16(0) ..< caps.max_scratchpad_bufs {
+
+		for i in u16(0)..<caps.max_scratchpad_bufs {
 			sp_array[i] = scratchpad_dma.phys + u64(i) * PAGE_SIZE
 		}
+
 		ctrl.dcbaa[0] = dma.phys + DMA_OFF_SCRATCHPAD_ARRAY
 	}
 
@@ -703,7 +713,7 @@ controller_start :: proc "contextless" (
 	}
 
 	// The DMA grant determines how many complete slot pages are available.
-	slot_pages := (dma.size - DMA_OFF_DEVICE_SLOTS) / DMA_STRIDE_DEVICE_SLOT
+	slot_pages        := (dma.size - DMA_OFF_DEVICE_SLOTS) / DMA_STRIDE_DEVICE_SLOT
 	ctrl.enabled_slots = u8(min(u64(caps.max_slots), slot_pages))
 	op_write_32(ctrl, OP_CONFIG, u32(ctrl.enabled_slots))
 	op_write_32(ctrl, OP_DNCTRL, 0)
@@ -714,7 +724,7 @@ controller_start :: proc "contextless" (
 	ctrl.erst[0] = {
 		ring_segment_base = ctrl.event_ring_phys,
 		ring_segment_size = EVENT_RING_TRBS,
-		reserved          = 0,
+		reserved = 0,
 	}
 	ir_write_32(ctrl, IR_IMOD, 0)
 	ir_write_32(ctrl, IR_ERSTSZ, 1)
@@ -726,7 +736,7 @@ controller_start :: proc "contextless" (
 	intrinsics.atomic_thread_fence(.Seq_Cst)
 	op_write_32(ctrl, OP_USBCMD, USBCMD_RUN_STOP | USBCMD_INTE | USBCMD_HSEE)
 
-	for _ in u32(0) ..< ctrl.poll_limit {
+	for _ in u32(0)..<ctrl.poll_limit {
 		sts := op_read_32(ctrl, OP_USBSTS)
 		if driver_harness.is_surprise_unplug_32(sts) {
 			return .Surprise_Unplug
@@ -740,6 +750,7 @@ controller_start :: proc "contextless" (
 		}
 		intrinsics.cpu_relax()
 	}
+
 	return .Start_Timeout
 }
 
@@ -754,7 +765,7 @@ controller_stop :: proc "contextless" (ctrl: ^Controller) {
 		ir_write_32(ctrl, IR_IMAN, IMAN_IP)
 	}
 	ctrl.endpoint_grants = {}
-	ctrl.initialized = false
+	ctrl.initialized     = false
 }
 
 // poll_event reads one ready TRB from Interrupter 0's Event Ring with Acquire
@@ -765,7 +776,7 @@ poll_event :: proc "contextless" (ctrl: ^Controller) -> (ev: Trb, ready: bool, r
 	if ctrl == nil || !ctrl.initialized {
 		return {}, false, .Not_Initialized
 	}
-	slot := &ctrl.event_ring[ctrl.event_dequeue]
+	slot    := &ctrl.event_ring[ctrl.event_dequeue]
 	control := intrinsics.atomic_load_explicit(&slot.control, .Acquire)
 	if ((control & TRB_CYCLE) != 0) != ctrl.event_cycle {
 		return {}, false, .None
@@ -785,7 +796,7 @@ poll_event :: proc "contextless" (ctrl: ^Controller) -> (ev: Trb, ready: bool, r
 	ctrl.event_dequeue += 1
 	if ctrl.event_dequeue >= EVENT_RING_TRBS {
 		ctrl.event_dequeue = 0
-		ctrl.event_cycle = !ctrl.event_cycle
+		ctrl.event_cycle   = !ctrl.event_cycle
 	}
 	next_phys := ctrl.event_ring_phys + u64(ctrl.event_dequeue) * size_of(Trb)
 	ir_write_64(ctrl, IR_ERDP, next_phys | ERDP_EHB)
@@ -817,24 +828,24 @@ submit_command :: proc "contextless" (ctrl: ^Controller, trb: Trb) -> (comp: Com
 			control   = link_ctrl,
 		}
 		ctrl.cmd_enqueue = 0
-		ctrl.cmd_cycle = !ctrl.cmd_cycle
+		ctrl.cmd_cycle   = !ctrl.cmd_cycle
 	}
 
 	slot_idx := ctrl.cmd_enqueue
 	trb_phys := ctrl.cmd_ring_phys + u64(slot_idx) * size_of(Trb)
-	placed := trb
+	placed   := trb
 	if ctrl.cmd_cycle {
 		placed.control |= TRB_CYCLE
 	} else {
 		placed.control &~= TRB_CYCLE
 	}
 	ctrl.cmd_ring[slot_idx] = placed
-	ctrl.cmd_enqueue += 1
-	ctrl.commands_issued += 1
+	ctrl.cmd_enqueue       += 1
+	ctrl.commands_issued   += 1
 
 	ring_doorbell(ctrl, 0, 0)
 
-	for _ in u32(0) ..< ctrl.poll_limit {
+	for _ in u32(0)..<ctrl.poll_limit {
 		controller_check_health(ctrl) or health {
 			return {}, health
 		}
@@ -871,14 +882,15 @@ submit_command :: proc "contextless" (ctrl: ^Controller, trb: Trb) -> (comp: Com
 		slot_id := u8((ev.control >> 24) & 0xFF)
 		comp = {
 			command_trb_phys = ev.parameter,
-			code             = code,
-			slot_id          = slot_id,
+			code    = code,
+			slot_id = slot_id,
 		}
 		if code != .Success {
 			return comp, .Command_Failed
 		}
 		return comp, .None
 	}
+
 	return {}, .Command_Timeout
 }
 
@@ -886,7 +898,7 @@ submit_command :: proc "contextless" (ctrl: ^Controller, trb: Trb) -> (comp: Com
 // the returned slot_id lies strictly within 1..=ctrl.enabled_slots.
 @(require_results)
 command_enable_slot :: proc "contextless" (ctrl: ^Controller) -> (slot_id: u8, refusal: Xhci_Refusal) {
-	trb := Trb{control = u32(Trb_Type.Enable_Slot) << 10}
+	trb := Trb {control = u32(Trb_Type.Enable_Slot) << 10}
 	comp := submit_command(ctrl, trb) or ref {
 		return 0, ref
 	}
@@ -906,7 +918,7 @@ command_disable_slot :: proc "contextless" (ctrl: ^Controller, slot_id: u8) -> X
 	if slot_id == 0 || slot_id > ctrl.enabled_slots {
 		return .Invalid_Slot_Id
 	}
-	trb := Trb{control = (u32(Trb_Type.Disable_Slot) << 10) | (u32(slot_id) << 24)}
+	trb := Trb {control = (u32(Trb_Type.Disable_Slot) << 10) | (u32(slot_id) << 24)}
 	completion, ref := submit_command(ctrl, trb)
 	if ref == .None && completion.slot_id != slot_id do return .Invalid_Slot_Id
 	return ref
@@ -914,7 +926,7 @@ command_disable_slot :: proc "contextless" (ctrl: ^Controller, slot_id: u8) -> X
 
 @(private = "file")
 context_entry_words :: proc "contextless" (base: [^]u8, index: int, size_64: bool) -> [^]u32 {
-	stride := size_64 ? 64 : 32
+	stride := size_64 ?64: 32
 	return ([^]u32)(uintptr(base) + uintptr(index * stride))
 }
 
@@ -934,8 +946,8 @@ prepare_address_device :: proc "contextless" (ctrl: ^Controller, managed_idx: in
 	slot_dma_off := DMA_OFF_DEVICE_SLOTS + u64(managed_idx) * DMA_STRIDE_DEVICE_SLOT
 	out_ctx_virt := ctrl.dma.virt + uintptr(slot_dma_off + DMA_SLOT_OFF_OUT_CTX)
 	out_ctx_phys := ctrl.dma.phys + slot_dma_off + DMA_SLOT_OFF_OUT_CTX
-	ep0_virt := ctrl.dma.virt + uintptr(slot_dma_off + DMA_SLOT_OFF_EP0_RING)
-	ep0_phys := ctrl.dma.phys + slot_dma_off + DMA_SLOT_OFF_EP0_RING
+	ep0_virt     := ctrl.dma.virt + uintptr(slot_dma_off + DMA_SLOT_OFF_EP0_RING)
+	ep0_phys     := ctrl.dma.phys + slot_dma_off + DMA_SLOT_OFF_EP0_RING
 
 	intrinsics.mem_zero(rawptr(out_ctx_virt), int(DMA_STRIDE_DEVICE_SLOT))
 	intrinsics.mem_zero(ctrl.input_ctx, int(PAGE_SIZE))
@@ -949,21 +961,21 @@ prepare_address_device :: proc "contextless" (ctrl: ^Controller, managed_idx: in
 
 	size_64 := ctrl.caps.context_size_64
 	// Index 0: Input Control Context (Add Context Flags: A0=Slot, A1=EP0).
-	icc := context_entry_words(ctrl.input_ctx, 0, size_64)
+	icc   := context_entry_words(ctrl.input_ctx, 0, size_64)
 	icc[1] = (1 << 0) | (1 << 1)
 
 	// Index 1: Slot Context (Speed in bits 23:20, Context Entries=1 in bits 31:27,
 	// Root Hub Port Number in DW1 bits 23:16).
-	slot_ctx := context_entry_words(ctrl.input_ctx, 1, size_64)
+	slot_ctx   := context_entry_words(ctrl.input_ctx, 1, size_64)
 	slot_ctx[0] = (u32(speed) << 20) | (u32(1) << 27)
 	slot_ctx[1] = u32(port_id) << 16
 
 	// Index 2: EP0 Endpoint Context (CErr=3 bits 2:1, EP Type=4 Control bits 5:3,
 	// Max Packet Size bits 31:16, TR Dequeue Pointer | DCS=1 in DW2..DW3,
 	// Average TRB Length = 8 in DW4 bits 15:0).
-	ep0_ctx := context_entry_words(ctrl.input_ctx, 2, size_64)
+	ep0_ctx   := context_entry_words(ctrl.input_ctx, 2, size_64)
 	ep0_ctx[1] = (u32(3) << 1) | (u32(4) << 3) | (u32(mps) << 16)
-	deq := ep0_phys | 1
+	deq       := ep0_phys | 1
 	ep0_ctx[2] = u32(deq)
 	ep0_ctx[3] = u32(deq >> 32)
 	ep0_ctx[4] = 8
@@ -971,7 +983,7 @@ prepare_address_device :: proc "contextless" (ctrl: ^Controller, managed_idx: in
 	ctrl.dcbaa[slot_id] = out_ctx_phys
 	intrinsics.atomic_thread_fence(.Seq_Cst)
 
-	trb := Trb{
+	trb := Trb {
 		parameter = ctrl.input_ctx_phys,
 		status    = 0,
 		control   = (u32(Trb_Type.Address_Device) << 10) | (u32(slot_id) << 24),
@@ -1005,12 +1017,14 @@ prepare_address_device :: proc "contextless" (ctrl: ^Controller, managed_idx: in
 xhci_interrupt_interval :: proc "contextless" (speed: usb.Speed, b_interval: u8) -> u8 {
 	switch speed {
 	case .Unknown, .Low, .Full:
-		ms := b_interval > 0 ? u32(b_interval) : 10
+		ms      := b_interval > 0 ?u32(b_interval): 10
 		uframes := ms * 8
-		exp: u8 = 3
+		exp: u8  = 3
+
 		for exp < 10 && (u32(1) << (uint(exp) + 1)) <= uframes {
 			exp += 1
 		}
+
 		return exp
 	case .High, .Super, .Super_Plus:
 		if b_interval == 0 {
@@ -1037,11 +1051,11 @@ intr_enqueue_normal_trb :: proc "contextless" (ctrl: ^Controller, sr: ^Device_Ri
 			control   = link_ctrl,
 		}
 		sr.intr_enqueue = 0
-		sr.intr_cycle = !sr.intr_cycle
+		sr.intr_cycle   = !sr.intr_cycle
 	}
 	intrinsics.mem_zero(sr.intr_buf, int(sr.intr_mps))
 	idx := sr.intr_enqueue
-	placed := Trb{
+	placed := Trb {
 		parameter = sr.intr_buf_phys,
 		status    = u32(sr.intr_mps),
 		control   = (u32(Trb_Type.Normal) << 10) | TRB_IOC | TRB_ISP,
@@ -1050,7 +1064,7 @@ intr_enqueue_normal_trb :: proc "contextless" (ctrl: ^Controller, sr: ^Device_Ri
 		placed.control |= TRB_CYCLE
 	}
 	sr.intr_ring[idx] = placed
-	sr.intr_enqueue += 1
+	sr.intr_enqueue  += 1
 	ring_doorbell(ctrl, sr.slot_id, u32(sr.intr_dci))
 }
 
@@ -1061,8 +1075,8 @@ capture_interrupt_transfer_event :: proc "contextless" (ctrl: ^Controller, ev: T
 		return false
 	}
 	ev_slot := u8((ev.control >> 24) & 0xFF)
-	ev_dci := u8((ev.control >> 16) & 0x1F)
-	sr := find_slot_ring(ctrl, ev_slot)
+	ev_dci  := u8((ev.control >> 16) & 0x1F)
+	sr      := find_slot_ring(ctrl, ev_slot)
 	if sr == nil || sr.intr_dci == 0 || sr.intr_dci != ev_dci {
 		return false
 	}
@@ -1087,7 +1101,7 @@ capture_interrupt_transfer_event :: proc "contextless" (ctrl: ^Controller, ev: T
 	if capped > 0 {
 		copy(sr.intr_report_data[:capped], sr.intr_buf[:capped])
 	}
-	sr.intr_report_len = capped
+	sr.intr_report_len   = capped
 	sr.intr_report_ready = true
 	return true
 }
@@ -1099,6 +1113,7 @@ drain_events :: proc "contextless" (ctrl: ^Controller) -> Xhci_Refusal {
 	if ctrl == nil || !ctrl.initialized {
 		return .Not_Initialized
 	}
+
 	for {
 		ev, ready, poll_ref := poll_event(ctrl)
 		if poll_ref != .None {
@@ -1124,18 +1139,18 @@ ep0_enqueue_trb :: proc "contextless" (ring_state: ^Device_Ring_State, trb: Trb)
 			control   = link_ctrl,
 		}
 		ring_state.ep0_enqueue = 0
-		ring_state.ep0_cycle = !ring_state.ep0_cycle
+		ring_state.ep0_cycle   = !ring_state.ep0_cycle
 	}
-	idx := ring_state.ep0_enqueue
+	idx      := ring_state.ep0_enqueue
 	trb_phys := ring_state.ep0_phys + u64(idx) * size_of(Trb)
-	placed := trb
+	placed   := trb
 	if ring_state.ep0_cycle {
 		placed.control |= TRB_CYCLE
 	} else {
 		placed.control &~= TRB_CYCLE
 	}
 	ring_state.ep0_ring[idx] = placed
-	ring_state.ep0_enqueue += 1
+	ring_state.ep0_enqueue  += 1
 	return trb_phys
 }
 
@@ -1144,11 +1159,13 @@ find_slot_ring :: proc "contextless" (ctrl: ^Controller, slot_id: u8) -> ^Device
 	if slot_id == 0 {
 		return nil
 	}
+
 	for &sr in ctrl.slot_rings[:ctrl.enabled_slots] {
 		if sr.active && sr.slot_id == slot_id {
 			return &sr
 		}
 	}
+
 	return nil
 }
 
@@ -1172,7 +1189,7 @@ control_transfer_raw :: proc "contextless" (
 		return 0, .Transfer_Too_Large
 	}
 
-	dir_in := (setup.request_type & 0x80) != 0
+	dir_in   := (setup.request_type & 0x80) != 0
 	has_data := setup.length > 0
 	if has_data && !dir_in {
 		copy(ctrl.ctrl_buf[:setup.length], data_buf[:setup.length])
@@ -1182,14 +1199,14 @@ control_transfer_raw :: proc "contextless" (
 
 	trt := TRB_TRT_NO_DATA
 	if has_data {
-		trt = dir_in ? TRB_TRT_IN_DATA : TRB_TRT_OUT_DATA
+		trt = dir_in ?TRB_TRT_IN_DATA: TRB_TRT_OUT_DATA
 	}
 	// 1. Setup Stage TRB (immediate 8-byte setup packet).
-	_ = ep0_enqueue_trb(sr, Trb{
-		parameter = usb.setup_packet_to_u64(setup),
-		status    = u32(usb.SETUP_PACKET_BYTES),
-		control   = (u32(Trb_Type.Setup_Stage) << 10) | TRB_IDT | trt,
-	})
+	_ = ep0_enqueue_trb(sr, Trb {
+			parameter = usb.setup_packet_to_u64(setup),
+			status    = u32(usb.SETUP_PACKET_BYTES),
+			control   = (u32(Trb_Type.Setup_Stage) << 10) | TRB_IDT | trt,
+		})
 
 	// 2. Optional Data Stage TRB.
 	data_trb_phys: u64
@@ -1199,11 +1216,11 @@ control_transfer_raw :: proc "contextless" (
 		if dir_in {
 			data_ctrl |= TRB_DIR_IN | TRB_ISP
 		}
-		data_trb_phys = ep0_enqueue_trb(sr, Trb{
-			parameter = ctrl.ctrl_buf_phys,
-			status    = u32(setup.length),
-			control   = data_ctrl,
-		})
+		data_trb_phys = ep0_enqueue_trb(sr, Trb {
+				parameter = ctrl.ctrl_buf_phys,
+				status    = u32(setup.length),
+				control   = data_ctrl,
+			})
 	}
 
 	// 3. Status Stage TRB (direction opposite to Data stage, or IN when no data).
@@ -1211,15 +1228,15 @@ control_transfer_raw :: proc "contextless" (
 	if !has_data || !dir_in {
 		status_ctrl |= TRB_DIR_IN
 	}
-	status_trb_phys := ep0_enqueue_trb(sr, Trb{
-		parameter = 0,
-		status    = 0,
-		control   = status_ctrl,
-	})
+	status_trb_phys := ep0_enqueue_trb(sr, Trb {
+			parameter = 0,
+			status    = 0,
+			control   = status_ctrl,
+		})
 
 	ring_doorbell(ctrl, slot_id, u32(usb.EP0_DCI))
 
-	for _ in u32(0) ..< ctrl.poll_limit {
+	for _ in u32(0)..<ctrl.poll_limit {
 		controller_check_health(ctrl) or health {
 			return 0, health
 		}
@@ -1264,7 +1281,7 @@ control_transfer_raw :: proc "contextless" (
 				ctrl.faulted = true
 				return 0, .Malformed_Event_Trb
 			}
-			actual -= residual
+			actual       -= residual
 			data_trb_phys = 0
 			continue
 		}
@@ -1277,6 +1294,7 @@ control_transfer_raw :: proc "contextless" (
 		}
 		return actual, .None
 	}
+
 	return 0, .Transfer_Timeout
 }
 
@@ -1344,14 +1362,14 @@ configure_interrupt_in_granted :: proc "contextless" (
 	size_64 := ctrl.caps.context_size_64
 
 	// Input Control Context: Add Slot Context (bit 0) and the granted Interrupt-IN DCI.
-	icc := context_entry_words(ctrl.input_ctx, 0, size_64)
+	icc   := context_entry_words(ctrl.input_ctx, 0, size_64)
 	icc[1] = (u32(1) << 0) | (u32(1) << uint(dci))
 
 	// Copy Slot Context fields DW0..DW2 from Output Device Context (DW3 is
 	// hardware-owned and must be zero in Configure Endpoint Input Context).
 	slot_in := context_entry_words(ctrl.input_ctx, 1, size_64)
 	if sr.out_ctx_virt != nil {
-		slot_out := context_entry_words(sr.out_ctx_virt, 0, size_64)
+		slot_out  := context_entry_words(sr.out_ctx_virt, 0, size_64)
 		slot_in[0] = slot_out[0]
 		slot_in[1] = slot_out[1]
 		slot_in[2] = slot_out[2]
@@ -1367,16 +1385,16 @@ configure_interrupt_in_granted :: proc "contextless" (
 	}
 
 	// Endpoint Context at Input Context index dci + 1: EP Type = 7 (Interrupt IN), CErr = 3.
-	ep_ctx := context_entry_words(ctrl.input_ctx, int(dci) + 1, size_64)
+	ep_ctx   := context_entry_words(ctrl.input_ctx, int(dci) + 1, size_64)
 	ep_ctx[0] = u32(xhci_interrupt_interval(sr.speed, interval)) << 16
 	ep_ctx[1] = (u32(3) << 1) | (u32(7) << 3) | (u32(max_packet_size) << 16)
-	deq := sr.intr_phys | 1
+	deq      := sr.intr_phys | 1
 	ep_ctx[2] = u32(deq)
 	ep_ctx[3] = u32(deq >> 32)
 	ep_ctx[4] = u32(max_packet_size) | (u32(max_packet_size) << 16)
 
 	intrinsics.atomic_thread_fence(.Seq_Cst)
-	trb := Trb{
+	trb := Trb {
 		parameter = ctrl.input_ctx_phys,
 		status    = 0,
 		control   = (u32(Trb_Type.Configure_Endpoint) << 10) | (u32(grant.slot_id) << 24),
@@ -1385,14 +1403,14 @@ configure_interrupt_in_granted :: proc "contextless" (
 		return ref
 	}
 
-	sr.intr_active = true
-	sr.intr_dci = dci
-	sr.intr_mps = max_packet_size
+	sr.intr_active  = true
+	sr.intr_dci     = dci
+	sr.intr_mps     = max_packet_size
 	sr.intr_enqueue = 0
-	sr.intr_cycle = true
+	sr.intr_cycle   = true
 	sr.intr_refusal = .None
 	sr.intr_report_ready = false
-	sr.intr_report_len = 0
+	sr.intr_report_len   = 0
 	intr_enqueue_normal_trb(ctrl, sr)
 	return .None
 }
@@ -1429,7 +1447,7 @@ poll_interrupt_in_granted :: proc "contextless" (
 	if sr.port_id == 0 || sr.port_id > ctrl.caps.max_ports do return 0, false, .Endpoint_Access_Refused
 	status := op_read_32(ctrl, portsc_offset(sr.port_id))
 	if driver_harness.is_surprise_unplug_32(status) || status & (PORTSC_CCS | PORTSC_CSC) != PORTSC_CCS {
-		sr.intr_active = false
+		sr.intr_active     = false
 		ctrl.ports_changed = true
 		return 0, false, .Surprise_Unplug
 	}
@@ -1446,7 +1464,7 @@ poll_interrupt_in_granted :: proc "contextless" (
 		copy(out_buf[:n], sr.intr_report_data[:n])
 	}
 	sr.intr_report_ready = false
-	sr.intr_report_len = 0
+	sr.intr_report_len   = 0
 	// Another completion must not overwrite an unread report.
 	intr_enqueue_normal_trb(ctrl, sr)
 	return n, true, .None
@@ -1457,7 +1475,7 @@ poll_interrupt_in_granted :: proc "contextless" (
 // U0/PED directly after connection). Preserves PP and avoids unintended RW1CS clears.
 @(require_results)
 port_reset_and_enable :: proc "contextless" (ctrl: ^Controller, port_id: u8) -> (speed: usb.Speed, connected: bool, refusal: Xhci_Refusal) {
-	off := portsc_offset(port_id)
+	off    := portsc_offset(port_id)
 	portsc := op_read_32(ctrl, off)
 	if driver_harness.is_surprise_unplug_32(portsc) {
 		return .Unknown, false, .Surprise_Unplug
@@ -1475,7 +1493,8 @@ port_reset_and_enable :: proc "contextless" (ctrl: ^Controller, port_id: u8) -> 
 		write_val := (portsc &~ PORTSC_RW1CS_MASK) | PORTSC_PR
 		op_write_32(ctrl, off, write_val)
 		reset_done := false
-		for _ in u32(0) ..< ctrl.poll_limit {
+
+		for _ in u32(0)..<ctrl.poll_limit {
 			cur := op_read_32(ctrl, off)
 			if driver_harness.is_surprise_unplug_32(cur) {
 				return .Unknown, false, .Surprise_Unplug
@@ -1483,12 +1502,13 @@ port_reset_and_enable :: proc "contextless" (ctrl: ^Controller, port_id: u8) -> 
 			if (cur & PORTSC_PR) == 0 && (cur & PORTSC_PED) != 0 {
 				// Preserve a connection change during the reset.
 				op_write_32(ctrl, off, (cur &~ PORTSC_RW1CS_MASK) | PORTSC_PRC)
-				portsc = cur
+				portsc     = cur
 				reset_done = true
 				break
 			}
 			intrinsics.cpu_relax()
 		}
+
 		if !reset_done {
 			return .Unknown, true, .Port_Reset_Timeout
 		}
@@ -1524,14 +1544,14 @@ read_device_descriptor :: proc "contextless" (ctrl: ^Controller, slot_id: u8, sp
 			}
 			// Evaluate Context reads only Max Packet Size for EP0 (A1).
 			intrinsics.mem_zero(ctrl.input_ctx, int(PAGE_SIZE))
-			flags := context_entry_words(ctrl.input_ctx, 0, ctrl.caps.context_size_64)
+			flags   := context_entry_words(ctrl.input_ctx, 0, ctrl.caps.context_size_64)
 			flags[1] = 1 << 1
-			ep0 := context_entry_words(ctrl.input_ctx, 2, ctrl.caps.context_size_64)
-			ep0[1] = u32(packet_size) << 16
-			completion, command_ref := submit_command(ctrl, Trb{
-				parameter = ctrl.input_ctx_phys,
-				control = (u32(Trb_Type.Evaluate_Context) << 10) | (u32(slot_id) << 24),
-			})
+			ep0     := context_entry_words(ctrl.input_ctx, 2, ctrl.caps.context_size_64)
+			ep0[1]   = u32(packet_size) << 16
+			completion, command_ref := submit_command(ctrl, Trb {
+					parameter = ctrl.input_ctx_phys,
+					control   = (u32(Trb_Type.Evaluate_Context) << 10) | (u32(slot_id) << 24),
+				})
 			if command_ref != .None {
 				return {}, command_ref
 			}
@@ -1562,6 +1582,7 @@ retire_port :: proc "contextless" (ctrl: ^Controller, port: u8) -> Xhci_Refusal 
 	for device, index in ctrl.devices[:ctrl.device_count] {
 		if device.port_id != port do continue
 		slot := device.slot_id
+
 		for grant in ctrl.endpoint_grants.grants[:ctrl.endpoint_grants.count] {
 			if grant.slot_id == slot {
 				// Only one grant can exist for a slot.
@@ -1569,17 +1590,19 @@ retire_port :: proc "contextless" (ctrl: ^Controller, port: u8) -> Xhci_Refusal 
 				break
 			}
 		}
+
 		sr := &ctrl.slot_rings[slot - 1]
 		sr.intr_active = false
 		command_disable_slot(ctrl, slot) or problem { return problem }
 		ctrl.dcbaa[slot] = 0
 		sr^ = {}
-		ctrl.device_count -= 1
+		ctrl.device_count  -= 1
 		ctrl.devices[index] = ctrl.devices[ctrl.device_count]
 		ctrl.devices[ctrl.device_count] = {}
-		ctrl.topology_generation += 1
+		ctrl.topology_generation       += 1
 		break
 	}
+
 	return .None
 }
 
@@ -1599,13 +1622,15 @@ enumerate_ports :: proc "contextless" (ctrl: ^Controller) -> (enumerated: u32, r
 	if ctrl == nil || !ctrl.initialized do return 0, .Not_Initialized
 	if ctrl.topology_generation != 0 do return ctrl.device_count, .Command_Failed
 	ctrl.topology_generation = 1
+
 	for &due, index in ctrl.connect_after[:ctrl.caps.max_ports] {
-		off := portsc_offset(u8(index + 1))
+		off    := portsc_offset(u8(index + 1))
 		status := op_read_32(ctrl, off)
 		if driver_harness.is_surprise_unplug_32(status) do return 0, .Surprise_Unplug
 		acknowledge_changes(ctrl, off, status)
 		due = 1
 	}
+
 	if ctrl.recover != nil do ctrl.recover(CONNECT_DEBOUNCE_MS)
 	return enumerate_ready(ctrl, 1)
 }
@@ -1615,17 +1640,19 @@ refresh_ports :: proc "contextless" (ctrl: ^Controller, now: u64) -> Xhci_Refusa
 	if ctrl == nil || !ctrl.initialized do return .Not_Initialized
 	if !ctrl.ports_changed && (ctrl.next_connection == 0 || now < ctrl.next_connection) do return .None
 	ctrl.ports_changed = false
+
 	// Retire every lost connection before allocating any replacement.
 	for &due, index in ctrl.connect_after[:ctrl.caps.max_ports] {
-		port := u8(index + 1)
-		off := portsc_offset(port)
+		port   := u8(index + 1)
+		off    := portsc_offset(port)
 		status := op_read_32(ctrl, off)
 		if driver_harness.is_surprise_unplug_32(status) do return .Surprise_Unplug
 		acknowledge_changes(ctrl, off, status)
 		if status & PORTSC_CSC == 0 && status & PORTSC_CCS != 0 do continue
-		due = status & PORTSC_CCS != 0 ? now + CONNECT_DEBOUNCE_MS : 0
+		due = status & PORTSC_CCS != 0 ?now + CONNECT_DEBOUNCE_MS: 0
 		retire_port(ctrl, port) or problem { return problem }
 	}
+
 	_, problem := enumerate_ready(ctrl, now)
 	return problem
 }
@@ -1633,6 +1660,7 @@ refresh_ports :: proc "contextless" (ctrl: ^Controller, now: u64) -> Xhci_Refusa
 @(private = "file")
 enumerate_ready :: proc "contextless" (ctrl: ^Controller, now: u64) -> (enumerated: u32, refusal: Xhci_Refusal) {
 	ctrl.next_connection = 0
+
 	for &due, port_index in ctrl.connect_after[:ctrl.caps.max_ports] {
 		if due == 0 do continue
 		if ctrl.device_count >= u32(ctrl.enabled_slots) do break
@@ -1640,7 +1668,7 @@ enumerate_ready :: proc "contextless" (ctrl: ^Controller, now: u64) -> (enumerat
 			if ctrl.next_connection == 0 || due < ctrl.next_connection do ctrl.next_connection = due
 			continue
 		}
-		due = 0
+		due      = 0
 		port_id := u8(port_index + 1)
 		speed, connected, port_ref := port_reset_and_enable(ctrl, port_id)
 		if port_ref == .Surprise_Unplug {
@@ -1717,21 +1745,22 @@ enumerate_ready :: proc "contextless" (ctrl: ^Controller, now: u64) -> (enumerat
 		}
 
 		ctrl.devices[ctrl.device_count] = {
-			active              = true,
-			slot_id             = slot_id,
-			port_id             = port_id,
-			speed               = speed,
-			descriptor          = desc,
+			active     = true,
+			slot_id    = slot_id,
+			port_id    = port_id,
+			speed      = speed,
+			descriptor = desc,
 			configuration_value = cfg_val,
 			interface_number    = iface.interface_number,
 			interface_class     = iface.interface_class,
 			interface_subclass  = iface.interface_subclass,
 			interface_protocol  = iface.interface_protocol,
-			endpoints           = endpoints,
-			endpoint_cnt        = ep_cnt,
+			endpoints    = endpoints,
+			endpoint_cnt = ep_cnt,
 		}
-		ctrl.device_count += 1
+		ctrl.device_count        += 1
 		ctrl.topology_generation += 1
 	}
+
 	return ctrl.device_count, .None
 }

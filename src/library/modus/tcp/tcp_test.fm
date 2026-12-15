@@ -71,16 +71,16 @@ Link :: struct {
 	flying_count: int,
 	arriving:     []Flying,
 	arrived:      []Incoming,
-	now:          u64,
-	random:       u64,
-	loss:         u64, // Per thousand.
-	reorder:      u64, // Per thousand: the segment arrives 3 link delays later.
-	duplicate:    u64, // Per thousand.
-	block:        bool, // Drop each segment.
-	dropped:      int,
-	transfer:     Transfer,
-	drop_data:    int, // Drop the data segment of A with this number, from 1. 0: none.
-	data_sent:    int, // The data segments that A sent.
+	now:       u64,
+	random:    u64,
+	loss:      u64, // Per thousand.
+	reorder:   u64, // Per thousand: the segment arrives 3 link delays later.
+	duplicate: u64, // Per thousand.
+	block:     bool, // Drop each segment.
+	dropped:   int,
+	transfer:  Transfer,
+	drop_data: int, // Drop the data segment of A with this number, from 1. 0: none.
+	data_sent: int, // The data segments that A sent.
 }
 
 @(private = "file")
@@ -94,7 +94,7 @@ next_random :: proc(link: ^Link) -> u64 {
 @(private)
 link_push_flying :: proc(link: ^Link, item: Flying) {
 	if link.flying_count >= len(link.flying) {
-		new_cap := max(len(link.flying) * 2, FLYING_INITIAL_CAPACITY)
+		new_cap    := max(len(link.flying) * 2, FLYING_INITIAL_CAPACITY)
 		new_flying := ([^]Flying)(_rt.heap_alloc(size_of(Flying) * new_cap))[:new_cap]
 		copy(new_flying[:link.flying_count], link.flying[:link.flying_count])
 		if raw_data(link.flying) != nil {
@@ -116,14 +116,14 @@ link_push_flying :: proc(link: ^Link, item: Flying) {
 
 @(private = "file")
 side_init :: proc(side: ^Side, address: u32, send_size, receive_size: u32) {
-	buf_len := CAPACITY * int(send_size + receive_size)
+	buf_len     := CAPACITY * int(send_size + receive_size)
 	side.buffers = ([^]u8)(_rt.heap_alloc(buf_len))[:buf_len]
-	mem_len := PLACES * PLACE_SIZE
-	side.memory = ([^]u8)(_rt.heap_alloc(mem_len))[:mem_len]
+	mem_len     := PLACES * PLACE_SIZE
+	side.memory  = ([^]u8)(_rt.heap_alloc(mem_len))[:mem_len]
 	side.address = address
 	secret: [32]u8
 	secret[0] = u8(address)
-	error := table_init(&side.table, side.connections[:], side.buffers, send_size, receive_size, address, secret)
+	error    := table_init(&side.table, side.connections[:], side.buffers, send_size, receive_size, address, secret)
 	assert(error.kind == 0)
 	side.table.port_first = 40000
 	side.table.port_count = 16
@@ -131,11 +131,11 @@ side_init :: proc(side: ^Side, address: u32, send_size, receive_size: u32) {
 
 @(private)
 link_make :: proc(seed: u64, send_size: u32 = 64 * 1024, receive_size: u32 = 32 * 1024) -> ^Link {
-	link := (^Link)(_rt.heap_alloc(size_of(Link)))
-	link.random = seed
-	link.flying = ([^]Flying)(_rt.heap_alloc(size_of(Flying) * FLYING_INITIAL_CAPACITY))[:FLYING_INITIAL_CAPACITY]
+	link         := (^Link)(_rt.heap_alloc(size_of(Link)))
+	link.random   = seed
+	link.flying   = ([^]Flying)(_rt.heap_alloc(size_of(Flying) * FLYING_INITIAL_CAPACITY))[:FLYING_INITIAL_CAPACITY]
 	link.arriving = ([^]Flying)(_rt.heap_alloc(size_of(Flying) * FLYING_INITIAL_CAPACITY))[:FLYING_INITIAL_CAPACITY]
-	link.arrived = ([^]Incoming)(_rt.heap_alloc(size_of(Incoming) * FLYING_INITIAL_CAPACITY))[:FLYING_INITIAL_CAPACITY]
+	link.arrived  = ([^]Incoming)(_rt.heap_alloc(size_of(Incoming) * FLYING_INITIAL_CAPACITY))[:FLYING_INITIAL_CAPACITY]
 	side_init(&link.sides[0], ADDRESS_A, send_size, receive_size)
 	side_init(&link.sides[1], ADDRESS_B, send_size, receive_size)
 	link.sides[1].table.listen_port = PORT_B
@@ -148,6 +148,7 @@ link_free :: proc(link: ^Link) {
 		_rt.heap_free(raw_data(side.buffers))
 		_rt.heap_free(raw_data(side.memory))
 	}
+
 	if raw_data(link.flying) != nil {
 		_rt.heap_free(raw_data(link.flying))
 	}
@@ -165,18 +166,23 @@ link_free :: proc(link: ^Link) {
 @(private = "file")
 side_step :: proc(link: ^Link, index: int, arrived: []Incoming) -> u64 {
 	side := &link.sides[index]
+
 	for &place, n in side.places {
 		place = u32(n)
 	}
-	output := Output{memory = side.memory, place_size = PLACE_SIZE, places = side.places[:], segments = side.segments[:]}
+
+	output := Output {memory = side.memory, place_size = PLACE_SIZE, places = side.places[:], segments = side.segments[:]}
 	deadline, count := step(&side.table, arrived, link.now, &output, side.events[:])
+
 	for event in side.events[:count] {
 		if event.connection == 0 {
 			side.seen += event.kinds
 		}
 		side.seen_by[event.connection] += event.kinds
 	}
+
 	side.sent_out += output.count
+
 	for item in side.segments[:output.count] {
 		bytes := side.memory[int(item.place) * PLACE_SIZE:][:item.length]
 		if !checksum_valid(side.address, item.remote_address, bytes) {
@@ -193,9 +199,10 @@ side_step :: proc(link: ^Link, index: int, arrived: []Incoming) -> u64 {
 			link.dropped += 1
 			continue
 		}
-		copies := next_random(link) % 1000 < link.duplicate ? 2 : 1
-		for _ in 0 ..< copies {
-			flying := Flying{at = link.now + LINK_DELAY, to = 1 - index, from = side.address, length = len(bytes)}
+		copies := next_random(link) % 1000 < link.duplicate ?2: 1
+
+		for _ in 0..<copies {
+			flying := Flying {at = link.now + LINK_DELAY, to = 1 - index, from = side.address, length = len(bytes)}
 			if next_random(link) % 1000 < link.reorder {
 				flying.at += 3 * LINK_DELAY
 			}
@@ -203,24 +210,28 @@ side_step :: proc(link: ^Link, index: int, arrived: []Incoming) -> u64 {
 			link_push_flying(link, flying)
 		}
 	}
+
 	return deadline
 }
 
 // link_run moves the time until done says so, or until the time limit.
 @(private)
 link_run :: proc(link: ^Link, limit: u64, done: proc(link: ^Link) -> bool, work: proc(link: ^Link) = nil) -> bool {
-	end := link.now + limit
-	deadlines := [2]u64{0, 0}
+	end       := link.now + limit
+	deadlines := [2]u64 {0, 0}
+
 	for link.now <= end {
 		if work != nil {
 			work(link)
 		}
-		for index in 0 ..< 2 {
+
+		for index in 0..<2 {
 			// The segments that arrive are copied out of the link first: the
 			// step puts new segments on the link.
 			arriving_count := 0
-			kept_count := 0
-			for i in 0 ..< link.flying_count {
+			kept_count     := 0
+
+			for i in 0..<link.flying_count {
 				item := &link.flying[i]
 				if item.to == index && item.at <= link.now {
 					link.arriving[arriving_count] = item^
@@ -232,23 +243,30 @@ link_run :: proc(link: ^Link, limit: u64, done: proc(link: ^Link) -> bool, work:
 					kept_count += 1
 				}
 			}
+
 			link.flying_count = kept_count
-			for place in 0 ..< arriving_count {
+
+			for place in 0..<arriving_count {
 				item := &link.arriving[place]
 				link.arrived[place] = {remote_address = item.from, segment = item.bytes[:item.length]}
 			}
+
 			// side_step puts the segments of this step on the link.
 			deadlines[index] = side_step(link, index, link.arrived[:arriving_count])
 		}
+
 		if done(link) {
 			return true
 		}
 		next := min(deadlines[0], deadlines[1], link.now + 1000)
-		for i in 0 ..< link.flying_count {
+
+		for i in 0..<link.flying_count {
 			next = min(next, link.flying[i].at)
 		}
+
 		link.now = max(next, link.now + 1)
 	}
+
 	return false
 }
 
@@ -264,9 +282,11 @@ transfer_work :: proc(link: ^Link) {
 	if a.connections[0].state == .Established && link.transfer.written < link.transfer.total {
 		chunk: [4096]u8
 		count := min(len(chunk), link.transfer.total - link.transfer.written)
-		for index in 0 ..< count {
+
+		for index in 0..<count {
 			chunk[index] = pattern(link.transfer.written + index)
 		}
+
 		taken, _ := write(&a.table, 0, chunk[:count])
 		link.transfer.written += taken
 	}
@@ -276,18 +296,22 @@ transfer_work :: proc(link: ^Link) {
 	}
 	if link.transfer.reading {
 		buffer: [4096]u8
+
 		for {
 			count, _ := read(&b.table, 0, buffer[:])
 			if count == 0 {
 				break
 			}
-			for index in 0 ..< count {
+
+			for index in 0..<count {
 				if buffer[index] != pattern(link.transfer.read + index) {
 					link.transfer.wrong += 1
 				}
 			}
+
 			link.transfer.read += count
 		}
+
 		if b.connections[0].state == .Close_Wait {
 			close(&b.table, 0)
 		}
@@ -304,7 +328,7 @@ transfer_done :: proc(link: ^Link) -> bool {
 @(private)
 transfer_run :: proc(t: ^testing.T, link: ^Link, total: int) -> bool {
 	link.transfer = {total = total, reading = true}
-	_, error := connect(&link.sides[0].table, ADDRESS_B, PORT_B, link.now)
+	_, error     := connect(&link.sides[0].table, ADDRESS_B, PORT_B, link.now)
 	testing.expect_value(t, error.kind, i64(0))
 	ok := link_run(link, 120_000_000, transfer_done, transfer_work)
 	testing.expect(t, ok, "the transfer did not end")
@@ -342,7 +366,7 @@ handshake_data_close :: proc(t: ^testing.T) {
 	testing.expect(t, a.rtt_samples > 0)
 	testing.expect_value(t, a.mss, u16(MSS_LOCAL))
 	// TIME-WAIT ends after its time, and the record is free.
-	link_run(link, TIME_WAIT + 1_000_000, proc(link: ^Link) -> bool {return available(&link.sides[0].connections[0])})
+	link_run(link, TIME_WAIT + 1_000_000, proc(link: ^Link) -> bool { return available(&link.sides[0].connections[0]) })
 	testing.expect(t, available(a))
 	testing.expect(t, .Closed in link.sides[0].seen)
 }
@@ -353,18 +377,18 @@ wrap_of_sequence :: proc(t: ^testing.T) {
 	defer link_free(link)
 	// Both sides start 1000 bytes before 2^32: the data crosses the wrap.
 	link.sides[0].table.has_initial = true
-	link.sides[0].table.initial = 0xFFFF_FC00
+	link.sides[0].table.initial     = 0xFFFF_FC00
 	link.sides[1].table.has_initial = true
-	link.sides[1].table.initial = 0xFFFF_FFF0
+	link.sides[1].table.initial     = 0xFFFF_FFF0
 	transfer_run(t, link, 100_000)
 	testing.expect_value(t, link.sides[0].connections[0].bytes_sent, u64(100_000))
 }
 
 @(test)
 loss_reorder_duplicate :: proc(t: ^testing.T) {
-	for seed in u64(3) ..< 8 {
-		link := link_make(seed)
-		link.loss = 50
+	for seed in u64(3)..<8 {
+		link        := link_make(seed)
+		link.loss    = 50
 		link.reorder = 50
 		link.duplicate = 50
 		transfer_run(t, link, 500_000)
@@ -406,10 +430,12 @@ round_trip_timer :: proc(t: ^testing.T) {
 	testing.expect_value(t, connection.rtt_variance, u64(47_500))
 	testing.expect_value(t, connection.smoothed_rtt, u64(95_000))
 	testing.expect_value(t, connection.rto, u64(285_000))
+
 	// The least is RTO_LEAST.
-	for _ in 0 ..< 50 {
+	for _ in 0..<50 {
 		rtt_sample(&connection, 100)
 	}
+
 	testing.expect_value(t, connection.rto, u64(RTO_LEAST))
 }
 
@@ -422,8 +448,8 @@ timeouts_double :: proc(t: ^testing.T) {
 	link.block = true
 	connect(&link.sides[0].table, ADDRESS_B, PORT_B, link.now)
 	ok := link_run(link, 1_000_000_000, proc(link: ^Link) -> bool {
-		return .Timed_Out in link.sides[0].seen
-	})
+			return .Timed_Out in link.sides[0].seen
+		})
 	testing.expect(t, ok)
 	a := &link.sides[0].connections[0]
 	testing.expect_value(t, a.timeouts, u64(RETRIES + 1))
@@ -441,7 +467,7 @@ zero_window :: proc(t: ^testing.T) {
 	defer link_free(link)
 	link.transfer = {total = 120_000, reading = false}
 	connect(&link.sides[0].table, ADDRESS_B, PORT_B, link.now)
-	ok := link_run(link, 5_000_000, proc(link: ^Link) -> bool {return false}, transfer_work)
+	ok := link_run(link, 5_000_000, proc(link: ^Link) -> bool { return false }, transfer_work)
 	testing.expect(t, !ok)
 	a := &link.sides[0].connections[0]
 	testing.expect_value(t, a.send_window, u32(0))
@@ -459,8 +485,8 @@ zero_window :: proc(t: ^testing.T) {
 established :: proc(t: ^testing.T, link: ^Link) -> bool {
 	connect(&link.sides[0].table, ADDRESS_B, PORT_B, link.now)
 	ok := link_run(link, 5_000_000, proc(link: ^Link) -> bool {
-		return link.sides[0].connections[0].state == .Established && link.sides[1].connections[0].state == .Established
-	})
+			return link.sides[0].connections[0].state == .Established && link.sides[1].connections[0].state == .Established
+		})
 	testing.expect(t, ok)
 	return ok
 }
@@ -469,7 +495,7 @@ established :: proc(t: ^testing.T, link: ^Link) -> bool {
 @(private)
 inject :: proc(link: ^Link, header: Header, data: []u8 = nil) {
 	offset := header_size(header)
-	flying := Flying{at = link.now, to = 1, from = ADDRESS_A, length = offset + len(data)}
+	flying := Flying {at = link.now, to = 1, from = ADDRESS_A, length = offset + len(data)}
 	copy(flying.bytes[offset:], data)
 	header_write(flying.bytes[:], ADDRESS_A, ADDRESS_B, header, flying.length)
 	link_push_flying(link, flying)
@@ -478,7 +504,7 @@ inject :: proc(link: ^Link, header: Header, data: []u8 = nil) {
 // wait runs the link for a time, with no end condition.
 @(private)
 wait :: proc(link: ^Link, time: u64) {
-	link_run(link, time, proc(link: ^Link) -> bool {return false})
+	link_run(link, time, proc(link: ^Link) -> bool { return false })
 }
 
 @(test)
@@ -493,27 +519,27 @@ resets_and_challenges :: proc(t: ^testing.T) {
 	// A RST in the window but not at RCV.NXT: a challenge ACK, and the
 	// connection stays (RFC 5961 3.2).
 	inject(link, {source_port = a.local_port, destination_port = PORT_B, sequence = b.receive_next + 100, flags = {.Rst}})
-	link_run(link, 10_000, proc(link: ^Link) -> bool {return false})
+	link_run(link, 10_000, proc(link: ^Link) -> bool { return false })
 	testing.expect_value(t, b.challenges, u64(1))
 	testing.expect_value(t, b.state, State.Established)
 	// A SYN in a synchronized state: a challenge ACK (RFC 5961 4.2).
 	inject(link, {source_port = a.local_port, destination_port = PORT_B, sequence = 12345, flags = {.Syn}})
-	link_run(link, 10_000, proc(link: ^Link) -> bool {return false})
+	link_run(link, 10_000, proc(link: ^Link) -> bool { return false })
 	testing.expect_value(t, b.challenges, u64(2))
 	testing.expect_value(t, b.state, State.Established)
 	// A RST out of the window: dropped, no answer.
 	inject(link, {source_port = a.local_port, destination_port = PORT_B, sequence = b.receive_next + 200_000, flags = {.Rst}})
-	link_run(link, 10_000, proc(link: ^Link) -> bool {return false})
+	link_run(link, 10_000, proc(link: ^Link) -> bool { return false })
 	testing.expect_value(t, b.challenges, u64(2))
 	testing.expect_value(t, b.state, State.Established)
 	// A RST at RCV.NXT ends the connection.
 	inject(link, {source_port = a.local_port, destination_port = PORT_B, sequence = b.receive_next, flags = {.Rst}})
-	link_run(link, 10_000, proc(link: ^Link) -> bool {return false})
+	link_run(link, 10_000, proc(link: ^Link) -> bool { return false })
 	testing.expect(t, .Reset in link.sides[1].seen)
 	testing.expect(t, available(b))
 	// A has its connection; its next segment gets a RST, which ends it.
-	write(&link.sides[0].table, 0, transmute([]u8)string("after the reset"))
-	ok := link_run(link, 5_000_000, proc(link: ^Link) -> bool {return .Reset in link.sides[0].seen})
+	write(&link.sides[0].table, 0, transmute([]u8) string("after the reset"))
+	ok := link_run(link, 5_000_000, proc(link: ^Link) -> bool { return .Reset in link.sides[0].seen })
 	testing.expect(t, ok)
 	testing.expect(t, link.sides[1].table.resets_sent >= 1)
 }
@@ -526,7 +552,7 @@ abort_sends_reset :: proc(t: ^testing.T) {
 		return
 	}
 	abort(&link.sides[0].table, 0)
-	ok := link_run(link, 1_000_000, proc(link: ^Link) -> bool {return .Reset in link.sides[1].seen})
+	ok := link_run(link, 1_000_000, proc(link: ^Link) -> bool { return .Reset in link.sides[1].seen })
 	testing.expect(t, ok)
 	testing.expect(t, available(&link.sides[0].connections[0]))
 }
@@ -537,7 +563,7 @@ refused_connection :: proc(t: ^testing.T) {
 	defer link_free(link)
 	link.sides[1].table.listen_port = 0 // B listens on no port: it answers the SYN with a RST.
 	connect(&link.sides[0].table, ADDRESS_B, PORT_B, link.now)
-	ok := link_run(link, 1_000_000, proc(link: ^Link) -> bool {return .Refused in link.sides[0].seen})
+	ok := link_run(link, 1_000_000, proc(link: ^Link) -> bool { return .Refused in link.sides[0].seen })
 	testing.expect(t, ok)
 }
 
@@ -552,8 +578,8 @@ close_from_both_sides :: proc(t: ^testing.T) {
 	close(&link.sides[0].table, 0)
 	close(&link.sides[1].table, 0)
 	ok := link_run(link, 1_000_000, proc(link: ^Link) -> bool {
-		return link.sides[0].connections[0].state == .Time_Wait && link.sides[1].connections[0].state == .Time_Wait
-	})
+			return link.sides[0].connections[0].state == .Time_Wait && link.sides[1].connections[0].state == .Time_Wait
+		})
 	testing.expect(t, ok)
 }
 
@@ -561,14 +587,16 @@ close_from_both_sides :: proc(t: ^testing.T) {
 errors_are_records :: proc(t: ^testing.T) {
 	link := link_make(16)
 	defer link_free(link)
-	for _ in 0 ..< CAPACITY {
+
+	for _ in 0..<CAPACITY {
 		_, error := connect(&link.sides[0].table, ADDRESS_B, PORT_B, 0)
 		testing.expect_value(t, error.kind, i64(0))
 	}
+
 	_, error := connect(&link.sides[0].table, ADDRESS_B, PORT_B, 0)
 	testing.expect_value(t, error.kind, i64(15)) // Full.
 	testing.expect_value(t, error.limit, i64(CAPACITY))
-	one := [1]u8{1}
+	one     := [1]u8 {1}
 	_, error = write(&link.sides[1].table, 0, one[:])
 	testing.expect_value(t, error.kind, i64(16)) // State: the record is Closed.
 	_, error = read(&link.sides[1].table, 99, nil)
@@ -581,15 +609,15 @@ malformed_segments :: proc(t: ^testing.T) {
 	_, ok := header_read(segment[:10])
 	testing.expect(t, !ok)
 	segment[12] = 4 << 4 // A data offset of 16 bytes.
-	_, ok = header_read(segment[:])
+	_, ok       = header_read(segment[:])
 	testing.expect(t, !ok)
 	segment[12] = 15 << 4 // 60 bytes, after the end of a segment of 40.
-	_, ok = header_read(segment[:40])
+	_, ok       = header_read(segment[:40])
 	testing.expect(t, !ok)
 	segment[12] = 6 << 4
 	segment[20] = 2 // An MSS option of length 1.
 	segment[21] = 1
-	_, ok = header_read(segment[:])
+	_, ok       = header_read(segment[:])
 	testing.expect(t, !ok)
 	segment[21] = 4
 	byte_order.write_u16_big_endian(segment[:], 22, 1000)

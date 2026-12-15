@@ -101,12 +101,12 @@ Direction :: enum u8 {
 
 // Closed set of commands accepted on the usb_xhci class ring.
 Ring_Command :: enum u32 {
-	None                   = 0,
-	Controller_Info        = 1, // Device count in values[3], topology generation in values[6].
-	List_Device            = 2, // Summary at index values[0], topology generation in values[6].
-	Open_Device_Grant      = 3, // Port values[0] and generation values[1] from List_Device.
-	Close_Device_Grant     = 4, // Revokes an active per-USB-device endpoint handle token values[0].
-	Control_Transfer       = 5, // Executes an EP0 control transfer authorized strictly by token values[0].
+	None = 0,
+	Controller_Info    = 1, // Device count in values[3], topology generation in values[6].
+	List_Device        = 2, // Summary at index values[0], topology generation in values[6].
+	Open_Device_Grant  = 3, // Port values[0] and generation values[1] from List_Device.
+	Close_Device_Grant = 4, // Revokes an active per-USB-device endpoint handle token values[0].
+	Control_Transfer   = 5, // Executes an EP0 control transfer authorized strictly by token values[0].
 	Configure_Interrupt_In = 6, // Configures a granted Interrupt-IN endpoint on slot values[1], dci values[2].
 	Interrupt_In_Poll      = 7, // Non-blocking read of one pending Interrupt-IN report for token values[0].
 }
@@ -114,7 +114,7 @@ Ring_Command :: enum u32 {
 // Closed set of refusals returned by USB descriptor parsing and endpoint grant
 // border checks.
 Usb_Refusal :: enum u8 {
-	None                 = 0,
+	None = 0,
 	Unknown_Command      = 1,
 	Invalid_Token        = 2,
 	Slot_Mismatch        = 3,
@@ -122,22 +122,22 @@ Usb_Refusal :: enum u8 {
 	Transfer_Too_Large   = 5,
 	Bad_Descriptor       = 6,
 	Device_Not_Found     = 7,
-	Table_Full           = 8,
-	Not_Ready            = 9,
-	Hardware_Fault       = 10,
-	Bad_Endpoint         = 11,
+	Table_Full     = 8,
+	Not_Ready      = 9,
+	Hardware_Fault = 10,
+	Bad_Endpoint   = 11,
 }
 
 // Standard 18-byte USB Device Descriptor parsed from wire bytes.
 Device_Descriptor :: struct {
-	bcd_usb:            u16,
-	device_class:       u8,
-	device_subclass:    u8,
-	device_protocol:    u8,
-	max_packet_size_0:  u8,
-	vendor_id:          u16,
-	product_id:         u16,
-	bcd_device:         u16,
+	bcd_usb:         u16,
+	device_class:    u8,
+	device_subclass: u8,
+	device_protocol: u8,
+	max_packet_size_0: u8,
+	vendor_id:         u16,
+	product_id:        u16,
+	bcd_device:        u16,
 	manufacturer_index: u8,
 	product_index:      u8,
 	serial_index:       u8,
@@ -150,8 +150,8 @@ Configuration_Descriptor :: struct {
 	num_interfaces:      u8,
 	configuration_value: u8,
 	configuration_index: u8,
-	attributes:          u8,
-	max_power_2ma:       u8,
+	attributes:    u8,
+	max_power_2ma: u8,
 }
 
 // Standard 9-byte USB Interface Descriptor.
@@ -173,7 +173,7 @@ Endpoint_Descriptor :: struct {
 	transfer_type:    Transfer_Type,
 	max_packet_size:  u16,
 	interval:         u8,
-	dci:              u8,
+	dci: u8,
 }
 
 // Standard 8-byte USB Setup Packet for Control transfers.
@@ -187,32 +187,32 @@ Setup_Packet :: struct {
 
 // One enumerated USB device visible to the xHCI host controller service.
 Enumerated_Device :: struct {
-	active:              bool,
-	slot_id:             u8,
-	port_id:             u8,
-	speed:               Speed,
-	descriptor:          Device_Descriptor,
+	active:     bool,
+	slot_id:    u8,
+	port_id:    u8,
+	speed:      Speed,
+	descriptor: Device_Descriptor,
 	configuration_value: u8,
 	interface_number:    u8,
 	interface_class:     u8,
 	interface_subclass:  u8,
 	interface_protocol:  u8,
-	endpoints:           [MAX_ENDPOINTS_PER_DEVICE]Endpoint_Descriptor,
-	endpoint_cnt:        u8,
+	endpoints:    [MAX_ENDPOINTS_PER_DEVICE]Endpoint_Descriptor,
+	endpoint_cnt: u8,
 }
 
 // Isolated per-USB-device endpoint handle grant minted by usb_xhci for one
 // USB class device service. Restricts every transfer to one slot_id and the
 // exact bitmask of permitted xHCI Device Context Indices (DCI 1..31).
 Device_Endpoint_Grant :: struct {
-	active:           bool,
-	token:            u64,
-	slot_id:          u8,
-	port_id:          u8,
-	speed:            Speed,
-	vendor_id:        u16,
-	product_id:       u16,
-	device_class:     u8,
+	active:       bool,
+	token:        u64,
+	slot_id:      u8,
+	port_id:      u8,
+	speed:        Speed,
+	vendor_id:    u16,
+	product_id:   u16,
+	device_class: u8,
 	device_subclass:  u8,
 	device_protocol:  u8,
 	allowed_dci_mask: u32,
@@ -338,10 +338,10 @@ setup_set_configuration :: proc "contextless" (config_value: u8) -> Setup_Packet
 @(require_results)
 setup_packet_to_u64 :: proc "contextless" (setup: Setup_Packet) -> u64 {
 	return u64(setup.request_type) |
-		(u64(setup.request) << 8) |
-		(u64(setup.value) << 16) |
-		(u64(setup.index) << 32) |
-		(u64(setup.length) << 48)
+	(u64(setup.request) << 8) |
+	(u64(setup.value) << 16) |
+	(u64(setup.index) << 32) |
+	(u64(setup.length) << 48)
 }
 
 // parse_device_descriptor validates and parses an 18-byte USB Device Descriptor.
@@ -359,14 +359,14 @@ parse_device_descriptor :: proc "contextless" (raw: []u8) -> (desc: Device_Descr
 		return {}, .Bad_Descriptor
 	}
 	return {
-		bcd_usb            = byte_order.read_u16_little_endian(raw, 2),
-		device_class       = raw[4],
-		device_subclass    = raw[5],
-		device_protocol    = raw[6],
-		max_packet_size_0  = mps0,
-		vendor_id          = byte_order.read_u16_little_endian(raw, 8),
-		product_id         = byte_order.read_u16_little_endian(raw, 10),
-		bcd_device         = byte_order.read_u16_little_endian(raw, 12),
+		bcd_usb         = byte_order.read_u16_little_endian(raw, 2),
+		device_class    = raw[4],
+		device_subclass = raw[5],
+		device_protocol = raw[6],
+		max_packet_size_0 = mps0,
+		vendor_id         = byte_order.read_u16_little_endian(raw, 8),
+		product_id        = byte_order.read_u16_little_endian(raw, 10),
+		bcd_device        = byte_order.read_u16_little_endian(raw, 12),
 		manufacturer_index = raw[14],
 		product_index      = raw[15],
 		serial_index       = raw[16],
@@ -393,8 +393,8 @@ parse_configuration_descriptor :: proc "contextless" (raw: []u8) -> (cfg: Config
 		num_interfaces      = raw[4],
 		configuration_value = raw[5],
 		configuration_index = raw[6],
-		attributes          = raw[7],
-		max_power_2ma       = raw[8],
+		attributes    = raw[7],
+		max_power_2ma = raw[8],
 	}, .None
 }
 
@@ -428,9 +428,9 @@ parse_endpoint_descriptor :: proc "contextless" (raw: []u8) -> (ep: Endpoint_Des
 	if raw[0] < ENDPOINT_DESCRIPTOR_BYTES || raw[1] != u8(Descriptor_Type.Endpoint) {
 		return {}, .Bad_Descriptor
 	}
-	addr := raw[2]
+	addr   := raw[2]
 	ep_num := addr & 0x0F
-	dir: Direction = (addr & 0x80) != 0 ? .In : .Out
+	dir: Direction = (addr & 0x80) != 0 ? .In: .Out
 	dci := dci_of_endpoint(ep_num, dir) or {
 		return {}, .Bad_Endpoint
 	}
@@ -448,7 +448,7 @@ parse_endpoint_descriptor :: proc "contextless" (raw: []u8) -> (ep: Endpoint_Des
 		transfer_type    = tt,
 		max_packet_size  = mps,
 		interval         = raw[6],
-		dci              = dci,
+		dci = dci,
 	}, .None
 }
 
@@ -470,13 +470,14 @@ parse_configuration_tree :: proc "contextless" (
 ) {
 	cfg, refusal = parse_configuration_descriptor(raw)
 	if refusal != .None do return {}, {}, false, 0, refusal
-	limit := int(cfg.total_length)
+	limit  := int(cfg.total_length)
 	offset := int(raw[0])
 	if limit > len(raw) || offset > limit do return {}, {}, false, 0, .Bad_Descriptor
 	current: Interface_Descriptor
 	group: [MAX_ENDPOINTS_PER_DEVICE]Endpoint_Descriptor
 	count := 0
 	active, matched := false, false
+
 	for {
 		if offset < limit && offset + 2 > limit do return {}, {}, false, 0, .Bad_Descriptor
 		if offset == limit || raw[offset + 1] == u8(Descriptor_Type.Interface) {
@@ -496,15 +497,16 @@ parse_configuration_tree :: proc "contextless" (
 		if size < 2 || offset + size > limit do return {}, {}, false, 0, .Bad_Descriptor
 		sub := raw[offset:offset + size]
 		if sub[1] == u8(Descriptor_Type.Interface) {
-			current = parse_interface_descriptor(sub) or issue { return {}, {}, false, 0, issue }
+			current       = parse_interface_descriptor(sub) or issue { return {}, {}, false, 0, issue }
 			active, count = true, 0
 		} else if sub[1] == u8(Descriptor_Type.Endpoint) {
 			if !active || count >= len(group) do return {}, {}, false, 0, .Bad_Descriptor
 			group[count] = parse_endpoint_descriptor(sub) or issue { return {}, {}, false, 0, issue }
-			count += 1
+			count       += 1
 		}
 		offset += size
 	}
+
 	return cfg, primary_iface, has_iface, endpoint_cnt, .None
 }
 
@@ -513,10 +515,12 @@ parse_configuration_tree :: proc "contextless" (
 @(require_results)
 payload_pack :: proc "contextless" (bytes: []u8, total_transferred: u32) -> (values: [7]u64) {
 	values[0] = u64(total_transferred)
-	count := min(len(bytes), INLINE_TRANSFER_BYTES)
-	for index in 0 ..< count {
+	count    := min(len(bytes), INLINE_TRANSFER_BYTES)
+
+	for index in 0..<count {
 		values[1 + index / 8] |= u64(bytes[index]) << (8 * uint(index % 8))
 	}
+
 	return
 }
 
@@ -524,14 +528,16 @@ payload_pack :: proc "contextless" (bytes: []u8, total_transferred: u32) -> (val
 // INLINE_TRANSFER_BYTES inline payload bytes from values[1..6] into out.
 @(require_results)
 payload_unpack :: proc "contextless" (values: [7]u64, out: ^[INLINE_TRANSFER_BYTES]u8) -> (transferred: u32, inline_count: int) {
-	transferred = u32(min(values[0], u64(max(u32))))
+	transferred  = u32(min(values[0], u64(max(u32))))
 	inline_count = int(min(values[0], u64(INLINE_TRANSFER_BYTES)))
 	if out == nil {
 		return transferred, 0
 	}
-	for index in 0 ..< inline_count {
+
+	for index in 0..<inline_count {
 		out[index] = u8(values[1 + index / 8] >> (8 * uint(index % 8)))
 	}
+
 	return transferred, inline_count
 }
 
@@ -546,33 +552,37 @@ endpoint_grant_mint :: proc "contextless" (table: ^Endpoint_Grant_Table, dev: ^E
 	if table.count >= MAX_DEVICES {
 		return {}, .Table_Full
 	}
+
 	// Refuse duplicate active grant for the same USB device slot.
-	for idx in u32(0) ..< table.count {
+	for idx in u32(0)..<table.count {
 		if table.grants[idx].active && table.grants[idx].slot_id == dev.slot_id {
 			return {}, .Table_Full
 		}
 	}
+
 	dci_mask, _ := dci_bit(EP0_DCI)
-	ep_cnt := min(int(dev.endpoint_cnt), MAX_ENDPOINTS_PER_DEVICE)
-	for i in 0 ..< ep_cnt {
+	ep_cnt      := min(int(dev.endpoint_cnt), MAX_ENDPOINTS_PER_DEVICE)
+
+	for i in 0..<ep_cnt {
 		if bit, bit_ok := dci_bit(dev.endpoints[i].dci); bit_ok {
 			dci_mask |= bit
 		}
 	}
+
 	next := table.next_token + 1
 	if next == 0 {
 		next = 1
 	}
 	table.next_token = next
 	grant = {
-		active           = true,
-		token            = next,
-		slot_id          = dev.slot_id,
-		port_id          = dev.port_id,
-		speed            = dev.speed,
-		vendor_id        = dev.descriptor.vendor_id,
-		product_id       = dev.descriptor.product_id,
-		device_class     = dev.descriptor.device_class,
+		active       = true,
+		token        = next,
+		slot_id      = dev.slot_id,
+		port_id      = dev.port_id,
+		speed        = dev.speed,
+		vendor_id    = dev.descriptor.vendor_id,
+		product_id   = dev.descriptor.product_id,
+		device_class = dev.descriptor.device_class,
 		device_subclass  = dev.descriptor.device_subclass,
 		device_protocol  = dev.descriptor.device_protocol,
 		allowed_dci_mask = dci_mask,
@@ -590,16 +600,19 @@ endpoint_grant_revoke :: proc "contextless" (table: ^Endpoint_Grant_Table, token
 	if table == nil || token == 0 || table.count > MAX_DEVICES {
 		return false
 	}
-	for idx in u32(0) ..< table.count {
+
+	for idx in u32(0)..<table.count {
 		if table.grants[idx].active && table.grants[idx].token == token {
 			for shift := idx + 1; shift < table.count; shift += 1 {
 				table.grants[shift - 1] = table.grants[shift]
 			}
+
 			table.grants[table.count - 1] = {}
 			table.count -= 1
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -609,11 +622,13 @@ endpoint_grant_find :: proc "contextless" (table: ^Endpoint_Grant_Table, token: 
 	if table == nil || token == 0 || table.count > MAX_DEVICES {
 		return nil, false
 	}
-	for idx in u32(0) ..< table.count {
+
+	for idx in u32(0)..<table.count {
 		if table.grants[idx].active && table.grants[idx].token == token {
 			return &table.grants[idx], true
 		}
 	}
+
 	return nil, false
 }
 

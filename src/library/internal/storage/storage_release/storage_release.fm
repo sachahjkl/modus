@@ -25,22 +25,22 @@ Releaser :: struct {
 	// count_after gives the count of names of a block after the plan so far.
 	count_after: proc "contextless" (releaser: ^Releaser, number: u64) -> i64,
 	// drop counts one name less of a block.
-	drop:        proc "contextless" (releaser: ^Releaser, number: u64),
+	drop: proc "contextless" (releaser: ^Releaser, number: u64),
 	// drop_whole counts one name less of a node of a level, and walks under
 	// each one that loses its last name, as a release of one commit. A read
 	// that fails on the device sets device.
-	drop_whole:  proc "contextless" (releaser: ^Releaser, child: Object_Child, level: int),
+	drop_whole: proc "contextless" (releaser: ^Releaser, child: Object_Child, level: int),
 	// read_node reads a node of a level into \`into\`, with its checks.
-	read_node:   proc "contextless" (releaser: ^Releaser, child: Object_Child, level: int, into: ^Object_Node) -> Read,
-	data:        rawptr,
+	read_node: proc "contextless" (releaser: ^Releaser, child: Object_Child, level: int, into: ^Object_Node) -> Read,
+	data:      rawptr,
 	// The bounds of a step and what it took.
-	blocks_left: int, // The names that the step can still drop.
-	leaves_left: int, // The leaves of the count tree that the step can still change.
-	last_leaf:   u64,
-	device:      bool, // A read failed on the device: the step stops, and its commit is refused.
-	damaged:     u64, // Nodes that were wrong: the blocks under them keep names until offline repair rebuilds the count tree at the next open.
+	blocks_left:    int, // The names that the step can still drop.
+	leaves_left:    int, // The leaves of the count tree that the step can still change.
+	last_leaf:      u64,
+	device:         bool, // A read failed on the device: the step stops, and its commit is refused.
+	damaged:        u64, // Nodes that were wrong: the blocks under them keep names until offline repair rebuilds the count tree at the next open.
 	damaged_blocks: u64, // The blocks under those nodes, as their parents count them: 0 for a root, whose list gives no count.
-	nodes:       [format.OBJECT_LEVEL_LIMIT + 1]Object_Node, // One node for each level of the walk.
+	nodes: [format.OBJECT_LEVEL_LIMIT + 1]Object_Node, // One node for each level of the walk.
 }
 
 // The blocks whose names one step frees, at most.
@@ -60,8 +60,8 @@ step :: proc "contextless" (releaser: ^Releaser, root: Pointer, size: u64, curso
 step_begin :: proc "contextless" (releaser: ^Releaser, leaves: int) {
 	releaser.blocks_left = STEP_BLOCKS
 	releaser.leaves_left = leaves
-	releaser.last_leaf = max(u64)
-	releaser.device = false
+	releaser.last_leaf   = max(u64)
+	releaser.device      = false
 }
 
 // step_state frees the next part of one state in the step in progress,
@@ -88,7 +88,7 @@ step_state :: proc "contextless" (releaser: ^Releaser, root: Pointer, size: u64,
 // A read that fails is no name more: the release does not walk under it.
 release_names :: proc "contextless" (releaser: ^Releaser, root: Pointer, size: u64, limit: int) -> (names: int, within: bool) {
 	levels := format.object_levels(min(size, format.OBJECT_SIZE_LIMIT))
-	names = 1
+	names   = 1
 	if levels == 0 {
 		return names, names <= limit
 	}
@@ -107,7 +107,8 @@ names_under :: proc "contextless" (releaser: ^Releaser, child: Object_Child, lev
 	case .Wrong:
 		return true
 	}
-	for place in 0 ..< format.OBJECT_FANOUT {
+
+	for place in 0..<format.OBJECT_FANOUT {
 		item := node.children[place]
 		if item.block == 0 {
 			continue
@@ -122,6 +123,7 @@ names_under :: proc "contextless" (releaser: ^Releaser, child: Object_Child, lev
 			}
 		}
 	}
+
 	return true
 }
 
@@ -130,9 +132,9 @@ names_under :: proc "contextless" (releaser: ^Releaser, child: Object_Child, lev
 // before it, else one leaf for each block, at most.
 @(private)
 leaf_take :: proc "contextless" (releaser: ^Releaser, number: u64, blocks: u64) -> bool {
-	leaf := number / format.COUNTS_OF_A_PAGE
+	leaf  := number / format.COUNTS_OF_A_PAGE
 	names := int(min(blocks, u64(max(int) / 2)))
-	need := names
+	need  := names
 	if blocks == 1 && leaf == releaser.last_leaf {
 		need = 0
 	}
@@ -141,7 +143,7 @@ leaf_take :: proc "contextless" (releaser: ^Releaser, number: u64, blocks: u64) 
 	}
 	releaser.leaves_left -= need
 	releaser.blocks_left -= names
-	releaser.last_leaf = leaf
+	releaser.last_leaf    = leaf
 	return true
 }
 
@@ -152,7 +154,7 @@ leaf_take :: proc "contextless" (releaser: ^Releaser, number: u64, blocks: u64) 
 @(private)
 part :: proc "contextless" (releaser: ^Releaser, node_child: Object_Child, level: int, base: u64, cursor: ^u64) -> bool {
 	span := format.object_span(level - 1)
-	end := base + format.OBJECT_FANOUT * span
+	end  := base + format.OBJECT_FANOUT * span
 	// The room of the name of the node itself, taken first: when its last
 	// child goes, its name goes in the same step.
 	if !leaf_take(releaser, node_child.block, 1) {
@@ -167,19 +169,20 @@ part :: proc "contextless" (releaser: ^Releaser, node_child: Object_Child, level
 		// The open did not count under a wrong block: its node loses its
 		// name, and the blocks under it keep names until a recount of the
 		// count tree, which the caller starts for a damaged step.
-		releaser.damaged += 1
+		releaser.damaged        += 1
 		releaser.damaged_blocks += max(node_child.blocks, 1) - 1
 		releaser.drop(releaser, node_child.block)
 		cursor^ = end
 		return true
 	case .Good:
 	}
+
 	// A deeper call reads into the node of its own level: the children of
 	// this node stay in releaser.nodes[level].
-	for place in 0 ..< format.OBJECT_FANOUT {
-		item := node.children[place]
+	for place in 0..<format.OBJECT_FANOUT {
+		item       := node.children[place]
 		child_base := base + u64(place) * span
-		child_end := child_base + span
+		child_end  := child_base + span
 		if item.block == 0 || child_end <= cursor^ {
 			continue
 		}
@@ -208,6 +211,7 @@ part :: proc "contextless" (releaser: ^Releaser, node_child: Object_Child, level
 			return false
 		}
 	}
+
 	releaser.drop(releaser, node_child.block)
 	cursor^ = end
 	return true

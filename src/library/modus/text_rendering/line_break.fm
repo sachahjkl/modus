@@ -36,30 +36,38 @@ line_break :: proc "contextless" (spacing: ^Spacing, text: []u8, room: i64) -> (
 	if text[count] == ' ' {
 		at_space = count
 	}
+
 	for index := count - 1; at_space == 0 && index > 0; index -= 1 {
 		if text[index] == ' ' {
 			at_space = index
 		}
 	}
+
 	in_word := 0 // The bytes of the line that ends after the last separator; 0: none.
+
 	for index := count - 1; in_word == 0 && index >= at_space && index >= 0; index -= 1 {
 		if is_path_break(text[index]) {
 			in_word = index + 1
 		}
 	}
+
 	end := at_space
 	if at_space != 0 && in_word > at_space {
 		// The last word of the line has a separator. If the whole word has
 		// room on a line of its own, it goes there; else it is broken here,
 		// so that the line of the word before it is not left short.
 		word_start := at_space
+
 		for word_start < len(text) && text[word_start] == ' ' {
 			word_start += 1
 		}
+
 		word_end := word_start
+
 		for word_end < len(text) && text[word_end] != ' ' {
 			word_end += 1
 		}
+
 		if width, _ := text_width(spacing, text[word_start:word_end]); width > room {
 			end = in_word
 		}
@@ -67,14 +75,17 @@ line_break :: proc "contextless" (spacing: ^Spacing, text: []u8, room: i64) -> (
 	if end == 0 {
 		// At least the first character, whole.
 		_, first_length, _ := text_encoding.character_decode(text, 0)
-		end = in_word != 0 ? in_word : max(count, first_length)
+		end = in_word != 0 ?in_word: max(count, first_length)
 	}
 	line_end, rest_start = end, end
+
 	for line_end > 1 && text[line_end - 1] == ' ' {
 		line_end -= 1
 	}
+
 	for rest_start < len(text) && text[rest_start] == ' ' {
 		rest_start += 1
 	}
+
 	return line_end, rest_start
 }

@@ -18,7 +18,7 @@ op :: #import "modus:contract/operation"
 // rights_text writes a set of rights from a field of an error record.
 @(private = "file")
 rights_text :: proc "contextless" (writer: ^Writer, value: i64) {
-	rights := transmute(op.Rights)u32(value)
+	rights := transmute(op.Rights) u32(value)
 	if rights == {} {
 		write_part(writer, "no right")
 	} else {
@@ -31,7 +31,7 @@ rights_text :: proc "contextless" (writer: ^Writer, value: i64) {
 @(private = "file")
 object_name :: proc "contextless" (value: i64) -> string {
 	kind, known := enum_word.member_of_word(op.Object_Kind, u64(value))
-	return known ? op.OBJECT_KIND_NAMES[kind] : "an unknown kind of object"
+	return known ?op.OBJECT_KIND_NAMES[kind]: "an unknown kind of object"
 }
 
 // error_text writes the sentence of an error record.
@@ -60,6 +60,7 @@ error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record,
 			write_part(writer, record.argument)
 		}
 	}
+
 	// "the argument budget, handle 0x10009,"
 	handle :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record, argument: string) {
 		subject(writer, record, argument)
@@ -67,6 +68,7 @@ error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record,
 		write_number(writer, u64(record.value))
 		write_part(writer, ",")
 	}
+
 	amount :: proc "contextless" (writer: ^Writer, value: i64, unit: string) {
 		write_part(writer, value)
 		if unit != "" {
@@ -137,7 +139,7 @@ error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record,
 		write_number(writer, u64(record.value))
 		write_part(writer, " with ")
 		amount(writer, record.limit, "bytes")
-		write_part(writer, record.found != 0 ? ", is not memory that this process can write" : ", is not memory that this process can read")
+		write_part(writer, record.found != 0 ?", is not memory that this process can write": ", is not memory that this process can read")
 	case .Handle_Absent:
 		subject(writer, record, argument)
 		write_part(writer, ", ")
@@ -197,7 +199,7 @@ error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record,
 	case .Over_Limit:
 		write_part(writer, "the call needs ")
 		amount(writer, record.value, unit)
-		write_part(writer, record.unit == i64(errors.Unit.Blocks) ? " in all, with no earlier version kept; the limit is " : " in all; the limit is ")
+		write_part(writer, record.unit == i64(errors.Unit.Blocks) ?" in all, with no earlier version kept; the limit is ": " in all; the limit is ")
 		amount(writer, record.limit, unit)
 	case .Full:
 		if record.unit == i64(errors.Unit.Commit_Blocks) {
@@ -213,7 +215,7 @@ error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record,
 		}
 	case .State:
 		process_state, state_known := enum_word.member_of_word(op.Process_State, u64(record.found))
-		state := state_known ? op.STATE_NAMES[process_state] : "in an unknown state"
+		state := state_known ?op.STATE_NAMES[process_state]: "in an unknown state"
 		if record.unit == i64(errors.Unit.Threads) {
 			subject(writer, record, argument)
 			write_part(writer, " names a thread that is ")
@@ -297,7 +299,7 @@ error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record,
 		if record.unit == i64(errors.Unit.Dropped_Writes) {
 			write_part(writer, "the disk did not keep ")
 			write_part(writer, record.found)
-			write_part(writer, record.found == 1 ? " block of the commit" : " blocks of the commit")
+			write_part(writer, record.found == 1 ?" block of the commit": " blocks of the commit")
 			write_part(writer, ": the commit is refused, and the store keeps its state before it")
 			return
 		}
@@ -618,18 +620,18 @@ wrapper_error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error
 		kernel_error_text(writer, record)
 		return
 	}
-	argument := record.argument >= 1 && record.argument <= i64(len(arguments)) ? arguments[record.argument - 1] : ""
+	argument := record.argument >= 1 && record.argument <= i64(len(arguments)) ?arguments[record.argument - 1]: ""
 	error_text(writer, record, name, argument)
 }
 
 // kernel_error_text writes the sentence of the error record of a kernel
 // operation: the names come from the operation table.
 kernel_error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record) {
-	name := "an unknown operation"
+	name     := "an unknown operation"
 	argument := ""
 	if operation, known := enum_word.member_of_word(op.Operation, u64(record.operation)); known && record.operation > 0 {
 		form := &op.OPERATIONS[operation]
-		name = form.name
+		name  = form.name
 		if record.argument >= 1 && record.argument <= len(form.parameters) {
 			argument = form.parameters[record.argument - 1].name
 		}
@@ -717,7 +719,7 @@ error_details_rest_text :: proc "contextless" (writer: ^Writer, shown: u64, coun
 		return
 	}
 	write_part(writer, count - shown)
-	write_part(writer, count - shown == 1 ? " more error detail did not fit in the table of error details" : " more error details did not fit in the table of error details")
+	write_part(writer, count - shown == 1 ?" more error detail did not fit in the table of error details": " more error details did not fit in the table of error details")
 }
 
 // call_failure_text writes the headline sentence of a call that did not
@@ -748,13 +750,13 @@ call_failure_text :: proc "contextless" (writer: ^Writer, outcome: call_outcome.
 export_error_text :: proc "contextless" (writer: ^Writer, file: []u8, export: u32, prefix: string, record: ^errors.Error_Record, outcome := call_outcome.Call_Outcome.Succeeded) {
 	function, described := module.function(file, export)
 	buffer: [96]u8
-	name := "an export"
+	name     := "an export"
 	argument := ""
 	if described {
 		export_name := module.string_at(file, function.name_offset, function.name_count)
-		name = prefix == "" ? format(buffer[:], export_name) : format(buffer[:], prefix, ".", export_name)
+		name         = prefix == "" ?format(buffer[:], export_name): format(buffer[:], prefix, ".", export_name)
 		if record.argument >= 1 && record.argument <= i64(function.parameter_count) {
-			number := record.argument - 1
+			number  := record.argument - 1
 			argument = module.string_at(file, function.parameter_names[number], u32(function.parameter_name_counts[number]))
 		}
 	}

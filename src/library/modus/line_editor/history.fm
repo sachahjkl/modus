@@ -30,7 +30,7 @@ History :: struct {
 // after a whole character.
 history_add :: proc "contextless" (history: ^History, text_given: string) -> (added: bool) {
 	text := text_given[:min(len(text_given), LINE_CAPACITY)]
-	text = text[:text_encoding.complete_characters(transmute([]u8)text)]
+	text  = text[:text_encoding.complete_characters(transmute([]u8) text)]
 	if len(text) == 0 {
 		return false
 	}
@@ -43,7 +43,7 @@ history_add :: proc "contextless" (history: ^History, text_given: string) -> (ad
 		place = 0
 	}
 	slot := history.lines_written % HISTORY_LINE_CAPACITY
-	history.starts[slot] = history.bytes_written
+	history.starts[slot]  = history.bytes_written
 	history.lengths[slot] = u16(len(text))
 	copy(history.bytes[place:], text)
 	history.bytes_written += u64(len(text))
@@ -59,8 +59,8 @@ history_line :: proc "contextless" (history: ^History, age: int) -> (text: strin
 	if age < 0 || u64(age) >= history.lines_written || age >= HISTORY_LINE_CAPACITY {
 		return "", false
 	}
-	slot := (history.lines_written - 1 - u64(age)) % HISTORY_LINE_CAPACITY
-	start := history.starts[slot]
+	slot   := (history.lines_written - 1 - u64(age)) % HISTORY_LINE_CAPACITY
+	start  := history.starts[slot]
 	length := u64(history.lengths[slot])
 	// The bytes since the start of the line: more than the ring, and the
 	// ring wrote over it. The fields come from the memory of the caller:
@@ -83,6 +83,7 @@ history_count :: proc "contextless" (history: ^History) -> (count: int) {
 		}
 		count += 1
 	}
+
 	return count
 }
 
@@ -97,5 +98,6 @@ history_candidates :: proc "contextless" (history: ^History, candidates: []Candi
 		candidates[count] = {name = text, kind = .History_Line, tie_order = u32(count), number = u32(count)}
 		count += 1
 	}
+
 	return count
 }

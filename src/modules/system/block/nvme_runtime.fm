@@ -83,7 +83,7 @@ NVME_PRP_ENTRIES_PER_PAGE :: int(nvme.PAGE_SIZE / size_of(u64))
 
 // Closed set of hardware quirks applied to specific NVMe PCI identities.
 Nvme_Quirk :: enum u8 {
-	Disable_Hmb              = 0, // Keep Host Memory Buffer disabled on DRAM-less controllers.
+	Disable_Hmb = 0, // Keep Host Memory Buffer disabled on DRAM-less controllers.
 	Conservative_Queue_Depth = 1, // Clamp I/O queue depth to NVME_MAXIO_MAP1202_IO_QUEUE_SIZE.
 	Cap_Max_Transfer_128k    = 2, // Cap single I/O request transfer size to 128 KiB.
 	Disable_Deep_Power_State = 3, // Keep controller out of deep autonomous power states.
@@ -96,9 +96,9 @@ NVME_POLL_BOUND :: u32(1_000_000)
 
 // Closed set of refusals returned by NVMe controller startup.
 Nvme_Startup_Refusal :: enum u8 {
-	None                 = 0,
-	Bad_Bar              = 1,
-	Bad_Doorbell         = 2,
+	None         = 0,
+	Bad_Bar      = 1,
+	Bad_Doorbell = 2,
 	Disable_Timeout      = 3,
 	Enable_Timeout       = 4,
 	Controller_Fatal     = 5,
@@ -113,24 +113,24 @@ Nvme_Bar_Ops :: driver_harness.Register_IO
 
 // One in-flight NVMe I/O request tracked by command_id slot.
 Nvme_Io_Request :: struct {
-	busy:          bool,
-	tag:           u32,
-	command_id:    u16,
-	blocks:        u64,
-	command:       block.Command,
+	busy:       bool,
+	tag:        u32,
+	command_id: u16,
+	blocks:     u64,
+	command:    block.Command,
 	prp_list_used: bool,
 	prp_list_idx:  u8,
 }
 
 // Live runtime state for one NVMe 1.4+ controller serving the block class ring.
 Nvme_Runtime :: struct {
-	initialized:        bool,
-	quirks:             Nvme_Quirks,
-	io_queue_size:      u16,
-	hmb_enabled:        bool,
-	bar_ops:            Nvme_Bar_Ops,
-	bar_size:           u64,
-	dstrd:              u8,
+	initialized:   bool,
+	quirks:        Nvme_Quirks,
+	io_queue_size: u16,
+	hmb_enabled:   bool,
+	bar_ops:       Nvme_Bar_Ops,
+	bar_size:      u64,
+	dstrd:         u8,
 	cap_timeout_500ms:  u8,
 	admin_sq_db_offset: u64,
 	admin_cq_db_offset: u64,
@@ -143,30 +143,30 @@ Nvme_Runtime :: struct {
 	partition_window:   gpt_disk.Partition_Window,
 	poll_limit:         u32,
 
-	admin_qp:           nvme.Queue_Pair_State,
-	io_qp:              nvme.Queue_Pair_State,
-	next_cid:           u16,
+	admin_qp: nvme.Queue_Pair_State,
+	io_qp:    nvme.Queue_Pair_State,
+	next_cid: u16,
 
-	admin_sq:           [^]nvme.Submission_Entry,
-	admin_cq:           [^]nvme.Completion_Entry,
-	io_sq:              [^]nvme.Submission_Entry,
-	io_cq:              [^]nvme.Completion_Entry,
-	identify_buf:       [^]u8,
-	prp_lists_virt:     [NVME_PRP_LIST_PAGE_COUNT][^]u64,
-	prp_lists_phys:     [NVME_PRP_LIST_PAGE_COUNT]u64,
-	prp_list_busy:      [NVME_PRP_LIST_PAGE_COUNT]bool,
+	admin_sq:     [^]nvme.Submission_Entry,
+	admin_cq:     [^]nvme.Completion_Entry,
+	io_sq:        [^]nvme.Submission_Entry,
+	io_cq:        [^]nvme.Completion_Entry,
+	identify_buf: [^]u8,
+	prp_lists_virt: [NVME_PRP_LIST_PAGE_COUNT][^]u64,
+	prp_lists_phys: [NVME_PRP_LIST_PAGE_COUNT]u64,
+	prp_list_busy:  [NVME_PRP_LIST_PAGE_COUNT]bool,
 
-	admin_sq_phys:      u64,
-	admin_cq_phys:      u64,
-	io_sq_phys:         u64,
-	io_cq_phys:         u64,
-	identify_phys:      u64,
+	admin_sq_phys: u64,
+	admin_cq_phys: u64,
+	io_sq_phys:    u64,
+	io_cq_phys:    u64,
+	identify_phys: u64,
 
-	requests:           [NVME_IO_QUEUE_SIZE]Nvme_Io_Request,
-	deadlines:          [NVME_IO_QUEUE_SIZE]u64,
-	in_flight:          u32,
-	requests_done:      u64,
-	blocks_moved:       u64,
+	requests:      [NVME_IO_QUEUE_SIZE]Nvme_Io_Request,
+	deadlines:     [NVME_IO_QUEUE_SIZE]u64,
+	in_flight:     u32,
+	requests_done: u64,
+	blocks_moved:  u64,
 	corrupt_completion: bool,
 	controller_fatal:   bool,
 }
@@ -210,8 +210,8 @@ pci_is_nvme_controller :: proc "contextless" (configuration: []u8) -> bool {
 		return false
 	}
 	return configuration[PCI_OFFSET_CLASS_CODE] == PCI_CLASS_MASS_STORAGE &&
-		configuration[PCI_OFFSET_SUBCLASS] == PCI_SUBCLASS_NVM &&
-		configuration[PCI_OFFSET_PROG_IF] == PCI_PROG_IF_NVME
+	configuration[PCI_OFFSET_SUBCLASS] == PCI_SUBCLASS_NVM &&
+	configuration[PCI_OFFSET_PROG_IF] == PCI_PROG_IF_NVME
 }
 
 nvme_mmio_bar_ops :: proc "contextless" (bar0_base: rawptr) -> Nvme_Bar_Ops {
@@ -243,8 +243,9 @@ nvme_next_command_id :: proc "contextless" (rt: ^Nvme_Runtime) -> u16 {
 
 @(private = "file")
 nvme_wait_csts_ready :: proc "contextless" (rt: ^Nvme_Runtime, want_ready: bool) -> bool {
-	limit := rt.poll_limit > 0 ? rt.poll_limit : NVME_POLL_BOUND
-	for _ in u32(0) ..< limit {
+	limit := rt.poll_limit > 0 ?rt.poll_limit: NVME_POLL_BOUND
+
+	for _ in u32(0)..<limit {
 		csts := rt.bar_ops.read_32(rt.bar_ops.user, NVME_REG_CSTS)
 		if (csts & NVME_CSTS_CFS) != 0 {
 			return false
@@ -255,6 +256,7 @@ nvme_wait_csts_ready :: proc "contextless" (rt: ^Nvme_Runtime, want_ready: bool)
 		}
 		intrinsics.cpu_relax()
 	}
+
 	return false
 }
 
@@ -268,10 +270,10 @@ nvme_load_cqe_acquired :: proc "contextless" (slot: ^nvme.Completion_Entry, expe
 		return {}, false
 	}
 	intrinsics.atomic_thread_fence(.Acquire)
-	cqe.result = intrinsics.volatile_load(&slot.result)
-	cqe.reserved = intrinsics.volatile_load(&slot.reserved)
-	cqe.sq_head = intrinsics.volatile_load(&slot.sq_head)
-	cqe.sq_id = intrinsics.volatile_load(&slot.sq_id)
+	cqe.result     = intrinsics.volatile_load(&slot.result)
+	cqe.reserved   = intrinsics.volatile_load(&slot.reserved)
+	cqe.sq_head    = intrinsics.volatile_load(&slot.sq_head)
+	cqe.sq_id      = intrinsics.volatile_load(&slot.sq_id)
 	cqe.command_id = intrinsics.volatile_load(&slot.command_id)
 	cqe.status_and_phase = status_and_phase
 	return cqe, true
@@ -290,8 +292,9 @@ nvme_admin_run :: proc "contextless" (rt: ^Nvme_Runtime, entry: nvme.Submission_
 	intrinsics.atomic_thread_fence(.Seq_Cst)
 	rt.bar_ops.write_32(rt.bar_ops.user, rt.admin_sq_db_offset, u32(new_tail))
 
-	limit := rt.poll_limit > 0 ? rt.poll_limit : NVME_POLL_BOUND
-	for _ in u32(0) ..< limit {
+	limit := rt.poll_limit > 0 ?rt.poll_limit: NVME_POLL_BOUND
+
+	for _ in u32(0)..<limit {
 		csts := rt.bar_ops.read_32(rt.bar_ops.user, NVME_REG_CSTS)
 		if (csts & NVME_CSTS_CFS) != 0 {
 			return false
@@ -307,6 +310,7 @@ nvme_admin_run :: proc "contextless" (rt: ^Nvme_Runtime, entry: nvme.Submission_
 		rt.bar_ops.write_32(rt.bar_ops.user, rt.admin_cq_db_offset, u32(new_cq_head))
 		return true
 	}
+
 	return false
 }
 
@@ -334,14 +338,14 @@ nvme_runtime_start :: proc "contextless" (
 		return .Bad_Bar
 	}
 
-	io_qsize := (.Conservative_Queue_Depth in quirks) ? NVME_MAXIO_MAP1202_IO_QUEUE_SIZE : NVME_IO_QUEUE_SIZE
-	rt^ = {}
+	io_qsize := (.Conservative_Queue_Depth in quirks) ?NVME_MAXIO_MAP1202_IO_QUEUE_SIZE: NVME_IO_QUEUE_SIZE
+	rt^       = {}
 	rt.quirks = quirks
 	rt.io_queue_size = io_qsize
-	rt.hmb_enabled = false
-	rt.bar_ops = bar_ops
-	rt.bar_size = bar_size
-	rt.poll_limit = poll_limit > 0 ? poll_limit : NVME_POLL_BOUND
+	rt.hmb_enabled   = false
+	rt.bar_ops       = bar_ops
+	rt.bar_size      = bar_size
+	rt.poll_limit    = poll_limit > 0 ?poll_limit: NVME_POLL_BOUND
 
 	cap := bar_ops.read_64(bar_ops.user, NVME_REG_CAP)
 	if cap == 0 || driver_harness.is_surprise_unplug_64(cap) {
@@ -349,7 +353,7 @@ nvme_runtime_start :: proc "contextless" (
 	}
 	// Verify CAP.MPSMIN == 0 (4 KiB host page size supported for CC.MPS = 0)
 	// and CAP.CSS bit 0 == 1 (NVM command set supported for CC.CSS = 0).
-	mpsmin := uint((cap >> 48) & 0x0F)
+	mpsmin  := uint((cap >> 48) & 0x0F)
 	css_nvm := ((cap >> 37) & 1) != 0
 	if mpsmin != 0 || !css_nvm {
 		return .Bad_Bar
@@ -371,22 +375,23 @@ nvme_runtime_start :: proc "contextless" (
 	}
 	rt.admin_sq_db_offset = asq_db
 	rt.admin_cq_db_offset = acq_db
-	rt.io_sq_db_offset = isq_db
-	rt.io_cq_db_offset = icq_db
+	rt.io_sq_db_offset    = isq_db
+	rt.io_cq_db_offset    = icq_db
 
 	// Zero all queue and identify DMA pages before exposing them to the device.
 	intrinsics.mem_zero(rawptr(queue_virt), int(pci.QUEUE_PAGES * system.PAGE_SIZE))
-	rt.admin_sq = ([^]nvme.Submission_Entry)(queue_virt + NVME_PAGE_ADMIN_SQ * system.PAGE_SIZE)
-	rt.admin_cq = ([^]nvme.Completion_Entry)(queue_virt + NVME_PAGE_ADMIN_CQ * system.PAGE_SIZE)
-	rt.io_sq = ([^]nvme.Submission_Entry)(queue_virt + NVME_PAGE_IO_SQ * system.PAGE_SIZE)
-	rt.io_cq = ([^]nvme.Completion_Entry)(queue_virt + NVME_PAGE_IO_CQ * system.PAGE_SIZE)
-	rt.identify_buf = ([^]u8)(queue_virt + NVME_PAGE_IDENTIFY * system.PAGE_SIZE)
+	rt.admin_sq      = ([^]nvme.Submission_Entry)(queue_virt + NVME_PAGE_ADMIN_SQ * system.PAGE_SIZE)
+	rt.admin_cq      = ([^]nvme.Completion_Entry)(queue_virt + NVME_PAGE_ADMIN_CQ * system.PAGE_SIZE)
+	rt.io_sq         = ([^]nvme.Submission_Entry)(queue_virt + NVME_PAGE_IO_SQ * system.PAGE_SIZE)
+	rt.io_cq         = ([^]nvme.Completion_Entry)(queue_virt + NVME_PAGE_IO_CQ * system.PAGE_SIZE)
+	rt.identify_buf  = ([^]u8)(queue_virt + NVME_PAGE_IDENTIFY * system.PAGE_SIZE)
 	rt.admin_sq_phys = queue_phys + NVME_PAGE_ADMIN_SQ * system.PAGE_SIZE
 	rt.admin_cq_phys = queue_phys + NVME_PAGE_ADMIN_CQ * system.PAGE_SIZE
-	rt.io_sq_phys = queue_phys + NVME_PAGE_IO_SQ * system.PAGE_SIZE
-	rt.io_cq_phys = queue_phys + NVME_PAGE_IO_CQ * system.PAGE_SIZE
+	rt.io_sq_phys    = queue_phys + NVME_PAGE_IO_SQ * system.PAGE_SIZE
+	rt.io_cq_phys    = queue_phys + NVME_PAGE_IO_CQ * system.PAGE_SIZE
 	rt.identify_phys = queue_phys + NVME_PAGE_IDENTIFY * system.PAGE_SIZE
-	for idx in 0 ..< NVME_PRP_LIST_PAGE_COUNT {
+
+	for idx in 0..<NVME_PRP_LIST_PAGE_COUNT {
 		page_off := u64(NVME_PAGE_PRP_LISTS + idx) * system.PAGE_SIZE
 		rt.prp_lists_virt[idx] = ([^]u64)(queue_virt + uintptr(page_off))
 		rt.prp_lists_phys[idx] = queue_phys + page_off
@@ -432,7 +437,7 @@ nvme_runtime_start :: proc "contextless" (
 		return .Admin_Command_Failed
 	}
 	min_page_bytes := nvme.PAGE_SIZE
-	mdts := rt.identify_buf[NVME_CTRL_OFFSET_MDTS]
+	mdts     := rt.identify_buf[NVME_CTRL_OFFSET_MDTS]
 	max_xfer := u64(REQUEST_BLOCKS_LIMIT) * block.BLOCK_SIZE
 	if mdts > 0 && mdts < 20 {
 		ctrl_max := min_page_bytes << uint(mdts)
@@ -455,9 +460,9 @@ nvme_runtime_start :: proc "contextless" (
 		return .Admin_Command_Failed
 	}
 	ns_bytes := rt.identify_buf[:system.PAGE_SIZE]
-	nsze := byte_order.read_u64_little_endian(ns_bytes, NVME_NS_OFFSET_NSZE)
-	flbas := ns_bytes[NVME_NS_OFFSET_FLBAS] & 0x0F
-	lbaf := byte_order.read_u32_little_endian(ns_bytes, NVME_NS_OFFSET_LBAF0 + int(flbas) * 4)
+	nsze     := byte_order.read_u64_little_endian(ns_bytes, NVME_NS_OFFSET_NSZE)
+	flbas    := ns_bytes[NVME_NS_OFFSET_FLBAS] & 0x0F
+	lbaf     := byte_order.read_u32_little_endian(ns_bytes, NVME_NS_OFFSET_LBAF0 + int(flbas) * 4)
 	// Refuse namespaces formatted with non-zero LBA metadata size (MS != 0),
 	// because I/O commands supply no metadata pointer.
 	if (lbaf & 0xFFFF) != 0 {
@@ -478,7 +483,7 @@ nvme_runtime_start :: proc "contextless" (
 	if nsze < sectors_per_block {
 		return .Bad_Namespace
 	}
-	rt.sector_size = sector_size
+	rt.sector_size      = sector_size
 	rt.namespace_blocks = nsze
 
 	// 3. Create I/O Completion Queue 1 and I/O Submission Queue 1.
@@ -514,25 +519,26 @@ nvme_read_sectors_sync :: proc "contextless" (
 		return false
 	}
 	sectors_per_page := u64(nvme.PAGE_SIZE) / u64(rt.sector_size)
-	limit := rt.poll_limit > 0 ? rt.poll_limit : NVME_POLL_BOUND
-	lba := start_lba
-	remaining := sector_count
+	limit      := rt.poll_limit > 0 ?rt.poll_limit: NVME_POLL_BOUND
+	lba        := start_lba
+	remaining  := sector_count
 	done_bytes := 0
+
 	for remaining > 0 {
-		chunk := min(remaining, sectors_per_page)
+		chunk       := min(remaining, sectors_per_page)
 		chunk_bytes := int(chunk * u64(rt.sector_size))
-		cid := nvme_next_command_id(rt)
+		cid         := nvme_next_command_id(rt)
 		sqe := nvme.build_io_read({
-			command_id         = cid,
-			nsid               = NVME_PRIMARY_NSID,
-			lba                = lba,
-			sector_count       = u32(chunk),
-			sector_size        = rt.sector_size,
-			namespace_blocks   = rt.namespace_blocks,
-			max_transfer_bytes = rt.max_transfer_bytes,
-			prp1               = rt.identify_phys,
-			prp2               = 0,
-		}) or {
+				command_id = cid,
+				nsid       = NVME_PRIMARY_NSID,
+				lba        = lba,
+				sector_count       = u32(chunk),
+				sector_size        = rt.sector_size,
+				namespace_blocks   = rt.namespace_blocks,
+				max_transfer_bytes = rt.max_transfer_bytes,
+				prp1 = rt.identify_phys,
+				prp2 = 0,
+			}) or {
 			return false
 		}
 		sq_slot, new_tail, sub_ref := nvme.queue_pair_submit(&rt.io_qp, cid)
@@ -544,7 +550,8 @@ nvme_read_sectors_sync :: proc "contextless" (
 		rt.bar_ops.write_32(rt.bar_ops.user, rt.io_sq_db_offset, u32(new_tail))
 
 		done := false
-		for _ in u32(0) ..< limit {
+
+		for _ in u32(0)..<limit {
 			cqe := nvme_load_cqe_acquired(&rt.io_cq[rt.io_qp.cq_head], rt.io_qp.cq_phase) or {
 				continue
 			}
@@ -556,14 +563,16 @@ nvme_read_sectors_sync :: proc "contextless" (
 			done = true
 			break
 		}
+
 		if !done {
 			return false
 		}
 		intrinsics.mem_copy_non_overlapping(&dest[done_bytes], rt.identify_buf, chunk_bytes)
-		lba += chunk
-		remaining -= chunk
+		lba        += chunk
+		remaining  -= chunk
 		done_bytes += chunk_bytes
 	}
+
 	return true
 }
 
@@ -577,7 +586,7 @@ nvme_runtime_probe_gpt :: proc "contextless" (rt: ^Nvme_Runtime, head_buf: []u8,
 	}
 	// A failed probe must revoke any previous window before the first read.
 	rt.partition_window = {}
-	rt.disk_blocks = 0
+	rt.disk_blocks      = 0
 	if !rt.initialized || rt.sector_size != gpt_disk.GPT_SECTOR_SIZE || rt.namespace_blocks < gpt_disk.GPT_MIN_DISK_SECTORS {
 		return false
 	}
@@ -599,7 +608,7 @@ nvme_runtime_probe_gpt :: proc "contextless" (rt: ^Nvme_Runtime, head_buf: []u8,
 	sectors_per_block := u64(block.BLOCK_SIZE) / u64(rt.sector_size)
 	if win.sector_count < sectors_per_block do return false
 	rt.partition_window = win
-	rt.disk_blocks = win.sector_count / sectors_per_block
+	rt.disk_blocks      = win.sector_count / sectors_per_block
 	return true
 }
 
@@ -643,27 +652,30 @@ nvme_runtime_submit_block :: proc "contextless" (
 		}
 	}
 
-	io_limit := rt.io_queue_size > 0 ? rt.io_queue_size : NVME_IO_QUEUE_SIZE
-	req_idx := -1
-	for idx in 0 ..< int(io_limit) {
+	io_limit := rt.io_queue_size > 0 ?rt.io_queue_size: NVME_IO_QUEUE_SIZE
+	req_idx  := -1
+
+	for idx in 0..<int(io_limit) {
 		if !rt.requests[idx].busy {
 			req_idx = idx
 			break
 		}
 	}
+
 	if req_idx < 0 || rt.in_flight >= u32(io_limit - 1) {
 		return .Succeeded, .Full, {}
 	}
 
 	cid := nvme_next_command_id(rt)
+
 	for nvme.queue_pair_command_in_flight(&rt.io_qp, cid) {
 		cid = nvme_next_command_id(rt)
 	}
 
 	sqe: nvme.Submission_Entry
 	build_ref: nvme.Nvme_Refusal
-	prp_used := false
-	prp_idx := u8(0)
+	prp_used        := false
+	prp_idx         := u8(0)
 	transfer_blocks := count
 
 	switch kind {
@@ -672,7 +684,7 @@ nvme_runtime_submit_block :: proc "contextless" (
 		abs_lba := gpt_disk.partition_window_translate(rt.partition_window, first * sectors_per_block, count * sectors_per_block) or {
 			return .Argument_Refused, .Done, errors.ring_fail(command.kind, .Out_Of_Range, .Blocks, 1, i64(min(first, 1 << 62) + count), i64(rt.disk_blocks))
 		}
-		prp1 := region_phys + offset
+		prp1     := region_phys + offset
 		prp2: u64 = 0
 		if count == 2 {
 			prp2 = prp1 + nvme.PAGE_SIZE
@@ -681,33 +693,37 @@ nvme_runtime_submit_block :: proc "contextless" (
 				return .Argument_Refused, .Done, errors.ring_fail(command.kind, .Too_Long, .Blocks, 2, i64(count), i64(NVME_PRP_ENTRIES_PER_PAGE + 1))
 			}
 			free_prp := -1
-			for p in 0 ..< NVME_PRP_LIST_PAGE_COUNT {
+
+			for p in 0..<NVME_PRP_LIST_PAGE_COUNT {
 				if !rt.prp_list_busy[p] {
 					free_prp = p
 					break
 				}
 			}
+
 			if free_prp < 0 {
 				return .Succeeded, .Full, {}
 			}
-			prp_used = true
-			prp_idx = u8(free_prp)
+			prp_used   = true
+			prp_idx    = u8(free_prp)
 			list_page := rt.prp_lists_virt[free_prp]
-			for page_i in u64(1) ..< count {
+
+			for page_i in u64(1)..<count {
 				list_page[page_i - 1] = prp1 + page_i * nvme.PAGE_SIZE
 			}
+
 			prp2 = rt.prp_lists_phys[free_prp]
 		}
-		params := nvme.Io_Transfer_Params{
-			command_id         = cid,
-			nsid               = NVME_PRIMARY_NSID,
-			lba                = abs_lba,
+		params := nvme.Io_Transfer_Params {
+			command_id = cid,
+			nsid       = NVME_PRIMARY_NSID,
+			lba        = abs_lba,
 			sector_count       = u32(count * sectors_per_block),
 			sector_size        = rt.sector_size,
 			namespace_blocks   = rt.namespace_blocks,
 			max_transfer_bytes = rt.max_transfer_bytes,
-			prp1               = prp1,
-			prp2               = prp2,
+			prp1 = prp1,
+			prp2 = prp2,
 		}
 		if kind == .Read {
 			sqe, build_ref = nvme.build_io_read(params)
@@ -716,7 +732,7 @@ nvme_runtime_submit_block :: proc "contextless" (
 		}
 	case .Flush:
 		transfer_blocks = 0
-		sqe, build_ref = nvme.build_io_flush(cid, NVME_PRIMARY_NSID)
+		sqe, build_ref  = nvme.build_io_flush(cid, NVME_PRIMARY_NSID)
 	case .None, .Attach, .Detach, .Info, .Statistics:
 		return .Operation_Unsupported, .Done, errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind))
 	}
@@ -737,16 +753,16 @@ nvme_runtime_submit_block :: proc "contextless" (
 		rt.prp_list_busy[prp_idx] = true
 	}
 	rt.requests[req_idx] = {
-		busy          = true,
-		tag           = command.tag,
-		command_id    = cid,
-		blocks        = transfer_blocks,
-		command       = kind,
+		busy       = true,
+		tag        = command.tag,
+		command_id = cid,
+		blocks     = transfer_blocks,
+		command    = kind,
 		prp_list_used = prp_used,
 		prp_list_idx  = prp_idx,
 	}
 	rt.deadlines[req_idx] = system.answer_deadline(now_ms)
-	rt.in_flight += 1
+	rt.in_flight         += 1
 
 	rt.io_sq[sq_slot] = sqe
 	intrinsics.atomic_thread_fence(.Seq_Cst)
@@ -762,6 +778,7 @@ nvme_runtime_harvest :: proc "contextless" (rt: ^Nvme_Runtime, out: []Nvme_Harve
 		return 0
 	}
 	doorbell_dirty := false
+
 	for count < len(out) {
 		cqe := nvme_load_cqe_acquired(&rt.io_cq[rt.io_qp.cq_head], rt.io_qp.cq_phase) or {
 			break
@@ -775,12 +792,14 @@ nvme_runtime_harvest :: proc "contextless" (rt: ^Nvme_Runtime, out: []Nvme_Harve
 			break
 		}
 		matched := -1
-		for idx in 0 ..< int(NVME_IO_QUEUE_SIZE) {
+
+		for idx in 0..<int(NVME_IO_QUEUE_SIZE) {
 			if rt.requests[idx].busy && rt.requests[idx].command_id == cqe.command_id {
 				matched = idx
 				break
 			}
 		}
+
 		if matched < 0 {
 			rt.corrupt_completion = true
 			break
@@ -794,17 +813,18 @@ nvme_runtime_harvest :: proc "contextless" (rt: ^Nvme_Runtime, out: []Nvme_Harve
 		values: [7]u64
 		if comp_ref == .Command_Failed {
 			outcome = block.device_failure_outcome(req.command)
-			values = errors.ring_fail(u32(req.command), .Device, .None, 0, 0, 0, i64(sc))
+			values  = errors.ring_fail(u32(req.command), .Device, .None, 0, 0, 0, i64(sc))
 		}
 		out[count] = {tag = req.tag, outcome = outcome, values = values}
-		count += 1
-		rt.requests_done += 1
-		rt.blocks_moved += req.blocks
-		rt.requests[matched] = {}
+		count     += 1
+		rt.requests_done     += 1
+		rt.blocks_moved      += req.blocks
+		rt.requests[matched]  = {}
 		rt.deadlines[matched] = 0
-		rt.in_flight -= 1
+		rt.in_flight         -= 1
 		_ = new_cq_head
 	}
+
 	if doorbell_dirty && !rt.corrupt_completion {
 		rt.bar_ops.write_32(rt.bar_ops.user, rt.io_cq_db_offset, u32(rt.io_qp.cq_head))
 	}
@@ -821,27 +841,28 @@ nvme_room :: proc "contextless" () -> bool {
 }
 
 @(private = "file")
-nvme_stop_all_in_flight :: proc "contextless" (cause: Device_Stop) -> ! {
-	for idx in 0 ..< int(NVME_IO_QUEUE_SIZE) {
+nvme_stop_all_in_flight :: proc "contextless" (cause: Device_Stop) -> !{
+	for idx in 0..<int(NVME_IO_QUEUE_SIZE) {
 		if !nvme_state.requests[idx].busy {
 			continue
 		}
 		req := nvme_state.requests[idx]
 		complete(req.tag, block.device_failure_outcome(req.command), block.no_answer_values(req.command))
 	}
+
 	system.wake_reader(&clients.completions)
 	switch cause {
 	case .No_Answer:
-		system.log_fact(.Error, Device_Silent{bound = value_kinds.Time_In_Milliseconds(system.ANSWER_BOUND_MILLISECONDS), in_flight = u64(nvme_state.in_flight)})
+		system.log_fact(.Error, Device_Silent {bound = value_kinds.Time_In_Milliseconds(system.ANSWER_BOUND_MILLISECONDS), in_flight = u64(nvme_state.in_flight)})
 	case .Needs_Reset:
-		system.log_fact(.Error, Device_Needs_Reset{in_flight = u64(nvme_state.in_flight)})
+		system.log_fact(.Error, Device_Needs_Reset {in_flight = u64(nvme_state.in_flight)})
 	}
 	system.stop(.Failed)
 }
 
 // nvme_device_entry maps BAR0 and DMA queue memory for an NVMe controller,
 // brings up Admin and I/O queue pairs, and serves the block class ring.
-nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []u8) -> ! {
+nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []u8) -> !{
 	quirks: Nvme_Quirks
 	if vendor_id, device_id, id_ok := pci_read_vendor_device(configuration); id_ok {
 		quirks = nvme_quirks_for_pci_id(vendor_id, device_id)
@@ -864,7 +885,7 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []
 	if queue_size_status != .Succeeded || queue_pages < pci.QUEUE_PAGES {
 		fail("the memory of the nvme queues is too small")
 	}
-	queue_addr, queue_map_status := system.memory_map(queues, {.Write})
+	queue_addr, queue_map_status  := system.memory_map(queues, {.Write})
 	queue_phys, queue_phys_status := system.memory_physical(machine, queues)
 	if queue_map_status != .Succeeded || queue_phys_status != .Succeeded {
 		fail("no physical address for the nvme queues")
@@ -889,27 +910,30 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []
 	}
 
 	disk_blocks = nvme_state.disk_blocks
-	has_flush = true
-	system.log_fact(.Info, Ready_With_Flush{
-		disk_size          = value_kinds.Size_In_Blocks(disk_blocks),
-		queue_size         = u64(nvme_state.io_queue_size),
-		requests_in_flight = u64(nvme_state.io_queue_size - 1),
-	})
+	has_flush   = true
+	system.log_fact(.Info, Ready_With_Flush {
+			disk_size  = value_kinds.Size_In_Blocks(disk_blocks),
+			queue_size = u64(nvme_state.io_queue_size),
+			requests_in_flight = u64(nvme_state.io_queue_size - 1),
+		})
 
 	waiting: ring.Record
 	has_waiting := false
 	system.ready()
+
 	for {
-		wait := system.wait_begin()
+		wait      := system.wait_begin()
 		harvested := nvme_runtime_harvest(&nvme_state, nvme_harvest_batch[:])
 		if nvme_state.corrupt_completion {
 			nvme_stop_all_in_flight(.Needs_Reset)
 		}
 		changed := harvested
-		for idx in 0 ..< harvested {
+
+		for idx in 0..<harvested {
 			item := nvme_harvest_batch[idx]
 			complete(item.tag, item.outcome, item.values)
 		}
+
 		if changed == 0 && nvme_state.in_flight != 0 {
 			if !nvme_runtime_check_health(&nvme_state) {
 				nvme_stop_all_in_flight(.Needs_Reset)
@@ -918,6 +942,7 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []
 		if system.time() >= system.answer_deadline_earliest(nvme_state.deadlines[:]) {
 			nvme_stop_all_in_flight(.No_Answer)
 		}
+
 		for nvme_room() {
 			command: ring.Record
 			if has_waiting {
@@ -938,10 +963,10 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []
 			switch kind {
 			case .None:
 			case .Detach:
-				in_flight = nvme_state.in_flight
+				in_flight      = nvme_state.in_flight
 				result, values = detach()
 			case .Attach:
-				in_flight = nvme_state.in_flight
+				in_flight      = nvme_state.in_flight
 				result, values = attach(system.Handle(command.values[0]))
 			case .Info:
 				if command.values[0] != u64(block.Info_Request.Capacity) {
@@ -954,11 +979,11 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []
 					break
 				}
 				max_blocks := min(u64(REQUEST_BLOCKS_LIMIT), nvme_state.max_transfer_bytes / block.BLOCK_SIZE)
-				values = {0 = nvme_state.disk_blocks, 1 = max_blocks, 2 = 1}
+				values      = {0 = nvme_state.disk_blocks, 1 = max_blocks, 2 = 1}
 			case .Statistics:
 				results, _ := system.call(.Interrupt_Read, u64(interrupt))
 				interrupts += results[0]
-				values = {0 = nvme_state.requests_done, 1 = nvme_state.blocks_moved, 2 = system.kernel_entries(), 3 = interrupts}
+				values      = {0 = nvme_state.requests_done, 1 = nvme_state.blocks_moved, 2 = system.kernel_entries(), 3 = interrupts}
 			case .Read, .Write, .Flush:
 				progress: Request_Progress
 				result, progress, values = nvme_runtime_submit_block(
@@ -983,6 +1008,7 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []
 			complete(command.tag, result, values)
 			changed += 1
 		}
+
 		if changed != 0 {
 			system.wake_reader(&clients.completions)
 		}

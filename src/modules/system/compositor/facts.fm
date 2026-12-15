@@ -160,7 +160,7 @@ Window_Closed_With_Lost_Events :: struct {
 	key_records:     u64,
 	pointer_records: u64,
 	other_records:   u64,
-	window:          value_kinds.Module_Name_Field,
+	window: value_kinds.Module_Name_Field,
 }
 
 // The ring of a window and its queue are full: a record is lost, and the
@@ -178,7 +178,7 @@ Window_Events_Read_Again :: struct {
 	key_records:     u64,
 	pointer_records: u64,
 	other_records:   u64,
-	window:          value_kinds.Module_Name_Field,
+	window: value_kinds.Module_Name_Field,
 }
 
 // The first record of a window whose word names no command: the next
@@ -256,18 +256,21 @@ Palette_Element_Gone :: struct {
 // of the frame.
 palette_element_places_publish :: proc "contextless" () {
 	written, now := &palette_element_places_written, &palette_element_places_drawn
+
 	for &place in now.places[:now.count] {
 		if !interface.element_place_changed(written, &place) {
 			continue
 		}
-		system.log_fact(.Info, Palette_Element_Placed{element = value_kinds.text_field(interface.element_place_name(&place), interface.ELEMENT_FACT_TEXT_BYTES), x = i64(place.area.x), y = i64(place.area.y), width = i64(place.area.width), height = i64(place.area.height)})
+		system.log_fact(.Info, Palette_Element_Placed {element = value_kinds.text_field(interface.element_place_name(&place), interface.ELEMENT_FACT_TEXT_BYTES), x = i64(place.area.x), y = i64(place.area.y), width = i64(place.area.width), height = i64(place.area.height)})
 	}
+
 	for &place in written.places[:written.count] {
 		name := interface.element_place_name(&place)
 		if interface.element_places_find(now, name) == nil {
-			system.log_fact(.Info, Palette_Element_Gone{element = value_kinds.text_field(name, interface.ELEMENT_FACT_TEXT_BYTES)})
+			system.log_fact(.Info, Palette_Element_Gone {element = value_kinds.text_field(name, interface.ELEMENT_FACT_TEXT_BYTES)})
 		}
 	}
+
 	interface.element_places_keep(written, now)
 }
 
@@ -347,11 +350,11 @@ Capture_Face_Opened :: struct {
 // The capture face ended: why, and what passed through it.
 @(log_fact = "compositor: the capture face ended ({capture_end}) after {pictures} pictures, {viewer_keys} keys and {viewer_pointer_records} pointer records of viewers, {refused} refused commands")
 Capture_Face_Ended :: struct {
-	pictures:               u64,
-	viewer_keys:            u64,
+	pictures:    u64,
+	viewer_keys: u64,
 	viewer_pointer_records: u64,
-	refused:                u64,
-	capture_end:            [24]u8,
+	refused:     u64,
+	capture_end: [24]u8,
 }
 
 // The copy key went to the window in front.
@@ -665,7 +668,6 @@ Window_Close_Asked :: struct {
 	window: value_kinds.Module_Name_Field,
 }
 
-
 // The process of a closed window answered Close_Ready: the stop goes to the
 // root service.
 @(log_fact = "compositor: the window {window} answered the close: its process stops")
@@ -779,21 +781,21 @@ Pointer_Picture_Measured :: struct {
 // that each show a new pointer record.
 @(log_fact = "compositor: measure: the pointer moved in {frames} frames over {span}: {frames_each_second} frames each second, for {records} pointer records")
 Pointer_Motion_Measured :: struct {
-	frames:             u64,
-	span:               value_kinds.Nanoseconds_As_Microseconds,
+	frames: u64,
+	span:   value_kinds.Nanoseconds_As_Microseconds,
 	frames_each_second: u64,
-	records:            u64,
+	records: u64,
 }
 
 // The blend of the arrow and a copy of the same size.
 @(log_fact = "compositor: the blend of the arrow of {width}x{height} ({transparent_pixels} of {pixels} pixels transparent): {blend_time}; a copy of the same size: {copy_time}")
 Arrow_Blend_Measured :: struct {
-	width:              u64,
-	height:             u64,
+	width:  u64,
+	height: u64,
 	transparent_pixels: u64,
-	pixels:             u64,
-	blend_time:         value_kinds.Time_In_Nanoseconds,
-	copy_time:          value_kinds.Time_In_Nanoseconds,
+	pixels:     u64,
+	blend_time: value_kinds.Time_In_Nanoseconds,
+	copy_time:  value_kinds.Time_In_Nanoseconds,
 }
 
 // The losses of the measure of the keys to the screen since the start.
@@ -1020,8 +1022,8 @@ Screen_Budget_Release_Not_Sent :: struct {}
 // A viewer asked a size of the screen, and the compositor refused it.
 @(log_fact = "compositor: refused a screen of {width} x {height} that a viewer asked: {resize_refusal}")
 Screen_Of_Memory_Refused :: struct {
-	width:          u64,
-	height:         u64,
+	width:  u64,
+	height: u64,
 	resize_refusal: [88]u8,
 }
 
@@ -1193,17 +1195,17 @@ Window_Listed :: struct {
 // and the windows that draw again.
 @(log_fact = "compositor: the settings changed: font {font}, subpixel order {subpixel_order}, pointer theme {pointer_theme}, grid fit {grid_fit}, keyboard layout {keyboard_layout}, appearance {appearance}, scale {scale}, tiling modifier {tiling_modifier}; the appearance in force {in_force}; the time zone {zone}; {windows} windows draw again")
 Settings_Changed :: struct {
-	windows:         u64,
-	font:            [8]u8,
+	windows: u64,
+	font:    [8]u8,
 	subpixel_order:  [8]u8,
 	pointer_theme:   [8]u8,
 	grid_fit:        [8]u8,
 	keyboard_layout: [8]u8,
 	appearance:      [8]u8,
-	scale:           [8]u8,
+	scale: [8]u8,
 	tiling_modifier: [8]u8,
 	in_force:        [8]u8,
-	zone:            [8]u8,
+	zone: [8]u8,
 }
 
 // The bytes of the Text field of the name of a value of a setting, and of
@@ -1229,7 +1231,7 @@ Visible_Copy_Measured :: struct {
 // with one decimal.
 @(log_fact = "compositor: a title bar of {width} pixels: one color {one_color_time}, a mix for each pixel {mix_time}, one row of colors then copies {row_copy_time}")
 Title_Bar_Measured :: struct {
-	width:          u64,
+	width: u64,
 	one_color_time: value_kinds.Nanoseconds_As_Microseconds,
 	mix_time:       value_kinds.Nanoseconds_As_Microseconds,
 	row_copy_time:  value_kinds.Nanoseconds_As_Microseconds,
@@ -1274,8 +1276,8 @@ TYPED_FIELD_BYTES :: 72
 // the ranking thread, and the lists that it adopted.
 @(log_fact = "compositor: the palette was open for {frames} frames, {frame_time} per frame; the longest list of the ranking thread {longest_list_time}; {adopted_lists} lists adopted, {same_lists} of them the same")
 Palette_Open_Measured :: struct {
-	frames:            u64,
-	frame_time:        value_kinds.Nanoseconds_As_Microseconds,
+	frames:     u64,
+	frame_time: value_kinds.Nanoseconds_As_Microseconds,
 	longest_list_time: value_kinds.Nanoseconds_As_Microseconds,
 	adopted_lists:     u64,
 	same_lists:        u64,

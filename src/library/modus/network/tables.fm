@@ -18,12 +18,12 @@ Problem_Table :: struct {
 // problem_count counts one refused frame in its row, and keeps it as the
 // last one. A kind or a layer out of its enumeration counts in the row None.
 problem_count :: proc "contextless" (table: ^Problem_Table, found: datagram.Problem, scope: datagram.Problem_Scope) {
-	kind := found.kind if found.kind <= max(datagram.Problem_Kind) else .None
-	layer := found.layer if found.layer <= max(datagram.Layer) else .None
-	row := &table.rows[kind][layer]
-	row.last = found
-	row.count += 1
-	row.scope = scope
+	kind        := found.kind if found.kind <= max(datagram.Problem_Kind) else .None
+	layer       := found.layer if found.layer <= max(datagram.Layer) else .None
+	row         := &table.rows[kind][layer]
+	row.last     = found
+	row.count   += 1
+	row.scope    = scope
 	table.count += 1
 }
 
@@ -34,11 +34,13 @@ problem_count :: proc "contextless" (table: ^Problem_Table, found: datagram.Prob
 // nothing of the traffic of another. It gives the count
 // of the full answer; rows holds the part that fits.
 problem_rows :: proc "contextless" (own: ^Problem_Table, machine: ^Problem_Table, inspect: bool, rows: []datagram.Problem_Row) -> (count: int) {
-	tables := [2]^Problem_Table{own, inspect ? machine : nil}
+	tables := [2]^Problem_Table {own, inspect ?machine: nil}
+
 	for table in tables {
 		if table == nil {
 			continue
 		}
+
 		for &by_layer in table.rows {
 			for &row in by_layer {
 				if row.count == 0 {
@@ -51,6 +53,7 @@ problem_rows :: proc "contextless" (own: ^Problem_Table, machine: ^Problem_Table
 			}
 		}
 	}
+
 	return count
 }
 
@@ -77,11 +80,13 @@ listen_port_taken :: proc "contextless" (tcp: bool, port: u16, client_first: int
 	if int(port) >= client_first && int(port) < client_first + client_count {
 		return true
 	}
+
 	for item in held {
 		if item.count != 0 && item.tcp == tcp && port >= item.first && port - item.first < item.count {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -98,10 +103,10 @@ ADMITTED_IDLE :: 2 * 60_000
 
 // One remote that an endpoint admitted: a client of a listen grant.
 Admitted_Remote :: struct {
-	address:   u32, // Its IPv4 address.
-	port:      u16, // Its port.
-	used:      bool, // The place holds a remote.
-	time:      u64, // Milliseconds: the last segment of this remote, in or out (TCP), or the last datagram that came from it (UDP).
+	address: u32, // Its IPv4 address.
+	port:    u16, // Its port.
+	used:    bool, // The place holds a remote.
+	time:    u64, // Milliseconds: the last segment of this remote, in or out (TCP), or the last datagram that came from it (UDP).
 	// UDP: the bytes of the datagrams that came from this remote and that
 	// went to it, and whether the process said that the remote proved its
 	// address (the command Validate).
@@ -127,6 +132,7 @@ admitted_find :: proc "contextless" (table: ^Admitted, address: u32, port: u16, 
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -137,6 +143,7 @@ admitted_add :: proc "contextless" (table: ^Admitted, address: u32, port: u16, n
 		return true
 	}
 	oldest := -1
+
 	for &item, index in table {
 		if !item.used {
 			item = {address = address, port = port, used = true, time = now}
@@ -146,6 +153,7 @@ admitted_add :: proc "contextless" (table: ^Admitted, address: u32, port: u16, n
 			oldest = index
 		}
 	}
+
 	if oldest < 0 {
 		return false
 	}
@@ -159,11 +167,12 @@ admitted_add :: proc "contextless" (table: ^Admitted, address: u32, port: u16, n
 admitted_received :: proc "contextless" (table: ^Admitted, address: u32, port: u16, bytes: u64, now: u64) -> bool {
 	for &item in table {
 		if item.used && item.address == address && item.port == port {
-			item.time = now
+			item.time     = now
 			item.bytes_in = saturating_add(item.bytes_in, bytes)
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -180,13 +189,14 @@ admitted_send_allowed :: proc "contextless" (table: ^Admitted, address: u32, por
 			continue
 		}
 		would_send = saturating_add(item.bytes_out, bytes)
-		limit = item.bytes_in > max(u64) / AMPLIFICATION_FACTOR ? max(u64) : item.bytes_in * AMPLIFICATION_FACTOR
+		limit      = item.bytes_in > max(u64) / AMPLIFICATION_FACTOR ?max(u64): item.bytes_in * AMPLIFICATION_FACTOR
 		if !item.validated && would_send > limit {
 			return false, true, limit, would_send
 		}
 		item.bytes_out = would_send
 		return true, true, limit, would_send
 	}
+
 	return false, false, 0, 0
 }
 
@@ -200,6 +210,7 @@ admitted_validate :: proc "contextless" (table: ^Admitted, address: u32, port: u
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -219,7 +230,7 @@ admitted_add_validated :: proc "contextless" (table: ^Admitted, address: u32, po
 // saturating_add adds two counts, and stops at the largest number.
 @(private)
 saturating_add :: proc "contextless" (left, right: u64) -> u64 {
-	return left > max(u64) - right ? max(u64) : left + right
+	return left > max(u64) - right ?max(u64): left + right
 }
 
 // admitted_release forgets a remote. It says if the remote was admitted.
@@ -230,6 +241,7 @@ admitted_release :: proc "contextless" (table: ^Admitted, address: u32, port: u1
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -281,6 +293,7 @@ neighbor_find :: proc "contextless" (table: ^Neighbors, address: u32) -> (hardwa
 			return item.hardware, true
 		}
 	}
+
 	return {}, false
 }
 
@@ -295,6 +308,7 @@ neighbor_learn :: proc "contextless" (table: ^Neighbors, address: u32, hardware:
 		return .Not_Asked
 	}
 	free := -1
+
 	for &item, index in table {
 		if item.known && item.address == address {
 			item.hardware, item.time = hardware, now
@@ -304,6 +318,7 @@ neighbor_learn :: proc "contextless" (table: ^Neighbors, address: u32, hardware:
 			free = index
 		}
 	}
+
 	if free >= 0 {
 		table[free] = {address = address, hardware = hardware, known = true, time = now}
 		return .Added
@@ -311,17 +326,21 @@ neighbor_learn :: proc "contextless" (table: ^Neighbors, address: u32, hardware:
 	// The list of the requests that wait is read only for an entry older
 	// than the oldest found: most entries cost one comparison.
 	oldest := -1
+
 	entries: for &item, index in table {
 		if oldest >= 0 && item.time >= table[oldest].time {
 			continue
 		}
+
 		for used in busy {
 			if used == item.address {
 				continue entries
 			}
 		}
+
 		oldest = index
 	}
+
 	if oldest < 0 {
 		return .Full
 	}

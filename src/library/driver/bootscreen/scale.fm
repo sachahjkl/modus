@@ -15,7 +15,7 @@ SCREEN_MARGIN :: 8 // Screen pixels that stay free on each side of a panel above
 #assert(SCALE_ONE == graphics.CELL_WIDTH) // Scale 1 is Spleen 8x16.
 
 // The scales above 1, from the largest: 4 (32x64), 2 (16x32), 1.5 (12x24).
-DISPLAY_SCALES :: [3]int{SPLEEN_32X64_WIDTH, SPLEEN_16X32_WIDTH, SPLEEN_12X24_WIDTH}
+DISPLAY_SCALES :: [3]int {SPLEEN_32X64_WIDTH, SPLEEN_16X32_WIDTH, SPLEEN_12X24_WIDTH}
 
 // Where the panel goes on a screen, and its scale.
 Display_Place :: struct {
@@ -42,6 +42,7 @@ display_place :: proc "contextless" (screen_width, screen_height: int) -> (place
 		return {}, false
 	}
 	scales := DISPLAY_SCALES
+
 	for eighths in scales {
 		width, height := scaled(WIDTH, eighths), scaled(HEIGHT, eighths)
 		// Compared as rooms, so the largest width of the type does not wrap.
@@ -49,5 +50,6 @@ display_place :: proc "contextless" (screen_width, screen_height: int) -> (place
 			return {eighths = eighths, x = (screen_width - width) / 2, y = (screen_height - height) / 2, width = width, height = height}, true
 		}
 	}
+
 	return {eighths = SCALE_ONE, x = max((screen_width - WIDTH) / 2, 0), y = max((screen_height - HEIGHT) / 2, 0), width = WIDTH, height = HEIGHT}, true
 }

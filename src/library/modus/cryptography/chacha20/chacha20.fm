@@ -74,6 +74,7 @@ xor_bytes :: proc(ctx: ^Context, dst, src: []byte) {
 	ensure(!bytes.alias_inexactly(dst, src), "crypto/chacha20: dst and src alias inexactly")
 
 	st := &ctx._state
+
 	#no_bounds_check for remaining := len(src); remaining > 0; {
 		// Process multiple blocks at once
 		if st._off == _chacha20.BLOCK_SIZE {
@@ -97,12 +98,14 @@ xor_bytes :: proc(ctx: ^Context, dst, src: []byte) {
 		// Process partial blocks from the buffered keystream.
 		to_xor := min(_chacha20.BLOCK_SIZE - st._off, remaining)
 		buffered_keystream := st._buffer[st._off:]
+
 		for i := 0; i < to_xor; i = i + 1 {
 			dst[i] = buffered_keystream[i] ~ src[i]
 		}
-		st._off += to_xor
-		dst = dst[to_xor:]
-		src = src[to_xor:]
+
+		st._off   += to_xor
+		dst        = dst[to_xor:]
+		src        = src[to_xor:]
 		remaining -= to_xor
 	}
 }
@@ -112,6 +115,7 @@ keystream_bytes :: proc(ctx: ^Context, dst: []byte) {
 	ensure(ctx._state._is_initialized)
 
 	dst, st := dst, &ctx._state
+
 	#no_bounds_check for remaining := len(dst); remaining > 0; {
 		// Process multiple blocks at once
 		if st._off == _chacha20.BLOCK_SIZE {
@@ -135,8 +139,8 @@ keystream_bytes :: proc(ctx: ^Context, dst: []byte) {
 		to_copy := min(_chacha20.BLOCK_SIZE - st._off, remaining)
 		buffered_keystream := st._buffer[st._off:]
 		copy(dst[:to_copy], buffered_keystream[:to_copy])
-		st._off += to_copy
-		dst = dst[to_copy:]
+		st._off   += to_copy
+		dst        = dst[to_copy:]
 		remaining -= to_copy
 	}
 }

@@ -28,6 +28,7 @@ run_logo :: proc(args: []string) -> int {
 	if !foundation.make_folder(LOGO_FOLDER) || !foundation.make_folder(".project") {
 		return foundation.EXIT_FAILURE
 	}
+
 	for picture in mark_uses_pictures(.Repository, .Picture) {
 		file := mark_picture_png(picture) or {
 			return foundation.EXIT_FAILURE
@@ -53,12 +54,14 @@ run_logo :: proc(args: []string) -> int {
 		rt.sb_write(&b, " bytes)\n")
 		rt.out_str(rt.sb_str(&b))
 	}
+
 	// The marks of lexpkgs, in the build folder: the pictures and
 	// the vector file of the cells of each.
 	if !foundation.make_folder(LEXPKGS_LOGO_FOLDER) {
 		return foundation.EXIT_FAILURE
 	}
 	written := rt.map_str_make(bool)
+
 	for use in mark_uses {
 		if use.place != .Build_Folder || rt.map_str_has(&written, use.picture.file_name) {
 			continue
@@ -86,6 +89,7 @@ run_logo :: proc(args: []string) -> int {
 		rt.sb_write(&b, " bytes)\n")
 		rt.out_str(rt.sb_str(&b))
 	}
+
 	// The font of the name of the mark, from the same letters as the pictures.
 	if !mark_font_write() {
 		return foundation.EXIT_FAILURE
@@ -116,13 +120,14 @@ logo_check :: proc() -> bool {
 			return false
 		}
 		width, height := mark_picture_size(picture)
-		channels := mark_picture_channels(picture)
-		expected := mark_picture_pixels(picture, &still)
+		channels      := mark_picture_channels(picture)
+		expected      := mark_picture_pixels(picture, &still)
 		if !png_has_pixels(data, width, height, channels, expected) {
 			rt.err_str(foundation.join("modustool: test failed: ", picture.file_name, " is not the picture of the data of ", MARK_SOURCE_FOLDER, ": run modustool logo\n"))
 			return false
 		}
 		foundation.test_passed_print(picture.file_name, " is the picture of the data of ", MARK_SOURCE_FOLDER)
 	}
+
 	return mark_font_check()
 }

@@ -42,51 +42,51 @@ Instruction_Sets :: bit_set[Instruction_Set; u32]
 // The name of each set, as the manuals of the processor write it.
 @(rodata)
 instruction_set_names := [Instruction_Set]string {
-	.Sse       = "SSE",
-	.Sse2      = "SSE2",
-	.Sse3      = "SSE3",
-	.Ssse3     = "SSSE3",
-	.Sse4_1    = "SSE4.1",
-	.Sse4_2    = "SSE4.2",
-	.Popcnt    = "POPCNT",
-	.Aes       = "AES",
+	.Sse = "SSE",
+	.Sse2 = "SSE2",
+	.Sse3 = "SSE3",
+	.Ssse3 = "SSSE3",
+	.Sse4_1 = "SSE4.1",
+	.Sse4_2 = "SSE4.2",
+	.Popcnt = "POPCNT",
+	.Aes = "AES",
 	.Pclmulqdq = "PCLMULQDQ",
-	.Avx       = "AVX",
-	.F16c      = "F16C",
-	.Fma       = "FMA",
-	.Avx2      = "AVX2",
-	.Avx512_F  = "AVX-512 F",
+	.Avx = "AVX",
+	.F16c = "F16C",
+	.Fma = "FMA",
+	.Avx2 = "AVX2",
+	.Avx512_F = "AVX-512 F",
 	.Avx512_Dq = "AVX-512 DQ",
 	.Avx512_Cd = "AVX-512 CD",
 	.Avx512_Bw = "AVX-512 BW",
 	.Avx512_Vl = "AVX-512 VL",
-	.Bmi1      = "BMI1",
-	.Bmi2      = "BMI2",
+	.Bmi1 = "BMI1",
+	.Bmi2 = "BMI2",
 }
 
 // One bit of XCR0 for each state component that the kernel can save.
 State_Component :: enum u8 {
-	X87                = 0, // The registers of the x87 unit.
-	Sse                = 1, // The xmm registers and MXCSR.
-	Avx                = 2, // The high halves of ymm0 to ymm15.
-	Opmask             = 5, // k0 to k7.
+	X87    = 0, // The registers of the x87 unit.
+	Sse    = 1, // The xmm registers and MXCSR.
+	Avx    = 2, // The high halves of ymm0 to ymm15.
+	Opmask = 5, // k0 to k7.
 	Zmm_High_Halves    = 6, // The high halves of zmm0 to zmm15.
 	Zmm_High_Registers = 7, // zmm16 to zmm31.
 }
 // A set of state components: the bits of XCR0.
 State_Components :: bit_set[State_Component; u64]
 
-AVX_COMPONENTS :: State_Components{.Sse, .Avx} // The components that AVX needs saved.
-AVX_512_COMPONENTS :: State_Components{.Sse, .Avx, .Opmask, .Zmm_High_Halves, .Zmm_High_Registers} // The components that AVX-512 needs saved.
+AVX_COMPONENTS :: State_Components {.Sse, .Avx} // The components that AVX needs saved.
+AVX_512_COMPONENTS :: State_Components {.Sse, .Avx, .Opmask, .Zmm_High_Halves, .Zmm_High_Registers} // The components that AVX-512 needs saved.
 
 // What the processor says, as it said it: the decoding is a pure procedure
 // (usable_from), which the host tests.
 Processor_Facts :: struct {
-	highest_leaf:   u32, // CPUID leaf 0, EAX: the highest leaf.
-	leaf_1_ecx:     u32, // CPUID leaf 1, ECX.
-	leaf_1_edx:     u32, // CPUID leaf 1, EDX.
-	leaf_7_ebx:     u32, // CPUID leaf 7, subleaf 0, EBX. 0 when the highest leaf is below 7.
-	leaf_7_ecx:     u32, // CPUID leaf 7, subleaf 0, ECX.
+	highest_leaf: u32, // CPUID leaf 0, EAX: the highest leaf.
+	leaf_1_ecx:   u32, // CPUID leaf 1, ECX.
+	leaf_1_edx:   u32, // CPUID leaf 1, EDX.
+	leaf_7_ebx:   u32, // CPUID leaf 7, subleaf 0, EBX. 0 when the highest leaf is below 7.
+	leaf_7_ecx:   u32, // CPUID leaf 7, subleaf 0, ECX.
 	// XCR0, read only when CPUID says OSXSAVE: without it, xgetbv is an
 	// invalid opcode. Zero then.
 	extended_control_register_0: u64,
@@ -120,11 +120,11 @@ LEAF_7_EBX_AVX512_VL :: 1 << 31
 
 // processor_identification_read is the instruction CPUID of a leaf and a
 // subleaf.
-processor_identification_read :: #asm(leaf: u32, subleaf: u32) -> (a, b, c, d: u32) [
-	leaf -> a    = %eax,
-	b            = %ebx,
-	subleaf -> c = %ecx,
-	d            = %edx,
+processor_identification_read :: #asm(leaf: u32, subleaf: u32) -> (a, b, c, d: u32)[
+	leaf -> a = % eax,
+	b = % ebx,
+	subleaf -> c = % ecx,
+	d = % edx,
 	#volatile,
 ] {
 	cpuid
@@ -132,10 +132,10 @@ processor_identification_read :: #asm(leaf: u32, subleaf: u32) -> (a, b, c, d: u
 
 // extended_control_register_read is the instruction XGETBV: the extended
 // control register `number`. It is an invalid opcode without OSXSAVE.
-extended_control_register_read :: #asm(number: u32) -> (low, high: u32) [
-	number = %ecx,
-	low    = %eax,
-	high   = %edx,
+extended_control_register_read :: #asm(number: u32) -> (low, high: u32)[
+	number = % ecx,
+	low = % eax,
+	high = % edx,
 	#volatile,
 ] {
 	xgetbv
@@ -164,8 +164,8 @@ saved_components :: proc "contextless" (facts: Processor_Facts) -> State_Compone
 	if facts.leaf_1_ecx & LEAF_1_ECX_OSXSAVE == 0 {
 		return {.X87, .Sse} // fxsave: the kernel set CR4.OSFXSR.
 	}
-	known := State_Components{.X87, .Sse, .Avx, .Opmask, .Zmm_High_Halves, .Zmm_High_Registers}
-	return transmute(State_Components)facts.extended_control_register_0 & known
+	known := State_Components {.X87, .Sse, .Avx, .Opmask, .Zmm_High_Halves, .Zmm_High_Registers}
+	return transmute(State_Components) facts.extended_control_register_0 & known
 }
 
 // usable_from gives the usable instruction sets from the facts.

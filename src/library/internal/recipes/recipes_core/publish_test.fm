@@ -10,7 +10,7 @@ pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 pub_test_hash :: proc(tag: u8) -> blake3.Hash {
-	data := [4]u8{'p', 'u', 'b', tag}
+	data := [4]u8 {'p', 'u', 'b', tag}
 	return blake3.hash(data[:])
 }
 
@@ -37,7 +37,7 @@ pub_test_sign_ok :: proc "contextless" (
 
 @(private = "file")
 pub_store_put_object :: proc(t: ^testing.T, state: ^Recipes_State, hash: blake3.Hash, data: []u8) {
-	name := pr.blob_object_name(hash)
+	name   := pr.blob_object_name(hash)
 	status := pr.private_store_write(&state.store, pr.private_object_name_text(&name), data)
 	testing.expect_value(t, status, pr.Private_Store_Status.Ok)
 }
@@ -52,7 +52,7 @@ publish_refuses_bad_arguments_absent_and_damaged_realisations :: proc(t: ^testin
 	client := (^Cache_Quic_Client)(_rt.heap_alloc(size_of(Cache_Quic_Client)))
 	defer _rt.heap_free(client)
 
-	signer_pub := pub_test_hash(9)
+	signer_pub  := pub_test_hash(9)
 	recipe_hash := pub_test_hash(1)
 	output_hash := pub_test_hash(2)
 
@@ -90,11 +90,11 @@ publish_refuses_bad_arguments_absent_and_damaged_realisations :: proc(t: ^testin
 	_, pr_err := cache_quic_put_realisation(client, {})
 	testing.expect_value(t, pr_err, Cache_Client_Error.Bad_Request)
 	_, pr_err = cache_quic_put_realisation(client, {
-		recipe_hash       = recipe_hash,
-		output_hash       = output_hash,
-		output_kind       = object_cache.Cache_Object_Kind(99),
-		signer_public_key = signer_pub,
-	})
+			recipe_hash       = recipe_hash,
+			output_hash       = output_hash,
+			output_kind       = object_cache.Cache_Object_Kind(99),
+			signer_public_key = signer_pub,
+		})
 	testing.expect_value(t, pr_err, Cache_Client_Error.Bad_Request)
 
 	// Absent realisation in both index and store -> Unknown_Recipe.
@@ -104,7 +104,7 @@ publish_refuses_bad_arguments_absent_and_damaged_realisations :: proc(t: ^testin
 
 	// Damaged realisation_<hash> in store -> Store_Damaged.
 	real_name := pr.realisation_object_name(recipe_hash)
-	garbage := [16]u8{0 = 1, 1 = 2, 2 = 3, 3 = 4}
+	garbage   := [16]u8 {0 = 1, 1 = 2, 2 = 3, 3 = 4}
 	testing.expect_value(t, pr.private_store_write(&state.store, pr.private_object_name_text(&real_name), garbage[:]), pr.Private_Store_Status.Ok)
 	_, ref, _, err = cache_quic_publish_realisation(client, state, recipe_hash, signer_pub, pub_test_sign_ok, nil)
 	testing.expect_value(t, ref, pr.Recipe_Refusal.Store_Damaged)
@@ -130,9 +130,9 @@ publish_closure_refuses_tampered_missing_cyclic_deep_and_sign_failure :: proc(t:
 	testing.expect_value(t, ref, pr.Recipe_Refusal.Cache_Miss)
 
 	// 2. Tampered blob (stored under hash of A, bytes are B) -> Hash_Mismatch before any signing or network call.
-	blob_data := transmute([]u8)string("real-content")
+	blob_data := transmute([]u8) string("real-content")
 	blob_hash := blake3.hash(blob_data)
-	tampered := transmute([]u8)string("evil-content")
+	tampered  := transmute([]u8) string("evil-content")
 	pub_store_put_object(t, state, blob_hash, tampered)
 	ref, _, _ = cache_quic_put_closure_from_store(client, state, blob_hash, .Blob, signer_pub, pub_test_sign_ok, nil, &stats)
 	testing.expect_value(t, ref, pr.Recipe_Refusal.Hash_Mismatch)
@@ -144,23 +144,24 @@ publish_closure_refuses_tampered_missing_cyclic_deep_and_sign_failure :: proc(t:
 
 	// 4. Tree with missing child blob -> Cache_Miss before signing or uploading tree.
 	missing_hash := pub_test_hash(30)
-	e_miss, _ := tree_hash.tree_entry_make(.Object, "missing", missing_hash)
+	e_miss, _    := tree_hash.tree_entry_make(.Object, "missing", missing_hash)
 	tree_buf: [512]u8
-	t_len, _ := tree_hash.tree_encode([]tree_hash.Tree_Entry{e_miss}, tree_buf[:])
+	t_len, _  := tree_hash.tree_encode([]tree_hash.Tree_Entry {e_miss}, tree_buf[:])
 	t_hash, _ := tree_hash.tree_hash(tree_buf[:t_len])
 	pub_store_put_object(t, state, t_hash, tree_buf[:t_len])
 	ref, _, _ = cache_quic_put_closure_from_store(client, state, t_hash, .Tree, signer_pub, pub_test_sign_ok, nil, &stats)
 	testing.expect_value(t, ref, pr.Recipe_Refusal.Cache_Miss)
 
 	// 5. Tree exceeding CACHE_PUBLISH_DEPTH_MOST (32) -> Malformed_Output before any leaf upload.
-	leaf_bytes := transmute([]u8)string("deep-leaf")
-	leaf_hash := blake3.hash(leaf_bytes)
+	leaf_bytes := transmute([]u8) string("deep-leaf")
+	leaf_hash  := blake3.hash(leaf_bytes)
 	pub_store_put_object(t, state, leaf_hash, leaf_bytes)
 	child_hash := leaf_hash
 	child_kind := tree_hash.Tree_Entry_Kind.Object
-	for level in 0 ..= CACHE_PUBLISH_DEPTH_MOST {
-		entry, _ := tree_hash.tree_entry_make(child_kind, "d", child_hash)
-		n, enc_ref := tree_hash.tree_encode([]tree_hash.Tree_Entry{entry}, tree_buf[:])
+
+	for level in 0..=CACHE_PUBLISH_DEPTH_MOST {
+		entry, _   := tree_hash.tree_entry_make(child_kind, "d", child_hash)
+		n, enc_ref := tree_hash.tree_encode([]tree_hash.Tree_Entry {entry}, tree_buf[:])
 		testing.expect_value(t, enc_ref, tree_hash.Tree_Refusal.None)
 		h, h_ref := tree_hash.tree_hash(tree_buf[:n])
 		testing.expect_value(t, h_ref, tree_hash.Tree_Refusal.None)
@@ -169,6 +170,7 @@ publish_closure_refuses_tampered_missing_cyclic_deep_and_sign_failure :: proc(t:
 		child_kind = .Tree
 		_ = level
 	}
+
 	ref, _, _ = cache_quic_put_closure_from_store(client, state, child_hash, .Tree, signer_pub, pub_test_sign_ok, nil, &stats)
 	testing.expect_value(t, ref, pr.Recipe_Refusal.Malformed_Output)
 }
@@ -181,10 +183,10 @@ retention_never_sweeps_publisher_key_object :: proc(t: ^testing.T) {
 	defer _rt.heap_free(store)
 
 	// Write a publisher_key_0 object and an unreferenced <64-hex> blob.
-	seed := [32]u8{0 = 1, 1 = 2, 2 = 3, 3 = 4, 4 = 5, 5 = 6, 6 = 7, 7 = 8}
+	seed := [32]u8 {0 = 1, 1 = 2, 2 = 3, 3 = 4, 4 = 5, 5 = 6, 6 = 7, 7 = 8}
 	testing.expect_value(t, pr.private_store_write(&state.store, "publisher_key_0", seed[:]), pr.Private_Store_Status.Ok)
 
-	orphan := transmute([]u8)string("orphan-blob-data")
+	orphan      := transmute([]u8) string("orphan-blob-data")
 	orphan_hash := blake3.hash(orphan)
 	pub_store_put_object(t, state, orphan_hash, orphan)
 

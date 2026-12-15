@@ -48,7 +48,7 @@ RING_CAPACITY :: ring.CAPACITY
 // left one first. The word crosses the stream ring, so each value is
 // explicit; None is no format, and the border refuses it.
 Format :: enum u64 {
-	None                   = 0,
+	None = 0,
 	Signed_16_Stereo_48000 = 1,
 }
 
@@ -80,7 +80,7 @@ NANOSECONDS_IN_A_STEP :: 125_000
 
 // A command of the client, as the kind of a command record.
 Command :: enum u32 {
-	None   = 0, // Not a command: Bad_Command.
+	None = 0, // Not a command: Bad_Command.
 	// values[0]: the handle of the sample region, as the service names it,
 	// with the right Read; it came through the stream ring. Send it once,
 	// before Start. values[1] to values[6] are 0. The service closes a
@@ -91,7 +91,7 @@ Command :: enum u32 {
 	// The completion: values[0] the time of the frame 0 of the stream,
 	// values[1] the latency that the service holds in nanoseconds,
 	// values[2] the word of the Format of the stream.
-	Start  = 2,
+	Start = 2,
 	// One record: values[0] the time of its first frame, values[1] the
 	// word of its Format, values[2] its count of frames, values[3] the place
 	// of its first frame in the sample region in bytes, a multiple of
@@ -99,14 +99,14 @@ Command :: enum u32 {
 	// device took the period of its last frame: values[0] the time of its
 	// first frame by the stream clock, values[1] that frame of the stream,
 	// values[2] the underruns since Start.
-	Play   = 3,
+	Play = 3,
 }
 
 // The status of a command: the kind of its completion record. When it is
 // not Ok, the values of the completion are an error record
 // (errors.completion_record), and no frame of the record plays.
 Status :: enum u32 {
-	Ok           = 0, // The command is done: the values are its results.
+	Ok = 0, // The command is done: the values are its results.
 	Bad_Command  = 1, // The command is not known, or a value is wrong (play_of_record), or Start came twice.
 	Out_Of_Range = 2, // A frame of the record is not in the sample region.
 	No_Region    = 3, // No sample region, or the handle did not come through the stream ring.
@@ -160,20 +160,21 @@ PLAY_VALUES :: 4
 // there is a damaged record.
 @(rodata)
 COMMAND_VALUE_COUNTS := [Command]int {
-	.None   = 0,
+	.None = 0,
 	.Attach = 1,
-	.Start  = 0,
-	.Play   = PLAY_VALUES,
+	.Start = 0,
+	.Play = PLAY_VALUES,
 }
 
 // damaged_value gives the first value past those that a command names
 // that is not 0, from 0. false: the record is not damaged.
 damaged_value :: proc "contextless" (command: Command, values: [7]u64) -> (index: int, damaged: bool) {
-	for place in COMMAND_VALUE_COUNTS[command] ..< len(values) {
+	for place in COMMAND_VALUE_COUNTS[command]..<len(values) {
 		if values[place] != 0 {
 			return place, true
 		}
 	}
+
 	return 0, false
 }
 
@@ -259,9 +260,9 @@ frame_of_time :: proc "contextless" (anchor: Anchor, time: u64) -> (frame: u64, 
 	if time < anchor.time {
 		return 0, false
 	}
-	passed := time - anchor.time
+	passed      := time - anchor.time
 	steps, rest := passed / NANOSECONDS_IN_A_STEP, passed % NANOSECONDS_IN_A_STEP
-	frames := steps * FRAMES_IN_A_STEP + (rest * FRAMES_IN_A_STEP + NANOSECONDS_IN_A_STEP / 2) / NANOSECONDS_IN_A_STEP
+	frames      := steps * FRAMES_IN_A_STEP + (rest * FRAMES_IN_A_STEP + NANOSECONDS_IN_A_STEP / 2) / NANOSECONDS_IN_A_STEP
 	if frames > max(u64) - anchor.frame {
 		return 0, false
 	}
@@ -275,7 +276,7 @@ time_of_frame :: proc "contextless" (anchor: Anchor, frame: u64) -> (time: u64, 
 	if frame < anchor.frame {
 		return 0, false
 	}
-	passed := frame - anchor.frame
+	passed      := frame - anchor.frame
 	steps, rest := passed / FRAMES_IN_A_STEP, passed % FRAMES_IN_A_STEP
 	if steps > (max(u64) - NANOSECONDS_IN_A_STEP) / NANOSECONDS_IN_A_STEP {
 		return 0, false
@@ -313,8 +314,8 @@ play_place :: proc "contextless" (play: Play, anchor: Anchor, next_frame: u64, p
 		return {}, .Late
 	}
 	placement.earliest = earliest
-	placement.latest = earliest + min(AHEAD_LIMIT_NANOSECONDS, max(u64) - earliest)
-	first, mapped := frame_of_time(anchor, play.time)
+	placement.latest   = earliest + min(AHEAD_LIMIT_NANOSECONDS, max(u64) - earliest)
+	first, mapped     := frame_of_time(anchor, play.time)
 	switch {
 	case !mapped || first < next_frame:
 		return placement, .Late
@@ -325,7 +326,7 @@ play_place :: proc "contextless" (play: Play, anchor: Anchor, next_frame: u64, p
 		return placement, .Overlap
 	}
 	placement.first_frame = first
-	placement.end_frame = first + play.frame_count
+	placement.end_frame   = first + play.frame_count
 	return placement, .Accepted
 }
 
@@ -359,8 +360,8 @@ Period_Share :: struct {
 // record_end).
 period_share :: proc "contextless" (period_first: u64, record_first: u64, record_end: u64) -> Period_Share {
 	period_end := period_first + PERIOD_FRAMES
-	first := max(period_first, record_first)
-	end := min(period_end, record_end)
+	first      := max(period_first, record_first)
+	end        := min(period_end, record_end)
 	if first >= end {
 		return {}
 	}
@@ -371,18 +372,18 @@ period_share :: proc "contextless" (period_first: u64, record_first: u64, record
 // error record of a completion (errors.completion_record).
 @(rodata)
 COMMAND_NAMES := [Command]string {
-	.None   = "None",
+	.None = "None",
 	.Attach = "Attach",
-	.Start  = "Start",
-	.Play   = "Play",
+	.Start = "Start",
+	.Play = "Play",
 }
 
 @(rodata)
 ARGUMENT_NAMES := [Command][]string {
-	.None   = {},
+	.None = {},
 	.Attach = {"region"},
-	.Start  = {},
-	.Play   = {"time", "format", "count", "place"},
+	.Start = {},
+	.Play = {"time", "format", "count", "place"},
 }
 
 // command_of_word is the border of the command word of an error record:
@@ -398,7 +399,7 @@ command_of_word :: proc "contextless" (word: i64) -> (command: Command, ok: bool
 // unknown command" for a number out of `Command`.
 command_name :: proc "contextless" (command: i64) -> string {
 	member, ok := command_of_word(command)
-	return ok ? COMMAND_NAMES[member] : "an unknown command"
+	return ok ?COMMAND_NAMES[member]: "an unknown command"
 }
 
 // argument_name gives the name of a value of a command, from 1, or "" for
@@ -408,5 +409,5 @@ argument_name :: proc "contextless" (command: i64, argument: i64) -> string {
 		return ""
 	}
 	names := ARGUMENT_NAMES[member]
-	return argument >= 1 && argument <= i64(len(names)) ? names[argument - 1] : ""
+	return argument >= 1 && argument <= i64(len(names)) ?names[argument - 1]: ""
 }

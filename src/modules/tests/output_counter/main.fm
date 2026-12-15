@@ -35,16 +35,17 @@ STATUS_FOUND :: 200
 STATUS_NOT_FOUND :: 404
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
-	system.log_fact(.Info, Running{interval_milliseconds = COUNT_INTERVAL_MILLISECONDS})
+entry :: proc "c" (ctx: ^system.Context) -> !{
+	system.log_fact(.Info, Running {interval_milliseconds = COUNT_INTERVAL_MILLISECONDS})
 	had_reader := false
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
 		if !system.output_read_by(&counts) {
 			if had_reader {
-				system.log_fact(.Info, Reader_Left{records = u64(counts.next_serial)})
+				system.log_fact(.Info, Reader_Left {records = u64(counts.next_serial)})
 				had_reader = false
 			}
 			// A wiring brings an end in the wiring ring, which ends the wait.
@@ -52,10 +53,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			continue
 		}
 		had_reader = true
-		serial := u64(counts.next_serial)
+		serial    := u64(counts.next_serial)
 		record := Counted {
 			serial = serial,
-			status = serial % 3 == 2 ? STATUS_NOT_FOUND : STATUS_FOUND,
+			status = serial % 3 == 2 ?STATUS_NOT_FOUND: STATUS_FOUND,
 		}
 		// The write waits while the ring is full; a reader that closes its
 		// end ends the wait with its end word.

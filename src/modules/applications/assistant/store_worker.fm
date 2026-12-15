@@ -31,20 +31,20 @@ STORE_RESERVE_PAGES :: (conversation.PERSIST_MAX_BYTES + system.PAGE_SIZE - 1) /
 STORE_WORKING_PAGES :: STORE_RESERVE_PAGES
 
 Store_State :: struct {
-	lock:            system.Lock,
-	work_event:      system.Event,
-	done_event:      system.Event,
-	client:          storage.Client,
-	read_arena:      system.Arena,
-	write_arena:     system.Arena,
-	opened:          bool,
-	load_done:       bool,
-	load_applied:    bool,
-	load_has_bytes:  bool,
-	load_bytes:      int,
-	load_damaged:    bool,
-	dirty:           bool,
-	write_pending:   bool,
+	lock:         system.Lock,
+	work_event:   system.Event,
+	done_event:   system.Event,
+	client:       storage.Client,
+	read_arena:   system.Arena,
+	write_arena:  system.Arena,
+	opened:       bool,
+	load_done:    bool,
+	load_applied: bool,
+	load_has_bytes: bool,
+	load_bytes:     int,
+	load_damaged:   bool,
+	dirty:         bool,
+	write_pending: bool,
 	write_in_flight: bool,
 	write_bytes:     int,
 }
@@ -72,27 +72,27 @@ store_read_room :: proc "contextless" (data: rawptr, minimum: int) -> (room: []u
 // store_worker_entry runs on the store thread: loads any saved conversation
 // once, then commits dirty conversation snapshots on demand.
 @(private = "file")
-store_worker_entry :: proc "c" (parameter: rawptr) -> ! {
+store_worker_entry :: proc "c" (parameter: rawptr) -> !{
 	ctx := (^system.Context)(parameter)
 	client, opened := storage.open(ctx)
 	load_has_bytes := false
-	load_bytes := 0
-	load_damaged := false
+	load_bytes     := 0
+	load_damaged   := false
 	if opened {
 		store_state.client = client
 		error: errors.Error_Record
 		bytes, outcome, status := storage.read_whole(&store_state.client, storage.ROOT, CONVERSATION_OBJECT_NAME, store_read_room, nil, &error)
-		load_damaged = status == .Damaged
-		opened = status == .Ok && (outcome == .Read || outcome == .Absent)
+		load_damaged   = status == .Damaged
+		opened         = status == .Ok && (outcome == .Read || outcome == .Absent)
 		load_has_bytes = opened && outcome == .Read
-		load_bytes = len(bytes)
+		load_bytes     = len(bytes)
 	}
 	system.lock(&store_state.lock)
-	store_state.opened = opened
+	store_state.opened         = opened
 	store_state.load_has_bytes = load_has_bytes
-	store_state.load_bytes = load_bytes
-	store_state.load_damaged = load_damaged
-	store_state.load_done = true
+	store_state.load_bytes     = load_bytes
+	store_state.load_damaged   = load_damaged
+	store_state.load_done      = true
 	system.unlock(&store_state.lock)
 	system.event_wake(&store_state.done_event)
 
@@ -100,7 +100,7 @@ store_worker_entry :: proc "c" (parameter: rawptr) -> ! {
 		seen := system.event_count(&store_state.work_event)
 		system.lock(&store_state.lock)
 		has_work := store_state.write_pending
-		count := store_state.write_bytes
+		count    := store_state.write_bytes
 		if has_work {
 			store_state.write_pending = false
 		}
@@ -113,9 +113,9 @@ store_worker_entry :: proc "c" (parameter: rawptr) -> ! {
 			error: errors.Error_Record
 			generation, status := storage.write_whole(&store_state.client, storage.ROOT, CONVERSATION_OBJECT_NAME, store_state.write_arena.base[:count], &error)
 			if status == .Ok && generation >= 0 {
-				system.log_fact(.Info, Store_Saved{generation = generation, bytes = u64(count)})
+				system.log_fact(.Info, Store_Saved {generation = generation, bytes = u64(count)})
 			} else {
-				system.log_fact(.Info, Store_Write_Failed{status = u64(status)})
+				system.log_fact(.Info, Store_Write_Failed {status = u64(status)})
 			}
 		}
 		system.lock(&store_state.lock)
@@ -128,7 +128,7 @@ store_worker_entry :: proc "c" (parameter: rawptr) -> ! {
 // store_start reserves the snapshot arenas and launches the store worker thread.
 store_start :: proc "contextless" (ctx: ^system.Context) {
 	read_status, write_status: call_outcome.Call_Outcome
-	store_state.read_arena, read_status = system.arena_create(STORE_RESERVE_PAGES)
+	store_state.read_arena, read_status   = system.arena_create(STORE_RESERVE_PAGES)
 	store_state.write_arena, write_status = system.arena_create(STORE_RESERVE_PAGES)
 	if read_status != .Succeeded || write_status != .Succeeded {
 		if read_status == .Succeeded {
@@ -137,19 +137,19 @@ store_start :: proc "contextless" (ctx: ^system.Context) {
 		if write_status == .Succeeded {
 			_ = system.arena_end(&store_state.write_arena)
 		}
-		store_state.load_done = true
+		store_state.load_done    = true
 		store_state.load_applied = true
-		store_state.opened = false
-		system.log_fact(.Info, Store_Unavailable{})
+		store_state.opened       = false
+		system.log_fact(.Info, Store_Unavailable {})
 		return
 	}
 	if _, status := system.thread_start(store_worker_entry, ctx, STORE_THREAD_STACK_PAGES); status != .Succeeded {
 		_ = system.arena_end(&store_state.read_arena)
 		_ = system.arena_end(&store_state.write_arena)
-		store_state.load_done = true
+		store_state.load_done    = true
 		store_state.load_applied = true
-		store_state.opened = false
-		system.log_fact(.Info, Store_Unavailable{})
+		store_state.opened       = false
+		system.log_fact(.Info, Store_Unavailable {})
 	}
 }
 
@@ -164,11 +164,11 @@ store_mark_dirty :: proc "contextless" () {
 store_poll :: proc "contextless" () {
 	if !store_state.load_applied {
 		system.lock(&store_state.lock)
-		done := store_state.load_done
-		opened := store_state.opened
-		has_bytes := store_state.load_has_bytes
+		done       := store_state.load_done
+		opened     := store_state.opened
+		has_bytes  := store_state.load_has_bytes
 		byte_count := store_state.load_bytes
-		damaged := store_state.load_damaged
+		damaged    := store_state.load_damaged
 		system.unlock(&store_state.lock)
 		if !done {
 			return
@@ -176,16 +176,16 @@ store_poll :: proc "contextless" () {
 		store_state.load_applied = true
 		if submit_after_restore do talk.changed = true
 		if damaged {
-			system.log_fact(.Info, Store_Corrupt_Recovered{refusal = u64(conversation.Persist_Refusal.Hash_Mismatch)})
+			system.log_fact(.Info, Store_Corrupt_Recovered {refusal = u64(conversation.Persist_Refusal.Hash_Mismatch)})
 		} else if !opened {
-			system.log_fact(.Info, Store_Unavailable{})
+			system.log_fact(.Info, Store_Unavailable {})
 		} else if has_bytes {
 			refusal := conversation.persist_decode(&talk, store_state.read_arena.base[:byte_count])
 			if refusal == .None {
-				system.log_fact(.Info, Store_Restored{entries = u64(talk.entry_count)})
+				system.log_fact(.Info, Store_Restored {entries = u64(talk.entry_count)})
 			} else {
 				store_state.opened = false
-				system.log_fact(.Info, Store_Corrupt_Recovered{refusal = u64(refusal)})
+				system.log_fact(.Info, Store_Corrupt_Recovered {refusal = u64(refusal)})
 			}
 		}
 		if !store_state.opened do _ = system.arena_end(&store_state.write_arena)
@@ -205,24 +205,24 @@ store_poll :: proc "contextless" () {
 	needed := conversation.persist_encoded_size(&talk)
 	if needed <= 0 || needed > conversation.PERSIST_MAX_BYTES {
 		store_state.dirty = false
-		system.log_fact(.Info, Store_Write_Failed{status = u64(conversation.Persist_Refusal.Bad_Length)})
+		system.log_fact(.Info, Store_Write_Failed {status = u64(conversation.Persist_Refusal.Bad_Length)})
 		return
 	}
 	buf, status := system.arena_extend_to(&store_state.write_arena, u64(needed))
 	if status != .Succeeded {
 		store_state.dirty = false
-		system.log_fact(.Info, Store_Write_Failed{status = u64(status)})
+		system.log_fact(.Info, Store_Write_Failed {status = u64(status)})
 		return
 	}
 	written := conversation.persist_encode(&talk, buf[:needed]) or refusal {
 		store_state.dirty = false
-		system.log_fact(.Info, Store_Write_Failed{status = u64(refusal)})
+		system.log_fact(.Info, Store_Write_Failed {status = u64(refusal)})
 		return
 	}
 	store_state.dirty = false
 	system.lock(&store_state.lock)
-	store_state.write_bytes = written
-	store_state.write_pending = true
+	store_state.write_bytes     = written
+	store_state.write_pending   = true
 	store_state.write_in_flight = true
 	system.unlock(&store_state.lock)
 	system.event_wake(&store_state.work_event)

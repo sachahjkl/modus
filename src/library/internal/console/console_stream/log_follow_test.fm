@@ -21,7 +21,7 @@ lf_make_row :: proc(number: i64, slot: i64, proc_name: string, level: op.Log_Lev
 	}
 	copy(wire.process[:len(wire.process) - 1], proc_name)
 	copy(wire.text[:], text)
-	return transmute([FOLLOW_ROW_SIZE]u8)wire
+	return transmute([FOLLOW_ROW_SIZE]u8) wire
 }
 
 @(private = "file")
@@ -47,37 +47,37 @@ lf_str_add :: proc(parts: ^LF_Test_File, text: string) -> (offset, count: u32) {
 }
 
 @(private = "file")
-lf_bytes_of :: proc(items: []$T) -> []u8 {
+lf_bytes_of :: proc(items: [] $T) -> []u8 {
 	return ([^]u8)(raw_data(items))[:len(items) * size_of(T)]
 }
 
 @(private = "file")
 lf_base_parts :: proc() -> (parts: LF_Test_File) {
-	parts.strings[0] = 0
-	parts.string_len = 1
+	parts.strings[0]   = 0
+	parts.string_len   = 1
 	parts.record_count = 1
-	parts.field_count = 1
+	parts.field_count  = 1
 	parts.output_count = 1
-	parts.input_count = 1
+	parts.input_count  = 1
 
 	// Record 1: Counted (16 bytes: serial, status)
-	n_off, n_cnt := lf_str_add(&parts, "Counted")
+	n_off, n_cnt   := lf_str_add(&parts, "Counted")
 	f1_off, f1_cnt := lf_str_add(&parts, "serial")
 	f2_off, f2_cnt := lf_str_add(&parts, "status")
-	first_f := u32(parts.field_count)
-	parts.fields[parts.field_count] = mod.Field{name_offset = f1_off, name_count = f1_cnt, offset = 0, type = u8(mod.Type.Integer), unsigned = true}
+	first_f        := u32(parts.field_count)
+	parts.fields[parts.field_count] = mod.Field {name_offset = f1_off, name_count = f1_cnt, offset = 0, type = u8(mod.Type.Integer), unsigned = true}
 	parts.field_count += 1
-	parts.fields[parts.field_count] = mod.Field{name_offset = f2_off, name_count = f2_cnt, offset = 8, type = u8(mod.Type.Integer), unsigned = true}
+	parts.fields[parts.field_count] = mod.Field {name_offset = f2_off, name_count = f2_cnt, offset = 8, type = u8(mod.Type.Integer), unsigned = true}
 	parts.field_count += 1
-	parts.records[parts.record_count] = mod.Record{name_offset = n_off, name_count = n_cnt, size = 16, first_field = first_f, field_count = 2}
+	parts.records[parts.record_count] = mod.Record {name_offset = n_off, name_count = n_cnt, size = 16, first_field = first_f, field_count = 2}
 	parts.record_count += 1
 
 	about_off, about_cnt := lf_str_add(&parts, "Help line.")
-	ord_off, ord_cnt := lf_str_add(&parts, "orders")
-	src_off, src_cnt := lf_str_add(&parts, "sources")
-	parts.inputs[parts.input_count] = mod.Record_Input{name_offset = ord_off, name_count = ord_cnt, about_offset = about_off, about_count = about_cnt, text_offset = about_off, text_count = about_cnt, record = 1, wirings = u8(mod.Wiring_Count.One)}
+	ord_off, ord_cnt     := lf_str_add(&parts, "orders")
+	src_off, src_cnt     := lf_str_add(&parts, "sources")
+	parts.inputs[parts.input_count] = mod.Record_Input {name_offset = ord_off, name_count = ord_cnt, about_offset = about_off, about_count = about_cnt, text_offset = about_off, text_count = about_cnt, record = 1, wirings = u8(mod.Wiring_Count.One)}
 	parts.input_count += 1
-	parts.inputs[parts.input_count] = mod.Record_Input{name_offset = src_off, name_count = src_cnt, about_offset = about_off, about_count = about_cnt, text_offset = about_off, text_count = about_cnt, record = 0, wirings = u8(mod.Wiring_Count.Many_Types)}
+	parts.inputs[parts.input_count] = mod.Record_Input {name_offset = src_off, name_count = src_cnt, about_offset = about_off, about_count = about_cnt, text_offset = about_off, text_count = about_cnt, record = 0, wirings = u8(mod.Wiring_Count.Many_Types)}
 	parts.input_count += 1
 	return parts
 }
@@ -86,8 +86,9 @@ lf_base_parts :: proc() -> (parts: LF_Test_File) {
 lf_dir_add :: proc(buf: []u8, pos: ^int, directory: ^[mod.TABLE_COUNT]mod.Table_Entry, kind: mod.Table_Kind, bytes: []u8, count, record_size: u32) {
 	for pos^ % 8 != 0 {
 		buf[pos^] = 0
-		pos^ += 1
+		pos^     += 1
 	}
+
 	directory[kind] = {offset = u64(pos^), count = count, record_size = record_size}
 	copy(buf[pos^:], bytes)
 	pos^ += len(bytes)
@@ -121,24 +122,26 @@ lf_build_typed_log_reader_file :: proc(arena: ^memory.Arena) -> []u8 {
 	desc_buf: [LOG_OUTPUT_DESCRIPTION_CAPACITY]u8
 	desc_size, ok := output.log_output_file_write(desc_buf[:])
 	assert(ok)
-	desc_file := desc_buf[:desc_size]
+	desc_file       := desc_buf[:desc_size]
 	log_rec, rec_ok := mod.record_type(desc_file, output.DESCRIPTION_RECORD_INDEX)
 	assert(rec_ok)
 
-	parts := lf_base_parts()
+	parts    := lf_base_parts()
 	rec_name := mod.string_at(desc_file, log_rec.name_offset, log_rec.name_count)
 	rec_name_off, rec_name_cnt := lf_str_add(&parts, rec_name)
 	first_field := u32(parts.field_count)
-	for fi in u32(0) ..< log_rec.field_count {
+
+	for fi in u32(0)..<log_rec.field_count {
 		f, f_ok := mod.field(desc_file, log_rec, fi)
 		assert(f_ok)
 		fn := mod.string_at(desc_file, f.name_offset, f.name_count)
 		fn_off, fn_cnt := lf_str_add(&parts, fn)
-		f.name_offset = fn_off
-		f.name_count = fn_cnt
+		f.name_offset   = fn_off
+		f.name_count    = fn_cnt
 		parts.fields[parts.field_count] = f
 		parts.field_count += 1
 	}
+
 	log_rec_idx := u32(parts.record_count)
 	parts.records[parts.record_count] = mod.Record {
 		name_offset = rec_name_off,
@@ -150,7 +153,7 @@ lf_build_typed_log_reader_file :: proc(arena: ^memory.Arena) -> []u8 {
 	parts.record_count += 1
 
 	about_off, about_cnt := lf_str_add(&parts, "Audit log input.")
-	in_off, in_cnt := lf_str_add(&parts, "audit_in")
+	in_off, in_cnt       := lf_str_add(&parts, "audit_in")
 	parts.inputs[parts.input_count] = mod.Record_Input {
 		name_offset  = in_off,
 		name_count   = in_cnt,
@@ -169,11 +172,11 @@ lf_build_typed_log_reader_file :: proc(arena: ^memory.Arena) -> []u8 {
 wire_server_log_and_malformed_wire_refusals :: proc(t: ^testing.T) {
 	backing: [32768]u8
 	arena := memory.arena_make(backing[:])
-	collector_file := lf_build_collector_file(&arena)
+	collector_file  := lf_build_collector_file(&arena)
 	log_reader_file := lf_build_typed_log_reader_file(&arena)
 
 	// Malformed wire(...) expressions are refused cleanly.
-	bad_exprs := string .[
+	bad_exprs := string.[
 		"",
 		"wire()",
 		"wire(server.log)",
@@ -190,6 +193,7 @@ wire_server_log_and_malformed_wire_refusals :: proc(t: ^testing.T) {
 		"wire(server.log, collector..sources)",
 		"wire(\"server.log\", collector.sources)",
 	]
+
 	for expr in bad_exprs {
 		row, ref := wire_expression_lower(expr, nil, collector_file)
 		testing.expect(t, ref == .Invalid_Target && row.source_owner == "", expr)
@@ -200,7 +204,7 @@ wire_server_log_and_malformed_wire_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, self_ref, Short_Form_Refusal.Cyclic_Self_Wiring)
 
 	// Condition on log output refused cleanly.
-	cond := output.Condition_Terms{field = 1, comparison = u32(output.Condition_Comparison.Equal), value_kind = u32(output.Condition_Value_Kind.Integer), integer = 1}
+	cond        := output.Condition_Terms {field = 1, comparison = u32(output.Condition_Comparison.Equal), value_kind = u32(output.Condition_Value_Kind.Integer), integer = 1}
 	_, cond_ref := wire_descriptor_lower("server.log", "collector.sources", nil, collector_file, true, cond)
 	testing.expect_value(t, cond_ref, Short_Form_Refusal.Log_Not_Allowed)
 
@@ -248,7 +252,7 @@ log_follow_pipe_lowering_and_refusals :: proc(t: ^testing.T) {
 		expr:    string,
 		refusal: Log_Follow_Refusal,
 	}
-	bad_cases := Refusal_Case .[
+	bad_cases := Refusal_Case.[
 		{"", .Not_Log_Follow},
 		{"server.requests", .Not_Log_Follow},
 		{"server.requests |> where(level = Warning)", .Not_Log_Follow},
@@ -280,6 +284,7 @@ log_follow_pipe_lowering_and_refusals :: proc(t: ^testing.T) {
 		{"log.follow extra", .Trailing_Tokens},
 		{"log.follow |> where(slot = 1) |> where(slot = 2) |> where(slot = 3) |> where(slot = 4) |> where(slot = 5)", .Too_Many_Conditions},
 	]
+
 	for item in bad_cases {
 		_, ref := log_follow_lower(item.expr, 7)
 		testing.expect_value(t, ref, item.refusal)
@@ -335,7 +340,7 @@ log_follow_self_feedback_loop_breaker_zero_amplification :: proc(t: ^testing.T) 
 	plan, ref := log_follow_lower("log.follow |> where(level = Warning)", CONSOLE_SLOT)
 	testing.expect_value(t, ref, Log_Follow_Refusal.None)
 
-	breaker := follow_loop_breaker_init(&plan, "console")
+	breaker       := follow_loop_breaker_init(&plan, "console")
 	output_logged := true
 
 	// Bad record sizes refused cleanly without passing.
@@ -346,9 +351,9 @@ log_follow_self_feedback_loop_breaker_zero_amplification :: proc(t: ^testing.T) 
 	// Simulate closed-loop feedback queue: external warnings + external info +
 	// internal console Warning diagnostics + render-time echoes.
 	Queue_Item :: struct {
-		row:                   [FOLLOW_ROW_SIZE]u8,
-		slot:                  i64,
-		proc_name:             string,
+		row:       [FOLLOW_ROW_SIZE]u8,
+		slot:      i64,
+		proc_name: string,
 		emitted_during_render: bool,
 	}
 	queue: [64]Queue_Item
@@ -356,27 +361,30 @@ log_follow_self_feedback_loop_breaker_zero_amplification :: proc(t: ^testing.T) 
 	q_tail := 0
 
 	// Enqueue 5 external Warning records and 2 external Info records.
-	for i in i64(1) ..= 5 {
+	for i in i64(1)..=5 {
 		queue[q_tail] = {row = lf_make_row(i, 3, "storage", .Warning, "block check warning"), slot = 3, proc_name = "storage"}
-		q_tail += 1
-	}
-	for i in i64(6) ..= 7 {
-		queue[q_tail] = {row = lf_make_row(i, 4, "network", .Info, "link up"), slot = 4, proc_name = "network"}
-		q_tail += 1
-	}
-	// Enqueue 3 console-slot Warning diagnostics directly (e.g. Escape/key warnings).
-	for i in i64(8) ..= 10 {
-		queue[q_tail] = {row = lf_make_row(i, CONSOLE_SLOT, "console", .Warning, "console diagnostic"), slot = CONSOLE_SLOT, proc_name = "console"}
-		q_tail += 1
+		q_tail       += 1
 	}
 
-	rendered_count := 0
+	for i in i64(6)..=7 {
+		queue[q_tail] = {row = lf_make_row(i, 4, "network", .Info, "link up"), slot = 4, proc_name = "network"}
+		q_tail       += 1
+	}
+
+	// Enqueue 3 console-slot Warning diagnostics directly (e.g. Escape/key warnings).
+	for i in i64(8)..=10 {
+		queue[q_tail] = {row = lf_make_row(i, CONSOLE_SLOT, "console", .Warning, "console diagnostic"), slot = CONSOLE_SLOT, proc_name = "console"}
+		q_tail       += 1
+	}
+
+	rendered_count   := 0
 	feedback_emitted := 0
-	iterations := 0
+	iterations       := 0
+
 	for q_head < q_tail && iterations < 64 {
 		iterations += 1
-		item := queue[q_head]
-		q_head += 1
+		item       := queue[q_head]
+		q_head     += 1
 
 		decision := follow_filter_record(&breaker, item.row[:], item.slot, item.proc_name, item.emitted_during_render)
 		if decision != .Pass {
@@ -392,7 +400,7 @@ log_follow_self_feedback_loop_breaker_zero_amplification :: proc(t: ^testing.T) 
 		if follow_should_emit_to_log(&breaker) && output_logged {
 			if q_tail < len(queue) {
 				queue[q_tail] = {row = lf_make_row(100 + i64(rendered_count), CONSOLE_SLOT, "console", .Warning, "echoed draw line"), slot = CONSOLE_SLOT, proc_name = "console", emitted_during_render = true}
-				q_tail += 1
+				q_tail       += 1
 				feedback_emitted += 1
 			}
 		}
@@ -401,7 +409,7 @@ log_follow_self_feedback_loop_breaker_zero_amplification :: proc(t: ^testing.T) 
 		// and landed in the queue, the loop breaker must drop it cleanly at 0 amplification.
 		if q_tail < len(queue) {
 			queue[q_tail] = {row = lf_make_row(200 + i64(rendered_count), CONSOLE_SLOT, "console", .Warning, "internal diagnostic during render"), slot = CONSOLE_SLOT, proc_name = "console"}
-			q_tail += 1
+			q_tail       += 1
 		}
 
 		follow_render_end(&breaker, guard, &output_logged)
@@ -428,8 +436,8 @@ log_follow_self_feedback_loop_breaker_zero_amplification :: proc(t: ^testing.T) 
 	slot0_plan, slot0_ref := log_follow_lower("log.follow", 0)
 	testing.expect_value(t, slot0_ref, Log_Follow_Refusal.None)
 	slot0_breaker := follow_loop_breaker_init(&slot0_plan, "console")
-	self_named := lf_make_row(1, 9, "console", .Info, "self by name")
-	other_named := lf_make_row(2, 3, "storage", .Info, "other process")
+	self_named    := lf_make_row(1, 9, "console", .Info, "self by name")
+	other_named   := lf_make_row(2, 3, "storage", .Info, "other process")
 	testing.expect_value(t, follow_filter_record(&slot0_breaker, self_named[:], 9, "console"), Follow_Record_Decision.Suppressed_Self_Slot)
 	testing.expect_value(t, follow_filter_record(&slot0_breaker, other_named[:], 3, "storage"), Follow_Record_Decision.Pass)
 
@@ -438,7 +446,7 @@ log_follow_self_feedback_loop_breaker_zero_amplification :: proc(t: ^testing.T) 
 	testing.expect_value(t, inc_ref, Log_Follow_Refusal.None)
 	testing.expect(t, inc_plan.include_self && !inc_plan.has_self_slot_filter && inc_plan.echo_suppressed)
 	inc_breaker := follow_loop_breaker_init(&inc_plan, "console")
-	self_warn := lf_make_row(1, CONSOLE_SLOT, "console", .Warning, "explicit self warning")
+	self_warn   := lf_make_row(1, CONSOLE_SLOT, "console", .Warning, "explicit self warning")
 	testing.expect_value(t, follow_filter_record(&inc_breaker, self_warn[:], CONSOLE_SLOT, "console"), Follow_Record_Decision.Pass)
 	guard := follow_render_begin(&inc_breaker, &output_logged)
 	testing.expect(t, !follow_should_emit_to_log(&inc_breaker), "render echo still suppressed even with include_self = true")
@@ -453,12 +461,12 @@ wire_log_owner_names_at_their_bounds :: proc(t: ^testing.T) {
 	backing: [16384]u8
 	arena := memory.arena_make(backing[:])
 	collector_file := lf_build_collector_file(&arena)
-	owner_bound := "abcdefghijklmnopqrstuvwxyz01234"
-	owner_past := "abcdefghijklmnopqrstuvwxyz012345"
+	owner_bound    := "abcdefghijklmnopqrstuvwxyz01234"
+	owner_past     := "abcdefghijklmnopqrstuvwxyz012345"
 	testing.expect_value(t, len(owner_bound), op.PROCESS_NAME_BYTES_MOST)
 	testing.expect_value(t, len(owner_past), op.PROCESS_NAME_BYTES_MOST + 1)
 
-	refused := string .[
+	refused := string.[
 		"wire(.log, collector.sources)",
 		"wire(server., collector.sources)",
 		"wire(server.log, .sources)",
@@ -469,16 +477,19 @@ wire_log_owner_names_at_their_bounds :: proc(t: ^testing.T) {
 		"wire(abcdefghijklmnopqrstuvwxyz012345.log, collector.sources)",
 		"wire(server.log, abcdefghijklmnopqrstuvwxyz012345.sources)",
 	]
+
 	for expr in refused {
 		row, refusal := wire_expression_lower(expr, nil, collector_file)
 		testing.expect(t, refusal == .Invalid_Target && row.source_owner == "" && row.target_owner == "", expr)
 	}
+
 	for owner in (string.[owner_past, "", "1server", "ser-ver"]) {
 		testing.expect(t, !is_log_output_name(owner, "log"), "invalid owner is not a log output")
 		testing.expect(t, !short_form_owner_valid(owner), "invalid owner refused")
 	}
+
 	// The same bound in a row that a short form built.
-	past_row := Short_Form_Wiring_Row{source_owner = owner_past, source_stream = "log", writer_stream = .Log, target_owner = "auditor", target_input = "audit_in"}
+	past_row := Short_Form_Wiring_Row {source_owner = owner_past, source_stream = "log", writer_stream = .Log, target_owner = "auditor", target_input = "audit_in"}
 	testing.expect_value(t, short_form_row_validate(past_row), Short_Form_Refusal.Invalid_Target)
 	past_row.source_owner, past_row.target_owner = "server", owner_past
 	testing.expect_value(t, short_form_row_validate(past_row), Short_Form_Refusal.Invalid_Target)
@@ -500,33 +511,33 @@ wire_log_owner_names_at_their_bounds :: proc(t: ^testing.T) {
 // wiring.
 @(test)
 start_rows_that_repeat_a_row_are_found :: proc(t: ^testing.T) {
-	log_row := Start_Row_Edge{writer = "server", output = "log", reader = "collector", input = "sources"}
+	log_row     := Start_Row_Edge {writer = "server", output = "log", reader = "collector", input = "sources"}
 	_, _, found := start_rows_duplicate(nil)
 	testing.expect(t, !found, "an empty list repeats no row")
-	one_arr := [1]Start_Row_Edge{log_row}
+	one_arr    := [1]Start_Row_Edge {log_row}
 	_, _, found = start_rows_duplicate(one_arr[:])
 	testing.expect(t, !found, "one row repeats no row")
 
 	earlier, later: int
-	two_arr := [2]Start_Row_Edge{log_row, log_row}
+	two_arr := [2]Start_Row_Edge {log_row, log_row}
 	earlier, later, found = start_rows_duplicate(two_arr[:])
 	testing.expect(t, found && earlier == 1 && later == 2, "the second row repeats the first")
 
-	other_writer := log_row
+	other_writer       := log_row
 	other_writer.writer = "shop"
-	other_input := log_row
-	other_input.input = "forward"
-	other_reader := log_row
+	other_input        := log_row
+	other_input.input   = "forward"
+	other_reader       := log_row
 	other_reader.reader = "auditor"
-	other_output := log_row
+	other_output       := log_row
 	other_output.output = "requests"
-	conditioned := other_output
+	conditioned        := other_output
 	conditioned.condition = "status = 404"
-	six_arr := [6]Start_Row_Edge{log_row, other_writer, other_input, other_reader, other_output, conditioned}
+	six_arr    := [6]Start_Row_Edge {log_row, other_writer, other_input, other_reader, other_output, conditioned}
 	_, _, found = start_rows_duplicate(six_arr[:])
 	testing.expect(t, !found, "rows that differ in one name or in the condition repeat no row")
 
-	five_arr := [5]Start_Row_Edge{log_row, other_output, conditioned, other_input, conditioned}
+	five_arr := [5]Start_Row_Edge {log_row, other_output, conditioned, other_input, conditioned}
 	earlier, later, found = start_rows_duplicate(five_arr[:])
 	testing.expect(t, found && earlier == 3 && later == 5, "the fifth row repeats the third")
 
@@ -535,13 +546,15 @@ start_rows_that_repeat_a_row_are_found :: proc(t: ^testing.T) {
 	writers := string.["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "aa", "ab", "ac", "ad", "ae", "af"]
 	testing.expect(t, output.WIRING_LIST_ROW_LIMIT <= len(writers), "the test has a writer for each row")
 	full: [output.WIRING_LIST_ROW_LIMIT]Start_Row_Edge
+
 	for &edge, index in full {
-		edge = log_row
+		edge        = log_row
 		edge.writer = writers[index]
 	}
+
 	_, _, found = start_rows_duplicate(full[:])
 	testing.expect(t, !found, "a full list of distinct rows repeats no row")
-	full[len(full) - 1] = full[0]
+	full[len(full) - 1]   = full[0]
 	earlier, later, found = start_rows_duplicate(full[:])
 	testing.expect(t, found && earlier == 1 && later == len(full), "the last row of a full list repeats the first")
 }
@@ -564,7 +577,7 @@ lf_mixed_row :: proc(number: i64, own_slot: i64) -> (row: [FOLLOW_ROW_SIZE]u8, s
 	if number % 7 == 0 && slot != own_slot {
 		level = .Warning
 	}
-	row = lf_make_row(number, slot, process, level, "mixed record")
+	row    = lf_make_row(number, slot, process, level, "mixed record")
 	passes = slot != own_slot && level == .Warning
 	return row, slot, process, passes
 }
@@ -574,11 +587,13 @@ lf_same :: proc(a, b: []i64) -> bool {
 	if len(a) != len(b) {
 		return false
 	}
+
 	for value, index in a {
 		if value != b[index] {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -606,8 +621,9 @@ log_follow_fifty_mixed_rows_draw_each_once :: proc(t: ^testing.T) {
 	queue: [ROWS * 3]Queued
 	expected: [ROWS]i64
 	expected_count := 0
-	self_count := 0
-	for number in i64(1) ..= ROWS {
+	self_count     := 0
+
+	for number in i64(1)..=ROWS {
 		row, slot, process, passes := lf_mixed_row(number, OWN_SLOT)
 		queue[number - 1] = {row = row, number = number, slot = slot, process = process}
 		if passes {
@@ -618,16 +634,18 @@ log_follow_fifty_mixed_rows_draw_each_once :: proc(t: ^testing.T) {
 			self_count += 1
 		}
 	}
+
 	testing.expect_value(t, self_count, 20)
 	testing.expect(t, expected_count > 5, "the oracle has more rows than first(5) takes")
 
 	// A whole draw, until the queue is empty.
 	{
-		breaker := follow_loop_breaker_init(&plan, "console")
+		breaker       := follow_loop_breaker_init(&plan, "console")
 		output_logged := true
 		tail := ROWS
 		drawn: [ROWS]i64
 		drawn_count := 0
+
 		for head := 0; head < tail; head += 1 {
 			if tail > len(queue) - 2 {
 				testing.fail_now(t, "the follow did not end: a row came back")
@@ -639,14 +657,15 @@ log_follow_fifty_mixed_rows_draw_each_once :: proc(t: ^testing.T) {
 			guard := follow_render_begin(&breaker, &output_logged)
 			if follow_should_emit_to_log(&breaker) && output_logged {
 				queue[tail] = {row = lf_make_row(1000 + item.number, OWN_SLOT, "console", .Warning, "echo"), number = 1000 + item.number, slot = OWN_SLOT, process = "console", echo = true}
-				tail += 1
+				tail       += 1
 			}
 			queue[tail] = {row = lf_make_row(2000 + item.number, OWN_SLOT, "console", .Warning, "diagnostic"), number = 2000 + item.number, slot = OWN_SLOT, process = "console"}
-			tail += 1
+			tail       += 1
 			follow_render_end(&breaker, guard, &output_logged)
 			drawn[drawn_count] = item.number
-			drawn_count += 1
+			drawn_count       += 1
 		}
+
 		testing.expect_value(t, drawn_count, expected_count)
 		testing.expect(t, lf_same(drawn[:drawn_count], expected[:expected_count]), "each row is drawn once, in order")
 		testing.expect_value(t, tail, ROWS + expected_count)
@@ -662,8 +681,9 @@ log_follow_fifty_mixed_rows_draw_each_once :: proc(t: ^testing.T) {
 	// first(5): the read ends at its fifth row, and reads no more.
 	{
 		breaker := follow_loop_breaker_init(&plan, "console")
-		kept := 0
-		read := 0
+		kept    := 0
+		read    := 0
+
 		loop: for read < ROWS {
 			switch collect_step_of(kept, 5, FOLLOW_ROW_SIZE, ROWS * FOLLOW_ROW_SIZE) {
 			case .Keep:
@@ -677,6 +697,7 @@ log_follow_fifty_mixed_rows_draw_each_once :: proc(t: ^testing.T) {
 				kept += 1
 			}
 		}
+
 		testing.expect_value(t, kept, 5)
 		testing.expect_value(t, i64(read), expected[4])
 		testing.expect_value(t, breaker.records_passed, u64(5))
@@ -685,8 +706,9 @@ log_follow_fifty_mixed_rows_draw_each_once :: proc(t: ^testing.T) {
 	// Escape after the 30th row: the rows before it are drawn, none after.
 	{
 		ESCAPE_AFTER :: 30
-		breaker := follow_loop_breaker_init(&plan, "console")
+		breaker     := follow_loop_breaker_init(&plan, "console")
 		drawn_count := 0
+
 		for &item in queue[:ROWS] {
 			if item.number > ESCAPE_AFTER {
 				break
@@ -695,12 +717,15 @@ log_follow_fifty_mixed_rows_draw_each_once :: proc(t: ^testing.T) {
 				drawn_count += 1
 			}
 		}
+
 		before := 0
+
 		for number in expected[:expected_count] {
 			if number <= ESCAPE_AFTER {
 				before += 1
 			}
 		}
+
 		testing.expect_value(t, drawn_count, before)
 		testing.expect_value(t, breaker.records_seen, u64(ESCAPE_AFTER))
 	}

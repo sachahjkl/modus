@@ -9,8 +9,9 @@ fixture :: proc(bytes: []u8, api: u32) -> int {
 	byte_order.write_u32_little_endian(bytes, 4, 0x0a4c5749)
 	byte_order.write_u32_little_endian(bytes, 72, api)
 	offset := 88
-	for kind in ([2]u32{19, 20}) {
-		for address in ([3]u32{0x800000, 0, 0x40000}) {
+
+	for kind in ([2]u32 { 19, 20 }) {
+		for address in ([3]u32 { 0x800000, 0, 0x40000 }) {
 			if api == 17 && address == 0x40000 do continue
 			byte_order.write_u32_little_endian(bytes, offset, kind)
 			byte_order.write_u32_little_endian(bytes, offset + 4, 8)
@@ -19,12 +20,15 @@ fixture :: proc(bytes: []u8, api: u32) -> int {
 			offset += 16
 		}
 	}
-	runtime := Calibration{flow = 0x8c35fb, event = 0xb133}
-	if api == 29 do runtime = Calibration{flow = 0x8c15fb, event = 0x9133}
-	for word in ([13]u32{22, 12, 0, runtime.flow, runtime.event, 22, 12, 1, 0x8c15fb, 0, 23, 4, 0x330018}) {
+
+	runtime := Calibration {flow = 0x8c35fb, event = 0xb133}
+	if api == 29 do runtime = Calibration { flow = 0x8c15fb, event = 0x9133 }
+
+	for word in ([13]u32 { 22, 12, 0, runtime.flow, runtime.event, 22, 12, 1, 0x8c15fb, 0, 23, 4, 0x330018 }) {
 		byte_order.write_u32_little_endian(bytes, offset, word)
 		offset += 4
 	}
+
 	return offset
 }
 
@@ -34,41 +38,47 @@ expect_refusal :: proc(t: ^testing.T, bytes: []u8, api: u32, expected: Refusal) 
 	testing.expect(t, refusal == expected)
 	testing.expect(t, image.init.count == 0 && image.runtime.count == 0)
 	testing.expect(t, len(image.runtime.sections[0].payload) == 0)
-	testing.expect(t, image.radio == Radio_Config{})
+	testing.expect(t, image.radio == Radio_Config {})
 }
 
 @(test)
 reject_partial_images :: proc(t: ^testing.T) {
 	bytes: [256]u8
 	end := fixture(bytes[:], 17)
+
 	for length in 0..<end {
 		expected := Refusal.Truncated
 		if length >= 88 && length < 152 && (length - 88) % 16 == 0 do expected = .Missing_Section
 		if length == 152 || length == 172 || length == 192 do expected = .Metadata
 		expect_refusal(t, bytes[:length], 17, expected)
 	}
+
 	expect_refusal(t, bytes[:end], 29, .Api)
 	bytes[73] = 18
 	expect_refusal(t, bytes[:end], 18, .Api)
 	bytes[73] = 17
-	bytes[0] = 1
+	bytes[0]  = 1
 	expect_refusal(t, bytes[:end], 17, .Header)
 	bytes[0] = 0
 	bytes[4] = 0
 	expect_refusal(t, bytes[:end], 17, .Header)
 	_ = fixture(bytes[:], 17)
-	for address in ([4]u32{1, 0x40000, 0x800004, 0xffff_ffff}) {
+
+	for address in ([4]u32 { 1, 0x40000, 0x800004, 0xffff_ffff }) {
 		byte_order.write_u32_little_endian(bytes[:], 112, address)
 		expect_refusal(t, bytes[:end], 17, .Address)
 	}
+
 	byte_order.write_u32_little_endian(bytes[:], 112, 0x800000)
 	expect_refusal(t, bytes[:end], 17, .Overlap)
-	_ = fixture(bytes[:], 17)
+	_         = fixture(bytes[:], 17)
 	bytes[98] = 0
-	for size in ([4]u32{0, 1, 4, 7}) {
+
+	for size in ([4]u32 { 0, 1, 4, 7 }) {
 		byte_order.write_u32_little_endian(bytes[:], 92, size)
 		expect_refusal(t, bytes[:end], 17, .Section_Size)
 	}
+
 	byte_order.write_u32_little_endian(bytes[:], 92, 0xffff_ffff)
 	expect_refusal(t, bytes[:end], 17, .Truncated)
 	oversize: [88 + 12 + 0x30004]u8
@@ -82,23 +92,27 @@ reject_partial_images :: proc(t: ^testing.T) {
 reject_radio_metadata :: proc(t: ^testing.T) {
 	bytes: [256]u8
 	end := fixture(bytes[:], 17)
-	for offset in ([3]int{152, 172, 192}) {
+
+	for offset in ([3]int { 152, 172, 192 }) {
 		bytes[offset] = 99
 		expect_refusal(t, bytes[:end], 17, .Metadata)
 		_ = fixture(bytes[:], 17)
 		bytes[offset + 4] = 0
 		expect_refusal(t, bytes[:end], 17, .Metadata)
-		_ = fixture(bytes[:], 17)
+		_     = fixture(bytes[:], 17)
 		size := 8 + int(bytes[offset + 4])
 		copy(bytes[end:end + size], bytes[offset:offset + size])
 		expect_refusal(t, bytes[:end + size], 17, .Metadata)
 	}
-	for target in ([4]u32{0, 4, 0x100, 0xffff_ffff}) {
+
+	for target in ([4]u32 { 0, 4, 0x100, 0xffff_ffff }) {
 		byte_order.write_u32_little_endian(bytes[:], 180, target)
 		expect_refusal(t, bytes[:end], 17, .Metadata)
 	}
+
 	_ = fixture(bytes[:], 17)
-	for phy in ([3]u32{0, 0x300018, 0x030018}) {
+
+	for phy in ([3]u32 { 0, 0x300018, 0x030018 }) {
 		byte_order.write_u32_little_endian(bytes[:], 200, phy)
 		expect_refusal(t, bytes[:end], 17, .Metadata)
 	}
@@ -106,28 +120,30 @@ reject_radio_metadata :: proc(t: ^testing.T) {
 
 @(test)
 validate_metadata_and_borrow_sections :: proc(t: ^testing.T) {
-	for api in ([2]u32{17, 29}) {
+	for api in ([2]u32 { 17, 29 }) {
 		bytes: [336]u8
 		end := fixture(bytes[:], api)
-		for target in ([2]u32{2, 3}) {
-			bytes[end] = 22
+
+		for target in ([2]u32 { 2, 3 }) {
+			bytes[end]     = 22
 			bytes[end + 4] = 12
 			byte_order.write_u32_little_endian(bytes[:], end + 8, target)
 			end += 20
 		}
-		bytes[end] = 27
+
+		bytes[end]     = 27
 		bytes[end + 4] = 4
 		bytes[end + 8] = 2
 		expect_refusal(t, bytes[:end + 12], api, .Metadata)
 		bytes[end] = 36
 		expect_refusal(t, bytes[:end + 12], api, .Metadata)
-		bytes[end] = 99
+		bytes[end]     = 99
 		bytes[end + 4] = 1
 		expect_refusal(t, bytes[:end + 11], api, .Truncated)
 		bytes[end + 11] = 1
 		expect_refusal(t, bytes[:end + 12], api, .Padding)
 		bytes[end + 11] = 0
-		end += 12
+		end       += 12
 		bytes[end] = 20
 		bytes[end + 4] = 36
 		byte_order.write_u32_little_endian(bytes[:], end + 8, 0xffff_cccc)

@@ -24,7 +24,7 @@ git_tree: value_kinds.Hash_Field
 tag_fixture: bool
 release_fixture: bool
 
-expected :: pr.Archive_Reference{
+expected :: pr.Archive_Reference {
 	archive_hash = {
 		0x69, 0xdc, 0x40, 0x15, 0xc5, 0xa6, 0xff, 0x37, 0x38, 0x10, 0xc7, 0xc5, 0x67, 0x81, 0xeb, 0x1d,
 		0x33, 0x96, 0x5f, 0xbf, 0x54, 0x22, 0xfc, 0x80, 0x24, 0xe0, 0x12, 0x65, 0x2c, 0x7f, 0x70, 0x5a,
@@ -35,13 +35,13 @@ expected :: pr.Archive_Reference{
 	},
 }
 
-wrong :: proc "contextless" (what: string, value: i64 = 0) -> ! {
-	system.log_fact(.Error, Wrong{value = value}, what)
+wrong :: proc "contextless" (what: string, value: i64 = 0) -> !{
+	system.log_fact(.Error, Wrong {value = value}, what)
 	system.stop(.Failed)
 }
 
 text_argument :: proc "contextless" (text: string) -> isolated.Argument {
-	return {text = transmute([]u8)text}
+	return {text = transmute([]u8) text}
 }
 
 call :: proc "contextless" (name: string, arguments: []isolated.Argument, rows: []u8 = nil) -> bool {
@@ -51,7 +51,7 @@ call :: proc "contextless" (name: string, arguments: []isolated.Argument, rows: 
 	count, outcome := system.call_isolated(&connection, file, export, arguments, &error,
 		rows = rows, deadline = system.answer_deadline(system.time()))
 	if name == "pins" && outcome == .Nothing_Has_That_Name && count == 0 &&
-	   error.kind == i64(errors.Kind.Absent) && error.argument == 1 && error.found == i64(pr.Lexicon_Refusal.Unknown_Lexicon) {
+	error.kind == i64(errors.Kind.Absent) && error.argument == 1 && error.found == i64(pr.Lexicon_Refusal.Unknown_Lexicon) {
 		return false
 	}
 	if outcome != .Succeeded do wrong(name, i64(outcome))
@@ -61,14 +61,14 @@ call :: proc "contextless" (name: string, arguments: []isolated.Argument, rows: 
 }
 
 fixture_pin :: proc "contextless" () -> pr.Pin_Row {
-	pin := pr.Pin_Row{tree_hash = expected.tree_hash}
+	pin := pr.Pin_Row {tree_hash = expected.tree_hash}
 	copy(pin.name[:], "source")
 	if git_fixture {
 		pin.source_kind = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Git)
-		pin.tree_hash = git_tree
+		pin.tree_hash   = git_tree
 		copy(pin.commit[:], "ecaec76ee16abf162d2dfa99fcb228f1a1c322b6")
 	} else {
-		pin.source_kind = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Archive)
+		pin.source_kind  = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Archive)
 		pin.archive_hash = expected.archive_hash
 	}
 	return pin
@@ -84,7 +84,7 @@ check_pins :: proc "contextless" () -> bool {
 }
 
 load_fixture :: proc "contextless" (unused := false) {
-	tree := blake3.hash(transmute([]u8)string("archive fixture declaration"))
+	tree := blake3.hash(transmute([]u8) string("archive fixture declaration"))
 	// Branches start without a pin. Tags refresh a pin with a nested source.
 	output, children: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
 	pins: []lexicon_pins.Pin
@@ -92,12 +92,12 @@ load_fixture :: proc "contextless" (unused := false) {
 	if tag_fixture {
 		child, refusal, _ := lexicon_pins.archive_pin_make("extra" if unused else "dep", "https://source.test/source", tree, tree)
 		if refusal != .None do wrong("cannot create child pin")
-		size, issue := lexicon_pins.pins_write_output([]lexicon_pins.Pin{child}, children[:])
+		size, issue := lexicon_pins.pins_write_output([]lexicon_pins.Pin {child}, children[:])
 		if issue.refusal != .None do wrong("cannot encode child pin")
 		root[0], refusal, _ = lexicon_pins.pin_make("source", "https://source.test/old", "1111111111111111111111111111111111111111", tree)
 		if refusal != .None do wrong("cannot create tag pin")
 		root[0].tag_length = u8(copy(root[0].tag[:], "main"))
-		root[0].inputs = children[declaration_eval.OUTPUT_HEADER_BYTES:size]
+		root[0].inputs     = children[declaration_eval.OUTPUT_HEADER_BYTES:size]
 		pins = root[:]
 	}
 	length, problem := lexicon_pins.pins_write_output(pins, output[:])
@@ -172,18 +172,18 @@ load_fixture :: proc "contextless" (unused := false) {
 }
 
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	opened, status := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true)
 	if status != .Succeeded do wrong("cannot open root ring", i64(status))
-	requests = opened
+	requests         = opened
 	address, mapped := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 	if mapped != .Succeeded do wrong("cannot map image", i64(mapped))
-	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	image      := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	tag_fixture = system.image_resource_find(image, "tag_fixture") != nil
 	release_fixture = system.image_resource_find(image, "release_fixture") != nil
-	git_fixture = tag_fixture || system.image_resource_find(image, "git_fixture") != nil
+	git_fixture     = tag_fixture || system.image_resource_find(image, "git_fixture") != nil
 	if git_fixture {
-		fixture := system.image_resource_find(image, "tag_fixture" if tag_fixture else "git_fixture")
+		fixture     := system.image_resource_find(image, "tag_fixture" if tag_fixture else "git_fixture")
 		hash, valid := pr.hash_of_hexadecimal(image[fixture.offset:][:fixture.size])
 		if !valid do wrong("cannot read the expected Git tree")
 		git_tree = value_kinds.Hash_Field(hash)
@@ -196,7 +196,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	file = image[entry.offset:][:entry.size]
 
 	if check_pins() {
-		system.log_fact(.Info, Restored{})
+		system.log_fact(.Info, Restored {})
 		system.stop(.Done)
 	}
 	arguments := isolated.Argument.[text_argument("archive_fixture"), text_argument("source")]
@@ -208,14 +208,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		count, outcome := system.call_isolated(&connection, file, module.export_find(file, "update"), arguments[:], &error,
 			rows = ([^]u8)(&rows)[:size_of(rows)], deadline = system.answer_deadline(system.time()))
 		if outcome != .Argument_Refused || count != 0 || error.kind != i64(errors.Kind.Malformed) ||
-		   error.argument != 2 || error.found != i64(pr.Lexicon_Refusal.Pins_Refused) || rows[0] != {} {
+		error.argument != 2 || error.found != i64(pr.Lexicon_Refusal.Pins_Refused) || rows[0] != {} {
 			wrong("unexpected nested pin refusal", i64(outcome))
 		}
 	}
 	load_fixture()
 	call("update", arguments[:], ([^]u8)(&rows)[:size_of(rows)])
 	pin := fixture_pin()
-	want := pr.Pin_Resolution{
+	want := pr.Pin_Resolution {
 		source_kind = pin.source_kind, tree_hash = pin.tree_hash, archive_hash = pin.archive_hash,
 		name = pin.name, commit = pin.commit,
 	}
@@ -226,6 +226,6 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if rows[0].commit != want.commit do wrong("unexpected commit")
 	if rows[0] != want do wrong("unexpected update result")
 	if !check_pins() do wrong("missing lexicon after update")
-	system.log_fact(.Info, Updated{})
+	system.log_fact(.Info, Updated {})
 	system.stop(.Done)
 }

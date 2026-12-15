@@ -20,10 +20,10 @@ check_truncation :: proc(t: ^testing.T) {
 	client: Client
 	if !testing.expect(t, tcp.table_init(&client.table, client.connections[:], client.buffers[:], WINDOW, WINDOW, 1, {}).kind == 0) do return
 	client.connections[0].state = .Close_Wait
-	client.stream.client.phase = .Connected
+	client.stream.client.phase  = .Connected
 	// A partial record followed by FIN must not look like close_notify.
-	client.unread = client.input[:1]
-	client.input[0] = 23
+	client.unread      = client.input[:1]
+	client.input[0]    = 23
 	problem, complete := advance(&client, nil, nil)
 	testing.expect(t, problem == .Tls && !complete && client.stream.terminal == .Transport_Error)
 }
@@ -43,7 +43,9 @@ check_receive_ownership :: proc(t: ^testing.T) {
 	testing.expect(t, !post(&client, 0) && !client.receiving[0])
 	_, popped := ring.pop(queue)
 	testing.expect(t, popped && post(&client, 0) && client.receiving[1])
-	for _ in 0 ..< len(records) do _, _ = ring.pop(queue)
+
+	for _ in 0..<len(records) do _, _ = ring.pop(queue)
+
 	replies: [2]ring.Record
 	done: ring.Counters
 	client.endpoint.completions = {counters = &done, records = raw_data(replies[:]), mask = len(replies) - 1}
@@ -68,13 +70,13 @@ check_final_read :: proc(t: ^testing.T) {
 	client: Client
 	if !testing.expect(t, tcp.table_init(&client.table, client.connections[:], client.buffers[:], WINDOW, WINDOW, 1, {}).kind == 0) do return
 	client.connections[0].state = .Close_Wait
-	keys := tls.Traffic_Keys{active = true, cipher_suite = .Tls_Aes_128_Gcm_Sha256}
-	server := tls.Server_State{phase = .Connected, write_keys = keys}
-	client.stream.client.phase = .Connected
-	client.stream.client.read_keys = keys
+	keys   := tls.Traffic_Keys {active = true, cipher_suite = .Tls_Aes_128_Gcm_Sha256}
+	server := tls.Server_State {phase = .Connected, write_keys = keys}
+	client.stream.client.phase      = .Connected
+	client.stream.client.read_keys  = keys
 	client.stream.client.write_keys = keys
-	buffer := tcp.receive_buffer(&client.table, 0)
-	data, status := tls.server_write_application_data(&server, buffer, transmute([]u8)string("response"))
+	buffer       := tcp.receive_buffer(&client.table, 0)
+	data, status := tls.server_write_application_data(&server, buffer, transmute([]u8) string("response"))
 	if !testing.expect(t, status == .None) do return
 	close, sealed := tls.server_write_close_notify(&server, buffer[len(data):])
 	if !testing.expect(t, sealed == .None) do return

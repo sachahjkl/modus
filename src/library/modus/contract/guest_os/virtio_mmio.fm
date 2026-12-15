@@ -26,28 +26,28 @@ VIRTIO_BLOCK_IDENTIFIER_BYTES :: 20
 
 // The registers of the transport (virtio 1.2, 4.2.2).
 Virtio_Register :: enum u64 {
-	Magic                 = 0x000,
-	Version               = 0x004,
-	Device_Identifier     = 0x008,
-	Vendor_Identifier     = 0x00C,
-	Device_Features       = 0x010,
+	Magic   = 0x000,
+	Version = 0x004,
+	Device_Identifier      = 0x008,
+	Vendor_Identifier      = 0x00C,
+	Device_Features        = 0x010,
 	Device_Features_Select = 0x014,
-	Driver_Features       = 0x020,
+	Driver_Features        = 0x020,
 	Driver_Features_Select = 0x024,
-	Queue_Select          = 0x030,
-	Queue_Size_Most       = 0x034,
-	Queue_Size            = 0x038,
-	Queue_Ready           = 0x044,
-	Queue_Notify          = 0x050,
-	Interrupt_Status      = 0x060,
+	Queue_Select     = 0x030,
+	Queue_Size_Most  = 0x034,
+	Queue_Size       = 0x038,
+	Queue_Ready      = 0x044,
+	Queue_Notify     = 0x050,
+	Interrupt_Status = 0x060,
 	Interrupt_Acknowledge = 0x064,
-	Status                = 0x070,
-	Queue_Descriptor_Low  = 0x080,
-	Queue_Descriptor_High = 0x084,
-	Queue_Driver_Low      = 0x090,
-	Queue_Driver_High     = 0x094,
-	Queue_Device_Low      = 0x0A0,
-	Queue_Device_High     = 0x0A4,
+	Status = 0x070,
+	Queue_Descriptor_Low     = 0x080,
+	Queue_Descriptor_High    = 0x084,
+	Queue_Driver_Low         = 0x090,
+	Queue_Driver_High        = 0x094,
+	Queue_Device_Low         = 0x0A0,
+	Queue_Device_High        = 0x0A4,
 	Configuration_Generation = 0x0FC,
 }
 
@@ -94,8 +94,8 @@ Virtio_Block_Request :: enum u32 {
 
 // The status byte of a request of virtio-blk.
 Virtio_Block_Status :: enum u8 {
-	Ok          = 0,
-	Io_Error    = 1,
+	Ok       = 0,
+	Io_Error = 1,
 	Unsupported = 2,
 }
 
@@ -103,11 +103,11 @@ VIRTIO_BLOCK_HEADER_BYTES :: u64(16)
 
 // One split virtqueue, as the driver set it up.
 Virtio_Queue :: struct {
-	size:           u32,
-	ready:          bool,
-	descriptors:    u64,
-	driver_ring:    u64, // The available ring.
-	device_ring:    u64, // The used ring.
+	size:        u32,
+	ready:       bool,
+	descriptors: u64,
+	driver_ring: u64, // The available ring.
+	device_ring: u64, // The used ring.
 	last_available: u16,
 	used_index:     u16,
 }
@@ -122,52 +122,52 @@ Chain_Buffer :: struct {
 
 // One device: its transport, its queues and what its kind holds.
 Virtio_Device :: struct {
-	kind:                    Virtio_Device_Kind,
-	status:                  u32,
-	device_features_select:  u32,
-	driver_features_select:  u32,
-	driver_features:         u64,
-	queue_select:            u32,
-	queues:                  [VIRTIO_QUEUES_MOST]Virtio_Queue,
-	interrupt_status:        u32,
+	kind:   Virtio_Device_Kind,
+	status: u32,
+	device_features_select: u32,
+	driver_features_select: u32,
+	driver_features:        u64,
+	queue_select: u32,
+	queues:       [VIRTIO_QUEUES_MOST]Virtio_Queue,
+	interrupt_status: u32,
 	// A block device: its disk, and whether the guest may write it.
-	disk:                    []u8,
-	read_only:               bool,
-	identifier:              [VIRTIO_BLOCK_IDENTIFIER_BYTES]u8,
+	disk:       []u8,
+	read_only:  bool,
+	identifier: [VIRTIO_BLOCK_IDENTIFIER_BYTES]u8,
 	// A console: what the guest wrote, up to the capture, the bytes past it,
 	// and its active terminal grid size (VirtIO 1.2 section 5.3.4).
-	console:                  [VIRTIO_CONSOLE_CAPTURE_BYTES]u8,
-	console_length:           u32,
-	console_dropped:          u64,
-	console_cols:             u16,
-	console_rows:             u16,
+	console:         [VIRTIO_CONSOLE_CAPTURE_BYTES]u8,
+	console_length:  u32,
+	console_dropped: u64,
+	console_cols:    u16,
+	console_rows:    u16,
 	configuration_generation: u32,
 	// The counts that the process reads: requests served, writes that a
 	// read-only disk refused, writes past the bound of a writable disk,
 	// requests refused, and chains that broke the rules of the specification.
-	requests:                 u64,
-	writes_refused:           u64,
-	writes_past_bound:        u64,
-	requests_refused:         u64,
-	malformed_chains:        u64,
-	registers_refused:       u64,
+	requests:       u64,
+	writes_refused: u64,
+	writes_past_bound: u64,
+	requests_refused:  u64,
+	malformed_chains:  u64,
+	registers_refused: u64,
 	// The chain that is read now: no buffer of it on the stack of the thread.
-	chain:                   [VIRTIO_QUEUE_SIZE_MOST]Chain_Buffer,
+	chain: [VIRTIO_QUEUE_SIZE_MOST]Chain_Buffer,
 }
 
 // virtio_block_device makes a block device on a disk. A read-only disk
 // offers VIRTIO_BLK_F_RO and refuses each write; a writable disk offers
 // VIRTIO_BLK_F_FLUSH. The capacity is the whole sectors of the disk.
 virtio_block_device :: proc "contextless" (disk: []u8, read_only: bool, identifier: string) -> (device: Virtio_Device) {
-	device.kind = .Block
-	device.disk = disk
+	device.kind      = .Block
+	device.disk      = disk
 	device.read_only = read_only
 	copy(device.identifier[:], identifier)
 	return
 }
 
 virtio_console_device :: proc "contextless" () -> (device: Virtio_Device) {
-	device.kind = .Console
+	device.kind         = .Console
 	device.console_cols = VIRTIO_CONSOLE_DEFAULT_COLUMNS
 	device.console_rows = VIRTIO_CONSOLE_DEFAULT_ROWS
 	return
@@ -205,7 +205,7 @@ virtio_queue_count :: proc "contextless" (device: ^Virtio_Device) -> u32 {
 virtio_device_features :: proc "contextless" (device: ^Virtio_Device) -> u64 {
 	switch device.kind {
 	case .Block:
-		return VIRTIO_FEATURE_VERSION_1 | (device.read_only ? VIRTIO_BLOCK_FEATURE_READ_ONLY : VIRTIO_BLOCK_FEATURE_FLUSH)
+		return VIRTIO_FEATURE_VERSION_1 | (device.read_only ?VIRTIO_BLOCK_FEATURE_READ_ONLY: VIRTIO_BLOCK_FEATURE_FLUSH)
 	case .Console:
 		return VIRTIO_FEATURE_VERSION_1 | VIRTIO_CONSOLE_FEATURE_SIZE
 	}
@@ -222,9 +222,9 @@ virtio_reset :: proc "contextless" (device: ^Virtio_Device) {
 	device.status = 0
 	device.device_features_select = 0
 	device.driver_features_select = 0
-	device.driver_features = 0
+	device.driver_features        = 0
 	device.queue_select = 0
-	device.queues = {}
+	device.queues       = {}
 	device.interrupt_status = 0
 }
 
@@ -273,9 +273,9 @@ virtio_read :: proc "contextless" (device: ^Virtio_Device, offset: u64, size: u8
 		}
 		return 0, true
 	case .Queue_Size_Most:
-		return queue == nil ? 0 : VIRTIO_QUEUE_SIZE_MOST, true
+		return queue == nil ?0: VIRTIO_QUEUE_SIZE_MOST, true
 	case .Queue_Ready:
-		return queue != nil && queue.ready ? 1 : 0, true
+		return queue != nil && queue.ready ?1: 0, true
 	case .Interrupt_Status:
 		return device.interrupt_status, true
 	case .Status:
@@ -405,8 +405,8 @@ virtio_queue_valid :: proc "contextless" (queue: Virtio_Queue, memory: Guest_Mem
 		return false
 	}
 	_, descriptors_inside := guest_memory_range(memory, queue.descriptors, 16 * size)
-	_, driver_inside := guest_memory_range(memory, queue.driver_ring, 6 + 2 * size)
-	_, device_inside := guest_memory_range(memory, queue.device_ring, 6 + 8 * size)
+	_, driver_inside      := guest_memory_range(memory, queue.driver_ring, 6 + 2 * size)
+	_, device_inside      := guest_memory_range(memory, queue.device_ring, 6 + 8 * size)
 	return descriptors_inside && driver_inside && device_inside
 }
 
@@ -426,11 +426,13 @@ virtio_configuration_read :: proc "contextless" (device: ^Virtio_Device, offset:
 		byte_order.write_u16_little_endian(configuration[:], 0, device.console_cols)
 		byte_order.write_u16_little_endian(configuration[:], 2, device.console_rows)
 	}
-	for index in 0 ..< u64(size) {
+
+	for index in 0..<u64(size) {
 		if offset + index < len(configuration) {
 			value |= u32(configuration[offset + index]) << (index * 8)
 		}
 	}
+
 	return value, true
 }
 
@@ -462,17 +464,18 @@ virtio_notify :: proc "contextless" (device: ^Virtio_Device, memory: Guest_Memor
 // indirect descriptor (not offered), a buffer of length 0 or a buffer
 // outside the memory is refused.
 virtio_chain_read :: proc "contextless" (device: ^Virtio_Device, memory: Guest_Memory, queue: ^Virtio_Queue, head: u16) -> (count: int, readable_bytes: u64, writable_bytes: u64, ok: bool) {
-	index := u64(head)
+	index         := u64(head)
 	writable_seen := false
+
 	for {
 		if index >= u64(queue.size) || count >= int(queue.size) {
 			return 0, 0, 0, false
 		}
 		descriptor := queue.descriptors + index * 16
-		address := guest_memory_read_u64(memory, descriptor) or_return
-		length := guest_memory_read_u32(memory, descriptor + 8) or_return
-		flags := guest_memory_read_u16(memory, descriptor + 12) or_return
-		next := guest_memory_read_u16(memory, descriptor + 14) or_return
+		address    := guest_memory_read_u64(memory, descriptor) or_return
+		length     := guest_memory_read_u32(memory, descriptor + 8) or_return
+		flags      := guest_memory_read_u16(memory, descriptor + 12) or_return
+		next       := guest_memory_read_u16(memory, descriptor + 14) or_return
 		if flags & VIRTIO_DESCRIPTOR_INDIRECT != 0 || length == 0 {
 			return 0, 0, 0, false
 		}
@@ -481,7 +484,7 @@ virtio_chain_read :: proc "contextless" (device: ^Virtio_Device, memory: Guest_M
 		}
 		writable := flags & VIRTIO_DESCRIPTOR_WRITE != 0
 		if writable {
-			writable_seen = true
+			writable_seen   = true
 			writable_bytes += u64(length)
 		} else {
 			if writable_seen {
@@ -503,6 +506,7 @@ virtio_chain_read :: proc "contextless" (device: ^Virtio_Device, memory: Guest_M
 chain_copy_out :: proc "contextless" (memory: Guest_Memory, chain: []Chain_Buffer, offset: u64, out: []u8) {
 	skip := offset
 	done := 0
+
 	for buffer in chain {
 		if buffer.writable || done >= len(out) {
 			break
@@ -513,8 +517,8 @@ chain_copy_out :: proc "contextless" (memory: Guest_Memory, chain: []Chain_Buffe
 			continue
 		}
 		bytes, _ := guest_memory_range(memory, buffer.address + skip, length - skip)
-		done += copy(out[done:], bytes)
-		skip = 0
+		done     += copy(out[done:], bytes)
+		skip      = 0
 	}
 }
 
@@ -523,6 +527,7 @@ chain_copy_out :: proc "contextless" (memory: Guest_Memory, chain: []Chain_Buffe
 chain_copy_in :: proc "contextless" (memory: Guest_Memory, chain: []Chain_Buffer, offset: u64, bytes: []u8) {
 	skip := offset
 	done := 0
+
 	for buffer in chain {
 		if !buffer.writable {
 			continue
@@ -536,8 +541,8 @@ chain_copy_in :: proc "contextless" (memory: Guest_Memory, chain: []Chain_Buffer
 			continue
 		}
 		target, _ := guest_memory_range(memory, buffer.address + skip, length - skip)
-		done += copy(target, bytes[done:])
-		skip = 0
+		done      += copy(target, bytes[done:])
+		skip       = 0
 	}
 }
 
@@ -554,7 +559,8 @@ virtio_queue_serve :: proc "contextless" (device: ^Virtio_Device, memory: Guest_
 		return
 	}
 	served := false
-	for _ in 0 ..< pending {
+
+	for _ in 0..<pending {
 		slot := u64(queue.last_available) % u64(queue.size)
 		head := guest_memory_read_u16(memory, queue.driver_ring + 4 + 2 * slot) or {
 			virtio_fail(device)
@@ -581,6 +587,7 @@ virtio_queue_serve :: proc "contextless" (device: ^Virtio_Device, memory: Guest_
 		queue.last_available += 1
 		served = true
 	}
+
 	if served {
 		device.interrupt_status |= VIRTIO_INTERRUPT_USED_BUFFER
 	}
@@ -591,8 +598,8 @@ virtio_queue_serve :: proc "contextless" (device: ^Virtio_Device, memory: Guest_
 // memory when the queue became ready.
 virtio_used_put :: proc "contextless" (memory: Guest_Memory, queue: ^Virtio_Queue, head: u16, written: u32) {
 	slot := u64(queue.used_index) % u64(queue.size)
-	_ = guest_memory_write_u32(memory, queue.device_ring + 4 + 8 * slot, u32(head))
-	_ = guest_memory_write_u32(memory, queue.device_ring + 8 + 8 * slot, written)
+	_     = guest_memory_write_u32(memory, queue.device_ring + 4 + 8 * slot, u32(head))
+	_     = guest_memory_write_u32(memory, queue.device_ring + 8 + 8 * slot, written)
 	queue.used_index += 1
 	_ = guest_memory_write_u16(memory, queue.device_ring + 2, queue.used_index)
 }
@@ -608,7 +615,7 @@ virtio_block_serve :: proc "contextless" (device: ^Virtio_Device, memory: Guest_
 		return 0, false
 	}
 	device.requests += 1
-	status_offset := writable_bytes - 1
+	status_offset   := writable_bytes - 1
 	status := Virtio_Block_Status.Io_Error
 	written = 1
 	if readable_bytes < VIRTIO_BLOCK_HEADER_BYTES {
@@ -616,9 +623,9 @@ virtio_block_serve :: proc "contextless" (device: ^Virtio_Device, memory: Guest_
 	} else {
 		header: [VIRTIO_BLOCK_HEADER_BYTES]u8
 		chain_copy_out(memory, chain, 0, header[:])
-		type_word := byte_order.read_u32_little_endian(header[:], 0)
-		sector := byte_order.read_u64_little_endian(header[:], 8)
-		capacity := virtio_block_capacity(device)
+		type_word      := byte_order.read_u32_little_endian(header[:], 0)
+		sector         := byte_order.read_u64_little_endian(header[:], 8)
+		capacity       := virtio_block_capacity(device)
 		request, known := enum_word.member_of_word(Virtio_Block_Request, u64(type_word))
 		if !known {
 			status = .Unsupported
@@ -630,7 +637,7 @@ virtio_block_serve :: proc "contextless" (device: ^Virtio_Device, memory: Guest_
 				if virtio_sectors_inside(sector, data, capacity) && readable_bytes == VIRTIO_BLOCK_HEADER_BYTES {
 					chain_copy_in(memory, chain, 0, device.disk[sector * VIRTIO_SECTOR_BYTES:][:data])
 					written += data
-					status = .Ok
+					status   = .Ok
 				} else {
 					device.requests_refused += 1
 				}
@@ -653,11 +660,11 @@ virtio_block_serve :: proc "contextless" (device: ^Virtio_Device, memory: Guest_
 				count := min(status_offset, VIRTIO_BLOCK_IDENTIFIER_BYTES)
 				chain_copy_in(memory, chain, 0, device.identifier[:count])
 				written += count
-				status = .Ok
+				status   = .Ok
 			}
 		}
 	}
-	status_byte := [1]u8{u8(status)}
+	status_byte := [1]u8 {u8(status)}
 	chain_copy_in(memory, chain, status_offset, status_byte[:])
 	return written, true
 }
@@ -679,14 +686,16 @@ virtio_console_transmit :: proc "contextless" (device: ^Virtio_Device, memory: G
 		return 0, false
 	}
 	device.requests += 1
+
 	for buffer in chain {
 		bytes, _ := guest_memory_range(memory, buffer.address, u64(buffer.length))
-		room := VIRTIO_CONSOLE_CAPTURE_BYTES - int(device.console_length)
-		taken := min(room, len(bytes))
+		room     := VIRTIO_CONSOLE_CAPTURE_BYTES - int(device.console_length)
+		taken    := min(room, len(bytes))
 		copy(device.console[device.console_length:], bytes[:taken])
-		device.console_length += u32(taken)
+		device.console_length  += u32(taken)
 		device.console_dropped += u64(len(bytes) - taken)
 	}
+
 	return 0, true
 }
 
@@ -717,6 +726,7 @@ virtio_console_receive :: proc "contextless" (device: ^Virtio_Device, memory: Gu
 	if !queue.ready {
 		return 0
 	}
+
 	for taken < len(input) {
 		available, readable := guest_memory_read_u16(memory, queue.driver_ring + 2)
 		if !readable || available == queue.last_available {
@@ -743,5 +753,6 @@ virtio_console_receive :: proc "contextless" (device: ^Virtio_Device, memory: Gu
 		taken += len(part)
 		device.interrupt_status |= VIRTIO_INTERRUPT_USED_BUFFER
 	}
+
 	return taken
 }

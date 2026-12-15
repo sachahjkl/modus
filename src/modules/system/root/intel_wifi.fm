@@ -15,7 +15,7 @@ rd :: #import "modus:contract/root_delegation"
 #import "modus:contract/root_ring"
 #import "driver:principals"
 
-DRIVER_INTEL_WIFI :: Driver{"intel_wifi", .Wireless_Device, ring.CAPACITY, iwl7265.SERVICE_RING, true}
+DRIVER_INTEL_WIFI :: Driver {"intel_wifi", .Wireless_Device, ring.CAPACITY, iwl7265.SERVICE_RING, true}
 
 wifi_process: ^Started
 wifi_ring: ring.Ring
@@ -33,7 +33,7 @@ wifi_progress :: proc "contextless" () -> wifi_profile.Status {
 		for &service in started {
 			if service.process == 0 || service.network.head == nil do continue
 			tag := endpoint_next_tag()
-			if network_send(&service, {kind = u32(datagram.Control.Address_Ready), tag = tag}) do wifi_address_tag = tag
+			if network_send(&service, { kind = u32(datagram.Control.Address_Ready), tag = tag }) do wifi_address_tag = tag
 			break
 		}
 	}
@@ -80,7 +80,7 @@ wifi_configured :: proc "contextless" () -> bool {
 wifi_profile_forget :: proc "contextless" () {
 	if wifi_profile_memory == 0 || wifi_diskless() do return
 	if wifi_process != nil do started_process_stop(wifi_process)
-	#secure (^wifi_profile.Profile)(wifi_profile_address)^ = {}
+	#secure(^wifi_profile.Profile)(wifi_profile_address)^ = {}
 	system.memory_unmap(wifi_profile_address)
 	system.close(wifi_profile_memory)
 	wifi_profile_memory, wifi_profile_address = 0, nil
@@ -90,7 +90,7 @@ wifi_profile_open :: proc "contextless" (key: ^[32]u8) {
 	wifi_profile_forget()
 	resource := system.image_resource_find(image, "intel_wifi_profile")
 	if resource == nil || resource.size != wifi_profile.SEALED_BYTES ||
-	   !system.image_entry_check(image, &image_checks, resource) do return
+	!system.image_entry_check(image, &image_checks, resource) do return
 	sealed := image[resource.offset:][:resource.size]
 	profile: wifi_profile.Profile
 	defer { #secure profile = {} }
@@ -107,7 +107,7 @@ wifi_profile_publish :: proc "contextless" (profile: ^wifi_profile.Profile) {
 		system.close(memory)
 		return
 	}
-	(^wifi_profile.Profile)(address)^ = profile^
+	(^wifi_profile.Profile)(address)^         = profile^
 	wifi_profile_memory, wifi_profile_address = memory, address
 }
 
@@ -121,8 +121,8 @@ wifi_provision :: proc "contextless" (item: ^Started, values, answer: ^[7]u64) -
 	kind := u32(root_ring.Root_Command.Wifi_Profile)
 	defer { #secure values^ = {} }
 	if item != find("unlock") || unlock_run.mode != .Unlock || unlock_run.stage != .Running ||
-	   !wifi_diskless() || system.image_resource_find(image, "intel_wifi_profile") != nil ||
-	   system.image_resource_find(image, "no_block_devices") == nil {
+	!wifi_diskless() || system.image_resource_find(image, "intel_wifi_profile") != nil ||
+	system.image_resource_find(image, "no_block_devices") == nil {
 		return root_ring.refuse(answer, .Wrong_State, kind, .State, .Principals)
 	}
 	if wifi_profile_memory != 0 {
@@ -135,7 +135,7 @@ wifi_provision :: proc "contextless" (item: ^Started, values, answer: ^[7]u64) -
 	resource := system.image_resource_find(image, "wifi_selector")
 	selector: wifi_profile.Selector
 	if !system.image_entry_check(image, &image_checks, resource) ||
-	   !wifi_profile.selector_decode(image[resource.offset:][:resource.size], &selector) {
+	!wifi_profile.selector_decode(image[resource.offset:][:resource.size], &selector) {
 		return root_ring.refuse(answer, .Data_Damaged, kind, .Damaged, .Records)
 	}
 	if values^ == {} {
@@ -144,7 +144,7 @@ wifi_provision :: proc "contextless" (item: ^Started, values, answer: ^[7]u64) -
 		copy(([^]u8)(answer)[:wifi_profile.SELECTOR_BYTES], image[resource.offset:][:resource.size])
 		return .Succeeded
 	}
-	profile := wifi_profile.Profile{ssid = selector.ssid, length = selector.length, bssid = selector.bssid, channel = selector.channel}
+	profile := wifi_profile.Profile {ssid = selector.ssid, length = selector.length, bssid = selector.bssid, channel = selector.channel}
 	defer { #secure profile = {} }
 	copy(profile.pmk[:], ([^]u8)(values)[:size_of(profile.pmk)])
 	if values[4] != 1 || values[5] != 0 || values[6] != 0 || !wifi_profile.valid(&profile) {
@@ -176,8 +176,8 @@ wifi_ring_close :: proc "contextless" () {
 	system.close(wifi_memory)
 	wifi_process = nil
 	wifi_control = {}
-	wifi_memory = 0
-	wifi_ring = {}
+	wifi_memory  = 0
+	wifi_ring    = {}
 }
 
 // Stop through the same gate on timeout, client loss and protocol errors.
@@ -186,7 +186,7 @@ wifi_requests :: proc "contextless" (wait: ^system.Wait) {
 	if wifi_process == nil || wifi_process.first_stop_ask != .None do return
 	now := system.time()
 	if now >= wifi_control.deadline || ring.counters_refused(&wifi_ring.commands) ||
-	   ring.counters_refused(&wifi_ring.completions) {
+	ring.counters_refused(&wifi_ring.completions) {
 		started_process_stop(wifi_process)
 		return
 	}
@@ -212,7 +212,7 @@ wifi_requests :: proc "contextless" (wait: ^system.Wait) {
 			}
 		case .Enable:
 			wifi_status = .Associating
-			place := wifi_process.device
+			place      := wifi_process.device
 			if _, valid := classified_identity_at(place, .Wireless_Device); !valid || wifi_process.bus_master_active {
 				started_process_stop(wifi_process)
 				return
@@ -221,7 +221,7 @@ wifi_requests :: proc "contextless" (wait: ^system.Wait) {
 			pci.write_16(place, pci.OFFSET_COMMAND, command | pci.COMMAND_BUS_MASTER)
 			wifi_process.bus_master_active = true
 			if pci.read_16(place, pci.OFFSET_COMMAND) & pci.COMMAND_BUS_MASTER == 0 ||
-			   !system.send(&wifi_ring.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded)}) {
+			!system.send(&wifi_ring.completions, ring.Record {kind = u32(call_outcome.Call_Outcome.Succeeded)}) {
 				started_process_stop(wifi_process)
 				return
 			}
@@ -246,25 +246,28 @@ wifi_start :: proc "contextless" (configured: bool) -> (^Started, system.Handle,
 	}
 	defer if frames != 0 do system.close(frames)
 	refusal := call_outcome.Call_Outcome.Nothing_Has_That_Name
+
 	for item in classified_devices[:classified_device_count] {
 		if item.role != .Wireless_Device do continue
 		resource := system.image_resource_find(image, "intel7265")
 		if resource == nil do return nil, 0, .Argument_Refused
 		if !system.image_entry_check(image, &image_checks, resource) || resource.size != iwl_firmware.BUNDLE_BYTES do return nil, 0, .Argument_Refused
-		bundle := image[resource.offset:][:resource.size]
-		hashes := iwl_firmware.IMAGE_HASHES
+		bundle        := image[resource.offset:][:resource.size]
+		hashes        := iwl_firmware.IMAGE_HASHES
 		header, issue := rd.firmware_bundle_verify(bundle, hashes[:])
 		if issue != .None do return nil, 0, .Argument_Refused
 		blobs: [len(hashes)][]u8
+
 		for &blob, index in blobs {
 			blob = rd.firmware_bundle_entry_bytes(bundle, &header, index) or { return nil, 0, .Argument_Refused }
 		}
+
 		memory, size, status := firmware_bundle_memory_create(blobs[:], hashes[:])
 		if status != .Succeeded do return nil, 0, status
 		defer system.close(memory)
 		driver, channel, started_status := driver_start(item.place, DRIVER_INTEL_WIFI, firmware_memory = memory, firmware_bytes = size, firmware_count = len(hashes), wifi_frames = frames)
 		if started_status != .Succeeded {
-			system.log_fact(.Warning, Intel_Wifi_Refused{status = started_status})
+			system.log_fact(.Warning, Intel_Wifi_Refused {status = started_status})
 			if started_status != .Nothing_Has_That_Name do refusal = started_status
 			continue
 		}
@@ -276,10 +279,11 @@ wifi_start :: proc "contextless" (configured: bool) -> (^Started, system.Handle,
 		}
 		wifi_process, wifi_ring, wifi_memory = driver, opened, channel
 		wifi_control = iwl7265.service_begin(configured, system.time())
-		result := frames
-		frames = 0
+		result      := frames
+		frames       = 0
 		return driver, result, .Succeeded
 	}
+
 	return nil, 0, refusal
 }
 

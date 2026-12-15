@@ -37,7 +37,7 @@ ge_double_scalarmult_basepoint_vartime :: proc "contextless" (
 	tmp_add: Add_Scratch = ---
 	tmp_addend: Addend_Group_Element = ---
 	tmp_dbl: Double_Scratch = ---
-	tmp: Group_Element = ---
+	tmp: Group_Element      = ---
 
 	A_tbl: Multiply_Table = ---
 	mul_tbl_set(&A_tbl, A, &tmp_add)
@@ -53,8 +53,9 @@ ge_double_scalarmult_basepoint_vartime :: proc "contextless" (
 	field.fe_from_montgomery(&sc_b, b)
 
 	ge_identity(&tmp)
+
 	for i := 31; i >= 0; i = i - 1 {
-		limb := i / 8
+		limb  := i / 8
 		shift := uint(i & 7) * 8
 
 		limb_byte_a := sc_a[limb] >> shift
@@ -102,15 +103,16 @@ ge_scalarmult_raw :: proc "contextless" (
 	tmp_add: Add_Scratch = ---
 	tmp_addend: Addend_Group_Element = ---
 	tmp_dbl: Double_Scratch = ---
-	tmp: Group_Element = ---
+	tmp: Group_Element      = ---
 
 	p_tbl: Multiply_Table = ---
 	mul_tbl_set(&p_tbl, p, &tmp_add)
 
 	ge_identity(&tmp)
+
 	for i := 31; i >= 0; i = i - 1 {
-		limb := i / 8
-		shift := uint(i & 7) * 8
+		limb      := i / 8
+		shift     := uint(i & 7) * 8
 		limb_byte := sc[limb] >> shift
 
 		hi, lo := (limb_byte >> 4) & 0x0f, limb_byte & 0x0f
@@ -153,6 +155,7 @@ mul_tbl_set :: proc "contextless" (
 	ge_set(&tmp, ge)
 
 	ge_addend_set(&tbl[0], ge)
+
 	for i := 1; i < 15; i = i + 1 {
 		ge_add_addend(&tmp, &tmp, &tbl[0], tmp_add)
 		ge_addend_set(&tbl[i], &tmp)
@@ -187,9 +190,11 @@ mul_tbl_add :: proc "contextless" (
 		{0, 0, 0, 0, 0}, // t * 2d
 		{2, 0, 0, 0, 0}, // z * 2
 	}
+
 	for i := u64(1); i < 16; i = i + 1 {
 		ctrl := subtle.eq(i, idx)
 		ge_addend_conditional_assign(tmp_addend, &tbl[i - 1], int(ctrl))
 	}
+
 	ge_add_addend(ge, ge, tmp_addend, tmp_add)
 }

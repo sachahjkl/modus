@@ -125,14 +125,16 @@ name_problem :: proc "contextless" (name: string) -> (problem: Name_Problem, off
 	if len(name) > NAME_LIMIT {
 		return .Too_Long, 0
 	}
+
 	// The name of a process is an identifier of the system, as the name of
 	// a module: visible characters of ASCII, which each layout types and
 	// each log shows the same (src/md/data/text_encoding.md).
-	for index in 0 ..< len(name) {
+	for index in 0..<len(name) {
 		if name[index] <= ' ' || name[index] > '~' || name[index] == '/' {
 			return .Bad_Byte, index
 		}
 	}
+
 	if name == "." || name == ".." {
 		return .Bad_Byte, 0
 	}
@@ -151,17 +153,19 @@ name_problem :: proc "contextless" (name: string) -> (problem: Name_Problem, off
 name_pack :: proc "contextless" (name: string) -> (values: [3]u64) {
 	bytes: [NAME_LIMIT + 1]u8
 	copy(bytes[:NAME_LIMIT], name)
-	return transmute([3]u64)bytes
+	return transmute([3]u64) bytes
 }
 
 // name_unpack gives the bytes of a name from three values, and its length:
 // the bytes before the first zero byte, NAME_LIMIT at most.
 name_unpack :: proc "contextless" (values: [3]u64) -> (name: [NAME_LIMIT]u8, length: int) {
-	bytes := transmute([NAME_LIMIT + 1]u8)values
+	bytes := transmute([NAME_LIMIT + 1]u8) values
+
 	for length < NAME_LIMIT && bytes[length] != 0 {
 		name[length] = bytes[length]
-		length += 1
+		length      += 1
 	}
+
 	return
 }
 
@@ -172,25 +176,27 @@ hash_parse :: proc "contextless" (text: string) -> (hash: [HASH_SIZE]u8, ok: boo
 	if len(text) != HASH_DIGITS {
 		return {}, false
 	}
-	for index in 0 ..< HASH_SIZE {
+
+	for index in 0..<HASH_SIZE {
 		high, high_ok := digit_value(text[2 * index])
-		low, low_ok := digit_value(text[2 * index + 1])
+		low, low_ok   := digit_value(text[2 * index + 1])
 		if !high_ok || !low_ok {
 			return {}, false
 		}
 		hash[index] = high << 4 | low
 	}
+
 	return hash, true
 }
 
 @(private)
 digit_value :: proc "contextless" (digit: u8) -> (value: u8, ok: bool) {
 	switch digit {
-	case '0' ..= '9':
+	case '0'..='9':
 		return digit - '0', true
-	case 'a' ..= 'f':
+	case 'a'..='f':
 		return digit - 'a' + 10, true
-	case 'A' ..= 'F':
+	case 'A'..='F':
 		return digit - 'A' + 10, true
 	}
 	return 0, false
@@ -200,8 +206,9 @@ digit_value :: proc "contextless" (digit: u8) -> (value: u8, ok: bool) {
 // first byte first: the text that hash_parse reads.
 hash_write :: proc "contextless" (out: ^[HASH_DIGITS]u8, hash: [HASH_SIZE]u8) {
 	digits := "0123456789abcdef"
+
 	for byte, index in hash {
-		out[2 * index] = digits[byte >> 4]
+		out[2 * index]     = digits[byte >> 4]
 		out[2 * index + 1] = digits[byte & 15]
 	}
 }
@@ -222,11 +229,13 @@ debug_object_name_is :: proc "contextless" (name: string) -> bool {
 	if len(name) != HASH_DIGITS {
 		return false
 	}
-	for index in 0 ..< len(name) {
+
+	for index in 0..<len(name) {
 		if !(name[index] >= '0' && name[index] <= '9' || name[index] >= 'a' && name[index] <= 'f') {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -303,5 +312,5 @@ read_step :: proc "contextless" (read: ^Read, count: u64) -> Read_Step {
 		return .No_Progress
 	}
 	read.received += count
-	return read.received == read.size ? .Complete : .More
+	return read.received == read.size ? .Complete: .More
 }

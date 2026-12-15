@@ -20,6 +20,7 @@ a_writer_that_closed_then_stopped_leaves_side_closed_alone :: proc(t: ^testing.T
 	written = written || word != .None
 	// The stop of the writer, before the reader reads.
 	testing.expect_value(t, stop_step_of(closed = true, other_closed = false), Stop_Step.Detach)
+
 	// Each word that a later stop or a revocation asks for writes nothing.
 	for asked in End_Word {
 		testing.expect(t, end_word_to_write(written, asked) == .None, "the word %v is written over Side_Closed")
@@ -36,6 +37,7 @@ a_stop_ends_the_wiring_unless_its_side_closed_alone :: proc(t: ^testing.T) {
 	testing.expect_value(t, stop_step_of(closed = false, other_closed = true), Stop_Step.End_Wiring)
 	testing.expect_value(t, stop_step_of(closed = true, other_closed = true), Stop_Step.End_Wiring)
 	testing.expect_value(t, end_word_to_write(true, .Writer_Stopped), End_Word.None)
+
 	for asked in End_Word {
 		testing.expect_value(t, end_word_to_write(false, asked), asked)
 	}

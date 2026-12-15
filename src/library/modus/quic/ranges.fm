@@ -49,7 +49,8 @@ range_set_insert :: proc "contextless" (set: ^Range_Set, start, end: u64) -> boo
 	count := 0
 	merged_start, merged_end := start, end
 	placed := false
-	for index in 0 ..< set.count {
+
+	for index in 0..<set.count {
 		range_start, range_end := set.starts[index], set.ends[index]
 		switch {
 		case range_end < merged_start:
@@ -65,12 +66,13 @@ range_set_insert :: proc "contextless" (set: ^Range_Set, start, end: u64) -> boo
 			count += 1
 		case:
 			merged_start = min(merged_start, range_start)
-			merged_end = max(merged_end, range_end)
+			merged_end   = max(merged_end, range_end)
 		}
 		if count > RANGE_SET_LIMIT {
 			return false
 		}
 	}
+
 	if !placed {
 		if count >= RANGE_SET_LIMIT {
 			return false
@@ -103,11 +105,12 @@ range_set_drop_lowest :: proc "contextless" (set: ^Range_Set) {
 // range_set_contains says if a number is in a set. The receive path uses it to
 // refuse a packet number that came before.
 range_set_contains :: proc "contextless" (set: ^Range_Set, value: u64) -> bool {
-	for index in 0 ..< set.count {
+	for index in 0..<set.count {
 		if value >= set.starts[index] && value < set.ends[index] {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -129,14 +132,16 @@ range_set_prefix :: proc "contextless" (set: ^Range_Set) -> u64 {
 // at `value`.
 range_set_remove_below :: proc "contextless" (set: ^Range_Set, value: u64) {
 	kept := 0
-	for index in 0 ..< set.count {
+
+	for index in 0..<set.count {
 		if set.ends[index] <= value {
 			continue
 		}
 		set.starts[kept] = max(set.starts[index], value)
-		set.ends[kept] = set.ends[index]
+		set.ends[kept]   = set.ends[index]
 		kept += 1
 	}
+
 	set.count = kept
 }
 
@@ -154,7 +159,7 @@ range_set_take_first :: proc "contextless" (set: ^Range_Set, limit: u64) -> (sta
 	if set.count == 0 || limit == 0 {
 		return 0, 0, false
 	}
-	start = set.starts[0]
+	start  = set.starts[0]
 	length = min(set.ends[0] - start, limit)
 	set.starts[0] += length
 	if set.starts[0] == set.ends[0] {

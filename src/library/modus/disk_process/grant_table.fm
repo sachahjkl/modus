@@ -38,7 +38,7 @@ CLIENT_KEY_SIZE :: 32
 // The grants of a row: what a command gives to a disk process, and the
 // choice of a start policy.
 Disk_Grant :: enum u8 {
-	Store        = 0, // An isolated store of its own, attached to its nickname.
+	Store = 0, // An isolated store of its own, attached to its nickname.
 	// The start policy that the next start of the machine runs, with the
 	// start grant Start_Policy and nothing else
 	// (src/md/features/start_policy.md, "A start policy from the disk").
@@ -47,12 +47,12 @@ Disk_Grant :: enum u8 {
 	// table holds it at most.
 	Start_Policy = 1,
 }
-Disk_Grants :: bit_set[Disk_Grant;u8]
+Disk_Grants :: bit_set[Disk_Grant; u8]
 
 // The name of each grant, as the console and the log write it.
 @(rodata)
 disk_grant_names := [Disk_Grant]string {
-	.Store        = "store",
+	.Store = "store",
 	.Start_Policy = "start_policy",
 }
 
@@ -96,13 +96,15 @@ nickname_grant_problem :: proc "contextless" (nickname: string) -> (problem: Nam
 	if problem != .None {
 		return
 	}
-	for index in 0 ..< len(nickname) {
+
+	for index in 0..<len(nickname) {
 		switch nickname[index] {
-		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_':
+		case 'a'..='z', 'A'..='Z', '0'..='9', '-', '_':
 		case:
 			return .Bad_Byte, index
 		}
 	}
+
 	return .None, 0
 }
 
@@ -110,7 +112,7 @@ nickname_grant_problem :: proc "contextless" (nickname: string) -> (problem: Nam
 // storage service for the store of a nickname, before the ending of the
 // principal: STORE_PREFIX and the nickname. It fits: 5 + 23 bytes.
 store_process_name :: proc "contextless" (out: ^[32]u8, nickname: string) -> string {
-	out^ = {}
+	out^   = {}
 	count := copy(out^[:], STORE_PREFIX)
 	count += copy(out^[count:len(out^) - 1], nickname)
 	return string(out^[:count])
@@ -127,9 +129,9 @@ Persistence :: enum u8 {
 Grant_Row :: struct {
 	nickname:        [NAME_LIMIT]u8,
 	nickname_length: int,
-	hash:            [HASH_SIZE]u8, // The BLAKE3 hash of the module file. Never 32 zero bytes.
-	grants:          Disk_Grants,
-	persistence:     Persistence,
+	hash:        [HASH_SIZE]u8, // The BLAKE3 hash of the module file. Never 32 zero bytes.
+	grants:      Disk_Grants,
+	persistence: Persistence,
 }
 
 // One persisted client key of `remote` and `remote_display`, with its uses.
@@ -141,15 +143,15 @@ Client_Key_Row :: struct {
 // The disk grant table of one principal. The zero table is empty, and its
 // global setting is to persist.
 Grant_Table :: struct {
-	rows:              [ROW_CAPACITY]Grant_Row,
-	count:             int,
+	rows:  [ROW_CAPACITY]Grant_Row,
+	count: int,
 	forget_by_default: bool, // The global setting: false, each row persists unless its exception says Forget.
 	// The client keys of `remote` and `remote_display` that the principal
 	// allowed, in the order of the allows, each with its set of uses. Never
 	// 32 zero bytes, never one key two times, never an invalid set of uses.
 	// They follow the global setting: no key has an exception of its own.
-	client_keys:         [CLIENT_KEY_CAPACITY]Client_Key_Row,
-	client_key_count:    int,
+	client_keys:      [CLIENT_KEY_CAPACITY]Client_Key_Row,
+	client_key_count: int,
 	// Machine grants in principal 0's disk grant table only: each row maps a
 	// named principal's 256-bit identifier to its Machine_Scopes (Principals,
 	// System). Always persisted regardless of forget_by_default.
@@ -157,7 +159,7 @@ Grant_Table :: struct {
 	machine_grant_count: int,
 	// Principal Device_Grant bindings persisted under the same keyed tag:
 	// PCI identity/location -> module BLAKE3 hash and firmware blob hashes.
-	device_grants:       rd.Device_Grant_Table,
+	device_grants: rd.Device_Grant_Table,
 }
 
 row_nickname :: proc "contextless" (row: ^Grant_Row) -> string {
@@ -171,6 +173,7 @@ table_find :: proc "contextless" (table: ^Grant_Table, nickname: string) -> ^Gra
 			return &row
 		}
 	}
+
 	return nil
 }
 
@@ -229,10 +232,10 @@ table_allow :: proc "contextless" (table: ^Grant_Table, nickname: string, hash: 
 		if table.count == ROW_CAPACITY {
 			return .Full
 		}
-		row = &table.rows[table.count]
+		row  = &table.rows[table.count]
 		row^ = {hash = hash}
 		row.nickname_length = copy(row.nickname[:], nickname)
-		table.count += 1
+		table.count        += 1
 	} else if row.hash != hash {
 		return .Other_File
 	} else if .Start_Policy in row.grants {
@@ -250,6 +253,7 @@ table_start_policy_row :: proc "contextless" (table: ^Grant_Table) -> ^Grant_Row
 			return &row
 		}
 	}
+
 	return nil
 }
 
@@ -279,10 +283,10 @@ table_start_policy_choose :: proc "contextless" (table: ^Grant_Table, nickname: 
 		before.grants -= {.Start_Policy}
 	}
 	if row == nil {
-		row = &table.rows[table.count]
+		row  = &table.rows[table.count]
 		row^ = {hash = hash}
 		row.nickname_length = copy(row.nickname[:], nickname)
-		table.count += 1
+		table.count        += 1
 	}
 	row.grants += {.Start_Policy}
 	// The choice is read at the next start only: a row that lasts until
@@ -376,11 +380,12 @@ table_persistence_set :: proc "contextless" (table: ^Grant_Table, nickname: stri
 
 // table_client_key_find gives the place of a client key in the table, or -1.
 table_client_key_find :: proc "contextless" (table: ^Grant_Table, key: [CLIENT_KEY_SIZE]u8) -> int {
-	for place in 0 ..< clamp(table.client_key_count, 0, CLIENT_KEY_CAPACITY) {
+	for place in 0..<clamp(table.client_key_count, 0, CLIENT_KEY_CAPACITY) {
 		if table.client_keys[place].key == key {
 			return place
 		}
 	}
+
 	return -1
 }
 
@@ -388,7 +393,7 @@ table_client_key_find :: proc "contextless" (table: ^Grant_Table, key: [CLIENT_K
 // allowed. If the table already holds the key, the new uses are merged into
 // its row. Invalid uses (empty, unknown bits, or Input without View) are
 // refused without changing the table.
-table_client_key_add :: proc "contextless" (table: ^Grant_Table, key: [CLIENT_KEY_SIZE]u8, uses: remote.Client_Uses = {.Calls}) -> Table_Problem {
+table_client_key_add :: proc "contextless" (table: ^Grant_Table, key: [CLIENT_KEY_SIZE]u8, uses: remote.Client_Uses = { .Calls }) -> Table_Problem {
 	if key == {} {
 		return .Zero_Key
 	}
@@ -416,11 +421,13 @@ table_client_key_remove :: proc "contextless" (table: ^Grant_Table, key: [CLIENT
 		return .Absent
 	}
 	count := clamp(table.client_key_count, 0, CLIENT_KEY_CAPACITY)
-	for index in place ..< count - 1 {
+
+	for index in place..<count - 1 {
 		table.client_keys[index] = table.client_keys[index + 1]
 	}
+
 	table.client_keys[count - 1] = {}
-	table.client_key_count = count - 1
+	table.client_key_count       = count - 1
 	return .None
 }
 
@@ -436,11 +443,13 @@ table_persisted_client_keys :: proc "contextless" (table: ^Grant_Table) -> int {
 // table_persisted_rows counts the rows that table_encode writes.
 table_persisted_rows :: proc "contextless" (table: ^Grant_Table) -> int {
 	count := 0
+
 	for &row in table.rows[:clamp(table.count, 0, ROW_CAPACITY)] {
 		if row_persists(table, &row) {
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -464,7 +473,7 @@ table_key_derive :: proc "contextless" (secret: ^[KEY_SIZE]u8, text: string) -> 
 		key  = secret^[:],
 	}
 	blake2.init(&context_of_the_hash, &configuration)
-	blake2.update(&context_of_the_hash, transmute([]u8)text)
+	blake2.update(&context_of_the_hash, transmute([]u8) text)
 	blake2.final(&context_of_the_hash, key[:])
 	return key
 }
@@ -509,7 +518,7 @@ table_read_decision :: proc "contextless" (absent: bool, problem: Table_File_Pro
 	if problem == .None {
 		return .Take
 	}
-	return key_new ? Read_Decision.Write_Over : Read_Decision.Keep
+	return key_new ?Read_Decision.Write_Over: Read_Decision.Keep
 }
 
 // row_persists says if a row is kept across a restart: its exception, else
@@ -604,23 +613,23 @@ Table_File_Problem :: enum u8 {
 // The sentence of each problem of a persisted table, for the log.
 @(rodata)
 table_problem_sentences := [Table_File_Problem]string {
-	.None                               = "",
-	.Wrong_Size                         = "the table does not have 5044 bytes",
-	.Older_Format                       = "the table has the size of a format of an older system (1008, 1136, 1168, 1968 or 2288 bytes), which this system does not read; no version of it can be restored to verify",
-	.Not_Authentic                      = "its tag does not verify under the key of the principal: another key wrote it, or a byte changed",
-	.Wrong_Magic                        = "the table does not start with DISKGRNT",
-	.Wrong_Format                       = "the table has another format number",
-	.Too_Many_Rows                      = "the table counts more than 16 rows",
-	.Bad_Setting                        = "the global setting of the table is not 0 or 1",
-	.Bad_Row                            = "a row has a nickname that no grant names, a hash of zero bytes, an unknown grant or persistence, the grant start_policy with another grant, or a byte that must be zero",
-	.Two_Rows                           = "two rows have one nickname",
-	.Two_Start_Policies                 = "two rows hold the grant start_policy",
-	.Start_Policy_Of_A_Named_Principal  = "the table of a named principal holds the grant start_policy, which only principal 0 gives",
-	.Bytes_After_Rows                   = "the table has bytes that are not zero after its last row",
-	.Bad_Client_Keys                    = "the client keys of remote in the table are more than 8, or one is zero bytes, or one comes two times, or its uses are refused, or a byte after the last key is not zero",
-	.Bad_Machine_Grants                 = "the machine grants exceed 16 rows, have a zero or repeated identifier, or unknown scopes",
+	.None = "",
+	.Wrong_Size = "the table does not have 5044 bytes",
+	.Older_Format = "the table has the size of a format of an older system (1008, 1136, 1168, 1968 or 2288 bytes), which this system does not read; no version of it can be restored to verify",
+	.Not_Authentic = "its tag does not verify under the key of the principal: another key wrote it, or a byte changed",
+	.Wrong_Magic = "the table does not start with DISKGRNT",
+	.Wrong_Format = "the table has another format number",
+	.Too_Many_Rows = "the table counts more than 16 rows",
+	.Bad_Setting = "the global setting of the table is not 0 or 1",
+	.Bad_Row = "a row has a nickname that no grant names, a hash of zero bytes, an unknown grant or persistence, the grant start_policy with another grant, or a byte that must be zero",
+	.Two_Rows = "two rows have one nickname",
+	.Two_Start_Policies = "two rows hold the grant start_policy",
+	.Start_Policy_Of_A_Named_Principal = "the table of a named principal holds the grant start_policy, which only principal 0 gives",
+	.Bytes_After_Rows = "the table has bytes that are not zero after its last row",
+	.Bad_Client_Keys = "the client keys of remote in the table are more than 8, or one is zero bytes, or one comes two times, or its uses are refused, or a byte after the last key is not zero",
+	.Bad_Machine_Grants = "the machine grants exceed 16 rows, have a zero or repeated identifier, or unknown scopes",
 	.Machine_Grant_Of_A_Named_Principal = "the table of a named principal holds a machine grant row, which only principal 0 holds",
-	.Bad_Device_Grants                  = "the device grants exceed 16 rows, have an invalid binding or hash, or trailing bytes",
+	.Bad_Device_Grants = "the device grants exceed 16 rows, have an invalid binding or hash, or trailing bytes",
 }
 
 // table_principal_problem checks a table that its tag verified against its
@@ -660,12 +669,13 @@ table_tag :: proc "contextless" (key: ^[KEY_SIZE]u8, bytes: ^[TABLE_SIZE]u8) -> 
 @(private)
 tags_equal :: proc "contextless" (first, second: [TAG_SIZE]u8) -> bool {
 	difference: u8
-	for index in 0 ..< TAG_SIZE {
+
+	for index in 0..<TAG_SIZE {
 		difference |= first[index] ~ second[index]
 	}
+
 	return difference == 0
 }
-
 
 // table_encode writes the persisted table, then its tag under the key.
 table_encode :: proc "contextless" (table: ^Grant_Table, key: ^[KEY_SIZE]u8, out: ^[TABLE_SIZE]u8) {
@@ -687,40 +697,47 @@ table_tag_put :: proc "contextless" (key: ^[KEY_SIZE]u8, out: ^[TABLE_SIZE]u8) {
 table_body_encode :: proc "contextless" (table: ^Grant_Table, out: ^[TABLE_SIZE]u8) {
 	out^ = {}
 	format_header.header_write(out^[:], .Disk_Grant_Table)
-	out^[TABLE_OFFSET_SETTING] = table.forget_by_default ? 1 : 0
+	out^[TABLE_OFFSET_SETTING] = table.forget_by_default ?1: 0
 	count := 0
+
 	for &row in table.rows[:clamp(table.count, 0, ROW_CAPACITY)] {
 		if !row_persists(table, &row) {
 			continue
 		}
-		place := out^[TABLE_HEADER_SIZE + count * ROW_SIZE:][:ROW_SIZE]
+		place  := out^[TABLE_HEADER_SIZE + count * ROW_SIZE:][:ROW_SIZE]
 		length := clamp(row.nickname_length, 0, NAME_LIMIT)
 		place[ROW_OFFSET_LENGTH] = u8(length)
 		copy(place[ROW_OFFSET_NICKNAME:][:length], row.nickname[:length])
 		copy(place[ROW_OFFSET_HASH:][:HASH_SIZE], row.hash[:])
-		place[ROW_OFFSET_GRANTS] = transmute(u8)row.grants
+		place[ROW_OFFSET_GRANTS]      = transmute(u8) row.grants
 		place[ROW_OFFSET_PERSISTENCE] = u8(row.persistence)
 		count += 1
 	}
+
 	out^[TABLE_OFFSET_COUNT] = u8(count)
-	client_key_count := table_persisted_client_keys(table)
-	for place in 0 ..< client_key_count {
+	client_key_count        := table_persisted_client_keys(table)
+
+	for place in 0..<client_key_count {
 		row_place := out^[TABLE_OFFSET_CLIENT_KEYS + place * CLIENT_KEY_ROW_SIZE:][:CLIENT_KEY_ROW_SIZE]
 		copy(row_place[CLIENT_KEY_ROW_OFFSET_KEY:][:CLIENT_KEY_SIZE], table.client_keys[place].key[:])
 		byte_order.write_u64_little_endian(row_place[CLIENT_KEY_ROW_OFFSET_USES:], 0, remote.client_uses_word(table.client_keys[place].uses))
 	}
+
 	out^[TABLE_OFFSET_CLIENT_KEY_COUNT] = u8(client_key_count)
 	machine_grant_count := clamp(table.machine_grant_count, 0, MACHINE_GRANT_CAPACITY)
-	for place in 0 ..< machine_grant_count {
+
+	for place in 0..<machine_grant_count {
 		row_place := out^[TABLE_OFFSET_MACHINE_GRANTS + place * MACHINE_GRANT_ROW_SIZE:][:MACHINE_GRANT_ROW_SIZE]
 		copy(row_place[MACHINE_GRANT_ROW_OFFSET_IDENTIFIER:][:MACHINE_GRANT_IDENTIFIER_SIZE], table.machine_grants[place].principal_identifier[:])
-		row_place[MACHINE_GRANT_ROW_OFFSET_SCOPES] = transmute(u8)table.machine_grants[place].scopes
+		row_place[MACHINE_GRANT_ROW_OFFSET_SCOPES] = transmute(u8) table.machine_grants[place].scopes
 	}
+
 	out^[TABLE_OFFSET_MACHINE_GRANT_COUNT] = u8(machine_grant_count)
 	device_grant_count := 0
 	if !table.forget_by_default {
 		device_grant_count = clamp(int(table.device_grants.count), 0, rd.DEVICE_GRANT_CAPACITY)
-		for place in 0 ..< device_grant_count {
+
+		for place in 0..<device_grant_count {
 			row_place := out^[TABLE_OFFSET_DEVICE_GRANTS + place * rd.DEVICE_GRANT_ENCODED_SIZE:][:rd.DEVICE_GRANT_ENCODED_SIZE]
 			_ = rd.device_grant_encode(&table.device_grants.grants[place], row_place)
 		}
@@ -780,14 +797,17 @@ table_body_decode :: proc "contextless" (kept: ^[TABLE_SIZE]u8) -> (table: Grant
 	if setting > 1 {
 		return {}, .Bad_Setting
 	}
+
 	for reserved_byte in kept[TABLE_OFFSET_DEVICE_GRANT_COUNT + 1:TABLE_HEADER_SIZE] {
 		if reserved_byte != 0 {
 			return {}, .Bad_Device_Grants
 		}
 	}
+
 	table.forget_by_default = setting == 1
-	for index in 0 ..< count {
-		place := kept[TABLE_HEADER_SIZE + index * ROW_SIZE:][:ROW_SIZE]
+
+	for index in 0..<count {
+		place  := kept[TABLE_HEADER_SIZE + index * ROW_SIZE:][:ROW_SIZE]
 		length := int(place[ROW_OFFSET_LENGTH])
 		if length > NAME_LIMIT {
 			return {}, .Bad_Row
@@ -796,24 +816,27 @@ table_body_decode :: proc "contextless" (kept: ^[TABLE_SIZE]u8) -> (table: Grant
 		if problem_of_the_name, _ := nickname_grant_problem(nickname); problem_of_the_name != .None {
 			return {}, .Bad_Row
 		}
+
 		for after in place[ROW_OFFSET_NICKNAME + length:ROW_OFFSET_HASH] {
 			if after != 0 {
 				return {}, .Bad_Row
 			}
 		}
+
 		for after in place[ROW_OFFSET_PERSISTENCE + 1:] {
 			if after != 0 {
 				return {}, .Bad_Row
 			}
 		}
-		grants := place[ROW_OFFSET_GRANTS]
-		known_grants := transmute(u8)Disk_Grants{.Store, .Start_Policy}
+
+		grants       := place[ROW_OFFSET_GRANTS]
+		known_grants := transmute(u8) Disk_Grants {.Store, .Start_Policy}
 		persistence, persistence_known := enum_word.member_of_word(Persistence, u64(place[ROW_OFFSET_PERSISTENCE]))
 		if grants & ~known_grants != 0 || !persistence_known {
 			return {}, .Bad_Row
 		}
 		// A start policy holds its one start grant and nothing else.
-		start_policy_grant := transmute(u8)Disk_Grants{.Start_Policy}
+		start_policy_grant := transmute(u8) Disk_Grants {.Start_Policy}
 		if grants & start_policy_grant != 0 && grants != start_policy_grant {
 			return {}, .Bad_Row
 		}
@@ -829,66 +852,77 @@ table_body_decode :: proc "contextless" (kept: ^[TABLE_SIZE]u8) -> (table: Grant
 			return {}, .Two_Rows
 		}
 		row.nickname_length = copy(row.nickname[:], nickname)
-		row.grants = transmute(Disk_Grants)grants
+		row.grants      = transmute(Disk_Grants) grants
 		row.persistence = persistence
-		table.count = index + 1
+		table.count     = index + 1
 	}
+
 	for after in kept[TABLE_HEADER_SIZE + count * ROW_SIZE:TABLE_OFFSET_CLIENT_KEYS] {
 		if after != 0 {
 			return {}, .Bytes_After_Rows
 		}
 	}
+
 	client_key_count := int(kept[TABLE_OFFSET_CLIENT_KEY_COUNT])
 	if client_key_count > CLIENT_KEY_CAPACITY {
 		return {}, .Bad_Client_Keys
 	}
-	for place in 0 ..< client_key_count {
+
+	for place in 0..<client_key_count {
 		row_place := kept[TABLE_OFFSET_CLIENT_KEYS + place * CLIENT_KEY_ROW_SIZE:][:CLIENT_KEY_ROW_SIZE]
 		client_key: [CLIENT_KEY_SIZE]u8
 		copy(client_key[:], row_place[CLIENT_KEY_ROW_OFFSET_KEY:][:CLIENT_KEY_SIZE])
-		uses_word := byte_order.read_u64_little_endian(row_place[CLIENT_KEY_ROW_OFFSET_USES:], 0)
+		uses_word     := byte_order.read_u64_little_endian(row_place[CLIENT_KEY_ROW_OFFSET_USES:], 0)
 		uses, uses_ok := remote.client_uses_of_word(uses_word)
-		if client_key == ([CLIENT_KEY_SIZE]u8{}) || !uses_ok || table_client_key_find(&table, client_key) >= 0 {
+		if client_key == ([CLIENT_KEY_SIZE]u8 {}) || !uses_ok || table_client_key_find(&table, client_key) >= 0 {
 			return {}, .Bad_Client_Keys
 		}
 		table.client_keys[place] = {key = client_key, uses = uses}
-		table.client_key_count = place + 1
+		table.client_key_count   = place + 1
 	}
+
 	for after in kept[TABLE_OFFSET_CLIENT_KEYS + client_key_count * CLIENT_KEY_ROW_SIZE:TABLE_OFFSET_MACHINE_GRANTS] {
 		if after != 0 {
 			return {}, .Bad_Client_Keys
 		}
 	}
+
 	machine_grant_count := int(kept[TABLE_OFFSET_MACHINE_GRANT_COUNT])
 	if machine_grant_count > MACHINE_GRANT_CAPACITY {
 		return {}, .Bad_Machine_Grants
 	}
-	for place in 0 ..< machine_grant_count {
+
+	for place in 0..<machine_grant_count {
 		row_place := kept[TABLE_OFFSET_MACHINE_GRANTS + place * MACHINE_GRANT_ROW_SIZE:][:MACHINE_GRANT_ROW_SIZE]
 		identifier: [MACHINE_GRANT_IDENTIFIER_SIZE]u8
 		copy(identifier[:], row_place[MACHINE_GRANT_ROW_OFFSET_IDENTIFIER:][:MACHINE_GRANT_IDENTIFIER_SIZE])
 		scopes, scopes_ok := machine_scopes_from_word(u64(row_place[MACHINE_GRANT_ROW_OFFSET_SCOPES]))
-		if identifier == ([MACHINE_GRANT_IDENTIFIER_SIZE]u8{}) || !scopes_ok || table_machine_grant_find(&table, identifier) >= 0 {
+		if identifier == ([MACHINE_GRANT_IDENTIFIER_SIZE]u8 {}) || !scopes_ok || table_machine_grant_find(&table, identifier) >= 0 {
 			return {}, .Bad_Machine_Grants
 		}
+
 		for pad in row_place[MACHINE_GRANT_ROW_OFFSET_SCOPES + 1:] {
 			if pad != 0 {
 				return {}, .Bad_Machine_Grants
 			}
 		}
+
 		table.machine_grants[place] = {principal_identifier = identifier, scopes = scopes}
-		table.machine_grant_count = place + 1
+		table.machine_grant_count   = place + 1
 	}
+
 	for after in kept[TABLE_OFFSET_MACHINE_GRANTS + machine_grant_count * MACHINE_GRANT_ROW_SIZE:TABLE_OFFSET_DEVICE_GRANTS] {
 		if after != 0 {
 			return {}, .Bad_Machine_Grants
 		}
 	}
+
 	device_grant_count := int(kept[TABLE_OFFSET_DEVICE_GRANT_COUNT])
 	if device_grant_count > rd.DEVICE_GRANT_CAPACITY {
 		return {}, .Bad_Device_Grants
 	}
-	for place in 0 ..< device_grant_count {
+
+	for place in 0..<device_grant_count {
 		row_place := kept[TABLE_OFFSET_DEVICE_GRANTS + place * rd.DEVICE_GRANT_ENCODED_SIZE:][:rd.DEVICE_GRANT_ENCODED_SIZE]
 		grant := rd.device_grant_decode(row_place) or {
 			return {}, .Bad_Device_Grants
@@ -897,10 +931,12 @@ table_body_decode :: proc "contextless" (kept: ^[TABLE_SIZE]u8) -> (table: Grant
 			return {}, .Bad_Device_Grants
 		}
 	}
+
 	for after in kept[TABLE_OFFSET_DEVICE_GRANTS + device_grant_count * rd.DEVICE_GRANT_ENCODED_SIZE:TABLE_OFFSET_TAG] {
 		if after != 0 {
 			return {}, .Bad_Device_Grants
 		}
 	}
+
 	return table, .None
 }

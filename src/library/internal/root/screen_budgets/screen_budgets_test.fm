@@ -40,7 +40,7 @@ a_third_growth_waits_for_a_place :: proc(t: ^testing.T) {
 @(test)
 a_release_counts_until_the_budget_drains :: proc(t: ^testing.T) {
 	table: Table
-	first := grow_take(&table, 5, 7200, 7, 10801, 1000)
+	first      := grow_take(&table, 5, 7200, 7, 10801, 1000)
 	handle, ok := release(&table, .Compositor, first)
 	testing.expect(t, ok && handle == 5)
 	_, again := release(&table, .Compositor, first)
@@ -61,7 +61,7 @@ a_release_counts_until_the_budget_drains :: proc(t: ^testing.T) {
 	testing.expect(t, count == 2 && pages == 14400)
 	// A share that pays one extra budget beside the start budget refuses
 	// the pages that the undrained ones hold.
-	facts := memory_screen.Grow_Facts{from_service = true, screen_of_memory = true, width = 2560, height = 1440, compositor_extras = 1, compositor_paid = 23820 + 7200, service_paid = 6800, share = 23820 + 7200}
+	facts         := memory_screen.Grow_Facts {from_service = true, screen_of_memory = true, width = 2560, height = 1440, compositor_extras = 1, compositor_paid = 23820 + 7200, service_paid = 6800, share = 23820 + 7200}
 	refusal, _, _ := memory_screen.screen_budget_grow_decide(facts)
 	testing.expect_value(t, refusal, memory_screen.Grow_Refusal.Past_Compositor_Share)
 	// All the pages back: the place frees, and a handle that is not
@@ -80,14 +80,16 @@ a_release_counts_until_the_budget_drains :: proc(t: ^testing.T) {
 @(test)
 a_release_names_its_growth :: proc(t: ^testing.T) {
 	table: Table
-	first := grow_take(&table, 5, 10, 7, 10, 1000)
+	first  := grow_take(&table, 5, 10, 7, 10, 1000)
 	second := grow_take(&table, 9, 20, 11, 20, 3000)
 	release(&table, .Service, first)
 	before := table
+
 	for growth in (u64.[0, second + 1, max(u64)]) {
 		_, ok := release(&table, .Compositor, growth)
 		testing.expect(t, !ok, "the release of growth %d was taken")
 	}
+
 	testing.expect(t, table == before)
 	handle, ok := release(&table, .Compositor, second)
 	testing.expect(t, ok && handle == 9)
@@ -119,7 +121,7 @@ a_stop_in_the_middle_of_a_replacement_gives_both_handles :: proc(t: ^testing.T) 
 @(test)
 a_growth_that_did_not_reach_the_compositor_is_undone :: proc(t: ^testing.T) {
 	table: Table
-	first := grow_take(&table, 5, 10, 7, 10, 1000)
+	first  := grow_take(&table, 5, 10, 7, 10, 1000)
 	second := grow_take(&table, 9, 20, 11, 20, 3000)
 	release(&table, .Service, first)
 	before := table
@@ -138,7 +140,7 @@ a_growth_that_did_not_reach_the_compositor_is_undone :: proc(t: ^testing.T) {
 // is refused.
 @(test)
 the_number_of_a_growth_never_wraps :: proc(t: ^testing.T) {
-	table := Table{last_growth = max(u64) - 1}
+	table := Table {last_growth = max(u64) - 1}
 	testing.expect_value(t, grow_take(&table, 5, 1, 7, 1, 1000), max(u64))
 	before := table
 	testing.expect_value(t, grow_take(&table, 9, 1, 11, 1, 3000), 0)
@@ -149,11 +151,11 @@ the_number_of_a_growth_never_wraps :: proc(t: ^testing.T) {
 // gives the compositor nothing; a refused give of the compositor takes
 // back the handle of the sender; both pass with nothing taken back.
 Give_Trial :: struct {
-	refused:    Side,
-	refuses:    bool,
-	given:            [2]Side,
-	given_count:      int,
-	taken_back:       [2]Side,
+	refused:     Side,
+	refuses:     bool,
+	given:       [2]Side,
+	given_count: int,
+	taken_back:  [2]Side,
 	taken_back_count: int,
 }
 give_trial: ^Give_Trial
@@ -168,6 +170,7 @@ the_sender_is_given_first_and_taken_back_on_a_refusal :: proc(t: ^testing.T) {
 		give_trial.given_count += 1
 		return true
 	}
+
 	take_back :: proc "contextless" (side: Side) {
 		give_trial.taken_back[give_trial.taken_back_count] = side
 		give_trial.taken_back_count += 1
@@ -192,9 +195,11 @@ the_sender_is_given_first_and_taken_back_on_a_refusal :: proc(t: ^testing.T) {
 @(test)
 the_refused_lines_are_bounded_each_second :: proc(t: ^testing.T) {
 	bound: Line_Bound
-	for _ in 0 ..< REFUSED_LINES_PER_SECOND {
+
+	for _ in 0..<REFUSED_LINES_PER_SECOND {
 		testing.expect(t, line_allowed(&bound, 5000))
 	}
+
 	testing.expect(t, !line_allowed(&bound, 5999), "a line past the bound of the second was written")
 	testing.expect(t, line_allowed(&bound, 6000))
 	testing.expect(t, line_allowed(&bound, 0))

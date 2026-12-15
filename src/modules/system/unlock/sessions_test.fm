@@ -19,7 +19,7 @@ sessions = [
 ]
 `
 	reg: Session_Registry
-	count := sessions_parse(transmute([]u8)raw, &reg)
+	count := sessions_parse(transmute([]u8) raw, &reg)
 	testing.expect_value(t, count, 3)
 	testing.expect_value(t, reg.count, 3)
 	testing.expect_value(t, reg.selected, 0)
@@ -47,12 +47,12 @@ sessions_parse_rejects_legacy_tsv_and_bad_syntax :: proc(t: ^testing.T) {
 	reg: Session_Registry
 	// Legacy TSV format must be rejected (zero backward-compatibility fallback).
 	tsv := "i3\ti3 Tiling\ttiling\nfloating\tModus Desktop\tfloating\n"
-	testing.expect_value(t, sessions_parse(transmute([]u8)tsv, &reg), 0)
+	testing.expect_value(t, sessions_parse(transmute([]u8) tsv, &reg), 0)
 	testing.expect_value(t, reg.count, 0)
 
 	// Unterminated list must return 0 and clear reg.
 	truncated := `sessions = [ { id = "i3", label = "i3 Tiling", compositor = "compositor", mode = "tiling" }`
-	testing.expect_value(t, sessions_parse(transmute([]u8)truncated, &reg), 0)
+	testing.expect_value(t, sessions_parse(transmute([]u8) truncated, &reg), 0)
 	testing.expect_value(t, reg.count, 0)
 }
 
@@ -84,28 +84,32 @@ sessions_default_fallback_and_cycling :: proc(t: ^testing.T) {
 @(test)
 unlock_choices_fit :: proc(t: ^testing.T) {
 	widths := int.[64, 80, 72]
-	empty := account_row(widths[:], len(widths), 0)
+	empty  := account_row(widths[:], len(widths), 0)
 	testing.expect(t, empty.count == 0)
 	room := 64 + 80 + 72 + 2 * ACCOUNT_GAP
-	for selected in 0 ..< len(widths) {
+
+	for selected in 0..<len(widths) {
 		row := account_row(widths[:], selected, room - 1)
 		testing.expect(t, row.compact && row.count == 3)
 		testing.expect(t, (row.first + 1) % len(widths) == selected)
 	}
+
 	full := account_row(widths[:], 2, room)
 	testing.expect(t, !full.compact && full.first == 0 && full.count == len(widths))
 
 	many := int.[204, 204, 204, 204, 204, 204, 204, 204]
-	for selected in 0 ..< len(many) {
+
+	for selected in 0..<len(many) {
 		row := account_row(many[:], selected, 468)
 		testing.expect(t, row.compact && (row.first + 1) % len(many) == selected)
 		testing.expect(t, (row.first + 2) % len(many) == (selected + 1) % len(many))
 	}
 
 	below, bar := 166, 292
-	for count in 1 ..= SESSION_CAPACITY {
+
+	for count in 1..=SESSION_CAPACITY {
 		height := count * 26 + 2
-		top := session_panel_top(below, bar, height)
+		top    := session_panel_top(below, bar, height)
 		testing.expect(t, top >= 0 && top + height <= bar - 4)
 		if below + height <= bar - 4 do testing.expect(t, top == below)
 	}
@@ -141,8 +145,8 @@ diskless_session_input :: proc(t: ^testing.T) {
 	testing.expect_value(t, sessions_current_mode(&sessions), Session_Mode.I3)
 	key_run(nil, {character = '\n'})
 	testing.expect(t, mode == .Done)
-	mode = .Wifi
-	typed_count = copy(typed[:], transmute([]u8)"password")
+	mode        = .Wifi
+	typed_count = copy(typed[:], transmute([]u8) "password")
 	enter(nil)
 	testing.expect(t, mode == .Machine_Session && typed_count == 8)
 	erase(typed[:])

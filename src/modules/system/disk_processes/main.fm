@@ -32,7 +32,7 @@ rd :: #import "modus:contract/root_delegation"
 
 // Status record returned by the status() export.
 Disk_Processes_Status :: struct {
-	loads:            i64,
+	loads: i64,
 	starts_requested: i64,
 	refusals:         i64,
 	commands_refused: i64,
@@ -64,8 +64,8 @@ list_names: [dpc.LIST_NAME_BYTES]u8
 machine_rows: [dpc.LIST_PAGE_ROWS]dpc.List_Row
 
 @(private = "file")
-fail :: proc "contextless" (text: string) -> ! {
-	system.log_fact(.Error, Service_Failed{failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
+fail :: proc "contextless" (text: string) -> !{
+	system.log_fact(.Error, Service_Failed {failure = value_kinds.text_field(text, FAILURE_FIELD_BYTES)})
 	system.stop(.Failed)
 }
 
@@ -77,7 +77,7 @@ status :: proc "c" (result: ^Disk_Processes_Status, error: ^errors.Error_Record)
 		return outcome
 	}
 	result^ = {
-		loads            = i64(machine.counters.loads),
+		loads = i64(machine.counters.loads),
 		starts_requested = i64(machine.counters.starts_requested),
 		refusals         = i64(machine.counters.refusals),
 		commands_refused = i64(machine.counters.commands_refused),
@@ -95,7 +95,8 @@ imports_walk :: proc "contextless" (file: []u8, walked: ^dpc.Machine) {
 	if module.validate(file) != .None {
 		return
 	}
-	for number in 1 ..< module.count(file, .Imports) {
+
+	for number in 1..<module.count(file, .Imports) {
 		record, _ := module.record(file, .Imports, number, module.Import)
 		dpc.want_import(walked, record.hash)
 	}
@@ -128,14 +129,15 @@ load_release :: proc "contextless" () {
 		if client.region != nil {
 			system.memory_unmap(raw_data(client.region))
 		}
-		for handle in ([3]system.Handle{client.ring_memory, client.region_memory, client.service}) {
+
+		for handle in ([3]system.Handle { client.ring_memory, client.region_memory, client.service }) {
 			if handle != 0 {
 				system.close(handle)
 			}
 		}
 	}
-	client = {}
-	client_open = false
+	client       = {}
+	client_open  = false
 	call_waiting = false
 }
 
@@ -143,7 +145,7 @@ load_release :: proc "contextless" () {
 event_send :: proc "contextless" (event: rd.Disk_Load_Event, tag: u32) {
 	report := machine.report
 	intrinsics.mem_copy_non_overlapping(&region[rd.EVENT_REPORT_OFFSET], &report, size_of(rd.Event_Report))
-	if !system.send(&core_ring.completions, ring.Record{kind = u32(event), tag = tag}) {
+	if !system.send(&core_ring.completions, ring.Record { kind = u32(event), tag = tag }) {
 		// The core reads one event for each command: a full ring is a
 		// fault of the core, and the load ends with no event.
 		dpc.cancel(&machine)
@@ -156,6 +158,7 @@ event_send :: proc "contextless" (event: rd.Disk_Load_Event, tag: u32) {
 @(private = "file")
 perform :: proc "contextless" (first: dpc.Action) {
 	action := first
+
 	for {
 		switch action.kind {
 		case .Wait_Command:
@@ -163,40 +166,40 @@ perform :: proc "contextless" (first: dpc.Action) {
 		case .Ask_Size, .Ask_Read, .Ask_List, .Ask_Store_Set_Size, .Ask_Store_Write_Range, .Ask_Store_Commit:
 			arguments = {}
 			arguments[0].integer = u64(storage.ROOT)
-			arguments[1].text = transmute([]u8)action.name
-			argument_count = 2
+			arguments[1].text    = transmute([]u8) action.name
+			argument_count       = 2
 			export := "size"
 			switch action.kind {
 			case .Wait_Command, .Send_Event, .Ask_Cache_Frame, .Ask_Size:
 			case .Ask_Read:
 				export = "read_range"
 				arguments[2].integer = action.offset
-				argument_count = 3
+				argument_count       = 3
 			case .Ask_List:
 				export = "list"
 				// The name after which the page starts, in the memory of the
 				// machine: an empty name of the first page is still a range.
-				arguments[1].text = machine.after[:machine.after_length]
+				arguments[1].text  = machine.after[:machine.after_length]
 				arguments[2].table = {records = ([^]u8)(&list_rows)[:size_of(list_rows)], count = 0}
 				arguments[3].table = {records = list_names[:], count = 0}
-				argument_count = 4
+				argument_count     = 4
 			case .Ask_Store_Set_Size:
 				export = "set_size"
 				arguments[2].integer = action.size
-				argument_count = 3
+				argument_count       = 3
 			case .Ask_Store_Write_Range:
 				export = "write_range"
 				arguments[2].integer = action.offset
-				arguments[3].text = action.data
-				argument_count = 4
+				arguments[3].text    = action.data
+				argument_count       = 4
 			case .Ask_Store_Commit:
-				export = "commit"
+				export         = "commit"
 				argument_count = 2
 			}
 			call_status: storage_status.Status
 			sent, call_status = storage.call_send(&client, export, arguments[:argument_count])
 			if call_status != .Ok {
-				action = dpc.call_failed(&machine, machine.kind == .Script_Fonts_Store ? .Store_Write_Failed : .Call_Not_Taken)
+				action = dpc.call_failed(&machine, machine.kind == .Script_Fonts_Store ? .Store_Write_Failed: .Call_Not_Taken)
 				continue
 			}
 			call_waiting = true
@@ -220,7 +223,7 @@ perform :: proc "contextless" (first: dpc.Action) {
 			case .Ready, .Refused, .Command_Refused:
 				load_release()
 			case .None, .Memory_Wanted, .Module_Filled, .Scan_Started, .Import_Found, .Candidate_Dropped, .Cancelled:
-			// The load goes on: the core answers this event with a command.
+				// The load goes on: the core answers this event with a command.
 			}
 			return
 		}
@@ -252,14 +255,16 @@ answer_poll :: proc "contextless" () {
 		answer = {kind = .Value, value = value, text = text}
 		if machine.stage == .List {
 			count := int(min(value, dpc.LIST_PAGE_ROWS))
+
 			for &item, index in list_rows[:count] {
 				class := dpc.Entry_Class.Unknown
 				if kind, known := storage.entry_kind_of_word(item.kind); known {
-					class = kind == .Object ? .Object : .Other
+					class = kind == .Object ? .Object: .Other
 				}
 				machine_rows[index] = {name_offset = item.name_offset, name_count = item.name_count, class = class, size = item.size}
 			}
-			answer.rows = machine_rows[:count]
+
+			answer.rows  = machine_rows[:count]
 			answer.names = list_names[:]
 		}
 	}
@@ -279,7 +284,7 @@ handle_proof :: proc "contextless" (handle: u64, kind: op.Object_Kind, needed: s
 handle_command :: proc "contextless" (command: ring.Record) {
 	parsed, known := rd.disk_load_command_of_word(command.kind)
 	if !known || parsed != .Load && command.tag != load_tag {
-		system.log_fact(.Warning, Command_Refused{command_kind = u64(command.kind)})
+		system.log_fact(.Warning, Command_Refused {command_kind = u64(command.kind)})
 		machine.report = {}
 		event_send(.Command_Refused, command.tag)
 		return
@@ -296,7 +301,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			valid := handle_proof(command.values[0], .Memory, {.Read, .Write}) && handle_proof(command.values[1], .Memory, {.Read, .Write})
 			if !valid || !cache_fetch_open(system.Handle(command.values[0]), system.Handle(command.values[1]), copied_request.cache_server_key) {
 				if !cache_fetch.net_open {
-					for index in 0 ..< 2 {
+					for index in 0..<2 {
 						word := command.values[index]
 						if handle_proof(word, .Memory, {}) {
 							system.close(system.Handle(word))
@@ -321,7 +326,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 				}
 			}
 			if client_open {
-				lent_memory = system.Handle(command.values[3])
+				lent_memory         = system.Handle(command.values[3])
 				pages, size_status := system.memory_size(lent_memory)
 				address: rawptr
 				map_status := size_status
@@ -331,18 +336,19 @@ handle_command :: proc "contextless" (command: ring.Record) {
 				}
 				if map_status == .Succeeded {
 					lent_address = address
-					action = dpc.store_memory_given(&machine, ([^]u8)(address)[:pages * system.PAGE_SIZE])
+					action       = dpc.store_memory_given(&machine, ([^]u8)(address)[:pages * system.PAGE_SIZE])
 				} else {
 					action = dpc.call_failed(&machine, .Not_Mapped)
 				}
 			} else {
-				for index in 0 ..< 4 {
+				for index in 0..<4 {
 					word := command.values[index]
-					kind := index == 0 ? op.Object_Kind.Process : op.Object_Kind.Memory
+					kind := index == 0 ?op.Object_Kind.Process: op.Object_Kind.Memory
 					if handle_proof(word, kind, {}) {
 						system.close(system.Handle(word))
 					}
 				}
+
 				action = dpc.call_failed(&machine, .Not_Mapped)
 			}
 			perform(action)
@@ -364,9 +370,9 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		if !client_open {
 			// The handles that came through the ring and that no connection
 			// holds are closed here: a refusal keeps none of them.
-			for index in 0 ..< 3 {
+			for index in 0..<3 {
 				word := command.values[index]
-				kind := index == 0 ? op.Object_Kind.Process : op.Object_Kind.Memory
+				kind := index == 0 ?op.Object_Kind.Process: op.Object_Kind.Memory
 				if handle_proof(word, kind, {}) {
 					system.close(system.Handle(word))
 				}
@@ -374,12 +380,12 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		}
 		perform(action)
 	case .Memory_Lent:
-		if !handle_proof(command.values[0], .Memory, {.Read, .Write}) {
+		if !handle_proof(command.values[0], .Memory, { .Read, .Write }) {
 			perform(dpc.command_refused(&machine))
 			return
 		}
 		lent_release()
-		lent_memory = system.Handle(command.values[0])
+		lent_memory         = system.Handle(command.values[0])
 		pages, size_status := system.memory_size(lent_memory)
 		address: rawptr
 		map_status := size_status
@@ -412,13 +418,13 @@ handle_command :: proc "contextless" (command: ring.Record) {
 // entry opens the ring of the core, the transfer region and the boot
 // image, then serves the loads.
 @(export, link_name = "entry")
-entry :: proc "c" (ctx: ^system.Context) -> ! {
+entry :: proc "c" (ctx: ^system.Context) -> !{
 	core_ring_memory = ctx.handles[rd.DISK_PROCESSES_RING_SLOT]
 	open_status: call_outcome.Call_Outcome
 	if core_ring, open_status = system.ring_open(core_ring_memory, receive_handles = true); open_status != .Succeeded {
 		fail("no ring of the core")
 	}
-	region_memory := ctx.handles[rd.DISK_PROCESSES_REGION_SLOT]
+	region_memory      := ctx.handles[rd.DISK_PROCESSES_REGION_SLOT]
 	pages, size_status := system.memory_size(region_memory)
 	if size_status != .Succeeded || pages < rd.DISK_PROCESSES_REGION_PAGES {
 		fail("the transfer region is smaller than its two pages")
@@ -427,9 +433,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if region_status != .Succeeded {
 		fail("the transfer region does not map")
 	}
-	region = ([^]u8)(region_address)[:rd.DISK_PROCESSES_REGION_PAGES * system.PAGE_SIZE]
+	region        = ([^]u8)(region_address)[:rd.DISK_PROCESSES_REGION_PAGES * system.PAGE_SIZE]
 	image_memory := ctx.handles[rd.DISK_PROCESSES_IMAGE_SLOT]
-	image_size := ctx.values[rd.DISK_PROCESSES_VALUE_IMAGE_SIZE]
+	image_size   := ctx.values[rd.DISK_PROCESSES_VALUE_IMAGE_SIZE]
 	image_kind, image_rights, _ := system.handle_state(image_memory)
 	if image_kind != .Memory || .Write in image_rights || image_size == 0 {
 		fail("no boot image that reads only")
@@ -442,18 +448,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	dpc.machine_init(&machine, {image_holds = image_holds, imports_walk = imports_walk})
 	cache_fetch_crypto_init(ctx)
-	system.log_fact(.Info, Service_Ready{})
+	system.log_fact(.Info, Service_Ready {})
 
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
 	system.ready()
+
 	for {
-		wait := system.wait_begin()
+		wait     := system.wait_begin()
 		answered := false
+
 		for command in system.receive(&core_ring.commands) {
 			handle_command(command)
 			answered = true
 		}
+
 		answer_poll()
 		if answered || ring.count(&core_ring.completions) > 0 {
 			system.wake_reader(&core_ring.completions)

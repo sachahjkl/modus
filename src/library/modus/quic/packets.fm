@@ -46,13 +46,13 @@ DATAGRAM_LIMIT :: 2048
 // type bits of the first byte (RFC 9000, section 17.2). The other three are not values of the wire:
 // the reader gives them for the headers that have no type bits.
 Packet_Type :: enum u8 {
-	Initial             = 0, // The first packets of a connection, with a token and the start of the TLS handshake (RFC 9000, section 17.2.2). Their keys come from a connection identifier (`initial_keys`).
-	Zero_Rtt            = 1, // A packet of early data (RFC 9000, section 17.2.3). Its header is read; this library has no 0-RTT keys, so it never opens one.
-	Handshake           = 2, // A packet with the rest of the TLS handshake, under the handshake keys (RFC 9000, section 17.2.4).
-	Retry               = 3, // A packet of a server with a retry token and an integrity tag, with no packet number and no payload (RFC 9000, section 17.2.5). `retry_integrity_check` checks it; no key opens it.
+	Initial   = 0, // The first packets of a connection, with a token and the start of the TLS handshake (RFC 9000, section 17.2.2). Their keys come from a connection identifier (`initial_keys`).
+	Zero_Rtt  = 1, // A packet of early data (RFC 9000, section 17.2.3). Its header is read; this library has no 0-RTT keys, so it never opens one.
+	Handshake = 2, // A packet with the rest of the TLS handshake, under the handshake keys (RFC 9000, section 17.2.4).
+	Retry     = 3, // A packet of a server with a retry token and an integrity tag, with no packet number and no payload (RFC 9000, section 17.2.5). `retry_integrity_check` checks it; no key opens it.
 	Version_Negotiation = 4, // A long header with the version 0 (RFC 9000, section 17.2.1). Only its connection identifiers are read; it has no packet number and no protection.
 	Unknown_Version     = 5, // A long header with a version that this library does not speak: its connection identifiers are read, for a Version Negotiation answer, and nothing after them.
-	One_Rtt             = 6, // A short header (RFC 9000, section 17.3): a packet of the Application level. It is the last packet of its datagram.
+	One_Rtt = 6, // A short header (RFC 9000, section 17.3): a packet of the Application level. It is the last packet of its datagram.
 }
 
 // The fields of one packet header, as `header_read` found them in the private copy of a datagram.
@@ -66,15 +66,15 @@ Packet_Type :: enum u8 {
 // Each offset is checked: a record that `header_read` gave with true never names a byte past the
 // datagram that it read.
 Packet_Header :: struct {
-	type:                             Packet_Type, // The type of the packet.
-	version:                          u32, // The 4 bytes of the Version field of a long header. 0 for a short header, which has no such field, and for a Version Negotiation packet.
-	start:                            int, // The offset of the first byte of this packet in the datagram.
-	destination_connection_id:        Connection_Identifier, // The Destination Connection ID: the identifier by which the receiver finds its connection. For a short header, of the length that the caller of `header_read` gave.
-	source_connection_id:             Connection_Identifier, // The Source Connection ID of a long header: the identifier that the sender asks the receiver to use for it. Empty for a short header, which has no such field.
-	token_offset:                     int, // The offset of the token: the Token field of an Initial packet, or the Retry Token of a Retry packet. 0 for each other type.
-	token_length:                     int, // The bytes of the token. An Initial packet can have 0; a Retry packet never has 0.
-	packet_number_offset:             int, // The offset of the first byte of the packet number, still protected. 0 for a packet with no packet number: Retry, Version Negotiation, an unknown version.
-	end:                              int, // The offset of the byte after this packet: the next packet of the datagram starts there. For a short header, a Retry, a Version Negotiation packet and an unknown version it is the end of the datagram.
+	type:    Packet_Type, // The type of the packet.
+	version: u32, // The 4 bytes of the Version field of a long header. 0 for a short header, which has no such field, and for a Version Negotiation packet.
+	start:   int, // The offset of the first byte of this packet in the datagram.
+	destination_connection_id: Connection_Identifier, // The Destination Connection ID: the identifier by which the receiver finds its connection. For a short header, of the length that the caller of `header_read` gave.
+	source_connection_id:      Connection_Identifier, // The Source Connection ID of a long header: the identifier that the sender asks the receiver to use for it. Empty for a short header, which has no such field.
+	token_offset:         int, // The offset of the token: the Token field of an Initial packet, or the Retry Token of a Retry packet. 0 for each other type.
+	token_length:         int, // The bytes of the token. An Initial packet can have 0; a Retry packet never has 0.
+	packet_number_offset: int, // The offset of the first byte of the packet number, still protected. 0 for a packet with no packet number: Retry, Version Negotiation, an unknown version.
+	end: int, // The offset of the byte after this packet: the next packet of the datagram starts there. For a short header, a Retry, a Version Negotiation packet and an unknown version it is the end of the datagram.
 }
 
 // datagram_take copies a datagram that came from the network into private memory of the caller, once, and gives the copy.
@@ -161,7 +161,7 @@ header_read :: proc "contextless" (datagram: []u8, start: int, short_destination
 	if start < 0 || start >= len(datagram) {
 		return fail_at(error, .Too_Small, 1, start, start + 1, len(datagram))
 	}
-	first := datagram[start]
+	first    := datagram[start]
 	position := start + 1
 	if first & LONG_HEADER_FORM == 0 {
 		// A short header: the fixed bit, the Destination Connection ID of the
@@ -178,7 +178,7 @@ header_read :: proc "contextless" (datagram: []u8, start: int, short_destination
 		header.type = .One_Rtt
 		// The length is at most CONNECTION_ID_LIMIT: checked above.
 		header.destination_connection_id, _ = connection_identifier_make(datagram[position:][:short_destination_length])
-		header.packet_number_offset = position + short_destination_length
+		header.packet_number_offset         = position + short_destination_length
 		header.end = len(datagram)
 		return sample_fits(header, error)
 	}
@@ -188,8 +188,9 @@ header_read :: proc "contextless" (datagram: []u8, start: int, short_destination
 		return fail_at(error, .Too_Small, 1, position, position + 5, len(datagram))
 	}
 	header.version = byte_order.read_u32_big_endian(datagram, position)
-	position += 4
-	for identifier in 0 ..< 2 {
+	position      += 4
+
+	for identifier in 0..<2 {
 		if position >= len(datagram) {
 			return fail_at(error, .Too_Small, 1, position, position + 1, len(datagram))
 		}
@@ -212,16 +213,17 @@ header_read :: proc "contextless" (datagram: []u8, start: int, short_destination
 		}
 		position += length
 	}
+
 	switch header.version {
 	case 0:
 		// Version Negotiation fills its datagram; its fixed bit has no meaning.
 		header.type = .Version_Negotiation
-		header.end = len(datagram)
+		header.end  = len(datagram)
 		return true
 	case QUIC_VERSION_1:
 	case:
 		header.type = .Unknown_Version
-		header.end = len(datagram)
+		header.end  = len(datagram)
 		return true
 	}
 	if first & FIXED_BIT == 0 {
@@ -229,8 +231,8 @@ header_read :: proc "contextless" (datagram: []u8, start: int, short_destination
 	}
 	// The two bits of the type of a long header name each of the four
 	// types (RFC 9000, section 17.2): their place picks the member.
-	long_header_types := [4]Packet_Type{.Initial, .Zero_Rtt, .Handshake, .Retry}
-	header.type = long_header_types[(first >> 4) & 0x03]
+	long_header_types := [4]Packet_Type {.Initial, .Zero_Rtt, .Handshake, .Retry}
+	header.type        = long_header_types[(first >> 4) & 0x03]
 	if header.type == .Retry {
 		// A Retry token, then the Retry Integrity Tag: the datagram ends there.
 		if TAG_SIZE > len(datagram) - position {
@@ -293,11 +295,11 @@ sample_fits :: proc "contextless" (header: ^Packet_Header, error: ^errors.Error_
 // `header_protection_remove` fills it. The caller reads `key_phase` to choose the keys, then gives
 // the record to `packet_payload_open` (RFC 9001, section 5.4).
 Unprotected_Header :: struct {
-	first_byte:           u8, // The first byte of the packet without header protection: its low bits are the reserved bits, the key phase of a short header, and the length of the packet number.
-	packet_number:        u64, // The whole packet number, decoded against the largest number of its space (`packet_number_decode`). It makes the nonce of the open.
+	first_byte:    u8, // The first byte of the packet without header protection: its low bits are the reserved bits, the key phase of a short header, and the length of the packet number.
+	packet_number: u64, // The whole packet number, decoded against the largest number of its space (`packet_number_decode`). It makes the nonce of the open.
 	packet_number_length: int, // The bytes of the packet number on the wire: 1 to 4.
-	key_phase:            bool, // A short header: the Key Phase bit (RFC 9001, section 6). It says which generation of the 1-RTT keys sealed the packet. Always false for a long header.
-	payload_offset:       int, // The offset of the first byte of the sealed frames, after the packet number.
+	key_phase:      bool, // A short header: the Key Phase bit (RFC 9001, section 6). It says which generation of the 1-RTT keys sealed the packet. Always false for a long header.
+	payload_offset: int, // The offset of the first byte of the sealed frames, after the packet number.
 }
 
 // What an open gives: the packet number of an authentic packet, and where its frames are.
@@ -324,10 +326,10 @@ Opened_Packet :: struct {
 // come whole. The caller checked the suite before (`keys_usable`).
 @(private)
 header_protection_mask :: proc "contextless" (cryptography: ^Cryptography, keys: ^Packet_Keys, sample: []u8, mask: ^[MASK_SIZE]u8, error: ^errors.Error_Record) -> bool {
-	key := string(keys.header_protection_key[:packet_key_sizes[keys.suite]])
+	key         := string(keys.header_protection_key[:packet_key_sizes[keys.suite]])
 	sample_text := string(sample)
-	result := mask[:]
-	procedure := keys.suite == .Aes_128_Gcm_Sha256 ? cryptography.header_protection_mask_with_aes_128 : cryptography.header_protection_mask_with_chacha20
+	result      := mask[:]
+	procedure   := keys.suite == .Aes_128_Gcm_Sha256 ?cryptography.header_protection_mask_with_aes_128: cryptography.header_protection_mask_with_chacha20
 	outcome, count := procedure(&key, &sample_text, &result, error)
 	return outcome == .Succeeded && count == MASK_SIZE
 }
@@ -340,9 +342,11 @@ header_protection_mask :: proc "contextless" (cryptography: ^Cryptography, keys:
 @(private)
 nonce_of :: proc "contextless" (keys: ^Packet_Keys, packet_number: u64) -> (nonce: [IV_SIZE]u8) {
 	nonce = keys.iv
-	for index in 0 ..< 8 {
+
+	for index in 0..<8 {
 		nonce[IV_SIZE - 1 - index] ~= u8(packet_number >> (8 * uint(index)))
 	}
+
 	return
 }
 
@@ -411,20 +415,22 @@ header_protection_remove :: proc "contextless" (cryptography: ^Cryptography, key
 	if !header_protection_mask(cryptography, keys, datagram[number_offset + 4:][:SAMPLE_SIZE], &mask, error) {
 		return false
 	}
-	first := datagram[start] ~ (mask[0] & (long ? 0x0F : 0x1F))
+	first         := datagram[start] ~ (mask[0] & (long ?0x0F: 0x1F))
 	number_length := int(first & 0x03) + 1
 	truncated: u64
-	for index in 0 ..< number_length {
+
+	for index in 0..<number_length {
 		datagram[number_offset + index] ~= mask[1 + index]
 		truncated = truncated << 8 | u64(datagram[number_offset + index])
 	}
+
 	datagram[start] = first
 	unprotected^ = {
-		first_byte           = first,
-		packet_number        = packet_number_decode(largest_packet_number, truncated, uint(8 * number_length)),
+		first_byte    = first,
+		packet_number = packet_number_decode(largest_packet_number, truncated, uint(8 * number_length)),
 		packet_number_length = number_length,
-		key_phase            = !long && first & 0x04 != 0,
-		payload_offset       = number_offset + number_length,
+		key_phase      = !long && first & 0x04 != 0,
+		payload_offset = number_offset + number_length,
 	}
 	return true
 }
@@ -471,20 +477,20 @@ packet_payload_open :: proc "contextless" (cryptography: ^Cryptography, keys: ^P
 	if header.end > len(datagram) || start < 0 || payload_offset <= start || payload_offset > header.end {
 		return fail_at(error, .Bad_Value, 5, payload_offset)
 	}
-	nonce := nonce_of(keys, unprotected.packet_number)
-	key := string(keys.key[:packet_key_sizes[keys.suite]])
+	nonce      := nonce_of(keys, unprotected.packet_number)
+	key        := string(keys.key[:packet_key_sizes[keys.suite]])
 	nonce_text := string(nonce[:])
 	additional := string(datagram[start:payload_offset])
-	sealed := string(datagram[payload_offset:header.end])
-	result := datagram[payload_offset:header.end]
-	open := keys.suite == .Aes_128_Gcm_Sha256 ? cryptography.open_with_aes_128_gcm : cryptography.open_with_chacha20_poly1305
+	sealed     := string(datagram[payload_offset:header.end])
+	result     := datagram[payload_offset:header.end]
+	open       := keys.suite == .Aes_128_Gcm_Sha256 ?cryptography.open_with_aes_128_gcm: cryptography.open_with_chacha20_poly1305
 	opened_outcome, count := open(&key, &nonce_text, &additional, &sealed, &result, error)
 	if opened_outcome != .Succeeded {
 		return false
 	}
-	first := unprotected.first_byte
-	long := first & LONG_HEADER_FORM != 0
-	reserved := long ? first & 0x0C : first & 0x18
+	first    := unprotected.first_byte
+	long     := first & LONG_HEADER_FORM != 0
+	reserved := long ?first & 0x0C: first & 0x18
 	if reserved != 0 {
 		opened.authentic_with_reserved_bits = true
 		return fail_at(error, .Bad_Value, 3, start, 0, int(reserved))
@@ -587,8 +593,8 @@ packet_seal :: proc "contextless" (cryptography: ^Cryptography, keys: ^Packet_Ke
 		return 0, fail_at(error, .Bad_Value, 5, packet_number_offset)
 	}
 	first := packet[start]
-	long := first & LONG_HEADER_FORM != 0
-	number_length := int(first & 0x03) + 1
+	long  := first & LONG_HEADER_FORM != 0
+	number_length  := int(first & 0x03) + 1
 	payload_offset := packet_number_offset + number_length
 	if number_length + payload_length < 4 {
 		return 0, fail_at(error, .Too_Small, 6, payload_length, 4 - number_length)
@@ -603,9 +609,11 @@ packet_seal :: proc "contextless" (cryptography: ^Cryptography, keys: ^Packet_Ke
 	if first & FIXED_BIT == 0 {
 		return 0, fail_at(error, .Bad_Value, 3, start, FIXED_BIT, int(first))
 	}
-	for index in 0 ..< number_length {
+
+	for index in 0..<number_length {
 		packet[packet_number_offset + index] = u8(packet_number >> (8 * uint(number_length - 1 - index)))
 	}
+
 	if long {
 		// The header as the peer will read it: its Length must end the
 		// packet after the tag.
@@ -614,13 +622,13 @@ packet_seal :: proc "contextless" (cryptography: ^Cryptography, keys: ^Packet_Ke
 			return 0, fail_at(error, .Bad_Value, 3, packet_number_offset, end, written.end)
 		}
 	}
-	nonce := nonce_of(keys, packet_number)
-	key := string(keys.key[:packet_key_sizes[keys.suite]])
+	nonce      := nonce_of(keys, packet_number)
+	key        := string(keys.key[:packet_key_sizes[keys.suite]])
 	nonce_text := string(nonce[:])
 	additional := string(packet[start:payload_offset])
-	text := string(packet[payload_offset:][:payload_length])
-	result := packet[payload_offset:end]
-	seal := keys.suite == .Aes_128_Gcm_Sha256 ? cryptography.seal_with_aes_128_gcm : cryptography.seal_with_chacha20_poly1305
+	text       := string(packet[payload_offset:][:payload_length])
+	result     := packet[payload_offset:end]
+	seal       := keys.suite == .Aes_128_Gcm_Sha256 ?cryptography.seal_with_aes_128_gcm: cryptography.seal_with_chacha20_poly1305
 	if sealed_outcome, sealed_count := seal(&key, &nonce_text, &additional, &text, &result, error); sealed_outcome != .Succeeded || sealed_count != i64(payload_length + TAG_SIZE) {
 		return 0, false
 	}
@@ -628,10 +636,12 @@ packet_seal :: proc "contextless" (cryptography: ^Cryptography, keys: ^Packet_Ke
 	if !header_protection_mask(cryptography, keys, packet[packet_number_offset + 4:][:SAMPLE_SIZE], &mask, error) {
 		return 0, false
 	}
-	packet[start] ~= mask[0] & (long ? 0x0F : 0x1F)
-	for index in 0 ..< number_length {
+	packet[start] ~= mask[0] & (long ?0x0F: 0x1F)
+
+	for index in 0..<number_length {
 		packet[packet_number_offset + index] ~= mask[1 + index]
 	}
+
 	return end, true
 }
 
@@ -672,9 +682,11 @@ retry_integrity_check :: proc "contextless" (cryptography: ^Cryptography, origin
 		return false
 	}
 	difference: u8
-	for index in 0 ..< TAG_SIZE {
+
+	for index in 0..<TAG_SIZE {
 		difference |= expected[index] ~ datagram[header.end - TAG_SIZE + index]
 	}
+
 	if difference != 0 {
 		return fail_at(error, .Not_Authentic, 3, header.end - TAG_SIZE)
 	}

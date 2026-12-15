@@ -16,10 +16,12 @@ block :: #import "modus:contract/block"
 @(test)
 a_kind_that_names_no_entry_is_refused :: proc(t: ^testing.T) {
 	refused := i64.[i64(Entry_Kind.None), i64(max(Entry_Kind)) + 1, -1, max(i64), min(i64)]
+
 	for word in refused {
 		_, ok := entry_kind_of_word(word)
 		testing.expect(t, !ok, "the kind %d names no entry, and it is taken")
 	}
+
 	for kind in Entry_Kind {
 		if kind == .None {
 			continue
@@ -68,10 +70,12 @@ a_late_answer_clears_the_late_call_once :: proc(t: ^testing.T) {
 @(test)
 map_object_handle_border_refuses_out_of_range_words :: proc(t: ^testing.T) {
 	refused := i64.[min(i64), -1, 0, i64(max(u32)) + 1, max(i64)]
+
 	for word in refused {
 		h, ok := map_object_handle_of_word(word)
 		testing.expect(t, !ok && h == 0, "word %d must be refused as a handle")
 	}
+
 	for word in (i64.[1, 42, i64(max(u32))]) {
 		h, ok := map_object_handle_of_word(word)
 		testing.expect(t, ok && h == system.Handle(word), "word %d must map to its handle")

@@ -27,7 +27,7 @@ Twins_Paid :: struct {
 // The measure of a create and a map of 8192 pages.
 @(log_fact = "frames: create and map 8192 pages: {frames_now} us with each frame now, {frames_on_first_use} us with pages on first use")
 Create_And_Map_Measured :: struct {
-	frames_now:          u64,
+	frames_now: u64,
 	frames_on_first_use: u64,
 }
 

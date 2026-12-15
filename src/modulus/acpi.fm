@@ -34,10 +34,10 @@ acpi_table :: proc "contextless" (root: u64, signature: string) -> (table: [^]u8
 		return nil, 0
 	}
 	list_address := u64(load(record, 16, u32))
-	entry_size := u64(4)
+	entry_size   := u64(4)
 	if record[15] >= 2 && load(record, 24, u64) != 0 {
 		list_address = load(record, 24, u64)
-		entry_size = 8
+		entry_size   = 8
 	}
 	list := acpi_bytes(list_address, ACPI_HEADER_SIZE)
 	if list == nil {
@@ -47,9 +47,10 @@ acpi_table :: proc "contextless" (root: u64, signature: string) -> (table: [^]u8
 	if acpi_bytes(list_address, list_size) == nil {
 		return nil, 0
 	}
+
 	for offset := u64(ACPI_HEADER_SIZE); offset + entry_size <= list_size; offset += entry_size {
-		address := entry_size == 8 ? load(list, offset, u64) : u64(load(list, offset, u32))
-		table = acpi_bytes(address, ACPI_HEADER_SIZE)
+		address := entry_size == 8 ?load(list, offset, u64): u64(load(list, offset, u32))
+		table    = acpi_bytes(address, ACPI_HEADER_SIZE)
 		if table == nil || string(table[:4]) != signature {
 			continue
 		}
@@ -58,5 +59,6 @@ acpi_table :: proc "contextless" (root: u64, signature: string) -> (table: [^]u8
 			return table, size
 		}
 	}
+
 	return nil, 0
 }

@@ -11,9 +11,9 @@
 // What the type check of a wiring compares on the side of its reader.
 Generic_Reader_Step :: enum u8 {
 	Compare_Declared = 0, // A record input of a record: the record of the writer against its own.
-	Fix              = 1, // A generic record input of the count One or Many with no fixed type: this wiring fixes it, and passes.
-	Compare_Fixed    = 2, // A generic record input of the count One or Many whose type is fixed: the record of the writer against that type.
-	Take_Each        = 3, // A generic record input of the count Many_Types: each wiring keeps its own type, and passes.
+	Fix = 1, // A generic record input of the count One or Many with no fixed type: this wiring fixes it, and passes.
+	Compare_Fixed = 2, // A generic record input of the count One or Many whose type is fixed: the record of the writer against that type.
+	Take_Each     = 3, // A generic record input of the count Many_Types: each wiring keeps its own type, and passes.
 }
 
 // generic_reader_step_of gives the type check of the reader side of one
@@ -30,7 +30,7 @@ generic_reader_step_of :: proc "contextless" (record: u32, wirings: module.Wirin
 	if wirings == .Many_Types {
 		return .Take_Each
 	}
-	return fixed ? .Compare_Fixed : .Fix
+	return fixed ? .Compare_Fixed: .Fix
 }
 
 // generic_reader_keeps says if a wiring of a reader step keeps the type of
@@ -59,9 +59,9 @@ generic_type_room_of :: proc "contextless" (kept: int, other_listed: int, most: 
 
 // What the type check of a wiring takes on the side of its writer.
 Generic_Writer_Step :: enum u8 {
-	Declared    = 0, // A record output of a record: its own.
-	Fixed_Type  = 1, // A generic record output, Unpaired, whose generic record input has a fixed type: that type.
-	Not_Fixed   = 2, // A generic record output whose generic record input has no fixed type, or the count Many_Types: refused with Not_Fixed.
+	Declared      = 0, // A record output of a record: its own.
+	Fixed_Type    = 1, // A generic record output, Unpaired, whose generic record input has a fixed type: that type.
+	Not_Fixed     = 2, // A generic record output whose generic record input has no fixed type, or the count Many_Types: refused with Not_Fixed.
 	Paired_Source = 3, // A generic record output Paired: each ring takes the type of the source of its pair, the row that its paired_row names.
 }
 
